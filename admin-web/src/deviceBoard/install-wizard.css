@@ -99,3 +99,7 @@
 /* 公司 / 基地 / 塘口这一行在引导里始终左对齐、占满宽度，放在步骤条下面
    （station-scope 自带 margin: 0 auto，在网格里会缩成内容宽度并居中，选好基地后看起来跳到右边） */
 .install-guide .station-scope, .install-wizard .station-scope { width: 100%; max-width: none; margin-inline: 0; justify-self: stretch; }
+
+/* 加探头 / 确认收到数据：写明当前是哪台盒子，旁边“换一个盒子”。盒子名、塘名是数据内容，换行不裁切 */
+.install-boxline { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-12); min-width: 0; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-6); background: var(--surface); }
+.install-boxline > span { flex: 1 1 14rem; min-width: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }

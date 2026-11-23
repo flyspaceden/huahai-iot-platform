@@ -14,6 +14,8 @@ type Api = {
 /** 轮询间隔与次数：与原“检查连接”一致（约 96 秒，服务端 2 分钟后把未完成的请求记为过期）。 */
 export const DIAGNOSTIC_POLL_MS = 2000
 export const DIAGNOSTIC_POLL_ATTEMPTS = 48
+/** 要能等到服务端把没人接的请求记为过期（2 分钟）时用：约 132 秒，盒子不在线时能拿到“过期”结论。 */
+export const DIAGNOSTIC_POLL_UNTIL_EXPIRED = 66
 
 const gatewayPath = (gatewayId: string) => `/gateways/${encodeURIComponent(gatewayId)}`
 
@@ -51,13 +53,13 @@ export type DiagnosticRun =
   | { kind: 'stale' }
 
 /** 发起一次试读并等结果；current() 返回 false 时立即停止（旧结果不再回写）。 */
-export async function runDiagnosticRead(api: Api, gatewayId: string, request: { busId: string; address: number; block: DiagnosticBlock }, options: { current: () => boolean; onSubmitted?: () => void }): Promise<DiagnosticRun> {
+export async function runDiagnosticRead(api: Api, gatewayId: string, request: { busId: string; address: number; block: DiagnosticBlock }, options: { current: () => boolean; onSubmitted?: () => void; attempts?: number }): Promise<DiagnosticRun> {
   const { busId, address, block } = request
   const requested = await api.mutate<DiagnosticState>(`${gatewayPath(gatewayId)}/diagnostic-reads`, 'POST',
     { request_id: crypto.randomUUID(), bus_id: busId, address, function: block.function, start: block.start, count: block.count })
   if (!options.current()) return { kind: 'stale' }
   options.onSubmitted?.()
-  for (let attempt = 0; attempt < DIAGNOSTIC_POLL_ATTEMPTS; attempt++) {
+  for (let attempt = 0; attempt < (options.attempts ?? DIAGNOSTIC_POLL_ATTEMPTS); attempt++) {
     if (!options.current()) return { kind: 'stale' }
     await new Promise(resolve => window.setTimeout(resolve, DIAGNOSTIC_POLL_MS))
     if (!options.current()) return { kind: 'stale' }

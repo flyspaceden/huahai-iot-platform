@@ -1,6 +1,6 @@
 // 加探头引导：选塘和盒子（没有盒子时先加盒子）→ 加探头（原流程，带上盒子）→ 确认收到数据（读数 / 等待原因）→ 完成；中途离开可续做。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { StrictMode, type ReactNode } from 'react'
 import AddProbeGuide, { guideHint, presetFromLocation } from './AddProbeGuide'
 import { PermissionContext } from '../PermissionContext'
 import type { FunctionAccess } from '../functionPermissions'
@@ -136,8 +136,8 @@ it('带进来的基地不在授权范围：提示并回到第 1 步', async () =
 
 const resumeCard = () => screen.findByRole('group', { name: '上次加探头还没做完' })
 const guideSaved = () => Object.keys(localStorage).some(k => k.startsWith('hh-add-probe-guide:'))
-// 嵌入流程自己的进度（同一标签页）：键按账号 + 公司 + 基地 + 塘口
-const TASK_KEY = 'hh-sensor-task:v1:u-1:org-1:st-1:u1'
+// 嵌入流程自己的进度（同一标签页）：键按账号 + 公司 + 基地 + 塘口 + 盒子
+const TASK_KEY = 'hh-sensor-task:v1:u-1:org-1:st-1:u1:box:gw-1'
 const seedTask = (step: number) => sessionStorage.setItem(TASK_KEY, JSON.stringify({ at: Date.now(), task: { step, gatewayId: 'gw-1', busId: 'rs485-1', address: 3, pointId: 'p1', newPoint: '', draftId: '', modelKey: 't1:1', assetId: 'a9', pointRequestKey: 'k' } }))
 async function reachProbes() {
   const view = render(<AddProbeGuide user={user} />)
@@ -185,7 +185,15 @@ it('从设备中心带盒子进来（或地址栏残留盒子）而本机有上�
   render(<AddProbeGuide user={user} preset={{ mode: 'probes', stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1', gatewayName: '1号塘设备柜' }} />)
   const card = await resumeCard()
   expect(screen.queryByText('接入新传感器流程：gw-1')).not.toBeInTheDocument()
-  expect(within(card).getByRole('button', { name: /^加一只新探头.*预选“1号塘设备柜”/ })).toBeInTheDocument()
+  // 盒子已知（设备中心盒子行）：选“加一只新探头”直接到加探头，页面写着是哪台盒子，可以换
+  fireEvent.click(within(card).getByRole('button', { name: /^加一只新探头.*直接给“1号塘设备柜”加探头/ }))
+  expect(await screen.findByText('接入新传感器流程：gw-1')).toBeInTheDocument()
+  expect(stepOf()).toContain('加探头')
+  expect(sessionStorage.getItem(TASK_KEY)).toBeNull()
+  const box = screen.getByRole('group', { name: '当前盒子' })
+  expect(box).toHaveTextContent('当前盒子：1号塘设备柜（1号塘）')
+  fireEvent.click(within(box).getByRole('button', { name: '换一个盒子' }))
+  expect(stepOf()).toContain('选塘和盒子')
 })
 
 it('选“加一只新探头”：清掉引导与嵌入流程的进度，从第 1 步开始，公司 / 基地 / 塘 / 盒子按上次的盒子预填', async () => {
@@ -369,7 +377,8 @@ it('直接打开加探头（平台管理员，只带 company_id 与无效 unit_i
 })
 
 describe('设备中心“查看为什么没数据”：让盒子对这只探头当场读一次', () => {
-  const checkPreset = { mode: 'check' as const, stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1', sensorId: 'a2', sensorName: '2号溶氧探头' }
+  // 设备中心给的是总线 + 地址（看板的探头编号是实物编号，和配置里的 a1 / a2 不是一回事）
+  const checkPreset = { mode: 'check' as const, stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1', sensorBus: 'rs485-1', sensorAddress: 2, sensorName: '2号溶氧探头' }
   const panel = () => screen.findByRole('region', { name: '当场读一次：2号溶氧探头' })
   /** 盒子对试读的回复（第一次查结果时给出） */
   function boxReplies(result: Record<string, unknown>) {
@@ -423,8 +432,8 @@ describe('设备中心“查看为什么没数据”：让盒子对这只探头�
     const region = await panel()
     await waitFor(() => expect(pondMutate).toHaveBeenCalled())
     await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
-    expect(await within(region).findByText('盒子没有回复')).toBeInTheDocument()
-    expect(region).toHaveTextContent('多半是盒子不在线')
+    expect(await within(region).findByText('盒子不在线')).toBeInTheDocument()
+    expect(region).toHaveTextContent('多半是不在线')
     first.unmount()
     // 配置还没同步到盒子：不发起试读
     pondMutate.mockReset()
@@ -447,4 +456,95 @@ describe('设备中心“查看为什么没数据”：让盒子对这只探头�
     expect(screen.getByText(/读取超时.*地址是不是 2/)).toBeInTheDocument()
     expect(pondMutate).not.toHaveBeenCalled()
   })
+  it('认探头按“总线 + 地址”，不按编号：配置里的技术编号（a2）和设备中心的实物编号不同也能找到；同地址不同总线不会认错', async () => {
+    boxReplies({ status: 'FAILED', error_code: 'SENSOR_RESPONSE_TIMEOUT' })
+    const base = pondRead.getMockImplementation()!
+    const twoBuses = { ...config, buses: [...config.buses, { bus_id: 'rs485-2', baudrate: 4800, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [...config.devices, { ...device('b2', 2, 'c9'), bus_id: 'rs485-2' }] }
+    pondRead.mockImplementation(async (path: string) => path.endsWith('/configuration') ? { desired_revision: 3, reported_revision: 3, sync_status: 'APPLIED', payload: JSON.stringify(twoBuses), node_id: 'n', binding_current: true } : base(path))
+    render(<AddProbeGuide user={user} preset={{ ...checkPreset, sensorBus: 'rs485-2' }} />)
+    await panel()
+    await waitFor(() => expect(pondMutate).toHaveBeenCalled())
+    expect(pondMutate.mock.calls[0][2]).toMatchObject({ bus_id: 'rs485-2', address: 2 })
+  })
+
+  it('开发环境 StrictMode 先挂载再卸载一次：进来只发一次试读', async () => {
+    boxReplies({ status: 'OK', raw_frame_hex: '0203' })
+    render(<StrictMode><AddProbeGuide user={user} preset={checkPreset} /></StrictMode>)
+    await panel()
+    await waitFor(() => expect(pondMutate).toHaveBeenCalled())
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    expect(pondMutate.mock.calls.filter(([path]) => String(path).endsWith('/diagnostic-reads'))).toHaveLength(1)
+  })
+
+  it('盒子很久没报告运行状态：直接说“盒子不在线”，不发一次没人接的试读', async () => {
+    boxReplies({ status: 'OK' })
+    const base = pondRead.getMockImplementation()!
+    pondRead.mockImplementation(async (path: string) => path.endsWith('/runtime-status') ? { app_version: '1', queue_pending: 0, clock_valid: true, reported_at: new Date(Date.now() - 3 * 3600000).toISOString(), channels: [] } : base(path))
+    render(<AddProbeGuide user={user} preset={checkPreset} />)
+    const region = await panel()
+    expect(await within(region).findByText('盒子不在线')).toBeInTheDocument()
+    expect(region).toHaveTextContent('已经 3 小时没有报告运行状态')
+    expect(pondMutate).not.toHaveBeenCalled()
+  })
+
+  it('探头在采集配置里被停用：说清楚是停用了，不读', async () => {
+    boxReplies({ status: 'OK' })
+    const base = pondRead.getMockImplementation()!
+    const disabled = { ...config, devices: [device('a1', 1, 'c1'), { ...device('a2', 2, 'c2'), enabled: false }] }
+    pondRead.mockImplementation(async (path: string) => path.endsWith('/configuration') ? { desired_revision: 3, reported_revision: 3, sync_status: 'APPLIED', payload: JSON.stringify(disabled), node_id: 'n', binding_current: true } : base(path))
+    render(<AddProbeGuide user={user} preset={checkPreset} />)
+    expect(await within(await panel()).findByText(/被停用了/)).toBeInTheDocument()
+    expect(pondMutate).not.toHaveBeenCalled()
+  })
+
+  it('第 3 步“确认收到数据”：每只等数据的探头旁有“当场读一次”，用同一套试读与大白话结果；已收到数据的没有', async () => {
+    boxReplies({ status: 'FAILED', error_code: 'SENSOR_RESPONSE_TIMEOUT' })
+    render(<AddProbeGuide user={user} preset={{ mode: 'probes', stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1' }} />)
+    fireEvent.click(await screen.findByRole('button', { name: '下一步：确认收到数据' }))
+    expect(await screen.findByText('已收到 1 / 2 只探头的数据')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /^当场读一次/ })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^当场读一次：/ })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '当场读一次：东侧测点 · 地址 2' }))
+    const region = await screen.findByRole('region', { name: '当场读一次：东侧测点 · 地址 2' })
+    await waitFor(() => expect(pondMutate).toHaveBeenCalled())
+    expect(pondMutate.mock.calls[0][2]).toMatchObject({ bus_id: 'rs485-1', address: 2 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+    expect(await within(region).findByText('探头没有回应')).toBeInTheDocument()
+  })
+})
+
+it('收到数据后点“下一步：确认收到数据”不再记进度；离开再进来不问“继续上次”', async () => {
+  const view = await reachProbes()
+  fireEvent.click(screen.getByRole('button', { name: '替身：保存配置，等数据' }))
+  fireEvent.click(screen.getByRole('button', { name: '替身：已收到这只探头的数据' }))
+  fireEvent.click(screen.getByRole('button', { name: '下一步：确认收到数据' }))
+  // 盒子上另一只老探头还在等数据（全部收到才会清的那条路走不到）
+  expect(await screen.findByText('已收到 1 / 2 只探头的数据')).toBeInTheDocument()
+  expect(guideSaved()).toBe(false)
+  view.unmount()
+  window.history.replaceState(null, '', '/?workspace=add-probe')
+  render(<AddProbeGuide user={user} />)
+  expect(await screen.findByLabelText('塘口')).toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: '上次加探头还没做完' })).not.toBeInTheDocument()
+})
+
+it('从“查看为什么没数据”转去加探头：本机还留着另一台盒子的进度时先问，不悄悄覆盖', async () => {
+  writeProbeProgress('u-1', 'org-1', { stage: 'probes', at: Date.now(), probe: { step: 3, modelName: '溶氧探头' },
+    ctx: { base: { id: 'st-1', code: 'S1', name: '永兴基地', organizationId: 'org-1', status: 'ACTIVE' }, unitId: 'u1', unitName: '1号塘', gatewayId: 'gw-9', gatewayName: '9号盒子' } })
+  render(<AddProbeGuide user={user} preset={{ mode: 'check', stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1' }} />)
+  fireEvent.click(await screen.findByRole('button', { name: '上一步：加探头' }))
+  const card = await resumeCard()
+  expect(within(card).getByRole('button', { name: /^继续上次：9号盒子/ })).toBeInTheDocument()
+  expect(readProbeProgress<{ ctx: { gatewayId: string } }>('u-1', 'org-1')?.value.ctx.gatewayId).toBe('gw-9')
+  fireEvent.click(within(card).getByRole('button', { name: /^加一只新探头/ }))
+  expect(await screen.findByText('接入新传感器流程：gw-1')).toBeInTheDocument()
+})
+
+it('嵌入流程的进度按盒子分开：给 1 号盒子从头加探头，不清同一口塘里别的盒子的进度', async () => {
+  const other = TASK_KEY.replace(':box:gw-1', ':box:gw-2')
+  sessionStorage.setItem(other, '{"keep":true}')
+  seedTask(3)
+  await reachProbes()
+  expect(sessionStorage.getItem(TASK_KEY)).toBeNull()
+  expect(sessionStorage.getItem(other)).toBe('{"keep":true}')
 })

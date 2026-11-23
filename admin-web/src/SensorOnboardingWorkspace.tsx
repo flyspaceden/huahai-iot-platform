@@ -28,7 +28,9 @@ export function onboardingReading(pack: Pack, device: PhysicalSensor, channel: P
 
 /** 本次接入进度（给加探头引导记“上次做到哪”）：step 0–1 选择探头，2 检查并接入，3 接收数据；complete = 已收到这只探头的新数据。 */
 export type TaskProgress = { step: number; modelName: string; complete: boolean }
-type Props = { station?: Station; gateways: Gateway[]; metrics: ProtocolMetric[]; roles: string[]; accountId?: string; onInventory?: () => void; onProgress?: (progress: TaskProgress) => void }
+type Props = { station?: Station; gateways: Gateway[]; metrics: ProtocolMetric[]; roles: string[]; accountId?: string; onInventory?: () => void; onProgress?: (progress: TaskProgress) => void
+  /** 加探头引导：只给这一台盒子加探头，进度按盒子分开存 */
+  boxId?: string }
 export default function SensorOnboardingWorkspace(props: Props) {
   const pond=useAdminPond(), permission=usePermissionCheck()
   const legacy=props.roles.some(role=>['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(role))
@@ -40,7 +42,7 @@ export default function SensorOnboardingWorkspace(props: Props) {
   return <TaskWorkspace key={`${props.accountId}:${props.roles.join('|')}:${props.station?.organizationId}:${props.station?.id}:${pond?.scopeKey ?? ''}`} {...props} />
 }
 
-function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInventory, onProgress }: Props) {
+function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInventory, onProgress, boxId }: Props) {
   const api=useInstallationApi(), pond=useAdminPond(), permission=usePermissionCheck()
   const businessTimezone=useBaseBusinessTimezone()
   const legacy=roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r))
@@ -51,7 +53,7 @@ function TaskWorkspace({ station, gateways, metrics, roles, accountId, onInvento
   const canMaintain=permission('/gateways/object/address-changes','POST',legacy)
   const canEdit=canConfigure && permission('/sensor-model-templates/drafts','POST',legacy)
   const choices = gateways.filter(g => g.id && g.stationCode === station?.code)
-  const storageKey = canConfigure && accountId && station?.id && station.organizationId ? sensorTaskKey(accountId, station.organizationId, station.id, pond?.unit?.unit_id) : undefined
+  const storageKey = canConfigure && accountId && station?.id && station.organizationId ? sensorTaskKey(accountId, station.organizationId, station.id, pond?.unit?.unit_id, boxId) : undefined
   const [task, setTask] = useState<OnboardingTask>(() => {
     const restored = restoreTask(storageKey)
     const params = new URLSearchParams(window.location.search)

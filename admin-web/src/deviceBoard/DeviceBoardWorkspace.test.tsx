@@ -9,8 +9,8 @@ import type { AuthenticatedUser } from '../types'
 import type { FunctionAccess } from '../functionPermissions'
 
 // 加探头引导（另有完整测试）：这里只看设备中心带进去的盒子与模式
-vi.mock('./AddProbeGuide', () => ({ default: ({ preset, onExit }: { preset?: { mode: string; gatewayId: string; unitId: string; stationId: string; sensorId?: string; sensorName?: string }; onExit?: () => void }) => (
-  <section aria-label="加探头"><p>{preset ? `预设：${preset.mode}·${preset.stationId}·${preset.unitId}·${preset.gatewayId}` : '从选塘开始'}</p>{preset?.sensorId && <p>{`看这只探头：${preset.sensorId}·${preset.sensorName}`}</p>}<button type="button" onClick={onExit}>返回设备中心</button></section>
+vi.mock('./AddProbeGuide', () => ({ default: ({ preset, onExit }: { preset?: { mode: string; gatewayId: string; unitId: string; stationId: string; sensorBus?: string; sensorAddress?: number; sensorName?: string }; onExit?: () => void }) => (
+  <section aria-label="加探头"><p>{preset ? `预设：${preset.mode}·${preset.stationId}·${preset.unitId}·${preset.gatewayId}` : '从选塘开始'}</p>{preset?.sensorAddress && <p>{`看这只探头：${preset.sensorBus}·地址${preset.sensorAddress}·${preset.sensorName}`}</p>}<button type="button" onClick={onExit}>返回设备中心</button></section>
 ) }))
 
 const device = (over: Record<string, unknown>) => ({
@@ -158,7 +158,7 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
       if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '华海' }], has_more: false, next_cursor: null }
       if (path.endsWith('/bootstrap')) return { member: { permissions: ['collection.read', 'collection.deploy'] }, units: [], stations: [] }
-      if (path.endsWith('/device-board')) return { ...board, items: [device({}), sensor({ data_status: 'NO_DATA', data_status_label: '从未收到数据' })] }
+      if (path.endsWith('/device-board')) return { ...board, items: [device({}), sensor({ data_status: 'NO_DATA', data_status_label: '从未收到数据', address: 2, bus_id: 'rs485-1' })] }
       return { items: [] }
     })
     vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
@@ -178,8 +178,9 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     expect(parsed[1]).toEqual(['add-box', expect.objectContaining({ company_id: 'o' })])
     expect(parsed[2]).toEqual(['add-probe', expect.objectContaining({ company_id: 'o', station_id: 's1', unit_id: 'u1', gateway_id: 'g1' })])
     expect(parsed[2][1]).not.toHaveProperty('check')
-    // 看原因带上点的那只探头：进去就让盒子对它当场读一次
-    expect(parsed[3]).toEqual(['add-probe', expect.objectContaining({ gateway_id: 'g1', check: '1', sensor_id: 's1' })])
+    // 看原因带上点的那只探头（按总线 + 地址认，不用看板的实物编号）：进去就让盒子对它当场读一次
+    expect(parsed[3]).toEqual(['add-probe', expect.objectContaining({ gateway_id: 'g1', check: '1', sensor_bus: 'rs485-1', sensor_address: '2' })])
+    expect(parsed[3][1]).not.toHaveProperty('sensor_id')
   })
 
   it('页头两个并列主按钮：加盒子、加探头；加探头从选塘开始', async () => {
@@ -192,7 +193,7 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
   })
 
   it('盒子行“加探头”带上这台盒子；没有探头的盒子行上提示；探头从未收到数据时“查看为什么没数据”', async () => {
-    mountBoard([device({}), device({ device_id: 'g2', gateway_id: 'g2', name: '2号盒' }), sensor({ data_status: 'NO_DATA', data_status_label: '从未收到数据' })])
+    mountBoard([device({}), device({ device_id: 'g2', gateway_id: 'g2', name: '2号盒' }), sensor({ data_status: 'NO_DATA', data_status_label: '从未收到数据', address: 2, bus_id: 'rs485-1' })])
     const rows = within(await screen.findByRole('list', { name: '设备列表' })).getAllByRole('listitem')
     const box2 = rows.find(li => li.textContent?.includes('2号盒'))!
     expect(box2).toHaveTextContent('还没有探头')
@@ -204,10 +205,7 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     const probeRow = within(await screen.findByRole('list', { name: '设备列表' })).getAllByRole('listitem').find(li => li.textContent?.includes('溶氧探头'))!
     fireEvent.click(within(probeRow).getByRole('button', { name: /^查看为什么没数据：/ }))
     expect(await screen.findByText('预设：check·s1·u1·g1')).toBeInTheDocument()
-    expect(screen.getByText('看这只探头：s1·溶氧探头')).toBeInTheDocument()
-    // 返回设备中心时去掉只给看原因用的参数
-    fireEvent.click(screen.getByRole('button', { name: '返回设备中心' }))
-    expect(new URLSearchParams(window.location.search).get('sensor_id')).toBeNull()
+    expect(screen.getByText('看这只探头：rs485-1·地址2·溶氧探头')).toBeInTheDocument()
   })
 
   it('探头换塘：只列同一基地的其他塘和目标塘里的盒子，单总线自动选，提交 TRANSFER 后更新两个盒子的采集配置', async () => {

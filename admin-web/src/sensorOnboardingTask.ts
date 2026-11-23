@@ -41,10 +41,16 @@ export function storeTask(key: string | undefined, task: OnboardingTask) {
   if (!key) return false
   try { sessionStorage.setItem(key, JSON.stringify({ task, at: Date.now() })); return true } catch { return false }
 }
-/** 本次接入进度的存放键（按账号 + 公司 + 基地 + 塘口，同一标签页内有效）。加探头引导清理进度时用同一个键。 */
-export function sensorTaskKey(accountId: string, organizationId: string, stationId: string, unitId?: string) {
-  return `hh-sensor-task:v1:${accountId}:${organizationId}:${stationId}${unitId ? ':' + unitId : ''}`
+/**
+ * 本次接入进度的存放键（按账号 + 公司 + 基地 + 塘口，同一标签页内有效）。
+ * 加探头引导只给一台盒子加探头：再按盒子分开（gatewayId），同一口塘的两台盒子互不接续、互不清理。
+ * 引导清理进度时用同一个键。
+ */
+export function sensorTaskKey(accountId: string, organizationId: string, stationId: string, unitId?: string, gatewayId?: string) {
+  return `hh-sensor-task:v1:${accountId}:${organizationId}:${stationId}${unitId ? ':' + unitId : ''}${gatewayId ? ':box:' + gatewayId : ''}`
 }
+/** 记录是不是“上次保存结果还没确认”（原流程靠它用同一请求核对，避免重复保存）。 */
+export const pendingSave = (task: OnboardingTask | undefined) => task?.step === 2 && !!task.installation?.preview
 export function clearTask(key: string | undefined) {
   if (!key) return
   try { sessionStorage.removeItem(key) } catch { /* 存储不可用时本来也记不住 */ }
