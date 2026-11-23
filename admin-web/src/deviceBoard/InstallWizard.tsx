@@ -12,6 +12,7 @@ import { PermissionContext } from '../PermissionContext'
 import type { AuthenticatedUser } from '../types'
 import { announceCompany, dropParams, useCompanyLabels } from './companyScope'
 import { Button, Checkbox, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, TextField, cx } from '../design'
+import { SerialPortHint, SerialPortTroubleshoot } from '../SerialPortHelp'
 import './install-wizard.css'
 
 type Row = Record<string, unknown>
@@ -68,7 +69,7 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
 }) {
   const flow = useGatewayOnboarding({ station: base, roles: user.roles, accountId: user.userId, onReady: () => pond.refresh() })
   const { session, sessions, probe, busy, loading, error, readError, bundleError, recovery, storageWarning, bundles, bundleId, setBundleId,
-    confirmed, setConfirmed, progress, canOperate, enabled, serialSupported } = flow
+    confirmed, setConfirmed, progress, canOperate, enabled, serialSupported, portMissing } = flow
   // 登记字段用 hook 的状态：上次创建结果待确认时，已从恢复记录预填并锁定（与技术接入页面一致），确认时发出与原请求相同的内容
   const { name, setName, position, setPosition, sn, setSn } = flow
   const locked = busy || !!recovery.pending || !!recovery.error
@@ -100,7 +101,8 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
 
   const messages = (
     <>
-      {error && <p className="install-error" role="alert">{error}</p>}
+      {/* 没选到串口时用下面的排查清单代替这句报错 */}
+      {error && !(portMissing && view === 'connect') && <p className="install-error" role="alert">{error}</p>}
       {readError && <p className="install-error" role="alert">{readError}</p>}
       {recovery.error && <p className="install-error" role="alert">{recovery.error}</p>}
       {recovery.pending && <p className="install-muted" role="status">上次登记的结果还没确认，下面是当时填写的内容（已锁定）；点“确认上次创建”核对上次结果，不会重复创建。</p>}
@@ -156,6 +158,7 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
             <li>用 USB 线把盒子接到这台电脑；如果开着 Thonny，先断开它的连接。</li>
             <li>点下面的“连接盒子”，在浏览器弹出的窗口里选中盒子的串口，再点“连接”。</li>
           </ol>
+          {serialSupported && <SerialPortHint />}
           {serialMissing}
           {['PROVISIONING', 'INSTALL_READY', 'INSTALLING'].includes(phase) && <p className="install-muted" role="status">这台盒子的安装还没做完，重新连接后可以接着装。</p>}
           {progress && <p className="install-muted" role="status">{progress}</p>}
@@ -163,6 +166,7 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
             <Button variant="primary" loading={busy} disabled={!serialSupported || !canOperate} onClick={flow.connect}>连接盒子</Button>
             <Button variant="text" disabled={busy || !canOperate} onClick={flow.cancel}>取消本次安装</Button>
           </div>
+          {portMissing && serialSupported && <SerialPortTroubleshoot onRetry={flow.connect} disabled={busy || !canOperate} />}
         </>
       )}
     </div>

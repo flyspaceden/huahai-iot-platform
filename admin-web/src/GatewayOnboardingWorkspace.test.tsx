@@ -2,7 +2,7 @@ import {StrictMode} from 'react'
 import {PermissionContext} from './PermissionContext'
 import {renderPond as render,PondTestBoundary,testUnit,testPondQuery} from './test/pondScope'
 import { webcrypto } from 'node:crypto'
-import { act, fireEvent, render as renderPlain, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render as renderPlain, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import GatewayOnboardingWorkspace, { useGatewayOnboarding } from './GatewayOnboardingWorkspace'
 import type { Station } from './types'
@@ -318,4 +318,24 @@ it('安装向导走的同一条路径：上次创建待确认时字段从恢复�
  expect([path,method]).toEqual(['/gateway-onboardings','POST'])
  expect(body).toEqual(record.body)
  expect(options).toMatchObject({idempotencyKey:record.key})
+})
+it('选串口：点之前说明盒子在列表里叫什么；取消或没选到时给排查清单（不当报错），“重新选择”再打开选择窗口', async () => {
+  read.mockImplementation(async (path: string) => path.startsWith('/gateway-onboardings/session-1?') ? base : path.includes('initial=true') ? [] : path.startsWith('/gateway-install') ? [] : [base])
+  // 与 gatewaySerial 真实行为一致：NotFoundError 包成“未选择盒子串口…”，原错误放在 cause
+  select.mockRejectedValueOnce(new Error('未选择盒子串口，检测尚未开始。请重新连接并选择串口。', { cause: new DOMException('No port selected by the user.', 'NotFoundError') }))
+  render(<GatewayOnboardingWorkspace station={station} roles={['ORG_ADMIN']} onReady={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: '查看并继续' }))
+  expect(screen.getByText('弹出的列表里，盒子一般显示为 cu.usbserial-…（Mac）或 USB-SERIAL / CH340（Windows）。看不到这一项就先取消。')).toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: '没有选到盒子的串口' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '连接并检测盒子' }))
+  const help = await screen.findByRole('group', { name: '没有选到盒子的串口' })
+  expect(within(help).getByRole('list', { name: '串口排查清单' })).toHaveTextContent('能传数据的 Type-C 线')
+  expect(help).toHaveTextContent('Thonny')
+  expect(help).toHaveTextContent('系统信息 → USB')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  await waitFor(() => expect(within(help).getByRole('button', { name: '重新选择' })).toBeEnabled())
+  fireEvent.click(within(help).getByRole('button', { name: '重新选择' }))
+  await waitFor(() => expect(select).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(screen.queryByRole('group', { name: '没有选到盒子的串口' })).not.toBeInTheDocument())
+  expect(serial.probe).toHaveBeenCalled()
 })

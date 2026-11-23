@@ -6,6 +6,7 @@ import type { Station } from './types'
 import { GatewaySerial } from './gatewaySerial'
 import type { DeviceProbe, Installation } from './gatewaySerial'
 import { uiError } from './uiError'
+import { SerialPortHint, SerialPortTroubleshoot, noPortChosen } from './SerialPortHelp'
 import {gatewayCreateStorageKey,parseGatewayCreateRecovery,readGatewayCreateRecovery,type GatewayCreateRecovery,type GatewayCreateScope} from './gatewayOnboardingRecovery'
 import './gateway-onboarding.css'
 import { Button, PageHeader, Select, Table, TextField } from './design'
@@ -55,6 +56,8 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   const [name, setName] = useState(recovery.pending?.body.name??''), [position, setPosition] = useState(recovery.pending?.body.install_position??''), [sn, setSn] = useState(recovery.pending?.body.serial_no??'')
   const [probe, setProbe] = useState<DeviceProbe | null>(null), [busy, setBusy] = useState(false)
   const [error, setError] = useState(''), [progress, setProgress] = useState(''), [loading, setLoading] = useState(true)
+  // 串口选择窗口被取消 / 没选到串口：界面给排查清单与“重新选择”（不改串口行为）
+  const [portMissing, setPortMissing] = useState(false)
   const [readError, setReadError] = useState('')
   const [bundleError,setBundleError]=useState('')
   const [confirmed, setConfirmed] = useState(false)
@@ -172,7 +175,9 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       if (!alive.current || activations.current !== ticket || state.current?.id !== selectedSession.id || state.current.gateway_id !== selectedSession.gateway_id || final.has(state.current.phase) || state.current.phase === 'CANCEL_PENDING') throw new Error('接入状态已变化，请重新核对后连接')
     }
     // 选择器保留点击手势；此步骤不打开串口，也不停止设备程序。
+    setPortMissing(false)
     const selected = GatewaySerial.choosePort()
+    selected.catch(reason => { if (alive.current && noPortChosen(reason)) setPortMissing(true) })
     void act(async () => {
       const serial = await selected
       let connected = false
@@ -265,16 +270,16 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   const cancel = () => void act(async () => { await driver.current?.close(); driver.current = null; await change('cancel') })
   const selectSession = (s: Session | null) => { activations.current++; void driver.current?.close(); driver.current = null; setProbe(null); setProgress(''); setConfirmed(false); setBundles([]); setBundleId(''); setSession(s); state.current = s; if (s) void refresh() }
   const serialSupported = GatewaySerial.supported()
-  return { station, accountId, busy, loading, refresh, enabled, canOperate, error, readError, bundleError, session, recovery, storageWarning, act, request, name, setName, position, setPosition, sn, setSn, alive, ownCreated, setBundles, setSession, state, pondApi, activations, driver, setProbe, setConfirmed, setProgress, connect, probe, bundles, bundleId, setBundleId, confirmed, install, progress, change, canAddSensors, sensorHref, canMaintain, canCreate, sessions, createSession, stop, cancel, selectSession, serialSupported }
+  return { station, accountId, busy, loading, refresh, enabled, canOperate, error, readError, bundleError, session, recovery, storageWarning, act, request, name, setName, position, setPosition, sn, setSn, alive, ownCreated, setBundles, setSession, state, pondApi, activations, driver, setProbe, setConfirmed, setProgress, connect, probe, bundles, bundleId, setBundleId, confirmed, install, progress, change, canAddSensors, sensorHref, canMaintain, canCreate, sessions, createSession, stop, cancel, selectSession, serialSupported, portMissing }
 }
 
 function Onboarding(props: GatewayOnboardingProps) {
-  const { station, accountId, busy, loading, refresh, enabled, canOperate, error, readError, bundleError, session, recovery, storageWarning, act, request, name, setName, position, setPosition, sn, setSn, alive, ownCreated, setBundles, setSession, state, pondApi, activations, driver, setProbe, setConfirmed, setProgress, connect, probe, bundles, bundleId, setBundleId, confirmed, install, progress, change, canAddSensors, sensorHref, canMaintain, sessions } = useGatewayOnboarding(props)
+  const { station, accountId, busy, loading, refresh, enabled, canOperate, error, readError, bundleError, session, recovery, storageWarning, act, request, name, setName, position, setPosition, sn, setSn, alive, ownCreated, setBundles, setSession, state, pondApi, activations, driver, setProbe, setConfirmed, setProgress, connect, probe, bundles, bundleId, setBundleId, confirmed, install, progress, change, canAddSensors, sensorHref, canMaintain, sessions, portMissing } = useGatewayOnboarding(props)
   return <section className="page-section gateway-onboarding">
     <PageHeader title="新增网关接入" description={`${station?.name ?? '请先选择基地'}：连接一次 USB，后台引导安装；完成一次初始化后，新增探头配置可通过网络下发。`} actions={<Button disabled={busy || loading} onClick={() => void refresh()}>刷新进度</Button>} />
     {!enabled&&!canOperate&&<p className="boundary-note">当前仅可查看接入记录</p>}
     {loading && <p role="status">正在读取接入会话…</p>}
-    {error && <p role="alert" className="form-error">{error}</p>}{readError && <p role="alert" className="form-error">{readError}</p>}
+    {error && !portMissing && <p role="alert" className="form-error">{error}</p>}{readError && <p role="alert" className="form-error">{readError}</p>}
     {bundleError&&session&&!final.has(session.phase)&&<p role="status">{bundleError}</p>}
     {recovery.error&&<p role="alert">{recovery.error}</p>}{storageWarning&&<p role="status">{storageWarning}</p>}
     {recovery.pending&&<p role="status">上次创建结果待确认，资料已锁定。确认原请求不会重复创建，也不会自动安装盒子程序。</p>}
@@ -288,8 +293,10 @@ function Onboarding(props: GatewayOnboardingProps) {
       {busy && <Button onClick={() => { activations.current++; const serial=driver.current;driver.current=null;void serial?.close();setProbe(null);setConfirmed(false); setProgress('现场操作正在停止；保留本次会话后可继续。') }}>停止现场操作</Button>}
       {!final.has(session.phase) && session.phase !== 'CANCEL_PENDING' && <><details open={session.phase !== 'WAITING_DEVICE'}><summary>{session.phase === 'WAITING_DEVICE' ? '长时间未上线？检查连接或继续原安装' : '首次初始化操作'}</summary>
         <p>为新盒子准备供电、SIM 和 4G 天线。选择串口前关闭 Thonny 的设备连接；检测会短暂停止盒子当前程序。</p>
+        {GatewaySerial.supported() && !probe && <SerialPortHint />}
         <Button disabled={busy || !canOperate || !GatewaySerial.supported()} onClick={connect}>连接并检测盒子</Button>
         {GatewaySerial.supported() && !probe && ['DRAFT', 'DETECTED'].includes(session.phase) && <p>点击后，请在 Chrome 的设备选择窗口中选中盒子串口，再点击“连接”。没有看到窗口时可退出浏览器全屏检查；此时无需重新创建档案。</p>}
+        {portMissing && <SerialPortTroubleshoot onRetry={connect} disabled={busy || !canOperate} />}
         {!GatewaySerial.supported() && <p>当前浏览器不支持设备串口，请使用桌面 Chrome 打开后台。</p>}
         {probe && <p>已检测：ED1 V2，厂商固件 {probe.vendor_firmware}；剩余存储 {Math.floor(probe.free_bytes / 1024)} KiB。</p>}
         {session.phase==='DETECTED'&&!bundles.length&&!loading&&<p>暂无已核验的安装版本，请联系管理员</p>}

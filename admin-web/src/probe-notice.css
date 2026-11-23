@@ -18,6 +18,9 @@
 .probe-notice details > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-13); }
 .probe-notice code { display: block; margin-top: var(--sp-4); font-family: var(--font-mono); font-size: var(--fs-13); overflow-wrap: anywhere; word-break: break-all; }
 
+/* 选串口前的一句提示（加盒子向导与旧版技术接入页共用） */
+.serial-port-hint { margin: 0; color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
+
 @media (max-width: 640px) {
   .probe-notice { padding: var(--sp-12); }
 }
