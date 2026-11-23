@@ -233,6 +233,7 @@ def create_production_admin_app() -> FastAPI:
     phone_service = load_phone_runtime(
         repo=repository, connect_factory=connect, envelope=decryptor,
         clock=lambda: datetime.now(UTC),
+        require_mfa=False,  # 与下方 AdminSettings(require_login_mfa=False) 保持一致
     )
     if (screens_enabled or phone_service is not None) and not repository._rpc(
         "SELECT to_regprocedure('iam.station_scope_is_restricted(uuid)') IS NOT NULL"

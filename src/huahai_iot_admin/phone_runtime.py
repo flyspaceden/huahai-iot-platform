@@ -151,7 +151,7 @@ class AliyunSmsSender:
             raise error from exc
 
 
-def load_phone_runtime(*, repo, connect_factory, envelope, clock, config_path=None):
+def load_phone_runtime(*, repo, connect_factory, envelope, clock, config_path=None, require_mfa=True):
     """Explicit protected file opt-in. Return None when provider is not configured."""
     path = config_path or os.environ.get("HUAHAI_PHONE_CONFIG_FILE")
     if not path:
@@ -173,4 +173,4 @@ def load_phone_runtime(*, repo, connect_factory, envelope, clock, config_path=No
     sender = AliyunSmsSender(**config["aliyun"])
     otp = PhoneAuthService(PostgresPhoneStore(connect_factory), sender, secret)
     identity = PostgresPhoneIdentityStore(connect_factory, envelope, repo)
-    return PhoneIamService(repo, identity, otp, clock)
+    return PhoneIamService(repo, identity, otp, clock, require_mfa=require_mfa)

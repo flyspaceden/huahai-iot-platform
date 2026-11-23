@@ -21,7 +21,7 @@ class Sender:
         self.code = kwargs["code"]
 
 
-def env(*, require_mfa, role=SystemRole.VIEWER, orgs=("company",)):
+def env(*, require_mfa, role=SystemRole.VIEWER, orgs=("company",), enrolled=False):
     def clock():
         return datetime.now(UTC)
 
@@ -35,6 +35,8 @@ def env(*, require_mfa, role=SystemRole.VIEWER, orgs=("company",)):
         frozenset({role}),
         organization_scopes=frozenset(orgs),
         status=UserStatus.ACTIVE,
+        mfa_enabled=enrolled,
+        totp_secret="JBSWY3DPEHPK3PXP" if enrolled else None,
     )
     repo = InMemoryAdminRepository(users=[user])
     repo._change_requests["request"] = SimpleNamespace(
@@ -128,3 +130,14 @@ def test_sms_login_unchanged_when_mfa_on():
         result = sms_login(client, sender)
         assert result.status_code == 403
         assert "PHONE_PLATFORM_REVIEW_REQUIRED" in result.text
+
+
+def test_sms_login_enrolled_high_role_gets_mfa_challenge_when_mfa_on():
+    client, repo, sender, _ = env(require_mfa=True, role=SystemRole.ORG_ADMIN, enrolled=True)
+    with client:
+        result = sms_login(client, sender)
+        assert result.status_code == 200, result.text
+        assert result.json()["data"]["status"] == "MFA_REQUIRED"
+        assert client.cookies.get("__Host-huai_admin_mfa")
+        assert not client.cookies.get("__Host-huai_admin_session")
+        assert not repo._sessions
