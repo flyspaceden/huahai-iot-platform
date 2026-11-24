@@ -5,7 +5,7 @@ import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
-export type AdminPage = 'permissions' | 'roles' | 'people' | 'ponds' | 'devices' | 'add-box' | 'add-probe' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
+export type AdminPage = 'permissions' | 'roles' | 'people' | 'company-settings' | 'ponds' | 'devices' | 'add-box' | 'add-probe' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
 
 export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'review' | 'data' | 'people' | 'system'
 /**
@@ -26,7 +26,7 @@ export const adminNavGroups: AdminNavGroup[] = [
   },
   { group: '审核', icon: 'review', entries: [['approvals', '待审批'], ['advice', '建议审核']] },
   { group: '数据', icon: 'data', entries: [['telemetry', '实时与历史遥测'], ['corrections', '遥测更正申请'], ['ingress', '接入消息与拒绝'], ['protocol', '协议指标与变更']] },
-  { group: '人员与公司', icon: 'people', entries: [['people', '人员'], ['organizations', '公司管理'], ['roles', '职责设置']] },
+  { group: '人员与公司', icon: 'people', entries: [['people', '人员'], ['company-settings', '公司设置'], ['organizations', '公司管理'], ['roles', '职责设置']] },
   // 旧版账号管理：人员高级设置、后台登录账号只给平台超级管理员，日常管人走“人员”与“职责设置”
   {
     group: '系统', icon: 'system',
@@ -56,7 +56,7 @@ const pageReadPaths: Partial<Record<AdminPage, string>> = {
   health: '/system/health', recovery: '/system/jobs', approvals: '/change-requests', advice: '/decision-advice', audit: '/audit-logs', permissions: '/function-permissions',
 }
 /** 农事侧页面（按公司读取，需公司成员身份）：只看是否允许进入后台，具体功能由业务服务按公司权限判断。 */
-export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'alerts', 'alert-settings']
+export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'company-settings', 'alerts', 'alert-settings']
 /** 只给平台超级管理员的页面（设计稿 §6.6）：职责设置、旧版账号管理（人员高级设置、后台登录账号）。旧后台账号也看不到。 */
 export const platformOnlyPages: readonly AdminPage[] = ['roles', 'permissions', 'identity']
 /**
@@ -136,7 +136,19 @@ function autoKeys(page: AdminPage): ReadonlySet<string> {
   return new Set(group ? [group.group, ...(group.sub?.pages.includes(page) ? [subKey(group)] : [])] : [])
 }
 
-/** 菜单角标：例如 alerts = 进行中（无人认领）的预警数；0 或未知时不显示。 */
+/**
+ * 人员与公司菜单按“我能管谁”显示（§7.2）：不能管人的公司成员不显示“人员”，不是公司超级管理员不显示“公司设置”；
+ * 平台超级管理员照旧都显示。authority 为 null（还不知道）时“人员”照旧，“公司设置”不显示。
+ */
+export interface NavMemberAuthority { kind: 'SUPER_ADMIN' | 'STATION_MANAGER' | 'NONE'; pending_count: number }
+export function memberPageVisible(page: AdminPage, authority: NavMemberAuthority | null | undefined, platformAdmin: boolean): boolean {
+  if (platformAdmin) return true
+  if (page === 'people') return authority?.kind !== 'NONE'
+  if (page === 'company-settings') return authority?.kind === 'SUPER_ADMIN'
+  return true
+}
+
+/** 菜单角标：例如 alerts = 进行中（无人认领）的预警数、people = 待批准数；0 或未知时不显示。 */
 export type AdminNavBadges = Partial<Record<AdminPage, number | null>>
 const badgeText = (n: number) => (n > 99 ? '99+' : String(n))
 
@@ -161,7 +173,9 @@ const Chevron = ({ open }: { open: boolean }) => <svg className="admin-nav-chevr
  * 桌面默认展开；“收起导航”后为窄栏，只显示一级图标，点击或悬停弹出该组页面列表（键盘可达，Esc 关闭）。
  * ≤1100 始终窄栏；≤640 为抽屉。companyAccess：公司级页面（农事页面）入口按所选公司的权限显示。
  */
-export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges, companyAccess, userId, platformAdmin = false }: { companyAccess?: FunctionAccess
+export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges, companyAccess, userId, platformAdmin = false, memberAuthority }: { companyAccess?: FunctionAccess
+  /** 当前公司里“我能管谁”：决定“人员”“公司设置”是否显示。 */
+  memberAuthority?: NavMemberAuthority | null
   /** 平台超级管理员：显示“职责设置” */
   platformAdmin?: boolean
   /** 登录账号编号：侧栏收起与分组展开按账号记 */
@@ -211,7 +225,7 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
   }, [mobileOpen])
   // 离开窄栏（固定展开或打开抽屉）时收掉弹出
   useEffect(() => { if (expanded) setFlyout(null) }, [expanded])
-  const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && adminPageAllowed(key, companyAccess && farmSidePages.includes(key) ? companyAccess : access, platformAdmin)) })).filter(group => group.entries.length) : []
+  const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && memberPageVisible(key, memberAuthority, platformAdmin) && adminPageAllowed(key, companyAccess && farmSidePages.includes(key) ? companyAccess : access, platformAdmin)) })).filter(group => group.entries.length) : []
   const current = groups.find(group => group.entries.some(([key]) => key === page))
   // 当前页所在分组（含三级）自动展开，不写进本机记录；换页时换成新页所在的组。用户点标题后以用户的为准。
   const [auto, setAuto] = useState<ReadonlySet<string>>(() => autoKeys(page))
@@ -241,10 +255,12 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
 
   const entry = (key: AdminPage, label: string, inSub: boolean, afterSelect?: () => void) => {
     const badge = badges?.[key]
-    const named = badge ? `${label}（${badge} 条进行中）` : label
+    // 人员旁是“待批准 N”，其他页是进行中的条数
+    const pending = key === 'people'
+    const named = badge ? pending ? `${label}（待批准 ${badge}）` : `${label}（${badge} 条进行中）` : label
     const hint = inSub ? adminNavHints[key] : undefined
     const legacy = legacyNavPages.includes(key)
-    const content = <><span className="admin-nav-label">{label}{legacy && <span className="admin-nav-tag">旧版</span>}{hint && <span className="admin-nav-hint">{hint}</span>}</span>{badge ? <span className="admin-nav-badge" aria-hidden="true">{badgeText(badge)}</span> : null}</>
+    const content = <><span className="admin-nav-label">{label}{legacy && <span className="admin-nav-tag">旧版</span>}{hint && <span className="admin-nav-hint">{hint}</span>}</span>{badge ? <span className={cx('admin-nav-badge', pending && 'admin-nav-badge--pending')} aria-hidden="true">{pending ? `待批准 ${badgeText(badge)}` : badgeText(badge)}</span> : null}</>
     const className = cx('admin-nav-entry', inSub && 'admin-nav-entry--sub', page === key && 'active')
     return onSelect
       ? <button type="button" className={className} aria-label={named} title={named} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => { if (mobileOpen) closeMobile(false); afterSelect?.(); onSelect(key) }}>{content}</button>

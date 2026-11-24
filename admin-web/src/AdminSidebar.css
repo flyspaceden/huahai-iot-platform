@@ -101,6 +101,7 @@
   border-radius: var(--r-pill); background: var(--crit); color: var(--on-accent);
   font-size: var(--fs-12); font-weight: var(--fw-semibold); line-height: var(--sp-20); text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.app-shell .admin-sidebar .admin-nav-badge--pending { box-shadow: inset 0 0 0 1px var(--warn); background: var(--warn-weak); color: var(--warn-ink); }
 .admin-sidebar .admin-nav-dot { flex-shrink: 0; width: var(--sp-8); height: var(--sp-8); border-radius: 50%; background: var(--crit); }
 
 /* —— 窄栏：只显示一级图标；点击 / 悬停弹出该组页面列表 —— */
