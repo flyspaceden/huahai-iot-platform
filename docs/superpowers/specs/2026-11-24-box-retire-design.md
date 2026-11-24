@@ -1,6 +1,6 @@
 # 设备中心：盒子“拆回 / 报废”设计（2026-11-24）
 
-状态：设计稿，未实施。基线 `claude/tile-labels` HEAD f91f54d（= 线上后端）。
+状态：用户已确认（2026-11-24，全部默认采纳）；已在 `claude/tile-labels` 实现，未部署。实现与本稿的差异见文末“实现备注”。基线 `claude/tile-labels` HEAD f91f54d（= 线上后端）。
 依据：`old-box-tiles-findings.md`（旧盒读数块调查）+ 本次对生产库的只读查询（只 SELECT / `pg_get_functiondef`）。
 标“代码推断”的结论没有在生产执行过，实施时在测试库验证。
 
@@ -174,3 +174,12 @@ KPI 不计入报废。`can_move` 对 SCRAPPED 为 false。新增 `can_retire`，
 - 不改小程序。
 - 不做“撤销报废”界面。
 - 不改读数块标签（另一个任务）。
+
+## 12. 实现备注（2026-11-24）
+
+- 接口拆成两个：`POST …/collection/gateways/{id}/detachments`（拆回）与 `…/scraps`（报废），请求体相同（实际时间、原因、版本），路由权限都映射到 `collection.deploy`。
+- 报废隔离按属主拆成两段：`iot.quarantine_scrapped_gateway`（属主 `huahai_admin_rpc_owner`，只做 ACTIVE→QUARANTINED）与
+  `farm.collection_scrap_gateway`（属主 `huahai_farm_iot_read_owner`，核对本事务刚写入的本公司报废变更后才调用前者），两个属主都是 NOLOGIN、无成员，不新增表授权。
+- 设备中心行另给 `station_id`（不在塘里的盒子取其所属基地），“装到塘”只列该基地的塘。
+- 第 9 节待确认项已由用户全部按默认确认；旧盒 365aab14 上线后经应用报废，时间 2026-11-21 14:13。
+
