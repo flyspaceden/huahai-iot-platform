@@ -13,25 +13,26 @@ def test_health_grant_and_ingest_read_mapping_keep_global_evidence_closed(http_e
     platform, viewer = clients["platform"], clients["viewer"]
     path = P + f"/organizations/{LOCAL_IDS['organization_id']}/users/{uid}/function-permissions"
 
-    def grant(telemetry, audit):
+    def grant(telemetry):
+        # 审计码（audit:*）已是平台专属，不再授给公司内人员；接入消息与拒绝列表都挂 telemetry:read
         version = platform.get(path).json()["data"]["version"]
         response = platform.put(path, json={
             "client_command_id": str(uuid4()), "expected_version": version,
             "surface_mode": "BACKEND_AND_SCREEN", "reason": "本地公司运营摘要权限",
             "grants": [{"permission_code": "system:read", "allowed": True},
-                       {"permission_code": "telemetry:read", "allowed": telemetry},
-                       {"permission_code": "audit:read", "allowed": audit}],
+                       {"permission_code": "telemetry:read", "allowed": telemetry}],
         })
         assert response.status_code == 200, response.text
 
-    grant(True, False)
+    grant(True)
     response = viewer.get(P + "/system/health")
     assert response.status_code == 200, response.text
     response = viewer.get(P + "/ingest/messages")
     assert response.status_code == 200, response.text
+    # 拒绝列表仍是平台全局证据：路由层放行后由接口的全局角色门禁拒绝
     assert viewer.get(P + "/ingest/rejections").status_code == 403
     assert viewer.get(P + "/me").json()["data"]["roles"] == ["VIEWER"]
-    grant(False, True)
+    grant(False)
     assert viewer.get(P + "/ingest/messages").status_code == 403
     assert viewer.get(P + "/ingest/rejections").status_code == 403
     with psycopg.connect((PRIVATE / "owner-dsn").read_text()) as connection:

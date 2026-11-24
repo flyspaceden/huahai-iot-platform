@@ -29,7 +29,7 @@ it('sms verify AUTHENTICATED calls onDone without mfa step', async () => {
  fireEvent.click(screen.getByText('获取短信验证码'));await screen.findByRole('status')
  fireEvent.change(screen.getByLabelText('短信验证码'),{target:{value:'123456'}})
  await act(async()=>{fireEvent.click(screen.getByText('验证并进入'))})
- expect(http.request).toHaveBeenLastCalledWith('/auth/sms/verify',{method:'POST',body:JSON.stringify({challenge_id:'c',code:'123456'})})
+ expect(http.request).toHaveBeenLastCalledWith('/auth/sms/verify',{method:'POST',body:JSON.stringify({challenge_id:'c',code:'123456',phone:'+8613800000000'})})
  expect(done).toHaveBeenCalledWith({userId:'boss',displayName:'张建国',roles:['ORG_ADMIN']})
  expect(document.body.textContent).not.toMatch(/验证器|恢复码/)
 })

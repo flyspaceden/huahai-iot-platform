@@ -58,26 +58,18 @@ def fixture_ids(response):
     return {row["event_id"] for row in response.json()["data"] if row["event_id"].startswith("fixture-")}
 
 
-@pytest.mark.parametrize("query", ["", "?organization_id=org-a"])
-def test_company_owner_without_explicit_grants_reads_only_own_company(audit_setup, query):
+@pytest.mark.parametrize("name", ["owner", "multi"])
+def test_company_owner_no_longer_reads_audit_logs(audit_setup, name):
+    """审计查看（audit:*）自第三期起只给平台：公司超级管理员也不再自动有，本公司、汇总都拒绝。"""
     app, repo, _, functions = audit_setup
-    owner = repo.get_user("owner")
-    effective = functions.effective(owner, "org-a")
+    effective = functions.effective(repo.get_user(name), "org-a")
     assert effective["is_company_permission_owner"] and not effective["grants"]
-    assert "audit:read" in effective["effective_permissions"]
-    with login(app, "owner") as client:
-        assert fixture_ids(client.get("/api/iot/admin/v1/audit-logs" + query)) == {"fixture-a"}
-    assert repo.get_user("owner").roles == frozenset({SystemRole.ORG_ADMIN})
-    assert not repo.get_user("owner").has_global_read_scope
-
-
-def test_one_company_owner_does_not_unlock_other_company_in_aggregate(audit_setup):
-    app, _, _, _ = audit_setup
-    with login(app, "multi") as client:
-        assert fixture_ids(client.get("/api/iot/admin/v1/audit-logs")) == {"fixture-a"}
-        response = client.get("/api/iot/admin/v1/audit-logs?organization_id=org-b")
-        assert response.status_code == 403
-        assert response.json()["error"]["reason_code"] == "FUNCTION_FORBIDDEN"
+    assert "audit:read" not in effective["effective_permissions"]
+    with login(app, name) as client:
+        for query in ("", "?organization_id=org-a"):
+            response = client.get("/api/iot/admin/v1/audit-logs" + query)
+            assert response.status_code == 403
+            assert response.json()["error"]["reason_code"] == "FUNCTION_FORBIDDEN"
 
 
 def test_owner_cross_company_and_unauthenticated_requests_stay_denied(audit_setup):
@@ -88,16 +80,6 @@ def test_owner_cross_company_and_unauthenticated_requests_stay_denied(audit_setu
         assert response.json()["error"]["reason_code"] == "SCOPE_FORBIDDEN"
     with TestClient(app) as client:
         assert client.get("/api/iot/admin/v1/audit-logs").status_code == 401
-
-
-def test_removed_owner_appointment_is_rechecked_on_next_request(audit_setup):
-    app, _, store, _ = audit_setup
-    with login(app, "owner") as client:
-        assert fixture_ids(client.get("/api/iot/admin/v1/audit-logs")) == {"fixture-a"}
-        store.owners.clear()
-        response = client.get("/api/iot/admin/v1/audit-logs")
-        assert response.status_code == 403
-        assert response.json()["error"]["reason_code"] == "FUNCTION_FORBIDDEN"
 
 
 @pytest.mark.parametrize("name", ["member", "legacy"])
@@ -120,20 +102,16 @@ def test_ordinary_explicit_audit_grant_keeps_company_and_global_event_boundary(a
         assert fixture_ids(client.get("/api/iot/admin/v1/audit-logs")) == {"fixture-a"}
 
 
-@pytest.mark.parametrize("name, expected", [
-    ("owner", {"fixture-a", "fixture-a-1", "fixture-a-2"}),
-    ("member", {"fixture-a-1"}),
-])
-def test_company_owner_bypasses_only_own_legacy_station_limit(audit_setup, name, expected):
+def test_explicit_audit_grant_keeps_legacy_station_limit(audit_setup):
     app, repo, store, _ = audit_setup
+    name, expected = "member", {"fixture-a-1"}
     repo._users[name] = replace(repo.get_user(name), station_scopes=frozenset({"station-1"}),
                                 station_scope_restricted=True)
-    if name == "member":
-        store.values[(name, "org-a")] = {
-            "user_id": name, "organization_id": "org-a", "version": 1,
-            "surface_mode": "BACKEND_AND_SCREEN",
-            "grants": [{"permission_code": "audit:read", "allowed": True}],
-        }
+    store.values[(name, "org-a")] = {
+        "user_id": name, "organization_id": "org-a", "version": 1,
+        "surface_mode": "BACKEND_AND_SCREEN",
+        "grants": [{"permission_code": "audit:read", "allowed": True}],
+    }
     for event_id, org, station in [("fixture-a-1", "org-a", "station-1"),
                                     ("fixture-a-2", "org-a", "station-2"),
                                     ("fixture-b-1", "org-b", "station-1")]:
@@ -142,29 +120,6 @@ def test_company_owner_bypasses_only_own_legacy_station_limit(audit_setup, name,
     with login(app, name) as client:
         assert fixture_ids(client.get("/api/iot/admin/v1/audit-logs")) == expected
         assert fixture_ids(client.get("/api/iot/admin/v1/audit-logs?station_id=station-1")) == {"fixture-a-1"}
-
-
-def test_large_audit_list_does_not_repeat_company_full_access_lookup(audit_setup, monkeypatch):
-    from huahai_iot_admin import permission_context
-
-    app, repo, _, _ = audit_setup
-    repo._users["owner"] = replace(repo.get_user("owner"), station_scopes=frozenset({"station-1"}))
-    for index in range(200):
-        repo.record_security_event(SecurityAuditEvent("fixture-many-" + str(index), "fixture-trace", None,
-                                   "fixture.read", None, "SUCCESS", "OK", NOW, "org-a", "station-2"))
-    original = permission_context.has_company_full_access
-    lookups = []
-
-    def tracked(user, organization_id):
-        lookups.append(organization_id)
-        return original(user, organization_id)
-
-    monkeypatch.setattr(permission_context, "has_company_full_access", tracked)
-    with login(app, "owner") as client:
-        response = client.get("/api/iot/admin/v1/audit-logs?limit=200")
-        assert response.status_code == 200
-        assert len(response.json()["data"]) == 200
-    assert lookups == ["org-a"]
 
 
 def test_legacy_read_baseline_without_auditor_role_or_explicit_grant_is_unchanged(audit_setup):

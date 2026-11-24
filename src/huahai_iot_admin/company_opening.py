@@ -43,15 +43,21 @@ _ERRORS: dict[str, tuple[int, str]] = {
 }
 
 
+def phone_login_number(login_name: str) -> str | None:
+    """登录名是中国大陆手机号（可带 +86、空格、横线）时返回规范化手机号（+86…）；否则返回 None。"""
+    compact = re.sub(r"[\s-]", "", login_name)
+    if not _PHONE_LOGIN.fullmatch(compact):
+        return None
+    return normalize_phone(compact)
+
+
 def phone_login_hash(login_name: str, phone_secret: bytes | None) -> str | None:
     """登录名是中国大陆手机号（可带 +86、空格、横线）时返回手机号摘要；否则返回 None。
     登录时按摘要查手机号身份（iam.phone_identities）找短信账号，换过手机号后新号对应、旧号不再对应。"""
     if phone_secret is None:
         return None
-    compact = re.sub(r"[\s-]", "", login_name)
-    if not _PHONE_LOGIN.fullmatch(compact):
-        return None
-    return hmac_phone_hash(phone_secret, compact)
+    phone = phone_login_number(login_name)
+    return None if phone is None else hmac_phone_hash(phone_secret, phone)
 
 
 class _Body(BaseModel):

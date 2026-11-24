@@ -104,7 +104,8 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
     if head in {"audit-logs", "audit-exports"}:
         return RoutePermission("audit:read" if read else "audit:export")
     if head == "ingest":
-        return RoutePermission("telemetry:read" if "messages" in parts else "audit:read")
+        # 接入消息与拒绝列表都按“查看接入消息与拒绝”（telemetry:read）；审计码只给平台。
+        return RoutePermission("telemetry:read")
     if head == "system":
         return RoutePermission("admin_job:read" if read and "jobs" in parts else "system:read" if read else "admin_job:create")
     return RoutePermission("UNREGISTERED_OPERATION")
