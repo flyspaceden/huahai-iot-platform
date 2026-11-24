@@ -176,3 +176,9 @@
 - 问题：设备中心探头的“最后数据时间 / 状态”借用所在盒子的时间，盒子上别的探头有数时，从没出过数的探头（线上 07ffd967 地址 6 气象站）也显示“正常”，不出“查看为什么没数据”。
 - 修复：探头只认当前所在盒子 + 配置设备编号上、这次安装与盒子这次部署开始之后的读数（冻结了别的已解析实物编号的不算，编号按 UUID 归一比较）；没有 → “从未收到数据”；不回退盒子心跳。盒子行不变。分支 `claude/farm-redesign`，报告 `.superpowers/sdd/ALERT_AND_UI_REDESIGN_PLAN_20261118/probe-status-report.md`。
 - 迁移 `sql/baseline/next/009_farm_device_probe_last_data.sql`（含 `rollback/`）：只新建一个只读函数，**尚未执行**。新代码启动核对该函数，`huahai-iot-admin` 主进程与全部 farm worker 在 009 执行前起不来：先 009 再切代码，回退先切代码再跑 down。步骤见 `docs/DEPLOYMENT.md` §10.6。
+
+## 八、工作台读数卡片可读标签（2026-11-24，未部署）
+
+- 问题：工作台卡片显示“盒子后 8 位 / 通道 xxx”；线上探头配置里 template_id 多为 UUID、无 model_name。
+- 修复：`/overview` 读数补 `gateway_name` 与 `point_name`（`<型号> · 地址N`，同塘读数来自多个盒子时前缀盒子名）；型号按 template_id 查模板目录最新版本，设备中心同步使用。
+- 迁移 `sql/baseline/next/024_farm_sensor_template_model_names.sql`（含 `rollback/`）：只新建一个只读函数，**尚未在线上执行**。新代码启动核对该函数：先 010 再切代码，回退先切代码再跑 down。步骤见 `docs/DEPLOYMENT.md` §10.7。

@@ -321,6 +321,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.alert_test_sms_used(timestamp with time zone,timestamp with time zone)",
             # 迁移 next/009：设备中心探头按自己的通道算数据状态
             "farm.device_probe_last_data(uuid[])",
+            # 迁移 next/024：探头型号可读名
+            "farm.sensor_template_model_names(text[])",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "

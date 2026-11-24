@@ -1347,6 +1347,36 @@ done
 - 只回代码不回数据库：旧代码不调用 022 的函数，但**已建的大屏幕账号照样能用账号密码登录、只能进大屏**（它们是普通的只大屏电脑账号），只是没有页面管理；要让它们停下就执行 022 回退。
   “只看大屏”的成员在旧代码下没有本机实测。只回数据库不回代码不行（新代码依赖 021 / 022）。
 
+## 10.13 探头型号可读名（2026-11-24）
+
+工作台读数卡片与设备中心里探头的型号原来直接显示 `template_id`（线上多数是 UUID）。新增只读函数按 template_id 取本公司已发布模板
+**最新版本**的 `model_name`，显示前去掉“使用说明书”和结尾的“(数字)”。
+
+- `sql/baseline/next/024_farm_sensor_template_model_names.sql`：新建 `farm.sensor_template_model_names(text[])`
+  （SECURITY DEFINER，属主 `huahai_farm_iot_read_owner`，只给 `huahai_farm_runtime` 执行，按 `farm.company()` 限定本公司）。
+  不改表、不动数据，可重复执行，不取表锁。属主对 `iot.sensor_template_versions` 的 SELECT 与只读策略由 065 已授予，无需新增授权。
+
+**顺序：010 → 切代码。** 新代码启动核对缺 `farm.sensor_template_model_names(text[])` 即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`），
+影响面同 §10.6（`huahai-iot-admin` 主进程与全部 farm worker）。现行 release 与 024 兼容，迁移可先于切代码执行。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
+  -f sql/baseline/next/024_farm_sensor_template_model_names.sql
+```
+
+执行后核对（以 huahai_owner），期望 `huahai_farm_iot_read_owner, t, t, f`：
+
+```sql
+SELECT r.rolname, p.prosecdef,
+       has_function_privilege('huahai_farm_runtime', p.oid, 'EXECUTE') AS runtime_exec,
+       has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec
+FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+WHERE p.oid = to_regprocedure('farm.sensor_template_model_names(text[])');
+```
+
+回退：先把 `huahai-iot-admin` 与全部 farm worker 切回不依赖 024 的 release 并确认已在旧 release 上运行，再执行
+`sql/baseline/next/rollback/024_farm_sensor_template_model_names_down.sql`（只删这个函数）。**绝不能先跑 down。**
+
 ## 11. 备份
 
 ```bash
