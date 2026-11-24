@@ -37,6 +37,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
 UP = ROOT / "sql/baseline/next/015_role_backend.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/015_role_backend_down.sql"
+UP_016 = ROOT / "sql/baseline/next/016_role_settings.sql"
+DOWN_016 = ROOT / "sql/baseline/next/rollback/016_role_settings_down.sql"
 ORG, STATION, UNIT = LOCAL_IDS["organization_id"], LOCAL_IDS["station_id"], LOCAL_IDS["unit_a_id"]
 PASSWORD_HASH = "$argon2id$test-only"
 ADD_BOX = "SELECT admin_rpc.gateway_onboarding_create_for_pond(%s,%s,'一号盒子','塘边',%s,%s,%s)"
@@ -475,3 +477,59 @@ def test_personal_adjustment_saved_on_farm_side_drives_backend_add_box():
         assert c.execute(permission, (farmer_account, ORG)).fetchone()[0] is True
         assert both_layers(c, equipment_token, equipment_account) == denied
         assert both_layers(c, farmer_token, farmer_account) == (True, True)
+
+
+def _role_events_as_platform(c, platform):
+    """平台超管真实会话 → authorize_request 拿本事务 capability → 以 huahai_admin_login 调修改记录。"""
+    token = session(c, platform)
+    c.execute("SET LOCAL session_replication_role=replica")
+    c.execute("DELETE FROM iam.request_capabilities WHERE backend_pid=pg_backend_pid()")
+    c.execute("SET LOCAL session_replication_role=origin")
+    c.execute("SET SESSION AUTHORIZATION huahai_admin_login")
+    try:
+        c.execute("SELECT iam.authorize_request(%s,'surface.backend.access',NULL,NULL)", (token,))
+        return c.execute("SELECT admin_rpc.list_role_default_events('FARMER',20)").fetchone()[0]
+    finally:
+        c.execute("RESET SESSION AUTHORIZATION")
+
+
+def test_rolling_back_only_015_or_only_016_keeps_the_other_working():
+    """015 与 016 都给定义者属主授了 farm.permission_items 的读权限：只回退其中一个，另一个照常可用；
+    015 回退也不能连带收走 179 已有的个人调整列级读权限。两个都回退后不留 015 / 016 的授权。"""
+    rpc_owner_reads = (
+        "SELECT has_table_privilege('huahai_admin_rpc_owner','farm.permission_items','SELECT'),"
+        "has_column_privilege('huahai_admin_rpc_owner','farm.member_permission_overrides',"
+        "'permission_code','SELECT')"
+    )
+    with tx() as c:
+        phone, _, _ = member(c, "EQUIPMENT")
+        account, _ = sms_login(c, phone)
+        platform = platform_admin(c)
+        c.execute(
+            "INSERT INTO farm.role_default_events(role_code,version,added,removed,actor) "
+            "VALUES('FARMER',1,ARRAY['add_box'],ARRAY['feed'],%s)",
+            (platform,),
+        )
+        permission = "SELECT iam.farm_member_permission(%s,%s,'gateway:create')"
+
+        # 只回退 016：成员影子账号的后台判定（015）照常
+        c.execute("SAVEPOINT only_016")
+        c.execute(strip(DOWN_016.read_text()))
+        assert c.execute(permission, (account, ORG)).fetchone()[0] is True
+        c.execute(strip(UP_016.read_text()))
+        c.execute("RELEASE SAVEPOINT only_016")
+
+        # 只回退 015：职责修改记录（016）照常，个人调整的列级读权限（179）还在
+        c.execute("SAVEPOINT only_015")
+        c.execute(strip(DOWN.read_text()))
+        events = _role_events_as_platform(c, platform)
+        assert [e["added"] for e in events["items"]][:1] == [["加盒子"]], events
+        assert c.execute(rpc_owner_reads).fetchone() == (True, True)
+        c.execute(strip(UP.read_text()))
+        c.execute("RELEASE SAVEPOINT only_015")
+        assert c.execute(permission, (account, ORG)).fetchone()[0] is True
+
+        # 按顺序都回退（016 → 015）：permission_items 读权限收回，179 的列级读权限保留
+        c.execute(strip(DOWN_016.read_text()))
+        c.execute(strip(DOWN.read_text()))
+        assert c.execute(rpc_owner_reads).fetchone() == (False, True)
