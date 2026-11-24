@@ -432,7 +432,7 @@ AS is_reviewer
             from .effective_permissions import COMPANY_WIDE_MESSAGE
 
             fail("SCOPE_FORBIDDEN", COMPANY_WIDE_MESSAGE, 403)
-        fail("SCOPE_FORBIDDEN", "当前账号没有这项操作权限，请联系公司最高负责人", 403)
+        fail("SCOPE_FORBIDDEN", "当前账号没有这项操作权限，请联系公司超级管理员", 403)
 
     def admin(self, structure=False):
         self.membership()
