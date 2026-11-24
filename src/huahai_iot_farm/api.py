@@ -55,6 +55,7 @@ from . import (
     weather,
 )
 from . import models as m
+from . import login_records
 from .repository import can_review_records, FarmError, authorize_command_receipt, digest, effective_photo, fail, items, serializable
 from .service import FarmService
 
@@ -440,6 +441,7 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             )
             if row:
                 row["phone_masked"] = phone_binding.mask(row.pop("phone"))  # 小程序“我的账号”显示
+                row["login_alert_count"] = login_records.alert_count(tx)  # 没看过的新电脑登录（迁移 020）
             return row
 
         return run(request, None, get)
@@ -2691,6 +2693,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     from .qr_login import install as install_qr_login
 
     install_qr_login(router, service, result)
+    from .login_records import install as install_login_records
+
+    install_login_records(router, service, result)
     app.include_router(router)
     app.state.farm_service = service
     return app

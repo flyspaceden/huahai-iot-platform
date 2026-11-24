@@ -346,7 +346,7 @@ def install_qr_login_routes(
         if old:
             repo.revoke_session(token_hash(old), clock())
         # 挑战 Cookie 留到自然过期：同一挑战再查返回 EXPIRED（接口约定），已用的挑战不会再发会话
-        response = finish_login(request, user)
+        response = finish_login(request, user, method="QR")
         record_event(
             request,
             action="auth.qr.login",

@@ -654,13 +654,22 @@ def create_admin_app(
         )
         return session, raw_token, csrf_token
 
+    from .login_records import LoginRecorder
+
+    # 电脑登录记录与设备 Cookie（迁移 020）：每次签发会话后写一条，method 为 QR / SMS / PASSWORD
+    login_recorder = LoginRecorder(repo, current_settings)
+
+    def set_device_cookie(request: Request, response: Response) -> None:
+        login_recorder.set_cookie(request, response)
+
     def issue_session(
-        request: Request, user: AdminUser, *, mfa_assurance: bool
+        request: Request, user: AdminUser, *, mfa_assurance: bool, method: str
     ) -> tuple[AdminSession, str, str]:
         session, raw_token, csrf_token = build_session(request, user, mfa_assurance=mfa_assurance)
         repo.create_session(session)
         if function_permission_service is not None and hasattr(repo, "bind_session_context"):
             repo.bind_session_context(token_hash(raw_token))
+        login_recorder.record(request, raw_token, method)
         record_event(
             request,
             action="auth.session.create",
@@ -1131,6 +1140,7 @@ def create_admin_app(
             request,
             user,
             mfa_assurance=not current_settings.require_login_mfa,
+            method="PASSWORD",
         )
         response = _success(
             request,
@@ -1141,6 +1151,7 @@ def create_admin_app(
             },
         )
         set_session_cookie(response, raw_token)
+        set_device_cookie(request, response)
         return response
 
     @app.post(f"{API_PREFIX}/auth/mfa/verify")
@@ -1228,7 +1239,10 @@ def create_admin_app(
             )
             raise AdminApiError(401, "AUTH_MFA_CHALLENGE_INVALID", "The MFA challenge is invalid.")
         repo.clear_login_failures(throttle_key)
-        _session, raw_token, csrf_token = issue_session(request, completed_user, mfa_assurance=True)
+        # 验证器步骤已不在任何登录流程里（§6.4，开关关着）；仍走到这里时按密码登录记
+        _session, raw_token, csrf_token = issue_session(
+            request, completed_user, mfa_assurance=True, method="PASSWORD"
+        )
         response = _success(
             request,
             {
@@ -1245,6 +1259,7 @@ def create_admin_app(
             samesite="strict",
         )
         set_session_cookie(response, raw_token)
+        set_device_cookie(request, response)
         return response
 
     @app.post(f"{API_PREFIX}/auth/mfa/enroll/start")
@@ -1448,7 +1463,9 @@ def create_admin_app(
             httponly=True,
             samesite="strict",
         )
+        login_recorder.record(request, raw_token, "PASSWORD")
         set_session_cookie(response, raw_token)
+        set_device_cookie(request, response)
         return response
 
     @app.post(f"{API_PREFIX}/auth/refresh")
@@ -1623,6 +1640,8 @@ def create_admin_app(
                 "mfa_assurance": principal.session.mfa_assurance,
                 # 短信账号可不输旧密码设置登录密码（不暴露登录名本身）。
                 "password_settable": is_sms_login_name(principal.user.login_name),
+                # 关联了人的账号显示这个人的脱敏手机号（迁移 020）；平台超管等没有关联的人为 null
+                "phone_masked": login_recorder.phone_masked(principal.raw_token),
                 "session_absolute_expires_at": principal.session.absolute_expires_at.isoformat(),
             },
         )
@@ -2287,7 +2306,8 @@ def create_admin_app(
         app, service=phone_service, repo=repo, settings=current_settings, clock=clock,
         require_session=require_session, success=_success, api_error=AdminApiError,
         issue_session=issue_session, set_session_cookie=set_session_cookie,
-        set_mfa_cookie=set_mfa_cookie, configured_user_json=configured_user_json,
+        set_device_cookie=set_device_cookie, set_mfa_cookie=set_mfa_cookie,
+        configured_user_json=configured_user_json,
         record_event=record_event, iam_command=iam_command,
     )
     from .qr_login import install_qr_login_routes
@@ -2297,6 +2317,13 @@ def create_admin_app(
         app, repo=repo, phone_service=phone_service, settings=current_settings, clock=clock,
         success=_success, api_error=AdminApiError, record_event=record_event,
         finish_login=finish_login, code_generator=qr_code_generator,
+    )
+    from .login_records import install_login_record_routes
+
+    install_login_record_routes(
+        app, repo=repo, clock=clock, authenticated_dependency=authenticated_dependency,
+        write_dependency=write_dependency, success=_success, api_error=AdminApiError,
+        record_event=record_event,
     )
     install_company_opening_routes(
         app, repository=repo, settings=current_settings, phone_secret=phone_secret, clock=clock,

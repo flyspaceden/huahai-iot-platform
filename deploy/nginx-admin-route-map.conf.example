@@ -206,6 +206,9 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     # 电脑后台微信扫码登录（迁移 017）：匿名创建 / 轮询，后端按 IP 限流
     "~^POST:/api/iot/admin/v1/auth/qr/challenges$" 1;
     "~^GET:/api/iot/admin/v1/auth/qr/challenges/[A-Za-z0-9_.:-]{1,128}$" 1;
+    # 电脑登录记录与退出其他电脑（迁移 020）
+    "~^GET:/api/iot/admin/v1/me/logins$" 1;
+    "~^POST:/api/iot/admin/v1/auth/sessions/revoke-others$" 1;
     "~^POST:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/screen-profile/publish$" 1;
     "~^POST:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-preview$" 1;
     "~^POST:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-publish$" 1;
