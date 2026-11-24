@@ -1,0 +1,266 @@
+"""办公室大屏幕账号（第六期 Task 2，迁移 022）。只测主流程与安全：
+超管建账号 → 账号密码登录电脑 → 只能进大屏、只看到所选基地、后台与农事接口都被拒、
+不在人员名单里；场长越界被拒、看不到全公司的账号；重设密码 / 改范围 / 停用后旧会话失效；
+重复登录名 409；迁移 022 来回执行一次。
+农事侧用小程序公司会话（huahai_farm_runtime），电脑侧用真实 /auth/login（huahai_admin_login），
+连本机任务专用测试库。"""
+
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from people_scene import data, error, owner, scene, standard_people  # noqa: F401
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.types.json import Jsonb
+
+ROOT = Path(__file__).resolve().parents[2]
+ADMIN, FARM = "/api/iot/admin/v1", "/api/iot/farm/v1"
+ORIGIN = "https://screen-accounts.test"
+PASSWORD = "Screen-pass-2026"
+
+
+def dsn_as(user):
+    parsed = conninfo_to_dict((ROOT / ".local/farm-dev/owner-dsn").read_text().strip())
+    parsed["user"] = user
+    return make_conninfo(**parsed)
+
+
+@pytest.fixture(scope="module")
+def admin_app(tmp_path_factory):
+    if not (ROOT / ".local/farm-dev/owner-dsn").exists():
+        pytest.skip("未起本机专用测试库（scripts/dev/live_test_db.sh up）")
+    from huahai_iot_admin.api import AdminSettings, create_admin_app
+    from huahai_iot_admin.function_permissions import (
+        PERMISSION_CATALOG,
+        ROLE_DEFAULTS,
+        FunctionPermissionService,
+    )
+    from huahai_iot_admin.postgres_repository import PostgresAdminRepository
+    from huahai_iot_farm.repository import PostgresFarmRepository
+    from huahai_iot_farm.service import FarmService
+
+    with owner() as c:
+        # 线上结构测试库只有表结构：补 VIEWER 等系统角色、权限目录与 VIEWER 基线
+        # （同 test_login_records_postgres）
+        c.execute(
+            "INSERT INTO iam.roles(role_code,name) VALUES('PLATFORM_SUPER_ADMIN','平台超级管理员'),"
+            "('ORG_ADMIN','组织管理员'),('VIEWER','只读用户') ON CONFLICT (role_code) DO NOTHING"
+        )
+        for item in PERMISSION_CATALOG:
+            resource, _, action = item["code"].partition(":")
+            c.execute(
+                "INSERT INTO iam.permissions(permission_code,resource,action,risk_level,"
+                "maker_checker_required) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                (item["code"], resource, action or "access", item["risk_level"],
+                 item["maker_checker_required"]),
+            )
+            c.execute(
+                "INSERT INTO iam.function_permission_catalog(permission_code,label,group_code,platform_only) "
+                "VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                (item["code"], item["label"], item["group"], item["platform_only"]),
+            )
+        c.execute(
+            "INSERT INTO iam.role_permissions(role_id,permission_id) SELECT r.role_id,p.permission_id "
+            "FROM iam.roles r,iam.permissions p WHERE r.role_code='VIEWER' AND p.permission_code=ANY(%s) "
+            "ON CONFLICT DO NOTHING",
+            (list(ROLE_DEFAULTS["VIEWER"]),),
+        )
+
+    def clock():
+        return datetime.now(UTC)
+
+    repo = PostgresAdminRepository(connect_factory=lambda: psycopg.connect(dsn_as("huahai_admin_login")))
+    farm_service = FarmService(
+        PostgresFarmRepository(
+            lambda: psycopg.connect((ROOT / ".local/farm-dev/runtime-dsn").read_text().strip())
+        ),
+        private_storage_root=tmp_path_factory.mktemp("farm"),
+        local_test_mode=True,
+    )
+    return create_admin_app(
+        repository=repo,
+        now=clock,
+        farm_service=farm_service,
+        settings=AdminSettings(
+            allowed_origins=frozenset({ORIGIN}), require_login_mfa=False, screens_enabled=True
+        ),
+        function_permission_service=FunctionPermissionService(repo, clock=clock, require_mfa=False),
+    )
+
+
+def computer(admin_app):
+    return TestClient(admin_app, base_url=ORIGIN, headers={"Origin": ORIGIN})
+
+
+def login(pc, login_name, password=PASSWORD):
+    response = pc.post(ADMIN + "/auth/login", json={"login_name": login_name, "password": password})
+    if response.status_code == 200:
+        body = response.json()["data"]
+        assert body["status"] == "AUTHENTICATED", body
+        pc.headers["X-CSRF-Token"] = body["csrf_token"]
+    return response.status_code
+
+
+def publish(*stations):
+    """直接写已发布的大屏状态（只看大屏的账号只在目录里看到已发布的大屏）。"""
+    with owner() as c:
+        for station in stations:
+            c.execute(
+                "INSERT INTO iot.screen_configuration_state(kind,target_id,station_id,version,state) "
+                "VALUES('station',%s,%s,1,%s) ON CONFLICT DO NOTHING",
+                (station, station, Jsonb({"screen": {
+                    "station_id": station, "slug": "s-" + station[:8], "status": "ACTIVE",
+                    "published_revision_id": str(uuid4())}})),
+            )
+
+
+def new_login():
+    return "screen_" + uuid4().hex[:12]
+
+
+def create(client, s, login_name, scope, name="东平大厅屏", password=PASSWORD):
+    return client.post(s.path("/screen-accounts"), json={
+        "name": name, "login_name": login_name, "password": password, "scope": scope})
+
+
+def test_super_admin_creates_screen_account_that_only_sees_chosen_station(scene, admin_app):  # noqa: F811
+    s = scene
+    standard_people(s)
+    boss = s.client("超管")
+    publish(s.ids.east, s.ids.west)
+    login_name = new_login()
+
+    assert error(create(boss, s, "sms_abcd", {"mode": "STATIONS", "station_ids": [s.ids.east]}), 422) == (
+        "LOGIN_NAME_INVALID")
+    assert error(create(boss, s, login_name, {"mode": "STATIONS", "station_ids": [s.ids.east]},
+                        password="short"), 422) == "PASSWORD_TOO_SHORT"
+    item = data(create(boss, s, login_name, {"mode": "STATIONS", "station_ids": [s.ids.east]}), 201)
+    assert item["name"] == "东平大厅屏" and item["login_name"] == login_name
+    assert item["scope"] == {"mode": "STATIONS", "station_ids": [s.ids.east], "label": "东平基地"}
+    assert (item["status"], item["last_login_at"], item["can_manage"]) == ("ACTIVE", None, True)
+    assert error(create(boss, s, login_name, {"mode": "ALL_COMPANY"}), 409) == "LOGIN_NAME_TAKEN"
+
+    with computer(admin_app) as pc:
+        assert login(pc, login_name) == 200
+        me = pc.get(ADMIN + "/me").json()["data"]
+        assert me["function_access"]["surface_mode"] == "SCREEN_ONLY"
+        assert "surface.backend.access" not in me["function_access"]["effective_permissions"]
+        screens = pc.get(ADMIN + "/screens")
+        assert screens.status_code == 200, screens.text
+        assert [row["station_id"] for row in screens.json()["data"]["items"]] == [s.ids.east]
+        # 后台与农事（人员、自己的大屏幕账号）接口一律拒绝
+        assert pc.get(ADMIN + "/stations").status_code == 403
+        assert pc.get(FARM + f"/organizations/{s.ids.org}/members").status_code == 403
+        assert pc.get(FARM + f"/organizations/{s.ids.org}/screen-accounts").status_code == 403
+
+    items = data(boss.get(s.path("/screen-accounts")))["items"]
+    assert [i["login_name"] for i in items] == [login_name] and items[0]["last_login_at"]
+    members = data(boss.get(s.path("/members")))
+    rows = members["items"] if isinstance(members, dict) else members
+    names = {row["display_name"] for row in rows}
+    assert "东平大厅屏" not in names and "超管" in names
+
+
+def test_station_manager_only_manages_own_station_accounts(scene):  # noqa: F811
+    s = scene
+    standard_people(s)
+    boss, east_manager = s.client("超管"), s.client("东平场长")
+
+    company_wide = data(create(boss, s, new_login(), {"mode": "ALL_COMPANY"}, name="总部大厅屏"), 201)
+    assert company_wide["scope"]["label"] == "全公司"
+    west = {"mode": "STATIONS", "station_ids": [s.ids.west]}
+    assert error(create(east_manager, s, new_login(), west), 403) == "SCOPE_OUTSIDE_STATION"
+    everywhere = {"mode": "ALL_COMPANY"}
+    assert error(create(east_manager, s, new_login(), everywhere), 403) == "SCOPE_OUTSIDE_STATION"
+    own = data(create(east_manager, s, new_login(), {"mode": "STATIONS", "station_ids": [s.ids.east]}), 201)
+
+    seen = [i["screen_account_id"] for i in data(east_manager.get(s.path("/screen-accounts")))["items"]]
+    assert seen == [own["screen_account_id"]]  # 看不到全公司的账号
+    path = s.path(f"/screen-accounts/{company_wide['screen_account_id']}")
+    assert error(east_manager.patch(path, json={"status": "SUSPENDED"}), 404) == "RESOURCE_NOT_FOUND"
+    own_path = s.path(f"/screen-accounts/{own['screen_account_id']}")
+    assert error(east_manager.patch(own_path, json={"scope": west}), 403) == "SCOPE_OUTSIDE_STATION"
+    assert error(s.client("东平养殖员").get(s.path("/screen-accounts")), 403) == "SCOPE_FORBIDDEN"
+
+    # 全公司的账号：本公司之后新建的基地自动能看
+    station = uuid4()
+    with owner() as c:
+        c.execute(
+            "INSERT INTO iot.stations(station_id,organization_id,station_code,name,station_type) "
+            "VALUES(%s,%s,%s,'南平基地','AQUACULTURE')",
+            (station, s.ids.org, "P6S-" + station.hex[:12]),
+        )
+        covered = c.execute(
+            "SELECT count(*) AS n FROM iam.user_station_scopes ss JOIN iam.screen_accounts a "
+            "ON a.admin_user_id=ss.user_id WHERE a.screen_account_id=%s AND ss.station_id=%s "
+            "AND ss.valid_until IS NULL",
+            (company_wide["screen_account_id"], station),
+        ).fetchone()["n"]
+    assert covered == 1
+
+
+def test_reset_password_scope_change_and_suspend_sign_the_screen_out(scene, admin_app):  # noqa: F811
+    s = scene
+    standard_people(s)
+    boss = s.client("超管")
+    login_name = new_login()
+    item = data(create(boss, s, login_name, {"mode": "STATIONS", "station_ids": [s.ids.east]}), 201)
+    path = s.path(f"/screen-accounts/{item['screen_account_id']}")
+
+    with computer(admin_app) as pc1, computer(admin_app) as pc2, computer(admin_app) as pc3:
+        assert login(pc1, login_name) == 200
+        data(boss.post(path + "/password", json={"password": "Another-pass-2026"}))
+        assert pc1.get(ADMIN + "/me").status_code == 401
+        assert login(pc2, login_name) == 401  # 旧密码不能再登录
+        assert login(pc2, login_name, "Another-pass-2026") == 200
+
+        changed = data(boss.patch(path, json={"scope": {"mode": "STATIONS", "station_ids": [s.ids.west]}}))
+        assert changed["scope"]["station_ids"] == [s.ids.west]
+        assert pc2.get(ADMIN + "/me").status_code == 401
+
+        assert login(pc3, login_name, "Another-pass-2026") == 200
+        renamed = data(boss.patch(path, json={"name": "西平大厅屏"}))
+        assert renamed["name"] == "西平大厅屏"
+        assert pc3.get(ADMIN + "/me").status_code == 200  # 改名称不让屏幕掉线
+        assert data(boss.patch(path, json={"status": "SUSPENDED"}))["status"] == "SUSPENDED"
+        assert pc3.get(ADMIN + "/me").status_code == 401
+        assert login(pc3, login_name, "Another-pass-2026") == 401
+        data(boss.patch(path, json={"status": "ACTIVE"}))
+        assert login(pc3, login_name, "Another-pass-2026") == 200
+
+
+def test_migration_022_round_trip():
+    owner_dsn = (ROOT / ".local/farm-dev/owner-dsn").read_text().strip()
+    info = conninfo_to_dict(owner_dsn)
+    assert info["host"] == "127.0.0.1" and info["port"] != "55801"
+    up = ROOT / "sql/baseline/next/022_screen_accounts.sql"
+    down = ROOT / "sql/baseline/next/rollback/022_screen_accounts_down.sql"
+
+    def run(path):
+        with psycopg.connect(owner_dsn, autocommit=True) as c:
+            c.execute(path.read_text())  # 文件自带 BEGIN / COMMIT
+
+    def present(c):
+        return c.execute(
+            "SELECT to_regclass('iam.screen_accounts') IS NOT NULL AS t, "
+            "to_regprocedure('farm.screen_account_create(text,text,text,text,uuid[])') IS NOT NULL AS f, "
+            "EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='screen_accounts_new_station') AS g"
+        ).fetchone()
+
+    with owner() as c:
+        accounts = [r["admin_user_id"] for r in c.execute("SELECT admin_user_id FROM iam.screen_accounts")]
+    run(down)
+    run(down)
+    with owner() as c:
+        assert present(c) == {"t": False, "f": False, "g": False}
+        if accounts:  # 回退后已建的大屏幕电脑账号停用、不能再登录
+            statuses = {r["status"] for r in c.execute(
+                "SELECT status FROM iam.admin_users WHERE user_id=ANY(%s)", (accounts,))}
+            assert statuses == {"DISABLED"}
+    run(up)
+    run(up)
+    with owner() as c:
+        assert present(c) == {"t": True, "f": True, "g": True}
