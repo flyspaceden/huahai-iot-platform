@@ -94,7 +94,7 @@ def test_farm_admin_proxy_adds_only_integrated_routes_and_preserves_legacy_map()
                     segment = "[A-Za-z0-9_-]+" if name == "slug" else UUID_PATTERN
                     pattern = pattern.replace("{" + name + "}", segment)
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 30
+    assert len(expected) == 28
     assert set(map_entries("huahai_farm_admin_route_allowed")) == expected
     assert "default $huahai_admin_route_allowed;" in (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     for hop in ("edge", "relay"):

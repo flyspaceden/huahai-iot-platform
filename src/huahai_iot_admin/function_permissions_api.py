@@ -1,33 +1,18 @@
-"""Company-scoped function-permission management; existing IAM session only."""
+"""Company-scoped station options for module reads; existing IAM session only.
 
-import re
+旧的按人功能权限读写接口（organizations/{id}/users/{id}/function-permissions）已删除（用户系统简化第五期）：
+后台权限改由成员职责与个人调整（农事侧 members/{id}/adjustments）决定。
+"""
+
 from uuid import UUID
 
 from fastapi import Query, Request
-from pydantic import BaseModel, ConfigDict, Field
 
 from .metadata_repository import MetadataRepositoryError
 from .permission_context import MODULE_READ_ACTIONS
 
 
-class Grant(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    permission_code: str = Field(min_length=1, max_length=128)
-    allowed: bool
-
-
-class FunctionGrants(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    client_command_id: UUID
-    expected_version: int = Field(ge=0, strict=True)
-    grants: list[Grant] = Field(max_length=200)
-    surface_mode: str = "BACKEND_AND_SCREEN"
-    reason: str = Field(min_length=1, max_length=2000)
-
-
-def install_function_permission_routes(
-    app, *, service, authenticated_dependency, write_dependency, success, api_error
-):
+def install_function_permission_routes(app, *, service, authenticated_dependency, success, api_error):
     prefix = "/api/iot/admin/v1"
 
     def reply(request, operation):
@@ -35,13 +20,6 @@ def install_function_permission_routes(
             return success(request, operation())
         except MetadataRepositoryError as error:
             raise api_error(error.status_code, error.reason_code, error.message) from error
-
-    def require_version(request, version):
-        supplied = request.headers.get("If-Match")
-        if supplied is not None:
-            matched = re.fullmatch(r'(?:W/)?(?:"([0-9]+)"|([0-9]+))', supplied.strip())
-            if matched is None or int(matched.group(1) or matched.group(2)) != version:
-                raise api_error(422, "VERSION_HEADER_MISMATCH", "If-Match与本次提交的版本不一致。")
 
     @app.get(prefix + "/resource-options/stations")
     def station_options(
@@ -88,32 +66,3 @@ def install_function_permission_routes(
             }
 
         return reply(request, read)
-
-    @app.get(prefix + "/organizations/{organization_id}/users/{user_id}/function-permissions")
-    def get_permissions(
-        request: Request, organization_id: UUID, user_id: UUID, principal=authenticated_dependency
-    ):
-        return reply(request, lambda: service.get(principal.user.user_id, str(user_id), str(organization_id)))
-
-    @app.put(prefix + "/organizations/{organization_id}/users/{user_id}/function-permissions")
-    def replace_permissions(
-        request: Request,
-        organization_id: UUID,
-        user_id: UUID,
-        body: FunctionGrants,
-        principal=write_dependency,
-    ):
-        require_version(request, body.expected_version)
-        return reply(
-            request,
-            lambda: service.replace(
-                principal.user.user_id,
-                str(user_id),
-                str(organization_id),
-                expected_version=body.expected_version,
-                grants=[item.model_dump() for item in body.grants],
-                surface_mode=body.surface_mode,
-                reason=body.reason,
-                command_id=str(body.client_command_id),
-            ),
-        )
