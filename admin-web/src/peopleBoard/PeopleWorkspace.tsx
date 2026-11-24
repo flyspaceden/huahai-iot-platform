@@ -34,8 +34,8 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
 
   const canReview = permissions.has('members.join_review')
   const canManage = permissions.has('members.update')
-  // 个人调整：只有公司超级管理员和进入公司的平台超级管理员
-  const canAdjust = platformAdmin || Boolean(bootstrap?.member.is_company_permission_owner) || bootstrap?.member.role_code === 'COMPANY_ADMIN'
+  // 个人调整：只有在任的公司超级管理员（有任命）和进入公司的平台超级管理员；职责记作 COMPANY_ADMIN 但没有任命的不算
+  const canAdjust = platformAdmin || Boolean(bootstrap?.member.is_company_permission_owner)
   const ponds = (bootstrap?.units ?? []).filter(u => u.status !== 'INACTIVE')
 
   const load = useCallback(async () => {
