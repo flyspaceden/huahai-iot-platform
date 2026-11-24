@@ -15,6 +15,8 @@ class RoutePermission:
 def route_permission(path: str, method: str, *, body: dict | None = None, query: dict | None = None) -> RoutePermission | None:
     """None is reserved for authentication and the caller's own session metadata."""
     if path.startswith("/api/iot/farm/v1/"):
+        # 含人员页“大屏幕”标签的 /organizations/{id}/screen-accounts（迁移 022）：管理要进后台，
+        # 只看大屏的账号（含大屏幕账号本身）一律拒绝；谁能管哪些账号由数据库函数再判定。
         return RoutePermission("surface.backend.access")
     relative = path.removeprefix(PREFIX)
     parts = [part for part in relative.split("/") if part and not part.startswith("{")]

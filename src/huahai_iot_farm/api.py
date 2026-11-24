@@ -2665,6 +2665,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     from .login_records import install as install_login_records
 
     install_login_records(router, service, result)
+    from .screen_accounts import install as install_screen_accounts
+
+    install_screen_accounts(router, run)  # 办公室大屏幕账号（迁移 022）
     app.include_router(router)
     app.state.farm_service = service
     return app
