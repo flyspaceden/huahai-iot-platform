@@ -16,7 +16,8 @@
 --   admin_rpc.get_function_permissions        CREATE OR REPLACE：派生时 grants 返回派生结果、inherit_role_permissions=false、
 --                                             role_derived=true，Python FunctionPermissionService._project 与 SQL 两层一致。
 --   admin_rpc.ensure_member_shadow_account(phone, phone_hash, password_hash)
---     短信登录 / 手机号 + 密码登录找不到手机号身份时调用（只授 huahai_admin_login，且要求 session_user 是它）：
+--     只在短信登录（验证码通过）找不到手机号身份时调用；手机号 + 密码登录不调用，只认已有账号
+--     （只授 huahai_admin_login，且要求 session_user 是它）：
 --     这个手机号的人（farm.business_users ACTIVE）在任一公司有 ACTIVE 成员关系、还没有关联账号 → 建影子账号
 --     （同 011 provision 的建账部分：sms_<摘要>、VIEWER、手机号身份 password_disabled=false、关联 linked_admin_user_id），
 --     并按成员关系补公司范围（ACTIVE 的开、非 ACTIVE 的结束）；已关联成员影子账号 → 只补齐公司范围；

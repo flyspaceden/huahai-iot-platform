@@ -410,9 +410,9 @@ def test_sms_verify_with_phone_provisions_member_account_over_http():
     # （真实库里此时即可进入，见上面 sms_login 的 status 断言）
     assert response.json()["data"]["status"] in {"AUTHENTICATED", "ONBOARDING_REQUIRED"}
     assert calls == ["+8613800138001"]
-    # 手机号 + 密码登录同样先按需开通（初始密码随机，所以仍是凭据无效）
-    repo._users.clear()
-    store.identities.clear()
+    # 手机号 + 密码登录只认已有账号：没有账号的成员照常 401 凭据无效，也不会因此开通账号
     response = client.post("/api/iot/admin/v1/auth/login",
-                           json={"login_name": "138 0013 8002", "password": "not-the-random-password"})
-    assert response.status_code == 401 and calls[-1] == "+8613800138002"
+                           json={"login_name": "138 0013 8002", "password": "some-password-123"})
+    assert response.status_code == 401
+    assert response.json()["error"]["reason_code"] == "AUTH_INVALID_CREDENTIALS"
+    assert calls == ["+8613800138001"] and otp.phone_hash("13800138002") not in store.identities

@@ -26,7 +26,7 @@ class PhoneIamService:
         return self.store.user_for_phone_hash(phone_hash)
 
     def ensure_member_account(self, phone):
-        """手机号还没有短信账号时（短信登录 / 手机号 + 密码登录前调用）：这个人在某公司是在用成员 →
+        """手机号还没有短信账号时（只在短信登录、验证码通过后调用）：这个人在某公司是在用成员 →
         按需建成员影子账号（初始密码随机、谁也不知道，本人短信登录后可自行设置），返回账号编号；
         不是在用成员、或当前存储不支持（内存演示）→ None，与改动前一样不能登录。"""
         ensure = getattr(self.store, "ensure_member_shadow_account", None)

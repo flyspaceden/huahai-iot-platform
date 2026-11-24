@@ -29,7 +29,6 @@ from .company_opening import (
     install_company_opening_routes,
     is_sms_login_name,
     phone_login_hash,
-    phone_login_number,
 )
 from .disease_demo_api import install_disease_demo_routes
 from .metadata_repository import MetadataRepositoryError, WriteCommand
@@ -1009,15 +1008,6 @@ def create_admin_app(
         remote_hint = request.client.host if request.client else "unknown"
         throttle_key = f"{actor_hint}:{remote_hint}"
         user = phone_service.user_for_phone_hash(phone_hash) if phone_hash and phone_service else None
-        ensure_member = getattr(phone_service, "ensure_member_account", None)
-        if user is None and phone_hash and ensure_member is not None:
-            # 在用成员第一次用手机号登录：按需建成员影子账号。
-            # 初始密码随机，本人短信登录设置密码后才能用密码登录。
-            try:
-                if ensure_member(phone_login_number(payload.login_name)):
-                    user = phone_service.user_for_phone_hash(phone_hash)
-            except MetadataRepositoryError:
-                user = None
         if user is not None and not is_sms_login_name(user.login_name):
             user = None
         via_phone = user is not None
