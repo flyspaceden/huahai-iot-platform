@@ -317,7 +317,7 @@ def _probe_last(row, probe_last):
     return max(times, default=None)
 
 
-def devices(tx, *, now=None, unit_id=None):
+def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
     company_wide = _company_wide(tx)
     can_report = REPORT in tx.permissions()
     now = now or datetime.now(UTC)
@@ -328,6 +328,14 @@ def devices(tx, *, now=None, unit_id=None):
         sensors = collection.equipment(tx, "SENSOR")["items"]
     else:
         gateways, sensors = _pond_equipment(tx, "GATEWAY"), _pond_equipment(tx, "SENSOR")
+    # 已报废的盒子（及仍记在它名下的探头）默认不列；include_scrapped=True 时列出并灰显，但不计入概况数字
+    scrapped = {
+        str(g["gateway_id"]) for g in gateways if (g.get("retirement") or {}).get("disposition") == "SCRAPPED"
+    }
+    scrapped_count = len(scrapped)
+    if not include_scrapped:
+        gateways = [g for g in gateways if str(g["gateway_id"]) not in scrapped]
+        sensors = [x for x in sensors if str(x["gateway_id"]) not in scrapped]
     # 按塘成员看得见的全部盒子（在按单塘筛选之前取）：待同步项只列这些盒子
     visible_gateways = None if company_wide else {str(g["equipment_id"]) for g in gateways}
     all_sensors = sensors  # 盒子的待同步项可能来自别的塘里的探头：按全部可见探头算
@@ -364,6 +372,7 @@ def devices(tx, *, now=None, unit_id=None):
         else:
             last_data = _probe_last(row, probe_last)
         status = _data_status(installed, last_data, now)
+        retired = row.get("retirement") if row["kind"] == "GATEWAY" else None
         items.append({
             "kind": row["kind"],
             "kind_label": "盒子" if row["kind"] == "GATEWAY" else "探头",
@@ -381,6 +390,13 @@ def devices(tx, *, now=None, unit_id=None):
             "open_orders": orders.get(row["equipment_id"], 0),
             "can_move": company_wide and row["kind"] == "GATEWAY"
             and "DEPLOY" in (row.get("allowed_actions") or []),
+            # 拆回 / 报废：与换塘同一权限；已报废的盒子没有这两个动作
+            "can_retire": company_wide and row["kind"] == "GATEWAY"
+            and "RETIRE" in (row.get("allowed_actions") or []),
+            # 拆回 / 报废状态 {disposition: DETACHED|SCRAPPED, label, occurred_at}；在塘或从没拆过为空
+            "retirement": {k: retired[k] for k in ("disposition", "label", "occurred_at")}
+            if retired else None,
+            "scrapped": str(row["gateway_id"]) in scrapped,
             # 换塘时原样带回，服务端据此拒绝基于过期信息的操作（按塘范围的成员不能换塘，不给）。
             "expected": row.get("expected") if company_wide else None,
             "can_report": can_report and (company_wide or installed),
@@ -390,10 +406,13 @@ def devices(tx, *, now=None, unit_id=None):
             **_pending_view(row, pending, all_pending, visible_gateways),
         })
     items.sort(key=lambda i: (
-        STATUS_ORDER[i["data_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"], i["name"] or "",
+        i["scrapped"], STATUS_ORDER[i["data_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"],
+        i["name"] or "",
     ))
-    summary = {key: sum(1 for i in items if i["data_status"] == key) for key in STATUS_LABELS}
-    summary["open_orders"] = sum(i["open_orders"] for i in items)
+    counted = [i for i in items if not i["scrapped"]]
+    summary = {key: sum(1 for i in counted if i["data_status"] == key) for key in STATUS_LABELS}
+    summary["open_orders"] = sum(i["open_orders"] for i in counted)
+    summary["scrapped"] = scrapped_count
     return {
         "items": items,
         "summary": summary,

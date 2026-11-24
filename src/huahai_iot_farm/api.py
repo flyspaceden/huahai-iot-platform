@@ -1404,8 +1404,10 @@ RETURNING *""",
         return response
 
     @router.get(ORG_PATH + "/device-board")
-    def device_board_list(request: Request, organization_id: UUID, unit_id: UUID | None = None):
-        return run(request, organization_id, lambda tx: device_board.devices(tx, unit_id=unit_id))
+    def device_board_list(request: Request, organization_id: UUID, unit_id: UUID | None = None,
+                          include_scrapped: bool = False):
+        return run(request, organization_id,
+                   lambda tx: device_board.devices(tx, unit_id=unit_id, include_scrapped=include_scrapped))
 
     @router.get(ORG_PATH + "/device-work-orders")
     def device_work_orders(request: Request, organization_id: UUID,

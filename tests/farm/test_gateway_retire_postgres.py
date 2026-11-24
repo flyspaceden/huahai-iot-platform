@@ -122,3 +122,29 @@ def test_retire_needs_the_same_permission_as_moving_a_box(collection_scene):  # 
         c.sql("SELECT auth_status FROM iot.gateways WHERE gateway_id=%s", (c.gateways[0],))[0]["auth_status"]
         == "ACTIVE"
     )
+
+
+def test_device_board_shows_detached_and_hides_scrapped_by_default(collection_scene):  # noqa: F811
+    from huahai_iot_farm import device_board
+
+    c = collection_scene
+    detached, scrapped = c.gateways
+    for gateway in c.gateways:
+        c.deploy(gateway)
+    _retire(c, detached, AT + timedelta(days=1))
+    _retire(c, scrapped, AT + timedelta(days=1), service.scrap)
+
+    def item(result, gateway):
+        return next((i for i in result["items"] if i["device_id"] == str(gateway)), None)
+
+    default = c.run(lambda tx: device_board.devices(tx))
+    shown = item(default, detached)
+    assert shown["retirement"]["label"] == "已拆回" and shown["installed"] is False
+    assert shown["can_move"] is True and shown["can_retire"] is True and shown["scrapped"] is False
+    assert item(default, scrapped) is None and default["summary"]["scrapped"] == 1
+    everything = c.run(lambda tx: device_board.devices(tx, include_scrapped=True))
+    hidden = item(everything, scrapped)
+    assert hidden["scrapped"] and hidden["retirement"]["label"] == "已报废"
+    assert hidden["can_move"] is False and hidden["can_retire"] is False
+    assert everything["items"][-1]["device_id"] == str(scrapped)  # 报废的排最后
+    assert everything["summary"]["NOT_INSTALLED"] == default["summary"]["NOT_INSTALLED"]  # 不计入概况
