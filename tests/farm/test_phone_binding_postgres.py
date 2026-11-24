@@ -271,6 +271,24 @@ def test_rebind_moves_wechat_and_logs_out_old(phone_app):
     assert person(second_wechat)["status"] == "DISABLED"
 
 
+def test_claim_and_rebind_use_submitted_wechat_nickname_as_name(phone_app):
+    """首登姓名一键填入微信昵称：认领 / 换绑后人员姓名改为这次提交的昵称（不再保留开通时填的姓名）。"""
+    app, sender = phone_app
+    phone = fresh_phone()
+    prebuilt, _ = prebuilt_person(phone, I["organization_id"], name="开通时填的名")
+    _, first_wechat, _ = new_wechat_user(app)
+    claimed = verify_phone(client_for(app, first_wechat), sender, phone, name="小明🌾")
+    assert claimed.status_code == 200, claimed.text
+    data = claimed.json()["data"]
+    assert data["display_name"] == "小明🌾" and data["session"]["user"]["display_name"] == "小明🌾"
+    assert person(prebuilt)["display_name"] == "小明🌾"
+    _, second_wechat, _ = new_wechat_user(app)
+    rebound = verify_phone(client_for(app, second_wechat), sender, phone, name="新手机上的昵称")
+    assert rebound.status_code == 200, rebound.text
+    assert rebound.json()["data"]["display_name"] == "新手机上的昵称"
+    assert person(prebuilt)["display_name"] == "新手机上的昵称"
+
+
 def test_merge_member_with_history_into_prebuilt(phone_app):
     app, sender = phone_app
     phone = fresh_phone()

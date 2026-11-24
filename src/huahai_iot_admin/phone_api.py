@@ -131,6 +131,19 @@ def install_phone_routes(
 
     def login_result(request, token, binding):
         user = call(available().complete, token, binding)
+        response = finish_login(request, user)
+        clear_cookie(response, onboarding_cookie)
+        record_event(
+            request,
+            action="auth.phone.login",
+            result="SUCCESS",
+            reason_code="PHONE_VERIFIED",
+            actor_hint=user.user_id,
+        )
+        return response
+
+    def finish_login(request, user):
+        """已证明身份的人：按与短信登录相同的规则签发电脑会话（或进入验证器步骤）。扫码登录共用。"""
         if settings.require_login_mfa and user.requires_mfa:
             if not user.mfa_enabled or not user.totp_secret:
                 raise api_error(403, "AUTH_MFA_NOT_ENROLLED", "请先完成二次验证绑定。")
@@ -157,14 +170,6 @@ def install_phone_routes(
                 request, {"status": "AUTHENTICATED", "csrf_token": csrf, "user": configured_user_json(user)}
             )
             set_session_cookie(response, raw_token)
-        clear_cookie(response, onboarding_cookie)
-        record_event(
-            request,
-            action="auth.phone.login",
-            result="SUCCESS",
-            reason_code="PHONE_VERIFIED",
-            actor_hint=user.user_id,
-        )
         return response
 
     @app.post(f"{PREFIX}/auth/sms/challenges")
@@ -341,3 +346,5 @@ def install_phone_routes(
         for name in (settings.session_cookie_name, settings.mfa_cookie_name, onboarding_cookie):
             clear_cookie(response, name)
         return response
+
+    return finish_login
