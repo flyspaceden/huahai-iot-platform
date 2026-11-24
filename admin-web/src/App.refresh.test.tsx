@@ -892,7 +892,7 @@ describe('API 快照刷新', () => {
     fireEvent.click(await screen.findByRole('button', { name: '我的账号' }))
     const account = await screen.findByRole('dialog', { name: '我的账号' })
     expect(within(account).queryByRole('button', { name: '修改' })).not.toBeInTheDocument()
-    fireEvent.click(await within(account).findByRole('button', { name: '设置' }))
+    fireEvent.click(await within(account).findByRole('button', { name: '设置新密码' }))
     fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'abcd1234' } })
     fireEvent.change(screen.getByLabelText('再次输入'), { target: { value: 'abcd1234' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置密码' })) })

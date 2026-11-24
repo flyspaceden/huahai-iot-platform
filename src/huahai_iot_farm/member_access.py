@@ -99,7 +99,7 @@ def replace_scopes(tx, membership_id, body):
 def replace_permissions(tx, membership_id, body):
     tx.require("members.permission_manage")
     if not tx.is_company_permission_owner():
-        fail("SCOPE_FORBIDDEN", "仅本公司最高权限负责人可管理成员功能权限", 403)
+        fail("SCOPE_FORBIDDEN", "仅本公司超级管理员可管理成员功能权限", 403)
     prior = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
     member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
     previous = permissions(tx, membership_id)
@@ -115,7 +115,7 @@ def replace_permissions(tx, membership_id, body):
     if any(grant.permission_code in OWNER_ONLY for grant in body.grants):
         fail(
             "VALIDATION_FAILED",
-            "最高权限管理资格由中央公司负责人绑定决定，不能用普通功能授权转授或取消",
+            "公司超级管理员的管理资格由“公司超级管理员”职责决定，不能用普通功能授权转授或取消",
             422,
         )
     tx.execute(

@@ -961,7 +961,7 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
         def apply(tx):
             tx.require("members.permission_manage")
             if not tx.is_company_permission_owner():
-                fail("SCOPE_FORBIDDEN", "仅本公司最高权限负责人可管理成员功能权限", 403)
+                fail("SCOPE_FORBIDDEN", "仅本公司超级管理员可管理成员功能权限", 403)
 
             def update():
                 return member_access.replace_permissions(tx, membership_id, body)

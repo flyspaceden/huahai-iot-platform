@@ -5,6 +5,7 @@ import type { LoginRecord } from '../types'
 const rows: LoginRecord[] = [
   { id: 'a', occurredAt: '2026-11-24T00:00:00Z', method: 'PASSWORD', deviceLabel: 'Windows · Chrome', ipMasked: '203.0.113.*', isNewDevice: false, isCurrent: true, active: true },
   { id: 'b', occurredAt: '2026-11-23T00:00:00Z', method: 'SMS', deviceLabel: 'Mac · Safari', ipMasked: '198.51.100.*', isNewDevice: true, isCurrent: false, active: true },
+  { id: 'c', occurredAt: '2026-11-22T00:00:00Z', method: 'QR', deviceLabel: 'Windows · Edge', ipMasked: '192.0.2.*', isNewDevice: false, isCurrent: false, active: false },
 ]
 const api = vi.hoisted(() => ({ adminApi: { mode: 'api', listLogins: vi.fn(), revokeOtherSessions: vi.fn(), read: vi.fn() } }))
 vi.mock('../api', () => api)
@@ -13,13 +14,14 @@ vi.mock('../PhoneChange', () => ({ default: () => <button type="button">更换�
 const renderPage = (platformAdmin = false) => render(<MyAccount name="张三" platformAdmin={platformAdmin} passwordSettable={false} onPassword={vi.fn()} />)
 
 describe('我的账号', () => {
-  beforeEach(() => { api.adminApi.read.mockReset().mockResolvedValue({ phone_masked: '139****1111' }); api.adminApi.listLogins.mockReset().mockResolvedValue(rows); api.adminApi.revokeOtherSessions.mockReset().mockResolvedValue(1) })
+  beforeEach(() => { api.adminApi.read.mockReset().mockResolvedValue({ phone_masked: '+86139****1111' }); api.adminApi.listLogins.mockReset().mockResolvedValue(rows); api.adminApi.revokeOtherSessions.mockReset().mockResolvedValue(1) })
   afterEach(cleanup)
 
-  it('登录记录能显示，当前这台标“本机”，新电脑标“新电脑”', async () => {
+  it('登录记录能显示，当前这台标“本机”，新电脑标“新电脑”，已退出的标“已退出”；手机号不带 +86', async () => {
     renderPage()
     expect(await screen.findByText('本机')).toBeTruthy()
     expect(screen.getByText('新电脑')).toBeTruthy()
+    expect(screen.getByText('已退出')).toBeTruthy()
     expect(screen.getByText(/短信 · Mac · Safari · 198\.51\.100\.\*/)).toBeTruthy()
     expect(screen.getByText('更换手机号')).toBeTruthy()
     expect(await screen.findByText('139****1111')).toBeTruthy()

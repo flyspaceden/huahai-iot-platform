@@ -10,12 +10,12 @@ beforeEach(() => { read.mockReset(); resetTopbarContext() })
 const openAccount = async () => { fireEvent.click(await screen.findByRole('button', { name: '我的账号' })) }
 const mount = () => render(<AdminTopbar user={{ displayName: '张建国' }} context="海丰水产" platformAdmin={false} onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
 
-it('短信开通的账号在“我的账号”里显示“设置”，打开设置登录密码', async () => {
+it('短信开通的账号在“我的账号”里显示“设置新密码”，打开设置登录密码', async () => {
   read.mockImplementation(async (path: string) => path === '/me' ? { password_settable: true } : { items: [] })
   mount()
   await waitFor(() => expect(read).toHaveBeenCalledWith('/me'))
   await openAccount()
-  fireEvent.click(await screen.findByRole('button', { name: '设置' }))
+  fireEvent.click(await screen.findByRole('button', { name: '设置新密码' }))
   expect(await screen.findByRole('dialog', { name: '设置登录密码' })).toBeVisible()
 })
 

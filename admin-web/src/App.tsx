@@ -824,7 +824,7 @@ export default function App() {
     try { await adminApi.logout() } finally { clearSessionState(); if (typeof BroadcastChannel !== 'undefined') { const channel = new BroadcastChannel('huahai-session-state'); channel.postMessage('logout'); channel.close() } }
   }
   const protectedView = (content: React.ReactNode) => <PermissionContext.Provider value={user.functionAccess}>{navigationNotice && <div className="toast" role="status">{navigationNotice}</div>}{content}</PermissionContext.Provider>
-  if (user.functionAccess?.route_permissions && !(user.functionAccess.surface_mode === 'BACKEND_AND_SCREEN' && user.functionAccess.effective_permissions.includes('surface.backend.access')) && !user.functionAccess.effective_permissions.includes('surface.screen.access')) return <main role="alert">当前账号尚未获授权进入后台或大屏，请联系公司最高权限负责人。</main>
+  if (user.functionAccess?.route_permissions && !(user.functionAccess.surface_mode === 'BACKEND_AND_SCREEN' && user.functionAccess.effective_permissions.includes('surface.backend.access')) && !user.functionAccess.effective_permissions.includes('surface.screen.access')) return <main role="alert">当前账号尚未获授权进入后台或大屏，请联系公司超级管理员。</main>
   if (screenRoute) return user.functionAccess?.route_permissions && !user.functionAccess.effective_permissions.includes('surface.screen.access') ? <main role="alert">当前账号没有基地大屏的查看权限。</main> : protectedView(<RouteContent key={loadAttempt}><ScreenWorkspace user={user} onLogout={logout} /></RouteContent>)
   if (gatewayRoute) return protectedView(<RouteContent key={loadAttempt}><GatewayOnboardingPortal user={user} onLogout={logout} /></RouteContent>)
   if (sensorOnboardingRoute) return protectedView(<RouteContent key={loadAttempt}><SensorOnboardingPortal user={user} onLogout={logout} /></RouteContent>)
