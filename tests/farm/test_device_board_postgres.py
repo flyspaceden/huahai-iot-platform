@@ -426,13 +426,23 @@ def test_probe_status_uses_its_own_channels_not_the_box(collection_scene):
     _stored(c, gateway, "stale-owner-do", technical, now - timedelta(minutes=1),
             {"physical_asset_id": str(uuid4()), "resolution_state": "RESOLVED"})
     _stored(c, c.gateways[1], "other-box-do", technical, now - timedelta(minutes=1))
+    # 安装（AT）之前、冻结的就是这只探头的读数：不算到这次安装上
+    from test_collection_postgres import AT
+
+    _stored(c, gateway, "before-install-do", technical, AT - timedelta(hours=1),
+            {"physical_asset_id": sensor, "resolution_state": "RESOLVED"})
     result = board(c, now=now)
     probe, box = row(result, sensor), row(result, gateway)
     assert box["data_status"] == "NORMAL"
     assert probe["data_status"] == "NO_DATA" and probe["last_data_at"] is None
-    assert result["summary"]["NO_DATA"] >= 1
+    assert {str(i["device_id"]): i["data_status"] for i in result["items"]} == {
+        gateway: "NORMAL", c.gateways[1]: "NOT_INSTALLED", sensor: "NO_DATA",
+    }
+    assert {k: result["summary"][k] for k in device_board.STATUS_LABELS} == {
+        "NORMAL": 1, "DELAYED": 0, "OFFLINE": 0, "NO_DATA": 1, "NOT_INSTALLED": 1,
+    }
 
-    # 计划归属里带的是这只探头（config_target）：算；数据 2 小时前 → 数据延迟
+    # 只有计划目标（config_target）、没有已解析实物编号的读数按盒子 + 技术编号认；数据 2 小时前 → 数据延迟
     _stored(c, gateway, "own-do", technical, now - timedelta(hours=2),
             {"config_target": {"physical_asset_id": sensor, "technical_asset_id": technical}})
     assert row(board(c, now=now), sensor)["data_status"] == "DELAYED"

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from . import collection_repository as collection_repo
@@ -214,10 +215,31 @@ def _probe_address(row):
     }
 
 
+def _same_id(value):
+    """实物编号归一：按 UUID 比较（大小写、花括号、连字符写法都算同一个）；不是 UUID 的按小写原文。"""
+    text = str(value).strip()
+    try:
+        return str(uuid.UUID(text))
+    except ValueError:
+        return text.lower()
+
+
+def _when(value):
+    """时间归一为带时区的 datetime；空值或解析不了为 None。"""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        return None
+    return value.astimezone(UTC)
+
+
 def _probe_last_data(tx, sensors):
     """{(gateway_id, technical_asset_id): [(physical_asset_id | None, last_observed_at)]}：
     各探头当前所在盒子上的最后数据时间，一条查询取齐（只查装了探头的盒子）。
-    数据按“盒子 + 配置里的设备编号”分组，并带读数里冻结的实物探头编号。"""
+    数据按“盒子 + 配置里的设备编号”分组，并带读数里冻结的已解析实物探头编号。"""
     gateway_ids = sorted({
         str((row.get("current_installation") or {}).get("gateway_id"))
         for row in sensors if (row.get("current_installation") or {}).get("gateway_id")
@@ -227,23 +249,30 @@ def _probe_last_data(tx, sensors):
     result = {}
     for r in tx.all("SELECT * FROM farm.device_probe_last_data(%s::uuid[])", (gateway_ids,)):
         key = (str(r["gateway_id"]), str(r["technical_asset_id"]))
-        physical = str(r["physical_asset_id"]) if r.get("physical_asset_id") else None
-        result.setdefault(key, []).append((physical, r["last_observed_at"]))
+        physical = _same_id(r["physical_asset_id"]) if r.get("physical_asset_id") else None
+        result.setdefault(key, []).append((physical, _when(r["last_observed_at"])))
     return result
 
 
 def _probe_last(row, probe_last):
     """这只探头自己的最后数据时间：必须是它当前所在盒子 + 当前技术编号上的数据；
-    读数里带了实物编号时还要是这只探头。
-    没有任何数据为 None（不回退到盒子的心跳 / 最后数据时间：盒子在线不代表这只探头有数）。"""
+    读数里带了实物编号时还要是这只探头；并且不早于这次安装与盒子这次部署（换塘）的开始时间——
+    换探头、拆下再装回、盒子换塘之前的读数都不算到现在的位置上。
+    没有任何数据为 None（不回退到盒子的心跳 / 最后数据时间：盒子在线不代表这只探头有数）。
+    函数按组给最大时间：组内最新一条早于开始时间就整组不算（读数时间单调，足够）。"""
     installation = row.get("current_installation") or {}
     gateway, technical = installation.get("gateway_id"), installation.get("technical_asset_id")
     if not gateway or not technical:
         return None
-    physical = str(row["equipment_id"])
+    physical = _same_id(row["equipment_id"])
+    starts = [
+        _when(installation.get("valid_from")),
+        _when((row.get("current_deployment") or {}).get("valid_from")),
+    ]
+    since = max((at for at in starts if at is not None), default=None)
     times = [
         at for owner, at in probe_last.get((str(gateway), str(technical)), [])
-        if at is not None and (owner is None or owner == physical)
+        if at is not None and (owner is None or owner == physical) and (since is None or at >= since)
     ]
     return max(times, default=None)
 

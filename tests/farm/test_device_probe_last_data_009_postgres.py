@@ -1,5 +1,7 @@
 """设备中心探头最后数据时间（SQL 009）：只读函数的属主 / 权限 / 本公司边界 / 回退重放。
-只连任务专用本地 PostgreSQL；事务内执行、结束回滚。"""
+只连任务专用本地 PostgreSQL；事务内执行、结束回滚。
+前提：本地测试库已执行 next/009（scripts/dev/live_test_db.sh 建库时自动执行 next/*.sql）；
+干净库没执行 009 时第一条用例会因“函数不存在”失败，那是环境没准备好，不是回归。"""
 
 import hashlib
 import re
@@ -59,17 +61,23 @@ def test_only_own_company_rows_grouped_by_box_technical_and_physical():
         ).fetchone()
         assert found, "本地库应有本公司的盒子"
         gateway, station = found
+        elsewhere = c.execute(
+            "SELECT station_id::text FROM iot.stations WHERE station_id<>%s LIMIT 1", (station,)
+        ).fetchone()[0]
         now = datetime.now(UTC).replace(microsecond=0)
         technical = "probe-009-" + physical[:8]
-        for channel, age, provenance in (
-            ("p009-a-" + physical[:8], timedelta(minutes=5), {"physical_asset_id": physical}),
+        for channel, age, provenance, at_station in (
+            ("p009-a-" + physical[:8], timedelta(minutes=5), {"physical_asset_id": physical}, station),
+            # 只有计划目标、没有已解析编号：不当作实物编号（归到“没带实物编号”那组）
             ("p009-b-" + physical[:8], timedelta(minutes=1),
-             {"config_target": {"physical_asset_id": physical}}),
-            ("p009-c-" + physical[:8], timedelta(minutes=2), None),
+             {"config_target": {"physical_asset_id": physical}}, station),
+            ("p009-c-" + physical[:8], timedelta(minutes=2), None, station),
+            # 盒子以前所在的别的站点的读数（更新）：不返回
+            ("p009-d-" + physical[:8], timedelta(seconds=0), {"physical_asset_id": physical}, elsewhere),
         ):
             event = str(uuid.uuid4())
             at = int((now - age).timestamp() * 1000)
-            frozen = {"gateway_id": gateway, "station_id": station, "channel_id": channel,
+            frozen = {"gateway_id": gateway, "station_id": at_station, "channel_id": channel,
                       "config_revision": 1, "asset_id": technical, "metric_code": 41206, "value": 1.0}
             if provenance:
                 frozen["collection_provenance"] = provenance
@@ -77,7 +85,7 @@ def test_only_own_company_rows_grouped_by_box_technical_and_physical():
                 "INSERT INTO iot.channel_ingest(event_id,gateway_id,station_id,message_id,payload_hash,"
                 "canonical_payload,frozen,stream_key,storage_ts_ms,observed_at_ms,state,stored_at) "
                 "VALUES(%s,%s,%s,%s,%s,'{}',%s,%s,%s,%s,'STORED',now())",
-                (event, gateway, station, event, "a" * 64, Jsonb(frozen),
+                (event, gateway, at_station, event, "a" * 64, Jsonb(frozen),
                  hashlib.sha256((gateway + channel).encode()).hexdigest(), at, at),
             )
         query = (
@@ -93,6 +101,6 @@ def test_only_own_company_rows_grouped_by_box_technical_and_physical():
         c.execute("SELECT set_config('farm.organization_id','',true)")
         nobody = c.execute(query, ([gateway], technical)).fetchall()
         c.rollback()
-    # 顶层与 config_target 里的实物编号合并为一组，取最新；没带实物编号的单独一组
-    assert mine == [(None, now - timedelta(minutes=2)), (physical, now - timedelta(minutes=1))]
+    # 只认顶层已解析的实物编号；没带的（含只有计划目标的）一组取最新；别的站点的读数不返回
+    assert mine == [(None, now - timedelta(minutes=1)), (physical, now - timedelta(minutes=5))]
     assert other == [] and nobody == []
