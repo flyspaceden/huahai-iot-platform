@@ -5,7 +5,8 @@ from contextlib import contextmanager
 from psycopg.errors import RaiseException
 from psycopg.types.json import Jsonb
 
-from .repository import fail
+from .phone_binding import normalize_phone
+from .repository import FarmError, fail
 
 # 公司超级管理员守卫（SQL 011：admin_rpc.assert_super_admin_change_allowed 与成员表触发器）的拒绝原因
 SUPER_ADMIN_GUARD_ERRORS = {
@@ -41,6 +42,11 @@ def lock_company(tx):
         "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
         (f"company-permission-owner:{tx.org}",),
     )
+
+
+def lock_phone(tx, phone):
+    """与 011 / 019 号码写入同一把手机号咨询锁（键串必须一致）。全链路加锁顺序：手机号 → 公司 → 人 → 成员关系。"""
+    tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("company-super-admin-phone:" + phone,))
 
 
 def lock_person(tx, user_id):
@@ -156,12 +162,25 @@ def prepare_inactive_preset(tx, member, command_id):
 def patch(tx, member_id, body):
     from . import member_authority, member_people
 
+    if body.status == "ACTIVE":
+        # 恢复：加锁顺序与添加人员 / 认领 / 011 一致——手机号 → 公司 → 人 → 成员关系。
+        # 先锁人再判定：并发的“是另一个人”要么先完成（下面要求补新号），要么等本次恢复提交后被拒
+        phone = getattr(body, "phone", None)
+        if phone:
+            try:
+                lock_phone(tx, normalize_phone(phone))
+            except FarmError:
+                pass  # 号码格式不对：需要补号时 ensure_restore_phone 会给出原因；不需要补号时照旧忽略
+        lock_company(tx)
+        target = tx.one(
+            "SELECT user_id FROM farm.company_memberships WHERE organization_id=%s AND membership_id=%s",
+            (tx.org, member_id),
+        )
+        if target:
+            lock_person(tx, target["user_id"])
     member = member_for_update(tx, member_id, body.expected_version)
     stopping = member["status"] == "ACTIVE" and body.status in {"LEFT", "SUSPENDED"}
     restoring = member["status"] != "ACTIVE" and body.status == "ACTIVE"
-    if restoring:
-        # 先锁人再判定：并发的“是另一个人”要么先完成（下面要求补新号），要么等本次恢复提交后被拒
-        lock_person(tx, member["user_id"])
     # 第四期闸门：成员行加锁之后、同一事务内（场长只能管本基地的人，任何人不能改 / 停自己）
     member_authority.check_target(tx, member)
     if not stopping and body.role_code is not None and body.role_code != member["role_code"]:

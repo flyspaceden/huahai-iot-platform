@@ -250,7 +250,7 @@ def add(tx, body):
         phone = normalize_phone(body.phone)
         # 与 019 / 011 号码写入同一把手机号锁，且同 011 先手机号后公司：判定到写入之间号码归属不会变
         # （加锁可重入，SQL 里再取不冲突）
-        tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("company-super-admin-phone:" + phone,))
+        member_lifecycle.lock_phone(tx, phone)
         member_lifecycle.lock_company(tx)
         judged = sql(tx, "SELECT farm.member_phone_check(%s) AS v", (phone,))["v"]
         if judged["outcome"] == "ACTIVE_HERE":
@@ -265,6 +265,7 @@ def add(tx, body):
             fail("PHONE_STOPPED_CHOICE_REQUIRED", f"{who}，请选择恢复他，或者是另一个人", 409)
         if judged["outcome"] == "STOPPED" and judged.get("membership_id"):
             # 本公司停用的人（恢复他，或清掉他的号码给新的人）：场长也只能处理本基地的人
+            member_lifecycle.lock_person(tx, judged["user_id"])  # 加锁顺序：手机号 → 公司 → 人 → 成员关系
             target = tx.one(
                 "SELECT * FROM farm.company_memberships "
                 "WHERE organization_id=%s AND membership_id=%s FOR UPDATE",
