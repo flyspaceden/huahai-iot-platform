@@ -64,6 +64,7 @@ def install_phone_routes(
     api_error,
     issue_session,
     set_session_cookie,
+    set_device_cookie,
     set_mfa_cookie,
     configured_user_json,
     record_event,
@@ -137,7 +138,7 @@ def install_phone_routes(
 
     def login_result(request, token, binding):
         user = call(available().complete, token, binding)
-        response = finish_login(request, user)
+        response = finish_login(request, user, method="SMS")
         clear_cookie(response, onboarding_cookie)
         record_event(
             request,
@@ -148,8 +149,9 @@ def install_phone_routes(
         )
         return response
 
-    def finish_login(request, user):
-        """已证明身份的人：按与短信登录相同的规则签发电脑会话（或进入验证器步骤）。扫码登录共用。"""
+    def finish_login(request, user, *, method):
+        """已证明身份的人：按与短信登录相同的规则签发电脑会话（或进入验证器步骤）。扫码登录共用。
+        method 写进电脑登录记录（SMS / QR）。"""
         if settings.require_login_mfa and user.requires_mfa:
             if not user.mfa_enabled or not user.totp_secret:
                 raise api_error(403, "AUTH_MFA_NOT_ENROLLED", "请先完成二次验证绑定。")
@@ -170,12 +172,13 @@ def install_phone_routes(
             clear_cookie(response, settings.session_cookie_name)
         else:
             _, raw_token, csrf = issue_session(
-                request, user, mfa_assurance=not settings.require_login_mfa
+                request, user, mfa_assurance=not settings.require_login_mfa, method=method
             )
             response = success(
                 request, {"status": "AUTHENTICATED", "csrf_token": csrf, "user": configured_user_json(user)}
             )
             set_session_cookie(response, raw_token)
+            set_device_cookie(request, response)
         return response
 
     @app.post(f"{PREFIX}/auth/sms/challenges")

@@ -157,6 +157,10 @@ map "$request_method:$uri" $huahai_farm_route_allowed {
     "~^POST:/api/iot/farm/v1/me/qr-login/[A-Za-z0-9]{8}/scan$" 1;
     "~^POST:/api/iot/farm/v1/me/qr-login/[A-Za-z0-9]{8}/confirm$" 1;
     "~^POST:/api/iot/farm/v1/me/qr-login/[A-Za-z0-9]{8}/cancel$" 1;
+    # 小程序“我的账号”：电脑登录记录、退出其他电脑、设置电脑登录密码（迁移 020）
+    "~^GET:/api/iot/farm/v1/me/logins$" 1;
+    "~^POST:/api/iot/farm/v1/me/computers/sign-out$" 1;
+    "~^POST:/api/iot/farm/v1/me/password$" 1;
     "~^POST:/api/iot/farm/v1/companies/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/join-requests$" 1;
     "~^POST:/api/iot/farm/v1/me/join-requests/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/withdraw$" 1;
     "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/alert-baselines$" 1;
