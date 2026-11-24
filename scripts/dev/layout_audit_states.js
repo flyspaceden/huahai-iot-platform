@@ -272,6 +272,37 @@
         await closeOverlay()
       } else out.push({ label: '盒子换塘（没有弹层）', n: 1 })
     }
+    // 盒子拆回 / 报废：“更多”菜单、拆回与报废两个确认对话框（报废含有维修单的提示、未勾选确认的校验）、
+    // 已拆回盒子的“装到塘”、打开“显示已报废”后的灰显行
+    const more = [...main.querySelectorAll('button')].find(b => visibleEl(b) && /^更多操作：盒子 · 东区/.test(b.getAttribute('aria-label') || ''))
+    if (more) {
+      const pick = async name => {
+        more.click(); await sleep(300)
+        const item = [...main.querySelectorAll('[role=menuitem]')].find(b => visibleEl(b) && text(b) === name)
+        if (item) { item.click(); await sleep(700) }
+        return item
+      }
+      more.click(); await sleep(300); out.push(audit('盒子“更多”菜单'))
+      more.click(); await sleep(200)
+      if (await pick('拆回')) { out.push(overlay() ? audit('拆回对话框') : { label: '拆回（没有弹层）', n: 1 }); await closeOverlay() }
+      if (await pick('报废')) {
+        const d = overlay()
+        if (d) {
+          out.push(audit('报废对话框（有未完成维修单）'))
+          const box = [...d.querySelectorAll('textarea')][0]
+          if (box) { box.focus(); document.execCommand?.('insertText', false, '盒子烧坏，已换新盒子') }
+          const go = [...d.querySelectorAll('button')].find(b => text(b) === '确认报废')
+          if (go) { go.click(); await sleep(400); out.push(audit('报废：校验提示')) }
+          await closeOverlay()
+        } else out.push({ label: '报废（没有弹层）', n: 1 })
+      }
+    } else out.push({ label: '盒子“更多”（找不到按钮）', n: 1 })
+    await tryOpen(out, '装到塘对话框（已拆回的盒子）', /^装到塘：/, main)
+    const scrapped = [...main.querySelectorAll('.ds-check')].find(l => /显示已报废/.test(text(l)))
+    if (scrapped) {
+      scrapped.querySelector('input')?.click(); await sleep(900); out.push(audit('显示已报废'))
+      scrapped.querySelector('input')?.click(); await sleep(500)
+    } else out.push({ label: '显示已报废（找不到开关）', n: 1 })
     await click(/^维修单/, main, 500)
     await tryOpen(out, '完成维修对话框', '完成维修', main)
     await shell(out)

@@ -606,3 +606,55 @@ it('回到设备中心时去掉只给加盒子 / 加探头用的参数（replace
   expect(window.history.length).toBe(length)
   window.history.replaceState(null, '', '/')
 })
+
+describe('盒子拆回 / 报废', () => {
+  const retireBoard = {
+    items: [
+      device({ can_retire: true, open_orders: 1 }),
+      device({ device_id: 'g3', gateway_id: 'g3', name: '3号盒', unit_id: null, unit_name: null, installed: false, data_status: 'NOT_INSTALLED', data_status_label: '未安装',
+        can_retire: true, retirement: { disposition: 'DETACHED', label: '已拆回', occurred_at: '2026-11-20T03:00:00Z' }, expected: [{ kind: 'GATEWAY', id: 'g3', version: 4 }] }),
+    ],
+    summary: { NORMAL: 1, DELAYED: 0, OFFLINE: 0, NO_DATA: 0, NOT_INSTALLED: 1, open_orders: 1, scrapped: 2 },
+    status_labels: {},
+  }
+  function mountRetire() {
+    const calls = mount()
+    const real = FarmClient.prototype.request as unknown as { getMockImplementation: () => (p: string, m?: string, b?: unknown) => Promise<unknown> }
+    const base = real.getMockImplementation()
+    vi.mocked(FarmClient.prototype.request).mockImplementation(async (path: string, method = 'GET', body?: unknown) => {
+      if (path.includes('/device-board')) { calls.push([path, method, body]); return retireBoard }
+      if (method === 'POST' && /\/(scraps|detachments)$/.test(path)) { calls.push([path, method, body]); return { change_id: 'c1', closed_alerts: 1, quarantined: true } }
+      return base(path, method, body)
+    })
+    return calls
+  }
+
+  it('“更多 → 报废”要写原因并勾选确认，按盒子版本提交到报废接口', async () => {
+    const calls = mountRetire()
+    const row = (await screen.findAllByRole('listitem')).find(r => r.textContent?.includes('1号盒'))!
+    fireEvent.click(within(row).getByRole('button', { name: '更多操作：盒子 · 1号盒' }))
+    fireEvent.click(within(row).getByRole('menuitem', { name: '报废' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('报废后不能在这里恢复')
+    expect(dialog).toHaveTextContent('还有 1 张未完成的维修单')
+    fireEvent.change(within(dialog).getByLabelText('为什么报废'), { target: { value: '盒子烧坏' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认报废' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('我确认这个盒子不再使用')
+    fireEvent.click(within(dialog).getByLabelText('我确认这个盒子不再使用'))
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认报废' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已报废：1号盒，1 条离线预警已关闭'))
+    const post = calls.find(([path, method]) => method === 'POST' && path.endsWith('/collection/gateways/g1/scraps'))
+    expect(post?.[2]).toMatchObject({ reason: '盒子烧坏', expected: [{ kind: 'GATEWAY', id: 'g1', version: 1 }] })
+  })
+
+  it('已拆回的盒子显示“装到塘”、菜单里只有报废；可以打开“显示已报废”', async () => {
+    const calls = mountRetire()
+    const row = (await screen.findAllByRole('listitem')).find(r => r.textContent?.includes('3号盒'))!
+    expect(row).toHaveTextContent('已拆回')
+    expect(within(row).getByRole('button', { name: '装到塘：盒子 · 3号盒' })).toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button', { name: '更多操作：盒子 · 3号盒' }))
+    expect(within(row).queryByRole('menuitem', { name: '拆回' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('显示已报废（2）'))
+    await waitFor(() => expect(calls.some(([path]) => path.endsWith('/device-board?include_scrapped=true'))).toBe(true))
+  })
+})

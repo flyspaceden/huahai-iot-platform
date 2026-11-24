@@ -52,6 +52,9 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
   const probeOf = (changeId: string) => items.find(d => d.kind === 'SENSOR' && d.pending_changes?.some(c => c.change_id === changeId))
   const pendingNames = pendingIds.map(id => { const p = probeOf(id); return p ? deviceTitle(p) : '一只探头' })
   const targets = units.filter(u => u.unit_id !== device.unit_id && (!u.station_id || !device.station_id || String(u.station_id) === device.station_id))
+  // 不在塘里的盒子（含已拆回）：同一流程，叫“装到塘”
+  const install = !device.installed
+  const verb = install ? '装到塘' : '换塘'
   const [unitId, setUnitId] = useState('')
   const [when, setWhen] = useState(nowInputValue)
   /** 不跟着走、留在原塘的探头（按探头编号） */
@@ -89,7 +92,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
   function submit(event: FormEvent) {
     event.preventDefault()
     const unit = targets.find(u => u.unit_id === unitId)
-    if (!unit) { setError('请选择搬到哪口塘'); return }
+    if (!unit) { setError(install ? '请选择装到哪口塘' : '请选择搬到哪口塘'); return }
     let moveAt: string
     try { moveAt = toInstant(when) } catch { setError('请填写正确的时间'); return }
     for (const probe of probes) {
@@ -204,7 +207,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
     const p = plan.current!
     const carried = probes.length - Object.keys(p.stays).length, stayed = Object.keys(p.stays).length
     const unsynced = !canSync && stayed ? '（采集配置待同步：请有采集配置权限的人在设备中心点“同步配置”，同步前它们不会出数据）' : ''
-    onDone(`已换塘：${deviceName(device)} → ${p.unit.name}${carried ? `，${carried} 只探头跟着一起换过去` : ''}${stayed ? `；${stayed} 只探头留在原塘${unsynced}` : ''}。`)
+    onDone(`${install ? '已装到塘' : '已换塘'}：${deviceName(device)} → ${p.unit.name}${carried ? `，${carried} 只探头跟着一起换过去` : ''}${stayed ? `；${stayed} 只探头留在原塘${unsynced}` : ''}。`)
   }
 
   /** 中途关闭：照实说做到哪、哪些探头已接到原塘的盒子但配置还没同步（设备中心会一直标出来）。 */
@@ -219,7 +222,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
       : '可以再点“换塘”接着做。'}`)
   }
 
-  const title = `换塘 · ${deviceName(device)}`
+  const title = `${verb} · ${deviceName(device)}`
   if (steps) {
     const failed = steps.find(s => s.state === 'failed')
     const running = steps.findIndex(s => s.state === 'running')
@@ -228,7 +231,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
       <Dialog open onClose={() => { if (!busy) closeUnfinished() }} title={title} size="md" closeOnScrim={false} closeDisabled={busy}
         footer={failed && !busy
           ? <><Button onClick={closeUnfinished}>关闭</Button><Button variant="primary" onClick={() => void run(steps)}>重试剩下的步骤</Button></>
-          : <Button variant="primary" loading>正在换塘…</Button>}>
+          : <Button variant="primary" loading>{`正在${verb}…`}</Button>}>
         <div className="device-move">
           <p className="board-muted" role="status">{summary}</p>
           <ol className="device-move__steps" aria-label="换塘进度">
@@ -249,14 +252,14 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
 
   const lockedId = `box-move-locked-${device.device_id}`
   return (
-    <Dialog open onClose={onClose} title={title} size="md" description="盒子只能换到同一个基地里的其他塘。"
-      footer={<><Button onClick={onClose}>取消</Button><Button variant="primary" type="submit" form={formId} disabled={!targets.length}>确认换塘</Button></>}>
+    <Dialog open onClose={onClose} title={title} size="md" description={install ? '盒子只能装到它所属基地里的塘。' : '盒子只能换到同一个基地里的其他塘。'}
+      footer={<><Button onClick={onClose}>取消</Button><Button variant="primary" type="submit" form={formId} disabled={!targets.length}>{`确认${verb}`}</Button></>}>
       <form id={formId} className="board-form" onSubmit={submit} noValidate>
         {!targets.length
-          ? <EmptyState title="这个基地没有别的塘" description="盒子只能在同一个基地里换塘。" compact />
-          : <Select label="搬到哪口塘" value={unitId} placeholder="请选择塘" onChange={e => setUnitId(e.target.value)}
+          ? <EmptyState title={install ? '这个基地没有可用的塘' : '这个基地没有别的塘'} description={install ? '盒子只能装到它所属基地里的塘。' : '盒子只能在同一个基地里换塘。'} compact />
+          : <Select label={install ? '装到哪口塘' : '搬到哪口塘'} value={unitId} placeholder="请选择塘" onChange={e => setUnitId(e.target.value)}
             options={targets.map(u => ({ value: u.unit_id, label: u.name }))} />}
-        <TextField label="搬过去的时间" type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} />
+        <TextField label={install ? '装好的时间' : '搬过去的时间'} type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} />
         <fieldset className="board-choices device-move__probes">
           <legend>盒子上的探头</legend>
           {!probes.length ? <p className="board-muted">这个盒子上还没有探头，只换盒子。</p> : <>

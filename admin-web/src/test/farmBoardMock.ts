@@ -64,7 +64,7 @@ const device = (over: Record<string, unknown>) => ({
 })
 const deviceBoard = {
   items: [
-    device({ device_id: 'g-2', gateway_id: 'g-2', name: '东区三号塘岸边配电箱旁的采集盒（2026 年 3 月更换的新主板）', data_status: 'OFFLINE', data_status_label: '离线', last_data_at: iso(60 * 9), open_orders: 2, needs_review: true }),
+    device({ device_id: 'g-2', gateway_id: 'g-2', name: '东区三号塘岸边配电箱旁的采集盒（2026 年 3 月更换的新主板）', data_status: 'OFFLINE', data_status_label: '离线', last_data_at: iso(60 * 9), open_orders: 2, needs_review: true, can_retire: true }),
     device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-9', name: '溶解氧探头（底层，含温度补偿）', data_status: 'DELAYED', data_status_label: '数据延迟', last_data_at: iso(45), can_move: false, address: 3, bus_id: 'rs485-2' }),
     device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-11', name: '水温探头（表层）', can_move: false, address: 5, bus_id: 'rs485-1' }),
     // 上次换盒后采集配置还没同步的探头（设备中心标“配置待同步”，盒子换塘时明确列出）
@@ -72,12 +72,18 @@ const deviceBoard = {
       config_pending: true, pending_changes: [{ change_id: 'ch-old', plan: 'SOURCE', gateway_id: 'g-1' }, { change_id: 'ch-old', plan: 'TARGET', gateway_id: 'g-3' }] }),
     device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-10', gateway_id: 'g-3', name: 'pH 探头（东区三号塘岸边配电箱旁，2026 年 3 月新装）', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null, can_move: false, address: 4, bus_id: 'rs485-1', expected: [{ kind: 'SENSOR', id: 's-10', version: 1 }, { kind: 'GATEWAY', id: 'g-3', version: 2 }] }),
     device({ device_id: 'g-3', gateway_id: 'g-3', name: '3 号盒', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null }),
-    device({ config_pending: true, pending_changes: [{ change_id: 'ch-old', plan: 'SOURCE', gateway_id: 'g-1' }] }),
+    device({ config_pending: true, pending_changes: [{ change_id: 'ch-old', plan: 'SOURCE', gateway_id: 'g-1' }], can_retire: true }),
+    // 已拆回（送修）的盒子：灰显、“装到塘”、更多里只有报废
+    device({ device_id: 'g-6', gateway_id: 'g-6', name: '西区二号塘增氧机旁的采集盒（送修中，等厂家换主板）', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: iso(60 * 50),
+      can_retire: true, retirement: { disposition: 'DETACHED', label: '已拆回', occurred_at: iso(60 * 48) }, expected: [{ kind: 'GATEWAY', id: 'g-6', version: 3 }] }),
     device({ device_id: 'g-5', gateway_id: 'g-5', name: '备用盒', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: null, can_move: false }),
   ],
-  summary: { NORMAL: 1, DELAYED: 1, OFFLINE: 1, NO_DATA: 1, NOT_INSTALLED: 1, open_orders: 2 },
+  summary: { NORMAL: 1, DELAYED: 1, OFFLINE: 1, NO_DATA: 1, NOT_INSTALLED: 2, open_orders: 2, scrapped: 1 },
   status_labels: {},
 }
+// 打开“显示已报废”：多一台已报废的盒子（排最后、灰显、没有操作按钮）
+const scrappedBox = device({ device_id: 'g-7', gateway_id: 'g-7', name: '华海/永兴ED1-V2-0001（烧毁，已换 2 号盒子）', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: iso(60 * 24 * 10),
+  can_move: false, can_retire: false, scrapped: true, retirement: { disposition: 'SCRAPPED', label: '已报废', occurred_at: iso(60 * 24 * 3) } })
 const workOrders = [
   { order_id: 'o-1', device_kind: 'GATEWAY', device_id: 'g-2', unit_id: 'u-1', title: '盒子不亮灯，溶氧读数一直是 0，重启配电箱后仍然没有恢复', detail: '夜班巡塘时发现，已拍照上传到小程序，请维修班带备用主板过来。', status: 'OPEN', status_label: '待处理', resolution: null, resolution_label: null, resolution_note: null, created_at: iso(60 * 8), closed_at: null, version: 1 },
   { order_id: 'o-2', device_kind: 'GATEWAY', device_id: 'g-2', unit_id: 'u-1', title: '天线松动', detail: null, status: 'IN_PROGRESS', status_label: '维修中', resolution: null, resolution_label: null, resolution_note: null, created_at: iso(60 * 30), closed_at: null, version: 2 },
@@ -115,6 +121,8 @@ function route(method: string, path: string): unknown {
   if (rest.startsWith('/pond-board')) return { date: '2026-11-18', items: cards }
   if (rest.startsWith('/production/feed-sources')) return { items: feedSources }
   if (rest === '/device-board') return deviceBoard
+  if (rest === '/device-board?include_scrapped=true') return { ...deviceBoard, items: [...deviceBoard.items, scrappedBox] }
+  if (method === 'POST' && /\/collection\/gateways\/[^/]+\/(scraps|detachments)$/.test(rest)) return { change_id: 'ch-retire', closed_alerts: 1, quarantined: rest.endsWith('/scraps') }
   // 探头换塘 / 盒子换塘时留在原塘：同一基地的塘与各塘的盒子（超长名称）
   if (rest.startsWith('/collection/options')) {
     const source = new URLSearchParams(rest.split('?')[1]).get('source_id') ?? 's-10'

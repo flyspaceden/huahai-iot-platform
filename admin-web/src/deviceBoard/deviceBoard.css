@@ -41,3 +41,21 @@
 }
 /* 上次换盒后还没同步的采集配置：重开换塘时明确提示 */
 .device-move__pending { margin: 0; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--r-6); background: var(--warn-weak); color: var(--warn-ink); line-height: var(--lh-body); overflow-wrap: anywhere; }
+
+/* 盒子行“更多”：拆回 / 报废的小菜单（贴按钮右下展开，窄屏不超出行宽） */
+.device-more { position: relative; display: inline-flex; }
+.device-more__menu {
+  position: absolute; top: calc(100% + var(--sp-4)); right: 0; z-index: 5; display: grid; min-width: 7.5rem;
+  padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); box-shadow: var(--shadow-2);
+}
+.device-more__item {
+  padding: var(--sp-8) var(--sp-12); border: 0; border-radius: var(--r-6); background: none; color: inherit;
+  font: inherit; text-align: left; white-space: nowrap; cursor: pointer;
+}
+.device-more__item:hover, .device-more__item:focus-visible { background: var(--surface-sunken); }
+.device-more__item--danger { color: var(--crit-ink); }
+/* 已拆回 / 已报废的盒子：整行变灰 */
+.device-rows .board-row[data-retired] .board-row__main { color: var(--muted); }
+.device-rows .board-row[data-retired="SCRAPPED"] { opacity: .72; }
+/* 报废不可恢复的醒目提示 */
+.device-retire__warn { margin: 0; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-left: 3px solid var(--crit); border-radius: var(--r-6); background: var(--crit-weak); color: var(--crit-ink); line-height: var(--lh-body); overflow-wrap: anywhere; }

@@ -12,9 +12,13 @@ export interface Device {
   address?: number | null; bus_id?: string | null
   /** 换盒登记后还没导入的采集配置（盒子：涉及它的；探头：它当前安装所依据的那次换盒）。旧后端不给时按没有。 */
   config_pending?: boolean; pending_changes?: PendingChange[]
+  /** 盒子：能不能拆回 / 报废（与换塘同一权限）；已拆回 / 已报废的状态；是否已报废（默认不列，打开“显示已报废”才有）。旧后端不给时按没有。 */
+  can_retire?: boolean; retirement?: Retirement | null; scrapped?: boolean
 }
+export type Disposition = 'DETACHED' | 'SCRAPPED'
+export interface Retirement { disposition: Disposition; label: string; occurred_at: string }
 export interface PendingChange { change_id: string; plan: 'SOURCE' | 'TARGET'; gateway_id: string }
-export interface DeviceBoard { items: Device[]; summary: Record<DataStatus | 'open_orders', number>; status_labels: Record<DataStatus, string> }
+export interface DeviceBoard { items: Device[]; summary: Record<DataStatus | 'open_orders', number> & { scrapped?: number }; status_labels: Record<DataStatus, string> }
 export interface WorkOrder {
   order_id: string; device_kind: 'GATEWAY' | 'SENSOR'; device_id: string; unit_id: string | null; title: string
   detail: string | null; status: 'OPEN' | 'IN_PROGRESS' | 'DONE'; status_label: string; resolution: string | null
@@ -24,7 +28,8 @@ export type Resolution = 'FIXED' | 'REPLACED' | 'RETIRED' | 'NO_FAULT'
 export const resolutionLabels: Record<Resolution, string> = { FIXED: '修好了', REPLACED: '换了新设备', RETIRED: '报废', NO_FAULT: '检查没问题' }
 
 export const deviceApi = {
-  board: (c: FarmClient, org: string) => c.request<DeviceBoard>(c.organizationPath(org, '/device-board')),
+  board: (c: FarmClient, org: string, includeScrapped = false) =>
+    c.request<DeviceBoard>(c.organizationPath(org, '/device-board' + (includeScrapped ? '?include_scrapped=true' : ''))),
   orders: (c: FarmClient, org: string, status: 'ACTIVE' | 'DONE' = 'ACTIVE') =>
     c.request<{ items: WorkOrder[] }>(c.organizationPath(org, '/device-work-orders?status=' + status)),
   report: (c: FarmClient, org: string, device: Device, title: string, detail: string) =>
@@ -40,6 +45,10 @@ export const deviceApi = {
   /** 盒子换塘（探头所在塘跟着盒子走）。body 可带固定的 client_command_id，结果不明时用原编号原内容重试。 */
   move: (c: FarmClient, org: string, gatewayId: string, body: { target_unit_id: string; occurred_at: string; expected: unknown; reason?: string; client_command_id?: string }) =>
     submit(c, c.organizationPath(org, `/collection/gateways/${gatewayId}/deployment-moves`), { reason: '设备中心换塘', ...body }),
+  /** 盒子拆回（DETACHED）/ 报废（SCRAPPED）：盒子连同探头离开所在塘，历史保留；报废同时停用盒子（不能再上报）。 */
+  retire: (c: FarmClient, org: string, gatewayId: string, disposition: Disposition, body: { occurred_at: string; reason: string; expected: unknown }) =>
+    submit<{ change_id: string; closed_alerts: number; quarantined: boolean }>(c,
+      c.organizationPath(org, `/collection/gateways/${gatewayId}/${disposition === 'SCRAPPED' ? 'scraps' : 'detachments'}`), body),
 }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
@@ -99,6 +108,9 @@ export const transferErrors: Record<string, string> = {
   COLLECTION_BUS_UNPROVEN: '目标盒子上没有这条总线，请换一条总线。',
   COLLECTION_ADDRESS_CONFLICT: '目标盒子这条总线上的这个地址已经有探头了，请换一个地址（和探头上设的地址一致）。',
   VERSION_CONFLICT: '设备刚被别人改过，请关闭后重新打开再试。',
+  COLLECTION_GATEWAY_SCRAPPED: '这个盒子已报废，不能再装到塘或拆回。',
+  COLLECTION_GATEWAY_NOT_INSTALLED: '这个盒子在这个时间不在任何塘里，不需要拆回。',
+  GATEWAY_ACTIVE_SENSORS_PRESENT: '这个盒子在旧版传感器登记里还有在用的传感器，请先在“网关”页停用后再报废。',
 }
 
 const codeOf = (reason: unknown) => (reason && typeof reason === 'object' && 'reasonCode' in reason ? String((reason as { reasonCode: unknown }).reasonCode) : '')
