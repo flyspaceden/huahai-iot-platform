@@ -1,6 +1,8 @@
 # 用户系统简化第四期 本机验收记录（2026-11-24）
 
-状态：**8 条走查全部通过（共 297 项检查通过；另多探 1 项，发现 1 个缺陷，见“发现”F1，未修，待决）；未部署。**
+状态：**8 条走查全部通过（共 297 项检查通过；另多探 1 项，发现 1 个缺陷，见“发现”F1）；未部署。**
+
+> 更新（2026-11-24）：F1（让号后恢复的人登不了电脑）已在 a4a6b8a 修复；F3（小程序 +86）47ff66c、F4（人员页先请求平台职责定义）d7beabc 已修；整期审查发现的跨公司问题按用户决定 5–6 在 f4813b3..020341d 修复，均已并入 `claude/user-system-simplify`。
 对应设计：`docs/plans/USER_SYSTEM_SIMPLIFICATION_20261123.md` §5.6 / §5.8 / §5.9；计划：`docs/plans/USER_SYSTEM_PHASE4_PLAN_20261124.md` Task 8；
 部署与回退：`docs/DEPLOYMENT.md`（另有人写，本记录不涉及）。
 代码：平台 `claude/user-system-simplify` HEAD `ae010de`（第四期 Task 1–7 + 联调修复）；小程序 `claude/mini-user-system-p1` `9b07191`。
