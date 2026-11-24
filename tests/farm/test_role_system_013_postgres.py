@@ -146,6 +146,11 @@ def _role(c, membership):
 def test_old_roles_migrate_and_rollback_reapply():
     with tx() as c:
         seed_local_fixture(c)
+        # 同库里别的用例（人员页场景）留下的新职责成员会挡住回退；本事务最后整体回滚，只在这里临时改成旧职责
+        c.execute(
+            "UPDATE farm.company_memberships SET role_code='FARMER' "
+            "WHERE role_code = ANY (ARRAY['TECHNICIAN','WAREHOUSE','EQUIPMENT','OBSERVER'])"
+        )
         c.execute("SELECT set_config('farm.organization_id',%s,true)", (ORG,))
         c.execute(strip(DOWN.read_text()))
         assert c.execute("SELECT to_regclass('farm.role_definitions')").fetchone()[0] is None
