@@ -127,7 +127,7 @@ export default function PersonDrawer({ member, startEditing = false, onClose, cl
             <p><span className="role-picker__mark role-picker__mark--can" aria-hidden="true">✓</span><span className="role-picker__key">能做</span>{summary.can}</p>
             <p><span className="role-picker__mark role-picker__mark--cannot" aria-hidden="true">✕</span><span className="role-picker__key">不能</span>{summary.cannot}</p>
           </div>
-          {authority.can_adjust && !superAdmin && member.status === 'ACTIVE' && (
+          {authority.can_adjust && !superAdmin && member.role_code !== 'SCREEN_VIEWER' && member.status === 'ACTIVE' && (
             <section className="people-adjust" aria-label="个人调整">
               <h3 className="people-adjust__title">个人调整</h3>
               <p className="people-muted">{member.adjusted_count ? `已调整 ${member.adjusted_count} 项` : `和${roleLabel(member.role_code)}的默认一样`}</p>

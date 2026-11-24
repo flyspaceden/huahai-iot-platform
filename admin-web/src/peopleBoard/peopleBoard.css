@@ -35,3 +35,9 @@
 .people-scope__station { min-width: 0; }
 .people-scope__station-name { margin: 0 0 var(--sp-4); color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
 .people-scope__choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr)); gap: var(--sp-4) var(--sp-12); }
+
+/* 大屏幕账号：标签页、表头说明、行内操作（窄屏可换行） */
+.people-tabs { margin: 0 0 var(--sp-12); }
+.screen-accounts__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-12); margin-bottom: var(--sp-12); }
+.screen-accounts__head .people-muted { flex: 1 1 200px; min-width: 0; }
+.screen-actions { display: inline-flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-8); }

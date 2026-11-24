@@ -1,7 +1,7 @@
 // 人员名单的共用类型与显示小工具；接口封装在 people.api.ts（第四期 F1–F13）。
 import type { RoleCode } from '../roles/roles.api'
 
-/** 7 个职责；PHOTO_MANAGER 只出现在旧数据里（显示为养殖员，不再可选）。 */
+/** 8 个职责；PHOTO_MANAGER 只出现在旧数据里（显示为养殖员，不再可选）。 */
 export type Role = RoleCode | 'PHOTO_MANAGER'
 export { roleLabel } from '../roles/roles.api'
 

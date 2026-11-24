@@ -1,4 +1,4 @@
-// 范围：全公司 / 整个基地 / 指定的塘（§5.5）。场长只看到本基地、没有“全公司”；职责是场长 / 仓管员时没有“指定的塘”。
+// 范围：全公司 / 整个基地 / 指定的塘（§5.5）。场长只看到本基地、没有“全公司”；职责是场长 / 仓管员 / 只看大屏时没有“指定的塘”。
 import { useEffect } from 'react'
 import { Checkbox, Segmented } from '../design'
 import type { RoleCode } from '../roles/roles.api'
@@ -14,7 +14,8 @@ export const EMPTY_SCOPE: ScopeDraft = { mode: 'UNITS', station_ids: [], unit_id
 export function scopeModes(role: RoleCode | '', limited: boolean): ScopeMode[] {
   const modes: ScopeMode[] = limited ? [] : ['ALL_COMPANY']
   modes.push('STATIONS')
-  if (role !== 'MANAGER' && role !== 'WAREHOUSE') modes.push('UNITS')
+  // 场长、仓管员按基地；只看大屏按基地显示，也不能分塘
+  if (role !== 'MANAGER' && role !== 'WAREHOUSE' && role !== 'SCREEN_VIEWER') modes.push('UNITS')
   return modes
 }
 

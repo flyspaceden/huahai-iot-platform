@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, ErrorState, Loading, PageHeader, ProgressRing, Segmented, Switch, TextField, cx } from '../design'
 import { CategoryIcon, RoleIcon, diffItems, itemsIn, labels, sameSet, shortLabel, tierCount } from './model'
 import {
-  FACTORY_ROLE_ITEMS, ROLE_INFO_FIELDS, ROLE_INFO_LIMITS, ROLE_ORDER, TIER_LABELS, followedBy, newKey, rolesApi,
+  FACTORY_ROLE_ITEMS, ROLE_INFO_FIELDS, ROLE_INFO_LIMITS, ROLE_ORDER, LOCKED_ROLE_NOTES, TIER_LABELS, followedBy, newKey, rolesApi,
   type PermissionCatalog, type PermissionItem, type RoleChangeEvent, type RoleCode, type RoleDefinition, type RoleInfo, type Tier,
 } from './roles.api'
 import './roles.css'
@@ -64,7 +64,7 @@ function saveError(reason: unknown): { message: string; uncertain: boolean; conf
   return { message: '保存结果暂未确认，请再点一次“保存”核对，不会重复保存。', uncertain: true, conflict: false }
 }
 
-/** 平台“职责设置”：按职责看（一个职责的全部权限）/ 按类别看（7 个职责在一类里的矩阵）；改动汇总在底部，保存后立即对所有公司生效。 */
+/** 平台“职责设置”：按职责看（一个职责的全部权限）/ 按类别看（8 个职责在一类里的矩阵）；改动汇总在底部，保存后立即对所有公司生效。 */
 export default function RoleSettingsPage() {
   const [catalog, setCatalog] = useState<PermissionCatalog | null>(null)
   const [roles, setRoles] = useState<RoleDefinition[] | null>(null)
@@ -98,7 +98,7 @@ export default function RoleSettingsPage() {
   const roleOf = useCallback((code: RoleCode) => roles?.find(role => role.role_code === code), [roles])
   const savedOf = useCallback((code: RoleCode): Set<string> => {
     const role = roleOf(code)
-    return !role ? new Set() : role.editable ? new Set(role.item_keys) : new Set(allKeys)
+    return !role ? new Set() : role.editable || role.role_code !== 'COMPANY_ADMIN' ? new Set(role.item_keys) : new Set(allKeys)
   }, [roleOf, allKeys])
   const desiredOf = useCallback((code: RoleCode): Set<string> => applyDelta(savedOf(code), drafts[code]), [drafts, savedOf])
 
@@ -254,7 +254,7 @@ export default function RoleSettingsPage() {
   const total = catalog.items.length
   const role = roleOf(roleCode) ?? roles[0]
   const desired = desiredOf(role.role_code), saved = savedOf(role.role_code)
-  const factory = new Set(role.editable ? FACTORY_ROLE_ITEMS[role.role_code] ?? [] : allKeys)
+  const factory = new Set(role.editable ? FACTORY_ROLE_ITEMS[role.role_code] ?? [] : saved)
   const roleDraft = role.editable ? infos[role.role_code] : undefined
   const shown = { name: roleDraft?.name ?? role.name, who: roleDraft?.who ?? role.who, device: roleDraft?.device ?? role.device }
   const heroErrors = infoErrors(roleDraft)
@@ -301,7 +301,7 @@ export default function RoleSettingsPage() {
   const byRole = (
     <div className="roles-layout">
       <nav className="roles-nav" aria-label="职责">
-        <p className="roles-nav__title">7 个职责</p>
+        <p className="roles-nav__title">{roles.length} 个职责</p>
         {roles.map(item => {
           const active = item.role_code === role.role_code, on = desiredOf(item.role_code).size
           return (
@@ -337,7 +337,7 @@ export default function RoleSettingsPage() {
             </div>
           )}
         </section>
-        {!role.editable && <p className="roles-locked" role="note">公司超级管理员恒为本公司全部功能，这里不能修改。</p>}
+        {!role.editable && <p className="roles-locked" role="note">{LOCKED_ROLE_NOTES[role.role_code] ?? '这个职责固定，不能修改。'}</p>}
         <Segmented label="层级" value={tier} onChange={next => setTier(next as Tier)} options={TIERS.map(value => ({ value, label: TIER_LABELS[value], count: tierCount(catalog, value) }))} />
         <div className="roles-cards">
           {catalog.categories.map(category => {
@@ -411,7 +411,7 @@ export default function RoleSettingsPage() {
                     return (
                       <div key={item.role_code} className="roles-matrix__cell" role="cell">
                         <button type="button" className={cx('roles-dot', on && 'is-on', changed && !leader && 'is-changed')} aria-pressed={on} aria-label={`${item.name} · ${row.label}`}
-                          disabled={!item.editable || Boolean(leader)} title={leader ? `跟随“${leaderLabel(leader)}”` : item.editable ? undefined : '公司超级管理员恒为全部功能'} onClick={() => setItems(item.role_code, [row.key], !on)}>
+                          disabled={!item.editable || Boolean(leader)} title={leader ? `跟随“${leaderLabel(leader)}”` : item.editable ? undefined : item.role_code === 'COMPANY_ADMIN' ? '公司超级管理员恒为全部功能' : LOCKED_ROLE_NOTES[item.role_code]} onClick={() => setItems(item.role_code, [row.key], !on)}>
                           <span className="roles-dot__mark" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5L19 7" /></svg></span>
                         </button>
                       </div>

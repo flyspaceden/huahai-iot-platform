@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Button, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Table, TextField, Toolbar, Truncate, type TableColumn } from '../design'
+import { Button, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Table, Tabs, TextField, Toolbar, Truncate, type TableColumn } from '../design'
 import PermissionAdjustDrawer, { type AdjustTarget } from '../roles/PermissionAdjustDrawer'
 import { ROLE_LABELS, ROLE_ORDER, SELECTABLE_ROLES, useRoleCatalog, type RoleCode } from '../roles/roles.api'
 import '../roles/roles.css'
@@ -10,6 +10,7 @@ import '../organizations/organizations.css'
 import './peopleBoard.css'
 import { possibleDuplicates } from './api'
 import AddPersonDrawer, { type AddMode } from './AddPersonDrawer'
+import ScreenAccounts from './ScreenAccounts'
 import PersonDrawer, { isSuperAdmin, memberName, roleText, scopeText, wechatText } from './PersonDrawer'
 import type { ScopeStation, ScopeUnit } from './ScopePicker'
 import { NO_AUTHORITY, PEOPLE_CHANGED_EVENT, peopleApi, peopleError, showPhone, type MemberAuthority, type MemberItem, type PendingRequest } from './people.api'
@@ -59,6 +60,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
   const [stationFilter, setStationFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [adding, setAdding] = useState<AddMode | null>(null)
+  const [tab, setTab] = useState<'people' | 'screens'>('people')
   const [person, setPerson] = useState<{ id: string; edit: boolean } | null>(null)
   const [adjusting, setAdjusting] = useState<AdjustTarget | null>(null)
   const [rejecting, setRejecting] = useState<PendingRequest | null>(null)
@@ -90,6 +92,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
 
   const auth = authority ?? NO_AUTHORITY
   const canManage = auth.kind !== 'NONE'
+  const view = canManage ? tab : 'people' // 切到不能管人的公司时回到人员名单
   const roles = useMemo(() => assignable(auth), [auth])
   const { stations, units } = useMemo(() => scopeOptions(bootstrap, auth), [bootstrap, auth])
   const allStations = useMemo(() => (bootstrap?.stations ?? []).filter(active).map(s => ({ value: text(s.station_id), label: text(s.name) || '未命名基地' })), [bootstrap])
@@ -150,7 +153,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
 
   return (
     <section className="board people-board">
-      <PageHeader title="人员" actions={org && canManage ? <Button variant="primary" onClick={() => setAdding({ kind: 'add' })}>添加人员</Button> : undefined} />
+      <PageHeader title="人员" actions={org && canManage && view === 'people' ? <Button variant="primary" onClick={() => setAdding({ kind: 'add' })}>添加人员</Button> : undefined} />
       {companies && companies.length > 1 && (
         <Toolbar label="公司">
           <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)} options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
@@ -159,8 +162,10 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
       {error && <ErrorState title="没有读取成功" message={error} compact />}
       {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" compact />}
       {notice && <p className="board-notice" role="status">{notice}</p>}
+      {org && canManage && <Tabs className="people-tabs" label="人员页分类" value={view} onChange={next => setTab(next as 'people' | 'screens')} items={[{ key: 'people', label: '人员' }, { key: 'screens', label: '大屏幕' }]} />}
+      {org && canManage && view === 'screens' && <ScreenAccounts key={org} client={client} org={org} limited={auth.kind === 'STATION_MANAGER'} stations={stations} onNotice={setNotice} />}
 
-      {org && requests.length > 0 && (
+      {org && view === 'people' && requests.length > 0 && (
         <section className="board-panel people-pending" aria-label="待批准">
           <h2 className="board-section-title">待批准（<span className="people-count">{requests.length}</span>）</h2>
           <ul className="board-list">
@@ -184,7 +189,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
         </section>
       )}
 
-      {org && (
+      {org && view === 'people' && (
         <section className="board-panel" aria-label="公司成员">
           <Toolbar label="筛选">
             <TextField label="搜索" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="姓名或手机号" />
