@@ -1385,6 +1385,64 @@ WHERE p.oid = to_regprocedure('farm.sensor_template_model_names(text[])');
 回退：先把 `huahai-iot-admin` 与全部 farm worker 切回不依赖 024 的 release 并确认已在旧 release 上运行，再执行
 `sql/baseline/next/rollback/025_farm_sensor_template_model_names_down.sql`（只删这个函数）。**绝不能先跑 down。**
 
+## 10.14 盒子拆回 / 报废（2026-11-24，未部署）
+
+设备中心盒子行“更多”里加“拆回”（离开塘，以后可以“装到塘”）和“报废”（永久不用，同时停用盒子）。两者都让盒子连同探头离开所在塘，
+之前的数据、报表、历史全部保留；权限与换塘相同（`collection.deploy`），不需要第二人审批。设计：`docs/superpowers/specs/2026-11-24-box-retire-design.md`。
+
+- `sql/baseline/next/026_farm_gateway_retire.sql`（回退 `rollback/026_farm_gateway_retire_down.sql`）：
+  1. `farm.collection_changes` 的 `change_kind` 约束加 `RETIRE`（只放宽；`NOT VALID` 后 `VALIDATE`，表锁很短）；
+  2. 新触发器 `history_collection_retire_dirty` + 函数 `farm._history_collection_retire_dirty()`（属主 `huahai_farm_iot_read_owner`）：
+     RETIRE 后把该盒子从拆回时刻（只有登记计划的盒子从封口部署期起点）到末端交给历史索引重算；已登记的 `_history_collection_dirty()` 不动；
+  3. 报废隔离分两段定义者函数，**不新增任何表授权**：
+     `iot.quarantine_scrapped_gateway(uuid,uuid)`（属主 `huahai_admin_rpc_owner`，只做 `WHERE gateway_id=$1 AND auth_status='ACTIVE'` 改 `QUARANTINED`，改了返回 t，否则 f；
+     只授予 `huahai_farm_iot_read_owner`）与 `farm.collection_scrap_gateway(uuid,uuid)`（属主 `huahai_farm_iot_read_owner`，
+     核对“本公司、本事务刚写入、该盒子的 RETIRE/SCRAPPED 变更”后才调用前者；只授予 `huahai_farm_runtime`）。两个函数都 `SET search_path = pg_catalog`、`REVOKE ... FROM PUBLIC`。
+  迁移开头核对两个属主都是 NOLOGIN、非超级用户、没有成员，不满足即中止；结尾核对新对象都不在 `farm.history_projection_contract` 里，
+  且迁移前 `farm._history_contract_ok()` 为 t 时迁移后仍为 t。**不改任何已登记的函数 / 触发器 / 表权限，不需要 024 式重新批准。**
+  不改表结构、不回填数据，可重复执行。
+- **顺序：026 → 切代码。** 新代码启动核对缺 `farm.collection_scrap_gateway(uuid,uuid)` 即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`），
+  影响面同 §10.6（`huahai-iot-admin` 主进程与全部 farm worker）。现行 release 与 026 兼容（只多一种变更类型、一个触发器、两个函数），迁移可先于切代码执行。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/026_farm_gateway_retire.sql
+```
+
+执行后核对（以 huahai_owner）：
+
+```sql
+SELECT farm._history_contract_ok();                                            -- 期望 t
+SELECT p.oid::regprocedure, r.rolname, r.rolcanlogin,
+       EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid) AS has_members,
+       has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
+       has_function_privilege('huahai_farm_runtime', p.oid, 'EXECUTE') AS runtime_exec
+FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner
+WHERE p.oid IN (to_regprocedure('farm.collection_scrap_gateway(uuid,uuid)'),
+                to_regprocedure('iot.quarantine_scrapped_gateway(uuid,uuid)'));
+-- 期望两行：farm.collection_scrap_gateway | huahai_farm_iot_read_owner | f | f | f | t
+--          iot.quarantine_scrapped_gateway | huahai_admin_rpc_owner     | f | f | f | f
+SELECT count(*) FROM farm.history_projection_contract WHERE signature IN
+  ('farm.collection_scrap_gateway(uuid,uuid)', 'iot.quarantine_scrapped_gateway(uuid,uuid)');  -- 期望 0
+```
+
+切代码后核对：**`huahai-history-indexer` 仍在运行**（`systemctl is-active` / 日志里没有 `CONTRACT_MISMATCH`），`SELECT farm._history_contract_ok()` 仍为 t。
+
+Nginx：农事 2 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`），同步到两台现网的 map 并 `nginx -t && nginx -s reload`：
+
+- `POST /api/iot/farm/v1/organizations/{uuid}/collection/gateways/{uuid}/detachments`（拆回）
+- `POST /api/iot/farm/v1/organizations/{uuid}/collection/gateways/{uuid}/scraps`（报废）
+
+`GET .../device-board?include_scrapped=true` 走现有 device-board 路由（map 用不含查询串的 `$uri`）。
+
+上线后（经应用，不直接改库）：旧盒 365aab14（华海/永兴ED1-V2-0001，已于 2026-11-24 手工隔离）在设备中心执行一次“报废”，
+时间填 **2026-11-21 14:13**（换新盒的时间），原因填“烧毁，已换 2 号盒子”。效果：测试1塘上它的登记计划封口、那条进行中的离线预警关闭、
+网关已是隔离状态则跳过隔离；之后打开“显示已报废”能看到它。再抽查测试1塘工作台只剩新盒读数、该塘历史曲线里旧盒 11-13 之前的数据还在。
+
+回退：先把 API 与全部 farm worker 切回不依赖 026 的 release，再执行 down。**库里已有 RETIRE 变更时 down 会拒绝**（那些盒子的部署期由 RETIRE 生成，
+删掉类型会让记录无法解释，需由人评估）；已被报废隔离的网关认证不会自动恢复，需要时走平台“激活网关”变更申请。只回退代码时不需要回退数据库
+（已写入的部署期照常生效，归属结论不变；但旧代码不认识 RETIRE：设备中心不显示“已拆回 / 已报废”，
+而且**回退期间不要给拆回 / 报废过的盒子换塘**——旧时间线重算会忽略 RETIRE，把拆回那一段重新接回原塘）。
+
 ## 11. 备份
 
 ```bash
