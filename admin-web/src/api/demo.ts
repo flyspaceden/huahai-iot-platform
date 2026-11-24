@@ -157,6 +157,7 @@ export const demoAdapter: AdminAdapter = {
     return clone(snapshot)
   },
   async read<T = unknown>(path: string): Promise<T> {
+    if (path === '/me') return { phone_masked: '139****1111' } as T
     const superAdmins = path.match(/^\/organizations\/([^/?]+)\/super-admins$/)
     if (superAdmins) return { items: structuredClone(demoSuperAdmins.get(decodeURIComponent(superAdmins[1])) ?? []) } as T
     throw new Error('DEMO_READ_UNAVAILABLE')

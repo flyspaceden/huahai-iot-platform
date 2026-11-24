@@ -6,7 +6,7 @@ import { PLATFORM_CONTEXT, companyPages, rememberCompanyNames, resetCompanyNames
 import { defaultStation, rememberStation, rememberedStation } from './stationScope'
 import type { Station } from './types'
 
-vi.mock('./api', () => ({ adminApi: { mode: 'api', changePassword: vi.fn(), listLogins: async () => [] } }))
+vi.mock('./api', () => ({ adminApi: { mode: 'api', changePassword: vi.fn(), listLogins: async () => [], read: async () => ({}) } }))
 
 const names = new Map([['org-a', '甲水产公司'], ['org-b', '乙渔业公司']])
 

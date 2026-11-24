@@ -25,6 +25,7 @@ export default function MyAccount({ name, platformAdmin, passwordSettable, onPas
   /** 打开“设置登录密码 / 修改密码”对话框。 */
   onPassword: () => void
 }) {
+  const [phone, setPhone] = useState<string | null>(null)
   const [items, setItems] = useState<LoginRecord[] | null>(null)
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -47,6 +48,13 @@ export default function MyAccount({ name, platformAdmin, passwordSettable, onPas
     return () => controller.abort()
   }, [load])
 
+  // 手机号（脱敏）来自 /me 的 phone_masked；读不到就只显示“更换”
+  useEffect(() => {
+    let active = true
+    void adminApi.read<{ phone_masked?: string | null }>('/me').then(me => { if (active && typeof me?.phone_masked === 'string') setPhone(me.phone_masked) }).catch(() => {})
+    return () => { active = false }
+  }, [])
+
   const revoke = async () => {
     if (busy) return
     setBusy(true); setRevokeError('')
@@ -65,7 +73,7 @@ export default function MyAccount({ name, platformAdmin, passwordSettable, onPas
     <Card className="account-card">
       <dl className="account-rows">
         <div className="account-row"><dt>姓名</dt><dd className="account-value">{name}</dd></div>
-        {!platformAdmin && <div className="account-row"><dt>手机号</dt><dd className="account-action"><PhoneChange /></dd></div>}
+        {(!platformAdmin || phone) && <div className="account-row"><dt>手机号</dt><dd className="account-action">{phone && <span className="account-value">{phone}</span>}<PhoneChange /></dd></div>}
         <div className="account-row"><dt>登录密码</dt><dd className="account-action"><Button variant="secondary" size="sm" onClick={onPassword}>{passwordSettable ? '设置' : '修改'}</Button></dd></div>
       </dl>
     </Card>
