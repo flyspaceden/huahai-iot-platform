@@ -16,7 +16,7 @@ AS $$
   FROM iot.sensor_template_versions v
   WHERE v.template_id = ANY(selected)
     AND farm.company() IS NOT NULL
-  ORDER BY v.template_id, v.version DESC
+  ORDER BY v.template_id, (v.organization_id = farm.company()) DESC, v.version DESC, v.organization_id
 $$;
 ALTER FUNCTION farm.sensor_template_model_names(text[]) OWNER TO huahai_farm_iot_read_owner;
 REVOKE ALL ON FUNCTION farm.sensor_template_model_names(text[]) FROM PUBLIC;
