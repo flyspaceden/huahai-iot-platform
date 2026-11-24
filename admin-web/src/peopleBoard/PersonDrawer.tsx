@@ -67,7 +67,7 @@ export default function PersonDrawer({ member, startEditing = false, onClose, cl
     } catch (reason) {
       const code = codeOf(reason)
       // 恢复时要新手机号 / 新号不能用：留在（或打开）填新手机号的框里说明
-      if (code === 'PHONE_REQUIRED_FOR_RESTORE' || (confirm === 'restore' && code === 'PHONE_BELONGS_TO_OTHER')) { setConfirm('restore'); setPhoneError(peopleError(reason)) }
+      if (code === 'PHONE_REQUIRED_FOR_RESTORE' || (confirm === 'restore' && code === 'PHONE_BELONGS_TO_OTHER')) { setConfirm('restore'); setPhoneError(code === 'PHONE_REQUIRED_FOR_RESTORE' && confirm !== 'restore' ? '' : peopleError(reason)) }
       else { setConfirm(null); setError(peopleError(reason)) }
       // 别人刚改过：页面重读最新内容（版本号随之更新），本次填写保留供重新提交
       if (code === 'VERSION_CONFLICT') onChanged('', member)
@@ -84,8 +84,9 @@ export default function PersonDrawer({ member, startEditing = false, onClose, cl
     void run(() => peopleApi.assign(client, org, member, role, toScopeInput(scope)), `已保存：${name}`)
   }
   function restore() {
-    // 原手机号已给了别人（选过“是另一个人”）：恢复时要填一个新手机号
-    if (member.phone_masked === null && !member.contact_phone) { setNewPhone(''); setPhoneError(''); setConfirm('restore'); return }
+    // 原手机号已给了别人（选过“是另一个人”）：服务端回 PHONE_REQUIRED_FOR_RESTORE，run 里打开填新手机号的框；
+    // 从没填过手机号的旧成员服务端照旧恢复，前端不能按“没有手机号”先拦（填的号会被忽略）
+    setNewPhone('')
     void run(() => peopleApi.setStatus(client, org, member, 'ACTIVE'), `已恢复：${name}`)
   }
   function restoreWithPhone() {
