@@ -307,3 +307,35 @@ def test_failed_formal_alert_read_is_unknown_and_does_not_erase_other_modules(mo
         assert value["modules"]["inventory"]["state"] == "FORBIDDEN"
     finally:
         db.close()
+
+
+def test_readings_get_gateway_and_point_labels_with_name_fallback_order():
+    gateway, asset, physical = str(uuid4()), "asset-1", str(uuid4())
+    evidence = {
+        "name": "永兴水产1号塘2号盒子",
+        "config": {"devices": [{"asset_id": asset, "template": {"template_id": "RS-PHEC5"}}]},
+    }
+
+    def tx_with(physical_name):
+        def all_(sql, params=()):
+            if "collection_gateway_evidence" in sql:
+                return [{"gateway_id": gateway, "e": evidence}]
+            return [{"physical_asset_id": physical, "name": physical_name}]
+
+        return SimpleNamespace(org=uuid4(), all=all_, connection=SimpleNamespace(transaction=lambda: nullcontext()))
+
+    def reading():
+        return {
+            "gateway_id": gateway,
+            "asset_id": asset,
+            "modbus_address": 20,
+            "collection_provenance": {"physical_asset_id": physical},
+        }
+
+    [item] = o.label_readings(tx_with(physical), [reading()])  # UUID 名不直接给人看 -> 型号 · 地址
+    assert item["gateway_name"] == "永兴水产1号塘2号盒子"
+    assert item["point_name"] == "永兴水产1号塘2号盒子 · RS-PHEC5 · 地址20"
+    [named] = o.label_readings(tx_with("溶氧探头A"), [reading()])  # 用户起的名最优先
+    assert named["point_name"] == "永兴水产1号塘2号盒子 · 溶氧探头A"
+    [plain] = o.label_readings(tx_with(physical), [{**reading(), "gateway_id": "not-a-uuid"}])
+    assert "point_name" not in plain  # 无法解析的盒子不写字段，小程序走原回退

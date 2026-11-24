@@ -13,6 +13,7 @@ from pydantic import Field, field_validator
 from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
+from .device_board import sensor_display_name
 from .repository import fail, items, serializable
 from .task_scopes import human_member_sql
 
@@ -265,6 +266,67 @@ def _current_alerts(tx, unit_ids, permissions):
     }, counts
 
 
+def _uuid_list(values):
+    result = []
+    for value in values:
+        try:
+            result.append(str(UUID(str(value))))
+        except (ValueError, TypeError):
+            pass
+    return sorted(set(result))
+
+
+def label_readings(tx, readings):
+    """给读数补可读标签：gateway_name（盒子名）与 point_name（盒子名 · 探头名，小程序只显示这一个字段）。
+    探头名沿用设备中心 sensor_display_name；查不到任何信息时不写字段，小程序仍走原回退。"""
+    gateways = _uuid_list(r.get("gateway_id") for r in readings)
+    assets = _uuid_list((r.get("collection_provenance") or {}).get("physical_asset_id") for r in readings)
+    if not gateways:
+        return readings
+    info, names = {}, {}
+    try:
+        with tx.connection.transaction():
+            for row in tx.all(
+                "SELECT x.gateway_id::text AS gateway_id, farm.collection_gateway_evidence(x.gateway_id) AS e"
+                " FROM unnest(%s::uuid[]) AS x(gateway_id)",
+                (gateways,),
+            ):
+                evidence = row["e"] or {}
+                devices = {
+                    d.get("asset_id"): d.get("template") or {}
+                    for d in (evidence.get("config") or {}).get("devices", [])
+                }
+                info[row["gateway_id"]] = (evidence.get("name"), devices)
+            if assets:
+                for row in tx.all(
+                    "SELECT physical_asset_id::text AS physical_asset_id, name FROM farm.physical_sensor_assets"
+                    " WHERE organization_id=%s AND physical_asset_id=ANY(%s::uuid[])",
+                    (tx.org, assets),
+                ):
+                    names[row["physical_asset_id"]] = row["name"]
+    except psycopg.Error:
+        return readings  # 取名失败不拖垮首页读数
+    for r in readings:
+        gateway = str(r.get("gateway_id") or "").lower()
+        if gateway not in info:
+            continue
+        gateway_name, devices = info[gateway]
+        template = devices.get(r.get("asset_id")) or {}
+        asset = str((r.get("collection_provenance") or {}).get("physical_asset_id") or "").lower()
+        sensor = sensor_display_name(
+            names.get(asset),
+            technical_id=r.get("asset_id"),
+            model=template.get("model_name") or template.get("template_id"),
+            address=r.get("modbus_address"),
+            physical_id=asset or None,
+        )
+        if gateway_name:
+            r.setdefault("gateway_name", gateway_name)
+        if not r.get("point_name"):
+            r["point_name"] = f"{gateway_name} · {sensor}" if gateway_name else sensor
+    return readings
+
+
 def reading_view(row, now):
     row = dict(row)
     definition = get_metric(row["metric_code"])
@@ -379,7 +441,7 @@ def read(
             reading_rows = facts["readings"]
         except psycopg.Error:
             iot_error = "ERROR"
-    readings = [reading_view(row, now) for row in reading_rows]
+    readings = label_readings(tx, [reading_view(row, now) for row in reading_rows])
     state = (
         "FORBIDDEN"
         if "iot.telemetry.read" not in permissions
