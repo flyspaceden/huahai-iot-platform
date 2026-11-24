@@ -52,7 +52,7 @@ from . import (
     weather,
 )
 from . import models as m
-from .repository import can_manage_records, FarmError, authorize_command_receipt, digest, effective_photo, fail, items, serializable
+from .repository import can_review_records, FarmError, authorize_command_receipt, digest, effective_photo, fail, items, serializable
 from .service import FarmService
 
 log = logging.getLogger(__name__)
@@ -774,6 +774,7 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
     def member_from_admin(request: Request, organization_id: UUID, body: m.MemberFromAdmin):
         def apply(tx):
             tx.require("members.update")
+            member_lifecycle.refuse_super_admin_role(body.role_code)
 
             def create():
                 value = tx.one(
@@ -1599,7 +1600,7 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
                     f"""SELECT d.* FROM farm.record_discrepancies d JOIN farm.business_records b USING(record_id)
                 WHERE d.organization_id=%s AND (b.original_author_id=%s OR %s) AND ({acl})
                 ORDER BY d.created_at DESC LIMIT 200""",
-                    (tx.org, tx.actor, can_manage_records(tx), *params),
+                    (tx.org, tx.actor, can_review_records(tx), *params),
                 )
             )
 
@@ -2169,11 +2170,10 @@ asset_id=%s AND uploaded_by=%s AND upload_state IN ('PENDING','UPLOADED')""",
                     WHERE c.organization_id=%s AND c.assignment_id=%s AND ({scope})""",
                     (p["unit_id"], tx.org, p["current_assignment_id"], *params),
                 )
-            can_edit = str(p["original_author_id"]) == str(tx.actor) or can_manage_records(tx)
             p["allowed_actions"] = [
                 action
                 for action in ["CORRECT", "VOID"]
-                if can_edit and p["operation"] != "VOID" and "photos." + action.lower() in tx.permissions()
+                if p["operation"] != "VOID" and "photos." + action.lower() in tx.permissions()
             ]
             return p
 

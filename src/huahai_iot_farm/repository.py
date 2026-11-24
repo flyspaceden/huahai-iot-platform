@@ -148,9 +148,13 @@ def effective_photo(row):
     return row
 
 
-def can_manage_records(tx):
-    # 此动作仅由最高身份派生，不能通过普通功能授权取得。
-    return bool(tx.membership().get("is_reviewer")) or "members.permission_manage" in tx.permissions()
+# 更正 / 撤销别人记录的权限（范围另由 tx.resource 核验）；调用方另要求本次动作的具体码。
+OTHERS_RECORD_CODES = frozenset({"records.correct", "records.void", "photos.correct", "photos.void"})
+
+
+def can_edit_others_records(tx):
+    # 不再有“公司指定复核负责人”：在自己范围内有更正 / 撤销权限即可处理别人的记录。
+    return bool(tx.permissions() & OTHERS_RECORD_CODES)
 
 
 def can_review_records(tx):
@@ -768,10 +772,6 @@ AND b.record_id=%s"""
 
         if row["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS"}:
             self.require(business_permission(row["record_kind"]))
-            if (edit and row["record_kind"] == "POND_SPECIES_ALERTS"
-                    and str(row["original_author_id"]) != str(self.actor)
-                    and not self.membership()["is_reviewer"] and not self.is_company_permission_owner()):
-                fail("SCOPE_FORBIDDEN", "仅提交者或公司指定负责人可更正该设置", 403)
             if row["record_kind"] == "POND_SPECIES_ALERTS":
                 resource = self.one("SELECT unit_id FROM farm.pond_species_alerts "
                                     "WHERE organization_id=%s AND record_id=%s",
@@ -792,9 +792,9 @@ AND b.record_id=%s"""
         if (
             edit
             and str(row["original_author_id"]) != str(self.actor)
-            and not can_manage_records(self)
+            and not can_edit_others_records(self)
         ):
-            fail("SCOPE_FORBIDDEN", "仅提交者或本公司复核负责人可更正或撤销", 403)
+            fail("SCOPE_FORBIDDEN", "没有更正或撤销他人记录的权限", 403)
         if row["record_kind"] == "PHOTO":
             self.photo(record_id=record_id)
         elif row["record_kind"] == "ALLOCATION":

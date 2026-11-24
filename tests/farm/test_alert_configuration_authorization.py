@@ -201,13 +201,12 @@ def test_new_configuration_permissions_do_not_remove_normal_record_author_guard(
         c.RULE_ACTIVATE,
         "iot.alert_baselines.edit",
         "iot.weather.configure",
-        "records.correct",
-    }
+    }  # 没有更正 / 撤销记录权限时，配置类权限不能用来改别人的记录（第三期起不再有指定复核负责人）
     tx.membership = lambda: {"is_reviewer": False}
     tx.one = lambda *args: {"record_id": uuid4(), "record_kind": kind, "original_author_id": uuid4()}
     with pytest.raises(FarmError) as error:
         tx.record(uuid4(), edit=True)
-    assert error.value.code == "SCOPE_FORBIDDEN" and "提交者" in error.value.message
+    assert error.value.code == "SCOPE_FORBIDDEN" and "他人记录" in error.value.message
 
 
 @pytest.mark.parametrize("kind", ["STOCK", "PURCHASE", "PHOTO"])

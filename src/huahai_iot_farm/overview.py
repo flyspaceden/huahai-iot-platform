@@ -13,7 +13,7 @@ from pydantic import Field, field_validator
 from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
-from .repository import can_manage_records, fail, items, serializable
+from .repository import fail, items, serializable
 from .task_scopes import human_member_sql
 
 
@@ -602,7 +602,7 @@ def _review(tx, permissions, unit_ids, whole_company, station_ids, group_id=None
     if not permissions & {"production.read", "inventory.read", "photos.read"}:
         return unavailable(pending_count=None, discrepancy_count=None)
     acl, params = tx.visible_record_sql("b")
-    reviewer = can_manage_records(tx)
+    reviewer = "records.review" in permissions  # 有每日确认权限即可（不再有指定复核负责人）
     # VOID没有新的typed行，按保留的原修订关联原塘/仓，仍复验整条记录的现授权。
     selection = """(%s OR EXISTS(SELECT 1 FROM farm.production_record_locations sl
  JOIN farm.record_revisions sr ON sr.revision_id=sl.revision_id

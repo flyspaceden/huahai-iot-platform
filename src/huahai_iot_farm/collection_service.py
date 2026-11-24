@@ -10,7 +10,7 @@ from . import collection_models as m
 from . import collection_repository as repo
 from . import collection_timeline as timeline
 from . import pond_map_service as identity
-from .repository import can_manage_records, fail, items, serializable
+from .repository import fail, items, serializable
 
 ACTIONS = {
     "register": "REGISTER",
@@ -40,8 +40,6 @@ def authorize_receipt(tx, response, route_key):
     repo.authorize(tx, action, write=True)
     row = repo.change(tx, response.get("change_id"), latest=False)
     repo.change_scope(tx, row, edit=action in {"correct", "void"})
-    if action == "review" and not can_manage_records(tx):
-        fail("SCOPE_FORBIDDEN", "复核职责已撤销", 403)
 
 
 def _command(tx, route, body, callback):
@@ -561,7 +559,6 @@ def _change_view(tx, row, *, full=False):
                 result["allowed_actions"].append(ACTIONS[key])
     if (
         current
-        and can_manage_records(tx)
         and "collection.review" in tx.permissions()
         and row["review_requirement"] == "REQUIRED"
     ):
@@ -1286,8 +1283,8 @@ def review(tx, identifier, body: m.ChangeReview):
     repo.authorize(tx, "review", write=True)
     old = repo.change(tx, identifier, latest=False)
     repo.change_scope(tx, old)
-    if not can_manage_records(tx) or old["review_requirement"] != "REQUIRED":
-        fail("SCOPE_FORBIDDEN", "仅公司指定负责人可复核待复核登记", 403)
+    if old["review_requirement"] != "REQUIRED":
+        fail("SCOPE_FORBIDDEN", "这条登记不需要复核", 403)
 
     def apply():
         repo.change(tx, old["change_id"])

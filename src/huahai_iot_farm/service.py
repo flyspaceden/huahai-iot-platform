@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from . import formulas, production, warehouse
 from . import models as m
 from .local_fixture import LOCAL_PROFILES
-from .repository import can_manage_records, fail
+from .repository import fail
 
 
 def _lab_settings_bridge(tail):
@@ -521,7 +521,7 @@ DESC,e.event_type""",
 reviewed_at DESC""",
             (tx.org, revision["revision_id"]),
         )
-        can_edit = str(record["original_author_id"]) == str(tx.actor) or can_manage_records(tx)
+        # 别人的记录：在自己范围内有更正 / 撤销权限即可（不再要求指定复核负责人）
         from .permissions import business_permission
 
         permissions = tx.permissions()
@@ -529,14 +529,12 @@ reviewed_at DESC""",
         allowed = [
             action
             for action in ["CORRECT", "VOID"]
-            if can_edit
-            and can_write_kind
+            if can_write_kind
             and record["operation"] != "VOID"
             and "records." + action.lower() in permissions
         ]
         if (
-            can_manage_records(tx)
-            and revision["review_requirement"] == "REQUIRED"
+            revision["review_requirement"] == "REQUIRED"
             and can_write_kind
             and "records.review" in permissions
         ):

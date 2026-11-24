@@ -84,13 +84,19 @@ def member_permissions(tx, member, overrides, *, is_owner, all_company=None) -> 
     """一位成员（成员关系行）的有效农事权限；all_company 默认按成员范围。"""
     if is_owner:
         return effective_farm_permissions("", {}, is_owner=True, all_company=True, role_items=())
+    role = acting_role(member["role_code"], is_owner=False)
     return effective_farm_permissions(
-        member["role_code"],
+        role,
         overrides if isinstance(overrides, Mapping) else overrides_of(overrides),
         is_owner=is_owner,
         all_company=member.get("scope_mode") == "ALL_COMPANY" if all_company is None else all_company,
-        role_items=role_items(tx, member["role_code"]),
+        role_items=role_items(tx, role),
     )
+
+
+def acting_role(role_code: str, *, is_owner: bool) -> str:
+    """没有有效超管任命的 COMPANY_ADMIN 职责按场长算（不白拿全部项）；与 SQL 读者同一口径。"""
+    return "MANAGER" if role_code == "COMPANY_ADMIN" and not is_owner else role_code
 
 
 def is_company_wide(tx) -> bool:

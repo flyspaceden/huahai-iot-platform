@@ -54,7 +54,7 @@ def member_for_update(tx, member_id, expected):
     return member
 
 
-def reset_access(tx, member, command_id):
+def reset_access(tx, member, command_id, *, keep_scopes=False):
     from .company_owners import revoke_stopping
 
     result = tx.one(
@@ -91,12 +91,13 @@ def reset_access(tx, member, command_id):
             "access_before": Jsonb({key: member[key] for key in ("status", "role_code", "scope_mode")}),
         },
     )
-    tx.execute(
-        """UPDATE farm.member_scopes SET valid_until=greatest(now(),valid_from)
-        WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now())
-        AND (valid_until IS NULL OR valid_until>valid_from)""",
-        bindings,
-    )
+    if not keep_scopes:
+        tx.execute(
+            """UPDATE farm.member_scopes SET valid_until=greatest(now(),valid_from)
+            WHERE organization_id=%s AND membership_id=%s AND (valid_until IS NULL OR valid_until>now())
+            AND (valid_until IS NULL OR valid_until>valid_from)""",
+            bindings,
+        )
     tx.execute(
         """UPDATE farm.company_reviewers SET valid_until=greatest(now(),valid_from)
         WHERE organization_id=%s AND user_id=%s AND (valid_until IS NULL OR valid_until>now())
@@ -108,6 +109,16 @@ def reset_access(tx, member, command_id):
 
 def is_legacy_inactive(member):
     return member["status"] != "ACTIVE" and member["access_reset_at"] is None
+
+
+SUPER_ADMIN_ROLE_MESSAGE = "公司超级管理员请在公司页添加"
+
+
+def refuse_super_admin_role(role_code, current=None):
+    """公司超级管理员只经公司开通 / 添加超管的流程产生；
+    普通改职责、通过申请、纳入后台员工都不能直接设成它。"""
+    if role_code == "COMPANY_ADMIN" and current != "COMPANY_ADMIN":
+        fail("SUPER_ADMIN_ROLE_RESERVED", SUPER_ADMIN_ROLE_MESSAGE, 409)
 
 
 def kept_role(member):
@@ -128,16 +139,21 @@ def prepare_inactive_preset(tx, member, command_id):
 def patch(tx, member_id, body):
     member = member_for_update(tx, member_id, body.expected_version)
     stopping = member["status"] == "ACTIVE" and body.status in {"LEFT", "SUSPENDED"}
-    # 停用 / 恢复都不再把职责改回养殖员、范围改回按范围：恢复后职责照旧（个人调整与范围在停用时已清理）。
-    keep = stopping or is_legacy_inactive(member)
-    role = body.role_code or (kept_role(member) if keep else member["role_code"])
-    scope = body.scope_mode or member["scope_mode"]
+    # 停用 / 离开：忽略请求里的职责与范围，保留原职责和范围（范围行也保留，停用期间不生效），只清个人调整；
+    # 恢复后职责、范围照旧。
+    if stopping:
+        role, scope = kept_role(member), member["scope_mode"]
+    else:
+        refuse_super_admin_role(body.role_code, member["role_code"])
+        role = body.role_code or (kept_role(member) if is_legacy_inactive(member) else member["role_code"])
+        scope = body.scope_mode or member["scope_mode"]
     if stopping:
         # 必须在清理权限（会撤销负责人行）之前检查：不能停自己、不能停最后一位超级管理员
         assert_super_admin_change(tx, member, role, body.status)
     reset = stopping or is_legacy_inactive(member)
     if reset:
-        reset_access(tx, member, body.client_command_id)
+        # 旧停用数据（无清理记录）照旧连范围一起清；本次停用保留范围
+        reset_access(tx, member, body.client_command_id, keep_scopes=stopping)
     with super_admin_guard():  # 改职责（原职责 COMPANY_ADMIN）由成员表触发器检查
         return tx.one(
             """UPDATE farm.company_memberships SET role_code=%s,scope_mode=%s,status=coalesce(%s,status),
@@ -153,6 +169,8 @@ def approve(tx, user, body):
         """SELECT * FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s FOR UPDATE""",
         (tx.org, user),
     )
+    if "role_code" in body.model_fields_set or not member:
+        refuse_super_admin_role(body.role_code, member["role_code"] if member else None)
     if body.expected_member_version is not None and (not member or member["version"] != body.expected_member_version):
         fail("VERSION_CONFLICT", "成员预设已有新版本，请重新读取职责、范围和权限后核对", 409)
     if not member:

@@ -5,6 +5,8 @@
 --                                          其余逐字不变（最高负责人照旧放行）。
 --   farm.alert_company_managers            原先只认个人调整里明确给了 iot.alerts.configure 的人，
 --                                          改为同上口径（个人调整优先，否则看职责默认），最高负责人照旧。
+--   两处职责默认：没有有效超管任命的 COMPANY_ADMIN 按场长（MANAGER）算（有任命的人走最高负责人分支），
+--   与 src/huahai_iot_farm/effective_permissions.acting_role 同一口径。
 --   farm.permission_items（013 镜像）    “看设备状态”（view_devices）的农事码由 collection.read（全公司设备清单）改为
 --                                          iot.telemetry.read（只看自己管的塘里的设备）；collection.read 只随类别 10 / 11
 --                                          的“做”项作为隐含读码带上。与 src/huahai_iot_farm/permission_items.py 同步；
@@ -36,7 +38,7 @@ BEGIN
   SELECT coalesce((SELECT permission_row.allowed FROM farm.member_permission_overrides permission_row
    WHERE permission_row.organization_id=member.organization_id AND permission_row.membership_id=member.membership_id
     AND permission_row.permission_code=permission),
-   farm.role_allows_farm(member.role_code,permission)) INTO allowed;
+   farm.role_allows_farm(CASE WHEN member.role_code='COMPANY_ADMIN' THEN 'MANAGER' ELSE member.role_code END,permission)) INTO allowed;
   IF NOT coalesce(allowed,false) AND NOT farm.current_actor_is_company_permission_owner() THEN RAISE EXCEPTION 'HUAI_REASON:SCOPE_FORBIDDEN'; END IF;
  END LOOP;
  IF sensor IS NULL OR NOT EXISTS(SELECT 1 FROM farm.physical_sensor_assets a WHERE a.physical_asset_id=sensor AND a.organization_id=farm.company()) THEN
@@ -127,7 +129,8 @@ AS $function$
     AND coalesce((SELECT p.allowed FROM farm.member_permission_overrides p
                   WHERE p.organization_id = m.organization_id AND p.membership_id = m.membership_id
                     AND p.permission_code = 'iot.alerts.configure'),
-                 farm.role_allows_farm(m.role_code, 'iot.alerts.configure'))
+                 farm.role_allows_farm(CASE WHEN m.role_code = 'COMPANY_ADMIN' THEN 'MANAGER' ELSE m.role_code END,
+                                       'iot.alerts.configure'))
   UNION
   SELECT b.user_id FROM farm.business_users b
   WHERE farm.company() IS NOT NULL AND b.status = 'ACTIVE'

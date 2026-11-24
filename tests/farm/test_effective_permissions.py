@@ -149,21 +149,71 @@ def test_postgres_manager_with_review_confirms_without_designated_reviewer():
         assert "items" in pond_board.review_days(tx)
 
 
-def test_postgres_stop_then_resume_keeps_role(monkeypatch):
-    # 停用时的权限清理（撤任命、清个人调整与范围）另有用例；这里只看职责不再被改回养殖员。
-    monkeypatch.setattr(member_lifecycle, "reset_access", lambda *args, **kwargs: None)
+def add_super_admin(c):
+    """微信侧有效任命的公司超级管理员（停用别人要由超管办理，清理函数在库里核验）。"""
+    user, member = add_member(c, "COMPANY_ADMIN")
+    c.execute(
+        "INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,'wx-role-test',%s)",
+        (user, str(user)),
+    )
+    c.execute(
+        "INSERT INTO farm.company_permission_owners(organization_id,user_id,membership_id,state,version,"
+        "appointed_by) VALUES(%s,%s,%s,'ACTIVE',1,%s)",
+        (ORG, user, member, user),
+    )
+    return user
+
+
+def active_scope_units(c, member):
+    rows = c.execute(
+        "SELECT unit_id FROM farm.member_scopes WHERE membership_id=%s AND valid_from<=now() "
+        "AND (valid_until IS NULL OR valid_until>now())",
+        (member,),
+    ).fetchall()
+    return {str(row["unit_id"]) for row in rows}
+
+
+def test_postgres_stop_then_restore_keeps_role_and_scopes_clears_adjustments():
     with database() as c:
-        user, member = add_member(c, "TECHNICIAN")
-        tx = as_member(c, user)
-        stopped = member_lifecycle.patch(
-            tx, member, m.MemberPatch(client_command_id=uuid4(), expected_version=1, status="SUSPENDED")
-        )
+        boss = add_super_admin(c)
+        user, member = add_member(c, "TECHNICIAN", "SCOPED", [("production.stock", True)])
+        units = {LOCAL_IDS["unit_a_id"], LOCAL_IDS["unit_b_id"]}
+        for unit in units:
+            c.execute(
+                "INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,granted_by) "
+                "VALUES(%s,%s,%s,%s)",
+                (ORG, member, unit, boss),
+            )
+        tx = as_member(c, boss)
+        assert tx.is_company_permission_owner()
+        # 停用时请求里带的职责被忽略
+        stopped = member_lifecycle.patch(tx, member, m.MemberPatch(
+            client_command_id=uuid4(), expected_version=1, status="SUSPENDED", role_code="OBSERVER"))
         assert stopped["status"] == "SUSPENDED" and stopped["role_code"] == "TECHNICIAN"
         resumed = member_lifecycle.patch(
             tx, member, m.MemberPatch(client_command_id=uuid4(), expected_version=2, status="ACTIVE")
         )
         assert resumed["status"] == "ACTIVE" and resumed["role_code"] == "TECHNICIAN"
-        assert resumed["scope_mode"] == "ALL_COMPANY"
+        assert resumed["scope_mode"] == "SCOPED"
+        assert active_scope_units(c, member) == units
+        left = c.execute("SELECT 1 FROM farm.member_permission_overrides WHERE membership_id=%s", (member,))
+        assert left.fetchall() == []
+        # 普通改职责不能改成公司超级管理员
+        with pytest.raises(FarmError) as reserved:
+            member_lifecycle.patch(
+                tx,
+                member,
+                m.MemberPatch(client_command_id=uuid4(), expected_version=3, role_code="COMPANY_ADMIN"),
+            )
+        assert reserved.value.status == 409 and reserved.value.message == "公司超级管理员请在公司页添加"
+
+
+def test_postgres_company_admin_role_without_appointment_counts_as_manager():
+    with database() as c:
+        unappointed, _ = add_member(c, "COMPANY_ADMIN")
+        allowed = as_member(c, unappointed).permissions()
+        assert allowed == calc("MANAGER")
+        assert "inventory.purchase" not in allowed and "members.read" not in allowed
 
 
 def test_postgres_sql_readers_use_role_defaults():

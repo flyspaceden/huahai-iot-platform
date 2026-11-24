@@ -6,7 +6,7 @@ from psycopg.types.json import Jsonb
 
 from . import collection_timeline as timeline
 from . import pond_map_service as identity
-from .repository import can_manage_records, FarmError, fail
+from .repository import FarmError, fail
 
 
 def authorize(tx, action, *, write=False):
@@ -248,8 +248,12 @@ def change_scope(tx, row, *, edit=False, full=False):
             "deployments", []
         ):
             tx.resource("unit", snapshot["unit_id"])
-    if edit and str(row["original_author_id"]) != str(tx.actor) and not can_manage_records(tx):
-        fail("SCOPE_FORBIDDEN", "仅原提交人或公司指定负责人可更正或撤销", 403)
+    if (
+        edit
+        and str(row["original_author_id"]) != str(tx.actor)
+        and not tx.permissions() & {"collection.correct", "collection.void"}
+    ):
+        fail("SCOPE_FORBIDDEN", "没有更正或撤销他人设备登记的权限", 403)
 
 
 def can_scope(callback):

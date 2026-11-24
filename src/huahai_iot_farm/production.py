@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 
 from . import cycle_lifecycle, formulas
 from . import models as m
-from .repository import can_manage_records, digest, fail, serializable
+from .repository import digest, fail, serializable
 
 
 def effective_links(tx, cycle_id, when=None):
@@ -749,7 +749,7 @@ upload_state='VERIFIED'""",
     )
     if not asset:
         fail("DEPENDENCY_NOT_READY", "附件尚未完成校验", 409)
-    if str(asset["uploaded_by"]) != str(tx.actor) and not can_manage_records(tx):
+    if str(asset["uploaded_by"]) != str(tx.actor) and "records.correct" not in tx.permissions():
         fail("SCOPE_FORBIDDEN", "不能凭文件编号引用他人私有文件", 403)
     return asset
 

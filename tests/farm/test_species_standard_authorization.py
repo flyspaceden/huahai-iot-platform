@@ -175,10 +175,11 @@ def test_company_standard_permission_does_not_bypass_pond_record_scope():
 )
 def test_standard_setting_permission_does_not_remove_normal_record_author_guard(kind, permission):
     tx, _ = replay_tx(kind, "species-alert-standards", s.STANDARD_PERMISSION, {})
-    tx.permissions = lambda: {s.STANDARD_PERMISSION, permission, "records.correct"}
+    # 没有更正 / 撤销记录权限时，鱼种标准权限不能用来改别人的记录（第三期起不再有指定复核负责人）
+    tx.permissions = lambda: {s.STANDARD_PERMISSION, permission}
     with pytest.raises(FarmError) as denied:
         tx.record(uuid4(), edit=True)
-    assert denied.value.code == "SCOPE_FORBIDDEN" and "提交者" in denied.value.message
+    assert denied.value.code == "SCOPE_FORBIDDEN" and "他人记录" in denied.value.message
 
 
 def test_standard_no_review_revision_keeps_original_record_and_submitter():

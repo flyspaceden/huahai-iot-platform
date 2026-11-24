@@ -116,16 +116,23 @@ def retire_member(user):
         )
 
 
-def member_client(connect, tmp_path, role):
-    """新建一位全公司范围、只按职责默认算权限的成员（无个人调整），返回已进入公司的客户端与成员编号。"""
+def member_client(connect, tmp_path, role, units=()):
+    """新建一位只按职责默认算权限的成员（无个人调整；给了塘就只管这些塘，否则全公司），
+    返回已进入公司的客户端与成员编号。"""
     user = str(uuid4())
     with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
         c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'职责用例')", (user,))
-        c.execute(
+        membership = c.execute(
             "INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) "
-            "VALUES(%s,%s,%s,'ALL_COMPANY')",
-            (I["organization_id"], user, role),
-        )
+            "VALUES(%s,%s,%s,%s) RETURNING membership_id",
+            (I["organization_id"], user, role, "SCOPED" if units else "ALL_COMPANY"),
+        ).fetchone()[0]
+        for unit_id in units:
+            c.execute(
+                "INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,granted_by) "
+                "VALUES(%s,%s,%s,%s)",
+                (I["organization_id"], membership, unit_id, user),
+            )
     app = create_farm_app(
         connect, private_storage_root=tmp_path, local_test_mode=True, local_profiles={"m": user}
     )
@@ -183,3 +190,29 @@ def reconcile_and_retry(farm_clients, keeper, created, issued):
         json=command(expected_version=2, reason="饲料核销", production=payload),
     )
     assert changed.status_code in {403, 409, 422}, changed.text
+
+
+def test_manager_corrects_others_feed_in_own_pond_without_designated_reviewer(request, tmp_path):
+    farm_clients = request.getfixturevalue("clients")
+    in_scope, _ = stock(farm_clients)
+    out_of_scope, _ = stock(farm_clients)
+    pond_a, pond_b = unit_of(farm_clients, in_scope), unit_of(farm_clients, out_of_scope)
+    mine, _ = quick_feed(farm_clients, in_scope, "8")
+    other, _ = quick_feed(farm_clients, out_of_scope, "8")
+    # 场长只管 A 塘，不是复核负责人；记录都是养殖员记的
+    manager, manager_id = member_client(request.getfixturevalue("database"), tmp_path, "MANAGER", [pond_a])
+    try:
+        payload = manager.get(ORG_PATH + f"/records/{mine['record_id']}").json()["data"]["payload"]
+        payload["feed_items"][0]["quantity_kg"] = "9"
+        post(manager, f"/records/{mine['record_id']}/corrections",
+             command(expected_version=1, reason="称错了", production=payload), 200)
+        assert feed_kg(farm_clients, pond_a) == "9.000"
+        payload["cycle_id"] = out_of_scope["cycle_id"]
+        denied = manager.post(
+            ORG_PATH + f"/records/{other['record_id']}/corrections",
+            json=command(expected_version=1, reason="称错了", production=payload),
+        )
+        assert denied.status_code in {403, 404}, denied.text
+        assert feed_kg(farm_clients, pond_b) == "8.000"
+    finally:
+        retire_member(manager_id)
