@@ -586,11 +586,11 @@ WHERE p.oid = to_regprocedure('farm.device_probe_last_data(uuid[])');
 
 ## 10.7 探头型号可读名（2026-11-24）
 
-工作台读数卡片与设备中心里探头的型号原来直接显示 `template_id`（线上多数是 UUID）。新增只读函数按 template_id 取本公司已发布模板
+工作台读数卡片与设备中心里探头的型号原来直接显示 `template_id`（线上多数是 UUID）。新增只读函数按 template_id 取已发布模板
 **最新版本**的 `model_name`，显示前去掉“使用说明书”和结尾的“(数字)”。
 
 - `sql/baseline/next/010_farm_sensor_template_model_names.sql`：新建 `farm.sensor_template_model_names(text[])`
-  （SECURITY DEFINER，属主 `huahai_farm_iot_read_owner`，只给 `huahai_farm_runtime` 执行，按 `farm.company()` 限定本公司）。
+  （SECURITY DEFINER，属主 `huahai_farm_iot_read_owner`，只给 `huahai_farm_runtime` 执行，要求有公司上下文，但不按公司过滤：模板目录是平台共享的已发布数据，模板归平台组织）。
   不改表、不动数据，可重复执行，不取表锁。属主对 `iot.sensor_template_versions` 的 SELECT 与只读策略由 065 已授予，无需新增授权。
 
 **顺序：010 → 切代码。** 新代码启动核对缺 `farm.sensor_template_model_names(text[])` 即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`），
