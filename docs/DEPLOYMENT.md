@@ -856,6 +856,78 @@ done
   （回退后它们按 VIEWER 旧口径计算，需要时由平台另行停用）。014 回退：原样恢复两个农事函数与“看设备状态”镜像，须先于 013。
 - 只回代码不回数据库也安全；只回数据库不回代码不行（新代码依赖这些函数）。
 
+## 10.9 用户系统简化第二期：电脑后台微信扫码登录（2026-11-24，未部署）
+
+内容：电脑后台登录页默认显示二维码，用微信“扫一扫”打开小程序“确认登录电脑后台”，点确认后电脑自动进入（同一个人、同样权限）；
+小程序首次登录姓名可一键填入微信昵称。迁移 017。
+设计 `docs/plans/USER_SYSTEM_SIMPLIFICATION_20261123.md`，计划 `docs/plans/USER_SYSTEM_PHASE2_PLAN_20261124.md`，
+本机验收 `docs/plans/USER_SYSTEM_PHASE2_ACCEPTANCE_20261124.md`（6 / 6 通过；**没有用真实微信和真实小程序码验证**）。
+分支：平台 `claude/user-system-simplify`；小程序 `claude/mini-user-system-p1`（扫码确认页 9a03980、c00abc7、f5b459f，昵称 a969ad7；分支上还有别期的提交，发布哪个版本由用户定）。
+
+### 10.9.1 前提
+
+- **第三期的 013–016 必须已执行**：确认后服务端用 015 的 `admin_rpc.ensure_member_shadow_account` 为这个人建 / 找电脑账号。
+- **手机号密钥（`HUAHAI_PHONE_CONFIG_FILE`）必须在 API 进程环境里有效**：算手机号摘要用它；没有时“全新成员第一次扫码”确认后得到 403 `QR_ACCOUNT_UNAVAILABLE`。10.7.1 已要求，这里再确认一次。
+- **登录和 10.8 的结论一样**：短信配置失效时，扫码对没有电脑账号的人同样失效；已有账号的人不受影响。
+
+### 10.9.2 顺序与回退
+
+**017 与 018 同批**（都只依赖 015 及之前，互不依赖；先执行 013–016，见 10.8.2）：**…→ 016 → 017 → 018 → 切代码（API、admin-web）→ 小程序发布**。
+017 只新增（一张表 + 若干函数），可重复执行。**新代码依赖 017：不能先切代码**（没有 017 时数据库函数不存在，按代码推断创建二维码会得到 503“扫码登录暂时不可用”，未在本机实测；短信 / 密码登录不走这些函数）。
+旧代码在已执行 017 的库上不受影响（没有人调用新函数）。
+
+```bash
+for f in 017_qr_login 018_member_stop_sessions; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+done
+```
+
+执行后核对（以 `huahai_owner`）：
+
+```sql
+SELECT to_regclass('iam.qr_login_challenges') IS NOT NULL;                    -- 期望 t
+SELECT count(*) FROM pg_proc WHERE oid IN (
+  to_regprocedure('admin_rpc.qr_login_create(text,text)'),
+  to_regprocedure('admin_rpc.qr_login_poll(uuid,text)'),
+  to_regprocedure('admin_rpc.qr_login_consume(uuid,text,uuid)'),
+  to_regprocedure('admin_rpc.qr_login_refuse(uuid,text)'),
+  to_regprocedure('farm.qr_login_scan(text)'),
+  to_regprocedure('farm.qr_login_confirm(text)'),
+  to_regprocedure('farm.qr_login_cancel(text)'));                              -- 期望 7
+```
+
+回退：先回代码（API、admin-web 切回第三期 release；小程序旧版没有扫码页，不受影响），再**按 018 → 017 的顺序**：
+
+```bash
+for f in 018_member_stop_sessions 017_qr_login; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/${f}_down.sql || break
+done
+```
+
+017 回退删挑战表与函数：未结束的扫码挑战作废，**已签发的电脑会话不受影响**；018 回退只删触发器（已作废的会话不恢复）。只回代码不回数据库也安全；只回数据库不回代码不行。
+
+### 10.9.3 小程序码、Nginx 与客户端地址
+
+**二维码有两种**（后端自动选，无需开关）：
+- **文本二维码**（默认，什么都不配置时）：接口返回 `HUAHAI-LOGIN:<8 位短码>`，登录页画普通二维码，小程序“我的 → 扫码登录电脑后台”里用 `wx.scanCode` 识别。**微信自带的“扫一扫”扫这种码只会显示一串文字**，必须在小程序里扫。
+- **小程序码**（真正的“用微信扫一扫就打开小程序确认页”）：在**管理 API 进程**（不只是农事任务）的环境里设置 `HUAI_FARM_WECHAT_LOGIN_FILE=/etc/huahai-iot-admin/wechat-login.json`（0600、服务用户独占，内容 `{"appid":"wx…","app_secret":"…"}`，只有这两项；与 10.4 的小程序订阅消息同一份文件，已有则不用新建）。
+  后端用它调用微信 `getwxacodeunlimit`（`page=pages/qrLogin/index`、`scene=短码`、`env_version=release`，`check_path=false`）。生成失败或配置无效时自动回落文本二维码，日志里只有一行警告，不含凭据。
+  - **小程序必须已有一个已发布（线上）版本且包含 `pages/qrLogin/index` 页面**：`env_version=release` 生成的码只能打开线上版本；版本没发布、页面不在线上版时，扫码会打不开或提示页面不存在。发布前后端用文本二维码即可。
+  - 微信公众平台里把服务器出口 IP 加入“IP 白名单”（获取 access_token 需要）；服务器如走受控出口，设置 `HUAI_CONTROLLED_HTTPS_PROXY_URL`（私网地址，目标仅 `api.weixin.qq.com`，与 10.4 相同）。
+  - 可选：微信公众平台“开发管理 → 开发设置 → 扫普通链接二维码打开小程序”不是本期必需（本期用的是小程序码，不是普通链接二维码）。
+
+**Nginx**：管理后台 2 条、农事 3 条（已写进 `deploy/nginx-admin-route-map.conf.example`、`deploy/farm/nginx-farm-route-map.conf.example`），同步到两台现网的 map 并 `nginx -t && nginx -s reload`：
+- 管理后台：`POST /auth/qr/challenges`、`GET /auth/qr/challenges/{challenge_id}`（匿名，不需要会话；后端按客户端地址限流）。
+- 农事：`POST /me/qr-login/{短码 8 位}/scan`、`/confirm`、`/cancel`（小程序会话）。
+
+**转发真实客户端地址**：创建二维码按“客户端地址”限流（每地址每分钟 ≤ 20 次，之后 429）。后端取的是 uvicorn 解析后的 `request.client.host`（uvicorn 默认只信任来自本机 127.0.0.1 的代理给的 `X-Forwarded-For`（`deploy/huahai-iot-admin.service.example` 没有改这个默认），不信任请求自报的转发头）。
+所以两台 Nginx 的 `location` 都要保持 `proxy_set_header X-Forwarded-For $remote_addr;`（现有 vhost 示例已是；中继那台透传边缘设的值）。如果漏了，所有用户在后端看来是同一个地址，全站每分钟只能刷新 20 次二维码，办公室里几个人同时刷新就会互相 429。
+
+### 10.9.4 小程序
+
+小程序要随同发布包含 `pages/qrLogin/index`、“我的 → 扫码登录电脑后台”和绑定手机号页“点输入框一键填入微信昵称”。旧版小程序在新后端上照常可用（只是没有扫码入口）。
+昵称一键填入（`type="nickname"` 输入框）本机没有真机验证，发布前在真机 / 开发者工具里确认弹出昵称建议。
+
 ## 11. 备份
 
 ```bash
