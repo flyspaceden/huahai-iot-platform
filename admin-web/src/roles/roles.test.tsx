@@ -124,11 +124,52 @@ it('版本冲突：重读后把自己的改动套到最新默认上，不把别�
   expect((second[2] as { item_keys: string[] }).item_keys).toEqual(expect.arrayContaining(['supplement', 'harvest']))
 })
 
-function mountPeople(options: { owner?: boolean } = {}) {
+it('修改记录：按职责看时显示当前职责最近的改动（时间、谁、改名、增加 / 去掉）', async () => {
+  mockAdmin()
+  const read = vi.mocked(adminApi.read)
+  const fallback = read.getMockImplementation()!
+  read.mockImplementation(async (path: string) => {
+    if (path === '/role-definitions/FARMER/events?limit=20') {
+      return { items: [{ at: '2026-11-24T02:30:00Z', actor_name: '李平台', added: ['补苗'], removed: ['拍照上传'], renamed: { from: '养殖员', to: '养殖工' } }] } as never
+    }
+    return fallback(path) as never
+  })
+  render(<RoleSettingsPage />)
+  const history = within(await screen.findByRole('region', { name: '修改记录' }))
+  expect(await history.findByText('改名：养殖员 → 养殖工')).toBeVisible()
+  expect(history.getByText(/李平台/)).toHaveTextContent('2026/11/24 10:30 · 李平台')
+  expect(history.getByText('增加：补苗')).toBeVisible()
+  expect(history.getByText('去掉：拍照上传')).toBeVisible()
+})
+
+it('职责改名：行内改名称后与项一起保存，PUT 带 name，不带没改的说明', async () => {
+  const mutate = mockAdmin()
+  render(<RoleSettingsPage />)
+  fireEvent.click(await screen.findByRole('button', { name: '改名称和说明' }))
+  fireEvent.change(screen.getByRole('textbox', { name: '名称' }), { target: { value: ' 养殖工 ' } })
+  expect(changes()).toHaveTextContent('养殖员将改名为“养殖工”')
+  fireEvent.click(within(changes()).getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(mutate.mock.calls.some(([, method]) => method === 'PUT')).toBe(true))
+  const put = mutate.mock.calls.find(([, method]) => method === 'PUT')!
+  expect(put[0]).toBe('/role-definitions/FARMER')
+  expect(put[2]).toEqual({ item_keys: expect.arrayContaining([...FACTORY_ROLE_ITEMS.FARMER]), expected_version: 1, name: '养殖工' })
+  expect(await screen.findByRole('status')).toHaveTextContent('已保存，立即生效：养殖工')
+  expect(screen.getByRole('heading', { level: 2, name: '养殖工' })).toBeVisible()
+})
+
+it('人员名单：有个人调整的成员显示“养殖员 · 另加 N 项”', async () => {
+  mountPeople({ owner: true, adjusted: 2 })
+  const list = await screen.findByRole('region', { name: '公司成员' })
+  const row = within(list).getByText('王小明').closest('li') as HTMLElement
+  expect(within(row).getByText('养殖员 · 另加 2 项')).toBeVisible()
+})
+
+function mountPeople(options: { owner?: boolean; adjusted?: number } = {}) {
   const calls: Array<[string, string, unknown]> = []
   const member = {
     membership_id: 'm1', user_id: 'u1', display_name: '王小明', applicant_name: null, contact_phone: '13800000001', role_code: 'FARMER', status: 'ACTIVE',
     scope_mode: 'SCOPED', version: 3, identity_kind: 'APP_SEPARATE', admin_user_id: null, is_company_permission_owner: false, farm_access_summary: { active_scope_count: 2 },
+    adjusted_count: options.adjusted ?? 0,
   }
   const farmer = new Set(FACTORY_ROLE_ITEMS.FARMER)
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string, method = 'GET', body?: unknown) => {

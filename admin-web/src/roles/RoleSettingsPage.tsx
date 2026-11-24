@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, ErrorState, Loading, PageHeader, ProgressRing, Segmented, Switch, cx } from '../design'
-import { CategoryIcon, RoleIcon, diffItems, itemsIn, labels, sameSet, tierCount } from './model'
-import { FACTORY_ROLE_ITEMS, ROLE_ORDER, TIER_LABELS, followedBy, newKey, rolesApi, type PermissionCatalog, type PermissionItem, type RoleCode, type RoleDefinition, type Tier } from './roles.api'
+import { Button, ErrorState, Loading, PageHeader, ProgressRing, Segmented, Switch, TextField, cx } from '../design'
+import { CategoryIcon, RoleIcon, diffItems, itemsIn, labels, sameSet, shortLabel, tierCount } from './model'
+import {
+  FACTORY_ROLE_ITEMS, ROLE_INFO_FIELDS, ROLE_INFO_LIMITS, ROLE_ORDER, TIER_LABELS, followedBy, newKey, rolesApi,
+  type PermissionCatalog, type PermissionItem, type RoleChangeEvent, type RoleCode, type RoleDefinition, type RoleInfo, type Tier,
+} from './roles.api'
 import './roles.css'
 
 type View = 'role' | 'category'
@@ -11,7 +14,35 @@ type View = 'role' | 'category'
  */
 type Delta = Record<string, boolean>
 type Drafts = Partial<Record<RoleCode, Delta>>
+/** 名称 / 说明草稿：输入框里的原文（保存时去掉首尾空白）。 */
+type InfoDrafts = Partial<Record<RoleCode, RoleInfo>>
+type InfoField = keyof RoleInfo
 const TIERS: Tier[] = ['d', 'a', 'o']
+const INFO_LABELS: Record<InfoField, string> = { name: '名称', who: '现实里是谁', device: '主要用' }
+
+/** 与已保存内容不同的名称 / 说明字段（去掉首尾空白后比较）。 */
+function infoChange(role: RoleDefinition | undefined, draft?: RoleInfo): RoleInfo {
+  const change: RoleInfo = {}
+  if (!role || !draft) return change
+  for (const field of ROLE_INFO_FIELDS) {
+    const value = draft[field]?.trim()
+    if (value !== undefined && value !== role[field]) change[field] = value
+  }
+  return change
+}
+function infoErrors(draft?: RoleInfo): Partial<Record<InfoField, string>> {
+  const errors: Partial<Record<InfoField, string>> = {}
+  for (const field of ROLE_INFO_FIELDS) {
+    const value = draft?.[field]
+    if (value === undefined) continue
+    if (!value.trim()) errors[field] = `${INFO_LABELS[field]}不能为空`
+    else if (value.trim().length > ROLE_INFO_LIMITS[field]) errors[field] = `${INFO_LABELS[field]}最多 ${ROLE_INFO_LIMITS[field]} 个字`
+  }
+  return errors
+}
+const historyTime = (at: string) => Number.isFinite(Date.parse(at))
+  ? new Date(at).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+  : '时间未确认'
 
 function applyDelta(saved: ReadonlySet<string>, delta?: Delta): Set<string> {
   const next = new Set(saved)
@@ -44,6 +75,10 @@ export default function RoleSettingsPage() {
   const [tier, setTier] = useState<Tier>('d')
   const [categoryId, setCategoryId] = useState(3)
   const [drafts, setDrafts] = useState<Drafts>({})
+  const [infos, setInfos] = useState<InfoDrafts>({})
+  const [editing, setEditing] = useState(false)
+  const [history, setHistory] = useState<{ code: RoleCode; items: RoleChangeEvent[] } | { code: RoleCode; failed: true } | null>(null)
+  const [historyTick, setHistoryTick] = useState(0)
   const [impact, setImpact] = useState<Partial<Record<RoleCode, { people: number; companies: number }>>>({})
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -109,10 +144,16 @@ export default function RoleSettingsPage() {
     setDrafts(prior => { const copy = { ...prior }, next = normalize(delta, saved); if (next) copy[code] = next; else delete copy[code]; return copy })
   }
 
-  const changes = useMemo(() => !independent || !roles ? [] : ROLE_ORDER.filter(code => drafts[code]).map(code => {
+  const changes = useMemo(() => !independent || !roles ? [] : ROLE_ORDER.filter(code => drafts[code] || infos[code]).map(code => {
     const role = roles.find(item => item.role_code === code)!
-    return { code, role, ...diffItems(independent, savedOf(code), desiredOf(code)) }
-  }).filter(change => change.added.length || change.removed.length), [independent, roles, drafts, savedOf, desiredOf])
+    const info = role.editable ? infoChange(role, infos[code]) : {}
+    return { code, role, info, ...diffItems(independent, savedOf(code), desiredOf(code)) }
+  }).filter(change => change.added.length || change.removed.length || Object.keys(change.info).length), [independent, roles, drafts, infos, savedOf, desiredOf])
+  const invalidInfo = ROLE_ORDER.some(code => Object.keys(infoErrors(infos[code])).length > 0)
+  const setInfo = (code: RoleCode, field: InfoField, value: string) => {
+    setNotice('')
+    setInfos(prior => ({ ...prior, [code]: { ...prior[code], [field]: value } }))
+  }
   const keysFor = (code: RoleCode) => catalog ? catalog.items.map(item => item.key).filter(key => desiredOf(code).has(key)) : []
 
   // 保存前预览影响范围：改动停下 400ms 后向服务端试算（不写入）；读不到时沿用职责当前人数
@@ -131,6 +172,17 @@ export default function RoleSettingsPage() {
     return () => window.clearTimeout(timer)
   }, [draftKey, roles])
 
+  // 修改记录：按职责看时读当前职责最近 20 条；保存成功后重读
+  const historyReady = Boolean(catalog && roles)
+  useEffect(() => {
+    if (!historyReady || view !== 'role') return
+    let alive = true
+    rolesApi.events(roleCode, 20)
+      .then(items => { if (alive) setHistory({ code: roleCode, items }) })
+      .catch(() => { if (alive) setHistory({ code: roleCode, failed: true }) })
+    return () => { alive = false }
+  }, [historyReady, view, roleCode, historyTick])
+
   async function reloadRoles() {
     try {
       const fresh = await rolesApi.roleDefinitions()
@@ -145,26 +197,39 @@ export default function RoleSettingsPage() {
         }
         return copy
       })
+      // 名称 / 说明草稿：与最新内容相同的字段消掉，其余保留
+      setInfos(prior => {
+        const copy: InfoDrafts = {}
+        for (const code of ROLE_ORDER) {
+          const role = fresh.find(item => item.role_code === code), draft = prior[code]
+          if (!draft || !role?.editable) continue
+          const kept = Object.fromEntries(ROLE_INFO_FIELDS.filter(field => draft[field] !== undefined && draft[field]!.trim() !== role[field]).map(field => [field, draft[field]]))
+          if (Object.keys(kept).length) copy[code] = kept
+        }
+        return copy
+      })
     } catch { /* 保留当前内容，下次保存仍按旧版本，由服务端再次提示 */ }
   }
 
   async function save() {
-    if (busy || !changes.length || !catalog) return
+    if (busy || !changes.length || !catalog || invalidInfo) return
     setBusy(true); setError(''); setNotice('')
     const done: string[] = []
     try {
       for (const change of changes) {
         const keys = keysFor(change.code)
-        const body = JSON.stringify([keys, change.role.version])
+        const body = JSON.stringify([keys, change.role.version, change.info])
         const command = commands.current[change.code]?.body === body ? commands.current[change.code]! : { body, key: newKey() }
         commands.current[change.code] = command
-        const result = await rolesApi.save(change.code, keys, change.role.version, command.key)
+        const result = await rolesApi.save(change.code, keys, change.role.version, command.key, change.info)
         delete commands.current[change.code]
-        setRoles(prior => prior?.map(role => role.role_code === change.code ? { ...role, version: result.version, item_keys: [...keys], people_count: result.people_count, company_count: result.company_count } : role) ?? prior)
+        setRoles(prior => prior?.map(role => role.role_code === change.code ? { ...role, ...change.info, version: result.version, item_keys: [...keys], people_count: result.people_count, company_count: result.company_count } : role) ?? prior)
         setDrafts(prior => { const copy = { ...prior }; delete copy[change.code]; return copy })
+        setInfos(prior => { const copy = { ...prior }; delete copy[change.code]; return copy })
         setImpact(prior => ({ ...prior, [change.code]: { people: result.people_count, companies: result.company_count } }))
-        done.push(`${change.role.name}（${result.company_count} 家公司 ${result.people_count} 人）`)
+        done.push(`${change.info.name ?? change.role.name}（${result.company_count} 家公司 ${result.people_count} 人）`)
       }
+      setEditing(false)
       setNotice(`已保存，立即生效：${done.join('、')}`)
     } catch (reason) {
       const failure = saveError(reason)
@@ -174,9 +239,10 @@ export default function RoleSettingsPage() {
       if (failure.conflict) await reloadRoles()
     } finally {
       setBusy(false)
+      if (done.length) setHistoryTick(value => value + 1)
     }
   }
-  const discard = () => { setDrafts({}); setError(''); commands.current = {} }
+  const discard = () => { setDrafts({}); setInfos({}); setEditing(false); setError(''); commands.current = {} }
 
   const header = (
     <PageHeader eyebrow="人员与公司 · 平台" title="职责设置"
@@ -189,6 +255,36 @@ export default function RoleSettingsPage() {
   const role = roleOf(roleCode) ?? roles[0]
   const desired = desiredOf(role.role_code), saved = savedOf(role.role_code)
   const factory = new Set(role.editable ? FACTORY_ROLE_ITEMS[role.role_code] ?? [] : allKeys)
+  const roleDraft = role.editable ? infos[role.role_code] : undefined
+  const shown = { name: roleDraft?.name ?? role.name, who: roleDraft?.who ?? role.who, device: roleDraft?.device ?? role.device }
+  const heroErrors = infoErrors(roleDraft)
+  const events = history && history.code === role.role_code ? history : null
+  const historySection = (
+    <section className="roles-history" aria-label="修改记录">
+      <h3 className="roles-history__title">修改记录</h3>
+      {!events
+        ? <p className="roles-muted">正在读取修改记录…</p>
+        : 'failed' in events
+          ? <p className="roles-muted">修改记录暂时没有读到，稍后刷新再看。</p>
+          : !events.items.length
+            ? <p className="roles-muted">还没有修改记录</p>
+            : (
+              <ol className="roles-history__list">
+                {events.items.map((event, index) => (
+                  <li key={`${event.at}-${index}`} className="roles-history__item">
+                    <span className="roles-history__meta">{historyTime(event.at)} · {event.actor_name}</span>
+                    <span className="roles-history__what">
+                      {event.renamed && <span className="roles-chip roles-chip--info">改名：{event.renamed.from} → {event.renamed.to}</span>}
+                      {event.added.length > 0 && <span className="roles-chip roles-chip--add">增加：{event.added.map(shortLabel).join('、')}</span>}
+                      {event.removed.length > 0 && <span className="roles-chip roles-chip--remove">去掉：{event.removed.map(shortLabel).join('、')}</span>}
+                      {!event.renamed && !event.added.length && !event.removed.length && <span className="roles-muted">改了说明</span>}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+    </section>
+  )
 
   const leaderLabel = (key: string) => catalog.items.find(item => item.key === key)?.label ?? '相关项'
   const switchRow = (code: RoleCode, editable: boolean, item: PermissionItem) => {
@@ -209,11 +305,11 @@ export default function RoleSettingsPage() {
         {roles.map(item => {
           const active = item.role_code === role.role_code, on = desiredOf(item.role_code).size
           return (
-            <button key={item.role_code} type="button" className={cx('roles-nav__item', active && 'is-active')} aria-pressed={active} onClick={() => setRoleCode(item.role_code)}>
+            <button key={item.role_code} type="button" className={cx('roles-nav__item', active && 'is-active')} aria-pressed={active} onClick={() => { setRoleCode(item.role_code); setEditing(false) }}>
               <span className="roles-nav__icon"><RoleIcon code={item.role_code} /></span>
               <span className="roles-nav__text"><span className="roles-nav__name">{item.name}</span><span className="roles-nav__who" title={item.who}>{item.who}</span></span>
               <span className="roles-nav__count">{on}/{total}</span>
-              {drafts[item.role_code] && <span className="roles-nav__dot" role="img" aria-label="有未保存的改动" />}
+              {(drafts[item.role_code] || Object.keys(infoChange(item, infos[item.role_code])).length > 0) && <span className="roles-nav__dot" role="img" aria-label="有未保存的改动" />}
             </button>
           )
         })}
@@ -222,10 +318,24 @@ export default function RoleSettingsPage() {
         <section className="roles-hero" aria-label={`${role.name}概况`}>
           <ProgressRing size="lg" display="percent" value={desired.size} total={total} label={`${role.name}已开 ${desired.size} / ${total} 项`} />
           <div className="roles-hero__text">
-            <div className="roles-hero__title"><h2>{role.name}</h2><span className="roles-hero__count">已开 {desired.size} / {total} 项</span></div>
-            <p className="roles-hero__who">{role.who} · 主要用{role.device}</p>
+            <div className="roles-hero__title"><h2>{shown.name}</h2><span className="roles-hero__count">已开 {desired.size} / {total} 项</span></div>
+            {editing && role.editable
+              ? (
+                <div className="roles-hero__edit">
+                  {ROLE_INFO_FIELDS.map(field => (
+                    <TextField key={field} label={INFO_LABELS[field]} value={shown[field]} maxLength={ROLE_INFO_LIMITS[field]} error={heroErrors[field]}
+                      onChange={event => setInfo(role.role_code, field, event.target.value)} />
+                  ))}
+                </div>
+              )
+              : <p className="roles-hero__who">{shown.who} · 主要用{shown.device}</p>}
           </div>
-          {role.editable && <Button onClick={() => restoreFactory(role.role_code, factory)} disabled={sameSet(desired, factory)}>恢复默认</Button>}
+          {role.editable && (
+            <div className="roles-hero__actions">
+              <Button onClick={() => setEditing(value => !value)} aria-expanded={editing}>{editing ? '收起' : '改名称和说明'}</Button>
+              <Button onClick={() => restoreFactory(role.role_code, factory)} disabled={sameSet(desired, factory)}>恢复默认</Button>
+            </div>
+          )}
         </section>
         {!role.editable && <p className="roles-locked" role="note">公司超级管理员恒为本公司全部功能，这里不能修改。</p>}
         <Segmented label="层级" value={tier} onChange={next => setTier(next as Tier)} options={TIERS.map(value => ({ value, label: TIER_LABELS[value], count: tierCount(catalog, value) }))} />
@@ -250,6 +360,7 @@ export default function RoleSettingsPage() {
             )
           })}
         </div>
+        {historySection}
       </div>
     </div>
   )
@@ -320,19 +431,21 @@ export default function RoleSettingsPage() {
       {header}
       {view === 'role' ? byRole : byCategory}
       {notice && <p className="roles-notice" role="status">{notice}</p>}
-      {/* 修改记录（Task 4 接口提供后接入，见 roles.api.ts 的 RoleChangeEvent 挂钩说明） */}
       <section className="roles-changes" aria-label="改动摘要">
         <div className="roles-changes__text">
           {!changes.length
             ? <span className="roles-muted">{view === 'role' ? '没有改动' : '点圆点即可给某个职责开或关这一项'}</span>
             : changes.map(change => {
               const counts = impact[change.code] ?? { people: change.role.people_count, companies: change.role.company_count }
+              const itemsChanged = change.added.length > 0 || change.removed.length > 0
               return (
                 <p key={change.code} className="roles-changes__line">
                   <strong>{change.role.name}将</strong>
+                  {change.info.name && <span className="roles-chip roles-chip--info">改名为“{change.info.name}”</span>}
+                  {(change.info.who !== undefined || change.info.device !== undefined) && <span className="roles-chip roles-chip--info">更新说明</span>}
                   {change.added.length > 0 && <span className="roles-chip roles-chip--add">增加：{labels(change.added)}</span>}
                   {change.removed.length > 0 && <span className="roles-chip roles-chip--remove">去掉：{labels(change.removed)}</span>}
-                  <span className="roles-changes__impact">{` · 影响 ${counts.companies} 家公司 ${counts.people} 人`}</span>
+                  {itemsChanged && <span className="roles-changes__impact">{` · 影响 ${counts.companies} 家公司 ${counts.people} 人`}</span>}
                 </p>
               )
             })}
@@ -340,7 +453,7 @@ export default function RoleSettingsPage() {
         </div>
         <div className="roles-changes__actions">
           <Button onClick={discard} disabled={!changes.length || busy}>撤销改动</Button>
-          <Button variant="primary" onClick={() => void save()} disabled={!changes.length} loading={busy}>{busy ? '正在保存…' : '保存'}</Button>
+          <Button variant="primary" onClick={() => void save()} disabled={!changes.length || invalidInfo} loading={busy}>{busy ? '正在保存…' : '保存'}</Button>
         </div>
       </section>
     </section>

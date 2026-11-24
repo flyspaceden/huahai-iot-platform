@@ -176,7 +176,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
                   <div className="board-row__tags">
                     {m.status !== 'ACTIVE' && <Pill tone="crit">已停用</Pill>}
                     <Pill dot={false}>{scope}</Pill>
-                    <Pill tone={m.is_company_permission_owner ? 'info' : 'neutral'} dot={false}>{m.is_company_permission_owner ? roleLabel('COMPANY_ADMIN') : roleLabel(m.role_code)}{!superAdmin && m.adjusted_count ? ` · 已调整 ${m.adjusted_count} 项` : ''}</Pill>
+                    <Pill tone={m.is_company_permission_owner ? 'info' : 'neutral'} dot={false}>{m.is_company_permission_owner ? roleLabel('COMPANY_ADMIN') : roleLabel(m.role_code)}{!superAdmin && m.adjusted_count ? ` · 另加 ${m.adjusted_count} 项` : ''}</Pill>
                   </div>
                   {canManage || canAdjust ? (
                     <div className="board-row__actions">

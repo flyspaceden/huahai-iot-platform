@@ -646,3 +646,55 @@ button.role-card.is-active:disabled { opacity: 1; }
 }
 
 .role-picker__hint { margin: 0; color: var(--muted); font-size: var(--fs-13); }
+
+/* ———————— 职责名称与说明（行内编辑） ———————— */
+.roles-hero__edit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: var(--sp-8) var(--sp-12);
+  margin-top: var(--sp-4);
+}
+
+.roles-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+
+.roles-chip--info { background: var(--ok-weak); color: var(--ok-ink); }
+
+/* ———————— 修改记录 ———————— */
+.roles-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  padding: var(--sp-16);
+  border: 1px solid var(--line);
+  border-radius: var(--r-14);
+  background: var(--surface);
+}
+
+.roles-history__title { margin: 0; font-size: var(--fs-16); font-weight: var(--fw-semibold); }
+
+.roles-history__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.roles-history__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-12);
+  padding-top: var(--sp-8);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-14);
+}
+
+.roles-history__item:first-child { padding-top: 0; border-top: 0; }
+.roles-history__meta { color: var(--muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.roles-history__what { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-8); min-width: 0; }

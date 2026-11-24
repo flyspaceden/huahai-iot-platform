@@ -2,7 +2,8 @@
 // 后端接好后只需核对这里。
 //   GET  /api/iot/admin/v1/permission-items                         权限清单（任何登录者可读）
 //   GET  /api/iot/admin/v1/role-definitions                         7 个职责与各自默认项
-//   PUT  /api/iot/admin/v1/role-definitions/{role_code}             改默认（只平台；Idempotency-Key + expected_version）
+//   PUT  /api/iot/admin/v1/role-definitions/{role_code}             改默认与名称 / 说明（只平台；Idempotency-Key + expected_version；name / who / device 可选）
+//   GET  /api/iot/admin/v1/role-definitions/{role_code}/events?limit=20   修改记录（只平台）
 //   POST /api/iot/admin/v1/role-definitions/{role_code}/preview     同上，只算影响范围不写入
 //   GET/PUT /api/iot/farm/v1/organizations/{org}/members/{membership_id}/adjustments   个人调整（公司超级管理员 / 进入公司的平台）
 import { useEffect, useState } from 'react'
@@ -35,14 +36,12 @@ export interface RoleDefinition {
   people_count: number
   company_count: number
 }
-/*
- * Task 4 后续接口的挂钩（尚未接入，接口定稿后在此补齐）：
- * - 职责名称 / 说明文字可改：PUT 请求体预计增加 name / who，RoleSettingsPage 概况区改为可编辑；
- * - 修改记录（谁、什么时候、改了哪几项）：预计 GET /role-definitions/{code}/events，类型见 RoleChangeEvent，
- *   RoleSettingsPage 底部“修改记录”位置已留注释；
- * - 成员列表的 adjusted_count：peopleBoard/api.ts 的 Member 已加可选字段并在名单里显示。
- */
-export interface RoleChangeEvent { role_code: RoleCode; added: string[]; removed: string[]; actor_name: string; at: string }
+/** 职责名称与两行说明（现实里是谁 / 主要用）；只带改了的字段。 */
+export interface RoleInfo { name?: string; who?: string; device?: string }
+export const ROLE_INFO_FIELDS = ['name', 'who', 'device'] as const
+export const ROLE_INFO_LIMITS: Record<keyof RoleInfo, number> = { name: 32, who: 128, device: 64 }
+/** 修改记录一条：added / removed 是项名；改名时带 renamed。 */
+export interface RoleChangeEvent { at: string; actor_name: string; added: string[]; removed: string[]; renamed?: { from: string; to: string } }
 export interface RoleChangeResult { version: number; added: string[]; removed: string[]; people_count: number; company_count: number }
 
 export interface AdjustmentItem { key: string; on: boolean; by_role: boolean; adjusted: boolean }
@@ -140,6 +139,8 @@ export function createDemoRolesTransport(): RolesTransport {
   const demoCounts: Record<RoleCode, [number, number]> = { COMPANY_ADMIN: [3, 5], MANAGER: [3, 9], TECHNICIAN: [2, 6], FARMER: [3, 42], WAREHOUSE: [2, 4], EQUIPMENT: [2, 3], OBSERVER: [1, 7] }
   const roles = new Map(BUILTIN_ROLES.map(role => [role.role_code, { ...role, item_keys: [...role.item_keys], company_count: demoCounts[role.role_code][0], people_count: demoCounts[role.role_code][1] }]))
   const replays = new Map<string, unknown>()
+  const events = new Map<string, RoleChangeEvent[]>()
+  const labelOf = (key: string) => BUILTIN_CATALOG.items.find(item => item.key === key)?.label ?? key
   const fail = (code: string, message: string, status: number) => Object.assign(new Error(message), { reasonCode: code, status })
   const change = (code: string, payload: Record<string, unknown>, write: boolean): RoleChangeResult => {
     const role = roles.get(code as RoleCode)
@@ -148,13 +149,21 @@ export function createDemoRolesTransport(): RolesTransport {
     if (payload.expected_version !== role.version) throw fail('VERSION_CONFLICT', '这个职责刚被别人改过。', 409)
     const next = Array.isArray(payload.item_keys) ? payload.item_keys.map(String) : []
     const added = next.filter(key => !role.item_keys.includes(key)), removed = role.item_keys.filter(key => !next.includes(key))
-    if (write) { role.item_keys = [...next]; role.version += 1 }
+    if (write) {
+      const rename = typeof payload.name === 'string' && payload.name !== role.name ? { from: role.name, to: payload.name } : undefined
+      for (const field of ROLE_INFO_FIELDS) if (typeof payload[field] === 'string') role[field] = payload[field] as string
+      role.item_keys = [...next]; role.version += 1
+      const event: RoleChangeEvent = { at: new Date().toISOString(), actor_name: '平台超级管理员', added: added.map(labelOf), removed: removed.map(labelOf), ...(rename ? { renamed: rename } : {}) }
+      events.set(code, [event, ...(events.get(code) ?? [])])
+    }
     return { version: write ? role.version : role.version, added, removed, people_count: role.people_count, company_count: role.company_count }
   }
   return {
     async read<T>(path: string) {
       if (path === '/permission-items') return structuredClone(BUILTIN_CATALOG) as T
       if (path === '/role-definitions') return { items: [...roles.values()].map(role => structuredClone(role)) } as T
+      const history = path.match(/^\/role-definitions\/([A-Z_]+)\/events/)
+      if (history) return { items: structuredClone(events.get(history[1]) ?? []) } as T
       throw new Error('DEMO_READ_UNAVAILABLE')
     },
     async write<T>(path: string, method: 'POST' | 'PUT', payload: Record<string, unknown>, key: string) {
@@ -199,9 +208,16 @@ export const rolesApi = {
   },
   preview: (code: RoleCode, itemKeys: string[], expectedVersion: number) =>
     current().write<RoleChangeResult>(`${rolePath(code)}/preview`, 'POST', { item_keys: itemKeys, expected_version: expectedVersion }, newKey()),
-  /** 改职责默认；结果不确定时用同一个 idempotencyKey 重试，服务端不会重复写。 */
-  save: (code: RoleCode, itemKeys: string[], expectedVersion: number, idempotencyKey: string) =>
-    current().write<RoleChangeResult>(rolePath(code), 'PUT', { item_keys: itemKeys, expected_version: expectedVersion }, idempotencyKey),
+  /** 改职责默认（可同时改名称 / 说明）；结果不确定时用同一个 idempotencyKey 重试，服务端不会重复写。 */
+  save: (code: RoleCode, itemKeys: string[], expectedVersion: number, idempotencyKey: string, info: RoleInfo = {}) =>
+    current().write<RoleChangeResult>(rolePath(code), 'PUT', { item_keys: itemKeys, expected_version: expectedVersion, ...info }, idempotencyKey),
+  /** 修改记录（新的在前）。 */
+  async events(code: RoleCode, limit = 20): Promise<RoleChangeEvent[]> {
+    const data = await current().read<{ items?: unknown }>(`${rolePath(code)}/events?limit=${limit}`)
+    if (!data || !Array.isArray(data.items)) throw new Error('ROLE_RESPONSE_INVALID')
+    return (data.items as RoleChangeEvent[]).filter(event => event && typeof event.at === 'string')
+      .map(event => ({ ...event, added: Array.isArray(event.added) ? event.added : [], removed: Array.isArray(event.removed) ? event.removed : [] }))
+  },
   adjustments: (client: FarmClient, org: string, membershipId: string) =>
     client.request<MemberAdjustments>(client.organizationPath(org, `/members/${encodeURIComponent(membershipId)}/adjustments`)),
   /** adjust：与职责默认不同的全部项（整体替换）；空对象 = 全部恢复按职责。 */
