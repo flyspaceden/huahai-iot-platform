@@ -4,7 +4,8 @@
 同一手机号每小时最多 5 条。一个手机号只属于一个人。
 
 验证通过时按手机号认领 / 换绑 / 合并（迁移 012 的 farm.claim_person_by_phone，规则见设计 §5.7）：
-认领、换绑后当前微信改挂到那个人身上，接口随即为那个人签发新会话；双方都有历史时拒绝。
+认领、换绑后当前微信改挂到那个人身上，姓名改为本次提交的姓名（一键填入的微信昵称），接口随即为那个人
+签发新会话；双方都有历史时拒绝。
 """
 
 from __future__ import annotations
@@ -189,10 +190,14 @@ def bind(tx, binding, body, *, now=None):
         _claim_refusal(error)
         raise
     if str(target) != str(tx.actor):
-        # 认领 / 换绑：当前（空白）记录已退役、会话已作废；对方的资料以管理员 / 本人原先填写的为准。
-        # 对方的姓名由接口签发新会话后补上（本人的行级策略看不到对方）。
-        return {"user_id": target, "display_name": None, "phone": mask(phone), "phone_verified": True,
-                "claimed_user_id": target}
+        # 认领 / 换绑：当前（空白）记录已退役、会话已作废。姓名改为本人这次填的（一键填入的微信昵称，
+        # 设计 §11-18），不再保留开通时填的姓名；行级策略只允许写本人行，故本事务内临时以对方身份写入再切回。
+        tx.execute("SELECT set_config('farm.actor_id',%s,true)", (str(target),))
+        tx.execute("UPDATE farm.business_users SET display_name=%s,version=version+1 WHERE user_id=%s",
+                   (body.display_name, target))
+        tx.execute("SELECT set_config('farm.actor_id',%s,true)", (str(tx.actor),))
+        return {"user_id": target, "display_name": body.display_name, "phone": mask(phone),
+                "phone_verified": True, "claimed_user_id": target}
     # 新号码，或已把无历史的预建空壳合并到本人：写本人手机号与姓名
     user = tx.one(
         """UPDATE farm.business_users SET phone=%s,phone_verified_at=%s,display_name=%s,version=version+1
