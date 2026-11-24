@@ -933,7 +933,8 @@ def _retire(tx, identifier, body, disposition):
             quarantined = _quarantine(tx, identifier, result["change_id"])
         return {**result, "disposition": disposition, "closed_alerts": closed, "quarantined": quarantined}
 
-    return _command(tx, f"collection:retire:{identifier}", body, apply)
+    # 拆回与报废请求体相同：路由键带上去向，同一操作编号先拆回再报废不会被当成重放
+    return _command(tx, f"collection:retire:{identifier}:{disposition.lower()}", body, apply)
 
 
 def _close_device_alerts(tx, gateway_id, change_id, disposition):
