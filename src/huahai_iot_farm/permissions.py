@@ -206,6 +206,8 @@ FARMER_BASE |= {
 
 
 def baseline(role):
+    """旧四职责口径（第三期前）。运行时权限已改由 effective_permissions 按职责默认 + 个人调整计算，
+    这里只保留给本地演练夹具（local_fixture 把演练账号补成旧口径的个人调整）与旧用例对照。"""
     if role == "PERMISSION_OWNER":
         return {"members.join_review", "company.directory.read", "company.directory.update"}
     if role == "COMPANY_ADMIN":
@@ -312,7 +314,9 @@ def route_permission(path, method):
     if resource == "alert-center":
         return "iot.alerts.read"
     if resource == "alerts":
-        # 列表/详情/认领/处理/备注：都需要能看预警，塘范围在事务内核验。
+        # 列表/详情要能看预警；认领/处理/备注要“处理预警”。塘范围在事务内核验。
+        if write and p[-1] in {"claim", "handle", "notes"}:
+            return "iot.alerts.handle"
         return "iot.alerts.read"
     if resource == "alert-test" or p[:2] == ["me", "alert-channels"]:
         # 测试提醒只发给自己、我的通知通道（含服务号绑定/解绑）只看自己：都需要能看预警。

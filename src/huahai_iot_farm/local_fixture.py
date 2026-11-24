@@ -60,7 +60,8 @@ WHERE station_id IN (%s,%s)""",
             (
                 ids["organization_id"],
                 user,
-                "COMPANY_ADMIN" if profile == "admin" else "FARMER",
+                # 公司超级管理员职责须有有效任命；演练管理员不是任命的超管，用场长（同迁移 013 规则）
+                "MANAGER" if profile == "admin" else "FARMER",
                 "ALL_COMPANY" if profile in {"admin", "reviewer"} else "SCOPED",
             ),
         )
@@ -136,3 +137,33 @@ VALUES(%s,%s,%s,%s)""",
             "INSERT INTO farm.company_reviewers(organization_id,user_id,assigned_by) VALUES(%s,%s,%s)",
             (ids["organization_id"], LOCAL_PROFILES["reviewer"], LOCAL_PROFILES["admin"]),
         )
+    seed_legacy_adjustments(connection)
+
+
+def seed_legacy_adjustments(connection):
+    """演练账号按第三期前的旧职责口径补成个人调整（多给 / 收回），本地演练与旧用例的能力不变。
+    旧口径里复核还要求是指定复核负责人，所以只有复核负责人才补“每日确认”（records.review）。
+    只补没有的码（ON CONFLICT DO NOTHING），用例自己改过的个人调整不覆盖。"""
+    from .permission_items import role_codes
+    from .permissions import baseline
+
+    ids = LOCAL_IDS
+    for user in LOCAL_PROFILES.values():
+        row = connection.execute(
+            "SELECT membership_id,role_code FROM farm.company_memberships "
+            "WHERE organization_id=%s AND user_id=%s",
+            (ids["organization_id"], user),
+        ).fetchone()
+        if not row or row[1] not in {"FARMER", "MANAGER"}:
+            continue
+        legacy = baseline(row[1]) | {"repairs.report"}
+        if user != LOCAL_PROFILES["reviewer"]:
+            legacy.discard("records.review")
+        current = role_codes(row[1])[0]
+        changes = [*((c, True) for c in legacy - current), *((c, False) for c in current - legacy)]
+        for code, allowed in changes:
+            connection.execute(
+                """INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,
+allowed,updated_by) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                (ids["organization_id"], row[0], code, allowed, LOCAL_PROFILES["admin"]),
+            )

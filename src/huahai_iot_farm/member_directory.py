@@ -1,7 +1,8 @@
 """真实公司成员查询；身份依数据库关联，游标绑定公司、筛选和当前授权。"""
 
 from . import task_scopes
-from .permissions import OWNER_ONLY, PERMISSION_CODES, baseline
+from .effective_permissions import member_permissions
+from .permission_items import ROLE_CODES
 from .repository import fail, items
 
 
@@ -33,20 +34,9 @@ def projection(tx):
     WHERE m.organization_id=%s AND ({task_scopes.human_member_sql(tx)})"""
 
 
-def summarize(row):
-    allowed = baseline(row['role_code'])
-    for grant in row.pop('permission_grants', []):
-        if grant['permission_code'] in OWNER_ONLY:
-            continue
-        if grant['allowed']:
-            allowed.add(grant['permission_code'])
-        else:
-            allowed.discard(grant['permission_code'])
+def summarize(tx, row):
     owner = row['is_company_permission_owner']
-    if owner:
-        allowed.update(PERMISSION_CODES)
-    else:
-        allowed.difference_update(OWNER_ONLY | {'reports.read', 'lab.read'})
+    allowed = set(member_permissions(tx, row, row.pop('permission_grants', []), is_owner=owner))
     organization_active = row.get('organization_status', 'ACTIVE') == 'ACTIVE'
     active = organization_active and row['status'] == 'ACTIVE' and row['business_user_status'] == 'ACTIVE'
     if not active:
@@ -72,7 +62,7 @@ def get(tx, membership_id):
     row = tx.one(projection(tx) + ' AND m.membership_id=%s', (tx.org, membership_id))
     if not row:
         fail()
-    return summarize(row)
+    return summarize(tx, row)
 
 
 def list_members(tx, *, q=None, status=None, role_code=None, identity_kind=None, station_id=None, unit_id=None, sort='joined_at'):
@@ -81,7 +71,7 @@ def list_members(tx, *, q=None, status=None, role_code=None, identity_kind=None,
     query, params = projection(tx), [tx.org]
     for key, value, allowed in [
         ('status', status, {'ACTIVE','SUSPENDED','LEFT'}),
-        ('role_code', role_code, {'FARMER','MANAGER','PHOTO_MANAGER','COMPANY_ADMIN'}),
+        ('role_code', role_code, {*ROLE_CODES, 'PHOTO_MANAGER'}),
         ('identity_kind', identity_kind, {'APP_SEPARATE','IAM_SEPARATE'}),
     ]:
         if value is not None and value not in allowed:
@@ -117,7 +107,7 @@ def list_members(tx, *, q=None, status=None, role_code=None, identity_kind=None,
     column, cast, descending = SORTS[sort]
     direction = 'DESC' if descending else 'ASC'
     if getattr(tx, 'pagination', None) is None:
-        return items([summarize(row) for row in tx.all(query + f' ORDER BY {column} {direction},m.membership_id {direction}', params)])
+        return items([summarize(tx, row) for row in tx.all(query + f' ORDER BY {column} {direction},m.membership_id {direction}', params)])
     key, limit, binding, after = tx.pagination_state(query, params)
     values = after.get('values') if after else None
     where, bindings = '', list(params)
@@ -129,5 +119,5 @@ def list_members(tx, *, q=None, status=None, role_code=None, identity_kind=None,
     rows = tx.all('SELECT * FROM (' + query + ') q' + where + f' ORDER BY q.{column} {direction},q.membership_id {direction} LIMIT %s', [*bindings, limit+1])
     page = tx.finish_page(rows, [(column,cast),('membership_id','uuid')], key, limit, binding)
     result = items(page)
-    result['items'] = [summarize(row) for row in result['items']]
+    result['items'] = [summarize(tx, row) for row in result['items']]
     return result

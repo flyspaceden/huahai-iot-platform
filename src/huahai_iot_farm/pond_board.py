@@ -360,12 +360,8 @@ def _pending(tx, units, since, until):
 
 
 def review_days(tx, *, station_id=None, days=7, until=None):
-    """待确认：按塘×天分组，异常记录单独标出。只给能确认的人看，避免出现点了也不能用的按钮。"""
-    from .repository import can_manage_records
-
+    """待确认：按塘×天分组，异常记录单独标出。只给有“每日确认”权限的人看，不再要求是指定复核负责人。"""
     tx.require("records.review")
-    if not can_manage_records(tx):
-        fail("SCOPE_FORBIDDEN", "仅公司指定负责人可确认", 403)
     units = visible_units(tx)
     if station_id:
         tx.resource("station", station_id)
@@ -393,12 +389,9 @@ def review_days(tx, *, station_id=None, days=7, until=None):
 def confirm_day(tx, unit_id, day, body):
     """确认用户看到的修订；被改动或已确认的跳过并回报，不会把新内容顺带确认。"""
     from .permissions import business_permission
-    from .repository import can_manage_records
 
     def apply():
         tx.require("records.review")
-        if not can_manage_records(tx):
-            fail("SCOPE_FORBIDDEN", "仅公司指定负责人可确认", 403)
         tx.resource("unit", unit_id)
         rows = tx.all(PENDING, {"org": tx.org, "units": [unit_id], "since": day, "until": day})
         current = {str(r["revision_id"]): r for r in rows}

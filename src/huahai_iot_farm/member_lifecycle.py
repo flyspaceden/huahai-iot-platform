@@ -110,28 +110,34 @@ def is_legacy_inactive(member):
     return member["status"] != "ACTIVE" and member["access_reset_at"] is None
 
 
+def kept_role(member):
+    """停用 / 清理后保留原职责；公司超级管理员的任命停用时已撤，职责落为场长（与迁移 013 同一规则）。"""
+    return "MANAGER" if member["role_code"] == "COMPANY_ADMIN" else member["role_code"]
+
+
 def prepare_inactive_preset(tx, member, command_id):
     if is_legacy_inactive(member):
         reset_access(tx, member, command_id)
         tx.execute(
-            """UPDATE farm.company_memberships SET access_reset_at=now(),
-            role_code='FARMER',scope_mode='SCOPED'
+            """UPDATE farm.company_memberships SET access_reset_at=now(),role_code=%s
             WHERE organization_id=%s AND membership_id=%s""",
-            (tx.org, member["membership_id"]),
+            (kept_role(member), tx.org, member["membership_id"]),
         )
 
 
 def patch(tx, member_id, body):
     member = member_for_update(tx, member_id, body.expected_version)
     stopping = member["status"] == "ACTIVE" and body.status in {"LEFT", "SUSPENDED"}
+    # 停用 / 恢复都不再把职责改回养殖员、范围改回按范围：恢复后职责照旧（个人调整与范围在停用时已清理）。
+    keep = stopping or is_legacy_inactive(member)
+    role = body.role_code or (kept_role(member) if keep else member["role_code"])
+    scope = body.scope_mode or member["scope_mode"]
     if stopping:
         # 必须在清理权限（会撤销负责人行）之前检查：不能停自己、不能停最后一位超级管理员
-        assert_super_admin_change(tx, member, "FARMER", body.status)
+        assert_super_admin_change(tx, member, role, body.status)
     reset = stopping or is_legacy_inactive(member)
     if reset:
         reset_access(tx, member, body.client_command_id)
-    role = "FARMER" if stopping else body.role_code or ("FARMER" if reset else member["role_code"])
-    scope = "SCOPED" if stopping else body.scope_mode or ("SCOPED" if reset else member["scope_mode"])
     with super_admin_guard():  # 改职责（原职责 COMPANY_ADMIN）由成员表触发器检查
         return tx.one(
             """UPDATE farm.company_memberships SET role_code=%s,scope_mode=%s,status=coalesce(%s,status),

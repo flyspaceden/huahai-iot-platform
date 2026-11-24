@@ -499,16 +499,22 @@ class JoinRequestPatch(Command):
 
 
 
+# 7 个职责（与 permission_items.ROLE_CODES 一致）；PHOTO_MANAGER 已并入养殖员，不再可选。
+RoleCode = Literal["COMPANY_ADMIN", "MANAGER", "TECHNICIAN", "FARMER", "WAREHOUSE", "EQUIPMENT", "OBSERVER"]
+# 个人调整按码存（农事码 + 后台码），全部项展开后两百多个码，上限放宽到 300。
+MAX_PERMISSION_GRANTS = 300
+
+
 class MemberPatch(Command):
     expected_version: int = Field(strict=True, ge=1)
-    role_code: Literal["FARMER", "MANAGER", "PHOTO_MANAGER", "COMPANY_ADMIN"] | None = None
+    role_code: RoleCode | None = None
     status: Literal["ACTIVE", "SUSPENDED", "LEFT"] | None = None
     scope_mode: Literal["SCOPED", "ALL_COMPANY"] | None = None
 
 
 class MemberFromAdmin(Command):
     admin_user_id: UUID
-    role_code: Literal["FARMER", "MANAGER", "PHOTO_MANAGER", "COMPANY_ADMIN"]
+    role_code: RoleCode
     scope_mode: Literal["SCOPED", "ALL_COMPANY"]
 
 
@@ -670,16 +676,17 @@ class PermissionGrant(Input):
     @field_validator("permission_code")
     @classmethod
     def known_code(cls, value):
+        from .permission_items import ADJUSTABLE_BACKEND_CODES
         from .permissions import PERMISSION_CODES
 
-        if value not in PERMISSION_CODES:
+        if value not in PERMISSION_CODES and value not in ADJUSTABLE_BACKEND_CODES:
             raise ValueError("未知功能动作权限")
         return value
 
 
 class PermissionsSet(Command):
     expected_version: int = Field(strict=True, ge=1)
-    grants: list[PermissionGrant] = Field(max_length=100)
+    grants: list[PermissionGrant] = Field(max_length=MAX_PERMISSION_GRANTS)
 
     @model_validator(mode="after")
     def unique(self):
@@ -691,11 +698,11 @@ class PermissionsSet(Command):
 class JoinDecision(Void):
     expected_member_version: int | None = Field(default=None, strict=True, ge=1)
     decision: Literal["APPROVED", "REJECTED"]
-    role_code: Literal["FARMER", "MANAGER", "PHOTO_MANAGER", "COMPANY_ADMIN"] = "FARMER"
+    role_code: RoleCode = "FARMER"
     reason: str | None = Field(default=None, max_length=2000)
     scope_mode: Literal["SCOPED", "ALL_COMPANY"] | None = None
     scopes: list[Scope] | None = Field(default=None, max_length=200)
-    grants: list[PermissionGrant] | None = Field(default=None, max_length=100)
+    grants: list[PermissionGrant] | None = Field(default=None, max_length=MAX_PERMISSION_GRANTS)
 
     @model_validator(mode="after")
     def approval_configuration(self):

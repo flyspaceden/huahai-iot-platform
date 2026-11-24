@@ -8,7 +8,7 @@ from .repository import fail
 
 def permissions(tx, membership_id):
     tx.require("members.permission_manage")
-    from .permissions import OWNER_ONLY, PERMISSION_CODES, baseline
+    from .effective_permissions import member_permissions
 
     member = tx.one(
         "SELECT * FROM farm.company_memberships WHERE organization_id=%s AND membership_id=%s",
@@ -21,14 +21,6 @@ def permissions(tx, membership_id):
 organization_id=%s AND membership_id=%s ORDER BY permission_code""",
         (tx.org, membership_id),
     )
-    allowed = baseline(member["role_code"])
-    for grant in grants:
-        if grant["permission_code"] in OWNER_ONLY:
-            continue
-        if grant["allowed"]:
-            allowed.add(grant["permission_code"])
-        else:
-            allowed.discard(grant["permission_code"])
     if tx.one("SELECT to_regprocedure('farm.current_company_member_is_permission_owner(uuid)') AS fn")[
         "fn"
     ]:
@@ -39,10 +31,7 @@ organization_id=%s AND membership_id=%s ORDER BY permission_code""",
         )
     else:
         owner = str(member["user_id"]) == str(tx.actor) and tx.is_company_permission_owner()
-    if owner:
-        allowed.update(PERMISSION_CODES)
-    else:
-        allowed.difference_update(OWNER_ONLY)
+    allowed = member_permissions(tx, member, grants, is_owner=owner)
     return {
         "membership_id": membership_id,
         "version": member["version"],

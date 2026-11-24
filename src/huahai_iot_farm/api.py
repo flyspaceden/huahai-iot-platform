@@ -646,7 +646,11 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
                     }[table]
                 )
                 if kind:
-                    tx.resource(kind, resource_id)
+                    resource = tx.resource(kind, resource_id)
+                    if table == "warehouses" and resource["station_id"] is None:
+                        from .effective_permissions import require_company_wide
+
+                        require_company_wide(tx)  # 公司级仓库只能由全公司范围的人改
 
                 def update():
                     row = tx.one(
@@ -1573,8 +1577,7 @@ WHERE r.organization_id=%s AND r.record_id=%s"""
     @router.get(ORG_PATH + "/review-queue")
     def review_queue(request: Request, organization_id: UUID):
         def get(tx):
-            if not can_manage_records(tx):
-                fail("SCOPE_FORBIDDEN", "仅指定复核负责人可读取复核队列", 403)
+            # 路由已要求 records.review（每日确认），不再另要求是公司指定的复核负责人。
             acl, acl_params = tx.visible_record_sql("b")
             return items(
                 tx.page(

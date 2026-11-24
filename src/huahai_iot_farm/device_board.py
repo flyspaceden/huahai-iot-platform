@@ -4,8 +4,9 @@
 
 两种看法：
 - 设备负责人（collection.read）：全公司设备清单、全部报修单（后台设备中心）。
-- 普通成员（iot.telemetry.read，按塘范围）：只看装在自己可见塘里的设备，只能给这些设备报修，
+- 普通成员（iot.telemetry.read，按塘范围）：只看装在自己可见塘里的设备，只给这些设备报修，
   只看这些塘的报修单（小程序“我的塘 / 设备”）。开始维修 / 完成仍需 collection.deploy。
+- 报修（建报修单）另需 repairs.report（权限清单“设备 · 报修”），能看设备不等于能报修。
 """
 
 from __future__ import annotations
@@ -19,7 +20,8 @@ from . import pond_map_service as collection_identity
 from .repository import FarmError, fail
 
 COMPANY_VIEW = "collection.read"
-POND_VIEW = "iot.telemetry.read"  # 能看这口塘数据的人，就能看塘里的设备并报修
+POND_VIEW = "iot.telemetry.read"  # 能看这口塘数据的人，就能看塘里的设备
+REPORT = "repairs.report"  # 报修
 DEVICE_NOT_FOUND = "设备不存在或已不在本公司"
 DEVICE_NOT_INSTALLED = "设备还没有装到塘里，请联系设备负责人报修"
 POND_ONLY = "只能给自己可见的塘里的设备报修"
@@ -248,6 +250,7 @@ def _probe_last(row, probe_last):
 
 def devices(tx, *, now=None, unit_id=None):
     company_wide = _company_wide(tx)
+    can_report = REPORT in tx.permissions()
     now = now or datetime.now(UTC)
     if unit_id is not None:
         tx.resource("unit", unit_id)
@@ -311,7 +314,7 @@ def devices(tx, *, now=None, unit_id=None):
             and "DEPLOY" in (row.get("allowed_actions") or []),
             # 换塘时原样带回，服务端据此拒绝基于过期信息的操作（按塘范围的成员不能换塘，不给）。
             "expected": row.get("expected") if company_wide else None,
-            "can_report": company_wide or installed,
+            "can_report": can_report and (company_wide or installed),
             # 探头当前接在盒子哪条总线、哪个 485 地址（与显示名里的“地址N”同源），换塘时预填；盒子为空
             **_probe_address(row),
             # 采集配置待同步：探头看自己当前依据的换盒登记；盒子看涉及它的那一侧
@@ -446,6 +449,7 @@ def list_orders(tx, *, status=None, device_id=None, unit_id=None):
 def create_order_row(tx, device_kind, device_id, title, detail, photo_ids=()):
     """建报修单（不含幂等包装），供报修接口与“预警处理时同时报修”共用。
     设备负责人可给全公司设备报修；普通成员只能给装在自己可见塘里的设备报修。"""
+    tx.require(REPORT)
     company_wide = _company_wide(tx)
     unit_id = _device_unit(tx, device_kind, device_id, company_wide=company_wide)
     photos = photos_for_unit(tx, photo_ids, unit_id, "报修照片") if photo_ids else []

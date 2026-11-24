@@ -13,10 +13,10 @@ class Preview(m.Input):
     join_request_id: UUID | None = None
     membership_id: UUID | None = None
     expected_version: int | None = Field(default=None,strict=True,ge=1)
-    role_code: Literal['FARMER','MANAGER','PHOTO_MANAGER','COMPANY_ADMIN'] | None = None
+    role_code: m.RoleCode | None = None
     scope_mode: Literal['SCOPED','ALL_COMPANY'] | None = None
     scopes: list[m.Scope] | None = Field(default=None,max_length=200)
-    grants: list[m.PermissionGrant] | None = Field(default=None,max_length=100)
+    grants: list[m.PermissionGrant] | None = Field(default=None,max_length=m.MAX_PERMISSION_GRANTS)
 
     @model_validator(mode='after')
     def valid_proposal(self):
@@ -74,7 +74,7 @@ def read(tx,body):
     now=tx.one('SELECT now() AS at')['at']
     active=[row for row in scopes if (row.get('valid_from') or now)<=now and (row.get('valid_until') is None or row['valid_until']>now)]
     owner=bool(prior and tx.one('SELECT farm.current_company_member_is_permission_owner(%s) AS allowed',(body.membership_id,))['allowed'])
-    summary=member_directory.summarize({'role_code':role,'scope_mode':mode,'status':prior['status'] if prior and not body.join_request_id else 'ACTIVE',
+    summary=member_directory.summarize(tx,{'role_code':role,'scope_mode':mode,'status':prior['status'] if prior and not body.join_request_id else 'ACTIVE',
         'business_user_status':prior['business_user_status'] if prior else applicant_status,'organization_status':organization['status'],'is_company_permission_owner':owner,
         'permission_grants':grants,'active_scope_count':len(active)})['farm_access_summary']
     scope_fields=('station_id','group_id','unit_id','warehouse_id','valid_from','valid_until')

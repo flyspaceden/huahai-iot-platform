@@ -36,6 +36,7 @@ from .repository import FarmError, digest, fail
 log = logging.getLogger(__name__)
 
 READ = "iot.alerts.read"
+HANDLE = "iot.alerts.handle"  # 认领、处理、备注
 STATUSES = ("active", "handling", "ended")
 KINDS = ("WATER", "DEVICE")
 SERIES_WINDOW = timedelta(hours=2)
@@ -461,6 +462,7 @@ def _fresh(tx, alert_id):
 def claim(tx, alert_id, body):
     def apply():
         tx.require(READ)
+        tx.require(HANDLE)
         row = _load(tx, alert_id, lock=True)
         _ensure_open(row)
         if row["handling"] != "NONE":
@@ -499,7 +501,9 @@ def _repair_order(tx, row, measures, note):
     """设备预警处理时同时报修，与处理在同一事务；没有报修权限时跳过（处理本身照常成功）。"""
     if row["kind"] != "DEVICE" or row["gateway_id"] is None or "DEVICE_REPAIR" not in measures:
         fail("VALIDATION_FAILED", "只有选择“设备检修”的设备预警才能同时生成报修工单", 422)
-    if not {device_board.COMPANY_VIEW, device_board.POND_VIEW} & tx.permissions():
+    permissions = tx.permissions()
+    viewers = {device_board.COMPANY_VIEW, device_board.POND_VIEW}
+    if device_board.REPORT not in permissions or not viewers & permissions:
         return dict(NO_WORK_ORDER)
     existing = tx.one(
         """SELECT order_id FROM farm.device_work_orders
@@ -531,6 +535,7 @@ def _name(tx, user_id):
 def handle(tx, alert_id, body):
     def apply():
         tx.require(READ)
+        tx.require(HANDLE)
         row = _load(tx, alert_id, lock=True)
         _ensure_open(row)
         mine = str(tx.actor)
@@ -581,6 +586,7 @@ def handle(tx, alert_id, body):
 def add_note(tx, alert_id, body):
     def apply():
         tx.require(READ)
+        tx.require(HANDLE)
         # 备注只追加日志、不改预警行：不锁预警行（原先 FOR UPDATE 会与评价器每轮刷新读数争同一行）。
         _load(tx, alert_id)
         _log(tx, alert_id, "NOTE", note=body.note)

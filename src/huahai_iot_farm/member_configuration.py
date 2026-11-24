@@ -9,10 +9,10 @@ from . import join_requests, member_lifecycle, models as m
 
 class Configuration(m.Command):
     expected_version: int = Field(strict=True, ge=1)
-    role_code: Literal['FARMER','MANAGER','PHOTO_MANAGER','COMPANY_ADMIN'] | None = None
+    role_code: m.RoleCode | None = None
     scope_mode: Literal['SCOPED','ALL_COMPANY'] | None = None
     scopes: list[m.Scope] | None = Field(default=None,max_length=200)
-    grants: list[m.PermissionGrant] | None = Field(default=None,max_length=100)
+    grants: list[m.PermissionGrant] | None = Field(default=None,max_length=m.MAX_PERMISSION_GRANTS)
     reason: str | None = Field(default=None,max_length=2000)
 
     @model_validator(mode='after')

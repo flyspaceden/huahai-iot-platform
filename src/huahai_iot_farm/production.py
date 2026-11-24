@@ -270,9 +270,50 @@ WHERE l.organization_id=p.organization_id AND l.batch_id=p.batch_id AND ({scope}
     return profile
 
 
-def post(tx, body: m.ProductionEvent, *, old=None, reason=None, attachments_only=False):
+def is_feed_reconcile(tx, record_id, body) -> bool:
+    """饲料核销 = 把“先记”的投喂（只有饲料与公斤）更正为带领料来源的投喂；由 inventory.reconcile 把关。"""
+    production = body.production
+    if not production or body.inventory or body.allocation or body.mode == "ATTACHMENTS_ONLY":
+        return False
+    if production.event_type != "FEED" or not production.feeds or production.feed_items:
+        return False
+    return bool(tx.one(
+        """SELECT 1 FROM farm.business_records b
+ JOIN farm.feed_record_lines f ON f.revision_id=b.current_revision_id
+ WHERE b.organization_id=%s AND b.record_id=%s AND b.record_kind='FEED' LIMIT 1""",
+        (tx.org, record_id),
+    ))
+
+
+def assert_reconcile_only(tx, old, body):
+    """核销只补批号与领料来源：塘口轮次、时间、公斤数都必须与原记录一致。"""
+    original = tx.one(
+        """SELECT e.primary_cycle_id,c.unit_id,r.occurred_at,
+ (SELECT sum(f.quantity_kg) FROM farm.feed_record_lines f WHERE f.revision_id=r.revision_id) AS quantity_kg
+ FROM farm.record_revisions r JOIN farm.production_events e ON e.revision_id=r.revision_id
+ JOIN farm.unit_cycles c ON c.cycle_id=e.primary_cycle_id WHERE r.revision_id=%s""",
+        (old["current_revision_id"],),
+    )
+    same_place = (
+        str(body.cycle_id) == str(original["primary_cycle_id"])
+        if body.cycle_id
+        else str(body.unit_id) == str(original["unit_id"])
+    )
+    if (
+        not same_place
+        or body.occurred_at != original["occurred_at"]
+        or sum((Decimal(f.quantity_kg) for f in body.feeds), Decimal(0)) != original["quantity_kg"]
+    ):
+        fail("VALIDATION_FAILED", "饲料核销只补批号和领料来源，不能改塘、时间和公斤数", 422)
+
+
+def post(tx, body: m.ProductionEvent, *, old=None, reason=None, attachments_only=False, reconcile=False):
     # 稳定公司锁统一串行化来源图变更；Serializable仍校验跨事务读写冲突。
-    tx.require("production." + body.event_type.lower())
+    if reconcile:
+        tx.require("inventory.reconcile")
+        assert_reconcile_only(tx, old, body)
+    else:
+        tx.require("production." + body.event_type.lower())
     tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"farm-production:{tx.org}",))
     record_id = old["record_id"] if old else body.record_id or uuid4()
     if old and old["record_kind"] != body.event_type:

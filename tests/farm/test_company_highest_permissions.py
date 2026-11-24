@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from huahai_iot_farm.permission_items import ROLE_DEFAULT_ITEMS
 from huahai_iot_farm.permissions import OWNER_ONLY, PERMISSION_CATALOG, PERMISSION_CODES
 from huahai_iot_farm.repository import FarmError, Tx
 
@@ -11,6 +12,7 @@ from huahai_iot_farm.repository import FarmError, Tx
 def member_tx(role, highest=False):
     tx = Tx(None, uuid4(), uuid4())
     tx.member = {"membership_id": uuid4(), "role_code": role, "scope_mode": "SCOPED"}
+    tx._role_default_items = dict(ROLE_DEFAULT_ITEMS)  # 职责默认（事务缓存），假事务不查库
     tx.is_company_permission_owner = lambda: highest
     tx.all = lambda *_: [{"permission_code": code, "allowed": True} for code in OWNER_ONLY]
     return tx

@@ -73,9 +73,9 @@ def authorize_command_receipt(tx, route, response):
         "alert-defaults": "iot.alerts.configure",
         "alert-items:": "iot.alerts.configure",
         "alert-recipients:": "iot.alerts.configure",
-        "alert-claim:": "iot.alerts.read",
-        "alert-handle:": "iot.alerts.read",
-        "alert-note:": "iot.alerts.read",
+        "alert-claim:": "iot.alerts.handle",
+        "alert-handle:": "iot.alerts.handle",
+        "alert-note:": "iot.alerts.handle",
     }
     action = next((code for prefix, code in actions.items() if route.startswith(prefix)), None)
     if action:
@@ -151,6 +151,11 @@ def effective_photo(row):
 def can_manage_records(tx):
     # 此动作仅由最高身份派生，不能通过普通功能授权取得。
     return bool(tx.membership().get("is_reviewer")) or "members.permission_manage" in tx.permissions()
+
+
+def can_review_records(tx):
+    # 每日确认 / 事后复核只看“每日确认”权限（records.review），不再要求是公司指定的复核负责人。
+    return "records.review" in tx.permissions()
 
 
 class Tx:
@@ -389,30 +394,32 @@ AS is_reviewer
         return self._company_owner
 
     def permissions(self):
-        from .permissions import OWNER_ONLY, PERMISSION_CODES, baseline
+        """职责默认 + 个人调整（见 effective_permissions）。
+        共享阅读 reports.read / lab.read 由报告域按基地派生。"""
+        from .effective_permissions import COMPANY_WIDE_CODES, member_permissions
 
-        allowed = baseline(self.membership()["role_code"])
-        for grant in self.all(
-            "SELECT permission_code,allowed FROM farm.member_permission_overrides WHERE organization_id=%s AND membership_id=%s",
-            (self.org, self.membership()["membership_id"]),
-        ):
-            if grant["permission_code"] in OWNER_ONLY:
-                continue
-            if grant["allowed"]:
-                allowed.add(grant["permission_code"])
-            else:
-                allowed.discard(grant["permission_code"])
+        member = self.membership()
         if self.is_company_permission_owner():
-            return set(PERMISSION_CODES)
-        else:
-            allowed.difference_update(OWNER_ONLY)
-        # 共享阅读不从旧角色或手工override推断，由报告域与bootstrap按基地派生。
-        allowed.difference_update({"reports.read", "lab.read"})
-        return allowed
+            self._scope_denied = frozenset()
+            return set(member_permissions(self, member, {}, is_owner=True))
+        overrides = self.all(
+            "SELECT permission_code,allowed FROM farm.member_permission_overrides WHERE organization_id=%s AND membership_id=%s",
+            (self.org, member["membership_id"]),
+        )
+        # 先按全公司口径算，再扣掉只因范围不是全公司而不生效的码（记下来给 require 说明原因）。
+        full = member_permissions(self, member, overrides, is_owner=False, all_company=True)
+        allowed = full if member.get("scope_mode") == "ALL_COMPANY" else full - COMPANY_WIDE_CODES
+        self._scope_denied = full - allowed
+        return set(allowed)
 
     def require(self, code):
-        if code not in self.permissions():
-            fail("SCOPE_FORBIDDEN", "当前账号没有这项操作权限，请联系公司最高负责人", 403)
+        if code in self.permissions():
+            return
+        if code in getattr(self, "_scope_denied", ()):
+            from .effective_permissions import COMPANY_WIDE_MESSAGE
+
+            fail("SCOPE_FORBIDDEN", COMPANY_WIDE_MESSAGE, 403)
+        fail("SCOPE_FORBIDDEN", "当前账号没有这项操作权限，请联系公司最高负责人", 403)
 
     def admin(self, structure=False):
         self.membership()
@@ -514,7 +521,7 @@ organization_id IS NOT DISTINCT FROM %s""",
         )
         if old:
             if not identity:
-                if route.startswith("review:") and not can_manage_records(self):
+                if route.startswith("review:") and not can_review_records(self):
                     fail("SCOPE_FORBIDDEN", "复核职责已撤销，不能重放该公司复核操作", 403)
                 linked = self.all(
                     "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",

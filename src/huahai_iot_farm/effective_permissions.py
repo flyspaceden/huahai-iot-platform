@@ -1,0 +1,105 @@
+"""农事侧有效权限：职责默认 + 个人调整，所有计算点统一走这里。
+
+- 职责默认：平台“职责设置”改的是 farm.role_default_items（按项存）；每个事务读一次并缓存在事务上，
+  平台改了默认，下一个请求就按新默认算，已有人员立刻生效。公司超级管理员职责（COMPANY_ADMIN）恒为全部项，
+  与 SQL farm.role_allows_farm 同口径；所有已知职责都带基础读码（结构 / 物种 / 模板读）。
+- 个人调整：farm.member_permission_overrides（按码存）。多给的码连带同组读码；收回的码最后扣掉，收回优先。
+  后台码也存在这张表里（Task 3 用），农事侧只认农事码。
+- 公司最高负责人（公司超级管理员任命）恒为全部农事码，不受职责默认和个人调整影响。
+- “全公司共用配置”的写码只对范围为全公司（scope_mode='ALL_COMPANY'）的人生效，其他人勾了也只读；
+  要求这些码时提示“需要全公司范围才能修改”。公司级仓库（不属于任何基地的仓库）的写在仓库写路由里另查。
+- 人员与公开申请（members.* / company.directory.*）不在清单里：只跟职责走（公司超管职责带读），
+  仅限最高负责人的码（OWNER_ONLY）只给最高负责人。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+
+from .permission_items import BASE_FARM_CODES, ITEM_KEYS, ROLE_CODES, expand, implied_farm_reads
+from .permissions import DERIVED_REPORT_PERMISSIONS, OWNER_ONLY, PERMISSION_CODES
+
+COMPANY_WIDE_CODES = frozenset(
+    {
+        "species.create",
+        "species.update",
+        "templates.create",
+        "templates.publish",
+        "formulas.configure",
+        "overview.configure",
+        "iot.alert_rules.edit",
+        "iot.alert_rules.activate",
+        "iot.alerts.standard_configure",
+    }
+)
+COMPANY_WIDE_MESSAGE = "需要全公司范围才能修改"
+# 不在清单里、只跟职责走的码（第四期再加场长管本基地的人）
+ROLE_ONLY_CODES = {"COMPANY_ADMIN": frozenset({"members.read", "company.directory.read"})}
+
+
+def effective_farm_permissions(
+    role_code: str,
+    overrides: Mapping[str, bool],
+    *,
+    is_owner: bool,
+    all_company: bool,
+    role_items: Iterable[str],
+) -> frozenset[str]:
+    if is_owner:
+        return frozenset(PERMISSION_CODES)
+    allowed: set[str] = set()
+    if role_code in ROLE_CODES:
+        farm, _ = expand(set(role_items) & ITEM_KEYS)
+        allowed |= farm | BASE_FARM_CODES | ROLE_ONLY_CODES.get(role_code, frozenset())
+    for code, granted in overrides.items():
+        if granted and code in PERMISSION_CODES:
+            allowed.add(code)
+            allowed.update(implied_farm_reads(code))
+    allowed.difference_update(code for code, granted in overrides.items() if not granted)
+    allowed.difference_update(OWNER_ONLY | DERIVED_REPORT_PERMISSIONS)
+    if not all_company:
+        allowed.difference_update(COMPANY_WIDE_CODES)
+    return frozenset(allowed)
+
+
+def role_items(tx, role_code: str) -> frozenset[str]:
+    """职责默认项；整张表每个事务读一次（不到 200 行），缓存到事务上。"""
+    if role_code == "COMPANY_ADMIN":
+        return ITEM_KEYS
+    cache = tx.__dict__.get("_role_default_items")
+    if cache is None:
+        cache = {}
+        for row in tx.all("SELECT role_code,item_key FROM farm.role_default_items"):
+            cache.setdefault(row["role_code"], set()).add(row["item_key"])
+        cache = {role: frozenset(keys) for role, keys in cache.items()}
+        tx.__dict__["_role_default_items"] = cache
+    return cache.get(role_code, frozenset())
+
+
+def overrides_of(rows) -> dict[str, bool]:
+    return {row["permission_code"]: bool(row["allowed"]) for row in rows}
+
+
+def member_permissions(tx, member, overrides, *, is_owner, all_company=None) -> frozenset[str]:
+    """一位成员（成员关系行）的有效农事权限；all_company 默认按成员范围。"""
+    if is_owner:
+        return effective_farm_permissions("", {}, is_owner=True, all_company=True, role_items=())
+    return effective_farm_permissions(
+        member["role_code"],
+        overrides if isinstance(overrides, Mapping) else overrides_of(overrides),
+        is_owner=is_owner,
+        all_company=member.get("scope_mode") == "ALL_COMPANY" if all_company is None else all_company,
+        role_items=role_items(tx, member["role_code"]),
+    )
+
+
+def is_company_wide(tx) -> bool:
+    return tx.is_company_permission_owner() or tx.membership()["scope_mode"] == "ALL_COMPANY"
+
+
+def require_company_wide(tx):
+    """公司级配置（如公司级仓库）的写：只有全公司范围的人可以。"""
+    if not is_company_wide(tx):
+        from .repository import fail
+
+        fail("SCOPE_FORBIDDEN", COMPANY_WIDE_MESSAGE, 403)

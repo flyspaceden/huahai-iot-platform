@@ -387,6 +387,10 @@ station_id=ANY(%s::uuid[])""",
             values["created_by"] = tx.actor
         elif kind == "warehouses" and body.station_id:
             tx.resource("station", body.station_id)
+        elif kind == "warehouses":
+            from .effective_permissions import require_company_wide
+
+            require_company_wide(tx)  # 公司级仓库（不属于任何基地）只能由全公司范围的人建
         elif kind == "feed_lots":
             if not tx.one(
                 "SELECT 1 FROM farm.feed_products WHERE organization_id=%s AND product_id=%s",
@@ -741,8 +745,10 @@ reviewed_at DESC""",
 
     def correction(self, tx, record_id, body: m.Correction):
         def apply():
-            tx.require("records.correct")
-            old = tx.record(record_id, True, True)
+            # 饲料核销走“饲料核销”权限（仓管员），只补来源不改内容；其他更正照旧要“更正记录”。
+            reconcile = production.is_feed_reconcile(tx, record_id, body)
+            tx.require("inventory.reconcile" if reconcile else "records.correct")
+            old = tx.record(record_id, True, not reconcile)
             if old["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS", "COMPANY_ALERT_RULE", "ALERT_BASELINE", "ALERT_WEATHER_SOURCE"}:
                 fail("VALIDATION_FAILED", "请在鱼种标准或塘内保护设置页更正，原版本会保留", 422)
             if old["current_version"] != body.expected_version:
@@ -752,7 +758,7 @@ reviewed_at DESC""",
             if body.mode == "ATTACHMENTS_ONLY":
                 return production.append_attachments(tx, old, body.append_asset_ids, body.reason)
             if body.production and not body.inventory and not body.allocation:
-                return production.post(tx, body.production, old=old, reason=body.reason)
+                return production.post(tx, body.production, old=old, reason=body.reason, reconcile=reconcile)
             if body.inventory and not body.production and not body.allocation:
                 return warehouse.post(tx, body.inventory, old=old, reason=body.reason)
             if body.allocation and not body.production and not body.inventory:
@@ -866,8 +872,6 @@ USING(cycle_id) WHERE p.revision_id=%s""",
     def review(self, tx, record_id, body):
         def apply():
             tx.require("records.review")
-            if not can_manage_records(tx):
-                fail("SCOPE_FORBIDDEN", "仅公司指定负责人可复核", 403)
             record = tx.record(record_id, True)
             from .permissions import business_permission
 

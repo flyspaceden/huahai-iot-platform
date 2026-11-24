@@ -337,3 +337,7 @@ def items_for_codes(farm: set[str] | frozenset[str], backend: set[str] | frozens
     """反查：一项的全部码都在给定码里才算有这一项（个人调整显示用）。"""
     farm, backend = set(farm), set(backend)
     return {item.key for item in ITEMS if set(item.farm_codes) <= farm and set(item.backend_codes) <= backend}
+
+
+# 个人调整可存的后台码：清单里各项的后台码及其隐含读码 / 复核读码（基础码与平台专属码不在内）
+ADJUSTABLE_BACKEND_CODES = expand(ITEM_KEYS)[1]

@@ -1,0 +1,182 @@
+"""农事权限统一按职责默认 + 个人调整计算（第三期 Task 2，只测主流程）。
+
+纯计算用例不连库；真库用例只连本机任务专用测试库（.local/farm-dev/owner-dsn，55811），
+每个用例在一个事务里建合成成员、切到 huahai_farm_runtime 角色按正常 RLS 执行，结束回滚。"""
+
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+import pytest
+from psycopg.rows import dict_row
+
+from huahai_iot_farm import member_lifecycle, pond_board
+from huahai_iot_farm import models as m
+from huahai_iot_farm import permission_items as pi
+from huahai_iot_farm.effective_permissions import COMPANY_WIDE_MESSAGE, effective_farm_permissions
+from huahai_iot_farm.local_fixture import LOCAL_IDS
+from huahai_iot_farm.permissions import PERMISSION_CODES
+from huahai_iot_farm.repository import FarmError, Tx
+
+ROOT = Path(__file__).resolve().parents[2]
+DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
+ORG = LOCAL_IDS["organization_id"]
+
+
+def calc(role, overrides=None, *, owner=False, all_company=True):
+    return effective_farm_permissions(
+        role, overrides or {}, is_owner=owner, all_company=all_company, role_items=pi.ROLE_DEFAULT_ITEMS[role]
+    )
+
+
+# ── 纯计算 ──────────────────────────────────────────────────────────────
+
+
+def test_farmer_defaults_feed_and_handle_alerts_but_not_stock():
+    farmer = calc("FARMER")
+    assert {"production.feed", "iot.alerts.handle", "repairs.report"} <= farmer
+    assert "production.stock" not in farmer
+
+
+def test_observer_sees_all_view_items_but_cannot_report_repairs():
+    observer = calc("OBSERVER")
+    view_codes = {code for item in pi.ITEMS if item.category == 1 for code in item.farm_codes}
+    assert view_codes <= observer
+    assert "repairs.report" not in observer and "production.feed" not in observer
+
+
+def test_personal_revoke_wins_and_grant_adds_implied_read():
+    assert "production.feed" not in calc("FARMER", {"production.feed": False})
+    granted = calc("OBSERVER", {"inventory.purchase": True, "inventory.read": False})
+    assert "inventory.purchase" in granted and "inventory.read" not in granted
+
+
+def test_company_wide_codes_only_for_all_company_and_owner_gets_everything():
+    grant = {"species.update": True}
+    assert "species.update" not in calc("MANAGER", grant, all_company=False)
+    assert "species.update" in calc("MANAGER", grant, all_company=True)
+    owner = calc("OBSERVER", {"production.feed": False}, owner=True, all_company=False)
+    assert owner == frozenset(PERMISSION_CODES)
+
+
+# ── 真库主流程 ──────────────────────────────────────────────────────────
+
+
+@contextmanager
+def database():
+    if not DSN_FILE.exists():
+        pytest.skip("未起本机专用测试库")
+    dsn = DSN_FILE.read_text().strip()
+    info = psycopg.conninfo.conninfo_to_dict(dsn)
+    assert info["port"] == "55811" and info["dbname"] == "huahai_farm_local_20261015"
+    with psycopg.connect(dsn, row_factory=dict_row) as c:
+        try:
+            yield c
+        finally:
+            c.rollback()
+
+
+def add_member(c, role, scope="ALL_COMPANY", overrides=()):
+    user = uuid4()
+    c.execute("RESET ROLE")
+    c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'职责用例')", (user,))
+    member = c.execute(
+        "INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) "
+        "VALUES(%s,%s,%s,%s) RETURNING membership_id",
+        (ORG, user, role, scope),
+    ).fetchone()["membership_id"]
+    for code, allowed in overrides:
+        c.execute(
+            "INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,"
+            "allowed,updated_by) VALUES(%s,%s,%s,%s,%s)",
+            (ORG, member, code, allowed, user),
+        )
+    return user, member
+
+
+def as_member(c, user):
+    """切到运行角色，按正常请求的事务上下文建一个新的请求事务对象。"""
+    c.execute("RESET ROLE")
+    c.execute("SET LOCAL ROLE huahai_farm_runtime")
+    c.execute(
+        "SELECT set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),"
+        "set_config('farm.platform_super_admin','false',true)",
+        (str(user), ORG),
+    )
+    return Tx(c, user, ORG)
+
+
+def test_postgres_farmer_and_observer_defaults():
+    with database() as c:
+        farmer, _ = add_member(c, "FARMER", "SCOPED")
+        observer, _ = add_member(c, "OBSERVER")
+        allowed = as_member(c, farmer).permissions()
+        assert {"production.feed", "iot.alerts.handle"} <= allowed and "production.stock" not in allowed
+        tx = as_member(c, observer)
+        assert "repairs.report" not in tx.permissions()
+        with pytest.raises(FarmError) as denied:
+            tx.require("repairs.report")
+        assert denied.value.status == 403
+
+
+def test_postgres_scoped_manager_cannot_change_species():
+    with database() as c:
+        manager, _ = add_member(c, "MANAGER", "SCOPED", [("species.update", True)])
+        with pytest.raises(FarmError) as denied:
+            as_member(c, manager).require("species.update")
+        assert denied.value.status == 403 and denied.value.message == COMPANY_WIDE_MESSAGE
+
+
+def test_postgres_platform_default_change_applies_next_request_and_keeps_personal_revoke():
+    with database() as c:
+        farmer, _ = add_member(c, "FARMER", "SCOPED", [("production.feed", False)])
+        before = as_member(c, farmer).permissions()
+        assert "production.supplement" not in before and "production.feed" not in before
+        c.execute("RESET ROLE")
+        c.execute("INSERT INTO farm.role_default_items(role_code,item_key) VALUES('FARMER','supplement')")
+        after = as_member(c, farmer).permissions()
+        assert "production.supplement" in after
+        assert "production.feed" not in after
+
+
+def test_postgres_manager_with_review_confirms_without_designated_reviewer():
+    with database() as c:
+        manager, _ = add_member(c, "MANAGER")
+        tx = as_member(c, manager)
+        assert not tx.membership()["is_reviewer"] and "records.review" in tx.permissions()
+        assert "items" in pond_board.review_days(tx)
+
+
+def test_postgres_stop_then_resume_keeps_role(monkeypatch):
+    # 停用时的权限清理（撤任命、清个人调整与范围）另有用例；这里只看职责不再被改回养殖员。
+    monkeypatch.setattr(member_lifecycle, "reset_access", lambda *args, **kwargs: None)
+    with database() as c:
+        user, member = add_member(c, "TECHNICIAN")
+        tx = as_member(c, user)
+        stopped = member_lifecycle.patch(
+            tx, member, m.MemberPatch(client_command_id=uuid4(), expected_version=1, status="SUSPENDED")
+        )
+        assert stopped["status"] == "SUSPENDED" and stopped["role_code"] == "TECHNICIAN"
+        resumed = member_lifecycle.patch(
+            tx, member, m.MemberPatch(client_command_id=uuid4(), expected_version=2, status="ACTIVE")
+        )
+        assert resumed["status"] == "ACTIVE" and resumed["role_code"] == "TECHNICIAN"
+        assert resumed["scope_mode"] == "ALL_COMPANY"
+
+
+def test_postgres_sql_readers_use_role_defaults():
+    with database() as c:
+        manager, _ = add_member(c, "MANAGER", "SCOPED")
+        farmer, _ = add_member(c, "FARMER", "SCOPED")
+        as_member(c, manager)
+        rows = c.execute("SELECT farm.alert_company_managers()").fetchall()
+        managers = {row["alert_company_managers"] for row in rows}
+        assert manager in managers and farmer not in managers
+        as_member(c, farmer)
+        # 职责默认给了看设备与读数：权限这一关通过，落到“探头不存在”
+        with pytest.raises(psycopg.errors.RaiseException, match="RESOURCE_NOT_FOUND"):
+            c.execute(
+                "SELECT * FROM farm.collection_pending_readings_page("
+                "NULL,now()-interval '1 day',now(),NULL,NULL,10)"
+            )

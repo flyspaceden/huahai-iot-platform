@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from . import models as m
+from .effective_permissions import require_company_wide
 from .repository import fail
 
 
@@ -131,6 +132,9 @@ def post(tx, body: m.InventoryDocument, *, old=None, reason=None):
             fail()
         source = tx.resource("warehouse", line.from_warehouse_id, True) if line.from_warehouse_id else None
         target = tx.resource("warehouse", line.to_warehouse_id, True) if line.to_warehouse_id else None
+        if any(w is not None and w["station_id"] is None for w in (source, target)):
+            # 公司级仓库（不属于任何基地）是全公司共用配置：只有全公司范围的人能动它的账。
+            require_company_wide(tx)
         if (
             source
             and target

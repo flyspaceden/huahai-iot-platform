@@ -2,6 +2,7 @@
 from datetime import datetime
 from uuid import UUID
 from . import member_directory
+from .permission_items import ROLE_CODES
 from .repository import fail,items
 
 
@@ -41,7 +42,7 @@ def join_requests(tx,status='PENDING',q=None,organization_id=None,sort='-created
 
 def members(tx,q=None,status=None,role_code=None,identity_kind=None,organization_id=None,sort='name'):
     organizations=authorize(tx,organization_id)
-    if sort not in {'name','-name','joined_at','-joined_at'} or q and len(q)>200 or status is not None and status not in {'ACTIVE','SUSPENDED','LEFT'} or role_code is not None and role_code not in {'FARMER','MANAGER','PHOTO_MANAGER','COMPANY_ADMIN'} or identity_kind is not None and identity_kind not in {'APP_SEPARATE','IAM_SEPARATE'}:
+    if sort not in {'name','-name','joined_at','-joined_at'} or q and len(q)>200 or status is not None and status not in {'ACTIVE','SUSPENDED','LEFT'} or role_code is not None and role_code not in {*ROLE_CODES,'PHOTO_MANAGER'} or identity_kind is not None and identity_kind not in {'APP_SEPARATE','IAM_SEPARATE'}:
         fail('VALIDATION_FAILED','成员筛选或排序值无效',422)
     q=q.strip() or None if q else None
     direction='DESC' if sort.startswith('-') else 'ASC';kind='text' if 'name' in sort else 'timestamptz'
@@ -51,5 +52,5 @@ def members(tx,q=None,status=None,role_code=None,identity_kind=None,organization
     rows=[row['value'] for row in tx.all(query,[*params,*after_values(after,kind),limit+1,limit+1])]
     page=items(tx.finish_page(rows,[('directory_sort_value',kind),('membership_id','uuid')],key,limit,binding))
     for row in page['items']:
-        row.pop('directory_sort_value',None);member_directory.summarize(row)
+        row.pop('directory_sort_value',None);member_directory.summarize(tx,row)
     return {**page,'actor_id':tx.actor}

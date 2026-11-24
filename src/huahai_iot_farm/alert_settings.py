@@ -173,7 +173,7 @@ def _access_map(tx, wanted):
     能收的人：本公司在职（账号与成员关系都 ACTIVE）、对该塘有范围、且能看预警的人；公司最高负责人始终可以，
     但同样要求账号 ACTIVE（不再只靠负责人判定函数）。系统任务账号不算。注意：只有“最高负责人”可越过塘范围，
     持有配置权的普通成员不行。不论多少口塘、多少人，固定 4 次查询（原先每人 1 次负责人判定、每塘 2 次）。"""
-    from .permissions import OWNER_ONLY, baseline
+    from .effective_permissions import member_permissions
 
     everyone = list(dict.fromkeys(str(u) for _, ids in wanted.values() for u in ids))
     result = {key: set() for key in wanted}
@@ -213,11 +213,7 @@ def _access_map(tx, wanted):
             overrides.setdefault(row["membership_id"], []).append(row)
     readers = {}
     for member in members:
-        perms = baseline(member["role_code"])
-        for grant in overrides.get(member["membership_id"], []):
-            if grant["permission_code"] in OWNER_ONLY:
-                continue
-            (perms.add if grant["allowed"] else perms.discard)(grant["permission_code"])
+        perms = member_permissions(tx, member, overrides.get(member["membership_id"], []), is_owner=False)
         if READ in perms:
             readers.setdefault(str(member["user_id"]), []).append(member)
 

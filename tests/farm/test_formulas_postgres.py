@@ -83,7 +83,7 @@ def template(client):
 def make_actor(database, tmp_path):
     opened = []
 
-    def make(scope="ALL_COMPANY", units=(), denied=()):
+    def make(scope="ALL_COMPANY", units=(), denied=(), granted=()):
         user, member = uuid4(), uuid4()
         with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
             assert c.info.dbname == "huahai_farm_local_20261015"
@@ -102,11 +102,11 @@ def make_actor(database, tmp_path):
                     "VALUES(%s,%s,%s,%s)",
                     (I["organization_id"], member, target, user),
                 )
-            for code in denied:
+            for code, allowed in [*((d, False) for d in denied), *((g, True) for g in granted)]:
                 c.execute(
                     "INSERT INTO farm.member_permission_overrides(organization_id,membership_id,"
-                    "permission_code,allowed,updated_by) VALUES(%s,%s,%s,false,%s)",
-                    (I["organization_id"], member, code, user),
+                    "permission_code,allowed,updated_by) VALUES(%s,%s,%s,%s,%s)",
+                    (I["organization_id"], member, code, allowed, user),
                 )
         app = create_farm_app(
             database,
@@ -286,7 +286,8 @@ def test_formula_snapshots_corrections_attachment_copy_void_history_and_no_quant
 
 
 def test_source_intake_replay_partial_transfer_later_supplement_acl_and_receipt_filter(clients, make_actor):
-    actor, membership = make_actor()
+    # 第三期起场长默认没有“模板”“参考公式”（全公司共用配置），按个人调整多给
+    actor, membership = make_actor(granted=["templates.create", "templates.publish", "formulas.configure"])
     template_id, version = template(actor)
     a, b, c = unit(clients), unit(clients), unit(clients)
     s, stock_body = stock(clients, a, when="2026-10-01T08:00:00+08:00")

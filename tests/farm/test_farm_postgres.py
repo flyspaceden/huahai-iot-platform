@@ -1695,6 +1695,12 @@ def scoped_client(database, tmp_path, unit_id):
             "INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,granted_by) VALUES(%s,%s,%s,%s)",
             (I["organization_id"], membership, unit_id, LOCAL_PROFILES["admin"]),
         )
+        # 第三期起养殖员默认不能补苗；这里按个人调整多给，用例仍只核验单塘范围
+        c.execute(
+            "INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,"
+            "allowed,updated_by) VALUES(%s,%s,'production.supplement',true,%s)",
+            (I["organization_id"], membership, LOCAL_PROFILES["admin"]),
+        )
     app = create_farm_app(
         database, private_storage_root=tmp_path, local_test_mode=True, local_profiles={"scoped": user_id}
     )
