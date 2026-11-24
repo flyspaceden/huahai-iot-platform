@@ -115,6 +115,8 @@ def enrich(tx, rows):
     scopes = gate.scope_rows(tx, [row["membership_id"] for row in rows])
     flags = gate.identity_flags(tx)
     for row in rows:
+        if not auth.is_super:
+            row.pop("contact_phone", None)  # 场长看不到申请人完整手机号，只看 phone_masked
         phone = row.pop("person_phone", None)
         row["phone_masked"] = mask(phone)
         row["phone_verified"] = bool(row.pop("person_phone_verified", False))

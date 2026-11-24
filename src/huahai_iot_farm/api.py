@@ -787,6 +787,10 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
                 )
                 if not row:
                     fail("VERSION_CONFLICT", "申请已有新状态", 409)
+                if not auth.is_super:
+                    # 场长只看遮掩后的手机号（与申请列表一致）
+                    phone = row.pop("contact_phone", None) or ""
+                    row["phone_masked"] = phone_binding.mask(phone) if phone.startswith("+861") else None
                 if body.decision == "APPROVED":
                     # 申请人在本公司已有（停用的）成员关系：恢复前同样过闸门——场长只能恢复本基地的人
                     # （对方不是场长 / 超管、没有旧后台账号、原范围全在本基地）；通过后范围行由 scope 整体替换

@@ -97,7 +97,7 @@ def list_members(tx, *, q=None, status=None, role_code=None, identity_kind=None,
         if len(q) > 200:
             fail('VALIDATION_FAILED', '搜索内容最多200字', 422)
         # 手机号只匹配后四位（第四期 F2），不支持按完整号码探人
-        query += (" AND strpos(lower(concat_ws(' ',u.display_name,j.applicant_name,j.contact_phone,"
+        query += (" AND strpos(lower(concat_ws(' ',u.display_name,j.applicant_name,right(j.contact_phone,4),"
                   "right(u.phone,4),m.user_id::text,u.linked_admin_user_id::text)),lower(%s))>0")
         params.append(q.strip())
     for key, value in [('status',status),('role_code',role_code)]:

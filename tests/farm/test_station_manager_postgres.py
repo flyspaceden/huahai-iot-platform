@@ -219,9 +219,10 @@ def test_member_list_authority_and_join_requests(scene):  # noqa: F811
     assert len(data(boss.get(s.path("/members")))["items"]) == 7
 
     # 三个申请：东平、西平、不带基地（旧版小程序）
-    requests = {}
+    requests, phones = {}, {}
     for label, station in (("东平", ids.east), ("西平", ids.west), ("无基地", None)):
-        applicant = s.person("申请人" + label, phone=new_phone())
+        phones[label] = new_phone()
+        applicant = s.person("申请人" + label, phone=phones[label])
         joiner = s.client("申请人" + label)
         body = command(applicant_name="申请人" + label, **({"station_id": station} if station else {}))
         made = data(joiner.post(f"/api/iot/farm/v1/companies/{ids.org}/join-requests", json=body), 201)
@@ -261,6 +262,12 @@ def test_member_list_authority_and_join_requests(scene):  # noqa: F811
         approved["member"]["scope"]["mode"] == "UNITS" and len(approved["member"]["scope"]["unit_ids"]) == 2
     )
     data(decide(boss, "无基地", scope=units(s, "west")))
+    # 场长拿不到申请人完整手机号（通过结果、人员行），搜索只认后四位
+    assert "contact_phone" not in approved and "contact_phone" not in approved["member"]
+    assert all("contact_phone" not in row for row in data(sm.get(s.path("/members")))["items"])
+    phone = phones["东平"]
+    assert not data(boss.get(s.path("/members"), params={"q": phone}))["items"]
+    assert data(boss.get(s.path("/members"), params={"q": phone[-4:]}))["items"]
     assert data(s.client("platform").get(s.path("/members")))["items"]
 
 
