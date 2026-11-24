@@ -70,3 +70,35 @@ def test_normal_session_create_only_update_only_and_legacy_deny(monkeypatch):
         assert client.post('/api/iot/admin/v1/gateway-onboardings', json=create_body, headers=h).status_code == 403
         assert client.post('/api/iot/admin/v1/measurement-points', json=point_body, headers=h).status_code == 403
         assert len(calls) == count
+
+
+def test_company_super_admin_appointment_passes_onboarding_role_gate(monkeypatch):
+    """公司超级管理员（任命、影子账号底角色 VIEWER、无显式授权行）在电脑上也能加盒子；普通只看成员仍拒。"""
+    repository = _repo()
+    repository._users['maker'] = replace(repository.get_user('maker'), roles=frozenset({SystemRole.VIEWER}))
+    original, headers = _client(repository, 'maker')
+    repository._protected_rpc = lambda *args, **kwargs: None
+    store = MemoryFunctionPermissionStore(owners={('maker', 'org-a')})
+    functions = FunctionPermissionService(repository, store, lambda: NOW)
+    calls = []
+
+    def created(self, *args):
+        calls.append(current_function_context.get().code)
+        return {'phase': 'DRAFT', 'gateway_id': str(uuid4())}
+
+    monkeypatch.setattr(OnboardingRepository, 'create_for_pond', created)
+    app = create_admin_app(repository=repository, settings=AdminSettings(
+        allowed_origins=frozenset({ORIGIN}), gateway_onboarding_enabled=True),
+        now=lambda: NOW, farm_service=SimpleNamespace(repository=SimpleNamespace()),
+        function_permission_service=functions)
+    body = {'station_id': str(uuid4()), 'unit_id': str(uuid4()), 'name': '超管加盒子'}
+    with TestClient(app) as client:
+        client.cookies.update(original.cookies)
+        h = {**headers, 'Idempotency-Key': 'owner-onboarding-gate'}
+        response = client.post('/api/iot/admin/v1/gateway-onboardings', json=body, headers=h)
+        assert response.status_code == 201, response.text
+        assert calls == ['gateway:create']
+        store.owners.pop(('maker', 'org-a'))
+        response = client.post('/api/iot/admin/v1/gateway-onboardings', json=body, headers=h)
+        assert response.status_code == 403
+        assert calls == ['gateway:create']

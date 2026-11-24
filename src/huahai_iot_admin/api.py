@@ -791,10 +791,14 @@ def create_admin_app(
                     "surface.screen.access" if permission.surface == "SCREEN" else "surface.backend.access",
                     organization_id, surface=permission.surface)
                 contexts = [state, *state.get("organization_permissions", [])]
+                # 旧角色门禁的衔接标记：显式授权（含职责派生行），或来自有效公司超级管理员任命
+                # （任命不落授权行）；两种都要求该码确在有效权限里，平台专属码不会因此放开。
                 request.state.function_permission_granted = any(
-                    permission.code in context.get("effective_permissions", []) and any(
-                        item["permission_code"] == permission.code and item["allowed"]
-                        for item in context.get("grants", [])) for context in contexts
+                    permission.code in context.get("effective_permissions", []) and (
+                        bool(context.get("is_company_permission_owner")) or any(
+                            item["permission_code"] == permission.code and item["allowed"]
+                            for item in context.get("grants", [])))
+                    for context in contexts
                 )
                 request.state.function_permission_code = permission.code
                 request.state.function_permission_context = (
