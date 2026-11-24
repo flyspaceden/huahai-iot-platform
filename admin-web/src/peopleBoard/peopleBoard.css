@@ -1,3 +1,37 @@
-/* 人员页：其余版面沿用 pondBoard.css 的共用样式。 */
-.people-same { margin: var(--sp-4) 0 0; color: var(--warn-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
-.people-ponds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); gap: var(--sp-4) var(--sp-12); max-height: 260px; overflow: auto; padding: var(--sp-4) 0; }
+/* 人员页（方向 A 浅色）：其余版面沿用 pondBoard.css 的共用样式；只用 tokens.css 的颜色、--sp-* 间距，动效 ≤200ms。 */
+.people-same { display: block; margin: var(--sp-4) 0 0; color: var(--warn-ink); font-size: var(--fs-12); overflow-wrap: anywhere; white-space: normal; }
+.people-name { display: block; min-width: 0; }
+.people-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.people-count { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.people-muted { margin: 0; color: var(--muted); font-size: var(--fs-13); }
+.people-confirm { margin: 0 0 var(--sp-12); color: var(--ink); font-size: var(--fs-14); line-height: var(--lh-body); overflow-wrap: anywhere; }
+
+/* 名单：新加 / 刚改的那一行短暂高亮 */
+.people-table tr[data-tone="ok"] > td { background: var(--ok-weak); transition: background-color 200ms ease; }
+@media (prefers-reduced-motion: reduce) { .people-table tr[data-tone="ok"] > td { transition: none; } }
+
+/* 抽屉里的表单与资料 */
+.people-form { display: flex; flex-direction: column; gap: var(--sp-16); min-width: 0; }
+.people-form__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--sp-12); }
+.people-profile { display: flex; flex-direction: column; gap: var(--sp-16); min-width: 0; }
+.people-facts { display: grid; gap: var(--sp-8); margin: 0; min-width: 0; }
+.people-facts > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: var(--sp-12); min-width: 0; }
+.people-facts dt { color: var(--muted); font-size: var(--fs-13); }
+.people-facts dd { margin: 0; min-width: 0; color: var(--ink); font-size: var(--fs-14); overflow-wrap: anywhere; }
+.people-drawer__error { margin-top: var(--sp-12); }
+
+.people-callout { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-12); padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--warn); border-radius: var(--r-10); background: var(--warn-weak); color: var(--warn-ink); font-size: var(--fs-14); }
+.people-callout p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.people-callout__actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); }
+
+.people-adjust { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-12) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); }
+.people-adjust__title { margin: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); }
+.people-adjust .people-muted { flex: 1 1 120px; }
+
+/* 范围：全公司 / 整个基地 / 指定的塘 */
+.people-scope { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; margin: 0; padding: 0; border: 0; }
+.people-scope__ponds { display: flex; flex-direction: column; gap: var(--sp-12); max-height: 320px; overflow: auto; padding: var(--sp-4) 0; }
+.people-scope__station { min-width: 0; }
+.people-scope__station-name { margin: 0 0 var(--sp-4); color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.people-scope__choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr)); gap: var(--sp-4) var(--sp-12); }

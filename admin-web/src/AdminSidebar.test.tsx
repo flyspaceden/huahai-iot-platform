@@ -27,7 +27,7 @@ describe('结构与默认展开', () => {
     const device = adminNavGroups.find(g => g.group === '设备')!
     expect(device.sub?.group).toBe('运维工具')
     expect(device.sub?.pages).toEqual(['gateways', 'sensors', 'sensor-config', 'mqtt', 'gateway-apps', 'gateway-onboarding', 'sensor-templates'])
-    expect(adminNavGroups.find(g => g.group === '人员与公司')!.entries.map(([key]) => key)).toEqual(['people', 'organizations', 'roles'])
+    expect(adminNavGroups.find(g => g.group === '人员与公司')!.entries.map(([key]) => key)).toEqual(['people', 'company-settings', 'organizations', 'roles'])
     expect(adminNavGroups.find(g => g.group === '系统')!.sub).toEqual({ group: '旧版账号管理', pages: ['permissions', 'identity'] })
   })
 
@@ -196,6 +196,25 @@ describe('红点上浮与权限隐藏', () => {
     fireEvent.click(head('系统')); fireEvent.click(head('旧版账号管理'))
     fireEvent.click(screen.getByRole('button', { name: '后台登录账号' }))
     expect(onSelect).toHaveBeenCalledWith('identity')
+  })
+})
+
+describe('人员与公司按“我能管谁”显示', () => {
+  const entries = () => [...nav().querySelectorAll('.admin-nav-entry')].map(node => node.getAttribute('title'))
+  it('公司超级管理员：人员（待批准 N）与公司设置；场长：只有人员；养殖员：两者都没有', () => {
+    const { rerender } = render(<AdminSidebar page="people" memberAuthority={{ kind: 'SUPER_ADMIN', pending_count: 2 }} badges={{ people: 2 }} />)
+    expect(entries()).toEqual(expect.arrayContaining(['人员（待批准 2）', '公司设置']))
+    expect(within(nav()).getByRole('link', { name: '人员（待批准 2）' })).toHaveTextContent('待批准 2')
+    rerender(<AdminSidebar page="people" memberAuthority={{ kind: 'STATION_MANAGER', pending_count: 1 }} badges={{ people: 1 }} />)
+    expect(entries()).toContain('人员（待批准 1）')
+    expect(entries()).not.toContain('公司设置')
+    rerender(<AdminSidebar page="overview" memberAuthority={{ kind: 'NONE', pending_count: 0 }} />)
+    expect(entries()).not.toContain('人员')
+    expect(entries()).not.toContain('公司设置')
+  })
+  it('平台超级管理员照旧都显示', () => {
+    render(<AdminSidebar page="people" platformAdmin memberAuthority={{ kind: 'NONE', pending_count: 0 }} />)
+    expect(entries()).toEqual(expect.arrayContaining(['人员', '公司设置', '职责设置']))
   })
 })
 

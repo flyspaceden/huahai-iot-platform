@@ -19,6 +19,8 @@ export interface SuperAdminsDrawerProps {
   /** 结果未定的那次添加（页面保管，按公司）：再打开时沿用同一编号与内容接着核对。 */
   pending?: PendingSuperAdmin | null
   onPendingChange?: (pending: PendingSuperAdmin | null) => void
+  /** 打开时直接显示添加表单（公司设置页的 [添加]）。 */
+  initialView?: 'list' | 'add'
 }
 
 /** 已提交但结果未定的一次添加：哪家公司 + 操作编号 + 当时填写的内容。 */
@@ -34,9 +36,9 @@ type ListState = { status: 'loading' } | { status: 'error'; message: string } | 
 const PHONE_ERROR = '请输入 11 位手机号'
 const UNSURE = '还不能确定是否已添加。请检查网络后点“再次核对”，不会重复添加。'
 
-function SuperAdminsBody({ organization, canAdd, onClose, onChanged, checkDelaysMs, pending, onPendingChange }: SuperAdminsDrawerProps & { organization: { id: string; name: string } }) {
+function SuperAdminsBody({ organization, canAdd, onClose, onChanged, checkDelaysMs, pending, onPendingChange, initialView = 'list' }: SuperAdminsDrawerProps & { organization: { id: string; name: string } }) {
   // 有结果未定的添加时直接回到那张表单接着核对
-  const [view, setView] = useState<'list' | 'add' | 'done'>(pending ? 'add' : 'list')
+  const [view, setView] = useState<'list' | 'add' | 'done'>(pending ? 'add' : initialView)
   const [list, setList] = useState<ListState>({ status: 'loading' })
   const [result, setResult] = useState<SuperAdminResult | null>(null)
   const formId = useId()

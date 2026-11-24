@@ -125,13 +125,13 @@ describe('顶栏占位与读取“我的公司”', () => {
 })
 
 describe('顶栏右侧', () => {
-  it('用户名、绑定/更换手机号、修改密码、退出，不再有“已登录”占位', async () => {
+  it('用户名、更换手机号、修改密码、退出，不再有“已登录”占位', async () => {
     const logout = vi.fn().mockResolvedValue(undefined)
     render(<AdminTopbar user={{ displayName: '王师傅' }} context="甲水产公司" platformAdmin={false} onLogout={logout} onPasswordChanged={vi.fn()} />)
     const bar = screen.getByRole('banner')
     expect(within(bar).getByText('公司：甲水产公司')).toHaveAttribute('title', '公司：甲水产公司')
     expect(within(bar).getByText('王师傅')).toBeInTheDocument()
-    expect(within(bar).getByRole('button', { name: '绑定/更换手机号' })).toBeInTheDocument()
+    expect(within(bar).getByRole('button', { name: '更换手机号' })).toBeInTheDocument()
     expect(within(bar).queryByText('已登录')).not.toBeInTheDocument()
     fireEvent.click(within(bar).getByRole('button', { name: '修改密码' }))
     expect(await screen.findByRole('dialog', { name: '修改密码' })).toBeInTheDocument()

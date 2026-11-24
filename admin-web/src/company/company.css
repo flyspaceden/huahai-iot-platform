@@ -1,0 +1,4 @@
+/* 公司设置（方向 A 浅色）：卡片纵向排列，最宽 760；名单样式沿用 organizations.css 的 sa-list。 */
+.company-settings { max-width: 760px; }
+.company-settings__name { margin: 0; color: var(--ink); font-size: var(--fs-16); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.company-settings .ds-card__body { display: grid; gap: var(--sp-12); min-width: 0; }
