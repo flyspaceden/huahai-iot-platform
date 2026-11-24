@@ -883,20 +883,22 @@ describe('API 快照刷新', () => {
     expect(adminApi.clearLocalSession).toHaveBeenCalled()
   })
 
-  it('短信开通的账号在顶栏设置登录密码：成功轻提示，本次登录保留，之后会话结束时仍干净地回到登录页', async () => {
+  it('短信开通的账号在我的账号里设置登录密码：成功轻提示，本次登录保留，之后会话结束时仍干净地回到登录页', async () => {
     adminApi.read.mockImplementation(async (path: string) => path === '/me' ? { user_id: 'sms-user', password_settable: true } : {})
     adminApi.mutate.mockResolvedValue({ status: 'PASSWORD_SET', revoked_sessions: 2 })
     render(<App />)
     await signIn()
     await waitFor(() => expect(adminApi.getSnapshot).toHaveBeenCalledTimes(1))
-    fireEvent.click(await screen.findByRole('button', { name: '设置登录密码' }))
-    expect(screen.queryByRole('button', { name: '修改密码' })).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: '我的账号' }))
+    const account = await screen.findByRole('dialog', { name: '我的账号' })
+    expect(within(account).queryByRole('button', { name: '修改' })).not.toBeInTheDocument()
+    fireEvent.click(await within(account).findByRole('button', { name: '设置' }))
     fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'abcd1234' } })
     fireEvent.change(screen.getByLabelText('再次输入'), { target: { value: 'abcd1234' } })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '设置密码' })) })
     expect(adminApi.mutate).toHaveBeenCalledWith('/auth/password/set', 'POST', { new_password: 'abcd1234' }, { idempotencyKey: expect.any(String) })
     expect(await screen.findByText('登录密码已设置，可以用手机号 + 密码登录；其他电脑上的登录已退出')).toBeVisible()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '设置登录密码' })).not.toBeInTheDocument()
     // 本次登录保留：设置后下一次刷新仍在工作区
     const refreshes = adminApi.getSnapshot.mock.calls.length
     await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
@@ -974,14 +976,15 @@ describe('API 快照刷新', () => {
   it('修改密码是用户主动操作，成功后清理会话并返回登录页', async () => {
     render(<App />)
     await signIn()
-    fireEvent.click(screen.getByRole('button', { name: '修改密码' }))
+    fireEvent.click(screen.getByRole('button', { name: '我的账号' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '我的账号' })).getByRole('button', { name: '修改' }))
     const passwordDialog = await screen.findByRole('dialog', { name: '修改密码' })
     expect(passwordDialog).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('当前密码'), { target: { value: '123456Huahai!' } })
     fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'short' } })
     fireEvent.change(screen.getByLabelText('再次输入新密码'), { target: { value: 'short' } })
     fireEvent.click(within(passwordDialog).getByRole('button', { name: '修改密码' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('至少6位')
+    expect(await within(passwordDialog).findByRole('alert')).toHaveTextContent('至少6位')
     expect(adminApi.changePassword).not.toHaveBeenCalled()
 
     fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'Huahai-Admin-2026!' } })
