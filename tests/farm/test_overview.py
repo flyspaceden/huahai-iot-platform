@@ -355,3 +355,20 @@ def test_readings_get_gateway_and_point_labels_with_name_fallback_order():
     assert (a["gateway_name"], b["gateway_name"]) == ("2号盒子", "3号盒子")
     [plain] = o.label_readings(tx_with(physical, None), [reading(gateway_id="not-a-uuid")])
     assert "point_name" not in plain  # 无法解析的盒子不写字段，小程序走原回退
+
+
+def test_label_failure_never_breaks_overview_readings(monkeypatch):
+    # 配置里 template 不是 dict：标签步骤失败，/overview 读数仍原样返回
+    gateway = str(uuid4())
+
+    def all_(sql, params=()):
+        return [{"gateway_id": gateway, "e": {"name": "盒", "config": {"devices": [{"asset_id": "a", "template": "坏"}]}}}]
+
+    broken = SimpleNamespace(org=uuid4(), all=all_, connection=SimpleNamespace(transaction=lambda: nullcontext()))
+    readings = [{"unit_id": "u", "gateway_id": gateway, "asset_id": "a", "metric_code": 41206}]
+    assert o.label_readings(broken, readings) == readings and "point_name" not in readings[0]
+    full = [{**readings[0], "point_id": "p1", "channel_id": "c1", "observed_at": "2026-10-16T00:00:00Z", "value_text": "4"}]
+    tx, _, _ = fake_tx(monkeypatch, {"production.read", "iot.telemetry.read"}, full)
+    monkeypatch.setattr(o, "_label_readings", lambda *a: 1 / 0)
+    items = o.read(tx, iot_enabled=True)["units"]["items"][0]["telemetry"]["items"]
+    assert items[0]["metric_code"] == 41206 and items[0]["gateway_id"] == gateway

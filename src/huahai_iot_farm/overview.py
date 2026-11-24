@@ -1,5 +1,6 @@
 """首页只读投影。职责、关注和数据授权分别存储，每次读取重新求交。"""
 
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
@@ -277,9 +278,19 @@ def _uuid_list(values):
 
 
 def label_readings(tx, readings):
+    """标签只是装饰：任何异常（含配置形状异常）都记日志并原样返回读数，绝不让首页读数失败。"""
+    try:
+        return _label_readings(tx, readings)
+    except Exception:
+        logging.getLogger(__name__).exception("overview reading labels failed")
+        return readings
+
+
+def _label_readings(tx, readings):
     """给读数补可读标签：gateway_name（盒子名）与 point_name（盒子名 · 探头名，小程序只显示这一个字段）。
     探头名沿用设备中心 sensor_display_name，卡片上是“<型号> · 地址N”；同一口塘的读数来自多个盒子时才前缀盒子名。
     查不到任何信息时不写字段，小程序仍走原回退。"""
+    readings = [dict(r) for r in readings]  # 在副本上写，中途失败时调用方的读数不被半改
     gateways = _uuid_list(r.get("gateway_id") for r in readings)
     assets = _uuid_list((r.get("collection_provenance") or {}).get("physical_asset_id") for r in readings)
     if not gateways:
