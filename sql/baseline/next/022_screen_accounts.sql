@@ -17,6 +17,7 @@
 --   在用的场长（MANAGER，没有有效任命的 COMPANY_ADMIN 按场长算）→ 只看到、只能改“指定基地且全在本基地”的账号，
 --   新建 / 改范围也只能选本基地（不能选全公司）；其他人 → SCOPE_FORBIDDEN。
 --   登录名：^[a-z0-9_]{4,32}$，不以 sms_ / released_ 开头，与 iam.admin_users 现有任何登录名（不分大小写）不重复。
+--   每次改账号（改名称 / 范围 / 状态、重设密码）都把电脑账号拉回约定状态：SCREEN_ONLY、只有 VIEWER、状态一致。
 --   改名称只改 iam.screen_accounts.name，不动电脑账号（电脑账号一改 version 就会让在用的屏幕掉线）。
 --   登录：照常走 /auth/login（普通登录名 + 密码，VIEWER 不需要验证器），登录记录走 020 admin_rpc.login_record_create。
 -- 新对象属主 huahai_admin_rpc_owner（farm.screen_account_authority 属主 huahai_owner，同 019 判定类函数）；
@@ -95,6 +96,8 @@ $$;
 ALTER FUNCTION farm.screen_account_authority() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.screen_account_authority() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.screen_account_authority() TO huahai_admin_rpc_owner;
+-- 运行角色也可调用（只返回当前人自己能管的种类与本基地），用于算密码摘要前先拦掉不能管的人
+GRANT EXECUTE ON FUNCTION farm.screen_account_authority() TO huahai_farm_runtime;
 
 -- ── 内部：一个电脑账号当前能看的基地（在效的基地范围行） ────────────────────────────────
 CREATE OR REPLACE FUNCTION iam.screen_account_stations(p_admin uuid) RETURNS uuid[]
@@ -226,6 +229,43 @@ $$;
 ALTER FUNCTION iam.screen_account_for_update(uuid, text, uuid[]) OWNER TO huahai_admin_rpc_owner;
 REVOKE ALL ON FUNCTION iam.screen_account_for_update(uuid, text, uuid[]) FROM PUBLIC;
 
+-- 每次改账号时把电脑账号拉回约定状态（防止别处改动造成漂移）：
+--   只看大屏（该账号所有 function_permission_sets 行 SCREEN_ONLY，本公司没有就补）；在效角色只有 VIEWER
+--   （缺 VIEWER 补上；有别的在效角色 → SCREEN_ACCOUNT_ROLE_DRIFT 拒绝改动，本属主无权结束角色行，需平台处理）；
+--   电脑账号状态与大屏幕账号状态一致（只在不一致时才改，免得 version 变化让在用的屏幕掉线）。
+CREATE OR REPLACE FUNCTION iam.screen_account_heal(a iam.screen_accounts, p_granted_by uuid) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  viewer_role uuid;
+BEGIN
+  IF EXISTS (SELECT 1 FROM iam.user_roles ur JOIN iam.roles r ON r.role_id = ur.role_id
+             WHERE ur.user_id = a.admin_user_id AND r.role_code <> 'VIEWER'
+               AND ur.valid_from <= now() AND (ur.valid_until IS NULL OR ur.valid_until > now())) THEN
+    RAISE EXCEPTION 'HUAI_REASON:SCREEN_ACCOUNT_ROLE_DRIFT';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM iam.user_roles ur JOIN iam.roles r ON r.role_id = ur.role_id
+                 WHERE ur.user_id = a.admin_user_id AND r.role_code = 'VIEWER' AND r.status = 'ACTIVE'
+                   AND ur.valid_from <= now() AND (ur.valid_until IS NULL OR ur.valid_until > now())) THEN
+    SELECT r.role_id INTO viewer_role FROM iam.roles r WHERE r.role_code = 'VIEWER' AND r.status = 'ACTIVE';
+    IF viewer_role IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:VIEWER_ROLE_MISSING'; END IF;
+    INSERT INTO iam.user_roles(user_id, role_id, valid_from, granted_by)
+    VALUES (a.admin_user_id, viewer_role, now(), p_granted_by);
+  END IF;
+  UPDATE iam.function_permission_sets f SET surface_mode = 'SCREEN_ONLY', version = f.version + 1, updated_at = now()
+  WHERE f.user_id = a.admin_user_id AND f.surface_mode <> 'SCREEN_ONLY';
+  INSERT INTO iam.function_permission_sets(user_id, organization_id, version, surface_mode, grants, updated_by)
+  VALUES (a.admin_user_id, a.organization_id, 1, 'SCREEN_ONLY', '[]'::jsonb, coalesce(p_granted_by, a.admin_user_id))
+  ON CONFLICT (user_id, organization_id) DO NOTHING;
+  UPDATE iam.admin_users u SET status = CASE WHEN a.status = 'ACTIVE' THEN 'ACTIVE' ELSE 'DISABLED' END
+  WHERE u.user_id = a.admin_user_id
+    AND u.status IS DISTINCT FROM CASE WHEN a.status = 'ACTIVE' THEN 'ACTIVE' ELSE 'DISABLED' END;
+END
+$$;
+ALTER FUNCTION iam.screen_account_heal(iam.screen_accounts, uuid) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION iam.screen_account_heal(iam.screen_accounts, uuid) FROM PUBLIC;
+
 -- 全公司的大屏幕账号：本公司新建基地时自动补一行基地范围
 CREATE OR REPLACE FUNCTION iam.screen_accounts_new_station() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
@@ -341,6 +381,10 @@ BEGIN
     RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED';
   END IF;
   a := iam.screen_account_for_update(p_id, auth.kind, auth.station_ids);
+  -- 什么都不改：不动版本、不记审计
+  IF p_name IS NULL AND p_scope_mode IS NULL AND p_status IS NULL THEN
+    RETURN iam.screen_account_item(a);
+  END IF;
   IF p_scope_mode IS NOT NULL THEN
     targets := iam.screen_account_scope_targets(p_scope_mode, p_station_ids, auth.kind, auth.station_ids);
     PERFORM iam.screen_account_set_stations(a.admin_user_id, targets, iam.screen_account_actor_admin());
@@ -348,9 +392,7 @@ BEGIN
     sign_out := true;
   END IF;
   IF p_status IS NOT NULL AND p_status <> a.status THEN
-    -- 电脑账号停用 / 恢复；停用的账号登录与会话校验都不放行
-    UPDATE iam.admin_users u SET status = CASE WHEN p_status = 'ACTIVE' THEN 'ACTIVE' ELSE 'DISABLED' END
-    WHERE u.user_id = a.admin_user_id;
+    -- 停用 / 恢复：电脑账号状态由下面 screen_account_heal 同步；停用的账号登录与会话校验都不放行
     a.status := p_status;
     sign_out := sign_out OR p_status = 'SUSPENDED';
   END IF;
@@ -359,6 +401,7 @@ BEGIN
     updated_at = now(), version = x.version + 1
   WHERE x.screen_account_id = a.screen_account_id
   RETURNING * INTO a;
+  PERFORM iam.screen_account_heal(a, iam.screen_account_actor_admin());
   IF sign_out THEN
     PERFORM iam.login_record_revoke_sessions(a.admin_user_id, NULL, 'SCREEN_ACCOUNT_CHANGED');
   END IF;
@@ -388,6 +431,7 @@ BEGIN
     RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED';
   END IF;
   a := iam.screen_account_for_update(p_id, auth.kind, auth.station_ids);
+  PERFORM iam.screen_account_heal(a, iam.screen_account_actor_admin());
   UPDATE iam.admin_users u SET password_hash = p_password_hash, password_changed_at = now()
   WHERE u.user_id = a.admin_user_id;
   PERFORM iam.login_record_revoke_sessions(a.admin_user_id, NULL, 'PASSWORD_CHANGED');

@@ -12,7 +12,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from people_scene import data, error, owner, scene, standard_people  # noqa: F401
+from people_scene import _session, data, error, owner, scene, standard_people  # noqa: F401
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
 
@@ -126,6 +126,31 @@ def create(client, s, login_name, scope, name="东平大厅屏", password=PASSWO
         "name": name, "login_name": login_name, "password": password, "scope": scope})
 
 
+def other_company_boss(s):
+    """另一家公司的公司超级管理员（小程序公司会话）。"""
+    org, user = uuid4(), uuid4()
+    with owner() as c:
+        c.execute("INSERT INTO iot.organizations(organization_id,name) VALUES(%s,%s)",
+                  (org, "别家" + org.hex[:6]))
+        c.execute("UPDATE iot.organizations SET status='ACTIVE' WHERE organization_id=%s", (org,))
+        c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'别家超管')", (user,))
+        c.execute(
+            "INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,'wx-p6-screen',%s)",
+            (user, "openid-" + user.hex),
+        )
+        member = c.execute(
+            "INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) "
+            "VALUES(%s,%s,'COMPANY_ADMIN','ALL_COMPANY') RETURNING membership_id",
+            (org, user),
+        ).fetchone()["membership_id"]
+        c.execute(
+            "INSERT INTO farm.company_permission_owners(organization_id,user_id,membership_id,state,version,"
+            "appointed_by) VALUES(%s,%s,%s,'ACTIVE',1,%s)",
+            (org, user, member, user),
+        )
+    return org, TestClient(s.app, headers={"Authorization": "Bearer " + _session(user, org)})
+
+
 def test_super_admin_creates_screen_account_that_only_sees_chosen_station(scene, admin_app):  # noqa: F811
     s = scene
     standard_people(s)
@@ -155,6 +180,9 @@ def test_super_admin_creates_screen_account_that_only_sees_chosen_station(scene,
         assert pc.get(ADMIN + "/stations").status_code == 403
         assert pc.get(FARM + f"/organizations/{s.ids.org}/members").status_code == 403
         assert pc.get(FARM + f"/organizations/{s.ids.org}/screen-accounts").status_code == 403
+        assert create(pc, s, new_login(), {"mode": "ALL_COMPANY"}).status_code == 403
+        station = {"organization_id": str(s.ids.org), "name": "越权基地", "station_type": "AQUACULTURE"}
+        assert pc.post(ADMIN + "/stations", json=station).status_code == 403
 
     items = data(boss.get(s.path("/screen-accounts")))["items"]
     assert [i["login_name"] for i in items] == [login_name] and items[0]["last_login_at"]
@@ -183,6 +211,14 @@ def test_station_manager_only_manages_own_station_accounts(scene):  # noqa: F811
     assert error(east_manager.patch(path, json={"status": "SUSPENDED"}), 404) == "RESOURCE_NOT_FOUND"
     own_path = s.path(f"/screen-accounts/{own['screen_account_id']}")
     assert error(east_manager.patch(own_path, json={"scope": west}), 403) == "SCOPE_OUTSIDE_STATION"
+    assert error(east_manager.patch(own_path, json={"scope": everywhere}), 403) == "SCOPE_OUTSIDE_STATION"
+    # 别家公司的超管：看不到、改不了本公司的账号
+    other_org, other_boss = other_company_boss(s)
+    assert other_boss.get(s.path("/screen-accounts")).status_code in {403, 404}
+    assert other_boss.patch(path, json={"status": "SUSPENDED"}).status_code in {403, 404}
+    foreign = f"{FARM}/organizations/{other_org}/screen-accounts/{company_wide['screen_account_id']}"
+    assert error(other_boss.patch(foreign, json={"status": "SUSPENDED"}), 404) == "RESOURCE_NOT_FOUND"
+    assert data(other_boss.get(f"{FARM}/organizations/{other_org}/screen-accounts"))["items"] == []
     assert error(s.client("东平养殖员").get(s.path("/screen-accounts")), 403) == "SCOPE_FORBIDDEN"
 
     # 全公司的账号：本公司之后新建的基地自动能看
@@ -222,9 +258,20 @@ def test_reset_password_scope_change_and_suspend_sign_the_screen_out(scene, admi
         assert pc2.get(ADMIN + "/me").status_code == 401
 
         assert login(pc3, login_name, "Another-pass-2026") == 200
+        with owner() as c:  # 空修改不动版本；改名称时把漂移的“只看大屏”拉回来
+            version = c.execute("SELECT version FROM iam.screen_accounts WHERE screen_account_id=%s",
+                                (item["screen_account_id"],)).fetchone()["version"]
+            data(boss.patch(path, json={}))
+            assert c.execute("SELECT version FROM iam.screen_accounts WHERE screen_account_id=%s",
+                             (item["screen_account_id"],)).fetchone()["version"] == version
+            c.execute("UPDATE iam.function_permission_sets SET surface_mode='BACKEND_AND_SCREEN' "
+                      "WHERE user_id=(SELECT admin_user_id FROM iam.screen_accounts "
+                      "WHERE screen_account_id=%s)",
+                      (item["screen_account_id"],))
         renamed = data(boss.patch(path, json={"name": "西平大厅屏"}))
         assert renamed["name"] == "西平大厅屏"
         assert pc3.get(ADMIN + "/me").status_code == 200  # 改名称不让屏幕掉线
+        assert pc3.get(ADMIN + "/me").json()["data"]["function_access"]["surface_mode"] == "SCREEN_ONLY"
         assert data(boss.patch(path, json={"status": "SUSPENDED"}))["status"] == "SUSPENDED"
         assert pc3.get(ADMIN + "/me").status_code == 401
         assert login(pc3, login_name, "Another-pass-2026") == 401

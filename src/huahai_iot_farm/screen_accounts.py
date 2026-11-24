@@ -38,6 +38,12 @@ SQL_ERRORS = {
     "LOGIN_NAME_TAKEN": ("LOGIN_NAME_TAKEN", "这个登录账号已被使用，请换一个", 409),
     "VALIDATION_FAILED": ("VALIDATION_FAILED", "请填写正确的名称和密码", 422),
     "RESOURCE_NOT_FOUND": ("RESOURCE_NOT_FOUND", "资源不存在或当前不可访问", 404),
+    "VIEWER_ROLE_MISSING": ("SCREEN_ACCOUNT_UNAVAILABLE", "暂时不能建大屏幕账号，请联系平台处理", 503),
+    "SCREEN_ACCOUNT_ROLE_DRIFT": (
+        "SCREEN_ACCOUNT_ROLE_DRIFT",
+        "这个大屏幕账号被加了别的权限，请联系平台处理",
+        409,
+    ),
 }
 
 
@@ -112,12 +118,21 @@ def scope_args(scope):
     return scope.mode, [str(value) for value in scope.station_ids] if scope.mode == "STATIONS" else []
 
 
+def require_writer(tx):
+    """写之前先拦：没有管人权限、或不是公司超管 / 场长，就不算密码摘要（Argon2 较慢）。
+    并发冲突由仓库的事务重试处理（三次仍冲突返回 503 RETRYABLE_UNAVAILABLE）。"""
+    tx.require("members.update")
+    if tx.one("SELECT kind FROM farm.screen_account_authority()")["kind"] == "NONE":
+        fail(*gate.NOT_MANAGER)
+
+
 def list_accounts(tx):
     return {"items": [view(tx, row) for row in sql(tx, "SELECT farm.screen_accounts_list() AS v")["items"]]}
 
 
-def create(tx, body, hashed):
-    tx.require("members.update")
+def create(tx, body):
+    require_writer(tx)
+    hashed = password_hash(body.password)
     mode, stations = scope_args(body.scope)
     row = sql(
         tx,
@@ -128,7 +143,7 @@ def create(tx, body, hashed):
 
 
 def update(tx, account_id, body):
-    tx.require("members.update")
+    require_writer(tx)
     mode, stations = scope_args(body.scope)
     row = sql(
         tx,
@@ -138,8 +153,9 @@ def update(tx, account_id, body):
     return view(tx, row)
 
 
-def reset_password(tx, account_id, hashed):
-    tx.require("members.update")
+def reset_password(tx, account_id, password):
+    require_writer(tx)
+    hashed = password_hash(password)
     row = sql(tx, "SELECT farm.screen_account_set_password(%s,%s) AS v", (account_id, hashed))
     return view(tx, row)
 
@@ -153,8 +169,7 @@ def install(router, run):
     def screen_account_create(request: Request, organization_id: UUID, body: Create):
         if not LOGIN_NAME.fullmatch(body.login_name) or body.login_name.startswith(RESERVED_PREFIXES):
             fail(*LOGIN_NAME_INVALID)
-        hashed = password_hash(body.password)  # 摘要在事务外算（Argon2 较慢）
-        return run(request, organization_id, lambda tx: create(tx, body, hashed), True, 201)
+        return run(request, organization_id, lambda tx: create(tx, body), True, 201)
 
     @router.patch(ORG_PATH + "/screen-accounts/{screen_account_id}")
     def screen_account_patch(request: Request, organization_id: UUID, screen_account_id: UUID, body: Patch):
@@ -164,5 +179,6 @@ def install(router, run):
     def screen_account_password(
         request: Request, organization_id: UUID, screen_account_id: UUID, body: PasswordReset
     ):
-        hashed = password_hash(body.password)
-        return run(request, organization_id, lambda tx: reset_password(tx, screen_account_id, hashed), True)
+        return run(
+            request, organization_id, lambda tx: reset_password(tx, screen_account_id, body.password), True
+        )

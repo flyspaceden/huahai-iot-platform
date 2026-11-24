@@ -25,6 +25,7 @@ DROP FUNCTION IF EXISTS farm.screen_account_update(uuid, text, text, uuid[], tex
 DROP FUNCTION IF EXISTS farm.screen_account_create(text, text, text, text, uuid[]);
 DROP FUNCTION IF EXISTS farm.screen_accounts_list();
 DROP FUNCTION IF EXISTS iam.screen_accounts_new_station();
+DROP FUNCTION IF EXISTS iam.screen_account_heal(iam.screen_accounts, uuid);
 DROP FUNCTION IF EXISTS iam.screen_account_for_update(uuid, text, uuid[]);
 DROP FUNCTION IF EXISTS iam.screen_account_actor_admin();
 DROP FUNCTION IF EXISTS iam.screen_account_set_stations(uuid, uuid[], uuid);
