@@ -336,7 +336,7 @@ def route_permission(path, method):
             return "members.permission_manage"
         if len(p) > 2 and p[2] == "responsibilities":
             return "members.responsibility_manage"
-        if len(p) > 2 and p[2] == "permissions":
+        if len(p) > 2 and p[2] in {"permissions", "adjustments"}:
             return "members.permission_manage"
         if len(p) > 2 and p[2] == "scopes":
             return "members.scope_manage"

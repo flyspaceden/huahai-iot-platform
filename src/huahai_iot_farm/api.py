@@ -33,6 +33,7 @@ from . import (
     media,
     member_lifecycle,
     member_access,
+    member_adjustments,
     member_directory,
     member_configuration,
     member_preview,
@@ -866,6 +867,34 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
             return tx.command(f"permissions:{membership_id}", body, update)
 
         return run(request, organization_id, apply, True)
+
+    @router.get(ORG_PATH + "/members/{membership_id}/adjustments")
+    def member_adjustments_get(request: Request, organization_id: UUID, membership_id: UUID):
+        return run(request, organization_id, lambda tx: member_adjustments.read(tx, membership_id))
+
+    @router.put(ORG_PATH + "/members/{membership_id}/adjustments")
+    def member_adjustments_put(
+        request: Request,
+        organization_id: UUID,
+        membership_id: UUID,
+        body: member_adjustments.AdjustmentsSet,
+    ):
+        def apply(tx):
+            # 只公司超级管理员 / 进入公司的平台超级管理员；带 client_command_id 时同一命令重放第一次结果
+            member_adjustments.require_manager(tx)
+            if body.client_command_id is None:
+                return member_adjustments.replace(tx, membership_id, body)
+            def update():
+                return member_adjustments.replace(tx, membership_id, body)
+
+            return tx.command(f"adjustments:{membership_id}", body, update)
+
+        return run(request, organization_id, apply, True)
+
+    @router.get("/role-definitions")
+    def role_definitions(request: Request):
+        # 7 个职责与默认项（只读）：任何已登录的小程序 / 电脑后台成员会话
+        return run(request, None, member_adjustments.role_definitions)
 
     @router.get(ORG_PATH + "/reviewers")
     def reviewers(request: Request, organization_id: UUID):

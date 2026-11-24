@@ -1,7 +1,7 @@
 """真实公司成员查询；身份依数据库关联，游标绑定公司、筛选和当前授权。"""
 
-from . import task_scopes
-from .effective_permissions import member_permissions
+from . import member_adjustments, task_scopes
+from .effective_permissions import member_permissions, overrides_of
 from .permission_items import ROLE_CODES
 from .repository import fail, items
 
@@ -36,7 +36,11 @@ def projection(tx):
 
 def summarize(tx, row):
     owner = row['is_company_permission_owner']
-    allowed = set(member_permissions(tx, row, row.pop('permission_grants', []), is_owner=owner))
+    grants = row.pop('permission_grants', [])
+    allowed = set(member_permissions(tx, row, grants, is_owner=owner))
+    # 人员列表显示“养殖员 · 另加 1 项”：个人调整了几项（公司超级管理员恒为 0）
+    row['adjusted_count'] = 0 if owner else member_adjustments.adjusted_count(
+        member_adjustments.member_baseline(tx, row, is_owner=False), overrides_of(grants))
     organization_active = row.get('organization_status', 'ACTIVE') == 'ACTIVE'
     active = organization_active and row['status'] == 'ACTIVE' and row['business_user_status'] == 'ACTIVE'
     if not active:
