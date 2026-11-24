@@ -9,6 +9,8 @@
 //   F8  POST ORG/members/{id}/wechat-unbind            解除微信绑定
 //   F12 GET  ORG/join-requests?status=PENDING          待批准（带申请的基地）
 //   F13 POST ORG/join-requests/{id}/decision           通过（带 scope）/ 不通过
+// 第六期·大屏幕账号（办公室大屏用的账号密码账号，不是人，不在名单里）：
+//   GET ORG/screen-accounts · POST ORG/screen-accounts · PATCH ORG/screen-accounts/{id} · POST ORG/screen-accounts/{id}/password
 // 写操作带 client_command_id：同一次填写（内容不变）重交用同一个编号，服务端不会重复执行。
 import type { FarmClient } from '../api/farm'
 import { newCommandId, plainError } from '../pondBoard/api'
@@ -118,7 +120,34 @@ export function scopeBody(scope: ScopeInput): ScopeInput {
   return { mode: 'ALL_COMPANY' }
 }
 
+export interface ScreenScope { mode: 'ALL_COMPANY' | 'STATIONS'; station_ids: string[]; label: string }
+export interface ScreenAccount {
+  screen_account_id: string; name: string; login_name: string; scope: ScreenScope
+  status: 'ACTIVE' | 'SUSPENDED'; last_login_at: string | null; can_manage: boolean
+}
+export interface ScreenAccountInput { name: string; login_name: string; password: string; scope: { mode: 'ALL_COMPANY' } | { mode: 'STATIONS'; station_ids: string[] } }
+/** 登录账号：小写字母、数字、下划线，4–32 位，不能以 sms_ / released_ 开头（服务端为准，这里只先拦明显的）。 */
+export const LOGIN_NAME_RULE = '小写字母、数字、下划线，4–32 位'
+export const loginNameProblem = (value: string) => (/^[a-z0-9_]{4,32}$/.test(value) && !/^(sms_|released_)/.test(value) ? '' : `登录账号要用${LOGIN_NAME_RULE}，不能以 sms_ 或 released_ 开头`)
+export const SCREEN_PASSWORD_MIN = 8
+const SCREEN_REASONS: Record<string, string> = {
+  LOGIN_NAME_TAKEN: '这个登录账号已被使用', LOGIN_NAME_INVALID: `登录账号要用${LOGIN_NAME_RULE}，不能以 sms_ 或 released_ 开头`,
+  PASSWORD_TOO_SHORT: `密码至少 ${SCREEN_PASSWORD_MIN} 位`, SCOPE_OUTSIDE_STATION: '只能选你负责的基地',
+}
+/** 大屏幕账号接口的错误码 → 大白话；其他沿用人员页的说法。 */
+export function screenError(reason: unknown, fallback = '操作没有成功，请稍后再试。') {
+  return SCREEN_REASONS[codeOf(reason)] ?? peopleError(reason, fallback)
+}
+const screenScopeBody = (scope: ScreenAccountInput['scope']) => (scope.mode === 'STATIONS' ? { mode: 'STATIONS', station_ids: [...scope.station_ids] } : { mode: 'ALL_COMPANY' })
+
 export const peopleApi = {
+  screenAccounts: async (c: FarmClient, org: string) => (await c.request<{ items: ScreenAccount[] }>(c.organizationPath(org, '/screen-accounts'))).items,
+  createScreenAccount: (c: FarmClient, org: string, input: ScreenAccountInput) =>
+    c.request<ScreenAccount>(c.organizationPath(org, '/screen-accounts'), 'POST', { name: input.name, login_name: input.login_name, password: input.password, scope: screenScopeBody(input.scope) }),
+  updateScreenAccount: (c: FarmClient, org: string, id: string, change: { name?: string; scope?: ScreenAccountInput['scope']; status?: 'ACTIVE' | 'SUSPENDED' }) =>
+    c.request<ScreenAccount>(c.organizationPath(org, `/screen-accounts/${enc(id)}`), 'PATCH', { ...(change.name !== undefined ? { name: change.name } : {}), ...(change.scope ? { scope: screenScopeBody(change.scope) } : {}), ...(change.status ? { status: change.status } : {}) }),
+  resetScreenPassword: (c: FarmClient, org: string, id: string, password: string) =>
+    c.request<unknown>(c.organizationPath(org, `/screen-accounts/${enc(id)}/password`), 'POST', { password }),
   authority: async (c: FarmClient, org: string) => normalizeAuthority(await c.request<Partial<MemberAuthority>>(c.organizationPath(org, '/me/member-authority'))),
   members: async (c: FarmClient, org: string) => {
     const items: MemberItem[] = []

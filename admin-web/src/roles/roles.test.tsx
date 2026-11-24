@@ -1,4 +1,4 @@
-// 职责体系主流程：职责设置（按职责看 / 按类别看）→ 改动摘要与影响范围 → 保存；菜单只给平台；人员页 7 张职责卡片；个人调整。
+// 职责体系主流程：职责设置（按职责看 / 按类别看）→ 改动摘要与影响范围 → 保存；菜单只给平台；人员页 8 张职责卡片；个人调整。
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import AdminSidebar, { adminPageAllowed } from '../AdminSidebar'
 import type { FunctionAccess } from '../functionPermissions'
@@ -176,8 +176,8 @@ function mountPeople(options: { owner?: boolean; adjusted?: number } = {}) {
     if (path.endsWith('/bootstrap')) return { member: { user_id: 'me', role_code: options.owner ? 'COMPANY_ADMIN' : 'MANAGER', is_company_permission_owner: Boolean(options.owner), permissions: ['members.update'] }, units: [{ unit_id: 'p1', name: '1号塘', station_id: 's1' }], stations: [{ station_id: 's1', name: '东平基地' }] }
     if (path.endsWith('/adjustments') && method === 'GET') return { role_code: 'FARMER', version: 4, items: BUILTIN_CATALOG.items.map(item => ({ key: item.key, on: farmer.has(item.key), by_role: farmer.has(item.key), adjusted: false })) }
     if (path.endsWith('/me/member-authority')) return options.owner
-      ? { kind: 'SUPER_ADMIN', station_ids: [], all_company: true, can_adjust: true, assignable_roles: ['COMPANY_ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER'], pending_count: 0 }
-      : { kind: 'STATION_MANAGER', station_ids: [], all_company: true, can_adjust: false, assignable_roles: ['TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER'], pending_count: 0 }
+      ? { kind: 'SUPER_ADMIN', station_ids: [], all_company: true, can_adjust: true, assignable_roles: ['COMPANY_ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER'], pending_count: 0 }
+      : { kind: 'STATION_MANAGER', station_ids: [], all_company: true, can_adjust: false, assignable_roles: ['TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER'], pending_count: 0 }
     if (path.includes('/join-requests')) return { items: [] }
     if (path.includes('/members') && method === 'GET') return { items: [member, { ...member, membership_id: 'm0', user_id: 'u0', display_name: '张建国', role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_company_permission_owner: true }], has_more: false, next_cursor: null }
     return { ok: true }
@@ -196,7 +196,7 @@ it('人员页改职责（场长）：职责卡片没有公司超级管理员和�
   expect(profile.queryByRole('button', { name: '调整' })).not.toBeInTheDocument()
   fireEvent.click(profile.getByRole('button', { name: '改职责和塘' }))
   const picker = within(await screen.findByRole('radiogroup', { name: '职责' }))
-  expect(picker.getAllByRole('radio').map(card => card.getAttribute('aria-label'))).toEqual(['技术员', '养殖员', '仓管员', '设备员', '只看'])
+  expect(picker.getAllByRole('radio').map(card => card.getAttribute('aria-label'))).toEqual(['技术员', '养殖员', '仓管员', '设备员', '只看', '只看大屏'])
   expect(picker.getByRole('radio', { name: '养殖员' })).toHaveAttribute('aria-checked', 'true')
   expect(screen.getByText(/能做/).closest('div')).toHaveTextContent('喂料')
   fireEvent.click(picker.getByRole('radio', { name: '技术员' }))

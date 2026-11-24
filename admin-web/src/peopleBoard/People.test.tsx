@@ -6,8 +6,8 @@ import { possibleDuplicates, type Member } from './api'
 import PeopleWorkspace from './PeopleWorkspace'
 import type { MemberAuthority, MemberItem } from './people.api'
 
-const SUPER: MemberAuthority = { kind: 'SUPER_ADMIN', station_ids: [], all_company: true, can_adjust: true, assignable_roles: ['COMPANY_ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER'], pending_count: 1 }
-const MANAGER: MemberAuthority = { kind: 'STATION_MANAGER', station_ids: ['s1'], all_company: false, can_adjust: false, assignable_roles: ['TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER'], pending_count: 1 }
+const SUPER: MemberAuthority = { kind: 'SUPER_ADMIN', station_ids: [], all_company: true, can_adjust: true, assignable_roles: ['COMPANY_ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER'], pending_count: 1 }
+const MANAGER: MemberAuthority = { kind: 'STATION_MANAGER', station_ids: ['s1'], all_company: false, can_adjust: false, assignable_roles: ['TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER'], pending_count: 1 }
 
 const member = (over: Partial<MemberItem>): MemberItem => ({
   membership_id: 'm1', user_id: 'u1', display_name: '张三', applicant_name: null, contact_phone: null, role_code: 'FARMER',
@@ -122,7 +122,7 @@ it('场长：职责里没有“场长”和“公司超级管理员”，范围�
   fireEvent.click(await screen.findByRole('button', { name: '添加人员' }))
   const drawer = within(await screen.findByRole('dialog', { name: '添加人员' }))
   const cards = drawer.getByRole('radiogroup', { name: '职责' })
-  expect(within(cards).getAllByRole('radio').map(card => card.getAttribute('aria-label'))).toEqual(['技术员', '养殖员', '仓管员', '设备员', '只看'])
+  expect(within(cards).getAllByRole('radio').map(card => card.getAttribute('aria-label'))).toEqual(['技术员', '养殖员', '仓管员', '设备员', '只看', '只看大屏'])
   const scope = drawer.getByRole('radiogroup', { name: '范围' })
   expect(within(scope).getAllByRole('radio').map(option => option.textContent)).toEqual(['整个基地', '指定的塘'])
   expect(drawer.getByLabelText('1号塘')).toBeVisible()
@@ -210,4 +210,54 @@ it('同手机号、或同名但登录方式不同，提示可能是同一个人'
   ])
   expect(result.get('a')?.map(m => m.membership_id)).toEqual(['b'])
   expect(result.has('e')).toBe(false)
+})
+
+it('只看大屏的成员：资料里没有“个人调整”；选“只看大屏”职责时范围没有“指定的塘”', async () => {
+  mount({ members: [member({ role_code: 'SCREEN_VIEWER', scope: { mode: 'STATIONS', station_ids: ['s1'], unit_ids: [], label: '东平基地' } })] })
+  fireEvent.click(within(await screen.findByRole('table', { name: '人员名单' })).getByText('张三'))
+  const profile = within(await screen.findByRole('dialog', { name: '张三' }))
+  expect(profile.getByText('只看大屏')).toBeVisible()
+  expect(profile.queryByRole('button', { name: '调整' })).not.toBeInTheDocument()
+  fireEvent.click(profile.getByRole('button', { name: '改职责和塘' }))
+  const scope = within(await screen.findByRole('radiogroup', { name: '范围' }))
+  expect(scope.getAllByRole('radio').map(option => option.textContent)).toEqual(['全公司', '整个基地'])
+})
+
+function openScreens(options: Parameters<typeof mount>[0] = {}) {
+  const calls = mount({ ...options, handler: (path, method, body) => {
+    if (path.endsWith('/screen-accounts') && method === 'GET') return { items: [] }
+    if (path.endsWith('/screen-accounts') && method === 'POST') return { screen_account_id: 'sa1', name: String(body?.name), login_name: String(body?.login_name), scope: { mode: 'STATIONS', station_ids: ['s2'], label: '西平基地' }, status: 'ACTIVE', last_login_at: null, can_manage: true }
+    return options.handler?.(path, method, body)
+  } })
+  return calls
+}
+
+it('大屏幕账号：空列表说明下一步；新建抽屉提交名称、登录账号、密码和基地，错误码转成中文', async () => {
+  const calls = openScreens()
+  fireEvent.click(await screen.findByRole('tab', { name: '大屏幕' }))
+  expect(await screen.findByText('还没有大屏幕账号')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '新建大屏幕账号' }))
+  const drawer = within(await screen.findByRole('dialog', { name: '新建大屏幕账号' }))
+  fireEvent.change(drawer.getByLabelText('名称'), { target: { value: '西平大厅屏' } })
+  fireEvent.change(drawer.getByLabelText('登录账号'), { target: { value: 'xiping_hall' } })
+  fireEvent.change(drawer.getByLabelText('密码'), { target: { value: 'short' } })
+  fireEvent.click(drawer.getByRole('radio', { name: '整个基地' }))
+  fireEvent.click(drawer.getByLabelText('西平基地'))
+  fireEvent.click(drawer.getByRole('button', { name: '新建' }))
+  expect(await drawer.findByText('密码至少 8 位')).toBeVisible()
+  expect(find(calls, '/screen-accounts', 'POST')).toBeUndefined()
+  fireEvent.change(drawer.getByLabelText('密码'), { target: { value: 'screen-pass-1' } })
+  fireEvent.click(drawer.getByRole('button', { name: '新建' }))
+  await waitFor(() => expect(find(calls, '/organizations/o/screen-accounts', 'POST')?.[2]).toEqual({ name: '西平大厅屏', login_name: 'xiping_hall', password: 'screen-pass-1', scope: { mode: 'STATIONS', station_ids: ['s2'] } }))
+  expect(await screen.findByRole('status', { name: '西平大厅屏 已新建' })).toBeVisible()
+})
+
+it('大屏幕账号（场长）：基地选项只有自己的基地，没有“全公司”', async () => {
+  openScreens({ authority: MANAGER })
+  fireEvent.click(await screen.findByRole('tab', { name: '大屏幕' }))
+  fireEvent.click(await screen.findByRole('button', { name: '新建大屏幕账号' }))
+  const drawer = within(await screen.findByRole('dialog', { name: '新建大屏幕账号' }))
+  expect(within(drawer.getByRole('radiogroup', { name: '范围' })).getAllByRole('radio').map(option => option.textContent)).toEqual(['整个基地'])
+  expect(drawer.getByLabelText('东平基地')).toBeVisible()
+  expect(drawer.queryByLabelText('西平基地')).not.toBeInTheDocument()
 })

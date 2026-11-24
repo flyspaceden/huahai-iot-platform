@@ -17,7 +17,7 @@ const categoryIcons: Record<string, string> = {
   screen: 'M3 4h18v12H3zM8 20h8M12 16v4M7 12l3-3 3 2 4-4',
   shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3zM9 12l2 2 4-4',
 }
-/** 7 个职责的线性图标。 */
+/** 8 个职责的线性图标。 */
 const roleIcons: Record<RoleCode, string> = {
   COMPANY_ADMIN: 'M3 19h18M4 19 3 8l5 4 4-7 4 7 5-4-1 11',
   MANAGER: 'M4 21V6l8-3 8 3v15M9 21v-5h6v5M8 9h2M14 9h2M8 13h2M14 13h2',
@@ -26,6 +26,7 @@ const roleIcons: Record<RoleCode, string> = {
   WAREHOUSE: 'M3 7l9-4 9 4v10l-9 4-9-4V7zM3 7l9 4 9-4M12 11v10',
   EQUIPMENT: 'M15 4a5 5 0 0 0-4 7l-7 7 2 2 7-7a5 5 0 0 0 7-4l-3 1-2-2 1-3z',
   OBSERVER: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  SCREEN_VIEWER: 'M3 4h18v12H3zM8 20h8M12 16v4',
 }
 
 export function LineIcon({ path, size = 20, className }: { path: string; size?: number; className?: string }) {

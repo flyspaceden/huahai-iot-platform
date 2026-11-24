@@ -1,7 +1,7 @@
 import { useId, useRef, type KeyboardEvent } from 'react'
 import { cx } from '../design'
 import { RoleIcon, roleSummary } from './model'
-import { ROLE_ORDER, roleLabel, type PermissionCatalog, type RoleCode, type RoleDefinition } from './roles.api'
+import { ROLE_ORDER, isLockedRole, roleLabel, type PermissionCatalog, type RoleCode, type RoleDefinition } from './roles.api'
 import './roles.css'
 
 export interface RolePickerProps {
@@ -11,21 +11,21 @@ export interface RolePickerProps {
   catalog: PermissionCatalog
   roles: RoleDefinition[]
   label?: string
-  /** 只显示这些职责的卡片（场长添加人员时没有“场长”卡）；不传 = 7 张都显示，公司超级管理员卡只显示不可选。 */
+  /** 只显示这些职责的卡片（场长添加人员时没有“场长”卡）；不传 = 8 张都显示，公司超级管理员卡只显示不可选。 */
   allowed?: readonly RoleCode[]
   disabled?: boolean
   className?: string
 }
 
 /**
- * 职责卡片单选：7 张卡片（线性图标 + 名称 + 一句话），公司超级管理员卡片只显示、不能在这里选；
+ * 职责卡片单选：8 张卡片（线性图标 + 名称 + 一句话），公司超级管理员卡片只显示、不能在这里选；
  * 下方两行“能做 / 不能做”跟随所选职责即时变化。键盘 ←/→ 在可选卡片间移动。
  */
 export default function RolePicker({ value, onChange, catalog, roles, label = '职责', allowed, disabled = false, className }: RolePickerProps) {
   const id = useId()
   const refs = useRef(new Map<string, HTMLButtonElement>())
   const byCode = new Map(roles.map(role => [role.role_code, role]))
-  const cards = ROLE_ORDER.filter(code => !allowed || allowed.includes(code)).map(code => byCode.get(code) ?? { role_code: code, name: roleLabel(code), who: '', device: '', editable: code !== 'COMPANY_ADMIN', version: 0, item_keys: [], people_count: 0, company_count: 0 })
+  const cards = ROLE_ORDER.filter(code => !allowed || allowed.includes(code)).map(code => byCode.get(code) ?? { role_code: code, name: roleLabel(code), who: '', device: '', editable: !isLockedRole(code), version: 0, item_keys: [], people_count: 0, company_count: 0 })
   const selectable = (code: RoleCode) => code !== 'COMPANY_ADMIN'
   const selected = cards.find(card => card.role_code === (value === 'PHOTO_MANAGER' ? 'FARMER' : value))
   const summary = selected ? roleSummary(catalog, selected.role_code, selected.item_keys) : null

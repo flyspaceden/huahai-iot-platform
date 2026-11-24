@@ -89,7 +89,7 @@ const permissions = ['iot.alerts.read', 'iot.alerts.configure', 'production.feed
 const LONG_PERSON = '欧阳慕容雪（东区高位池夜班值守负责人，兼三号育苗车间水质巡检）'
 const member = (n: number, over: Record<string, unknown> = {}) => ({
   membership_id: `m-${n}`, user_id: `user-${n}`, display_name: n === 1 ? LONG_PERSON : `成员${n}`, applicant_name: null, contact_phone: `138${String(10000000 + n * 7919).slice(0, 8)}`,
-  role_code: (['FARMER', 'MANAGER', 'TECHNICIAN', 'COMPANY_ADMIN', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER'] as const)[n % 7], status: 'ACTIVE', scope_mode: n % 3 ? 'SCOPED' : 'ALL_COMPANY', version: 1,
+  role_code: (['FARMER', 'MANAGER', 'TECHNICIAN', 'COMPANY_ADMIN', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER'] as const)[n % 8], status: 'ACTIVE', scope_mode: n % 3 ? 'SCOPED' : 'ALL_COMPANY', version: 1,
   identity_kind: n % 2 ? 'APP_SEPARATE' : 'IAM_SEPARATE', admin_user_id: null, is_company_permission_owner: n === 2, farm_access_summary: { active_scope_count: n % 5 }, ...over,
 })
 const members = [
@@ -134,6 +134,14 @@ function route(method: string, path: string): unknown {
   // 盒子换塘：第一次登记被拒（版本冲突），用来看“做了一部分”的进度；重试成功
   if (method === 'POST' && rest.endsWith('/deployment-moves')) return (boxMoves += 1) === 1 ? { __error: { reason_code: 'VERSION_CONFLICT', message: '设备刚被改过', status: 409 } } : { change_id: 'ch-move' }
   if (rest === '/members' || rest.startsWith('/members?')) return { items: members, has_more: false, next_cursor: null }
+  // 大屏幕账号（人员页第二个标签）：一条超长名称、一条已停用
+  if (rest === '/screen-accounts') return method === 'GET'
+    ? { items: [
+      { screen_account_id: 'sa-1', name: '东平基地一楼接待大厅与二楼会议室联动展示大屏', login_name: 'dongping_hall_screen_01', scope: { mode: 'STATIONS', station_ids: ['st-1'], label: LONG_STATION }, status: 'ACTIVE', last_login_at: iso(90), can_manage: true },
+      { screen_account_id: 'sa-2', name: '总部大屏', login_name: 'hq_screen', scope: { mode: 'ALL_COMPANY', station_ids: [], label: '全公司' }, status: 'SUSPENDED', last_login_at: null, can_manage: true },
+    ] }
+    : { screen_account_id: 'sa-9', name: '新大屏', login_name: 'new_screen', scope: { mode: 'ALL_COMPANY', station_ids: [], label: '全公司' }, status: 'ACTIVE', last_login_at: null, can_manage: true }
+  if (/^\/screen-accounts\/[^/]+(\/password)?$/.test(rest)) return { ok: true }
   if (/^\/members\/[^/]+\/scopes$/.test(rest)) return { items: [{ unit_id: 'u-1' }, { unit_id: 'u-3' }] }
   // 个人调整：养殖员默认 + 已多给“捕捞”、收回“喂料”
   if (/^\/members\/[^/]+\/adjustments$/.test(rest)) {

@@ -1,7 +1,7 @@
 // 职责设置 / 个人调整：接口形状（设计稿 Task 4 Interfaces）、演示用假数据与内置的职责默认表都集中在这个文件，
 // 后端接好后只需核对这里。
 //   GET  /api/iot/admin/v1/permission-items                         权限清单（任何登录者可读）
-//   GET  /api/iot/admin/v1/role-definitions                         7 个职责与各自默认项
+//   GET  /api/iot/admin/v1/role-definitions                         8 个职责与各自默认项
 //   PUT  /api/iot/admin/v1/role-definitions/{role_code}             改默认与名称 / 说明（只平台；Idempotency-Key + expected_version；name / who / device 可选）
 //   GET  /api/iot/admin/v1/role-definitions/{role_code}/events?limit=20   修改记录（只平台）
 //   POST /api/iot/admin/v1/role-definitions/{role_code}/preview     同上，只算影响范围不写入
@@ -11,7 +11,7 @@ import { adminApi } from '../api'
 import type { FarmClient } from '../api/farm'
 import { submit } from '../pondBoard/api'
 
-export type RoleCode = 'COMPANY_ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'FARMER' | 'WAREHOUSE' | 'EQUIPMENT' | 'OBSERVER'
+export type RoleCode = 'COMPANY_ADMIN' | 'MANAGER' | 'TECHNICIAN' | 'FARMER' | 'WAREHOUSE' | 'EQUIPMENT' | 'OBSERVER' | 'SCREEN_VIEWER'
 export type Tier = 'd' | 'a' | 'o'
 
 export interface PermissionCategory { id: number; name: string; icon: string }
@@ -48,12 +48,17 @@ export interface AdjustmentItem { key: string; on: boolean; by_role: boolean; ad
 export interface MemberAdjustments { role_code: string; items: AdjustmentItem[]; version: number }
 
 export const TIER_LABELS: Record<Tier, string> = { d: '日常', a: '进阶', o: '运维' }
-export const ROLE_ORDER: readonly RoleCode[] = ['COMPANY_ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER']
+export const ROLE_ORDER: readonly RoleCode[] = ['COMPANY_ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER']
 /** 改职责、通过申请时可选的职责（公司超级管理员只能在“公司”里设置）。 */
 export const SELECTABLE_ROLES: readonly RoleCode[] = ROLE_ORDER.filter(code => code !== 'COMPANY_ADMIN')
 export const ROLE_LABELS: Record<RoleCode, string> = {
-  COMPANY_ADMIN: '公司超级管理员', MANAGER: '场长', TECHNICIAN: '技术员', FARMER: '养殖员', WAREHOUSE: '仓管员', EQUIPMENT: '设备员', OBSERVER: '只看',
+  COMPANY_ADMIN: '公司超级管理员', MANAGER: '场长', TECHNICIAN: '技术员', FARMER: '养殖员', WAREHOUSE: '仓管员', EQUIPMENT: '设备员', OBSERVER: '只看', SCREEN_VIEWER: '只看大屏',
 }
+/** 固定职责：不能改默认项。公司超级管理员恒为全部功能；只看大屏恒为只能看大屏。 */
+export const LOCKED_ROLE_NOTES: Partial<Record<RoleCode, string>> = {
+  COMPANY_ADMIN: '公司超级管理员恒为本公司全部功能，这里不能修改。', SCREEN_VIEWER: '固定：只能看大屏',
+}
+export const isLockedRole = (code: string): code is RoleCode => code in LOCKED_ROLE_NOTES
 /** 显示用职责名；旧数据里的照片管理员已并入养殖员。 */
 export function roleLabel(code: string | null | undefined): string {
   if (code === 'PHOTO_MANAGER') return ROLE_LABELS.FARMER
@@ -109,13 +114,15 @@ export const FACTORY_ROLE_ITEMS: Readonly<Record<RoleCode, readonly string[]>> =
   WAREHOUSE: [...VIEW, ...keysOf(7), 'repair'],
   EQUIPMENT: [...VIEW, ...keysOf(10)],
   OBSERVER: [...VIEW],
+  SCREEN_VIEWER: ['view_screen'],
 }
 const ROLE_TEXT: Record<RoleCode, [string, string]> = {
   COMPANY_ADMIN: ['老板、总经理（可多位，至少一位）', '电脑 + 手机'], MANAGER: ['基地负责人、生产主管', '电脑 + 手机'], TECHNICIAN: ['水质员、病害技术员', '手机为主'],
   FARMER: ['塘头工、投喂工', '手机'], WAREHOUSE: ['饲料和物资管理', '手机 + 电脑'], EQUIPMENT: ['电工、设备运维', '手机 + 电脑'], OBSERVER: ['财务、来访领导、合作方', '大屏或手机'],
+  SCREEN_VIEWER: ['只看大屏的来访者、办公室值班', '大屏'],
 }
 export const BUILTIN_ROLES: RoleDefinition[] = ROLE_ORDER.map(code => ({
-  role_code: code, name: ROLE_LABELS[code], who: ROLE_TEXT[code][0], device: ROLE_TEXT[code][1], editable: code !== 'COMPANY_ADMIN',
+  role_code: code, name: ROLE_LABELS[code], who: ROLE_TEXT[code][0], device: ROLE_TEXT[code][1], editable: !isLockedRole(code),
   version: 1, item_keys: [...FACTORY_ROLE_ITEMS[code]], people_count: 0, company_count: 0,
 }))
 
@@ -136,7 +143,7 @@ const current = () => transport ?? (adminApi.mode === 'demo' ? demoRolesTranspor
 
 /** 演示模式与本机样张用的内存实现：同一 Idempotency-Key 重放第一次结果；版本旧时 409。 */
 export function createDemoRolesTransport(): RolesTransport {
-  const demoCounts: Record<RoleCode, [number, number]> = { COMPANY_ADMIN: [3, 5], MANAGER: [3, 9], TECHNICIAN: [2, 6], FARMER: [3, 42], WAREHOUSE: [2, 4], EQUIPMENT: [2, 3], OBSERVER: [1, 7] }
+  const demoCounts: Record<RoleCode, [number, number]> = { COMPANY_ADMIN: [3, 5], MANAGER: [3, 9], TECHNICIAN: [2, 6], FARMER: [3, 42], WAREHOUSE: [2, 4], EQUIPMENT: [2, 3], OBSERVER: [1, 7], SCREEN_VIEWER: [1, 2] }
   const roles = new Map(BUILTIN_ROLES.map(role => [role.role_code, { ...role, item_keys: [...role.item_keys], company_count: demoCounts[role.role_code][0], people_count: demoCounts[role.role_code][1] }]))
   const replays = new Map<string, unknown>()
   const events = new Map<string, RoleChangeEvent[]>()
