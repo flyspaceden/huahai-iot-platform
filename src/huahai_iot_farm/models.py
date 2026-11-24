@@ -501,8 +501,10 @@ class JoinRequestPatch(Command):
 
 
 
-# 7 个职责（与 permission_items.ROLE_CODES 一致）；PHOTO_MANAGER 已并入养殖员，不再可选。
-RoleCode = Literal["COMPANY_ADMIN", "MANAGER", "TECHNICIAN", "FARMER", "WAREHOUSE", "EQUIPMENT", "OBSERVER"]
+# 8 个职责（与 permission_items.ROLE_CODES 一致）；PHOTO_MANAGER 已并入养殖员，不再可选。
+RoleCode = Literal[
+    "COMPANY_ADMIN", "MANAGER", "TECHNICIAN", "FARMER", "WAREHOUSE", "EQUIPMENT", "OBSERVER", "SCREEN_VIEWER"
+]
 # 个人调整按码存（农事码 + 后台码），全部项展开后两百多个码，上限放宽到 300。
 MAX_PERMISSION_GRANTS = 300
 

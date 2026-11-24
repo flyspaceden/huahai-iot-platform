@@ -19,6 +19,7 @@ DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
 NEXT = ROOT / "sql/baseline/next"
 UP = NEXT / "013_role_system.sql"
 DOWN = NEXT / "rollback/013_role_system_down.sql"
+DOWN_021 = NEXT / "rollback/021_screen_viewer_role_down.sql"
 ORG = LOCAL_IDS["organization_id"]
 NEW_CODES = ("iot.alerts.handle", "repairs.report", "inventory.reconcile")
 PLATFORM_ONLY = ("audit:read", "audit:export", "admin_job:read", "admin_job:create")
@@ -149,9 +150,10 @@ def test_old_roles_migrate_and_rollback_reapply():
         # 同库里别的用例（人员页场景）留下的新职责成员会挡住回退；本事务最后整体回滚，只在这里临时改成旧职责
         c.execute(
             "UPDATE farm.company_memberships SET role_code='FARMER' "
-            "WHERE role_code = ANY (ARRAY['TECHNICIAN','WAREHOUSE','EQUIPMENT','OBSERVER'])"
+            "WHERE role_code = ANY (ARRAY['TECHNICIAN','WAREHOUSE','EQUIPMENT','OBSERVER','SCREEN_VIEWER'])"
         )
         c.execute("SELECT set_config('farm.organization_id',%s,true)", (ORG,))
+        c.execute(strip(DOWN_021.read_text()))  # 逆序：先回退 021 再回退 013
         c.execute(strip(DOWN.read_text()))
         assert c.execute("SELECT to_regclass('farm.role_definitions')").fetchone()[0] is None
         photo = _member(c, _person(c, "照片管理员", linked=False)[0], "PHOTO_MANAGER")

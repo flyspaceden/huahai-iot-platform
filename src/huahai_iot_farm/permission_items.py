@@ -1,4 +1,4 @@
-"""权限清单（13 类）与 7 个职责的默认项：后台“职责设置”、公司“个人调整”、小程序三端共用。
+"""权限清单（13 类）与 8 个职责的默认项：后台“职责设置”、公司“个人调整”、小程序三端共用。
 
 每一项背后是一组农事码（小程序 / 农事接口）与后台码（电脑后台）。勾了“做”的项自动带上同组的“看”码
 （隐含读码，不在清单里单独显示）；含需要另一人复核的后台码时连带 change_request:read。
@@ -234,6 +234,7 @@ ROLE_DEFAULT_ITEMS: dict[str, frozenset[str]] = {
     "WAREHOUSE": VIEW_ITEMS | _category(7) | {"repair"},
     "EQUIPMENT": VIEW_ITEMS | _category(10),
     "OBSERVER": VIEW_ITEMS,
+    "SCREEN_VIEWER": {"view_screen"},
 }
 ROLE_DEFAULT_ITEMS = {role: frozenset(keys) for role, keys in ROLE_DEFAULT_ITEMS.items()}
 
@@ -246,6 +247,7 @@ ROLE_DEFINITIONS: tuple[tuple[str, str, str, str, int, bool], ...] = (
     ("WAREHOUSE", "仓管员", "饲料和物资管理", "手机 + 电脑", 5, True),
     ("EQUIPMENT", "设备员", "电工、设备运维", "手机 + 电脑", 6, True),
     ("OBSERVER", "只看", "财务、来访领导、合作方", "大屏或手机", 7, True),
+    ("SCREEN_VIEWER", "只看大屏", "只需要看大屏的人（值班室、来访领导）", "电脑大屏", 8, False),
 )
 ROLE_CODES = tuple(row[0] for row in ROLE_DEFINITIONS)
 
@@ -260,6 +262,23 @@ BASE_FARM_CODES = frozenset(
     }
 )
 BASE_BACKEND_CODES = frozenset({"surface.backend.access", "organization:read", "station:read"})
+
+# 第 8 个职责“只看大屏”：后台只有大屏两码（没有进电脑后台和上面的基础后台码），个人调整不生效也不能写。
+# 与 SQL 021 farm.role_allows_backend / iam.farm_member_permission 同口径。
+SCREEN_VIEWER = "SCREEN_VIEWER"
+SCREEN_BACKEND_CODES = frozenset({"screen:read", "surface.screen.access"})
+
+
+def base_backend_codes(role: str) -> frozenset[str]:
+    """这个职责的人都有的基础后台码；只看大屏没有。"""
+    return frozenset() if role == SCREEN_VIEWER else BASE_BACKEND_CODES
+
+
+def role_backend_codes(role: str, backend: frozenset[str]) -> frozenset[str]:
+    """职责默认项展开的后台码 → 这个职责实际得到的后台码（只看大屏只留大屏两码）。"""
+    if role == SCREEN_VIEWER:
+        return backend & SCREEN_BACKEND_CODES
+    return backend | BASE_BACKEND_CODES
 
 # 隐含读码：同组的 .read / :read，另加几条跨组规则
 _FARM_EXTRA_READS = {
@@ -332,7 +351,7 @@ def expand(items: Iterable[str]) -> tuple[frozenset[str], frozenset[str]]:
 def role_codes(role: str) -> tuple[frozenset[str], frozenset[str]]:
     """职责默认（初值）展开后的全部码，含所有成员都有的基础码；与 SQL farm.role_allows_* 同口径。"""
     farm, backend = expand(ROLE_DEFAULT_ITEMS[role])
-    return farm | BASE_FARM_CODES, backend | BASE_BACKEND_CODES
+    return farm | BASE_FARM_CODES, role_backend_codes(role, backend)
 
 
 def items_for_codes(farm: set[str] | frozenset[str], backend: set[str] | frozenset[str]) -> set[str]:

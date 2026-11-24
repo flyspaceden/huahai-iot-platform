@@ -41,7 +41,8 @@ def summarize(tx, row):
     allowed = set(member_permissions(tx, row, grants, is_owner=owner))
     # 人员列表显示“养殖员 · 另加 1 项”：个人调整了几项（公司超级管理员恒为 0）
     row['adjusted_count'] = 0 if owner else member_adjustments.adjusted_count(
-        member_adjustments.member_baseline(tx, row, is_owner=False), overrides_of(grants))
+        member_adjustments.member_baseline(tx, row, is_owner=False),
+        member_adjustments.member_overrides(row, overrides_of(grants)))
     organization_active = row.get('organization_status', 'ACTIVE') == 'ACTIVE'
     active = organization_active and row['status'] == 'ACTIVE' and row['business_user_status'] == 'ACTIVE'
     if not active:

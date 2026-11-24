@@ -201,10 +201,18 @@ def patch(tx, member_id, body):
     if stopping:
         # 必须在清理权限（会撤销负责人行）之前检查：不能停自己、不能停最后一位超级管理员
         assert_super_admin_change(tx, member, role, body.status)
+    becomes_screen_viewer = not stopping and role == "SCREEN_VIEWER" and member["role_code"] != role
+    scopes_follow = tx.__dict__.get("_scopes_follow")
+    if not stopping and role == "SCREEN_VIEWER" and scope == "SCOPED" and not scopes_follow:
+        # 只看大屏：留着的范围行只能是整个基地（同一次保存里随后整体替换范围行的，由 replace_scopes 查）
+        member_authority.check_screen_viewer_rows(tx, member_id)
     reset = stopping or is_legacy_inactive(member)
     if reset:
         # 旧停用数据（无清理记录）照旧连范围一起清；本次停用保留范围
         reset_access(tx, member, body.client_command_id, keep_scopes=stopping)
+    elif becomes_screen_viewer:
+        # 只看大屏不能做个人调整：改成它时清掉原来的个人调整（记权限审计）
+        member_people.clear_overrides(tx, member)
     with super_admin_guard():  # 改职责（原职责 COMPANY_ADMIN）由成员表触发器检查
         return tx.one(
             """UPDATE farm.company_memberships SET role_code=%s,scope_mode=%s,status=coalesce(%s,status),

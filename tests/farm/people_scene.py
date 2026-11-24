@@ -198,7 +198,7 @@ def scene(tmp_path):
     with owner() as c:
         c.execute(
             "UPDATE farm.company_memberships SET role_code='FARMER' WHERE organization_id=%s "
-            "AND role_code IN ('TECHNICIAN','WAREHOUSE','EQUIPMENT','OBSERVER')",
+            "AND role_code IN ('TECHNICIAN','WAREHOUSE','EQUIPMENT','OBSERVER','SCREEN_VIEWER')",
             (ids.org,),
         )
 

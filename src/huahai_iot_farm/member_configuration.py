@@ -32,6 +32,8 @@ def replace(tx,membership_id,body):
     tx.admin()
 
     def apply():
+        # 同一次保存里随后整体替换范围行：改成“只看大屏”时范围行由 replace_scopes 查，不按旧范围行拒绝
+        tx.__dict__['_scopes_follow'] = body.scopes is not None
         # 首个版本CAS与旧停用预设清理仍交由原生命周期实现，后续读取同一事务的新版本。
         member_lifecycle.patch(tx,membership_id,m.MemberPatch(
             client_command_id=body.client_command_id,expected_version=body.expected_version,role_code=body.role_code,

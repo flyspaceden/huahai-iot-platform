@@ -10,8 +10,9 @@
 场长能管某人须同时满足：不是自己；对方职责不是场长 / 公司超级管理员、也没有有效超管任命；
 对方范围方式是 SCOPED；
 对方每一条保留的范围行（valid_until 为空或未到，停用的人也算）都落在本基地（公司级仓库不算），且至少有一条；
-对方没有关联旧后台账号。场长设的新职责只能是技术员 / 养殖员 / 仓管员 / 设备员 / 只看，新范围只能是本基地内的
+对方没有关联旧后台账号。场长设的新职责只能是技术员 / 养殖员 / 仓管员 / 设备员 / 只看 / 只看大屏，新范围只能是本基地内的
 “整个基地”或“指定的塘”，不能是全公司。界面隐藏不能代替这里。
+“只看大屏”（第六期）的范围只能是全公司或整个基地（大屏按基地显示），不能是塘 / 组 / 仓库。
 """
 
 from __future__ import annotations
@@ -21,10 +22,11 @@ from dataclasses import dataclass
 from .repository import fail
 
 SUPER_ADMIN, STATION_MANAGER, NONE = "SUPER_ADMIN", "STATION_MANAGER", "NONE"
-MANAGER_ASSIGNABLE = ("TECHNICIAN", "FARMER", "WAREHOUSE", "EQUIPMENT", "OBSERVER")
+MANAGER_ASSIGNABLE = ("TECHNICIAN", "FARMER", "WAREHOUSE", "EQUIPMENT", "OBSERVER", "SCREEN_VIEWER")
 SUPER_ASSIGNABLE = ("COMPANY_ADMIN", "MANAGER", *MANAGER_ASSIGNABLE)
 # 场长与仓管员的范围只能是全公司或整个基地
 STATION_ONLY_ROLES = frozenset({"MANAGER", "WAREHOUSE"})
+SCREEN_VIEWER = "SCREEN_VIEWER"
 
 SELF = ("CANNOT_CHANGE_SELF", "不能停用自己或修改自己的职责，请由另一位超级管理员操作", 403)
 NOT_MANAGER = ("SCOPE_FORBIDDEN", "当前账号不能管理人员", 403)
@@ -32,10 +34,11 @@ SUPER_ONLY = ("SCOPE_FORBIDDEN", "这项操作只能由公司超级管理员处�
 OUTSIDE = ("MEMBER_OUTSIDE_STATION", "这个人不只在你管的基地，请由公司超级管理员处理", 403)
 LEGACY_ADMIN = ("MEMBER_OUTSIDE_STATION", "这个人有电脑后台旧账号，请由公司超级管理员处理", 403)
 PEER = ("ROLE_NOT_ASSIGNABLE", "场长和公司超级管理员只能由公司超级管理员管理", 403)
-ROLE_FORBIDDEN = ("ROLE_NOT_ASSIGNABLE", "场长只能安排技术员、养殖员、仓管员、设备员和只看", 403)
+ROLE_FORBIDDEN = ("ROLE_NOT_ASSIGNABLE", "场长只能安排技术员、养殖员、仓管员、设备员、只看和只看大屏", 403)
 SCOPE_OUTSIDE = ("SCOPE_OUTSIDE_STATION", "只能安排到你管的基地", 403)
 SCOPE_REQUIRED = ("SCOPE_REQUIRED", "请选择范围", 422)
 SCOPE_MODE = ("SCOPE_MODE_NOT_ALLOWED", "场长和仓管员的范围只能是全公司或整个基地", 422)
+SCREEN_SCOPE = ("SCOPE_MODE_NOT_ALLOWED", "“只看大屏”的范围只能是全公司或整个基地，不能只选塘、组或仓库", 422)
 RESERVED = ("SUPER_ADMIN_ROLE_RESERVED", "公司超级管理员请在‘公司设置’里添加", 409)
 
 # 一条范围行落在哪个基地：站 = 本身；组 / 塘 / 仓库 = 所在基地（公司级仓库为空）
@@ -266,6 +269,24 @@ def check_scope_rows(tx, scopes):
             fail(*SCOPE_OUTSIDE)
 
 
+def check_screen_viewer_scopes(role_code, scopes):
+    """只看大屏：范围行只能是整个基地（旧接口的站 / 组 / 塘 / 仓库范围行）。"""
+    if role_code != SCREEN_VIEWER:
+        return
+    for scope in scopes:
+        values = scope.model_dump() if hasattr(scope, "model_dump") else dict(scope)
+        others = any(values.get(kind + "_id") for kind in ("group", "unit", "warehouse"))
+        if not values.get("station_id") or others:
+            fail(*SCREEN_SCOPE)
+
+
+def check_screen_viewer_rows(tx, membership_id):
+    """改成只看大屏时：已有的保留范围行也只能是整个基地。"""
+    rows = scope_rows(tx, [membership_id])[str(membership_id)]
+    if any(row["station_id"] is None for row in rows):
+        fail(*SCREEN_SCOPE)
+
+
 def check_assignment(tx, role_code, scope):
     """新接口的职责 + 范围（ScopeInput）。返回 {mode, scope_mode, station_ids, unit_ids}。"""
     check_role(tx, role_code)
@@ -274,6 +295,8 @@ def check_assignment(tx, role_code, scope):
         fail(*SCOPE_REQUIRED)
     if role_code in STATION_ONLY_ROLES and scope.mode == "UNITS":
         fail(*SCOPE_MODE)
+    if role_code == SCREEN_VIEWER and scope.mode == "UNITS":
+        fail(*SCREEN_SCOPE)
     stations = [str(value) for value in scope.station_ids or []]
     units = [str(value) for value in scope.unit_ids or []]
     known = company_stations(tx)

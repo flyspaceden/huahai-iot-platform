@@ -200,7 +200,9 @@ def test_read_only_role_definitions_route(tmp_path):
     response = client.get(PREFIX + "/role-definitions", headers={"Authorization": "Bearer " + token})
     assert response.status_code == 200, response.text
     items = response.json()["data"]["items"]
-    assert [row["role_code"] for row in items][:2] == ["COMPANY_ADMIN", "MANAGER"] and len(items) == 7
+    assert [row["role_code"] for row in items][:2] == ["COMPANY_ADMIN", "MANAGER"] and len(items) == 8
     farmer = next(row for row in items if row["role_code"] == "FARMER")
     assert {"feed", "handle_alert"} <= set(farmer["item_keys"]) and "people_count" not in farmer
     assert not next(row for row in items if row["role_code"] == "COMPANY_ADMIN")["editable"]
+    screen = next(row for row in items if row["role_code"] == "SCREEN_VIEWER")
+    assert screen["editable"] is False and screen["item_keys"] == ["view_screen"]

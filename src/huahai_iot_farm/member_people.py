@@ -308,6 +308,9 @@ def assign(tx, membership_id, body):
         gate.check_target(tx, member)
         resolved = gate.check_assignment(tx, body.role_code, body.scope)
         member_lifecycle.prepare_inactive_preset(tx, member, body.client_command_id)
+        if body.role_code == gate.SCREEN_VIEWER and member["role_code"] != gate.SCREEN_VIEWER:
+            # 只看大屏不能做个人调整：改成它时清掉原来的个人调整（记权限审计）
+            clear_overrides(tx, member)
         with member_lifecycle.super_admin_guard():  # 原职责 COMPANY_ADMIN 的改动由成员表触发器守住
             tx.execute(
                 """UPDATE farm.company_memberships SET role_code=%s,version=version+1
