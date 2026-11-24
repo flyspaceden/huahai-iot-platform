@@ -78,7 +78,15 @@ ALERT_FIELDS = (
 def _actor(service, user, station):
     linked = service.repository.linked_actor(user.user_id)
     if not linked:
-        fail("SCOPE_FORBIDDEN", "当前大屏账号尚未关联本公司塘口读取权限", 403)
+        # 办公室大屏幕账号不是人、没有业务身份：走只读的大屏幕账号事务，
+        # 库按当前电脑会话核对它在用并推出能看的基地，不是大屏幕账号仍拒绝（403）。
+        return {
+            "user_id": None,
+            "organization_id": str(station.organization_id),
+            "admin_user_id": user.user_id,
+            "iam_stations": [str(station.station_id)],
+            "screen_account": True,
+        }
     return {
         "user_id": linked["user_id"],
         "organization_id": str(station.organization_id),
@@ -156,6 +164,8 @@ def _run_history_read(service, user, station, revision_id, config, unit_id, oper
         return result
 
     options = {"admin_id": user.user_id, "iam_stations": actor["iam_stations"]}
+    if actor.get("screen_account"):
+        options["screen_account"] = True
     result = service.repository.run(
         actor["user_id"], station.organization_id, read, read_only=True, **options,
     )

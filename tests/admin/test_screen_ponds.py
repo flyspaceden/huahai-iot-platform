@@ -239,8 +239,10 @@ def test_unknown_or_cross_base_unit_rejected_before_base_channel_metadata():
             )
         assert error.value.status == 404
     assert loaded == []
-    with pytest.raises(FarmError):
-        p.catalog(service(tx, linked=False), USER, STATION, "published")
+    # 没有业务身份（办公室大屏幕账号）：不拿任何业务身份，交给库按电脑会话核对（不是大屏幕账号由库拒绝）
+    unlinked = service(tx, linked=False)
+    p.catalog(unlinked, USER, STATION, "published")
+    assert unlinked.calls[-1]["user_id"] is None and unlinked.calls[-1]["screen_account"] is True
 
 
 def test_snapshot_only_current_unit_points_and_readings_no_technical_provenance_leak():

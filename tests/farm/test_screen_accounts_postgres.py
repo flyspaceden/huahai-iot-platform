@@ -279,6 +279,67 @@ def test_reset_password_scope_change_and_suspend_sign_the_screen_out(scene, admi
         assert login(pc3, login_name, "Another-pass-2026") == 200
 
 
+def publish_revision(*stations):
+    """写一张已发布、带发布版本的大屏（塘口接口要读发布版本的配置）。"""
+    from huahai_iot_admin.screens import ScreenConfig
+
+    with owner() as c:
+        for station in stations:
+            revision = str(uuid4())
+            state = {
+                "storage_version": 1,
+                "screen": {"station_id": station, "slug": station, "status": "ACTIVE", "version": 1,
+                           "published_revision_id": revision},
+                "draft": {"version": 1, "config": ScreenConfig(title="大屏").model_dump()},
+                "revisions": [{"revision_id": revision, "revision_no": 1,
+                               "config": ScreenConfig(title="大屏").model_dump(),
+                               "published_by": None, "published_at": datetime.now(UTC).isoformat(),
+                               "hash": "0" * 64}],
+                "idempotency": {},
+            }
+            c.execute(
+                "INSERT INTO iot.screen_configuration_state(kind,target_id,station_id,version,state) "
+                "VALUES('station',%s,%s,1,%s)",
+                (station, station, Jsonb(state)),
+            )
+
+
+def test_screen_account_reads_ponds_of_its_own_station_only(scene, admin_app):  # noqa: F811
+    s = scene
+    standard_people(s)
+    boss = s.client("超管")
+    publish_revision(s.ids.east, s.ids.west)
+    east_unit, west_unit = s.ids.units["east"][0], s.ids.units["west"][0]
+    login_name, plain_viewer = new_login(), new_login()
+    data(create(boss, s, login_name, {"mode": "STATIONS", "station_ids": [s.ids.east]}), 201)
+    # 对照：一模一样的电脑账号（VIEWER、只看大屏、东平基地），但不是大屏幕账号
+    data(create(boss, s, plain_viewer, {"mode": "STATIONS", "station_ids": [s.ids.east]}, name="对照"), 201)
+    with owner() as c:
+        c.execute("DELETE FROM iam.screen_accounts WHERE admin_user_id="
+                  "(SELECT user_id FROM iam.admin_users WHERE login_name=%s)", (plain_viewer,))
+
+    with computer(admin_app) as pc:
+        assert login(pc, login_name) == 200
+        ponds = pc.get(ADMIN + f"/screens/{s.ids.east}/ponds")
+        assert ponds.status_code == 200, ponds.text
+        body = ponds.json()["data"]
+        assert {row["unit_id"] for row in body["items"]} == set(s.ids.units["east"])
+        assert body["read_only"] is True
+        detail = pc.get(ADMIN + f"/screens/{s.ids.east}/ponds/{east_unit}/snapshot")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["data"]["unit"]["unit_id"] == east_unit
+        alerts = pc.get(ADMIN + f"/screens/{s.ids.east}/pond-critical-alerts")
+        assert alerts.status_code == 200, alerts.text
+        # 别的基地：大屏本身不可见；本基地大屏里点别的基地的塘也不存在
+        assert pc.get(ADMIN + f"/screens/{s.ids.west}/ponds").status_code == 404
+        assert pc.get(ADMIN + f"/screens/{s.ids.east}/ponds/{west_unit}/snapshot").status_code == 404
+
+    with computer(admin_app) as pc:
+        assert login(pc, plain_viewer) == 200
+        refused = pc.get(ADMIN + f"/screens/{s.ids.east}/ponds")
+        assert refused.status_code == 403, refused.text
+
+
 def test_migration_022_round_trip():
     owner_dsn = (ROOT / ".local/farm-dev/owner-dsn").read_text().strip()
     info = conninfo_to_dict(owner_dsn)

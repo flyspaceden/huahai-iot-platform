@@ -26,9 +26,10 @@ def filename(value, title, content_type):
 
 def _run(service, user, station, operation):
     actor = _actor(service, user, station)
+    options = {"screen_account": True} if actor.get("screen_account") else {}
     return service.repository.run(
         actor["user_id"], station.organization_id, operation, read_only=True,
-        admin_id=user.user_id, iam_stations=actor["iam_stations"],
+        admin_id=user.user_id, iam_stations=actor["iam_stations"], **options,
     )
 
 

@@ -240,6 +240,7 @@ class FarmService:
             trusted_company_permission_owner=actor.get("trusted_company_permission_owner", False),
             owner_permission_admin=actor.get("owner_permission_admin", False),
             admin_id=actor.get("admin_user_id"),
+            **({"screen_account": True} if actor.get("screen_account") else {}),
         )
 
     def local_session(self, request, profile):

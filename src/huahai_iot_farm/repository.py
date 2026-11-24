@@ -175,6 +175,8 @@ class Tx:
     def __init__(self, connection, actor=None, organization_id=None):
         self.connection, self.actor, self.org = connection, actor, organization_id
         self.member = None
+        # 办公室大屏幕账号（不是人、没有业务身份）的只读事务：库按当前电脑会话推出的基地范围；其他事务为 None
+        self.screen_stations = None
 
     def one(self, sql, params=()):
         return self.connection.execute(sql, params).fetchone()
@@ -366,6 +368,18 @@ BY scope_id""",
         return self.one(query, [values[c] for c in columns])
 
     def membership(self):
+        if self.member is None and self.screen_stations is not None:
+            # 大屏幕账号按“只看大屏”职责算（同只看大屏的人），范围是它自己的基地，不取任何成员关系行
+            self.member = {
+                "membership_id": None,
+                "organization_id": self.org,
+                "user_id": None,
+                "role_code": "SCREEN_VIEWER",
+                "status": "ACTIVE",
+                "scope_mode": "SCOPED",
+                "version": 0,
+                "is_reviewer": False,
+            }
         if self.member is None:
             self.member = self.one(
                 """SELECT m.*, EXISTS(SELECT 1 FROM farm.company_reviewers r
@@ -393,6 +407,8 @@ AS is_reviewer
         return self.member
 
     def is_company_permission_owner(self):
+        if self.screen_stations is not None:
+            return False
         if getattr(self, "platform_permission_admin", False) or getattr(self, "platform_super_admin", False):
             return True
         if not hasattr(self, "_company_owner"):
@@ -415,7 +431,7 @@ AS is_reviewer
         if self.is_company_permission_owner():
             self._scope_denied = frozenset()
             return set(member_permissions(self, member, {}, is_owner=True))
-        overrides = self.all(
+        overrides = [] if self.screen_stations is not None else self.all(
             "SELECT permission_code,allowed FROM farm.member_permission_overrides WHERE organization_id=%s AND membership_id=%s",
             (self.org, member["membership_id"]),
         )
@@ -438,6 +454,8 @@ AS is_reviewer
         self.membership()
 
     def _member_scope_sql(self, kind, alias):
+        if self.screen_stations is not None:
+            return f"{alias}.station_id=ANY(farm.current_screen_account_stations())", []
         if self.is_company_permission_owner() or self.membership()["scope_mode"] == "ALL_COMPANY":
             return "TRUE", []
         # 每个范围必须尚有效；下级授权不会反向获得整个基地。
@@ -971,7 +989,12 @@ class PostgresFarmRepository:
         trusted_company_permission_owner=False,
         owner_permission_admin=False,
         read_only=False,
+        screen_account=False,
     ):
+        # 大屏幕账号：没有业务身份，只读；能看的基地由库按电脑会话（farm.admin_id）推出
+        if screen_account and (actor or not admin_id or not organization_id):
+            fail("SCOPE_FORBIDDEN", "当前大屏账号尚未关联本公司塘口读取权限", 403)
+        read_only = read_only or screen_account
         for attempt in range(3):
             try:
                 with self.connect_factory() as connection:
@@ -1015,7 +1038,21 @@ set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),s
                     tx.platform_super_admin = platform_super_admin
                     tx.trusted_company_permission_owner = trusted_company_permission_owner
                     tx.owner_permission_admin = owner_permission_admin
-                    tx.iam_stations = None if organization_id and tx.is_company_permission_owner() else iam_stations
+                    if screen_account:
+                        allowed = [str(value) for value in tx.one(
+                            "SELECT farm.current_screen_account_stations() AS stations"
+                        )["stations"] or []]
+                        if not allowed:
+                            fail("SCOPE_FORBIDDEN", "当前大屏账号尚未关联本公司塘口读取权限", 403)
+                        tx.screen_stations = allowed
+                        tx.iam_stations = [
+                            str(value) for value in (allowed if iam_stations is None else iam_stations)
+                            if str(value) in allowed
+                        ]
+                    else:
+                        tx.iam_stations = (
+                            None if organization_id and tx.is_company_permission_owner() else iam_stations
+                        )
                     result = operation(tx)
                 return serializable(result)
             except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
