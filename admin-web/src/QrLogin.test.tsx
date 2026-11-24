@@ -51,7 +51,9 @@ it('手机上取消显示已取消，可重新扫码', async () => {
   expect(client.create).toHaveBeenCalledTimes(2)
 })
 it('网络错误显示原因并可重试', async () => {
-  const { client } = setup([new Error('Failed to fetch')])
+  const { client } = setup([new Error('Failed to fetch'), new Error('Failed to fetch')])
+  await flush(1500)
+  expect(screen.queryByRole('alert')).toBeNull()
   await flush(1500)
   expect(screen.getByRole('alert')).toHaveTextContent('请检查网络后重试')
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重试' })) })

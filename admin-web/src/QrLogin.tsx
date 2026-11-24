@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { Button } from './design'
 import { uiError } from './uiError'
+import { sessionCoordinator } from './api/sessionCoordinator'
 import type { AuthenticatedUser } from './types'
 import type { QrChallenge, QrLoginClient } from './api/qrLogin'
 
@@ -37,6 +38,7 @@ export default function QrLogin({ client, onDone, onSms, onPassword }: { client:
     setPhase('loading'); setChallenge(null); setName(''); setError('')
     const failed = (reason: unknown) => { if (gen !== generation.current) return; stop(); setError(uiError(reason, '无法连接服务，请检查网络后重试。')); setPhase('error') }
     const finish = (next: Phase) => { stop(); setPhase(next) }
+    let strikes = 0
     const poll = async (c: QrChallenge) => {
       if (gen !== generation.current) return
       if (document.hidden) { timer.current = undefined; return }          // 隐藏时暂停；回到页面时立即补查
@@ -44,13 +46,15 @@ export default function QrLogin({ client, onDone, onSms, onPassword }: { client:
       try {
         const r = await client.poll(c.challenge_id)
         if (gen !== generation.current) return
-        if (r.status === 'AUTHENTICATED') { stop(); generation.current++; doneRef.current(r.user); return }
+        strikes = 0
+        if (r.status === 'AUTHENTICATED') { stop(); generation.current++; sessionCoordinator.bumpEpoch(); doneRef.current(r.user); return }
         if (r.status === 'EXPIRED') { finish('expired'); return }
         if (r.status === 'CANCELLED') { finish('cancelled'); return }
         if (r.status === 'SCANNED') { setName(r.display_name ?? ''); setPhase('scanned') } else setPhase('pending')
       } catch (reason) {
         if (gen !== generation.current) return
         if (reason && typeof reason === 'object' && (reason as { status?: number }).status === 404) { finish('expired'); return }
+        if (++strikes < 2) { timer.current = setTimeout(() => void poll(c), 1500); return }   // 偶发失败先重试一次
         failed(reason); return
       }
       timer.current = setTimeout(() => void poll(c), c.poll_after_ms)

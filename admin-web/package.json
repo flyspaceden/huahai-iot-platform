@@ -14,7 +14,6 @@
     "dev:farm": "VITE_ADMIN_MODE=api VITE_FARM_LOCAL_TEST=true vite --host 127.0.0.1 --port 4191"
   },
   "dependencies": {
-    "@types/qrcode": "1.5.5",
     "lunar-typescript": "1.8.6",
     "qrcode": "1.5.4",
     "react": "19.2.8",
