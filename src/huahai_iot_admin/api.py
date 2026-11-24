@@ -2286,6 +2286,13 @@ def create_admin_app(
         authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
         success=_success, api_error=AdminApiError, record_event=record_event,
     )
+    from .role_settings import install_role_settings_routes
+
+    install_role_settings_routes(
+        app, repository=repo, clock=clock,
+        authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
+        success=_success, api_error=AdminApiError, record_event=record_event,
+    )
     if current_settings.screens_enabled:
         from .screens import install_screen_routes
 

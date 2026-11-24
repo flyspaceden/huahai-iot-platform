@@ -140,6 +140,11 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/super-admins$" 1;
     "~^GET:/api/iot/admin/v1/overview$" 1;
     "~^GET:/api/iot/admin/v1/permissions$" 1;
+    "~^GET:/api/iot/admin/v1/permission-items$" 1;
+    "~^GET:/api/iot/admin/v1/role-definitions$" 1;
+    "~^PUT:/api/iot/admin/v1/role-definitions/[A-Z_]{1,32}$" 1;
+    "~^POST:/api/iot/admin/v1/role-definitions/[A-Z_]{1,32}/preview$" 1;
+    "~^GET:/api/iot/admin/v1/role-definitions/[A-Z_]{1,32}/events$" 1;
     "~^GET:/api/iot/admin/v1/roles$" 1;
     "~^GET:/api/iot/admin/v1/sensors$" 1;
     "~^POST:/api/iot/admin/v1/sensors$" 1;

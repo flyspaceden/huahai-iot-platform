@@ -22,6 +22,9 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
     head = parts[0] if parts else ""
     if head == "auth" or relative == "/me":
         return None
+    if head in {"permission-items", "role-definitions"}:
+        # 权限清单任何登录者可读；职责设置只平台超管（接口与数据库函数各判一次）。
+        return RoutePermission("surface.backend.access")
     if head == "resource-options" and read:
         return RoutePermission("surface.backend.access")
     if head == "ponds" and read:
