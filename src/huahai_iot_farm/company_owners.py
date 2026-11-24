@@ -1,25 +1,10 @@
 """公司最高任命独立于业务职责；微信保持原身份，任免仍走后台强认证。"""
 
-from typing import Literal
 from psycopg.errors import RaiseException
 from pydantic import Field, field_validator
 
 from . import models as m
 from .repository import fail
-
-
-class OwnerSet(m.Command):
-    expected_version: int = Field(strict=True, ge=0)
-    expected_member_version: int = Field(strict=True, ge=1)
-    state: Literal["ACTIVE", "REVOKED"]
-    reason: str = Field(min_length=1, max_length=2000)
-
-    @field_validator("reason")
-    @classmethod
-    def not_blank(cls, value):
-        if not value.strip():
-            raise ValueError("请填写任免原因")
-        return value.strip()
 
 
 ERRORS = {
@@ -49,21 +34,6 @@ def details(tx, membership_id):
     return rpc(tx, "SELECT farm.company_owner_details(%s,%s) AS value", (
         membership_id, getattr(tx, "member_admin_session_id", None),
     ))["value"]
-
-
-def replace(tx, membership_id, body):
-    tx.require("members.permission_manage")
-
-    def apply():
-        return rpc(tx, "SELECT farm.set_company_owner(%s,%s,%s,%s,%s,%s,%s) AS value", (
-            membership_id, body.expected_version, body.expected_member_version, body.state, body.reason,
-            body.client_command_id, getattr(tx, "member_admin_session_id", None),
-        ))["value"]
-
-    # 失权后即使命令已成功，也不能读回旧任命结果。
-    if not details(tx, membership_id)["can_manage_appointment"]:
-        fail("COMPANY_OWNER_ADMIN_AUTH_REQUIRED", ERRORS["COMPANY_OWNER_ADMIN_AUTH_REQUIRED"][1], 403)
-    return tx.command(f"company-owner:{membership_id}", body, apply)
 
 
 def revoke_stopping(tx, membership_id, command_id):

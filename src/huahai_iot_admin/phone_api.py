@@ -263,39 +263,6 @@ def install_phone_routes(
     def mfa_confirm(request: Request, payload: PhoneMfaRequest):
         return success(request, call(available().mfa_confirm, *credential(request), payload.code))
 
-    @app.post(f"{PREFIX}/users/phone-invitations")
-    def invite(request: Request, payload: PhoneInvitationRequest):
-        active = available()
-        principal = require_session(request, csrf=True)
-        if not request.headers.get("Idempotency-Key"):
-            raise api_error(428, "IDEMPOTENCY_KEY_REQUIRED", "请提供幂等请求编号。")
-
-        def command(route_key, safe_body, target_hint):
-            return iam_command(
-                request,
-                principal,
-                route_key=route_key,
-                safe_body={**payload.model_dump(mode="json", exclude={"phone"}), **safe_body},
-                target_hint=target_hint,
-                reason_code="PHONE_INVITATION",
-                organization_id=payload.organization_id,
-                idempotent=True,
-            )
-
-        result = call(
-            active.invite,
-            actor_id=principal.user.user_id,
-            phone=payload.phone,
-            display_name=payload.display_name,
-            organization_id=payload.organization_id,
-            station_ids=payload.station_ids,
-            role=payload.role_code,
-            reason=payload.reason,
-            valid_until=payload.valid_until,
-            command_factory=command,
-        )
-        return success(request, result, status_code=201)
-
     @app.post(f"{PREFIX}/auth/phone/change")
     def change_phone(request: Request, payload: PhoneChangeRequest):
         active = available()

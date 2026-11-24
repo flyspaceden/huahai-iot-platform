@@ -1670,70 +1670,6 @@ def create_admin_app(
         )
         return _page_success(request, [_managed_user_json(item) for item in page], next_cursor)
 
-    @app.post(f"{API_PREFIX}/users")
-    async def create_user(request: Request, payload: UserCreateRequest, principal=write_dependency):
-        require_iam_admin(request, principal, action="iam.user.create")
-        safe_body = {
-            "login_name": payload.login_name,
-            "display_name": payload.display_name,
-            "organization_ids": sorted(payload.organization_ids),
-            "station_ids": sorted(payload.station_ids),
-            "password_supplied": True,
-        }
-        result = run_iam(
-            lambda: repo.create_managed_user(
-                actor_id=principal.user.user_id,
-                login_name=payload.login_name,
-                display_name=payload.display_name,
-                password_hash=hash_admin_password(payload.password),
-                organization_ids=payload.organization_ids,
-                station_ids=payload.station_ids,
-                command=iam_command(
-                    request,
-                    principal,
-                    route_key="iam.user.create",
-                    safe_body=safe_body,
-                    reason_code="IAM_USER_CREATED",
-                    target_hint=payload.login_name,
-                    idempotent=True,
-                ),
-            )
-        )
-        response = _success(request, _managed_user_json(result.value), status_code=201)
-        response.headers["ETag"] = f'"{result.value.version}"'
-        if result.replayed:
-            response.headers["Idempotency-Replayed"] = "true"
-        return response
-
-    @app.post(f"{API_PREFIX}/users/onboard")
-    async def onboard_user(request: Request, payload: UserOnboardRequest, principal=write_dependency):
-        require_iam_admin(request, principal, action="iam.user.create")
-        try:
-            validate_new_admin_password(payload.password)
-        except ValueError as exc:
-            raise AdminApiError(422, "AUTH_PASSWORD_POLICY", "The password does not meet policy.") from exc
-        if not payload.organization_ids or not payload.station_ids:
-            raise AdminApiError(422, "USER_SCOPE_INVALID", "Explicit company and station scopes are required.")
-        if payload.valid_until is not None and (
-            payload.valid_until.tzinfo is None or payload.valid_until <= clock()
-        ):
-            raise AdminApiError(422, "CHANGE_REQUEST_EXPIRY_INVALID", "A future authorization expiry is required.")
-        safe_body = payload.model_dump(mode="json", exclude={"password"})
-        safe_body["password_fingerprint"] = canonical_json_hash(payload.password)
-        result = run_iam(lambda: repo.create_user_with_role(
-            actor_id=principal.user.user_id, login_name=payload.login_name,
-            display_name=payload.display_name, password_hash=hash_admin_password(payload.password),
-            role=payload.role_code, organization_ids=payload.organization_ids,
-            station_ids=payload.station_ids, reason=payload.reason, valid_until=payload.valid_until,
-            command=iam_command(request, principal, route_key="iam.user.onboard", safe_body=safe_body,
-                                reason_code="IAM_USER_ONBOARDED", target_hint=payload.login_name,
-                                idempotent=True),
-        ))
-        response = _success(request, result.value, status_code=201)
-        if result.replayed:
-            response.headers["Idempotency-Replayed"] = "true"
-        return response
-
     @app.get(f"{API_PREFIX}/users/{{user_id}}")
     def user_detail(user_id: str, request: Request, principal=authenticated_dependency):
         require_iam_admin(request, principal, action="iam.user.read")
@@ -1744,39 +1680,6 @@ def create_admin_app(
         response.headers["ETag"] = f'"{item.version}"'
         return response
 
-    @app.patch(f"{API_PREFIX}/users/{{user_id}}")
-    async def patch_user(
-        user_id: str, request: Request, payload: UserPatchRequest, principal=write_dependency
-    ):
-        require_iam_admin(request, principal, action="iam.user.update")
-        if payload.display_name is None and payload.target_status is None:
-            raise AdminApiError(422, "PATCH_EMPTY", "At least one safe field is required.")
-        version = expected_user_version(request, payload.version)
-        result = run_iam(
-            lambda: repo.update_managed_user(
-                user_id,
-                actor_id=principal.user.user_id,
-                expected_version=version,
-                display_name=payload.display_name,
-                target_status=payload.target_status,
-                command=iam_command(
-                    request,
-                    principal,
-                    route_key="iam.user.update",
-                    safe_body={
-                        "display_name": payload.display_name,
-                        "target_status": payload.target_status,
-                        "version": version,
-                    },
-                    reason_code="IAM_USER_UPDATED",
-                    target_hint=user_id,
-                ),
-            )
-        )
-        response = _success(request, _managed_user_json(result.value))
-        response.headers["ETag"] = f'"{result.value.version}"'
-        return response
-
     @app.get(f"{API_PREFIX}/users/{{user_id}}/command-results/{{kind}}")
     def user_command_result(user_id: str, kind: Literal["role-grant", "access-maintenance"], request: Request, principal=authenticated_dependency):
         require_iam_admin(request, principal, action="iam.role.assign")
@@ -1784,27 +1687,6 @@ def create_admin_app(
             raise AdminApiError(403, "AUTH_MFA_REQUIRED", "请完成原安全身份验证后核对申请。")
         from .user_command_results import read
         return _success(request, run_iam(lambda: read(repo, principal.user.user_id, user_id, kind, idempotency_hash(request), clock())))
-
-    @app.post(f"{API_PREFIX}/users/{{user_id}}/access-changes")
-    async def request_user_access_change(user_id: str, request: Request, payload: UserAccessRequest, principal=write_dependency):
-        require_iam_admin(request, principal, action='iam.role.assign')
-        if (payload.operation == 'REVOKE_ROLE' and (payload.role_code is None or payload.organization_ids or payload.station_ids or payload.valid_until is not None)
-            or payload.operation == 'REPLACE_SCOPES' and payload.role_code is not None):
-            raise AdminApiError(422, 'REQUEST_INVALID', '角色撤销与账号共用范围调整必须分开提交。')
-        safe_body = {**payload.model_dump(mode='json'),
-            'organization_ids': sorted(payload.organization_ids), 'station_ids': sorted(payload.station_ids)}
-        result = run_iam(lambda: repo.create_user_access_change_request(user_id, actor_id=principal.user.user_id,
-            operation=payload.operation, role=payload.role_code, organization_ids=payload.organization_ids,
-            station_ids=payload.station_ids, valid_until=payload.valid_until, reason=payload.reason,
-            base_version=payload.base_version, expires_at=payload.expires_at or clock()+timedelta(hours=1),
-            command=iam_command(request, principal, route_key='iam.access.maintain', safe_body=safe_body,
-                reason_code='IAM_ACCESS_MAINTENANCE_REQUEST_CREATED', target_hint=user_id, idempotent=True)))
-        from .phase2 import _change_request_json
-        response = _success(request, _change_request_json(result.value), status_code=201)
-        response.headers['ETag'] = f'"{result.value.version}"'
-        if result.replayed:
-            response.headers['Idempotency-Replayed'] = 'true'
-        return response
 
     @app.post(f"{API_PREFIX}/users/{{user_id}}/roles")
     async def request_user_role(
@@ -1843,47 +1725,6 @@ def create_admin_app(
         response.headers["ETag"] = f'"{result.value.version}"'
         if result.replayed:
             response.headers["Idempotency-Replayed"] = "true"
-        return response
-
-    @app.post(f"{API_PREFIX}/users/{{user_id}}/revoke-sessions")
-    async def revoke_user_sessions(user_id: str, request: Request, principal=write_dependency):
-        require_iam_admin(request, principal, action="iam.session.revoke")
-        target = run_iam(lambda: repo.get_managed_user(user_id, actor_id=principal.user.user_id))
-        if target is None:
-            raise AdminApiError(404, "RESOURCE_NOT_FOUND", "The user was not found.")
-        result = run_iam(
-            lambda: repo.revoke_managed_user_sessions(
-                user_id,
-                actor_id=principal.user.user_id,
-                at=clock(),
-                command=iam_command(
-                    request,
-                    principal,
-                    route_key="iam.session.revoke",
-                    safe_body={"user_id": user_id},
-                    reason_code="AUTH_SESSIONS_REVOKED",
-                    target_hint=user_id,
-                ),
-            )
-        )
-        count = result.value
-        record_event(
-            request,
-            action="iam.session.revoke",
-            result="SUCCESS",
-            reason_code="AUTH_SESSIONS_REVOKED",
-            actor_hint=principal.user.user_id,
-            target_hint=user_id,
-        )
-        response = _success(request, {"user_id": user_id, "revoked_sessions": count})
-        if user_id == principal.user.user_id:
-            response.delete_cookie(
-                current_settings.session_cookie_name,
-                path="/",
-                secure=current_settings.cookie_secure,
-                httponly=True,
-                samesite="strict",
-            )
         return response
 
     @app.get(f"{API_PREFIX}/roles")

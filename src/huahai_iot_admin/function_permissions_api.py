@@ -25,14 +25,6 @@ class FunctionGrants(BaseModel):
     reason: str = Field(min_length=1, max_length=2000)
 
 
-class OwnerAssignment(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    client_command_id: UUID
-    expected_version: int = Field(ge=0, strict=True)
-    state: str
-    reason: str = Field(min_length=1, max_length=2000)
-
-
 def install_function_permission_routes(
     app, *, service, authenticated_dependency, write_dependency, success, api_error
 ):
@@ -150,32 +142,3 @@ def install_function_permission_routes(
         ) if any(value is not None for value in (q,status,role_code,sort)) else service.list_company_users(
             principal.user.user_id, str(organization_id), limit=limit, cursor=cursor,
         ))
-
-    @app.get(prefix + "/organizations/{organization_id}/permission-owners")
-    def owners(request: Request, organization_id: UUID, principal=authenticated_dependency):
-        return reply(
-            request,
-            lambda: service.list_company_permission_owners(principal.user.user_id, str(organization_id)),
-        )
-
-    @app.put(prefix + "/organizations/{organization_id}/permission-owners/{user_id}")
-    def appoint_owner(
-        request: Request,
-        organization_id: UUID,
-        user_id: UUID,
-        body: OwnerAssignment,
-        principal=write_dependency,
-    ):
-        require_version(request, body.expected_version)
-        return reply(
-            request,
-            lambda: service.set_company_permission_owner(
-                principal.user.user_id,
-                str(user_id),
-                str(organization_id),
-                expected_version=body.expected_version,
-                state=body.state,
-                reason=body.reason,
-                command_id=str(body.client_command_id),
-            ),
-        )

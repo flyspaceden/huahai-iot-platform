@@ -559,12 +559,6 @@ class WechatUnbind(Command):
     expected_version: int = Field(strict=True, ge=1)
 
 
-class MemberFromAdmin(Command):
-    admin_user_id: UUID
-    role_code: RoleCode
-    scope_mode: Literal["SCOPED", "ALL_COMPANY"]
-
-
 class Scope(Input):
     valid_from: datetime | None = None
     station_id: UUID | None = None

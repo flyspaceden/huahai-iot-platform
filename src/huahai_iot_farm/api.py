@@ -867,14 +867,6 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
     def member_get(request: Request, organization_id: UUID, membership_id: UUID):
         return run(request, organization_id, lambda tx: member_directory.get(tx, membership_id))
 
-    @router.get(ORG_PATH + "/members/{membership_id}/company-owner")
-    def company_owner_get(request: Request, organization_id: UUID, membership_id: UUID):
-        return run(request, organization_id, lambda tx: company_owners.details(tx, membership_id))
-
-    @router.put(ORG_PATH + "/members/{membership_id}/company-owner")
-    def company_owner_put(request: Request, organization_id: UUID, membership_id: UUID, body: company_owners.OwnerSet):
-        return run(request, organization_id, lambda tx: company_owners.replace(tx, membership_id, body), True)
-
     @router.patch(ORG_PATH + "/members/{membership_id}/profile")
     def admin_member_profile_patch(request: Request, organization_id: UUID, membership_id: UUID, body: company_owners.AdminProfilePatch):
         return run(request, organization_id, lambda tx: company_owners.replace_profile(tx, membership_id, body), True)
@@ -894,31 +886,6 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
             )
 
         return run(request, organization_id, apply, True)
-
-    @router.post(ORG_PATH + "/members/from-admin")
-    def member_from_admin(request: Request, organization_id: UUID, body: m.MemberFromAdmin):
-        def apply(tx):
-            tx.require("members.update")
-            member_authority.require_super_admin(tx)  # 纳入后台员工只给公司超级管理员
-            member_lifecycle.refuse_super_admin_role(body.role_code)
-
-            def create():
-                value = tx.one(
-                    "SELECT farm.add_current_company_admin_member(%s,%s,%s) AS value",
-                    (body.admin_user_id, body.role_code, body.scope_mode),
-                )["value"]
-                if value.get("error"):
-                    code = value["error"]
-                    fail(
-                        code,
-                        "目标不是本公司可纳入的有效IAM员工，或已有成员关系；已有成员请使用版本化成员编辑",
-                        403 if code == "SCOPE_FORBIDDEN" else 409,
-                    )
-                return value
-
-            return tx.command("members-from-admin", body, create)
-
-        return run(request, organization_id, apply, True, 201)
 
     @router.get(ORG_PATH + "/members/{membership_id}/scopes")
     def member_scopes(request: Request, organization_id: UUID, membership_id: UUID):
