@@ -1137,7 +1137,7 @@ SELECT has_table_privilege('huahai_admin_login', 'iam.admin_login_records', 'SEL
 | map | 去掉的行（`{id}` 为 `[A-Za-z0-9_.:-]{1,128}`，`{uuid}` 为 UUID 正则） |
 |---|---|
 | `$huahai_admin_route_allowed` | `POST /api/iot/admin/v1/users`、`POST …/users/onboard`、`POST …/users/phone-invitations`、`GET` 与 `PATCH …/users/{id}`、`POST …/users/{id}/revoke-sessions`、`POST …/users/{id}/roles` |
-| `$huahai_farm_admin_route_allowed`（农事整合入口） | `GET /api/iot/admin/v1/organizations/{uuid}/permission-owners`、`PUT …/permission-owners/{uuid}`、`GET /api/iot/admin/v1/function-permissions`、`GET …/organizations/{uuid}/function-users` |
+| `$huahai_farm_admin_route_allowed`（农事整合入口） | `GET /api/iot/admin/v1/organizations/{uuid}/permission-owners`、`PUT …/permission-owners/{uuid}`、`GET /api/iot/admin/v1/function-permissions`、`GET …/organizations/{uuid}/function-users`、`GET` 与 `PUT …/organizations/{uuid}/users/{uuid}/function-permissions`（旧“人员高级设置”的按人功能授权，已删除） |
 | `$huahai_farm_route_allowed` | `POST /api/iot/farm/v1/organizations/{uuid}/members/from-admin` |
 
 同批删掉、但仓库示例里本来就没有的接口（现网 map 里若有也一并去掉）：`POST /api/iot/admin/v1/users/{id}/access-changes`、`GET …/users/{id}/command-results/{kind}`、
@@ -1159,8 +1159,10 @@ PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/b
 
 ### 10.11.5 未尽事项
 
-- 验收 F1：`GET|PUT /api/iot/admin/v1/organizations/{uuid}/users/{uuid}/function-permissions`（旧“人员高级设置”的个人功能授权）后端仍在，
-  `$huahai_farm_admin_route_allowed` 也仍放行；前端已无调用。是否删除待用户决定，决定删除后同步去掉这两行 map。
+- ~~验收 F1~~ 已解决（2026-11-24 用户决定删除）：`GET|PUT /api/iot/admin/v1/organizations/{uuid}/users/{uuid}/function-permissions`
+  已从后端删除（请求得到 404），示例 map 已去掉这两行，现网 map 按 10.11.3 一并去掉。数据库函数
+  `admin_rpc.get_function_permissions` / `set_function_permissions` 与 `iam.function_permission_sets` 保留不动（无迁移）：
+  前者仍供权限计算读取，生产启动检查仍要求两者存在；已有的按人授权行照旧生效，但除停用成员时的清空外，已没有入口再写按人授权（含“只大屏”使用面）。
 - 验收 F5：390 宽时电脑人员页表格需横向滚动，未改。
 - 没有验证的：真实微信与真机小程序、真实短信、`__Host-huai_dev`（安全模式）、真实公网 IP 遮掩显示、多台电脑并发。上线后按 10.11.1 用外网电脑各登录一次核对。
 

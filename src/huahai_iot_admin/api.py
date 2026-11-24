@@ -2107,8 +2107,7 @@ def create_admin_app(
         from .function_permissions_api import install_function_permission_routes
 
         install_function_permission_routes(app, service=function_permission_service,
-            authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
-            success=_success, api_error=AdminApiError)
+            authenticated_dependency=authenticated_dependency, success=_success, api_error=AdminApiError)
     app.middleware("http")(pond_request_boundary)
     return app
 

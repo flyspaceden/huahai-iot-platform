@@ -6,11 +6,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
-import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
-from test_function_http_postgres import PRIVATE, P
+from test_function_http_postgres import PRIVATE, P, adjust, owner, screen_only
 from test_function_http_postgres import http_environment as http_environment
 
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
@@ -19,29 +18,6 @@ from huahai_iot_admin.permission_context import FunctionContext, current_functio
 from huahai_iot_admin.postgres_repository import PostgresAdminRepository
 from huahai_iot_admin.security import hash_admin_password, token_hash
 from huahai_iot_farm.local_fixture import LOCAL_IDS as I
-
-
-def owner():
-    c = psycopg.connect((PRIVATE / "owner-dsn").read_text())
-    assert c.info.dbname == "huahai_farm_local_20261015"
-    return c
-
-
-def grant(platform, uid, grants, mode="BACKEND_AND_SCREEN"):
-    path = P + f"/organizations/{I['organization_id']}/users/{uid}/function-permissions"
-    current = platform.get(path)
-    assert current.status_code == 200, current.text
-    result = platform.put(
-        path,
-        json={
-            "client_command_id": str(uuid4()),
-            "expected_version": current.json()["data"]["version"],
-            "reason": "独立本地联调使用面测试",
-            "surface_mode": mode,
-            "grants": grants,
-        },
-    )
-    assert result.status_code == 200, result.text
 
 
 @pytest.fixture(scope="module")
@@ -135,22 +111,21 @@ def monitor_environment(http_environment):
         c.execute(
             "INSERT INTO iam.user_station_scopes(user_id,station_id) VALUES(%s,%s)", (screen_id, station)
         )
-    grant(
-        clients["platform"],
+    adjust(
         viewer_id,
+        I["organization_id"],
         [
             {"permission_code": "station:update", "allowed": True},
             {"permission_code": "alert:read", "allowed": False},
         ],
     )
-    grant(
-        clients["platform"],
+    screen_only(
         screen_id,
+        I["organization_id"],
         [
             {"permission_code": "screen:read", "allowed": True},
             {"permission_code": "surface.screen.access", "allowed": True},
         ],
-        "SCREEN_ONLY",
     )
     screen = TestClient(
         clients["viewer"].app, base_url="http://127.0.0.1:4192", headers={"Origin": "http://127.0.0.1:4192"}

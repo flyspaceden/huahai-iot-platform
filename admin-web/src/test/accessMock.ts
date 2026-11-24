@@ -81,8 +81,6 @@ function adminRoute(method: string, path: string): unknown {
     ? { user_id: 'u-sa-3', display_name: LONG_NAME, phone_masked: '+86136****2222', reused: false }
     : { items: [{ user_id: 'u-1', display_name: LONG_NAME, phone_masked: '+86138****0000', wechat_bound: true, status: 'ACTIVE' }, { user_id: 'u-2', display_name: '王师傅', phone_masked: '+86139****1111', wechat_bound: false, status: 'ACTIVE' }] }
   if (/^\/organizations\/[^/]+\/permission-owners$/.test(base)) return owners
-  const fp = base.match(/^\/organizations\/([^/]+)\/users\/([^/]+)\/function-permissions$/)
-  if (fp) return { user_id: decodeURIComponent(fp[2]), organization_id: decodeURIComponent(fp[1]), surface_mode: 'BACKEND_AND_SCREEN', version: 2, is_company_permission_owner: false, grants: [], effective_permissions: ['surface.backend.access', 'surface.screen.access'] }
   if (base === '/users') return { items: users, has_more: true, next_cursor: 'next-page' }
   const detail = base.match(/^\/users\/([^/]+)$/)
   if (detail) return users.find(user => user.user_id === decodeURIComponent(detail[1]))

@@ -443,7 +443,9 @@ def test_production_factory_injects_farm_and_permissions_without_weakening_https
     paths = app.openapi()["paths"]
     assert "/api/iot/admin/v1/screen-overview/pond-alerts" in paths
     assert "/api/iot/farm/v1/organizations/{organization_id}/bootstrap" in paths
-    assert any("function-permissions" in path for path in paths)
+    assert "/api/iot/admin/v1/resource-options/stations" in paths
+    # 旧的按人功能权限读写接口已删除（第五期）。
+    assert not any(path.endswith("/function-permissions") for path in paths)
     assert app.state.farm_service.iam_authenticator is not None
     settings = app.state.admin_settings
     assert settings.cookie_secure and not settings.allow_insecure_loopback

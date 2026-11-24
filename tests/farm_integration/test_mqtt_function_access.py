@@ -197,25 +197,27 @@ def submit(client, env, target, key=None, **changes):
 
 
 def deny_parent_reads(env, name):
-    platform = env["clients"]["platform"]
-    for organization in (env["org"], env["other_org"]):
-        path = P + f"/organizations/{organization}/users/{env['actors'][name]}/function-permissions"
-        current = platform.get(path)
-        assert current.status_code == 200, current.text
-        row = current.json()["data"]
-        grants = {item["permission_code"]: item["allowed"] for item in row["grants"]}
-        grants.update({"station:read": False, "gateway:read": False})
-        response = platform.put(
-            path,
-            json={
-                "client_command_id": str(uuid4()),
-                "expected_version": row["version"],
-                "surface_mode": "BACKEND_AND_SCREEN",
-                "reason": "独立验证写授权不依赖父读取权",
-                "grants": [{"permission_code": key, "allowed": value} for key, value in grants.items()],
-            },
-        )
-        assert response.status_code == 200, response.text
+    # 旧的按人功能权限接口已删除。本用例的申请人／复核人是夹具直接写
+    # iam.function_permission_sets 的旧后台账号（独立 MQTT 演练库早于职责体系），
+    # 这里同样直接改这两行：只收回 station:read / gateway:read，其余授权不变。
+    with psycopg.connect(env["owner"]) as c:
+        for organization in (env["org"], env["other_org"]):
+            row = c.execute(
+                "SELECT grants FROM iam.function_permission_sets "
+                "WHERE user_id=%s AND organization_id=%s FOR UPDATE",
+                (env["actors"][name], organization),
+            ).fetchone()
+            grants = {item["permission_code"]: item["allowed"] for item in row[0]}
+            grants.update({"station:read": False, "gateway:read": False})
+            c.execute(
+                "UPDATE iam.function_permission_sets SET grants=%s,version=version+1,updated_at=now() "
+                "WHERE user_id=%s AND organization_id=%s",
+                (
+                    Jsonb([{"permission_code": k, "allowed": v} for k, v in sorted(grants.items())]),
+                    env["actors"][name],
+                    organization,
+                ),
+            )
 
 
 def test_viewer_grant_submits_idempotently_without_role_or_company_expansion(mqtt_environment):
