@@ -194,3 +194,12 @@ def test_no_probe_query_without_sensors(scene):
     items, tx = board(fresh_gateway(), [])
     assert statuses(items) == {GATEWAY: "NORMAL"}
     assert not any("device_probe_last_data" in q for q in tx.queries)
+
+
+def test_model_name_cleanup_and_catalog_fallback_order():
+    cache = {"uuid-1": device_board.clean_model_name("五插针土壤多参数现场样机 使用说明书（2）")}
+    assert cache["uuid-1"] == "五插针土壤多参数现场样机"
+    assert device_board.clean_model_name("小型气象站使用说明书（485型）(1) ") == "小型气象站（485型）"
+    assert device_board.resolve_model({"model_name": "配置名", "template_id": "uuid-1"}, cache) == "配置名"
+    assert device_board.resolve_model({"template_id": "uuid-1"}, cache) == "五插针土壤多参数现场样机"
+    assert device_board.resolve_model({"template_id": "RS-PHEC5-N01"}, {}) is None  # 目录没有 -> 退到地址N
