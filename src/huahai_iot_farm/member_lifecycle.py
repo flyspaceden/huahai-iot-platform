@@ -80,7 +80,7 @@ def reset_access(tx, member, command_id, *, keep_scopes=False):
         # 与 011 守卫 LAST_SUPER_ADMIN 同一说法（不再出现“最高负责人”）
         fail(result["error"], SUPER_ADMIN_GUARD_ERRORS["LAST_SUPER_ADMIN"][1], 409)
     if result["error"] == "COMPANY_OWNER_ADMIN_AUTH_REQUIRED":
-        fail(result["error"], "该成员仍有后台最高资格，请先由已安全验证的后台管理员处理最高任命", 403)
+        fail(result["error"], "该成员仍是公司超级管理员，请先由已完成安全验证的管理员处理", 403)
     if result["error"]:
         fail(result["error"], "当前账号不能清理这名成员在本公司的权限", 403)
     bindings = (tx.org, member["membership_id"])

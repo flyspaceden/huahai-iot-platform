@@ -88,7 +88,7 @@ def install_channel_calibration_routes(app, *, repo, authenticated_dependency, w
         pond = scope()
         key = request.headers.get("Idempotency-Key", "")
         if not 1 <= len(key) <= 256 or not key.isascii() or not key.isprintable():
-            raise api_error(422, "IDEMPOTENCY_KEY_INVALID", "保存操作编号无效，请重新打开表单。")
+            raise api_error(422, "IDEMPOTENCY_KEY_INVALID", "请求已失效，请刷新后重试。")
         context = call("sensor.channel.calibrate", "SELECT admin_rpc.channel_calibration_get(%s,%s,%s,true)",
                        (gateway_id, pond.unit_id, channel_id))
         evidence = None

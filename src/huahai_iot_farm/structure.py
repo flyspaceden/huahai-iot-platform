@@ -67,7 +67,7 @@ UPDATE""",
         # 只看真实任命（最高负责人），不看职责码：没有任命的 COMPANY_ADMIN 职责不能应用别人的结构草稿
         if (str(row["created_by"]) != str(tx.actor)
                 and not getattr(tx, "is_company_permission_owner", lambda: False)()):
-            fail("SCOPE_FORBIDDEN", "仅草稿提交者或本公司最高负责人可应用", 403)
+            fail("SCOPE_FORBIDDEN", "仅草稿提交者或本公司超级管理员可应用", 403)
         if row["version"] != body.expected_version or row["state"] != "PREVIEW":
             fail("VERSION_CONFLICT", "结构预览已应用或已有新版", 409)
         if row["expires_at"] <= datetime.now(UTC):

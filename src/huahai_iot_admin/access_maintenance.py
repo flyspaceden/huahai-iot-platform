@@ -17,7 +17,7 @@ def authorized(repo, actor, target, payload, at):
     current_target = effective_user(target, at)
     owner_store = getattr(repo, '_iam_company_permission_owner_store', None)
     if payload['operation'] == 'REPLACE_SCOPES' and owner_store and any(user == target.user_id and row['state'] == 'ACTIVE' and (org not in payload['organization_ids'] or org not in current_target.organization_scopes) for (user, org), row in owner_store.owners.copy().items()):
-        raise MetadataRepositoryError(409, 'COMPANY_OWNER_REQUIRES_HANDOFF', '该账号保留公司最高任命，请先通过原安全任免核对，再变更公司范围。')
+        raise MetadataRepositoryError(409, 'COMPANY_OWNER_REQUIRES_HANDOFF', '该人员仍是公司超级管理员，请先处理其超级管理员设置，再变更公司范围。')
     roles = [SystemRole(payload['role_code'])] if payload['operation'] == 'REVOKE_ROLE' else [*current_target.roles, SystemRole.VIEWER]
     until = datetime.fromisoformat(payload['valid_until']) if payload.get('valid_until') else None
     return all(repo._authority_covers(actor, role, frozenset(payload['organization_ids']),

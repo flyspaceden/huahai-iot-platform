@@ -867,7 +867,7 @@ class PhoneBind(Input):
     @classmethod
     def real_name(cls, value):
         if value.strip() in {"新用户", "微信用户"}:
-            raise ValueError("请填写真实姓名")
+            raise ValueError("请填写姓名")
         return value.strip()
 
 

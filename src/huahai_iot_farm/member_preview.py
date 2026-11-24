@@ -21,7 +21,7 @@ class Preview(m.Input):
     @model_validator(mode='after')
     def valid_proposal(self):
         if (self.membership_id is None)!=(self.expected_version is None):
-            raise ValueError('已有成员预览须同时提供成员编号和当前版本')
+            raise ValueError('已有成员预览须同时提供成员和当前版本')
         fields={'role_code','scope_mode','scopes','grants'} & self.model_fields_set
         if any(getattr(self,key) is None for key in fields):
             raise ValueError('拟修改配置不能为null；清空清单请使用空数组')
@@ -33,7 +33,7 @@ class Preview(m.Input):
 def read(tx,body):
     tx.require('members.permission_manage')
     if not tx.is_company_permission_owner():
-        fail('SCOPE_FORBIDDEN','仅公司最高负责人可预览本公司成员配置',403)
+        fail('SCOPE_FORBIDDEN','仅公司超级管理员可预览本公司成员配置',403)
     organization=tx.one('SELECT status FROM iot.organizations WHERE organization_id=%s',(tx.org,))
     if not organization:
         fail('RESOURCE_NOT_FOUND','公司不存在或当前不可读取',404)

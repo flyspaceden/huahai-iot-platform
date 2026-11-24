@@ -547,7 +547,7 @@ def create_admin_app(
             )
         match = re.fullmatch(API_PREFIX + r"/users/([^/]+)/(roles|access-changes)", request.url.path)
         if exc.status_code == 409 and exc.reason_code == "IDEMPOTENCY_KEY_REUSED" and match:
-            response = _error_response(request, 409, exc.reason_code, "该操作编号已有持久化原记录，请先核对原结果；不会按当前输入再次创建申请。")
+            response = _error_response(request, 409, exc.reason_code, "该请求已提交过，请先核对原结果；不会再次创建申请。")
             kind = "role-grant" if match[2] == "roles" else "access-maintenance"
             response.headers["X-Command-Result-Path"] = API_PREFIX + "/users/" + quote(match[1], safe="") + "/command-results/" + kind
             return response
@@ -1684,7 +1684,7 @@ def create_admin_app(
     def user_command_result(user_id: str, kind: Literal["role-grant", "access-maintenance"], request: Request, principal=authenticated_dependency):
         require_iam_admin(request, principal, action="iam.role.assign")
         if not principal.session.mfa_assurance:
-            raise AdminApiError(403, "AUTH_MFA_REQUIRED", "请完成原安全身份验证后核对申请。")
+            raise AdminApiError(403, "AUTH_MFA_REQUIRED", "请先完成安全验证后再核对申请。")
         from .user_command_results import read
         return _success(request, run_iam(lambda: read(repo, principal.user.user_id, user_id, kind, idempotency_hash(request), clock())))
 

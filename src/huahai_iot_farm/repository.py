@@ -1102,7 +1102,7 @@ status='ACTIVE'""",
             admin_id=admin_id,
         )
         if value.get("error"):
-            fail("SCOPE_FORBIDDEN", "后台账号尚未获本公司农事管理资格或业务身份已停用", 403)
+            fail("SCOPE_FORBIDDEN", "该电脑登录尚未获本公司农事管理资格，或业务身份已停用", 403)
         return value
 
     def wechat_user(self, verified_identity):

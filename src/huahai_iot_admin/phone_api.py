@@ -274,7 +274,7 @@ def install_phone_routes(
         if settings.require_login_mfa and principal.user.requires_mfa:
             # 旧密码策略可赋予兼容 assurance，换绑必须单独证明持有身份验证器。
             if not payload.mfa_code or not principal.user.mfa_enabled or not principal.user.totp_secret:
-                raise api_error(403, "MFA_CODE_REQUIRED", "换绑前请填写身份验证器的六位验证码。")
+                raise api_error(403, "MFA_CODE_REQUIRED", "换绑前请填写六位验证码。")
             throttle = f"phone-change-mfa:{principal.user.user_id}:{client_key(request)}"
             checked_at = clock()
             if repo.is_login_throttled(throttle, checked_at):
@@ -298,7 +298,7 @@ def install_phone_routes(
                     threshold=settings.mfa_failure_threshold,
                     lock_seconds=settings.mfa_lock_seconds,
                 )
-                raise api_error(400, "AUTH_MFA_CODE_INVALID", "身份验证器代码无效或已使用，请填写新的代码。")
+                raise api_error(400, "AUTH_MFA_CODE_INVALID", "验证码无效或已使用，请填写新的验证码。")
             repo.clear_login_failures(throttle)
         proof = call(
             active.otp.verify,

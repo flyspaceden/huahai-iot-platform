@@ -397,7 +397,7 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
     def refresh(request: Request):
         actor = service.context(request, write=True)
         if not actor.get("session_id"):
-            fail("AUTH_REQUIRED", "后台会话使用原IAM续期", 401)
+            fail("AUTH_REQUIRED", "电脑登录请使用原登录续期", 401)
         service.run(
             actor,
             actor.get("organization_id"),
@@ -2372,7 +2372,7 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
         actor = service.context(request, organization_id, True)
         service.run(actor, organization_id, lambda tx: media.asset_access(tx, asset_id, purpose=body.purpose))
         if actor.get("admin_user_id") and not actor.get("admin_session_id"):
-            fail("AUTH_REQUIRED", "后台下载必须关联当前IAM会话", 401)
+            fail("AUTH_REQUIRED", "电脑端下载必须使用当前登录", 401)
         if not actor.get("admin_user_id") and not actor.get("session_id"):
             fail("AUTH_REQUIRED", "文件访问必须关联当前有效会话", 401)
         claims = {

@@ -8,7 +8,7 @@ from .repository import fail,items
 
 def authorize(tx,organization_id):
     if not tx.one('SELECT farm.managed_join_request_authorized() AS allowed')['allowed']:
-        fail('SCOPE_FORBIDDEN','仅平台管理员或公司最高负责人可查询管理范围内人员与申请',403)
+        fail('SCOPE_FORBIDDEN','仅平台管理员或公司超级管理员可查询管理范围内人员与申请',403)
     organizations=getattr(tx,'iam_organizations',None)
     if organization_id and ((organizations is not None and str(organization_id) not in {str(value) for value in organizations}) or not tx.one('SELECT farm.business_user_is_company_permission_owner(%s,%s) AS allowed',(tx.actor,organization_id))['allowed']):
         fail('SCOPE_FORBIDDEN','当前身份不能管理该公司',403)
