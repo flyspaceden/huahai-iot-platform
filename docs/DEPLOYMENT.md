@@ -1439,9 +1439,34 @@ Nginx：农事 2 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
 网关已是隔离状态则跳过隔离；之后打开“显示已报废”能看到它。再抽查测试1塘工作台只剩新盒读数、该塘历史曲线里旧盒 11-13 之前的数据还在。
 
 回退：先把 API 与全部 farm worker 切回不依赖 026 的 release，再执行 down。**库里已有 RETIRE 变更时 down 会拒绝**（那些盒子的部署期由 RETIRE 生成，
-删掉类型会让记录无法解释，需由人评估）；已被报废隔离的网关认证不会自动恢复，需要时走平台“激活网关”变更申请。只回退代码时不需要回退数据库
-（已写入的部署期照常生效，归属结论不变；但旧代码不认识 RETIRE：设备中心不显示“已拆回 / 已报废”，
-而且**回退期间不要给拆回 / 报废过的盒子换塘**——旧时间线重算会忽略 RETIRE，把拆回那一段重新接回原塘）。
+删掉类型会让记录无法解释，需由人评估）；已被报废隔离的网关认证不会自动恢复，需要时走平台“激活网关”变更申请。
+
+**只回退代码（不回退 026）期间，对拆回 / 报废过的盒子不做任何采集登记**：不换塘 / 装到塘、不加探头（探头登记）、不做探头换盒（作为源或目标）、
+不更正、不作废、不复核后改登记。原因：旧代码的时间线忽略 RETIRE，而这些操作都会按“涉及的盒子”重算部署期并抬版本——一次就会把拆回那一段接回原塘
+（只有登记计划的盒子会连封口期一起丢掉，计划重新生效），盒子和探头的读数静默回到工作台和预警；旧代码也不挡已报废的盒子换塘（报废盒子的认证仍是隔离，不会再上报）。
+已写入的部署期在不动它们时照常生效；旧代码下设备中心不显示“已拆回 / 已报废”。
+
+回退后（以及回到新代码前）用下面的只读查询核对：没有重新装过的拆回 / 报废盒子，“现在”都不应归任何塘；报废的仍是 `QUARANTINED`。
+
+```sql
+WITH live AS (   -- 每条登记的逻辑头（未被更正 / 作废覆盖），去掉作废
+  SELECT c.* FROM farm.collection_changes c
+  WHERE c.change_kind IN ('DEPLOY', 'RETIRE') AND c.operation <> 'VOID'
+    AND NOT EXISTS (SELECT 1 FROM farm.collection_changes n WHERE n.supersedes_change_id = c.change_id)
+), retired AS (
+  SELECT DISTINCT ON (payload->>'gateway_id') (payload->>'gateway_id')::uuid AS gateway_id,
+         payload->>'disposition' AS disposition, occurred_at
+  FROM live WHERE change_kind = 'RETIRE' ORDER BY payload->>'gateway_id', occurred_at DESC
+)
+SELECT r.gateway_id, g.display_name, r.disposition, r.occurred_at, g.auth_status,
+       EXISTS (SELECT 1 FROM live d WHERE d.change_kind = 'DEPLOY' AND (d.payload->>'gateway_id')::uuid = r.gateway_id
+               AND d.occurred_at > r.occurred_at) AS reinstalled,
+       farm.collection_pond_assignment(r.gateway_id, now())->>'unit_id' AS unit_now
+FROM retired r JOIN iot.gateways g USING (gateway_id)
+ORDER BY r.occurred_at;
+-- 期望：reinstalled = f 的行 unit_now 为空；disposition = SCRAPPED 的行 auth_status = QUARANTINED（或平台已有意恢复）。
+-- 有不符合的行：说明回退期间有人动过这台盒子，按设计重新拆回 / 报废（新代码）或交给人核对，不要直接改库。
+```
 
 ## 11. 备份
 
