@@ -799,10 +799,11 @@ ROLLBACK;
 
 ### 10.8.2 顺序
 
-**013 → 014 → 015 → 016 → 切代码（API、admin-web）→ 小程序发布**。四个迁移只新增或放宽、可重复执行（重复执行只出 NOTICE）。
+**013 → 014 → 015 → 016 → 018 → 切代码（API、admin-web）→ 小程序发布**。这些迁移只新增或放宽、可重复执行（重复执行只出 NOTICE）。
+018（验收 F5，停用成员立即退出：成员停用当下作废其小程序会话与电脑会话，还在别家公司在用的人只作废本公司小程序会话）依赖 015，与代码无依赖，可与 016 同批执行。
 
 ```bash
-for f in 013_role_system 014_role_farm 015_role_backend 016_role_settings; do
+for f in 013_role_system 014_role_farm 015_role_backend 016_role_settings 018_member_stop_sessions; do
   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
 done
 ```
@@ -841,10 +842,10 @@ SELECT count(*) FROM pg_proc WHERE oid IN (
 
 ### 10.8.4 回退
 
-先回代码，再回数据库：API 与 admin-web 切回第一期 release，然后**按 016 → 015 → 014 → 013 的顺序**执行：
+先回代码，再回数据库：API 与 admin-web 切回第一期 release，然后**按 018 → 016 → 015 → 014 → 013 的顺序**执行（018 回退只删触发器，已作废的会话不恢复）：
 
 ```bash
-for f in 016_role_settings 015_role_backend 014_role_farm 013_role_system; do
+for f in 018_member_stop_sessions 016_role_settings 015_role_backend 014_role_farm 013_role_system; do
   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/${f}_down.sql || break
 done
 ```

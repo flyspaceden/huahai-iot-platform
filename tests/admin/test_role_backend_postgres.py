@@ -284,7 +284,8 @@ def test_stopped_member_is_rejected_and_company_scope_ends():
             "SELECT count(*) FROM iam.user_organization_scopes WHERE user_id=%s AND organization_id=%s "
             "AND (valid_until IS NULL OR valid_until>now())", (account, ORG)).fetchone()[0] == 0
         python, sql = both_layers(c, token, account)
-        assert python == "SCOPE_FORBIDDEN" and sql == "SCOPE_FORBIDDEN"
+        # 018：停用当下电脑会话已作废（只有这一家公司），SQL 层先拒会话
+        assert python == "SCOPE_FORBIDDEN" and sql == "AUTH_SESSION_INVALID"
         # 停用的人不再按需开通，也不会被再次补上公司范围
         assert as_login(c, "SELECT admin_rpc.ensure_member_shadow_account(%s,%s,%s)",
                         (phone, phone_hash(phone), PASSWORD_HASH)) is None
