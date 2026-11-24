@@ -229,22 +229,29 @@ export function newKey() {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `roles-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-/** 读权限清单与职责默认；读不到时用内置表（选职责时的“能做 / 不能做”仍可显示）。 */
-export function useRoleCatalog(client?: FarmClient) {
+/**
+ * 读权限清单与职责默认；读不到时用内置表（选职责时的“能做 / 不能做”仍可显示）。
+ * platform=false（已知不是平台超管，如人员页里的公司超管 / 场长）：不碰平台专属的 /admin/v1/role-definitions
+ * （只会 403、白占读队列拖慢名单），直接读农事侧的只读职责；platform 不传时保持原来的“先平台、再农事”。
+ * roles=false：只要权限清单（如“个人调整”抽屉），不读职责。
+ */
+export function useRoleCatalog(client?: FarmClient, { platform, roles: withRoles = true }: { platform?: boolean; roles?: boolean } = {}) {
   const [state, setState] = useState<{ catalog: PermissionCatalog; roles: RoleDefinition[] }>({ catalog: BUILTIN_CATALOG, roles: BUILTIN_ROLES })
   useEffect(() => {
     let alive = true
-    const roles = rolesApi.roleDefinitions().catch(async () => {
+    const fromFarm = async () => {
       if (!client) throw new Error('ROLE_DEFINITIONS_UNAVAILABLE')
       const data = await client.request<{ items: RoleDefinition[] }>('/role-definitions')
       if (!isRoleList(data)) throw new Error('ROLE_RESPONSE_INVALID')
       return data.items
-    })
+    }
+    const roles = !withRoles ? Promise.reject(new Error('ROLES_NOT_REQUESTED'))
+      : platform === false ? fromFarm() : rolesApi.roleDefinitions().catch(fromFarm)
     void Promise.allSettled([rolesApi.permissionItems(), roles]).then(([catalog, list]) => {
       if (!alive) return
       setState(prior => ({ catalog: catalog.status === 'fulfilled' ? catalog.value : prior.catalog, roles: list.status === 'fulfilled' ? list.value : prior.roles }))
     })
     return () => { alive = false }
-  }, [client])
+  }, [client, platform, withRoles])
   return state
 }

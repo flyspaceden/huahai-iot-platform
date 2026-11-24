@@ -5,7 +5,8 @@ from contextlib import contextmanager
 from psycopg.errors import RaiseException
 from psycopg.types.json import Jsonb
 
-from .repository import fail
+from .phone_binding import normalize_phone
+from .repository import FarmError, fail
 
 # 公司超级管理员守卫（SQL 011：admin_rpc.assert_super_admin_change_allowed 与成员表触发器）的拒绝原因
 SUPER_ADMIN_GUARD_ERRORS = {
@@ -41,6 +42,17 @@ def lock_company(tx):
         "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
         (f"company-permission-owner:{tx.org}",),
     )
+
+
+def lock_phone(tx, phone):
+    """与 011 / 019 号码写入同一把手机号咨询锁（键串必须一致）。全链路加锁顺序：手机号 → 公司 → 人 → 成员关系。"""
+    tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("company-super-admin-phone:" + phone,))
+
+
+def lock_person(tx, user_id):
+    """让人重新在用（恢复 / 通过申请）时锁住这个人，与 019 release_person_phone 的 FOR UPDATE 串行：
+    号码让给新的人和“重新在用”不会交错成“在用却没有手机号”。"""
+    return tx.one("SELECT user_id,phone FROM farm.business_users WHERE user_id=%s FOR UPDATE", (user_id,))
 
 
 def member_for_update(tx, member_id, expected):
@@ -150,11 +162,27 @@ def prepare_inactive_preset(tx, member, command_id):
 def patch(tx, member_id, body):
     from . import member_authority, member_people
 
+    if body.status == "ACTIVE":
+        # 恢复：加锁顺序与添加人员 / 认领 / 011 一致——手机号 → 公司 → 人 → 成员关系。
+        # 先锁人再判定：并发的“是另一个人”要么先完成（下面要求补新号），要么等本次恢复提交后被拒
+        phone = getattr(body, "phone", None)
+        if phone:
+            try:
+                lock_phone(tx, normalize_phone(phone))
+            except FarmError:
+                pass  # 号码格式不对：需要补号时 ensure_restore_phone 会给出原因；不需要补号时照旧忽略
+        lock_company(tx)
+        target = tx.one(
+            "SELECT user_id FROM farm.company_memberships WHERE organization_id=%s AND membership_id=%s",
+            (tx.org, member_id),
+        )
+        if target:
+            lock_person(tx, target["user_id"])
     member = member_for_update(tx, member_id, body.expected_version)
-    # 第四期闸门：成员行加锁之后、同一事务内（场长只能管本基地的人，任何人不能改 / 停自己）
-    member_authority.check_target(tx, member)
     stopping = member["status"] == "ACTIVE" and body.status in {"LEFT", "SUSPENDED"}
     restoring = member["status"] != "ACTIVE" and body.status == "ACTIVE"
+    # 第四期闸门：成员行加锁之后、同一事务内（场长只能管本基地的人，任何人不能改 / 停自己）
+    member_authority.check_target(tx, member)
     if not stopping and body.role_code is not None and body.role_code != member["role_code"]:
         member_authority.check_role(tx, body.role_code)
     if not stopping and body.scope_mode is not None:
@@ -197,21 +225,37 @@ def approve(tx, user, body):
     if body.expected_member_version is not None and (not member or member["version"] != body.expected_member_version):
         fail("VERSION_CONFLICT", "成员预设已有新版本，请重新读取职责、范围和权限后核对", 409)
     if not member:
-        return tx.one(
+        created = tx.one(
             """INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode)
             VALUES(%s,%s,%s,'SCOPED') RETURNING membership_id""",
             (tx.org, user, body.role_code),
         )
+        refuse_released_phone(tx, user)
+        return created
     if member["status"] == "ACTIVE":
         fail("VERSION_CONFLICT", "申请人已是有效成员，请在成员设置中调整职责", 409)
     reset = is_legacy_inactive(member)
     if reset:
         reset_access(tx, member, body.client_command_id)
     role = body.role_code if reset or "role_code" in body.model_fields_set else member["role_code"]
-    return tx.one(
+    restored = tx.one(
         """UPDATE farm.company_memberships SET status='ACTIVE',role_code=%s,
         scope_mode=CASE WHEN %s THEN 'SCOPED' ELSE scope_mode END,
         access_reset_at=CASE WHEN %s THEN now() ELSE access_reset_at END,revoked_at=NULL,
         version=version+1 WHERE organization_id=%s AND membership_id=%s RETURNING membership_id""",
         (role, reset, reset, tx.org, member["membership_id"]),
     )
+    refuse_released_phone(tx, user)
+    return restored
+
+
+def refuse_released_phone(tx, user):
+    """通过申请写入成员关系之后锁人（此时本公司看得到他）：号码已让给新的人（含刚好并发完成的）则不通过，
+    免得留下“在用却没有手机号”的人；还没让出的，锁住后并发的让号会因他已在用而被拒。"""
+    from . import member_authority
+
+    person = lock_person(tx, user)
+    if person and person["phone"] is None:
+        tx.__dict__.pop("_identity_flags", None)
+        if (member_authority.identity_flags(tx).get(str(user)) or {}).get("phone_released"):
+            fail("PHONE_RELEASED", "这个人的手机号已经给了别人，请让他用新手机号重新申请", 409)

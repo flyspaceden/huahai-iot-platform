@@ -48,7 +48,8 @@ function stationsOf(m: MemberItem, units: ScopeUnit[]): Set<string> | 'ALL' {
 /** platformAdmin：平台超级管理员（进入公司后同公司超级管理员一样可做“个人调整”）。 */
 export default function PeopleWorkspace({ local = false, platformAdmin = false }: { local?: boolean; platformAdmin?: boolean }) {
   const { client, companies, org, bootstrap, error, choose } = useFarmCompany(local)
-  const roleCatalog = useRoleCatalog(client)
+  // 平台超管才读平台职责定义；公司超管 / 场长直接读农事侧（平台接口只会 403、拖慢名单）
+  const roleCatalog = useRoleCatalog(client, { platform: platformAdmin })
   const [authority, setAuthority] = useState<MemberAuthority | null>(null)
   const [members, setMembers] = useState<MemberItem[] | null>(null)
   const [requests, setRequests] = useState<PendingRequest[]>([])

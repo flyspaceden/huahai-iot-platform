@@ -150,6 +150,19 @@ def manager_of(c, ids):
     return boss
 
 
+def super_of(c, ids):
+    """本公司超级管理员（微信侧任命）。"""
+    boss = person(c, phone=new_phone(), verified=True, wechat=True, name="公司超管")
+    member = join(c, ids["org"], boss, "COMPANY_ADMIN", scope="ALL_COMPANY")
+    owner(c)
+    c.execute(
+        "INSERT INTO farm.company_permission_owners(organization_id,user_id,membership_id,state,version,"
+        "appointed_by) VALUES(%s,%s,%s,'ACTIVE',1,%s)",
+        (ids["org"], boss, member, boss),
+    )
+    return boss
+
+
 def add(c, actor, org, phone, role="FARMER", if_stopped=None, name="王小明"):
     as_runtime(c, actor, org)
     return one(
@@ -311,7 +324,13 @@ def test_new_person_takes_number_from_fully_stopped_person_history_kept():
             False,
             True,
         )
-        result = add(c, boss, ids["org"], phone, if_stopped="NEW_PERSON", name="新来的小李")
+        # 用户决定 6：旧主人从没在本公司待过 → 场长不能选“是另一个人”，公司超管可以
+        c.execute("SAVEPOINT s")
+        with pytest.raises(psycopg.errors.RaiseException) as manager_refused:
+            add(c, boss, ids["org"], phone, if_stopped="NEW_PERSON", name="新来的小李")
+        assert reason(manager_refused.value) == "NEW_PERSON_SUPER_ADMIN_ONLY"
+        c.execute("ROLLBACK TO SAVEPOINT s")
+        result = add(c, super_of(c, ids), ids["org"], phone, if_stopped="NEW_PERSON", name="新来的小李")
         assert result["outcome"] == "NEW_PERSON" and result["user_id"] != str(old)
 
         owner(c)
@@ -382,6 +401,37 @@ def test_unbind_wechat_then_same_phone_claims_back_original_person():
         as_runtime(c, blank)
         assert one(c, "SELECT farm.phone_claim_outcome(%s) AS v", (phone,))["v"] == "CLAIM"
         assert one(c, "SELECT farm.claim_person_by_phone(%s) AS v", (phone,))["v"] == farmer
+
+
+def test_unbind_refused_when_person_still_active_in_another_company():
+    """用户决定 5：这个人还在别的公司在用 → 本公司场长 / 超管都不能解绑，只有平台超管能。"""
+    with tx() as c:
+        ids, other = company(c), company(c)
+        boss = manager_of(c, ids)
+        shared = person(c, phone=new_phone(), verified=True, wechat=True, name="两家都在")
+        member = join(c, ids["org"], shared)
+        join(c, other["org"], shared)
+        as_runtime(c, boss, ids["org"])
+        c.execute("SAVEPOINT s")
+        with pytest.raises(psycopg.errors.RaiseException) as refused:
+            c.execute("SELECT farm.unbind_member_wechat(%s)", (member,))
+        assert reason(refused.value) == "PERSON_ACTIVE_ELSEWHERE"
+        c.execute("ROLLBACK TO SAVEPOINT s")
+
+        # 平台超管（关联电脑账号在任 PLATFORM_SUPER_ADMIN）进入公司 → 可以解绑
+        owner(c)
+        c.execute("INSERT INTO iam.roles(role_code,name) VALUES('PLATFORM_SUPER_ADMIN','平台超级管理员') "
+                  "ON CONFLICT (role_code) DO NOTHING")
+        admin_id = one(c, "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+                          "VALUES(%s,'平台','$argon2id$test','ACTIVE') RETURNING user_id",
+                       ("platform-" + uuid4().hex[:12],))["user_id"]
+        c.execute("INSERT INTO iam.user_roles(user_id,role_id,valid_from) "
+                  "SELECT %s,role_id,now()-interval '1 minute' FROM iam.roles WHERE role_code='PLATFORM_SUPER_ADMIN'",
+                  (admin_id,))
+        platform = person(c, name="平台")
+        c.execute("UPDATE farm.business_users SET linked_admin_user_id=%s WHERE user_id=%s", (admin_id, platform))
+        as_runtime(c, platform, ids["org"])
+        assert one(c, "SELECT farm.unbind_member_wechat(%s) AS v", (member,))["v"]["removed"] == 1
 
 
 def test_retire_when_previous_owner_fully_stopped():
@@ -498,6 +548,48 @@ def admin_session(c, admin_user):
         (token, sid, "f" * 64),
     )
     return token, sid
+
+
+def test_restored_person_with_new_phone_logs_in_on_computer_again():
+    """“是另一个人”让号后，旧记录恢复并补新号：新号短信登录电脑成功且仍是同一个人；旧号登录不到他。"""
+    with tx() as c:
+        ids = company(c)
+        boss = manager_of(c, ids)
+        phone, fresh = new_phone(), new_phone()
+        old = person(c, phone=phone, verified=True, wechat=True, name="老场长")
+        old_member = join(c, ids["org"], old, status="LEFT")
+        released = shadow(c, old, phone)
+        newcomer = add(c, boss, ids["org"], phone, if_stopped="NEW_PERSON", name="新来的小李")["user_id"]
+        owner(c)
+        linked = "SELECT linked_admin_user_id AS v FROM farm.business_users WHERE user_id=%s"
+        assert one(c, linked, (old,))["v"] is None
+        event = "SELECT moved_admin_user_id AS v FROM farm.person_claim_events WHERE from_user_id=%s"
+        assert one(c, event, (old,))["v"] == released
+
+        as_runtime(c, boss, ids["org"])
+        c.execute("SELECT farm.restore_member_phone(%s,%s)", (old_member, fresh))
+        owner(c)
+        c.execute("UPDATE farm.company_memberships SET status='ACTIVE' WHERE membership_id=%s", (old_member,))
+        as_runtime(c, boss, ids["org"])
+        flags = one(c, "SELECT * FROM farm.company_member_identity_flags() WHERE user_id=%s", (old,))
+        assert flags["legacy_admin"] is False
+
+        owner(c)
+        c.execute("INSERT INTO iam.roles(role_code,name) VALUES('VIEWER','只读用户') ON CONFLICT (role_code) DO NOTHING")
+        c.execute("SET LOCAL SESSION AUTHORIZATION huahai_admin_login")
+        login = "SELECT admin_rpc.ensure_member_shadow_account(%s,%s,'$argon2id$test') AS v"
+        restored = one(c, login, (fresh, phone_hash(fresh)))["v"]
+        by_old_phone = one(c, login, (phone, phone_hash(phone)))["v"]
+        c.execute("SET LOCAL SESSION AUTHORIZATION DEFAULT")
+        owner(c)
+        # 新号登录电脑成功，账号关联的仍是恢复的这个人（另建，不是已放出的旧账号）
+        assert restored is not None and restored != released
+        assert one(c, linked, (old,))["v"] == restored
+        # 旧号登录的是新的人自己的账号，不是恢复的人，也不是已放出的旧账号
+        assert by_old_phone not in (None, restored, released)
+        assert str(one(c, linked, (newcomer,))["v"]) == str(by_old_phone)
+        login_name = one(c, "SELECT login_name FROM iam.admin_users WHERE user_id=%s", (released,))["login_name"]
+        assert login_name.startswith("released_")
 
 
 def test_computer_change_phone_without_authenticator_syncs_farm_phone():

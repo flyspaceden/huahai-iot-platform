@@ -1,6 +1,7 @@
 // 人员页主流程（第四期）：添加人员（先查手机号）、已在本公司 / 已停用的人、场长只管本基地、通过申请带范围、解除微信、越界原因原样显示。
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient, FarmRequestError } from '../api/farm'
+import { rolesApi } from '../roles/roles.api'
 import { possibleDuplicates, type Member } from './api'
 import PeopleWorkspace from './PeopleWorkspace'
 import type { MemberAuthority, MemberItem } from './people.api'
@@ -70,6 +71,14 @@ it('超管添加人员：先查手机号，再带操作编号和范围添加；�
   expect(screen.getByRole('button', { name: '继续添加' })).toBeVisible()
   const table = screen.getByRole('table', { name: '人员名单' })
   await waitFor(() => expect(within(table).getByText('王小明').closest('tr')).toHaveAttribute('data-tone', 'ok'))
+})
+
+it('公司超管打开人员页：不请求平台专属的职责定义（只读农事侧），名单照常出来', async () => {
+  const platformRoles = vi.spyOn(rolesApi, 'roleDefinitions')
+  const calls = mount()
+  expect(await screen.findByRole('table', { name: '人员名单' })).toBeVisible()
+  await waitFor(() => expect(find(calls, '/role-definitions')).toBeDefined())
+  expect(platformRoles).not.toHaveBeenCalled()
 })
 
 it('手机号已在本公司：说明是谁、什么职责，并给 [改职责和塘]，不新增', async () => {

@@ -15,7 +15,7 @@ export interface AdjustTarget { membership_id: string; name: string; role_code: 
 export default function PermissionAdjustDrawer({ open, onClose, client, org, member, onSaved }: {
   open: boolean; onClose: () => void; client: FarmClient; org: string; member: AdjustTarget | null; onSaved?: (message: string) => void
 }) {
-  const { catalog } = useRoleCatalog(client)
+  const { catalog } = useRoleCatalog(client, { roles: false })
   const [data, setData] = useState<MemberAdjustments | null>(null)
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)

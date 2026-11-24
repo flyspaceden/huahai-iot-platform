@@ -39,7 +39,9 @@ export interface MemberAuthority {
   pending_count: number
 }
 export type PhoneOutcome = 'NEW' | 'SAME_PERSON' | 'ACTIVE_HERE' | 'STOPPED'
-export interface PhoneCheck { outcome: PhoneOutcome; display_name?: string; member?: MemberItem; stopped_here?: boolean; can_be_new_person?: boolean }
+export interface PhoneCheck { outcome: PhoneOutcome; display_name?: string; member?: MemberItem; stopped_here?: boolean; can_be_new_person?: boolean
+  /** 当前人能否选“是另一个人”（旧主人没在本公司待过时只有公司超管能选）；旧服务不返回时按 can_be_new_person。 */
+  new_person_allowed?: boolean }
 export interface AddResult { outcome: 'CREATED' | 'ADDED_EXISTING' | 'RESTORED' | 'NEW_PERSON'; member: MemberItem }
 export interface AddInput { display_name: string; phone: string; role_code: RoleCode; scope?: ScopeInput; if_stopped?: 'RESTORE' | 'NEW_PERSON' }
 
