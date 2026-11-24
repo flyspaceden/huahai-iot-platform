@@ -73,12 +73,14 @@ _ROWS: tuple[tuple[str, int, str, Tier, tuple[str, ...], tuple[str, ...]], ...] 
         ("iot.advice.read", "iot.knowledge.read", "iot.weather.read"),
         ("advice:read",),
     ),
+    # 看设备状态只看自己管的塘里的设备（按塘设备视图 = 能看这口塘的读数）；全公司设备清单（collection.read）
+    # 只随类别 10 / 11 的“做”项作为隐含读码带上（设备员、公司超管）。
     (
         "view_devices",
         1,
         "看设备状态",
         "d",
-        ("collection.read",),
+        ("iot.telemetry.read",),
         ("gateway:read", "sensor:read", "station:read"),
     ),
     ("view_stock", 1, "看仓库库存", "d", ("inventory.read",), ()),

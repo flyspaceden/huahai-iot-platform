@@ -396,6 +396,9 @@ def route_permission(path, method):
     if resource == "review-queue":
         return "records.review"
     if resource == "records":
+        if write and p[-1] == "corrections":
+            # 更正要“更正记录”，饲料核销要“饲料核销”：按请求内容在业务事务内核验（service.correction）。
+            return None
         return (
             "records." + ("correct" if p[-1] == "corrections" else "void" if p[-1] == "voids" else "review")
             if write

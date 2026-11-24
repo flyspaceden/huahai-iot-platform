@@ -710,6 +710,9 @@ iot.production_batches(batch_id,station_id,batch_code,species,start_date,initial
     response["cycle_id"] = primary["cycle_id"]
     if body.event_type in {"STOCK", "SUPPLEMENT"}:
         response["batch_id"] = batch_id
+    if reconcile:
+        # 回执里记下这是饲料核销：重放时按 inventory.reconcile 核验，不按“更正记录”的编辑口径
+        response["feed_reconcile"] = True
     return response
 
 

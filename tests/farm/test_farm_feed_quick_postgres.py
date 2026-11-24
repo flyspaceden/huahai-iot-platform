@@ -2,15 +2,21 @@
 
 from uuid import uuid4
 
+import psycopg
+from fastapi.testclient import TestClient
 from test_farm_postgres import (  # noqa: F401  复用专用库夹具
-    I,
     ORG_PATH,
+    PREFIX,
+    ROOT,
+    I,
     clients,
     command,
     database,
     post,
     stock,
 )
+
+from huahai_iot_farm import create_farm_app
 
 
 def unit_of(clients, s):
@@ -98,3 +104,82 @@ def test_reconcile_by_correction_moves_quantity_to_issue_without_double_count(cl
         200,
     )
     assert feed_kg(clients, u) == "20.000"
+
+
+def retire_member(user):
+    """用完把合成成员退回旧职责并离开（记录有外键引用，不删）：不给迁移 013 的回退检查留下新职责的人。"""
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
+        c.execute(
+            "UPDATE farm.company_memberships SET role_code='FARMER',status='LEFT' "
+            "WHERE organization_id=%s AND user_id=%s",
+            (I["organization_id"], user),
+        )
+
+
+def member_client(connect, tmp_path, role):
+    """新建一位全公司范围、只按职责默认算权限的成员（无个人调整），返回已进入公司的客户端与成员编号。"""
+    user = str(uuid4())
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
+        c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'职责用例')", (user,))
+        c.execute(
+            "INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) "
+            "VALUES(%s,%s,%s,'ALL_COMPANY')",
+            (I["organization_id"], user, role),
+        )
+    app = create_farm_app(
+        connect, private_storage_root=tmp_path, local_test_mode=True, local_profiles={"m": user}
+    )
+    client = TestClient(app)
+    for path, body in [("/auth/local-session", {"profile": "m"}),
+                       ("/auth/company-context", {"organization_id": I["organization_id"]})]:
+        token = client.post(PREFIX + path, json=body).json()["data"]["access_token"]
+        client.headers["Authorization"] = "Bearer " + token
+    return client, user
+
+
+def test_warehouse_keeper_reconciles_and_can_safely_retry(request, tmp_path):
+    farm_clients = request.getfixturevalue("clients")
+    s, _ = stock(farm_clients)
+    u = unit_of(farm_clients, s)
+    created, _ = quick_feed(farm_clients, s, "15")
+    issued = post(
+        farm_clients["farmer"],
+        "/inventory/documents",
+        command(
+            document_type="ISSUE",
+            occurred_at="2026-10-15T08:00:00+08:00",
+            lines=[{"lot_id": I["lot_id"], "quantity_kg": "50", "from_warehouse_id": I["base_warehouse_id"],
+                    "recipient_unit_id": u}],
+        ),
+    )
+    # 仓管员：有饲料核销，没有喂料与更正记录
+    keeper, keeper_id = member_client(request.getfixturevalue("database"), tmp_path, "WAREHOUSE")
+    try:
+        reconcile_and_retry(farm_clients, keeper, created, issued)
+    finally:
+        retire_member(keeper_id)
+
+
+def reconcile_and_retry(farm_clients, keeper, created, issued):
+    payload = keeper.get(ORG_PATH + f"/records/{created['record_id']}").json()["data"]["payload"]
+    payload.pop("feed_items")
+    payload["feeds"] = [
+        {
+            "issue_line_id": issued["line_ids"][0],
+            "source_binding_revision_id": issued["revision_id"],
+            "lot_id": I["lot_id"],
+            "quantity_kg": "15",
+        }
+    ]
+    body = command(expected_version=1, reason="饲料核销", production=payload)
+    first = post(keeper, f"/records/{created['record_id']}/corrections", body, 200)
+    assert first["replayed"] is False and first["feed_reconcile"] is True
+    again = post(keeper, f"/records/{created['record_id']}/corrections", body, 200)
+    assert again["replayed"] is True
+    # 只补来源，不能顺带改公斤数
+    payload["feeds"][0]["quantity_kg"] = "14"
+    changed = keeper.post(
+        ORG_PATH + f"/records/{created['record_id']}/corrections",
+        json=command(expected_version=2, reason="饲料核销", production=payload),
+    )
+    assert changed.status_code in {403, 409, 422}, changed.text

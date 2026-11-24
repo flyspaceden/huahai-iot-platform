@@ -5,11 +5,18 @@
 --                                          其余逐字不变（最高负责人照旧放行）。
 --   farm.alert_company_managers            原先只认个人调整里明确给了 iot.alerts.configure 的人，
 --                                          改为同上口径（个人调整优先，否则看职责默认），最高负责人照旧。
+--   farm.permission_items（013 镜像）    “看设备状态”（view_devices）的农事码由 collection.read（全公司设备清单）改为
+--                                          iot.telemetry.read（只看自己管的塘里的设备）；collection.read 只随类别 10 / 11
+--                                          的“做”项作为隐含读码带上。与 src/huahai_iot_farm/permission_items.py 同步；
+--                                          role_allows_farm 动态读镜像，职责默认（按项存）不用改。须在 013 之后执行。
 -- 函数属主、search_path、授权都不变（CREATE OR REPLACE 保留）。collection_pending_readings_page 的定义者是
 -- huahai_farm_iot_read_owner，补授它 farm.role_allows_farm 的 EXECUTE（013 只授了运行角色与后台定义者）。
 -- 依赖 013（farm.role_allows_farm）。不授 BYPASSRLS。可重复执行。
 -- 回退：sql/baseline/next/rollback/014_role_farm_down.sql（原样恢复两个函数体、收回补授；须先于 013 回退）
 BEGIN;
+
+UPDATE farm.permission_items SET farm_codes = ARRAY['iot.telemetry.read'], farm_implied = '{}'
+WHERE item_key = 'view_devices';
 
 GRANT EXECUTE ON FUNCTION farm.role_allows_farm(text, text) TO huahai_farm_iot_read_owner;
 

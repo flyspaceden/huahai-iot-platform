@@ -1,7 +1,16 @@
 -- 回退 014_role_farm：原样恢复 farm.collection_pending_readings_page 与 farm.alert_company_managers
 -- （函数体与 014 之前的库逐字一致；属主、search_path、授权未改动），收回补授给 huahai_farm_iot_read_owner 的
--- farm.role_allows_farm EXECUTE。须在回退 013 之前执行。可重复执行。
+-- farm.role_allows_farm EXECUTE，“看设备状态”镜像恢复为 013 的 collection.read。须在回退 013 之前执行。可重复执行。
 BEGIN;
+
+DO $$
+BEGIN
+  IF pg_catalog.to_regclass('farm.permission_items') IS NOT NULL THEN
+    UPDATE farm.permission_items SET farm_codes = ARRAY['collection.read'], farm_implied = '{}'
+    WHERE item_key = 'view_devices';
+  END IF;
+END
+$$;
 
 CREATE OR REPLACE FUNCTION farm.collection_pending_readings_page(sensor uuid, since_at timestamp with time zone, until_at timestamp with time zone, after_at timestamp with time zone, after_id text, page_size integer)
  RETURNS TABLE(history_at timestamp with time zone, history_id text, item jsonb)

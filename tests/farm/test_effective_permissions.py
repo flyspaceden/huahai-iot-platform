@@ -11,7 +11,8 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from huahai_iot_farm import member_lifecycle, pond_board
+from huahai_iot_farm import collection_repository as collection_repo
+from huahai_iot_farm import device_board, member_lifecycle, pond_board
 from huahai_iot_farm import models as m
 from huahai_iot_farm import permission_items as pi
 from huahai_iot_farm.effective_permissions import COMPANY_WIDE_MESSAGE, effective_farm_permissions
@@ -169,14 +170,68 @@ def test_postgres_sql_readers_use_role_defaults():
     with database() as c:
         manager, _ = add_member(c, "MANAGER", "SCOPED")
         farmer, _ = add_member(c, "FARMER", "SCOPED")
+        equipment, _ = add_member(c, "EQUIPMENT")
         as_member(c, manager)
         rows = c.execute("SELECT farm.alert_company_managers()").fetchall()
         managers = {row["alert_company_managers"] for row in rows}
         assert manager in managers and farmer not in managers
+        pending = (
+            "SELECT * FROM farm.collection_pending_readings_page("
+            "NULL,now()-interval '1 day',now(),NULL,NULL,10)"
+        )
+        # 设备员（类别 10 带全公司设备读）：权限这一关通过，落到“探头不存在”
+        as_member(c, equipment)
+        with pytest.raises(psycopg.errors.RaiseException, match="RESOURCE_NOT_FOUND"), c.transaction():
+            c.execute(pending)
+        # 养殖员只看自己塘里的设备，没有全公司设备读
         as_member(c, farmer)
-        # 职责默认给了看设备与读数：权限这一关通过，落到“探头不存在”
-        with pytest.raises(psycopg.errors.RaiseException, match="RESOURCE_NOT_FOUND"):
+        with pytest.raises(psycopg.errors.RaiseException, match="SCOPE_FORBIDDEN"), c.transaction():
+            c.execute(pending)
+
+
+def test_postgres_view_devices_stays_in_own_ponds(monkeypatch):
+    """看设备状态只看自己管的塘：养殖员（只管 A 塘）只看到 A 塘盒子、只能给它报修；设备员看全公司。"""
+    with database() as c:
+        deployed = {}
+        for unit in ("unit_a_id", "unit_b_id"):
+            gateway = str(uuid4())
+            deployed[gateway] = LOCAL_IDS[unit]
             c.execute(
-                "SELECT * FROM farm.collection_pending_readings_page("
-                "NULL,now()-interval '1 day',now(),NULL,NULL,10)"
+                "INSERT INTO iot.gateways(gateway_id,station_id,gateway_code,node_id,serial_no,auth_status) "
+                "VALUES(%s,%s,%s,%s,%s,'PENDING')",
+                (gateway, LOCAL_IDS["station_id"], "T-" + gateway, "n-" + gateway, "S-" + gateway),
             )
+        original = collection_repo.current
+
+        def current(tx, kind, identifier, when=None):
+            # 只替换“盒子当前装在哪口塘”（真实换塘登记链路太长）；范围判定仍走真实 tx.resource
+            if kind == "GATEWAY" and str(identifier) in deployed:
+                unit = deployed[str(identifier)]
+                return {"gateway_id": str(identifier), "unit_id": unit, "station_id": LOCAL_IDS["station_id"]}
+            return original(tx, kind, identifier, when)
+
+        monkeypatch.setattr(collection_repo, "current", current)
+        mine, other = list(deployed)
+        farmer, membership = add_member(c, "FARMER", "SCOPED")
+        c.execute(
+            "INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,granted_by) "
+            "VALUES(%s,%s,%s,%s)",
+            (ORG, membership, LOCAL_IDS["unit_a_id"], farmer),
+        )
+        equipment, _ = add_member(c, "EQUIPMENT")
+
+        def gateways(board):
+            items = board["items"]
+            return {i["device_id"] for i in items if i["kind"] == "GATEWAY" and i["device_id"] in deployed}
+
+        tx = as_member(c, farmer)
+        assert "collection.read" not in tx.permissions()
+        shown = device_board.devices(tx)
+        assert shown["scope"] == "PONDS" and gateways(shown) == {mine}
+        order = device_board.create_order_row(tx, "GATEWAY", mine, "盒子不亮灯", None)
+        assert str(order["unit_id"]) == LOCAL_IDS["unit_a_id"]
+        with pytest.raises(FarmError) as not_mine:
+            device_board.create_order_row(tx, "GATEWAY", other, "盒子不亮灯", None)
+        assert not_mine.value.status == 403 and not_mine.value.message == device_board.POND_ONLY
+        board = device_board.devices(as_member(c, equipment))
+        assert board["scope"] == "COMPANY" and gateways(board) == {mine, other}

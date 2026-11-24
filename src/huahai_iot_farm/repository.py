@@ -527,9 +527,17 @@ organization_id IS NOT DISTINCT FROM %s""",
                     "SELECT record_id FROM farm.command_records WHERE receipt_id=%s ORDER BY position",
                     (old["receipt_id"],),
                 )
+                # 饲料核销回执（仓管员）：按“饲料核销”核验并只要求能看这条记录，与首次提交同一口径
+                reconcile = route.startswith("correct:") and old["response"].get("feed_reconcile") is True
+                if route.startswith("correct:"):
+                    # 路由层不再预先要求“更正记录”（核销另有口径），重放在这里按原口径核验
+                    self.require("inventory.reconcile" if reconcile else "records.correct")
                 action = authorize_command_receipt(self, route, old['response'])
                 for record in linked:
-                    self.record(record["record_id"], edit=not route.startswith("review:") and action is None)
+                    self.record(
+                        record["record_id"],
+                        edit=not route.startswith("review:") and action is None and not reconcile,
+                    )
             if old["payload_hash"] not in {body_hash, legacy_hash}:
                 fail("COMMAND_PAYLOAD_CONFLICT", "相同命令编号包含不同内容", 409)
             return {**old["response"], "replayed": True}
