@@ -15,7 +15,8 @@ OTHER_ORG = LOCAL_IDS["other_organization_id"]
 def app_session(c, person, org=None):
     sid = uuid4()
     c.execute(
-        "INSERT INTO farm.app_sessions(session_id,user_id,organization_id,scope_kind,token_hash,family_id,expires_at) "
+        "INSERT INTO farm.app_sessions(session_id,user_id,organization_id,scope_kind,token_hash,family_id,"
+        "expires_at) "
         "VALUES(%s,%s,%s,%s,%s,%s,now()+interval '12 hours')",
         (sid, person, org, "COMPANY" if org else "IDENTITY",
          hashlib.sha256(uuid4().bytes).hexdigest(), uuid4()),
@@ -62,7 +63,8 @@ def test_member_still_active_elsewhere_only_loses_that_company():
         c.execute("INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) "
                   "VALUES(%s,%s,'EQUIPMENT','ALL_COMPANY')", (OTHER_ORG, person))
         account, _ = sms_login(c, phone)
-        here, there, identity = app_session(c, person, ORG), app_session(c, person, OTHER_ORG), app_session(c, person)
+        here, there = app_session(c, person, ORG), app_session(c, person, OTHER_ORG)
+        identity = app_session(c, person)
         stop(c, person, status="LEFT")
         assert revoked(c, "farm.app_sessions", "session_id", here)
         assert not revoked(c, "farm.app_sessions", "session_id", there)
@@ -74,6 +76,7 @@ def test_restoring_or_editing_an_active_member_revokes_nothing():
     with tx() as c:
         _, person, _ = member(c, "EQUIPMENT")
         company = app_session(c, person, ORG)
-        c.execute("UPDATE farm.company_memberships SET role_code='OBSERVER' WHERE organization_id=%s AND user_id=%s",
+        c.execute("UPDATE farm.company_memberships SET role_code='OBSERVER' "
+                  "WHERE organization_id=%s AND user_id=%s",
                   (ORG, person))
         assert not revoked(c, "farm.app_sessions", "session_id", company)

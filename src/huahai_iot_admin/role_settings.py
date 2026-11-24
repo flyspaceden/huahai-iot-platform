@@ -198,7 +198,8 @@ def install_role_settings_routes(
         require_platform(request, principal, "role.definitions.read")
         value = rpc("list_role_definitions")
         items = [
-            {**row, "item_keys": align_followers(row.get("item_keys") or [])} for row in value.get("items", [])
+            {**row, "item_keys": align_followers(row.get("item_keys") or [])}
+            for row in value.get("items", [])
         ]
         return success(request, {"items": items})
 
