@@ -357,3 +357,31 @@ def test_wxacode_image_when_generator_available(apps):
     qr = response.json()["data"]["qr"]
     assert qr["kind"] == "wxacode" and len(seen) == 1 and len(seen[0]) == 8
     assert base64.b64decode(qr["image_base64"]) == png
+
+
+def test_permanent_refusal_finishes_the_challenge(apps):
+    """确认后电脑账号不可用（403 QR_ACCOUNT_UNAVAILABLE）：挑战当下结束，之后再轮询是 EXPIRED，不再反复尝试建账号。"""
+    user_id, _ = person()
+    mini = miniapp(apps, user_id)
+    with browser(apps) as pc:  # 先正常扫一次，建出这个人的电脑账号
+        challenge_id, code = create(pc)
+        assert act(mini, code, "scan").status_code == 200 and act(mini, code, "confirm").status_code == 200
+        assert poll(pc, challenge_id).json()["data"]["status"] == "AUTHENTICATED"
+    with owner() as c:
+        c.execute(
+            "UPDATE iam.admin_users SET status='DISABLED' WHERE user_id="
+            "(SELECT linked_admin_user_id FROM farm.business_users WHERE user_id=%s)",
+            (user_id,),
+        )
+    with browser(apps) as pc:
+        challenge_id, code = create(pc)
+        assert act(mini, code, "scan").status_code == 200 and act(mini, code, "confirm").status_code == 200
+        refused = poll(pc, challenge_id)
+        assert refused.status_code == 403 and refused.json()["error"]["reason_code"] == "QR_ACCOUNT_UNAVAILABLE"
+        with owner() as c:
+            (status,) = c.execute(
+                "SELECT status FROM iam.qr_login_challenges WHERE challenge_id=%s", (challenge_id,)
+            ).fetchone()
+        assert status == "EXPIRED"
+        assert poll(pc, challenge_id).json()["data"] == {"status": "EXPIRED"}
+        assert not pc.cookies.get("__Host-huai_admin_session")

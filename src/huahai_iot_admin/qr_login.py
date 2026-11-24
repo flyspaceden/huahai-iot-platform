@@ -52,6 +52,9 @@ class PostgresQrLoginStore:
     def poll(self, challenge_id, browser_hash):
         return self.repo._rpc("SELECT admin_rpc.qr_login_poll(%s,%s)", (challenge_id, browser_hash))
 
+    def refuse(self, challenge_id, browser_hash):
+        return bool(self.repo._rpc("SELECT admin_rpc.qr_login_refuse(%s,%s)", (challenge_id, browser_hash)))
+
     def consume(self, challenge_id, browser_hash, admin_user_id):
         return bool(
             self.repo._rpc(
@@ -324,6 +327,8 @@ def install_qr_login_routes(
         except MetadataRepositoryError as exc:
             raise api_error(503, exc.reason_code, "扫码登录暂时不可用，请稍后重试。") from exc
         if user is None:
+            # 永久拒绝：挑战当下结束，之后再轮询只得到 EXPIRED，不再反复尝试建账号
+            rpc(active.refuse, challenge, browser)
             record_event(
                 request,
                 action="auth.qr.login",

@@ -5,6 +5,7 @@ DROP FUNCTION IF EXISTS farm.qr_login_cancel(text);
 DROP FUNCTION IF EXISTS farm.qr_login_confirm(text);
 DROP FUNCTION IF EXISTS farm.qr_login_scan(text);
 DROP FUNCTION IF EXISTS iam.qr_login_live(text);
+DROP FUNCTION IF EXISTS admin_rpc.qr_login_refuse(uuid, text);
 DROP FUNCTION IF EXISTS admin_rpc.qr_login_consume(uuid, text, uuid);
 DROP FUNCTION IF EXISTS admin_rpc.qr_login_poll(uuid, text);
 DROP FUNCTION IF EXISTS admin_rpc.qr_login_create(text, text);

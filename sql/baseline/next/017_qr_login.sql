@@ -11,6 +11,7 @@
 --                                                             CONFIRMED 时返回确认人的手机号 / 关联账号，供签发电脑会话
 --     admin_rpc.qr_login_consume(challenge_id, browser_hash, admin_user_id)
 --                                                             CONFIRMED 且未过期 → CONSUMED（只成功一次）
+--     admin_rpc.qr_login_refuse(challenge_id, browser_hash)  确认人的电脑账号不可用 → CONFIRMED 改 EXPIRED
 --   小程序（huahai_farm_runtime，当前人 = farm.actor()）：
 --     farm.qr_login_scan(code) / farm.qr_login_confirm(code) / farm.qr_login_cancel(code)
 --       当前人须在用、手机号已验证、至少一家在用成员关系，否则 QR_NOT_ALLOWED；
@@ -157,6 +158,24 @@ $$;
 ALTER FUNCTION admin_rpc.qr_login_consume(uuid, text, uuid) OWNER TO huahai_admin_rpc_owner;
 REVOKE ALL ON FUNCTION admin_rpc.qr_login_consume(uuid, text, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION admin_rpc.qr_login_consume(uuid, text, uuid) TO huahai_admin_login;
+
+-- 确认人的电脑账号不可用（永久拒绝）：CONFIRMED → EXPIRED，之后轮询不再反复尝试建账号
+CREATE OR REPLACE FUNCTION admin_rpc.qr_login_refuse(p_challenge_id uuid, p_browser_hash text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+  IF session_user <> 'huahai_admin_login' THEN
+    RAISE EXCEPTION 'HUAI_REASON:AUTH_DATABASE_CALLER_FORBIDDEN';
+  END IF;
+  UPDATE iam.qr_login_challenges q SET status = 'EXPIRED', finished_at = now()
+  WHERE q.challenge_id = p_challenge_id AND q.browser_hash = p_browser_hash AND q.status = 'CONFIRMED';
+  RETURN FOUND;
+END
+$$;
+ALTER FUNCTION admin_rpc.qr_login_refuse(uuid, text) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.qr_login_refuse(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.qr_login_refuse(uuid, text) TO huahai_admin_login;
 
 -- ── 小程序端（只授 huahai_farm_runtime，当前人 = farm.actor()） ─────────────────────────────
 -- 按短码锁住未结束的挑战；已过期的顺手标 EXPIRED 并当作没有
