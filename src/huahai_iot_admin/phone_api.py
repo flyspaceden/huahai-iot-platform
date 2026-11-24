@@ -28,6 +28,8 @@ class PhoneVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     challenge_id: str = Field(min_length=20, max_length=128)
     code: str = Field(pattern=r"^[0-9]{6}$")
+    # 登录时页面带上同一个手机号（与验证码摘要核对一致才用）：还没有短信账号的在用成员据此按需建账号。
+    phone: str | None = Field(default=None, min_length=7, max_length=32)
 
 
 class PhoneMfaRequest(BaseModel):
@@ -198,6 +200,14 @@ def install_phone_routes(
             now=clock(),
             purpose="LOGIN",
         )
+        if payload.phone and active.user_for_phone_hash(proof["phone_hash"]) is None:
+            # 在用成员第一次用手机号登录电脑：不需要管理员操作，按需建成员影子账号（只认验证码证明过的手机号）
+            try:
+                proven = active.otp.phone_hash(payload.phone) == proof["phone_hash"]
+            except PhoneAuthError:
+                proven = False
+            if proven:
+                call(active.ensure_member_account, payload.phone)
         result = call(active.begin, proof["phone_hash"], binding, proof_id=proof["proof_id"])
         token = result["token"]
         state = call(active.status, token, binding)

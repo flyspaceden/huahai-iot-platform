@@ -32,9 +32,11 @@ export default function PhoneLogin({ onDone, onPassword }: { onDone: (u: Authent
     if (r.status === 'MFA_REQUIRED') { setPhase('sms'); setCode(''); setError(NEEDS_PASSWORD); return }
     setPhase('onboarding'); setStatus(r); setCode('')
   }
+  // 发验证码与验证时带同一手机号：还没有电脑账号的在用成员第一次登录时由服务端按需开通（改手机号会清空验证码）
+  const fullPhone = () => phone.startsWith('+') ? phone : `+86${phone}`
   const requestCode = () => void run(async () => {
     sessionCoordinator.bumpEpoch()
-    const r = await request<Result>('/auth/sms/challenges', { method: 'POST', body: JSON.stringify({ phone: phone.startsWith('+') ? phone : `+86${phone}`, purpose: 'LOGIN' }) })
+    const r = await request<Result>('/auth/sms/challenges', { method: 'POST', body: JSON.stringify({ phone: fullPhone(), purpose: 'LOGIN' }) })
     setChallenge(r.challenge_id || '')
     setNotice('验证码已发送。如未收到，请联系管理员确认手机号已添加。')
   })
@@ -48,7 +50,7 @@ export default function PhoneLogin({ onDone, onPassword }: { onDone: (u: Authent
         <Button disabled={busy} onClick={() => void run(async () => { setStatus(await request<Result>('/auth/phone-onboarding/status')) })}>刷新开通状态</Button>
         <Button variant="primary" disabled={busy} onClick={() => void run(async () => { await complete(await request<Result>('/auth/phone-onboarding/complete', { method: 'POST', body: '{}' })) })}>开通完成，进入</Button>
       </div>
-    </> : <form onSubmit={e => { e.preventDefault(); void run(async () => { await complete(await request<Result>('/auth/sms/verify', { method: 'POST', body: JSON.stringify({ challenge_id: challenge, code }) })) }) }}>
+    </> : <form onSubmit={e => { e.preventDefault(); void run(async () => { await complete(await request<Result>('/auth/sms/verify', { method: 'POST', body: JSON.stringify({ challenge_id: challenge, code, phone: fullPhone() }) })) }) }}>
       <div className="phone-login__phone">
         <TextField label="手机号（中国大陆 +86）" type="tel" inputMode="numeric" autoComplete="tel" value={phone} onChange={e => { setPhone(e.target.value); setChallenge('') }} />
         <Button disabled={busy || !phone.trim()} onClick={requestCode}>获取短信验证码</Button>

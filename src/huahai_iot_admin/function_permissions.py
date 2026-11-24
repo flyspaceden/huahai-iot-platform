@@ -1121,7 +1121,10 @@ class FunctionPermissionService:
         return {**result, "organization_permissions": [dict(result)]}
 
     def _project(self, user, state, surface="BACKEND"):
-        allowed = set() if state.get("inherit_role_permissions") is False else baseline(user)
+        # 成员影子账号（SQL 015 iam.farm_member_grants）：grants 已是按职责 + 个人调整派生的全部后台码，
+        # 不再叠加旧角色基线与“加盒子/加探头”兼容映射，与 SQL iam.function_override 同一结果。
+        derived = bool(state.get("role_derived"))
+        allowed = set() if derived or state.get("inherit_role_permissions") is False else baseline(user)
         org = state.get("organization_id")
         owner = (
             bool(state.get("is_company_permission_owner"))
@@ -1141,7 +1144,7 @@ class FunctionPermissionService:
         allowed.difference_update(g["permission_code"] for g in grants if not g["allowed"])
         explicit = {g["permission_code"] for g in grants}
         for code, legacy in CREATE_COMPATIBILITY.items():
-            if code not in explicit and state.get("inherit_role_permissions") is not False:
+            if code not in explicit and not derived and state.get("inherit_role_permissions") is not False:
                 if legacy in allowed:
                     allowed.add(code)
                 else:

@@ -9,7 +9,7 @@ from typing import Any
 
 from .iam_management import effective_user
 from .models import SystemRole, UserStatus
-from .phone_auth import PhoneAuthError
+from .phone_auth import PhoneAuthError, normalize_phone
 from .security import hash_admin_password, matching_totp_counter
 
 
@@ -24,6 +24,16 @@ class PhoneIamService:
     def user_for_phone_hash(self, phone_hash):
         """手机号 + 密码登录：按手机号摘要找短信账号（以手机号身份为准）；找不到返回 None。"""
         return self.store.user_for_phone_hash(phone_hash)
+
+    def ensure_member_account(self, phone):
+        """手机号还没有短信账号时（短信登录 / 手机号 + 密码登录前调用）：这个人在某公司是在用成员 →
+        按需建成员影子账号（初始密码随机、谁也不知道，本人短信登录后可自行设置），返回账号编号；
+        不是在用成员、或当前存储不支持（内存演示）→ None，与改动前一样不能登录。"""
+        ensure = getattr(self.store, "ensure_member_shadow_account", None)
+        if ensure is None:
+            return None
+        phone = normalize_phone(phone)
+        return ensure(phone, self.otp.phone_hash(phone), hash_admin_password(secrets.token_urlsafe(32)))
 
     def _call(self, op, **payload):
         result = self.store.identity(op, payload)
@@ -227,6 +237,14 @@ class PostgresPhoneIdentityStore:
 
     def user_for_phone_hash(self, phone_hash):
         return self.repo._user(self.repo._rpc("SELECT admin_rpc.find_user_by_phone_hash(%s)", (phone_hash,)))
+
+    def ensure_member_shadow_account(self, phone, phone_hash, password_hash):
+        value = self.repo._rpc(
+            "SELECT admin_rpc.ensure_member_shadow_account(%s,%s,%s)",
+            (phone, phone_hash, password_hash),
+            write=True,
+        )
+        return None if value is None else str(value)
 
     def enroll(self, credential, secret):
         if self.envelope is None:
