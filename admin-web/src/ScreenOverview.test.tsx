@@ -17,12 +17,12 @@ function protectedRead(path:string){if(path.startsWith('/screens?'))return Promi
 function pondRead(path:string){const base=path.split('/')[2],c=catalogs.get(base);if(!c)return Promise.reject(new Error('SCREEN_NOT_FOUND'));if(path.endsWith('/ponds'))return Promise.resolve(c);if(path.includes('pond-critical-alerts'))return Promise.resolve({...pondCritical(new URLSearchParams(path.split('?')[1]).get('exclude_unit_id')??''),...c,items:[],has_more:false,excluded_unit_id:new URLSearchParams(path.split('?')[1]).get('exclude_unit_id'),module_status:'NO_DATA'});if(path.includes('/documents?'))return Promise.resolve({...c,unit_id:path.split('/')[4],read_only:true,items:[],has_more:false,next_cursor:null});if(path.includes('/snapshot'))return Promise.resolve(snapshots.get(base));if(path.includes('/series?'))return Promise.resolve({...c,unit_id:c.items[0].unit_id,items:[],aggregated:false,module_status:'OK',aggregation_method:'LAST_OBSERVATION_PER_BUCKET',sampling:'LAST_OBSERVATION_PER_BUCKET'});return Promise.reject(new Error('unexpected pond read '+path))}
 function show(){return render(<PermissionContext.Provider value={access}><ScreenWorkspace user={owner} onLogout={vi.fn()}/></PermissionContext.Provider>)}
 async function choose(base=pondIds.base){await waitFor(()=>expect(screen.getByLabelText('选择塘口').querySelector('option[value="'+catalogs.get(base)!.items[0].unit_id+'"]')).not.toBeNull());fireEvent.change(screen.getByLabelText('选择塘口'),{target:{value:catalogs.get(base)!.items[0].unit_id}});await act(async()=>{})}
-const openSensing=()=>{if(!screen.queryByRole('group',{name:'八类感知能力'}))fireEvent.click(screen.getByRole('button',{name:'基地感知能力'}))}
-const sensingButton=(name:string)=>{openSensing();return within(screen.getByRole('group',{name:'八类感知能力'})).getByRole('button',{name:new RegExp('^'+name)})}
+const openSensing=()=>{if(!screen.queryByRole('group',{name:'十类感知能力'}))fireEvent.click(screen.getByRole('button',{name:'基地感知能力'}))}
+const sensingButton=(name:string)=>{openSensing();return within(screen.getByRole('group',{name:'十类感知能力'})).getByRole('button',{name:new RegExp('^'+name)})}
 it('本塘读取失败时结束感知加载，不把错误一直显示为读取中或保留旧数据',async()=>{
  http.request.mockImplementation(path=>String(path).includes('/snapshot')?Promise.reject(new Error('ADMIN_NETWORK_UNAVAILABLE')):pondRead(path))
  show();await choose();openSensing()
- await waitFor(()=>expect(screen.getByRole('group',{name:'八类感知能力'})).toHaveAttribute('aria-busy','false'))
+ await waitFor(()=>expect(screen.getByRole('group',{name:'十类感知能力'})).toHaveAttribute('aria-busy','false'))
  expect(sensingButton('水体')).toHaveTextContent('读取暂不可用')
  expect(screen.queryByText('6.25 mg/L')).not.toBeInTheDocument()
  expect(screen.queryByText(/保留本基地上次确认/)).not.toBeInTheDocument()

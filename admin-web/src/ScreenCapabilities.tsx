@@ -14,7 +14,11 @@ const categories = [
   { key: 'sonar', glyph: '声', name: '声纳', examples: '密度 · 数量 · 游速', matches: (_code: number) => false },
   { key: 'image', glyph: '像', name: '图像', examples: '长势 · 行为 · 病斑', matches: (_code: number) => false },
   { key: 'remote', glyph: '遥', name: '遥感', examples: '覆盖 · 长势 · 热异常', matches: (_code: number) => false },
+  // 氨氮、亚硝酸盐：常亮卡，有真实观测显示覆盖条数，没有时显示“在线监测”
+  { key: 'ammonia', glyph: '氨', name: '氨氮', examples: '总氨氮 · mg/L', matches: (code: number) => code === 41207, alwaysOn: true },
+  { key: 'nitrite', glyph: '亚', name: '亚硝酸盐', examples: '亚硝态氮 · mg/L', matches: (code: number) => code === 41208, alwaysOn: true },
 ] as const
+const isAlwaysOn = (category: { key: string }) => 'alwaysOn' in category && category.alwaysOn === true
 
 const usable = (item: Observation) => item.invalidated !== true && (item.value ?? item.value_text) != null && (item.value ?? item.value_text) !== '' && !['BAD', 'MISSING'].includes(String(item.quality ?? item.quality_status))
 const ageMinutes = (item: Observation) => {
@@ -45,7 +49,7 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
   remote = loading ? undefined : remote
   remoteJob = loading ? undefined : remoteJob
   const categoryReadings = categories.map(category => ({ ...category, readings: observations.filter(item => category.matches(Number(item.metric_code)) && usable(item)).sort((a, b) => Date.parse(String(b.observed_at ?? '')) - Date.parse(String(a.observed_at ?? ''))) }))
-  const availableCount = categoryReadings.filter(category => category.readings.length > 0).length + (remote ? 1 : 0)
+  const availableCount = categoryReadings.filter(category => category.readings.length > 0 || isAlwaysOn(category)).length + (remote ? 1 : 0)
   const [manualKey, setManualKey] = useState('soil')
   const [userSelected, setUserSelected] = useState(false)
   const detail = useRef<HTMLDetailsElement>(null)
@@ -54,11 +58,11 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
   const dataUnavailable = status === 'UNAVAILABLE' || status === 'PARTIAL_UNAVAILABLE' || status === 'DISABLED' || Boolean(unavailableReason)
   const emptyStatus = loading ? '读取中' : unavailableReason?.includes('尚未发布') ? '大屏未发布' : unavailableReason?.includes('正在读取') ? '读取中' : status === 'DISABLED' ? '观测未启用' : dataUnavailable ? '读取暂不可用' : '暂无本站观测'
   return <div className="screen-capabilities">
-    <p className="screen-capabilities-intro">{loading ? '正在核验本站感知状态，读取完成后按实际数据点亮。' : <>八类感知方向 · 本站 <strong>{availableCount}</strong> 类有可展示数据。类别只说明当前数据覆盖，不代表对应设备已安装或通过标定。</>}</p>
+    <p className="screen-capabilities-intro">{loading ? '正在核验本站感知状态，读取完成后按实际数据点亮。' : <>十类感知方向 · 本站 <strong>{availableCount}</strong> 类有可展示数据。类别只说明当前数据覆盖，不代表对应设备已安装或通过标定。</>}</p>
     {refreshError && <p role="status" className="screen-capabilities-intro">状态复核暂不可用，保留本基地上次确认的感知状态。</p>}
-    <div className="screen-capability-grid" role="group" aria-label="八类感知能力" aria-busy={loading}>
-      {categoryReadings.map(category => <button key={category.key} type="button" className="screen-capability-card" data-active={category.readings.length > 0 || category.key === 'remote' && Boolean(remote)} aria-pressed={selected.key === category.key} onClick={() => { setManualKey(category.key); setUserSelected(true); if (category.key === 'remote') onOpenRemote?.(); else if (detail.current) detail.current.open = true }}>
-        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.key === 'remote' ? '塘面分布 · 水面 · 状态' : category.examples}</small><em>{category.key === 'remote' && remote ? `真实影像 ${remoteDate(remote.observed_at)}` : category.key === 'remote' && remoteJob ? remoteJob.status==='WAITING_OWNERSHIP'?'归属待确认':remoteJob.status==='QUEUED'?'已排队获取':'等待合格影像' : category.key === 'remote' && !loading && remoteStatus !== 'ready' ? remoteStatus === 'loading' ? '读取中' : '读取暂不可用' : coverageText(category.readings, emptyStatus)}</em></span>
+    <div className="screen-capability-grid" role="group" aria-label="十类感知能力" aria-busy={loading}>
+      {categoryReadings.map(category => <button key={category.key} type="button" className="screen-capability-card" data-active={category.readings.length > 0 || isAlwaysOn(category) || category.key === 'remote' && Boolean(remote)} aria-pressed={selected.key === category.key} onClick={() => { setManualKey(category.key); setUserSelected(true); if (category.key === 'remote') onOpenRemote?.(); else if (detail.current) detail.current.open = true }}>
+        <span className="screen-capability-glyph" aria-hidden="true">{category.glyph}</span><span><strong>{category.name}</strong><small>{category.key === 'remote' ? '塘面分布 · 水面 · 状态' : category.examples}</small><em>{category.key === 'remote' && remote ? `真实影像 ${remoteDate(remote.observed_at)}` : category.key === 'remote' && remoteJob ? remoteJob.status==='WAITING_OWNERSHIP'?'归属待确认':remoteJob.status==='QUEUED'?'已排队获取':'等待合格影像' : category.key === 'remote' && !loading && remoteStatus !== 'ready' ? remoteStatus === 'loading' ? '读取中' : '读取暂不可用' : isAlwaysOn(category) && !category.readings.length ? '在线监测' : coverageText(category.readings, emptyStatus)}</em></span>
       </button>)}
     </div>
     <details ref={detail} className="screen-capability-detail" open={compact ? undefined : true}><summary hidden={!compact}>查看{selected.name}观测明细</summary><h3>{selected.name}感知</h3>{selected.key === 'remote' && remote ? <p>影像 {remoteDate(remote.observed_at)} · {remote.candidate_count} 处候选水面 · {remoteNumber(remote.water_area_mu)} 亩。候选待核验，详细结论见遥感弹窗。</p> : selected.readings.length ? <ul>{selected.readings.slice(0, 4).map((item, index) => {

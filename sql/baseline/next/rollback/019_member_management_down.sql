@@ -2,6 +2,7 @@
 -- 申请的基地列（连同外键与索引）、收回补充授权；认领记录的结果检查收窄回 CLAIM / REBIND / MERGE（NOT VALID，
 -- 已写的 RETIRE / UNBIND 行保留，记录表只追加不可删）。
 -- 不回退已发生的数据：已添加 / 恢复的人员与成员关系、清掉的号码与微信绑定、换过的手机号与电脑登录名都保留；
+-- 让号时解除的旧电脑账号关联也不恢复（旧账号已是 released_…、不能登录；原关联留在 RETIRE 记录的 moved_admin_user_id）；
 -- 加入申请上已选的基地随列删除（申请本身保留）。可重复执行。
 BEGIN;
 
@@ -195,6 +196,7 @@ DROP FUNCTION IF EXISTS farm.release_person_phone(uuid, uuid, text);
 DROP FUNCTION IF EXISTS admin_rpc.release_shadow_phone(uuid);
 DROP FUNCTION IF EXISTS farm.person_fully_stopped(uuid);
 DROP FUNCTION IF EXISTS farm.current_actor_can_manage_members();
+DROP FUNCTION IF EXISTS farm.current_actor_is_platform_super_admin();
 
 -- 010 原文
 CREATE OR REPLACE FUNCTION admin_rpc.phone_identity(op text, p jsonb) RETURNS jsonb

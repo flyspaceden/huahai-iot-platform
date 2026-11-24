@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict, deque
+from threading import Lock
+from time import monotonic
+
 from psycopg.errors import RaiseException
 from psycopg.types.json import Jsonb
 
@@ -37,6 +41,10 @@ SQL_ERRORS = {
         409,
     ),
     "PHONE_BELONGS_TO_OTHER": ("PHONE_BELONGS_TO_OTHER", "这个手机号已属于另一位用户，请换一个手机号", 409),
+    # 用户决定 5：解绑微信作用于整个人，他还在别的公司在用时只有平台超管能解绑
+    "PERSON_ACTIVE_ELSEWHERE": ("PERSON_ACTIVE_ELSEWHERE", "这个人还在其他公司，请联系平台处理", 409),
+    # 用户决定 6：号码的旧主人从没在本公司待过，只有公司超管能选“是另一个人”
+    "NEW_PERSON_SUPER_ADMIN_ONLY": ("NEW_PERSON_SUPER_ADMIN_ONLY", "请联系公司超级管理员添加", 403),
 }
 
 
@@ -195,19 +203,45 @@ def clear_overrides(tx, member):
 
 
 # ── F4 ──────────────────────────────────────────────────────────────────────────
+# 查手机号限频（单进程内，按当前人）：每分钟 30 次，防止借“添加人员”批量探号
+PHONE_CHECK_LIMIT, PHONE_CHECK_WINDOW = 30, 60.0
+_phone_checks: OrderedDict[str, deque] = OrderedDict()
+_phone_checks_lock = Lock()
+
+
+def limit_phone_checks(actor):
+    key, now = str(actor), monotonic()
+    with _phone_checks_lock:
+        recent = _phone_checks.setdefault(key, deque())
+        while recent and now - recent[0] >= PHONE_CHECK_WINDOW:
+            recent.popleft()
+        if len(recent) >= PHONE_CHECK_LIMIT:
+            fail("PHONE_CHECK_TOO_FREQUENT", "查手机号太频繁了，请一分钟后再试", 429)
+        recent.append(now)
+        _phone_checks.move_to_end(key)
+        while len(_phone_checks) > 1024:
+            _phone_checks.popitem(last=False)
+
+
 def phone_check(tx, body):
     gate.require_manager(tx)
+    limit_phone_checks(tx.actor)
     phone = normalize_phone(body.phone)
     judged = sql(tx, "SELECT farm.member_phone_check(%s) AS v", (phone,))["v"]
     outcome = judged["outcome"]
     result = {"outcome": outcome}
-    if outcome in {"ACTIVE_HERE", "STOPPED"}:
+    if outcome in {"ACTIVE_HERE", "STOPPED"} and judged.get("display_name"):
+        # 只有在本公司有（过）成员关系的人才带姓名（SQL 已按此返回）
         result["display_name"] = judged["display_name"]
         if judged.get("membership_id") and visible_to(tx, judged["membership_id"]):
             result["member"] = item(tx, judged["membership_id"])
     if outcome == "STOPPED":
         result["stopped_here"] = bool(judged["stopped_here"])
         result["can_be_new_person"] = bool(judged["can_be_new_person"])
+        # 当前人能不能选“是另一个人”：旧主人从没在本公司待过时只有公司超管 / 平台超管能选（用户决定 6，SQL 同样拦）
+        result["new_person_allowed"] = result["can_be_new_person"] and (
+            bool(judged.get("membership_id")) or gate.authority(tx).is_super
+        )
     return result
 
 
@@ -218,19 +252,24 @@ def add(tx, body):
     def apply():
         resolved = gate.check_assignment(tx, body.role_code, body.scope)
         phone = normalize_phone(body.phone)
+        # 与 019 / 011 号码写入同一把手机号锁，且同 011 先手机号后公司：判定到写入之间号码归属不会变
+        # （加锁可重入，SQL 里再取不冲突）
+        member_lifecycle.lock_phone(tx, phone)
         member_lifecycle.lock_company(tx)
         judged = sql(tx, "SELECT farm.member_phone_check(%s) AS v", (phone,))["v"]
         if judged["outcome"] == "ACTIVE_HERE":
             role = ROLE_NAMES.get(judged.get("role_code"), "")
             fail("PHONE_ACTIVE_HERE", f"这个手机号已在本公司：{judged['display_name']}、{role}", 409)
         if judged["outcome"] == "STOPPED" and body.if_stopped is None:
-            fail(
-                "PHONE_STOPPED_CHOICE_REQUIRED",
-                f"这个手机号是已停用的 {judged['display_name']}，请选择恢复他，或者是另一个人",
-                409,
+            who = (
+                f"这个手机号是已停用的 {judged['display_name']}"
+                if judged.get("display_name")
+                else "这个手机号以前在别的公司用过"
             )
+            fail("PHONE_STOPPED_CHOICE_REQUIRED", f"{who}，请选择恢复他，或者是另一个人", 409)
         if judged["outcome"] == "STOPPED" and judged.get("membership_id"):
             # 本公司停用的人（恢复他，或清掉他的号码给新的人）：场长也只能处理本基地的人
+            member_lifecycle.lock_person(tx, judged["user_id"])  # 加锁顺序：手机号 → 公司 → 人 → 成员关系
             target = tx.one(
                 "SELECT * FROM farm.company_memberships "
                 "WHERE organization_id=%s AND membership_id=%s FOR UPDATE",
@@ -243,6 +282,10 @@ def add(tx, body):
             (body.display_name, phone, body.role_code, resolved["scope_mode"], body.if_stopped),
         )["v"]
         membership_id = added["membership_id"]
+        gated = judged.get("membership_id") if judged["outcome"] == "STOPPED" else None
+        if added["outcome"] == "RESTORED" and gated and str(membership_id) != str(gated):
+            # 恢复的必须是上面闸门查过的那条成员关系
+            fail("VERSION_CONFLICT", "这个手机号的情况刚有变化，请重新查一次手机号", 409)
         gate.clear(tx, membership_id)
         if added["outcome"] == "RESTORED":
             member = tx.one(

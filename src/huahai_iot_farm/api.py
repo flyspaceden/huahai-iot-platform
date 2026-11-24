@@ -799,6 +799,8 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
                 if body.decision == "APPROVED":
                     # 申请人在本公司已有（停用的）成员关系：恢复前同样过闸门——场长只能恢复本基地的人
                     # （对方不是场长 / 超管、没有旧后台账号、原范围全在本基地）；通过后范围行由 scope 整体替换
+                    # 加锁顺序：公司 → 人 → 成员关系（申请人还不是本公司成员时看不到他，approve 写入后再锁）
+                    member_lifecycle.lock_person(tx, row["user_id"])
                     existing = tx.one(
                         "SELECT * FROM farm.company_memberships "
                         "WHERE organization_id=%s AND user_id=%s FOR UPDATE",
