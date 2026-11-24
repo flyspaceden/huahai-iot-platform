@@ -8,7 +8,8 @@
 - GET  /role-definitions/{role_code}/events   修改记录（?limit=20；只平台超管）
 平台超管在这里先判一次，数据库函数（迁移 016）按本事务会话再判一次。
 职责默认的唯一来源是 farm.role_default_items：农事侧每个事务读它，改了对所有公司立即生效。
-跟随项（背后的码被另一项包含，如“查看接入消息与拒绝”跟随“看读数和曲线”）在保存前按所跟随的项对齐。
+跟随项（背后的码被另一项包含，如“查看接入消息与拒绝”跟随“看读数和曲线”）在保存前按所跟随的项对齐；
+读出的默认项同样按所跟随的项补齐，增加 / 收回与修改记录里不单列跟随项（它不是独立的改动）。
 """
 
 from __future__ import annotations
@@ -71,6 +72,24 @@ def catalog() -> dict[str, Any]:
         "categories": [{"id": cid, "name": name, "icon": icon} for cid, name, icon in CATEGORIES],
         "items": items,
     }
+
+
+_FOLLOWER_LABELS = {item.label for item in ITEMS if item.key in FOLLOWS}
+
+
+def align_followers(keys) -> list[str]:
+    wanted = set(keys)
+    for follower, leader in FOLLOWS.items():
+        if leader in wanted:
+            wanted.add(follower)
+        else:
+            wanted.discard(follower)
+    return sort_keys(wanted)
+
+
+def without_followers(values, labels: bool = False) -> list[str]:
+    hidden = _FOLLOWER_LABELS if labels else FOLLOWS.keys()
+    return [value for value in values or [] if value not in hidden]
 
 
 def normalize_items(keys: list[str], api_error) -> list[str]:
@@ -166,8 +185,8 @@ def install_role_settings_routes(
     def change_result(value: dict[str, Any]) -> dict[str, Any]:
         return {
             **value,
-            "added": sort_keys(value.get("added") or []),
-            "removed": sort_keys(value.get("removed") or []),
+            "added": sort_keys(without_followers(value.get("added"))),
+            "removed": sort_keys(without_followers(value.get("removed"))),
         }
 
     @app.get(f"{PREFIX}/permission-items")
@@ -179,7 +198,7 @@ def install_role_settings_routes(
         require_platform(request, principal, "role.definitions.read")
         value = rpc("list_role_definitions")
         items = [
-            {**row, "item_keys": sort_keys(row.get("item_keys") or [])} for row in value.get("items", [])
+            {**row, "item_keys": align_followers(row.get("item_keys") or [])} for row in value.get("items", [])
         ]
         return success(request, {"items": items})
 
@@ -219,4 +238,10 @@ def install_role_settings_routes(
         principal=authenticated_dependency,
     ):
         require_platform(request, principal, "role.definitions.read")
-        return success(request, rpc("role_default_events", role(role_code), limit=limit))
+        value = rpc("role_default_events", role(role_code), limit=limit)
+        items = [
+            {**row, "added": without_followers(row.get("added"), labels=True),
+             "removed": without_followers(row.get("removed"), labels=True)}
+            for row in value.get("items", [])
+        ]
+        return success(request, {**value, "items": items})

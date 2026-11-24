@@ -162,6 +162,29 @@ def test_platform_update_needs_key_replays_same_command_and_aligns_followers():
     assert "ingest_messages" in a["item_keys"] and a["item_keys"][0] == "view_readings"
 
 
+def test_follower_items_never_show_as_separate_changes():
+    """F2：初值缺跟随项时，第一次保存会把“查看接入消息与拒绝”一并对齐；它不能单独出现在增加 / 收回与修改记录里，
+    列表里的默认项也按所跟随的项补齐（卡片计数不因第一次保存多跳一项）。"""
+    client, repo = build()
+    repo.list_role_definitions = lambda: {"items": [{
+        "role_code": "FARMER", "name": "养殖员", "editable": True, "version": 1,
+        "item_keys": ["feed", "view_readings"], "people_count": 1, "company_count": 1}]}
+    repo.update_role_defaults = lambda role_code, **kwargs: {
+        "version": 2, "added": ["ingest_messages", "supplement"], "removed": ["ingest_messages"],
+        "people_count": 1, "company_count": 1}
+    repo.role_default_events = lambda role_code, *, limit: {"items": [{
+        "at": "2026-11-24T08:00:00Z", "actor_name": "平台",
+        "added": ["查看接入消息与拒绝", "补苗"], "removed": ["查看接入消息与拒绝"]}]}
+    with client:
+        csrf = login(client, "platform")
+        listed = client.get(P + "/role-definitions").json()["data"]["items"][0]["item_keys"]
+        assert sorted(listed) == ["feed", "ingest_messages", "view_readings"]
+        saved = put(client, csrf, BODY).json()["data"]
+        assert saved["added"] == ["supplement"] and saved["removed"] == []
+        event = client.get(P + "/role-definitions/FARMER/events").json()["data"]["items"][0]
+        assert event["added"] == ["补苗"] and event["removed"] == []
+
+
 # ── 迁移 016 的数据库函数 ─────────────────────────────────────────────────────
 
 ROOT = Path(__file__).resolve().parents[2]
