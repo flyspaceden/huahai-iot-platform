@@ -141,8 +141,9 @@ export default function AddPersonDrawer({ mode, onClose, client, org, authority,
               <p>{known ? `这个手机号是已停用的 ${known}` : '这个手机号以前在别的公司用过'}</p>
               <div className="people-callout__actions">
                 <Button size="sm" variant="primary" loading={busy} onClick={() => void submit('RESTORE')}>{known ? `恢复${known}` : '恢复原来的人'}</Button>
-                {check.can_be_new_person !== false && <Button size="sm" disabled={busy} onClick={() => setConfirmNew(true)}>是另一个人</Button>}
+                {(check.new_person_allowed ?? check.can_be_new_person !== false) && <Button size="sm" disabled={busy} onClick={() => setConfirmNew(true)}>是另一个人</Button>}
               </div>
+              {check.can_be_new_person && check.new_person_allowed === false && <p>如果是另一个人，请联系公司超级管理员添加</p>}
             </div>
           )}
           <RolePicker value={role} onChange={next => { setRole(next); setErrors(e => ({ ...e, role: undefined })) }} catalog={catalog} roles={roles} allowed={allowedRoles} disabled={busy} />

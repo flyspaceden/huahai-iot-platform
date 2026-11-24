@@ -238,6 +238,10 @@ def phone_check(tx, body):
     if outcome == "STOPPED":
         result["stopped_here"] = bool(judged["stopped_here"])
         result["can_be_new_person"] = bool(judged["can_be_new_person"])
+        # 当前人能不能选“是另一个人”：旧主人从没在本公司待过时只有公司超管 / 平台超管能选（用户决定 6，SQL 同样拦）
+        result["new_person_allowed"] = result["can_be_new_person"] and (
+            bool(judged.get("membership_id")) or gate.authority(tx).is_super
+        )
     return result
 
 

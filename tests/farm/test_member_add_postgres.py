@@ -152,6 +152,10 @@ def test_phone_check_hides_name_of_person_from_other_company(scene):  # noqa: F8
     left_elsewhere(phone, "别家老赵")
     judged = check(boss, s, phone)
     assert judged["outcome"] == "STOPPED" and "display_name" not in judged and "member" not in judged
+    # 旧主人没在本公司待过：公司超管能选“是另一个人”，场长不能（用户决定 6）
+    s.person("东平场长", "MANAGER", phone=new_phone(), scopes=[("station", s.ids.east)])
+    assert judged["new_person_allowed"] is True
+    assert check(s.client("东平场长"), s, phone)["new_person_allowed"] is False
     refused = add(boss, s, phone)
     assert error(refused, 409) == "PHONE_STOPPED_CHOICE_REQUIRED"
     message = refused.json()["error"]["message"]
