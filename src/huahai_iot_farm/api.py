@@ -433,13 +433,16 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
 
     @router.get("/me")
     def me(request: Request):
-        return run(
-            request,
-            None,
-            lambda tx: tx.one(
-                "SELECT user_id,display_name,version FROM farm.business_users WHERE user_id=%s", (tx.actor,)
-            ),
-        )
+        def get(tx):
+            row = tx.one(
+                "SELECT user_id,display_name,version,phone FROM farm.business_users WHERE user_id=%s",
+                (tx.actor,),
+            )
+            if row:
+                row["phone_masked"] = phone_binding.mask(row.pop("phone"))  # 小程序“我的账号”显示
+            return row
+
+        return run(request, None, get)
 
     @router.get("/me/phone")
     def me_phone(request: Request):
@@ -1076,8 +1079,13 @@ status='ACTIVE'""",
     def directory(request: Request, organization_id: UUID):
         def get(tx):
             tx.admin()
+            # updated_by_name：公司设置页“这个设置刚被 xx 改过”（读不到改动人时为 null，页面显示“别人”）
             return tx.one(
-                "SELECT * FROM farm.company_directory_settings WHERE organization_id=%s", (tx.org,)
+                """SELECT d.*,nullif(nullif(btrim(u.display_name),''),'新用户') AS updated_by_name
+                FROM farm.company_directory_settings d
+                LEFT JOIN farm.business_users u ON u.user_id=d.updated_by
+                WHERE d.organization_id=%s""",
+                (tx.org,),
             ) or {
                 "organization_id": tx.org,
                 "public_join_enabled": False,
