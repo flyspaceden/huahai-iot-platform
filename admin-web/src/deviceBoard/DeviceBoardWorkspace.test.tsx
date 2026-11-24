@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { canSyncConfig, deviceName, deviceTitle, isUncertain } from './api'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient, FarmRequestError } from '../api/farm'
 import DeviceBoardWorkspace from './DeviceBoardWorkspace'
 import type { ReactElement } from 'react'
@@ -48,17 +48,16 @@ afterEach(() => vi.restoreAllMocks())
 
 it('有问题的设备排在前面，并显示概况', async () => {
   mount()
-  const rows = await screen.findAllByRole('listitem')
+  const rows = within(await screen.findByRole('list', { name: '设备列表' })).getAllByRole('group')
   expect(rows[0]).toHaveTextContent('2号盒')
   expect(within(rows[0]).getByText('离线')).toBeInTheDocument()
-  // 概况改为数字指标块：标签“离线”，大数字 1
-  expect(within(screen.getByRole('group', { name: '离线' })).getByText('1')).toBeInTheDocument()
+  // 概况是可点的状态卡：“离线 1”
+  expect(screen.getByRole('button', { name: '离线 1' })).toHaveAttribute('aria-pressed', 'false')
 })
 
 it('报修只需写一句哪里不对', async () => {
   const calls = mount()
-  const rows = await screen.findAllByRole('listitem')
-  fireEvent.click(within(rows[0]).getByRole('button', { name: '报修' }))
+  fireEvent.click(within(await screen.findByRole('group', { name: '盒子 · 2号盒' })).getByRole('button', { name: '报修' }))
   fireEvent.click(screen.getByRole('button', { name: '保存' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('请写一句哪里不对')
   fireEvent.change(screen.getByLabelText('哪里不对'), { target: { value: '盒子不亮灯' } })
@@ -194,15 +193,14 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
 
   it('盒子行“加探头”带上这台盒子；没有探头的盒子行上提示；探头从未收到数据时“查看为什么没数据”', async () => {
     mountBoard([device({}), device({ device_id: 'g2', gateway_id: 'g2', name: '2号盒' }), sensor({ data_status: 'NO_DATA', data_status_label: '从未收到数据', address: 2, bus_id: 'rs485-1' })])
-    const rows = within(await screen.findByRole('list', { name: '设备列表' })).getAllByRole('listitem')
-    const box2 = rows.find(li => li.textContent?.includes('2号盒'))!
+    const box2 = await screen.findByRole('group', { name: '盒子 · 2号盒' })
     expect(box2).toHaveTextContent('还没有探头')
-    const box1 = rows.find(li => li.textContent?.includes('1号盒'))!
+    const box1 = screen.getByRole('group', { name: '盒子 · 1号盒' })
     expect(box1).not.toHaveTextContent('还没有探头')
     fireEvent.click(within(box1).getByRole('button', { name: /^加探头：/ }))
     expect(await screen.findByText('预设：probes·s1·u1·g1')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '返回设备中心' }))
-    const probeRow = within(await screen.findByRole('list', { name: '设备列表' })).getAllByRole('listitem').find(li => li.textContent?.includes('溶氧探头'))!
+    const probeRow = await screen.findByRole('group', { name: '探头 · 溶氧探头' })
     fireEvent.click(within(probeRow).getByRole('button', { name: /^查看为什么没数据：/ }))
     expect(await screen.findByText('预设：check·s1·u1·g1')).toBeInTheDocument()
     expect(screen.getByText('看这只探头：rs485-1·地址2·溶氧探头')).toBeInTheDocument()
@@ -224,7 +222,7 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
       if (method === 'POST' && path.endsWith('/imports')) return { receipt_id: 'r' }
       return undefined
     })
-    const probeRow = within(await screen.findByRole('list', { name: '设备列表' })).getAllByRole('listitem').find(li => li.textContent?.includes('溶氧探头'))!
+    const probeRow = await screen.findByRole('group', { name: '探头 · 溶氧探头' })
     fireEvent.click(within(probeRow).getByRole('button', { name: /^换塘：/ }))
     const dialog = await screen.findByRole('dialog', { name: /换塘/ })
     const unitSelect = await within(dialog).findByLabelText(/^换到哪口塘/)
@@ -656,5 +654,82 @@ describe('盒子拆回 / 报废', () => {
     expect(within(row).queryByRole('menuitem', { name: '拆回' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByLabelText('显示已报废（2）'))
     await waitFor(() => expect(calls.some(([path]) => path.endsWith('/device-board?include_scrapped=true'))).toBe(true))
+  })
+})
+
+describe('筛选与按盒子归组', () => {
+  const probe = (over: Record<string, unknown>) => device({ kind: 'SENSOR', kind_label: '探头', can_move: false, ...over })
+  const items = [
+    device({ device_id: 'g2', gateway_id: 'g2', name: '2号盒', unit_id: 'u2', unit_name: '2号塘', data_status: 'OFFLINE', data_status_label: '离线' }),
+    probe({ device_id: 's1', gateway_id: 'g1', name: '溶氧探头 · 地址3', address: 3, data_status: 'OFFLINE', data_status_label: '离线' }),
+    device({}),
+    probe({ device_id: 's2', gateway_id: 'g1', name: '气象站 · 地址6', address: 6 }),
+    device({ device_id: 'g3', gateway_id: 'g3', name: '3号盒', station_id: 's2', unit_id: 'u3', unit_name: '3号塘' }),
+    device({ device_id: 'g4', gateway_id: 'g4', name: '备用盒', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装' }),
+    device({ device_id: 'g5', gateway_id: 'g5', name: '旧盒', station_id: null, installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装' }),
+  ]
+  function mountFilters(search = '') {
+    window.history.replaceState(null, '', '/?workspace=devices' + search)
+    vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
+      if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '华海' }], has_more: false, next_cursor: null }
+      if (path.endsWith('/bootstrap')) return { member: { permissions: ['collection.read', 'collection.deploy'] }, units: [], stations: [{ station_id: 's1', name: '永兴基地' }, { station_id: 's2', name: '河口' }] }
+      if (path.endsWith('/device-board')) return { ...board, items }
+      return { items: [] }
+    })
+    vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+    render(<DeviceBoardWorkspace />)
+    return screen.findByRole('list', { name: '设备列表' })
+  }
+  const headings = () => screen.queryAllByRole('heading', { level: 2 }).map(h => h.textContent)
+  const rowNames = () => within(screen.getByRole('list', { name: '设备列表' })).getAllByRole('group').map(g => g.getAttribute('aria-label'))
+  afterEach(() => window.history.replaceState(null, '', '/'))
+
+  it('探头归到所在盒子下，卡片按塘口分组；未安装的按基地归组，没有基地的归“未分配基地”', async () => {
+    await mountFilters()
+    expect(headings()).toEqual(['永兴基地 · 2号塘', '永兴基地 · 1号塘', '河口 · 3号塘', '永兴基地 · 未安装', '未分配基地'])
+    const probes = screen.getByRole('list', { name: '盒子 · 1号盒上的探头' })
+    expect(within(probes).getAllByRole('group').map(g => g.getAttribute('aria-label'))).toEqual(['探头 · 溶氧探头 · 地址3', '探头 · 气象站 · 地址6'])
+  })
+
+  it('先选基地再选塘口：只显示那里的设备，状态卡数字跟着变，写进地址栏', async () => {
+    await mountFilters()
+    expect(screen.getByLabelText('塘口')).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('基地'), { target: { value: 's1' } })
+    expect(headings()).toEqual(['2号塘', '1号塘', '未安装'])
+    expect(screen.getByRole('button', { name: '正常 2' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('塘口'), { target: { value: 'u2' } })
+    expect(rowNames()).toEqual(['盒子 · 2号盒'])
+    expect(screen.getByRole('button', { name: '离线 1' })).toBeInTheDocument()
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toMatchObject({ device_station: 's1', device_pond: 'u2' })
+  })
+
+  it('点状态卡只看这个状态：命中探头时仍显示所在盒子、卡内只列命中的探头；再点取消；刷新后从地址栏恢复', async () => {
+    await mountFilters()
+    fireEvent.click(screen.getByRole('button', { name: '离线 2' }))
+    expect(screen.getByRole('button', { name: '离线 2' })).toHaveAttribute('aria-pressed', 'true')
+    expect(rowNames()).toEqual(['盒子 · 2号盒', '盒子 · 1号盒', '探头 · 溶氧探头 · 地址3'])
+    expect(new URLSearchParams(window.location.search).get('device_status')).toBe('OFFLINE')
+    fireEvent.click(screen.getByRole('button', { name: '离线 2' }))
+    expect(rowNames()).toHaveLength(7)
+    cleanup()
+    await mountFilters('&device_status=NOT_INSTALLED')
+    expect(rowNames()).toEqual(['盒子 · 备用盒', '盒子 · 旧盒'])
+  })
+
+  it('类型只看探头：只列有探头的盒子卡和它的探头', async () => {
+    await mountFilters()
+    fireEvent.click(screen.getByRole('radio', { name: '探头' }))
+    expect(rowNames()).toEqual(['盒子 · 1号盒', '探头 · 溶氧探头 · 地址3', '探头 · 气象站 · 地址6'])
+  })
+
+  it('搜索按名称 / 型号 / 地址模糊匹配；没有结果时给“清除筛选”', async () => {
+    await mountFilters()
+    fireEvent.change(screen.getByLabelText('搜索'), { target: { value: '地址 6' } })
+    expect(rowNames()).toEqual(['盒子 · 1号盒', '探头 · 气象站 · 地址6'])
+    fireEvent.change(screen.getByLabelText('搜索'), { target: { value: '没有这个' } })
+    expect(screen.getByText('没有符合条件的设备')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+    expect(await screen.findByRole('list', { name: '设备列表' })).toBeInTheDocument()
+    expect(screen.getByLabelText('搜索')).toHaveValue('')
   })
 })

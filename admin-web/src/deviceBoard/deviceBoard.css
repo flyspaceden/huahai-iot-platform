@@ -59,3 +59,37 @@
 .device-rows .board-row[data-retired="SCRAPPED"] { opacity: .72; }
 /* 报废不可恢复的醒目提示 */
 .device-retire__warn { margin: 0; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-left: 3px solid var(--crit); border-radius: var(--r-6); background: var(--crit-weak); color: var(--crit-ink); line-height: var(--lh-body); overflow-wrap: anywhere; }
+
+/* 状态卡：可点的数字卡（只看这个状态，再点取消），选中时描边 */
+/* 后台外壳给 button 的全局居中（styles.css）这里不要：标签、数字与原指标块一样左对齐 */
+.device-status { align-items: stretch; justify-content: flex-start; width: 100%; margin: 0; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.device-status:hover { border-color: var(--line-strong); }
+.device-status[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-weak); box-shadow: inset 0 0 0 1px var(--accent); }
+.device-status:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* 筛选：手机宽度下收成一个“筛选”按钮，点开再显示 */
+.device-filters { display: grid; gap: var(--sp-8); min-width: 0; }
+.device-filters__toggle { display: none; }
+@media (max-width: 640px) {
+  .device-filters__toggle { display: inline-flex; justify-self: start; }
+  .device-filters:not([data-open]) .device-filters__fields { display: none; }
+}
+
+/* 按塘口分组；每个盒子一张卡，卡内是它的探头（缩进一级） */
+.device-group { display: grid; gap: var(--sp-8); min-width: 0; }
+.device-group__title { margin: var(--sp-8) 0 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.device-cards, .device-card__probes { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.device-cards { gap: var(--sp-8); }
+.device-cards > li, .device-card__probes > li { min-width: 0; }
+.device-card { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); }
+.device-card .board-row { border: 0; border-radius: 0; background: transparent; }
+.device-card > .board-row { border-radius: var(--r-10) var(--r-10) 0 0; }
+.device-card > .board-row:only-child { border-radius: var(--r-10); }
+.device-card__probes { border-top: 1px solid var(--line); }
+.device-card__probes > li + li { border-top: 1px solid var(--line); }
+.device-card__probes > li:last-child > .board-row { border-radius: 0 0 var(--r-10) var(--r-10); }
+.device-card__probes .board-row { padding-left: calc(var(--sp-16) + var(--sp-24)); }
+.device-row--orphan .board-row__title { color: var(--muted); }
+@media (max-width: 640px) {
+  .device-card__probes .board-row { padding-left: calc(var(--sp-16) + var(--sp-12)); }
+}
