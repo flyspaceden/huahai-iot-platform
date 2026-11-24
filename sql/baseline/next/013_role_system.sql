@@ -94,7 +94,7 @@ INSERT INTO farm.permission_items(item_key, category, label, tier, farm_codes, b
   ('view_records', 1, '看养殖记录', 'd', ARRAY['production.read','photos.read']::text[], ARRAY['batch:read']::text[], '{}'::text[], '{}'::text[]),
   ('view_reports', 1, '看报告和检测资料', 'd', ARRAY['report_standards.read']::text[], ARRAY['inspection:read']::text[], '{}'::text[], '{}'::text[]),
   ('view_advice', 1, '看建议、知识库和天气', 'd', ARRAY['iot.advice.read','iot.knowledge.read','iot.weather.read']::text[], ARRAY['advice:read']::text[], '{}'::text[], '{}'::text[]),
-  ('view_devices', 1, '看设备状态', 'd', ARRAY['collection.read']::text[], ARRAY['gateway:read','sensor:read','station:read']::text[], '{}'::text[], '{}'::text[]),
+  ('view_devices', 1, '看设备状态', 'd', ARRAY['iot.telemetry.read']::text[], ARRAY['gateway:read','sensor:read','station:read']::text[], '{}'::text[], '{}'::text[]),
   ('view_stock', 1, '看仓库库存', 'd', ARRAY['inventory.read']::text[], '{}'::text[], '{}'::text[], '{}'::text[]),
   ('feed', 2, '喂料', 'd', ARRAY['production.feed']::text[], '{}'::text[], ARRAY['production.read']::text[], '{}'::text[]),
   ('mortality', 2, '记死鱼', 'd', ARRAY['production.mortality']::text[], '{}'::text[], ARRAY['production.read']::text[], '{}'::text[]),
