@@ -225,6 +225,9 @@ export interface AdminSnapshotOptions {
   signal?: AbortSignal
 }
 
+/** 最近登录记录（GET /me/logins）。 */
+export interface LoginRecord { id: string; occurredAt: string; method: 'QR' | 'SMS' | 'PASSWORD'; deviceLabel: string; ipMasked: string; isNewDevice: boolean; isCurrent: boolean; active: boolean }
+
 export interface AdminAdapter {
   readonly mode: 'demo' | 'api'
   login(input: { loginName: string; password: string }): Promise<{ mfaRequired: boolean; user?: AuthenticatedUser }>
@@ -238,6 +241,10 @@ export interface AdminAdapter {
   verifyMfaRecovery(code: string): Promise<AuthenticatedUser>
   changePassword(input: { currentPassword: string; newPassword: string }): Promise<void>
   clearLocalSession(): void
+  /** 我的账号：最近 30 天的登录记录。 */
+  listLogins(signal?: AbortSignal): Promise<LoginRecord[]>
+  /** 我的账号：退出除当前这台以外的其他电脑，返回退出的个数。 */
+  revokeOtherSessions(): Promise<number>
   read<T = unknown>(path: string, signal?: AbortSignal): Promise<T>
   readPage<T = unknown>(path: string, signal?: AbortSignal): Promise<{data: T; nextCursor: string | null}>
   mutate<T = unknown>(path: string, method: 'POST' | 'PATCH' | 'PUT', payload: Record<string, unknown>, options?: { version?: number; idempotencyKey?: string }): Promise<T>

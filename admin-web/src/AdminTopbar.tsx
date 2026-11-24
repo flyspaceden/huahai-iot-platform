@@ -3,9 +3,9 @@
 import { useEffect, useId, useState } from 'react'
 import type React from 'react'
 import { adminApi } from './api'
-import PhoneChange from './PhoneChange'
 import PasswordInput from './PasswordInput'
 import { Button, Dialog, FormRow, ToastProvider } from './design'
+import MyAccount from './account/MyAccount'
 import SetPasswordDialog from './account/SetPasswordDialog'
 import { readPasswordSettable } from './organizations/companyOpening.api'
 import { uiError } from './uiError'
@@ -95,6 +95,7 @@ export default function AdminTopbar({ user, context, platformAdmin, holdPrevious
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [settingPassword, setSettingPassword] = useState(false)
   const [toastHost, setToastHost] = useState(false)
+  const [accountOpen, setAccountOpen] = useState(false)
   const online = adminApi.mode === 'api'
   const [settable, setSettable] = useState(passwordSettable === true)
   // 短信开通的账号（/me 的 password_settable）显示“设置登录密码”，不需要旧密码；读不到就按原样显示“修改密码”
@@ -121,13 +122,14 @@ export default function AdminTopbar({ user, context, platformAdmin, holdPrevious
         : <span className="context-name context-name--pending" aria-busy={loading || undefined}>{loading ? '正在读取公司…' : ''}</span>}</div>
       <div className="user-menu">
         <span className="user-name" title={user.displayName}>{user.displayName}</span>
-        {online && <PhoneChange />}
-        {online && (settable
-          ? <Button variant="text" type="button" onClick={() => { setToastHost(true); setSettingPassword(true) }}>设置登录密码</Button>
-          : <Button variant="text" type="button" onClick={() => setPasswordOpen(true)}>修改密码</Button>)}
+        {online && <Button variant="text" type="button" onClick={() => setAccountOpen(true)}>我的账号</Button>}
         <Button variant="text" type="button" onClick={() => { void onLogout().catch(reason => onNotice?.(`退出失败：${uiError(reason, '退出未完成，请重试。')}`)) }}>退出</Button>
       </div>
     </header>
+    {online && <Dialog open={accountOpen} onClose={() => setAccountOpen(false)} title="我的账号" size="md">
+      <MyAccount name={user.displayName} platformAdmin={platformAdmin} passwordSettable={settable}
+        onPassword={() => { if (settable) { setToastHost(true); setSettingPassword(true) } else setPasswordOpen(true) }} />
+    </Dialog>}
     <PasswordChangeDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} onChanged={onPasswordChanged} />
     {/* 轻提示容器只在用过“设置登录密码”后才挂上（对话框关掉后提示仍要显示），平时不在页面里多放一个提示区 */}
     {toastHost && <ToastProvider><SetPasswordDialog open={settingPassword} onClose={() => setSettingPassword(false)} /></ToastProvider>}
