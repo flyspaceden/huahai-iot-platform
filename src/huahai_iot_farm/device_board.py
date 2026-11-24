@@ -14,7 +14,6 @@ import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import psycopg
 
 from . import collection_repository as collection_repo
 from . import collection_service as collection
@@ -82,7 +81,7 @@ def template_model_names(tx, template_ids, cache):
                     r["template_id"]: clean_model_name(r["model_name"])
                     for r in tx.all("SELECT * FROM farm.sensor_template_model_names(%s::text[])", (missing,))
                 }
-        except psycopg.Error:
+        except Exception:  # 型号名只是展示：任何错误都按“没查到”处理
             pass
         for t in missing:
             cache[t] = found.get(t)
