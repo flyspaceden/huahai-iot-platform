@@ -148,13 +148,22 @@ def effective_photo(row):
     return row
 
 
-# 更正 / 撤销别人记录的权限（范围另由 tx.resource 核验）；调用方另要求本次动作的具体码。
-OTHERS_RECORD_CODES = frozenset({"records.correct", "records.void", "photos.correct", "photos.void"})
+def others_edit_codes(record_kind, action):
+    """改别人的记录要的码（按记录类与动作；范围另由 tx.resource 核验）：
+    照片看 photos.*，其他记录看 records.*。
+    action 为 "correct" / "void"；不知道具体动作时（True）任一即可，调用方另要求本次动作的码。"""
+    family = "photos" if record_kind == "PHOTO" else "records"
+    actions = (action,) if action in {"correct", "void"} else ("correct", "void")
+    return {f"{family}.{name}" for name in actions}
 
 
-def can_edit_others_records(tx):
-    # 不再有“公司指定复核负责人”：在自己范围内有更正 / 撤销权限即可处理别人的记录。
-    return bool(tx.permissions() & OTHERS_RECORD_CODES)
+def receipt_edit_action(route):
+    """回执重放时由路由键推出原动作（更正 / 撤销），推不出时为 True。"""
+    if route.startswith(("correct:", "photo-correct:")):
+        return "correct"
+    if route.startswith("void:"):
+        return "void"
+    return True
 
 
 def can_review_records(tx):
@@ -540,7 +549,9 @@ organization_id IS NOT DISTINCT FROM %s""",
                 for record in linked:
                     self.record(
                         record["record_id"],
-                        edit=not route.startswith("review:") and action is None and not reconcile,
+                        edit=receipt_edit_action(route)
+                        if not route.startswith("review:") and action is None and not reconcile
+                        else False,
                     )
             if old["payload_hash"] not in {body_hash, legacy_hash}:
                 fail("COMMAND_PAYLOAD_CONFLICT", "相同命令编号包含不同内容", 409)
@@ -792,7 +803,8 @@ AND b.record_id=%s"""
         if (
             edit
             and str(row["original_author_id"]) != str(self.actor)
-            and not can_edit_others_records(self)
+            # 不再有“公司指定复核负责人”：在自己范围内有这一类记录的更正 / 撤销权限即可处理别人的记录
+            and not self.permissions() & others_edit_codes(row["record_kind"], edit)
         ):
             fail("SCOPE_FORBIDDEN", "没有更正或撤销他人记录的权限", 403)
         if row["record_kind"] == "PHOTO":

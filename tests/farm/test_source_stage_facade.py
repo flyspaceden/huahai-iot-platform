@@ -223,10 +223,9 @@ def test_company_standard_right_never_grants_stage_write_author_or_pond_scope(tx
         s.save_stage_changes(tx, UNIT, body(tx))
     tx.codes = {s.SPECIES_PERMISSION}
     tx.author = uuid4()
-    assert not s.stage_read(tx, UNIT)["permissions"]["can_manage_species"]
-    with pytest.raises(FarmError) as denied:
-        s.save_stage_changes(tx, UNIT, body(tx))
-    assert denied.value.code == "SCOPE_FORBIDDEN" and tx.versions == []
+    # 第三期起不再有指定复核负责人：有“改提醒设置”就能改别人提交的设置（塘范围仍照下面核验）
+    assert s.stage_read(tx, UNIT)["permissions"]["can_manage_species"]
+    assert tx.versions == []
     tx.author = ACTOR
     with pytest.raises(FarmError) as outside:
         s.save_stage_changes(tx, uuid4(), body(tx))

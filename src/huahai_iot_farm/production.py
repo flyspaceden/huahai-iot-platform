@@ -749,7 +749,8 @@ upload_state='VERIFIED'""",
     )
     if not asset:
         fail("DEPENDENCY_NOT_READY", "附件尚未完成校验", 409)
-    if str(asset["uploaded_by"]) != str(tx.actor) and "records.correct" not in tx.permissions():
+    # 别人的文件只有最高负责人能引用（保持原限制，不按更正权限放开，免得跨范围引用他人私有文件）
+    if str(asset["uploaded_by"]) != str(tx.actor) and not tx.is_company_permission_owner():
         fail("SCOPE_FORBIDDEN", "不能凭文件编号引用他人私有文件", 403)
     return asset
 

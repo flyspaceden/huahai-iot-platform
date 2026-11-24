@@ -746,7 +746,7 @@ reviewed_at DESC""",
             # 饲料核销走“饲料核销”权限（仓管员），只补来源不改内容；其他更正照旧要“更正记录”。
             reconcile = production.is_feed_reconcile(tx, record_id, body)
             tx.require("inventory.reconcile" if reconcile else "records.correct")
-            old = tx.record(record_id, True, not reconcile)
+            old = tx.record(record_id, True, False if reconcile else "correct")
             if old["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS", "COMPANY_ALERT_RULE", "ALERT_BASELINE", "ALERT_WEATHER_SOURCE"}:
                 fail("VALIDATION_FAILED", "请在鱼种标准或塘内保护设置页更正，原版本会保留", 422)
             if old["current_version"] != body.expected_version:
@@ -767,7 +767,7 @@ reviewed_at DESC""",
 
     def void(self, tx, record_id, body: m.Void):
         def apply():
-            old = tx.record(record_id, True, True)
+            old = tx.record(record_id, True, "void")
             if old["record_kind"] in {"SPECIES_ALERT_STANDARDS", "POND_SPECIES_ALERTS", "COMPANY_ALERT_RULE", "ALERT_BASELINE", "ALERT_WEATHER_SOURCE"}:
                 fail("VALIDATION_FAILED", "请在鱼种设置页停用保护项或更正标准，不永久删除配置历史", 422)
             tx.require("photos.void" if old["record_kind"] == "PHOTO" else "records.void")

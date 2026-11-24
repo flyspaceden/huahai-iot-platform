@@ -651,7 +651,7 @@ def create_photo(tx, body: m.PhotoCreate):
 def correct_photo(tx, photo_id, body: m.PhotoCorrection):
     def apply():
         photo = tx.photo(photo_id)
-        old = tx.record(photo["record_id"], True, True)
+        old = tx.record(photo["record_id"], True, "correct")  # 别人的照片要 photos.correct
         if old["current_version"] != body.expected_version:
             fail("VERSION_CONFLICT", "照片内容已有新版", 409)
         if old["operation"] == "VOID":

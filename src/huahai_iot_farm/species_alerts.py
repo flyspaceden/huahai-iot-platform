@@ -28,6 +28,7 @@ from .stage_timeline import (
 
 STANDARD_PERMISSION = "iot.alerts.standard_configure"
 SPECIES_PERMISSION = "iot.alerts.species_configure"
+SPECIES_EDIT_MESSAGE = "仅提交者或有改提醒设置权限的人可更正该设置"
 KINDS = {"SPECIES_ALERT_STANDARDS": STANDARD_PERMISSION, "POND_SPECIES_ALERTS": SPECIES_PERMISSION}
 
 
@@ -164,12 +165,9 @@ def metric_options():
 
 
 def _may_edit(tx, row):
-    if (
-        not row
-        or not row.get("record_id")
-        or tx.is_company_permission_owner()
-        or tx.membership()["is_reviewer"]
-    ):
+    """更正塘内保护设置：提交者本人，或在范围内有“改提醒设置”（iot.alerts.species_configure）的人；最高负责人始终可以。
+    范围由调用方先按塘核验（tx.resource）。不再有“公司指定复核负责人”。"""
+    if not row or not row.get("record_id") or permitted(tx, SPECIES_PERMISSION):
         return True
     record = tx.one(
         "SELECT original_author_id FROM farm.business_records WHERE organization_id=%s AND record_id=%s",
@@ -232,10 +230,9 @@ def _revision(tx, kind, before, body, *, station_id=None):
         kind != "SPECIES_ALERT_STANDARDS"
         and old
         and str(old["original_author_id"]) != str(tx.actor)
-        and not tx.membership()["is_reviewer"]
-        and not tx.is_company_permission_owner()
+        and not permitted(tx, SPECIES_PERMISSION)
     ):
-        fail("SCOPE_FORBIDDEN", "仅提交者或公司指定负责人可更正该设置", 403)
+        fail("SCOPE_FORBIDDEN", SPECIES_EDIT_MESSAGE, 403)
     record_id, revision = tx.new_revision(
         kind,
         datetime.now(UTC),
@@ -813,7 +810,7 @@ def save_stage_changes(tx, unit_id, body):
         if not before or before["version"] != body.expected_version:
             fail("VERSION_CONFLICT", "保护来源已有新版本，请保留输入后重新读取", 409)
         if not _may_edit(tx, before):
-            fail("SCOPE_FORBIDDEN", "仅提交者或公司指定负责人可更正该设置", 403)
+            fail("SCOPE_FORBIDDEN", SPECIES_EDIT_MESSAGE, 403)
         entries = {str(entry["entry_id"]): entry for entry in before["entries"]}
         existing = _stage_rows(tx, unit_id)
         by_change = {str(row["change_id"]): row for row in existing}

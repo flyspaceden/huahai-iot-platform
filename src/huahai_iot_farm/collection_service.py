@@ -39,7 +39,7 @@ def authorize_receipt(tx, response, route_key):
         fail("SCOPE_FORBIDDEN", "未知采集命令动作", 403)
     repo.authorize(tx, action, write=True)
     row = repo.change(tx, response.get("change_id"), latest=False)
-    repo.change_scope(tx, row, edit=action in {"correct", "void"})
+    repo.change_scope(tx, row, edit=action if action in {"correct", "void"} else False)
 
 
 def _command(tx, route, body, callback):
@@ -1091,7 +1091,7 @@ def transfer(tx, sensor_id, body: m.SensorTransfer):
 def correct(tx, identifier, body: m.ChangeCorrection):
     repo.authorize(tx, "correct", write=True)
     old = repo.change(tx, identifier, latest=False)
-    repo.change_scope(tx, old, edit=True)
+    repo.change_scope(tx, old, edit="correct")
     if old["operation"] == "VOID" or old["change_kind"] not in {"DEPLOY", "REGISTER", "TRANSFER"}:
         fail("VALIDATION_FAILED", "这项登记不能更正", 422)
     resources = repo.change_resources(old)
@@ -1260,7 +1260,7 @@ def correct(tx, identifier, body: m.ChangeCorrection):
 def void(tx, identifier, body: m.ChangeVoid):
     repo.authorize(tx, "void", write=True)
     old = repo.change(tx, identifier, latest=False)
-    repo.change_scope(tx, old, edit=True)
+    repo.change_scope(tx, old, edit="void")
     if old["operation"] == "VOID" or old["change_kind"] not in {"DEPLOY", "REGISTER", "TRANSFER"}:
         fail("VALIDATION_FAILED", "这项登记不能撤销", 422)
     return _command(

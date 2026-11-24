@@ -12,7 +12,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from huahai_iot_farm import collection_repository as collection_repo
-from huahai_iot_farm import device_board, member_lifecycle, pond_board
+from huahai_iot_farm import device_board, member_lifecycle, pond_board, species_alerts, structure
 from huahai_iot_farm import models as m
 from huahai_iot_farm import permission_items as pi
 from huahai_iot_farm.effective_permissions import COMPANY_WIDE_MESSAGE, effective_farm_permissions
@@ -285,3 +285,48 @@ def test_postgres_view_devices_stays_in_own_ponds(monkeypatch):
         assert not_mine.value.status == 403 and not_mine.value.message == device_board.POND_ONLY
         board = device_board.devices(as_member(c, equipment))
         assert board["scope"] == "COMPANY" and gateways(board) == {mine, other}
+
+
+# ── 去掉“指定复核负责人”后的按类权限 ─────────────────────────────────────────
+
+
+def fake_tx(permissions, row=None, *, owner=False, role="MANAGER"):
+    tx = object.__new__(Tx)
+    tx.org, tx.actor = uuid4(), uuid4()
+    tx.permissions = lambda: set(permissions)
+    tx.is_company_permission_owner = lambda: owner
+    tx.membership = lambda: {"role_code": role, "scope_mode": "ALL_COMPANY", "is_reviewer": False}
+    tx.one = lambda *args: row
+    tx.photo = lambda **kwargs: {}  # 照片范围另有用例；这里只看“改别人的照片”要哪个码
+    return tx
+
+
+def test_others_photo_needs_photos_correct_not_records_correct():
+    row = {"record_id": uuid4(), "record_kind": "PHOTO", "original_author_id": uuid4()}
+    with pytest.raises(FarmError) as denied:
+        fake_tx({"photos.read", "records.correct"}, row).record(row["record_id"], edit="correct")
+    assert denied.value.status == 403
+    assert fake_tx({"photos.read", "photos.correct"}, row).record(row["record_id"], edit="correct") == row
+    with pytest.raises(FarmError):  # 撤销照片要 photos.void，有更正不够
+        fake_tx({"photos.read", "photos.correct"}, row).record(row["record_id"], edit="void")
+
+
+def test_unappointed_company_admin_cannot_apply_others_structure_preview():
+    row = {"created_by": uuid4(), "version": 1, "state": "PREVIEW"}
+    tx = fake_tx({"structure.unit.create"}, row, role="COMPANY_ADMIN")
+    tx.command = lambda route, body, callback: callback()
+    body = m.StructureApply(client_command_id=uuid4(), preview_id=uuid4(), expected_version=1)
+    with pytest.raises(FarmError) as denied:
+        structure.apply(tx, body)
+    assert denied.value.status == 403
+
+
+def test_postgres_manager_may_edit_pond_species_settings_without_designated_reviewer():
+    with database() as c:
+        manager, _ = add_member(c, "MANAGER")
+        observer, _ = add_member(c, "OBSERVER")
+        someone_elses = {"record_id": uuid4()}
+        tx = as_member(c, manager)
+        assert not tx.membership()["is_reviewer"]
+        assert species_alerts._may_edit(tx, someone_elses) is True
+        assert species_alerts._may_edit(as_member(c, observer), someone_elses) is False

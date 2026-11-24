@@ -248,10 +248,12 @@ def change_scope(tx, row, *, edit=False, full=False):
             "deployments", []
         ):
             tx.resource("unit", snapshot["unit_id"])
+    # 改别人的设备登记：看本次动作的码（edit 为 "correct" / "void"；不知道具体动作时任一即可）
+    codes = {"collection." + edit} if edit in {"correct", "void"} else {"collection.correct", "collection.void"}
     if (
         edit
         and str(row["original_author_id"]) != str(tx.actor)
-        and not tx.permissions() & {"collection.correct", "collection.void"}
+        and not tx.permissions() & codes
     ):
         fail("SCOPE_FORBIDDEN", "没有更正或撤销他人设备登记的权限", 403)
 

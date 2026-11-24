@@ -139,7 +139,9 @@ def test_standard_client_cannot_inject_review_policy(field, value):
 
 
 def test_pond_source_author_guard_and_review_requirement_are_unchanged():
-    tx = StandardsTx({s.STANDARD_PERMISSION, s.SPECIES_PERMISSION})
+    # 第三期起不再有指定复核负责人：别人提交的塘内保护设置，有“改提醒设置”（species_configure）就能改；
+    # 只有公司鱼种标准权限的人仍只能改自己提交的
+    tx = StandardsTx({s.STANDARD_PERMISSION})
     before = {"record_id": tx.record_id}
     body = s.ProtectionSave(client_command_id=uuid4(), expected_version=3, entries=[], reason="现场阶段")
     assert s.permissions(tx, company=before, unit=before) == {
@@ -151,6 +153,9 @@ def test_pond_source_author_guard_and_review_requirement_are_unchanged():
     tx.author = ACTOR
     _, _, receipt = s._revision(tx, "POND_SPECIES_ALERTS", before, body)
     assert tx.last_revision["no_review"] is False and receipt["review_status"] == "PENDING"
+    manager = StandardsTx({s.STANDARD_PERMISSION, s.SPECIES_PERMISSION})
+    assert s.permissions(manager, company=before, unit=before)["can_manage_species"] is True
+    s._revision(manager, "POND_SPECIES_ALERTS", {"record_id": manager.record_id}, body)
 
 
 def test_company_standard_permission_does_not_bypass_pond_record_scope():
