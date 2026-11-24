@@ -122,3 +122,17 @@
   .login-panel input:not(.ds-control):not([type="checkbox"]):not([type="radio"]),
   .login-panel button:not(.ds-btn):not(.password-toggle) { min-height: var(--control-touch); font-size: var(--fs-16); }
 }
+
+/* 扫码登录：二维码外一圈细线表示剩余时间 */
+.qr-login { justify-items: center; text-align: center; }
+.qr-login__stage { position: relative; display: grid; place-items: center; }
+.qr-login__ring { position: absolute; inset: 0; }
+.qr-login__track { stroke: var(--line); stroke-width: 2; }
+.qr-login__bar { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; transition: stroke-dasharray 200ms linear; }
+.qr-login__img { display: block; border-radius: var(--r-10); }
+.qr-login__img--dim { opacity: 0.25; }
+.qr-login__hint { position: absolute; margin: 0; color: var(--muted); font-size: var(--fs-14); }
+.qr-login__text { margin: 0; color: var(--muted); line-height: var(--lh-body); }
+.qr-login__time { color: var(--ink); font-variant-numeric: tabular-nums; }
+.qr-login__switch { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-8); }
+@media (prefers-reduced-motion: reduce) { .qr-login__bar { transition: none; } }

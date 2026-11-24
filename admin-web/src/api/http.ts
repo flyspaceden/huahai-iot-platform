@@ -27,7 +27,7 @@ async function requestPage<T>(path: string, init: RequestInit = {}, requestPrefi
   const readOnly = ['GET', 'HEAD', 'OPTIONS'].includes(method)
   let changePhone = false
   if (path === '/auth/sms/challenges' && typeof init.body === 'string') { try { changePhone = JSON.parse(init.body).purpose === 'CHANGE_PHONE' } catch { /* Invalid body is rejected by the service. */ } }
-  const anonymous = !changePhone && (['/auth/login', '/auth/mfa/verify', '/auth/mfa/recovery/verify', '/auth/sms/challenges', '/auth/sms/verify', '/auth/phone-onboarding/status', '/auth/phone-onboarding/mfa/enroll/start', '/auth/phone-onboarding/mfa/enroll/confirm', '/auth/phone-onboarding/complete'].includes(path) || /^\/auth\/phone-invitations\/[^/]+\/accept$/.test(path))
+  const anonymous = !changePhone && (['/auth/login', '/auth/mfa/verify', '/auth/mfa/recovery/verify', '/auth/sms/challenges', '/auth/sms/verify', '/auth/phone-onboarding/status', '/auth/phone-onboarding/mfa/enroll/start', '/auth/phone-onboarding/mfa/enroll/confirm', '/auth/phone-onboarding/complete', '/auth/qr/challenges'].includes(path) || /^\/auth\/qr\/challenges\/[^/]+$/.test(path) || /^\/auth\/phone-invitations\/[^/]+\/accept$/.test(path))
   const run = async (context: SessionTaskContext) => {
     if (!readOnly && !anonymous && path !== '/auth/session/bootstrap') {
       // Another tab may have replaced CSRF. Bootstrap and write share one lock.
@@ -70,7 +70,7 @@ async function rawRequestPage<T>(path: string, init: RequestInit, context: Sessi
     throw new AdminRequestError(/^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : `ADMIN_HTTP_${response.status}`, payload?.trace_id, requestPrefix !== prefix || /\/(function-permissions|permission-owners|function-users|super-admins|role-definitions)(\/|$)/.test(path) || ['/organizations/open', '/auth/password/set'].includes(path) ? payload?.error?.message : undefined, response.status)
   }
   if (path.startsWith('/auth/') && payload.data && typeof payload.data === 'object' && 'csrf_token' in payload.data && typeof payload.data.csrf_token === 'string') csrfToken = payload.data.csrf_token
-  if (['/auth/login','/auth/mfa/verify','/auth/mfa/recovery/verify','/auth/sms/verify','/auth/phone-onboarding/complete'].includes(path) && payload.data && typeof payload.data === 'object' && 'user' in payload.data && 'csrf_token' in payload.data && typeof BroadcastChannel !== 'undefined') {
+  if ((['/auth/login','/auth/mfa/verify','/auth/mfa/recovery/verify','/auth/sms/verify','/auth/phone-onboarding/complete'].includes(path) || (/^\/auth\/qr\/challenges\/[^/]+$/.test(path) && (payload.data as { status?: string } | undefined)?.status === 'AUTHENTICATED')) && payload.data && typeof payload.data === 'object' && 'user' in payload.data && 'csrf_token' in payload.data && typeof BroadcastChannel !== 'undefined') {
     const channel = new BroadcastChannel('huahai-session-state')
     channel.postMessage({type:'auth-changed',tabId:sessionTabId})
     channel.close()
