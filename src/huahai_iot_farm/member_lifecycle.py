@@ -201,10 +201,18 @@ def patch(tx, member_id, body):
     if stopping:
         # 必须在清理权限（会撤销负责人行）之前检查：不能停自己、不能停最后一位超级管理员
         assert_super_admin_change(tx, member, role, body.status)
+    becomes_screen_viewer = not stopping and role == "SCREEN_VIEWER" and member["role_code"] != role
+    scopes_follow = tx.__dict__.get("_scopes_follow")
+    if not stopping and role == "SCREEN_VIEWER" and scope == "SCOPED" and not scopes_follow:
+        # 只看大屏：留着的范围行只能是整个基地（同一次保存里随后整体替换范围行的，由 replace_scopes 查）
+        member_authority.check_screen_viewer_rows(tx, member_id)
     reset = stopping or is_legacy_inactive(member)
     if reset:
         # 旧停用数据（无清理记录）照旧连范围一起清；本次停用保留范围
         reset_access(tx, member, body.client_command_id, keep_scopes=stopping)
+    elif becomes_screen_viewer:
+        # 只看大屏不能做个人调整：改成它时清掉原来的个人调整（记权限审计）
+        member_people.clear_overrides(tx, member)
     with super_admin_guard():  # 改职责（原职责 COMPANY_ADMIN）由成员表触发器检查
         return tx.one(
             """UPDATE farm.company_memberships SET role_code=%s,scope_mode=%s,status=coalesce(%s,status),
@@ -245,6 +253,17 @@ def approve(tx, user, body):
         version=version+1 WHERE organization_id=%s AND membership_id=%s RETURNING membership_id""",
         (role, reset, reset, tx.org, member["membership_id"]),
     )
+    if role == "SCREEN_VIEWER":
+        from . import member_authority, member_people
+
+        # 只看大屏：同一次通过里不整体替换范围行（旧字段不带 scopes、也没有新 scope）时，
+        # 留着的范围行只能是整个基地；随后替换的由 replace_scopes 查。原个人调整清掉（记审计）。
+        scopes_follow = getattr(body, "scope", None) is not None or getattr(body, "scopes", None) is not None
+        tx.__dict__["_scopes_follow"] = scopes_follow
+        scope_mode = getattr(body, "scope_mode", None) or ("SCOPED" if reset else member["scope_mode"])
+        if not scopes_follow and scope_mode == "SCOPED":
+            member_authority.check_screen_viewer_rows(tx, member["membership_id"])
+        member_people.clear_overrides(tx, member)
     refuse_released_phone(tx, user)
     return restored
 

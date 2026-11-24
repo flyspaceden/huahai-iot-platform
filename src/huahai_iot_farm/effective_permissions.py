@@ -5,6 +5,7 @@
   与 SQL farm.role_allows_farm 同口径；所有已知职责都带基础读码（结构 / 物种 / 模板读）。
 - 个人调整：farm.member_permission_overrides（按码存）。多给的码连带同组读码；收回的码最后扣掉，收回优先。
   后台码也存在这张表里（Task 3 用），农事侧只认农事码。
+- “只看大屏”（SCREEN_VIEWER）不做个人调整：表里留着的调整读的时候也不算，只按职责（农事侧只有基础结构读取）。
 - 公司最高负责人（公司超级管理员任命）恒为全部农事码，不受职责默认和个人调整影响。
 - “全公司共用配置”的写码只对范围为全公司（scope_mode='ALL_COMPANY'）的人生效，其他人勾了也只读；
   要求这些码时提示“需要全公司范围才能修改”。公司级仓库（不属于任何基地的仓库）的写在仓库写路由里另查。
@@ -16,7 +17,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from .permission_items import BASE_FARM_CODES, ITEM_KEYS, ROLE_CODES, expand, implied_farm_reads
+from .permission_items import (
+    BASE_FARM_CODES,
+    ITEM_KEYS,
+    ROLE_CODES,
+    SCREEN_VIEWER,
+    expand,
+    implied_farm_reads,
+)
 from .permissions import DERIVED_REPORT_PERMISSIONS, OWNER_ONLY, PERMISSION_CODES
 
 COMPANY_WIDE_CODES = frozenset(
@@ -53,6 +61,8 @@ def effective_farm_permissions(
     if is_owner:
         return frozenset(PERMISSION_CODES)
     allowed: set[str] = set()
+    if role_code == SCREEN_VIEWER:
+        overrides = {}
     if role_code in ROLE_CODES:
         farm, _ = expand(set(role_items) & ITEM_KEYS)
         allowed |= farm | BASE_FARM_CODES | ROLE_ONLY_CODES.get(role_code, frozenset())

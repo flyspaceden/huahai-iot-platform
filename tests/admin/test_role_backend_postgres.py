@@ -262,6 +262,53 @@ def test_observer_cannot_add_box_even_though_viewer_role_reads():
         assert sql_allows(c, token, "alert.read", ORG) == "FUNCTION_FORBIDDEN"
 
 
+def test_screen_viewer_member_sms_login_only_reaches_screens_of_own_station():
+    """第六期：只看大屏的人短信登录电脑 → 没有进后台的权限，后台接口两层都拒绝（个人调整也不算）；
+    大屏只能看范围内的基地。"""
+    with tx() as c:
+        phone, person, membership = member(c, "SCREEN_VIEWER")
+        other = uuid4()
+        c.execute(
+            "INSERT INTO iot.stations(station_id,organization_id,station_code,name,station_type) "
+            "VALUES(%s,%s,%s,'范围外基地','AQUACULTURE')",
+            (other, ORG, "P6-" + other.hex[:12]),
+        )
+        c.execute("UPDATE iot.stations SET status='ACTIVE' WHERE station_id=%s", (other,))
+        c.execute("UPDATE farm.company_memberships SET scope_mode='SCOPED' WHERE membership_id=%s",
+                  (membership,))
+        c.execute(
+            "INSERT INTO farm.member_scopes(organization_id,membership_id,station_id,granted_by) "
+            "VALUES(%s,%s,%s,%s)",
+            (ORG, membership, STATION, person),
+        )
+        # 表里留着的个人调整（如改职责前的）读的时候不算
+        c.execute(
+            "INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,"
+            "allowed,updated_by) VALUES(%s,%s,'station:read',true,%s),"
+            "(%s,%s,'surface.backend.access',true,%s)",
+            (ORG, membership, person, ORG, membership, person),
+        )
+        account, token = sms_login(c, phone)
+        service = FunctionPermissionService(object(), PostgresFunctionPermissionStore(TxRepository(c, token)),
+                                            lambda: datetime.now(UTC), require_mfa=False)
+        user = python_user(c, account)
+        state = service.effective(user, str(ORG))
+        assert "surface.backend.access" not in state["effective_permissions"]
+        assert set(state["effective_permissions"]) == {"screen:read", "surface.screen.access"}
+        assert state["pond_station_ids"] == [str(STATION)]
+        service.require(user, "screen:read", str(ORG), surface="SCREEN")
+        # 后台接口：GET /stations（station:read）、GET /gateway-onboardings（gateway:read）两层都拒绝
+        assert route_permission("/api/iot/admin/v1/stations", "GET").code == "station:read"
+        assert route_permission("/api/iot/admin/v1/gateway-onboardings", "GET").code == "gateway:read"
+        for code, action in (("station:read", "station.read"), ("gateway:read", "gateway.read"),
+                             ("surface.backend.access", "surface.backend.access")):
+            assert python_allows(c, token, account, code) == "FUNCTION_FORBIDDEN", code
+            assert sql_allows(c, token, action, ORG) == "FUNCTION_FORBIDDEN", action
+        # 大屏：本基地可以，范围外的基地不行
+        assert sql_allows(c, token, "screen.read", ORG, STATION) is True
+        assert sql_allows(c, token, "screen.read", ORG, other) == "SCOPE_FORBIDDEN"
+
+
 def test_equipment_member_with_add_box_personally_revoked_is_denied():
     with tx() as c:
         phone, person, membership = member(c, "EQUIPMENT")

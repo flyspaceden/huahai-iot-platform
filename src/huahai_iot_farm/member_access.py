@@ -50,6 +50,7 @@ def replace_scopes(tx, membership_id, body):
     # 第四期闸门：场长只能改本基地的人，新范围也只能在本基地内（旧接口同样经过这里）
     member_authority.check_target(tx, prior)
     member_authority.check_scope_rows(tx, body.scopes)
+    member_authority.check_screen_viewer_scopes(prior["role_code"], body.scopes)
     member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
     member = tx.one(
         """UPDATE farm.company_memberships SET version=version+1 WHERE organization_id=%s AND
@@ -101,6 +102,10 @@ def replace_permissions(tx, membership_id, body):
     if not tx.is_company_permission_owner():
         fail("SCOPE_FORBIDDEN", "仅本公司超级管理员可管理成员功能权限", 403)
     prior = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
+    from .member_adjustments import NOT_ADJUSTABLE, adjustable
+
+    if not adjustable(prior["role_code"]):
+        fail(*NOT_ADJUSTABLE)
     member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
     previous = permissions(tx, membership_id)
     member = tx.one(

@@ -11,6 +11,7 @@
 - 职责默认按事务读 farm.role_default_items（effective_permissions.role_items），
   平台改了默认对显示与计算立即生效。
 - 显示（on / by_role）都按码判定：一项的全部码都在才算有；by_role 用职责默认展开的码，on 再叠加个人调整。
+- “只看大屏”（SCREEN_VIEWER）不能做个人调整：保存返回 403 ROLE_NOT_ADJUSTABLE；读的时候表里留着的调整也不算。
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ from .permission_items import (
     BASE_FARM_CODES,
     ITEM_KEYS,
     ITEMS,
+    SCREEN_VIEWER,
+    base_backend_codes,
     expand,
     implied_backend_reads,
     implied_farm_reads,
@@ -36,6 +39,7 @@ from .permission_items import (
 from .repository import fail
 
 BASE_CODES = BASE_FARM_CODES | BASE_BACKEND_CODES
+NOT_ADJUSTABLE = ("ROLE_NOT_ADJUSTABLE", "“只看大屏”只能看大屏，不能做个人调整", 403)
 _CODES = {item.key: frozenset(item.farm_codes) | frozenset(item.backend_codes) for item in ITEMS}
 _LABELS = {item.key: item.label for item in ITEMS}
 _ORDER = {item.key: index for index, item in enumerate(ITEMS)}
@@ -81,9 +85,18 @@ def _flat(keys) -> frozenset[str]:
     return farm | backend
 
 
-def baseline(keys) -> frozenset[str]:
+def baseline(keys, role: str | None = None) -> frozenset[str]:
     """职责默认展开后的全部码（农事 + 后台 + 隐含读码 + 所有在用成员都有的基础码）。"""
-    return _flat(set(keys) & ITEM_KEYS) | BASE_CODES
+    return _flat(set(keys) & ITEM_KEYS) | BASE_FARM_CODES | base_backend_codes(role or "")
+
+
+def adjustable(role_code) -> bool:
+    return role_code != SCREEN_VIEWER
+
+
+def member_overrides(member, overrides: Mapping[str, bool]) -> Mapping[str, bool]:
+    """读的时候生效的个人调整：只看大屏一律不算。"""
+    return overrides if adjustable(member["role_code"]) else {}
 
 
 def effective_codes(base: frozenset[str], overrides: Mapping[str, bool]) -> set[str]:
@@ -173,7 +186,8 @@ def _overrides(tx, membership_id):
 
 
 def member_baseline(tx, member, *, is_owner) -> frozenset[str]:
-    return baseline(role_items(tx, acting_role(member["role_code"], is_owner=is_owner)))
+    role = acting_role(member["role_code"], is_owner=is_owner)
+    return baseline(role_items(tx, role), role)
 
 
 def read(tx, membership_id):
@@ -185,7 +199,7 @@ def read(tx, membership_id):
     else:
         base, overrides = (
             member_baseline(tx, member, is_owner=False),
-            overrides_of(_overrides(tx, membership_id)),
+            member_overrides(member, overrides_of(_overrides(tx, membership_id))),
         )
     return {"role_code": member["role_code"], "items": states(base, overrides), "version": member["version"]}
 
@@ -193,6 +207,8 @@ def read(tx, membership_id):
 def replace(tx, membership_id, body: AdjustmentsSet):
     require_manager(tx)
     prior = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
+    if not adjustable(prior["role_code"]):
+        fail(*NOT_ADJUSTABLE)
     if _target_is_owner(tx, membership_id):
         fail("SUPER_ADMIN_NOT_ADJUSTABLE", "公司超级管理员恒有全部功能，不能做个人调整", 409)
     member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id or uuid4())
@@ -231,7 +247,7 @@ def replace(tx, membership_id, body: AdjustmentsSet):
 
 
 def role_definitions(tx):
-    """7 个职责与各自默认项（只读；小程序与电脑后台的成员都可读，不含人数）。"""
+    """8 个职责与各自默认项（只读；小程序与电脑后台的成员都可读，不含人数）。"""
     rows = tx.all(
         """SELECT d.role_code,d.name,d.who,d.device,d.editable,d.version,
         coalesce(array_agg(r.item_key) FILTER (WHERE r.item_key IS NOT NULL),'{}') AS item_keys

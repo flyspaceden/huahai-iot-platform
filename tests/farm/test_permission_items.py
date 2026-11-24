@@ -49,15 +49,20 @@ def test_role_defaults():
     assert (
         set(pi.ROLE_DEFAULT_ITEMS)
         == set(pi.ROLE_CODES)
-        == {"COMPANY_ADMIN", "MANAGER", "TECHNICIAN", "FARMER", "WAREHOUSE", "EQUIPMENT", "OBSERVER"}
+        == {"COMPANY_ADMIN", "MANAGER", "TECHNICIAN", "FARMER", "WAREHOUSE", "EQUIPMENT", "OBSERVER",
+            "SCREEN_VIEWER"}
     )
     assert pi.ROLE_DEFAULT_ITEMS["OBSERVER"] == pi.VIEW_ITEMS and len(pi.VIEW_ITEMS) == 8
     farmer = pi.ROLE_DEFAULT_ITEMS["FARMER"]
     assert {"handle_alert", "repair", "feed"} <= farmer and "stock" not in farmer
     assert pi.ROLE_DEFAULT_ITEMS["COMPANY_ADMIN"] == pi.ITEM_KEYS
     for role, keys in pi.ROLE_DEFAULT_ITEMS.items():
-        assert pi.VIEW_ITEMS <= keys <= pi.ITEM_KEYS, role
+        if role != "SCREEN_VIEWER":
+            assert pi.VIEW_ITEMS <= keys <= pi.ITEM_KEYS, role
     assert "repair" not in pi.ROLE_DEFAULT_ITEMS["OBSERVER"]
+    # 只看大屏：后台只有大屏两码（没有进电脑后台），农事侧只有基础读码
+    assert pi.ROLE_DEFAULT_ITEMS["SCREEN_VIEWER"] == {"view_screen"}
+    assert pi.role_codes("SCREEN_VIEWER") == (pi.BASE_FARM_CODES, {"screen:read", "surface.screen.access"})
 
 
 def test_items_for_codes_round_trip():
