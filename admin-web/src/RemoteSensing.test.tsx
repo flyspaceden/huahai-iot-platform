@@ -16,7 +16,7 @@ it('shows an enrolled job without lighting data coverage or fetching an absent i
   const read=vi.spyOn(adminApi,'read'),open=vi.fn()
   render(<><ScreenCapabilities observations={[]} remoteJob={queued} onOpenRemote={open}/><RemoteSensingDialog stationName="新基地" job={queued} onClose={()=>{}}/></>)
   expect(screen.getByRole('button',{name:/遥感.*归属待确认/})).toHaveAttribute('data-active','false')
-  expect(document.querySelector('.screen-capabilities-intro')).toHaveTextContent('本站 0 类')
+  expect(document.querySelector('.screen-capabilities-intro')).toHaveTextContent('本站 2 类')
   expect(screen.getByRole('heading',{name:'新基地 塘面识别'})).toBeInTheDocument()
   expect(document.querySelector('svg image')).toBeNull();expect(read).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button',{name:'查看遥感任务'}));expect(open).toHaveBeenCalledOnce()

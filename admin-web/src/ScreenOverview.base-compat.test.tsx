@@ -298,7 +298,7 @@ function sensingDirectory(path:string,revision='r-a') {
 }
 const sensingBoot=(id:string,revision='r-'+id)=>({revision:{revision_id:revision,config:{modules:['metrics']}}})
 const sensingSnapshot=(id:string)=>({revision_id:'r-'+id,module_status:{metrics:'OK'},observations:(id==='a'?[41301,41201,41101]:[41201]).map(code=>({gateway_id:'g-'+id,channel_id:'c-'+code,metric_code:code,value:20,observed_at:new Date().toISOString(),source_type:'DEVICE',quality:'SUSPECT'}))})
-const sensingGroup=()=>{if(!screen.queryByRole('group',{name:'八类感知能力'}))fireEvent.click(screen.getByRole('button',{name:'基地感知能力'}));return screen.getByRole('group',{name:'八类感知能力'})}
+const sensingGroup=()=>{if(!screen.queryByRole('group',{name:'十类感知能力'}))fireEvent.click(screen.getByRole('button',{name:'基地感知能力'}));return screen.getByRole('group',{name:'十类感知能力'})}
 const sensingButton=(name:string)=>within(sensingGroup()).getByRole('button',{name:new RegExp('^'+name)})
 
 it('loads sensing in parallel, confirms all categories together, and restores only the revisited base', async()=>{
@@ -316,11 +316,11 @@ it('loads sensing in parallel, confirms all categories together, and restores on
   await waitFor(()=>expect(api.read).toHaveBeenCalledWith('/screens/a/snapshot',expect.any(AbortSignal)))
   expect(api.read).toHaveBeenCalledWith('/screens/a/bootstrap',expect.any(AbortSignal))
   sensingGroup()
-  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
+  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(2)
   expect(sensingGroup()).toHaveAttribute('aria-busy','true')
   expect(screen.queryByText('真实遥感已接入')).not.toBeInTheDocument()
   await act(async()=>{snapshotReady(sensingSnapshot('a'));await Promise.resolve()})
-  await waitFor(()=>expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(4))
+  await waitFor(()=>expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(6))
   expect(screen.getAllByText('正在读取本站数据…').length).toBeGreaterThan(0)
   await act(async()=>{bootReady(sensingBoot('a'));await Promise.resolve()})
   fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'b'}})
@@ -329,7 +329,7 @@ it('loads sensing in parallel, confirms all categories together, and restores on
   await waitFor(()=>expect(sensingButton('水体')).toHaveAttribute('data-active','true'))
   fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'a'}})
   sensingGroup()
-  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(4)
+  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(6)
   expect(sensingGroup()).toHaveAttribute('aria-busy','false')
   expect(screen.getByLabelText('当前页平台基地统计')).toHaveTextContent('登记网关登记数量，不代表在线15')
   expect(screen.getByLabelText('当前页平台基地统计')).toHaveTextContent('登记传感器当前页基地档案统计130')
@@ -448,7 +448,7 @@ it('does not merge or restore an older capability revision when the directory la
     await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
     phase=2;fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'a'}})
     sensingGroup()
-  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
+  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(2)
     expect(sensingGroup()).toHaveAttribute('aria-busy','true')
   }finally{view.unmount();vi.useRealTimers()}
 })
@@ -499,6 +499,6 @@ it('drops a known older revision as soon as a validated newer snapshot arrives e
     await act(async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()})
     phase=2;fireEvent.change(screen.getByRole('combobox',{name:'选择基地'}),{target:{value:'a'}})
     sensingGroup()
-  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(0)
+  expect(document.querySelectorAll('.screen-capability-card[data-active=true]')).toHaveLength(2)
   }finally{view.unmount();vi.useRealTimers()}
 })
