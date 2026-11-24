@@ -67,9 +67,9 @@ def test_complete_coverage_sums_only_supplied_company_station_scopes(monkeypatch
     assert result["health"]["evaluation_state"] == "RUNNING"
     assert current.calls == [
         ({"user_id": "farm-user", "organization_id": "a", "admin_user_id": USER.user_id,
-          "iam_stations": ["a1", "a2"]}, "a"),
+          "iam_stations": ["a1", "a2"], "screen_surface": True}, "a"),
         ({"user_id": "farm-user", "organization_id": "b", "admin_user_id": USER.user_id,
-          "iam_stations": ["b1"]}, "b"),
+          "iam_stations": ["b1"], "screen_surface": True}, "b"),
     ]
     assert result["read_only"] is True
 
@@ -97,16 +97,23 @@ def test_verified_zero_is_preserved(monkeypatch):
     assert all(health[key] == 0 for key in COVERAGE)
 
 
-@pytest.mark.parametrize("linked,scoped", [(False, True), (True, False)])
-def test_unlinked_or_empty_scope_keeps_coverage_unknown_without_running_company_reads(
-    monkeypatch, linked, scoped
-):
-    current = service(monkeypatch, {}, linked=linked)
-    result = screen.read(current, USER, stations(("a", "a1")) if scoped else [])
+def test_empty_scope_keeps_coverage_unknown_without_running_company_reads(monkeypatch):
+    current = service(monkeypatch, {})
+    result = screen.read(current, USER, [])
     assert result["items"] == []
     assert result["health"]["evaluation_state"] == "NOT_STARTED"
     assert all(result["health"][key] is None for key in COVERAGE)
     assert current.calls == []
+
+
+def test_unlinked_account_reads_as_screen_account_and_refusal_keeps_coverage_unknown(monkeypatch):
+    # 没有业务身份：走大屏幕账号事务（库按电脑会话核对）；不是大屏幕账号被拒时同原来一样“未关联”
+    current = service(monkeypatch, {"a": FarmError("SCOPE_FORBIDDEN", "无权读取", 403)}, linked=False)
+    result = screen.read(current, USER, stations(("a", "a1")))
+    assert result["items"] == [] and result["health"]["label"] == "未关联塘口预警权限"
+    assert all(result["health"][key] is None for key in COVERAGE)
+    assert current.calls == [({"user_id": None, "organization_id": "a", "admin_user_id": USER.user_id,
+                               "iam_stations": ["a1"], "screen_account": True}, "a")]
 
 
 @pytest.mark.parametrize("status", [401, 403, 404])

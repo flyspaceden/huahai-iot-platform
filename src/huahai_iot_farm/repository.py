@@ -177,6 +177,8 @@ class Tx:
         self.member = None
         # 办公室大屏幕账号（不是人、没有业务身份）的只读事务：库按当前电脑会话推出的基地范围；其他事务为 None
         self.screen_stations = None
+        # 大屏读取事务（后台大屏塘口 / 预警接口）：“只看大屏”在这里多看读数、预警、设备（见 permission_items）
+        self.screen_surface = False
 
     def one(self, sql, params=()):
         return self.connection.execute(sql, params).fetchone()
@@ -426,6 +428,7 @@ AS is_reviewer
         """职责默认 + 个人调整（见 effective_permissions）。
         共享阅读 reports.read / lab.read 由报告域按基地派生。"""
         from .effective_permissions import COMPANY_WIDE_CODES, member_permissions
+        from .permission_items import SCREEN_SURFACE_FARM_READS, SCREEN_VIEWER
 
         member = self.membership()
         if self.is_company_permission_owner():
@@ -439,6 +442,8 @@ AS is_reviewer
         full = member_permissions(self, member, overrides, is_owner=False, all_company=True)
         allowed = full if member.get("scope_mode") == "ALL_COMPANY" else full - COMPANY_WIDE_CODES
         self._scope_denied = full - allowed
+        if self.screen_surface and member.get("role_code") == SCREEN_VIEWER:
+            allowed = allowed | SCREEN_SURFACE_FARM_READS
         return set(allowed)
 
     def require(self, code):
@@ -990,11 +995,14 @@ class PostgresFarmRepository:
         owner_permission_admin=False,
         read_only=False,
         screen_account=False,
+        screen_surface=False,
+        history_queue=False,
     ):
-        # 大屏幕账号：没有业务身份，只读；能看的基地由库按电脑会话（farm.admin_id）推出
+        # 大屏幕账号：没有业务身份，只读；能看的基地由库按电脑会话（farm.admin_id）推出。
+        # 唯一例外 history_queue：大屏趋势首次读取时排历史索引的派生任务（系统缓存，不是业务数据）。
         if screen_account and (actor or not admin_id or not organization_id):
             fail("SCOPE_FORBIDDEN", "当前大屏账号尚未关联本公司塘口读取权限", 403)
-        read_only = read_only or screen_account
+        read_only = read_only or (screen_account and not history_queue)
         for attempt in range(3):
             try:
                 with self.connect_factory() as connection:
@@ -1038,6 +1046,7 @@ set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),s
                     tx.platform_super_admin = platform_super_admin
                     tx.trusted_company_permission_owner = trusted_company_permission_owner
                     tx.owner_permission_admin = owner_permission_admin
+                    tx.screen_surface = bool(screen_surface or screen_account)
                     if screen_account:
                         allowed = [str(value) for value in tx.one(
                             "SELECT farm.current_screen_account_stations() AS stations"

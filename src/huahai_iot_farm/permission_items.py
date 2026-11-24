@@ -267,6 +267,11 @@ BASE_BACKEND_CODES = frozenset({"surface.backend.access", "organization:read", "
 # 与 SQL 021 farm.role_allows_backend / iam.farm_member_permission 同口径。
 SCREEN_VIEWER = "SCREEN_VIEWER"
 SCREEN_BACKEND_CODES = frozenset({"screen:read", "surface.screen.access"})
+# 只看大屏（含办公室大屏幕账号）在大屏上能看读数 / 趋势、预警、设备状态（用户决定 2026-11-24）：
+# 只在大屏读取事务里（screen_surface，见 repository.Tx.permissions）加这几个读码，范围仍是自己的基地；
+# 不进职责默认、不进小程序 bootstrap —— 否则小程序 / 农事接口也跟着放开（预警读权限还连带服务号绑定、
+# 预警推送收件人这些写和通知）。collection.read 在大屏里只用于按塘列设备。
+SCREEN_SURFACE_FARM_READS = frozenset({"iot.telemetry.read", "iot.alerts.read", "collection.read"})
 
 
 def base_backend_codes(role: str) -> frozenset[str]:

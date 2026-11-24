@@ -179,7 +179,8 @@ def service(tx, *, linked=True):
         assert "platform_permission_admin" not in actor and "owner_permission_admin" not in actor
         return serializable(callback(tx))
 
-    def repository_run(actor, organization, callback, *, read_only=False, admin_id=None, iam_stations=None):
+    def repository_run(actor, organization, callback, *, read_only=False, admin_id=None, iam_stations=None,
+                       **_screen):
         assert type(read_only) is bool
         return run({"user_id": actor, "admin_user_id": admin_id, "iam_stations": iam_stations},
                    organization, callback)

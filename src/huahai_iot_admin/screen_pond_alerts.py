@@ -20,20 +20,18 @@ def read(service, user, stations, *, unit_id=None):
         "standard_conflict_units": None,
     }
     linked = service.repository.linked_actor(user.user_id)
-    if not linked:
-        if unit_id is not None:
-            fail()
-        return {"items": [], "health": {**empty_health, "label": "未关联塘口预警权限"}, "has_more": False}
     by_company = {}
     for station in stations:
         by_company.setdefault(str(station.organization_id), []).append(str(station.station_id))
     values, health, contexts, more = [], [], [], False
     for organization_id, station_ids in by_company.items():
+        # 大屏读取事务；没有业务身份的（办公室大屏幕账号）由库按电脑会话核对，不是大屏幕账号就拒绝
         actor = {
-            "user_id": linked["user_id"],
+            "user_id": linked["user_id"] if linked else None,
             "organization_id": organization_id,
             "admin_user_id": user.user_id,
             "iam_stations": station_ids,
+            **({"screen_surface": True} if linked else {"screen_account": True}),
         }
         try:
             result = service.run(
@@ -51,6 +49,8 @@ def read(service, user, stations, *, unit_id=None):
         more = more or result.get("has_more", False)
     if unit_id is not None and not health:
         fail()
+    if not linked and not health:
+        return {"items": [], "health": {**empty_health, "label": "未关联塘口预警权限"}, "has_more": False}
     values.sort(key=lambda row: str(row.get("triggered_at", "")), reverse=True)
     values.sort(key=lambda row: row.get("severity") != "CRITICAL")
     if sum(row.get("base_count", 0) for row in contexts) > 1:

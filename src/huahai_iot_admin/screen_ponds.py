@@ -92,6 +92,8 @@ def _actor(service, user, station):
         "organization_id": str(station.organization_id),
         "admin_user_id": user.user_id,
         "iam_stations": [str(station.station_id)],
+        # 大屏读取事务：只看大屏的人在这里能看读数、预警、设备（其他职责不受影响）
+        "screen_surface": True,
     }
 
 
@@ -166,6 +168,8 @@ def _run_history_read(service, user, station, revision_id, config, unit_id, oper
     options = {"admin_id": user.user_id, "iam_stations": actor["iam_stations"]}
     if actor.get("screen_account"):
         options["screen_account"] = True
+    if actor.get("screen_surface"):
+        options["screen_surface"] = True
     result = service.repository.run(
         actor["user_id"], station.organization_id, read, read_only=True, **options,
     )
@@ -182,7 +186,10 @@ def _run_history_read(service, user, station, revision_id, config, unit_id, oper
                 history_projection.request_window(tx, *context)
 
         try:
-            service.repository.run(actor["user_id"], station.organization_id, queue, **options)
+            service.repository.run(
+                actor["user_id"], station.organization_id, queue,
+                **options, **({"history_queue": True} if actor.get("screen_account") else {}),
+            )
         except FarmError as error:
             if error.code != "RETRYABLE_UNAVAILABLE" or error.status != 503:
                 raise

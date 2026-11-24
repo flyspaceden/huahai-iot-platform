@@ -241,6 +241,7 @@ class FarmService:
             owner_permission_admin=actor.get("owner_permission_admin", False),
             admin_id=actor.get("admin_user_id"),
             **({"screen_account": True} if actor.get("screen_account") else {}),
+            **({"screen_surface": True} if actor.get("screen_surface") else {}),
         )
 
     def local_session(self, request, profile):

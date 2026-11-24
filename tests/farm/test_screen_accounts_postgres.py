@@ -12,7 +12,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from people_scene import _session, data, error, owner, scene, standard_people  # noqa: F401
+from people_scene import _session, data, error, new_phone, owner, scene, standard_people  # noqa: F401
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
 
@@ -338,6 +338,89 @@ def test_screen_account_reads_ponds_of_its_own_station_only(scene, admin_app):  
         assert login(pc, plain_viewer) == 200
         refused = pc.get(ADMIN + f"/screens/{s.ids.east}/ponds")
         assert refused.status_code == 403, refused.text
+
+
+def sms_computer(admin_app, phone):
+    """只看大屏的人用短信登录电脑：开户走真实的 admin_rpc.ensure_member_shadow_account（huahai_admin_login），
+    会话按短信登录发的会话直接写入（本机没有短信服务）。返回带会话的电脑。"""
+    import hashlib
+    import secrets
+
+    from huahai_iot_admin.api import SESSION_COOKIE
+    from huahai_iot_admin.security import hash_admin_password, token_hash
+
+    hashed = hashlib.sha256(phone.encode()).hexdigest()
+    with psycopg.connect(dsn_as("huahai_admin_login"), autocommit=True) as c:
+        account = c.execute("SELECT admin_rpc.ensure_member_shadow_account(%s,%s,%s)",
+                            (phone, hashed, hash_admin_password(PASSWORD))).fetchone()[0]
+    assert account
+    raw, csrf, sid = secrets.token_urlsafe(32), secrets.token_urlsafe(32), uuid4()
+    with owner() as c:
+        c.execute(
+            "INSERT INTO iam.admin_sessions(session_id,session_family_id,user_id,user_version,token_hash,"
+            "csrf_hash,issued_at,last_seen_at,idle_expires_at,absolute_expires_at,auth_time,mfa_assurance) "
+            "SELECT %s,%s,user_id,version,%s,%s,now(),now(),now()+interval '1 hour',"
+            "now()+interval '2 hours',now(),'TOTP' FROM iam.admin_users WHERE user_id=%s",
+            (sid, uuid4(), token_hash(raw), token_hash(csrf), account),
+        )
+        c.execute("INSERT INTO iam.admin_session_tokens(token_hash,session_id,csrf_hash,issued_at) "
+                  "VALUES(%s,%s,%s,now())", (token_hash(raw), sid, token_hash(csrf)))
+    pc = computer(admin_app)
+    pc.cookies.set(SESSION_COOKIE, raw)
+    pc.headers["X-CSRF-Token"] = csrf
+    return pc
+
+
+def test_screen_viewers_see_readings_devices_and_alerts_of_own_station_read_only(scene, admin_app):  # noqa: F811
+    """用户决定（2026-11-24）：只看大屏的人和大屏幕账号在大屏上能看读数、趋势、设备、预警；只读、只限自己的基地。"""
+    s = scene
+    standard_people(s)
+    boss = s.client("超管")
+    publish_revision(s.ids.east, s.ids.west)
+    east_unit, west_unit = s.ids.units["east"][0], s.ids.units["west"][0]
+    screen_login, phone = new_login(), new_phone()
+    data(create(boss, s, screen_login, {"mode": "STATIONS", "station_ids": [s.ids.east]}), 201)
+    s.person("东平看屏人", "SCREEN_VIEWER", phone=phone, scopes=[("station", s.ids.east)])
+    screen_pc = computer(admin_app)
+    assert login(screen_pc, screen_login) == 200
+
+    for pc in (screen_pc, sms_computer(admin_app, phone)):
+        with pc:
+            granted = pc.get(ADMIN + "/me").json()["data"]["function_access"]["effective_permissions"]
+            assert set(granted) == {"screen:read", "surface.screen.access"}  # 进不了后台
+            # 本机库没有历史索引（TDengine），快照不带历史目录；趋势模块照样按权限出状态
+            snap = pc.get(ADMIN + f"/screens/{s.ids.east}/ponds/{east_unit}/snapshot",
+                          params={"include_history": "false"})
+            assert snap.status_code == 200, snap.text
+            body = snap.json()["data"]
+            assert body["unit"]["unit_id"] == east_unit and body["read_only"] is True
+            for module in ("metrics", "trends", "devices", "alerts"):
+                assert body["module_status"][module] not in {"FORBIDDEN", "DISABLED"}, (module, body)
+            assert isinstance(body["observations"], list) and isinstance(body["alerts"], list)
+            critical = pc.get(ADMIN + f"/screens/{s.ids.east}/pond-critical-alerts")
+            assert critical.status_code == 200, critical.text
+            assert critical.json()["data"]["module_status"] in {"OK", "NO_DATA"}
+            center = pc.get(ADMIN + "/screen-overview/pond-alerts", params={"station_id": s.ids.east})
+            assert center.status_code == 200, center.text
+            assert isinstance(center.json()["data"]["items"], list)
+            assert "label" not in center.json()["data"]["health"]
+            # 别的基地：看不到
+            assert pc.get(ADMIN + f"/screens/{s.ids.west}/ponds/{west_unit}/snapshot").status_code == 404
+            assert pc.get(ADMIN + f"/screens/{s.ids.east}/ponds/{west_unit}/snapshot").status_code == 404
+            assert pc.get(ADMIN + "/screen-overview/pond-alerts",
+                          params={"station_id": s.ids.west}).status_code == 404
+            # 写：处理预警一律拒绝（电脑会话进不了农事写接口）
+            claim = pc.post(FARM + f"/organizations/{s.ids.org}/alerts/{uuid4()}/claim",
+                            json={"client_command_id": str(uuid4()), "revision": 1})
+            assert claim.status_code == 403, claim.text
+
+    # 只在大屏里放开：同一个人在小程序 / 农事接口仍看不到预警、不能处理预警
+    mini = s.client("东平看屏人")
+    assert mini.get(s.path("/alerts")).status_code == 403
+    claim = mini.post(s.path(f"/alerts/{uuid4()}/claim"), json={"client_command_id": str(uuid4()), "revision": 1})
+    assert claim.status_code == 403, claim.text
+    granted = set(data(mini.get(s.path("/bootstrap")))["member"]["permissions"])
+    assert not granted & {"iot.telemetry.read", "iot.alerts.read", "collection.read"}
 
 
 def test_migration_022_round_trip():
