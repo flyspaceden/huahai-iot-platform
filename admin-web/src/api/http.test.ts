@@ -390,29 +390,6 @@ describe('真实管理 API adapter', () => {
     expect(snapshot.ingressMessages[0]).toMatchObject({ id: 'msg-1', outcome: '需重试', reasonCode: 'TDENGINE_WRITE_FAILED', source: 'DEVICE' })
     expect(snapshot.systemHealth).toEqual(expect.arrayContaining([expect.objectContaining({ component: '业务数据库', status: '正常' }), expect.objectContaining({ component: '时序数据库', status: '需关注' })]))
   })
-
-  it('MFA enrollment start/confirm 与恢复码登录使用 CSRF，确认后可只清理本地会话', async () => {
-    const recoveryUser = { display_name: '管理员', roles: ['VIEWER'] }
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(response({ status: 'AUTHENTICATED', csrf_token: 'csrf-mfa', user: recoveryUser }))
-      .mockResolvedValueOnce(response({ csrf_token: 'csrf-mfa' }))
-      .mockResolvedValueOnce(response({ secret: 'secret-memory', otpauth_uri: 'otpauth://totp/example', algorithm: 'SHA1', digits: 6, period_seconds: 30 }))
-      .mockResolvedValueOnce(response({ csrf_token: 'csrf-mfa' }))
-      .mockResolvedValueOnce(response({ recovery_codes: ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8'] }))
-      .mockResolvedValueOnce(response({ status: 'AUTHENTICATED', csrf_token: 'csrf-recovery', user: recoveryUser }))
-    vi.stubGlobal('fetch', fetchMock)
-    await httpAdapter.login({ loginName: 'admin', password: 'password' })
-    const enrollment = await httpAdapter.startMfaEnrollment('password')
-    expect(enrollment.secret).toBe('secret-memory')
-    expect(new Headers((fetchMock.mock.calls[2][1] as RequestInit).headers).get('X-CSRF-Token')).toBe('csrf-mfa')
-    const confirmed = await httpAdapter.confirmMfaEnrollment('123456')
-    expect(confirmed.recoveryCodes).toHaveLength(8)
-    expect(new Headers((fetchMock.mock.calls[4][1] as RequestInit).headers).get('X-CSRF-Token')).toBe('csrf-mfa')
-    httpAdapter.clearLocalSession()
-    await httpAdapter.verifyMfaRecovery('r1')
-    expect(JSON.parse(String((fetchMock.mock.calls[5][1] as RequestInit).body))).toEqual({ recovery_code: 'r1' })
-    expect(new Headers((fetchMock.mock.calls[5][1] as RequestInit).headers).get('X-CSRF-Token')).toBeNull()
-  })
 })
 
 

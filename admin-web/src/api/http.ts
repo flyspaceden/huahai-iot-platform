@@ -1,5 +1,5 @@
 import { operationAllowed, type FunctionAccess } from '../functionPermissions'
-import type { AdminAdapter, AdminSnapshot, FeedingPlan, IngressMessage, InspectionRecord, LoginRecord, MfaEnrollmentConfirm, MfaEnrollmentStart, ReviewStatus, SourceType } from '../types'
+import type { AdminAdapter, AdminSnapshot, FeedingPlan, IngressMessage, InspectionRecord, LoginRecord, ReviewStatus, SourceType } from '../types'
 import { parseDemoCapabilities } from '../DemoCapabilities'
 import { parseMonitoring } from '../remoteMonitoring'
 import { sessionCoordinator, sessionTabId, SessionEpochChangedError, type SessionTaskContext } from './sessionCoordinator'
@@ -327,16 +327,6 @@ export const httpAdapter: AdminAdapter = {
     const data = await request<LoginResult>('/auth/mfa/recovery/verify', { method: 'POST', body: JSON.stringify({ recovery_code: code }) })
     if (!data.user || !data.csrf_token) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
     return userView(data.user)
-  },
-  async startMfaEnrollment(password: string): Promise<MfaEnrollmentStart> {
-    const data = await request<{ secret: string; otpauth_uri: string; algorithm: string; digits: number; period_seconds: number }>('/auth/mfa/enroll/start', { method: 'POST', body: JSON.stringify({ password }) })
-    if (!data.secret || !data.otpauth_uri) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
-    return { secret: data.secret, otpauthUri: data.otpauth_uri, algorithm: data.algorithm, digits: data.digits, periodSeconds: data.period_seconds }
-  },
-  async confirmMfaEnrollment(code: string): Promise<MfaEnrollmentConfirm> {
-    const data = await request<{ recovery_codes: string[] }>('/auth/mfa/enroll/confirm', { method: 'POST', body: JSON.stringify({ code }) })
-    if (!Array.isArray(data.recovery_codes) || data.recovery_codes.length !== 8 || data.recovery_codes.some((value) => typeof value !== 'string' || !value)) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
-    return { recoveryCodes: [...data.recovery_codes] }
   },
   async changePassword({ currentPassword, newPassword }) {
     await request<{ status: string }>('/auth/password/change', { method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) })

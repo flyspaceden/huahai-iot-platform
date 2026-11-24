@@ -2,7 +2,6 @@
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AssetWorkspace } from '../AssetWorkspace'
-import { UserWorkspace } from '../UserWorkspace'
 import ProtocolWorkspace from '../ProtocolWorkspace'
 import { CalibrationWorkspace } from '../CalibrationWorkspace'
 import ApprovalWorkspace from '../ApprovalWorkspace'
@@ -29,8 +28,8 @@ async function start() {
     throw new Error('QA route not supported')
   } })
   function Preview() {
-    const [kind, setKind] = useState<'stations' | 'gateways' | 'sensors' | 'batches' | 'users' | 'approvals' | 'alerts' | 'protocol' | 'calibration'>('gateways')
-    return <StrictMode><main style={{ padding: 28 }}><p role="status">本地视觉验收 · 全部为假数据 · 不连接服务器、不保存档案</p><label>验收页面<select value={kind} onChange={e => setKind(e.target.value as typeof kind)}><option value="stations">基地</option><option value="gateways">网关</option><option value="sensors">传感器</option><option value="batches">生产批次</option><option value="users">用户维护</option><option value="approvals">审批</option><option value="alerts">告警</option><option value="protocol">协议目录</option><option value="calibration">标定资料</option></select></label>{kind === 'users' ? <UserWorkspace data={data} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /> : kind === 'protocol' ? <ProtocolWorkspace data={data} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /> : kind === 'calibration' ? <CalibrationWorkspace sensor={data.sensors[0]} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /> : kind === 'approvals' ? <ApprovalWorkspace data={data} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /> : kind === 'alerts' ? <AlertWorkspace alerts={data.securityAlerts} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /> : <AssetWorkspace key={kind} kind={kind} data={data} currentStationCode={data.stations[0]?.code} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} />}</main></StrictMode>
+    const [kind, setKind] = useState<'stations' | 'gateways' | 'sensors' | 'batches' | 'approvals' | 'alerts' | 'protocol' | 'calibration'>('gateways')
+    return <StrictMode><main style={{ padding: 28 }}><p role="status">本地视觉验收 · 全部为假数据 · 不连接服务器、不保存档案</p><label>验收页面<select value={kind} onChange={e => setKind(e.target.value as typeof kind)}><option value="stations">基地</option><option value="gateways">网关</option><option value="sensors">传感器</option><option value="batches">生产批次</option><option value="approvals">审批</option><option value="alerts">告警</option><option value="protocol">协议目录</option><option value="calibration">标定资料</option></select></label>{kind === 'protocol' ? <ProtocolWorkspace data={data} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /> : kind === 'calibration' ? <CalibrationWorkspace sensor={data.sensors[0]} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /> : kind === 'approvals' ? <ApprovalWorkspace data={data} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /> : kind === 'alerts' ? <AlertWorkspace alerts={data.securityAlerts} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /> : <AssetWorkspace key={kind} kind={kind} data={data} currentStationCode={data.stations[0]?.code} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} />}</main></StrictMode>
   }
   createRoot(document.getElementById('root')!).render(<Preview />)
 }

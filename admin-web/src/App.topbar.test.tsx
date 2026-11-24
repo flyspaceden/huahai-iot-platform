@@ -22,7 +22,7 @@ const { adminApi } = vi.hoisted(() => ({
 }))
 vi.mock('./api', () => ({ adminApi }))
 vi.mock('./alerts/AlertList', () => ({ default: () => <section className="page-section"><h1>预警列表</h1></section> }))
-vi.mock('./PermissionWorkspace', () => ({ default: () => <section className="page-section"><h1>人员高级设置</h1></section> }))
+vi.mock('./peopleBoard/PeopleWorkspace', () => ({ default: () => <section className="page-section"><h1>人员</h1></section> }))
 
 const orgA = '20000000-0000-4000-8000-00000000000a', orgB = '20000000-0000-4000-8000-00000000000b'
 const station = (id: string, org: string, name: string, gatewayCount: number | undefined) => ({ id, organizationId: org, code: id.slice(-4), name, organization: org === orgA ? '甲水产公司' : '乙渔业公司', status: 'ACTIVE', source: 'DEVICE' as const, freshness: '刚刚', gatewayCount, sensorCount: gatewayCount })
@@ -53,8 +53,8 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
 
-it('单公司非超管直达 人员高级设置?company_id=：顶栏读到并显示公司名，全程不出现“平台管理”', async () => {
-  window.history.replaceState(null, '', `/?workspace=permissions&company_id=${orgA}`)
+it('单公司非超管直达 人员?company_id=：顶栏读到并显示公司名，全程不出现“平台管理”', async () => {
+  window.history.replaceState(null, '', `/?workspace=people&company_id=${orgA}`)
   watch()
   adminApi.restoreSession.mockResolvedValue({ userId: 'u1', displayName: '甲公司负责人', roles: ['ORG_ADMIN'], functionAccess: access([[orgA, []]]) } satisfies AuthenticatedUser)
   render(<App />)

@@ -371,30 +371,6 @@ it('鸡舍进场保留原作业流程，不显示鱼种阶段选择', async () =
   await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(screen.getByRole('button', { name: '记录生产作业' })); fireEvent.change(screen.getByLabelText('作业类型'), { target: { value: 'STOCK' } }); fireEvent.change(screen.getByLabelText('生产单元'), { target: { value: 'coop' } })
   expect(screen.queryByLabelText('鱼种生长阶段')).not.toBeInTheDocument(); expect(within(screen.getByLabelText('物种（首次放养必填）')).getByRole('option', { name: '鸡' })).toBeVisible()
 })
-it('成员和物种状态使用中文，真实名称中的字母与提交枚举不变', async () => {
-  const original = globalThis.fetch
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, is_company_permission_owner: true, permissions: ['members.read', 'members.permission_manage', 'members.update'] } })
-    if (path.split('?')[0].endsWith('/members')) return data({ items: [{ membership_id: 'worker', display_name: 'A组张师傅', role_code: 'FARMER', scope_mode: 'SCOPED', status: 'SUSPENDED', version: 1 }], has_more: false })
-    if (path.endsWith('/members/worker')) return data({ membership_id: 'worker', organization_id: company, display_name: 'A组张师傅', role_code: 'FARMER', scope_mode: 'SCOPED', status: 'SUSPENDED', version: 1 })
-    if (path.endsWith('/species')) return data({ items: [{ species_id: 'species', name: 'A型草鱼', category: 'AQUACULTURE', quantity_unit: '尾', status: 'INACTIVE' }], has_more: false })
-    return original(path, init)
-  }))
-  await selectCompany(); fireEvent.click(screen.getByRole('button', { name: '公司与成员' }))
-  expect(await screen.findByText('已停用')).toBeVisible()
-  expect(screen.getByText('A组张师傅')).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: '查看与设置' }))
-  expect(await within(await screen.findByRole('dialog')).findByText('已停用')).toBeVisible()
-  expect(screen.queryByLabelText('成员状态')).not.toBeInTheDocument()
-  expect(screen.queryByRole('option', { name: '已暂停' })).not.toBeInTheDocument()
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭编辑' }))
-  fireEvent.click(screen.getByRole('button', { name: '物种与模板' }))
-  expect(await screen.findByRole('cell', { name: 'A型草鱼' })).toBeVisible()
-  expect(screen.getByRole('columnheader', { name: '类别' })).toBeVisible()
-  expect(screen.getByRole('cell', { name: '水产' })).toBeVisible()
-  expect(screen.getByRole('cell', { name: '已停用' })).toBeVisible()
-  expect(screen.queryByText('AQUACULTURE')).not.toBeInTheDocument()
-})
 it.each(['POND', 'BASE', 'AQUACULTURE', 'ACTIVE'])('真实名称和编号%s与枚举同名时保留原文，原文和中文状态都能搜索', async text => {
   const original = globalThis.fetch
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
@@ -451,39 +427,6 @@ it('非塘单元保留旧新增入口及前导零编号，塘使用专门档案�
   expect(within(screen.getByLabelText('单元类型')).queryByRole('option', { name: '塘' })).not.toBeInTheDocument()
   fireEvent.click(within(screen.getByRole('dialog', { name: '新增生产单元' })).getByRole('button', { name: '新增生产单元' }))
   await waitFor(() => expect(posted).toHaveLength(1)); expect(posted[0]).toEqual(expect.objectContaining({ code: '0034', name: '东侧鸡舍', group_id: 'group', unit_type: 'COOP' }))
-})
-it('成员查看与负责分配分别授权，非最高负责人可分配但不能修改原权限', async () => {
-  const original = globalThis.fetch, assignments: unknown[] = []
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['members.read', 'members.responsibility_manage'] } })
-    if (path.endsWith('/responsibility-resources')) return data({ units: [{ unit_id: 'pond', station_id: 'base', group_id: 'group', name: '一号塘', unit_type: 'POND', status: 'ACTIVE' }], members: [{ membership_id: 'worker', user_id: 'private-user-id', display_name: '王师傅' }] })
-    if (path.endsWith('/members/worker/responsibilities')) {
-      if (init.method === 'PUT') { assignments.push(JSON.parse(String(init.body))); return data({ membership_id: 'worker', version: 1, unit_ids: ['pond'] }) }
-      return data({ membership_id: 'worker', version: 0, unit_ids: [] })
-    }
-    return original(path, init)
-  }))
-  await selectCompany()
-  fireEvent.click(screen.getByRole('button', { name: '公司与成员' }))
-  fireEvent.change(await screen.findByLabelText('负责单元的公司成员'), { target: { value: 'worker' } })
-  fireEvent.click(await screen.findByRole('checkbox', { name: '一号塘' }))
-  fireEvent.click(screen.getByRole('button', { name: '保存负责单元' }))
-  expect(await screen.findByText('负责单元已保存。')).toBeVisible()
-  expect(assignments).toEqual([{ client_command_id: expect.any(String), expected_version: 0, unit_ids: ['pond'] }])
-  expect(screen.queryByRole('button', { name: '保存成员职责' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '配置具体功能权限' })).not.toBeInTheDocument()
-  expect(screen.queryByText('private-user-id')).not.toBeInTheDocument()
-})
-it('只有负责分配动作但没有成员查看权限时不读取人员目录', async () => {
-  const original = globalThis.fetch
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, permissions: ['members.responsibility_manage'] } })
-    return original(path, init)
-  }))
-  await selectCompany()
-  fireEvent.click(screen.getByRole('button', { name: '公司与成员' }))
-  expect(screen.queryByLabelText('负责单元的公司成员')).not.toBeInTheDocument()
-  expect(calls.some(call => call.path.endsWith('/responsibility-resources'))).toBe(false)
 })
 it('只授权换组也可打开独立表单，正文不展开技术档案', async () => {
   const original = globalThis.fetch
@@ -687,25 +630,6 @@ it('库存摘要继续按原quantity_kg显示公斤和饲料批号，不新增�
   const row = within(await screen.findByRole('region', { name: '作业主要信息' })).getByRole('listitem')
   expect(row).toHaveTextContent('饲料2026'); expect(row).toHaveTextContent('公斤12.5'); expect(row).toHaveTextContent('行用途领料')
   expect(within(row).queryByText('数量', { exact: true })).not.toBeInTheDocument(); expect(within(row).queryByText('方向', { exact: true })).not.toBeInTheDocument()
-})
-it('最高负责人按姓名纳入本公司IAM员工，默认SCOPED且提交真实后台用户ID', async () => {
-  const original = globalThis.fetch, submitted: unknown[] = []
-  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
-    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, is_company_permission_owner: true, permissions: ['members.read', 'members.permission_manage', 'members.update'] } })
-    if (path.includes('/function-users?')) return data({ items: [{ user_id: 'real-admin-id', display_name: '张三', login_name: 'zhangsan' }], next_cursor: null, has_more: false })
-    if (path.endsWith('/members/from-admin')) { submitted.push(JSON.parse(String(init.body))); return data({ membership_id: 'new-member', user_id: 'farm-identity', version: 1, identity_kind: 'IAM_SEPARATE' }) }
-    return original(path, init)
-  }))
-  await selectCompany()
-  fireEvent.click(screen.getByRole('button', { name: '公司与成员' }))
-  fireEvent.click(await screen.findByRole('button', { name: '纳入现有后台员工' }))
-  const employee = await screen.findByLabelText(/本公司后台员工/)
-  fireEvent.change(employee, { target: { value: 'real-admin-id' } })
-  expect(screen.getByLabelText(/生产资源模式/)).toHaveValue('SCOPED')
-  expect(screen.getByText(/不合并其微信身份/)).toBeVisible()
-  fireEvent.click(screen.getByRole('dialog').querySelector('button[type=submit]')!)
-  await waitFor(() => expect(submitted).toHaveLength(1))
-  expect(submitted[0]).toEqual({ client_command_id: expect.any(String), admin_user_id: 'real-admin-id', role_code: 'FARMER', scope_mode: 'SCOPED' })
 })
 it('参考计算与人工校正随作业保存，参考值不会替换本次实际数量', async () => {
   const original = globalThis.fetch, posted: unknown[] = []

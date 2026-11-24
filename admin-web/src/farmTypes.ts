@@ -7,7 +7,6 @@ export interface FarmBootstrap {
   stations: FarmResource[]
   groups: FarmResource[]
   units: FarmResource[]
-  permission_catalog?: import('./ActionPermissions').ActionPermission[]
   templates?: FarmResource[]
   species: FarmResource[]
   warehouses: FarmResource[]
