@@ -4,7 +4,7 @@
 -- 只读；探头型号模板目录是平台共享、已发布的（模板归平台组织，各公司盒子共用，表上读策略也是对所有人可读），
 -- 型号名不是公司数据，所以不按公司过滤，只要求有公司上下文（farm.company() IS NOT NULL）；与 009 同属主（huahai_farm_iot_read_owner，065 已授予该表 SELECT + 只读策略）、同模式。
 -- 只新建 / 替换一个只读函数，不改表、不动数据，可重复执行。
--- 回退：sql/baseline/next/rollback/024_farm_sensor_template_model_names_down.sql
+-- 回退：sql/baseline/next/rollback/025_farm_sensor_template_model_names_down.sql
 BEGIN;
 
 CREATE OR REPLACE FUNCTION farm.sensor_template_model_names(selected text[])

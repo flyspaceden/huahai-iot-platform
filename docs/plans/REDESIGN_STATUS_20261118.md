@@ -181,4 +181,4 @@
 
 - 问题：工作台卡片显示“盒子后 8 位 / 通道 xxx”；线上探头配置里 template_id 多为 UUID、无 model_name。
 - 修复：`/overview` 读数补 `gateway_name` 与 `point_name`（`<型号> · 地址N`，同塘读数来自多个盒子时前缀盒子名）；型号按 template_id 查模板目录最新版本，设备中心同步使用。
-- 迁移 `sql/baseline/next/024_farm_sensor_template_model_names.sql`（含 `rollback/`）：只新建一个只读函数，**尚未在线上执行**。新代码启动核对该函数：先 010 再切代码，回退先切代码再跑 down。步骤见 `docs/DEPLOYMENT.md` §10.7。
+- 迁移 `sql/baseline/next/025_farm_sensor_template_model_names.sql`（含 `rollback/`）：只新建一个只读函数，**尚未在线上执行**。新代码启动核对该函数：先 010 再切代码，回退先切代码再跑 down。步骤见 `docs/DEPLOYMENT.md` §10.7。

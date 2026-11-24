@@ -1360,7 +1360,7 @@ done
 工作台读数卡片与设备中心里探头的型号原来直接显示 `template_id`（线上多数是 UUID）。新增只读函数按 template_id 取已发布模板
 **最新版本**的 `model_name`，显示前去掉“使用说明书”和结尾的“(数字)”。
 
-- `sql/baseline/next/024_farm_sensor_template_model_names.sql`：新建 `farm.sensor_template_model_names(text[])`
+- `sql/baseline/next/025_farm_sensor_template_model_names.sql`：新建 `farm.sensor_template_model_names(text[])`
   （SECURITY DEFINER，属主 `huahai_farm_iot_read_owner`，只给 `huahai_farm_runtime` 执行，要求有公司上下文，但不按公司过滤：模板目录是平台共享的已发布数据，模板归平台组织）。
   不改表、不动数据，可重复执行，不取表锁。属主对 `iot.sensor_template_versions` 的 SELECT 与只读策略由 065 已授予，无需新增授权。
 
@@ -1369,7 +1369,7 @@ done
 
 ```bash
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
-  -f sql/baseline/next/024_farm_sensor_template_model_names.sql
+  -f sql/baseline/next/025_farm_sensor_template_model_names.sql
 ```
 
 执行后核对（以 huahai_owner），期望 `huahai_farm_iot_read_owner, t, t, f`：
@@ -1383,7 +1383,7 @@ WHERE p.oid = to_regprocedure('farm.sensor_template_model_names(text[])');
 ```
 
 回退：先把 `huahai-iot-admin` 与全部 farm worker 切回不依赖 024 的 release 并确认已在旧 release 上运行，再执行
-`sql/baseline/next/rollback/024_farm_sensor_template_model_names_down.sql`（只删这个函数）。**绝不能先跑 down。**
+`sql/baseline/next/rollback/025_farm_sensor_template_model_names_down.sql`（只删这个函数）。**绝不能先跑 down。**
 
 ## 11. 备份
 

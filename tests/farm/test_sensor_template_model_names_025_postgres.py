@@ -1,4 +1,4 @@
-"""探头型号名（SQL 024）：模板目录是平台共享的，别的组织名下的模板也要能按 template_id 查到名字。
+"""探头型号名（SQL 025）：模板目录是平台共享的，别的组织名下的模板也要能按 template_id 查到名字。
 前提：本地测试库已执行 next/024；事务内执行、结束回滚。"""
 
 import uuid
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_template_owned_by_another_org_still_resolves_latest_version():
     caller, owner_org = I["organization_id"], I["other_organization_id"]
-    template = "tpl-024-" + uuid.uuid4().hex[:8]
+    template = "tpl-025-" + uuid.uuid4().hex[:8]
     with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text().strip()) as c:
         user = c.execute("SELECT user_id FROM iam.admin_users LIMIT 1").fetchone()[0]
         c.execute("SET LOCAL session_replication_role = replica")  # 只造目录行，不铺 FK 依赖
