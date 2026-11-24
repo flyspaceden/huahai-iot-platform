@@ -23,7 +23,7 @@ NOW = datetime(2026, 11, 10, 12, tzinfo=UTC)
 PASSWORD = "test-only-detail-concurrency-password"
 PASSWORD_HASH = hash_admin_password(PASSWORD)
 SYNC_READS = {
-    "api": {"me", "user_detail", "organization_detail", "station_detail", "audit_logs"},
+    "api": {"me", "organization_detail", "station_detail", "audit_logs"},
     "phase2": {
         "gateway_detail", "list_credentials", "sensor_detail", "calibration_targets",
         "list_calibrations", "list_metrics", "list_change_requests_route",
