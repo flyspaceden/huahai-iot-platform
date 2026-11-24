@@ -460,7 +460,7 @@ AS is_reviewer
 
     def _member_scope_sql(self, kind, alias):
         if self.screen_stations is not None:
-            return f"{alias}.station_id=ANY(farm.current_screen_account_stations())", []
+            return f"{alias}.station_id=ANY((SELECT farm.current_screen_account_stations())::uuid[])", []
         if self.is_company_permission_owner() or self.membership()["scope_mode"] == "ALL_COMPANY":
             return "TRUE", []
         # 每个范围必须尚有效；下级授权不会反向获得整个基地。
@@ -1002,6 +1002,9 @@ class PostgresFarmRepository:
         # 唯一例外 history_queue：大屏趋势首次读取时排历史索引的派生任务（系统缓存，不是业务数据）。
         if screen_account and (actor or not admin_id or not organization_id):
             fail("SCOPE_FORBIDDEN", "当前大屏账号尚未关联本公司塘口读取权限", 403)
+        # 可写的大屏幕账号事务只给大屏趋势排历史索引的那个闭包（screen_ponds 给它打了标记），别的操作一律只读
+        if history_queue and not (screen_account and getattr(operation, "screen_history_queue", False)):
+            fail("SCOPE_FORBIDDEN", "大屏幕账号只能读取", 403)
         read_only = read_only or (screen_account and not history_queue)
         for attempt in range(3):
             try:

@@ -18,9 +18,12 @@ ALL = {READ, GENERATE, DOWNLOAD, LAB_READ, LAB_EDIT, STANDARD_READ, STANDARD_EDI
 
 def read_scope_sql(tx, alias="u"):
     """基地共享只读：基地本身或其中任一塘的当前授权，不扩大写范围。
-    “只看大屏”（含办公室大屏幕账号）农事侧只有基础结构读取，不派生报告 / 化验资料的共享阅读。"""
+    “只看大屏”（含办公室大屏幕账号）农事侧只有基础结构读取，不派生报告 / 化验资料的共享阅读；
+    例外是大屏读取事务（screen_surface）：大屏只用它读本基地塘口挂的化验单（列表与原件，只读），
+    检测报告列表 / 详情不走大屏事务，仍然关着。"""
     member = tx.membership()
-    if member.get("role_code") == SCREEN_VIEWER and not tx.is_company_permission_owner():
+    if (member.get("role_code") == SCREEN_VIEWER and not tx.is_company_permission_owner()
+            and not getattr(tx, "screen_surface", False)):
         return "FALSE", []
     station, sp = tx.scope_sql("station", "shared_s")
     unit, up = tx.scope_sql("unit", "shared_u")

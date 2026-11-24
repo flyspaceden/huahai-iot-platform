@@ -26,7 +26,8 @@ def filename(value, title, content_type):
 
 def _run(service, user, station, operation):
     actor = _actor(service, user, station)
-    options = {"screen_account": True} if actor.get("screen_account") else {}
+    # 大屏读取事务：只看大屏的人 / 大屏幕账号在这里能只读本基地塘口的化验单（见 quality_reports.read_scope_sql）
+    options = {"screen_account": True} if actor.get("screen_account") else {"screen_surface": True}
     return service.repository.run(
         actor["user_id"], station.organization_id, operation, read_only=True,
         admin_id=user.user_id, iam_stations=actor["iam_stations"], **options,

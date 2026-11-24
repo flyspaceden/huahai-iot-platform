@@ -185,6 +185,7 @@ def _run_history_read(service, user, station, revision_id, config, unit_id, oper
             for context in pending:
                 history_projection.request_window(tx, *context)
 
+        queue.screen_history_queue = True  # 大屏幕账号只有这个闭包可以在可写事务里跑（见 repository.run）
         try:
             service.repository.run(
                 actor["user_id"], station.organization_id, queue,

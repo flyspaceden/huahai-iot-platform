@@ -6,7 +6,7 @@
 --                                            若是本公司（farm.company()）在用的大屏幕账号、且没有业务身份（farm.actor() 为空），
 --                                            返回它在效的基地范围（iam.user_station_scopes）与本公司在用基地的交集；否则空数组。
 --   farm.can_read_unit(uuid)                 CREATE OR REPLACE：原文逐字不变，只在末尾加一支
---                                            “没有业务身份 + 塘所在基地在上面的范围里”。大屏塘口的读函数
+--                                            “没有业务身份 + 塘所在基地在上面的范围里”（标量子查询，每次判定只算一次范围）。大屏塘口的读函数
 --                                            （screen_pond_current_channels / _telemetry / _legacy_* 等）都经它判定，
 --                                            所以大屏幕账号只读到自己基地的塘，别的基地 / 别家公司一律 RESOURCE_NOT_FOUND。
 --   农事侧权限（看不看读数 / 预警 / 设备）由 Python 按“只看大屏”职责算（同只看大屏的人），事务只读。
@@ -53,7 +53,7 @@ CREATE OR REPLACE FUNCTION farm.can_read_unit(target uuid) RETURNS boolean
    WHERE s.membership_id=m.membership_id AND s.organization_id=m.organization_id
     AND s.valid_from<=now() AND (s.valid_until IS NULL OR s.valid_until>now())
     AND (s.station_id=u.station_id OR s.group_id=u.group_id OR s.unit_id=u.unit_id))))
-  OR (farm.actor() IS NULL AND u.station_id = ANY (farm.current_screen_account_stations()))))
+  OR (farm.actor() IS NULL AND u.station_id = ANY ((SELECT farm.current_screen_account_stations())::uuid[]))))
 $$;
 
 COMMIT;

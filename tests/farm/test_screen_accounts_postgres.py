@@ -73,14 +73,15 @@ def admin_app(tmp_path_factory):
         return datetime.now(UTC)
 
     repo = PostgresAdminRepository(connect_factory=lambda: psycopg.connect(dsn_as("huahai_admin_login")))
+    storage = tmp_path_factory.mktemp("farm")
     farm_service = FarmService(
         PostgresFarmRepository(
             lambda: psycopg.connect((ROOT / ".local/farm-dev/runtime-dsn").read_text().strip())
         ),
-        private_storage_root=tmp_path_factory.mktemp("farm"),
+        private_storage_root=storage,
         local_test_mode=True,
     )
-    return create_admin_app(
+    app = create_admin_app(
         repository=repo,
         now=clock,
         farm_service=farm_service,
@@ -89,6 +90,8 @@ def admin_app(tmp_path_factory):
         ),
         function_permission_service=FunctionPermissionService(repo, clock=clock, require_mfa=False),
     )
+    app.state.farm_storage = storage
+    return app
 
 
 def computer(admin_app):
@@ -325,7 +328,8 @@ def test_screen_account_reads_ponds_of_its_own_station_only(scene, admin_app):  
         body = ponds.json()["data"]
         assert {row["unit_id"] for row in body["items"]} == set(s.ids.units["east"])
         assert body["read_only"] is True
-        detail = pc.get(ADMIN + f"/screens/{s.ids.east}/ponds/{east_unit}/snapshot")
+        detail = pc.get(ADMIN + f"/screens/{s.ids.east}/ponds/{east_unit}/snapshot",
+                        params={"include_history": "false"})  # 本机库没有历史索引
         assert detail.status_code == 200, detail.text
         assert detail.json()["data"]["unit"]["unit_id"] == east_unit
         alerts = pc.get(ADMIN + f"/screens/{s.ids.east}/pond-critical-alerts")
@@ -338,6 +342,33 @@ def test_screen_account_reads_ponds_of_its_own_station_only(scene, admin_app):  
         assert login(pc, plain_viewer) == 200
         refused = pc.get(ADMIN + f"/screens/{s.ids.east}/ponds")
         assert refused.status_code == 403, refused.text
+
+
+def lab_document(admin_app, s, unit):
+    """一份挂在这口塘上的化验单（PDF 原件写进本机私有存储）。返回 document_id。"""
+    import hashlib
+
+    content = b"%PDF-1.4 screen lab report"
+    asset, document, author = uuid4(), uuid4(), s.ids.people["超管"]
+    (admin_app.state.farm_storage / str(asset)).write_bytes(content)
+    with owner() as c:
+        c.execute(
+            "INSERT INTO farm.media_assets(asset_id,organization_id,uploaded_by,client_asset_id,sha256,content_type,"
+            "byte_size,upload_state,upload_purpose) VALUES(%s,%s,%s,%s,%s,'application/pdf',%s,'VERIFIED','LAB_REPORT')",
+            (asset, s.ids.org, author, uuid4(), hashlib.sha256(content).hexdigest(), len(content)),
+        )
+        c.execute(
+            "INSERT INTO farm.lab_documents(organization_id,document_id,unit_ids,title,current_version,status,created_by,"
+            "model_version) VALUES(%s,%s,%s,'塘口化验单',1,'ACTIVE',%s,2)",
+            (s.ids.org, document, [unit], author),
+        )
+        c.execute(
+            "INSERT INTO farm.lab_document_versions(organization_id,document_id,version,asset_id,payload,created_by) "
+            "VALUES(%s,%s,1,%s,%s,%s)",
+            (s.ids.org, document, asset, Jsonb({"schema_version": 2, "unit_ids": [unit], "filename": "化验单.pdf",
+                                                "title": "塘口化验单"}), author),
+        )
+    return str(document)
 
 
 def sms_computer(admin_app, phone):
@@ -383,6 +414,7 @@ def test_screen_viewers_see_readings_devices_and_alerts_of_own_station_read_only
     s.person("东平看屏人", "SCREEN_VIEWER", phone=phone, scopes=[("station", s.ids.east)])
     screen_pc = computer(admin_app)
     assert login(screen_pc, screen_login) == 200
+    east_doc, west_doc = lab_document(admin_app, s, east_unit), lab_document(admin_app, s, west_unit)
 
     for pc in (screen_pc, sms_computer(admin_app, phone)):
         with pc:
@@ -404,6 +436,16 @@ def test_screen_viewers_see_readings_devices_and_alerts_of_own_station_read_only
             assert center.status_code == 200, center.text
             assert isinstance(center.json()["data"]["items"], list)
             assert "label" not in center.json()["data"]["health"]
+            # 大屏上挂在本塘的化验单：只读可看、可下载原件
+            docs = pc.get(ADMIN + f"/screens/{s.ids.east}/ponds/{east_unit}/documents")
+            assert docs.status_code == 200, docs.text
+            assert [row["document_id"] for row in docs.json()["data"]["items"]] == [east_doc]
+            original = pc.get(ADMIN + f"/screens/{s.ids.east}/ponds/{east_unit}/documents/{east_doc}/versions/1/original")
+            assert original.status_code == 200, original.text
+            assert original.content.startswith(b"%PDF")
+            assert pc.get(ADMIN + f"/screens/{s.ids.west}/ponds/{west_unit}/documents").status_code == 404
+            assert pc.get(ADMIN + f"/screens/{s.ids.east}/ponds/{west_unit}/documents/{west_doc}"
+                                  "/versions/1/original").status_code == 404
             # 别的基地：看不到
             assert pc.get(ADMIN + f"/screens/{s.ids.west}/ponds/{west_unit}/snapshot").status_code == 404
             assert pc.get(ADMIN + f"/screens/{s.ids.east}/ponds/{west_unit}/snapshot").status_code == 404
@@ -420,7 +462,8 @@ def test_screen_viewers_see_readings_devices_and_alerts_of_own_station_read_only
     claim = mini.post(s.path(f"/alerts/{uuid4()}/claim"), json={"client_command_id": str(uuid4()), "revision": 1})
     assert claim.status_code == 403, claim.text
     granted = set(data(mini.get(s.path("/bootstrap")))["member"]["permissions"])
-    assert not granted & {"iot.telemetry.read", "iot.alerts.read", "collection.read"}
+    assert not granted & {"iot.telemetry.read", "iot.alerts.read", "collection.read", "lab.read"}
+    assert mini.get(s.path("/lab-documents")).status_code == 403
 
 
 def test_migration_022_round_trip():
