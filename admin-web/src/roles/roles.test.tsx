@@ -62,19 +62,17 @@ it('菜单：只有平台超级管理员看到“职责设置”', () => {
   expect(screen.getByRole('link', { name: '职责设置' })).toHaveAttribute('href', '/?workspace=roles')
 })
 
-it('菜单：人员高级设置、后台登录账号只给平台超级管理员（公司超级管理员、旧后台账号都看不到）', () => {
-  const routes = [['/function-permissions', 'iam:user:read'], ['/users', 'iam:user:read']].map(([path, code]) => ({ path: '/api/iot/admin/v1' + path, method: 'GET', permission_code: code, surface: 'BACKEND' }))
-  const owner: FunctionAccess = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'iam:user:read'], is_company_permission_owner: true, route_permissions: routes }
-  for (const page of ['permissions', 'identity', 'roles'] as const) {
-    expect(adminPageAllowed(page, owner)).toBe(false) // 公司超级管理员（即使带着旧授权码）
-    expect(adminPageAllowed(page, undefined)).toBe(false) // 没有 route_permissions 的旧后台账号（如 ORG_ADMIN）
+it('菜单：公司、职责设置只给平台超级管理员（公司超级管理员、旧后台账号都看不到）', () => {
+  const routes = [{ path: '/api/iot/admin/v1/organizations', method: 'GET', permission_code: 'organization:read', surface: 'BACKEND' as const }]
+  const owner: FunctionAccess = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'organization:read'], is_company_permission_owner: true, route_permissions: routes }
+  for (const page of ['organizations', 'roles'] as const) {
+    expect(adminPageAllowed(page, owner)).toBe(false)
+    expect(adminPageAllowed(page, undefined)).toBe(false)
   }
-  expect(adminPageAllowed('identity', owner, true)).toBe(true)
+  expect(adminPageAllowed('organizations', owner, true)).toBe(true)
   const { unmount } = render(<AdminSidebar page="health" companyAccess={owner} />)
-  for (const name of ['人员高级设置', '后台登录账号', '职责设置']) expect(screen.queryByRole('link', { name })).not.toBeInTheDocument()
+  for (const name of ['公司', '职责设置']) expect(screen.queryByRole('link', { name })).not.toBeInTheDocument()
   unmount()
-  render(<AdminSidebar page="identity" platformAdmin />)
-  for (const name of ['人员高级设置', '后台登录账号']) expect(screen.getByRole('link', { name })).toBeInTheDocument()
 })
 
 it('同码的项不单独开关：“查看接入消息与拒绝”跟随“看读数和曲线”，关主项时一起去掉', async () => {

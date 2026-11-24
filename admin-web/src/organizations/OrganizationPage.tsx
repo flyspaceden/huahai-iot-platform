@@ -58,7 +58,7 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
   const openedRow=(result:OpenCompanyResult):CompanyRow=>({id:result.organizationId,name:result.name,status:result.status,version:result.version,source:'ADMIN_MANAGED'})
   // 开通成功：刷新名单并高亮这一行（不改查找框）
   const opened=(result:OpenCompanyResult)=>{setFresh({id:result.organizationId,at:Date.now()});setLastOpened(result.organizationId);refreshCompanies()}
-  const people=(id:string)=>{ if(onPeople){onPeople(id);return}; const url=new URL(window.location.href);url.searchParams.set('workspace','permissions');url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.location.assign(url.pathname+url.search) }
+  const people=(id:string)=>{ if(onPeople){onPeople(id);return}; const url=new URL(window.location.href);url.searchParams.set('workspace','people');url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.location.assign(url.pathname+url.search) }
   const bases=(id:string)=>{if(onStations){onStations(id);return};const url=new URL(window.location.href);url.searchParams.set('workspace','stations');url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.location.assign(url.pathname+url.search)}
   // 超级管理员：一位显示姓名，多位显示“张建国 等 3 位”
   const ownerText=(item:CompanyRow)=>{const owners=summary(item.id)?.permission_owners??[];return owners.length===0?'':owners.length===1?owners[0].display_name:`${owners[0].display_name} 等 ${owners.length} 位`}
@@ -73,7 +73,7 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
     {key:'action',title:'操作',width:280,render:item=><div className="org-actions"><Button size="sm" disabled={!managed(item.id)} onClick={()=>people(item.id)}>人员与权限</Button>{managed(item.id)&&<Button size="sm" onClick={()=>setSuperAdminsFor({id:item.id,name:item.name})}>超级管理员</Button>}<details className="org-more"><summary aria-label={`更多：${item.name}`}>更多</summary>{renderTransition(item,refreshCompanies,canManage)}</details></div>},
   ]
   return <section className="acc-page org-page">
-    <PageHeader title="公司管理" actions={canManage?<Button variant="primary" disabled={management.denied} onClick={()=>setOpening(true)}>开通公司</Button>:undefined}/>
+    <PageHeader title="公司" actions={canManage?<Button variant="primary" disabled={management.denied} onClick={()=>setOpening(true)}>开通公司</Button>:undefined}/>
     <Toolbar label="公司筛选" end={<span className="acc-muted acc-num">{`${management.page?'当前页':'已加载档案'} ${shown.length} 家`}</span>}><TextField label="查找公司" value={query} placeholder="公司名称" onChange={e=>{setLocateCompany('');setQuery(e.target.value)}}/><Select label="状态" value={status} onChange={e=>{setLocateCompany('');setStatus(e.target.value)}} options={[{value:'',label:'全部状态'},{value:'ACTIVE',label:'已启用'},{value:'INACTIVE',label:'已停用'}]}/><Select label="排序" value={sort} onChange={e=>setSort(e.target.value)} options={[{value:'name',label:'名称升序'},{value:'-name',label:'名称降序'}]}/></Toolbar>
     {renamed&&<p className="acc-notice" role="status">{renamed}</p>}
     {management.loading&&<p className="acc-muted" role="status">正在读取公司概况…</p>}{management.error&&<p className="acc-error" role="alert">{management.error}<Button size="sm" onClick={management.reload}>重新读取概况</Button></p>}

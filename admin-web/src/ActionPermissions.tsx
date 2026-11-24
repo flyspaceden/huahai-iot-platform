@@ -4,7 +4,7 @@ import { farmError } from './api/farm'
 import { Button } from './design'
 
 export interface ActionPermission { code: string; label: string; group: string; delegable?: boolean; platform_only?: boolean; deprecated?: boolean }
-const permissionLabels: Record<string, string> = { 'change_request:read': '变更申请 · 查看', 'iam:mfa:enroll': '身份验证器 · 绑定', 'iam:role:assign': '后台角色与共用范围 · 维护', 'iam:role:read': '后台角色目录 · 查看', 'iam:scope:assign': '后台账号资源范围 · 分配', 'iam:user:create': '后台账号 · 创建', 'iam:user:read': '后台账号资料 · 查看', 'iam:user:update': '后台账号资料与状态 · 维护' }
+const permissionLabels: Record<string, string> = { 'change_request:read': '变更申请 · 查看', 'iam:role:assign': '角色与共用范围 · 维护', 'iam:role:read': '角色目录 · 查看', 'iam:scope:assign': '人员资源范围 · 分配', 'iam:user:create': '人员 · 创建', 'iam:user:read': '人员资料 · 查看', 'iam:user:update': '人员资料与状态 · 维护' }
 export const permissionLabel = (permission: ActionPermission) => permissionLabels[permission.code] ?? permission.label
 export interface PermissionGrant { permission_code: string; allowed: boolean }
 export interface PermissionState { version: number; grants: PermissionGrant[]; effective_permissions: string[]; is_company_permission_owner?: boolean }

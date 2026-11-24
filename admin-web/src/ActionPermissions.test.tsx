@@ -104,8 +104,8 @@ it('搜索仅筛选显示，摘要与保存保留隐藏功能的选择',async()=
 
 it('目录默认按业务折叠，搜索展开定位；身份能力和重复入口不出现普通授权下拉', () => {
   render(<ActionPermissions catalog={[{ code: 'iam:role:read', label: '人员与权限 · 查看', group: 'iam' }, { code: 'iam:user:read', label: '人员与权限 · 查看', group: 'iam', delegable: false }, { code: 'surface.backend.access', label: '进入管理后台', group: 'surface' }, { code: 'change_request:read', label: 'change_request · 查看', group: 'change_request' }]} hiddenCodes={['surface.backend.access']} current={{ version: 1, grants: [], effective_permissions: ['iam:role:read'] }} onSave={vi.fn()} />)
-  expect(screen.getByLabelText('后台角色目录 · 查看').closest('details')).not.toHaveAttribute('open')
-  expect(screen.queryByLabelText('后台账号资料 · 查看')).not.toBeInTheDocument(); expect(screen.getByText('后台账号资料 · 查看：当前不可用')).toBeInTheDocument()
+  expect(screen.getByLabelText('角色目录 · 查看').closest('details')).not.toHaveAttribute('open')
+  expect(screen.queryByLabelText('人员资料 · 查看')).not.toBeInTheDocument(); expect(screen.getByText('人员资料 · 查看：当前不可用')).toBeInTheDocument()
   expect(screen.queryByLabelText('进入管理后台')).not.toBeInTheDocument(); expect(screen.queryByText('change_request · 查看')).not.toBeInTheDocument()
   fireEvent.change(screen.getByLabelText('查找功能权限'), { target: { value: '变更申请' } })
   expect(screen.getByLabelText('变更申请 · 查看').closest('details')).toHaveAttribute('open')

@@ -1,4 +1,4 @@
-// 分层侧栏：一级分组（图标、可折叠、记住展开）→ 二级页面 → 三级折叠（运维工具、旧版账号管理）；窄栏只显示一级图标并弹出该组页面。
+// 分层侧栏：一级分组（图标、可折叠、记住展开）→ 二级页面 → 三级折叠（运维工具）；窄栏只显示一级图标并弹出该组页面。
 import { readFileSync } from 'node:fs'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import AdminSidebar, { adminNavGroups, adminPageAllowed, adminPageHref, initialAdminPage } from './AdminSidebar'
@@ -18,7 +18,7 @@ const route = (path: string, method: string, code: string) => ({ path: '/api/iot
 const ORDER = ['首页', '养殖生产', '预警', '设备', '审核', '数据', '人员与公司', '系统']
 
 describe('结构与默认展开', () => {
-  it('8 个一级分组按顺序、各带图标；运维工具与旧版账号管理在三级', () => {
+  it('8 个一级分组按顺序、各带图标；运维工具在三级', () => {
     expect(adminNavGroups.map(g => g.group)).toEqual(ORDER)
     render(<AdminSidebar page="overview" />)
     const heads = [...nav().querySelectorAll('.admin-nav-group-head')]
@@ -27,8 +27,8 @@ describe('结构与默认展开', () => {
     const device = adminNavGroups.find(g => g.group === '设备')!
     expect(device.sub?.group).toBe('运维工具')
     expect(device.sub?.pages).toEqual(['gateways', 'sensors', 'sensor-config', 'mqtt', 'gateway-apps', 'gateway-onboarding', 'sensor-templates'])
-    expect(adminNavGroups.find(g => g.group === '人员与公司')!.entries.map(([key]) => key)).toEqual(['people', 'company-settings', 'organizations', 'roles'])
-    expect(adminNavGroups.find(g => g.group === '系统')!.sub).toEqual({ group: '旧版账号管理', pages: ['permissions', 'identity'] })
+    expect(adminNavGroups.find(g => g.group === '人员与公司')!.entries.map(([key]) => key)).toEqual(['organizations', 'people', 'roles', 'company-settings'])
+    expect(adminNavGroups.find(g => g.group === '系统')!.sub).toBeUndefined()
   })
 
   it('默认只显示一级分组、全部收起，只有当前页所在的组展开；三级默认收起', () => {
@@ -45,11 +45,10 @@ describe('结构与默认展开', () => {
   })
 
   it('当前页所在分组（含三级）展开并高亮分组标题；当前页高亮', () => {
-    render(<AdminSidebar page="identity" platformAdmin />)
+    render(<AdminSidebar page="health" platformAdmin />)
     expect(head('系统')).toHaveAttribute('aria-expanded', 'true')
     expect(head('系统')).toHaveClass('has-current')
-    expect(head('旧版账号管理')).toHaveAttribute('aria-expanded', 'true')
-    expect(within(nav()).getByRole('link', { name: '后台登录账号' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav()).getByRole('link', { name: '系统健康' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('三级页面带一行“何时用”，被取代的旧接入页标“旧版”，页面名称与旧地址不变', () => {
@@ -191,30 +190,33 @@ describe('红点上浮与权限隐藏', () => {
 
   it('本地体验只显示可体验页面', () => {
     const onSelect = vi.fn()
-    render(<AdminSidebar page="sensor-templates" onSelect={onSelect} availablePages={['identity', 'sensor-templates']} platformAdmin />)
+    render(<AdminSidebar page="sensor-templates" onSelect={onSelect} availablePages={['health', 'sensor-templates']} platformAdmin />)
     expect([...nav().querySelectorAll('.admin-nav-group-head')].map(h => h.getAttribute('title'))).toEqual(['设备', '系统'])
-    fireEvent.click(head('系统')); fireEvent.click(head('旧版账号管理'))
-    fireEvent.click(screen.getByRole('button', { name: '后台登录账号' }))
-    expect(onSelect).toHaveBeenCalledWith('identity')
+    fireEvent.click(head('系统'))
+    fireEvent.click(screen.getByRole('button', { name: '系统健康' }))
+    expect(onSelect).toHaveBeenCalledWith('health')
   })
 })
 
-describe('人员与公司按“我能管谁”显示', () => {
+describe('人员与公司按“我能管谁”显示（§7.2）', () => {
   const entries = () => [...nav().querySelectorAll('.admin-nav-entry')].map(node => node.getAttribute('title'))
-  it('公司超级管理员：人员（待批准 N）与公司设置；场长：只有人员；养殖员：两者都没有', () => {
-    const { rerender } = render(<AdminSidebar page="people" memberAuthority={{ kind: 'SUPER_ADMIN', pending_count: 2 }} badges={{ people: 2 }} />)
-    expect(entries()).toEqual(expect.arrayContaining(['人员（待批准 2）', '公司设置']))
-    expect(within(nav()).getByRole('link', { name: '人员（待批准 2）' })).toHaveTextContent('待批准 2')
-    rerender(<AdminSidebar page="people" memberAuthority={{ kind: 'STATION_MANAGER', pending_count: 1 }} badges={{ people: 1 }} />)
-    expect(entries()).toContain('人员（待批准 1）')
-    expect(entries()).not.toContain('公司设置')
-    rerender(<AdminSidebar page="overview" memberAuthority={{ kind: 'NONE', pending_count: 0 }} />)
-    expect(entries()).not.toContain('人员')
-    expect(entries()).not.toContain('公司设置')
-  })
-  it('平台超级管理员照旧都显示', () => {
+  const peopleGroup = ['公司', '人员', '职责设置', '公司设置', '人员（待批准 2）', '人员（待批准 1）']
+  const shown = () => entries().filter(title => title && peopleGroup.includes(title))
+  it('平台超级管理员：公司 · 人员 · 职责设置，没有公司设置', () => {
     render(<AdminSidebar page="people" platformAdmin memberAuthority={{ kind: 'NONE', pending_count: 0 }} />)
-    expect(entries()).toEqual(expect.arrayContaining(['人员', '公司设置', '职责设置']))
+    expect(shown()).toEqual(['公司', '人员', '职责设置'])
+  })
+  it('公司超级管理员：人员（待批准 N） · 公司设置', () => {
+    render(<AdminSidebar page="people" memberAuthority={{ kind: 'SUPER_ADMIN', pending_count: 2 }} badges={{ people: 2 }} />)
+    expect(shown()).toEqual(['人员（待批准 2）', '公司设置'])
+    expect(within(nav()).getByRole('link', { name: '人员（待批准 2）' })).toHaveTextContent('待批准 2')
+  })
+  it('场长：只有人员；其他职责：整个分组不显示', () => {
+    const { rerender } = render(<AdminSidebar page="people" memberAuthority={{ kind: 'STATION_MANAGER', pending_count: 1 }} badges={{ people: 1 }} />)
+    expect(shown()).toEqual(['人员（待批准 1）'])
+    rerender(<AdminSidebar page="overview" memberAuthority={{ kind: 'NONE', pending_count: 0 }} />)
+    expect(shown()).toEqual([])
+    expect(screen.queryByRole('button', { name: /^人员与公司/ })).not.toBeInTheDocument()
   })
 })
 
