@@ -4,6 +4,8 @@ import { FarmClient, FarmRequestError, farmError } from './api/farm'
 import { joinApplicantName, joinRequestTime } from './joinRequestDisplay'
 import type { FarmBootstrap, FarmResource } from './farmTypes'
 import { Button } from './design'
+import RolePicker from './roles/RolePicker'
+import { useRoleCatalog } from './roles/roles.api'
 type Row=FarmResource
 type Scope={station_id?:string;group_id?:string;unit_id?:string;warehouse_id?:string;valid_from?:string;valid_until?:string|null}
 export default function JoinApprovalEditor({client,request,onClose,onSaved,onPendingChange,existingMember}:{existingMember?:Row;client:FarmClient;request:Row;onClose:()=>void;onSaved:(result?:Row)=>void;onPendingChange:(value:boolean)=>void}) {
@@ -11,6 +13,7 @@ export default function JoinApprovalEditor({client,request,onClose,onSaved,onPen
  const [directory,setDirectory]=useState<{stations:Row[];groups:Row[];units:Row[];warehouses:Row[]}|null>(null),[bootstrap,setBootstrap]=useState<FarmBootstrap|null>(null),[loadError,setLoadError]=useState(''),[load,setLoad]=useState(0)
  const [decision,setDecision]=useState('APPROVED'),[role,setRole]=useState(''),[reason,setReason]=useState(''),[all,setAll]=useState(false),[scopes,setScopes]=useState<Scope[]>([]),[search,setSearch]=useState(''),[grants,setGrants]=useState<Record<string,boolean>>({})
  const [grantsReady,setGrantsReady]=useState(false),[denied,setDenied]=useState(false),[legacyInactive,setLegacyInactive]=useState(false)
+ const roleCatalog=useRoleCatalog(client)
  const actor=useRef('')
  const [busy,setBusy]=useState(false),[unknown,setUnknown]=useState(false),[error,setError]=useState('')
  const changed=useRef({role:false,scope:false,grants:false})
@@ -95,7 +98,7 @@ export default function JoinApprovalEditor({client,request,onClose,onSaved,onPen
   <div className="join-applicant"><strong>{joinApplicantName(request.applicant_name??existingMember?.display_name)}</strong><span>{String(request.organization_name??'当前公司')}</span><span>{request.contact_phone?String(request.contact_phone):'未填写电话'} · {joinRequestTime(String(request.created_at??request.joined_at??''))}</span></div>
   {Boolean(request.note)&&<p className="join-applicant-note">{String(request.note)}</p>}{!request.applicant_name&&!existingMember&&<p role="status">姓名尚未填写，可等待申请人补充资料。</p>}
   <form className="join-approval-form" onSubmit={save}><fieldset disabled={busy||unknown} className="asset-fields">{!existingMember&&<label>处理决定<select value={decision} onChange={e=>setDecision(e.target.value)}><option value="APPROVED">通过并配置工作范围</option><option value="REJECTED">暂不通过</option></select></label>}
-  {decision==='APPROVED'&&<>{legacyInactive&&<p role="status">旧岗位授权不再沿用，请按本次职责设置。</p>}<label>职责<select disabled={!directory} value={role} onChange={e=>{changed.current.role=Boolean(e.target.value);setRole(e.target.value)}}><option value="">沿用已配置职责（首次为普通成员）</option><option value="FARMER">日常养殖成员</option><option value="MANAGER">生产管理员</option><option value="PHOTO_MANAGER">照片管理人员</option><option value="COMPANY_ADMIN">业务管理人员</option></select></label>
+  {decision==='APPROVED'&&<>{legacyInactive&&<p role="status">旧岗位授权不再沿用，请按本次职责设置。</p>}<RolePicker value={role} onChange={code=>{changed.current.role=true;setRole(code)}} catalog={roleCatalog.catalog} roles={roleCatalog.roles} disabled={!directory}/>{!role&&<p className="role-picker__hint">不选职责则沿用已配置的职责（首次加入为养殖员）。</p>}
   {loadError?<p role="alert">{loadError}<Button type="button" onClick={()=>setLoad(v=>v+1)}>重新读取</Button></p>:!directory?<p role="status">正在读取工作范围…</p>:<><label><input type="checkbox" checked={all} onChange={e=>{changed.current.scope=true;setAll(e.target.checked)}}/>本公司全部业务范围</label>{!all&&<><label>查找范围<input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="基地、塘口或仓库"/></label>
   {(['stations','groups','units','warehouses'] as const).map((list,index)=>{const key=(['station_id','group_id','unit_id','warehouse_id'] as const)[index];return <details className="permission-group" open={list==='units'} key={list}><summary>{['基地（包含其下新增塘口）','管理组（包含其下单元）','指定塘口／地块','指定仓库'][index]}</summary>{directory[list].filter(row=>`${row.name} ${names.get(String(row.station_id))??''}`.includes(search.trim())).map(row=>{const value=String(row[key]);return <label className="farm-scope-choice" key={value}><input type="checkbox" checked={scopes.some(item=>item[key]===value)} onChange={()=>toggle({[key]:value})}/><span>{list==='units'?`${names.get(String(row.station_id))??''} / `:''}{String(row.name)}{scopes.filter(item=>item[key]===value&&item.valid_from).map((period,index)=><small key={index}>授权时段：{joinRequestTime(period.valid_from!)} 至 {period.valid_until?joinRequestTime(period.valid_until):'长期有效'}</small>)}</span></label>})}</details>})}</>}
   <p role="status">{!changed.current.scope?(existingMember?'未调整工作范围，保留原有配置。':'尚未调整范围：首次加入暂无指定生产范围，重新加入保留已配置范围。'):all?'可访问本公司全部业务资源':`已选择 ${scopes.length} 项范围`}</p></>}

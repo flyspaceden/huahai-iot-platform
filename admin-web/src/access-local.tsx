@@ -17,12 +17,16 @@ import OrganizationPage from './organizations/OrganizationPage'
 import { organizationTransition } from './App'
 import LocalShell from './test/LocalShell'
 import { accessSnapshot, installAccessMock, overviewSnapshot } from './test/accessMock'
+import RoleSettingsPage from './roles/RoleSettingsPage'
+import { createDemoRolesTransport, setRolesTransport } from './roles/roles.api'
 
-// 仅本机开发样张：?mock=1&view=permissions|identity|overview|organizations。需 VITE_ADMIN_MODE=api 与 VITE_FARM_LOCAL_TEST=true，并只在本机地址启用。
+// 仅本机开发样张：?mock=1&view=permissions|identity|overview|organizations|roles。需 VITE_ADMIN_MODE=api 与 VITE_FARM_LOCAL_TEST=true，并只在本机地址启用。
 // 与 App 相同，people-management.css / asset-workspace.css 由外壳静态带入。
 const params = new URLSearchParams(window.location.search)
 const enabled = farmLocalEnabled() && params.has('mock')
 if (enabled) installAccessMock()
+// 职责设置样张：用内存里的演示职责数据（与演示模式同一实现）
+if (enabled) setRolesTransport(createDemoRolesTransport())
 const view = params.get('view') ?? 'permissions'
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -31,6 +35,8 @@ createRoot(document.getElementById('root')!).render(
         ? <LocalShell page="identity" title="后台登录账号"><UserWorkspace accountId="u-admin" data={accessSnapshot} roles={['PLATFORM_SUPER_ADMIN']} onRefresh={() => {}} /></LocalShell>
       : view === 'overview'
         ? <LocalShell page="overview" title="运营总览"><OverviewPage data={overviewSnapshot} hasStation={!params.has('empty')} canCreateStation onPage={() => {}} onDetail={() => {}} /></LocalShell>
+      : view === 'roles'
+        ? <LocalShell page="roles" title="职责设置"><RoleSettingsPage /></LocalShell>
       : view === 'organizations'
         ? <LocalShell page="organizations" title="公司管理"><OrganizationsSample /></LocalShell>
         : <LocalShell page="permissions" title="人员高级设置"><PermissionWorkspace actorId="u-admin" /></LocalShell>}

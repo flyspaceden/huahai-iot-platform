@@ -14,6 +14,7 @@ export {
 } from './Field'
 export { Table, type TableColumn, type TableProps, type TableState } from './Table'
 export { Pill, type PillProps } from './Pill'
+export { ProgressRing, type ProgressRingProps } from './ProgressRing'
 export { Card, KPI, KPIGrid, type CardProps, type KPIProps } from './Card'
 export { PageHeader, type PageHeaderProps } from './PageHeader'
 export { Toolbar, type ToolbarProps } from './Toolbar'

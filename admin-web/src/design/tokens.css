@@ -38,6 +38,8 @@
   --neutral-weak: #EEF1F3;
   --scrim: rgba(15, 27, 35, .36); /* 抽屉/对话框背后的遮罩 */
   --focus-ring: var(--accent);
+  --accent-glow: rgba(14, 133, 134, .22); /* 开关 / 矩阵圆点“刚改过”的外发光 */
+  --dot-grid: rgba(15, 27, 35, .05);      /* 权限页点阵底纹 */
 
   /* —— 字体：不加载外网字体，Inter 未安装时回落系统字体 —— */
   --font-sans: "Inter", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;

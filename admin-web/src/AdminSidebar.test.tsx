@@ -1,4 +1,4 @@
-// 分层侧栏：一级分组（图标、可折叠、记住展开）→ 二级页面 → 三级折叠（运维工具、高级）；窄栏只显示一级图标并弹出该组页面。
+// 分层侧栏：一级分组（图标、可折叠、记住展开）→ 二级页面 → 三级折叠（运维工具、旧版账号管理）；窄栏只显示一级图标并弹出该组页面。
 import { readFileSync } from 'node:fs'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import AdminSidebar, { adminNavGroups, adminPageAllowed, adminPageHref, initialAdminPage } from './AdminSidebar'
@@ -18,7 +18,7 @@ const route = (path: string, method: string, code: string) => ({ path: '/api/iot
 const ORDER = ['首页', '养殖生产', '预警', '设备', '审核', '数据', '人员与公司', '系统']
 
 describe('结构与默认展开', () => {
-  it('8 个一级分组按顺序、各带图标；运维工具与高级在三级', () => {
+  it('8 个一级分组按顺序、各带图标；运维工具与旧版账号管理在三级', () => {
     expect(adminNavGroups.map(g => g.group)).toEqual(ORDER)
     render(<AdminSidebar page="overview" />)
     const heads = [...nav().querySelectorAll('.admin-nav-group-head')]
@@ -27,7 +27,8 @@ describe('结构与默认展开', () => {
     const device = adminNavGroups.find(g => g.group === '设备')!
     expect(device.sub?.group).toBe('运维工具')
     expect(device.sub?.pages).toEqual(['gateways', 'sensors', 'sensor-config', 'mqtt', 'gateway-apps', 'gateway-onboarding', 'sensor-templates'])
-    expect(adminNavGroups.find(g => g.group === '人员与公司')!.sub).toEqual({ group: '高级', pages: ['permissions', 'identity'] })
+    expect(adminNavGroups.find(g => g.group === '人员与公司')!.entries.map(([key]) => key)).toEqual(['people', 'organizations', 'roles'])
+    expect(adminNavGroups.find(g => g.group === '系统')!.sub).toEqual({ group: '旧版账号管理', pages: ['permissions', 'identity'] })
   })
 
   it('默认只显示一级分组、全部收起，只有当前页所在的组展开；三级默认收起', () => {
@@ -45,9 +46,9 @@ describe('结构与默认展开', () => {
 
   it('当前页所在分组（含三级）展开并高亮分组标题；当前页高亮', () => {
     render(<AdminSidebar page="identity" />)
-    expect(head('人员与公司')).toHaveAttribute('aria-expanded', 'true')
-    expect(head('人员与公司')).toHaveClass('has-current')
-    expect(head('高级')).toHaveAttribute('aria-expanded', 'true')
+    expect(head('系统')).toHaveAttribute('aria-expanded', 'true')
+    expect(head('系统')).toHaveClass('has-current')
+    expect(head('旧版账号管理')).toHaveAttribute('aria-expanded', 'true')
     expect(within(nav()).getByRole('link', { name: '后台登录账号' })).toHaveAttribute('aria-current', 'page')
   })
 
@@ -191,8 +192,8 @@ describe('红点上浮与权限隐藏', () => {
   it('本地体验只显示可体验页面', () => {
     const onSelect = vi.fn()
     render(<AdminSidebar page="sensor-templates" onSelect={onSelect} availablePages={['identity', 'sensor-templates']} />)
-    expect([...nav().querySelectorAll('.admin-nav-group-head')].map(h => h.getAttribute('title'))).toEqual(['设备', '人员与公司'])
-    fireEvent.click(head('人员与公司')); fireEvent.click(head('高级'))
+    expect([...nav().querySelectorAll('.admin-nav-group-head')].map(h => h.getAttribute('title'))).toEqual(['设备', '系统'])
+    fireEvent.click(head('系统')); fireEvent.click(head('旧版账号管理'))
     fireEvent.click(screen.getByRole('button', { name: '后台登录账号' }))
     expect(onSelect).toHaveBeenCalledWith('identity')
   })

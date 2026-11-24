@@ -87,6 +87,8 @@ export function tabPanelProps(idPrefix: string, key: string) {
 export interface SegmentedOption {
   value: string
   label: string
+  /** 选项旁的数量（等宽数字）。 */
+  count?: number
   disabled?: boolean
 }
 
@@ -129,6 +131,7 @@ export function Segmented({ options, value, onChange, label, className }: Segmen
             onClick={() => { if (!active) onChange(option.value) }}
           >
             <Truncate text={option.label} />
+            {option.count != null && <span className="ds-segmented__count">{option.count}</span>}
           </button>
         )
       })}

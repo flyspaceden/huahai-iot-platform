@@ -67,7 +67,7 @@ async function rawRequestPage<T>(path: string, init: RequestInit, context: Sessi
     if ([403,404].includes(response.status) && !missingPondDocuments && (path.startsWith('/screens') || path.includes('/screen-'))) window.dispatchEvent(new Event('huahai-screen-access-ended'))
     if (response.status === 401 && (!path.startsWith('/auth/') || ['/auth/session/bootstrap','/auth/refresh','/auth/phone/change'].includes(path))) window.dispatchEvent(new Event('huahai-admin-session-ended'))
     const reason = payload?.error?.reason_code ?? ''
-    throw new AdminRequestError(/^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : `ADMIN_HTTP_${response.status}`, payload?.trace_id, requestPrefix !== prefix || /\/(function-permissions|permission-owners|function-users|super-admins)(\/|$)/.test(path) || ['/organizations/open', '/auth/password/set'].includes(path) ? payload?.error?.message : undefined, response.status)
+    throw new AdminRequestError(/^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : `ADMIN_HTTP_${response.status}`, payload?.trace_id, requestPrefix !== prefix || /\/(function-permissions|permission-owners|function-users|super-admins|role-definitions)(\/|$)/.test(path) || ['/organizations/open', '/auth/password/set'].includes(path) ? payload?.error?.message : undefined, response.status)
   }
   if (path.startsWith('/auth/') && payload.data && typeof payload.data === 'object' && 'csrf_token' in payload.data && typeof payload.data.csrf_token === 'string') csrfToken = payload.data.csrf_token
   if (['/auth/login','/auth/mfa/verify','/auth/mfa/recovery/verify','/auth/sms/verify','/auth/phone-onboarding/complete'].includes(path) && payload.data && typeof payload.data === 'object' && 'user' in payload.data && 'csrf_token' in payload.data && typeof BroadcastChannel !== 'undefined') {
@@ -355,7 +355,7 @@ export const httpAdapter: AdminAdapter = {
   },
   async refreshSession() { const data = await request<{ csrf_token: string }>('/auth/refresh', { method: 'POST' }); if (!data.csrf_token) throw new AdminRequestError('AUTH_RESPONSE_INVALID') },
   async logout() { if (!csrfToken) return; try { await request<{ status: string }>('/auth/logout', { method: 'POST' }) } finally { sessionCoordinator.bumpEpoch(); csrfToken = '' } },
-  async mutate<T = unknown>(path: string, method: 'POST' | 'PATCH', payload: Record<string, unknown>, options: { version?: number; idempotencyKey?: string } = {}) {
+  async mutate<T = unknown>(path: string, method: 'POST' | 'PATCH' | 'PUT', payload: Record<string, unknown>, options: { version?: number; idempotencyKey?: string } = {}) {
     const idempotencyKey = options.idempotencyKey ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `huai-${Date.now()}-${Math.random().toString(36).slice(2)}`)
     const headers = new Headers({ 'Idempotency-Key': idempotencyKey })
     if (options.version !== undefined) headers.set('If-Match', `"${options.version}"`)

@@ -3,6 +3,7 @@
 // 不进入生产构建（这两个本地入口本身也不在构建入口里）。
 
 import { alertRoute } from './alertsMock'
+import { BUILTIN_CATALOG, FACTORY_ROLE_ITEMS } from '../roles/roles.api'
 
 const ORG = 'org-mock-1'
 const LONG_COMPANY = '阳江永兴水产养殖专业合作社（东区高位池与育苗车间联合运营公司）'
@@ -88,7 +89,7 @@ const permissions = ['iot.alerts.read', 'iot.alerts.configure', 'production.feed
 const LONG_PERSON = '欧阳慕容雪（东区高位池夜班值守负责人，兼三号育苗车间水质巡检）'
 const member = (n: number, over: Record<string, unknown> = {}) => ({
   membership_id: `m-${n}`, user_id: `user-${n}`, display_name: n === 1 ? LONG_PERSON : `成员${n}`, applicant_name: null, contact_phone: `138${String(10000000 + n * 7919).slice(0, 8)}`,
-  role_code: (['FARMER', 'MANAGER', 'PHOTO_MANAGER', 'COMPANY_ADMIN'] as const)[n % 4], status: 'ACTIVE', scope_mode: n % 3 ? 'SCOPED' : 'ALL_COMPANY', version: 1,
+  role_code: (['FARMER', 'MANAGER', 'TECHNICIAN', 'COMPANY_ADMIN', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER'] as const)[n % 7], status: 'ACTIVE', scope_mode: n % 3 ? 'SCOPED' : 'ALL_COMPANY', version: 1,
   identity_kind: n % 2 ? 'APP_SEPARATE' : 'IAM_SEPARATE', admin_user_id: null, is_company_permission_owner: n === 2, farm_access_summary: { active_scope_count: n % 5 }, ...over,
 })
 const members = [
@@ -134,6 +135,12 @@ function route(method: string, path: string): unknown {
   if (method === 'POST' && rest.endsWith('/deployment-moves')) return (boxMoves += 1) === 1 ? { __error: { reason_code: 'VERSION_CONFLICT', message: '设备刚被改过', status: 409 } } : { change_id: 'ch-move' }
   if (rest === '/members' || rest.startsWith('/members?')) return { items: members, has_more: false, next_cursor: null }
   if (/^\/members\/[^/]+\/scopes$/.test(rest)) return { items: [{ unit_id: 'u-1' }, { unit_id: 'u-3' }] }
+  // 个人调整：养殖员默认 + 已多给“捕捞”、收回“喂料”
+  if (/^\/members\/[^/]+\/adjustments$/.test(rest)) {
+    if (method !== 'GET') return { role_code: 'FARMER', version: 2, items: [] }
+    const byRole = new Set(FACTORY_ROLE_ITEMS.FARMER), extra: Record<string, boolean> = { harvest: true, feed: false }
+    return { role_code: 'FARMER', version: 1, items: BUILTIN_CATALOG.items.map(item => ({ key: item.key, by_role: byRole.has(item.key), on: extra[item.key] ?? byRole.has(item.key), adjusted: item.key in extra })) }
+  }
   if (rest.startsWith('/join-requests')) return method === 'GET' ? { items: joinRequests } : { ok: true }
   if (rest.startsWith('/device-work-orders')) return method === 'GET' ? { items: workOrders } : workOrders[0]
   // 塘卡片预警红点与塘详情“提醒”页签：借用预警样张数据

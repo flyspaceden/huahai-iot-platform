@@ -3,9 +3,11 @@ import { FarmClient, farmError } from './api/farm'
 import type { FarmPage, FarmResource } from './farmTypes'
 import { Button, Pill, Select, Table, TextField, Toolbar, type TableColumn } from './design'
 import './org-access.css'
+import { ROLE_LABELS, ROLE_ORDER, roleLabel } from './roles/roles.api'
 
 export type DirectoryMember = FarmResource & { membership_id: string; display_name: string; role_code: string; status: string; is_company_permission_owner?: boolean; scope_mode?: string; farm_access_summary?:{state:string;scope:string;active_scope_count:number;inactive_reason?:string}; joined_at?: string; created_at?: string }
-const roles: Record<string,string> = { FARMER:'成员', MANAGER:'生产管理员', PHOTO_MANAGER:'照片管理人员', COMPANY_ADMIN:'业务管理人员' }
+// 筛选用的职责（7 个）；旧数据 PHOTO_MANAGER 显示为养殖员
+const roles: Record<string,string> = Object.fromEntries(ROLE_ORDER.map(code => [code, ROLE_LABELS[code]]))
 export default function CompanyMemberDirectory({client,company,refresh,onSelect,stations=[],units=[],actorId='',historyActorId=actorId}:{client:FarmClient;company:string;refresh:number;actorId?:string;historyActorId?:string;stations?:FarmResource[];units?:FarmResource[];onSelect:(row:DirectoryMember)=>void}) {
   const preferenceKey=company?'huahaiCompanyMemberViews':'huahaiGlobalMemberViews'
   const saved=useRef<Record<string,unknown>>((()=>{const value=window.history.state?.[preferenceKey];return historyActorId&&value?.actorId===historyActorId?value.views?.[company]??{}:{}})())
@@ -37,13 +39,13 @@ export default function CompanyMemberDirectory({client,company,refresh,onSelect,
   const columns:TableColumn<DirectoryMember>[]=[
     {key:'name',title:'姓名',minWidth:160,render:row=><div className="acc-member-name"><span>{row.display_name||'未填写姓名'}</span>{typeof row.applicant_name==='string'&&row.applicant_name&&row.applicant_name!==row.display_name&&<small>申请名：{row.applicant_name}</small>}</div>},
     ...(!company?[{key:'company',title:'公司',minWidth:180,render:(row:DirectoryMember)=>String(row.organization_name??'公司名称待核对')}]:[]),
-    {key:'role',title:'职责',width:130,render:row=>row.is_company_permission_owner?'公司总管理员':roles[row.role_code]||'成员'},
+    {key:'role',title:'职责',width:130,render:row=>row.is_company_permission_owner?ROLE_LABELS.COMPANY_ADMIN:roleLabel(row.role_code)},
     {key:'scope',title:'可访问范围',minWidth:150,render:row=>scopeText(row)},
     {key:'status',title:'状态',width:120,render:row=>{const text=statusText(row);return <Pill tone={text==='正常使用'?'ok':row.status==='LEFT'?'neutral':'warn'}>{text}</Pill>}},
     {key:'action',title:'操作',width:130,render:row=><Button size="sm" disabled={loading||Boolean(error)} onClick={()=>onSelect(row)}>查看与设置</Button>},
   ]
   return <section className="acc-stack" aria-label="公司成员"><Toolbar label="成员筛选">
-    <TextField label="查找成员" type="search" maxLength={200} value={query} placeholder={company?'姓名或人员编号':'姓名、公司或人员编号'} onChange={e=>setQuery(e.target.value)}/>
+    <TextField label="查找成员" type="search" maxLength={200} value={query} placeholder={company?'姓名':'姓名或公司'} onChange={e=>setQuery(e.target.value)}/>
     <Select label="状态" value={status} onChange={e=>setStatus(e.target.value)} options={[{value:'',label:'全部状态'},{value:'ACTIVE',label:'正常使用'},{value:'SUSPENDED',label:'已停用'},{value:'LEFT',label:'已离开'}]}/>
     <Select label="职责" value={role} onChange={e=>setRole(e.target.value)} options={[{value:'',label:'全部职责'},...Object.entries(roles).map(([value,label])=>({value,label}))]}/>
     {Boolean(stations.length)&&<Select label="基地" value={station} onChange={e=>{setStation(e.target.value);setUnit('')}} options={[{value:'',label:'全部基地'},...stations.map(row=>({value:String(row.station_id),label:String(row.name)}))]}/>}

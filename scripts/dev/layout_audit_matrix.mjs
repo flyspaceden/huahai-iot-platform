@@ -38,6 +38,7 @@ const pages = [
   ['access/overview-empty', `${API}/access-local.html?mock=1&view=overview&empty=1`, 'main'],
   ['access/organizations', `${API}/access-local.html?mock=1&view=organizations`, 'organizations'],
   ['access/permissions', `${API}/access-local.html?mock=1&view=permissions`, 'permissions'],
+  ['access/roles', `${API}/access-local.html?mock=1&view=roles`, 'roles'],
   ['access/identity', `${API}/access-local.html?mock=1&view=identity`, 'identity'],
   ['alerts/list', `${API}/alerts-local.html?mock=1&company_id=org-mock-1`, 'alertList'],
   ['alerts/settings', `${API}/alerts-local.html?mock=1&company_id=org-mock-1&page=settings`, 'alertSettings'],

@@ -5,7 +5,7 @@ import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
-export type AdminPage = 'permissions' | 'people' | 'ponds' | 'devices' | 'add-box' | 'add-probe' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
+export type AdminPage = 'permissions' | 'roles' | 'people' | 'ponds' | 'devices' | 'add-box' | 'add-probe' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'identity' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
 
 export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'review' | 'data' | 'people' | 'system'
 /**
@@ -26,8 +26,13 @@ export const adminNavGroups: AdminNavGroup[] = [
   },
   { group: '审核', icon: 'review', entries: [['approvals', '待审批'], ['advice', '建议审核']] },
   { group: '数据', icon: 'data', entries: [['telemetry', '实时与历史遥测'], ['corrections', '遥测更正申请'], ['ingress', '接入消息与拒绝'], ['protocol', '协议指标与变更']] },
-  { group: '人员与公司', icon: 'people', entries: [['people', '人员'], ['organizations', '公司管理'], ['permissions', '人员高级设置'], ['identity', '后台登录账号']], sub: { group: '高级', pages: ['permissions', 'identity'] } },
-  { group: '系统', icon: 'system', entries: [['health', '系统健康'], ['security', '系统安全事件'], ['audit', '系统审计'], ['recovery', '备份恢复与外部对接']] },
+  { group: '人员与公司', icon: 'people', entries: [['people', '人员'], ['organizations', '公司管理'], ['roles', '职责设置']] },
+  // 旧版账号管理：人员高级设置、后台登录账号只给平台（按平台专属权限显示），日常管人走“人员”与“职责设置”
+  {
+    group: '系统', icon: 'system',
+    entries: [['health', '系统健康'], ['security', '系统安全事件'], ['audit', '系统审计'], ['recovery', '备份恢复与外部对接'], ['permissions', '人员高级设置'], ['identity', '后台登录账号']],
+    sub: { group: '旧版账号管理', pages: ['permissions', 'identity'] },
+  },
 ]
 /** 已被“加盒子”“加探头”取代、只给运维处理特殊情况的旧接入页：菜单上标“旧版”（页面名称不变）。 */
 export const legacyNavPages: readonly AdminPage[] = ['gateway-onboarding', 'sensor-templates']
@@ -52,9 +57,13 @@ const pageReadPaths: Partial<Record<AdminPage, string>> = {
 }
 /** 农事侧页面（按公司读取，需公司成员身份）：只看是否允许进入后台，具体功能由业务服务按公司权限判断。 */
 export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'alerts', 'alert-settings']
-export function adminPageAllowed(page: AdminPage, access?: FunctionAccess): boolean {
+/**
+ * platformAdmin：当前账号是平台超级管理员。“职责设置”只给平台超级管理员；
+ * 人员高级设置 / 后台登录账号 / 系统审计按平台专属权限（iam:*、audit:*）显示，公司超级管理员不再凭“公司负责人”身份进入。
+ */
+export function adminPageAllowed(page: AdminPage, access?: FunctionAccess, platformAdmin = false): boolean {
+  if (page === 'roles') return platformAdmin
   if (!access?.route_permissions) return true
-  if (page === 'permissions' && access.is_company_permission_owner && access.surface_mode === 'BACKEND_AND_SCREEN') return true
   if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
   if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')
   // 加盒子 / 加探头：与原“新增网关接入”“接入新传感器”同一权限
@@ -145,11 +154,13 @@ function NavIconSvg({ icon }: { icon: NavIcon }) {
 const Chevron = ({ open }: { open: boolean }) => <svg className="admin-nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d={open ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} /></svg>
 
 /**
- * 侧栏导航：一级分组（图标 + 可折叠）→ 二级页面 → 少数三级折叠（运维工具、高级）。
+ * 侧栏导航：一级分组（图标 + 可折叠）→ 二级页面 → 少数三级折叠（运维工具、旧版账号管理）。
  * 桌面默认展开；“收起导航”后为窄栏，只显示一级图标，点击或悬停弹出该组页面列表（键盘可达，Esc 关闭）。
- * ≤1100 始终窄栏；≤640 为抽屉。companyAccess：公司级页面（农事页面与人员高级设置）入口按所选公司的权限显示。
+ * ≤1100 始终窄栏；≤640 为抽屉。companyAccess：公司级页面（农事页面）入口按所选公司的权限显示。
  */
-export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges, companyAccess, userId }: { companyAccess?: FunctionAccess
+export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges, companyAccess, userId, platformAdmin = false }: { companyAccess?: FunctionAccess
+  /** 平台超级管理员：显示“职责设置” */
+  platformAdmin?: boolean
   /** 登录账号编号：侧栏收起与分组展开按账号记 */
   userId?: string
   page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[]; badges?: AdminNavBadges }) {
@@ -197,7 +208,7 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
   }, [mobileOpen])
   // 离开窄栏（固定展开或打开抽屉）时收掉弹出
   useEffect(() => { if (expanded) setFlyout(null) }, [expanded])
-  const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && adminPageAllowed(key, companyAccess && (farmSidePages.includes(key) || key === 'permissions') ? companyAccess : access)) })).filter(group => group.entries.length) : []
+  const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && adminPageAllowed(key, companyAccess && farmSidePages.includes(key) ? companyAccess : access, platformAdmin)) })).filter(group => group.entries.length) : []
   const current = groups.find(group => group.entries.some(([key]) => key === page))
   // 当前页所在分组（含三级）自动展开，不写进本机记录；换页时换成新页所在的组。用户点标题后以用户的为准。
   const [auto, setAuto] = useState<ReadonlySet<string>>(() => autoKeys(page))

@@ -211,15 +211,18 @@ export interface SwitchProps extends Omit<ComponentPropsWithRef<'button'>, 'onCh
   onChange: (checked: boolean) => void
   hint?: ReactNode
   fieldClassName?: string
+  /** 标签与开关之间的附加内容（如“已调整”标记、恢复链接）。 */
+  aside?: ReactNode
 }
 
 /** 开关：button[role=switch]，点标签或开关本身都能切换，状态由 aria-checked 表达。 */
-export function Switch({ label, checked, onChange, hint, fieldClassName, id, className, disabled, onClick, ...rest }: SwitchProps) {
+export function Switch({ label, checked, onChange, hint, fieldClassName, aside, id, className, disabled, onClick, ...rest }: SwitchProps) {
   const ids = useFieldIds(id)
   return (
     <div className={cx('ds-switch-field', fieldClassName)}>
       <div className="ds-switch-row">
         <label className="ds-label" htmlFor={ids.id} id={ids.labelId}><Truncate text={label} /></label>
+        {aside != null && aside !== false && <span className="ds-switch-aside">{aside}</span>}
         <button
           {...rest}
           id={ids.id}

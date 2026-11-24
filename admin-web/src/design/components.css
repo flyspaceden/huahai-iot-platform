@@ -451,6 +451,64 @@ button.ds-switch {
   transform: translateX(16px);
 }
 
+/* 开关左侧的附加内容（已调整标记、恢复链接）：不换行，放不下时让标签省略 */
+.ds-switch-aside {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+/* ———————————————— ProgressRing ———————————————— */
+.ds-ring {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+}
+
+.ds-ring--sm { width: 40px; height: 40px; }
+.ds-ring--lg { width: 72px; height: 72px; }
+
+.ds-ring svg {
+  display: block;
+}
+
+.ds-ring__track {
+  stroke: var(--line);
+}
+
+.ds-ring__bar {
+  stroke: var(--accent);
+  transition: stroke-dasharray .2s ease;
+}
+
+.ds-ring__text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.ds-ring--sm .ds-ring__text { font-size: 11px; }
+.ds-ring--lg .ds-ring__text { font-size: var(--fs-16); font-weight: var(--fw-bold); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-ring__bar,
+  button.ds-switch,
+  .ds-switch__thumb {
+    transition: none;
+  }
+}
+
 /* ———————————————— Table ———————————————— */
 .ds-table-wrap {
   position: relative;
@@ -932,6 +990,13 @@ button.ds-switch {
   background: var(--accent-strong);
   color: var(--on-accent);
   font-weight: var(--fw-semibold);
+}
+
+.ds-segmented__count {
+  margin-left: var(--sp-8);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  opacity: .8;
 }
 
 .ds-segmented__opt:focus-visible {
