@@ -1,7 +1,7 @@
 """人员页新接口（第四期 F1–F8）：我能管谁、按手机号添加人员、改职责和塘、解除微信，以及人员行的展示字段。
 
 所有写入都先过 member_authority 闸门（同一事务、成员行加锁之后）；
-跨人写入走迁移 018 的 SECURITY DEFINER 函数。
+跨人写入走迁移 019 的 SECURITY DEFINER 函数。
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ SQL_ERRORS = {
 
 
 def sql(tx, query, params=()):
-    """调用 018 的定义者函数，把 HUAI_REASON 换成中文业务错误。"""
+    """调用 019 的定义者函数，把 HUAI_REASON 换成中文业务错误。"""
     try:
         return tx.one(query, params)
     except RaiseException as error:

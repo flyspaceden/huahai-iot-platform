@@ -25,8 +25,8 @@
 -- 号码相关写入与开通公司 / 认领共用同一把手机号咨询锁 company-super-admin-phone:<phone>（011）。
 -- 补充授权：huahai_farm_runtime 加 company_join_requests.station_id 列 INSERT；huahai_admin_rpc_owner 加
 --   iam.admin_users.login_name 列 UPDATE、farm.business_users.phone / phone_verified_at 列 UPDATE。
--- 依赖 010（iam.mfa_required）、011、012、015（iam.is_member_shadow_account）；不依赖 017。只加或放宽、可重复执行。
--- 回退：sql/baseline/next/rollback/018_member_management_down.sql
+-- 依赖 010（iam.mfa_required）、011、012、015（iam.is_member_shadow_account）；不依赖 017（第二期扫码）与 018（主线：停用成员撤会话）；只加或放宽、可重复执行。
+-- 回退：sql/baseline/next/rollback/019_member_management_down.sql
 BEGIN;
 
 -- ── 补充授权 ─────────────────────────────────────────────────────────────────
@@ -759,7 +759,7 @@ BEGIN
  uid:=(resolved->'user'->>'user_id')::uuid;
  IF resolved->>'state' IS DISTINCT FROM 'ACTIVE' OR uid IS NULL OR uid IS DISTINCT FROM (p->>'user_id')::uuid THEN
  RETURN jsonb_build_object('error','AUTH_SESSION_REQUIRED'); END IF;
- -- 018：验证器只在全局开关要求时才要（iam.mfa_required()，默认不要求）
+ -- 019：验证器只在全局开关要求时才要（iam.mfa_required()，默认不要求）
  IF iam.mfa_required() AND (coalesce(resolved->'user'->>'mfa_status'='ENROLLED',false) OR EXISTS(SELECT 1 FROM iam.user_roles ur
  JOIN iam.roles rr USING(role_id) WHERE ur.user_id=uid AND ur.valid_from<=clock_timestamp()
  AND (ur.valid_until IS NULL OR ur.valid_until>clock_timestamp())
@@ -774,7 +774,7 @@ BEGIN
  END IF;
  IF EXISTS(SELECT 1 FROM iam.phone_identities WHERE phone_hash=p->>'phone_hash' AND user_id<>uid) THEN
  RETURN jsonb_build_object('error','PHONE_IDENTITY_CONFLICT'); END IF;
- -- 018：账号关联了人 → 同一事务改农事手机号（明文由上游按已核对的摘要匹配后传入）；新号已属别的人则拒绝
+ -- 019：账号关联了人 → 同一事务改农事手机号（明文由上游按已核对的摘要匹配后传入）；新号已属别的人则拒绝
  SELECT b.user_id INTO linked_person FROM farm.business_users b WHERE b.linked_admin_user_id=uid;
  IF linked_person IS NOT NULL THEN
  new_phone:=p->>'phone';
@@ -784,7 +784,7 @@ BEGIN
  RETURN jsonb_build_object('error','PHONE_BELONGS_TO_OTHER'); END IF;
  UPDATE farm.business_users b SET phone=new_phone,phone_verified_at=now(),version=b.version+1 WHERE b.user_id=linked_person;
  END IF;
- -- 018：短信账号登录名跟着换成 sms_<新摘要>（旧号不能再登录）
+ -- 019：短信账号登录名跟着换成 sms_<新摘要>（旧号不能再登录）
  SELECT u.login_name::text INTO login FROM iam.admin_users u WHERE u.user_id=uid;
  IF login~'^sms_[0-9a-f]{64}$' AND login<>'sms_'||(p->>'phone_hash') THEN
  IF EXISTS(SELECT 1 FROM iam.admin_users u WHERE pg_catalog.lower(u.login_name::text)='sms_'||(p->>'phone_hash') AND u.user_id<>uid) THEN

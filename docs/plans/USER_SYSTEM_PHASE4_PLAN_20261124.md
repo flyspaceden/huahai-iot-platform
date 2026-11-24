@@ -4,7 +4,7 @@
 
 **Goal:** 公司超级管理员和场长在电脑后台与小程序里都能“添加人员”（填手机号即进公司）、处理“选了基地”的加入申请、改职责和塘、停用 / 恢复、解除微信绑定；场长只能管本基地的人，越界由服务端拒绝；每个人能自己换手机号（短信验证，不要验证器）；公司超级管理员有“公司设置”页（公开申请开关、超级管理员名单）。
 
-**Architecture:** 一个服务端闸门 `member_authority`（Python，同一事务、在成员行加锁之后执行）承载 §5.6 全部规则，所有改人的接口（新的和旧的）都必须过它；场长的“本基地” = 他在用的“整个基地”范围行（全公司场长 = 全部基地）。跨人写入（按手机号建人 / 复用人、解除微信、手机号让给新的人、换号同步电脑登录）放进迁移 018 的 SECURITY DEFINER 函数。前端只消费下面“接口”一节，三条线（后端 / 管理后台 / 小程序）在各自 worktree 并行。
+**Architecture:** 一个服务端闸门 `member_authority`（Python，同一事务、在成员行加锁之后执行）承载 §5.6 全部规则，所有改人的接口（新的和旧的）都必须过它；场长的“本基地” = 他在用的“整个基地”范围行（全公司场长 = 全部基地）。跨人写入（按手机号建人 / 复用人、解除微信、手机号让给新的人、换号同步电脑登录）放进迁移 019 的 SECURITY DEFINER 函数。前端只消费下面“接口”一节，三条线（后端 / 管理后台 / 小程序）在各自 worktree 并行。
 
 **Tech Stack:** Python 3.11 / FastAPI / psycopg3 / PostgreSQL 16（FORCE RLS）；admin-web React 19 + Vite 7 + vitest；微信小程序（node --test）。
 
@@ -28,7 +28,7 @@
   - 后端 `/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-p4-backend`（分支 `claude/p4-backend`，从第三期合并后的 `claude/user-system-simplify` 拉出），测试库容器 `huahai-user-system-p4`、端口 **55815**（`HUAI_TEST_PG_NAME=huahai-user-system-p4 HUAI_TEST_PG_PORT=55815 scripts/dev/live_test_db.sh up`）；永不碰 55801。
   - 管理后台 `/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-p4-web`（分支 `claude/p4-web`，同一起点；`admin-web/node_modules` 软链接到主工作目录）。
   - 小程序 `/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-miniapp-user-system-p4`（分支 `claude/mini-user-system-p4`，从第二期小程序合并后的 `claude/mini-user-system-p1` 拉出）。
-- 迁移 `sql/baseline/next/018_member_management.sql` + `rollback/018_member_management_down.sql`（017 归第二期；018 不得依赖 017 的任何对象，两者谁先合并都能执行）。只新增或放宽；SECURITY DEFINER：`SET search_path TO 'pg_catalog'`、全限定名、`REVOKE ALL … FROM PUBLIC`、只授实际调用角色；属主沿用同 schema 现有函数（`farm.*` → `huahai_owner`，`admin_rpc.*` → `huahai_admin_rpc_owner`）；不授 BYPASSRLS；跨人写用 `set_config('farm.actor_id'/'farm.organization_id', …, true)` 并切回（同 012）。
+- 迁移 `sql/baseline/next/019_member_management.sql` + `rollback/019_member_management_down.sql`（017 归第二期；019 不得依赖 017（第二期）或 018（主线停用撤会话）的任何对象，谁先合并都能执行；主线已占 018，本期改为 019）。只新增或放宽；SECURITY DEFINER：`SET search_path TO 'pg_catalog'`、全限定名、`REVOKE ALL … FROM PUBLIC`、只授实际调用角色；属主沿用同 schema 现有函数（`farm.*` → `huahai_owner`，`admin_rpc.*` → `huahai_admin_rpc_owner`）；不授 BYPASSRLS；跨人写用 `set_config('farm.actor_id'/'farm.organization_id', …, true)` 并切回（同 012）。
 - §5.6 全部由服务端强制：所有会改人的接口（含旧接口 `PUT …/scopes`、`POST …/configuration`、`PATCH /members/{id}`、`…/decision`、`POST /members/from-admin`）必须过 `member_authority`；界面隐藏不能代替。检查放在成员行加锁（`member_lifecycle.member_for_update`）之后、同一事务内。
 - 手机号统一 `+861XXXXXXXXXX`；手机号摘要只由 Python `huahai_iot_admin.phone_auth.phone_hash` 计算，摘要密钥不进库。
 - 写操作幂等：农事接口 body `client_command_id`（`tx.command` 回执），后台接口 `Idempotency-Key`。
@@ -139,13 +139,13 @@ MemberItem = 现有成员字段（membership_id,user_id,display_name,role_code,s
 
 ---
 
-### Task 1: 迁移 018（基地申请、按手机号添加、解绑、号码让给新的人、换号同步）
+### Task 1: 迁移 019（基地申请、按手机号添加、解绑、号码让给新的人、换号同步）
 
 **Where:** 后端 worktree，端口 55815。
 
 **Files:**
-- Create: `sql/baseline/next/018_member_management.sql`、`sql/baseline/next/rollback/018_member_management_down.sql`
-- Test: `tests/farm/test_member_management_018_postgres.py`
+- Create: `sql/baseline/next/019_member_management.sql`、`sql/baseline/next/rollback/019_member_management_down.sql`
+- Test: `tests/farm/test_member_management_019_postgres.py`
 
 **Interfaces（Produces，供 Task 2 / 3）:**
 - `farm.company_join_requests.station_id uuid NULL`（引用 `iot.stations`；与 `organization_id` 同公司由触发器或检查函数保证，写法参照现有 `member_scopes`）；索引 `(organization_id, station_id, status)`。
@@ -162,7 +162,7 @@ MemberItem = 现有成员字段（membership_id,user_id,display_name,role_code,s
 
 - [ ] **Step 1: 写失败用例**（真库，主流程 + 安全）：迁移后申请可带 `station_id`、带别家公司的基地被拒；`public_join_stations` 对关闭申请的公司返回空；场长会话能 `member_phone_check`、普通养殖员会话报 SCOPE_FORBIDDEN；`add_member_by_phone` 四种结果各一例（NEW 建人；别家在用 → SAME_PERSON 同一 user_id；本公司停用 + RESTORE → 同一成员关系恢复；全部停用 + NEW_PERSON → 旧人 phone 为空、微信删、历史行仍在、新人拿到号；别家在用 + NEW_PERSON → `NEW_PERSON_NOT_ALLOWED`）；`unbind_member_wechat` 后该人会话全部失效，再用空白微信验证同号 → CLAIM 回到原人；全部停用的旧机主 + 新微信验证同号 → RETIRE，新建人且旧人历史保留；`change_own_phone` 改号后 `iam.phone_identities` 与登录名同步、旧摘要查不到；电脑 `change_phone` 在 `mfa_required()=false` 时不需挑战、同步农事手机号；迁移回退 → 再执行成功。
 - [ ] **Step 2: 运行确认失败**。 **Step 3: 实现迁移与回退**。 **Step 4: 通过**（55815 上来回执行；`tests/farm -k "phone or claim or join"` 无新增失败）。
-- [ ] **Step 5: Commit** `feat(people): 迁移 018——申请选基地、按手机号添加、解除微信、号码让给新的人、换号同步`
+- [ ] **Step 5: Commit** `feat(people): 迁移 019——申请选基地、按手机号添加、解除微信、号码让给新的人、换号同步`
 
 ### Task 2: 场长闸门 + 人员接口（F1–F13）
 
@@ -248,7 +248,7 @@ MemberItem = 现有成员字段（membership_id,user_id,display_name,role_code,s
 
 - [ ] `claude/p4-backend`（含 Task 3 分支）、`claude/p4-web` 合入 `claude/user-system-simplify`；小程序 `claude/mini-user-system-p4` 合入小程序集成分支。全量 `tests/farm`、`tests/admin` 跑一次，与合并前同库对比无新增失败。
 - [ ] 55815 重置库，本地起后端、admin-web、小程序开发者工具（或接口模拟）：按上面 §5.6 矩阵逐格实测（后台与小程序各走一遍添加 / 通过 / 改职责和塘 / 停用 / 解除微信）；场长越界请求用 curl 直接打旧接口确认被拒；“是另一个人”与“恢复”各一次；小程序换号后电脑用新号登录。截图存 `.local/user-system-p4/`。
-- [ ] 写 `docs/plans/USER_SYSTEM_PHASE4_ACCEPTANCE_20261124.md`；`docs/DEPLOYMENT.md` 加 §10.10（018 迁移与回退顺序、nginx 新路由 `members/phone-check|assignment|wechat-unbind`、`me/member-authority`、`me/phone/change`、`companies/*/join-stations`）；设计稿状态行更新。
+- [ ] 写 `docs/plans/USER_SYSTEM_PHASE4_ACCEPTANCE_20261124.md`；`docs/DEPLOYMENT.md` 加 §10.10（019 迁移与回退顺序、nginx 新路由 `members/phone-check|assignment|wechat-unbind`、`me/member-authority`、`me/phone/change`、`companies/*/join-stations`）；设计稿状态行更新。
 - [ ] Commit `docs(user-system): 第四期本地验收与部署步骤`
 
 ## 并行安排

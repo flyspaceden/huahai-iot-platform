@@ -1,4 +1,4 @@
-"""SQL 018（第四期 Task 1）：申请选基地、按手机号添加、解除微信、号码让给新的人、换号同步。
+"""SQL 019（第四期 Task 1）：申请选基地、按手机号添加、解除微信、号码让给新的人、换号同步。
 只测主流程与安全；只连本机任务专用测试库（.local/farm-dev/owner-dsn），每个用例在一个事务里造数、
 切到 huahai_farm_runtime 按正常 RLS 调用，结束回滚。"""
 
@@ -16,8 +16,8 @@ from psycopg.types.json import Jsonb
 
 ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
-UP = ROOT / "sql/baseline/next/018_member_management.sql"
-DOWN = ROOT / "sql/baseline/next/rollback/018_member_management_down.sql"
+UP = ROOT / "sql/baseline/next/019_member_management.sql"
+DOWN = ROOT / "sql/baseline/next/rollback/019_member_management_down.sql"
 
 pytestmark = pytest.mark.skipif(not DSN_FILE.exists(), reason="未起本机专用测试库")
 

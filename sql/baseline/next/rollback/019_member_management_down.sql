@@ -1,4 +1,4 @@
--- 回退 018_member_management：恢复 012 版认领判定 / 执行、010 版 admin_rpc.phone_identity，删本迁移新增的函数、
+-- 回退 019_member_management：恢复 012 版认领判定 / 执行、010 版 admin_rpc.phone_identity，删本迁移新增的函数、
 -- 申请的基地列（连同外键与索引）、收回补充授权；认领记录的结果检查收窄回 CLAIM / REBIND / MERGE（NOT VALID，
 -- 已写的 RETIRE / UNBIND 行保留，记录表只追加不可删）。
 -- 不回退已发生的数据：已添加 / 恢复的人员与成员关系、清掉的号码与微信绑定、换过的手机号与电脑登录名都保留；
