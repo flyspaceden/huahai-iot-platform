@@ -285,6 +285,9 @@ def route_permission(path, method):
         action = {
             "registrations": "register",
             "deployment-moves": "deploy",
+            # 盒子拆回 / 报废：与换塘同一权限（2026-11-24 用户确认）
+            "detachments": "deploy",
+            "scraps": "deploy",
             "transfers": "transfer",
             "corrections": "correct",
             "voids": "void",

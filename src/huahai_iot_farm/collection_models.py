@@ -44,6 +44,10 @@ class DeploymentMove(Timed):
     target_unit_id: UUID
 
 
+class GatewayRetirement(Timed):
+    """盒子拆回 / 报废：拆回还是报废由路由决定，请求体只带实际时间、原因与版本。"""
+
+
 class SensorRegistration(Timed):
     physical_asset_id: UUID | None = None
     gateway_id: UUID

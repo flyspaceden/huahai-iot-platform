@@ -323,6 +323,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.device_probe_last_data(uuid[])",
             # 迁移 next/025：探头型号可读名
             "farm.sensor_template_model_names(text[])",
+            # 迁移 next/026：盒子报废时隔离网关认证
+            "farm.collection_scrap_gateway(uuid,uuid)",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "

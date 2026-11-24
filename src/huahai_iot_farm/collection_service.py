@@ -1,9 +1,10 @@
 """采集移动业务登记；不操作网关技术目录、Broker或现场控制。"""
 
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from . import collection_models as m
@@ -34,7 +35,10 @@ def _json(value):
 
 def authorize_receipt(tx, response, route_key):
     action = str(route_key).split(":")[1] if str(route_key).startswith("collection:") else ""
-    action = {"reconfirm": "control_reconfirm", "pause": "control_pause"}.get(action, action)
+    # 拆回 / 报废沿用换塘的权限（collection.deploy），不另设权限名
+    action = {"reconfirm": "control_reconfirm", "pause": "control_pause", "retire": "deploy"}.get(
+        action, action
+    )
     if action not in ACTIONS:
         fail("SCOPE_FORBIDDEN", "未知采集命令动作", 403)
     repo.authorize(tx, action, write=True)
@@ -93,6 +97,7 @@ def _source_options(tx, kind, when):
                             **view,
                             "name": {
                                 "DEPLOY": "盒子换塘",
+                                "RETIRE": "盒子拆回 / 报废",
                                 "REGISTER": "探头登记",
                                 "TRANSFER": "探头换盒",
                             }.get(row["change_kind"], "采集变更"),
@@ -143,6 +148,31 @@ def _source_id(row):
 
 def _allowed(tx):
     return [name for action, name in ACTIONS.items() if "collection." + action in tx.permissions()]
+
+
+RETIRE_LABELS = {"DETACHED": "已拆回", "SCRAPPED": "已报废"}
+
+
+def retirement(tx, gateway_id):
+    """盒子按实际时间最后一次部署类登记是拆回 / 报废时给出状态；之后又装到塘则为 None。"""
+    rows = [
+        row
+        for row in timeline.active_revisions(repo.events(tx, {("GATEWAY", str(gateway_id))}))
+        if row["change_kind"] in {"DEPLOY", "RETIRE"}
+        and str(row["payload"].get("gateway_id")) == str(gateway_id)
+    ]
+    if not rows:
+        return None
+    last = max(rows, key=lambda row: (timeline.instant(row["occurred_at"]), str(row["change_id"])))
+    if last["change_kind"] != "RETIRE":
+        return None
+    disposition = last["payload"]["disposition"]
+    return {
+        "disposition": disposition,
+        "label": RETIRE_LABELS[disposition],
+        "occurred_at": last["occurred_at"],
+        "change_id": str(last["change_id"]),
+    }
 
 
 def _technical(tx, gateway_id):
@@ -269,7 +299,14 @@ def _equipment_row(tx, kind, identifier, *, history=False):
                 else {"TRANSFER"}
             )
         ],
+        "retirement": retirement(tx, gateway) if kind == "GATEWAY" and not deployment else None,
     }
+    if kind == "GATEWAY":
+        if (result["retirement"] or {}).get("disposition") == "SCRAPPED":
+            # 已报废：不能再换塘 / 装到塘，也不能再拆回 / 报废
+            result["allowed_actions"] = [a for a in result["allowed_actions"] if a != "DEPLOY"]
+        elif "collection.deploy" in tx.permissions():
+            result["allowed_actions"].append("RETIRE")
     if history:
         result["deployments"] = [_period_view(tx, p) for p in repo.periods(tx, "GATEWAY", gateway)]
         result["installations"] = repo.periods(tx, "SENSOR", identifier) if asset else []
@@ -796,6 +833,7 @@ def deploy(tx, identifier, body: m.DeploymentMove):
     repo.authorize(tx, "deploy", write=True)
     repo.gateway_scope(tx, identifier, write=True)
     repo.gateway_scope(tx, identifier, write=True, when=body.occurred_at)
+    _reject_scrapped(tx, identifier)
     target = tx.resource("unit", body.target_unit_id)
     identity.station(tx, target["station_id"], write=True)
     if target["status"] != "ACTIVE":
@@ -809,6 +847,97 @@ def deploy(tx, identifier, body: m.DeploymentMove):
     return _command(
         tx, f"collection:deploy:{identifier}", body, lambda: _write(tx, body, "DEPLOY", payload, resources)
     )
+
+
+def _reject_scrapped(tx, identifier):
+    if (retirement(tx, identifier) or {}).get("disposition") == "SCRAPPED":
+        fail("COLLECTION_GATEWAY_SCRAPPED", "这个盒子已报废，不能再装到塘或拆回", 409)
+
+
+def detach(tx, identifier, body: m.GatewayRetirement):
+    """拆回：盒子连同探头离开所在塘（以后可以再装到塘），历史保留，网关认证不变。"""
+    return _retire(tx, identifier, body, "DETACHED")
+
+
+def scrap(tx, identifier, body: m.GatewayRetirement):
+    """报废：盒子连同探头永久离开所在塘，历史保留，网关认证改为隔离（不能再上报）。"""
+    return _retire(tx, identifier, body, "SCRAPPED")
+
+
+def _retire(tx, identifier, body, disposition):
+    repo.authorize(tx, "deploy", write=True)
+    repo.gateway_scope(tx, identifier, write=True)
+    repo.gateway_scope(tx, identifier, write=True, when=body.occurred_at)
+    when = timeline.instant(body.occurred_at)
+    if when > datetime.now(UTC) + timedelta(minutes=5):
+        fail("VALIDATION_FAILED", "实际时间不能晚于现在", 422)
+    _reject_scrapped(tx, identifier)
+    position = repo.current(tx, "GATEWAY", identifier, when)
+    if position is None and disposition == "DETACHED":
+        fail("COLLECTION_GATEWAY_NOT_INSTALLED", "这个盒子在该时刻不在任何塘，不需要拆回", 409)
+    closed_plan = None
+    if position and not position.get("basis_change_id"):
+        # 只有登记计划、从没换过塘的盒子：把计划在拆回前的那段写成封口部署期，计划从此不再生效
+        if not position.get("valid_from") or timeline.instant(position["valid_from"]) >= when:
+            fail("COLLECTION_DEPLOYMENT_UNPROVEN", "实际时间早于这个盒子登记到塘的时间", 409)
+        closed_plan = {
+            "station_id": str(position["station_id"]),
+            "unit_id": str(position["unit_id"]),
+            "valid_from": timeline.instant(position["valid_from"]).isoformat(),
+            "assignment_basis": position.get("assignment_basis"),
+        }
+    resources = _resources(("GATEWAY", identifier))
+    payload = {"gateway_id": str(identifier), "disposition": disposition, "closed_plan": closed_plan}
+
+    def apply():
+        result = _write(tx, body, "RETIRE", payload, resources)
+        closed = _close_device_alerts(tx, identifier, result["change_id"], disposition)
+        quarantined = False
+        if disposition == "SCRAPPED" and repo.evidence(tx, identifier)["auth_status"] == "ACTIVE":
+            quarantined = _quarantine(tx, identifier, result["change_id"])
+        return {**result, "disposition": disposition, "closed_alerts": closed, "quarantined": quarantined}
+
+    return _command(tx, f"collection:retire:{identifier}", body, apply)
+
+
+def _close_device_alerts(tx, gateway_id, change_id, disposition):
+    """盒子离开塘后不会再有新数据：它正在进行的“设备离线”预警随之关闭（预警引擎不会再评价它）。"""
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-device:{tx.org}:{gateway_id}",)
+    )
+    rows = tx.all(
+        """UPDATE farm.alerts SET condition='CLOSED',closed_reason='DEVICE_RETIRED',revision=revision+1
+        WHERE organization_id=%s AND kind='DEVICE' AND condition='ACTIVE' AND gateway_id=%s
+        RETURNING alert_id""",
+        (tx.org, gateway_id),
+    )
+    note = "盒子已" + ("报废" if disposition == "SCRAPPED" else "拆回") + "，离线预警自动关闭"
+    for row in rows:
+        tx.execute(
+            "INSERT INTO farm.alert_logs(organization_id,alert_id,at,kind,note,payload) "
+            "VALUES(%s,%s,clock_timestamp(),'CLOSED',%s,%s)",
+            (tx.org, row["alert_id"], note, _json({"reason": "DEVICE_RETIRED", "change_id": change_id})),
+        )
+    return len(rows)
+
+
+def _quarantine(tx, gateway_id, change_id):
+    try:
+        changed = tx.one(
+            "SELECT farm.collection_scrap_gateway(%s,%s) AS changed", (gateway_id, change_id)
+        )["changed"]
+    except psycopg.errors.RaiseException as error:
+        if "GATEWAY_ACTIVE_SENSORS_PRESENT" in str(error):
+            fail(
+                "GATEWAY_ACTIVE_SENSORS_PRESENT",
+                "这个盒子在旧版传感器登记里还有在用的传感器，请先在网关页停用后再报废",
+                409,
+            )
+        raise
+    if not changed:
+        # 读的时候还是在用，改的时候已不是：别人刚改过认证状态，整笔撤销让用户刷新重来
+        fail("VERSION_CONFLICT", "盒子状态刚被改过，请刷新后重试", 409)
+    return True
 
 
 def _device(proof, asset_ref):

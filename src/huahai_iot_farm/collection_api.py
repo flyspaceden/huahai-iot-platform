@@ -114,6 +114,14 @@ def install(router: APIRouter, run, service=None):
     def deploy(request: Request, organization_id: UUID, gateway_id: UUID, body: m.DeploymentMove):
         return run(request, organization_id, lambda tx: collection.deploy(tx, gateway_id, body), True, 201)
 
+    @router.post(ORG + "/gateways/{gateway_id}/detachments", status_code=201)
+    def detach(request: Request, organization_id: UUID, gateway_id: UUID, body: m.GatewayRetirement):
+        return run(request, organization_id, lambda tx: collection.detach(tx, gateway_id, body), True, 201)
+
+    @router.post(ORG + "/gateways/{gateway_id}/scraps", status_code=201)
+    def scrap(request: Request, organization_id: UUID, gateway_id: UUID, body: m.GatewayRetirement):
+        return run(request, organization_id, lambda tx: collection.scrap(tx, gateway_id, body), True, 201)
+
     @router.post(ORG + "/sensor-assets/registrations", status_code=201)
     def register(request: Request, organization_id: UUID, body: m.SensorRegistration):
         return run(request, organization_id, lambda tx: collection.register(tx, body), True, 201)

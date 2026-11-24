@@ -204,3 +204,38 @@ def test_late_source_contradiction_is_unproven_until_responsible_correction_with
     fixed = t.periods([registered, later, late, cancelled], "SENSOR", "probe")
     assert fixed[-1]["gateway_id"] == "B" and fixed[-1]["resolution_state"] == "RESOLVED"
     assert [registered, later, late] == original
+
+
+def retire(day, *, plan=None, disposition="DETACHED"):
+    identifier = uuid4()
+    return {
+        "change_id": identifier,
+        "record_id": identifier,
+        "revision": 1,
+        "operation": "CREATE",
+        "change_kind": "RETIRE",
+        "occurred_at": START + timedelta(days=day),
+        "payload": {"gateway_id": "box", "disposition": disposition, "closed_plan": plan},
+    }
+
+
+def test_retire_closes_open_deployment_and_later_deploy_starts_a_new_period():
+    deployed, detached, reinstalled = event(0, "A"), retire(5), event(9, "B")
+    periods = t.periods([deployed, detached, reinstalled], "GATEWAY", "box")
+    assert [(p["unit_id"], p["valid_until"]) for p in periods] == [
+        ("A", START + timedelta(days=5)),
+        ("B", None),
+    ]
+    assert t.at(periods, START + timedelta(days=7)) is None  # 拆回到重装之间不在任何塘
+    assert t.at(periods, START + timedelta(days=5, microseconds=-1))["unit_id"] == "A"
+
+
+def test_retire_of_a_plan_only_box_writes_one_closing_period_and_nothing_after():
+    plan = {"station_id": "base-A", "unit_id": "A", "valid_from": (START - timedelta(days=3)).isoformat()}
+    row = retire(2, plan=plan, disposition="SCRAPPED")
+    periods = t.periods([row], "GATEWAY", "box")
+    assert periods == [{
+        "station_id": "base-A", "unit_id": "A", "valid_from": START - timedelta(days=3),
+        "valid_until": START + timedelta(days=2), "basis_change_id": row["change_id"],
+    }]
+    assert t.at(periods, START + timedelta(days=2)) is None

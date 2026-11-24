@@ -31,7 +31,7 @@ def periods(rows, kind, identifier, *, initial=None):
         payload = row["payload"]
         match = (
             kind == "GATEWAY"
-            and row["change_kind"] == "DEPLOY"
+            and row["change_kind"] in {"DEPLOY", "RETIRE"}
             and str(payload["gateway_id"]) == str(identifier)
         ) or (
             kind == "SENSOR"
@@ -46,6 +46,22 @@ def periods(rows, kind, identifier, *, initial=None):
     result = []
     for index, (start, row) in enumerate(selected):
         payload = row["payload"]
+        if row["change_kind"] == "RETIRE":
+            # 拆回 / 报废：盒子从这一刻起不在任何塘。前一段部署期因“下一事件封口”在此结束，
+            # 本事件不生成新部署期；只有登记计划、从没换过塘的盒子，
+            # 把计划在拆回前的那段写成一段封口部署期（起点 = 计划生效起点）。
+            plan = payload.get("closed_plan")
+            if plan:
+                result.append(
+                    {
+                        "station_id": plan["station_id"],
+                        "unit_id": plan["unit_id"],
+                        "valid_from": instant(plan["valid_from"]),
+                        "valid_until": start,
+                        "basis_change_id": row["change_id"],
+                    }
+                )
+            continue
         value = payload["deployment"] if kind == "GATEWAY" else payload["installation"]
         extra = {}
         if kind == "SENSOR":
