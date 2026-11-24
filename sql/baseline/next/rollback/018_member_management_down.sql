@@ -9,6 +9,7 @@ DROP FUNCTION IF EXISTS farm.change_own_phone(text, text);
 DROP FUNCTION IF EXISTS admin_rpc.sync_shadow_phone(uuid, text);
 DROP FUNCTION IF EXISTS farm.company_member_identity_flags();
 DROP FUNCTION IF EXISTS farm.unbind_member_wechat(uuid);
+DROP FUNCTION IF EXISTS farm.restore_member_phone(uuid, text);
 DROP FUNCTION IF EXISTS farm.add_member_by_phone(text, text, text, text, text);
 DROP FUNCTION IF EXISTS farm.member_phone_check(text);
 DROP FUNCTION IF EXISTS farm.member_phone_outcome(uuid, text);

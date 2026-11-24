@@ -33,8 +33,13 @@ COMPANY_WIDE_CODES = frozenset(
     }
 )
 COMPANY_WIDE_MESSAGE = "需要全公司范围才能修改"
-# 不在清单里、只跟职责走的码（第四期再加场长管本基地的人）
+# 不在清单里、只跟职责走的码
 ROLE_ONLY_CODES = {"COMPANY_ADMIN": frozenset({"members.read", "company.directory.read"})}
+# 场长管本基地的人（第四期）：这几个码属于 OWNER_ONLY，在扣掉 OWNER_ONLY 之后按职责加回；
+# “本基地 / 能管谁”由 member_authority 闸门在同一事务内另查，个人调整不能收回也不能转授。
+MANAGER_PEOPLE_CODES = frozenset(
+    {"members.read", "members.update", "members.scope_manage", "members.join_review"}
+)
 
 
 def effective_farm_permissions(
@@ -57,6 +62,8 @@ def effective_farm_permissions(
             allowed.update(implied_farm_reads(code))
     allowed.difference_update(code for code, granted in overrides.items() if not granted)
     allowed.difference_update(OWNER_ONLY | DERIVED_REPORT_PERMISSIONS)
+    if role_code == "MANAGER":
+        allowed |= MANAGER_PEOPLE_CODES
     if not all_company:
         allowed.difference_update(COMPANY_WIDE_CODES)
     return frozenset(allowed)

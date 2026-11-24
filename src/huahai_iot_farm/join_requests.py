@@ -41,6 +41,16 @@ def save_history(tx, before, after, command_id):
     })
 
 
+JOIN_STATION_INVALID = ("JOIN_STATION_INVALID", "这个基地不能申请加入，请重新选择基地", 422)
+
+
+def with_station_name(tx, row):
+    row["station_name"] = tx.one(
+        "SELECT farm.join_request_station_name(%s) AS name", (row["request_id"],)
+    )["name"] if row.get("station_id") else None
+    return row
+
+
 def create(tx, organization_id, body):
     def apply():
         directory = tx.one(
@@ -49,18 +59,25 @@ def create(tx, organization_id, body):
         )
         if not directory:
             fail()
+        if body.station_id is not None and not tx.one(
+            "SELECT 1 FROM farm.public_join_stations(%s) WHERE station_id=%s",
+            (organization_id, body.station_id),
+        ):
+            fail(*JOIN_STATION_INVALID)  # 基地不属于这家公司、已停用，或公司已关闭申请
         old = tx.one(
             """SELECT * FROM farm.company_join_requests WHERE organization_id=%s AND user_id=%s
             AND status='PENDING'""", (organization_id, tx.actor),
         )
         if old:
-            return old
-        row = tx.insert("company_join_requests", {
-            "organization_id": organization_id, "user_id": tx.actor, "note": body.note,
-            **profile(tx, body),
-        })
+            return with_station_name(tx, old)
+        values = {
+            "organization_id": organization_id, "user_id": tx.actor, "note": body.note, **profile(tx, body),
+        }
+        if body.station_id is not None:
+            values["station_id"] = body.station_id
+        row = tx.insert("company_join_requests", values)
         save_history(tx, None, row, body.client_command_id)
-        return row
+        return with_station_name(tx, row)
 
     return tx.command(f"join:{organization_id}", body, apply, True)
 

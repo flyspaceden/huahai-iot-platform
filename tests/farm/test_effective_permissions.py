@@ -205,7 +205,7 @@ def test_postgres_stop_then_restore_keeps_role_and_scopes_clears_adjustments():
                 member,
                 m.MemberPatch(client_command_id=uuid4(), expected_version=3, role_code="COMPANY_ADMIN"),
             )
-        assert reserved.value.status == 409 and reserved.value.message == "公司超级管理员请在公司页添加"
+        assert reserved.value.status == 409 and reserved.value.message == "公司超级管理员请在‘公司设置’里添加"
 
 
 def test_postgres_company_admin_role_without_appointment_counts_as_manager():
@@ -213,7 +213,8 @@ def test_postgres_company_admin_role_without_appointment_counts_as_manager():
         unappointed, _ = add_member(c, "COMPANY_ADMIN")
         allowed = as_member(c, unappointed).permissions()
         assert allowed == calc("MANAGER")
-        assert "inventory.purchase" not in allowed and "members.read" not in allowed
+        # 第四期：按场长算，也就带上场长管本基地的人的码（“本基地”另由 member_authority 闸门查）
+        assert "inventory.purchase" not in allowed and "members.read" in allowed
 
 
 def test_postgres_sql_readers_use_role_defaults():

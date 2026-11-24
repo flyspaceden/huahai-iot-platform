@@ -8,8 +8,9 @@
 --   farm.add_member_by_phone(...)           添加人员：建人 / 复用人 / 恢复 / “是另一个人”（职责与越界由 Python 闸门先查）
 --   farm.release_person_phone(user,to,why)  内部：清掉一个人的手机号、手机号验证、微信绑定、小程序会话与电脑登录手机号，历史全留
 --   admin_rpc.release_shadow_phone(admin)   内部：删电脑手机号身份、短信登录名改为 released_<编号>、作废电脑会话
+--   farm.restore_member_phone(membership,phone) 恢复的人原手机号已让给新的人时，补一个新号（只接受 NEW）
 --   farm.unbind_member_wechat(membership)   解除本公司某人的微信绑定（删微信身份、作废小程序会话；不动手机号与电脑登录）
---   farm.company_member_identity_flags()    本公司成员是否绑着微信、是否关联旧后台账号（人员名单用）
+--   farm.company_member_identity_flags()    本公司成员是否绑着微信、是否关联旧后台账号、号码是否已让给新的人（人员名单用）
 --   farm.phone_claim_outcome / farm.claim_person_by_phone  CREATE OR REPLACE：新增 RETIRE——号码的旧主人在用但
 --                                          全部成员关系都已停用、没有任何有效超管任命 → 清掉旧主人的号码，当前人按 NEW 处理
 --   admin_rpc.sync_shadow_phone(admin,hash) 内部：换号后同步电脑手机号身份与登录名 sms_<新摘要>，作废该账号电脑会话
@@ -342,6 +343,46 @@ ALTER FUNCTION farm.add_member_by_phone(text, text, text, text, text) OWNER TO h
 REVOKE ALL ON FUNCTION farm.add_member_by_phone(text, text, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.add_member_by_phone(text, text, text, text, text) TO huahai_farm_runtime;
 
+-- ── 恢复时补手机号（§5.9 最后一行：原号码已让给新的人，恢复必须同时填一个新号） ─────────────────
+-- 目标须是当前公司的成员、不是自己、所属的人当前没有手机号；新号按添加人员同一判定，只接受 NEW，
+-- 否则 PHONE_BELONGS_TO_OTHER。写入的号码未验证（本人下次用它验证时认领回自己）。“本基地”由 Python 闸门先查。
+CREATE OR REPLACE FUNCTION farm.restore_member_phone(p_membership uuid, p_phone text)
+RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  me_id text := pg_catalog.current_setting('farm.actor_id', true);
+  target uuid;
+BEGIN
+  IF NOT coalesce((SELECT r.rolsuper OR r.rolbypassrls FROM pg_catalog.pg_roles r
+                   WHERE r.rolname = current_user), false) THEN
+    RAISE EXCEPTION 'HUAI_REASON:CLAIM_UNAVAILABLE';
+  END IF;
+  IF NOT farm.current_actor_can_manage_members() THEN RAISE EXCEPTION 'HUAI_REASON:SCOPE_FORBIDDEN'; END IF;
+  IF p_phone IS NULL OR p_phone !~ '^\+861[3-9][0-9]{9}$' THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
+  SELECT m.user_id INTO target FROM farm.company_memberships m
+  WHERE m.organization_id = farm.company() AND m.membership_id = p_membership;
+  IF target IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
+  IF target = farm.actor() THEN RAISE EXCEPTION 'HUAI_REASON:CANNOT_CHANGE_SELF'; END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('company-super-admin-phone:' || p_phone, 0));
+  PERFORM 1 FROM farm.business_users b WHERE b.user_id = target OR b.phone = p_phone ORDER BY b.user_id FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM farm.business_users b WHERE b.user_id = target AND b.phone IS NOT NULL) THEN
+    RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED';
+  END IF;
+  IF farm.member_phone_outcome(farm.company(), p_phone) ->> 'outcome' <> 'NEW' THEN
+    RAISE EXCEPTION 'HUAI_REASON:PHONE_BELONGS_TO_OTHER';
+  END IF;
+  PERFORM pg_catalog.set_config('farm.actor_id', target::text, true);
+  UPDATE farm.business_users b SET phone = p_phone, phone_verified_at = NULL, version = b.version + 1
+  WHERE b.user_id = target;
+  PERFORM pg_catalog.set_config('farm.actor_id', coalesce(me_id, ''), true);
+END
+$$;
+ALTER FUNCTION farm.restore_member_phone(uuid, text) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.restore_member_phone(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.restore_member_phone(uuid, text) TO huahai_farm_runtime;
+
 -- ── 解除微信绑定（手机丢了） ─────────────────────────────────────────────────────
 -- 目标须是当前公司的成员、不是自己；删该人全部微信身份、作废其全部小程序会话；不动手机号与电脑登录。
 -- 本来没绑 → removed=0（幂等）。“本基地”由 Python 闸门先查。
@@ -382,15 +423,18 @@ ALTER FUNCTION farm.unbind_member_wechat(uuid) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.unbind_member_wechat(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.unbind_member_wechat(uuid) TO huahai_farm_runtime;
 
--- ── 人员名单用：本公司成员是否绑着微信、是否关联旧后台账号（非成员影子账号） ─────────────────
+-- ── 人员名单用：本公司成员是否绑着微信、是否关联旧后台账号（非成员影子账号）、
+--    手机号是否已让给新的人（曾选“是另一个人”/ RETIRE 且现在没有手机号 → 恢复时要补新号） ─────────
 CREATE OR REPLACE FUNCTION farm.company_member_identity_flags()
-RETURNS TABLE(user_id uuid, wechat_bound boolean, legacy_admin boolean)
+RETURNS TABLE(user_id uuid, wechat_bound boolean, legacy_admin boolean, phone_released boolean)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
   SELECT m.user_id,
          EXISTS (SELECT 1 FROM farm.wechat_identities w WHERE w.user_id = m.user_id),
-         b.linked_admin_user_id IS NOT NULL AND NOT iam.is_member_shadow_account(b.linked_admin_user_id)
+         b.linked_admin_user_id IS NOT NULL AND NOT iam.is_member_shadow_account(b.linked_admin_user_id),
+         b.phone IS NULL AND EXISTS (SELECT 1 FROM farm.person_claim_events e
+                                     WHERE e.from_user_id = m.user_id AND e.outcome = 'RETIRE')
   FROM farm.company_memberships m JOIN farm.business_users b ON b.user_id = m.user_id
   WHERE m.organization_id = farm.company()
 $$;

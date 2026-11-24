@@ -33,6 +33,8 @@ from . import (
     media,
     member_lifecycle,
     member_access,
+    member_authority,
+    member_people,
     member_adjustments,
     member_directory,
     member_configuration,
@@ -531,6 +533,21 @@ JOIN iot.organizations o USING(organization_id) WHERE m.user_id=%s AND m.status=
 
         return result(request, service.run(actor, None, operation))
 
+    @router.get("/companies/{organization_id}/join-stations")
+    def join_stations(request: Request, organization_id: UUID):
+        def get(tx):
+            # 公司开放申请且在用时才列基地；否则 404（不暴露公司是否存在）
+            if not tx.one(
+                """SELECT 1 FROM farm.company_directory_settings d
+                JOIN iot.organizations o USING(organization_id)
+                WHERE d.organization_id=%s AND d.public_join_enabled AND o.status='ACTIVE'""",
+                (organization_id,),
+            ):
+                fail()
+            return {"items": tx.all("SELECT * FROM farm.public_join_stations(%s)", (organization_id,))}
+
+        return run(request, None, get)
+
     @router.post("/companies/{organization_id}/join-requests")
     def join(request: Request, organization_id: UUID, body: m.JoinRequest):
         return run(request, None, lambda tx: join_requests.create(tx, organization_id, body), True, 201)
@@ -557,7 +574,9 @@ JOIN iot.organizations o USING(organization_id) WHERE m.user_id=%s AND m.status=
             None,
             lambda tx: items(
                 tx.page(
-                    """SELECT q.*,o.name AS organization_name FROM farm.company_join_requests q
+                    """SELECT q.*,o.name AS organization_name,
+                    farm.join_request_station_name(q.request_id) AS station_name
+                    FROM farm.company_join_requests q
                     LEFT JOIN iot.organizations o USING(organization_id)
                     WHERE q.user_id=%s ORDER BY q.created_at DESC,q.request_id DESC""",
                     (tx.actor,),
@@ -683,17 +702,36 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
         def get(tx):
             tx.require("members.join_review")
             tx.admin()
+            auth = member_authority.require_manager(tx)
             if status is not None and status not in {"PENDING", "APPROVED", "REJECTED", "WITHDRAWN"}:
                 fail("VALIDATION_FAILED", "申请筛选值无效", 422)
-            return items(
+            params = [tx.org]
+            where = ""
+            if status:
+                where += " AND q.status=%s"
+                params.append(status)
+            if not auth.is_super:
+                # 场长只看到申请本基地的；不带基地的旧版申请只到公司超级管理员
+                where += " AND q.station_id=ANY(%s::uuid[])"
+                params.append(sorted(auth.station_ids))
+            result = items(
                 tx.page(
-                    """SELECT q.*,coalesce(q.applicant_name,nullif(farm.current_company_join_request_display_name(q.request_id),'新用户')) AS display_name
-                    FROM farm.company_join_requests q WHERE q.organization_id=%s"""
-                    + (" AND q.status=%s" if status else "")
+                    """SELECT q.*,s.name AS station_name,coalesce(q.applicant_name,
+                    nullif(farm.current_company_join_request_display_name(q.request_id),'新用户'))
+                    AS display_name
+                    FROM farm.company_join_requests q
+                    LEFT JOIN iot.stations s
+                    ON s.organization_id=q.organization_id AND s.station_id=q.station_id
+                    WHERE q.organization_id=%s"""
+                    + where
                     + " ORDER BY q.created_at DESC,q.request_id DESC LIMIT 200",
-                    (tx.org, status) if status else (tx.org,),
+                    params,
                 )
             )
+            for row in result["items"]:
+                phone = row.get("contact_phone") or ""
+                row["phone_masked"] = phone_binding.mask(phone) if phone.startswith("+861") else None
+            return result
 
         return run(request, organization_id, get)
 
@@ -702,9 +740,29 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
         def apply(tx):
             tx.require("members.join_review")
             tx.admin()
+            auth = member_authority.require_manager(tx)
 
             def update():
                 member_lifecycle.lock_company(tx)
+                pending = tx.one(
+                    "SELECT station_id FROM farm.company_join_requests "
+                    "WHERE organization_id=%s AND request_id=%s",
+                    (tx.org, request_id),
+                )
+                if not pending or (not auth.is_super and (
+                        pending["station_id"] is None or str(pending["station_id"]) not in auth.station_ids)):
+                    fail()  # 场长处理不是本基地的申请（含不带基地的旧版申请）：当作不存在
+                resolved = None
+                legacy_scope = bool({"scope_mode", "scopes"} & body.model_fields_set)
+                if body.decision == "APPROVED" and body.scope is not None:
+                    resolved = member_authority.check_assignment(tx, body.role_code, body.scope)
+                elif body.decision == "APPROVED" and not auth.is_super:
+                    # 场长用旧字段通过申请：职责、范围方式、范围行同样只能在本基地内
+                    if not legacy_scope:
+                        fail(*member_authority.SCOPE_REQUIRED)
+                    member_authority.check_role(tx, body.role_code)
+                    member_authority.check_scope_mode(tx, body.scope_mode)
+                    member_authority.check_scope_rows(tx, body.scopes or [])
                 row = tx.one(
                     """UPDATE farm.company_join_requests SET
 status=%s,decided_by=%s,decided_at=now(),decision_note=%s,version=version+1 WHERE
@@ -715,16 +773,48 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
                     fail("VERSION_CONFLICT", "申请已有新状态", 409)
                 if body.decision == "APPROVED":
                     approved_member = member_lifecycle.approve(tx, row["user_id"], body)
+                    member_authority.clear(tx, approved_member["membership_id"])  # 已按申请的基地核验过
+                    if resolved is not None:
+                        member_people.apply_scope(
+                            tx, approved_member["membership_id"], resolved, body.client_command_id
+                        )
                     onboarding = join_requests.configure_approved(tx, approved_member["membership_id"], body)
                     if not body.reason:
                         row["decision_note"] = f"通过加入申请，实际职责：{onboarding['role_code']}，范围模式：{onboarding['scope_mode']}"
                         tx.execute("UPDATE farm.company_join_requests SET decision_note=%s WHERE organization_id=%s AND request_id=%s", (row["decision_note"], tx.org, request_id))
-                    return {**row, "membership_id": approved_member["membership_id"], "onboarding_result": onboarding}
+                    return {
+                        **row,
+                        "membership_id": approved_member["membership_id"],
+                        "onboarding_result": onboarding,
+                        "member": member_people.item(tx, approved_member["membership_id"]),
+                    }
                 return row
 
             return tx.command(f"decide:{request_id}", body, update)
 
         return run(request, organization_id, apply, True)
+
+    @router.get(ORG_PATH + "/me/member-authority")
+    def member_authority_get(request: Request, organization_id: UUID):
+        return run(request, organization_id, member_people.my_authority)
+
+    @router.post(ORG_PATH + "/members/phone-check")
+    def member_phone_check(request: Request, organization_id: UUID, body: m.PhoneCheck):
+        return run(request, organization_id, lambda tx: member_people.phone_check(tx, body))
+
+    @router.post(ORG_PATH + "/members")
+    def member_add(request: Request, organization_id: UUID, body: m.MemberAdd):
+        return run(request, organization_id, lambda tx: member_people.add(tx, body), True, 201)
+
+    @router.put(ORG_PATH + "/members/{membership_id}/assignment")
+    def member_assignment(request: Request, organization_id: UUID, membership_id: UUID, body: m.Assignment):
+        return run(request, organization_id, lambda tx: member_people.assign(tx, membership_id, body), True)
+
+    @router.post(ORG_PATH + "/members/{membership_id}/wechat-unbind")
+    def member_wechat_unbind(
+        request: Request, organization_id: UUID, membership_id: UUID, body: m.WechatUnbind
+    ):
+        return run(request, organization_id, lambda tx: member_people.unbind(tx, membership_id, body), True)
 
     @router.get(ORG_PATH + "/members")
     def members(request: Request, organization_id: UUID, q: str | None = None, status: str | None = None,
@@ -775,6 +865,7 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
     def member_from_admin(request: Request, organization_id: UUID, body: m.MemberFromAdmin):
         def apply(tx):
             tx.require("members.update")
+            member_authority.require_super_admin(tx)  # 纳入后台员工只给公司超级管理员
             member_lifecycle.refuse_super_admin_role(body.role_code)
 
             def create():
@@ -799,6 +890,8 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
     def member_scopes(request: Request, organization_id: UUID, membership_id: UUID):
         def get(tx):
             tx.admin()
+            if not member_people.visible_to(tx, membership_id):
+                fail()  # 场长看不到不在本基地的人
             return items(
                 tx.all(
                     """SELECT * FROM farm.member_scopes WHERE organization_id=%s AND membership_id=%s AND
@@ -836,6 +929,12 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
                 values = tx.all(query, (tx.org,))
                 if len(values) > 10000:
                     fail("DIRECTORY_TOO_LARGE", "公司授权目录超过一次操作上限", 422)
+                auth = member_authority.authority(tx)
+                if not auth.is_super:
+                    # 场长只看到本基地的基地 / 组 / 塘 / 仓库（公司级仓库不算）
+                    values = [
+                        v for v in values if v.get("station_id") and str(v["station_id"]) in auth.station_ids
+                    ]
                 result[key] = values
             return result
 

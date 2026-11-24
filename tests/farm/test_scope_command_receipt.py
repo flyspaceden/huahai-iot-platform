@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from huahai_iot_farm.api import install_farm_routes
+from huahai_iot_farm.member_authority import SUPER_ADMIN, Authority
 
 
 class ReceiptTx:
@@ -17,6 +18,9 @@ class ReceiptTx:
         self.version, self.scopes, self.receipts, self.insert_count = 7, [], {}, 0
         self.warehouse = uuid4()
         self.confirmations = 0
+        self.target_user = uuid4()
+        # 第四期闸门（member_authority）：本用例只测回执，按公司超级管理员身份放行
+        self._member_authority = Authority(SUPER_ADMIN, frozenset(), True, None)
 
     def require(self, permission):
         assert permission == "members.scope_manage"
@@ -27,7 +31,8 @@ class ReceiptTx:
     def one(self, query, params=()):
         if "SELECT * FROM farm.company_memberships" in query:
             assert params == (self.org, self.member)
-            return {"version": self.version, "status": "ACTIVE", "scope_mode": "SCOPED"}
+            return {"version": self.version, "status": "ACTIVE", "scope_mode": "SCOPED",
+                    "membership_id": self.member, "user_id": self.target_user}
         if "UPDATE farm.company_memberships" in query:
             assert params == (self.org, self.member, self.version)
             self.version += 1

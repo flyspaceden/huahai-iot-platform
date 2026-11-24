@@ -20,6 +20,7 @@ def projection(tx):
     coalesce(nullif(nullif(btrim(u.display_name),''),'新用户'),j.applicant_name,u.display_name) AS display_name,
     lower(coalesce(nullif(nullif(btrim(u.display_name),''),'新用户'),j.applicant_name,u.display_name,'')) AS sort_name,
     j.applicant_name,j.contact_phone,j.note,u.linked_admin_user_id AS admin_user_id,
+    u.phone AS person_phone,u.phone_verified_at IS NOT NULL AS person_phone_verified,
     CASE WHEN u.linked_admin_user_id IS NOT NULL THEN 'IAM_SEPARATE' ELSE 'APP_SEPARATE' END AS identity_kind,
     coalesce((SELECT jsonb_agg(jsonb_build_object('permission_code',p.permission_code,'allowed',p.allowed))
       FROM farm.member_permission_overrides p WHERE p.organization_id=m.organization_id
@@ -61,18 +62,28 @@ def summarize(tx, row):
 
 
 def get(tx, membership_id):
+    from .member_people import enrich, visible_to
+
     tx.require('members.read')
     tx.admin()
     row = tx.one(projection(tx) + ' AND m.membership_id=%s', (tx.org, membership_id))
-    if not row:
-        fail()
-    return summarize(tx, row)
+    if not row or not visible_to(tx, membership_id):
+        fail()  # 场长看不到不在本基地的人
+    return enrich(tx, [summarize(tx, row)])[0]
 
 
 def list_members(tx, *, q=None, status=None, role_code=None, identity_kind=None, station_id=None, unit_id=None, sort='joined_at'):
+    from . import member_authority
+    from .member_people import enrich
+
     tx.require('members.read')
     tx.admin()
     query, params = projection(tx), [tx.org]
+    auth = member_authority.authority(tx)
+    if not auth.is_super:
+        # 场长只看到至少一条范围行在本基地的人（含停用的人）
+        query += ' AND ' + member_authority.VISIBLE_SQL
+        params.append(sorted(auth.station_ids))
     for key, value, allowed in [
         ('status', status, {'ACTIVE','SUSPENDED','LEFT'}),
         ('role_code', role_code, {*ROLE_CODES, 'PHOTO_MANAGER'}),
@@ -85,7 +96,9 @@ def list_members(tx, *, q=None, status=None, role_code=None, identity_kind=None,
     if q:
         if len(q) > 200:
             fail('VALIDATION_FAILED', '搜索内容最多200字', 422)
-        query += " AND strpos(lower(concat_ws(' ',u.display_name,j.applicant_name,j.contact_phone,m.user_id::text,u.linked_admin_user_id::text)),lower(%s))>0"
+        # 手机号只匹配后四位（第四期 F2），不支持按完整号码探人
+        query += (" AND strpos(lower(concat_ws(' ',u.display_name,j.applicant_name,j.contact_phone,"
+                  "right(u.phone,4),m.user_id::text,u.linked_admin_user_id::text)),lower(%s))>0")
         params.append(q.strip())
     for key, value in [('status',status),('role_code',role_code)]:
         if value:
@@ -111,7 +124,8 @@ def list_members(tx, *, q=None, status=None, role_code=None, identity_kind=None,
     column, cast, descending = SORTS[sort]
     direction = 'DESC' if descending else 'ASC'
     if getattr(tx, 'pagination', None) is None:
-        return items([summarize(tx, row) for row in tx.all(query + f' ORDER BY {column} {direction},m.membership_id {direction}', params)])
+        ordered = query + f' ORDER BY {column} {direction},m.membership_id {direction}'
+        return items(enrich(tx, [summarize(tx, row) for row in tx.all(ordered, params)]))
     key, limit, binding, after = tx.pagination_state(query, params)
     values = after.get('values') if after else None
     where, bindings = '', list(params)
@@ -123,5 +137,5 @@ def list_members(tx, *, q=None, status=None, role_code=None, identity_kind=None,
     rows = tx.all('SELECT * FROM (' + query + ') q' + where + f' ORDER BY q.{column} {direction},q.membership_id {direction} LIMIT %s', [*bindings, limit+1])
     page = tx.finish_page(rows, [(column,cast),('membership_id','uuid')], key, limit, binding)
     result = items(page)
-    result['items'] = [summarize(tx, row) for row in result['items']]
+    result['items'] = enrich(tx, [summarize(tx, row) for row in result['items']])
     return result

@@ -42,9 +42,14 @@ organization_id=%s AND membership_id=%s ORDER BY permission_code""",
 
 
 def replace_scopes(tx, membership_id, body):
+    from . import member_authority
+
     tx.require("members.scope_manage")
     tx.admin()
     prior = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
+    # 第四期闸门：场长只能改本基地的人，新范围也只能在本基地内（旧接口同样经过这里）
+    member_authority.check_target(tx, prior)
+    member_authority.check_scope_rows(tx, body.scopes)
     member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
     member = tx.one(
         """UPDATE farm.company_memberships SET version=version+1 WHERE organization_id=%s AND
