@@ -18,7 +18,7 @@ from huahai_iot_farm.repository import FarmError
 def _box_manager(collection_scene):  # noqa: F811
     """用户系统（013+）之后夹具账号不再默认带设备权限：本组用例显式给“设备负责人”同等权限（与换塘相同）。"""
     s = collection_scene.s
-    for code in ("collection.read", "collection.deploy"):
+    for code in ("collection.read", "collection.deploy", "collection.correct", "collection.void"):
         s.grant(s.ids["user"], code, True)
 
 
@@ -149,3 +149,27 @@ def test_device_board_shows_detached_and_hides_scrapped_by_default(collection_sc
     assert hidden["can_move"] is False and hidden["can_retire"] is False
     assert everything["items"][-1]["device_id"] == str(scrapped)  # 报废的排最后
     assert everything["summary"]["NOT_INSTALLED"] == default["summary"]["NOT_INSTALLED"]  # 不计入概况
+
+
+def test_a_move_followed_by_retire_cannot_be_voided_or_corrected(collection_scene):  # noqa: F811
+    c = collection_scene
+    gateway = c.gateways[0]
+    moved = c.deploy(gateway)
+    _retire(c, gateway, AT + timedelta(days=2))
+    attempts = (
+        lambda: c.run(
+            lambda tx: service.void(tx, moved["change_id"], c.command(m.ChangeVoid, [("GATEWAY", gateway)]))
+        ),
+        lambda: c.run(
+            lambda tx: service.correct(
+                tx,
+                moved["change_id"],
+                c.command(m.ChangeCorrection, [("GATEWAY", gateway)], occurred_at=AT + timedelta(days=3)),
+            )
+        ),
+    )
+    for attempt in attempts:
+        with pytest.raises(FarmError) as error:
+            attempt()
+        assert error.value.status == 409 and error.value.code == "COLLECTION_RETIRED_AFTER"
+    assert _position(c, gateway, AT + timedelta(days=3)) is None  # 仍不在任何塘

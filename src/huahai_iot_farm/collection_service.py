@@ -851,6 +851,29 @@ def deploy(tx, identifier, body: m.DeploymentMove):
     )
 
 
+def _live_gateway_events(tx, gateway_id, kinds):
+    """该盒子未被更正 / 作废覆盖的登记（逻辑头），只取指定类型。"""
+    return [
+        row
+        for row in timeline.active_revisions(repo.events(tx, {("GATEWAY", str(gateway_id))}))
+        if row["change_kind"] in kinds
+    ]
+
+
+def _reject_deploy_before_retire(tx, old):
+    """换塘之后已有拆回 / 报废时不能再作废或更正这条换塘：否则时间线会丢掉拆回前的部署，盒子悄悄回到塘里。"""
+    if old["change_kind"] != "DEPLOY":
+        return
+    gateway_id = old["payload"]["gateway_id"]
+    deployed_at = timeline.instant(old["occurred_at"])
+    if any(
+        str(row["payload"].get("gateway_id")) == str(gateway_id)
+        and timeline.instant(row["occurred_at"]) > deployed_at
+        for row in _live_gateway_events(tx, gateway_id, {"RETIRE"})
+    ):
+        fail("COLLECTION_RETIRED_AFTER", "这个盒子在这次换塘之后已拆回或报废，不能再更正或作废这次换塘", 409)
+
+
 def _reject_scrapped(tx, identifier):
     if (retirement(tx, identifier) or {}).get("disposition") == "SCRAPPED":
         fail("COLLECTION_GATEWAY_SCRAPPED", "这个盒子已报废，不能再装到塘或拆回", 409)
@@ -1225,6 +1248,7 @@ def correct(tx, identifier, body: m.ChangeCorrection):
     repo.change_scope(tx, old, edit="correct")
     if old["operation"] == "VOID" or old["change_kind"] not in {"DEPLOY", "REGISTER", "TRANSFER"}:
         fail("VALIDATION_FAILED", "这项登记不能更正", 422)
+    _reject_deploy_before_retire(tx, old)
     resources = repo.change_resources(old)
     payload = dict(old["payload"])
     if old["change_kind"] == "DEPLOY":
@@ -1394,6 +1418,7 @@ def void(tx, identifier, body: m.ChangeVoid):
     repo.change_scope(tx, old, edit="void")
     if old["operation"] == "VOID" or old["change_kind"] not in {"DEPLOY", "REGISTER", "TRANSFER"}:
         fail("VALIDATION_FAILED", "这项登记不能撤销", 422)
+    _reject_deploy_before_retire(tx, old)
     return _command(
         tx,
         f"collection:void:{identifier}",
