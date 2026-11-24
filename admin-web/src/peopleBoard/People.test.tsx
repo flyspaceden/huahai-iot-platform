@@ -261,3 +261,19 @@ it('大屏幕账号（场长）：基地选项只有自己的基地，没有“�
   expect(drawer.getByLabelText('东平基地')).toBeVisible()
   expect(drawer.queryByLabelText('西平基地')).not.toBeInTheDocument()
 })
+
+it('大屏幕账号：窄屏（≤600）每个账号一张卡片，操作按钮在卡片里', async () => {
+  const original = window.matchMedia
+  window.matchMedia = ((query: string) => ({ matches: query === '(max-width: 600px)', media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
+  try {
+    mount({ handler: (path, method) => path.endsWith('/screen-accounts') && method === 'GET'
+      ? { items: [{ screen_account_id: 'sa1', name: '东平大厅屏', login_name: 'dp_hall_01', scope: { mode: 'STATIONS', station_ids: ['s1'], label: '东平基地' }, status: 'ACTIVE', last_login_at: null, can_manage: true }] }
+      : undefined })
+    fireEvent.click(await screen.findByRole('tab', { name: '大屏幕' }))
+    const card = within(within(await screen.findByRole('list', { name: '大屏幕账号' })).getByRole('listitem'))
+    expect(card.getByText('东平大厅屏')).toBeVisible()
+    expect(card.getByText('东平基地')).toBeVisible()
+    expect(card.getByRole('button', { name: '停用' })).toBeVisible()
+    expect(screen.queryByRole('table', { name: '大屏幕账号' })).not.toBeInTheDocument()
+  } finally { window.matchMedia = original }
+})

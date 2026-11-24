@@ -1,6 +1,6 @@
 // 大屏幕账号（人员页第二个标签）：办公室大屏用的账号密码账号，不是人。
 // 列表 + [新建大屏幕账号] 抽屉 + 每行：改基地 / 重设密码 / 停用·恢复。场长只看到、只能选本基地的。
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FarmClient } from '../api/farm'
 import { Button, Dialog, Drawer, EmptyState, ErrorState, Loading, Pill, Table, TextField, Truncate, type TableColumn } from '../design'
 import DoneCard, { DoneFact } from '../organizations/DoneCard'
@@ -14,6 +14,19 @@ const scopeInput = (draft: ScopeDraft): ScreenAccountInput['scope'] => (draft.mo
 const draftOf = (account: ScreenAccount): ScopeDraft => (account.scope.mode === 'ALL_COMPANY' ? { mode: 'ALL_COMPANY', station_ids: [], unit_ids: [] } : { mode: 'STATIONS', station_ids: [...account.scope.station_ids], unit_ids: [] })
 
 type Action = { kind: 'scope' | 'password' | 'stop' | 'restore'; account: ScreenAccount }
+
+// 窄屏（≤600，手机竖屏）每个账号一张卡片，不出横向滚动；同侧栏的写法，同时听 resize
+const narrowQuery = '(max-width: 600px)'
+function subscribeNarrow(notify: () => void) {
+  window.addEventListener('resize', notify)
+  const list = typeof window.matchMedia === 'function' ? window.matchMedia(narrowQuery) : null
+  list?.addEventListener?.('change', notify)
+  return () => { window.removeEventListener('resize', notify); list?.removeEventListener?.('change', notify) }
+}
+const narrowNow = () => typeof window.matchMedia === 'function' && window.matchMedia(narrowQuery).matches
+const scopeText = (a: ScreenAccount) => a.scope.label || (a.scope.mode === 'ALL_COMPANY' ? '全公司' : `${a.scope.station_ids.length} 个基地`)
+const statusPill = (a: ScreenAccount) => (a.status === 'ACTIVE' ? <Pill tone="ok">在用</Pill> : <Pill tone="neutral">已停用</Pill>)
+const lastLogin = (a: ScreenAccount) => (a.last_login_at ? <TimeText value={a.last_login_at} /> : <span className="people-muted">从未登录</span>)
 
 export interface ScreenAccountsProps {
   client: FarmClient
@@ -45,20 +58,37 @@ export default function ScreenAccounts({ client, org, limited, stations, onNotic
   }, [client, org])
   useEffect(() => { setItems(null); void load(); return () => { latest.current += 1 } }, [load])
 
+  const narrow = useSyncExternalStore(subscribeNarrow, narrowNow, () => false)
+  const actions = (a: ScreenAccount) => a.can_manage ? (
+    <span className="screen-actions">
+      <Button size="sm" onClick={() => setAction({ kind: 'scope', account: a })}>改基地</Button>
+      <Button size="sm" onClick={() => setAction({ kind: 'password', account: a })}>重设密码</Button>
+      {a.status === 'ACTIVE' ? <Button size="sm" onClick={() => setAction({ kind: 'stop', account: a })}>停用</Button> : <Button size="sm" onClick={() => setAction({ kind: 'restore', account: a })}>恢复</Button>}
+    </span>
+  ) : null
   const columns: TableColumn<ScreenAccount>[] = [
     { key: 'name', title: '名称', minWidth: 140, render: a => <Truncate text={a.name} /> },
     { key: 'login', title: '登录账号', minWidth: 130, render: a => <span className="people-mono">{a.login_name}</span> },
-    { key: 'scope', title: '能看的基地', minWidth: 150, truncate: true, render: a => a.scope.label || (a.scope.mode === 'ALL_COMPANY' ? '全公司' : `${a.scope.station_ids.length} 个基地`) },
-    { key: 'status', title: '状态', width: 88, render: a => (a.status === 'ACTIVE' ? <Pill tone="ok">在用</Pill> : <Pill tone="neutral">已停用</Pill>) },
-    { key: 'last', title: '最近登录', width: 132, render: a => (a.last_login_at ? <TimeText value={a.last_login_at} /> : <span className="people-muted">从未登录</span>) },
-    { key: 'actions', title: '操作', minWidth: 230, render: a => a.can_manage ? (
-      <span className="screen-actions">
-        <Button size="sm" onClick={() => setAction({ kind: 'scope', account: a })}>改基地</Button>
-        <Button size="sm" onClick={() => setAction({ kind: 'password', account: a })}>重设密码</Button>
-        {a.status === 'ACTIVE' ? <Button size="sm" onClick={() => setAction({ kind: 'stop', account: a })}>停用</Button> : <Button size="sm" onClick={() => setAction({ kind: 'restore', account: a })}>恢复</Button>}
-      </span>
-    ) : <span className="people-muted">—</span> },
+    { key: 'scope', title: '能看的基地', minWidth: 150, truncate: true, render: scopeText },
+    { key: 'status', title: '状态', width: 88, render: statusPill },
+    { key: 'last', title: '最近登录', width: 132, render: lastLogin },
+    { key: 'actions', title: '操作', minWidth: 230, render: a => actions(a) ?? <span className="people-muted">—</span> },
   ]
+  const cards = (rows: ScreenAccount[]) => (
+    <ul className="screen-cards" aria-label="大屏幕账号">
+      {rows.map(a => (
+        <li key={a.screen_account_id} className="screen-card">
+          <div className="screen-card__head"><strong className="screen-card__name">{a.name}</strong>{statusPill(a)}</div>
+          <dl className="people-facts">
+            <div><dt>登录账号</dt><dd className="people-mono">{a.login_name}</dd></div>
+            <div><dt>能看的基地</dt><dd>{scopeText(a)}</dd></div>
+            <div><dt>最近登录</dt><dd>{lastLogin(a)}</dd></div>
+          </dl>
+          {actions(a)}
+        </li>
+      ))}
+    </ul>
+  )
   const create = <Button variant="primary" onClick={() => setCreating(true)}>新建大屏幕账号</Button>
 
   return (
@@ -70,7 +100,7 @@ export default function ScreenAccounts({ client, org, limited, stations, onNotic
       {loadError ? <ErrorState title="大屏幕账号没有读到" message={loadError} onRetry={() => void load()} />
         : !items ? <Loading label="正在读取大屏幕账号…" />
           : items.length === 0 ? <EmptyState title="还没有大屏幕账号" description="新建一个，给办公室的大屏幕用：填名称、登录账号和密码，选好能看哪些基地，大屏幕上登录即可。" action={create} />
-            : <Table className="people-table" label="大屏幕账号" columns={columns} rows={items} rowKey="screen_account_id" />}
+            : narrow ? cards(items) : <Table className="people-table" label="大屏幕账号" columns={columns} rows={items} rowKey="screen_account_id" />}
 
       {creating && <CreateDrawer client={client} org={org} limited={limited} stations={stations} onClose={() => setCreating(false)} onDone={() => { void load() }} onUncertain={() => { void load() }} />}
       {action?.kind === 'scope' && <ScopeDrawer client={client} org={org} account={action.account} limited={limited} stations={stations} onClose={() => setAction(null)}

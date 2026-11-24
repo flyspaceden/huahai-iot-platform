@@ -41,3 +41,9 @@
 .screen-accounts__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-12); margin-bottom: var(--sp-12); }
 .screen-accounts__head .people-muted { flex: 1 1 200px; min-width: 0; }
 .screen-actions { display: inline-flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-8); }
+/* 窄屏（≤600）：每个大屏幕账号一张卡片，操作按钮在卡片底部换行，不出横向滚动 */
+.screen-cards { display: flex; flex-direction: column; gap: var(--sp-12); margin: 0; padding: 0; list-style: none; }
+.screen-card { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; padding: var(--sp-12) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); }
+.screen-card__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); min-width: 0; }
+.screen-card__name { min-width: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.screen-card .people-facts > div { grid-template-columns: 84px minmax(0, 1fr); }

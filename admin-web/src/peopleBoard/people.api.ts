@@ -133,6 +133,9 @@ export const SCREEN_PASSWORD_MIN = 8
 const SCREEN_REASONS: Record<string, string> = {
   LOGIN_NAME_TAKEN: '这个登录账号已被使用', LOGIN_NAME_INVALID: `登录账号要用${LOGIN_NAME_RULE}，不能以 sms_ 或 released_ 开头`,
   PASSWORD_TOO_SHORT: `密码至少 ${SCREEN_PASSWORD_MIN} 位`, SCOPE_OUTSIDE_STATION: '只能选你负责的基地',
+  PASSWORD_POLICY: '密码不能包含空格',
+  SCREEN_ACCOUNT_ROLE_DRIFT: '这个大屏幕账号被加了别的权限，暂时不能修改，请联系平台处理',
+  SCREEN_ACCOUNT_UNAVAILABLE: '暂时不能建大屏幕账号，请联系平台处理',
 }
 /** 大屏幕账号接口的错误码 → 大白话；其他沿用人员页的说法。 */
 export function screenError(reason: unknown, fallback = '操作没有成功，请稍后再试。') {

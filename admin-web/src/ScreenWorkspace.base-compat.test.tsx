@@ -23,6 +23,15 @@ it.each(['PLATFORM_SUPER_ADMIN','VIEWER'])('keeps the account/navigation actions
  fireEvent.click(screen.getByRole('button',{name:'退出'}))
  expect(logout).toHaveBeenCalledOnce()
 })
+it.each([[null,false],['+86139****1111',true]])('只能进大屏的账号：手机号 %s 时“更换手机号”显示 %s', async (phone,shown) => {
+ window.history.replaceState({}, '', '/screens')
+ api.read.mockImplementation((path:string)=>Promise.resolve(path==='/me'?{phone_masked:phone}:{ items: [], total: 0 }))
+ render(<ScreenWorkspace user={{ displayName: '东平大厅屏', roles: ['VIEWER'],
+  functionAccess: { surface_mode: 'SCREEN_ONLY', effective_permissions: ['screen:read', 'surface.screen.access'] } }} onLogout={vi.fn()} />)
+ await waitFor(()=>expect(api.read).toHaveBeenCalledWith('/me'))
+ if(shown)expect(await screen.findByRole('button', { name: '更换手机号' })).toBeInTheDocument()
+ else expect(screen.queryByRole('button', { name: '更换手机号' })).not.toBeInTheDocument()
+})
 it('只有大屏授权时隐藏管理后台入口', async () => {
  window.history.replaceState({}, '', '/screens')
  api.read.mockResolvedValue({ items: [], total: 0 })
