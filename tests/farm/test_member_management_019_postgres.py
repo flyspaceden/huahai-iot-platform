@@ -500,6 +500,48 @@ def admin_session(c, admin_user):
     return token, sid
 
 
+def test_restored_person_with_new_phone_logs_in_on_computer_again():
+    """“是另一个人”让号后，旧记录恢复并补新号：新号短信登录电脑成功且仍是同一个人；旧号登录不到他。"""
+    with tx() as c:
+        ids = company(c)
+        boss = manager_of(c, ids)
+        phone, fresh = new_phone(), new_phone()
+        old = person(c, phone=phone, verified=True, wechat=True, name="老场长")
+        old_member = join(c, ids["org"], old, status="LEFT")
+        released = shadow(c, old, phone)
+        newcomer = add(c, boss, ids["org"], phone, if_stopped="NEW_PERSON", name="新来的小李")["user_id"]
+        owner(c)
+        linked = "SELECT linked_admin_user_id AS v FROM farm.business_users WHERE user_id=%s"
+        assert one(c, linked, (old,))["v"] is None
+        event = "SELECT moved_admin_user_id AS v FROM farm.person_claim_events WHERE from_user_id=%s"
+        assert one(c, event, (old,))["v"] == released
+
+        as_runtime(c, boss, ids["org"])
+        c.execute("SELECT farm.restore_member_phone(%s,%s)", (old_member, fresh))
+        owner(c)
+        c.execute("UPDATE farm.company_memberships SET status='ACTIVE' WHERE membership_id=%s", (old_member,))
+        as_runtime(c, boss, ids["org"])
+        flags = one(c, "SELECT * FROM farm.company_member_identity_flags() WHERE user_id=%s", (old,))
+        assert flags["legacy_admin"] is False
+
+        owner(c)
+        c.execute("INSERT INTO iam.roles(role_code,name) VALUES('VIEWER','只读用户') ON CONFLICT (role_code) DO NOTHING")
+        c.execute("SET LOCAL SESSION AUTHORIZATION huahai_admin_login")
+        login = "SELECT admin_rpc.ensure_member_shadow_account(%s,%s,'$argon2id$test') AS v"
+        restored = one(c, login, (fresh, phone_hash(fresh)))["v"]
+        by_old_phone = one(c, login, (phone, phone_hash(phone)))["v"]
+        c.execute("SET LOCAL SESSION AUTHORIZATION DEFAULT")
+        owner(c)
+        # 新号登录电脑成功，账号关联的仍是恢复的这个人（另建，不是已放出的旧账号）
+        assert restored is not None and restored != released
+        assert one(c, linked, (old,))["v"] == restored
+        # 旧号登录的是新的人自己的账号，不是恢复的人，也不是已放出的旧账号
+        assert by_old_phone not in (None, restored, released)
+        assert str(one(c, linked, (newcomer,))["v"]) == str(by_old_phone)
+        login_name = one(c, "SELECT login_name FROM iam.admin_users WHERE user_id=%s", (released,))["login_name"]
+        assert login_name.startswith("released_")
+
+
 def test_computer_change_phone_without_authenticator_syncs_farm_phone():
     with tx() as c:
         owner(c)

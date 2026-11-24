@@ -6,7 +6,8 @@
 --   farm.join_request_station_name(req)     申请人本人 / 本公司看申请的基地名（申请人不是成员时看不到 iot.stations）
 --   farm.member_phone_check(phone)          添加人员前按手机号判定 NEW / SAME_PERSON / ACTIVE_HERE / STOPPED（只读）
 --   farm.add_member_by_phone(...)           添加人员：建人 / 复用人 / 恢复 / “是另一个人”（职责与越界由 Python 闸门先查）
---   farm.release_person_phone(user,to,why)  内部：清掉一个人的手机号、手机号验证、微信绑定、小程序会话与电脑登录手机号，历史全留
+--   farm.release_person_phone(user,to,why)  内部：清掉一个人的手机号、手机号验证、微信绑定、小程序会话与电脑登录手机号，
+--                                          并解除他与旧电脑账号的关联（旧账号留档、不能再登录；以后恢复补新号再登录时另建），历史全留
 --   admin_rpc.release_shadow_phone(admin)   内部：删电脑手机号身份、短信登录名改为 released_<编号>、作废电脑会话
 --   farm.restore_member_phone(membership,phone) 恢复的人原手机号已让给新的人时，补一个新号（只接受 NEW）
 --   farm.unbind_member_wechat(membership)   解除本公司某人的微信绑定（删微信身份、作废小程序会话；不动手机号与电脑登录）
@@ -81,7 +82,8 @@ REVOKE ALL ON FUNCTION farm.join_request_station_name(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.join_request_station_name(uuid) TO huahai_farm_runtime;
 
 -- ── 认领记录放宽：RETIRE（号码让给新的人）、UNBIND（解除微信绑定） ─────────────────────
---   RETIRE：from_user_id = 被清掉号码的旧主人，to_user_id = 之后拿到这个号码的人
+--   RETIRE：from_user_id = 被清掉号码的旧主人，to_user_id = 之后拿到这个号码的人，
+--           moved_admin_user_id = 被放出并解除关联的旧电脑账号（没有则空；留档用，账号不再归任何人）
 --   UNBIND：from_user_id = to_user_id = 被解除微信的人，removed_identity_ids = 删掉的微信身份
 ALTER TABLE farm.person_claim_events DROP CONSTRAINT IF EXISTS person_claim_events_outcome_check;
 ALTER TABLE farm.person_claim_events ADD CONSTRAINT person_claim_events_outcome_check
@@ -224,6 +226,10 @@ GRANT EXECUTE ON FUNCTION admin_rpc.release_shadow_phone(uuid) TO huahai_owner;
 
 -- ── 内部：清掉一个人的号码（历史全留，人仍在用，之后可凭新手机号恢复） ───────────────────────
 -- 清 phone / phone_verified_at，删全部微信身份、作废全部小程序会话，放出电脑登录手机号；写一行认领记录。
+-- 同时清 linked_admin_user_id：放出后的旧账号（released_…）不再是成员影子账号，留着关联会让这个人
+-- 恢复并补新号后电脑登录被拒（ensure_member_shadow_account 对“已关联但不是影子账号”返回空），
+-- 名单里也会被当成“关联旧后台账号”、再停用时也不能再让号。清掉后下次用新号短信 / 扫码登录电脑按需另建影子账号；
+-- 旧账号 id 记在认领记录 moved_admin_user_id 里。先放出再清关联（release_shadow_phone 要按关联认出影子账号）。
 CREATE OR REPLACE FUNCTION farm.release_person_phone(p_user uuid, p_to uuid, p_outcome text)
 RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
@@ -246,14 +252,17 @@ BEGIN
   FROM farm.wechat_identities w WHERE w.user_id = p_user;
   DELETE FROM farm.wechat_identities w WHERE w.user_id = p_user;
   UPDATE farm.app_sessions s SET revoked_at = now() WHERE s.user_id = p_user AND s.revoked_at IS NULL;
-  UPDATE farm.business_users b SET phone = NULL, phone_verified_at = NULL, version = b.version + 1
-  WHERE b.user_id = p_user;
   PERFORM pg_catalog.set_config('farm.actor_id', coalesce(me_id, ''), true);
   IF person.linked_admin_user_id IS NOT NULL THEN
     PERFORM admin_rpc.release_shadow_phone(person.linked_admin_user_id);
   END IF;
-  INSERT INTO farm.person_claim_events(outcome, from_user_id, to_user_id, removed_identity_ids)
-  VALUES (p_outcome, p_user, p_to, removed);
+  PERFORM pg_catalog.set_config('farm.actor_id', p_user::text, true);
+  UPDATE farm.business_users b SET phone = NULL, phone_verified_at = NULL, linked_admin_user_id = NULL,
+    version = b.version + 1
+  WHERE b.user_id = p_user;
+  PERFORM pg_catalog.set_config('farm.actor_id', coalesce(me_id, ''), true);
+  INSERT INTO farm.person_claim_events(outcome, from_user_id, to_user_id, removed_identity_ids, moved_admin_user_id)
+  VALUES (p_outcome, p_user, p_to, removed, person.linked_admin_user_id);
 END
 $$;
 ALTER FUNCTION farm.release_person_phone(uuid, uuid, text) OWNER TO huahai_owner;
