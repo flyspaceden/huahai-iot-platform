@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict, deque
+from threading import Lock
+from time import monotonic
+
 from psycopg.errors import RaiseException
 from psycopg.types.json import Jsonb
 
@@ -197,13 +201,35 @@ def clear_overrides(tx, member):
 
 
 # ── F4 ──────────────────────────────────────────────────────────────────────────
+# 查手机号限频（单进程内，按当前人）：每分钟 30 次，防止借“添加人员”批量探号
+PHONE_CHECK_LIMIT, PHONE_CHECK_WINDOW = 30, 60.0
+_phone_checks: OrderedDict[str, deque] = OrderedDict()
+_phone_checks_lock = Lock()
+
+
+def limit_phone_checks(actor):
+    key, now = str(actor), monotonic()
+    with _phone_checks_lock:
+        recent = _phone_checks.setdefault(key, deque())
+        while recent and now - recent[0] >= PHONE_CHECK_WINDOW:
+            recent.popleft()
+        if len(recent) >= PHONE_CHECK_LIMIT:
+            fail("PHONE_CHECK_TOO_FREQUENT", "查手机号太频繁了，请一分钟后再试", 429)
+        recent.append(now)
+        _phone_checks.move_to_end(key)
+        while len(_phone_checks) > 1024:
+            _phone_checks.popitem(last=False)
+
+
 def phone_check(tx, body):
     gate.require_manager(tx)
+    limit_phone_checks(tx.actor)
     phone = normalize_phone(body.phone)
     judged = sql(tx, "SELECT farm.member_phone_check(%s) AS v", (phone,))["v"]
     outcome = judged["outcome"]
     result = {"outcome": outcome}
-    if outcome in {"ACTIVE_HERE", "STOPPED"}:
+    if outcome in {"ACTIVE_HERE", "STOPPED"} and judged.get("display_name"):
+        # 只有在本公司有（过）成员关系的人才带姓名（SQL 已按此返回）
         result["display_name"] = judged["display_name"]
         if judged.get("membership_id") and visible_to(tx, judged["membership_id"]):
             result["member"] = item(tx, judged["membership_id"])
@@ -226,11 +252,12 @@ def add(tx, body):
             role = ROLE_NAMES.get(judged.get("role_code"), "")
             fail("PHONE_ACTIVE_HERE", f"这个手机号已在本公司：{judged['display_name']}、{role}", 409)
         if judged["outcome"] == "STOPPED" and body.if_stopped is None:
-            fail(
-                "PHONE_STOPPED_CHOICE_REQUIRED",
-                f"这个手机号是已停用的 {judged['display_name']}，请选择恢复他，或者是另一个人",
-                409,
+            who = (
+                f"这个手机号是已停用的 {judged['display_name']}"
+                if judged.get("display_name")
+                else "这个手机号以前在别的公司用过"
             )
+            fail("PHONE_STOPPED_CHOICE_REQUIRED", f"{who}，请选择恢复他，或者是另一个人", 409)
         if judged["outcome"] == "STOPPED" and judged.get("membership_id"):
             # 本公司停用的人（恢复他，或清掉他的号码给新的人）：场长也只能处理本基地的人
             target = tx.one(

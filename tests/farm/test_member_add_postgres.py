@@ -124,3 +124,35 @@ def test_new_person_then_restore_old_person_needs_new_phone(scene):  # noqa: F81
     new = new_phone()
     assert data(sm.patch(path, json=command(**body, phone=new)))["status"] == "ACTIVE"
     assert data(boss.get(path))["phone_masked"].endswith(new[-4:])
+
+
+def left_elsewhere(phone, name):
+    """一个只在别家公司待过（已离开）的人：号码可让给新的人，但本公司从没有过他。"""
+    person = uuid4()
+    with owner() as c:
+        other_org = uuid4()
+        c.execute("INSERT INTO iot.organizations(organization_id,name) VALUES(%s,'别家公司')", (other_org,))
+        c.execute(
+            "INSERT INTO farm.business_users(user_id,display_name,phone,phone_verified_at) VALUES(%s,%s,%s,now())",
+            (person, name, phone),
+        )
+        c.execute(
+            "INSERT INTO farm.company_memberships(organization_id,user_id,role_code,status) "
+            "VALUES(%s,%s,'FARMER','LEFT')",
+            (other_org, person),
+        )
+    return person
+
+
+def test_phone_check_hides_name_of_person_from_other_company(scene):  # noqa: F811
+    s = scene
+    s.person("超管", "COMPANY_ADMIN", phone=new_phone(), scope_mode="ALL_COMPANY", owner_of=True)
+    boss = s.client("超管")
+    phone = new_phone()
+    left_elsewhere(phone, "别家老赵")
+    judged = check(boss, s, phone)
+    assert judged["outcome"] == "STOPPED" and "display_name" not in judged and "member" not in judged
+    refused = add(boss, s, phone)
+    assert error(refused, 409) == "PHONE_STOPPED_CHOICE_REQUIRED"
+    message = refused.json()["error"]["message"]
+    assert "别家老赵" not in message and message.startswith("这个手机号以前在别的公司用过")

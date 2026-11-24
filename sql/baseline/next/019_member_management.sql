@@ -188,7 +188,8 @@ BEGIN
   RETURN jsonb_build_object(
     'outcome', outcome,
     'user_id', person.user_id,
-    'display_name', person.display_name,
+    -- 只在这个人在本公司有（过）成员关系时给姓名；别家公司的人不报姓名（防止借手机号探别家的人）
+    'display_name', CASE WHEN here.membership_id IS NOT NULL THEN person.display_name END,
     'membership_id', here.membership_id,
     'role_code', here.role_code,
     'stopped_here', outcome = 'STOPPED' AND here.membership_id IS NOT NULL,
