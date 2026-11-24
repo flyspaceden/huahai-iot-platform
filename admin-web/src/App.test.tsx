@@ -67,7 +67,11 @@ describe('管理后台演示', () => {
   it('可到达新增治理页面，并逐行保留 TEST_GENERATOR 来源标签', async () => {
     render(<App />)
     await signIn()
-    for (const [button, heading] of [['后台登录账号', '后台登录账号'], ['检测档案', '检测档案'], ['实时与历史遥测', '实时与历史遥测'], ['接入消息与拒绝', '接入消息与拒绝'], ['系统安全事件', '系统安全事件'], ['遥测更正申请', '遥测更正申请'], ['协议指标与变更', '协议指标与变更'], ['系统健康', '系统健康'], ['备份恢复与外部对接', '备份恢复与外部对接']] as const) {
+    // 旧版账号管理（人员高级设置、后台登录账号）只给平台超级管理员：演示审核账号看不到
+    openTools(); openTools()
+    expect(screen.queryByRole('button', { name: '后台登录账号' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '人员高级设置' })).not.toBeInTheDocument()
+    for (const [button, heading] of [['检测档案', '检测档案'], ['实时与历史遥测', '实时与历史遥测'], ['接入消息与拒绝', '接入消息与拒绝'], ['系统安全事件', '系统安全事件'], ['遥测更正申请', '遥测更正申请'], ['协议指标与变更', '协议指标与变更'], ['系统健康', '系统健康'], ['备份恢复与外部对接', '备份恢复与外部对接']] as const) {
       if (!screen.queryByRole('button', { name: button })) openTools()
       fireEvent.click(screen.getByRole('button', { name: button }))
       expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument()

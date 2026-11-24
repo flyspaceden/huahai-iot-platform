@@ -27,7 +27,7 @@ export const adminNavGroups: AdminNavGroup[] = [
   { group: '审核', icon: 'review', entries: [['approvals', '待审批'], ['advice', '建议审核']] },
   { group: '数据', icon: 'data', entries: [['telemetry', '实时与历史遥测'], ['corrections', '遥测更正申请'], ['ingress', '接入消息与拒绝'], ['protocol', '协议指标与变更']] },
   { group: '人员与公司', icon: 'people', entries: [['people', '人员'], ['organizations', '公司管理'], ['roles', '职责设置']] },
-  // 旧版账号管理：人员高级设置、后台登录账号只给平台（按平台专属权限显示），日常管人走“人员”与“职责设置”
+  // 旧版账号管理：人员高级设置、后台登录账号只给平台超级管理员，日常管人走“人员”与“职责设置”
   {
     group: '系统', icon: 'system',
     entries: [['health', '系统健康'], ['security', '系统安全事件'], ['audit', '系统审计'], ['recovery', '备份恢复与外部对接'], ['permissions', '人员高级设置'], ['identity', '后台登录账号']],
@@ -57,12 +57,15 @@ const pageReadPaths: Partial<Record<AdminPage, string>> = {
 }
 /** 农事侧页面（按公司读取，需公司成员身份）：只看是否允许进入后台，具体功能由业务服务按公司权限判断。 */
 export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'alerts', 'alert-settings']
+/** 只给平台超级管理员的页面（设计稿 §6.6）：职责设置、旧版账号管理（人员高级设置、后台登录账号）。旧后台账号也看不到。 */
+export const platformOnlyPages: readonly AdminPage[] = ['roles', 'permissions', 'identity']
 /**
- * platformAdmin：当前账号是平台超级管理员。“职责设置”只给平台超级管理员；
- * 人员高级设置 / 后台登录账号 / 系统审计按平台专属权限（iam:*、audit:*）显示，公司超级管理员不再凭“公司负责人”身份进入。
+ * platformAdmin：当前账号是平台超级管理员。platformOnlyPages 只看这一条；人员高级设置 / 后台登录账号另外仍要有对应权限。
+ * 系统审计按平台专属权限（audit:*）显示，公司超级管理员不再凭“公司负责人”身份进入人员高级设置。
  */
 export function adminPageAllowed(page: AdminPage, access?: FunctionAccess, platformAdmin = false): boolean {
   if (page === 'roles') return platformAdmin
+  if (platformOnlyPages.includes(page) && !platformAdmin) return false
   if (!access?.route_permissions) return true
   if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
   if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')

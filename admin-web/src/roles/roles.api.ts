@@ -35,6 +35,14 @@ export interface RoleDefinition {
   people_count: number
   company_count: number
 }
+/*
+ * Task 4 后续接口的挂钩（尚未接入，接口定稿后在此补齐）：
+ * - 职责名称 / 说明文字可改：PUT 请求体预计增加 name / who，RoleSettingsPage 概况区改为可编辑；
+ * - 修改记录（谁、什么时候、改了哪几项）：预计 GET /role-definitions/{code}/events，类型见 RoleChangeEvent，
+ *   RoleSettingsPage 底部“修改记录”位置已留注释；
+ * - 成员列表的 adjusted_count：peopleBoard/api.ts 的 Member 已加可选字段并在名单里显示。
+ */
+export interface RoleChangeEvent { role_code: RoleCode; added: string[]; removed: string[]; actor_name: string; at: string }
 export interface RoleChangeResult { version: number; added: string[]; removed: string[]; people_count: number; company_count: number }
 
 export interface AdjustmentItem { key: string; on: boolean; by_role: boolean; adjusted: boolean }

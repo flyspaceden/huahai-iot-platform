@@ -164,6 +164,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
           <ul className="board-list">
             {shown.map(m => {
               const same = duplicates.get(m.membership_id)
+              const superAdmin = m.is_company_permission_owner || m.role_code === 'COMPANY_ADMIN'
               const scope = m.scope_mode === 'ALL_COMPANY' ? '全公司' : `${m.farm_access_summary?.active_scope_count ?? 0} 处范围`
               return (
                 <li key={m.membership_id} className="board-row" data-tone={m.status === 'ACTIVE' ? undefined : 'neutral'}>
@@ -175,12 +176,13 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
                   <div className="board-row__tags">
                     {m.status !== 'ACTIVE' && <Pill tone="crit">已停用</Pill>}
                     <Pill dot={false}>{scope}</Pill>
-                    <Pill tone={m.is_company_permission_owner ? 'info' : 'neutral'} dot={false}>{m.is_company_permission_owner ? roleLabel('COMPANY_ADMIN') : roleLabel(m.role_code)}</Pill>
+                    <Pill tone={m.is_company_permission_owner ? 'info' : 'neutral'} dot={false}>{m.is_company_permission_owner ? roleLabel('COMPANY_ADMIN') : roleLabel(m.role_code)}{!superAdmin && m.adjusted_count ? ` · 已调整 ${m.adjusted_count} 项` : ''}</Pill>
                   </div>
                   {canManage || canAdjust ? (
                     <div className="board-row__actions">
-                      {canManage && m.status === 'ACTIVE' && <Button size="sm" onClick={() => void openConfigure(m)}>改职责和塘</Button>}
-                      {canAdjust && m.status === 'ACTIVE' && !m.is_company_permission_owner && m.role_code !== 'COMPANY_ADMIN' && (
+                      {/* 公司超级管理员在“公司”页管理：这里不改职责和塘、不做个人调整 */}
+                      {canManage && m.status === 'ACTIVE' && !superAdmin && <Button size="sm" onClick={() => void openConfigure(m)}>改职责和塘</Button>}
+                      {canAdjust && m.status === 'ACTIVE' && !superAdmin && (
                         <Button size="sm" onClick={() => setAdjusting({ membership_id: m.membership_id, name: nameOf(m), role_code: m.role_code, scope })}>个人调整</Button>
                       )}
                       {canManage && (m.status === 'ACTIVE'

@@ -1,6 +1,7 @@
 // 职责体系主流程：职责设置（按职责看 / 按类别看）→ 改动摘要与影响范围 → 保存；菜单只给平台；人员页 7 张职责卡片；个人调整。
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import AdminSidebar from '../AdminSidebar'
+import AdminSidebar, { adminPageAllowed } from '../AdminSidebar'
+import type { FunctionAccess } from '../functionPermissions'
 import { adminApi } from '../api'
 import { FarmClient } from '../api/farm'
 import PeopleWorkspace from '../peopleBoard/PeopleWorkspace'
@@ -10,11 +11,11 @@ import { BUILTIN_CATALOG, BUILTIN_ROLES, FACTORY_ROLE_ITEMS, adminRolesTransport
 const roles = () => BUILTIN_ROLES.map(role => ({ ...role, item_keys: [...role.item_keys], people_count: role.role_code === 'FARMER' ? 42 : 5, company_count: 3 }))
 
 /** 接到真实接口形状：adminApi.read / adminApi.mutate（mutate 的 idempotencyKey 由 http 层放进 Idempotency-Key 头）。 */
-function mockAdmin() {
+function mockAdmin(fresh?: () => ReturnType<typeof roles> | undefined) {
   setRolesTransport(adminRolesTransport)
   vi.spyOn(adminApi, 'read').mockImplementation(async (path: string) => {
     if (path === '/permission-items') return structuredClone(BUILTIN_CATALOG) as never
-    if (path === '/role-definitions') return { items: roles() } as never
+    if (path === '/role-definitions') return { items: fresh?.() ?? roles() } as never
     throw new Error('unexpected ' + path)
   })
   return vi.spyOn(adminApi, 'mutate').mockImplementation(async (path: string, _method, payload) => ({
@@ -61,6 +62,68 @@ it('菜单：只有平台超级管理员看到“职责设置”', () => {
   expect(screen.getByRole('link', { name: '职责设置' })).toHaveAttribute('href', '/?workspace=roles')
 })
 
+it('菜单：人员高级设置、后台登录账号只给平台超级管理员（公司超级管理员、旧后台账号都看不到）', () => {
+  const routes = [['/function-permissions', 'iam:user:read'], ['/users', 'iam:user:read']].map(([path, code]) => ({ path: '/api/iot/admin/v1' + path, method: 'GET', permission_code: code, surface: 'BACKEND' }))
+  const owner: FunctionAccess = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'iam:user:read'], is_company_permission_owner: true, route_permissions: routes }
+  for (const page of ['permissions', 'identity', 'roles'] as const) {
+    expect(adminPageAllowed(page, owner)).toBe(false) // 公司超级管理员（即使带着旧授权码）
+    expect(adminPageAllowed(page, undefined)).toBe(false) // 没有 route_permissions 的旧后台账号（如 ORG_ADMIN）
+  }
+  expect(adminPageAllowed('identity', owner, true)).toBe(true)
+  const { unmount } = render(<AdminSidebar page="health" companyAccess={owner} />)
+  for (const name of ['人员高级设置', '后台登录账号', '职责设置']) expect(screen.queryByRole('link', { name })).not.toBeInTheDocument()
+  unmount()
+  render(<AdminSidebar page="identity" platformAdmin />)
+  for (const name of ['人员高级设置', '后台登录账号']) expect(screen.getByRole('link', { name })).toBeInTheDocument()
+})
+
+it('同码的项不单独开关：“查看接入消息与拒绝”跟随“看读数和曲线”，关主项时一起去掉', async () => {
+  const mutate = mockAdmin()
+  render(<RoleSettingsPage />)
+  fireEvent.click(await screen.findByRole('switch', { name: '看读数和曲线' }))
+  expect(changes()).toHaveTextContent('养殖员将去掉：看读数和曲线 · 影响')
+  expect(changes()).not.toHaveTextContent('接入消息')
+  fireEvent.click(screen.getByRole('radio', { name: /运维/ }))
+  const follower = screen.getByRole('switch', { name: '查看接入消息与拒绝' })
+  expect(follower).toBeDisabled()
+  expect(follower).toHaveAttribute('aria-checked', 'false')
+  expect(screen.getByText('跟随“看读数和曲线”')).toBeVisible()
+  fireEvent.click(screen.getByRole('radio', { name: '按类别看' }))
+  fireEvent.click(screen.getByRole('button', { name: /数据与大屏/ }))
+  expect(screen.getByRole('button', { name: '养殖员 · 查看接入消息与拒绝' })).toBeDisabled()
+  fireEvent.click(within(changes()).getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(mutate.mock.calls.some(([, method]) => method === 'PUT')).toBe(true))
+  const keys = (mutate.mock.calls.find(([, method]) => method === 'PUT')![2] as { item_keys: string[] }).item_keys
+  expect(keys).not.toContain('view_readings')
+  expect(keys).not.toContain('ingest_messages')
+})
+
+it('版本冲突：重读后把自己的改动套到最新默认上，不把别人刚加的项冲掉；摘要只显示自己的改动', async () => {
+  let reads = 0
+  const mutate = mockAdmin(() => {
+    reads += 1
+    if (reads < 2) return undefined
+    return roles().map(role => role.role_code === 'FARMER' ? { ...role, version: 2, item_keys: [...role.item_keys, 'harvest'] } : role)
+  })
+  let puts = 0
+  mutate.mockImplementation(async (_path, method) => {
+    if (method === 'PUT' && (puts += 1) === 1) throw Object.assign(new Error('conflict'), { reasonCode: 'VERSION_CONFLICT', status: 409 })
+    return { version: 3, added: [], removed: [], people_count: 42, company_count: 3 } as never
+  })
+  render(<RoleSettingsPage />)
+  fireEvent.click(await screen.findByRole('switch', { name: '补苗' }))
+  fireEvent.click(within(changes()).getByRole('button', { name: '保存' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('刚被别人改过')
+  await waitFor(() => expect(screen.getByRole('switch', { name: '捕捞' })).toHaveAttribute('aria-checked', 'true'))
+  expect(changes()).toHaveTextContent('养殖员将增加：补苗 · 影响')
+  expect(changes()).not.toHaveTextContent('捕捞')
+  fireEvent.click(within(changes()).getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(puts).toBe(2))
+  const second = mutate.mock.calls.filter(([, method]) => method === 'PUT')[1]
+  expect(second[2]).toMatchObject({ expected_version: 2 })
+  expect((second[2] as { item_keys: string[] }).item_keys).toEqual(expect.arrayContaining(['supplement', 'harvest']))
+})
+
 function mountPeople(options: { owner?: boolean } = {}) {
   const calls: Array<[string, string, unknown]> = []
   const member = {
@@ -74,7 +137,7 @@ function mountPeople(options: { owner?: boolean } = {}) {
     if (path.endsWith('/bootstrap')) return { member: { user_id: 'me', role_code: options.owner ? 'COMPANY_ADMIN' : 'MANAGER', is_company_permission_owner: Boolean(options.owner), permissions: ['members.update'] }, units: [{ unit_id: 'p1', name: '1号塘' }], stations: [] }
     if (path.endsWith('/adjustments') && method === 'GET') return { role_code: 'FARMER', version: 4, items: BUILTIN_CATALOG.items.map(item => ({ key: item.key, on: farmer.has(item.key), by_role: farmer.has(item.key), adjusted: false })) }
     if (path.endsWith('/scopes')) return { items: [{ unit_id: 'p1' }] }
-    if (path.includes('/members') && method === 'GET') return { items: [member], has_more: false, next_cursor: null }
+    if (path.includes('/members') && method === 'GET') return { items: [member, { ...member, membership_id: 'm0', user_id: 'u0', display_name: '张建国', role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_company_permission_owner: true }], has_more: false, next_cursor: null }
     return { ok: true }
   })
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
@@ -86,6 +149,9 @@ it('人员页改职责：弹出 7 张职责卡片（公司超级管理员不能�
   const calls = mountPeople()
   const list = await screen.findByRole('region', { name: '公司成员' })
   expect(within(list).queryByRole('button', { name: '个人调整' })).not.toBeInTheDocument()
+  // 公司超级管理员那一行不改职责和塘（在“公司”页管理）
+  const ownerRow = within(list).getByText('张建国').closest('li')!
+  expect(within(ownerRow as HTMLElement).queryByRole('button', { name: '改职责和塘' })).not.toBeInTheDocument()
   fireEvent.click(within(list).getByRole('button', { name: '改职责和塘' }))
   const picker = within(await screen.findByRole('radiogroup', { name: '职责' }))
   expect(picker.getAllByRole('radio').map(card => card.getAttribute('aria-label'))).toEqual(['公司超级管理员', '场长', '技术员', '养殖员', '仓管员', '设备员', '只看'])

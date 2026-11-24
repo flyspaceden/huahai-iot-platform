@@ -45,7 +45,7 @@ describe('结构与默认展开', () => {
   })
 
   it('当前页所在分组（含三级）展开并高亮分组标题；当前页高亮', () => {
-    render(<AdminSidebar page="identity" />)
+    render(<AdminSidebar page="identity" platformAdmin />)
     expect(head('系统')).toHaveAttribute('aria-expanded', 'true')
     expect(head('系统')).toHaveClass('has-current')
     expect(head('旧版账号管理')).toHaveAttribute('aria-expanded', 'true')
@@ -191,7 +191,7 @@ describe('红点上浮与权限隐藏', () => {
 
   it('本地体验只显示可体验页面', () => {
     const onSelect = vi.fn()
-    render(<AdminSidebar page="sensor-templates" onSelect={onSelect} availablePages={['identity', 'sensor-templates']} />)
+    render(<AdminSidebar page="sensor-templates" onSelect={onSelect} availablePages={['identity', 'sensor-templates']} platformAdmin />)
     expect([...nav().querySelectorAll('.admin-nav-group-head')].map(h => h.getAttribute('title'))).toEqual(['设备', '系统'])
     fireEvent.click(head('系统')); fireEvent.click(head('旧版账号管理'))
     fireEvent.click(screen.getByRole('button', { name: '后台登录账号' }))

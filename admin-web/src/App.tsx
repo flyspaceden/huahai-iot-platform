@@ -144,8 +144,9 @@ function loginDestination(user: AuthenticatedUser, preservePath: boolean) {
     const entries = adminNavGroups.flatMap(group => group.entries)
     const farmSide = farmSidePages
     // “加盒子”“加探头”是轻量引导页，也不抢默认落点（只能新增盒子的账号仍落到原接入入口）
-    const first = (entries.find(([page]) => !farmSide.includes(page) && !['add-box', 'add-probe'].includes(page) && adminPageAllowed(page, access))
-      ?? entries.find(([page]) => adminPageAllowed(page, access)))?.[0]
+    const platform = isPlatformAdmin(user.roles)
+    const first = (entries.find(([page]) => !farmSide.includes(page) && !['add-box', 'add-probe'].includes(page) && adminPageAllowed(page, access, platform))
+      ?? entries.find(([page]) => adminPageAllowed(page, access, platform)))?.[0]
     if (first && first !== 'overview') return adminPageHref(first)
   }
   return '/'

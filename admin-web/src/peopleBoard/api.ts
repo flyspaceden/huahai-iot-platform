@@ -12,6 +12,8 @@ export interface Member {
   role_code: Role; status: 'ACTIVE' | 'SUSPENDED' | 'LEFT'; scope_mode: 'SCOPED' | 'ALL_COMPANY'; version: number
   identity_kind: string; admin_user_id: string | null; is_company_permission_owner: boolean
   farm_access_summary?: { active_scope_count?: number; state?: string }
+  /** 个人调整的项数（Task 4 接口提供后显示为“养殖员 · 已调整 N 项”；没有该字段时不显示）。 */
+  adjusted_count?: number
 }
 export interface JoinRequest {
   request_id: string; user_id: string; display_name?: string | null; applicant_name: string | null; contact_phone: string | null; note: string | null

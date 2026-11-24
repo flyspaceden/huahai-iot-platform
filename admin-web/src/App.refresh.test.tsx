@@ -1125,7 +1125,7 @@ it.each(['/gateway-onboarding', '/sensor-onboarding'])('已有只读会话刷新
  expect(screen.queryByText('当前账号没有新增网关权限。')).not.toBeInTheDocument()
 })
 
-  it.each(['PLATFORM_SUPER_ADMIN','ORG_ADMIN'])('全局账号页不受随机基地缩权或旧identity快照门禁影响：%s',async role=>{
+  it.each(['PLATFORM_SUPER_ADMIN'])('全局账号页不受随机基地缩权或旧identity快照门禁影响：%s（后台登录账号只给平台超级管理员）',async role=>{
     window.history.replaceState({},'', '/?workspace=identity')
     const value=snapshot('其他公司基地');value.stations[0].organizationId='outside-org';value.moduleAvailability.identity=false
     const access={surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','iam:user:read','organization:read','station:read'],organization_permissions:[{organization_id:'own-org',surface_mode:'BACKEND_AND_SCREEN' as const,is_company_permission_owner:true,version:1,effective_permissions:['surface.backend.access','iam:user:read']}],route_permissions:[{path:'/api/iot/admin/v1/users',method:'GET',permission_code:'iam:user:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/organizations',method:'GET',permission_code:'organization:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/stations',method:'GET',permission_code:'station:read',surface:'BACKEND'}]}

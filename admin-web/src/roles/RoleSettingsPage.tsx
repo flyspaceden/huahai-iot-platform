@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, ErrorState, Loading, PageHeader, ProgressRing, Segmented, Switch, cx } from '../design'
 import { CategoryIcon, RoleIcon, diffItems, itemsIn, labels, sameSet, tierCount } from './model'
-import { FACTORY_ROLE_ITEMS, ROLE_ORDER, TIER_LABELS, newKey, rolesApi, type PermissionCatalog, type PermissionItem, type RoleCode, type RoleDefinition, type Tier } from './roles.api'
+import { FACTORY_ROLE_ITEMS, ROLE_ORDER, TIER_LABELS, followedBy, newKey, rolesApi, type PermissionCatalog, type PermissionItem, type RoleCode, type RoleDefinition, type Tier } from './roles.api'
 import './roles.css'
 
 type View = 'role' | 'category'
-type Drafts = Partial<Record<RoleCode, string[]>>
+/**
+ * 草稿只记“差异”：项 → 期望开 / 关（相对于读到的职责默认）。版本冲突重读后把差异重新套到最新的默认上，
+ * 别人刚改的项不会被这份草稿整体覆盖回去；底部摘要也只显示自己的改动。
+ */
+type Delta = Record<string, boolean>
+type Drafts = Partial<Record<RoleCode, Delta>>
 const TIERS: Tier[] = ['d', 'a', 'o']
+
+function applyDelta(saved: ReadonlySet<string>, delta?: Delta): Set<string> {
+  const next = new Set(saved)
+  for (const [key, on] of Object.entries(delta ?? {})) { if (on) next.add(key); else next.delete(key) }
+  return next
+}
 
 function reasonOf(reason: unknown) {
   const value = reason as { reasonCode?: unknown; status?: unknown } | null
@@ -54,28 +65,55 @@ export default function RoleSettingsPage() {
     const role = roleOf(code)
     return !role ? new Set() : role.editable ? new Set(role.item_keys) : new Set(allKeys)
   }, [roleOf, allKeys])
-  const desiredOf = useCallback((code: RoleCode): Set<string> => (drafts[code] ? new Set(drafts[code]) : savedOf(code)), [drafts, savedOf])
+  const desiredOf = useCallback((code: RoleCode): Set<string> => applyDelta(savedOf(code), drafts[code]), [drafts, savedOf])
 
-  const putDraft = (code: RoleCode, next: Set<string>) => {
+  // 背后的码与另一项相同的项（查看接入消息与拒绝 ↔ 看读数和曲线）：不单独开关，跟随那一项
+  const leaderOf = useCallback((item: PermissionItem): string | undefined => {
+    const key = followedBy(item)
+    return key && allKeys.has(key) ? key : undefined
+  }, [allKeys])
+  const followerKeys = useMemo(() => new Set(catalog?.items.filter(item => leaderOf(item)).map(item => item.key) ?? []), [catalog, leaderOf])
+  const independent = useMemo<PermissionCatalog | null>(() => catalog && { ...catalog, items: catalog.items.filter(item => !followerKeys.has(item.key)) }, [catalog, followerKeys])
+
+  /** 只留与默认不同的差异；只剩跟随项差异时整份丢弃（跟随项随主项一起提交）。 */
+  const normalize = useCallback((delta: Delta, saved: ReadonlySet<string>): Delta | undefined => {
+    const kept = Object.fromEntries(Object.entries(delta).filter(([key, on]) => on !== saved.has(key)))
+    return Object.keys(kept).some(key => !followerKeys.has(key)) ? kept : undefined
+  }, [followerKeys])
+  const putDelta = (code: RoleCode, delta: Delta) => {
     if (!catalog || !roleOf(code)?.editable) return
     setNotice('')
     setDrafts(prior => {
-      const copy = { ...prior }
-      if (sameSet(next, savedOf(code))) delete copy[code]
-      else copy[code] = catalog.items.map(item => item.key).filter(key => next.has(key))
+      const copy = { ...prior }, next = normalize({ ...prior[code], ...delta }, savedOf(code))
+      if (next) copy[code] = next
+      else delete copy[code]
       return copy
     })
   }
+  /** 开 / 关若干项；主项连带它的跟随项。跟随项本身不能单独改。 */
   const setItems = (code: RoleCode, keys: string[], on: boolean) => {
-    const next = desiredOf(code)
-    for (const key of keys) { if (on) next.add(key); else next.delete(key) }
-    putDraft(code, next)
+    if (!catalog) return
+    const delta: Delta = {}
+    for (const key of keys) {
+      if (followerKeys.has(key)) continue
+      delta[key] = on
+      for (const item of catalog.items) if (leaderOf(item) === key) delta[item.key] = on
+    }
+    putDelta(code, delta)
+  }
+  const restoreFactory = (code: RoleCode, factory: ReadonlySet<string>) => {
+    if (!catalog) return
+    setNotice('')
+    const saved = savedOf(code), delta: Delta = {}
+    for (const item of catalog.items) if (factory.has(item.key) !== saved.has(item.key)) delta[item.key] = factory.has(item.key)
+    setDrafts(prior => { const copy = { ...prior }, next = normalize(delta, saved); if (next) copy[code] = next; else delete copy[code]; return copy })
   }
 
-  const changes = useMemo(() => !catalog || !roles ? [] : ROLE_ORDER.filter(code => drafts[code]).map(code => {
+  const changes = useMemo(() => !independent || !roles ? [] : ROLE_ORDER.filter(code => drafts[code]).map(code => {
     const role = roles.find(item => item.role_code === code)!
-    return { code, role, ...diffItems(catalog, savedOf(code), new Set(drafts[code])) }
-  }), [catalog, roles, drafts, savedOf])
+    return { code, role, ...diffItems(independent, savedOf(code), desiredOf(code)) }
+  }).filter(change => change.added.length || change.removed.length), [independent, roles, drafts, savedOf, desiredOf])
+  const keysFor = (code: RoleCode) => catalog ? catalog.items.map(item => item.key).filter(key => desiredOf(code).has(key)) : []
 
   // 保存前预览影响范围：改动停下 400ms 后向服务端试算（不写入）；读不到时沿用职责当前人数
   const draftKey = JSON.stringify(drafts)
@@ -83,9 +121,9 @@ export default function RoleSettingsPage() {
     if (!roles) return
     const timer = window.setTimeout(() => {
       for (const code of ROLE_ORDER) {
-        const keys = drafts[code], role = roles.find(item => item.role_code === code)
-        if (!keys || !role) continue
-        rolesApi.preview(code, keys, role.version)
+        const role = roles.find(item => item.role_code === code)
+        if (!drafts[code] || !role) continue
+        rolesApi.preview(code, keysFor(code), role.version)
           .then(result => setImpact(prior => ({ ...prior, [code]: { people: result.people_count, companies: result.company_count } })))
           .catch(() => { /* 预览失败不影响保存，显示职责当前人数 */ })
       }
@@ -97,11 +135,13 @@ export default function RoleSettingsPage() {
     try {
       const fresh = await rolesApi.roleDefinitions()
       setRoles(fresh)
+      // 差异重新套到最新默认上：别人已经做了同样改动的项自动消掉，其余保留
       setDrafts(prior => {
         const copy: Drafts = {}
         for (const code of ROLE_ORDER) {
-          const keys = prior[code], role = fresh.find(item => item.role_code === code)
-          if (keys && role?.editable && !sameSet(new Set(keys), new Set(role.item_keys))) copy[code] = keys
+          const delta = prior[code], role = fresh.find(item => item.role_code === code)
+          const next = delta && role?.editable ? normalize(delta, new Set(role.item_keys)) : undefined
+          if (next) copy[code] = next
         }
         return copy
       })
@@ -114,7 +154,7 @@ export default function RoleSettingsPage() {
     const done: string[] = []
     try {
       for (const change of changes) {
-        const keys = drafts[change.code]!
+        const keys = keysFor(change.code)
         const body = JSON.stringify([keys, change.role.version])
         const command = commands.current[change.code]?.body === body ? commands.current[change.code]! : { body, key: newKey() }
         commands.current[change.code] = command
@@ -150,7 +190,13 @@ export default function RoleSettingsPage() {
   const desired = desiredOf(role.role_code), saved = savedOf(role.role_code)
   const factory = new Set(role.editable ? FACTORY_ROLE_ITEMS[role.role_code] ?? [] : allKeys)
 
+  const leaderLabel = (key: string) => catalog.items.find(item => item.key === key)?.label ?? '相关项'
   const switchRow = (code: RoleCode, editable: boolean, item: PermissionItem) => {
+    const leader = leaderOf(item)
+    if (leader) {
+      return <Switch key={item.key} label={item.label} checked={desired.has(leader)} disabled onChange={() => { /* 跟随另一项，不单独开关 */ }}
+        fieldClassName="roles-row" aside={<span className="roles-muted roles-follow">跟随“{leaderLabel(leader)}”</span>} />
+    }
     const on = desired.has(item.key), changed = on !== saved.has(item.key)
     return <Switch key={item.key} label={item.label} checked={on} disabled={!editable} onChange={value => setItems(code, [item.key], value)}
       fieldClassName={cx('roles-row', changed && (on ? 'is-added' : 'is-removed'))} className={cx(changed && 'is-changed')} />
@@ -179,7 +225,7 @@ export default function RoleSettingsPage() {
             <div className="roles-hero__title"><h2>{role.name}</h2><span className="roles-hero__count">已开 {desired.size} / {total} 项</span></div>
             <p className="roles-hero__who">{role.who} · 主要用{role.device}</p>
           </div>
-          {role.editable && <Button onClick={() => putDraft(role.role_code, new Set(factory))} disabled={sameSet(desired, factory)}>恢复默认</Button>}
+          {role.editable && <Button onClick={() => restoreFactory(role.role_code, factory)} disabled={sameSet(desired, factory)}>恢复默认</Button>}
         </section>
         {!role.editable && <p className="roles-locked" role="note">公司超级管理员恒为本公司全部功能，这里不能修改。</p>}
         <Segmented label="层级" value={tier} onChange={next => setTier(next as Tier)} options={TIERS.map(value => ({ value, label: TIER_LABELS[value], count: tierCount(catalog, value) }))} />
@@ -187,14 +233,16 @@ export default function RoleSettingsPage() {
           {catalog.categories.map(category => {
             const items = itemsIn(catalog, category.id, tier)
             if (!items.length) return null
-            const on = items.filter(item => desired.has(item.key)).length
-            const allOn = on === items.length
+            const shownOn = (item: PermissionItem) => desired.has(leaderOf(item) ?? item.key)
+            const on = items.filter(shownOn).length
+            const toggles = items.filter(item => !leaderOf(item))
+            const allOn = toggles.every(item => desired.has(item.key))
             return (
               <section key={category.id} className="roles-card" aria-label={category.name}>
                 <header className="roles-card__head">
                   <span className="roles-icon-tile"><CategoryIcon icon={category.icon} /></span>
                   <h3 className="roles-card__title">{category.name}</h3>
-                  {role.editable && items.length > 1 && <button type="button" className="roles-link" aria-label={`${category.name}${allOn ? '全关' : '全开'}`} onClick={() => setItems(role.role_code, items.map(item => item.key), !allOn)}>{allOn ? '全关' : '全开'}</button>}
+                  {role.editable && toggles.length > 1 && <button type="button" className="roles-link" aria-label={`${category.name}${allOn ? '全关' : '全开'}`} onClick={() => setItems(role.role_code, toggles.map(item => item.key), !allOn)}>{allOn ? '全关' : '全开'}</button>}
                   <ProgressRing value={on} total={items.length} label={`${category.name}已开 ${on} / ${items.length} 项`} />
                 </header>
                 <div className="roles-card__rows">{items.map(item => switchRow(role.role_code, role.editable, item))}</div>
@@ -233,7 +281,7 @@ export default function RoleSettingsPage() {
                   <h2>{category.name}</h2>
                 </div>
                 {roles.map(item => {
-                  const mine = desiredOf(item.role_code), on = rows.filter(row => mine.has(row.key)).length
+                  const mine = desiredOf(item.role_code), on = rows.filter(row => mine.has(leaderOf(row) ?? row.key)).length
                   return (
                     <div key={item.role_code} className="roles-matrix__role" role="columnheader">
                       <span className="roles-matrix__role-icon"><RoleIcon code={item.role_code} size={18} /></span>
@@ -245,13 +293,14 @@ export default function RoleSettingsPage() {
               </div>
               {rows.map(row => (
                 <div key={row.key} className="roles-matrix__row" role="row">
-                  <div className="roles-matrix__label" role="rowheader"><span>{row.label}</span><span className="roles-tag">{TIER_LABELS[row.tier]}</span></div>
+                  <div className="roles-matrix__label" role="rowheader"><span>{row.label}</span><span className="roles-tag">{TIER_LABELS[row.tier]}</span>{leaderOf(row) && <span className="roles-muted roles-follow">跟随“{leaderLabel(leaderOf(row)!)}”</span>}</div>
                   {roles.map(item => {
-                    const on = desiredOf(item.role_code).has(row.key), changed = on !== savedOf(item.role_code).has(row.key)
+                    const leader = leaderOf(row), key = leader ?? row.key
+                    const on = desiredOf(item.role_code).has(key), changed = on !== savedOf(item.role_code).has(key)
                     return (
                       <div key={item.role_code} className="roles-matrix__cell" role="cell">
-                        <button type="button" className={cx('roles-dot', on && 'is-on', changed && 'is-changed')} aria-pressed={on} aria-label={`${item.name} · ${row.label}`}
-                          disabled={!item.editable} title={item.editable ? undefined : '公司超级管理员恒为全部功能'} onClick={() => setItems(item.role_code, [row.key], !on)}>
+                        <button type="button" className={cx('roles-dot', on && 'is-on', changed && !leader && 'is-changed')} aria-pressed={on} aria-label={`${item.name} · ${row.label}`}
+                          disabled={!item.editable || Boolean(leader)} title={leader ? `跟随“${leaderLabel(leader)}”` : item.editable ? undefined : '公司超级管理员恒为全部功能'} onClick={() => setItems(item.role_code, [row.key], !on)}>
                           <span className="roles-dot__mark" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5L19 7" /></svg></span>
                         </button>
                       </div>
@@ -271,6 +320,7 @@ export default function RoleSettingsPage() {
       {header}
       {view === 'role' ? byRole : byCategory}
       {notice && <p className="roles-notice" role="status">{notice}</p>}
+      {/* 修改记录（Task 4 接口提供后接入，见 roles.api.ts 的 RoleChangeEvent 挂钩说明） */}
       <section className="roles-changes" aria-label="改动摘要">
         <div className="roles-changes__text">
           {!changes.length
