@@ -111,7 +111,7 @@ def managed(tx, status):
     if status != "PENDING":
         fail("VALIDATION_FAILED", "此入口仅支持待处理申请", 422)
     if not tx.one("SELECT farm.managed_join_request_authorized() AS allowed")["allowed"]:
-        fail("SCOPE_FORBIDDEN", "仅平台管理员或公司最高负责人可查看待处理加入申请", 403)
+        fail("SCOPE_FORBIDDEN", "仅平台管理员或公司超级管理员可查看待处理加入申请", 403)
     organizations = getattr(tx, "iam_organizations", None)
     query = """SELECT * FROM farm.managed_join_requests(%s::uuid[],%s::timestamptz,%s::uuid,%s::integer)
         ORDER BY created_at DESC,request_id DESC LIMIT %s"""

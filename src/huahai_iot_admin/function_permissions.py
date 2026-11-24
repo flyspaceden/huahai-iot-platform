@@ -449,7 +449,7 @@ PERMISSION_CATALOG = [
     },
     {
         "code": "iam:permissions:manage",
-        "label": "公司最高负责人管理功能权限",
+        "label": "公司超级管理员管理功能权限",
         "group": "iam",
         "risk_level": "HIGH",
         "maker_checker_required": False,
@@ -807,10 +807,10 @@ class MemoryFunctionPermissionStore:
                     g["permission_code"] == "surface.backend.access" and not g["allowed"]
                     for g in settings["grants"]
                 ):
-                    _failure(409, "OWNER_REQUIRES_BACKEND", "请先开放该人员后台使用面，再任命最高负责人。")
+                    _failure(409, "OWNER_REQUIRES_BACKEND", "请先开放该人员后台使用面，再设为公司超级管理员。")
             old = self.owners.get((user_id, organization_id))
             if (old["version"] if old else 0) != expected_version:
-                _failure(409, "VERSION_CONFLICT", "最高负责人关系已有新版本。")
+                _failure(409, "VERSION_CONFLICT", "公司超级管理员设置已有新版本。")
             if old and old["state"] == state:
                 _failure(409, "OWNER_STATE_UNCHANGED", "该负责人关系状态没有变化。")
             if (
@@ -825,10 +825,10 @@ class MemoryFunctionPermissionStore:
                 )
             ):
                 _failure(
-                    409, "LAST_COMPANY_PERMISSION_OWNER", "请先指定接任负责人，再撤销最后一位最高负责人。"
+                    409, "LAST_COMPANY_PERMISSION_OWNER", "请先指定接任的公司超级管理员，再撤销最后一位公司超级管理员。"
                 )
             if state == "REVOKED" and not old:
-                _failure(409, "OWNER_NOT_ACTIVE", "该人员不是现任最高负责人。")
+                _failure(409, "OWNER_NOT_ACTIVE", "该人员不是现任公司超级管理员。")
             result = {
                 **(old or {}),
                 "user_id": user_id,
@@ -1072,7 +1072,7 @@ class FunctionPermissionService:
         if organization_id not in actor.organization_scopes or not self.store.is_company_owner(
             actor_id, organization_id
         ):
-            _failure(403, "ROLE_FORBIDDEN", "仅平台最高管理员或本公司现任最高负责人可管理功能权限。")
+            _failure(403, "ROLE_FORBIDDEN", "仅平台超级管理员或本公司现任公司超级管理员可管理功能权限。")
         return actor
 
     def effective(self, user, organization_id=None, *, surface="BACKEND"):
@@ -1355,14 +1355,14 @@ class FunctionPermissionService:
         ):
             _failure(422, "OWNER_TARGET_NOT_ELIGIBLE", "接任人员须为当前公司的有效人员。")
         if state == "ACTIVE" and not self._mfa_ok(target):
-            _failure(409, "MFA_ENROLLMENT_REQUIRED", "请先完成该人员MFA安全登记，再指定最高负责人。")
+            _failure(409, "MFA_ENROLLMENT_REQUIRED", "请先完成该人员的安全登记，再设为公司超级管理员。")
         if state == "ACTIVE":
             settings = self.store.read(target_user_id, organization_id, actor_id=actor_id)
             if settings["surface_mode"] == "SCREEN_ONLY" or any(
                 g["permission_code"] == "surface.backend.access" and not g["allowed"]
                 for g in settings["grants"]
             ):
-                _failure(409, "OWNER_REQUIRES_BACKEND", "请先开放该人员后台使用面，再任命最高负责人。")
+                _failure(409, "OWNER_REQUIRES_BACKEND", "请先开放该人员后台使用面，再设为公司超级管理员。")
         if (
             state not in {"ACTIVE", "REVOKED"}
             or not isinstance(expected_version, int)

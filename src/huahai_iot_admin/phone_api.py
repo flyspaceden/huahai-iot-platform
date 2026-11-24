@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Literal
 from urllib.parse import quote
 
@@ -39,17 +39,6 @@ class PhoneMfaRequest(BaseModel):
 
 class PhoneChangeRequest(PhoneVerifyRequest):
     mfa_code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
-
-
-class PhoneInvitationRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    phone: str = Field(min_length=7, max_length=32)
-    display_name: str = Field(min_length=1, max_length=128)
-    organization_id: str = Field(min_length=1, max_length=128)
-    station_ids: list[str] = Field(default_factory=list, max_length=200)
-    role_code: Literal["VIEWER", "STATION_OPERATOR", "ORG_ADMIN"] = "VIEWER"
-    reason: str = Field(min_length=1, max_length=500)
-    valid_until: datetime | None = None
 
 
 def install_phone_routes(
@@ -266,39 +255,6 @@ def install_phone_routes(
     def mfa_confirm(request: Request, payload: PhoneMfaRequest):
         return success(request, call(available().mfa_confirm, *credential(request), payload.code))
 
-    @app.post(f"{PREFIX}/users/phone-invitations")
-    def invite(request: Request, payload: PhoneInvitationRequest):
-        active = available()
-        principal = require_session(request, csrf=True)
-        if not request.headers.get("Idempotency-Key"):
-            raise api_error(428, "IDEMPOTENCY_KEY_REQUIRED", "请提供幂等请求编号。")
-
-        def command(route_key, safe_body, target_hint):
-            return iam_command(
-                request,
-                principal,
-                route_key=route_key,
-                safe_body={**payload.model_dump(mode="json", exclude={"phone"}), **safe_body},
-                target_hint=target_hint,
-                reason_code="PHONE_INVITATION",
-                organization_id=payload.organization_id,
-                idempotent=True,
-            )
-
-        result = call(
-            active.invite,
-            actor_id=principal.user.user_id,
-            phone=payload.phone,
-            display_name=payload.display_name,
-            organization_id=payload.organization_id,
-            station_ids=payload.station_ids,
-            role=payload.role_code,
-            reason=payload.reason,
-            valid_until=payload.valid_until,
-            command_factory=command,
-        )
-        return success(request, result, status_code=201)
-
     @app.post(f"{PREFIX}/auth/phone/change")
     def change_phone(request: Request, payload: PhoneChangeRequest):
         active = available()
@@ -310,7 +266,7 @@ def install_phone_routes(
         if settings.require_login_mfa and principal.user.requires_mfa:
             # 旧密码策略可赋予兼容 assurance，换绑必须单独证明持有身份验证器。
             if not payload.mfa_code or not principal.user.mfa_enabled or not principal.user.totp_secret:
-                raise api_error(403, "MFA_CODE_REQUIRED", "换绑前请填写身份验证器的六位验证码。")
+                raise api_error(403, "MFA_CODE_REQUIRED", "换绑前请填写六位验证码。")
             throttle = f"phone-change-mfa:{principal.user.user_id}:{client_key(request)}"
             checked_at = clock()
             if repo.is_login_throttled(throttle, checked_at):
@@ -334,7 +290,7 @@ def install_phone_routes(
                     threshold=settings.mfa_failure_threshold,
                     lock_seconds=settings.mfa_lock_seconds,
                 )
-                raise api_error(400, "AUTH_MFA_CODE_INVALID", "身份验证器代码无效或已使用，请填写新的代码。")
+                raise api_error(400, "AUTH_MFA_CODE_INVALID", "验证码无效或已使用，请填写新的验证码。")
             repo.clear_login_failures(throttle)
         proof = call(
             active.otp.verify,

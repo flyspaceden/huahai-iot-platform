@@ -335,8 +335,6 @@ def route_permission(path, method):
     if resource == "members":
         if len(p) == 2 and p[1] == "configuration-preview":
             return "members.permission_manage"
-        if len(p) > 2 and p[2] == "company-owner":
-            return "members.permission_manage"
         if len(p) > 2 and p[2] == "responsibilities":
             return "members.responsibility_manage"
         if len(p) > 2 and p[2] in {"permissions", "adjustments"}:

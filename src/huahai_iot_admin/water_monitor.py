@@ -538,7 +538,7 @@ def install_water_monitor_routes(
             raise api_error(428, "VERSION_PRECONDITION_REQUIRED", "缺少有效数据版本")
         key = request.headers.get("Idempotency-Key", "").strip()
         if not key or len(key) > 256:
-            raise api_error(428, "IDEMPOTENCY_KEY_REQUIRED", "缺少有效操作编号")
+            raise api_error(428, "IDEMPOTENCY_KEY_REQUIRED", "请求已失效，请刷新后重试")
         raise api_error(
             409, "LEGACY_MONITOR_CONFIG_FORBIDDEN", "旧联调预警已停用，请在预警规则中心设置当前预警"
         )

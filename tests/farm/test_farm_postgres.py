@@ -2260,151 +2260,6 @@ def test_photo_coordinate_conversion_matches_both_directions_and_holds_uncertain
     assert create_photo(center)["assignment_state"] == "UNASSIGNED"
 
 
-def test_unlinked_iam_owner_management_and_explicit_employee_onboarding(database, tmp_path, clients):
-    actors = {
-        name: str(uuid4()) for name in ["owner", "employee", "other", "disabled", "expired", "platform"]
-    }
-    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
-        for name, identifier in actors.items():
-            c.execute(
-                "INSERT INTO iam.admin_users(user_id,login_name,display_name,password_hash,status,mfa_status) VALUES(%s,%s,%s,'$argon2id$local-test-only',%s,%s)",
-                (
-                    identifier,
-                    "farm-onboard-" + identifier,
-                    "IAM独立测试-" + name,
-                    "DISABLED" if name == "disabled" else "ACTIVE",
-                    "ENROLLED" if name in {"owner", "platform"} else "NOT_ENROLLED",
-                ),
-            )
-            if name in {"owner", "platform"}:
-                c.execute(
-                    "INSERT INTO iam.admin_mfa_credentials(user_id,secret_ciphertext,key_version,enrolled_at,confirmed_at) VALUES(%s,%s,'local-test',now(),now())",
-                    (identifier, b"x" * 32),
-                )
-            c.execute(
-                "INSERT INTO iam.user_roles(user_id,role_id) SELECT %s,role_id FROM iam.roles WHERE role_code=%s",
-                (identifier, "PLATFORM_SUPER_ADMIN" if name == "platform" else "VIEWER"),
-            )
-            c.execute(
-                "INSERT INTO iam.user_organization_scopes(user_id,organization_id,valid_from,valid_until) VALUES(%s,%s,now()-interval '2 days',CASE WHEN %s THEN now()-interval '1 day' ELSE NULL END)",
-                (
-                    identifier,
-                    I["other_organization_id"] if name == "other" else I["organization_id"],
-                    name == "expired",
-                ),
-            )
-        c.execute(
-            "INSERT INTO iam.company_permission_owners(organization_id,user_id,state,appointed_by) VALUES(%s,%s,'ACTIVE',%s)",
-            (I["organization_id"], actors["owner"], "91000000-0000-4000-8000-000000000002"),
-        )
-
-    def iam(request, write):
-        return {
-            "admin_user_id": actors[request.headers["X-Test-Identity"]],
-            "organization_ids": [I["organization_id"]],
-            "station_ids": [I["station_id"]],
-        }
-
-    app = create_farm_app(database, private_storage_root=tmp_path, iam_authenticator=iam)
-    owner = TestClient(app, headers={"X-Test-Identity": "owner"})
-    employee = TestClient(app, headers={"X-Test-Identity": "employee"})
-    assert employee.get(ORG_PATH + "/bootstrap").status_code == 403
-    bootstrap = owner.get(ORG_PATH + "/bootstrap")
-    assert bootstrap.status_code == 200, bootstrap.text
-    member = bootstrap.json()["data"]["member"]
-    assert member["role_code"] == "PERMISSION_OWNER" and member["is_company_permission_owner"]
-    assert "members.update" in member["permissions"] and "production.stock" not in member["permissions"]
-    assert "inventory.purchase" not in member["permissions"]
-    assert owner.get(ORG_PATH + f"/units/{I['unit_a_id']}/workspace").status_code == 403
-    companies = owner.get(PREFIX + "/me/companies")
-    assert companies.status_code == 200, companies.text
-    assert [row["organization_id"] for row in companies.json()["data"]["items"]] == [I["organization_id"]]
-    switched = owner.post(PREFIX + "/auth/company-context", json={"organization_id": I["organization_id"]})
-    assert switched.status_code == 200 and "access_token" not in switched.json()["data"]
-    assert owner.get(ORG_PATH + "/join-requests").status_code == 200
-    payload = command(admin_user_id=actors["employee"], role_code="FARMER", scope_mode="SCOPED")
-    added_response = owner.post(ORG_PATH + "/members/from-admin", json=payload)
-    assert added_response.status_code == 201, added_response.text
-    added = added_response.json()["data"]
-    assert added["identity_kind"] == "IAM_SEPARATE" and added["user_id"] != actors["employee"]
-    replay = owner.post(ORG_PATH + "/members/from-admin", json=payload)
-    assert replay.status_code == 201 and replay.json()["data"]["user_id"] == added["user_id"]
-    assert replay.json()["data"]["replayed"]
-    assert employee.get(ORG_PATH + "/bootstrap").status_code == 200
-    assert employee.get(ORG_PATH + "/bootstrap").json()["data"]["units"] == []
-    scoped = owner.put(
-        ORG_PATH + f"/members/{added['membership_id']}/scopes",
-        json=command(expected_version=1, scopes=[{"warehouse_id": I["base_warehouse_id"]}]),
-    )
-    assert scoped.status_code == 200, scoped.text
-    catalog = bootstrap.json()["data"]["permission_catalog"]
-    rights = owner.put(
-        ORG_PATH + f"/members/{added['membership_id']}/permissions",
-        json=command(
-            expected_version=scoped.json()["data"]["version"],
-            grants=[
-                {
-                    "permission_code": item["code"],
-                    "allowed": item["code"] in {"inventory.read", "inventory.purchase"},
-                }
-                for item in catalog
-                if item["delegable"]
-            ],
-        ),
-    )
-    assert rights.status_code == 200, rights.text
-    final = employee.get(ORG_PATH + "/bootstrap").json()["data"]["member"]["permissions"]
-    assert final == ["inventory.purchase", "inventory.read"]
-    purchased = employee.post(
-        ORG_PATH + "/inventory/documents",
-        json=command(
-            document_type="PURCHASE",
-            occurred_at="2026-10-15T10:00:00+08:00",
-            lines=[{"lot_id": I["lot_id"], "quantity_kg": "1", "to_warehouse_id": I["base_warehouse_id"]}],
-        ),
-    )
-    assert purchased.status_code == 201, purchased.text
-    assert employee.get(ORG_PATH + f"/units/{I['unit_a_id']}/workspace").status_code == 403
-    for bad in ["other", "disabled", "expired", "platform"]:
-        denied = owner.post(
-            ORG_PATH + "/members/from-admin",
-            json=command(admin_user_id=actors[bad], role_code="FARMER", scope_mode="ALL_COMPANY"),
-        )
-        assert denied.status_code in {403, 409}, denied.text
-    assert (
-        employee.post(
-            ORG_PATH + "/members/from-admin",
-            json=command(admin_user_id=actors["owner"], role_code="COMPANY_ADMIN", scope_mode="ALL_COMPANY"),
-        ).status_code
-        == 403
-    )
-    assert (
-        owner.post(
-            PREFIX + f"/organizations/{I['other_organization_id']}/members/from-admin", json=payload
-        ).status_code
-        == 403
-    )
-    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
-        assert (
-            c.execute(
-                "SELECT count(*) FROM farm.business_users WHERE linked_admin_user_id=ANY(%s::uuid[])",
-                ([actors[name] for name in ["other", "disabled", "expired", "platform"]],),
-            ).fetchone()[0]
-            == 0
-        )
-        assert (
-            c.execute(
-                "SELECT count(*) FROM farm.app_sessions WHERE user_id=%s", (member["user_id"],)
-            ).fetchone()[0]
-            == 0
-        )
-        c.execute(
-            "UPDATE iam.company_permission_owners SET state='REVOKED',version=version+1 WHERE user_id=%s",
-            (actors["owner"],),
-        )
-    assert owner.get(ORG_PATH + "/members").status_code == 403
-
-
 def test_review_requires_original_business_action_and_queue_respects_domain_read(database, tmp_path, clients):
     u = unit(clients)
     stocked, _ = stock(clients, u)
@@ -2547,11 +2402,16 @@ def test_private_iam_url_rechecks_cookie_session_account_and_station_scope(datab
             "INSERT INTO iam.user_station_scopes(user_id,station_id) VALUES(%s,%s)",
             (admin_id, I["station_id"]),
         )
-    post(
-        clients["admin"],
-        "/members/from-admin",
-        command(admin_user_id=admin_id, role_code="FARMER", scope_mode="ALL_COMPANY"),
-    )
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
+        # 原先由已删除的 /members/from-admin 建立的成员关联，改为直接建成员
+        business_id = c.execute(
+            "INSERT INTO farm.business_users(display_name,linked_admin_user_id) VALUES('私有下载本地测试',%s) RETURNING user_id",
+            (admin_id,),
+        ).fetchone()[0]
+        c.execute(
+            "INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) VALUES(%s,%s,'FARMER','ALL_COMPANY')",
+            (I["organization_id"], business_id),
+        )
     material = json.loads((ROOT / ".local/farm-dev/local-admin.json").read_text())
 
     def connect_admin():

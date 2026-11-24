@@ -179,11 +179,6 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/telemetry/latest$" 1;
     "~^GET:/api/iot/admin/v1/telemetry/series$" 1;
     "~^GET:/api/iot/admin/v1/users$" 1;
-    "~^GET:/api/iot/admin/v1/users/[A-Za-z0-9_.:-]{1,128}$" 1;
-    "~^PATCH:/api/iot/admin/v1/users/[A-Za-z0-9_.:-]{1,128}$" 1;
-    "~^POST:/api/iot/admin/v1/users$" 1;
-    "~^POST:/api/iot/admin/v1/users/[A-Za-z0-9_.:-]{1,128}/revoke-sessions$" 1;
-    "~^POST:/api/iot/admin/v1/users/[A-Za-z0-9_.:-]{1,128}/roles$" 1;
     # Authenticated independent screens and phone proof; runtime remains opt-in.
     "~^GET:/api/iot/admin/v1/auth/phone-onboarding/status$" 1;
     "~^GET:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/screen-profile$" 1;
@@ -214,8 +209,6 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-publish$" 1;
     "~^POST:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-rollback$" 1;
     "~^POST:/api/iot/admin/v1/stations/[A-Za-z0-9_.:-]{1,128}/screen-status$" 1;
-    "~^POST:/api/iot/admin/v1/users/phone-invitations$" 1;
-    "~^POST:/api/iot/admin/v1/users/onboard$" 1;
     # 保留线上水产专项和说明书草稿路径，参数保持严格UUID校验。
     "~^GET:/api/iot/admin/v1/aquaculture-real$" 1;
     "~^PATCH:/api/iot/admin/v1/aquaculture-real/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;

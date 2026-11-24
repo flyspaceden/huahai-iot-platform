@@ -1,6 +1,5 @@
 """公司最高任命独立于业务职责；微信保持原身份，任免仍走后台强认证。"""
 
-from typing import Literal
 from psycopg.errors import RaiseException
 from pydantic import Field, field_validator
 
@@ -8,28 +7,14 @@ from . import models as m
 from .repository import fail
 
 
-class OwnerSet(m.Command):
-    expected_version: int = Field(strict=True, ge=0)
-    expected_member_version: int = Field(strict=True, ge=1)
-    state: Literal["ACTIVE", "REVOKED"]
-    reason: str = Field(min_length=1, max_length=2000)
-
-    @field_validator("reason")
-    @classmethod
-    def not_blank(cls, value):
-        if not value.strip():
-            raise ValueError("请填写任免原因")
-        return value.strip()
-
-
 ERRORS = {
     "PLATFORM_ADMIN_REQUIRED": (403, "仅已完成安全验证的平台管理员可代改用户全局资料"),
-    "SCOPE_FORBIDDEN": (403, "当前身份不能管理该公司的最高资格"),
+    "SCOPE_FORBIDDEN": (403, "当前身份不能管理该公司的超级管理员"),
     "RESOURCE_NOT_FOUND": (404, "成员不存在或不在当前公司"),
-    "COMPANY_OWNER_ADMIN_AUTH_REQUIRED": (403, "任免公司总管理员须使用已完成安全验证的后台管理员身份"),
-    "LAST_COMPANY_PERMISSION_OWNER": (409, "请先指定接任总管理员，再撤销或停用最后一位总管理员"),
-    "VERSION_CONFLICT": (409, "成员或总管理员资格已有新版本，请重新读取"),
-    "VALIDATION_FAILED": (422, "公司总管理员任免字段不符合要求"),
+    "COMPANY_OWNER_ADMIN_AUTH_REQUIRED": (403, "任免公司超级管理员须使用已完成安全验证的管理员身份"),
+    "LAST_COMPANY_PERMISSION_OWNER": (409, "请先指定接任的公司超级管理员，再撤销或停用最后一位公司超级管理员"),
+    "VERSION_CONFLICT": (409, "成员或公司超级管理员设置已有新版本，请重新读取"),
+    "VALIDATION_FAILED": (422, "公司超级管理员任免字段不符合要求"),
 }
 
 
@@ -49,21 +34,6 @@ def details(tx, membership_id):
     return rpc(tx, "SELECT farm.company_owner_details(%s,%s) AS value", (
         membership_id, getattr(tx, "member_admin_session_id", None),
     ))["value"]
-
-
-def replace(tx, membership_id, body):
-    tx.require("members.permission_manage")
-
-    def apply():
-        return rpc(tx, "SELECT farm.set_company_owner(%s,%s,%s,%s,%s,%s,%s) AS value", (
-            membership_id, body.expected_version, body.expected_member_version, body.state, body.reason,
-            body.client_command_id, getattr(tx, "member_admin_session_id", None),
-        ))["value"]
-
-    # 失权后即使命令已成功，也不能读回旧任命结果。
-    if not details(tx, membership_id)["can_manage_appointment"]:
-        fail("COMPANY_OWNER_ADMIN_AUTH_REQUIRED", ERRORS["COMPANY_OWNER_ADMIN_AUTH_REQUIRED"][1], 403)
-    return tx.command(f"company-owner:{membership_id}", body, apply)
 
 
 def revoke_stopping(tx, membership_id, command_id):

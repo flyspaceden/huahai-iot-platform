@@ -164,14 +164,7 @@ def test_stop_restore_unbind_and_old_endpoints(scene):  # noqa: F811
         == "MEMBER_OUTSIDE_STATION"
     )
     assert sm.get(s.path(f"/members/{ids.members['西平养殖员']}/scopes")).status_code == 404
-    # 旧接口：纳入后台员工、个人调整、公开申请开关 → 场长一律 403；超管照常
-    assert (
-        sm.post(
-            s.path("/members/from-admin"),
-            json=command(admin_user_id=ids.platform_admin, role_code="FARMER", scope_mode="SCOPED"),
-        ).status_code
-        == 403
-    )
+    # 旧接口：个人调整、公开申请开关 → 场长一律 403；超管照常
     adjustments = s.path(f"/members/{ids.members['东平养殖员']}/adjustments")
     assert (
         sm.put(
