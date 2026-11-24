@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from psycopg.types.json import Jsonb
 
+from .permission_items import SCREEN_VIEWER
 from .repository import FarmError, digest, fail, items, serializable
 
 READ, GENERATE, DOWNLOAD = "reports.read", "reports.generate", "reports.download"
@@ -16,8 +17,11 @@ ALL = {READ, GENERATE, DOWNLOAD, LAB_READ, LAB_EDIT, STANDARD_READ, STANDARD_EDI
 
 
 def read_scope_sql(tx, alias="u"):
-    """基地共享只读：基地本身或其中任一塘的当前授权，不扩大写范围。"""
-    tx.membership()
+    """基地共享只读：基地本身或其中任一塘的当前授权，不扩大写范围。
+    “只看大屏”（含办公室大屏幕账号）农事侧只有基础结构读取，不派生报告 / 化验资料的共享阅读。"""
+    member = tx.membership()
+    if member.get("role_code") == SCREEN_VIEWER and not tx.is_company_permission_owner():
+        return "FALSE", []
     station, sp = tx.scope_sql("station", "shared_s")
     unit, up = tx.scope_sql("unit", "shared_u")
     return (

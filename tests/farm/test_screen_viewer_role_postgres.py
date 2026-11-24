@@ -67,6 +67,13 @@ def test_manager_assigns_screen_viewer_in_own_station_and_adjustments_refused(sc
     items = {row["key"]: row for row in data(boss.get(s.path(f"/members/{membership}/adjustments")))["items"]}
     assert items["feed"]["on"] is False and not any(row["adjusted"] for row in items.values())
 
+    # 农事侧只有基础结构读取：不派生检测报告 / 化验资料的共享阅读
+    s.person("东平看屏人", "SCREEN_VIEWER", phone=new_phone(), scopes=[("station", ids.east)])
+    viewer = s.client("东平看屏人")
+    granted = set(data(viewer.get(s.path("/bootstrap")))["member"]["permissions"])
+    assert not granted & {"reports.read", "lab.read"} and "structure.unit.read" in granted
+    assert error(viewer.get(s.path("/quality-reports")), 403) == "SCOPE_FORBIDDEN"
+
 
 def test_migration_021_rollback_and_reapply():
     with owner() as c:
