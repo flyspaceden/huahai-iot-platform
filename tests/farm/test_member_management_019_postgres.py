@@ -150,6 +150,19 @@ def manager_of(c, ids):
     return boss
 
 
+def super_of(c, ids):
+    """本公司超级管理员（微信侧任命）。"""
+    boss = person(c, phone=new_phone(), verified=True, wechat=True, name="公司超管")
+    member = join(c, ids["org"], boss, "COMPANY_ADMIN", scope="ALL_COMPANY")
+    owner(c)
+    c.execute(
+        "INSERT INTO farm.company_permission_owners(organization_id,user_id,membership_id,state,version,"
+        "appointed_by) VALUES(%s,%s,%s,'ACTIVE',1,%s)",
+        (ids["org"], boss, member, boss),
+    )
+    return boss
+
+
 def add(c, actor, org, phone, role="FARMER", if_stopped=None, name="王小明"):
     as_runtime(c, actor, org)
     return one(
@@ -311,7 +324,13 @@ def test_new_person_takes_number_from_fully_stopped_person_history_kept():
             False,
             True,
         )
-        result = add(c, boss, ids["org"], phone, if_stopped="NEW_PERSON", name="新来的小李")
+        # 用户决定 6：旧主人从没在本公司待过 → 场长不能选“是另一个人”，公司超管可以
+        c.execute("SAVEPOINT s")
+        with pytest.raises(psycopg.errors.RaiseException) as manager_refused:
+            add(c, boss, ids["org"], phone, if_stopped="NEW_PERSON", name="新来的小李")
+        assert reason(manager_refused.value) == "NEW_PERSON_SUPER_ADMIN_ONLY"
+        c.execute("ROLLBACK TO SAVEPOINT s")
+        result = add(c, super_of(c, ids), ids["org"], phone, if_stopped="NEW_PERSON", name="新来的小李")
         assert result["outcome"] == "NEW_PERSON" and result["user_id"] != str(old)
 
         owner(c)

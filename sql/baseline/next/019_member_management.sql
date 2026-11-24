@@ -293,6 +293,7 @@ REVOKE ALL ON FUNCTION farm.release_person_phone(uuid, uuid, text) FROM PUBLIC;
 -- 返回 {membership_id, user_id, outcome}，outcome：CREATED / ADDED_EXISTING / RESTORED / NEW_PERSON。
 -- 拒绝：COMPANY_ADMIN → SUPER_ADMIN_ROLE_RESERVED；ACTIVE_HERE → PHONE_ACTIVE_HERE；
 --   STOPPED 未选择 → PHONE_STOPPED_CHOICE_REQUIRED；对方别家在用却选 NEW_PERSON → NEW_PERSON_NOT_ALLOWED。
+--   旧主人从没在本公司待过、却由场长选 NEW_PERSON → NEW_PERSON_SUPER_ADMIN_ONLY（用户决定 6）。
 -- RESTORE：本公司有关系则恢复它（按本次填的职责与范围方式，用户决定 1），没有则加入；人已停用的一并恢复。
 -- NEW_PERSON：先清掉旧人的号码（release_person_phone，历史全留）再新建一个人。
 CREATE OR REPLACE FUNCTION farm.add_member_by_phone(
@@ -333,6 +334,11 @@ BEGIN
   END IF;
   IF outcome = 'STOPPED' AND p_if_stopped = 'NEW_PERSON' AND NOT (judged ->> 'can_be_new_person')::boolean THEN
     RAISE EXCEPTION 'HUAI_REASON:NEW_PERSON_NOT_ALLOWED';
+  END IF;
+  -- 用户决定 6：号码的旧主人从没在本公司待过（只在别家公司待过、都已停用）→ 只有公司超管 / 平台超管能选“是另一个人”
+  IF outcome = 'STOPPED' AND p_if_stopped = 'NEW_PERSON' AND judged ->> 'membership_id' IS NULL
+     AND NOT farm.current_actor_is_company_permission_owner() AND NOT farm.current_actor_is_platform_super_admin() THEN
+    RAISE EXCEPTION 'HUAI_REASON:NEW_PERSON_SUPER_ADMIN_ONLY';
   END IF;
 
   IF outcome = 'STOPPED' AND p_if_stopped = 'RESTORE' THEN
