@@ -6,19 +6,18 @@ import asyncio
 import base64
 import binascii
 import hmac
-import re
 import secrets
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -172,47 +171,6 @@ class MfaRecoveryVerifyRequest(StrictRequest):
 class PasswordChangeRequest(StrictRequest):
     current_password: str = Field(min_length=1, max_length=1024)
     new_password: str = Field(min_length=1, max_length=1024)
-
-
-class UserCreateRequest(StrictRequest):
-    login_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.@-]{2,127}$")
-    display_name: str = Field(min_length=1, max_length=128)
-    password: str = Field(min_length=6, max_length=1024)
-    organization_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
-    station_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
-
-
-class UserOnboardRequest(UserCreateRequest):
-    role_code: SystemRole = SystemRole.VIEWER
-    reason: str = Field(min_length=1, max_length=500)
-    valid_until: datetime | None = None
-
-
-class UserPatchRequest(StrictRequest):
-    display_name: str | None = Field(default=None, min_length=1, max_length=128)
-    target_status: UserStatus | None = None
-    version: int | None = Field(default=None, ge=1)
-
-
-class UserRoleRequest(StrictRequest):
-    role_code: SystemRole
-    organization_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
-    station_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
-    valid_until: datetime | None = None
-    reason: str = Field(min_length=1, max_length=1024)
-    base_version: int = Field(ge=1)
-    expires_at: datetime | None = None
-
-
-class UserAccessRequest(StrictRequest):
-    operation: Literal['REVOKE_ROLE', 'REPLACE_SCOPES']
-    role_code: SystemRole | None = None
-    organization_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
-    station_ids: frozenset[str] = Field(default_factory=frozenset, max_length=200)
-    valid_until: AwareDatetime | None = None
-    reason: str = Field(min_length=1, max_length=1024)
-    base_version: int = Field(strict=True, ge=1)
-    expires_at: AwareDatetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,12 +503,6 @@ def create_admin_app(
                 reason_code=exc.reason_code,
                 target_hint=request.url.path,
             )
-        match = re.fullmatch(API_PREFIX + r"/users/([^/]+)/(roles|access-changes)", request.url.path)
-        if exc.status_code == 409 and exc.reason_code == "IDEMPOTENCY_KEY_REUSED" and match:
-            response = _error_response(request, 409, exc.reason_code, "该请求已提交过，请先核对原结果；不会再次创建申请。")
-            kind = "role-grant" if match[2] == "roles" else "access-maintenance"
-            response.headers["X-Command-Result-Path"] = API_PREFIX + "/users/" + quote(match[1], safe="") + "/command-results/" + kind
-            return response
         return _error_response(request, exc.status_code, exc.reason_code, exc.message)
 
     @app.exception_handler(MetadataRepositoryError)
@@ -928,20 +880,6 @@ def create_admin_app(
         if len(value) > 256:
             raise AdminApiError(422, "IDEMPOTENCY_KEY_INVALID", "The Idempotency-Key is invalid.")
         return token_hash(value)
-
-    def expected_user_version(request: Request, body_version: int | None) -> int:
-        raw = request.headers.get("If-Match")
-        header_version: int | None = None
-        if raw is not None:
-            normalized = raw.strip().removeprefix("W/").strip('"')
-            if not normalized.isascii() or not normalized.isdigit() or int(normalized) < 1:
-                raise AdminApiError(400, "IF_MATCH_INVALID", "If-Match must contain one version.")
-            header_version = int(normalized)
-        if header_version is None and body_version is None:
-            raise AdminApiError(428, "VERSION_PRECONDITION_REQUIRED", "If-Match or version is required.")
-        if header_version is not None and body_version is not None and header_version != body_version:
-            raise AdminApiError(400, "VERSION_PRECONDITION_MISMATCH", "Version preconditions differ.")
-        return header_version if header_version is not None else int(body_version)
 
     def iam_command(
         request: Request,
@@ -1669,63 +1607,6 @@ def create_admin_app(
             else None
         )
         return _page_success(request, [_managed_user_json(item) for item in page], next_cursor)
-
-    @app.get(f"{API_PREFIX}/users/{{user_id}}")
-    def user_detail(user_id: str, request: Request, principal=authenticated_dependency):
-        require_iam_admin(request, principal, action="iam.user.read")
-        item = run_iam(lambda: repo.get_managed_user(user_id, actor_id=principal.user.user_id))
-        if item is None:
-            raise AdminApiError(404, "RESOURCE_NOT_FOUND", "The user was not found.")
-        response = _success(request, _managed_user_json(item))
-        response.headers["ETag"] = f'"{item.version}"'
-        return response
-
-    @app.get(f"{API_PREFIX}/users/{{user_id}}/command-results/{{kind}}")
-    def user_command_result(user_id: str, kind: Literal["role-grant", "access-maintenance"], request: Request, principal=authenticated_dependency):
-        require_iam_admin(request, principal, action="iam.role.assign")
-        if not principal.session.mfa_assurance:
-            raise AdminApiError(403, "AUTH_MFA_REQUIRED", "请先完成安全验证后再核对申请。")
-        from .user_command_results import read
-        return _success(request, run_iam(lambda: read(repo, principal.user.user_id, user_id, kind, idempotency_hash(request), clock())))
-
-    @app.post(f"{API_PREFIX}/users/{{user_id}}/roles")
-    async def request_user_role(
-        user_id: str, request: Request, payload: UserRoleRequest, principal=write_dependency
-    ):
-        require_iam_admin(request, principal, action="iam.role.assign")
-        expires_at = payload.expires_at or (clock() + timedelta(hours=1))
-        safe_body = {**payload.model_dump(mode="json"),
-            "organization_ids": sorted(payload.organization_ids), "station_ids": sorted(payload.station_ids)}
-        result = run_iam(
-            lambda: repo.create_user_role_change_request(
-                user_id,
-                actor_id=principal.user.user_id,
-                role=payload.role_code,
-                organization_ids=payload.organization_ids,
-                station_ids=payload.station_ids,
-                valid_until=payload.valid_until,
-                reason=payload.reason,
-                base_version=payload.base_version,
-                expires_at=expires_at,
-                command=iam_command(
-                    request,
-                    principal,
-                    route_key="iam.role.assign",
-                    safe_body=safe_body,
-                    reason_code="IAM_ROLE_CHANGE_REQUEST_CREATED",
-                    target_hint=user_id,
-                    organization_id=next(iter(sorted(payload.organization_ids)), None),
-                    idempotent=True,
-                ),
-            )
-        )
-        from .phase2 import _change_request_json
-
-        response = _success(request, _change_request_json(result.value), status_code=201)
-        response.headers["ETag"] = f'"{result.value.version}"'
-        if result.replayed:
-            response.headers["Idempotency-Replayed"] = "true"
-        return response
 
     @app.get(f"{API_PREFIX}/roles")
     def roles(request: Request, principal=authenticated_dependency):

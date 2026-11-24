@@ -264,11 +264,9 @@ map "$request_method:$uri" $huahai_farm_route_allowed {
 # 仅农事整合入口使用。原后台白名单继续处理既有路由。
 map "$request_method:$uri" $huahai_farm_admin_route_allowed {
     default $huahai_admin_route_allowed;
-    "~^GET:/api/iot/admin/v1/function-permissions$" 1;
     "~^GET:/api/iot/admin/v1/gateway-install-bundles$" 1;
     "~^GET:/api/iot/admin/v1/gateway-onboardings$" 1;
     "~^GET:/api/iot/admin/v1/gateway-onboardings/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
-    "~^GET:/api/iot/admin/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/function-users$" 1;
     "~^GET:/api/iot/admin/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/users/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/function-permissions$" 1;
     "~^GET:/api/iot/admin/v1/ponds$" 1;
     "~^GET:/api/iot/admin/v1/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/gateways$" 1;

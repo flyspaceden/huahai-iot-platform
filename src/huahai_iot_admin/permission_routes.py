@@ -29,7 +29,7 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
         return RoutePermission("surface.backend.access")
     if head == "ponds" and read:
         return RoutePermission("surface.backend.access")
-    if head == "function-permissions" or any(part in {"function-permissions", "function-users"} for part in parts):
+    if "function-permissions" in parts:
         return RoutePermission("iam:permissions:manage")
     if head == "organizations" and "super-admins" in parts:
         # 公司超级管理员名单与添加：与负责人管理同一权限；数据库函数再判定平台或本公司超管。
@@ -41,10 +41,8 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
                                any(part in {"screen-publish", "screen-rollback", "screen-status", "publish"}
                                    for part in parts) else "screen:template-manage" if "screen-profile" in parts else "screen:configure")
     if head in {"users", "roles", "permissions"}:
-        if head == "users" and len(parts) > 2 and parts[2] == "command-results":
-            return RoutePermission("iam:role:assign")
-        code = ("iam:role:read" if head != "users" else "iam:user:read") if read else (
-            "iam:role:assign" if "roles" in parts or "access-changes" in parts else "iam:user:create" if relative == "/users" else "iam:user:update")
+        # 这一组只剩读取；写请求不应到达，万一到达按最严的身份权限处理。
+        code = ("iam:role:read" if head != "users" else "iam:user:read") if read else "iam:role:assign"
         return RoutePermission(code)
     if head == "organizations":
         return RoutePermission("organization:read" if read else "organization:update")

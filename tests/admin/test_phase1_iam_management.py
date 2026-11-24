@@ -117,16 +117,17 @@ def test_user_crud_catalog_and_role_change_request_are_safe_and_interactive() ->
     )
     paths = app.openapi()["paths"]
     assert set(paths[f"{API_PREFIX}/users"]) == {"get"}
-    assert set(paths[f"{API_PREFIX}/users/{{user_id}}"]) == {"get"}
-    assert set(paths[f"{API_PREFIX}/users/{{user_id}}/roles"]) == {"post"}
-    for removed in ("/users/onboard", "/users/phone-invitations", "/users/{user_id}/revoke-sessions", "/users/{user_id}/access-changes"):
+    for removed in ("/users/{user_id}", "/users/{user_id}/roles", "/users/onboard", "/users/phone-invitations",
+                    "/users/{user_id}/revoke-sessions", "/users/{user_id}/access-changes",
+                    "/users/{user_id}/command-results/{kind}", "/function-permissions",
+                    "/organizations/{organization_id}/function-users"):
         assert removed not in {path.removeprefix(API_PREFIX) for path in paths}
     assert set(paths[f"{API_PREFIX}/roles"]) == {"get"}
     assert set(paths[f"{API_PREFIX}/permissions"]) == {"get"}
     assert not any(path.startswith(f"{API_PREFIX}/roles/") for path in paths)
 
     with TestClient(app, base_url=ORIGIN) as maker:
-        csrf = _login(maker, "org-maker")
+        _login(maker, "org-maker")
         listed = maker.get(f"{API_PREFIX}/users")
         assert listed.status_code == 200
         assert {item["user_id"] for item in listed.json()["data"]} == {
@@ -136,57 +137,6 @@ def test_user_crud_catalog_and_role_change_request_are_safe_and_interactive() ->
         }
         assert PASSWORD not in listed.text and SECRET not in listed.text
         assert "password_hash" not in listed.text and "totp" not in listed.text.lower()
-
-        forbidden = maker.get(f"{API_PREFIX}/users/target-two")
-        assert forbidden.status_code == 403
-
-        requested = maker.post(
-            f"{API_PREFIX}/users/target-one/roles",
-            headers={"Origin": ORIGIN, "X-CSRF-Token": csrf, "Idempotency-Key": "role-request"},
-            json={
-                "role_code": "VIEWER",
-                "organization_ids": ["org-one"],
-                "station_ids": [],
-                "valid_until": (NOW + timedelta(days=1)).isoformat(),
-                "reason": "least privilege read access",
-                "base_version": 1,
-            },
-        )
-        assert requested.status_code == 201, requested.text
-        request_data = requested.json()["data"]
-        pending_page = maker.get(f"{API_PREFIX}/change-requests", params={"status": "DRAFT"})
-        assert pending_page.status_code == 200, pending_page.text
-        pending_item = next(
-            item for item in pending_page.json()["data"] if item["request_id"] == request_data["request_id"]
-        )
-        assert pending_item["payload_hash"] == request_data["payload_hash"]
-        assert pending_item["scope_hash"] == request_data["scope_hash"]
-        assert pending_item["evidence_hash"] == request_data["object_hash"]
-        assert pending_item["intended_applier_id"] == "org-checker"
-        submitted = maker.post(
-            f"{API_PREFIX}/change-requests/{request_data['request_id']}/submit",
-            headers={"Origin": ORIGIN, "X-CSRF-Token": csrf, "Idempotency-Key": "role-submit"},
-        )
-        assert submitted.status_code == 200, submitted.text
-
-    with TestClient(app, base_url=ORIGIN) as checker:
-        csrf = _login(checker, "org-checker")
-        reviewed = checker.post(
-            f"{API_PREFIX}/change-requests/{request_data['request_id']}/reviews",
-            headers={"Origin": ORIGIN, "X-CSRF-Token": csrf, "Idempotency-Key": "role-review"},
-            json={"decision": "APPROVE", "payload_hash": request_data["payload_hash"]},
-        )
-        assert reviewed.status_code == 200, reviewed.text
-        applied = checker.post(
-            f"{API_PREFIX}/change-requests/{request_data['request_id']}/apply",
-            headers={"Origin": ORIGIN, "X-CSRF-Token": csrf, "Idempotency-Key": "role-apply"},
-            json={"payload_hash": request_data["payload_hash"]},
-        )
-        assert applied.status_code == 200, applied.text
-        assert applied.json()["data"]["user"]["roles"] == ["VIEWER"]
-        stored = repository.get_user("target-one")
-        assert stored is not None
-        assert dict(stored.role_valid_until)[SystemRole.VIEWER] == NOW + timedelta(days=1)
 
 
 def test_expired_role_and_scope_stop_same_memory_session_authorization() -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Literal
 from urllib.parse import quote
 
@@ -39,17 +39,6 @@ class PhoneMfaRequest(BaseModel):
 
 class PhoneChangeRequest(PhoneVerifyRequest):
     mfa_code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
-
-
-class PhoneInvitationRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    phone: str = Field(min_length=7, max_length=32)
-    display_name: str = Field(min_length=1, max_length=128)
-    organization_id: str = Field(min_length=1, max_length=128)
-    station_ids: list[str] = Field(default_factory=list, max_length=200)
-    role_code: Literal["VIEWER", "STATION_OPERATOR", "ORG_ADMIN"] = "VIEWER"
-    reason: str = Field(min_length=1, max_length=500)
-    valid_until: datetime | None = None
 
 
 def install_phone_routes(

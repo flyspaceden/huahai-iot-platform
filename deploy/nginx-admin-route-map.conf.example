@@ -179,8 +179,6 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/telemetry/latest$" 1;
     "~^GET:/api/iot/admin/v1/telemetry/series$" 1;
     "~^GET:/api/iot/admin/v1/users$" 1;
-    "~^GET:/api/iot/admin/v1/users/[A-Za-z0-9_.:-]{1,128}$" 1;
-    "~^POST:/api/iot/admin/v1/users/[A-Za-z0-9_.:-]{1,128}/roles$" 1;
     # Authenticated independent screens and phone proof; runtime remains opt-in.
     "~^GET:/api/iot/admin/v1/auth/phone-onboarding/status$" 1;
     "~^GET:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/screen-profile$" 1;

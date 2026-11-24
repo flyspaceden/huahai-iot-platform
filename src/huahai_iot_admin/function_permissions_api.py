@@ -43,10 +43,6 @@ def install_function_permission_routes(
             if matched is None or int(matched.group(1) or matched.group(2)) != version:
                 raise api_error(422, "VERSION_HEADER_MISMATCH", "If-Match与本次提交的版本不一致。")
 
-    @app.get(prefix + "/function-permissions")
-    def catalog(request: Request, principal=authenticated_dependency):
-        return success(request, {"items": service.catalog()})
-
     @app.get(prefix + "/resource-options/stations")
     def station_options(
         request: Request,
@@ -121,24 +117,3 @@ def install_function_permission_routes(
                 command_id=str(body.client_command_id),
             ),
         )
-
-    @app.get(prefix + "/organizations/{organization_id}/function-users")
-    def company_users(
-        request: Request,
-        organization_id: UUID,
-        limit: int = Query(50, ge=1, le=200),
-        cursor: str | None = Query(None, max_length=8192),
-        q: str | None = Query(None, max_length=200),
-        status: str | None = None,
-        role_code: str | None = None,
-        sort: str | None = None,
-        principal=authenticated_dependency,
-    ):
-        from .iam_directory_query import query_users
-
-        return reply(request, lambda: query_users(
-            service, principal.user.user_id, str(organization_id), limit=limit, cursor=cursor,
-            q=q, status=status, role_code=role_code, sort=sort or "name",
-        ) if any(value is not None for value in (q,status,role_code,sort)) else service.list_company_users(
-            principal.user.user_id, str(organization_id), limit=limit, cursor=cursor,
-        ))
