@@ -230,6 +230,22 @@
     await click(/^设备/, main, 400)
     const check = document.querySelector('.ds-check input')
     if (check) { check.click(); await sleep(400); out.push(audit('只看有问题')); check.click(); await sleep(300) }
+    // 筛选：手机宽度下先展开“筛选”；基地分组、状态卡、只看探头、没有结果
+    const toggle = main.querySelector('.device-filters__toggle')
+    if (visibleEl(toggle)) { out.push(audit('筛选折叠')); toggle.click(); await sleep(300); out.push(audit('筛选展开')) }
+    if (await pickOption(selectByLabel('基地'), 1, 500)) { out.push(audit('筛选：选了基地')); await pickOption(selectByLabel('塘口'), 1, 500); out.push(audit('筛选：选了塘口')); await pickOption(selectByLabel('基地'), 0, 400) }
+    else out.push({ label: '筛选：基地（找不到）', n: 1 })
+    const offline = [...main.querySelectorAll('.device-status')].find(b => /^离线/.test(b.getAttribute('aria-label') || ''))
+    if (offline) { offline.click(); await sleep(400); out.push(audit('状态卡筛选：离线')); offline.click(); await sleep(300) }
+    else out.push({ label: '状态卡（找不到）', n: 1 })
+    const probes = find('探头', main, '[role=radio]')
+    if (probes) { probes.click(); await sleep(400); out.push(audit('类型：只看探头')); find('全部', main, '[role=radio]')?.click(); await sleep(300) }
+    const search = [...main.querySelectorAll('input[type=search]')].find(visibleEl)
+    if (search) {
+      setVal(search, '没有这个设备'); await sleep(400); out.push(audit('筛选后没有设备'))
+      await click('清除筛选', main, 400)
+    } else out.push({ label: '搜索（找不到）', n: 1 })
+    if (visibleEl(toggle)) { toggle.click(); await sleep(300) }
     await tryOpen(out, '报修对话框', '报修', main)
     await tryOpen(out, '换塘对话框', '换塘', main)
     // 探头换塘：选同一基地的目标塘、目标塘里的盒子、地址

@@ -73,9 +73,14 @@ const deviceBoard = {
     device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-10', gateway_id: 'g-3', name: 'pH 探头（东区三号塘岸边配电箱旁，2026 年 3 月新装）', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null, can_move: false, address: 4, bus_id: 'rs485-1', expected: [{ kind: 'SENSOR', id: 's-10', version: 1 }, { kind: 'GATEWAY', id: 'g-3', version: 2 }] }),
     device({ device_id: 'g-3', gateway_id: 'g-3', name: '3 号盒', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null }),
     device({ config_pending: true, pending_changes: [{ change_id: 'ch-old', plan: 'SOURCE', gateway_id: 'g-1' }], can_retire: true }),
+    // 设备中心筛选与分组：别的塘、别的基地、没有基地的未安装盒子
+    device({ device_id: 'g-8', gateway_id: 'g-8', name: '2 号塘进水口采集盒', unit_id: 'u-2', unit_name: '2 号塘' }),
+    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-20', gateway_id: 'g-8', name: '气象站（风速风向、雨量、光照一体式） · 地址6', unit_id: 'u-2', unit_name: '2 号塘', can_move: false, address: 6, bus_id: 'rs485-1' }),
+    device({ device_id: 'g-9', gateway_id: 'g-9', name: '育苗车间 A-07 循环水池旁的采集盒（备用电源已接）', station_id: 'st-2', unit_id: 'u-3', unit_name: '育苗车间 A-07 循环水池' }),
     // 已拆回（送修）的盒子：灰显、“装到塘”、更多里只有报废
     device({ device_id: 'g-6', gateway_id: 'g-6', name: '西区二号塘增氧机旁的采集盒（送修中，等厂家换主板）', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: iso(60 * 50),
       can_retire: true, retirement: { disposition: 'DETACHED', label: '已拆回', occurred_at: iso(60 * 48) }, expected: [{ kind: 'GATEWAY', id: 'g-6', version: 3 }] }),
+    device({ device_id: 'g-10', gateway_id: 'g-10', name: '仓库里新到的盒子（还没分配基地）', station_id: null, installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: null, can_move: false }),
     device({ device_id: 'g-5', gateway_id: 'g-5', name: '备用盒', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: null, can_move: false }),
   ],
   summary: { NORMAL: 1, DELAYED: 1, OFFLINE: 1, NO_DATA: 1, NOT_INSTALLED: 2, open_orders: 2, scrapped: 1 },
