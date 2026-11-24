@@ -253,6 +253,17 @@ def approve(tx, user, body):
         version=version+1 WHERE organization_id=%s AND membership_id=%s RETURNING membership_id""",
         (role, reset, reset, tx.org, member["membership_id"]),
     )
+    if role == "SCREEN_VIEWER":
+        from . import member_authority, member_people
+
+        # 只看大屏：同一次通过里不整体替换范围行（旧字段不带 scopes、也没有新 scope）时，
+        # 留着的范围行只能是整个基地；随后替换的由 replace_scopes 查。原个人调整清掉（记审计）。
+        scopes_follow = getattr(body, "scope", None) is not None or getattr(body, "scopes", None) is not None
+        tx.__dict__["_scopes_follow"] = scopes_follow
+        scope_mode = getattr(body, "scope_mode", None) or ("SCOPED" if reset else member["scope_mode"])
+        if not scopes_follow and scope_mode == "SCOPED":
+            member_authority.check_screen_viewer_rows(tx, member["membership_id"])
+        member_people.clear_overrides(tx, member)
     refuse_released_phone(tx, user)
     return restored
 

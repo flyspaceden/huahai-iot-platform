@@ -7,7 +7,17 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from people_scene import command, data, error, new_phone, owner, scene, standard_people  # noqa: F401
+from fastapi.testclient import TestClient
+from people_scene import (  # noqa: F401
+    _session,
+    command,
+    data,
+    error,
+    new_phone,
+    owner,
+    scene,
+    standard_people,
+)
 
 NEXT = Path(__file__).resolve().parents[2] / "sql/baseline/next"
 UP = NEXT / "021_screen_viewer_role.sql"
@@ -104,3 +114,21 @@ def test_migration_021_rollback_and_reapply():
             assert c.execute(allows, ("OBSERVER", "surface.backend.access")).fetchone()["v"] is True
         finally:
             c.rollback()
+
+
+def test_approving_stopped_member_as_screen_viewer_keeps_whole_station_rule(scene):  # noqa: F811
+    """停用的人（留着塘范围）重新申请，超管用旧字段通过为只看大屏、不替换范围 → 422。"""
+    s = scene
+    standard_people(s)
+    ids = s.ids
+    boss, name = s.client("超管"), "东平养殖员"
+    stop = command(expected_version=s.version(name), status="SUSPENDED")
+    data(boss.patch(s.path(f"/members/{ids.members[name]}"), json=stop))
+    body = command(applicant_name=name, station_id=ids.east)
+    joiner = TestClient(s.app, headers={"Authorization": "Bearer " + _session(ids.people[name], None)})
+    made = data(joiner.post(f"/api/iot/farm/v1/companies/{ids.org}/join-requests", json=body), 201)
+    decided = boss.post(
+        s.path(f"/join-requests/{made['request_id']}/decision"),
+        json=command(expected_version=made["version"], decision="APPROVED", role_code="SCREEN_VIEWER"),
+    )
+    assert error(decided, 422) == "SCOPE_MODE_NOT_ALLOWED"
