@@ -2374,6 +2374,156 @@ def test_iot_history_real_keyset_pages_filters_and_scope_rechecks(database, tmp_
     )
 
 
+def test_private_iam_url_rechecks_cookie_session_account_and_station_scope(database, tmp_path, clients):
+    import json
+    import time
+
+    from huahai_iot_admin.api import AdminSettings, create_admin_app
+    from huahai_iot_admin.function_permissions import FunctionPermissionService
+    from huahai_iot_admin.postgres_repository import PostgresAdminRepository, PostgresPgpTotpDecryptor
+    from huahai_iot_admin.security import hash_admin_password
+    from huahai_iot_farm import FarmService, PostgresFarmRepository
+
+    admin_id, login, password = str(uuid4()), "farm-media-" + uuid4().hex, uuid4().hex
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
+        c.execute(
+            "INSERT INTO iam.admin_users(user_id,login_name,display_name,password_hash,status) VALUES(%s,%s,'私有下载本地测试',%s,'ACTIVE')",
+            (admin_id, login, hash_admin_password(password)),
+        )
+        c.execute(
+            "INSERT INTO iam.user_roles(user_id,role_id) SELECT %s,role_id FROM iam.roles WHERE role_code='VIEWER'",
+            (admin_id,),
+        )
+        c.execute(
+            "INSERT INTO iam.user_organization_scopes(user_id,organization_id) VALUES(%s,%s)",
+            (admin_id, I["organization_id"]),
+        )
+        c.execute(
+            "INSERT INTO iam.user_station_scopes(user_id,station_id) VALUES(%s,%s)",
+            (admin_id, I["station_id"]),
+        )
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
+        # 原先由已删除的 /members/from-admin 建立的成员关联，改为直接建成员
+        business_id = c.execute(
+            "INSERT INTO farm.business_users(display_name,linked_admin_user_id) VALUES('私有下载本地测试',%s) RETURNING user_id",
+            (admin_id,),
+        ).fetchone()[0]
+        c.execute(
+            "INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) VALUES(%s,%s,'FARMER','ALL_COMPANY')",
+            (I["organization_id"], business_id),
+        )
+    material = json.loads((ROOT / ".local/farm-dev/local-admin.json").read_text())
+
+    def connect_admin():
+        connection = psycopg.connect((ROOT / ".local/farm-dev/admin-dsn").read_text())
+        assert connection.info.dbname == "huahai_farm_local_20261015"
+        return connection
+
+    repository = PostgresAdminRepository(
+        connect_factory=connect_admin,
+        totp_decryptor=PostgresPgpTotpDecryptor(connect_admin, {"farm-local": material["totp_key"]}),
+    )
+    farm = FarmService(PostgresFarmRepository(database), private_storage_root=tmp_path)
+    app = create_admin_app(
+        repository=repository,
+        farm_service=farm,
+        function_permission_service=FunctionPermissionService(repository),
+        settings=AdminSettings(
+            allowed_origins=frozenset({"http://127.0.0.1:4192"}),
+            allow_insecure_loopback=True,
+            cookie_secure=False,
+            session_cookie_name="huahai_admin_session",
+            mfa_cookie_name="huahai_admin_mfa",
+            require_login_mfa=False,
+        ),
+    )
+    client = TestClient(app, base_url="http://127.0.0.1:4192", headers={"Origin": "http://127.0.0.1:4192"})
+    admin_prefix = "/api/iot/admin/v1"
+
+    def login_now():
+        response = client.post(admin_prefix + "/auth/login", json={"login_name": login, "password": password})
+        assert response.status_code == 200, response.text
+        client.headers["X-CSRF-Token"] = response.json()["data"]["csrf_token"]
+
+    login_now()
+    image = io.BytesIO()
+    Image.new("RGB", (10, 10), "yellow").save(image, format="PNG")
+    attachment = upload(clients["farmer"], image.getvalue())
+    shared_photo = upload(clients["farmer"], image.getvalue())
+    u = unit(clients)
+    source_record = post(
+        clients["farmer"],
+        "/production/events",
+        command(
+            event_type="STOCK",
+            unit_id=u,
+            species_id=I["species_id"],
+            count="1",
+            occurred_at="2026-10-15T08:00:00+08:00",
+            attachments=[attachment],
+        ),
+    )
+    own_attachment = upload(client, image.getvalue())
+    post(
+        client,
+        "/production/events",
+        command(
+            event_type="OBSERVATION",
+            cycle_id=source_record["cycle_id"],
+            occurred_at="2026-10-15T09:00:00+08:00",
+            attachments=[own_attachment],
+        ),
+    )
+    post(clients["farmer"], "/photos", command(asset_id=shared_photo, capture_kind="CAMERA"))
+    first_url = post(client, f"/media/{attachment}/access-url", {}, 200)
+    assert download_media(client, first_url).status_code == 200
+    assert download_media(TestClient(app), first_url).status_code == 401
+    assert client.post(admin_prefix + "/auth/logout").status_code == 200
+    assert download_media(client, first_url).status_code == 401
+    login_now()
+    assert download_media(client, first_url).status_code == 403
+    fresh_url = post(client, f"/media/{attachment}/access-url", {}, 200)
+    own_attachment_url = post(client, f"/media/{own_attachment}/access-url", {}, 200)
+    photo_url = post(client, f"/media/{shared_photo}/access-url", {}, 200)
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
+        c.execute(
+            "UPDATE iam.user_station_scopes SET valid_until=now()+interval '100 milliseconds' WHERE user_id=%s AND station_id=%s AND valid_until IS NULL",
+            (admin_id, I["station_id"]),
+        )
+    time.sleep(0.2)
+    assert download_media(client, fresh_url).status_code in {403, 404}
+    assert download_media(client, own_attachment_url).status_code in {403, 404}
+    assert download_media(client, photo_url).status_code == 200
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
+        c.execute(
+            "INSERT INTO iam.user_organization_scopes(user_id,organization_id) VALUES(%s,%s)",
+            (admin_id, I["other_organization_id"]),
+        )
+        c.execute(
+            "INSERT INTO iam.function_permission_sets(user_id,organization_id,grants,updated_by) VALUES(%s,%s,%s,%s)",
+            (
+                admin_id,
+                I["organization_id"],
+                psycopg.types.json.Jsonb([{"permission_code": "surface.backend.access", "allowed": False}]),
+                "91000000-0000-4000-8000-000000000002",
+            ),
+        )
+    assert download_media(client, photo_url).status_code == 403
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
+        c.execute("UPDATE iam.admin_users SET status='DISABLED' WHERE user_id=%s", (admin_id,))
+    assert download_media(client, photo_url).status_code in {401, 403}
+    # 农户会话的原件也实时检查业务身份ACTIVE，而非仅检查成员/会话期限。
+    scoped, scoped_membership = scoped_client(database, tmp_path, u)
+    own = upload(scoped, image.getvalue())
+    own_url = post(scoped, f"/media/{own}/access-url", {}, 200)
+    with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text()) as c:
+        c.execute(
+            "UPDATE farm.business_users SET status='DISABLED' WHERE user_id=(SELECT user_id FROM farm.company_memberships WHERE membership_id=%s)",
+            (scoped_membership,),
+        )
+    assert download_media(scoped, own_url).status_code == 401
+
+
 def test_iot_advice_reads_approved_exact_review_and_excludes_pending(database, tmp_path, clients):
     from datetime import UTC, datetime, timedelta
 
