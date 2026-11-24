@@ -1,12 +1,12 @@
 // 大屏幕账号（人员页第二个标签）：办公室大屏用的账号密码账号，不是人。
 // 列表 + [新建大屏幕账号] 抽屉 + 每行：改基地 / 重设密码 / 停用·恢复。场长只看到、只能选本基地的。
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FarmClient } from '../api/farm'
 import { Button, Dialog, Drawer, EmptyState, ErrorState, Loading, Pill, Table, TextField, Truncate, type TableColumn } from '../design'
 import DoneCard, { DoneFact } from '../organizations/DoneCard'
 import { TimeText } from '../timeText'
 import ScopePicker, { scopeProblem, type ScopeDraft, type ScopeStation } from './ScopePicker'
-import { LOGIN_NAME_RULE, SCREEN_PASSWORD_MIN, loginNameProblem, peopleApi, screenError, type MemberAuthority, type ScreenAccount, type ScreenAccountInput } from './people.api'
+import { LOGIN_NAME_RULE, codeOf, SCREEN_PASSWORD_MIN, loginNameProblem, peopleApi, screenError, type ScreenAccount, type ScreenAccountInput } from './people.api'
 import './peopleBoard.css'
 
 const STATIONS_DRAFT: ScopeDraft = { mode: 'STATIONS', station_ids: [], unit_ids: [] }
@@ -18,24 +18,32 @@ type Action = { kind: 'scope' | 'password' | 'stop' | 'restore'; account: Screen
 export interface ScreenAccountsProps {
   client: FarmClient
   org: string
-  authority: MemberAuthority
+  /** 场长：只能选本基地、没有“全公司”。 */
+  limited: boolean
   /** 这个人能选的基地（场长只传本基地）。 */
   stations: ScopeStation[]
   onNotice: (message: string) => void
 }
 
-export default function ScreenAccounts({ client, org, authority, stations, onNotice }: ScreenAccountsProps) {
-  const limited = authority.kind === 'STATION_MANAGER'
+export default function ScreenAccounts({ client, org, limited, stations, onNotice }: ScreenAccountsProps) {
   const [items, setItems] = useState<ScreenAccount[] | null>(null)
   const [loadError, setLoadError] = useState('')
   const [creating, setCreating] = useState(false)
   const [action, setAction] = useState<Action | null>(null)
 
+  const latest = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++latest.current // 公司切换或重复读取时，只认最后一次的结果
     setLoadError('')
-    try { setItems(await peopleApi.screenAccounts(client, org)) } catch (reason) { setLoadError(screenError(reason, '大屏幕账号没有读取成功。')) }
+    try {
+      const next = await peopleApi.screenAccounts(client, org)
+      if (mine === latest.current) setItems(next)
+    } catch (reason) {
+      if (mine !== latest.current || (reason instanceof DOMException && reason.name === 'AbortError')) return
+      setLoadError(screenError(reason, '大屏幕账号没有读取成功。'))
+    }
   }, [client, org])
-  useEffect(() => { setItems(null); void load() }, [load])
+  useEffect(() => { setItems(null); void load(); return () => { latest.current += 1 } }, [load])
 
   const columns: TableColumn<ScreenAccount>[] = [
     { key: 'name', title: '名称', minWidth: 140, render: a => <Truncate text={a.name} /> },
@@ -64,7 +72,7 @@ export default function ScreenAccounts({ client, org, authority, stations, onNot
           : items.length === 0 ? <EmptyState title="还没有大屏幕账号" description="新建一个，给办公室的大屏幕用：填名称、登录账号和密码，选好能看哪些基地，大屏幕上登录即可。" action={create} />
             : <Table className="people-table" label="大屏幕账号" columns={columns} rows={items} rowKey="screen_account_id" />}
 
-      {creating && <CreateDrawer client={client} org={org} limited={limited} stations={stations} onClose={() => setCreating(false)} onDone={() => { void load() }} />}
+      {creating && <CreateDrawer client={client} org={org} limited={limited} stations={stations} onClose={() => setCreating(false)} onDone={() => { void load() }} onUncertain={() => { void load() }} />}
       {action?.kind === 'scope' && <ScopeDrawer client={client} org={org} account={action.account} limited={limited} stations={stations} onClose={() => setAction(null)}
         onDone={() => { onNotice(`已保存：${action.account.name} 的基地`); void load() }} />}
       {action?.kind === 'password' && <PasswordDialog client={client} org={org} account={action.account} onClose={() => setAction(null)}
@@ -75,7 +83,7 @@ export default function ScreenAccounts({ client, org, authority, stations, onNot
   )
 }
 
-function CreateDrawer({ client, org, limited, stations, onClose, onDone }: { client: FarmClient; org: string; limited: boolean; stations: ScopeStation[]; onClose: () => void; onDone: () => void }) {
+function CreateDrawer({ client, org, limited, stations, onClose, onDone, onUncertain }: { client: FarmClient; org: string; limited: boolean; stations: ScopeStation[]; onClose: () => void; onDone: () => void; onUncertain: () => void }) {
   const [name, setName] = useState('')
   const [loginName, setLoginName] = useState('')
   const [password, setPassword] = useState('')
@@ -101,7 +109,12 @@ function CreateDrawer({ client, org, limited, stations, onClose, onDone }: { cli
       setDone({ account, password })
       onDone()
     } catch (reason) {
-      setFormError(screenError(reason, '没有新建成功，填写的内容还在，请稍后再点新建。'))
+      const code = codeOf(reason)
+      // 回应可能在路上丢了：重读列表，让人看到到底建没建成
+      if (code === 'LOGIN_NAME_TAKEN' || /NETWORK_UNAVAILABLE|HTTP_50[234]/.test(code)) {
+        onUncertain()
+        setFormError(code === 'LOGIN_NAME_TAKEN' ? '这个登录账号已被使用。如果是刚才那次新建，请看列表里是否已建好。' : '网络不稳定，不确定有没有建好，请刷新列表看看是否已建好，没有再点新建。')
+      } else setFormError(screenError(reason, '没有新建成功，填写的内容还在，请稍后再点新建。'))
     } finally { setBusy(false) }
   }
 
