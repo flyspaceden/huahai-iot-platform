@@ -3,6 +3,7 @@
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -897,6 +898,16 @@ def _retire(tx, identifier, body, disposition):
     if when > datetime.now(UTC) + timedelta(minutes=5):
         fail("VALIDATION_FAILED", "实际时间不能晚于现在", 422)
     _reject_scrapped(tx, identifier)
+    recorded = [
+        timeline.instant(row["occurred_at"])
+        for row in _live_gateway_events(tx, identifier, {"DEPLOY", "REGISTER", "TRANSFER"})
+    ]
+    if recorded and when <= max(recorded):
+        # 早于最后一次登记的拆回会被之后的登记“盖过去”：报废了却仍显示在塘里，拆回提示成功却没离开
+        last = max(recorded).astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M")
+        fail(
+            "COLLECTION_RETIRE_TOO_EARLY", f"时间要晚于这个盒子最后一次登记（{last}），请改成之后的时间", 409
+        )
     position = repo.current(tx, "GATEWAY", identifier, when)
     if position is None and disposition == "DETACHED":
         fail("COLLECTION_GATEWAY_NOT_INSTALLED", "这个盒子在该时刻不在任何塘，不需要拆回", 409)
