@@ -50,6 +50,9 @@ BEGIN
   RETURN NULL;
 END
 $$;
+-- 触发器函数以 huahai_owner 身份调用 015 的 iam.is_member_shadow_account（属主 huahai_admin_rpc_owner、已 REVOKE PUBLIC）：
+-- 显式授予，不依赖 huahai_owner 是超级用户。
+GRANT EXECUTE ON FUNCTION iam.is_member_shadow_account(uuid) TO huahai_owner;
 ALTER FUNCTION farm.revoke_stopped_member_sessions() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.revoke_stopped_member_sessions() FROM PUBLIC;
 DROP TRIGGER IF EXISTS revoke_stopped_member_sessions ON farm.company_memberships;
