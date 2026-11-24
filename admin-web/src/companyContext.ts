@@ -83,7 +83,7 @@ export function useCurrentCompanyId(page: AdminPage): string {
 
 /** 平台全局页面：平台管理员在这些页面上看到“平台管理”。 */
 export const PLATFORM_CONTEXT = '平台管理'
-export const platformPages: readonly AdminPage[] = ['identity', 'organizations', 'health', 'audit', 'recovery', 'approvals', 'permissions', 'roles']
+export const platformPages: readonly AdminPage[] = ['organizations', 'health', 'audit', 'recovery', 'approvals', 'roles']
 /** 公司级新页面（与 AdminSidebar 的 farmSidePages 相同；这里不引用侧栏模块，页面代码不必带上侧栏样式）。 */
 export const companyPages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'add-box', 'add-probe', 'people', 'company-settings', 'alerts', 'alert-settings']
 

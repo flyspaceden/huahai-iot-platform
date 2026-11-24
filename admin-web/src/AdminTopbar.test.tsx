@@ -19,14 +19,14 @@ describe('顶栏左侧上下文', () => {
     expect(topbarContextName({ ...admin, page: 'gateways', station: { organizationId: 'org-a', organization: '旧名' } })).toBe('甲水产公司')
     expect(topbarContextName({ ...admin, page: 'telemetry', station: { organizationId: 'org-x', organization: '丙公司' } })).toBe('丙公司')
     expect(topbarContextName({ ...admin, page: 'telemetry', station: null })).toBe(PLATFORM_CONTEXT)
-    for (const page of ['identity', 'organizations', 'health', 'audit', 'recovery', 'approvals', 'permissions'] as const)
+    for (const page of ['organizations', 'health', 'audit', 'recovery', 'approvals'] as const)
       expect(topbarContextName({ ...admin, page, companyId: 'org-a', station: { organizationId: 'org-a' } })).toBe(PLATFORM_CONTEXT)
     expect(topbarContextName({ ...admin, page: 'stations', companyBases: true, companyId: 'org-b', station: { organizationId: 'org-a' } })).toBe('乙渔业公司')
   })
 
   it('非平台管理员永不显示“平台管理”：取不到公司名时返回空（顶栏显示中性占位）', () => {
     const multi = { ...member, allowedCompanyIds: new Set(['org-a', 'org-b']) }
-    for (const page of ['identity', 'organizations', 'health', 'audit', 'recovery', 'approvals', 'permissions', 'alerts', 'ponds', 'overview', 'gateways'] as const) {
+    for (const page of ['organizations', 'health', 'audit', 'recovery', 'approvals', 'alerts', 'ponds', 'overview', 'gateways'] as const) {
       expect(topbarContextName({ ...multi, page })).not.toBe(PLATFORM_CONTEXT)
       expect(topbarContextName({ ...multi, page, names: new Map() })).toBe('')
     }

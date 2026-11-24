@@ -166,8 +166,6 @@ export interface ProtocolChange { id: string; stationCode?: string; title: strin
 export interface SystemHealth { component: string; status: '正常' | '需关注' | '离线'; checkedAt: string; evidence: string; source: SourceType }
 export interface RecoveryIntegration { id: string; type: '备份' | '恢复演练' | '外部对接'; target: string; status: '已验证' | '待核验' | '未启用'; checkedAt: string; source: SourceType }
 export interface AdminJob { id: string; type: string; status: string; createdAt: string; source: SourceType; version?: number }
-export interface MfaEnrollmentStart { secret: string; otpauthUri: string; algorithm: string; digits: number; periodSeconds: number }
-export interface MfaEnrollmentConfirm { recoveryCodes: string[] }
 export interface AuthenticatedUser { userId?: string; farmEnabled?: boolean; displayName: string; roles: string[]; functionAccess?: import('./functionPermissions').FunctionAccess }
 
 export interface AdminSnapshot {
@@ -233,8 +231,6 @@ export interface AdminAdapter {
   refreshSession(): Promise<void>
   logout(): Promise<void>
   getSnapshot(options?: AdminSnapshotOptions): Promise<AdminSnapshot>
-  startMfaEnrollment(password: string): Promise<MfaEnrollmentStart>
-  confirmMfaEnrollment(code: string): Promise<MfaEnrollmentConfirm>
   verifyMfaRecovery(code: string): Promise<AuthenticatedUser>
   changePassword(input: { currentPassword: string; newPassword: string }): Promise<void>
   clearLocalSession(): void

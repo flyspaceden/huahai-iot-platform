@@ -133,8 +133,6 @@ export const demoAdapter: AdminAdapter = {
     return { displayName: user.displayName, roles: [...user.roles] }
   },
   async verifyMfaRecovery(_code) { throw new Error('DEMO_MFA_RECOVERY_UNAVAILABLE') },
-  async startMfaEnrollment(_password) { throw new Error('DEMO_MFA_ENROLLMENT_UNAVAILABLE') },
-  async confirmMfaEnrollment(_code) { throw new Error('DEMO_MFA_ENROLLMENT_UNAVAILABLE') },
   async changePassword(_input) { throw new Error('DEMO_PASSWORD_CHANGE_UNAVAILABLE') },
   clearLocalSession() { pendingDemoUser = null },
   async restoreSession() {
