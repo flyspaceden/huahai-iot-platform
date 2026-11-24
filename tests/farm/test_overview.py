@@ -351,6 +351,8 @@ def test_readings_get_gateway_and_point_labels_with_name_fallback_order():
     a, b = o.label_readings(tx_with(physical, "溶氧仪"), [reading(), reading(gateway_id=other)])
     assert (a["point_name"], b["point_name"]) == ("2号盒子 · 溶氧仪 · 地址20", "3号盒子 · 溶氧仪 · 地址20")
     assert (a["gateway_name"], b["gateway_name"]) == ("2号盒子", "3号盒子")
+    c, d = o.label_readings(tx_with(physical, "溶氧仪"), [reading(), reading(gateway_id=None, modbus_address=1)])
+    assert c["point_name"] == "溶氧仪 · 地址20"  # 没有盒子的读数不算第二个盒子，不加前缀
     [plain] = o.label_readings(tx_with(physical, None), [reading(gateway_id="not-a-uuid")])
     assert "point_name" not in plain  # 无法解析的盒子不写字段，小程序走原回退
 

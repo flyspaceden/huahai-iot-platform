@@ -325,7 +325,8 @@ def _label_readings(tx, readings):
         return readings  # 取名失败不拖垮首页读数
     gateways_by_unit = {}
     for r in readings:
-        gateways_by_unit.setdefault(str(r.get("unit_id")), set()).add(str(r.get("gateway_id") or "").lower())
+        if r.get("gateway_id"):  # 没有盒子的读数不算一个盒子
+            gateways_by_unit.setdefault(str(r.get("unit_id")), set()).add(str(r["gateway_id"]).lower())
     for r in readings:
         gateway = str(r.get("gateway_id") or "").lower()
         if gateway not in info:
@@ -343,7 +344,7 @@ def _label_readings(tx, readings):
         if gateway_name:
             r.setdefault("gateway_name", gateway_name)
         if not r.get("point_name"):
-            multi = len(gateways_by_unit[str(r.get("unit_id"))]) > 1
+            multi = len(gateways_by_unit.get(str(r.get("unit_id")), ())) > 1
             r["point_name"] = f"{gateway_name} · {sensor}" if gateway_name and multi else sensor
     return readings
 
