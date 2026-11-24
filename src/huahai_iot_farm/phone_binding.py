@@ -187,6 +187,12 @@ def _consume_code(tx, binding, phone, body, now):
     return None
 
 
+def sync_shadow_name(tx, user_id):
+    """小程序写了姓名（首登 / 认领 / 换绑 / 合并用微信昵称）后，
+    同步到这个人的成员影子账号显示名（只影子账号）。"""
+    tx.one("SELECT farm.sync_shadow_display_name(%s) AS done", (user_id,))
+
+
 def change(tx, binding, body, phone_hash, *, now=None):
     """本人换手机号（第四期 F14）：验证新号的短信验证码 → farm.change_own_phone（NEW / MERGE / RETIRE；
     号码属于另一位有历史的人 → 409）；关联了电脑账号时同步电脑登录手机号（旧号不能再登录）。
@@ -206,6 +212,8 @@ def change(tx, binding, body, phone_hash, *, now=None):
             fail(*CONFLICT)
         if "HUAI_REASON:AUTH_REQUIRED" in text:
             fail("AUTH_REQUIRED", "请重新登录", 401)
+        if "HUAI_REASON:LEGACY_ADMIN_PHONE" in text:
+            fail("LEGACY_ADMIN_PHONE", "这个账号的手机号请在电脑后台“我的账号”里更换", 409)
         _claim_refusal(error)
         raise
     return {"phone_masked": mask(phone), "phone_verified": True, "outcome": outcome}
@@ -246,6 +254,8 @@ def bind(tx, binding, body, *, now=None):
     if str(target) != str(tx.actor):
         # 认领 / 换绑：当前（空白）记录已退役、会话已作废；对方的资料以管理员 / 本人原先填写的为准。
         # 对方的姓名由接口签发新会话后补上（本人的行级策略看不到对方）。
+        # 电脑上的成员影子账号显示同一个名字（第二期把认领后的姓名改为微信昵称后，须在那次写入之后调用）
+        sync_shadow_name(tx, target)
         return {"user_id": target, "display_name": None, "phone": mask(phone), "phone_verified": True,
                 "claimed_user_id": target}
     # 新号码，或已把无历史的预建空壳合并到本人：写本人手机号与姓名
@@ -254,5 +264,6 @@ def bind(tx, binding, body, *, now=None):
         WHERE user_id=%s RETURNING user_id,display_name,phone,version""",
         (phone, now, body.display_name, tx.actor),
     )
+    sync_shadow_name(tx, tx.actor)
     return {"user_id": user["user_id"], "display_name": user["display_name"], "phone": mask(user["phone"]),
             "phone_verified": True}

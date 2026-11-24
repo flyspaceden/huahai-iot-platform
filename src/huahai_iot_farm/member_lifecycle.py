@@ -57,12 +57,16 @@ def member_for_update(tx, member_id, expected):
 def reset_access(tx, member, command_id, *, keep_scopes=False):
     from .company_owners import revoke_stopping
 
-    # 场长停用 / 恢复本基地的人（闸门 check_target 已在本事务查过并缓存了身份：对方不是场长 / 超管、
-    # 没有旧后台账号）：电脑侧没有要撤的任命，成员影子账号的公司范围由成员表触发器
+    # 场长停用 / 恢复本基地的人，且这个成员本事务里已过闸门 check_target（对方不是场长 / 超管、
+    # 没有旧后台账号、原范围全在本基地）：电脑侧没有要撤的任命，成员影子账号的公司范围由成员表触发器
     # （015 sync_member_shadow_scope）随状态结束；只清农事侧。
     # 没经过闸门的调用照旧走只给超管的 SQL（场长会被拒绝）。
-    authority = getattr(tx, "__dict__", {}).get("_member_authority")
-    station_manager = bool(authority and authority.is_station_manager)
+    state = getattr(tx, "__dict__", {})
+    authority = state.get("_member_authority")
+    station_manager = bool(
+        authority and authority.is_station_manager
+        and str(member["membership_id"]) in state.get("_member_gate_cleared", set())
+    )
     result = {"error": None} if station_manager else tx.one(
         "SELECT farm.reset_linked_member_access(%s,%s,%s,%s) AS error",
         (

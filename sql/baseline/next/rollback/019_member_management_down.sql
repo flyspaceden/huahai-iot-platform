@@ -6,6 +6,8 @@
 BEGIN;
 
 DROP FUNCTION IF EXISTS farm.change_own_phone(text, text);
+DROP FUNCTION IF EXISTS farm.sync_shadow_display_name(uuid);
+DROP FUNCTION IF EXISTS admin_rpc.sync_shadow_display_name(uuid, text);
 DROP FUNCTION IF EXISTS admin_rpc.sync_shadow_phone(uuid, text);
 DROP FUNCTION IF EXISTS farm.company_member_identity_flags();
 DROP FUNCTION IF EXISTS farm.unbind_member_wechat(uuid);
@@ -363,6 +365,6 @@ ALTER TABLE farm.company_join_requests DROP CONSTRAINT IF EXISTS company_join_re
 ALTER TABLE farm.company_join_requests DROP COLUMN IF EXISTS station_id;
 
 REVOKE UPDATE (phone, phone_verified_at) ON TABLE farm.business_users FROM huahai_admin_rpc_owner;
-REVOKE UPDATE (login_name) ON TABLE iam.admin_users FROM huahai_admin_rpc_owner;
+REVOKE UPDATE (login_name, display_name) ON TABLE iam.admin_users FROM huahai_admin_rpc_owner;
 
 COMMIT;

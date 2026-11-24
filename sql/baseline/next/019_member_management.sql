@@ -17,6 +17,7 @@
 --   farm.change_own_phone(phone,hash)       小程序本人换手机号（NEW / MERGE / RETIRE，其余 PHONE_BELONGS_TO_OTHER），同步电脑登录
 --   admin_rpc.phone_identity('change_phone') CREATE OR REPLACE：验证器只在 iam.mfa_required() 为真时要求；
 --                                          账号关联了人时同一事务改 farm.business_users.phone 与登录名 sms_<新摘要>
+--   farm.sync_shadow_display_name(user) / admin_rpc.sync_shadow_display_name  小程序姓名（微信昵称）同步到成员影子账号显示名
 --   farm.person_claim_events.outcome         放宽：加 RETIRE（号码让给新的人）、UNBIND（解除微信绑定）
 -- 新函数一律 SECURITY DEFINER + search_path=pg_catalog + 全限定名 + REVOKE PUBLIC，只授实际调用角色；
 -- farm.* 属主 huahai_owner，admin_rpc.* 属主 huahai_admin_rpc_owner。不授 BYPASSRLS。
@@ -24,13 +25,13 @@
 -- 跨人写入在函数内 set_config('farm.actor_id', <要写的人>, true) 后写、写完切回（同 012）。
 -- 号码相关写入与开通公司 / 认领共用同一把手机号咨询锁 company-super-admin-phone:<phone>（011）。
 -- 补充授权：huahai_farm_runtime 加 company_join_requests.station_id 列 INSERT；huahai_admin_rpc_owner 加
---   iam.admin_users.login_name 列 UPDATE、farm.business_users.phone / phone_verified_at 列 UPDATE。
+--   iam.admin_users.login_name / display_name 列 UPDATE、farm.business_users.phone / phone_verified_at 列 UPDATE。
 -- 依赖 010（iam.mfa_required）、011、012、015（iam.is_member_shadow_account）；不依赖 017（第二期扫码）与 018（主线：停用成员撤会话）；只加或放宽、可重复执行。
 -- 回退：sql/baseline/next/rollback/019_member_management_down.sql
 BEGIN;
 
 -- ── 补充授权 ─────────────────────────────────────────────────────────────────
-GRANT UPDATE (login_name) ON TABLE iam.admin_users TO huahai_admin_rpc_owner;
+GRANT UPDATE (login_name, display_name) ON TABLE iam.admin_users TO huahai_admin_rpc_owner;
 GRANT UPDATE (phone, phone_verified_at) ON TABLE farm.business_users TO huahai_admin_rpc_owner;
 
 -- ── 加入申请选基地 ─────────────────────────────────────────────────────────────
@@ -130,7 +131,8 @@ REVOKE ALL ON FUNCTION farm.person_fully_stopped(uuid) FROM PUBLIC;
 --   NEW          没有这个手机号的人
 --   ACTIVE_HERE  本公司已有在用成员关系（人也在用）
 --   STOPPED      本公司有停用的成员关系，或这个人在所有公司都已停用 / 人已停用；
---                can_be_new_person = 他在别家公司没有在用成员关系（否则号码仍被在用的人占着，只能恢复）
+--                can_be_new_person = 他在所有公司都已停用（farm.person_fully_stopped：没有在用成员关系、没有有效超管任命、
+--                没有关联旧后台账号；否则号码仍被在用的人占着，只能恢复）
 --   SAME_PERSON  本公司没有成员关系，且他在别家公司在用（或从没加入过任何公司）
 CREATE OR REPLACE FUNCTION farm.member_phone_outcome(p_org uuid, p_phone text)
 RETURNS jsonb
@@ -168,7 +170,8 @@ BEGIN
     'membership_id', here.membership_id,
     'role_code', here.role_code,
     'stopped_here', outcome = 'STOPPED' AND here.membership_id IS NOT NULL,
-    'can_be_new_person', outcome = 'STOPPED' AND NOT active_elsewhere);
+    -- 与 RETIRE 同一口径：在任何公司都没有在用成员关系、没有有效超管任命、只关联成员影子账号
+    'can_be_new_person', outcome = 'STOPPED' AND NOT active_elsewhere AND farm.person_fully_stopped(person.user_id));
 END
 $$;
 ALTER FUNCTION farm.member_phone_outcome(uuid, text) OWNER TO huahai_owner;
@@ -204,6 +207,8 @@ RETURNS void
     AS $$
 BEGIN
   IF p_admin IS NULL THEN RETURN; END IF;
+  -- 只放出成员影子账号的号码；旧后台账号（admin 等）的手机号身份与会话一律不动
+  IF NOT iam.is_member_shadow_account(p_admin) THEN RAISE EXCEPTION 'HUAI_REASON:PHONE_BELONGS_TO_OTHER'; END IF;
   DELETE FROM iam.phone_identities i WHERE i.user_id = p_admin;
   UPDATE iam.admin_users u SET login_name = 'released_' || pg_catalog.replace(p_admin::text, '-', '')
   WHERE u.user_id = p_admin AND u.login_name::text ~ '^sms_[0-9a-f]{64}$';
@@ -234,6 +239,8 @@ BEGIN
   END IF;
   SELECT * INTO person FROM farm.business_users b WHERE b.user_id = p_user FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
+  -- 只清在所有公司都已停用的人的号码（“是另一个人”与 RETIRE 同一条件，调用方之外再守一道）
+  IF NOT farm.person_fully_stopped(p_user) THEN RAISE EXCEPTION 'HUAI_REASON:NEW_PERSON_NOT_ALLOWED'; END IF;
   PERFORM pg_catalog.set_config('farm.actor_id', p_user::text, true);
   SELECT coalesce(pg_catalog.array_agg(w.identity_id ORDER BY w.identity_id), ARRAY[]::uuid[]) INTO removed
   FROM farm.wechat_identities w WHERE w.user_id = p_user;
@@ -427,16 +434,24 @@ GRANT EXECUTE ON FUNCTION farm.unbind_member_wechat(uuid) TO huahai_farm_runtime
 --    手机号是否已让给新的人（曾选“是另一个人”/ RETIRE 且现在没有手机号 → 恢复时要补新号） ─────────
 CREATE OR REPLACE FUNCTION farm.company_member_identity_flags()
 RETURNS TABLE(user_id uuid, wechat_bound boolean, legacy_admin boolean, phone_released boolean)
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
+BEGIN
+  -- 读别人的微信身份与认领记录依赖属主能绕过行级策略（同 012）；做不到就拒绝，不返回看不全的结果
+  IF NOT coalesce((SELECT r.rolsuper OR r.rolbypassrls FROM pg_catalog.pg_roles r
+                   WHERE r.rolname = current_user), false) THEN
+    RAISE EXCEPTION 'HUAI_REASON:CLAIM_UNAVAILABLE';
+  END IF;
+  RETURN QUERY
   SELECT m.user_id,
          EXISTS (SELECT 1 FROM farm.wechat_identities w WHERE w.user_id = m.user_id),
          b.linked_admin_user_id IS NOT NULL AND NOT iam.is_member_shadow_account(b.linked_admin_user_id),
          b.phone IS NULL AND EXISTS (SELECT 1 FROM farm.person_claim_events e
                                      WHERE e.from_user_id = m.user_id AND e.outcome = 'RETIRE')
   FROM farm.company_memberships m JOIN farm.business_users b ON b.user_id = m.user_id
-  WHERE m.organization_id = farm.company()
+  WHERE m.organization_id = farm.company();
+END
 $$;
 ALTER FUNCTION farm.company_member_identity_flags() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.company_member_identity_flags() FROM PUBLIC;
@@ -639,6 +654,8 @@ BEGIN
   IF p_admin IS NULL OR p_phone_hash IS NULL OR p_phone_hash !~ '^[0-9a-f]{64}$' THEN
     RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED';
   END IF;
+  -- 小程序的短信证明只能改成员影子账号；旧后台账号的手机号身份只能在电脑上本人换
+  IF NOT iam.is_member_shadow_account(p_admin) THEN RAISE EXCEPTION 'HUAI_REASON:LEGACY_ADMIN_PHONE'; END IF;
   IF EXISTS (SELECT 1 FROM iam.phone_identities i WHERE i.phone_hash = p_phone_hash AND i.user_id <> p_admin) THEN
     RAISE EXCEPTION 'HUAI_REASON:PHONE_IDENTITY_CONFLICT';
   END IF;
@@ -669,6 +686,7 @@ GRANT EXECUTE ON FUNCTION admin_rpc.sync_shadow_phone(uuid, text) TO huahai_owne
 
 -- ── 小程序本人换手机号 ───────────────────────────────────────────────────────────
 -- 操作人 = farm.actor()；短信证明同 claim_person_by_phone（本人 2 分钟内用过 p_phone 的验证码）。
+-- 关联了旧后台账号（非成员影子账号）的人不在小程序换号 → LEGACY_ADMIN_PHONE（不动该账号的手机号身份）。
 -- 按 §5.7“不是空白时”表：NEW → 直接改；MERGE（对方是无历史的预建空壳）→ 合并；RETIRE（对方全部停用）→ 清掉对方号码后改；
 -- CLAIM / REBIND / CONFLICT → PHONE_BELONGS_TO_OTHER。改 phone / phone_verified_at；关联了电脑账号时同步电脑登录
 -- （p_phone_hash 只由 Python huahai_iot_admin.phone_auth 计算，摘要密钥不进库）。返回 {outcome}。
@@ -700,6 +718,9 @@ BEGIN
   PERFORM 1 FROM farm.business_users b WHERE b.user_id = me_id OR b.phone = p_phone ORDER BY b.user_id FOR UPDATE;
   SELECT * INTO me FROM farm.business_users b WHERE b.user_id = me_id;
   IF NOT FOUND OR me.status <> 'ACTIVE' THEN RAISE EXCEPTION 'HUAI_REASON:AUTH_REQUIRED'; END IF;
+  IF me.linked_admin_user_id IS NOT NULL AND NOT iam.is_member_shadow_account(me.linked_admin_user_id) THEN
+    RAISE EXCEPTION 'HUAI_REASON:LEGACY_ADMIN_PHONE';  -- 关联旧后台账号的人到电脑后台“我的账号”里换
+  END IF;
 
   IF me.phone IS NOT DISTINCT FROM p_phone THEN
     outcome := 'UNCHANGED';
@@ -724,6 +745,50 @@ $$;
 ALTER FUNCTION farm.change_own_phone(text, text) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.change_own_phone(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.change_own_phone(text, text) TO huahai_farm_runtime;
+
+-- ── 姓名同步到成员影子账号（小程序首登 / 认领 / 换绑 / 合并用微信昵称作姓名时，电脑上显示同一个名字） ─────
+-- 只改成员影子账号（iam.is_member_shadow_account）；旧后台账号的显示名不动。
+CREATE OR REPLACE FUNCTION admin_rpc.sync_shadow_display_name(p_admin uuid, p_name text)
+RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+  IF p_admin IS NULL OR p_name IS NULL OR pg_catalog.btrim(p_name) = '' THEN RETURN; END IF;
+  IF NOT iam.is_member_shadow_account(p_admin) THEN RETURN; END IF;
+  UPDATE iam.admin_users u SET display_name = pg_catalog.btrim(p_name)
+  WHERE u.user_id = p_admin AND u.display_name IS DISTINCT FROM pg_catalog.btrim(p_name);
+END
+$$;
+ALTER FUNCTION admin_rpc.sync_shadow_display_name(uuid, text) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.sync_shadow_display_name(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.sync_shadow_display_name(uuid, text) TO huahai_owner;
+
+-- 小程序入口：只能同步本人，或本事务里刚由本人认领 / 换绑到的那个人（person_claim_events 本事务的记录）
+CREATE OR REPLACE FUNCTION farm.sync_shadow_display_name(p_user uuid)
+RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  person farm.business_users%ROWTYPE;
+BEGIN
+  IF p_user IS NULL OR farm.actor() IS NULL THEN RETURN; END IF;
+  IF p_user <> farm.actor() AND NOT EXISTS (
+    SELECT 1 FROM farm.person_claim_events e
+    WHERE e.from_user_id = farm.actor() AND e.to_user_id = p_user AND e.outcome IN ('CLAIM', 'REBIND')
+      AND e.created_at = pg_catalog.now()) THEN
+    RAISE EXCEPTION 'HUAI_REASON:SCOPE_FORBIDDEN';
+  END IF;
+  SELECT * INTO person FROM farm.business_users b WHERE b.user_id = p_user;
+  IF person.linked_admin_user_id IS NOT NULL THEN
+    PERFORM admin_rpc.sync_shadow_display_name(person.linked_admin_user_id, person.display_name);
+  END IF;
+END
+$$;
+ALTER FUNCTION farm.sync_shadow_display_name(uuid) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.sync_shadow_display_name(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.sync_shadow_display_name(uuid) TO huahai_farm_runtime;
 
 -- ── 电脑本人换手机号（010 原文，只改 change_phone 分支三处，见文件头） ─────────────────────────
 -- 1) 验证器挑战外包 iam.mfa_required()；2) 账号关联了人 → 同一事务改 farm.business_users.phone / phone_verified_at
@@ -774,6 +839,11 @@ BEGIN
  END IF;
  IF EXISTS(SELECT 1 FROM iam.phone_identities WHERE phone_hash=p->>'phone_hash' AND user_id<>uid) THEN
  RETURN jsonb_build_object('error','PHONE_IDENTITY_CONFLICT'); END IF;
+ -- 019：先查短信登录名冲突（之后的写入不会因它半途返回）
+ SELECT u.login_name::text INTO login FROM iam.admin_users u WHERE u.user_id=uid;
+ IF login~'^sms_[0-9a-f]{64}$' AND login<>'sms_'||(p->>'phone_hash') AND EXISTS(SELECT 1 FROM iam.admin_users u
+  WHERE pg_catalog.lower(u.login_name::text)='sms_'||(p->>'phone_hash') AND u.user_id<>uid) THEN
+ RETURN jsonb_build_object('error','PHONE_IDENTITY_CONFLICT'); END IF;
  -- 019：账号关联了人 → 同一事务改农事手机号（明文由上游按已核对的摘要匹配后传入）；新号已属别的人则拒绝
  SELECT b.user_id INTO linked_person FROM farm.business_users b WHERE b.linked_admin_user_id=uid;
  IF linked_person IS NOT NULL THEN
@@ -784,11 +854,8 @@ BEGIN
  RETURN jsonb_build_object('error','PHONE_BELONGS_TO_OTHER'); END IF;
  UPDATE farm.business_users b SET phone=new_phone,phone_verified_at=now(),version=b.version+1 WHERE b.user_id=linked_person;
  END IF;
- -- 019：短信账号登录名跟着换成 sms_<新摘要>（旧号不能再登录）
- SELECT u.login_name::text INTO login FROM iam.admin_users u WHERE u.user_id=uid;
+ -- 019：短信账号登录名跟着换成 sms_<新摘要>（旧号不能再登录；冲突已在前面查过）
  IF login~'^sms_[0-9a-f]{64}$' AND login<>'sms_'||(p->>'phone_hash') THEN
- IF EXISTS(SELECT 1 FROM iam.admin_users u WHERE pg_catalog.lower(u.login_name::text)='sms_'||(p->>'phone_hash') AND u.user_id<>uid) THEN
- RETURN jsonb_build_object('error','PHONE_IDENTITY_CONFLICT'); END IF;
  UPDATE iam.admin_users u SET login_name='sms_'||(p->>'phone_hash') WHERE u.user_id=uid;
  END IF;
  SELECT phone_hash INTO old_phone FROM iam.phone_identities WHERE user_id=uid;

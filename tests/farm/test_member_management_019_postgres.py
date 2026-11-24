@@ -570,3 +570,117 @@ def test_migration_down_up_reapplies():
         assert one(c, "SELECT to_regprocedure('farm.add_member_by_phone(text,text,text,text,text)') AS f")[
             "f"
         ]
+
+
+def legacy_account(c, user, phone):
+    """旧后台账号（登录名不是 sms_<摘要>）关联到这个人，并有自己的手机号身份。"""
+    owner(c)
+    admin_id = one(
+        c,
+        "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+        "VALUES(%s,'旧后台账号','$argon2id$test','ACTIVE') RETURNING user_id",
+        ("legacy-" + uuid4().hex,),
+    )["user_id"]
+    c.execute(
+        "INSERT INTO iam.phone_identities(phone_hash,user_id,password_disabled) VALUES(%s,%s,false)",
+        (phone_hash(phone), admin_id),
+    )
+    c.execute("UPDATE farm.business_users SET linked_admin_user_id=%s WHERE user_id=%s", (admin_id, user))
+    return admin_id
+
+
+def test_new_person_requires_fully_stopped_and_never_touches_legacy_account():
+    with tx() as c:
+        ids = company(c)
+        boss = manager_of(c, ids)
+        # 1) 停用的人关联着旧后台账号 → 只能恢复，旧账号的手机号身份不动
+        phone = new_phone()
+        legacy_person = person(c, phone=phone, verified=True, wechat=True, name="旧账号的人")
+        join(c, ids["org"], legacy_person, status="SUSPENDED")
+        legacy_id = legacy_account(c, legacy_person, phone)
+        as_runtime(c, boss, ids["org"])
+        check = one(c, "SELECT farm.member_phone_check(%s) AS v", (phone,))["v"]
+        assert (check["outcome"], check["can_be_new_person"]) == ("STOPPED", False)
+        c.execute("SAVEPOINT s")
+        with pytest.raises(psycopg.errors.RaiseException) as refused:
+            add(c, boss, ids["org"], phone, if_stopped="NEW_PERSON")
+        assert reason(refused.value) == "NEW_PERSON_NOT_ALLOWED"
+        c.execute("ROLLBACK TO SAVEPOINT s")
+        owner(c)
+        assert one(c, "SELECT phone_hash FROM iam.phone_identities WHERE user_id=%s", (legacy_id,))[
+            "phone_hash"
+        ] == (phone_hash(phone))
+        # 内部清号函数本身也拒绝（调用方之外再守一道）
+        c.execute("SAVEPOINT s")
+        with pytest.raises(psycopg.errors.RaiseException) as direct:
+            c.execute("SELECT farm.release_person_phone(%s,%s,'RETIRE')", (legacy_person, boss))
+        assert reason(direct.value) == "NEW_PERSON_NOT_ALLOWED"
+        c.execute("ROLLBACK TO SAVEPOINT s")
+
+        # 2) 停用了但仍有有效的微信侧超管任命 → 只能恢复
+        phone2 = new_phone()
+        appointed = person(c, phone=phone2, verified=True, wechat=True)
+        member = join(c, ids["org"], appointed, status="SUSPENDED")
+        owner(c)
+        c.execute(
+            "INSERT INTO farm.company_permission_owners(organization_id,user_id,membership_id,state,version,"
+            "appointed_by) VALUES(%s,%s,%s,'ACTIVE',1,%s)",
+            (ids["org"], appointed, member, appointed),
+        )
+        as_runtime(c, boss, ids["org"])
+        assert one(c, "SELECT farm.member_phone_check(%s) AS v", (phone2,))["v"]["can_be_new_person"] is False
+
+
+def test_mini_program_phone_change_never_touches_legacy_computer_account():
+    with tx() as c:
+        ids = company(c)
+        old_phone, phone = new_phone(), new_phone()
+        me = person(c, phone=old_phone, verified=True, wechat=True)
+        join(c, ids["org"], me)
+        legacy_id = legacy_account(c, me, old_phone)
+        proved(c, me, phone)
+        as_runtime(c, me)
+        c.execute("SAVEPOINT s")
+        with pytest.raises(psycopg.errors.RaiseException) as refused:
+            c.execute("SELECT farm.change_own_phone(%s,%s)", (phone, phone_hash(phone)))
+        assert reason(refused.value) == "LEGACY_ADMIN_PHONE"
+        c.execute("ROLLBACK TO SAVEPOINT s")
+        owner(c)
+        assert one(c, "SELECT phone_hash FROM iam.phone_identities WHERE user_id=%s", (legacy_id,))[
+            "phone_hash"
+        ] == (phone_hash(old_phone))
+        c.execute("SAVEPOINT s")
+        with pytest.raises(psycopg.errors.RaiseException) as direct:
+            c.execute("SELECT admin_rpc.sync_shadow_phone(%s,%s)", (legacy_id, phone_hash(phone)))
+        assert reason(direct.value) == "LEGACY_ADMIN_PHONE"
+        c.execute("ROLLBACK TO SAVEPOINT s")
+
+
+def test_display_name_syncs_to_shadow_account_only():
+    with tx() as c:
+        ids = company(c)
+        phone, other_phone = new_phone(), new_phone()
+        me = person(c, phone=phone, verified=True, wechat=True, name="微信昵称")
+        join(c, ids["org"], me)
+        admin_id = shadow(c, me, phone)
+        other = person(c, phone=other_phone, verified=True, wechat=True, name="别人")
+        legacy_id = legacy_account(c, other, other_phone)
+        as_runtime(c, me)
+        c.execute("SELECT farm.sync_shadow_display_name(%s)", (me,))
+        owner(c)
+        assert one(c, "SELECT display_name FROM iam.admin_users WHERE user_id=%s", (admin_id,))[
+            "display_name"
+        ] == ("微信昵称")
+        # 不能替别人同步；旧后台账号的显示名不动
+        as_runtime(c, me)
+        c.execute("SAVEPOINT s")
+        with pytest.raises(psycopg.errors.RaiseException) as denied:
+            c.execute("SELECT farm.sync_shadow_display_name(%s)", (other,))
+        assert reason(denied.value) == "SCOPE_FORBIDDEN"
+        c.execute("ROLLBACK TO SAVEPOINT s")
+        as_runtime(c, other)
+        c.execute("SELECT farm.sync_shadow_display_name(%s)", (other,))
+        owner(c)
+        assert one(c, "SELECT display_name FROM iam.admin_users WHERE user_id=%s", (legacy_id,))[
+            "display_name"
+        ] == ("旧后台账号")

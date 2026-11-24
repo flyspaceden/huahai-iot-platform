@@ -262,3 +262,54 @@ def test_member_list_authority_and_join_requests(scene):  # noqa: F811
     )
     data(decide(boss, "无基地", scope=units(s, "west")))
     assert data(s.client("platform").get(s.path("/members")))["items"]
+
+
+def test_station_manager_reapproval_cannot_keep_old_scope(scene):  # noqa: F811
+    from fastapi.testclient import TestClient
+    from people_scene import _session
+
+    s = scene
+    standard_people(s)
+    ids = s.ids
+    sm = s.client("东平场长")
+    s.person("停用全公司", "FARMER", phone=new_phone(), scope_mode="ALL_COMPANY", status="SUSPENDED")
+    s.person("停用西平", "FARMER", phone=new_phone(), scopes=[("station", ids.west)], status="SUSPENDED")
+    s.person(
+        "停用东平", "FARMER", phone=new_phone(), scopes=[("unit", ids.units["east"][0])], status="SUSPENDED"
+    )
+
+    def apply(name):
+        token = _session(ids.people[name], None)  # 停用的人没有公司会话：用本人身份申请
+        joiner = TestClient(s.app, headers={"Authorization": "Bearer " + token})
+        return data(
+            joiner.post(
+                f"/api/iot/farm/v1/companies/{ids.org}/join-requests",
+                json=command(applicant_name=name, station_id=ids.east),
+            ),
+            201,
+        )
+
+    def approve(request, **extra):
+        return sm.post(
+            s.path(f"/join-requests/{request['request_id']}/decision"),
+            json=command(
+                expected_version=request["version"], decision="APPROVED", role_code="FARMER", **extra
+            ),
+        )
+
+    # 原范围是全公司 / 在西平：东平场长不能把他恢复成在用（会保留原范围）
+    for name in ("停用全公司", "停用西平"):
+        assert error(approve(apply(name), scope=units(s, "east")), 403) == "MEMBER_OUTSIDE_STATION"
+    # 旧字段（scope_mode / scopes）不再接受
+    east = apply("停用东平")
+    assert error(approve(east, scope_mode="SCOPED", scopes=[{"unit_id": ids.units["east"][0]}]), 422) == (
+        "SCOPE_FIELD_NOT_ALLOWED"
+    )
+    assert error(approve(east), 422) == "SCOPE_REQUIRED"
+    # 原范围在东平：可以恢复，范围整体替换成这次选的东平的塘
+    item = data(approve(east, scope=units(s, "east", 2)))["member"]
+    assert item["status"] == "ACTIVE" and item["scope"]["mode"] == "UNITS"
+    assert sorted(item["scope"]["unit_ids"]) == sorted(ids.units["east"])
+    # 场长看到的申请里只有遮掩后的手机号
+    listed = data(sm.get(s.path("/join-requests")))["items"]
+    assert listed and all("contact_phone" not in row and row["phone_masked"] for row in listed)

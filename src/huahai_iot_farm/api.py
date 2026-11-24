@@ -747,6 +747,8 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
             for row in result["items"]:
                 phone = row.get("contact_phone") or ""
                 row["phone_masked"] = phone_binding.mask(phone) if phone.startswith("+861") else None
+                if not auth.is_super:
+                    row.pop("contact_phone", None)  # 场长只看遮掩后的手机号
             return result
 
         return run(request, organization_id, get)
@@ -773,12 +775,10 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
                 if body.decision == "APPROVED" and body.scope is not None:
                     resolved = member_authority.check_assignment(tx, body.role_code, body.scope)
                 elif body.decision == "APPROVED" and not auth.is_super:
-                    # 场长用旧字段通过申请：职责、范围方式、范围行同样只能在本基地内
-                    if not legacy_scope:
-                        fail(*member_authority.SCOPE_REQUIRED)
-                    member_authority.check_role(tx, body.role_code)
-                    member_authority.check_scope_mode(tx, body.scope_mode)
-                    member_authority.check_scope_rows(tx, body.scopes or [])
+                    # 场长通过申请必须用新的 scope（整体替换范围行）；
+                    # 旧字段 scope_mode / scopes 会留下原有范围，不接受
+                    fail("SCOPE_REQUIRED" if not legacy_scope else "SCOPE_FIELD_NOT_ALLOWED",
+                         "请选择范围（整个基地或指定的塘）后再通过", 422)
                 row = tx.one(
                     """UPDATE farm.company_join_requests SET
 status=%s,decided_by=%s,decided_at=now(),decision_note=%s,version=version+1 WHERE
@@ -788,8 +788,19 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
                 if not row:
                     fail("VERSION_CONFLICT", "申请已有新状态", 409)
                 if body.decision == "APPROVED":
+                    # 申请人在本公司已有（停用的）成员关系：恢复前同样过闸门——场长只能恢复本基地的人
+                    # （对方不是场长 / 超管、没有旧后台账号、原范围全在本基地）；通过后范围行由 scope 整体替换
+                    existing = tx.one(
+                        "SELECT * FROM farm.company_memberships "
+                        "WHERE organization_id=%s AND user_id=%s FOR UPDATE",
+                        (tx.org, row["user_id"]),
+                    )
+                    if existing:
+                        member_authority.check_target(tx, existing)
                     approved_member = member_lifecycle.approve(tx, row["user_id"], body)
-                    member_authority.clear(tx, approved_member["membership_id"])  # 已按申请的基地核验过
+                    if not existing:
+                        # 刚新建的成员关系：没有原范围可查，申请的基地与新范围已在上面核验
+                        member_authority.clear(tx, approved_member["membership_id"])
                     if resolved is not None:
                         member_people.apply_scope(
                             tx, approved_member["membership_id"], resolved, body.client_command_id
