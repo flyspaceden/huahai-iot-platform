@@ -792,10 +792,14 @@ def create_admin_app(
                     organization_id, surface=permission.surface)
                 contexts = [state, *state.get("organization_permissions", [])]
                 # 旧角色门禁的衔接标记：显式授权（含职责派生行），或来自有效公司超级管理员任命
-                # （任命不落授权行）；两种都要求该码确在有效权限里，平台专属码不会因此放开。
+                # （任命不落授权行，且只对非平台专属码；超管若另有旧角色基线含 audit:* 也不放开）；
+                # 两种都要求该码确在有效权限里。
+                from .function_permissions import PLATFORM_ONLY
+
+                owner_bridge = permission.code not in PLATFORM_ONLY
                 request.state.function_permission_granted = any(
                     permission.code in context.get("effective_permissions", []) and (
-                        bool(context.get("is_company_permission_owner")) or any(
+                        (owner_bridge and bool(context.get("is_company_permission_owner"))) or any(
                             item["permission_code"] == permission.code and item["allowed"]
                             for item in context.get("grants", [])))
                     for context in contexts

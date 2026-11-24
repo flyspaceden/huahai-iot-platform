@@ -138,3 +138,16 @@ def test_existing_platform_and_global_auditor_behavior_is_preserved(audit_setup,
         assert fixture_ids(client.get("/api/iot/admin/v1/audit-logs")) == {
             "fixture-a", "fixture-b", "fixture-global",
         }
+
+
+def test_owner_holding_legacy_reviewer_role_still_cannot_read_audit(audit_setup):
+    """超管任命的衔接只对非平台专属码生效：同时有旧 REVIEWER（基线含 audit:read）的超管仍不能读审计。"""
+    app, repo, store, functions = audit_setup
+    repo._users["owner"] = replace(repo.get_user("owner"), roles=frozenset({SystemRole.REVIEWER}))
+    effective = functions.effective(repo.get_user("owner"), "org-a")
+    assert effective["is_company_permission_owner"] and "audit:read" in effective["effective_permissions"]
+    with login(app, "owner") as client:
+        for query in ("", "?organization_id=org-a"):
+            response = client.get("/api/iot/admin/v1/audit-logs" + query)
+            assert response.status_code == 403
+            assert response.json()["error"]["reason_code"] == "ROLE_FORBIDDEN"
