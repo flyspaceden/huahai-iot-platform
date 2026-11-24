@@ -57,7 +57,17 @@ def member_for_update(tx, member_id, expected):
 def reset_access(tx, member, command_id, *, keep_scopes=False):
     from .company_owners import revoke_stopping
 
-    result = tx.one(
+    # 场长停用 / 恢复本基地的人，且这个成员本事务里已过闸门 check_target（对方不是场长 / 超管、
+    # 没有旧后台账号、原范围全在本基地）：电脑侧没有要撤的任命，成员影子账号的公司范围由成员表触发器
+    # （015 sync_member_shadow_scope）随状态结束；只清农事侧。
+    # 没经过闸门的调用照旧走只给超管的 SQL（场长会被拒绝）。
+    state = getattr(tx, "__dict__", {})
+    authority = state.get("_member_authority")
+    station_manager = bool(
+        authority and authority.is_station_manager
+        and str(member["membership_id"]) in state.get("_member_gate_cleared", set())
+    )
+    result = {"error": None} if station_manager else tx.one(
         "SELECT farm.reset_linked_member_access(%s,%s,%s,%s) AS error",
         (
             member["membership_id"],
@@ -105,13 +115,14 @@ def reset_access(tx, member, command_id, *, keep_scopes=False):
         (tx.org, member["user_id"]),
     )
 
-    revoke_stopping(tx, member["membership_id"], command_id)
+    if not station_manager:
+        revoke_stopping(tx, member["membership_id"], command_id)
 
 def is_legacy_inactive(member):
     return member["status"] != "ACTIVE" and member["access_reset_at"] is None
 
 
-SUPER_ADMIN_ROLE_MESSAGE = "公司超级管理员请在公司页添加"
+SUPER_ADMIN_ROLE_MESSAGE = "公司超级管理员请在‘公司设置’里添加"
 
 
 def refuse_super_admin_role(role_code, current=None):
@@ -137,8 +148,20 @@ def prepare_inactive_preset(tx, member, command_id):
 
 
 def patch(tx, member_id, body):
+    from . import member_authority, member_people
+
     member = member_for_update(tx, member_id, body.expected_version)
+    # 第四期闸门：成员行加锁之后、同一事务内（场长只能管本基地的人，任何人不能改 / 停自己）
+    member_authority.check_target(tx, member)
     stopping = member["status"] == "ACTIVE" and body.status in {"LEFT", "SUSPENDED"}
+    restoring = member["status"] != "ACTIVE" and body.status == "ACTIVE"
+    if not stopping and body.role_code is not None and body.role_code != member["role_code"]:
+        member_authority.check_role(tx, body.role_code)
+    if not stopping and body.scope_mode is not None:
+        member_authority.check_scope_mode(tx, body.scope_mode)
+    if restoring:
+        # 原手机号已让给新的人（§5.9）：恢复时必须同时填一个新号
+        member_people.ensure_restore_phone(tx, member, body)
     # 停用 / 离开：忽略请求里的职责与范围，保留原职责和范围（范围行也保留，停用期间不生效），只清个人调整；
     # 恢复后职责、范围照旧。
     if stopping:

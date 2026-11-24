@@ -1629,12 +1629,9 @@ def test_company_business_admin_role_does_not_confer_central_owner(database, tmp
     )
     data = client.get(ORG_PATH + "/bootstrap").json()["data"]
     assert not data["member"]["is_company_permission_owner"]
-    for code in [
-        "members.permission_manage",
-        "members.scope_manage",
-        "members.reviewer_manage",
-        "members.update",
-    ]:
+    # 第四期：没有有效任命的 COMPANY_ADMIN 职责按场长算，带上场长管本基地的人的码（members.scope_manage /
+    # members.update，“本基地”由 member_authority 闸门另查）；其余只给最高负责人的码照旧没有。
+    for code in ["members.permission_manage", "members.reviewer_manage"]:
         assert code not in data["member"]["permissions"]
     assert client.get(ORG_PATH + f"/members/{member}/permissions").status_code == 403
     assert client.put(ORG_PATH + "/reviewers", json=command(user_ids=[])).status_code == 403

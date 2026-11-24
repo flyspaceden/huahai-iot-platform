@@ -489,6 +489,8 @@ class JoinRequest(Command):
     note: str | None = Field(default=None, max_length=2000)
     applicant_name: str | None = None
     contact_phone: str | None = None
+    # 申请加入的基地（第四期）；旧版小程序不带，申请只到公司超级管理员
+    station_id: UUID | None = None
 
 
 class JoinRequestPatch(Command):
@@ -510,6 +512,51 @@ class MemberPatch(Command):
     role_code: RoleCode | None = None
     status: Literal["ACTIVE", "SUSPENDED", "LEFT"] | None = None
     scope_mode: Literal["SCOPED", "ALL_COMPANY"] | None = None
+    # 恢复时原手机号已让给新的人：同时填一个新号（第四期 F7）
+    phone: str | None = Field(default=None, min_length=11, max_length=20)
+
+
+class ScopeInput(Input):
+    """新接口的范围（第四期）：全公司 / 整个基地 / 指定的塘。"""
+
+    mode: Literal["ALL_COMPANY", "STATIONS", "UNITS"]
+    station_ids: list[UUID] | None = Field(default=None, max_length=50)
+    unit_ids: list[UUID] | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def shape(self):
+        stations, units = self.station_ids or [], self.unit_ids or []
+        if self.mode == "ALL_COMPANY" and (stations or units):
+            raise ValueError("全公司范围不再选基地或塘")
+        if self.mode == "STATIONS" and (not stations or units):
+            raise ValueError("请至少选择一个基地")
+        if self.mode == "UNITS" and (not units or stations):
+            raise ValueError("请至少选择一口塘")
+        if len(set(stations)) != len(stations) or len(set(units)) != len(units):
+            raise ValueError("基地或塘不可重复")
+        return self
+
+
+class MemberAdd(Command):
+    display_name: str = Field(min_length=1, max_length=40)
+    phone: str = Field(min_length=11, max_length=20)
+    role_code: RoleCode
+    scope: ScopeInput | None = None
+    if_stopped: Literal["RESTORE", "NEW_PERSON"] | None = None
+
+
+class PhoneCheck(Input):
+    phone: str = Field(min_length=11, max_length=20)
+
+
+class Assignment(Command):
+    expected_version: int = Field(strict=True, ge=1)
+    role_code: RoleCode
+    scope: ScopeInput
+
+
+class WechatUnbind(Command):
+    expected_version: int = Field(strict=True, ge=1)
 
 
 class MemberFromAdmin(Command):
@@ -703,9 +750,15 @@ class JoinDecision(Void):
     scope_mode: Literal["SCOPED", "ALL_COMPANY"] | None = None
     scopes: list[Scope] | None = Field(default=None, max_length=200)
     grants: list[PermissionGrant] | None = Field(default=None, max_length=MAX_PERMISSION_GRANTS)
+    # 新接口的范围（第四期 F13），与 scope_mode / scopes 互斥
+    scope: ScopeInput | None = None
 
     @model_validator(mode="after")
     def approval_configuration(self):
+        if self.scope is not None and ({"scope_mode", "scopes"} & self.model_fields_set):
+            raise ValueError("scope 与 scope_mode / scopes 不能同时提供")
+        if self.decision == "REJECTED" and self.scope is not None:
+            raise ValueError("拒绝申请不能同时修改成员授权")
         fields = {"scope_mode", "scopes", "grants"} & self.model_fields_set
         if self.decision == "REJECTED":
             if not self.reason:
@@ -802,6 +855,12 @@ class WorkOrderUpdate(Command):
 
 class PhoneCodeRequest(Input):
     phone: str = Field(min_length=11, max_length=20)
+
+
+class PhoneChange(Input):
+    phone: str = Field(min_length=11, max_length=20)
+    challenge_id: str = Field(min_length=32, max_length=128)
+    code: str = Field(pattern=r"^\s*\d{6}\s*$")
 
 
 class PhoneBind(Input):

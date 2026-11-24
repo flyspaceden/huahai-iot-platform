@@ -11,7 +11,7 @@ from huahai_iot_admin.models import AdminUser, ChangeRequestStatus, SystemRole, 
 from huahai_iot_admin.phone_auth import MemoryPhoneStore, PhoneAuthService
 from huahai_iot_admin.phone_iam import MemoryPhoneIdentityStore, PhoneIamService
 from huahai_iot_admin.repository import InMemoryAdminRepository
-from huahai_iot_admin.security import generate_totp, hash_admin_password, token_hash
+from huahai_iot_admin.security import hash_admin_password, token_hash
 
 ORIGIN = "https://phone.test"
 P = "/api/iot/admin/v1"
@@ -164,7 +164,9 @@ def test_disabled_phone_account_does_not_receive_session():
         assert not repo._sessions
 
 
-def test_legacy_password_assurance_cannot_replace_independent_phone_change_mfa():
+def test_phone_change_needs_no_authenticator_when_policy_off():
+    """第四期 A2：验证器开关关着（require_login_mfa=False，同 iam.mfa_required()=false）时，
+    高角色换手机号也不再要求验证器；仍须近 5 分钟内登录 + 新号短信验证码。"""
     client, repo, sender, service = env(high=True)
     repo._users["user"] = replace(repo.get_user("user"), login_name="legacy-admin")
     repo._login_index = {"legacy-admin": "user"}
@@ -181,10 +183,6 @@ def test_legacy_password_assurance_cannot_replace_independent_phone_change_mfa()
             json={"phone": "13900139000", "purpose": "CHANGE_PHONE"},
         )
         body = {"challenge_id": challenge.json()["data"]["challenge_id"], "code": sender.code}
-        denied = client.post(P + "/auth/phone/change", headers=headers, json=body)
-        assert denied.status_code == 403, denied.text
-        assert denied.json()["error"]["reason_code"] == "MFA_CODE_REQUIRED"
-        body["mfa_code"] = generate_totp(repo.get_user("user").totp_secret, at=datetime.now(UTC))
         changed = client.post(P + "/auth/phone/change", headers=headers, json=body)
         assert changed.status_code == 200, changed.text
         assert changed.json()["data"]["status"] == "SIGN_IN_REQUIRED"

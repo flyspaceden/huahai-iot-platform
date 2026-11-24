@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from huahai_iot_farm.effective_permissions import MANAGER_PEOPLE_CODES
 from huahai_iot_farm.permission_items import ROLE_DEFAULT_ITEMS
 from huahai_iot_farm.permissions import OWNER_ONLY, PERMISSION_CATALOG, PERMISSION_CODES
 from huahai_iot_farm.repository import FarmError, Tx
@@ -21,8 +22,11 @@ def member_tx(role, highest=False):
 @pytest.mark.parametrize("role", ["FARMER", "MANAGER", "PHOTO_MANAGER", "COMPANY_ADMIN"])
 def test_business_roles_and_legacy_grants_never_create_member_management_authority(role):
     tx = member_tx(role)
-    assert not tx.permissions() & OWNER_ONLY
-    for code in OWNER_ONLY:
+    # 第四期：场长（没有有效任命的 COMPANY_ADMIN 职责按场长算）按职责拿到管本基地的人的几个码，
+    # “本基地”由 member_authority 闸门另查；其余只给最高负责人的码照旧拿不到，旧覆盖项也给不了。
+    granted = MANAGER_PEOPLE_CODES & OWNER_ONLY if role in {"MANAGER", "COMPANY_ADMIN"} else frozenset()
+    assert tx.permissions() & OWNER_ONLY == granted
+    for code in OWNER_ONLY - granted:
         with pytest.raises(FarmError) as denied:
             tx.require(code)
         assert denied.value.status == 403

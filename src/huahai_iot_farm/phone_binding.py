@@ -6,6 +6,8 @@
 验证通过时按手机号认领 / 换绑 / 合并（迁移 012 的 farm.claim_person_by_phone，规则见设计 §5.7）：
 认领、换绑后当前微信改挂到那个人身上，姓名改为本次提交的姓名（一键填入的微信昵称），接口随即为那个人
 签发新会话；双方都有历史时拒绝。
+已验证过手机号的人不再走这里改号（PHONE_ALREADY_VERIFIED），换号走 change：短信验证新号后由迁移 019 的
+farm.change_own_phone 按 §5.7“不是空白时”表处理，并同步电脑登录用的手机号（第四期 F14 / F15）。
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ RESEND_AFTER = timedelta(seconds=60)
 DAILY_LIMIT = 10
 PHONE_HOURLY_LIMIT = 5
 CONFLICT = ("PHONE_BELONGS_TO_OTHER", "这个手机号已属于另一位用户，请联系管理员", 409)
+ALREADY_VERIFIED = ("PHONE_ALREADY_VERIFIED", "换手机号请到‘我的账号’里更换", 409)
 
 
 def normalize_phone(value):
@@ -161,9 +164,69 @@ def request_code(tx, binding, raw_phone, *, now=None):
     return {"challenge_id": challenge_id, "phone": mask(phone), "expires_in": int(CODE_TTL.total_seconds())}
 
 
+def _consume_code(tx, binding, phone, body, now):
+    """核对并消费本人这条验证码；错误次数要保存，返回 {"_error": …} 由接口在提交后再报错，成功返回 None。"""
+    row = tx.one(
+        """SELECT * FROM farm.phone_bind_challenges WHERE challenge_id=%s AND user_id=%s AND phone=%s
+        FOR UPDATE""",
+        (body.challenge_id, tx.actor, phone),
+    )
+    if not row or row["consumed_at"] or row["expires_at"] <= now:
+        fail("CODE_EXPIRED", "验证码已失效，请重新获取", 422)
+    if row["attempts"] >= MAX_ATTEMPTS:
+        fail("CODE_EXPIRED", "错误次数太多，请重新获取验证码", 422)
+    if not hmac.compare_digest(row["code_hash"], binding.digest(row["challenge_id"], body.code.strip())):
+        tx.execute(
+            "UPDATE farm.phone_bind_challenges SET attempts=attempts+1 WHERE challenge_id=%s",
+            (row["challenge_id"],),
+        )
+        return {"_error": ("CODE_WRONG", "验证码不对，请再看一下短信", 422)}
+    tx.execute(
+        "UPDATE farm.phone_bind_challenges SET consumed_at=%s WHERE challenge_id=%s",
+        (now, row["challenge_id"]),
+    )
+    return None
+
+
+def sync_shadow_name(tx, user_id):
+    """小程序写了姓名（首登 / 认领 / 换绑 / 合并用微信昵称）后，
+    同步到这个人的成员影子账号显示名（只影子账号）。"""
+    tx.one("SELECT farm.sync_shadow_display_name(%s) AS done", (user_id,))
+
+
+def change(tx, binding, body, phone_hash, *, now=None):
+    """本人换手机号（第四期 F14）：验证新号的短信验证码 → farm.change_own_phone（NEW / MERGE / RETIRE；
+    号码属于另一位有历史的人 → 409）；关联了电脑账号时同步电脑登录手机号（旧号不能再登录）。
+    phone_hash 由接口用 huahai_iot_admin.phone_auth 的摘要算法算好传入（摘要密钥不进库）。"""
+    if binding is None or phone_hash is None:
+        fail("SMS_UNAVAILABLE", "短信服务暂未开通，请联系管理员", 503)
+    now = now or datetime.now(UTC)
+    phone = normalize_phone(body.phone)
+    wrong = _consume_code(tx, binding, phone, body, now)
+    if wrong:
+        return wrong
+    try:
+        outcome = tx.one("SELECT farm.change_own_phone(%s,%s) AS v", (phone, phone_hash))["v"]["outcome"]
+    except RaiseException as error:
+        text = str(error)
+        if "HUAI_REASON:PHONE_BELONGS_TO_OTHER" in text or "HUAI_REASON:PHONE_IDENTITY_CONFLICT" in text:
+            fail(*CONFLICT)
+        if "HUAI_REASON:AUTH_REQUIRED" in text:
+            fail("AUTH_REQUIRED", "请重新登录", 401)
+        if "HUAI_REASON:LEGACY_ADMIN_PHONE" in text:
+            fail("LEGACY_ADMIN_PHONE", "这个账号的手机号请在电脑后台“我的账号”里更换", 409)
+        _claim_refusal(error)
+        raise
+    return {"phone_masked": mask(phone), "phone_verified": True, "outcome": outcome}
+
+
 def bind(tx, binding, body, *, now=None):
     if binding is None:
         fail("SMS_UNAVAILABLE", "短信服务暂未开通，请联系管理员", 503)
+    me = tx.one("SELECT phone_verified_at FROM farm.business_users WHERE user_id=%s", (tx.actor,))
+    if me and me["phone_verified_at"] is not None:
+        # 已验证过手机号的人不在这里静默改号、改名（第四期 F15）
+        fail(*ALREADY_VERIFIED)
     now = now or datetime.now(UTC)
     phone = normalize_phone(body.phone)
     row = tx.one(
@@ -196,6 +259,8 @@ def bind(tx, binding, body, *, now=None):
         tx.execute("UPDATE farm.business_users SET display_name=%s,version=version+1 WHERE user_id=%s",
                    (body.display_name, target))
         tx.execute("SELECT set_config('farm.actor_id',%s,true)", (str(tx.actor),))
+        # 电脑上的成员影子账号显示同一个名字（只改影子账号，须在上面改名之后）
+        sync_shadow_name(tx, target)
         return {"user_id": target, "display_name": body.display_name, "phone": mask(phone),
                 "phone_verified": True, "claimed_user_id": target}
     # 新号码，或已把无历史的预建空壳合并到本人：写本人手机号与姓名
@@ -204,5 +269,6 @@ def bind(tx, binding, body, *, now=None):
         WHERE user_id=%s RETURNING user_id,display_name,phone,version""",
         (phone, now, body.display_name, tx.actor),
     )
+    sync_shadow_name(tx, tx.actor)
     return {"user_id": user["user_id"], "display_name": user["display_name"], "phone": mask(user["phone"]),
             "phone_verified": True}
