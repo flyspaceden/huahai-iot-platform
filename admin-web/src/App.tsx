@@ -17,6 +17,8 @@ import { AdminRoleContext, ActionAvailabilityContext, MutationPanel, RelationCon
 import { AdvicePage, CorrectionPage, InspectionPage, IngressPage, ProtocolPage } from './GovernancePages'
 import { AuditPage, HealthPage, RecoveryPage } from './system/SystemPages'
 import PhoneLogin from './PhoneLogin'
+import QrLogin from './QrLogin'
+import { httpQrClient, createDemoQrClient } from './api/qrLogin'
 import PasswordInput from './PasswordInput'
 import AdminTopbar from './AdminTopbar'
 import { accessibleCompanyIds, companyPages, isPlatformAdmin, rememberCompanyNames, resetCompanyNames, soleCompanyOf, topbarContextName, useCompanyNames, useCurrentCompanyId } from './companyContext'
@@ -274,7 +276,9 @@ function BrandMark() {
 }
 
 function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
-  const [phoneMode, setPhoneMode] = useState(adminApi.mode === 'api')
+  // 在线模式默认微信扫码；演示模式默认仍是演示账号密码（扫码页同样可进，用假数据）
+  const [mode, setMode] = useState<'qr' | 'sms' | 'password'>(adminApi.mode === 'api' ? 'qr' : 'password')
+  const qrClient = useMemo(() => adminApi.mode === 'api' ? httpQrClient : createDemoQrClient(), [])
   // 只有密码一步；服务端仍要求身份验证器（开关打开的环境）时才出现验证码一步，不再提供恢复码入口
   const [phase, setPhase] = useState<'password' | 'mfa'>('password')
   const [loginName, setLoginName] = useState(adminApi.mode === 'demo' ? 'reviewer' : '')
@@ -298,7 +302,8 @@ function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
       setError(invalid ? (phase === 'password' ? '账号或密码不正确' : '验证码不正确，请重试') : errorText(reason, '登录没有成功，请检查后重试'))
     }
   }
-  if (phoneMode) return <PhoneLogin onDone={onDone} onPassword={() => setPhoneMode(false)} />
+  if (mode === 'qr') return <QrLogin client={qrClient} onDone={onDone} onSms={adminApi.mode === 'api' ? () => setMode('sms') : undefined} onPassword={() => setMode('password')} />
+  if (mode === 'sms') return <PhoneLogin onDone={onDone} onPassword={() => setMode('password')} onQr={() => setMode('qr')} />
   return <main className="login-page admin-app"><section className="login-panel" aria-labelledby="login-title">
     <div className="login-brand"><BrandMark /><div><b>华海AI农业物联网</b><span>管理后台</span></div></div>
     <h1 id="login-title">{phase === 'password' ? '登录管理后台' : '验证身份'}</h1>
@@ -314,7 +319,7 @@ function Login({ onDone }: { onDone: (user: AuthenticatedUser) => void }) {
       {error && <p className="form-error" role="alert">{error}</p>}
       <Button variant="primary" type="submit" block>{phase === 'password' ? '登录并进入' : '验证并进入'}</Button>
     </form>
-    {adminApi.mode === 'api' && <Button variant="text" className="login-switch" onClick={() => setPhoneMode(true)}>短信验证码登录</Button>}
+    <div className="qr-login__switch"><Button variant="text" onClick={() => setMode('qr')}>微信扫码登录</Button>{adminApi.mode === 'api' && <Button variant="text" onClick={() => setMode('sms')}>短信验证码登录</Button>}</div>
   </section></main>
 }
 

@@ -12,7 +12,7 @@ type Result = { status: string; user?: ApiUser; challenge_id?: string; invitatio
 /** 服务端仍要求身份验证器（开关打开的环境）：短信页不再提供该步骤，请改用账号密码登录。 */
 const NEEDS_PASSWORD = '暂时不能用短信登录这个账号，请改用账号密码登录。'
 
-export default function PhoneLogin({ onDone, onPassword }: { onDone: (u: AuthenticatedUser) => void; onPassword: () => void }) {
+export default function PhoneLogin({ onDone, onPassword, onQr }: { onDone: (u: AuthenticatedUser) => void; onPassword: () => void; onQr?: () => void }) {
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
   const [challenge, setChallenge] = useState('')
@@ -60,6 +60,6 @@ export default function PhoneLogin({ onDone, onPassword }: { onDone: (u: Authent
     </form>}
     {notice && phase === 'sms' && <p role="status">{notice}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
-    <Button variant="text" className="login-switch" disabled={busy} onClick={onPassword}>账号密码登录</Button>
+    <div className="qr-login__switch">{onQr && <Button variant="text" disabled={busy} onClick={onQr}>微信扫码登录</Button>}<Button variant="text" disabled={busy} onClick={onPassword}>账号密码登录</Button></div>
   </section></main>
 }

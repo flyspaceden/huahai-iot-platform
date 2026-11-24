@@ -602,9 +602,9 @@ describe('API 快照刷新', () => {
     render(<App />)
     await screen.findByRole('heading', { name: '已登录，正在更新管理数据' })
     fireEvent.click(screen.getByRole('button', { name: '退出' }))
-    await screen.findByRole('heading', { name: '进入你的基地工作区' })
+    await screen.findByRole('heading', { name: '微信扫码登录' })
     await act(async () => { finish(snapshot('旧资料')); await Promise.resolve() })
-    expect(screen.getByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '微信扫码登录' })).toBeInTheDocument()
     expect(screen.queryByText('旧资料')).not.toBeInTheDocument()
   })
 
@@ -878,7 +878,7 @@ describe('API 快照刷新', () => {
       vi.advanceTimersByTime(30_000)
       await Promise.resolve()
     })
-    expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '微信扫码登录' })).toBeInTheDocument()
     expect(screen.queryByText('管理数据暂不可用')).not.toBeInTheDocument()
     expect(adminApi.clearLocalSession).toHaveBeenCalled()
   })
@@ -901,12 +901,12 @@ describe('API 快照刷新', () => {
     const refreshes = adminApi.getSnapshot.mock.calls.length
     await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
     await waitFor(() => expect(adminApi.getSnapshot.mock.calls.length).toBeGreaterThan(refreshes))
-    expect(screen.queryByRole('heading', { name: '进入你的基地工作区' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '微信扫码登录' })).not.toBeInTheDocument()
     // 会话之后因其他原因失效：下一次请求 401 → 回到登录页，不弹一串错误
     adminApi.getSnapshot.mockRejectedValue(Object.assign(new Error('会话已失效'), { reasonCode: 'AUTH_SESSION_REVOKED' }))
     await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
-    expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
-    expect(screen.queryAllByRole('alert').filter(item => item.textContent?.trim())).toEqual([])
+    expect(await screen.findByRole('heading', { name: '微信扫码登录' })).toBeInTheDocument()
+    expect(screen.queryAllByRole('alert').filter(item => item.textContent?.trim() && !item.closest('.qr-login'))).toEqual([])
     expect(screen.queryByText('管理数据暂不可用')).not.toBeInTheDocument()
   })
 
@@ -967,7 +967,7 @@ describe('API 快照刷新', () => {
     fireEvent.change(screen.getByLabelText('超级管理员姓名'), { target: { value: '王' } })
     fireEvent.change(screen.getByLabelText('超级管理员手机号'), { target: { value: '13900000000' } })
     fireEvent.click(screen.getByRole('button', { name: '开通' }))
-    expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '微信扫码登录' })).toBeInTheDocument()
     expect(screen.queryByText(/AUTH_SESSION_REVOKED/)).not.toBeInTheDocument()
   })
 
@@ -988,7 +988,7 @@ describe('API 快照刷新', () => {
     fireEvent.change(screen.getByLabelText('再次输入新密码'), { target: { value: 'Huahai-Admin-2026!' } })
     fireEvent.click(within(passwordDialog).getByRole('button', { name: '修改密码' }))
     await waitFor(() => expect(adminApi.changePassword).toHaveBeenCalledWith({ currentPassword: '123456Huahai!', newPassword: 'Huahai-Admin-2026!' }))
-    expect(await screen.findByRole('heading', { name: '进入你的基地工作区' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '微信扫码登录' })).toBeInTheDocument()
   })
   it('其他标签更换身份时先清空旧基地再恢复新会话', async () => {
     let receive: ((event: {data:unknown}) => void)|null = null
