@@ -46,7 +46,7 @@ it('全公司范围时自动带上审计说明，不用用户填写', async () =
   const list = await screen.findByRole('region', { name: '公司成员' })
   fireEvent.click(within(list).getByRole('button', { name: '改职责和塘' }))
   await waitFor(() => expect(screen.getByLabelText('1号塘')).toBeChecked())
-  fireEvent.change(screen.getByLabelText('职责'), { target: { value: 'MANAGER' } })
+  fireEvent.click(within(screen.getByRole('radiogroup', { name: '职责' })).getByRole('radio', { name: '场长' }))
   fireEvent.click(screen.getByLabelText('全公司所有塘'))
   fireEvent.click(screen.getByRole('button', { name: '保存' }))
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已保存：张三'))

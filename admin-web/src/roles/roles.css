@@ -1,0 +1,648 @@
+/*
+ * 职责设置 / 个人调整 / 职责卡片（视觉稿方向 A：浅色、点阵底、类别卡片 + 进度环、开关、多给 / 收回高亮）。
+ * 只用 tokens.css 的颜色与 --sp-* 间距；动效 ≤200ms，系统“减少动态效果”时关闭。
+ * 原生 button 用 button.xxx（0,1,1）：styles.css 在 ≤760 有 :where(.app-shell…) button:not(.row-link){min-height:48px}。
+ */
+
+/* ———————— 页面 ———————— */
+.roles-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-20);
+  max-width: 1376px;
+  margin: 0 auto;
+  min-width: 0;
+  padding: var(--sp-4);
+  border-radius: var(--r-14);
+  background-color: var(--bg);
+  background-image: radial-gradient(var(--dot-grid) 1px, transparent 1px);
+  background-size: 22px 22px;
+  color: var(--ink);
+}
+
+.roles-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-20);
+  min-width: 0;
+}
+
+.roles-main {
+  display: flex;
+  flex: 999 1 560px;
+  flex-direction: column;
+  gap: var(--sp-16);
+  min-width: 0;
+}
+
+.roles-muted { color: var(--muted); font-size: var(--fs-13); }
+.roles-error { margin: 0; color: var(--crit-ink); font-size: var(--fs-13); }
+
+.roles-notice {
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-10);
+  background: var(--ok-weak);
+  color: var(--ok-ink);
+  font-size: var(--fs-14);
+}
+
+.roles-locked {
+  margin: 0;
+  padding: var(--sp-12) var(--sp-16);
+  border: 1px dashed var(--accent);
+  border-radius: var(--r-10);
+  background: var(--accent-weak);
+  color: var(--accent-strong);
+  font-size: var(--fs-14);
+}
+
+/* 文字按钮（全开 / 全关、恢复按职责） */
+button.roles-link {
+  flex: 0 0 auto;
+  min-height: 0;
+  margin: 0;
+  padding: var(--sp-4);
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--accent-strong);
+  font-size: var(--fs-12);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+button.roles-link:disabled {
+  color: var(--muted);
+  text-decoration: none;
+  cursor: not-allowed;
+}
+
+/* ———————— 左侧选择栏（职责 / 类别） ———————— */
+.roles-nav {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-width: 300px;
+  min-width: 0;
+  padding: var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-14);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.roles-nav__title {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-8);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  letter-spacing: .04em;
+}
+
+button.roles-nav__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--sp-12);
+  width: 100%;
+  min-height: 56px;
+  margin: 0;
+  padding: var(--sp-8);
+  border: 1px solid transparent;
+  border-radius: var(--r-10);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+
+button.roles-nav__item--compact { min-height: 44px; }
+button.roles-nav__item:hover { background: var(--row-hover); }
+
+button.roles-nav__item.is-active {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+
+.roles-nav__icon,
+.roles-icon-tile {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-10);
+  background: var(--accent-weak);
+  color: var(--accent-strong);
+}
+
+.roles-nav__icon {
+  border: 1px solid var(--line);
+  background: var(--surface-sunken);
+}
+
+.roles-icon-tile--lg { width: 40px; height: 40px; }
+.roles-nav__glyph { display: inline-flex; flex: 0 0 auto; color: var(--accent-strong); }
+
+.roles-nav__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: calc(var(--sp-4) / 2);
+  min-width: 0;
+}
+
+.roles-nav__name {
+  overflow: hidden;
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.roles-nav__item.is-active .roles-nav__name { color: var(--accent-strong); }
+
+.roles-nav__who {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.roles-nav__count {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.roles-nav__dot {
+  position: absolute;
+  top: var(--sp-8);
+  right: var(--sp-8);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+/* ———————— 职责概况 ———————— */
+.roles-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-20);
+  padding: var(--sp-20) var(--sp-24);
+  border: 1px solid var(--line);
+  border-radius: var(--r-14);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.roles-hero__text {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.roles-hero__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-4) var(--sp-12);
+}
+
+.roles-hero__title h2 { margin: 0; font-size: var(--fs-20); font-weight: var(--fw-bold); }
+.roles-hero__count { color: var(--muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.roles-hero__who { margin: 0; color: var(--muted); font-size: var(--fs-14); overflow-wrap: anywhere; }
+
+/* ———————— 类别卡片 ———————— */
+.roles-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: var(--sp-16);
+  min-width: 0;
+}
+
+.roles-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  min-width: 0;
+  padding: var(--sp-16);
+  border: 1px solid var(--line);
+  border-radius: var(--r-14);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.roles-card__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  padding-bottom: var(--sp-4);
+}
+
+.roles-card__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-16);
+  font-weight: var(--fw-semibold);
+}
+
+.roles-card__rows {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--sp-4) / 2);
+}
+
+/* 一行权限：标签 + 开关；多给（强调色）/ 收回（警示色）整行浅底 */
+.ds-switch-field.roles-row {
+  padding: 0 var(--sp-8);
+  border-radius: var(--r-6);
+  transition: background-color .15s ease;
+}
+
+.ds-switch-field.roles-row .ds-label { font-weight: var(--fw-regular); }
+.ds-switch-field.roles-row.is-added { background: var(--accent-weak); }
+.ds-switch-field.roles-row.is-removed { background: var(--warn-weak); }
+button.ds-switch.is-changed { box-shadow: 0 0 0 4px var(--accent-glow); }
+.roles-row.is-removed button.ds-switch.is-changed { box-shadow: 0 0 0 4px var(--warn-weak); }
+
+.roles-tag {
+  flex: 0 0 auto;
+  padding: 0 var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+/* ———————— 按类别看：矩阵 ———————— */
+.roles-matrix {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-14);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.roles-matrix__scroll {
+  overflow-x: auto;
+  border-radius: var(--r-14);
+}
+
+.roles-matrix__grid { min-width: 820px; }
+
+.roles-matrix__row {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.6fr) repeat(7, minmax(80px, 1fr));
+  align-items: center;
+  padding: var(--sp-4) var(--sp-20);
+  border-bottom: 1px solid var(--line);
+}
+
+.roles-matrix__row:last-child { border-bottom: 0; }
+.roles-matrix__row--head { align-items: end; padding-top: var(--sp-20); padding-bottom: var(--sp-12); }
+
+.roles-matrix__corner {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  min-width: 0;
+}
+
+.roles-matrix__corner h2 { margin: 0; font-size: var(--fs-20); font-weight: var(--fw-bold); overflow-wrap: anywhere; }
+
+.roles-matrix__role {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  text-align: center;
+}
+
+.roles-matrix__role-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-10);
+  background: var(--surface-sunken);
+  color: var(--accent-strong);
+}
+
+.roles-matrix__role-name { font-size: var(--fs-12); font-weight: var(--fw-semibold); line-height: 1.3; }
+.roles-matrix__role-count { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+.roles-matrix__label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-8);
+  min-width: 0;
+  font-size: var(--fs-14);
+  overflow-wrap: anywhere;
+}
+
+.roles-matrix__cell { display: flex; justify-content: center; }
+
+button.roles-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-10);
+  background: transparent;
+  cursor: pointer;
+}
+
+button.roles-dot:hover:not(:disabled) { background: var(--row-hover); }
+button.roles-dot:disabled { cursor: not-allowed; opacity: .5; }
+
+.roles-dot__mark {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--line-strong);
+  border-radius: 50%;
+  color: transparent;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+
+.roles-dot.is-on .roles-dot__mark { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.roles-dot.is-changed.is-on .roles-dot__mark { box-shadow: 0 0 0 5px var(--accent-glow); }
+.roles-dot.is-changed:not(.is-on) .roles-dot__mark { border-color: var(--warn); box-shadow: 0 0 0 5px var(--warn-weak); }
+
+/* ———————— 底部改动摘要 ———————— */
+.roles-changes {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-12) var(--sp-16);
+  padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--line);
+  border-radius: var(--r-14);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.roles-changes__text {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.roles-changes__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-8);
+  margin: 0;
+  font-size: var(--fs-14);
+}
+
+.roles-changes__impact { color: var(--muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+
+.roles-changes__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+
+.roles-chip,
+.roles-badge {
+  max-width: 100%;
+  padding: calc(var(--sp-4) / 2) var(--sp-8);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+
+.roles-chip--add { background: var(--accent-weak); color: var(--accent-strong); }
+.roles-chip--remove { background: var(--warn-weak); color: var(--warn-ink); }
+.roles-badge { flex: 0 0 auto; font-size: var(--fs-12); font-weight: var(--fw-semibold); white-space: nowrap; }
+.roles-badge--add { background: var(--accent-strong); color: var(--on-accent); }
+.roles-badge--remove { background: var(--warn-ink); color: var(--on-accent); }
+
+/* ———————— 个人调整抽屉 ———————— */
+.roles-adjust .ds-overlay__foot { align-items: center; }
+
+.roles-adjust__summary {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin-right: auto;
+  font-size: var(--fs-14);
+  overflow-wrap: anywhere;
+}
+
+.roles-adjust__who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  margin-bottom: var(--sp-12);
+}
+
+.roles-adjust__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-8) var(--sp-12);
+  margin-bottom: var(--sp-16);
+}
+
+.roles-adjust__search { flex: 1 1 200px; }
+
+.roles-adjust__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+}
+
+.roles-adjust__group {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--sp-4) / 2);
+}
+
+.roles-adjust__group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: 0 0 var(--sp-4);
+  color: var(--muted);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-semibold);
+}
+
+.roles-adjust__group-title svg { color: var(--accent-strong); }
+.roles-follow { font-size: var(--fs-12); white-space: nowrap; }
+
+/* ———————— 职责卡片单选（人员页改职责、通过申请） ———————— */
+.role-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.role-picker__label { font-size: var(--fs-14); font-weight: var(--fw-medium); }
+
+.role-picker__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+  gap: var(--sp-8);
+}
+
+button.role-card {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--sp-8);
+  min-width: 0;
+  min-height: 56px;
+  margin: 0;
+  padding: var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-10);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+
+button.role-card:hover:not(:disabled) { border-color: var(--line-strong); }
+
+button.role-card.is-active {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+button.role-card:disabled { cursor: not-allowed; opacity: .6; }
+button.role-card.is-active:disabled { opacity: 1; }
+
+.role-card__icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-10);
+  background: var(--surface-sunken);
+  color: var(--accent-strong);
+}
+
+.role-card.is-active .role-card__icon { background: var(--surface); }
+
+.role-card__text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--sp-4) / 2);
+  min-width: 0;
+}
+
+.role-card__name { font-size: var(--fs-14); font-weight: var(--fw-semibold); }
+
+.role-card__who {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.role-picker__summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-10);
+  background: var(--surface-sunken);
+  font-size: var(--fs-13);
+}
+
+.role-picker__summary p {
+  display: flex;
+  gap: var(--sp-8);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.role-picker__key { flex: 0 0 auto; color: var(--muted); }
+.role-picker__mark { flex: 0 0 auto; font-weight: var(--fw-bold); }
+.role-picker__mark--can { color: var(--ok-ink); }
+.role-picker__mark--cannot { color: var(--crit-ink); }
+
+/* ———————— 窄屏 ———————— */
+@media (max-width: 1100px) {
+  .roles-nav {
+    flex: 1 1 100%;
+    flex-direction: row;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .roles-nav__title { display: none; }
+
+  button.roles-nav__item {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: 220px;
+  }
+}
+
+@media (max-width: 640px) {
+  .roles-page { padding: 0; }
+  .roles-hero { padding: var(--sp-16); }
+  .roles-nav__who { display: none; }
+  .roles-changes__actions { width: 100%; }
+  .roles-changes__actions > * { flex: 1 1 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.roles-nav__item,
+  .ds-switch-field.roles-row,
+  .roles-dot__mark,
+  button.role-card {
+    transition: none;
+  }
+}
+
+.role-picker__hint { margin: 0; color: var(--muted); font-size: var(--fs-13); }

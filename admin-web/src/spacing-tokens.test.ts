@@ -8,7 +8,7 @@ const adminCss = [
   'asset-workspace.css', 'station-location.css', 'station-scope.css', 'sensor-configuration.css', 'sensor-onboarding.css', 'sensor-inventory.css', 'gateway-onboarding.css',
   'governance.css', 'TelemetryExplorer.css', 'quality-reports.css', 'batch-trace-detail.css',
   'permission-workspace.css', 'people-management.css', 'user-management.css', 'org-access.css', 'identifier.css', 'demo-capabilities.css',
-  'farm-workspace.css', 'farm-files.css', 'mutation-panel.css', 'pondBoard/pondBoard.css', 'alerts/alerts.css',
+  'farm-workspace.css', 'farm-files.css', 'mutation-panel.css', 'pondBoard/pondBoard.css', 'alerts/alerts.css', 'roles/roles.css',
 ]
 
 function offScale(css: string) {

@@ -1,24 +1,31 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Button, Checkbox, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, TextField, Toolbar, Truncate } from '../design'
+import PermissionAdjustDrawer, { type AdjustTarget } from '../roles/PermissionAdjustDrawer'
+import RolePicker from '../roles/RolePicker'
+import { isRoleCode, useRoleCatalog, type RoleCode } from '../roles/roles.api'
 import { plainError } from '../pondBoard/api'
 import '../board.css'
 import '../pondBoard/pondBoard.css'
 import { shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import './peopleBoard.css'
-import { identityLabels, peopleApi, possibleDuplicates, roleLabels, type JoinRequest, type Member, type Role } from './api'
+import { identityLabels, peopleApi, possibleDuplicates, roleLabel, type JoinRequest, type Member } from './api'
 
 type Editing = { kind: 'approve'; request: JoinRequest } | { kind: 'reject'; request: JoinRequest } | { kind: 'configure'; member: Member } | null
 
 const nameOf = (m: { applicant_name?: string | null; display_name?: string | null }) => m.applicant_name || m.display_name || '未填姓名'
 
-export default function PeopleWorkspace({ local = false }: { local?: boolean }) {
+/** platformAdmin：平台超级管理员（进入公司后同公司超级管理员一样可做“个人调整”）。 */
+export default function PeopleWorkspace({ local = false, platformAdmin = false }: { local?: boolean; platformAdmin?: boolean }) {
   const { client, companies, org, bootstrap, error, setError, choose, permissions } = useFarmCompany(local)
+  const roleCatalog = useRoleCatalog(client)
+  const [adjusting, setAdjusting] = useState<AdjustTarget | null>(null)
   const [members, setMembers] = useState<Member[] | null>(null)
   const [requests, setRequests] = useState<JoinRequest[]>([])
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<Editing>(null)
-  const [role, setRole] = useState<Role>('FARMER')
+  // '' = 还没选（原职责是公司超级管理员时，改成别的职责前保持不选）
+  const [role, setRole] = useState<RoleCode | ''>('FARMER')
   const [units, setUnits] = useState<string[] | 'ALL'>([])
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
@@ -27,6 +34,8 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
 
   const canReview = permissions.has('members.join_review')
   const canManage = permissions.has('members.update')
+  // 个人调整：只有公司超级管理员和进入公司的平台超级管理员
+  const canAdjust = platformAdmin || Boolean(bootstrap?.member.is_company_permission_owner) || bootstrap?.member.role_code === 'COMPANY_ADMIN'
   const ponds = (bootstrap?.units ?? []).filter(u => u.status !== 'INACTIVE')
 
   const load = useCallback(async () => {
@@ -46,7 +55,7 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
 
   async function openConfigure(member: Member) {
     setFormError('')
-    setRole(member.role_code)
+    setRole(member.role_code === 'PHOTO_MANAGER' ? 'FARMER' : isRoleCode(member.role_code) ? member.role_code : '')
     setUnits(member.scope_mode === 'ALL_COMPANY' ? 'ALL' : [])
     setEditing({ kind: 'configure', member })
     if (member.scope_mode === 'SCOPED') {
@@ -91,6 +100,7 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
       void act(() => peopleApi.reject(client, org, editing.request, reason.trim()), `已处理：${nameOf(editing.request)} 暂不通过`)
       return
     }
+    if (!role) { setFormError('请选一个职责'); return }
     if (units !== 'ALL' && !units.length) { setFormError('请至少选一口塘，或选择“全公司”'); return }
     if (editing.kind === 'approve') {
       void act(() => peopleApi.approve(client, org, editing.request, role, units), `已通过：${nameOf(editing.request)}`)
@@ -154,25 +164,30 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
           <ul className="board-list">
             {shown.map(m => {
               const same = duplicates.get(m.membership_id)
+              const superAdmin = m.is_company_permission_owner || m.role_code === 'COMPANY_ADMIN'
               const scope = m.scope_mode === 'ALL_COMPANY' ? '全公司' : `${m.farm_access_summary?.active_scope_count ?? 0} 处范围`
               return (
                 <li key={m.membership_id} className="board-row" data-tone={m.status === 'ACTIVE' ? undefined : 'neutral'}>
                   <div className="board-row__main">
-                    <span className="board-row__title"><Truncate text={nameOf(m)} />{m.is_company_permission_owner && <Pill tone="info" dot={false}>公司负责人</Pill>}</span>
+                    <span className="board-row__title"><Truncate text={nameOf(m)} /></span>
                     <p className="board-row__meta">{m.contact_phone || '未留手机号'} · {identityLabels[m.identity_kind] ?? '其他方式'}登录</p>
                     {same && <p className="people-same">可能和 {same.map(nameOf).join('、')} 是同一个人</p>}
                   </div>
                   <div className="board-row__tags">
                     {m.status !== 'ACTIVE' && <Pill tone="crit">已停用</Pill>}
                     <Pill dot={false}>{scope}</Pill>
-                    <Pill dot={false}>{roleLabels[m.role_code] ?? m.role_code}</Pill>
+                    <Pill tone={m.is_company_permission_owner ? 'info' : 'neutral'} dot={false}>{m.is_company_permission_owner ? roleLabel('COMPANY_ADMIN') : roleLabel(m.role_code)}{!superAdmin && m.adjusted_count ? ` · 已调整 ${m.adjusted_count} 项` : ''}</Pill>
                   </div>
-                  {canManage ? (
+                  {canManage || canAdjust ? (
                     <div className="board-row__actions">
-                      {m.status === 'ACTIVE' && <Button size="sm" onClick={() => void openConfigure(m)}>改职责和塘</Button>}
-                      {m.status === 'ACTIVE'
+                      {/* 公司超级管理员在“公司”页管理：这里不改职责和塘、不做个人调整 */}
+                      {canManage && m.status === 'ACTIVE' && !superAdmin && <Button size="sm" onClick={() => void openConfigure(m)}>改职责和塘</Button>}
+                      {canAdjust && m.status === 'ACTIVE' && !superAdmin && (
+                        <Button size="sm" onClick={() => setAdjusting({ membership_id: m.membership_id, name: nameOf(m), role_code: m.role_code, scope })}>个人调整</Button>
+                      )}
+                      {canManage && (m.status === 'ACTIVE'
                         ? <Button size="sm" disabled={busy} onClick={() => void act(() => peopleApi.setStatus(client, org, m, 'SUSPENDED'), `已停用：${nameOf(m)}`)}>停用</Button>
-                        : <Button size="sm" disabled={busy} onClick={() => void act(() => peopleApi.setStatus(client, org, m, 'ACTIVE'), `已恢复：${nameOf(m)}`)}>恢复</Button>}
+                        : <Button size="sm" disabled={busy} onClick={() => void act(() => peopleApi.setStatus(client, org, m, 'ACTIVE'), `已恢复：${nameOf(m)}`)}>恢复</Button>)}
                     </div>
                   ) : <span />}
                 </li>
@@ -182,6 +197,9 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
         </section>
       )}
       {org && !members && !error && <Loading label="正在读取人员…" />}
+
+      <PermissionAdjustDrawer open={Boolean(adjusting)} member={adjusting} client={client} org={org} onClose={() => setAdjusting(null)}
+        onSaved={message => { setNotice(message); void load() }} />
 
       <Dialog open={Boolean(editing)} onClose={closeEditing} title={title} size={editing && editing.kind !== 'reject' ? 'md' : 'sm'} closeOnScrim={!busy}
         footer={<>
@@ -194,8 +212,7 @@ export default function PeopleWorkspace({ local = false }: { local?: boolean }) 
               <TextField label="不通过的原因" value={reason} maxLength={2000} onChange={e => setReason(e.target.value)} placeholder="例如：不是本公司员工" />
             ) : (
               <>
-                <Select label="职责" value={role} onChange={e => setRole(e.target.value as Role)}
-                  options={(Object.keys(roleLabels) as Role[]).map(r => ({ value: r, label: roleLabels[r] }))} />
+                <RolePicker value={role} onChange={setRole} catalog={roleCatalog.catalog} roles={roleCatalog.roles} disabled={busy} />
                 <fieldset className="board-choices">
                   <legend>管理哪些塘</legend>
                   <Checkbox label="全公司所有塘" checked={units === 'ALL'} onChange={e => setUnits(e.target.checked ? 'ALL' : [])} />

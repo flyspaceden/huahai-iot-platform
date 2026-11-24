@@ -388,6 +388,17 @@
     await tryOpen(out, '通过申请对话框', '通过', main)
     await tryOpen(out, '不通过对话框', '不通过', main)
     await tryOpen(out, '改职责和塘对话框', '改职责和塘', main, 1000)
+    // 个人调整抽屉：初始 → 打开一项（多给高亮 + 底部摘要）→ 进阶 / 运维
+    const adjust = await waitFor(() => find('个人调整', main), 2500)
+    if (adjust) {
+      adjust.click(); await sleep(900)
+      const d = overlay()
+      out.push(audit('个人调整抽屉'))
+      const off = d && [...d.querySelectorAll('button[role=switch][aria-checked=false]:not(:disabled)')].find(visibleEl)
+      if (off) { off.click(); await sleep(250); out.push(audit('个人调整：多给一项')) }
+      for (const tier of ['进阶', '运维']) { const t = d && find(tier, d, '[role=radio]'); if (t) { t.click(); await sleep(250); out.push(audit('个人调整：' + tier)) } }
+      await closeOverlay()
+    } else out.push({ label: '个人调整（找不到入口）', n: 1 })
     await click('停用', main, 900); out.push(audit('停用后提示'))
     await shell(out)
     return out
@@ -461,6 +472,26 @@
     const org = selectByLabel('权限所属公司'); if (org && await pickOption(org, 1, 900)) out.push(audit('后台账号-已选公司'))
     if (find('查看功能权限')) await tryOpen(out, '功能权限对话框', '查看功能权限', document, 900)
     if (find('公司最高负责人')) { await click('公司最高负责人', document, 600); out.push(audit('公司最高负责人')) }
+    await shell(out)
+    return out
+  }
+
+  // 职责设置：按职责看（日常 / 进阶 / 运维、改动摘要、公司超级管理员只读）→ 按类别看（矩阵、改动摘要）
+  states.roles = async () => {
+    const out = []
+    await waitFor(() => find('养殖员'), 5000)
+    out.push(audit('按职责看'))
+    const on = [...document.querySelectorAll('main button[role=switch][aria-checked=false]:not(:disabled)')].find(visibleEl)
+    if (on) { on.click(); await sleep(450); out.push(audit('按职责看：有改动')) }
+    for (const tier of ['进阶', '运维']) { const t = find(tier, document, '[role=radio]'); if (t) { t.click(); await sleep(250); out.push(audit('按职责看：' + tier)) } }
+    if (find('公司超级管理员')) { await click('公司超级管理员', document, 300); out.push(audit('公司超级管理员只读')) }
+    const view = find('按类别看', document, '[role=radio]')
+    if (view) {
+      view.click(); await sleep(400); out.push(audit('按类别看'))
+      const cell = [...document.querySelectorAll('main button.roles-dot:not(:disabled)')].find(visibleEl)
+      if (cell) { cell.click(); await sleep(300); out.push(audit('按类别看：有改动')) }
+      if (find('设备运维')) { await click('设备运维', document, 300); out.push(audit('按类别看：设备运维')) }
+    } else out.push({ label: '按类别看（找不到切换）', n: 1 })
     await shell(out)
     return out
   }

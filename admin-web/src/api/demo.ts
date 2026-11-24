@@ -90,6 +90,8 @@ const clone = <T,>(data: T): T => structuredClone(data)
 
 const demoUsers = {
   reviewer: { displayName: '陈审核', roles: ['REVIEWER', 'AUDITOR'] },
+  // 平台超级管理员：演示“职责设置”（职责数据见 roles/roles.api.ts 的演示实现）
+  platform: { displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] },
   controller: { displayName: '周控制', roles: ['CONTROL_OPERATOR'] },
 } as const
 
@@ -153,7 +155,7 @@ export const demoAdapter: AdminAdapter = {
   async readPage<T = unknown>(_path: string): Promise<{data: T; nextCursor: string | null}> {
     throw new Error('DEMO_READ_UNAVAILABLE')
   },
-  async mutate<T = unknown>(path: string, method: 'POST' | 'PATCH', payload: Record<string, unknown>, options: { idempotencyKey?: string } = {}): Promise<T> {
+  async mutate<T = unknown>(path: string, method: 'POST' | 'PATCH' | 'PUT', payload: Record<string, unknown>, options: { idempotencyKey?: string } = {}): Promise<T> {
     // 开通公司 / 添加超级管理员 / 设置登录密码：只在本页内存里演示，同一操作编号重放第一次结果
     if (method === 'POST' && ['/organizations/open', '/auth/password/set'].includes(path) || method === 'POST' && /^\/organizations\/[^/]+\/super-admins$/.test(path)) {
       const key = `${path}|${options.idempotencyKey ?? ''}`

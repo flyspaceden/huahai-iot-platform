@@ -240,5 +240,5 @@ export interface AdminAdapter {
   clearLocalSession(): void
   read<T = unknown>(path: string, signal?: AbortSignal): Promise<T>
   readPage<T = unknown>(path: string, signal?: AbortSignal): Promise<{data: T; nextCursor: string | null}>
-  mutate<T = unknown>(path: string, method: 'POST' | 'PATCH', payload: Record<string, unknown>, options?: { version?: number; idempotencyKey?: string }): Promise<T>
+  mutate<T = unknown>(path: string, method: 'POST' | 'PATCH' | 'PUT', payload: Record<string, unknown>, options?: { version?: number; idempotencyKey?: string }): Promise<T>
 }

@@ -1,8 +1,10 @@
 import type { FarmClient } from '../api/farm'
 import { submit } from '../pondBoard/api'
+import type { RoleCode } from '../roles/roles.api'
 
-export type Role = 'FARMER' | 'MANAGER' | 'PHOTO_MANAGER' | 'COMPANY_ADMIN'
-export const roleLabels: Record<Role, string> = { FARMER: '养殖员', MANAGER: '基地主管', PHOTO_MANAGER: '照片管理员', COMPANY_ADMIN: '公司管理员' }
+/** 7 个职责；PHOTO_MANAGER 只出现在旧数据里（显示为养殖员，不再可选）。 */
+export type Role = RoleCode | 'PHOTO_MANAGER'
+export { roleLabel } from '../roles/roles.api'
 export const identityLabels: Record<string, string> = { APP_SEPARATE: '微信小程序', IAM_SEPARATE: '电脑后台账号' }
 
 export interface Member {
@@ -10,6 +12,8 @@ export interface Member {
   role_code: Role; status: 'ACTIVE' | 'SUSPENDED' | 'LEFT'; scope_mode: 'SCOPED' | 'ALL_COMPANY'; version: number
   identity_kind: string; admin_user_id: string | null; is_company_permission_owner: boolean
   farm_access_summary?: { active_scope_count?: number; state?: string }
+  /** 个人调整的项数（Task 4 接口提供后显示为“养殖员 · 已调整 N 项”；没有该字段时不显示）。 */
+  adjusted_count?: number
 }
 export interface JoinRequest {
   request_id: string; user_id: string; display_name?: string | null; applicant_name: string | null; contact_phone: string | null; note: string | null
