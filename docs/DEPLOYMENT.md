@@ -584,6 +584,46 @@ WHERE p.oid = to_regprocedure('farm.device_probe_last_data(uuid[])');
 `sql/baseline/next/rollback/009_farm_device_probe_last_data_down.sql`（只删这个函数）。**绝不能先跑 down**：
 新代码还在跑时删掉函数，设备中心接口会报错，进程重启后也起不来。只回退代码时不需要回退数据库。
 
+### 10.6.1 本次发布的整条迁移顺序（生产现状 001–005 → 022）
+
+**生产库现状：`sql/baseline/next/` 只执行到 005**（§10.4）。§10.5、§10.6 的 006–009 和用户系统简化六期的 010–022 都还没上生产。
+本次发布**只切一次代码**，006→022 按编号依次执行；§10.5–§10.12 各节说的“切代码”在本次发布里都是同一次切换。
+各节写的“旧代码兼容”：006–011 是拿现行生产 release 核对的（010–012 用 23f8fd8 实测）；012 之后都是拿上一期代码在本机核对的，
+**没有拿现行生产 release 核对过**。所以分两段执行：
+
+| 段 | 迁移 | 什么时候执行 | 依据 |
+|---|---|---|---|
+| A（可提前） | 006 → 007 → 008 → 009 → 010 → 011 | 切代码前任意时间；执行后旧代码照常跑 | §10.5、§10.6、§10.7.2：现行 release 与 006–011 兼容 |
+| B（维护窗口，连着做） | 012 → 013 → 014 → 015 → 016 → 017 → 018 → 019 → 020 → 021 → 022 → **立即切代码** | 同一个窗口里一口气执行完，紧接着切代码 | 012、019 要“紧挨着切代码”（§10.7.2、§10.10.2）；013 会改职责数据（§10.8.1）；新代码依赖其中每一个迁移 |
+
+- **A 段之前**：按第 11 节做全库逻辑备份并核对 SHA-256；在备份恢复出的临时库上把 006→022 整条试跑一遍（`ON_ERROR_STOP`，每个都要成功）。
+  本机测试库（线上结构基线 + 001–022）上整条执行成功，021 / 022 的回退与重新执行各做过一次（2026-11-24）。
+- **B 段之前（窗口开始前，只读）**：把各节“上线前只读检查”里**看数据、要人过目的部分**先跑完交给用户：10.7.4 全部、10.8.1（现有人员名单——
+  **用户确认要删的人在 013 之前办完**）、10.10.1 的 (c)(d)(e)、10.11.1 的 (c)、10.12.1 的 (c)(d)。
+  **核对“依赖函数在不在”的部分**（10.10.1 (a)、10.11.1 (a)、10.12.1 (a)）要等前面的迁移执行后才会对，放在窗口里、执行对应迁移之前跑。
+- **B 段命令**（以迁移属主身份；每个都带 `lock_timeout=5s`，拿不到锁或 `deadlock detected` 就失败停下，不要排在长事务后面）：
+
+  ```bash
+  for f in 012_farm_phone_claim 013_role_system 014_role_farm 015_role_backend 016_role_settings \
+           017_qr_login 018_member_stop_sessions 019_member_management 020_login_records \
+           021_screen_viewer_role 022_screen_accounts; do
+    PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+  done
+  ```
+
+  中途失败：查清原因后**从失败的那个开始**接着跑（每个都可重复执行），两条例外：**永远不要再执行 005**（§10.4）；**014 执行过之后不要重跑 013**，
+  万一重跑了，再跑一次 014（§10.8.2）。全部执行后依次跑 10.7.2、10.8.2、10.9.2、10.10.2、10.11.2、10.12.2 的执行后核对
+  （10.8.2 写的职责数“7”在 021 之后是 **8**，`role_default_items` 多一行“只看大屏 1”）。
+- **切代码**：API `huahai-iot-admin`（含农事路由，同一进程）与**全部** farm worker（evaluate、notifications、weather、quality-reports、lab-*、pond-map 及全部 `@` 实例）
+  一起切到新 release，admin-web 静态资源同时切；用 `systemctl status` 与 `/proc/<主进程>/cwd` 确认都在新 release。
+  缺 006–009 任何一个，新代码启动即失败（§10.5、§10.6）；010–022 按代码看没有启动核对，缺了是对应功能报错，所以 **B 段全部成功才切**。
+- **Nginx**：§10.5 第 4 步、10.7.3、10.8.3、10.9.3、10.10.3、10.11.3（含要**删除**的行）、10.12.3 一并同步到边缘与中继两台现网 map，
+  与切代码同时 `nginx -t && nginx -s reload`。
+- **小程序**：API 切好之后再发布，发布哪个版本由用户定。
+- **整条回退**：先回代码（API、全部 worker、admin-web，必要时小程序），再按 **022 → 021 → … → 006** 的相反顺序执行各自的 `rollback/*_down.sql`，
+  每个迁移的注意事项见所在小节（021 / 013 有成员用着对应职责时拒绝回退；022 回退停用全部大屏幕账号；020 回退删登录记录；012 / 013 / 019 改过的数据不还原）。
+  只回代码不回数据库：对 006–011 已核对安全，012 之后没有拿现行生产 release 核对。
+
 ## 10.7 用户系统简化第一期：开通公司与公司超级管理员（2026-11-23，未部署）
 
 内容：平台一步开通公司（名称 + 超级管理员姓名 + 手机号）、公司超级管理员（影子后台账号 `sms_<手机号摘要>`）、
@@ -1170,6 +1210,128 @@ PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/b
   前者仍供权限计算读取，生产启动检查仍要求两者存在；已有的按人授权行照旧生效，但除停用成员时的清空外，已没有入口再写按人授权（含“只大屏”使用面）。
 - 验收 F5：390 宽时电脑人员页表格需横向滚动，未改。
 - 没有验证的：真实微信与真机小程序、真实短信、`__Host-huai_dev`（安全模式）、真实公网 IP 遮掩显示、多台电脑并发。上线后按 10.11.1 用外网电脑各登录一次核对。
+
+## 10.12 用户系统简化第六期：只看大屏（2026-11-24，未部署）
+
+内容：第 8 个职责“只看大屏”（`SCREEN_VIEWER`，给具体的人：手机号登录电脑后只能进大屏，进不了后台；范围只能全公司或整个基地；职责设置里锁定、不能做个人调整；
+小程序工作台只显示说明卡和“扫码登录电脑后台”）；办公室大屏幕账号（没有手机号，用建的人设的账号密码登录，只能进大屏、只看所选基地；
+电脑后台“人员 → 大屏幕”标签里由公司超级管理员和场长管理，场长只能管本基地的）。迁移 021、022。
+设计 `docs/plans/USER_SYSTEM_SIMPLIFICATION_20261123.md` §11（26–29），计划 `docs/plans/USER_SYSTEM_PHASE6_PLAN_20261124.md`。
+分支：平台 `claude/p6-integration`（第六期合并）；小程序 `claude/mini-user-system-p1`（第六期提交 dfaa57b、8e9621c；发布哪个版本由用户定）。
+本节接在 10.11 之后：010–020 必须已执行。整条顺序见 §10.6.1。
+
+### 10.12.1 前提与上线前只读检查
+
+- 没有新的配置项与环境变量。大屏幕账号的密码摘要由 API 进程用现有的 Argon2id（`hash_admin_password`）算好再交给数据库。
+- 大屏幕账号与普通电脑会话一样：空闲 15 分钟、最长 8 小时；大屏轮询会刷新空闲计时，**每 8 小时要在屏幕上重新登录一次**（用户决定，§11-29），上线时告知使用方。
+- 部署前**只读**核对（以 `huahai_owner`）：
+
+```sql
+BEGIN READ ONLY;
+-- (a) 021 / 022 依赖的前几期对象都在（013 / 015 / 019 / 020）：期望 5, t
+SELECT (SELECT count(*) FROM pg_proc WHERE oid IN (
+  to_regprocedure('farm.role_allows_backend(text,text)'),
+  to_regprocedure('iam.farm_member_permission(uuid,uuid,text)'),
+  to_regprocedure('farm.add_member_by_phone(text,text,text,text,text)'),
+  to_regprocedure('farm.current_actor_is_platform_super_admin()'),
+  to_regprocedure('iam.login_record_revoke_sessions(uuid,uuid,text)'))) AS functions,
+       to_regclass('iam.admin_login_records') IS NOT NULL AS login_records;
+
+-- (b) 021 / 022 是否已执行过（首次部署期望 f, f；重复执行无害，只为记录）
+SELECT EXISTS (SELECT 1 FROM farm.role_definitions WHERE role_code = 'SCREEN_VIEWER') AS has_021,
+       to_regclass('iam.screen_accounts') IS NOT NULL AS has_022;
+
+-- (c) 后台 VIEWER 角色在用：期望 1（没有时新建大屏幕账号返回 503“暂时不能建大屏幕账号”）
+SELECT count(*) FROM iam.roles WHERE role_code = 'VIEWER' AND status = 'ACTIVE';
+
+-- (d) 现有的“只大屏”电脑账号（旧“人员高级设置”里设的）：照旧能登录，但不会出现在新的“大屏幕”标签里，也没有页面再管它们，过目
+SELECT org.name AS company, u.login_name, u.display_name, u.status
+FROM iam.function_permission_sets f
+JOIN iam.admin_users u USING (user_id)
+JOIN iot.organizations org USING (organization_id)
+WHERE f.surface_mode = 'SCREEN_ONLY'
+ORDER BY org.name, u.login_name;
+ROLLBACK;
+```
+
+（本机已在测试库上执行过这组语句，确认语法与列名；生产结果须现场跑。(a) 在整条发布里要等 020 执行后才会对，见 §10.6.1。）
+
+### 10.12.2 顺序
+
+**…→ 020 → 021 → 022 → 切代码（API、admin-web）→ 小程序发布**。两个迁移都只加或放宽、可重复执行（重复执行只出 NOTICE）。
+021 依赖 013 / 015 / 019；022 依赖 015 / 019 / 020，**不依赖 021**（按编号顺序执行即可）。
+**新代码依赖 021 / 022，不能先切代码**：没有 021 时安排“只看大屏”会被成员表的职责约束拒绝；没有 022 时“大屏幕”标签的四个接口报错。按代码看两者都没有启动核对，缺了进程照样起来，所以要先核对再切。
+021 用 `CREATE OR REPLACE` 改了 `farm.role_allows_backend`、`iam.farm_member_permission`、`farm.add_member_by_phone`（其他职责的结果逐字不变，只多出 SCREEN_VIEWER 分支），没有人用这个职责之前对旧代码没有影响。
+
+锁：021 给 `farm.role_definitions`、`farm.company_memberships` 换职责约束（短暂 ACCESS EXCLUSIVE，并扫一遍两张小表）；022 在 `iot.stations` 上建触发器、
+给 `iot.organizations`、`iam.admin_users`、`farm.business_users` 建外键（短暂 SHARE ROW EXCLUSIVE）。都带 `lock_timeout`，拿不到锁就失败，直接重跑该脚本：
+
+```bash
+for f in 021_screen_viewer_role 022_screen_accounts; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+done
+```
+
+执行后核对（以 `huahai_owner`）：
+
+```sql
+SELECT count(*) FROM farm.role_definitions;                                    -- 期望 8
+SELECT editable, sort, array(SELECT item_key FROM farm.role_default_items i WHERE i.role_code = d.role_code)
+FROM farm.role_definitions d WHERE role_code = 'SCREEN_VIEWER';                -- 期望 f, 8, {view_screen}
+SELECT farm.role_allows_backend('SCREEN_VIEWER', 'screen:read'),
+       farm.role_allows_backend('SCREEN_VIEWER', 'surface.backend.access'),
+       farm.role_allows_backend('OBSERVER', 'surface.backend.access');         -- 期望 t, f, t
+SELECT relrowsecurity AND relforcerowsecurity FROM pg_class
+WHERE oid = 'iam.screen_accounts'::regclass;                                   -- 期望 t
+SELECT count(*) FROM pg_proc WHERE oid IN (
+  to_regprocedure('farm.screen_account_authority()'),
+  to_regprocedure('farm.screen_accounts_list()'),
+  to_regprocedure('farm.screen_account_create(text,text,text,text,uuid[])'),
+  to_regprocedure('farm.screen_account_update(uuid,text,text,uuid[],text)'),
+  to_regprocedure('farm.screen_account_set_password(uuid,text)'));            -- 期望 5
+SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'iot.stations'::regclass
+               AND tgname = 'screen_accounts_new_station');                    -- 期望 t
+SELECT has_function_privilege('huahai_farm_runtime', 'farm.screen_account_create(text,text,text,text,uuid[])', 'EXECUTE'),
+       has_function_privilege('public', 'farm.screen_account_create(text,text,text,text,uuid[])', 'EXECUTE'),
+       has_table_privilege('huahai_farm_runtime', 'iam.screen_accounts', 'SELECT');  -- 期望 t, f, f（只能经函数读写）
+```
+
+（本机已在执行过 001–022 的测试库上跑过这组核对，结果与期望一致。）
+
+切代码：API（含 farm 路由，同一进程）与 admin-web 静态资源一起切。小程序：API 切好后再发；旧版小程序在新后端上照常可用
+（职责清单从服务端读，会多出“只看大屏”；旧版没有给只看大屏的人的说明卡，这些人请用新版，后台权限由服务端照样限制）。
+
+上线后核对：公司超级管理员在“人员 → 大屏幕”建一个账号（选一个基地）→ 在另一台电脑用这个账号密码登录 → 直接进这个基地的大屏、打不开后台页面；
+在列表里停用它 → 那台电脑下次刷新回到登录页；再恢复、重设密码（同样退出）。
+
+### 10.12.3 Nginx
+
+农事 4 条（`$huahai_farm_route_allowed`，已写进 `deploy/farm/nginx-farm-route-map.conf.example`；电脑后台“大屏幕”标签经现有 admin 代理走这些农事路由），
+同步到两台现网的 map 并 `nginx -t && nginx -s reload`（`{uuid}` 段用示例里的 UUID 正则）：
+
+- `GET /api/iot/farm/v1/organizations/{uuid}/screen-accounts`
+- `POST /api/iot/farm/v1/organizations/{uuid}/screen-accounts`
+- `PATCH /api/iot/farm/v1/organizations/{uuid}/screen-accounts/{uuid}`
+- `POST /api/iot/farm/v1/organizations/{uuid}/screen-accounts/{uuid}/password`
+
+管理后台侧没有新路由：大屏幕账号用现有的 `POST /api/iot/admin/v1/auth/login` 登录，进大屏走现有大屏路由；“只看大屏”的职责走现有的 `role-definitions` 与人员路由（10.8.3、10.10.3）。
+
+### 10.12.4 回退
+
+先回代码（API、admin-web 切回第五期 release；小程序新版对旧后端只是多一个旧后端不认识的职责，回退后端时小程序一并回到上一版），再**按 022 → 021 的顺序**：
+
+```bash
+for f in 022_screen_accounts 021_screen_viewer_role; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/${f}_down.sql || break
+done
+```
+
+- **022 回退会停用全部大屏幕账号**：先退出它们的全部电脑会话、把对应电脑账号设为 `DISABLED`，再删函数、触发器与 `iam.screen_accounts` 表（名称、谁建的随表删除），收回补充授权。
+  电脑账号本身与角色 / 范围历史按 015 / 020 回退的惯例保留不删；回退后没有页面能管它们，所以不能让它们继续登录。重新执行 022 不会自动恢复这些账号（表是空的），需要时在“大屏幕”标签重新建。
+- **021 回退会被拒绝**（`SCREEN_VIEWER_ROLLBACK_BLOCKED`）如果有成员关系（含已停用的）用着“只看大屏”：先由人决定这些人改成哪个职责并改好，再回退；回退里不会悄悄改人。
+  回退原样恢复三个函数（013 / 015 / 019 原文），删职责行与默认项，职责约束回到 7 个职责。
+- 只回代码不回数据库：旧代码不调用 022 的函数，但**已建的大屏幕账号照样能用账号密码登录、只能进大屏**（它们是普通的只大屏电脑账号），只是没有页面管理；要让它们停下就执行 022 回退。
+  “只看大屏”的成员在旧代码下没有本机实测。只回数据库不回代码不行（新代码依赖 021 / 022）。
 
 ## 11. 备份
 
