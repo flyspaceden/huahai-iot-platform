@@ -15,6 +15,8 @@ import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import psycopg
+
 from . import collection_repository as collection_repo
 from . import collection_service as collection
 from . import pond_map_service as collection_identity
@@ -61,6 +63,44 @@ def sensor_display_name(name, *, technical_id=None, model=None, address=None, ph
     return "探头 #" + str(physical_id or technical_id or "")[:6].replace("-", "")
 
 
+_TRAILING_COUNT = re.compile(r"\s*[(（]\d+[)）]\s*$")
+
+
+def clean_model_name(text):
+    """型号名展示整理：去掉“使用说明书”、结尾的“(数字)”/“（数字）”与首尾空格（模板常取自说明书文件名）。"""
+    value = _TRAILING_COUNT.sub("", str(text or "").replace("使用说明书", "")).strip()
+    return value or None
+
+
+def template_model_names(tx, template_ids, cache):
+    """{template_id: 整理后的型号名 | None}：只查 cache 里还没有的，一次查询（farm.sensor_template_model_names，
+    取最新版本）。查询失败按“没查到”处理（savepoint 内），不拖垮调用方。"""
+    missing = sorted({str(t) for t in template_ids if t} - cache.keys())
+    if missing:
+        found = {}
+        try:
+            with tx.connection.transaction():
+                found = {
+                    r["template_id"]: clean_model_name(r["model_name"])
+                    for r in tx.all("SELECT * FROM farm.sensor_template_model_names(%s::text[])", (missing,))
+                }
+        except psycopg.Error:
+            pass
+        for t in missing:
+            cache[t] = found.get(t)
+    return cache
+
+
+def resolve_model(template, cache):
+    """型号：配置里的 model_name > 目录里该 template_id 的最新型号名 > 无（调用方退到“地址N”，不把 template_id 原样给人看）。"""
+    template = template or {}
+    name = clean_model_name(template.get("model_name"))
+    if name:
+        return name
+    tid = template.get("template_id")
+    return cache.get(str(tid)) if tid else None
+
+
 def _sensor_name(tx, row, models):
     installation = row.get("current_installation") or {}
     technical = installation.get("technical_asset_id")
@@ -73,9 +113,10 @@ def _sensor_name(tx, row, models):
             config = collection_repo.evidence(tx, gateway).get("config") or {}
         except FarmError:  # 配置读不到时退回地址/短编号，不让清单整体失败
             config = {}
-        models[gateway] = {
-            d.get("asset_id"): (d.get("template") or {}).get("model_name") for d in config.get("devices", [])
-        }
+        devices = {d.get("asset_id"): d.get("template") or {} for d in config.get("devices", [])}
+        cache = models.setdefault("_catalog", {})
+        template_model_names(tx, [t.get("template_id") for t in devices.values() if not t.get("model_name")], cache)
+        models[gateway] = {asset: resolve_model(t, cache) for asset, t in devices.items()}
     return sensor_display_name(
         name,
         technical_id=technical,

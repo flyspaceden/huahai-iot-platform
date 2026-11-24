@@ -310,32 +310,48 @@ def test_failed_formal_alert_read_is_unknown_and_does_not_erase_other_modules(mo
 
 
 def test_readings_get_gateway_and_point_labels_with_name_fallback_order():
-    gateway, asset, physical = str(uuid4()), "asset-1", str(uuid4())
-    evidence = {
-        "name": "永兴水产1号塘2号盒子",
-        "config": {"devices": [{"asset_id": asset, "template": {"template_id": "RS-PHEC5"}}]},
-    }
+    gateway, other, asset, physical = str(uuid4()), str(uuid4()), "asset-1", str(uuid4())
+    template_uuid = str(uuid4())
+    devices = [
+        {"asset_id": asset, "template": {"template_id": template_uuid}},  # 配置里没有型号名，UUID 型 id
+        {"asset_id": "asset-2", "template": {"template_id": "RS-PHEC5", "model_name": "RS-PHEC5"}},
+    ]
 
-    def tx_with(physical_name):
+    def tx_with(physical_name, catalog_name):
         def all_(sql, params=()):
             if "collection_gateway_evidence" in sql:
-                return [{"gateway_id": gateway, "e": evidence}]
+                return [
+                    {"gateway_id": gateway, "e": {"name": "2号盒子", "config": {"devices": devices}}},
+                    {"gateway_id": other, "e": {"name": "3号盒子", "config": {"devices": devices}}},
+                ]
+            if "sensor_template_model_names" in sql:
+                return [{"template_id": template_uuid, "model_name": catalog_name}] if catalog_name else []
             return [{"physical_asset_id": physical, "name": physical_name}]
 
         return SimpleNamespace(org=uuid4(), all=all_, connection=SimpleNamespace(transaction=lambda: nullcontext()))
 
-    def reading():
+    def reading(**extra):
         return {
+            "unit_id": "u1",
             "gateway_id": gateway,
             "asset_id": asset,
             "modbus_address": 20,
             "collection_provenance": {"physical_asset_id": physical},
+            **extra,
         }
 
-    [item] = o.label_readings(tx_with(physical), [reading()])  # UUID 名不直接给人看 -> 型号 · 地址
-    assert item["gateway_name"] == "永兴水产1号塘2号盒子"
-    assert item["point_name"] == "永兴水产1号塘2号盒子 · RS-PHEC5 · 地址20"
-    [named] = o.label_readings(tx_with("溶氧探头A"), [reading()])  # 用户起的名最优先
-    assert named["point_name"] == "永兴水产1号塘2号盒子 · 溶氧探头A"
-    [plain] = o.label_readings(tx_with(physical), [{**reading(), "gateway_id": "not-a-uuid"}])
+    # 目录查名并整理（去“使用说明书”和结尾“(1)”）；同塘只有一个盒子 -> 不加盒子前缀
+    [item] = o.label_readings(tx_with(physical, "小型超声波一体式气象站使用说明书（485型）(1)"), [reading()])
+    assert item["gateway_name"] == "2号盒子"
+    assert item["point_name"] == "小型超声波一体式气象站（485型） · 地址20"
+    # 目录也查不到：UUID 型 template_id 不给人看，退到“探头 · 地址N”；用户起的名最优先
+    [bare] = o.label_readings(tx_with(physical, None), [reading()])
+    assert bare["point_name"] == "探头 · 地址20"
+    [named] = o.label_readings(tx_with("溶氧探头A", None), [reading()])
+    assert named["point_name"] == "溶氧探头A"
+    # 同一口塘的读数来自两个盒子：前缀盒子名；gateway_name 始终单独给
+    a, b = o.label_readings(tx_with(physical, "溶氧仪"), [reading(), reading(gateway_id=other)])
+    assert (a["point_name"], b["point_name"]) == ("2号盒子 · 溶氧仪 · 地址20", "3号盒子 · 溶氧仪 · 地址20")
+    assert (a["gateway_name"], b["gateway_name"]) == ("2号盒子", "3号盒子")
+    [plain] = o.label_readings(tx_with(physical, None), [reading(gateway_id="not-a-uuid")])
     assert "point_name" not in plain  # 无法解析的盒子不写字段，小程序走原回退

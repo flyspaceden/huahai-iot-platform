@@ -13,7 +13,7 @@ from pydantic import Field, field_validator
 from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
-from .device_board import sensor_display_name
+from .device_board import resolve_model, sensor_display_name, template_model_names
 from .repository import fail, items, serializable
 from .task_scopes import human_member_sql
 
@@ -278,12 +278,13 @@ def _uuid_list(values):
 
 def label_readings(tx, readings):
     """给读数补可读标签：gateway_name（盒子名）与 point_name（盒子名 · 探头名，小程序只显示这一个字段）。
-    探头名沿用设备中心 sensor_display_name；查不到任何信息时不写字段，小程序仍走原回退。"""
+    探头名沿用设备中心 sensor_display_name，卡片上是“<型号> · 地址N”；同一口塘的读数来自多个盒子时才前缀盒子名。
+    查不到任何信息时不写字段，小程序仍走原回退。"""
     gateways = _uuid_list(r.get("gateway_id") for r in readings)
     assets = _uuid_list((r.get("collection_provenance") or {}).get("physical_asset_id") for r in readings)
     if not gateways:
         return readings
-    info, names = {}, {}
+    info, names, catalog = {}, {}, {}
     try:
         with tx.connection.transaction():
             for row in tx.all(
@@ -297,6 +298,11 @@ def label_readings(tx, readings):
                     for d in (evidence.get("config") or {}).get("devices", [])
                 }
                 info[row["gateway_id"]] = (evidence.get("name"), devices)
+            template_model_names(
+                tx,
+                [t.get("template_id") for _, ds in info.values() for t in ds.values() if not t.get("model_name")],
+                catalog,
+            )
             if assets:
                 for row in tx.all(
                     "SELECT physical_asset_id::text AS physical_asset_id, name FROM farm.physical_sensor_assets"
@@ -306,6 +312,9 @@ def label_readings(tx, readings):
                     names[row["physical_asset_id"]] = row["name"]
     except psycopg.Error:
         return readings  # 取名失败不拖垮首页读数
+    gateways_by_unit = {}
+    for r in readings:
+        gateways_by_unit.setdefault(str(r.get("unit_id")), set()).add(str(r.get("gateway_id") or "").lower())
     for r in readings:
         gateway = str(r.get("gateway_id") or "").lower()
         if gateway not in info:
@@ -316,14 +325,15 @@ def label_readings(tx, readings):
         sensor = sensor_display_name(
             names.get(asset),
             technical_id=r.get("asset_id"),
-            model=template.get("model_name") or template.get("template_id"),
+            model=resolve_model(template, catalog),
             address=r.get("modbus_address"),
             physical_id=asset or None,
         )
         if gateway_name:
             r.setdefault("gateway_name", gateway_name)
         if not r.get("point_name"):
-            r["point_name"] = f"{gateway_name} · {sensor}" if gateway_name else sensor
+            multi = len(gateways_by_unit[str(r.get("unit_id"))]) > 1
+            r["point_name"] = f"{gateway_name} · {sensor}" if gateway_name and multi else sensor
     return readings
 
 
