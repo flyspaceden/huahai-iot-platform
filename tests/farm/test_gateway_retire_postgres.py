@@ -54,6 +54,10 @@ def test_detach_closes_the_deployment_keeps_history_and_reinstall_uses_deploy(co
     with pytest.raises(FarmError) as error:  # 已不在塘里，不能再拆回
         _retire(c, gateway, AT + timedelta(days=3))
     assert error.value.code == "COLLECTION_GATEWAY_NOT_INSTALLED"
+    c.s.grant(c.s.ids["user"], "collection.register", True)
+    with pytest.raises(FarmError) as error:  # 拆回的盒子不能加探头，先装到塘
+        c.register(AT + timedelta(days=3))
+    assert error.value.code == "COLLECTION_GATEWAY_RETIRED"
     c.deploy(gateway, c.s.ids["ub"], AT + timedelta(days=4))  # 装到塘 = 现有换塘
     assert _position(c, gateway, AT + timedelta(days=5))["unit_id"] == c.s.ids["ub"]
     assert c.run(lambda tx: service._equipment_row(tx, "GATEWAY", gateway))["retirement"] is None

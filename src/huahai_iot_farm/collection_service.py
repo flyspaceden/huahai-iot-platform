@@ -875,6 +875,12 @@ def _reject_deploy_before_retire(tx, old):
         fail("COLLECTION_RETIRED_AFTER", "这个盒子在这次换塘之后已拆回或报废，不能再更正或作废这次换塘", 409)
 
 
+def _reject_retired(tx, identifier):
+    """探头不能登记 / 换到已拆回或已报废的盒子上（盒子不在任何塘，探头接上去也不会出数据）。"""
+    if retirement(tx, identifier):
+        fail("COLLECTION_GATEWAY_RETIRED", "盒子已拆回 / 报废，请先装到塘再加探头或换探头", 409)
+
+
 def _reject_scrapped(tx, identifier):
     if (retirement(tx, identifier) or {}).get("disposition") == "SCRAPPED":
         fail("COLLECTION_GATEWAY_SCRAPPED", "这个盒子已报废，不能再装到塘或拆回", 409)
@@ -1056,6 +1062,7 @@ def register(tx, body: m.SensorRegistration):
     repo.authorize(tx, "register", write=True)
     repo.gateway_scope(tx, body.gateway_id, write=True)
     repo.gateway_scope(tx, body.gateway_id, write=True, when=body.occurred_at)
+    _reject_retired(tx, body.gateway_id)
     proof = repo.evidence(tx, body.gateway_id, body.config_revision)
     device = _device(proof, body.technical_asset_id)
 
@@ -1217,6 +1224,7 @@ def transfer(tx, sensor_id, body: m.SensorTransfer):
     repo.authorize(tx, "transfer", write=True)
     repo.sensor_scope(tx, sensor_id, write=True)
     repo.gateway_scope(tx, body.target_gateway_id, write=True)
+    _reject_retired(tx, body.target_gateway_id)
 
     def apply():
         source, target, device, previous = _transfer_payload(tx, sensor_id, body)

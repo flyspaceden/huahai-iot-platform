@@ -297,6 +297,7 @@ def test_transfer_freezes_normal_canonical_target_without_reordering_parameter_l
     )
     for name in ["authorize", "sensor_scope", "gateway_scope", "lock_and_compare"]:
         monkeypatch.setattr(service.repo, name, lambda *a, **k: None)
+    monkeypatch.setattr(service, "_reject_retired", lambda *a: None)  # 目标盒子是否已拆回 / 报废要查库，这里替身
     monkeypatch.setattr(service, "_command", lambda tx, route, body, callback: callback())
     monkeypatch.setattr(service, "_write", lambda tx, body, kind, payload, resources: payload)
     # 新channel UUID恰好与原参数顺序相反，必经normal canonical排序而非依赖随机运气。

@@ -110,6 +110,7 @@ export const transferErrors: Record<string, string> = {
   VERSION_CONFLICT: '设备刚被别人改过，请关闭后重新打开再试。',
   COLLECTION_GATEWAY_SCRAPPED: '这个盒子已报废，不能再装到塘或拆回。',
   COLLECTION_GATEWAY_NOT_INSTALLED: '这个盒子在这个时间不在任何塘里，不需要拆回。',
+  COLLECTION_GATEWAY_RETIRED: '这个盒子已拆回或报废，请先“装到塘”再加探头或换探头。',
   GATEWAY_ACTIVE_SENSORS_PRESENT: '这个盒子在旧版传感器登记里还有在用的传感器，请先在“网关”页停用后再报废。',
 }
 
