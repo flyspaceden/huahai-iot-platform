@@ -928,6 +928,242 @@ done
 小程序要随同发布包含 `pages/qrLogin/index`、“我的 → 扫码登录电脑后台”和绑定手机号页“点输入框一键填入微信昵称”。旧版小程序在新后端上照常可用（只是没有扫码入口）。
 昵称一键填入（`type="nickname"` 输入框）本机没有真机验证，发布前在真机 / 开发者工具里确认弹出昵称建议。
 
+## 10.10 用户系统简化第四期：场长管本基地的人（2026-11-24，未部署）
+
+内容：场长在本基地添加人员（按手机号判定新人 / 同一个人 / 已在本公司 / 已停用可恢复 / “是另一个人”拿回号码）、改职责和塘、停用、解除微信绑定；
+加入申请选基地，由该基地场长批准；本人在小程序换手机号（电脑登录手机号同步）；电脑与小程序人员页、待批准数。迁移 019。
+设计 `docs/plans/USER_SYSTEM_SIMPLIFICATION_20261123.md` §5.6 / §5.8 / §5.9，计划 `docs/plans/USER_SYSTEM_PHASE4_PLAN_20261124.md`，
+本机验收 `docs/plans/USER_SYSTEM_PHASE4_ACCEPTANCE_20261124.md`（8 / 8 条走查通过；验收发现的 F1 让号后恢复的人电脑登录被拒、F4 人员页先请求平台专属职责定义已在平台 `claude/user-system-simplify` 968810b 修掉，F3 小程序手机号带 +86 已在小程序 47ff66c 修掉）。
+分支：平台 `claude/user-system-simplify`；小程序 `claude/mini-user-system-p1`（发布哪个版本由用户定）。本节接在 10.8、10.9 之后：010–018 必须已执行。
+
+### 10.10.1 前提与上线前只读检查
+
+- **手机号摘要密钥两边必须同一把**（验收 F5）：小程序换手机号（`POST /me/phone/change`）在**农事侧**用 `huahai_iot_farm.phone_binding` 读到的
+  `HUAHAI_PHONE_CONFIG_FILE` 里的 `hmac_secret_base64` 算新号摘要，电脑短信登录在**后台侧**用 `huahai_iot_admin.phone_runtime` 读同一个变量算摘要。
+  现网农事路由与后台路由在同一个 `huahai-iot-admin` 进程里（农事环境由 drop-in `huahai-iot-admin-farm.conf` 追加 `farm-api.env`），
+  正常就是同一个文件；切代码前确认 `farm-api.env` **没有**另设一个不同路径的 `HUAHAI_PHONE_CONFIG_FILE`，任何另起的、加载农事路由的进程也指向同一个文件。
+  两边不一致的后果：本人换号后，电脑上用新号短信登录被拒（`PHONE_NOT_AUTHORIZED`），数据本身不坏。
+- 先执行 10.7.1 的前提（短信配置有效、验证器开关两处一致）。
+- 部署前在生产库**只读**跑下面的核对，结果记入部署记录（以 `huahai_owner` 执行：表都是 FORCE RLS）：
+
+```sql
+BEGIN READ ONLY;
+-- (a) 019 依赖的前几期函数都在（010 / 011 / 012 / 015）：期望 5
+SELECT count(*) FROM pg_proc WHERE oid IN (
+  to_regprocedure('iam.mfa_required()'),
+  to_regprocedure('farm.claim_person_by_phone(text)'),
+  to_regprocedure('farm.phone_claim_outcome(text)'),
+  to_regprocedure('iam.is_member_shadow_account(uuid)'),
+  to_regprocedure('admin_rpc.ensure_member_shadow_account(text,text,text)'));
+
+-- (b) 019 是否已执行过（首次部署期望 f；重复执行无害，只为记录）
+SELECT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = 'farm' AND table_name = 'company_join_requests' AND column_name = 'station_id');
+
+-- (c) 待处理的加入申请：019 之前的申请没有基地，执行后只有公司超级管理员能批（场长看不到），过目
+SELECT org.name AS company, count(*) AS pending
+FROM farm.company_join_requests j JOIN iot.organizations org USING (organization_id)
+WHERE j.status = 'PENDING' GROUP BY org.name ORDER BY org.name;
+
+-- (d) 在所有公司都已停用、手机号还在的人：019 起他们不再占用手机号（用户决定，设计 §12-15），
+--     别人添加或认领这个号时号码会让给新的人（旧人的微信绑定、小程序会话、电脑登录随之清掉），过目
+SELECT b.user_id AS person_id, b.display_name,
+       pg_catalog.left(pg_catalog.right(b.phone, 11), 3) || '****' || pg_catalog.right(b.phone, 4) AS phone_masked,
+       b.linked_admin_user_id IS NOT NULL AS has_backend_account,
+       EXISTS (SELECT 1 FROM farm.wechat_identities w WHERE w.user_id = b.user_id) AS has_wechat
+FROM farm.business_users b
+WHERE b.phone IS NOT NULL AND b.status = 'ACTIVE'
+  AND EXISTS (SELECT 1 FROM farm.company_memberships m WHERE m.user_id = b.user_id)
+  AND NOT EXISTS (SELECT 1 FROM farm.company_memberships m WHERE m.user_id = b.user_id AND m.status = 'ACTIVE')
+ORDER BY b.display_name;
+
+-- (e) 同时在多家公司在用、绑着微信的人：019 起只有平台超管能解除他们的微信绑定（用户决定 5），过目
+SELECT b.display_name, string_agg(org.name, '；' ORDER BY org.name) AS active_companies
+FROM farm.business_users b
+JOIN farm.wechat_identities w ON w.user_id = b.user_id
+JOIN farm.company_memberships m ON m.user_id = b.user_id AND m.status = 'ACTIVE'
+JOIN iot.organizations org ON org.organization_id = m.organization_id
+GROUP BY b.user_id, b.display_name HAVING count(DISTINCT m.organization_id) > 1
+ORDER BY b.display_name;
+ROLLBACK;
+```
+
+（本机已在测试库上执行过这组语句，确认语法与列名；生产结果须现场跑。）
+
+### 10.10.2 顺序
+
+**…→ 018 → 019 → 切代码（API、admin-web）→ 小程序发布**。019 只加或放宽、可重复执行（重复执行只出 NOTICE）。
+**新代码依赖 019 的函数，不能先切代码。** 019 用 `CREATE OR REPLACE` 改了 `farm.phone_claim_outcome` / `farm.claim_person_by_phone`
+（新增 RETIRE：号码旧主人已全部停用时让号）与 `admin_rpc.phone_identity('change_phone')`，旧代码调用它们时行为随之改变
+（本机没有用旧代码在 019 库上逐条实测），所以和 012 一样 **019 紧挨着切代码执行**。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/019_member_management.sql
+```
+
+执行后核对（以 `huahai_owner`）：
+
+```sql
+SELECT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = 'farm' AND table_name = 'company_join_requests' AND column_name = 'station_id');  -- 期望 t
+SELECT count(*) FROM pg_proc WHERE oid IN (
+  to_regprocedure('farm.public_join_stations(uuid)'),
+  to_regprocedure('farm.join_request_station_name(uuid)'),
+  to_regprocedure('farm.member_phone_check(text)'),
+  to_regprocedure('farm.add_member_by_phone(text,text,text,text,text)'),
+  to_regprocedure('farm.restore_member_phone(uuid,text)'),
+  to_regprocedure('farm.unbind_member_wechat(uuid)'),
+  to_regprocedure('farm.company_member_identity_flags()'),
+  to_regprocedure('farm.change_own_phone(text,text)'),
+  to_regprocedure('farm.release_person_phone(uuid,uuid,text)'),
+  to_regprocedure('admin_rpc.release_shadow_phone(uuid)'),
+  to_regprocedure('admin_rpc.sync_shadow_phone(uuid,text)'),
+  to_regprocedure('farm.sync_shadow_display_name(uuid)'),
+  to_regprocedure('admin_rpc.sync_shadow_display_name(uuid,text)'));         -- 期望 13
+SELECT pg_get_constraintdef(oid) LIKE '%RETIRE%UNBIND%'
+FROM pg_constraint WHERE conname = 'person_claim_events_outcome_check';     -- 期望 t
+```
+
+切代码：API（含 farm 路由，同一进程）与 admin-web 静态资源一起切。小程序：API 切好后再发；旧版小程序在新后端上照常可用
+（申请加入不带基地时只到公司超级管理员；旧版没有“添加人员”“换手机号”入口）。
+
+### 10.10.3 Nginx
+
+农事 7 条（`$huahai_farm_route_allowed`，已写进 `deploy/farm/nginx-farm-route-map.conf.example`；电脑人员页也走这些农事路由），
+同步到两台现网的 map 并 `nginx -t && nginx -s reload`（`{uuid}` 段用示例里的 UUID 正则）：
+
+- `GET /api/iot/farm/v1/organizations/{uuid}/me/member-authority`
+- `POST /api/iot/farm/v1/organizations/{uuid}/members`、`POST …/members/phone-check`
+- `PUT /api/iot/farm/v1/organizations/{uuid}/members/{uuid}/assignment`、`POST …/members/{uuid}/wechat-unbind`
+- `POST /api/iot/farm/v1/me/phone/change`（小程序会话）
+- `GET /api/iot/farm/v1/companies/{uuid}/join-stations`（申请加入时选基地；未入公司的小程序会话也要能访问）
+
+管理后台侧本期没有新路由（电脑上本人换号用的 `POST /api/iot/admin/v1/auth/phone/change` 早已在 `deploy/nginx-admin-route-map.conf.example`，部署前确认现网 map 里有）。
+10.7.3 提到的 `GET /me/phone`、`POST /me/phone/codes`、`POST /me/phone` 仍不在仓库示例里，部署时一并确认现网已放行。
+
+### 10.10.4 回退
+
+先回代码（API、admin-web 切回第二 / 三期 release；小程序新版对旧后端会拿不到 `member-authority` 等接口，回退后端时小程序也要回到上一版），再执行：
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/019_member_management_down.sql
+```
+
+若第五期（020）也已执行，先按 10.11.4 回退 020，再回 019（与执行顺序相反；020 不依赖 019，但按序回退最稳妥）。
+
+- 019 回退恢复 012 版认领判定 / 执行与 010 版 `admin_rpc.phone_identity`，删本迁移新增的函数、申请的基地列（连同外键与索引），收回补充授权；
+  认领记录的结果检查收窄回 CLAIM / REBIND / MERGE（`NOT VALID`，已写的 RETIRE / UNBIND 行保留）。
+- **不回退已发生的数据**：已添加 / 恢复的人员与成员关系、清掉的号码与微信绑定、换过的手机号与电脑登录名都保留；
+  **让号时清掉的 `farm.business_users.linked_admin_user_id` 不恢复**（旧电脑账号登录名已是 `released_…`、不能登录；原关联只留在 RETIRE 记录的 `moved_admin_user_id` 里，需要时人工查）；
+  加入申请上已选的基地随列删除（申请本身保留，回退后只有公司超级管理员能批）。
+- 只回代码不回数据库：旧代码会遇到 019 改过的认领 / 换号判定（见 10.10.2），可用但行为按新规则；只回数据库不回代码不行（新代码依赖 019）。
+
+## 10.11 用户系统简化第五期：登录记录、退出其他电脑、旧页面下线（2026-11-24，未部署）
+
+内容：电脑每次登录（扫码 / 短信 / 密码）记一条登录记录，新电脑用短信或密码登录时小程序“我的”出红点；电脑“我的账号”（姓名、手机号、登录密码、最近登录记录、退出其他电脑）；
+小程序“登录记录”“退出全部电脑”“设置电脑登录密码”；删除旧版账号管理页面与旧接口（“人员高级设置”“后台登录账号”“手机号邀请”“任命最高负责人”“纳入现有后台员工”、
+小程序“平台管理 → 人员与权限”换成新人员页）；菜单按最终形态。迁移 020。
+设计 `docs/plans/USER_SYSTEM_SIMPLIFICATION_20261123.md` §5.7 / §6.6 / §7.2–§7.4，计划 `docs/plans/USER_SYSTEM_PHASE5_PLAN_20261124.md`，
+本机验收 `docs/plans/USER_SYSTEM_PHASE5_ACCEPTANCE_20261124.md`（8 / 8 条走查通过；F2 / F3 / F4 / F6 已在 `claude/p5-integration` 修掉，F1 / F5 见 10.11.5）。
+分支：平台 `claude/p5-integration`（第五期合并 + 第四期修复合入）；小程序 `claude/mini-user-system-p1`。本节接在 10.10 之后。
+
+### 10.11.1 前提与上线前只读检查
+
+- **设备 Cookie**：登录成功时后端发一个设备标记 Cookie（只存它的摘要，用来判断“新电脑”）。安全模式（`cookie_secure=true`，生产）下名字是
+  **`__Host-huai_dev`**：`Secure; HttpOnly; Path=/; SameSite=Lax`、不带 `Domain`、有效期 1 年。`__Host-` 前缀要求整站 HTTPS 且不能带 `Domain`——
+  Nginx 不要改写或剥掉这个 `Set-Cookie`，也不要给它加 `Domain`，否则浏览器拒收，每次登录都会被当成“新电脑”。本机是非安全模式（名字 `huai_dev`），`__Host-` 这条没有实测。
+- **客户端地址**：登录记录里的 IP 取 uvicorn 解析后的 `request.client.host`（不读请求自报的转发头）。uvicorn 默认开着 `--proxy-headers`、
+  只信任来自 `127.0.0.1` 的代理（`--forwarded-allow-ips` / `FORWARDED_ALLOW_IPS` 默认值；`deploy/huahai-iot-admin.service.example` 没改这个默认）。
+  所以：两台 Nginx 的 `location` 都要保持 `proxy_set_header X-Forwarded-For $remote_addr;`（中继那台透传边缘设的值，同 10.9.3）；
+  Nginx 不是从 `127.0.0.1` 连 uvicorn 时，要把 Nginx 的地址加进 `--forwarded-allow-ips`。**漏了的后果**：所有登录记录的 IP 都是代理地址（显示成 `127.0.*.*` 之类），
+  看不出是哪里登录的（10.9.3 的扫码限流也会变成全站共用一个地址）。上线后用一台外网电脑登录一次，看“我的账号”里的 IP 是否是它的公网地址（遮掩后两段）。
+- 浏览器原文不入库，只存解析结果（如 `Chrome · Windows`）；记录保留 90 天，写入时顺手删过期的。
+- 部署前**只读**核对（以 `huahai_owner`）：
+
+```sql
+BEGIN READ ONLY;
+-- (a) 020 依赖的函数（015 / 017）都在：期望 3
+SELECT count(*) FROM pg_proc WHERE oid IN (
+  to_regprocedure('iam.is_member_shadow_account(uuid)'),
+  to_regprocedure('admin_rpc.sync_member_shadow_scope(uuid,uuid,boolean)'),
+  to_regprocedure('iam.qr_login_person_allowed(uuid)'));
+-- (b) 020 是否已执行过（首次部署期望 f）
+SELECT to_regclass('iam.admin_login_records') IS NOT NULL;
+-- (c) 当前有效的电脑会话数（020 之前签发的会话没有登录记录，“我的账号”里看不到它们，但“退出其他电脑”照样会退出它们）
+SELECT count(*) FROM iam.admin_sessions s WHERE s.revoked_at IS NULL AND s.absolute_expires_at > now();
+ROLLBACK;
+```
+
+### 10.11.2 顺序
+
+**…→ 019 → 020 → 切代码（API、admin-web）→ 小程序发布**。020 只新增对象（一张表 + 若干函数）、可重复执行；旧代码不调用这些函数，所以 020 可以先于切代码执行。
+**新代码依赖 020**：没有 020 时登录本身不受影响（写登录记录失败只记一行日志），但“我的账号”的手机号行读不到、登录记录 / 退出其他电脑 / 小程序设密码都会报错，所以不能先切代码。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/020_login_records.sql
+```
+
+执行后核对（以 `huahai_owner`）：
+
+```sql
+SELECT to_regclass('iam.admin_login_records') IS NOT NULL;                   -- 期望 t
+SELECT relrowsecurity AND relforcerowsecurity FROM pg_class
+WHERE oid = 'iam.admin_login_records'::regclass;                             -- 期望 t
+SELECT count(*) FROM pg_proc WHERE oid IN (
+  to_regprocedure('admin_rpc.login_record_create(text,text,text,inet,text)'),
+  to_regprocedure('admin_rpc.my_login_records(text)'),
+  to_regprocedure('admin_rpc.revoke_my_other_sessions(text)'),
+  to_regprocedure('admin_rpc.my_phone_masked(text)'),
+  to_regprocedure('farm.my_login_alert_count()'),
+  to_regprocedure('farm.my_login_records()'),
+  to_regprocedure('farm.sign_out_my_computers()'),
+  to_regprocedure('farm.set_my_computer_password(text,text)'));             -- 期望 8
+SELECT has_table_privilege('huahai_admin_login', 'iam.admin_login_records', 'SELECT'),
+       has_table_privilege('huahai_farm_runtime', 'iam.admin_login_records', 'SELECT');  -- 期望 f, f（只能经函数读写）
+```
+
+切代码：API 与 admin-web 一起切（admin-web 已删除旧页面与旧入口，旧地址 `?workspace=permissions|identity|users|onboarding` 落到运营总览）。
+小程序：API 切好后再发（新版有“登录记录”“退出全部电脑”“设置电脑登录密码”与红点；旧版在新后端上照常可用，只是没有这些入口，旧“平台管理 → 人员与权限”两页调用的旧接口已删，旧版里这两页会报错）。
+
+### 10.11.3 Nginx
+
+**新增**（已写进示例），同步到两台现网的 map 并 `nginx -t && nginx -s reload`：
+
+- 管理后台（`deploy/nginx-admin-route-map.conf.example`）：`GET /api/iot/admin/v1/me/logins`、`POST /api/iot/admin/v1/auth/sessions/revoke-others`。
+- 农事（`deploy/farm/nginx-farm-route-map.conf.example`，小程序会话）：`GET /api/iot/farm/v1/me/logins`、`POST /api/iot/farm/v1/me/computers/sign-out`、`POST /api/iot/farm/v1/me/password`。
+
+**删除**：以下接口已从后端删掉（6373fc5、b666d87），请求会得到 404 / 405；从两台现网 map 里去掉对应行，免得白名单里留着不存在的入口：
+
+| map | 去掉的行（`{id}` 为 `[A-Za-z0-9_.:-]{1,128}`，`{uuid}` 为 UUID 正则） |
+|---|---|
+| `$huahai_admin_route_allowed` | `POST /api/iot/admin/v1/users`、`POST …/users/onboard`、`POST …/users/phone-invitations`、`GET` 与 `PATCH …/users/{id}`、`POST …/users/{id}/revoke-sessions`、`POST …/users/{id}/roles` |
+| `$huahai_farm_admin_route_allowed`（农事整合入口） | `GET /api/iot/admin/v1/organizations/{uuid}/permission-owners`、`PUT …/permission-owners/{uuid}`、`GET /api/iot/admin/v1/function-permissions`、`GET …/organizations/{uuid}/function-users` |
+| `$huahai_farm_route_allowed` | `POST /api/iot/farm/v1/organizations/{uuid}/members/from-admin` |
+
+同批删掉、但仓库示例里本来就没有的接口（现网 map 里若有也一并去掉）：`POST /api/iot/admin/v1/users/{id}/access-changes`、`GET …/users/{id}/command-results/{kind}`、
+农事 `GET` 与 `PUT /api/iot/farm/v1/organizations/{uuid}/members/{uuid}/company-owner`。
+保留的 `GET /api/iot/admin/v1/users`、`/me`、`/organizations` 照旧放行。
+
+### 10.11.4 回退
+
+先回代码（API、admin-web 切回第四期 release；**旧页面会随旧代码回来**），再执行：
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/020_login_records_down.sql
+```
+
+- 020 回退删登录记录相关函数与 `iam.admin_login_records`（**登录记录随表删除**）；已被“退出其他电脑”退出的会话不恢复；
+  小程序“设置电脑登录密码”时建的成员影子账号与已设的密码保留（同 015 回退不删已建的影子账号）。
+- 回代码时，把 10.11.3 删掉的 Nginx 行加回、新增的行可留可删（旧代码没有这些路由，Nginx 放行后后端回 404）。
+- 只回代码不回数据库也安全（旧代码不调用 020 的函数；设备 Cookie 留在浏览器里无害）；只回数据库不回代码不行（见 10.11.2）。
+
+### 10.11.5 未尽事项
+
+- 验收 F1：`GET|PUT /api/iot/admin/v1/organizations/{uuid}/users/{uuid}/function-permissions`（旧“人员高级设置”的个人功能授权）后端仍在，
+  `$huahai_farm_admin_route_allowed` 也仍放行；前端已无调用。是否删除待用户决定，决定删除后同步去掉这两行 map。
+- 验收 F5：390 宽时电脑人员页表格需横向滚动，未改。
+- 没有验证的：真实微信与真机小程序、真实短信、`__Host-huai_dev`（安全模式）、真实公网 IP 遮掩显示、多台电脑并发。上线后按 10.11.1 用外网电脑各登录一次核对。
+
 ## 11. 备份
 
 ```bash
