@@ -1,4 +1,4 @@
-import type { AdminAdapter, AdminSnapshot } from '../types'
+import type { AdminAdapter, AdminSnapshot, LoginRecord } from '../types'
 
 const snapshot: AdminSnapshot = {
   organizations: [
@@ -136,6 +136,15 @@ export const demoAdapter: AdminAdapter = {
   async startMfaEnrollment(_password) { throw new Error('DEMO_MFA_ENROLLMENT_UNAVAILABLE') },
   async confirmMfaEnrollment(_code) { throw new Error('DEMO_MFA_ENROLLMENT_UNAVAILABLE') },
   async changePassword(_input) { throw new Error('DEMO_PASSWORD_CHANGE_UNAVAILABLE') },
+  async listLogins() {
+    const base = Date.parse('2026-11-24T08:00:00+08:00')
+    const rows: LoginRecord[] = [
+      { id: 'demo-login-1', occurredAt: new Date(base).toISOString(), method: 'PASSWORD', deviceLabel: 'Windows · Chrome', ipMasked: '203.0.113.*', isNewDevice: false, isCurrent: true, active: true },
+      { id: 'demo-login-2', occurredAt: new Date(base - 26 * 3600e3).toISOString(), method: 'SMS', deviceLabel: 'Mac · Safari', ipMasked: '198.51.100.*', isNewDevice: true, isCurrent: false, active: true },
+    ]
+    return rows
+  },
+  async revokeOtherSessions() { return 0 },
   clearLocalSession() { pendingDemoUser = null },
   async restoreSession() {
     return null

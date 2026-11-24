@@ -1,5 +1,5 @@
 import { operationAllowed, type FunctionAccess } from '../functionPermissions'
-import type { AdminAdapter, AdminSnapshot, FeedingPlan, IngressMessage, InspectionRecord, MfaEnrollmentConfirm, MfaEnrollmentStart, ReviewStatus, SourceType } from '../types'
+import type { AdminAdapter, AdminSnapshot, FeedingPlan, IngressMessage, InspectionRecord, LoginRecord, MfaEnrollmentConfirm, MfaEnrollmentStart, ReviewStatus, SourceType } from '../types'
 import { parseDemoCapabilities } from '../DemoCapabilities'
 import { parseMonitoring } from '../remoteMonitoring'
 import { sessionCoordinator, sessionTabId, SessionEpochChangedError, type SessionTaskContext } from './sessionCoordinator'
@@ -341,6 +341,15 @@ export const httpAdapter: AdminAdapter = {
   async changePassword({ currentPassword, newPassword }) {
     await request<{ status: string }>('/auth/password/change', { method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) })
     sessionCoordinator.bumpEpoch(); csrfToken = ''
+  },
+  async listLogins(signal) {
+    const data = await request<{ items?: Array<{ login_id: string; occurred_at: string; method: string; device_label?: string; ip_masked?: string; is_new_device?: boolean; is_current?: boolean; active?: boolean }> }>('/me/logins', { signal })
+    if (!Array.isArray(data?.items)) throw new AdminRequestError('AUTH_RESPONSE_INVALID')
+    return data.items.map(item => ({ id: String(item.login_id), occurredAt: String(item.occurred_at), method: (['QR', 'SMS', 'PASSWORD'].includes(item.method) ? item.method : 'PASSWORD') as LoginRecord['method'], deviceLabel: item.device_label ?? '', ipMasked: item.ip_masked ?? '', isNewDevice: item.is_new_device === true, isCurrent: item.is_current === true, active: item.active === true }))
+  },
+  async revokeOtherSessions() {
+    const data = await request<{ revoked?: number }>('/auth/sessions/revoke-others', { method: 'POST' })
+    return typeof data?.revoked === 'number' ? data.revoked : 0
   },
   clearLocalSession() { sessionCoordinator.bumpEpoch(); csrfToken = ''; functionAccess = undefined },
   async restoreSession() {

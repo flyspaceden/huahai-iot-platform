@@ -1,0 +1,20 @@
+/* 我的账号（视觉稿方向 A：浅色卡片，只用 tokens.css 的颜色与 --sp-* 间距）。 */
+.account-page { display: flex; flex-direction: column; gap: var(--sp-16); min-width: 0; color: var(--ink); }
+.account-rows { margin: 0; display: flex; flex-direction: column; }
+.account-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); min-width: 0; padding: var(--sp-12) 0; border-bottom: 1px solid var(--line); }
+.account-row:last-child { border-bottom: 0; }
+.account-row dt { margin: 0; color: var(--muted); font-size: var(--fs-14); flex: 0 0 auto; }
+.account-row dd { margin: 0; min-width: 0; text-align: right; }
+.account-value { font-size: var(--fs-16); font-weight: 600; overflow-wrap: anywhere; }
+.account-action { display: flex; justify-content: flex-end; }
+.account-result { margin: 0 0 var(--sp-8); color: var(--ok-ink); font-size: var(--fs-13); }
+.account-logins { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.account-login { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) auto; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-12) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-14); }
+.account-login:last-child { border-bottom: 0; }
+.account-login__time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.account-login__meta { min-width: 0; overflow-wrap: anywhere; }
+.account-login__tags { display: inline-flex; gap: var(--sp-4); }
+@media (max-width: 520px) {
+  .account-login { grid-template-columns: minmax(0, 1fr) auto; }
+  .account-login__meta { grid-column: 1 / -1; grid-row: 2; }
+}
