@@ -153,6 +153,9 @@ def scope_rows(tx, membership_ids):
 
 def identity_flags(tx):
     cache = tx.__dict__.get("_identity_flags")
+    if cache is None and authority(tx).kind == NONE:
+        cache = {}  # 不能管人的会话：SQL 拒绝（SCOPE_FORBIDDEN），名单上的微信 / 旧账号标记按空处理
+        tx.__dict__["_identity_flags"] = cache
     if cache is None:
         cache = {
             str(row["user_id"]): row for row in tx.all("SELECT * FROM farm.company_member_identity_flags()")

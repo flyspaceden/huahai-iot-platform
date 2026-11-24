@@ -490,6 +490,8 @@ BEGIN
                    WHERE r.rolname = current_user), false) THEN
     RAISE EXCEPTION 'HUAI_REASON:CLAIM_UNAVAILABLE';
   END IF;
+  -- 只给能管人的会话（公司超管 / 进入公司的平台超管 / 在用场长；与 members.read 同一批人）
+  IF NOT farm.current_actor_can_manage_members() THEN RAISE EXCEPTION 'HUAI_REASON:SCOPE_FORBIDDEN'; END IF;
   RETURN QUERY
   SELECT m.user_id,
          EXISTS (SELECT 1 FROM farm.wechat_identities w WHERE w.user_id = m.user_id),
