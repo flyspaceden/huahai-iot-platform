@@ -384,6 +384,37 @@ def test_unbind_wechat_then_same_phone_claims_back_original_person():
         assert one(c, "SELECT farm.claim_person_by_phone(%s) AS v", (phone,))["v"] == farmer
 
 
+def test_unbind_refused_when_person_still_active_in_another_company():
+    """用户决定 5：这个人还在别的公司在用 → 本公司场长 / 超管都不能解绑，只有平台超管能。"""
+    with tx() as c:
+        ids, other = company(c), company(c)
+        boss = manager_of(c, ids)
+        shared = person(c, phone=new_phone(), verified=True, wechat=True, name="两家都在")
+        member = join(c, ids["org"], shared)
+        join(c, other["org"], shared)
+        as_runtime(c, boss, ids["org"])
+        c.execute("SAVEPOINT s")
+        with pytest.raises(psycopg.errors.RaiseException) as refused:
+            c.execute("SELECT farm.unbind_member_wechat(%s)", (member,))
+        assert reason(refused.value) == "PERSON_ACTIVE_ELSEWHERE"
+        c.execute("ROLLBACK TO SAVEPOINT s")
+
+        # 平台超管（关联电脑账号在任 PLATFORM_SUPER_ADMIN）进入公司 → 可以解绑
+        owner(c)
+        c.execute("INSERT INTO iam.roles(role_code,name) VALUES('PLATFORM_SUPER_ADMIN','平台超级管理员') "
+                  "ON CONFLICT (role_code) DO NOTHING")
+        admin_id = one(c, "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+                          "VALUES(%s,'平台','$argon2id$test','ACTIVE') RETURNING user_id",
+                       ("platform-" + uuid4().hex[:12],))["user_id"]
+        c.execute("INSERT INTO iam.user_roles(user_id,role_id,valid_from) "
+                  "SELECT %s,role_id,now()-interval '1 minute' FROM iam.roles WHERE role_code='PLATFORM_SUPER_ADMIN'",
+                  (admin_id,))
+        platform = person(c, name="平台")
+        c.execute("UPDATE farm.business_users SET linked_admin_user_id=%s WHERE user_id=%s", (admin_id, platform))
+        as_runtime(c, platform, ids["org"])
+        assert one(c, "SELECT farm.unbind_member_wechat(%s) AS v", (member,))["v"]["removed"] == 1
+
+
 def test_retire_when_previous_owner_fully_stopped():
     with tx() as c:
         ids = company(c)

@@ -10,7 +10,9 @@
 --                                          并解除他与旧电脑账号的关联（旧账号留档、不能再登录；以后恢复补新号再登录时另建），历史全留
 --   admin_rpc.release_shadow_phone(admin)   内部：删电脑手机号身份、短信登录名改为 released_<编号>、作废电脑会话
 --   farm.restore_member_phone(membership,phone) 恢复的人原手机号已让给新的人时，补一个新号（只接受 NEW）
---   farm.unbind_member_wechat(membership)   解除本公司某人的微信绑定（删微信身份、作废小程序会话；不动手机号与电脑登录）
+--   farm.unbind_member_wechat(membership)   解除本公司某人的微信绑定（删微信身份、作废小程序会话；不动手机号与电脑登录）；
+--                                          这个人还在别的公司在用时只有平台超管能解绑（用户决定 5，PERSON_ACTIVE_ELSEWHERE）
+--   farm.current_actor_is_platform_super_admin()  当前人关联的电脑账号是在任平台超级管理员（内部）
 --   farm.company_member_identity_flags()    本公司成员是否绑着微信、是否关联旧后台账号、号码是否已让给新的人（人员名单用）
 --   farm.phone_claim_outcome / farm.claim_person_by_phone  CREATE OR REPLACE：新增 RETIRE——号码的旧主人在用但
 --                                          全部成员关系都已停用、没有任何有效超管任命 → 清掉旧主人的号码，当前人按 NEW 处理
@@ -88,6 +90,24 @@ GRANT EXECUTE ON FUNCTION farm.join_request_station_name(uuid) TO huahai_farm_ru
 ALTER TABLE farm.person_claim_events DROP CONSTRAINT IF EXISTS person_claim_events_outcome_check;
 ALTER TABLE farm.person_claim_events ADD CONSTRAINT person_claim_events_outcome_check
   CHECK (outcome IN ('CLAIM', 'REBIND', 'MERGE', 'RETIRE', 'UNBIND'));
+
+-- ── 内部：当前人是平台超级管理员（进入公司操作；按关联电脑账号的在任角色判定，不信会话里的开关） ─────────
+CREATE OR REPLACE FUNCTION farm.current_actor_is_platform_super_admin()
+RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM farm.business_users b
+    JOIN iam.user_roles ur ON ur.user_id = b.linked_admin_user_id
+    JOIN iam.roles r ON r.role_id = ur.role_id
+    WHERE b.user_id = farm.actor() AND b.status = 'ACTIVE'
+      AND r.role_code = 'PLATFORM_SUPER_ADMIN' AND r.status = 'ACTIVE'
+      AND ur.valid_from <= now() AND (ur.valid_until IS NULL OR ur.valid_until > now()))
+$$;
+ALTER FUNCTION farm.current_actor_is_platform_super_admin() OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION farm.current_actor_is_platform_super_admin() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.current_actor_is_platform_super_admin() TO huahai_owner;
 
 -- ── 内部：当前人能不能管人（公司超级管理员 / 进入公司的平台超管，或本公司在用的场长） ─────────
 -- 场长 = 在用成员关系、职责 MANAGER（没有有效任命的 COMPANY_ADMIN 职责按场长算，同 effective_permissions）。
@@ -422,6 +442,17 @@ BEGIN
   IF target IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
   IF target = farm.actor() THEN RAISE EXCEPTION 'HUAI_REASON:CANNOT_CHANGE_SELF'; END IF;
   PERFORM 1 FROM farm.business_users b WHERE b.user_id = target FOR UPDATE;
+  -- 用户决定 5：解绑作用于整个人（全部微信、全部小程序会话）；他还在别的公司在用（成员关系或超管任命）时
+  -- 只有平台超管能解绑，免得一家公司把人在别家公司的小程序也踢下线
+  IF NOT farm.current_actor_is_platform_super_admin() AND (
+       EXISTS (SELECT 1 FROM farm.company_memberships m
+               WHERE m.user_id = target AND m.organization_id <> farm.company() AND m.status = 'ACTIVE')
+    OR EXISTS (SELECT 1 FROM farm.company_permission_owners p
+               WHERE p.user_id = target AND p.organization_id <> farm.company() AND p.state = 'ACTIVE')
+    OR EXISTS (SELECT 1 FROM farm.business_users b JOIN iam.company_permission_owners o ON o.user_id = b.linked_admin_user_id
+               WHERE b.user_id = target AND o.organization_id <> farm.company() AND o.state = 'ACTIVE')) THEN
+    RAISE EXCEPTION 'HUAI_REASON:PERSON_ACTIVE_ELSEWHERE';
+  END IF;
   PERFORM pg_catalog.set_config('farm.actor_id', target::text, true);
   SELECT coalesce(pg_catalog.array_agg(w.identity_id ORDER BY w.identity_id), ARRAY[]::uuid[]) INTO removed
   FROM farm.wechat_identities w WHERE w.user_id = target;

@@ -196,6 +196,7 @@ DROP FUNCTION IF EXISTS farm.release_person_phone(uuid, uuid, text);
 DROP FUNCTION IF EXISTS admin_rpc.release_shadow_phone(uuid);
 DROP FUNCTION IF EXISTS farm.person_fully_stopped(uuid);
 DROP FUNCTION IF EXISTS farm.current_actor_can_manage_members();
+DROP FUNCTION IF EXISTS farm.current_actor_is_platform_super_admin();
 
 -- 010 原文
 CREATE OR REPLACE FUNCTION admin_rpc.phone_identity(op text, p jsonb) RETURNS jsonb
