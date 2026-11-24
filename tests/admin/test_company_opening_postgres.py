@@ -530,7 +530,8 @@ def test_patch_super_admin_stops_other_of_two():
         org, first = company["organization_id"], company["super_admin"]["user_id"]
         second = add_admin(c, platform, org, new_phone())["user_id"]
         stopped = farm_patch(c, first, org, second, status="SUSPENDED")
-        assert stopped["status"] == "SUSPENDED" and stopped["role_code"] == "FARMER"
+        # 停用不改职责（第三期裁定）；没有在任任命的 COMPANY_ADMIN 按场长算
+        assert stopped["status"] == "SUSPENDED" and stopped["role_code"] == "MANAGER"
         assert iam_owner_state(c, org, second) == "REVOKED" and is_owner(c, second, org) is False
         assert is_owner(c, first, org) is True
         acting = linked_person(c, platform)

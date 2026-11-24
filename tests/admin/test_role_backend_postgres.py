@@ -416,3 +416,62 @@ def test_sms_verify_with_phone_provisions_member_account_over_http():
     assert response.status_code == 401
     assert response.json()["error"]["reason_code"] == "AUTH_INVALID_CREDENTIALS"
     assert calls == ["+8613800138001"] and otp.phone_hash("13800138002") not in store.identities
+
+
+def farm_adjust(c, boss, membership, adjust, version=1):
+    """经农事侧个人调整（Task 4，存成 farm.member_permission_overrides 里的码）保存，再切回 owner 连接。"""
+    from psycopg.rows import dict_row, tuple_row
+
+    from huahai_iot_farm import member_adjustments
+    from huahai_iot_farm.repository import Tx
+
+    c.row_factory = dict_row
+    try:
+        c.execute("SET LOCAL ROLE huahai_farm_runtime")
+        c.execute(
+            "SELECT set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),"
+            "set_config('farm.platform_super_admin','false',true)",
+            (str(boss), str(ORG)),
+        )
+        farm_tx = Tx(c, boss, str(ORG))
+        body = member_adjustments.AdjustmentsSet(expected_version=version, adjust=adjust)
+        member_adjustments.require_manager(farm_tx)
+        return member_adjustments.replace(farm_tx, membership, body)
+    finally:
+        c.execute("RESET ROLE")
+        c.execute("SELECT set_config('farm.actor_id','',true),set_config('farm.organization_id','',true)")
+        c.row_factory = tuple_row
+
+
+def test_personal_adjustment_saved_on_farm_side_drives_backend_add_box():
+    """接缝：农事侧“个人调整”保存的覆盖码被 015 的 iam.farm_member_permission 采用——
+    设备员关掉“加盒子”→ 后台加盒子被拒；养殖员打开“加盒子”→ 后台加盒子放行（两层一致）。"""
+    with tx() as c:
+        _, boss, boss_membership = member(c, "COMPANY_ADMIN")
+        c.execute(
+            "INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,'wx-seam-test',%s)",
+            (boss, str(boss)),
+        )
+        c.execute(
+            "INSERT INTO farm.company_permission_owners(organization_id,user_id,membership_id,state,version,"
+            "appointed_by) VALUES(%s,%s,%s,'ACTIVE',1,%s)",
+            (ORG, boss, boss_membership, boss),
+        )
+        equipment_phone, _, equipment = member(c, "EQUIPMENT")
+        farmer_phone, _, farmer = member(c, "FARMER")
+        equipment_account, equipment_token = sms_login(c, equipment_phone)
+        farmer_account, farmer_token = sms_login(c, farmer_phone)
+        assert both_layers(c, equipment_token, equipment_account) == (True, True)
+        denied = ("FUNCTION_FORBIDDEN", "FUNCTION_FORBIDDEN")
+        assert both_layers(c, farmer_token, farmer_account) == denied
+
+        off = farm_adjust(c, boss, equipment, {"add_box": False})
+        assert next(i for i in off["items"] if i["key"] == "add_box")["on"] is False
+        on = farm_adjust(c, boss, farmer, {"add_box": True})
+        assert next(i for i in on["items"] if i["key"] == "add_box")["on"] is True
+
+        permission = "SELECT iam.farm_member_permission(%s,%s,'gateway:create')"
+        assert c.execute(permission, (equipment_account, ORG)).fetchone()[0] is False
+        assert c.execute(permission, (farmer_account, ORG)).fetchone()[0] is True
+        assert both_layers(c, equipment_token, equipment_account) == denied
+        assert both_layers(c, farmer_token, farmer_account) == (True, True)
