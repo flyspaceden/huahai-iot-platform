@@ -16,8 +16,9 @@ from huahai_iot_farm.permissions import PERMISSION_CODES as FARM_CODES
 
 ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
-UP = ROOT / "sql/baseline/next/013_role_system.sql"
-DOWN = ROOT / "sql/baseline/next/rollback/013_role_system_down.sql"
+NEXT = ROOT / "sql/baseline/next"
+UP = NEXT / "013_role_system.sql"
+DOWN = NEXT / "rollback/013_role_system_down.sql"
 ORG = LOCAL_IDS["organization_id"]
 NEW_CODES = ("iot.alerts.handle", "repairs.report", "inventory.reconcile")
 PLATFORM_ONLY = ("audit:read", "audit:export", "admin_job:read", "admin_job:create")
@@ -31,7 +32,7 @@ strip = lambda text: re.sub(r"^(BEGIN|COMMIT);\s*$", "", text, flags=re.M)  # no
 def tx():
     dsn = DSN_FILE.read_text().strip()
     parsed = psycopg.conninfo.conninfo_to_dict(dsn)
-    assert parsed["port"] == "55811" and parsed["dbname"] == "huahai_farm_local_20261015"
+    assert parsed["host"] == "127.0.0.1" and parsed["dbname"] == "huahai_farm_local_20261015"
     with psycopg.connect(dsn) as c:
         try:
             yield c
@@ -62,27 +63,33 @@ def test_role_definitions_items_and_role_checks():
         assert flags == dict.fromkeys(PLATFORM_ONLY, True)
 
 
+def _assert_mirror_equals_python(c):
+    rows = c.execute(
+        "SELECT item_key,category,label,tier,farm_codes,backend_codes,farm_implied,backend_implied "
+        "FROM farm.permission_items"
+    ).fetchall()
+    mirror = {r[0]: r[1:] for r in rows}
+    expected = {}
+    for item in pi.ITEMS:
+        farm, backend = pi.expand({item.key})
+        expected[item.key] = (
+            item.category,
+            item.label,
+            item.tier,
+            list(item.farm_codes),
+            list(item.backend_codes),
+            sorted(farm - set(item.farm_codes)),
+            sorted(backend - set(item.backend_codes)),
+        )
+    assert {
+        k: (v[0], v[1], v[2], v[3], v[4], sorted(v[5]), sorted(v[6])) for k, v in mirror.items()
+    } == expected
+
+
+
 def test_sql_mirror_and_role_functions_equal_python():
     with tx() as c:
-        rows = c.execute(
-            "SELECT item_key,category,tier,farm_codes,backend_codes,farm_implied,backend_implied "
-            "FROM farm.permission_items"
-        ).fetchall()
-        mirror = {r[0]: r[1:] for r in rows}
-        expected = {}
-        for item in pi.ITEMS:
-            farm, backend = pi.expand({item.key})
-            expected[item.key] = (
-                item.category,
-                item.tier,
-                list(item.farm_codes),
-                list(item.backend_codes),
-                sorted(farm - set(item.farm_codes)),
-                sorted(backend - set(item.backend_codes)),
-            )
-        assert {
-            k: (v[0], v[1], v[2], v[3], sorted(v[4]), sorted(v[5])) for k, v in mirror.items()
-        } == expected
+        _assert_mirror_equals_python(c)
         defaults = {}
         for role, key in c.execute("SELECT role_code,item_key FROM farm.role_default_items").fetchall():
             defaults.setdefault(role, set()).add(key)
@@ -191,3 +198,13 @@ def test_runtime_task_actor_denies_new_codes():
         ).fetchone()[0]
         for code in NEW_CODES:
             assert "'" + code + "'" in body
+
+
+def test_mirror_equals_python_after_013_to_016_and_after_rerunning_013():
+    """清单镜像与 permission_items.py 一致：按 013→014→015→016 执行后一致，之后再单独重跑 013 也不倒退。"""
+    with tx() as c:
+        for name in ("013_role_system", "014_role_farm", "015_role_backend", "016_role_settings"):
+            c.execute(strip((NEXT / f"{name}.sql").read_text()))
+        _assert_mirror_equals_python(c)
+        c.execute(strip(UP.read_text()))
+        _assert_mirror_equals_python(c)

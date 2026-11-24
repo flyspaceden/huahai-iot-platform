@@ -164,7 +164,7 @@ it('人员名单：有个人调整的成员显示“养殖员 · 另加 N 项”
   expect(within(row).getByText('养殖员 · 另加 2 项')).toBeVisible()
 })
 
-function mountPeople(options: { owner?: boolean; adjusted?: number } = {}) {
+function mountPeople(options: { owner?: boolean; adjusted?: number; viewerRole?: string } = {}) {
   const calls: Array<[string, string, unknown]> = []
   const member = {
     membership_id: 'm1', user_id: 'u1', display_name: '王小明', applicant_name: null, contact_phone: '13800000001', role_code: 'FARMER', status: 'ACTIVE',
@@ -175,7 +175,7 @@ function mountPeople(options: { owner?: boolean; adjusted?: number } = {}) {
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string, method = 'GET', body?: unknown) => {
     calls.push([path, method, body])
     if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '海丰水产' }], has_more: false, next_cursor: null }
-    if (path.endsWith('/bootstrap')) return { member: { user_id: 'me', role_code: options.owner ? 'COMPANY_ADMIN' : 'MANAGER', is_company_permission_owner: Boolean(options.owner), permissions: ['members.update'] }, units: [{ unit_id: 'p1', name: '1号塘' }], stations: [] }
+    if (path.endsWith('/bootstrap')) return { member: { user_id: 'me', role_code: options.viewerRole ?? (options.owner ? 'COMPANY_ADMIN' : 'MANAGER'), is_company_permission_owner: Boolean(options.owner), permissions: ['members.update'] }, units: [{ unit_id: 'p1', name: '1号塘' }], stations: [] }
     if (path.endsWith('/adjustments') && method === 'GET') return { role_code: 'FARMER', version: 4, items: BUILTIN_CATALOG.items.map(item => ({ key: item.key, on: farmer.has(item.key), by_role: farmer.has(item.key), adjusted: false })) }
     if (path.endsWith('/scopes')) return { items: [{ unit_id: 'p1' }] }
     if (path.includes('/members') && method === 'GET') return { items: [member, { ...member, membership_id: 'm0', user_id: 'u0', display_name: '张建国', role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_company_permission_owner: true }], has_more: false, next_cursor: null }
@@ -185,6 +185,13 @@ function mountPeople(options: { owner?: boolean; adjusted?: number } = {}) {
   render(<PeopleWorkspace />)
   return calls
 }
+
+it('个人调整只给在任公司超级管理员：职责记作 COMPANY_ADMIN 但没有任命的人看不到“个人调整”', async () => {
+  mountPeople({ viewerRole: 'COMPANY_ADMIN' })
+  const list = await screen.findByRole('region', { name: '公司成员' })
+  expect(within(list).getByRole('button', { name: '改职责和塘' })).toBeVisible()
+  expect(within(list).queryByRole('button', { name: '个人调整' })).not.toBeInTheDocument()
+})
 
 it('人员页改职责：弹出 7 张职责卡片（公司超级管理员不能在这里选），选场长保存', async () => {
   const calls = mountPeople()

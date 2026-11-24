@@ -11,6 +11,8 @@
 --                                          iot.telemetry.read（只看自己管的塘里的设备）；collection.read 只随类别 10 / 11
 --                                          的“做”项作为隐含读码带上。与 src/huahai_iot_farm/permission_items.py 同步；
 --                                          role_allows_farm 动态读镜像，职责默认（按项存）不用改。须在 013 之后执行。
+--                                          013 的镜像行已直接写成 iot.telemetry.read（重跑 013 不会倒回），此处 UPDATE
+--                                          对按现行 013 建的库是空操作，只为兼容旧版 013 建过的库而保留。
 -- 函数属主、search_path、授权都不变（CREATE OR REPLACE 保留）。collection_pending_readings_page 的定义者是
 -- huahai_farm_iot_read_owner，补授它 farm.role_allows_farm 的 EXECUTE（013 只授了运行角色与后台定义者）。
 -- 依赖 013（farm.role_allows_farm）。不授 BYPASSRLS。可重复执行。

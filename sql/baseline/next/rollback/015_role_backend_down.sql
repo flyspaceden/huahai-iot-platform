@@ -432,7 +432,32 @@ DROP FUNCTION IF EXISTS iam.farm_member_permission(uuid, uuid, text);
 DROP FUNCTION IF EXISTS iam.is_member_shadow_account(uuid);
 
 DROP POLICY IF EXISTS member_permission_iam_lookup ON farm.member_permission_overrides;
-REVOKE SELECT ON TABLE farm.member_permission_overrides FROM huahai_admin_rpc_owner;
-REVOKE SELECT ON TABLE farm.permission_items FROM huahai_admin_rpc_owner;
+-- 收回 015 补的表级读权限。表级 REVOKE 会连带收走各列的列级权限，而 179 已授过该表 4 列的列级读
+-- （不是 015 新增的）：先记下原有列级读、收回后原样补回。
+DO $$
+DECLARE cols text;
+BEGIN
+  SELECT string_agg(pg_catalog.quote_ident(a.attname), ',' ORDER BY a.attnum) INTO cols
+  FROM pg_catalog.pg_attribute a, LATERAL pg_catalog.aclexplode(a.attacl) x
+  WHERE a.attrelid = 'farm.member_permission_overrides'::regclass AND NOT a.attisdropped
+    AND x.grantee = 'huahai_admin_rpc_owner'::regrole AND x.privilege_type = 'SELECT';
+  REVOKE SELECT ON TABLE farm.member_permission_overrides FROM huahai_admin_rpc_owner;
+  IF cols IS NOT NULL THEN
+    EXECUTE pg_catalog.format('GRANT SELECT (%s) ON TABLE farm.member_permission_overrides TO huahai_admin_rpc_owner', cols);
+  END IF;
+END
+$$;
+
+-- farm.permission_items 的读权限 016 也授了（016 的职责设置 / 修改记录函数依赖它）：
+-- 016 还在时不收，只在 016 已回退（或未执行）时收回。
+DO $$
+BEGIN
+  IF pg_catalog.to_regclass('farm.permission_items') IS NOT NULL
+     AND pg_catalog.to_regprocedure('admin_rpc.list_role_default_events(text,integer)') IS NULL
+     AND pg_catalog.to_regprocedure('admin_rpc.role_defaults_change(text,text[],bigint,text,text,text,boolean)') IS NULL THEN
+    REVOKE SELECT ON TABLE farm.permission_items FROM huahai_admin_rpc_owner;
+  END IF;
+END
+$$;
 
 COMMIT;
