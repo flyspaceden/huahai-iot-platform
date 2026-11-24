@@ -141,6 +141,7 @@ def test_device_board_shows_detached_and_hides_scrapped_by_default(collection_sc
     shown = item(default, detached)
     assert shown["retirement"]["label"] == "已拆回" and shown["installed"] is False
     assert shown["can_move"] is True and shown["can_retire"] is True and shown["scrapped"] is False
+    assert shown["station_id"] == c.s.ids["a"] and shown["unit_id"] is None  # 装到塘只列所属基地的塘
     assert item(default, scrapped) is None and default["summary"]["scrapped"] == 1
     everything = c.run(lambda tx: device_board.devices(tx, include_scrapped=True))
     hidden = item(everything, scrapped)

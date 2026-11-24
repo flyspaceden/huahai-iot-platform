@@ -381,7 +381,9 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             "name": row["name"] if row["kind"] == "GATEWAY" else _sensor_name(tx, row, models),
             "unit_id": deployment.get("unit_id"),
             "unit_name": deployment.get("unit_name"),
-            "station_id": deployment.get("station_id"),
+            # 不在塘里的盒子给它所属的基地（装到塘时只列这个基地的塘）
+            "station_id": deployment.get("station_id")
+            or (row.get("home_station_id") if row["kind"] == "GATEWAY" else None),
             "installed": installed,
             "last_data_at": last_data,
             "data_status": status,

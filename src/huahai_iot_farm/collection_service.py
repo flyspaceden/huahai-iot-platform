@@ -300,6 +300,8 @@ def _equipment_row(tx, kind, identifier, *, history=False):
             )
         ],
         "retirement": retirement(tx, gateway) if kind == "GATEWAY" and not deployment else None,
+        # 盒子所属基地（技术登记）：不在塘里时“装到塘”只列这个基地的塘
+        "home_station_id": str(proof["station_id"]),
     }
     if kind == "GATEWAY":
         if (result["retirement"] or {}).get("disposition") == "SCRAPPED":
