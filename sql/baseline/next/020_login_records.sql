@@ -335,7 +335,9 @@ BEGIN
   -- 与 011 开通 / 015 按需建账 / 019 换号同一把手机号锁
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('company-super-admin-phone:' || person.phone, 0));
   SELECT * INTO person FROM farm.business_users b WHERE b.user_id = me FOR UPDATE;
-  IF person.status <> 'ACTIVE' OR person.phone IS NULL OR person.phone_verified_at IS NULL THEN
+  -- 加锁后再核对一次（锁前到锁后之间可能被停用 / 退出公司）：建账号和改密码都以此为准
+  IF person.status <> 'ACTIVE' OR person.phone IS NULL OR person.phone_verified_at IS NULL
+     OR NOT iam.qr_login_person_allowed(me) THEN
     RETURN pg_catalog.jsonb_build_object('error', 'PASSWORD_NOT_ALLOWED');
   END IF;
 
