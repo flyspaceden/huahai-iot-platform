@@ -31,7 +31,7 @@ class ReceiptTx:
     def one(self, query, params=()):
         if "SELECT * FROM farm.company_memberships" in query:
             assert params == (self.org, self.member)
-            return {"version": self.version, "status": "ACTIVE", "scope_mode": "SCOPED",
+            return {"version": self.version, "status": "ACTIVE", "scope_mode": "SCOPED", "role_code": "FARMER",
                     "membership_id": self.member, "user_id": self.target_user}
         if "UPDATE farm.company_memberships" in query:
             assert params == (self.org, self.member, self.version)
