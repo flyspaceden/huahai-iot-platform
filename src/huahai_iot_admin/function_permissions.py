@@ -23,7 +23,7 @@ PERMISSION_CATALOG = [
         "group": "admin_job",
         "risk_level": "HIGH",
         "maker_checker_required": True,
-        "platform_only": False,
+        "platform_only": True,
     },
     {
         "code": "admin_job:read",
@@ -31,7 +31,7 @@ PERMISSION_CATALOG = [
         "group": "admin_job",
         "risk_level": "SENSITIVE",
         "maker_checker_required": False,
-        "platform_only": False,
+        "platform_only": True,
     },
     {
         "code": "advice:create",
@@ -87,7 +87,7 @@ PERMISSION_CATALOG = [
         "group": "audit",
         "risk_level": "HIGH",
         "maker_checker_required": True,
-        "platform_only": False,
+        "platform_only": True,
     },
     {
         "code": "audit:read",
@@ -95,7 +95,7 @@ PERMISSION_CATALOG = [
         "group": "audit",
         "risk_level": "SENSITIVE",
         "maker_checker_required": False,
-        "platform_only": False,
+        "platform_only": True,
     },
     {
         "code": "batch:cancel",

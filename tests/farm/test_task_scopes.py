@@ -203,7 +203,11 @@ def test_154_permission_list_covers_current_baseline_without_owner_or_switch_gra
     sql = (
         Path(__file__).resolve().parents[2] / "sql/postgresql/farm/154_runtime_task_scopes.sql"
     ).read_text()
-    denied_catalog = sql.split("FOREACH code IN ARRAY ARRAY[", 1)[1].split("] LOOP", 1)[0]
+    # 拒绝清单以最新定义为准：013 给新码（iot.alerts.handle / repairs.report / inventory.reconcile）补了拒绝
+    latest = (
+        Path(__file__).resolve().parents[2] / "sql/baseline/next/013_role_system.sql"
+    ).read_text()
+    denied_catalog = latest.split("FOREACH code IN ARRAY ARRAY[", 1)[1].split("] LOOP", 1)[0]
     assert set(value.strip("'") for value in denied_catalog.split(",")) == PERMISSION_CODES - OWNER_ONLY
     grants = sql.split("code=ANY(ARRAY[", 1)[1].split("]),a)", 1)[0]
     assert "lab.external_configure" not in grants and "members." not in grants

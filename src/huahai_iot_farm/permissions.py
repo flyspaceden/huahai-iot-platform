@@ -29,12 +29,12 @@ CATALOG = {
         "close_cycle",
         "observation",
     ],
-    "inventory": ["read", "purchase", "transfer", "issue", "return"],
+    "inventory": ["read", "purchase", "transfer", "issue", "return", "reconcile"],
     "allocations": ["create"],
     "records": ["correct", "void", "review"],
     "photos": ["read", "submit", "manage_unarchived", "rearchive", "correct", "void"],
     "iot.telemetry": ["read"],
-    "iot.alerts": ["read", "configure", "standard_configure", "species_configure"],
+    "iot.alerts": ["read", "handle", "configure", "standard_configure", "species_configure"],
     "iot.alert_rules": ["read", "edit", "activate"],
     "iot.alert_simulations": ["read", "run"],
     "iot.alert_baselines": ["read", "edit", "confirm"],
@@ -60,6 +60,7 @@ CATALOG = {
         "control_pause",
         "control_reconfirm",
     ],
+    "repairs": ["report"],
 }
 LABELS = {
     "company.directory": "公开申请设置",
@@ -93,6 +94,7 @@ LABELS = {
     "report_standards": "报告标准依据",
     "pond_maps": "塘图资料与识别",
     "collection": "设备换塘与探头换盒",
+    "repairs": "设备报修",
 }
 ACTIONS = {
     "read": "查看",
@@ -142,6 +144,9 @@ ACTIONS = {
     "control_reconfirm": "重新确认控制关系",
     "standard_configure": "管理公司鱼种阶段标准",
     "species_configure": "管理塘内保护鱼种及阶段",
+    "handle": "认领、处理与备注",
+    "reconcile": "饲料核销",
+    "report": "报修",
 }
 PERMISSION_CATALOG = [
     {"code": group + "." + action, "group": group, "label": LABELS[group] + " · " + ACTIONS[action]}
