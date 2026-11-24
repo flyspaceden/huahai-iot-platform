@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
 RUNTIME_DSN_FILE = ROOT / ".local/farm-dev/runtime-dsn"
 ORG = LOCAL_IDS["organization_id"]
+OTHER_ORG = LOCAL_IDS["other_organization_id"]
 PREFIX = "/api/iot/farm/v1"
 
 
@@ -39,21 +40,21 @@ def database():
             c.rollback()
 
 
-def add_member(c, role, scope="ALL_COMPANY"):
+def add_member(c, role, scope="ALL_COMPANY", org=ORG):
     user = uuid4()
     c.execute("RESET ROLE")
     c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'个人调整用例')", (user,))
     member = c.execute(
         "INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) "
         "VALUES(%s,%s,%s,%s) RETURNING membership_id",
-        (ORG, user, role, scope),
+        (org, user, role, scope),
     ).fetchone()["membership_id"]
     return user, member
 
 
-def add_super_admin(c):
+def add_super_admin(c, org=ORG):
     """微信侧有效任命的公司超级管理员。"""
-    user, member = add_member(c, "COMPANY_ADMIN")
+    user, member = add_member(c, "COMPANY_ADMIN", org=org)
     c.execute(
         "INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,'wx-adjust-test',%s)",
         (user, str(user)),
@@ -61,20 +62,20 @@ def add_super_admin(c):
     c.execute(
         "INSERT INTO farm.company_permission_owners(organization_id,user_id,membership_id,state,version,"
         "appointed_by) VALUES(%s,%s,%s,'ACTIVE',1,%s)",
-        (ORG, user, member, user),
+        (org, user, member, user),
     )
     return user, member
 
 
-def as_member(c, user):
+def as_member(c, user, org=ORG):
     c.execute("RESET ROLE")
     c.execute("SET LOCAL ROLE huahai_farm_runtime")
     c.execute(
         "SELECT set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),"
         "set_config('farm.platform_super_admin','false',true)",
-        (str(user), ORG),
+        (str(user), org),
     )
-    return Tx(c, user, ORG)
+    return Tx(c, user, org)
 
 
 def put(tx, member, adjust, version, command=None):
@@ -113,6 +114,24 @@ def test_manager_cannot_read_or_change_adjustments():
             with pytest.raises(FarmError) as denied:
                 call()
             assert denied.value.status == 403
+
+
+def test_other_company_super_admin_cannot_read_or_change_adjustments():
+    """别家公司的超级管理员读改不了本公司成员的个人调整，也不写任何覆盖。
+
+    进本公司上下文：不是本公司超管 → 403；在自家公司上下文里拿本公司成员号：读 404，
+    改按“成员已有新版本”409（member_for_update 把不在本公司的成员与版本不符同样处理）。"""
+    with database() as c:
+        _, farmer = add_member(c, "FARMER")
+        outsider, _ = add_super_admin(c, org=OTHER_ORG)
+        for org, read_status, put_status in ((ORG, 403, 403), (OTHER_ORG, 404, 409)):
+            with pytest.raises(FarmError) as denied:
+                member_adjustments.read(as_member(c, outsider, org), farmer)
+            assert denied.value.status == read_status
+            with pytest.raises(FarmError) as denied:
+                put(as_member(c, outsider, org), farmer, {"harvest": True}, 1)
+            assert denied.value.status == put_status
+        assert overrides(c, farmer) == {}
 
 
 def test_grant_harvest_shows_adjusted_and_farmer_can_harvest_then_restore_clears():

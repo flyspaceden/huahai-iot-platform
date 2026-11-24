@@ -1137,7 +1137,7 @@ SELECT has_table_privilege('huahai_admin_login', 'iam.admin_login_records', 'SEL
 | map | 去掉的行（`{id}` 为 `[A-Za-z0-9_.:-]{1,128}`，`{uuid}` 为 UUID 正则） |
 |---|---|
 | `$huahai_admin_route_allowed` | `POST /api/iot/admin/v1/users`、`POST …/users/onboard`、`POST …/users/phone-invitations`、`GET` 与 `PATCH …/users/{id}`、`POST …/users/{id}/revoke-sessions`、`POST …/users/{id}/roles` |
-| `$huahai_farm_admin_route_allowed`（农事整合入口） | `GET /api/iot/admin/v1/organizations/{uuid}/permission-owners`、`PUT …/permission-owners/{uuid}`、`GET /api/iot/admin/v1/function-permissions`、`GET …/organizations/{uuid}/function-users`、`GET` 与 `PUT …/organizations/{uuid}/users/{uuid}/function-permissions`（旧“人员高级设置”的按人功能授权，验收 F1 后删除） |
+| `$huahai_farm_admin_route_allowed`（农事整合入口） | `GET /api/iot/admin/v1/organizations/{uuid}/permission-owners`、`PUT …/permission-owners/{uuid}`、`GET /api/iot/admin/v1/function-permissions`、`GET …/organizations/{uuid}/function-users`、`GET` 与 `PUT …/organizations/{uuid}/users/{uuid}/function-permissions`（旧“人员高级设置”的按人功能授权，已删除） |
 | `$huahai_farm_route_allowed` | `POST /api/iot/farm/v1/organizations/{uuid}/members/from-admin` |
 
 同批删掉、但仓库示例里本来就没有的接口（现网 map 里若有也一并去掉）：`POST /api/iot/admin/v1/users/{id}/access-changes`、`GET …/users/{id}/command-results/{kind}`、
