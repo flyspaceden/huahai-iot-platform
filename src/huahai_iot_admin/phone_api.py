@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .metadata_repository import MetadataRepositoryError
 from .models import MfaChallenge
-from .phone_auth import PhoneAuthError
+from .phone_auth import PhoneAuthError, normalize_phone
 from .security import matching_totp_counter, new_opaque_token, token_hash
 
 PREFIX = "/api/iot/admin/v1"
@@ -87,6 +87,12 @@ def install_phone_routes(
             raise api_error(exc.status_code, exc.reason_code, "请求未完成，请刷新授权状态后重试。") from exc
         except PhoneAuthError as exc:
             reason = str(exc)
+            if reason in {"PHONE_BELONGS_TO_OTHER", "PHONE_IDENTITY_CONFLICT"}:
+                raise api_error(
+                    409, "PHONE_BELONGS_TO_OTHER", "这个手机号已属于另一位用户，请换一个手机号。"
+                ) from exc
+            if reason == "PHONE_REQUIRED":
+                raise api_error(400, reason, "请填写要换成的新手机号。") from exc
             status = 429 if reason == "RATE_LIMITED" else 400
             if reason in {"SMS_UNAVAILABLE", "MFA_ENVELOPE_UNAVAILABLE"}:
                 status = 503
@@ -292,7 +298,8 @@ def install_phone_routes(
         if clock() - principal.session.auth_time > timedelta(minutes=5):
             raise api_error(403, "REAUTHENTICATION_REQUIRED", "换绑前请重新登录。")
         stepup_hash = None
-        if principal.user.requires_mfa:
+        # 验证器只在全局开关要求时才要（第四期 A2；SQL 侧同样按 iam.mfa_required() 判断）
+        if settings.require_login_mfa and principal.user.requires_mfa:
             # 旧密码策略可赋予兼容 assurance，换绑必须单独证明持有身份验证器。
             if not payload.mfa_code or not principal.user.mfa_enabled or not principal.user.totp_secret:
                 raise api_error(403, "MFA_CODE_REQUIRED", "换绑前请填写身份验证器的六位验证码。")
@@ -330,12 +337,23 @@ def install_phone_routes(
             now=clock(),
             purpose="CHANGE_PHONE",
         )
+        phone = None
+        if payload.phone is not None:
+            # 明文手机号只在其摘要与验证码记录一致时才用（同短信登录做法）；用来同步关联人员的农事手机号
+            try:
+                phone = normalize_phone(payload.phone)
+                proven = active.otp.phone_hash(phone) == proof["phone_hash"]
+            except PhoneAuthError:
+                proven = False
+            if not proven:
+                raise api_error(400, "PHONE_MISMATCH", "手机号与验证码不一致，请重新获取验证码。")
         result = call(
             active.change_phone,
             user=principal.user,
             session_hash=token_hash(principal.raw_token),
             proof=proof,
             mfa_challenge_hash=stepup_hash,
+            phone=phone,
         )
         response = success(request, result)
         for name in (settings.session_cookie_name, settings.mfa_cookie_name, onboarding_cookie):

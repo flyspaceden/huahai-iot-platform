@@ -463,6 +463,22 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             value = {**value, "display_name": session["user"]["display_name"], "session": session}
         return result(request, value)
 
+    @router.post("/me/phone/change")
+    def me_phone_change(request: Request, body: m.PhoneChange):
+        # 本人换手机号（第四期 F14）：验证码用 POST /me/phone/codes 发到新号
+        from huahai_iot_admin.phone_auth import PhoneAuthError, hmac_phone_hash
+
+        actor = service.context(request, write=True)
+        binding = service.phone_binding
+        try:
+            phone_hash = hmac_phone_hash(binding.secret, body.phone) if binding is not None else None
+        except PhoneAuthError:
+            fail("VALIDATION_FAILED", "请填写正确的 11 位手机号", 422)
+        value = service.run(actor, None, lambda tx: phone_binding.change(tx, binding, body, phone_hash))
+        if isinstance(value, dict) and value.get("_error"):
+            fail(*value["_error"])  # 错误次数已随本事务保存
+        return result(request, value)
+
     @router.patch("/me")
     def me_patch(request: Request, body: m.ProfilePatch):
         def apply(tx):

@@ -21,6 +21,17 @@ class PhoneIamService:
         if isinstance(store, MemoryPhoneIdentityStore):
             store.proof_store = otp.store
 
+    @property
+    def require_mfa(self):
+        return self._require_mfa
+
+    @require_mfa.setter
+    def require_mfa(self, value):
+        self._require_mfa = value
+        # 内存演示存储与数据库 iam.mfa_required() 同口径：开关关着时换手机号不要验证器
+        if isinstance(self.store, MemoryPhoneIdentityStore):
+            self.store.require_mfa = value
+
     def user_for_phone_hash(self, phone_hash):
         """手机号 + 密码登录：按手机号摘要找短信账号（以手机号身份为准）；找不到返回 None。"""
         return self.store.user_for_phone_hash(phone_hash)
@@ -176,7 +187,8 @@ class PhoneIamService:
         self._call("consume", **self._credential(token, browser_binding))
         return user
 
-    def change_phone(self, *, user, session_hash, proof, mfa_challenge_hash=None):
+    def change_phone(self, *, user, session_hash, proof, mfa_challenge_hash=None, phone=None):
+        """phone：已由接口核对过摘要的新手机号明文（可空）；账号关联了人时 SQL 用它同步农事手机号。"""
         if proof.get("purpose") != "CHANGE_PHONE":
             raise PhoneAuthError("INVALID_CHALLENGE")
         result = self._call(
@@ -186,6 +198,7 @@ class PhoneIamService:
             user_id=user.user_id,
             phone_hash=proof["phone_hash"],
             proof_id=proof["proof_id"],
+            phone=phone,
         )
         return dict(result, status="SIGN_IN_REQUIRED")
 
@@ -283,6 +296,7 @@ class MemoryPhoneIdentityStore:
         self.repo._phone_access_maintenance_guard = self.guard_access_maintenance
         self.verified_phone_changes = set()
         self.password_enabled_identities = set()
+        self.require_mfa = True
 
     def user_for_phone_hash(self, phone_hash):
         from .phone_auth import is_sms_login_name
@@ -337,7 +351,7 @@ class MemoryPhoneIdentityStore:
                 resolved = self.repo.resolve_session(p["session_hash"], now)
                 if resolved.state.value != "ACTIVE" or resolved.user.user_id != p["user_id"]:
                     return {"error": "AUTH_SESSION_REQUIRED"}
-                if resolved.user.requires_mfa:
+                if resolved.user.requires_mfa and self.require_mfa:
                     stepup = self.repo.get_mfa_challenge(p.get("mfa_challenge_hash", ""))
                     if (
                         not stepup

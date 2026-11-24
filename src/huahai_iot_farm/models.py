@@ -857,6 +857,12 @@ class PhoneCodeRequest(Input):
     phone: str = Field(min_length=11, max_length=20)
 
 
+class PhoneChange(Input):
+    phone: str = Field(min_length=11, max_length=20)
+    challenge_id: str = Field(min_length=32, max_length=128)
+    code: str = Field(pattern=r"^\s*\d{6}\s*$")
+
+
 class PhoneBind(Input):
     phone: str = Field(min_length=11, max_length=20)
     challenge_id: str = Field(min_length=32, max_length=128)
