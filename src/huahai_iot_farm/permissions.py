@@ -165,7 +165,10 @@ OWNER_ONLY = frozenset(
     }
 )
 for item in PERMISSION_CATALOG:
-    item["delegable"] = item["code"] not in OWNER_ONLY
+    # 可单独授予 = 属于权限清单某一项（人员管理 members.* 与公司名录 company.directory.* 不在清单里）
+    item["delegable"] = item["code"] not in OWNER_ONLY and not item["code"].startswith(
+        ("members.", "company.directory.")
+    )
     if item["code"] == "collection.transfer":
         item["label"] = LABELS["collection"] + " · 登记探头换盒"
     if item["code"] == "photos.manage_unarchived":

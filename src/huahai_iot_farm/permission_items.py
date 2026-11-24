@@ -341,5 +341,6 @@ def items_for_codes(farm: set[str] | frozenset[str], backend: set[str] | frozens
     return {item.key for item in ITEMS if set(item.farm_codes) <= farm and set(item.backend_codes) <= backend}
 
 
-# 个人调整可存的后台码：清单里各项的后台码及其隐含读码 / 复核读码（基础码与平台专属码不在内）
-ADJUSTABLE_BACKEND_CODES = expand(ITEM_KEYS)[1]
+# 个人调整可存的码：清单里各项的农事码 / 后台码及其隐含读码 / 复核读码
+# （人员管理 members.*、公司名录 company.directory.*、停用读项、基础码之外的平台专属码都不在内）
+ADJUSTABLE_FARM_CODES, ADJUSTABLE_BACKEND_CODES = expand(ITEM_KEYS)

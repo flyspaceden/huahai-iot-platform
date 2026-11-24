@@ -44,3 +44,33 @@ def test_being_highest_in_one_company_does_not_grant_management_in_another():
     assert tx.permissions() == PERMISSION_CODES
     tx.org = uuid4()
     assert not tx.permissions() & OWNER_ONLY
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "members.read",
+        "members.permission_manage",
+        "company.directory.read",
+        "photos.manage_unarchived",
+        "audit:read",
+    ],
+)
+def test_legacy_permissions_put_only_accepts_codes_of_catalog_items(code):
+    """旧版 PUT …/members/{id}/permissions 只收清单里各项对应的码：
+    人员管理、公司名录、停用读项、平台专属码一律 422。"""
+    from pydantic import ValidationError
+
+    from huahai_iot_farm import models as m
+    from huahai_iot_farm.permission_items import ADJUSTABLE_FARM_CODES
+
+    def body(permission_code):
+        return {"client_command_id": str(uuid4()), "expected_version": 1,
+                "grants": [{"permission_code": permission_code, "allowed": True}]}
+
+    with pytest.raises(ValidationError):
+        m.PermissionsSet.model_validate(body(code))
+    for allowed in ("production.stock", "iot.telemetry.read", "gateway:create"):
+        m.PermissionsSet.model_validate(body(allowed))
+    # 目录里标为可单独授予的，正好是清单各项的农事码
+    assert {row["code"] for row in PERMISSION_CATALOG if row["delegable"]} == ADJUSTABLE_FARM_CODES

@@ -676,11 +676,11 @@ class PermissionGrant(Input):
     @field_validator("permission_code")
     @classmethod
     def known_code(cls, value):
-        from .permission_items import ADJUSTABLE_BACKEND_CODES
-        from .permissions import PERMISSION_CODES
+        # 只收清单里各项对应的码（与“个人调整”同一范围）：人员管理 / 公司名录 / 仅超管 / 平台专属码一律拒绝
+        from .permission_items import ADJUSTABLE_BACKEND_CODES, ADJUSTABLE_FARM_CODES
 
-        if value not in PERMISSION_CODES and value not in ADJUSTABLE_BACKEND_CODES:
-            raise ValueError("未知功能动作权限")
+        if value not in ADJUSTABLE_FARM_CODES and value not in ADJUSTABLE_BACKEND_CODES:
+            raise ValueError("只能设置权限清单里的功能")
         return value
 
 
