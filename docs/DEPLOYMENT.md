@@ -738,6 +738,123 @@ done
 - 010 回退：8 处检查恢复原函数体、删开关表；回退后没登记验证器的负责人重新失效（与 10.7.4 (a) 的名单一致）。
 - 只回代码不回数据库也安全（旧代码不调用新函数）；只回数据库不回代码不行（新代码依赖 011 / 012）。
 
+## 10.8 用户系统简化第三期：职责体系（2026-11-24，未部署）
+
+内容：7 个职责与 13 类权限清单入库（`farm.role_default_items`）、平台“职责设置”页（改默认，全平台立即生效）、公司超级管理员“个人调整”、
+电脑后台权限按职责派生、所有在用成员可用手机号短信登录电脑（第一次登录自动建账号）、小程序职责选择 7 / 6 个。
+设计 `docs/plans/USER_SYSTEM_SIMPLIFICATION_20261123.md`，计划 `docs/plans/USER_SYSTEM_PHASE3_PLAN_20261124.md`，
+本机验收 `docs/plans/USER_SYSTEM_PHASE3_ACCEPTANCE_20261124.md`（**有 1 项缺陷待决，见验收记录“发现”一节，上线前先处理**）。
+分支：平台 `claude/user-system-simplify`；小程序 `claude/mini-user-system-p1`（第三期提交 1b43605、830d806；分支上之后还有别期的提交，发布哪个版本由用户定）。
+本节接在 10.7（第一期）之后：010–012 必须已执行。
+
+### 10.8.1 前提与上线前只读检查
+
+- 先执行 10.7 的前提（短信配置、验证器开关两处一致）。电脑短信登录对所有成员开放后，短信配置失效 = 所有成员进不了电脑后台，切代码前再确认一次。
+- **现有人员（设计稿 §11-17）**：不做权限迁移；线上除 admin 外基本没有真实人员，上线时如还有其他人员，**直接删除，但执行前必须把名单给用户确认**。
+  所以部署前先跑下面的**只读**名单，把结果交给用户；**用户确认之前不删任何一行**（本文不提供删除语句，删除另行办理）。
+  注意名单里很可能还有 10.7.4 提到的曾尉峰、yongxing（旧后台账号 yongxing 不是成员，但属“除 admin 外的人员”，是否保留由用户定）。
+- 013 会改数据（不可自动还原）：`PHOTO_MANAGER` 成员 → `FARMER`；没有有效公司超级管理员任命的 `COMPANY_ADMIN` 成员 → `MANAGER` + 全公司范围。
+  下面的名单第 (b) 项就是这两类人，执行前过目。
+
+```sql
+-- 以 huahai_owner 执行（表都是 FORCE RLS）。全部只读。
+BEGIN READ ONLY;
+-- (a) 除 admin 外的人员：农事人员（含是否在公司里有成员关系、是否有手机号 / 微信 / 关联的后台账号）
+SELECT b.user_id AS person_id, b.display_name, b.status, b.phone IS NOT NULL AS has_phone,
+       EXISTS (SELECT 1 FROM farm.wechat_identities w WHERE w.user_id = b.user_id) AS has_wechat,
+       a.login_name AS linked_backend_login,
+       coalesce(string_agg(org.name || '·' || m.role_code || '·' || m.status, '；' ORDER BY org.name), '（无公司成员关系）') AS memberships
+FROM farm.business_users b
+LEFT JOIN iam.admin_users a ON a.user_id = b.linked_admin_user_id
+LEFT JOIN farm.company_memberships m ON m.user_id = b.user_id
+LEFT JOIN iot.organizations org ON org.organization_id = m.organization_id
+WHERE coalesce(a.login_name, '') <> 'admin'
+GROUP BY b.user_id, b.display_name, b.status, b.phone, a.login_name
+ORDER BY b.display_name;
+
+-- (a2) 除 admin 外的旧后台账号（没有关联农事人员的，如 yongxing）
+SELECT u.login_name, u.display_name, u.status,
+       (SELECT string_agg(r.role_code, ',') FROM iam.user_roles ur JOIN iam.roles r USING (role_id)
+        WHERE ur.user_id = u.user_id AND (ur.valid_until IS NULL OR ur.valid_until > now())) AS roles
+FROM iam.admin_users u
+WHERE u.login_name <> 'admin' AND NOT EXISTS (SELECT 1 FROM farm.business_users b WHERE b.linked_admin_user_id = u.user_id)
+ORDER BY u.login_name;
+
+-- (b) 013 会改职责的成员：PHOTO_MANAGER（改 FARMER）与没有有效超管任命的 COMPANY_ADMIN（改 MANAGER + 全公司）
+SELECT org.name AS company, b.display_name, m.role_code, m.status, m.scope_mode,
+       EXISTS (SELECT 1 FROM iam.company_permission_owners o JOIN iam.admin_users u USING (user_id)
+               JOIN farm.business_users bb ON bb.linked_admin_user_id = u.user_id
+               WHERE bb.user_id = m.user_id AND o.organization_id = m.organization_id AND o.state = 'ACTIVE')
+       OR EXISTS (SELECT 1 FROM farm.company_permission_owners p WHERE p.user_id = m.user_id
+                  AND p.organization_id = m.organization_id AND p.state = 'ACTIVE') AS has_owner_appointment
+FROM farm.company_memberships m
+JOIN farm.business_users b ON b.user_id = m.user_id
+JOIN iot.organizations org ON org.organization_id = m.organization_id
+WHERE m.role_code IN ('PHOTO_MANAGER', 'COMPANY_ADMIN')
+ORDER BY org.name, b.display_name;
+ROLLBACK;
+```
+
+（语句在本机测试库上写成，未对生产跑；生产结果须现场确认。）
+
+### 10.8.2 顺序
+
+**013 → 014 → 015 → 016 → 切代码（API、admin-web）→ 小程序发布**。四个迁移只新增或放宽、可重复执行（重复执行只出 NOTICE）。
+
+```bash
+for f in 013_role_system 014_role_farm 015_role_backend 016_role_settings; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+done
+```
+
+- **013 不能在 014 之后重跑**：014 改了 013 写入的清单镜像（“看设备状态”的农事码）；重跑 013 会把镜像写回旧值，需再跑一次 014。
+- 依赖：014 / 015 / 016 都依赖 013；015 还依赖 010（`iam.mfa_required`）与 011。**新代码依赖 013–016 的函数，不能先切代码。**
+- 迁移先于切代码有一个短窗口：旧代码仍在跑时 013 已把职责数据改了（PHOTO_MANAGER 已是 FARMER、无任命的 COMPANY_ADMIN 已是 MANAGER，
+  旧代码都认识这两个职责），014 把两个农事 SQL 读者改按职责默认判定，新职责在窗口内没有人用。窗口越短越好，四个迁移执行完立即切代码。
+- 执行后核对（以 `huahai_owner`）：
+
+```sql
+SELECT count(*) FROM farm.role_definitions;                                    -- 期望 7
+SELECT role_code, count(*) FROM farm.role_default_items GROUP BY 1 ORDER BY 1; -- 期望 7 行：公司超级管理员 77、场长 36、技术员 17、养殖员 14、仓管员 15、设备员 15、只看 8
+SELECT count(*) FROM farm.permission_items;                                    -- 期望 77（清单项数）
+SELECT farm.role_allows_farm('FARMER', 'iot.alerts.handle'),
+       farm.role_allows_farm('OBSERVER', 'repairs.report');                    -- 期望 t, f
+SELECT permission_code, platform_only FROM iam.function_permission_catalog
+WHERE permission_code IN ('audit:read','audit:export','admin_job:read','admin_job:create');  -- 期望 4 行全 t（生产库有目录数据；本机空库无行）
+SELECT count(*) FROM pg_proc WHERE oid IN (
+  to_regprocedure('iam.farm_member_permission(uuid,uuid,text)'),
+  to_regprocedure('admin_rpc.ensure_member_shadow_account(text,text,text)'),
+  to_regprocedure('admin_rpc.list_role_definitions()'));                       -- 期望 3
+```
+
+- 切代码：API（含 farm 路由，同一进程）与 admin-web 静态资源一起切。小程序：API 切好后再发；旧版小程序在新后端上照常可用
+  （职责选择读不到清单时用内置 6 个职责）。
+
+### 10.8.3 Nginx
+
+管理后台与农事各加几条（已写进 `deploy/nginx-admin-route-map.conf.example`、`deploy/farm/nginx-farm-route-map.conf.example`），
+同步到两台现网的 map 并 `nginx -t && nginx -s reload`：
+
+- 管理后台 5 条：`GET /permission-items`、`GET /role-definitions`、`PUT /role-definitions/{role}`、`POST /role-definitions/{role}/preview`、
+  `GET /role-definitions/{role}/events`（`role` 段 `[A-Z_]{1,32}`）。
+- 农事 3 条：`GET /role-definitions`、`GET` 与 `PUT /organizations/{org}/members/{membership}/adjustments`。
+
+### 10.8.4 回退
+
+先回代码，再回数据库：API 与 admin-web 切回第一期 release，然后**按 016 → 015 → 014 → 013 的顺序**执行：
+
+```bash
+for f in 016_role_settings 015_role_backend 014_role_farm 013_role_system; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/${f}_down.sql || break
+done
+```
+
+- **013 回退会被拒绝**（`ROLE_SYSTEM_ROLLBACK_BLOCKED`）如果已有成员使用 TECHNICIAN / WAREHOUSE / EQUIPMENT / OBSERVER：先由人决定这些人改回哪个旧职责，
+  再回退；回退里不会悄悄改人。013 的数据迁移（PHOTO_MANAGER → FARMER、无任命的 COMPANY_ADMIN → MANAGER）**不还原**，这些人在旧职责下照常可用。
+- 016 回退：已改的职责默认、版本与变更记录保留，不还原。015 回退：不删已建的成员影子账号、手机号身份与公司范围
+  （回退后它们按 VIEWER 旧口径计算，需要时由平台另行停用）。014 回退：原样恢复两个农事函数与“看设备状态”镜像，须先于 013。
+- 只回代码不回数据库也安全；只回数据库不回代码不行（新代码依赖这些函数）。
+
 ## 11. 备份
 
 ```bash
