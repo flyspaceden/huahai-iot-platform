@@ -1,155 +1,181 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Button, Checkbox, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, TextField, Toolbar, Truncate } from '../design'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Button, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Table, TextField, Toolbar, Truncate, type TableColumn } from '../design'
 import PermissionAdjustDrawer, { type AdjustTarget } from '../roles/PermissionAdjustDrawer'
-import RolePicker from '../roles/RolePicker'
-import { isRoleCode, useRoleCatalog, type RoleCode } from '../roles/roles.api'
-import { plainError } from '../pondBoard/api'
+import { ROLE_LABELS, ROLE_ORDER, SELECTABLE_ROLES, useRoleCatalog, type RoleCode } from '../roles/roles.api'
+import '../roles/roles.css'
 import '../board.css'
 import '../pondBoard/pondBoard.css'
-import { shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
+import '../organizations/organizations.css'
 import './peopleBoard.css'
-import { identityLabels, peopleApi, possibleDuplicates, roleLabel, type JoinRequest, type Member } from './api'
+import { possibleDuplicates } from './api'
+import AddPersonDrawer, { type AddMode } from './AddPersonDrawer'
+import PersonDrawer, { isSuperAdmin, memberName, roleText, scopeText, wechatText } from './PersonDrawer'
+import type { ScopeStation, ScopeUnit } from './ScopePicker'
+import { NO_AUTHORITY, PEOPLE_CHANGED_EVENT, peopleApi, peopleError, showPhone, type MemberAuthority, type MemberItem, type PendingRequest } from './people.api'
 
-type Editing = { kind: 'approve'; request: JoinRequest } | { kind: 'reject'; request: JoinRequest } | { kind: 'configure'; member: Member } | null
+const text = (value: unknown) => (typeof value === 'string' ? value : value == null ? '' : String(value))
+const active = (row: Record<string, unknown>) => row.status !== 'INACTIVE' && row.status !== 'ARCHIVED'
 
-const nameOf = (m: { applicant_name?: string | null; display_name?: string | null }) => m.applicant_name || m.display_name || '未填姓名'
+/** 这个人管得到的基地、塘（场长只本基地；全公司场长 = 全部基地）。 */
+function scopeOptions(bootstrap: ReturnType<typeof useFarmCompany>['bootstrap'], authority: MemberAuthority) {
+  const all: ScopeStation[] = (bootstrap?.stations ?? []).filter(active).map(s => ({ id: text(s.station_id), name: text(s.name) || '未命名基地' })).filter(s => s.id)
+  const limited = authority.kind === 'STATION_MANAGER' && !authority.all_company
+  const stations = limited ? all.filter(s => authority.station_ids.includes(s.id)) : all
+  const allowed = new Set(stations.map(s => s.id))
+  const units: ScopeUnit[] = (bootstrap?.units ?? []).filter(active).map(u => ({ id: text(u.unit_id), name: text(u.name) || '未命名的塘', station_id: text(u.station_id) }))
+    .filter(u => u.id && (authority.kind !== 'STATION_MANAGER' || allowed.has(u.station_id)))
+  return { stations, units }
+}
+
+/** 能给别人选的职责：不含公司超级管理员（只在“公司设置”里添加）；场长没有“场长”。 */
+function assignable(authority: MemberAuthority): RoleCode[] {
+  const fromServer = authority.assignable_roles.filter(code => code !== 'COMPANY_ADMIN')
+  if (fromServer.length) return fromServer
+  if (authority.kind === 'SUPER_ADMIN') return [...SELECTABLE_ROLES]
+  if (authority.kind === 'STATION_MANAGER') return SELECTABLE_ROLES.filter(code => code !== 'MANAGER')
+  return []
+}
+
+/** 一个人落在哪些基地（筛选“基地”用）；'ALL' = 全公司。 */
+function stationsOf(m: MemberItem, units: ScopeUnit[]): Set<string> | 'ALL' {
+  if (isSuperAdmin(m) || m.scope?.mode === 'ALL_COMPANY' || (!m.scope && m.scope_mode === 'ALL_COMPANY')) return 'ALL'
+  const result = new Set(m.scope?.station_ids ?? [])
+  for (const id of m.scope?.unit_ids ?? []) { const station = units.find(u => u.id === id)?.station_id; if (station) result.add(station) }
+  return result
+}
 
 /** platformAdmin：平台超级管理员（进入公司后同公司超级管理员一样可做“个人调整”）。 */
 export default function PeopleWorkspace({ local = false, platformAdmin = false }: { local?: boolean; platformAdmin?: boolean }) {
-  const { client, companies, org, bootstrap, error, setError, choose, permissions } = useFarmCompany(local)
+  const { client, companies, org, bootstrap, error, choose } = useFarmCompany(local)
   const roleCatalog = useRoleCatalog(client)
-  const [adjusting, setAdjusting] = useState<AdjustTarget | null>(null)
-  const [members, setMembers] = useState<Member[] | null>(null)
-  const [requests, setRequests] = useState<JoinRequest[]>([])
+  const [authority, setAuthority] = useState<MemberAuthority | null>(null)
+  const [members, setMembers] = useState<MemberItem[] | null>(null)
+  const [requests, setRequests] = useState<PendingRequest[]>([])
+  const [loadError, setLoadError] = useState('')
   const [query, setQuery] = useState('')
-  const [editing, setEditing] = useState<Editing>(null)
-  // '' = 还没选（原职责是公司超级管理员时，改成别的职责前保持不选）
-  const [role, setRole] = useState<RoleCode | ''>('FARMER')
-  const [units, setUnits] = useState<string[] | 'ALL'>([])
+  const [roleFilter, setRoleFilter] = useState('')
+  const [stationFilter, setStationFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [adding, setAdding] = useState<AddMode | null>(null)
+  const [person, setPerson] = useState<{ id: string; edit: boolean } | null>(null)
+  const [adjusting, setAdjusting] = useState<AdjustTarget | null>(null)
+  const [rejecting, setRejecting] = useState<PendingRequest | null>(null)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
-  const [formError, setFormError] = useState('')
+  const [rejectError, setRejectError] = useState('')
   const [notice, setNotice] = useState('')
+  const [highlight, setHighlight] = useState('')
+  const highlightTimer = useRef(0)
 
-  const canReview = permissions.has('members.join_review')
-  const canManage = permissions.has('members.update')
-  // 个人调整：只有公司超级管理员和进入公司的平台超级管理员
-  const canAdjust = platformAdmin || Boolean(bootstrap?.member.is_company_permission_owner) || bootstrap?.member.role_code === 'COMPANY_ADMIN'
-  const ponds = (bootstrap?.units ?? []).filter(u => u.status !== 'INACTIVE')
+  // 接口还没有“我能管谁”时（旧服务）：平台超管 / 公司超级管理员按超管处理，其他人只看名单
+  const fallback = useCallback((): MemberAuthority => (platformAdmin || bootstrap?.member.is_company_permission_owner || bootstrap?.member.role_code === 'COMPANY_ADMIN'
+    ? { ...NO_AUTHORITY, kind: 'SUPER_ADMIN', all_company: true, can_adjust: true, assignable_roles: [...ROLE_ORDER] } : NO_AUTHORITY), [platformAdmin, bootstrap])
 
   const load = useCallback(async () => {
     if (!org) return
+    setLoadError('')
     try {
+      const auth = await peopleApi.authority(client, org).catch(() => fallback())
+      setAuthority(auth)
       setMembers(await peopleApi.members(client, org))
-      if (canReview) setRequests((await peopleApi.joinRequests(client, org)).items)
-    } catch (reason) {
-      setError(plainError(reason, '人员名单没有读取成功。'))
+      setRequests(auth.kind === 'NONE' ? [] : (await peopleApi.joinRequests(client, org).catch(() => ({ items: [] as PendingRequest[] }))).items)
+    } catch (failure) {
+      setLoadError(peopleError(failure, '人员名单没有读取成功。'))
     }
-  }, [client, org, canReview, setError])
-  useEffect(() => { void load() }, [load])
+  }, [client, org, fallback])
+  useEffect(() => { setMembers(null); setAuthority(null); void load() }, [load])
+  useEffect(() => () => window.clearTimeout(highlightTimer.current), [])
 
+  const auth = authority ?? NO_AUTHORITY
+  const canManage = auth.kind !== 'NONE'
+  const roles = useMemo(() => assignable(auth), [auth])
+  const { stations, units } = useMemo(() => scopeOptions(bootstrap, auth), [bootstrap, auth])
+  const allStations = useMemo(() => (bootstrap?.stations ?? []).filter(active).map(s => ({ value: text(s.station_id), label: text(s.name) || '未命名基地' })), [bootstrap])
+  const allUnits = useMemo(() => scopeOptions(bootstrap, { ...auth, kind: 'SUPER_ADMIN' }).units, [bootstrap, auth])
   const duplicates = useMemo(() => possibleDuplicates(members ?? []), [members])
-  const shown = (members ?? []).filter(m => m.status !== 'LEFT' && (!query.trim()
-    || nameOf(m).includes(query.trim()) || (m.contact_phone ?? '').includes(query.trim())))
 
-  async function openConfigure(member: Member) {
-    setFormError('')
-    setRole(member.role_code === 'PHOTO_MANAGER' ? 'FARMER' : isRoleCode(member.role_code) ? member.role_code : '')
-    setUnits(member.scope_mode === 'ALL_COMPANY' ? 'ALL' : [])
-    setEditing({ kind: 'configure', member })
-    if (member.scope_mode === 'SCOPED') {
-      try {
-        const result = await peopleApi.scopes(client, org, member)
-        const rows = Array.isArray(result) ? result : result.items ?? []
-        setUnits(rows.map(r => r.unit_id).filter((id): id is string => Boolean(id)))
-      } catch (reason) {
-        setFormError(plainError(reason, '这个人现在管理哪些塘没有读取成功，请关闭后重试。'))
-      }
+  const q = query.trim()
+  const digits = q.replace(/\D/g, '')
+  const shown = (members ?? []).filter(m => {
+    if (m.status === 'LEFT') return false
+    if (statusFilter && m.status !== statusFilter) return false
+    if (roleFilter && (roleFilter === 'COMPANY_ADMIN' ? !isSuperAdmin(m) : isSuperAdmin(m) || (m.role_code === 'PHOTO_MANAGER' ? 'FARMER' : m.role_code) !== roleFilter)) return false
+    if (stationFilter) { const at = stationsOf(m, allUnits); if (at !== 'ALL' && !at.has(stationFilter)) return false }
+    if (!q) return true
+    const phone = (m.phone_masked ?? '') + ' ' + (m.contact_phone ?? '')
+    return memberName(m).includes(q) || (digits.length >= 3 && phone.replace(/\D/g, '').includes(digits))
+  })
+
+  function changed(message: string, member?: MemberItem) {
+    if (message) setNotice(message)
+    if (member?.membership_id && message) {
+      setHighlight(member.membership_id)
+      window.clearTimeout(highlightTimer.current)
+      highlightTimer.current = window.setTimeout(() => setHighlight(''), 4000)
     }
+    window.dispatchEvent(new Event(PEOPLE_CHANGED_EVENT))
+    void load()
   }
 
-  function openApprove(request: JoinRequest) {
-    setFormError('')
-    setRole('FARMER')
-    setUnits([])
-    setEditing({ kind: 'approve', request })
-  }
-
-  async function act(work: () => Promise<unknown>, message: string) {
-    setBusy(true)
-    setFormError('')
-    setNotice('')
+  async function reject(event: FormEvent) {
+    event.preventDefault()
+    if (!rejecting || busy) return
+    if (!reason.trim()) { setRejectError('请写一句不通过的原因（会记入申请处理记录）'); return }
+    setBusy(true); setRejectError('')
     try {
-      await work()
-      setEditing(null)
-      setNotice(message)
-      await load()
-    } catch (reason) {
-      setFormError(plainError(reason))
+      await peopleApi.reject(client, org, rejecting, reason.trim())
+      changed(`已处理：${memberName(rejecting)} 暂不通过`)
+      setRejecting(null)
+    } catch (failure) {
+      setRejectError(peopleError(failure))
     } finally {
       setBusy(false)
     }
   }
 
-  function save(event: FormEvent) {
-    event.preventDefault()
-    if (!editing || busy) return
-    if (editing.kind === 'reject') {
-      if (!reason.trim()) { setFormError('请写一句不通过的原因（会记入申请处理记录）'); return }
-      void act(() => peopleApi.reject(client, org, editing.request, reason.trim()), `已处理：${nameOf(editing.request)} 暂不通过`)
-      return
-    }
-    if (!role) { setFormError('请选一个职责'); return }
-    if (units !== 'ALL' && !units.length) { setFormError('请至少选一口塘，或选择“全公司”'); return }
-    if (editing.kind === 'approve') {
-      void act(() => peopleApi.approve(client, org, editing.request, role, units), `已通过：${nameOf(editing.request)}`)
-    } else {
-      void act(() => peopleApi.configure(client, org, editing.member, role, units), `已保存：${nameOf(editing.member)}`)
-    }
-  }
-
-  function toggleUnit(id: string) {
-    const current = units === 'ALL' ? [] : units
-    setUnits(current.includes(id) ? current.filter(u => u !== id) : [...current, id])
-  }
-
-  const title = !editing ? '' : editing.kind === 'approve' ? `通过申请 · ${nameOf(editing.request)}` : editing.kind === 'reject' ? `不通过 · ${nameOf(editing.request)}` : `改职责和塘 · ${nameOf(editing.member)}`
-  const closeEditing = () => { if (!busy) setEditing(null) }
-  const formId = 'people-edit-form'
+  const columns: TableColumn<MemberItem>[] = [
+    { key: 'name', title: '姓名', minWidth: 150, render: m => <span className="people-name">
+      <Truncate text={memberName(m) + (m.is_self ? '（我）' : '')} />
+      {duplicates.has(m.membership_id) && <span className="people-same">可能和 {duplicates.get(m.membership_id)!.map(memberName).join('、')} 是同一个人</span>}
+    </span> },
+    { key: 'phone', title: '手机号', width: 136, render: m => <span className="people-mono">{showPhone(m.phone_masked) || m.contact_phone || '—'}</span> },
+    { key: 'role', title: '职责', minWidth: 150, truncate: true, render: m => roleText(m) },
+    { key: 'scope', title: '范围', minWidth: 150, truncate: true, render: m => scopeText(m) },
+    { key: 'wechat', title: '微信', width: 104, render: m => m.wechat_bound ? <Pill tone="ok">已绑定</Pill> : <Pill tone="neutral" dot={false} className="pill-outline">{wechatText(m)}</Pill> },
+    { key: 'status', title: '状态', width: 96, render: m => m.status === 'ACTIVE' ? <Pill tone="ok">在用</Pill> : <Pill tone="neutral">已停用</Pill> },
+  ]
+  const open = person && members?.find(m => m.membership_id === person.id)
 
   return (
     <section className="board people-board">
-      <PageHeader title="人员" description="审核加入申请，给成员分配职责和负责的塘。新员工在小程序里搜索公司并申请加入。" />
-      {companies && (companies.length > 1 || org) && (
-        <Toolbar label="筛选">
-          {companies.length > 1 && (
-            <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)}
-              options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
-          )}
-          {org && <TextField label="找人" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="姓名或手机号" />}
+      <PageHeader title="人员" actions={org && canManage ? <Button variant="primary" onClick={() => setAdding({ kind: 'add' })}>添加人员</Button> : undefined} />
+      {companies && companies.length > 1 && (
+        <Toolbar label="公司">
+          <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)} options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
         </Toolbar>
       )}
       {error && <ErrorState title="没有读取成功" message={error} compact />}
-      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" description="在上方“公司”里选一家公司后显示它的成员。" compact />}
+      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" compact />}
       {notice && <p className="board-notice" role="status">{notice}</p>}
-      {/* 行内操作（停用 / 启用）不在抽屉里：被服务端拒绝时（如最后一位超级管理员）在页面上说明原因 */}
-      {!editing && formError && <p className="board-error" role="alert">{formError}</p>}
 
-      {org && canReview && requests.length > 0 && (
-        <section className="board-panel" aria-label="加入申请">
-          <h2 className="board-section-title">加入申请（{requests.length}）</h2>
+      {org && requests.length > 0 && (
+        <section className="board-panel people-pending" aria-label="待批准">
+          <h2 className="board-section-title">待批准（<span className="people-count">{requests.length}</span>）</h2>
           <ul className="board-list">
             {requests.map(r => (
               <li key={r.request_id} className="board-row" data-tone="warn">
                 <div className="board-row__main">
-                  <span className="board-row__title"><Truncate text={nameOf(r)} /></span>
-                  <p className="board-row__meta">{r.contact_phone || '未留手机号'} · {shortTime(r.created_at)} 申请{r.note ? ` · ${r.note}` : ''}</p>
+                  <span className="board-row__title"><Truncate text={memberName(r)} /></span>
+                  <p className="board-row__meta">
+                    <span className="people-mono">{showPhone(r.phone_masked) || r.contact_phone || '未留手机号'}</span>
+                    {' · '}{r.station_name ? `申请加入${r.station_name}` : '申请加入本公司'}{r.note ? ` · “${r.note}”` : ''}
+                  </p>
                 </div>
                 <span />
                 <div className="board-row__actions">
-                  <Button size="sm" variant="primary" onClick={() => openApprove(r)}>通过</Button>
-                  <Button size="sm" onClick={() => { setReason(''); setFormError(''); setEditing({ kind: 'reject', request: r }) }}>不通过</Button>
+                  <Button size="sm" variant="primary" onClick={() => setAdding({ kind: 'approve', request: r })}>通过</Button>
+                  <Button size="sm" onClick={() => { setReason(''); setRejectError(''); setRejecting(r) }}>不通过</Button>
                 </div>
               </li>
             ))}
@@ -157,78 +183,44 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
         </section>
       )}
 
-      {org && members && (
+      {org && (
         <section className="board-panel" aria-label="公司成员">
-          <h2 className="board-section-title">成员（{shown.length}）</h2>
-          {!shown.length && <EmptyState title="没有找到人" description="新员工请在小程序里搜索公司并申请加入。" compact />}
-          <ul className="board-list">
-            {shown.map(m => {
-              const same = duplicates.get(m.membership_id)
-              const superAdmin = m.is_company_permission_owner || m.role_code === 'COMPANY_ADMIN'
-              const scope = m.scope_mode === 'ALL_COMPANY' ? '全公司' : `${m.farm_access_summary?.active_scope_count ?? 0} 处范围`
-              return (
-                <li key={m.membership_id} className="board-row" data-tone={m.status === 'ACTIVE' ? undefined : 'neutral'}>
-                  <div className="board-row__main">
-                    <span className="board-row__title"><Truncate text={nameOf(m)} /></span>
-                    <p className="board-row__meta">{m.contact_phone || '未留手机号'} · {identityLabels[m.identity_kind] ?? '其他方式'}登录</p>
-                    {same && <p className="people-same">可能和 {same.map(nameOf).join('、')} 是同一个人</p>}
-                  </div>
-                  <div className="board-row__tags">
-                    {m.status !== 'ACTIVE' && <Pill tone="crit">已停用</Pill>}
-                    <Pill dot={false}>{scope}</Pill>
-                    <Pill tone={m.is_company_permission_owner ? 'info' : 'neutral'} dot={false}>{m.is_company_permission_owner ? roleLabel('COMPANY_ADMIN') : roleLabel(m.role_code)}{!superAdmin && m.adjusted_count ? ` · 另加 ${m.adjusted_count} 项` : ''}</Pill>
-                  </div>
-                  {canManage || canAdjust ? (
-                    <div className="board-row__actions">
-                      {/* 公司超级管理员在“公司”页管理：这里不改职责和塘、不做个人调整 */}
-                      {canManage && m.status === 'ACTIVE' && !superAdmin && <Button size="sm" onClick={() => void openConfigure(m)}>改职责和塘</Button>}
-                      {canAdjust && m.status === 'ACTIVE' && !superAdmin && (
-                        <Button size="sm" onClick={() => setAdjusting({ membership_id: m.membership_id, name: nameOf(m), role_code: m.role_code, scope })}>个人调整</Button>
-                      )}
-                      {canManage && (m.status === 'ACTIVE'
-                        ? <Button size="sm" disabled={busy} onClick={() => void act(() => peopleApi.setStatus(client, org, m, 'SUSPENDED'), `已停用：${nameOf(m)}`)}>停用</Button>
-                        : <Button size="sm" disabled={busy} onClick={() => void act(() => peopleApi.setStatus(client, org, m, 'ACTIVE'), `已恢复：${nameOf(m)}`)}>恢复</Button>)}
-                    </div>
-                  ) : <span />}
-                </li>
-              )
-            })}
-          </ul>
+          <Toolbar label="筛选">
+            <TextField label="搜索" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="姓名或手机号" />
+            <Select label="职责" value={roleFilter} placeholder="全部职责" onChange={e => setRoleFilter(e.target.value)} options={ROLE_ORDER.map(code => ({ value: code, label: ROLE_LABELS[code] }))} />
+            {allStations.length > 1 && <Select label="基地" value={stationFilter} placeholder="全部基地" onChange={e => setStationFilter(e.target.value)} options={allStations} />}
+            <Select label="状态" value={statusFilter} placeholder="全部状态" onChange={e => setStatusFilter(e.target.value)} options={[{ value: 'ACTIVE', label: '在用' }, { value: 'SUSPENDED', label: '已停用' }]} />
+          </Toolbar>
+          {loadError ? <ErrorState title="人员名单没有读到" message={loadError} onRetry={() => void load()} />
+            : !members ? <Loading label="正在读取人员…" />
+              : <Table className="people-table" label="人员名单" columns={columns} rows={shown} rowKey="membership_id"
+                onRowClick={m => setPerson({ id: m.membership_id, edit: false })}
+                rowTone={m => (m.membership_id === highlight ? 'ok' : undefined)}
+                emptyText={members.filter(m => m.status !== 'LEFT').length === 0 ? (canManage ? '还没有人员。点“添加人员”把第一个人加进来。' : '还没有人员。') : q ? `没有找到“${q}”` : '没有符合条件的人'} />}
         </section>
       )}
-      {org && !members && !error && <Loading label="正在读取人员…" />}
 
-      <PermissionAdjustDrawer open={Boolean(adjusting)} member={adjusting} client={client} org={org} onClose={() => setAdjusting(null)}
-        onSaved={message => { setNotice(message); void load() }} />
+      {adding && org && (
+        <AddPersonDrawer key={adding.kind === 'approve' ? adding.request.request_id : 'add'} mode={adding} onClose={() => setAdding(null)} client={client} org={org} authority={auth} allowedRoles={roles}
+          catalog={roleCatalog.catalog} roles={roleCatalog.roles} stations={stations} units={units} onDone={changed}
+          onEditExisting={member => { setAdding(null); setPerson({ id: member.membership_id, edit: true }) }} />
+      )}
+      {open && (
+        <PersonDrawer key={open.membership_id + String(person?.edit)} member={open} startEditing={person?.edit} onClose={() => setPerson(null)} client={client} org={org} authority={auth}
+          allowedRoles={roles} catalog={roleCatalog.catalog} roles={roleCatalog.roles} stations={stations} units={units} onChanged={changed}
+          onAdjust={m => setAdjusting({ membership_id: m.membership_id, name: memberName(m), role_code: m.role_code, scope: scopeText(m) })} />
+      )}
+      <PermissionAdjustDrawer open={Boolean(adjusting)} member={adjusting} client={client} org={org} onClose={() => setAdjusting(null)} onSaved={message => changed(message)} />
 
-      <Dialog open={Boolean(editing)} onClose={closeEditing} title={title} size={editing && editing.kind !== 'reject' ? 'md' : 'sm'} closeOnScrim={!busy}
+      <Dialog open={Boolean(rejecting)} onClose={() => { if (!busy) setRejecting(null) }} title={rejecting ? `不通过 · ${memberName(rejecting)}` : '不通过'} closeOnScrim={!busy}
         footer={<>
-          <Button onClick={closeEditing} disabled={busy}>取消</Button>
-          <Button variant="primary" type="submit" form={formId} loading={busy}>{busy ? '保存中…' : '保存'}</Button>
+          <Button onClick={() => setRejecting(null)} disabled={busy}>取消</Button>
+          <Button variant="primary" type="submit" form="people-reject-form" loading={busy}>不通过</Button>
         </>}>
-        {editing && (
-          <form id={formId} className="board-form" onSubmit={save} noValidate>
-            {editing.kind === 'reject' ? (
-              <TextField label="不通过的原因" value={reason} maxLength={2000} onChange={e => setReason(e.target.value)} placeholder="例如：不是本公司员工" />
-            ) : (
-              <>
-                <RolePicker value={role} onChange={setRole} catalog={roleCatalog.catalog} roles={roleCatalog.roles} disabled={busy} />
-                <fieldset className="board-choices">
-                  <legend>管理哪些塘</legend>
-                  <Checkbox label="全公司所有塘" checked={units === 'ALL'} onChange={e => setUnits(e.target.checked ? 'ALL' : [])} />
-                  {units !== 'ALL' && (
-                    <div className="people-ponds">
-                      {ponds.map(p => (
-                        <Checkbox key={String(p.unit_id)} label={String(p.name)} checked={units.includes(String(p.unit_id))} onChange={() => toggleUnit(String(p.unit_id))} />
-                      ))}
-                    </div>
-                  )}
-                </fieldset>
-              </>
-            )}
-            {formError && <p className="board-error" role="alert">{formError}</p>}
-          </form>
-        )}
+        <form id="people-reject-form" className="board-form" onSubmit={reject} noValidate>
+          <TextField label="不通过的原因" value={reason} maxLength={2000} onChange={e => setReason(e.target.value)} placeholder="例如：不是本公司员工" />
+          {rejectError && <p className="board-error" role="alert">{rejectError}</p>}
+        </form>
       </Dialog>
     </section>
   )

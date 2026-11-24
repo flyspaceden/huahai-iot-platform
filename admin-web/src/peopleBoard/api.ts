@@ -1,11 +1,9 @@
-import type { FarmClient } from '../api/farm'
-import { submit } from '../pondBoard/api'
+// 人员名单的共用类型与显示小工具；接口封装在 people.api.ts（第四期 F1–F13）。
 import type { RoleCode } from '../roles/roles.api'
 
 /** 7 个职责；PHOTO_MANAGER 只出现在旧数据里（显示为养殖员，不再可选）。 */
 export type Role = RoleCode | 'PHOTO_MANAGER'
 export { roleLabel } from '../roles/roles.api'
-export const identityLabels: Record<string, string> = { APP_SEPARATE: '微信小程序', IAM_SEPARATE: '电脑后台账号' }
 
 export interface Member {
   membership_id: string; user_id: string; display_name: string; applicant_name: string | null; contact_phone: string | null
@@ -18,41 +16,6 @@ export interface Member {
 export interface JoinRequest {
   request_id: string; user_id: string; display_name?: string | null; applicant_name: string | null; contact_phone: string | null; note: string | null
   status: string; version: number; created_at: string
-}
-
-export const peopleApi = {
-  members: async (c: FarmClient, org: string) => {
-    const items: Member[] = []
-    let cursor = ''
-    for (let page = 0; page < 50; page += 1) {
-      const q = new URLSearchParams()
-      if (cursor) q.set('cursor', cursor)
-      const result = await c.request<{ items: Member[]; has_more: boolean; next_cursor: string | null }>(
-        c.organizationPath(org, '/members' + (q.size ? '?' + q : '')))
-      items.push(...result.items)
-      if (!result.has_more || !result.next_cursor) break
-      cursor = result.next_cursor
-    }
-    return items
-  },
-  joinRequests: (c: FarmClient, org: string) =>
-    c.request<{ items: JoinRequest[] }>(c.organizationPath(org, '/join-requests?status=PENDING')),
-  approve: (c: FarmClient, org: string, req: JoinRequest, role: Role, units: string[] | 'ALL') =>
-    submit(c, c.organizationPath(org, `/join-requests/${req.request_id}/decision`), {
-      expected_version: req.version, decision: 'APPROVED', role_code: role,
-      ...(units === 'ALL' ? { scope_mode: 'ALL_COMPANY', scopes: [], reason: '负责全公司' } : { scope_mode: 'SCOPED', scopes: units.map(unit_id => ({ unit_id })) }),
-    }),
-  reject: (c: FarmClient, org: string, req: JoinRequest, reason: string) =>
-    submit(c, c.organizationPath(org, `/join-requests/${req.request_id}/decision`), { expected_version: req.version, decision: 'REJECTED', reason }),
-  configure: (c: FarmClient, org: string, member: Member, role: Role, units: string[] | 'ALL') =>
-    submit(c, c.organizationPath(org, `/members/${member.membership_id}/configuration`), {
-      expected_version: member.version, role_code: role,
-      ...(units === 'ALL' ? { scope_mode: 'ALL_COMPANY', scopes: [], reason: '负责全公司' } : { scope_mode: 'SCOPED', scopes: units.map(unit_id => ({ unit_id })) }),
-    }),
-  scopes: (c: FarmClient, org: string, member: Member) =>
-    c.request<{ items?: Array<{ unit_id?: string | null }> } | Array<{ unit_id?: string | null }>>(c.organizationPath(org, `/members/${member.membership_id}/scopes`)),
-  setStatus: (c: FarmClient, org: string, member: Member, status: 'ACTIVE' | 'SUSPENDED') =>
-    submit(c, c.organizationPath(org, `/members/${member.membership_id}`), { expected_version: member.version, status }, 'PATCH'),
 }
 
 /** 同公司里手机号相同、或姓名相同但登录方式不同的人，提示“可能是同一个人”。 */

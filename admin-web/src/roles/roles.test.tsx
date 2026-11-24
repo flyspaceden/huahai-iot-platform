@@ -159,8 +159,8 @@ it('职责改名：行内改名称后与项一起保存，PUT 带 name，不带�
 
 it('人员名单：有个人调整的成员显示“养殖员 · 另加 N 项”', async () => {
   mountPeople({ owner: true, adjusted: 2 })
-  const list = await screen.findByRole('region', { name: '公司成员' })
-  const row = within(list).getByText('王小明').closest('li') as HTMLElement
+  const table = await screen.findByRole('table', { name: '人员名单' })
+  const row = within(table).getByText('王小明').closest('tr') as HTMLElement
   expect(within(row).getByText('养殖员 · 另加 2 项')).toBeVisible()
 })
 
@@ -169,15 +169,18 @@ function mountPeople(options: { owner?: boolean; adjusted?: number } = {}) {
   const member = {
     membership_id: 'm1', user_id: 'u1', display_name: '王小明', applicant_name: null, contact_phone: '13800000001', role_code: 'FARMER', status: 'ACTIVE',
     scope_mode: 'SCOPED', version: 3, identity_kind: 'APP_SEPARATE', admin_user_id: null, is_company_permission_owner: false, farm_access_summary: { active_scope_count: 2 },
-    adjusted_count: options.adjusted ?? 0,
+    adjusted_count: options.adjusted ?? 0, can_manage: true, scope: { mode: 'UNITS', station_ids: [], unit_ids: ['p1'], label: '1 口塘' },
   }
   const farmer = new Set(FACTORY_ROLE_ITEMS.FARMER)
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string, method = 'GET', body?: unknown) => {
     calls.push([path, method, body])
     if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '海丰水产' }], has_more: false, next_cursor: null }
-    if (path.endsWith('/bootstrap')) return { member: { user_id: 'me', role_code: options.owner ? 'COMPANY_ADMIN' : 'MANAGER', is_company_permission_owner: Boolean(options.owner), permissions: ['members.update'] }, units: [{ unit_id: 'p1', name: '1号塘' }], stations: [] }
+    if (path.endsWith('/bootstrap')) return { member: { user_id: 'me', role_code: options.owner ? 'COMPANY_ADMIN' : 'MANAGER', is_company_permission_owner: Boolean(options.owner), permissions: ['members.update'] }, units: [{ unit_id: 'p1', name: '1号塘', station_id: 's1' }], stations: [{ station_id: 's1', name: '东平基地' }] }
     if (path.endsWith('/adjustments') && method === 'GET') return { role_code: 'FARMER', version: 4, items: BUILTIN_CATALOG.items.map(item => ({ key: item.key, on: farmer.has(item.key), by_role: farmer.has(item.key), adjusted: false })) }
-    if (path.endsWith('/scopes')) return { items: [{ unit_id: 'p1' }] }
+    if (path.endsWith('/me/member-authority')) return options.owner
+      ? { kind: 'SUPER_ADMIN', station_ids: [], all_company: true, can_adjust: true, assignable_roles: ['COMPANY_ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER'], pending_count: 0 }
+      : { kind: 'STATION_MANAGER', station_ids: [], all_company: true, can_adjust: false, assignable_roles: ['TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER'], pending_count: 0 }
+    if (path.includes('/join-requests')) return { items: [] }
     if (path.includes('/members') && method === 'GET') return { items: [member, { ...member, membership_id: 'm0', user_id: 'u0', display_name: '张建国', role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_company_permission_owner: true }], has_more: false, next_cursor: null }
     return { ok: true }
   })
@@ -186,31 +189,29 @@ function mountPeople(options: { owner?: boolean; adjusted?: number } = {}) {
   return calls
 }
 
-it('人员页改职责：弹出 7 张职责卡片（公司超级管理员不能在这里选），选场长保存', async () => {
+it('人员页改职责（场长）：职责卡片没有公司超级管理员和场长，选技术员保存走 assignment', async () => {
   const calls = mountPeople()
-  const list = await screen.findByRole('region', { name: '公司成员' })
-  expect(within(list).queryByRole('button', { name: '个人调整' })).not.toBeInTheDocument()
-  // 公司超级管理员那一行不改职责和塘（在“公司”页管理）
-  const ownerRow = within(list).getByText('张建国').closest('li')!
-  expect(within(ownerRow as HTMLElement).queryByRole('button', { name: '改职责和塘' })).not.toBeInTheDocument()
-  fireEvent.click(within(list).getByRole('button', { name: '改职责和塘' }))
+  const table = await screen.findByRole('table', { name: '人员名单' })
+  fireEvent.click(within(table).getByText('王小明'))
+  const profile = within(await screen.findByRole('dialog', { name: '王小明' }))
+  // 不是超管：人员资料里没有个人调整
+  expect(profile.queryByRole('button', { name: '调整' })).not.toBeInTheDocument()
+  fireEvent.click(profile.getByRole('button', { name: '改职责和塘' }))
   const picker = within(await screen.findByRole('radiogroup', { name: '职责' }))
-  expect(picker.getAllByRole('radio').map(card => card.getAttribute('aria-label'))).toEqual(['公司超级管理员', '场长', '技术员', '养殖员', '仓管员', '设备员', '只看'])
+  expect(picker.getAllByRole('radio').map(card => card.getAttribute('aria-label'))).toEqual(['技术员', '养殖员', '仓管员', '设备员', '只看'])
   expect(picker.getByRole('radio', { name: '养殖员' })).toHaveAttribute('aria-checked', 'true')
-  expect(picker.getByRole('radio', { name: '公司超级管理员' })).toBeDisabled()
   expect(screen.getByText(/能做/).closest('div')).toHaveTextContent('喂料')
-  fireEvent.click(picker.getByRole('radio', { name: '场长' }))
-  expect(screen.getByText(/能做/).closest('div')).toHaveTextContent('放苗')
-  await waitFor(() => expect(screen.getByLabelText('1号塘')).toBeChecked())
+  fireEvent.click(picker.getByRole('radio', { name: '技术员' }))
+  expect(screen.getByLabelText('1号塘')).toBeChecked()
   fireEvent.click(screen.getByRole('button', { name: '保存' }))
-  await waitFor(() => expect(calls.some(([path]) => path.endsWith('/members/m1/configuration'))).toBe(true))
-  expect(calls.find(([path]) => path.endsWith('/members/m1/configuration'))![2]).toMatchObject({ role_code: 'MANAGER', expected_version: 3 })
+  await waitFor(() => expect(calls.some(([path]) => path.endsWith('/members/m1/assignment'))).toBe(true))
+  expect(calls.find(([path]) => path.endsWith('/members/m1/assignment'))![2]).toMatchObject({ role_code: 'TECHNICIAN', expected_version: 3, scope: { mode: 'UNITS', unit_ids: ['p1'] } })
 })
 
 it('个人调整（公司超级管理员）：打开“捕捞”→ 摘要“将多给 1 项：捕捞”→ 保存只提交差异', async () => {
   const calls = mountPeople({ owner: true })
-  const list = await screen.findByRole('region', { name: '公司成员' })
-  fireEvent.click(within(list).getByRole('button', { name: '个人调整' }))
+  fireEvent.click(within(await screen.findByRole('table', { name: '人员名单' })).getByText('王小明'))
+  fireEvent.click(within(await screen.findByRole('dialog', { name: '王小明' })).getByRole('button', { name: '调整' }))
   const drawer = within(await screen.findByRole('dialog', { name: '个人调整 · 王小明' }))
   const harvest = await drawer.findByRole('switch', { name: '捕捞' })
   expect(harvest).toHaveAttribute('aria-checked', 'false')
