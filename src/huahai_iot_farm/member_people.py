@@ -248,6 +248,9 @@ def add(tx, body):
     def apply():
         resolved = gate.check_assignment(tx, body.role_code, body.scope)
         phone = normalize_phone(body.phone)
+        # 与 019 / 011 号码写入同一把手机号锁，且同 011 先手机号后公司：判定到写入之间号码归属不会变
+        # （加锁可重入，SQL 里再取不冲突）
+        tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("company-super-admin-phone:" + phone,))
         member_lifecycle.lock_company(tx)
         judged = sql(tx, "SELECT farm.member_phone_check(%s) AS v", (phone,))["v"]
         if judged["outcome"] == "ACTIVE_HERE":
@@ -274,6 +277,10 @@ def add(tx, body):
             (body.display_name, phone, body.role_code, resolved["scope_mode"], body.if_stopped),
         )["v"]
         membership_id = added["membership_id"]
+        gated = judged.get("membership_id") if judged["outcome"] == "STOPPED" else None
+        if added["outcome"] == "RESTORED" and gated and str(membership_id) != str(gated):
+            # 恢复的必须是上面闸门查过的那条成员关系
+            fail("VERSION_CONFLICT", "这个手机号的情况刚有变化，请重新查一次手机号", 409)
         gate.clear(tx, membership_id)
         if added["outcome"] == "RESTORED":
             member = tx.one(
