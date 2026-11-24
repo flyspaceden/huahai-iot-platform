@@ -2550,6 +2550,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     install_quality_reports(router, run, service)
     from .location import install_location_routes
     install_location_routes(router, service, result)
+    from .qr_login import install as install_qr_login
+
+    install_qr_login(router, service, result)
     app.include_router(router)
     app.state.farm_service = service
     return app

@@ -382,6 +382,7 @@ def create_admin_app(
     gateway_delivery_client: Any = None,
     farm_service: Any = None,
     function_permission_service: Any = None,
+    qr_code_generator: Any = None,
 ) -> FastAPI:
     """Build the isolated administration API.
 
@@ -2274,12 +2275,20 @@ def create_admin_app(
         )
     from .phone_api import install_phone_routes
 
-    install_phone_routes(
+    finish_login = install_phone_routes(
         app, service=phone_service, repo=repo, settings=current_settings, clock=clock,
         require_session=require_session, success=_success, api_error=AdminApiError,
         issue_session=issue_session, set_session_cookie=set_session_cookie,
         set_mfa_cookie=set_mfa_cookie, configured_user_json=configured_user_json,
         record_event=record_event, iam_command=iam_command,
+    )
+    from .qr_login import install_qr_login_routes
+
+    # 电脑后台微信扫码登录（迁移 017）：会话与短信登录同一签发规则（finish_login）
+    install_qr_login_routes(
+        app, repo=repo, phone_service=phone_service, settings=current_settings, clock=clock,
+        success=_success, api_error=AdminApiError, record_event=record_event,
+        finish_login=finish_login, code_generator=qr_code_generator,
     )
     install_company_opening_routes(
         app, repository=repo, settings=current_settings, phone_secret=phone_secret, clock=clock,

@@ -228,6 +228,7 @@ def create_production_admin_app() -> FastAPI:
     ):
         raise RuntimeError("SENSOR_ADDRESS_MIGRATION_REQUIRED")
     from .phone_runtime import load_phone_runtime
+    from .qr_login import wxacode_from_environment
 
     screens_enabled = os.getenv("HUAI_SCREENS_ENABLED") == "true"
     phone_service = load_phone_runtime(
@@ -275,6 +276,7 @@ def create_production_admin_app() -> FastAPI:
         gateway_delivery_client=delivery_client,
         farm_service=farm_service,
         function_permission_service=function_permission_service,
+        qr_code_generator=wxacode_from_environment(),
     )
     if screens_enabled:
         app.state.screen_store.validate_contract()
