@@ -20,6 +20,8 @@ from .coordinates import convert_point
 ENDPOINT = "https://apis.map.qq.com/ws/weather/v1/"
 SOURCE = {"code": "TENCENT_LOCATION", "name": "腾讯位置服务"}
 CACHE_SECONDS = 300
+# 逆地址解析配额小，且同一片地方地址基本不变：地址结果缓存 6 小时。
+ADDRESS_CACHE_SECONDS = 6 * 3600
 MAX_BYTES = 262144
 
 
@@ -150,7 +152,8 @@ class TencentCurrentWeather:
     def get_address(self, *, organization_id, user_id, latitude, longitude):
         return self._get_weather(kind="address", parser=_address, organization_id=organization_id,
                                  station_id="user:" + str(user_id), latitude=latitude,
-                                 longitude=longitude, coordinate_system="GCJ02")
+                                 longitude=longitude, coordinate_system="GCJ02",
+                                 cache_seconds=ADDRESS_CACHE_SECONDS)
 
     def get_forecast(self, *, horizon_hours=24, **position):
         from .weather_forecast import empty_forecast, parse_hourly
@@ -166,7 +169,8 @@ class TencentCurrentWeather:
         return value
 
     def _get_weather(
-        self, *, kind, parser, organization_id, station_id, latitude, longitude, coordinate_system
+        self, *, kind, parser, organization_id, station_id, latitude, longitude, coordinate_system,
+        cache_seconds=CACHE_SECONDS,
     ):
         if not self.configured:
             return _failure("WEATHER_PROVIDER_NOT_CONFIGURED", "NOT_CONFIGURED")
@@ -227,7 +231,7 @@ class TencentCurrentWeather:
         value["cache_state"] = "FETCHED" if value["state"] == "AVAILABLE" else "UNAVAILABLE"
         with self._lock:
             if value["state"] == "AVAILABLE":
-                self._cache[cache_key] = self._clock() + timedelta(seconds=CACHE_SECONDS), deepcopy(value)
+                self._cache[cache_key] = self._clock() + timedelta(seconds=cache_seconds), deepcopy(value)
                 if len(self._cache) > 256:
                     self._cache.popitem(last=False)
             self._pending.pop(cache_key, None)
