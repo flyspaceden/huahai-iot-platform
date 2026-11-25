@@ -13,10 +13,11 @@ import AddPersonDrawer, { type AddMode } from './AddPersonDrawer'
 import ScreenAccounts from './ScreenAccounts'
 import PersonDrawer, { isSuperAdmin, memberName, roleText, scopeText, wechatText } from './PersonDrawer'
 import type { ScopeStation, ScopeUnit } from './ScopePicker'
-import { NO_AUTHORITY, PEOPLE_CHANGED_EVENT, peopleApi, peopleError, showPhone, type MemberAuthority, type MemberItem, type PendingRequest } from './people.api'
+import { NO_AUTHORITY, PEOPLE_CHANGED_EVENT, peopleApi, peopleError, memberPhone, showPhone, type MemberAuthority, type MemberItem, type PendingRequest } from './people.api'
 
 const text = (value: unknown) => (typeof value === 'string' ? value : value == null ? '' : String(value))
 const active = (row: Record<string, unknown>) => row.status !== 'INACTIVE' && row.status !== 'ARCHIVED'
+const NOTICE_MS = 4000 // 操作提示停留时间
 
 /** 这个人管得到的基地、塘（场长只本基地；全公司场长 = 全部基地）。 */
 function scopeOptions(bootstrap: ReturnType<typeof useFarmCompany>['bootstrap'], authority: MemberAuthority) {
@@ -70,6 +71,13 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
   const [notice, setNotice] = useState('')
   const [highlight, setHighlight] = useState('')
   const highlightTimer = useRef(0)
+  const noticeTimer = useRef(0)
+  // 操作提示只说“刚才做了什么”：显示几秒后自动消失；换公司时立刻清掉，免得挂在别家公司的名单上。
+  const showNotice = useCallback((message: string) => {
+    window.clearTimeout(noticeTimer.current)
+    setNotice(message)
+    if (message) noticeTimer.current = window.setTimeout(() => setNotice(''), NOTICE_MS)
+  }, [])
 
   // 接口还没有“我能管谁”时（旧服务）：平台超管 / 公司超级管理员按超管处理，其他人只看名单
   const fallback = useCallback((): MemberAuthority => (platformAdmin || bootstrap?.member.is_company_permission_owner || bootstrap?.member.role_code === 'COMPANY_ADMIN'
@@ -88,7 +96,8 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
     }
   }, [client, org, fallback])
   useEffect(() => { setMembers(null); setAuthority(null); void load() }, [load])
-  useEffect(() => () => window.clearTimeout(highlightTimer.current), [])
+  useEffect(() => () => { window.clearTimeout(highlightTimer.current); window.clearTimeout(noticeTimer.current) }, [])
+  useEffect(() => { showNotice('') }, [org, showNotice])
 
   const auth = authority ?? NO_AUTHORITY
   const canManage = auth.kind !== 'NONE'
@@ -107,12 +116,12 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
     if (roleFilter && (roleFilter === 'COMPANY_ADMIN' ? !isSuperAdmin(m) : isSuperAdmin(m) || (m.role_code === 'PHOTO_MANAGER' ? 'FARMER' : m.role_code) !== roleFilter)) return false
     if (stationFilter) { const at = stationsOf(m, allUnits); if (at !== 'ALL' && !at.has(stationFilter)) return false }
     if (!q) return true
-    const phone = (m.phone_masked ?? '') + ' ' + (m.contact_phone ?? '')
+    const phone = (m.phone ?? '') + ' ' + (m.phone_masked ?? '') + ' ' + (m.contact_phone ?? '')
     return memberName(m).includes(q) || (digits.length >= 3 && phone.replace(/\D/g, '').includes(digits))
   })
 
   function changed(message: string, member?: MemberItem) {
-    if (message) setNotice(message)
+    if (message) showNotice(message)
     if (member?.membership_id && message) {
       setHighlight(member.membership_id)
       window.clearTimeout(highlightTimer.current)
@@ -143,11 +152,13 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
       <Truncate text={memberName(m) + (m.is_self ? '（我）' : '')} />
       {duplicates.has(m.membership_id) && <span className="people-same">可能和 {duplicates.get(m.membership_id)!.map(memberName).join('、')} 是同一个人</span>}
     </span> },
-    { key: 'phone', title: '手机号', width: 136, render: m => <span className="people-mono">{showPhone(m.phone_masked) || m.contact_phone || '—'}</span> },
+    { key: 'phone', title: '手机号', width: 136, render: m => <span className="people-mono">{memberPhone(m) || '—'}</span> },
     { key: 'role', title: '职责', minWidth: 150, truncate: true, render: m => roleText(m) },
     { key: 'scope', title: '范围', minWidth: 150, truncate: true, render: m => scopeText(m) },
     { key: 'wechat', title: '微信', width: 104, render: m => m.wechat_bound ? <Pill tone="ok">已绑定</Pill> : <Pill tone="neutral" dot={false} className="pill-outline">{wechatText(m)}</Pill> },
     { key: 'status', title: '状态', width: 96, render: m => m.status === 'ACTIVE' ? <Pill tone="ok">在用</Pill> : <Pill tone="neutral">已停用</Pill> },
+    // 点整行也能打开；这里给一个看得见的入口
+    { key: 'open', title: '操作', width: 88, render: m => <Button size="sm" aria-label={`查看 ${memberName(m)}`} onClick={event => { event.stopPropagation(); setPerson({ id: m.membership_id, edit: false }) }}>{m.can_manage && !m.is_self ? '修改' : '查看'}</Button> },
   ]
   const open = person && members?.find(m => m.membership_id === person.id)
 
@@ -163,7 +174,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
       {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" compact />}
       {notice && <p className="board-notice" role="status">{notice}</p>}
       {org && canManage && <Tabs className="people-tabs" label="人员页分类" value={view} onChange={next => setTab(next as 'people' | 'screens')} items={[{ key: 'people', label: '人员' }, { key: 'screens', label: '大屏幕' }]} />}
-      {org && canManage && view === 'screens' && <ScreenAccounts key={org} client={client} org={org} limited={auth.kind === 'STATION_MANAGER'} stations={stations} onNotice={setNotice} />}
+      {org && canManage && view === 'screens' && <ScreenAccounts key={org} client={client} org={org} limited={auth.kind === 'STATION_MANAGER'} stations={stations} onNotice={showNotice} />}
 
       {org && view === 'people' && requests.length > 0 && (
         <section className="board-panel people-pending" aria-label="待批准">
@@ -174,7 +185,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
                 <div className="board-row__main">
                   <span className="board-row__title"><Truncate text={memberName(r)} /></span>
                   <p className="board-row__meta">
-                    <span className="people-mono">{showPhone(r.phone_masked) || r.contact_phone || '未留手机号'}</span>
+                    <span className="people-mono">{(platformAdmin && showPhone(r.contact_phone)) || showPhone(r.phone_masked) || r.contact_phone || '未留手机号'}</span>
                     {' · '}{r.station_name ? `申请加入${r.station_name}` : '申请加入本公司'}{r.note ? ` · “${r.note}”` : ''}
                   </p>
                 </div>
