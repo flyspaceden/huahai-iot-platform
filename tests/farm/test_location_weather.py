@@ -124,3 +124,30 @@ def test_rounded_coordinates_hit_cache_and_address_cache_outlives_weather():
     assert provider.get_address(organization_id=company, user_id="member", latitude=22.588,
                                 longitude=114.0)["cache_state"] == "FRESH_CACHE"
     assert len(calls) == 1
+
+
+def test_address_cache_is_shared_across_users_and_companies_and_failures_cached_briefly():
+    now, calls, answer = [NOW], [], [{"status": 121, "message": "此key每日调用量已达到上限"}]
+
+    def transport(url, **_kwargs):
+        calls.append(url)
+        return answer[0]
+
+    provider = TencentCurrentWeather(key=TEST_KEY, transport=transport, clock=lambda: now[0])
+    ask = lambda company, user: provider.get_address(organization_id=company, user_id=user,  # noqa: E731
+                                                     latitude=22.588, longitude=114.0)
+    # 配额用尽：失败结果短缓存 60 秒，期间别人再查不再撞腾讯
+    assert ask(uuid4(), "a")["state"] != "AVAILABLE"
+    assert ask(uuid4(), "b")["state"] != "AVAILABLE" and len(calls) == 1
+    now[0] = NOW.replace(minute=2)
+    answer[0] = address_payload()
+    # 失败缓存过期后重新查到；同一格子里其他公司、其他人直接共用这条地址
+    assert ask(uuid4(), "c")["address_text"] == "广东省深圳市南山区西丽街道" and len(calls) == 2
+    assert ask(uuid4(), "d")["cache_state"] == "FRESH_CACHE" and len(calls) == 2
+    # 基地天气等其它调用不受影响：失败不缓存
+    answer[0] = {"status": 121, "message": "x"}
+    position = dict(organization_id=uuid4(), station_id=uuid4(), latitude=22.5, longitude=114.0,
+                    coordinate_system="GCJ02")
+    provider.get_current(**position)
+    provider.get_current(**position)
+    assert len(calls) == 4

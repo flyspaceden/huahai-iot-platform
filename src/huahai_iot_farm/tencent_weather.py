@@ -22,6 +22,7 @@ SOURCE = {"code": "TENCENT_LOCATION", "name": "腾讯位置服务"}
 CACHE_SECONDS = 300
 # 逆地址解析配额小，且同一片地方地址基本不变：地址结果缓存 6 小时。
 ADDRESS_CACHE_SECONDS = 6 * 3600
+ADDRESS_FAILURE_CACHE_SECONDS = 60
 MAX_BYTES = 262144
 
 
@@ -150,10 +151,13 @@ class TencentCurrentWeather:
         )
 
     def get_address(self, *, organization_id, user_id, latitude, longitude):
-        return self._get_weather(kind="address", parser=_address, organization_id=organization_id,
-                                 station_id="user:" + str(user_id), latitude=latitude,
+        # 用户确认（2026-11-25）：地址只是公开地理信息，同一约100米格子内所有人共用一条缓存，省腾讯逆地址解析配额；
+        # 缓存键不含公司和用户，结果里也没有公司或用户信息。失败结果短缓存，配额用尽时不反复撞腾讯。
+        return self._get_weather(kind="address", parser=_address, organization_id="shared",
+                                 station_id="address", latitude=latitude,
                                  longitude=longitude, coordinate_system="GCJ02",
-                                 cache_seconds=ADDRESS_CACHE_SECONDS)
+                                 cache_seconds=ADDRESS_CACHE_SECONDS,
+                                 failure_cache_seconds=ADDRESS_FAILURE_CACHE_SECONDS)
 
     def get_forecast(self, *, horizon_hours=24, **position):
         from .weather_forecast import empty_forecast, parse_hourly
@@ -170,7 +174,7 @@ class TencentCurrentWeather:
 
     def _get_weather(
         self, *, kind, parser, organization_id, station_id, latitude, longitude, coordinate_system,
-        cache_seconds=CACHE_SECONDS,
+        cache_seconds=CACHE_SECONDS, failure_cache_seconds=0,
     ):
         if not self.configured:
             return _failure("WEATHER_PROVIDER_NOT_CONFIGURED", "NOT_CONFIGURED")
@@ -230,9 +234,10 @@ class TencentCurrentWeather:
             value = _failure("WEATHER_PROVIDER_ERROR")
         value["cache_state"] = "FETCHED" if value["state"] == "AVAILABLE" else "UNAVAILABLE"
         with self._lock:
-            if value["state"] == "AVAILABLE":
-                self._cache[cache_key] = self._clock() + timedelta(seconds=cache_seconds), deepcopy(value)
-                if len(self._cache) > 256:
+            keep = cache_seconds if value["state"] == "AVAILABLE" else failure_cache_seconds
+            if keep:
+                self._cache[cache_key] = self._clock() + timedelta(seconds=keep), deepcopy(value)
+                if len(self._cache) > 1024:
                     self._cache.popitem(last=False)
             self._pending.pop(cache_key, None)
             waiting.set_result(value)
