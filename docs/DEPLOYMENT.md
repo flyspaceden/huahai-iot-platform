@@ -1468,6 +1468,26 @@ ORDER BY r.occurred_at;
 -- 有不符合的行：说明回退期间有人动过这台盒子，按设计重新拆回 / 报废（新代码）或交给人核对，不要直接改库。
 ```
 
+## 10.15 工作台“当前位置 + 天气”合成一张卡（2026-11-25，未部署）
+
+小程序工作台去掉“基地天气”卡（含选基地），天气改按手机当前位置查，与“当前位置”合成一张卡。没有数据库迁移，不写库、不留位置历史。
+
+- 新接口 `POST /api/iot/farm/v1/organizations/{uuid}/location/weather`，body 同 `location/address`（`latitude`/`longitude`，GCJ-02）：
+  本公司成员（含平台超管进入公司、大屏幕账号）可调；每人每公司 10 秒一次（超出 429 `LOCATION_RATE_LIMITED`，与 address 各自计数）；
+  天气 Key 未配置返回 `state=NOT_CONFIGURED`；外部请求结束后再核一次成员身份；返回结构同基地天气（`location_basis=CURRENT_LOCATION`）。
+- address 与 weather 都先把坐标四舍五入到 3 位小数（约 100 米）再查和做缓存键；**address 结果缓存改为 6 小时**（原 5 分钟），
+  天气仍 5 分钟。基地天气 / 预报不受影响。缓存在进程内存，重启即清。
+- 腾讯逆地址解析返回 `status=121`（Key 每日调用量已到上限）是控制台配额问题，代码只能少调、界面降级为“地址暂不可用”，需在腾讯位置服务控制台调整配额。
+
+顺序：先切 API，再发小程序（新版小程序在旧后端上天气会显示“天气暂不可用”，地址照常）。
+
+Nginx：农事 2 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`），同步到两台现网的 map 并 `nginx -t && nginx -s reload`：
+
+- `POST /api/iot/farm/v1/organizations/{uuid}/location/weather`（新增）
+- `POST /api/iot/farm/v1/organizations/{uuid}/location/address`（现网已在用，此前仓库示例漏登记；部署时确认现网 map 已有即可）
+
+回退：API 切回上一 release 即可；新版小程序在旧后端上只是天气显示“天气暂不可用”。
+
 ## 11. 备份
 
 ```bash
