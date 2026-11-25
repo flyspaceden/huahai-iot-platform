@@ -854,7 +854,7 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
     ):
         return run(request, organization_id, lambda tx: member_people.unbind(tx, membership_id, body), True)
 
-    @router.patch(ORG_PATH + "/members/{membership_id}/profile")
+    @router.patch(ORG_PATH + "/members/{membership_id}/name-phone")
     def member_profile(request: Request, organization_id: UUID, membership_id: UUID, body: m.MemberProfile):
         return run(
             request, organization_id, lambda tx: member_people.edit_profile(tx, membership_id, body), True

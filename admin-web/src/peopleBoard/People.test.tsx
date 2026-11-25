@@ -301,7 +301,7 @@ it('没登录过的人：可改姓名和手机号；名单每行有“修改”�
   fireEvent.change(form.getByLabelText('姓名'), { target: { value: '陈志龙' } })
   fireEvent.change(form.getByLabelText('手机号'), { target: { value: '13300000009' } })
   fireEvent.click(form.getByRole('button', { name: '保存' }))
-  await waitFor(() => expect(find(calls, '/members/m1/profile', 'PATCH')?.[2]).toMatchObject({ expected_version: 3, display_name: '陈志龙', phone: '+8613300000009' }))
+  await waitFor(() => expect(find(calls, '/members/m1/name-phone', 'PATCH')?.[2]).toMatchObject({ expected_version: 3, display_name: '陈志龙', phone: '+8613300000009' }))
 })
 
 it('登录过的人：手机号不能改，写明让本人在小程序里换；移出公司先确认', async () => {

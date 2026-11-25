@@ -182,7 +182,7 @@ export const peopleApi = {
   setStatus: (c: FarmClient, org: string, member: MemberItem, status: 'ACTIVE' | 'SUSPENDED' | 'LEFT', phone?: string) =>
     send<MemberItem>(c, c.organizationPath(org, `/members/${enc(member.membership_id)}`), 'PATCH', { expected_version: member.version, status, ...(phone ? { phone } : {}) }),
   editProfile: (c: FarmClient, org: string, member: MemberItem, change: { display_name?: string; phone?: string }) =>
-    send<{ member: MemberItem }>(c, c.organizationPath(org, `/members/${enc(member.membership_id)}/profile`), 'PATCH', { expected_version: member.version, ...change }),
+    send<{ member: MemberItem }>(c, c.organizationPath(org, `/members/${enc(member.membership_id)}/name-phone`), 'PATCH', { expected_version: member.version, ...change }),
   unbindWechat: (c: FarmClient, org: string, member: MemberItem) =>
     send<{ member: MemberItem }>(c, c.organizationPath(org, `/members/${enc(member.membership_id)}/wechat-unbind`), 'POST', { expected_version: member.version }),
   approve: (c: FarmClient, org: string, request: PendingRequest, role: RoleCode, scope: ScopeInput) =>
