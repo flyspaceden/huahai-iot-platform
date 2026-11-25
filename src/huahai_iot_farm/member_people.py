@@ -43,10 +43,12 @@ SQL_ERRORS = {
     "PHONE_BELONGS_TO_OTHER": ("PHONE_BELONGS_TO_OTHER", "这个手机号已属于另一位用户，请换一个手机号", 409),
     # 用户决定 5：解绑微信作用于整个人，他还在别的公司在用时只有平台超管能解绑
     "PERSON_ACTIVE_ELSEWHERE": ("PERSON_ACTIVE_ELSEWHERE", "这个人还在其他公司，请联系平台处理", 409),
+    "MEMBER_NOT_ACTIVE": ("MEMBER_NOT_ACTIVE", "停用的人要先恢复，才能改手机号", 409),
+    "VERSION_CONFLICT": ("VERSION_CONFLICT", "这个人的资料刚有变化，请重新读取后再改", 409),
     # 027：登录过的人，手机号只能本人在小程序里换
     "PHONE_LOCKED_AFTER_LOGIN": (
         "PHONE_LOCKED_AFTER_LOGIN",
-        "这个人已经登录过，手机号只能由本人在小程序「我的」里更换",
+        "这个人已经登录过（或在别的公司也有账号），手机号只能由本人在小程序「我的」里更换",
         409,
     ),
     # 用户决定 6：号码的旧主人从没在本公司待过，只有公司超管能选“是另一个人”
@@ -360,8 +362,19 @@ def edit_profile(tx, membership_id, body):
 
     def apply():
         phone = normalize_phone(body.phone) if body.phone is not None else None
+        # 加锁顺序：手机号 → 公司 → 人 → 成员关系（与 member_lifecycle.patch 一致）
+        current = tx.one(
+            "SELECT b.user_id,b.phone FROM farm.company_memberships m "
+            "JOIN farm.business_users b USING (user_id) WHERE m.organization_id=%s AND m.membership_id=%s",
+            (tx.org, membership_id),
+        )
+        if not current:
+            fail(*SQL_ERRORS["RESOURCE_NOT_FOUND"])
         if phone:
-            member_lifecycle.lock_phone(tx, phone)  # 加锁顺序：手机号 → 公司 → 人 → 成员关系
+            for number in sorted({phone, current["phone"]} - {None}):
+                member_lifecycle.lock_phone(tx, number)
+        member_lifecycle.lock_company(tx)
+        member_lifecycle.lock_person(tx, current["user_id"])
         member = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
         gate.check_target(tx, member)
         changed = sql(

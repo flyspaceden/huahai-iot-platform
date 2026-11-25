@@ -17,6 +17,8 @@ RETURNS jsonb
 DECLARE
   me_id text := pg_catalog.current_setting('farm.actor_id', true);
   target uuid;
+  old_phone text;
+  member_status text;
   person farm.business_users%ROWTYPE;
   name_value text := pg_catalog.btrim(p_name);
   name_changed boolean := false;
@@ -31,17 +33,21 @@ BEGIN
     RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED';
   END IF;
   IF p_phone IS NOT NULL AND p_phone !~ '^\+861[3-9][0-9]{9}$' THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
-  SELECT m.user_id INTO target FROM farm.company_memberships m
+  SELECT m.user_id, m.status INTO target, member_status FROM farm.company_memberships m
   WHERE m.organization_id = farm.company() AND m.membership_id = p_membership;
   IF target IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
   IF target = farm.actor() THEN RAISE EXCEPTION 'HUAI_REASON:CANNOT_CHANGE_SELF'; END IF;
-  -- 加锁顺序与 019 一致：手机号 → 人
+  -- 加锁顺序与 019 一致：手机号（新旧两个号按字典序）→ 人与新号主人的行（按 user_id 顺序）
+  SELECT b.phone INTO old_phone FROM farm.business_users b WHERE b.user_id = target;
   IF p_phone IS NOT NULL THEN
-    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('company-super-admin-phone:' || p_phone, 0));
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('company-super-admin-phone:' || x, 0))
+    FROM (SELECT DISTINCT v AS x FROM pg_catalog.unnest(ARRAY[p_phone, old_phone]) v WHERE v IS NOT NULL ORDER BY 1) k;
   END IF;
-  SELECT * INTO person FROM farm.business_users b WHERE b.user_id = target FOR UPDATE;
-  IF p_phone IS NOT NULL AND person.phone IS NOT NULL THEN
-    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('company-super-admin-phone:' || person.phone, 0));
+  PERFORM 1 FROM farm.business_users b
+  WHERE b.user_id = target OR (p_phone IS NOT NULL AND b.phone = p_phone) ORDER BY b.user_id FOR UPDATE;
+  SELECT * INTO person FROM farm.business_users b WHERE b.user_id = target;
+  IF p_phone IS NOT NULL AND person.phone IS DISTINCT FROM old_phone THEN
+    RAISE EXCEPTION 'HUAI_REASON:VERSION_CONFLICT';  -- 号码刚被别处改过：重新读取再改
   END IF;
 
   IF p_name IS NOT NULL AND person.display_name IS DISTINCT FROM name_value THEN
@@ -59,6 +65,8 @@ BEGIN
   END IF;
 
   IF p_phone IS NOT NULL AND person.phone IS DISTINCT FROM p_phone THEN
+    -- 停用 / 移出的人先恢复（恢复时号码已让人的，走 019 的补新号流程）
+    IF member_status <> 'ACTIVE' THEN RAISE EXCEPTION 'HUAI_REASON:MEMBER_NOT_ACTIVE'; END IF;
     IF person.phone_verified_at IS NOT NULL OR person.linked_admin_user_id IS NOT NULL
        OR EXISTS (SELECT 1 FROM farm.wechat_identities w WHERE w.user_id = target)
        OR EXISTS (SELECT 1 FROM farm.app_sessions s WHERE s.user_id = target)
@@ -66,7 +74,6 @@ BEGIN
                   WHERE m.user_id = target AND m.organization_id <> farm.company()) THEN
       RAISE EXCEPTION 'HUAI_REASON:PHONE_LOCKED_AFTER_LOGIN';
     END IF;
-    PERFORM 1 FROM farm.business_users b WHERE b.phone = p_phone FOR UPDATE;
     IF farm.member_phone_outcome(farm.company(), p_phone) ->> 'outcome' <> 'NEW' THEN
       RAISE EXCEPTION 'HUAI_REASON:PHONE_BELONGS_TO_OTHER';
     END IF;
