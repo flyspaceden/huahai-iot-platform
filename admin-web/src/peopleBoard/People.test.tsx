@@ -277,3 +277,44 @@ it('大屏幕账号：窄屏（≤600）每个账号一张卡片，操作按钮�
     expect(screen.queryByRole('table', { name: '大屏幕账号' })).not.toBeInTheDocument()
   } finally { window.matchMedia = original }
 })
+
+it('操作提示几秒后自动消失', async () => {
+  mount({ handler: (path, method) => {
+    if (path.endsWith('/members/phone-check')) return { outcome: 'NEW' }
+    if (path.endsWith('/members') && method === 'POST') return { outcome: 'CREATED', member: member({ membership_id: 'm9', display_name: '王小明' }) }
+  } })
+  const drawer = await fillAdd()
+  fireEvent.click(drawer.getByRole('button', { name: '添加' }))
+  await screen.findByRole('status', { name: '已添加 王小明' })
+  fireEvent.click(screen.getByRole('button', { name: '完成' }))
+  expect(await screen.findByText('已添加：王小明')).toBeVisible()
+  await waitFor(() => expect(screen.queryByText('已添加：王小明')).toBeNull(), { timeout: 5000 })
+}, 10000)
+
+it('没登录过的人：可改姓名和手机号；名单每行有“修改”入口', async () => {
+  const fresh = member({ wechat_bound: false, phone_verified: false, display_name: '陈志荣' })
+  const calls = mount({ members: [fresh] })
+  fireEvent.click(await screen.findByRole('button', { name: '查看 陈志荣' }))
+  const drawer = within(await screen.findByRole('dialog', { name: '陈志荣' }))
+  fireEvent.click(drawer.getByRole('button', { name: '改姓名和手机号' }))
+  const form = within(await screen.findByRole('dialog', { name: '改姓名和手机号 · 陈志荣' }))
+  fireEvent.change(form.getByLabelText('姓名'), { target: { value: '陈志龙' } })
+  fireEvent.change(form.getByLabelText('手机号'), { target: { value: '13300000009' } })
+  fireEvent.click(form.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(find(calls, '/members/m1/profile', 'PATCH')?.[2]).toMatchObject({ expected_version: 3, display_name: '陈志龙', phone: '+8613300000009' }))
+})
+
+it('登录过的人：手机号不能改，写明让本人在小程序里换；移出公司先确认', async () => {
+  const calls = mount()
+  fireEvent.click(await screen.findByRole('button', { name: '查看 张三' }))
+  const drawer = within(await screen.findByRole('dialog', { name: '张三' }))
+  fireEvent.click(drawer.getByRole('button', { name: '改姓名和手机号' }))
+  const form = within(await screen.findByRole('dialog', { name: '改姓名和手机号 · 张三' }))
+  expect(form.queryByLabelText('手机号')).toBeNull()
+  expect(form.getByText(/只能由本人在小程序「我的」里更换/)).toBeVisible()
+  fireEvent.click(form.getByRole('button', { name: '取消' }))
+  fireEvent.click(drawer.getByRole('button', { name: '移出公司' }))
+  const confirm = within(await screen.findByRole('alertdialog', { name: '把 张三 移出公司？' }))
+  fireEvent.click(confirm.getByRole('button', { name: '移出公司' }))
+  await waitFor(() => expect(find(calls, '/members/m1', 'PATCH')?.[2]).toMatchObject({ status: 'LEFT', expected_version: 3 }))
+})

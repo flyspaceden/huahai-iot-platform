@@ -561,6 +561,20 @@ class WechatUnbind(Command):
     expected_version: int = Field(strict=True, ge=1)
 
 
+class MemberProfile(Command):
+    """管理员改成员姓名 / 改没登录过的人的手机号（027）。至少改一项。"""
+
+    expected_version: int = Field(strict=True, ge=1)
+    display_name: str | None = Field(default=None, min_length=1, max_length=40)
+    phone: str | None = Field(default=None, min_length=11, max_length=20)
+
+    @model_validator(mode="after")
+    def something(self):
+        if self.display_name is None and self.phone is None:
+            raise ValueError("请填写要修改的姓名或手机号")
+        return self
+
+
 class Scope(Input):
     valid_from: datetime | None = None
     station_id: UUID | None = None

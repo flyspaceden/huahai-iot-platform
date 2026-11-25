@@ -43,6 +43,12 @@ SQL_ERRORS = {
     "PHONE_BELONGS_TO_OTHER": ("PHONE_BELONGS_TO_OTHER", "这个手机号已属于另一位用户，请换一个手机号", 409),
     # 用户决定 5：解绑微信作用于整个人，他还在别的公司在用时只有平台超管能解绑
     "PERSON_ACTIVE_ELSEWHERE": ("PERSON_ACTIVE_ELSEWHERE", "这个人还在其他公司，请联系平台处理", 409),
+    # 027：登录过的人，手机号只能本人在小程序里换
+    "PHONE_LOCKED_AFTER_LOGIN": (
+        "PHONE_LOCKED_AFTER_LOGIN",
+        "这个人已经登录过，手机号只能由本人在小程序「我的」里更换",
+        409,
+    ),
     # 用户决定 6：号码的旧主人从没在本公司待过，只有公司超管能选“是另一个人”
     "NEW_PERSON_SUPER_ADMIN_ONLY": ("NEW_PERSON_SUPER_ADMIN_ONLY", "请联系公司超级管理员添加", 403),
 }
@@ -120,6 +126,7 @@ def enrich(tx, rows):
     """在 member_directory.summarize 的结果上加 phone_masked / phone_verified / wechat_bound / scope /
     can_manage / is_self（不删原字段）。"""
     auth = gate.authority(tx)
+    platform = is_platform_admin(tx)
     scopes = gate.scope_rows(tx, [row["membership_id"] for row in rows])
     flags = gate.identity_flags(tx)
     for row in rows:
@@ -127,6 +134,8 @@ def enrich(tx, rows):
             row.pop("contact_phone", None)  # 场长看不到申请人完整手机号，只看 phone_masked
         phone = row.pop("person_phone", None)
         row["phone_masked"] = mask(phone)
+        if platform and phone:
+            row["phone"] = phone  # 平台超级管理员看完整手机号（用户决定 2026-11-24）
         row["phone_verified"] = bool(row.pop("person_phone_verified", False))
         row["wechat_bound"] = bool((flags.get(str(row["user_id"])) or {}).get("wechat_bound"))
         member_rows = scopes.get(str(row["membership_id"]), [])
@@ -135,6 +144,14 @@ def enrich(tx, rows):
         row["is_self"] = str(row["user_id"]) == str(tx.actor)
         row["can_manage"] = auth.kind != gate.NONE and gate.refusal(tx, auth, row, member_rows) is None
     return rows
+
+
+def is_platform_admin(tx):
+    row = tx.one(
+        "SELECT current_setting('farm.platform_super_admin',true)='true'"
+        " AND nullif(current_setting('farm.admin_id',true),'') IS NOT NULL AS allowed"
+    )
+    return bool(row and row["allowed"] is True)
 
 
 def visible_to(tx, membership_id):
@@ -335,6 +352,33 @@ def unbind(tx, membership_id, body):
         return {"member": item(tx, membership_id)}
 
     return tx.command(f"wechat-unbind:{membership_id}", body, apply)
+
+
+# ── 027：改姓名 / 改没登录过的人的手机号 ─────────────────────────────────────────────
+def edit_profile(tx, membership_id, body):
+    tx.require("members.update")
+
+    def apply():
+        phone = normalize_phone(body.phone) if body.phone is not None else None
+        if phone:
+            member_lifecycle.lock_phone(tx, phone)  # 加锁顺序：手机号 → 公司 → 人 → 成员关系
+        member = member_lifecycle.member_for_update(tx, membership_id, body.expected_version)
+        gate.check_target(tx, member)
+        changed = sql(
+            tx,
+            "SELECT farm.edit_member_profile(%s,%s,%s) AS v",
+            (membership_id, body.display_name.strip() if body.display_name else None, phone),
+        )["v"]
+        if changed["name_changed"] or changed["phone_changed"]:
+            tx.execute(
+                "UPDATE farm.company_memberships SET version=version+1 "
+                "WHERE organization_id=%s AND membership_id=%s",
+                (tx.org, membership_id),
+            )
+        tx.__dict__.pop("_identity_flags", None)
+        return {"member": item(tx, membership_id), **changed}
+
+    return tx.command(f"profile:{membership_id}", body, apply)
 
 
 # ── F7：恢复时补手机号 ──────────────────────────────────────────────────────────────

@@ -23,6 +23,8 @@ export interface ScopeView { mode: ScopeMode | 'CUSTOM' | 'NONE'; station_ids: s
 
 export interface MemberItem extends Member {
   phone_masked?: string | null
+  /** 完整手机号：只返回给平台超级管理员 */
+  phone?: string | null
   phone_verified?: boolean
   wechat_bound?: boolean
   scope?: ScopeView
@@ -71,6 +73,11 @@ export function normalizePhone(value: string): string | null {
 }
 /** 界面上的手机号：“+86138****0000”→“138****0000”。 */
 export const showPhone = (value?: string | null) => (value ? value.replace(/^\+86/, '') : '')
+/** 名单 / 资料里显示的手机号：平台超级管理员拿到完整号，其他人是打星号的号 */
+export const memberPhone = (m: { phone?: string | null; phone_masked?: string | null; contact_phone?: string | null }) =>
+  showPhone(m.phone) || showPhone(m.phone_masked) || m.contact_phone || ''
+/** 从没登录过（没验证手机号、没绑微信）：管理员还能改他的手机号 */
+export const neverLoggedIn = (m: MemberItem) => !m.wechat_bound && !m.phone_verified
 
 /** 同一次填写（同一路径 + 同一内容）沿用同一个操作编号；内容变了换新编号。 */
 const commandIds = new Map<string, string>()
@@ -104,7 +111,7 @@ export const codeOf = (reason: unknown) => (reason && typeof reason === 'object'
 const PEOPLE_REASONS = new Set([
   'MEMBER_OUTSIDE_STATION', 'ROLE_NOT_ASSIGNABLE', 'SCOPE_OUTSIDE_STATION', 'CANNOT_CHANGE_SELF', 'LAST_SUPER_ADMIN', 'SUPER_ADMIN_ROLE_RESERVED',
   'PHONE_ACTIVE_HERE', 'PHONE_STOPPED_CHOICE_REQUIRED', 'NEW_PERSON_NOT_ALLOWED', 'PHONE_REQUIRED_FOR_RESTORE', 'PHONE_BELONGS_TO_OTHER',
-  'SCOPE_MODE_NOT_ALLOWED', 'SCOPE_REQUIRED',
+  'SCOPE_MODE_NOT_ALLOWED', 'SCOPE_REQUIRED', 'PHONE_LOCKED_AFTER_LOGIN', 'PERSON_ACTIVE_ELSEWHERE',
 ])
 export function peopleError(reason: unknown, fallback = '操作没有成功，请稍后再试。') {
   const code = codeOf(reason)
@@ -172,8 +179,10 @@ export const peopleApi = {
     send<AddResult>(c, c.organizationPath(org, '/members'), 'POST', { ...input, ...(input.scope ? { scope: scopeBody(input.scope) } : {}) }),
   assign: (c: FarmClient, org: string, member: MemberItem, role: RoleCode, scope: ScopeInput) =>
     send<{ member: MemberItem }>(c, c.organizationPath(org, `/members/${enc(member.membership_id)}/assignment`), 'PUT', { expected_version: member.version, role_code: role, scope: scopeBody(scope) }),
-  setStatus: (c: FarmClient, org: string, member: MemberItem, status: 'ACTIVE' | 'SUSPENDED', phone?: string) =>
+  setStatus: (c: FarmClient, org: string, member: MemberItem, status: 'ACTIVE' | 'SUSPENDED' | 'LEFT', phone?: string) =>
     send<MemberItem>(c, c.organizationPath(org, `/members/${enc(member.membership_id)}`), 'PATCH', { expected_version: member.version, status, ...(phone ? { phone } : {}) }),
+  editProfile: (c: FarmClient, org: string, member: MemberItem, change: { display_name?: string; phone?: string }) =>
+    send<{ member: MemberItem }>(c, c.organizationPath(org, `/members/${enc(member.membership_id)}/profile`), 'PATCH', { expected_version: member.version, ...change }),
   unbindWechat: (c: FarmClient, org: string, member: MemberItem) =>
     send<{ member: MemberItem }>(c, c.organizationPath(org, `/members/${enc(member.membership_id)}/wechat-unbind`), 'POST', { expected_version: member.version }),
   approve: (c: FarmClient, org: string, request: PendingRequest, role: RoleCode, scope: ScopeInput) =>

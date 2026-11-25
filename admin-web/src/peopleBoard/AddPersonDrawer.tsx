@@ -8,7 +8,7 @@ import '../organizations/organizations.css'
 import RolePicker from '../roles/RolePicker'
 import { roleLabel, type PermissionCatalog, type RoleCode, type RoleDefinition } from '../roles/roles.api'
 import ScopePicker, { EMPTY_SCOPE, scopeProblem, toScopeInput, type ScopeDraft, type ScopeStation, type ScopeUnit } from './ScopePicker'
-import { normalizePhone, peopleApi, peopleError, showPhone, type AddResult, type MemberAuthority, type MemberItem, type PendingRequest, type PhoneCheck } from './people.api'
+import { memberPhone, normalizePhone, peopleApi, peopleError, showPhone, type AddResult, type MemberAuthority, type MemberItem, type PendingRequest, type PhoneCheck } from './people.api'
 import './peopleBoard.css'
 
 export type AddMode = { kind: 'add' } | { kind: 'approve'; request: PendingRequest }
@@ -110,7 +110,7 @@ export default function AddPersonDrawer({ mode, onClose, client, org, authority,
           <Button variant="primary" onClick={again}>继续添加</Button>
           <Button onClick={onClose}>完成</Button>
         </>}>
-          <DoneFact label="手机号"><span className="done-card__phone">{showPhone(done.member.phone_masked) || showPhone(normalizePhone(phone))}</span></DoneFact>
+          <DoneFact label="手机号"><span className="done-card__phone">{memberPhone(done.member) || showPhone(normalizePhone(phone))}</span></DoneFact>
           <DoneFact label="职责">{roleLabel(done.member.role_code)}</DoneFact>
           {done.member.scope?.label && <DoneFact label="范围">{done.member.scope.label}</DoneFact>}
         </DoneCard>
