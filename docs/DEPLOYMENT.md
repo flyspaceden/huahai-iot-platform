@@ -1087,7 +1087,7 @@ FROM pg_constraint WHERE conname = 'person_claim_events_outcome_check';     -- �
 
 - `GET /api/iot/farm/v1/organizations/{uuid}/me/member-authority`
 - `POST /api/iot/farm/v1/organizations/{uuid}/members`、`POST …/members/phone-check`
-- `PUT /api/iot/farm/v1/organizations/{uuid}/members/{uuid}/assignment`、`POST …/members/{uuid}/wechat-unbind`
+- `PUT /api/iot/farm/v1/organizations/{uuid}/members/{uuid}/assignment`、`POST …/members/{uuid}/wechat-unbind`、`PATCH …/members/{uuid}/name-phone`（027，改姓名 / 改没登录过的人的手机号）
 - `POST /api/iot/farm/v1/me/phone/change`（小程序会话）
 - `GET /api/iot/farm/v1/companies/{uuid}/join-stations`（申请加入时选基地；未入公司的小程序会话也要能访问）
 
