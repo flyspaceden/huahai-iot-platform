@@ -244,7 +244,7 @@ describe('API 快照刷新', () => {
   it('开通公司：一次提交公司与超级管理员，完成卡片无“启用公司”引导，名单立即出现新公司并高亮',async()=>{
     const drawer=await openCompanyFromPage()
     expect(adminApi.mutate).toHaveBeenCalledTimes(1)
-    expect(adminApi.mutate).toHaveBeenCalledWith('/organizations/open','POST',{name:'海丰水产',super_admin_name:'张建国',super_admin_phone:'13800000000'},{idempotencyKey:expect.any(String)})
+    expect(adminApi.mutate).toHaveBeenCalledWith('/organizations/open','POST',{name:'海丰水产',super_admin_name:'张建国',super_admin_phone:'13800000000',business_type:'AQUACULTURE'},{idempotencyKey:expect.any(String)})
     expect(drawer.getByText('张建国')).toBeVisible();expect(drawer.getByText('138****0000')).toBeVisible()
     expect(screen.queryByRole('button',{name:'启用公司'})).not.toBeInTheDocument()
     expect(screen.queryByRole('button',{name:'新建公司'})).not.toBeInTheDocument()
@@ -782,7 +782,7 @@ describe('API 快照刷新', () => {
     fireEvent.change(screen.getByLabelText('超级管理员手机号'), { target: { value: '13900000000' } })
     const snapshots = adminApi.getSnapshot.mock.calls.length
     fireEvent.click(screen.getByRole('button', { name: '开通' }))
-    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith('/organizations/open', 'POST', { name: '新组织', super_admin_name: '王', super_admin_phone: '13900000000' }, expect.objectContaining({ idempotencyKey: expect.any(String) })))
+    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledWith('/organizations/open', 'POST', { name: '新组织', super_admin_name: '王', super_admin_phone: '13900000000', business_type: 'AQUACULTURE' }, expect.objectContaining({ idempotencyKey: expect.any(String) })))
     await waitFor(() => expect(adminApi.getSnapshot.mock.calls.length).toBeGreaterThan(snapshots))
   })
 

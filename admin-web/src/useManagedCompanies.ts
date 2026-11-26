@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from './api'
 import { uiError } from './uiError'
-export type ManagedCompany={organization_id:string;name:string;status:string;version:number;credit_subject_ref?:string;source_type?:string;management_summary:{permission_owners:{user_id:string;display_name:string;identity_kind:string}[];active_member_count:number;station_count:number;public_join_enabled:boolean}}
+export type ManagedCompany={organization_id:string;name:string;status:string;version:number;credit_subject_ref?:string;source_type?:string;business_type?:string;management_summary:{permission_owners:{user_id:string;display_name:string;identity_kind:string}[];active_member_count:number;station_count:number;public_join_enabled:boolean}}
 export function useManagedCompanies(enabled:boolean,query:string,status:string,sort:string,revision:unknown,authorizationFrame=''){
  const [search,setSearch]=useState(query),[cursor,setCursor]=useState(''),[back,setBack]=useState<string[]>([]),[page,setPage]=useState<{items:ManagedCompany[];next_cursor:string|null;has_more:boolean}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[retry,setRetry]=useState(0),[denied,setDenied]=useState(false)
  const key=JSON.stringify([search,status,sort,authorizationFrame]);const [loadedKey,setLoadedKey]=useState('')

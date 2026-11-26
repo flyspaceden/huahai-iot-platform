@@ -5,10 +5,18 @@ import { uiError } from '../uiError'
 
 export interface SuperAdminResult { userId: string; displayName: string; phoneMasked: string; reused: boolean }
 export interface SuperAdmin { userId: string; displayName: string; phoneMasked: string; wechatBound: boolean; status: string }
-export interface OpenCompanyResult { organizationId: string; name: string; status: string; version: number; superAdmin: SuperAdminResult }
+export interface OpenCompanyResult { organizationId: string; name: string; status: string; version: number; businessType: BusinessType; superAdmin: SuperAdminResult }
+
+/** 公司类型：水产养殖（默认）/ 锦鲤。锦鲤公司的人在小程序里看到锦鲤专用界面。 */
+export type BusinessType = 'AQUACULTURE' | 'KOI'
+export const BUSINESS_TYPES: BusinessType[] = ['AQUACULTURE', 'KOI']
+const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = { AQUACULTURE: '水产养殖', KOI: '锦鲤' }
+/** 服务端值规范成已知类型；读不到或不认识时返回 null（界面显示“—”）。 */
+export const asBusinessType = (value: unknown): BusinessType | null => value === 'AQUACULTURE' || value === 'KOI' ? value : null
+export const businessTypeLabel = (value: unknown): string => { const type = asBusinessType(value); return type ? BUSINESS_TYPE_LABELS[type] : '—' }
 
 type RawAdminResult = { user_id: string; display_name: string; phone_masked?: string | null; reused?: boolean }
-type RawOpenResult = { organization_id: string; name: string; status: string; version: number; super_admin: RawAdminResult }
+type RawOpenResult = { organization_id: string; name: string; status: string; version: number; business_type?: string; super_admin: RawAdminResult }
 type RawSuperAdmin = RawAdminResult & { wechat_bound?: boolean; status?: string }
 
 const adminResult = (raw: RawAdminResult): SuperAdminResult => ({ userId: raw.user_id, displayName: raw.display_name, phoneMasked: raw.phone_masked ?? '', reused: raw.reused === true })
@@ -19,9 +27,10 @@ export function newOperationKey(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `op-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-export async function openCompany(input: { name: string; superAdminName: string; superAdminPhone: string }, key: string): Promise<OpenCompanyResult> {
-  const raw = await adminApi.mutate<RawOpenResult>('/organizations/open', 'POST', { name: input.name, super_admin_name: input.superAdminName, super_admin_phone: input.superAdminPhone }, { idempotencyKey: key })
-  return { organizationId: raw.organization_id, name: raw.name, status: raw.status, version: raw.version, superAdmin: adminResult(raw.super_admin) }
+export async function openCompany(input: { name: string; superAdminName: string; superAdminPhone: string; businessType: BusinessType }, key: string): Promise<OpenCompanyResult> {
+  const raw = await adminApi.mutate<RawOpenResult>('/organizations/open', 'POST', { name: input.name, super_admin_name: input.superAdminName, super_admin_phone: input.superAdminPhone, business_type: input.businessType }, { idempotencyKey: key })
+  // 旧服务端不返回类型时按本次提交的类型显示
+  return { organizationId: raw.organization_id, name: raw.name, status: raw.status, version: raw.version, businessType: asBusinessType(raw.business_type) ?? input.businessType, superAdmin: adminResult(raw.super_admin) }
 }
 
 export async function listSuperAdmins(orgId: string): Promise<SuperAdmin[]> {

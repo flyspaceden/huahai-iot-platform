@@ -31,6 +31,12 @@
 
 /* —— 开通公司 / 超级管理员抽屉 —— */
 .open-company__form { display: grid; gap: var(--sp-16); min-width: 0; }
+.open-company__type { display: grid; gap: var(--sp-4); min-width: 0; margin: 0; padding: 0; border: 0; }
+.open-company__type > legend { padding: 0; margin-bottom: var(--sp-4); color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); }
+.open-company__type-options { display: flex; flex-wrap: wrap; gap: var(--sp-8) var(--sp-24); }
+/* 公司行的“改类型”对话框 */
+.org-type-change { display: grid; gap: var(--sp-12); min-width: 0; }
+.org-type-change p { margin: 0; overflow-wrap: anywhere; }
 .open-company__checking { display: flex; align-items: center; gap: var(--sp-8); margin: 0; color: var(--accent-strong); font-size: var(--fs-13); }
 .open-company__error { margin: 0; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-6); background: var(--crit-weak); color: var(--crit-ink); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
 

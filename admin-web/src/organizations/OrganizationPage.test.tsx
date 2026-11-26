@@ -129,3 +129,56 @@ it('改名成功以服务端返回的名称为准（服务端可能规范化名�
   expect(screen.queryByText(/改名结果还不确定/)).not.toBeInTheDocument()
   expect(mutate).toHaveBeenCalledTimes(1)
 })
+
+it('公司列表显示“类型”列：水产养殖 / 锦鲤', async () => {
+  read.mockImplementation(async (path: string) => {
+    if (path.startsWith('/organizations?')) return { items: [{ ...current, business_type: 'AQUACULTURE' }, { ...row('锦鲤一号'), organization_id: 'o2', business_type: 'KOI' }], next_cursor: null, has_more: false }
+    return {}
+  })
+  mount()
+  const koiRow = (await screen.findByRole('button', { name: '锦鲤一号' })).closest('tr')!
+  expect(screen.getByRole('columnheader', { name: '类型' })).toBeInTheDocument()
+  expect(within(koiRow).getByText('锦鲤')).toBeInTheDocument()
+  const aquaRow = screen.getByRole('button', { name: '东海渔业' }).closest('tr')!
+  expect(within(aquaRow).getByText('水产养殖')).toBeInTheDocument()
+})
+
+it('平台超级管理员在公司行“改类型”：弹窗确认文案、带版本 PATCH business_type，成功后提示并刷新列表', async () => {
+  current = { ...row('东海渔业'), business_type: 'AQUACULTURE' } as typeof current
+  mutate.mockImplementation(async () => { current = { ...row('东海渔业', 4), business_type: 'KOI' } as typeof current; return { organization_id: 'o1', name: '东海渔业', business_type: 'KOI', version: 4 } })
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: '改类型' }))
+  const dialog = screen.getByRole('alertdialog', { name: '把“东海渔业”改为锦鲤' })
+  expect(dialog).toHaveTextContent('改为锦鲤后，这家公司的人下次进入小程序会看到锦鲤专用界面；原有的塘和预警设置不变。')
+  expect(dialog).toHaveTextContent('当前类型：水产养殖')
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '改为锦鲤' })) })
+  expect(mutate).toHaveBeenCalledWith('/organizations/o1', 'PATCH', { business_type: 'KOI', version: 3 }, { version: 3 })
+  expect(await screen.findByText('已把“东海渔业”改为锦鲤。')).toBeInTheDocument()
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  const updated = (await screen.findByRole('button', { name: '东海渔业' })).closest('tr')!
+  await waitFor(() => expect(within(updated).getByText('锦鲤')).toBeInTheDocument())
+})
+
+it('改类型：版本冲突给出可读说明；结果不明时重读公司，已改好就算成功，不再提交第二次', async () => {
+  current = { ...row('东海渔业'), business_type: 'KOI' } as typeof current
+  mutate.mockRejectedValueOnce(new AdminRequestError('VERSION_CONFLICT', undefined, 'stale', 409))
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: '改类型' }))
+  const dialog = screen.getByRole('alertdialog', { name: '把“东海渔业”改为水产养殖' })
+  fireEvent.click(within(dialog).getByRole('button', { name: '改为水产养殖' }))
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('这家公司的资料刚被别人改过')
+  mutate.mockImplementationOnce(async () => { current = { ...row('东海渔业', 4), business_type: 'AQUACULTURE' } as typeof current; throw new AdminRequestError('HTTP_503', undefined, 'unavailable', 503) })
+  fireEvent.click(within(dialog).getByRole('button', { name: '改为水产养殖' }))
+  expect(await screen.findByText('已把“东海渔业”改为水产养殖。')).toBeInTheDocument()
+  expect(mutate).toHaveBeenCalledTimes(2)
+  expect(read).toHaveBeenCalledWith('/organizations/o1')
+})
+
+it('不是平台超级管理员时公司行没有“改类型”', async () => {
+  const access = await import('../PermissionContext')
+  const owner = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access'], organization_id: 'o1', is_company_permission_owner: true, route_permissions: [] }
+  current = { ...row('东海渔业'), business_type: 'KOI' } as typeof current
+  render(<access.PermissionContext.Provider value={owner as never}><OrganizationPage actorId="u-1" organizations={[]} roles={['ORG_ADMIN']} onDetail={() => {}} renderTransition={() => null} /></access.PermissionContext.Provider>)
+  expect(await screen.findByRole('button', { name: '东海渔业' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '改类型' })).not.toBeInTheDocument()
+})
