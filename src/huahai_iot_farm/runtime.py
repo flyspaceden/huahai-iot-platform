@@ -300,6 +300,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.alert_channel_unbinds",
             # 迁移 next/042：锦鲤默认预警自动开启记录、鱼池每日摘要（看板读摘要表）
             "farm.koi_alert_seeded", "farm.koi_daily_summaries",
+            # 迁移 next/044：锦鲤鱼档案（鱼、换池与状态流水、参赛记录、照片）
+            "farm.koi_fish", "farm.koi_fish_events", "farm.koi_fish_shows", "farm.koi_fish_photos",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "

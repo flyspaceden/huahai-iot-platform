@@ -7,7 +7,7 @@ from huahai_iot_farm import permission_items as pi
 from huahai_iot_farm.permissions import PERMISSION_CODES as FARM_CODES
 
 BACKEND_CODES = {row["code"] for row in BACKEND_CATALOG}
-PER_CATEGORY = {1: 8, 2: 7, 3: 5, 4: 5, 5: 8, 6: 6, 7: 6, 8: 8, 9: 4, 10: 7, 11: 6, 12: 5, 13: 3}
+PER_CATEGORY = {1: 8, 2: 8, 3: 5, 4: 5, 5: 8, 6: 6, 7: 6, 8: 8, 9: 4, 10: 7, 11: 6, 12: 5, 13: 3}
 NOT_GRANTABLE_PREFIXES = ("members.", "company.directory.", "iam:", "audit:", "admin_job:")
 
 

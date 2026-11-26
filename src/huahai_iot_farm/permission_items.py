@@ -93,6 +93,8 @@ _ROWS: tuple[tuple[str, int, str, Tier, tuple[str, ...], tuple[str, ...]], ...] 
     ("pdf_documents", 2, "整理 PDF 资料", "d", ("documents.create", "documents.read"), ()),
     # 锦鲤通道：手工水质读数（只在锦鲤公司可用；水产养殖公司勾了也用不上）
     ("koi_water", 2, "填手工水质（锦鲤）", "d", ("koi.water.submit",), ()),
+    # 锦鲤通道第 2 步：鱼档案（建档、改资料、换池、改状态、参赛记录、拍照），只在锦鲤公司可用
+    ("koi_fish", 2, "管理鱼档案（锦鲤）", "d", ("koi.fish.manage",), ()),
     # 3 生产决定
     ("stock", 3, "放苗（含期初建账）", "d", ("production.stock",), ()),
     ("supplement", 3, "补苗", "d", ("production.supplement",), ()),
@@ -210,8 +212,8 @@ ITEMS: tuple[Item, ...] = tuple(
 ITEM_KEYS = frozenset(item.key for item in ITEMS)
 # 锦鲤专用项 / 码：水产养殖公司看到的清单、职责默认、个人调整、权限目录里一律不显示（界面与改动前一致）；
 # 服务端有效权限里仍可能带这个码（锦鲤接口对非锦鲤公司另回 409 KOI_ONLY）。平台“职责设置”照常显示。
-KOI_ONLY_ITEMS = frozenset({"koi_water"})
-KOI_ONLY_FARM_CODES = frozenset({"koi.water.submit"})
+KOI_ONLY_ITEMS = frozenset({"koi_water", "koi_fish"})
+KOI_ONLY_FARM_CODES = frozenset({"koi.water.submit", "koi.fish.manage"})
 _BY_KEY = {item.key: item for item in ITEMS}
 
 VIEW_ITEMS = frozenset(item.key for item in ITEMS if item.category == 1)
@@ -232,12 +234,12 @@ ROLE_DEFAULT_ITEMS: dict[str, frozenset[str]] = {
     | _category(8, "d")
     | {"repair"},
     "TECHNICIAN": VIEW_ITEMS
-    | {"mortality", "observation", "photo_upload", "koi_water"}
+    | {"mortality", "observation", "photo_upload", "koi_water", "koi_fish"}
     | _category(5, "d")
     | _category(6, "d")
     | {"repair"},
     "FARMER": VIEW_ITEMS
-    | {"feed", "mortality", "observation", "photo_upload", "handle_alert", "repair", "koi_water"},
+    | {"feed", "mortality", "observation", "photo_upload", "handle_alert", "repair", "koi_water", "koi_fish"},
     "WAREHOUSE": VIEW_ITEMS | _category(7) | {"repair"},
     "EQUIPMENT": VIEW_ITEMS | _category(10),
     "OBSERVER": VIEW_ITEMS,

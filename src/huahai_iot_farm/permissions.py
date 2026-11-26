@@ -63,6 +63,8 @@ CATALOG = {
     "repairs": ["report"],
     # 锦鲤通道：手工水质（KH / GH / 余氯等试剂读数），只在锦鲤公司可用（业务里另查公司类型）
     "koi.water": ["submit"],
+    # 锦鲤通道第 2 步：鱼档案（建档、改资料、换池、改状态、参赛记录、拍照共用一个码），只在锦鲤公司可用
+    "koi.fish": ["manage"],
 }
 LABELS = {
     "company.directory": "公开申请设置",
@@ -98,6 +100,7 @@ LABELS = {
     "collection": "设备换塘与探头换盒",
     "repairs": "设备报修",
     "koi.water": "锦鲤手工水质",
+    "koi.fish": "锦鲤鱼档案",
 }
 ACTIONS = {
     "read": "查看",
@@ -150,6 +153,7 @@ ACTIONS = {
     "handle": "认领、处理与备注",
     "reconcile": "饲料核销",
     "report": "报修",
+    "manage": "管理鱼档案",
 }
 PERMISSION_CATALOG = [
     {"code": group + "." + action, "group": group, "label": LABELS[group] + " · " + ACTIONS[action]}

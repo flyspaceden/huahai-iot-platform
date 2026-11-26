@@ -213,7 +213,7 @@ def test_postgres_company_admin_role_without_appointment_counts_as_manager():
         unappointed, _ = add_member(c, "COMPANY_ADMIN")
         allowed = as_member(c, unappointed).permissions()
         # 演练公司是水产养殖：锦鲤专用码按公司类型去掉（effective_permissions.member_permissions）
-        assert allowed == calc("MANAGER") - {"koi.water.submit"}
+        assert allowed == calc("MANAGER") - pi.KOI_ONLY_FARM_CODES
         # 第四期：按场长算，也就带上场长管本基地的人的码（“本基地”另由 member_authority 闸门查）
         assert "inventory.purchase" not in allowed and "members.read" in allowed
 
