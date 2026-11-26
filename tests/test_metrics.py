@@ -172,3 +172,43 @@ def test_weather_extension_preserves_existing_codes_and_documents_units():
         assert metric.is_numeric and physical_sanity_range(code) is not None
     assert require_metric(41105).unit == "lux"
     assert get_metric(41106) is None  # PAR is not total solar irradiance.
+
+
+def test_koi_metrics_registered():
+    from huahai_iot.metrics import METRIC_REGISTRY, PHYSICAL_SANITY_RANGES
+    assert METRIC_REGISTRY[41212].name == "硝酸盐" and METRIC_REGISTRY[41212].unit == "mg/L"
+    assert METRIC_REGISTRY[41213].unit == "mV"
+    assert PHYSICAL_SANITY_RANGES[41213] == (-2000.0, 2000.0)
+
+
+def test_koi_registration_script_only_whitelists_new_codes():
+    import importlib.util
+    from pathlib import Path
+
+    import pytest
+
+    spec = importlib.util.spec_from_file_location(
+        "koi_registration", Path(__file__).resolve().parents[1] / "scripts/register_koi_metric_catalog.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.KOI_CODES == (41212, 41213)
+    with pytest.raises(ValueError, match="UNREVIEWED_CATALOG"):
+        module.register(object(), codes=(41211,))
+    payload = module.metric_payload(41213)
+    assert (payload["unit"], payload["valid_min"], payload["valid_max"]) == ("mV", -2000.0, 2000.0)
+    assert payload["recommended_interval_seconds"] == payload["display_interval_seconds"] == 900
+
+    class Client:
+        writes = []
+
+        def call(self, path, body=None, *, key=None):
+            if body is not None:
+                self.writes.append(path)
+            if path == "/me":
+                return {"roles": ["PLATFORM_SUPER_ADMIN"], "mfa_assurance": True}
+            return []
+
+    client = Client()
+    assert module.register(client)["missing_codes"] == [41212, 41213]
+    assert client.writes == []
