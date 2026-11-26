@@ -1,5 +1,5 @@
 -- 044：锦鲤通道第 2 步（我的鱼）Task 1——鱼档案四张表与“管理鱼档案（锦鲤）”权限
---   （设计见 docs/plans/KOI_CHANNEL_DESIGN_20261125.md，计划见 .superpowers/sdd/KOI_CHANNEL_PHASE2_PLAN_20261126/）。
+--   （设计见 docs/plans/KOI_CHANNEL_DESIGN_20261125.md，计划见 docs/plans/KOI_CHANNEL_PHASE2_PLAN_20261126.md）。
 --   farm.koi_fish：一条鱼的档案（编号、品种、出生年份、性别、来源、繁殖场、备注、当前鱼池、在养/离场状态）。
 --     编号去首尾空格后 1–32 字，同公司内不分大小写唯一；软删除（deleted_at / deleted_by），已删除的鱼不占编号
 --     （部分唯一索引 WHERE deleted_at IS NULL）；数据不物理删除。

@@ -318,6 +318,24 @@ def test_upload_gate_allows_koi_fish_manage(database, tmp_path, koi_clients, env
         _drop_overrides(membership)
 
 
+def test_can_delete_needs_manage_and_void(database, tmp_path, koi_clients, env):  # noqa: F811
+    """详情里的 can_delete 要同时有“管理鱼档案”和“撤销照片”（删除接口本身也要两者）：
+    只有 photos.void 没有 manage 时为 False。"""
+    fish_id = fish_in(koi_clients.admin, env)
+    viewer, user_id, membership, _ = member(database, tmp_path, env, role="OBSERVER")
+    try:
+        _override(membership, "photos.void", True)
+        data = viewer.get(f"{FISH}/{fish_id}").json()["data"]
+        assert data["can_manage"] is False and data["can_delete"] is False
+        _override(membership, "koi.fish.manage", True)
+        data = viewer.get(f"{FISH}/{fish_id}").json()["data"]
+        assert data["can_manage"] is True and data["can_delete"] is True
+        _override(membership, "photos.void", False)
+        assert viewer.get(f"{FISH}/{fish_id}").json()["data"]["can_delete"] is False
+    finally:
+        _drop_overrides(membership)
+
+
 def test_aquaculture_photo_library_unchanged(database, tmp_path, koi_clients, env):
     """水产不变：水产公司的照片库里不出现鱼照片；只有“管理鱼档案”个人调整的成员仍不能申请上传票据。"""
     admin = koi_clients.admin

@@ -4,7 +4,7 @@
 - 小程序：`claude/mini-koi` @ `136bde0`（已合并 Task 7–10；水产基线 `e7d6230`）。
 - 测试库：本机容器 `huahai-koi-pg16`（127.0.0.1:55831，库 `huahai_farm_local_20261015`，已到 044）。
 - 预览后端：127.0.0.1:8941（`create_farm_app` + `local_test_mode`，运行账号连接），验收期间一直在跑，没有停或重启。
-- 没有部署、推送、上传小程序；没有改任何产品代码。验收脚本在 `/private/tmp/claude-501/koi15/`（不提交）。
+- 没有部署、推送、上传小程序；没有改任何产品代码。验收脚本在本机临时目录（未提交）。
 
 ## 结论
 
@@ -71,7 +71,7 @@
 
 在**单独新建的锦鲤公司**里测（`perf.py`），不碰预览公司：
 
-- 公司 `d3e60894-73af-48cb-b231-f1a2e12aff35`（“锦鲤性能验收公司af0586”），一个基地、两个分组、5 口池（1–4 号在“一区”，5 号在“二区”）、
+- 性能测试公司（“锦鲤性能验收公司af0586”，测完已改 INACTIVE），一个基地、两个分组、5 口池（1–4 号在“一区”，5 号在“二区”）、
   一个场长（全公司）、一个只负责二区的养殖员（供 Step 2）。
 - 数据全部走真实接口：200 条鱼（P-001…P-200，每口池 40 条），每条 3 张 800×600 JPEG，走完上传三步 + 登记 + 生成小图，共 600 张，建完用了 251 秒。
 - 计时用 `create_farm_app`（运行账号连接）+ `TestClient`，每个请求连调 5 次：
@@ -85,7 +85,7 @@
 | `GET …/koi/fish/{id}`（3 张照片 + 1 条参赛记录） | — | 0.086–0.126 | PASS |
 
 每行都有 `cover.thumb_asset_id`、`photo_count=3`。测完 Step 2 后把这家公司改成 `status='INACTIVE'`（`business_type` 仍是 `KOI`），数据都留着：
-200 条鱼、601 张照片（含 Review Focus 4 的一张坏文件）、1 条参赛记录、1 条换池记录；素材文件在 `/private/tmp/claude-501/koi15/media`。
+200 条鱼、601 张照片（含 Review Focus 4 的一张坏文件）、1 条参赛记录、1 条换池记录；素材文件在验收脚本的本机临时目录（未提交）。
 
 ### Review Focus 3 / 4 补充（性能公司里，`extra.py`）
 
@@ -144,7 +144,7 @@ X① 是现有的公司上下文闸门（令牌里的公司与路径不符）统
 | E1 | `.venv/bin/python -m pytest tests/farm/test_koi_*.py -q`（14 个文件，按文件名跑） | 233 passed、1 failed：`test_koi_business_type_040_postgres.py::test_column_default_and_check`（断言整库没有非水产公司；库里现在有预览公司和性能公司两家锦鲤公司，即第 1 步 D6，旧问题）。PASS |
 | E2 | `.venv/bin/python -m pytest tests/farm/test_farm_postgres.py -k photo -q` | 9 passed、3 failed：`test_photo_is_retried_when_late_stock_supplies_missing_cycle`、`test_task_file_read_rechecks_function_input_acl_and_preserves_real_photo_use[documents]`、`[counting]`。基线 `b77a88f`（临时工作树，`PYTHONPATH` 指向基线 `src`，同一个库）**同样这 3 条**。PASS |
 | E3 | `.venv/bin/python -m pytest tests/farm/test_media_header_access.py -q` | 21 passed。PASS |
-| E4 | `tests/farm/test_effective_permissions.py:216` 的改动（期望值改为 `calc("MANAGER") - pi.KOI_ONLY_FARM_CODES`） | 文件写死 55811（`huahai-user-system-pg16`）；只读查了那个库：**没有 040–044**（没有 `farm.koi_fish`、`farm.koi_manual_readings`，没有 koi 权限项），按要求**跳过、没往那个库跑迁移**。另把文件原样复制到 `/private/tmp/claude-501/koi15/`、只把端口断言改成 55831（库已到 044，用例都在事务里、结束回滚）跑了一遍：15 passed，含 `test_postgres_company_admin_role_without_appointment_counts_as_manager`。PASS（补充核实，非 55811） |
+| E4 | `tests/farm/test_effective_permissions.py:216` 的改动（期望值改为 `calc("MANAGER") - pi.KOI_ONLY_FARM_CODES`） | 文件写死 55811（`huahai-user-system-pg16`）；只读查了那个库：**没有 040–044**（没有 `farm.koi_fish`、`farm.koi_manual_readings`，没有 koi 权限项），按要求**跳过、没往那个库跑迁移**。另把文件原样复制到验收脚本的本机临时目录（未提交）、只把端口断言改成 55831（库已到 044，用例都在事务里、结束回滚）跑了一遍：15 passed，含 `test_postgres_company_admin_role_without_appointment_counts_as_manager`。PASS（补充核实，非 55811） |
 | E5 | `.venv/bin/python -m pytest tests/admin -q` | 1262 passed、13 failed、339 skipped；基线 `b77a88f` 是 1255 passed、13 failed，**13 条失败名字完全相同**（`test_farm_deployment_assets` ×2、`test_metadata_read_concurrency` ×1、`test_phase6_deploy_assets` ×2、`test_pond_telemetry` ×2、`test_pond_telemetry_http` ×3、`test_remote_sensing` ×1、`test_request_permission_reuse` ×2）；多出的 7 个通过是 Task 5 的磁盘健康用例。PASS |
 | E6 | 小程序（`miniprogram/` 下）`node --test --test-reporter=tap ../tests/koi-*.test.cjs`（12 个文件） | 109/109 通过。PASS |
 | E7 | 小程序 `node --test --test-concurrency=1 --test-reporter=tap ../tests/*.test.js` | 336 个，275 通过、61 失败；在临时工作树检出基线 `e7d6230` 跑同一命令同样 336/275/61，**`not ok` 名字逐条比对完全相同**。PASS |
@@ -195,8 +195,8 @@ X① 是现有的公司上下文闸门（令牌里的公司与路径不符）统
 ## 八、可复现命令摘要
 
 ```
-cd /private/tmp/claude-501/koi15
-P=/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-platform-koi-20261125/.venv/bin/python
+cd <验收脚本目录>            # 本机临时目录，未提交
+P=<后端仓库>/.venv/bin/python
 $P step1.py                 # 预览公司全链路（打 8941），结果 step1.json
 $P perf.py create           # 新建性能公司 + 200 条鱼 × 3 张照片，perf.json
 $P perf.py time             # 列表 / 详情计时，perf-timing.json

@@ -1739,7 +1739,7 @@ API 切回上一 release → **切回后立刻**执行 down：043 → 042 → 04
 锦鲤养殖场的小程序多一个“我的鱼”：每条鱼一份档案（编号、品种、出生年份、性别、来源、繁殖场、备注、当前鱼池、在养 / 已出售 / 已淘汰 / 已死亡），
 可以换池、改状态、记参赛记录、拍照记成长（照片可带体长），也可以删除（软删除：小程序里谁都看不到，库里的数据和照片文件都保留）。
 水产养殖公司调这些接口一律 409 `KOI_ONLY`，界面、权限页面、接口返回与改动前一致。
-设计：`docs/plans/KOI_CHANNEL_DESIGN_20261125.md`；计划：`.superpowers/sdd/KOI_CHANNEL_PHASE2_PLAN_20261126/`。
+设计：`docs/plans/KOI_CHANNEL_DESIGN_20261125.md`；计划：`docs/plans/KOI_CHANNEL_PHASE2_PLAN_20261126.md`。
 
 - `sql/baseline/next/044_koi_fish.sql`（回退 `rollback/044_koi_fish_down.sql`）：
   1. 新表四张：`farm.koi_fish`（鱼档案；编号同公司内不分大小写唯一，已删除的鱼不占编号）、`farm.koi_fish_events`（换池与状态流水，只增不改）、

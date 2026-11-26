@@ -231,9 +231,23 @@ def test_column_default_and_check():
             "WHERE table_schema='iot' AND table_name='organizations' AND column_name='business_type'"
         ).fetchone()
         assert column == ("text", "NO", "'AQUACULTURE'::text")
+        # 不断言整库：本机库里可能有锦鲤预览公司等后来改成 KOI 的公司。只看 040 之前就有的两家演练公司
+        # 被迁移默认成 AQUACULTURE，以及新建公司不填类型时默认 AQUACULTURE（本事务内建、结束回滚）。
+        drill_ids = [str(I["organization_id"]), str(I["other_organization_id"])]
+        drill = c.execute(
+            "SELECT organization_id::text,business_type FROM iot.organizations "
+            "WHERE organization_id = ANY(%s::uuid[])",
+            (drill_ids,),
+        ).fetchall()
+        assert sorted(drill) == sorted((o, "AQUACULTURE") for o in drill_ids)
+        fresh = uuid4()
+        c.execute(
+            "INSERT INTO iot.organizations(organization_id,name) VALUES(%s,%s)",
+            (fresh, "040默认类型-" + fresh.hex[:6]),
+        )
         assert c.execute(
-            "SELECT count(*) FROM iot.organizations WHERE business_type<>'AQUACULTURE'"
-        ).fetchone()[0] == 0
+            "SELECT business_type FROM iot.organizations WHERE organization_id=%s", (fresh,)
+        ).fetchone()[0] == "AQUACULTURE"
         with pytest.raises(psycopg.errors.CheckViolation):
             c.execute("UPDATE iot.organizations SET business_type='PIG' WHERE organization_id=%s",
                       (I["organization_id"],))

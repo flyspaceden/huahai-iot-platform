@@ -333,7 +333,8 @@ def detail(tx, fish_id) -> dict:
         "shows": shows_of(tx, fish_id),
         "events": events_of(tx, fish_id),
         "can_manage": MANAGE in permissions,
-        "can_delete": DELETE in permissions,
+        # 删除接口要同时有“管理鱼档案”和“撤销照片”（koi_fish_records.delete_fish），这里口径一致
+        "can_delete": MANAGE in permissions and DELETE in permissions,
     }
 
 
