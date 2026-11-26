@@ -17,7 +17,8 @@ import psycopg
 def provider_options(*, load_alert_provider_from_environment=True, task=None):
     """各能力独立配置；私密文件有效也不代表调用或发送已发生。"""
     if task not in {
-        None, "evaluate", "notifications", "weather", "pond-map", "quality-reports", "lab-documents"
+        None, "evaluate", "notifications", "weather", "pond-map", "quality-reports", "lab-documents",
+        "koi-routine",
     }:
         raise ValueError("运行任务类型无效")
     if task == "evaluate":
@@ -100,6 +101,16 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
         report_provider = build_from_environment()
         if report_provider is not None:
             options["quality_report_provider"] = report_provider
+    if task == "koi-routine":
+        # 锦鲤每日摘要：三个开关都开才装配模型客户端；不开时例行任务照常运行，出规则文字
+        from .koi_summary import build_from_environment as build_koi_summary
+
+        try:
+            koi_summary_provider = build_koi_summary()
+        except (ValueError, TypeError):
+            raise RuntimeError("锦鲤每日摘要模型配置无效，未启动例行任务") from None
+        if koi_summary_provider is not None:
+            options["koi_summary_provider"] = koi_summary_provider
     if task in {None, "lab-documents"} and os.getenv("HUAI_FARM_LAB_DISPATCH_CONNECTED", "false") != "true":
         from .lab_document_provider import build_lab_document_provider_from_env
 
@@ -287,6 +298,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.alert_evaluation_state", "farm.alert_test_sends", "farm.alert_evaluator_heartbeat",
             # 迁移 next/008：服务号“被管理员解除”提示
             "farm.alert_channel_unbinds",
+            # 迁移 next/042：锦鲤默认预警自动开启记录、鱼池每日摘要（看板读摘要表）
+            "farm.koi_alert_seeded", "farm.koi_daily_summaries",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "

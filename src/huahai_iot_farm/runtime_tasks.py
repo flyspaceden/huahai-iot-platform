@@ -16,6 +16,9 @@ from . import (
     alert_delivery,
     alert_engine,
     alert_weather,
+    koi_alerts,
+    koi_manual,
+    koi_summary,
     lab_document_worker,
     pond_map_worker,
     quality_report_worker,
@@ -30,6 +33,7 @@ TASKS = {
     "pond-map": "塘图识别",
     "quality-reports": "养殖质量与追溯报告",
     "lab-documents": "机构检测资料提取",
+    "koi-routine": "锦鲤鱼池例行任务（开启默认预警、生成每日摘要）",
 }
 
 
@@ -98,6 +102,10 @@ def check_task_scope(service, task, *, actor_id, company_id, station_id=None, al
                 raise RuntimeError("基地天气来源未配置")
         elif task == "lab-documents":
             tx.require("lab.edit")
+        elif task == "koi-routine":
+            koi_manual.require_koi(tx)
+            tx.require("iot.telemetry.read")
+            tx.require("iot.alerts.configure")
 
     service.run({"user_id": actor_id, "_independent_runtime_task": True}, company_id, read)
 
@@ -188,6 +196,18 @@ def notify_once(service, actor, company_id, *, now=None):
     return {"planned": planned, **sent, "processed": bool(planned or sum(sent.values()))}
 
 
+def koi_routine_once(service, actor, company_id, *, now=None):
+    """锦鲤鱼池例行一轮：先开启新接探头的默认预警，再补当天的每日摘要；两步各自一个事务。
+
+    摘要的模型客户端由 runtime 装配（三个开关都开才有），没有时出规则文字。"""
+    at = now or datetime.now(UTC)
+    with _catalog_scope(service):
+        seeded = service.run(actor, company_id, koi_alerts.seed_unit_items)
+        provider = getattr(service, "koi_summary_provider", None)
+        summaries = service.run(actor, company_id, lambda tx: koi_summary.run_once(tx, provider, at))
+    return {"seeded": seeded, "summaries": summaries}
+
+
 def incomplete(result):
     return (
         result.get("status") in {"PENDING", "FETCHING", "FAILED", "STALE"}
@@ -232,6 +252,8 @@ def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None,
         )
     if task == "notifications":
         return notify_once(service, actor, company_id, now=now)
+    if task == "koi-routine":
+        return koi_routine_once(service, actor, company_id, now=now)
     return refresh_weather_once(
         service, actor, company_id, station_id, interval_seconds=interval_seconds, now=now
     )

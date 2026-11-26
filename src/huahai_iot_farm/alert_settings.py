@@ -15,7 +15,7 @@ from decimal import Decimal
 
 import psycopg
 
-from . import pond_alerts
+from . import koi_manual, pond_alerts
 from .overview import visible_units
 from .repository import fail
 from .task_scopes import human_member_sql
@@ -27,6 +27,8 @@ CONFIGURE = "iot.alerts.configure"
 # 默认值与提醒项的展示顺序：先 5 个常用指标，其余按指标编号。
 DEFAULT_ORDER = [41206, 41201, 41202, 41207, 41208]
 LEVEL_KEYS = ("warn_low", "warn_high", "crit_low", "crit_high")
+# 锦鲤通道新增的指标编码：只在锦鲤公司的提醒设置里可选（水产养殖公司的界面与改动前一致）
+KOI_ONLY_METRICS = frozenset({41212, 41213})
 
 
 def _rank(code):
@@ -51,8 +53,16 @@ def _metric_lookup():
     return {o["code"]: o for o in metric_options()}
 
 
-def _require_known_metrics(items):
+def _company_metric_lookup(tx):
+    """本公司提醒设置可选的指标：非锦鲤公司去掉锦鲤专用编码。"""
     known = _metric_lookup()
+    if koi_manual.is_koi(tx):
+        return known
+    return {code: o for code, o in known.items() if code not in KOI_ONLY_METRICS}
+
+
+def _require_known_metrics(tx, items):
+    known = _company_metric_lookup(tx)
     for item in items:
         if item.metric_code not in known:
             fail("UNKNOWN_METRIC", f"不支持的指标：{item.metric_code}", 422)
@@ -88,7 +98,7 @@ def _default_rows(tx):
 def defaults(tx):
     tx.require(READ)
     _ensure_defaults(tx)
-    known = _metric_lookup()
+    known = _company_metric_lookup(tx)
     rows = _default_rows(tx)
     return {
         "version": max((r["version"] for r in rows), default=0),
@@ -100,7 +110,7 @@ def defaults(tx):
 def save_defaults(tx, body):
     def apply():
         tx.require(CONFIGURE)
-        _require_known_metrics(body.items)
+        _require_known_metrics(tx, body.items)
         tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-defaults:{tx.org}",))
         _ensure_defaults(tx)
         current = tx.one(
@@ -423,7 +433,7 @@ def unit_settings(tx, unit_id):
 
 def _unit_settings(tx, unit_id):
     _ensure_defaults(tx)
-    known = _metric_lookup()
+    known = _company_metric_lookup(tx)
     rows = {r["metric_code"]: r for r in _unit_rows(tx, unit_id)}
     items = {code: _item_view(row, known) for code, row in rows.items()}
     # 默认值里还没配过的指标，以“未开启”的状态预填，方便在页面上直接打开。
@@ -455,7 +465,7 @@ def save_unit_items(tx, unit_id, body):
     def apply():
         tx.require(CONFIGURE)
         tx.resource("unit", unit_id)
-        _require_known_metrics(body.items)
+        _require_known_metrics(tx, body.items)
         tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-items:{tx.org}:{unit_id}",))
         current = tx.one(
             "SELECT coalesce(max(version),0) AS v FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s",

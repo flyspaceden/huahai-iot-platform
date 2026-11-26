@@ -4,7 +4,8 @@
 - probe_series / parse_rows / to_ms：某一路探头的分段序列，看板的 24 小时序列与指标详情的曲线共用；
 - pools / board：两条只读接口，先判公司类型（非锦鲤 409 KOI_ONLY），再核“看读数”，再核塘范围；
 - 最新读数取 farm.overview_iot（与首页、提醒设置同一来源），过去 24 小时序列取 farm.iot_unit_telemetry
-  （与 GET …/units/{unit_id}/iot/series 同一函数），都在本事务内执行，读数函数出错只当没有数据，不让看板报错。
+  （与 GET …/units/{unit_id}/iot/series 同一函数），都在本事务内执行，读数函数出错只当没有数据，不让看板报错；
+- 看板的 summary 读 farm.koi_daily_summaries 当天（上海日期）的一条（由 koi-routine 例行任务生成）。
 """
 
 from __future__ import annotations
@@ -367,19 +368,22 @@ def pools(tx, now=None):
 
 
 def board(tx, unit_id, now=None):
-    """一口鱼池的看板：四组共 18 项、提示；summary 在每日摘要（Task 8）之前固定为 null。"""
+    """一口鱼池的看板：四组共 18 项、提示、当天的每日摘要（还没生成为 null）。"""
+    from .koi_summary import summary_for  # 摘要模块依赖本模块的取数函数，这里延迟导入
+
     koi_manual.require_koi(tx)
     tx.require(READ)
     unit = tx.resource("unit", unit_id)
     if unit["unit_type"] != POND:
         # 不是塘的生产单元不算鱼池：与不存在一样回 404
         fail()
+    now = now or datetime.now(UTC)
     items = unit_items(tx, unit_id, now)
     permissions = tx.permissions()
     return {
         "unit": {"unit_id": unit["unit_id"], "name": unit["name"]},
         "ranges_version": RANGES_VERSION,
-        "summary": None,
+        "summary": summary_for(tx, unit_id, now),
         "notices": build_notices(items),
         "groups": [
             {"key": key, "title": title, "items": [i for i in items if i["group"] == key]}

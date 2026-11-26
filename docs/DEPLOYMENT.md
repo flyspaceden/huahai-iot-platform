@@ -1572,6 +1572,62 @@ Nginx：农事 1 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
 
 回退：API 切回上一 release 即可（无数据变更）；新版小程序在旧后端上详情页报“资源不存在”。
 
+## 10.19 锦鲤通道：默认预警线自动开启与每日摘要（2026-11-26，未部署）
+
+锦鲤鱼池接上探头后默认预警线自动开启（只开预警级：推小程序和服务号；严重线留空，**不发短信**，养殖场可在设置页自己加），
+每口鱼池每天在当地时间 6 点后生成一段摘要显示在看板上。由新的例行任务 `koi-routine` 完成（每轮先开预警，再补摘要）。
+设计：`docs/plans/KOI_CHANNEL_DESIGN_20261125.md`；计划：`docs/plans/KOI_CHANNEL_PHASE1_PLAN_20261126.md` Task 8。
+
+- `sql/baseline/next/042_koi_alert_defaults_and_summary.sql`（回退 `rollback/042_koi_alert_defaults_and_summary_down.sql`）：
+  1. `farm.alert_seed_defaults` 取 005 定义原样复制，加锦鲤分支：锦鲤公司第一次打开预警设置时补 10 条只有预警线的默认值
+     （水温 4–30、溶解氧 ≥5、pH 6.5–9.0、氨氮 / 亚硝酸盐 ≤0.25、硝酸盐 ≤80、ORP 200–500、盐度 ≤5000、浊度 ≤20、蓝绿藻 ≤20000）；
+     水产养殖公司仍是原来的 5 条、数值不变；已有默认值的公司（水产养殖改成锦鲤）原有规则不动；
+  2. 新表 `farm.koi_alert_seeded`（每塘每指标“已自动开启过一次”，之后养殖场关掉或删掉不会被再次打开）、
+     `farm.koi_daily_summaries`（每塘每天一条摘要）。都开并强制行级安全 `company_boundary`，`huahai_farm_runtime` 只有 SELECT / INSERT；
+  3. `farm.runtime_task_scopes` 取 006 定义原样复制，只加任务名 `koi-routine`（只挑锦鲤公司、且有在用的塘）。
+  不改系统任务账号（它已有看读数、看预警、改提醒设置三项），不涉及历史投影函数指纹契约，可重复执行。
+- **顺序：040 → 041 → 042 → 切代码 → 启用 koi-routine 任务。** 新代码启动时核对 042 的两张表（缺则启动失败，同 005 的做法），
+  看板的 `summary` 读摘要表。
+- 提醒设置的指标选项：硝酸盐（41212）、ORP（41213）只在锦鲤公司出现；水产养殖公司的选项、默认值与改动前一致
+  （保存这两个编码按“不支持的指标”422 拒绝）。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/042_koi_alert_defaults_and_summary.sql
+```
+
+执行后核对（以 huahai_owner）：
+
+```sql
+SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+ WHERE oid IN ('farm.koi_alert_seeded'::regclass, 'farm.koi_daily_summaries'::regclass);   -- 期望两行 t | t
+SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_daily_summaries', 'UPDATE,DELETE');  -- 期望 f
+SELECT pg_get_functiondef('farm.runtime_task_scopes(text,uuid,uuid,integer)'::regprocedure) LIKE '%koi-routine%';  -- 期望 t
+SELECT farm._history_contract_ok();                                            -- 与执行前相同
+```
+
+例行任务（systemd 候选：`deploy/farm/huahai-farm-koi-routine.service.example` + `farm-koi-routine.env.example`，
+间隔由 env 文件的 `HUAI_FARM_TASK_INTERVAL_SECONDS` 填写，建议 600）：
+
+```bash
+python -m huahai_iot_farm.runtime_tasks --task koi-routine --interval-seconds 600 --all-companies --execute
+```
+
+- 间隔建议 600 秒：新接探头最多 10 分钟后默认预警生效；摘要在当地时间 6 点后的第一轮生成，当天已有则跳过。
+  “有探头读数”的口径与提醒设置页“探头状态正常”相同（已绑定且有质量合格的读数）；每塘提醒项满 12 项时不再自动加。
+- **每日摘要用模型的三个开关**（三个都打开才调模型）：
+  `HUAI_FARM_KOI_SUMMARY_LLM_ENABLED=true`、`HUAI_FARM_REPORT_EXTERNAL_PROCESSING_APPROVED=true`、`HUAI_SENSOR_VISION_API=bailian`；
+  模型连接沿用 `farm-common.env` 里的 `HUAI_SENSOR_VISION_{ENDPOINT,ALLOWED_ORIGIN,MODEL,KEY_FILE}`（模型只能是 `qwen3-vl-plus` / `qwen3.8-flash`）。
+  三个开关都开但连接配置不合法时任务启动即失败（不悄悄退回）。
+- **不开模型也能用**：摘要出规则文字（“数据不足，暂无摘要。” / “过去 24 小时各项指标都在正常范围。” /
+  “过去 24 小时有 N 项指标需要留意：……”），看板照常显示，`source="RULE"`。模型超时（单次 20 秒）、出错、写的内容
+  数字没有出处 / 含药名 / 长度不在 20–300 字时同样改用规则文字，日志记 `koi summary: model unavailable` 或
+  `koi summary: model text rejected`。只有 `source="AI"` 时小程序显示“AI 生成，仅供参考”。
+- 发给模型的只有该鱼池过去 24 小时的指标统计（名称、单位、最低 / 最高 / 平均及时刻、评级、预警记录），不含公司、塘名或人员信息。
+
+回退：先停 `koi-routine` 任务、API 切回上一 release，再执行 down。down 删两张新表（已生成的摘要随之丢失），
+`farm.alert_seed_defaults` / `farm.runtime_task_scopes` 恢复原定义；**已自动开启的提醒项和锦鲤公司已补的默认值不删**
+（属于养殖场的设置，回退后照常生效，可在设置页改）。
+
 ## 11. 备份
 
 ```bash

@@ -18,7 +18,9 @@ NOW = datetime(2026, 10, 27, 12, 1, tzinfo=UTC)
 
 
 def configured_service():
-    tx = SimpleNamespace(org=ORG, require=lambda code: None, one=lambda *_: {"version": 1},
+    # business_type：锦鲤例行任务的单公司检查要求公司是锦鲤
+    tx = SimpleNamespace(org=ORG, require=lambda code: None,
+                         one=lambda *_: {"version": 1, "business_type": "KOI"},
                          resource=lambda *_: {"station_id": STATION, "status": "ACTIVE"},
                          is_company_permission_owner=lambda: False)
     return SimpleNamespace(
@@ -42,6 +44,7 @@ def test_import_and_default_check_do_not_run_any_task(monkeypatch, capsys):
         (tasks, "evaluate_once"), (tasks, "notify_once"),
         (tasks.pond_map_worker, "run_once"), (tasks.weather_forecast, "for_station"),
         (tasks.quality_report_worker, "run_once"), (tasks.lab_document_worker, "run_once"),
+        (tasks.koi_alerts, "seed_unit_items"), (tasks.koi_summary, "run_once"),
     ]:
         monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("未允许执行不能处理任务"))
     importlib.reload(tasks)
@@ -96,6 +99,7 @@ def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
     monkeypatch.setattr(
         tasks.lab_document_worker, "run_once", lambda *a, **k: calls.append("lab-documents") or {}
     )
+    monkeypatch.setattr(tasks, "koi_routine_once", lambda *a, **k: calls.append("koi-routine") or {})
     assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
     assert calls == [task]
 
