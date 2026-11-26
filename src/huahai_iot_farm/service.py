@@ -302,8 +302,7 @@ class FarmService:
 
         catalog = PERMISSION_CATALOG
         if organization["business_type"] != "KOI":
-            # 非锦鲤公司：锦鲤专用码不出现在 bootstrap（权限与目录与改动前一致）
-            permissions = set(permissions) - KOI_ONLY_FARM_CODES
+            # 非锦鲤公司：目录里不列锦鲤专用码（成员权限已在 member_permissions 里按公司类型去掉）
             catalog = [p for p in PERMISSION_CATALOG if p["code"] not in KOI_ONLY_FARM_CODES]
         return {
             "organization": organization,

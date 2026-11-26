@@ -20,6 +20,7 @@ from collections.abc import Iterable, Mapping
 from .permission_items import (
     BASE_FARM_CODES,
     ITEM_KEYS,
+    KOI_ONLY_FARM_CODES,
     ROLE_CODES,
     SCREEN_VIEWER,
     expand,
@@ -97,18 +98,38 @@ def overrides_of(rows) -> dict[str, bool]:
     return {row["permission_code"]: bool(row["allowed"]) for row in rows}
 
 
+def company_is_koi(tx, organization_id) -> bool:
+    """这家公司是不是锦鲤养殖场；每个事务按公司缓存一次（假事务可直接设成 True / False，不查库）。"""
+    cache = tx.__dict__.setdefault("_company_is_koi", {})
+    if isinstance(cache, bool):
+        return cache
+    key = str(organization_id)
+    if key not in cache:
+        row = tx.one("SELECT business_type FROM iot.organizations WHERE organization_id=%s", (organization_id,))
+        cache[key] = bool(row) and row["business_type"] == "KOI"
+    return cache[key]
+
+
 def member_permissions(tx, member, overrides, *, is_owner, all_company=None) -> frozenset[str]:
-    """一位成员（成员关系行）的有效农事权限；all_company 默认按成员范围。"""
+    """一位成员（成员关系行）的有效农事权限；all_company 默认按成员范围。
+    锦鲤专用码（koi.water.submit）只在这位成员所在公司是锦鲤时有效：水产养殖公司的成员（含公司超管、
+    成员名单 / 详情 / 预览 / 跨公司管理名单 / bootstrap 等所有消费方）与改动前一致。"""
     if is_owner:
-        return effective_farm_permissions("", {}, is_owner=True, all_company=True, role_items=())
-    role = acting_role(member["role_code"], is_owner=False)
-    return effective_farm_permissions(
-        role,
-        overrides if isinstance(overrides, Mapping) else overrides_of(overrides),
-        is_owner=is_owner,
-        all_company=member.get("scope_mode") == "ALL_COMPANY" if all_company is None else all_company,
-        role_items=role_items(tx, role),
-    )
+        allowed = effective_farm_permissions("", {}, is_owner=True, all_company=True, role_items=())
+    else:
+        role = acting_role(member["role_code"], is_owner=False)
+        allowed = effective_farm_permissions(
+            role,
+            overrides if isinstance(overrides, Mapping) else overrides_of(overrides),
+            is_owner=is_owner,
+            all_company=member.get("scope_mode") == "ALL_COMPANY" if all_company is None else all_company,
+            role_items=role_items(tx, role),
+        )
+    if allowed & KOI_ONLY_FARM_CODES:
+        organization_id = (member or {}).get("organization_id") or tx.org
+        if organization_id is None or not company_is_koi(tx, organization_id):
+            allowed = allowed - KOI_ONLY_FARM_CODES
+    return allowed
 
 
 def acting_role(role_code: str, *, is_owner: bool) -> str:

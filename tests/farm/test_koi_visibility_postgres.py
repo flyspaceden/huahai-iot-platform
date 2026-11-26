@@ -87,3 +87,94 @@ def test_bootstrap_shows_koi_code_for_koi(koi_clients):
     data = koi_clients.farmer.get(ORG_PATH + "/bootstrap").json()["data"]
     assert "koi.water.submit" in data["member"]["permissions"]
     assert {p["code"] for p in data["permission_catalog"]} == PERMISSION_CODES
+
+
+def _expected(koi, codes):
+    """锦鲤专用码只在锦鲤公司出现；其余码与改动前一致。"""
+    return ("koi.water.submit" in codes) is koi
+
+
+@pytest.mark.parametrize("business_type", ["AQUACULTURE", "KOI"])
+def test_member_effective_permissions_follow_company_type(business_type):
+    """有效权限在源头（member_permissions）按成员所在公司类型去掉锦鲤专用码：成员名单 / 详情 / 配置预览 /
+    跨公司管理名单 / 当前事务权限都一致；水产养殖公司的码集合等于改动前（全部码去掉锦鲤码）。"""
+    from huahai_iot_farm import managed_directory, member_directory, member_preview
+    from huahai_iot_farm.effective_permissions import effective_farm_permissions, member_permissions, role_items
+
+    koi = business_type == "KOI"
+    with tx_database() as c:
+        _set_type(c, business_type)
+        owner, owner_member = add_super_admin(c)
+        farmer_user, farmer = add_member(c, "FARMER")
+        tx = as_member(c, owner)
+        # 当前事务权限：公司超管恒为全部码（水产养殖去掉锦鲤码）
+        assert tx.permissions() == (PERMISSION_CODES if koi else BEFORE_CODES)
+        # 成员名单与详情
+        rows = {str(r["membership_id"]): r for r in member_directory.list_members(tx)["items"]}
+        for member in (str(farmer), str(owner_member)):
+            assert _expected(koi, rows[member]["farm_access_summary"]["effective_permissions"]), member
+        detail = member_directory.get(tx, farmer)
+        assert _expected(koi, detail["farm_access_summary"]["effective_permissions"])
+        # 配置预览（顶层与 farm_access_summary）
+        version = c.execute(
+            "SELECT version FROM farm.company_memberships WHERE membership_id=%s", (farmer,)
+        ).fetchone()["version"]
+        preview = member_preview.read(tx, member_preview.Preview(membership_id=farmer, expected_version=version))
+        assert _expected(koi, preview["effective_permissions"])
+        assert _expected(koi, preview["farm_access_summary"]["effective_permissions"])
+        # 跨公司管理名单（身份级，每行按自己公司算）
+        identity = _identity_tx(c, owner)
+        identity.pagination = (b"koi-visibility-test-key-0123456789", None, "200", {})
+        managed = managed_directory.members(identity, organization_id=ORG)["items"]
+        row = next(r for r in managed if str(r["membership_id"]) == str(farmer))
+        assert _expected(koi, row["farm_access_summary"]["effective_permissions"])
+        # 水产养殖公司：成员的码集合与改动前逐码一致（只少锦鲤码）
+        farmer_tx = as_member(c, farmer_user)
+        member = c.execute("SELECT * FROM farm.company_memberships WHERE membership_id=%s", (farmer,)).fetchone()
+        codes = member_permissions(farmer_tx, member, [], is_owner=False)
+        before = effective_farm_permissions(
+            "FARMER", {}, is_owner=False, all_company=False, role_items=role_items(farmer_tx, "FARMER") - KOI_ONLY_ITEMS
+        )
+        assert codes == (before | KOI_ONLY_FARM_CODES if koi else before)
+        # 当前事务权限（养殖员本人）同口径
+        assert ("koi.water.submit" in farmer_tx.permissions()) is koi
+
+
+def test_replace_permissions_audit_keeps_hidden_koi_override():
+    """水产养殖公司成员权限页不显示锦鲤码，但整体替换时审计的 previous_grants 记原始个人调整（随后被删掉的那条也在）；
+    新授权里带锦鲤码回 422。"""
+    from uuid import uuid4
+
+    from huahai_iot_farm import models as m
+
+    with tx_database() as c:
+        _set_type(c, "AQUACULTURE")
+        owner, _ = add_super_admin(c)
+        _, farmer = add_member(c, "FARMER")
+        c.execute(
+            "INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,"
+            "updated_by) VALUES(%s,%s,'koi.water.submit',false,%s)",
+            (ORG, farmer, owner),
+        )
+        version = c.execute(
+            "SELECT version FROM farm.company_memberships WHERE membership_id=%s", (farmer,)
+        ).fetchone()["version"]
+        tx = as_member(c, owner)
+        assert member_access.permissions(tx, farmer)["grants"] == []
+        bad = m.PermissionsSet(
+            client_command_id=uuid4(),
+            expected_version=version,
+            grants=[{"permission_code": "koi.water.submit", "allowed": True}],
+        )
+        with pytest.raises(FarmError) as error:
+            member_access.replace_permissions(tx, farmer, bad)
+        assert error.value.status == 422
+        body = m.PermissionsSet(client_command_id=uuid4(), expected_version=version, grants=[])
+        member_access.replace_permissions(tx, farmer, body)
+        c.execute("RESET ROLE")
+        audit = c.execute(
+            "SELECT previous_grants FROM farm.member_permission_audits WHERE membership_id=%s "
+            "ORDER BY member_version DESC LIMIT 1",
+            (farmer,),
+        ).fetchone()["previous_grants"]
+        assert {"permission_code": "koi.water.submit", "allowed": False} in audit

@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from huahai_iot_farm.effective_permissions import MANAGER_PEOPLE_CODES
-from huahai_iot_farm.permission_items import ROLE_DEFAULT_ITEMS
+from huahai_iot_farm.permission_items import KOI_ONLY_FARM_CODES, ROLE_DEFAULT_ITEMS
 from huahai_iot_farm.permissions import OWNER_ONLY, PERMISSION_CATALOG, PERMISSION_CODES
 from huahai_iot_farm.repository import FarmError, Tx
 
@@ -14,6 +14,7 @@ def member_tx(role, highest=False):
     tx = Tx(None, uuid4(), uuid4())
     tx.member = {"membership_id": uuid4(), "role_code": role, "scope_mode": "SCOPED"}
     tx._role_default_items = dict(ROLE_DEFAULT_ITEMS)  # 职责默认（事务缓存），假事务不查库
+    tx._company_is_koi = False  # 公司类型（事务缓存）：水产养殖，没有锦鲤专用码
     tx.is_company_permission_owner = lambda: highest
     tx.all = lambda *_: [{"permission_code": code, "allowed": True} for code in OWNER_ONLY]
     return tx
@@ -37,7 +38,7 @@ def test_business_roles_and_legacy_grants_never_create_member_management_authori
 def test_highest_has_every_company_function_despite_old_role_and_denials():
     tx = member_tx("FARMER", highest=True)
     tx.all = lambda *_: [{"permission_code": code, "allowed": False} for code in PERMISSION_CODES]
-    assert tx.permissions() == PERMISSION_CODES
+    assert tx.permissions() == PERMISSION_CODES - KOI_ONLY_FARM_CODES
     assert tx.scope_sql("unit", "u") == ("TRUE", [])
 
 
@@ -45,7 +46,7 @@ def test_being_highest_in_one_company_does_not_grant_management_in_another():
     tx = member_tx("FARMER")
     company = tx.org
     tx.is_company_permission_owner = lambda: tx.org == company
-    assert tx.permissions() == PERMISSION_CODES
+    assert tx.permissions() == PERMISSION_CODES - KOI_ONLY_FARM_CODES
     tx.org = uuid4()
     assert not tx.permissions() & OWNER_ONLY
 

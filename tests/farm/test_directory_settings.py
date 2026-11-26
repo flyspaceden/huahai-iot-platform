@@ -18,6 +18,7 @@ def test_directory_update_cannot_be_delegated_or_denied_as_an_ordinary_action(hi
     tx.membership = lambda: member
     tx.is_company_permission_owner = lambda: highest
     tx._role_default_items = dict(ROLE_DEFAULT_ITEMS)  # 职责默认（事务缓存），假事务不查库
+    tx._company_is_koi = False  # 公司类型（事务缓存），假事务不查库
     tx.all = lambda *_args: [
         {"permission_code": "company.directory.update", "allowed": not highest},
         {"permission_code": "company.directory.read", "allowed": read_allowed},

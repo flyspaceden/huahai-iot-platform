@@ -371,10 +371,9 @@ def route_permission(path, method):
             if p[2] == "alert-points":
                 return None
             if p[2] == "koi":
-                # 锦鲤鱼池接口：填手工水质要“填手工水质”，其余只读按“看读数”（锦鲤公司与否在事务内另查）
-                if suffix == "koi/manual-readings" and write:
-                    return "koi.water.submit"
-                return "iot.telemetry.read"
+                # 锦鲤鱼池接口：只读按“看读数”；写（填手工水质）在业务事务内先查公司类型（非锦鲤 409）再查权限——
+                # 非锦鲤公司成员的有效权限里没有锦鲤专用码，在这里预检会先回 403
+                return None if write else "iot.telemetry.read"
             if suffix == "species-stage-changes":
                 return "iot.alerts.species_configure" if write else None
             if suffix in {"species-alerts", "species-alerts/history"}:

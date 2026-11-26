@@ -36,9 +36,8 @@ organization_id=%s AND membership_id=%s ORDER BY permission_code""",
     from .permission_items import KOI_ONLY_FARM_CODES
 
     if hide_koi_items(tx):
-        # 非锦鲤公司：锦鲤专用码不出现在成员权限页（与改动前一致）
+        # 非锦鲤公司：个人调整里的锦鲤专用码不显示（有效权限已在 member_permissions 里按公司类型去掉）
         grants = [g for g in grants if g["permission_code"] not in KOI_ONLY_FARM_CODES]
-        allowed = set(allowed) - KOI_ONLY_FARM_CODES
     return {
         "membership_id": membership_id,
         "version": member["version"],
@@ -113,8 +112,21 @@ def replace_permissions(tx, membership_id, body):
 
     if not adjustable(prior["role_code"]):
         fail(*NOT_ADJUSTABLE)
+    from .koi_manual import hide_koi_items
+    from .permission_items import KOI_ONLY_FARM_CODES
+
+    # 非锦鲤公司不能授锦鲤专用码（在任何写入前拒绝）
+    if hide_koi_items(tx) and any(grant.permission_code in KOI_ONLY_FARM_CODES for grant in body.grants):
+        fail("VALIDATION_FAILED", "这个功能只对锦鲤养殖场开放", 422)
     member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id)
-    previous = permissions(tx, membership_id)
+    # 审计记原始个人调整（含按公司类型不显示的锦鲤专用码，下面的 DELETE 同样会删掉它们）
+    previous = {
+        "grants": tx.all(
+            """SELECT permission_code,allowed FROM farm.member_permission_overrides WHERE
+organization_id=%s AND membership_id=%s ORDER BY permission_code""",
+            (tx.org, membership_id),
+        )
+    }
     member = tx.one(
         """UPDATE farm.company_memberships SET version=version+1 WHERE organization_id=%s AND
     membership_id=%s AND version=%s RETURNING *""",
