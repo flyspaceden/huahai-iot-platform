@@ -1,0 +1,85 @@
+-- 回退 041_koi_manual_readings：删手工水质读数表、权限清单项 koi_water 及其职责默认与个人调整，
+-- farm.ensure_runtime_task_actor 恢复 013 的定义（逐字，属主与授权不变）。
+-- 注意：删表会丢掉已填的手工读数（锦鲤鱼池的试剂记录）；需要保留时先导出再回退。
+-- 系统任务账号上补的 koi.water.submit 拒绝随个人调整一起删掉（码已不存在）。可重复执行。
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '30s';
+
+DROP TABLE IF EXISTS farm.koi_manual_readings;
+
+-- 个人调整：成员调整表 FORCE RLS，逐公司删（同 013）
+DO $$
+DECLARE
+  org uuid;
+  previous_company text := current_setting('farm.organization_id', true);
+BEGIN
+  FOR org IN SELECT o.organization_id FROM iot.organizations o ORDER BY o.organization_id LOOP
+    PERFORM pg_catalog.set_config('farm.organization_id', org::text, true);
+    DELETE FROM farm.member_permission_overrides
+    WHERE organization_id = org AND permission_code = 'koi.water.submit';
+  END LOOP;
+  PERFORM pg_catalog.set_config('farm.organization_id', coalesce(previous_company, ''), true);
+END
+$$;
+
+DELETE FROM farm.role_default_items WHERE item_key = 'koi_water';
+DELETE FROM farm.permission_items WHERE item_key = 'koi_water';
+
+-- 恢复 013 的定义（逐字）
+CREATE OR REPLACE FUNCTION farm.ensure_runtime_task_actor(p_company uuid) RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE a uuid; m uuid; is_new boolean:=false; grants jsonb; code text;
+BEGIN
+ PERFORM farm.runtime_task_session();
+ PERFORM pg_advisory_xact_lock(hashtextextended('farm-runtime-actor:'||p_company::text,0));
+ IF NOT EXISTS(SELECT 1 FROM iot.organizations o WHERE o.organization_id=p_company AND o.status='ACTIVE'
+  AND (EXISTS(SELECT 1 FROM farm.site_settings s WHERE s.organization_id=o.organization_id
+              AND s.farm_enabled_at IS NOT NULL)
+       OR EXISTS(SELECT 1 FROM farm.quality_report_jobs j WHERE j.organization_id=o.organization_id)
+       OR EXISTS(SELECT 1 FROM farm.lab_extraction_jobs j WHERE j.organization_id=o.organization_id))) THEN
+  RETURN NULL;
+ END IF;
+ SELECT t.actor_id INTO a FROM farm.runtime_task_actors t WHERE t.organization_id=p_company;
+ IF a IS NOT NULL THEN
+  RETURN CASE WHEN farm.runtime_task_validate(p_company,a) THEN a ELSE NULL END;
+ END IF;
+ IF p_company='00000000-0000-0000-0000-000000000001'::uuid THEN
+  a:='91efd8a6-6c7f-5bf8-90e2-61b46ff68b5d'::uuid;
+ ELSE a:=gen_random_uuid(); END IF;
+ -- 仅允许明确部署的公司1 UUID；不按display_name收养用户，不接管任何关联身份。
+ IF EXISTS(SELECT 1 FROM farm.business_users WHERE user_id=a) THEN
+  IF p_company<>'00000000-0000-0000-0000-000000000001'::uuid
+   OR EXISTS(SELECT 1 FROM farm.business_users WHERE user_id=a AND linked_admin_user_id IS NOT NULL)
+   OR EXISTS(SELECT 1 FROM farm.wechat_identities WHERE user_id=a)
+   OR EXISTS(SELECT 1 FROM farm.app_sessions WHERE user_id=a)
+   OR EXISTS(SELECT 1 FROM farm.company_memberships WHERE user_id=a AND organization_id<>p_company) THEN
+   RAISE EXCEPTION 'HUAI_REASON:RUNTIME_TASK_ACTOR_CONFLICT';
+  END IF;
+  SELECT membership_id INTO m FROM farm.company_memberships WHERE organization_id=p_company AND user_id=a;
+  IF m IS NULL THEN RETURN NULL; END IF;
+ ELSE
+  INSERT INTO farm.business_users(user_id,display_name) VALUES(a,'系统任务');
+  INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode)
+   VALUES(p_company,a,'FARMER','ALL_COMPANY') RETURNING membership_id INTO m;
+  is_new:=true;
+ END IF;
+ INSERT INTO farm.runtime_task_actors(organization_id,actor_id,membership_id) VALUES(p_company,a,m);
+ IF is_new THEN
+  -- 固定最少功能；显式拒绝当前FARMER其它功能，后续ensure不重写任何现有授权。
+  FOREACH code IN ARRAY ARRAY['allocations.create','collection.control_pause','collection.control_reconfirm','collection.correct','collection.deploy','collection.read','collection.register','collection.review','collection.transfer','collection.void','company.directory.read','counting.create','counting.read','documents.create','documents.read','formulas.configure','inventory.issue','inventory.purchase','inventory.read','inventory.reconcile','inventory.return','inventory.transfer','iot.advice.read','iot.alert_baselines.confirm','iot.alert_baselines.edit','iot.alert_baselines.read','iot.alert_imports.edit','iot.alert_imports.read','iot.alert_points.configure','iot.alert_points.read','iot.alert_rules.activate','iot.alert_rules.edit','iot.alert_rules.read','iot.alert_simulations.read','iot.alert_simulations.run','iot.alerts.configure','iot.alerts.handle','iot.alerts.read','iot.alerts.species_configure','iot.alerts.standard_configure','iot.knowledge.read','iot.telemetry.read','iot.weather.configure','iot.weather.read','lab.edit','lab.external_configure','members.read','overview.configure','photos.correct','photos.manage_unarchived','photos.read','photos.rearchive','photos.submit','photos.void','pond_maps.analyze','pond_maps.correct_code','pond_maps.resolve','pond_maps.upload','repairs.report','production.close_cycle','production.feed','production.harvest','production.mortality','production.observation','production.read','production.stock','production.supplement','production.transfer','records.correct','records.review','records.void','report_standards.configure','report_standards.read','reports.download','reports.generate','species.create','species.read','species.update','structure.group.create','structure.group.read','structure.group.update','structure.station.configure','structure.station.read','structure.unit.create','structure.unit.geometry','structure.unit.move_group','structure.unit.point_binding','structure.unit.read','structure.unit.update','templates.create','templates.publish','templates.read'] LOOP
+   INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,updated_by)
+   VALUES(p_company,m,code,code=ANY(ARRAY['iot.alerts.read','iot.telemetry.read','iot.alerts.configure',
+     'lab.edit','iot.weather.configure','iot.weather.read']),a);
+  END LOOP;
+  SELECT jsonb_object_agg(permission_code,allowed) INTO grants FROM farm.member_permission_overrides
+   WHERE membership_id=m;
+  INSERT INTO farm.member_permission_audits(organization_id,membership_id,actor_id,member_version,
+    previous_grants,new_grants) VALUES(p_company,m,a,1,'{}'::jsonb,grants);
+ END IF;
+ RETURN CASE WHEN farm.runtime_task_validate(p_company,a) THEN a ELSE NULL END;
+END $$;
+
+COMMIT;

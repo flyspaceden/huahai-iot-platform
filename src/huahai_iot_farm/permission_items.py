@@ -91,6 +91,8 @@ _ROWS: tuple[tuple[str, int, str, Tier, tuple[str, ...], tuple[str, ...]], ...] 
     ("photo_upload", 2, "拍照上传", "d", ("photos.submit",), ()),
     ("ai_counting", 2, "AI 点数", "d", ("counting.create", "counting.read"), ()),
     ("pdf_documents", 2, "整理 PDF 资料", "d", ("documents.create", "documents.read"), ()),
+    # 锦鲤通道：手工水质读数（只在锦鲤公司可用；水产养殖公司勾了也用不上）
+    ("koi_water", 2, "填手工水质", "d", ("koi.water.submit",), ()),
     # 3 生产决定
     ("stock", 3, "放苗（含期初建账）", "d", ("production.stock",), ()),
     ("supplement", 3, "补苗", "d", ("production.supplement",), ()),
@@ -226,11 +228,12 @@ ROLE_DEFAULT_ITEMS: dict[str, frozenset[str]] = {
     | _category(8, "d")
     | {"repair"},
     "TECHNICIAN": VIEW_ITEMS
-    | {"mortality", "observation", "photo_upload"}
+    | {"mortality", "observation", "photo_upload", "koi_water"}
     | _category(5, "d")
     | _category(6, "d")
     | {"repair"},
-    "FARMER": VIEW_ITEMS | {"feed", "mortality", "observation", "photo_upload", "handle_alert", "repair"},
+    "FARMER": VIEW_ITEMS
+    | {"feed", "mortality", "observation", "photo_upload", "handle_alert", "repair", "koi_water"},
     "WAREHOUSE": VIEW_ITEMS | _category(7) | {"repair"},
     "EQUIPMENT": VIEW_ITEMS | _category(10),
     "OBSERVER": VIEW_ITEMS,

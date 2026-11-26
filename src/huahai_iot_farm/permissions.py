@@ -61,6 +61,8 @@ CATALOG = {
         "control_reconfirm",
     ],
     "repairs": ["report"],
+    # 锦鲤通道：手工水质（KH / GH / 余氯等试剂读数），只在锦鲤公司可用（业务里另查公司类型）
+    "koi.water": ["submit"],
 }
 LABELS = {
     "company.directory": "公开申请设置",
@@ -95,6 +97,7 @@ LABELS = {
     "pond_maps": "塘图资料与识别",
     "collection": "设备换塘与探头换盒",
     "repairs": "设备报修",
+    "koi.water": "锦鲤手工水质",
 }
 ACTIONS = {
     "read": "查看",
@@ -171,6 +174,9 @@ for item in PERMISSION_CATALOG:
     )
     if item["code"] == "collection.transfer":
         item["label"] = LABELS["collection"] + " · 登记探头换盒"
+    if item["code"] == "koi.water.submit":
+        # “submit”在动作表里是“拍照上传”，这里单独起名
+        item["label"] = LABELS["koi.water"] + " · 填手工水质"
     if item["code"] == "photos.manage_unarchived":
         item.update(deprecated=True, delegable=False, label="照片 · 历史未归档读项（已统一照片查看）")
 PERMISSION_CODES = {p["code"] for p in PERMISSION_CATALOG}
@@ -275,6 +281,9 @@ def route_permission(path, method):
     if is_retired(method, "/" + tail[1]):
         # 已停用的旧预警接口：登录的公司成员都应看到“请更新小程序”，不因缺旧权限变成 403。
         return None
+    if resource == "koi":
+        # 锦鲤公司级接口：读按“看读数”；作废手工读数要“录入人本人或能改提醒设置”，在业务事务内核验。
+        return None if write else "iot.telemetry.read"
     if resource == "species-alert-standards":
         # 目录还供仅有放养/补苗权的成员选阶段，事务内按动作单独校验。
         return None
@@ -361,6 +370,11 @@ def route_permission(path, method):
             suffix = "/".join(p[2:])
             if p[2] == "alert-points":
                 return None
+            if p[2] == "koi":
+                # 锦鲤鱼池接口：填手工水质要“填手工水质”，其余只读按“看读数”（锦鲤公司与否在事务内另查）
+                if suffix == "koi/manual-readings" and write:
+                    return "koi.water.submit"
+                return "iot.telemetry.read"
             if suffix == "species-stage-changes":
                 return "iot.alerts.species_configure" if write else None
             if suffix in {"species-alerts", "species-alerts/history"}:

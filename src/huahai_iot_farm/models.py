@@ -1,11 +1,11 @@
 """农户业务固定输入契约；数量不接受浮点 JSON。"""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 from pydantic_core import PydanticCustomError
 
 ACTUAL_TIME_MESSAGE = "实际发生时间不能晚于当前时间，请核对后再提交"
@@ -1012,3 +1012,39 @@ class AlertNote(Command):
 
 class AlertTestSend(Command):
     """“发送测试提醒”：只发给自己，各通道各一条。"""
+
+
+# ---------------------------------------------------------------- 锦鲤通道：手工水质
+
+KOI_MANUAL_CLOCK_SKEW = timedelta(minutes=5)  # 手机时钟略快时仍按“现在”收下
+KOI_MANUAL_MAX_AGE = timedelta(days=30)  # 只补录 30 天内的读数
+
+
+class KoiCommand(Input):
+    """锦鲤接口的命令编号：契约字段名是 command_id（同时认农事通用的 client_command_id）。"""
+
+    client_command_id: UUID = Field(validation_alias=AliasChoices("command_id", "client_command_id"))
+
+
+class KoiManualReadingIn(KoiCommand):
+    """一条手工水质读数；指标是否允许手工、数值是否在合理范围由 koi_manual 按指标目录核验。"""
+
+    indicator: str = Field(min_length=1, max_length=32)
+    value: float = Field(strict=True, allow_inf_nan=False)
+    measured_at: datetime
+
+    @field_validator("measured_at")
+    @classmethod
+    def measured_recently(cls, value):
+        if value.tzinfo is None:
+            raise ValueError("测量时间必须含时区")
+        now = datetime.now(UTC)
+        if value > now + KOI_MANUAL_CLOCK_SKEW:
+            raise PydanticCustomError("actual_time_in_future", ACTUAL_TIME_MESSAGE)
+        if value < now - KOI_MANUAL_MAX_AGE:
+            raise ValueError("只能补录 30 天内测的读数")
+        return value
+
+
+class KoiManualVoid(KoiCommand):
+    """作废一条手工读数（只作废不删除）。"""

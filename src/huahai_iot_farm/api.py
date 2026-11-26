@@ -25,6 +25,7 @@ from . import (
     alert_delivery,
     alert_settings,
     join_requests,
+    koi_manual,
     alert_notifications,
     alert_rule_center,
     alert_weather,
@@ -1264,6 +1265,23 @@ RETURNING *""",
         return run(
             request, organization_id, lambda tx: alert_settings.save_unit_recipients(tx, unit_id, body), True
         )
+
+    # ---- 锦鲤通道：手工水质（只对锦鲤公司开放，其他公司 409 KOI_ONLY）
+    @router.post(ORG_PATH + "/units/{unit_id}/koi/manual-readings")
+    def koi_manual_submit(request: Request, organization_id: UUID, unit_id: UUID, body: m.KoiManualReadingIn):
+        return run(request, organization_id, lambda tx: koi_manual.submit(tx, unit_id, body), True, 201)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/koi/manual-readings")
+    def koi_manual_list(
+        request: Request, organization_id: UUID, unit_id: UUID, indicator: str | None = None, limit: int = 50
+    ):
+        return run(
+            request, organization_id, lambda tx: koi_manual.readings(tx, unit_id, indicator=indicator, limit=limit)
+        )
+
+    @router.post(ORG_PATH + "/koi/manual-readings/{reading_id}/voids")
+    def koi_manual_void(request: Request, organization_id: UUID, reading_id: UUID, body: m.KoiManualVoid):
+        return run(request, organization_id, lambda tx: koi_manual.void(tx, reading_id, body), True)
 
     @router.get(ORG_PATH + "/alerts")
     def alerts_list(

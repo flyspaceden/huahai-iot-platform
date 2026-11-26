@@ -1489,6 +1489,46 @@ Nginx：农事 2 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
 
 回退：API 切回上一 release 即可；新版小程序在旧后端上只是天气显示“天气暂不可用”。
 
+## 10.16 锦鲤通道：手工水质填数（2026-11-26，未部署）
+
+锦鲤养殖场（`iot.organizations.business_type='KOI'`，见迁移 040）的鱼池可以手工填试剂读数：KH、GH、余氯、氨氮、亚硝酸盐、硝酸盐。
+只作废不删除；余氯检出（大于 0）即危险，提交后回一句处置提示。水产养殖公司调这三个接口一律 409 `KOI_ONLY`，行为不变。
+设计：`docs/plans/KOI_CHANNEL_DESIGN_20261125.md`；计划：`docs/plans/KOI_CHANNEL_PHASE1_PLAN_20261126.md` Task 5。
+
+- `sql/baseline/next/041_koi_manual_readings.sql`（回退 `rollback/041_koi_manual_readings_down.sql`）：
+  1. 新表 `farm.koi_manual_readings`（属主 `huahai_owner`，开并强制行级安全 `company_boundary`，同 `farm.alert_items`；
+     `huahai_farm_runtime` 只有 SELECT / INSERT / UPDATE，没有 DELETE）；
+  2. 权限清单新项 `koi_water`“填手工水质”（农事码 `koi.water.submit`，第 2 类日常）。职责默认只在这一项第一次建立时写入：
+     公司超级管理员、场长、技术员、养殖员，并把这四个职责的版本 +1；之后由平台“职责设置”维护，重复执行不覆盖；
+  3. `farm.ensure_runtime_task_actor` 取 013 定义原样复制、拒绝清单末尾加 `koi.water.submit`；已有系统任务账号补这一条拒绝。
+  不涉及历史投影函数指纹契约，可重复执行。
+- **顺序：040 → 041 → 切代码。** 新代码在没有 041 的库上调这三个接口会因缺表报错；不调这三个接口的功能不受影响。
+  041 可先于切代码执行（旧代码不认识新权限码和新表，不受影响）。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/041_koi_manual_readings.sql
+```
+
+执行后核对（以 huahai_owner）：
+
+```sql
+SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'farm.koi_manual_readings'::regclass;  -- 期望 t | t
+SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_manual_readings', 'DELETE');               -- 期望 f
+SELECT role_code FROM farm.role_default_items WHERE item_key = 'koi_water' ORDER BY 1;
+-- 期望 4 行：COMPANY_ADMIN / FARMER / MANAGER / TECHNICIAN
+SELECT farm.role_allows_farm('FARMER', 'koi.water.submit'), farm.role_allows_farm('OBSERVER', 'koi.water.submit');  -- 期望 t | f
+SELECT farm._history_contract_ok();                                            -- 与执行前相同
+```
+
+Nginx：农事 3 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`），同步到两台现网的 map 并 `nginx -t && nginx -s reload`：
+
+- `POST /api/iot/farm/v1/organizations/{uuid}/units/{uuid}/koi/manual-readings`（填一条）
+- `GET /api/iot/farm/v1/organizations/{uuid}/units/{uuid}/koi/manual-readings`（列表，`?indicator=&limit=` 走查询串，map 用 `$uri`）
+- `POST /api/iot/farm/v1/organizations/{uuid}/koi/manual-readings/{uuid}/voids`（作废）
+
+回退：先把 API 切回不含这三个接口的 release，再执行 down。**down 会删表，已填的手工读数随之丢失**，需要保留时先导出；
+`koi_water` 项、它的职责默认和个人调整一并删掉，`farm.ensure_runtime_task_actor` 恢复 013 定义；职责版本号不回退（只是多 +1）。
+
 ## 11. 备份
 
 ```bash

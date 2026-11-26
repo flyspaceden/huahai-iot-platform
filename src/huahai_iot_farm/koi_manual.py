@@ -1,0 +1,156 @@
+"""锦鲤通道：手工水质填数（KH / GH / 余氯 / 氨氮 / 亚硝酸盐 / 硝酸盐）。
+
+- 提交：要“填手工水质”（koi.water.submit）+ 这口鱼池在自己的范围内 + 当前公司是锦鲤；
+  按命令编号幂等（同一编号重放返回原结果，换内容 409）。余氯检出即危险，回一句处置提示。
+- 列表：要“看读数”（iot.telemetry.read），含已作废的（标 voided），按测量时间倒序。
+- 作废：只有录入人本人或能改提醒设置（iot.alerts.configure）的人；只作废不删除。
+- latest / points：给后面的鱼池看板、指标曲线共用（调用方自己先核权限与范围），都不含已作废的。
+- require_koi：当前公司不是锦鲤时 409 KOI_ONLY（锦鲤接口共用）。
+"""
+
+from __future__ import annotations
+
+import math
+from decimal import Decimal
+
+from .koi_indicators import INDICATORS, rate
+from .repository import fail
+
+SUBMIT = "koi.water.submit"
+READ = "iot.telemetry.read"
+CONFIGURE = "iot.alerts.configure"
+CHLORINE_WARNING = "检出余氯，对锦鲤有毒：请立即停止进水并除氯。"
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 200
+
+
+def require_koi(tx) -> None:
+    """当前公司不是锦鲤养殖场时拒绝（水产养殖公司看不到、也用不了锦鲤接口）。"""
+    row = tx.one("SELECT farm.company_business_type() AS business_type")
+    if not row or row["business_type"] != "KOI":
+        fail("KOI_ONLY", "这个功能只对锦鲤养殖场开放", 409)
+
+
+def _manual_indicator(key):
+    item = INDICATORS.get(key)
+    if item is None or not item.manual_allowed:
+        fail("VALIDATION_FAILED", "这个指标不能手工填写", 422)
+    return item
+
+
+def _number(value) -> float:
+    return float(value) if isinstance(value, Decimal) else value
+
+
+def _warning(indicator, value):
+    return CHLORINE_WARNING if indicator == "chlorine" and value > 0 else None
+
+
+def submit(tx, unit_id, body):
+    tx.require(SUBMIT)
+    tx.resource("unit", unit_id)
+    require_koi(tx)
+
+    def apply():
+        item = _manual_indicator(body.indicator)
+        value = body.value
+        if not math.isfinite(value) or value < item.sane_min or value > item.sane_max:
+            unit = f" {item.unit}" if item.unit else ""
+            fail(
+                "VALIDATION_FAILED",
+                f"{item.name}的数值超出合理范围（{item.sane_min:g}–{item.sane_max:g}{unit}），请核对后再填",
+                422,
+            )
+        row = tx.one(
+            """INSERT INTO farm.koi_manual_readings(organization_id,unit_id,indicator,value,measured_at,recorded_by)
+ VALUES(%s,%s,%s,%s,%s,%s) RETURNING reading_id""",
+            (tx.org, unit_id, item.key, Decimal(repr(value)), body.measured_at, tx.actor),
+        )
+        return {
+            "reading_id": row["reading_id"],
+            "unit_id": unit_id,
+            "indicator": item.key,
+            "value": value,
+            "level": rate(item.key, value),
+            "warning": _warning(item.key, value),
+        }
+
+    return tx.command(f"koi-manual-reading:{unit_id}", body, apply)
+
+
+def readings(tx, unit_id, indicator=None, limit=DEFAULT_LIMIT):
+    tx.require(READ)
+    tx.resource("unit", unit_id)
+    require_koi(tx)
+    if indicator is not None:
+        _manual_indicator(indicator)
+    if not 1 <= limit <= MAX_LIMIT:
+        fail("VALIDATION_FAILED", f"limit 须在 1–{MAX_LIMIT} 之间", 422)
+    rows = tx.all(
+        """SELECT r.reading_id,r.indicator,r.value,r.measured_at,r.voided_at,u.display_name AS recorded_by_name
+ FROM farm.koi_manual_readings r LEFT JOIN farm.business_users u ON u.user_id=r.recorded_by
+ WHERE r.organization_id=%s AND r.unit_id=%s AND (%s::text IS NULL OR r.indicator=%s::text)
+ ORDER BY r.measured_at DESC, r.recorded_at DESC LIMIT %s""",
+        (tx.org, unit_id, indicator, indicator, limit),
+    )
+    return {
+        "items": [
+            {
+                "reading_id": r["reading_id"],
+                "indicator": r["indicator"],
+                "value": _number(r["value"]),
+                "level": rate(r["indicator"], _number(r["value"])),
+                "measured_at": r["measured_at"],
+                "recorded_by_name": r["recorded_by_name"],
+                "voided": r["voided_at"] is not None,
+            }
+            for r in rows
+        ]
+    }
+
+
+def void(tx, reading_id, body):
+    row = tx.one(
+        "SELECT reading_id,unit_id,recorded_by FROM farm.koi_manual_readings WHERE organization_id=%s AND reading_id=%s",
+        (tx.org, reading_id),
+    )
+    if not row:
+        fail()
+    tx.resource("unit", row["unit_id"])
+    require_koi(tx)
+    if str(row["recorded_by"]) != str(tx.actor) and CONFIGURE not in tx.permissions():
+        fail("SCOPE_FORBIDDEN", "只有录入人或能改提醒设置的人可以作废这条读数", 403)
+
+    def apply():
+        # 已作废的再作废：保持原作废人和时间，照常回已作废
+        tx.execute(
+            """UPDATE farm.koi_manual_readings SET voided_at=clock_timestamp(),voided_by=%s
+ WHERE organization_id=%s AND reading_id=%s AND voided_at IS NULL""",
+            (tx.actor, tx.org, reading_id),
+        )
+        return {"reading_id": reading_id, "voided": True}
+
+    return tx.command(f"koi-manual-void:{reading_id}", body, apply)
+
+
+def latest(tx, unit_id) -> dict[str, dict]:
+    """每个指标最近一条未作废的读数：{indicator: {value, measured_at}}。调用方自己先核权限与范围。"""
+    rows = tx.all(
+        """SELECT DISTINCT ON (indicator) indicator,value,measured_at FROM farm.koi_manual_readings
+ WHERE organization_id=%s AND unit_id=%s AND voided_at IS NULL
+ ORDER BY indicator, measured_at DESC, recorded_at DESC""",
+        (tx.org, unit_id),
+    )
+    return {r["indicator"]: {"value": _number(r["value"]), "measured_at": r["measured_at"]} for r in rows}
+
+
+def points(tx, unit_id, indicator, time_from, time_to) -> list[dict]:
+    """某指标在 [time_from, time_to] 内未作废的读数，按测量时间正序：[{value, measured_at}]。"""
+    rows = tx.all(
+        """SELECT value,measured_at FROM farm.koi_manual_readings
+ WHERE organization_id=%s AND unit_id=%s AND indicator=%s AND voided_at IS NULL
+   AND measured_at>=%s AND measured_at<=%s
+ ORDER BY measured_at, recorded_at""",
+        (tx.org, unit_id, indicator, time_from, time_to),
+    )
+    return [{"value": _number(r["value"]), "measured_at": r["measured_at"]} for r in rows]
