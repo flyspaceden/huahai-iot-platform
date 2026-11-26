@@ -5,7 +5,8 @@
 - 鱼在命令里读取（visible_fish），已删除 / 不在本人范围一律 404；所有检查都在 tx.command 的 apply 里：
   同一命令编号重放（离线队列补传超时后再发）总能拿回原回执，库里只有一张照片、一行小图素材；
 - 登记：attachments 正好 1 个素材，须是本公司、本人上传、已校验（VERIFIED）的 JPEG / PNG，
-  通用上传（upload_purpose 为空，小程序传 DOCUMENT），没被别的鱼照片用过；只有在养的鱼能登记（R5）；
+  通用上传（upload_purpose 为空，小程序传 DOCUMENT），没被别的鱼照片用过；在养的鱼能登记（R5），
+  不在养的只放行拍摄时间（按基地时区）不晚于离场日期的照片——离线补传（R11）；
 - 小图（R6）：最长边 640 的 JPEG，编号由原图编号固定推出（thumb_asset_id_for），文件写在私有目录；
   生成失败（坏文件、像素过大、没装 Pillow）不影响登记，thumb_asset_id 为空，列表退回用原图；
 - 作废 / 补体长：照片所在的鱼须可见；作废本人录的可以，别人录的要“撤销照片”（photos.void，R10）；
@@ -119,18 +120,30 @@ def _photo(tx, photo_id, *, lock=False):
     return photo
 
 
+def _taken_while_keeping(tx, fish, taken_at):
+    """R11：不在养的鱼，拍摄时间换算成鱼当前鱼池所在基地业务时区的日期，不晚于离场日期（status_date）才放行，
+    用于离线拍的照片在鱼离场后补传；否则 409。"""
+    unit = tx.one(
+        "SELECT station_id FROM farm.production_units WHERE organization_id=%s AND unit_id=%s",
+        (tx.org, fish["unit_id"]),
+    )
+    left = fish["status_date"]
+    if left is None or tx.station_day(unit["station_id"], taken_at) > left:
+        fail("KOI_FISH_NOT_KEEPING", "拍照时这条鱼已经不在养了", 409)
+
+
 # ---------------------------------------------------------------- 登记
 
 
 def register(tx, fish_id, body, *, storage_root) -> dict:
-    """给一条在养的鱼登记一张照片（素材已走完上传三步），顺手生成小图。"""
+    """给一条在养的鱼（或离场前拍的照片，R11）登记一张照片（素材已走完上传三步），顺手生成小图。"""
     require_koi(tx)
     tx.require(MANAGE)
 
     def apply():
         fish = visible_fish(tx, fish_id, lock=True)
         if fish["status"] != KEEPING:
-            fail("KOI_FISH_NOT_KEEPING", "这条鱼已经不在养了", 409)
+            _taken_while_keeping(tx, fish, body.taken_at)
         if len(body.attachments) != 1:
             fail("VALIDATION_FAILED", "一次只能登记一张照片", 422)
         length = _length(body.length_cm)

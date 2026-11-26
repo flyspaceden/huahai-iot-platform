@@ -114,7 +114,7 @@ Ruling 3: 并行安排：后端 T2→T3→T4 串行；T5 与 T2–T4 并行；�
 - Final fix re-review: Approved（10 条 ADDRESSED）。
 - Parked — N1 换池“今天”按当前池时区而后端按目标池时区（仅跨时区基地午夜前后 422）— Ruling: 真实但无下游依赖，留待后续一行修 — 若错：跨时区基地午夜前后换池偶发报错。
 - Parked — N2 三个表单成功后若 navigateBack/redirectTo 失败按钮停在“正在保存…” — Ruling: 这三页只从详情/列表进入，实际碰不到，留待后续加 fail 兜底。
-- Parked — M3 离线照片补传时鱼已离场/删除停在“需核对”且无处理入口 — Ruling: 是否放行“拍时还在养”的照片属业务取舍，交用户定。
+- Parked — M3 离线照片补传时鱼已离场/删除停在“需核对”且无处理入口 — Ruling: 是否放行“拍时还在养”的照片属业务取舍，交用户定。 → 用户定：放行拍时在养的照片（已实现，提交见本行所在的提交 `feat(koi): 离场前拍的鱼照片离场后仍可补传登记`；一个提交写不进自己的 SHA）
 - Parked — M5 鱼列表小图不按可见区懒加载（500 条首开约 1000 请求）— Ruling: 后续优化。
 - Parked — M7 permissions.py 通用动作 manage 标成“管理鱼档案” — Ruling: 后续改专用动作名。
 - 第 2 步完成：后端 claude/koi-channel bea325e..bc544a1；小程序 claude/mini-koi e7d6230..b718d24。均未推送、未部署。

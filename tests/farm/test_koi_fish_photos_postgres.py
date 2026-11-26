@@ -279,9 +279,63 @@ def test_register_rules(database, tmp_path, koi_clients, env):
     assert reason(response) == "KOI_PHOTO_ASSET_USED"
     register(admin, fish_id, [b], 422, taken_at=(datetime.now(UTC) + timedelta(days=1)).isoformat())
     register(admin, fish_id, [b], 422, length_cm=48.25)
-    post(admin, f"{FISH}/{second}/status", status="SOLD", status_date=str(today()))
-    response = register(admin, second, [b], 409)
+    post(admin, f"{FISH}/{second}/status", status="SOLD", status_date=str(today() - timedelta(days=1)))
+    response = register(admin, second, [b], 409, taken_at=datetime.now(UTC).isoformat())
     assert reason(response) == "KOI_FISH_NOT_KEEPING"
+
+
+def test_photo_taken_before_leaving_registers_after_sold(koi_clients, env):
+    """R11：没网时拍的照片，补传前鱼被改成已出售——拍摄时间（按基地时区）在离场那天及以前的照常登记；
+    之后的 409 “拍照时这条鱼已经不在养了”。离场日期 D，基地时区 Asia/Shanghai（UTC+8）。"""
+    admin = koi_clients.admin
+    fish_id = fish_in(admin, env)
+    left = today() - timedelta(days=3)
+    post(admin, f"{FISH}/{fish_id}/status", status="SOLD", status_date=str(left))
+    before = f"{left - timedelta(days=1)}T10:00:00+08:00"
+    day_before = register(admin, fish_id, [upload(admin, env, jpeg(200, 200))], taken_at=before)
+    # D 15:59Z = 基地 D 23:59：离场当天，放行
+    same_day = register(admin, fish_id, [upload(admin, env, jpeg(200, 210))], taken_at=f"{left}T15:59:00Z")
+    photos = detail(admin, fish_id)["photos"]
+    assert [p["photo_id"] for p in photos] == [
+        day_before.json()["data"]["photo_id"],
+        same_day.json()["data"]["photo_id"],
+    ]
+    # D 16:30Z 按 UTC 还是 D，按基地时区已是 D+1 00:30：拒绝
+    after = (f"{left}T16:30:00Z", f"{left + timedelta(days=1)}T08:00:00+08:00", datetime.now(UTC).isoformat())
+    for taken_at in after:
+        response = register(admin, fish_id, [upload(admin, env, jpeg(200, 220))], 409, taken_at=taken_at)
+        assert reason(response) == "KOI_FISH_NOT_KEEPING"
+        assert "拍照时这条鱼已经不在养了" in response.text
+    assert len(detail(admin, fish_id)["photos"]) == 2
+
+
+def test_deleted_sold_fish_still_404(koi_clients, env):
+    admin = koi_clients.admin
+    fish_id = fish_in(admin, env)
+    left = today() - timedelta(days=3)
+    post(admin, f"{FISH}/{fish_id}/status", status="SOLD", status_date=str(left))
+    post(admin, f"{FISH}/{fish_id}/deletion", confirm_code="K-012")
+    register(admin, fish_id, [upload(admin, env, jpeg(200, 200))], 404, taken_at=f"{left}T09:00:00+08:00")
+
+
+def test_replay_after_fish_sold_returns_original_receipt(koi_clients, env):
+    """离线重放：登记成功后鱼被改成已出售（离场日早于拍摄时间），同一命令编号再发仍拿回原回执。"""
+    admin = koi_clients.admin
+    fish_id = fish_in(admin, env)
+    body = {
+        "client_command_id": str(uuid4()),
+        "attachments": [upload(admin, env, jpeg(200, 200))],
+        "taken_at": datetime.now(UTC).isoformat(),
+        "time_source": "DEVICE",
+        "length_cm": None,
+    }
+    first = admin.post(f"{FISH}/{fish_id}/photos", json=body)
+    assert first.status_code == 201, first.text
+    post(admin, f"{FISH}/{fish_id}/status", status="SOLD", status_date=str(today() - timedelta(days=1)))
+    again = admin.post(f"{FISH}/{fish_id}/photos", json=body)
+    assert again.status_code in {200, 201}, again.text
+    assert again.json()["data"]["photo_id"] == first.json()["data"]["photo_id"]
+    assert again.json()["data"]["replayed"] is True
 
 
 def _override(membership, code, allowed):
