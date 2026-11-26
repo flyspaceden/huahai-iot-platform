@@ -26,6 +26,8 @@ class StandardsTx(Tx):
         return "u.unit_id=%s", [UNIT]
 
     def one(self, sql, params=()):
+        if "farm.company_business_type()" in sql:
+            return {"business_type": "AQUACULTURE"}  # 水产公司：指标目录去掉锦鲤专用编码
         if "FROM farm.species_alert_standards " in sql:
             return self.row
         if "FROM farm.business_records" in sql:

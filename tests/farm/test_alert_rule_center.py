@@ -147,6 +147,8 @@ class ExplanationTx(Tx):
         self.location_reads = 0
 
     def one(self, sql, params=()):
+        if "farm.company_business_type()" in sql:
+            return {"business_type": "AQUACULTURE"}  # 水产公司：指标目录去掉锦鲤专用编码
         if "FROM farm.pond_alert_mutes" in sql:
             assert tuple(params) == (
                 ORG, self.event["event_id"], self.actor, self.event["notification_generation"],

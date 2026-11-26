@@ -44,13 +44,21 @@ def hidden_metric_codes(tx) -> frozenset[int]:
 
 
 def company_metric_options(tx, options) -> list[dict]:
-    """给公司看的指标目录 / 可选项（每项带 code）：非锦鲤公司去掉锦鲤专用编码。"""
+    """给公司看的指标目录 / 可选项（每项带 code）：非锦鲤公司去掉锦鲤专用编码。
+
+    目录里本来就没有锦鲤专用编码时不查公司类型（原样返回，不多一次查询）。"""
+    options = list(options)
+    if not any(int(o["code"]) in KOI_ONLY_METRICS for o in options):
+        return options
     hidden = hidden_metric_codes(tx)
     return [o for o in options if int(o["code"]) not in hidden]
 
 
 def require_company_metrics(tx, codes, message="请选择不重复的已登记数值指标", reason="VALIDATION_FAILED"):
-    """保存时校验：非锦鲤公司不能选锦鲤专用编码（与目录里没有这个指标一样拒绝）。"""
+    """保存时校验：非锦鲤公司不能选锦鲤专用编码（与目录里没有这个指标一样拒绝）。没选锦鲤专用编码时不查公司类型。"""
+    codes = list(codes)
+    if not any(code in KOI_ONLY_METRICS for code in codes):
+        return
     hidden = hidden_metric_codes(tx)
     if any(code in hidden for code in codes):
         fail(reason, message, 422)
