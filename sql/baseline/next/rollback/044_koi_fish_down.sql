@@ -32,6 +32,7 @@ BEGIN
 END
 $$;
 
+DROP INDEX IF EXISTS farm.koi_fish_photos_thumb_idx;
 DROP TABLE IF EXISTS farm.koi_fish_photos;
 DROP TABLE IF EXISTS farm.koi_fish_shows;
 DROP TABLE IF EXISTS farm.koi_fish_events;

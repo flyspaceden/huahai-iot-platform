@@ -127,6 +127,9 @@ CREATE TABLE IF NOT EXISTS farm.koi_fish_photos (
 COMMENT ON TABLE farm.koi_fish_photos IS '锦鲤照片（原图与小图；拍照时所在鱼池快照；只作废不删除）';
 CREATE INDEX IF NOT EXISTS koi_fish_photos_fish_idx
     ON farm.koi_fish_photos (organization_id, fish_id, taken_at);
+-- 下载授权按小图编号反查照片（media._asset_access 的鱼照片分支）
+CREATE INDEX IF NOT EXISTS koi_fish_photos_thumb_idx
+    ON farm.koi_fish_photos (organization_id, thumb_asset_id);
 
 -- ── 属主、行级安全、授权（四张表同一口径） ───────────────────────────────────────
 DO $$

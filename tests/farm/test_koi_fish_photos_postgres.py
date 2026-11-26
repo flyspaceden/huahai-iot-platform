@@ -335,3 +335,45 @@ def test_aquaculture_photo_library_unchanged(database, tmp_path, koi_clients, en
     finally:
         set_business_type("KOI")
         _drop_overrides(membership)
+
+
+def test_oversized_image_registers_without_thumbnail(tmp_path, koi_clients, env):
+    """像素数超过 4000 万：不生成小图（也不解码整张图），登记照常成功。"""
+    admin = koi_clients.admin
+    fish_id = fish_in(admin, env)
+    asset = upload(admin, env, jpeg(8000, 5001))
+    data = register(admin, fish_id, [asset]).json()["data"]
+    assert data["thumb_asset_id"] is None
+    assert not (tmp_path / str(thumb_asset_id_for(asset))).exists()
+
+
+def test_asset_used_elsewhere_is_rejected(koi_clients, env):
+    """已被别的功能用过的素材（这里是计数任务的输入）不能再登记成鱼照片。"""
+    admin = koi_clients.admin
+    fish_id = fish_in(admin, env)
+    asset = upload(admin, env, jpeg(200, 200))
+    job_id = str(uuid4())
+    with owner() as c:
+        c.execute(
+            """INSERT INTO farm.counting_jobs(job_id,organization_id,created_by,client_job_id,input_asset_id,state)
+ VALUES(%s,%s,%s,%s,%s,'FAILED')""",
+            (job_id, I["organization_id"], LOCAL_PROFILES["admin"], str(uuid4()), asset),
+        )
+    try:
+        response = register(admin, fish_id, [asset], 409)
+        assert reason(response) == "KOI_PHOTO_ASSET_USED"
+    finally:
+        with owner() as c:
+            c.execute("DELETE FROM farm.counting_jobs WHERE job_id=%s", (job_id,))
+
+
+def test_uploader_loses_download_after_fish_moves_out_of_scope(database, tmp_path, koi_clients, env):
+    """上传者本人：鱼被换到他不负责的鱼池后，原图和小图都取不到。"""
+    admin = koi_clients.admin
+    scoped, _, _, far = member(database, tmp_path, env, scoped=True)
+    fish_id = fish_in(admin, {**env, "one": far})
+    asset = upload(scoped, env, jpeg(300, 300))
+    thumb = register(scoped, fish_id, [asset]).json()["data"]["thumb_asset_id"]
+    assert access(scoped, asset) == 200
+    post(admin, f"{FISH}/{fish_id}/moves", unit_id=env["one"], moved_on=str(today()))
+    assert access(scoped, asset) in {403, 404} and access(scoped, thumb) in {403, 404}

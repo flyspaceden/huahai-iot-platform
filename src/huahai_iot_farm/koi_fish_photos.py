@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 THUMB_NAMESPACE = UUID("6f0b6c1e-5a43-4c1b-9d0e-7b2f3c8a9e14")  # 固定，改了会让已登记照片的小图编号对不上
 THUMB_EDGE = 640
 THUMB_QUALITY = 80
+MAX_PIXELS = 40_000_000  # 与塘图同一上限；超出不生成小图，登记照常成功
 IMAGE_TYPES = {"image/jpeg", "image/png"}
 KEEPING = "KEEPING"
 OTHER_POOL = "其他鱼池"
@@ -47,8 +48,8 @@ def thumb_asset_id_for(asset_id) -> UUID:
 def make_thumbnail(source: Path, target: Path) -> dict | None:
     """把原图按 EXIF 摆正、最长边缩到 640，存成 JPEG（质量 80、0600 权限）；返回 {sha256, byte_size}。
 
-    先写临时文件再 os.link 到目标，目标已存在就直接用。Pillow 不可用、解码失败、
-    像素数超过 Pillow 默认上限时返回 None 并记日志，不抛错。"""
+    先写临时文件再 os.link 到目标，目标已存在就直接用。JPEG 先 draft 按缩小比例解码，不把整张原图读进内存。
+    Pillow 不可用、解码失败、像素数超过 MAX_PIXELS、写文件出错时返回 None 并记日志，不抛错。"""
     if not target.exists():
         try:
             from PIL import Image, ImageOps
@@ -57,10 +58,10 @@ def make_thumbnail(source: Path, target: Path) -> dict | None:
             return None
         try:
             with Image.open(source) as image:
-                limit = Image.MAX_IMAGE_PIXELS
-                if limit and image.width * image.height > limit:
+                if image.width * image.height > MAX_PIXELS:
                     log.warning("koi thumbnail skipped: %s too many pixels", source.name)
                     return None
+                image.draft("RGB", (THUMB_EDGE, THUMB_EDGE))
                 image = ImageOps.exif_transpose(image)
                 image.thumbnail((THUMB_EDGE, THUMB_EDGE))
                 if image.mode != "RGB":
@@ -78,10 +79,17 @@ def make_thumbnail(source: Path, target: Path) -> dict | None:
             # 并发生成：同一原图得到的小图内容相同，目标已存在就用已有的
             with contextlib.suppress(FileExistsError):
                 os.link(temporary, target)
+        except OSError as exc:
+            log.warning("koi thumbnail skipped: cannot write %s (%s)", target.name, type(exc).__name__)
+            return None
         finally:
-            if temporary.exists():
-                temporary.unlink()
-    content = target.read_bytes()
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)
+    try:
+        content = target.read_bytes()
+    except OSError as exc:
+        log.warning("koi thumbnail skipped: cannot read %s (%s)", target.name, type(exc).__name__)
+        return None
     return {"sha256": hashlib.sha256(content).hexdigest(), "byte_size": len(content)}
 
 
@@ -136,12 +144,21 @@ def register(tx, fish_id, body, *, storage_root) -> dict:
             fail("SCOPE_FORBIDDEN", "只能登记本人上传的照片", 403)
         if asset["upload_state"] != "VERIFIED":
             fail("VALIDATION_FAILED", "照片还没有上传完成", 422)
-        if asset["content_type"] not in IMAGE_TYPES or asset.get("upload_purpose") is not None:
+        if asset.get("upload_purpose") is not None:
+            fail("VALIDATION_FAILED", "这个文件不是照片上传，不能登记成鱼照片", 422)
+        if asset["content_type"] not in IMAGE_TYPES:
             fail("VALIDATION_FAILED", "只能登记 JPEG 或 PNG 照片", 422)
         used = tx.one(
-            """SELECT photo_id FROM farm.koi_fish_photos
- WHERE organization_id=%s AND (asset_id=%s OR thumb_asset_id=%s)""",
-            (tx.org, asset_id, asset_id),
+            """SELECT 1 FROM farm.koi_fish_photos
+ WHERE organization_id=%s AND (asset_id=%s OR thumb_asset_id=%s)
+ UNION ALL SELECT 1 FROM farm.photo_records WHERE organization_id=%s AND asset_id=%s
+ UNION ALL SELECT 1 FROM farm.record_media_links WHERE organization_id=%s AND asset_id=%s
+ UNION ALL SELECT 1 FROM farm.document_job_items WHERE organization_id=%s AND asset_id=%s
+ UNION ALL SELECT 1 FROM farm.document_jobs WHERE organization_id=%s AND result_asset_id=%s
+ UNION ALL SELECT 1 FROM farm.counting_jobs
+ WHERE organization_id=%s AND (input_asset_id=%s OR output_asset_id=%s)
+ LIMIT 1""",
+            (tx.org, asset_id, asset_id, *[tx.org, asset_id] * 4, tx.org, asset_id, asset_id),
         )
         if used:
             fail("KOI_PHOTO_ASSET_USED", "这张照片已经登记过了", 409)
@@ -153,7 +170,7 @@ def register(tx, fish_id, body, *, storage_root) -> dict:
             tx.execute(
                 """INSERT INTO farm.media_assets
  (asset_id,organization_id,uploaded_by,client_asset_id,object_key,sha256,content_type,byte_size,upload_state)
- VALUES(%s,%s,%s,%s,%s,%s,'image/jpeg',%s,'VERIFIED') ON CONFLICT DO NOTHING""",
+ VALUES(%s,%s,%s,%s,%s,%s,'image/jpeg',%s,'VERIFIED') ON CONFLICT (asset_id) DO NOTHING""",
                 (thumb_id, tx.org, tx.actor, thumb_id, str(thumb_id), made["sha256"], made["byte_size"]),
             )
         row = tx.one(
