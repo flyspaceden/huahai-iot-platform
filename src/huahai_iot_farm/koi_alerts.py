@@ -2,9 +2,11 @@
 
 - 公司默认值只是设置页上“未开启”的预填；锦鲤鱼池要求接上探头就有默认预警，所以例行任务每 10 分钟调一次
   seed_unit_items：对每口在用的塘，默认清单里“有探头读数、还没有提醒项、也没自动开启过”的指标，
-  按公司默认值的预警线插入一行开启的提醒项，并记入 farm.koi_alert_seeded；
-- 只写预警线（推小程序和服务号），严重线留空、不发短信——即使公司默认值里有严重线（如水产养殖改成锦鲤的公司）
-  也不自动带上；养殖场可在设置页自己加；
+  按锦鲤默认预警线（KOI_DEFAULT_LINES，与迁移 042 farm.alert_seed_defaults 的锦鲤分支同一组数）插入一行
+  开启的提醒项，并记入 farm.koi_alert_seeded；
+- 一律用锦鲤默认值，不读公司默认值（farm.alert_defaults）：水产养殖改成锦鲤的公司，公司默认值还是水产养殖的
+  （如水温低于 15℃ 预警，冬天会一直报），也没有锦鲤专用的 5 个指标；公司默认值和已有提醒项都不动；
+- 只写预警线（推小程序和服务号），严重线留空、不发短信；养殖场可在设置页自己加；
 - 已有提醒项（养殖场自己配过）的指标只记一笔“已处理”，不改它；之后养殖场关掉或删掉，都不会被再次打开；
 - 每塘提醒项不超过 12 项（与设置页保存上限一致），满了不再自动加；
 - 非锦鲤公司直接返回 0。
@@ -12,11 +14,26 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from . import alert_settings, koi_manual
 
 CONFIGURE = "iot.alerts.configure"
-# 锦鲤默认预警线覆盖的 10 个指标（数值在 farm.alert_seed_defaults 的锦鲤分支，见迁移 042）
-KOI_DEFAULT_METRICS = (41201, 41206, 41202, 41207, 41208, 41212, 41213, 41210, 41203, 41209)
+# 锦鲤默认预警线：指标 → (预警下限, 预警上限, 持续分钟)，严重线一律留空。
+# 与迁移 042 farm.alert_seed_defaults 锦鲤分支的 10 行逐一相同（tests/farm/test_koi_alerts_constants.py 核对）
+KOI_DEFAULT_LINES = {
+    41201: (Decimal("4"), Decimal("30"), 15),
+    41206: (Decimal("5"), None, 5),
+    41202: (Decimal("6.5"), Decimal("9.0"), 15),
+    41207: (None, Decimal("0.25"), 30),
+    41208: (None, Decimal("0.25"), 30),
+    41212: (None, Decimal("80"), 30),
+    41213: (Decimal("200"), Decimal("500"), 30),
+    41210: (None, Decimal("5000"), 30),
+    41203: (None, Decimal("20"), 30),
+    41209: (None, Decimal("20000"), 30),
+}
+KOI_DEFAULT_METRICS = tuple(KOI_DEFAULT_LINES)
 MAX_ITEMS_PER_UNIT = 12
 
 
@@ -32,18 +49,6 @@ def seed_unit_items(tx) -> int:
     tx.require(CONFIGURE)
     # 整公司一把锁：两个例行任务进程不会同时补同一批
     tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"koi-alert-seed:{tx.org}",))
-    alert_settings._ensure_defaults(tx)
-    defaults = {
-        r["metric_code"]: r
-        for r in tx.all(
-            "SELECT * FROM farm.alert_defaults WHERE organization_id=%s AND metric_code=ANY(%s::int[])",
-            (tx.org, list(KOI_DEFAULT_METRICS)),
-        )
-        # 公司默认值里只有严重线、没有预警线的指标不自动开（表约束保证至少有一条预警线，这里只是防御）
-        if r["warn_low"] is not None or r["warn_high"] is not None
-    }
-    if not defaults:
-        return 0
     units = [
         str(r["unit_id"])
         for r in tx.all(
@@ -73,7 +78,7 @@ def seed_unit_items(tx) -> int:
         (unit_id, code)
         for unit_id in units
         for code in KOI_DEFAULT_METRICS
-        if code in defaults and (unit_id, code) not in seeded
+        if (unit_id, code) not in seeded
     ]
     if not pending:
         return 0
@@ -88,7 +93,7 @@ def seed_unit_items(tx) -> int:
         if code not in configured:
             if len(configured) >= MAX_ITEMS_PER_UNIT:
                 continue  # 这口塘提醒项已满：不记录，腾出位置后下一轮再开
-            row = defaults[code]
+            warn_low, warn_high, sustain_minutes = KOI_DEFAULT_LINES[code]
             # 与设置页保存同一把塘锁，并把这口塘的版本推进一格：设置页上打开着的旧表单再保存会提示
             # “刚被别人改过”，不会因为表单里没有这一行就悄悄删掉它
             tx.execute(
@@ -104,8 +109,7 @@ def seed_unit_items(tx) -> int:
  warn_low,warn_high,crit_low,crit_high,sustain_minutes,version,updated_by)
  VALUES(%s,%s,%s,true,%s,%s,NULL,NULL,%s,%s,%s)
  ON CONFLICT (organization_id,unit_id,metric_code) DO NOTHING RETURNING item_id""",
-                (tx.org, unit_id, code, row["warn_low"], row["warn_high"], row["sustain_minutes"],
-                 version + 1, tx.actor),
+                (tx.org, unit_id, code, warn_low, warn_high, sustain_minutes, version + 1, tx.actor),
             )
             configured.add(code)
             created += 1 if inserted else 0

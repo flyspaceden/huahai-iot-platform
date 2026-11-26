@@ -214,6 +214,25 @@ def test_seed_skips_metric_without_reading_and_respects_existing_rows(fresh_defa
             c.execute("DELETE FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s", (I["organization_id"], pond))
 
 
+def test_switched_company_auto_enables_koi_values(fresh_defaults, clients, database, monkeypatch):
+    """水产养殖改成锦鲤的公司：公司默认值还是水产养殖的 5 条，自动开启仍按锦鲤默认值开全部 10 个指标，
+    公司默认值不动。"""
+    clients["admin"].get(ORG_PATH + "/alert-defaults")  # 水产养殖时补出 5 条
+    pond = unit(clients)
+    fake_readings(monkeypatch, pond, list(KOI_DEFAULTS))
+    set_business_type("KOI")
+    try:
+        assert run_admin(database, koi_alerts.seed_unit_items) == 10
+        items = stored_items(pond)
+        assert {code: (row[1], row[2], row[5]) for code, row in items.items()} == KOI_DEFAULTS
+        assert all(row[0] is True and row[3] is None and row[4] is None for row in items.values())
+        assert stored_defaults() == AQUACULTURE_DEFAULTS
+    finally:
+        set_business_type("AQUACULTURE")
+        with owner() as c:
+            c.execute("DELETE FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s", (I["organization_id"], pond))
+
+
 def test_seed_aquaculture_returns_zero(fresh_defaults, clients, database, monkeypatch):
     pond = unit(clients)
     fake_readings(monkeypatch, pond, [41201, 41206])
