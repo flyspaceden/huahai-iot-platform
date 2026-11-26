@@ -269,6 +269,25 @@ _METRICS: tuple[MetricDefinition, ...] = (
         display_seconds=30,
         recommended_seconds=30,
     ),
+    # 2026-11-26 锦鲤通道新增编码；不改任何已有编码。
+    _metric(
+        41212,
+        "硝酸盐",
+        "mg/L",
+        display="15m",
+        recommended="15m",
+        display_seconds=900,
+        recommended_seconds=900,
+    ),
+    _metric(
+        41213,
+        "氧化还原电位（ORP）",
+        "mV",
+        display="15m",
+        recommended="15m",
+        display_seconds=900,
+        recommended_seconds=900,
+    ),
     # 413xx 土壤环境
     _metric(
         41301,
@@ -668,6 +687,8 @@ PHYSICAL_SANITY_RANGES: Final[Mapping[int, tuple[float | None, float | None]]] =
         41209: (0.0, 300_000.0),
         41210: (0.0, 65_535.0),
         41211: (0.0, 65_535.0),
+        41212: (0.0, 100_000.0),
+        41213: (-2000.0, 2000.0),
         41301: (-100.0, 200.0),
         41302: (0.0, 100.0),
         41303: (0.0, 100_000.0),

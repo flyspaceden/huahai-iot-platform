@@ -563,10 +563,10 @@ def test_cursor_pagination_is_stable_and_no_delete_or_control_routes_exist() -> 
     assert not any("/feeding-commands/" in path for path in paths)
     assert not any("/feeding/emergency-stop" in path for path in paths)
     assert set(paths[f"{API_PREFIX}/metrics"]) == {"get"}
-    metrics = client.get(f"{API_PREFIX}/metrics")
+    metrics = client.get(f"{API_PREFIX}/metrics", params={"limit": 200})
     assert metrics.status_code == 200
-    assert len(metrics.json()["data"]) == 49
-    assert len({item["code"] for item in metrics.json()["data"]}) == 49
+    assert len(metrics.json()["data"]) == 51
+    assert len({item["code"] for item in metrics.json()["data"]}) == 51
 
 
 def _create_gateway_with_credential(
