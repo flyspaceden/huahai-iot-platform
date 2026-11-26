@@ -295,7 +295,8 @@ class FarmService:
         }
         visible_stations = {row["station_id"] for key in ["stations", "units"] for row in directories[key]}
         organization = tx.one(
-            "SELECT organization_id,name FROM iot.organizations WHERE organization_id=%s", (tx.org,)
+            "SELECT organization_id,name,business_type FROM iot.organizations WHERE organization_id=%s",
+            (tx.org,),
         )
         return {
             "organization": organization,

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from huahai_iot import remote_monitoring
 
@@ -59,6 +59,15 @@ class OrganizationCreate(StrictRequest):
 class OrganizationPatch(VersionedRequest):
     name: str | None = Field(default=None, min_length=1, max_length=256)
     credit_subject_ref: str | None = Field(default=None, max_length=256)
+    # 公司类型（水产养殖 / 锦鲤养殖场）；不传不改，传 null 不允许
+    business_type: Literal["AQUACULTURE", "KOI"] | None = None
+
+    @field_validator("business_type")
+    @classmethod
+    def _business_type_not_null(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("business_type cannot be null")
+        return value
 
 
 class OrganizationTransition(VersionedRequest):
@@ -209,6 +218,7 @@ def _organization_json(item: OrganizationRecord) -> dict[str, object]:
         "truth_label": item.truth_label,
         "field_telemetry_verified": item.field_telemetry_verified,
         "version": item.version,
+        "business_type": item.business_type,
     }
 
 

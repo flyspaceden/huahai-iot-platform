@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import secrets
 import uuid
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import Request
@@ -68,6 +68,8 @@ class OpenCompanyRequest(_Body):
     name: str = Field(min_length=1, max_length=128)
     super_admin_name: str = Field(min_length=1, max_length=128)
     super_admin_phone: str = Field(min_length=1, max_length=32)
+    # 公司类型：水产养殖（默认）/ 锦鲤养殖场
+    business_type: Literal["AQUACULTURE", "KOI"] = "AQUACULTURE"
 
 
 class SuperAdminRequest(_Body):
@@ -157,6 +159,7 @@ def install_company_opening_routes(
             phone_hash=hashed,
             password_hash=shadow_password_hash(),
             command_id=command_id(principal, "organization.open", key),
+            business_type=payload.business_type,
         ))
         return success(request, result)
 

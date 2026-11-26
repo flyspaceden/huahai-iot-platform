@@ -21,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
 UP = ROOT / "sql/baseline/next/011_company_opening.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/011_company_opening_down.sql"
+# 040 给 open_company 换了签名：回退 011 前先按倒序回退 040，验完再重新执行
+UP_040 = ROOT / "sql/baseline/next/040_org_business_type.sql"
+DOWN_040 = ROOT / "sql/baseline/next/rollback/040_org_business_type_down.sql"
 ORG = LOCAL_IDS["organization_id"]
 PASSWORD_HASH = "$argon2id$test-only"
 OPEN = "SELECT admin_rpc.open_company(%s,%s,%s,%s,%s,%s)"
@@ -922,6 +925,7 @@ def contract(c):
 
 def test_contract_rollback_and_reapply():
     with psycopg.connect(DSN_FILE.read_text().strip()) as c:
+        c.execute(strip(DOWN_040.read_text()))
         rows, trigger = contract(c)
         by_sig = {row[0]: row[1:] for row in rows}
         for sig in PUBLIC_RPCS:
@@ -984,4 +988,5 @@ def test_contract_rollback_and_reapply():
         c.execute(strip(UP.read_text()))
         c.execute(strip(UP.read_text()))  # 可重复执行
         assert contract(c) == before
+        c.execute(strip(UP_040.read_text()))
         c.rollback()

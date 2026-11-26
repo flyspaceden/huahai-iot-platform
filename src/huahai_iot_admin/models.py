@@ -252,6 +252,7 @@ class OrganizationRecord:
     field_telemetry_verified: bool
     credit_subject_ref: str | None = None
     version: int = 1
+    business_type: str = "AQUACULTURE"
 
 
 @dataclass(frozen=True, slots=True)

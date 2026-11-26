@@ -525,16 +525,17 @@ o.status='ACTIVE' AND o.name ILIKE %s ORDER BY o.name LIMIT 200""",
                 return items(
                     tx.page(
                         """SELECT organization_id,name,'PLATFORM_SUPER_ADMIN'::text AS role_code,'ALL_COMPANY'::text AS
- scope_mode FROM iot.organizations ORDER BY name"""
+ scope_mode,business_type FROM iot.organizations ORDER BY name"""
                     )
                 )
             orgs = actor.get("iam_organizations")
             return items(
                 tx.page(
-                    """SELECT m.organization_id,o.name,m.role_code,m.scope_mode FROM farm.company_memberships m
-JOIN iot.organizations o USING(organization_id) WHERE m.user_id=%s AND m.status='ACTIVE' AND
+                    """SELECT m.organization_id,o.name,m.role_code,m.scope_mode,o.business_type
+FROM farm.company_memberships m JOIN iot.organizations o USING(organization_id) WHERE m.user_id=%s AND m.status='ACTIVE' AND
  (%s::uuid[] IS NULL OR m.organization_id=ANY(%s::uuid[]))
- UNION ALL SELECT o.organization_id,o.name,'PERMISSION_OWNER'::text,'SCOPED'::text FROM iot.organizations o
+ UNION ALL SELECT o.organization_id,o.name,'PERMISSION_OWNER'::text,'SCOPED'::text,o.business_type
+ FROM iot.organizations o
  WHERE o.organization_id=ANY(farm.current_admin_permission_company_ids())
  AND (%s::uuid[] IS NULL OR o.organization_id=ANY(%s::uuid[]))
  AND NOT EXISTS(SELECT 1 FROM farm.company_memberships m WHERE m.user_id=%s AND m.organization_id=o.organization_id AND m.status='ACTIVE')

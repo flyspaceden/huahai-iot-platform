@@ -759,6 +759,7 @@ class _PostgresAdminCore:
             truth_label=str(value["truth_label"]),
             field_telemetry_verified=bool(value["field_telemetry_verified"]),
             version=int(value["version"]),
+            business_type=str(value.get("business_type") or "AQUACULTURE"),
         )
 
     @staticmethod
@@ -1219,11 +1220,12 @@ class _PostgresAdminCore:
         phone_hash: str,
         password_hash: str,
         command_id: str,
+        business_type: str = "AQUACULTURE",
     ) -> dict[str, Any]:
         value = self._protected_rpc(
             "organization.create",
-            "SELECT admin_rpc.open_company(%s, %s, %s, %s, %s, %s::uuid)",
-            (name, display_name, phone, phone_hash, password_hash, command_id),
+            "SELECT admin_rpc.open_company(%s, %s, %s, %s, %s, %s::uuid, %s)",
+            (name, display_name, phone, phone_hash, password_hash, command_id, business_type),
             write=True,
         )
         if not isinstance(value, dict) or not isinstance(value.get("super_admin"), dict):

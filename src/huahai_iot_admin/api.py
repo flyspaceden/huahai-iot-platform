@@ -266,6 +266,7 @@ def _organization_json(item: OrganizationRecord) -> dict[str, Any]:
         "field_telemetry_verified": item.field_telemetry_verified,
         "credit_subject_ref": item.credit_subject_ref,
         "version": item.version,
+        "business_type": item.business_type,
     }
 
 
