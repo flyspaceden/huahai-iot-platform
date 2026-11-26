@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 THUMB_NAMESPACE = UUID("6f0b6c1e-5a43-4c1b-9d0e-7b2f3c8a9e14")  # 固定，改了会让已登记照片的小图编号对不上
 THUMB_EDGE = 640
 THUMB_QUALITY = 80
-MAX_PIXELS = 40_000_000  # 与塘图同一上限；超出不生成小图，登记照常成功
+MAX_PIXELS = 40_000_000  # 实际解码像素上限（draft 之后），与塘图同值；超出不生成小图，登记照常成功
 IMAGE_TYPES = {"image/jpeg", "image/png"}
 KEEPING = "KEEPING"
 OTHER_POOL = "其他鱼池"
@@ -49,7 +49,7 @@ def make_thumbnail(source: Path, target: Path) -> dict | None:
     """把原图按 EXIF 摆正、最长边缩到 640，存成 JPEG（质量 80、0600 权限）；返回 {sha256, byte_size}。
 
     先写临时文件再 os.link 到目标，目标已存在就直接用。JPEG 先 draft 按缩小比例解码，不把整张原图读进内存。
-    Pillow 不可用、解码失败、像素数超过 MAX_PIXELS、写文件出错时返回 None 并记日志，不抛错。"""
+    Pillow 不可用、解码失败、draft 后像素数仍超过 MAX_PIXELS、写文件出错时返回 None 并记日志，不抛错。"""
     if not target.exists():
         try:
             from PIL import Image, ImageOps
@@ -58,10 +58,11 @@ def make_thumbnail(source: Path, target: Path) -> dict | None:
             return None
         try:
             with Image.open(source) as image:
+                # JPEG 按缩小比例解码；上限针对实际要解码的像素（PNG 等不能缩小解码，尺寸不变仍受限）
+                image.draft("RGB", (THUMB_EDGE, THUMB_EDGE))
                 if image.width * image.height > MAX_PIXELS:
                     log.warning("koi thumbnail skipped: %s too many pixels", source.name)
                     return None
-                image.draft("RGB", (THUMB_EDGE, THUMB_EDGE))
                 image = ImageOps.exif_transpose(image)
                 image.thumbnail((THUMB_EDGE, THUMB_EDGE))
                 if image.mode != "RGB":

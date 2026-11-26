@@ -337,11 +337,27 @@ def test_aquaculture_photo_library_unchanged(database, tmp_path, koi_clients, en
         _drop_overrides(membership)
 
 
-def test_oversized_image_registers_without_thumbnail(tmp_path, koi_clients, env):
-    """像素数超过 4000 万：不生成小图（也不解码整张图），登记照常成功。"""
+def png(width, height):
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), "orange").save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_large_jpeg_gets_thumbnail(tmp_path, koi_clients, env):
+    """4800 万像素手机照片（8000×6000 JPEG）：缩小比例解码后照常生成小图（R6）。"""
     admin = koi_clients.admin
     fish_id = fish_in(admin, env)
-    asset = upload(admin, env, jpeg(8000, 5001))
+    data = register(admin, fish_id, [upload(admin, env, jpeg(8000, 6000))]).json()["data"]
+    assert data["thumb_asset_id"]
+    with Image.open(tmp_path / data["thumb_asset_id"]) as image:
+        assert max(image.size) <= 640
+
+
+def test_oversized_png_registers_without_thumbnail(tmp_path, koi_clients, env):
+    """PNG 不能缩小解码：超过 4000 万像素不生成小图，登记照常成功。"""
+    admin = koi_clients.admin
+    fish_id = fish_in(admin, env)
+    asset = upload(admin, env, png(8000, 5001), "image/png")
     data = register(admin, fish_id, [asset]).json()["data"]
     assert data["thumb_asset_id"] is None
     assert not (tmp_path / str(thumb_asset_id_for(asset))).exists()
