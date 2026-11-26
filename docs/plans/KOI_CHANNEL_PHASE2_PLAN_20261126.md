@@ -32,7 +32,7 @@
 | R5 | 只有“在养”的鱼能拍新照片、能换池；已出售 / 已淘汰 / 已死亡的不能。状态可以改回“在养” | 离场的鱼不该再有新照片；改回是为了纠正点错 | 无 |
 | R6 | 列表和成长记录显示后端生成的小图（最长边 640 像素），点开才取原图 | 现有照片链路没有缩略图，原图一张几 MB，列表会很慢 | 多占约 3% 磁盘 |
 | R7 | 磁盘容量提醒：平台后台“系统健康”页的“磁盘”一项变成真实检查，用到八成显示警告、九成显示严重。**不主动发消息** | 现在没有给平台管理员发消息的通道，新建一条通道超出本步范围 | 没人打开健康页就不知道快满了；要主动提醒需另加通道 |
-| R8 | **【2026-11-26 用户确认鱼多时四项改进】** 列表分批返回，每批默认 50、最多 100，没有总数上限（原“一次最多 500 条、超出提示用搜索”作废） | 鱼多时一次全取太慢；小程序划到底再取下一批 | 无 |
+| R8 | **【2026-11-26 用户确认鱼多时四项改进】** 列表分批返回，每批默认 50、最多 100，没有总数上限（原“一次最多 500 条、超出提示用搜索”作废） | 鱼多时一次全取太慢；小程序划到底再取下一批 | 两批之间有人增删、改状态、换池或改编号时可能漏一条或重复一条（小程序按 fish_id 去重；重进页面即恢复） |
 | R9 | 照片的拍摄时间：现场拍的用手机当时的时间；从相册选的由用户选日期时间（默认现在） | 相册里的老照片是补录成长记录的主要来源 | 无 |
 | R10 | 作废照片 / 参赛记录：本人录的可以作废；别人录的要有“撤销照片”权限（`photos.void`，场长和公司管理员默认有） | 沿用现有照片撤销的口径 | 无 |
 | R11 | **【用户定 2026-11-26】** 离场前拍的照片离场后仍可补传登记；已删除的鱼不行 | 没网时拍的照片，补传前鱼被改成已出售等，不该卡在离线队列里；按鱼当前鱼池所在基地业务时区，拍摄日期不晚于离场日期（`status_date`）就放行，之后的 409 `KOI_FISH_NOT_KEEPING`“拍照时这条鱼已经不在养了”；小程序仍不给不在养的鱼拍照入口（R5） | 离场状态之间互改或多次离场时只看最后一次离场日；相册照片的拍摄时间由用户填写 |
@@ -132,7 +132,7 @@ farm.koi_fish_photos
 | # | 方法 路径 | 请求 | 返回 `data` | 任务 |
 |---|---|---|---|---|
 | 1 | GET `/koi/fish-options` | — | `{varieties:[{code,label}], sexes, origins, statuses, pools:[{unit_id,name}], can_manage}`；`pools` = 我看得到的在用鱼池（POND） | 2 |
-| 2 | GET `/koi/fish` | `?status=KEEPING\|GONE\|ALL`（缺省 KEEPING；GONE = 三种离场状态）`&unit_id=&q=`（编号包含，忽略大小写） | `{items:[FishRow], total, next_offset, counts:{keeping,total}, can_manage}`，按编号自然排序（复用 `koi_board` 的池名数字排序函数）后取 `[offset, offset+limit)`；`total` = 筛选后总数；还有下一批时 `next_offset` = offset + 本批条数，否则 `null`；`counts` 不受筛选影响。（2026-11-26 用户确认鱼多时四项改进）新增 `&variety=`（`VARIETIES` 里的代码，未知 → 422）`&offset=`（缺省 0，< 0 → 422）`&limit=`（缺省 50，1–100，超出 → 422），去掉 `truncated` 和 500 条上限 | 2 |
+| 2 | GET `/koi/fish` | `?status=KEEPING\|GONE\|ALL`（缺省 KEEPING；GONE = 三种离场状态）`&unit_id=&q=`（编号包含，忽略大小写）`&variety=`（`VARIETIES` 里的代码，未知 → 422）`&offset=`（缺省 0，< 0 → 422）`&limit=`（缺省 50，1–100，超出 → 422）（variety/offset/limit 为 2026-11-26 用户确认鱼多时四项改进新增） | `{items:[FishRow], total, next_offset, counts:{keeping,total}, can_manage}`，按编号自然排序（复用 `koi_board` 的池名数字排序函数）后取 `[offset, offset+limit)`；`total` = 筛选后总数；还有下一批时 `next_offset` = offset + 本批条数，否则 `null`；`counts` 不受筛选影响；去掉 `truncated` 和 500 条上限（2026-11-26 用户确认鱼多时四项改进） | 2 |
 | 3 | POST `/koi/fish` | `{command_id, code, variety, unit_id, birth_year?, sex?, origin?, breeder?, note?}` | `{fish_id, version}` | 2 |
 | 4 | GET `/koi/fish/{fish_id}` | — | `{fish:FishRow+{origin,breeder,note,version}, photos:[PhotoRow], shows:[ShowRow], events:[EventRow], can_manage, can_delete}`（`can_delete` = 有 `photos.void`） | 2（photos/shows/events 先返回空数组，任务 3、4 填） |
 | 5 | POST `/koi/fish/{fish_id}/profile` | `{command_id, expected_version, code, variety, birth_year, sex, origin, breeder, note}`（整体替换，空值传 null） | `{fish_id, version}` | 2 |

@@ -279,6 +279,7 @@ def test_delete_fish(database, tmp_path, koi_clients, ponds):
     assert again["deleted"] is True and again["replayed"] is True
     data = listing(admin, "?status=ALL")
     assert data["items"] == [] and data["counts"] == {"keeping": 0, "total": 0}
+    assert data["total"] == len(data["items"])
     assert admin.get(f"{FISH}/{fish_id}").status_code == 404
     assert koi_clients.admin.get(OPTIONS).status_code == 200
     # 已删除的鱼对所有写接口 404

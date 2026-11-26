@@ -317,6 +317,7 @@ def _scope_checks(database, tmp_path, koi_clients, koi_unit, pond2, user_id):
     data = listing(member)
     assert [i["fish_id"] for i in data["items"]] == [mine]
     assert data["counts"] == {"keeping": 1, "total": 1}
+    assert data["total"] == len(data["items"])
     assert member.get(f"{FISH}/{theirs}").status_code == 404
     assert member.post(f"{FISH}/{theirs}/profile", json=profile_body(expected_version=1)).status_code == 404
     assert member.get(f"{FISH}/{mine}").status_code == 200
