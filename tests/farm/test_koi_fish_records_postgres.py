@@ -209,6 +209,50 @@ def test_show_add_and_void(database, tmp_path, koi_clients, ponds):
     post(admin, f"{SHOWS}/{uuid4()}/voids", 404)
 
 
+def test_staff_without_void_can_void_own_show(database, tmp_path, koi_clients, ponds):
+    """按 FARMER 职责默认新建的员工（没有“撤销照片”）能作废自己录的参赛记录，看到 can_void=True。"""
+    admin, farmer = koi_clients.admin, staff(database, tmp_path, ponds)
+    fish_id = fish_in(admin, ponds)
+    show = {"show_name": "地方品评会", "show_year": 2026, "class_name": None, "placing": "优胜"}
+    mine = post(farmer, f"{FISH}/{fish_id}/shows", 201, **show).json()["data"]["show_id"]
+    assert detail(farmer, fish_id)["shows"][0]["can_void"] is True
+    assert post(farmer, f"{SHOWS}/{mine}/voids").json()["data"]["voided"] is True
+    assert detail(admin, fish_id)["shows"] == []
+
+
+def test_events_hide_out_of_scope_pool_names(database, tmp_path, koi_clients, ponds):
+    """换池流水：只负责 1 号池所在分组的员工，看不到别组池的真实名字（显示“其他鱼池”）。"""
+    admin, s = koi_clients.admin, ponds["suffix"]
+    with owner() as c:
+        group_id = str(uuid4())
+        c.execute(
+            "INSERT INTO farm.management_groups(group_id,organization_id,station_id,name) VALUES(%s,%s,%s,%s)",
+            (group_id, I["organization_id"], I["station_id"], "锦鲤流水分组-" + group_id[:6]),
+        )
+        ponds["extra"]["groups"].append(group_id)
+        far = insert_pond(c, "别组池-" + s, group_id)
+        ponds["extra"]["units"].append(far)
+        user_id = str(uuid4())
+        ponds["extra"]["users"].append(user_id)
+        c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'只管1号池的员工')", (user_id,))
+        membership = c.execute(
+            """INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode)
+ VALUES(%s,%s,'FARMER','SCOPED') RETURNING membership_id""",
+            (I["organization_id"], user_id),
+        ).fetchone()[0]
+        c.execute(
+            "INSERT INTO farm.member_scopes(organization_id,membership_id,group_id,granted_by) VALUES(%s,%s,%s,%s)",
+            (I["organization_id"], membership, I["group_id"], LOCAL_PROFILES["admin"]),
+        )
+    fish_id = create(admin, far, code="K-020")["data"]["fish_id"]
+    post(admin, f"{FISH}/{fish_id}/moves", unit_id=ponds["one"], moved_on=str(today()))
+    member = login(database, tmp_path, I["organization_id"], user_id)
+    [event] = detail(member, fish_id)["events"]
+    assert (event["from_label"], event["to_label"]) == ("其他鱼池", f"1号锦鲤池-{s}")
+    [event] = detail(admin, fish_id)["events"]
+    assert event["from_label"] == f"别组池-{s}"
+
+
 def test_commands_idempotent(koi_clients, ponds):
     admin = koi_clients.admin
     fish_id = fish_in(admin, ponds)

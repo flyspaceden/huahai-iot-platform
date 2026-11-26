@@ -238,31 +238,24 @@ def shows_of(tx, fish_id) -> list[dict]:
 
 
 def events_of(tx, fish_id) -> list[dict]:
-    """换池 / 状态流水，最新的在前；标签翻成池名 / 状态中文。调用方自己先核权限与范围。"""
+    """换池 / 状态流水，最新的在前；标签翻成池名（本人范围外的显示“其他鱼池”）/ 状态中文。
+
+    调用方自己先核权限与范围。"""
     rows = tx.all(
         """SELECT kind,from_value,to_value,effective_date,recorded_at FROM farm.koi_fish_events
  WHERE organization_id=%s AND fish_id=%s ORDER BY recorded_at DESC, effective_date DESC""",
         (tx.org, fish_id),
     )
+    from .koi_fish_photos import OTHER_POOL, visible_unit_names
+
     unit_ids = {v for r in rows if r["kind"] == "MOVE" for v in (r["from_value"], r["to_value"]) if v}
-    names = (
-        {
-            str(u["unit_id"]): u["name"]
-            for u in tx.all(
-                """SELECT unit_id,name FROM farm.production_units
- WHERE organization_id=%s AND unit_id=ANY(%s::uuid[])""",
-                (tx.org, sorted(unit_ids)),
-            )
-        }
-        if unit_ids
-        else {}
-    )
+    names = visible_unit_names(tx, unit_ids)  # 只对本人范围内的鱼池给真实名字
 
     def label(kind, value):
         if value is None:
             return None
         if kind == "MOVE":
-            return names.get(value, "（已删除的鱼池）")
+            return names.get(value, OTHER_POOL)
         return STATUS_LABELS.get(value, value)
 
     return [

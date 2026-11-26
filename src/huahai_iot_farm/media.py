@@ -22,6 +22,8 @@ UPLOAD_ACTIONS = {
     "photos.submit", "documents.create", "counting.create", "production.stock", "production.supplement",
     "production.transfer", "production.harvest", "production.mortality", "production.feed",
     "production.close_cycle", "production.observation",
+    # 锦鲤鱼照片（通用上传）；水产养殖公司的有效权限里不会有这个码（effective_permissions 按公司类型剔除）
+    "koi.fish.manage",
 }
 
 
@@ -176,6 +178,17 @@ r.operation<>'VOID'""",
         for job in inputs
     ):
         fail("SCOPE_FORBIDDEN", "任务输入文件的读取权限已撤销", 403)
+    koi = tx.one(
+        """SELECT p.voided_at,f.deleted_at,f.unit_id FROM farm.koi_fish_photos p JOIN farm.koi_fish f
+ON f.organization_id=p.organization_id AND f.fish_id=p.fish_id
+WHERE p.organization_id=%s AND (p.asset_id=%s OR p.thumb_asset_id=%s) LIMIT 1""",
+        (tx.org, asset_id, asset_id),
+    )
+    if koi:
+        # 锦鲤鱼照片（原图 / 小图）：跟着鱼当前所在鱼池的范围授权，作废 / 鱼已删除 → 404
+        from .koi_fish_photos import authorize_asset
+
+        return authorize_asset(tx, row, koi)
     if str(row["uploaded_by"]) != str(tx.actor):
         fail("SCOPE_FORBIDDEN", "文件仅对上传者或获授权的有效关联记录可见", 403)
     return row

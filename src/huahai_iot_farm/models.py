@@ -1116,3 +1116,35 @@ class KoiFishDeletion(KoiCommand):
     """删除鱼档案（软删除）：confirm_code 须等于这条鱼的编号（忽略首尾空白和大小写）。"""
 
     confirm_code: str = Field(max_length=200)
+
+
+KoiPhotoLength = Annotated[Decimal, Field(allow_inf_nan=False)]
+
+
+class KoiFishPhotoIn(KoiCommand):
+    """给鱼登记一张照片（离线队列发出）：attachments 正好 1 个已上传的素材；
+    体长范围（1.0–150.0，最多一位小数）与素材归属由 koi_fish_photos 核验。"""
+
+    attachments: list[UUID] = Field(max_length=20)
+    taken_at: datetime
+    time_source: Literal["DEVICE", "USER_REPORTED"]
+    length_cm: KoiPhotoLength | None = None
+
+    @field_validator("taken_at")
+    @classmethod
+    def taken_not_in_future(cls, value):
+        if value.tzinfo is None:
+            raise ValueError("拍摄时间必须含时区")
+        if value > datetime.now(UTC) + KOI_MANUAL_CLOCK_SKEW:
+            raise PydanticCustomError("actual_time_in_future", "拍摄时间不能晚于当前时间，请核对后再提交")
+        return value
+
+
+class KoiFishPhotoVoid(KoiCommand):
+    """作废一张鱼照片（只作废不删除）。"""
+
+
+class KoiFishPhotoLength(KoiCommand):
+    """补填 / 改 / 清空照片上的体长（null = 清空）；范围由 koi_fish_photos 核验。"""
+
+    length_cm: KoiPhotoLength | None

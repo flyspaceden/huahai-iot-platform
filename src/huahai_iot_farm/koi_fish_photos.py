@@ -1,0 +1,281 @@
+"""锦鲤通道：鱼照片——登记、小图、作废、补体长。
+
+- 每个接口第一步 require_koi（非锦鲤公司 409 KOI_ONLY，先于 403 / 404），
+  再要“管理鱼档案（锦鲤）”（koi.fish.manage）；
+- 鱼在命令里读取（visible_fish），已删除 / 不在本人范围一律 404；所有检查都在 tx.command 的 apply 里：
+  同一命令编号重放（离线队列补传超时后再发）总能拿回原回执，库里只有一张照片、一行小图素材；
+- 登记：attachments 正好 1 个素材，须是本公司、本人上传、已校验（VERIFIED）的 JPEG / PNG，
+  通用上传（upload_purpose 为空，小程序传 DOCUMENT），没被别的鱼照片用过；只有在养的鱼能登记（R5）；
+- 小图（R6）：最长边 640 的 JPEG，编号由原图编号固定推出（thumb_asset_id_for），文件写在私有目录；
+  生成失败（坏文件、像素过大、没装 Pillow）不影响登记，thumb_asset_id 为空，列表退回用原图；
+- 作废 / 补体长：照片所在的鱼须可见；作废本人录的可以，别人录的要“撤销照片”（photos.void，R10）；
+  已作废的照片不再出现，也不能补体长（404）。
+- 下载授权在 media._asset_access 的鱼照片分支（authorize_asset）。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import logging
+import os
+import secrets
+from decimal import Decimal
+from pathlib import Path
+from uuid import UUID, uuid5
+
+from .koi_fish import DELETE, MANAGE, READ, _number, visible_fish
+from .koi_manual import require_koi
+from .repository import fail
+
+log = logging.getLogger(__name__)
+
+THUMB_NAMESPACE = UUID("6f0b6c1e-5a43-4c1b-9d0e-7b2f3c8a9e14")  # 固定，改了会让已登记照片的小图编号对不上
+THUMB_EDGE = 640
+THUMB_QUALITY = 80
+IMAGE_TYPES = {"image/jpeg", "image/png"}
+KEEPING = "KEEPING"
+OTHER_POOL = "其他鱼池"
+
+
+def thumb_asset_id_for(asset_id) -> UUID:
+    """同一张原图永远得到同一个小图编号。"""
+    return uuid5(THUMB_NAMESPACE, "koi-thumb:" + str(asset_id))
+
+
+def make_thumbnail(source: Path, target: Path) -> dict | None:
+    """把原图按 EXIF 摆正、最长边缩到 640，存成 JPEG（质量 80、0600 权限）；返回 {sha256, byte_size}。
+
+    先写临时文件再 os.link 到目标，目标已存在就直接用。Pillow 不可用、解码失败、
+    像素数超过 Pillow 默认上限时返回 None 并记日志，不抛错。"""
+    if not target.exists():
+        try:
+            from PIL import Image, ImageOps
+        except Exception:  # pragma: no cover - 部署环境都装了 Pillow
+            log.warning("koi thumbnail skipped: Pillow unavailable")
+            return None
+        try:
+            with Image.open(source) as image:
+                limit = Image.MAX_IMAGE_PIXELS
+                if limit and image.width * image.height > limit:
+                    log.warning("koi thumbnail skipped: %s too many pixels", source.name)
+                    return None
+                image = ImageOps.exif_transpose(image)
+                image.thumbnail((THUMB_EDGE, THUMB_EDGE))
+                if image.mode != "RGB":
+                    image = image.convert("RGB")
+                out = io.BytesIO()
+                image.save(out, format="JPEG", quality=THUMB_QUALITY)
+        except Exception as exc:
+            log.warning("koi thumbnail skipped: %s cannot be decoded (%s)", source.name, type(exc).__name__)
+            return None
+        temporary = target.with_name(target.name + "." + secrets.token_hex(8) + ".tmp")
+        try:
+            with temporary.open("xb") as file:
+                temporary.chmod(0o600)
+                file.write(out.getvalue())
+            # 并发生成：同一原图得到的小图内容相同，目标已存在就用已有的
+            with contextlib.suppress(FileExistsError):
+                os.link(temporary, target)
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+    content = target.read_bytes()
+    return {"sha256": hashlib.sha256(content).hexdigest(), "byte_size": len(content)}
+
+
+def _length(value):
+    """体长：1.0–150.0 cm，最多一位小数；None 表示没填 / 清空。"""
+    if value is None:
+        return None
+    value = Decimal(str(value))
+    if not value.is_finite() or not Decimal("1.0") <= value <= Decimal("150.0") or value != value.quantize(
+        Decimal("0.1")
+    ):
+        fail("VALIDATION_FAILED", "体长须在 1.0–150.0 厘米之间，最多一位小数", 422)
+    return value
+
+
+def _photo(tx, photo_id, *, lock=False):
+    """取一张未作废、所在的鱼可见的照片；取不到 404。"""
+    photo = tx.one(
+        "SELECT * FROM farm.koi_fish_photos WHERE organization_id=%s AND photo_id=%s"
+        + (" FOR UPDATE" if lock else ""),
+        (tx.org, photo_id),
+    )
+    if not photo:
+        fail("NOT_FOUND", "没有找到这张照片", 404)
+    visible_fish(tx, photo["fish_id"])  # 鱼已删除 / 不在本人范围 → 404
+    return photo
+
+
+# ---------------------------------------------------------------- 登记
+
+
+def register(tx, fish_id, body, *, storage_root) -> dict:
+    """给一条在养的鱼登记一张照片（素材已走完上传三步），顺手生成小图。"""
+    require_koi(tx)
+    tx.require(MANAGE)
+
+    def apply():
+        fish = visible_fish(tx, fish_id, lock=True)
+        if fish["status"] != KEEPING:
+            fail("KOI_FISH_NOT_KEEPING", "这条鱼已经不在养了", 409)
+        if len(body.attachments) != 1:
+            fail("VALIDATION_FAILED", "一次只能登记一张照片", 422)
+        length = _length(body.length_cm)
+        asset_id = body.attachments[0]
+        asset = tx.one(
+            "SELECT * FROM farm.media_assets WHERE organization_id=%s AND asset_id=%s FOR UPDATE",
+            (tx.org, asset_id),
+        )
+        if not asset:
+            fail()
+        if str(asset["uploaded_by"]) != str(tx.actor):
+            fail("SCOPE_FORBIDDEN", "只能登记本人上传的照片", 403)
+        if asset["upload_state"] != "VERIFIED":
+            fail("VALIDATION_FAILED", "照片还没有上传完成", 422)
+        if asset["content_type"] not in IMAGE_TYPES or asset.get("upload_purpose") is not None:
+            fail("VALIDATION_FAILED", "只能登记 JPEG 或 PNG 照片", 422)
+        used = tx.one(
+            """SELECT photo_id FROM farm.koi_fish_photos
+ WHERE organization_id=%s AND (asset_id=%s OR thumb_asset_id=%s)""",
+            (tx.org, asset_id, asset_id),
+        )
+        if used:
+            fail("KOI_PHOTO_ASSET_USED", "这张照片已经登记过了", 409)
+        thumb_id = None
+        candidate = thumb_asset_id_for(asset_id)
+        made = make_thumbnail(Path(storage_root) / str(asset_id), Path(storage_root) / str(candidate))
+        if made:
+            thumb_id = candidate
+            tx.execute(
+                """INSERT INTO farm.media_assets
+ (asset_id,organization_id,uploaded_by,client_asset_id,object_key,sha256,content_type,byte_size,upload_state)
+ VALUES(%s,%s,%s,%s,%s,%s,'image/jpeg',%s,'VERIFIED') ON CONFLICT DO NOTHING""",
+                (thumb_id, tx.org, tx.actor, thumb_id, str(thumb_id), made["sha256"], made["byte_size"]),
+            )
+        row = tx.one(
+            """INSERT INTO farm.koi_fish_photos
+ (organization_id,fish_id,asset_id,thumb_asset_id,unit_id,taken_at,time_source,length_cm,recorded_by)
+ VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING photo_id""",
+            (
+                tx.org,
+                fish_id,
+                asset_id,
+                thumb_id,
+                fish["unit_id"],
+                body.taken_at,
+                body.time_source,
+                length,
+                tx.actor,
+            ),
+        )
+        return {
+            "photo_id": row["photo_id"],
+            "fish_id": fish["fish_id"],
+            "asset_id": asset_id,
+            "thumb_asset_id": thumb_id,
+        }
+
+    return tx.command(f"koi-fish-photo:{fish_id}", body, apply)
+
+
+# ---------------------------------------------------------------- 作废 / 补体长
+
+
+def void(tx, photo_id, body) -> dict:
+    """作废一张鱼照片：本人录的可作废，别人录的要“撤销照片”（photos.void）。"""
+    require_koi(tx)
+    tx.require(MANAGE)
+
+    def apply():
+        photo = tx.one(
+            "SELECT * FROM farm.koi_fish_photos WHERE organization_id=%s AND photo_id=%s FOR UPDATE",
+            (tx.org, photo_id),
+        )
+        if not photo:
+            fail("NOT_FOUND", "没有找到这张照片", 404)
+        visible_fish(tx, photo["fish_id"])
+        if str(photo["recorded_by"]) != str(tx.actor) and DELETE not in tx.permissions():
+            fail("SCOPE_FORBIDDEN", "只有拍照人或能撤销照片的人可以作废这张照片", 403)
+        tx.execute(
+            """UPDATE farm.koi_fish_photos SET voided_at=clock_timestamp(),voided_by=%s
+ WHERE organization_id=%s AND photo_id=%s AND voided_at IS NULL""",
+            (tx.actor, tx.org, photo_id),
+        )
+        return {"photo_id": photo_id, "voided": True}
+
+    return tx.command(f"koi-fish-photo-void:{photo_id}", body, apply)
+
+
+def set_length(tx, photo_id, body) -> dict:
+    """补填 / 改 / 清空一张照片上的体长（null = 清空）。已作废的照片不能改（404）。"""
+    require_koi(tx)
+    tx.require(MANAGE)
+
+    def apply():
+        photo = _photo(tx, photo_id, lock=True)
+        if photo["voided_at"] is not None:
+            fail("NOT_FOUND", "没有找到这张照片", 404)
+        length = _length(body.length_cm)
+        tx.execute(
+            "UPDATE farm.koi_fish_photos SET length_cm=%s WHERE organization_id=%s AND photo_id=%s",
+            (length, tx.org, photo_id),
+        )
+        return {"photo_id": photo_id, "length_cm": _number(length)}
+
+    return tx.command(f"koi-fish-photo-length:{photo_id}", body, apply)
+
+
+# ---------------------------------------------------------------- 详情页用
+
+
+def photos_of(tx, fish_id) -> list[dict]:
+    """未作废的照片，按拍摄时间升序；池名只对本人范围内的鱼池给真实名字。调用方自己先核权限与范围。"""
+    rows = tx.all(
+        """SELECT photo_id,asset_id,thumb_asset_id,taken_at,length_cm,unit_id,recorded_by
+ FROM farm.koi_fish_photos WHERE organization_id=%s AND fish_id=%s AND voided_at IS NULL
+ ORDER BY taken_at, recorded_at""",
+        (tx.org, fish_id),
+    )
+    names = visible_unit_names(tx, {str(r["unit_id"]) for r in rows})
+    permissions = tx.permissions()
+    can_manage, can_void_any = MANAGE in permissions, DELETE in permissions
+    return [
+        {
+            "photo_id": r["photo_id"],
+            "asset_id": r["asset_id"],
+            "thumb_asset_id": r["thumb_asset_id"],
+            "taken_at": r["taken_at"],
+            "length_cm": _number(r["length_cm"]),
+            "unit_name": names.get(str(r["unit_id"]), OTHER_POOL),
+            "can_void": can_manage and (can_void_any or str(r["recorded_by"]) == str(tx.actor)),
+        }
+        for r in rows
+    ]
+
+
+def visible_unit_names(tx, unit_ids) -> dict[str, str]:
+    """本人范围内的鱼池名（不看是否停用）；范围外的不返回，调用方显示“其他鱼池”。"""
+    if not unit_ids:
+        return {}
+    scope, params = tx.scope_sql("unit", "u")
+    return {
+        str(u["unit_id"]): u["name"]
+        for u in tx.all(
+            f"""SELECT u.unit_id,u.name FROM farm.production_units u
+ WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[]) AND ({scope})""",
+            [tx.org, sorted(unit_ids), *params],
+        )
+    }
+
+
+def authorize_asset(tx, row, koi):
+    """media._asset_access 的鱼照片分支：照片已作废或鱼已删除 → 404；要“看记录”且鱼当前鱼池在本人范围内。"""
+    if koi["voided_at"] is not None or koi["deleted_at"] is not None:
+        fail()
+    tx.require(READ)
+    tx.resource("unit", koi["unit_id"])
+    return row

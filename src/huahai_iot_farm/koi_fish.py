@@ -312,20 +312,24 @@ def create(tx, body) -> dict:
 
 
 def detail(tx, fish_id) -> dict:
-    """一条鱼的档案页：资料、参赛记录、换池 / 状态流水。照片在后续任务填充，这里先返回空列表。"""
+    """一条鱼的档案页：资料、照片（成长记录）、参赛记录、换池 / 状态流水。"""
     require_koi(tx)
     tx.require(READ)
+    from .koi_fish_photos import photos_of
     from .koi_fish_records import events_of, shows_of
 
     row = visible_fish(tx, fish_id)
-    fish = fish_row(tx, [row])[0]
+    rows = fish_row(tx, [row])
+    if not rows:  # 两条语句之间被并发删除
+        fail("NOT_FOUND", "没有找到这条鱼", 404)
+    fish = rows[0]
     fish.update(
         {"origin": row["origin"], "breeder": row["breeder"], "note": row["note"], "version": row["version"]}
     )
     permissions = tx.permissions()
     return {
         "fish": fish,
-        "photos": [],
+        "photos": photos_of(tx, fish_id),
         "shows": shows_of(tx, fish_id),
         "events": events_of(tx, fish_id),
         "can_manage": MANAGE in permissions,
@@ -337,9 +341,9 @@ def update_profile(tx, fish_id, body) -> dict:
     """整体替换一条鱼的资料（编号、品种、出生年份、性别、来源、繁殖场、备注），版本号加一。"""
     require_koi(tx)
     tx.require(MANAGE)
-    visible_fish(tx, fish_id)
 
     def apply():
+        # 鱼的范围 / 是否删除放在命令里查：同一命令编号重放（哪怕鱼后来换池 / 删除）总能拿回原回执
         current = visible_fish(tx, fish_id, lock=True)
         if current["version"] != body.expected_version:
             fail("VERSION_CONFLICT", "这条鱼的资料刚被改过，已为你刷新，请核对后再改", 409)

@@ -28,6 +28,7 @@ from . import (
     koi_board,
     koi_detail,
     koi_fish,
+    koi_fish_photos,
     koi_fish_records,
     koi_manual,
     alert_notifications,
@@ -1348,6 +1349,24 @@ RETURNING *""",
     @router.post(ORG_PATH + "/koi/fish/{fish_id}/deletion")
     def koi_fish_delete(request: Request, organization_id: UUID, fish_id: UUID, body: m.KoiFishDeletion):
         return run(request, organization_id, lambda tx: koi_fish_records.delete_fish(tx, fish_id, body), True)
+
+    @router.post(ORG_PATH + "/koi/fish/{fish_id}/photos")
+    def koi_fish_photo_add(request: Request, organization_id: UUID, fish_id: UUID, body: m.KoiFishPhotoIn):
+        return run(
+            request,
+            organization_id,
+            lambda tx: koi_fish_photos.register(tx, fish_id, body, storage_root=service.private_storage_root),
+            True,
+            201,
+        )
+
+    @router.post(ORG_PATH + "/koi/fish-photos/{photo_id}/voids")
+    def koi_fish_photo_void(request: Request, organization_id: UUID, photo_id: UUID, body: m.KoiFishPhotoVoid):
+        return run(request, organization_id, lambda tx: koi_fish_photos.void(tx, photo_id, body), True)
+
+    @router.post(ORG_PATH + "/koi/fish-photos/{photo_id}/length")
+    def koi_fish_photo_length(request: Request, organization_id: UUID, photo_id: UUID, body: m.KoiFishPhotoLength):
+        return run(request, organization_id, lambda tx: koi_fish_photos.set_length(tx, photo_id, body), True)
 
     @router.get(ORG_PATH + "/alerts")
     def alerts_list(
