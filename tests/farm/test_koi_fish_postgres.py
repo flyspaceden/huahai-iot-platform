@@ -135,7 +135,8 @@ def test_create_then_list_and_detail(koi_clients, koi_unit, fresh):
     created = create(koi_clients.admin, koi_unit, code="K-012", birth_year=2025, sex="FEMALE")["data"]
     assert created["version"] == 1 and created["replayed"] is False
     data = listing(koi_clients.admin)
-    assert data["counts"] == {"keeping": 1, "total": 1} and data["truncated"] is False
+    assert data["counts"] == {"keeping": 1, "total": 1} and "truncated" not in data
+    assert data["total"] == 1 and data["next_offset"] is None
     assert data["can_manage"] is True
     [row] = data["items"]
     assert row["fish_id"] == created["fish_id"] and row["code"] == "K-012"
@@ -373,6 +374,121 @@ def test_list_natural_order_and_search(koi_clients, koi_unit, fresh):
     assert [i["code"] for i in listing(koi_clients.admin)["items"]] == ["K-1", "K-2", "K-10"]
     assert [i["code"] for i in listing(koi_clients.admin, "?q=k-1")["items"]] == ["K-1", "K-10"]
     assert listing(koi_clients.admin, "?q=k-1")["counts"] == {"keeping": 3, "total": 3}
+
+
+def test_list_pages_join_to_full_natural_order(koi_clients, koi_unit, fresh):
+    """分批：按自然顺序切 [offset, offset+limit)，三批拼起来等于全量、无重复；末批 next_offset=null。"""
+    codes = [f"K-{n}" for n in (7, 1, 12, 3, 10, 2, 5, 11)]
+    for code in codes:
+        create(koi_clients.admin, koi_unit, code=code)
+    full = listing(koi_clients.admin)
+    expected = ["K-1", "K-2", "K-3", "K-5", "K-7", "K-10", "K-11", "K-12"]
+    assert [i["code"] for i in full["items"]] == expected
+    assert full["total"] == 8 and full["next_offset"] is None
+    seen, offset, batches = [], 0, []
+    while offset is not None:
+        page = listing(koi_clients.admin, f"?offset={offset}&limit=3")
+        assert page["total"] == 8 and page["counts"] == {"keeping": 8, "total": 8}
+        batches.append(len(page["items"]))
+        seen += [i["code"] for i in page["items"]]
+        offset = page["next_offset"]
+    assert batches == [3, 3, 2] and seen == expected and len(set(seen)) == 8
+    assert listing(koi_clients.admin, "?offset=3&limit=3")["next_offset"] == 6
+    # 正好切完：offset=5、limit=3 末批 3 条，没有下一批；越过末尾：空批、total 照旧
+    tail = listing(koi_clients.admin, "?offset=5&limit=3")
+    assert [i["code"] for i in tail["items"]] == expected[5:] and tail["next_offset"] is None
+    beyond = listing(koi_clients.admin, "?offset=20")
+    assert beyond["items"] == [] and beyond["total"] == 8 and beyond["next_offset"] is None
+    assert len(listing(koi_clients.admin, "?limit=100")["items"]) == 8
+
+
+def test_list_default_batch_is_50(koi_clients, koi_unit, fresh):
+    with owner() as c:
+        c.cursor().executemany(
+            """INSERT INTO farm.koi_fish(organization_id,code,variety,unit_id,created_by)
+ VALUES(%s,%s,'KOHAKU',%s,%s)""",
+            [(I["organization_id"], f"B-{n}", koi_unit, LOCAL_PROFILES["admin"]) for n in range(1, 56)],
+        )
+    first = listing(koi_clients.admin)
+    assert len(first["items"]) == 50 and first["total"] == 55 and first["next_offset"] == 50
+    assert first["items"][0]["code"] == "B-1" and first["items"][-1]["code"] == "B-50"
+    rest = listing(koi_clients.admin, "?offset=50")
+    assert [i["code"] for i in rest["items"]] == [f"B-{n}" for n in range(51, 56)]
+    assert rest["next_offset"] is None
+
+
+def test_list_page_and_variety_validation(koi_clients, koi_unit, fresh):
+    for query in (
+        "?offset=-1",
+        "?offset=abc",
+        "?offset=1.5",
+        "?limit=0",
+        "?limit=101",
+        "?limit=-5",
+        "?limit=x",
+        "?variety=GOLDFISH",
+        "?variety=kohaku",
+    ):
+        response = koi_clients.admin.get(FISH + query)
+        assert response.status_code == 422, (query, response.text)
+        assert reason(response) == "VALIDATION_FAILED"
+    for query in ("?offset=0&limit=1", "?limit=100", "?variety=", "?offset=&limit="):
+        assert koi_clients.admin.get(FISH + query).status_code == 200, query
+
+
+def test_list_variety_filter_combines_with_pool_search_status(koi_clients, koi_unit, fresh):
+    pond2 = str(uuid4())
+    with owner() as c:
+        c.execute(
+            """INSERT INTO farm.production_units(unit_id,organization_id,station_id,group_id,unit_type,name)
+ VALUES(%s,%s,%s,%s,'POND',%s)""",
+            (pond2, I["organization_id"], I["station_id"], I["group_id"], "品种测试池-" + pond2[:6]),
+        )
+    try:
+        admin = koi_clients.admin
+        ids = {}
+        for code, variety, pond in (
+            ("K-1", "KOHAKU", koi_unit),
+            ("K-2", "SANKE", koi_unit),
+            ("K-3", "KOHAKU", pond2),
+            ("K-10", "KOHAKU", koi_unit),
+            ("X-1", "KOHAKU", koi_unit),
+        ):
+            ids[code] = create(admin, pond, code=code, variety=variety)["data"]["fish_id"]
+        sold = admin.post(
+            f"{FISH}/{ids['K-10']}/status",
+            json={
+                "command_id": str(uuid4()),
+                "status": "SOLD",
+                "status_date": str(datetime.now(ZoneInfo("Asia/Shanghai")).date()),
+            },
+        )
+        assert sold.status_code == 200, sold.text
+
+        def codes(query):
+            data = listing(admin, query)
+            # counts 永远是本人看得到的全部鱼，不受任何筛选影响
+            assert data["counts"] == {"keeping": 4, "total": 5}, query
+            assert data["total"] == len(data["items"]) and data["next_offset"] is None
+            return [i["code"] for i in data["items"]]
+
+        assert codes("?variety=KOHAKU") == ["K-1", "K-3", "X-1"]
+        assert codes("?variety=SANKE") == ["K-2"]
+        assert codes("?variety=SHOWA") == []
+        assert codes("?status=ALL&variety=KOHAKU") == ["K-1", "K-3", "K-10", "X-1"]
+        assert codes("?status=GONE&variety=KOHAKU") == ["K-10"]
+        assert codes(f"?variety=KOHAKU&unit_id={pond2}") == ["K-3"]
+        assert codes(f"?variety=KOHAKU&unit_id={koi_unit}") == ["K-1", "X-1"]
+        assert codes("?variety=KOHAKU&q=k-") == ["K-1", "K-3"]
+        assert codes(f"?status=ALL&variety=KOHAKU&unit_id={koi_unit}&q=k-1") == ["K-1", "K-10"]
+        page = listing(admin, "?status=ALL&variety=KOHAKU&offset=1&limit=2")
+        assert [i["code"] for i in page["items"]] == ["K-3", "K-10"]
+        assert (
+            page["total"] == 4 and page["next_offset"] == 3 and page["counts"] == {"keeping": 4, "total": 5}
+        )
+    finally:
+        with owner() as c:
+            drop(c, units=[pond2])
 
 
 def test_route_permission_fish_reads_use_photos_read():

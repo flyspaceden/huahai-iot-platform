@@ -1314,7 +1314,13 @@ RETURNING *""",
             request,
             organization_id,
             lambda tx: koi_fish.listing(
-                tx, status=query.get("status", "KEEPING"), unit_id=query.get("unit_id"), q=query.get("q")
+                tx,
+                status=query.get("status", "KEEPING"),
+                unit_id=query.get("unit_id"),
+                variety=query.get("variety"),
+                q=query.get("q"),
+                offset=query.get("offset"),
+                limit=query.get("limit"),
             ),
         )
 

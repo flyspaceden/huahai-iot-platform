@@ -1795,13 +1795,13 @@ SELECT farm.role_allows_farm('FARMER', 'koi.fish.manage'), farm.role_allows_farm
   用到八成显示 `ATTENTION` / `DISK_USAGE_HIGH`（“警告”），九成显示 `ATTENTION` / `DISK_USAGE_CRITICAL`（message 写“严重”）；
   后台拿不到照片私有目录时显示 `UNVERIFIED` / `DISK_PROBE_NOT_CONFIGURED`，检查出错 `UNVERIFIED` / `DISK_PROBE_FAILED`。
   目录取自农事服务已有的私有目录配置，不新增环境变量。上线后打开健康页确认“磁盘”不是 `DISK_PROBE_NOT_CONFIGURED`，之后定期看一眼。
-- 鱼列表一次最多 500 条（超出提示用搜索）；只负责部分鱼池的成员只看到那些鱼池里的鱼。
+- 鱼列表分批返回（每批默认 50、最多 100，没有总数上限；可按鱼池、品种筛选）；只负责部分鱼池的成员只看到那些鱼池里的鱼。
 
 Nginx：农事 13 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`，农事路由总数 251 → 264），同步到边缘与中继两台现网的网关路由清单（map）
 并 `nginx -t && nginx -s reload`。都在 `/api/iot/farm/v1/organizations/{uuid}` 下：
 
 - `GET …/koi/fish-options`（建档选项：品种、性别、来源、状态、我看得到的在用鱼池）
-- `GET …/koi/fish`（鱼列表，`?status=&unit_id=&q=` 走查询串，map 用 `$uri`）
+- `GET …/koi/fish`（鱼列表，`?status=&unit_id=&variety=&q=&offset=&limit=` 走查询串，map 用 `$uri`）
 - `POST …/koi/fish`（建档）
 - `GET …/koi/fish/{uuid}`（鱼详情：照片、参赛记录、换池与状态流水）
 - `POST …/koi/fish/{uuid}/profile`（改资料）

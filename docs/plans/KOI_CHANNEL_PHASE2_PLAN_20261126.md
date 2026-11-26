@@ -32,10 +32,10 @@
 | R5 | 只有“在养”的鱼能拍新照片、能换池；已出售 / 已淘汰 / 已死亡的不能。状态可以改回“在养” | 离场的鱼不该再有新照片；改回是为了纠正点错 | 无 |
 | R6 | 列表和成长记录显示后端生成的小图（最长边 640 像素），点开才取原图 | 现有照片链路没有缩略图，原图一张几 MB，列表会很慢 | 多占约 3% 磁盘 |
 | R7 | 磁盘容量提醒：平台后台“系统健康”页的“磁盘”一项变成真实检查，用到八成显示警告、九成显示严重。**不主动发消息** | 现在没有给平台管理员发消息的通道，新建一条通道超出本步范围 | 没人打开健康页就不知道快满了；要主动提醒需另加通道 |
-| R8 | 一家公司的鱼列表一次最多返回 500 条，超出提示用搜索 | 不做翻页，实现简单；锦鲤场一般几十到几百条 | 超过 500 条在养鱼的大场要补翻页 |
+| R8 | **【2026-11-26 用户确认鱼多时四项改进】** 列表分批返回，每批默认 50、最多 100，没有总数上限（原“一次最多 500 条、超出提示用搜索”作废） | 鱼多时一次全取太慢；小程序划到底再取下一批 | 无 |
 | R9 | 照片的拍摄时间：现场拍的用手机当时的时间；从相册选的由用户选日期时间（默认现在） | 相册里的老照片是补录成长记录的主要来源 | 无 |
 | R10 | 作废照片 / 参赛记录：本人录的可以作废；别人录的要有“撤销照片”权限（`photos.void`，场长和公司管理员默认有） | 沿用现有照片撤销的口径 | 无 |
-| R11 | **【用户定 2026-11-26】** 离场前拍的照片离场后仍可补传登记；已删除的鱼不行 | 没网时拍的照片，补传前鱼被改成已出售等，不该卡在离线队列里；按鱼当前鱼池所在基地业务时区，拍摄日期不晚于离场日期（`status_date`）就放行，之后的 409 `KOI_FISH_NOT_KEEPING`“拍照时这条鱼已经不在养了”；小程序仍不给不在养的鱼拍照入口（R5） | 无 |
+| R11 | **【用户定 2026-11-26】** 离场前拍的照片离场后仍可补传登记；已删除的鱼不行 | 没网时拍的照片，补传前鱼被改成已出售等，不该卡在离线队列里；按鱼当前鱼池所在基地业务时区，拍摄日期不晚于离场日期（`status_date`）就放行，之后的 409 `KOI_FISH_NOT_KEEPING`“拍照时这条鱼已经不在养了”；小程序仍不给不在养的鱼拍照入口（R5） | 离场状态之间互改或多次离场时只看最后一次离场日；相册照片的拍摄时间由用户填写 |
 
 ## Global Constraints
 
@@ -132,7 +132,7 @@ farm.koi_fish_photos
 | # | 方法 路径 | 请求 | 返回 `data` | 任务 |
 |---|---|---|---|---|
 | 1 | GET `/koi/fish-options` | — | `{varieties:[{code,label}], sexes, origins, statuses, pools:[{unit_id,name}], can_manage}`；`pools` = 我看得到的在用鱼池（POND） | 2 |
-| 2 | GET `/koi/fish` | `?status=KEEPING\|GONE\|ALL`（缺省 KEEPING；GONE = 三种离场状态）`&unit_id=&q=`（编号包含，忽略大小写） | `{items:[FishRow], counts:{keeping,total}, truncated, can_manage}`，最多 500 条，按编号自然排序（复用 `koi_board` 的池名数字排序函数） | 2 |
+| 2 | GET `/koi/fish` | `?status=KEEPING\|GONE\|ALL`（缺省 KEEPING；GONE = 三种离场状态）`&unit_id=&q=`（编号包含，忽略大小写） | `{items:[FishRow], total, next_offset, counts:{keeping,total}, can_manage}`，按编号自然排序（复用 `koi_board` 的池名数字排序函数）后取 `[offset, offset+limit)`；`total` = 筛选后总数；还有下一批时 `next_offset` = offset + 本批条数，否则 `null`；`counts` 不受筛选影响。（2026-11-26 用户确认鱼多时四项改进）新增 `&variety=`（`VARIETIES` 里的代码，未知 → 422）`&offset=`（缺省 0，< 0 → 422）`&limit=`（缺省 50，1–100，超出 → 422），去掉 `truncated` 和 500 条上限 | 2 |
 | 3 | POST `/koi/fish` | `{command_id, code, variety, unit_id, birth_year?, sex?, origin?, breeder?, note?}` | `{fish_id, version}` | 2 |
 | 4 | GET `/koi/fish/{fish_id}` | — | `{fish:FishRow+{origin,breeder,note,version}, photos:[PhotoRow], shows:[ShowRow], events:[EventRow], can_manage, can_delete}`（`can_delete` = 有 `photos.void`） | 2（photos/shows/events 先返回空数组，任务 3、4 填） |
 | 5 | POST `/koi/fish/{fish_id}/profile` | `{command_id, expected_version, code, variety, birth_year, sex, origin, breeder, note}`（整体替换，空值传 null） | `{fish_id, version}` | 2 |
@@ -156,7 +156,7 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
 
 已删除的鱼：所有接口都当作不存在（404），列表、计数、选项里都不出现；它的照片和小图下载授权返回 404。
 
-错误码：`KOI_ONLY`(409)；`KOI_FISH_CODE_TAKEN`(409，“这个编号已经用过了”)；`KOI_FISH_NOT_KEEPING`(409，“这条鱼已经不在养了”)；`VERSION_CONFLICT`(409，沿用现有)；`VALIDATION_FAILED`(422)；看不到的鱼 / 照片 / 记录一律 404。
+错误码：`KOI_ONLY`(409)；`KOI_FISH_CODE_TAKEN`(409，“这个编号已经用过了”)；`KOI_FISH_NOT_KEEPING`(409，“这条鱼已经不在养了”；照片登记的文案是“拍照时这条鱼已经不在养了”)；`VERSION_CONFLICT`(409，沿用现有)；`VALIDATION_FAILED`(422)；看不到的鱼 / 照片 / 记录一律 404。
 
 权限：GET 要 `photos.read`；所有 POST 要 `koi.fish.manage`，并且鱼当前所在鱼池在本人范围内（`tx.resource("unit", fish.unit_id)`，不在范围 → 404）。可见范围用 `tx.scope_sql("unit", "u")` 对鱼的 `unit_id` 过滤，**不看鱼池是否停用**。
 
@@ -212,7 +212,7 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
   - `test_list_natural_order_and_search`：`K-2, K-10, K-1` 返回顺序 `K-1, K-2, K-10`；`q=k-1` 返回 `K-1, K-10`。
   - `test_route_permission_fish_reads_use_photos_read`（纯函数）：`route_permission("GET", ".../koi/fish")=="photos.read"`，`route_permission("GET", ".../koi/pools")=="iot.telemetry.read"`（不变）。
 - [ ] **Step 2:** 跑测试确认失败。
-- [ ] **Step 3:** 实现。每个函数第一行 `require_koi(tx)`，再查权限。列表上限 500（多取 1 条判断 `truncated`）。`birth_year` 上限是服务器当前年份（`Asia/Shanghai`）。建档和改编号捕获唯一冲突转成 `KOI_FISH_CODE_TAKEN`。nginx 路由清单加 5 行，路由总数改为 256。
+- [ ] **Step 3:** 实现。每个函数第一行 `require_koi(tx)`，再查权限。列表上限 500（多取 1 条判断 `truncated`）（已被鱼多时四项改进取代：改为分批返回，见接口表第 2 条与 R8）。`birth_year` 上限是服务器当前年份（`Asia/Shanghai`）。建档和改编号捕获唯一冲突转成 `KOI_FISH_CODE_TAKEN`。nginx 路由清单加 5 行，路由总数改为 256。
 - [ ] **Step 4:** 跑本文件 + `tests/farm -k koi`，全过。
 - [ ] **Step 5:** 提交 `feat(koi): 鱼档案的选项、列表、建档、详情和改资料接口`。
 
@@ -251,7 +251,7 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
   - `make_thumbnail(source: Path, target: Path) -> dict | None`：Pillow 打开、按 EXIF 摆正、最长边缩到 640、存 JPEG（质量 80、0600 权限、先写临时文件再 `os.link`，目标已存在就直接用）；返回 `{sha256, byte_size}`；Pillow 不可用、解码失败、像素数超过 Pillow 默认上限时返回 `None` 并记日志，不抛错。
   - `media._asset_access` 新分支：素材出现在 `farm.koi_fish_photos` 的 `asset_id` 或 `thumb_asset_id` 里时——照片已作废或鱼已删除 → 404；否则要求 `photos.read` 且该鱼当前鱼池在本人范围内，不满足 → 403 / 404。分支放在“仅上传者可见”的兜底之前。
 
-登记规则：`attachments` 正好 1 个；素材属于本公司、是本人上传的、状态 `VERIFIED`、`content_type` 是 `image/jpeg` 或 `image/png`、没被别的鱼照片用过（否则 422 / 409）；鱼必须在养（否则 `KOI_FISH_NOT_KEEPING`）；`taken_at` 不晚于现在 + 5 分钟；`length_cm` 1.0–150.0、最多一位小数。小图的 `farm.media_assets` 行：`uploaded_by` = 当前用户、`client_asset_id` = 小图编号、`upload_state='VERIFIED'`、`object_key` = 小图编号、`upload_purpose` NULL，用 `ON CONFLICT DO NOTHING`。`unit_id` 快照取登记时鱼的当前鱼池。
+登记规则：`attachments` 正好 1 个；素材属于本公司、是本人上传的、状态 `VERIFIED`、`content_type` 是 `image/jpeg` 或 `image/png`、没被别的鱼照片用过（否则 422 / 409）；鱼必须在养（否则 `KOI_FISH_NOT_KEEPING`）（离场前拍的除外，见 R11）；`taken_at` 不晚于现在 + 5 分钟；`length_cm` 1.0–150.0、最多一位小数。小图的 `farm.media_assets` 行：`uploaded_by` = 当前用户、`client_asset_id` = 小图编号、`upload_state='VERIFIED'`、`object_key` = 小图编号、`upload_purpose` NULL，用 `ON CONFLICT DO NOTHING`。`unit_id` 快照取登记时鱼的当前鱼池。
 
 - [ ] **Step 1: 写失败的测试**：
   - `test_register_makes_thumbnail_and_shows_in_detail`：上传一张 1200×1800 的测试 JPEG 并登记（带 `length_cm=48`）；返回里 `thumb_asset_id` 不为空；详情 `photos` 有 1 条；列表里 `photo_count==1`、`latest_length_cm==48.0`、`cover.thumb_asset_id` 等于它；小图文件存在且最长边 ≤ 640。
@@ -261,7 +261,7 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
   - `test_deleted_fish_photos_not_downloadable`：鱼被删除后，它的原图和小图申请下载地址都是 404；鱼照片不能再登记到已删除的鱼（404）。
   - `test_void_hides_photo_and_blocks_download`：作废后详情里没有它、`photo_count` 归零、封面换成上一张；再要下载地址 → 404。别人作废需要 `photos.void`。
   - `test_set_length`：补填 `52.5` 成功；`0`、`151`、`48.25` → 422；作废的照片不能改。
-  - `test_register_rules`：`attachments` 两个 / 零个 → 422；用别人上传的素材 → 403 / 404；用 PDF 素材 → 422；同一素材登记到第二条鱼 → 409；鱼已出售 → 409 `KOI_FISH_NOT_KEEPING`；`taken_at` 是明天 → 422。
+  - `test_register_rules`：`attachments` 两个 / 零个 → 422；用别人上传的素材 → 403 / 404；用 PDF 素材 → 422；同一素材登记到第二条鱼 → 409；鱼已出售 → 409 `KOI_FISH_NOT_KEEPING`（离场前拍的除外，见 R11）；`taken_at` 是明天 → 422。
   - `test_upload_gate_allows_koi_fish_manage`：只有 `koi.fish.manage`（没有 `photos.submit`）的成员能申请上传票据。
   - `test_aquaculture_photo_library_unchanged`（水产不变）：水产公司 `GET /photos` 的返回里不出现任何鱼照片；水产员工的上传票据权限判断与基线相同。
 - [ ] **Step 2–4:** 确认失败 → 实现 → 本文件 + `tests/farm/test_farm_postgres.py -k photo` + `tests/farm/test_media_header_access.py` 全过。
@@ -321,7 +321,7 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
 - 顶部一行：`在养 N 条 · 已建档 M 条`；有 `can_manage` 时右侧“新建鱼档案”（进 `/koi/fish/edit/index`）。
 - 筛选：三个可点的标签“在养 / 已离场 / 全部”（默认在养）；一个搜索框“按编号找”（输入停 300 毫秒后查）。
 - 每条鱼一张卡片：左侧小图（96rpx × 144rpx，`f.files.download(thumbOf(cover))` 取到临时文件再显示，同时最多 4 个下载，下载失败显示占位底色；没有照片显示“还没拍照”）、`fishTitle`、`fishLine`、`N 张照片`；不在养的在标题旁加状态标签。点卡片进 `/koi/fish/detail/index?fish_id=…`。
-- 三种状态：读取中“正在读取鱼档案…”；空“还没有鱼档案” + 有权限时“新建第一条”；出错用 `.ui-feedback.is-error` + 重试。`truncated` 时底部提示“只显示前 500 条，请用编号搜索”。
+- 三种状态：读取中“正在读取鱼档案…”；空“还没有鱼档案” + 有权限时“新建第一条”；出错用 `.ui-feedback.is-error` + 重试。`truncated` 时底部提示“只显示前 500 条，请用编号搜索”（已被鱼多时四项改进取代：改为划到底分批加载，见 R8）。
 - 每次页面显示都重新读取（照片数、封面会变）；用 `sequence` + 会话快照丢弃过期结果。
 
 - [ ] **Step 1: 写失败的测试**：

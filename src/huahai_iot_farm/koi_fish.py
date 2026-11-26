@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
@@ -60,7 +61,8 @@ GONE = ("SOLD", "CULLED", "DEAD")
 LIST_FILTERS = {"KEEPING": ("KEEPING",), "GONE": GONE, "ALL": tuple(STATUS_LABELS)}
 CODE_MAX = 32
 BIRTH_YEAR_MIN = 1980
-LIST_LIMIT = 500
+PAGE_DEFAULT = 50  # 列表每批缺省条数
+PAGE_MAX = 100  # 列表每批最多条数（没有总数上限）
 BUSINESS_TZ = ZoneInfo("Asia/Shanghai")
 CODE_TAKEN = "这个编号已经用过了"
 CODE_INDEX = "koi_fish_code_key"  # 迁移 044：(organization_id, lower(code)) WHERE deleted_at IS NULL
@@ -252,31 +254,50 @@ def _uuid_or_none(value):
         fail("VALIDATION_FAILED", "鱼池编号格式不对", 422)
 
 
-def listing(tx, *, status="KEEPING", unit_id=None, q=None) -> dict:
-    """我看得到的鱼：按状态（在养 / 离场 / 全部）、鱼池、编号关键字筛选，编号自然排序，最多 500 条。"""
+def _page_int(value, name, default, low, high):
+    """分批参数：缺省用 default；不是整数或超出 [low, high]（high=None 不设上限）→ 422。"""
+    if value is None or value == "":
+        return default
+    text = str(value).strip()
+    number = int(text) if re.fullmatch(r"-?[0-9]{1,9}", text) else None
+    if number is None or number < low or (high is not None and number > high):
+        rule = f"{low}–{high} 的整数" if high is not None else f"不小于 {low} 的整数"
+        fail("VALIDATION_FAILED", f"{name} 须为{rule}", 422)
+    return number
+
+
+def listing(tx, *, status="KEEPING", unit_id=None, variety=None, q=None, offset=None, limit=None) -> dict:
+    """我看得到的鱼：按状态、鱼池、品种、编号关键字筛选，编号自然排序后分批返回。"""
     require_koi(tx)
     tx.require(READ)
     status = status or "KEEPING"
     if status not in LIST_FILTERS:
         fail("VALIDATION_FAILED", "status 只能是 KEEPING、GONE 或 ALL", 422)
     unit_id = _uuid_or_none(unit_id)
+    variety = _variety(variety) if variety not in (None, "") else None
     q = (q or "").strip() or None
+    offset = _page_int(offset, "offset", 0, 0, None)
+    limit = _page_int(limit, "limit", PAGE_DEFAULT, 1, PAGE_MAX)
     source, params = _visible_sql(tx)
     candidates = tx.all(
         f"""SELECT f.* FROM {source} AND f.status=ANY(%s::text[])
- AND (%s::uuid IS NULL OR f.unit_id=%s::uuid) AND (%s::text IS NULL OR strpos(lower(f.code),lower(%s::text))>0)""",
-        [*params, list(LIST_FILTERS[status]), unit_id, unit_id, q, q],
+ AND (%s::uuid IS NULL OR f.unit_id=%s::uuid) AND (%s::text IS NULL OR f.variety=%s::text)
+ AND (%s::text IS NULL OR strpos(lower(f.code),lower(%s::text))>0)""",
+        [*params, list(LIST_FILTERS[status]), unit_id, unit_id, variety, variety, q, q],
     )
+    # 自然排序在 Python 里做（复用 koi_board），所以先取全部候选再切片
     candidates.sort(key=lambda r: (_natural_key(r["code"].casefold()), r["code"], str(r["fish_id"])))
-    truncated = len(candidates) > LIST_LIMIT
+    page = candidates[offset : offset + limit]
+    end = offset + len(page)
     counts = tx.one(
         f"SELECT count(*) FILTER (WHERE f.status='KEEPING') AS keeping,count(*) AS total FROM {source}",
         params,
     )
     return {
-        "items": fish_row(tx, candidates[:LIST_LIMIT]),
+        "items": fish_row(tx, page),
+        "total": len(candidates),
+        "next_offset": end if end < len(candidates) else None,
         "counts": {"keeping": int(counts["keeping"]), "total": int(counts["total"])},
-        "truncated": truncated,
         "can_manage": MANAGE in tx.permissions(),
     }
 
