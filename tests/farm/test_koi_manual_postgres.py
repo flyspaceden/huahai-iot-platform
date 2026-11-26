@@ -116,6 +116,10 @@ def test_void(database, koi_clients, koi_unit):
     latest = in_tx(database, farmer, lambda tx: koi_manual.latest(tx, koi_unit))
     assert latest["kh"]["value"] == 130
 
+    # 列表里的 can_void：录入人本人能作废；只看的成员（不是录入人、也不能改提醒设置）不能
+    assert all(i["can_void"] for i in listing(koi_clients.farmer, koi_unit, "?indicator=kh"))
+    assert not any(i["can_void"] for i in listing(koi_clients.viewer, koi_unit, "?indicator=kh"))
+
     # 不是录入人、也不能改提醒设置的人不能作废
     denied = void(koi_clients.viewer, new_id)
     assert denied.status_code == 403, denied.text
@@ -130,6 +134,8 @@ def test_void(database, koi_clients, koi_unit):
     assert latest["kh"]["value"] == 110  # 作废的那条不再算最新
     items = {i["reading_id"]: i for i in listing(koi_clients.farmer, koi_unit, "?indicator=kh")}
     assert items[new_id]["voided"] is True and items[old_id]["voided"] is False
+    # 已作废的不再给作废
+    assert items[new_id]["can_void"] is False and items[old_id]["can_void"] is True
 
     points = in_tx(
         database,
@@ -198,6 +204,8 @@ updated_by) VALUES(%s,%s,'iot.alerts.configure',true,%s)
             (I["organization_id"], membership, LOCAL_PROFILES["admin"]),
         )
     try:
+        # 能改提醒设置的人在列表里看到别人录的也能作废
+        assert next(i for i in listing(koi_clients.admin, koi_unit) if i["reading_id"] == reading)["can_void"]
         r = void(koi_clients.admin, reading)
         assert r.status_code == 200, r.text
         assert r.json()["data"] == {**r.json()["data"], "reading_id": reading, "voided": True}
@@ -272,3 +280,39 @@ def test_rls_company_boundary(koi_clients, koi_unit):
             == 1
         )
         c.execute("ROLLBACK")
+
+
+def test_043_narrows_update_to_void_columns():
+    """043：运行账号对手工读数只剩作废两列的 UPDATE；回退恢复 041 的整表 UPDATE；都可重复执行。"""
+    from pathlib import Path
+
+    import psycopg
+
+    root = Path(__file__).resolve().parents[2]
+    up = (root / "sql/baseline/next/043_koi_manual_void_columns.sql").read_text()
+    down = (root / "sql/baseline/next/rollback/043_koi_manual_void_columns_down.sql").read_text()
+
+    def strip(text):
+        return "\n".join(line for line in text.splitlines() if line.strip() not in {"BEGIN;", "COMMIT;"})
+
+    def privileges(c):
+        return c.execute(
+            "SELECT has_table_privilege('huahai_farm_runtime','farm.koi_manual_readings','UPDATE'),"
+            " has_column_privilege('huahai_farm_runtime','farm.koi_manual_readings','voided_at','UPDATE'),"
+            " has_column_privilege('huahai_farm_runtime','farm.koi_manual_readings','voided_by','UPDATE'),"
+            " has_column_privilege('huahai_farm_runtime','farm.koi_manual_readings','value','UPDATE'),"
+            " has_table_privilege('huahai_farm_runtime','farm.koi_manual_readings','SELECT,INSERT'),"
+            " has_table_privilege('huahai_farm_runtime','farm.koi_manual_readings','DELETE')"
+        ).fetchone()
+
+    dsn = (root / ".local/farm-dev/owner-dsn").read_text().strip()
+    with psycopg.connect(dsn) as c:
+        try:
+            for _ in range(2):
+                c.execute(strip(up))
+                assert privileges(c) == (False, True, True, False, True, False)
+            for _ in range(2):
+                c.execute(strip(down))
+                assert privileges(c) == (True, True, True, True, True, False)
+        finally:
+            c.rollback()

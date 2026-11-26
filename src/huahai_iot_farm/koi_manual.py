@@ -2,7 +2,8 @@
 
 - 提交：要“填手工水质”（koi.water.submit）+ 这口鱼池在自己的范围内 + 当前公司是锦鲤；
   按命令编号幂等（同一编号重放返回原结果，换内容 409）。余氯检出即危险，回一句处置提示。
-- 列表：要“看读数”（iot.telemetry.read），含已作废的（标 voided），按测量时间倒序。
+- 列表：要“看读数”（iot.telemetry.read），含已作废的（标 voided），按测量时间倒序；
+  每条带 can_void（当前用户能否作废：未作废，且是录入人本人或能改提醒设置的人）。
 - 作废：只有录入人本人或能改提醒设置（iot.alerts.configure）的人；只作废不删除。
 - latest / points：给后面的鱼池看板、指标曲线共用（调用方自己先核权限与范围），都不含已作废的。
 - require_koi：当前公司不是锦鲤时 409 KOI_ONLY（锦鲤接口共用）。
@@ -137,12 +138,15 @@ def readings(tx, unit_id, indicator=None, limit=DEFAULT_LIMIT):
     if not 1 <= limit <= MAX_LIMIT:
         fail("VALIDATION_FAILED", f"limit 须在 1–{MAX_LIMIT} 之间", 422)
     rows = tx.all(
-        """SELECT r.reading_id,r.indicator,r.value,r.measured_at,r.voided_at,u.display_name AS recorded_by_name
+        """SELECT r.reading_id,r.indicator,r.value,r.measured_at,r.voided_at,r.recorded_by,
+ u.display_name AS recorded_by_name
  FROM farm.koi_manual_readings r LEFT JOIN farm.business_users u ON u.user_id=r.recorded_by
  WHERE r.organization_id=%s AND r.unit_id=%s AND (%s::text IS NULL OR r.indicator=%s::text)
  ORDER BY r.measured_at DESC, r.recorded_at DESC LIMIT %s""",
         (tx.org, unit_id, indicator, indicator, limit),
     )
+    # 能不能作废与作废接口同一口径：录入人本人，或能改提醒设置的人；已作废的不再给作废
+    can_configure = CONFIGURE in tx.permissions()
     return {
         "items": [
             {
@@ -153,6 +157,8 @@ def readings(tx, unit_id, indicator=None, limit=DEFAULT_LIMIT):
                 "measured_at": r["measured_at"],
                 "recorded_by_name": r["recorded_by_name"],
                 "voided": r["voided_at"] is not None,
+                "can_void": r["voided_at"] is None
+                and (can_configure or str(r["recorded_by"]) == str(tx.actor)),
             }
             for r in rows
         ]
