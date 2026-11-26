@@ -49,6 +49,23 @@ def test_validate_rejects_drug_name():
     assert not validate_text("溶解氧降到 5.8 mg/L，建议全池泼洒高锰酸钾并加开增氧。", FACTS)
 
 
+@pytest.mark.parametrize("text", [
+    "凌晨五点溶解氧降到 5.8 mg/L，建议夜间加开增氧，注意观察鱼的状态。",
+    "溶解氧降到 5.8 mg/L，水温二十度上下，建议夜间加开增氧并观察。",
+    "溶解氧降到 5.8 mg/L，氨氮零点五毫克左右，建议夜间加开增氧并观察。",
+    "溶解氧降到 5.8 mg/L，共有三项需要留意，建议夜间加开增氧并观察。",
+    "溶解氧降到 5.8 mg/L，比昨天低了百分之十，建议夜间加开增氧并观察。",
+    "溶解氧降到 5.8 mg/L，比昨天低二十 mg，建议夜间加开增氧并观察鱼。",
+])
+def test_validate_rejects_chinese_numeral_quantities(text):
+    assert not validate_text(text, FACTS)
+
+
+@pytest.mark.parametrize("fragment", ["用药", "加点药剂", "全池泼洒", "消毒一次", "杀菌", "抗生"])
+def test_validate_rejects_drug_and_disinfection_fragments(fragment):
+    assert not validate_text(f"凌晨 05:10 溶解氧降到 5.8 mg/L，建议夜间加开增氧，{fragment}。", FACTS)
+
+
 def test_validate_rejects_invented_time_and_bad_length():
     assert not validate_text("凌晨 04:10 溶解氧降到 5.8 mg/L，建议夜间加开增氧，注意观察。", FACTS)
     assert not validate_text("溶解氧 5.8。", FACTS)  # 太短
