@@ -1613,12 +1613,15 @@ python -m huahai_iot_farm.runtime_tasks --task koi-routine --interval-seconds 60
 ```
 
 - 间隔建议 600 秒：新接探头最多 10 分钟后默认预警生效；摘要在当地时间 6 点后的第一轮生成，当天已有则跳过。
+  摘要分批生成：每批一个事务、最多 3 口塘（模型在事务内调用），每轮最多 20 批，没轮到的塘下一轮接着做。
+  过去 24 小时有数据不足 12 小时、或探头序列读取出错的塘**本轮不写**（看板 summary 为 null，小程序显示“今天的摘要还没生成”），
+  后面的轮次数据够了再生成；日志 `koi summary: series read failed, retry later`。
   “有探头读数”的口径与提醒设置页“探头状态正常”相同（已绑定且有质量合格的读数）；每塘提醒项满 12 项时不再自动加。
 - **每日摘要用模型的三个开关**（三个都打开才调模型）：
   `HUAI_FARM_KOI_SUMMARY_LLM_ENABLED=true`、`HUAI_FARM_REPORT_EXTERNAL_PROCESSING_APPROVED=true`、`HUAI_SENSOR_VISION_API=bailian`；
   模型连接沿用 `farm-common.env` 里的 `HUAI_SENSOR_VISION_{ENDPOINT,ALLOWED_ORIGIN,MODEL,KEY_FILE}`（模型只能是 `qwen3-vl-plus` / `qwen3.8-flash`）。
   三个开关都开但连接配置不合法时任务启动即失败（不悄悄退回）。
-- **不开模型也能用**：摘要出规则文字（“数据不足，暂无摘要。” / “过去 24 小时各项指标都在正常范围。” /
+- **不开模型也能用**：摘要出规则文字（“过去 24 小时各项指标都在正常范围。” /
   “过去 24 小时有 N 项指标需要留意：……”），看板照常显示，`source="RULE"`。模型超时（单次 20 秒）、出错、写的内容
   数字没有出处 / 含药名 / 长度不在 20–300 字时同样改用规则文字，日志记 `koi summary: model unavailable` 或
   `koi summary: model text rejected`。只有 `source="AI"` 时小程序显示“AI 生成，仅供参考”。

@@ -5,7 +5,8 @@
 - validate_text：模型写的文字只有“数字都有出处、不写药名、长度合适”才采用；
 - BailianKoiSummary：照 quality_report_llm.BailianReportAnalysis 的请求写法，让模型写 3–5 句正文
   （不复用 interpret：它只取模型选的证据编号，会丢掉模型写的正文）；
-- run_once：给当前锦鲤公司每口在用的塘补当天的摘要，已有则跳过；
+- run_once：给当前锦鲤公司还没有当天摘要的塘补摘要，每次最多 3 口（分批由例行任务调用）；
+  数据不足 12 小时或序列读出错的塘不写（看板 summary 为 null），后面的轮次再试；
 - summary_for：看板读当天的摘要，没有返回 None。
 
 开关：HUAI_FARM_KOI_SUMMARY_LLM_ENABLED=true、HUAI_FARM_REPORT_EXTERNAL_PROCESSING_APPROVED=true、
@@ -44,6 +45,8 @@ READ = "iot.telemetry.read"
 GENERATE_AFTER_HOUR = 6
 WINDOW_HOURS = 24
 MIN_COVERAGE_HOURS = 12
+# 每次 run_once（一个事务）最多处理几口塘：模型在事务内调用，事务不能太长
+BATCH_PONDS = 3
 BUCKET_MINUTES = 24 * 60 // koi_board.SERIES_BUCKETS
 MIN_TEXT, MAX_TEXT = 20, 300
 MAX_ALERTS = 20
@@ -278,15 +281,39 @@ def build_from_environment(*, environ=None, transport=bounded_https):
 
 # ---------------------------------------------------------------- 取数
 
-def _day_stats(tx, unit_id, probe, now) -> tuple[dict[str, dict], float]:
-    """过去 24 小时各探头指标（取最新那一路探头）的统计，和有数据的小时数（各指标里最长的那段）。"""
+class SeriesReadFailed(Exception):
+    """某一路探头的序列读取出错（读数函数报错被 koi_board._guarded 当成“没有数据”）：这口塘本轮不写摘要。"""
+
+
+def _series(tx, unit_id, key, probe, since, until) -> list[tuple[datetime, float]]:
+    """与 koi_board.probe_series 相同的取数，但能分清“没有数据”和“读出错”（出错抛 SeriesReadFailed）。"""
+    item = INDICATORS[key]
+    readings = probe.get(item.metric_code) or []
+    if not readings:
+        return []
+    latest = koi_board._latest(readings)
+    if not koi_board._valid_channel(latest["gateway_id"], latest["channel_id"]):
+        return []
+    rows = koi_board._telemetry_rows(
+        tx, unit_id, item.metric_code, since, until, latest["gateway_id"], latest["channel_id"],
+        koi_board.SERIES_BUCKETS,
+    )
+    if rows is None:
+        raise SeriesReadFailed(key)
+    return koi_board.parse_rows(item, rows)
+
+
+def _day_stats(tx, unit_id, probe, now) -> tuple[dict[str, dict], float, dict[str, list[float]]]:
+    """过去 24 小时各探头指标（取最新那一路探头）的统计、有数据的小时数（各指标里最长的那段），
+    以及给看板 18 项算日变化用的水温 / pH 序列（覆盖不足 12 小时的不给，同 koi_board._day_series）。
+    任一路序列读出错抛 SeriesReadFailed。"""
     until = koi_board.to_ms(now)
     since = until - WINDOW_HOURS * 3600 * 1000
-    stats, coverage = {}, 0.0
+    stats, coverage, day_series = {}, 0.0, {}
     for key, item in INDICATORS.items():
         if item.kind != "PROBE" or not probe.get(item.metric_code):
             continue
-        points = koi_board.probe_series(tx, unit_id, key, probe, since, until, koi_board.SERIES_BUCKETS)
+        points = _series(tx, unit_id, key, probe, since, until)
         if not points:
             continue
         values = [v for _, v in points]
@@ -298,8 +325,11 @@ def _day_stats(tx, unit_id, probe, now) -> tuple[dict[str, dict], float]:
             "warn_minutes": levels.count("WARN") * BUCKET_MINUTES,
             "danger_minutes": levels.count("DANGER") * BUCKET_MINUTES,
         }
-        coverage = max(coverage, (points[-1][0] - points[0][0]).total_seconds() / 3600)
-    return stats, coverage
+        span = points[-1][0] - points[0][0]
+        coverage = max(coverage, span.total_seconds() / 3600)
+        if key in koi_board.SWINGS.values() and span >= koi_board.MIN_COVERAGE:
+            day_series[key] = values
+    return stats, coverage, day_series
 
 
 def _alerts(tx, unit_id, now) -> list[dict]:
@@ -332,8 +362,13 @@ def _write(tx, provider, facts) -> tuple[str, str, str | None]:
     return "RULE", fallback_text(facts), None
 
 
-def run_once(tx, provider, now) -> int:
-    """给当前锦鲤公司每口在用的塘补当天的摘要（当地时间 6 点以后，已有则跳过），返回生成条数。"""
+def run_once(tx, provider, now, *, exclude=frozenset(), handled=None) -> int:
+    """给当前锦鲤公司还没有当天摘要的塘补摘要，一次最多处理 BATCH_PONDS 口塘（当地时间 6 点以后），
+    返回生成条数。
+
+    模型在本事务内调用，所以每次只处理几口塘，由 runtime_tasks.koi_routine_once 分批多次调用（每批一个事务）。
+    数据不足 12 小时、或任一路序列读出错的塘本轮不写，后面的轮次再试（看板在此之前 summary 为 null）。
+    exclude：本轮已处理过（含跳过）的塘，不再选；handled：本次处理过的塘追加到这个列表（调用方据此推进）。"""
     if not koi_manual.is_koi(tx):
         return 0
     local = now.astimezone(LOCAL)
@@ -348,10 +383,11 @@ def run_once(tx, provider, now) -> int:
         for r in tx.all(
             """SELECT u.unit_id FROM farm.production_units u
  WHERE u.organization_id=%s AND u.status='ACTIVE' AND u.unit_type='POND'
+ AND NOT (u.unit_id=ANY(%s::uuid[]))
  AND NOT EXISTS(SELECT 1 FROM farm.koi_daily_summaries s WHERE s.organization_id=u.organization_id
    AND s.unit_id=u.unit_id AND s.summary_date=%s)
- ORDER BY u.unit_id""",
-            (tx.org, day),
+ ORDER BY u.unit_id LIMIT %s""",
+            (tx.org, sorted(str(u) for u in exclude), day, BATCH_PONDS),
         )
     ]
     if not units:
@@ -359,9 +395,17 @@ def run_once(tx, provider, now) -> int:
     latest = koi_board._probe_readings(tx, units, now)
     created = 0
     for unit_id in units:
+        if handled is not None:
+            handled.append(unit_id)
         probe = latest.get(unit_id, {})
-        items = koi_board.unit_items(tx, unit_id, now, probe)
-        stats, coverage = _day_stats(tx, unit_id, probe, now)
+        try:
+            stats, coverage, day_series = _day_stats(tx, unit_id, probe, now)
+        except SeriesReadFailed:
+            log.warning("koi summary: series read failed, retry later")
+            continue
+        if coverage < MIN_COVERAGE_HOURS:
+            continue  # 数据不足：不写，等数据够了的轮次再生成
+        items = koi_board.build_items(probe, koi_manual.latest(tx, unit_id), day_series, now)
         facts = build_facts(items, stats, _alerts(tx, unit_id, now), coverage)
         source, text, model = _write(tx, provider, facts)
         row = tx.one(

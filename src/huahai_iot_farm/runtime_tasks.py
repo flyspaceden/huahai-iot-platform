@@ -196,6 +196,9 @@ def notify_once(service, actor, company_id, *, now=None):
     return {"planned": planned, **sent, "processed": bool(planned or sum(sent.values()))}
 
 
+KOI_SUMMARY_BATCHES = 20
+
+
 def koi_routine_once(service, actor, company_id, *, now=None):
     """锦鲤鱼池例行一轮：先开启新接探头的默认预警，再补当天的每日摘要；两步各自一个事务。
 
@@ -204,7 +207,20 @@ def koi_routine_once(service, actor, company_id, *, now=None):
     with _catalog_scope(service):
         seeded = service.run(actor, company_id, koi_alerts.seed_unit_items)
         provider = getattr(service, "koi_summary_provider", None)
-        summaries = service.run(actor, company_id, lambda tx: koi_summary.run_once(tx, provider, at))
+        summaries, attempted = 0, set()
+        # 摘要分批：每批一个事务、最多 3 口塘（模型在事务内调用），本轮最多 KOI_SUMMARY_BATCHES 批；
+        # 处理过（含数据不足跳过）的塘本轮不再选，下一轮再试
+        for _ in range(KOI_SUMMARY_BATCHES):
+            handled = []
+
+            def batch(tx, handled=handled):
+                handled.clear()  # 串行化冲突重试时从头记
+                return koi_summary.run_once(tx, provider, at, exclude=frozenset(attempted), handled=handled)
+
+            summaries += service.run(actor, company_id, batch)
+            if not handled:
+                break
+            attempted.update(handled)
     return {"seeded": seeded, "summaries": summaries}
 
 
