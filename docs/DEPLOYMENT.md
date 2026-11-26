@@ -1502,8 +1502,9 @@ Nginx：农事 2 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
      公司超级管理员、场长、技术员、养殖员，并把这四个职责的版本 +1；之后由平台“职责设置”维护，重复执行不覆盖；
   3. `farm.ensure_runtime_task_actor` 取 013 定义原样复制、拒绝清单末尾加 `koi.water.submit`；已有系统任务账号补这一条拒绝。
   不涉及历史投影函数指纹契约，可重复执行。
-- **顺序：040 → 041 → 切代码。** 新代码在没有 041 的库上调这三个接口会因缺表报错；不调这三个接口的功能不受影响。
-  041 可先于切代码执行（旧代码不认识新权限码和新表，不受影响）。
+- **顺序：040 → 041 → 切代码，041 紧挨着切代码执行。** 新代码在没有 041 的库上调这三个接口会因缺表报错。
+  **041 不能提前很久执行**：旧代码不按公司类型过滤权限清单，041 写入的 `koi_water` 项会出现在水产养殖公司的
+  “职责与权限”（公司 `/role-definitions`、个人调整等）里，直到新代码上线。所以迁移放在切代码前一刻执行（整体顺序见 10.20.4）。
 
 ```bash
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/041_koi_manual_readings.sql
@@ -1526,7 +1527,9 @@ Nginx：农事 3 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
 - `GET /api/iot/farm/v1/organizations/{uuid}/units/{uuid}/koi/manual-readings`（列表，`?indicator=&limit=` 走查询串，map 用 `$uri`）
 - `POST /api/iot/farm/v1/organizations/{uuid}/koi/manual-readings/{uuid}/voids`（作废）
 
-回退：先把 API 切回不含这三个接口的 release，再执行 down。**down 会删表，已填的手工读数随之丢失**，需要保留时先导出；
+回退：先把 API 切回不含这三个接口的 release，**切回后立刻**执行 down（顺序 043 → 042 → 041 → 040，见 10.20.5）：
+旧代码 + 041 还在的这段时间，水产养殖公司的“职责与权限”里会多出 `koi_water` 项，窗口越短越好。
+**down 会删表，已填的手工读数随之丢失**，需要保留时先导出；
 `koi_water` 项、它的职责默认和个人调整一并删掉，`farm.ensure_runtime_task_actor` 恢复 013 定义；职责版本号不回退（只是多 +1）。
 
 ## 10.17 锦鲤通道：鱼池列表与鱼池看板（2026-11-26，未部署）
@@ -1538,6 +1541,9 @@ Nginx：农事 3 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
 
 - **不需要迁移**：只读现有函数 `farm.overview_iot`（最新读数）、`farm.iot_unit_telemetry`（水温、pH 过去 24 小时序列）
   和 041 的 `farm.koi_manual_readings`（最近一条未作废的手工数）。**顺序：041 → 切代码**。
+- 鱼池列表（`/koi/pools`）只做两次查询（一次 `farm.overview_iot` 取全部鱼池的最新读数、一次取各池最近的手工数），
+  **不取 24 小时序列**，耗时不随鱼池数线性增长；因此列表上的注意 / 危险项数不含“水温日变化”“pH 日波动”两项（看板照常显示）。
+  列表按池名里的数字排序（1号、2号、…、10号）。
 - 权限：两条都按“看读数”（`iot.telemetry.read`，与 `GET …/units/{uuid}/iot/series` 相同）；水产养殖公司调用一律 409 `KOI_ONLY`
   （缺“看读数”的成员会先被 403 拦下，读接口接受这一顺序）；别家公司 / 不在范围的鱼池 404。
 - 读数函数出错时看板照常返回（对应指标按“未接入”/“数据不足 12 小时”），日志记一条
@@ -1563,8 +1569,9 @@ Nginx：农事 2 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
   **顺序：041 → 切代码**。
 - 权限：“看读数”（`iot.telemetry.read`）；水产养殖公司 409 `KOI_ONLY`；别家公司 / 不在范围 / 不是塘 / 未知指标 404；
   `range` 只能是 `1d|3d|7d|30d`，其他 422。返回里的 `can_submit_manual` / `can_configure_alert` 与看板同义。
-- 一次详情最多约 9 次 `farm.iot_unit_telemetry` 查询（非离子氨三路 × 曲线 / 当天 / 上周）；读数函数出错照常返回空曲线，
-  日志关键字仍是 `koi board: series query failed`。
+- 一次详情的 `farm.iot_unit_telemetry` 查询次数：非离子氨最多 9 次（三路 × 曲线 / 当天 / 上周，3 / 7 / 30 天），
+  最近一天 6 次（曲线由当天分析的 294 段在本地重新分成 48 段，不再单独查）；其他探头指标最近一天 2 次、其余范围 3 次；
+  水温日变化 / pH 日波动 2–3 次；手工指标 0 次。读数函数出错照常返回空曲线，日志关键字仍是 `koi board: series query failed`。
 
 Nginx：农事 1 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`），同步到两台现网的 map 并 `nginx -t && nginx -s reload`：
 
@@ -1586,10 +1593,14 @@ Nginx：农事 1 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
      `farm.koi_daily_summaries`（每塘每天一条摘要）。都开并强制行级安全 `company_boundary`，`huahai_farm_runtime` 只有 SELECT / INSERT；
   3. `farm.runtime_task_scopes` 取 006 定义原样复制，只加任务名 `koi-routine`（只挑锦鲤公司、且有在用的塘）。
   不改系统任务账号（它已有看读数、看预警、改提醒设置三项），不涉及历史投影函数指纹契约，可重复执行。
-- **顺序：040 → 041 → 042 → 切代码 → 启用 koi-routine 任务。** 新代码启动时核对 042 的两张表（缺则启动失败，同 005 的做法），
+- **顺序：040 → 041 → 042 → 043 → 切代码 → 启用 koi-routine 任务。** 新代码启动时核对 042 的两张表（缺则启动失败，同 005 的做法），
   看板的 `summary` 读摘要表。
-- 提醒设置的指标选项：硝酸盐（41212）、ORP（41213）只在锦鲤公司出现；水产养殖公司的选项、默认值与改动前一致
-  （保存这两个编码按“不支持的指标”422 拒绝）。
+- 自动开启**一律用锦鲤默认预警线**（上面 1. 的 10 条，与 042 锦鲤分支同一组数，代码里是 `koi_alerts.KOI_DEFAULT_LINES`），
+  不读公司默认值：水产养殖改成锦鲤的公司，公司默认值仍是水产养殖的 5 条（如水温低于 15℃ 预警），自动开启照样按锦鲤的 10 条；
+  公司默认值和已有提醒项都不动。
+- 指标选项：硝酸盐（41212）、ORP（41213）只在锦鲤公司出现。水产养殖公司在提醒设置、首页指标设置、塘口规则、规则中心、
+  固定基线、规则导入、鱼种阶段标准、水质报告选项里看到的指标与改动前一致；保存时选这两个编码一律 422 拒绝
+  （提醒设置 `UNKNOWN_METRIC`，其余 `VALIDATION_FAILED`）。
 
 ```bash
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/042_koi_alert_defaults_and_summary.sql
@@ -1627,9 +1638,101 @@ python -m huahai_iot_farm.runtime_tasks --task koi-routine --interval-seconds 60
   `koi summary: model text rejected`。只有 `source="AI"` 时小程序显示“AI 生成，仅供参考”。
 - 发给模型的只有该鱼池过去 24 小时的指标统计（名称、单位、最低 / 最高 / 平均及时刻、评级、预警记录），不含公司、塘名或人员信息。
 
-回退：先停 `koi-routine` 任务、API 切回上一 release，再执行 down。down 删两张新表（已生成的摘要随之丢失），
+回退：先停 `koi-routine` 任务、API 切回上一 release，再执行 down（先 043 再 042，见 10.20.5）。down 删两张新表（已生成的摘要随之丢失），
 `farm.alert_seed_defaults` / `farm.runtime_task_scopes` 恢复原定义；**已自动开启的提醒项和锦鲤公司已补的默认值不删**
 （属于养殖场的设置，回退后照常生效，可在设置页改）。
+
+## 10.20 锦鲤通道：公司类型（040）、作废授权收窄（043）、指标目录登记与上线顺序（2026-11-26，未部署）
+
+### 10.20.1 公司类型（040）
+
+- `sql/baseline/next/040_org_business_type.sql`（回退 `rollback/040_org_business_type_down.sql`）：
+  `iot.organizations.business_type`（`AQUACULTURE` 默认 / `KOI`），已有公司全部是水产养殖、行为不变；
+  `admin_rpc.open_company` 换成 7 参数签名（末尾 `p_business_type`，默认水产养殖，原 6 参数版本删掉）；
+  公司 JSON / 公司列表带类型、`update_organization` 认 `business_type`；`farm.company_business_type()` 给农事运行账号读当前公司类型。
+  不涉及历史投影函数指纹契约，可重复执行。
+- **执行前后都在测试服务器上核一次历史契约**（两次结果必须相同，期望 `t`）：
+
+```bash
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 执行前，记下结果
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/040_org_business_type.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 执行后，与执行前相同
+```
+
+执行后核对（以 huahai_owner）：
+
+```sql
+SELECT business_type, count(*) FROM iot.organizations GROUP BY 1;            -- 期望只有 AQUACULTURE（上线前没有锦鲤公司）
+SELECT to_regprocedure('admin_rpc.open_company(text,text,text,text,text,uuid,text)') IS NOT NULL,
+       to_regprocedure('admin_rpc.open_company(text,text,text,text,text,uuid)') IS NULL;          -- 期望 t | t
+SELECT has_function_privilege('huahai_farm_runtime', 'farm.company_business_type()', 'EXECUTE'); -- 期望 t
+```
+
+- **040 之后不要再执行 011**（`011_company_opening.sql`）：011 会重新建出 6 参数的 `admin_rpc.open_company`，
+  与 040 的 7 参数版本并存；后台开通公司时 6 个参数的调用同时匹配两个重载，报“函数不唯一”，开通公司失败。
+  误跑了就再执行一次 040（040 会删掉 6 参数版本）。
+- 回退：down 开头有守卫——**042 还在时拒绝执行**（报“先回退 042”）：042 的 `farm.alert_seed_defaults` /
+  `farm.runtime_task_scopes` 用到公司类型，先删公司类型会让**所有公司**的默认阈值补齐和例行任务报错。
+  041 不依赖 040，可以在 041 还在时回退 040，但按整体倒序回退最稳妥（10.20.5）。down 会删掉类型列（锦鲤公司回退后都按水产养殖使用）。
+
+### 10.20.2 手工读数作废授权收窄（043）
+
+- `sql/baseline/next/043_koi_manual_void_columns.sql`（回退 `rollback/043_koi_manual_void_columns_down.sql`）：
+  041 给 `huahai_farm_runtime` 的是 `farm.koi_manual_readings` 整表 UPDATE；业务上只有“作废”改行，
+  043 收回整表 UPDATE，改成只给 `UPDATE (voided_at, voided_by)`。SELECT / INSERT 不变，仍没有 DELETE。不改数据，可重复执行。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/043_koi_manual_void_columns.sql
+```
+
+```sql
+SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_manual_readings', 'UPDATE'),                   -- 期望 f
+       has_column_privilege('huahai_farm_runtime', 'farm.koi_manual_readings', 'voided_at', 'UPDATE');      -- 期望 t
+```
+
+- 回退：down 恢复整表 UPDATE（041 已回退、表不存在时什么都不做）。旧代码只改作废两列，043 在不在都能用。
+
+### 10.20.3 硝酸盐 / ORP 指标目录登记（scripts/register_koi_metric_catalog.py）
+
+锦鲤的硝酸盐（41212）、ORP（41213）要登记进运行时指标目录（变成可用）后，看板、提醒设置才能用到这两项。
+脚本只走后台已鉴权的审批接口（ADD → review → apply，幂等键稳定），不直接写 SQL、不下发设备命令；
+默认只检查，`--apply` 才登记；已存在但字段不一致的指标不覆盖，直接报错。
+
+- **只在本次修复（水产养殖公司各处指标目录去掉 41212 / 41213，10.19）部署之后再登记。** 旧代码不按公司类型过滤指标目录，
+  先登记会让水产养殖公司的首页指标设置、塘口规则、规则中心、鱼种标准、水质报告选项里多出这两项。
+- 先空跑看结果，再登记：
+
+```bash
+python scripts/register_koi_metric_catalog.py --client-helper <后台客户端脚本>            # 只检查：期望 missing_codes=[41212, 41213]
+python scripts/register_koi_metric_catalog.py --client-helper <后台客户端脚本> --apply    # 登记
+python scripts/register_koi_metric_catalog.py --client-helper <后台客户端脚本>            # 再检查：期望 missing_codes=[]
+```
+
+- 登记后核对：水产养殖公司 `GET …/overview-settings` 的 `metric_options` 里没有 41212 / 41213；锦鲤公司有。
+
+### 10.20.4 跨仓库发布顺序
+
+1. 数据库：**040 → 041 → 042 → 043**，紧挨着下一步执行（041 不能提前，原因见 10.16）；
+2. 后端 API（含 `koi-routine` 任务的代码），切换后再启用 `koi-routine` 定时任务（10.19）；
+3. 后台前端（admin-web）：**必须在后端之后**——新后台开通公司会带 `business_type`，旧后端的请求模型不认这个字段，
+   开通公司直接 422；
+4. 小程序：在后端之后（新小程序配旧后端时，`bootstrap` 里没有公司类型，所有公司按水产养殖显示，不出错）；
+5. 本次修复部署完成后，按 10.20.3 登记硝酸盐 / ORP 指标目录。
+
+### 10.20.5 回退顺序
+
+先停 `koi-routine` 任务 → 小程序、后台前端回到上一版（后台前端先于后端回退，否则新后台 + 旧后端开通公司 422）→
+API 切回上一 release → **切回后立刻**执行 down：043 → 042 → 041 → 040（040 的 down 在 042 还在时会拒绝执行）。
+旧代码 + 041 还在的这段时间，水产养殖公司的“职责与权限”里会多出 `koi_water` 项，所以 down 紧跟在切 API 之后。
+已登记的 41212 / 41213 指标目录不必回退（旧代码下水产养殖公司会看到这两项，可在指标目录审批里停用）。
+
+### 10.20.6 上线检查清单（锦鲤）
+
+- 锦鲤公司的探头**必须走采集登记（登记 / 部署）**接入，不能只做旧式测点绑定（只有 `farm.unit_point_bindings`）：
+  旧式绑定的探头读数会出现在看板、鱼池列表和每日摘要上（可能显示“危险”），但默认预警线**不会自动开启**、也不会出预警
+  （验收记录 O1）。上线前对每个锦鲤鱼池核一遍：提醒设置页里该塘的探头状态是“正常”而不是“未绑定”。
+- 040–043 执行前后 `farm._history_contract_ok()` 相同；040 之后没有再执行 011。
+- 指标目录登记（10.20.3）在本次修复部署之后做；登记后水产养殖公司的首页指标设置里没有硝酸盐 / ORP。
 
 ## 11. 备份
 
