@@ -1734,6 +1734,99 @@ API 切回上一 release → **切回后立刻**执行 down：043 → 042 → 04
 - 040–043 执行前后 `farm._history_contract_ok()` 相同；040 之后没有再执行 011。
 - 指标目录登记（10.20.3）在本次修复部署之后做；登记后水产养殖公司的首页指标设置里没有硝酸盐 / ORP。
 
+## 10.21 锦鲤鱼档案（迁移 044）（2026-11-26，未部署）
+
+锦鲤养殖场的小程序多一个“我的鱼”：每条鱼一份档案（编号、品种、出生年份、性别、来源、繁殖场、备注、当前鱼池、在养 / 已出售 / 已淘汰 / 已死亡），
+可以换池、改状态、记参赛记录、拍照记成长（照片可带体长），也可以删除（软删除：小程序里谁都看不到，库里的数据和照片文件都保留）。
+水产养殖公司调这些接口一律 409 `KOI_ONLY`，界面、权限页面、接口返回与改动前一致。
+设计：`docs/plans/KOI_CHANNEL_DESIGN_20261125.md`；计划：`.superpowers/sdd/KOI_CHANNEL_PHASE2_PLAN_20261126/`。
+
+- `sql/baseline/next/044_koi_fish.sql`（回退 `rollback/044_koi_fish_down.sql`）：
+  1. 新表四张：`farm.koi_fish`（鱼档案；编号同公司内不分大小写唯一，已删除的鱼不占编号）、`farm.koi_fish_events`（换池与状态流水，只增不改）、
+     `farm.koi_fish_shows`（参赛记录，只作废）、`farm.koi_fish_photos`（鱼照片：原图 + 可选小图、拍照时的鱼池、体长，只作废）。
+     都开并强制行级安全 `company_boundary`，收回 PUBLIC；`huahai_farm_runtime` 只有 SELECT / INSERT 和按列的 UPDATE（同 043 的做法），
+     没有整表 UPDATE、没有 DELETE；
+  2. 权限清单新项 `koi_fish`“管理鱼档案（锦鲤）”（农事码 `koi.fish.manage`，第 2 类日常、d 层；只在平台“职责设置”和锦鲤公司的页面显示）。
+     职责默认只在这一项第一次建立时写入：公司超级管理员、场长、技术员、养殖员（只看成员没有），并把这四个职责的版本 +1；
+     之后由平台“职责设置”维护，重复执行不覆盖。看鱼档案用现有的“看记录”（`photos.read`），删除鱼、作废别人录的照片 / 参赛记录
+     用现有的“撤销照片”（`photos.void`），不再新增权限项；
+  3. `farm.ensure_runtime_task_actor` 取 041 定义原样复制、拒绝清单末尾加 `koi.fish.manage`；已有系统任务账号补这一条拒绝。
+  不涉及历史投影函数指纹契约，可重复执行。
+- **顺序：（040–043 已上线）→ 044 → 紧接着切后端代码。**
+  - 新代码启动时检查这四张新表（`runtime.py` 的启动必需表清单），缺表启动即失败（`FARM_MIGRATION_CONTRACT_REQUIRED`）；
+  - 新代码的素材下载授权（`media._asset_access`）会查 `farm.koi_fish_photos`，缺表时**所有**走到这一步的素材下载（含水产养殖公司的照片 / 文件）都会出错；
+  - 旧代码不认识新权限项：旧代码只按公司类型去掉 `koi.water.submit`，044 执行后到切代码前，水产养殖公司成员的有效权限、
+    个人调整里可能多出 `koi.fish.manage`（没有接口用它，但页面会显示）。所以 044 放在切代码前一刻执行，窗口越短越好（同 10.16 对 041 的说明）。
+- **执行前后各核一次历史契约**（两次结果必须相同）：
+
+```bash
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 执行前，记下结果
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/044_koi_fish.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 执行后，与执行前相同
+```
+
+执行后核对（以 huahai_owner）：
+
+```sql
+SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+ WHERE oid IN ('farm.koi_fish'::regclass, 'farm.koi_fish_events'::regclass,
+               'farm.koi_fish_shows'::regclass, 'farm.koi_fish_photos'::regclass);           -- 期望四行 t | t
+SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_fish', 'UPDATE'),
+       has_table_privilege('huahai_farm_runtime', 'farm.koi_fish_photos', 'DELETE'),
+       has_column_privilege('huahai_farm_runtime', 'farm.koi_fish_photos', 'voided_at', 'UPDATE');  -- 期望 f | f | t
+SELECT role_code FROM farm.role_default_items WHERE item_key = 'koi_fish' ORDER BY 1;
+-- 期望 4 行：COMPANY_ADMIN / FARMER / MANAGER / TECHNICIAN
+SELECT farm.role_allows_farm('FARMER', 'koi.fish.manage'), farm.role_allows_farm('OBSERVER', 'koi.fish.manage');  -- 期望 t | f
+```
+
+- 照片：小程序走现有通用上传，原图存在农事照片私有目录（`farm-api.env` 的 `HUAI_FARM_PRIVATE_STORAGE_ROOT`，填 `<私有目录>`）；
+  登记时后端生成小图（最长边 640 的 JPEG），**小图放在同一个私有目录，文件名是小图编号**（由原图编号固定推出）；
+  列表和成长记录用小图，点开才取原图。小图生成失败（坏文件、像素过大、写文件出错）不影响登记，这张照片没有小图，列表退回用原图；
+  日志关键字 `koi thumbnail skipped`。照片下载跟着鱼当前所在鱼池的负责范围授权，照片作废或鱼已删除后下载返回 404。
+- **Pillow 是生成小图的依赖**：目前不是直接依赖，是经 `pdfplumber`、`reportlab` 传递装进来的（见 `uv.lock`）。
+  生产缺 Pillow 时只是不生成小图（日志 `koi thumbnail skipped: Pillow unavailable`），登记和下载照常。
+  上线前在 API 的虚拟环境里核一次：`<API虚拟环境>/bin/python -c "import PIL; print(PIL.__version__)"`。
+- 磁盘：照片只增不删。平台后台“系统健康”页的“磁盘”一项改为真实检查照片私有目录所在磁盘（只在健康页显示，**不主动发消息**）：
+  用到八成显示 `ATTENTION` / `DISK_USAGE_HIGH`（“警告”），九成显示 `ATTENTION` / `DISK_USAGE_CRITICAL`（message 写“严重”）；
+  后台拿不到照片私有目录时显示 `UNVERIFIED` / `DISK_PROBE_NOT_CONFIGURED`，检查出错 `UNVERIFIED` / `DISK_PROBE_FAILED`。
+  目录取自农事服务已有的私有目录配置，不新增环境变量。上线后打开健康页确认“磁盘”不是 `DISK_PROBE_NOT_CONFIGURED`，之后定期看一眼。
+- 鱼列表一次最多 500 条（超出提示用搜索）；只负责部分鱼池的成员只看到那些鱼池里的鱼。
+
+Nginx：农事 13 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`，农事路由总数 251 → 264），同步到两台现网的网关路由清单（map）
+并 `nginx -t && nginx -s reload`。都在 `/api/iot/farm/v1/organizations/{uuid}` 下：
+
+- `GET …/koi/fish-options`（建档选项：品种、性别、来源、状态、我看得到的在用鱼池）
+- `GET …/koi/fish`（鱼列表，`?status=&unit_id=&q=` 走查询串，map 用 `$uri`）
+- `POST …/koi/fish`（建档）
+- `GET …/koi/fish/{uuid}`（鱼详情：照片、参赛记录、换池与状态流水）
+- `POST …/koi/fish/{uuid}/profile`（改资料）
+- `POST …/koi/fish/{uuid}/moves`（换池）
+- `POST …/koi/fish/{uuid}/status`（改状态）
+- `POST …/koi/fish/{uuid}/shows`（加参赛记录）
+- `POST …/koi/fish-shows/{uuid}/voids`（作废参赛记录）
+- `POST …/koi/fish/{uuid}/photos`（登记照片）
+- `POST …/koi/fish-photos/{uuid}/voids`（作废照片）
+- `POST …/koi/fish-photos/{uuid}/length`（补 / 改体长）
+- `POST …/koi/fish/{uuid}/deletion`（删除鱼，确认码须与鱼的编号一致）
+
+没有 DELETE 路由。
+
+发布顺序：数据库 044 → 后端 API（紧接着）→ 网关路由 13 条 → 小程序**后上**（新小程序配旧后端时“我的鱼”取不到数据）。
+小程序上传开发版由 Claude 做，体验版、提审、发布由用户在微信后台操作。
+
+回退：小程序回到上一版 → **先把 API 切回不含鱼档案的 release** → 再执行 down
+（反过来先执行 down，新代码会因缺表启动失败、素材下载出错）：
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/044_koi_fish_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 与回退前相同
+```
+
+- **库里有任何鱼档案数据（任一公司的鱼、流水、参赛记录、照片，含已删除的鱼）时 down 会拒绝执行并报错**：删表会永久丢掉鱼档案和照片登记
+  （照片是训练数据）。确需回退时先导出备份、经用户确认后人工清空四张表再执行。照片原图和小图文件不随回退删除，留在私有目录里。
+- down 删四张表、`koi_fish` 项及其职责默认和个人调整，`farm.ensure_runtime_task_actor` 恢复 041 定义；职责版本号不回退（只是多 +1）。
+  旧代码 + 044 还在的这段时间，水产养殖公司的权限页面可能多出 `koi.fish.manage`，所以 down 紧跟在切 API 之后。
+
 ## 11. 备份
 
 ```bash
