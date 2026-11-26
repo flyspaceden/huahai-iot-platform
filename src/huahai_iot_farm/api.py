@@ -25,6 +25,7 @@ from . import (
     alert_delivery,
     alert_settings,
     join_requests,
+    koi_board,
     koi_manual,
     alert_notifications,
     alert_rule_center,
@@ -1281,6 +1282,15 @@ RETURNING *""",
     @router.post(ORG_PATH + "/koi/manual-readings/{reading_id}/voids")
     def koi_manual_void(request: Request, organization_id: UUID, reading_id: UUID, body: m.KoiManualVoid):
         return run(request, organization_id, lambda tx: koi_manual.void(tx, reading_id, body), True)
+
+    # ---- 锦鲤通道：鱼池列表与鱼池看板（只读；非锦鲤公司 409 KOI_ONLY）
+    @router.get(ORG_PATH + "/koi/pools")
+    def koi_pools(request: Request, organization_id: UUID):
+        return run(request, organization_id, koi_board.pools)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/koi/board")
+    def koi_unit_board(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: koi_board.board(tx, unit_id))
 
     @router.get(ORG_PATH + "/alerts")
     def alerts_list(

@@ -1529,6 +1529,27 @@ Nginx：农事 3 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
 回退：先把 API 切回不含这三个接口的 release，再执行 down。**down 会删表，已填的手工读数随之丢失**，需要保留时先导出；
 `koi_water` 项、它的职责默认和个人调整一并删掉，`farm.ensure_runtime_task_actor` 恢复 013 定义；职责版本号不回退（只是多 +1）。
 
+## 10.17 锦鲤通道：鱼池列表与鱼池看板（2026-11-26，未部署）
+
+锦鲤养殖场的小程序首页改看鱼池看板：18 项指标（核心 / 重要 / 稳定性 / 手工测试四组）按评级范围
+`2026-11-25.1`（`koi_indicators.RANGES_VERSION`）给出 优秀 / 正常 / 注意 / 危险，读数停更、异常、未接入、还没测、
+缺少原始数据各有说明，不给评级；另给若干句提示（非离子氨、日波动、KH / GH、余氯偏离时，以及水温低于 12℃ 的越冬提示）。
+设计：`docs/plans/KOI_CHANNEL_DESIGN_20261125.md`；计划：`docs/plans/KOI_CHANNEL_PHASE1_PLAN_20261126.md` Task 6。
+
+- **不需要迁移**：只读现有函数 `farm.overview_iot`（最新读数）、`farm.iot_unit_telemetry`（水温、pH 过去 24 小时序列）
+  和 041 的 `farm.koi_manual_readings`（最近一条未作废的手工数）。**顺序：041 → 切代码**。
+- 权限：两条都按“看读数”（`iot.telemetry.read`，与 `GET …/units/{uuid}/iot/series` 相同）；水产养殖公司调用一律 409 `KOI_ONLY`
+  （缺“看读数”的成员会先被 403 拦下，读接口接受这一顺序）；别家公司 / 不在范围的鱼池 404。
+- 读数函数出错时看板照常返回（对应指标按“未接入”/“数据不足 12 小时”），日志记一条
+  `koi board: latest|series query failed`，按此关键字排查。
+
+Nginx：农事 2 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`），同步到两台现网的 map 并 `nginx -t && nginx -s reload`：
+
+- `GET /api/iot/farm/v1/organizations/{uuid}/koi/pools`（鱼池列表，带各池注意 / 危险项数）
+- `GET /api/iot/farm/v1/organizations/{uuid}/units/{uuid}/koi/board`（鱼池看板）
+
+回退：API 切回上一 release 即可（无数据变更）；新版小程序在旧后端上锦鲤首页取不到看板。
+
 ## 11. 备份
 
 ```bash

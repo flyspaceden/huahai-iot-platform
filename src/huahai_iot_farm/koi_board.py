@@ -1,0 +1,354 @@
+"""锦鲤通道：鱼池列表与鱼池看板（18 项指标评级、停更与异常处理、提示）。
+
+- build_items / build_notices：纯函数，给看板、指标详情（Task 7）、每日摘要（Task 8）共用；
+- pools / board：两条只读接口，先判公司类型（非锦鲤 409 KOI_ONLY），再核“看读数”，再核塘范围；
+- 最新读数取 farm.overview_iot（与首页、提醒设置同一来源），过去 24 小时序列取 farm.iot_unit_telemetry
+  （与 GET …/units/{unit_id}/iot/series 同一函数），都在本事务内执行，读数函数出错只当没有数据，不让看板报错。
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import psycopg
+
+from huahai_iot.metrics import get_metric
+
+from . import koi_manual
+from .koi_derived import swing, unionized_ammonia
+from .koi_indicators import GROUP_TITLES, INDICATORS, RANGES_VERSION, rate
+
+log = logging.getLogger(__name__)
+
+READ = "iot.telemetry.read"
+SUBMIT = "koi.water.submit"
+CONFIGURE = "iot.alerts.configure"
+
+STATE_TEXTS = {
+    "OK": "",
+    "STALE": "数据已停更",
+    "ABNORMAL": "读数异常",
+    "NOT_CONNECTED": "未接入",
+    "NOT_MEASURED": "还没测",
+}
+TOO_SHORT = "数据不足 12 小时"
+STALE_FLOOR_SECONDS = 1800
+DEFAULT_DISPLAY_SECONDS = 600
+# 非离子氨的三项原始指标，缺少时按这个顺序列名
+NH3_INPUTS = ("tan", "ph", "temp")
+# 日变化指标 → 用哪个原始指标的 24 小时序列
+SWINGS = {"temp_swing": "temp", "ph_swing": "ph"}
+MIN_COVERAGE = timedelta(hours=12)
+SERIES_BUCKETS = 288  # 24 小时按 5 分钟一段
+LOW_TEMP = 12
+NOTICE_TEXTS = {
+    "ph_swing": "pH 一天内波动 {v}，偏大。通常是碱度（KH）偏低，建议测一次 KH。",
+    "temp_swing": "水温一天内变化 {v}℃，偏大，注意保温或遮阳。",
+    "nh3": "非离子氨 {v} mg/L，偏高，建议减少投喂并换水。",
+    "kh": "KH {v} mg/L，偏离建议范围，pH 可能不稳。",
+    "gh": "GH {v} mg/L，偏离建议范围。",
+    "chlorine": "检出余氯，请立即除氯。",
+}
+LOW_TEMP_TEXT = "低温期，少喂或停喂。"
+PROBE_CODES = [item.metric_code for item in INDICATORS.values() if item.metric_code is not None]
+CHANNEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+
+
+# ---------------------------------------------------------------- 纯函数
+
+def _number_text(value: float) -> str:
+    """最多 3 位小数、去掉末尾的 0：6.8 → "6.8"，1.0 → "1"，0.15207 → "0.152"。"""
+    text = f"{round(value, 3):f}".rstrip("0").rstrip(".")
+    return "0" if text in ("", "-0") else text
+
+
+def _sane(item, value) -> bool:
+    if not isinstance(value, (int, float)) or not math.isfinite(value):
+        return False
+    return item.sane_min <= value <= item.sane_max
+
+
+def _when(value):
+    if value is None or isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _latest(readings):
+    """同一指标多路探头：取采样时间最新的一路（采样时间缺失的排最后）。"""
+    floor = datetime.min.replace(tzinfo=UTC)
+    return max(readings, key=lambda r: _when(r.get("observed_at")) or floor)
+
+
+def _stale(reading) -> bool:
+    display = reading.get("display_seconds") or DEFAULT_DISPLAY_SECONDS
+    freshness = reading.get("freshness_seconds")
+    return freshness is None or freshness > max(3 * display, STALE_FLOOR_SECONDS)
+
+
+def _item(item, state, *, value=None, source=None, observed_at=None, channel=None, state_text=None):
+    ok = state == "OK"
+    return {
+        "key": item.key,
+        "name": item.name,
+        "unit": item.unit,
+        "group": item.group,
+        "kind": item.kind,
+        "state": state,
+        "state_text": STATE_TEXTS.get(state, "") if state_text is None else state_text,
+        # 只有正常读数才评级；电导率、TDS 不评级（level 恒为 None）
+        "level": rate(item.key, value) if ok and value is not None else None,
+        # NaN / 无穷大（读数解析不了或质量不合格）不能进 JSON，按无数值返回
+        "value": value if value is not None and math.isfinite(value) else None,
+        "value_text": _number_text(value) if value is not None and math.isfinite(value) else None,
+        "source": source,
+        "observed_at": observed_at,
+        "manual_allowed": item.manual_allowed,
+        "channel": channel,
+    }
+
+
+def _measured(item, probe, manual):
+    """探头指标与手工指标：探头优先，没有探头读数时用手工数。"""
+    readings = (probe.get(item.metric_code) or []) if item.metric_code is not None else []
+    if readings:
+        r = _latest(readings)
+        value = r.get("value")
+        value = float(value) if isinstance(value, (int, float)) else math.nan
+        channel = {"gateway_id": r.get("gateway_id"), "channel_id": r.get("channel_id")}
+        state = "STALE" if _stale(r) else "OK" if _sane(item, value) else "ABNORMAL"
+        return _item(
+            item, state, value=value, source="PROBE", observed_at=r.get("observed_at"), channel=channel
+        )
+    entry = manual.get(item.key) if item.manual_allowed else None
+    if entry is not None:
+        value = float(entry["value"])
+        state = "OK" if _sane(item, value) else "ABNORMAL"
+        return _item(item, state, value=value, source="MANUAL", observed_at=entry.get("measured_at"))
+    return _item(item, "NOT_MEASURED" if item.kind == "MANUAL" else "NOT_CONNECTED")
+
+
+def _nh3(item, measured):
+    """非离子氨：氨氮、pH、水温都要是探头来源且读数正常才算。"""
+    missing = [
+        INDICATORS[key].name
+        for key in NH3_INPUTS
+        if not (measured[key]["state"] == "OK" and measured[key]["source"] == "PROBE")
+    ]
+    if missing:
+        return _item(item, "MISSING_INPUT", source="DERIVED", state_text=f"缺少{'、'.join(missing)}数据")
+    tan, ph, temp = (measured[key]["value"] for key in NH3_INPUTS)
+    observed = [_when(measured[key]["observed_at"]) for key in NH3_INPUTS]
+    value = round(unionized_ammonia(tan, ph, temp), 4)
+    observed_at = min((o for o in observed if o), default=None)
+    return _item(item, "OK", value=value, source="DERIVED", observed_at=observed_at)
+
+
+def _swing(item, series, now):
+    """日变化：序列里超出合理范围的点先剔除，剩余不足 2 个点按数据不足（覆盖不足 12 小时由取数时判定）。"""
+    base = INDICATORS[SWINGS[item.key]]
+    points = [float(v) for v in series or [] if _sane(base, v)]
+    value = swing(points)
+    if value is None:
+        return _item(item, "MISSING_INPUT", source="DERIVED", state_text=TOO_SHORT)
+    return _item(item, "OK", value=round(value, 4), source="DERIVED", observed_at=now)
+
+
+def build_items(
+    probe: dict[int, list[dict]], manual: dict[str, dict], day_series: dict[str, list[float]], now
+) -> list[dict]:
+    """18 项指标按目录顺序各一项。
+
+    probe[metric_code]：该指标各路探头的最新读数 [{value, observed_at, freshness_seconds, display_seconds,
+    gateway_id, channel_id}]；manual[indicator]：最近一条未作废的手工数 {value, measured_at}；
+    day_series["temp" | "ph"]：过去 24 小时的数值序列（调用方只在覆盖满 12 小时时给）。
+    """
+    measured = {
+        key: _measured(item, probe, manual) for key, item in INDICATORS.items() if item.kind != "DERIVED"
+    }
+    result = []
+    for key, item in INDICATORS.items():
+        if key == "nh3":
+            result.append(_nh3(item, measured))
+        elif key in SWINGS:
+            result.append(_swing(item, day_series.get(SWINGS[key]), now))
+        else:
+            result.append(measured[key])
+    return result
+
+
+def build_notices(items: list[dict]) -> list[dict]:
+    """提示：算出来的和手工的指标处于注意 / 危险时各一句；水温正常且低于 12℃ 加一句越冬提示（不算故障）。"""
+    notices = []
+    for item in items:
+        if item["state"] != "OK":
+            continue
+        if item["key"] == "temp" and item["value"] < LOW_TEMP:
+            notices.append({"key": "temp", "level": item["level"], "text": LOW_TEMP_TEXT})
+        template = NOTICE_TEXTS.get(item["key"])
+        if template and item["level"] in ("WARN", "DANGER"):
+            text = template.format(v=item["value_text"])
+            notices.append({"key": item["key"], "level": item["level"], "text": text})
+    return notices
+
+
+def counts(items: list[dict]) -> tuple[int, int]:
+    """(注意项数, 危险项数)。"""
+    levels = [item["level"] for item in items]
+    return levels.count("WARN"), levels.count("DANGER")
+
+
+# ---------------------------------------------------------------- 取数
+
+def _guarded(tx, label, query):
+    """读数函数出错只当没有数据（与提醒设置一致）；串行化冲突 / 死锁照常抛出给外层重试。"""
+    try:
+        with tx.connection.transaction():
+            return query()
+    except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
+        raise
+    except psycopg.Error as error:
+        log.warning("koi board: %s query failed (%s)", label, type(error).__name__)
+        return None
+
+
+def _float(text):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return math.nan
+
+
+def _probe_readings(tx, unit_ids, now) -> dict[str, dict[int, list[dict]]]:
+    """{unit_id: {metric_code: [读数]}}：每路探头的最新读数。"""
+    if not unit_ids:
+        return {}
+    facts = _guarded(
+        tx,
+        "latest",
+        lambda: tx.one(
+            "SELECT farm.overview_iot(%s::uuid[], '{}'::uuid[], %s::int[]) AS facts",
+            ([str(u) for u in unit_ids], PROBE_CODES),
+        )["facts"],
+    )
+    grouped: dict[str, dict[int, list[dict]]] = {}
+    for r in (facts or {}).get("readings") or []:
+        # 只看设备读数（与提醒设置一致）；没有采样时间的空读数不算数据
+        if r.get("source_type") not in (None, "DEVICE") or r.get("metric_code") not in PROBE_CODES:
+            continue
+        observed = _when(r.get("observed_at"))
+        if observed is None:
+            continue
+        definition = get_metric(r["metric_code"])
+        display = definition.display_interval_seconds if definition else None
+        # 质量不合格的读数按读数异常显示
+        value = _float(r.get("value_text")) if r.get("quality") in (None, "GOOD") else math.nan
+        grouped.setdefault(str(r.get("unit_id")), {}).setdefault(r["metric_code"], []).append({
+            "value": value,
+            "observed_at": observed,
+            "freshness_seconds": max(0, int((now - observed).total_seconds())),
+            "display_seconds": display or DEFAULT_DISPLAY_SECONDS,
+            "gateway_id": r.get("gateway_id"),
+            "channel_id": r.get("channel_id"),
+        })
+    return grouped
+
+
+def _valid_channel(gateway_id, channel_id) -> bool:
+    try:
+        UUID(str(gateway_id))
+    except ValueError:
+        return False
+    return isinstance(channel_id, str) and CHANNEL_PATTERN.fullmatch(channel_id) is not None
+
+
+def _day_series(tx, unit_id, probe, now) -> dict[str, list[float]]:
+    """水温、pH 过去 24 小时的序列（取最新那一路探头），剔除不合理的点后覆盖不足 12 小时的不给。"""
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    until = (now - epoch) // timedelta(milliseconds=1)
+    since = until - 24 * 3600 * 1000
+    series = {}
+    for key in set(SWINGS.values()):
+        item = INDICATORS[key]
+        readings = probe.get(item.metric_code) or []
+        if not readings:
+            continue
+        latest = _latest(readings)
+        if not _valid_channel(latest["gateway_id"], latest["channel_id"]):
+            continue
+        rows = _guarded(
+            tx,
+            "series",
+            lambda code=item.metric_code, r=latest: tx.one(
+                "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,false,%s,%s,%s) AS rows",
+                (unit_id, code, since, until, str(r["gateway_id"]), r["channel_id"], SERIES_BUCKETS),
+            )["rows"],
+        )
+        points = []
+        for row in rows or []:
+            original = row.get("original") or {}
+            if original.get("quality") not in (None, "GOOD"):
+                continue
+            value, observed = _float(original.get("value_text")), _when(row.get("observed_at"))
+            if observed is not None and _sane(item, value):
+                points.append((observed, value))
+        if points and max(p[0] for p in points) - min(p[0] for p in points) >= MIN_COVERAGE:
+            series[key] = [value for _, value in sorted(points)]
+    return series
+
+
+def unit_items(tx, unit_id, now=None, probe=None) -> list[dict]:
+    """某口鱼池的 18 项指标（调用方自己先核公司类型、权限与范围）。"""
+    now = now or datetime.now(UTC)
+    if probe is None:
+        probe = _probe_readings(tx, [unit_id], now).get(str(unit_id), {})
+    return build_items(probe, koi_manual.latest(tx, unit_id), _day_series(tx, unit_id, probe, now), now)
+
+
+# ---------------------------------------------------------------- 接口
+
+def pools(tx, now=None):
+    """当前用户有权看的全部鱼池，各带注意 / 危险项数。"""
+    from .overview import visible_units
+
+    koi_manual.require_koi(tx)
+    tx.require(READ)
+    now = now or datetime.now(UTC)
+    units = sorted(visible_units(tx), key=lambda u: (u["name"] or "", str(u["unit_id"])))
+    probe = _probe_readings(tx, [u["unit_id"] for u in units], now)
+    result = []
+    for unit in units:
+        warn, danger = counts(unit_items(tx, unit["unit_id"], now, probe.get(str(unit["unit_id"]), {})))
+        result.append({
+            "unit_id": unit["unit_id"],
+            "name": unit["name"],
+            "station_id": unit["station_id"],
+            "warn_count": warn,
+            "danger_count": danger,
+        })
+    return {"ranges_version": RANGES_VERSION, "items": result}
+
+
+def board(tx, unit_id, now=None):
+    """一口鱼池的看板：四组共 18 项、提示；summary 在每日摘要（Task 8）之前固定为 null。"""
+    koi_manual.require_koi(tx)
+    tx.require(READ)
+    unit = tx.resource("unit", unit_id)
+    items = unit_items(tx, unit_id, now)
+    permissions = tx.permissions()
+    return {
+        "unit": {"unit_id": unit["unit_id"], "name": unit["name"]},
+        "ranges_version": RANGES_VERSION,
+        "summary": None,
+        "notices": build_notices(items),
+        "groups": [
+            {"key": key, "title": title, "items": [i for i in items if i["group"] == key]}
+            for key, title in GROUP_TITLES.items()
+        ],
+        "can_submit_manual": SUBMIT in permissions,
+        "can_configure_alert": CONFIGURE in permissions,
+    }
