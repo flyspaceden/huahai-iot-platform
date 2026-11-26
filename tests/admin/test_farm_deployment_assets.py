@@ -56,12 +56,15 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
                     segment = UUID_PATTERN
                 elif name == "version" and value["type"] == "integer":
                     segment = "[1-9][0-9]{0,9}"
+                elif name == "key" and value["type"] == "string":
+                    # 锦鲤指标标识（koi_indicators 目录里的 key：小写字母、数字和下划线，如 nh3）
+                    segment = "[a-z0-9_]{1,32}"
                 else:
                     assert name == "token" and value["type"] == "string"
                     segment = "[0-9a-f]{2,4096}[.][0-9a-f]{64}"
                 pattern = pattern.replace("{" + name + "}", segment)
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 250
+    assert len(expected) == 251
     assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text

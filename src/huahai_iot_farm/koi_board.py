@@ -1,6 +1,7 @@
 """锦鲤通道：鱼池列表与鱼池看板（18 项指标评级、停更与异常处理、提示）。
 
 - build_items / build_notices：纯函数，给看板、指标详情（Task 7）、每日摘要（Task 8）共用；
+- probe_series / parse_rows / to_ms：某一路探头的分段序列，看板的 24 小时序列与指标详情的曲线共用；
 - pools / board：两条只读接口，先判公司类型（非锦鲤 409 KOI_ONLY），再核“看读数”，再核塘范围；
 - 最新读数取 farm.overview_iot（与首页、提醒设置同一来源），过去 24 小时序列取 farm.iot_unit_telemetry
   （与 GET …/units/{unit_id}/iot/series 同一函数），都在本事务内执行，读数函数出错只当没有数据，不让看板报错。
@@ -268,38 +269,66 @@ def _valid_channel(gateway_id, channel_id) -> bool:
     return isinstance(channel_id, str) and CHANNEL_PATTERN.fullmatch(channel_id) is not None
 
 
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def to_ms(moment: datetime) -> int:
+    """时间点 → 毫秒时间戳（farm.iot_unit_telemetry 的时间参数）。"""
+    return (moment - EPOCH) // timedelta(milliseconds=1)
+
+
+def parse_rows(item, rows) -> list[tuple[datetime, float]]:
+    """farm.iot_unit_telemetry 返回的行 → [(采样时间, 数值)]，按时间正序。
+
+    质量不合格、数值解析不了、超出合理范围、没有采样时间的点都剔除。
+    """
+    points = []
+    for row in rows or []:
+        original = row.get("original") or {}
+        if original.get("quality") not in (None, "GOOD"):
+            continue
+        value, observed = _float(original.get("value_text")), _when(row.get("observed_at"))
+        if observed is not None and _sane(item, value):
+            points.append((observed, value))
+    return sorted(points)
+
+
+def _telemetry_rows(tx, unit_id, code, since_ms, until_ms, gateway_id, channel_id, buckets):
+    """某一路探头在 [since_ms, until_ms] 内的分段序列（每段取最新一个读数）；查询出错返回 None。"""
+    return _guarded(
+        tx,
+        "series",
+        lambda: tx.one(
+            "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,false,%s,%s,%s) AS rows",
+            (unit_id, code, since_ms, until_ms, str(gateway_id), channel_id, buckets),
+        )["rows"],
+    )
+
+
+def probe_series(tx, unit_id, key, probe, since_ms, until_ms, buckets) -> list[tuple[datetime, float]]:
+    """某探头指标（取最新那一路探头）的分段序列；没有探头或通道标识不合法时为空。"""
+    item = INDICATORS[key]
+    readings = (probe.get(item.metric_code) or []) if item.metric_code is not None else []
+    if not readings:
+        return []
+    latest = _latest(readings)
+    if not _valid_channel(latest["gateway_id"], latest["channel_id"]):
+        return []
+    rows = _telemetry_rows(
+        tx, unit_id, item.metric_code, since_ms, until_ms, latest["gateway_id"], latest["channel_id"], buckets
+    )
+    return parse_rows(item, rows)
+
+
 def _day_series(tx, unit_id, probe, now) -> dict[str, list[float]]:
     """水温、pH 过去 24 小时的序列（取最新那一路探头），剔除不合理的点后覆盖不足 12 小时的不给。"""
-    epoch = datetime(1970, 1, 1, tzinfo=UTC)
-    until = (now - epoch) // timedelta(milliseconds=1)
+    until = to_ms(now)
     since = until - 24 * 3600 * 1000
     series = {}
     for key in set(SWINGS.values()):
-        item = INDICATORS[key]
-        readings = probe.get(item.metric_code) or []
-        if not readings:
-            continue
-        latest = _latest(readings)
-        if not _valid_channel(latest["gateway_id"], latest["channel_id"]):
-            continue
-        rows = _guarded(
-            tx,
-            "series",
-            lambda code=item.metric_code, r=latest: tx.one(
-                "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,false,%s,%s,%s) AS rows",
-                (unit_id, code, since, until, str(r["gateway_id"]), r["channel_id"], SERIES_BUCKETS),
-            )["rows"],
-        )
-        points = []
-        for row in rows or []:
-            original = row.get("original") or {}
-            if original.get("quality") not in (None, "GOOD"):
-                continue
-            value, observed = _float(original.get("value_text")), _when(row.get("observed_at"))
-            if observed is not None and _sane(item, value):
-                points.append((observed, value))
-        if points and max(p[0] for p in points) - min(p[0] for p in points) >= MIN_COVERAGE:
-            series[key] = [value for _, value in sorted(points)]
+        points = probe_series(tx, unit_id, key, probe, since, until, SERIES_BUCKETS)
+        if points and points[-1][0] - points[0][0] >= MIN_COVERAGE:
+            series[key] = [value for _, value in points]
     return series
 
 

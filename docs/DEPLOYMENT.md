@@ -1550,6 +1550,28 @@ Nginx：农事 2 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
 
 回退：API 切回上一 release 即可（无数据变更）；新版小程序在旧后端上锦鲤首页取不到看板。
 
+## 10.18 锦鲤通道：指标详情（2026-11-26，未部署）
+
+小程序点任一指标进入详情页：当前值和档位、建议范围（优秀 / 正常 / 注意 + 危险区）、本鱼池该指标已开启的预警线、
+最近一天 / 三天 / 七天 / 一个月曲线（分段数 48 / 72 / 84 / 120，每段取最新一个读数）、手工读数点、当天分析
+（上海时间当天 0 点到现在的最低 / 最高及时间、均值、最大差值，比上一小时 / 昨天同一时刻 / 上周同一时刻：取对比时刻前后
+30 分钟内最近的点，没有为 null）、同一鱼池核心指标里的其他项、三段固定说明文字。非离子氨曲线由氨氮、pH、水温三路按段对齐后逐段计算；
+水温日变化、pH 日波动曲线每天一个点（当天跨度不足 12 小时的那天不给，最近一天为空）。
+设计：`docs/plans/KOI_CHANNEL_DESIGN_20261125.md` 7.3；计划：`docs/plans/KOI_CHANNEL_PHASE1_PLAN_20261126.md` Task 7。
+
+- **不需要迁移**：只读 `farm.overview_iot`、`farm.iot_unit_telemetry`、`farm.alert_items`（预警线）和 041 的 `farm.koi_manual_readings`。
+  **顺序：041 → 切代码**。
+- 权限：“看读数”（`iot.telemetry.read`）；水产养殖公司 409 `KOI_ONLY`；别家公司 / 不在范围 / 不是塘 / 未知指标 404；
+  `range` 只能是 `1d|3d|7d|30d`，其他 422。返回里的 `can_submit_manual` / `can_configure_alert` 与看板同义。
+- 一次详情最多约 9 次 `farm.iot_unit_telemetry` 查询（非离子氨三路 × 曲线 / 当天 / 上周）；读数函数出错照常返回空曲线，
+  日志关键字仍是 `koi board: series query failed`。
+
+Nginx：农事 1 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`），同步到两台现网的 map 并 `nginx -t && nginx -s reload`：
+
+- `GET /api/iot/farm/v1/organizations/{uuid}/units/{uuid}/koi/indicators/{key}`（`key` 为小写字母、数字、下划线，1–32 位）
+
+回退：API 切回上一 release 即可（无数据变更）；新版小程序在旧后端上详情页报“资源不存在”。
+
 ## 11. 备份
 
 ```bash

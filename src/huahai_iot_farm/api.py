@@ -26,6 +26,7 @@ from . import (
     alert_settings,
     join_requests,
     koi_board,
+    koi_detail,
     koi_manual,
     alert_notifications,
     alert_rule_center,
@@ -1291,6 +1292,12 @@ RETURNING *""",
     @router.get(ORG_PATH + "/units/{unit_id}/koi/board")
     def koi_unit_board(request: Request, organization_id: UUID, unit_id: UUID):
         return run(request, organization_id, lambda tx: koi_board.board(tx, unit_id))
+
+    # 指标详情：range 在业务里核（先判公司类型再回 422），所以直接从查询串取，不交给 FastAPI 校验
+    @router.get(ORG_PATH + "/units/{unit_id}/koi/indicators/{key}")
+    def koi_indicator_detail(request: Request, organization_id: UUID, unit_id: UUID, key: str):
+        range_key = request.query_params.get("range", "1d")
+        return run(request, organization_id, lambda tx: koi_detail.detail(tx, unit_id, key, range_key))
 
     @router.get(ORG_PATH + "/alerts")
     def alerts_list(
