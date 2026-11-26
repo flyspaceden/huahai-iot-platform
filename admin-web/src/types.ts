@@ -47,6 +47,8 @@ export interface Organization {
   source: SourceType
   creditSubjectRef?: string
   version?: number
+  /** 公司类型：AQUACULTURE 水产养殖 / KOI 锦鲤；旧数据可能没有 */
+  businessType?: string
 }
 
 export interface Gateway {

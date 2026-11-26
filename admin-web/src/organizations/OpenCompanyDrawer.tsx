@@ -1,8 +1,8 @@
-// 开通公司（抽屉）：公司名称、超级管理员姓名、超级管理员手机号三项；成功后抽屉内容换成完成卡片。
+// 开通公司（抽屉）：公司名称、公司类型（水产养殖 / 锦鲤）、超级管理员姓名、超级管理员手机号；成功后抽屉内容换成完成卡片。
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Button, Drawer, TextField } from '../design'
 import DoneCard, { DoneFact } from './DoneCard'
-import { compactPhone, displayPhone, openCompany, type OpenCompanyResult } from './companyOpening.api'
+import { BUSINESS_TYPES, businessTypeLabel, compactPhone, displayPhone, openCompany, type BusinessType, type OpenCompanyResult } from './companyOpening.api'
 import { useCheckedSubmit } from './useCheckedSubmit'
 
 export interface OpenCompanyDrawerProps {
@@ -22,7 +22,7 @@ export interface OpenCompanyDrawerProps {
 }
 
 /** 已提交但结果未定的一次开通：操作编号 + 当时填写的内容。 */
-export interface PendingOpening { key: string; name: string; admin: string; phone: string }
+export interface PendingOpening { key: string; name: string; admin: string; phone: string; businessType?: BusinessType }
 
 export default function OpenCompanyDrawer(props: OpenCompanyDrawerProps) {
   // 每次打开都是全新的一次填写（新的操作编号）
@@ -38,6 +38,7 @@ function OpenCompanyBody({ onClose, onOpened, onEnter, existingNames = [], check
   const [name, setName] = useState(pending?.name ?? '')
   const [admin, setAdmin] = useState(pending?.admin ?? '')
   const [phone, setPhone] = useState(pending?.phone ?? '')
+  const [businessType, setBusinessType] = useState<BusinessType>(pending?.businessType ?? 'AQUACULTURE')
   const [errors, setErrors] = useState<{ name?: string; admin?: string; phone?: string }>({})
   const [result, setResult] = useState<OpenCompanyResult | null>(null)
   const submit = useCheckedSubmit(UNSURE, checkDelaysMs, pending?.key)
@@ -54,12 +55,12 @@ function OpenCompanyBody({ onClose, onOpened, onEnter, existingNames = [], check
     }
     setErrors(next)
     if (next.name || next.admin || next.phone) return
-    await attempt({ key: submit.key(), name, admin, phone })
+    await attempt({ key: submit.key(), name, admin, phone, businessType })
   }
   /** 提交或核对：结果出来之前这次填写由页面保管，关掉抽屉也不丢编号。 */
   const attempt = async (filled: PendingOpening, checking = false) => {
     onPendingChange?.(filled)
-    const outcome = await submit.run(key => openCompany({ name: filled.name.trim(), superAdminName: filled.admin.trim(), superAdminPhone: compactPhone(filled.phone)! }, key), checking)
+    const outcome = await submit.run(key => openCompany({ name: filled.name.trim(), superAdminName: filled.admin.trim(), superAdminPhone: compactPhone(filled.phone)!, businessType: filled.businessType ?? 'AQUACULTURE' }, key), checking)
     if (outcome.status === 'unsure') return
     onPendingChange?.(null)
     if (outcome.status !== 'ok') return
@@ -74,7 +75,7 @@ function OpenCompanyBody({ onClose, onOpened, onEnter, existingNames = [], check
     void attempt(pending, true)
   }, [])
   const nextCompany = () => {
-    submit.reset(); setResult(null); setName(''); setAdmin(''); setPhone(''); setErrors({})
+    submit.reset(); setResult(null); setName(''); setAdmin(''); setPhone(''); setBusinessType('AQUACULTURE'); setErrors({})
     window.setTimeout(() => nameRef.current?.focus(), 0)
   }
 
@@ -84,12 +85,19 @@ function OpenCompanyBody({ onClose, onOpened, onEnter, existingNames = [], check
       <Button variant="primary" onClick={() => onEnter(result)}>进入这家公司</Button>
       <Button onClick={nextCompany}>继续开通下一家</Button>
     </>}>
+      <DoneFact label="公司类型">{businessTypeLabel(result.businessType)}</DoneFact>
       <DoneFact label="超级管理员"><span>{result.superAdmin.displayName}</span><span className="done-card__phone">{displayPhone(result.superAdmin.phoneMasked)}</span></DoneFact>
     </DoneCard>
       : <form id={formId} className="open-company__form" onSubmit={event => { void send(event) }} noValidate>
         <TextField ref={nameRef} label="公司名称" value={name} maxLength={128} autoComplete="off" readOnly={submit.locked}
           onChange={event => { setName(event.target.value); setErrors(current => ({ ...current, name: undefined })) }}
           error={errors.name} hint={!errors.name && duplicate ? '已有同名公司，仍可继续开通' : undefined} />
+        <fieldset className="open-company__type" disabled={submit.locked}>
+          <legend>公司类型</legend>
+          <div className="open-company__type-options">
+            {BUSINESS_TYPES.map(type => <label key={type} className="ds-check"><input type="radio" className="ds-check__input" name={`${formId}-business-type`} value={type} checked={businessType === type} onChange={() => setBusinessType(type)} /><span className="ds-check__label">{businessTypeLabel(type)}</span></label>)}
+          </div>
+        </fieldset>
         <TextField label="超级管理员姓名" value={admin} maxLength={64} autoComplete="off" readOnly={submit.locked}
           onChange={event => { setAdmin(event.target.value); setErrors(current => ({ ...current, admin: undefined })) }} error={errors.admin} />
         <TextField label="超级管理员手机号" value={phone} type="tel" inputMode="numeric" maxLength={20} autoComplete="off" readOnly={submit.locked}
