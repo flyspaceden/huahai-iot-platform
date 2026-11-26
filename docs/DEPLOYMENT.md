@@ -1747,16 +1747,19 @@ API 切回上一 release → **切回后立刻**执行 down：043 → 042 → 04
      都开并强制行级安全 `company_boundary`，收回 PUBLIC；`huahai_farm_runtime` 只有 SELECT / INSERT 和按列的 UPDATE（同 043 的做法），
      没有整表 UPDATE、没有 DELETE；
   2. 权限清单新项 `koi_fish`“管理鱼档案（锦鲤）”（农事码 `koi.fish.manage`，第 2 类日常、d 层；只在平台“职责设置”和锦鲤公司的页面显示）。
-     职责默认只在这一项第一次建立时写入：公司超级管理员、场长、技术员、养殖员（只看成员没有），并把这四个职责的版本 +1；
+     职责默认只在这一项第一次建立时写入：公司超级管理员、场长、技术员、养殖员（其余职责没有），并把这四个职责的版本 +1；
      之后由平台“职责设置”维护，重复执行不覆盖。看鱼档案用现有的“看记录”（`photos.read`），删除鱼、作废别人录的照片 / 参赛记录
      用现有的“撤销照片”（`photos.void`），不再新增权限项；
   3. `farm.ensure_runtime_task_actor` 取 041 定义原样复制、拒绝清单末尾加 `koi.fish.manage`；已有系统任务账号补这一条拒绝。
   不涉及历史投影函数指纹契约，可重复执行。
 - **顺序：（040–043 已上线）→ 044 → 紧接着切后端代码。**
   - 新代码启动时检查这四张新表（`runtime.py` 的启动必需表清单），缺表启动即失败（`FARM_MIGRATION_CONTRACT_REQUIRED`）；
-  - 新代码的素材下载授权（`media._asset_access`）会查 `farm.koi_fish_photos`，缺表时**所有**走到这一步的素材下载（含水产养殖公司的照片 / 文件）都会出错；
-  - 旧代码不认识新权限项：旧代码只按公司类型去掉 `koi.water.submit`，044 执行后到切代码前，水产养殖公司成员的有效权限、
-    个人调整里可能多出 `koi.fish.manage`（没有接口用它，但页面会显示）。所以 044 放在切代码前一刻执行，窗口越短越好（同 10.16 对 041 的说明）。
+  - （已在运行的新进程才会遇到，见下文回退）新代码的素材下载授权（`media._asset_access`）会查 `farm.koi_fish_photos`，
+    表不在时**所有**走到这一步的素材下载（含水产养殖公司的照片 / 文件）都会出错；
+  - **044 不能提前很久执行**：旧代码不认识新职责项 `koi_fish`。旧代码读职责清单（公司 `/role-definitions`）直接取 `farm.role_default_items`，
+    只去掉 `koi_water`，所以 044 写入的 `koi_fish` 会出现在**所有公司**（含水产养殖）“职责与权限”里场长 / 技术员 / 养殖员的默认项中；
+    平台“职责设置”里这四个职责的清单也带着 `koi_fish`，旧代码保存时不认识这一项回 422（“清单里没有这一项”），保存失败。
+    （旧代码算有效权限、个人调整时不认这一项，不会多出 `koi.fish.manage`。）所以 044 放在切代码前一刻执行，窗口越短越好（同 10.16 对 041 的说明）。
 - **执行前后各核一次历史契约**（两次结果必须相同）：
 
 ```bash
@@ -1792,7 +1795,7 @@ SELECT farm.role_allows_farm('FARMER', 'koi.fish.manage'), farm.role_allows_farm
   目录取自农事服务已有的私有目录配置，不新增环境变量。上线后打开健康页确认“磁盘”不是 `DISK_PROBE_NOT_CONFIGURED`，之后定期看一眼。
 - 鱼列表一次最多 500 条（超出提示用搜索）；只负责部分鱼池的成员只看到那些鱼池里的鱼。
 
-Nginx：农事 13 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`，农事路由总数 251 → 264），同步到两台现网的网关路由清单（map）
+Nginx：农事 13 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`，农事路由总数 251 → 264），同步到边缘与中继两台现网的网关路由清单（map）
 并 `nginx -t && nginx -s reload`。都在 `/api/iot/farm/v1/organizations/{uuid}` 下：
 
 - `GET …/koi/fish-options`（建档选项：品种、性别、来源、状态、我看得到的在用鱼池）
@@ -1825,7 +1828,7 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 与回退
 - **库里有任何鱼档案数据（任一公司的鱼、流水、参赛记录、照片，含已删除的鱼）时 down 会拒绝执行并报错**：删表会永久丢掉鱼档案和照片登记
   （照片是训练数据）。确需回退时先导出备份、经用户确认后人工清空四张表再执行。照片原图和小图文件不随回退删除，留在私有目录里。
 - down 删四张表、`koi_fish` 项及其职责默认和个人调整，`farm.ensure_runtime_task_actor` 恢复 041 定义；职责版本号不回退（只是多 +1）。
-  旧代码 + 044 还在的这段时间，水产养殖公司的权限页面可能多出 `koi.fish.manage`，所以 down 紧跟在切 API 之后。
+  旧代码 + 044 还在的这段时间，所有公司的“职责与权限”里会多出 `koi_fish` 项，平台“职责设置”保存这四个职责会 422，所以 down 紧跟在切 API 之后。
 
 ## 11. 备份
 
