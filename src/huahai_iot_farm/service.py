@@ -298,6 +298,13 @@ class FarmService:
             "SELECT organization_id,name,business_type FROM iot.organizations WHERE organization_id=%s",
             (tx.org,),
         )
+        from .permission_items import KOI_ONLY_FARM_CODES
+
+        catalog = PERMISSION_CATALOG
+        if organization["business_type"] != "KOI":
+            # 非锦鲤公司：锦鲤专用码不出现在 bootstrap（权限与目录与改动前一致）
+            permissions = set(permissions) - KOI_ONLY_FARM_CODES
+            catalog = [p for p in PERMISSION_CATALOG if p["code"] not in KOI_ONLY_FARM_CODES]
         return {
             "organization": organization,
             "member": {
@@ -310,7 +317,7 @@ class FarmService:
             },
             **directories,
             "templates": self.catalog(tx, "templates") if "templates.read" in permissions else [],
-            "permission_catalog": PERMISSION_CATALOG,
+            "permission_catalog": catalog,
             "quality_report_permissions": quality_permissions(tx),
             "capabilities": {
                 "iot_read": self.iot_reader is not None,

@@ -22,7 +22,7 @@ from fastapi import Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from huahai_iot_farm.member_adjustments import FOLLOWS, sort_keys
-from huahai_iot_farm.permission_items import CATEGORIES, ITEM_KEYS, ITEMS, ROLE_CODES
+from huahai_iot_farm.permission_items import CATEGORIES, ITEM_KEYS, ITEMS, KOI_ONLY_ITEMS, ROLE_CODES
 
 from .iam_management import effective_user
 from .metadata_repository import MetadataRepositoryError
@@ -56,9 +56,11 @@ class RoleDefaultsRequest(BaseModel):
     device: str | None = Field(default=None, min_length=1, max_length=64)
 
 
-def catalog() -> dict[str, Any]:
+def catalog(*, include_koi: bool = True) -> dict[str, Any]:
     items = []
     for item in ITEMS:
+        if not include_koi and item.key in KOI_ONLY_ITEMS:
+            continue
         row: dict[str, Any] = {
             "key": item.key,
             "category": item.category,
@@ -191,7 +193,9 @@ def install_role_settings_routes(
 
     @app.get(f"{PREFIX}/permission-items")
     def permission_items(request: Request, principal=authenticated_dependency):
-        return success(request, catalog())
+        # 锦鲤专用项只给平台超管（平台“职责设置”）看；公司侧页面（人员、个人调整）不显示，与改动前一致
+        platform = SystemRole.PLATFORM_SUPER_ADMIN in effective_user(principal.user, clock()).roles
+        return success(request, catalog(include_koi=platform))
 
     @app.get(f"{PREFIX}/role-definitions")
     def role_definitions(request: Request, principal=authenticated_dependency):

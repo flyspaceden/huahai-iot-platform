@@ -2,7 +2,7 @@
 --   计划见 docs/plans/KOI_CHANNEL_PHASE1_PLAN_20261126.md Task 5）。
 --   farm.koi_manual_readings：鱼池的试剂读数（KH / GH / 余氯 / 氨氮 / 亚硝酸盐 / 硝酸盐），只追加、只作废不删除；
 --     开行级安全、按公司隔离（同 005 farm.alert_items 的 company_boundary），运行账号只给 SELECT / INSERT / UPDATE（不给 DELETE）。
---   权限清单新项 koi_water“填手工水质”（农事码 koi.water.submit，第 2 类日常、d 层）：
+--   权限清单新项 koi_water“填手工水质（锦鲤）”（农事码 koi.water.submit，第 2 类日常、d 层）：
 --     farm.permission_items 镜像与 src/huahai_iot_farm/permission_items.py 一致（每次执行都对齐，只增改不删，同 013）；
 --     职责默认只在这一项第一次建立时写入：公司超级管理员、场长、技术员、养殖员，并把这四个职责的版本 +1
 --     （平台“职责设置”里打开着的旧表单再保存会提示版本冲突，不会悄悄把这一项去掉）；之后由平台维护，重复执行不覆盖。
@@ -52,7 +52,7 @@ BEGIN
   fresh := NOT EXISTS (SELECT 1 FROM farm.permission_items WHERE item_key = 'koi_water');
   -- 清单镜像：由 permission_items.py 生成（每次执行都与代码对齐）
   INSERT INTO farm.permission_items(item_key, category, label, tier, farm_codes, backend_codes, farm_implied, backend_implied)
-  VALUES ('koi_water', 2, '填手工水质', 'd', ARRAY['koi.water.submit']::text[], '{}'::text[], '{}'::text[], '{}'::text[])
+  VALUES ('koi_water', 2, '填手工水质（锦鲤）', 'd', ARRAY['koi.water.submit']::text[], '{}'::text[], '{}'::text[], '{}'::text[])
   ON CONFLICT (item_key) DO UPDATE SET category = EXCLUDED.category, label = EXCLUDED.label, tier = EXCLUDED.tier,
     farm_codes = EXCLUDED.farm_codes, backend_codes = EXCLUDED.backend_codes,
     farm_implied = EXCLUDED.farm_implied, backend_implied = EXCLUDED.backend_implied;

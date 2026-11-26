@@ -1498,7 +1498,7 @@ Nginx：农事 2 条（已写进 `deploy/farm/nginx-farm-route-map.conf.example`
 - `sql/baseline/next/041_koi_manual_readings.sql`（回退 `rollback/041_koi_manual_readings_down.sql`）：
   1. 新表 `farm.koi_manual_readings`（属主 `huahai_owner`，开并强制行级安全 `company_boundary`，同 `farm.alert_items`；
      `huahai_farm_runtime` 只有 SELECT / INSERT / UPDATE，没有 DELETE）；
-  2. 权限清单新项 `koi_water`“填手工水质”（农事码 `koi.water.submit`，第 2 类日常）。职责默认只在这一项第一次建立时写入：
+  2. 权限清单新项 `koi_water`“填手工水质（锦鲤）”（农事码 `koi.water.submit`，第 2 类日常；只在平台“职责设置”和锦鲤公司的页面显示，水产养殖公司看到的清单 / 职责默认 / 个人调整 / 成员权限 / bootstrap 与改动前一致）。职责默认只在这一项第一次建立时写入：
      公司超级管理员、场长、技术员、养殖员，并把这四个职责的版本 +1；之后由平台“职责设置”维护，重复执行不覆盖；
   3. `farm.ensure_runtime_task_actor` 取 013 定义原样复制、拒绝清单末尾加 `koi.water.submit`；已有系统任务账号补这一条拒绝。
   不涉及历史投影函数指纹契约，可重复执行。

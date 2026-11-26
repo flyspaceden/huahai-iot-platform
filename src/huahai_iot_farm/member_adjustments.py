@@ -24,12 +24,14 @@ from pydantic import Field, StrictBool, model_validator
 
 from . import member_lifecycle
 from .effective_permissions import acting_role, overrides_of, role_items
+from .koi_manual import actor_in_koi_company, hide_koi_items
 from .models import Input
 from .permission_items import (
     BASE_BACKEND_CODES,
     BASE_FARM_CODES,
     ITEM_KEYS,
     ITEMS,
+    KOI_ONLY_ITEMS,
     SCREEN_VIEWER,
     base_backend_codes,
     expand,
@@ -201,7 +203,11 @@ def read(tx, membership_id):
             member_baseline(tx, member, is_owner=False),
             member_overrides(member, overrides_of(_overrides(tx, membership_id))),
         )
-    return {"role_code": member["role_code"], "items": states(base, overrides), "version": member["version"]}
+    rows = states(base, overrides)
+    if hide_koi_items(tx):
+        # 非锦鲤公司：个人调整里不显示锦鲤专用项（与改动前一致）
+        rows = [row for row in rows if row["key"] not in KOI_ONLY_ITEMS]
+    return {"role_code": member["role_code"], "items": rows, "version": member["version"]}
 
 
 def replace(tx, membership_id, body: AdjustmentsSet):
@@ -211,6 +217,8 @@ def replace(tx, membership_id, body: AdjustmentsSet):
         fail(*NOT_ADJUSTABLE)
     if _target_is_owner(tx, membership_id):
         fail("SUPER_ADMIN_NOT_ADJUSTABLE", "公司超级管理员恒有全部功能，不能做个人调整", 409)
+    if set(body.adjust) & KOI_ONLY_ITEMS and hide_koi_items(tx):
+        fail("VALIDATION_FAILED", "只能按清单里的项调整", 422)
     member_lifecycle.prepare_inactive_preset(tx, prior, body.client_command_id or uuid4())
     # 先算（不合法的调整在任何写入前拒绝），再写
     overrides = plan_overrides(member_baseline(tx, _member(tx, membership_id), is_owner=False), body.adjust)
@@ -254,7 +262,9 @@ def role_definitions(tx):
         FROM farm.role_definitions d LEFT JOIN farm.role_default_items r ON r.role_code=d.role_code
         GROUP BY d.role_code ORDER BY d.sort,d.role_code"""
     )
+    # 锦鲤专用项：有公司上下文按当前公司类型，否则按本人是否在锦鲤公司在职（水产养殖的人看到的与改动前一致）
+    hide = hide_koi_items(tx) if tx.org else not actor_in_koi_company(tx)
     for row in rows:
         keys = ITEM_KEYS if row["role_code"] == "COMPANY_ADMIN" else row["item_keys"]
-        row["item_keys"] = sort_keys(keys)
+        row["item_keys"] = sort_keys(set(keys) - KOI_ONLY_ITEMS if hide else keys)
     return {"items": rows}

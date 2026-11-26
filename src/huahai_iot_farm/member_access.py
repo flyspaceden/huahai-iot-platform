@@ -32,6 +32,13 @@ organization_id=%s AND membership_id=%s ORDER BY permission_code""",
     else:
         owner = str(member["user_id"]) == str(tx.actor) and tx.is_company_permission_owner()
     allowed = member_permissions(tx, member, grants, is_owner=owner)
+    from .koi_manual import hide_koi_items
+    from .permission_items import KOI_ONLY_FARM_CODES
+
+    if hide_koi_items(tx):
+        # 非锦鲤公司：锦鲤专用码不出现在成员权限页（与改动前一致）
+        grants = [g for g in grants if g["permission_code"] not in KOI_ONLY_FARM_CODES]
+        allowed = set(allowed) - KOI_ONLY_FARM_CODES
     return {
         "membership_id": membership_id,
         "version": member["version"],

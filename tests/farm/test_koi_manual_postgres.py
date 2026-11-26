@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from koi_fixtures import koi_clients, koi_company, koi_unit, owner  # noqa: F401
+from koi_fixtures import koi_clients, koi_company, koi_unit, owner, set_business_type  # noqa: F401
 from test_farm_postgres import ORG_PATH, I, clients, database, unit  # noqa: F401
 
 from huahai_iot_farm import koi_manual
@@ -159,6 +159,64 @@ def test_aquaculture_company_refused(clients):
     )
     assert r.status_code == 409 and r.json()["error"]["reason_code"] == "KOI_ONLY"
     assert clients["farmer"].get(url(unit_id)).status_code == 409
+    # 不存在 / 不在范围的塘、不存在的读数：同样先回 409，不泄露是否存在
+    missing = str(uuid4())
+    for response in (
+        submit(clients["farmer"], missing, indicator="kh", value=120),
+        clients["farmer"].get(url(missing)),
+        void(clients["farmer"], str(uuid4())),
+    ):
+        assert response.status_code == 409 and response.json()["error"]["reason_code"] == "KOI_ONLY"
+
+
+def test_void_refused_after_company_is_no_longer_koi(koi_clients, koi_unit):
+    reading = submit(koi_clients.farmer, koi_unit, indicator="kh", value=120).json()["data"]["reading_id"]
+    set_business_type("AQUACULTURE")  # 夹具结束时同样改回水产养殖
+    r = void(koi_clients.farmer, reading)
+    assert r.status_code == 409 and r.json()["error"]["reason_code"] == "KOI_ONLY"
+
+
+def test_configurer_who_is_not_recorder_can_void(koi_clients, koi_unit):
+    """能改提醒设置（iot.alerts.configure）的人不是录入人也能作废。"""
+    from huahai_iot_farm.local_fixture import LOCAL_PROFILES
+
+    reading = submit(koi_clients.farmer, koi_unit, indicator="gh", value=150).json()["data"]["reading_id"]
+    with owner() as c:
+        membership = c.execute(
+            "SELECT membership_id FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s",
+            (I["organization_id"], LOCAL_PROFILES["admin"]),
+        ).fetchone()[0]
+        previous = c.execute(
+            "SELECT allowed FROM farm.member_permission_overrides WHERE membership_id=%s "
+            "AND permission_code='iot.alerts.configure'",
+            (membership,),
+        ).fetchone()
+        c.execute(
+            """INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,allowed,
+updated_by) VALUES(%s,%s,'iot.alerts.configure',true,%s)
+ ON CONFLICT (membership_id,permission_code) DO UPDATE SET allowed=true""",
+            (I["organization_id"], membership, LOCAL_PROFILES["admin"]),
+        )
+    try:
+        r = void(koi_clients.admin, reading)
+        assert r.status_code == 200, r.text
+        assert r.json()["data"] == {**r.json()["data"], "reading_id": reading, "voided": True}
+        item = next(i for i in listing(koi_clients.farmer, koi_unit) if i["reading_id"] == reading)
+        assert item["voided"] is True
+    finally:
+        with owner() as c:
+            if previous is None:
+                c.execute(
+                    "DELETE FROM farm.member_permission_overrides WHERE membership_id=%s "
+                    "AND permission_code='iot.alerts.configure'",
+                    (membership,),
+                )
+            else:
+                c.execute(
+                    "UPDATE farm.member_permission_overrides SET allowed=%s WHERE membership_id=%s "
+                    "AND permission_code='iot.alerts.configure'",
+                    (previous[0], membership),
+                )
 
 
 def test_require_koi_shared_helper(database, clients):

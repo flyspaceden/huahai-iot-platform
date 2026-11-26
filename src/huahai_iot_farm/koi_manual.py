@@ -26,9 +26,38 @@ MAX_LIMIT = 200
 
 def require_koi(tx) -> None:
     """当前公司不是锦鲤养殖场时拒绝（水产养殖公司看不到、也用不了锦鲤接口）。"""
-    row = tx.one("SELECT farm.company_business_type() AS business_type")
-    if not row or row["business_type"] != "KOI":
+    if not is_koi(tx):
         fail("KOI_ONLY", "这个功能只对锦鲤养殖场开放", 409)
+
+
+def is_koi(tx) -> bool:
+    row = tx.one("SELECT farm.company_business_type() AS business_type")
+    return bool(row) and row["business_type"] == "KOI"
+
+
+def hide_koi_items(tx) -> bool:
+    """当前公司不是锦鲤：给公司看的权限清单 / 职责默认 / 个人调整里去掉锦鲤专用项（界面与改动前一致）。"""
+    return not is_koi(tx)
+
+
+def visible_catalog(tx) -> list[dict]:
+    """给公司看的农事权限目录（PERMISSION_CATALOG）：非锦鲤公司去掉锦鲤专用码。"""
+    from .permission_items import KOI_ONLY_FARM_CODES
+    from .permissions import PERMISSION_CATALOG
+
+    if not hide_koi_items(tx):
+        return PERMISSION_CATALOG
+    return [p for p in PERMISSION_CATALOG if p["code"] not in KOI_ONLY_FARM_CODES]
+
+
+def actor_in_koi_company(tx) -> bool:
+    """无公司上下文（身份级）时：本人是否在任一锦鲤公司在职，决定是否显示锦鲤专用项。"""
+    row = tx.one(
+        """SELECT EXISTS(SELECT 1 FROM farm.company_memberships m JOIN iot.organizations o USING(organization_id)
+ WHERE m.user_id=%s AND m.status='ACTIVE' AND o.business_type='KOI') AS koi""",
+        (tx.actor,),
+    )
+    return bool(row and row["koi"])
 
 
 def _manual_indicator(key):
@@ -47,9 +76,10 @@ def _warning(indicator, value):
 
 
 def submit(tx, unit_id, body):
+    # 先判公司类型：非锦鲤公司一律 409，不因塘不存在 / 不在范围先回 404
+    require_koi(tx)
     tx.require(SUBMIT)
     tx.resource("unit", unit_id)
-    require_koi(tx)
 
     def apply():
         item = _manual_indicator(body.indicator)
@@ -79,9 +109,9 @@ def submit(tx, unit_id, body):
 
 
 def readings(tx, unit_id, indicator=None, limit=DEFAULT_LIMIT):
+    require_koi(tx)
     tx.require(READ)
     tx.resource("unit", unit_id)
-    require_koi(tx)
     if indicator is not None:
         _manual_indicator(indicator)
     if not 1 <= limit <= MAX_LIMIT:
@@ -110,6 +140,7 @@ def readings(tx, unit_id, indicator=None, limit=DEFAULT_LIMIT):
 
 
 def void(tx, reading_id, body):
+    require_koi(tx)
     row = tx.one(
         "SELECT reading_id,unit_id,recorded_by FROM farm.koi_manual_readings WHERE organization_id=%s AND reading_id=%s",
         (tx.org, reading_id),
@@ -117,7 +148,6 @@ def void(tx, reading_id, body):
     if not row:
         fail()
     tx.resource("unit", row["unit_id"])
-    require_koi(tx)
     if str(row["recorded_by"]) != str(tx.actor) and CONFIGURE not in tx.permissions():
         fail("SCOPE_FORBIDDEN", "只有录入人或能改提醒设置的人可以作废这条读数", 403)
 

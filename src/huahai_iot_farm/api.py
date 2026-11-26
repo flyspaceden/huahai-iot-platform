@@ -955,9 +955,8 @@ organization_id=%s AND request_id=%s AND version=%s AND status='PENDING' RETURNI
 
     @router.get(ORG_PATH + "/permissions")
     def permission_catalog(request: Request, organization_id: UUID):
-        from .permissions import PERMISSION_CATALOG
-
-        return run(request, organization_id, lambda tx: items(PERMISSION_CATALOG))
+        # 非锦鲤公司不显示锦鲤专用码（目录与改动前一致）
+        return run(request, organization_id, lambda tx: items(koi_manual.visible_catalog(tx)))
 
 
     @router.get(ORG_PATH + "/members/{membership_id}/permissions")

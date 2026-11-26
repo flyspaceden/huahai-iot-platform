@@ -320,3 +320,20 @@ def test_postgres_platform_changes_farmer_default_with_version_replay_and_events
         assert events[0]["added"] == ["补苗"] and events[0]["removed"] == []
         assert events[0]["renamed"] == {"from": "养殖员", "to": "养殖工"}
         assert events[0]["actor_name"] == "职责设置测试"
+
+
+def test_permission_items_hide_koi_item_except_for_platform():
+    """锦鲤专用项“填手工水质（锦鲤）”只在平台“职责设置”出现；公司侧登录者拿到的清单与改动前一致。"""
+    from huahai_iot_farm.permission_items import ITEM_KEYS, KOI_ONLY_ITEMS
+
+    client, _ = build()
+    with client:
+        login(client, "viewer")
+        keys = {item["key"] for item in client.get(P + "/permission-items").json()["data"]["items"]}
+        assert keys == ITEM_KEYS - KOI_ONLY_ITEMS
+    client, _ = build()
+    with client:
+        login(client, "platform")
+        items = client.get(P + "/permission-items").json()["data"]["items"]
+        assert {item["key"] for item in items} == ITEM_KEYS
+        assert next(item for item in items if item["key"] == "koi_water")["label"] == "填手工水质（锦鲤）"
