@@ -28,7 +28,7 @@
 | R1 | 看鱼档案用现有的“看记录”权限（`photos.read`），所有职责默认都有 | 不必再加一个“看”的权限项；和看农事照片同一口径 | 想单独控制“谁能看鱼”时要补一个权限项 |
 | R2 | 建档、改资料、换池、改状态、加参赛记录、拍照，共用一个新权限“管理鱼档案（锦鲤）”`koi.fish.manage`；公司管理员、场长、技术员、员工默认有，只看成员没有 | 设计稿 13 节留给实现定；锦鲤场人少，拆细了反而难用 | 想把“拍照”和“改档案”分给不同人时要拆权限 |
 | R3 | 一条鱼跟着它所在的鱼池算可见范围：只负责部分鱼池的成员，只看到那些鱼池里的鱼 | 和现有“按负责范围看塘”的规矩一致 | 想让所有人看到全公司的鱼时要放开 |
-| R4 | 鱼档案不能删除。建错了改编号和资料；确实不要的，状态改“已淘汰” | 留痕；误删照片无法恢复 | 档案里会留下少量建错的记录 |
+| R4 | **【用户定 2026-11-26：要能删除】** 鱼档案可以删除。删除后所有人在小程序里都看不到这条鱼、它的照片和参赛记录，编号可以重新用；**数据在库里保留（软删除），照片文件不删**，因为设计稿 9.4 定了鱼照片可用于训练模型。删除要有“撤销照片”权限（`photos.void`，场长、公司管理员默认有），并且要二次确认。删除后不能在小程序里恢复 | 误删照片无法恢复；照片又是训练数据 | 如果用户期望“删除就是真的从服务器删掉、腾出空间”，要改成连文件一起删 |
 | R5 | 只有“在养”的鱼能拍新照片、能换池；已出售 / 已淘汰 / 已死亡的不能。状态可以改回“在养” | 离场的鱼不该再有新照片；改回是为了纠正点错 | 无 |
 | R6 | 列表和成长记录显示后端生成的小图（最长边 640 像素），点开才取原图 | 现有照片链路没有缩略图，原图一张几 MB，列表会很慢 | 多占约 3% 磁盘 |
 | R7 | 磁盘容量提醒：平台后台“系统健康”页的“磁盘”一项变成真实检查，用到八成显示警告、九成显示严重。**不主动发消息** | 现在没有给平台管理员发消息的通道，新建一条通道超出本步范围 | 没人打开健康页就不知道快满了；要主动提醒需另加通道 |
@@ -71,7 +71,7 @@
 farm.koi_fish
   fish_id uuid PK DEFAULT gen_random_uuid()
   organization_id uuid NOT NULL → iot.organizations
-  code text NOT NULL            -- 去首尾空格后 1–32 字；唯一索引 (organization_id, lower(code))，大小写不同也算重复
+  code text NOT NULL            -- 去首尾空格后 1–32 字；部分唯一索引 (organization_id, lower(code)) WHERE deleted_at IS NULL：大小写不同也算重复，已删除的鱼不占编号
   variety text NOT NULL         -- 品种代码，见下
   birth_year smallint NULL      -- CHECK 1980..2100
   sex text NULL                 -- CHECK IN ('MALE','FEMALE')
@@ -82,10 +82,11 @@ farm.koi_fish
   status text NOT NULL DEFAULT 'KEEPING'  -- CHECK IN ('KEEPING','SOLD','CULLED','DEAD')
   status_date date NULL         -- CHECK ((status='KEEPING') = (status_date IS NULL))
   version integer NOT NULL DEFAULT 1
+  deleted_at timestamptz NULL, deleted_by uuid NULL   -- 软删除；CHECK ((deleted_at IS NULL) = (deleted_by IS NULL))
   created_by uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp()
   UNIQUE (organization_id, fish_id)
   INDEX (organization_id, unit_id), INDEX (organization_id, status)
-  runtime: SELECT, INSERT, UPDATE(code, variety, birth_year, sex, origin, breeder, note, unit_id, status, status_date, version)
+  runtime: SELECT, INSERT, UPDATE(code, variety, birth_year, sex, origin, breeder, note, unit_id, status, status_date, version, deleted_at, deleted_by)
 
 farm.koi_fish_events              -- 换池和状态变化的流水，只增不改
   event_id uuid PK, organization_id, fish_id（FK (organization_id, fish_id) → koi_fish）
@@ -125,14 +126,14 @@ farm.koi_fish_photos
 
 状态标签：`KEEPING 在养` `SOLD 已出售` `CULLED 已淘汰` `DEAD 已死亡`。性别：`MALE 雄` `FEMALE 雌`。来源：`SELF_BRED 自繁` `PURCHASED 购入`。
 
-### 接口（都在 `/api/iot/farm/v1/organizations/{org}` 下，共 12 条，路由总数 251 → 263）
+### 接口（都在 `/api/iot/farm/v1/organizations/{org}` 下，共 13 条，路由总数 251 → 264）
 
 | # | 方法 路径 | 请求 | 返回 `data` | 任务 |
 |---|---|---|---|---|
 | 1 | GET `/koi/fish-options` | — | `{varieties:[{code,label}], sexes, origins, statuses, pools:[{unit_id,name}], can_manage}`；`pools` = 我看得到的在用鱼池（POND） | 2 |
 | 2 | GET `/koi/fish` | `?status=KEEPING\|GONE\|ALL`（缺省 KEEPING；GONE = 三种离场状态）`&unit_id=&q=`（编号包含，忽略大小写） | `{items:[FishRow], counts:{keeping,total}, truncated, can_manage}`，最多 500 条，按编号自然排序（复用 `koi_board` 的池名数字排序函数） | 2 |
 | 3 | POST `/koi/fish` | `{command_id, code, variety, unit_id, birth_year?, sex?, origin?, breeder?, note?}` | `{fish_id, version}` | 2 |
-| 4 | GET `/koi/fish/{fish_id}` | — | `{fish:FishRow+{origin,breeder,note,version}, photos:[PhotoRow], shows:[ShowRow], events:[EventRow], can_manage}` | 2（photos/shows/events 先返回空数组，任务 3、4 填） |
+| 4 | GET `/koi/fish/{fish_id}` | — | `{fish:FishRow+{origin,breeder,note,version}, photos:[PhotoRow], shows:[ShowRow], events:[EventRow], can_manage, can_delete}`（`can_delete` = 有 `photos.void`） | 2（photos/shows/events 先返回空数组，任务 3、4 填） |
 | 5 | POST `/koi/fish/{fish_id}/profile` | `{command_id, expected_version, code, variety, birth_year, sex, origin, breeder, note}`（整体替换，空值传 null） | `{fish_id, version}` | 2 |
 | 6 | POST `/koi/fish/{fish_id}/moves` | `{command_id, unit_id, moved_on}` | `{fish_id, unit_id, version}` | 3 |
 | 7 | POST `/koi/fish/{fish_id}/status` | `{command_id, status, status_date?}`（KEEPING 时不带日期，其余必带） | `{fish_id, status, version}` | 3 |
@@ -141,6 +142,7 @@ farm.koi_fish_photos
 | 10 | POST `/koi/fish/{fish_id}/photos` | `{client_command_id, attachments:[asset_id], taken_at, time_source, length_cm?}`（`attachments` 必须正好 1 个） | `{photo_id, fish_id, asset_id, thumb_asset_id}` | 4 |
 | 11 | POST `/koi/fish-photos/{photo_id}/voids` | `{command_id}` | `{photo_id, voided:true}` | 4 |
 | 12 | POST `/koi/fish-photos/{photo_id}/length` | `{command_id, length_cm}`（null = 清空） | `{photo_id, length_cm}` | 4 |
+| 13 | POST `/koi/fish/{fish_id}/deletion` | `{command_id, confirm_code}`（`confirm_code` 必须等于这条鱼的编号，忽略首尾空格和大小写） | `{fish_id, deleted:true}` | 3 |
 
 ```
 FishRow  = {fish_id, code, variety, variety_label, birth_year, sex, unit_id, unit_name, unit_active,
@@ -150,6 +152,8 @@ PhotoRow = {photo_id, asset_id, thumb_asset_id, taken_at, length_cm, unit_name, 
 ShowRow  = {show_id, show_name, show_year, class_name, placing, can_void}                   // 只列未作废的，年份倒序
 EventRow = {kind, from_label, to_label, effective_date, recorded_at}                        // 标签已翻成池名 / 状态中文
 ```
+
+已删除的鱼：所有接口都当作不存在（404），列表、计数、选项里都不出现；它的照片和小图下载授权返回 404。
 
 错误码：`KOI_ONLY`(409)；`KOI_FISH_CODE_TAKEN`(409，“这个编号已经用过了”)；`KOI_FISH_NOT_KEEPING`(409，“这条鱼已经不在养了”)；`VERSION_CONFLICT`(409，沿用现有)；`VALIDATION_FAILED`(422)；看不到的鱼 / 照片 / 记录一律 404。
 
@@ -215,11 +219,11 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
 
 **Files:**
 - Create: `src/huahai_iot_farm/koi_fish_records.py`、`tests/farm/test_koi_fish_records_postgres.py`
-- Modify: `src/huahai_iot_farm/koi_fish.py`（`detail` 填 `shows`、`events`）、`models.py`、`api.py`（路由 6–9）、nginx 路由清单、路由总数 → 260
+- Modify: `src/huahai_iot_farm/koi_fish.py`（`detail` 填 `shows`、`events`）、`models.py`、`api.py`（路由 6–9 和 13）、nginx 路由清单、路由总数 → 261
 
 **Interfaces:**
 - Consumes: `koi_fish.visible_fish(tx, fish_id, lock=True)`、`koi_fish.MANAGE`。
-- Produces: `move(tx, fish_id, body)`、`set_status(tx, fish_id, body)`、`add_show(tx, fish_id, body)`、`void_show(tx, show_id, body)`、`shows_of(tx, fish_id) -> list[ShowRow]`、`events_of(tx, fish_id) -> list[EventRow]`。
+- Produces: `move(tx, fish_id, body)`、`set_status(tx, fish_id, body)`、`add_show(tx, fish_id, body)`、`void_show(tx, show_id, body)`、`delete_fish(tx, fish_id, body)`、`shows_of(tx, fish_id) -> list[ShowRow]`、`events_of(tx, fish_id) -> list[EventRow]`。
 
 - [ ] **Step 1: 写失败的测试**：
   - `test_move_updates_pond_and_logs_event`：换到 2 号池后详情 `unit_name=="2号锦鲤池"`，`events[0]=={kind:"MOVE", from_label:"1号锦鲤池", to_label:"2号锦鲤池", effective_date:…}`，`version` 加一。
@@ -228,14 +232,15 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
   - `test_status_change_and_back`：改成 SOLD（带日期）→ 列表 `status=KEEPING` 里没有它、`status=GONE` 里有，`counts.keeping` 减一；改回 KEEPING → `status_date is None`；事件流水两条。SOLD 不带日期、KEEPING 带日期、未来日期 → 422。
   - `test_show_add_and_void`：加一条（全日本总合锦鲤品评会、2026、55 部、部门优胜）→ 详情 `shows` 有它；本人作废后消失；重复作废返回同样结果；别人（没有 `photos.void` 的员工）作废 → 403；场长可以。已出售的鱼也能加参赛记录。
   - `test_commands_idempotent`：换池同一 `command_id` 重放只有一条事件。
-- [ ] **Step 2–4:** 确认失败 → 实现（改鱼时 `SELECT … FOR UPDATE`，`version` 加一；日期上限按鱼池所在基地的业务时区，取法照 `koi_manual` 里对 `measured_at` 的处理）→ 测试全过。
+  - `test_delete_fish`：场长删除（`confirm_code` 填 `" k-012 "` 也算对）后，列表、`counts`、详情（404）、`fish-options` 里都没有它；再建一条同编号 `K-012` 成功；库里原行还在、`deleted_at` 有值；同一 `command_id` 重放结果相同；`confirm_code` 不对 → 422“编号不对，没有删除”；员工（有 `koi.fish.manage`、没有 `photos.void`）删除 → 403；对已删除的鱼换池 / 改状态 / 加参赛记录 → 404。
+- [ ] **Step 2–4:** 确认失败 → 实现（`koi_fish.visible_fish` 和列表一律加 `deleted_at IS NULL`；改鱼时 `SELECT … FOR UPDATE`，`version` 加一；日期上限按鱼池所在基地的业务时区，取法照 `koi_manual` 里对 `measured_at` 的处理）→ 测试全过。
 - [ ] **Step 5:** 提交 `feat(koi): 鱼的换池、改状态和参赛记录`。
 
 ### Task 4: 鱼照片：登记、小图、作废、补体长、下载授权
 
 **Files:**
 - Create: `src/huahai_iot_farm/koi_fish_photos.py`、`tests/farm/test_koi_fish_photos_postgres.py`
-- Modify: `src/huahai_iot_farm/media.py`（`UPLOAD_ACTIONS` 加 `koi.fish.manage`；`_asset_access` 加鱼照片分支）、`koi_fish.py`（`detail` 填 `photos`）、`models.py`、`api.py`（路由 10–12）、nginx 路由清单、路由总数 → 263
+- Modify: `src/huahai_iot_farm/media.py`（`UPLOAD_ACTIONS` 加 `koi.fish.manage`；`_asset_access` 加鱼照片分支）、`koi_fish.py`（`detail` 填 `photos`）、`models.py`、`api.py`（路由 10–12）、nginx 路由清单、路由总数 → 264
 
 **Interfaces:**
 - Consumes: `koi_fish.visible_fish`；现有上传三步（测试里用 `tests/farm/test_farm_postgres.py:413` 的 `upload()` 工具，`purpose` 用小程序实际会发的 `"DOCUMENT"`）；`service.private_storage_root`。
@@ -243,7 +248,7 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
   - `register(tx, fish_id, body, *, storage_root) -> dict`、`void(tx, photo_id, body)`、`set_length(tx, photo_id, body)`、`photos_of(tx, fish_id) -> list[PhotoRow]`
   - `thumb_asset_id_for(asset_id: UUID) -> UUID`：`uuid5(固定命名空间, "koi-thumb:" + str(asset_id))`，同一张原图永远得到同一个小图编号。
   - `make_thumbnail(source: Path, target: Path) -> dict | None`：Pillow 打开、按 EXIF 摆正、最长边缩到 640、存 JPEG（质量 80、0600 权限、先写临时文件再 `os.link`，目标已存在就直接用）；返回 `{sha256, byte_size}`；Pillow 不可用、解码失败、像素数超过 Pillow 默认上限时返回 `None` 并记日志，不抛错。
-  - `media._asset_access` 新分支：素材出现在 `farm.koi_fish_photos` 的 `asset_id` 或 `thumb_asset_id` 里时——照片已作废 → 404；否则要求 `photos.read` 且该鱼当前鱼池在本人范围内，不满足 → 403 / 404。分支放在“仅上传者可见”的兜底之前。
+  - `media._asset_access` 新分支：素材出现在 `farm.koi_fish_photos` 的 `asset_id` 或 `thumb_asset_id` 里时——照片已作废或鱼已删除 → 404；否则要求 `photos.read` 且该鱼当前鱼池在本人范围内，不满足 → 403 / 404。分支放在“仅上传者可见”的兜底之前。
 
 登记规则：`attachments` 正好 1 个；素材属于本公司、是本人上传的、状态 `VERIFIED`、`content_type` 是 `image/jpeg` 或 `image/png`、没被别的鱼照片用过（否则 422 / 409）；鱼必须在养（否则 `KOI_FISH_NOT_KEEPING`）；`taken_at` 不晚于现在 + 5 分钟；`length_cm` 1.0–150.0、最多一位小数。小图的 `farm.media_assets` 行：`uploaded_by` = 当前用户、`client_asset_id` = 小图编号、`upload_state='VERIFIED'`、`object_key` = 小图编号、`upload_purpose` NULL，用 `ON CONFLICT DO NOTHING`。`unit_id` 快照取登记时鱼的当前鱼池。
 
@@ -252,6 +257,7 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
   - `test_register_replay_does_not_duplicate`（Review Focus 1）：同一个 `client_command_id` 再提交一次 → 返回同一个 `photo_id`、`replayed is True`，库里一条照片、一行小图素材；`GET /sync/receipts/{client_command_id}` 能取回这条回执。
   - `test_broken_image_registers_without_thumbnail`（Review Focus 4）：文件头是 JPEG 魔数但内容损坏（能通过现有“完成”步骤的魔数校验）→ 登记成功，`thumb_asset_id is None`。
   - `test_other_member_can_download_within_scope`（Review Focus 2）：员工 A 传的照片，场长能对原图和小图调 `POST /media/{id}/access-url` 成功；只负责别的鱼池的员工得 403 或 404；另一家公司的人得 404。
+  - `test_deleted_fish_photos_not_downloadable`：鱼被删除后，它的原图和小图申请下载地址都是 404；鱼照片不能再登记到已删除的鱼（404）。
   - `test_void_hides_photo_and_blocks_download`：作废后详情里没有它、`photo_count` 归零、封面换成上一张；再要下载地址 → 404。别人作废需要 `photos.void`。
   - `test_set_length`：补填 `52.5` 成功；`0`、`151`、`48.25` → 422；作废的照片不能改。
   - `test_register_rules`：`attachments` 两个 / 零个 → 422；用别人上传的素材 → 403 / 404；用 PDF 素材 → 422；同一素材登记到第二条鱼 → 409；鱼已出售 → 409 `KOI_FISH_NOT_KEEPING`；`taken_at` 是明天 → 422。
@@ -284,7 +290,7 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
 **Files:**
 - Modify: `docs/DEPLOYMENT.md`（在第 11 节“备份”之前新增 10.21）
 
-- [ ] **Step 1:** 写 10.21“锦鲤鱼档案（迁移 044）”，照 10.16–10.20 的写法，包含：执行命令和前后核对 `farm._history_contract_ok()`；**顺序：先执行 044，紧接着切后端代码**（新代码启动时检查四张新表，缺表会启动失败；旧代码不认识新权限项）；12 条新路由要同步到网关路由清单；小图存在同一个私有目录、文件名是小图编号；磁盘检查在“系统健康”页；回退顺序（先切回旧代码，再执行 `044_koi_fish_down.sql`，有鱼档案数据时回退脚本会拒绝）；小程序后上。
+- [ ] **Step 1:** 写 10.21“锦鲤鱼档案（迁移 044）”，照 10.16–10.20 的写法，包含：执行命令和前后核对 `farm._history_contract_ok()`；**顺序：先执行 044，紧接着切后端代码**（新代码启动时检查四张新表，缺表会启动失败；旧代码不认识新权限项）；13 条新路由要同步到网关路由清单；小图存在同一个私有目录、文件名是小图编号；磁盘检查在“系统健康”页；回退顺序（先切回旧代码，再执行 `044_koi_fish_down.sql`，有鱼档案数据时回退脚本会拒绝）；小程序后上。
 - [ ] **Step 2:** 提交 `docs(koi): 部署手册补鱼档案一节`。
 
 ---
@@ -338,8 +344,9 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
 4. **待上传的照片**：`f.queue.list()` 里 `path === koiFish.photoPath(fishId)` 且 `state !== 'SYNCED'` 的项，排在成长记录最后，用本机文件 `files[0].local_path` 显示，角标“待上传”（`NEEDS_ATTENTION` 时角标“上传失败”，点了进 `/pages/sync/index`）。页面 `onShow` 订阅队列变化、`onHide` 退订；某项变成 `SYNCED` 时重新读详情。
 5. 参赛记录：每条“2026 全日本总合锦鲤品评会 · 55 部 · 部门优胜”，`can_void` 时可作废。没有时不显示这一块的列表，只留“加参赛记录”按钮。
 6. 变动记录：`events` 逐条“2026-11-20 从 1号锦鲤池 换到 2号锦鲤池”“2026-11-26 状态改为 已出售”。
+7. 页面最底部，`can_delete`（详情接口返回，= 有 `photos.void`）时显示文字按钮“删除这条鱼的档案”（危险色）：弹窗写明“删除后所有人都看不到这条鱼、它的照片和参赛记录，不能恢复。请输入编号 K-012 确认”，用 `wx.showModal` 的 `editable` 输入编号；输入对了才发 `POST /koi/fish/{id}/deletion`，成功后提示“已删除”并返回鱼列表。输错提示“编号不对，没有删除”，不发请求。
 
-- [ ] **Step 1: 写失败的测试**：读取成功后的视图数据（标题、成长记录条数和顺序、参赛记录文字）；不在养时没有“拍新照片”“换池”；`can_manage=false` 时没有任何操作；换池发出 `POST /koi/fish/{id}/moves`（`unit_id`、`moved_on` 是今天、带 `command_id`）且同一次确认重试用同一个 `command_id`；队列里有这条鱼的待传照片时出现在成长记录末尾并带“待上传”，别的鱼的不出现；队列项变 `SYNCED` 触发重新读取；补体长输入 `48.25` 被拦、`48.5` 发出请求；页面离开后晚到的结果被丢弃。
+- [ ] **Step 1: 写失败的测试**：删除：输错编号不发请求；输对发出带 `command_id`、`confirm_code` 的请求并返回列表；`can_delete=false` 时没有删除按钮。读取成功后的视图数据（标题、成长记录条数和顺序、参赛记录文字）；不在养时没有“拍新照片”“换池”；`can_manage=false` 时没有任何操作；换池发出 `POST /koi/fish/{id}/moves`（`unit_id`、`moved_on` 是今天、带 `command_id`）且同一次确认重试用同一个 `command_id`；队列里有这条鱼的待传照片时出现在成长记录末尾并带“待上传”，别的鱼的不出现；队列项变 `SYNCED` 触发重新读取；补体长输入 `48.25` 被拦、`48.5` 发出请求；页面离开后晚到的结果被丢弃。
 - [ ] **Step 2–5:** 确认失败 → 实现 → koi 测试全过 → 提交 `feat(miniapp/koi): 鱼档案详情页，成长记录和换池`。
 
 ### Task 9: 建档 / 编辑页、改状态页、参赛记录页
@@ -392,8 +399,8 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
 
 用本机预览环境（后端 `127.0.0.1:8941`，起法见第 1 步验收记录；预览公司“华海锦鲤场（本机预览）”）。不写新功能，只跑和记录；发现的缺陷按严重程度列出。
 
-- [ ] **Step 1:** 后端全链路（真实接口、真实文件）：建 3 条鱼 → 各传 2 张照片（一张现场时间、一张补录的旧日期）→ 换池 → 一条改“已出售” → 加参赛记录 → 作废一张照片。逐步核对列表和详情的返回。记录列表接口在 200 条鱼、每条 3 张照片时的耗时（目标 2 秒内）。
-- [ ] **Step 2:** 隔离：另一家锦鲤公司、只负责别的鱼池的员工、只看成员、水产公司，四种身份分别调 12 条接口，结果与“权限”一节一致。
+- [ ] **Step 1:** 后端全链路（真实接口、真实文件）：建 3 条鱼（最后删掉其中一条，核对列表和照片下载都看不到它） → 各传 2 张照片（一张现场时间、一张补录的旧日期）→ 换池 → 一条改“已出售” → 加参赛记录 → 作废一张照片。逐步核对列表和详情的返回。记录列表接口在 200 条鱼、每条 3 张照片时的耗时（目标 2 秒内）。
+- [ ] **Step 2:** 隔离：另一家锦鲤公司、只负责别的鱼池的员工、只看成员、水产公司，四种身份分别调 13 条接口，结果与“权限”一节一致。
 - [ ] **Step 3:** 回退演练：在测试库的副本上执行 `044_koi_fish_down.sql`（空表时成功、有数据时拒绝）→ 再执行 044，`pg_dump -s` 前后一致。
 - [ ] **Step 4:** 测试汇总：后端 `tests/farm -k koi`、`tests/farm/test_farm_postgres.py -k photo`、`tests/admin`（与基线失败清单比）；小程序 koi 测试全过、`.js` 全量与基线失败清单相同。
 - [ ] **Step 5:** 列出需要人在微信开发者工具里看的清单（菜单三项、鱼列表、详情页成长记录、拍照页指引图、断网拍照再联网、水产公司“照片”页不变），连同缺陷一起写进验收记录并提交。
@@ -411,6 +418,6 @@ EventRow = {kind, from_label, to_label, effective_date, recorded_at}            
 
 - 品相评分、评分入口、模型对接（第 3 步）。
 - 把照片导出去训练模型的工具（设计稿 9.4 已允许使用，导出等模型侧需要时再做）。
-- 删除鱼档案；批量建档；扫码 / 芯片识别鱼。
+- 恢复已删除的鱼档案；批量建档；扫码 / 芯片识别鱼。
 - 平台后台或电脑端的鱼档案页面。
 - 主动给平台管理员发磁盘告警消息（见 R7）。
