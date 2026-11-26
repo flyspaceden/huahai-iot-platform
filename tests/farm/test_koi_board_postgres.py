@@ -86,8 +86,40 @@ def test_probe_readings_reach_board(koi_clients, koi_unit, monkeypatch):
     assert items["nh3"]["state"] == "OK" and items["ph_swing"]["level"] == "DANGER"
     assert [n["key"] for n in data["notices"]] == ["temp", "nh3", "ph_swing"]
     mine = next(p for p in get_pools(koi_clients.farmer)["items"] if p["unit_id"] == koi_unit)
-    # 水温注意；pH 8.5 正常；非离子氨、pH 日波动危险；氨氮 1.0 危险
-    assert mine["warn_count"] == 1 and mine["danger_count"] == 3
+    # 水温注意；pH 8.5 正常；非离子氨、氨氮 1.0 危险；日变化两项不计入列表（列表不取 24 小时序列）
+    assert mine["warn_count"] == 1 and mine["danger_count"] == 2
+
+
+def test_pools_reads_no_series_and_counts(koi_clients, koi_unit, monkeypatch):
+    """鱼池列表不取 24 小时序列（取了就报错），注意 / 危险项数照最新读数与手工数计算。"""
+    now = datetime.now(UTC)
+
+    def reading(value):
+        return {"value": value, "observed_at": now - timedelta(seconds=60), "freshness_seconds": 60,
+                "display_seconds": 600, "gateway_id": str(uuid4()), "channel_id": "ch1"}
+
+    probe = {41201: [reading(29)], 41202: [reading(7.5)], 41207: [reading(1.0)]}
+    monkeypatch.setattr(koi_board, "_probe_readings", lambda tx, unit_ids, now: {str(koi_unit): probe})
+
+    def no_series(*args, **kwargs):
+        raise AssertionError("鱼池列表不应取序列")
+
+    monkeypatch.setattr(koi_board, "_telemetry_rows", no_series)
+    submit(koi_clients.farmer, koi_unit, "kh", 40)
+    submit(koi_clients.farmer, koi_unit, "gh", 50)
+    mine = next(p for p in get_pools(koi_clients.farmer)["items"] if p["unit_id"] == koi_unit)
+    # 水温 29、GH 50、非离子氨 0.023 注意；氨氮 1.0、KH 40 危险
+    assert mine["warn_count"] == 3 and mine["danger_count"] == 2
+
+
+def test_pools_natural_name_order(clients, koi_clients):
+    tag = str(uuid4())[:6]
+    names = [f"锦鲤排序{tag}-10号", f"锦鲤排序{tag}-2号", f"锦鲤排序{tag}-1号"]
+    for name in names:
+        post(clients["admin"], "/units", command(group_id=I["group_id"], unit_type="POND", name=name))
+    pools = get_pools(koi_clients.admin)["items"]
+    listed = [p["name"] for p in pools if p["name"].startswith(f"锦鲤排序{tag}")]
+    assert listed == [f"锦鲤排序{tag}-1号", f"锦鲤排序{tag}-2号", f"锦鲤排序{tag}-10号"]
 
 
 def test_aquaculture_company_refused(clients):

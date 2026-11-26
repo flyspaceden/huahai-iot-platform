@@ -5,7 +5,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from huahai_iot_farm.koi_board import build_items, build_notices
+from huahai_iot_farm.koi_board import (
+    OVERVIEW_IOT_MAX_CODES,
+    PROBE_CODES,
+    _natural_key,
+    build_items,
+    build_notices,
+)
 from huahai_iot_farm.koi_indicators import INDICATORS
 
 NOW = datetime(2026, 11, 25, 6, 0, tzinfo=UTC)
@@ -151,3 +157,14 @@ def test_nh3_notice():
 def test_unrated_indicators_show_value_without_level():
     item = by(build_items({41204: [reading(850)]}, {}, {}, NOW), "ec")
     assert item["state"] == "OK" and item["level"] is None and item["value"] == 850
+
+
+def test_probe_codes_within_overview_iot_cap():
+    """farm.overview_iot 一次最多 12 个指标码：多于 12 个时整次查询失败，看板探头格子全部“未接入”。"""
+    assert OVERVIEW_IOT_MAX_CODES == 12
+    assert len(PROBE_CODES) <= OVERVIEW_IOT_MAX_CODES
+
+
+def test_pool_names_sort_by_number_inside():
+    names = ["10号塘", "2号塘", "1号塘", "东池", "1号塘B", None, "池²", "１２号"]
+    assert sorted(names, key=_natural_key) == [None, "1号塘", "1号塘B", "2号塘", "10号塘", "１２号", "东池", "池²"]

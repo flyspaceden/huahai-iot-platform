@@ -174,6 +174,24 @@ def latest(tx, unit_id) -> dict[str, dict]:
     return {r["indicator"]: {"value": _number(r["value"]), "measured_at": r["measured_at"]} for r in rows}
 
 
+def latest_many(tx, unit_ids) -> dict[str, dict[str, dict]]:
+    """多口鱼池各指标最近一条未作废的读数（一次查询）：{unit_id: {indicator: {value, measured_at}}}。"""
+    if not unit_ids:
+        return {}
+    rows = tx.all(
+        """SELECT DISTINCT ON (unit_id, indicator) unit_id,indicator,value,measured_at
+ FROM farm.koi_manual_readings WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) AND voided_at IS NULL
+ ORDER BY unit_id, indicator, measured_at DESC, recorded_at DESC""",
+        (tx.org, [str(u) for u in unit_ids]),
+    )
+    result: dict[str, dict[str, dict]] = {}
+    for r in rows:
+        result.setdefault(str(r["unit_id"]), {})[r["indicator"]] = {
+            "value": _number(r["value"]), "measured_at": r["measured_at"]
+        }
+    return result
+
+
 def points(tx, unit_id, indicator, time_from, time_to) -> list[dict]:
     """某指标在 [time_from, time_to] 内未作废的读数，按测量时间正序：[{value, measured_at}]。"""
     rows = tx.all(

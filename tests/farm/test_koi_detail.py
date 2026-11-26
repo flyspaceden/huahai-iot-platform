@@ -8,7 +8,15 @@ import pytest
 
 from huahai_iot_farm.koi_board import parse_rows
 from huahai_iot_farm.koi_derived import unionized_ammonia
-from huahai_iot_farm.koi_detail import band_list, daily_swings, day_stats, nearest, nh3_series
+from huahai_iot_farm.koi_detail import (
+    _bucket,
+    band_list,
+    daily_swings,
+    day_stats,
+    nearest,
+    nh3_series,
+    resample,
+)
 from huahai_iot_farm.koi_indicators import INDICATORS
 
 LOCAL = ZoneInfo("Asia/Shanghai")
@@ -139,3 +147,38 @@ def test_parse_rows_with_real_iot_unit_telemetry_payload():
         (datetime(2026, 11, 26, 8, 10, 0, 500000, tzinfo=UTC), 7.25),
     ]
     assert parse_rows(INDICATORS["do"], None) == []
+
+
+def _sql_sample(raw, since, until, buckets):
+    """照 farm.iot_unit_telemetry：[since, until] 内按段 DISTINCT ON 取采样时间最新的一行，按时间正序。"""
+    chosen = {}
+    for row in raw:
+        moment = datetime.fromisoformat(row["observed_at"])
+        if since <= moment <= until:
+            index = _bucket(moment, since, until, buckets)
+            if index not in chosen or moment >= datetime.fromisoformat(chosen[index]["observed_at"]):
+                chosen[index] = row
+    return sorted(chosen.values(), key=lambda r: r["observed_at"])
+
+
+def test_resample_294_to_48_equals_direct_48_query():
+    """1 天曲线由当天分析的 294 段（24.5 小时）重新分成 48 段（24 小时），与直接按 48 段查询结果一致。"""
+    import random
+
+    rng = random.Random(7)
+    now = datetime(2026, 11, 26, 9, 17, 23, 456000, tzinfo=UTC)
+    span = timedelta(hours=24, minutes=30)
+    raw = []
+    for _ in range(3000):
+        moment = now - span * rng.random()
+        moment = moment.replace(microsecond=moment.microsecond // 1000 * 1000)
+        quality = "GOOD" if rng.random() > 0.1 else "BAD"
+        raw.append({"observed_at": moment.isoformat(),
+                    "original": {"value_text": f"{rng.uniform(5, 9):.2f}", "quality": quality}})
+    recent = _sql_sample(raw, now - span, now, 294)
+    since = now - timedelta(days=1)
+    direct = _sql_sample(raw, since, now, 48)
+    assert resample(recent, since, now, 48) == direct
+    # 解析后的曲线也一致（质量不合格的那段整段没有点，与直接查询一样）
+    item = INDICATORS["do"]
+    assert parse_rows(item, resample(recent, since, now, 48)) == parse_rows(item, direct)

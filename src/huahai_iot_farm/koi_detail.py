@@ -2,7 +2,9 @@
 
 - 先判公司类型（非锦鲤 409 KOI_ONLY），再核“看读数”，再核塘范围（不是塘 404），
   再核指标（未知 404），最后核时间范围（422）；
-- 当前值、关联指标直接取看板的 18 项（koi_board.unit_items），与看板口径一致；
+- 当前值、关联指标直接取看板的 18 项（koi_board.unit_items），与看板口径一致；只有日变化指标才取
+  水温 / pH 的 24 小时序列；
+- 1 天范围的曲线由当天分析的 294 段原始行在本地重新分成 48 段，不再单独查询；
 - 曲线取 farm.iot_unit_telemetry（每段取最新一个读数），都走 koi_board.probe_series，
   读数函数出错只当没有数据；
 - 当天分析：“当天”= 上海时间当天 0 点到现在；比上一小时 / 昨天同一时刻 / 上周同一时刻取对比时刻前后
@@ -144,39 +146,86 @@ def _points_out(points):
 
 # ---------------------------------------------------------------- 取数
 
+def _inputs(key) -> tuple[str, ...]:
+    """曲线要取哪些探头指标的序列：非离子氨取三路原始指标，探头指标取自己，其他指标不取。"""
+    if key == "nh3":
+        return koi_board.NH3_INPUTS
+    return (key,) if INDICATORS[key].metric_code is not None else ()
+
+
+def _rows(tx, unit_id, key, probe, since, until, buckets) -> dict[str, list[dict]]:
+    """各路原始分段行 {指标: [行]}（farm.iot_unit_telemetry 原样，查询出错当没有数据）。"""
+    since_ms, until_ms = koi_board.to_ms(since), koi_board.to_ms(until)
+    return {
+        k: koi_board.probe_rows(tx, unit_id, k, probe, since_ms, until_ms, buckets) or []
+        for k in _inputs(key)
+    }
+
+
+def _points(key, rows, since, until, buckets):
+    """原始分段行 → [(时间, 数值)]：探头指标直接解析，非离子氨按段对齐后逐段计算。"""
+    if key == "nh3":
+        inputs = {k: koi_board.parse_rows(INDICATORS[k], rows.get(k)) for k in koi_board.NH3_INPUTS}
+        return nh3_series(inputs, since, until, buckets)
+    if key not in rows:
+        return []
+    return koi_board.parse_rows(INDICATORS[key], rows[key])
+
+
+def resample(rows, since, until, buckets) -> list[dict]:
+    """把更细的分段原始行按 [since, until] 重新分成 buckets 段，每段取采样时间最新的一行。
+
+    与 farm.iot_unit_telemetry 的取法一致（每段 DISTINCT ON 取最新一个读数，质量与合理范围之后再剔除）：
+    细分段的段边界与粗分段对齐时（1 天曲线 48 段 = 当天分析 294 段里的每 6 段），结果与直接按粗分段查询相同。
+    """
+    chosen: dict[int, tuple[int, int, dict]] = {}
+    for order, row in enumerate(rows or []):
+        moment = koi_board._when(row.get("observed_at"))
+        if moment is None or moment < since or moment > until:
+            continue
+        index = _bucket(moment, since, until, buckets)
+        key = (koi_board.to_ms(moment), order)
+        if index not in chosen or key > chosen[index][:2]:
+            chosen[index] = (*key, row)
+    return [chosen[i][2] for i in sorted(chosen)]
+
+
 def _series(tx, unit_id, key, probe, since, until, buckets):
     """探头指标与非离子氨的 [(时间, 数值)]；其他指标为空。"""
-    item = INDICATORS[key]
-    if key == "nh3":
-        inputs = {
-            k: koi_board.probe_series(
-                tx, unit_id, k, probe, koi_board.to_ms(since), koi_board.to_ms(until), buckets
-            )
-            for k in koi_board.NH3_INPUTS
-        }
-        return nh3_series(inputs, since, until, buckets)
-    if item.metric_code is None:
-        return []
-    return koi_board.probe_series(
-        tx, unit_id, key, probe, koi_board.to_ms(since), koi_board.to_ms(until), buckets
-    )
+    return _points(key, _rows(tx, unit_id, key, probe, since, until, buckets), since, until, buckets)
 
 
-def _range_series(tx, unit_id, key, probe, since, now, days, buckets):
+def _range_series(tx, unit_id, key, probe, since, now, days, buckets, recent=None):
+    """曲线。recent 是当天分析已取到的过去 24.5 小时原始行（1 天范围时复用，不再单独查询）。"""
     if key in koi_board.SWINGS:
         if days == 1:
             return []
         base = koi_board.SWINGS[key]
         raw = _series(tx, unit_id, base, probe, since, now, min(MAX_BUCKETS, SWING_BUCKETS_PER_DAY * days))
         return daily_swings(raw)
+    if recent is not None:
+        rows = {k: resample(v, since, now, buckets) for k, v in recent.items()}
+        return _points(key, rows, since, now, buckets)
     return _series(tx, unit_id, key, probe, since, now, buckets)
 
 
-def _day_stats(tx, unit_id, key, probe, now):
+def _has_day_stats(key) -> bool:
+    """探头指标与非离子氨才有当天分析；日波动、手工指标没有。"""
+    return key not in koi_board.SWINGS and (INDICATORS[key].metric_code is not None or key == "nh3")
+
+
+def _recent_rows(tx, unit_id, key, probe, now):
+    """当天分析用的过去 24.5 小时原始行（约 5 分钟一段）。"""
+    return _rows(tx, unit_id, key, probe, now - RECENT_SPAN, now, RECENT_BUCKETS)
+
+
+def _day_stats(tx, unit_id, key, probe, now, recent_rows=None):
     """探头指标与非离子氨才有当天分析；日波动、手工指标为 None。"""
-    if key in koi_board.SWINGS or (INDICATORS[key].metric_code is None and key != "nh3"):
+    if not _has_day_stats(key):
         return None
-    recent = _series(tx, unit_id, key, probe, now - RECENT_SPAN, now, RECENT_BUCKETS)
+    if recent_rows is None:
+        recent_rows = _recent_rows(tx, unit_id, key, probe, now)
+    recent = _points(key, recent_rows, now - RECENT_SPAN, now, RECENT_BUCKETS)
     midnight = now.astimezone(LOCAL).replace(hour=0, minute=0, second=0, microsecond=0)
     today = [p for p in recent if p[0] >= midnight]
     if not today:
@@ -237,9 +286,13 @@ def detail(tx, unit_id, key, range_key="1d", now=None):
     since = now - timedelta(days=days)
 
     probe = koi_board._probe_readings(tx, [unit_id], now).get(str(unit_id), {})
-    items = koi_board.unit_items(tx, unit_id, now, probe)
+    # 只有日变化指标本身要 24 小时序列；关联指标只列核心组（不含日变化），不必为它们取序列
+    items = koi_board.unit_items(tx, unit_id, now, probe, with_swings=key in koi_board.SWINGS)
     current = next(i for i in items if i["key"] == key)
     manual = koi_manual.points(tx, unit_id, key, since, now) if item.manual_allowed else []
+    # 1 天范围：曲线（24 小时 48 段）与当天分析（24.5 小时 294 段）读的是同一段时间，只按 294 段读一次，
+    # 曲线由它在本地重新分段得到（段边界对齐，结果与单独查询相同）
+    recent = _recent_rows(tx, unit_id, key, probe, now) if days == 1 and _has_day_stats(key) else None
     permissions = tx.permissions()
     return {
         "indicator": {
@@ -249,9 +302,9 @@ def detail(tx, unit_id, key, range_key="1d", now=None):
         "bands": band_list(key),
         "alert_line": _alert_line(tx, unit_id, item),
         "range": range_key,
-        "series": _points_out(_range_series(tx, unit_id, key, probe, since, now, days, buckets)),
+        "series": _points_out(_range_series(tx, unit_id, key, probe, since, now, days, buckets, recent)),
         "manual_points": [{"t": _iso(p["measured_at"]), "v": p["value"]} for p in manual],
-        "day_stats": _day_stats(tx, unit_id, key, probe, now),
+        "day_stats": _day_stats(tx, unit_id, key, probe, now, recent),
         "related": [i for i in items if i["group"] == CORE and i["key"] != key],
         "texts": {k: TEXTS[key][k] for k in ("intro", "effect", "action")},
         "alert_target": _alert_target(current),

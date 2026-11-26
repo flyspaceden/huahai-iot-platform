@@ -59,6 +59,9 @@ NOTICE_TEXTS = {
 }
 LOW_TEMP_TEXT = "低温期，少喂或停喂。"
 PROBE_CODES = [item.metric_code for item in INDICATORS.values() if item.metric_code is not None]
+# farm.overview_iot 一次最多查 12 个指标码；超过会让整次查询失败、看板全部探头格子变成“未接入”
+OVERVIEW_IOT_MAX_CODES = 12
+assert len(PROBE_CODES) <= OVERVIEW_IOT_MAX_CODES, "锦鲤探头指标超过 overview_iot 一次能查的 12 个"
 CHANNEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 
 
@@ -306,8 +309,8 @@ def _telemetry_rows(tx, unit_id, code, since_ms, until_ms, gateway_id, channel_i
     )
 
 
-def probe_series(tx, unit_id, key, probe, since_ms, until_ms, buckets) -> list[tuple[datetime, float]]:
-    """某探头指标（取最新那一路探头）的分段序列；没有探头或通道标识不合法时为空。"""
+def probe_rows(tx, unit_id, key, probe, since_ms, until_ms, buckets) -> list[dict] | None:
+    """某探头指标（取最新那一路探头）的分段原始行；没有探头或通道标识不合法时为空，查询出错为 None。"""
     item = INDICATORS[key]
     readings = (probe.get(item.metric_code) or []) if item.metric_code is not None else []
     if not readings:
@@ -315,10 +318,14 @@ def probe_series(tx, unit_id, key, probe, since_ms, until_ms, buckets) -> list[t
     latest = _latest(readings)
     if not _valid_channel(latest["gateway_id"], latest["channel_id"]):
         return []
-    rows = _telemetry_rows(
+    return _telemetry_rows(
         tx, unit_id, item.metric_code, since_ms, until_ms, latest["gateway_id"], latest["channel_id"], buckets
     )
-    return parse_rows(item, rows)
+
+
+def probe_series(tx, unit_id, key, probe, since_ms, until_ms, buckets) -> list[tuple[datetime, float]]:
+    """某探头指标（取最新那一路探头）的分段序列；没有探头或通道标识不合法时为空。"""
+    return parse_rows(INDICATORS[key], probe_rows(tx, unit_id, key, probe, since_ms, until_ms, buckets))
 
 
 def _day_series(tx, unit_id, probe, now) -> dict[str, list[float]]:
@@ -333,12 +340,23 @@ def _day_series(tx, unit_id, probe, now) -> dict[str, list[float]]:
     return series
 
 
-def unit_items(tx, unit_id, now=None, probe=None) -> list[dict]:
-    """某口鱼池的 18 项指标（调用方自己先核公司类型、权限与范围）。"""
+def unit_items(tx, unit_id, now=None, probe=None, *, with_swings=True) -> list[dict]:
+    """某口鱼池的 18 项指标（调用方自己先核公司类型、权限与范围）。
+
+    with_swings=False 时不取水温 / pH 的 24 小时序列（省两次 farm.iot_unit_telemetry），
+    两项日变化按数据不足返回、不评级——只给不需要日变化的调用方用（如指标详情的非日变化指标）。
+    """
     now = now or datetime.now(UTC)
     if probe is None:
         probe = _probe_readings(tx, [unit_id], now).get(str(unit_id), {})
-    return build_items(probe, koi_manual.latest(tx, unit_id), _day_series(tx, unit_id, probe, now), now)
+    day_series = _day_series(tx, unit_id, probe, now) if with_swings else {}
+    return build_items(probe, koi_manual.latest(tx, unit_id), day_series, now)
+
+
+def _natural_key(name: str | None) -> list:
+    """按名字里的数字自然排序：1号 < 2号 < 10号（数字段按数值比，其余按字符串比）。"""
+    # re.split 带分组：奇数位是数字段，偶数位是其余文字（不用 isdigit，免得“²”之类被当成数字）
+    return [int(part) if i % 2 else part for i, part in enumerate(re.split(r"(\d+)", name or ""))]
 
 
 # ---------------------------------------------------------------- 接口
@@ -352,11 +370,17 @@ def pools(tx, now=None):
     now = now or datetime.now(UTC)
     # 鱼池就是现有的“塘”（unit_type='POND'），其他生产单元不列
     ponds = [u for u in visible_units(tx) if u["unit_type"] == POND]
-    units = sorted(ponds, key=lambda u: (u["name"] or "", str(u["unit_id"])))
-    probe = _probe_readings(tx, [u["unit_id"] for u in units], now)
+    units = sorted(ponds, key=lambda u: (_natural_key(u["name"]), u["name"] or "", str(u["unit_id"])))
+    # 列表只取最新读数（一次 overview_iot）和最近的手工数（一次查询），不取 24 小时序列：
+    # 逐塘取序列会让耗时随塘数线性增长（20 口塘 40 多秒）。日变化两项因此不计入列表的注意 / 危险项数。
+    unit_ids = [u["unit_id"] for u in units]
+    probe = _probe_readings(tx, unit_ids, now)
+    manual = koi_manual.latest_many(tx, unit_ids)
     result = []
     for unit in units:
-        warn, danger = counts(unit_items(tx, unit["unit_id"], now, probe.get(str(unit["unit_id"]), {})))
+        key = str(unit["unit_id"])
+        items = build_items(probe.get(key, {}), manual.get(key, {}), {}, now)
+        warn, danger = counts([i for i in items if i["key"] not in SWINGS])
         result.append({
             "unit_id": unit["unit_id"],
             "name": unit["name"],

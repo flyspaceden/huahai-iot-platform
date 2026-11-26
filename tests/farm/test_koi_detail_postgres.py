@@ -161,3 +161,22 @@ def test_real_series_queries_run(koi_clients, koi_unit, monkeypatch, caplog):
             data = get_detail(koi_clients.farmer, koi_unit, key, range_key)
             assert data["series"] == [] and data["day_stats"] is None, (key, range_key)
     assert "query failed" not in caplog.text
+
+
+def test_one_day_detail_reads_series_once(koi_clients, koi_unit, monkeypatch):
+    """1 天范围：曲线由当天分析的 294 段重新分段得到。溶解氧 2 次取数（当天 + 上周同一时刻），
+    非离子氨 6 次（三路 × 2）；非日变化指标不取水温 / pH 的 24 小时序列。"""
+    fake_probe(monkeypatch, koi_unit, codes=(41201, 41202, 41206, 41207))
+    calls = fake_rows(monkeypatch, value=1.0)
+    data = get_detail(koi_clients.farmer, koi_unit, "do", "1d")
+    assert len(calls) == 2 and [c["buckets"] for c in calls] == [294, 12]
+    assert 40 <= len(data["series"]) <= 48 and data["day_stats"] is not None
+    assert [i["key"] for i in data["related"]] == ["temp", "ph", "tan", "nitrite"]
+    calls.clear()
+    nh3 = get_detail(koi_clients.farmer, koi_unit, "nh3", "1d")
+    assert len(calls) == 6 and sorted(c["buckets"] for c in calls) == [12, 12, 12, 294, 294, 294]
+    assert 40 <= len(nh3["series"]) <= 48 and nh3["day_stats"] is not None
+    calls.clear()
+    # 日变化指标本身仍要 24 小时序列（水温、pH 各一次）
+    swing = get_detail(koi_clients.farmer, koi_unit, "temp_swing", "1d")
+    assert len(calls) == 2 and swing["current"]["state"] == "OK"
