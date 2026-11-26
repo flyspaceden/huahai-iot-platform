@@ -15,8 +15,8 @@ from pydantic import Field, field_validator, model_validator
 
 from huahai_iot.metric_catalog import current_snapshot
 
-from . import models as m
 from . import koi_manual, nutrient_risk
+from . import models as m
 from .repository import digest, fail, serializable
 
 

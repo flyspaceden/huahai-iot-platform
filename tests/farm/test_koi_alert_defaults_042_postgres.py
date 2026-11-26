@@ -230,7 +230,8 @@ def test_switched_company_auto_enables_koi_values(fresh_defaults, clients, datab
     finally:
         set_business_type("AQUACULTURE")
         with owner() as c:
-            c.execute("DELETE FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s", (I["organization_id"], pond))
+            c.execute("DELETE FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s",
+                      (I["organization_id"], pond))
 
 
 def test_seed_aquaculture_returns_zero(fresh_defaults, clients, database, monkeypatch):

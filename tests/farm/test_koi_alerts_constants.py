@@ -22,4 +22,4 @@ def test_constants_match_042_koi_branch():
             for code, low, high, minutes in ROW.findall(branch)}
     assert len(rows) == 10
     assert rows == KOI_DEFAULT_LINES
-    assert KOI_DEFAULT_METRICS == tuple(rows)
+    assert tuple(rows) == KOI_DEFAULT_METRICS

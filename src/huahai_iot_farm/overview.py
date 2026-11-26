@@ -13,9 +13,9 @@ from pydantic import Field, field_validator
 
 from huahai_iot.metric_catalog import current_snapshot
 
+from . import koi_manual
 from . import models as m
 from .device_board import resolve_model, sensor_display_name, template_model_names
-from . import koi_manual
 from .repository import fail, items, serializable
 from .task_scopes import human_member_sql
 

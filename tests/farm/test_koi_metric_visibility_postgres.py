@@ -62,8 +62,8 @@ def _catalogs(database, pond):
 def test_catalogs_hide_koi_metrics_for_aquaculture(database, clients, granted):
     pond = unit(clients)
     # 登记之前的目录 = 底层目录去掉锦鲤编码（本地目录里两个编码已可用）
-    assert KOI_CODES <= _codes(pond_alerts.metric_options())
-    assert KOI_CODES <= _codes(species_alerts.metric_options())
+    assert _codes(pond_alerts.metric_options()) >= KOI_CODES
+    assert _codes(species_alerts.metric_options()) >= KOI_CODES
     before = {
         "overview": _codes(overview.metric_options()) - KOI_CODES,
         "pond_alert_rules": _codes(pond_alerts.metric_options()) - KOI_CODES,
@@ -81,7 +81,7 @@ def test_catalogs_hide_koi_metrics_for_aquaculture(database, clients, granted):
         koi = _catalogs(database, pond)
     finally:
         set_business_type("AQUACULTURE")
-    assert all(KOI_CODES <= codes for codes in koi.values()), koi
+    assert all(codes >= KOI_CODES for codes in koi.values()), koi
 
 
 def test_aquaculture_cannot_save_koi_metric(database, clients, granted):
@@ -110,20 +110,22 @@ def test_aquaculture_cannot_save_koi_metric(database, clients, granted):
             "limits": [{"metric_code": 41213, "lower": "200", "upper": "500"}]}]))
     with pytest.raises(FarmError) as error:
         PostgresFarmRepository(database).run(
-            LOCAL_PROFILES["admin"], I["organization_id"], lambda tx: species_alerts.save_catalog(tx, standards)
+            LOCAL_PROFILES["admin"], I["organization_id"],
+            lambda tx: species_alerts.save_catalog(tx, standards),
         )
     assert error.value.status == 422 and str(error.value) == "只能设置已登记数值指标"
 
     set_business_type("KOI")
     try:
         current = clients["admin"].get(ORG_PATH + "/overview-settings").json()["data"]
-        assert KOI_CODES <= _codes(current["metric_options"])
+        assert _codes(current["metric_options"]) >= KOI_CODES
         body = command(expected_version=current["version"], metric_codes=current["metric_codes"])
         body["metric_codes"] = [*[c for c in body["metric_codes"] if c not in KOI_CODES][:11], 41212]
         saved = clients["admin"].put(ORG_PATH + "/overview-settings", json=body)
         assert saved.status_code == 200, saved.text
         # 改回原来的首页指标
-        restore = command(expected_version=saved.json()["data"]["version"], metric_codes=current["metric_codes"])
+        version = saved.json()["data"]["version"]
+        restore = command(expected_version=version, metric_codes=current["metric_codes"])
         assert clients["admin"].put(ORG_PATH + "/overview-settings", json=restore).status_code == 200
     finally:
         set_business_type("AQUACULTURE")

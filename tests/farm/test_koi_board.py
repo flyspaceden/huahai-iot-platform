@@ -167,4 +167,5 @@ def test_probe_codes_within_overview_iot_cap():
 
 def test_pool_names_sort_by_number_inside():
     names = ["10号塘", "2号塘", "1号塘", "东池", "1号塘B", None, "池²", "１２号"]
-    assert sorted(names, key=_natural_key) == [None, "1号塘", "1号塘B", "2号塘", "10号塘", "１２号", "东池", "池²"]
+    expected = [None, "1号塘", "1号塘B", "2号塘", "10号塘", "１２号", "东池", "池²"]
+    assert sorted(names, key=_natural_key) == expected

@@ -336,9 +336,8 @@ def test_rollback_and_reapply_keep_history_contract():
 def test_rollback_refused_while_042_applied():
     """042 还在时回退 040 会让所有公司的默认阈值补齐与例行任务报错：直接拒绝，提示先回退 042。"""
     with _owner_tx() as c:
-        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="先回退 042"):
-            with c.transaction():
-                c.execute(_strip(DOWN.read_text()))
+        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="先回退 042"), c.transaction():
+            c.execute(_strip(DOWN.read_text()))
         # 什么都没删：公司类型函数和列都还在
         assert c.execute(
             "SELECT to_regprocedure('farm.company_business_type()') IS NOT NULL, count(*) = 1 "

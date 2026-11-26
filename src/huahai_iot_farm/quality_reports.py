@@ -160,9 +160,8 @@ station_id=%s""",
         batches.append(row)
     if len(batches) > 2000:
         fail("DEPENDENCY_NOT_READY", "授权批次目录过多，不能使用截断结果", 409)
-    from .species_alerts import metric_options
-
     from . import koi_manual
+    from .species_alerts import metric_options
 
     metrics = koi_manual.company_metric_options(tx, metric_options())
     return {

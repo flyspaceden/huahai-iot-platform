@@ -164,7 +164,9 @@ def normalized(tx, value, rule_id=None):
     try:
         definition = validate_definition(
             value,
-            metric_codes={r["code"] for r in koi_manual.company_metric_options(tx, pond_alerts.metric_options())},
+            metric_codes={
+                r["code"] for r in koi_manual.company_metric_options(tx, pond_alerts.metric_options())
+            },
         )
     except (ValueError, TypeError) as exc:
         fail("VALIDATION_FAILED", str(exc), 422)
@@ -1374,7 +1376,8 @@ def create_baseline(tx, body, baseline_id=None):
         _baseline(tx, baseline_id)
     if unit["unit_type"] != "POND":
         fail("VALIDATION_FAILED", "基线仅适用塘口", 422)
-    options = {row["code"]: row for row in koi_manual.company_metric_options(tx, pond_alerts.metric_options())}
+    company_options = koi_manual.company_metric_options(tx, pond_alerts.metric_options())
+    options = {row["code"]: row for row in company_options}
     if body.metric_code not in options or options[body.metric_code]["unit"] != body.unit:
         fail("VALIDATION_FAILED", "基线指标或单位与指标目录不一致", 422)
     if body.point_id:
