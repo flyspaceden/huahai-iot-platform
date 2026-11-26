@@ -20,6 +20,13 @@ ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
 UP = ROOT / "sql/baseline/next/040_org_business_type.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/040_org_business_type_down.sql"
+# 040 回退前必须先回退 042、041（042 的函数依赖公司类型）
+LATER = [
+    (ROOT / "sql/baseline/next/041_koi_manual_readings.sql",
+     ROOT / "sql/baseline/next/rollback/041_koi_manual_readings_down.sql"),
+    (ROOT / "sql/baseline/next/042_koi_alert_defaults_and_summary.sql",
+     ROOT / "sql/baseline/next/rollback/042_koi_alert_defaults_and_summary_down.sql"),
+]
 ADMIN_PREFIX = "/api/iot/admin/v1"
 ORIGIN = "https://koi-business-type.test"
 NEW_OPEN = "admin_rpc.open_company(text,text,text,text,text,uuid,text)"
@@ -299,6 +306,8 @@ def test_rollback_and_reapply_keep_history_contract():
         contract_before = c.execute("SELECT farm._history_contract_ok()").fetchone()[0]
         assert c.execute("SELECT to_regprocedure(%s) IS NOT NULL, to_regprocedure(%s) IS NULL",
                          (NEW_OPEN, OLD_OPEN)).fetchone() == (True, True)
+        for _, down in reversed(LATER):
+            c.execute(_strip(down.read_text()))
         c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))  # 可重复执行
         assert c.execute(
@@ -319,4 +328,24 @@ def test_rollback_and_reapply_keep_history_contract():
             "has_function_privilege('public',to_regprocedure(%s),'EXECUTE')",
             (NEW_OPEN, OLD_OPEN, NEW_OPEN, NEW_OPEN),
         ).fetchone() == (True, True, True, False)
+        for up, _ in LATER:
+            c.execute(_strip(up.read_text()))
         assert c.execute("SELECT farm._history_contract_ok()").fetchone()[0] == contract_before
+
+
+def test_rollback_refused_while_042_applied():
+    """042 还在时回退 040 会让所有公司的默认阈值补齐与例行任务报错：直接拒绝，提示先回退 042。"""
+    with _owner_tx() as c:
+        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="先回退 042"):
+            with c.transaction():
+                c.execute(_strip(DOWN.read_text()))
+        # 什么都没删：公司类型函数和列都还在
+        assert c.execute(
+            "SELECT to_regprocedure('farm.company_business_type()') IS NOT NULL, count(*) = 1 "
+            "FROM information_schema.columns WHERE table_schema='iot' AND table_name='organizations' "
+            "AND column_name='business_type'"
+        ).fetchone() == (True, True)
+        # 先回退 042 后，仍在的 041 不挡 040 回退
+        c.execute(_strip(LATER[1][1].read_text()))
+        c.execute(_strip(DOWN.read_text()))
+        assert c.execute("SELECT to_regprocedure('farm.company_business_type()') IS NULL").fetchone()[0]

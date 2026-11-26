@@ -6,6 +6,20 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
+-- 回退顺序守卫：042 的 farm.alert_seed_defaults / farm.runtime_task_scopes 用到 farm.company_business_type()
+-- 和 iot.organizations.business_type；042 还在时先删它们，会让所有公司的默认阈值补齐与例行任务报错。
+-- 必须先回退 042（再 041），最后才回退 040。
+DO $$ BEGIN
+  IF to_regclass('farm.koi_daily_summaries') IS NOT NULL
+     OR to_regclass('farm.koi_alert_seeded') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'farm' AND p.proname IN ('alert_seed_defaults', 'runtime_task_scopes')
+                  AND pg_catalog.pg_get_functiondef(p.oid) LIKE '%business_type%') THEN
+    RAISE EXCEPTION '040 回退被拒绝：042 仍在（锦鲤默认预警 / 每日摘要 / 例行任务范围仍依赖公司类型），先回退 042'
+      USING ERRCODE = '55000';
+  END IF;
+END $$;
+
 DROP FUNCTION IF EXISTS farm.company_business_type();
 
 DROP FUNCTION IF EXISTS admin_rpc.open_company(text, text, text, text, text, uuid, text);
