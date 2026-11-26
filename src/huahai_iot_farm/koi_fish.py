@@ -63,6 +63,7 @@ BIRTH_YEAR_MIN = 1980
 LIST_LIMIT = 500
 BUSINESS_TZ = ZoneInfo("Asia/Shanghai")
 CODE_TAKEN = "这个编号已经用过了"
+CODE_INDEX = "koi_fish_code_key"  # 迁移 044：(organization_id, lower(code)) WHERE deleted_at IS NULL
 
 
 def _choices(pairs):
@@ -97,7 +98,9 @@ def visible_fish(tx, fish_id, *, lock=False) -> dict:
 
 
 def fish_row(tx, rows) -> list[dict]:
-    """把 koi_fish 库行整理成 FishRow（池名、鱼池是否在用、照片数、最近体长、封面），保持传入顺序。"""
+    """把 koi_fish 库行整理成 FishRow（补池名、鱼池是否在用、照片数、最近体长、封面），保持传入顺序。
+
+    补充字段只按未删除的鱼取；某行取不到（例如刚被删除）就跳过，不报错。"""
     if not rows:
         return []
     extra = {
@@ -117,13 +120,15 @@ def fish_row(tx, rows) -> list[dict]:
  LEFT JOIN LATERAL (SELECT p.photo_id,p.asset_id,p.thumb_asset_id,p.taken_at FROM farm.koi_fish_photos p
    WHERE p.organization_id=f.organization_id AND p.fish_id=f.fish_id AND p.voided_at IS NULL
    ORDER BY p.taken_at DESC, p.recorded_at DESC LIMIT 1) c ON TRUE
- WHERE f.organization_id=%s AND f.fish_id=ANY(%s::uuid[])""",
+ WHERE f.organization_id=%s AND f.fish_id=ANY(%s::uuid[]) AND f.deleted_at IS NULL""",
             (tx.org, [str(r["fish_id"]) for r in rows]),
         )
     }
     result = []
     for r in rows:
-        e = extra[str(r["fish_id"])]
+        e = extra.get(str(r["fish_id"]))
+        if e is None:
+            continue
         cover = None
         if e["cover_photo_id"] is not None:
             cover = {
@@ -202,11 +207,15 @@ def _pond(tx, unit_id):
 
 
 def _write_unique(tx, sql, params):
-    """写入时撞上编号唯一索引 → 409 KOI_FISH_CODE_TAKEN（用保存点，不让整个事务失效）。"""
+    """写入时撞上编号唯一索引 → 409 KOI_FISH_CODE_TAKEN（用保存点，不让整个事务失效）。
+
+    只认编号那个部分唯一索引；其它唯一约束照常抛出。"""
     try:
         with tx.connection.transaction():
             return tx.one(sql, params)
-    except psycopg.errors.UniqueViolation:
+    except psycopg.errors.UniqueViolation as e:
+        if e.diag.constraint_name != CODE_INDEX:
+            raise
         fail("KOI_FISH_CODE_TAKEN", CODE_TAKEN, 409)
 
 
@@ -254,30 +263,18 @@ def listing(tx, *, status="KEEPING", unit_id=None, q=None) -> dict:
     q = (q or "").strip() or None
     source, params = _visible_sql(tx)
     candidates = tx.all(
-        f"""SELECT f.fish_id,f.code FROM {source} AND f.status=ANY(%s::text[])
+        f"""SELECT f.* FROM {source} AND f.status=ANY(%s::text[])
  AND (%s::uuid IS NULL OR f.unit_id=%s::uuid) AND (%s::text IS NULL OR strpos(lower(f.code),lower(%s::text))>0)""",
         [*params, list(LIST_FILTERS[status]), unit_id, unit_id, q, q],
     )
     candidates.sort(key=lambda r: (_natural_key(r["code"].casefold()), r["code"], str(r["fish_id"])))
     truncated = len(candidates) > LIST_LIMIT
-    chosen = [str(r["fish_id"]) for r in candidates[:LIST_LIMIT]]
-    rows = (
-        {
-            str(r["fish_id"]): r
-            for r in tx.all(
-                "SELECT * FROM farm.koi_fish WHERE organization_id=%s AND fish_id=ANY(%s::uuid[])",
-                (tx.org, chosen),
-            )
-        }
-        if chosen
-        else {}
-    )
     counts = tx.one(
         f"SELECT count(*) FILTER (WHERE f.status='KEEPING') AS keeping,count(*) AS total FROM {source}",
         params,
     )
     return {
-        "items": fish_row(tx, [rows[i] for i in chosen]),
+        "items": fish_row(tx, candidates[:LIST_LIMIT]),
         "counts": {"keeping": int(counts["keeping"]), "total": int(counts["total"])},
         "truncated": truncated,
         "can_manage": MANAGE in tx.permissions(),
@@ -288,9 +285,10 @@ def create(tx, body) -> dict:
     """建一条鱼档案（在养）。"""
     require_koi(tx)
     tx.require(MANAGE)
-    _pond(tx, body.unit_id)
 
     def apply():
+        # 鱼池检查放在命令里：同一命令编号重放时（哪怕鱼池后来停用 / 移出范围）总能拿回原回执
+        _pond(tx, body.unit_id)
         row = _write_unique(
             tx,
             """INSERT INTO farm.koi_fish(organization_id,code,variety,birth_year,sex,origin,breeder,note,unit_id,created_by)
@@ -314,9 +312,11 @@ def create(tx, body) -> dict:
 
 
 def detail(tx, fish_id) -> dict:
-    """一条鱼的档案页。照片、参赛记录、换池 / 状态流水在后续任务填充，这里先返回空列表。"""
+    """一条鱼的档案页：资料、参赛记录、换池 / 状态流水。照片在后续任务填充，这里先返回空列表。"""
     require_koi(tx)
     tx.require(READ)
+    from .koi_fish_records import events_of, shows_of
+
     row = visible_fish(tx, fish_id)
     fish = fish_row(tx, [row])[0]
     fish.update(
@@ -326,8 +326,8 @@ def detail(tx, fish_id) -> dict:
     return {
         "fish": fish,
         "photos": [],
-        "shows": [],
-        "events": [],
+        "shows": shows_of(tx, fish_id),
+        "events": events_of(tx, fish_id),
         "can_manage": MANAGE in permissions,
         "can_delete": DELETE in permissions,
     }

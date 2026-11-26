@@ -28,6 +28,33 @@ def wipe():
             c.execute(f"DELETE FROM farm.{table} WHERE organization_id=%s", (I["organization_id"],))
 
 
+def _delete_history(c, sql, params):
+    """命令回执、分组归属历史等只增不改（触发器拒删）：只在删这几行时临时跳过触发器，其余删除照常做外键检查。"""
+    with c.transaction():
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(sql, params)
+
+
+def drop(c, *, users=(), units=(), groups=()):
+    """清掉用例自己直接插入的成员 / 鱼池 / 分组（先清鱼档案，再清依赖它们的登录会话、命令回执、范围）。"""
+    for table in KOI_TABLES:
+        c.execute(f"DELETE FROM farm.{table} WHERE organization_id=%s", (I["organization_id"],))
+    for user_id in users:
+        receipts = "SELECT receipt_id FROM farm.command_receipts WHERE actor_id=%s"
+        _delete_history(c, f"DELETE FROM farm.command_records WHERE receipt_id IN ({receipts})", (user_id,))
+        _delete_history(c, "DELETE FROM farm.command_receipts WHERE actor_id=%s", (user_id,))
+        c.execute("DELETE FROM farm.app_sessions WHERE user_id=%s", (user_id,))
+        memberships = "SELECT membership_id FROM farm.company_memberships WHERE user_id=%s"
+        c.execute(f"DELETE FROM farm.member_scopes WHERE membership_id IN ({memberships})", (user_id,))
+        c.execute("DELETE FROM farm.company_memberships WHERE user_id=%s", (user_id,))
+        c.execute("DELETE FROM farm.business_users WHERE user_id=%s", (user_id,))
+    for unit_id in units:
+        _delete_history(c, "DELETE FROM farm.unit_group_history WHERE unit_id=%s", (unit_id,))
+        c.execute("DELETE FROM farm.production_units WHERE unit_id=%s", (unit_id,))
+    for group_id in groups:
+        c.execute("DELETE FROM farm.management_groups WHERE group_id=%s", (group_id,))
+
+
 @pytest.fixture
 def fresh(koi_company):
     wipe()
@@ -275,6 +302,14 @@ def test_scope_hides_other_pond_fish(database, tmp_path, koi_clients, koi_unit, 
             "INSERT INTO farm.member_scopes(organization_id,membership_id,group_id,granted_by) VALUES(%s,%s,%s,%s)",
             (I["organization_id"], membership, I["group_id"], LOCAL_PROFILES["admin"]),
         )
+    try:
+        _scope_checks(database, tmp_path, koi_clients, koi_unit, pond2, user_id)
+    finally:
+        with owner() as c:
+            drop(c, users=[user_id], units=[pond2], groups=[group_id])
+
+
+def _scope_checks(database, tmp_path, koi_clients, koi_unit, pond2, user_id):
     mine = create(koi_clients.admin, koi_unit, code="K-1")["data"]["fish_id"]
     theirs = create(koi_clients.admin, pond2, code="K-2")["data"]["fish_id"]
     member = login(database, tmp_path, I["organization_id"], user_id)
@@ -329,6 +364,7 @@ def test_other_company_isolated(database, tmp_path, koi_clients, koi_unit, fresh
             c.execute(
                 "UPDATE iot.organizations SET business_type='AQUACULTURE' WHERE organization_id=%s", (other,)
             )
+            drop(c, users=[user_id])
 
 
 def test_list_natural_order_and_search(koi_clients, koi_unit, fresh):

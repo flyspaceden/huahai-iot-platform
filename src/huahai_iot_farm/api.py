@@ -28,6 +28,7 @@ from . import (
     koi_board,
     koi_detail,
     koi_fish,
+    koi_fish_records,
     koi_manual,
     alert_notifications,
     alert_rule_center,
@@ -1327,6 +1328,26 @@ RETURNING *""",
     @router.post(ORG_PATH + "/koi/fish/{fish_id}/profile")
     def koi_fish_profile(request: Request, organization_id: UUID, fish_id: UUID, body: m.KoiFishProfile):
         return run(request, organization_id, lambda tx: koi_fish.update_profile(tx, fish_id, body), True)
+
+    @router.post(ORG_PATH + "/koi/fish/{fish_id}/moves")
+    def koi_fish_move(request: Request, organization_id: UUID, fish_id: UUID, body: m.KoiFishMove):
+        return run(request, organization_id, lambda tx: koi_fish_records.move(tx, fish_id, body), True)
+
+    @router.post(ORG_PATH + "/koi/fish/{fish_id}/status")
+    def koi_fish_status(request: Request, organization_id: UUID, fish_id: UUID, body: m.KoiFishStatusIn):
+        return run(request, organization_id, lambda tx: koi_fish_records.set_status(tx, fish_id, body), True)
+
+    @router.post(ORG_PATH + "/koi/fish/{fish_id}/shows")
+    def koi_fish_show_add(request: Request, organization_id: UUID, fish_id: UUID, body: m.KoiFishShowIn):
+        return run(request, organization_id, lambda tx: koi_fish_records.add_show(tx, fish_id, body), True, 201)
+
+    @router.post(ORG_PATH + "/koi/fish-shows/{show_id}/voids")
+    def koi_fish_show_void(request: Request, organization_id: UUID, show_id: UUID, body: m.KoiFishShowVoid):
+        return run(request, organization_id, lambda tx: koi_fish_records.void_show(tx, show_id, body), True)
+
+    @router.post(ORG_PATH + "/koi/fish/{fish_id}/deletion")
+    def koi_fish_delete(request: Request, organization_id: UUID, fish_id: UUID, body: m.KoiFishDeletion):
+        return run(request, organization_id, lambda tx: koi_fish_records.delete_fish(tx, fish_id, body), True)
 
     @router.get(ORG_PATH + "/alerts")
     def alerts_list(

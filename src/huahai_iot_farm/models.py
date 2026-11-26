@@ -1080,3 +1080,39 @@ class KoiFishProfile(KoiCommand):
     origin: KoiFishOrigin | None
     breeder: str | None = Field(max_length=60)
     note: str | None = Field(max_length=200)
+
+
+KoiFishStatusCode = Literal["KEEPING", "SOLD", "CULLED", "DEAD"]
+
+
+class KoiFishMove(KoiCommand):
+    """把鱼换到另一口鱼池；目标鱼池范围 / 是否在用、换池日期上限（鱼池所在基地的今天）由 koi_fish_records 核验。"""
+
+    unit_id: UUID
+    moved_on: date
+
+
+class KoiFishStatusIn(KoiCommand):
+    """改鱼的状态：在养（KEEPING）不带日期，已出售 / 已淘汰 / 已死亡必须带日期（由 koi_fish_records 核验）。"""
+
+    status: KoiFishStatusCode
+    status_date: date | None = None
+
+
+class KoiFishShowIn(KoiCommand):
+    """加一条参赛记录；文字去首尾空白后的长度、年份上限由 koi_fish_records 核验。"""
+
+    show_name: str = Field(max_length=200)
+    show_year: int = Field(strict=True)
+    class_name: str | None = Field(default=None, max_length=200)
+    placing: str = Field(max_length=200)
+
+
+class KoiFishShowVoid(KoiCommand):
+    """作废一条参赛记录（只作废不删除）。"""
+
+
+class KoiFishDeletion(KoiCommand):
+    """删除鱼档案（软删除）：confirm_code 须等于这条鱼的编号（忽略首尾空白和大小写）。"""
+
+    confirm_code: str = Field(max_length=200)
