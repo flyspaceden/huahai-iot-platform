@@ -1048,3 +1048,35 @@ class KoiManualReadingIn(KoiCommand):
 
 class KoiManualVoid(KoiCommand):
     """作废一条手工读数（只作废不删除）。"""
+
+
+# ---------------------------------------------------------------- 锦鲤通道：鱼档案
+
+KoiFishSex = Literal["MALE", "FEMALE"]
+KoiFishOrigin = Literal["SELF_BRED", "PURCHASED"]
+
+
+class KoiFishCreate(KoiCommand):
+    """建一条鱼档案；编号去首尾空白后 1–32 字、品种代码、出生年份上限（当前年份）由 koi_fish 核验。"""
+
+    code: str = Field(max_length=200)
+    variety: str = Field(max_length=32)
+    unit_id: UUID
+    birth_year: int | None = Field(default=None, strict=True)
+    sex: KoiFishSex | None = None
+    origin: KoiFishOrigin | None = None
+    breeder: str | None = Field(default=None, max_length=60)
+    note: str | None = Field(default=None, max_length=200)
+
+
+class KoiFishProfile(KoiCommand):
+    """改一条鱼的资料：整体替换（每个字段都要带，空值传 null），按 expected_version 防并发覆盖。"""
+
+    expected_version: int = Field(ge=1, strict=True)
+    code: str = Field(max_length=200)
+    variety: str = Field(max_length=32)
+    birth_year: int | None = Field(strict=True)
+    sex: KoiFishSex | None
+    origin: KoiFishOrigin | None
+    breeder: str | None = Field(max_length=60)
+    note: str | None = Field(max_length=200)

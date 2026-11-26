@@ -1,0 +1,364 @@
+"""锦鲤通道：鱼档案（我的鱼）——选项、列表、建档、详情、改资料。
+
+- 每个接口第一步 require_koi（非锦鲤公司 409 KOI_ONLY，先于 403 / 404）；
+- 看（选项 / 列表 / 详情）要“看记录”（photos.read）；建档、改资料要“管理鱼档案（锦鲤）”（koi.fish.manage），
+  并且鱼（或要建档的鱼池）在本人负责范围内，不在范围一律 404；
+- 一条鱼的可见范围跟着它当前所在的鱼池走（tx.scope_sql("unit")），不看鱼池是否停用；
+- 已删除（deleted_at 非空，软删除）的鱼在这里一律当作不存在；
+- 编号入库前去首尾空白（str.strip），去完 1–32 字；同公司未删除的鱼编号不分大小写唯一，撞了回 409 KOI_FISH_CODE_TAKEN；
+- 写接口按命令编号幂等（tx.command）。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+import psycopg
+
+from .koi_board import POND, _natural_key
+from .koi_manual import require_koi
+from .repository import fail
+
+READ = "photos.read"
+MANAGE = "koi.fish.manage"
+DELETE = "photos.void"
+
+VARIETIES: tuple[tuple[str, str], ...] = (
+    ("KOHAKU", "紅白"),
+    ("SANKE", "大正三色"),
+    ("SHOWA", "昭和三色"),
+    ("SHIRO_UTSURI", "白写"),
+    ("SHUSUI", "秋翠"),
+    ("ASAGI", "浅黄"),
+    ("BEKKO", "别甲"),
+    ("KOROMO", "衣"),
+    ("GOSHIKI", "五色"),
+    ("HIKARI_MUJI", "光无地"),
+    ("HIKARI_UTSURI", "光写"),
+    ("HIKARI_MOYO", "光模样"),
+    ("TANCHO", "丹顶"),
+    ("KINGINRIN", "金银鳞"),
+    ("DOITSU", "德国鲤"),
+    ("KAWARIGOI", "变种鲤"),
+    ("OTHER", "其他"),
+)
+STATUSES: tuple[tuple[str, str], ...] = (
+    ("KEEPING", "在养"),
+    ("SOLD", "已出售"),
+    ("CULLED", "已淘汰"),
+    ("DEAD", "已死亡"),
+)
+SEXES: tuple[tuple[str, str], ...] = (("MALE", "雄"), ("FEMALE", "雌"))
+ORIGINS: tuple[tuple[str, str], ...] = (("SELF_BRED", "自繁"), ("PURCHASED", "购入"))
+
+VARIETY_LABELS = dict(VARIETIES)
+STATUS_LABELS = dict(STATUSES)
+GONE = ("SOLD", "CULLED", "DEAD")
+LIST_FILTERS = {"KEEPING": ("KEEPING",), "GONE": GONE, "ALL": tuple(STATUS_LABELS)}
+CODE_MAX = 32
+BIRTH_YEAR_MIN = 1980
+LIST_LIMIT = 500
+BUSINESS_TZ = ZoneInfo("Asia/Shanghai")
+CODE_TAKEN = "这个编号已经用过了"
+
+
+def _choices(pairs):
+    return [{"code": code, "label": label} for code, label in pairs]
+
+
+def _number(value):
+    return float(value) if isinstance(value, Decimal) else value
+
+
+def _visible_sql(tx, fish_alias="f", unit_alias="u"):
+    """本公司未删除、且当前鱼池在本人范围内的鱼：返回 (FROM…WHERE 片段, 参数)。"""
+    scope, params = tx.scope_sql("unit", unit_alias)
+    return (
+        f"""farm.koi_fish {fish_alias} JOIN farm.production_units {unit_alias}
+ ON {unit_alias}.organization_id={fish_alias}.organization_id AND {unit_alias}.unit_id={fish_alias}.unit_id
+ WHERE {fish_alias}.organization_id=%s AND {fish_alias}.deleted_at IS NULL AND ({scope})""",
+        [tx.org, *params],
+    )
+
+
+def visible_fish(tx, fish_id, *, lock=False) -> dict:
+    """按公司和本人鱼池范围取一条（未删除的）鱼；取不到 404。lock=True 时锁住这条鱼。"""
+    source, params = _visible_sql(tx)
+    row = tx.one(
+        f"SELECT f.* FROM {source} AND f.fish_id=%s" + (" FOR UPDATE OF f" if lock else ""),
+        [*params, fish_id],
+    )
+    if not row:
+        fail("NOT_FOUND", "没有找到这条鱼", 404)
+    return row
+
+
+def fish_row(tx, rows) -> list[dict]:
+    """把 koi_fish 库行整理成 FishRow（池名、鱼池是否在用、照片数、最近体长、封面），保持传入顺序。"""
+    if not rows:
+        return []
+    extra = {
+        str(r["fish_id"]): r
+        for r in tx.all(
+            """SELECT f.fish_id,u.name AS unit_name,(u.status='ACTIVE' AND st.status='ACTIVE') AS unit_active,
+ (SELECT count(*) FROM farm.koi_fish_photos p
+   WHERE p.organization_id=f.organization_id AND p.fish_id=f.fish_id AND p.voided_at IS NULL) AS photo_count,
+ (SELECT p.length_cm FROM farm.koi_fish_photos p
+   WHERE p.organization_id=f.organization_id AND p.fish_id=f.fish_id AND p.voided_at IS NULL
+     AND p.length_cm IS NOT NULL ORDER BY p.taken_at DESC, p.recorded_at DESC LIMIT 1) AS latest_length_cm,
+ c.photo_id AS cover_photo_id,c.asset_id AS cover_asset_id,c.thumb_asset_id AS cover_thumb_asset_id,
+ c.taken_at AS cover_taken_at
+ FROM farm.koi_fish f
+ JOIN farm.production_units u ON u.organization_id=f.organization_id AND u.unit_id=f.unit_id
+ JOIN iot.stations st ON st.station_id=u.station_id
+ LEFT JOIN LATERAL (SELECT p.photo_id,p.asset_id,p.thumb_asset_id,p.taken_at FROM farm.koi_fish_photos p
+   WHERE p.organization_id=f.organization_id AND p.fish_id=f.fish_id AND p.voided_at IS NULL
+   ORDER BY p.taken_at DESC, p.recorded_at DESC LIMIT 1) c ON TRUE
+ WHERE f.organization_id=%s AND f.fish_id=ANY(%s::uuid[])""",
+            (tx.org, [str(r["fish_id"]) for r in rows]),
+        )
+    }
+    result = []
+    for r in rows:
+        e = extra[str(r["fish_id"])]
+        cover = None
+        if e["cover_photo_id"] is not None:
+            cover = {
+                "photo_id": e["cover_photo_id"],
+                "asset_id": e["cover_asset_id"],
+                "thumb_asset_id": e["cover_thumb_asset_id"],
+                "taken_at": e["cover_taken_at"],
+            }
+        result.append(
+            {
+                "fish_id": r["fish_id"],
+                "code": r["code"],
+                "variety": r["variety"],
+                "variety_label": VARIETY_LABELS.get(r["variety"], r["variety"]),
+                "birth_year": r["birth_year"],
+                "sex": r["sex"],
+                "unit_id": r["unit_id"],
+                "unit_name": e["unit_name"],
+                "unit_active": bool(e["unit_active"]),
+                "status": r["status"],
+                "status_label": STATUS_LABELS[r["status"]],
+                "status_date": r["status_date"],
+                "photo_count": int(e["photo_count"]),
+                "latest_length_cm": _number(e["latest_length_cm"]),
+                "cover": cover,
+            }
+        )
+    return result
+
+
+# ---------------------------------------------------------------- 校验
+
+
+def _code(value: str) -> str:
+    code = (value or "").strip()
+    if not 1 <= len(code) <= CODE_MAX:
+        fail("VALIDATION_FAILED", f"编号去掉首尾空格后须为 1–{CODE_MAX} 个字", 422)
+    return code
+
+
+def _variety(value: str) -> str:
+    if value not in VARIETY_LABELS:
+        fail("VALIDATION_FAILED", "不认识这个品种，请从列表里选", 422)
+    return value
+
+
+def _birth_year(value):
+    if value is None:
+        return None
+    this_year = datetime.now(BUSINESS_TZ).year
+    if not BIRTH_YEAR_MIN <= value <= this_year:
+        fail("VALIDATION_FAILED", f"出生年份须在 {BIRTH_YEAR_MIN}–{this_year} 之间", 422)
+    return value
+
+
+def _text(value):
+    """可选文字：去首尾空白，空串当作没填。长度由请求体模型限定。"""
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
+
+
+def _pond(tx, unit_id):
+    """建档 / 换池的目标鱼池：须在本人范围内（否则 404），且是在用的塘（否则 422）。"""
+    unit = tx.resource("unit", unit_id)
+    station = tx.one("SELECT status FROM iot.stations WHERE station_id=%s", (unit["station_id"],))
+    if (
+        unit["unit_type"] != POND
+        or unit["status"] != "ACTIVE"
+        or not station
+        or station["status"] != "ACTIVE"
+    ):
+        fail("VALIDATION_FAILED", "请选择一个在用的鱼池", 422)
+    return unit
+
+
+def _write_unique(tx, sql, params):
+    """写入时撞上编号唯一索引 → 409 KOI_FISH_CODE_TAKEN（用保存点，不让整个事务失效）。"""
+    try:
+        with tx.connection.transaction():
+            return tx.one(sql, params)
+    except psycopg.errors.UniqueViolation:
+        fail("KOI_FISH_CODE_TAKEN", CODE_TAKEN, 409)
+
+
+# ---------------------------------------------------------------- 接口
+
+
+def options(tx) -> dict:
+    """建档 / 改资料 / 筛选用的选项：品种、性别、来源、状态，以及我看得到的在用鱼池。"""
+    require_koi(tx)
+    tx.require(READ)
+    scope, params = tx.scope_sql("unit", "u")
+    ponds = tx.all(
+        f"""SELECT u.unit_id,u.name FROM farm.production_units u JOIN iot.stations st ON st.station_id=u.station_id
+ WHERE u.organization_id=%s AND u.unit_type=%s AND u.status='ACTIVE' AND st.status='ACTIVE' AND ({scope})""",
+        [tx.org, POND, *params],
+    )
+    ponds.sort(key=lambda u: (_natural_key(u["name"]), u["name"] or "", str(u["unit_id"])))
+    return {
+        "varieties": _choices(VARIETIES),
+        "sexes": _choices(SEXES),
+        "origins": _choices(ORIGINS),
+        "statuses": _choices(STATUSES),
+        "pools": [{"unit_id": u["unit_id"], "name": u["name"]} for u in ponds],
+        "can_manage": MANAGE in tx.permissions(),
+    }
+
+
+def _uuid_or_none(value):
+    if value is None or value == "":
+        return None
+    try:
+        return UUID(str(value))
+    except ValueError:
+        fail("VALIDATION_FAILED", "鱼池编号格式不对", 422)
+
+
+def listing(tx, *, status="KEEPING", unit_id=None, q=None) -> dict:
+    """我看得到的鱼：按状态（在养 / 离场 / 全部）、鱼池、编号关键字筛选，编号自然排序，最多 500 条。"""
+    require_koi(tx)
+    tx.require(READ)
+    status = status or "KEEPING"
+    if status not in LIST_FILTERS:
+        fail("VALIDATION_FAILED", "status 只能是 KEEPING、GONE 或 ALL", 422)
+    unit_id = _uuid_or_none(unit_id)
+    q = (q or "").strip() or None
+    source, params = _visible_sql(tx)
+    candidates = tx.all(
+        f"""SELECT f.fish_id,f.code FROM {source} AND f.status=ANY(%s::text[])
+ AND (%s::uuid IS NULL OR f.unit_id=%s::uuid) AND (%s::text IS NULL OR strpos(lower(f.code),lower(%s::text))>0)""",
+        [*params, list(LIST_FILTERS[status]), unit_id, unit_id, q, q],
+    )
+    candidates.sort(key=lambda r: (_natural_key(r["code"].casefold()), r["code"], str(r["fish_id"])))
+    truncated = len(candidates) > LIST_LIMIT
+    chosen = [str(r["fish_id"]) for r in candidates[:LIST_LIMIT]]
+    rows = (
+        {
+            str(r["fish_id"]): r
+            for r in tx.all(
+                "SELECT * FROM farm.koi_fish WHERE organization_id=%s AND fish_id=ANY(%s::uuid[])",
+                (tx.org, chosen),
+            )
+        }
+        if chosen
+        else {}
+    )
+    counts = tx.one(
+        f"SELECT count(*) FILTER (WHERE f.status='KEEPING') AS keeping,count(*) AS total FROM {source}",
+        params,
+    )
+    return {
+        "items": fish_row(tx, [rows[i] for i in chosen]),
+        "counts": {"keeping": int(counts["keeping"]), "total": int(counts["total"])},
+        "truncated": truncated,
+        "can_manage": MANAGE in tx.permissions(),
+    }
+
+
+def create(tx, body) -> dict:
+    """建一条鱼档案（在养）。"""
+    require_koi(tx)
+    tx.require(MANAGE)
+    _pond(tx, body.unit_id)
+
+    def apply():
+        row = _write_unique(
+            tx,
+            """INSERT INTO farm.koi_fish(organization_id,code,variety,birth_year,sex,origin,breeder,note,unit_id,created_by)
+ VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING fish_id,version""",
+            (
+                tx.org,
+                _code(body.code),
+                _variety(body.variety),
+                _birth_year(body.birth_year),
+                body.sex,
+                body.origin,
+                _text(body.breeder),
+                _text(body.note),
+                body.unit_id,
+                tx.actor,
+            ),
+        )
+        return {"fish_id": row["fish_id"], "version": row["version"]}
+
+    return tx.command("koi-fish-create", body, apply)
+
+
+def detail(tx, fish_id) -> dict:
+    """一条鱼的档案页。照片、参赛记录、换池 / 状态流水在后续任务填充，这里先返回空列表。"""
+    require_koi(tx)
+    tx.require(READ)
+    row = visible_fish(tx, fish_id)
+    fish = fish_row(tx, [row])[0]
+    fish.update(
+        {"origin": row["origin"], "breeder": row["breeder"], "note": row["note"], "version": row["version"]}
+    )
+    permissions = tx.permissions()
+    return {
+        "fish": fish,
+        "photos": [],
+        "shows": [],
+        "events": [],
+        "can_manage": MANAGE in permissions,
+        "can_delete": DELETE in permissions,
+    }
+
+
+def update_profile(tx, fish_id, body) -> dict:
+    """整体替换一条鱼的资料（编号、品种、出生年份、性别、来源、繁殖场、备注），版本号加一。"""
+    require_koi(tx)
+    tx.require(MANAGE)
+    visible_fish(tx, fish_id)
+
+    def apply():
+        current = visible_fish(tx, fish_id, lock=True)
+        if current["version"] != body.expected_version:
+            fail("VERSION_CONFLICT", "这条鱼的资料刚被改过，已为你刷新，请核对后再改", 409)
+        row = _write_unique(
+            tx,
+            """UPDATE farm.koi_fish SET code=%s,variety=%s,birth_year=%s,sex=%s,origin=%s,breeder=%s,note=%s,
+ version=version+1 WHERE organization_id=%s AND fish_id=%s RETURNING fish_id,version""",
+            (
+                _code(body.code),
+                _variety(body.variety),
+                _birth_year(body.birth_year),
+                body.sex,
+                body.origin,
+                _text(body.breeder),
+                _text(body.note),
+                tx.org,
+                fish_id,
+            ),
+        )
+        return {"fish_id": row["fish_id"], "version": row["version"]}
+
+    return tx.command(f"koi-fish-profile:{fish_id}", body, apply)

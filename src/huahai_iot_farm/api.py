@@ -27,6 +27,7 @@ from . import (
     join_requests,
     koi_board,
     koi_detail,
+    koi_fish,
     koi_manual,
     alert_notifications,
     alert_rule_center,
@@ -1298,6 +1299,34 @@ RETURNING *""",
     def koi_indicator_detail(request: Request, organization_id: UUID, unit_id: UUID, key: str):
         range_key = request.query_params.get("range", "1d")
         return run(request, organization_id, lambda tx: koi_detail.detail(tx, unit_id, key, range_key))
+
+    # ---- 锦鲤通道：鱼档案（我的鱼；非锦鲤公司 409 KOI_ONLY）。筛选参数在业务里核（先判公司类型再回 422）
+    @router.get(ORG_PATH + "/koi/fish-options")
+    def koi_fish_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, koi_fish.options)
+
+    @router.get(ORG_PATH + "/koi/fish")
+    def koi_fish_list(request: Request, organization_id: UUID):
+        query = request.query_params
+        return run(
+            request,
+            organization_id,
+            lambda tx: koi_fish.listing(
+                tx, status=query.get("status", "KEEPING"), unit_id=query.get("unit_id"), q=query.get("q")
+            ),
+        )
+
+    @router.post(ORG_PATH + "/koi/fish")
+    def koi_fish_create(request: Request, organization_id: UUID, body: m.KoiFishCreate):
+        return run(request, organization_id, lambda tx: koi_fish.create(tx, body), True, 201)
+
+    @router.get(ORG_PATH + "/koi/fish/{fish_id}")
+    def koi_fish_detail(request: Request, organization_id: UUID, fish_id: UUID):
+        return run(request, organization_id, lambda tx: koi_fish.detail(tx, fish_id))
+
+    @router.post(ORG_PATH + "/koi/fish/{fish_id}/profile")
+    def koi_fish_profile(request: Request, organization_id: UUID, fish_id: UUID, body: m.KoiFishProfile):
+        return run(request, organization_id, lambda tx: koi_fish.update_profile(tx, fish_id, body), True)
 
     @router.get(ORG_PATH + "/alerts")
     def alerts_list(
