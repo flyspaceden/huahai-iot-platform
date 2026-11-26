@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from koi_fixtures import koi_clients, koi_company, koi_unit, owner  # noqa: F401
-from test_farm_postgres import ORG_PATH, I, clients, database, unit  # noqa: F401
+from test_farm_postgres import ORG_PATH, I, clients, command, database, post, unit  # noqa: F401
 
 from huahai_iot_farm import koi_board
 from huahai_iot_farm.koi_indicators import GROUP_TITLES, INDICATORS
@@ -132,3 +132,26 @@ def test_real_series_query_runs(database, koi_clients, koi_unit, caplog):
         series, latest = repo.run(LOCAL_PROFILES["farmer"], I["organization_id"], read)
     assert series == {} and latest == {}
     assert "query failed" not in caplog.text
+
+
+def test_non_pond_unit_is_not_a_pool(clients, koi_clients):
+    """鱼池只算塘（unit_type='POND'）：其他生产单元不进列表，看板 404。"""
+    other = post(
+        clients["admin"],
+        "/units",
+        command(group_id=I["group_id"], unit_type="OTHER", name="非塘单元-" + str(uuid4())[:8]),
+    )["unit_id"]
+    assert all(p["unit_id"] != other for p in get_pools(koi_clients.admin)["items"])
+    response = koi_clients.admin.get(board_url(other))
+    assert response.status_code == 404, response.text
+    assert response.json()["error"]["reason_code"] == "RESOURCE_NOT_FOUND"
+
+
+def test_non_pond_unit_in_aquaculture_company_still_koi_only(clients):
+    other = post(
+        clients["admin"],
+        "/units",
+        command(group_id=I["group_id"], unit_type="OTHER", name="非塘单元-" + str(uuid4())[:8]),
+    )["unit_id"]
+    response = clients["farmer"].get(board_url(other))
+    assert response.status_code == 409 and response.json()["error"]["reason_code"] == "KOI_ONLY"

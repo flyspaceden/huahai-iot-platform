@@ -21,12 +21,14 @@ from huahai_iot.metrics import get_metric
 from . import koi_manual
 from .koi_derived import swing, unionized_ammonia
 from .koi_indicators import GROUP_TITLES, INDICATORS, RANGES_VERSION, rate
+from .repository import fail
 
 log = logging.getLogger(__name__)
 
 READ = "iot.telemetry.read"
 SUBMIT = "koi.water.submit"
 CONFIGURE = "iot.alerts.configure"
+POND = "POND"
 
 STATE_TEXTS = {
     "OK": "",
@@ -318,7 +320,9 @@ def pools(tx, now=None):
     koi_manual.require_koi(tx)
     tx.require(READ)
     now = now or datetime.now(UTC)
-    units = sorted(visible_units(tx), key=lambda u: (u["name"] or "", str(u["unit_id"])))
+    # 鱼池就是现有的“塘”（unit_type='POND'），其他生产单元不列
+    ponds = [u for u in visible_units(tx) if u["unit_type"] == POND]
+    units = sorted(ponds, key=lambda u: (u["name"] or "", str(u["unit_id"])))
     probe = _probe_readings(tx, [u["unit_id"] for u in units], now)
     result = []
     for unit in units:
@@ -338,6 +342,9 @@ def board(tx, unit_id, now=None):
     koi_manual.require_koi(tx)
     tx.require(READ)
     unit = tx.resource("unit", unit_id)
+    if unit["unit_type"] != POND:
+        # 不是塘的生产单元不算鱼池：与不存在一样回 404
+        fail()
     items = unit_items(tx, unit_id, now)
     permissions = tx.permissions()
     return {
