@@ -14,6 +14,7 @@ import binascii
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Request
@@ -74,8 +75,13 @@ def install_operations_routes(
     record_event: Callable[..., None],
     can_access_organization: Callable[[Any, str], bool],
     can_access_station: Callable[[Any, Any], bool],
+    disk_root: Path | None = None,
 ) -> None:
-    """Install only the reviewed read-only operations routes."""
+    """Install only the reviewed read-only operations routes.
+
+    disk_root 是农事照片的私有存储目录（农事服务的 private_storage_root），
+    系统健康页的“磁盘”一项检查它所在磁盘的用量；没启用农事时为 None，磁盘一项保持“尚未配置”。
+    """
 
     def run_read(operation: Callable[[], Any]) -> Any:
         try:
@@ -224,8 +230,9 @@ def install_operations_routes(
             raise api_error(403, "ROLE_FORBIDDEN", "The role cannot read system health.")
         checked_at = clock()
         if hasattr(repo, "system_health_snapshot"):
+            extra = {} if disk_root is None else {"disk_root": disk_root}
             values = await asyncio.to_thread(
-                run_read, lambda: repo.system_health_snapshot(checked_at=checked_at)
+                run_read, lambda: repo.system_health_snapshot(checked_at=checked_at, **extra)
             )
         else:
             values = [

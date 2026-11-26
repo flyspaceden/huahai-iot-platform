@@ -125,3 +125,120 @@ def test_health_probe_waits_for_same_session_read_then_keeps_probe_budgets(db):
     assert next(row for row in rows if row['component']=='postgresql')['status']=='HEALTHY'
     with psycopg.connect(db[1]) as connection:
         assert connection.execute("SHOW lock_timeout").fetchone()[0] != '1s'
+
+
+# ---- 磁盘一项：照片存放目录的真实容量检查（八成警告、九成严重，只在健康页显示） ----
+
+def fake_statvfs(used_percent, *, total_blocks=1000, frsize=4096):
+    """造一个“已用 used_percent%、无保留块”的假 statvfs 结果。"""
+    used = total_blocks * used_percent // 100
+    free = total_blocks - used
+    def statvfs(path):
+        return SimpleNamespace(f_blocks=total_blocks, f_bfree=free, f_bavail=free, f_frsize=frsize)
+    return statvfs
+
+
+DISK_AT = datetime(2026, 11, 26, 8, 0, tzinfo=UTC)
+
+
+def test_disk_below_eighty_percent_is_healthy(tmp_path):
+    from huahai_iot_admin.postgres_operations import disk_component
+
+    row = disk_component(tmp_path, DISK_AT, statvfs=fake_statvfs(79))
+    assert row["component"] == "disk"
+    assert row["status"] == "HEALTHY"
+    assert row["reason_code"] == "DISK_USAGE_OK"
+    assert row["checked_at"] == DISK_AT.isoformat()
+    assert row["evidence"] == {"used_percent": 79, "free_bytes": 210 * 4096, "total_bytes": 1000 * 4096}
+    assert str(tmp_path) not in str(row)
+
+
+def test_disk_at_eighty_percent_needs_attention(tmp_path):
+    from huahai_iot_admin.postgres_operations import disk_component
+
+    row = disk_component(tmp_path, DISK_AT, statvfs=fake_statvfs(80))
+    assert row["status"] == "ATTENTION"
+    assert row["reason_code"] == "DISK_USAGE_HIGH"
+    assert row["evidence"]["used_percent"] == 80
+    assert "80%" in row["message"]
+    assert str(tmp_path) not in str(row)
+
+
+def test_disk_at_ninety_percent_is_critical(tmp_path):
+    from huahai_iot_admin.postgres_operations import disk_component
+
+    row = disk_component(tmp_path, DISK_AT, statvfs=fake_statvfs(90))
+    assert row["status"] == "ATTENTION"
+    assert row["reason_code"] == "DISK_USAGE_CRITICAL"
+    assert row["evidence"]["used_percent"] == 90
+    assert "严重" in row["message"]
+
+
+def test_disk_probe_error_is_unverified_without_leaking_path(tmp_path):
+    from huahai_iot_admin.postgres_operations import disk_component
+
+    def broken(path):
+        raise OSError(f"cannot stat {path}")
+
+    row = disk_component(tmp_path, DISK_AT, statvfs=broken)
+    assert row["status"] == "UNVERIFIED"
+    assert row["reason_code"] == "DISK_PROBE_FAILED"
+    assert row["evidence"] == {}
+    assert str(tmp_path) not in str(row)
+
+
+def test_disk_without_storage_root_keeps_previous_placeholder():
+    from huahai_iot_admin.postgres_operations import disk_component
+
+    assert disk_component(None, DISK_AT) == {
+        "component": "disk",
+        "status": "UNVERIFIED",
+        "reason_code": "DISK_PROBE_NOT_CONFIGURED",
+        "checked_at": DISK_AT.isoformat(),
+        "evidence": {},
+    }
+
+
+def test_health_snapshot_uses_configured_storage_root_for_disk(tmp_path, monkeypatch):
+    from huahai_iot_admin import postgres_operations
+
+    monkeypatch.setattr(postgres_operations.os, "statvfs", fake_statvfs(85))
+    repository, _ = probe_repository(psycopg.errors.QueryCanceled("unused"), failure_stage="none")
+    rows = repository.system_health_snapshot(checked_at=DISK_AT, disk_root=tmp_path)
+    disk = next(row for row in rows if row["component"] == "disk")
+    assert disk["status"] == "ATTENTION" and disk["reason_code"] == "DISK_USAGE_HIGH"
+    unconfigured = repository.system_health_snapshot(checked_at=DISK_AT)
+    assert next(row for row in unconfigured if row["component"] == "disk")["reason_code"] == "DISK_PROBE_NOT_CONFIGURED"
+
+
+def test_health_route_passes_farm_storage_root_to_disk_probe(tmp_path):
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+
+    from huahai_iot_admin.models import SystemRole
+    from huahai_iot_admin.operations import install_operations_routes
+
+    seen = []
+
+    class Repo:
+        def system_health_snapshot(self, **kwargs):
+            seen.append(kwargs)
+            return []
+
+    def build(disk_root):
+        app = FastAPI()
+        principal = SimpleNamespace(user=SimpleNamespace(
+            roles={SystemRole.PLATFORM_SUPER_ADMIN}, organization_scopes=(), user_id="u"))
+        install_operations_routes(
+            app, repo=Repo(), clock=lambda: DISK_AT,
+            authenticated_dependency=Depends(lambda: principal),
+            success=lambda request, value: value, api_error=RuntimeError,
+            record_event=lambda *a, **k: None,
+            can_access_organization=lambda *a: True, can_access_station=lambda *a: True,
+            **({} if disk_root is None else {"disk_root": disk_root}),
+        )
+        return TestClient(app)
+
+    assert build(tmp_path).get("/api/iot/admin/v1/system/health").status_code == 200
+    assert build(None).get("/api/iot/admin/v1/system/health").status_code == 200
+    assert seen == [{"checked_at": DISK_AT, "disk_root": tmp_path}, {"checked_at": DISK_AT}]

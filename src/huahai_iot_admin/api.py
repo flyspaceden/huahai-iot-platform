@@ -1896,6 +1896,7 @@ def create_admin_app(
         record_event=record_event,
         can_access_organization=can_access_organization,
         can_access_station=can_access_station,
+        disk_root=getattr(farm_service, "private_storage_root", None),
     )
 
     if callable(getattr(repo, "_protected_rpc", None)):

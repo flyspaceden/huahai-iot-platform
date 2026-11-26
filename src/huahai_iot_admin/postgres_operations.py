@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 import psycopg
 
@@ -53,6 +55,65 @@ def _page(
             raise RuntimeError("POSTGRES_ADMIN_OPERATIONS_CURSOR_INVALID")
         next_key = (timestamp, identity)
     return PostgresOperationsPage(items=selected, next_key=next_key)
+
+
+# 磁盘用量门槛（百分比）：八成需关注、九成严重。只在系统健康页显示，不主动发消息。
+DISK_HIGH_PERCENT = 80
+DISK_CRITICAL_PERCENT = 90
+
+
+def disk_component(path: Path | None, now: datetime, *, statvfs=None) -> dict[str, object]:
+    """检查照片私有存储目录所在磁盘的用量；返回内容不带目录路径。
+
+    状态只用本接口已有的词：HEALTHY / ATTENTION / UNVERIFIED。九成以上没有更重的已有状态词，
+    仍用 ATTENTION，靠 reason_code=DISK_USAGE_CRITICAL 与 message 里的“严重”区分。
+    """
+    timestamp = now.isoformat()
+    if path is None:
+        return {
+            "component": "disk",
+            "status": "UNVERIFIED",
+            "reason_code": "DISK_PROBE_NOT_CONFIGURED",
+            "checked_at": timestamp,
+            "evidence": {},
+        }
+    try:
+        result = (statvfs or os.statvfs)(path)
+        block = int(result.f_frsize)
+        total = int(result.f_blocks) * block
+        used = (int(result.f_blocks) - int(result.f_bfree)) * block
+        free = int(result.f_bavail) * block
+        # 与 df 同口径：已用 / (已用 + 普通进程可用)，保留块不算可用空间。
+        capacity = used + free
+        if block <= 0 or total <= 0 or capacity <= 0 or used < 0 or free < 0:
+            raise OSError("invalid statvfs result")
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {
+            "component": "disk",
+            "status": "UNVERIFIED",
+            "reason_code": "DISK_PROBE_FAILED",
+            "message": "磁盘检查失败，请重试",
+            "checked_at": timestamp,
+            "evidence": {},
+        }
+    percent = used * 100 // capacity
+    if percent >= DISK_CRITICAL_PERCENT:
+        status, reason = "ATTENTION", "DISK_USAGE_CRITICAL"
+        message = f"严重：磁盘已用 {percent}%，请尽快清理或扩容"
+    elif percent >= DISK_HIGH_PERCENT:
+        status, reason = "ATTENTION", "DISK_USAGE_HIGH"
+        message = f"警告：磁盘已用 {percent}%，请安排清理或扩容"
+    else:
+        status, reason = "HEALTHY", "DISK_USAGE_OK"
+        message = f"磁盘已用 {percent}%"
+    return {
+        "component": "disk",
+        "status": status,
+        "reason_code": reason,
+        "message": message,
+        "checked_at": timestamp,
+        "evidence": {"used_percent": percent, "free_bytes": free, "total_bytes": total},
+    }
 
 
 def _valid_operations_contract(contract: object) -> bool:
@@ -220,7 +281,9 @@ class PostgresOperationsMixin:
             identity_field="reason_code",
         )
 
-    def system_health_snapshot(self, *, checked_at: datetime) -> list[dict[str, object]]:
+    def system_health_snapshot(
+        self, *, checked_at: datetime, disk_root: Path | None = None
+    ) -> list[dict[str, object]]:
         token = self._current_token_hash.get()
         if token is None:
             raise MetadataRepositoryError(
@@ -305,13 +368,7 @@ class PostgresOperationsMixin:
                 "checked_at": timestamp,
                 "evidence": queue,
             },
-            {
-                "component": "disk",
-                "status": "UNVERIFIED",
-                "reason_code": "DISK_PROBE_NOT_CONFIGURED",
-                "checked_at": timestamp,
-                "evidence": {},
-            },
+            disk_component(disk_root, checked_at),
             {
                 "component": "backup",
                 "status": "UNVERIFIED",
@@ -322,4 +379,4 @@ class PostgresOperationsMixin:
         ]
 
 
-__all__ = ["PostgresOperationsMixin", "PostgresOperationsPage"]
+__all__ = ["PostgresOperationsMixin", "PostgresOperationsPage", "disk_component"]
