@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 
 def unionized_ammonia(tan_mg_l: float, ph: float, temp_c: float) -> float:
     """由氨氮、pH、水温算非离子氨（有毒的 NH3 部分），公式 Emerson 1975。"""
@@ -10,7 +12,8 @@ def unionized_ammonia(tan_mg_l: float, ph: float, temp_c: float) -> float:
 
 
 def swing(values: list[float]) -> float | None:
-    """当天最高减最低；少于 2 个点无法算波动，返回 None。"""
-    if len(values) < 2:
+    """当天最高减最低；先剔除 NaN / 无穷大，剩余少于 2 个点无法算波动，返回 None。"""
+    finite = [v for v in values if math.isfinite(v)]
+    if len(finite) < 2:
         return None
-    return max(values) - min(values)
+    return max(finite) - min(finite)

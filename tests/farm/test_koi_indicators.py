@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from huahai_iot_farm import koi_indicators as k
@@ -28,6 +30,12 @@ def test_unrated_and_abnormal():
     assert k.rate("ec", 410) is None and k.rate("tds", 205) is None
     assert k.rate("tan", -0.104) is None          # 负数：读数异常，不评级
     assert k.rate("ph", 15) is None
+
+
+@pytest.mark.parametrize("key", ["do", "gh", "chlorine", "temp"])
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_non_finite_not_rated(key, value):
+    assert k.rate(key, value) is None
 
 
 def test_catalog_shape():

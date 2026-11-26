@@ -7,6 +7,7 @@ OK、WARN 写的是“放宽后的整段”，因为按顺序判断，先落进�
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 RANGES_VERSION = "2026-11-25.1"
@@ -93,7 +94,8 @@ def rate(key: str, value: float) -> str | None:
     item = INDICATORS[key]
     if not item.bands:
         return None
-    if value < item.sane_min or value > item.sane_max:
+    # NaN / 无穷大属于读数异常，不评级（NaN 会让所有比较为假，必须先拦掉）
+    if not math.isfinite(value) or value < item.sane_min or value > item.sane_max:
         return None
     for level, low, high in item.bands:
         if _inside(value, low, high):
