@@ -11,7 +11,7 @@ from pydantic import Field, model_validator
 
 from . import alert_rule_center as center
 from . import alert_rule_documents as documents
-from . import media, pond_alerts, species_alerts
+from . import koi_manual, media, pond_alerts, species_alerts
 from . import models as m
 from .repository import digest, fail, items, serializable
 
@@ -130,7 +130,7 @@ def options(tx):
         ]
     return {
         "permissions": permissions(tx),
-        "metric_options": pond_alerts.metric_options(),
+        "metric_options": koi_manual.company_metric_options(tx, pond_alerts.metric_options()),
         "unit_options": [
             {key: row.get(key) for key in ("unit_id", "station_id", "code", "name", "base_name")}
             for row in center._units(tx)

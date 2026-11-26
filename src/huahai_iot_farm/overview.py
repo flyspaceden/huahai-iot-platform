@@ -15,6 +15,7 @@ from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
 from .device_board import resolve_model, sensor_display_name, template_model_names
+from . import koi_manual
 from .repository import fail, items, serializable
 from .task_scopes import human_member_sql
 
@@ -61,7 +62,10 @@ def settings(tx):
     row = tx.one(
         "SELECT version,metric_codes FROM farm.overview_settings WHERE organization_id=%s", (tx.org,)
     )
-    return {**(row or {"version": 0, "metric_codes": DEFAULT_METRICS}), "metric_options": metric_options()}
+    return {
+        **(row or {"version": 0, "metric_codes": DEFAULT_METRICS}),
+        "metric_options": koi_manual.company_metric_options(tx, metric_options()),
+    }
 
 
 def _audit(tx, kind, target, before, after):
@@ -86,6 +90,8 @@ def _lock(tx, kind, target):
 
 def save_settings(tx, body):
     tx.require("overview.configure")
+    # 非锦鲤公司不能选锦鲤专用指标（目录里也不给它看）
+    koi_manual.require_company_metrics(tx, body.metric_codes)
 
     def save():
         _lock(tx, "settings", tx.org)
@@ -99,7 +105,7 @@ def save_settings(tx, body):
             (tx.org, body.metric_codes, tx.actor),
         )
         _audit(tx, "METRICS", tx.org, {"version": old["version"], "metric_codes": old["metric_codes"]}, row)
-        return {**row, "metric_options": metric_options()}
+        return {**row, "metric_options": koi_manual.company_metric_options(tx, metric_options())}
 
     return tx.command("overview-settings", body, save)
 

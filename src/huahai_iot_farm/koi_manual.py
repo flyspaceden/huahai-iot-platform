@@ -19,6 +19,8 @@ from .repository import fail
 SUBMIT = "koi.water.submit"
 READ = "iot.telemetry.read"
 CONFIGURE = "iot.alerts.configure"
+# 锦鲤通道新增的指标编码：只给锦鲤公司看、只许锦鲤公司选（水产养殖公司的指标目录与改动前一致）
+KOI_ONLY_METRICS = frozenset({41212, 41213})
 CHLORINE_WARNING = "检出余氯，对锦鲤有毒：请立即停止进水并除氯。"
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
@@ -33,6 +35,24 @@ def require_koi(tx) -> None:
 def is_koi(tx) -> bool:
     row = tx.one("SELECT farm.company_business_type() AS business_type")
     return bool(row) and row["business_type"] == "KOI"
+
+
+def hidden_metric_codes(tx) -> frozenset[int]:
+    """当前公司看不到、也不能选的指标编码：非锦鲤公司是锦鲤专用编码，锦鲤公司为空。"""
+    return frozenset() if is_koi(tx) else KOI_ONLY_METRICS
+
+
+def company_metric_options(tx, options) -> list[dict]:
+    """给公司看的指标目录 / 可选项（每项带 code）：非锦鲤公司去掉锦鲤专用编码。"""
+    hidden = hidden_metric_codes(tx)
+    return [o for o in options if int(o["code"]) not in hidden]
+
+
+def require_company_metrics(tx, codes, message="请选择不重复的已登记数值指标", reason="VALIDATION_FAILED"):
+    """保存时校验：非锦鲤公司不能选锦鲤专用编码（与目录里没有这个指标一样拒绝）。"""
+    hidden = hidden_metric_codes(tx)
+    if any(code in hidden for code in codes):
+        fail(reason, message, 422)
 
 
 def hide_koi_items(tx) -> bool:

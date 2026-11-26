@@ -13,6 +13,7 @@ from pydantic import Field, model_serializer, model_validator
 from huahai_iot.metric_catalog import current_snapshot
 from huahai_iot.metrics import ValueType
 
+from . import koi_manual
 from . import models as m
 from .repository import digest, fail, serializable
 from .stage_timeline import (
@@ -191,7 +192,7 @@ def catalog(tx):
         "version": row["version"] if row else 0,
         "standards": standards,
         "species_options": options(tx),
-        "metric_options": metric_options(),
+        "metric_options": koi_manual.company_metric_options(tx, metric_options()),
         "unit_options": tx.all(
             "SELECT u.unit_id,u.station_id,u.code,u.name,s.name AS base_name "
             "FROM farm.production_units u JOIN iot.stations s USING(organization_id,station_id) "
@@ -249,6 +250,10 @@ def _revision(tx, kind, before, body, *, station_id=None):
 
 def save_catalog(tx, body):
     require(tx, STANDARD_PERMISSION)
+    # 非锦鲤公司不能给阶段标准设锦鲤专用指标（目录里也不给它看）
+    koi_manual.require_company_metrics(
+        tx, [limit.metric_code for item in body.standards for limit in item.limits], "只能设置已登记数值指标"
+    )
 
     def apply():
         _lock(tx)
@@ -608,7 +613,7 @@ def read(tx, unit_id):
         "current_protection": entries,
         "standard_catalog": standards,
         "species_options": options(tx),
-        "metric_options": metric_options(),
+        "metric_options": koi_manual.company_metric_options(tx, metric_options()),
         **summary,
         "permissions": permissions(tx, company=company, unit=row),
         "review_state": _review(tx, revision["revision_id"] if revision else None),

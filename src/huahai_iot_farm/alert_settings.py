@@ -28,7 +28,7 @@ CONFIGURE = "iot.alerts.configure"
 DEFAULT_ORDER = [41206, 41201, 41202, 41207, 41208]
 LEVEL_KEYS = ("warn_low", "warn_high", "crit_low", "crit_high")
 # 锦鲤通道新增的指标编码：只在锦鲤公司的提醒设置里可选（水产养殖公司的界面与改动前一致）
-KOI_ONLY_METRICS = frozenset({41212, 41213})
+KOI_ONLY_METRICS = koi_manual.KOI_ONLY_METRICS
 
 
 def _rank(code):

@@ -162,7 +162,9 @@ station_id=%s""",
         fail("DEPENDENCY_NOT_READY", "授权批次目录过多，不能使用截断结果", 409)
     from .species_alerts import metric_options
 
-    metrics = metric_options()
+    from . import koi_manual
+
+    metrics = koi_manual.company_metric_options(tx, metric_options())
     return {
         "unit_options": units,
         "batch_options": batches,

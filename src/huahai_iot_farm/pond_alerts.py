@@ -16,7 +16,7 @@ from pydantic import Field, field_validator, model_validator
 from huahai_iot.metric_catalog import current_snapshot
 
 from . import models as m
-from . import nutrient_risk
+from . import koi_manual, nutrient_risk
 from .repository import digest, fail, serializable
 
 
@@ -185,7 +185,7 @@ def rules(tx, unit_id):
         "notification_policy": row["notification_policy"]
         if row
         else NotificationPolicy(mode="ALL_AUTHORIZED").model_dump(),
-        "metric_options": metric_options(),
+        "metric_options": koi_manual.company_metric_options(tx, metric_options()),
         "channels": {"screen": "AVAILABLE", "miniapp": "CONFIGURATION_REQUIRED"},
         "protection_summary": _protection_summary(tx, unit_id, row),
     }
@@ -195,6 +195,8 @@ def save_rules(tx, unit_id, body):
     if not tx.is_company_permission_owner():
         tx.require("iot.alerts.configure")
     tx.resource("unit", unit_id)
+    # 非锦鲤公司不能配锦鲤专用指标（目录里也不给它看）
+    koi_manual.require_company_metrics(tx, [r.metric_code for r in body.rules], "只能配置已登记数值指标")
 
     def save():
         from . import species_alerts
@@ -274,7 +276,7 @@ def save_rules(tx, unit_id, body):
             "base_rules": row["base_rules"],
             "protection_summary": protection,
             "notification_policy": row["notification_policy"],
-            "metric_options": metric_options(),
+            "metric_options": koi_manual.company_metric_options(tx, metric_options()),
             "channels": {"screen": "AVAILABLE", "miniapp": "CONFIGURATION_REQUIRED"},
         }
 
