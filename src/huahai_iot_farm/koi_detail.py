@@ -5,8 +5,8 @@
 - 当前值、关联指标直接取看板的 18 项（koi_board.unit_items），与看板口径一致；只有日变化指标才取
   水温 / pH 的 24 小时序列；
 - 1 天范围的曲线由当天分析的 294 段原始行在本地重新分成 48 段，不再单独查询；
-- 曲线取 farm.iot_unit_telemetry（每段取最新一个读数），都走 koi_board.probe_series，
-  读数函数出错只当没有数据；
+- 曲线取 farm.koi_unit_telemetry（迁移 next/045，结果同 farm.iot_unit_telemetry，每段取最新一个读数），
+  都走 koi_board.probe_series，读数函数出错只当没有数据；
 - 当天分析：“当天”= 上海时间当天 0 点到现在；比上一小时 / 昨天同一时刻 / 上周同一时刻取对比时刻前后
   30 分钟内离它最近的一个点，没有则为 null。
 """

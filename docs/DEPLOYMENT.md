@@ -1832,6 +1832,55 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 与回退
 - down 删四张表、`koi_fish` 项及其职责默认和个人调整，`farm.ensure_runtime_task_actor` 恢复 041 定义；职责版本号不回退（只是多 +1）。
   旧代码 + 044 还在的这段时间，所有公司的农事接口 `/role-definitions` 返回里会带上 `koi_fish`，窗口内同样不要在平台“职责设置”保存场长 / 技术员 / 养殖员，所以 down 紧跟在切 API 之后。
 
+## 10.22 锦鲤曲线快速读取（迁移 045）（2026-11-27，未部署）
+
+真实密度（每路 30 秒一条）下，锦鲤看板约 5.7 秒、指标详情 7 天 / 30 天曲线 20–260 秒（小程序 20 秒超时）。
+原因是 `farm.iot_unit_telemetry` 先把盒子 / 基地全部通道的原始读数扫出来逐条判断归属再分段。
+045 新增锦鲤专用的 `farm.koi_unit_telemetry`，**结果与 `farm.iot_unit_telemetry(…, false, …)` 完全相同**（同样的权限、两条来源、
+绑定有效期、受管登记、配置版本、按段取最新、返回列），只是只按“盒子 + 通道”走索引取这一路，并把归属判断改成按登记时间点分段各判断一次。
+锦鲤看板、指标详情、每日摘要改调新函数；`farm.iot_unit_telemetry` 及水产公司的曲线、大屏、历史投影一字未改。
+
+- `sql/baseline/next/045_koi_fast_series.sql`（回退 `rollback/045_koi_fast_series_down.sql`）：只加一个函数，属主 `huahai_farm_iot_read_owner`、
+  SECURITY DEFINER，只授 EXECUTE 给 `huahai_farm_runtime`。不动数据，不涉及历史投影函数指纹契约，可重复执行。
+- **顺序：045 → 后端代码**。新代码启动自检（`runtime.py` 启动必需函数清单）要求有 `farm.koi_unit_telemetry`，
+  缺函数启动即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`）；045 可以提前执行（旧代码不调它）。
+- 执行（以 huahai_owner 或超级用户；前后各核一次历史契约，两次结果必须相同）：
+
+```bash
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 执行前，记下结果
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/045_koi_fast_series.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 执行后，与执行前相同
+```
+
+执行后核对：
+
+```sql
+SELECT pg_get_userbyid(proowner), prosecdef, proacl FROM pg_proc
+ WHERE oid = 'farm.koi_unit_telemetry(uuid,integer,bigint,bigint,uuid,text,integer)'::regprocedure;
+-- 期望 huahai_farm_iot_read_owner | t | {…huahai_farm_runtime=X/…}，没有 PUBLIC（=X）
+SELECT has_function_privilege('huahai_farm_runtime',
+  'farm.koi_unit_telemetry(uuid,integer,bigint,bigint,uuid,text,integer)', 'EXECUTE');      -- 期望 t
+```
+
+上线后抽一口锦鲤池核对结果相同（以 huahai_owner，在一个只读事务里设好公司与成员上下文后执行；两条返回应完全相同）：
+
+```sql
+BEGIN READ ONLY;
+SET LOCAL ROLE huahai_farm_runtime;
+SELECT set_config('farm.organization_id','<锦鲤公司ID>',true), set_config('farm.actor_id','<该公司在职成员ID>',true);
+SELECT farm.koi_unit_telemetry('<池ID>',41206,<since_ms>,<until_ms>,'<盒子ID>','<通道ID>',48)
+     = farm.iot_unit_telemetry('<池ID>',41206,<since_ms>,<until_ms>,false,'<盒子ID>','<通道ID>',48);   -- 期望 t
+ROLLBACK;
+```
+
+- 函数内 `SET work_mem = 64MB`（只在这个函数里生效）：30 天一路约 9 万行在内存里分组，不再写临时盘。
+- 回退：**先把 API 切回不含 045 调用的 release**，再执行 down（反过来先 down，新代码启动自检失败、锦鲤曲线读出错按没有数据显示）：
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/045_koi_fast_series_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 与回退前相同
+```
+
 ## 11. 备份
 
 ```bash

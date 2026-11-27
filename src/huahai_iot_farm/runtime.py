@@ -340,6 +340,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.sensor_template_model_names(text[])",
             # 迁移 next/026：盒子报废时隔离网关认证
             "farm.collection_scrap_gateway(uuid,uuid)",
+            # 迁移 next/045：锦鲤曲线快速读取（结果同 farm.iot_unit_telemetry 历史分段）
+            "farm.koi_unit_telemetry(uuid,integer,bigint,bigint,uuid,text,integer)",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "

@@ -3,8 +3,9 @@
 - build_items / build_notices：纯函数，给看板、指标详情（Task 7）、每日摘要（Task 8）共用；
 - probe_series / parse_rows / to_ms：某一路探头的分段序列，看板的 24 小时序列与指标详情的曲线共用；
 - pools / board：两条只读接口，先判公司类型（非锦鲤 409 KOI_ONLY），再核“看读数”，再核塘范围；
-- 最新读数取 farm.overview_iot（与首页、提醒设置同一来源），过去 24 小时序列取 farm.iot_unit_telemetry
-  （与 GET …/units/{unit_id}/iot/series 同一函数），都在本事务内执行，读数函数出错只当没有数据，不让看板报错；
+- 最新读数取 farm.overview_iot（与首页、提醒设置同一来源），过去 24 小时序列取 farm.koi_unit_telemetry
+  （迁移 next/045，结果与 GET …/units/{unit_id}/iot/series 的 farm.iot_unit_telemetry 相同，只是取数更快），
+  都在本事务内执行，读数函数出错只当没有数据，不让看板报错；
 - 看板的 summary 读 farm.koi_daily_summaries 当天（上海日期）的一条（由 koi-routine 例行任务生成）。
 """
 
@@ -298,12 +299,16 @@ def parse_rows(item, rows) -> list[tuple[datetime, float]]:
 
 
 def _telemetry_rows(tx, unit_id, code, since_ms, until_ms, gateway_id, channel_id, buckets):
-    """某一路探头在 [since_ms, until_ms] 内的分段序列（每段取最新一个读数）；查询出错返回 None。"""
+    """某一路探头在 [since_ms, until_ms] 内的分段序列（每段取最新一个读数）；查询出错返回 None。
+
+    走迁移 next/045 的 farm.koi_unit_telemetry：结果与 farm.iot_unit_telemetry(…, false, …) 相同，
+    只按这一路的索引取数、按时间段判断来源，30 天真实密度不再超时。
+    """
     return _guarded(
         tx,
         "series",
         lambda: tx.one(
-            "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,false,%s,%s,%s) AS rows",
+            "SELECT farm.koi_unit_telemetry(%s,%s,%s,%s,%s,%s,%s) AS rows",
             (unit_id, code, since_ms, until_ms, str(gateway_id), channel_id, buckets),
         )["rows"],
     )
@@ -343,7 +348,7 @@ def _day_series(tx, unit_id, probe, now) -> dict[str, list[float]]:
 def unit_items(tx, unit_id, now=None, probe=None, *, with_swings=True) -> list[dict]:
     """某口鱼池的 18 项指标（调用方自己先核公司类型、权限与范围）。
 
-    with_swings=False 时不取水温 / pH 的 24 小时序列（省两次 farm.iot_unit_telemetry），
+    with_swings=False 时不取水温 / pH 的 24 小时序列（省两次 farm.koi_unit_telemetry），
     两项日变化按数据不足返回、不评级——只给不需要日变化的调用方用（如指标详情的非日变化指标）。
     """
     now = now or datetime.now(UTC)
