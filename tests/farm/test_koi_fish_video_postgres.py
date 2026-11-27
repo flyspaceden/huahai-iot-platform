@@ -16,6 +16,8 @@ from test_koi_fish_postgres import FISH, listing, reason
 from test_koi_fish_records_postgres import detail, fish_in, ponds, post  # noqa: F401
 
 from huahai_iot_farm.koi_fish_photos import thumb_asset_id_for
+from huahai_iot_farm.models import KoiFishPhotoIn
+from huahai_iot_farm.repository import digest
 
 MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 500
 
@@ -126,7 +128,8 @@ def test_video_download_scope(database, tmp_path, koi_clients, env):
     outsider, *_ = member(database, tmp_path, env, organization_id=I["other_organization_id"])
     for asset_id in assets:
         r = outsider.post(
-            f"/api/iot/farm/v1/organizations/{I['other_organization_id']}/media/{asset_id}/access-url", json={}
+            f"/api/iot/farm/v1/organizations/{I['other_organization_id']}/media/{asset_id}/access-url",
+            json={},
         )
         assert r.status_code == 404, r.text
     post(admin, f"{PHOTOS}/{data['photo_id']}/voids")
@@ -144,3 +147,59 @@ def test_photo_behaviour_unchanged(koi_clients, env):
     [row] = listing(admin)["items"]
     assert row["photo_count"] == 1 and row["video_count"] == 0 and row["latest_length_cm"] == 48.0
     assert row["cover"]["asset_id"] == asset
+
+
+def _receipt_hash(command_id, new_hash=None):
+    """读（可选改写）一条命令回执的 payload_hash；回执只增不改，改写时临时跳过触发器。"""
+    with owner() as c:
+        if new_hash is not None:
+            with c.transaction():
+                c.execute("SET LOCAL session_replication_role=replica")
+                c.execute(
+                    "UPDATE farm.command_receipts SET payload_hash=%s WHERE client_command_id=%s",
+                    (new_hash, command_id),
+                )
+        return c.execute(
+            "SELECT payload_hash FROM farm.command_receipts WHERE client_command_id=%s", (command_id,)
+        ).fetchone()[0]
+
+
+def test_photo_command_from_before_deploy_still_replays(koi_clients, env):
+    """上线前发出的照片命令（请求里没有 media_kind / duration_s，回执按旧形状算 hash），
+    上线后补发仍拿回原回执；
+    新的视频命令 hash 带这两个字段。"""
+    admin = koi_clients.admin
+    fish_id = fish_in(admin, env)
+    body = {
+        "client_command_id": str(uuid4()),
+        "attachments": [upload(admin, env, jpeg(200, 200))],
+        "taken_at": "2026-11-26T10:00:00+08:00",
+        "time_source": "DEVICE",
+        "length_cm": None,
+    }
+    first = admin.post(f"{FISH}/{fish_id}/photos", json=body)
+    assert first.status_code == 201, first.text
+    route = f"koi-fish-photo:{fish_id}"
+    old_payload = KoiFishPhotoIn(**body).model_dump(mode="json")
+    old_payload.pop("media_kind")
+    old_payload.pop("duration_s")
+    old_hash = digest({"route": route, "payload": old_payload})
+    assert _receipt_hash(body["client_command_id"]) == old_hash  # 不带新字段时就是旧形状
+    _receipt_hash(body["client_command_id"], old_hash)
+    again = admin.post(f"{FISH}/{fish_id}/photos", json=body)
+    assert again.status_code in {200, 201}, again.text
+    assert again.json()["data"]["replayed"] is True
+    assert again.json()["data"]["photo_id"] == first.json()["data"]["photo_id"]
+    # 视频命令：hash 含 media_kind 和 duration_s
+    vid, cov = video(admin, env)
+    video_body = {
+        **body,
+        "client_command_id": str(uuid4()),
+        "attachments": [vid, cov],
+        "media_kind": "VIDEO",
+        "duration_s": 18,
+    }
+    assert admin.post(f"{FISH}/{fish_id}/photos", json=video_body).status_code == 201
+    full = KoiFishPhotoIn(**video_body).model_dump(mode="json")
+    assert full["media_kind"] == "VIDEO" and full["duration_s"] is not None
+    assert _receipt_hash(video_body["client_command_id"]) == digest({"route": route, "payload": full})
