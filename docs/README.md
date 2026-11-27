@@ -117,3 +117,4 @@
 - [用户管理系统实际体验问题与逐项优化](plans/USER_SYSTEM_ACTUAL_AUDIT_20261114.md)：正式后台只读体验与已发布候选代码审查，28项问题逐项方案、证据层级和验证边界；补充人员管理优化提案，非已实施或全系统验收结论。
 
 - [农贸市场真实养殖环境数据导出实施计划](plans/MARKET_PUBLIC_EXPORT_PLAN_20261126.md)：公开登记表与只读函数（迁移 060）、系统任务身份导出进程、内网只读站点与登记样例；基线 9bcf7cb，本地实现，未部署。
+- [农贸市场真实养殖环境数据导出：部署、登记与回退](MARKET_PUBLIC_EXPORT_DEPLOYMENT_20261126.md)：迁移 060（`sql/baseline/next/060_market_public_export.sql`，回退在 `rollback/060_market_public_export_down.sql`）、导出模块 `src/huahai_iot_farm/market_export.py`、部署样例 `deploy/farm/huahai-farm-market-export.service.example` / `farm-market-export.env.example` / `nginx-market-live-vhost.conf.example` / `market-public-register.sql.example`；本地实现与验证，未部署。
