@@ -1915,7 +1915,9 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 与回退
   选业务低峰执行；脚本已设 `lock_timeout = 5s`、`statement_timeout = 30s`，等不到锁会报错整体回滚，换个时间重跑即可。
 - **044 与 046 的关系**：044 重复执行时会对四张鱼档案表 `REVOKE ALL … FROM huahai_farm_runtime` 再重新授权，
   **会把 046 的 `GRANT UPDATE (files_purged_at)` 一起收掉**。所以**以后只要重跑过 044，必须紧接着重跑 046**；
-  否则 `koi-routine` 清视频文件时报权限错误，只在日志里记“锦鲤视频文件清理失败，下一轮重试”，不影响预警和摘要，但文件一直不删。
+  否则 `koi-routine` 清视频文件时写 `files_purged_at` 报权限错误，只在日志里记“锦鲤视频文件清理失败，下一轮重试”，不影响预警和摘要。
+  因为是先删文件、后写时间，这一批（每公司最多 200 段，按编号排序）的文件其实已删，但事务回滚、时间没记上，
+  下一轮又选中同一批、又失败，**卡死在这一批，排在后面的作废视频文件永远删不到**；补跑 046 后自动恢复。
 - 视频上传规则（`media.py`）：只放行 `video/mp4`，申请上传票据时就要求是锦鲤公司、本人有“管理鱼档案（锦鲤）”（`koi.fish.manage`），
   否则 422（水产养殖公司申请视频票据一律 422）；校验时核 MP4 文件头（第 4–8 字节 `ftyp`）；
   视频素材不能登记成农事照片、文档整理输入、点数输入、记录附件（422“视频只能用在鱼档案里”）。
@@ -1965,8 +1967,7 @@ SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_fish_photos', 'UPDAT
 
 ### 10.23.2 私有文件目录迁到数据盘（单独一步，执行前要用户再确认）
 
-照片只增不删、视频还会占更多空间。现在三个 env 文件（`farm-common.env`、`farm-api.env` 以及另一份引用同一目录的 env，
-执行前在服务器上 `sudo grep -l HUAI_FARM_PRIVATE_STORAGE_ROOT /etc/huahai-iot-admin/*.env` 列出实际文件）里都是
+照片只增不删、视频还会占更多空间。现在服务器上三个 env 文件里都是
 `HUAI_FARM_PRIVATE_STORAGE_ROOT=/var/lib/huahai-iot-admin/farm-media`，在系统盘（2026-11-27 剩约 23GB）；
 迁到 `/data/huahai-iot-admin/farm-media`（`/data` 剩约 65GB）。这一步与 046 无关，可单独安排，**执行前要用户再确认时间**（要停服务）。
 
@@ -1974,20 +1975,40 @@ SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_fish_photos', 'UPDAT
 **`/data` 下的新目录必须在每个用到它的服务 drop-in 里加 `ReadWritePaths=`，不加就写不进去**（API、各 worker、`koi-routine`）。
 另外后端启动时检查这个目录：必须是绝对路径、真实目录（不能是软链接，路径上也不能经过软链接）、属主是服务用户、权限 0700，否则启动失败。
 
-1. 停 API 与各 worker（含 `koi-routine`）：`sudo systemctl stop huahai-iot-admin huahai-farm-*`（以实际服务名为准，先 `systemctl list-units 'huahai-*'` 核对）。
+0. 找全 env 文件和用它们的服务（只读）。按**完整旧值**在整个 `/etc` 下找（有的服务的 env 不在 `/etc/huahai-iot-admin/`，
+   例如资料来源服务的凭据在 `/etc/huahai-farm-source/`）：
+
+```bash
+sudo grep -rl '^HUAI_FARM_PRIVATE_STORAGE_ROOT=/var/lib/huahai-iot-admin/farm-media' /etc
+```
+
+   **必须正好 3 个文件；不是 3 个就停下来问用户**，不要继续。再查每个文件被哪些服务加载（逐个文件替换 `<env文件>`）：
+
+```bash
+systemctl show -p Id -p EnvironmentFiles 'huahai-*' | grep -B1 '<env文件>'
+```
+
+   把每个文件 → 服务的对应关系记下来（例如 `farm-common.env` 被 `koi-routine` 及各 worker 加载、`farm-api.env` 被 API 的 drop-in 加载）。
+   **记下的所有服务**都要在第 1 步停掉、在第 4 步加 `ReadWritePaths=`，漏一个就会在该服务里写不进 / 删不掉文件。
+1. 停第 0 步记下的所有服务（API 与各 worker，含 `koi-routine`）：`sudo systemctl stop huahai-iot-admin 'huahai-farm-*'`
+   （glob 要加引号；以第 0 步的清单为准，停完 `systemctl list-units 'huahai-*'` 核对都已 inactive）。
 2. 建目录并复制：
 
 ```bash
 sudo install -d -o huahai-iot-admin -g huahai-iot-admin -m 0700 /data/huahai-iot-admin /data/huahai-iot-admin/farm-media
 sudo rsync -aHAX /var/lib/huahai-iot-admin/farm-media/ /data/huahai-iot-admin/farm-media/
-# 核对文件数和总大小（两边必须相同）
-sudo find /var/lib/huahai-iot-admin/farm-media -type f | wc -l ; sudo find /data/huahai-iot-admin/farm-media -type f | wc -l
-sudo du -sb /var/lib/huahai-iot-admin/farm-media /data/huahai-iot-admin/farm-media
+# 核对文件数和普通文件字节总和（两边必须相同；不用 du，目录块大小在两块盘上可能不同）
+for d in /var/lib/huahai-iot-admin/farm-media /data/huahai-iot-admin/farm-media; do
+  sudo find "$d" -type f | wc -l
+  sudo find "$d" -type f -printf '%s\n' | awk '{s+=$1}END{print s+0}'
+done
+# 逐文件按内容再核一次：期望没有任何输出
+sudo rsync -aHAXn --checksum -i /var/lib/huahai-iot-admin/farm-media/ /data/huahai-iot-admin/farm-media/
 sudo stat -c '%U %a' /data/huahai-iot-admin/farm-media     # 期望 huahai-iot-admin 700
 ```
 
-3. 改 env：上面列出的每个文件里把这一行改成 `HUAI_FARM_PRIVATE_STORAGE_ROOT=/data/huahai-iot-admin/farm-media`（改前各留一份 `.bak`）。
-4. 每个用到私有目录的服务加 drop-in（API 是现有的 `huahai-iot-admin.service.d/` 农事 drop-in，worker 和 `koi-routine` 各自 `<服务名>.service.d/`），
+3. 改 env：第 0 步找到的 3 个文件里把这一行改成 `HUAI_FARM_PRIVATE_STORAGE_ROOT=/data/huahai-iot-admin/farm-media`（改前各留一份 `.bak`）。
+4. 第 0 步记下的每个服务加 drop-in（API 是现有的 `huahai-iot-admin.service.d/` 农事 drop-in，worker 和 `koi-routine` 各自 `<服务名>.service.d/`），
    例如 `sudo systemctl edit huahai-farm-koi-routine` 写入：
 
 ```ini
@@ -2000,8 +2021,22 @@ ReadWritePaths=/data/huahai-iot-admin/farm-media
    平台后台“系统健康”页的“磁盘”一项应显示 `/data` 所在磁盘的用量。
 7. 旧目录 `/var/lib/huahai-iot-admin/farm-media` **保留 7 天**，期间没有问题再删（删除前再和用户确认）。
 
-回退（迁移后 7 天内）：停服务 → env 改回 `/var/lib/huahai-iot-admin/farm-media` → 去掉第 4 步加的 drop-in → `daemon-reload` → 启动。
-注意迁移后新上传的文件只在 `/data` 里，回退前先 `sudo rsync -aHAX /data/huahai-iot-admin/farm-media/ /var/lib/huahai-iot-admin/farm-media/` 补回旧目录。
+回退（迁移后 7 天内，旧目录还在）：
+
+1. **先停**第 0 步记下的所有服务（停之前拷，拷完到停之间的新上传会丢）。
+2. 服务停稳后，把 `/data` 拷回旧目录，**带 `--delete`**：迁移后新上传的文件只在 `/data` 里要补回；
+   `/data` 里已被 `koi-routine` 清掉的视频文件也要在旧目录删掉（这些行已记 `files_purged_at`，之后不会再清，不删就永远留着）：
+
+```bash
+sudo rsync -aHAX --delete /data/huahai-iot-admin/farm-media/ /var/lib/huahai-iot-admin/farm-media/
+sudo rsync -aHAXn --delete --checksum -i /data/huahai-iot-admin/farm-media/ /var/lib/huahai-iot-admin/farm-media/   # 期望没有输出
+```
+
+3. 3 个 env 文件改回 `HUAI_FARM_PRIVATE_STORAGE_ROOT=/var/lib/huahai-iot-admin/farm-media`（或用第 3 步留的 `.bak`）。
+4. 只删第 4 步加的 `ReadWritePaths=/data/huahai-iot-admin/farm-media` 这一行，**不要删整个 drop-in**
+   （API 的 `huahai-iot-admin-farm.conf` 里还有 `EnvironmentFile=/etc/huahai-iot-admin/farm-api.env`；
+   用 `systemctl edit` 新建、只含这一行的 drop-in 可以整个删）。
+5. `sudo systemctl daemon-reload` → 启动 → 下载一张照片冒烟。
 
 ### 10.23.3 回退 046
 
