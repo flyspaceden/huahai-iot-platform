@@ -1,7 +1,7 @@
 -- 045：锦鲤通道——曲线快速读取（性能；设计依据 /private/tmp/claude-501/koi16/perf-report.md 的实测）。
 --   新增 farm.koi_unit_telemetry(unit, metric, since_ms, until_ms, gateway, channel, buckets)：
 --     锦鲤看板 / 指标详情 / 每日摘要取“某一路探头的分段序列”专用，结果与
---     farm.iot_unit_telemetry(unit, metric, since_ms, until_ms, false, gateway, channel, buckets) 逐字节相同。
+--     farm.iot_unit_telemetry(unit, metric, since_ms, until_ms, false, gateway, channel, buckets) 结果完全相同（返回的 jsonb 相等）。
 --   farm.iot_unit_telemetry 及其调用链（screen_pond_telemetry / screen_pond_channel_rows / collection_channel_rows）一字不改，
 --   水产公司的曲线、大屏、历史投影照旧走原函数。
 --   规则（权限、两条来源、绑定有效期、受管登记、配置版本、按段取最新、返回列）全部沿用原函数，只换取数方式：
@@ -15,6 +15,9 @@
 --     4. 最后照原函数按段 DISTINCT ON 取最新一条，只对选中的 ≤500 行拼装输出（同 collection_telemetry_item 与原函数补名称 / 地址）。
 --   不传盒子 / 通道时（锦鲤不会这样调）直接转调原函数。
 --   属主、SECURITY DEFINER、search_path 与 farm.iot_unit_telemetry 相同（huahai_farm_iot_read_owner）；只授 EXECUTE 给 huahai_farm_runtime。
+--   本函数必须保持 STABLE：函数内的多条语句（受管下界、时间点、取数与判断）共用调用方的同一个快照；
+--   改成 VOLATILE 后每条语句各取新快照，中途有登记 / 读数写入时各步看到的数据不一致，会破坏与原函数的等价性。
+--   函数内 work_mem=32MB：30 天一路约 9 万行在内存里分组，不写临时盘（单次调用峰值见 docs/DEPLOYMENT.md 10.22）。
 -- 不涉及历史投影函数指纹契约（新函数不在 sql/postgresql/farm/150*、159*、160* 的契约清单内，也不重定义清单里的任何函数）。
 -- 只加函数、不动数据，可重复执行。回退：sql/baseline/next/rollback/045_koi_fast_series_down.sql
 BEGIN;
@@ -29,7 +32,7 @@ CREATE OR REPLACE FUNCTION farm.koi_unit_telemetry(selected_unit uuid, selected_
  SET search_path TO 'pg_catalog', 'farm', 'iot'
  SET plan_cache_mode TO 'force_custom_plan'
  SET jit TO 'off'
- SET work_mem TO '64MB'
+ SET work_mem TO '32MB'
 AS $function$
 DECLARE target uuid;lower_ms bigint;breaks timestamptz[];identity_count integer;row_count integer;
 DECLARE readings jsonb;result jsonb;
@@ -97,8 +100,11 @@ BEGIN
   UNION SELECT p.recorded_at FROM farm.sensor_config_pond_targets p
    WHERE p.gateway_id IN (SELECT id FROM gateways) OR p.physical_asset_id IN (SELECT id FROM assets)
   UNION SELECT v.created_at FROM iot.sensor_configuration_versions v WHERE v.gateway_id IN (SELECT id FROM gateways)
-  UNION SELECT b.valid_from FROM farm.unit_point_bindings b WHERE b.point_id::text IN (SELECT id FROM points)
-  UNION SELECT b.valid_until FROM farm.unit_point_bindings b WHERE b.point_id::text IN (SELECT id FROM points)
+  -- 只有规范写法（小写带连字符）的 uuid 文本才可能等于 point_id::text，先按这个筛再转 uuid，结果与按文本比较相同
+  UNION SELECT b.valid_from FROM farm.unit_point_bindings b WHERE b.point_id IN (SELECT id::uuid FROM points
+   WHERE id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+  UNION SELECT b.valid_until FROM farm.unit_point_bindings b WHERE b.point_id IN (SELECT id::uuid FROM points
+   WHERE id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
  )
  SELECT coalesce(array_agg(at ORDER BY at),ARRAY[]::timestamptz[]) INTO breaks FROM moments WHERE at IS NOT NULL;
  breaks:=ARRAY['-infinity'::timestamptz]||breaks;

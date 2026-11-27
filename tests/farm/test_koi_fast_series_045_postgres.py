@@ -44,8 +44,8 @@ def ms(moment):
     return int(moment.timestamp() * 1000)
 
 
-def gateway(c, ids, station, author, key, channel, revisions):
-    """新建一个盒子：revisions = [(版本号, 测点, 创建时间)]，返回 (gateway_id, {版本: 配置})。"""
+def gateway(c, ids, station, author, key, channel, revisions, *, devices=True):
+    """新建一个盒子：revisions = [(版本号, 测点, 创建时间)]，返回 (gateway_id, {版本: 配置})；devices=False 为空配置。"""
     gw = str(uuid4())
     c.execute(
         "INSERT INTO iot.gateways(gateway_id,station_id,gateway_code,node_id,serial_no,auth_status)"
@@ -76,7 +76,9 @@ def gateway(c, ids, station, author, key, channel, revisions):
                         "outputs": [{"channel_key": "do", "metric_code": 41206, "unit": "mg/L"}],
                     },
                 }
-            ],
+            ]
+            if devices
+            else [],
         }
         raw = json.dumps(config, separators=(",", ":"), ensure_ascii=False)
         sha = hashlib.sha256(raw.encode()).hexdigest()
@@ -152,7 +154,9 @@ def series(c, gw, station, config, revision, start, end, step, **kw):
 def scene():
     now = datetime.now(UTC).replace(microsecond=0)
     ids = {
-        k: str(uuid4()) for k in ["org", "user", "outsider", "a", "b", "ga", "gb", "ua", "ub", "uc", "author"]
+        k: str(uuid4())
+        for k in ["org", "user", "outsider", "a", "b", "ga", "gb", "ua", "ub", "uc", "author"]
+        + ["forg", "fstation", "fgroup", "funit"]
     }
     with owner() as c:
         assert c.execute(
@@ -204,7 +208,7 @@ def scene():
             (ids["author"], "koi-fast-" + ids["author"]),
         )
         points = {}
-        for key in ["m", "l", "x1", "x2"]:
+        for key in ["m", "l", "x1", "x2", "p", "t"]:
             points[key] = str(uuid4())
             c.execute(
                 "INSERT INTO iot.measurement_points(point_id,station_id,name,created_by) VALUES(%s,%s,%s,%s)",
@@ -232,6 +236,15 @@ def scene():
             "x",
             "kf-x-do",
             [(1, points["x1"], created), (2, points["x2"], now - timedelta(days=2))],
+        )
+        # 计划登记盒子：配置 −5d 创建；T0=−4d 计划落塘 a；T1=−2d 走 admin_rpc.pond_declare_configuration 登记（不部署、不安装）
+        pgw, pconf = gateway(
+            c, ids, ids["a"], ids["author"], "p", "kf-p-do", [(1, points["p"], now - timedelta(days=5))]
+        )
+        # 探头换盒子：t1 有探头，t2 空配置；探头 −3d 装到 t2
+        t1gw, t1conf = gateway(c, ids, ids["a"], ids["author"], "t1", "kf-t1-do", [(1, points["t"], created)])
+        t2gw, _ = gateway(
+            c, ids, ids["a"], ids["author"], "t2", "kf-t2-do", [(1, points["t"], created)], devices=False
         )
         bind = (
             "INSERT INTO farm.unit_point_bindings(organization_id,station_id,unit_id,point_id,valid_from,valid_until)"
@@ -263,6 +276,13 @@ def scene():
             (ids["org"], ids["a"], ids["ua"], lgw, now - timedelta(days=2, hours=12), ids["author"]),
         )
         c.execute(bind, (ids["org"], ids["a"], ids["ua"], points["x1"], now - timedelta(days=10), None))
+        # 计划登记盒子：测点对塘 a 全程显式绑定；T0 计划落塘 a
+        c.execute(bind, (ids["org"], ids["a"], ids["ua"], points["p"], now - timedelta(days=10), None))
+        c.execute(
+            "INSERT INTO farm.gateway_pond_targets(organization_id,station_id,unit_id,gateway_id,recorded_at,recorded_by)"
+            " VALUES(%s,%s,%s,%s,%s,%s)",
+            (ids["org"], ids["a"], ids["ua"], pgw, now - timedelta(days=4), ids["author"]),
+        )
         c.execute(bind, (ids["org"], ids["a"], ids["ua"], points["x2"], now - timedelta(days=10), None))
 
         step = timedelta(minutes=30)
@@ -336,6 +356,28 @@ def scene():
         ]:
             for delta in (-1, 0, 1):
                 store(c, lgw, ids["a"], l1, 1, edge + timedelta(milliseconds=delta), 9.9)
+        p1 = pconf[1]["config"]
+        series(c, pgw, ids["a"], p1, 1, now - timedelta(days=6), now, step)
+        for edge in [now - timedelta(days=5), now - timedelta(days=4), now - timedelta(days=2)]:
+            for delta in (-1, 0, 1):
+                store(c, pgw, ids["a"], p1, 1, edge + timedelta(milliseconds=delta), 8.8)
+        series(c, t1gw, ids["a"], t1conf[1]["config"], 1, now - timedelta(days=8), now, step)
+        # 别家公司：一个盒子和它的读数（本公司塘 + 别家盒子号调用两边都应为空）
+        c.execute(
+            "INSERT INTO iot.organizations(organization_id,name) VALUES(%s,'锦鲤快速曲线等价测试别家')",
+            (ids["forg"],),
+        )
+        c.execute("UPDATE iot.organizations SET status='ACTIVE' WHERE organization_id=%s", (ids["forg"],))
+        c.execute(
+            "INSERT INTO iot.stations(station_id,organization_id,station_code,name,station_type)"
+            " VALUES(%s,%s,%s,'等价测试别家基地','AQUACULTURE')",
+            (ids["fstation"], ids["forg"], "KF-" + ids["fstation"][:8]),
+        )
+        c.execute("UPDATE iot.stations SET status='ACTIVE' WHERE station_id=%s", (ids["fstation"],))
+        fgw, fconf = gateway(
+            c, ids, ids["fstation"], ids["author"], "f", "kf-f-do", [(1, points["t"], created)]
+        )
+        series(c, fgw, ids["fstation"], fconf[1]["config"], 1, now - timedelta(days=2), now, step)
         x1, x2 = xconf[1]["config"], xconf[2]["config"]
         series(c, xgw, ids["a"], x1, 1, now - timedelta(days=5), now - timedelta(days=2), timedelta(hours=1))
         series(c, xgw, ids["a"], x2, 2, now - timedelta(days=2), now, timedelta(hours=1))
@@ -372,6 +414,14 @@ def scene():
                 "resource_id,original_identity_hash,original_identity) VALUES(%s,%s,%s,%s,'CHANNEL_EVENT',%s,%s,%s)",
                 (manifest, ids["org"], ids["a"], ids["ua"], str(event), digest, Jsonb(identity)),
             )
+        # 计划登记：admin_rpc.pond_declare_configuration 的登记主体（外层只多“后台会话读配置 + 后台账号看塘”两道闸，
+        # 本地无后台会话，照 test_sensor_initialization_postgres 直接调用同一主体，配置快照由 owner 读出）
+        declared = c.execute(
+            "SELECT admin_rpc.pond_declare_configuration_snapshot(%s,%s,%s,%s,"
+            "(SELECT to_jsonb(v) FROM iot.sensor_configuration_versions v WHERE gateway_id=%s AND revision=1))",
+            (pgw, ids["ua"], ids["author"], now - timedelta(days=2), pgw),
+        ).fetchone()[0]
+        assert declared["declared_channels"] == 1, declared
         c.execute("SELECT set_config('farm.organization_id','',false)")
 
     repo = PostgresFarmRepository(lambda: psycopg.connect(dsn("runtime-dsn")))
@@ -379,13 +429,14 @@ def scene():
     def run(callback):
         return repo.run(UUID(ids["user"]), UUID(ids["org"]), callback, platform_super_admin=True)
 
-    def command(model, **values):
-        expected = run(lambda tx: repository.expected(tx, {("GATEWAY", mgw)}))
+    def command(model, resources=None, **values):
+        expected = run(lambda tx: repository.expected(tx, resources or {("GATEWAY", mgw)}))
         return model(client_command_id=uuid4(), reason="等价测试", expected=expected, **values)
 
-    def deploy(unit, when):
-        body = command(models.DeploymentMove, target_unit_id=ids[unit], occurred_at=when)
-        run(lambda tx: service.deploy(tx, mgw, body))
+    def deploy(unit, when, gw=None):
+        gw = gw or mgw
+        body = command(models.DeploymentMove, {("GATEWAY", gw)}, target_unit_id=ids[unit], occurred_at=when)
+        run(lambda tx: service.deploy(tx, gw, body))
 
     deploy("ua", now - timedelta(days=6))
     body = command(
@@ -399,12 +450,47 @@ def scene():
     run(lambda tx: service.register(tx, body))
     deploy("ub", now - timedelta(days=4))
     deploy("ua", now - timedelta(days=2))
+    # 探头换盒子：t1、t2 都部署到塘 a，−6d 登记 t1 的探头，−3d 探头装到 t2，−1d t2 换到塘 b
+    deploy("ua", now - timedelta(days=6), t1gw)
+    deploy("ua", now - timedelta(days=6), t2gw)
+    body = command(
+        models.SensorRegistration,
+        {("GATEWAY", t1gw)},
+        gateway_id=t1gw,
+        config_revision=1,
+        technical_asset_id=t1conf[1]["config"]["devices"][0]["asset_id"],
+        occurred_at=now - timedelta(days=6),
+        name="等价测试换盒探头",
+    )
+    sensor = run(lambda tx: service.register(tx, body))["physical_asset_id"]
+    body = command(
+        models.SensorTransfer,
+        {("SENSOR", str(sensor)), ("GATEWAY", t1gw), ("GATEWAY", t2gw)},
+        target_gateway_id=t2gw,
+        target_bus_id="rs485",
+        target_modbus_address=7,
+        source_config_revision=1,
+        target_config_revision=1,
+        occurred_at=now - timedelta(days=3),
+    )
+    run(lambda tx: service.transfer(tx, sensor, body))
+    deploy("ub", now - timedelta(days=1), t2gw)
     try:
-        yield {"ids": ids, "now": now, "m": (mgw, "kf-m-do"), "l": (lgw, "kf-l-do"), "x": (xgw, "kf-x-do")}
+        yield {
+            "ids": ids,
+            "now": now,
+            "m": (mgw, "kf-m-do"),
+            "l": (lgw, "kf-l-do"),
+            "x": (xgw, "kf-x-do"),
+            "p": (pgw, "kf-p-do"),
+            "t": (t1gw, "kf-t1-do"),
+            "f": (fgw, "kf-f-do"),
+        }
     finally:
         with owner() as c:
             c.execute(
-                "UPDATE iot.organizations SET status='INACTIVE' WHERE organization_id=%s", (ids["org"],)
+                "UPDATE iot.organizations SET status='INACTIVE' WHERE organization_id = ANY(%s::uuid[])",
+                ([ids["org"], ids["forg"]],),
             )
 
 
@@ -513,3 +599,84 @@ def test_permission_and_validation_identical(scene):
     old = call(scene, OLD, (scene["ids"]["ua"], 41206, now - DAY, now, None, None, 48))
     new = call(scene, NEW, (scene["ids"]["ua"], 41206, now - DAY, now, None, None, 48))
     assert_same(old, new)
+
+
+def bases(result):
+    return {row["collection_provenance"].get("basis") for row in result[1]}
+
+
+def test_registered_plan_overrides_explicit_binding_from_registration_time(scene):
+    """计划落塘 a（T0）+ 平台计划登记（T1）、不部署不安装、测点对塘 a 全程显式绑定：
+    T1 起同一读数两条来源都成立，只算受管（REGISTERED_PLAN）；T1 之前是显式绑定。"""
+    now = ms(scene["now"])
+    t1 = now - 2 * DAY
+    for since, until in [(t1, now), (t1, t1 + 1), (t1 - 1, t1), (now - 6 * DAY, t1), (now - 6 * DAY, t1 - 1)]:
+        for buckets in (1, 48, 500):
+            old, new = both(scene, "ua", 41206, since, until, "p", buckets)
+            assert_same(old, new)
+            assert old[0] == "ok" and old[1], (since - now, until - now, old)
+            assert bases(old) == ({"REGISTERED_PLAN"} if since >= t1 else {"EXPLICIT_POINT_BINDING"})
+    # 早于配置创建时间（−5d）的一段：显式绑定
+    old, new = both(scene, "ua", 41206, now - 6 * DAY, now - 5 * DAY, "p", 48)
+    assert_same(old, new)
+    assert bases(old) == {"EXPLICIT_POINT_BINDING"}
+    # 跨 T1：显式行没有实物探头号、受管行有，两边报同一个错
+    for since, until in [(now - 3 * DAY, now - DAY), (t1 - 1, t1 + 1), (now - 6 * DAY, now)]:
+        old, new = both(scene, "ua", 41206, since, until, "p", 48)
+        assert old == new == ("error", "HUAI_REASON:SCREEN_SOURCE_IDENTITY_REQUIRED")
+    # 别的塘：两边都为空
+    assert_same(*both(scene, "uc", 41206, now - 6 * DAY, now, "p", 48))
+
+
+def test_probe_moved_to_second_box(scene):
+    now, kinds = ms(scene["now"]), set()
+    for unit in ("ua", "ub"):
+        for start, end in RANGES:
+            for buckets in (7, 120):
+                old, new = both(
+                    scene, unit, 41206, now - int(start * DAY), now - int(end * DAY), "t", buckets
+                )
+                assert_same(old, new)
+                if old[0] == "ok":
+                    kinds |= bases(old)
+        # 第二个盒子（空配置）上没有可用读数
+        assert_same(*both(scene, unit, 41206, now - 7 * DAY, now, (scene["t"][0], "kf-t2-do"), 48))
+    assert "ACTUAL_DEPLOYMENT" in kinds, kinds
+
+
+def test_foreign_company_gateway_returns_empty(scene):
+    now = ms(scene["now"])
+    for unit in ("ua", "uc"):
+        old, new = both(scene, unit, 41206, now - 2 * DAY, now, "f", 48)
+        assert old == new == ("ok", [])
+
+
+def test_migration_rerun_and_down_up(scene):
+    signature = "farm.koi_unit_telemetry(uuid,integer,bigint,bigint,uuid,text,integer)"
+    up = (ROOT / "sql/baseline/next/045_koi_fast_series.sql").read_text()
+    down = (ROOT / "sql/baseline/next/rollback/045_koi_fast_series_down.sql").read_text()
+    state = (
+        "SELECT pg_get_functiondef(to_regprocedure(%s)),pg_get_userbyid(p.proowner),p.proacl::text,"
+        "farm._history_contract_ok() FROM pg_proc p WHERE p.oid=to_regprocedure(%s)"
+    )
+    with owner() as c:
+        before = c.execute(state, (signature, signature)).fetchone()
+        contract = c.execute("SELECT farm._history_contract_ok()").fetchone()[0]
+        try:
+            c.execute(up)
+            c.execute(up)
+            assert c.execute(state, (signature, signature)).fetchone() == before
+            c.execute(down)
+            c.execute(down)
+            assert c.execute("SELECT to_regprocedure(%s)", (signature,)).fetchone()[0] is None
+            assert c.execute("SELECT farm._history_contract_ok()").fetchone()[0] == contract
+        finally:
+            c.execute(up)
+        assert c.execute(state, (signature, signature)).fetchone() == before
+        assert before[1] == "huahai_farm_iot_read_owner" and "huahai_farm_runtime=X" in before[2]
+        assert "=X/" not in before[2].replace("huahai_farm_runtime=X/", "").replace(
+            "huahai_farm_iot_read_owner=X/", ""
+        )
+        assert c.execute("SELECT farm._history_contract_ok()").fetchone()[0] == contract
+    now = ms(scene["now"])
+    assert_same(*both(scene, "ua", 41206, now - 7 * DAY, now - 4 * DAY, "l", 48))

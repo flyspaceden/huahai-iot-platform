@@ -278,12 +278,12 @@ EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def to_ms(moment: datetime) -> int:
-    """时间点 → 毫秒时间戳（farm.iot_unit_telemetry 的时间参数）。"""
+    """时间点 → 毫秒时间戳（farm.koi_unit_telemetry 的时间参数）。"""
     return (moment - EPOCH) // timedelta(milliseconds=1)
 
 
 def parse_rows(item, rows) -> list[tuple[datetime, float]]:
-    """farm.iot_unit_telemetry 返回的行 → [(采样时间, 数值)]，按时间正序。
+    """farm.koi_unit_telemetry 返回的行 → [(采样时间, 数值)]，按时间正序。
 
     质量不合格、数值解析不了、超出合理范围、没有采样时间的点都剔除。
     """

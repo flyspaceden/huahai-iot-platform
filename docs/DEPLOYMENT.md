@@ -1752,7 +1752,8 @@ API 切回上一 release → **切回后立刻**执行 down：043 → 042 → 04
      用现有的“撤销照片”（`photos.void`），不再新增权限项；
   3. `farm.ensure_runtime_task_actor` 取 041 定义原样复制、拒绝清单末尾加 `koi.fish.manage`；已有系统任务账号补这一条拒绝。
   不涉及历史投影函数指纹契约，可重复执行。
-- **顺序：（040–043 已上线）→ 044 → 紧接着切后端代码。**
+- **顺序：（040–043 已上线）→ 044 → 紧接着切后端代码。** 本批同时上线的 045（10.22）可提前任意时间执行：
+  本批整体为“045（任意时间提前）+ 044（切代码前一刻）→ 后端”。
   - 新代码启动时检查这四张新表（`runtime.py` 的启动必需表清单），缺表启动即失败（`FARM_MIGRATION_CONTRACT_REQUIRED`）；
   - （已在运行的新进程才会遇到，见下文回退）新代码的素材下载授权（`media._asset_access`）会查 `farm.koi_fish_photos`，
     表不在时**所有**走到这一步的素材下载（含水产养殖公司的照片 / 文件）都会出错；
@@ -1836,14 +1837,15 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 与回退
 
 真实密度（每路 30 秒一条）下，锦鲤看板约 5.7 秒、指标详情 7 天 / 30 天曲线 20–260 秒（小程序 20 秒超时）。
 原因是 `farm.iot_unit_telemetry` 先把盒子 / 基地全部通道的原始读数扫出来逐条判断归属再分段。
-045 新增锦鲤专用的 `farm.koi_unit_telemetry`，**结果与 `farm.iot_unit_telemetry(…, false, …)` 完全相同**（同样的权限、两条来源、
+045 新增锦鲤专用的 `farm.koi_unit_telemetry`，**结果与 `farm.iot_unit_telemetry(…, false, …)` 完全相同（返回的 jsonb 相等）**（同样的权限、两条来源、
 绑定有效期、受管登记、配置版本、按段取最新、返回列），只是只按“盒子 + 通道”走索引取这一路，并把归属判断改成按登记时间点分段各判断一次。
 锦鲤看板、指标详情、每日摘要改调新函数；`farm.iot_unit_telemetry` 及水产公司的曲线、大屏、历史投影一字未改。
 
 - `sql/baseline/next/045_koi_fast_series.sql`（回退 `rollback/045_koi_fast_series_down.sql`）：只加一个函数，属主 `huahai_farm_iot_read_owner`、
   SECURITY DEFINER，只授 EXECUTE 给 `huahai_farm_runtime`。不动数据，不涉及历史投影函数指纹契约，可重复执行。
-- **顺序：045 → 后端代码**。新代码启动自检（`runtime.py` 启动必需函数清单）要求有 `farm.koi_unit_telemetry`，
-  缺函数启动即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`）；045 可以提前执行（旧代码不调它）。
+- **本批上线顺序：045（可提前任意时间执行）+ 044（切代码前一刻执行，见 10.21）→ 后端代码**。
+  新代码启动自检（`runtime.py` 启动必需函数清单）要求有 `farm.koi_unit_telemetry`，缺函数启动即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`）；
+  旧代码不调它，所以 045 早执行没有影响。**测试库、演练库也一样：用含 045 调用的新代码启动之前，先在该库执行 045。**
 - 执行（以 huahai_owner 或超级用户；前后各核一次历史契约，两次结果必须相同）：
 
 ```bash
@@ -1862,10 +1864,12 @@ SELECT has_function_privilege('huahai_farm_runtime',
   'farm.koi_unit_telemetry(uuid,integer,bigint,bigint,uuid,text,integer)', 'EXECUTE');      -- 期望 t
 ```
 
-上线后抽一口锦鲤池核对结果相同（以 huahai_owner，在一个只读事务里设好公司与成员上下文后执行；两条返回应完全相同）：
+上线后抽一口锦鲤池核对结果相同（以 huahai_owner，在一个只读事务里设好公司与成员上下文后执行；两条返回应完全相同）。
+必须用 REPEATABLE READ：默认的 READ COMMITTED 下两次调用各取一次快照，中间有新读数入库（每路 30 秒一条）就会多出一段、比较为 f，
+而这不是函数不等价；REPEATABLE READ 让两次调用看同一个快照：
 
 ```sql
-BEGIN READ ONLY;
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL ROLE huahai_farm_runtime;
 SELECT set_config('farm.organization_id','<锦鲤公司ID>',true), set_config('farm.actor_id','<该公司在职成员ID>',true);
 SELECT farm.koi_unit_telemetry('<池ID>',41206,<since_ms>,<until_ms>,'<盒子ID>','<通道ID>',48)
@@ -1873,7 +1877,11 @@ SELECT farm.koi_unit_telemetry('<池ID>',41206,<since_ms>,<until_ms>,'<盒子ID>
 ROLLBACK;
 ```
 
-- 函数内 `SET work_mem = 64MB`（只在这个函数里生效）：30 天一路约 9 万行在内存里分组，不再写临时盘。
+- 函数内 `SET work_mem = 32MB`（只在这个函数里生效）：30 天一路约 9 万行在内存里分组，不再写临时盘
+  （本机实测 16MB / 32MB / 64MB 都不写临时盘，4MB 时写约 47MB 临时文件；取 32MB 留余量）。
+  单次调用（30 天、一路）实测内存峰值约 30–40MB（物化的原始行约 10–15MB、最大的排序 11MB、其余节点不到 7MB）；
+  work_mem 是每个排序 / 哈希节点各自的上限，理论最坏约 4–5 × 32MB。**估总内存时按“单次峰值 × API 连接池并发数”算**
+  （例如连接池 20、同时都在看 30 天曲线，约 0.6–0.8GB），上线前对照服务器内存核一次。
 - 回退：**先把 API 切回不含 045 调用的 release**，再执行 down（反过来先 down，新代码启动自检失败、锦鲤曲线读出错按没有数据显示）：
 
 ```bash
