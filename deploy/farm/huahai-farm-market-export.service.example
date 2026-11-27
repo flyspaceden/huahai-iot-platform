@@ -2,6 +2,9 @@
 Description=华海农事 农贸市场公开数据导出（单公司，只读，未启用）
 Wants=network-online.target
 After=network-online.target
+# 连续启动失败（如配置错误）时 5 分钟内最多重启 5 次，之后停下等人工处理。
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple

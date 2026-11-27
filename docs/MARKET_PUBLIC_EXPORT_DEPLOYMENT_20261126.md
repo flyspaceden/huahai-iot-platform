@@ -80,21 +80,24 @@ sudo systemctl enable --now huahai-farm-market-export.service
 
 ## 6. nginx 内网只读站点
 
-```bash
-sudo install -m 0644 deploy/farm/nginx-market-live-vhost.conf.example /etc/nginx/conf.d/huahai-market-live.conf
-sudo nginx -t && sudo systemctl reload nginx
-```
+独立监听 `172.17.228.115:18082`，**不与现有 18081 内网中继共用监听**（共用时 Host 不匹配的请求可能落到本站，把后台 API 转发打成 404）。
 
-验证（在官网服务器 172.17.228.114 上）：
+1. 阿里云安全组和服务器防火墙：放行 `172.17.228.114 → 172.17.228.115:18082/tcp`，**只放行这一个来源**，不对公网开放。
+2. 放入配置并重载：
 
-```bash
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: market-live.internal' \
-  http://172.17.228.115:18081/market-live/v1/index.json     # 200
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: market-live.internal' \
-  http://172.17.228.115:18081/market-live/v1/x.json         # 404
-```
+   ```bash
+   sudo install -m 0644 deploy/farm/nginx-market-live-vhost.conf.example /etc/nginx/conf.d/huahai-market-live.conf
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
 
-从其他机器访问应被拒（403）。再用**不带**该 Host 的请求确认现有内网转发照常。
+3. 验证（在官网服务器 172.17.228.114 上；官网取回脚本带 Host 头也不影响）：
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' http://172.17.228.115:18082/market-live/v1/index.json   # 200
+   curl -s -o /dev/null -w '%{http_code}\n' http://172.17.228.115:18082/market-live/v1/x.json       # 404
+   ```
+
+   从其他机器访问应被拒（403 或连不上）。再确认现有 18081 内网中继的后台 API 转发照常。
 
 ## 7. 运行须知
 
