@@ -4,6 +4,7 @@ import json
 import stat
 import threading
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -97,9 +98,12 @@ def test_build_index_is_whitelist_only():
     renamed = market_export.build_index(REGISTRY, [], NOW, company_name="华海农科")
     assert renamed["company"] == {"name": "华海农科"}
     assert market_export.build_index({"company_name": "华海公司", "bases": []}, [], NOW)["bases"] == []
-    with pytest.raises(ValueError):
-        long_address = [{**REGISTRY["bases"][0], "address": "x" * 121}]
-        market_export.build_index({**REGISTRY, "bases": long_address}, [], NOW)
+    long_address = [{**REGISTRY["bases"][0], "address": "x" * 121}]
+    cut = market_export.build_index({**REGISTRY, "bases": long_address}, [], NOW)
+    assert cut["bases"][0]["address"] == "x" * 120  # 地址超长截断，不加省略号
+    with pytest.raises(ValueError):  # 名称超长仍报错：登记时就该改公开名
+        long_name = [{**REGISTRY["bases"][0], "name": "x" * 61}]
+        market_export.build_index({**REGISTRY, "bases": long_name}, [], NOW)
 
 
 def test_build_pond_shape():
@@ -323,6 +327,61 @@ def test_failed_reading_keeps_previous_points_trimmed_to_window(tmp_path, monkey
     after = pond_series(pond, "r1")
     assert after["24h"] == [] and len(after["7d"][0]) == 6 and len(after["30d"][0]) == 29  # 旧点按新窗口裁剪
     assert "KeyError" in caplog.text
+
+
+def two_ponds():
+    registry = json.loads(json.dumps(REGISTRY))
+    second = json.loads(json.dumps(registry["bases"][0]["ponds"][0]))
+    second.update(code="yx-01", name="永兴 1 号塘", unit_id="U2")
+    registry["bases"][0]["ponds"].append(second)
+    return registry
+
+
+def test_one_pond_failure_does_not_stop_the_round(tmp_path, monkeypatch, caplog):
+    service = FakeService(two_ponds())
+    actor = {"user_id": "A", "_independent_runtime_task": True}
+    monkeypatch.setattr(market_export, "read_chunk", good_chunk)
+    (tmp_path / "pond-yx-07.json").write_text("{}")
+    real_write = market_export.write_json
+
+    def write(directory, name, payload):
+        if name == "pond-yx-00.json":
+            raise OSError("磁盘满")
+        real_write(directory, name, payload)
+
+    monkeypatch.setattr(market_export, "write_json", write)
+    result = market_export.export_company(service, actor, "C", tmp_path, now=NOW)
+    assert result["processed"] and result["failed_ponds"] == ["yx-00"]
+    assert result["removed"] == ["pond-yx-07.json"]  # 取消公开只依赖登记结果，先于写曲线文件
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["index.json", "pond-yx-01.json"]
+    assert "OSError" in caplog.text
+
+
+def test_stop_signal_ends_round_between_ponds_and_startup_clears_temporary_files(tmp_path, monkeypatch):
+    stopping = threading.Event()
+
+    def chunk_then_stop(tx, unit_id, reading, low, high, buckets):
+        stopping.set()  # 第一口塘处理中收到停止信号
+        return good_chunk(tx, unit_id, reading, low, high, buckets)
+
+    monkeypatch.setattr(market_export, "read_chunk", chunk_then_stop)
+    actor = {"user_id": "A", "_independent_runtime_task": True}
+    result = market_export.export_company(FakeService(two_ponds()), actor, "C", tmp_path, now=NOW,
+                                          stopping=stopping)
+    assert result["stopped"] is True
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["index.json", "pond-yx-00.json"]
+
+    (tmp_path / ".index.json.abc123.tmp").write_text("半个文件")
+    seen = []
+
+    def fake_export(service, company_id, output_dir, **kwargs):
+        seen.append(sorted(p.name for p in Path(output_dir).iterdir()))
+        kwargs["stopping"].set()
+        return {"processed": True}
+
+    monkeypatch.setattr(market_export, "export_once", fake_export)
+    market_export.run_forever(fake_service(), "C", tmp_path, interval_seconds=0, stopping=threading.Event())
+    assert seen == [["index.json", "pond-yx-00.json"]]
 
 
 def test_export_company_registry_failure_leaves_files_untouched(tmp_path, monkeypatch):

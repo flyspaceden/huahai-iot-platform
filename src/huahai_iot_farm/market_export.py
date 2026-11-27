@@ -237,7 +237,7 @@ def build_index(registry: dict, latest: list[dict], now: datetime, company_name:
             "province": _text(base.get("province"), 0, 30, "省份"),
             "city": _text(base.get("city"), 0, 30, "城市"),
             "district": _text(base.get("district"), 0, 30, "区县"),
-            "address": _text(base.get("address"), 0, 120, "地址"),
+            "address": ("" if base.get("address") is None else str(base.get("address")))[:120],  # 超长截断
             "lat": _coordinate(base.get("lat"), 90),
             "lng": _coordinate(base.get("lng"), 180),
             "ponds": out_ponds,
@@ -300,6 +300,16 @@ def needs_full_rebuild(previous: dict | None, now: datetime) -> bool:
         return True
     moment = _moment(previous.get("generated_at"))
     return moment is None or moment.astimezone(UTC).date() != now.astimezone(UTC).date()
+
+
+def remove_temporary(directory: Path) -> list[str]:
+    """启动时清掉上次中断留下的临时文件（write_json 的 .<名>.<随机>.tmp）。"""
+    removed = []
+    for path in sorted(Path(directory).glob(".*.tmp")):
+        if path.is_file() and not path.is_symlink():
+            path.unlink()
+            removed.append(path.name)
+    return removed
 
 
 def remove_unlisted(directory: Path, codes: set[str]) -> list[str]:
@@ -405,8 +415,9 @@ def _checked_size(payload: dict, limit: int, what: str) -> dict:
 
 
 def export_company(service, actor: dict, company_id: str, output_dir: Path, *, now: datetime | None = None,
-                   company_name: str | None = None, watermarks: dict | None = None) -> dict:
-    """watermarks：进程内水位 {(塘代号, 读数 key, 范围): {"until", "signature"}}，由常驻循环跨轮保留。"""
+                   company_name: str | None = None, watermarks: dict | None = None, stopping=None) -> dict:
+    """stopping：收到停止信号就在两口塘之间结束本轮。
+    watermarks：进程内水位 {(塘代号, 读数 key, 范围): {"until", "signature"}}，由常驻循环跨轮保留。"""
     now = now or datetime.now(UTC)
     now_ms = to_ms(now)
     output_dir = Path(output_dir)
@@ -426,13 +437,17 @@ def export_company(service, actor: dict, company_id: str, output_dir: Path, *, n
     _checked_size(index, INDEX_LIMIT, "index.json")
     write_json(output_dir, "index.json", index)
 
-    codes, readings_count, failed = set(), 0, 0
+    codes = {pond["code"] for base in registry.get("bases") or [] for pond in base.get("ponds") or []}
+    removed = remove_unlisted(output_dir, codes)  # 取消公开只依赖登记结果，先于写曲线文件
+    readings_count, failed, failed_ponds, stopped = 0, 0, [], False
     marks = {} if watermarks is None else watermarks
     seen = set()
-    for base in registry.get("bases") or []:
-        for pond in base.get("ponds") or []:
-            code = pond["code"]
-            codes.add(code)
+    for pond in (pond for base in registry.get("bases") or [] for pond in base.get("ponds") or []):
+        if stopping is not None and stopping.is_set():
+            stopped = True  # 收到停止信号：结束本轮，剩下的塘保留旧文件
+            break
+        code = pond["code"]
+        try:
             previous = load_previous(output_dir, code)
             full = needs_full_rebuild(previous, now)
             series: dict[str, list[dict]] = {range_id: [] for range_id in RANGES}
@@ -470,21 +485,26 @@ def export_company(service, actor: dict, company_id: str, output_dir: Path, *, n
                         series[range_id].append({"key": key, "points": points[range_id]})
             payload = _checked_size(build_pond(code, series, now), POND_LIMIT, "塘曲线文件")
             write_json(output_dir, f"pond-{code}.json", payload)
-    for mark_key in set(marks) - seen:  # 已不再登记的项
-        del marks[mark_key]
-    removed = remove_unlisted(output_dir, codes)
+        except Exception as error:  # 一口塘出错不连累整轮
+            failed_ponds.append(code)
+            log.error("塘 %s 本轮导出失败（%s），旧文件原样保留", code, type(error).__name__)
+            for mark_key in [k for k in marks if k[0] == code]:  # 文件没写成：水位作废，下一轮按旧文件续读
+                del marks[mark_key]
+    if not stopped:
+        for mark_key in set(marks) - seen:  # 已不再登记的项
+            del marks[mark_key]
     return {"processed": True, "ponds": len(codes), "readings": readings_count, "failed_series": failed,
-            "removed": removed}
+            "failed_ponds": failed_ponds, "removed": removed, "stopped": stopped}
 
 
 def export_once(service, company_id: str, output_dir: Path, *, now: datetime | None = None,
-                company_name: str | None = None, watermarks: dict | None = None) -> dict:
+                company_name: str | None = None, watermarks: dict | None = None, stopping=None) -> dict:
     from . import task_scopes
 
     def operation(actor, company, station):
         task_actor = {"user_id": actor, "_independent_runtime_task": True}
         return export_company(service, task_actor, company, output_dir, now=now, company_name=company_name,
-                              watermarks=watermarks)
+                              watermarks=watermarks, stopping=stopping)
 
     return task_scopes.execute(service, {"organization_id": company_id, "station_id": None}, operation)
 
@@ -521,12 +541,15 @@ def candidates(service, company_id: str, unit_id: str) -> list[dict]:
 def run_forever(service, company_id: str, output_dir: Path, *, interval_seconds: int, stopping,
                 company_name: str | None = None) -> None:
     watermarks: dict = {}  # 进程内水位，跨轮保留；重启后从上一份文件续读
+    remove_temporary(output_dir)
     while not stopping.is_set():
         try:
             result = export_once(service, company_id, output_dir, company_name=company_name,
-                                 watermarks=watermarks)
+                                 watermarks=watermarks, stopping=stopping)
             if not result.get("processed"):
                 log.warning("本轮未导出：系统任务身份不可用，旧文件原样保留")
+            elif result.get("failed_ponds"):
+                log.warning("本轮导出完成，%s 口塘写入失败，旧文件原样保留", len(result["failed_ponds"]))
             elif result.get("failed_series"):
                 log.warning("本轮导出完成，%s 项读数的曲线沿用上一份", result["failed_series"])
         except Exception as error:  # 单轮失败只记日志（不含异常原文，可能带连接串），下一轮再试
