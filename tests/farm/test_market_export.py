@@ -223,6 +223,108 @@ def test_export_company_keeps_previous_series_when_a_query_fails(tmp_path, monke
     assert json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))["bases"] == []
 
 
+def point_at(high):
+    at = datetime.fromtimestamp((high - 1000) / 1000, UTC).isoformat()
+    original = {"value_text": "6.5", "quality": "GOOD", "source_type": "DEVICE"}
+    return [{"observed_at": at, "original": original}]
+
+
+IDENTITY = "HUAI_REASON:SCREEN_SOURCE_IDENTITY_REQUIRED"
+
+
+def test_reading_series_skips_failed_chunk_and_splits_identity_conflicts(monkeypatch):
+    reading = REGISTRY["bases"][0]["ponds"][0]["readings"][0]
+    since, _ = market_export.window("7d", NOW_MS)
+
+    def run(fn):
+        return fn(None)
+
+    def one_bad_day(tx, unit_id, reading, low, high, buckets):
+        if low == since + 2 * market_export.CHUNK_MS:
+            raise RuntimeError("段查询失败")
+        return point_at(high)
+
+    monkeypatch.setattr(market_export, "read_chunk", one_bad_day)
+    failures = []
+    points = market_export.reading_series(run, "U1", reading, [], "7d", NOW_MS, True, failures=failures)
+    assert len(points) == 6 and failures == ["RuntimeError"]  # 坏的一段跳过，其余照常
+
+    calls = []
+
+    def conflict_above_6(tx, unit_id, reading, low, high, buckets):
+        calls.append(buckets)
+        if buckets > 6:
+            raise RuntimeError(IDENTITY)
+        return point_at(high)
+
+    monkeypatch.setattr(market_export, "read_chunk", conflict_above_6)
+    failures = []
+    points = market_export.reading_series(run, "U1", reading, [], "7d", NOW_MS, True, failures=failures)
+    assert len(points) == 28 and min(calls) == 6 and failures == []  # 每天 24 段对半拆到 6 段
+
+    calls.clear()
+
+    def always_conflict(tx, unit_id, reading, low, high, buckets):
+        calls.append(buckets)
+        raise RuntimeError(IDENTITY)
+
+    monkeypatch.setattr(market_export, "read_chunk", always_conflict)
+    failures = []
+    assert market_export.reading_series(run, "U1", reading, [], "24h", NOW_MS, True, failures=failures) == []
+    assert min(calls) == 1 and len(failures) == 288  # 拆到一个段宽仍失败就跳过
+
+
+def test_export_company_watermark_avoids_rereading_and_resets_on_change(tmp_path, monkeypatch):
+    calls = []
+
+    def empty(tx, unit_id, reading, low, high, buckets):
+        calls.append((reading["key"], buckets))
+        return []
+
+    monkeypatch.setattr(market_export, "read_chunk", empty)
+    service = FakeService(REGISTRY)
+    actor = {"user_id": "A", "_independent_runtime_task": True}
+    marks = {}
+
+    def export(now):
+        market_export.export_company(service, actor, "C", tmp_path, now=now, watermarks=marks)
+
+    export(NOW)
+    assert len(calls) == 2 * 38  # 首轮：24h 1 段 + 7d 7 段 + 30d 30 段
+    calls.clear()
+    export(NOW + timedelta(minutes=5))
+    assert sorted(calls) == [("r1", 1), ("r2", 1)]  # 没有点也不从头重读，只读新出现的 5 分钟段
+    calls.clear()
+    changed = json.loads(json.dumps(REGISTRY))
+    changed["bases"][0]["ponds"][0]["readings"][0]["channel_id"] = "c9"
+    service.registry = changed
+    export(NOW + timedelta(minutes=10))
+    assert len([c for c in calls if c[0] == "r1"]) == 38  # 登记的通道变了：这一项整条重读
+    assert [c for c in calls if c[0] == "r2"] == [("r2", 1)]
+    calls.clear()
+    export(NOW + timedelta(days=1))
+    assert len(calls) == 2 * 38  # 每天整体重读
+
+
+def test_failed_reading_keeps_previous_points_trimmed_to_window(tmp_path, monkeypatch, caplog):
+    service = FakeService(REGISTRY)
+    actor = {"user_id": "A", "_independent_runtime_task": True}
+    monkeypatch.setattr(market_export, "read_chunk", good_chunk)
+    market_export.export_company(service, actor, "C", tmp_path, now=NOW)
+    pond = tmp_path / "pond-yx-00.json"
+    assert [len(p[0]) for p in pond_series(pond, "r1").values()] == [1, 7, 30]
+
+    def broken(*args, **kwargs):
+        raise KeyError("意外错误")
+
+    monkeypatch.setattr(market_export, "reading_series", broken)
+    result = market_export.export_company(service, actor, "C", tmp_path, now=NOW + timedelta(hours=25))
+    assert result["failed_series"] == 2
+    after = pond_series(pond, "r1")
+    assert after["24h"] == [] and len(after["7d"][0]) == 6 and len(after["30d"][0]) == 29  # 旧点按新窗口裁剪
+    assert "KeyError" in caplog.text
+
+
 def test_export_company_registry_failure_leaves_files_untouched(tmp_path, monkeypatch):
     service = FakeService(REGISTRY)
     actor = {"user_id": "A", "_independent_runtime_task": True}

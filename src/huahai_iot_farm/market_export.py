@@ -345,21 +345,48 @@ def read_chunk(tx, unit_id, reading: dict, since_ms: int, until_ms: int, buckets
     return rows if isinstance(rows, list) else []
 
 
+IDENTITY_CONFLICT = "SCREEN_SOURCE_IDENTITY_REQUIRED"
+
+
+def _read_segment(run, unit_id, reading: dict, low: int, high: int, buckets: int, bucket_ms: int,
+                  failures: list) -> list[dict]:
+    """读一小段；失败的段跳过（只记异常类型名）。同一通道在这段有多个历史来源时对半拆开再试，最多拆到一个段宽。"""
+
+    def one_chunk(tx):
+        return read_chunk(tx, unit_id, reading, low, high, buckets)
+
+    try:
+        return run(one_chunk) or []  # 每一小段各用一个事务，不开长事务
+    except Exception as error:
+        if IDENTITY_CONFLICT in str(error) and buckets > 1:
+            half = buckets // 2
+            middle = low + half * bucket_ms
+            return (_read_segment(run, unit_id, reading, low, middle, half, bucket_ms, failures)
+                    + _read_segment(run, unit_id, reading, middle, high, buckets - half, bucket_ms, failures))
+        failures.append(type(error).__name__)
+        log.warning("读数 %s 有一小段曲线查询失败（%s），本段跳过", reading.get("key"), type(error).__name__)
+        return []
+
+
 def reading_series(run, unit_id, reading: dict, previous: list, range_id: str, now_ms: int,
-                   full: bool) -> list[list]:
+                   full: bool, *, start_ms: int | None = None, failures: list | None = None) -> list[list]:
+    """start_ms：进程内水位（上一轮已扫到的 until）；failures：收集失败段的异常类型名。"""
     since, until = window(range_id, now_ms)
     bucket = RANGES[range_id][1]
-    start = since if full else resume_from(previous, since, bucket)
+    failures = [] if failures is None else failures
+    start = since if full else min(until, max(resume_from(previous, since, bucket), start_ms or since))
     fresh: list[tuple[int, float]] = []
     for low, high, buckets in chunks(start, until, bucket):
-        def one_chunk(tx, low=low, high=high, buckets=buckets):
-            return read_chunk(tx, unit_id, reading, low, high, buckets)
-
-        rows = run(one_chunk)  # 每一小段各用一个事务，不开长事务
+        rows = _read_segment(run, unit_id, reading, low, high, buckets, bucket, failures)
         # 系统单位与登记单位不一致（有人改了通道配置）的点不公开
-        rows = [item for item in rows or [] if item.get("unit", reading["unit"]) == reading["unit"]]
+        rows = [item for item in rows if item.get("unit", reading["unit"]) == reading["unit"]]
         fresh.extend(series_points(rows, now_ms))
     return merge_points([] if full else previous, fresh, since, until, bucket)
+
+
+def _signature(reading: dict) -> tuple:
+    return (str(reading.get("gateway_id")), str(reading.get("channel_id")), str(reading.get("metric_code")),
+            reading.get("unit"))
 
 
 def _previous_points(previous: dict | None, range_id: str, key: str) -> list:
@@ -378,7 +405,8 @@ def _checked_size(payload: dict, limit: int, what: str) -> dict:
 
 
 def export_company(service, actor: dict, company_id: str, output_dir: Path, *, now: datetime | None = None,
-                   company_name: str | None = None) -> dict:
+                   company_name: str | None = None, watermarks: dict | None = None) -> dict:
+    """watermarks：进程内水位 {(塘代号, 读数 key, 范围): {"until", "signature"}}，由常驻循环跨轮保留。"""
     now = now or datetime.now(UTC)
     now_ms = to_ms(now)
     output_dir = Path(output_dir)
@@ -399,6 +427,8 @@ def export_company(service, actor: dict, company_id: str, output_dir: Path, *, n
     write_json(output_dir, "index.json", index)
 
     codes, readings_count, failed = set(), 0, 0
+    marks = {} if watermarks is None else watermarks
+    seen = set()
     for base in registry.get("bases") or []:
         for pond in base.get("ponds") or []:
             code = pond["code"]
@@ -408,34 +438,53 @@ def export_company(service, actor: dict, company_id: str, output_dir: Path, *, n
             series: dict[str, list[dict]] = {range_id: [] for range_id in RANGES}
             for reading in pond.get("readings") or []:
                 readings_count += 1
-                old = {range_id: _previous_points(previous, range_id, reading["key"]) for range_id in RANGES}
+                key, signature = reading["key"], _signature(reading)
+                old = {range_id: _previous_points(previous, range_id, key) for range_id in RANGES}
+                failures: list[str] = []
+                points = {}
                 try:
-                    points = {
-                        range_id: reading_series(
-                            run, pond["unit_id"], reading, old[range_id], range_id, now_ms, full)
-                        for range_id in RANGES
-                    }
-                except Exception:
+                    for range_id in RANGES:
+                        mark_key = (code, key, range_id)
+                        seen.add(mark_key)
+                        mark = marks.pop(mark_key, None)  # 每天整体重读时也清掉
+                        changed = mark is not None and mark["signature"] != signature
+                        # 登记的盒子 / 通道 / 指标 / 单位变了：这一项整条重读，不沿用旧通道的点
+                        reread = full or changed
+                        points[range_id] = reading_series(
+                            run, pond["unit_id"], reading, [] if changed else old[range_id], range_id, now_ms,
+                            reread, start_ms=None if reread else mark["until"] if mark else None,
+                            failures=failures)
+                        marks[mark_key] = {"until": window(range_id, now_ms)[1], "signature": signature}
+                except Exception as error:
+                    failures.append(type(error).__name__)
+                    log.warning("塘 %s 读数 %s 的曲线本轮查询失败（%s），沿用上一份", code, key,
+                                type(error).__name__)
+                    for range_id in RANGES:
+                        marks.pop((code, key, range_id), None)
+                        since, until = window(range_id, now_ms)
+                        points[range_id] = merge_points(old[range_id], [], since, until, RANGES[range_id][1])
+                if failures:
                     failed += 1
-                    log.warning("塘 %s 读数 %s 的曲线本轮查询失败，沿用上一份", code, reading["key"])
-                    points = old
                 for range_id in RANGES:
                     if points[range_id]:
-                        series[range_id].append({"key": reading["key"], "points": points[range_id]})
+                        series[range_id].append({"key": key, "points": points[range_id]})
             payload = _checked_size(build_pond(code, series, now), POND_LIMIT, "塘曲线文件")
             write_json(output_dir, f"pond-{code}.json", payload)
+    for mark_key in set(marks) - seen:  # 已不再登记的项
+        del marks[mark_key]
     removed = remove_unlisted(output_dir, codes)
     return {"processed": True, "ponds": len(codes), "readings": readings_count, "failed_series": failed,
             "removed": removed}
 
 
 def export_once(service, company_id: str, output_dir: Path, *, now: datetime | None = None,
-                company_name: str | None = None) -> dict:
+                company_name: str | None = None, watermarks: dict | None = None) -> dict:
     from . import task_scopes
 
     def operation(actor, company, station):
         task_actor = {"user_id": actor, "_independent_runtime_task": True}
-        return export_company(service, task_actor, company, output_dir, now=now, company_name=company_name)
+        return export_company(service, task_actor, company, output_dir, now=now, company_name=company_name,
+                              watermarks=watermarks)
 
     return task_scopes.execute(service, {"organization_id": company_id, "station_id": None}, operation)
 
@@ -471,9 +520,11 @@ def candidates(service, company_id: str, unit_id: str) -> list[dict]:
 
 def run_forever(service, company_id: str, output_dir: Path, *, interval_seconds: int, stopping,
                 company_name: str | None = None) -> None:
+    watermarks: dict = {}  # 进程内水位，跨轮保留；重启后从上一份文件续读
     while not stopping.is_set():
         try:
-            result = export_once(service, company_id, output_dir, company_name=company_name)
+            result = export_once(service, company_id, output_dir, company_name=company_name,
+                                 watermarks=watermarks)
             if not result.get("processed"):
                 log.warning("本轮未导出：系统任务身份不可用，旧文件原样保留")
             elif result.get("failed_series"):
