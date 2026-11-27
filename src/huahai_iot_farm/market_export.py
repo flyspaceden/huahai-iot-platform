@@ -438,3 +438,132 @@ def export_once(service, company_id: str, output_dir: Path, *, now: datetime | N
         return export_company(service, task_actor, company, output_dir, now=now, company_name=company_name)
 
     return task_scopes.execute(service, {"organization_id": company_id, "station_id": None}, operation)
+
+
+# ---------------------------------------------------------------- 命令行入口与常驻循环
+
+CANDIDATE_KEYS = ("gateway_id", "channel_id", "metric_code", "unit", "name", "value_text", "observed_at",
+                  "quality", "source_type")
+
+
+def candidates(service, company_id: str, unit_id: str) -> list[dict]:
+    """拟登记清单用：这口塘当前所有读数（只给登记要抄的字段和现场名称，供人工重新拟公开标签）。"""
+    from . import task_scopes
+
+    def read(tx):
+        catalog = tx.one("SELECT iot.runtime_metric_catalog() AS catalog")["catalog"] or []
+        return read_latest(tx, [str(unit_id)], [metric["code"] for metric in catalog])
+
+    def operation(actor, company, station):
+        task_actor = {"user_id": actor, "_independent_runtime_task": True}
+        return {"processed": True, "rows": service.run(task_actor, company, read)}
+
+    result = task_scopes.execute(service, {"organization_id": str(company_id), "station_id": None}, operation)
+    if not result.get("processed"):
+        raise RuntimeError("系统任务身份不可用")
+    rows = []
+    for item in result["rows"]:
+        picked = {key: item.get(key) for key in CANDIDATE_KEYS}
+        picked["name"] = item.get("point_name", item.get("name"))
+        rows.append(picked)
+    return sorted(rows, key=lambda r: (str(r["gateway_id"]), str(r["channel_id"]), str(r["metric_code"])))
+
+
+def run_forever(service, company_id: str, output_dir: Path, *, interval_seconds: int, stopping,
+                company_name: str | None = None) -> None:
+    while not stopping.is_set():
+        try:
+            result = export_once(service, company_id, output_dir, company_name=company_name)
+            if not result.get("processed"):
+                log.warning("本轮未导出：系统任务身份不可用，旧文件原样保留")
+            elif result.get("failed_series"):
+                log.warning("本轮导出完成，%s 项读数的曲线沿用上一份", result["failed_series"])
+        except Exception as error:  # 单轮失败只记日志（不含异常原文，可能带连接串），下一轮再试
+            log.error("本轮导出失败（%s），旧文件原样保留，下一轮再试", type(error).__name__)
+        stopping.wait(interval_seconds)
+
+
+def _parser():
+    import argparse
+    from uuid import UUID
+
+    parser = argparse.ArgumentParser(
+        prog="python -m huahai_iot_farm.market_export",
+        description="农贸市场公开数据导出；默认只检查，显式 --execute 才导出",
+    )
+    parser.add_argument("--company-id", type=UUID, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--interval-seconds", type=int, required=True, help="60–3600 秒")
+    parser.add_argument("--company-name",
+                        help="对外显示的公司名；不传时取 HUAI_MARKET_COMPANY_NAME，再没有用系统名")
+    parser.add_argument("--execute", action="store_true", help="执行导出")
+    parser.add_argument("--once", action="store_true", help="只导出一轮")
+    parser.add_argument("--print", action="store_true", help="导出到临时目录并打印 index.json，不碰输出目录")
+    parser.add_argument("--candidates", type=UUID, metavar="UNIT_ID",
+                        help="列出这口塘当前所有读数，供拟登记清单")
+    return parser
+
+
+def main(argv=None, *, service_factory=None) -> int:
+    try:
+        args = _parser().parse_args(argv)
+    except SystemExit as error:
+        return error.code if isinstance(error.code, int) and error.code else 2
+    if not 60 <= args.interval_seconds <= 3600:
+        print("间隔须在 60–3600 秒之间")
+        return 2
+    output_dir = args.output_dir
+    if not output_dir.is_dir() or not os.access(output_dir, os.W_OK | os.X_OK):
+        print("输出目录不存在或不可写")
+        return 2
+    company_id = str(args.company_id)
+    company_name = args.company_name or os.getenv("HUAI_MARKET_COMPANY_NAME") or None
+    try:
+        if service_factory is None:
+            from .runtime import build_farm_service
+
+            service_factory = build_farm_service
+        # 借用 evaluate 任务的“不装任何外呼”配置；不改 runtime.py 的任务名单
+        service = service_factory(load_alert_provider_from_environment=False, task="evaluate")
+        if service is None:
+            print("农事未启用（HUAI_FARM_ENABLED 不是 true），导出未启动")
+            return 1
+        from . import task_scopes
+
+        task_scopes.check(service)
+        if args.candidates is not None:
+            for item in candidates(service, company_id, str(args.candidates)):
+                print(json.dumps(item, ensure_ascii=False, default=str))
+            return 0
+        if not args.execute:
+            print("运行参数、数据库身份与输出目录检查通过；没有导出或写入任何文件")
+            return 0
+        if args.print:
+            with tempfile.TemporaryDirectory(prefix="market-export-print-") as preview:
+                result = export_once(service, company_id, Path(preview), company_name=company_name)
+                if not result.get("processed"):
+                    print("系统任务身份不可用，未导出")
+                    return 1
+                print((Path(preview) / "index.json").read_text(encoding="utf-8"))
+            return 0
+        if args.once:
+            result = export_once(service, company_id, output_dir, company_name=company_name)
+            if not result.get("processed"):
+                print("系统任务身份不可用，本轮未导出，旧文件原样保留")
+                return 1
+            print(f"本轮导出完成：{result['ponds']} 口塘，{result['readings']} 项读数，"
+                  f"{result['failed_series']} 项曲线沿用上一份")
+            return 0
+        from .runtime_tasks import _stop_signals
+
+        with _stop_signals() as stopping:
+            run_forever(service, company_id, output_dir, interval_seconds=args.interval_seconds,
+                        stopping=stopping, company_name=company_name)
+    except Exception:
+        print("导出未启动或本轮失败；请核对运行配置、权限与输出目录，未输出私密错误内容")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

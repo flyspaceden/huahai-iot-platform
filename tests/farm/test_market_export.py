@@ -2,7 +2,10 @@
 
 import json
 import stat
+import threading
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -230,3 +233,76 @@ def test_export_company_registry_failure_leaves_files_untouched(tmp_path, monkey
     with pytest.raises(RuntimeError):
         market_export.export_company(service, actor, "C", tmp_path, now=NOW + timedelta(minutes=5))
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == files
+
+
+# ---------------------------------------------------------------- 命令行入口与常驻循环
+
+def fake_service():
+    return SimpleNamespace(repository=SimpleNamespace(run=lambda *args, **kwargs: {"allowed": True}))
+
+
+def cli(tmp_path, *extra):
+    return ["--company-id", str(uuid4()), "--output-dir", str(tmp_path), "--interval-seconds", "300", *extra]
+
+
+def test_main_check_only_writes_nothing(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(market_export, "export_once", lambda *a, **k: calls.append(1))
+    assert market_export.main(cli(tmp_path), service_factory=lambda **kw: fake_service()) == 0
+    assert list(tmp_path.iterdir()) == [] and calls == []
+    assert "检查通过" in capsys.readouterr().out
+
+
+def test_main_once_returns_1_when_not_processed(tmp_path, monkeypatch):
+    monkeypatch.setattr(market_export, "export_once",
+                        lambda *a, **k: {"processed": False, "state": "SCOPE_UNAVAILABLE"})
+    code = market_export.main(cli(tmp_path, "--execute", "--once"),
+                              service_factory=lambda **kw: fake_service())
+    assert code == 1
+
+
+def test_main_rejects_bad_arguments(tmp_path):
+    factory = lambda **kw: fake_service()  # noqa: E731
+    bad_company = ["--company-id", "x", "--output-dir", str(tmp_path), "--interval-seconds", "300"]
+    assert market_export.main(bad_company, service_factory=factory) != 0
+    short = ["--company-id", str(uuid4()), "--output-dir", str(tmp_path), "--interval-seconds", "30"]
+    assert market_export.main(short, service_factory=factory) != 0
+    missing = tmp_path / "missing"
+    assert market_export.main(cli(missing), service_factory=factory) != 0 and not missing.exists()
+
+
+def test_main_print_does_not_touch_output_dir(tmp_path, monkeypatch, capsys):
+    def fake_export(service, company_id, output_dir, **kwargs):
+        market_export.write_json(output_dir, "index.json", market_export.build_index(REGISTRY, [row()], NOW))
+        return {"processed": True}
+
+    monkeypatch.setattr(market_export, "export_once", fake_export)
+    code = market_export.main(cli(tmp_path, "--execute", "--print"),
+                              service_factory=lambda **kw: fake_service())
+    assert code == 0 and list(tmp_path.iterdir()) == []
+    assert json.loads(capsys.readouterr().out)["schema"] == 1
+
+
+def test_run_forever_survives_one_failed_round(tmp_path, monkeypatch):
+    stopping = threading.Event()
+    calls = []
+
+    def fake_export(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("第一轮失败")
+        stopping.set()
+        return {"processed": True}
+
+    monkeypatch.setattr(market_export, "export_once", fake_export)
+    market_export.run_forever(fake_service(), "C", tmp_path, interval_seconds=0, stopping=stopping)
+    assert len(calls) == 2
+
+
+def test_main_hides_exception_text(tmp_path, capsys):
+    def factory(**kwargs):
+        raise RuntimeError("postgresql://user:secret@host")
+
+    assert market_export.main(cli(tmp_path, "--execute", "--once"), service_factory=factory) == 1
+    captured = capsys.readouterr()
+    assert "secret" not in captured.out + captured.err
