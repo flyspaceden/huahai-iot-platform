@@ -200,13 +200,15 @@ r.operation<>'VOID'""",
     ):
         fail("SCOPE_FORBIDDEN", "任务输入文件的读取权限已撤销", 403)
     koi = tx.one(
-        """SELECT p.voided_at,f.deleted_at,f.unit_id FROM farm.koi_fish_photos p JOIN farm.koi_fish f
+        """SELECT p.voided_at,p.files_purged_at,f.deleted_at,f.unit_id
+FROM farm.koi_fish_photos p JOIN farm.koi_fish f
 ON f.organization_id=p.organization_id AND f.fish_id=p.fish_id
-WHERE p.organization_id=%s AND (p.asset_id=%s OR p.thumb_asset_id=%s) LIMIT 1""",
-        (tx.org, asset_id, asset_id),
+WHERE p.organization_id=%s AND (p.asset_id=%s OR p.thumb_asset_id=%s OR p.cover_asset_id=%s) LIMIT 1""",
+        (tx.org, asset_id, asset_id, asset_id),
     )
     if koi:
-        # 锦鲤鱼照片（原图 / 小图）：跟着鱼当前所在鱼池的范围授权，作废 / 鱼已删除 → 404
+        # 锦鲤鱼照片（原图 / 小图）与视频（视频 / 封面 / 封面小图）：跟着鱼当前所在鱼池的范围授权，
+        # 作废 / 视频文件已清 / 鱼已删除 → 404
         from .koi_fish_photos import authorize_asset
 
         return authorize_asset(tx, row, koi)
