@@ -6,6 +6,7 @@
 
 from datetime import timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from koi_fixtures import koi_clients, koi_company, owner  # noqa: F401
@@ -136,3 +137,29 @@ def test_purge_other_company_untouched(database, tmp_path, koi_clients, env):
     assert all(p.exists() for p in files) and purged_at(data) is None
     assert purge(database, tmp_path, later) == 1
     assert not any(p.exists() for p in files)
+
+
+def test_purge_keeps_file_still_used_by_farm_record(database, tmp_path, koi_clients, env):
+    """作废视频的封面同时挂在一条农事记录附件上：清理后封面文件仍在，视频文件没了，照样记已清。"""
+    admin = koi_clients.admin
+    fish_id = fish_in(admin, env)
+    data = video_on(admin, env, fish_id)
+    video_file, cover_file, _ = files_of(tmp_path, data)
+    revision = uuid4()
+
+    def replica(sql, params):  # 附件表只增不改且有外键：只在造 / 删这一行时临时跳过触发器
+        with owner() as c, c.transaction():
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute(sql, params)
+
+    replica(
+        "INSERT INTO farm.record_media_links(revision_id,organization_id,asset_id,purpose,position) "
+        "VALUES(%s,%s,%s,'PHOTO',1)",
+        (revision, I["organization_id"], data["cover_asset_id"]),
+    )
+    try:
+        at = voided(admin, data)
+        assert purge(database, tmp_path, at + timedelta(hours=2)) == 1
+        assert cover_file.exists() and not video_file.exists() and purged_at(data) is not None
+    finally:
+        replica("DELETE FROM farm.record_media_links WHERE revision_id=%s", (revision,))

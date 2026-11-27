@@ -148,6 +148,19 @@ def _taken_while_keeping(tx, fish, taken_at):
 # ---------------------------------------------------------------- 登记
 
 
+# 农事那边引用素材的地方（农事照片、记录附件、文档整理、点数）；登记查重和清视频文件共用
+FARM_REFS = """SELECT 1 FROM farm.photo_records WHERE organization_id=%s AND asset_id=%s
+ UNION ALL SELECT 1 FROM farm.record_media_links WHERE organization_id=%s AND asset_id=%s
+ UNION ALL SELECT 1 FROM farm.document_job_items WHERE organization_id=%s AND asset_id=%s
+ UNION ALL SELECT 1 FROM farm.document_jobs WHERE organization_id=%s AND result_asset_id=%s
+ UNION ALL SELECT 1 FROM farm.counting_jobs
+ WHERE organization_id=%s AND (input_asset_id=%s OR output_asset_id=%s)"""
+
+
+def _farm_ref_params(tx, asset_id):
+    return (*[tx.org, asset_id] * 4, tx.org, asset_id, asset_id)
+
+
 def _asset(tx, asset_id, *, types, kind):
     """登记用的素材：本公司、本人上传、已校验、通用上传（upload_purpose 为空）、类型对、没被用过；锁住素材行。
 
@@ -175,14 +188,8 @@ def _asset(tx, asset_id, *, types, kind):
     used = tx.one(
         """SELECT 1 FROM farm.koi_fish_photos
  WHERE organization_id=%s AND (asset_id=%s OR thumb_asset_id=%s OR cover_asset_id=%s)
- UNION ALL SELECT 1 FROM farm.photo_records WHERE organization_id=%s AND asset_id=%s
- UNION ALL SELECT 1 FROM farm.record_media_links WHERE organization_id=%s AND asset_id=%s
- UNION ALL SELECT 1 FROM farm.document_job_items WHERE organization_id=%s AND asset_id=%s
- UNION ALL SELECT 1 FROM farm.document_jobs WHERE organization_id=%s AND result_asset_id=%s
- UNION ALL SELECT 1 FROM farm.counting_jobs
- WHERE organization_id=%s AND (input_asset_id=%s OR output_asset_id=%s)
- LIMIT 1""",
-        (tx.org, asset_id, asset_id, asset_id, *[tx.org, asset_id] * 4, tx.org, asset_id, asset_id),
+ UNION ALL """ + FARM_REFS + " LIMIT 1",
+        (tx.org, asset_id, asset_id, asset_id, *_farm_ref_params(tx, asset_id)),
     )
     if used:
         message = "这张照片已经登记过了" if kind == "照片" else f"这个{kind}已经登记过了"
@@ -383,6 +390,7 @@ def purge_video_files(tx, *, storage_root, now) -> int:
     """删掉本公司作废满一小时、或所在的鱼删除满一小时的视频文件（视频、封面、封面小图），返回本轮清了几段。
 
     系统任务调用，不查功能权限；每轮最多 PURGE_BATCH 段。照片文件一律不动，media_assets 行不动。
+    仍被农事记录引用（同 _asset 的查重范围）的文件跳过不删。
     先删文件、后记 files_purged_at：事务重试或中途退出时下一轮再删一次（文件已没有也不报错），不会漏删。"""
     cutoff = now - PURGE_DELAY
     rows = tx.all(
@@ -396,7 +404,8 @@ def purge_video_files(tx, *, storage_root, now) -> int:
     root = Path(storage_root)
     for row in rows:
         for key in ("asset_id", "cover_asset_id", "thumb_asset_id"):
-            if row[key] is not None:
+            # 仍被农事记录引用的文件不删（照片文件一律保留），这一段照样记已清
+            if row[key] is not None and not tx.one(FARM_REFS + " LIMIT 1", _farm_ref_params(tx, row[key])):
                 (root / str(row[key])).unlink(missing_ok=True)
         tx.execute(
             """UPDATE farm.koi_fish_photos SET files_purged_at=%s
