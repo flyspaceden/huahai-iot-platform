@@ -1927,12 +1927,17 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 与回退
   （边缘与中继 `nginx-farm-*.locations.conf.example`）不改。
 - 清文件（`koi_fish_photos.purge_video_files`，由 `koi-routine` 每轮最后执行）：每轮每家锦鲤公司最多清 200 段；先删文件、后记 `files_purged_at`，
   中途退出下一轮再删一次（文件已不在不报错）；`farm.media_assets` 行不动，照片文件不动。日志关键字：成功 `锦鲤视频文件已清理 N 段`，
-  失败 `锦鲤视频文件清理失败，下一轮重试`。`koi-routine` 读 `farm-common.env` 的 `HUAI_FARM_PRIVATE_STORAGE_ROOT`，
+  整轮失败 `锦鲤视频文件清理失败，下一轮重试：公司 <编号>`（带异常堆栈）；
+  单个文件删不掉（权限、只读等）时只跳过那一段（不记 `files_purged_at`，下一轮再试），记 warning `锦鲤视频文件删除失败，本段下一轮重试`，同批其他段照常清。`koi-routine` 读 `farm-common.env` 的 `HUAI_FARM_PRIVATE_STORAGE_ROOT`，
   必须与 API 的同一个目录（`farm-api.env`），否则删不到文件。
 
 ### 10.23.1 顺序
 
-**备份（第 11 节）→ 执行 046（前后各核一次历史契约）→ 切后端代码 → 重启 `koi-routine` → 小程序后上。**
+**备份（第 11 节）→ 执行 046（前后各核一次历史契约）→ 切后端代码 → 重启 `koi-routine` → 小程序后上（放行条件见下） → 正式发布后再登记演示视频。**
+
+- 新后端启动时检查 046 的四列（`farm.koi_fish_photos` 的 `media_kind` / `duration_s` / `cover_asset_id` / `files_purged_at`），
+  缺列直接启动失败（`FARM_KOI_FISH_VIDEO_CONTRACT_REQUIRED`）——顺序做反了（先切代码、后执行 046）服务起不来，
+  而不是起来后所有公司的照片 / 文件访问 500；补执行 046 后再启动即可。
 
 - 新代码登记视频、清文件都要用 046 的列，所以 046 必须在切代码之前；旧代码不读这些列，046 早执行没有影响
   （046 不改职责清单，没有 10.21 那样的窗口问题，可以提前任意时间执行，但要避开业务高峰，见上文锁说明）。
@@ -1960,8 +1965,11 @@ SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_fish_photos', 'UPDAT
 - 切后端代码（API 与各 worker 用同一 release）后，重启 `koi-routine`（它跑的是新代码才会清文件）：
   `sudo systemctl restart huahai-farm-koi-routine`，看一轮日志没有 `锦鲤视频文件清理失败`。
 - 小程序后上（新小程序配旧后端时，旧后端不认 `media_kind=VIDEO`，登记视频会被拒）。
+  **放行条件**：线上 `GET …/koi/fish`（锦鲤公司账号）返回的每条鱼里有 `video_count` 字段，才发布新小程序；没有就说明后端还是旧代码，先别发。
   小程序上传开发版由 Claude 做，体验版、提审、发布由用户在微信后台操作。
 - **提审前用户在小程序后台“用户隐私保护指引”里补“麦克风”**（拍视频会录声音；不补提审会被打回，或调用拍摄时报隐私未声明）。
+- **演示视频在新小程序正式发布之后再登记**：旧版小程序不认视频，会把视频当成照片显示（点开要按图片预览视频文件，打不开）。
+  正式发布前只用开发版 / 体验版自测，测完把测试视频作废。
 - 上线后冒烟：锦鲤公司拍一段视频 → 上传 → 鱼详情里能播 → 作废 → 一小时后的下一轮 `koi-routine` 日志出现 `锦鲤视频文件已清理`，
   私有目录里对应的三个文件已不在；水产养殖公司的照片上传不受影响。
 
@@ -1987,7 +1995,7 @@ sudo grep -rl --exclude='*.bak' '^HUAI_FARM_PRIVATE_STORAGE_ROOT=/var/lib/huahai
    再查每个文件被哪些 unit 文件 / drop-in 引用（逐个文件替换 `<env文件>`，列出的是 unit 文件和 drop-in 的路径，按文件名对应到服务）：
 
 ```bash
-sudo grep -rlF '<env文件>' /etc/systemd/system
+sudo grep -rRlF '<env文件>' /etc/systemd/system     # -R 跟随软链（unit 文件可能是软链）
 ```
 
    2026-11-27 线上的对应关系：
@@ -1998,18 +2006,52 @@ sudo grep -rlF '<env文件>' /etc/systemd/system
    | `farm-api.env` | `huahai-iot-admin.service`（drop-in `huahai-iot-admin.service.d/91-farm-feature-20261107.conf`）、`huahai-farm-net1-check.service` |
    | `farm-common.env` | `huahai-farm-koi-routine.service`、`huahai-farm-weather.service` 与 `huahai-farm-weather@.service`、`huahai-farm-lab-documents.service` 与 `huahai-farm-lab-documents@.service`、`huahai-farm-quality-reports.service` 与 `huahai-farm-quality-reports@.service`、`huahai-farm-evaluate.service`、`huahai-farm-pond-map.service`、`huahai-farm-notifications.service` |
 
-   **表里所有服务**都要在第 1 步停掉、在第 4 步加 `ReadWritePaths=`，漏一个就会在该服务里写不进 / 删不掉文件。
-   模板服务（`@.service`）要另外记下**正在运行的实例**（停、启要逐个实例做；drop-in 放在 `<名字>@.service.d/`，对所有实例生效）：
+   **只停 / 只启原来在跑的**：表里的服务不一定都在运行（一次性服务、定时触发的服务平时就是 `inactive`），
+   原来没在跑的**只加 drop-in、不启动**，否则第 5 步会把本来没在跑的单元拉起来。
+   模板服务（`@.service`）要另外记下**正在运行的实例**（停、启要逐个实例做；drop-in 放在 `<名字>@.service.d/`，对所有实例生效）。
+   `activating` 也要算上（正在自动重启的实例只看 `active` 会漏掉）：
 
 ```bash
-systemctl list-units --plain --no-legend --state=active \
+# 表里每个非模板服务逐个看当前状态，记下 active / activating 的
+for u in huahai-farm-source huahai-iot-admin huahai-farm-net1-check huahai-farm-koi-routine huahai-farm-weather \
+         huahai-farm-lab-documents huahai-farm-quality-reports huahai-farm-evaluate huahai-farm-pond-map \
+         huahai-farm-notifications; do
+  printf '%s %s\n' "$u" "$(systemctl is-active "$u")"
+done
+# 模板服务的实例
+systemctl list-units --plain --no-legend --state=active,activating \
   'huahai-farm-weather@*' 'huahai-farm-lab-documents@*' 'huahai-farm-quality-reports@*'
+# 定时器：有 timer 的服务由 timer 拉起，停服务前先停对应的 timer，否则停完又被拉起来
+systemctl list-timers --all --no-pager | grep huahai-farm
 ```
 
-   把“表里的非模板服务 + 上面列出的运行中实例”记成一份清单，下文叫“第 0 步清单”。
+   把“状态为 `active` / `activating` 的非模板服务 + 上面列出的运行中实例 + 它们对应的、当前 `active` 的 timer”记成一份清单，
+   下文叫“第 0 步清单”。**表里所有服务**（不论在不在跑）都要在第 4 步加 drop-in，漏一个就会在该服务里写不进 / 删不掉文件；
+   但停（第 1 步）和启（第 5 步）只对第 0 步清单做。
    **不要用 `huahai-*` 之类的通配去停 / 查**：它还会匹配 `huahai-iot`、`huahai-tcp-pilot` 等与本次无关、不能停的服务。
-1. 按第 0 步清单逐个停（不用通配）：`sudo systemctl stop <第 0 步清单>`；
-   停完 `systemctl is-active <第 0 步清单>`，每一个都必须是 `inactive`（或 `failed`），有 `active` 就不要往下走。
+
+   再找**指向旧目录的沙箱路径配置**（`BindReadOnlyPaths=` / `ReadOnlyPaths=` / `ReadWritePaths=` / `InaccessiblePaths=` 等），
+   指向 `/var/lib/huahai-iot-admin/farm-media` 的要在第 4 步一并改成新目录；指向整个 `/var/lib/huahai-iot-admin` 的不动
+   （那里还有别的状态文件）；拿不准就停下来问用户（`-R` 跟随软链，unit 文件可能是软链）：
+
+```bash
+sudo grep -rRn '/var/lib/huahai-iot-admin' /etc/systemd/system
+systemctl cat <服务名>        # 逐个服务确认（含 drop-in）；模板服务用实例名，例如 huahai-farm-weather@<实例>
+```
+
+   再确认 `/data` 真是数据盘、开机自动挂载，且新路径上没有软链接（后端启动拒绝路径上有软链接）：
+
+```bash
+findmnt -T /data                      # SOURCE 必须是数据盘设备（不是系统盘 / 所在设备），TARGET 是 /data
+findmnt -T /                          # 对比：两者 SOURCE 不同
+grep /data /etc/fstab                 # 必须有一行，开机自动挂载
+# 第 2 步建好目录后再核：输出必须等于它自己
+readlink -f /data/huahai-iot-admin/farm-media    # 期望 /data/huahai-iot-admin/farm-media
+```
+
+   `findmnt -T /data` 显示的是 `/` 所在设备，或 fstab 里没有 `/data`，就停下来问用户。
+1. 有 timer 的先停 timer，再按第 0 步清单逐个停服务（不用通配）：`sudo systemctl stop <第 0 步清单>`；
+   停完 `systemctl is-active <第 0 步清单>`，每一个都必须是 `inactive`（或 `failed`），有 `active` / `activating` 就不要往下走。
 2. 建目录并复制：
 
 ```bash
@@ -2023,28 +2065,39 @@ done
 # 逐文件按内容再核一次：期望没有任何输出
 sudo rsync -aHAXn --checksum -i /var/lib/huahai-iot-admin/farm-media/ /data/huahai-iot-admin/farm-media/
 sudo stat -c '%U %a' /data/huahai-iot-admin/farm-media     # 期望 huahai-iot-admin 700
+readlink -f /data/huahai-iot-admin/farm-media              # 期望 /data/huahai-iot-admin/farm-media（等于它自己）
 ```
 
 3. 改 env：第 0 步找到的 3 个文件里把这一行改成 `HUAI_FARM_PRIVATE_STORAGE_ROOT=/data/huahai-iot-admin/farm-media`（改前各留一份 `.bak`）。
-4. 第 0 步表里的每个服务加 drop-in（API 加在现有的 `huahai-iot-admin.service.d/91-farm-feature-20261107.conf` 里或另建一个 drop-in；
+4. 第 0 步表里的**每个**服务（不论原来在不在跑）加 drop-in（API 加在现有的 `huahai-iot-admin.service.d/91-farm-feature-20261107.conf` 里或另建一个 drop-in；
    其余各自 `<服务名>.service.d/`，模板服务是 `<名字>@.service.d/`），
-   例如 `sudo systemctl edit huahai-farm-koi-routine`、`sudo systemctl edit huahai-farm-weather@.service` 写入：
+   例如 `sudo systemctl edit huahai-farm-koi-routine`、`sudo systemctl edit huahai-farm-weather@.service` 写入
+   （`RequiresMountsFor=` 让服务等 `/data` 挂上再启动，`/data` 没挂上时不会写到系统盘上的空目录里）：
 
 ```ini
+[Unit]
+RequiresMountsFor=/data/huahai-iot-admin/farm-media
+
 [Service]
 ReadWritePaths=/data/huahai-iot-admin/farm-media
 ```
 
-5. `sudo systemctl daemon-reload`，**只启动第 1 步停掉的那些**（第 0 步清单，含运行中的模板实例）：`sudo systemctl start <第 0 步清单>`；
-   `systemctl is-active <第 0 步清单>` 都是 `active`（一次性 / 定时触发的服务以它平时的状态为准），日志里没有 `Farm private storage must be …`。
-   核对 drop-in 生效：`systemctl show -p ReadWritePaths <服务名>` 含 `/data/huahai-iot-admin/farm-media`。
+   **例外：`huahai-farm-source` 只加 `[Unit]` 那两行，不加 `ReadWritePaths=`**——它是只读交接
+   （`lab_source_handoff.py`：不开放媒体目录），不需要写权限。
+   第 0 步 `grep` 找到的指向旧目录的 `BindReadOnlyPaths=` / `ReadOnlyPaths=` / `InaccessiblePaths=` 等，在原文件里改成新目录（改前留 `.bak`）。
+5. `sudo systemctl daemon-reload`，**只启动第 0 步清单里的**（原来在跑的服务、运行中的模板实例和原来 active 的 timer）：
+   `sudo systemctl start <第 0 步清单>`；原来没在跑的不启动。
+   `systemctl is-active <第 0 步清单>` 都是 `active`，日志里没有 `Farm private storage must be …`。
+   核对 drop-in 生效（模板服务要对**实例名**执行，例如 `huahai-farm-weather@<实例>`；对模板名查不到）：
+   `systemctl show -p ReadWritePaths -p RequiresMountsFor <服务名或实例名>`，含 `/data/huahai-iot-admin/farm-media`
+   （`huahai-farm-source` 只看 `RequiresMountsFor`）。
 6. 冒烟：小程序或后台**下载一张旧照片**（迁移前就有的）能打开；再上传一张新照片，确认新文件落在 `/data/huahai-iot-admin/farm-media`。
    平台后台“系统健康”页的“磁盘”一项应显示 `/data` 所在磁盘的用量。
 7. 旧目录 `/var/lib/huahai-iot-admin/farm-media` **保留 7 天**，期间没有问题再删（删除前再和用户确认）。
 
 回退（迁移后 7 天内，旧目录还在）：
 
-1. **先停**第 0 步清单里的服务（逐个、不用通配；停之前拷，拷完到停之间的新上传会丢），`systemctl is-active <第 0 步清单>` 都不是 `active`。
+1. **先停**第 0 步清单里的服务和 timer（逐个、不用通配；停之前拷，拷完到停之间的新上传会丢），`systemctl is-active <第 0 步清单>` 都不是 `active` / `activating`。
 2. 服务停稳后，把 `/data` 拷回旧目录，**带 `--delete`**：迁移后新上传的文件只在 `/data` 里要补回；
    `/data` 里已被 `koi-routine` 清掉的视频文件也要在旧目录删掉（这些行已记 `files_purged_at`，之后不会再清，不删就永远留着）：
 
@@ -2054,10 +2107,11 @@ sudo rsync -aHAXn --delete --checksum -i /data/huahai-iot-admin/farm-media/ /var
 ```
 
 3. 3 个 env 文件改回 `HUAI_FARM_PRIVATE_STORAGE_ROOT=/var/lib/huahai-iot-admin/farm-media`（或用第 3 步留的 `.bak`）。
-4. 只删第 4 步加的 `ReadWritePaths=/data/huahai-iot-admin/farm-media` 这一行，**不要删整个 drop-in**
+4. 只删第 4 步加的 `ReadWritePaths=/data/huahai-iot-admin/farm-media` 和 `RequiresMountsFor=/data/huahai-iot-admin/farm-media` 两行
+   （空下来的 `[Unit]` 段头也删），第 4 步改过的旧目录沙箱路径配置用 `.bak` 改回，**不要删整个 drop-in**
    （API 的 `huahai-iot-admin.service.d/91-farm-feature-20261107.conf`，即样例 `huahai-iot-admin-farm.conf`，里还有 `EnvironmentFile=/etc/huahai-iot-admin/farm-api.env`；
    用 `systemctl edit` 新建、只含这一行的 drop-in 可以整个删）。
-5. `sudo systemctl daemon-reload` → 只启动第 0 步清单里的服务（`sudo systemctl start <第 0 步清单>`）→ 下载一张照片冒烟。
+5. `sudo systemctl daemon-reload` → 只启动第 0 步清单里的服务和 timer（`sudo systemctl start <第 0 步清单>`，原来没在跑的不启动）→ 下载一张照片冒烟。
 
 ### 10.23.3 回退 046
 
@@ -2071,6 +2125,8 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 与回退
 
 - **库里有任何视频行（`media_kind='VIDEO'`，任一公司，含已作废的）时 down 会拒绝执行并报错**：删列会把视频行变成“没有时长、没有封面的照片”。
   是否删除视频行由用户决定；确需回退时先导出备份、经用户确认后人工处理视频行再执行。视频文件不随回退删除。
+- **只回退代码、046 保留**（库里已有视频、down 拒绝执行时就是这种情况）：旧代码不认 `media_kind`，会把视频行当照片列出
+  （成长记录里出现打不开的“照片”，还可能被当成鱼列表封面）。建议回退代码前先在小程序里把这些视频作废，作废的旧代码也不再列出。
 - down 删两个索引、四个约束、四列（`files_purged_at` 的按列授权随列删除），恢复表注释；不动其他表。
 
 ## 11. 备份
