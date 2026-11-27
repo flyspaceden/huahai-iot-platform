@@ -1,0 +1,26 @@
+-- 农贸市场公开登记样例（属主用 psql 执行：psql "<属主连接>" -X -v ON_ERROR_STOP=1 -f 本文件）。全是占位符，执行前逐项替换。
+-- 规则：
+--   1. 公开标签（public_label）必须重新拟写，不得照抄现场填写的探头名称；不写员工姓名、设备序列号。
+--   2. gateway_id / channel_id / metric_code / unit 从下面命令的输出抄（这是给登记人看的内部清单，不公开）：
+--        python -m huahai_iot_farm.market_export --company-id <公司编号> --output-dir <输出目录> \
+--          --interval-seconds 300 --candidates <塘的系统编号>
+--   3. 登记完用 --execute --print 预览最终公开内容，给用户过目后再启动导出单元：
+--        python -m huahai_iot_farm.market_export --company-id <公司编号> --output-dir <输出目录> \
+--          --interval-seconds 300 --execute --print
+--   4. 取消公开：UPDATE farm.market_public_ponds SET enabled=false WHERE pond_code='<塘代号>';（或删掉该塘的行，读数随之删除）
+--      更换盒子或探头后原登记的通道不再上报，网页显示“暂无读数”，需要按新通道重新登记读数。
+--   5. 代号规则：基地代号 ^[a-z0-9]{1,12}$；塘代号必须是“基地代号-编号”；读数代号 r1、r2…（塘内唯一）。
+BEGIN;
+
+INSERT INTO farm.market_public_bases(organization_id, station_id, base_code, base_name)
+VALUES ('<公司编号>', '<基地的系统编号>', '<基地代号>', NULL);  -- base_name 为 NULL 时用系统里的基地名
+
+INSERT INTO farm.market_public_ponds(organization_id, station_id, unit_id, pond_code, pond_name, registered_by)
+VALUES ('<公司编号>', '<基地的系统编号>', '<塘的系统编号>', '<基地代号>-<塘编号>', '<公开塘名>', '<登记人>');
+
+INSERT INTO farm.market_public_readings(organization_id, unit_id, reading_key, gateway_id, channel_id, metric_code,
+  public_label, metric_name, unit, sort_order)
+VALUES ('<公司编号>', '<塘的系统编号>', 'r1', '<盒子编号>', '<通道>', <指标代码>, '<公开标签>', '<指标名称>', '<单位>', 1);
+-- 每一路读数一行；sort_order 决定网页上的显示顺序。
+
+COMMIT;

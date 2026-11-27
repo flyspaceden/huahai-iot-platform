@@ -1,0 +1,17 @@
+# 农贸市场公开数据：物联网服务器上仅内网可访问的只读站点（新文件，不改现有任何配置）。
+# 与现有内网转发共用同一个监听地址，靠 Host 名 market-live.internal 区分；只允许官网服务器 172.17.228.114。
+# 只提供 index.json 与 pond-<基地代号>-<塘代号>.json 两种文件，其余一律 404；不列目录、不转发。
+server {
+    listen 172.17.228.115:18081;
+    server_name market-live.internal;
+    allow 172.17.228.114;
+    deny all;
+    access_log /var/log/nginx/huahai-market-live.access.log;
+    location ~ ^/market-live/v1/(index|pond-[a-z0-9]+-[a-z0-9]+)\.json$ {
+        alias /var/lib/huahai-market-public/v1/$1.json;
+        limit_except GET HEAD { deny all; }
+        types { }
+        default_type application/json;
+    }
+    location / { return 404; }
+}
