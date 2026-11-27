@@ -383,7 +383,7 @@ POND_MAP_MAX_BYTES = 8 * 1024 * 1024
 
 class UploadTicket(Input):
     client_asset_id: UUID
-    content_type: Literal["image/jpeg", "image/png", "application/pdf"]
+    content_type: Literal["image/jpeg", "image/png", "application/pdf", "video/mp4"]
     byte_size: int = Field(gt=0, le=20_000_000)
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     purpose: Literal[

@@ -18,6 +18,27 @@ from .repository import FarmError, effective_photo, fail, serializable
 
 MAX_BYTES = 20_000_000
 TYPED_UPLOAD_PURPOSES = {"POND_MAP", "ALERT_RULE_IMPORT", "LAB_REPORT", "REPORT_STANDARD_SOURCE"}
+# 短视频只给锦鲤鱼档案用；其它入口（农事照片、文档整理、点数、记录附件）一律拒收
+VIDEO_TYPES = {"video/mp4"}
+VIDEO_PURPOSES = {"PHOTO", "ATTACHMENT", "DOCUMENT"}
+
+
+def is_mp4(content: bytes) -> bool:
+    """MP4 文件头：第 4–8 字节是 ftyp。"""
+    return len(content) >= 12 and content[4:8] == b"ftyp"
+
+
+def require_video_upload(tx, purpose):
+    """视频票据只给锦鲤公司、本人有“管理鱼档案”的人；水产公司统一 422，不走 require_koi 的 409。"""
+    from .koi_manual import is_koi
+
+    if purpose not in VIDEO_PURPOSES or "koi.fish.manage" not in tx.permissions() or not is_koi(tx):
+        fail("VALIDATION_FAILED", "只有锦鲤公司的鱼档案可以上传视频", 422)
+
+
+def reject_video(asset):
+    if asset["content_type"] in VIDEO_TYPES:
+        fail("VALIDATION_FAILED", "视频只能用在鱼档案里", 422)
 UPLOAD_ACTIONS = {
     "photos.submit", "documents.create", "counting.create", "production.stock", "production.supplement",
     "production.transfer", "production.harvest", "production.mortality", "production.feed",
@@ -196,6 +217,8 @@ WHERE p.organization_id=%s AND (p.asset_id=%s OR p.thumb_asset_id=%s) LIMIT 1"""
 
 def ticket(tx, body, service):
     require_upload(tx, purpose=body.purpose)
+    if body.content_type in VIDEO_TYPES:
+        require_video_upload(tx, body.purpose)
     old = tx.one(
         """SELECT * FROM farm.media_assets WHERE organization_id=%s AND uploaded_by=%s AND
 client_asset_id=%s""",
@@ -271,6 +294,7 @@ FOR UPDATE""",
             (asset["content_type"] == "image/jpeg" and content.startswith(b"\xff\xd8\xff"))
             or (asset["content_type"] == "image/png" and content.startswith(b"\x89PNG\r\n\x1a\n"))
             or (asset["content_type"] == "application/pdf" and content.startswith(b"%PDF-"))
+            or (asset["content_type"] == "video/mp4" and is_mp4(content))
         )
         if not valid:
             fail("VALIDATION_FAILED", "文件内容与类型不一致", 422)
@@ -820,6 +844,8 @@ def job_create(tx, body, kind, service):
         tx.processing_job = kind, str(old["job_id"])
     asset_ids = body.asset_ids if kind == "document" else [body.asset_id]
     input_assets = [asset_access(tx, asset_id) for asset_id in asset_ids]
+    for asset in input_assets:
+        reject_video(asset)
     if sum(asset["byte_size"] for asset in input_assets) > 100_000_000:
         fail("DOCUMENT_INPUT_SIZE_LIMIT", "整理输入合计最多100MB", 422)
     if old:
