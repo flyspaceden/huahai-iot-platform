@@ -1,0 +1,135 @@
+"""农贸市场公开数据导出：纯函数与一轮导出的不连库用例（只测主流程与公开边界）。"""
+
+import json
+import stat
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from huahai_iot_farm import market_export
+
+NOW = datetime(2026, 11, 26, 6, 35, 0, tzinfo=UTC)
+NOW_MS = market_export.to_ms(NOW)
+
+
+def row(**over):  # overview_iot 的一条读数
+    return {"unit_id": "U1", "gateway_id": "G1", "channel_id": "c1", "metric_code": 41206, "unit": "mg/L",
+            "value_text": "6.82", "observed_at": "2026-11-26T06:34:00+00:00", "quality": "SUSPECT",
+            "source_type": "DEVICE", "calibration_state": "UNVERIFIED", "name": "张三的探头",
+            "gateway_code": "SN-001"} | over
+
+
+def test_reading_value_rules():
+    value = market_export.reading_value
+    assert value(row(), "mg/L", NOW) == (6.82, "2026-11-26T06:34:00Z")  # 未校准、SUSPECT 照常导出
+    assert value(row(quality="GOOD", calibration_state="VERIFIED"), "mg/L", NOW)[0] == 6.82
+    assert value(row(quality=None, source_type=None), "mg/L", NOW)[0] == 6.82
+    for bad in (row(quality="BAD"), row(quality="MISSING"), row(source_type="TEST_GENERATOR"),
+                row(source_type="MANUAL"), row(source_type="LAB"), row(source_type="AI_DERIVED"),
+                row(unit="ppm"), row(value_text=""), row(value_text="ERR"), row(value_text="NaN"),
+                row(value_text="inf"), row(observed_at=None), row(observed_at="2026-11-26T06:41:00+00:00"),
+                None):
+        assert value(bad, "mg/L", NOW) == (None, None)
+    assert value(row(observed_at="2026-11-26T06:39:00+00:00"), "mg/L", NOW)[0] == 6.82  # 超前 4 分钟内容忍
+
+
+def test_series_points_filter_and_order():
+    def item(at, value, **o):
+        return {"observed_at": at,
+                "original": {"value_text": value, "quality": "SUSPECT", "source_type": "DEVICE"} | o}
+
+    rows = [item("2026-11-26T06:10:00+00:00", "6.5"), item("2026-11-26T06:05:00+00:00", "6.4"),
+            item("2026-11-26T06:15:00+00:00", "x"), item("2026-11-26T06:20:00+00:00", "6.6", quality="BAD"),
+            item("2026-11-26T06:25:00+00:00", "6.7", source_type="TEST_GENERATOR"),
+            item("2026-11-26T07:00:00+00:00", "9")]
+    assert [v for _, v in market_export.series_points(rows, NOW_MS)] == [6.4, 6.5]
+    assert market_export.series_points(None, NOW_MS) == []
+
+
+def test_window_chunks_resume_merge():
+    since, until = market_export.window("24h", NOW_MS)
+    assert until == NOW_MS - NOW_MS % 300_000 and until - since == 86_400_000
+    assert [(c[1] - c[0], c[2]) for c in market_export.chunks(since, until, 300_000)] == [(86_400_000, 288)]
+    s30, u30 = market_export.window("30d", NOW_MS)
+    parts = market_export.chunks(s30, u30, 14_400_000)
+    assert len(parts) == 30 and all(p[2] == 6 for p in parts) and parts[0][0] == s30 and parts[-1][1] == u30
+    assert market_export.chunks(until, until, 300_000) == []
+    previous = [[since - 1, 1.0], [since + 10, 2.0], [since + 600_010, 3.0]]
+    assert market_export.resume_from(previous, since, 300_000) == since + 900_000
+    assert market_export.resume_from([], since, 300_000) == since
+    assert market_export.resume_from([[since - 5, 1.0]], since, 300_000) == since
+    fresh = [(since + 900_020, 4.0), (since + 900_050, 5.0), (until + 5, 6.0)]
+    merged = market_export.merge_points(previous, fresh, since, until, 300_000)
+    # 窗口外的丢掉；同一段只留最晚的
+    assert merged == [[since + 10, 2.0], [since + 600_010, 3.0], [since + 900_050, 5.0]]
+
+
+REGISTRY = {"company_name": "华海公司", "bases": [{
+    "code": "yx", "name": "阳江永兴基地", "province": "广东省", "city": "阳江市", "district": "",
+    "address": "某路 1 号", "lat": 21.75, "lng": 111.85, "ponds": [{
+        "code": "yx-00", "name": "永兴 0 号塘", "unit_id": "U1", "area_value": 5, "area_unit": "亩",
+        "readings": [
+            {"key": "r1", "label": "溶解氧 · 1 号探头", "metric_name": "溶解氧", "unit": "mg/L",
+             "gateway_id": "G1", "channel_id": "c1", "metric_code": 41206},
+            {"key": "r2", "label": "水温 · 1 号探头", "metric_name": "水温", "unit": "℃",
+             "gateway_id": "G1", "channel_id": "c2", "metric_code": 41201}]}]}]}
+
+
+def test_build_index_is_whitelist_only():
+    index = market_export.build_index(REGISTRY, [row(), row(unit_id="U9", value_text="1")], NOW)  # U9 没登记
+    assert set(index) == {"schema", "generated_at", "company", "bases"} and index["schema"] == 1
+    assert index["generated_at"] == "2026-11-26T06:35:00Z" and index["company"] == {"name": "华海公司"}
+    (base,) = index["bases"]
+    (pond,) = base["ponds"]
+    r1, r2 = pond["readings"]
+    assert set(base) == {"code", "name", "province", "city", "district", "address", "lat", "lng", "ponds"}
+    assert set(pond) == {"code", "name", "area_value", "area_unit", "readings"}
+    assert r1 == {"key": "r1", "label": "溶解氧 · 1 号探头", "metric_name": "溶解氧", "unit": "mg/L",
+                  "value": 6.82, "observed_at": "2026-11-26T06:34:00Z"}
+    assert r2 == {"key": "r2", "label": "水温 · 1 号探头", "metric_name": "水温", "unit": "℃",
+                  "value": None, "observed_at": None}  # 这一路没有读数
+    text = json.dumps(index, ensure_ascii=False)
+    for secret in ("U1", "G1", "c1", "41206", "张三", "SN-001", "UNVERIFIED", "SUSPECT"):
+        assert secret not in text
+    renamed = market_export.build_index(REGISTRY, [], NOW, company_name="华海农科")
+    assert renamed["company"] == {"name": "华海农科"}
+    assert market_export.build_index({"company_name": "华海公司", "bases": []}, [], NOW)["bases"] == []
+    with pytest.raises(ValueError):
+        long_address = [{**REGISTRY["bases"][0], "address": "x" * 121}]
+        market_export.build_index({**REGISTRY, "bases": long_address}, [], NOW)
+
+
+def test_build_pond_shape():
+    series = {"24h": [{"key": "r1", "points": [[1, 2.0]]}], "7d": [], "30d": []}
+    pond = market_export.build_pond("yx-00", series, NOW)
+    assert pond == {"schema": 1, "generated_at": "2026-11-26T06:35:00Z", "pond": "yx-00",
+                    "series": {"24h": [{"key": "r1", "points": [[1, 2.0]]}], "7d": [], "30d": []}}
+
+
+def test_write_json_atomic_and_readable(tmp_path):
+    market_export.write_json(tmp_path, "index.json", {"a": "中"})
+    assert (tmp_path / "index.json").read_text(encoding="utf-8") == '{"a":"中"}'
+    assert stat.S_IMODE((tmp_path / "index.json").stat().st_mode) == 0o644
+    with pytest.raises(ValueError):
+        market_export.write_json(tmp_path, "index.json", {"a": float("nan")})
+    assert (tmp_path / "index.json").read_text(encoding="utf-8") == '{"a":"中"}'  # 失败不动旧文件
+    assert [p.name for p in tmp_path.iterdir()] == ["index.json"]  # 不留临时文件
+    with pytest.raises(OSError):
+        market_export.write_json(tmp_path / "missing", "index.json", {})
+
+
+def test_previous_file_handling(tmp_path):
+    assert market_export.load_previous(tmp_path, "yx-00") is None
+    (tmp_path / "pond-yx-00.json").write_text("{broken", encoding="utf-8")
+    assert market_export.load_previous(tmp_path, "yx-00") is None
+    empty = market_export.build_pond("yx-00", {"24h": [], "7d": [], "30d": []}, NOW)
+    market_export.write_json(tmp_path, "pond-yx-00.json", empty)
+    previous = market_export.load_previous(tmp_path, "yx-00")
+    assert previous["pond"] == "yx-00" and market_export.load_previous(tmp_path, "yx-01") is None
+    assert market_export.needs_full_rebuild(None, NOW) is True
+    assert market_export.needs_full_rebuild(previous, NOW) is False
+    assert market_export.needs_full_rebuild(previous, NOW + timedelta(days=1)) is True
+    (tmp_path / "pond-yx-07.json").write_text("{}")
+    (tmp_path / "notes.txt").write_text("x")
+    assert market_export.remove_unlisted(tmp_path, {"yx-00"}) == ["pond-yx-07.json"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.txt", "pond-yx-00.json"]
