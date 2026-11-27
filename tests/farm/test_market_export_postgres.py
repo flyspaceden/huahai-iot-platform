@@ -3,6 +3,8 @@
 只连本机专用测试库（.local/farm-dev/owner-dsn、runtime-dsn），没有就跳过。
 公司 / 基地 / 塘每个模块建一次（iot 公司不可删）；登记行每个用例写入、结束删除。"""
 
+import json
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -10,6 +12,8 @@ from uuid import uuid4
 import psycopg
 import pytest
 from psycopg.rows import dict_row
+
+from huahai_iot_farm import market_export
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNER_DSN = ROOT / ".local/farm-dev/owner-dsn"
@@ -253,3 +257,42 @@ def test_rollback_and_reapply(database):
         ).fetchone()[0]
         function = c.execute("SELECT to_regprocedure('farm.market_public_registry()')").fetchone()[0]
         assert names == 3 and function
+
+
+# ---------------------------------------------------------------- 一轮导出（系统任务身份）
+
+NOW = datetime(2026, 11, 26, 6, 35, 0, tzinfo=UTC)
+
+
+def service(database, tmp_path):
+    from huahai_iot_farm.repository import PostgresFarmRepository
+    from huahai_iot_farm.service import FarmService
+
+    return FarmService(PostgresFarmRepository(database), private_storage_root=tmp_path,
+                       load_alert_provider_from_environment=False, load_alert_channels_from_environment=False)
+
+
+def test_export_once_writes_only_registered_pond_with_empty_readings(database, world, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    result = market_export.export_once(service(database, tmp_path), str(world.company_a), out, now=NOW)
+    assert result["processed"] is True and result["ponds"] == 1 and result["failed_series"] == 0
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    assert [p["code"] for b in index["bases"] for p in b["ponds"]] == ["ta-01"]
+    # 本机库里这口塘没有读数：出空读数而不是报错
+    readings = index["bases"][0]["ponds"][0]["readings"]
+    assert len(readings) == 2 and all(r["value"] is None and r["observed_at"] is None for r in readings)
+    pond = json.loads((out / "pond-ta-01.json").read_text(encoding="utf-8"))
+    assert pond["series"] == {"24h": [], "7d": [], "30d": []}
+    text = (out / "index.json").read_text(encoding="utf-8")
+    for secret in (world.unit_u1, world.unit_u2, world.unit_u3, world.unit_u4, "tb-01", "现场"):
+        assert str(secret) not in text
+    assert sorted(p.name for p in out.iterdir()) == ["index.json", "pond-ta-01.json"]
+
+
+def test_export_once_for_company_without_task_identity(database, world, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    result = market_export.export_once(service(database, tmp_path), str(world.company_c), out, now=NOW)
+    assert result == {"processed": False, "state": "SCOPE_UNAVAILABLE"}
+    assert list(out.iterdir()) == []

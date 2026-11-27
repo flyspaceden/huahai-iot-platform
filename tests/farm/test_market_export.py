@@ -133,3 +133,100 @@ def test_previous_file_handling(tmp_path):
     (tmp_path / "notes.txt").write_text("x")
     assert market_export.remove_unlisted(tmp_path, {"yx-00"}) == ["pond-yx-07.json"]
     assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.txt", "pond-yx-00.json"]
+
+
+# ---------------------------------------------------------------- 取数与一轮导出（假 service，不连库）
+
+def test_reading_series_full_then_incremental(monkeypatch):
+    calls = []
+
+    def fake_chunk(tx, unit_id, reading, since_ms, until_ms, buckets):
+        calls.append((since_ms, until_ms, buckets))
+        at = datetime.fromtimestamp((until_ms - 1000) / 1000, UTC).isoformat()
+        original = {"value_text": "6.5", "quality": "GOOD", "source_type": "DEVICE"}
+        return [{"observed_at": at, "original": original}]
+
+    monkeypatch.setattr(market_export, "read_chunk", fake_chunk)
+
+    def run(fn):
+        return fn(None)
+
+    reading = REGISTRY["bases"][0]["ponds"][0]["readings"][0]
+    full = market_export.reading_series(run, "U1", reading, [], "7d", NOW_MS, True)
+    assert len(calls) == 7 and all(c[2] == 24 for c in calls) and len(full) == 7
+    calls.clear()
+    again = market_export.reading_series(run, "U1", reading, full, "7d", NOW_MS, False)
+    assert calls == [] and again == full  # 没有新的整段，不查
+    later = market_export.reading_series(run, "U1", reading, full, "7d", NOW_MS + 3_600_000, False)
+    assert len(calls) == 1 and calls[0][2] == 1 and len(later) == 8  # 只补新出现的那一段
+    assert later[0][0] >= market_export.window("7d", NOW_MS + 3_600_000)[0]
+
+
+class FakeService:
+    def __init__(self, registry):
+        self.registry = registry
+        self.registry_error = None
+
+    def run(self, actor, org, fn):
+        return fn(self)
+
+    def one(self, sql, params=()):
+        if "market_public_registry" in sql:
+            if self.registry_error:
+                raise self.registry_error
+            return {"registry": self.registry}
+        if "overview_iot" in sql:
+            return {"facts": {"readings": [row()], "alerts": [{"title": "预警"}]}}
+        raise AssertionError(sql)
+
+
+def good_chunk(tx, unit_id, reading, since_ms, until_ms, buckets):
+    at = datetime.fromtimestamp((until_ms - 1000) / 1000, UTC).isoformat()
+    original = {"value_text": "6.5", "quality": "SUSPECT", "source_type": "DEVICE"}
+    return [{"observed_at": at, "unit": reading["unit"], "original": original}]
+
+
+def pond_series(path, key):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {r: [s["points"] for s in data["series"][r] if s["key"] == key] for r in market_export.RANGES}
+
+
+def test_export_company_keeps_previous_series_when_a_query_fails(tmp_path, monkeypatch):
+    service = FakeService(REGISTRY)
+    actor = {"user_id": "A", "_independent_runtime_task": True}
+    monkeypatch.setattr(market_export, "read_chunk", good_chunk)
+    first = market_export.export_company(service, actor, "C", tmp_path, now=NOW)
+    assert first["processed"] and first["ponds"] == 1 and first["failed_series"] == 0
+    pond = tmp_path / "pond-yx-00.json"
+    before = pond_series(pond, "r1")
+    assert all(len(points) == 1 and points[0] for points in before.values())
+
+    def failing_chunk(tx, unit_id, reading, since_ms, until_ms, buckets):
+        if reading["key"] == "r1":
+            raise RuntimeError("查询失败")
+        return good_chunk(tx, unit_id, reading, since_ms, until_ms, buckets)
+
+    monkeypatch.setattr(market_export, "read_chunk", failing_chunk)
+    later = NOW + timedelta(minutes=5)
+    second = market_export.export_company(service, actor, "C", tmp_path, now=later)
+    assert second["failed_series"] == 1 and pond_series(pond, "r1") == before
+    index = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
+    assert index["generated_at"] == market_export.iso_utc(later)
+    assert "alerts" not in (tmp_path / "index.json").read_text(encoding="utf-8")
+
+    service.registry = {"company_name": "华海公司", "bases": []}
+    third = market_export.export_company(service, actor, "C", tmp_path, now=later)
+    assert third["removed"] == ["pond-yx-00.json"] and not pond.exists()
+    assert json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))["bases"] == []
+
+
+def test_export_company_registry_failure_leaves_files_untouched(tmp_path, monkeypatch):
+    service = FakeService(REGISTRY)
+    actor = {"user_id": "A", "_independent_runtime_task": True}
+    monkeypatch.setattr(market_export, "read_chunk", good_chunk)
+    market_export.export_company(service, actor, "C", tmp_path, now=NOW)
+    files = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    service.registry_error = RuntimeError("登记读不到")
+    with pytest.raises(RuntimeError):
+        market_export.export_company(service, actor, "C", tmp_path, now=NOW + timedelta(minutes=5))
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == files

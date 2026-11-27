@@ -260,8 +260,12 @@ def build_pond(code: str, series: dict[str, list[dict]], now: datetime) -> dict:
     }
 
 
+def _encode(payload: dict) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
 def write_json(directory: Path, name: str, payload: dict) -> None:
-    data = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    data = _encode(payload)
     descriptor, temporary = tempfile.mkstemp(dir=directory, prefix="." + name + ".", suffix=".tmp")
     try:
         with os.fdopen(descriptor, "wb") as handle:
@@ -306,3 +310,131 @@ def remove_unlisted(directory: Path, codes: set[str]) -> list[str]:
             path.unlink()
             removed.append(path.name)
     return removed
+
+
+# ---------------------------------------------------------------- 取数与一轮导出
+
+OVERVIEW_METRIC_LIMIT = 12  # farm.overview_iot 一次最多 12 个指标
+
+
+def read_registry(tx) -> dict:
+    return tx.one("SELECT farm.market_public_registry() AS registry")["registry"]
+
+
+def read_latest(tx, unit_ids: list[str], metric_codes: list[int]) -> list[dict]:
+    units = sorted({str(unit) for unit in unit_ids})
+    metrics = sorted({int(code) for code in metric_codes})
+    if not units or not metrics:
+        return []
+    readings = []
+    for start in range(0, len(metrics), OVERVIEW_METRIC_LIMIT):
+        facts = tx.one(
+            "SELECT farm.overview_iot(%s::uuid[], '{}'::uuid[], %s::int[]) AS facts",
+            (units, metrics[start:start + OVERVIEW_METRIC_LIMIT]),
+        )["facts"]
+        readings.extend((facts or {}).get("readings") or [])
+    return readings
+
+
+def read_chunk(tx, unit_id, reading: dict, since_ms: int, until_ms: int, buckets: int) -> list[dict]:
+    rows = tx.one(
+        "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,false,%s,%s,%s) AS rows",
+        (unit_id, reading["metric_code"], since_ms, until_ms, reading["gateway_id"], reading["channel_id"],
+         buckets),
+    )["rows"]
+    return rows if isinstance(rows, list) else []
+
+
+def reading_series(run, unit_id, reading: dict, previous: list, range_id: str, now_ms: int,
+                   full: bool) -> list[list]:
+    since, until = window(range_id, now_ms)
+    bucket = RANGES[range_id][1]
+    start = since if full else resume_from(previous, since, bucket)
+    fresh: list[tuple[int, float]] = []
+    for low, high, buckets in chunks(start, until, bucket):
+        def one_chunk(tx, low=low, high=high, buckets=buckets):
+            return read_chunk(tx, unit_id, reading, low, high, buckets)
+
+        rows = run(one_chunk)  # 每一小段各用一个事务，不开长事务
+        # 系统单位与登记单位不一致（有人改了通道配置）的点不公开
+        rows = [item for item in rows or [] if item.get("unit", reading["unit"]) == reading["unit"]]
+        fresh.extend(series_points(rows, now_ms))
+    return merge_points([] if full else previous, fresh, since, until, bucket)
+
+
+def _previous_points(previous: dict | None, range_id: str, key: str) -> list:
+    if previous is None:
+        return []
+    for item in previous["series"].get(range_id) or []:
+        if isinstance(item, dict) and item.get("key") == key:
+            return [[at, value] for at, value in _clean(item.get("points"))]
+    return []
+
+
+def _checked_size(payload: dict, limit: int, what: str) -> dict:
+    if len(_encode(payload)) > limit:
+        raise ValueError(f"{what}超过公开数据约定的大小上限，本轮不导出")
+    return payload
+
+
+def export_company(service, actor: dict, company_id: str, output_dir: Path, *, now: datetime | None = None,
+                   company_name: str | None = None) -> dict:
+    now = now or datetime.now(UTC)
+    now_ms = to_ms(now)
+    output_dir = Path(output_dir)
+
+    def run(operation):
+        return service.run(actor, company_id, operation)
+
+    def first(tx):
+        registry = read_registry(tx)
+        ponds = [pond for base in registry.get("bases") or [] for pond in base.get("ponds") or []]
+        metrics = [reading["metric_code"] for pond in ponds for reading in pond.get("readings") or []]
+        return {"registry": registry, "latest": read_latest(tx, [pond["unit_id"] for pond in ponds], metrics)}
+
+    facts = run(first)
+    registry = facts["registry"]
+    index = build_index(registry, facts["latest"], now, company_name)
+    _checked_size(index, INDEX_LIMIT, "index.json")
+    write_json(output_dir, "index.json", index)
+
+    codes, readings_count, failed = set(), 0, 0
+    for base in registry.get("bases") or []:
+        for pond in base.get("ponds") or []:
+            code = pond["code"]
+            codes.add(code)
+            previous = load_previous(output_dir, code)
+            full = needs_full_rebuild(previous, now)
+            series: dict[str, list[dict]] = {range_id: [] for range_id in RANGES}
+            for reading in pond.get("readings") or []:
+                readings_count += 1
+                old = {range_id: _previous_points(previous, range_id, reading["key"]) for range_id in RANGES}
+                try:
+                    points = {
+                        range_id: reading_series(
+                            run, pond["unit_id"], reading, old[range_id], range_id, now_ms, full)
+                        for range_id in RANGES
+                    }
+                except Exception:
+                    failed += 1
+                    log.warning("塘 %s 读数 %s 的曲线本轮查询失败，沿用上一份", code, reading["key"])
+                    points = old
+                for range_id in RANGES:
+                    if points[range_id]:
+                        series[range_id].append({"key": reading["key"], "points": points[range_id]})
+            payload = _checked_size(build_pond(code, series, now), POND_LIMIT, "塘曲线文件")
+            write_json(output_dir, f"pond-{code}.json", payload)
+    removed = remove_unlisted(output_dir, codes)
+    return {"processed": True, "ponds": len(codes), "readings": readings_count, "failed_series": failed,
+            "removed": removed}
+
+
+def export_once(service, company_id: str, output_dir: Path, *, now: datetime | None = None,
+                company_name: str | None = None) -> dict:
+    from . import task_scopes
+
+    def operation(actor, company, station):
+        task_actor = {"user_id": actor, "_independent_runtime_task": True}
+        return export_company(service, task_actor, company, output_dir, now=now, company_name=company_name)
+
+    return task_scopes.execute(service, {"organization_id": company_id, "station_id": None}, operation)
