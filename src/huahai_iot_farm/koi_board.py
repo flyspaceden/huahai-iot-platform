@@ -59,6 +59,14 @@ NOTICE_TEXTS = {
     "chlorine": "检出余氯，请立即除氯。",
 }
 LOW_TEMP_TEXT = "低温期，少喂或停喂。"
+# 探头来源切换：同一路探头的时间范围里既有“显式测点绑定”又有“采集登记”的读数时，读数函数报
+# SCREEN_SOURCE_IDENTITY_REQUIRED（两种来源的身份不同，不能拼成一条曲线）。这时曲线取不到，给出提示；
+# 锦鲤公司的盒子与探头一律走采集登记接入（见 docs/DEPLOYMENT.md 10.22），正常不会遇到。
+SOURCE_SWITCHING = "SCREEN_SOURCE_IDENTITY_REQUIRED"
+SOURCE_SWITCHING_NOTICE = {
+    "key": "source_switching", "level": "INFO", "text": "探头来源切换中，部分曲线暂不可用"
+}
+SOURCE_SWITCHING_SERIES_TEXT = "探头来源切换中，这段时间的曲线暂不可用"
 PROBE_CODES = [item.metric_code for item in INDICATORS.values() if item.metric_code is not None]
 # farm.overview_iot 一次最多查 12 个指标码；超过会让整次查询失败、看板全部探头格子变成“未接入”
 OVERVIEW_IOT_MAX_CODES = 12
@@ -212,15 +220,41 @@ def counts(items: list[dict]) -> tuple[int, int]:
 
 # ---------------------------------------------------------------- 取数
 
-def _guarded(tx, label, query):
-    """读数函数出错只当没有数据（与提醒设置一致）；串行化冲突 / 死锁照常抛出给外层重试。"""
+def _reason(error) -> str | None:
+    """读数函数抛出的 HUAI_REASON:XXX → XXX（不是这种报错为 None）。"""
+    message = getattr(getattr(error, "diag", None), "message_primary", None) or ""
+    return message.removeprefix("HUAI_REASON:") if message.startswith("HUAI_REASON:") else None
+
+
+def source_switching(tx) -> bool:
+    """本事务里是否有哪一路曲线因探头来源切换（SCREEN_SOURCE_IDENTITY_REQUIRED）取不到。"""
+    return bool(getattr(tx, "_koi_source_switching", False))
+
+
+def clear_source_switching(tx) -> None:
+    """清掉本事务上的来源切换标记（例行任务一个事务里逐塘处理时，每口塘开始前清一次）。"""
+    tx._koi_source_switching = False
+
+
+def _guarded(tx, label, query, context=None):
+    """读数函数出错只当没有数据（与提醒设置一致）；串行化冲突 / 死锁照常抛出给外层重试。
+
+    来源切换（SCREEN_SOURCE_IDENTITY_REQUIRED）另记原因与 context（塘、指标、时间范围），
+    并在本事务上做标记，供看板 / 指标详情给出提示；其他错误行为不变。
+    """
     try:
         with tx.connection.transaction():
             return query()
     except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
         raise
     except psycopg.Error as error:
-        log.warning("koi board: %s query failed (%s)", label, type(error).__name__)
+        reason = _reason(error)
+        if reason == SOURCE_SWITCHING:
+            tx._koi_source_switching = True
+            log.warning("koi board: %s query failed reason_code=%s %s", label, reason,
+                        " ".join(f"{k}={v}" for k, v in (context or {}).items()))
+        else:
+            log.warning("koi board: %s query failed (%s)", label, type(error).__name__)
         return None
 
 
@@ -311,6 +345,7 @@ def _telemetry_rows(tx, unit_id, code, since_ms, until_ms, gateway_id, channel_i
             "SELECT farm.koi_unit_telemetry(%s,%s,%s,%s,%s,%s,%s) AS rows",
             (unit_id, code, since_ms, until_ms, str(gateway_id), channel_id, buckets),
         )["rows"],
+        {"unit_id": unit_id, "metric_code": code, "since_ms": since_ms, "until_ms": until_ms},
     )
 
 
@@ -413,7 +448,7 @@ def board(tx, unit_id, now=None):
         "unit": {"unit_id": unit["unit_id"], "name": unit["name"]},
         "ranges_version": RANGES_VERSION,
         "summary": summary_for(tx, unit_id, now),
-        "notices": build_notices(items),
+        "notices": build_notices(items) + ([dict(SOURCE_SWITCHING_NOTICE)] if source_switching(tx) else []),
         "groups": [
             {"key": key, "title": title, "items": [i for i in items if i["group"] == key]}
             for key, title in GROUP_TITLES.items()

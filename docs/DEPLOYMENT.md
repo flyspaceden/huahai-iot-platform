@@ -1877,6 +1877,12 @@ SELECT farm.koi_unit_telemetry('<池ID>',41206,<since_ms>,<until_ms>,'<盒子ID>
 ROLLBACK;
 ```
 
+- **锦鲤盒子与探头一律走采集登记接入**（`collection_service` 部署 + 登记探头；计划文档 R12，用户定 2026-11-27）。
+  **不要先做显式测点绑定再补登记**：同一路探头在切换时间点前后既有“显式绑定”又有“采集登记”的读数，来源身份不同，
+  读数函数报 `SCREEN_SOURCE_IDENTITY_REQUIRED`，跨这个时间点的曲线（最长 30 天范围内）为空。此时指标详情返回
+  `series_notice`“探头来源切换中，这段时间的曲线暂不可用”，看板 notices 追加 `{key:"source_switching", level:"INFO",
+  text:"探头来源切换中，部分曲线暂不可用"}`，每日摘要按数据不足处理；日志关键字 `reason_code=SCREEN_SOURCE_IDENTITY_REQUIRED`
+  （带塘、指标、时间范围）。
 - 函数内 `SET work_mem = 32MB`（只在这个函数里生效）：30 天一路约 9 万行在内存里分组，不再写临时盘
   （本机实测 16MB / 32MB / 64MB 都不写临时盘，4MB 时写约 47MB 临时文件；取 32MB 留余量）。
   单次调用（30 天、一路）实测内存峰值约 30–40MB（物化的原始行约 10–15MB、最大的排序 11MB、其余节点不到 7MB）；

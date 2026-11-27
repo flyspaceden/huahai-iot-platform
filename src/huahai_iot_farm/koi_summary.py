@@ -410,10 +410,18 @@ def run_once(tx, provider, now, *, exclude=frozenset(), handled=None) -> int:
         if handled is not None:
             handled.append(unit_id)
         probe = latest.get(unit_id, {})
+        koi_board.clear_source_switching(tx)
         try:
             stats, coverage, day_series = _day_stats(tx, unit_id, probe, now)
         except SeriesReadFailed:
-            log.warning("koi summary: series read failed, retry later")
+            if koi_board.source_switching(tx):
+                # 探头来源切换：按数据不足处理（本轮不写，等之后的轮次），只多记原因
+                log.warning(
+                    "koi summary: series unavailable reason_code=%s unit_id=%s, treated as insufficient data",
+                    koi_board.SOURCE_SWITCHING, unit_id,
+                )
+            else:
+                log.warning("koi summary: series read failed, retry later")
             continue
         if coverage < MIN_COVERAGE_HOURS:
             continue  # 数据不足：不写，等数据够了的轮次再生成

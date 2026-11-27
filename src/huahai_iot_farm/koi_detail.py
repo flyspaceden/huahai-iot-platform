@@ -305,6 +305,8 @@ def detail(tx, unit_id, key, range_key="1d", now=None):
         "series": _points_out(_range_series(tx, unit_id, key, probe, since, now, days, buckets, recent)),
         "manual_points": [{"t": _iso(p["measured_at"]), "v": p["value"]} for p in manual],
         "day_stats": _day_stats(tx, unit_id, key, probe, now, recent),
+        # 放在曲线与当天分析之后取（dict 按书写顺序求值）：本次请求任一路因探头来源切换取不到时给提示
+        "series_notice": koi_board.SOURCE_SWITCHING_SERIES_TEXT if koi_board.source_switching(tx) else None,
         "related": [i for i in items if i["group"] == CORE and i["key"] != key],
         "texts": {k: TEXTS[key][k] for k in ("intro", "effect", "action")},
         "alert_target": _alert_target(current),
