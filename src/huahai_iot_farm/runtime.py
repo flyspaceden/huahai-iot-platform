@@ -422,6 +422,15 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "AND attname IN('appid','subscribed','checked_at') AND NOT attisdropped)=3,false)"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_ALERT_REPORT_TRIGGER_CONTRACT_REQUIRED")
+        # 迁移 next/046：锦鲤鱼的视频（照片表加 media_kind 等四列）。新代码先于 046 上线时，
+        # 所有公司的媒体访问都会 500，所以缺列直接拒绝启动。
+        if connection.execute(
+            "SELECT coalesce((SELECT count(*) FROM pg_attribute "
+            "WHERE attrelid=to_regclass('farm.koi_fish_photos') "
+            "AND attname IN('media_kind','duration_s','cover_asset_id','files_purged_at') "
+            "AND NOT attisdropped)=4,false)"
+        ).fetchone()[0] is not True:
+            raise RuntimeError("FARM_KOI_FISH_VIDEO_CONTRACT_REQUIRED")
         if acceptance == "true" and connection.execute(
             "SELECT coalesce(pg_has_role(current_user,to_regrole('huahai_lab_api_authority'),'MEMBER') "
             "AND NOT pg_has_role('huahai_farm_runtime',to_regrole('huahai_lab_api_authority'),'MEMBER') "

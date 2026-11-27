@@ -391,7 +391,9 @@ def purge_video_files(tx, *, storage_root, now) -> int:
 
     系统任务调用，不查功能权限；每轮最多 PURGE_BATCH 段。照片文件一律不动，media_assets 行不动。
     仍被农事记录引用（同 _asset 的查重范围）的文件跳过不删。
-    先删文件、后记 files_purged_at：事务重试或中途退出时下一轮再删一次（文件已没有也不报错），不会漏删。"""
+    先删文件、后记 files_purged_at：事务重试或中途退出时下一轮再删一次（文件已没有也不报错），不会漏删。
+    某个文件删除报错（权限、只读挂载等，不含“文件已没有”）时只跳过这一段：
+    不记 files_purged_at、记一条 warning，下一轮再试；其它段照常清，不让整批回滚。"""
     cutoff = now - PURGE_DELAY
     rows = tx.all(
         """SELECT p.photo_id,p.asset_id,p.cover_asset_id,p.thumb_asset_id FROM farm.koi_fish_photos p
@@ -402,19 +404,27 @@ def purge_video_files(tx, *, storage_root, now) -> int:
         (tx.org, cutoff, cutoff, PURGE_BATCH),
     )
     root = Path(storage_root)
+    purged = 0
     for row in rows:
-        for key in ("asset_id", "cover_asset_id", "thumb_asset_id"):
-            # 仍被农事记录引用的文件不删（照片文件一律保留），这一段照样记已清
-            if row[key] is not None and not tx.one(FARM_REFS + " LIMIT 1", _farm_ref_params(tx, row[key])):
+        try:
+            for key in ("asset_id", "cover_asset_id", "thumb_asset_id"):
+                # 仍被农事记录引用的文件不删（照片文件一律保留），这一段照样记已清
+                if row[key] is None or tx.one(FARM_REFS + " LIMIT 1", _farm_ref_params(tx, row[key])):
+                    continue
                 (root / str(row[key])).unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("锦鲤视频文件删除失败，本段下一轮重试：公司 %s 视频 %s（%s）",
+                        tx.org, row["photo_id"], type(exc).__name__)
+            continue
+        purged += 1
         tx.execute(
             """UPDATE farm.koi_fish_photos SET files_purged_at=%s
  WHERE organization_id=%s AND photo_id=%s AND files_purged_at IS NULL""",
             (now, tx.org, row["photo_id"]),
         )
-    if rows:
-        log.info("锦鲤视频文件已清理 %s 段", len(rows))
-    return len(rows)
+    if purged:
+        log.info("锦鲤视频文件已清理 %s 段", purged)
+    return purged
 
 
 def authorize_asset(tx, row, koi):

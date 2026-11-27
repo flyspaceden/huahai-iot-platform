@@ -163,3 +163,24 @@ def test_purge_keeps_file_still_used_by_farm_record(database, tmp_path, koi_clie
         assert cover_file.exists() and not video_file.exists() and purged_at(data) is not None
     finally:
         replica("DELETE FROM farm.record_media_links WHERE revision_id=%s", (revision,))
+
+
+def test_purge_skips_segment_when_unlink_fails(database, tmp_path, koi_clients, env, monkeypatch, caplog):
+    """某段的文件删除报 OSError（非“文件已没有”）时只跳过这一段、记 warning；另一段照常清，不整批回滚。"""
+    admin = koi_clients.admin
+    fish_id = fish_in(admin, env)
+    stuck, ok = video_on(admin, env, fish_id, seed=1), video_on(admin, env, fish_id, seed=2)
+    at = max(voided(admin, stuck), voided(admin, ok))
+    blocked = str(stuck["asset_id"])
+    original = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.name == blocked:
+            raise PermissionError("只读")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    assert purge(database, tmp_path, at + timedelta(hours=2)) == 1
+    assert purged_at(stuck) is None and purged_at(ok) is not None
+    assert not any(p.exists() for p in files_of(tmp_path, ok))
+    assert "锦鲤视频文件删除失败" in caplog.text

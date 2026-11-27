@@ -235,7 +235,8 @@ def _purge_koi_videos(service, actor, company_id, at):
         return service.run(actor, company_id, lambda tx: koi_fish_photos.purge_video_files(
             tx, storage_root=root, now=at))
     except Exception:
-        logging.getLogger(__name__).error("锦鲤视频文件清理失败，下一轮重试")
+        logging.getLogger(__name__).error(
+            "锦鲤视频文件清理失败，下一轮重试：公司 %s", company_id, exc_info=True)
         return 0
 
 

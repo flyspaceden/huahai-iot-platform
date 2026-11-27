@@ -42,6 +42,7 @@ def runtime(tmp_path, monkeypatch):
     scene = SimpleNamespace(identity=IDENTITY, tables=True, functions=True, permissions=True, preflight=True,
                             acceptance_authority=True, receipt_contract=True,
                             missing_tables=set(), cycle_lifecycle=True, alert_report_trigger=True,
+                            koi_fish_video=True,
                             queries=[], connections=[], rpc=[], dsn=dsn_path, password=password_path,
                             storage=storage)
 
@@ -63,6 +64,8 @@ def runtime(tmp_path, monkeypatch):
                 value = (scene.receipt_contract,)
             elif "lab_preflight_counter" in sql:
                 value = (scene.preflight,)
+            elif "koi_fish_photos" in sql and "media_kind" in sql:
+                value = (scene.koi_fish_video,)
             elif "quality_report_alert_update" in sql:
                 value = (scene.alert_report_trigger,)
             elif "FROM pg_trigger" in sql and "farm.cycle_lifecycle_events" in sql:
@@ -168,7 +171,7 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
         "password": "fixture-password", "autocommit": False, "connect_timeout": 3
     }
     assert runtime.queries[0][0] == "SET TRANSACTION READ ONLY"
-    assert len(runtime.queries) == 9 and len(runtime.rpc) == 1
+    assert len(runtime.queries) == 10 and len(runtime.rpc) == 1
     tables, functions = runtime.queries[2][1][0], runtime.queries[3][1][0]
     assert {"farm.alert_rule_imports", "farm.alert_rule_import_segments",
             "farm.alert_rule_import_candidates", "farm.alert_rule_import_candidate_versions",
@@ -212,7 +215,7 @@ def test_worker_service_uses_same_guards_without_admin_login_material(runtime):
     assert farm.repository.connect_factory is farm.iot_reader.connect_factory
     assert farm.local_test_mode is False
     assert runtime.rpc == []
-    assert len(runtime.queries) == 9
+    assert len(runtime.queries) == 10
 
 
 def test_lab_contract_without_unused_verifier_is_not_a_startup_dependency(runtime):
@@ -273,6 +276,17 @@ def test_missing_alert_report_trigger_rejects_startup(runtime):
     runtime.alert_report_trigger = False
     with pytest.raises(RuntimeError, match="FARM_ALERT_REPORT_TRIGGER_CONTRACT_REQUIRED"):
         build(runtime)
+    assert runtime.rpc == []
+
+
+def test_missing_046_koi_fish_video_columns_rejects_startup(runtime):
+    """新代码先于 046 上线（照片表没有 media_kind 等列）时启动即失败。"""
+    runtime.koi_fish_video = False
+    with pytest.raises(RuntimeError, match="FARM_KOI_FISH_VIDEO_CONTRACT_REQUIRED"):
+        build(runtime)
+    query = next(q for q, _ in runtime.queries if "koi_fish_photos" in q and "media_kind" in q)
+    assert all(name in query for name in ("'media_kind'", "'duration_s'", "'cover_asset_id'",
+                                          "'files_purged_at'"))
     assert runtime.rpc == []
 
 
