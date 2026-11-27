@@ -60,6 +60,23 @@ market-export() {
 
 2. 拟公开清单：每路读数重新拟公开标签（不得照抄现场填写的探头名称，不写员工姓名、设备序列号），**交给用户过目**。
 3. 用户确认后，属主按 `deploy/farm/market-public-register.sql.example` 填好占位符执行登记 SQL（一个事务）。
+
+   **长度上限**（数据契约 v1）：公司名、基地名、公开塘名 1–60 字；省 / 市 / 区县各 0–30 字；面积单位 0–10 字；公开标签 1–40 字；指标名称 1–20 字；单位 0–12 字。地址超过 120 字会被截断（不加省略号）；其余超长会让整轮导出失败，登记时就要改公开名。登记后执行自检查询（与样例文件末尾相同），应返回 0 行；有行就给 `base_name` 填不超过 60 字的公开名，公司名超长则设 `HUAI_MARKET_COMPANY_NAME`：
+
+   ```sql
+   SELECT b.base_code, p.pond_code,
+          char_length(o.name) AS 公司名字数, char_length(coalesce(b.base_name, s.name)) AS 基地名字数,
+          char_length(coalesce(s.province, '')) AS 省字数, char_length(coalesce(s.city, '')) AS 市字数,
+          char_length(coalesce(s.district, '')) AS 区县字数, char_length(coalesce(u.area_unit, '')) AS 面积单位字数
+   FROM farm.market_public_bases b
+   JOIN iot.organizations o ON o.organization_id = b.organization_id
+   JOIN iot.stations s ON s.organization_id = b.organization_id AND s.station_id = b.station_id
+   LEFT JOIN farm.market_public_ponds p ON p.organization_id = b.organization_id AND p.station_id = b.station_id
+   LEFT JOIN farm.production_units u ON u.organization_id = p.organization_id AND u.unit_id = p.unit_id
+   WHERE char_length(o.name) > 60 OR char_length(coalesce(b.base_name, s.name)) > 60
+      OR char_length(coalesce(s.province, '')) > 30 OR char_length(coalesce(s.city, '')) > 30
+      OR char_length(coalesce(s.district, '')) > 30 OR char_length(coalesce(u.area_unit, '')) > 10;
+   ```
 4. 预览最终公开内容（导出到临时目录后打印 `index.json`，不碰输出目录），**再给用户看一遍**：`market-export --execute --print`
 
 **本期登记**：阳江永兴基地（基地代号 `yx`）的测试1塘，公开名“永兴 0 号塘”，塘代号 `yx-00`。
@@ -105,6 +122,11 @@ sudo systemctl enable --now huahai-farm-market-export.service
 - 系统里通道单位与登记单位不一致时，该项显示空读数并记一行日志，曲线里也不放这些点；核对后重新登记。
 - **更换盒子或探头后**，登记的“盒子 + 通道”不再上报，网页上该项显示“暂无读数”，需要按新通道重新登记读数。
 - 取消公开一口塘：`enabled` 改成 `false`（或删行），下一轮它的曲线文件会被删除。
+- 一口塘出错（如写文件失败）只记日志，其余塘照常；取消公开的文件删除只依赖登记结果。单段曲线查询失败只跳过那一段，同一通道在一段内有多个历史来源时对半拆开重试。
+- 导出进程在内存里记每项读数已扫到的位置（进程内水位），重启后从上一份文件续读；登记的盒子 / 通道 / 指标 / 单位一改，该项整条重读。
+- 授权：若以后重跑 `001_farm.sql` 一类的批量授权脚本，要重新执行 060 里的 `REVOKE`，并用 `SELECT has_table_privilege('huahai_farm_runtime', 'farm.market_public_ponds', 'SELECT');`（三张表各查一次）核对结果为 `f`。
+- `farm.overview_iot` 读取时如果公司的未处理预警超过 10 万条会直接报错，导致整轮导出失败（旧文件原样保留）。
+- 读数不做物理范围检查（用户定的取舍）：设备上报的错误码只要质量不是 `BAD` / `MISSING`，就会照常公开。
 - **停止公开全部数据**：`systemctl disable --now huahai-farm-market-export` 并清空 `/var/lib/huahai-market-public/v1/`。
 
 ## 8. 回退

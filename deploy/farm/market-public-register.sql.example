@@ -10,6 +10,11 @@
 --   4. 取消公开：UPDATE farm.market_public_ponds SET enabled=false WHERE pond_code='<塘代号>';（或删掉该塘的行，读数随之删除）
 --      更换盒子或探头后原登记的通道不再上报，网页显示“暂无读数”，需要按新通道重新登记读数。
 --   5. 代号规则：基地代号 ^[a-z0-9]{1,12}$；塘代号必须是“基地代号-编号”；读数代号 r1、r2…（塘内唯一）。
+--   6. 长度上限（数据契约 v1）：公司名、基地名、公开塘名 1–60 字；省 / 市 / 区县各 0–30 字；面积单位 0–10 字；
+--      公开标签 1–40 字；指标名称 1–20 字；单位 0–12 字；地址超过 120 字会被截断。
+--      登记表里的字段由约束挡住；取自系统的公司名、基地名（base_name 为空时）、省市区、面积单位超长会让整轮导出失败，
+--      所以登记后执行文件末尾的自检查询，应返回 0 行；有行就给 base_name 填一个不超过 60 字的公开名
+--      （公司名超长则在环境文件里设 HUAI_MARKET_COMPANY_NAME）。
 BEGIN;
 
 INSERT INTO farm.market_public_bases(organization_id, station_id, base_code, base_name)
@@ -24,3 +29,17 @@ VALUES ('<公司编号>', '<塘的系统编号>', 'r1', '<盒子编号>', '<通�
 -- 每一路读数一行；sort_order 决定网页上的显示顺序。
 
 COMMIT;
+
+-- 自检：取自系统的文字是否超出公开长度上限（应返回 0 行）。
+SELECT b.base_code, p.pond_code,
+       char_length(o.name) AS 公司名字数, char_length(coalesce(b.base_name, s.name)) AS 基地名字数,
+       char_length(coalesce(s.province, '')) AS 省字数, char_length(coalesce(s.city, '')) AS 市字数,
+       char_length(coalesce(s.district, '')) AS 区县字数, char_length(coalesce(u.area_unit, '')) AS 面积单位字数
+FROM farm.market_public_bases b
+JOIN iot.organizations o ON o.organization_id = b.organization_id
+JOIN iot.stations s ON s.organization_id = b.organization_id AND s.station_id = b.station_id
+LEFT JOIN farm.market_public_ponds p ON p.organization_id = b.organization_id AND p.station_id = b.station_id
+LEFT JOIN farm.production_units u ON u.organization_id = p.organization_id AND u.unit_id = p.unit_id
+WHERE char_length(o.name) > 60 OR char_length(coalesce(b.base_name, s.name)) > 60
+   OR char_length(coalesce(s.province, '')) > 30 OR char_length(coalesce(s.city, '')) > 30
+   OR char_length(coalesce(s.district, '')) > 30 OR char_length(coalesce(u.area_unit, '')) > 10;
