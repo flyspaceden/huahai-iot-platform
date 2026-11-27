@@ -29,6 +29,7 @@ import io
 import logging
 import os
 import secrets
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid5
@@ -49,6 +50,8 @@ VIDEO = "VIDEO"
 VIDEO_LIMIT = 10  # 每条鱼最多 10 段有效（未作废）视频
 KEEPING = "KEEPING"
 OTHER_POOL = "其他鱼池"
+PURGE_DELAY = timedelta(hours=1)  # 作废 / 删鱼一小时后才删视频文件
+PURGE_BATCH = 200  # 每轮最多清 200 段
 
 
 def thumb_asset_id_for(asset_id) -> UUID:
@@ -371,6 +374,38 @@ def visible_unit_names(tx, unit_ids) -> dict[str, str]:
             [tx.org, sorted(unit_ids), *params],
         )
     }
+
+
+# ---------------------------------------------------------------- 清视频文件（koi-routine）
+
+
+def purge_video_files(tx, *, storage_root, now) -> int:
+    """删掉本公司作废满一小时、或所在的鱼删除满一小时的视频文件（视频、封面、封面小图），返回本轮清了几段。
+
+    系统任务调用，不查功能权限；每轮最多 PURGE_BATCH 段。照片文件一律不动，media_assets 行不动。
+    先删文件、后记 files_purged_at：事务重试或中途退出时下一轮再删一次（文件已没有也不报错），不会漏删。"""
+    cutoff = now - PURGE_DELAY
+    rows = tx.all(
+        """SELECT p.photo_id,p.asset_id,p.cover_asset_id,p.thumb_asset_id FROM farm.koi_fish_photos p
+ JOIN farm.koi_fish f ON f.organization_id=p.organization_id AND f.fish_id=p.fish_id
+ WHERE p.organization_id=%s AND p.media_kind='VIDEO' AND p.files_purged_at IS NULL
+   AND (p.voided_at<=%s OR f.deleted_at<=%s)
+ ORDER BY p.photo_id LIMIT %s""",
+        (tx.org, cutoff, cutoff, PURGE_BATCH),
+    )
+    root = Path(storage_root)
+    for row in rows:
+        for key in ("asset_id", "cover_asset_id", "thumb_asset_id"):
+            if row[key] is not None:
+                (root / str(row[key])).unlink(missing_ok=True)
+        tx.execute(
+            """UPDATE farm.koi_fish_photos SET files_purged_at=%s
+ WHERE organization_id=%s AND photo_id=%s AND files_purged_at IS NULL""",
+            (now, tx.org, row["photo_id"]),
+        )
+    if rows:
+        log.info("锦鲤视频文件已清理 %s 段", len(rows))
+    return len(rows)
 
 
 def authorize_asset(tx, row, koi):
