@@ -1975,23 +1975,41 @@ SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_fish_photos', 'UPDAT
 **`/data` 下的新目录必须在每个用到它的服务 drop-in 里加 `ReadWritePaths=`，不加就写不进去**（API、各 worker、`koi-routine`）。
 另外后端启动时检查这个目录：必须是绝对路径、真实目录（不能是软链接，路径上也不能经过软链接）、属主是服务用户、权限 0700，否则启动失败。
 
-0. 找全 env 文件和用它们的服务（只读）。按**完整旧值**在整个 `/etc` 下找（有的服务的 env 不在 `/etc/huahai-iot-admin/`，
-   例如资料来源服务的凭据在 `/etc/huahai-farm-source/`）：
+0. 找全 env 文件和用它们的服务（只读；下面是 2026-11-27 线上只读核对的结果，执行当天在服务器上按本步重新核一次，结果可能已变）。
+   按**完整旧值**（行尾锚定、排除 `.bak`）在整个 `/etc` 下找：
 
 ```bash
-sudo grep -rl '^HUAI_FARM_PRIVATE_STORAGE_ROOT=/var/lib/huahai-iot-admin/farm-media' /etc
+sudo grep -rl --exclude='*.bak' '^HUAI_FARM_PRIVATE_STORAGE_ROOT=/var/lib/huahai-iot-admin/farm-media$' /etc
 ```
 
-   **必须正好 3 个文件；不是 3 个就停下来问用户**，不要继续。再查每个文件被哪些服务加载（逐个文件替换 `<env文件>`）：
+   **必须正好 3 个文件；不是 3 个就停下来问用户**，不要继续。2026-11-27 线上是：
+   `/etc/huahai-iot-admin/farm-lab-source.env`、`/etc/huahai-iot-admin/farm-api.env`、`/etc/huahai-iot-admin/farm-common.env`。
+   再查每个文件被哪些 unit 文件 / drop-in 引用（逐个文件替换 `<env文件>`，列出的是 unit 文件和 drop-in 的路径，按文件名对应到服务）：
 
 ```bash
-systemctl show -p Id -p EnvironmentFiles 'huahai-*' | grep -B1 '<env文件>'
+sudo grep -rlF '<env文件>' /etc/systemd/system
 ```
 
-   把每个文件 → 服务的对应关系记下来（例如 `farm-common.env` 被 `koi-routine` 及各 worker 加载、`farm-api.env` 被 API 的 drop-in 加载）。
-   **记下的所有服务**都要在第 1 步停掉、在第 4 步加 `ReadWritePaths=`，漏一个就会在该服务里写不进 / 删不掉文件。
-1. 停第 0 步记下的所有服务（API 与各 worker，含 `koi-routine`）：`sudo systemctl stop huahai-iot-admin 'huahai-farm-*'`
-   （glob 要加引号；以第 0 步的清单为准，停完 `systemctl list-units 'huahai-*'` 核对都已 inactive）。
+   2026-11-27 线上的对应关系：
+
+   | env 文件 | 引用它的服务 |
+   |---|---|
+   | `farm-lab-source.env` | `huahai-farm-source.service` |
+   | `farm-api.env` | `huahai-iot-admin.service`（drop-in `huahai-iot-admin.service.d/91-farm-feature-20261107.conf`）、`huahai-farm-net1-check.service` |
+   | `farm-common.env` | `huahai-farm-koi-routine.service`、`huahai-farm-weather.service` 与 `huahai-farm-weather@.service`、`huahai-farm-lab-documents.service` 与 `huahai-farm-lab-documents@.service`、`huahai-farm-quality-reports.service` 与 `huahai-farm-quality-reports@.service`、`huahai-farm-evaluate.service`、`huahai-farm-pond-map.service`、`huahai-farm-notifications.service` |
+
+   **表里所有服务**都要在第 1 步停掉、在第 4 步加 `ReadWritePaths=`，漏一个就会在该服务里写不进 / 删不掉文件。
+   模板服务（`@.service`）要另外记下**正在运行的实例**（停、启要逐个实例做；drop-in 放在 `<名字>@.service.d/`，对所有实例生效）：
+
+```bash
+systemctl list-units --plain --no-legend --state=active \
+  'huahai-farm-weather@*' 'huahai-farm-lab-documents@*' 'huahai-farm-quality-reports@*'
+```
+
+   把“表里的非模板服务 + 上面列出的运行中实例”记成一份清单，下文叫“第 0 步清单”。
+   **不要用 `huahai-*` 之类的通配去停 / 查**：它还会匹配 `huahai-iot`、`huahai-tcp-pilot` 等与本次无关、不能停的服务。
+1. 按第 0 步清单逐个停（不用通配）：`sudo systemctl stop <第 0 步清单>`；
+   停完 `systemctl is-active <第 0 步清单>`，每一个都必须是 `inactive`（或 `failed`），有 `active` 就不要往下走。
 2. 建目录并复制：
 
 ```bash
@@ -2008,22 +2026,25 @@ sudo stat -c '%U %a' /data/huahai-iot-admin/farm-media     # 期望 huahai-iot-a
 ```
 
 3. 改 env：第 0 步找到的 3 个文件里把这一行改成 `HUAI_FARM_PRIVATE_STORAGE_ROOT=/data/huahai-iot-admin/farm-media`（改前各留一份 `.bak`）。
-4. 第 0 步记下的每个服务加 drop-in（API 是现有的 `huahai-iot-admin.service.d/` 农事 drop-in，worker 和 `koi-routine` 各自 `<服务名>.service.d/`），
-   例如 `sudo systemctl edit huahai-farm-koi-routine` 写入：
+4. 第 0 步表里的每个服务加 drop-in（API 加在现有的 `huahai-iot-admin.service.d/91-farm-feature-20261107.conf` 里或另建一个 drop-in；
+   其余各自 `<服务名>.service.d/`，模板服务是 `<名字>@.service.d/`），
+   例如 `sudo systemctl edit huahai-farm-koi-routine`、`sudo systemctl edit huahai-farm-weather@.service` 写入：
 
 ```ini
 [Service]
 ReadWritePaths=/data/huahai-iot-admin/farm-media
 ```
 
-5. `sudo systemctl daemon-reload`，启动 API 与各 worker，`systemctl status` 都是 active、日志里没有 `Farm private storage must be …`。
+5. `sudo systemctl daemon-reload`，**只启动第 1 步停掉的那些**（第 0 步清单，含运行中的模板实例）：`sudo systemctl start <第 0 步清单>`；
+   `systemctl is-active <第 0 步清单>` 都是 `active`（一次性 / 定时触发的服务以它平时的状态为准），日志里没有 `Farm private storage must be …`。
+   核对 drop-in 生效：`systemctl show -p ReadWritePaths <服务名>` 含 `/data/huahai-iot-admin/farm-media`。
 6. 冒烟：小程序或后台**下载一张旧照片**（迁移前就有的）能打开；再上传一张新照片，确认新文件落在 `/data/huahai-iot-admin/farm-media`。
    平台后台“系统健康”页的“磁盘”一项应显示 `/data` 所在磁盘的用量。
 7. 旧目录 `/var/lib/huahai-iot-admin/farm-media` **保留 7 天**，期间没有问题再删（删除前再和用户确认）。
 
 回退（迁移后 7 天内，旧目录还在）：
 
-1. **先停**第 0 步记下的所有服务（停之前拷，拷完到停之间的新上传会丢）。
+1. **先停**第 0 步清单里的服务（逐个、不用通配；停之前拷，拷完到停之间的新上传会丢），`systemctl is-active <第 0 步清单>` 都不是 `active`。
 2. 服务停稳后，把 `/data` 拷回旧目录，**带 `--delete`**：迁移后新上传的文件只在 `/data` 里要补回；
    `/data` 里已被 `koi-routine` 清掉的视频文件也要在旧目录删掉（这些行已记 `files_purged_at`，之后不会再清，不删就永远留着）：
 
@@ -2034,9 +2055,9 @@ sudo rsync -aHAXn --delete --checksum -i /data/huahai-iot-admin/farm-media/ /var
 
 3. 3 个 env 文件改回 `HUAI_FARM_PRIVATE_STORAGE_ROOT=/var/lib/huahai-iot-admin/farm-media`（或用第 3 步留的 `.bak`）。
 4. 只删第 4 步加的 `ReadWritePaths=/data/huahai-iot-admin/farm-media` 这一行，**不要删整个 drop-in**
-   （API 的 `huahai-iot-admin-farm.conf` 里还有 `EnvironmentFile=/etc/huahai-iot-admin/farm-api.env`；
+   （API 的 `huahai-iot-admin.service.d/91-farm-feature-20261107.conf`，即样例 `huahai-iot-admin-farm.conf`，里还有 `EnvironmentFile=/etc/huahai-iot-admin/farm-api.env`；
    用 `systemctl edit` 新建、只含这一行的 drop-in 可以整个删）。
-5. `sudo systemctl daemon-reload` → 启动 → 下载一张照片冒烟。
+5. `sudo systemctl daemon-reload` → 只启动第 0 步清单里的服务（`sudo systemctl start <第 0 步清单>`）→ 下载一张照片冒烟。
 
 ### 10.23.3 回退 046
 
