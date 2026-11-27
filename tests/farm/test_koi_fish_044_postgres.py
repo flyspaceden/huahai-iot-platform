@@ -43,7 +43,13 @@ def test_tables_have_forced_rls_and_narrow_grants():
             assert row["can_select"] and row["can_insert"], table
             assert not row["can_update_table"] and not row["can_delete"], table
         assert _update_columns(c, "koi_fish_events") == set()
-        assert _update_columns(c, "koi_fish_photos") == {"length_cm", "voided_at", "voided_by"}
+        # 046 执行后多一列按列 UPDATE（files_purged_at，视频清文件用）
+        after_046 = c.execute(
+            "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='farm.koi_fish_photos'::regclass "
+            "AND attname='files_purged_at' AND NOT attisdropped) AS v"
+        ).fetchone()["v"]
+        expected = {"length_cm", "voided_at", "voided_by"} | ({"files_purged_at"} if after_046 else set())
+        assert _update_columns(c, "koi_fish_photos") == expected
         assert _update_columns(c, "koi_fish_shows") == {"voided_at", "voided_by"}
         assert _update_columns(c, "koi_fish") == {
             "code", "variety", "birth_year", "sex", "origin", "breeder", "note", "unit_id",
