@@ -137,3 +137,13 @@ sudo rm /etc/nginx/conf.d/huahai-market-live.conf && sudo nginx -t && sudo syste
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot \
   -f sql/baseline/next/rollback/060_market_public_export_down.sql   # 登记内容随之删除，需要时先导出
 ```
+
+## 9. 2026-11-28 实际上线记录
+
+- 线上其他服务仍跑锦鲤 e6e5505 的 release；本服务单独用 release `/opt/huahai-iot-releases/farm-20261128-market/platform`（= e6e5505 + 本分支，`RELEASE-SHA.txt` 记录提交），venv 沿用 `/opt/huahai-iot-releases/farm-20261107/.venv`，`PYTHONPATH` 写在 `/data/import/farm-20261107/market-20261128/api.env`（与其他 release 同模式）。安装包原件同目录 `release-slim.tgz`。
+- 单元文件由第 5 节样例改三处后安装：`WorkingDirectory` 改为上面的 release 目录、追加 `EnvironmentFile=…/market-20261128/api.env`、`ExecStart` 的 python 改为上面的 venv。
+- 迁移 060 已在生产执行；`huahai_farm_runtime` 对三张表无权限、对 `farm.market_public_registry()` 和 `farm.koi_unit_telemetry(…)` 有 EXECUTE（均已核对）。
+- 登记：华海农科（平台）公司 `00000000-…-0001`，基地代号 `yx`（公开名“阳江永兴基地”），测试1塘 → `yx-00`“永兴 0 号塘”，公开 6 路水质：水温 ℃、溶解氧 mg/L、pH 值（单位留空，系统单位“—”）、盐度 ppm、电导率 μS/cm、溶解性总固体 ppm。土壤 / 气象通道不公开。环境文件设 `HUAI_MARKET_COMPANY_NAME=华海农科`。
+- 内网只读站点走 18081 + `Host: market-live.internal`（安全组未放行 18082）；装后 `nginx -T` 确认原中继 server 块排在前面，并用不带 Host 的请求比对后台 API 转发响应与装前一致。
+- 手动运行导出（登记 / 预览）：`sudo runuser -u huahai-iot-admin -- /usr/local/sbin/huahai-market-export-run --candidates <塘编号>` 或 `--execute --print`。
+- 曲线改走 045 的 `farm.koi_unit_telemetry`：生产实测原函数读一天一路 26 秒，新函数 0.5 秒，结果逐字节相同。
