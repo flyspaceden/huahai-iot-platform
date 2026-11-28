@@ -35,7 +35,9 @@ def _in_window(value, window) -> bool:
     return (low is None or value >= low) and (high is None or value <= high)
 
 
-def evaluate(items: list[dict], rules: list[dict], names: dict[str, str], version: str, now: datetime) -> dict:
+def evaluate(
+    items: list[dict], rules: list[dict], names: dict[str, str], version: str, now: datetime
+) -> dict:
     by_key = {item["key"]: item for item in items}
     temp = by_key.get("temp")
     result = {"version": version, "watch": [], "season": [], "temp_text": None, "note": NOTE}
@@ -77,7 +79,8 @@ def for_items(items: list[dict], now: datetime) -> dict | None:
         from huahai_iot_admin import koi_disease_guide
 
         catalog = koi_disease_guide.catalog()
-        return evaluate(items, catalog["risk_rules"], koi_disease_guide.entry_names(), catalog["version"], now)
+        names = koi_disease_guide.entry_names()
+        return evaluate(items, catalog["risk_rules"], names, catalog["version"], now)
     except Exception:
         log.warning("锦鲤病害资料读取失败，风险提示不显示", exc_info=True)
         return None

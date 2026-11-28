@@ -8,7 +8,8 @@ NAMES = {"khv": "锦鲤疱疹病毒病", "columnaris": "柱状病", "ich": "小�
 RULES = [
     {"id": "khv-temp", "entry": "khv", "temp": {"min": 16, "max": 29}, "stressors": ["do", "nh3"],
      "basis": ["x"], "locator": "内部定位"},
-    {"id": "columnaris-temp", "entry": "columnaris", "temp": {"min": 20}, "stressors": ["nitrite"], "basis": ["x"]},
+    {"id": "columnaris-temp", "entry": "columnaris", "temp": {"min": 20}, "stressors": ["nitrite"],
+     "basis": ["x"]},
     {"id": "ich-temp", "entry": "ich", "temp": {"min": 15, "max": 25}, "stressors": [], "basis": ["x"]},
 ]
 NAME_UNIT = {"temp": ("水温", "℃"), "do": ("溶解氧", "mg/L"), "nh3": ("非离子氨", "mg/L"),
@@ -18,7 +19,8 @@ NAME_UNIT = {"temp": ("水温", "℃"), "do": ("溶解氧", "mg/L"), "nh3": ("�
 def item(key, value, level=None, state="OK", source="PROBE", observed_at=NOW):
     name, unit = NAME_UNIT[key]
     return {"key": key, "name": name, "unit": unit, "state": state, "level": level, "value": value,
-            "value_text": None if value is None else f"{value:g}", "source": source, "observed_at": observed_at}
+            "value_text": None if value is None else f"{value:g}", "source": source,
+            "observed_at": observed_at}
 
 
 def run(items, rules=RULES):
@@ -30,7 +32,8 @@ def test_temp_in_window_with_stressor_is_watch():
     khv = result["watch"][0]
     assert khv["entry"] == "khv" and khv["name"] == "锦鲤疱疹病毒病"
     assert khv["text"] == "水温 20℃ 处于高发温度段，同时溶解氧（注意）、非离子氨（危险）"
-    assert khv["reasons"][0] == {"key": "do", "name": "溶解氧", "value_text": "5.2", "unit": "mg/L", "level": "WARN"}
+    assert khv["reasons"][0] == {
+        "key": "do", "name": "溶解氧", "value_text": "5.2", "unit": "mg/L", "level": "WARN"}
     assert result["temp_text"] == "20" and result["version"] == "v1" and result["note"] == NOTE
     assert "locator" not in str(result)
 
@@ -38,7 +41,8 @@ def test_temp_in_window_with_stressor_is_watch():
 def test_temp_in_window_without_stressor_is_season():
     result = run([item("temp", 16, "OK"), item("do", 7, "OK")])
     assert result["watch"] == []
-    assert result["season"] == [{"entry": "khv", "name": "锦鲤疱疹病毒病"}, {"entry": "ich", "name": "小瓜虫"}]
+    assert result["season"] == [
+        {"entry": "khv", "name": "锦鲤疱疹病毒病"}, {"entry": "ich", "name": "小瓜虫"}]
 
 
 def test_temp_outside_window_gives_nothing():
@@ -48,7 +52,8 @@ def test_temp_outside_window_gives_nothing():
 
 def test_stale_or_abnormal_temp_gives_nothing():
     for state in ("STALE", "ABNORMAL", "NOT_CONNECTED"):
-        result = run([item("temp", 20 if state != "NOT_CONNECTED" else None, state=state), item("do", 3, "DANGER")])
+        temp = item("temp", None if state == "NOT_CONNECTED" else 20, state=state)
+        result = run([temp, item("do", 3, "DANGER")])
         assert result["watch"] == [] and result["season"] == [] and result["temp_text"] is None
     assert run([item("do", 3, "DANGER")])["temp_text"] is None
 
