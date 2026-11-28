@@ -66,6 +66,8 @@ function analyzedLabel(at: string, now = Date.now()) {
   const value = beijing(Date.parse(at))
   return (value.day === beijing(now).day && Math.abs(now - Date.parse(at)) < 86_400_000 ? value.time : value.day + ' ' + value.time) + ' 分析'
 }
+// 窄屏用短名：去掉末尾括注，如“有毒氨（非离子氨）”→“有毒氨”
+const shortLabel = (label: string) => label.replace(/（[^）]*）$/, '')
 const range = (item: WaterAnalysisItem) => item.low_text !== undefined && item.high_text !== undefined ? item.low_text + '–' + item.high_text : null
 
 export function WaterAnalysisPanel({ value, onDetails }: { value: unknown; onDetails: () => void }) {
@@ -83,7 +85,7 @@ export function WaterAnalysisPanel({ value, onDetails }: { value: unknown; onDet
       {value.items.map(item => {
         const span = range(item)
         return <div key={item.key}>
-          <span>{item.label}</span>
+          <span title={item.label}><span className={shortLabel(item.label) !== item.label ? 'water-analysis-label has-short' : 'water-analysis-label'}>{item.label}</span>{shortLabel(item.label) !== item.label && <span className="water-analysis-label-short" aria-hidden="true">{shortLabel(item.label)}</span>}</span>
           <strong>{ok && item.value_text !== undefined ? <>{item.value_text}<small>{item.unit}</small></> : '—'}</strong>
           <small>{!ok ? '暂无分析' : item.extra_text ?? (span ? '范围 ' + span : ' ')}</small>
         </div>

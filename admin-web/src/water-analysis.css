@@ -16,6 +16,11 @@
 .screens-shell .command-single-viewport .water-analysis-values>div>small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-12);color:var(--pc-muted);font-variant-numeric:tabular-nums}
 .screens-shell .command-single-viewport .water-analysis-conclusion{margin:0;padding:var(--sp-8) var(--sp-16);font-size:var(--fs-13);line-height:var(--lh-tight);color:var(--pc-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .water-analysis-conclusion b,.water-analysis-detail>p b{margin-left:var(--sp-8);font-weight:var(--fw-semibold);color:var(--sc-info)}
+.water-analysis-label-short{display:none}
+@media(max-width:1600px){
+  .screens-shell .command-single-viewport .water-analysis-label.has-short{display:none}
+  .screens-shell .command-single-viewport .water-analysis-label-short{display:inline}
+}
 @media(min-width:1101px) and (max-height:850px){
   /* 矮屏只留标题行和四格，结论在弹窗里看 */
   .screens-shell .command-single-viewport .water-analysis-conclusion{display:none}
