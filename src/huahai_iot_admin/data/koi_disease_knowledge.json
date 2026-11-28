@@ -460,7 +460,7 @@
     {
       "id": "columnaris",
       "name": "细菌性烂鳃病",
-      "latin": "Flavobacterium columnare（柱状黄杆菌，常见病原；FAO 资料用旧名 Myxococcus piscicolus）",
+      "latin": "Flavobacterium columnare（柱状黄杆菌）",
       "category": "bacteria",
       "hosts": "草鱼、青鱼、鳙、鲤等，草鱼为主；文献有锦鲤鳃部感染柱状黄杆菌的组织切片",
       "signs": "幼鱼多为急性，主要损伤鳃；成鱼急性或亚急性时鳃出现黄色坏死区；体表从背鳍基部开始出现鞍形病灶（“鞍背病”）",
@@ -737,11 +737,11 @@
     {
       "id": "lepidorthosis",
       "name": "竖鳞病",
-      "latin": "无单一病原：原文称点状假单胞菌（Pseudomonas punctata）“seems to be responsible”，日本资料认为是气单胞菌（Aeromonas sp.）",
+      "latin": "Pseudomonas punctata、Aeromonas sp.（病原说法不一）",
       "category": "bacteria",
       "hosts": "主要感染鲤、鲫、草鱼、鲢，偶见金鱼；鲤繁殖期和越冬期多见",
       "signs": "体表粗糙，鳞片（多在后半身）竖起像松球；鳞囊内有半透明或带血的液体，轻压鳞片液体流出、鳞片脱落；鳍基发红、体表轻度出血，眼球突出、腹部膨大；后期游动迟缓、呼吸困难，腹部朝上",
-      "confirmation": "竖鳞是症状，腹水、肾病等多种原因都可能引起；由执业兽医或专业人员检查，必要时做细菌分离鉴定",
+      "confirmation": "竖鳞是症状，腹水、肾病等多种原因都可能引起；病原说法不一，FAO 资料认为可能是点状假单胞菌，日本资料认为是气单胞菌。由执业兽医或专业人员检查，必要时做细菌分离鉴定",
       "actions": [
         "隔离病鱼，停止并池和调鱼。",
         "检查水质和水温，减少投喂。",

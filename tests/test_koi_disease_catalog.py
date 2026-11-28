@@ -112,6 +112,7 @@ def test_displayed_text_has_no_english_quotes():
         texts.append(entry.get("reportable", {}).get("text", ""))
         words = {w for text in texts for w in re.findall(r"[A-Za-z]{4,}", text)} - allowed
         assert not words, (entry["id"], words)
+        assert not [w for w in ("seems", "responsible", "资料", "原文") if w in entry.get("latin", "")], entry["id"]
 
 
 def test_sources_and_images():
