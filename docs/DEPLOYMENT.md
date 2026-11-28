@@ -2215,7 +2215,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop
    ```
 
    两层都要 `nginx -t` 通过后再 reload；只加一层时小程序看图会被另一层拦掉。
-4. **详细用药开关** `HUAI_PATHOGEN_DRUG_DETAIL_ENABLED` 放在 `farm-api.env`，**默认不设**。只有值等于 `true` 时接口才返回 `dose` / `course` / `withdrawal` / `not_for` / `notes`；不设或其他值时这五个字段在接口里直接不出现（`indication` 适应证原文始终返回）。改开关后需重启 farm-api。
+4. **详细用药开关在电脑后台 → 系统 → 平台开关**（第 15.2 节，迁移 047），**默认关**。打开时接口才返回 `dose` / `course` / `withdrawal` / `not_for` / `notes`；关闭时这五个字段在接口里直接不出现（`indication` 适应证原文始终返回）。由平台超级管理员切换，**立即生效，不用重启**。原来的环境变量 `HUAI_PATHOGEN_DRUG_DETAIL_ENABLED` 已不再读取，从 `farm-api.env` 删掉（见 15.2）。
 5. **上线顺序**：后端和网页先上，小程序后上（新小程序遇到旧后端时只显示饲料知识）。
 6. **回退**：切回旧 release，并在两层 nginx 去掉上面那条白名单，reload 即可；无数据需要清理。
 
@@ -2231,7 +2231,80 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop
    ```
 
    两层都要 `nginx -t` 通过后再 reload。
-3. **与病原知识库共用开关** `HUAI_PATHOGEN_DRUG_DETAIL_ENABLED`：等于 `true` 时才返回 `dose` / `course` / `not_for` / `notes`；`withdrawal` 在锦鲤接口里任何情况下都不返回。
+3. **与病原知识库共用同一个开关**：电脑后台 → 系统 → 平台开关里的“详细用药”（第 15.2 节），默认关，立即生效、不用重启。打开时才返回 `dose` / `course` / `not_for` / `notes`；`withdrawal` 在锦鲤接口里任何情况下都不返回。
 4. **依赖**：必须与 `claude/pathogen-guide`（第 15 节）一起或之后上线——引用条目、免责声明、禁用药清单和图片路由都取自病原知识库。
 5. **上线顺序**：后端先上，小程序后上（新小程序遇到旧后端时知识页显示“暂不可用”）。小程序分支 `claude/mini-koi-disease` 已包含 `claude/mini-pathogen`，上传它会同时带上水产病原知识页（第 15 节对应的小程序页面），上传前确认病原知识库后端已上线。
 6. **回退**：切回旧 release，并在两层 nginx 去掉这条白名单，reload 即可；无数据需要清理。
+
+### 15.2 详细用药改为平台后台开关（迁移 047，2026-11-28，未部署）
+
+“详细用药”（剂量 / 疗程 / 不能用于 / 注意事项，水产还含休药期）从服务器配置文件改为**电脑后台 → 系统 → 平台开关**里的一个全平台开关：
+只有平台超级管理员能看、能改（公司管理员、普通后台成员看不到入口，调接口 403 `ROLE_FORBIDDEN`）；**默认关**；
+每次切换必须填原因（1–200 字），页面下方显示最近 20 条修改记录（时间、操作人、从开到关 / 从关到开、原因），审计日志 `iot.audit_logs`（`object_type='platform_setting'`）同时留一条；
+切换后**立即对全平台生效，不用重启**——农事接口每次请求读一次库（不缓存），同进程的后台内嵌农事路由、单独的农事进程都一样。
+水产 `/knowledge` 的 `pathogens` 与锦鲤 `/koi/disease-knowledge` 共用这一个开关；小程序、大屏按接口的 `detail_enabled` 显示，不用改。
+**打开前仍须先确认微信小程序服务类目**（见第 15 节与病原知识库验收 §5）。
+
+- `sql/baseline/next/047_platform_drug_detail_switch.sql`（回退 `rollback/047_platform_drug_detail_switch_down.sql`）：
+  新表 `farm.platform_settings`（种子行 `pathogen_drug_detail` = 关，只在缺行时写入，重复执行不覆盖已切换的值）、
+  `farm.platform_setting_events`（修改记录，只追加）；读取函数 `farm.pathogen_drug_detail_enabled()`（缺行按关，只授 `huahai_farm_runtime`，
+  运行账号对两张新表没有任何权限）；后台函数 `admin_rpc.get_platform_settings()` / `admin_rpc.set_platform_setting(…)`（只授 `huahai_admin_login`）。
+  两张新表不开行级安全、不进 `runtime.py` 表清单；不涉及历史投影函数指纹契约；可重复执行。
+- 后台接口：`GET /api/iot/admin/v1/platform-settings`、`PUT /api/iot/admin/v1/platform-settings/pathogen-drug-detail`
+  （请求体 `{"enabled", "expected_version", "reason"}`，要 CSRF 与 `Idempotency-Key`；版本不对 409 `VERSION_CONFLICT`，值没变 409 `SETTING_UNCHANGED`）。
+
+**上线顺序：先执行 047，再切代码。** 新代码的农事启动检查（`runtime.py` 启动必需函数清单）要求有 `farm.pathogen_drug_detail_enabled()`，
+缺了启动即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`）——后台 API 进程（内嵌农事路由）和走 `build_farm_service` 的农事任务进程都一样。
+旧代码不碰这些对象，所以 047 可以提前任意时间执行。**测试库、演练库也一样：用新代码启动之前先在该库执行 047。**
+
+1. 执行（以 huahai_owner 或超级用户；前后各核一次历史契约，两次结果必须相同）：
+
+   ```bash
+   psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 执行前，记下结果
+   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/047_platform_drug_detail_switch.sql
+   psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 执行后，与执行前相同
+   ```
+
+   第一次执行会打印一条 `NOTICE: trigger "platform_setting_events_append_only" … does not exist, skipping`，正常。执行后核对：
+
+   ```sql
+   SELECT setting_key, enabled, version FROM farm.platform_settings;                 -- 期望 pathogen_drug_detail | f | 1
+   SELECT pg_get_userbyid(proowner), prosecdef, proacl FROM pg_proc
+    WHERE oid = 'farm.pathogen_drug_detail_enabled()'::regprocedure;
+   -- 期望 huahai_owner | t | {huahai_owner=X/…, huahai_farm_runtime=X/…}，没有 PUBLIC（=X）
+   SELECT has_function_privilege('huahai_farm_runtime', 'farm.pathogen_drug_detail_enabled()', 'EXECUTE'),   -- 期望 t
+          has_table_privilege('huahai_farm_runtime', 'farm.platform_settings', 'SELECT'),                      -- 期望 f
+          has_function_privilege('huahai_admin_login',
+            'admin_rpc.set_platform_setting(text,boolean,bigint,text,jsonb)', 'EXECUTE');                      -- 期望 t
+   ```
+
+2. **`farm-api.env` 删掉 `HUAI_PATHOGEN_DRUG_DETAIL_ENABLED` 这一行**（新代码不再读取，留着只会误导）。
+   注意：如果线上原来设了 `true`，切到新代码后开关是**关**的（047 种子行默认关）；要保持打开，上线后由平台超级管理员到平台开关页打开（先确认服务类目）。
+3. **后台 nginx 白名单（`$huahai_admin_route_allowed`，边缘与 IoT 两台都要加）**，已写进 `deploy/nginx-admin-route-map.conf.example`，
+   同步到两台现网 map 并 `nginx -t && nginx -s reload`：
+
+   ```nginx
+       "~^GET:/api/iot/admin/v1/platform-settings$" 1;
+       "~^PUT:/api/iot/admin/v1/platform-settings/pathogen-drug-detail$" 1;
+   ```
+
+   只加一层时平台开关页读写会被另一层拦掉。农事侧没有新路由。
+4. **切代码**：API 与 admin-web 静态资源一起切（admin-web 里才有“平台开关”页；只切 API 时开关仍可用接口切换，但页面没有入口）。
+5. **上线后核对**：平台超级管理员打开电脑后台 → 系统 → 平台开关，看到“详细用药 · 当前：已关闭”、修改记录为空；
+   公司管理员账号侧栏没有“平台开关”。需要打开时填原因切换，小程序病原知识 / 锦鲤病害知识刷新即带剂量。
+
+**回退：先回代码，再回 047。**
+
+- 先把 API（和 admin-web）切回不含 047 调用的 release，并去掉两台 nginx 上那两行白名单、reload。
+  旧代码读环境变量：要保持打开，回退时在 `farm-api.env` 重新写 `HUAI_PATHOGEN_DRUG_DETAIL_ENABLED=true` 并重启；不写即为关。
+- 再执行 down：
+
+  ```bash
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/047_platform_drug_detail_switch_down.sql
+  psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok()"      # 与回退前相同
+  ```
+
+  down 会删掉开关当前值和全部修改记录（审计日志里的切换记录保留）；之后再执行 047，开关回到默认关、修改记录为空。
+  down 开头有顺序检查：若 047 之外还有数据库函数引用平台开关，拒绝回退（先回退引入它们的迁移）。
+- 反过来先 down（新代码还在跑）：农事接口读开关出错，按**关闭**处理（照常 200，不带剂量，日志警告“详细用药开关读取失败，按关闭处理”），
+  平台开关页读写报错；新代码进程一旦重启，启动检查失败、起不来。所以一定先回代码。
