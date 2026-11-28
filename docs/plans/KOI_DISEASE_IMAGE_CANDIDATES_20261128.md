@@ -1,6 +1,6 @@
 # 锦鲤病害图片候选清单（2026-11-28）
 
-> 锦鲤病害知识库 Task 2 第 1 步产物。**尚未下载任何图片，等用户同意后再下载**（第 3 步）。
+> 锦鲤病害知识库 Task 2 第 1 步产物。用户 2026-11-28 同意全部 19 张下载（含 svc-1 USGS 公有领域图；非鲤宿主可用，caption 须写明宿主鱼）；已下载并逐张看图，最终结果见文末“最终采用清单”。
 > 只为 7 个新写条目找图（khv / svc / cev / columnaris / lepidorthosis / argulus / saprolegnia）；引用的 9 条沿用病原知识库已有图片，不在本清单内。
 > 来源：Wikimedia Commons（逐张查 Commons API imageinfo/extmetadata：授权、作者、尺寸、描述、分类）与 PMC 开放获取论文（逐篇查 Europe PMC 全文 XML 里的 license 与图注；直链取自 PMC 文章页，字节数用 HTTP HEAD 取得）。
 > 只收公有领域 / CC0 / CC BY / CC BY-SA；已排除 NC/ND 论文、线图/插画/示意图、疑似转载洗授权的图。
@@ -240,3 +240,35 @@
 - 原图: 1200×803 px，129,316 B
 - 核对: Commons 描述「Light microscopy of Saprolegnia showing a close up view of an oognium with zygotes inside that is in contact with a zoosporangium filled with zoospores …」；分类 Saprolegnia|Retouched pictures|Self-published work
 - 备注: 分类含 Retouched pictures（作者做过修饰，如调色/去杂点），仍是显微照片
+
+## 最终采用清单（2026-11-28 下载后逐张看图）
+
+压缩：大图最长边 1280、缩略图最长边 320，`cwebp -q 80 -metadata none`；saprolegnia-1 原图大片空水面，裁出鱼体并把长边降到 960（压到约 110 KB）。kind 按本计划用 `SYMPTOM` / `MICROSCOPE` / `ELECTRON`。
+
+**丢弃 2 张（下载后看图）：**
+- lepidorthosis-2（`File:Posocznica_(Pseudomonas_punctata).jpg`）：图上看不出腹胀或鳞片竖起，且鱼形更像茉莉鱼而非描述所说的剑尾鱼，丢弃。
+- argulus-1（`File:Argulus_foliaceus(lice_on_my_goldfish).jpg`）：画面模糊，看不到鱼体，只有一团难以辨认的虫影，丢弃。
+
+**编号调整：** 原 argulus-2（取下的鲺近摄）→ `koi-argulus-1`（裁出虫体 500×500，注明“已裁剪”）；原 argulus-3（PMC12639788 日本鲺）→ `koi-argulus-2`。
+
+| 文件 | kind | 宿主 / 内容 | 授权 | 大图 / 缩略图 (B) |
+|---|---|---|---|---|
+| koi-khv-1 | SYMPTOM | 鲤，皮肤溃疡 | CC BY 4.0 | 41,418 / 11,736 |
+| koi-khv-2 | SYMPTOM | 鲤，鳃褪色坏死 | CC BY 4.0 | 42,604 / 10,562 |
+| koi-khv-3 | MICROSCOPE | 鲤，鳃切片 | CC BY 4.0 | 63,762 / 16,120 |
+| koi-svc-1 | SYMPTOM | 锦鲤，突眼、出血、腹胀 | Public Domain（USGS） | 36,236 / 3,908 |
+| koi-svc-2 | MICROSCOPE | 鲤上皮瘤细胞病变 | CC BY 3.0 | 66,336 / 16,170 |
+| koi-cev-1 | SYMPTOM | 锦鲤，眼凹陷、体表溃烂 | CC BY 4.0 | 21,782 / 6,948 |
+| koi-cev-2 | SYMPTOM | 锦鲤，鳃肿胀坏死 | CC BY 4.0 | 36,878 / 9,800 |
+| koi-cev-3 | ELECTRON | 锦鲤鳃，病毒颗粒 | CC BY 4.0 | 111,844 / 22,056 |
+| koi-columnaris-1 | SYMPTOM | 金鱼（朱文锦），鳃坏死 | CC BY 2.0 | 29,066 / 10,852 |
+| koi-columnaris-2 | MICROSCOPE | 锦鲤，鳃切片 | CC BY 2.0 | 41,076 / 12,580 |
+| koi-columnaris-3 | ELECTRON | 锦鲤鳃，菌体 | CC BY 2.0 | 50,074 / 16,112 |
+| koi-lepidorthosis-1 | SYMPTOM | 金鱼，鳞片竖起 | CC BY-SA 3.0 | 19,976 / 11,496 |
+| koi-argulus-1 | MICROSCOPE | 金鱼身上取下的鲺（已裁剪） | CC BY-SA 4.0 | 73,636 / 27,188 |
+| koi-argulus-2 | MICROSCOPE | 采自鲤的日本鲺 | CC BY 4.0 | 39,176 / 4,364 |
+| koi-saprolegnia-1 | SYMPTOM | 鳟鱼，白色菌丝（已裁剪） | CC BY-SA 4.0 | 110,308 / 20,350 |
+| koi-saprolegnia-2 | SYMPTOM | 斑鳢，棉絮状物与溃疡 | CC BY 4.0 | 40,746 / 15,134 |
+| koi-saprolegnia-3 | MICROSCOPE | 水霉藏卵器与游动孢子囊 | CC BY-SA 3.0 | 43,964 / 7,140 |
+
+共保留 17 张：khv 3、svc 2、cev 3、columnaris 3、lepidorthosis 1、argulus 2、saprolegnia 3。lepidorthosis 只剩 1 张金鱼图（鳞片竖起可见但不算夸张）。

@@ -195,7 +195,35 @@
         "检查溶解氧、氨氮、水温，减少投喂和惊扰，避免捕捞、运输等应激。",
         "按主管部门或执业兽医的要求采样送检，等结果出来再决定下一步。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "koi-khv-1.webp",
+          "thumb": "koi-khv-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "锦鲤疱疹病毒病死亡的鲤鱼：体表多处大小不一、形状不规则的皮肤溃疡（论文图 1）",
+          "credit": "Ababneh M, Hananeh W, Alzghoul M.（Heliyon 2020）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7476233/"
+        },
+        {
+          "file": "koi-khv-2.webp",
+          "thumb": "koi-khv-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "锦鲤疱疹病毒病病鲤的鳃：不同程度褪色、坏死（论文图 2）",
+          "credit": "Ababneh M, Hananeh W, Alzghoul M.（Heliyon 2020）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7476233/"
+        },
+        {
+          "file": "koi-khv-3.webp",
+          "thumb": "koi-khv-3-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "锦鲤疱疹病毒病病鲤鳃组织切片（HE 染色）：鳃小片融合、上皮增生，伴炎性细胞浸润（论文图 4）",
+          "credit": "Ababneh M, Hananeh W, Alzghoul M.（Heliyon 2020）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7476233/"
+        }
+      ],
       "treatment": {
         "status": "VACCINE_PREVENTION",
         "summary": "目前国内没有国家批准的疫苗和治疗药物；以预防和生物安全管理为主，不要滥用抗菌药。",
@@ -241,7 +269,26 @@
         "降低密度，减少运输、捕捞等应激；检查水质。",
         "按主管部门或执业兽医的要求采样送检。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "koi-svc-1.webp",
+          "thumb": "koi-svc-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "感染鲤春病毒血症病毒的锦鲤：眼球突出、体表出血、腹部膨大、鳍基出血",
+          "credit": "Eveline Emmenegger, USGS",
+          "license": "Public Domain",
+          "source_url": "https://www.usgs.gov/media/images/investigation-and-disease-prevention-spring-viremia-carp-virus"
+        },
+        {
+          "file": "koi-svc-2.webp",
+          "thumb": "koi-svc-2-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "鲤春病毒血症病毒在鲤上皮瘤细胞上引起的细胞病变：左为未感染对照，右为感染 2 天后细胞变圆、脱落（光镜，论文图 1）",
+          "credit": "Gotesman M, Soliman H, Besch R, El-Matbouli M.（Journal of Fish Diseases 2015）",
+          "license": "CC BY 3.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4303980/"
+        }
+      ],
       "treatment": {
         "status": "VACCINE_PREVENTION",
         "summary": "目前没有国家批准的疫苗和治疗药物；以预防和生物安全管理为主，不要滥用抗菌药。",
@@ -288,7 +335,35 @@
         "检查溶解氧和水温，减少惊扰和运输。",
         "按主管部门或执业兽医的要求采样送检。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "koi-cev-1.webp",
+          "thumb": "koi-cev-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "鲤浮肿病病锦鲤：眼球轻度凹陷，体表糜烂、溃疡（论文图 1）",
+          "credit": "Pikulkaew S, Phatwan K, Banlunara W, Intanon M, Bernard JK.（Viruses 2020）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7762178/"
+        },
+        {
+          "file": "koi-cev-2.webp",
+          "thumb": "koi-cev-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "鲤浮肿病病锦鲤的鳃：鳃丝严重肿胀、鳃组织坏死（论文图 2）",
+          "credit": "Pikulkaew S, Phatwan K, Banlunara W, Intanon M, Bernard JK.（Viruses 2020）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7762178/"
+        },
+        {
+          "file": "koi-cev-3.webp",
+          "thumb": "koi-cev-3-thumb.webp",
+          "kind": "ELECTRON",
+          "caption": "鲤浮肿病病锦鲤鳃组织透射电镜：胞质内的病毒颗粒（箭头），右上插图为单个病毒粒子（论文图 4）",
+          "credit": "Pikulkaew S, Phatwan K, Banlunara W, Intanon M, Bernard JK.（Viruses 2020）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7762178/"
+        }
+      ],
       "treatment": {
         "status": "VACCINE_PREVENTION",
         "summary": "目前没有国家批准的疫苗和治疗药物；以预防和生物安全管理为主，不要滥用抗菌药。",
@@ -472,7 +547,35 @@
         "操作轻柔，避免擦伤鳃和体表（文献指出体表或鳃要先受损细菌才易侵入）。",
         "请执业兽医诊断后再用药；抗菌药为处方药，须凭处方使用。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "koi-columnaris-1.webp",
+          "thumb": "koi-columnaris-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "柱状黄杆菌引起的金鱼（朱文锦）鳃部病灶：掀开鳃盖可见第一鳃弓腹侧黄白色坏死区（箭头，论文图 2）",
+          "credit": "Declercq AM, Haesebrouck F, Van den Broeck W, Bossier P, Decostere A.（Veterinary Research 2013）",
+          "license": "CC BY 2.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3648355/"
+        },
+        {
+          "file": "koi-columnaris-2.webp",
+          "thumb": "koi-columnaris-2-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "柱状黄杆菌感染锦鲤的鳃组织切片（HE 染色）：鳃丝、鳃小片融合，上皮破坏；右图可见细长菌体（论文图 6）",
+          "credit": "Declercq AM, Haesebrouck F, Van den Broeck W, Bossier P, Decostere A.（Veterinary Research 2013）",
+          "license": "CC BY 2.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3648355/"
+        },
+        {
+          "file": "koi-columnaris-3.webp",
+          "thumb": "koi-columnaris-3-thumb.webp",
+          "kind": "ELECTRON",
+          "caption": "柱状黄杆菌感染后锦鲤鳃小片透射电镜：鳃小片结构破坏，细长菌体沿残存组织排列（论文图 8）",
+          "credit": "Declercq AM, Haesebrouck F, Van den Broeck W, Bossier P, Decostere A.（Veterinary Research 2013）",
+          "license": "CC BY 2.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3648355/"
+        }
+      ],
       "treatment": {
         "status": "APPROVED_DRUGS",
         "summary": "以下药物原文批准用于细菌性烂鳃（泛指），原文没有点名柱状黄杆菌：恩诺沙星粉（处方药），以及大黄末、三黄散等中药；须执业兽医诊断后用药。",
@@ -748,7 +851,17 @@
         "捕捞、转池、放养时避免鱼体受伤。",
         "请执业兽医诊断后再用药；抗菌药为处方药。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "koi-lepidorthosis-1.webp",
+          "thumb": "koi-lepidorthosis-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "患水肿病的金鱼：鳞片向外竖起，体表呈鳞片蓬松状",
+          "credit": "Taipan198 at English Wikipedia",
+          "license": "CC BY-SA 3.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Hydropisie.jpg"
+        }
+      ],
       "treatment": {
         "status": "APPROVED_DRUGS",
         "summary": "国家批准：复方磺胺二甲嘧啶粉、氟甲喹粉（处方抗菌药，原文针对气单胞菌引起的竖鳞）和青板黄柏散、蒲甘散（中药）；须执业兽医诊断后用药。",
@@ -846,7 +959,35 @@
         "检查水温和水质，及时捞出死鱼和残饵。",
         "请执业兽医确认后用药。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "koi-saprolegnia-1.webp",
+          "thumb": "koi-saprolegnia-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "体表感染水霉的鳟鱼，头部和背部可见白色棉絮状菌丝（已裁剪）",
+          "credit": "Hans Lauterbach Furchenstein",
+          "license": "CC BY-SA 4.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Forelle_mit_Pilzerkrankung.jpg"
+        },
+        {
+          "file": "koi-saprolegnia-2.webp",
+          "thumb": "koi-saprolegnia-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "水霉病暴发中的斑鳢：体表、鳍白色棉絮状物，多处损伤、溃疡（论文图 8）",
+          "credit": "Rahman MS, Sujon MSR, Roy S, Nasren S, Sumon TA, Khalil SMI, Alam MMM, Mamun MAA.（Veterinary Medicine and Science 2025）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12288696/"
+        },
+        {
+          "file": "koi-saprolegnia-3.webp",
+          "thumb": "koi-saprolegnia-3-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "水霉光镜照片：藏卵器内含卵孢子，旁为长形游动孢子囊和菌丝",
+          "credit": "Jon Houseman and Matthew Ford",
+          "license": "CC BY-SA 3.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Oomy1000.jpg"
+        }
+      ],
       "treatment": {
         "status": "APPROVED_DRUGS",
         "summary": "国家批准可用：五倍子末（中药，原文主治水霉病、鳃霉病）。",
@@ -1166,7 +1307,26 @@
         "请执业兽医确认后用药；杀虫药多为处方药。敌百虫、辛硫磷原文无鳞鱼禁用，德系（少鳞、无鳞）锦鲤请勿使用这两种药。"
       ],
       "koi_note": "鲺可传播鲤春病毒血症病毒，发现鲺要及时处理。",
-      "images": [],
+      "images": [
+        {
+          "file": "koi-argulus-1.webp",
+          "thumb": "koi-argulus-1-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "从金鱼身上取下的鲺，绿色扁圆虫体（近摄，已裁剪）",
+          "credit": "G Sowmith reddy",
+          "license": "CC BY-SA 4.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Argulus_foliaceus_(fish_lice).jpg"
+        },
+        {
+          "file": "koi-argulus-2.webp",
+          "thumb": "koi-argulus-2-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "采自鲤鱼的日本鲺：A 雄虫背面，B 雌虫背面，C 雌虫腹面（体视显微镜，论文图 2）",
+          "credit": "Keve G, Tóth AG, Katics M, Baska F, Eszterbauer E, Hornok S, Németh T, Solymosi N.（Parasites & Vectors 2025）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12639788/"
+        }
+      ],
       "treatment": {
         "status": "APPROVED_DRUGS",
         "summary": "国家批准可用：敌百虫、辛硫磷、氰戊菊酯、溴氰菊酯（处方药）；敌百虫、辛硫磷原文无鳞鱼禁用。",
