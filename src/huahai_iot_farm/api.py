@@ -1190,6 +1190,11 @@ RETURNING *""",
     def unit_group_history(request: Request, organization_id: UUID, unit_id: UUID):
         return run(request, organization_id, lambda tx: items(structure_move.history(tx, unit_id)))
 
+    # ---- 塘口 AI 分析（只读；由水温、pH、溶氧推算，不触发预警）
+    @router.get(ORG_PATH + "/units/{unit_id}/water-analysis")
+    def unit_water_analysis(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: water_analysis.read_unit(tx, unit_id))
+
     @router.get(ORG_PATH + "/units/{unit_id}/workspace")
     def workspace(request: Request, organization_id: UUID, unit_id: UUID):
         return run(request, organization_id, lambda tx: service.workspace(tx, unit_id))
@@ -1296,11 +1301,6 @@ RETURNING *""",
     @router.get(ORG_PATH + "/units/{unit_id}/koi/board")
     def koi_unit_board(request: Request, organization_id: UUID, unit_id: UUID):
         return run(request, organization_id, lambda tx: koi_board.board(tx, unit_id))
-
-    # ---- 塘口 AI 分析（只读；由水温、pH、溶氧推算，不触发预警）
-    @router.get(ORG_PATH + "/units/{unit_id}/water-analysis")
-    def unit_water_analysis(request: Request, organization_id: UUID, unit_id: UUID):
-        return run(request, organization_id, lambda tx: water_analysis.read_unit(tx, unit_id))
 
     # 指标详情：range 在业务里核（先判公司类型再回 422），所以直接从查询串取，不交给 FastAPI 校验
     @router.get(ORG_PATH + "/units/{unit_id}/koi/indicators/{key}")

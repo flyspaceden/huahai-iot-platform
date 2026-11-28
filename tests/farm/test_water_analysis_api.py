@@ -45,3 +45,11 @@ def test_read_unit_without_row_is_null():
 def test_route_is_registered_and_whitelisted():
     assert "/units/{unit_id}/water-analysis" in Path("src/huahai_iot_farm/api.py").read_text()
     assert "water-analysis" in Path("deploy/farm/nginx-farm-route-map.conf.example").read_text()
+
+
+def test_route_permission_is_telemetry_read_only():
+    from huahai_iot_farm.permissions import route_permission
+
+    base = "/api/iot/farm/v1/organizations/00000000-0000-0000-0000-000000000001"
+    assert route_permission(f"{base}/units/{UNIT}/water-analysis", "GET") == "iot.telemetry.read"
+    assert route_permission(f"{base}/units/{UNIT}", "GET") == "structure.unit.read"  # 其他塘接口不变
