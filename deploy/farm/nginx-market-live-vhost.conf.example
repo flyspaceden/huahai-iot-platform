@@ -1,9 +1,12 @@
 # 农贸市场公开数据：物联网服务器上仅内网可访问的只读站点（新文件，不改现有任何配置）。
-# 独立监听 172.17.228.115:18082，不与现有 18081 内网中继共用监听（共用时 Host 不匹配的请求可能落到本站，
-# 把后台 API 转发打成 404）。只允许官网服务器 172.17.228.114；阿里云安全组 / 防火墙也只对它放行 18082。
-# 只提供 index.json 与 pond-<基地代号>-<塘代号>.json 两种文件，其余一律 404；不列目录、不转发。
+# 复用现有内网中继的监听 172.17.228.115:18081（阿里云安全组只放行了这个端口给官网服务器），
+# 靠专用 server_name 区分：只有 Host: market-live.internal 的请求进本站，其余仍进原有中继。
+# 原中继（huahai-iot-admin-relay.conf）用 server_name _ 且没写 default_server，按文件名先加载者为默认站点；
+# 本文件必须叫 huahai-market-live.conf（排在它后面），且本站永远不得加 default_server，否则会抢走后台 API 转发。
+# 只允许官网服务器 172.17.228.114。只提供 index.json 与 pond-<基地代号>-<塘代号>.json 两种文件，其余一律 404。
 server {
-    listen 172.17.228.115:18082;
+    listen 172.17.228.115:18081;
+    server_name market-live.internal;
     allow 172.17.228.114;
     deny all;
     access_log /var/log/nginx/huahai-market-live.access.log;

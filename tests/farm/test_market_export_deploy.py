@@ -20,8 +20,11 @@ def test_service_unit_runs_market_export_with_writable_public_dir():
 
 def test_nginx_vhost_is_intranet_only_and_serves_two_file_shapes():
     conf = (FARM / "nginx-market-live-vhost.conf.example").read_text(encoding="utf-8")
-    # 独立端口：不与现有 18081 中继共用监听，免得 Host 不匹配时抢成默认站点
-    assert "listen 172.17.228.115:18082;" in conf and ":18081;" not in conf
+    # 复用 18081（安全组只放行它），靠专用 server_name 区分；绝不能成为默认站点，否则抢走后台 API 转发
+    assert "listen 172.17.228.115:18081;" in conf and "server_name market-live.internal;" in conf
+    assert "default_server" not in conf.split("server {", 1)[1]
+    # 原中继 huahai-iot-admin-relay.conf 按文件名先加载才是默认站点；本站安装名必须排在它后面
+    assert "huahai-iot-admin-relay.conf" < "huahai-market-live.conf"
     assert conf.index("allow 172.17.228.114;") < conf.index("deny all;")
     assert "alias /var/lib/huahai-market-public/v1/$1.json;" in conf and "location / { return 404; }" in conf
     assert "proxy_pass" not in conf and "autoindex" not in conf

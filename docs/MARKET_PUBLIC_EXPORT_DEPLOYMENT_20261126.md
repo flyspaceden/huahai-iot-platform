@@ -97,9 +97,9 @@ sudo systemctl enable --now huahai-farm-market-export.service
 
 ## 6. nginx 内网只读站点
 
-独立监听 `172.17.228.115:18082`，**不与现有 18081 内网中继共用监听**（共用时 Host 不匹配的请求可能落到本站，把后台 API 转发打成 404）。
+复用现有内网中继的监听 `172.17.228.115:18081`（2026-11-28 实测：阿里云安全组只放行了 18081，新开 18082 从官网服务器连不上），靠专用 `server_name market-live.internal` 区分。**安装名必须是 `huahai-market-live.conf`**（排在 `huahai-iot-admin-relay.conf` 后面，原中继仍是默认站点），**本站永远不得加 `default_server`**，否则会把后台 API 转发打成 404。
 
-1. 阿里云安全组和服务器防火墙：放行 `172.17.228.114 → 172.17.228.115:18082/tcp`，**只放行这一个来源**，不对公网开放。
+1. 无需改安全组。
 2. 放入配置并重载：
 
    ```bash
@@ -110,11 +110,11 @@ sudo systemctl enable --now huahai-farm-market-export.service
 3. 验证（在官网服务器 172.17.228.114 上；官网取回脚本带 Host 头也不影响）：
 
    ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' http://172.17.228.115:18082/market-live/v1/index.json   # 200
-   curl -s -o /dev/null -w '%{http_code}\n' http://172.17.228.115:18082/market-live/v1/x.json       # 404
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: market-live.internal' http://172.17.228.115:18081/market-live/v1/index.json   # 200
+   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: market-live.internal' http://172.17.228.115:18081/market-live/v1/x.json       # 404
    ```
 
-   从其他机器访问应被拒（403 或连不上）。再确认现有 18081 内网中继的后台 API 转发照常。
+   从其他机器访问应被拒（403 或连不上）。再用不带该 Host 的请求确认现有 18081 内网中继的后台 API 转发照常（响应与装本站之前一致）。
 
 ## 7. 运行须知
 
