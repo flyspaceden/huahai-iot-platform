@@ -5,7 +5,7 @@ import { mediaUrl } from './pathogenMedia'
 // 大屏只给领导和客户看：图片、药名、禁用清单、依据和免责声明。
 // 剂量、疗程、休药期、不适用对象、备注一律不在这里渲染。
 export type PathogenImage = {file: string; thumb: string; kind: string; caption: string; credit: string; license: string; source_url: string}
-export type PathogenDrug = {name: string; type: string; prescription: boolean; basis: string[]}
+export type PathogenDrug = {name: string; type: string; prescription: boolean; applies_to: string; basis: string[]}
 export type PathogenEntry = {
   images: PathogenImage[]
   treatment: {status: string; summary: string; drugs: PathogenDrug[]; prevention: string[]; basis: string[]}
@@ -39,19 +39,20 @@ function sourceTitles(ids: string[]) {
 
 export function DrugSummary({entry}: {entry: PathogenEntry}) {
   const t = entry.treatment, guide = catalog.drug_guide
-  const label = t.status === 'VACCINE_PREVENTION' ? '国家批准疫苗／中药' : '国家批准可用'
-  const basis = sourceTitles(t.basis)
-  const bannedBasis = sourceTitles(guide.banned.flatMap(b => b.basis))
+  const kinds = [t.drugs.some(d => d.type === 'VACCINE') && '疫苗', t.drugs.some(d => d.type === 'TCM') && '中药'].filter(Boolean)
+  const label = t.status === 'VACCINE_PREVENTION' && kinds.length ? `国家批准${kinds.join('与')}` : '国家批准可用'
+  // 用药依据与禁用依据合并成一个列表，避免和档案原有“依据与审核状态”出现两个相邻的“依据”标题
+  const basis = sourceTitles([...t.basis, ...guide.banned.flatMap(b => b.basis)])
   return <section className="kb-drug" aria-label="国标用药参考">
     <h4>国标用药参考</h4>
     {t.status === 'NO_APPROVED_DRUG' ? <p className="kb-drug-status">目前没有国家批准的针对性药物</p>
       : t.status === 'NOT_IN_FISH' ? <p className="kb-drug-status">{t.summary}</p>
-      : <>{t.drugs.length > 0 ? <><h5>{label}</h5><ul className="kb-drug-list">{t.drugs.map(d => <li key={d.name}><span>{d.name}</span><small>{types[d.type] ?? '兽药'}</small>{d.prescription && <b className="kb-drug-rx">处方药</b>}</li>)}</ul></> : <p className="kb-drug-status">{t.summary}</p>}</>}
+      : <>{t.drugs.length > 0 ? <><h5>{label}</h5><ul className="kb-drug-list">{t.drugs.map(d => <li key={d.name}><span>{d.name}</span><small>{types[d.type] ?? '兽药'}</small>{d.prescription && <b className="kb-drug-rx">处方药</b>}{d.applies_to && <em className="kb-drug-applies">适用：{d.applies_to}</em>}</li>)}</ul></> : <p className="kb-drug-status">{t.summary}</p>}</>}
     {t.prevention.length > 0 && <><h5>预防与管理</h5><ul className="kb-drug-notes">{t.prevention.map(p => <li key={p}>{p}</li>)}</ul></>}
-    <h5>禁止使用</h5>
-    <ul className="kb-drug-banned">{guide.banned.map(b => <li key={b.name}>{b.name}</li>)}</ul>
-    {bannedBasis.length > 0 && <small className="kb-drug-meta">禁用依据：{bannedBasis.join('；')}</small>}
-    {basis.length > 0 && <><h5>依据</h5><ul className="kb-drug-basis">{basis.map(title => <li key={title}>{title}</li>)}</ul></>}
+    <details className="kb-drug-banned-box"><summary>禁止使用（{guide.banned.length} 项，点开查看）</summary>
+      <ul className="kb-drug-banned">{guide.banned.map(b => <li key={b.name}>{b.name}</li>)}</ul>
+    </details>
+    {basis.length > 0 && <><h5>用药与禁用依据</h5><ul className="kb-drug-basis">{basis.map(title => <li key={title}>{title}</li>)}</ul></>}
     <small className="kb-drug-meta">对照 {guide.mingbaizhi_edition} · 核对日期 {guide.reviewed_on}</small>
     <p className="kb-drug-disclaimer">{guide.disclaimer}</p>
   </section>

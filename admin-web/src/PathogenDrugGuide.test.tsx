@@ -10,6 +10,7 @@ it('shows approved drug names, banned list, basis and disclaimer, but no dose', 
   expect(screen.getByRole('heading', {name: '国标用药参考'})).toBeVisible()
   for (const drug of entry.treatment.drugs) {
     expect(text).toContain(drug.name)
+    expect(text).toContain(drug.applies_to)
     if (drug.dose !== '见产品说明书') expect(text).not.toContain(drug.dose)
   }
   expect(text).toContain(catalog.drug_guide.banned[0].name)

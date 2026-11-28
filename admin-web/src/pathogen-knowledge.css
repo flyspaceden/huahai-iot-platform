@@ -48,3 +48,5 @@
 .kb-drug-banned li{padding:3px 8px;border-radius:4px;font-size:var(--fs-12, 12px);color:var(--sc-crit-ink, #b01e15);background:var(--sc-crit-weak, #fceceb)}
 .kb-drug-meta{display:block;margin-top:8px;font-size:var(--fs-12, 12px);color:var(--sc-muted, #526e65)}
 .kb-drug-disclaimer{margin:16px 0 0;padding:12px 14px;border-left:3px solid var(--sc-warn, #b88d3d);border-radius:0 5px 5px 0;color:var(--sc-warn-ink, #71511e);background:var(--sc-warn-weak, #fff4db)}
+.kb-drug-list li{flex-wrap:wrap}.kb-drug-applies{flex-basis:100%;font-style:normal;font-size:var(--fs-12, 12px);color:var(--sc-muted, #526e65)}
+.kb-drug-banned-box{margin-top:16px}.kb-drug-banned-box summary{cursor:pointer;font-size:var(--fs-14, 14px);font-weight:600;color:var(--sc-crit-ink, #b01e15)}.kb-drug-banned-box[open] summary{margin-bottom:8px}
