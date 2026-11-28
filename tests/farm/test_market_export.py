@@ -174,6 +174,7 @@ class FakeService:
         self.registry = registry
         self.registry_error = None
         self.analysis_row = analysis_row
+        self.analysis_error = None
         self.analysis_reads = []
 
     def run(self, actor, org, fn):
@@ -188,6 +189,8 @@ class FakeService:
             return {"facts": {"readings": [row()], "alerts": [{"title": "预警"}]}}
         if "farm.pond_water_analysis_read" in sql:
             self.analysis_reads.append(params[0])
+            if self.analysis_error:
+                raise self.analysis_error
             return {"analysis": self.analysis_row}
         raise AssertionError(sql)
 
@@ -246,6 +249,19 @@ def test_export_reads_analysis_per_registered_pond(tmp_path, monkeypatch):
     service.analysis_row = None
     market_export.export_company(service, actor, "C", tmp_path, now=NOW)
     assert "analysis" not in only_pond(json.loads((tmp_path / "index.json").read_text(encoding="utf-8")))
+
+
+def test_analysis_read_failure_does_not_block_export(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(market_export, "read_chunk", good_chunk)
+    actor = {"user_id": "A", "_independent_runtime_task": True}
+    service = FakeService(REGISTRY)
+    service.analysis_error = RuntimeError("function farm.pond_water_analysis_read does not exist")
+    result = market_export.export_company(service, actor, "C", tmp_path, now=NOW)
+    assert result["processed"] and result["ponds"] == 1 and result["failed_series"] == 0
+    pond = only_pond(json.loads((tmp_path / "index.json").read_text(encoding="utf-8")))
+    assert "analysis" not in pond and pond["readings"][0]["value"] == 6.82  # 实测读数照常
+    assert (tmp_path / "pond-yx-00.json").exists()
+    assert "yx-00" in caplog.text and "RuntimeError" in caplog.text and "does not exist" not in caplog.text
 
 
 def good_chunk(tx, unit_id, reading, since_ms, until_ms, buckets):

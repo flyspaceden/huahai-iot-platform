@@ -432,6 +432,22 @@ def _checked_size(payload: dict, limit: int, what: str) -> dict:
     return payload
 
 
+def _read_analyses(run, registry: dict, now: datetime) -> dict:
+    """每口登记塘各用一个短事务读 AI 分析 → {unit_id: market_view 结果}。
+    读取出错（如 061 未执行）只记日志、该塘不带 analysis，绝不影响实测数据导出。"""
+    # 延迟导入：water_analysis 在模块顶层导入本模块，放到顶层会循环导入
+    from . import water_analysis, water_analysis_model
+
+    analyses = {}
+    for pond in (pond for base in registry.get("bases") or [] for pond in base.get("ponds") or []):
+        try:
+            presented = run(lambda tx, unit=pond["unit_id"]: water_analysis.read_presented(tx, unit, now))
+            analyses[str(pond["unit_id"])] = water_analysis_model.market_view(presented)
+        except Exception as error:
+            log.warning("塘 %s 的 AI 分析读取失败（%s），本轮不带分析", pond.get("code"), type(error).__name__)
+    return analyses
+
+
 def export_company(service, actor: dict, company_id: str, output_dir: Path, *, now: datetime | None = None,
                    company_name: str | None = None, watermarks: dict | None = None, stopping=None) -> dict:
     """stopping：收到停止信号就在两口塘之间结束本轮。
@@ -444,20 +460,14 @@ def export_company(service, actor: dict, company_id: str, output_dir: Path, *, n
         return service.run(actor, company_id, operation)
 
     def first(tx):
-        # 延迟导入：water_analysis 在模块顶层导入本模块，放到顶层会循环导入
-        from . import water_analysis, water_analysis_model
-
         registry = read_registry(tx)
         ponds = [pond for base in registry.get("bases") or [] for pond in base.get("ponds") or []]
         metrics = [reading["metric_code"] for pond in ponds for reading in pond.get("readings") or []]
-        analyses = {str(pond["unit_id"]): water_analysis_model.market_view(water_analysis.read_presented(tx, pond["unit_id"], now))
-                    for pond in ponds}
-        return {"registry": registry, "latest": read_latest(tx, [pond["unit_id"] for pond in ponds], metrics),
-                "analyses": analyses}
+        return {"registry": registry, "latest": read_latest(tx, [pond["unit_id"] for pond in ponds], metrics)}
 
     facts = run(first)
     registry = facts["registry"]
-    index = build_index(registry, facts["latest"], now, company_name, facts["analyses"])
+    index = build_index(registry, facts["latest"], now, company_name, _read_analyses(run, registry, now))
     _checked_size(index, INDEX_LIMIT, "index.json")
     write_json(output_dir, "index.json", index)
 
