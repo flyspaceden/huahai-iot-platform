@@ -11,6 +11,7 @@ def test_service_unit_runs_water_analysis_without_writable_paths():
     assert "-m huahai_iot_farm.water_analysis" in unit and "--execute" in unit
     assert "User=huahai-iot-admin" in unit and "ProtectSystem=strict" in unit
     assert "ReadWritePaths" not in unit  # 本进程不写文件
+    assert "StateDirectory=" not in unit and "LogsDirectory=" not in unit
     assert "EnvironmentFile=/etc/huahai-iot-admin/farm-water-analysis.env" in unit
 
 

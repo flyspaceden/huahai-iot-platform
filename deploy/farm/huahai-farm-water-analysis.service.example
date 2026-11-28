@@ -26,7 +26,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-# 本进程不写任何文件（结果只写数据库），不放开任何可写目录。
+# 本进程不写任何文件（结果只写数据库，日志走 journal），不放开任何可写目录，也不声明 StateDirectory / LogsDirectory。
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -39,11 +39,6 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 LockPersonality=true
 MemoryDenyWriteExecute=true
-# API与任务使用同一服务用户，才能共享0700私有媒体目录；不让Nginx读取原件。
-StateDirectory=huahai-iot-admin
-StateDirectoryMode=0700
-LogsDirectory=huahai-iot-admin
-LogsDirectoryMode=0700
 LimitNOFILE=16384
 
 [Install]

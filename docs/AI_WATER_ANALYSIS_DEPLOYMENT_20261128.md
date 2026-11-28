@@ -63,7 +63,7 @@ sudo systemctl daemon-reload
 
 若线上沿用独立 release 目录（同农贸市场导出的 2026-11-28 上线记录），单元文件里的 `WorkingDirectory`、`ExecStart` 的 python 路径、额外的 `EnvironmentFile` 按当时的 release 改，改法与 `huahai-farm-market-export.service` 一致。
 
-单元里 `ProtectSystem=strict` 且没有 `ReadWritePaths`：本进程不写文件，结果只写数据库。
+单元里 `ProtectSystem=strict`，没有 `ReadWritePaths`，也不声明 `StateDirectory` / `LogsDirectory`：本进程不写文件，结果只写数据库，日志走 journal。
 
 ## 5. 手动跑一次（每一步给用户过目）
 
