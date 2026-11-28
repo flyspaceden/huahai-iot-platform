@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -12,6 +13,7 @@ MEDIA_DIR = DATA / "pathogen_media"
 DETAIL_FIELDS = ("dose", "course", "withdrawal", "not_for", "notes")
 ENTRY_FIELDS = ("id", "name", "latin", "category", "hosts", "signs", "confirmation", "images")
 _MEDIA_NAME = re.compile(r"[a-z0-9-]{1,64}\.webp")
+log = logging.getLogger(__name__)
 
 
 _cache: tuple[int, dict] | None = None
@@ -66,8 +68,9 @@ def media_path(filename: str) -> Path | None:
         from .koi_disease_guide import media_names
 
         listed |= media_names()
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
+    except Exception:
+        # 锦鲤资料任何异常都不能拖垮病原图片：记一条警告，只用病原名单
+        log.warning("锦鲤病害资料读取失败，图片放行只用病原名单", exc_info=True)
     if filename not in listed:
         return None
     path = MEDIA_DIR / filename

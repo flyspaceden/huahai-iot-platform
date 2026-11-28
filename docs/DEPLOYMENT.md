@@ -2204,7 +2204,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop
 
 ## 15. 病原配图与用药建议（2026-11-28）
 
-本次改动让 `GET /api/iot/farm/v1/organizations/{organization_id}/knowledge` 多返回一个 `pathogens` 字段（原有 `items` 等字段不变），并新增一条带登录的图片路由 `GET .../knowledge/pathogen-media/{filename}`（与 `/knowledge` 同为 `iot.knowledge.read` 权限，文件名须在病原目录 `images` 清单里，否则 404）。
+本次改动让 `GET /api/iot/farm/v1/organizations/{organization_id}/knowledge` 多返回一个 `pathogens` 字段（原有 `items` 等字段不变），并新增一条带登录的图片路由 `GET .../knowledge/pathogen-media/{filename}`（与 `/knowledge` 同为 `iot.knowledge.read` 权限，文件名须在病原目录 `images` 清单或锦鲤病害资料登记的图片里，否则 404）。
 
 1. **无数据库迁移。**
 2. **上线前先核对线上 RELEASE-SHA**，把线上已有、本分支没有的提交合入后再打包，避免覆盖别的会话已上线的改动。
@@ -2233,5 +2233,5 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop
    两层都要 `nginx -t` 通过后再 reload。
 3. **与病原知识库共用开关** `HUAI_PATHOGEN_DRUG_DETAIL_ENABLED`：等于 `true` 时才返回 `dose` / `course` / `not_for` / `notes`；`withdrawal` 在锦鲤接口里任何情况下都不返回。
 4. **依赖**：必须与 `claude/pathogen-guide`（第 15 节）一起或之后上线——引用条目、免责声明、禁用药清单和图片路由都取自病原知识库。
-5. **上线顺序**：后端先上，小程序后上（新小程序遇到旧后端时知识页显示“暂不可用”）。
+5. **上线顺序**：后端先上，小程序后上（新小程序遇到旧后端时知识页显示“暂不可用”）。小程序分支 `claude/mini-koi-disease` 已包含 `claude/mini-pathogen`，上传它会同时带上水产病原知识页（第 15 节对应的小程序页面），上传前确认病原知识库后端已上线。
 6. **回退**：切回旧 release，并在两层 nginx 去掉这条白名单，reload 即可；无数据需要清理。

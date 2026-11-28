@@ -123,3 +123,17 @@ def test_route_503_when_catalog_unreadable(monkeypatch, tmp_path):
     assert response.status_code == 503 and response.json()["error"]["reason_code"] == "KNOWLEDGE_UNAVAILABLE"
     # 锦鲤资料读不到时图片放行只用病原名单，不报错
     assert pathogen_guide.media_path("not-in-catalog.webp") is None
+    pathogen_image = next(image["file"] for item in pathogen_guide._catalog()["entries"]
+                          for image in item.get("images", []) if image.get("file"))
+    assert pathogen_guide.media_path(pathogen_image) is not None
+
+
+def test_media_falls_back_to_pathogen_list_on_any_koi_error(monkeypatch):
+    def broken():
+        raise RuntimeError("koi catalog broken")
+
+    monkeypatch.setattr(koi_disease_guide, "media_names", broken)
+    pathogen_image = next(image["file"] for item in pathogen_guide._catalog()["entries"]
+                          for image in item.get("images", []) if image.get("file"))
+    assert pathogen_guide.media_path(pathogen_image) is not None
+    assert pathogen_guide.media_path("not-in-catalog.webp") is None

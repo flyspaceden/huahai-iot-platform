@@ -1302,7 +1302,9 @@ RETURNING *""",
             koi_manual.require_koi(tx)
             try:
                 return koi_disease_guide.build(os.getenv("HUAI_PATHOGEN_DRUG_DETAIL_ENABLED") == "true")
-            except (OSError, ValueError, KeyError, TypeError):
+            except Exception:
+                # require_koi 在 try 外，KOI_ONLY 等 FarmError 原样抛出；这里只兜资料读取/组装失败
+                log.warning("锦鲤病害知识组装失败", exc_info=True)
                 fail("KNOWLEDGE_UNAVAILABLE", "锦鲤病害知识暂不可用", 503)
 
         return run(request, organization_id, load)
