@@ -115,7 +115,7 @@
 - 原图: 页面未标示，157,837 B（HTTP HEAD）
 - 核对: 图注「The gill of carp edema virus-infected fish (Cyprinus carpio koi) showing severe swelling of the primary filaments and necrosis of gill tissue.」
 ### koi-cev-3.webp
-- kind: ELECTRON
+- kind: EM
 - 说明: CEV 病锦鲤鳃组织透射电镜：胞质内少量病毒颗粒（箭头），插图为单个病毒粒子（比例尺 500 nm / 200 nm，论文 Figure 4）
 - 原始页面: https://pmc.ncbi.nlm.nih.gov/articles/PMC7762178/ （Figure 4）
 - 原图直链: https://cdn.ncbi.nlm.nih.gov/pmc/blobs/9caf/7762178/51833e88ae88/viruses-12-01400-g004.jpg
@@ -146,7 +146,7 @@
 - 原图: 页面未标示，111,555 B（HTTP HEAD）
 - 核对: 图注「Gill section of a koi carp infested with F. columnare. In the left figure, extensive loss of branchial structures is visible.」
 ### koi-columnaris-3.webp
-- kind: ELECTRON
+- kind: EM
 - 说明: 柱状黄杆菌感染后锦鲤鳃小片透射电镜：鳃小片结构破坏，菌体沿残存鳃小片排列（比例尺 2 μm，论文 Figure 8）
 - 原始页面: https://pmc.ncbi.nlm.nih.gov/articles/PMC3648355/ （Figure 8）
 - 原图直链: https://cdn.ncbi.nlm.nih.gov/pmc/blobs/b7ba/3648355/c34a54308eb3/1297-9716-44-27-8.jpg
@@ -243,7 +243,7 @@
 
 ## 最终采用清单（2026-11-28 下载后逐张看图）
 
-压缩：大图最长边 1280、缩略图最长边 320，`cwebp -q 80 -metadata none`；saprolegnia-1 原图大片空水面，裁出鱼体并把长边降到 960（压到约 110 KB）。kind 按本计划用 `SYMPTOM` / `MICROSCOPE` / `ELECTRON`。
+压缩：大图最长边 1280、缩略图最长边 320，`cwebp -q 80 -metadata none`；saprolegnia-1 原图大片空水面，裁出鱼体并把长边降到 960（压到约 110 KB）。kind 与病原知识库一致，用 `SYMPTOM` / `MICROSCOPE` / `EM`（图片审查后修正，2026-11-28）。
 
 **丢弃 2 张（下载后看图）：**
 - lepidorthosis-2（`File:Posocznica_(Pseudomonas_punctata).jpg`）：图上看不出腹胀或鳞片竖起，且鱼形更像茉莉鱼而非描述所说的剑尾鱼，丢弃。
@@ -260,15 +260,17 @@
 | koi-svc-2 | MICROSCOPE | 鲤上皮瘤细胞病变 | CC BY 3.0 | 66,336 / 16,170 |
 | koi-cev-1 | SYMPTOM | 锦鲤，眼凹陷、体表溃烂 | CC BY 4.0 | 21,782 / 6,948 |
 | koi-cev-2 | SYMPTOM | 锦鲤，鳃肿胀坏死 | CC BY 4.0 | 36,878 / 9,800 |
-| koi-cev-3 | ELECTRON | 锦鲤鳃，病毒颗粒 | CC BY 4.0 | 111,844 / 22,056 |
-| koi-columnaris-1 | SYMPTOM | 金鱼（朱文锦），鳃坏死 | CC BY 2.0 | 29,066 / 10,852 |
+| koi-cev-3 | EM | 锦鲤鳃，病毒颗粒 | CC BY 4.0 | 111,844 / 22,056 |
+| koi-columnaris-1 | SYMPTOM | 金鱼（朱文锦），鳃部黄白色变性区 | CC BY 2.0 | 29,066 / 10,852 |
 | koi-columnaris-2 | MICROSCOPE | 锦鲤，鳃切片 | CC BY 2.0 | 41,076 / 12,580 |
-| koi-columnaris-3 | ELECTRON | 锦鲤鳃，菌体 | CC BY 2.0 | 50,074 / 16,112 |
-| koi-lepidorthosis-1 | SYMPTOM | 金鱼，鳞片竖起 | CC BY-SA 3.0 | 19,976 / 11,496 |
-| koi-argulus-1 | MICROSCOPE | 金鱼身上取下的鲺（已裁剪） | CC BY-SA 4.0 | 73,636 / 27,188 |
+| koi-columnaris-3 | EM | 锦鲤鳃，菌体 | CC BY 2.0 | 50,074 / 16,112 |
+| koi-lepidorthosis-1 | SYMPTOM | 金鱼，原描述为水肿病，鳞片呈松球状竖起（低分辨率） | CC BY-SA 3.0 | 19,976 / 11,496 |
+| koi-argulus-1 | SYMPTOM | 金鱼身上取下的鲺，手机近摄（已裁剪） | CC BY-SA 4.0 | 73,636 / 27,188 |
 | koi-argulus-2 | MICROSCOPE | 采自鲤的日本鲺 | CC BY 4.0 | 39,176 / 4,364 |
 | koi-saprolegnia-1 | SYMPTOM | 鳟鱼，白色菌丝（已裁剪） | CC BY-SA 4.0 | 110,308 / 20,350 |
 | koi-saprolegnia-2 | SYMPTOM | 斑鳢，棉絮状物与溃疡 | CC BY 4.0 | 40,746 / 15,134 |
 | koi-saprolegnia-3 | MICROSCOPE | 水霉藏卵器与游动孢子囊 | CC BY-SA 3.0 | 43,964 / 7,140 |
 
 共保留 17 张：khv 3、svc 2、cev 3、columnaris 3、lepidorthosis 1、argulus 2、saprolegnia 3。lepidorthosis 只剩 1 张金鱼图（鳞片竖起可见但不算夸张）。
+
+**图片审查修正（2026-11-28）：** koi-argulus-1 的 kind 由 MICROSCOPE 改为 SYMPTOM（是手机近摄，不是显微照片）；电镜图 kind 由 ELECTRON 改为 EM，与病原知识库一致；koi-columnaris-1 的 caption 改为“去除鳃盖”“变性区”，与原图注一致；koi-lepidorthosis-1 的 caption 改为“原描述为水肿病，图中鳞片呈松球状竖起（金鱼，低分辨率）”，不写超出原描述的内容。

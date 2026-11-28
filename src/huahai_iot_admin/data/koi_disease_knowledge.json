@@ -357,7 +357,7 @@
         {
           "file": "koi-cev-3.webp",
           "thumb": "koi-cev-3-thumb.webp",
-          "kind": "ELECTRON",
+          "kind": "EM",
           "caption": "鲤浮肿病病锦鲤鳃组织透射电镜：胞质内的病毒颗粒（箭头），右上插图为单个病毒粒子（论文图 4）",
           "credit": "Pikulkaew S, Phatwan K, Banlunara W, Intanon M, Bernard JK.（Viruses 2020）",
           "license": "CC BY 4.0",
@@ -552,7 +552,7 @@
           "file": "koi-columnaris-1.webp",
           "thumb": "koi-columnaris-1-thumb.webp",
           "kind": "SYMPTOM",
-          "caption": "柱状黄杆菌引起的金鱼（朱文锦）鳃部病灶：掀开鳃盖可见第一鳃弓腹侧黄白色坏死区（箭头，论文图 2）",
+          "caption": "柱状黄杆菌引起的金鱼（朱文锦）鳃部病灶：去除鳃盖可见第一鳃弓腹侧黄白色变性区（箭头，论文图 2）",
           "credit": "Declercq AM, Haesebrouck F, Van den Broeck W, Bossier P, Decostere A.（Veterinary Research 2013）",
           "license": "CC BY 2.0",
           "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3648355/"
@@ -569,7 +569,7 @@
         {
           "file": "koi-columnaris-3.webp",
           "thumb": "koi-columnaris-3-thumb.webp",
-          "kind": "ELECTRON",
+          "kind": "EM",
           "caption": "柱状黄杆菌感染后锦鲤鳃小片透射电镜：鳃小片结构破坏，细长菌体沿残存组织排列（论文图 8）",
           "credit": "Declercq AM, Haesebrouck F, Van den Broeck W, Bossier P, Decostere A.（Veterinary Research 2013）",
           "license": "CC BY 2.0",
@@ -856,7 +856,7 @@
           "file": "koi-lepidorthosis-1.webp",
           "thumb": "koi-lepidorthosis-1-thumb.webp",
           "kind": "SYMPTOM",
-          "caption": "患水肿病的金鱼：鳞片向外竖起，体表呈鳞片蓬松状",
+          "caption": "原描述为水肿病，图中鳞片呈松球状竖起（金鱼，低分辨率）",
           "credit": "Taipan198 at English Wikipedia",
           "license": "CC BY-SA 3.0",
           "source_url": "https://commons.wikimedia.org/wiki/File:Hydropisie.jpg"
@@ -1311,7 +1311,7 @@
         {
           "file": "koi-argulus-1.webp",
           "thumb": "koi-argulus-1-thumb.webp",
-          "kind": "MICROSCOPE",
+          "kind": "SYMPTOM",
           "caption": "从金鱼身上取下的鲺，绿色扁圆虫体（近摄，已裁剪）",
           "credit": "G Sowmith reddy",
           "license": "CC BY-SA 4.0",
