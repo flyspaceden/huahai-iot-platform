@@ -103,8 +103,8 @@
 - Consumes: 任务 1 的对照表、任务 2 的图片清单。
 - Produces（JSON 形状，任务 4、5 依赖）：
   - `entries[].images: [{file, thumb, kind, caption, credit, license, source_url}]`，可以是空数组。
-  - `entries[].treatment: {status, summary, drugs: [{name, type, prescription, applies_to, dose, course, withdrawal, not_for, notes, basis: [sourceId]}], prevention: [str], basis: [sourceId]}`。
-  - 顶层 `drug_guide: {version, reviewed_on, mingbaizhi_edition, disclaimer, banned: [{name, basis}]}`。
+  - `entries[].treatment: {status, summary, drugs: [{name, type, prescription, applies_to, indication, dose, course, withdrawal, not_for, notes, basis: [sourceId]}], prevention: [str], basis: [sourceId]}`。
+  - 顶层 `drug_guide: {version, reviewed_on, mingbaizhi_edition, disclaimer, banned: [{name, basis}]}`（banned = 公告 250 号 + 明白纸 1 号停用兽药）。`indication` 为适应证原文，任何时候都返回（不受开关影响）。
   - 顶层 `version` 改为 `2026.11.28-r1`（实际完成日不同就用实际日期）。
 
 - [ ] **Step 1: 写会失败的校验测试** `tests/test_pathogen_catalog.py`，共三条：
@@ -230,7 +230,7 @@ it('shows placeholder for an entry without images and without drugs', () => {
 - Produces:
   - `knowledge-media.js`：`createKnowledgeMedia({ config, session, platform })` 返回 `{ load(file, scope) -> Promise<string> }`。用 `platform.downloadFile` 加登录头（写法照 `services/files.js` 里取登录头的方式），同一公司内对同一个 `file` 只下载一次（内存缓存），同时最多 4 个下载；失败时 reject。不写死域名，地址由 `config.apiBaseUrl` + 公司路径拼出。
   - 列表页：`data.tab` 取 `'pathogens' | 'feed'`；有 `pathogens` 时默认 `'pathogens'`，没有时只显示饲料知识且不显示页签。`data.category` 取 `'all' | 'parasite' | 'bacteria' | 'virus'`；`data.query` 搜索名称。点一条跳到 `/pages/knowledge/pathogen?id=<id>`。
-  - 详情页：自己再调一次 `GET /knowledge` 按 `id` 取条目。图片区可滑动，点图用 `wx.previewImage`；大图下方始终显示作者和授权。`detail_enabled` 为真时每味药一张卡（药名、处方药标记、适用对象、用法用量、疗程、休药期、不能用于、注意事项）；为假时只列药名、适用对象和处方药标记。之后是预防措施、禁用药、依据；页面底部固定免责声明全文。
+  - 详情页：自己再调一次 `GET /knowledge` 按 `id` 取条目。图片区可滑动，点图用 `wx.previewImage`；大图下方始终显示作者和授权。`detail_enabled` 为真时每味药一张卡（药名、处方药标记、适用对象、适应证、用法用量、疗程、休药期、不能用于、注意事项）；为假时只列药名、适用对象、适应证和处方药标记。之后是预防措施、禁用药、依据；页面底部固定免责声明全文。
 
 - [ ] **Step 1: 建工作目录。** 在 `huahai-iot-miniapp` 仓库执行 `git worktree add -b claude/mini-pathogen ../huahai-iot-miniapp-pathogen-20261128 9d60430`。`config.js` 是 gitignore 的，从 `config.example.js` 复制一份。
 - [ ] **Step 2: 写会失败的测试** `tests/knowledge-pathogen.test.cjs`（用 `tests/page-harness.js`，写法照 `tests/account-pages.test.js`），四条：
