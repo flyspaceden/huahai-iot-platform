@@ -355,8 +355,11 @@ def read_latest(tx, unit_ids: list[str], metric_codes: list[int]) -> list[dict]:
 
 
 def read_chunk(tx, unit_id, reading: dict, since_ms: int, until_ms: int, buckets: int) -> list[dict]:
+    # 迁移 next/045 的 farm.koi_unit_telemetry：结果与 farm.iot_unit_telemetry(…, false, …) 完全相同
+    # （tests/farm/test_koi_fast_series_045_postgres.py），只按“盒子 + 通道”走索引取数。
+    # 2026-11-28 生产实测：原函数读一天一路要几十秒到几分钟，30 天曲线首轮要一小时以上。
     rows = tx.one(
-        "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,false,%s,%s,%s) AS rows",
+        "SELECT farm.koi_unit_telemetry(%s,%s,%s,%s,%s,%s,%s) AS rows",
         (unit_id, reading["metric_code"], since_ms, until_ms, reading["gateway_id"], reading["channel_id"],
          buckets),
     )["rows"]
