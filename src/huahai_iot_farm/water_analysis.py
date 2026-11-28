@@ -96,6 +96,18 @@ def current_value(item: dict | None, now_ms: int) -> tuple[float, int] | None:
     return value, at
 
 
+SALINITY_PPM_FACTOR = {"ppm": 1, "mg/L": 1, "‰": 1000, "PSU": 1000, "g/L": 1000}
+
+
+def salinity_ppm(entry: tuple[float, int] | None, channel: dict | None,
+                 now_ms: int) -> tuple[float, int] | None:
+    """盐度当前值按通道单位换算成 ppm；过期、单位为空或不认识都记为 None（模型按 0 处理）。"""
+    if entry is None or now_ms - entry[1] > FRESH_MS:
+        return None
+    factor = SALINITY_PPM_FACTOR.get(str((channel or {}).get("unit") or "").strip())
+    return None if factor is None else (entry[0] * factor, entry[1])
+
+
 def _read_segment(run, unit_id, reading: dict, low: int, high: int, buckets: int) -> list[dict]:
     """读一小段（各用一个短事务）。同一通道在这段有多个历史来源时对半拆开再试；拆到一个桶仍冲突就跳过这一桶。
     其他异常向上抛，由整口塘记失败（缓存不更新，下一轮重读）。"""
@@ -189,9 +201,7 @@ def analyse_company(service, actor: dict, company_id: str, *, now: datetime | No
                 continue
             channels = plan["channels"]
             current = {name: current_value(channels[name], now_ms) for name in (*REQUIRED, "sal")}
-            sal = current["sal"]
-            if sal is not None and now_ms - sal[1] > FRESH_MS:
-                current["sal"] = None  # 盐度过期按 0 处理
+            current["sal"] = salinity_ppm(current["sal"], channels["sal"], now_ms)
             series = {name: _series(run, cache, unit_id, name, channels[name], now, now_ms)
                       for name in SERIES_METRICS}
             result = analyse(now_ms, current, series, plan["keys"])

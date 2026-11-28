@@ -24,7 +24,7 @@ def iso(ms):
 
 def row(code, unit=POND_A, value="7", at=None, channel=None):  # overview_iot 的一条读数
     return {"unit_id": unit, "gateway_id": "20000000-0000-0000-0000-000000000001",
-            "channel_id": channel or f"c{code}", "metric_code": code, "unit": "",
+            "channel_id": channel or f"c{code}", "metric_code": code, "unit": "ppm" if code == 41210 else "",
             "value_text": value, "observed_at": at, "quality": "SUSPECT", "source_type": "DEVICE"}
 
 
@@ -149,3 +149,11 @@ def test_print_mode_computes_without_writing(capsys):
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
     assert {line["unit_id"] for line in lines} == {POND_A, POND_KOI}
     assert any(line["analysis"] and line["analysis"]["limitation"] for line in lines)
+
+
+def test_salinity_converted_to_ppm_by_channel_unit():
+    entry = (9.5, NOW_MS - 60_000)
+    assert wa.salinity_ppm(entry, {"unit": "‰"}, NOW_MS) == (9500.0, NOW_MS - 60_000)
+    assert wa.salinity_ppm((9507.0, NOW_MS - 60_000), {"unit": "ppm"}, NOW_MS)[0] == 9507.0
+    assert wa.salinity_ppm(entry, {"unit": "μS/cm"}, NOW_MS) is None  # 不认识的单位按 None（模型取 0）
+    assert wa.salinity_ppm(entry, {"unit": ""}, NOW_MS) is None
