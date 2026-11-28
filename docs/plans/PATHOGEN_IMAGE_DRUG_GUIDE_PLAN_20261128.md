@@ -23,7 +23,7 @@
 - 不改现有 `items`（饲料知识）的返回形状，不改 045 函数，不删 `farm-20261128-market`。
 - 界面全部用中文，沿用两端现有的设计令牌和三态写法（加载中 / 出错 / 无权限）。
 - **不要过度测试**（仓库 `CLAUDE.md`）：每个任务只写证明主流程和权限安全的少量用例。审查类子代理用 Sonnet + high；小问题只记录，不单独开修复轮。全量测试只在任务 7 跑一次。
-- 提交信息沿用 `type(scope): 描述`，末尾加 `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`。
+- 提交信息沿用 `type(scope): 描述`，末尾加 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
 
 ## Review Focus
 

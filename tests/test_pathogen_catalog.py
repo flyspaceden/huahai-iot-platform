@@ -42,7 +42,7 @@ def test_every_drug_is_sourced_and_not_banned():
     # 禁用药名称取中文名片段（含别名、分项），逐一不得出现在药名里
     banned_terms = {t for b in guide["banned"] for t in re.findall(r"[一-鿿]{2,}", b["name"])}
     banned_terms -= {"及其盐", "类及其盐"}
-    assert len(guide["banned"]) == 21 + 7 and banned_terms  # 公告250号21项 + 明白纸1号停用7种
+    assert len(guide["banned"]) == 21 + 2 and banned_terms  # 公告250号21项 + 明白纸1号停用兽药2组（原文分组）
     for entry in CATALOG["entries"]:
         for drug in entry["treatment"]["drugs"]:
             label = (entry["id"], drug.get("name"))
@@ -61,6 +61,6 @@ def test_every_image_file_exists_with_license():
             for key in ("file", "thumb"):
                 assert pattern.match(image[key]), image[key]
                 assert (MEDIA / image[key]).is_file(), image[key]
-            assert (MEDIA / image["file"]).stat().st_size <= 120 * 1024, image["file"]
+            assert (MEDIA / image["file"]).stat().st_size <= 120_000, image["file"]
             assert _filled(image["credit"]) and _filled(image["license"]), image["file"]
             assert image["source_url"].startswith("https://"), image["file"]

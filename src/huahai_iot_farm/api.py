@@ -2762,6 +2762,19 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
             service.iot_reader(actor, str(organization_id), None, "knowledge", dict(request.query_params)),
         )
 
+    @router.get(ORG_PATH + "/knowledge/pathogen-media/{filename}")
+    def knowledge_pathogen_media(request: Request, organization_id: UUID, filename: str):
+        # 与 /knowledge 同一登录与权限（route_permission 按 knowledge 资源取 iot.knowledge.read）
+        service.context(request, organization_id)
+        from huahai_iot_admin.pathogen_guide import media_path
+
+        path = media_path(filename)
+        if path is None:
+            fail("RESOURCE_NOT_FOUND", "图片不存在", 404)
+        return FileResponse(path, media_type="image/webp", headers={
+            "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff",
+        })
+
     from . import alert_retired
 
     alert_retired.install(router, service, result, ORG_PATH)
