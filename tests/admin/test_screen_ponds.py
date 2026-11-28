@@ -1419,7 +1419,8 @@ def test_snapshot_carries_water_analysis(computed_at):
 
 @pytest.mark.parametrize("missing", [41201, 41202, 41206])
 def test_snapshot_water_analysis_needs_all_inputs_published(missing):
-    tx = Tx(); tx.analysis = {"computed_at": NOW, "status": "OK", "method_version": 1, "payload": {"status": "OK"}}
+    tx = Tx()
+    tx.analysis = {"computed_at": NOW, "status": "OK", "method_version": 1, "payload": {"status": "OK"}}
     published = [code for code in (41201, 41202, 41206) if code != missing]
     assert snapshot_with(tx, metric_codes=published)["water_analysis"] is None
     assert not any("pond_water_analysis_read" in sql for sql, _ in tx.queries)
