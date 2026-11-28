@@ -289,6 +289,9 @@ def route_permission(path, method):
         if len(p) > 1 and (p[1] in {"fish", "fish-options"} or p[1].startswith("fish-")):
             # 鱼档案：看按“看记录”（photos.read）；写（管理鱼档案）在业务事务内先查公司类型（非锦鲤 409）再查权限
             return None if write else "photos.read"
+        if len(p) > 1 and p[1] == "disease-knowledge" and not write:
+            # 锦鲤病害知识库：与 /knowledge 同为“看知识库”
+            return "iot.knowledge.read"
         # 锦鲤公司级接口：读按“看读数”；作废手工读数要“录入人本人或能改提醒设置”，在业务事务内核验。
         return None if write else "iot.telemetry.read"
     if resource == "species-alert-standards":

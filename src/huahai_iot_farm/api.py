@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import secrets
 import time
 from datetime import UTC, date, datetime
@@ -1291,6 +1292,20 @@ RETURNING *""",
     @router.get(ORG_PATH + "/koi/pools")
     def koi_pools(request: Request, organization_id: UUID):
         return run(request, organization_id, koi_board.pools)
+
+    @router.get(ORG_PATH + "/koi/disease-knowledge")
+    def koi_disease_knowledge(request: Request, organization_id: UUID):
+        # 权限 iot.knowledge.read 由 route_permission 在进业务前核；先判公司类型（非锦鲤 409 KOI_ONLY）
+        from huahai_iot_admin import koi_disease_guide
+
+        def load(tx):
+            koi_manual.require_koi(tx)
+            try:
+                return koi_disease_guide.build(os.getenv("HUAI_PATHOGEN_DRUG_DETAIL_ENABLED") == "true")
+            except (OSError, ValueError, KeyError, TypeError):
+                fail("KNOWLEDGE_UNAVAILABLE", "锦鲤病害知识暂不可用", 503)
+
+        return run(request, organization_id, load)
 
     @router.get(ORG_PATH + "/units/{unit_id}/koi/board")
     def koi_unit_board(request: Request, organization_id: UUID, unit_id: UUID):
