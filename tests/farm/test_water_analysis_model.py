@@ -51,6 +51,13 @@ def test_stale_input_is_no_data():            # 11-28 04:00：探头 02:39 后�
     r = run(1795809600000)
     assert r["status"] == "NO_DATA" and r["reason"] == "INPUT_STALE"
 
+def test_current_do_at_or_below_bad_point_line_is_invalid():   # 同 5.1 坏点：探头出水
+    now = 1795590000000
+    for bad in (0.0, 0.2):
+        current = {"temp": (20.0, now - 60_000), "ph": (8.0, now - 60_000), "do": (bad, now - 60_000)}
+        r = m.analyse(now, current, {"do": [], "temp": [], "ph": []}, ALL)
+        assert r["status"] == "NO_DATA" and r["reason"] == "INPUT_INVALID"
+
 def test_real_probe_items_are_dropped():
     r = run(1795590000000, keys=("no2", "tan_limit"))
     assert [i["key"] for i in r["items"]] == ["no2", "tan_limit"] and r["level"] == "LOW"

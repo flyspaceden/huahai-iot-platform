@@ -214,7 +214,8 @@ def analyse(now_ms: int, current: dict, series: dict, keys: tuple[str, ...]) -> 
             return _no_data(now_ms, "INPUT_STALE", keys)
         readings[name] = entry
     temp_c, ph, do_now = readings["temp"][0], readings["ph"][0], readings["do"][0]
-    if not (4 <= ph <= 11 and 0 <= temp_c <= 45 and 0 <= do_now <= 40):
+    # 当前溶氧 ≤ 0.2 同 5.1 坏点（探头出水），按读数无效处理
+    if not (4 <= ph <= 11 and 0 <= temp_c <= 45 and 0.2 < do_now <= 40):
         return _no_data(now_ms, "INPUT_INVALID", keys)
     sal_entry = current.get("sal")
     salinity_ppt = (sal_entry[0] if sal_entry is not None else 0) / 1000
