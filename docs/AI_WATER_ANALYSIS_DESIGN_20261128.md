@@ -141,9 +141,11 @@
 status: "OK" | "NO_DATA"
 reason: NO_DATA 时的原因码（INPUT_STALE / NOT_ENOUGH_HISTORY / INPUT_INVALID）
 analyzed_at, method_version: 1
+fraction_text: 有毒氨占比的文字，如 "6.5%"
 level: "LOW" | "MEDIUM" | "HIGH"
 items: [ {key: "tan"|"no2"|"nh3"|"tan_limit", label, unit, value, value_text, low?, low_text?, high?, high_text?, grade: "ROUGH"|"FIRM", extra?} ]
-        （nh3 的 extra 带占比；tan_limit 没有范围；没被 6.1 选中的项不出现）
+        （nh3 带 extra_text“占氨氮 6.5%”；tan_limit 没有范围；没被 6.1 选中的项不出现；
+         NO_DATA 时 items 仍列出各项的 key/label/unit/grade，只是没有数值，供界面显示“—”）
 conclusion, advice
 inputs: [ {label, value_text, observed_at?} ]   用到的读数，给依据页
 fraction_hours: [ [小时起点毫秒, 占比百分数], … ]  今天各小时，最多 24 个
@@ -172,7 +174,7 @@ limitation: 固定的一句“不是探头实测”的说明
 
 - **契约**：`index.json` 的 `ponds[]` 每项新增一个**可选**键 `analysis`。不出现 = 本塘不适用，网页不显示这一块。出现时：
   `{status: "OK"|"NO_DATA", analyzed_at, level, items: [{key: "tan"|"no2", label, unit, value, low, high}]}`，其中 `value`、`low`、`high` 是后端格式化好的**文字**（形如 `0.2`、`0.05`），网页原样显示。
-  `NO_DATA` 时只有 `status`。**不含**有毒氨、警戒线、结论、建议、依据（用户已定：操作建议不对外）。`schema` 仍为 1。契约文档（爱买买仓库 `docs/superpowers/plans/2026-11-26-huahai-market-live-site.md` 的“数据契约 v1”和本仓库对应计划）两边同步改。
+  `NO_DATA` 时只有 `status` 和 `items`（每项只有 `key`、`label`、`unit`，供网页显示“暂无分析”的格子）。**不含**有毒氨、警戒线、结论、建议、依据（用户已定：操作建议不对外）。`schema` 仍为 1。契约文档（爱买买仓库 `docs/superpowers/plans/2026-11-26-huahai-market-live-site.md` 的“数据契约 v1”和本仓库对应计划）两边同步改。
 - **物联网导出**：`market_export.build_index` 在登记过的公开塘上读分析表，按上面的白名单拼 `analysis`。
 - **取回脚本** `fetch_live.py`：塘这一层允许多一个可选键 `analysis`，并严格校验其内部结构；其余校验不变。
 - **网页**：塘口页“养殖环境”读数下方加“AI 水质分析”区块：“AI 分析”标签、风险等级、氨氮和亚硝酸盐两格（数值 + 范围）、一行小字“由水温、pH、溶氧等实时读数分析得出，不是探头实测”。`NO_DATA` 时两格显示“暂无分析”。不画曲线。AI 分析不参与“实时数据/数据中断”判断。页脚来源说明补一句区分实测与 AI 分析。首页面板、基地页不放。
