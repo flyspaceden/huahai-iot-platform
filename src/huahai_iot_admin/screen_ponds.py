@@ -6,6 +6,7 @@ from uuid import UUID
 import psycopg
 
 from huahai_iot_farm import alert_presentation, alert_settings, alert_view, history_projection, point_profiles
+from huahai_iot_farm import water_analysis_model
 from huahai_iot_farm.models import measure_labels
 from huahai_iot_farm.repository import FarmError, digest, fail
 
@@ -862,6 +863,14 @@ def critical(service, user, station, revision_id, config, excluded_unit_id=None)
     return service.run(actor, station.organization_id, get)
 
 
+def _water_analysis(tx, unit, now):
+    """读本塘最新一条 AI 分析；函数返回的 computed_at 是 UTC 文本，先转成带时区时间再交给 present。"""
+    row = tx.one("SELECT farm.pond_water_analysis_read(%s) AS analysis", (unit["unit_id"],))["analysis"]
+    if row is not None and isinstance(row["computed_at"], str):
+        row = {**row, "computed_at": datetime.fromisoformat(row["computed_at"])}
+    return water_analysis_model.present(row, int(now.timestamp() * 1000))
+
+
 def snapshot(
     service, user, station, revision_id, config, unit_id, channel_catalog=None,
     *, repository=None, include_history=True, advice_reader=None,
@@ -982,6 +991,9 @@ def snapshot(
                     aeration_advice = predict_from_reported_channels(station, selected, {}, advice_reader, now)
                 except (MetadataRepositoryError, TDengineQueryError, TimeoutError, ConnectionError, OSError):
                     statuses["aeration_advice"] = "UNAVAILABLE"
+        water_analysis = (
+            _water_analysis(tx, unit, now) if telemetry and "metrics" in config["modules"] else None
+        )
         legacy = screen_pond_legacy.read(tx, unit, repository, config, now)
         statuses.update(legacy["module_status"])
         legacy_alerts, statuses["legacy_alerts"] = screen_legacy_alerts.read(tx, unit, config)
@@ -1007,6 +1019,7 @@ def snapshot(
             "inspections": legacy["inspections"],
             "advice": legacy["advice"],
             "aeration_advice": aeration_advice,
+            "water_analysis": water_analysis,
             "devices": devices,
             "metrics": list(metrics.values())
             if telemetry and set(config["modules"]) & {"metrics", "trends"}
