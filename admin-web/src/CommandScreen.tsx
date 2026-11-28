@@ -16,6 +16,7 @@ import { useWaterMonitor } from './WaterMonitor'
 import RemoteSensingDialog, { useRemoteCatalog } from './RemoteSensing'
 import AerationAdviceCard, { validAerationAdvice } from './AerationAdviceCard'
 import { ScreenAlertOverview, ScreenDetailDialog, ScreenSensorOverview } from './CommandScreenPanels'
+import { WaterAnalysisDetail, WaterAnalysisPanel, validWaterAnalysis } from './WaterAnalysisPanel'
 import './command-viewport.css'
 import ScreenAlertDetails from './ScreenAlertDetails'
 import PondAlertCenter from './PondAlertCenter'
@@ -74,7 +75,7 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
   const knowledgeDevice = !pond && !preview && selected?.source_type === 'DEVICE' && (scope === 'base' || selected.screen_status === 'ACTIVE')
   const waterMonitor = useWaterMonitor(selected?.station_id, knowledgeDevice, 'screen')
   const marketEntry = <a className="command-market-link" href="https://market.huahainongke.com/" target="_blank" rel="noopener noreferrer" aria-label="AI农贸市场（新标签打开）">AI农贸市场<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3h7v7m0-7L10 14"/><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></svg></a>
-  type Detail = 'capabilities' | 'knowledge' | 'alerts' | 'advice' | 'telemetry' | 'inspections'
+  type Detail = 'capabilities' | 'knowledge' | 'alerts' | 'advice' | 'telemetry' | 'inspections' | 'water'
   const [detailState, setDetailState] = useState<{stationId: string; name: Detail; focus?: string} | null>(null)
   const detailKey = selectedId + ':' + (selected?.screen_status ?? '') + ':' + (pond?.scope.epoch ?? '') + ':' + (pond?.catalog?.scope_fingerprint ?? '') + ':' + (pond?.selected ?? '')
   const detail = detailState?.stationId === detailKey ? detailState.name : null
@@ -103,8 +104,9 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
   const [knowledgeTab, setKnowledgeTab] = useState<'pathogens' | 'feed'>('pathogens')
   const [adviceTab, setAdviceTab] = useState<'aeration' | 'feeding'>('aeration')
   const water = waterMonitor.snapshot?.station_id === selectedId ? waterMonitor.snapshot : null
-  const detailTitles = {capabilities:'基地感知能力',knowledge:'农事知识库',alerts:'预警与处置',advice:'增氧／投喂建议',telemetry:'传感器数据与历史趋势',inspections:'品质与安全检测'}
+  const detailTitles = {capabilities:'基地感知能力',knowledge:'农事知识库',alerts:'预警与处置',advice:'增氧／投喂建议',telemetry:'传感器数据与历史趋势',inspections:'品质与安全检测',water:'AI 水质分析依据'}
   const layoutOnly=preview&&data?.snapshot.layout_only===true
+  const waterAnalysis = pond?.snapshot?.water_analysis
   const snapshot = data?.snapshot
   const status = snapshot?.module_status ?? {}
   const observations = snapshot?.observations ?? []
@@ -137,6 +139,7 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
           <ScreenMap stations={stations} scope={scope} selectedStationId={selectedId} onSelect={onSelect} remoteStationIds={remoteStationIds} remotePendingStationIds={new Set(remoteCatalog.jobs.map(job=>job.station_id))} onOpenRemote={openRemote} remoteAreas={scope==='platform'?remoteCatalog.items.filter(item=>!item.station_id):[]} onOpenRemoteArea={openRemoteArea}/>
         </Panel>
         <ScreenSensorOverview title={layoutOnly?'塘口指标与趋势':undefined} key={screenScope + ':' + (pond?.selected ?? '')} observations={!config || config.modules?.includes('metrics') !== false ? observations : []} metrics={data?.metrics ?? []} channels={data?.channels ?? []} message={pond ? pond.message || (status.metrics==='UNAVAILABLE'?'本塘传感器数据暂不可用':moduleMessage('metrics', '本塘暂无有效读数')) : unavailable || moduleMessage('metrics', '当前基地暂无观测')} onDetails={key => openDetail('telemetry', key)}/>
+        {pond && <WaterAnalysisPanel key={'water:' + screenScope + ':' + pond.selected} value={waterAnalysis} onDetails={() => openDetail('water')}/>}
       </div>
       <ScreenAlertOverview snapshot={snapshot} water={water} readError={waterMonitor.error} unavailable={alertUnavailable} otherAlerts={otherAlerts} pondHealth={pond ? pond.snapshot?.alert_page?.health ?? null : undefined} mainHasMore={pond?.snapshot?.alert_page?.has_more} onDetails={() => openDetail('alerts')}/>
     </div>
@@ -158,6 +161,7 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
       {detail === 'alerts' && !pond && <ScreenAlertDetails key={selectedId} stationId={selectedId} snapshot={water} error={waterMonitor.error} refresh={waterMonitor.refresh} monitoringEnabled={knowledgeDevice} alerts={status.alerts === 'FORBIDDEN' ? [] : snapshot?.alerts ?? []} alertsAvailable={Boolean(snapshot) && !unavailable && (!config?.modules || config.modules.includes('alerts')) && !['UNAVAILABLE', 'PARTIAL_UNAVAILABLE', 'DISABLED', 'FORBIDDEN'].includes(status.alerts ?? '')} alertMessage={moduleMessage('alerts', snapshot ? '当前无待处置告警' : '预警数据尚未读取，暂不能判断当前状态')} analysis={preview ? <p className="command-empty">配置预览不读取病害分析数据，请返回正式大屏查看。</p> : <CommandDiseasePreview waterMonitor={{...waterMonitor, snapshot: water}} key={selectedId} stationId={selected?.station_id} enabled={!preview&&(scope==='base'||selected?.screen_status==='ACTIVE')} deviceSource={selected?.source_type === 'DEVICE'}/>}/>}
       {detail === 'telemetry' && <><PlatformTelemetry key={detailKey} focusKey={detailState?.focus} historyChannels={pond?.snapshot?.history_channels} screenPond={pond?.catalog && pond.selected ? {frame:pond.catalog,unit_id:pond.selected,onScopeChanged:pond.invalidate} : undefined} slug={data?.slug} revision={data?.boot.revision.revision_id} observations={observations} metrics={data?.metrics ?? []} channels={data?.channels ?? []} trendEnabled={Boolean(config?.modules?.includes('trends'))} hours={config?.trend_hours ?? 6} showMetrics={!config || config.modules?.includes('metrics') !== false} demoStationId={data?.demo ? selected?.station_id : undefined} notice={status.metrics === 'PARTIAL_UNAVAILABLE' ? moduleMessage('metrics', '') : undefined} message={unavailable || moduleMessage('metrics', '当前基地暂无观测')}/>{pond&&<ScreenPondLegacyReadings key={pond.selected} rows={pond.snapshot?.legacy_observations??[]} status={pond.snapshot?.module_status.legacy_metrics} metrics={pond.snapshot?.metrics}/>}</>}
       {detail === 'inspections' && (pond ? <>{pond.catalog && pond.selected ? <ScreenPondDocuments key={pond.catalog.scope_fingerprint + ':' + pond.selected} frame={pond.catalog} unitId={pond.selected} onScopeChanged={pond.invalidate}/> : <p className="command-empty">{pond.message || '请选择塘口查看资质与检测资料'}</p>}{pond.selected && (Boolean(pond.snapshot?.inspections.length) || Boolean(pond.snapshot && !['DISABLED','NO_DATA','OK'].includes(pond.snapshot.module_status.inspections))) && <ScreenPondInspections rows={pond.snapshot?.inspections??[]} status={pond.snapshot?.module_status.inspections}/>}</> : <><div className="command-record-list">{snapshot?.inspections?.length ? snapshot.inspections.map((row, index) => <article key={text(row.inspection_id, String(index))}><strong>检测批次 {text(row.batch_id)}</strong><p>{({PASS:'检测通过',FAIL:'检测未通过',INCONCLUSIVE:'结论待定'} as Record<string,string>)[text(row.status)] ?? text(row.status)}</p></article>) : <p className="command-empty">{moduleMessage('inspections', '暂无已完成检测记录')}</p>}</div><div className="command-tags">{['病毒病菌', '动物 DNA', '植物 DNA', '无抗', '药残'].map(label => <span key={label}>{label}</span>)}</div><small>检测方向展示，不代表已取得对应检测结果</small></>)}
+      {detail === 'water' && (validWaterAnalysis(waterAnalysis) ? <WaterAnalysisDetail value={waterAnalysis}/> : <p className="command-empty">暂无分析：数据恢复后自动更新。</p>)}
     </ScreenDetailDialog>}
 
     <footer className="command-footer">{footer ?? <><span>{config?.footer}</span><span>仅展示当前基地获授权数据</span></>}</footer>

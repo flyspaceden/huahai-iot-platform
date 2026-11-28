@@ -19,7 +19,9 @@
  * 地图面板至少占视口约 45%（不低于 380px），多出的高度都给地图；读数区默认两行卡片，空间不够时先缩到一行（翻页看其余）。
  * 两者最小值加起来仍放不下时（矮屏、提示条多），主屏整体纵向滚动，地图不再被压成一条。 */
 .screens-shell .command-single-viewport{--command-map-min:max(380px,calc(45dvh / var(--sc-zoom, 1)));--command-map-card:clamp(190px,25%,360px);--sensor-card-min:300px;--sensor-card-h:40px;--sensor-gap:var(--sp-8);--sensor-rows:2;--command-sensor-min:calc(var(--sensor-card-h) + 66px)}
-.screens-shell .command-single-viewport .command-display-grid{grid-template-rows:minmax(0,1fr);min-height:calc(var(--command-map-min) + var(--sp-12) + var(--command-sensor-min))}
+.screens-shell .command-single-viewport .command-display-grid{grid-template-rows:minmax(0,1fr);min-height:calc(var(--command-map-min) + var(--sp-12) + var(--command-sensor-min) + var(--command-water-min,0px))}
+/* 选塘后有 AI 水质分析面板时，把它的高度（含间距）算进最低高度，地图仍不低于 --command-map-min */
+.screens-shell .command-single-viewport .command-display-grid:has(.water-analysis){--command-water-min:calc(var(--sp-12) + 136px)}
 .screens-shell .command-single-viewport .command-map-and-sensors{display:flex;flex-direction:column;gap:var(--sp-12);min-width:0;min-height:0}
 .screens-shell .command-single-viewport .command-map-panel{display:flex;flex-direction:column;flex:1 1 0;min-height:var(--command-map-min)}
 .screens-shell .command-single-viewport .command-panel{border-radius:var(--r-10)}
@@ -133,6 +135,7 @@
   .screens-shell .command-single-viewport{--sensor-card-h:36px}
   /* 矮屏（如 1280×800、1366×768）以一屏放下为先：地图不再强制 380px，保底 240px 并占满其余高度；读数一行；主屏不滚动 */
   .screens-shell .command-single-viewport{--command-map-min:240px;--sensor-rows:1}
+  .screens-shell .command-single-viewport .command-display-grid:has(.water-analysis){--command-water-min:calc(var(--sp-8) + 104px)}
   /* 预警只留状态与标题（描述在详情里），保证本塘至少放下一条 */
   .screens-shell .command-single-viewport .command-alert-item p{display:none}
   .screens-shell .command-single-viewport .command-alert-item h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
