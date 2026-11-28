@@ -12,6 +12,8 @@ from huahai_iot_farm import runtime
     [
         "farm.quality_report_weather_rows(uuid,uuid,uuid,bigint,bigint,bigint)",
         "farm.environment_source_point_options(uuid)",
+        # 迁移 next/047 没执行：启动明确报缺函数，不静默当关
+        "farm.pathogen_drug_detail_enabled()",
     ],
 )
 def test_missing_full_environment_rpc_fails_startup_before_any_provider_or_service(
