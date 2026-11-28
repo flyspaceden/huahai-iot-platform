@@ -21,7 +21,7 @@ import psycopg
 
 from huahai_iot.metrics import get_metric
 
-from . import koi_manual
+from . import koi_disease_risk, koi_manual
 from .koi_derived import swing, unionized_ammonia
 from .koi_indicators import GROUP_TITLES, INDICATORS, RANGES_VERSION, rate
 from .repository import fail
@@ -455,4 +455,6 @@ def board(tx, unit_id, now=None):
         ],
         "can_submit_manual": SUBMIT in permissions,
         "can_configure_alert": CONFIGURE in permissions,
+        # 病害风险提示（环境线索，不是诊断）；资料读不到时为 null，看板其他内容照常
+        "disease_risks": koi_disease_risk.for_items(items, now),
     }

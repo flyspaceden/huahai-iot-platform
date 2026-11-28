@@ -51,6 +51,7 @@ def test_pools_and_board(koi_clients, koi_unit):
     keys = [i["key"] for g in data["groups"] for i in g["items"]]
     assert len(keys) == 18 and sorted(keys) == sorted(INDICATORS)
     assert data["can_submit_manual"] is True
+    assert set(data["disease_risks"]) == {"version", "watch", "season", "temp_text", "note"}
     # 只看的成员能看看板，但不能填数
     viewer = get_board(koi_clients.viewer, koi_unit)
     assert viewer["can_submit_manual"] is False and viewer["can_configure_alert"] is False
