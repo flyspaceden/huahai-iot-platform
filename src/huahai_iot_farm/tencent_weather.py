@@ -20,7 +20,8 @@ from .coordinates import convert_point
 ENDPOINT = "https://apis.map.qq.com/ws/weather/v1/"
 SOURCE = {"code": "TENCENT_LOCATION", "name": "腾讯位置服务"}
 CACHE_SECONDS = 300
-# 逆地址解析配额小，且同一片地方地址基本不变：地址结果缓存 6 小时。
+# 地址只取天气接口自带的省/市/区（同老版确权小程序），不再调用配额很小的逆地址解析（用户决定 2026-11-26）。
+# 同一片地方地址基本不变：地址结果缓存 6 小时。
 ADDRESS_CACHE_SECONDS = 6 * 3600
 ADDRESS_FAILURE_CACHE_SECONDS = 60
 MAX_BYTES = 262144
@@ -111,10 +112,13 @@ def _address(payload, received_at):
     if payload["status"] != 0:
         return _failure("LOCATION_PROVIDER_UNAVAILABLE")
     result = payload.get("result")
-    parts = result.get("address_component") if isinstance(result, dict) else None
+    rows = result.get("realtime") if isinstance(result, dict) else None
+    parts = rows[0] if isinstance(rows, list) and len(rows) == 1 else None
     if not isinstance(parts, dict):
         return _failure("LOCATION_RESPONSE_INVALID")
-    address = {key: parts.get(key, "") for key in ("province", "city", "district", "street")}
+    # 天气接口只给到区县，没有街道；street 保留为空串，返回结构不变。
+    address = {key: parts.get(key, "") for key in ("province", "city", "district")}
+    address["street"] = ""
     if any(not isinstance(value, str) or len(value) > 100 for value in address.values()):
         return _failure("LOCATION_RESPONSE_INVALID")
     title = "".join(dict.fromkeys(value.strip() for value in address.values() if value.strip()))
@@ -153,6 +157,7 @@ class TencentCurrentWeather:
     def get_address(self, *, organization_id, user_id, latitude, longitude):
         # 用户确认（2026-11-25）：地址只是公开地理信息，同一约100米格子内所有人共用一条缓存，省腾讯逆地址解析配额；
         # 缓存键不含公司和用户，结果里也没有公司或用户信息。失败结果短缓存，配额用尽时不反复撞腾讯。
+        # 2026-11-26 起改为读天气接口里的省/市/区，不再用逆地址解析。
         return self._get_weather(kind="address", parser=_address, organization_id="shared",
                                  station_id="address", latitude=latitude,
                                  longitude=longitude, coordinate_system="GCJ02",
@@ -206,12 +211,11 @@ class TencentCurrentWeather:
                 {
                     "key": self._key,
                     "location": f"{converted[1]:.6f},{converted[0]:.6f}",
-                    **({"get_poi": "0"} if kind == "address" else {"type": kind}),
+                    "type": "now" if kind == "address" else kind,
                     "output": "json",
                 }
             )
-            endpoint = "https://apis.map.qq.com/ws/geocoder/v1/" if kind == "address" else ENDPOINT
-            payload = self._transport(endpoint + "?" + query, timeout=8)
+            payload = self._transport(ENDPOINT + "?" + query, timeout=8)
             value = parser(payload, self._clock())
         except HTTPError as error:
             value = _failure(

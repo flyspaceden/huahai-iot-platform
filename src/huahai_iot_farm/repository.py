@@ -541,6 +541,12 @@ AS is_reviewer
         if route.startswith("member:") and "phone" not in payload.model_fields_set:
             # 第四期给停用 / 恢复加了可选的 phone：不带时保持原hash，旧回执照常重放。
             binding["payload"].pop("phone", None)
+        if route.startswith("koi-fish-photo:"):
+            # 046 给鱼照片登记加了 media_kind / duration_s：没带时保持原hash，
+            # 上线前发出的照片命令照常重放（R11）。只认带冒号的登记路由，作废 / 补体长不受影响。
+            for field in ("media_kind", "duration_s"):
+                if field not in payload.model_fields_set:
+                    binding["payload"].pop(field, None)
         if route.startswith("member-configuration:"):
             # 本轮早期候选将未提交的分工参数null计入hash；退役API字段后仍保留原命令回放。
             binding["payload"]["responsibility_unit_ids"] = None

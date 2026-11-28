@@ -2,3 +2,5 @@
 # 只追加农事环境，不替换原ExecStart、用户、沙箱或管理连接配置。
 [Service]
 EnvironmentFile=/etc/huahai-iot-admin/farm-api.env
+# 私有目录（farm-api.env 的 HUAI_FARM_PRIVATE_STORAGE_ROOT）若迁到 /data（DEPLOYMENT.md 10.23.2），原服务是 ProtectSystem=strict，
+# 须在本 drop-in 追加 ReadWritePaths=/data/huahai-iot-admin/farm-media，否则上传写不进去；各 worker 的 drop-in 同样要加。

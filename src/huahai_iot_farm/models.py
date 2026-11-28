@@ -1,7 +1,7 @@
 """农户业务固定输入契约；数量不接受浮点 JSON。"""
 
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -383,7 +383,7 @@ POND_MAP_MAX_BYTES = 8 * 1024 * 1024
 
 class UploadTicket(Input):
     client_asset_id: UUID
-    content_type: Literal["image/jpeg", "image/png", "application/pdf"]
+    content_type: Literal["image/jpeg", "image/png", "application/pdf", "video/mp4"]
     byte_size: int = Field(gt=0, le=20_000_000)
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     purpose: Literal[
@@ -1121,14 +1121,40 @@ class KoiFishDeletion(KoiCommand):
 KoiPhotoLength = Annotated[Decimal, Field(allow_inf_nan=False)]
 
 
+KOI_VIDEO_SECONDS_MIN = Decimal("0.1")
+KOI_VIDEO_SECONDS_MAX = Decimal("31.0")  # 小程序拦 30 秒，后端留 1 秒误差
+
+
 class KoiFishPhotoIn(KoiCommand):
-    """给鱼登记一张照片（离线队列发出）：attachments 正好 1 个已上传的素材；
-    体长范围（1.0–150.0，最多一位小数）与素材归属由 koi_fish_photos 核验。"""
+    """给鱼登记一张照片或一段短视频（离线队列发出）。
+
+    - PHOTO（缺省）：attachments 正好 1 个已上传的素材，不带 duration_s；
+    - VIDEO：attachments 正好 2 个（第 1 个 mp4、第 2 个 JPEG / PNG 封面），duration_s 必填，
+      按四舍五入保留一位小数后须在 0.1–31.0 秒之间
+      （小程序直接发 chooseMedia 的时长，可能有多位小数），不带体长。
+    体长范围（1.0–150.0，最多一位小数）、附件个数与素材归属由 koi_fish_photos 核验。"""
 
     attachments: list[UUID] = Field(max_length=20)
     taken_at: datetime
     time_source: Literal["DEVICE", "USER_REPORTED"]
     length_cm: KoiPhotoLength | None = None
+    media_kind: Literal["PHOTO", "VIDEO"] = "PHOTO"
+    duration_s: KoiPhotoLength | None = None
+
+    @model_validator(mode="after")
+    def video_fields(self):
+        if self.media_kind == "VIDEO":
+            if self.duration_s is None:
+                raise PydanticCustomError("koi_video_duration", "视频须带时长")
+            if self.length_cm is not None:
+                raise PydanticCustomError("koi_video_length", "视频不能填体长")
+            seconds = self.duration_s.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+            if not KOI_VIDEO_SECONDS_MIN <= seconds <= KOI_VIDEO_SECONDS_MAX:
+                raise PydanticCustomError("koi_video_duration", "视频时长须在 0.1–31.0 秒之间")
+            self.duration_s = seconds
+        elif self.duration_s is not None:
+            raise PydanticCustomError("koi_photo_duration", "照片不能带时长")
+        return self
 
     @field_validator("taken_at")
     @classmethod

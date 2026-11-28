@@ -752,6 +752,9 @@ upload_state='VERIFIED'""",
     # 别人的文件只有最高负责人能引用（保持原限制，不按更正权限放开，免得跨范围引用他人私有文件）
     if str(asset["uploaded_by"]) != str(tx.actor) and not tx.is_company_permission_owner():
         fail("SCOPE_FORBIDDEN", "不能凭文件编号引用他人私有文件", 403)
+    # 视频只给锦鲤鱼档案用，不能做生产记录附件（新建、更正、后补附件都经这里）
+    if asset["content_type"] == "video/mp4":
+        fail("VALIDATION_FAILED", "视频只能用在鱼档案里", 422)
     return asset
 
 

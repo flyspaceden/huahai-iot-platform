@@ -17,6 +17,7 @@ from . import (
     alert_engine,
     alert_weather,
     koi_alerts,
+    koi_fish_photos,
     koi_manual,
     koi_summary,
     lab_document_worker,
@@ -33,7 +34,7 @@ TASKS = {
     "pond-map": "塘图识别",
     "quality-reports": "养殖质量与追溯报告",
     "lab-documents": "机构检测资料提取",
-    "koi-routine": "锦鲤鱼池例行任务（开启默认预警、生成每日摘要）",
+    "koi-routine": "锦鲤鱼池例行任务（开启默认预警、生成每日摘要、清除作废视频文件）",
 }
 
 
@@ -200,9 +201,10 @@ KOI_SUMMARY_BATCHES = 20
 
 
 def koi_routine_once(service, actor, company_id, *, now=None):
-    """锦鲤鱼池例行一轮：先开启新接探头的默认预警，再补当天的每日摘要；两步各自一个事务。
+    """锦鲤鱼池例行一轮：先开启新接探头的默认预警，再补当天的每日摘要，最后清作废视频的文件；各步各自事务。
 
-    摘要的模型客户端由 runtime 装配（三个开关都开才有），没有时出规则文字。"""
+    摘要的模型客户端由 runtime 装配（三个开关都开才有），没有时出规则文字。
+    清视频文件失败只记日志，不影响预警和摘要（下一轮再清）。"""
     at = now or datetime.now(UTC)
     with _catalog_scope(service):
         seeded = service.run(actor, company_id, koi_alerts.seed_unit_items)
@@ -221,7 +223,21 @@ def koi_routine_once(service, actor, company_id, *, now=None):
             if not handled:
                 break
             attempted.update(handled)
-    return {"seeded": seeded, "summaries": summaries}
+        purged = _purge_koi_videos(service, actor, company_id, at)
+    return {"seeded": seeded, "summaries": summaries, "purged": purged}
+
+
+def _purge_koi_videos(service, actor, company_id, at):
+    root = getattr(service, "private_storage_root", None)
+    if root is None:
+        return 0
+    try:
+        return service.run(actor, company_id, lambda tx: koi_fish_photos.purge_video_files(
+            tx, storage_root=root, now=at))
+    except Exception:
+        logging.getLogger(__name__).error(
+            "锦鲤视频文件清理失败，下一轮重试：公司 %s", company_id, exc_info=True)
+        return 0
 
 
 def incomplete(result):

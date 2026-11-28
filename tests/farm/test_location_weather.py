@@ -23,8 +23,11 @@ def weather_payload():
 
 
 def address_payload():
-    return {"status": 0, "result": {"address_component": {
-        "province": "广东省", "city": "深圳市", "district": "南山区", "street": "西丽街道"}}}
+    # 地址取自天气接口 realtime 里的省/市/区（同老版确权小程序），不调用逆地址解析
+    infos = {"temperature": 19, "humidity": 60, "weather": "多云"}
+    return {"status": 0, "result": {"realtime": [{
+        "province": "广东省", "city": "深圳市", "district": "南山区", "adcode": 440305,
+        "update_time": "2026-11-25 11:55", "infos": infos}]}}
 
 
 def build(provider, *, member=True):
@@ -93,12 +96,11 @@ def test_unconfigured_provider_reports_not_configured():
 
 def test_rate_limited_per_user_but_weather_and_address_limits_are_separate():
     provider = TencentCurrentWeather(key=TEST_KEY, clock=lambda: NOW,
-                                     transport=lambda url, **_: address_payload() if "geocoder" in url
-                                     else weather_payload())
+                                     transport=lambda url, **_: address_payload())
     weather, address, _ = build(provider)
     company = uuid4()
     assert call(weather, company=company)["state"] == "AVAILABLE"
-    assert call(address, company=company)["address_text"] == "广东省深圳市南山区西丽街道"
+    assert call(address, company=company)["address_text"] == "广东省深圳市南山区"
     with pytest.raises(FarmError) as limited:
         call(weather, company=company)
     assert limited.value.status == 429 and limited.value.code == "LOCATION_RATE_LIMITED"
@@ -109,7 +111,7 @@ def test_rounded_coordinates_hit_cache_and_address_cache_outlives_weather():
 
     def transport(url, **_kwargs):
         calls.append(url)
-        return address_payload() if "geocoder" in url else weather_payload()
+        return address_payload()
 
     provider = TencentCurrentWeather(key=TEST_KEY, transport=transport, clock=lambda: now[0])
     company = uuid4()
@@ -142,7 +144,7 @@ def test_address_cache_is_shared_across_users_and_companies_and_failures_cached_
     now[0] = NOW.replace(minute=2)
     answer[0] = address_payload()
     # 失败缓存过期后重新查到；同一格子里其他公司、其他人直接共用这条地址
-    assert ask(uuid4(), "c")["address_text"] == "广东省深圳市南山区西丽街道" and len(calls) == 2
+    assert ask(uuid4(), "c")["address_text"] == "广东省深圳市南山区" and len(calls) == 2
     assert ask(uuid4(), "d")["cache_state"] == "FRESH_CACHE" and len(calls) == 2
     # 基地天气等其它调用不受影响：失败不缓存
     answer[0] = {"status": 121, "message": "x"}
@@ -151,3 +153,17 @@ def test_address_cache_is_shared_across_users_and_companies_and_failures_cached_
     provider.get_current(**position)
     provider.get_current(**position)
     assert len(calls) == 4
+
+
+def test_address_uses_weather_endpoint_never_geocoder():
+    calls = []
+
+    def transport(url, **_kwargs):
+        calls.append(url)
+        return address_payload()
+
+    provider = TencentCurrentWeather(key=TEST_KEY, transport=transport, clock=lambda: NOW)
+    value = provider.get_address(organization_id=uuid4(), user_id="member", latitude=21.95, longitude=111.9)
+    assert value["address_text"] == "广东省深圳市南山区" and value["address"]["street"] == ""
+    assert len(calls) == 1 and "/ws/weather/v1/" in calls[0] and "geocoder" not in calls[0]
+    assert "type=now" in calls[0]

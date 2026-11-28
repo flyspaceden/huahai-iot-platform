@@ -100,7 +100,9 @@ def visible_fish(tx, fish_id, *, lock=False) -> dict:
 
 
 def fish_row(tx, rows) -> list[dict]:
-    """把 koi_fish 库行整理成 FishRow（补池名、鱼池是否在用、照片数、最近体长、封面），保持传入顺序。
+    """把 koi_fish 库行整理成 FishRow（补池名、鱼池是否在用、照片数、视频数、最近体长、封面），保持传入顺序。
+
+    photo_count、封面（cover）、最近体长只看照片（media_kind='PHOTO'），video_count 数有效视频。
 
     补充字段只按未删除的鱼取；某行取不到（例如刚被删除）就跳过，不报错。"""
     if not rows:
@@ -109,11 +111,14 @@ def fish_row(tx, rows) -> list[dict]:
         str(r["fish_id"]): r
         for r in tx.all(
             """SELECT f.fish_id,u.name AS unit_name,(u.status='ACTIVE' AND st.status='ACTIVE') AS unit_active,
- (SELECT count(*) FROM farm.koi_fish_photos p
+ (SELECT count(*) FILTER (WHERE p.media_kind='PHOTO') FROM farm.koi_fish_photos p
    WHERE p.organization_id=f.organization_id AND p.fish_id=f.fish_id AND p.voided_at IS NULL) AS photo_count,
+ (SELECT count(*) FILTER (WHERE p.media_kind='VIDEO') FROM farm.koi_fish_photos p
+   WHERE p.organization_id=f.organization_id AND p.fish_id=f.fish_id AND p.voided_at IS NULL) AS video_count,
  (SELECT p.length_cm FROM farm.koi_fish_photos p
    WHERE p.organization_id=f.organization_id AND p.fish_id=f.fish_id AND p.voided_at IS NULL
-     AND p.length_cm IS NOT NULL ORDER BY p.taken_at DESC, p.recorded_at DESC LIMIT 1) AS latest_length_cm,
+     AND p.media_kind='PHOTO' AND p.length_cm IS NOT NULL
+   ORDER BY p.taken_at DESC, p.recorded_at DESC LIMIT 1) AS latest_length_cm,
  c.photo_id AS cover_photo_id,c.asset_id AS cover_asset_id,c.thumb_asset_id AS cover_thumb_asset_id,
  c.taken_at AS cover_taken_at
  FROM farm.koi_fish f
@@ -121,6 +126,7 @@ def fish_row(tx, rows) -> list[dict]:
  JOIN iot.stations st ON st.station_id=u.station_id
  LEFT JOIN LATERAL (SELECT p.photo_id,p.asset_id,p.thumb_asset_id,p.taken_at FROM farm.koi_fish_photos p
    WHERE p.organization_id=f.organization_id AND p.fish_id=f.fish_id AND p.voided_at IS NULL
+     AND p.media_kind='PHOTO'
    ORDER BY p.taken_at DESC, p.recorded_at DESC LIMIT 1) c ON TRUE
  WHERE f.organization_id=%s AND f.fish_id=ANY(%s::uuid[]) AND f.deleted_at IS NULL""",
             (tx.org, [str(r["fish_id"]) for r in rows]),
@@ -154,6 +160,7 @@ def fish_row(tx, rows) -> list[dict]:
                 "status_label": STATUS_LABELS[r["status"]],
                 "status_date": r["status_date"],
                 "photo_count": int(e["photo_count"]),
+                "video_count": int(e["video_count"]),
                 "latest_length_cm": _number(e["latest_length_cm"]),
                 "cover": cover,
             }
@@ -333,7 +340,7 @@ def create(tx, body) -> dict:
 
 
 def detail(tx, fish_id) -> dict:
-    """一条鱼的档案页：资料、照片（成长记录）、参赛记录、换池 / 状态流水。"""
+    """一条鱼的档案页：资料、照片与视频（成长记录）、有效视频数、参赛记录、换池 / 状态流水。"""
     require_koi(tx)
     tx.require(READ)
     from .koi_fish_photos import photos_of
@@ -351,6 +358,7 @@ def detail(tx, fish_id) -> dict:
     return {
         "fish": fish,
         "photos": photos_of(tx, fish_id),
+        "video_count": fish["video_count"],
         "shows": shows_of(tx, fish_id),
         "events": events_of(tx, fish_id),
         "can_manage": MANAGE in permissions,
