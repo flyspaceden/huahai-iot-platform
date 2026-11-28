@@ -14,7 +14,7 @@
 
 - 平台工作目录 `huahai-iot-platform-pathogen-guide-20261128`，分支 `claude/pathogen-guide`（基于 236a15e）。小程序在任务 6 新建工作目录 `huahai-iot-miniapp-pathogen-20261128`，分支 `claude/mini-pathogen`，基于 `claude/mini-koi` 9d60430。
 - 只在本地开发和验证。部署、上传小程序、推送都要另外得到用户同意。
-- **只列适应证和适用品种都对得上的药**。查不到一手原文的，剂量和休药期写 `见产品说明书`。病毒条目不写治疗用药。公告 250 号里的禁用药不能出现在 `drugs` 里。
+- **只列适应证和适用品种都对得上的药**。查不到一手原文的，剂量和休药期写 `见产品说明书`。病毒条目只列疫苗和原文主治该病毒病的国家批准中药，不列化学药（用户 2026-11-28 裁定）。公告 250 号里的禁用药不能出现在 `drugs` 里。
 - 剂量、休药期照抄原文，不换算，不给“推荐值”。
 - 图片只用公有领域 / CC0 / CC BY / CC BY-SA / 机构明确允许转载的真实照片，不用 AI 生成的图。**下载前先把候选清单交给用户点头。**
 - 免责声明全文（两端一致，一个字不改）：
@@ -70,7 +70,7 @@
 - [ ] **Step 2: 逐条病原填表。** 规则：
   - 只有一手来源写明该适应证、且适用对象包含该病原宿主的药才列。
   - 查不到一手原文的格子写 `见产品说明书`。
-  - 病毒 4 条：`status=VACCINE_PREVENTION`，只列国家批准的疫苗（没有就不列），其余写预防措施。
+  - 病毒 4 条：`status=VACCINE_PREVENTION`，列国家批准的疫苗和原文主治该病的中药，其余写预防措施。
   - 副溶血性弧菌、霍乱弧菌、沙门氏菌、金黄色葡萄球菌、肝吸虫囊蚴：`status=NOT_IN_FISH`，不列药。
   - 查不到批准药物的：`status=NO_APPROVED_DRUG`。其余：`status=APPROVED_DRUGS`。
 - [ ] **Step 3: 独立核对。** 派一个审查子代理（Sonnet + high），只给它这张表。让它逐格打开出处核对四件事：出处里确有这味药、这个适应证、这个剂量；标准现行有效；药不在公告 250 号里；适用对象与病原宿主对得上。它只报告对不上的格子。
@@ -113,7 +113,7 @@
 def test_every_entry_has_images_and_treatment():
     # 每条都有 images（列表）和 treatment；status 属于四个枚举；summary 非空
     # APPROVED_DRUGS → drugs 非空；NO_APPROVED_DRUG / NOT_IN_FISH → drugs 为空
-    # category == "virus" 的条目，drugs 里只允许 type == "VACCINE"
+    # category == "virus" 的条目，drugs 里只允许 type in ("VACCINE", "TCM")
 
 def test_every_drug_is_sourced_and_not_banned():
     # 每味药：name / applies_to / dose / withdrawal 为非空字符串；type 属于四个枚举；
