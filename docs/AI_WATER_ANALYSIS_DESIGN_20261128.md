@@ -1,6 +1,6 @@
 # 氨氮、亚硝酸盐 AI 分析：设计
 
-日期：2026-11-28。状态：设计稿，待用户批准；未实现、未部署。
+日期：2026-11-28。状态：已批准（2026-11-28），实施中；未部署。
 样稿（用户已看过并认可，要求浅色背景）：<https://claude.ai/artifact/6fg9uancrnXZ7mjUYeLamF>
 试算脚本与真实数据（不入库）：`.local/ai-water-analysis-20261128/`（`proto.py`、`raw.tsv`、`raw2.tsv`）。
 
