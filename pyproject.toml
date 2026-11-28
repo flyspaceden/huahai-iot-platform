@@ -38,7 +38,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-huahai_iot_admin = ["data/*.json", "data/remote_sensing/*.json", "data/remote_sensing/*.webp"]
+huahai_iot_admin = ["data/*.json", "data/remote_sensing/*.json", "data/remote_sensing/*.webp", "data/pathogen_media/*.webp"]
 huahai_iot_farm = ["coordtransform-LICENSE.txt"]
 
 [tool.pytest.ini_options]
