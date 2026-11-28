@@ -1,0 +1,1434 @@
+{
+  "version": "2026.11.28-k1",
+  "drug_note": "锦鲤为观赏鱼，此处不列休药期；以上药物参考的是国家批准的水产养殖用兽药。",
+  "categories": [
+    {
+      "id": "virus",
+      "name": "病毒"
+    },
+    {
+      "id": "bacteria",
+      "name": "细菌"
+    },
+    {
+      "id": "fungus",
+      "name": "真菌"
+    },
+    {
+      "id": "parasite",
+      "name": "寄生虫"
+    }
+  ],
+  "sources": [
+    {
+      "id": "koi-woah-khv",
+      "title": "WOAH Manual of Diagnostic Tests for Aquatic Animals, Chapter 2.3.6 Infection with koi herpesvirus（页脚“OIE Aquatic Manual 2022”）",
+      "locator": "§2.2.1、§2.2.3、§2.3.1–2.3.5、§2.4.1、§2.4.2、§2.4.7",
+      "url": "https://www.woah.org/fileadmin/Home/fr/Health_standards/aahm/current/2.3.06_KHV.pdf"
+    },
+    {
+      "id": "koi-woah-svc",
+      "title": "WOAH Manual of Diagnostic Tests for Aquatic Animals, Chapter 2.3.9 Infection with spring viraemia of carp virus（页脚“WOAH Aquatic Manual 2023”）",
+      "locator": "§2.2.1、§2.3.2、§2.3.3、§2.3.5、§2.4.1、§2.4.2、§2.4.7",
+      "url": "https://www.woah.org/fileadmin/Home/fr/Health_standards/aahm/current/2.3.09_SVC.pdf"
+    },
+    {
+      "id": "koi-zawisza-2024",
+      "title": "Zawisza M, Rebl A, Teitge F, et al. Stressing out—carp edema virus induces stress and modulates immune response in common carp. Frontiers in Immunology, 2024, 15:1350197. doi:10.3389/fimmu.2024.1350197（同行评议）",
+      "locator": "§1 Introduction（温度段引自 Miyazaki 2005、Lewisch 2015；症状）；§3 Results",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10991768"
+    },
+    {
+      "id": "koi-moa-gg573",
+      "title": "农业农村部公告第573号《一、二、三类动物疫病病种名录》",
+      "locator": "二类动物疫病“鱼类病（11种）”：鲤春病毒血症、锦鲤疱疹病毒病、鲤浮肿病等；三类“鱼类病（11种）”：小瓜虫病、粘孢子虫病、三代虫病、指环虫病等；2022-06-23 生效",
+      "url": "https://www.moa.gov.cn/govpublic/xmsyj/202206/t20220629_6403635.htm"
+    },
+    {
+      "id": "koi-aepl-2021",
+      "title": "《中华人民共和国动物防疫法》（2021年1月22日第二次修订，2021年5月1日起施行）",
+      "locator": "第三条（动物定义）、第三十一条（疫情报告）",
+      "url": "https://www.xinhuanet.com/legal/2021-01/23/c_1127015298.htm"
+    },
+    {
+      "id": "koi-declercq-2013",
+      "title": "Declercq AM, Haesebrouck F, Van den Broeck W, Bossier P, Decostere A. Columnaris disease in fish: a review with emphasis on bacterium-host interactions. Veterinary Research, 2013, 44:27. doi:10.1186/1297-9716-44-27（同行评议）",
+      "locator": "§1.3 Epidemiology；§4 Importance of environmental factors；§6.1 Preventive measures；Figure 6",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3648355"
+    },
+    {
+      "id": "koi-fao-ac264e",
+      "title": "Integrated Fish Farming in China, Chapter 6 Main Fish Diseases and Their Control（Li Shaoqi），FAO 文献库 AC264E",
+      "locator": "Bacterial gill rot、Ichthyophthiriasis、Trichodinasis、Dactylogyrosis、Lernaesis、Vertical scale disease、Saprolegniasis 各节",
+      "url": "https://www.fao.org/4/AC264E/AC264E07.htm"
+    },
+    {
+      "id": "koi-fao-v9551e",
+      "title": "Paperna I. Parasites, infections and diseases of fishes in Africa: An update. CIFA Technical Paper 31, FAO, 1996",
+      "locator": "§18.4 Argulidae (Branchiura)：Life cycle and biology、Epizootiology、Pathology",
+      "url": "https://www.fao.org/4/v9551e/V9551E19.htm"
+    },
+    {
+      "id": "koi-vstd-ffbnk-cvp",
+      "title": "氟苯尼考粉（CVP2020-1）（兽药国家标准，《中国兽药典》2020年版）",
+      "locator": "【作用与用途】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%85%BD%E8%8D%AF%E5%9B%BD%E5%AE%B6%E6%A0%87%E5%87%8620211203145401/%E6%B0%9F%E8%8B%AF%E5%B0%BC%E8%80%83%E7%B2%89%EF%BC%88CVP2020-1%29.pdf"
+    },
+    {
+      "id": "koi-vsms-fbnk-1435",
+      "title": "氟苯尼考粉（水产用）说明书（农业部公告第1435号），兽用处方药（只用于第4节不列说明，不作用药依据）",
+      "locator": "【适应证】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/504003/%E6%B0%9F%E8%8B%AF%E5%B0%BC%E8%80%83%E7%B2%89%E8%AF%B4%E6%98%8E%E4%B9%A6-%E5%86%9C%E4%B8%9A%E9%83%A8%E5%85%AC%E5%91%8A%E7%AC%AC1435%E5%8F%B7.pdf"
+    },
+    {
+      "id": "koi-vsms-wubeizi",
+      "title": "五倍子末说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】【不良反应】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1585/%E4%BA%94%E5%80%8D%E5%AD%90%E6%9C%AB%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-dahuangmo-cvp",
+      "title": "大黄末说明书（2020年版中国兽药典）",
+      "locator": "【主治】【用法与用量】【注意事项】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A620210630084509/%E5%A4%A7%E9%BB%84%E6%9C%AB%E8%AF%B4%E6%98%8E%E4%B9%A6%EF%BC%882020%E5%B9%B4%E7%89%88%E4%B8%AD%E5%9B%BD%E5%85%BD%E8%8D%AF%E5%85%B8%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-dahuangmo-sc",
+      "title": "大黄末（水产用）说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1388/%E5%A4%A7%E9%BB%84%E6%9C%AB%EF%BC%88%E6%B0%B4%E4%BA%A7%E7%94%A8%EF%BC%89%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-dhqy-cvp",
+      "title": "大黄芩鱼散说明书（2020年版中国兽药典）",
+      "locator": "【功能】【主治】【用法与用量】【注意事项】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A620210630084509/%E5%A4%A7%E9%BB%84%E8%8A%A9%E9%B1%BC%E6%95%A3%E8%AF%B4%E6%98%8E%E4%B9%A6%EF%BC%882020%E5%B9%B4%E7%89%88%E4%B8%AD%E5%9B%BD%E5%85%BD%E8%8D%AF%E5%85%B8%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-cmsh-cvp",
+      "title": "穿梅三黄散说明书（2020年版中国兽药典）",
+      "locator": "【功能】【主治】【用法与用量】【注意事项】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A620210630084509/%E7%A9%BF%E6%A2%85%E4%B8%89%E9%BB%84%E6%95%A3%E8%AF%B4%E6%98%8E%E4%B9%A6%EF%BC%882020%E5%B9%B4%E7%89%88%E4%B8%AD%E5%9B%BD%E5%85%BD%E8%8D%AF%E5%85%B8%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-dhql",
+      "title": "大黄芩蓝散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1389/%E5%A4%A7%E9%BB%84%E8%8A%A9%E8%93%9D%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-dhwbz",
+      "title": "大黄五倍子散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1387/%E5%A4%A7%E9%BB%84%E4%BA%94%E5%80%8D%E5%AD%90%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-sanhuang-sc",
+      "title": "三黄散（水产用）说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/2136/%E4%B8%89%E9%BB%84%E6%95%A3%EF%BC%88%E6%B0%B4%E4%BA%A7%E7%94%A8%EF%BC%89%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-sqwh",
+      "title": "山青五黄散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1394/%E5%B1%B1%E9%9D%92%E4%BA%94%E9%BB%84%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-shkushen",
+      "title": "双黄苦参散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/2091/%E5%8F%8C%E9%BB%84%E8%8B%A6%E5%8F%82%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-jjxh",
+      "title": "加减消黄散（水产用）说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/2068/%E5%8A%A0%E5%87%8F%E6%B6%88%E9%BB%84%E6%95%A3%EF%BC%88%E6%B0%B4%E4%BA%A7%E7%94%A8%EF%BC%89%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-qbhb",
+      "title": "青板黄柏散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/2023/%E9%9D%92%E6%9D%BF%E9%BB%84%E6%9F%8F%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-pugan",
+      "title": "蒲甘散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1804/%E8%92%B2%E7%94%98%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vstd-djhc",
+      "title": "地锦鹤草散（兽药国家标准，2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%85%BD%E8%8D%AF%E5%9B%BD%E5%AE%B6%E6%A0%87%E5%87%86/256/%E4%B8%AD%E8%8D%AF%E6%A0%87%E5%87%86_%E9%83%A8%E5%88%86218.pdf"
+    },
+    {
+      "id": "koi-vstd-blgm",
+      "title": "板蓝根末（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%85%BD%E8%8D%AF%E5%9B%BD%E5%AE%B6%E6%A0%87%E5%87%86/554/%E4%B8%AD%E8%8D%AF%E6%A0%87%E5%87%86_%E9%83%A8%E5%88%86282.pdf"
+    }
+  ],
+  "entries": [
+    {
+      "id": "khv",
+      "name": "锦鲤疱疹病毒病",
+      "latin": "Cyprinid herpesvirus 3（CyHV-3，锦鲤疱疹病毒 KHV）",
+      "category": "virus",
+      "hosts": "鲤的各个品种和亚种（含锦鲤）及鲤的杂交种；锦鲤、鲤最易感；仔鱼不易感，1 龄以内的幼鱼更易感",
+      "signs": "死亡数明显增加；皮肤局部或大片表皮脱落，出现不规则的苍白或发红斑块，体表或鳃黏液过多或过少，皮肤摸起来像砂纸；眼球凹陷；皮肤和鳍基部出血、烂鳍；鳃从苍白坏死斑到大面积变色、严重坏死；鱼无精打采、离群，聚在进水口或池边，浮头",
+      "confirmation": "症状没有特异性，肉眼不能确诊（“There are no pathognomic gross lesions”，§2.3.3）；须由具备资质的实验室按 WOAH 手册或国家标准方法检测（如 PCR）。病鱼常同时有细菌或寄生虫感染，会影响死亡率和症状（§2.3.1：“Secondary and concomitant bacterial or parasitic infections are commonly seen”）；鳃部单殖吸虫等外寄生虫合并感染会改变肉眼病变（§2.3.3）",
+      "reportable": {
+        "text": "锦鲤疱疹病毒病属于二类动物疫病（农业农村部公告第573号）。依《动物防疫法》第三十一条，发现动物染疫或者疑似染疫的，应当立即向所在地农业农村主管部门或者动物疫病预防控制机构报告，并迅速采取隔离等控制措施。疑似时请先报告，不要自行用药，不要转移鱼和水。",
+        "basis": [
+          "koi-moa-gg573",
+          "koi-aepl-2021"
+        ]
+      },
+      "actions": [
+        "疑似时先按上方提示向当地农业农村主管部门或动物疫病预防控制机构报告。",
+        "立即隔离病鱼，停止并池、调鱼和出售，病池的鱼和水都不要转移。",
+        "不要自行用药：目前没有化学治疗办法，抗菌药对病毒无效。",
+        "网具、桶、水管等工具专池专用，人员进出病池前后清洗消毒；死鱼及时捞出，按主管部门要求处理。",
+        "检查溶解氧、氨氮、水温，减少投喂和惊扰，避免捕捞、运输等应激。",
+        "按主管部门或执业兽医的要求采样送检，等结果出来再决定下一步。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "VACCINE_PREVENTION",
+        "summary": "目前国内没有国家批准的疫苗和治疗药物；以预防和生物安全管理为主，不要滥用抗菌药。",
+        "drugs": [],
+        "prevention": [
+          "新引进的鱼来自无病来源，先在单独的检疫池隔离观察，WOAH 建议检疫至少 4 周到 2 个月再与原有鱼混养。",
+          "定期给鱼池消毒，工具化学消毒，操作轻柔避免应激，死鱼安全处理。",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。"
+        ],
+        "basis": [
+          "koi-woah-khv",
+          "moa-mbz-2026",
+          "koi-moa-gg573"
+        ]
+      },
+      "sources": [
+        "koi-woah-khv",
+        "koi-moa-gg573",
+        "koi-aepl-2021",
+        "moa-mbz-2026"
+      ]
+    },
+    {
+      "id": "svc",
+      "name": "鲤春病毒血症",
+      "latin": "Carp sprivivirus（鲤春病毒血症病毒，SVCV）",
+      "category": "virus",
+      "hosts": "鲤（各品种和亚种，含锦鲤）、草鱼、鳙、金鱼、欧鳊（Abramis brama）、斑马鱼等鲤科鱼，以及原文表中所列鲶科（Siluridae）鱼类",
+      "signs": "鱼无精打采、离群，聚在进水口或池边，部分失去平衡；最明显的是腹部膨大和出血（皮肤、鳍基、眼、鳃）；体色变黑、眼球突出；肛门红肿，拖黏液样粪便；突然死亡时可能看不到症状",
+      "confirmation": "症状没有特异性（“no pathognomonic gross lesions”，§2.3.3）；须由具备资质的实验室按 WOAH 手册或国家标准方法做病毒分离、核酸检测等",
+      "reportable": {
+        "text": "鲤春病毒血症属于二类动物疫病（农业农村部公告第573号）。依《动物防疫法》第三十一条，发现动物染疫或者疑似染疫的，应当立即向所在地农业农村主管部门或者动物疫病预防控制机构报告，并迅速采取隔离等控制措施。疑似时请先报告，不要自行用药，不要转移鱼和水。",
+        "basis": [
+          "koi-moa-gg573",
+          "koi-aepl-2021"
+        ]
+      },
+      "actions": [
+        "疑似时先按上方提示向当地农业农村主管部门或动物疫病预防控制机构报告。",
+        "立即隔离病鱼，停止并池、调鱼和出售，病池的鱼和水都不要转移。",
+        "不要自行用药：没有经过验证的治疗药物。",
+        "工具专池专用、清洗消毒，死鱼及时捞出，按主管部门要求处理。",
+        "降低密度，减少运输、捕捞等应激；检查水质。",
+        "按主管部门或执业兽医的要求采样送检。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "VACCINE_PREVENTION",
+        "summary": "目前没有国家批准的疫苗和治疗药物；以预防和生物安全管理为主，不要滥用抗菌药。",
+        "drugs": [],
+        "prevention": [
+          "防控主要靠避免接触病毒并做好卫生。",
+          "冬季和早春降低放养密度可减少病毒传播。",
+          "运输应激后，检疫中的鱼也可能发病，新鱼要隔离观察。",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。"
+        ],
+        "basis": [
+          "koi-woah-svc",
+          "moa-mbz-2026",
+          "koi-moa-gg573"
+        ]
+      },
+      "sources": [
+        "koi-woah-svc",
+        "koi-moa-gg573",
+        "koi-aepl-2021",
+        "moa-mbz-2026"
+      ]
+    },
+    {
+      "id": "cev",
+      "name": "鲤浮肿病",
+      "latin": "Carp edema virus（CEV，鲤浮肿病毒）",
+      "category": "virus",
+      "hosts": "鲤和锦鲤；锦鲤感染后 6–9 天出现症状，死亡率可达 100%",
+      "signs": "鱼侧躺、对刺激反应差；眼球凹陷；鳃肿胀、坏死；皮肤出血和病灶，局部黏液分泌过多形成白斑",
+      "confirmation": "症状不能确诊；须由具备资质的实验室做核酸检测",
+      "reportable": {
+        "text": "鲤浮肿病属于二类动物疫病（农业农村部公告第573号）。依《动物防疫法》第三十一条，发现动物染疫或者疑似染疫的，应当立即向所在地农业农村主管部门或者动物疫病预防控制机构报告，并迅速采取隔离等控制措施。疑似时请先报告，不要自行用药，不要转移鱼和水。",
+        "basis": [
+          "koi-moa-gg573",
+          "koi-aepl-2021"
+        ]
+      },
+      "actions": [
+        "疑似时先按上方提示报告。",
+        "立即隔离病鱼，停止并池、调鱼和出售，病池的鱼和水都不要转移。",
+        "不要自行用药。",
+        "工具专池专用、清洗消毒，死鱼及时捞出。",
+        "检查溶解氧和水温，减少惊扰和运输。",
+        "按主管部门或执业兽医的要求采样送检。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "VACCINE_PREVENTION",
+        "summary": "目前没有国家批准的疫苗和治疗药物；以预防和生物安全管理为主，不要滥用抗菌药。",
+        "drugs": [],
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "koi-zawisza-2024",
+          "moa-mbz-2026",
+          "koi-moa-gg573"
+        ]
+      },
+      "sources": [
+        "koi-zawisza-2024",
+        "koi-moa-gg573",
+        "koi-aepl-2021",
+        "moa-mbz-2026"
+      ]
+    },
+    {
+      "id": "aeromonas",
+      "ref": "aeromonas",
+      "category": "bacteria",
+      "reportable": {
+        "text": "淡水鱼细菌性败血症属于二类动物疫病（农业农村部公告第573号），嗜水气单胞菌可引起淡水鱼败血症。依《动物防疫法》第三十一条，发现动物染疫或者疑似染疫的，应当立即向所在地农业农村主管部门或者动物疫病预防控制机构报告，并迅速采取隔离等控制措施。疑似时请先报告，不要自行用药，不要转移鱼和水。",
+        "basis": [
+          "koi-moa-gg573",
+          "koi-aepl-2021",
+          "vstd-vac-ah"
+        ]
+      },
+      "actions": [
+        "疑似细菌性败血症时先按上报提示报告。",
+        "隔离病鱼，停止并池、调鱼和出售，病池的鱼和水不要转移。",
+        "检查溶解氧、氨氮、亚硝酸盐，减少投喂，清除残饵。",
+        "工具专池专用，死鱼及时捞出。",
+        "请执业兽医采样做细菌鉴定和药敏后再用药，不要自行用抗菌药。"
+      ],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准：嗜水气单胞菌败血症灭活疫苗；治疗用磺胺类、多西环素、新霉素、氟甲喹等处方抗菌药，锦心口服液、地锦草末等中药，以及水体消毒药；须执业兽医诊断后用药。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "带*的为兽用处方药，需凭借执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "vstd-vac-ah",
+          "moa-mbz-2026",
+          "vstd-doxycycline",
+          "vstd-sm2-tmp",
+          "vstd-neomycin",
+          "vstd-smm-na",
+          "vstd-sd-tmp",
+          "vstd-smz-tmp",
+          "vstd-flumequine",
+          "moa-gg804",
+          "vsms-dijincao",
+          "vstd-bcdmh",
+          "vstd-pvp-iodine",
+          "vstd-naio4",
+          "vstd-glutaral-conc",
+          "vstd-glutaral-dil",
+          "vstd-chlorinated-lime"
+        ]
+      },
+      "drugs": [
+        {
+          "name": "嗜水气单胞菌败血症灭活疫苗"
+        },
+        {
+          "name": "盐酸多西环素粉（水产用）"
+        },
+        {
+          "name": "复方磺胺二甲嘧啶粉（水产用）"
+        },
+        {
+          "name": "硫酸新霉素粉（水产用）"
+        },
+        {
+          "name": "磺胺间甲氧嘧啶钠粉（水产用）"
+        },
+        {
+          "name": "复方磺胺嘧啶粉（水产用）"
+        },
+        {
+          "name": "复方磺胺甲噁唑粉（水产用）"
+        },
+        {
+          "name": "氟甲喹粉"
+        },
+        {
+          "name": "锦心口服液"
+        },
+        {
+          "name": "地锦草末"
+        },
+        {
+          "name": "溴氯海因粉（水产用）"
+        },
+        {
+          "name": "聚维酮碘溶液（水产用）"
+        },
+        {
+          "name": "高碘酸钠溶液（水产用）"
+        },
+        {
+          "name": "浓戊二醛溶液（水产用）"
+        },
+        {
+          "name": "稀戊二醛溶液（水产用）"
+        },
+        {
+          "name": "含氯石灰（水产用）"
+        }
+      ]
+    },
+    {
+      "id": "veronii",
+      "ref": "veronii",
+      "category": "bacteria",
+      "actions": [
+        "疑似细菌性败血症时先按上报提示报告。",
+        "隔离病鱼，停止并池、调鱼和出售，病池的鱼和水不要转移。",
+        "检查溶解氧、氨氮、亚硝酸盐，减少投喂，清除残饵。",
+        "工具专池专用，死鱼及时捞出。",
+        "请执业兽医采样做细菌鉴定和药敏后再用药，不要自行用抗菌药。"
+      ],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "无点名维氏气单胞菌的药；原文适应证为“气单胞菌”（属名）的药可用，须执业兽医诊断后用药。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "带*的为兽用处方药，需凭借执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "vstd-neomycin",
+          "moa-mbz-2026",
+          "vstd-smm-na",
+          "vstd-sd-tmp",
+          "vstd-smz-tmp",
+          "vstd-flumequine",
+          "vsms-dijincao"
+        ]
+      },
+      "drugs": [
+        {
+          "name": "硫酸新霉素粉（水产用）"
+        },
+        {
+          "name": "磺胺间甲氧嘧啶钠粉（水产用）"
+        },
+        {
+          "name": "复方磺胺嘧啶粉（水产用）"
+        },
+        {
+          "name": "复方磺胺甲噁唑粉（水产用）"
+        },
+        {
+          "name": "氟甲喹粉"
+        },
+        {
+          "name": "地锦草末"
+        }
+      ]
+    },
+    {
+      "id": "columnaris",
+      "name": "细菌性烂鳃病",
+      "latin": "Flavobacterium columnare（柱状黄杆菌，常见病原；FAO 资料用旧名 Myxococcus piscicolus）",
+      "category": "bacteria",
+      "hosts": "草鱼、青鱼、鳙、鲤等，草鱼为主；文献有锦鲤鳃部感染柱状黄杆菌的组织切片",
+      "signs": "幼鱼多为急性，主要损伤鳃；成鱼急性或亚急性时鳃出现黄色坏死区；体表从背鳍基部开始出现鞍形病灶（“鞍背病”）",
+      "confirmation": "症状和其他鳃病相似，不能只看外观；由执业兽医或专业人员取鳃和体表病灶镜检，并做细菌分离鉴定",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼，工具专池专用。",
+        "检查水质：亚硝酸盐和池底有机物；文献指出亚硝酸盐高、有机负荷大会增强柱状黄杆菌的黏附。",
+        "减少投喂，清除残饵和死鱼，适当换水，降低密度。",
+        "操作轻柔，避免擦伤鳃和体表（文献指出体表或鳃要先受损细菌才易侵入）。",
+        "请执业兽医诊断后再用药；抗菌药为处方药，须凭处方使用。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "以下药物原文批准用于细菌性烂鳃（泛指），原文没有点名柱状黄杆菌：恩诺沙星粉（处方药），以及大黄末、三黄散等中药；须执业兽医诊断后用药。",
+        "drugs": [
+          {
+            "name": "恩诺沙星粉（水产用）",
+            "type": "CHEMICAL",
+            "prescription": true,
+            "applies_to": "水产养殖动物",
+            "indication": "氟喹诺酮类抗菌药。用于治疗水产养殖动物由细菌性感染引起的出血性败血症、烂鳃病、打印病、肠炎病、赤鳍病、爱德华氏菌病等疾病。",
+            "dose": "以恩诺沙星计。拌饵投喂：一次量，每1kg体重，10～20mg。",
+            "course": "连用5～7日。",
+            "not_for": "标准未列",
+            "notes": "不良反应：可致幼年动物脊椎病变和影响软骨生长；可致消化系统不良反应。避免与含阳离子（Al³⁺、Mg²⁺、Ca²⁺、Fe²⁺、Zn²⁺）的物质等同时内服；避免与四环素、利福平、甲砜霉素和氟苯尼考等有拮抗作用的药物配伍。",
+            "basis": [
+              "vstd-enrofloxacin",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "大黄末",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】健胃消食，泻热通肠，凉血解毒，破积行瘀。【主治】……鱼肠炎，烂腮，腐皮。",
+            "dose": "……拌饵投喂：每1kg体重，鱼5～10g；泼洒鱼池：每1m³水体，鱼2.5～4g。",
+            "course": "说明书未写疗程",
+            "not_for": "说明书未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。（【注意事项】只有家畜条目，与鱼无关，省略）",
+            "basis": [
+              "koi-vsms-dahuangmo-cvp",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "大黄末（水产用）",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】健胃消食，泻热通肠，凉血解毒，破积行瘀。【主治】细菌性烂鳃、赤皮、腐皮和烂尾病。",
+            "dose": "全池泼洒，每1m³水体，鱼2.5～4g。",
+            "course": "连用3日。",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-dahuangmo-sc",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "大黄芩鱼散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼、虾",
+            "indication": "【功能】清热解毒。【主治】烂鳃。",
+            "dose": "拌饵投喂：每1kg体重，鱼、虾1g。",
+            "course": "连用3日。",
+            "not_for": "说明书未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。【注意事项】暂无规定。",
+            "basis": [
+              "koi-vsms-dhqy-cvp",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "穿梅三黄散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌性败血症，肠炎，烂鳃与赤皮病。",
+            "dose": "拌饵投喂：每1kg体重，鱼0.6g。",
+            "course": "连用3～5日，必要时15日后可重复用药。",
+            "not_for": "说明书未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。【注意事项】暂无规定。",
+            "basis": [
+              "koi-vsms-cmsh-cvp",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "大黄芩蓝散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒，凉血止血。【主治】细菌感染引起的出血、烂鳃、肠炎与赤皮。",
+            "dose": "拌饵投喂，每1kg体重，鱼0.5g。",
+            "course": "连用5日。",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-dhql",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "大黄五倍子散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼、鳖",
+            "indication": "【功能】清热解毒、收湿敛疮。【主治】细菌性肠炎、烂鳃、烂肢、疖疮与腐皮病。",
+            "dose": "拌饵投喂，每1kg体重，鱼、鳖0.5～1.0g。",
+            "course": "连用5～7日。",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-dhwbz",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "三黄散（水产用）",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌性败血症、烂鳃、肠炎和赤皮。",
+            "dose": "拌饵投喂：每1kg体重，鱼0.5g。",
+            "course": "连用4～6日。",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-sanhuang-sc",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "山青五黄散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热泻火，理气活血。【主治】细菌性烂鳃、肠炎、赤皮和败血症。",
+            "dose": "拌饵投喂，每1kg体重，鱼2.5g。",
+            "course": "连用5日。",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-sqwh",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "双黄苦参散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌性肠炎、烂鳃与赤皮。",
+            "dose": "拌饵投喂：每1kg体重，鱼2g。",
+            "course": "连用3～5日。",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-shkushen",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "加减消黄散（水产用）",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热泻火，消肿解毒。【主治】细菌性肠炎、赤皮、出血与烂鳃。",
+            "dose": "拌饵投喂，治疗，一次量，每1kg体重，鱼0.2g，一日2次，连用5～7日；预防，每1kg体重，鱼0.1g，连用2日，每月用药1～2次。",
+            "course": "见用法用量（原文按治疗、预防分别写明）",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-jjxh",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "地锦鹤草散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒，止血止痢。【主治】烂鳃、赤皮、肠炎、白头白嘴等细菌性疾病。",
+            "dose": "拌饵投喂：每1kg体重，鱼0.5～1g，连用3～5日。预防，疾病流行季节拌饵投喂，每1kg体重，鱼，0.5g，隔15日重复投喂1次。",
+            "course": "见用法用量（原文按治疗、预防分别写明）",
+            "not_for": "标准未列",
+            "notes": "标准未列",
+            "basis": [
+              "koi-vstd-djhc",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "板蓝根末",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热，解毒，凉血。【主治】细菌性肠炎、烂鳃和败血症。",
+            "dose": "拌饵投喂，每1kg体重，鱼0.5～1g。",
+            "course": "连用3～5日。",
+            "not_for": "标准未列",
+            "notes": "标准未列",
+            "basis": [
+              "koi-vstd-blgm",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "青板黄柏散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌性败血症、肠炎、烂鳃、竖鳞与腐皮。",
+            "dose": "拌饵投喂：每1kg体重，鱼0.3g。",
+            "course": "连用3～5日。",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-qbhb",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "蒲甘散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌感染引起的败血症、肠炎、烂鳃、竖鳞与腐皮。",
+            "dose": "拌饵投喂，每1kg体重，鱼0.3g。",
+            "course": "连用5日。",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-pugan",
+              "moa-mbz-2026"
+            ]
+          }
+        ],
+        "prevention": [
+          "带*的为兽用处方药，需凭借执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。"
+        ],
+        "basis": [
+          "koi-fao-ac264e",
+          "koi-declercq-2013",
+          "moa-mbz-2026",
+          "vstd-enrofloxacin",
+          "koi-vsms-dahuangmo-cvp",
+          "koi-vsms-dahuangmo-sc",
+          "koi-vsms-dhqy-cvp",
+          "koi-vsms-cmsh-cvp",
+          "koi-vsms-dhql",
+          "koi-vsms-dhwbz",
+          "koi-vsms-sanhuang-sc",
+          "koi-vsms-sqwh",
+          "koi-vsms-shkushen",
+          "koi-vsms-jjxh",
+          "koi-vstd-djhc",
+          "koi-vstd-blgm",
+          "koi-vsms-qbhb",
+          "koi-vsms-pugan"
+        ]
+      },
+      "sources": [
+        "koi-fao-ac264e",
+        "koi-declercq-2013"
+      ]
+    },
+    {
+      "id": "lepidorthosis",
+      "name": "竖鳞病",
+      "latin": "无单一病原：原文称点状假单胞菌（Pseudomonas punctata）“seems to be responsible”，日本资料认为是气单胞菌（Aeromonas sp.）",
+      "category": "bacteria",
+      "hosts": "主要感染鲤、鲫、草鱼、鲢，偶见金鱼；鲤繁殖期和越冬期多见",
+      "signs": "体表粗糙，鳞片（多在后半身）竖起像松球；鳞囊内有半透明或带血的液体，轻压鳞片液体流出、鳞片脱落；鳍基发红、体表轻度出血，眼球突出、腹部膨大；后期游动迟缓、呼吸困难，腹部朝上",
+      "confirmation": "竖鳞是症状，腹水、肾病等多种原因都可能引起；由执业兽医或专业人员检查，必要时做细菌分离鉴定",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查水质和水温，减少投喂。",
+        "捕捞、转池、放养时避免鱼体受伤。",
+        "请执业兽医诊断后再用药；抗菌药为处方药。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准：复方磺胺二甲嘧啶粉、氟甲喹粉（处方抗菌药，原文针对气单胞菌引起的竖鳞）和青板黄柏散、蒲甘散（中药）；须执业兽医诊断后用药。",
+        "drugs": [
+          {
+            "name": "复方磺胺二甲嘧啶粉（水产用）",
+            "type": "CHEMICAL",
+            "prescription": true,
+            "applies_to": "鱼",
+            "indication": "磺胺类抗菌药。用于治疗水产养殖动物由嗜水气单胞菌、温和气单胞菌等引起的赤鳍、疖疮、赤皮、肠炎、溃疡、竖鳞等疾病。",
+            "dose": "以本品计。拌饵投喂：一次量，每1kg体重，鱼1.5g。",
+            "course": "一日2次，连用6日。",
+            "not_for": "标准未列",
+            "notes": "不良反应：体弱、幼小的鱼大量及长期给药时可能对肝、肾功能造成损害。肝脏病变、肾脏病变的水生动物慎用；为减轻对肾脏的毒性，建议与NaHCO₃合用。",
+            "basis": [
+              "vstd-sm2-tmp",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "氟甲喹粉",
+            "type": "CHEMICAL",
+            "prescription": true,
+            "applies_to": "鱼",
+            "indication": "抗菌药。主要用于革兰氏阴性菌所引起的急性消化道及呼吸道感染；鱼气单胞菌引起的多种细菌性疾病。如疖疮病、竖鳞、红点、烂鳃、烂尾、溃疡等。",
+            "dose": "以氟甲喹计。拌饵投喂：每1kg体重，鱼25～50mg。",
+            "course": "一日1次，连用3～5日。",
+            "not_for": "标准未列",
+            "notes": "本品的水溶液遇光易变色分解，应避光保存。",
+            "basis": [
+              "vstd-flumequine",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "青板黄柏散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌性败血症、肠炎、烂鳃、竖鳞与腐皮。",
+            "dose": "拌饵投喂：每1kg体重，鱼0.3g。",
+            "course": "连用3～5日。",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-qbhb",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "蒲甘散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌感染引起的败血症、肠炎、烂鳃、竖鳞与腐皮。",
+            "dose": "拌饵投喂，每1kg体重，鱼0.3g。",
+            "course": "连用5日。",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-pugan",
+              "moa-mbz-2026"
+            ]
+          }
+        ],
+        "prevention": [
+          "捕捞、转移、放养时避免鱼体受伤。",
+          "带*的为兽用处方药，需凭借执业兽医开具的处方购买和使用。",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。"
+        ],
+        "basis": [
+          "koi-fao-ac264e",
+          "moa-mbz-2026",
+          "vstd-sm2-tmp",
+          "vstd-flumequine",
+          "koi-vsms-qbhb",
+          "koi-vsms-pugan"
+        ]
+      },
+      "sources": [
+        "koi-fao-ac264e"
+      ]
+    },
+    {
+      "id": "saprolegnia",
+      "name": "水霉病",
+      "latin": "Saprolegnia spp.（水霉科）",
+      "category": "fungus",
+      "hosts": "各种养殖鱼类的各个发育阶段",
+      "signs": "早期看不出；肉眼能看到时菌丝已侵入皮肤并向肌肉深处蔓延，体表长出灰白色棉絮状物；病鱼黏液增多，焦躁、在硬物上摩擦，肌肉腐烂，不吃食、游动缓慢直至死亡",
+      "confirmation": "肉眼可见棉絮状菌丝，由专业人员取样镜检确认",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查鱼体有无伤口；水霉多从捕捞、运输、放养时造成的伤口侵入。",
+        "检查水温和水质，及时捞出死鱼和残饵。",
+        "请执业兽医确认后用药。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用：五倍子末（中药，原文主治水霉病、鳃霉病）。",
+        "drugs": [
+          {
+            "name": "五倍子末",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "水产动物",
+            "indication": "【功能】敛疮止血。【主治】水产动物水霉病、鳃霉病。",
+            "dose": "拌饵投喂：每1kg体重，水产动物0.1～0.2g，每日3次，连用5～7日。泼洒：每1m³水体，水产动物0.3g，每日1次，连用2日。浸浴：每1m³水体，水产动物2～4g，浸30分钟。",
+            "course": "见用法用量（原文按用法分别写明）",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-wubeizi",
+              "moa-mbz-2026"
+            ]
+          }
+        ],
+        "prevention": [
+          "捕捞、运输、放养时避免鱼体受伤。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。"
+        ],
+        "basis": [
+          "koi-fao-ac264e",
+          "koi-vsms-wubeizi",
+          "moa-mbz-2026"
+        ]
+      },
+      "sources": [
+        "koi-fao-ac264e",
+        "koi-vsms-wubeizi"
+      ]
+    },
+    {
+      "id": "ich",
+      "ref": "ich",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查水温、溶解氧、氨氮，减少投喂。",
+        "工具专池专用、清洗消毒。",
+        "请执业兽医刮片镜检确认，不要自行用未批准的药。"
+      ],
+      "koi_note": "小瓜虫病属三类动物疫病（农业农村部公告第573号）。",
+      "treatment": {
+        "status": "NO_APPROVED_DRUG",
+        "summary": "目前未查到国家批准的针对性药物；以预防和管理为主。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "moa-mbz-2026",
+          "ivdc-vdb",
+          "ivdc-sms"
+        ]
+      },
+      "drugs": []
+    },
+    {
+      "id": "trichodina",
+      "ref": "trichodina",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查水质，减少投喂，清除残饵。",
+        "工具专池专用。",
+        "请执业兽医镜检确认后用药。"
+      ],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用：硫酸铜硫酸亚铁粉、苦参末、雷丸槟榔散。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "vstd-cuso4-feso4",
+          "vstd-kushen",
+          "vstd-leiwan-binglang",
+          "moa-mbz-2026"
+        ]
+      },
+      "drugs": [
+        {
+          "name": "硫酸铜硫酸亚铁粉（水产用）"
+        },
+        {
+          "name": "苦参末"
+        },
+        {
+          "name": "雷丸槟榔散"
+        }
+      ]
+    },
+    {
+      "id": "chilodonella",
+      "ref": "chilodonella",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查水质，减少投喂，清除残饵。",
+        "工具专池专用。",
+        "请执业兽医镜检确认后用药。"
+      ],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用：硫酸铜硫酸亚铁粉（原文点名鲤）。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "vstd-cuso4-feso4",
+          "moa-mbz-2026"
+        ]
+      },
+      "drugs": [
+        {
+          "name": "硫酸铜硫酸亚铁粉（水产用）"
+        }
+      ]
+    },
+    {
+      "id": "dactylogyrus",
+      "ref": "dactylogyrus",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查溶解氧，注意鱼是否浮头，必要时增氧。",
+        "工具专池专用。",
+        "请执业兽医取鳃镜检确认后用药；德系（少鳞、无鳞）锦鲤不能用敌百虫、辛硫磷。"
+      ],
+      "koi_note": "指环虫病属三类动物疫病（农业农村部公告第573号）。",
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用：阿苯达唑粉、苦参末及敌百虫、辛硫磷、菊酯类杀虫药（多为处方药）；敌百虫、辛硫磷原文无鳞鱼禁用。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "带*的为兽用处方药，需凭借执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "vstd-albendazole",
+          "vstd-kushen",
+          "vstd-phoxim",
+          "vstd-trichlorfon-sol",
+          "vstd-trichlorfon-pow",
+          "vstd-fenvalerate",
+          "vstd-deltamethrin",
+          "vstd-beta-cypermethrin",
+          "moa-mbz-2026"
+        ]
+      },
+      "drugs": [
+        {
+          "name": "阿苯达唑粉（水产用）"
+        },
+        {
+          "name": "苦参末"
+        },
+        {
+          "name": "辛硫磷溶液（水产用）",
+          "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。"
+        },
+        {
+          "name": "敌百虫溶液（水产用）",
+          "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。"
+        },
+        {
+          "name": "精制敌百虫粉（水产用）",
+          "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。"
+        },
+        {
+          "name": "氰戊菊酯溶液（水产用）"
+        },
+        {
+          "name": "溴氰菊酯溶液（水产用）"
+        },
+        {
+          "name": "高效氯氰菊酯溶液（水产用）"
+        }
+      ]
+    },
+    {
+      "id": "gyrodactylus",
+      "ref": "gyrodactylus",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查水质，减少投喂。",
+        "工具专池专用。",
+        "请执业兽医刮片镜检确认后用药；德系（少鳞、无鳞）锦鲤不能用敌百虫、辛硫磷。"
+      ],
+      "koi_note": "三代虫病属三类动物疫病（农业农村部公告第573号）。",
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用：阿苯达唑粉、苦参末及敌百虫、辛硫磷、菊酯类杀虫药（多为处方药）；敌百虫、辛硫磷原文无鳞鱼禁用。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "带*的为兽用处方药，需凭借执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "vstd-albendazole",
+          "vstd-kushen",
+          "vstd-phoxim",
+          "vstd-trichlorfon-sol",
+          "vstd-trichlorfon-pow",
+          "vstd-fenvalerate",
+          "vstd-deltamethrin",
+          "vstd-beta-cypermethrin",
+          "moa-mbz-2026"
+        ]
+      },
+      "drugs": [
+        {
+          "name": "阿苯达唑粉（水产用）"
+        },
+        {
+          "name": "苦参末"
+        },
+        {
+          "name": "辛硫磷溶液（水产用）",
+          "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。"
+        },
+        {
+          "name": "敌百虫溶液（水产用）",
+          "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。"
+        },
+        {
+          "name": "精制敌百虫粉（水产用）",
+          "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。"
+        },
+        {
+          "name": "氰戊菊酯溶液（水产用）"
+        },
+        {
+          "name": "溴氰菊酯溶液（水产用）"
+        },
+        {
+          "name": "高效氯氰菊酯溶液（水产用）"
+        }
+      ]
+    },
+    {
+      "id": "lernaea",
+      "ref": "lernaea",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查同池鱼体表，看感染范围。",
+        "工具专池专用。",
+        "请执业兽医确认后用药；德系（少鳞、无鳞）锦鲤不能用敌百虫、辛硫磷。"
+      ],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用：敌百虫、辛硫磷、菊酯类杀虫药（处方药）和雷丸槟榔散；敌百虫、辛硫磷原文无鳞鱼禁用。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "带*的为兽用处方药，需凭借执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "vstd-leiwan-binglang",
+          "vstd-phoxim",
+          "vstd-trichlorfon-sol",
+          "vstd-trichlorfon-pow",
+          "vstd-fenvalerate",
+          "vstd-deltamethrin",
+          "vstd-beta-cypermethrin",
+          "moa-mbz-2026"
+        ]
+      },
+      "drugs": [
+        {
+          "name": "雷丸槟榔散"
+        },
+        {
+          "name": "辛硫磷溶液（水产用）",
+          "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。"
+        },
+        {
+          "name": "敌百虫溶液（水产用）",
+          "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。"
+        },
+        {
+          "name": "精制敌百虫粉（水产用）",
+          "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。"
+        },
+        {
+          "name": "氰戊菊酯溶液（水产用）"
+        },
+        {
+          "name": "溴氰菊酯溶液（水产用）"
+        },
+        {
+          "name": "高效氯氰菊酯溶液（水产用）"
+        }
+      ]
+    },
+    {
+      "id": "argulus",
+      "name": "鱼鲺病",
+      "latin": "Argulus spp.（鲺）",
+      "category": "parasite",
+      "hosts": "青鱼、草鱼、鲢、鳙、鲤、鲫和鳊等淡水养殖鱼类",
+      "signs": "体表可见附着的扁圆形虫体；口器刺伤处出现急性出血、发炎的伤口，虫体爬动造成刺激和擦伤，重度感染可慢性发炎、溃烂",
+      "confirmation": "肉眼即可看到体表虫体，必要时由专业人员镜检鉴定",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼，新鱼先检查体表再入池。",
+        "检查同池其他鱼的体表和鳍，确认感染范围。",
+        "检查水质，减少惊扰。",
+        "请执业兽医确认后用药；杀虫药多为处方药。敌百虫、辛硫磷原文无鳞鱼禁用，德系（少鳞、无鳞）锦鲤请勿使用这两种药。"
+      ],
+      "koi_note": "鲺可传播鲤春病毒血症病毒，发现鲺要及时处理。",
+      "images": [],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用：敌百虫、辛硫磷、氰戊菊酯、溴氰菊酯（处方药）；敌百虫、辛硫磷原文无鳞鱼禁用。",
+        "drugs": [
+          {
+            "name": "辛硫磷溶液（水产用）",
+            "type": "CHEMICAL",
+            "prescription": true,
+            "applies_to": "青鱼、草鱼、鲢、鳙、鲤、鲫和鳊等鱼（虾、蟹、无鳞鱼、淡水白鲳和鳜禁用，鲌、鲴和鲷慎用）",
+            "indication": "有机磷类杀虫药。用于杀灭或驱除寄生于青鱼、草鱼、鲢、鳙、鲤、鲫和鳊等鱼体上的中华鳋、锚头鳋、鲺、鱼虱、三代虫、指环虫、线虫等寄生虫。",
+            "dose": "以辛硫磷计。将本品用水充分稀释后，全池均匀泼洒：每1m³水体，0.01～0.012g。",
+            "course": "标准未写疗程",
+            "not_for": "虾、蟹、无鳞鱼、淡水白鲳和鳜禁用",
+            "notes": "（1）禁与强氧化剂、碱性药物合用（2）鲌、鲴和鲷慎用（3）在水体缺氧时不得使用（4）水质较瘦，透明度高于30cm时，按低限剂量使用，苗种按低限剂量减半（5）春秋季节或水温低时按低限剂量使用（6）水深超过1.8m时，应慎用，以免用药后池底药物浓度过高。",
+            "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。",
+            "basis": [
+              "vstd-phoxim",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "敌百虫溶液（水产用）",
+            "type": "CHEMICAL",
+            "prescription": true,
+            "applies_to": "淡水养殖鱼类（虾、蟹、鳜、淡水白鲳、无鳞鱼、海水鱼禁用，特种水产动物慎用）",
+            "indication": "驱虫药和杀虫药。用于杀灭或驱除主要淡水养殖鱼类中华鳋、锚头鳋、鲺、鱼虱、三代虫、指环虫、线虫等寄生虫。",
+            "dose": "以敌百虫计。用水充分稀释后，全池均匀泼洒：每1m³水体，0.1～0.2g。",
+            "course": "标准未写疗程",
+            "not_for": "虾、蟹、鳜、淡水白鲳、无鳞鱼、海水鱼禁用",
+            "notes": "特种水产动物慎用；禁与碱性药物合用；水中溶氧低时不得使用；中毒时，用阿托品与碘解磷定等解救；水质较瘦，透明度高于30cm时，按低限剂量使用，苗种按低限剂量减半；春秋季节或水温低时按低限剂量使用；水深超过1.8m时，应慎用，以免用药后池底药物浓度过高。",
+            "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。",
+            "basis": [
+              "vstd-trichlorfon-sol",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "精制敌百虫粉（水产用）",
+            "type": "CHEMICAL",
+            "prescription": true,
+            "applies_to": "淡水养殖鱼类（虾、蟹、鳜、淡水白鲳、无鳞鱼、海水鱼禁用，特种水产动物慎用）",
+            "indication": "驱虫药和杀虫药。用于杀灭或驱除主要淡水养殖鱼类中华鳋、锚头鳋、鱼鲺、三代虫、指环虫、线虫、吸虫等寄生虫。",
+            "dose": "以敌百虫计。用水溶解并充分稀释后均匀泼洒：每1m³水体，0.18～0.45g。鱼苗用量减半。",
+            "course": "标准未写疗程",
+            "not_for": "虾、蟹、鳜、淡水白鲳、无鳞鱼、海水鱼禁用",
+            "notes": "特种水产动物慎用；禁与碱性药物合用；水中溶氧低时不得使用；中毒时，用阿托品与碘解磷定等解救。",
+            "koi_warning": "原文：无鳞鱼禁用。德系（少鳞、无鳞）锦鲤请勿使用。",
+            "basis": [
+              "vstd-trichlorfon-pow",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "氰戊菊酯溶液（水产用）",
+            "type": "CHEMICAL",
+            "prescription": true,
+            "applies_to": "青鱼、草鱼、鲢、鳙、鲫、鳊、黄鳝、鳜和鲇等鱼类（虾、蟹和鱼苗禁用）",
+            "indication": "杀虫药。用于杀灭或驱除养殖青鱼、草鱼、鲢、鳙、鲫、鳊、黄鳝、鳜和鲇等鱼类水体及体表锚头鳋、中华鳋、鱼虱、鲺、三代虫、指环虫等寄生虫。",
+            "dose": "以氰戊菊酯计。使用时将本品用水充分稀释。全池均匀泼洒：一次量，在水温15～25℃时，每1m³水体，1.5mg；在水温25℃以上时，每1m³水体，3mg。",
+            "course": "病情严重可隔日重复使用一次。",
+            "not_for": "虾、蟹和鱼苗禁用",
+            "notes": "缺氧水体禁用；使用本品前24小时和用药后72小时内不得使用消毒剂；严禁同其他药物合用；本品应妥善存放，废弃包装应妥善处理。",
+            "basis": [
+              "vstd-fenvalerate",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "溴氰菊酯溶液（水产用）",
+            "type": "CHEMICAL",
+            "prescription": true,
+            "applies_to": "青鱼、草鱼、鲢、鳙、鲫、鳊、黄鳝、鳜和鲇等鱼类（虾、蟹和鱼苗禁用）",
+            "indication": "杀虫药。用于杀灭或驱除养殖青鱼、草鱼、鲢、鳙、鲫、鳊、黄鳝、鳜和鲇等鱼类水体及体表锚头鳋、中华鳋、鱼虱、鲺、三代虫、指环虫等寄生虫。",
+            "dose": "以溴氰菊酯计。全池均匀泼洒：使用时将本品用水充分稀释后，一次量，每1m³水体0.15～0.22mg。",
+            "course": "标准未写疗程",
+            "not_for": "虾、蟹和鱼苗禁用",
+            "notes": "缺氧水体禁用；使用本品前24小时和用药后72小时内不得使用消毒剂；严禁同其他药物合用；本品应妥善存放，废弃包装应妥善处理。",
+            "basis": [
+              "vstd-deltamethrin",
+              "moa-mbz-2026"
+            ]
+          }
+        ],
+        "prevention": [
+          "带*的为兽用处方药，需凭借执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。"
+        ],
+        "basis": [
+          "vstd-phoxim",
+          "vstd-trichlorfon-sol",
+          "vstd-trichlorfon-pow",
+          "vstd-fenvalerate",
+          "vstd-deltamethrin",
+          "moa-mbz-2026",
+          "koi-fao-v9551e"
+        ]
+      },
+      "sources": [
+        "koi-fao-v9551e",
+        "vstd-phoxim",
+        "vstd-trichlorfon-sol"
+      ]
+    },
+    {
+      "id": "myxozoa",
+      "ref": "myxozoa",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查水质。",
+        "工具专池专用，死鱼及时捞出。",
+        "请执业兽医镜检鉴定虫种后用药。"
+      ],
+      "koi_note": "黏孢子虫病（名录写作“粘孢子虫病”）属三类动物疫病（农业农村部公告第573号）。",
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用：地克珠利预混剂（鲤科鱼类）、百部贯众散、盐酸氯苯胍粉（鱼类孢子虫病）。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "vstd-diclazuril",
+          "vstd-baibu-guanzhong",
+          "vstd-robenidine",
+          "moa-mbz-2026"
+        ]
+      },
+      "drugs": [
+        {
+          "name": "地克珠利预混剂（水产用）"
+        },
+        {
+          "name": "百部贯众散"
+        },
+        {
+          "name": "盐酸氯苯胍粉（水产用）"
+        }
+      ]
+    }
+  ],
+  "risk_rules": [
+    {
+      "id": "khv-temp",
+      "entry": "khv",
+      "temp": {
+        "min": 16,
+        "max": 29
+      },
+      "stressors": [],
+      "basis": [
+        "koi-woah-khv"
+      ],
+      "locator": "koi-woah-khv §2.3.5 Environmental factors"
+    },
+    {
+      "id": "svc-temp",
+      "entry": "svc",
+      "temp": {
+        "min": 11,
+        "max": 17
+      },
+      "stressors": [],
+      "basis": [
+        "koi-woah-svc"
+      ],
+      "locator": "koi-woah-svc §2.3.5 Environmental factors"
+    },
+    {
+      "id": "cev-temp",
+      "entry": "cev",
+      "temp": {
+        "min": 12,
+        "max": 25
+      },
+      "stressors": [],
+      "basis": [
+        "koi-zawisza-2024"
+      ],
+      "locator": "koi-zawisza-2024 §1 Introduction"
+    },
+    {
+      "id": "columnaris-temp",
+      "entry": "columnaris",
+      "temp": {
+        "min": 20
+      },
+      "stressors": [
+        "nitrite"
+      ],
+      "basis": [
+        "koi-fao-ac264e",
+        "koi-declercq-2013"
+      ],
+      "locator": "温度：koi-fao-ac264e 第6章 Bacterial gill rot, Epidemic situation；亚硝酸盐：koi-declercq-2013 §6.1 Preventive measures"
+    },
+    {
+      "id": "ich-temp",
+      "entry": "ich",
+      "temp": {
+        "min": 15,
+        "max": 25
+      },
+      "stressors": [],
+      "basis": [
+        "koi-fao-ac264e"
+      ],
+      "locator": "koi-fao-ac264e 第6章 Ichthyophthiriasis, Epidemic situation"
+    },
+    {
+      "id": "trichodina-temp",
+      "entry": "trichodina",
+      "temp": {
+        "min": 20,
+        "max": 28
+      },
+      "stressors": [],
+      "basis": [
+        "koi-fao-ac264e"
+      ],
+      "locator": "koi-fao-ac264e 第6章 Trichodinasis, Pathogen"
+    },
+    {
+      "id": "dactylogyrus-temp",
+      "entry": "dactylogyrus",
+      "temp": {
+        "min": 20,
+        "max": 25
+      },
+      "stressors": [],
+      "basis": [
+        "koi-fao-ac264e"
+      ],
+      "locator": "koi-fao-ac264e 第6章 Dactylogyrosis, Epidemic situation"
+    },
+    {
+      "id": "lernaea-temp",
+      "entry": "lernaea",
+      "temp": {
+        "min": 15,
+        "max": 33
+      },
+      "stressors": [],
+      "basis": [
+        "koi-fao-ac264e"
+      ],
+      "locator": "koi-fao-ac264e 第6章 Lernaesis, Epidemic situation"
+    },
+    {
+      "id": "argulus-temp",
+      "entry": "argulus",
+      "temp": {
+        "min": 20,
+        "max": 28
+      },
+      "stressors": [],
+      "basis": [
+        "koi-fao-v9551e"
+      ],
+      "locator": "FAO CIFA TP31 §18.4 Epizootiology"
+    }
+  ]
+}
