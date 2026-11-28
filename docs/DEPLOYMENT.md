@@ -2218,3 +2218,20 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop
 4. **详细用药开关** `HUAI_PATHOGEN_DRUG_DETAIL_ENABLED` 放在 `farm-api.env`，**默认不设**。只有值等于 `true` 时接口才返回 `dose` / `course` / `withdrawal` / `not_for` / `notes`；不设或其他值时这五个字段在接口里直接不出现（`indication` 适应证原文始终返回）。改开关后需重启 farm-api。
 5. **上线顺序**：后端和网页先上，小程序后上（新小程序遇到旧后端时只显示饲料知识）。
 6. **回退**：切回旧 release，并在两层 nginx 去掉上面那条白名单，reload 即可；无数据需要清理。
+
+### 15.1 锦鲤病害知识库（2026-11-28）
+
+新增 `GET /api/iot/farm/v1/organizations/{organization_id}/koi/disease-knowledge`：只对锦鲤公司开放（非锦鲤公司 409 `KOI_ONLY`），权限 `iot.knowledge.read`（与 `/knowledge` 相同）；资料文件读不到时 503 `KNOWLEDGE_UNAVAILABLE`。锦鲤资料里登记的图片沿用上面的 `.../knowledge/pathogen-media/{filename}` 路由取。
+
+1. **无数据库迁移**，不加权限码。
+2. **nginx 两层（边缘和中继）白名单各加一条**，写在 `/koi/pools$` 那行后面（同 `deploy/farm/nginx-farm-route-map.conf.example`）：
+
+   ```nginx
+   "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/koi/disease-knowledge$" 1;
+   ```
+
+   两层都要 `nginx -t` 通过后再 reload。
+3. **与病原知识库共用开关** `HUAI_PATHOGEN_DRUG_DETAIL_ENABLED`：等于 `true` 时才返回 `dose` / `course` / `not_for` / `notes`；`withdrawal` 在锦鲤接口里任何情况下都不返回。
+4. **依赖**：必须与 `claude/pathogen-guide`（第 15 节）一起或之后上线——引用条目、免责声明、禁用药清单和图片路由都取自病原知识库。
+5. **上线顺序**：后端先上，小程序后上（新小程序遇到旧后端时知识页显示“暂不可用”）。
+6. **回退**：切回旧 release，并在两层 nginx 去掉这条白名单，reload 即可；无数据需要清理。

@@ -61,6 +61,13 @@ def media_path(filename: str) -> Path | None:
         return None
     listed = {name for entry in _catalog()["entries"] for image in entry.get("images", [])
               for name in (image.get("file"), image.get("thumb"))}
+    try:
+        # 锦鲤病害资料登记的图片也放行；延迟导入避免循环导入，资料读不到时只用病原名单
+        from .koi_disease_guide import media_names
+
+        listed |= media_names()
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     if filename not in listed:
         return None
     path = MEDIA_DIR / filename
