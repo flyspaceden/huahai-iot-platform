@@ -282,6 +282,7 @@ def test_export_once_writes_only_registered_pond_with_empty_readings(database, w
     # 本机库里这口塘没有读数：出空读数而不是报错
     readings = index["bases"][0]["ponds"][0]["readings"]
     assert len(readings) == 2 and all(r["value"] is None and r["observed_at"] is None for r in readings)
+    assert "analysis" not in index["bases"][0]["ponds"][0]  # 系统任务身份读得到分析表，但这口塘没有分析行
     pond = json.loads((out / "pond-ta-01.json").read_text(encoding="utf-8"))
     assert pond["series"] == {"24h": [], "7d": [], "30d": []}
     text = (out / "index.json").read_text(encoding="utf-8")

@@ -203,7 +203,10 @@ def _best_value(rows: list[dict], unit: str, now: datetime) -> tuple[float | Non
     return best
 
 
-def build_index(registry: dict, latest: list[dict], now: datetime, company_name: str | None = None) -> dict:
+def build_index(registry: dict, latest: list[dict], now: datetime, company_name: str | None = None,
+                analyses: dict | None = None) -> dict:
+    """analyses：{unit_id 字符串: water_analysis_model.market_view 的结果}。某塘有非 None 的值才多一个
+    "analysis" 键；没有就完全不出现这个键（官网取回脚本会整份拒收 "analysis": null）。"""
     lookup = _latest_lookup(latest)
     bases = registry.get("bases") or []
     if len(bases) > 20:
@@ -232,13 +235,17 @@ def build_index(registry: dict, latest: list[dict], now: datetime, company_name:
                     "value": value,
                     "observed_at": observed_at,
                 })
-            out_ponds.append({
+            out_pond = {
                 "code": _code(pond.get("code"), POND_CODE, "塘代号"),
                 "name": _text(pond.get("name"), 1, 60, "塘名称"),
                 "area_value": _area(pond.get("area_value")),
                 "area_unit": _text(pond.get("area_unit"), 0, 10, "面积单位"),
                 "readings": out_readings,
-            })
+            }
+            analysis = (analyses or {}).get(str(pond.get("unit_id")))
+            if analysis is not None:
+                out_pond["analysis"] = analysis
+            out_ponds.append(out_pond)
         out_bases.append({
             "code": _code(base.get("code"), BASE_CODE, "基地代号"),
             "name": _text(base.get("name"), 1, 60, "基地名称"),
@@ -437,14 +444,20 @@ def export_company(service, actor: dict, company_id: str, output_dir: Path, *, n
         return service.run(actor, company_id, operation)
 
     def first(tx):
+        # 延迟导入：water_analysis 在模块顶层导入本模块，放到顶层会循环导入
+        from . import water_analysis, water_analysis_model
+
         registry = read_registry(tx)
         ponds = [pond for base in registry.get("bases") or [] for pond in base.get("ponds") or []]
         metrics = [reading["metric_code"] for pond in ponds for reading in pond.get("readings") or []]
-        return {"registry": registry, "latest": read_latest(tx, [pond["unit_id"] for pond in ponds], metrics)}
+        analyses = {str(pond["unit_id"]): water_analysis_model.market_view(water_analysis.read_presented(tx, pond["unit_id"], now))
+                    for pond in ponds}
+        return {"registry": registry, "latest": read_latest(tx, [pond["unit_id"] for pond in ponds], metrics),
+                "analyses": analyses}
 
     facts = run(first)
     registry = facts["registry"]
-    index = build_index(registry, facts["latest"], now, company_name)
+    index = build_index(registry, facts["latest"], now, company_name, facts["analyses"])
     _checked_size(index, INDEX_LIMIT, "index.json")
     write_json(output_dir, "index.json", index)
 

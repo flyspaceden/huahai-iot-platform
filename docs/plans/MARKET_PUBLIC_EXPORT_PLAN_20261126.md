@@ -19,7 +19,7 @@
 - 部署不冲突：IoT 服务器代码按一个提交整目录部署，上线前必须确认线上当时的提交，并基于“线上提交 + 本分支”的合并结果部署，不得冲掉锦鲤会话已上线的代码。
 - 不改现有对象：不重定义 `farm.runtime_task_scopes`、`farm.ensure_runtime_task_actor`、`farm.iot_unit_telemetry`、`farm.overview_iot`，不碰历史投影契约清单里的函数（`sql/postgresql/farm/150*、159*、160*`），不改现有 nginx 配置文件和现有任务。
 - 迁移放 `sql/baseline/next/060_market_public_export.sql`，回退放 `sql/baseline/next/rollback/060_market_public_export_down.sql`，可重复执行，文件头按 `next/027` 的写法（中文说明、不涉及历史投影契约的声明、回退路径、`BEGIN; SET LOCAL lock_timeout = '5s'; SET LOCAL statement_timeout = '30s';`）。合并时 060 若已被占用则顺延并同步改文档。
-- 输出只含数据契约 v1 的键。员工姓名、预警、养殖事件、设备序列号、盒子 / 通道 / 塘的内部编号、现场填写的探头名称一律不得出现在输出里。
+- 输出只含数据契约 v1 的键（v1 已增加可选键 `ponds[].analysis`，定义见爱买买仓库契约文档；某塘没有分析时不出现该键）。员工姓名、预警、养殖事件、设备序列号、盒子 / 通道 / 塘的内部编号、现场填写的探头名称一律不得出现在输出里。
 - 读数取舍（用户已定）：**不看校准状态**。只导出来源为设备（`source_type` 为空或 `DEVICE`）的读数；质量为 `BAD`、`MISSING` 的不导出；`GOOD`、`SUSPECT`、空都导出（未校准的探头入库时默认就是 `SUSPECT`，不能挡）。
 - 数据契约 v1 只容纳一家公司：导出进程按启动参数里的公司编号运行，一次只导出一家。
 - 时间一律 UTC，格式 `YYYY-MM-DDTHH:MM:SSZ`；曲线点是 `[毫秒时间戳, 数值]`。

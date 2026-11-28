@@ -170,9 +170,11 @@ def test_reading_series_full_then_incremental(monkeypatch):
 
 
 class FakeService:
-    def __init__(self, registry):
+    def __init__(self, registry, analysis_row=None):
         self.registry = registry
         self.registry_error = None
+        self.analysis_row = analysis_row
+        self.analysis_reads = []
 
     def run(self, actor, org, fn):
         return fn(self)
@@ -184,7 +186,66 @@ class FakeService:
             return {"registry": self.registry}
         if "overview_iot" in sql:
             return {"facts": {"readings": [row()], "alerts": [{"title": "预警"}]}}
+        if "farm.pond_water_analysis_read" in sql:
+            self.analysis_reads.append(params[0])
+            return {"analysis": self.analysis_row}
         raise AssertionError(sql)
+
+
+MARKET_VIEW = {"status": "OK", "analyzed_at": "2026-11-26T06:30:00Z", "level": "LOW", "items": [
+    {"key": "tan", "label": "氨氮", "unit": "mg/L", "value": "0.2", "low": "0.1", "high": "0.4"}]}
+OK_PAYLOAD = {  # 存表结果（结构 v1 的主要键），导出只能留下 market_view 的内容
+    "status": "OK", "reason": None, "analyzed_at": "2026-11-26T06:30:00Z", "method_version": 1, "level": "LOW",
+    "fraction_text": "6.5%", "conclusion": "结论文字", "advice": "建议文字", "inputs": [], "fraction_hours": [],
+    "limitation": "限制说明",
+    "items": [
+        {"key": "tan", "label": "氨氮", "unit": "mg/L", "grade": "ROUGH", "value": 0.2, "value_text": "0.2",
+         "low": 0.1, "low_text": "0.1", "high": 0.4, "high_text": "0.4"},
+        {"key": "nh3", "label": "有毒氨（非离子氨）", "unit": "mg/L", "grade": "ROUGH", "value": 0.01,
+         "value_text": "0.01", "low": 0.005, "low_text": "0.005", "high": 0.02, "high_text": "0.02",
+         "extra_text": "占氨氮 6.5%"},
+        {"key": "tan_limit", "label": "氨氮警戒线", "unit": "mg/L", "grade": "FIRM", "value": 1.5,
+         "value_text": "1.5"}]}
+
+
+def only_pond(index):
+    (base,) = index["bases"]
+    (pond,) = base["ponds"]
+    return pond
+
+
+def test_build_index_adds_analysis_only_when_present():
+    pond = only_pond(market_export.build_index(REGISTRY, [row()], NOW, analyses={"U1": MARKET_VIEW}))
+    assert pond["analysis"] == MARKET_VIEW
+    assert set(pond) == {"code", "name", "area_value", "area_unit", "readings", "analysis"}
+    # 没有分析时完全不出现这个键（官网取回脚本会整份拒收 "analysis": null）
+    assert "analysis" not in only_pond(market_export.build_index(REGISTRY, [row()], NOW, analyses={"U1": None}))
+    assert "analysis" not in only_pond(market_export.build_index(REGISTRY, [row()], NOW, analyses={"U9": MARKET_VIEW}))
+    assert "analysis" not in only_pond(market_export.build_index(REGISTRY, [row()], NOW))
+
+
+def test_export_reads_analysis_per_registered_pond(tmp_path, monkeypatch):
+    monkeypatch.setattr(market_export, "read_chunk", good_chunk)
+    actor = {"user_id": "A", "_independent_runtime_task": True}
+    row_ok = {"computed_at": "2026-11-26T06:30:00Z", "status": "OK", "method_version": 1, "payload": OK_PAYLOAD}
+    service = FakeService(REGISTRY, analysis_row=row_ok)
+    market_export.export_company(service, actor, "C", tmp_path, now=NOW)
+    assert service.analysis_reads == ["U1"]
+    text = (tmp_path / "index.json").read_text(encoding="utf-8")
+    analysis = only_pond(json.loads(text))["analysis"]
+    assert analysis["status"] == "OK" and [i["key"] for i in analysis["items"]] == ["tan"]
+    assert analysis["items"][0] == {"key": "tan", "label": "氨氮", "unit": "mg/L",
+                                    "value": "0.2", "low": "0.1", "high": "0.4"}
+    for hidden in ("conclusion", "advice", "结论文字", "建议文字", "有毒氨", "警戒线", "limitation"):
+        assert hidden not in text
+    # 结果过期 → NO_DATA；塘没有分析行 → 不出现 analysis 键
+    later = NOW + timedelta(hours=2)
+    market_export.export_company(service, actor, "C", tmp_path, now=later)
+    stale = only_pond(json.loads((tmp_path / "index.json").read_text(encoding="utf-8")))["analysis"]
+    assert stale == {"status": "NO_DATA", "items": [{"key": "tan", "label": "氨氮", "unit": "mg/L"}]}
+    service.analysis_row = None
+    market_export.export_company(service, actor, "C", tmp_path, now=NOW)
+    assert "analysis" not in only_pond(json.loads((tmp_path / "index.json").read_text(encoding="utf-8")))
 
 
 def good_chunk(tx, unit_id, reading, since_ms, until_ms, buckets):
