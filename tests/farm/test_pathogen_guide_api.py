@@ -33,6 +33,7 @@ def test_build_hides_dose_fields_when_detail_disabled():
     assert DETAIL <= set(drug_on) and len(on["entries"]) == 21
     assert off["detail_enabled"] is False and on["detail_enabled"] is True
     assert set(drug_off["basis"][0]) == {"id", "title", "locator"}
+    assert set(off["drug_guide"]["banned"][0]["basis"][0]) == {"id", "title", "locator"}
 
 
 def test_media_path_rejects_unknown_and_traversal():

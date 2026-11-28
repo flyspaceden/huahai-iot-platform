@@ -14,8 +14,16 @@ ENTRY_FIELDS = ("id", "name", "latin", "category", "hosts", "signs", "confirmati
 _MEDIA_NAME = re.compile(r"[a-z0-9-]{1,64}\.webp")
 
 
+_cache: tuple[int, dict] | None = None
+
+
 def _catalog() -> dict:
-    return json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    # 按文件修改时间缓存解析结果：目录更新后自动重读，图片请求不必每次重新解析
+    global _cache
+    mtime = CATALOG_PATH.stat().st_mtime_ns
+    if _cache is None or _cache[0] != mtime:
+        _cache = (mtime, json.loads(CATALOG_PATH.read_text(encoding="utf-8")))
+    return _cache[1]
 
 
 def build(detail_enabled: bool) -> dict:
@@ -40,7 +48,9 @@ def build(detail_enabled: bool) -> dict:
     return {
         "version": content["version"],
         "detail_enabled": bool(detail_enabled),
-        "drug_guide": content["drug_guide"],
+        "drug_guide": {**content["drug_guide"],
+                       "banned": [{**item, "basis": basis(item["basis"])}
+                                  for item in content["drug_guide"].get("banned", [])]},
         "categories": content["categories"],
         "entries": [entry(item) for item in content["entries"]],
     }
