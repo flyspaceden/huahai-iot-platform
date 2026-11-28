@@ -384,6 +384,9 @@ def route_permission(path, method):
                 # 锦鲤鱼池接口：只读按“看读数”；写（填手工水质）在业务事务内先查公司类型（非锦鲤 409）再查权限——
                 # 非锦鲤公司成员的有效权限里没有锦鲤专用码，在这里预检会先回 403
                 return None if write else "iot.telemetry.read"
+            if suffix == "water-analysis":
+                # AI 水质分析（只读）：按“看读数”，塘可见性在业务事务内由 tx.resource 再核
+                return None if write else "iot.telemetry.read"
             if suffix == "species-stage-changes":
                 return "iot.alerts.species_configure" if write else None
             if suffix in {"species-alerts", "species-alerts/history"}:

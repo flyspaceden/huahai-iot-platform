@@ -113,6 +113,7 @@ class Tx:
         self.legacy_readings = []
         self.legacy_alerts = []
         self.queries = []
+        self.analysis = None
         self.member = {"membership_id": str(uuid4()), "version": 1}
 
     def membership(self):
@@ -164,6 +165,9 @@ class Tx:
         if "farm.alert_point_metadata" in sql:
             assert params == (UNIT,) and "clock_timestamp()" in sql
             return {"items": self.metadata}
+        if "farm.pond_water_analysis_read" in sql:
+            assert params == (UNIT,)
+            return {"analysis": self.analysis}
         assert "farm.screen_pond_telemetry" in sql
         assert str(params[0]) == UNIT
         return {"items": self.readings}
@@ -1388,3 +1392,42 @@ def test_current_channel_preserves_probe_address_for_duplicate_metric_names():
     assert all(row["bus_id"] == "rs485-1" and row["gateway_code"] == "盒子一" for row in views)
     assert all(row["name"] == "溶氧" for row in views)
     assert views[0]["asset_id"] != views[1]["asset_id"]
+
+
+ANALYSIS_CHANNELS = {"temp": 41201, "ph": 41202, "oxygen": 41206}
+
+
+def snapshot_with(tx, *, modules=None, permissions=None, metric_codes=None):
+    """本塘发布了水温、pH、溶氧三路通道；metric_codes 是大屏指标白名单（空 = 全部）。"""
+    if permissions is not None:
+        tx.allowed = set(permissions)
+    tx.metadata = [metadata(channel_options=[{"channel_id": cid, "metric_code": code}
+                                             for cid, code in ANALYSIS_CHANNELS.items()])]
+    config = {**CONFIG, "modules": modules} if modules is not None else CONFIG
+    if metric_codes is not None:
+        config = {**config, "metric_codes": metric_codes}
+    catalog = [channel(channel_id=cid, metric_code=code) for cid, code in ANALYSIS_CHANNELS.items()]
+    return p.snapshot(service(tx), USER, STATION, "published", config, UNIT, lambda: catalog)
+
+
+@pytest.mark.parametrize("computed_at", [NOW, NOW.strftime("%Y-%m-%dT%H:%M:%SZ")])
+def test_snapshot_carries_water_analysis(computed_at):
+    tx = Tx(); tx.analysis = {"computed_at": computed_at, "status": "OK", "method_version": 1, "payload": {"status": "OK", "level": "LOW", "items": []}}
+    assert snapshot_with(tx)["water_analysis"]["level"] == "LOW"
+    assert snapshot_with(tx, metric_codes=[41201, 41202, 41206])["water_analysis"]["level"] == "LOW"
+
+
+@pytest.mark.parametrize("missing", [41201, 41202, 41206])
+def test_snapshot_water_analysis_needs_all_inputs_published(missing):
+    tx = Tx()
+    tx.analysis = {"computed_at": NOW, "status": "OK", "method_version": 1, "payload": {"status": "OK"}}
+    published = [code for code in (41201, 41202, 41206) if code != missing]
+    assert snapshot_with(tx, metric_codes=published)["water_analysis"] is None
+    assert not any("pond_water_analysis_read" in sql for sql, _ in tx.queries)
+
+
+def test_snapshot_water_analysis_requires_metrics_and_telemetry():
+    tx = Tx(); tx.analysis = {"computed_at": NOW, "status": "OK", "method_version": 1, "payload": {"status": "OK"}}
+    assert snapshot_with(tx, modules=["alerts"])["water_analysis"] is None
+    assert snapshot_with(tx, permissions=[])["water_analysis"] is None
+    assert not any("pond_water_analysis_read" in sql for sql, _ in tx.queries)

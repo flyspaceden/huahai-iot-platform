@@ -1,0 +1,45 @@
+[Unit]
+Description=华海农事 AI 水质分析（单公司，只写每塘最新分析表，未启用）
+Wants=network-online.target
+After=network-online.target
+# 连续启动失败（如配置错误）时 5 分钟内最多重启 5 次，之后停下等人工处理。
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=huahai-iot-admin
+Group=huahai-iot-admin
+WorkingDirectory=/opt/huahai-iot-platform
+EnvironmentFile=/etc/huahai-iot-admin/farm-common.env
+EnvironmentFile=/etc/huahai-iot-admin/farm-water-analysis.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_farm.water_analysis --company-id ${HUAI_WATER_ANALYSIS_COMPANY_ID} --interval-seconds ${HUAI_FARM_TASK_INTERVAL_SECONDS} --execute
+Restart=on-failure
+RestartSec=5s
+# 留出任务收尾时间；调整外部服务超时时须重新核对本项。
+TimeoutStopSec=660s
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+# 本进程不写任何文件（结果只写数据库，日志走 journal），不放开任何可写目录，也不声明 StateDirectory / LogsDirectory。
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target

@@ -59,6 +59,7 @@ from . import (
     template_catalog,
     unit_profiles,
     warehouse,
+    water_analysis,
     weather,
 )
 from . import models as m
@@ -1189,6 +1190,11 @@ RETURNING *""",
     @router.get(ORG_PATH + "/units/{unit_id}/group-moves")
     def unit_group_history(request: Request, organization_id: UUID, unit_id: UUID):
         return run(request, organization_id, lambda tx: items(structure_move.history(tx, unit_id)))
+
+    # ---- 塘口 AI 分析（只读；由水温、pH、溶氧推算，不触发预警）
+    @router.get(ORG_PATH + "/units/{unit_id}/water-analysis")
+    def unit_water_analysis(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: water_analysis.read_unit(tx, unit_id))
 
     @router.get(ORG_PATH + "/units/{unit_id}/workspace")
     def workspace(request: Request, organization_id: UUID, unit_id: UUID):

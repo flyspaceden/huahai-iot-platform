@@ -6,6 +6,7 @@ from uuid import UUID
 import psycopg
 
 from huahai_iot_farm import alert_presentation, alert_settings, alert_view, history_projection, point_profiles
+from huahai_iot_farm import water_analysis
 from huahai_iot_farm.models import measure_labels
 from huahai_iot_farm.repository import FarmError, digest, fail
 
@@ -862,6 +863,21 @@ def critical(service, user, station, revision_id, config, excluded_unit_id=None)
     return service.run(actor, station.organization_id, get)
 
 
+ANALYSIS_INPUT_CODES = frozenset({41201, 41202, 41206})  # AI 分析要用的水温、pH、溶氧
+
+
+def _metric_code(row):
+    try:
+        return int(row.get("metric_code"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _water_analysis(tx, unit, now):
+    """读本塘最新一条 AI 分析（与小程序、农贸市场导出共用 farm 包的 read_presented）。"""
+    return water_analysis.read_presented(tx, unit["unit_id"], now)
+
+
 def snapshot(
     service, user, station, revision_id, config, unit_id, channel_catalog=None,
     *, repository=None, include_history=True, advice_reader=None,
@@ -982,6 +998,13 @@ def snapshot(
                     aeration_advice = predict_from_reported_channels(station, selected, {}, advice_reader, now)
                 except (MetadataRepositoryError, TDengineQueryError, TimeoutError, ConnectionError, OSError):
                     statuses["aeration_advice"] = "UNAVAILABLE"
+        # 只有水温、pH、溶氧三项都已发布到本塘大屏（selected 里有）时才给 AI 分析，尊重大屏指标白名单
+        published_codes = {_metric_code(row) for row in selected}
+        analysis = (
+            _water_analysis(tx, unit, now)
+            if telemetry and "metrics" in config["modules"] and ANALYSIS_INPUT_CODES <= published_codes
+            else None
+        )
         legacy = screen_pond_legacy.read(tx, unit, repository, config, now)
         statuses.update(legacy["module_status"])
         legacy_alerts, statuses["legacy_alerts"] = screen_legacy_alerts.read(tx, unit, config)
@@ -1007,6 +1030,7 @@ def snapshot(
             "inspections": legacy["inspections"],
             "advice": legacy["advice"],
             "aeration_advice": aeration_advice,
+            "water_analysis": analysis,
             "devices": devices,
             "metrics": list(metrics.values())
             if telemetry and set(config["modules"]) & {"metrics", "trends"}

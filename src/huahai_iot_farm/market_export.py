@@ -203,7 +203,10 @@ def _best_value(rows: list[dict], unit: str, now: datetime) -> tuple[float | Non
     return best
 
 
-def build_index(registry: dict, latest: list[dict], now: datetime, company_name: str | None = None) -> dict:
+def build_index(registry: dict, latest: list[dict], now: datetime, company_name: str | None = None,
+                analyses: dict | None = None) -> dict:
+    """analyses：{unit_id 字符串: water_analysis_model.market_view 的结果}。某塘有非 None 的值才多一个
+    "analysis" 键；没有就完全不出现这个键（官网取回脚本会整份拒收 "analysis": null）。"""
     lookup = _latest_lookup(latest)
     bases = registry.get("bases") or []
     if len(bases) > 20:
@@ -232,13 +235,17 @@ def build_index(registry: dict, latest: list[dict], now: datetime, company_name:
                     "value": value,
                     "observed_at": observed_at,
                 })
-            out_ponds.append({
+            out_pond = {
                 "code": _code(pond.get("code"), POND_CODE, "塘代号"),
                 "name": _text(pond.get("name"), 1, 60, "塘名称"),
                 "area_value": _area(pond.get("area_value")),
                 "area_unit": _text(pond.get("area_unit"), 0, 10, "面积单位"),
                 "readings": out_readings,
-            })
+            }
+            analysis = (analyses or {}).get(str(pond.get("unit_id")))
+            if analysis is not None:
+                out_pond["analysis"] = analysis
+            out_ponds.append(out_pond)
         out_bases.append({
             "code": _code(base.get("code"), BASE_CODE, "基地代号"),
             "name": _text(base.get("name"), 1, 60, "基地名称"),
@@ -425,6 +432,25 @@ def _checked_size(payload: dict, limit: int, what: str) -> dict:
     return payload
 
 
+def _read_analyses(run, registry: dict, now: datetime, stopping=None) -> dict:
+    """每口登记塘各用一个短事务读 AI 分析 → {unit_id: market_view 结果}。
+    读取出错（如 061 未执行）只记日志、该塘不带 analysis，绝不影响实测数据导出。
+    收到停止信号就不再往下读：已读到的照用，没读的塘不带 analysis。"""
+    # 延迟导入：water_analysis 在模块顶层导入本模块，放到顶层会循环导入
+    from . import water_analysis, water_analysis_model
+
+    analyses = {}
+    for pond in (pond for base in registry.get("bases") or [] for pond in base.get("ponds") or []):
+        if stopping is not None and stopping.is_set():
+            break
+        try:
+            presented = run(lambda tx, unit=pond["unit_id"]: water_analysis.read_presented(tx, unit, now))
+            analyses[str(pond["unit_id"])] = water_analysis_model.market_view(presented)
+        except Exception as error:
+            log.warning("塘 %s 的 AI 分析读取失败（%s），本轮不带分析", pond.get("code"), type(error).__name__)
+    return analyses
+
+
 def export_company(service, actor: dict, company_id: str, output_dir: Path, *, now: datetime | None = None,
                    company_name: str | None = None, watermarks: dict | None = None, stopping=None) -> dict:
     """stopping：收到停止信号就在两口塘之间结束本轮。
@@ -444,7 +470,11 @@ def export_company(service, actor: dict, company_id: str, output_dir: Path, *, n
 
     facts = run(first)
     registry = facts["registry"]
-    index = build_index(registry, facts["latest"], now, company_name)
+    analyses = _read_analyses(run, registry, now, stopping)
+    index = build_index(registry, facts["latest"], now, company_name, analyses)
+    if analyses and len(_encode(index)) > INDEX_LIMIT:
+        log.warning("index.json 带 AI 分析后超过大小上限，本轮不带分析")
+        index = build_index(registry, facts["latest"], now, company_name)
     _checked_size(index, INDEX_LIMIT, "index.json")
     write_json(output_dir, "index.json", index)
 
