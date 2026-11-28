@@ -2201,3 +2201,20 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop
 - TDengine taosdump：<https://docs.tdengine.com/operations-and-tooling/tools/taosdump/>
 
 部署完成只证明两个数据库服务和初始 schema 可运行，不证明网关、接入、AI、大屏或自动投喂链路已经完成。
+
+## 15. 病原配图与用药建议（2026-11-28）
+
+本次改动让 `GET /api/iot/farm/v1/organizations/{organization_id}/knowledge` 多返回一个 `pathogens` 字段（原有 `items` 等字段不变），并新增一条带登录的图片路由 `GET .../knowledge/pathogen-media/{filename}`（与 `/knowledge` 同为 `iot.knowledge.read` 权限，文件名须在病原目录 `images` 清单里，否则 404）。
+
+1. **无数据库迁移。**
+2. **上线前先核对线上 RELEASE-SHA**，把线上已有、本分支没有的提交合入后再打包，避免覆盖别的会话已上线的改动。
+3. **nginx 两层（边缘和中继）白名单各加一条**，写在 `/knowledge$` 那行后面（同 `deploy/farm/nginx-farm-route-map.conf.example`）：
+
+   ```nginx
+   "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/knowledge/pathogen-media/[a-z0-9-]{1,64}[.]webp$" 1;
+   ```
+
+   两层都要 `nginx -t` 通过后再 reload；只加一层时小程序看图会被另一层拦掉。
+4. **详细用药开关** `HUAI_PATHOGEN_DRUG_DETAIL_ENABLED` 放在 `farm-api.env`，**默认不设**。只有值等于 `true` 时接口才返回 `dose` / `course` / `withdrawal` / `not_for` / `notes`；不设或其他值时这五个字段在接口里直接不出现（`indication` 适应证原文始终返回）。改开关后需重启 farm-api。
+5. **上线顺序**：后端和网页先上，小程序后上（新小程序遇到旧后端时只显示饲料知识）。
+6. **回退**：切回旧 release，并在两层 nginx 去掉上面那条白名单，reload 即可；无数据需要清理。

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -82,6 +83,8 @@ class FarmIotReader:
     def __call__(self, actor: dict, organization_id: str, unit: dict | None,
                  kind: str, params: dict) -> dict:
         if kind == "knowledge":
+            from . import pathogen_guide
+
             content = json.loads((Path(__file__).parent / "data" / "aquatic_feed_knowledge.json").read_text())
             sources = {source["id"]: source for source in content["sources"]}
             return {"items": [{**topic, "content": "\n".join(topic["facts"]),
@@ -89,7 +92,8 @@ class FarmIotReader:
                                 "source_details": [sources[key] for key in topic["sources"]]}
                                for topic in content["topics"]],
                     "version": content["version"], "mode": "KNOWLEDGE_ONLY", "policy": content["policy"],
-                    "read_only": True, "next_cursor": None, "has_more": False}
+                    "read_only": True, "next_cursor": None, "has_more": False,
+                    "pathogens": pathogen_guide.build(os.getenv("HUAI_PATHOGEN_DRUG_DETAIL_ENABLED") == "true")}
         if unit is None and kind not in {"station_alerts", "station_water_monitor"}:
             raise FarmError("DEPENDENCY_NOT_READY", "此项读取需要已授权的生产单元", 409)
         if unit is not None and str(unit["organization_id"]) != str(organization_id):

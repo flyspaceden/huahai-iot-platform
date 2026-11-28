@@ -59,6 +59,9 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
                 elif name == "key" and value["type"] == "string":
                     # 锦鲤指标标识（koi_indicators 目录里的 key：小写字母、数字和下划线，如 nh3）
                     segment = "[a-z0-9_]{1,32}"
+                elif name == "filename" and value["type"] == "string":
+                    # 病原图片：文件名白名单（pathogen_guide.media_path 同一规则）
+                    segment = "[a-z0-9-]{1,64}[.]webp"
                 else:
                     assert name == "token" and value["type"] == "string"
                     segment = "[0-9a-f]{2,4096}[.][0-9a-f]{64}"
