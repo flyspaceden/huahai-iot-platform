@@ -16,6 +16,7 @@ from psycopg.types.json import Jsonb
 
 from .market_export import (
     FUTURE_TOLERANCE_MS,
+    IDENTITY_CONFLICT,
     chunks,
     number,
     read_chunk,
@@ -31,7 +32,6 @@ REQUIRED = ("temp", "ph", "do")
 SERIES_METRICS = ("do", "temp", "ph")
 ALL_KEYS = ("tan", "no2", "nh3", "tan_limit")
 TAIL_MS = 3_600_000  # 增量读取：从缓存里最后一个点往前 1 小时读起
-IDENTITY_CONFLICT = "SCREEN_SOURCE_IDENTITY_REQUIRED"
 log = logging.getLogger(__name__)
 
 
@@ -140,7 +140,7 @@ def salinity_ppm(entry: tuple[float, int] | None, channel: dict | None,
 
 
 def _read_segment(run, unit_id, reading: dict, low: int, high: int, buckets: int) -> list[dict]:
-    """读一小段（各用一个短事务）。同一通道在这段有多个历史来源时对半拆开再试；拆到一个桶仍冲突就跳过这一桶。
+    """读一小段（各用一个短事务）。同一通道在这段有多个历史来源时对半拆开再试；拆到一个桶仍冲突就跳过这一桶（记一行日志，只含塘与指标）。
     其他异常向上抛，由整口塘记失败（缓存不更新，下一轮重读）。"""
 
     def one_chunk(tx):
@@ -152,6 +152,7 @@ def _read_segment(run, unit_id, reading: dict, low: int, high: int, buckets: int
         if IDENTITY_CONFLICT not in str(error):
             raise
         if buckets <= 1:
+            log.warning("塘 %s 指标 %s 拆到一个桶仍有多个历史来源，跳过这一桶", unit_id, reading.get("metric_code"))
             return []
         half = buckets // 2
         middle = low + half * BUCKET_MS

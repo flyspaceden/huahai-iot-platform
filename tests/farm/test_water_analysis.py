@@ -157,3 +157,14 @@ def test_salinity_converted_to_ppm_by_channel_unit():
     assert wa.salinity_ppm((9507.0, NOW_MS - 60_000), {"unit": "ppm"}, NOW_MS)[0] == 9507.0
     assert wa.salinity_ppm(entry, {"unit": "μS/cm"}, NOW_MS) is None  # 不认识的单位按 None（模型取 0）
     assert wa.salinity_ppm(entry, {"unit": ""}, NOW_MS) is None
+
+
+def test_identity_conflict_split_to_one_bucket_is_skipped_with_warning(caplog):
+    def run(operation):
+        raise RuntimeError("HUAI_REASON:" + wa.IDENTITY_CONFLICT)
+
+    reading = {"metric_code": 41206, "gateway_id": "g", "channel_id": "c"}
+    with caplog.at_level("WARNING", logger=wa.log.name):
+        assert wa._read_segment(run, POND_A, reading, 0, 4 * 600_000, 4) == []
+    assert len(caplog.records) == 4  # 拆到一个桶仍冲突：每桶一行，只含塘与指标
+    assert all(POND_A in r.getMessage() and "41206" in r.getMessage() for r in caplog.records)
