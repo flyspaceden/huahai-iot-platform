@@ -31,4 +31,5 @@ it('选塘后出现面板，点“查看依据”打开弹窗',async()=>{
  const dialog=await screen.findByRole('dialog',{name:'AI 水质分析依据'})
  expect(within(dialog).getByRole('heading',{name:'AI 水质分析依据'})).toBeInTheDocument()
  expect(dialog).toHaveTextContent('不是探头实测')
+ expect(dialog).toHaveTextContent('当前塘口：34号塘')
 })
