@@ -75,10 +75,18 @@ def _accepted(observed, value_text, source_type, quality, now_ms) -> tuple[int, 
     return at, value
 
 
+# 系统里无量纲指标（如 pH）的单位写成占位符“—”；登记时单位留空即可对上，网页上不显示单位。
+UNITLESS = frozenset({"—", "-", ""})
+
+
+def same_unit(system_unit, registered: str) -> bool:
+    return system_unit == registered or (registered == "" and system_unit in UNITLESS)
+
+
 def reading_value(row: dict | None, unit: str, now: datetime) -> tuple[float | None, str | None]:
     if not row:
         return None, None
-    if row.get("unit") != unit:
+    if not same_unit(row.get("unit"), unit):
         log.warning("系统里的单位与公开登记的单位不一致，该项读数本轮不公开，请核对登记")
         return None, None
     accepted = _accepted(row.get("observed_at"), row.get("value_text"), row.get("source_type"),
@@ -389,7 +397,7 @@ def reading_series(run, unit_id, reading: dict, previous: list, range_id: str, n
     for low, high, buckets in chunks(start, until, bucket):
         rows = _read_segment(run, unit_id, reading, low, high, buckets, bucket, failures)
         # 系统单位与登记单位不一致（有人改了通道配置）的点不公开
-        rows = [item for item in rows if item.get("unit", reading["unit"]) == reading["unit"]]
+        rows = [item for item in rows if same_unit(item.get("unit", reading["unit"]), reading["unit"])]
         fresh.extend(series_points(rows, now_ms))
     return merge_points([] if full else previous, fresh, since, until, bucket)
 

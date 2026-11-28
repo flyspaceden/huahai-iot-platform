@@ -467,3 +467,10 @@ def test_main_hides_exception_text(tmp_path, capsys):
     assert market_export.main(cli(tmp_path, "--execute", "--once"), service_factory=factory) == 1
     captured = capsys.readouterr()
     assert "secret" not in captured.out + captured.err
+
+
+def test_unitless_placeholder_matches_empty_registered_unit():
+    from huahai_iot_farm.market_export import same_unit
+    assert same_unit("—", "") and same_unit("-", "") and same_unit("", "")
+    assert same_unit("mg/L", "mg/L")
+    assert not same_unit("—", "mg/L") and not same_unit("mg/L", "") and not same_unit(None, "")
