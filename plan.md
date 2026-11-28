@@ -1418,3 +1418,9 @@ SQL163切换公司最高身份授权helper后遗漏历史契约兼容，严格�
 
 用户授权修永兴识别、双端测试独审后部署并与原会话协调。已确认原失败job无raw/具体校验细因，不猜字段、不重置UNKNOWN；V7平铺契约＋同次私有有界回包档案保持strict校验和人工确认，3模块、无DDL/客户端改动。279代码Ruff/498纯测及独审498＋6通过，真实API279层PG21＋3及双端normal auth HTTP/CUA合成流程通过；worker264独立进程三案及微信最高负责人发起/双端真实HTTP补测通过；两套真实UID stage、严格Job与已排空continue独审后实际发布成功，API2113284/279、worker2113468/264，18其它/旧UNKNOWN保持。原图只一次新POST/attempt1得227全待核对，0正式塘/面积写；40样本文字39有正确候选（126人工基准更正为2），仍有重复、78漏号及位置框错，全图/坐标与微信真机未验收。见docs/FARM_POND_MAP_V7_REPAIR_20261116.md及本轮PROGRESS.json。
 
+
+## 2026-11-28 氨氮、亚硝酸盐 AI 分析（物联网后端 + 大屏）
+
+- [x] 按[设计](docs/AI_WATER_ANALYSIS_DESIGN_20261128.md)与[实施计划](docs/plans/AI_WATER_ANALYSIS_PLAN_20261128.md)在分支 `claude/ai-water-analysis`（基线 236a15e）完成：推算模型 `water_analysis_model.py`、迁移 061 每塘最新分析表与读写函数、系统任务身份分析进程 `water_analysis.py`、小程序只读接口、大屏 snapshot 面板与依据弹窗、农贸市场导出可选 `analysis` 键；AI 分析值不写遥测、不占用 41207/41208、不进预警。
+- [x] 本地联调：测试库造受管盒子＋登记探头＋约 6 天 10 分钟读数的两口塘，`--execute --once --print` 与 `--execute --once` 均写出 `OK`；同公司成员可读，大屏账号只读到自己基地的塘、读不到别的基地；造的读数已删，公司按惯例停用。相关测试 120 通过；全量 tests/farm 与 admin-web 的失败与基线 236a15e 完全相同（均为既有问题）。
+- [ ] 部署未做：按[部署文档](docs/AI_WATER_ANALYSIS_DEPLOYMENT_20261128.md)先确认线上提交并合并（锦鲤通道、病原知识库会话），再“迁移 061 → 分析进程 → 大屏 → 导出带 analysis”逐步经用户放行；小程序另见[小程序计划](docs/plans/AI_WATER_ANALYSIS_MINIAPP_PLAN_20261128.md)。

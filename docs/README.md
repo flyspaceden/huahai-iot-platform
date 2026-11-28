@@ -118,6 +118,7 @@
 
 - [农贸市场真实养殖环境数据导出实施计划](plans/MARKET_PUBLIC_EXPORT_PLAN_20261126.md)：公开登记表与只读函数（迁移 060）、系统任务身份导出进程、内网只读站点与登记样例；基线 9bcf7cb，本地实现，未部署。
 - [农贸市场真实养殖环境数据导出：部署、登记与回退](MARKET_PUBLIC_EXPORT_DEPLOYMENT_20261126.md)：迁移 060（`sql/baseline/next/060_market_public_export.sql`，回退在 `rollback/060_market_public_export_down.sql`）、导出模块 `src/huahai_iot_farm/market_export.py`、部署样例 `deploy/farm/huahai-farm-market-export.service.example` / `farm-market-export.env.example` / `nginx-market-live-vhost.conf.example` / `market-public-register.sql.example`；本地实现与验证，未部署。
-- [氨氮、亚硝酸盐 AI 分析：设计](AI_WATER_ANALYSIS_DESIGN_20261128.md)：没有氨氮/亚硝酸盐探头的塘用现有读数推算数值、范围、有毒氨、风险等级、结论与建议，“AI 分析”标记、可靠程度分级、不触发预警，大屏 / 小程序 / 农贸市场网站读同一份结果；设计稿已批准，未实施、未部署。
-- [氨氮、亚硝酸盐 AI 分析（物联网后端 + 大屏）实施计划](plans/AI_WATER_ANALYSIS_PLAN_20261128.md)：纯函数计算模块 `water_analysis_model.py`、常驻进程 `water_analysis.py`、迁移 061 每塘最新分析表，大屏 snapshot / 农事 API / 农贸市场导出各加一处读取；基线 236a15e，未实施。
+- [氨氮、亚硝酸盐 AI 分析：设计](AI_WATER_ANALYSIS_DESIGN_20261128.md)：没有氨氮/亚硝酸盐探头的塘用现有读数推算数值、范围、有毒氨、风险等级、结论与建议，“AI 分析”标记、可靠程度分级、不触发预警，大屏 / 小程序 / 农贸市场网站读同一份结果；已实现（本地），待部署。
+- [氨氮、亚硝酸盐 AI 分析（物联网后端 + 大屏）实施计划](plans/AI_WATER_ANALYSIS_PLAN_20261128.md)：纯函数计算模块 `water_analysis_model.py`、常驻进程 `water_analysis.py`、迁移 061 每塘最新分析表，大屏 snapshot / 农事 API / 农贸市场导出各加一处读取；基线 236a15e，本地实现与联调完成，未部署。
+- [氨氮、亚硝酸盐 AI 分析：迁移 061、分析进程的部署与回退](AI_WATER_ANALYSIS_DEPLOYMENT_20261128.md)：迁移 061（`sql/baseline/next/061_pond_water_analysis.sql`，回退在 `rollback/061_pond_water_analysis_down.sql`）、分析进程 `src/huahai_iot_farm/water_analysis.py`、部署样例 `deploy/farm/huahai-farm-water-analysis.service.example` / `farm-water-analysis.env.example`；只为平台公司起一个单元，每一步需用户放行；未部署。
 - [氨氮、亚硝酸盐 AI 分析（小程序）实施计划](plans/AI_WATER_ANALYSIS_MINIAPP_PLAN_20261128.md)：塘口详情页“AI 水质分析”卡片与依据页（小程序仓库 `claude/mini-ai-water`，基于 9d60430）；未实施。
