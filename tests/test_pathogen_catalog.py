@@ -42,11 +42,11 @@ def test_every_drug_is_sourced_and_not_banned():
     # 禁用药名称取中文名片段（含别名、分项），逐一不得出现在药名里
     banned_terms = {t for b in guide["banned"] for t in re.findall(r"[一-鿿]{2,}", b["name"])}
     banned_terms -= {"及其盐", "类及其盐"}
-    assert len(guide["banned"]) == 21 and banned_terms
+    assert len(guide["banned"]) == 21 + 7 and banned_terms  # 公告250号21项 + 明白纸1号停用7种
     for entry in CATALOG["entries"]:
         for drug in entry["treatment"]["drugs"]:
             label = (entry["id"], drug.get("name"))
-            for key in ("name", "applies_to", "dose", "withdrawal"):
+            for key in ("name", "applies_to", "indication", "dose", "withdrawal"):
                 assert _filled(drug[key]), label
             assert drug["type"] in DRUG_TYPES, label
             assert isinstance(drug["prescription"], bool), label
