@@ -381,7 +381,7 @@
 ### ihnv-2.webp
 - kind: EM
 - 说明: 传染性造血器官坏死病毒（IHNV）透射电镜照片（论文图 3）
-- 原始页面: 同上（Figure 3）
+- 原始页面: https://pmc.ncbi.nlm.nih.gov/articles/PMC4902920/ （Figure 3）
 - 原图直链: https://cdn.ncbi.nlm.nih.gov/pmc/blobs/55a5/4902920/290e524c339b/13567_2016_341_Fig3_HTML.jpg
 - 作者/署名: Dixon P, Paley R, Alegria-Moran R, Oidtmann B.（Veterinary Research 2016）
 - 授权: CC BY 4.0（文章整体授权，图注无第三方转载声明）
@@ -490,17 +490,17 @@
 
 ## 最终采用清单
 
-> 2026-11-28 下载压缩完成。44 张候选全部采用，**没有放弃的图**。文件在 `src/huahai_iot_admin/data/pathogen_media/`，共 88 个 webp（44 大图 + 44 缩略图），合计约 1.96 MB。
-> 规格：大图长边 800px（原图不足 800px 的保持原尺寸，不放大），缩略图长边 240px，cwebp 质量 80；只有 staph-1 超 120KB，降到质量 75。原图不进仓库，已去掉 EXIF 等元数据。
+> 2026-11-28 下载压缩完成。44 张候选采用 42 张、放弃 2 张（gyrodactylus-3、cholerae-2，审查修复轮 1 放弃，原因见下表）。文件在 `src/huahai_iot_admin/data/pathogen_media/`，共 84 个 webp（42 大图 + 42 缩略图），合计 1,832,178 B（约 1.83 MB）。
+> 规格：大图长边 800px（原图不足 800px 的保持原尺寸，不放大），缩略图长边 240px，cwebp 质量 80；大图上限按 120,000 B（十进制）算，只有 staph-1 超限，降到质量 72（116,030 B）。原图不进仓库，已去掉 EXIF 等元数据。
 
 处理说明：
-- **裁剪**：只有 wssv-1 裁出 B 面板（原整图 722×522 → 342×198，含图里的“B)”标签），caption 和 credit 已注明“已裁剪”。
-- **候选文档建议裁剪但没裁的**：aeromonas-2、veronii-2 整图各面板都对应说明里的症状，保留整图；gcrv-1 单个面板只有约 150px 宽，裁了太糊，保留 5 面板整图。三张都没改动画面，不需要标“已裁剪”。
+- **裁剪**：wssv-1 裁出 B 面板（原整图 722×522 → 342×198，含图里的“B)”标签）；gcrv-1 裁出 A、B 面板（原整图 761×201 → 307×201，只保留草鱼呼肠孤病毒 GZ1208、873 两株；原图 C 为 GSRV、E 为 HDGRV，不是草鱼呼肠孤病毒）。两张的 caption 和 credit 都注明“已裁剪”。
+- **候选文档建议裁剪但没裁的**：aeromonas-2、veronii-2 整图各面板都对应说明里的症状，保留整图，没改动画面，不标“已裁剪”。
 - **改了下载链接的**：
   - aeromonas-2：候选直链（europepmc）403，改用 PMC 文章页里的同一张图 `https://cdn.ncbi.nlm.nih.gov/pmc/blobs/cd9d/11858015/aabe5ca598c6/microorganisms-13-00278-g001.jpg`（720×322，84,725 B）。
   - vibrio-2、cholerae-1、salmonella-1、salmonella-3、streptococcus-1、amyloodinium-2：Commons 原图直链连续返回 429（限流，错误页建议改用标准缩略尺寸），改用同一文件在 Commons 生成的标准缩略图（前 4 张 960px 宽、streptococcus-1 500px 宽、amyloodinium-2 330px 宽）。前 4 张长边仍 ≥800，成品不受影响；streptococcus-1（原 600×793 → 500×661）和 amyloodinium-2（原 381×414 → 330×359）比原图略小。同一文件、同一授权，出处仍写 Commons 文件页。
 - **说明调整**（下载后目视核对）：
-  - lernaea-2：画面是从金鱼身上取下来的单个虫体，不是“体表附着”，说明改成“从金鱼体表取下的锚头鳋虫体”，kind 由 SYMPTOM 改为 MICROSCOPE（看虫体形态）。
+  - lernaea-2：画面是从金鱼身上取下来的单个虫体，不是“体表附着”，说明改成“从金鱼体表取下的锚头鳋虫体”；kind 保持 SYMPTOM（控制方裁定：肉眼照片，不是显微照片）。
   - edwardsiella-2：目视确认是相差显微照片（短杆菌），说明写明。
 - 授权为 CC BY-SA 的图，压缩/裁剪后的衍生图仍按 CC BY-SA 标注。
 
@@ -515,9 +515,9 @@
 | dactylogyrus-1.webp | dactylogyrus-1-thumb.webp | MICROSCOPE | 鲤科鱼鳃寄生的指环虫（Dactylogyrus extensus）暗视野显微照片 | Brandon Antonio Segura Torres & Priscilla Vieto Bonilla | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Par%C3%A1sito_monogeneo_Dactylogyrus_extensus.jpg | 590x800（缩略 177x240） | 15,144（缩略 1,874） |
 | gyrodactylus-1.webp | gyrodactylus-1-thumb.webp | MICROSCOPE | 三代虫光镜照片 | Maxikoi（nl.wikipedia） | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Gyrodactylus_sp.jpg | 640x480（缩略 240x180） | 16,540（缩略 3,760） |
 | gyrodactylus-2.webp | gyrodactylus-2-thumb.webp | MICROSCOPE | 三代虫整体封片标本（耶鲁皮博迪博物馆馆藏） | Daniel J. Drew / Yale Peabody Museum | CC0 | https://commons.wikimedia.org/wiki/File:Gyrodactylus_(YPM_IZ_077386).jpeg | 800x374（缩略 240x113） | 15,166（缩略 2,512） |
-| gyrodactylus-3.webp | gyrodactylus-3-thumb.webp | MICROSCOPE | 秀丽三代虫（Gyrodactylus elegans）光镜照片 | Danvasilis | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Gyrodactylus_elegans.jpg | 367x709（缩略 125x240） | 49,094（缩略 6,990） |
+| ~~gyrodactylus-3.webp~~ | — | — | **放弃**：实为带罗马尼亚语标注的解剖线描图，不是光镜照片；上传者自称 own work，授权来源存疑 | Danvasilis | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Gyrodactylus_elegans.jpg | — | — |
 | lernaea-1.webp | lernaea-1-thumb.webp | SYMPTOM | 附着在鳕鲈臀鳍上的锚头鳋 | Dnatheist | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Lernaea_parasite_on_a_Murray_cod.jpg | 800x600（缩略 240x180） | 19,348（缩略 3,556） |
-| lernaea-2.webp | lernaea-2-thumb.webp | MICROSCOPE | 从金鱼体表取下的锚头鳋虫体（头部锚状分叉清晰） | G Sowmith reddy | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Anchor_worm.jpg | 800x537（缩略 240x162） | 8,596（缩略 1,056） |
+| lernaea-2.webp | lernaea-2-thumb.webp | SYMPTOM | 从金鱼体表取下的锚头鳋虫体（头部锚状分叉清晰） | G Sowmith reddy | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Anchor_worm.jpg | 800x537（缩略 240x162） | 8,596（缩略 1,056） |
 | myxozoa-1.webp | myxozoa-1-thumb.webp | MICROSCOPE | 鲤鱼鳃涂片中的莫氏球孢子虫孢子（左）及重度感染鳃丝切片（右） | Eszterbauer E, Sipos D, Forró B, Bartošová P, Holzer A.（2013, Parasites & Vectors） | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:S._molnari.jpg | 431x262（缩略 240x146） | 27,740（缩略 8,740） |
 | myxozoa-2.webp | myxozoa-2-thumb.webp | MICROSCOPE | 鲑居尾孢虫（黏孢子虫）的孢子 | Stephen Atkinson（via WoRMS） | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:141929_myxospores-of-henneguya-salminicola.jpg | 700x618（缩略 240x212） | 24,528（缩略 5,928） |
 | myxozoa-3.webp | myxozoa-3-thumb.webp | SYMPTOM | 银鲑肌肉中的黏孢子虫包囊（白色囊肿） | Flying Penguin（en.wikipedia） | Public domain | https://commons.wikimedia.org/wiki/File:Henneguya_salminicola_in_flesh_of_coho_salmon,_BC,_Canada.JPG | 800x600（缩略 240x180） | 42,774（缩略 7,354） |
@@ -531,21 +531,21 @@
 | vibrio-1.webp | vibrio-1-thumb.webp | EM | 副溶血性弧菌扫描电镜照片（19058×） | CDC / Janice Carr（PHIL #6933） | Public domain | https://commons.wikimedia.org/wiki/File:Vibrio_parahaemolyticus_01.jpg | 800x544（缩略 240x164） | 67,778（缩略 5,410） |
 | vibrio-2.webp | vibrio-2-thumb.webp | MICROSCOPE | TCBS 平板上的副溶血性弧菌菌落（绿色） | Matthias M. | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:Vibrio_parahaemolyticus_TCBS.jpg | 800x773（缩略 240x232） | 26,856（缩略 4,512） |
 | cholerae-1.webp | cholerae-1-thumb.webp | EM | 霍乱弧菌负染透射电镜照片 | Tom Kirn, Ron Taylor, Louisa Howard – Dartmouth Electron Microscope Facility | Public domain | https://commons.wikimedia.org/wiki/File:Vibrio_cholerae.jpg | 800x653（缩略 240x196） | 106,306（缩略 9,786） |
-| cholerae-2.webp | cholerae-2-thumb.webp | MICROSCOPE | 霍乱弧菌革兰氏染色（逗号形） | CDC（PHIL #5324） | Public domain | https://commons.wikimedia.org/wiki/File:Vibrio_cholerae_gram_stain_CDC.jpg | 700x723（缩略 233x240） | 39,318（缩略 7,862） |
+| ~~cholerae-2.webp~~ | — | — | **放弃**：CDC 原描述为 “This illustration depicts a photomicrograph…”，是插画，不是照片 | CDC（PHIL #5324） | Public domain | https://commons.wikimedia.org/wiki/File:Vibrio_cholerae_gram_stain_CDC.jpg | — | — |
 | cholerae-3.webp | cholerae-3-thumb.webp | MICROSCOPE | TCBS 平板上的霍乱弧菌黄色菌落 | Microrao, JJMMC, Davangere | Public domain | https://commons.wikimedia.org/wiki/File:Vibrio_cholerae_on_TCBS_agar.jpg | 684x477（缩略 240x168） | 28,426（缩略 5,338） |
 | streptococcus-1.webp | streptococcus-1-thumb.webp | SYMPTOM | 患链球菌病的尼罗罗非鱼：眼球突出混浊出血、鳃苍白、腹水 | Hilal Anshary, Rio A Kurniawan, Sriwulan Sriwulan, Ramli Ramli, Dolores V Baxa（SpringerPlus 2014） | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:Figure-4-Nile-tilapia--Oreochromis-niloticus--from-Lake-Sentani-showing-gross-clinical-signs-of-streptococcosis.jpg | 500x661（缩略 182x240） | 34,396（缩略 8,502） |
 | streptococcus-2.webp | streptococcus-2-thumb.webp | MICROSCOPE | 海豚链球菌（S. iniae）相差显微照片 | Baiano JC, Tumbol RA, Umapathy A, Barnes AC（BMC Microbiology） | CC BY 2.0 | https://commons.wikimedia.org/wiki/File:Streptococcus_iniae.png | 350x271（缩略 240x186） | 8,838（缩略 5,352） |
 | edwardsiella-1.webp | edwardsiella-1-thumb.webp | SYMPTOM | 爱德华氏菌病病鱼：脾脏肿大并有多个白色结节（尖吻重牙鲷，论文图 1） | Katharios P, Kokkari C, Dourala N, Smyrli M.（BMC Vet Res 2015） | CC BY 4.0（文章整体授权，图注无第三方转载声明） | https://pmc.ncbi.nlm.nih.gov/articles/PMC4508803/ | 358x269（缩略 240x181） | 10,322（缩略 3,988） |
 | edwardsiella-2.webp | edwardsiella-2-thumb.webp | MICROSCOPE | 鳗爱德华氏菌（E. anguillarum）相差显微照片，示短杆状菌体（DSMZ BacDive） | Leibniz-Institut DSMZ | CC BY 4.0 | https://commons.wikimedia.org/wiki/File:Edwardsiella_anguillarum_ET080813.jpg | 800x600（缩略 240x180） | 37,234（缩略 7,478） |
-| gcrv-1.webp | gcrv-1-thumb.webp | EM | 感染草鱼呼肠孤病毒的草鱼肾细胞超薄切片，示病毒颗粒（×39,000，论文图 2） | Zeng W, Bergmann SM, Dong H, Yang Y, Wu M, Liu H, Chen Y, Li H.（Viruses 2021） | CC BY 4.0（文章整体授权，图注无第三方转载声明） | https://pmc.ncbi.nlm.nih.gov/articles/PMC8146692/ | 761x201（缩略 240x64） | 35,174（缩略 4,698） |
+| gcrv-1.webp | gcrv-1-thumb.webp | EM | 草鱼肾细胞系（CIK）感染草鱼呼肠孤病毒（GZ1208、873 株）后的超薄切片，示病毒颗粒晶格排列（×39,000，论文图 2A–B，已裁剪） | Zeng W, Bergmann SM, Dong H, Yang Y, Wu M, Liu H, Chen Y, Li H.（Viruses 2021，已裁剪） | CC BY 4.0（文章整体授权，图注无第三方转载声明） | https://pmc.ncbi.nlm.nih.gov/articles/PMC8146692/ | 307x201（缩略 240x158） | 14,692（缩略 8,710） |
 | ihnv-1.webp | ihnv-1-thumb.webp | SYMPTOM | 传染性造血器官坏死病虹鳟外观：体色发黑、鳃苍白、眼球突出、出血点（论文图 1） | Dixon P, Paley R, Alegria-Moran R, Oidtmann B.（Veterinary Research 2016） | CC BY 4.0（文章整体授权，图注无第三方转载声明） | https://pmc.ncbi.nlm.nih.gov/articles/PMC4902920/ | 359x239（缩略 240x160） | 12,120（缩略 4,958） |
-| ihnv-2.webp | ihnv-2-thumb.webp | EM | 传染性造血器官坏死病毒（IHNV）透射电镜照片（论文图 3） | Dixon P, Paley R, Alegria-Moran R, Oidtmann B.（Veterinary Research 2016） | CC BY 4.0（文章整体授权，图注无第三方转载声明） | 同上（Figure | 284x418（缩略 164x240） | 32,192（缩略 10,530） |
+| ihnv-2.webp | ihnv-2-thumb.webp | EM | 传染性造血器官坏死病毒（IHNV）透射电镜照片（论文图 3） | Dixon P, Paley R, Alegria-Moran R, Oidtmann B.（Veterinary Research 2016） | CC BY 4.0（文章整体授权，图注无第三方转载声明） | https://pmc.ncbi.nlm.nih.gov/articles/PMC4902920/ | 284x418（缩略 164x240） | 32,192（缩略 10,530） |
 | ipnv-1.webp | ipnv-1-thumb.webp | EM | 感染传染性胰腺坏死病毒的鱼细胞透射电镜照片，示病毒晶格排列（论文图 1） | Crane M, Hyatt A.（Viruses 2011） | CC BY 3.0（文章整体授权，图注无第三方转载声明） | https://pmc.ncbi.nlm.nih.gov/articles/PMC3230840/ | 459x346（缩略 240x181） | 56,422（缩略 13,096） |
 | wssv-1.webp | wssv-1-thumb.webp | SYMPTOM | 感染白斑综合征病毒的斑节对虾，头胸甲上可见白斑（论文图 1B，已裁剪） | Hasan MJ, Sultana S, Khan MN, Islam HMR, Islam MN.（Comparative Immunology Reports 2024）（已裁剪） | CC BY 4.0（文章整体授权，图注无第三方转载声明） | https://pmc.ncbi.nlm.nih.gov/articles/PMC10884339/ | 342x198（缩略 240x139） | 8,492（缩略 5,020） |
 | salmonella-1.webp | salmonella-1-thumb.webp | EM | 肠炎沙门氏菌扫描电镜伪彩照片 | Jean Guard, USDA ARS | Public domain | https://commons.wikimedia.org/wiki/File:Salmonella_enteritidis_in_color.jpg | 704x800（缩略 212x240） | 102,936（缩略 20,130） |
 | salmonella-2.webp | salmonella-2-thumb.webp | EM | 鼠伤寒沙门氏菌（红色）侵入人体培养细胞，扫描电镜伪彩 | Rocky Mountain Laboratories, NIAID, NIH | Public domain | https://commons.wikimedia.org/wiki/File:SalmonellaNIAID.jpg | 800x671（缩略 240x202） | 59,804（缩略 10,736） |
 | salmonella-3.webp | salmonella-3-thumb.webp | MICROSCOPE | 琼脂平板上的鼠伤寒沙门氏菌菌落 | CDC | Public domain | https://commons.wikimedia.org/wiki/File:Salmonella_enterica_serovar_typhimurium_01.jpg | 800x538（缩略 240x162） | 10,590（缩略 1,632） |
-| staph-1.webp | staph-1-thumb.webp | EM | 金黄色葡萄球菌透射电镜照片（50,000×） | Eric Erbe, Christopher Pooley（USDA ARS） | Public domain | https://commons.wikimedia.org/wiki/File:Staphylococcus_aureus,_50,000x,_USDA,_ARS,_EMU.jpg | 632x800（缩略 190x240） | 122,134（缩略 15,210） |
+| staph-1.webp | staph-1-thumb.webp | EM | 金黄色葡萄球菌透射电镜照片（50,000×） | Eric Erbe, Christopher Pooley（USDA ARS） | Public domain | https://commons.wikimedia.org/wiki/File:Staphylococcus_aureus,_50,000x,_USDA,_ARS,_EMU.jpg | 632x800（缩略 190x240） | 116,030（缩略 15,210） |
 | staph-2.webp | staph-2-thumb.webp | EM | 金黄色葡萄球菌扫描电镜照片 | CDC / Janice Carr, Matthew J. Arduino（PHIL #6486） | Public domain | https://commons.wikimedia.org/wiki/File:Staphylococcus_aureus_01.jpg | 800x621（缩略 240x187） | 53,362（缩略 11,882） |
 | staph-3.webp | staph-3-thumb.webp | MICROSCOPE | 金黄色葡萄球菌革兰氏染色（阳性球菌，葡萄串状） | Y Tambe | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Staphylococcus_aureus_Gram.jpg | 500x375（缩略 240x180） | 10,626（缩略 3,752） |
 | amyloodinium-1.webp | amyloodinium-1-thumb.webp | SYMPTOM | 欧洲鲈鳃部重度感染眼点淀粉卵甲藻 | AquaTT（Dr P. Beraldo, University of Udine） | CC BY-SA 4.0 | https://commons.wikimedia.org/wiki/File:A._ocellatum_infected_gills_in_European_sea_bass.png | 453x348（缩略 240x185） | 16,370（缩略 6,398） |

@@ -1312,15 +1312,6 @@
           "credit": "Daniel J. Drew / Yale Peabody Museum",
           "license": "CC0",
           "source_url": "https://commons.wikimedia.org/wiki/File:Gyrodactylus_(YPM_IZ_077386).jpeg"
-        },
-        {
-          "file": "gyrodactylus-3.webp",
-          "thumb": "gyrodactylus-3-thumb.webp",
-          "kind": "MICROSCOPE",
-          "caption": "秀丽三代虫（Gyrodactylus elegans）光镜照片",
-          "credit": "Danvasilis",
-          "license": "CC BY-SA 4.0",
-          "source_url": "https://commons.wikimedia.org/wiki/File:Gyrodactylus_elegans.jpg"
         }
       ],
       "treatment": {
@@ -2489,15 +2480,6 @@
           "source_url": "https://commons.wikimedia.org/wiki/File:Vibrio_cholerae.jpg"
         },
         {
-          "file": "cholerae-2.webp",
-          "thumb": "cholerae-2-thumb.webp",
-          "kind": "MICROSCOPE",
-          "caption": "霍乱弧菌革兰氏染色（逗号形）",
-          "credit": "CDC（PHIL #5324）",
-          "license": "Public domain",
-          "source_url": "https://commons.wikimedia.org/wiki/File:Vibrio_cholerae_gram_stain_CDC.jpg"
-        },
-        {
           "file": "cholerae-3.webp",
           "thumb": "cholerae-3-thumb.webp",
           "kind": "MICROSCOPE",
@@ -2886,8 +2868,8 @@
           "file": "gcrv-1.webp",
           "thumb": "gcrv-1-thumb.webp",
           "kind": "EM",
-          "caption": "感染草鱼呼肠孤病毒的草鱼肾细胞超薄切片，示病毒颗粒（×39,000，论文图 2）",
-          "credit": "Zeng W, Bergmann SM, Dong H, Yang Y, Wu M, Liu H, Chen Y, Li H.（Viruses 2021）",
+          "caption": "草鱼肾细胞系（CIK）感染草鱼呼肠孤病毒（GZ1208、873 株）后的超薄切片，示病毒颗粒晶格排列（×39,000，论文图 2A–B，已裁剪）",
+          "credit": "Zeng W, Bergmann SM, Dong H, Yang Y, Wu M, Liu H, Chen Y, Li H.（Viruses 2021，已裁剪）",
           "license": "CC BY 4.0（文章整体授权，图注无第三方转载声明）",
           "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8146692/"
         }
