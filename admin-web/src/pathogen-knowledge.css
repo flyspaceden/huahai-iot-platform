@@ -21,3 +21,30 @@
 
 .kb-table-scroll{overflow-x:auto;max-width:100%;margin-top:18px}.kb-table-scroll table{width:100%;min-width:540px;border-collapse:collapse;font-size:13px}.kb-table-scroll caption{text-align:left;font-weight:650;margin-bottom:10px}.kb-table-scroll th,.kb-table-scroll td{padding:9px 12px;border:1px solid var(--kb-line);text-align:left}.kb-table-scroll th{background:var(--kb-soft)}.kb-table-scroll:focus-visible{outline:3px solid var(--kb-accent);outline-offset:2px}.kb-tabs{overflow-x:auto}.kb-tabs button{white-space:nowrap;flex-shrink:0}
 .feed-knowledge .kb-table-scroll th{color:var(--kb-ink)}.feed-knowledge .kb-table-scroll tbody tr:hover{background:var(--kb-soft)}
+/* 病原图片：大图 + 说明 + 作者授权（CC BY / BY-SA 要求署名可见）。颜色走 --sc-*，大屏外回落原值。 */
+.kb-media{margin:0 0 22px;border:1px solid var(--sc-line, #d3e2db);border-radius:8px;overflow:hidden;background:var(--sc-raised, #f0f3f5)}
+.kb-media-main{display:block;width:100%;max-height:360px;object-fit:contain;background:var(--sc-bg, #f1f7f4)}
+.kb-media figcaption{padding:12px 14px;font-size:var(--fs-14, 14px);line-height:1.6;color:var(--sc-ink, #163f36);background:var(--sc-surface, #fff)}
+.kb-media figcaption small{display:block;margin-top:6px;font-size:var(--fs-12, 12px);color:var(--sc-muted, #526e65);overflow-wrap:anywhere}
+.kb-media figcaption a{color:var(--sc-accent-strong, #176b55)}
+.kb-media-kind{display:inline-block;margin-right:8px;padding:0 8px;border-radius:4px;font-size:var(--fs-12, 12px);color:var(--sc-accent-strong, #176b55);background:var(--sc-accent-weak, #e5f1eb)}
+.kb-media-thumbs{display:flex;gap:8px;padding:0 14px 12px;background:var(--sc-surface, #fff);flex-wrap:wrap}
+.kb-media-thumbs button{padding:0;border:2px solid transparent;border-radius:6px;background:transparent;line-height:0}
+.kb-media-thumbs button[aria-pressed=true]{border-color:var(--sc-accent-strong, #176b55)}
+.kb-media-thumbs img{width:64px;height:48px;object-fit:cover;border-radius:4px}
+.kb-media-placeholder{display:flex;align-items:center;justify-content:center;min-height:120px;font-size:var(--fs-14, 14px);color:var(--sc-muted, #526e65);background:var(--sc-raised, #f0f3f5)}
+.kb-index button{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px}.kb-index button>span{flex:1;min-width:0}.kb-index button>small{flex-basis:100%;padding-left:50px}
+.kb-media-index{flex:none;width:40px;height:30px;border-radius:4px;object-fit:cover;background:var(--sc-raised, #f0f3f5);border:1px solid var(--sc-line, #d3e2db)}
+/* 国标用药参考：只列药名、处方药标记、禁用清单、依据、免责声明；不显示剂量。 */
+.kb-drug{margin-top:22px;padding-top:6px;border-top:1px solid var(--sc-line, #d3e2db)}
+.kb-drug h5{margin:16px 0 8px;font-size:var(--fs-14, 14px);color:var(--sc-muted, #526e65)}
+.kb-drug-status{margin:8px 0;font-weight:600}
+.kb-drug-list{display:flex;flex-wrap:wrap;gap:8px;padding:0;margin:0;list-style:none}
+.kb-drug-list li{display:flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--sc-line, #d3e2db);border-radius:6px;color:var(--sc-ink, #163f36);background:var(--sc-surface, #fff)}
+.kb-drug-list small{font-size:var(--fs-12, 12px);color:var(--sc-muted, #526e65)}
+.kb-drug-rx{padding:0 6px;border-radius:4px;font-size:var(--fs-12, 12px);font-weight:600;color:var(--sc-crit-ink, #b01e15);background:var(--sc-crit-weak, #fceceb)}
+.kb-drug-notes,.kb-drug-basis{margin:0;padding-left:20px}.kb-drug-notes li,.kb-drug-basis li{margin:4px 0}
+.kb-drug-banned{display:flex;flex-wrap:wrap;gap:6px;padding:0;margin:0;list-style:none}
+.kb-drug-banned li{padding:3px 8px;border-radius:4px;font-size:var(--fs-12, 12px);color:var(--sc-crit-ink, #b01e15);background:var(--sc-crit-weak, #fceceb)}
+.kb-drug-meta{display:block;margin-top:8px;font-size:var(--fs-12, 12px);color:var(--sc-muted, #526e65)}
+.kb-drug-disclaimer{margin:16px 0 0;padding:12px 14px;border-left:3px solid var(--sc-warn, #b88d3d);border-radius:0 5px 5px 0;color:var(--sc-warn-ink, #71511e);background:var(--sc-warn-weak, #fff4db)}

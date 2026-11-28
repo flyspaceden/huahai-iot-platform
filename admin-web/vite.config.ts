@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import react from '@vitejs/plugin-react'
 
 const localAdminTarget = process.env.VITE_ADMIN_LOCAL_API
@@ -9,6 +9,8 @@ export default defineConfig({
   cacheDir: '.cache/vite',
   plugins: [react()],
   server: {
+    // 病原图片在仓库根目录的数据包里（与后端共用），?url 导入需要显式放行该目录。
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), '../src/huahai_iot_admin/data/pathogen_media'] },
     // Local API demo only: the browser stays on 127.0.0.1:4174 while Vite
     // forwards its same-origin /api requests to the loopback FastAPI process.
     proxy: {
