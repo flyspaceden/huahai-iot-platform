@@ -103,6 +103,17 @@ def test_every_rule_is_sourced():
         assert set(rule["basis"]) - USER_SOURCES, rule["id"]
 
 
+def test_displayed_text_has_no_english_quotes():
+    # 养殖户看中文：显示给用户的文字不夹英文原文摘句（拉丁名、药品字段除外；机构缩写单列放行）
+    allowed = {"WOAH"}
+    for entry in KOI["entries"]:
+        texts = [entry.get(key, "") for key in ("hosts", "signs", "confirmation", "koi_note")]
+        texts += [*entry["actions"], entry["treatment"]["summary"], *entry["treatment"]["prevention"]]
+        texts.append(entry.get("reportable", {}).get("text", ""))
+        words = {w for text in texts for w in re.findall(r"[A-Za-z]{4,}", text)} - allowed
+        assert not words, (entry["id"], words)
+
+
 def test_sources_and_images():
     koi_ids = {s["id"] for s in KOI["sources"]}
     assert all(key.startswith("koi-") for key in koi_ids)
