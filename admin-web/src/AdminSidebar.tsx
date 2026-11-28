@@ -5,7 +5,7 @@ import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
-export type AdminPage = 'roles' | 'people' | 'company-settings' | 'ponds' | 'devices' | 'add-box' | 'add-probe' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
+export type AdminPage = 'roles' | 'platform-settings' | 'people' | 'company-settings' | 'ponds' | 'devices' | 'add-box' | 'add-probe' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
 
 export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'review' | 'data' | 'people' | 'system'
 /**
@@ -27,7 +27,7 @@ export const adminNavGroups: AdminNavGroup[] = [
   { group: '审核', icon: 'review', entries: [['approvals', '待审批'], ['advice', '建议审核']] },
   { group: '数据', icon: 'data', entries: [['telemetry', '实时与历史遥测'], ['corrections', '遥测更正申请'], ['ingress', '接入消息与拒绝'], ['protocol', '协议指标与变更']] },
   { group: '人员与公司', icon: 'people', entries: [['organizations', '公司'], ['people', '人员'], ['roles', '职责设置'], ['company-settings', '公司设置']] },
-  { group: '系统', icon: 'system', entries: [['health', '系统健康'], ['security', '系统安全事件'], ['audit', '系统审计'], ['recovery', '备份恢复与外部对接']] },
+  { group: '系统', icon: 'system', entries: [['health', '系统健康'], ['security', '系统安全事件'], ['audit', '系统审计'], ['recovery', '备份恢复与外部对接'], ['platform-settings', '平台开关']] },
 ]
 /** 已被“加盒子”“加探头”取代、只给运维处理特殊情况的旧接入页：菜单上标“旧版”（页面名称不变）。 */
 export const legacyNavPages: readonly AdminPage[] = ['gateway-onboarding', 'sensor-templates']
@@ -52,14 +52,14 @@ const pageReadPaths: Partial<Record<AdminPage, string>> = {
 }
 /** 农事侧页面（按公司读取，需公司成员身份）：只看是否允许进入后台，具体功能由业务服务按公司权限判断。 */
 export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'company-settings', 'alerts', 'alert-settings']
-/** 只给平台超级管理员的页面（设计稿 §6.6、§7.2）：公司、职责设置。 */
-export const platformOnlyPages: readonly AdminPage[] = ['organizations', 'roles']
+/** 只给平台超级管理员的页面（设计稿 §6.6、§7.2）：公司、职责设置、平台开关。 */
+export const platformOnlyPages: readonly AdminPage[] = ['organizations', 'roles', 'platform-settings']
 /**
  * platformAdmin：当前账号是平台超级管理员。platformOnlyPages 只看这一条。
  * 系统审计按平台专属权限（audit:*）显示。
  */
 export function adminPageAllowed(page: AdminPage, access?: FunctionAccess, platformAdmin = false): boolean {
-  if (page === 'roles') return platformAdmin
+  if (page === 'roles' || page === 'platform-settings') return platformAdmin
   if (platformOnlyPages.includes(page) && !platformAdmin) return false
   if (!access?.route_permissions) return true
   if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
