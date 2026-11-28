@@ -42,6 +42,7 @@ export default function PlatformSettingsPage() {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [noticeTone, setNoticeTone] = useState<'ok' | 'warn'>('ok')
   const [error, setError] = useState('')
   const command = useRef<{ body: string; key: string } | null>(null)
 
@@ -78,12 +79,14 @@ export default function PlatformSettingsPage() {
       command.current = null
       setData(next)
       setConfirming(false)
+      setNoticeTone('ok')
       setNotice(`已${target ? '打开' : '关闭'}详细用药，立即对全平台生效。`)
     } catch (reason) {
       const result = failure(reason)
       if (!result.uncertain) command.current = null
       if (result.conflict) {
         setConfirming(false)
+        setNoticeTone('warn')
         setNotice(result.message)
         try { setData(await platformSettingsApi.get()) } catch { setAttempt(value => value + 1) }
       } else setError(result.message)
@@ -95,7 +98,7 @@ export default function PlatformSettingsPage() {
   return (
     <section className="page-section platform-settings">
       {header}
-      {notice && <p role="status" style={{ margin: 'var(--sp-12) 0', padding: 'var(--sp-8) var(--sp-12)', borderRadius: 'var(--r-10)', background: 'var(--ok-weak)', color: 'var(--ok-ink)' }}>{notice}</p>}
+      {notice && <p role="status" data-tone={noticeTone} style={{ margin: 'var(--sp-12) 0', padding: 'var(--sp-8) var(--sp-12)', borderRadius: 'var(--r-10)', background: noticeTone === 'warn' ? 'var(--warn-weak)' : 'var(--ok-weak)', color: noticeTone === 'warn' ? 'var(--warn-ink)' : 'var(--ok-ink)' }}>{notice}</p>}
       <Card title="用药内容" description="小程序和大屏的病原知识、锦鲤病害知识按这里的开关显示剂量类内容。">
         {!setting
           ? <p role="alert">没有读到“详细用药”开关，请稍后刷新再看。</p>

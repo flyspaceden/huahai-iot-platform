@@ -44,7 +44,7 @@ _ERRORS: dict[str, tuple[int, str]] = {
 class PlatformSettingRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     enabled: bool = Field(strict=True)
-    expected_version: int = Field(strict=True, ge=1)
+    expected_version: int = Field(strict=True, ge=1, le=2**63 - 1)
     reason: str = Field(min_length=1, max_length=200)
 
 

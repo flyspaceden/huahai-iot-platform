@@ -2241,7 +2241,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop
 “详细用药”（剂量 / 疗程 / 不能用于 / 注意事项，水产还含休药期）从服务器配置文件改为**电脑后台 → 系统 → 平台开关**里的一个全平台开关：
 只有平台超级管理员能看、能改（公司管理员、普通后台成员看不到入口，调接口 403 `ROLE_FORBIDDEN`）；**默认关**；
 每次切换必须填原因（1–200 字），页面下方显示最近 20 条修改记录（时间、操作人、从开到关 / 从关到开、原因），审计日志 `iot.audit_logs`（`object_type='platform_setting'`）同时留一条；
-切换后**立即对全平台生效，不用重启**——农事接口每次请求读一次库（不缓存），同进程的后台内嵌农事路由、单独的农事进程都一样。
+切换后**立即对全平台生效，不用重启**——农事接口每次请求读一次库（不缓存）。现网农事接口（含小程序接口）内嵌在 `huahai-iot-admin` 进程里（drop-in `huahai-iot-admin-farm.conf` 追加 `farm-api.env`），没有单独的农事 API 进程。
 水产 `/knowledge` 的 `pathogens` 与锦鲤 `/koi/disease-knowledge` 共用这一个开关；小程序、大屏按接口的 `detail_enabled` 显示，不用改。
 **打开前仍须先确认微信小程序服务类目**（见第 15 节与病原知识库验收 §5）。
 
@@ -2254,8 +2254,25 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop
   （请求体 `{"enabled", "expected_version", "reason"}`，要 CSRF 与 `Idempotency-Key`；版本不对 409 `VERSION_CONFLICT`，值没变 409 `SETTING_UNCHANGED`）。
 
 **上线顺序：先执行 047，再切代码。** 新代码的农事启动检查（`runtime.py` 启动必需函数清单）要求有 `farm.pathogen_drug_detail_enabled()`，
-缺了启动即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`）——后台 API 进程（内嵌农事路由）和走 `build_farm_service` 的农事任务进程都一样。
+缺了启动即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`）。这项检查在 `build_farm_service` 里对每个任务都跑，所以**没执行 047 时下面这些单元全部起不来**：
+
+- `huahai-iot-admin.service`：后台 API，内嵌农事接口和小程序接口（`huahai-iot-admin-farm.conf`）；
+- 走 `huahai_iot_farm.runtime_tasks` 的任务单元：`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-weather` / `huahai-farm-weather@*`、
+  `huahai-farm-quality-reports` / `huahai-farm-quality-reports@*`、`huahai-farm-lab-documents` / `huahai-farm-lab-documents@*`、`huahai-farm-pond-map`、`huahai-farm-koi-routine`；
+- `huahai-farm-market-export`（农贸市场导出，同样调用 `build_farm_service`）。
+
+这些单元都是 `Restart=on-failure`，起不来会每 5 秒反复重启（崩溃循环）；其中 `huahai-farm-evaluate` / `huahai-farm-notifications` 停摆意味着**塘口预警不再产生、不再发出**。
+**重启以上任何一个单元之前**，先以 huahai_owner 执行下面这条，必须返回 `t`，否则不要重启：
+
+```sql
+SELECT to_regprocedure('farm.pathogen_drug_detail_enabled()') IS NOT NULL
+   AND has_function_privilege('huahai_farm_runtime','farm.pathogen_drug_detail_enabled()','EXECUTE');
+```
+
 旧代码不碰这些对象，所以 047 可以提前任意时间执行。**测试库、演练库也一样：用新代码启动之前先在该库执行 047。**
+
+**发布分支**：release 必须从已合入本分支（`claude/koi-disease`）的集成分支切出。`claude/ai-water-analysis` 基于 `236a15e`，也改了 `src/huahai_iot_farm/api.py`；
+直接用它打包会悄悄退回读已删除的环境变量（剂量永远不显示、平台开关页消失）——先把它和本分支合并，再打包。
 
 1. 执行（以 huahai_owner 或超级用户；前后各核一次历史契约，两次结果必须相同）：
 

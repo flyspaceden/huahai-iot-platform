@@ -111,6 +111,7 @@ def test_platform_get_and_put_pass_through_to_rpc():
         for reason in ("", "   ", "字" * 201):
             assert put(client, csrf, {**BODY, "reason": reason}).status_code == 422
         assert put(client, csrf, {**BODY, "enabled": "yes"}).status_code == 422
+        assert put(client, csrf, {**BODY, "expected_version": 2**63}).status_code == 422
         assert [c for c in repo.calls if c[0] == "set"] == []
 
         first = put(client, csrf, {**BODY, "reason": "  " + BODY["reason"] + " "}, key="same")
