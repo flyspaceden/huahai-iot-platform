@@ -291,6 +291,45 @@ def test_export_once_writes_only_registered_pond_with_empty_readings(database, w
     assert sorted(p.name for p in out.iterdir()) == ["index.json", "pond-ta-01.json"]
 
 
+def test_export_once_carries_analysis_written_by_task_identity(database, world, tmp_path, caplog):
+    import logging
+
+    from huahai_iot_farm import water_analysis_model as model
+    from psycopg.types.json import Jsonb
+
+    fix = json.loads((ROOT / "tests/farm/fixtures/water_analysis_yx_10min.json").read_text())
+    at = 1795590000000  # 测试1塘 11-25 15:00 北京，模型给出 OK / LOW
+
+    def latest(name):
+        points = [p for p in fix[name] if at - model.FRESH_MS <= p[0] <= at]
+        return (points[-1][1], points[-1][0]) if points else None
+
+    series = {k: [tuple(p) for p in fix[k] if at - model.HISTORY_MS <= p[0] <= at] for k in ("do", "temp", "ph")}
+    payload = model.analyse(at, {k: latest(k) for k in ("temp", "ph", "do", "sal")}, series,
+                            ("tan", "no2", "nh3", "tan_limit"))
+    assert payload["status"] == "OK"
+    actor = task_actor(database, world.company_a)
+    with database() as c:
+        c.execute("SELECT set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true)",
+                  (str(actor), str(world.company_a)))
+        c.execute("SELECT farm.pond_water_analysis_store(%s::uuid, 'OK', 1, %s::jsonb)",
+                  (world.unit_u1, Jsonb(payload)))
+    try:
+        out = tmp_path / "out"
+        out.mkdir()
+        caplog.set_level(logging.WARNING)
+        result = market_export.export_once(service(database, tmp_path), str(world.company_a), out,
+                                           now=datetime.now(UTC))  # computed_at 是库里的真实时间
+        assert result["processed"] is True
+        pond = json.loads((out / "index.json").read_text(encoding="utf-8"))["bases"][0]["ponds"][0]
+        assert pond["analysis"]["status"] == "OK"
+        assert [i["key"] for i in pond["analysis"]["items"]] == ["tan", "no2"]
+        assert "AI 分析读取失败" not in caplog.text
+    finally:
+        with database("owner") as c:
+            c.execute("DELETE FROM farm.pond_water_analysis WHERE unit_id=%s", (world.unit_u1,))
+
+
 def test_export_once_for_company_without_task_identity(database, world, tmp_path):
     out = tmp_path / "out"
     out.mkdir()

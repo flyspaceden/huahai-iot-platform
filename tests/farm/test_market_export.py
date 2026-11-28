@@ -264,6 +264,29 @@ def test_analysis_read_failure_does_not_block_export(tmp_path, monkeypatch, capl
     assert "yx-00" in caplog.text and "RuntimeError" in caplog.text and "does not exist" not in caplog.text
 
 
+def test_oversized_analysis_falls_back_to_index_without_analysis(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(market_export, "read_chunk", good_chunk)
+    actor = {"user_id": "A", "_independent_runtime_task": True}
+    row_ok = {"computed_at": "2026-11-26T06:30:00Z", "status": "OK", "method_version": 1, "payload": OK_PAYLOAD}
+    service = FakeService(REGISTRY, analysis_row=row_ok)
+    plain = len(market_export._encode(market_export.build_index(REGISTRY, [row()], NOW)))
+    monkeypatch.setattr(market_export, "INDEX_LIMIT", plain + 10)  # 不带分析放得下，带上就超
+    result = market_export.export_company(service, actor, "C", tmp_path, now=NOW)
+    assert result["processed"] and result["failed_series"] == 0
+    pond = only_pond(json.loads((tmp_path / "index.json").read_text(encoding="utf-8")))
+    assert "analysis" not in pond and pond["readings"][0]["value"] == 6.82
+    assert "超过大小上限" in caplog.text
+
+
+def test_stop_signal_stops_reading_analyses():
+    stopping = threading.Event()
+    stopping.set()
+    reads = []
+    registry = {"bases": [{"ponds": [{"code": "yx-00", "unit_id": "U1"}]}]}
+    assert market_export._read_analyses(lambda fn: reads.append(fn), registry, NOW, stopping) == {}
+    assert reads == []
+
+
 def good_chunk(tx, unit_id, reading, since_ms, until_ms, buckets):
     at = datetime.fromtimestamp((until_ms - 1000) / 1000, UTC).isoformat()
     original = {"value_text": "6.5", "quality": "SUSPECT", "source_type": "DEVICE"}
