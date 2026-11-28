@@ -24,7 +24,7 @@ from .market_export import (
     to_ms,
     usable,
 )
-from .water_analysis_model import BUCKET_MS, FRESH_MS, HISTORY_MS, METHOD_VERSION, analyse
+from .water_analysis_model import BUCKET_MS, FRESH_MS, HISTORY_MS, METHOD_VERSION, analyse, present
 
 METRICS = {"temp": 41201, "ph": 41202, "do": 41206, "tan": 41207, "no2": 41208, "sal": 41210}
 REQUIRED = ("temp", "ph", "do")
@@ -48,6 +48,32 @@ def _at_ms(value) -> int | None:
     if moment.tzinfo is None or moment.utcoffset() is None:
         return None
     return to_ms(moment)
+
+
+def _utc_moment(value) -> datetime | None:
+    """SQL 返回的 UTC 文本（YYYY-MM-DDTHH:MM:SSZ）或 datetime → 带时区时间；无法识别返回 None。"""
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        return None
+    return value
+
+
+def read_unit(tx, unit_id, *, now: datetime | None = None) -> dict:
+    """小程序读一口塘的最新 AI 分析（只读）。权限顺序同 koi_board.board：先遥测读权限，再核生产单元可见。"""
+    tx.require("iot.telemetry.read")
+    tx.resource("unit", unit_id)
+    row = tx.one("SELECT farm.pond_water_analysis_read(%s::uuid) AS analysis", (str(unit_id),))["analysis"]
+    if row is not None:
+        moment = _utc_moment(row.get("computed_at"))
+        if moment is None:
+            return {"water_analysis": None}
+        row = {**row, "computed_at": moment}
+    now = now or datetime.now(UTC)
+    return {"water_analysis": present(row, to_ms(now))}
 
 
 def _code(row: dict) -> int | None:
