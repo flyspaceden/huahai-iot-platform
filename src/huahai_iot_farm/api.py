@@ -6,7 +6,6 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import secrets
 import time
 from datetime import UTC, date, datetime
@@ -22,6 +21,7 @@ from pydantic import Field
 
 from . import (
     oa_binding,
+    drug_detail_switch,
     alert_cases,
     alert_delivery,
     alert_settings,
@@ -1300,8 +1300,10 @@ RETURNING *""",
 
         def load(tx):
             koi_manual.require_koi(tx)
+            # 开关读取出错已在 enabled 里按关闭处理；串行化冲突照常抛出，不被下面的兜底吞掉
+            detail_enabled = drug_detail_switch.enabled(tx)
             try:
-                return koi_disease_guide.build(os.getenv("HUAI_PATHOGEN_DRUG_DETAIL_ENABLED") == "true")
+                return koi_disease_guide.build(detail_enabled)
             except Exception:
                 # require_koi 在 try 外，KOI_ONLY 等 FarmError 原样抛出；这里只兜资料读取/组装失败
                 log.warning("锦鲤病害知识组装失败", exc_info=True)

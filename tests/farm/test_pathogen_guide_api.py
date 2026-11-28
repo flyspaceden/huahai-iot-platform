@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -44,12 +45,19 @@ def test_media_path_rejects_unknown_and_traversal():
     assert media_path(image["file"]).is_file() and media_path(image["thumb"]).is_file()
 
 
-def test_knowledge_response_keeps_items_and_adds_pathogens(monkeypatch):
-    monkeypatch.delenv("HUAI_PATHOGEN_DRUG_DETAIL_ENABLED", raising=False)
-    data = FarmIotReader(None)({"user_id": "u"}, str(uuid4()), None, "knowledge", {})
+@pytest.mark.parametrize("switch", [False, True])
+def test_knowledge_response_keeps_items_and_follows_platform_switch(switch):
+    reader, calls = FarmIotReader(None), []
+    org = str(uuid4())
+    reader.drug_detail_enabled = lambda actor, organization_id: calls.append((actor, organization_id)) or switch
+    data = reader({"user_id": "u"}, org, None, "knowledge", {})
+    assert calls == [({"user_id": "u"}, org)]
     assert data["items"] and data["version"] and data["policy"]
-    assert data["pathogens"]["detail_enabled"] is False
-    assert DETAIL.isdisjoint(first_drug(data["pathogens"]))
+    assert data["pathogens"]["detail_enabled"] is switch
+    if switch:
+        assert set(first_drug(data["pathogens"])) >= DETAIL
+    else:
+        assert DETAIL.isdisjoint(first_drug(data["pathogens"]))
 
 
 def test_media_route_requires_knowledge_permission_and_404s_unknown_files():

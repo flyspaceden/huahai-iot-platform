@@ -70,15 +70,15 @@ def test_route_permission_and_media():
         assert pathogen_guide.media_path(name) is not None
 
 
-def test_aquaculture_knowledge_response_unchanged(monkeypatch):
-    monkeypatch.delenv("HUAI_PATHOGEN_DRUG_DETAIL_ENABLED", raising=False)
-    data = FarmIotReader(None)({"user_id": "u"}, str(uuid4()), None, "knowledge", {})
+def test_aquaculture_knowledge_response_unchanged():
+    reader = FarmIotReader(None)
+    reader.drug_detail_enabled = lambda actor, organization_id: False
+    data = reader({"user_id": "u"}, str(uuid4()), None, "knowledge", {})
     ids = {item["id"] for item in data["pathogens"]["entries"]}
     assert len(ids) == 21 and "khv" not in ids
 
 
-def test_route_koi_200_aquaculture_409_no_permission_403(monkeypatch):
-    monkeypatch.delenv("HUAI_PATHOGEN_DRUG_DETAIL_ENABLED", raising=False)
+def test_route_koi_200_aquaculture_409_no_permission_403():
     state = {"granted": {"iot.knowledge.read"}, "business_type": "KOI"}
 
     def context(request, organization_id, write=False):
@@ -100,6 +100,15 @@ def test_route_koi_200_aquaculture_409_no_permission_403(monkeypatch):
     data = response.json()["data"]
     assert data["version"] == "2026.11.28-k1" and data["detail_enabled"] is False
     assert all("withdrawal" not in drug and "dose" not in drug for drug in drugs(data))
+
+    # 开关开：返回剂量类字段，休药期仍永不返回
+    tx.one = lambda sql, *args: ({"enabled": True} if "pathogen_drug_detail_enabled" in sql
+                                 else {"business_type": state["business_type"]})
+    data = client.get(url).json()["data"]
+    assert data["detail_enabled"] is True
+    assert any("dose" in drug for drug in drugs(data))
+    assert all("withdrawal" not in drug for drug in drugs(data))
+    tx.one = lambda sql, *args: {"business_type": state["business_type"]}
 
     state["business_type"] = "AQUACULTURE"
     response = client.get(url)

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -79,6 +78,15 @@ class FarmIotReader:
     def __init__(self, connect_factory):
         self.connect_factory = connect_factory
         self.pagination_key = secrets.token_bytes(32)
+        # 全平台“详细用药”开关读取：(actor, organization_id) -> bool；测试里可替换
+        self.drug_detail_enabled = self._read_drug_detail_enabled
+
+    def _read_drug_detail_enabled(self, actor: dict, organization_id: str) -> bool:
+        from huahai_iot_farm import drug_detail_switch
+
+        return PostgresFarmRepository(self.connect_factory).run(
+            actor["user_id"], organization_id, drug_detail_switch.enabled, read_only=True
+        )
 
     def __call__(self, actor: dict, organization_id: str, unit: dict | None,
                  kind: str, params: dict) -> dict:
@@ -93,7 +101,7 @@ class FarmIotReader:
                                for topic in content["topics"]],
                     "version": content["version"], "mode": "KNOWLEDGE_ONLY", "policy": content["policy"],
                     "read_only": True, "next_cursor": None, "has_more": False,
-                    "pathogens": pathogen_guide.build(os.getenv("HUAI_PATHOGEN_DRUG_DETAIL_ENABLED") == "true")}
+                    "pathogens": pathogen_guide.build(self.drug_detail_enabled(actor, organization_id) is True)}
         if unit is None and kind not in {"station_alerts", "station_water_monitor"}:
             raise FarmError("DEPENDENCY_NOT_READY", "此项读取需要已授权的生产单元", 409)
         if unit is not None and str(unit["organization_id"]) != str(organization_id):

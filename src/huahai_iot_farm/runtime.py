@@ -342,6 +342,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.collection_scrap_gateway(uuid,uuid)",
             # 迁移 next/045：锦鲤曲线快速读取（结果同 farm.iot_unit_telemetry 历史分段）
             "farm.koi_unit_telemetry(uuid,integer,bigint,bigint,uuid,text,integer)",
+            # 迁移 next/047：全平台“详细用药”开关读取（缺了启动即报错，不静默当关）
+            "farm.pathogen_drug_detail_enabled()",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "
