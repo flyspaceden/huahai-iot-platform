@@ -6,7 +6,7 @@ from uuid import UUID
 import psycopg
 
 from huahai_iot_farm import alert_presentation, alert_settings, alert_view, history_projection, point_profiles
-from huahai_iot_farm import water_analysis_model
+from huahai_iot_farm import water_analysis
 from huahai_iot_farm.models import measure_labels
 from huahai_iot_farm.repository import FarmError, digest, fail
 
@@ -864,11 +864,8 @@ def critical(service, user, station, revision_id, config, excluded_unit_id=None)
 
 
 def _water_analysis(tx, unit, now):
-    """读本塘最新一条 AI 分析；函数返回的 computed_at 是 UTC 文本，先转成带时区时间再交给 present。"""
-    row = tx.one("SELECT farm.pond_water_analysis_read(%s) AS analysis", (unit["unit_id"],))["analysis"]
-    if row is not None and isinstance(row["computed_at"], str):
-        row = {**row, "computed_at": datetime.fromisoformat(row["computed_at"])}
-    return water_analysis_model.present(row, int(now.timestamp() * 1000))
+    """读本塘最新一条 AI 分析（与小程序、农贸市场导出共用 farm 包的 read_presented）。"""
+    return water_analysis.read_presented(tx, unit["unit_id"], now)
 
 
 def snapshot(
