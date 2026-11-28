@@ -863,6 +863,16 @@ def critical(service, user, station, revision_id, config, excluded_unit_id=None)
     return service.run(actor, station.organization_id, get)
 
 
+ANALYSIS_INPUT_CODES = frozenset({41201, 41202, 41206})  # AI 分析要用的水温、pH、溶氧
+
+
+def _metric_code(row):
+    try:
+        return int(row.get("metric_code"))
+    except (TypeError, ValueError):
+        return None
+
+
 def _water_analysis(tx, unit, now):
     """读本塘最新一条 AI 分析（与小程序、农贸市场导出共用 farm 包的 read_presented）。"""
     return water_analysis.read_presented(tx, unit["unit_id"], now)
@@ -988,8 +998,12 @@ def snapshot(
                     aeration_advice = predict_from_reported_channels(station, selected, {}, advice_reader, now)
                 except (MetadataRepositoryError, TDengineQueryError, TimeoutError, ConnectionError, OSError):
                     statuses["aeration_advice"] = "UNAVAILABLE"
-        water_analysis = (
-            _water_analysis(tx, unit, now) if telemetry and "metrics" in config["modules"] else None
+        # 只有水温、pH、溶氧三项都已发布到本塘大屏（selected 里有）时才给 AI 分析，尊重大屏指标白名单
+        published_codes = {_metric_code(row) for row in selected}
+        analysis = (
+            _water_analysis(tx, unit, now)
+            if telemetry and "metrics" in config["modules"] and ANALYSIS_INPUT_CODES <= published_codes
+            else None
         )
         legacy = screen_pond_legacy.read(tx, unit, repository, config, now)
         statuses.update(legacy["module_status"])
@@ -1016,7 +1030,7 @@ def snapshot(
             "inspections": legacy["inspections"],
             "advice": legacy["advice"],
             "aeration_advice": aeration_advice,
-            "water_analysis": water_analysis,
+            "water_analysis": analysis,
             "devices": devices,
             "metrics": list(metrics.values())
             if telemetry and set(config["modules"]) & {"metrics", "trends"}
