@@ -126,7 +126,16 @@ def apps(tmp_path_factory):
             local_test_mode=True,
         ),
     )
-    return {"admin": admin, "repo": repo, "permissions": permissions, "sender": sender, "clock": clock}
+    # 不带功能权限服务、也不带农事的部署（HUAI_FARM_ENABLED 不为 true 时就是这样）：扫码照装
+    bare = create_admin_app(
+        repository=repo,
+        phone_service=phone_service,
+        now=clock,
+        settings=AdminSettings(allowed_origins=frozenset({ORIGIN}), require_login_mfa=False),
+        qr_code_generator=lambda code: None,
+    )
+    return {"admin": admin, "bare": bare, "repo": repo, "permissions": permissions, "sender": sender,
+            "clock": clock}
 
 
 @pytest.fixture(autouse=True)
@@ -134,8 +143,8 @@ def fresh_create_budget(apps):
     apps["repo"].clear_login_failures("qr-create:testclient")
 
 
-def browser(apps):
-    return TestClient(apps["admin"], base_url=ORIGIN, headers={"Origin": ORIGIN})
+def browser(apps, app="admin"):
+    return TestClient(apps[app], base_url=ORIGIN, headers={"Origin": ORIGIN})
 
 
 def verify_phone(user_id):
@@ -256,7 +265,7 @@ def test_insurer_account_reaches_only_insurer_routes(apps, ins):  # noqa: F811
         pc.headers["X-CSRF-Token"] = refreshed.json()["data"]["csrf_token"]
 
         insurer = pc.get(FARM + "/insurer/me")  # 农事侧怎么认电脑会话由 Task 2 做；后台入口不能拦它
-        assert insurer.status_code != 403 or insurer.json()["error"]["reason_code"] != "INSURER_SCREEN_ONLY"
+        assert insurer.status_code in (200, 404), insurer.text
 
         for method, path in BACKEND_ROUTES:
             assert denied(pc.request(method, path)) == "INSURER_SCREEN_ONLY", path
@@ -311,6 +320,18 @@ def test_insurer_account_by_other_login_is_still_insurer_only(apps, ins):  # noq
         assert me.status_code == 200 and me.json()["data"]["function_access"] == insurer_access(ins)
         for method, path in BACKEND_ROUTES:
             assert denied(pc.request(method, path)) == "INSURER_SCREEN_ONLY", path
+
+
+def test_insurer_gate_does_not_depend_on_function_permission_service(apps, ins):  # noqa: F811
+    verify_phone(ins.person)
+    with browser(apps, "bare") as pc:
+        qr_login(pc, ins.client)
+        assert pc.get(ADMIN + "/me").status_code == 200
+        response = pc.post(ADMIN + "/auth/password/set", json={"new_password": "abcdefgh123"},
+                           headers={"Idempotency-Key": "insurer-bare-password"})
+        assert denied(response) == "INSURER_SCREEN_ONLY"
+        assert denied(pc.get(ADMIN + "/organizations")) == "INSURER_SCREEN_ONLY"
+        assert pc.post(ADMIN + "/auth/logout").status_code == 200
 
 
 def test_farm_member_qr_login_unchanged(apps, ins):  # noqa: F811

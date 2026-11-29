@@ -741,10 +741,10 @@ def create_admin_app(
         principal = Principal(user=resolution.user, session=touched, raw_token=raw_token)
         # 保险电脑账号（登记在 iam.insurer_screen_accounts，与登录方式无关）只能读自己的登录信息、续期、退出、
         # 调 /api/iot/farm/v1/insurer/…；其他一律 403，在这里统一判（farm_iam_authenticator 也经过这里）。
-        insurer_screen = (
-            function_permission_service is not None
-            and function_permission_service.insurer_screen_identity(resolution.user) is not None
-        )
+        # 不挂在可选的功能权限服务上：扫码签发保险账号不依赖它，直接经后台仓库查（查询失败抛错 = 拒绝）。
+        # 没有这个方法的仓库（内存演示 / 测试替身）不会有保险电脑账号。
+        insurer_lookup = getattr(repo, "insurer_screen_identity", None)
+        insurer_screen = insurer_lookup is not None and insurer_lookup(resolution.user.user_id) is not None
         if insurer_screen:
             route_path = getattr(request.scope.get("route"), "path", request.url.path)
             if not (
