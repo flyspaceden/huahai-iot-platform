@@ -1,6 +1,6 @@
 -- 回退 071_insurer_phone_exclusive：删成员表触发器 guard_insurer_membership 与触发器函数 farm.guard_insurer_membership()，
 -- 把 farm.member_phone_outcome / farm.add_member_by_phone / admin_rpc.provision_company_super_admin / farm.phone_claim_outcome
--- 恢复为 019 / 021 / 011 / 019 原文（属主与授权同原来），收回 071 补的 farm.person_is_active_insurer 执行授权。
+-- / farm.release_person_phone 恢复为 019 / 021 / 011 / 019 / 019 原文（属主与授权同原来），收回 071 补的 farm.person_is_active_insurer 执行授权。
 -- 不改任何数据。不涉及历史投影函数指纹契约（sql/postgresql/farm/150*、159*、160*）。
 -- 上线顺序：农事服务加入申请接口调用 farm.person_is_active_insurer——回退时先回退代码，再执行本脚本。
 -- 可重复执行（071 未执行时什么都不改变）。
@@ -370,6 +370,45 @@ $$;
 ALTER FUNCTION farm.phone_claim_outcome(text) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.phone_claim_outcome(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.phone_claim_outcome(text) TO huahai_farm_runtime;
+
+-- 019 原文
+CREATE OR REPLACE FUNCTION farm.release_person_phone(p_user uuid, p_to uuid, p_outcome text)
+RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  me_id text := pg_catalog.current_setting('farm.actor_id', true);
+  person farm.business_users%ROWTYPE;
+  removed uuid[];
+BEGIN
+  IF p_user IS NULL OR p_to IS NULL OR p_outcome NOT IN ('RETIRE') THEN
+    RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED';
+  END IF;
+  SELECT * INTO person FROM farm.business_users b WHERE b.user_id = p_user FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
+  -- 只清在所有公司都已停用的人的号码（“是另一个人”与 RETIRE 同一条件，调用方之外再守一道）
+  IF NOT farm.person_fully_stopped(p_user) THEN RAISE EXCEPTION 'HUAI_REASON:NEW_PERSON_NOT_ALLOWED'; END IF;
+  PERFORM pg_catalog.set_config('farm.actor_id', p_user::text, true);
+  SELECT coalesce(pg_catalog.array_agg(w.identity_id ORDER BY w.identity_id), ARRAY[]::uuid[]) INTO removed
+  FROM farm.wechat_identities w WHERE w.user_id = p_user;
+  DELETE FROM farm.wechat_identities w WHERE w.user_id = p_user;
+  UPDATE farm.app_sessions s SET revoked_at = now() WHERE s.user_id = p_user AND s.revoked_at IS NULL;
+  PERFORM pg_catalog.set_config('farm.actor_id', coalesce(me_id, ''), true);
+  IF person.linked_admin_user_id IS NOT NULL THEN
+    PERFORM admin_rpc.release_shadow_phone(person.linked_admin_user_id);
+  END IF;
+  PERFORM pg_catalog.set_config('farm.actor_id', p_user::text, true);
+  UPDATE farm.business_users b SET phone = NULL, phone_verified_at = NULL, linked_admin_user_id = NULL,
+    version = b.version + 1
+  WHERE b.user_id = p_user;
+  PERFORM pg_catalog.set_config('farm.actor_id', coalesce(me_id, ''), true);
+  INSERT INTO farm.person_claim_events(outcome, from_user_id, to_user_id, removed_identity_ids, moved_admin_user_id)
+  VALUES (p_outcome, p_user, p_to, removed, person.linked_admin_user_id);
+END
+$$;
+ALTER FUNCTION farm.release_person_phone(uuid, uuid, text) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.release_person_phone(uuid, uuid, text) FROM PUBLIC;
 
 -- ── 收回 071 的授权（函数由 070 建；070 未执行时跳过） ────────────────────────────
 DO $$

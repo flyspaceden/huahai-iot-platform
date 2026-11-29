@@ -11,14 +11,17 @@
 --   farm.phone_claim_outcome(text)               019（最新原文，012 的版本已被 019 覆盖）：对方是保险公司在用人员且“我”是养殖公司
 --                                                在用人员，或“我”是保险公司在用人员且对方是养殖公司在用人员 → CONFLICT
 --                                                （farm.claim_person_by_phone 因此抛 PHONE_BELONGS_TO_OTHER，成员关系不会被合并）
+--                                                RETIRE（清号让出）不适用于保险公司在用人员：曾在养殖公司、现已全部停用、
+--                                                又被平台加为保险人员的人，用新微信认领自己的号时走 CLAIM / REBIND。
+--   farm.release_person_phone(uuid, uuid, text)  019：保险公司在用人员 → HUAI_REASON:NEW_PERSON_NOT_ALLOWED（不清号，调用方之外再守一道）
 --   “养殖公司的在用人员”统一口径：有成员关系，且 farm.person_fully_stopped(…) 为假。
 --
 --   新增：
 --   farm.guard_insurer_membership()              触发器函数，属主 huahai_owner，SECURITY DEFINER，不授给任何角色；
---   触发器 guard_insurer_membership              farm.company_memberships 上 BEFORE INSERT OR UPDATE OF status，
+--   触发器 guard_insurer_membership              farm.company_memberships 上 BEFORE INSERT OR UPDATE OF status, user_id，
 --                                                WHEN NEW.status='ACTIVE'（person_fully_stopped 认为“还在用”的唯一状态）。
 --                                                新写入 / 改回在用的成员关系属于保险公司在用人员 → HUAI_REASON:PHONE_NOT_ADDABLE。
---                                                已是在用的行再改（status 不变）不拦。兜底盖住批准加入申请、恢复成员等直接写表的路径。
+--                                                已是在用的行再改（status、user_id 都不变）不拦；把在用成员关系改到保险人员名下同样拦。兜底盖住批准加入申请、恢复成员等直接写表的路径。
 --                                                判断前取同一把手机号锁 company-super-admin-phone:<手机号>，与 070 加保险人员串行。
 --                                                已核对：farm.company_memberships 的触发器与表权限不在
 --                                                farm.history_projection_contract（sql/postgresql/farm/150*）的契约清单里。
@@ -27,7 +30,7 @@
 --
 -- 依赖：070（farm.person_is_active_insurer / farm.insurer_members）、011、019、021。
 -- 只改函数与触发器，不改任何数据；可重复执行。
--- 回退：sql/baseline/next/rollback/071_insurer_phone_exclusive_down.sql（删触发器、恢复四个函数原文、收回授权）。
+-- 回退：sql/baseline/next/rollback/071_insurer_phone_exclusive_down.sql（删触发器、恢复五个函数原文、收回授权）。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -364,7 +367,10 @@ BEGIN
   IF other.status <> 'ACTIVE' THEN RETURN 'CONFLICT'; END IF;
   SELECT * INTO me FROM farm.business_users b WHERE b.user_id = farm.actor();
   IF NOT FOUND OR me.status <> 'ACTIVE' THEN RETURN 'CONFLICT'; END IF;
-  IF farm.person_fully_stopped(other.user_id) THEN RETURN 'RETIRE'; END IF;
+  -- 071：保险公司在用人员即使在所有养殖公司都已停用，也不清号让出（走 CLAIM / REBIND 认领回本人）
+  IF farm.person_fully_stopped(other.user_id) AND NOT farm.person_is_active_insurer(other.user_id) THEN
+    RETURN 'RETIRE';
+  END IF;
 
   me_blank := me.phone_verified_at IS NULL AND me.linked_admin_user_id IS NULL
     AND EXISTS (SELECT 1 FROM farm.wechat_identities w WHERE w.user_id = me.user_id)
@@ -416,6 +422,47 @@ ALTER FUNCTION farm.phone_claim_outcome(text) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.phone_claim_outcome(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.phone_claim_outcome(text) TO huahai_farm_runtime;
 
+-- ── 清号（019 原文，新增：保险公司在用人员不清号） ──────────────────────────────────
+CREATE OR REPLACE FUNCTION farm.release_person_phone(p_user uuid, p_to uuid, p_outcome text)
+RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  me_id text := pg_catalog.current_setting('farm.actor_id', true);
+  person farm.business_users%ROWTYPE;
+  removed uuid[];
+BEGIN
+  IF p_user IS NULL OR p_to IS NULL OR p_outcome NOT IN ('RETIRE') THEN
+    RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED';
+  END IF;
+  SELECT * INTO person FROM farm.business_users b WHERE b.user_id = p_user FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
+  -- 只清在所有公司都已停用的人的号码（“是另一个人”与 RETIRE 同一条件，调用方之外再守一道）
+  IF NOT farm.person_fully_stopped(p_user) THEN RAISE EXCEPTION 'HUAI_REASON:NEW_PERSON_NOT_ALLOWED'; END IF;
+  -- 071：保险公司的在用人员不清号（他没有在用的养殖公司成员关系，但号码仍是保险公司在用的人）
+  IF farm.person_is_active_insurer(p_user) THEN RAISE EXCEPTION 'HUAI_REASON:NEW_PERSON_NOT_ALLOWED'; END IF;
+  PERFORM pg_catalog.set_config('farm.actor_id', p_user::text, true);
+  SELECT coalesce(pg_catalog.array_agg(w.identity_id ORDER BY w.identity_id), ARRAY[]::uuid[]) INTO removed
+  FROM farm.wechat_identities w WHERE w.user_id = p_user;
+  DELETE FROM farm.wechat_identities w WHERE w.user_id = p_user;
+  UPDATE farm.app_sessions s SET revoked_at = now() WHERE s.user_id = p_user AND s.revoked_at IS NULL;
+  PERFORM pg_catalog.set_config('farm.actor_id', coalesce(me_id, ''), true);
+  IF person.linked_admin_user_id IS NOT NULL THEN
+    PERFORM admin_rpc.release_shadow_phone(person.linked_admin_user_id);
+  END IF;
+  PERFORM pg_catalog.set_config('farm.actor_id', p_user::text, true);
+  UPDATE farm.business_users b SET phone = NULL, phone_verified_at = NULL, linked_admin_user_id = NULL,
+    version = b.version + 1
+  WHERE b.user_id = p_user;
+  PERFORM pg_catalog.set_config('farm.actor_id', coalesce(me_id, ''), true);
+  INSERT INTO farm.person_claim_events(outcome, from_user_id, to_user_id, removed_identity_ids, moved_admin_user_id)
+  VALUES (p_outcome, p_user, p_to, removed, person.linked_admin_user_id);
+END
+$$;
+ALTER FUNCTION farm.release_person_phone(uuid, uuid, text) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.release_person_phone(uuid, uuid, text) FROM PUBLIC;
+
 -- ── 兜底：成员关系写成在用时，人不能是保险公司在用人员 ─────────────────────────────
 CREATE OR REPLACE FUNCTION farm.guard_insurer_membership()
 RETURNS trigger
@@ -426,7 +473,7 @@ DECLARE
   person_phone text;
 BEGIN
   IF NEW.status IS DISTINCT FROM 'ACTIVE' THEN RETURN NEW; END IF;
-  -- 已经是在用的行（只改职责 / 范围等）不是“成为在用人员”，不拦
+  -- 已经是在用的行（只改职责 / 范围等）不是“成为在用人员”，不拦；把在用成员关系挪到别人名下（改 user_id）要查
   IF TG_OP = 'UPDATE' AND OLD.status = 'ACTIVE' AND OLD.user_id = NEW.user_id THEN RETURN NEW; END IF;
   -- 与 070 加保险人员同一把手机号锁：判断到提交之间，这个人不会同时被加成保险人员
   SELECT b.phone INTO person_phone FROM farm.business_users b WHERE b.user_id = NEW.user_id;
@@ -445,7 +492,7 @@ REVOKE ALL ON FUNCTION farm.guard_insurer_membership() FROM PUBLIC;
 
 DROP TRIGGER IF EXISTS guard_insurer_membership ON farm.company_memberships;
 CREATE TRIGGER guard_insurer_membership
-  BEFORE INSERT OR UPDATE OF status ON farm.company_memberships
+  BEFORE INSERT OR UPDATE OF status, user_id ON farm.company_memberships
   FOR EACH ROW WHEN (NEW.status = 'ACTIVE') EXECUTE FUNCTION farm.guard_insurer_membership();
 
 COMMIT;

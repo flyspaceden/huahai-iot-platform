@@ -209,6 +209,31 @@ def test_blank_wechat_person_claims_precreated_insurer_person():
         assert one(c, "SELECT farm.person_is_active_insurer(%s) AS v", (claimed,))["v"] is True
 
 
+def test_stopped_farm_person_turned_insurer_claims_own_phone(scene):  # noqa: F811
+    """曾在养殖公司、现已全部停用、又被平台加为保险人员：用新微信认领自己的号 → 认领回本人，不清号让出。"""
+    phone = new_phone()
+    old = scene.person("旧养殖户", "FARMER", phone=phone, status="SUSPENDED")
+    with tx() as c:
+        insurer = insurer_member(c, platform(c), phone)
+        assert insurer["user_id"] == old
+        blank = uuid4()
+        c.execute("INSERT INTO farm.business_users(user_id,display_name) VALUES(%s,'新用户')", (blank,))
+        c.execute("INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,'wx-071',%s)",
+                  (blank, "openid-" + blank.hex))
+        proved(c, blank, phone)
+        as_runtime(c, blank)
+        assert one(c, "SELECT farm.phone_claim_outcome(%s) AS v", (phone,))["v"] in {"CLAIM", "REBIND"}
+        assert str(one(c, "SELECT farm.claim_person_by_phone(%s) AS v", (phone,))["v"]) == old
+        c.execute("RESET ROLE")
+        assert one(c, "SELECT farm.person_is_active_insurer(%s) AS v", (old,))["v"] is True
+        assert one(c, "SELECT phone FROM farm.business_users WHERE user_id=%s", (old,))["phone"] == phone
+        assert str(one(c, "SELECT user_id FROM farm.insurer_members WHERE insurer_member_id=%s",
+                       (insurer["insurer_member_id"],))["user_id"]) == old
+        # 清号函数自己也守一道
+        release = "SELECT farm.release_person_phone(%s,%s,'RETIRE')"
+        assert refused(c, release, (old, blank)) == "NEW_PERSON_NOT_ALLOWED"
+
+
 def test_membership_insert_for_insurer_person_is_blocked(scene):  # noqa: F811
     org = scene.ids.org
     with tx() as c:
@@ -221,6 +246,12 @@ def test_membership_insert_for_insurer_person_is_blocked(scene):  # noqa: F811
         member = one(c, insert, (org, user, "SUSPENDED"))["membership_id"]
         assert refused(c, "UPDATE farm.company_memberships SET status='ACTIVE' WHERE membership_id=%s",
                        (member,)) == "PHONE_NOT_ADDABLE"
+        # 把别人的在用成员关系挪到保险人员名下（改 user_id）同样被拦
+        farmer = one(c, "INSERT INTO farm.business_users(display_name) VALUES('养殖员') "
+                        "RETURNING user_id")["user_id"]
+        active = one(c, insert, (org, farmer, "ACTIVE"))["membership_id"]
+        assert refused(c, "UPDATE farm.company_memberships SET user_id=%s WHERE membership_id=%s",
+                       (user, active)) == "PHONE_NOT_ADDABLE"
 
     # 加入申请：保险公司在用人员不能申请加入养殖公司（真实运行连接，数据需提交）
     phone = new_phone()
@@ -264,17 +295,18 @@ def test_migration_071_round_trip():
                AND p.oid IN ('farm.member_phone_outcome(uuid,text)'::regprocedure,
                              'farm.add_member_by_phone(text,text,text,text,text)'::regprocedure,
                              'farm.phone_claim_outcome(text)'::regprocedure,
-                             'admin_rpc.provision_company_super_admin(uuid,text,text,text,text,uuid)'::regprocedure)
+                             'admin_rpc.provision_company_super_admin(uuid,text,text,text,text,uuid)'::regprocedure,
+                             'farm.release_person_phone(uuid,uuid,text)'::regprocedure)
             ) AS patched""")
 
     with tx() as c:
-        assert state(c) == {"trigger": True, "guard": True, "grant": True, "patched": 4}
+        assert state(c) == {"trigger": True, "guard": True, "grant": True, "patched": 5}
         c.execute(strip(DOWN.read_text()))
         c.execute(strip(DOWN.read_text()))  # 可重复执行
         assert state(c) == {"trigger": False, "guard": False, "grant": False, "patched": 0}
         c.execute(strip(UP.read_text()))
         c.execute(strip(UP.read_text()))  # 可重复执行
-        assert state(c) == {"trigger": True, "guard": True, "grant": True, "patched": 4}
+        assert state(c) == {"trigger": True, "guard": True, "grant": True, "patched": 5}
 
 
 def committed_insurer(user_id):
