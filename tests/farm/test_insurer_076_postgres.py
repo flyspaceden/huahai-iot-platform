@@ -365,6 +365,31 @@ def test_task_scope_sees_due_insurer_deliveries(scene):
     assert not _in_notifications_scope(c, farm.org)  # 重试用完：不再空跑
 
 
+def test_stale_sending_is_closed_as_unknown_result(scene):
+    """reserve 之后进程崩溃：超过 30 分钟的 SENDING → FAILED / UNKNOWN_RESULT，不再取、不还小程序额度。"""
+    c, farm, user = scene.c, scene.farm, scene.a1["user_id"]
+    c.execute("INSERT INTO farm.site_settings(station_id,organization_id,business_timezone,farm_enabled_at) "
+              "VALUES(%s,%s,'Asia/Shanghai',clock_timestamp())", (farm.station, farm.org))
+    c.execute("INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,%s,'mini-openid-a1')", (user, MINI))
+    _as_insurer(c, user, "SELECT farm.insurer_save_subscription(%s,%s,%s::jsonb)",
+                (str(uuid4()), MINI, json.dumps({TPL: "accept"})))
+    alert = _alert(c, farm, scene.pond)
+    assert _enqueue(c, farm.org, alert) == 2
+    mini_id = _delivery(c, alert, user, "MINIAPP")
+    assert _reserve(c, farm.org, mini_id)["channel"] == "MINIAPP"
+    c.execute("UPDATE farm.insurer_alert_deliveries SET status='SKIPPED' WHERE alert_id=%s AND channel='WECHAT_OA'",
+              (alert,))
+    assert not _in_notifications_scope(c, farm.org)  # 刚开始发送：不算待收尾
+    c.execute("UPDATE farm.insurer_alert_deliveries SET updated_at=now()-interval '31 minutes' WHERE delivery_id=%s",
+              (mini_id,))
+    assert _in_notifications_scope(c, farm.org)
+    assert _due(c, farm.org) == []
+    assert _status(c, mini_id) == ("FAILED", "UNKNOWN_RESULT", 1)
+    assert _one(c, "SELECT next_attempt_at FROM farm.insurer_alert_deliveries WHERE delivery_id=%s", (mini_id,)) is None
+    assert _as_insurer(c, user, "SELECT farm.insurer_my_channels(%s,%s)", (MINI, [TPL]))["miniapp_remaining"] == 0
+    assert _due(c, farm.org) == [] and not _in_notifications_scope(c, farm.org)
+
+
 def _body_of(c, signature):
     return _one(c, "SELECT prosrc FROM pg_proc WHERE oid=%s::regprocedure", (signature,))
 

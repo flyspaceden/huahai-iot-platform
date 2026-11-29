@@ -34,7 +34,8 @@
 --        对这口塘有此刻生效且含 ALERTS 的授权；RECOVER 的接收人 = 这条预警 OPEN 已 SENT（任一通道）的人。
 --        每人两行（MINIAPP、WECHAT_OA），ON CONFLICT DO NOTHING，返回新插入的行数
 --   farm.insurer_alert_due(p_limit)        本公司到期该发的行（PENDING，或 FAILED 且 attempts < 3 且到了
---        next_attempt_at），严重的在前，[{delivery_id}]
+--        next_attempt_at），严重的在前，[{delivery_id}]；取行前先收尾：超过 30 分钟仍是 SENDING 的行
+--        （reserve 之后进程崩溃）改成 FAILED / UNKNOWN_RESULT、next_attempt_at=NULL，不再重试、小程序额度不还
 --   farm.insurer_alert_reserve(p_delivery, p_miniapp_appid, p_oa_appid, p_template_id)
 --        再判一次资格和预警状态，不该发置 SKIPPED 并返回 {skipped: 原因}（INACTIVE / PUSH_OFF / NO_ACCESS /
 --        ALERT_ENDED / NOT_BOUND / NO_CREDIT）；该发置 SENDING、attempts+1，返回 {channel, purpose, to, alert:{…}}；
@@ -334,19 +335,30 @@ REVOKE ALL ON FUNCTION farm.insurer_alert_enqueue(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.insurer_alert_enqueue(uuid, text) TO huahai_farm_runtime;
 
 CREATE OR REPLACE FUNCTION farm.insurer_alert_due(p_limit integer) RETURNS jsonb
-    LANGUAGE sql STABLE SECURITY DEFINER
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
-  SELECT coalesce(jsonb_agg(jsonb_build_object('delivery_id', x.delivery_id) ORDER BY x.critical DESC, x.created_at,
-                            x.delivery_id), '[]'::jsonb)
-  FROM (SELECT d.delivery_id, d.created_at, a.severity = 'CRITICAL' AS critical
-        FROM farm.insurer_alert_deliveries d
-        JOIN farm.alerts a ON a.organization_id = d.organization_id AND a.alert_id = d.alert_id
-        WHERE farm.company() IS NOT NULL AND d.organization_id = farm.company()
-          AND (d.status = 'PENDING'
-               OR (d.status = 'FAILED' AND d.attempts < 3 AND d.next_attempt_at <= now()))
-        ORDER BY a.severity = 'CRITICAL' DESC, d.created_at, d.delivery_id
-        LIMIT greatest(least(coalesce(p_limit, 50), 500), 1)) x
+BEGIN
+  IF farm.company() IS NULL THEN RETURN '[]'::jsonb; END IF;
+  -- 收尾：reserve 之后进程没回写（超过 30 分钟仍是 SENDING）→ 结果未知，记 FAILED / UNKNOWN_RESULT，
+  -- 不再重试（宁可漏发也不重复发）；小程序额度不还（微信可能已经扣了）
+  UPDATE farm.insurer_alert_deliveries d
+  SET status = 'FAILED', reason_code = 'UNKNOWN_RESULT', next_attempt_at = NULL,
+      credit_grant_id = NULL, credit_template_id = NULL, updated_at = now()
+  WHERE d.organization_id = farm.company() AND d.status = 'SENDING'
+    AND d.updated_at <= now() - interval '30 minutes';
+  RETURN (
+    SELECT coalesce(jsonb_agg(jsonb_build_object('delivery_id', x.delivery_id) ORDER BY x.critical DESC,
+                              x.created_at, x.delivery_id), '[]'::jsonb)
+    FROM (SELECT d.delivery_id, d.created_at, a.severity = 'CRITICAL' AS critical
+          FROM farm.insurer_alert_deliveries d
+          JOIN farm.alerts a ON a.organization_id = d.organization_id AND a.alert_id = d.alert_id
+          WHERE d.organization_id = farm.company()
+            AND (d.status = 'PENDING'
+                 OR (d.status = 'FAILED' AND d.attempts < 3 AND d.next_attempt_at <= now()))
+          ORDER BY a.severity = 'CRITICAL' DESC, d.created_at, d.delivery_id
+          LIMIT greatest(least(coalesce(p_limit, 50), 500), 1)) x);
+END
 $$;
 ALTER FUNCTION farm.insurer_alert_due(integer) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.insurer_alert_due(integer) FROM PUBLIC;
@@ -517,9 +529,10 @@ BEGIN
       AND ((a.remind_count<3 AND coalesce(a.last_remind_at,a.opened_at)<=clock_timestamp()-interval '30 minutes')
         OR (a.notified_manager_at IS NULL
             AND coalesce(a.critical_since,a.opened_at)<=clock_timestamp()-interval '30 minutes')))
-    -- 076：有到期的保险接收人发送记录（待发，或失败未满 3 次且到了重试时间）
+    -- 076：有到期的保险接收人发送记录（待发，或失败未满 3 次且到了重试时间），或超过 30 分钟的 SENDING 待收尾
     OR EXISTS(SELECT 1 FROM farm.insurer_alert_deliveries d WHERE d.organization_id=o.organization_id
-      AND (d.status='PENDING' OR (d.status='FAILED' AND d.attempts<3 AND d.next_attempt_at<=clock_timestamp())))
+      AND (d.status='PENDING' OR (d.status='FAILED' AND d.attempts<3 AND d.next_attempt_at<=clock_timestamp())
+        OR (d.status='SENDING' AND d.updated_at<=clock_timestamp()-interval '30 minutes')))
   WHEN 'evaluate' THEN EXISTS(SELECT 1 FROM farm.production_units u WHERE u.organization_id=o.organization_id
     AND u.status='ACTIVE' AND u.unit_type='POND')
     OR EXISTS(SELECT 1 FROM farm.alert_items i WHERE i.organization_id=o.organization_id AND i.enabled)
