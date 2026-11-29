@@ -15,7 +15,7 @@ HOME = PREFIX + "/insurer/home"
 
 @pytest.fixture
 def readings(monkeypatch):
-    """{unit_id: [(metric_code, value_text, 多久以前)]}；测试里往里填。"""
+    """{unit_id: [(metric_code, value_text, 多久以前[, 其余字段])]}；测试里往里填。"""
     from huahai_iot_farm import market_export
 
     fake: dict[str, list] = {}
@@ -27,7 +27,7 @@ def readings(monkeypatch):
         rows = list(real(tx, unit_ids, metric_codes))
         now = datetime.now(UTC)
         for unit in unit_ids:
-            for code, value, ago in fake.get(str(unit), []):
+            for code, value, ago, *extra in fake.get(str(unit), []):
                 if code in metric_codes:
                     rows.append(
                         {
@@ -36,6 +36,7 @@ def readings(monkeypatch):
                             "value_text": value,
                             "unit": None,
                             "observed_at": (now - ago).isoformat(),
+                            **(extra[0] if extra else {}),
                         }
                     )
         return rows
@@ -156,6 +157,24 @@ def test_home_counts_only_open_categories(ins, readings):  # noqa: F811
     assert [r["metric_code"] for r in found[ins.pond_a]["readings"]] == [41206]  # 没有读数的那项不出现
 
 
+def test_home_uses_only_good_device_readings(ins, readings):  # noqa: F811
+    """与单塘读数接口同口径：只认来源为空或 DEVICE、质量为空或 GOOD、能转成有限数字的读数。"""
+    grant(ins, [ins.pond_a, ins.pond_b], ["PROFILE", "READINGS", "DEVICES"])
+    readings.fake[ins.pond_a] = [
+        (41206, "0.0", timedelta(minutes=1), {"quality": "SUSPECT"}),  # 最新但不合格（探头脱水）
+        (41206, "6.80", timedelta(minutes=20), {"quality": "GOOD", "source_type": "DEVICE"}),
+        (41201, "NaN", timedelta(minutes=1)),
+    ]
+    readings.fake[ins.pond_b] = [(41206, "7.0", timedelta(minutes=1), {"source_type": "TEST_GENERATOR"})]
+
+    found = units_of(data(ins.client.get(HOME)))
+    assert [(r["metric_code"], r["value_text"]) for r in found[ins.pond_a]["readings"]] == [(41206, "6.8")]
+    assert found[ins.pond_a]["offline"] is False and found[ins.pond_a]["status"] is None
+    # 只有测试数据：不算有读数；一条合格读数都没有的塘不算离线（offline=false）
+    assert found[ins.pond_b]["readings"] == []
+    assert found[ins.pond_b]["offline"] is False and found[ins.pond_b]["status"] is None
+
+
 def test_home_lists_every_company(ins, readings):  # noqa: F811
     """两家公司都有塘：两家都出现，各自的预警和读数都在（某家 operation 出错被吞成“跳过这家”会在这里暴露）。"""
     org_b, pond_c = other_company()
@@ -179,7 +198,7 @@ def test_home_lists_every_company(ins, readings):  # noqa: F811
         found[ins.pond_a]["status"] == "ALERTING" and found[ins.pond_a]["readings"][0]["value_text"] == "6.8"
     )
     assert found[pond_c]["status"] == "ALERTING" and found[pond_c]["offline"] is True
-    assert found[pond_c]["readings"][0]["value_text"] == "22.0"
+    assert found[pond_c]["readings"][0]["value_text"] == "22"  # 经 _num 规范化
     assert home["stats"] == {"units": 2, "alerting": 2, "offline": 1}
 
 
