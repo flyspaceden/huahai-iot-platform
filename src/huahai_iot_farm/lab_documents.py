@@ -753,7 +753,8 @@ def _save_without_samples(tx, body, document, identity, old, registry, source, o
         _write_scope(tx, *old_scope)
     removed = sorted(key for key, row in registry.items() if row["active"])
     valid_until = body.valid_until.isoformat() if body.valid_until else None
-    source = {**source, "extractor_profile": None}
+    # 每次存为资质/其他都换新的来源代际：改回检测报告时不会撞上已作废（STALE）的旧任务，而是新建识别任务。
+    source = {**source, "generation": str(uuid4()), "extractor_profile": None}
     fields = {
         "title": body.title,
         "filename": body.filename,
@@ -1038,6 +1039,9 @@ def _lease(tx, job_id, token, *, lock=False):
     document = _document(tx, first["document_id"], lock=lock)
     job = _job(tx, job_id, lock=lock)
     _worker_member(tx)
+    if (document.get("category") or "LAB_REPORT") != "LAB_REPORT" or job["status"] == "STALE":
+        # 资料已改为资质/其他（行上可能无塘）或任务已作废：旧执行者按租约变化停止，不报依赖未就绪。
+        fail("LAB_EXTRACTION_LEASE_CONFLICT", "提取任务租约已变化，旧执行者已停止", 409)
     _write_units(tx, document["unit_ids"])
     if (
         job["status"] != "RUNNING"

@@ -156,3 +156,19 @@ def test_switch_to_company_qualification_stales_pending_job_and_queue_moves_on()
     # 兜底：即使任务没被作废，认领到非检测报告也只标 STALE、返回 None
     job.update(status="PENDING")
     assert d.claim_extraction(tx, job["job_id"]) is None and job["status"] == "STALE"
+
+
+def test_switch_back_to_lab_report_with_same_original_queues_new_job():
+    tx = ScopeTx()
+    unit, asset = tx.unit(), tx.asset()
+    saved = save(tx, request(asset, [sample(unit)]))
+    document_id = UUID(saved["document_id"])
+    first = tx.jobs[saved["extraction_job_id"]]
+    save(tx, record(asset, 1, scope_level="UNIT", unit_ids=[unit]), document_id)
+    assert first["status"] == "STALE"
+    back = save(tx, request(asset, [sample(unit)], 2), document_id)
+    job = tx.jobs[back["extraction_job_id"]]
+    assert job["job_id"] != first["job_id"] and job["status"] == "PENDING"
+    payload = tx.versions[(saved["document_id"], 3)]["payload"]
+    assert payload["category"] == "LAB_REPORT" and len(payload["samples"]) == 1
+    assert payload["samples"][0]["source_generation"] == payload["source"]["generation"]

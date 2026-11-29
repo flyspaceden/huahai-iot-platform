@@ -191,8 +191,9 @@ def options(tx):
     )
     if len(stations) > 2000:
         fail("DEPENDENCY_NOT_READY", "授权基地目录过多，请先缩小资源范围", 409)
+    lab_edit = LAB_EDIT in tx.permissions()
     for row in stations:
-        row["can_edit_lab"] = LAB_EDIT in tx.permissions() and _can_station(tx, row["station_id"])
+        row["can_edit_lab"] = lab_edit and _can_station(tx, row["station_id"])
     batches = []
     candidates = tx.all(
         """SELECT p.batch_id,b.batch_code,b.status,b.start_date,b.end_date,s.name AS species_name
