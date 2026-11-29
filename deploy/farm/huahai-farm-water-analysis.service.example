@@ -1,5 +1,5 @@
 [Unit]
-Description=华海农事 AI 水质分析（单公司，只写每塘最新分析表，未启用）
+Description=华海农事 AI 水质分析（单公司，只写每塘最新分析表）
 Wants=network-online.target
 After=network-online.target
 # 连续启动失败（如配置错误）时 5 分钟内最多重启 5 次，之后停下等人工处理。
