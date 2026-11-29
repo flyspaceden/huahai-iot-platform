@@ -42,7 +42,7 @@ def runtime(tmp_path, monkeypatch):
     scene = SimpleNamespace(identity=IDENTITY, tables=True, functions=True, permissions=True, preflight=True,
                             acceptance_authority=True, receipt_contract=True,
                             missing_tables=set(), cycle_lifecycle=True, alert_report_trigger=True,
-                            koi_fish_video=True,
+                            koi_fish_video=True, lab_category=True,
                             queries=[], connections=[], rpc=[], dsn=dsn_path, password=password_path,
                             storage=storage)
 
@@ -62,6 +62,8 @@ def runtime(tmp_path, monkeypatch):
                 value = (scene.acceptance_authority,)
             elif "lab_dispatch_in_flight" in sql:
                 value = (scene.receipt_contract,)
+            elif "lab_document_scope_shape" in sql:
+                value = (scene.lab_category,)
             elif "lab_preflight_counter" in sql:
                 value = (scene.preflight,)
             elif "koi_fish_photos" in sql and "media_kind" in sql:
@@ -171,7 +173,7 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
         "password": "fixture-password", "autocommit": False, "connect_timeout": 3
     }
     assert runtime.queries[0][0] == "SET TRANSACTION READ ONLY"
-    assert len(runtime.queries) == 10 and len(runtime.rpc) == 1
+    assert len(runtime.queries) == 11 and len(runtime.rpc) == 1
     tables, functions = runtime.queries[2][1][0], runtime.queries[3][1][0]
     assert {"farm.alert_rule_imports", "farm.alert_rule_import_segments",
             "farm.alert_rule_import_candidates", "farm.alert_rule_import_candidate_versions",
@@ -180,7 +182,7 @@ def test_enabled_builder_uses_separate_restricted_connection_and_admin_rpc_permi
     assert {"farm.alerts", "farm.alert_logs", "farm.alert_deliveries", "farm.alert_items",
             "farm.alert_recipients", "farm.alert_defaults", "farm.alert_channel_bindings",
             "farm.alert_evaluation_state", "farm.alert_test_sends", "farm.alert_evaluator_heartbeat"} <= set(tables)
-    assert "farm.invalidate_quality_alerts()" in runtime.queries[8][0] and "quality_report_alert_update" in runtime.queries[8][0]
+    assert "farm.invalidate_quality_alerts()" in runtime.queries[9][0] and "quality_report_alert_update" in runtime.queries[9][0]
     assert {"farm.alert_seed_defaults(uuid)", "farm.alert_company_managers()",
             "farm.alert_subscription_remaining(uuid[],text,text)"} <= set(functions)
     assert {'farm.pond_source_stage_changes', 'farm.pond_source_stage_versions'} <= set(tables)
@@ -215,7 +217,7 @@ def test_worker_service_uses_same_guards_without_admin_login_material(runtime):
     assert farm.repository.connect_factory is farm.iot_reader.connect_factory
     assert farm.local_test_mode is False
     assert runtime.rpc == []
-    assert len(runtime.queries) == 10
+    assert len(runtime.queries) == 11
 
 
 def test_lab_contract_without_unused_verifier_is_not_a_startup_dependency(runtime):
@@ -508,3 +510,10 @@ def test_alert_cursor_key_is_derived_not_random(runtime):
     second = build_farm_service(load_alert_provider_from_environment=False).alert_cursor_key
     expected = hmac.new(b"fixture-password", b"huahai-farm-alert-cursor-v1", hashlib.sha256).digest()
     assert first == second == expected and b"fixture-password" not in first
+
+
+def test_missing062_lab_document_category_rejects_startup(runtime):
+    runtime.lab_category = False
+    with pytest.raises(RuntimeError, match="FARM_LAB_DOCUMENT_CATEGORY_CONTRACT_REQUIRED"):
+        build(runtime)
+    assert runtime.rpc == []

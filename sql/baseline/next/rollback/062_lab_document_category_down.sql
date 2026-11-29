@@ -5,6 +5,14 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
+-- 检查前先锁表：防止检查之后、删列之前又写进公司级 / 资质资料，随列一起被删掉。
+DO $lock$
+BEGIN
+  IF to_regclass('farm.lab_documents') IS NOT NULL THEN
+    LOCK TABLE farm.lab_documents IN SHARE ROW EXCLUSIVE MODE;
+  END IF;
+END $lock$;
+
 DO $guard$
 BEGIN
   IF EXISTS (SELECT 1 FROM information_schema.columns

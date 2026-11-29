@@ -408,6 +408,14 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "AND tgfoid=to_regprocedure('farm.guard_lab_extraction_source()')),false)"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_LAB_PREFLIGHT_CONTRACT_REQUIRED")
+        # 062：资料分类 / 归属四列与形状约束；缺了新代码的列表、大屏资料、保存都会逐个 500，启动时直接拒绝。
+        if connection.execute(
+            "SELECT coalesce((SELECT count(*) FROM pg_attribute WHERE attrelid=to_regclass('farm.lab_documents') "
+            "AND attname IN('category','scope_level','station_ids','valid_until') AND NOT attisdropped)=4 "
+            "AND EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('farm.lab_documents') "
+            "AND conname='lab_document_scope_shape' AND contype='c'),false)"
+        ).fetchone()[0] is not True:
+            raise RuntimeError("FARM_LAB_DOCUMENT_CATEGORY_CONTRACT_REQUIRED")
         # 预警重做（005）：报告失效函数与两个触发器缺一个，报告就会悄悄不再随预警变化刷新；
         # 006：处理记录只增不改的触发器也一并核对。
         if connection.execute(
