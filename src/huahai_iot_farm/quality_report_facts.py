@@ -220,6 +220,23 @@ def _stream(tx, sql, params):
         yield from tx.all(sql, params)
 
 
+def lab_documents(tx, unit_ids, batch_id):
+    """报告引用的机构检测原件：只取检测报告（资质证照 / 其他资料不进报告）。"""
+    return tx.all(
+        """SELECT d.document_id,v.version,v.payload,v.asset_id,a.sha256,a.byte_size,a.content_type
+        FROM farm.lab_documents d JOIN farm.lab_document_versions v
+        ON v.organization_id=d.organization_id AND v.document_id=d.document_id AND
+        v.version=d.current_version
+        JOIN farm.media_assets a ON a.organization_id=v.organization_id AND
+        a.asset_id=v.asset_id
+        WHERE d.organization_id=%s AND d.status='ACTIVE' AND d.category='LAB_REPORT' AND
+        (d.unit_ids && %s::uuid[] OR d.batch_id=%s OR EXISTS(
+        SELECT 1 FROM farm.lab_document_samples s WHERE s.organization_id=d.organization_id
+        AND s.document_id=d.document_id AND s.active AND s.batch_id=%s)) ORDER BY d.document_id""",
+        (tx.org, unit_ids, batch_id, batch_id),
+    )
+
+
 def extract(tx, report, job, storage_root, *, heartbeat=None, selected_window="CURRENT"):
     if selected_window not in {"CURRENT", "REFERENCE"} or (
         selected_window == "REFERENCE" and report.get("comparison_spec") is None
@@ -390,19 +407,7 @@ p.photo_id,p.asset_id,p.record_id,a.assignment_id,a.assignment_version,a.unit_id
             for row in photos
             if row["effective_capture_at"] is not None or str(row["photo_id"]) in previous_photos
         ]
-    lab = tx.all(
-        """SELECT d.document_id,v.version,v.payload,v.asset_id,a.sha256,a.byte_size,a.content_type
-        FROM farm.lab_documents d JOIN farm.lab_document_versions v
-        ON v.organization_id=d.organization_id AND v.document_id=d.document_id AND
-        v.version=d.current_version
-        JOIN farm.media_assets a ON a.organization_id=v.organization_id AND
-        a.asset_id=v.asset_id
-        WHERE d.organization_id=%s AND d.status='ACTIVE' AND
-        (d.unit_ids && %s::uuid[] OR d.batch_id=%s OR EXISTS(
-        SELECT 1 FROM farm.lab_document_samples s WHERE s.organization_id=d.organization_id
-        AND s.document_id=d.document_id AND s.active AND s.batch_id=%s)) ORDER BY d.document_id""",
-        (tx.org, unit_ids, report.get("batch_id"), report.get("batch_id")),
-    )
+    lab = lab_documents(tx, unit_ids, report.get("batch_id"))
     lab = lab_analysis.expand_documents(lab, report)
     applicable_lab = []
     uncertain_lab = set()

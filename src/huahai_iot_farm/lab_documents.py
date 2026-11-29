@@ -104,6 +104,26 @@ def _read_units(tx, values):
     fail()
 
 
+def _read_document(tx, document):
+    """资料读取按三层归属：塘级沿用任一关联塘共享读；公司 / 基地级按 lab_visibility_sql。"""
+    if (document.get("scope_level") or "UNIT") == "UNIT":
+        _read_units(tx, document["unit_ids"])
+        return
+    _reports().require_any(tx, {"lab.read", "lab.edit"})
+    if not _reports().lab_document_visible(tx, document["document_id"]):
+        fail()
+
+
+def _can_write_scope(tx, scope):
+    try:
+        _write_scope(tx, *scope)
+        return True
+    except FarmError as error:
+        if error.status in {403, 404} or error.code == "DEPENDENCY_NOT_READY":
+            return False
+        raise
+
+
 def _document(tx, identity, *, lock=False):
     row = tx.one(
         "/*lab_v2:document*/ SELECT * FROM farm.lab_documents WHERE organization_id=%s "
@@ -799,7 +819,7 @@ def read_version(tx, document_id, version=None):
     payload = project_legacy(document_id, row["payload"])
     historical = selected != document["current_version"]
     editable = "lab.edit" in tx.permissions()
-    all_scope = editable and not historical and _can_write(tx, payload["unit_ids"])
+    all_scope = editable and not historical and _can_write_scope(tx, _payload_scope(payload))
     for sample in payload["samples"]:
         sample["can_edit"] = editable and not historical and _can_write(tx, sample["unit_ids"])
     asset = tx.one(
@@ -831,7 +851,7 @@ def read_version(tx, document_id, version=None):
 def authorize_document_read(tx, document_id):
     """供原件授权复用；当前正确关联的任一基地可读，不回授生产权限。"""
     document = _document(tx, document_id)
-    _read_units(tx, document["unit_ids"])
+    _read_document(tx, document)
     return document
 
 
@@ -884,7 +904,7 @@ def queue_source_extraction(
     if not isinstance(extractor_profile, str) or not 1 <= len(extractor_profile) <= 128:
         fail("VALIDATION_FAILED", "提取配置标识无效", 422)
     document = _document(tx, document_id, lock=True)
-    _read_units(tx, document["unit_ids"])
+    _read_document(tx, document)
     if document["status"] != "ACTIVE":
         return None
     current = _current_payload(tx, document)
@@ -1450,7 +1470,7 @@ def fail_extraction(tx, job_id, token, code, message):
 def read_extraction_job(tx, job_id):
     job = _job(tx, job_id)
     document = _document(tx, job["document_id"])
-    _read_units(tx, document["unit_ids"])
+    _read_document(tx, document)
     allowed = {
         key: job.get(key)
         for key in [

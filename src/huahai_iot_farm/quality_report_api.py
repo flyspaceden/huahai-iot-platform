@@ -141,7 +141,7 @@ def install(router, run, service):
             )["n"]
             lab = tx.one(
                 """SELECT count(*) AS n FROM farm.lab_documents d
-                WHERE d.organization_id=%s AND d.status='ACTIVE' AND
+                WHERE d.organization_id=%s AND d.status='ACTIVE' AND d.category='LAB_REPORT' AND
                 ((d.model_version=1 AND (d.unit_id=ANY(%s::uuid[]) OR d.batch_id=%s)) OR
                 EXISTS(SELECT 1 FROM farm.lab_document_samples s WHERE s.organization_id=d.organization_id
                 AND s.document_id=d.document_id AND s.active AND
