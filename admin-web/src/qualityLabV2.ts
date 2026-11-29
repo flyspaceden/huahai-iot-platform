@@ -1,22 +1,30 @@
 import { FarmRequestError, type FarmClient } from './api/farm'
 import { assertQualityActor, missingQualityReceipt, type QualityRecoveryGuard } from './qualityCommandRecovery'
 import type { LabDetail, LabResult, LabSample, QualityOptions, QualityPendingCommand } from './qualityReportTypes'
+import { isLabCategory, isLabScope, labCategoryOf, labScopeOf, type LabCategory, type LabScope } from './labDocumentCategory'
 export const sampleFields = ['institution', 'report_number', 'sample_number', 'sample_matrix', 'species_name', 'sampled_at', 'sample_date', 'report_date', 'sampling_location'] as const
 export const emptyLabSample = (): LabSample => Object.fromEntries(sampleFields.map(key => [key, null])) as unknown as LabSample
 export const emptyLabResult = (): LabResult => ({ name: '', raw_result: '', qualifier: 'MISSING', value: null, unit: null, method: null, lod: null, loq: null, page: null, analyte_form: null })
 export interface LabV2Sample { sample_id: string; unit_id: string | null; batch_id: string | null; sample: LabSample; results: LabResult[]; dirty_paths: string[]; candidate_id?: string; can_edit?: boolean; protected_paths?: string[]; sample_version?: number }
 export interface LabCandidate { candidate_id: string; fields: Record<string, unknown>; evidence: Record<string, Array<{ page_no: number; quote: string }>> }
 export interface LabExtractionJob { job_id: string; document_id: string; source_asset_id: string; source_generation: string; status: 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'STALE'; phase: string; model_state?: string; error_code?: string | null; is_current_source: boolean; error: string | null; candidates: LabCandidate[]; issues: Array<{ code?: string; message?: string } | string> }
-export interface LabV2Version { schema_version: 2; document_id: string; version: number; title: string; filename: string | null; asset_id: string; status: 'ACTIVE' | 'INACTIVE'; source: { generation: string }; samples: LabV2Sample[]; asset: { asset_id: string; content_type: string; filename: string | null; byte_size: number; sha256: string } }
-export interface LabV2Detail { document: { document_id: string; current_version: number }; version: LabV2Version; is_historical: boolean; can_open_original: boolean; extraction_job: LabExtractionJob | null; permissions: { can_read_lab: boolean; can_edit_lab: boolean; can_edit_document: boolean; can_edit_any_sample: boolean } }
+export interface LabDocumentMeta { category?: LabCategory; scope_level?: LabScope; station_ids?: string[]; unit_ids?: string[]; valid_until?: string | null }
+export interface LabV2Version extends LabDocumentMeta { schema_version: 2; document_id: string; version: number; title: string; filename: string | null; asset_id: string; status: 'ACTIVE' | 'INACTIVE'; source: { generation: string }; samples: LabV2Sample[]; asset: { asset_id: string; content_type: string; filename: string | null; byte_size: number; sha256: string } }
+export interface LabV2Detail { document: { document_id: string; current_version: number } & LabDocumentMeta; version: LabV2Version; is_historical: boolean; can_open_original: boolean; extraction_job: LabExtractionJob | null; permissions: { can_read_lab: boolean; can_edit_lab: boolean; can_edit_document: boolean; can_edit_any_sample: boolean } }
 export type LabAnyDetail = LabDetail & { legacy_sample_id?: string } | LabV2Detail
 const uuid = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v)
 const object = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v))
+/** 资料的分类与归属：版本优先，缺省回落到资料行；旧资料按检测报告、本塘。 */
+export function labMeta(detail: { document?: LabDocumentMeta; version?: LabDocumentMeta } | null | undefined) {
+  const v = detail?.version, d = detail?.document, pick = <K extends keyof LabDocumentMeta>(key: K) => v?.[key] !== undefined ? v[key] : d?.[key]
+  const ids = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  return { category: labCategoryOf({ category: pick('category') }), scope_level: labScopeOf({ scope_level: pick('scope_level') }), station_ids: ids(pick('station_ids')), unit_ids: ids(pick('unit_ids')), valid_until: typeof pick('valid_until') === 'string' ? pick('valid_until') as string : null }
+}
 export function isLabV2(value: unknown): value is LabV2Detail { return Boolean(object(value) && object(value.version) && value.version.schema_version === 2) }
 export function validLabV2(value: unknown): value is LabV2Detail {
   if (!isLabV2(value)) return false
   const v = value.version
-  return Boolean(value.document?.document_id === v.document_id && Number.isSafeInteger(value.document.current_version) && Number.isSafeInteger(v.version) && v.version > 0 && (value.extraction_job === null || validExtractionJob(value.extraction_job)) && typeof value.can_open_original === 'boolean' && typeof value.is_historical === 'boolean' && v.asset && v.asset.asset_id === v.asset_id && typeof v.title === 'string' && ['ACTIVE', 'INACTIVE'].includes(v.status) && value.permissions && ['can_read_lab', 'can_edit_lab', 'can_edit_document', 'can_edit_any_sample'].every(key => typeof value.permissions[key as keyof typeof value.permissions] === 'boolean') && Array.isArray(v.samples) && v.samples.length > 0 && v.samples.every(row => uuid(row.sample_id) && Boolean(row.unit_id) !== Boolean(row.batch_id) && object(row.sample) && sampleFields.every(key => Object.hasOwn(row.sample, key) && (row.sample[key] === null || typeof row.sample[key] === 'string')) && Array.isArray(row.results) && typeof row.can_edit === 'boolean') && new Set(v.samples.map(row => row.sample_id)).size === v.samples.length)
+  return Boolean(value.document?.document_id === v.document_id && Number.isSafeInteger(value.document.current_version) && Number.isSafeInteger(v.version) && v.version > 0 && (value.extraction_job === null || validExtractionJob(value.extraction_job)) && typeof value.can_open_original === 'boolean' && typeof value.is_historical === 'boolean' && v.asset && v.asset.asset_id === v.asset_id && typeof v.title === 'string' && ['ACTIVE', 'INACTIVE'].includes(v.status) && value.permissions && ['can_read_lab', 'can_edit_lab', 'can_edit_document', 'can_edit_any_sample'].every(key => typeof value.permissions[key as keyof typeof value.permissions] === 'boolean') && (v.category === undefined || isLabCategory(v.category)) && (v.scope_level === undefined || isLabScope(v.scope_level)) && Array.isArray(v.samples) && (v.samples.length > 0 || labMeta(value).category !== 'LAB_REPORT') && v.samples.every(row => uuid(row.sample_id) && Boolean(row.unit_id) !== Boolean(row.batch_id) && object(row.sample) && sampleFields.every(key => Object.hasOwn(row.sample, key) && (row.sample[key] === null || typeof row.sample[key] === 'string')) && Array.isArray(row.results) && typeof row.can_edit === 'boolean') && new Set(v.samples.map(row => row.sample_id)).size === v.samples.length)
 }
 export function validExtractionJob(v: unknown): v is LabExtractionJob { return Boolean(object(v) && uuid(v.job_id) && uuid(v.document_id) && typeof v.is_current_source === 'boolean' && ['PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'STALE'].includes(String(v.status)) && Array.isArray(v.candidates) && v.candidates.every(row => object(row) && typeof row.candidate_id === 'string' && object(row.fields) && object(row.evidence)) && Array.isArray(v.issues)) }
 export function editableSample(row: LabV2Sample): LabV2Sample { return { sample_id: row.sample_id, unit_id: row.unit_id, batch_id: row.batch_id, sample: structuredClone(row.sample), results: structuredClone(row.results), dirty_paths: [], can_edit: row.can_edit } }
@@ -46,12 +54,20 @@ export async function assertLabV2CommandAccess(client: FarmClient, company: stri
   check(); if (!actorChecked) { await assertQualityActor(client, company, { ...guard, active }); check() }
   const options = await client.request<QualityOptions>(client.organizationPath(company, '/quality-report-options'), 'GET', undefined, guard.signal); check()
   if (!options?.permissions?.can_edit_lab || !Array.isArray(options.unit_options) || !Array.isArray(options.batch_options)) throw new FarmRequestError('SCOPE_FORBIDDEN', '当前没有资料编辑权限，原请求已保留', 403)
-  const rows = command.body.samples as LabV2Sample[]
-  if (!Array.isArray(rows) || !rows.length || rows.some(row => !uuid(row.sample_id) || !Array.isArray(row.dirty_paths))) throw Error('原样本快照不完整，不能继续')
+  const rows = command.body.samples as LabV2Sample[], category = labCategoryOf(command.body)
+  if (!Array.isArray(rows) || (category === 'LAB_REPORT' ? !rows.length : rows.length > 0) || rows.some(row => !uuid(row.sample_id) || !Array.isArray(row.dirty_paths))) throw Error('原样本快照不完整，不能继续')
   let latest: LabV2Detail | null = null
   if (id) { const detail = await client.request<LabAnyDetail>(client.organizationPath(company, '/lab-documents/' + encodeURIComponent(id)), 'GET', undefined, guard.signal); check(); latest = isLabV2(detail) ? detail : upgradeLegacy(detail); if (!validLabV2(latest) || latest.document.document_id !== id) throw Error('当前资料未完整读取，原请求保留') }
   // 旧完整快照不能按最新未改样本反推写意图；版本已前进时只由服务端幂等/CAS确定原结果。
   if (latest && latest.document.current_version > Number(command.body.expected_version)) return { method: 'POST', savedId: id, options, latest: latest.version, detail: latest }
+  if (category !== 'LAB_REPORT') {
+    // 资质/其他资料只有归属，没有样本：按归属层级核对当前可写范围（最终以服务端为准）。
+    const scope = labScopeOf(command.body), ids = (value: unknown) => Array.isArray(value) ? value.map(String) : []
+    const writable = scope === 'COMPANY' ? options.permissions.can_edit_company_lab === true
+      : scope === 'STATION' ? ids(command.body.station_ids).length > 0 && ids(command.body.station_ids).every(station => options.unit_options.some(item => item.station_id === station && item.can_edit_lab))
+        : ids(command.body.unit_ids).length > 0 && ids(command.body.unit_ids).every(unit => options.unit_options.some(item => item.unit_id === unit && item.can_edit_lab))
+    if (!writable) throw new FarmRequestError('SCOPE_FORBIDDEN', '资料归属不在当前可写范围，原请求保留', 403)
+  }
   if (latest && (['title', 'asset_id', 'status'].some(key => command.body[key] !== latest!.version[key as 'title']) || command.body.filename !== latest.version.filename) && !latest.permissions.can_edit_document) throw new FarmRequestError('SCOPE_FORBIDDEN', '当前不能更改整份资料，原请求保留', 403)
   for (const row of rows) {
     const old = latest?.version.samples.find(item => item.sample_id === row.sample_id), changed = !old || comparable(old) !== comparable(row) || row.dirty_paths.length > 0 || row.candidate_id
