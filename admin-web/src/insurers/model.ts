@@ -30,13 +30,13 @@ export function scopeText(grant: Pick<Grant, 'scope'>): string {
   return groups.map(group => `${group.name}：${group.units.join('、')}`).join('；')
 }
 
-/** 授权状态：已收回 / 未开始 / 已到期 / 生效中（30 天内到期时带天数、警示色）。 */
+/** 授权状态：已收回 / 未开始 / 已到期 / 生效中（一直带剩余天数；最后 30 天用警示色，用户 2026-11-29 定）。 */
 export function grantStateLabel(grant: Pick<Grant, 'state' | 'expires_in_days'>): { text: string; tone: Tone } {
   if (grant.state === 'REVOKED') return { text: '已收回', tone: 'neutral' }
   if (grant.state === 'PENDING') return { text: '未开始', tone: 'neutral' }
   if (grant.state === 'EXPIRED') return { text: '已到期', tone: 'neutral' }
-  if (grant.expires_in_days != null && grant.expires_in_days <= 30) return { text: `生效中 · ${grant.expires_in_days} 天后到期`, tone: 'warn' }
-  return { text: '生效中', tone: 'ok' }
+  if (grant.expires_in_days == null) return { text: '生效中', tone: 'ok' }
+  return { text: `生效中 · 还剩 ${grant.expires_in_days} 天到期`, tone: grant.expires_in_days <= 30 ? 'warn' : 'ok' }
 }
 
 /** 把请求体里的范围换成带名称的范围（按可选项的顺序）。 */

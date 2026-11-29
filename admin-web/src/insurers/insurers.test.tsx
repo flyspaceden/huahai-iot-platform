@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { AdminRequestError } from '../api/http'
 import InsurersPage from './InsurersPage'
 import { BUILTIN_CATALOG, type Grant, type GrantOptions, type Insurer, type Member } from './insurers.api'
-import { defaultValidUntil, presetLabel } from './model'
+import { defaultValidUntil, grantStateLabel, presetLabel } from './model'
 
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('../api', () => ({ adminApi: { mode: 'api', read, mutate } }))
@@ -48,6 +48,13 @@ it('presetLabel 说明加减', () => {
   expect(presetLabel(['PROFILE', 'READINGS', 'DEVICES', 'WEATHER', 'RECORDS', 'PHOTOS', 'DOCUMENTS', 'ALERTS'], BUILTIN_CATALOG)).toBe('承保核验，另加：预警')
   expect(presetLabel(BUILTIN_CATALOG.categories.map(item => item.code).filter(code => code !== 'RECORDS'), BUILTIN_CATALOG)).toBe('全部可看，去掉：养殖记录')
   expect(presetLabel(['PROFILE', 'READINGS', 'DEVICES', 'WEATHER'], BUILTIN_CATALOG)).toBe('基础监测')
+})
+
+it('生效中的授权一直显示剩余天数，最后 30 天才用警示色', () => {
+  expect(grantStateLabel({ state: 'ACTIVE', expires_in_days: 200 })).toEqual({ text: '生效中 · 还剩 200 天到期', tone: 'ok' })
+  expect(grantStateLabel({ state: 'ACTIVE', expires_in_days: 31 }).tone).toBe('ok')
+  expect(grantStateLabel({ state: 'ACTIVE', expires_in_days: 30 })).toEqual({ text: '生效中 · 还剩 30 天到期', tone: 'warn' })
+  expect(grantStateLabel({ state: 'PENDING', expires_in_days: null }).text).toBe('未开始')
 })
 
 it('defaultValidUntil 是一年减一天', () => {
