@@ -340,8 +340,11 @@
 ## 16. 留给建造者决定
 
 - 表和字段的具体命名、接口路径的具体写法。
+  **第 1 期已定**：表 `farm.insurers` / `insurer_members` / `insurer_grants` / `insurer_grant_stations` / `insurer_grant_units`（迁移 070，平台级、不属于某家养殖公司）；平台后台接口 `/api/iot/admin/v1/insurers…`，农事侧 `/api/iot/farm/v1/insurer/me`、`/insurer/units`、`/insurer/units/{unit_id}`；字段与错误码见计划 `INSURER_ACCESS_PHASE1_PLAN_20261129.md` 的“接口”一节。
 - 保险替身在 `repository.run` / `Tx` 里的具体参数形式。
+  **第 1 期已定**：`repository.run(…, insurer_view=InsurerView(insurer_id, unit_ids, permission_codes))`（`FarmService.run` 透传）；有值时事务只读，会话里写 `farm.insurer_id`，`Tx` 的成员关系是替身 `INSURER_VIEWER`、永远不是公司负责人，权限只有所授种类对应的权限码；同一事务再用 `farm.insurer_can_read_unit` 逐塘核一次。入口 `huahai_iot_farm.insurer_access.view` / `view_by_company`。
 - 保险身份的会话用现有 IDENTITY 会话加身份判断，还是新增一种会话类型。
+  **第 1 期已定**：沿用现有身份级会话（不带公司），每次请求用 `farm.current_insurer()` 现判（保险公司在用、人员在用、该人 `farm.business_users.status='ACTIVE'`）；不新增会话类型，授权收回 / 到期下一次请求即失效。保险人员申请公司上下文返回 403。
 - 服务号绑定和订阅不挂养殖公司的具体存法。
 - 小程序保险分包的底部导航用自定义组件还是页内切换。
 - 保险大屏复用哪些现有塘级组件（`ScreenTrend`、`ScreenPondDocuments`、`WaterAnalysisPanel`、`PondAlertCenter` 等）。

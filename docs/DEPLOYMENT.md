@@ -2325,3 +2325,88 @@ SELECT to_regprocedure('farm.pathogen_drug_detail_enabled()') IS NOT NULL
   down 开头有顺序检查：若 047 之外还有数据库函数引用平台开关，拒绝回退（先回退引入它们的迁移）。
 - 反过来先 down（新代码还在跑）：农事接口读开关出错，按**关闭**处理（照常 200，不带剂量，日志警告“详细用药开关读取失败，按关闭处理”），
   平台开关页读写报错；新代码进程一旦重启，启动检查失败、起不来。所以一定先回代码。
+
+## 16. 保险公司查看授权第 1 期（迁移 070–073，2026-11-29，未部署）
+
+平台后台“保险公司”页（只平台超级管理员）：建保险公司、加人、按公司授权（整个基地 / 指定的塘、九类数据、起止日期）、收回；
+农事侧给保险人员三个只读接口（身份级会话）。设计 `docs/plans/INSURER_ACCESS_DESIGN_20261128.md`，
+计划 `docs/plans/INSURER_ACCESS_PHASE1_PLAN_20261129.md`，验收 `docs/plans/INSURER_ACCESS_PHASE1_ACCEPTANCE_20261129.md`。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `070_insurers.sql` | 五张平台级表 `farm.insurers` / `insurer_members` / `insurer_grants` / `insurer_grant_stations` / `insurer_grant_units`；`admin_rpc.insurer_*` 平台管理函数（只授 `huahai_admin_login`）；内部函数 `farm.insurer_grant_unit_rows`、`farm.person_is_active_insurer` | `rollback/070_insurers_down.sql`（**删表，丢掉全部保险公司、人员和授权**；审计日志保留） |
+| `071_insurer_phone_exclusive.sql` | 养殖公司与保险公司手机号互斥：改写 5 个加人 / 认领函数，`farm.company_memberships` 加触发器 `guard_insurer_membership` | `rollback/071_insurer_phone_exclusive_down.sql` |
+| `072_insurer_read_access.sql` | `farm.current_insurer()`、`farm.insurer_visible_units()`、`farm.insurer_can_read_unit(uuid)`；`farm.can_read_unit` 末尾加保险查看一支（**会让历史投影契约失配**） | `rollback/072_insurer_read_access_down.sql` |
+| `073_history_contract_reapprove_insurer.sql` | 重新批准 `can_read_unit` 新指纹 `8bc099a9557a88b46fb7f6e8a30b999c`，契约哈希保持不变（已建历史不重建） | `rollback/073_history_contract_reapprove_insurer_down.sql` |
+
+全部可重复执行，不改已有数据（070 只建新表）。
+
+### 16.1 上线前闸门（必须先过）
+
+- **072、073 未在生产备份演练库上演练通过前，不得在生产执行。** 本机演练（2026-11-29，生产备份恢复出的演练库）结果见验收文档“演练库验证”：
+  执行 / 回退 / 重执行三轮，`farm._history_contract_ok()` 始终为 `t`、`farm._history_contract_hash()` 始终为
+  `39d7a31c6bba2000e9037ea7f9df433f3c304ebe4bb79dbb853c7a7f39bbf8b1`。上线当天备份若晚于演练所用备份且中间改过 `can_read_unit` 相关函数，要重新演练。
+- **先核对线上提交号并合并。** 演练时线上是 `a667005`（`farm-20261129-screen`，晚于本分支基线 `514fe78`）。打包前先 `git merge` 线上当前提交，
+  不能用本分支直接覆盖别的会话已经上线的版本。
+
+### 16.2 执行顺序：070 → 071 → 072 → 073 → 换代码
+
+**数据库先于代码。** 新代码的 `/api/iot/farm/v1/me` 每次都调 `farm.current_insurer()`（072）：072 没执行就换代码，**所有人的 `/me` 报 500**（小程序、电脑后台农事页都进不去）。
+旧代码不碰这些对象，所以 070–073 可以提前执行。
+
+```bash
+# 以 huahai_owner 执行；每步前后核对历史契约
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 期望 t | 39d7a31c…f8b1
+for f in 070_insurers 071_insurer_phone_exclusive 072_insurer_read_access 073_history_contract_reapprove_insurer; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+done
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT expected_fingerprint FROM farm.history_projection_contract WHERE signature='farm.can_read_unit(uuid)'"
+# 期望 8bc099a9557a88b46fb7f6e8a30b999c
+```
+
+- 072 与 073 之间契约短暂失配，历史索引进程会因 `CONTRACT_MISMATCH` 自停，073 执行后恢复（同 023 → 024）。两条要紧接着执行。
+- **073 之后立刻断言 `farm._history_contract_ok()` 为 `t`。** 不为 `t`（例如生产上 `can_read_unit` 的指纹与 073 写的 X 不同，073 会中止并报错）：
+  立即按 16.4 回退 073、072，不要换代码；拿演练库重算 X、更新 073 后重新演练。
+- 071 第一次执行会打印 `NOTICE: trigger "guard_insurer_membership" … does not exist, skipping`，正常。重复执行时 070 打印若干 `already exists, skipping`、073 打印 `073: history contract already intact, nothing to do`，也正常。
+
+执行后核对（以 huahai_owner）：
+
+```sql
+SELECT has_function_privilege('huahai_farm_runtime','farm.current_insurer()','EXECUTE'),          -- t
+       has_function_privilege('huahai_admin_login','admin_rpc.insurer_list()','EXECUTE'),          -- t
+       has_table_privilege('huahai_farm_runtime','farm.insurers','SELECT'),                       -- f
+       has_function_privilege('public','admin_rpc.insurer_list()','EXECUTE');                     -- f
+SELECT count(*) FROM pg_trigger WHERE tgname='guard_insurer_membership';                          -- 1
+```
+
+### 16.3 nginx 两处放行
+
+两份示例都已写好，同步到现网 map 后 `nginx -t && nginx -s reload`：
+
+1. **后台**（`$huahai_admin_route_allowed`，`deploy/nginx-admin-route-map.conf.example`，**边缘与 IoT 两台都要加**）：
+   `/api/iot/admin/v1/insurers…` 共 13 条（catalog、grant-options、列表 / 新建 / 修改、人员三条、授权四条、unit-matrix）。只加一层时页面会被另一层拦掉。
+2. **农事**（`deploy/farm/nginx-farm-route-map.conf.example`）：`GET /api/iot/farm/v1/insurer/me`、`/insurer/units`、`/insurer/units/{uuid}` 三条。
+
+### 16.4 换代码与上线后核对
+
+- API 与 admin-web 静态资源一起切（“保险公司”菜单在 admin-web 里）。
+- 平台超管：电脑后台侧栏有“保险公司”；公司管理员没有，直接调 `GET /api/iot/admin/v1/insurers` 返回 403 `ROLE_FORBIDDEN`。
+- 普通养殖账号 `GET /api/iot/farm/v1/me` 照常 200、`insurer` 为 `null`。
+
+### 16.5 回退：先回代码，再按 073 → 072 → 071 → 070 回库
+
+```bash
+# 先切回不含保险代码的 release，去掉两处 nginx 放行并 reload；再：
+for f in 073_history_contract_reapprove_insurer 072_insurer_read_access 071_insurer_phone_exclusive 070_insurers; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/${f}_down.sql || break
+done
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT expected_fingerprint FROM farm.history_projection_contract WHERE signature='farm.can_read_unit(uuid)'"
+# 期望回到 fdbf62fee8e95e2250e68515e2652b14
+```
+
+- 顺序不能乱：每个回退文件开头都有守卫，上层迁移还在时拒绝执行；073 回退后到 072 回退前契约会短暂失配，属预期。
+- 只想下线功能、保留数据：回代码 + 回 073、072 即可（保险人员从此读不到任何东西），070、071 可以留着。
+- **070 的回退会删掉全部保险公司、人员和授权**，非必要不执行。为保险人员建的 `farm.business_users` 行不删。
+- 反过来先回库（新代码还在跑）：072 一回退，新代码的 `/me` 全部 500。所以一定先回代码。
