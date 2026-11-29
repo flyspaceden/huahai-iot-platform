@@ -2386,7 +2386,7 @@ SELECT count(*) FROM pg_trigger WHERE tgname='guard_insurer_membership';        
 
 1. **后台**（`$huahai_admin_route_allowed`，`deploy/nginx-admin-route-map.conf.example`，**边缘与 IoT 两台都要加**）：
    `/api/iot/admin/v1/insurers…` 共 13 条（catalog、grant-options、列表 / 新建 / 修改、人员三条、授权四条、unit-matrix）。只加一层时页面会被另一层拦掉。
-2. **农事**（`deploy/farm/nginx-farm-route-map.conf.example`）：`GET /api/iot/farm/v1/insurer/me`、`/insurer/units`、`/insurer/units/{uuid}` 三条。
+2. **农事**（`deploy/farm/nginx-farm-route-map.conf.example`，**edge 与 relay 两层各加一次**，照其它农事路由的做法放进两层 `nginx-farm-route-map` 的**第一个** map `$huahai_farm_route_allowed`；不要放进 `$huahai_farm_admin_route_allowed`）：`GET /api/iot/farm/v1/insurer/me`、`/insurer/units`、`/insurer/units/{uuid}` 三条。少加一层或放错 map 都是 404；两层分别 `nginx -t` 后 reload，未登录探测这三条应得 401/403，不能是 404。
 
 ### 16.4 换代码与上线后核对
 
