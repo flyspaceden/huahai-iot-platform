@@ -23,6 +23,8 @@ QUERY = {
     "/insurer/alerts": "?state=open",
 }
 EMPTY_FOR_INSURER = {"/insurer/home", "/insurer/alerts"}
+# 只开档案时能读的（塘的档案、这口塘所在基地的塘轮廓）
+PROFILE_ONLY_OPEN = {"/insurer/units/{unit_id}", "/insurer/stations/{station_id}/geometries"}
 
 
 def insurer_routes(app):
@@ -37,7 +39,9 @@ def insurer_routes(app):
 
 
 def _call(client, method, template, ins, lease):  # noqa: F811
-    url = PREFIX + template.format(unit_id=ins.pond_a, alert_id=ALERT_ID, asset_id=lease["asset"])
+    url = PREFIX + template.format(
+        unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=lease["asset"]
+    )
     url += QUERY.get(template, "")
     headers = {"X-Farm-Media-Grant": lease["grant"]} if template.endswith("/download") else {}
     return client.request(method, url, headers=headers)
@@ -72,7 +76,7 @@ def _check(name, client, ins, lease, routes, *, member=True, profile_open=False)
             ok = got.status_code == 200 and (profile_open or _is_empty(template, data(got)))
             if profile_open and template == "/insurer/alerts":
                 ok = ok and data(got)["items"] == []
-        elif profile_open and template == "/insurer/units/{unit_id}":
+        elif profile_open and template in PROFILE_ONLY_OPEN:
             ok = got.status_code == 200
         else:
             ok = got.status_code == 404
