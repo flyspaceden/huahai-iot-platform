@@ -22,7 +22,7 @@ ORIGINAL_TRIGGER_MD5 = "0c73a59e978e799983d026a2fca1c53e"
 
 
 def _has_scoped_rows(c, exclude_org=None):
-    """是否存在非塘级资料（062 已装时才有 scope_level 列）。"""
+    """是否存在 062 回退会拒绝的资料（062 已装时才有这些列）。"""
     has_column = c.execute(
         "SELECT 1 FROM information_schema.columns WHERE table_schema='farm' AND table_name='lab_documents' "
         "AND column_name='scope_level'"
@@ -30,7 +30,8 @@ def _has_scoped_rows(c, exclude_org=None):
     if not has_column:
         return False
     return c.execute(
-        "SELECT 1 FROM farm.lab_documents WHERE scope_level<>'UNIT' AND organization_id IS DISTINCT FROM %s LIMIT 1",
+        "SELECT 1 FROM farm.lab_documents WHERE (scope_level<>'UNIT' OR category<>'LAB_REPORT' "
+        "OR valid_until IS NOT NULL) AND organization_id IS DISTINCT FROM %s LIMIT 1",
         (exclude_org,),
     ).fetchone() is not None
 
@@ -181,8 +182,16 @@ def test_062_non_lab_report_version_does_not_invalidate_reports(world):
         qualification = _doc(c, world, category="QUALIFICATION", scope_level="COMPANY", unit_ids=[])
         version(qualification, {"category": "QUALIFICATION", "samples": []})
         assert generation() == before
-        version(_doc(c, world), {"samples": [{"unit_id": str(world.unit)}]})  # 旧版本不带 category
+        report_doc = _doc(c, world)
+        version(report_doc, {"samples": [{"unit_id": str(world.unit)}]})  # 旧版本不带 category
         assert generation() == before + 1
+        # 检测报告改存为资质：v2 仍要让引用过它的报告失效
+        c.execute(
+            "INSERT INTO farm.lab_document_versions(organization_id,document_id,version,asset_id,payload,"
+            "created_by) VALUES(%s,%s,2,%s,%s,%s)",
+            (world.org, report_doc, world.asset, Jsonb({"category": "QUALIFICATION", "samples": []}), world.user),
+        )
+        assert generation() == before + 2
         c.rollback()
 
 
@@ -192,12 +201,13 @@ def test_062_down_restores_previous_shape(world):
         c.commit()
     with world.database() as c:
         c.autocommit = True
-        with pytest.raises(psycopg.errors.RaiseException, match="存在公司级或基地级资料"):
+        with pytest.raises(psycopg.errors.RaiseException, match="不能回退 062"):
             c.execute(DOWN.read_text(encoding="utf-8"))
         c.execute("ROLLBACK")
         if _has_scoped_rows(c, exclude_org=world.org):
             pytest.skip("库里有其他用例留下的公司级 / 基地级资料，不能演练回退")
-        c.execute("DELETE FROM farm.lab_documents WHERE organization_id=%s AND scope_level<>'UNIT'", (world.org,))
+        c.execute("DELETE FROM farm.lab_documents WHERE organization_id=%s AND (scope_level<>'UNIT' "
+                  "OR category<>'LAB_REPORT' OR valid_until IS NOT NULL)", (world.org,))
         c.execute(DOWN.read_text(encoding="utf-8"))
         cols = c.execute(
             "SELECT count(*) AS n FROM information_schema.columns WHERE table_schema='farm' "

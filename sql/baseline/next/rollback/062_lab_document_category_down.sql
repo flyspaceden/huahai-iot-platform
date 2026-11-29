@@ -1,7 +1,6 @@
 -- 回退 062_lab_document_category：恢复 farm.invalidate_quality_reports 原函数体（md5 0c73a59e978e799983d026a2fca1c53e），
 --   删除分类 / 归属约束、station_ids 索引和四列，恢复原 cardinality(unit_ids)>0 与 lab_document_subject_shape。
--- 前提：读取方（后端、网页、小程序）已先回退；库里不能有公司级或基地级资料（否则报错停止，不删任何数据）。
--- 分类与有效期随列删除（已有资料回到“全部是检测报告”的旧行为）。可重复执行。
+-- 前提：读取方（后端、网页、小程序）已先回退；库里只能有塘级检测报告且无有效期（否则报错停止，不删任何数据）。可重复执行。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
@@ -10,8 +9,9 @@ DO $guard$
 BEGIN
   IF EXISTS (SELECT 1 FROM information_schema.columns
              WHERE table_schema = 'farm' AND table_name = 'lab_documents' AND column_name = 'scope_level') THEN
-    IF EXISTS (SELECT 1 FROM farm.lab_documents WHERE scope_level <> 'UNIT') THEN
-      RAISE EXCEPTION '存在公司级或基地级资料，不能回退 062';
+    IF EXISTS (SELECT 1 FROM farm.lab_documents
+               WHERE scope_level <> 'UNIT' OR category <> 'LAB_REPORT' OR valid_until IS NOT NULL) THEN
+      RAISE EXCEPTION '存在公司级或基地级资料（或资质/其他资料、有效期），不能回退 062';
     END IF;
   END IF;
 END $guard$;

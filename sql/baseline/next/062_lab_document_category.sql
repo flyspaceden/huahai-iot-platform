@@ -9,8 +9,9 @@
 --   归属形状 lab_document_scope_shape 替代原 lab_documents_unit_ids_check（cardinality(unit_ids)>0）：
 --     UNIT 必须有塘、无基地；STATION 必须有基地、无塘；COMPANY 两者都空。
 --   lab_document_subject_shape 只约束塘级（原 v1/v2 规则）；非塘级 unit_id、batch_id 都必须为 NULL。
---   farm.invalidate_quality_reports：lab_document_versions 的新版本 payload.category 存在且不是 LAB_REPORT 时不触发
---     质量报告失效（缺省视为 LAB_REPORT）；其余逻辑逐字不变，属主 / SECURITY DEFINER / search_path / 授权保持。
+--   farm.invalidate_quality_reports：lab_document_versions 只有“新建就是资质/其他”的第一版（INSERT 且 version=1 且
+--     payload.category 存在且不是 LAB_REPORT，缺省视为 LAB_REPORT）不触发质量报告失效；之后任何版本照常失效
+--     （检测报告改成资质/其他时，引用过它的报告必须重算）。其余逻辑逐字不变，属主 / SECURITY DEFINER / search_path / 授权保持。
 --   不改 RLS、不改授权（新列在同表内，沿用表级授权）。
 -- 可重复执行。回退：sql/baseline/next/rollback/062_lab_document_category_down.sql
 BEGIN;
@@ -54,7 +55,7 @@ CREATE OR REPLACE FUNCTION farm.invalidate_quality_reports() RETURNS trigger
 DECLARE company uuid;u uuid;rec record;candidate record;target_report uuid;ids uuid[];first_at timestamptz;last_at timestamptz;zone text;
 BEGIN
  IF TG_TABLE_SCHEMA='farm' AND TG_TABLE_NAME='lab_document_versions' THEN
-  IF coalesce(NEW.payload->>'category','LAB_REPORT')<>'LAB_REPORT' THEN RETURN NEW; END IF;
+  IF TG_OP='INSERT' AND NEW.version=1 AND coalesce(NEW.payload->>'category','LAB_REPORT')<>'LAB_REPORT' THEN RETURN NEW; END IF;
  END IF;
  IF TG_TABLE_SCHEMA='iot' AND TG_TABLE_NAME='production_batches' THEN
   SELECT organization_id INTO company FROM iot.stations WHERE station_id=NEW.station_id;
