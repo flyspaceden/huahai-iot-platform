@@ -103,6 +103,41 @@ def test_widen_covers_same_company_units_with_category(ins, service):  # noqa: F
     assert seen["units"] == sorted([ins.pond_a, ins.pond_b])
 
 
+def test_widen_drops_stale_peers_but_needs_target(ins, service, monkeypatch):  # noqa: F811
+    from huahai_iot_farm import insurer_access
+    from huahai_iot_farm.repository import FarmError
+
+    grants = {
+        ins.pond_a: grant(ins, [ins.pond_a], ["PROFILE", "DOCUMENTS"]),
+        ins.pond_b: grant(ins, [ins.pond_b], ["PROFILE", "DOCUMENTS"]),
+    }
+    original = service.run
+
+    def revoking(unit):
+        calls = []
+
+        def run(actor, org, operation, **kw):
+            calls.append(org)
+            if len(calls) == 2:  # 第二次事务（替身读取）开始前收回
+                revoke(ins, grants[unit])
+            return original(actor, org, operation, **kw)
+
+        return run
+
+    def op(tx):
+        return sorted(tx.insurer_units)
+
+    # 同公司另一口塘刚被收回：去掉它继续
+    monkeypatch.setattr(service, "run", revoking(ins.pond_b))
+    assert insurer_access.view(service, _actor(ins), ins.pond_a, "DOCUMENTS", op, widen=True) == [ins.pond_a]
+    # 被看的这口塘刚被收回：404
+    grants[ins.pond_b] = grant(ins, [ins.pond_b], ["PROFILE", "DOCUMENTS"])
+    monkeypatch.setattr(service, "run", revoking(ins.pond_a))
+    with pytest.raises(FarmError) as caught:
+        insurer_access.view(service, _actor(ins), ins.pond_a, "DOCUMENTS", op, widen=True)
+    assert (caught.value.status, caught.value.code) == (404, "RESOURCE_NOT_FOUND")
+
+
 def test_page_sets_pagination(ins, service):  # noqa: F811
     from huahai_iot_farm import insurer_access
 

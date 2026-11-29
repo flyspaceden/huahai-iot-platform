@@ -112,6 +112,9 @@ def view(service, actor, unit_id: str, category: str, operation, *, also=(), wid
         ]
 
     def read(tx):
+        # widen 下范围里其他失效的单元已去掉；被看的这口塘必须仍可读
+        if wanted not in tx.insurer_units:
+            fail()
         _prepare(service, tx, found["units"], page)
         tx.insurer_unit = unit
         return formulas.filter_response(tx, operation(tx))
@@ -121,7 +124,12 @@ def view(service, actor, unit_id: str, category: str, operation, *, also=(), wid
         actor,
         unit["organization_id"],
         read,
-        InsurerView(str(me["insurer_id"]), tuple(units), _codes(category, [c for c in also if c in opened])),
+        InsurerView(
+            str(me["insurer_id"]),
+            tuple(units),
+            _codes(category, [c for c in also if c in opened]),
+            drop_stale=widen,
+        ),
     )
 
 
