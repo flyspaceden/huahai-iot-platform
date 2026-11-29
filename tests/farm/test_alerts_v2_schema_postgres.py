@@ -14,6 +14,8 @@ from huahai_iot_farm.local_fixture import LOCAL_PROFILES
 ROOT = Path(__file__).resolve().parents[2]
 UP = ROOT / "sql/baseline/next/005_farm_alerts_v2.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/005_farm_alerts_v2_down.sql"
+# 076 的 farm.insurer_alert_deliveries 外键引用 farm.alerts（005 的回退删表时会被挡住）：先回退 076
+DOWN_076 = ROOT / "sql/baseline/next/rollback/076_insurer_alert_push_down.sql"
 TABLES = ["alert_defaults", "alert_items", "alert_recipients", "alerts", "alert_logs",
           "alert_deliveries", "alert_channel_bindings", "alert_evaluation_state", "alert_test_sends",
           "alert_evaluator_heartbeat"]
@@ -204,6 +206,8 @@ def test_rollback_clean_and_reapplies():
     with psycopg.connect((ROOT / ".local/farm-dev/owner-dsn").read_text().strip()) as c:   # 整个过程在事务里，结束回滚，不影响共享库
         old = {t: c.execute(f"SELECT count(*) FROM farm.{t}").fetchone()[0] for t in
                ["pond_alert_settings", "pond_alert_events", "pond_alert_outbox", "pond_alert_states"]}
+        if c.execute("SELECT to_regprocedure('farm.insurer_alert_reserve(uuid,text,text,text)') IS NOT NULL").fetchone()[0]:
+            c.execute(strip(DOWN_076.read_text()))
         c.execute(strip(DOWN.read_text()))
         for t in TABLES:
             assert c.execute("SELECT to_regclass(%s)", (f"farm.{t}",)).fetchone()[0] is None, t
