@@ -71,7 +71,21 @@ claude/mini-insurer-push @ab6fae3 → c5444b9，无冲突。
 
 ## 4. 本机验收结果
 
-待验收子代理填写。
+验收子代理（只验不修），2026-11-29，平台 `b668948`、小程序 `9c882c7`、测试库 55853。后端用真实接口（FastAPI TestClient 起真实农事和后台应用，`huahai_farm_runtime` / `huahai_admin_login` 真连库）；保险大屏在本机 vite（API 模式）+ Claude 内置浏览器里走查；小程序在 node 里加载真实页面和真实 `services/*.js`，只换 `wx`，接口打本机农事服务。脚本和逐条证据（`evidence/*.json`）在会话临时目录，没进仓库；完整报告：`.superpowers/sdd/INSURER_ACCESS_PHASE2_4_SCHEDULE_20261129/acceptance-p2-4-report.md`。
+造数据的替代：微信换码（code→openid）用本机替身；预警用“插入预警行 + 写处理记录”造（与评价器写法相同）；增氧建议造数据时临时关了建议审核触发器。
+
+**结果：6 / 6 通过。**
+
+通知进程每轮经 `task_scopes.execute`（公司的独立任务身份、`current_scope`）调 `runtime_tasks.notify_once`；保险人员经真实绑定页流程（bind-token → `/oa/bind` → `/oa/callback`）绑服务号，小程序订阅一次；通道全部是假通道。
+
+| # | 条目 | 结果 | 要点 |
+|---|---|---|---|
+| 1 | 绑服务号 → 预警 → 一轮通知；升级、恢复各一条 | 通过 | 新预警：服务号“溶解氧预警”、小程序各 1 条；升级：服务号“溶解氧升级为严重” 1 条；恢复：服务号“溶解氧已恢复正常” 1 条（状态“已恢复”）。位置“公司·基地·塘名”，数值“3.2mg/L”不带阈值，正文无任何人名，点开 `pages/aiDetection/index?insurer=1&unit_id=…&alert_id=…`；小程序额度用完后记 `SKIPPED/NO_CREDIT` |
+| 2 | 养殖公司看不到保险人员 | 通过 | 小程序公司会话和扫码登录后台各看预警详情、预警设置、接收人、预警项目：发送记录和处理过程只有养殖公司接收人，搜保险人员编号、姓名、保险公司名、openid 0 命中；`alert_deliveries` / `alert_logs` / `alert_channel_bindings` / `pond_alert_subscriptions` 里保险人员 0 行 |
+| 3 | 关提醒 / 收回授权 / 停用 → 下一条不发 | 通过 | 三种情况各开一条新预警跑一轮都 0 条（不排队）；中间的对照（重新打开、重新授权）照常收到 |
+| 4 | 设备离线、严重预警催办不收；短信 0 次 | 通过 | 设备类预警、催办的那条预警保险发送记录 0 行；同轮养殖公司发了 2 条短信，给保险人员 0 次；保险人员只收到严重新预警的 OPEN |
+| 5 | 小程序从提醒进入；没登录时登录后回到那条预警 | 通过 | 已登录：`aiDetection?insurer=1…` → `redirectTo /insurer/alerts/detail/index?…`，详情读出；没登录：详情页 → `reLaunch /pages/login/index?insurer_next=…` → 微信登录后 `reLaunch` 回同一条预警，详情读出 |
+| 6 | 后台“预警提醒”一列与实际一致 | 通过 | 初始“开 · 未绑服务号”→ 绑定“开 · 已绑服务号”→ 关提醒“已关闭”→ 开提醒 → 解除服务号“开 · 未绑服务号”，每步后台 `alert_push` / `oa_bound` 与本人 `alert-channels` 一致；浏览器人员表显示与实际一致 |
 
 ## 5. 上线前闸门与遗留
 
