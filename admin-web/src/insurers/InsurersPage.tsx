@@ -21,8 +21,8 @@ function InsurerFormDrawer({ editing, keys, onClose, onSaved, onUncertain }: { e
   async function save() {
     const body = { name: name.trim(), note: note.trim() }
     if (!body.name || busy) return
-    const slot = editing ? 'update' : 'create'
-    const key = keys.keyFor(slot, editing ? { ...body, v: editing.version } : body)
+    const slot = editing ? `update:${editing.insurer_id}` : 'create'
+    const key = keys.keyFor(slot, editing ? { ...body, insurer_id: editing.insurer_id, v: editing.version } : body)
     setBusy(true); setError('')
     try {
       const saved = editing ? await insurersApi.update(editing.insurer_id, body, editing.version, key) : await insurersApi.create(body, key)
@@ -57,14 +57,16 @@ function SuspendInsurerDialog({ insurer, keys, onClose, onSaved, onUncertain }: 
   const [error, setError] = useState('')
   async function run() {
     if (busy) return
-    const key = keys.keyFor('suspend', { status: 'SUSPENDED', v: insurer.version })
+    // 键名和记录内容都带 insurer_id：不同保险公司版本号相同也不会共用一把键
+    const slot = `suspend:${insurer.insurer_id}`
+    const key = keys.keyFor(slot, { insurer_id: insurer.insurer_id, status: 'SUSPENDED', v: insurer.version })
     setBusy(true); setError('')
     try {
       const saved = await insurersApi.update(insurer.insurer_id, { status: 'SUSPENDED' }, insurer.version, key)
-      keys.settle('suspend')
+      keys.settle(slot)
       onSaved(saved)
     } catch (reason) {
-      if (!insurerErrorUncertain(reason)) keys.settle('suspend')
+      if (!insurerErrorUncertain(reason)) keys.settle(slot)
       else onUncertain()
       setError(insurerErrorText(reason))
     } finally {
@@ -129,14 +131,15 @@ export default function InsurersPage() {
   const replace = (saved: Insurer) => setInsurers(prior => (prior ?? []).map(item => item.insurer_id === saved.insurer_id ? saved : item))
   async function restore(insurer: Insurer) {
     if (restoring) return
-    const key = restoreKeys.current.keyFor('restore', { status: 'ACTIVE', v: insurer.version })
+    const slot = `restore:${insurer.insurer_id}`
+    const key = restoreKeys.current.keyFor(slot, { insurer_id: insurer.insurer_id, status: 'ACTIVE', v: insurer.version })
     setRestoring(true); setHeadError('')
     try {
       const saved = await insurersApi.update(insurer.insurer_id, { status: 'ACTIVE' }, insurer.version, key)
-      restoreKeys.current.settle('restore')
+      restoreKeys.current.settle(slot)
       replace(saved); refreshList()
     } catch (reason) {
-      if (!insurerErrorUncertain(reason)) restoreKeys.current.settle('restore')
+      if (!insurerErrorUncertain(reason)) restoreKeys.current.settle(slot)
       else refreshList()
       setHeadError(insurerErrorText(reason))
     } finally {

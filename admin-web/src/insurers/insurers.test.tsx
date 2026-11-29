@@ -280,3 +280,25 @@ it('保险公司停用时提示大屏幕账号都不能登录，在用的账号�
   expect(within(rowOf('前台屏')).getByText('已停用')).toBeVisible()
   expect(within(table).queryByText('正常')).not.toBeInTheDocument()
 })
+
+it('停用 A 结果不确定后，停用 B 用的是不同的幂等键', async () => {
+  read.mockImplementation(async (path: string) => {
+    if (path === '/insurers/catalog') return BUILTIN_CATALOG
+    if (path === '/insurers') return { items: [insurer, { ...insurer, insurer_id: 'i2', name: '保险公司乙' }] }
+    if (/^\/insurers\/i[12]\/(grants|members|display-accounts)$/.test(path)) return { items: [] }
+    if (/^\/insurers\/i[12]\/unit-matrix$/.test(path)) return { groups: [] }
+    throw new Error(`unexpected ${path}`)
+  })
+  mutate.mockRejectedValueOnce(new Error('NETWORK')).mockResolvedValue({ ...insurer, insurer_id: 'i2', name: '保险公司乙', status: 'SUSPENDED', version: 2 })
+  render(<InsurersPage />)
+  fireEvent.click(await screen.findByRole('button', { name: '停用保险公司甲' }))
+  await act(async () => { fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '确认停用' })) })
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '取消' }))
+  fireEvent.click(screen.getByRole('button', { name: /^保险公司乙/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '停用保险公司乙' }))
+  await act(async () => { fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '确认停用' })) })
+  expect(mutate).toHaveBeenCalledTimes(2)
+  const [[pathA, , , optsA], [pathB, , , optsB]] = mutate.mock.calls
+  expect([pathA, pathB]).toEqual(['/insurers/i1', '/insurers/i2'])
+  expect(optsB.idempotencyKey).not.toBe(optsA.idempotencyKey)
+})
