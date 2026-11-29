@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
 UP = ROOT / "sql/baseline/next/075_insurer_screen.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/075_insurer_screen_down.sql"
+DOWN_077 = ROOT / "sql/baseline/next/rollback/077_insurer_display_accounts_down.sql"
 ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 
@@ -39,10 +40,16 @@ def admin_login():
     return psycopg.connect(make_conninfo(**parsed))
 
 
+def resident_077(c):
+    return c.execute("SELECT to_regclass('iam.insurer_display_accounts') IS NOT NULL").fetchone()[0]
+
+
 @pytest.fixture(scope="module", autouse=True)
 def applied():
     with owner() as c:
-        c.execute(_strip(UP.read_text()))
+        # 077 已常驻时 075 一定已执行，且不能重跑（会覆盖 077 改写的函数，075 自己的守卫也会拒绝）
+        if not resident_077(c):
+            c.execute(_strip(UP.read_text()))
         # 线上结构测试库只有表结构：补只读系统角色（同 tests/admin/test_qr_login_postgres.py）
         c.execute("INSERT INTO iam.roles(role_code,name) VALUES('VIEWER','只读用户') "
                   "ON CONFLICT (role_code) DO NOTHING")
@@ -80,8 +87,12 @@ def ensure(phone):
 
 
 def screen_identity(admin_user):
+    """075 的返回形状；077 常驻时人的账号多一项 kind=PERSON（077 的用例另测），这里去掉再比。"""
     with admin_login() as c:
-        return c.execute("SELECT admin_rpc.insurer_screen_identity(%s)", (admin_user,)).fetchone()[0]
+        value = c.execute("SELECT admin_rpc.insurer_screen_identity(%s)", (admin_user,)).fetchone()[0]
+    if isinstance(value, dict) and value.get("kind") == "PERSON":
+        value.pop("kind")
+    return value
 
 
 def test_insurer_person_may_scan_and_confirm(ins):  # noqa: F811
@@ -189,6 +200,9 @@ def _owner_tx():
 def test_migration_075_round_trip(ins):  # noqa: F811
     account = ensure(phone_of(ins.person))
     with _owner_tx() as c:
+        # 库里已提交 077：先在本事务里回退它（075 回退在大屏幕账号表还在时拒绝）
+        if resident_077(c):
+            c.execute(_strip(DOWN_077.read_text()))
         c.execute(
             "INSERT INTO iam.admin_sessions(session_family_id,user_id,token_hash,csrf_hash,idle_expires_at,"
             "absolute_expires_at,auth_time) VALUES(gen_random_uuid(),%s,%s,repeat('b',64),"

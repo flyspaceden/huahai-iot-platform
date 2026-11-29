@@ -31,7 +31,9 @@ def migration_076():
         resident = c.execute(
             "SELECT to_regprocedure('farm.insurer_alert_enqueue(uuid,text)') IS NOT NULL"
         ).fetchone()[0]
-        c.execute(UP.read_text())
+        # 077 已常驻时不能再执行 076 正向脚本（会把 077 改写的 insurer_alert_finish 写回 076 版）
+        if not c.execute("SELECT to_regclass('iam.insurer_display_accounts') IS NOT NULL").fetchone()[0]:
+            c.execute(UP.read_text())
     try:
         yield
     finally:
