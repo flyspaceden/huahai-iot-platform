@@ -1,0 +1,182 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Button, Drawer, ErrorState, Loading, Select, Switch, TextField, cx } from '../design'
+import GrantScopePicker from './GrantScopePicker'
+import {
+  beijingToday, insurerErrorText, insurerErrorUncertain, insurersApi, newKey,
+  type Catalog, type Grant, type GrantBody, type GrantOptions, type GrantableCompany, type Insurer,
+} from './insurers.api'
+import { createCommandKeys, defaultValidUntil, grantBody, grantSummary } from './model'
+
+export interface GrantDrawerProps {
+  open: boolean
+  insurer: Pick<Insurer, 'insurer_id' | 'name'>
+  /** 修改时传原授权；新建时为 null。 */
+  grant: Grant | null
+  catalog: Catalog
+  onClose: () => void
+  onSaved: (grant: Grant) => void
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every(item => b.includes(item))
+
+function blankDraft(catalog: Catalog): GrantBody {
+  const today = beijingToday()
+  const basic = catalog.presets[0]?.categories ?? []
+  return {
+    organization_id: '', scope: { mode: 'UNITS', station_ids: [], unit_ids: [] },
+    categories: catalog.categories.map(item => item.code).filter(code => basic.includes(code) || catalog.categories.find(item => item.code === code)?.required),
+    valid_from: today, valid_until: defaultValidUntil(today), note: '',
+  }
+}
+
+/** 新建 / 修改授权：① 养殖公司 ② 看哪些塘 ③ 看哪些数据 ④ 有效期 ⑤ 备注；底部实时显示一句话总结。 */
+export default function GrantDrawer({ open, insurer, grant, catalog, onClose, onSaved }: GrantDrawerProps) {
+  const editing = grant != null
+  const [draft, setDraft] = useState<GrantBody>(() => (grant ? grantBody(grant) : blankDraft(catalog)))
+  const [companies, setCompanies] = useState<GrantableCompany[] | null>(grant ? [{ id: grant.organization.id, name: grant.organization.name }] : null)
+  const [companiesError, setCompaniesError] = useState('')
+  const [companiesTry, setCompaniesTry] = useState(0)
+  const [options, setOptions] = useState<GrantOptions | null>(null)
+  const [optionsError, setOptionsError] = useState('')
+  const [optionsTry, setOptionsTry] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const keys = useRef(createCommandKeys(newKey))
+
+  // 养殖公司：只列水产养殖、在用的；新建时默认选第一家
+  useEffect(() => {
+    if (!open || editing) return
+    let alive = true
+    setCompaniesError('')
+    insurersApi.grantableCompanies()
+      .then(list => {
+        if (!alive) return
+        setCompanies(list)
+        setDraft(prior => (prior.organization_id || !list.length ? prior : { ...prior, organization_id: list[0].id }))
+      })
+      .catch(reason => { if (alive) setCompaniesError(insurerErrorText(reason)) })
+    return () => { alive = false }
+  }, [open, editing, companiesTry])
+
+  // 选定公司后读它的基地和塘
+  const organizationId = draft.organization_id
+  useEffect(() => {
+    if (!open || !organizationId) return
+    let alive = true
+    setOptions(null); setOptionsError('')
+    insurersApi.grantOptions(organizationId)
+      .then(next => { if (alive) setOptions(next) })
+      .catch(reason => { if (alive) setOptionsError(insurerErrorText(reason)) })
+    return () => { alive = false }
+  }, [open, organizationId, optionsTry])
+
+  const codes = useMemo(() => catalog.categories.map(item => item.code), [catalog])
+  const required = useMemo(() => catalog.categories.filter(item => item.required).map(item => item.code), [catalog])
+  const setCategories = (next: readonly string[]) => setDraft(prior => ({ ...prior, categories: codes.filter(code => next.includes(code) || required.includes(code)) }))
+  const update = (patch: Partial<GrantBody>) => { setError(''); setDraft(prior => ({ ...prior, ...patch })) }
+
+  const picked = draft.scope.mode === 'STATIONS' ? draft.scope.station_ids.length : draft.scope.unit_ids.length
+  const datesValid = DATE.test(draft.valid_from) && DATE.test(draft.valid_until)
+  const orderError = datesValid && draft.valid_until < draft.valid_from ? '结束日期要晚于开始日期。' : ''
+  const canSave = Boolean(draft.organization_id && options && picked > 0 && datesValid && !orderError && !busy)
+  const summary = options && options.organization.id === draft.organization_id ? grantSummary(insurer.name, draft, options, catalog) : '请先勾选要给看的基地或塘。'
+
+  async function save() {
+    if (!canSave) return
+    // 只提交当前选法下勾的那一组
+    const body: GrantBody = {
+      ...draft, note: draft.note.trim(),
+      scope: { mode: draft.scope.mode, station_ids: draft.scope.mode === 'STATIONS' ? draft.scope.station_ids : [], unit_ids: draft.scope.mode === 'UNITS' ? draft.scope.unit_ids : [] },
+    }
+    const slot = grant ? `grant:${grant.grant_id}` : 'grant:new'
+    const key = keys.current.keyFor(slot, [body, grant?.version])
+    setBusy(true); setError('')
+    try {
+      const saved = grant ? await insurersApi.updateGrant(insurer.insurer_id, grant.grant_id, body, grant.version, key) : await insurersApi.createGrant(insurer.insurer_id, body, key)
+      keys.current.settle(slot)
+      onSaved(saved)
+    } catch (reason) {
+      if (!insurerErrorUncertain(reason)) keys.current.settle(slot)
+      setError(insurerErrorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const presetOn = (categories: readonly string[]) => sameSet(codes.filter(code => categories.includes(code) || required.includes(code)), draft.categories)
+  const footer = (
+    <>
+      <p className="ins-summary" role="status">{summary}</p>
+      {error && <p className="ins-error" role="alert">{error}</p>}
+      <Button onClick={onClose} disabled={busy}>取消</Button>
+      <Button variant="primary" onClick={() => void save()} disabled={!canSave} loading={busy}>保存授权</Button>
+    </>
+  )
+
+  return (
+    <Drawer open={open} onClose={onClose} title={`${editing ? '修改授权' : '新建授权'} · ${insurer.name}`} size="lg" footer={footer} closeDisabled={busy} closeOnScrim={false} panelClassName="ins-drawer">
+      <div className="ins-form">
+        <section className="ins-step" aria-label="养殖公司">
+          {companiesError
+            ? <ErrorState compact title="养殖公司没有读到" message={companiesError} onRetry={() => setCompaniesTry(value => value + 1)} />
+            : !companies
+              ? <Loading compact label="正在读取养殖公司…" />
+              : !companies.length
+                ? <p className="ins-muted">现在没有可以授权的水产养殖公司。</p>
+                : <Select label="① 养殖公司" layout="inline" value={draft.organization_id} disabled={editing || busy}
+                  hint={editing ? '修改授权时不能换公司；要换公司请收回后新建。' : '只列出在用的水产养殖公司。'}
+                  options={companies.map(company => ({ value: company.id, label: company.name }))}
+                  onChange={event => update({ organization_id: event.target.value, scope: { ...draft.scope, station_ids: [], unit_ids: [] } })} />}
+        </section>
+
+        <section className="ins-step" aria-labelledby="ins-step-scope">
+          <h3 className="ins-step__title" id="ins-step-scope">② 看哪些塘</h3>
+          {!draft.organization_id
+            ? <p className="ins-muted">先选养殖公司。</p>
+            : optionsError
+              ? <ErrorState compact title="基地和塘没有读到" message={optionsError} onRetry={() => setOptionsTry(value => value + 1)} />
+              : !options
+                ? <Loading compact label="正在读取基地和塘…" />
+                : <GrantScopePicker options={options} scope={draft.scope} onChange={scope => update({ scope })} />}
+        </section>
+
+        <section className="ins-step" aria-labelledby="ins-step-data">
+          <h3 className="ins-step__title" id="ins-step-data">③ 看哪些数据</h3>
+          <div className="ins-presets" role="group" aria-label="权限包">
+            {catalog.presets.map(preset => {
+              const on = presetOn(preset.categories)
+              return (
+                <button key={preset.code} type="button" className={cx('ins-preset', on && 'is-active')} aria-pressed={on} onClick={() => { setError(''); setCategories(preset.categories) }}>
+                  <span className="ins-preset__name">{preset.label}</span>
+                  <span className="ins-preset__use">{preset.use} · {preset.categories.length} 类</span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="ins-cats">
+            {catalog.categories.map(item => (
+              <Switch key={item.code} label={item.label} hint={item.hint} fieldClassName="ins-row"
+                checked={item.required || draft.categories.includes(item.code)} disabled={item.required}
+                onChange={on => { setError(''); setCategories(on ? [...draft.categories, item.code] : draft.categories.filter(code => code !== item.code)) }} />
+            ))}
+          </div>
+        </section>
+
+        <section className="ins-step" aria-labelledby="ins-step-dates">
+          <h3 className="ins-step__title" id="ins-step-dates">④ 有效期</h3>
+          <div className="ins-dates">
+            <TextField type="date" label="开始日期" value={draft.valid_from} onChange={event => update({ valid_from: event.target.value })} />
+            <TextField type="date" label="结束日期" value={draft.valid_until} error={orderError} onChange={event => update({ valid_until: event.target.value })} />
+            <Button size="sm" disabled={!DATE.test(draft.valid_from)} onClick={() => update({ valid_until: defaultValidUntil(draft.valid_from) })}>从开始日起一年</Button>
+          </div>
+          <p className="ins-muted">到期后第二天起自动看不到；结束日当天仍能看。</p>
+        </section>
+
+        <section className="ins-step" aria-label="备注">
+          <TextField label="⑤ 备注" layout="inline" value={draft.note} maxLength={200} placeholder="例如 保单号、险种（选填）" onChange={event => update({ note: event.target.value })} />
+        </section>
+      </div>
+    </Drawer>
+  )
+}
