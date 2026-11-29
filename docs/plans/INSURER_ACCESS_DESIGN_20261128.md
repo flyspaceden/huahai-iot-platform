@@ -349,5 +349,6 @@
 - 小程序保险分包的底部导航用自定义组件还是页内切换。
   **第 2 期已定**：分包 `insurer/` 内的自定义组件 `insurer/components/tabs`（首页 / 预警 / 我的三项），点别的项用 `wx.redirectTo`，页面栈不加深；不用全局 tabBar，不复用主包页面。
 - 保险大屏复用哪些现有塘级组件（`ScreenTrend`、`ScreenPondDocuments`、`WaterAnalysisPanel`、`PondAlertCenter` 等）。
+  **第 3 期已定：一个都不复用。** 保险大屏是 admin-web 的独立一页 `/screens/insurer`（`admin-web/src/insurerScreen/`：`InsurerScreen`、`InsurerScope`、`InsurerPondPanel`），数据全部来自 `/api/iot/farm/v1/insurer/…`。`CommandScreen`、`useScreenPond`、`ScreenTrend`、`ScreenPondDocuments`、`PondAlertCenter` 都绑着“已发布的基地大屏”和基地级配置（接口、布局、发布版本），保险大屏没有这一层（第 3 期计划 Architecture 一节）；`WaterAnalysisPanel` 要求的字段（`reason`、`method_version`、`fraction_text`、`fraction_hours`）第 2 期的 AI 接口不返回，过不了 `validWaterAnalysis`，所以 AI 部分在 `InsurerPondPanel` 里按“风险等级、结论、建议、各项、局限”简单排，底部固定“AI 输出仅作参考”。只沿用现有大屏的深色配色 CSS 变量，不引入新配色。
 - 首页一次取多口塘的主要读数时的取数方式和缓存。
   **第 2 期已定**：`GET /insurer/home` 按养殖公司各开一次“读数”替身事务（`view_by_company`），对这家公司开了“读数”的塘口一次调 `farm.overview_iot(units[], '{}', metrics[])`（Python 封装 `market_export.read_latest`）批量取溶解氧、水温、pH 的当前读数，读数只认合格的设备读数（与单塘读数接口同一份判断 `insurer_monitor.qualified_reading`）；不做缓存，每次请求现查。

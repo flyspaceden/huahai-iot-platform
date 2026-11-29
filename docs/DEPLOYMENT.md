@@ -2461,3 +2461,55 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_co
 - 074 回退只还原函数，第 1 期代码在回退后照常工作；只回 074 不回 070–073 也可以。
 - 回退前已经作废的会话、删掉的微信身份不恢复（这些人重新登录即可）。
 - 16.5 的整体回退顺序相应变为：074 → 073 → 072 → 071 → 070。
+
+### 16.7 第 3 期：迁移 075、保险大屏、保险人员扫码登录、平台预览（2026-11-29，未部署）
+
+保险人员用小程序扫码登录电脑，落在 admin-web 的 `/screens/insurer`（保险大屏），这种电脑账号只能调 `/api/iot/farm/v1/insurer/…`，
+其他后台和农事接口一律 403 `INSURER_SCREEN_ONLY`；平台超管在“保险公司”页点“预览大屏”，全部 `/insurer/…` 接口带 `as_insurer`
+按这家保险公司此刻的授权返回（别人带这个参数 404）。农事侧新增一条接口 `GET /insurer/stations/{station_id}/geometries`。
+计划 `docs/plans/INSURER_ACCESS_PHASE3_PLAN_20261129.md`，验收 `docs/plans/INSURER_ACCESS_PHASE3_ACCEPTANCE_20261129.md`。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `075_insurer_screen.sql` | 新表 `iam.insurer_screen_accounts`（保险专用电脑账号登记）；新函数 `iam.qr_login_scanner_allowed`、`admin_rpc.ensure_insurer_shadow_account`、`admin_rpc.insurer_screen_identity`（这两个只授 `huahai_admin_login`）、`farm.insurer_preview`（只授 `huahai_farm_runtime`）；改写 017 的 `farm.qr_login_scan` / `farm.qr_login_confirm` / `admin_rpc.qr_login_poll`（保险在用人员也能扫码，poll 的 CONFIRMED 另返回 `insurer`）、015 的 `admin_rpc.ensure_member_shadow_account`（末尾清掉已转回养殖公司成员的人的保险电脑账号登记）、074 的 `farm.insurer_can_read_unit`（平台预览一支再要求 `farm.admin_id` 不为空） | `rollback/075_insurer_screen_down.sql`（还原 017、015、074 的原文，删新函数和新表；**会停用全部保险电脑账号**，见下） |
+
+可重复执行。**不改 `farm.can_read_unit`、不碰历史投影契约**（改写的函数都不在契约清单里）。
+
+**上线前闸门（要用户授权）**：075 在生产备份演练库（55859）上执行、回退、再执行各一遍，前后都核对 `farm._history_contract_ok()` 为 `t`、哈希不变；
+并在演练库上实测一次“现有养殖公司成员扫码登录”仍然成功（075 改了扫码的三个函数）。
+
+**执行顺序：070 → … → 074 → 075 → 换代码（API 与 admin-web）→ 小程序上传。** 075 必须在 074 之后、换代码之前。
+
+```bash
+# 以 huahai_owner；在 16.6 的 074 之后执行
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/075_insurer_screen.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','admin_rpc.insurer_screen_identity(uuid)','EXECUTE'), has_function_privilege('huahai_farm_runtime','farm.insurer_preview(uuid)','EXECUTE'), has_function_privilege('public','farm.insurer_preview(uuid)','EXECUTE')"
+# 期望 t | t | f
+```
+
+- **新代码的后台启动时检查 `admin_rpc.insurer_screen_identity` 是否存在，075 没执行后台起不来**（`INSURER_SCREEN_MIGRATION_REQUIRED`）。所以 075 一定在换代码之前。
+- **nginx（农事，edge 与 relay 两层都要加，少一层就 404）**：`deploy/farm/nginx-farm-route-map.conf.example` 第 33 行
+  `GET /api/iot/farm/v1/insurer/stations/{uuid}/geometries`，放进第一个 map `$huahai_farm_route_allowed`（连同 16.3、16.6 共 18 条 `/insurer/`）。
+  `as_insurer` 是查询参数，map 按 `$uri` 判断，不用另加规则。后台 nginx 本期不新增接口（扫码登录接口沿用已有的）；`/screens/insurer` 是 admin-web 的前端路径。
+- **小程序在后端上线之后再上传**（本期小程序：保险“我的”页加“扫码登录大屏”，扫码确认页认保险人员、确认或取消后回保险“我的”页）。旧版小程序的保险分包没有扫码入口，后端先上不影响它。上传、设体验版、提审、发布都要用户单独授权。
+
+上线后核对：
+- 保险人员用小程序扫电脑上的二维码 → 浏览器进 `/screens/insurer`，顶栏是保险公司名称；地址栏改成 `/organizations` 等仍回到保险大屏，直接请求后台其他接口 403 `INSURER_SCREEN_ONLY`。
+- 养殖公司的人扫码登录照旧进原来的后台或大屏。
+- 平台超管在“保险公司”页点“预览大屏”，新标签页看到的范围与这家保险公司的人一致，有“预览”提示；非平台超管带 `as_insurer` 请求任何 `/insurer/…` 接口 404。
+
+**回退：075 必须连代码一起回退——先切回不含第 3 期代码的 release（并去掉本节的 nginx 放行、reload），再回 075；之后才能按 16.6 回 074。**
+反过来（新代码还在跑就回 075）：每个已登录的后台请求都要调 `admin_rpc.insurer_screen_identity`，回退后全部报错；后台重启时启动检查也不过。
+
+```bash
+# 先切回不含第 3 期代码的 release；再：
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/075_insurer_screen_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT to_regclass('iam.insurer_screen_accounts'), to_regprocedure('farm.insurer_preview(uuid)')"   # 两个都空
+```
+
+- **075 回退会停用全部保险电脑账号**：删表之前把登记过的每个电脑账号改成 `DISABLED`，并作废它们的全部电脑会话（否则回退后它们会变成带 VIEWER 角色、能用短信登录后台的普通“无公司范围账号”）。账号行、角色、手机号身份保留不删。重新执行 075 后这些账号仍是停用的：075 只接受可用的已关联账号，对应保险人员扫码登录会被拒绝，要平台手工处理。
+- 回退后扫码又只认养殖公司在用成员；保险人员扫码会得到“请先在小程序里加入公司”。
+- 16.5 的整体回退顺序相应变为：075 → 074 → 073 → 072 → 071 → 070。
