@@ -189,3 +189,19 @@ it('NORMAL 设备不是警示色，DELAYED 是警示色', async () => {
   expect(normal).not.toHaveClass('st-warn')
   expect(screen.getByText('数据延迟')).toHaveClass('st-warn')
 })
+
+it('曲线点的值是字符串（后端真实取值）时也能画出来，空值和非数字的点丢掉', async () => {
+  serve({
+    ...pondAnswers(home([unit('u1', ['PROFILE', 'READINGS'])])),
+    '/insurer/units/u1/readings/series': { range: '24h', points: [
+      { t: '2026-11-29T00:00:00Z', v: null }, { t: '2026-11-29T00:30:00Z', v: 'abc' },
+      { t: '2026-11-29T01:00:00Z', v: '6' }, { t: '2026-11-29T02:00:00Z', v: '6.5' },
+    ] },
+  })
+  window.history.replaceState(null, '', '/screens/insurer')
+  render(<InsurerScreen user={insurerUser({ insurer_id: 'i1', name: '保险公司甲' })} onLogout={async () => {}} />)
+  const chart = await screen.findByRole('img', { name: /溶解氧/ })
+  expect(chart.querySelector('polyline')!.getAttribute('points')!.split(' ')).toHaveLength(2)
+  expect(screen.getByText(/最低 6 · 最高 6.5/)).toBeInTheDocument()
+  expect(screen.queryByText('这段时间没有数据。')).toBeNull()
+})
