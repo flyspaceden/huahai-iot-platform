@@ -6,8 +6,9 @@ import hashlib
 import io
 from uuid import uuid4
 
+import psycopg
 from insurer_scene import grant, ins, revoke, scene, second_insurer_client  # noqa: F401
-from people_scene import command, data, error
+from people_scene import OWNER_DSN, command, data, error
 
 BASIC = ["PROFILE", "READINGS", "DEVICES", "WEATHER"]
 INS = "/api/iot/farm/v1/insurer"
@@ -57,6 +58,35 @@ def _lab(ins, title, units, color):  # noqa: F811
         status="ACTIVE", samples=samples, reason="保险查看用例",
     )), 201)
     return created["document_id"], asset
+
+
+def _report(ins, tmp_path, title, units, day):  # noqa: F811
+    """不走生成任务，用属主连接直接插一份已生成的报告（报告行 + 第 1 版 + 已核验的 PDF 文件）。"""
+    raw = b"%PDF-1.4\n% " + title.encode() + b"\n%%EOF\n"
+    sha = hashlib.sha256(raw).hexdigest()
+    report, asset = str(uuid4()), str(uuid4())
+    with psycopg.connect(OWNER_DSN.read_text().strip()) as c:
+        c.execute(
+            "INSERT INTO farm.media_assets(asset_id,organization_id,uploaded_by,client_asset_id,"
+            "object_key,sha256,content_type,byte_size,upload_state,upload_purpose) "
+            "VALUES(%s,%s,%s,%s,%s,%s,'application/pdf',%s,'VERIFIED','QUALITY_REPORT')",
+            (asset, ins.org, ins.person, str(uuid4()), asset, sha, len(raw)),
+        )
+        c.execute(
+            "INSERT INTO farm.quality_reports(organization_id,report_id,report_type,unit_id,unit_ids,title,"
+            "date_from,date_to,time_from,time_to,time_zone,latest_version,pending_update,created_by) "
+            "VALUES(%s,%s,'POND_PERIOD',%s,%s::uuid[],%s,'2026-11-01',%s::date,"
+            "'2026-11-01T00:00+08:00',%s::date+interval '1 day','Asia/Shanghai',1,false,%s)",
+            (ins.org, report, units[0], units, title, day, day, ins.person),
+        )
+        c.execute(
+            "INSERT INTO farm.quality_report_versions(organization_id,report_id,version,input_generation,"
+            "content_sha256,sources_sha256,pdf_sha256,asset_id,snapshot_key,snapshot_sha256,unit_ids,"
+            "data_cutoff_at,payload) VALUES(%s,%s,1,1,%s,%s,%s,%s,%s,%s,%s::uuid[],now(),'{}'::jsonb)",
+            (ins.org, report, sha, sha, sha, asset, "snapshot-" + report, sha, units),
+        )
+    (tmp_path / asset).write_bytes(raw)
+    return report, asset, raw
 
 
 def _access(client, unit_id, asset_id):
@@ -139,3 +169,24 @@ def test_photos_and_documents_are_gated(ins):  # noqa: F811
     assert error(ins.client.get(f"{INS}/units/{ins.pond_a}/documents"), 404) == "RESOURCE_NOT_FOUND"
     assert error(_access(ins.client, ins.pond_a, asset), 404) == "RESOURCE_NOT_FOUND"
     assert error(ins.farm.get(f"{INS}/media/{asset}/download"), 404) == "RESOURCE_NOT_FOUND"
+
+
+def test_report_needs_every_unit_granted(ins, tmp_path):  # noqa: F811
+    mine, mine_asset, raw = _report(ins, tmp_path, "本塘报告", [ins.pond_a], "2026-11-20")
+    both, both_asset, _ = _report(ins, tmp_path, "两塘报告", [ins.pond_a, ins.pond_b], "2026-11-21")
+    grant(ins, [ins.pond_a], BASIC + ["DOCUMENTS"])
+    grant(ins, [ins.pond_b], BASIC)
+
+    body = data(ins.client.get(f"{INS}/units/{ins.pond_a}/documents"))
+    assert [r["report_id"] for r in body["reports"]] == [mine]
+    assert set(body["reports"][0]) == {
+        "report_id", "title", "report_type", "date_from", "date_to", "updated_at", "asset_id"}
+    assert body["reports"][0]["asset_id"] == mine_asset
+    got = _download(ins.client, data(_access(ins.client, ins.pond_a, mine_asset)))
+    assert got.status_code == 200 and got.content == raw
+    assert got.headers["content-type"] == "application/pdf"
+    assert error(_access(ins.client, ins.pond_a, both_asset), 404) == "RESOURCE_NOT_FOUND"
+
+    grant(ins, [ins.pond_b], BASIC + ["DOCUMENTS"])  # 另一塘也开了之后才出现，证明上面不是因为插入有误
+    body = data(ins.client.get(f"{INS}/units/{ins.pond_a}/documents"))
+    assert sorted(r["report_id"] for r in body["reports"]) == sorted([mine, both])
