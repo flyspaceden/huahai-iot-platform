@@ -3,7 +3,7 @@
 GET /insurer/home：此刻能看的单元按公司、基地分组（沿用 insurer_visible_units 的顺序），每口塘给
 - status：开了“预警”且有未结束的水质预警 → ALERTING；否则开了“设备状态”且离线 → OFFLINE；否则 null；
 - offline：开了“设备状态”的塘口按离线口径给真假（最新一条读数超过 device_board.OFFLINE_AFTER；
-  一条合格读数都没有的塘给 false，不算离线；读数口径见 _number），其余 null；
+  一条合格读数都没有的塘给 false，不算离线；读数口径见 insurer_monitor.qualified_reading），其余 null；
   同时预警和离线时 status 是 ALERTING、offline 仍为真；
 - readings：开了“读数”的塘口给溶解氧、水温、pH 三项最新读数（没有的那项不出现），其余 null。
 只对塘口查读数、设备、预警。不是保险人员 404；是保险人员但没有生效授权 → 空分组、全 0。"""
@@ -11,11 +11,11 @@ GET /insurer/home：此刻能看的单元按公司、基地分组（沿用 insur
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
 
 from fastapi import Request
 
 from . import alert_settings, device_board, market_export
+from .insurer_monitor import qualified_reading
 
 MAIN_METRICS = (41206, 41201, 41202)  # 溶解氧、水温、pH，按这个顺序
 UNIT_FIELDS = ("unit_id", "name", "code", "unit_type", "categories", "valid_until")
@@ -32,31 +32,15 @@ def _ponds(units):
     return [str(u["unit_id"]) for u in units if u.get("unit_type") == "POND"]
 
 
-def _number(row):
-    """读数行 → 数值；只收来源为空或 DEVICE、质量为空或 GOOD、值能转成有限数字、有采样时间的
-    （与单塘读数接口 insurer_monitor._number 同口径，兼顾 original 里的嵌套字段），否则 None。"""
-    original = row.get("original") if isinstance(row.get("original"), dict) else {}
-    source = original.get("source_type", row.get("source_type"))
-    quality = original.get("quality", row.get("quality"))
-    if source not in (None, "DEVICE") or quality not in (None, "GOOD"):
-        return None
-    value = original.get("value_text", row.get("value_text", row.get("value")))
-    try:
-        number = Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        return None
-    if not row.get("observed_at") or not number.is_finite():
-        return None
-    return number
-
-
 def _latest_by_unit(rows):
-    """{unit_id: {metric_code: 最新那条合格读数}}；不合格的（见 _number）一律不算，首页读数和离线判断共用。"""
+    """{unit_id: {metric_code: 最新那条合格读数}}；首页读数和离线判断共用。
+    不合格的（见 insurer_monitor.qualified_reading）一律不算。"""
     latest: dict[str, dict[int, dict]] = {}
     for row in rows:
-        number = _number(row)
-        if number is None:
+        parsed = qualified_reading(row)
+        if parsed is None:
             continue
+        number = parsed[0]
         at = _when(row.get("observed_at"))
         per_unit = latest.setdefault(str(row.get("unit_id")), {})
         code = int(row["metric_code"])

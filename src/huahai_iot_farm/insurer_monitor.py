@@ -26,8 +26,10 @@ UNAVAILABLE = {"available": False, "items": []}
 log = logging.getLogger(__name__)
 
 
-def _number(reading):
-    """读数行 → (数值, 观测时间)；只收设备来源、质量合格、能转成数的（与 alert_cases._series 同口径），否则 None。"""
+def qualified_reading(reading):
+    """读数行 → (数值, 观测时间)；只收来源为空或 DEVICE、质量为空或 GOOD、值能转成有限数字、有采样时间的
+    （与 alert_cases._series 同口径，兼顾 original 里的嵌套字段），否则 None。
+    单塘读数、曲线和保险首页（insurer_home）共用这一份判断。"""
     original = reading.get("original") if isinstance(reading.get("original"), dict) else {}
     source = original.get("source_type", reading.get("source_type"))
     quality = original.get("quality", reading.get("quality"))
@@ -52,7 +54,7 @@ def reading_rows(tx, unit_id) -> list[dict]:
     metrics = alert_settings._metric_lookup()
     items = []
     for reading in rows if isinstance(rows, list) else []:
-        parsed = _number(reading)
+        parsed = qualified_reading(reading)
         if parsed is None or not reading.get("gateway_id") or reading.get("channel_id") is None:
             continue
         number, observed_at = parsed
@@ -197,7 +199,7 @@ def _series(tx, unit_id, channel_key, range_id):
     for item in rows if isinstance(rows, list) else []:
         if item.get("metric_code") != reading["metric_code"]:
             continue
-        parsed = _number(item)
+        parsed = qualified_reading(item)
         if parsed is not None:
             points.append({"t": parsed[1], "v": alert_settings._num(parsed[0])})
     return {"range": range_id, "points": sorted(points, key=lambda p: p["t"])}
