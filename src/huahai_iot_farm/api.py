@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field
 
 from . import (
+    insurer_access,
     oa_binding,
     drug_detail_switch,
     alert_cases,
@@ -450,6 +451,10 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             if row:
                 row["phone_masked"] = phone_binding.mask(row.pop("phone"))  # 小程序“我的账号”显示
                 row["login_alert_count"] = login_records.alert_count(tx)  # 没看过的新电脑登录（迁移 020）
+                insurer = insurer_access.identity(tx)  # 保险公司的人：小程序据此进保险查看界面
+                row["insurer"] = (
+                    {"insurer_id": insurer["insurer_id"], "name": insurer["name"]} if insurer else None
+                )
             return row
 
         return run(request, None, get)
@@ -562,6 +567,72 @@ FROM farm.company_memberships m JOIN iot.organizations o USING(organization_id) 
             return get(tx)
 
         return result(request, service.run(actor, None, operation))
+
+    # 保险公司查看（第 1 期只证明通道）：保险公司的人只有身份级会话，一律不走 run(request, org, …)
+    @router.get("/insurer/me")
+    def insurer_me(request: Request):
+        def get(tx):
+            insurer = insurer_access.identity(tx)
+            if not insurer:
+                fail()
+            user = tx.one("SELECT display_name FROM farm.business_users WHERE user_id=%s", (tx.actor,))
+            return {
+                "insurer": {"insurer_id": insurer["insurer_id"], "name": insurer["name"]},
+                "display_name": user["display_name"] if user else None,
+                "alert_push": insurer.get("alert_push"),
+            }
+
+        return run(request, None, get)
+
+    @router.get("/insurer/units")
+    def insurer_units(request: Request):
+        def get(tx):
+            # insurer_visible_units 已按公司、基地、塘名排好；valid_until 已是北京时间结束日
+            groups, index = [], {}
+            for unit in insurer_access.visible_units(tx):
+                key = (str(unit["organization_id"]), str(unit["station_id"]))
+                if key not in index:
+                    index[key] = {
+                        "organization": {"id": unit["organization_id"], "name": unit["organization_name"]},
+                        "station": {"station_id": unit["station_id"], "name": unit["station_name"]},
+                        "units": [],
+                    }
+                    groups.append(index[key])
+                index[key]["units"].append(
+                    {
+                        name: unit[name]
+                        for name in ("unit_id", "name", "code", "unit_type", "categories", "valid_until")
+                    }
+                )
+            return {"groups": groups}
+
+        return run(request, None, get)
+
+    @router.get("/insurer/units/{unit_id}")
+    def insurer_unit(request: Request, unit_id: UUID):
+        actor = service.context(request)
+        expected_actor = request.headers.get("x-farm-expected-actor")
+        if expected_actor is not None and expected_actor != str(actor["user_id"]):
+            fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
+
+        def get(tx):
+            # 经替身、范围和行级策略真实读一次单元
+            row = tx.resource("unit", unit_id)
+            seen = tx.insurer_unit
+            return {
+                "unit_id": row["unit_id"],
+                "name": row["name"],
+                "code": row["code"],
+                "unit_type": row["unit_type"],
+                "area_value": row["area_value"],
+                "area_unit": row["area_unit"],
+                "station": {"station_id": seen["station_id"], "name": seen["station_name"]},
+                "organization": {"id": seen["organization_id"], "name": seen["organization_name"]},
+                "categories": seen["categories"],
+                "valid_until": seen["valid_until"],
+            }
+
+        return result(request, insurer_access.view(service, actor, str(unit_id), "PROFILE", get))
 
     @router.get("/companies/{organization_id}/join-stations")
     def join_stations(request: Request, organization_id: UUID):
