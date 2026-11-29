@@ -219,3 +219,42 @@ def test_screen_limit_accepts_50_rejects_51(http_scene, monkeypatch):  # noqa: F
     assert client.get(path, params={"limit": 50}).status_code == 200
     assert client.get(path, params={"limit": 51}).status_code == 422
     assert seen == [50]
+
+
+def test_office_screen_account_reads_company_and_own_station_documents_only(scene):
+    """办公室大屏幕账号（没有业务身份，farm.admin_id 指向它，范围只含 S1）：
+    P1 能列出并下载公司级、S1 基地级资料；S2 基地级拒绝。"""
+    s = scene
+    admin = uuid4()
+    with psycopg.connect(OWNER_DSN.read_text().strip()) as c:
+        c.execute(
+            "INSERT INTO iam.admin_users(user_id,login_name,display_name,password_hash,status) "
+            "VALUES(%s,%s,'资料大屏','$argon2id$test-only','ACTIVE')",
+            (admin, "screen-docs-" + admin.hex[:12]),
+        )
+        c.execute(
+            "INSERT INTO iam.screen_accounts(organization_id,admin_user_id,name,scope_mode,created_by) "
+            "VALUES(%s,%s,'资料大屏','STATIONS',%s)",
+            (s.org, admin, s.owner),
+        )
+        c.execute("INSERT INTO iam.user_station_scopes(user_id,station_id) VALUES(%s,%s)", (admin, s.s1))
+        c.commit()
+
+    screen = SimpleNamespace(
+        repository=SimpleNamespace(linked_actor=lambda _admin: None, run=s.repo.run),
+        private_storage_root=s.storage,
+    )
+    user = SimpleNamespace(user_id=str(admin))
+    value = docs.list_documents(screen, user, s.station_view(s.s1), uuid4(), s.p1, page_key="screen-docs", limit=50)
+    assert {UUID(str(r["document_id"])) for r in value["items"]} == {s.company, s.station1, s.pond1}
+
+    def original(document):
+        return docs.original_metadata(screen, user, s.station_view(s.s1), uuid4(), s.p1, document, 1)
+
+    for document in (s.company, s.station1):
+        metadata = original(document)
+        assert metadata["document_id"] == str(document)
+        assert docs.original_bytes(screen, metadata).startswith("原件-".encode())
+    with pytest.raises(FarmError) as denied:
+        original(s.station2)
+    assert denied.value.status in {403, 404}
