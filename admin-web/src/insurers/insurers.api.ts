@@ -40,6 +40,10 @@ export interface Member {
   phone: string
   status: 'ACTIVE' | 'SUSPENDED'
   wechat_bound: boolean
+  /** 本人在小程序里设的预警提醒开关；后台只显示，不能替人开关。 */
+  alert_push: boolean
+  /** 是否已绑定服务号（能收服务号提醒）。 */
+  oa_bound: boolean
 }
 export interface GrantUnit { unit_id: string; name: string; unit_type: string; station_id: string; station_name: string }
 export interface Grant {
@@ -194,10 +198,10 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
   ]
   const members: Record<string, Member[]> = {
     'demo-a': [
-      { insurer_member_id: 'm1', user_id: 'du1', display_name: '陈经理', phone: '13800135501', status: 'ACTIVE', wechat_bound: true },
-      { insurer_member_id: 'm2', user_id: 'du2', display_name: '林查勘', phone: '13900207742', status: 'ACTIVE', wechat_bound: false },
+      { insurer_member_id: 'm1', user_id: 'du1', display_name: '陈经理', phone: '13800135501', status: 'ACTIVE', wechat_bound: true, alert_push: true, oa_bound: true },
+      { insurer_member_id: 'm2', user_id: 'du2', display_name: '林查勘', phone: '13900207742', status: 'ACTIVE', wechat_bound: false, alert_push: true, oa_bound: false },
     ],
-    'demo-b': [{ insurer_member_id: 'm3', user_id: 'du3', display_name: '周主任', phone: '13700319028', status: 'ACTIVE', wechat_bound: true }],
+    'demo-b': [{ insurer_member_id: 'm3', user_id: 'du3', display_name: '周主任', phone: '13700319028', status: 'ACTIVE', wechat_bound: true, alert_push: false, oa_bound: true }],
   }
   const ALL = BUILTIN_CATALOG.presets[3].categories
   const grants: DemoGrant[] = [
@@ -293,7 +297,7 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       const existing = members[m[1]].find(item => item.phone === phone)
       if (existing?.status === 'ACTIVE') throw fail('PHONE_ACTIVE_HERE', 409)
       if (existing) { existing.status = 'ACTIVE'; existing.display_name = name; return { ...existing } }
-      const row: Member = { insurer_member_id: `dm-${serial++}`, user_id: `du-${serial++}`, display_name: name, phone, status: 'ACTIVE', wechat_bound: false }
+      const row: Member = { insurer_member_id: `dm-${serial++}`, user_id: `du-${serial++}`, display_name: name, phone, status: 'ACTIVE', wechat_bound: false, alert_push: true, oa_bound: false }
       members[m[1]].push(row)
       return { ...row }
     }

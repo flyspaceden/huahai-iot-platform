@@ -109,6 +109,10 @@ export default function InsurerPeople({ insurer, onChanged }: { insurer: Insurer
       render: member => member.status === 'SUSPENDED' ? <Pill tone="neutral">已停用</Pill> : member.wechat_bound ? <Pill tone="ok">已登录</Pill> : <Pill tone="neutral">还没登录过</Pill>,
     },
     {
+      key: 'alert_push', title: '预警提醒', minWidth: 140,
+      render: member => !member.alert_push ? <Pill tone="neutral">已关闭</Pill> : member.oa_bound ? <Pill tone="ok">开 · 已绑服务号</Pill> : <Pill tone="neutral">开 · 未绑服务号</Pill>,
+    },
+    {
       key: 'actions', title: '操作', width: 320,
       render: member => {
         const busy = rowBusy === member.insurer_member_id
