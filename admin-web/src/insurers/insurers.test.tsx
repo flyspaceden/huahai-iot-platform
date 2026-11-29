@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AdminRequestError } from '../api/http'
 import InsurersPage from './InsurersPage'
-import { BUILTIN_CATALOG, type Grant, type GrantOptions, type Insurer } from './insurers.api'
+import { BUILTIN_CATALOG, type Grant, type GrantOptions, type Insurer, type Member } from './insurers.api'
 import { defaultValidUntil, presetLabel } from './model'
 
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
@@ -26,12 +26,12 @@ const grant: Grant = {
   state: 'ACTIVE', expires_in_days: 352, note: '对虾养殖险', version: 3,
 }
 
-function serve(grants: Grant[] = []) {
+function serve(grants: Grant[] = [], members: Member[] = []) {
   read.mockImplementation(async (path: string) => {
     if (path === '/insurers/catalog') return BUILTIN_CATALOG
     if (path === '/insurers') return { items: [insurer] }
     if (path === '/insurers/i1/grants') return { items: grants }
-    if (path === '/insurers/i1/members') return { items: [] }
+    if (path === '/insurers/i1/members') return { items: members }
     if (path === '/insurers/i1/unit-matrix') return { groups: [] }
     if (path.startsWith('/organizations')) return [
       { organization_id: 'o1', name: '华海公司', status: 'ACTIVE', business_type: 'AQUACULTURE' },
@@ -115,6 +115,20 @@ it('添加人员失败时显示对应中文', async () => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '添加' })) })
   expect(mutate).toHaveBeenCalledWith('/insurers/i1/members', 'POST', { display_name: '王经理', phone: '13800000001' }, { idempotencyKey: expect.any(String) })
   expect(await screen.findByRole('alert')).toHaveTextContent('这个手机号已经是养殖公司的人，不能再加为保险公司的人')
+})
+
+it('解除微信绑定要第二次确认', async () => {
+  const member: Member = { insurer_member_id: 'm1', user_id: 'u1', display_name: '陈经理', phone: '13800135501', status: 'ACTIVE', wechat_bound: true }
+  serve([], [member])
+  mutate.mockResolvedValue({ ...member, wechat_bound: false })
+  render(<InsurersPage />)
+  fireEvent.click(await screen.findByRole('tab', { name: '人员' }))
+  fireEvent.click(await screen.findByRole('button', { name: '解除陈经理的微信绑定' }))
+  expect(mutate).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认解除' })) })
+  expect(mutate).toHaveBeenCalledWith('/insurers/i1/members/m1/unbind-wechat', 'POST', {}, { idempotencyKey: expect.any(String) })
+  expect(await screen.findByText('还没登录过')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '解除陈经理的微信绑定' })).not.toBeInTheDocument()
 })
 
 const stale: Grant = { ...grant, scope: { ...grant.scope, units: [...grant.scope.units, { unit_id: 'u9', name: '9 号塘', unit_type: 'POND', station_id: 's1', station_name: '永兴基地' }] } }

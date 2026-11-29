@@ -149,6 +149,7 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/members$" 1;
     "~^POST:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/members$" 1;
     "~^PATCH:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/members/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/members/[A-Za-z0-9_.:-]{1,128}/unbind-wechat$" 1;
     "~^GET:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/grants$" 1;
     "~^POST:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/grants$" 1;
     "~^PATCH:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/grants/[A-Za-z0-9_.:-]{1,128}$" 1;

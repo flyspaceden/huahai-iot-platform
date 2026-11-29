@@ -3,7 +3,7 @@ import { Button, ErrorState, Loading, Pill, Table, TextField, type TableColumn }
 import { insurerErrorText, insurerErrorUncertain, insurersApi, newKey, type Insurer, type Member } from './insurers.api'
 import { createCommandKeys, phoneText } from './model'
 
-/** 人员标签：名单（姓名、手机号、状态）、添加、改姓名、停用 / 恢复。加好以后这个人用手机号登录小程序就能看。 */
+/** 人员标签：名单（姓名、手机号、状态）、添加、改姓名、停用 / 恢复、解除微信绑定（点两次）。加好以后这个人用手机号登录小程序就能看。 */
 export default function InsurerPeople({ insurer, onChanged }: { insurer: Insurer; onChanged?: () => void }) {
   const [members, setMembers] = useState<Member[] | null>(null)
   const [loadError, setLoadError] = useState('')
@@ -16,6 +16,7 @@ export default function InsurerPeople({ insurer, onChanged }: { insurer: Insurer
   const [rowBusy, setRowBusy] = useState<string | null>(null)
   const [rowError, setRowError] = useState('')
   const [notice, setNotice] = useState('')
+  const [confirmUnbind, setConfirmUnbind] = useState<string | null>(null)
   const keys = useRef(createCommandKeys(newKey))
 
   useEffect(() => {
@@ -76,6 +77,25 @@ export default function InsurerPeople({ insurer, onChanged }: { insurer: Insurer
     }
   }
 
+  async function unbind(member: Member) {
+    if (rowBusy) return
+    const slot = `unbind:${member.insurer_member_id}`
+    const key = keys.current.keyFor(slot, {})
+    setRowBusy(member.insurer_member_id); setRowError(''); setNotice('')
+    try {
+      const saved = await insurersApi.unbindWechat(insurer.insurer_id, member.insurer_member_id, key)
+      keys.current.settle(slot)
+      merge(saved)
+      setConfirmUnbind(null)
+      setNotice(`已解除${saved.display_name}的微信绑定。下次要重新用手机号登录小程序。`)
+    } catch (reason) {
+      if (!insurerErrorUncertain(reason)) keys.current.settle(slot)
+      setRowError(`${member.display_name}：${insurerErrorText(reason)}`)
+    } finally {
+      setRowBusy(null)
+    }
+  }
+
   const columns: TableColumn<Member>[] = [
     {
       key: 'display_name', title: '姓名', minWidth: 160,
@@ -89,7 +109,7 @@ export default function InsurerPeople({ insurer, onChanged }: { insurer: Insurer
       render: member => member.status === 'SUSPENDED' ? <Pill tone="neutral">已停用</Pill> : member.wechat_bound ? <Pill tone="ok">已登录</Pill> : <Pill tone="neutral">还没登录过</Pill>,
     },
     {
-      key: 'actions', title: '操作', width: 200,
+      key: 'actions', title: '操作', width: 320,
       render: member => {
         const busy = rowBusy === member.insurer_member_id
         if (editing?.id === member.insurer_member_id) {
@@ -100,12 +120,23 @@ export default function InsurerPeople({ insurer, onChanged }: { insurer: Insurer
             </div>
           )
         }
+        if (confirmUnbind === member.insurer_member_id) {
+          return (
+            <div className="ins-row-acts">
+              <span className="ins-muted">解除后要重新登录才能看。</span>
+              <Button size="sm" variant="danger" loading={busy} onClick={() => void unbind(member)}>确认解除</Button>
+              <Button size="sm" disabled={busy} onClick={() => setConfirmUnbind(null)}>不解除</Button>
+            </div>
+          )
+        }
         return (
           <div className="ins-row-acts">
             <Button size="sm" disabled={Boolean(rowBusy)} onClick={() => setEditing({ id: member.insurer_member_id, name: member.display_name })} aria-label={`改${member.display_name}的姓名`}>改姓名</Button>
             {member.status === 'ACTIVE'
               ? <Button size="sm" variant="danger" loading={busy} disabled={Boolean(rowBusy)} onClick={() => void patch(member, { status: 'SUSPENDED' })} aria-label={`停用${member.display_name}`}>停用</Button>
               : <Button size="sm" loading={busy} disabled={Boolean(rowBusy)} onClick={() => void patch(member, { status: 'ACTIVE' })} aria-label={`恢复${member.display_name}`}>恢复</Button>}
+            {member.status === 'ACTIVE' && member.wechat_bound
+              && <Button size="sm" disabled={Boolean(rowBusy)} onClick={() => { setRowError(''); setConfirmUnbind(member.insurer_member_id) }} aria-label={`解除${member.display_name}的微信绑定`}>解除微信绑定</Button>}
           </div>
         )
       },

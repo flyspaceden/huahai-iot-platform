@@ -8,6 +8,7 @@
 - GET   /insurers/{insurer_id}/members                  人员名单
 - POST  /insurers/{insurer_id}/members                  加人（11 位手机号）
 - PATCH /insurers/{insurer_id}/members/{member_id}      改称呼/状态
+- POST  /insurers/{insurer_id}/members/{member_id}/unbind-wechat  解除微信绑定（第 2 期，迁移 074）
 - GET   /insurers/{insurer_id}/grants                   授权列表
 - POST  /insurers/{insurer_id}/grants                   新建授权
 - PATCH /insurers/{insurer_id}/grants/{grant_id}        整条替换授权（expected_version）
@@ -15,6 +16,7 @@
 - GET   /insurers/{insurer_id}/unit-matrix              每口塘的生效/待生效种类
 
 平台超管在这里先判一次，数据库函数（迁移 070）按本事务会话再判一次。
+改人员、解除绑定、收回授权先核对编号属于路径里的保险公司，不属于就 404，不调写函数。
 写接口要求 CSRF + Idempotency-Key；同一人、同一操作、同一 Key → 同一个操作编号，数据库据此重放。
 手机号：接口收 11 位，规范化成 +86… 再进库；返回时去掉 +86。
 授权日期：YYYY-MM-DD 且开始不晚于结束，种类按固定目录校验并补上“基本档案”，都在进库之前判。
@@ -163,6 +165,12 @@ class PostgresInsurerStore:
             (member_id, self._json(patch), self._json(command_value)), write=True,
         )
 
+    def insurer_member_unbind_wechat(self, member_id, command_value):
+        return self._call(
+            "SELECT admin_rpc.insurer_member_unbind_wechat(%s::uuid,%s::jsonb)",
+            (member_id, self._json(command_value)), write=True,
+        )
+
     def insurer_grant_list(self, insurer_id):
         return self._call("SELECT admin_rpc.insurer_grant_list(%s::uuid)", (insurer_id,))
 
@@ -289,6 +297,12 @@ def install_insurer_routes(
             "note": payload.note,
         }
 
+    def require_owned(list_method: str, id_field: str, insurer_id: UUID, object_id: UUID) -> None:
+        # 改写之前核对：这个编号属于路径里的保险公司，否则一律 404，不调写函数。
+        items = rpc(list_method, str(insurer_id)).get("items") or []
+        if not any(isinstance(item, dict) and str(item.get(id_field)) == str(object_id) for item in items):
+            raise api_error(404, "RESOURCE_NOT_FOUND", _ERRORS["RESOURCE_NOT_FOUND"][1])
+
     def patch_of(payload: BaseModel) -> dict[str, Any]:
         fields = payload.model_fields_set - {"expected_version"}
         patch = {name: getattr(payload, name) for name in fields}
@@ -356,7 +370,17 @@ def install_insurer_routes(
         require_platform(request, principal, "insurer.member.update")
         command = command_value(request, principal, "insurer.member.update", str(member_id))
         patch = patch_of(payload)
+        require_owned("insurer_member_list", "insurer_member_id", insurer_id, member_id)
         return success(request, _display_phone(rpc("insurer_member_update", str(member_id), patch, command)))
+
+    @app.post(f"{PREFIX}/insurers/{{insurer_id}}/members/{{member_id}}/unbind-wechat")
+    def insurer_member_unbind_wechat(
+        request: Request, insurer_id: UUID, member_id: UUID, principal=write_dependency,
+    ):
+        require_platform(request, principal, "insurer.member.unbind_wechat")
+        command = command_value(request, principal, "insurer.member.unbind_wechat", str(member_id))
+        require_owned("insurer_member_list", "insurer_member_id", insurer_id, member_id)
+        return success(request, _display_phone(rpc("insurer_member_unbind_wechat", str(member_id), command)))
 
     @app.get(f"{PREFIX}/insurers/{{insurer_id}}/grants")
     def insurer_grant_list(request: Request, insurer_id: UUID, principal=authenticated_dependency):
@@ -393,6 +417,7 @@ def install_insurer_routes(
     ):
         require_platform(request, principal, "insurer.grant.revoke")
         command = command_value(request, principal, "insurer.grant.revoke", str(grant_id))
+        require_owned("insurer_grant_list", "grant_id", insurer_id, grant_id)
         value = rpc("insurer_grant_revoke", str(grant_id), payload.expected_version, command)
         return success(request, value)
 
