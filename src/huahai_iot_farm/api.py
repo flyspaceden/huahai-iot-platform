@@ -577,8 +577,39 @@ FROM farm.company_memberships m JOIN iot.organizations o USING(organization_id) 
         return result(request, service.run(actor, None, operation))
 
     # 保险公司查看（第 1 期只证明通道）：保险公司的人只有身份级会话，一律不走 run(request, org, …)
+    # 带 as_insurer（第 3 期平台预览）：经 insurer_api.Ctx.who 取预览身份和单元——
+    # 平台超管按这家保险公司此刻的授权返回，别人、编号不合法或保险公司不存在一律 404
+    insurer_ctx = insurer_api.Ctx(service=service, result=result, signing_key=signing_key)
+
+    def insurer_groups(units):
+        # insurer_visible_units 已按公司、基地、塘名排好；valid_until 已是北京时间结束日
+        groups, index = [], {}
+        for unit in units:
+            key = (str(unit["organization_id"]), str(unit["station_id"]))
+            if key not in index:
+                index[key] = {
+                    "organization": {"id": unit["organization_id"], "name": unit["organization_name"]},
+                    "station": {"station_id": unit["station_id"], "name": unit["station_name"]},
+                    "units": [],
+                }
+                groups.append(index[key])
+            fields = ("unit_id", "name", "code", "unit_type", "categories", "valid_until")
+            index[key]["units"].append({name: unit[name] for name in fields})
+        return {"groups": groups}
+
     @router.get("/insurer/me")
     def insurer_me(request: Request):
+        if request.query_params.get("as_insurer") is not None:
+            _actor, insurer, _units = insurer_ctx.who(request)
+            return result(
+                request,
+                {
+                    "insurer": {"insurer_id": insurer["insurer_id"], "name": insurer["name"]},
+                    "display_name": None,
+                    "alert_push": insurer.get("alert_push"),
+                },
+            )
+
         def get(tx):
             insurer = insurer_access.identity(tx)
             if not insurer:
@@ -594,27 +625,10 @@ FROM farm.company_memberships m JOIN iot.organizations o USING(organization_id) 
 
     @router.get("/insurer/units")
     def insurer_units(request: Request):
-        def get(tx):
-            # insurer_visible_units 已按公司、基地、塘名排好；valid_until 已是北京时间结束日
-            groups, index = [], {}
-            for unit in insurer_access.visible_units(tx):
-                key = (str(unit["organization_id"]), str(unit["station_id"]))
-                if key not in index:
-                    index[key] = {
-                        "organization": {"id": unit["organization_id"], "name": unit["organization_name"]},
-                        "station": {"station_id": unit["station_id"], "name": unit["station_name"]},
-                        "units": [],
-                    }
-                    groups.append(index[key])
-                index[key]["units"].append(
-                    {
-                        name: unit[name]
-                        for name in ("unit_id", "name", "code", "unit_type", "categories", "valid_until")
-                    }
-                )
-            return {"groups": groups}
-
-        return run(request, None, get)
+        if request.query_params.get("as_insurer") is not None:
+            _actor, _insurer, units = insurer_ctx.who(request)
+            return result(request, insurer_groups(units))
+        return run(request, None, lambda tx: insurer_groups(insurer_access.visible_units(tx)))
 
     # 第 2 期起各类数据的保险查看接口（见 insurer_api；GET /insurer/units/{unit_id} 在 insurer_monitor）
     insurer_api.install(router, service=service, result=result, signing_key=signing_key)
