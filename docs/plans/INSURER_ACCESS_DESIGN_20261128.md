@@ -1,6 +1,6 @@
 # 保险公司查看授权 设计文档（2026-11-28）
 
-状态：待用户确认。代码未动。
+状态：**用户 2026-11-29 定稿**（“定稿，写计划”）。§3 是用户决定；§15 的 20 条随定稿一并认可，用户没有提出修改。实施计划见 `INSURER_ACCESS_PHASE1_PLAN_20261129.md`。
 
 基线：`claude/release-20261128` @514fe78（线上版本）。工作目录 `huahai-iot-platform-insurer-access-20261128`，分支 `claude/insurer-access`。小程序基线 `huahai-iot-miniapp-release-20261128` @98d6e39。
 
