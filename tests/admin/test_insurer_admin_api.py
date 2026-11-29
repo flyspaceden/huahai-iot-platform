@@ -1,0 +1,184 @@
+"""平台后台保险公司接口（只测主流程与权限）。
+
+内存仓库 + 假存储：谁能读写、Idempotency-Key、手机号规范化、授权请求体先校验再进库、错误码映射。
+数据库函数本身由迁移 070 的数据库测试覆盖。"""
+
+import uuid
+
+from fastapi.testclient import TestClient
+
+from huahai_iot_admin.api import AdminSettings, create_admin_app
+from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+from huahai_iot_admin.models import AdminUser, SystemRole
+from huahai_iot_admin.permission_routes import route_permission
+from huahai_iot_admin.repository import InMemoryAdminRepository
+from huahai_iot_admin.security import hash_admin_password
+
+ORIGIN = "https://insurer-admin.test"
+P = "/api/iot/admin/v1"
+PASSWORD = "local-test-insurer-admin-password"
+ORG = "11111111-2222-4333-8444-555555555555"
+INSURER = "22222222-3333-4444-8555-666666666666"
+STATION = "33333333-4444-4555-8666-777777777777"
+
+
+class FakeRepo(InMemoryAdminRepository):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.calls = []
+        self.fail_with = None
+
+    def _record(self, name, *args):
+        self.calls.append((name, args))
+        if self.fail_with:
+            raise MetadataRepositoryError(409, self.fail_with, "db")
+
+    def insurer_list(self):
+        self._record("insurer_list")
+        return {"items": []}
+
+    def insurer_create(self, name, note, command_value):
+        self._record("insurer_create", name, note, command_value)
+        return {"insurer_id": INSURER, "name": name, "status": "ACTIVE", "note": note, "version": 1}
+
+    def insurer_member_add(self, insurer_id, display_name, phone, command_value):
+        self._record("insurer_member_add", insurer_id, display_name, phone, command_value)
+        return {"insurer_member_id": str(uuid.uuid4()), "user_id": "u1", "display_name": display_name,
+                "phone": phone, "status": "ACTIVE", "wechat_bound": False}
+
+    def insurer_grant_save(self, insurer_id, grant_id, body, expected_version, command_value):
+        self._record("insurer_grant_save", insurer_id, grant_id, body, expected_version, command_value)
+        return {"grant_id": str(uuid.uuid4()), "categories": body["categories"], "version": 1}
+
+
+def build():
+    password_hash = hash_admin_password(PASSWORD)
+    users = [
+        AdminUser(
+            "platform", "platform", "平台超管", password_hash, frozenset({SystemRole.PLATFORM_SUPER_ADMIN}),
+        ),
+        AdminUser(
+            "company", "company", "公司管理员", password_hash,
+            frozenset({SystemRole.ORG_ADMIN}), organization_scopes=frozenset({ORG}),
+        ),
+        AdminUser(
+            "viewer", "viewer", "查看员", password_hash,
+            frozenset({SystemRole.VIEWER}), organization_scopes=frozenset({ORG}),
+        ),
+    ]
+    repo = FakeRepo(users=users)
+    app = create_admin_app(
+        repository=repo, settings=AdminSettings(allowed_origins=frozenset({ORIGIN}), require_login_mfa=False)
+    )
+    return TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}), repo
+
+
+def login(client, name):
+    response = client.post(P + "/auth/login", json={"login_name": name, "password": PASSWORD})
+    assert response.status_code == 200, response.text
+    return response.json()["data"]["csrf_token"]
+
+
+def post(client, csrf, path, body, key="key-1"):
+    headers = {"X-CSRF-Token": csrf}
+    if key:
+        headers["Idempotency-Key"] = key
+    return client.post(P + path, json=body, headers=headers)
+
+
+GRANT = {
+    "organization_id": ORG,
+    "scope": {"mode": "STATIONS", "station_ids": [STATION], "unit_ids": []},
+    "categories": ["WEATHER", "READINGS"],
+    "valid_from": "2026-12-01",
+    "valid_until": "2027-11-30",
+    "note": None,
+}
+
+
+def test_insurer_routes_are_platform_only():
+    for name in ("viewer", "company"):
+        client, repo = build()
+        with client:
+            csrf = login(client, name)
+            got = client.get(P + "/insurers")
+            assert got.status_code == 403 and got.json()["error"]["reason_code"] == "ROLE_FORBIDDEN"
+            denied = post(client, csrf, "/insurers", {"name": "保险公司甲"})
+            assert denied.status_code == 403 and denied.json()["error"]["reason_code"] == "ROLE_FORBIDDEN"
+        assert repo.calls == []
+
+
+def test_create_insurer_passes_name_and_command_value():
+    client, repo = build()
+    with client:
+        csrf = login(client, "platform")
+        response = post(client, csrf, "/insurers", {"name": "保险公司甲"})
+        assert response.status_code == 201, response.text
+    [(name, (insurer_name, note, command))] = repo.calls
+    assert (name, insurer_name, note) == ("insurer_create", "保险公司甲", None)
+    assert uuid.UUID(command["command_id"]) and command["audit_event"]["trace_id"] == command["command_id"]
+
+
+def test_write_requires_idempotency_key():
+    client, repo = build()
+    with client:
+        csrf = login(client, "platform")
+        assert post(client, csrf, "/insurers", {"name": "保险公司甲"}, key=None).status_code == 428
+    assert repo.calls == []
+
+
+def test_add_member_normalizes_phone_and_maps_errors():
+    client, repo = build()
+    path = f"/insurers/{INSURER}/members"
+    with client:
+        csrf = login(client, "platform")
+        response = post(client, csrf, path, {"display_name": "陈经理", "phone": "13800135501"})
+        assert response.status_code == 201, response.text
+        assert response.json()["data"]["phone"] == "13800135501"
+        assert repo.calls[0][1][:3] == (INSURER, "陈经理", "+8613800135501")
+
+        repo.fail_with = "PHONE_BELONGS_TO_FARM"
+        conflict = post(client, csrf, path, {"display_name": "陈经理", "phone": "13800135501"}, key="k2")
+        assert conflict.status_code == 409
+        assert conflict.json()["error"]["reason_code"] == "PHONE_BELONGS_TO_FARM"
+
+
+def test_grant_body_is_validated_before_db():
+    client, repo = build()
+    path = f"/insurers/{INSURER}/grants"
+    with client:
+        csrf = login(client, "platform")
+        for bad in (
+            {**GRANT, "categories": ["PROFILE", "FOO"]},
+            {**GRANT, "valid_from": "2027-12-01"},
+            {**GRANT, "valid_until": "2027/11/30"},
+        ):
+            response = post(client, csrf, path, bad)
+            assert response.status_code == 422, response.text
+            assert response.json()["error"]["reason_code"] == "VALIDATION_FAILED"
+        assert repo.calls == []
+
+        ok = post(client, csrf, path, GRANT)
+        assert ok.status_code == 201, ok.text
+    [(name, (insurer_id, grant_id, body, expected_version, _command))] = repo.calls
+    assert (name, insurer_id, grant_id, expected_version) == ("insurer_grant_save", INSURER, None, None)
+    assert body["categories"] == ["PROFILE", "READINGS", "WEATHER"]
+    assert body["scope"] == GRANT["scope"] and body["valid_from"] == "2026-12-01"
+
+
+def test_catalog_lists_nine_categories_and_four_presets():
+    client, _repo = build()
+    with client:
+        login(client, "platform")
+        response = client.get(P + "/insurers/catalog")
+        assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert len(data["categories"]) == 9
+    assert data["categories"][0]["code"] == "PROFILE" and data["categories"][0]["required"] is True
+    assert [preset["code"] for preset in data["presets"]] == ["BASIC", "UNDERWRITING", "RISK", "ALL"]
+    assert set(data["presets"][-1]["categories"]) == {item["code"] for item in data["categories"]}
+
+
+def test_route_permission_registered():
+    assert route_permission(P + "/insurers", "GET").code == "surface.backend.access"
+    assert route_permission(P + f"/insurers/{INSURER}/grants", "POST").code == "surface.backend.access"
