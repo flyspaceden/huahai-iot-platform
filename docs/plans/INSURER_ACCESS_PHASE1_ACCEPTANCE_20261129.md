@@ -169,3 +169,18 @@ B 全程为 `39d7a31c6bba2000e9037ea7f9df433f3c304ebe4bb79dbb853c7a7f39bbf8b1`�
 - 测试环境：`tests/test_pond_catalog.py`、`test_remote_monitoring.py`、`test_remote_sensing_refresh.py`、`test_remote_water_quality.py` 需要 numpy / rasterio，项目依赖里没有声明，本机全量跑时排除。
 - 已知基线失败：`tests/admin/test_farm_deployment_assets.py` 的几条（role-definitions 写法、day/code/version 参数、本地无 dist），在 `514fe78` 上就失败，与保险无关。
 - 各任务审查时记下的 Minor（见 `.superpowers/sdd/…/progress.md`）留给最终审查。
+
+## 8. 终审修复（2026-11-29，每项一个提交）
+
+终审报告 `.superpowers/sdd/INSURER_ACCESS_PHASE1_PLAN_20261129/final-review-report.md`；主控裁定见同目录 `final-fix-findings.md`。070、071 未上线，直接改原文件，不加新迁移；测试库 55853 按 073 → 072 → 071 回退、再按 070 → 071 → 072 → 073 重新执行。
+
+| 项 | 提交 | 改了什么 |
+|---|---|---|
+| I-1 | `dfc2676` | 养殖公司查手机号（`POST …/members/phone-check`）遇到保险人员只返回 `{"outcome":"NOT_ADDABLE"}`，不带别的字段、不出现 `INSURER` 和“保险”；库里 `member_phone_outcome` 仍是 `INSURER`（加人判断照旧）。电脑后台人员页按 `NOT_ADDABLE` 提示“这个手机号不能添加，请联系平台”。（§5.4 记录的 `{"outcome":"INSURER"}` 是修复前的结果。） |
+| I-2 | `da38d42` | 070 `insurer_grant_save`：修改时原授权里已有的基地 / 塘即使停用也原样保留，只要求新加的在用；新建仍要求全部在用。电脑后台去掉取交集和“不再出现在授权里”等提示；延期一年原样提交原范围；修改抽屉里原授权中停用的基地 / 塘照样显示并勾着，名字后加“（已停用）”，可以取消，总结一句话里同样写出。 |
+| I-3 | `28474e9` | 071 新改写 `farm.unbind_member_wechat`（019 原文）与 `farm.edit_member_profile`（027 原文）：目标人是保险公司在用人员（操作人不是平台超管）→ `PERSON_ACTIVE_ELSEWHERE`“这个人还在其他公司，请联系平台处理”（与别的公司在用同一码，不透露保险身份）；071 回退逐字还原两函数。两函数不在历史投影契约清单里。 |
+| M-1 | `9823f03` | `docs/DEPLOYMENT.md` §16.3：农事 `/insurer/` 三条要在 edge 与 relay 两层的第一个 map `$huahai_farm_route_allowed` 各加一次。 |
+
+测试结果：
+- `uv run python -m pytest tests/farm/test_insurers_070_postgres.py tests/farm/test_insurer_phone_071_postgres.py tests/farm/test_insurer_read_072_postgres.py tests/farm/test_insurer_access_postgres.py tests/farm/test_member_add_postgres.py tests/farm/test_member_management_019_postgres.py tests/farm/test_station_manager_postgres.py -q` → 52 passed。
+- `cd admin-web && VITE_ADMIN_MODE=demo npx vitest run src/insurers src/peopleBoard` → 2 files / 29 tests passed；`npm run typecheck` 通过。
