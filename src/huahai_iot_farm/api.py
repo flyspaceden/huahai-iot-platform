@@ -59,7 +59,6 @@ from . import (
     template_catalog,
     unit_profiles,
     warehouse,
-    water_analysis,
     weather,
 )
 from . import models as m
@@ -1194,6 +1193,10 @@ RETURNING *""",
     # ---- 塘口 AI 分析（只读；由水温、pH、溶氧推算，不触发预警）
     @router.get(ORG_PATH + "/units/{unit_id}/water-analysis")
     def unit_water_analysis(request: Request, organization_id: UUID, unit_id: UUID):
+        # 延迟导入：本包 __init__ 会导入 api，顶层导入 water_analysis（→ market_export）会让
+        # `python -m huahai_iot_farm.market_export / water_analysis` 启动时报 RuntimeWarning
+        from . import water_analysis
+
         return run(request, organization_id, lambda tx: water_analysis.read_unit(tx, unit_id))
 
     @router.get(ORG_PATH + "/units/{unit_id}/workspace")
