@@ -155,12 +155,16 @@ def install(router, *, service, result, signing_key) -> None
     # 由 api.py 的 install_farm_routes 调用；内部依次调各模块的 install(router, ctx)
 @dataclass(frozen=True)
 class Ctx: service; result; signing_key
+    def who(self, request) -> tuple[dict, dict, list[dict]]       # (actor, 保险身份, 此刻可见单元)；不是保险人员 → 404
     def unit(self, request, unit_id, category, operation, **kw)   # 取身份 → view → result
+    def companies(self, request, category, operation) -> list     # 取身份 → view_by_company
     def page(self, request, default_limit)                        # 从查询参数取 (signing_key, cursor, limit, {})
     def pond_only(self, tx) -> bool                               # tx.insurer_unit["unit_type"] == "POND"
 ```
 
-各类数据的模块（每个模块一个 `install(router, ctx)`，Task 1 先建好空壳）：
+各模块取身份、开查看事务一律经 `ctx.who` / `ctx.unit` / `ctx.companies`，不直接调 `insurer_access.identity` / `view` / `view_by_company`。第 3 期的平台预览只改这三个方法的内部，各模块不用动。
+
+各类数据的模块（每个模块一个 `install(router, ctx)`，Task 1 先建好空壳；另外两个空壳 `insurer_screen.py`、`insurer_channels.py` 留给第 3、4 期）：
 
 | 模块 | 路由 | 任务 |
 |---|---|---|
@@ -193,7 +197,8 @@ def second_insurer_client(ins) -> TestClient      # 另一家保险公司的人�
 
 **Files:**
 - Create: `sql/baseline/next/074_insurer_phase2.sql`、`sql/baseline/next/rollback/074_insurer_phase2_down.sql`
-- Create: `src/huahai_iot_farm/insurer_api.py`，以及六个空壳模块 `insurer_monitor.py` `insurer_alerts.py` `insurer_insight.py` `insurer_records.py` `insurer_media.py` `insurer_home.py`（各只有 `def install(router, ctx): pass`）
+- Create: `src/huahai_iot_farm/insurer_api.py`，以及八个空壳模块 `insurer_monitor.py` `insurer_alerts.py` `insurer_insight.py` `insurer_records.py` `insurer_media.py` `insurer_home.py` `insurer_screen.py` `insurer_channels.py`（各只有 `def install(router, ctx): pass`；后两个是第 3、4 期的）
+- Modify: `deploy/farm/nginx-farm-route-map.conf.example:14-17`（现在只放行了 `/insurer/me`、`/insurer/units`、`/insurer/units/{uuid}` 三条具体路径；把“接口”一节的其余十四条逐条加上，写法照同文件已有条目，方法和路径都要对）
 - Modify: `src/huahai_iot_farm/insurer_access.py`、`src/huahai_iot_farm/repository.py:1060-1105`（`run` 的保险分支）、`src/huahai_iot_farm/service.py:203-250`、`src/huahai_iot_farm/api.py`（`install_farm_routes` 里调 `insurer_api.install`；`/me` 的保险身份查找 :454）
 - Create: `tests/farm/insurer_scene.py`；Modify: `tests/farm/test_insurer_access_postgres.py`（改用它）
 - Test: `tests/farm/test_insurer_view_p2_postgres.py`、`tests/farm/test_insurer_074_postgres.py`
@@ -207,7 +212,7 @@ def second_insurer_client(ins) -> TestClient      # 另一家保险公司的人�
 | 对象 | 改什么 |
 |---|---|
 | `farm.insurer_can_read_unit(target uuid)` | 语义不变，改成定点查：先按 `target` 找到单元、基地、公司（都在用，公司是水产养殖类型），再查这家保险公司有没有此刻生效、未收回、覆盖它的授权（`insurer_grant_units` 里有这个单元，或 `insurer_grant_stations` 里有它的基地）。不再调 `insurer_grant_unit_rows`。人员和平台超管那一段原样保留。签名、属主、授权都不变 |
-| `admin_rpc.insurer_member_update` | 状态从 ACTIVE 改成 SUSPENDED 时，作废这个人全部未作废的 `farm.app_sessions`（写法照 `019_member_management.sql:467` 那一段：先把 `farm.actor_id` 临时设成目标人，改完设回去） |
+| `admin_rpc.insurer_member_update` | 状态从 ACTIVE 改成 SUSPENDED 时，作废这个人全部未作废的 `farm.app_sessions`（写法照 `019_member_management.sql:467` 那一段：先把 `farm.actor_id` 临时设成目标人，改完设回去）；他有关联的电脑账号时，一并作废电脑会话（照 `018_member_stop_sessions.sql:39-48`） |
 | `admin_rpc.insurer_member_add` | 加人成功后，把这个人在各养殖公司 `PENDING` 的 `farm.company_join_requests` 改成 `WITHDRAWN`（字段写法照本人撤回申请的那条 SQL，`api.py:688-703`） |
 | `admin_rpc.insurer_member_unbind_wechat(p_member_id uuid, command_value jsonb) RETURNS jsonb` | 新函数，返回 `Member`。开头 `admin_rpc.role_settings_actor()`；删这个人的 `farm.wechat_identities`、作废他的会话（照 `019:432-470`）；幂等和审计照 `insurer_member_update`。属主 `huahai_admin_rpc_owner`，只授 `huahai_admin_login` |
 
@@ -252,7 +257,7 @@ def test_migration_074_round_trip():
 
 - [ ] **Step 2：跑测试确认失败** `uv run python -m pytest tests/farm/test_insurer_view_p2_postgres.py tests/farm/test_insurer_074_postgres.py -q`。
 - [ ] **Step 3：写 074 和回退文件；改 `repository.py`、`insurer_access.py`、`service.py`；建 `insurer_api.py` 和六个空壳；`api.py` 接线；抽出 `tests/farm/insurer_scene.py`。**
-- [ ] **Step 4：跑测试确认通过**，再跑 `tests/farm/test_insurer_access_postgres.py tests/farm/test_insurer_read_072_postgres.py tests/farm/test_insurers_070_postgres.py tests/farm/test_screen_accounts_postgres.py -q`。
+- [ ] **Step 4：跑测试确认通过**，再跑 `tests/farm/test_insurer_access_postgres.py tests/farm/test_insurer_read_072_postgres.py tests/farm/test_insurers_070_postgres.py tests/farm/test_screen_accounts_postgres.py tests/admin/test_farm_deployment_assets.py -q`（最后一个核对 nginx 示例，它有 2–4 条基线失败，只看有没有新增的）。
 - [ ] **Step 5：提交** `feat(insurer): 查看层补强、路由骨架与迁移 074`。
 
 ### Task 2：档案、读数和曲线、设备状态
@@ -318,7 +323,7 @@ def test_category_gate_and_non_pond(ins):
 要点：
 
 - 一律带 `kind="WATER"` 调 `list_alerts`。`state=open` 调两次（`status="active"`、`status="handling"`，各 `limit=200`）合并；`state=ended` 调一次 `status="ended"`。
-- 跨公司列表先用身份级事务确认是保险人员（不是就 404），再用 `view_by_company("ALERTS", …)`，每家公司里不传 `unit_id`（替身范围就是开了“预警”的塘）。
+- 跨公司列表先 `ctx.who(request)`（不是保险人员 404），再 `ctx.companies(request, "ALERTS", …)`，每家公司里不传 `unit_id`（替身范围就是开了“预警”的塘）。
 - 详情：`view(unit, "ALERTS", op, also=("READINGS",))`；`op` 里 `_load` 后核对 `row["unit_id"] == unit_id` 且 `row["kind"] == "WATER"`，否则 `fail()`；`"READINGS" in tx.insurer_unit["categories"]` 时 `series = alert_cases._series(tx, row, now)`，否则 `None`。不返回处理过程、接收人、建议措施。
 - 不是塘口：单塘列表返回 `{available:false, items:[], next_cursor:null}`。
 
@@ -444,7 +449,7 @@ def test_records_gate_and_pagination(ins):
 要点：
 
 - 报告和资料的查询在 `view(unit, "DOCUMENTS", op, widen=True)` 里做，S 就是 `tx.insurer_units`：条件是 `%s = ANY(unit_ids) AND unit_ids <@ %s::uuid[]`。
-- `download` 用 `FileResponse`，`Cache-Control: private, no-store`；会话用 `actor["session_id"]` 核。
+- `download` 用 `FileResponse`，`Cache-Control: private, no-store`。凭据里的会话：小程序登录的记 `actor["session_id"]`，电脑登录的记 `admin_user_id` 和 `admin_session_id`（第 3 期保险大屏用），两种的写入和核对都照现有凭据的写法（`api.py:2588-2680`）。
 - 文档分类会话（`claude/doc-category`，迁移 062）给检测资料加了分类，还没发布。本期不依赖它；`LabDocument` 先不带分类。Task 14 合并时如果它已经在线，再补一个 `category` 字段。
 
 - [ ] **Step 1：写失败的测试**（传照片、生成报告、传检测资料都用 `ins.farm` 走现有接口；`private_storage_root` 用 `tmp_path`）
@@ -483,13 +488,13 @@ def test_photos_and_documents_are_gated(ins):
 - Test: `tests/farm/test_insurer_home_postgres.py`
 
 **Interfaces:**
-- Consumes: `insurer_access.identity`、`visible_units`、`view_by_company`、`market_export.read_latest`、`device_board.OFFLINE_AFTER`、`alert_settings._metric_lookup()`。
+- Consumes: `ctx.who`、`ctx.companies`、`market_export.read_latest`、`device_board.OFFLINE_AFTER`、`alert_settings._metric_lookup()`。
 - Produces: `GET /insurer/home`。
 
 要点：
 
-- 身份级事务里取身份和可见单元（没有可见单元时直接返回空的 `groups` 和全 0 的 `stats`，不是 404；不是保险人员 404）。
-- 三次 `view_by_company`：`"READINGS"` 取三项主要读数（`read_latest(tx, 单元, [41206, 41201, 41202])`）；`"DEVICES"` 取每口塘最新一条读数的时间（`read_latest(tx, 单元, 全部水质指标代码)`，指标代码从 `_metric_lookup()` 取）；`"ALERTS"` 一条 SQL 数每口塘未结束的水质预警（`farm.alerts`，`organization_id = tx.org AND kind='WATER' AND condition='ACTIVE' AND unit_id = ANY(tx.insurer_units)`）。只对塘口做这三件事。
+- `ctx.who(request)` 取身份和可见单元（没有可见单元时直接返回空的 `groups` 和全 0 的 `stats`，不是 404；不是保险人员 404）。
+- 三次 `ctx.companies`：`"READINGS"` 取三项主要读数（`read_latest(tx, 单元, [41206, 41201, 41202])`）；`"DEVICES"` 取每口塘最新一条读数的时间（`read_latest(tx, 单元, 全部水质指标代码)`，指标代码从 `_metric_lookup()` 取）；`"ALERTS"` 一条 SQL 数每口塘未结束的水质预警（`farm.alerts`，`organization_id = tx.org AND kind='WATER' AND condition='ACTIVE' AND unit_id = ANY(tx.insurer_units)`）。只对塘口做这三件事。
 - 分组和排序沿用 `insurer_visible_units` 的顺序（公司、基地、塘名）。
 
 - [ ] **Step 1：写失败的测试**
@@ -520,6 +525,7 @@ def test_home_without_grants_is_empty_not_404(ins):
 
 **Files:**
 - Modify: `src/huahai_iot_admin/insurer_admin.py`（:351-359、:389-397 两个处理函数；新增一个路由和 `PostgresInsurerStore.insurer_member_unbind_wechat`）
+- Modify: `deploy/nginx-admin-route-map.conf.example:144-156`（加解除绑定这一条）
 - Modify: `admin-web/src/insurers/insurers.api.ts`（:27、:54 的 `note` 改成 `string | null`；新增 `unbindWechat`）、`admin-web/src/insurers/InsurerPeople.tsx`
 - Test: `tests/admin/test_insurer_admin_api.py`、`admin-web/src/insurers/insurers.test.tsx`
 
@@ -846,7 +852,7 @@ def test_every_insurer_route_is_closed_without_a_live_grant(ins):
   6. 后台：解除微信绑定后这个人显示“还没登录过”；停用保险人员后他的旧会话 401。
 - [ ] **Step 5：写文档。**
   - `docs/plans/INSURER_ACCESS_PHASE2_ACCEPTANCE_20261129.md`（验收记录）。
-  - `docs/DEPLOYMENT.md` §16 补：074 在 073 之后、换代码之前执行，回退顺序相应加上；后台新增一条路由在 `/insurers` 下，已放行；农事新增路由都在 `/insurer/` 下，已放行；小程序上传在后端上线之后。
+  - `docs/DEPLOYMENT.md` §16 补：074 在 073 之后、换代码之前执行，回退顺序相应加上；后台新增的解除绑定路由要在 `deploy/nginx-admin-route-map.conf.example:144-156` 加一条（Task 8 做）；农事新增的十四条路由已在 Task 1 加进示例，上线时 edge 和 relay 两层都要加；小程序上传在后端上线之后。
   - 设计稿 §16 补上本期已定的两项（小程序底部切换用分包内组件 + `redirectTo`；首页用 `farm.overview_iot` 批量取读数、不做缓存）。
   - 小程序 `docs/README.md` 加一段保险分包的说明（入口、分流规则、不复用主包页面）。
 - [ ] **Step 6：提交** 平台 `docs(insurer): 第 2 期验收记录与部署说明`；小程序 `docs(miniapp/insurer): 保险分包说明`。
@@ -859,6 +865,8 @@ def test_every_insurer_route_is_closed_without_a_live_grant(ins):
 - 上线前核对线上后端的提交号并合并（第 1 期终审时线上是 a667005）。
 
 ## 并行安排
+
+第 2、3、4 期一起做时，以 `INSURER_ACCESS_PHASE2_4_SCHEDULE_20261129.md` 的总排期为准；下表是只做本期时的顺序。
 
 | 波次 | 同时做 | 说明 |
 |---|---|---|
