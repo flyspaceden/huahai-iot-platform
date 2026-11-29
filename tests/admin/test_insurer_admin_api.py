@@ -20,6 +20,9 @@ PASSWORD = "local-test-insurer-admin-password"
 ORG = "11111111-2222-4333-8444-555555555555"
 INSURER = "22222222-3333-4444-8555-666666666666"
 STATION = "33333333-4444-4555-8666-777777777777"
+OTHER_INSURER = "44444444-5555-4666-8777-888888888888"
+MEMBER = "55555555-6666-4777-8888-999999999999"
+GRANT_ID = "66666666-7777-4888-8999-aaaaaaaaaaaa"
 
 
 class FakeRepo(InMemoryAdminRepository):
@@ -49,6 +52,33 @@ class FakeRepo(InMemoryAdminRepository):
     def insurer_grant_save(self, insurer_id, grant_id, body, expected_version, command_value):
         self._record("insurer_grant_save", insurer_id, grant_id, body, expected_version, command_value)
         return {"grant_id": str(uuid.uuid4()), "categories": body["categories"], "version": 1}
+
+    # 人员 MEMBER、授权 GRANT_ID 只属于保险公司 INSURER。
+    def insurer_member_list(self, insurer_id):
+        self._record("insurer_member_list", insurer_id)
+        items = [self._member(wechat_bound=True)] if insurer_id == INSURER else []
+        return {"items": items}
+
+    def insurer_grant_list(self, insurer_id):
+        self._record("insurer_grant_list", insurer_id)
+        return {"items": [{"grant_id": GRANT_ID, "version": 3}] if insurer_id == INSURER else []}
+
+    def insurer_member_update(self, member_id, patch, command_value):
+        self._record("insurer_member_update", member_id, patch, command_value)
+        return self._member(wechat_bound=True)
+
+    def insurer_member_unbind_wechat(self, member_id, command_value):
+        self._record("insurer_member_unbind_wechat", member_id, command_value)
+        return self._member(wechat_bound=False)
+
+    def insurer_grant_revoke(self, grant_id, expected_version, command_value):
+        self._record("insurer_grant_revoke", grant_id, expected_version, command_value)
+        return {"grant_id": grant_id, "state": "REVOKED", "version": expected_version + 1}
+
+    @staticmethod
+    def _member(*, wechat_bound):
+        return {"insurer_member_id": MEMBER, "user_id": "u1", "display_name": "陈经理",
+                "phone": "+8613800135501", "status": "ACTIVE", "wechat_bound": wechat_bound}
 
 
 def build():
@@ -182,3 +212,47 @@ def test_catalog_lists_nine_categories_and_four_presets():
 def test_route_permission_registered():
     assert route_permission(P + "/insurers", "GET").code == "surface.backend.access"
     assert route_permission(P + f"/insurers/{INSURER}/grants", "POST").code == "surface.backend.access"
+
+
+WRITES = {"insurer_member_update", "insurer_member_unbind_wechat", "insurer_grant_revoke"}
+
+
+def test_unbind_wechat_calls_rpc_with_command_value():
+    client, repo = build()
+    with client:
+        csrf = login(client, "platform")
+        response = post(client, csrf, f"/insurers/{INSURER}/members/{MEMBER}/unbind-wechat", {})
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["wechat_bound"] is False
+        assert response.json()["data"]["phone"] == "13800135501"
+        path = f"/insurers/{INSURER}/members/{MEMBER}/unbind-wechat"
+        assert post(client, csrf, path, {}, key=None).status_code == 428
+    [(name, (member_id, command))] = [call for call in repo.calls if call[0] in WRITES]
+    assert (name, member_id) == ("insurer_member_unbind_wechat", MEMBER)
+    assert uuid.UUID(command["command_id"]) and command["audit_event"]["trace_id"] == command["command_id"]
+    assert command["audit_event"]["action"] == "insurer.member.unbind_wechat"
+
+
+def test_member_and_grant_must_belong_to_insurer_in_path():
+    client, repo = build()
+    with client:
+        csrf = login(client, "platform")
+        headers = {"X-CSRF-Token": csrf, "Idempotency-Key": "k-patch"}
+        patched = client.patch(P + f"/insurers/{OTHER_INSURER}/members/{MEMBER}",
+                               json={"status": "SUSPENDED"}, headers=headers)
+        unbound = post(client, csrf, f"/insurers/{OTHER_INSURER}/members/{MEMBER}/unbind-wechat", {})
+        revoked = post(client, csrf, f"/insurers/{OTHER_INSURER}/grants/{GRANT_ID}/revoke",
+                       {"expected_version": 3})
+        for response in (patched, unbound, revoked):
+            assert response.status_code == 404, response.text
+            assert response.json()["error"]["reason_code"] == "RESOURCE_NOT_FOUND"
+        assert not [call for call in repo.calls if call[0] in WRITES]
+
+        # 路径里的保险公司对了，就照常写。
+        ok = client.patch(P + f"/insurers/{INSURER}/members/{MEMBER}", json={"status": "SUSPENDED"},
+                          headers={**headers, "Idempotency-Key": "k-patch-2"})
+        assert ok.status_code == 200, ok.text
+        ok = post(client, csrf, f"/insurers/{INSURER}/grants/{GRANT_ID}/revoke", {"expected_version": 3})
+        assert ok.status_code == 200, ok.text
+    written = [call[0] for call in repo.calls if call[0] in WRITES]
+    assert written == ["insurer_member_update", "insurer_grant_revoke"]

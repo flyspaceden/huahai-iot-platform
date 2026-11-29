@@ -7,6 +7,7 @@
 //   GET   /insurers/{insurer_id}/members                 人员
 //   POST  /insurers/{insurer_id}/members                 添加 {display_name, phone}
 //   PATCH /insurers/{insurer_id}/members/{member_id}     改姓名 / 停用 / 恢复 {display_name?, status?}
+//   POST  /insurers/{insurer_id}/members/{member_id}/unbind-wechat   解除微信绑定 {}（第 2 期）
 //   GET   /insurers/{insurer_id}/grants                  授权
 //   POST  /insurers/{insurer_id}/grants                  新建授权（授权请求体）
 //   PATCH /insurers/{insurer_id}/grants/{grant_id}       整条替换（授权请求体 + expected_version）
@@ -24,7 +25,7 @@ export interface Insurer {
   insurer_id: string
   name: string
   status: 'ACTIVE' | 'SUSPENDED'
-  note: string
+  note: string | null
   version: number
   member_count: number
   grant_count: number
@@ -51,7 +52,7 @@ export interface Grant {
   valid_until: string
   state: GrantState
   expires_in_days: number | null
-  note: string
+  note: string | null
   version: number
 }
 export interface MatrixGroup {
@@ -304,6 +305,13 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       if (payload.status === 'ACTIVE' || payload.status === 'SUSPENDED') row.status = payload.status
       return { ...row }
     }
+    m = path.match(/^\/insurers\/([^/]+)\/members\/([^/]+)\/unbind-wechat$/)
+    if (method === 'POST' && m) {
+      const row = (members[m[1]] ?? []).find(item => item.insurer_member_id === m![2])
+      if (!row) throw fail('RESOURCE_NOT_FOUND', 404)
+      row.wechat_bound = false
+      return { ...row }
+    }
     m = path.match(/^\/insurers\/([^/]+)\/grants$/)
     if (method === 'POST' && m) {
       findInsurer(m[1])
@@ -382,6 +390,8 @@ export const insurersApi = {
     current().write<Member>(`/insurers/${seg(insurerId)}/members`, 'POST', body, key),
   updateMember: (insurerId: string, memberId: string, patch: { display_name?: string; status?: Member['status'] }, key: string) =>
     current().write<Member>(`/insurers/${seg(insurerId)}/members/${seg(memberId)}`, 'PATCH', patch, key),
+  unbindWechat: (insurerId: string, memberId: string, key: string) =>
+    current().write<Member>(`/insurers/${seg(insurerId)}/members/${seg(memberId)}/unbind-wechat`, 'POST', {}, key),
   grants: async (insurerId: string) => items<Grant>(await current().read(`/insurers/${seg(insurerId)}/grants`)),
   createGrant: (insurerId: string, body: GrantBody, key: string) =>
     current().write<Grant>(`/insurers/${seg(insurerId)}/grants`, 'POST', { ...body }, key),
