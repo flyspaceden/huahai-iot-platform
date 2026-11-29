@@ -28,6 +28,10 @@ ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
 UP = ROOT / "sql/baseline/next/074_insurer_phase2.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/074_insurer_phase2_down.sql"
+UP_075 = ROOT / "sql/baseline/next/075_insurer_screen.sql"
+DOWN_075 = ROOT / "sql/baseline/next/rollback/075_insurer_screen_down.sql"
+UP_076 = ROOT / "sql/baseline/next/076_insurer_alert_push.sql"
+DOWN_076 = ROOT / "sql/baseline/next/rollback/076_insurer_alert_push_down.sql"
 
 
 @contextmanager
@@ -41,6 +45,14 @@ def _owner_tx():
             yield c
         finally:
             c.rollback()
+
+
+def _without_later(c):
+    """库里已提交 075 / 076 时，在本事务里先按顺序回退它们（074 回退有顺序守卫），结束随事务回滚。"""
+    if c.execute("SELECT to_regclass('farm.insurer_alert_deliveries')").fetchone()[0]:
+        c.execute(_strip(DOWN_076.read_text()))
+    if c.execute("SELECT to_regclass('iam.insurer_screen_accounts')").fetchone()[0]:
+        c.execute(_strip(DOWN_075.read_text()))
 
 
 def _owner(c, sql, params=()):
@@ -96,6 +108,7 @@ def test_can_read_unit_same_answers_as_before():
             c.execute("RESET ROLE")
             return out
 
+        _without_later(c)
         now = answers()
         c.execute(_strip(DOWN.read_text()))  # 回到 072 的写法
         assert "insurer_grant_unit_rows" in _owner(
@@ -191,6 +204,13 @@ def test_migration_074_round_trip():
             ).fetchone()
 
         assert state() == (True, False)
+        # 乱序回退被拒：075 / 076 还在时不能回退 074
+        for later in (UP_076, UP_075):
+            c.execute(_strip(later.read_text()))
+        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="074 回退被拒绝"):
+            with c.transaction():
+                c.execute(_strip(DOWN.read_text()))
+        _without_later(c)
         c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))  # 可重复执行
         assert state() == (False, True)

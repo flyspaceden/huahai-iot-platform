@@ -43,7 +43,7 @@ function serve(answers: Record<string, unknown>) {
 const pondAnswers = (h: Home) => ({
   '/insurer/home': h,
   '/insurer/stations/s1/geometries': { items: h.groups[0].units.map(u => ({ unit_id: u.unit_id, name: u.name, unit_type: u.unit_type, geometry: null })) },
-  '/insurer/units/u1': { unit_id: 'u1', name: 'u1 号塘', code: 'u1', unit_type: 'POND', area_value: 12, area_unit: '亩', station: { station_id: 's1', name: '永兴基地' }, organization: { id: 'o1', name: '华海公司' }, categories: h.groups[0].units[0].categories, valid_until: '2027-11-16', status: null, species: ['南美白对虾'], geometry: null },
+  '/insurer/units/u1': { unit_id: 'u1', name: 'u1 号塘', code: 'u1', unit_type: 'POND', area_value: 12, area_unit: '亩', station: { station_id: 's1', name: '永兴基地' }, organization: { id: 'o1', name: '华海公司' }, categories: h.groups[0].units[0].categories, valid_until: '2027-11-16', status: 'ACTIVE', species: ['南美白对虾'], geometry: null },
   '/insurer/units/u1/readings': { available: true, items: [{ channel_key: 'g1~c1', metric_code: 41206, metric_name: '溶解氧', unit: 'mg/L', value_text: '6.2', observed_at: '2026-11-29T02:00:00Z', probe_name: '溶氧探头' }] },
   '/insurer/units/u1/readings/series': { range: '24h', points: [{ t: '2026-11-29T01:00:00Z', v: 6 }, { t: '2026-11-29T02:00:00Z', v: 6.2 }] },
 })
@@ -151,4 +151,57 @@ it('右栏某块变成 404 后清空这一块，不保留旧数据', async () =>
   await refresh()
   await waitFor(() => expect(screen.queryByText('6.2')).toBeNull())
   expect(screen.getByRole('heading', { name: '读数' })).toBeInTheDocument()
+})
+
+/** 后端真实取值：display_state 是代码、handling 是 NONE/CLAIMED/HANDLED、设备状态是 NORMAL/DELAYED/OFFLINE。 */
+const realAlert = (alert_id: string, condition: string, handling: string, display_state: string) => ({
+  alert_id, unit_id: 'u1', unit_name: 'u1 号塘', station_name: '永兴基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
+  severity: 'WARNING', condition, handling, display_state, last_value: '3.1', peak_value: '2.8',
+  opened_at: '2026-11-29T01:00:00Z', recovered_at: null, duration_minutes: 60,
+})
+
+it('预警行显示中文状态，不出现 CLAIMED 等后端代码', async () => {
+  serve({
+    ...pondAnswers(home([unit('u1', ['PROFILE', 'ALERTS'], 'ALERTING')])),
+    '/insurer/alerts': { more: false, items: [realAlert('a1', 'ACTIVE', 'CLAIMED', 'CLAIMED'), realAlert('a2', 'ACTIVE', 'NONE', 'OPEN'), realAlert('a3', 'RECOVERED', 'NONE', 'AUTO_RECOVERED'), realAlert('a4', 'CLOSED', 'HANDLED', 'CLOSED')] },
+  })
+  window.history.replaceState(null, '', '/screens/insurer')
+  render(<InsurerScreen user={insurerUser({ insurer_id: 'i1', name: '保险公司甲' })} onLogout={async () => {}} />)
+  expect(await screen.findByText('溶解氧 · 养殖方处理中')).toBeInTheDocument()
+  expect(screen.getByText('溶解氧 · 进行中')).toBeInTheDocument()
+  expect(screen.getByText('溶解氧 · 已恢复')).toBeInTheDocument()
+  expect(screen.getByText('溶解氧 · 已结束')).toBeInTheDocument()
+  expect(screen.getAllByText(/^养殖方处理中 · /).length).toBe(1)
+  expect(document.body.textContent).not.toMatch(/CLAIMED|OPEN|AUTO_RECOVERED|CLOSED|HANDLED/)
+})
+
+it('NORMAL 设备不是警示色，DELAYED 是警示色', async () => {
+  serve({
+    ...pondAnswers(home([unit('u1', ['PROFILE', 'DEVICES'])])),
+    '/insurer/units/u1/devices': { available: true, items: [
+      { name: '1 号盒子', status: 'NORMAL', status_label: '正常', last_data_at: '2026-11-29T02:00:00Z', probes: [{ name: '溶氧探头', metric_name: '溶解氧', status: 'DELAYED', status_label: '数据延迟', last_data_at: '2026-11-29T01:00:00Z' }] },
+    ] },
+  })
+  window.history.replaceState(null, '', '/screens/insurer')
+  render(<InsurerScreen user={insurerUser({ insurer_id: 'i1', name: '保险公司甲' })} onLogout={async () => {}} />)
+  const normal = await screen.findByText('正常')
+  expect(normal).toHaveClass('st-ok')
+  expect(normal).not.toHaveClass('st-warn')
+  expect(screen.getByText('数据延迟')).toHaveClass('st-warn')
+})
+
+it('曲线点的值是字符串（后端真实取值）时也能画出来，空值和非数字的点丢掉', async () => {
+  serve({
+    ...pondAnswers(home([unit('u1', ['PROFILE', 'READINGS'])])),
+    '/insurer/units/u1/readings/series': { range: '24h', points: [
+      { t: '2026-11-29T00:00:00Z', v: null }, { t: '2026-11-29T00:30:00Z', v: 'abc' },
+      { t: '2026-11-29T01:00:00Z', v: '6' }, { t: '2026-11-29T02:00:00Z', v: '6.5' },
+    ] },
+  })
+  window.history.replaceState(null, '', '/screens/insurer')
+  render(<InsurerScreen user={insurerUser({ insurer_id: 'i1', name: '保险公司甲' })} onLogout={async () => {}} />)
+  const chart = await screen.findByRole('img', { name: /溶解氧/ })
+  expect(chart.querySelector('polyline')!.getAttribute('points')!.split(' ')).toHaveLength(2)
+  expect(screen.getByText(/最低 6 · 最高 6.5/)).toBeInTheDocument()
+  expect(screen.queryByText('这段时间没有数据。')).toBeNull()
 })

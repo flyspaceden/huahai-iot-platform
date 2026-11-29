@@ -4,10 +4,19 @@
 -- insurer_person_unbind_wechat / insurer_person_withdraw_joins。
 -- 不动任何数据：已作废的会话、已删的微信身份、已撤回的加入申请都不恢复。
 -- 回退顺序：须先回代码（后台“解除微信绑定”会调用新函数），再执行本脚本；之后才能回退 073 / 072 / 071 / 070。
--- 可重复执行。
+-- 075 或 076 还在时拒绝执行。可重复执行。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
+
+-- 回退顺序守卫：075 或 076 还在时拒绝（075 改写过 insurer_can_read_unit，076 的 insurer_member_unbind_wechat
+-- 调用本脚本要删的 farm.insurer_person_unbind_wechat），须先回退 076、075
+DO $$
+BEGIN
+  IF to_regclass('iam.insurer_screen_accounts') IS NOT NULL OR to_regclass('farm.insurer_alert_deliveries') IS NOT NULL THEN
+    RAISE EXCEPTION '074 回退被拒绝：075 或 076 仍在库里，先回退 076、075' USING ERRCODE = '55000';
+  END IF;
+END $$;
 
 DROP FUNCTION IF EXISTS admin_rpc.insurer_member_unbind_wechat(uuid, jsonb);
 

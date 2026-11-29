@@ -33,13 +33,25 @@ export interface Home {
   groups: Array<{ organization: { id: string; name: string }; station: { station_id: string; name: string }; units: HomeUnit[] }>
 }
 export interface Profile {
-  unit_id: string; name: string; code: string; unit_type: string; area_value: number | null; area_unit: string | null
+  unit_id: string; name: string; code: string; unit_type: string; area_value: number | string | null; area_unit: string | null
   station: { station_id: string; name: string }; organization: { id: string; name: string }
   categories: string[]; valid_until: string
-  status: UnitStatus; species: string[]; geometry: Geometry | null
+  /** 单元本身的状态（farm.production_units.status），不是预警 / 离线。 */
+  status: 'ACTIVE' | 'INACTIVE'; species: string[]; geometry: Geometry | null
 }
 export interface Reading { channel_key: string; metric_code: number; metric_name: string; unit: string; value_text: string; observed_at: string; probe_name: string }
 export interface SeriesPoint { t: string; v: number }
+/** 后端曲线点的数值是十进制字符串（如 "6.5"，见 alert_settings._num），也可能为 null。 */
+export interface RawSeriesPoint { t: string; v: number | string | null }
+/** 接收时把曲线点的值转成数字；空值、非数字的点丢掉。 */
+export function toPoints(raw: RawSeriesPoint[] | null | undefined): SeriesPoint[] {
+  const points: SeriesPoint[] = []
+  for (const point of raw ?? []) {
+    const v = point.v === null || point.v === '' ? NaN : Number(point.v)
+    if (Number.isFinite(v)) points.push({ t: point.t, v })
+  }
+  return points
+}
 export type SeriesRange = '24h' | '7d'
 export interface Series { range: SeriesRange; points: SeriesPoint[] }
 export interface Device {
@@ -114,10 +126,12 @@ export function insurerScreenApi(asInsurer?: string | null) {
     geometries: (stationId: string) => get<{ items: GeometryItem[] }>(`/insurer/stations/${enc(stationId)}/geometries`),
     profile: (unitId: string) => get<Profile>(unit(unitId)),
     readings: (unitId: string) => get<{ available: boolean; items: Reading[] }>(`${unit(unitId)}/readings`),
-    series: (unitId: string, channelKey: string, range: SeriesRange) => get<Series>(`${unit(unitId)}/readings/series?channel_key=${enc(channelKey)}&range=${range}`),
+    series: (unitId: string, channelKey: string, range: SeriesRange) => get<Omit<Series, 'points'> & { points: RawSeriesPoint[] }>(`${unit(unitId)}/readings/series?channel_key=${enc(channelKey)}&range=${range}`)
+      .then((data): Series => ({ ...data, points: toPoints(data.points) })),
     devices: (unitId: string) => get<{ available: boolean; items: Device[] }>(`${unit(unitId)}/devices`),
     openAlerts: () => get<{ items: Alert[]; more: boolean }>('/insurer/alerts?state=open'),
-    alert: (unitId: string, alertId: string) => get<AlertDetail>(`${unit(unitId)}/alerts/${enc(alertId)}`),
+    alert: (unitId: string, alertId: string) => get<Omit<AlertDetail, 'series'> & { series: RawSeriesPoint[] | null }>(`${unit(unitId)}/alerts/${enc(alertId)}`)
+      .then((data): AlertDetail => ({ ...data, series: data.series === null ? null : toPoints(data.series) })),
     ai: (unitId: string) => get<{ available: boolean; analysis: Analysis | null; advice: Advice[] }>(`${unit(unitId)}/ai`),
     documents: (unitId: string) => get<{ available: boolean; reports: Report[]; lab_documents: LabDocument[] }>(`${unit(unitId)}/documents`),
     mediaAccess,
@@ -160,9 +174,9 @@ const DEMO_STATIONS = [
   { organization: { id: 'demo-o1', name: '华海公司' }, station: { station_id: 'demo-s1', name: '永兴基地' } },
   { organization: { id: 'demo-o2', name: '南沙水产' }, station: { station_id: 'demo-s2', name: '万顷沙基地' } },
 ]
-function demoSeries(range: SeriesRange, base: number): SeriesPoint[] {
+function demoSeries(range: SeriesRange, base: number): RawSeriesPoint[] {
   const count = range === '24h' ? 48 : 84, step = range === '24h' ? HOUR / 2 : 2 * HOUR, now = Date.now()
-  return Array.from({ length: count }, (_, index) => ({ t: iso(now - (count - 1 - index) * step), v: Math.round((base + Math.sin(index / 5) * 0.8) * 100) / 100 }))
+  return Array.from({ length: count }, (_, index) => ({ t: iso(now - (count - 1 - index) * step), v: String(Math.round((base + Math.sin(index / 5) * 0.8) * 100) / 100) }))
 }
 
 export const demoInsurerScreenTransport: InsurerScreenTransport = {
@@ -187,7 +201,7 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
     }
     if (path === '/insurer/alerts') return answer({ more: false, items: [{
       alert_id: 'demo-a1', unit_id: 'demo-u1', unit_name: '3 号塘', station_name: '永兴基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
-      severity: 'HIGH', condition: 'ACTIVE', handling: 'ACKNOWLEDGED', display_state: '处理中', last_value: '3.1', peak_value: '2.8',
+      severity: 'WARNING', condition: 'ACTIVE', handling: 'CLAIMED', display_state: 'CLAIMED', last_value: '3.1', peak_value: '2.8',
       opened_at: iso(now - 2 * HOUR), recovered_at: null, duration_minutes: 120,
     }] })
     match = /^\/insurer\/units\/([^/]+)(\/.*)?$/.exec(path)
@@ -197,7 +211,7 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
     if (rest === '') return answer({
       unit_id: u.unit_id, name: u.name, code: u.code, unit_type: u.unit_type, area_value: pond ? 12 : 30, area_unit: '亩',
       station: DEMO_STATIONS[u.station].station, organization: DEMO_STATIONS[u.station].organization, categories: u.categories, valid_until: '2027-11-16',
-      status: u.status, species: pond ? ['南美白对虾'] : [], geometry: u.shape ? { shape: u.shape, coordinate_system: 'GCJ02' } : null,
+      status: 'ACTIVE', species: pond ? ['南美白对虾'] : [], geometry: u.shape ? { shape: u.shape, coordinate_system: 'GCJ02' } : null,
     } satisfies Profile)
     if (rest === '/readings') return answer({ available: pond, items: pond ? [
       { channel_key: 'demo-g1~do', metric_code: 41206, metric_name: '溶解氧', unit: 'mg/L', value_text: u.dissolved, observed_at: iso(now - 5 * 60_000), probe_name: '溶氧探头' },
@@ -206,15 +220,15 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
     ] : [] })
     if (rest === '/readings/series') { const range = params.get('range') === '7d' ? '7d' : '24h'; return answer({ range, points: demoSeries(range, params.get('channel_key')?.endsWith('temp') ? 24 : params.get('channel_key')?.endsWith('ph') ? 7.8 : Number(u.dissolved) || 6) }) }
     if (rest === '/devices') return answer({ available: pond, items: pond ? [{
-      name: '1 号采集盒', status: u.status === 'OFFLINE' ? 'OFFLINE' : 'ONLINE', status_label: u.status === 'OFFLINE' ? '离线' : '在线', last_data_at: iso(now - (u.status === 'OFFLINE' ? 9 * HOUR : 5 * 60_000)),
-      probes: [{ name: '溶氧探头', metric_name: '溶解氧', status: u.status === 'OFFLINE' ? 'OFFLINE' : 'ONLINE', status_label: u.status === 'OFFLINE' ? '离线' : '在线', last_data_at: iso(now - (u.status === 'OFFLINE' ? 9 * HOUR : 5 * 60_000)) }],
+      name: '1 号采集盒', status: u.status === 'OFFLINE' ? 'OFFLINE' : 'NORMAL', status_label: u.status === 'OFFLINE' ? '离线' : '正常', last_data_at: iso(now - (u.status === 'OFFLINE' ? 9 * HOUR : 5 * 60_000)),
+      probes: [{ name: '溶氧探头', metric_name: '溶解氧', status: u.status === 'OFFLINE' ? 'OFFLINE' : 'NORMAL', status_label: u.status === 'OFFLINE' ? '离线' : '正常', last_data_at: iso(now - (u.status === 'OFFLINE' ? 9 * HOUR : 5 * 60_000)) }],
     }] : [] })
     match = /^\/alerts\/([^/]+)$/.exec(rest)
     if (match) return answer({
       alert_id: 'demo-a1', unit_id: u.unit_id, unit_name: u.name, station_name: '永兴基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
-      severity: 'HIGH', condition: 'ACTIVE', handling: 'ACKNOWLEDGED', display_state: '处理中', last_value: '3.1', peak_value: '2.8',
+      severity: 'WARNING', condition: 'ACTIVE', handling: 'CLAIMED', display_state: 'CLAIMED', last_value: '3.1', peak_value: '2.8',
       opened_at: iso(now - 2 * HOUR), recovered_at: null, duration_minutes: 120, series: demoSeries('24h', 4),
-    } satisfies AlertDetail)
+    } satisfies Omit<AlertDetail, 'series'> & { series: RawSeriesPoint[] })
     if (rest === '/ai') return answer({ available: pond, analysis: pond ? {
       status: 'OK', level: 'MEDIUM', analyzed_at: iso(now - HOUR), conclusion: '夜间溶氧偏低，氨氮有上升趋势。', advice: '凌晨开足增氧，减少一次投喂。', limitation: '按溶氧、水温、pH 推算，未做化验。',
       items: [{ key: 'tan', label: '总氨氮', unit: 'mg/L', grade: 'ROUGH', low_text: '0.4', high_text: '0.9' }, { key: 'no2', label: '亚硝酸盐', unit: 'mg/L', grade: 'ROUGH', value_text: '0.12' }], inputs: null,

@@ -302,6 +302,17 @@ def test_insurer_account_never_falls_back_to_backend(apps, ins):  # noqa: F811
             assert denied(pc.request(method, path)) == "INSURER_SCREEN_ONLY", path
 
 
+def test_unbind_wechat_revokes_insurer_screen_sessions(apps, ins):  # noqa: F811
+    """平台“解除微信绑定”（076 版）：这个人之前扫码登录的保险电脑会话一并作废（需库里已执行 076）。"""
+    verify_phone(ins.person)
+    with browser(apps) as pc:
+        qr_login(pc, ins.client)
+        assert pc.get(ADMIN + "/me").status_code == 200
+        as_platform(ins, "SELECT admin_rpc.insurer_member_unbind_wechat(%s,%s::jsonb)",
+                    (ins.member["insurer_member_id"], _cmd()))
+        assert pc.get(ADMIN + "/me").status_code == 401
+
+
 def test_insurer_account_by_other_login_is_still_insurer_only(apps, ins):  # noqa: F811
     """按“账号登记在 iam.insurer_screen_accounts”判断，不按登录方式：短信登录、别的方式拿到的会话一样。"""
     verify_phone(ins.person)

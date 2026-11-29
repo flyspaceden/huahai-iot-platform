@@ -207,6 +207,11 @@ def test_migration_075_round_trip(ins):  # noqa: F811
             ).fetchone()
 
         assert state() == (True, True, False, True)
+        # 乱序回退被拒：074 已回退（以它的内部函数不在为准）时不能回退 075
+        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="075 回退被拒绝"):
+            with c.transaction():
+                c.execute("DROP FUNCTION farm.insurer_person_stop_sessions(uuid)")
+                c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))  # 可重复执行
         assert state() == (False, False, True, False)

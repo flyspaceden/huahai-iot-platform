@@ -51,8 +51,10 @@
 --                              清单内（sql/postgresql/farm/150_history_projection.sql 及 024 / 073 的重新批准都没有它），
 --                              043–073 也没有再重定义过它。
 --   admin_rpc.insurer_member_list  取 070 的定义，每个 Member 多两项 alert_push、oa_bound；属主、授权不变。
---   admin_rpc.insurer_member_unbind_wechat  取 074 的定义逐字保留，只在解除微信身份之后加一句删这个人的
---                              farm.insurer_channel_bindings 行（换了微信，旧微信不再收提醒）；属主、授权不变。
+--   admin_rpc.insurer_member_unbind_wechat  取 074 的定义逐字保留，只在解除微信身份之后加两步：删这个人的
+--                              farm.insurer_channel_bindings 行（换了微信，旧微信不再收提醒）；按 linked_admin_user_id
+--                              找到他的保险电脑账号（替身账号）并用 admin_rpc.revoke_user_sessions 作废全部电脑会话；
+--                              属主、授权不变。
 --   补充授权：huahai_admin_rpc_owner 对 farm.insurer_channel_bindings 的 SELECT (user_id, channel)（人员列表算 oa_bound）
 --   和 DELETE（后台解除微信绑定时删服务号绑定）。
 -- 新函数一律 SECURITY DEFINER + search_path=pg_catalog + 全限定名 + REVOKE PUBLIC。
@@ -63,6 +65,15 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
+
+-- 前置检查：074 必须已执行（下面改写的 admin_rpc.insurer_member_unbind_wechat 调 074 的
+-- farm.insurer_person_unbind_wechat；plpgsql 建函数时不校验被调函数，所以在这里先核）
+DO $$
+BEGIN
+  IF to_regprocedure('farm.insurer_person_unbind_wechat(uuid)') IS NULL THEN
+    RAISE EXCEPTION '076 被拒绝：074 尚未执行，先执行 074' USING ERRCODE = '55000';
+  END IF;
+END $$;
 
 -- ── 表 ───────────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS farm.insurer_channel_bindings (
@@ -595,6 +606,7 @@ DECLARE
   v_phone text;
   before_value jsonb;
   result jsonb;
+  v_admin uuid;
 BEGIN
   actor := admin_rpc.role_settings_actor();
   IF p_member_id IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
@@ -614,6 +626,12 @@ BEGIN
   before_value := admin_rpc.insurer_member_json(p_member_id);
   PERFORM farm.insurer_person_unbind_wechat(member.user_id);
   DELETE FROM farm.insurer_channel_bindings cb WHERE cb.user_id = member.user_id;
+  -- 之前扫码登录的保险电脑会话一并作废（换了微信，旧微信扫出来的电脑会话不再有效）：
+  -- 照 074 farm.insurer_person_stop_sessions 按 linked_admin_user_id 找账号、只认替身账号
+  SELECT b.linked_admin_user_id INTO v_admin FROM farm.business_users b WHERE b.user_id = member.user_id;
+  IF v_admin IS NOT NULL AND iam.is_member_shadow_account(v_admin) THEN
+    PERFORM admin_rpc.revoke_user_sessions(v_admin, pg_catalog.now());
+  END IF;
 
   result := admin_rpc.insurer_member_json(p_member_id);
   PERFORM admin_rpc.insurer_write_audit(actor, 'insurer.member.unbind_wechat', key_hash, command_value,

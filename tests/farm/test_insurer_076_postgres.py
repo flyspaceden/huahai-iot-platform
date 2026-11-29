@@ -415,6 +415,15 @@ def _original(path, head):
     return text[text.index(head):].split("AS $$", 1)[1].split("$$;", 1)[0]
 
 
+def test_migration_076_requires_074():
+    with _tx(apply=False) as c:
+        c.execute("SELECT 1")  # 先开事务，下面的 c.transaction() 才是保存点（结束时整体回滚）
+        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="074 尚未执行"):
+            with c.transaction():
+                c.execute("DROP FUNCTION farm.insurer_person_unbind_wechat(uuid)")
+                c.execute(_strip(UP.read_text()))
+
+
 def test_migration_076_round_trip():
     with _tx() as c:
         c.execute(_strip(DOWN.read_text()))
@@ -434,6 +443,7 @@ def test_migration_076_round_trip():
         assert all(_one(c, "SELECT to_regprocedure(%s)", (f,)) is not None for f in FUNCTIONS)
         assert "insurer_alert_deliveries" in _body_of(c, "farm.runtime_task_scopes(text,uuid,uuid,integer)")
         assert "insurer_channel_bindings" in _body_of(c, "admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)")
+        assert "revoke_user_sessions" in _body_of(c, "admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)")
         owners = c.execute("SELECT c.relname, pg_get_userbyid(c.relowner) FROM pg_class c "
                            "WHERE c.oid IN (" + ",".join(f"'farm.{t}'::regclass" for t in TABLES) + ")").fetchall()
         assert {o for _, o in owners} == {"huahai_owner"}
