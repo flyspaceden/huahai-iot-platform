@@ -1,6 +1,6 @@
 # 保险公司查看授权第 5 期 本机验收记录（2026-11-29）
 
-状态：**合并、合并期待办、封闭性测试、全量测试（第 1–3 节）已完成；本机验收（计划 Task 6 Step 4）待验收子代理执行（第 4 节）。未部署。**
+状态：**本机验收已完成（2026-11-29）**（第 1–4 节全部完成，6 条验收 + 附加检查全部通过；未部署）
 
 对应设计与计划：`docs/plans/INSURER_ACCESS_DESIGN_20261128.md`（§4、§7、§9.1、§12.2 二和五、§16）、`docs/plans/INSURER_ACCESS_PHASE5_PLAN_20261129.md`。
 部署说明：`docs/DEPLOYMENT.md` 第 16.9 节。
@@ -67,7 +67,32 @@
 
 ## 4. 本机验收结果
 
-待验收子代理填写。
+验收子代理（Opus high），2026-11-29，HEAD `3dff650`，测试库 55853（077 常驻）。不改产品代码；验收脚本放在会话临时目录，不进仓库。
+
+**做法**
+
+- 接口：一个 pytest 脚本串起全过程。后台用真实 `create_admin_app`（真实 `farm_iam_authenticator` + 真实农事服务，连接角色 `huahai_admin_login` / `huahai_farm_runtime`），平台超管用账号密码登录，经 HTTP 建大屏幕账号、改状态、重设密码、停用/恢复保险公司；保险人员用小程序会话，并用扫码真实登录电脑。场景用 `insurer_scene`：保险公司授权东平 1 号塘全部种类（30 天后到期）、东平 2 号塘档案+读数（200 天后到期），1 号塘有一张照片。
+- 浏览器：本机起后台接口（回环 18990，连 55853）+ admin-web `vite`（api 模式，回环 14390），内置浏览器真实点击。夹具注：小程序应用和后台应用在测试里各有一个私有文件目录，脚本把照片文件拷到后台应用的目录（生产是同一个目录，不涉及产品代码）。
+
+| # | 验收项 | 实际结果 | 结论 |
+|---|---|---|---|
+| 1 | 建账号 → 账号密码登录 → 保险大屏，内容和这家保险公司的人一致 | 接口：建账号 201、列表有它、电脑账号只有 VIEWER；登录 200，`function_access`=`INSURER_SCREEN` / `insurer_account:"DISPLAY"` / 这家保险公司，`/me` 相同。23 个 `/insurer/` 路由中的读接口，大屏与“保险人员扫码登录的电脑”“保险人员小程序”逐个比对 32 次，状态码和内容全部一致（下载比字节）；看到的塘恰好是授权的两口；`/insurer/me` = 账号名、`alert_push:false`。浏览器：平台超管在“保险公司 › 大屏幕账号”点“新建大屏幕账号”，建好后只显示一次密码，列表出现“正常 / 还没登录过”；退出后用这组账号密码在登录页登录，直接落到 `/screens/insurer`（“××保险 · 承保监测”，2 口塘“已授权”） | 通过 |
+| 2 | 地址栏改 `/organizations`、`/insurers`；直接请求后台和农事其他接口 | 浏览器：地址栏输入 `/organizations`、`/insurers`、`/?workspace=insurers`，都回到 `/screens/insurer`；整页只发出 `/insurer/…` 读请求，全部 200。接口：后台 `/organizations`、`/insurers`、`/users`、`/screens`、`/insurers/{id}/display-accounts`，农事 `/me/companies`、`/organizations/{id}/bootstrap`、`/organizations/{id}/units`，以及 POST `/auth/password/set`、`/auth/sessions/revoke-others`、`/insurers`，全部 403 `INSURER_SCREEN_ONLY`；`/me`、`/me/logins` 200 | 通过 |
+| 3 | 一直登录；重设密码；停用；恢复 | 接口登录的会话 `idle_expires_at` = `absolute_expires_at` = 签发后 3650 天（2026-11-29 → 2036-11-26），浏览器登录那条同样；时钟拨后 9 小时 / 20 天 / 400 天 `/me` 仍 200；续期 Cookie `Max-Age=315360000`。重设密码 → 屏幕 `/me` 401、旧密码 401、新密码 200；停用 → `/me` 401、登录 401；恢复 → 登录 200 | 通过 |
+| 4 | 停用保险公司 → 人（小程序、电脑）和大屏全部退出；恢复后大屏能登录、授权照旧 | 停用前三处都 200；停用后小程序 `/insurer/home`、`/me`，扫码电脑 `/me`、`/insurer/home`，大屏 `/me`、`/insurer/home` 全部 401；两个电脑账号没有未作废的会话，大屏电脑账号 `DISABLED`；停用期间大屏登录 401。恢复后大屏登录 200，授权列表与停用前完全相同，`/insurer/home` 与停用前完全相同（人的旧小程序会话仍 401，按设计重新登录即可） | 通过 |
+| 5 | 列表卡片“还剩 N 天”，30 天内警示色 | 接口：`next_expiry_in_days` 与最近到期那条授权的 `expires_in_days` 相同（29，按北京日期算），`next_expiry` 就是它的到期日；没有生效授权的保险公司两项都为空。浏览器：甲卡片“最近到期 2026-12-19 · 还剩 19 天”带 `is-warn`（颜色 `#8F5600`、加粗），乙卡片“最近到期 2027-06-17 · 还剩 199 天”为普通灰色 | 通过 |
+| 6 | 整个过程 `farm.business_users` 没有为大屏幕账号新增任何一行 | 从建大屏幕账号前到全部流程结束：`farm.business_users` 4128 → 4128，没有新行；全库 47 个大屏幕账号，没有任何业务人员关联到它们，它们在 `iam.user_organization_scopes` / `iam.user_station_scopes` / `iam.function_permission_sets` 都是 0 行（浏览器建的那个之后再查仍为 0） | 通过 |
+
+**附加检查**
+
+| 检查 | 结果 | 结论 |
+|---|---|---|
+| 一直登录只对大屏幕账号：平台超管账号密码登录的会话、保险人员扫码登录的电脑会话 | 都是空闲 15 分钟、最长 8 小时 | 通过 |
+| 大屏幕账号调本人设置类接口 | `GET /insurer/me/alert-channels`、`PATCH /insurer/me`、`POST …/wechat-oa/bind-token`、`DELETE …/wechat-oa`、`POST /insurer/me/alert-subscriptions` 全部 404 `RESOURCE_NOT_FOUND` | 通过 |
+| 大屏幕账号带 `as_insurer`（自己这家保险公司） | 除下载外每个 `/insurer/` 路由都 404 | 通过 |
+| 大屏幕账号的文件凭据给保险人员用 | 大屏自己用 200 且字节就是那张照片；给保险人员扫码电脑用 404、给小程序用 404；反过来保险人员电脑的凭据给大屏用也 404 | 通过 |
+
+结论：6 条验收全部通过，附加检查全部通过，没有发现问题。
 
 ## 5. 上线前闸门与遗留
 
