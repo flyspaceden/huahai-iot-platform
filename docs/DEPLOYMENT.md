@@ -2510,7 +2510,40 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_co
 psql -X -d huahai_iot -Atc "SELECT to_regclass('iam.insurer_screen_accounts'), to_regprocedure('farm.insurer_preview(uuid)')"   # 两个都空
 ```
 
-- **075 回退会停用全部保险电脑账号**：删表之前把登记过的每个电脑账号改成 `DISABLED`，并作废它们的全部电脑会话（否则回退后它们会变成带 VIEWER 角色、能用短信登录后台的普通“无公司范围账号”）。账号行、角色、手机号身份保留不删。重新执行 075 后这些账号仍是停用的：075 只接受可用的已关联账号，对应保险人员扫码登录会被拒绝，要平台手工处理。
+- **075 回退会停用全部保险电脑账号**：删表之前把登记过的每个电脑账号改成 `DISABLED`，并作废它们的全部电脑会话（否则回退后它们会变成带 VIEWER 角色、能用短信登录后台的普通“无公司范围账号”）。账号行、角色、手机号身份保留不删。重新执行 075 后这些账号仍是停用的，**重新扫码也不会新建账号**：`admin_rpc.ensure_insurer_shadow_account` 看到这个人已关联（`linked_admin_user_id` 不为空）但账号已停用就返回空，扫码登录被拒。恢复办法见下面“回退 075 后再执行 075：恢复保险电脑账号”。
+- 075 回退有顺序守卫：074 已回退时拒绝执行（报“075 回退被拒绝”）；074 回退在 075 或 076 还在时拒绝执行（报“074 回退被拒绝”）。
+
+**回退 075 后再执行 075：恢复保险电脑账号**（以 huahai_owner；表在回退时已删，所以要在回退**之前**先存下登记名单）：
+
+```bash
+# 1) 回退 075 之前：存下登记名单（不含手机号，只有两列编号）
+psql -X -d huahai_iot -Atc "COPY (SELECT admin_user_id, user_id FROM iam.insurer_screen_accounts) TO STDOUT WITH CSV" \
+  > /root/insurer_screen_accounts_$(date +%Y%m%d%H%M).csv
+# 2) 回退 075 …（上面的步骤）… 再执行 075（16.7 开头的步骤）
+# 3) 按名单恢复：先登记、再改回 ACTIVE（顺序不能反，否则账号会短暂成为普通“无公司范围账号”）；
+#    只恢复“人仍是保险在用人员、关联没变、仍是替身账号”的，其余保持停用
+psql -X -v ON_ERROR_STOP=1 -d huahai_iot <<'SQL'
+BEGIN;
+CREATE TEMP TABLE saved(admin_user_id uuid, user_id uuid) ON COMMIT DROP;
+\copy saved FROM '/root/insurer_screen_accounts_<时间>.csv' WITH CSV
+INSERT INTO iam.insurer_screen_accounts(admin_user_id, user_id)
+SELECT s.admin_user_id, s.user_id FROM saved s
+JOIN farm.business_users b ON b.user_id = s.user_id
+WHERE b.status = 'ACTIVE' AND b.linked_admin_user_id = s.admin_user_id
+  AND farm.person_is_active_insurer(s.user_id) AND iam.is_member_shadow_account(s.admin_user_id)
+ON CONFLICT (user_id) DO UPDATE SET admin_user_id = EXCLUDED.admin_user_id;
+UPDATE iam.admin_users u SET status = 'ACTIVE'
+FROM iam.insurer_screen_accounts a JOIN saved s ON s.admin_user_id = a.admin_user_id
+WHERE u.user_id = a.admin_user_id AND u.status = 'DISABLED';
+COMMIT;
+SQL
+```
+
+- 回退前没存名单时，用下面的查询列出候选（在用保险人员、关联的替身账号是 `DISABLED`），**和平台逐个核对**（回退前就被平台停用的账号也会列出来，分不出来），
+  把确认要恢复的写进同样两列的 CSV，再按第 3 步恢复：
+  `SELECT b.linked_admin_user_id, b.user_id FROM farm.business_users b JOIN iam.admin_users u ON u.user_id = b.linked_admin_user_id WHERE b.status = 'ACTIVE' AND u.status = 'DISABLED' AND farm.person_is_active_insurer(b.user_id) AND iam.is_member_shadow_account(b.linked_admin_user_id);`
+- 恢复后这些人的旧电脑会话仍是作废的，要重新扫码登录一次；之后核对 `admin_rpc.insurer_screen_identity` 对恢复的账号不为空。
+- 以上已在本地测试库验证：回退 075 → 再执行 075 后扫码返回空；按名单恢复后扫码返回原账号、状态 `ACTIVE`。
 - 回退后扫码又只认养殖公司在用成员；保险人员扫码会得到“请先在小程序里加入公司”。
 - 16.5 的整体回退顺序相应变为：075 → 074 → 073 → 072 → 071 → 070。
 
@@ -2523,7 +2556,7 @@ psql -X -d huahai_iot -Atc "SELECT to_regclass('iam.insurer_screen_accounts'), t
 
 | 迁移 | 内容 | 回退 |
 |---|---|---|
-| `076_insurer_alert_push.sql` | 三张平台级新表 `farm.insurer_channel_bindings` / `insurer_alert_subscriptions` / `insurer_alert_deliveries`（属主 `huahai_owner`，运行账号无直接权限）；保险人员自用的 5 个函数、通知进程用的 4 个函数（只授 `huahai_farm_runtime`）；改写 042 的 `farm.runtime_task_scopes`（`notifications` 分支多一支“有到期的保险发送记录”）、070 的 `admin_rpc.insurer_member_list`（多 `alert_push`、`oa_bound`）、074 的 `admin_rpc.insurer_member_unbind_wechat`（解除微信绑定时一并删服务号绑定） | `rollback/076_insurer_alert_push_down.sql`（还原 042、070、074 的原文，删新函数和三张表；**会丢掉保险人员的服务号绑定、小程序订阅额度和全部保险发送记录**） |
+| `076_insurer_alert_push.sql` | 三张平台级新表 `farm.insurer_channel_bindings` / `insurer_alert_subscriptions` / `insurer_alert_deliveries`（属主 `huahai_owner`，运行账号无直接权限）；保险人员自用的 5 个函数、通知进程用的 4 个函数（只授 `huahai_farm_runtime`）；改写 042 的 `farm.runtime_task_scopes`（`notifications` 分支多一支“有到期的保险发送记录”）、070 的 `admin_rpc.insurer_member_list`（多 `alert_push`、`oa_bound`）、074 的 `admin_rpc.insurer_member_unbind_wechat`（解除微信绑定时一并删服务号绑定、作废这个人的保险电脑会话） | `rollback/076_insurer_alert_push_down.sql`（还原 042、070、074 的原文，删新函数和三张表；**会丢掉保险人员的服务号绑定、小程序订阅额度和全部保险发送记录**） |
 
 可重复执行。**不改 `farm.can_read_unit`、不碰历史投影契约**（`runtime_task_scopes` 不在契约清单里，已核对 150 / 024 / 073）。
 
@@ -2561,6 +2594,10 @@ psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_farm_runtime',
   确认服务号和小程序订阅各收到一条、能点开进保险预警详情、内容没有阈值和人名；确认通过后再给真实的保险公司开。**
 - 同一条预警在养殖公司的小程序和后台预警详情里，通知名单和处理过程里没有这个测试保险人员；预警设置页的接收人里也没有。
 - 后台人员表“预警提醒”一列与这个人的实际状态一致。
+- 保险人员在小程序“我的”页**解除服务号绑定成功**（`DELETE /api/iot/farm/v1/insurer/me/alert-channels/wechat-oa`，edge 与 relay 两层都要通）。
+  注意：示例 `deploy/farm/nginx-farm-edge.locations.conf.example` 第 82 行（relay 第 88 行）的 `limit_except GET POST PUT PATCH` 不含 DELETE，
+  这是原有问题（养殖公司服务号解绑同样是 DELETE）；上线时核对线上配置已放行 DELETE，否则解绑得 405/403。
+- 平台在“保险公司 → 人员”给这个测试保险人员“解除微信绑定”后，他之前扫码登录的保险大屏退回登录页（电脑会话已作废）。
 
 **回退：先回小程序和代码（API 与全部 farm worker 一起切回不含第 4 期代码的 release，并去掉本节 5 条 nginx 放行、reload），再回 076；之后才能按 16.7 回 075。**
 反过来（新代码还在跑就回 076）：通知规划每条都报 warning、保险提醒全丢，“我的”页提醒设置报错。
@@ -2572,5 +2609,6 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_co
 psql -X -d huahai_iot -Atc "SELECT to_regclass('farm.insurer_alert_deliveries'), to_regprocedure('farm.insurer_alert_reserve(uuid,text,text,text)')"   # 两个都空
 ```
 
+- 076 正向执行先核 074 已执行（`farm.insurer_person_unbind_wechat` 不在就报“076 被拒绝：074 尚未执行”）。
 - 076 回退删三张表：保险人员的服务号绑定、订阅额度、发送记录都没了；再执行 076 后要重新绑定服务号、重新增加提醒次数。`farm.insurer_members.alert_push` 是 070 的列，不动。
 - 16.5 的整体回退顺序相应变为：076 → 075 → 074 → 073 → 072 → 071 → 070。
