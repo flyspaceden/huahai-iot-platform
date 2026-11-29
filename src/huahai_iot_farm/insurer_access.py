@@ -62,6 +62,50 @@ def _lookup(service, actor):
     )
 
 
+def resolve(service, actor, as_insurer=None) -> tuple[dict | None, list[dict]]:
+    """(保险身份, 此刻可见单元)。
+    - as_insurer 为空：按当前人取（同 _lookup）；
+    - as_insurer 有值（平台预览）：当前人不是平台超管（电脑会话）→ (None, [])；是 → 身份级只读事务里
+      SELECT farm.insurer_preview(as_insurer)，事务带 platform_super_admin=True 和 admin_id，不带业务身份。"""
+    if as_insurer is None:
+        found = _lookup(service, actor)
+        return found["insurer"], found["units"] or []
+    try:
+        wanted = str(UUID(str(as_insurer)))
+    except ValueError:
+        return None, []
+    preview = _preview_actor(actor)
+    if preview is None:
+        return None, []
+    found = service.run(
+        preview,
+        None,
+        lambda tx: tx.one("SELECT farm.insurer_preview(%s) AS preview", (wanted,))["preview"],
+        read_only=True,
+    )
+    if not found or not found.get("insurer"):
+        return None, []
+    return found["insurer"], found.get("units") or []
+
+
+def _preview_actor(actor):
+    """平台预览用的事务身份：只有电脑会话的平台超管才有；不带业务身份（看到的只按保险公司的授权算，
+    不沾操作人自己在养殖公司里的成员关系），不带电脑账号的基地范围。"""
+    if actor.get("platform_super_admin") is not True or not actor.get("admin_user_id"):
+        return None
+    return {**actor, "user_id": None, "iam_stations": None}
+
+
+def _tx_actor(actor, as_insurer):
+    """替身事务用的身份：预览时换成 _preview_actor（resolve 已核过是平台超管）。"""
+    if as_insurer is None:
+        return actor
+    preview = _preview_actor(actor)
+    if preview is None:
+        fail()
+    return preview
+
+
 def _prepare(service, tx, visible, page=None):
     """替身事务里的请求上下文（api.py 的 run() 给公司接口设的那几样，保险查看不经过它）。"""
     tx.insurer_visible = visible
@@ -80,13 +124,16 @@ def _run(service, actor, organization_id, read, insurer_view):
         raise
 
 
-def view(service, actor, unit_id: str, category: str, operation, *, also=(), widen=False, page=None):
+def view(
+    service, actor, unit_id: str, category: str, operation, *, also=(), widen=False, page=None, as_insurer=None
+):
     """以保险查看替身读一口塘：operation(tx) 在该塘所属公司的只读事务里执行，返回值过 formulas.filter_response。
     - also：这口塘同时开了这些种类时，把它们的权限码也并进替身（没开的不并）；
     - widen：替身范围放到“这家公司里此刻开了 category 的全部可见单元”，默认只有这一口；
     - page：(signing_key, cursor, limit, filters)，给了就设 tx.pagination。
     事务里可用：tx.insurer_unit（insurer_visible_units 里这口塘那一项）、tx.insurer_visible（此刻全部可见单元）、
-    tx.alert_cursor_key（= service.alert_cursor_key）。"""
+    tx.alert_cursor_key（= service.alert_cursor_key）。
+    as_insurer：平台预览（见 resolve），范围和种类按这家保险公司此刻的授权算。"""
     from . import formulas
 
     if category not in CATEGORY_PERMISSIONS or any(other not in CATEGORY_PERMISSIONS for other in also):
@@ -95,8 +142,8 @@ def view(service, actor, unit_id: str, category: str, operation, *, also=(), wid
         wanted = str(UUID(str(unit_id)))
     except ValueError:
         fail()
-    found = _lookup(service, actor)
-    me = found["insurer"]
+    me, visible = resolve(service, actor, as_insurer)
+    found = {"insurer": me, "units": visible}
     unit = next((u for u in found["units"] if str(u["unit_id"]) == wanted), None) if me else None
     if not unit or category not in (unit.get("categories") or []):
         fail()
@@ -121,7 +168,7 @@ def view(service, actor, unit_id: str, category: str, operation, *, also=(), wid
 
     return _run(
         service,
-        actor,
+        _tx_actor(actor, as_insurer),
         unit["organization_id"],
         read,
         InsurerView(
@@ -133,18 +180,20 @@ def view(service, actor, unit_id: str, category: str, operation, *, also=(), wid
     )
 
 
-def view_by_company(service, actor, category: str, operation) -> list:
+def view_by_company(service, actor, category: str, operation, *, as_insurer=None) -> list:
     """开放了 category 的单元按公司分组，每家公司一个只读替身事务；
     operation(tx, units) 的结果按公司顺序（insurer_visible_units 的排序）收集成列表。
-    某口塘在两次事务之间失效时去掉它继续（units 与 tx.insurer_units 都只剩仍有效的），一家公司全失效就跳过这家。"""
+    某口塘在两次事务之间失效时去掉它继续（units 与 tx.insurer_units 都只剩仍有效的），一家公司全失效就跳过这家。
+    as_insurer：平台预览（见 resolve）。"""
     from . import formulas
 
     if category not in CATEGORY_PERMISSIONS:
         fail()
-    found = _lookup(service, actor)
-    me = found["insurer"]
+    me, visible = resolve(service, actor, as_insurer)
+    found = {"insurer": me, "units": visible}
     if not me:
         return []
+    tx_actor = _tx_actor(actor, as_insurer)
     by_company: dict[str, list[dict]] = {}
     for unit in found["units"]:
         if category in (unit.get("categories") or []):
@@ -161,7 +210,7 @@ def view_by_company(service, actor, category: str, operation) -> list:
             results.append(
                 _run(
                     service,
-                    actor,
+                    tx_actor,
                     organization_id,
                     read,
                     InsurerView(

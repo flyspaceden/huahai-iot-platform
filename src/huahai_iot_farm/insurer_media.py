@@ -5,7 +5,8 @@
 - 报告和检测资料：S = 这家保险公司此刻在这家养殖公司里开了“报告和检测资料”的全部单元（view(widen=True) 后的
   tx.insurer_units）；只列 unit_ids 含这口塘、且 unit_ids 全在 S 里的。不借用 quality_reports 的列表和 read_scope_sql。
 - 文件凭据：另开一对身份级路由，不改公司接口的 access-url / download，也不经 media.asset_access。
-  凭据 = JSON 的十六进制 + "." + HMAC-SHA256，120 秒；下载时核签名、过期（410）、文件、人、保险公司、会话，
+  凭据 = JSON 的十六进制 + "." + HMAC-SHA256，120 秒，带 kind=INSURER（下载时核对，不对 404）；平台预览时
+  凭据里记 as_insurer，下载按它重做判定。下载时核签名、种类、过期（410）、文件、人、保险公司、会话，
   再重做一遍归属和授权判定。拿不到一律 404。"""
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from .repository import FarmError, fail
 
 GRANT_SECONDS = 120
 GRANT_HEADER = "X-Farm-Media-Grant"
+GRANT_KIND = "INSURER"
 LIST_LIMIT = 100
 PHOTO_PAGE = 30
 PHOTO_FIELDS = ("photo_id", "asset_id", "captured_at", "capture_date", "category_code")
@@ -111,9 +113,10 @@ def _document_asset(tx, unit_id, asset_id):
     ) or tx.one(_LAB.format(extra=only, limit=1), (tx.org, str(unit_id), scope, str(asset_id)))
 
 
-def _authorize(ctx, request, unit_id, asset_id) -> tuple[str, str]:
+def _authorize(ctx, request, unit_id, asset_id, as_insurer) -> tuple[str, str]:
     """(种类, 文件类型)：这口塘的照片 → PHOTOS；“报告和检测资料”规则下可见的报告 PDF 或资料原件 → DOCUMENTS。
-    经 ctx.unit 开查看事务（换一个只回原值的 result，不包成响应）；没开这一类的 404 换下一类试，都不中 404。"""
+    经 ctx.unit 开查看事务（换一个只回原值的 result，不包成响应）；没开这一类的 404 换下一类试，都不中 404。
+    as_insurer：平台预览的保险公司编号（None 为本人查看），显式传给 ctx.unit，不读请求里的查询参数。"""
     raw = dataclasses.replace(ctx, result=lambda _request, value: value)
     for category, find, kw in (
         ("PHOTOS", _photo_asset, {}),
@@ -121,7 +124,8 @@ def _authorize(ctx, request, unit_id, asset_id) -> tuple[str, str]:
     ):
         try:
             found = raw.unit(
-                request, unit_id, category, lambda tx, find=find: {"row": find(tx, unit_id, asset_id)}, **kw
+                request, unit_id, category, lambda tx, find=find: {"row": find(tx, unit_id, asset_id)},
+                as_insurer=as_insurer, **kw,
             )["row"]
         except FarmError as exc:
             if exc.status != 404:
@@ -132,9 +136,9 @@ def _authorize(ctx, request, unit_id, asset_id) -> tuple[str, str]:
     fail()
 
 
-def authorize(ctx, request, unit_id, asset_id) -> str:
+def authorize(ctx, request, unit_id, asset_id, *, as_insurer=None) -> str:
     """返回 "PHOTOS" 或 "DOCUMENTS"，否则 404。access 和 download 都调它。"""
-    return _authorize(ctx, request, unit_id, asset_id)[0]
+    return _authorize(ctx, request, unit_id, asset_id, as_insurer)[0]
 
 
 def _sign(ctx, claims) -> str:
@@ -152,9 +156,14 @@ def _claims(ctx, token) -> dict:
         if not hmac.compare_digest(signature, expected):
             fail()
         claims = json.loads(bytes.fromhex(encoded))
-        if not isinstance(claims, dict) or type(claims.get("exp")) is not int:
+        # 只认保险查看自己的凭据（kind=INSURER），别的凭据结构再像也不通用
+        if not isinstance(claims, dict) or claims.get("kind") != GRANT_KIND:
+            fail()
+        if type(claims.get("exp")) is not int:
             fail()
         UUID(str(claims["unit"]))
+        if claims.get("as_insurer") is not None:
+            UUID(str(claims["as_insurer"]))
         return claims
     except (ValueError, KeyError, TypeError):
         fail()
@@ -195,14 +204,16 @@ def install(router, ctx):
 
     @router.post("/insurer/units/{unit_id}/media/{asset_id}/access")
     def insurer_media_access(request: Request, unit_id: UUID, asset_id: UUID):
-        actor, insurer, _units = ctx.who(request)
-        authorize(ctx, request, unit_id, asset_id)
+        as_insurer = ctx.preview(request)
+        actor, insurer, _units = ctx.who(request, as_insurer=as_insurer)
+        authorize(ctx, request, unit_id, asset_id, as_insurer=as_insurer)
         admin = bool(actor.get("admin_user_id"))
         if admin and not actor.get("admin_session_id"):
             fail("AUTH_REQUIRED", "电脑端查看必须使用当前登录", 401)
         if not admin and not actor.get("session_id"):
             fail("AUTH_REQUIRED", "文件查看必须关联当前有效会话", 401)
         claims = {
+            "kind": GRANT_KIND,
             "asset": str(asset_id),
             "unit": str(unit_id),
             "actor": str(actor["user_id"]),
@@ -210,6 +221,8 @@ def install(router, ctx):
             "admin_user_id": str(actor["admin_user_id"]) if admin else None,
             "admin_session_id": str(actor["admin_session_id"]) if admin else None,
             "insurer": str(insurer["insurer_id"]),
+            # 平台预览时记下预览的保险公司；下载按它（不按下载请求的查询参数）重做判定
+            "as_insurer": as_insurer,
             "exp": int(_now()) + GRANT_SECONDS,
         }
         return ctx.result(request, {
@@ -220,8 +233,10 @@ def install(router, ctx):
 
     @router.get("/insurer/media/{asset_id}/download")
     def insurer_media_download(request: Request, asset_id: UUID):
-        actor, insurer, _units = ctx.who(request)
+        ctx._actor(request)  # 会话失效先 401，再看凭据
         claims = _claims(ctx, request.headers.get(GRANT_HEADER, ""))
+        as_insurer = claims.get("as_insurer")
+        actor, insurer, _units = ctx.who(request, as_insurer=as_insurer)
         if claims["exp"] <= _now():
             fail("MEDIA_GRANT_EXPIRED", "文件查看授权已过期，请重新打开", 410)
         if (
@@ -231,7 +246,7 @@ def install(router, ctx):
             or not _same_session(actor, claims)
         ):
             fail()
-        _category, content_type = _authorize(ctx, request, claims["unit"], asset_id)
+        _category, content_type = _authorize(ctx, request, claims["unit"], asset_id, as_insurer)
         path = ctx.service.private_storage_root / str(asset_id)
         if not path.is_file():
             fail()

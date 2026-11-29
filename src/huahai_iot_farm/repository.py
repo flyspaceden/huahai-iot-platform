@@ -1057,9 +1057,11 @@ class PostgresFarmRepository:
         if history_queue and not (screen_account and getattr(operation, "screen_history_queue", False)):
             fail("SCOPE_FORBIDDEN", "大屏幕账号只能读取", 403)
         read_only = read_only or (screen_account and not history_queue)
-        # 保险查看替身（insurer_access.view）：一律只读，必须有人、有被看那口塘所属的公司
+        # 保险查看替身（insurer_access.view）：一律只读，必须有人、有被看那口塘所属的公司。
+        # 唯一可以没有人的是平台预览（as_insurer）：平台超管 + 电脑会话（admin_id），范围只按保险公司的授权算。
         if insurer_view is not None:
-            if not actor or not organization_id or screen_account or history_queue:
+            previewing = not actor and platform_super_admin and admin_id
+            if (not actor and not previewing) or not organization_id or screen_account or history_queue:
                 fail("SCOPE_FORBIDDEN", "保险查看缺少身份或公司", 403)
             read_only = True
         for attempt in range(3):
@@ -1140,6 +1142,9 @@ set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),s
                             str(value) for value in (allowed if iam_stations is None else iam_stations)
                             if str(value) in allowed
                         ]
+                    elif insurer_view is not None:
+                        # 保险查看的范围只由授权定，不受电脑账号的基地范围影响
+                        tx.iam_stations = None
                     else:
                         tx.iam_stations = (
                             None if organization_id and tx.is_company_permission_owner() else iam_stations
