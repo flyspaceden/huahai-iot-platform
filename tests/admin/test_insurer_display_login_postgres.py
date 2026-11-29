@@ -152,8 +152,29 @@ def denied(response):
     return response.json()["error"]["reason_code"]
 
 
+def business_user_count():
+    with owner() as c:
+        return c.execute("SELECT count(*) FROM farm.business_users").fetchone()[0]
+
+
+def assert_no_scope_or_business_user(account, insurer, business_users_before):
+    """大屏幕账号绝不能有业务人员、公司范围、基地范围、功能权限集；建账号也不写保险人员。"""
+    user_id = admin_user_of(account)
+    with owner() as c:
+        def count(sql, value):
+            return c.execute(sql, (value,)).fetchone()[0]
+
+        assert count("SELECT count(*) FROM iam.user_organization_scopes WHERE user_id=%s", user_id) == 0
+        assert count("SELECT count(*) FROM iam.user_station_scopes WHERE user_id=%s", user_id) == 0
+        assert count("SELECT count(*) FROM iam.function_permission_sets WHERE user_id=%s", user_id) == 0
+        assert count("SELECT count(*) FROM farm.business_users WHERE linked_admin_user_id=%s", user_id) == 0
+        assert count("SELECT count(*) FROM farm.insurer_members WHERE insurer_id=%s", insurer["insurer_id"]) == 0
+    assert business_user_count() == business_users_before
+
+
 def test_display_account_reaches_only_insurer_reads(display):
     platform = platform_browser(display)
+    business_users_before = business_user_count()
     insurer, account, login_name = new_screen(display, platform)
     assert set(account) == {"display_account_id", "insurer_id", "name", "login_name", "status", "last_login_at",
                             "version"}
@@ -179,6 +200,8 @@ def test_display_account_reaches_only_insurer_reads(display):
         me = data(pc.get(FARM + "/insurer/me"))
         assert me == {"insurer": {"insurer_id": insurer["insurer_id"], "name": insurer["name"]},
                       "display_name": "会议室大屏", "alert_push": False}
+        data(pc.get(FARM + "/insurer/units"))
+    assert_no_scope_or_business_user(account, insurer, business_users_before)
     platform.__exit__(None, None, None)
 
 
