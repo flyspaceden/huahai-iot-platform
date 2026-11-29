@@ -117,34 +117,37 @@ it('添加人员失败时显示对应中文', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('这个手机号已经是养殖公司的人，不能再加为保险公司的人')
 })
 
-it('授权里含已停用的塘时修改能保存，提交的 unit_ids 不含停用的那口', async () => {
-  const stale: Grant = { ...grant, scope: { ...grant.scope, units: [...grant.scope.units, { unit_id: 'u9', name: '9 号塘', unit_type: 'POND', station_id: 's1', station_name: '永兴基地' }] } }
-  serve([stale])
-  mutate.mockResolvedValue({ ...grant, version: 4 })
-  render(<InsurersPage />)
-  const card = await screen.findByRole('article', { name: /华海公司/ })
-  fireEvent.click(within(card).getByRole('button', { name: '修改' }))
-  const drawer = await screen.findByRole('dialog', { name: '修改授权 · 保险公司甲' })
-  expect(await within(drawer).findByText('已停用的塘或基地不再出现在授权里：9 号塘')).toBeVisible()
-  expect(within(drawer).getByText(/永兴基地：3 号塘、4 号塘；/)).toBeVisible()
-  await act(async () => { fireEvent.click(within(drawer).getByRole('button', { name: '保存授权' })) })
-  const [path, method, body] = mutate.mock.calls[0]
-  expect([path, method]).toEqual(['/insurers/i1/grants/g1', 'PATCH'])
-  expect(body.scope).toEqual({ mode: 'UNITS', station_ids: [], unit_ids: ['u3', 'u4'] })
-  expect(body.expected_version).toBe(3)
-})
+const stale: Grant = { ...grant, scope: { ...grant.scope, units: [...grant.scope.units, { unit_id: 'u9', name: '9 号塘', unit_type: 'POND', station_id: 's1', station_name: '永兴基地' }] } }
 
-it('延期一年时去掉已停用的塘，并在卡片上提示', async () => {
-  const stale: Grant = { ...grant, scope: { ...grant.scope, units: [...grant.scope.units, { unit_id: 'u9', name: '9 号塘', unit_type: 'POND', station_id: 's1', station_name: '永兴基地' }] } }
+it('含停用塘的授权延期一年：原范围原样提交，unit_ids 仍含停用的那口', async () => {
   serve([stale])
-  mutate.mockResolvedValue({ ...grant, valid_until: '2028-11-16', version: 4 })
+  mutate.mockResolvedValue({ ...stale, valid_until: '2028-11-16', version: 4 })
   render(<InsurersPage />)
   const card = await screen.findByRole('article', { name: /华海公司/ })
   await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '延期一年' })) })
   await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
   const [path, method, body] = mutate.mock.calls[0]
   expect([path, method]).toEqual(['/insurers/i1/grants/g1', 'PATCH'])
-  expect(body.scope.unit_ids).toEqual(['u3', 'u4'])
+  expect(body.scope).toEqual({ mode: 'UNITS', station_ids: [], unit_ids: ['u3', 'u4', 'u9'] })
   expect(body.valid_until).toBe('2028-11-16')
-  expect(await screen.findByText('已延期一年；已停用的塘或基地不再出现在授权里：9 号塘')).toBeVisible()
+  expect(screen.queryByText(/不再出现在授权里/)).not.toBeInTheDocument()
+})
+
+it('修改抽屉：原授权里停用的塘显示“（已停用）”并勾着，可以取消勾选', async () => {
+  serve([stale])
+  mutate.mockResolvedValue({ ...grant, version: 4 })
+  render(<InsurersPage />)
+  const card = await screen.findByRole('article', { name: /华海公司/ })
+  fireEvent.click(within(card).getByRole('button', { name: '修改' }))
+  const drawer = await screen.findByRole('dialog', { name: '修改授权 · 保险公司甲' })
+  const stopped = await within(drawer).findByRole('checkbox', { name: '9 号塘（已停用）' })
+  expect(stopped).toBeChecked()
+  expect(within(drawer).getByText(/永兴基地：3 号塘、4 号塘、9 号塘（已停用）；/)).toBeVisible()
+  fireEvent.click(stopped)
+  expect(within(drawer).getByText(/永兴基地：3 号塘、4 号塘；/)).toBeVisible()
+  await act(async () => { fireEvent.click(within(drawer).getByRole('button', { name: '保存授权' })) })
+  const [path, method, body] = mutate.mock.calls[0]
+  expect([path, method]).toEqual(['/insurers/i1/grants/g1', 'PATCH'])
+  expect(body.scope).toEqual({ mode: 'UNITS', station_ids: [], unit_ids: ['u3', 'u4'] })
+  expect(body.expected_version).toBe(3)
 })

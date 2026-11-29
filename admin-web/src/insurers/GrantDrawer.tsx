@@ -5,7 +5,7 @@ import {
   beijingToday, insurerErrorText, insurerErrorUncertain, insurersApi, newKey,
   type Catalog, type Grant, type GrantBody, type GrantOptions, type GrantableCompany, type Insurer,
 } from './insurers.api'
-import { createCommandKeys, defaultValidUntil, grantBody, grantSummary, pruneScope } from './model'
+import { createCommandKeys, defaultValidUntil, grantBody, grantSummary, withStopped } from './model'
 
 export interface GrantDrawerProps {
   open: boolean
@@ -42,8 +42,6 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
   const [optionsTry, setOptionsTry] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [removed, setRemoved] = useState<string[]>([])
-  const pruned = useRef(false)
   const keys = useRef(createCommandKeys(newKey))
 
   // 养殖公司：只列水产养殖、在用的；新建时默认选第一家
@@ -73,16 +71,8 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
     return () => { alive = false }
   }, [open, organizationId, optionsTry])
 
-  // 修改时：已停用的塘或基地不在可选项里，从草稿中去掉并就地说明（否则保存会被整条拒绝）
-  useEffect(() => {
-    if (!grant || !options || pruned.current || options.organization.id !== grant.organization.id) return
-    pruned.current = true
-    setDraft(prior => {
-      const result = pruneScope(prior, options, grant)
-      setRemoved(result.removed)
-      return result.body
-    })
-  }, [grant, options])
+  // 修改时：原授权里已停用的塘或基地并进勾选树，名字后带“（已停用）”，照样勾着、可以取消
+  const shown = useMemo(() => (options ? withStopped(options, grant && options.organization.id === grant.organization.id ? grant : null) : null), [options, grant])
 
   const codes = useMemo(() => catalog.categories.map(item => item.code), [catalog])
   const required = useMemo(() => catalog.categories.filter(item => item.required).map(item => item.code), [catalog])
@@ -93,7 +83,7 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
   const datesValid = DATE.test(draft.valid_from) && DATE.test(draft.valid_until)
   const orderError = datesValid && draft.valid_until < draft.valid_from ? '结束日期要晚于开始日期。' : ''
   const canSave = Boolean(draft.organization_id && options && picked > 0 && datesValid && !orderError && !busy)
-  const summary = options && options.organization.id === draft.organization_id ? grantSummary(insurer.name, draft, options, catalog) : '请先勾选要给看的基地或塘。'
+  const summary = options && options.organization.id === draft.organization_id ? grantSummary(insurer.name, draft, shown, catalog) : '请先勾选要给看的基地或塘。'
 
   async function save() {
     if (!canSave) return
@@ -149,12 +139,9 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
             ? <p className="ins-muted">先选养殖公司。</p>
             : optionsError
               ? <ErrorState compact title="基地和塘没有读到" message={optionsError} onRetry={() => setOptionsTry(value => value + 1)} />
-              : !options
+              : !shown
                 ? <Loading compact label="正在读取基地和塘…" />
-                : <>
-                  {removed.length > 0 && <p className="ins-warn" role="alert">已停用的塘或基地不再出现在授权里：{removed.join('、')}</p>}
-                  <GrantScopePicker options={options} scope={draft.scope} onChange={scope => update({ scope })} />
-                </>}
+                : <GrantScopePicker options={shown} scope={draft.scope} onChange={scope => update({ scope })} />}
         </section>
 
         <section className="ins-step" aria-labelledby="ins-step-data">

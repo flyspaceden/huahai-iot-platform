@@ -40,7 +40,7 @@ export function grantStateLabel(grant: Pick<Grant, 'state' | 'expires_in_days'>)
 }
 
 /** 把请求体里的范围换成带名称的范围（按可选项的顺序）。 */
-export function draftScope(draft: Pick<GrantBody, 'scope'>, options: GrantOptions | null): Grant['scope'] {
+export function draftScope(draft: Pick<GrantBody, 'scope'>, options: GrantOptions | ScopeOptions | null): Grant['scope'] {
   const stations = options?.stations ?? []
   if (draft.scope.mode === 'STATIONS') {
     return { mode: 'STATIONS', units: [], stations: stations.filter(station => draft.scope.station_ids.includes(station.station_id)).map(station => ({ station_id: station.station_id, name: station.name })) }
@@ -53,7 +53,7 @@ export function draftScope(draft: Pick<GrantBody, 'scope'>, options: GrantOption
 }
 
 /** 抽屉底部的一句话总结；还没勾范围时提示先勾。 */
-export function grantSummary(insurerName: string, draft: GrantBody, options: GrantOptions | null, catalog: Catalog): string {
+export function grantSummary(insurerName: string, draft: GrantBody, options: GrantOptions | ScopeOptions | null, catalog: Catalog): string {
   const scope = draftScope(draft, options)
   if (!options || (scope.mode === 'STATIONS' ? scope.stations.length : scope.units.length) === 0) return '请先勾选要给看的基地或塘。'
   return `${insurerName} 可以看 ${options.organization.name} 的 ${scopeText({ scope })}；数据：${presetLabel(draft.categories, catalog)}；${draft.valid_from} 至 ${draft.valid_until}。`
@@ -80,7 +80,7 @@ export function addOneYear(day: string): string {
   return formatDay(date)
 }
 
-/** 授权现在的内容换回请求体（修改、延期用）。 */
+/** 授权现在的内容换回请求体（修改、延期用；范围原样保留，含已停用的基地 / 塘）。 */
 export function grantBody(grant: Grant): GrantBody {
   return {
     organization_id: grant.organization.id,
@@ -97,24 +97,36 @@ export function grantBody(grant: Grant): GrantBody {
 const UNIT_TYPE_LABELS: Record<string, string> = { POND: '塘口', COOP: '养殖舍', FIELD: '地块', OTHER: '其他' }
 export const unitTypeLabel = (unitType: string) => UNIT_TYPE_LABELS[unitType] ?? '其他'
 
-/**
- * 授权范围与当前可选项取交集：塘或基地停用后不再出现在可选项里，保存时整条会被拒绝，
- * 所以修改 / 延期前先去掉。removed 是去掉的名称（按原授权里的名称）。
- */
-export function pruneScope(body: GrantBody, options: GrantOptions, grant?: Pick<Grant, 'scope'>): { body: GrantBody; removed: string[] } {
-  const stationIds = new Set(options.stations.map(station => station.station_id))
-  const unitIds = new Set(options.stations.flatMap(station => station.units.map(unit => unit.unit_id)))
-  const goneStations = body.scope.station_ids.filter(id => !stationIds.has(id))
-  const goneUnits = body.scope.unit_ids.filter(id => !unitIds.has(id))
-  const nameOf = (id: string) => grant?.scope.stations.find(station => station.station_id === id)?.name ?? grant?.scope.units.find(unit => unit.unit_id === id)?.name ?? '未命名'
-  return {
-    body: { ...body, scope: { ...body.scope, station_ids: body.scope.station_ids.filter(id => stationIds.has(id)), unit_ids: body.scope.unit_ids.filter(id => unitIds.has(id)) } },
-    removed: [...goneStations, ...goneUnits].map(nameOf),
-  }
+/** 停用的基地 / 塘在名字后加的标记。 */
+export const STOPPED_MARK = '（已停用）'
+
+/** 勾选树的可选项：在用的基地和塘，外加原授权里已停用的（stopped=true，名字后带“（已停用）”）。 */
+export interface ScopeOptions {
+  organization: GrantOptions['organization']
+  stations: Array<{ station_id: string; name: string; stopped?: boolean; units: Array<{ unit_id: string; name: string; code: string; unit_type: string; stopped?: boolean }> }>
 }
 
-/** 当前选法下还剩几个基地 / 塘。 */
-export const scopeCount = (body: GrantBody) => (body.scope.mode === 'STATIONS' ? body.scope.station_ids.length : body.scope.unit_ids.length)
+/**
+ * 修改授权时把原授权里已停用的基地 / 塘并进可选项（可选项只列在用的）：照样显示、照样勾着，可以取消勾选。
+ * 停用期间保险公司看不到它，重新启用后自动恢复；保存时原样提交，服务端允许保留原授权里已有的。
+ */
+export function withStopped(options: GrantOptions, grant: Pick<Grant, 'scope'> | null): ScopeOptions {
+  const stations: ScopeOptions['stations'] = options.stations.map(station => ({ ...station, units: [...station.units] }))
+  if (!grant) return { organization: options.organization, stations }
+  for (const station of grant.scope.stations) {
+    if (!stations.some(item => item.station_id === station.station_id)) stations.push({ station_id: station.station_id, name: station.name + STOPPED_MARK, stopped: true, units: [] })
+  }
+  for (const unit of grant.scope.units) {
+    if (stations.some(item => item.units.some(known => known.unit_id === unit.unit_id))) continue
+    let station = stations.find(item => item.station_id === unit.station_id)
+    if (!station) {
+      station = { station_id: unit.station_id, name: unit.station_name + STOPPED_MARK, stopped: true, units: [] }
+      stations.push(station)
+    }
+    station.units.push({ unit_id: unit.unit_id, name: unit.name + STOPPED_MARK, code: '', unit_type: unit.unit_type, stopped: true })
+  }
+  return { organization: options.organization, stations }
+}
 
 /** 手机号分段显示：138 0013 5501。 */
 export const phoneText = (phone: string) => /^\d{11}$/.test(phone) ? `${phone.slice(0, 3)} ${phone.slice(3, 7)} ${phone.slice(7)}` : phone

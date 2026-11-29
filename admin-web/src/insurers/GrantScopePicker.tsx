@@ -1,9 +1,10 @@
 import { Checkbox, Segmented } from '../design'
-import type { GrantBody, GrantOptions, ScopeMode } from './insurers.api'
-import { unitTypeLabel } from './model'
+import type { GrantBody, ScopeMode } from './insurers.api'
+import { unitTypeLabel, type ScopeOptions } from './model'
 
 export interface GrantScopePickerProps {
-  options: GrantOptions
+  /** 在用的基地和塘；修改时含原授权里已停用的（stopped）。 */
+  options: ScopeOptions
   scope: GrantBody['scope']
   onChange: (scope: GrantBody['scope']) => void
 }
@@ -27,7 +28,7 @@ export default function GrantScopePicker({ options, scope, onChange }: GrantScop
           <div className="ins-tree">
             {scope.mode === 'STATIONS'
               ? options.stations.map(station => (
-                <Checkbox key={station.station_id} label={station.name} hint={`${station.units.length} 个塘和地块，以后新建的自动包含`}
+                <Checkbox key={station.station_id} label={station.name} hint={station.stopped ? '停用期间看不到，重新启用后自动恢复；取消勾选就从授权里去掉' : `${station.units.length} 个塘和地块，以后新建的自动包含`}
                   checked={scope.station_ids.includes(station.station_id)}
                   onChange={event => onChange({ ...scope, station_ids: ordered(toggle(scope.station_ids, station.station_id, event.target.checked), stationIds) })} />
               ))

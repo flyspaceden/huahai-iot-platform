@@ -247,3 +247,28 @@ def test_migrations_072_073_round_trip_locally():
             ).fetchone()[0]
             == hash_src
         )
+
+
+def test_update_keeps_inactive_units_already_in_grant(world):
+    """设计 §7：塘停用期间从列表消失、重新启用后恢复——修改 / 延期不会把原授权里停用的塘删掉。"""
+    w, c = world, world.c
+    first, second = w.a.units
+    saved = w.grant(w.a, units=[first, second])
+    c.execute("RESET ROLE")
+    c.execute("UPDATE farm.production_units SET status='INACTIVE' WHERE unit_id=%s", (first,))
+    _act_as(c, w.admin, w.session)
+    later = (date.today() + timedelta(days=700)).isoformat()
+    updated = _save_grant(c, w.insurer, _body(w.a, units=[first, second], valid_until=later),
+                          saved["grant_id"], saved["version"])
+    assert {u["unit_id"] for u in updated["scope"]["units"]} == {first, second}
+    assert updated["valid_until"] == later
+    assert {u["unit_id"] for u in w.visible()} == {second}
+    c.execute("RESET ROLE")
+    c.execute("UPDATE farm.production_units SET status='ACTIVE' WHERE unit_id=%s", (first,))
+    assert {u["unit_id"] for u in w.visible()} == {first, second}
+
+    # 新建授权选停用的塘 → 拒绝
+    c.execute("UPDATE farm.production_units SET status='INACTIVE' WHERE unit_id=%s", (first,))
+    _act_as(c, w.admin, w.session)
+    with pytest.raises(psycopg.Error, match="GRANT_SCOPE_INVALID"), c.transaction():
+        _save_grant(c, w.insurer, _body(w.a, units=[first]))

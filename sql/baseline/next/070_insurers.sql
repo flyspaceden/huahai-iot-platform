@@ -610,6 +610,7 @@ GRANT EXECUTE ON FUNCTION admin_rpc.insurer_grant_list(uuid) TO huahai_admin_log
 
 -- p_body：{organization_id, scope:{mode, station_ids:[…], unit_ids:[…]}, categories:[…], valid_from, valid_until, note}
 -- p_grant_id 为空 = 新建；否则整条替换并 version+1（要 p_expected_version；已收回的不能再改 VALIDATION_FAILED）。
+-- 范围：新加的基地 / 单元须在用；修改时原授权里已有的即使停用也可原样保留（停用期间读不到，重新启用后恢复）。
 CREATE OR REPLACE FUNCTION admin_rpc.insurer_grant_save(
     p_insurer_id uuid, p_grant_id uuid, p_body jsonb, p_expected_version bigint, command_value jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
@@ -695,18 +696,26 @@ BEGIN
                  WHERE o.organization_id = v_org AND o.status = 'ACTIVE' AND o.business_type = 'AQUACULTURE') THEN
     RAISE EXCEPTION 'HUAI_REASON:COMPANY_NOT_GRANTABLE';
   END IF;
-  -- 选的基地 / 单元必须属于这家公司且在用（单元所在基地也须在用）；至少选一个
+  -- 选的基地 / 单元必须属于这家公司；至少选一个。新加进来的必须在用（单元所在基地也须在用）；
+  -- 修改时原本就在这条授权里的允许原样保留（即使现在停用）：设计 §7“塘停用期间看不到，重新启用后恢复”，
+  -- 停用期间读取侧 farm.insurer_grant_unit_rows 本来就滤掉它。新建时 p_grant_id 为空，下面的 EXISTS 恒为假。
   IF v_mode = 'STATIONS' THEN
     IF cardinality(v_stations) = 0 OR (
          SELECT count(*) FROM iot.stations s
-         WHERE s.station_id = ANY (v_stations) AND s.organization_id = v_org AND s.status = 'ACTIVE')
+         WHERE s.station_id = ANY (v_stations) AND s.organization_id = v_org
+           AND (s.status = 'ACTIVE'
+                OR EXISTS (SELECT 1 FROM farm.insurer_grant_stations gs
+                           WHERE gs.grant_id = p_grant_id AND gs.station_id = s.station_id)))
        <> cardinality(v_stations) THEN
       RAISE EXCEPTION 'HUAI_REASON:GRANT_SCOPE_INVALID';
     END IF;
   ELSIF cardinality(v_units) = 0 OR (
          SELECT count(*) FROM farm.production_units u
-         JOIN iot.stations s ON s.station_id = u.station_id AND s.organization_id = v_org AND s.status = 'ACTIVE'
-         WHERE u.unit_id = ANY (v_units) AND u.organization_id = v_org AND u.status = 'ACTIVE')
+         JOIN iot.stations s ON s.station_id = u.station_id AND s.organization_id = v_org
+         WHERE u.unit_id = ANY (v_units) AND u.organization_id = v_org
+           AND ((u.status = 'ACTIVE' AND s.status = 'ACTIVE')
+                OR EXISTS (SELECT 1 FROM farm.insurer_grant_units gu
+                           WHERE gu.grant_id = p_grant_id AND gu.unit_id = u.unit_id)))
        <> cardinality(v_units) THEN
     RAISE EXCEPTION 'HUAI_REASON:GRANT_SCOPE_INVALID';
   END IF;
