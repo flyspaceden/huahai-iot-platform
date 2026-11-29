@@ -4,7 +4,8 @@
 --   授权展开到单元用 070 的 farm.insurer_grant_unit_rows（只含在用的单元、基地、水产养殖公司；“整个基地”跟随基地里当前的单元）。
 --
 --   新函数（属主 huahai_owner，SECURITY DEFINER + search_path=pg_catalog + 全限定名 + REVOKE PUBLIC，不授 BYPASSRLS）：
---   farm.current_insurer() RETURNS jsonb             当前 farm.actor() 是在用保险公司的在用人员时返回
+--   farm.current_insurer() RETURNS jsonb             当前 farm.actor() 是在用保险公司的在用人员（且该人 farm.business_users.status
+--                                                    ='ACTIVE'，平台停用的人不算）时返回
 --                                                    {insurer_id, name, insurer_member_id, alert_push}，否则 NULL。
 --                                                    EXECUTE 只授 huahai_farm_runtime。
 --   farm.insurer_visible_units() RETURNS jsonb       当前保险人员此刻能看的单元数组，每项 {organization_id, organization_name,
@@ -43,7 +44,8 @@ CREATE OR REPLACE FUNCTION farm.current_insurer() RETURNS jsonb
                                        'insurer_member_id', m.insurer_member_id, 'alert_push', m.alert_push)
   FROM farm.insurer_members m
   JOIN farm.insurers i ON i.insurer_id = m.insurer_id
-  WHERE m.user_id = farm.actor() AND m.status = 'ACTIVE' AND i.status = 'ACTIVE'
+  JOIN farm.business_users b ON b.user_id = m.user_id
+  WHERE m.user_id = farm.actor() AND m.status = 'ACTIVE' AND i.status = 'ACTIVE' AND b.status = 'ACTIVE'
   ORDER BY m.insurer_member_id
   LIMIT 1
 $$;

@@ -168,3 +168,20 @@ def test_revoke_takes_effect_on_next_request(ins):
     assert data(ins.client.get(f"{PREFIX}/insurer/units"))["groups"] == []
     assert error(ins.client.get(f"{PREFIX}/insurer/units/{ins.a}"), 404) == "RESOURCE_NOT_FOUND"
 
+
+
+def test_platform_disabled_person_is_no_longer_insurer(ins):
+    """平台停用这个人（farm.business_users.status 不再是 ACTIVE）后：接口层会话直接 401；
+    库里 farm.current_insurer() 也不再认他（为空、可见单元为空），不依赖接口层这一道。"""
+    assert data(ins.client.get(f"{PREFIX}/insurer/units"))["groups"]
+    with _platform() as c:
+        c.execute("UPDATE farm.business_users SET status='DISABLED' WHERE user_id=%s", (ins.person,))
+    try:
+        assert error(ins.client.get(f"{PREFIX}/me"), 401) == "AUTH_REQUIRED"
+        assert error(ins.client.get(f"{PREFIX}/insurer/units"), 401) == "AUTH_REQUIRED"
+        with psycopg.connect(RUNTIME_DSN.read_text().strip()) as c:
+            c.execute("SELECT set_config('farm.actor_id',%s,true)", (ins.person,))
+            assert c.execute("SELECT farm.current_insurer(), farm.insurer_visible_units()").fetchone() == (None, [])
+    finally:
+        with _platform() as c:
+            c.execute("UPDATE farm.business_users SET status='ACTIVE' WHERE user_id=%s", (ins.person,))
