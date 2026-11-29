@@ -30,13 +30,24 @@ export function scopeText(grant: Pick<Grant, 'scope'>): string {
   return groups.map(group => `${group.name}：${group.units.join('、')}`).join('；')
 }
 
+/** 剩余天数的颜色：最后 30 天（含）警示，其余正常。授权卡片和保险公司列表卡片共用。 */
+export const EXPIRY_WARN_DAYS = 30
+export const daysLeftTone = (days: number): Tone => (days <= EXPIRY_WARN_DAYS ? 'warn' : 'ok')
+
+/** 保险公司列表卡片的到期一行：“最近到期 2027-11-16 · 还剩 352 天”；没有生效中的授权照旧。 */
+export function nextExpiryLabel(insurer: { next_expiry: string | null; next_expiry_in_days: number | null }): { text: string; tone: Tone } {
+  if (!insurer.next_expiry) return { text: '没有生效中的授权', tone: 'neutral' }
+  if (insurer.next_expiry_in_days == null) return { text: `最近到期 ${insurer.next_expiry}`, tone: 'neutral' }
+  return { text: `最近到期 ${insurer.next_expiry} · 还剩 ${insurer.next_expiry_in_days} 天`, tone: daysLeftTone(insurer.next_expiry_in_days) }
+}
+
 /** 授权状态：已收回 / 未开始 / 已到期 / 生效中（一直带剩余天数；最后 30 天用警示色，用户 2026-11-29 定）。 */
 export function grantStateLabel(grant: Pick<Grant, 'state' | 'expires_in_days'>): { text: string; tone: Tone } {
   if (grant.state === 'REVOKED') return { text: '已收回', tone: 'neutral' }
   if (grant.state === 'PENDING') return { text: '未开始', tone: 'neutral' }
   if (grant.state === 'EXPIRED') return { text: '已到期', tone: 'neutral' }
   if (grant.expires_in_days == null) return { text: '生效中', tone: 'ok' }
-  return { text: `生效中 · 还剩 ${grant.expires_in_days} 天到期`, tone: grant.expires_in_days <= 30 ? 'warn' : 'ok' }
+  return { text: `生效中 · 还剩 ${grant.expires_in_days} 天到期`, tone: daysLeftTone(grant.expires_in_days) }
 }
 
 /** 把请求体里的范围换成带名称的范围（按可选项的顺序）。 */
@@ -149,3 +160,21 @@ export function createCommandKeys(newKey: () => string) {
     settle(slot: string) { kept.delete(slot) },
   }
 }
+
+/** 大屏幕账号的登录账号规则（同后端）：4–32 位小写字母、数字或下划线，不以 sms_ / released_ 开头。 */
+export const DISPLAY_LOGIN_RULE = '4–32 位小写字母、数字或下划线'
+export const displayLoginProblem = (value: string) =>
+  /^[a-z0-9_]{4,32}$/.test(value) && !/^(sms_|released_)/.test(value) ? '' : `登录账号只能用${DISPLAY_LOGIN_RULE}，不能以 sms_ 或 released_ 开头`
+/** 密码的指纹（长度 + FNV-1a 32 位）：幂等键只记指纹判断“是不是同样内容”，内存里不留明文密码。 */
+export function secretFingerprint(value: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `${value.length}:${hash.toString(16)}`
+}
+/** 大屏幕账号的密码规则（同后端）：至少 8 位、不含空格；不去首尾空格。 */
+export const DISPLAY_PASSWORD_MIN = 8
+export const displayPasswordProblem = (value: string) =>
+  value.length < DISPLAY_PASSWORD_MIN ? `密码至少 ${DISPLAY_PASSWORD_MIN} 位` : /\s/.test(value) ? '密码不能包含空格' : ''
