@@ -15,6 +15,7 @@ export default function ScreenPondDocuments({ frame, unitId, onScopeChanged }: {
   const scopeRef = useRef(scope); scopeRef.current = scope
   const sequence = useRef(0), listAbort = useRef<AbortController | null>(null), fileAbort = useRef<AbortController | null>(null), urls = useRef(new Set<string>()), cursors = useRef(new Set<string>()), releaseTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
   const [view, setView] = useState(() => initial(scope)), [refresh, setRefresh] = useState(0)
+  const previewRef = useRef<HTMLElement | null>(null)
   const shown = view.scope === scope ? view : initial(scope)
   const releaseUrls = () => { for (const timer of releaseTimers.current) clearTimeout(timer); releaseTimers.current.clear(); for (const url of urls.current) URL.revokeObjectURL(url); urls.current.clear() }
   const update = (patch: Partial<View>) => { if (scopeRef.current === scope) setView(value => ({ ...(value.scope === scope ? value : initial(scope)), ...patch })) }
@@ -78,6 +79,9 @@ export default function ScreenPondDocuments({ frame, unitId, onScopeChanged }: {
     } catch (error) { if (active()) failed(error, item) }
     finally { if (active()) update({ operation: '' }) }
   }
+  // 打开预览后滚到预览区，避免原件显示在列表下方看不到
+  const previewUrl = shown.preview?.url
+  useEffect(() => { if (previewUrl) previewRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }) }, [previewUrl])
   function closePreview() { if (shown.preview) { URL.revokeObjectURL(shown.preview.url); urls.current.delete(shown.preview.url) }; update({ preview: null }) }
   return <section className="screen-pond-documents" aria-label="本塘资质与检测资料">
     <header><h3>资质与检测资料</h3><button type="button" onClick={() => setRefresh(value => value + 1)} disabled={shown.loading || !!shown.operation || shown.blocked}>刷新资料</button></header>
@@ -90,6 +94,6 @@ export default function ScreenPondDocuments({ frame, unitId, onScopeChanged }: {
       <div className="pond-document-actions"><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'preview')}>{shown.operation === item.document_id + ':preview' ? '正在校验原件…' : '查看原件'}</button><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'download')}>{shown.operation === item.document_id + ':download' ? '正在校验原件…' : '下载原件'}</button></div>
     </article>)}</div>
     {shown.more && <button className="pond-documents-more" type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void read(shown.cursor, true)}>更多资料</button>}
-    {shown.preview && <section className="pond-document-preview" aria-label="资料原件预览"><header><h4>{shown.preview.item.filename || shown.preview.item.title}</h4><button type="button" onClick={closePreview}>关闭预览</button></header>{shown.preview.item.content_type === 'application/pdf' ? <iframe title="PDF资料原件" src={shown.preview.url} /> : <img alt={shown.preview.item.title + '原件'} src={shown.preview.url} />}</section>}
+    {shown.preview && <section ref={previewRef} className="pond-document-preview" aria-label="资料原件预览"><header><h4>{shown.preview.item.filename || shown.preview.item.title}</h4><button type="button" onClick={closePreview}>关闭预览</button></header>{shown.preview.item.content_type === 'application/pdf' ? <iframe title="PDF资料原件" src={shown.preview.url} /> : <img alt={shown.preview.item.title + '原件'} src={shown.preview.url} />}</section>}
   </section>
 }
