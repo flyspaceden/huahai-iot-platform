@@ -13,7 +13,7 @@ import json
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from insurer_scene import grant, ins, scene, second_insurer_client  # noqa: F401
+from insurer_scene import ALL, grant, ins, revoke, scene, second_insurer_client  # noqa: F401
 from people_scene import RUNTIME_DSN, command, data, error, owner
 
 INS = "/api/iot/farm/v1/insurer"
@@ -183,3 +183,30 @@ def test_station_geometries(ins):  # noqa: F811
     assert by_unit[ins.pond_a]["unit_type"] == "POND" and by_unit[ins.pond_a]["name"]
     # 这个基地没有任何可见单元
     assert error(ins.client.get(f"{INS}/stations/{ins.s.ids.west}/geometries"), 404) == "RESOURCE_NOT_FOUND"
+
+
+def test_platform_preview_reads_every_screen_category(ins, tmp_path):  # noqa: F811
+    """合并后核对（第 3 期 Task 6）：平台超管的电脑会话带 as_insurer，逐个读 me、units、home、alerts、
+    readings、ai、records、weather、documents 都能按预览读到；只开档案时，其余各类 404。"""
+    pc = _computers(ins, tmp_path)["platform"]
+    me = f"as_insurer={ins.insurer['insurer_id']}"
+    unit = f"/units/{ins.pond_a}"
+    paths = ("/home", "/alerts?state=open", unit + "/readings", unit + "/ai", unit + "/records",
+             unit + "/weather", unit + "/documents")
+
+    live = grant(ins, [ins.pond_a], ALL)
+    joiner = lambda path: INS + path + ("&" if "?" in path else "?") + me  # noqa: E731
+    got = data(pc.get(joiner("/me")))
+    assert got["insurer"] == {"insurer_id": ins.insurer["insurer_id"], "name": ins.insurer["name"]}
+    groups = data(pc.get(joiner("/units")))["groups"]
+    assert [u["unit_id"] for g in groups for u in g["units"]] == [ins.pond_a]
+    home = data(pc.get(joiner("/home")))
+    assert [u["unit_id"] for g in home["groups"] for u in g["units"]] == [ins.pond_a]
+    for path in paths:
+        assert pc.get(joiner(path)).status_code == 200, path
+    revoke(ins, live)
+
+    only = grant(ins, [ins.pond_a], ["PROFILE"])
+    for path in paths[2:]:
+        assert error(pc.get(joiner(path)), 404) == "RESOURCE_NOT_FOUND", path
+    revoke(ins, only)
