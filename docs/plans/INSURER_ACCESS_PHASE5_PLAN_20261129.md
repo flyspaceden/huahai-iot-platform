@@ -18,6 +18,7 @@
 - **大屏幕账号只能做三件事**：读自己的登录信息、退出登录、调 `/api/iot/farm/v1/insurer/…` 的读接口。和第 3 期的保险电脑账号同一道拦截，其他一律 403 `INSURER_SCREEN_ONLY`。
 - **大屏幕账号绝不能有业务人员**：任何路径都不能给它建 `farm.business_users`、写 `linked_admin_user_id`、写公司范围或 `function_permission_sets`。
 - **任何情况下都不能退回成普通的无公司范围账号**（那种账号默认带后台只读）：账号停用、保险公司停用、077 回退，都要让它不能登录或什么都看不到。077 回退时先停用全部登记的大屏幕账号、作废会话，再删表（075 回退的教训）。
+- **大屏幕账号一直登录**（用户 2026-11-29 定）：它的会话空闲时长和最长时长都是 10 年，Cookie 同样长；只有重设密码、停用账号、停用保险公司、077 回退时才退出。其他账号（含保险人员扫码登录的电脑账号、养殖公司大屏幕账号）的会话规则不变。
 - 大屏幕账号看到的内容和这家保险公司的人完全一样（同一份授权、同一套接口、同一份白名单）；“本人设置”类接口（提醒开关、服务号绑定、订阅）对它一律 404；它不收预警提醒。
 - 拿不到一律 404；界面全中文，不出现技术词。
 - **不要过度测试**：只写证明主流程和权限安全的少量用例；只跑相关测试，全量只在 Task 6 跑一次（平台基线：cea5c7a 上重建的 137–139 条，见 `.superpowers/sdd/INSURER_ACCESS_PHASE2_4_SCHEDULE_20261129/p4-task-6-report.md`）。
@@ -27,7 +28,7 @@
 ## 查实的现状（2026-11-29，`claude/insurer-access` @393c838）
 
 1. 养殖公司大屏幕账号（`022_screen_accounts.sql`）：表 `iam.screen_accounts`（:35-54，`organization_id NOT NULL`、`created_by` 必须是业务人员）；建账号写 `iam.admin_users`、VIEWER、公司范围、`function_permission_sets(SCREEN_ONLY)`（:309-364）；`iam.screen_account_heal`（:236-264）每次修改都把账号拉回约定状态；改密码和停用都调 `iam.login_record_revoke_sessions`（:392-437），只改名不掉线。密码规则和哈希在 Python（`src/huahai_iot_farm/screen_accounts.py:25,74-81`：8–1024 位、不含空白；`huahai_iot_admin.security.hash_admin_password` argon2id），SQL 只核 `$argon2id$` 前缀。登录名规则 `^[a-z0-9_]{4,32}$`、不以 `sms_` / `released_` 开头，和全部 `iam.admin_users` 不分大小写比较（:23-24、:170-171、022:328-344）。
-2. 登录：账号密码走 `POST /api/iot/admin/v1/auth/login` 的普通登录名分支（`src/huahai_iot_admin/api.py:996-1131`）；VIEWER 不要求 MFA（`models.py:221-222`）。会话和普通后台账号一样：空闲 15 分钟、最长 8 小时（`api.py:86-87`），每次请求顺延空闲时间。
+2. 登录：账号密码走 `POST /api/iot/admin/v1/auth/login` 的普通登录名分支（`src/huahai_iot_admin/api.py:996-1131`）；VIEWER 不要求 MFA（`models.py:221-222`）。会话时长只在 Python 里设：空闲 15 分钟、最长 8 小时（`api.py:86-87`），签发在 :615-616、Cookie `max_age` 在 :582、每次请求顺延空闲时间在 :737、续期在 :1459-1460；数据库只核对有没有过期、要求 absolute ≥ idle（`sql/postgresql/migrations/004_admin_foundation.sql:605`），没有上限。
 3. 第 3 期的拦截：`require_session`（`api.py:746-763`）只要 `repo.insurer_screen_identity(user_id)` 不为空就只放行 5 条登录类路由和 `/api/iot/farm/v1/insurer/` 前缀；`effective()`（`function_permissions.py:1096-1105`）对它返回 `INSURER_SCREEN`。`admin_rpc.insurer_screen_identity`（`075:355-372`）现在只认 `iam.insurer_screen_accounts`（人的账号）。
 4. 农事侧电脑会话：`service.context`（`service.py:144-148`）找不到关联业务人员时调 `ensure_admin_actor`，对只有 VIEWER 的账号返回 403。`insurer_access.resolve` / `_lookup`（`:58-88`）按 `farm.actor()` 认人；`repository.run` 的保险分支只允许“有业务人员”或“平台预览”（`:1062-1065`）。`farm.insurer_can_read_unit`（`075:256-288`）的认人条件只有在用保险人员和平台预览两支；072:23 的注释写明第 5 期只改这里、不改 `can_read_unit`。
 5. 文件凭据（`insurer_media.py:205-256`）记 `actor=str(actor["user_id"])`、电脑会话的 `admin_user_id` / `admin_session_id`，下载时核同一个人、同一个会话。
@@ -203,6 +204,7 @@ def test_migration_077_round_trip():
 - Modify: `src/huahai_iot_admin/insurer_admin.py`（四条路由、`PostgresInsurerStore` 四个方法、错误码）
 - Modify: `src/huahai_iot_admin/api.py`（`require_session` 把 `insurer_screen_identity` 的结果存进 `request.state`，同一请求内 `effective()`、`farm_iam_authenticator` 复用；`farm_iam_authenticator` 返回的 principal 加 `insurer_display: bool`）
 - Modify: `src/huahai_iot_admin/function_permissions.py`（`effective()` 的 INSURER_SCREEN 分支加 `insurer_account`，读 `request.state` 里已有的结果时不再查库——如果 `effective()` 拿不到 request，就在 `api.py` 层把结果传进去，二选一，在报告写明）
+- Modify: `src/huahai_iot_admin/api.py`（会话时长：大屏幕账号登录时签发、每次请求顺延、续期都按 10 年算，Cookie `max_age` 同样；判断依据是登录时 `insurer_screen_identity` 的 `kind == "DISPLAY"`；`AdminSettings` 加一项 `insurer_display_session_seconds`，默认 10 年）
 - Modify: `deploy/nginx-admin-route-map.conf.example`（加四条）
 - Test: `tests/admin/test_insurer_admin_api.py`（假仓库）、`tests/admin/test_insurer_display_login_postgres.py`（真库）
 
@@ -225,6 +227,10 @@ def test_display_account_reaches_only_insurer_reads():
     # /organizations、/users、/insurers、/screens、/auth/password/set → 403 INSURER_SCREEN_ONLY
 def test_suspended_display_account_cannot_log_in():
     # 停用账号后旧会话 401、重新登录失败；保险公司停用期间登录失败
+def test_display_account_session_stays_logged_in():
+    # 大屏幕账号登录后 admin_sessions 的 idle/absolute 到期时间都约 10 年后；把时钟拨到 9 小时、20 天后请求 /me 仍 200
+    # 保险人员扫码登录的电脑账号、普通后台账号仍是 15 分钟 / 8 小时
+    # 重设密码后旧会话 401
 def test_identity_is_looked_up_once_per_request():
     # 计数假仓库：一个保险账号请求 GET /me 只查一次 insurer_screen_identity
 ```
@@ -352,7 +358,7 @@ it('停用保险公司要第二次确认，带 expected_version', async () => {}
 - [ ] **Step 4：本机验收**（验收子代理 Opus high；真实接口；能开浏览器就开 admin-web 看一眼）：
   1. 平台超管在“保险公司 › 大屏幕账号”建账号 → 用账号密码在后台登录页登录 → 落在保险大屏，内容和这家保险公司的人扫码登录看到的一致。
   2. 地址栏改成 `/organizations`、`/insurers`；直接请求后台和农事其他接口 → 回到保险大屏 / 403。
-  3. 重设密码 → 屏幕退出，新密码能登录；停用 → 退出且登录失败；恢复 → 能登录。
+  3. 登录后的会话到期时间约 10 年后（一直登录）；重设密码 → 屏幕退出，新密码能登录；停用 → 退出且登录失败；恢复 → 能登录。
   4. 停用保险公司 → 它的人（小程序和电脑）和大屏幕账号全部退出；恢复后大屏幕账号能登录、授权照旧。
   5. 列表卡片显示“还剩 N 天”，30 天内警示色。
   6. 库里 `farm.business_users` 在整个过程中没有为大屏幕账号新增任何一行。
@@ -373,7 +379,6 @@ Task 2 改后台的 `api.py` / `function_permissions.py` / `insurer_admin.py`，
 
 ## 本期不做
 
-- 大屏幕账号免 8 小时重新登录（会话时长和养殖公司大屏幕账号一样，见“查实的现状”第 2 条）。
 - 大屏幕账号只看部分塘（看到的和这家保险公司的人一样，设计稿 §4）。
 - 地块补全（设计稿的第二步）、存证凭证（第三步）。
 - 小程序 `npm run check` 在 pages/reports 的三处原有失败（上传小程序前另行处理）。
