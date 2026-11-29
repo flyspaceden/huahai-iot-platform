@@ -31,6 +31,7 @@ UP_073 = ROOT / "sql/baseline/next/073_history_contract_reapprove_insurer.sql"
 DOWN_073 = ROOT / "sql/baseline/next/rollback/073_history_contract_reapprove_insurer_down.sql"
 # 076 的 farm.insurer_me() 依赖 072 的 farm.current_insurer()（072 的回退在它还在时拒绝执行）：先回退 076
 DOWN_076 = ROOT / "sql/baseline/next/rollback/076_insurer_alert_push_down.sql"
+DOWN_077 = ROOT / "sql/baseline/next/rollback/077_insurer_display_accounts_down.sql"
 BASIC = ["PROFILE", "READINGS", "DEVICES", "WEATHER"]
 ALL = ["PROFILE", "READINGS", "DEVICES", "ALERTS", "AI", "RECORDS", "PHOTOS", "DOCUMENTS", "WEATHER"]
 
@@ -223,6 +224,8 @@ def test_migrations_072_073_round_trip_locally():
             ).fetchone()[0]
 
         assert "insurer_can_read_unit" in can_read_unit_src()
+        if c.execute("SELECT to_regclass('iam.insurer_display_accounts') IS NOT NULL").fetchone()[0]:
+            c.execute(_strip(DOWN_077.read_text()))
         if c.execute("SELECT to_regprocedure('farm.insurer_alert_reserve(uuid,text,text,text)') IS NOT NULL").fetchone()[0]:
             c.execute(_strip(DOWN_076.read_text()))
         c.execute(_strip(DOWN.read_text()))

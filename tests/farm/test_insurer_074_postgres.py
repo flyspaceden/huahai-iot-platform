@@ -32,6 +32,7 @@ UP_075 = ROOT / "sql/baseline/next/075_insurer_screen.sql"
 DOWN_075 = ROOT / "sql/baseline/next/rollback/075_insurer_screen_down.sql"
 UP_076 = ROOT / "sql/baseline/next/076_insurer_alert_push.sql"
 DOWN_076 = ROOT / "sql/baseline/next/rollback/076_insurer_alert_push_down.sql"
+DOWN_077 = ROOT / "sql/baseline/next/rollback/077_insurer_display_accounts_down.sql"
 
 
 @contextmanager
@@ -48,7 +49,9 @@ def _owner_tx():
 
 
 def _without_later(c):
-    """库里已提交 075 / 076 时，在本事务里先按顺序回退它们（074 回退有顺序守卫），结束随事务回滚。"""
+    """库里已提交 075 / 076 / 077 时，在本事务里先按顺序回退它们（074 回退有顺序守卫），结束随事务回滚。"""
+    if c.execute("SELECT to_regclass('iam.insurer_display_accounts')").fetchone()[0]:
+        c.execute(_strip(DOWN_077.read_text()))
     if c.execute("SELECT to_regclass('farm.insurer_alert_deliveries')").fetchone()[0]:
         c.execute(_strip(DOWN_076.read_text()))
     if c.execute("SELECT to_regclass('iam.insurer_screen_accounts')").fetchone()[0]:

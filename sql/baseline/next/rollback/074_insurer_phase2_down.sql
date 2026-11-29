@@ -18,6 +18,15 @@ BEGIN
   END IF;
 END $$;
 
+-- 回退顺序守卫：077 还在时拒绝（077 的 admin_rpc.insurer_update 调用本脚本要删的 farm.insurer_person_stop_sessions），
+-- 须先回退 077
+DO $$
+BEGIN
+  IF to_regclass('iam.insurer_display_accounts') IS NOT NULL THEN
+    RAISE EXCEPTION '074 回退被拒绝：077 仍在库里，先回退 077' USING ERRCODE = '55000';
+  END IF;
+END $$;
+
 DROP FUNCTION IF EXISTS admin_rpc.insurer_member_unbind_wechat(uuid, jsonb);
 
 -- ── 保险查看上下文能否读这个单元 ──────────────────────────────────────────────────────
