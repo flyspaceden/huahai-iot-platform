@@ -41,6 +41,8 @@ SQL_ERRORS = {
         409,
     ),
     "PHONE_BELONGS_TO_OTHER": ("PHONE_BELONGS_TO_OTHER", "这个手机号已属于另一位用户，请换一个手机号", 409),
+    # 071：保险公司的在用人员不能加进养殖公司
+    "PHONE_NOT_ADDABLE": ("PHONE_NOT_ADDABLE", "这个手机号不能添加，请联系平台", 409),
     # 用户决定 5：解绑微信作用于整个人，他还在别的公司在用时只有平台超管能解绑
     "PERSON_ACTIVE_ELSEWHERE": ("PERSON_ACTIVE_ELSEWHERE", "这个人还在其他公司，请联系平台处理", 409),
     "MEMBER_NOT_ACTIVE": ("MEMBER_NOT_ACTIVE", "停用的人要先恢复，才能改手机号", 409),

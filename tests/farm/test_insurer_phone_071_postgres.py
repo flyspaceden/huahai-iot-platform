@@ -275,3 +275,46 @@ def test_migration_071_round_trip():
         c.execute(strip(UP.read_text()))
         c.execute(strip(UP.read_text()))  # 可重复执行
         assert state(c) == {"trigger": True, "guard": True, "grant": True, "patched": 4}
+
+
+def committed_insurer(user_id):
+    """把一个已提交的人加为保险公司在用人员（直接写表并提交：HTTP 走另一条运行连接，要看得到）。"""
+    with owner() as c:
+        insurer_id = one(c, "INSERT INTO farm.insurers(name) VALUES(%s) RETURNING insurer_id",
+                         ("接口测试保险" + uuid4().hex[:8],))["insurer_id"]
+        c.execute("INSERT INTO farm.insurer_members(insurer_id,user_id) VALUES(%s,%s)", (insurer_id, user_id))
+
+
+def test_http_company_admin_adding_insurer_phone_is_409(scene):  # noqa: F811
+    scene.person("超管", "COMPANY_ADMIN", phone=new_phone(), scope_mode="ALL_COMPANY", owner_of=True)
+    phone = new_phone()
+    committed_insurer(scene.person("保险人员", phone=phone))
+    boss = scene.client("超管")
+    checked = boss.post(scene.path("/members/phone-check"), json={"phone": phone})
+    assert checked.status_code == 200 and checked.json()["data"]["outcome"] == "INSURER"
+    response = boss.post(scene.path("/members"), json=command(
+        display_name="王小明", phone=phone, role_code="FARMER",
+        scope={"mode": "UNITS", "unit_ids": scene.ids.units["east"][:1]}))
+    assert error(response, 409) == "PHONE_NOT_ADDABLE"
+    assert response.json()["error"]["message"] == "这个手机号不能添加，请联系平台"
+
+
+def test_http_approving_old_join_request_of_insurer_is_409(scene):  # noqa: F811
+    scene.person("超管", "COMPANY_ADMIN", phone=new_phone(), scope_mode="ALL_COMPANY", owner_of=True)
+    applicant = scene.person("老申请人", phone=new_phone())
+    made = scene.client("老申请人").post(f"/api/iot/farm/v1/companies/{scene.ids.org}/join-requests",
+                                     json=command(applicant_name="老申请人"))
+    assert made.status_code == 201, made.text
+    request = made.json()["data"]
+    committed_insurer(applicant)  # 申请之后才被平台加为保险人员
+    response = scene.client("超管").post(
+        scene.path(f"/join-requests/{request['request_id']}/decision"),
+        json=command(expected_version=request["version"], decision="APPROVED", role_code="FARMER",
+                     scope={"mode": "UNITS", "unit_ids": scene.ids.units["east"][:1]}))
+    assert error(response, 409) == "PHONE_NOT_ADDABLE"
+    assert response.json()["error"]["message"] == "这个手机号不能添加，请联系平台"
+    with owner() as c:
+        assert one(c, "SELECT count(*) AS n FROM farm.company_memberships WHERE user_id=%s",
+                   (applicant,))["n"] == 0
+        assert one(c, "SELECT status FROM farm.company_join_requests WHERE request_id=%s",
+                   (request["request_id"],))["status"] == "PENDING"

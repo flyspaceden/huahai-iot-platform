@@ -12,6 +12,8 @@ from .repository import FarmError, fail
 SUPER_ADMIN_GUARD_ERRORS = {
     "CANNOT_CHANGE_SELF": (403, "不能停用自己或修改自己的职责，请由另一位超级管理员操作"),
     "LAST_SUPER_ADMIN": (409, "公司至少要保留一位超级管理员，请先添加另一位超级管理员再操作"),
+    # 071 成员表触发器 guard_insurer_membership：保险公司的在用人员不能成为养殖公司在用成员（批准申请 / 恢复）
+    "PHONE_NOT_ADDABLE": (409, "这个手机号不能添加，请联系平台"),
 }
 
 
@@ -233,11 +235,12 @@ def approve(tx, user, body):
     if body.expected_member_version is not None and (not member or member["version"] != body.expected_member_version):
         fail("VERSION_CONFLICT", "成员预设已有新版本，请重新读取职责、范围和权限后核对", 409)
     if not member:
-        created = tx.one(
-            """INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode)
-            VALUES(%s,%s,%s,'SCOPED') RETURNING membership_id""",
-            (tx.org, user, body.role_code),
-        )
+        with super_admin_guard():  # 071 触发器：申请人已是保险公司在用人员 → PHONE_NOT_ADDABLE
+            created = tx.one(
+                """INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode)
+                VALUES(%s,%s,%s,'SCOPED') RETURNING membership_id""",
+                (tx.org, user, body.role_code),
+            )
         refuse_released_phone(tx, user)
         return created
     if member["status"] == "ACTIVE":
@@ -246,13 +249,14 @@ def approve(tx, user, body):
     if reset:
         reset_access(tx, member, body.client_command_id)
     role = body.role_code if reset or "role_code" in body.model_fields_set else member["role_code"]
-    restored = tx.one(
-        """UPDATE farm.company_memberships SET status='ACTIVE',role_code=%s,
-        scope_mode=CASE WHEN %s THEN 'SCOPED' ELSE scope_mode END,
-        access_reset_at=CASE WHEN %s THEN now() ELSE access_reset_at END,revoked_at=NULL,
-        version=version+1 WHERE organization_id=%s AND membership_id=%s RETURNING membership_id""",
-        (role, reset, reset, tx.org, member["membership_id"]),
-    )
+    with super_admin_guard():  # 071 触发器：申请人已是保险公司在用人员 → PHONE_NOT_ADDABLE
+        restored = tx.one(
+            """UPDATE farm.company_memberships SET status='ACTIVE',role_code=%s,
+            scope_mode=CASE WHEN %s THEN 'SCOPED' ELSE scope_mode END,
+            access_reset_at=CASE WHEN %s THEN now() ELSE access_reset_at END,revoked_at=NULL,
+            version=version+1 WHERE organization_id=%s AND membership_id=%s RETURNING membership_id""",
+            (role, reset, reset, tx.org, member["membership_id"]),
+        )
     if role == "SCREEN_VIEWER":
         from . import member_authority, member_people
 
