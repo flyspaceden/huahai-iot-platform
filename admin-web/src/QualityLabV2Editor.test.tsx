@@ -23,6 +23,7 @@ it('上传营业执照自动归为资质证照：不显示样本，按公司级�
   fireEvent.click(screen.getByRole('radio', { name: '资质证照' }))
   expect(screen.queryByText(/样本 1/)).not.toBeInTheDocument()
   expect(screen.getByRole('radio', { name: '公司' })).toBeChecked()
+  expect(screen.queryByRole('radio', { name: '基地' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '选择原件' }))
   expect(screen.getByLabelText('多样本资料名称')).toHaveValue('营业执照')
   fireEvent.change(screen.getByLabelText('有效期至'), { target: { value: '2030-01-01' } })
@@ -32,20 +33,31 @@ it('上传营业执照自动归为资质证照：不显示样本，按公司级�
   expect(body).toMatchObject({ schema_version: 2, category: 'QUALIFICATION', scope_level: 'COMPANY', station_ids: [], unit_ids: [], valid_until: '2030-01-01', samples: [] })
 })
 
-it('没有公司级权限时不出现“公司”选项，猜分类不覆盖手选分类', () => {
+it('没有公司级权限时不出现“公司”选项、默认可写基地，猜分类不覆盖手选分类', () => {
   uploadName = '营业执照.pdf'
   const h = harness()
-  render(<QualityLabV2Editor {...h.props} canEditCompany={false} />)
+  render(<QualityLabV2Editor {...h.props} options={{ ...options, station_options: [{ station_id: id(5), base_name: '海湾基地', can_edit_lab: true }, { station_id: id(6), base_name: '只读基地', can_edit_lab: false }] }} canEditCompany={false} />)
   fireEvent.click(screen.getByRole('radio', { name: '其他资料' }))
   expect(screen.queryByRole('radio', { name: '公司' })).not.toBeInTheDocument()
   expect(screen.getByRole('radio', { name: '基地' })).toBeChecked()
+  expect(screen.getByRole('checkbox', { name: '海湾基地' })).toBeInTheDocument(); expect(screen.queryByRole('checkbox', { name: '只读基地' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '选择原件' }))
   expect(screen.getByRole('radio', { name: '其他资料' })).toBeChecked()
 })
 
-it('旧资料没有分类按检测报告显示样本', () => {
+it('检测报告已选样本归属时，按文件名只提示不切换分类', () => {
+  uploadName = '营业执照.pdf'
   const h = harness()
-  const original: LabV2Detail = { document: { document_id: id(10), current_version: 1 }, version: { schema_version: 2, document_id: id(10), version: 1, title: '旧检测', filename: null, asset_id: id(8), status: 'ACTIVE', source: { generation: id(11) }, asset: { asset_id: id(8), filename: null, content_type: 'application/pdf', byte_size: 10, sha256: 'a'.repeat(64) }, samples: [{ sample_id: id(20), unit_id: id(1), batch_id: null, sample: emptyLabSample(), results: [], dirty_paths: [], can_edit: true }] }, is_historical: false, can_open_original: false, extraction_job: null, permissions: { can_read_lab: true, can_edit_lab: true, can_edit_document: true, can_edit_any_sample: true } }
+  render(<QualityLabV2Editor {...h.props} />)
+  fireEvent.change(screen.getByLabelText('样本归属'), { target: { value: 'UNIT:' + id(1) } })
+  fireEvent.click(screen.getByRole('button', { name: '选择原件' }))
+  expect(screen.getByRole('radio', { name: '检测报告' })).toBeChecked()
+  expect(screen.getByText('按文件名看像资质证照，如需请手动切换')).toBeVisible()
+})
+
+it('历史版本没有分类时按检测报告显示样本，不借用资料行的当前分类', () => {
+  const h = harness()
+  const original: LabV2Detail = { document: { document_id: id(10), current_version: 2, category: 'QUALIFICATION', scope_level: 'COMPANY' }, version: { schema_version: 2, document_id: id(10), version: 1, title: '旧检测', filename: null, asset_id: id(8), status: 'ACTIVE', source: { generation: id(11) }, asset: { asset_id: id(8), filename: null, content_type: 'application/pdf', byte_size: 10, sha256: 'a'.repeat(64) }, samples: [{ sample_id: id(20), unit_id: id(1), batch_id: null, sample: emptyLabSample(), results: [], dirty_paths: [], can_edit: true }] }, is_historical: false, can_open_original: false, extraction_job: null, permissions: { can_read_lab: true, can_edit_lab: true, can_edit_document: true, can_edit_any_sample: true } }
   render(<QualityLabV2Editor {...h.props} original={original} readOnly />)
   expect(screen.getByRole('radio', { name: '检测报告' })).toBeChecked()
   expect(screen.getByText(/样本 1/)).toBeInTheDocument()

@@ -14,9 +14,10 @@ export interface LabV2Detail { document: { document_id: string; current_version:
 export type LabAnyDetail = LabDetail & { legacy_sample_id?: string } | LabV2Detail
 const uuid = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v)
 const object = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v))
-/** 资料的分类与归属：版本优先，缺省回落到资料行；旧资料按检测报告、本塘。 */
+/** 资料的分类与归属：取版本自身；仅在没有版本时看资料行；旧资料按检测报告、本塘。 */
 export function labMeta(detail: { document?: LabDocumentMeta; version?: LabDocumentMeta } | null | undefined) {
-  const v = detail?.version, d = detail?.document, pick = <K extends keyof LabDocumentMeta>(key: K) => v?.[key] !== undefined ? v[key] : d?.[key]
+  // 有版本时只看版本自身（历史版本不能借用资料行的当前分类）；缺字段按检测报告、本塘、空。
+  const source = detail?.version ?? detail?.document, pick = <K extends keyof LabDocumentMeta>(key: K) => source?.[key]
   const ids = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
   return { category: labCategoryOf({ category: pick('category') }), scope_level: labScopeOf({ scope_level: pick('scope_level') }), station_ids: ids(pick('station_ids')), unit_ids: ids(pick('unit_ids')), valid_until: typeof pick('valid_until') === 'string' ? pick('valid_until') as string : null }
 }
@@ -64,7 +65,7 @@ export async function assertLabV2CommandAccess(client: FarmClient, company: stri
     // 资质/其他资料只有归属，没有样本：按归属层级核对当前可写范围（最终以服务端为准）。
     const scope = labScopeOf(command.body), ids = (value: unknown) => Array.isArray(value) ? value.map(String) : []
     const writable = scope === 'COMPANY' ? options.permissions.can_edit_company_lab === true
-      : scope === 'STATION' ? ids(command.body.station_ids).length > 0 && ids(command.body.station_ids).every(station => options.unit_options.some(item => item.station_id === station && item.can_edit_lab))
+      : scope === 'STATION' ? ids(command.body.station_ids).length > 0 && ids(command.body.station_ids).every(station => (options.station_options ?? []).some(item => item.station_id === station && item.can_edit_lab === true))
         : ids(command.body.unit_ids).length > 0 && ids(command.body.unit_ids).every(unit => options.unit_options.some(item => item.unit_id === unit && item.can_edit_lab))
     if (!writable) throw new FarmRequestError('SCOPE_FORBIDDEN', '资料归属不在当前可写范围，原请求保留', 403)
   }

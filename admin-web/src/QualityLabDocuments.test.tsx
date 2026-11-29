@@ -43,6 +43,7 @@ it('只选塘和原件即可直接引用，不填猜测采样时间或增加复�
   fireEvent.click(screen.getByRole('button', { name: '保存并引用' })); await waitFor(() => expect(h.request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1))
   const body = h.request.mock.calls.find(([, method]) => method === 'POST')![2]
   expect(body).toMatchObject({ schema_version: 2, expected_version: 0, asset_id: 'new-asset', title: '机构原件', samples: [{ unit_id: 'pond', batch_id: null, sample: { sampled_at: null, sample_date: null }, results: [], dirty_paths: [] }] }); expect(body).not.toHaveProperty('review_status')
+  for (const key of ['category', 'scope_level', 'station_ids', 'unit_ids', 'valid_until']) expect(body).not.toHaveProperty(key)
 })
 it('已存在的未检出限定符、检出限与精确时间在仅改名称时逐字保留', async () => {
   const h = fixture(); render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />); await edit()
