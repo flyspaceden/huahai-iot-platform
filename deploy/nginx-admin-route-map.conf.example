@@ -155,6 +155,10 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^PATCH:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/grants/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/grants/[A-Za-z0-9_.:-]{1,128}/revoke$" 1;
     "~^GET:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/unit-matrix$" 1;
+    "~^GET:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/display-accounts$" 1;
+    "~^POST:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/display-accounts$" 1;
+    "~^PATCH:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/display-accounts/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/display-accounts/[A-Za-z0-9_.:-]{1,128}/password$" 1;
     "~^GET:/api/iot/admin/v1/platform-settings$" 1;
     "~^PUT:/api/iot/admin/v1/platform-settings/pathogen-drug-detail$" 1;
     "~^GET:/api/iot/admin/v1/role-definitions$" 1;

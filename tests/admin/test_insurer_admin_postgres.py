@@ -20,14 +20,23 @@ from huahai_iot_admin.repository import InMemoryAdminRepository
 from huahai_iot_admin.security import hash_admin_password
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "farm"))
-from test_insurers_070_postgres import DSN_FILE, _act_as, _admin_user, _company, _owner_tx  # noqa: E402
+from test_insurers_070_postgres import (  # noqa: E402
+    DSN_FILE,
+    ROOT,
+    _act_as,
+    _admin_user,
+    _company,
+    _owner_tx,
+    _strip,
+)
 
 ORIGIN = "https://insurer-admin.test"
 P = "/api/iot/admin/v1"
 PASSWORD = "local-test-insurer-admin-password"
+UP_077 = ROOT / "sql/baseline/next/077_insurer_display_accounts.sql"
 
 INSURER_KEYS = {"insurer_id", "name", "status", "note", "version", "member_count", "grant_count", "unit_count",
-                "next_expiry"}
+                "next_expiry", "next_expiry_in_days"}
 MEMBER_KEYS = {"insurer_member_id", "user_id", "display_name", "phone", "status", "wechat_bound"}
 GRANT_KEYS = {"grant_id", "organization", "scope", "categories", "valid_from", "valid_until", "state",
               "expires_in_days", "note", "version"}
@@ -59,6 +68,8 @@ class TxRepository(InMemoryAdminRepository):
 @pytest.fixture
 def api():
     with _owner_tx() as c:
+        # 事务里重跑 070 会把 077 改过的 insurer_json 换回 070 原文：再跑一次 077（可重复执行），Insurer 带剩余天数
+        c.execute(_strip(UP_077.read_text()))
         farm = _company(c, "对接养殖", units=2)
         db_user, db_session = _admin_user(c, "对接平台超管", platform=True)
         c.execute("RESET ROLE")

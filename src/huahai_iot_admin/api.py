@@ -85,6 +85,9 @@ class AdminSettings:
     allowed_origins: frozenset[str] = frozenset({"https://iot-admin.huahainongke.com"})
     session_idle_seconds: int = 15 * 60
     session_absolute_seconds: int = 8 * 60 * 60
+    # 保险公司大屏幕账号（迁移 077，挂墙屏幕）一直登录：空闲时长和最长时长都是 10 年，Cookie 同样长；
+    # 只有重设密码、停用账号、停用保险公司、077 回退时才退出。其他账号仍按上面两项。
+    insurer_display_session_seconds: int = 3650 * 24 * 60 * 60
     mfa_challenge_seconds: int = 5 * 60
     mfa_failure_threshold: int = 5
     mfa_failure_window_seconds: int = 10 * 60
@@ -131,6 +134,7 @@ class AdminSettings:
         for field_name in (
             "session_idle_seconds",
             "session_absolute_seconds",
+            "insurer_display_session_seconds",
             "mfa_challenge_seconds",
             "mfa_failure_threshold",
             "mfa_failure_window_seconds",
@@ -362,12 +366,46 @@ def create_admin_app(
     repo = repository or InMemoryAdminRepository.demo()
     current_settings = settings or AdminSettings()
 
-    def configured_user_json(user: AdminUser) -> dict[str, Any]:
+    _identity_missing = object()
+
+    def insurer_identity(request: Request | None, user_id: str) -> Any:
+        """admin_rpc.insurer_screen_identity：同一请求只查一次（结果存在 request.state，按账号核对）。
+        不是保险电脑账号 → None；是 → {"kind": "PERSON"|"DISPLAY", "insurer": {…}|None, …}。
+        没有这个方法的仓库（内存演示 / 测试替身）不会有保险电脑账号；查询失败照常抛错（= 拒绝）。"""
+        lookup = getattr(repo, "insurer_screen_identity", None)
+        if lookup is None:
+            return None
+        if request is not None:
+            cached = getattr(request.state, "insurer_screen_identity", _identity_missing)
+            if cached is not _identity_missing and cached[0] == user_id:
+                return cached[1]
+        value = lookup(user_id)
+        if request is not None:
+            request.state.insurer_screen_identity = (user_id, value)
+        return value
+
+    def is_insurer_display(identity: Any) -> bool:
+        return isinstance(identity, dict) and identity.get("kind") == "DISPLAY"
+
+    def session_seconds(identity: Any) -> tuple[int, int]:
+        """(空闲时长, 最长时长)：保险公司大屏幕账号一直登录，其他账号照常。"""
+        if is_insurer_display(identity):
+            return (current_settings.insurer_display_session_seconds,
+                    current_settings.insurer_display_session_seconds)
+        return current_settings.session_idle_seconds, current_settings.session_absolute_seconds
+
+    def configured_user_json(user: AdminUser, request: Request | None = None) -> dict[str, Any]:
         value = _user_json(user)
         value["farm_enabled"] = farm_service is not None
         value["mfa_assurance_required"] = current_settings.require_login_mfa and user.requires_mfa
         if function_permission_service is not None:
-            value["function_access"] = function_permission_service.effective(user)
+            # 本请求入口已查过保险身份就直接用，不再查库
+            reuse = (
+                {"insurer_identity": insurer_identity(request, user.user_id)}
+                if request is not None and getattr(repo, "insurer_screen_identity", None) is not None
+                else {}
+            )
+            value["function_access"] = function_permission_service.effective(user, **reuse)
             if value["function_access"]["surface_mode"] == "INSURER_SCREEN":
                 value["function_access"]["route_permissions"] = []
                 return value
@@ -575,11 +613,11 @@ def create_admin_app(
         )
         return _error_response(request, 500, "INTERNAL_ERROR", "The request could not be completed.")
 
-    def set_session_cookie(response: Response, raw_token: str) -> None:
+    def set_session_cookie(response: Response, raw_token: str, max_age: int | None = None) -> None:
         response.set_cookie(
             key=current_settings.session_cookie_name,
             value=raw_token,
-            max_age=current_settings.session_absolute_seconds,
+            max_age=current_settings.session_absolute_seconds if max_age is None else max_age,
             secure=current_settings.cookie_secure,
             httponly=True,
             samesite="strict",
@@ -603,6 +641,8 @@ def create_admin_app(
         issued_at = clock()
         raw_token = new_opaque_token()
         csrf_token = new_opaque_token()
+        # 按登录时的保险身份定会话时长（大屏幕账号一直登录）
+        idle_seconds, absolute_seconds = session_seconds(insurer_identity(request, user.user_id))
         session = AdminSession(
             session_id=uuid.uuid4().hex,
             family_id=uuid.uuid4().hex,
@@ -612,8 +652,8 @@ def create_admin_app(
             csrf_hash=token_hash(csrf_token),
             issued_at=issued_at,
             last_seen_at=issued_at,
-            idle_expires_at=issued_at + timedelta(seconds=current_settings.session_idle_seconds),
-            absolute_expires_at=issued_at + timedelta(seconds=current_settings.session_absolute_seconds),
+            idle_expires_at=issued_at + timedelta(seconds=idle_seconds),
+            absolute_expires_at=issued_at + timedelta(seconds=absolute_seconds),
             auth_time=issued_at,
             mfa_assurance=mfa_assurance,
         )
@@ -730,21 +770,22 @@ def create_admin_app(
                     target_hint=request.url.path,
                 )
                 raise AdminApiError(403, "CSRF_INVALID", "The CSRF token is invalid.")
+        # 保险电脑账号（登记在 iam.insurer_screen_accounts 的人的账号，或 iam.insurer_display_accounts 的
+        # 大屏幕账号，与登录方式无关）只能读自己的登录信息、续期、退出、调 /api/iot/farm/v1/insurer/…；
+        # 其他一律 403，在这里统一判（farm_iam_authenticator 也经过这里）。
+        # 不挂在可选的功能权限服务上：扫码签发保险账号不依赖它，直接经后台仓库查（查询失败抛错 = 拒绝）。
+        # 同一请求只查一次（存进 request.state，/me 的 effective()、farm_iam_authenticator 都复用）。
+        identity = insurer_identity(request, resolution.user.user_id)
+        insurer_screen = identity is not None
         checked_at = clock()
         touched = repo.touch_session(
             resolution.session.session_id,
             checked_at,
-            checked_at + timedelta(seconds=current_settings.session_idle_seconds),
+            checked_at + timedelta(seconds=session_seconds(identity)[0]),
         )
         if touched is None:
             raise AdminApiError(401, "AUTH_SESSION_REVOKED", "The session was revoked.")
         principal = Principal(user=resolution.user, session=touched, raw_token=raw_token)
-        # 保险电脑账号（登记在 iam.insurer_screen_accounts，与登录方式无关）只能读自己的登录信息、续期、退出、
-        # 调 /api/iot/farm/v1/insurer/…；其他一律 403，在这里统一判（farm_iam_authenticator 也经过这里）。
-        # 不挂在可选的功能权限服务上：扫码签发保险账号不依赖它，直接经后台仓库查（查询失败抛错 = 拒绝）。
-        # 没有这个方法的仓库（内存演示 / 测试替身）不会有保险电脑账号。
-        insurer_lookup = getattr(repo, "insurer_screen_identity", None)
-        insurer_screen = insurer_lookup is not None and insurer_lookup(resolution.user.user_id) is not None
         if insurer_screen:
             route_path = getattr(request.scope.get("route"), "path", request.url.path)
             if not (
@@ -1123,10 +1164,10 @@ def create_admin_app(
             {
                 "status": "AUTHENTICATED",
                 "csrf_token": csrf_token,
-                "user": configured_user_json(user),
+                "user": configured_user_json(user, request),
             },
         )
-        set_session_cookie(response, raw_token)
+        set_session_cookie(response, raw_token, session_seconds(insurer_identity(request, user.user_id))[1])
         set_device_cookie(request, response)
         return response
 
@@ -1224,7 +1265,7 @@ def create_admin_app(
             {
                 "status": "AUTHENTICATED",
                 "csrf_token": csrf_token,
-                "user": configured_user_json(completed_user),
+                "user": configured_user_json(completed_user, request),
             },
         )
         response.delete_cookie(
@@ -1234,7 +1275,9 @@ def create_admin_app(
             httponly=True,
             samesite="strict",
         )
-        set_session_cookie(response, raw_token)
+        set_session_cookie(
+            response, raw_token, session_seconds(insurer_identity(request, completed_user.user_id))[1]
+        )
         set_device_cookie(request, response)
         return response
 
@@ -1429,7 +1472,7 @@ def create_admin_app(
             {
                 "status": "AUTHENTICATED",
                 "csrf_token": csrf_token,
-                "user": configured_user_json(completed_user),
+                "user": configured_user_json(completed_user, request),
             },
         )
         response.delete_cookie(
@@ -1440,13 +1483,16 @@ def create_admin_app(
             samesite="strict",
         )
         login_recorder.record(request, raw_token, "PASSWORD")
-        set_session_cookie(response, raw_token)
+        set_session_cookie(
+            response, raw_token, session_seconds(insurer_identity(request, completed_user.user_id))[1]
+        )
         set_device_cookie(request, response)
         return response
 
     @app.post(f"{API_PREFIX}/auth/refresh")
     def refresh(request: Request):
         principal = require_session(request, csrf=True)
+        idle_seconds, absolute_seconds = session_seconds(insurer_identity(request, principal.user.user_id))
         refreshed_at = clock()
         new_raw_token = new_opaque_token()
         new_csrf = new_opaque_token()
@@ -1456,7 +1502,7 @@ def create_admin_app(
             csrf_hash=token_hash(new_csrf),
             last_seen_at=refreshed_at,
             idle_expires_at=min(
-                refreshed_at + timedelta(seconds=current_settings.session_idle_seconds),
+                refreshed_at + timedelta(seconds=idle_seconds),
                 principal.session.absolute_expires_at,
             ),
             rotated_from_hash=token_hash(principal.raw_token),
@@ -1478,7 +1524,7 @@ def create_admin_app(
             actor_hint=principal.user.user_id,
         )
         response = _success(request, {"status": "AUTHENTICATED", "csrf_token": new_csrf})
-        set_session_cookie(response, new_raw_token)
+        set_session_cookie(response, new_raw_token, absolute_seconds)
         return response
 
     @app.post(f"{API_PREFIX}/auth/session/bootstrap")
@@ -1504,7 +1550,7 @@ def create_admin_app(
             {
                 "status": "AUTHENTICATED",
                 "csrf_token": new_csrf,
-                "user": configured_user_json(principal.user),
+                "user": configured_user_json(principal.user, request),
             },
         )
 
@@ -1612,7 +1658,7 @@ def create_admin_app(
         return _success(
             request,
             {
-                **configured_user_json(principal.user),
+                **configured_user_json(principal.user, request),
                 "mfa_assurance": principal.session.mfa_assurance,
                 # 短信账号可不输旧密码设置登录密码（不暴露登录名本身）。
                 "password_settable": is_sms_login_name(principal.user.login_name),
@@ -2135,9 +2181,13 @@ def create_admin_app(
                 organization_id = request._json.get("organization_id")
             company_owner = False
             pond_stations = None
+            # 入口已查过的保险身份（不再查库）；大屏幕账号给农事侧一个 insurer_display 标记
+            identity = insurer_identity(request, user.user_id)
             if function_permission_service is not None and organization_id is not None:
                 try:
-                    effective = function_permission_service.effective(user, str(organization_id))
+                    reuse = ({"insurer_identity": identity}
+                             if getattr(repo, "insurer_screen_identity", None) is not None else {})
+                    effective = function_permission_service.effective(user, str(organization_id), **reuse)
                     company_owner = effective.get("is_company_permission_owner", False)
                     pond_stations = effective.get("pond_station_ids")
                 except MetadataRepositoryError as exc:
@@ -2146,6 +2196,11 @@ def create_admin_app(
                 "admin_user_id": user.user_id,
                 "admin_session_id": principal.session.session_id,
                 "platform_super_admin": SystemRole.PLATFORM_SUPER_ADMIN in user.roles,
+                "insurer_display": is_insurer_display(identity),
+                # 农事运行账号读不到 iam.insurer_display_accounts：大屏幕账号的名称由这里带过去
+                "insurer_display_name": (
+                    identity.get("display_name") if is_insurer_display(identity) else None
+                ),
                 "company_permission_owner": company_owner,
                 "organization_ids": None if user.has_global_read_scope else sorted(user.organization_scopes),
                 "station_ids": pond_stations if pond_stations is not None else (

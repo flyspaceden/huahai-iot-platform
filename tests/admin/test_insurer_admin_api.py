@@ -23,6 +23,8 @@ STATION = "33333333-4444-4555-8666-777777777777"
 OTHER_INSURER = "44444444-5555-4666-8777-888888888888"
 MEMBER = "55555555-6666-4777-8888-999999999999"
 GRANT_ID = "66666666-7777-4888-8999-aaaaaaaaaaaa"
+DISPLAY = "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+SCREEN_PASSWORD = "Screen-pass-12"
 
 
 class FakeRepo(InMemoryAdminRepository):
@@ -74,6 +76,28 @@ class FakeRepo(InMemoryAdminRepository):
     def insurer_grant_revoke(self, grant_id, expected_version, command_value):
         self._record("insurer_grant_revoke", grant_id, expected_version, command_value)
         return {"grant_id": grant_id, "state": "REVOKED", "version": expected_version + 1}
+
+    # 大屏幕账号 DISPLAY 只属于保险公司 INSURER（第 5 期）。
+    def insurer_display_list(self, insurer_id):
+        self._record("insurer_display_list", insurer_id)
+        return {"items": [self._display()] if insurer_id == INSURER else []}
+
+    def insurer_display_create(self, insurer_id, name, login_name, password_hash, command_value):
+        self._record("insurer_display_create", insurer_id, name, login_name, password_hash, command_value)
+        return self._display(name=name, login_name=login_name)
+
+    def insurer_display_update(self, account_id, patch, expected_version, command_value):
+        self._record("insurer_display_update", account_id, patch, expected_version, command_value)
+        return self._display()
+
+    def insurer_display_set_password(self, account_id, password_hash, command_value):
+        self._record("insurer_display_set_password", account_id, password_hash, command_value)
+        return self._display()
+
+    @staticmethod
+    def _display(name="会议室大屏", login_name="pingan_screen"):
+        return {"display_account_id": DISPLAY, "insurer_id": INSURER, "name": name, "login_name": login_name,
+                "status": "ACTIVE", "last_login_at": None, "version": 1}
 
     @staticmethod
     def _member(*, wechat_bound):
@@ -256,3 +280,87 @@ def test_member_and_grant_must_belong_to_insurer_in_path():
         assert ok.status_code == 200, ok.text
     written = [call[0] for call in repo.calls if call[0] in WRITES]
     assert written == ["insurer_member_update", "insurer_grant_revoke"]
+
+
+# ---- 第 5 期：保险公司的大屏幕账号 ----
+
+DISPLAY_PATH = f"/insurers/{INSURER}/display-accounts"
+DISPLAY_CALLS = {"insurer_display_list", "insurer_display_create", "insurer_display_update",
+                 "insurer_display_set_password"}
+
+
+def display_requests(client, csrf, insurer=INSURER):
+    base = f"/insurers/{insurer}/display-accounts"
+    headers = {"X-CSRF-Token": csrf, "Idempotency-Key": "k-display"}
+    return [
+        client.get(P + base),
+        post(client, csrf, base,
+             {"name": "会议室大屏", "login_name": "pingan_screen", "password": SCREEN_PASSWORD}),
+        client.patch(P + f"{base}/{DISPLAY}", json={"name": "新名称", "expected_version": 1},
+                     headers=headers),
+        post(client, csrf, f"{base}/{DISPLAY}/password", {"password": SCREEN_PASSWORD}, key="k-display-pw"),
+    ]
+
+
+def test_display_account_routes_are_platform_only():
+    client, repo = build()
+    with client:
+        csrf = login(client, "company")
+        for response in display_requests(client, csrf):
+            assert response.status_code == 403, response.text
+            assert response.json()["error"]["reason_code"] == "ROLE_FORBIDDEN"
+    assert repo.calls == []
+
+
+def test_create_display_account_hashes_password():
+    client, repo = build()
+    with client:
+        csrf = login(client, "platform")
+        body = {"name": " 会议室大屏 ", "login_name": "pingan_screen", "password": SCREEN_PASSWORD}
+        created = post(client, csrf, DISPLAY_PATH, body)
+        assert created.status_code == 201, created.text
+        assert created.json()["data"]["display_account_id"] == DISPLAY
+
+        short = post(client, csrf, DISPLAY_PATH, {**body, "password": "1234567"}, key="k-short")
+        assert short.status_code == 422 and short.json()["error"]["reason_code"] == "PASSWORD_TOO_SHORT"
+        spaced = post(client, csrf, DISPLAY_PATH, {**body, "password": "abc defgh"}, key="k-space")
+        assert spaced.status_code == 422 and spaced.json()["error"]["reason_code"] == "PASSWORD_POLICY"
+        bad_name = post(client, csrf, DISPLAY_PATH, {**body, "login_name": "sms_screen"}, key="k-login")
+        assert bad_name.status_code == 422 and bad_name.json()["error"]["reason_code"] == "LOGIN_NAME_INVALID"
+
+        repo.fail_with = "LOGIN_NAME_TAKEN"
+        taken = post(client, csrf, DISPLAY_PATH, body, key="k-taken")
+        assert taken.status_code == 409 and taken.json()["error"]["message"] == "这个登录账号已经被占用"
+    created_calls = [args for name, args in repo.calls if name == "insurer_display_create"]
+    insurer_id, name, login_name, password_hash, command = created_calls[0]
+    assert (insurer_id, name, login_name) == (INSURER, "会议室大屏", "pingan_screen")
+    assert password_hash.startswith("$argon2id$") and SCREEN_PASSWORD not in password_hash
+    # 审计原样写入 command_value：里面不能有明文密码
+    assert SCREEN_PASSWORD not in repr(command) and password_hash not in repr(command)
+    # 密码不合规的请求没有进库
+    assert len(created_calls) == 2
+
+
+def test_display_account_must_belong_to_insurer_in_path():
+    client, repo = build()
+    with client:
+        csrf = login(client, "platform")
+        _listed, _created, patched, reset = display_requests(client, csrf, insurer=OTHER_INSURER)
+        for response in (patched, reset):
+            assert response.status_code == 404, response.text
+            assert response.json()["error"]["reason_code"] == "RESOURCE_NOT_FOUND"
+        written = {"insurer_display_update", "insurer_display_set_password"}
+        assert not [c for c in repo.calls if c[0] in written]
+
+        headers = {"X-CSRF-Token": csrf, "Idempotency-Key": "k-ok"}
+        ok = client.patch(P + f"{DISPLAY_PATH}/{DISPLAY}",
+                          json={"status": "SUSPENDED", "expected_version": 1}, headers=headers)
+        assert ok.status_code == 200, ok.text
+        ok = post(client, csrf, f"{DISPLAY_PATH}/{DISPLAY}/password", {"password": SCREEN_PASSWORD},
+                  key="k-ok2")
+        assert ok.status_code == 200, ok.text
+    writes = [(name, args) for name, args in repo.calls
+              if name in {"insurer_display_update", "insurer_display_set_password"}]
+    assert writes[0] == ("insurer_display_update", (DISPLAY, {"status": "SUSPENDED"}, 1, writes[0][1][3]))
+    assert writes[1][0] == "insurer_display_set_password" and writes[1][1][1].startswith("$argon2id$")
+    assert SCREEN_PASSWORD not in repr(writes[1][1][2])

@@ -230,6 +230,7 @@ def insurer_access(ins):  # noqa: F811
     return {
         "surface_mode": "INSURER_SCREEN", "effective_permissions": [], "route_permissions": [],
         "insurer": {"insurer_id": ins.insurer["insurer_id"], "name": ins.insurer["name"]},
+        "insurer_account": "PERSON",
     }
 
 
