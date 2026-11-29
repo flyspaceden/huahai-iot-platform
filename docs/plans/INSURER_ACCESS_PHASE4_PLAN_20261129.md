@@ -74,8 +74,8 @@
 | 函数 | 作用 |
 |---|---|
 | `farm.insurer_alert_enqueue(p_alert uuid, p_purpose text) RETURNS int` | 只处理水质预警和三种提醒，其余返回 0。`OPEN`、`ESCALATE`：接收人按 Global Constraints 里“只发给此刻同时满足这几条的人”那一条算；`RECOVER`：这条预警 `purpose='OPEN'` 且 `status='SENT'` 的那些人。每人两行（MINIAPP、WECHAT_OA），`ON CONFLICT DO NOTHING`。返回新插入的行数 |
-| `farm.insurer_alert_due(p_limit int) RETURNS jsonb` | 本公司到期该发的行（`PENDING`，或 `FAILED` 且 `attempts < 3` 且到了 `next_attempt_at`），严重的在前，数组，每项只有 `delivery_id` |
-| `farm.insurer_alert_reserve(p_delivery uuid, p_miniapp_appid text, p_oa_appid text, p_template_id text) RETURNS jsonb` | 再判一次资格和预警状态；不该发就置 `SKIPPED` 并返回 `{skipped: 原因}`；该发就置 `SENDING`、`attempts+1`，返回 `{channel, purpose, to, alert:{…}}`。原因代码：`NO_ACCESS`（授权没了或没开预警）、`PUSH_OFF`、`INACTIVE`、`ALERT_ENDED`（`OPEN` / `ESCALATE` 时预警已不在进行中）、`NOT_BOUND`（服务号没绑或已取消关注）、`NO_CREDIT`（小程序订阅没有额度）。小程序通道在这里扣掉一个额度 |
+| `farm.insurer_alert_due(p_limit int) RETURNS jsonb` | 本公司到期该发的行（`PENDING`，或 `FAILED` 且 `attempts < 3` 且到了 `next_attempt_at`），严重的在前，数组，每项只有 `delivery_id`。取行前先收尾：超过 30 分钟仍是 `SENDING` 的行（reserve 之后进程崩溃）改成 `FAILED` / `UNKNOWN_RESULT`、`next_attempt_at` 置空，不再重试、小程序额度不还 |
+| `farm.insurer_alert_reserve(p_delivery uuid, p_miniapp_appid text, p_oa_appid text, p_template_id text) RETURNS jsonb` | 再判一次资格和预警状态；不该发就置 `SKIPPED` 并返回 `{skipped: 原因}`；该发就置 `SENDING`、`attempts+1`，返回 `{channel, purpose, to, alert:{…}}`。原因代码：`NO_ACCESS`（授权没了或没开预警）、`PUSH_OFF`、`INACTIVE`、`ALERT_ENDED`（`OPEN` / `ESCALATE` 时预警已不在进行中）、`NOT_BOUND`（服务号没绑或已取消关注）、`NO_CREDIT`（小程序订阅没有额度）、`NOT_CONFIGURED`（这个通道平台没配置，通知进程传 NULL 的 appid 或模板；记 `SKIPPED`、不扣额度、以后不再取到）。小程序通道在这里扣掉一个额度 |
 | `farm.insurer_alert_finish(p_delivery uuid, p_status text, p_reason text, p_message_id text) RETURNS void` | 回写 `SENT` / `FAILED`（失败时 `next_attempt_at = now() + 60 秒`；`p_reason = 'NOT_CONFIGURED'` 时不设 `next_attempt_at`，以后不再取到）；小程序通道失败时把额度还回去 |
 
 `reserve` 返回的 `alert`：`{alert_id, unit_id, organization_name, station_name, unit_name, metric_code, severity, last_value, opened_at, critical_since, recovered_at}`。
@@ -208,7 +208,7 @@ MiniappChannel.send_to(openid: str, message: dict, *, page: str) -> str
 要点：
 
 - `plan_log` 和 `_plan_log` 在同一个事务里，这样“处理记录标成已排”和“保险接收人排队”一起成功或一起失败。`alert_delivery.plan` 里另外扫出来的催办和通知主管不经过 `_plan_log` 的这三种记录，天然不会触发。
-- `dispatch` 的三步都用 `service.run(actor, organization_id, …)`（公司级事务、任务身份），不开身份级事务，不用保险查看替身。发送那一步在事务外，做法照 `alert_delivery._deliver_one`（:519-553）；发送抛错 → `finish(…, "FAILED", …)`；通道没配置 → `finish(…, "FAILED", "NOT_CONFIGURED", …)`（不再重试）。
+- `dispatch` 的三步都用 `service.run(actor, organization_id, …)`（公司级事务、任务身份），不开身份级事务，不用保险查看替身。发送那一步在事务外，做法照 `alert_delivery._deliver_one`（:519-553）；发送抛错 → `finish(…, "FAILED", …)`；通道没配置 → 给 `reserve` 传 NULL，由它记 `SKIPPED` / `NOT_CONFIGURED`（不扣额度、不再重试）。
 - 不往 `farm.alert_logs` 写任何东西。
 
 - [ ] **Step 1：写失败的测试**（假通道照 `tests/farm/test_alert_delivery_postgres.py:27-61` 的 `Fake`，给它加上 `send_to`；直接调 `alert_delivery.plan` 和两个 `dispatch`）
