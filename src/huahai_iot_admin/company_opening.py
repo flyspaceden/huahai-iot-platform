@@ -33,6 +33,7 @@ _ERRORS: dict[str, tuple[int, str]] = {
     "RESOURCE_NOT_FOUND": (404, "公司不存在。"),
     "VALIDATION_FAILED": (422, "填写内容不完整或格式不正确。"),
     "PHONE_BELONGS_TO_DISABLED": (409, "该手机号对应的人员已停用，暂时不能设为公司超级管理员。"),
+    "PHONE_BELONGS_TO_INSURER": (409, "这个手机号已经是保险公司的人"),
     "PHONE_IDENTITY_CONFLICT": (409, "该手机号已关联其他账号，请联系平台处理。"),
     "IDEMPOTENCY_KEY_REUSED": (409, "请求已失效，请刷新后重试。"),
     "IDEMPOTENCY_REQUEST_IN_PROGRESS": (409, "上一次提交仍在处理，请稍后重试。"),

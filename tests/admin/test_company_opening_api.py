@@ -341,3 +341,23 @@ def test_route_permissions_for_new_routes():
     assert route_permission(P + "/organizations/{organization_id}/super-admins", "POST").code == (
         "iam:permissions:manage")
     assert route_permission(P + "/auth/password/set", "POST") is None
+
+
+def test_open_company_insurer_phone_message():
+    """负责人手机号是保险公司在用人员（071 的 PHONE_BELONGS_TO_INSURER）：409 + 中文说明。"""
+    from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+
+    client, repo = build()
+
+    def insurer(**kwargs):
+        raise MetadataRepositoryError(409, "PHONE_BELONGS_TO_INSURER", "insurer")
+
+    repo.open_company = insurer
+    with client:
+        csrf = login(client, "platform")
+        response = write(client, csrf, "/organizations/open", OPEN_BODY)
+        assert response.status_code == 409, response.text
+        assert response.json()["error"] == {
+            "reason_code": "PHONE_BELONGS_TO_INSURER",
+            "message": "这个手机号已经是保险公司的人",
+        }
