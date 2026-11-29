@@ -1,0 +1,139 @@
+// 保险公司页面的纯展示函数：权限包说明、范围文字、授权状态、一句话总结、默认有效期。
+import type { Tone } from '../design'
+import type { Catalog, Grant, GrantBody, GrantOptions } from './insurers.api'
+
+const labelOf = (catalog: Catalog, code: string) => catalog.categories.find(item => item.code === code)?.label ?? code
+
+/** 和勾选的种类差异（多出的 + 缺少的）最少的权限包；差异相同取靠前的。输出“承保核验，另加：预警”“全部可看，去掉：养殖记录”。 */
+export function presetLabel(categories: readonly string[], catalog: Catalog): string {
+  let best: { label: string; add: string[]; remove: string[] } | null = null
+  for (const preset of catalog.presets) {
+    const add = catalog.categories.map(item => item.code).filter(code => categories.includes(code) && !preset.categories.includes(code))
+    const remove = catalog.categories.map(item => item.code).filter(code => preset.categories.includes(code) && !categories.includes(code))
+    if (!best || add.length + remove.length < best.add.length + best.remove.length) best = { label: preset.label, add, remove }
+  }
+  if (!best) return categories.map(code => labelOf(catalog, code)).join('、')
+  return best.label
+    + (best.add.length ? `，另加：${best.add.map(code => labelOf(catalog, code)).join('、')}` : '')
+    + (best.remove.length ? `，去掉：${best.remove.map(code => labelOf(catalog, code)).join('、')}` : '')
+}
+
+/** 范围文字：整个基地写“永兴基地（整个基地）”，用顿号连接；指定的塘按基地分组“永兴基地：3 号塘、4 号塘”，基地之间用分号。 */
+export function scopeText(grant: Pick<Grant, 'scope'>): string {
+  if (grant.scope.mode === 'STATIONS') return grant.scope.stations.map(station => `${station.name}（整个基地）`).join('、')
+  const groups: Array<{ id: string; name: string; units: string[] }> = []
+  for (const unit of grant.scope.units) {
+    const group = groups.find(item => item.id === unit.station_id)
+    if (group) group.units.push(unit.name)
+    else groups.push({ id: unit.station_id, name: unit.station_name, units: [unit.name] })
+  }
+  return groups.map(group => `${group.name}：${group.units.join('、')}`).join('；')
+}
+
+/** 授权状态：已收回 / 未开始 / 已到期 / 生效中（30 天内到期时带天数、警示色）。 */
+export function grantStateLabel(grant: Pick<Grant, 'state' | 'expires_in_days'>): { text: string; tone: Tone } {
+  if (grant.state === 'REVOKED') return { text: '已收回', tone: 'neutral' }
+  if (grant.state === 'PENDING') return { text: '未开始', tone: 'neutral' }
+  if (grant.state === 'EXPIRED') return { text: '已到期', tone: 'neutral' }
+  if (grant.expires_in_days != null && grant.expires_in_days <= 30) return { text: `生效中 · ${grant.expires_in_days} 天后到期`, tone: 'warn' }
+  return { text: '生效中', tone: 'ok' }
+}
+
+/** 把请求体里的范围换成带名称的范围（按可选项的顺序）。 */
+export function draftScope(draft: Pick<GrantBody, 'scope'>, options: GrantOptions | null): Grant['scope'] {
+  const stations = options?.stations ?? []
+  if (draft.scope.mode === 'STATIONS') {
+    return { mode: 'STATIONS', units: [], stations: stations.filter(station => draft.scope.station_ids.includes(station.station_id)).map(station => ({ station_id: station.station_id, name: station.name })) }
+  }
+  return {
+    mode: 'UNITS', stations: [],
+    units: stations.flatMap(station => station.units.filter(unit => draft.scope.unit_ids.includes(unit.unit_id))
+      .map(unit => ({ unit_id: unit.unit_id, name: unit.name, unit_type: unit.unit_type, station_id: station.station_id, station_name: station.name }))),
+  }
+}
+
+/** 抽屉底部的一句话总结；还没勾范围时提示先勾。 */
+export function grantSummary(insurerName: string, draft: GrantBody, options: GrantOptions | null, catalog: Catalog): string {
+  const scope = draftScope(draft, options)
+  if (!options || (scope.mode === 'STATIONS' ? scope.stations.length : scope.units.length) === 0) return '请先勾选要给看的基地或塘。'
+  return `${insurerName} 可以看 ${options.organization.name} 的 ${scopeText({ scope })}；数据：${presetLabel(draft.categories, catalog)}；${draft.valid_from} 至 ${draft.valid_until}。`
+}
+
+const parseDay = (value: string) => {
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, day))
+}
+const formatDay = (date: Date) => date.toISOString().slice(0, 10)
+
+/** 默认结束日：从开始日起一年减一天（2026-11-29 → 2027-11-28）。 */
+export function defaultValidUntil(from: string): string {
+  const date = parseDay(from)
+  date.setUTCFullYear(date.getUTCFullYear() + 1)
+  date.setUTCDate(date.getUTCDate() - 1)
+  return formatDay(date)
+}
+
+/** 延期一年：结束日加一年（2027-11-16 → 2028-11-16）。 */
+export function addOneYear(day: string): string {
+  const date = parseDay(day)
+  date.setUTCFullYear(date.getUTCFullYear() + 1)
+  return formatDay(date)
+}
+
+/** 授权现在的内容换回请求体（修改、延期用）。 */
+export function grantBody(grant: Grant): GrantBody {
+  return {
+    organization_id: grant.organization.id,
+    scope: {
+      mode: grant.scope.mode,
+      station_ids: grant.scope.mode === 'STATIONS' ? grant.scope.stations.map(station => station.station_id) : [],
+      unit_ids: grant.scope.mode === 'UNITS' ? grant.scope.units.map(unit => unit.unit_id) : [],
+    },
+    categories: [...grant.categories], valid_from: grant.valid_from, valid_until: grant.valid_until, note: grant.note ?? '',
+  }
+}
+
+/** 塘和地块的类型名（与小程序 services/labels.js 同一套）。 */
+const UNIT_TYPE_LABELS: Record<string, string> = { POND: '塘口', COOP: '养殖舍', FIELD: '地块', OTHER: '其他' }
+export const unitTypeLabel = (unitType: string) => UNIT_TYPE_LABELS[unitType] ?? '其他'
+
+/**
+ * 授权范围与当前可选项取交集：塘或基地停用后不再出现在可选项里，保存时整条会被拒绝，
+ * 所以修改 / 延期前先去掉。removed 是去掉的名称（按原授权里的名称）。
+ */
+export function pruneScope(body: GrantBody, options: GrantOptions, grant?: Pick<Grant, 'scope'>): { body: GrantBody; removed: string[] } {
+  const stationIds = new Set(options.stations.map(station => station.station_id))
+  const unitIds = new Set(options.stations.flatMap(station => station.units.map(unit => unit.unit_id)))
+  const goneStations = body.scope.station_ids.filter(id => !stationIds.has(id))
+  const goneUnits = body.scope.unit_ids.filter(id => !unitIds.has(id))
+  const nameOf = (id: string) => grant?.scope.stations.find(station => station.station_id === id)?.name ?? grant?.scope.units.find(unit => unit.unit_id === id)?.name ?? '未命名'
+  return {
+    body: { ...body, scope: { ...body.scope, station_ids: body.scope.station_ids.filter(id => stationIds.has(id)), unit_ids: body.scope.unit_ids.filter(id => unitIds.has(id)) } },
+    removed: [...goneStations, ...goneUnits].map(nameOf),
+  }
+}
+
+/** 当前选法下还剩几个基地 / 塘。 */
+export const scopeCount = (body: GrantBody) => (body.scope.mode === 'STATIONS' ? body.scope.station_ids.length : body.scope.unit_ids.length)
+
+/** 手机号分段显示：138 0013 5501。 */
+export const phoneText = (phone: string) => /^\d{11}$/.test(phone) ? `${phone.slice(0, 3)} ${phone.slice(3, 7)} ${phone.slice(7)}` : phone
+
+/**
+ * 写操作的 Idempotency-Key：同一内容在结果不确定后重试时沿用原来的 key（服务端不会重复写），
+ * 内容变了或已有确定结果时换新的。
+ */
+export function createCommandKeys(newKey: () => string) {
+  const kept = new Map<string, { body: string; key: string }>()
+  return {
+    keyFor(slot: string, body: unknown): string {
+      const text = JSON.stringify(body), prior = kept.get(slot)
+      if (prior && prior.body === text) return prior.key
+      const key = newKey()
+      kept.set(slot, { body: text, key })
+      return key
+    },
+    /** 有了确定结果（成功或明确失败）：下一次换新 key。 */
+    settle(slot: string) { kept.delete(slot) },
+  }
+}
