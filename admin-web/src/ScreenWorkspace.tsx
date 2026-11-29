@@ -9,6 +9,7 @@ import PhoneChange from './PhoneChange'
 import ScreenMap, { geographicMapEnabled } from './ScreenMap'
 import CommandScreen, { pondScreenEnabled } from './CommandScreen'
 import ScreenOverview from './ScreenOverview'
+import InsurerScreen from './insurerScreen/InsurerScreen'
 import type { MappedStation } from './ScreenMap'
 
 type Channel = {asset_id?:string;point_id?:string;gateway_id:string;channel_id:string;name?:string;point_name?:string|null;metric_code?:number;unit?:string}
@@ -45,6 +46,15 @@ function ScreenWorkspaceContent({ user, onLogout }: { user: AuthenticatedUser; o
   const screenOnly = access?.surface_mode === 'SCREEN_ONLY'
   const [hasPhone,setHasPhone]=useState(false)
   useEffect(()=>{if(!screenOnly||adminApi.mode!=='api')return;let active=true;void Promise.resolve(adminApi.read<{phone_masked?:string|null}>('/me')).then(me=>{if(active)setHasPhone(typeof me?.phone_masked==='string'&&me.phone_masked!=='')}).catch(()=>{});return()=>{active=false}},[screenOnly])
+  // 保险大屏：保险电脑账号访问任何别的路径都改到 /screens/insurer；别人只有带 as_insurer（平台预览）才能打开，否则回到 /screens
+  const insurerAccount = access?.surface_mode === 'INSURER_SCREEN'
+  const insurerPath = /^\/screens\/insurer\/?$/.test(path)
+  const preview = insurerPath && !insurerAccount && new URLSearchParams(window.location.search).has('as_insurer')
+  useEffect(() => {
+    if (insurerAccount && (path !== '/screens/insurer' || window.location.search || window.location.hash)) { window.history.replaceState(null, '', '/screens/insurer'); setPath('/screens/insurer') }
+    else if (insurerPath && !insurerAccount && !preview) { window.history.replaceState(null, '', '/screens'); setPath('/screens') }
+  }, [insurerAccount, insurerPath, preview, path])
+  if (insurerAccount || preview) return <div className="screens-shell" data-appearance="dark"><InsurerScreen user={user} onLogout={onLogout} /></div>
   const globalRead=user.roles.some(role=>role==='PLATFORM_SUPER_ADMIN'||role==='AUDITOR')
   const needsHome = (path === '/' && !hasManagementAccess) || (path === '/screens/overview' && !globalRead && !pondScreenEnabled(user))
     || Boolean(settings && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'].includes(role)))

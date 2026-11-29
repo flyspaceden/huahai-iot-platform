@@ -107,6 +107,8 @@ export default function InsurersPage() {
               <h2 className="ins-detail__name">{current.name}</h2>
               <Pill tone={current.status === 'ACTIVE' ? 'ok' : 'neutral'}>{current.status === 'ACTIVE' ? '在用' : '已停用'}</Pill>
               {current.note && <span className="ins-muted">{current.note}</span>}
+              {/* 平台预览：新标签页按这家保险公司此刻的授权打开保险大屏 */}
+              <Button size="sm" onClick={() => window.open(`/screens/insurer?as_insurer=${encodeURIComponent(current.insurer_id)}`, '_blank', 'noopener')}>预览大屏</Button>
             </div>
             <Tabs label="保险公司详情" idPrefix="ins" value={tab} onChange={next => setTab(next as Tab)}
               items={[{ key: 'grants', label: '授权' }, { key: 'people', label: '人员' }]} />
