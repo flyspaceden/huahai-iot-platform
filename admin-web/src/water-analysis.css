@@ -1,5 +1,5 @@
-/* AI 水质分析：主屏一条紧凑面板（≤150px）+ 依据弹窗。颜色只用大屏令牌，深浅主题同一套写法。
- * 面板高度改动（内边距、字号、矮屏隐藏结论等）后，须同步 command-viewport.css 里的 136px（常规）/ 104px（矮屏）。 */
+/* AI 水质分析：大屏右栏底部一条紧凑面板（≤150px）+ 依据弹窗。颜色只用大屏令牌，深浅主题同一套写法。
+ * 面板与地图不在同一列，高度不再从地图里扣减；右栏放不下时右栏内部滚动。 */
 .screens-shell .command-single-viewport .water-analysis{flex:none;display:flex;flex-direction:column}
 .screens-shell .command-single-viewport .water-analysis>header{display:flex;align-items:center;justify-content:flex-start;gap:var(--sp-12);padding:var(--sp-8) var(--sp-16);min-height:40px}
 .screens-shell .command-single-viewport .water-analysis>header h2{margin:0;font-size:var(--fs-16);white-space:nowrap}
@@ -24,8 +24,9 @@
   .screens-shell .command-single-viewport .water-analysis-label-short{display:inline}
 }
 @media(min-width:1101px) and (max-height:850px){
-  /* 矮屏只留标题行和四格，结论在弹窗里看 */
+  /* 矮屏只留标题行和四格（每格只留名称和数值），范围与结论在弹窗里看 */
   .screens-shell .command-single-viewport .water-analysis-conclusion{display:none}
+  .screens-shell .command-single-viewport .water-analysis-values>div>small{display:none}
   .screens-shell .command-single-viewport .water-analysis-values{padding-bottom:var(--sp-8)}
   .screens-shell .command-single-viewport .water-analysis>header{min-height:36px;padding:var(--sp-4) var(--sp-16)}
   .screens-shell .command-single-viewport .water-analysis-values>div>strong{font-size:var(--fs-16)}

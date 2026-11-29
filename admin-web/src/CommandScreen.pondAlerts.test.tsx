@@ -78,7 +78,7 @@ it('预警总览使用真实塘health，未设置不会冒充持续监测且保�
  value.alert_page!.health={evaluation_state:'NOT_STARTED',last_evaluated_at:null,monitored_units:0,units_without_sensors:0,unknown_sensor_units:1,unconfigured_units:1,stale_units:0,rule_count:0,started_rule_count:0,pending_rule_count:0,unknown_rule_count:0,standard_incomplete_units:1,standard_conflict_units:0}
  api.request.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/ponds')?pondCatalog():path.includes('/snapshot')?value:{...pondCritical(pondIds.a),items:[]}))
  await showPondOverview()
- const overview=await screen.findByRole('region',{name:'预警与处置'})
+ const overview=await screen.findByRole('region',{name:'AI预警与处置'})
  await waitFor(()=>expect(overview).toHaveAttribute('data-level','unknown'))
  expect(overview).toHaveTextContent('预警未设置')
  expect(overview).not.toHaveTextContent('持续监测')
@@ -88,7 +88,7 @@ it('预警权限未知不清实时读数、不把缺失health解释成正常',as
  const value=pondSnapshot();value.module_status.alerts='FORBIDDEN';value.alert_page=null;value.alerts=[]
  api.request.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/ponds')?pondCatalog():path.includes('/snapshot')?value:{...pondCritical(pondIds.a),items:[],module_status:'FORBIDDEN'}))
  await showPondOverview()
- const overview=await screen.findByRole('region',{name:'预警与处置'})
+ const overview=await screen.findByRole('region',{name:'AI预警与处置'})
  await waitFor(()=>expect(overview).toHaveAttribute('data-level','unknown'))
  expect(overview).toHaveTextContent('当前无权查看此栏目')
  expect(overview).not.toHaveTextContent('持续监测')

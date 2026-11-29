@@ -97,7 +97,7 @@ it('keeps a weekly history selection through a temporary live snapshot failure, 
  expect(screen.getByLabelText('趋势时间范围')).toHaveValue('168')
  await act(async()=>{await vi.advanceTimersByTimeAsync(30000)})
  expect(screen.getByText(/实时数据刷新失败，当前保留上一次结果/)).toBeInTheDocument()
- expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','unknown')
+ expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','unknown')
  expect(screen.queryByText('当前无待处置记录')).not.toBeInTheDocument()
  expect(screen.getByLabelText('趋势时间范围')).toHaveValue('168')
  expect(screen.getByRole('img',{name:'所选物理通道历史趋势'})).toBeInTheDocument()

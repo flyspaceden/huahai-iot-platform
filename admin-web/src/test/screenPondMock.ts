@@ -1,10 +1,12 @@
 // 塘口模式大屏的本机假数据（screen-local.html?pond=1）：在浏览器里拦截 /api/iot/admin/v1 的 fetch，
 // 用测试夹具的结构生成 12 个塘、多个探头通道、本塘与其他塘紧急预警、塘口资料；名称刻意取长。
-import { pondCatalog, pondEvent, pondIds, pondSnapshot } from '../screenPond.fixtures'
+import { okAnalysis, pondCatalog, pondEvent, pondIds, pondSnapshot } from '../screenPond.fixtures'
 
 const uuid = (prefix: string, n: number) => `${prefix}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 // ?prod=1：按线上形状（单塘“测试1塘”、预警行带 display_state/handling、一条 SUSPECT 读数、通道带总线地址、设备带 config_pending）
 const prodShape = typeof location !== 'undefined' && new URLSearchParams(location.search).has('prod')
+// 默认带 AI 水质分析面板；?nowater=1 看没有该面板时的右栏
+const withWater = !(typeof location !== 'undefined' && new URLSearchParams(location.search).has('nowater'))
 const ponds = prodShape ? [{ unit_id: uuid('d', 1), code: '1', name: '测试1塘' }] : Array.from({ length: 12 }, (_, i) => ({ unit_id: uuid('d', i + 1), code: String(30 + i), name: i % 3 === 0 ? `${30 + i}号高位池（东北角 · 南美白对虾标粗池 · 循环水二期）` : `${30 + i}号塘` }))
 const baseName = '阳江永兴水产养殖专业合作社第三生产基地（高位池示范区）'
 const metrics = [{ code: 41206, name: '溶解氧（饱和度修正）', unit: 'mg/L' }, { code: 41201, name: '水温', unit: '℃' }, { code: 41202, name: '水体 pH', unit: '' }, { code: 41207, name: '氨氮（总氨氮折算）', unit: 'mg/L' }, { code: 41208, name: '亚硝酸盐', unit: 'mg/L' }, { code: 41204, name: '电导率（25℃ 温度补偿）', unit: 'μS/cm' }, { code: 41209, name: '蓝绿藻浓度', unit: 'cells/mL' }]
@@ -34,6 +36,7 @@ function snapshot(unitId: string) {
     devices: [0, 1, 2].map(i => ({ ...value.devices[0], equipment_id: `equipment-${i}`, name: i ? `阳江永兴三号高位池边缘网关-${i}` : 'GW-YJ-0001', ...(prodShape ? { config_pending: i === 1 } : {}) })),
     summary: { ...value.summary, point_count: 2, channel_count: channels.length, gateway_count: 3, sensor_count: 2, active_alert_count: alerts.length, critical_alert_count: 1 },
     alerts, alert_page: { ...value.alert_page!, items: alerts, location_context: { single_base: true, base_name: baseName } },
+    ...(withWater ? { water_analysis: okAnalysis } : {}),
   }
 }
 function critical(excluded: string) {

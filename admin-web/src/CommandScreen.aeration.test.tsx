@@ -37,7 +37,7 @@ it('does not inject field predictions into a configuration preview', () => {
 
 it('combines alerts into one visible overview, removes the decisions panel and switches knowledge details', () => {
   render(<CommandScreen scope="base" title="预览" stations={stations} selectedId={id} data={null} />)
-  expect(screen.getByRole('region', { name: '预警与处置' })).toBeVisible()
+  expect(screen.getByRole('region', { name: 'AI预警与处置' })).toBeVisible()
   expect(screen.queryByText('决策与处置')).not.toBeInTheDocument()
   expect(screen.queryByText('当班工作')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '农事知识库' }))

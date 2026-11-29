@@ -61,6 +61,9 @@ function useSensorPageSize(grid: HTMLDivElement | null) {
         width: grid.clientWidth - px(style.paddingLeft) - px(style.paddingRight), height: grid.clientHeight - px(style.paddingTop) - px(style.paddingBottom),
         cardWidth: px(style.getPropertyValue('--sensor-card-min')), cardHeight: px(style.getPropertyValue('--sensor-card-h')), columnGap: px(style.columnGap), rowGap: px(style.rowGap),
       })
+      // 右栏读数固定列数（CSS --sensor-columns），按固定列数算每页张数
+      const fixed = parseInt(style.getPropertyValue('--sensor-columns'), 10)
+      if (next && fixed > 0) next.columns = fixed
       if (next) setFit(previous => previous?.columns === next.columns && previous.rows === next.rows ? previous : next)
     }
     measure()
@@ -234,8 +237,8 @@ export function ScreenAlertOverview({ snapshot, water, readError, unavailable, o
   const renderRow = (row: typeof rows[number]) => <button type="button" onClick={onDetails} className="command-alert-item" key={row.id} data-critical={row.critical}><span>{row.label}{row.critical ? ' · 优先' : ''}</span><h3 title={row.title}>{row.title}</h3><p>{row.detail}</p></button>
   const empty = <p className="command-alert-empty">{unknown ? '等待有效数据' : '当前无待处置记录'}{!otherAlerts && <small>环境线索与正式告警分别保留，不作感染诊断。</small>}</p>
   const mainCount = alertsUnavailable ? '—' : `${mainHasMore ? '≥' : ''}${alerts.length}`
-  return <section className="command-panel command-alert-overview" data-level={level} aria-label="预警与处置">
-    <header><h2><span aria-hidden="true">△</span> 预警与处置</h2><span className="command-alert-level">{level === 'critical' ? '优先关注' : level === 'warning' ? '需要复核' : level === 'unknown' ? sourceUnknown ? '状态待核验' : healthIssue || '状态待核验' : '持续监测'}</span></header>
+  return <section className="command-panel command-alert-overview" data-level={level} aria-label="AI预警与处置">
+    <header><h2><span aria-hidden="true">△</span> AI预警与处置</h2><span className="command-alert-level">{level === 'critical' ? '优先关注' : level === 'warning' ? '需要复核' : level === 'unknown' ? sourceUnknown ? '状态待核验' : healthIssue || '状态待核验' : '持续监测'}</span></header>
     <div className="command-alert-totals"><div><strong aria-label={otherAlerts ? '本塘预警数量' : undefined}>{mainCount}</strong><span>{otherAlerts ? '本塘预警' : '未恢复预警'}</span></div>{otherAlerts ? <div><strong aria-label="其他授权塘紧急预警数量">{otherAlerts.available ? `${otherAlerts.hasMore ? '≥' : ''}${otherRows.length}` : '—'}</strong><span>其他塘紧急</span></div> : <div><strong>{readError || !water ? '—' : environment.length}</strong><span>环境复核</span></div>}</div>
     {otherAlerts ? <div className="command-alert-items">
       <section aria-label="其他授权塘紧急摘要" className="command-alert-group">{otherRows.length ? otherRows.slice(0, 1).map(renderRow) : <p className="command-alert-source-note" role="status">{otherAlerts.available ? '其他授权塘暂无紧急预警' : otherAlerts.message}</p>}</section>

@@ -42,7 +42,7 @@ it('distinguishes unavailable pond metrics from a genuinely evaluated empty aler
  await base()
  expect(screen.getByText('本塘传感器数据暂不可用')).toBeVisible()
  expect(screen.getByText('当前无待处置记录')).toBeVisible()
- expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','quiet')
+ expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','quiet')
  expect(screen.getByLabelText('当前塘口监测概览')).toHaveTextContent('通道—')
 })
 it('does not show a healthy empty alert list when evaluation coverage fields are missing',async()=>{
@@ -50,7 +50,7 @@ it('does not show a healthy empty alert list when evaluation coverage fields are
  snapshot.summary.active_alert_count=0;snapshot.summary.critical_alert_count=0
  await base()
  expect(screen.getAllByText('监测覆盖待核验').length).toBeGreaterThan(0)
- expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','unknown')
+ expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','unknown')
  expect(screen.queryByText('当前无待处置记录')).not.toBeInTheDocument()
 })
 it('keeps stable pond metric order and marks old readings without claiming devices offline',async()=>{catalog.config.modules=['metrics'];snapshot.channels=[{...snapshot.channels[0],name:'旧测点',point_name:'1旧点',metric_code:1},{...snapshot.channels[0],...second,name:'新测点',point_name:'2新点',metric_code:2}];snapshot.metrics=[{code:1,name:'旧测点',unit:'℃'},{code:2,name:'新测点',unit:'℃'}];snapshot.observations=snapshot.channels.map((c,i)=>({...c,organization_id:catalog.organization_id,station_id:catalog.station_id,unit_id:pondIds.a,value:i+1,observed_at:new Date(Date.now()-(i?0:7200000)).toISOString(),quality:'GOOD',source_type:'DEVICE',test_only:false,control_eligible:false}));await base();await screen.findByRole('button',{name:/新测点趋势/});expect([...document.querySelectorAll('.telemetry-reading-name')].map(n=>n.textContent)).toEqual(['旧测点','新测点']);expect(document.querySelector('.telemetry-compactcards .reading-timing')).toHaveTextContent('距今2小时');expect(screen.queryByText('离线')).not.toBeInTheDocument()})

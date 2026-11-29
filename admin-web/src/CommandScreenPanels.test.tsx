@@ -10,7 +10,7 @@ it('prioritizes severe alerts, bounds the main screen summary and keeps every al
   const rows = screen.getAllByRole('button').filter(row => row.className === 'command-alert-item')
   expect(rows).toHaveLength(3)
   expect(rows[0]).toHaveTextContent('严重告警')
-  expect(screen.getByRole('region', {name:'预警与处置'})).toHaveAttribute('data-level','critical')
+  expect(screen.getByRole('region', {name:'AI预警与处置'})).toHaveAttribute('data-level','critical')
   expect(screen.getByRole('button', {name:'还有 1 条预警，查看全部预警与处置'})).toHaveTextContent('还有 1 条')
   fireEvent.click(screen.getByRole('button', {name:'查看全部预警与处置（4）'}))
   expect(open).toHaveBeenCalledOnce()
@@ -40,13 +40,13 @@ const actualUnconfiguredHealth = { evaluation_state:'NOT_STARTED' as const,last_
 const noOtherAlerts = {items:[],available:true,message:'',hasMore:false}
 it('真实未设置且未启动的health不能显示绿色持续监测',()=>{
  render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={noOtherAlerts} pondHealth={actualUnconfiguredHealth} onDetails={vi.fn()}/>)
- expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','unknown')
+ expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','unknown')
  expect(screen.getAllByText('预警未设置').length).toBeGreaterThan(0)
  expect(screen.queryByText('持续监测')).not.toBeInTheDocument()
 })
 it('配置和覆盖齐全、正常运行且无告警时才显示持续监测',()=>{
  render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={noOtherAlerts} pondHealth={runningHealth} onDetails={vi.fn()}/>)
- expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','quiet')
+ expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','quiet')
  expect(screen.getByText('持续监测')).toBeVisible()
 })
 it.each([
@@ -65,31 +65,31 @@ it.each([
  [null,'监测状态待核验'],
 ])('异常或未知的health保留非正常状态 %s', (pondHealth,label)=>{
  render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={noOtherAlerts} pondHealth={pondHealth} onDetails={vi.fn()}/>)
- expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','unknown')
+ expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','unknown')
  expect(screen.getAllByText(label).length).toBeGreaterThan(0)
  expect(screen.queryByText('持续监测')).not.toBeInTheDocument()
 })
 it('本塘已有紧急预警时健康状态不佳也不降低红色优先级',()=>{
  render(<ScreenAlertOverview snapshot={{alerts:[{alert_id:'a',title:'溶氧偏低',severity:'CRITICAL'}],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={noOtherAlerts} pondHealth={actualUnconfiguredHealth} onDetails={vi.fn()}/>)
- expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','critical')
+ expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','critical')
  expect(screen.getByText('优先关注')).toBeVisible()
  expect(screen.getByText('预警未设置')).toBeVisible()
  expect(screen.getByRole('heading',{name:'溶氧偏低'})).toBeVisible()
 })
 it('其他塘紧急保持红色，不因本塘监测尚未启动而遗漏',()=>{
  render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" otherAlerts={{...noOtherAlerts,items:[{alert_id:'b',pond_name:'35号塘',title:'缺氧',severity:'CRITICAL'}]}} pondHealth={actualUnconfiguredHealth} onDetails={vi.fn()}/>)
- expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','critical')
+ expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','critical')
  expect(screen.getByRole('heading',{name:'35号塘 · 缺氧'})).toBeVisible()
 })
 it('旧非塘口大屏没有health合同仍保留原显示逻辑',()=>{
  render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'OK'}}} water={null} readError="" unavailable="" onDetails={vi.fn()}/>)
- expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','quiet')
+ expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','quiet')
  expect(screen.getByText('持续监测')).toBeVisible()
 })
 
 it('塘口预警模块状态未知，即使health运行中也不标正常',()=>{
  render(<ScreenAlertOverview snapshot={{alerts:[],module_status:{alerts:'UNKNOWN'}}} water={null} readError="" unavailable="" otherAlerts={noOtherAlerts} pondHealth={runningHealth} onDetails={vi.fn()}/>)
- expect(screen.getByRole('region',{name:'预警与处置'})).toHaveAttribute('data-level','unknown')
+ expect(screen.getByRole('region',{name:'AI预警与处置'})).toHaveAttribute('data-level','unknown')
  expect(screen.queryByText('持续监测')).not.toBeInTheDocument()
  expect(screen.getByLabelText('本塘预警数量')).toHaveTextContent('—')
 })
