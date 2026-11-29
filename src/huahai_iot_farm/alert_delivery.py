@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import alert_cases, alert_settings
+from . import alert_cases, alert_settings, insurer_notify
 from .alert_cases import CANCELLED
 from .alert_channels import (
     CHANNELS,
@@ -140,6 +140,13 @@ def _touch(tx, alert_id, **changes):
 
 
 def _plan_log(tx, entry, alert, now, channels):
+    n = _plan_farm_log(tx, entry, alert, now, channels)
+    # 保险接收人另存在平台级表（同一事务，一起成功或失败）；返回值仍只计养殖公司的发送行
+    insurer_notify.plan_log(tx, alert, entry["kind"])
+    return n
+
+
+def _plan_farm_log(tx, entry, alert, now, channels):
     kind, active = entry["kind"], alert["condition"] == "ACTIVE"
     if kind == "OPENED" and active:
         severity = (entry["payload"] or {}).get("severity") or alert["severity"]
