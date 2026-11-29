@@ -141,7 +141,7 @@ def test_oa_openid_cannot_be_taken(ins, oa):  # noqa: F811
     insurer_bind(oa, oa.me, "ic-a", openid)
     other = _insurer(ins.s, ins.admin, ins.admin_session, "别家保险")[2]
     _token, _ask, page, _public = insurer_bind(oa, oa.client(other), "ic-b", openid)
-    assert "这个微信已绑定其他账号" in page
+    assert "这个微信已绑定其他账号，请先在那个账号里解除绑定，或联系平台" in page
     assert channels(oa.client(other))["oa"]["bound"] is False
     assert channels(oa.me)["oa"]["bound"] is True
 

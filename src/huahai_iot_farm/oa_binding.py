@@ -537,7 +537,7 @@ def _insurer_confirmation(service, user_id, insurer_id):
     def read(tx):
         insurer = _insurer_here(tx, insurer_id)
         if not insurer:
-            return "NO_COMPANY", None
+            return "INSURER_GONE", None
         return "CONFIRM", {"company": insurer.get("name") or "", "account": _account(tx)}
 
     return service.run({"user_id": user_id}, None, read)
@@ -557,12 +557,12 @@ def _insurer_complete(service, token, code, cookie, user_id, insurer_id, use):
         return "FAILED"
     actor = {"user_id": user_id}
     if not service.run(actor, None, lambda tx: _insurer_here(tx, insurer_id)):
-        return "NO_COMPANY"
+        return "INSURER_GONE"
     subscribed = oa.subscribed(openid)
 
     def write(tx):
         if not _insurer_here(tx, insurer_id):
-            return "NO_COMPANY"
+            return "INSURER_GONE"
         _consume(tx, use)
         # 查不到关注状态时按已关注记（同养殖公司一路：发送不看关注状态，由微信最终校验）
         bound = tx.one(
@@ -577,7 +577,7 @@ def _insurer_complete(service, token, code, cookie, user_id, insurer_id, use):
     except OaTokenError:
         return "EXPIRED"
     except _Taken:
-        return "TAKEN"
+        return "INSURER_TAKEN"
 
 
 def cookie_name(oa, token):
@@ -602,6 +602,13 @@ PAGES = {
     "TAKEN": (
         "这个微信已绑定其他账号",
         "这个微信已绑定其他账号，请先在对方小程序里解绑，或请公司负责人在后台“提醒设置”里解除。",
+        False,
+    ),
+    # 保险人员这一路（养殖公司那一路的 NO_COMPANY / TAKEN 文案说的是公司成员和后台“提醒设置”，不适用）
+    "INSURER_GONE": ("不能接收提醒", "你已不能接收这家保险公司的提醒，请联系平台。", False),
+    "INSURER_TAKEN": (
+        "这个微信已绑定其他账号",
+        "这个微信已绑定其他账号，请先在那个账号里解除绑定，或联系平台。",
         False,
     ),
     "RESTART": ("请重新打开绑定链接", "这一步需要在打开绑定链接的同一个微信里完成，请回到小程序重新点“绑定服务号”。", False),
