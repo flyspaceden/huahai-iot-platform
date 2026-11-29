@@ -1,38 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, Drawer, EmptyState, ErrorState, Loading, PageHeader, Pill, Tabs, TextField, cx, tabPanelProps } from '../design'
+import { Button, Dialog, Drawer, EmptyState, ErrorState, Loading, PageHeader, Pill, Tabs, TextField, cx, tabPanelProps } from '../design'
+import InsurerDisplays from './InsurerDisplays'
 import InsurerGrants from './InsurerGrants'
 import InsurerPeople from './InsurerPeople'
 import { BUILTIN_CATALOG, insurerErrorText, insurerErrorUncertain, insurersApi, newKey, type Catalog, type Insurer } from './insurers.api'
-import { createCommandKeys } from './model'
+import { createCommandKeys, nextExpiryLabel } from './model'
 import './insurers.css'
 
-type Tab = 'grants' | 'people'
+type Tab = 'grants' | 'people' | 'displays'
 
-/** 新建保险公司：只填名称和备注。 */
-function CreateInsurerDrawer({ onClose, onCreated }: { onClose: () => void; onCreated: (insurer: Insurer) => void }) {
-  const [name, setName] = useState('')
-  const [note, setNote] = useState('')
+/** 新建 / 修改保险公司：只填名称和备注（修改带 expected_version）。 */
+function InsurerFormDrawer({ editing, onClose, onSaved }: { editing?: Insurer; onClose: () => void; onSaved: (insurer: Insurer) => void }) {
+  const [name, setName] = useState(editing?.name ?? '')
+  const [note, setNote] = useState(editing?.note ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const keys = useRef(createCommandKeys(newKey))
   async function save() {
     const body = { name: name.trim(), note: note.trim() }
     if (!body.name || busy) return
-    const key = keys.current.keyFor('create', body)
+    const slot = editing ? 'update' : 'create'
+    const key = keys.current.keyFor(slot, editing ? { ...body, v: editing.version } : body)
     setBusy(true); setError('')
     try {
-      const created = await insurersApi.create(body, key)
-      keys.current.settle('create')
-      onCreated(created)
+      const saved = editing ? await insurersApi.update(editing.insurer_id, body, editing.version, key) : await insurersApi.create(body, key)
+      keys.current.settle(slot)
+      onSaved(saved)
     } catch (reason) {
-      if (!insurerErrorUncertain(reason)) keys.current.settle('create')
+      if (!insurerErrorUncertain(reason)) keys.current.settle(slot)
       setError(insurerErrorText(reason))
     } finally {
       setBusy(false)
     }
   }
   return (
-    <Drawer open onClose={onClose} title="新建保险公司" size="sm" closeDisabled={busy}
+    <Drawer open onClose={onClose} title={editing ? `修改 · ${editing.name}` : '新建保险公司'} size="sm" closeDisabled={busy}
       footer={<>
         {error && <p className="ins-error" role="alert">{error}</p>}
         <Button onClick={onClose} disabled={busy}>取消</Button>
@@ -46,6 +48,35 @@ function CreateInsurerDrawer({ onClose, onCreated }: { onClose: () => void; onCr
   )
 }
 
+/** 停用保险公司要第二次确认：它的人和大屏幕账号会立即退出。 */
+function SuspendInsurerDialog({ insurer, onClose, onSaved }: { insurer: Insurer; onClose: () => void; onSaved: (insurer: Insurer) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const keys = useRef(createCommandKeys(newKey))
+  async function run() {
+    if (busy) return
+    const key = keys.current.keyFor('suspend', { status: 'SUSPENDED', v: insurer.version })
+    setBusy(true); setError('')
+    try {
+      const saved = await insurersApi.update(insurer.insurer_id, { status: 'SUSPENDED' }, insurer.version, key)
+      keys.current.settle('suspend')
+      onSaved(saved)
+    } catch (reason) {
+      if (!insurerErrorUncertain(reason)) keys.current.settle('suspend')
+      setError(insurerErrorText(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog open onClose={() => { if (!busy) onClose() }} role="alertdialog" closeDisabled={busy} title={`停用 ${insurer.name}？`}
+      footer={<><Button onClick={onClose} disabled={busy}>取消</Button><Button variant="danger" loading={busy} onClick={() => void run()}>确认停用</Button></>}>
+      <p className="ins-warn">停用后，这家保险公司的人和大屏幕账号会立即退出，恢复后授权照旧。</p>
+      {error && <p className="ins-error" role="alert">{error}</p>}
+    </Dialog>
+  )
+}
+
 /** 平台“保险公司”：保险公司卡片列表 + 新建；选中一家后看授权和人员。只有平台超级管理员能进。 */
 export default function InsurersPage() {
   const [catalog, setCatalog] = useState<Catalog>(BUILTIN_CATALOG)
@@ -55,6 +86,11 @@ export default function InsurersPage() {
   const [selected, setSelected] = useState('')
   const [tab, setTab] = useState<Tab>('grants')
   const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [suspending, setSuspending] = useState(false)
+  const [restoring, setRestoring] = useState(false)
+  const [headError, setHeadError] = useState('')
+  const restoreKeys = useRef(createCommandKeys(newKey))
 
   useEffect(() => {
     let alive = true
@@ -83,18 +119,37 @@ export default function InsurersPage() {
   if (!insurers) return <section className="ins-page">{header}<Loading label="正在读取保险公司…" /></section>
 
   const current = insurers.find(item => item.insurer_id === selected) ?? null
+  const replace = (saved: Insurer) => setInsurers(prior => (prior ?? []).map(item => item.insurer_id === saved.insurer_id ? saved : item))
+  async function restore(insurer: Insurer) {
+    if (restoring) return
+    const key = restoreKeys.current.keyFor('restore', { status: 'ACTIVE', v: insurer.version })
+    setRestoring(true); setHeadError('')
+    try {
+      const saved = await insurersApi.update(insurer.insurer_id, { status: 'ACTIVE' }, insurer.version, key)
+      restoreKeys.current.settle('restore')
+      replace(saved); refreshList()
+    } catch (reason) {
+      if (!insurerErrorUncertain(reason)) restoreKeys.current.settle('restore')
+      setHeadError(insurerErrorText(reason))
+    } finally {
+      setRestoring(false)
+    }
+  }
   return (
     <section className="ins-page">
       {header}
       <div className="ins-list" role="group" aria-label="保险公司">
-        {insurers.map(item => (
-          <button key={item.insurer_id} type="button" className={cx('ins-card', item.insurer_id === selected && 'is-active', item.status === 'SUSPENDED' && 'is-off')}
-            aria-pressed={item.insurer_id === selected} onClick={() => { setSelected(item.insurer_id); setTab('grants') }}>
-            <span className="ins-card__name">{item.name}{item.status === 'SUSPENDED' && <span className="ins-muted">（已停用）</span>}</span>
-            <span className="ins-card__meta">{item.member_count} 人 · {item.grant_count} 条授权 · {item.unit_count} 个塘/地块</span>
-            <span className="ins-card__meta">{item.next_expiry ? `最近到期 ${item.next_expiry}` : '没有生效中的授权'}</span>
-          </button>
-        ))}
+        {insurers.map(item => {
+          const expiry = nextExpiryLabel(item)
+          return (
+            <button key={item.insurer_id} type="button" className={cx('ins-card', item.insurer_id === selected && 'is-active', item.status === 'SUSPENDED' && 'is-off')}
+              aria-pressed={item.insurer_id === selected} onClick={() => { setSelected(item.insurer_id); setTab('grants'); setHeadError('') }}>
+              <span className="ins-card__name">{item.name}{item.status === 'SUSPENDED' && <span className="ins-muted">（已停用）</span>}</span>
+              <span className="ins-card__meta">{item.member_count} 人 · {item.grant_count} 条授权 · {item.unit_count} 个塘/地块</span>
+              <span className={cx('ins-card__meta', expiry.tone === 'warn' && 'is-warn')}>{expiry.text}</span>
+            </button>
+          )
+        })}
         <button type="button" className="ins-card ins-card--new" onClick={() => setCreating(true)}>＋ 新建保险公司</button>
       </div>
       {loadError && <p className="ins-error" role="alert">{loadError}</p>}
@@ -109,20 +164,35 @@ export default function InsurersPage() {
               {current.note && <span className="ins-muted">{current.note}</span>}
               {/* 平台预览：新标签页按这家保险公司此刻的授权打开保险大屏 */}
               <Button size="sm" onClick={() => window.open(`/screens/insurer?as_insurer=${encodeURIComponent(current.insurer_id)}`, '_blank', 'noopener')}>预览大屏</Button>
+              <Button size="sm" disabled={restoring} onClick={() => { setHeadError(''); setEditing(true) }} aria-label={`修改${current.name}`}>修改</Button>
+              {current.status === 'ACTIVE'
+                ? <Button size="sm" variant="danger" disabled={restoring} onClick={() => { setHeadError(''); setSuspending(true) }} aria-label={`停用${current.name}`}>停用</Button>
+                : <Button size="sm" loading={restoring} onClick={() => void restore(current)} aria-label={`恢复${current.name}`}>恢复</Button>}
             </div>
+            {headError && <p className="ins-error" role="alert">{headError}</p>}
             <Tabs label="保险公司详情" idPrefix="ins" value={tab} onChange={next => setTab(next as Tab)}
-              items={[{ key: 'grants', label: '授权' }, { key: 'people', label: '人员' }]} />
+              items={[{ key: 'grants', label: '授权' }, { key: 'people', label: '人员' }, { key: 'displays', label: '大屏幕账号' }]} />
             <div {...tabPanelProps('ins', tab)} className="ins-panel">
               {tab === 'grants'
                 ? <InsurerGrants key={current.insurer_id} insurer={current} catalog={catalog} onChanged={refreshList} />
-                : <InsurerPeople key={current.insurer_id} insurer={current} onChanged={refreshList} />}
+                : tab === 'people'
+                  ? <InsurerPeople key={current.insurer_id} insurer={current} onChanged={refreshList} />
+                  : <InsurerDisplays key={current.insurer_id} insurer={current} />}
             </div>
           </div>
         )}
 
       {creating && (
-        <CreateInsurerDrawer onClose={() => setCreating(false)}
-          onCreated={created => { setCreating(false); setInsurers(prior => [...(prior ?? []), created]); setSelected(created.insurer_id); setTab('grants'); refreshList() }} />
+        <InsurerFormDrawer onClose={() => setCreating(false)}
+          onSaved={created => { setCreating(false); setInsurers(prior => [...(prior ?? []), created]); setSelected(created.insurer_id); setTab('grants'); refreshList() }} />
+      )}
+      {editing && current && (
+        <InsurerFormDrawer editing={current} onClose={() => setEditing(false)}
+          onSaved={saved => { setEditing(false); replace(saved); refreshList() }} />
+      )}
+      {suspending && current && (
+        <SuspendInsurerDialog insurer={current} onClose={() => setSuspending(false)}
+          onSaved={saved => { setSuspending(false); replace(saved); refreshList() }} />
       )}
     </section>
   )

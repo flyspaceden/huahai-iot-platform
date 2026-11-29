@@ -15,6 +15,10 @@
 //   GET   /insurers/{insurer_id}/unit-matrix             按塘看
 //   GET   /insurers/grant-options?organization_id=       某家养殖公司可选的基地和塘
 //   GET   /organizations                                 现有公司列表（只用水产养殖、在用的）
+//   GET   /insurers/{insurer_id}/display-accounts                 大屏幕账号（第 5 期）
+//   POST  /insurers/{insurer_id}/display-accounts                 新建 {name, login_name, password}
+//   PATCH /insurers/{insurer_id}/display-accounts/{id}            改名 / 停用 / 恢复 {name?, status?, expected_version}
+//   POST  /insurers/{insurer_id}/display-accounts/{id}/password   重设密码 {password}
 import { adminApi } from '../api'
 
 export type CategoryCode = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'PHOTOS' | 'DOCUMENTS' | 'WEATHER'
@@ -31,6 +35,18 @@ export interface Insurer {
   grant_count: number
   unit_count: number
   next_expiry: string | null
+  /** 与 next_expiry 同一条授权的剩余天数（算法同 Grant.expires_in_days）；没有生效中的授权时为 null。 */
+  next_expiry_in_days: number | null
+}
+/** 保险公司的大屏幕账号：办公室长期挂着的屏幕用账号密码登录，看到的和这家保险公司的人一样。 */
+export interface DisplayAccount {
+  display_account_id: string
+  insurer_id: string
+  name: string
+  login_name: string
+  status: 'ACTIVE' | 'SUSPENDED'
+  last_login_at: string | null
+  version: number
 }
 export interface Member {
   insurer_member_id: string
@@ -123,6 +139,11 @@ const ERROR_TEXT: Record<string, string> = {
   PHONE_BELONGS_TO_DISABLED: '这个手机号对应的人已被平台停用',
   PHONE_BELONGS_TO_INSURER: '这个手机号已经是保险公司的人',
   PHONE_NOT_ADDABLE: '这个手机号不能添加，请联系平台',
+  LOGIN_NAME_TAKEN: '这个登录账号已经被占用',
+  LOGIN_NAME_INVALID: '登录账号只能用 4–32 位小写字母、数字或下划线',
+  PASSWORD_TOO_SHORT: '密码至少 8 位',
+  PASSWORD_POLICY: '密码不能包含空格',
+  INSURER_SUSPENDED: '这家保险公司已停用，先恢复保险公司',
 }
 const reasonCodeOf = (reason: unknown): string => {
   if (typeof reason === 'string') return reason
@@ -169,6 +190,7 @@ const current = () => transport ?? (adminApi.mode === 'demo' ? demoInsurersTrans
 
 /* ———————— 演示数据（VITE_ADMIN_MODE=demo）：公司、塘、读数都是示例 ———————— */
 
+interface DemoDisplay extends DisplayAccount { password: string }
 interface DemoGrant { grant_id: string; insurer_id: string; body: GrantBody; revoked: boolean; version: number }
 const DAY = 86_400_000
 /** 北京时间的今天（YYYY-MM-DD）。 */
@@ -193,8 +215,8 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       { station_id: 'z', name: 'Z 基地', units: [{ unit_id: 'z1', name: 'Z-01 塘', code: 'Z-01', unit_type: P }, { unit_id: 'z2', name: 'Z-02 塘', code: 'Z-02', unit_type: P }, { unit_id: 'zf1', name: 'Z 北地块', code: 'Z-F1', unit_type: F }] }] },
   }
   const insurers: Insurer[] = [
-    { insurer_id: 'demo-a', name: '保险公司甲', status: 'ACTIVE', note: '对虾养殖险示范', version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null },
-    { insurer_id: 'demo-b', name: '保险公司乙', status: 'ACTIVE', note: '', version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null },
+    { insurer_id: 'demo-a', name: '保险公司甲', status: 'ACTIVE', note: '对虾养殖险示范', version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null, next_expiry_in_days: null },
+    { insurer_id: 'demo-b', name: '保险公司乙', status: 'ACTIVE', note: '', version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null, next_expiry_in_days: null },
   ]
   const members: Record<string, Member[]> = {
     'demo-a': [
@@ -202,6 +224,10 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       { insurer_member_id: 'm2', user_id: 'du2', display_name: '林查勘', phone: '13900207742', status: 'ACTIVE', wechat_bound: false, alert_push: true, oa_bound: false },
     ],
     'demo-b': [{ insurer_member_id: 'm3', user_id: 'du3', display_name: '周主任', phone: '13700319028', status: 'ACTIVE', wechat_bound: true, alert_push: false, oa_bound: true }],
+  }
+  const displays: Record<string, DemoDisplay[]> = {
+    'demo-a': [{ display_account_id: 'dd1', insurer_id: 'demo-a', name: '理赔中心大屏', login_name: 'ins_a_hall', status: 'ACTIVE', last_login_at: '2026-11-28T09:12:30+08:00', version: 1, password: 'demo-only' }],
+    'demo-b': [],
   }
   const ALL = BUILTIN_CATALOG.presets[3].categories
   const grants: DemoGrant[] = [
@@ -252,9 +278,25 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
     const live = mine.filter(g => ['ACTIVE', 'PENDING'].includes(stateOf(g)))
     const units = new Set(live.flatMap(g => unitsOf(g).map(row => row.unit.unit_id)))
     const next = live.map(g => g.body.valid_until).sort()[0] ?? null
-    return { ...insurer, member_count: (members[insurer.insurer_id] ?? []).filter(m => m.status === 'ACTIVE').length, grant_count: mine.length, unit_count: units.size, next_expiry: next }
+    const nextDays = next ? dayNumber(next) + 1 - dayNumber(today()) : null
+    return { ...insurer, member_count: (members[insurer.insurer_id] ?? []).filter(m => m.status === 'ACTIVE').length, grant_count: mine.length, unit_count: units.size, next_expiry: next, next_expiry_in_days: nextDays }
   }
   const findInsurer = (id: string) => { const row = insurers.find(item => item.insurer_id === id); if (!row) throw fail('RESOURCE_NOT_FOUND', 404); return row }
+  const displayOut = ({ password: _password, ...row }: DemoDisplay): DisplayAccount => ({ ...row })
+  const findDisplay = (insurerId: string, id: string) => {
+    findInsurer(insurerId)
+    const row = (displays[insurerId] ?? []).find(item => item.display_account_id === id)
+    if (!row) throw fail('RESOURCE_NOT_FOUND', 404)
+    return row
+  }
+  /** 密码规则同后端：8–1024 位、不含空白，不去首尾空格。 */
+  const checkPassword = (value: unknown): string => {
+    const password = typeof value === 'string' ? value : ''
+    if (password.length < 8) throw fail('PASSWORD_TOO_SHORT', 422)
+    if (password.length > 1024) throw fail('VALIDATION_FAILED', 422)
+    if (/\s/.test(password)) throw fail('PASSWORD_POLICY', 422)
+    return password
+  }
   const checkBody = (payload: Record<string, unknown>): GrantBody => {
     const body = payload as unknown as GrantBody
     const opt = options[body.organization_id]
@@ -272,15 +314,20 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       const name = String(payload.name ?? '').trim()
       if (!name || name.length > 64) throw fail('VALIDATION_FAILED', 422)
       if (insurers.some(item => item.name === name)) throw fail('INSURER_NAME_TAKEN', 409)
-      const row: Insurer = { insurer_id: `demo-new-${serial++}`, name, status: 'ACTIVE', note: String(payload.note ?? ''), version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null }
-      insurers.push(row); members[row.insurer_id] = []
+      const row: Insurer = { insurer_id: `demo-new-${serial++}`, name, status: 'ACTIVE', note: String(payload.note ?? ''), version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null, next_expiry_in_days: null }
+      insurers.push(row); members[row.insurer_id] = []; displays[row.insurer_id] = []
       return summary(row)
     }
     let m = path.match(/^\/insurers\/([^/]+)$/)
     if (method === 'PATCH' && m) {
       const row = findInsurer(m[1])
       if (payload.expected_version !== row.version) throw fail('VERSION_CONFLICT', 409)
-      if (typeof payload.name === 'string') row.name = payload.name.trim()
+      if (typeof payload.name === 'string') {
+        const name = payload.name.trim()
+        if (!name || name.length > 64) throw fail('VALIDATION_FAILED', 422)
+        if (insurers.some(item => item !== row && item.name === name)) throw fail('INSURER_NAME_TAKEN', 409)
+        row.name = name
+      }
       if (typeof payload.note === 'string') row.note = payload.note
       if (payload.status === 'ACTIVE' || payload.status === 'SUSPENDED') row.status = payload.status
       row.version += 1
@@ -316,6 +363,40 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       row.wechat_bound = false
       return { ...row }
     }
+    m = path.match(/^\/insurers\/([^/]+)\/display-accounts$/)
+    if (method === 'POST' && m) {
+      findInsurer(m[1])
+      const name = String(payload.name ?? '').trim(), login = String(payload.login_name ?? '')
+      if (!name || name.length > 32) throw fail('VALIDATION_FAILED', 422)
+      if (!/^[a-z0-9_]{4,32}$/.test(login) || /^(sms_|released_)/.test(login)) throw fail('LOGIN_NAME_INVALID', 422)
+      const password = checkPassword(payload.password)
+      // 演示：admin 当作已被平台账号占用
+      if (login === 'admin' || Object.values(displays).flat().some(item => item.login_name.toLowerCase() === login.toLowerCase())) throw fail('LOGIN_NAME_TAKEN', 409)
+      const row: DemoDisplay = { display_account_id: `dd-${serial++}`, insurer_id: m[1], name, login_name: login, status: 'ACTIVE', last_login_at: null, version: 1, password }
+      ;(displays[m[1]] ??= []).push(row)
+      return displayOut(row)
+    }
+    m = path.match(/^\/insurers\/([^/]+)\/display-accounts\/([^/]+)$/)
+    if (method === 'PATCH' && m) {
+      const row = findDisplay(m[1], m[2])
+      if (payload.expected_version !== row.version) throw fail('VERSION_CONFLICT', 409)
+      if (typeof payload.name === 'string') {
+        const name = payload.name.trim()
+        if (!name || name.length > 32) throw fail('VALIDATION_FAILED', 422)
+        row.name = name
+      }
+      if (payload.status === 'ACTIVE' && row.status !== 'ACTIVE' && findInsurer(m[1]).status !== 'ACTIVE') throw fail('INSURER_SUSPENDED', 409)
+      if (payload.status === 'ACTIVE' || payload.status === 'SUSPENDED') row.status = payload.status
+      row.version += 1
+      return displayOut(row)
+    }
+    m = path.match(/^\/insurers\/([^/]+)\/display-accounts\/([^/]+)\/password$/)
+    if (method === 'POST' && m) {
+      const row = findDisplay(m[1], m[2])
+      row.password = checkPassword(payload.password)
+      row.version += 1
+      return displayOut(row)
+    }
     m = path.match(/^\/insurers\/([^/]+)\/grants$/)
     if (method === 'POST' && m) {
       findInsurer(m[1])
@@ -346,9 +427,10 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       if (path.startsWith('/organizations')) return structuredClone(companies) as T
       const opt = path.match(/^\/insurers\/grant-options\?organization_id=(.+)$/)
       if (opt) { const found = options[decodeURIComponent(opt[1])]; if (!found) throw fail('COMPANY_NOT_GRANTABLE', 422); return structuredClone(found) as T }
-      const sub = path.match(/^\/insurers\/([^/]+)\/(members|grants|unit-matrix)$/)
+      const sub = path.match(/^\/insurers\/([^/]+)\/(members|grants|unit-matrix|display-accounts)$/)
       if (sub) {
         findInsurer(sub[1])
+        if (sub[2] === 'display-accounts') return { items: (displays[sub[1]] ?? []).map(displayOut) } as T
         if (sub[2] === 'members') return { items: structuredClone(members[sub[1]] ?? []) } as T
         if (sub[2] === 'grants') return { items: grants.filter(g => g.insurer_id === sub[1]).map(toGrant) } as T
         return matrix(sub[1]) as T
@@ -396,6 +478,13 @@ export const insurersApi = {
     current().write<Member>(`/insurers/${seg(insurerId)}/members/${seg(memberId)}`, 'PATCH', patch, key),
   unbindWechat: (insurerId: string, memberId: string, key: string) =>
     current().write<Member>(`/insurers/${seg(insurerId)}/members/${seg(memberId)}/unbind-wechat`, 'POST', {}, key),
+  displays: async (insurerId: string) => items<DisplayAccount>(await current().read(`/insurers/${seg(insurerId)}/display-accounts`)),
+  createDisplay: (insurerId: string, body: { name: string; login_name: string; password: string }, key: string) =>
+    current().write<DisplayAccount>(`/insurers/${seg(insurerId)}/display-accounts`, 'POST', body, key),
+  updateDisplay: (insurerId: string, accountId: string, patch: { name?: string; status?: DisplayAccount['status'] }, expectedVersion: number, key: string) =>
+    current().write<DisplayAccount>(`/insurers/${seg(insurerId)}/display-accounts/${seg(accountId)}`, 'PATCH', { ...patch, expected_version: expectedVersion }, key),
+  setDisplayPassword: (insurerId: string, accountId: string, password: string, key: string) =>
+    current().write<DisplayAccount>(`/insurers/${seg(insurerId)}/display-accounts/${seg(accountId)}/password`, 'POST', { password }, key),
   grants: async (insurerId: string) => items<Grant>(await current().read(`/insurers/${seg(insurerId)}/grants`)),
   createGrant: (insurerId: string, body: GrantBody, key: string) =>
     current().write<Grant>(`/insurers/${seg(insurerId)}/grants`, 'POST', { ...body }, key),
