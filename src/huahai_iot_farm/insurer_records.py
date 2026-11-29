@@ -18,13 +18,14 @@ HIDDEN_UNIT = "其他塘"
 
 
 def _cycles(tx, unit_id):
+    # VOIDED：首次放苗填错且无后续记录时系统作废的塘期（迁移 013），不是真实塘期
     rows = tx.all(
         """SELECT c.cycle_id,c.state,c.opened_at,c.closed_at,
         coalesce((SELECT array_agg(DISTINCT s.name ORDER BY s.name) FROM farm.cycle_batch_links k
             JOIN farm.batch_profiles p ON p.batch_id=k.batch_id AND p.organization_id=k.organization_id
             JOIN farm.species s ON s.species_id=p.species_id
             WHERE k.organization_id=c.organization_id AND k.cycle_id=c.cycle_id),'{}') AS species
-        FROM farm.unit_cycles c WHERE c.organization_id=%s AND c.unit_id=%s
+        FROM farm.unit_cycles c WHERE c.organization_id=%s AND c.unit_id=%s AND c.state<>'VOIDED'
         ORDER BY c.opened_at DESC NULLS LAST,c.cycle_id DESC""",
         (tx.org, unit_id),
     )

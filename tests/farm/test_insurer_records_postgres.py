@@ -116,3 +116,15 @@ def test_records_gate_and_pagination(ins):  # noqa: F811
     assert len(second["items"]) == 1
     assert second["items"][0]["record_id"] != first["items"][0]["record_id"]
     assert [first["items"][0]["event_type"], second["items"][0]["event_type"]] == ["MORTALITY", "STOCK"]
+
+    # 作废记录：events 少一条；作废首次放苗（已无后续记录）后作废的塘期不出现
+    def void(record_id):
+        data(ins.farm.post(ins.s.path(f"/records/{record_id}/voids"),
+                           json=command(expected_version=1, reason="填错作废")))
+
+    void(first["items"][0]["record_id"])
+    body = data(_records(ins))
+    assert [e["event_type"] for e in body["events"]["items"]] == ["STOCK"]
+    void(stock["record_id"])
+    body = data(_records(ins))
+    assert body["events"]["items"] == [] and body["cycles"] == []
