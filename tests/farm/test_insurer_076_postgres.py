@@ -443,6 +443,7 @@ def test_migration_076_round_trip():
         assert all(_one(c, "SELECT to_regprocedure(%s)", (f,)) is not None for f in FUNCTIONS)
         assert "insurer_alert_deliveries" in _body_of(c, "farm.runtime_task_scopes(text,uuid,uuid,integer)")
         assert "insurer_channel_bindings" in _body_of(c, "admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)")
+        assert "revoke_user_sessions" in _body_of(c, "admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)")
         owners = c.execute("SELECT c.relname, pg_get_userbyid(c.relowner) FROM pg_class c "
                            "WHERE c.oid IN (" + ",".join(f"'farm.{t}'::regclass" for t in TABLES) + ")").fetchall()
         assert {o for _, o in owners} == {"huahai_owner"}

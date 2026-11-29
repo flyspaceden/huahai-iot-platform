@@ -1,6 +1,6 @@
 -- 回退 076_insurer_alert_push：farm.runtime_task_scopes 还原为 042 的原文（去掉保险发送记录那一支），
 -- admin_rpc.insurer_member_list 还原为 070 的原文（去掉 alert_push、oa_bound），属主与授权不变；
--- admin_rpc.insurer_member_unbind_wechat 还原为 074 的原文（去掉删服务号绑定那一句），属主与授权不变；
+-- admin_rpc.insurer_member_unbind_wechat 还原为 074 的原文（去掉删服务号绑定、作废电脑会话两步），属主与授权不变；
 -- 删 076 的 9 个对外函数和 4 个内部函数，删三张表 farm.insurer_alert_deliveries / insurer_alert_subscriptions /
 -- insurer_channel_bindings（huahai_admin_rpc_owner 的列权限随表一起删掉）。
 -- 注意：删表会丢掉保险人员的服务号绑定、小程序订阅额度和全部保险预警发送记录；farm.insurer_members.alert_push
