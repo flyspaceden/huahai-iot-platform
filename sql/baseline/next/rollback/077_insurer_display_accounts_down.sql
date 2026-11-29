@@ -1,5 +1,5 @@
 -- 回退 077_insurer_display_accounts：admin_rpc.insurer_screen_identity 与 farm.insurer_can_read_unit 还原为 075 的原文、
--- admin_rpc.insurer_update 与 admin_rpc.insurer_list 还原为 070 的原文、farm.insurer_alert_finish 还原为 076（最终修复版）的原文，
+-- admin_rpc.insurer_update 与 admin_rpc.insurer_json 还原为 070 的原文、farm.insurer_alert_finish 还原为 076（最终修复版）的原文，
 -- 属主与授权不变；删 admin_rpc.insurer_display_list / insurer_display_create / insurer_display_update /
 -- insurer_display_set_password、farm.insurer_display_view、farm.current_insurer_display、farm.insurer_oa_mark_unsubscribed、
 -- iam.insurer_display_item 和表 iam.insurer_display_accounts。
@@ -24,7 +24,7 @@ BEGIN
     AND p.prokind IN ('f', 'p')
     AND NOT (n.nspname = 'admin_rpc' AND p.proname IN (
       'insurer_display_list', 'insurer_display_create', 'insurer_display_update', 'insurer_display_set_password',
-      'insurer_screen_identity', 'insurer_update', 'insurer_list'))
+      'insurer_screen_identity', 'insurer_update', 'insurer_json'))
     AND NOT (n.nspname = 'farm' AND p.proname IN (
       'current_insurer_display', 'insurer_display_view', 'insurer_oa_mark_unsubscribed', 'insurer_can_read_unit',
       'insurer_alert_finish'))
@@ -108,21 +108,26 @@ REVOKE ALL ON FUNCTION farm.insurer_can_read_unit(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.insurer_can_read_unit(uuid)
   TO huahai_farm_iot_read_owner, huahai_farm_runtime, huahai_farm_water_read_owner;
 
--- ── 070 原文：保险公司列表 ─────────────────────────────────────────────────────────
-CREATE OR REPLACE FUNCTION admin_rpc.insurer_list() RETURNS jsonb
-    LANGUAGE plpgsql SECURITY DEFINER
+-- ── 070 原文：Insurer 返回形状 ─────────────────────────────────────────────────────
+CREATE OR REPLACE FUNCTION admin_rpc.insurer_json(p_insurer uuid) RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
-BEGIN
-  PERFORM admin_rpc.role_settings_actor();
-  RETURN jsonb_build_object('items', coalesce((
-    SELECT jsonb_agg(admin_rpc.insurer_json(i.insurer_id) ORDER BY i.created_at, i.insurer_id)
-    FROM farm.insurers i), '[]'::jsonb));
-END
+  SELECT jsonb_build_object(
+    'insurer_id', i.insurer_id, 'name', i.name, 'status', i.status, 'note', i.note, 'version', i.version,
+    'member_count', (SELECT count(*) FROM farm.insurer_members m
+                     WHERE m.insurer_id = i.insurer_id AND m.status = 'ACTIVE'),
+    'grant_count', (SELECT count(*) FROM farm.insurer_grants g
+                    WHERE g.insurer_id = i.insurer_id AND g.status = 'ACTIVE' AND g.valid_until > now()),
+    'unit_count', (SELECT count(DISTINCT r.unit_id) FROM farm.insurer_grant_unit_rows(i.insurer_id) r
+                   WHERE r.valid_until > now()),
+    'next_expiry', (SELECT to_char(min((g.valid_until AT TIME ZONE 'Asia/Shanghai')::date - 1), 'YYYY-MM-DD')
+                    FROM farm.insurer_grants g
+                    WHERE g.insurer_id = i.insurer_id AND g.status = 'ACTIVE' AND g.valid_until > now()))
+  FROM farm.insurers i WHERE i.insurer_id = p_insurer
 $$;
-ALTER FUNCTION admin_rpc.insurer_list() OWNER TO huahai_admin_rpc_owner;
-REVOKE ALL ON FUNCTION admin_rpc.insurer_list() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION admin_rpc.insurer_list() TO huahai_admin_login;
+ALTER FUNCTION admin_rpc.insurer_json(uuid) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.insurer_json(uuid) FROM PUBLIC;
 
 -- ── 070 原文：改保险公司 ───────────────────────────────────────────────────────────
 CREATE OR REPLACE FUNCTION admin_rpc.insurer_update(

@@ -7,10 +7,19 @@
 -- admin_rpc.revoke_user_sessions 作废它全部电脑会话（否则回退后它们是带 VIEWER 角色和短信手机号身份的普通
 -- “无公司范围账号”，能用短信验证码登进后台）。账号行、角色、手机号身份、linked_admin_user_id 保留不删。
 -- 回退顺序：须先回代码（后台按新表放行保险接口、拒绝其他接口），再执行本脚本；之后才能回退 074。
--- 074 已回退时拒绝执行。可重复执行。
+-- 074 已回退、或 077 还在时拒绝执行。可重复执行。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
+
+-- 回退顺序守卫：077 还在时拒绝（本脚本会删 admin_rpc.insurer_screen_identity，077 的大屏幕账号会退回成
+-- 没有公司范围的普通账号），须先回退 077
+DO $$
+BEGIN
+  IF to_regclass('iam.insurer_display_accounts') IS NOT NULL THEN
+    RAISE EXCEPTION '075 回退被拒绝：077 仍在库里，先回退 077' USING ERRCODE = '55000';
+  END IF;
+END $$;
 
 -- 回退顺序守卫：074 已回退时拒绝（本脚本会把 074 版 insurer_can_read_unit 写回去，与“074 已回退”不一致）
 DO $$

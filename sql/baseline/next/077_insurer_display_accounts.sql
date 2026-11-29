@@ -45,11 +45,13 @@
 --   farm.insurer_can_read_unit（075）        认人条件再加一支：farm.actor() 为空且 farm.admin_id 是这家保险公司
 --                                         （farm.insurer_id）在用的大屏幕账号、电脑账号在用。
 --   admin_rpc.insurer_update（070）          ACTIVE → SUSPENDED：作废全部在用人员的小程序会话和电脑会话（074 的
---                                         farm.insurer_person_stop_sessions）、全部 ACTIVE 大屏幕账号的电脑账号改 DISABLED
+--                                         farm.insurer_person_stop_sessions，再按 iam.insurer_screen_accounts 登记的电脑账号
+--                                         补作废一次）、全部 ACTIVE 大屏幕账号的电脑账号改 DISABLED
 --                                         并作废会话（INSURER_SUSPENDED）；SUSPENDED → ACTIVE：ACTIVE 大屏幕账号的电脑账号
 --                                         从 DISABLED 改回 ACTIVE（人的会话不恢复，重新登录即可）。
---   admin_rpc.insurer_list（070）            每个 Insurer 多 next_expiry_in_days：与 next_expiry 同一条授权，
---                                         算法同 Grant.expires_in_days（结束日 − 今天，北京时间）。
+--   admin_rpc.insurer_json（070）            Insurer 多 next_expiry_in_days：与 next_expiry 同一条授权，算法同
+--                                         Grant.expires_in_days（结束日 − 今天，北京时间）；insurer_list / insurer_create /
+--                                         insurer_update 的返回因此都带它（insurer_list 本身不改）。
 --   farm.insurer_alert_finish（076 最终版）   p_status 多接受 FAILED_FINAL：存成 FAILED、next_attempt_at=NULL（不再取到）；
 --                                         p_reason='WECHAT_43004'（已取消关注）时回写这个人的服务号绑定 subscribed=false。
 --
@@ -432,27 +434,31 @@ ALTER FUNCTION farm.insurer_display_view() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.insurer_display_view() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.insurer_display_view() TO huahai_farm_runtime;
 
--- ── 改写 070：保险公司列表（每项多 next_expiry_in_days） ─────────────────────────────────────
-CREATE OR REPLACE FUNCTION admin_rpc.insurer_list() RETURNS jsonb
-    LANGUAGE plpgsql SECURITY DEFINER
+-- ── 改写 070：Insurer 返回形状（多 next_expiry_in_days；列表、新建、修改返回同一份） ──────────────────
+CREATE OR REPLACE FUNCTION admin_rpc.insurer_json(p_insurer uuid) RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
-BEGIN
-  PERFORM admin_rpc.role_settings_actor();
-  RETURN jsonb_build_object('items', coalesce((
-    SELECT jsonb_agg(admin_rpc.insurer_json(i.insurer_id)
-      -- 077：与 next_expiry 同一条授权；算法同 Grant.expires_in_days（结束日 − 今天，北京时间）
-      || jsonb_build_object('next_expiry_in_days', (
-        SELECT min((g.valid_until AT TIME ZONE 'Asia/Shanghai')::date - 1) - (now() AT TIME ZONE 'Asia/Shanghai')::date
-        FROM farm.insurer_grants g
-        WHERE g.insurer_id = i.insurer_id AND g.status = 'ACTIVE' AND g.valid_until > now()))
-      ORDER BY i.created_at, i.insurer_id)
-    FROM farm.insurers i), '[]'::jsonb));
-END
+  SELECT jsonb_build_object(
+    'insurer_id', i.insurer_id, 'name', i.name, 'status', i.status, 'note', i.note, 'version', i.version,
+    'member_count', (SELECT count(*) FROM farm.insurer_members m
+                     WHERE m.insurer_id = i.insurer_id AND m.status = 'ACTIVE'),
+    'grant_count', (SELECT count(*) FROM farm.insurer_grants g
+                    WHERE g.insurer_id = i.insurer_id AND g.status = 'ACTIVE' AND g.valid_until > now()),
+    'unit_count', (SELECT count(DISTINCT r.unit_id) FROM farm.insurer_grant_unit_rows(i.insurer_id) r
+                   WHERE r.valid_until > now()),
+    'next_expiry', (SELECT to_char(min((g.valid_until AT TIME ZONE 'Asia/Shanghai')::date - 1), 'YYYY-MM-DD')
+                    FROM farm.insurer_grants g
+                    WHERE g.insurer_id = i.insurer_id AND g.status = 'ACTIVE' AND g.valid_until > now()),
+    -- 077：与 next_expiry 同一条授权；算法同 Grant.expires_in_days（结束日 − 今天，北京时间）
+    'next_expiry_in_days', (SELECT min((g.valid_until AT TIME ZONE 'Asia/Shanghai')::date - 1)
+                                   - (now() AT TIME ZONE 'Asia/Shanghai')::date
+                            FROM farm.insurer_grants g
+                            WHERE g.insurer_id = i.insurer_id AND g.status = 'ACTIVE' AND g.valid_until > now()))
+  FROM farm.insurers i WHERE i.insurer_id = p_insurer
 $$;
-ALTER FUNCTION admin_rpc.insurer_list() OWNER TO huahai_admin_rpc_owner;
-REVOKE ALL ON FUNCTION admin_rpc.insurer_list() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION admin_rpc.insurer_list() TO huahai_admin_login;
+ALTER FUNCTION admin_rpc.insurer_json(uuid) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.insurer_json(uuid) FROM PUBLIC;
 
 -- ── 改写 070：改保险公司（停用即退出、恢复后大屏幕账号能重新登录） ─────────────────────────────
 CREATE OR REPLACE FUNCTION admin_rpc.insurer_update(
@@ -504,6 +510,10 @@ BEGIN
   IF item.status = 'ACTIVE' AND v_status = 'SUSPENDED' THEN
     PERFORM farm.insurer_person_stop_sessions(m.user_id) FROM farm.insurer_members m
     WHERE m.insurer_id = p_insurer_id AND m.status = 'ACTIVE' ORDER BY m.user_id;
+    -- 登记过的保险电脑账号不再是影子账号时 stop_sessions 不管它：按登记再作废一次
+    PERFORM iam.login_record_revoke_sessions(a.admin_user_id, NULL, 'INSURER_SUSPENDED')
+    FROM iam.insurer_screen_accounts a JOIN farm.insurer_members m ON m.user_id = a.user_id
+    WHERE m.insurer_id = p_insurer_id AND m.status = 'ACTIVE' ORDER BY a.admin_user_id;
     UPDATE iam.admin_users u SET status = 'DISABLED' FROM iam.insurer_display_accounts d
     WHERE d.insurer_id = p_insurer_id AND d.status = 'ACTIVE' AND u.user_id = d.admin_user_id
       AND u.status <> 'DISABLED';
@@ -564,7 +574,7 @@ BEGIN
       credit_grant_id = NULL, credit_template_id = NULL, updated_at = now()
   WHERE x.delivery_id = d.delivery_id;
   -- 077：服务号返回 43004（已取消关注）：回写这个人的服务号绑定
-  IF p_reason = 'WECHAT_43004' THEN
+  IF p_reason = 'WECHAT_43004' AND d.channel = 'WECHAT_OA' THEN
     PERFORM farm.insurer_oa_mark_unsubscribed(d.user_id);
   END IF;
 END

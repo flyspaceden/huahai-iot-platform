@@ -56,6 +56,10 @@ BEGIN
   IF to_regprocedure('farm.insurer_person_stop_sessions(uuid)') IS NULL THEN
     RAISE EXCEPTION '075 被拒绝：074 尚未执行，先执行 074' USING ERRCODE = '55000';
   END IF;
+  -- 077 已执行时重跑 075 会把 insurer_screen_identity / insurer_can_read_unit 写回不认大屏幕账号的旧版
+  IF to_regclass('iam.insurer_display_accounts') IS NOT NULL THEN
+    RAISE EXCEPTION '075 被拒绝：077 已执行，重跑 075 会覆盖 077 的函数' USING ERRCODE = '55000';
+  END IF;
 END $$;
 
 -- ── 表：保险专用电脑账号 ─────────────────────────────────────────────────────────────

@@ -28,6 +28,9 @@ from test_insurers_070_postgres import (
 UP = ROOT / "sql/baseline/next/077_insurer_display_accounts.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/077_insurer_display_accounts_down.sql"
 DOWN_076 = ROOT / "sql/baseline/next/rollback/076_insurer_alert_push_down.sql"
+DOWN_075 = ROOT / "sql/baseline/next/rollback/075_insurer_screen_down.sql"
+DOWN_074 = ROOT / "sql/baseline/next/rollback/074_insurer_phase2_down.sql"
+UP_075 = ROOT / "sql/baseline/next/075_insurer_screen.sql"
 HASH = "$argon2id$local-077"
 MINI, OA, TPL = "wx-mini-077", "wx-oa-077", "tpl-077"
 
@@ -229,8 +232,14 @@ def test_suspending_insurer_signs_everyone_out(scene):
               "VALUES(%s,'IDENTITY',%s,gen_random_uuid(),now()+interval '1 hour')", (s.person, uuid4().hex * 2))
     _pc_session(c, person_admin)
     _pc_session(c, s.display_admin)
+    # 登记在 insurer_screen_accounts、但已不是影子账号（不再关联）的电脑账号：也要按登记作废
+    stale = _one(c, "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+                    "VALUES(%s,'旧电脑账号',%s,'ACTIVE') RETURNING user_id", (_login(), HASH))
+    c.execute("INSERT INTO iam.insurer_screen_accounts(admin_user_id,user_id) VALUES(%s,%s)", (stale, s.person))
+    _pc_session(c, stale)
 
     _insurer_update(s, s.ins_a["insurer_id"], {"status": "SUSPENDED"})
+    assert _live_sessions(c, stale) == 0
     assert _one(c, "SELECT count(*) FROM farm.app_sessions WHERE user_id=%s AND revoked_at IS NULL", (s.person,)) == 0
     assert _live_sessions(c, person_admin) == 0 and _live_sessions(c, s.display_admin) == 0
     assert _admin_status(c, s.display_admin) == "DISABLED"
@@ -298,6 +307,10 @@ def test_finish_final_and_unsubscribed(scene):
 
     c.execute("INSERT INTO farm.insurer_channel_bindings(user_id,channel,appid,external_id,subscribed,checked_at) "
               "VALUES(%s,'WECHAT_OA',%s,%s,true,now()-interval '1 day')", (s.person, OA, "oa-" + uuid4().hex))
+    mini = _delivery(s, "MINIAPP", s.farm.units[1])
+    _finish(s, mini, "FAILED", "WECHAT_43004")  # 小程序通道的同一错误码不动服务号绑定
+    assert _one(c, "SELECT subscribed FROM farm.insurer_channel_bindings WHERE user_id=%s", (s.person,)) is True
+    c.execute("UPDATE farm.alerts SET condition='RECOVERED',recovered_at=now() WHERE unit_id=%s", (s.farm.units[1],))
     gone = _delivery(s, "WECHAT_OA", s.farm.units[1])
     _finish(s, gone, "FAILED", "WECHAT_43004")
     assert c.execute("SELECT subscribed, checked_at > now()-interval '1 minute' FROM farm.insurer_channel_bindings "
@@ -314,6 +327,13 @@ def test_list_has_next_expiry_in_days(scene):
     row = next(i for i in items if i["insurer_id"] == s.ins_b["insurer_id"])
     assert row["next_expiry"] == end and row["next_expiry_in_days"] == saved["expires_in_days"]
     assert all("next_expiry_in_days" in i for i in items)
+    # 修改、新建返回的是同一份 Insurer
+    updated = _insurer_update(s, s.ins_b["insurer_id"], {"note": "改备注"})
+    assert updated["next_expiry_in_days"] == saved["expires_in_days"]
+    _act_as(c, s.admin, s.session)
+    created = _create(c, "新保险" + uuid4().hex[:6])
+    _owner(c)
+    assert "next_expiry_in_days" in created and created["next_expiry_in_days"] is None
 
 
 def test_migration_077_round_trip():
@@ -328,9 +348,14 @@ def test_migration_077_round_trip():
                        (display["display_account_id"],))
         _pc_session(c, account)
 
-        # 乱序回退被拒：077 还在时不能回退 076
-        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="076 回退被拒绝"), c.transaction():
-            c.execute(_strip(DOWN_076.read_text()))
+        # 乱序被拒：077 还在时不能回退 076 / 075 / 074，也不能重跑 075
+        for script, message in ((DOWN_076, "076 回退被拒绝"), (DOWN_075, "075 回退被拒绝：077"),
+                                (DOWN_074, "074 回退被拒绝：077"), (UP_075, "075 被拒绝：077 已执行")):
+            with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match=message), c.transaction():
+                if script is DOWN_074:  # 074 回退先查 075 / 076：本保存点里先拿掉它们的标记表，只留 077
+                    c.execute("ALTER TABLE iam.insurer_screen_accounts RENAME TO insurer_screen_accounts_x")
+                    c.execute("ALTER TABLE farm.insurer_alert_deliveries RENAME TO insurer_alert_deliveries_x")
+                c.execute(_strip(script.read_text()))
 
         c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))  # 可重复执行
@@ -342,7 +367,7 @@ def test_migration_077_round_trip():
             ("admin_rpc.insurer_screen_identity(uuid)", "075_insurer_screen.sql"),
             ("farm.insurer_can_read_unit(uuid)", "075_insurer_screen.sql"),
             ("admin_rpc.insurer_update(uuid,jsonb,bigint,jsonb)", "070_insurers.sql"),
-            ("admin_rpc.insurer_list()", "070_insurers.sql"),
+            ("admin_rpc.insurer_json(uuid)", "070_insurers.sql"),
             ("farm.insurer_alert_finish(uuid,text,text,text)", "076_insurer_alert_push.sql"),
         ):
             text = (ROOT / "sql/baseline/next" / path).read_text()
