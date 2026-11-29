@@ -88,7 +88,7 @@ Home     {insurer:{insurer_id,name},
           stats:{units:int, alerting:int, offline:int},
           groups:[{organization:{id,name}, station:{station_id,name},
                    units:[{unit_id,name,code,unit_type,categories,valid_until,
-                           status:"ALERTING"|"OFFLINE"|null,
+                           status:"ALERTING"|"OFFLINE"|null, offline:bool|null,
                            readings:[{metric_code,metric_name,value_text,unit}]|null}]}]}
 Profile  第 1 期字段 + {status, species:[text], geometry:{shape,coordinate_system}|null}
 Reading  {channel_key, metric_code, metric_name, unit, value_text, observed_at, probe_name}
@@ -114,7 +114,7 @@ Weather  {station_name,
 
 ### 规则
 
-- **首页** `Home`：`stats.units` 是此刻能看的单元数。`status`：这口塘开了“预警”且有未结束的水质预警（`condition='ACTIVE'`）→ `ALERTING`；否则开了“设备状态”且设备离线 → `OFFLINE`；否则 `null`。`stats.alerting` / `stats.offline` 分别只统计开了“预警” / “设备状态”的塘（一口塘两个都中时两个数都计入）。`readings` 只在塘开了“读数”时给，固定三项、按这个顺序：溶解氧 41206、水温 41201、pH 41202，没有读数的那项不出现；没开“读数”或不是塘口给 `null`。
+- **首页** `Home`：`stats.units` 是此刻能看的单元数。`status`：这口塘开了“预警”且有未结束的水质预警（`condition='ACTIVE'`）→ `ALERTING`；否则开了“设备状态”且设备离线 → `OFFLINE`；否则 `null`。`offline`：开了“设备状态”的塘口按离线口径给真或假，其余给 `null`（一口塘同时预警和离线时 `status` 是 `ALERTING`、`offline` 仍为真，大屏的“设备在线数”靠它算）。`stats.alerting` / `stats.offline` 分别只统计开了“预警” / “设备状态”的塘（一口塘两个都中时两个数都计入）。`readings` 只在塘开了“读数”时给，固定三项、按这个顺序：溶解氧 41206、水温 41201、pH 41202，没有读数的那项不出现；没开“读数”或不是塘口给 `null`。
 - **设备状态的口径**：和养殖公司设备页一致（`device_board.py:31-46` 的 `DELAYED_AFTER` 30 分钟、`OFFLINE_AFTER` 6 小时、`_data_status`、`STATUS_LABELS`），按最近一次收到数据的时间判断。盒子的 `last_data_at` 取它下面探头里最新的一个；盒子的状态按这个时间算。首页的“离线” = 这口塘最新的一条读数超过 6 小时；一条读数都没有的塘不算离线。从未上报过数据的探头不在列表里（本期不读设备登记表）。
 - **读数**：`channel_key` 是 `gateway_id + "~" + channel_id`，只用来取曲线，界面上不显示。曲线 `range=24h` 取 48 个点，`7d` 取 84 个点；`channel_key` 必须是这口塘当前读数里的某一路，否则 404；`range` 不是这两个值 422。
 - **预警** `state=open` = 还没结束的（包含已认领和已处理但未恢复的）；`ended` = 已恢复或已关闭的。跨公司列表每家公司最多取 50 条，合并后按 `opened_at` 新的在前取 50 条，被截掉时 `more=true`。单塘列表：`open` 一次给全，`ended` 用游标翻页（每页 50）。详情的 `series` 只在这口塘同时开了“读数”时给，否则 `null`。`alert_id` 不属于这口塘、或是设备类 → 404。
