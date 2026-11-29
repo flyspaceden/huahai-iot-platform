@@ -288,7 +288,7 @@ class Tx:
             fail("VALIDATION_FAILED", "分页大小必须在1至200之间", 422)
         scopes = (
             sorted(self.insurer_units)
-            if self.insurer_units is not None
+            if getattr(self, "insurer_units", None) is not None
             else self.all(
                 """SELECT scope_id,valid_from,valid_until FROM farm.member_scopes WHERE organization_id=%s AND
 membership_id=%s AND valid_from<=now() AND (valid_until IS NULL OR valid_until>now()) ORDER
@@ -376,7 +376,7 @@ BY scope_id""",
         return self.one(query, [values[c] for c in columns])
 
     def membership(self):
-        if self.insurer_units is not None:
+        if getattr(self, "insurer_units", None) is not None:
             # 保险查看替身：只是本事务里的标记，不是职责，不取任何成员关系行
             self.member = {
                 "membership_id": None,
@@ -429,7 +429,7 @@ AS is_reviewer
 
     def is_company_permission_owner(self):
         # 保险查看替身最先判断：平台超管带着替身预览时也不能当成负责人拿到全公司
-        if self.insurer_units is not None:
+        if getattr(self, "insurer_units", None) is not None:
             return False
         if self.screen_stations is not None:
             return False
@@ -452,7 +452,7 @@ AS is_reviewer
         from .effective_permissions import COMPANY_WIDE_CODES, member_permissions
         from .permission_items import SCREEN_SURFACE_FARM_READS, SCREEN_VIEWER
 
-        if self.insurer_units is not None:
+        if getattr(self, "insurer_units", None) is not None:
             # 保险查看替身：只有本次那一类数据的只读码，不读职责默认、不读个人调整
             self._scope_denied = frozenset()
             return set(self.insurer_codes)
@@ -485,7 +485,7 @@ AS is_reviewer
         self.membership()
 
     def _member_scope_sql(self, kind, alias):
-        if self.insurer_units is not None:
+        if getattr(self, "insurer_units", None) is not None:
             # 保险查看替身：只有本次允许的单元（及其所在基地 / 塘组），不含仓库
             units = list(self.insurer_units)
             if kind == "unit":
