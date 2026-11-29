@@ -27,10 +27,12 @@ class AlertPushPatch(Input):
     alert_push: bool = Field(strict=True)
 
 
-def _me(ctx, request):
-    actor, insurer, _units = ctx.who(request)
+def _me(ctx, request, write=False):
+    actor, insurer, _units = ctx.who(request, write=write)
     if "as_insurer" in request.query_params:
         fail()  # 预览不看个人设置，写请求同样不放行
+    if actor.get("insurer_display") is True:
+        fail()  # 大屏幕账号不是人：没有提醒开关、服务号绑定和订阅
     return actor, insurer
 
 
@@ -84,7 +86,7 @@ def install(router, ctx):
 
     @router.patch("/insurer/me")
     def insurer_set_alert_push(request: Request, body: AlertPushPatch):
-        actor, _insurer = _me(ctx, request)
+        actor, _insurer = _me(ctx, request, write=True)
         def write(tx):
             tx.one("SELECT farm.insurer_set_alert_push(%s) AS r", (body.alert_push,))
 
@@ -92,7 +94,7 @@ def install(router, ctx):
 
     @router.post(BASE + "/wechat-oa/bind-token")
     def insurer_oa_bind_token(request: Request):
-        actor, insurer = _me(ctx, request)
+        actor, insurer = _me(ctx, request, write=True)
         oa = service.oa_binding
         if not oa.enabled:
             fail("OA_UNAVAILABLE", "服务号提醒未开通", 409)
@@ -101,12 +103,12 @@ def install(router, ctx):
 
     @router.delete(BASE + "/wechat-oa")
     def insurer_oa_unbind(request: Request):
-        actor, _insurer = _me(ctx, request)
+        actor, _insurer = _me(ctx, request, write=True)
         return respond(request, actor, lambda tx: tx.one("SELECT farm.insurer_oa_unbind() AS r"))
 
     @router.post("/insurer/me/alert-subscriptions")
     def insurer_alert_subscription(request: Request, body: SubscriptionSave):
-        actor, _insurer = _me(ctx, request)
+        actor, _insurer = _me(ctx, request, write=True)
         appid, templates = _miniapp(service)
         if appid is None:
             fail("ALERT_NOTIFICATION_NOT_CONFIGURED", "微信预警模板尚未配置", 503)

@@ -28,8 +28,9 @@ class Ctx:
     result: Callable
     signing_key: bytes
 
-    def _actor(self, request):
-        actor = self.service.context(request)
+    def _actor(self, request, write=False):
+        """write=True（POST / PATCH / DELETE 路由）：电脑会话由后台认证核 Origin 和 CSRF；小程序会话不受影响。"""
+        actor = self.service.context(request, write=write)
         expected_actor = request.headers.get("x-farm-expected-actor")
         if expected_actor is not None and expected_actor != str(actor["user_id"]):
             fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
@@ -46,9 +47,10 @@ class Ctx:
         except ValueError:
             fail()
 
-    def who(self, request, *, as_insurer=_FROM_QUERY) -> tuple[dict, dict, list[dict]]:
-        """(actor, 保险身份, 此刻可见单元)；不是保险人员（预览时：不是平台超管或保险公司不存在）→ 404。"""
-        actor = self._actor(request)
+    def who(self, request, *, as_insurer=_FROM_QUERY, write=False) -> tuple[dict, dict, list[dict]]:
+        """(actor, 保险身份, 此刻可见单元)；不是保险人员（预览时：不是平台超管或保险公司不存在）→ 404。
+        写路由传 write=True（见 _actor）。"""
+        actor = self._actor(request, write)
         insurer, units = insurer_access.resolve(self.service, actor, self.preview(request, as_insurer))
         if not insurer:
             fail()

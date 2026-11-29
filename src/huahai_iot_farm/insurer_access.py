@@ -36,6 +36,8 @@ class InsurerView:
     codes: frozenset[str]  # 本次事务里的只读权限码
     # 为真时事务里去掉此刻已失效的单元继续（一个都不剩才 404）；为假时全部仍有效才行
     drop_stale: bool = False
+    # 保险公司的大屏幕账号（没有业务人员）：替身事务不带人，由库按 farm.admin_id 认它（077 insurer_can_read_unit）
+    display: bool = False
 
 
 def identity(tx) -> dict | None:
@@ -64,10 +66,12 @@ def _lookup(service, actor):
 
 def resolve(service, actor, as_insurer=None) -> tuple[dict | None, list[dict]]:
     """(保险身份, 此刻可见单元)。
-    - as_insurer 为空：按当前人取（同 _lookup）；
+    - as_insurer 为空：按当前人取（同 _lookup）；大屏幕账号（actor.insurer_display）按电脑会话取（_display）；
     - as_insurer 有值（平台预览）：当前人不是平台超管（电脑会话）→ (None, [])；是 → 身份级只读事务里
       SELECT farm.insurer_preview(as_insurer)，事务带 platform_super_admin=True 和 admin_id，不带业务身份。"""
     if as_insurer is None:
+        if actor.get("insurer_display") is True:
+            return _display(service, actor)
         found = _lookup(service, actor)
         return found["insurer"], found["units"] or []
     try:
@@ -86,6 +90,23 @@ def resolve(service, actor, as_insurer=None) -> tuple[dict | None, list[dict]]:
     if not found or not found.get("insurer"):
         return None, []
     return found["insurer"], found.get("units") or []
+
+
+def _display(service, actor):
+    """大屏幕账号：身份级只读事务里 SELECT farm.insurer_display_view()。事务不带人（user_id=None），
+    只带运行时核验过的电脑会话（farm.admin_id）；保险公司由库按这个电脑账号认，不取请求参数。"""
+    if actor.get("user_id") is not None or not actor.get("admin_user_id"):
+        return None, []
+    found = service.run(
+        actor, None, lambda tx: tx.one("SELECT farm.insurer_display_view() AS v")["v"], read_only=True
+    )
+    if not found or not found.get("insurer"):
+        return None, []
+    return found["insurer"], found.get("units") or []
+
+
+def _is_display(actor, as_insurer):
+    return as_insurer is None and actor.get("insurer_display") is True
 
 
 def _preview_actor(actor):
@@ -183,6 +204,7 @@ def view(
             tuple(units),
             _codes(category, [c for c in also if c in opened]),
             drop_stale=widen,
+            display=_is_display(actor, as_insurer),
         ),
     )
 
@@ -227,6 +249,7 @@ def view_by_company(service, actor, category: str, operation, *, as_insurer=None
                         tuple(str(u["unit_id"]) for u in units),
                         _codes(category),
                         drop_stale=True,
+                        display=_is_display(actor, as_insurer),
                     ),
                 )
             )
