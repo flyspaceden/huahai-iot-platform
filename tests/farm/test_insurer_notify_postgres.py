@@ -433,6 +433,23 @@ def test_unsubscribed_oa_marks_binding_and_stops(database, service, clients):  #
     assert len(chans["WECHAT_OA"].errors[a1.openid]) == 2  # 只发过 1 次
 
 
+def test_unexpected_send_error_is_not_resent(database, service, clients):  # noqa: F811
+    # 通道抛出意外异常：发没发出去不知道，按“结果不明不重发”记 FAILED_FINAL，以后不再取到
+    u = unit(clients)
+    a1 = insurer(u)
+    alert = opened(u, severity="WARNING")
+    chans = channels(WECHAT_OA={"errors": {a1.openid: [RuntimeError("连接中途断开") for _ in range(3)]}})
+    round_(database, service, chans)
+    with owner() as c:
+        row = c.execute(
+            "SELECT status,reason_code,attempts,next_attempt_at "
+            "FROM farm.insurer_alert_deliveries WHERE alert_id=%s AND user_id=%s AND channel='WECHAT_OA'",
+            (alert, a1.user_id),
+        ).fetchone()
+    assert row == ("FAILED", insurer_notify.SEND_UNKNOWN, 1, None)
+    insurer_notify.dispatch(service, {"user_id": ADMIN}, ORG, chans, limit=500)
+    assert len(chans["WECHAT_OA"].errors[a1.openid]) == 2  # 只发过 1 次
+
 def test_location_keeps_pond_name():
     company, station = "华" * 18, "基" * 6
     row = {

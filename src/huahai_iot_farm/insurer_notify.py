@@ -169,8 +169,9 @@ def _deliver_one(service, actor, org, delivery_id, channels):
         _finish(service, actor, org, delivery_id, status, error.code)
         return "failed"
     except Exception as error:
+        # 意外异常：发没发出去不知道。结果不明不重发，记 FAILED_FINAL
         log.warning("insurer alert %s: channel raised unexpectedly (%s)", delivery_id, type(error).__name__)
-        _finish(service, actor, org, delivery_id, "FAILED", SEND_UNKNOWN)
+        _finish(service, actor, org, delivery_id, "FAILED_FINAL", SEND_UNKNOWN)
         return "failed"
     _finish(service, actor, org, delivery_id, "SENT", None, message_id)
     return "sent"
