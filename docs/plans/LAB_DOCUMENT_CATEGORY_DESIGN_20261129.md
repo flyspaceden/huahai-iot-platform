@@ -1,6 +1,14 @@
-# 资质与检测资料：分类 + 归属层级 设计稿（2026-11-29，**用户已确认 D1–D6 全部按建议**）
+# 资质与检测资料：分类 + 归属层级 设计稿（2026-11-29，**用户已确认 D1–D6 全部按建议；状态：已实现，未发布**）
 
-分支 `claude/doc-category`（基于发布分支 `claude/release-20261128` 514fe78，即线上 4a8199a + 大屏预览加高 f5920f5）。本稿只写设计，代码未动。
+分支 `claude/doc-category`（基于发布分支 `claude/release-20261128` 514fe78，即线上 4a8199a + 大屏预览加高 f5920f5）；小程序分支 `claude/mini-doc-category`。发布步骤见 `LAB_DOCUMENT_CATEGORY_RELEASE_20261129.md`，发布需用户另行放行。
+
+### 实现与本稿的差异（2026-11-29 实施记录）
+
+- **大屏分组改在前端做**：§3.3 原写大屏接口“按分类分组排序、分页游标随之调整”。实际后端 `GET /screens/{slug}/ponds/{unit_id}/documents` 仍按 `created_at DESC` 分页，只多返回 `category`、`scope_level`、`valid_until`；分三段（资质证照 → 检测报告 → 其他资料）、段内“公司 → 基地 → 本塘、再按时间新的在前”由网页 `labDocumentCategory.groupScreenDocuments` 对已读到的行排。这样分页游标规则不用改；代价是翻到下一页后，新读到的行会插进已显示的段里。
+- **选项接口多了两项**（后台、小程序共用的 `GET …/quality-report-options`）：
+  - `station_options`：本人可见的基地列表，每项 `{station_id, base_name, can_edit_lab}`；`can_edit_lab` 表示能否上传/修改该基地级资料（有 `lab.edit` 且对该基地有写范围）。旧后端没有这一项时，网页和小程序不提供“基地”归属。
+  - `permissions.can_edit_company_lab`：能否上传/修改公司级资料（有 `lab.edit` 且是公司负责人或全公司范围）。列表接口返回的 `permissions` 里也带这一项。
+- **扫描件提示**：§4.5 第二条已改为“这份文件含扫描页或图片，系统只能读出可复制的文字和表格，请对照原件核对、补填”。库里已存的旧识别结果可能仍是旧句子，接口过滤“过时提示”时新旧两句都认。
 
 ## 1. 要解决的问题
 
