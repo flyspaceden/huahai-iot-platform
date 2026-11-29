@@ -128,13 +128,25 @@ def test_device_routes_are_in_the_farm_route_map_example():
 
 
 def test_insurer_routes_are_in_the_farm_route_map_example():
-    """保险查看的每一条 /insurer/ 路由都要在农事路由表示例的第一个 map 里。
+    """保险查看的每一条 /insurer/ 路由都要在农事路由表示例的第一个 map 里；
+    第 4 期本人的提醒通道 / 订阅 / 服务号绑定（含 alert 或 DELETE）写在两份预警增量文件里，在那里也算。
 
     上线时 edge 与 relay 两层照抄。"""
     example = Path(__file__).resolve().parents[2] / "deploy/farm/nginx-farm-route-map.conf.example"
     first_map = example.read_text().split('map "$request_method:$uri" $huahai_farm_route_allowed {', 1)[1]
     first_map = first_map.split("\n}", 1)[0]
+    incremental = "".join(conf.read_text() for conf in CONFS)
     insurer = sorted(route for route in api_routes() if route[1].startswith("/insurer/"))
-    assert len(insurer) >= 17
-    missing = [f"{m} {p}" for m, p in insurer if nginx_line(m, p) not in first_map]
-    assert not missing, "这些保险查看路由没有写进农事路由表示例：" + "；".join(missing)
+    assert len(insurer) >= 23
+    missing = [
+        f"{m} {p}" for m, p in insurer if nginx_line(m, p) not in first_map and nginx_line(m, p) not in incremental
+    ]
+    assert not missing, "这些保险查看路由没有写进农事路由表示例或预警增量文件：" + "；".join(missing)
+    # 预警增量文件里的保险路由只能是第 4 期本人的那四条（其余都该在主表）
+    in_incremental = {f"{m} {p}" for m, p in insurer if nginx_line(m, p) in incremental}
+    assert in_incremental == {
+        "GET /insurer/me/alert-channels",
+        "POST /insurer/me/alert-subscriptions",
+        "POST /insurer/me/alert-channels/wechat-oa/bind-token",
+        "DELETE /insurer/me/alert-channels/wechat-oa",
+    }, in_incremental
