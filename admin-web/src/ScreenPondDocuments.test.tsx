@@ -21,7 +21,7 @@ it('reads modern documents and offers manual refresh without a legacy module fla
  expect(screen.getByRole('button',{name:'下载原件'})).toBeEnabled()
  fireEvent.click(screen.getByRole('button',{name:'刷新资料'}))
  await waitFor(()=>expect(mocks.request).toHaveBeenCalledTimes(2))
- expect(mocks.request.mock.calls[0][0]).toBe(`/screens/${frame.station_id}/ponds/${pondIds.a}/documents?limit=20`)
+ expect(mocks.request.mock.calls[0][0]).toBe(`/screens/${frame.station_id}/ponds/${pondIds.a}/documents?limit=50`)
 })
 it('shows a directional empty state and retries network failures',async()=>{
  mocks.request.mockRejectedValueOnce(Error('network')).mockResolvedValueOnce(documentPage([]))
@@ -109,4 +109,36 @@ it('allows catalog refresh after a protected 404 without exposing cached files',
  expect(await screen.findByRole('alert')).toHaveTextContent('本塘资料暂不可访问')
  expect(screen.getByRole('button',{name:'刷新资料'})).toBeEnabled();expect(changed).not.toHaveBeenCalled()
  fireEvent.click(screen.getByRole('button',{name:'刷新资料'}));expect(await screen.findByText('药残安全检测报告')).toBeVisible()
+})
+it('groups documents by category with scope tags',async()=>{
+ const doc=(n:number,patch:Record<string,unknown>)=>pondDocument({document_id:`d0000000-0000-4000-8000-00000000001${n}`,...patch} as never)
+ mocks.request.mockResolvedValue(documentPage([doc(1,{title:'水质检测报告',category:'LAB_REPORT',scope_level:'UNIT'}),doc(2,{title:'本塘养殖证',category:'QUALIFICATION',scope_level:'UNIT'}),doc(3,{title:'营业执照',category:'QUALIFICATION',scope_level:'COMPANY',valid_until:'2099-12-31'}),doc(4,{title:'基地平面图',category:'OTHER',scope_level:'STATION'})]))
+ render(<ScreenPondDocuments frame={frame} unitId={pondIds.a}/>)
+ expect(await screen.findByText('营业执照')).toBeVisible()
+ expect(screen.getAllByRole('heading',{level:4}).map(node=>node.textContent)).toEqual(['资质证照 2 份','检测报告 1 份','其他资料 1 份'])
+ const titles=screen.getAllByRole('heading',{level:5}).map(node=>node.textContent)
+ expect(titles).toEqual(['营业执照','本塘养殖证','水质检测报告','基地平面图'])
+ const license=screen.getByText('营业执照').closest('article')!
+ expect(license).toHaveTextContent('公司');expect(license).toHaveTextContent('有效期至 2099-12-31')
+ expect(screen.getByText('基地平面图').closest('article')).toHaveTextContent('基地')
+ expect(screen.getByText('水质检测报告').closest('article')).toHaveTextContent('本塘')
+})
+it('shows expired tag for past valid_until',async()=>{
+ mocks.request.mockResolvedValue(documentPage([pondDocument({title:'旧许可证',category:'QUALIFICATION',scope_level:'STATION',valid_until:'2020-01-01'} as never)]))
+ render(<ScreenPondDocuments frame={frame} unitId={pondIds.a}/>)
+ const card=(await screen.findByText('旧许可证')).closest('article')!
+ expect(card).toHaveTextContent('已过期');expect(card).not.toHaveTextContent('有效期至')
+})
+it('treats documents without category fields as pond lab reports',async()=>{
+ const legacy:Record<string,unknown>={...pondDocument()};delete legacy.category;delete legacy.scope_level;delete legacy.valid_until
+ mocks.request.mockResolvedValue(documentPage([legacy as never]))
+ render(<ScreenPondDocuments frame={frame} unitId={pondIds.a}/>)
+ expect(await screen.findByText('检测报告 1 份')).toBeVisible()
+ expect(screen.getByText('药残安全检测报告').closest('article')).toHaveTextContent('本塘')
+})
+it('rejects unknown category in response',async()=>{
+ mocks.request.mockResolvedValue(documentPage([pondDocument({category:'CERT'} as never)]))
+ render(<ScreenPondDocuments frame={frame} unitId={pondIds.a}/>)
+ expect(await screen.findByRole('alert')).toHaveTextContent('本塘资料返回不完整')
+ expect(screen.queryByText('药残安全检测报告')).not.toBeInTheDocument()
 })

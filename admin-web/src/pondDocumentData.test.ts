@@ -9,7 +9,7 @@ beforeEach(() => { http.blob.mockReset(); vi.stubGlobal('crypto', webcrypto) })
 afterEach(() => vi.unstubAllGlobals())
 describe('pond document response boundary', () => {
   it('accepts current pond originals without inventing a test result', () => {
-    const p = documentPage(); expect(parsePondDocuments(p, frame, pondIds.a)).toBe(p)
+    const p = documentPage(); expect(parsePondDocuments(p, frame, pondIds.a)).toEqual(p)
     expect(p.items[0]).not.toHaveProperty('pass')
   })
   it.each([
