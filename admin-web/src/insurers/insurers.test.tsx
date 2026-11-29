@@ -118,7 +118,7 @@ it('添加人员失败时显示对应中文', async () => {
 })
 
 it('解除微信绑定要第二次确认', async () => {
-  const member: Member = { insurer_member_id: 'm1', user_id: 'u1', display_name: '陈经理', phone: '13800135501', status: 'ACTIVE', wechat_bound: true }
+  const member: Member = { insurer_member_id: 'm1', user_id: 'u1', display_name: '陈经理', phone: '13800135501', status: 'ACTIVE', wechat_bound: true, alert_push: true, oa_bound: false }
   serve([], [member])
   mutate.mockResolvedValue({ ...member, wechat_bound: false })
   render(<InsurersPage />)
@@ -129,6 +129,24 @@ it('解除微信绑定要第二次确认', async () => {
   expect(mutate).toHaveBeenCalledWith('/insurers/i1/members/m1/unbind-wechat', 'POST', {}, { idempotencyKey: expect.any(String) })
   expect(await screen.findByText('还没登录过')).toBeVisible()
   expect(screen.queryByRole('button', { name: '解除陈经理的微信绑定' })).not.toBeInTheDocument()
+})
+
+it('人员表显示提醒状态', async () => {
+  const base: Member = { insurer_member_id: 'm1', user_id: 'u1', display_name: '陈经理', phone: '13800135501', status: 'ACTIVE', wechat_bound: true, alert_push: true, oa_bound: true }
+  serve([], [
+    base,
+    { ...base, insurer_member_id: 'm2', user_id: 'u2', display_name: '林查勘', phone: '13900207742', oa_bound: false },
+    { ...base, insurer_member_id: 'm3', user_id: 'u3', display_name: '周主任', phone: '13700319028', alert_push: false },
+  ])
+  render(<InsurersPage />)
+  fireEvent.click(await screen.findByRole('tab', { name: '人员' }))
+  const table = await screen.findByRole('table', { name: '保险公司人员' })
+  expect(within(table).getByRole('columnheader', { name: '预警提醒' })).toBeVisible()
+  const rowOf = (name: string) => within(table).getByText(name).closest('tr') as HTMLElement
+  expect(within(rowOf('陈经理')).getByText('开 · 已绑服务号')).toBeVisible()
+  expect(within(rowOf('林查勘')).getByText('开 · 未绑服务号')).toBeVisible()
+  expect(within(rowOf('周主任')).getByText('已关闭')).toBeVisible()
+  expect(within(rowOf('周主任')).queryByRole('button', { name: /提醒/ })).not.toBeInTheDocument()
 })
 
 const stale: Grant = { ...grant, scope: { ...grant.scope, units: [...grant.scope.units, { unit_id: 'u9', name: '9 号塘', unit_type: 'POND', station_id: 's1', station_name: '永兴基地' }] } }
