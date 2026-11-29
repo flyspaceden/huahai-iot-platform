@@ -365,7 +365,7 @@ document.getElementById('adm-main').addEventListener('change',ev=>{const t=ev.ta
   renderAdmin()});
 
 /* ---------------- 小程序 ---------------- */
-function uStatus(u,x){if(x.cats.has('alert')&&ALERTS.some(a=>a.u===u.id&&a.st==='处理中'))return['预警中','bad'];if(x.cats.has('dev')&&OFFLINE.includes(u.id))return['设备离线','warn'];return x.cats.has('dev')?['正常','ok']:['','']}
+function uStatus(u,x){if(u.t==='F')return['',''];if(x.cats.has('alert')&&ALERTS.some(a=>a.u===u.id&&a.st==='处理中'))return['预警中','bad'];if(x.cats.has('dev')&&OFFLINE.includes(u.id))return['设备离线','warn'];return x.cats.has('dev')?['正常','ok']:['','']}
 function renderMini(){const ins=INS.find(i=>i.id===S.ins),e=eff(S.ins),el=document.getElementById('phone');let h='';
   const list=allUnits().filter(u=>e.has(u.id));
   if(S.mUnit&&!e.has(S.mUnit))S.mUnit=null;
@@ -373,8 +373,8 @@ function renderMini(){const ins=INS.find(i=>i.id===S.ins),e=eff(S.ins),el=docume
     const none='<div class="nodata">暂无数据</div>';
     h=`<div class="ph-head"><button class="back" data-m="back">‹ 返回</button><b>${u.n}</b><small>${u.co.n} › ${u.st.n} · 可查看到 ${x.to}</small></div><div class="ph-body">
     <div class="sec"><h5>基本档案${st?`<span class="chip ${cls}">${st}</span>`:''}</h5><div class="kv"><span>类型</span><b>${F?'地块':'塘口'}</b><span>面积</span><b>${F?'12.5 亩':'8.0 亩'}</b><span>${F?'作物':'品种'}</span><b>${F?'水稻':'南美白对虾'}</b><span>位置</span><b>已标定地理范围</b></div></div>
-    ${c.has('read')?`<div class="sec"><h5>读数和曲线<span class="tag">2 分钟前</span></h5><div class="vals">${rd.map(r=>`<div class="val"><small>${r[0]}</small><b class="${u.id==='yx3'&&r[0]==='溶解氧'?'lo':''}">${r[1]}</b> <small style="display:inline">${r[2]}</small></div>`).join('')}</div>${spark(u.id,'#0E8586',320,54)}<span class="tag">${rd[0][0]} · 近 24 小时</span></div>`:''}
-    ${c.has('dev')?`<div class="sec"><h5>设备状态</h5><div class="kv"><span>采集盒子</span><b>${OFFLINE.includes(u.id)?'离线（3 小时前）':'在线'}</b><span>探头</span><b>${F?'土壤三合一 1 支':'溶氧、pH、水温 共 3 支'}</b></div></div>`:''}
+    ${c.has('read')&&F?`<div class="sec"><h5>读数和曲线</h5><div class="nodata">地块的读数在第 2 步接入</div></div>`:c.has('read')?`<div class="sec"><h5>读数和曲线<span class="tag">2 分钟前</span></h5><div class="vals">${rd.map(r=>`<div class="val"><small>${r[0]}</small><b class="${u.id==='yx3'&&r[0]==='溶解氧'?'lo':''}">${r[1]}</b> <small style="display:inline">${r[2]}</small></div>`).join('')}</div>${spark(u.id,'#0E8586',320,54)}<span class="tag">${rd[0][0]} · 近 24 小时</span></div>`:''}
+    ${c.has('dev')&&F?`<div class="sec"><h5>设备状态</h5><div class="nodata">地块的设备在第 2 步接入</div></div>`:c.has('dev')?`<div class="sec"><h5>设备状态</h5><div class="kv"><span>采集盒子</span><b>${OFFLINE.includes(u.id)?'离线（3 小时前）':'在线'}</b><span>探头</span><b>${F?'土壤三合一 1 支':'溶氧、pH、水温 共 3 支'}</b></div></div>`:''}
     ${c.has('alert')?`<div class="sec"><h5>预警</h5>${F?none:al.length?al.map(a=>`<div><b>${a.t}</b> <span class="chip ${a.st==='处理中'?'bad':'ok'}">${a.st}</span><div class="tag">${a.d} · ${a.time}</div></div>`).join(''):'<div class="nodata">近 30 天没有预警</div>'}</div>`:''}
     ${c.has('ai')?`<div class="sec"><h5>AI 分析和建议</h5>${F?none:`<div>${u.id==='yx3'?'凌晨溶解氧持续走低，建议提前开增氧机。':'水质平稳，未见明显风险。'}</div><span class="tag">AI 输出仅作参考</span>`}</div>`:''}
     ${c.has('rec')?`<div class="sec"><h5>养殖记录</h5>${F?none:`<div class="tl"><div><time>11-28</time><span>投喂 42 kg</span></div><div><time>11-27</time><span>记死亡 约 0.6 kg</span></div><div><time>11-20</time><span>补苗 2 万尾</span></div><div><time>10-08</time><span>放苗 30 万尾</span></div></div>`}</div>`:''}
@@ -387,7 +387,7 @@ function renderMini(){const ins=INS.find(i=>i.id===S.ins),e=eff(S.ins),el=docume
     const f=S.mFilter,show=list.filter(u=>f==='all'||(f==='alert'&&uStatus(u,e.get(u.id))[0]==='预警中')||(f==='P'&&u.t==='P')||(f==='F'&&u.t==='F'));
     let body='',last='';show.forEach(u=>{const g=u.co.n+' › '+u.st.n;if(g!==last){body+=`<div class="gtitle">${g}</div>`;last=g}const x=e.get(u.id),[st,cls]=uStatus(u,x);
       body+=`<button class="ucard" data-m="unit" data-id="${u.id}"><div class="hd"><b>${u.n}</b><span><span class="chip">${u.t==='F'?'地块':'塘口'}</span> ${st?`<span class="chip ${cls}">${st}</span>`:''}</span></div>
-      ${x.cats.has('read')?`<div class="vals">${reads(u).map(r=>`<div class="val"><small>${r[0]}</small><b class="${u.id==='yx3'&&r[0]==='溶解氧'&&x.cats.has('alert')?'lo':''}">${r[1]}</b></div>`).join('')}</div>`:'<span class="tag">只开放了档案</span>'}</button>`});
+      ${u.t==='F'?'<span class="tag">地块的读数在第 2 步接入</span>':x.cats.has('read')?`<div class="vals">${reads(u).map(r=>`<div class="val"><small>${r[0]}</small><b class="${u.id==='yx3'&&r[0]==='溶解氧'&&x.cats.has('alert')?'lo':''}">${r[1]}</b></div>`).join('')}</div>`:'<span class="tag">只开放了档案</span>'}</button>`});
     h=`<div class="ph-head"><b>${ins.n}</b><small>${ins.people[0].n} · 只读</small></div><div class="ph-body">
       <div class="stats"><div class="stat"><b>${list.length}</b><small>塘 / 地块</small></div><div class="stat"><b style="color:${act?'var(--bad)':'inherit'}">${act}</b><small>预警中</small></div><div class="stat"><b>${off}</b><small>设备离线</small></div></div>
       <div class="filters">${[['all','全部'],['alert','有预警'],['P','塘口'],['F','地块']].map(x=>`<button data-m="filter" data-id="${x[0]}" aria-pressed="${f===x[0]}">${x[1]}</button>`).join('')}</div>
@@ -418,7 +418,7 @@ function renderScreen(){const ins=INS.find(i=>i.id===S.ins),e=eff(S.ins),el=docu
   const map=us.map((u,i)=>{const cx=30+(i%3)*(cw+14),cy=40+Math.floor(i/3)*120,s=stOf(u)[0],c=col[s]||'var(--s-accent)',on=u.id===S.sUnit;
     return `<g data-s="unit" data-id="${u.id}" style="cursor:pointer"><rect x="${cx}" y="${cy}" width="${cw}" height="96" rx="${u.t==='F'?4:18}" fill="${on?'rgba(58,216,196,.16)':'rgba(58,216,196,.06)'}" stroke="${c}" stroke-width="${on?2.5:1.2}"/>
     <text x="${cx+12}" y="${cy+26}" fill="var(--s-ink)" font-size="14" font-weight="600">${u.n}</text><text x="${cx+12}" y="${cy+46}" fill="var(--s-sub)" font-size="11">${u.t==='F'?'地块':'塘口'}${s?' · '+s:''}</text>
-    ${e.get(u.id).cats.has('read')?`<text x="${cx+12}" y="${cy+78}" fill="${c}" font-size="18" font-weight="600">${reads(u)[0][1]}</text><text x="${cx+12+reads(u)[0][1].length*11}" y="${cy+78}" fill="var(--s-sub)" font-size="10"> ${reads(u)[0][0]}</text>`:''}</g>`}).join('');
+    ${u.t!=='F'&&e.get(u.id).cats.has('read')?`<text x="${cx+12}" y="${cy+78}" fill="${c}" font-size="18" font-weight="600">${reads(u)[0][1]}</text><text x="${cx+12+reads(u)[0][1].length*11}" y="${cy+78}" fill="var(--s-sub)" font-size="10"> ${reads(u)[0][0]}</text>`:''}</g>`}).join('');
   const rd=reads(sel);
   el.innerHTML=`<div class="scr-top"><div><b>${ins.n} · 承保监测</b> <small>只读 · 2026-11-29 10:24</small></div><div class="sbase">${bases.map(b=>`<button data-s="base" data-id="${b.id}" aria-pressed="${b.id===S.sBase}">${b.co.n} · ${b.n}</button>`).join('')}</div></div>
   <div class="scr-grid"><div class="scol">
@@ -427,7 +427,7 @@ function renderScreen(){const ins=INS.find(i=>i.id===S.ins),e=eff(S.ins),el=docu
    </div>
    <div class="sp"><h6>${base.n} · 承保范围</h6><svg class="smap" viewBox="0 0 ${W} ${H}" role="img" aria-label="被授权的塘和地块分布示意"><rect x="1" y="1" width="${W-2}" height="${H-2}" rx="8" fill="rgba(255,255,255,.02)" stroke="var(--s-line)"/>${map}</svg><span class="smuted">只画出授权给 ${ins.n} 的塘和地块，这个基地的其他塘不出现。</span></div>
    <div class="scol">
-     <div class="sp"><h6>${sel.n}</h6>${sx.has('read')?`<div class="sread">${rd.map(r=>`<div><small>${r[0]}</small><b>${r[1]}</b></div>`).join('')}</div>${spark(sel.id,'#3AD8C4',220,56)}<span class="smuted">${rd[0][0]} · 近 24 小时</span>`:'<span class="smuted">这口塘只开放了档案。</span>'}</div>
+     <div class="sp"><h6>${sel.n}</h6>${sel.t==='F'?'<span class="smuted">地块的读数在第 2 步接入，现在只有档案。</span>':sx.has('read')?`<div class="sread">${rd.map(r=>`<div><small>${r[0]}</small><b>${r[1]}</b></div>`).join('')}</div>${spark(sel.id,'#3AD8C4',220,56)}<span class="smuted">${rd[0][0]} · 近 24 小时</span>`:'<span class="smuted">这口塘只开放了档案。</span>'}</div>
      ${any('alert')?`<div class="sp"><h6>预警</h6>${al.length?al.map(a=>`<div class="salert"><b>${unit(a.u).n} · ${a.t}</b><small>${a.d} · ${a.time} · ${a.st}</small></div>`).join(''):'<span class="smuted">当前没有预警</span>'}</div>`:''}
    </div></div>`}
 document.getElementById('scr').addEventListener('click',ev=>{const b=ev.target.closest('[data-s]');if(!b)return;if(b.dataset.s==='base'){S.sBase=b.dataset.id;S.sUnit=null}else S.sUnit=b.dataset.id;renderScreen()});
