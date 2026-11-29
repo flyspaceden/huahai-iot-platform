@@ -6,9 +6,7 @@ from statistics import median
 from zoneinfo import ZoneInfo
 
 YONGXING_STATION = "8a8f96a4-ca51-409a-8ac2-418db39b3785"
-DO_CHANNEL = "83de32f1-097b-47c6-b8ba-63cfeee97b7a"
-DO_GATEWAY = "365aab14-1781-4dfe-9a8a-ea06abe81923"
-DO_ASSET = "423df6be-6409-4e3f-9f8b-8d672f7a8636"
+# 只认站点 + 测点 + 溶氧指标；网关/通道/资产随现场换盒子变化，取当前绑定行自身的值。
 DO_POINT = "f53a4fe5-2b0d-47c9-b52f-09c98ea11b18"
 ZONE = ZoneInfo("Asia/Shanghai")
 VERSION = "yongxing-reference-v1"
@@ -115,6 +113,28 @@ def _kwh(schedule):
     )
 
 
+def _point_of(row):
+    """通道行（point_id）或指标行（rule.binding.point_id）的测点。"""
+    if "point_id" in row:
+        return row.get("point_id")
+    return (row.get("rule") or {}).get("binding", {}).get("point_id")
+
+
+def _code_of(row):
+    if "metric_code" in row:
+        return row.get("metric_code")
+    return (row.get("rule") or {}).get("metric_code")
+
+
+def reported_oxygen_channel(station_id, rows):
+    """本站当前恰好一条“永兴测点 + 溶氧41206”的行才返回；零条或多条都不预测。"""
+    if str(station_id) != YONGXING_STATION:
+        return None
+    matching = [row for row in rows if isinstance(row, dict)
+                and _point_of(row) == DO_POINT and _code_of(row) == 41206]
+    return matching[0] if len(matching) == 1 else None
+
+
 def build_aeration_advice(station_id, metrics, now):
     if str(station_id) != YONGXING_STATION:
         return None
@@ -122,15 +142,12 @@ def build_aeration_advice(station_id, metrics, now):
         raise ValueError("An aware forecast time is required")
     local = now.astimezone(ZONE)
     baseline = _schedule(now, _baseline)
-    # 固定通道与资产同时匹配；不以指标名称挑选另一口塘的同名探头。
-    oxygen = next((m for m in metrics if (
-        m.get("channel_id") == DO_CHANNEL and m.get("gateway_id") == DO_GATEWAY
-        and m.get("asset_id") == DO_ASSET
-        and m.get("rule", {}).get("binding", {}).get("point_id") == DO_POINT
-    )), {})
+    # 按固定测点认溶氧探头（恰好一条）；不以指标名称挑选另一口塘的同名探头。
+    oxygen = reported_oxygen_channel(station_id, metrics) or {}
     valid = _fresh(oxygen, now, 41206, 0, 12)
-    temperature = next((m for m in metrics if m.get("rule", {}).get("metric_code") == 41201
-                        and m.get("gateway_id") == DO_GATEWAY
+    # 水温须与溶氧同一测点、同一当前网关。
+    temperature = next((m for m in metrics if oxygen and m.get("rule", {}).get("metric_code") == 41201
+                        and m.get("gateway_id") == oxygen.get("gateway_id")
                         and m.get("rule", {}).get("binding", {}).get("point_id") == DO_POINT
                         and _fresh(m, now, 41201, 0, 45)), None)
     slope = _trend(oxygen, now) if valid else None
@@ -177,7 +194,8 @@ def build_aeration_advice(station_id, metrics, now):
         "baseline_kwh": round(original, 3), "predicted_kwh": round(predicted, 3),
         "saved_kwh": round(saved, 3), "saved_percent": round(saved / original * 100, 2),
         "evidence": {
-            "channel_id": DO_CHANNEL, "gateway_id": DO_GATEWAY, "asset_id": DO_ASSET,
+            "channel_id": oxygen.get("channel_id"), "gateway_id": oxygen.get("gateway_id"),
+            "asset_id": oxygen.get("asset_id"),
             "do_mg_l": oxygen.get("value") if valid else None,
             "observed_at": oxygen.get("observed_at"), "quality": oxygen.get("quality", "MISSING"),
             "calibration_state": oxygen.get("calibration_state", "UNVERIFIED"),
@@ -219,17 +237,25 @@ def predict_from_reported_channels(station, candidates, latest, reader, now):
             return None
         return channel_observation(row, channel, station)
 
+    oxygen_channel = reported_oxygen_channel(station.station_id, candidates)
+    if oxygen_channel is not None and oxygen_channel.get("unit") != "mg/L":
+        oxygen_channel = None
     metrics = []
     try:
         for code, unit in ((41206, "mg/L"), (41201, "℃")):
-            channels = [c for c in candidates if c.get("metric_code") == code
-                        and c.get("unit") == unit and c.get("gateway_id") == DO_GATEWAY
-                        and c.get("point_id") == DO_POINT
-                        and (code != 41206 or (c.get("channel_id") == DO_CHANNEL
-                                              and c.get("asset_id") == DO_ASSET))]
-            if len(channels) != 1:
-                continue
-            channel = channels[0]
+            if oxygen_channel is None:
+                break
+            if code == 41206:
+                channel = oxygen_channel
+            else:
+                # 水温跟随溶氧当前所在网关，换盒子后历史与预测都按当前绑定读取。
+                channels = [c for c in candidates if c.get("metric_code") == code
+                            and c.get("unit") == unit
+                            and c.get("gateway_id") == oxygen_channel.get("gateway_id")
+                            and c.get("point_id") == DO_POINT]
+                if len(channels) != 1:
+                    continue
+                channel = channels[0]
             context = {"station": station} if channel.get("collection_provenance") else {}
             row = latest.get(channel["channel_id"])
             if row is None:

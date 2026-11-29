@@ -1431,3 +1431,28 @@ def test_snapshot_water_analysis_requires_metrics_and_telemetry():
     assert snapshot_with(tx, modules=["alerts"])["water_analysis"] is None
     assert snapshot_with(tx, permissions=[])["water_analysis"] is None
     assert not any("pond_water_analysis_read" in sql for sql, _ in tx.queries)
+
+
+@pytest.mark.parametrize("kind,expected", [
+    ("replaced_box", True), ("other_point", False), ("two_matches", False), ("other_station", False),
+])
+def test_snapshot_aeration_advice_matches_by_station_point_and_metric(monkeypatch, kind, expected):
+    """换网关后只认站点+测点+41206 且恰好一条；网关/通道/资产不再写死。"""
+    from huahai_iot_admin import aeration_advice as a
+    monkeypatch.setattr(a, "YONGXING_STATION", "other" if kind == "other_station" else BASE)
+    monkeypatch.setattr(a, "DO_POINT", OTHER_POINT if kind == "other_point" else POINT)
+    calls, sizes, original = [], [], a.reported_oxygen_channel
+    monkeypatch.setattr(a, "reported_oxygen_channel",
+                        lambda station_id, rows: sizes.append(len(rows)) or original(station_id, rows))
+    monkeypatch.setattr(a, "predict_from_reported_channels",
+                        lambda station, rows, *_: calls.append(rows) or {"state": "BASELINE"})
+    rows = [channel(gateway_id="07ffd967-new-box", asset_id="32ebaaf0-new-asset")]
+    if kind == "two_matches":
+        rows.append(channel(channel_id="oxygen-2", gateway_id="07ffd967-new-box"))
+    tx = Tx()
+    options = [{"channel_id": r["channel_id"], "metric_code": 41206} for r in rows]
+    tx.metadata = [metadata(channel_options=options)]
+    result = p.snapshot(service(tx), USER, STATION, "published", CONFIG, UNIT, lambda: rows,
+                        advice_reader=object())
+    assert sizes == [len(rows)] and bool(calls) is expected
+    assert (result["aeration_advice"] is not None) is expected

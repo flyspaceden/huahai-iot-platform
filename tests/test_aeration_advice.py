@@ -4,13 +4,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from huahai_iot_admin.aeration_advice import (
-    DO_ASSET,
-    DO_CHANNEL,
-    DO_GATEWAY,
     DO_POINT,
     YONGXING_STATION,
     build_aeration_advice,
 )
+
+# 11-21 现场换网关后的当前绑定（网关/通道/资产不再写死在生产代码里）。
+DO_CHANNEL = "3466fb04-0000-4000-8000-000000000001"
+DO_GATEWAY = "07ffd967-0000-4000-8000-000000000001"
+DO_ASSET = "32ebaaf0-0000-4000-8000-000000000001"
 
 NOW = datetime(2026, 10, 23, 11, tzinfo=UTC)  # 北京19:00
 
@@ -78,8 +80,8 @@ def test_invalid_or_suspiciously_high_raw_do_preserves_numeric_baseline(value):
 
 @pytest.mark.parametrize("change", [
     {"quality": "BAD"}, {"status": "disabled"}, {"status": "quality"},
-    {"asset_id": "another-pond"}, {"gateway_id": "another-box"},
-    {"channel_id": "another-channel"}, {"rule": {"metric_code": 41206, "binding": {"point_id": "moved"}}},
+    {"gateway_id": "another-box"},  # 水温不在同一网关，不能支持减台
+    {"rule": {"metric_code": 41206, "binding": {"point_id": "moved"}}},
     {"observed_at": (NOW - timedelta(seconds=121)).isoformat()},
     {"observed_at": (NOW + timedelta(seconds=1)).isoformat()},
 ])
@@ -177,3 +179,32 @@ def test_reduction_expires_when_its_temperature_evidence_expires():
     assert datetime.fromisoformat(result["valid_until"]) == NOW + timedelta(seconds=1)
     assert result["evidence"]["temperature_observed_at"] == metrics[1]["observed_at"]
     assert predict(metrics, NOW + timedelta(seconds=1))["state"] == "BASELINE"
+
+
+def test_replaced_box_channel_and_asset_still_predict_by_point_and_metric():
+    metrics = readings()
+    metrics[0].update(channel_id="new-channel", gateway_id="new-box", asset_id="new-asset")
+    metrics[1]["gateway_id"] = "new-box"
+    result = predict(metrics)
+    assert result["state"] == "REDUCE" and result["recommended_count"] == 5
+    assert result["evidence"]["channel_id"] == "new-channel"
+    assert result["evidence"]["gateway_id"] == "new-box"
+    assert result["evidence"]["asset_id"] == "new-asset"
+
+
+def test_two_matching_oxygen_rows_are_ambiguous_and_never_reduce():
+    metrics = readings()
+    metrics.append({**deepcopy(metrics[0]), "channel_id": "second"})
+    result = predict(metrics)
+    assert result["saved_kwh"] == 0 and result["evidence"]["do_mg_l"] is None
+
+
+def test_reported_oxygen_channel_matches_station_point_and_metric_only():
+    from huahai_iot_admin.aeration_advice import reported_oxygen_channel
+    row = {"gateway_id": "07ffd967", "channel_id": "3466fb04", "asset_id": "32ebaaf0",
+           "point_id": DO_POINT, "metric_code": 41206}
+    assert reported_oxygen_channel(YONGXING_STATION, [row]) is row
+    assert reported_oxygen_channel(YONGXING_STATION, [{**row, "point_id": "other"}]) is None
+    assert reported_oxygen_channel(YONGXING_STATION, [{**row, "metric_code": 41201}]) is None
+    assert reported_oxygen_channel(YONGXING_STATION, [row, {**row, "channel_id": "b"}]) is None
+    assert reported_oxygen_channel("another-station", [row]) is None

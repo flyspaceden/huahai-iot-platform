@@ -5,14 +5,16 @@ from types import SimpleNamespace
 import pytest
 
 from huahai_iot_admin.aeration_advice import (
-    DO_ASSET,
-    DO_CHANNEL,
-    DO_GATEWAY,
     DO_POINT,
     YONGXING_STATION,
     predict_from_reported_channels,
 )
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+
+# 11-21 现场换网关后的当前绑定（网关/通道/资产不再写死在生产代码里）。
+DO_CHANNEL = "3466fb04-0000-4000-8000-000000000001"
+DO_GATEWAY = "07ffd967-0000-4000-8000-000000000001"
+DO_ASSET = "32ebaaf0-0000-4000-8000-000000000001"
 
 NOW = datetime(2026, 10, 23, 11, tzinfo=UTC)
 TEMP = "00000000-0000-4000-8000-000000000002"
@@ -116,4 +118,25 @@ def test_other_bases_do_not_trigger_new_queries_or_receive_the_pond_profile():
     station, channels, latest, reader = setup()
     station.station_id = "other-base"
     assert predict_from_reported_channels(station, channels, latest, reader, NOW) is None
+    assert not reader.calls
+
+
+def test_history_is_read_from_the_current_binding_after_box_replacement():
+    station, channels, latest, reader = setup()
+    result = predict_from_reported_channels(station, channels, latest, reader, NOW)
+    assert result["state"] == "REDUCE"
+    assert reader.calls[0][:2] == (DO_GATEWAY, DO_CHANNEL)
+    assert (result["evidence"]["gateway_id"], result["evidence"]["channel_id"],
+            result["evidence"]["asset_id"]) == (DO_GATEWAY, DO_CHANNEL, DO_ASSET)
+
+
+@pytest.mark.parametrize("kind", ["other_point", "two_matches"])
+def test_unmatched_or_ambiguous_oxygen_binding_reads_nothing(kind):
+    station, channels, latest, reader = setup()
+    if kind == "other_point":
+        channels[0]["point_id"] = "other-point"
+    else:
+        channels.append({**channels[0], "channel_id": "second-oxygen"})
+    result = predict_from_reported_channels(station, channels, latest, reader, NOW)
+    assert result["state"] == "BASELINE" and result["saved_kwh"] == 0
     assert not reader.calls

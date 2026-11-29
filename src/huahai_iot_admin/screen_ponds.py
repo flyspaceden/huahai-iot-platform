@@ -989,11 +989,9 @@ def snapshot(
         if telemetry and advice_reader is not None and "metrics" in config["modules"]:
             from .metadata_repository import MetadataRepositoryError
             from huahai_iot.database import TDengineQueryError
-            from .aeration_advice import DO_ASSET, DO_CHANNEL, DO_GATEWAY, DO_POINT, YONGXING_STATION, predict_from_reported_channels
-            matching = [row for row in selected if row.get("channel_id") == DO_CHANNEL
-                and row.get("gateway_id") == DO_GATEWAY and row.get("asset_id") == DO_ASSET
-                and row.get("point_id") == DO_POINT and row.get("metric_code") == 41206]
-            if str(station.station_id) == YONGXING_STATION and len(matching) == 1:
+            from .aeration_advice import predict_from_reported_channels, reported_oxygen_channel
+            # 站点 + 测点 + 溶氧指标认探头，换网关/通道/资产后仍能匹配。
+            if reported_oxygen_channel(station.station_id, selected) is not None:
                 try:
                     aeration_advice = predict_from_reported_channels(station, selected, {}, advice_reader, now)
                 except (MetadataRepositoryError, TDengineQueryError, TimeoutError, ConnectionError, OSError):

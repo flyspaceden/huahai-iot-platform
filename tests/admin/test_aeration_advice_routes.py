@@ -8,8 +8,13 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-from huahai_iot_admin.aeration_advice import DO_ASSET, DO_CHANNEL, DO_GATEWAY, DO_POINT, YONGXING_STATION
+from huahai_iot_admin.aeration_advice import DO_POINT, YONGXING_STATION
 from huahai_iot_admin.water_monitor import MonitorRule, install_water_monitor_routes
+
+# 11-21 现场换网关后的当前绑定（网关/通道/资产不再写死在生产代码里）。
+DO_CHANNEL = "3466fb04-0000-4000-8000-000000000001"
+DO_GATEWAY = "07ffd967-0000-4000-8000-000000000001"
+DO_ASSET = "32ebaaf0-0000-4000-8000-000000000001"
 
 
 @pytest.mark.parametrize("path", [
