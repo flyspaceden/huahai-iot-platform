@@ -7,7 +7,8 @@
 - 不再是保险人员（养殖公司的人、保险公司被停用）：除 /insurer/units（空列表）外全部 404；
 - 保险人员被停用 → 所有路由 401；任何响应里都没有 403。
 文件下载用的是授权还在时换到的真凭据（之后各情况都不该再能用）；预警编号是随机的（拿不到授权就到不了查编号这一步）。
-前提：本地专用测试库（已执行 070–074）。"""
+第 4 期的本人提醒设置（/insurer/me…）不看授权：保险人员在用时总能调到，其余规则同上。
+前提：本地专用测试库（已执行 070–076）。"""
 
 import psycopg
 from fastapi.testclient import TestClient
@@ -23,6 +24,15 @@ QUERY = {
     "/insurer/alerts": "?state=open",
 }
 EMPTY_FOR_INSURER = {"/insurer/home", "/insurer/alerts"}
+# 第 4 期的本人提醒设置（/insurer/me…）：请求体合法，才轮得到身份核对（否则先 422）
+BODY = {
+    ("PATCH", "/insurer/me"): {"alert_push": True},
+    ("POST", "/insurer/me/alert-subscriptions"): {
+        "client_command_id": "00000000-0000-4000-8000-000000000002", "template_results": {"t": "accept"}},
+}
+# 本人的设置不看授权：保险人员（在用）总能调到。本机没配置服务号 / 小程序模板，
+# 换绑定地址 409 OA_UNAVAILABLE、记订阅 503 ALERT_NOTIFICATION_NOT_CONFIGURED 都说明已过了身份核对
+PERSONAL_OK = {200, 409, 503}
 # 只开档案时能读的（塘的档案、这口塘所在基地的塘轮廓）
 PROFILE_ONLY_OPEN = {"/insurer/units/{unit_id}", "/insurer/stations/{station_id}/geometries"}
 
@@ -44,7 +54,7 @@ def _call(client, method, template, ins, lease):  # noqa: F811
     )
     url += QUERY.get(template, "")
     headers = {"X-Farm-Media-Grant": lease["grant"]} if template.endswith("/download") else {}
-    return client.request(method, url, headers=headers)
+    return client.request(method, url, headers=headers, json=BODY.get((method, template)))
 
 
 def _owner(sql, params):
@@ -72,6 +82,8 @@ def _check(name, client, ins, lease, routes, *, member=True, profile_open=False)
             ok = got.status_code == 404
         elif template == "/insurer/me":
             ok = got.status_code == 200
+        elif template.startswith("/insurer/me/"):
+            ok = got.status_code in PERSONAL_OK
         elif template in EMPTY_FOR_INSURER:
             ok = got.status_code == 200 and (profile_open or _is_empty(template, data(got)))
             if profile_open and template == "/insurer/alerts":
@@ -184,7 +196,7 @@ def test_as_insurer_is_404_for_everyone_but_platform(ins, tmp_path):  # noqa: F8
             query = QUERY.get(template, "")
             url += (query + "&" if query else "?") + me
             headers = {"X-Farm-Media-Grant": lease["grant"]} if template.endswith("/download") else {}
-            got = client.request(method, url, headers=headers)
+            got = client.request(method, url, headers=headers, json=BODY.get((method, template)))
             if got.status_code != 404:
                 wrong.append((name, method, template, got.status_code))
     revoke(ins, live)
