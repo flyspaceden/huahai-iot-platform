@@ -234,6 +234,25 @@ def test_stopped_farm_person_turned_insurer_claims_own_phone(scene):  # noqa: F8
         assert refused(c, release, (old, blank)) == "NEW_PERSON_NOT_ALLOWED"
 
 
+def test_farm_cannot_unbind_or_rename_insurer_person(scene):  # noqa: F811
+    """曾在本公司、现已停用并成为保险人员的人：本公司超管不能解绑他的微信、改他的姓名 / 手机号（只由平台做）。"""
+    boss = scene.person("超管", "COMPANY_ADMIN", phone=new_phone(), scope_mode="ALL_COMPANY", owner_of=True)
+    phone = new_phone()
+    old = scene.person("旧养殖户", "FARMER", phone=phone, status="SUSPENDED")
+    member = scene.ids.members["旧养殖户"]
+    with tx() as c:
+        assert insurer_member(c, platform(c), phone)["user_id"] == old
+        as_runtime(c, boss, scene.ids.org)
+        assert refused(c, "SELECT farm.unbind_member_wechat(%s)", (member,)) == "PERSON_ACTIVE_ELSEWHERE"
+        assert refused(c, "SELECT farm.edit_member_profile(%s,'改个名',NULL)", (member,)) == "PERSON_ACTIVE_ELSEWHERE"
+        assert refused(c, "SELECT farm.edit_member_profile(%s,NULL,%s)",
+                       (member, new_phone())) == "PERSON_ACTIVE_ELSEWHERE"
+        c.execute("RESET ROLE")
+        assert one(c, "SELECT count(*) AS n FROM farm.wechat_identities WHERE user_id=%s", (old,))["n"] > 0
+        assert one(c, "SELECT display_name FROM farm.business_users WHERE user_id=%s",
+                   (old,))["display_name"] != "改个名"
+
+
 def test_membership_insert_for_insurer_person_is_blocked(scene):  # noqa: F811
     org = scene.ids.org
     with tx() as c:
@@ -296,17 +315,19 @@ def test_migration_071_round_trip():
                              'farm.add_member_by_phone(text,text,text,text,text)'::regprocedure,
                              'farm.phone_claim_outcome(text)'::regprocedure,
                              'admin_rpc.provision_company_super_admin(uuid,text,text,text,text,uuid)'::regprocedure,
-                             'farm.release_person_phone(uuid,uuid,text)'::regprocedure)
+                             'farm.release_person_phone(uuid,uuid,text)'::regprocedure,
+                             'farm.unbind_member_wechat(uuid)'::regprocedure,
+                             'farm.edit_member_profile(uuid,text,text)'::regprocedure)
             ) AS patched""")
 
     with tx() as c:
-        assert state(c) == {"trigger": True, "guard": True, "grant": True, "patched": 5}
+        assert state(c) == {"trigger": True, "guard": True, "grant": True, "patched": 7}
         c.execute(strip(DOWN.read_text()))
         c.execute(strip(DOWN.read_text()))  # 可重复执行
         assert state(c) == {"trigger": False, "guard": False, "grant": False, "patched": 0}
         c.execute(strip(UP.read_text()))
         c.execute(strip(UP.read_text()))  # 可重复执行
-        assert state(c) == {"trigger": True, "guard": True, "grant": True, "patched": 5}
+        assert state(c) == {"trigger": True, "guard": True, "grant": True, "patched": 7}
 
 
 def committed_insurer(user_id):

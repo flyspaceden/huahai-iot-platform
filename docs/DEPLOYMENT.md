@@ -2335,7 +2335,7 @@ SELECT to_regprocedure('farm.pathogen_drug_detail_enabled()') IS NOT NULL
 | 迁移 | 内容 | 回退 |
 |---|---|---|
 | `070_insurers.sql` | 五张平台级表 `farm.insurers` / `insurer_members` / `insurer_grants` / `insurer_grant_stations` / `insurer_grant_units`；`admin_rpc.insurer_*` 平台管理函数（只授 `huahai_admin_login`）；内部函数 `farm.insurer_grant_unit_rows`、`farm.person_is_active_insurer` | `rollback/070_insurers_down.sql`（**删表，丢掉全部保险公司、人员和授权**；审计日志保留） |
-| `071_insurer_phone_exclusive.sql` | 养殖公司与保险公司手机号互斥：改写 5 个加人 / 认领函数，`farm.company_memberships` 加触发器 `guard_insurer_membership` | `rollback/071_insurer_phone_exclusive_down.sql` |
+| `071_insurer_phone_exclusive.sql` | 养殖公司与保险公司手机号互斥：改写 5 个加人 / 认领函数，另改写解绑微信、改姓名 / 手机号 2 个函数（保险人员只由平台处理），`farm.company_memberships` 加触发器 `guard_insurer_membership` | `rollback/071_insurer_phone_exclusive_down.sql` |
 | `072_insurer_read_access.sql` | `farm.current_insurer()`、`farm.insurer_visible_units()`、`farm.insurer_can_read_unit(uuid)`；`farm.can_read_unit` 末尾加保险查看一支（**会让历史投影契约失配**） | `rollback/072_insurer_read_access_down.sql` |
 | `073_history_contract_reapprove_insurer.sql` | 重新批准 `can_read_unit` 新指纹 `8bc099a9557a88b46fb7f6e8a30b999c`，契约哈希保持不变（已建历史不重建） | `rollback/073_history_contract_reapprove_insurer_down.sql` |
 
