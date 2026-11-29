@@ -4,6 +4,8 @@
 insurer_home，以及第 3、4 期的 insurer_screen / insurer_channels）各有一个 install(router, ctx)，由这里依次调用。
 各模块取身份、开查看事务一律经 ctx.who / ctx.unit / ctx.companies，不直接调 insurer_access.identity / view /
 view_by_company（第 3 期的平台预览只改这三个方法的内部）。
+平台预览：全部 /insurer/… 接口都认查询参数 as_insurer=<保险公司编号>，只有平台超管（电脑会话）能用，
+看到的按这家保险公司此刻的授权算；别人带这个参数一律 404。
 保险公司的人只有身份级会话，一律不走 api.py 的 run(request, org, …)；拿不到一律 404。"""
 
 from __future__ import annotations
@@ -11,9 +13,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 from . import insurer_access
 from .repository import fail
+
+# who / unit / companies 的 as_insurer 默认从查询参数取
+_FROM_QUERY = object()
 
 
 @dataclass(frozen=True)
@@ -29,25 +35,42 @@ class Ctx:
             fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
         return actor
 
-    def who(self, request) -> tuple[dict, dict, list[dict]]:
-        """(actor, 保险身份, 此刻可见单元)；不是保险人员 → 404。"""
-        actor = self._actor(request)
-        found = insurer_access._lookup(self.service, actor)
-        if not found["insurer"]:
+    def preview(self, request, as_insurer=_FROM_QUERY):
+        """平台预览的保险公司编号：默认取查询参数 as_insurer（没有为 None）；给了就用给的（文件凭据里记的）。
+        有值但不是合法编号 → 404。是不是平台超管由 insurer_access.resolve 判。"""
+        value = request.query_params.get("as_insurer") if as_insurer is _FROM_QUERY else as_insurer
+        if value is None:
+            return None
+        try:
+            return str(UUID(str(value)))
+        except ValueError:
             fail()
-        return actor, found["insurer"], found["units"]
 
-    def unit(self, request, unit_id, category, operation, **kw):
+    def who(self, request, *, as_insurer=_FROM_QUERY) -> tuple[dict, dict, list[dict]]:
+        """(actor, 保险身份, 此刻可见单元)；不是保险人员（预览时：不是平台超管或保险公司不存在）→ 404。"""
+        actor = self._actor(request)
+        insurer, units = insurer_access.resolve(self.service, actor, self.preview(request, as_insurer))
+        if not insurer:
+            fail()
+        return actor, insurer, units
+
+    def unit(self, request, unit_id, category, operation, *, as_insurer=_FROM_QUERY, **kw):
         """取身份 → insurer_access.view → 包成 {data: …} 响应。kw 同 view（also / widen / page）。"""
         actor = self._actor(request)
+        previewing = self.preview(request, as_insurer)
         return self.result(
-            request, insurer_access.view(self.service, actor, str(unit_id), category, operation, **kw)
+            request,
+            insurer_access.view(
+                self.service, actor, str(unit_id), category, operation, as_insurer=previewing, **kw
+            ),
         )
 
-    def companies(self, request, category, operation) -> list:
+    def companies(self, request, category, operation, *, as_insurer=_FROM_QUERY) -> list:
         """取身份 → insurer_access.view_by_company；不是保险人员返回 []。"""
         actor = self._actor(request)
-        return insurer_access.view_by_company(self.service, actor, category, operation)
+        return insurer_access.view_by_company(
+            self.service, actor, category, operation, as_insurer=self.preview(request, as_insurer)
+        )
 
     def page(self, request, default_limit):
         """从查询参数取 (signing_key, cursor, limit, {})，给 view(page=…) 用。"""
