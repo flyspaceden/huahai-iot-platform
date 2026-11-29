@@ -117,7 +117,7 @@ it('同一基地的屏从ACTIVE转INACTIVE时退出已开的分析，清旧资�
   expect(api.poll.mock.calls.filter(([kind])=>kind==='tick')).toHaveLength(1)
   view.rerender(<CommandScreen {...props} stations={[{...station,screen_status:'INACTIVE',published_revision_id:undefined}]} unavailable="该基地大屏已停用"/>)
   expect(screen.queryByTestId('analysis-data')).not.toBeInTheDocument()
-  expect(screen.queryByRole('dialog',{name:'预警与处置'})).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog',{name:'AI预警与处置'})).not.toBeInTheDocument()
   expect(api.poll).toHaveBeenLastCalledWith('stop')
   await act(async()=>{vi.advanceTimersByTime(30000)})
   expect(api.poll.mock.calls.filter(([kind])=>kind==='tick')).toHaveLength(1)

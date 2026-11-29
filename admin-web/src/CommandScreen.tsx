@@ -104,7 +104,7 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
   const [knowledgeTab, setKnowledgeTab] = useState<'pathogens' | 'feed'>('pathogens')
   const [adviceTab, setAdviceTab] = useState<'aeration' | 'feeding'>('aeration')
   const water = waterMonitor.snapshot?.station_id === selectedId ? waterMonitor.snapshot : null
-  const detailTitles = {capabilities:'基地感知能力',knowledge:'农事知识库',alerts:'预警与处置',advice:'增氧／投喂建议',telemetry:'传感器数据与历史趋势',inspections:'品质与安全检测',water:'AI 水质分析依据'}
+  const detailTitles = {capabilities:'基地感知能力',knowledge:'农事知识库',alerts:'AI预警与处置',advice:'增氧／投喂建议',telemetry:'传感器数据与历史趋势',inspections:'品质与安全检测',water:'AI 水质分析依据'}
   const layoutOnly=preview&&data?.snapshot.layout_only===true
   const waterAnalysis = pond?.snapshot?.water_analysis
   const snapshot = data?.snapshot

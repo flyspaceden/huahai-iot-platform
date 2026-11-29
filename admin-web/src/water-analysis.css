@@ -18,6 +18,11 @@
 .screens-shell .command-single-viewport .water-analysis-conclusion{margin:0;padding:var(--sp-8) var(--sp-16);font-size:var(--fs-13);line-height:var(--lh-tight);color:var(--pc-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .water-analysis-conclusion b,.water-analysis-detail>p b{margin-left:var(--sp-8);font-weight:var(--fw-semibold);color:var(--sc-info)}
 .water-analysis-label-short{display:none}
+/* 右栏只有半屏宽，格子放不下“名称 + 数值”同行：名称独占第一行（完整显示），数值和范围排第二行 */
+.screens-shell .command-single-viewport .water-analysis-values>div{grid-template-columns:auto minmax(0,1fr)}
+.screens-shell .command-single-viewport .water-analysis-values>div>span{grid-column:1/-1}
+.screens-shell .command-single-viewport .water-analysis-values>div>strong{grid-row:2;grid-column:1}
+.screens-shell .command-single-viewport .water-analysis-values>div>small{grid-row:2;grid-column:2;text-align:right}
 @media(max-width:1600px){
   /* 全名视觉隐藏但留给读屏（短名 aria-hidden），不用 display:none */
   .screens-shell .command-single-viewport .water-analysis-label.has-short{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
@@ -27,7 +32,8 @@
   /* 矮屏只留标题行和四格（每格只留名称和数值），范围与结论在弹窗里看 */
   .screens-shell .command-single-viewport .water-analysis-conclusion{display:none}
   .screens-shell .command-single-viewport .water-analysis-values>div>small{display:none}
-  .screens-shell .command-single-viewport .water-analysis-values{padding-bottom:var(--sp-8)}
+  .screens-shell .command-single-viewport .water-analysis-values{padding:var(--sp-4) var(--sp-12)}
+  .screens-shell .command-single-viewport .water-analysis-values>div{padding-top:2px;padding-bottom:2px}
   .screens-shell .command-single-viewport .water-analysis>header{min-height:36px;padding:var(--sp-4) var(--sp-16)}
   .screens-shell .command-single-viewport .water-analysis-values>div>strong{font-size:var(--fs-16)}
 }

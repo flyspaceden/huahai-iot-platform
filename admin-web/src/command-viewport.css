@@ -45,6 +45,8 @@
 .screens-shell .command-single-viewport .screen-map--base .screen-map-detail h3{margin-top:var(--sp-4);line-height:var(--lh-tight)}
 .screens-shell .command-single-viewport .screen-map--base .screen-map-scope{padding-bottom:var(--sp-4)}
 .screens-shell .command-single-viewport .screen-map-caption{max-width:60%}
+/* 地图说明只占一行（超长省略），不压住上方的缩放按钮 */
+@media(min-width:1101px){.screens-shell .command-single-viewport .screen-map-caption{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .screens-shell .command-single-viewport .command-sensor-overview{display:flex;flex-direction:column;flex:none;min-height:var(--command-sensor-min)}
 .screens-shell .command-single-viewport .command-sensor-overview>header{padding:var(--sp-8) var(--sp-16);min-height:44px;flex:none}
 .screens-shell .command-single-viewport .command-sensor-overview h2{font-size:var(--fs-16);margin:0;white-space:nowrap}
@@ -85,6 +87,9 @@
 .screens-shell .command-single-viewport .command-alert-totals strong{font-size:var(--fs-28);line-height:var(--sc-lh-num);color:var(--pc-amber);font-variant-numeric:tabular-nums;font-weight:var(--fw-semibold)}
 .screens-shell .command-single-viewport .command-alert-overview[data-level=critical] .command-alert-totals strong{color:var(--pc-danger)}
 .screens-shell .command-single-viewport .command-alert-totals span{font-size:var(--fs-13);color:var(--pc-muted)}
+/* 有本塘预警时“监测覆盖待核验”等状态并入数字统计行，一行小字，不占列表高度 */
+.screens-shell .command-single-viewport .command-alert-totals>div{min-width:0}
+.screens-shell .command-single-viewport .command-alert-total-note{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-12);color:var(--pc-amber)}
 .screens-shell .command-single-viewport .command-alert-items{display:grid;align-content:start;gap:var(--sp-8);padding:var(--sp-12);flex:1;min-height:0;overflow:hidden}
 .screens-shell .command-single-viewport .command-alert-group{display:grid;gap:var(--sp-8);min-width:0}
 .screens-shell .command-single-viewport .command-alert-source-note{margin:0;font-size:var(--fs-13);color:var(--pc-muted)}
@@ -189,6 +194,8 @@
   .screens-shell .command-single-viewport .command-side-column .command-alert-item>span{flex:none;white-space:nowrap}
   .screens-shell .command-single-viewport .command-side-column .command-alert-item h3{flex:1 1 auto;min-width:0;margin:0}
   .screens-shell .command-single-viewport .command-side-column .command-alert-item p{display:none}
+  /* “其他授权塘暂无紧急预警”与统计行里的“其他塘紧急”数字重复：右栏里不再单占一行，高度留给本塘预警 */
+  .screens-shell .command-single-viewport .command-side-column .command-alert-group:has(>.command-alert-source-note[data-quiet]:only-child){display:none}
 }
 /* 矮屏右栏：预警标题行压低，留出至少一条预警的位置 */
 @media(min-width:1101px) and (max-height:850px){
