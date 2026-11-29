@@ -30,6 +30,12 @@ map "$request_method:$uri" $huahai_farm_route_allowed {
     "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/weather$" 1;
     "~^POST:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/access$" 1;
     "~^GET:/api/iot/farm/v1/insurer/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/download$" 1;
+    # 保险公司查看第 4 期：本人的提醒开关、服务号绑定、小程序订阅额度（身份级会话）
+    "~^GET:/api/iot/farm/v1/insurer/me/alert-channels$" 1;
+    "~^PATCH:/api/iot/farm/v1/insurer/me$" 1;
+    "~^POST:/api/iot/farm/v1/insurer/me/alert-channels/wechat-oa/bind-token$" 1;
+    "~^DELETE:/api/iot/farm/v1/insurer/me/alert-channels/wechat-oa$" 1;
+    "~^POST:/api/iot/farm/v1/insurer/me/alert-subscriptions$" 1;
     "~^GET:/api/iot/farm/v1/role-definitions$" 1;
     "~^GET:/api/iot/farm/v1/me/join-requests$" 1;
     "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/alert-baselines$" 1;

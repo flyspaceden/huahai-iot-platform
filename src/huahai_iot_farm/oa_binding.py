@@ -12,6 +12,12 @@ AppID 须与发送预警用的服务号（HUAI_FARM_ALERT_OA_FILE 的 appid）�
 GET /oa/callback?code=&state= → 用服务号凭据换 openid，查关注状态（查不到记空），写本人在这家公司的绑定行，显示结果页。
 令牌是否用过记在 farm.command_receipts（个人范围，不可改），第二次使用一律按“已过期”处理。
 绑定按公司（与 alert_channel_bindings 的行级隔离一致）：同一个人在两家公司要各绑一次（v1 约定）。
+
+保险人员（insurer_channels：POST /insurer/me/alert-channels/wechat-oa/bind-token）用 issue_insurer 发令牌：
+长度、结构相同，公司那 16 字节放保险公司编号，签名前缀不同。
+/oa/bind、/oa/callback 先按原前缀验，验不过再按保险前缀验；
+保险这一路在身份级事务里复核“此刻是令牌里那家保险公司的在用人员”，绑定经 farm.insurer_oa_bind
+写 farm.insurer_channel_bindings（平台级），不进养殖公司的 alert_channel_bindings。
 """
 
 from __future__ import annotations
@@ -38,6 +44,8 @@ CHANNEL = "WECHAT_OA"
 READ = "iot.alerts.read"
 ROUTE = "oa-bind"
 _KEY_LABEL = b"huahai-farm-oa-bind-token-v1"
+_TOKEN_LABEL = b"v1"  # 养殖公司成员的令牌（原前缀）
+_INSURER_TOKEN_LABEL = b"oa-bind-insurer-v1:"  # 保险人员的令牌
 _TRUE = {"1", "true", "yes", "on"}
 
 
@@ -141,24 +149,30 @@ class OaBinding:
         if not self.enabled:
             fail("OA_DISABLED", "服务号提醒未开通", 409)
 
-    def issue(self, user_id, organization_id):
-        """一次性绑定令牌：用户 16 字节 + 公司 16 字节 + 签发秒 5 字节 + 随机 8 字节，HMAC-SHA256 截 16 字节，
-        小写十六进制 122 字符——微信网页授权的 state 只允许 a-zA-Z0-9、最多 128 字节。返回 (令牌, 过期时刻)。"""
+    def _issue(self, user_id, scope_id, label):
         self.require_enabled()
         issued = int(self._clock())
         payload = (
             UUID(str(user_id)).bytes
-            + UUID(str(organization_id)).bytes
+            + UUID(str(scope_id)).bytes
             + issued.to_bytes(5, "big")
             + secrets.token_bytes(8)
         )
-        signature = hmac.new(self._key, b"v1" + payload, hashlib.sha256).digest()[:16]
+        signature = hmac.new(self._key, label + payload, hashlib.sha256).digest()[:16]
         expires = datetime.fromtimestamp(issued + TOKEN_TTL_SECONDS, UTC)
         return (payload + signature).hex(), expires
 
-    def verify(self, token):
-        """返回 (user_id, organization_id, 令牌的一次性命令编号)；签名不对 / 过期抛 OaTokenError
-        （是否用过由调用方查回执）。"""
+    def issue(self, user_id, organization_id):
+        """一次性绑定令牌：用户 16 字节 + 公司 16 字节 + 签发秒 5 字节 + 随机 8 字节，HMAC-SHA256 截 16 字节，
+        小写十六进制 122 字符——微信网页授权的 state 只允许 a-zA-Z0-9、最多 128 字节。返回 (令牌, 过期时刻)。"""
+        return self._issue(user_id, organization_id, _TOKEN_LABEL)
+
+    def issue_insurer(self, user_id, insurer_id):
+        """保险人员的绑定令牌：长度、结构同 issue，公司那 16 字节放保险公司编号，签名前缀不同
+        （两种令牌互不能冒充）。只返回令牌。"""
+        return self._issue(user_id, insurer_id, _INSURER_TOKEN_LABEL)[0]
+
+    def _verify(self, token, label, use_label):
         if not self.enabled:
             raise OaTokenError("disabled")
         text = str(token or "")
@@ -166,15 +180,24 @@ class OaBinding:
             raise OaTokenError("format")
         raw = bytes.fromhex(text)
         payload, given = raw[:45], raw[45:]
-        expected = hmac.new(self._key, b"v1" + payload, hashlib.sha256).digest()[:16]
+        expected = hmac.new(self._key, label + payload, hashlib.sha256).digest()[:16]
         if not hmac.compare_digest(expected, given):
             raise OaTokenError("signature")
         issued = int.from_bytes(payload[32:37], "big")
         now = int(self._clock())
         if not issued - 60 <= now <= issued + TOKEN_TTL_SECONDS:
             raise OaTokenError("expired")
-        use = UUID(bytes=hashlib.sha256(b"oa-bind-use" + payload).digest()[:16])
+        use = UUID(bytes=hashlib.sha256(use_label + payload).digest()[:16])
         return str(UUID(bytes=payload[:16])), str(UUID(bytes=payload[16:32])), use
+
+    def verify(self, token):
+        """返回 (user_id, organization_id, 令牌的一次性命令编号)；签名不对 / 过期抛 OaTokenError
+        （是否用过由调用方查回执）。"""
+        return self._verify(token, _TOKEN_LABEL, b"oa-bind-use")
+
+    def verify_insurer(self, token):
+        """保险令牌：返回 (user_id, insurer_id, 一次性命令编号)；不是保险令牌 / 过期抛 OaTokenError。"""
+        return self._verify(token, _INSURER_TOKEN_LABEL, b"oa-bind-insurer-use")
 
     # ------------------------------------------------------------ 地址
 
@@ -429,19 +452,27 @@ def confirmation(service, token):
     try:
         user_id, org, _use = oa.verify(token)
     except OaTokenError:
-        return "EXPIRED", None
+        try:
+            user_id, insurer_id, _use = oa.verify_insurer(token)
+        except OaTokenError:
+            return "EXPIRED", None
+        return _insurer_confirmation(service, user_id, insurer_id)
 
     def read(tx):
         blocked = _blocked(tx)
         if blocked:
             return blocked, None
-        user = tx.one("SELECT display_name,phone FROM farm.business_users WHERE user_id=%s", (tx.actor,))
         company = tx.one("SELECT name FROM iot.organizations WHERE organization_id=%s", (tx.org,))
-        phone = _mask_phone(user["phone"])
-        account = _mask_name(user["display_name"]) + (f"（{phone}）" if phone else "")
-        return "CONFIRM", {"company": company["name"] if company else "", "account": account}
+        return "CONFIRM", {"company": company["name"] if company else "", "account": _account(tx)}
 
     return service.run({"user_id": user_id}, org, read)
+
+
+def _account(tx):
+    """确认页上的“绑到谁”：脱敏姓名 +（脱敏手机号）。"""
+    user = tx.one("SELECT display_name,phone FROM farm.business_users WHERE user_id=%s", (tx.actor,))
+    phone = _mask_phone(user["phone"])
+    return _mask_name(user["display_name"]) + (f"（{phone}）" if phone else "")
 
 
 def complete(service, token, code, cookie=None):
@@ -453,7 +484,11 @@ def complete(service, token, code, cookie=None):
     try:
         user_id, org, use = oa.verify(token)
     except OaTokenError:
-        return "EXPIRED"
+        try:
+            user_id, insurer_id, use = oa.verify_insurer(token)
+        except OaTokenError:
+            return "EXPIRED"
+        return _insurer_complete(service, token, code, cookie, user_id, insurer_id, use)
     if not oa.confirmed(token, cookie):
         # 不是在打开绑定页、点了确认的那个浏览器里回来的（例如有人直接转发了微信授权地址）：不换 code、不绑定
         return "RESTART"
@@ -480,6 +515,69 @@ def complete(service, token, code, cookie=None):
         return "NOT_SUBSCRIBED" if subscribed is False else "BOUND"
 
     return service.run(actor, org, write)
+
+
+# ------------------------------------------------------------ 保险人员
+# 令牌里是保险公司；绑定存 farm.insurer_channel_bindings
+
+
+class _Taken(Exception):
+    """这个微信已绑在别的保险人员名下：回滚整个事务（令牌不算用过）。"""
+
+
+def _insurer_here(tx, insurer_id):
+    """身份级事务里：本人此刻是不是令牌里那家保险公司的在用人员；是则返回 farm.current_insurer() 的结果。"""
+    insurer = tx.one("SELECT farm.current_insurer() AS insurer")["insurer"]
+    if not insurer or str(insurer.get("insurer_id")) != str(insurer_id):
+        return None
+    return insurer
+
+
+def _insurer_confirmation(service, user_id, insurer_id):
+    def read(tx):
+        insurer = _insurer_here(tx, insurer_id)
+        if not insurer:
+            return "NO_COMPANY", None
+        return "CONFIRM", {"company": insurer.get("name") or "", "account": _account(tx)}
+
+    return service.run({"user_id": user_id}, None, read)
+
+
+def _insurer_complete(service, token, code, cookie, user_id, insurer_id, use):
+    """保险这一路的回调：核确认 Cookie → 换 openid →
+    身份级事务里复核在用人员、用掉令牌、调 farm.insurer_oa_bind。
+    微信已绑在别人名下（TAKEN）时整个事务回滚，令牌不消耗（同养殖公司一路）。"""
+    oa = service.oa_binding
+    if not oa.confirmed(token, cookie):
+        return "RESTART"
+    try:
+        openid = oa.exchange(code)
+    except OaExchangeError as error:
+        log.warning("服务号绑定（保险）：换取 openid 失败（%s）", error)
+        return "FAILED"
+    actor = {"user_id": user_id}
+    if not service.run(actor, None, lambda tx: _insurer_here(tx, insurer_id)):
+        return "NO_COMPANY"
+    subscribed = oa.subscribed(openid)
+
+    def write(tx):
+        if not _insurer_here(tx, insurer_id):
+            return "NO_COMPANY"
+        _consume(tx, use)
+        # 查不到关注状态时按已关注记（同养殖公司一路：发送不看关注状态，由微信最终校验）
+        bound = tx.one(
+            "SELECT farm.insurer_oa_bind(%s,%s,%s) AS r", (oa.app_id, openid, subscribed is not False)
+        )["r"]
+        if (bound or {}).get("error") == "TAKEN":
+            raise _Taken()
+        return "NOT_SUBSCRIBED" if subscribed is False else "BOUND"
+
+    try:
+        return service.run(actor, None, write)
+    except OaTokenError:
+        return "EXPIRED"
+    except _Taken:
+        return "TAKEN"
 
 
 def cookie_name(oa, token):
