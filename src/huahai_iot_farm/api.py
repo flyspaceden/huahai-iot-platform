@@ -616,33 +616,7 @@ FROM farm.company_memberships m JOIN iot.organizations o USING(organization_id) 
 
         return run(request, None, get)
 
-    @router.get("/insurer/units/{unit_id}")
-    def insurer_unit(request: Request, unit_id: UUID):
-        actor = service.context(request)
-        expected_actor = request.headers.get("x-farm-expected-actor")
-        if expected_actor is not None and expected_actor != str(actor["user_id"]):
-            fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
-
-        def get(tx):
-            # 经替身、范围和行级策略真实读一次单元
-            row = tx.resource("unit", unit_id)
-            seen = tx.insurer_unit
-            return {
-                "unit_id": row["unit_id"],
-                "name": row["name"],
-                "code": row["code"],
-                "unit_type": row["unit_type"],
-                "area_value": row["area_value"],
-                "area_unit": row["area_unit"],
-                "station": {"station_id": seen["station_id"], "name": seen["station_name"]},
-                "organization": {"id": seen["organization_id"], "name": seen["organization_name"]},
-                "categories": seen["categories"],
-                "valid_until": seen["valid_until"],
-            }
-
-        return result(request, insurer_access.view(service, actor, str(unit_id), "PROFILE", get))
-
-    # 第 2 期起各类数据的保险查看接口（见 insurer_api）
+    # 第 2 期起各类数据的保险查看接口（见 insurer_api；GET /insurer/units/{unit_id} 在 insurer_monitor）
     insurer_api.install(router, service=service, result=result, signing_key=signing_key)
 
     @router.get("/companies/{organization_id}/join-stations")
