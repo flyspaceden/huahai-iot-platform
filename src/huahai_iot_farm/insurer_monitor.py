@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
+import psycopg
 from fastapi import Request
 
 from . import alert_settings
@@ -21,6 +23,7 @@ LATEST_LIMIT = 200
 # 曲线：24 小时 48 个点、7 天 84 个点
 RANGES = {"24h": (timedelta(hours=24), 48), "7d": (timedelta(days=7), 84)}
 UNAVAILABLE = {"available": False, "items": []}
+log = logging.getLogger(__name__)
 
 
 def _number(reading):
@@ -87,7 +90,7 @@ def device_items(rows, now) -> list[dict]:
     for row in rows:
         key = str(row["gateway_id"])
         if key not in index:
-            index[key] = {"name": row.get("gateway_name") or f"盒子{len(devices) + 1}", "probes": [], "last": None}
+            index[key] = {"id": key, "name": row.get("gateway_name"), "probes": [], "last": None}
             devices.append(index[key])
         device = index[key]
         last = _moment(row["observed_at"])
@@ -103,6 +106,11 @@ def device_items(rows, now) -> list[dict]:
         )
         if device["last"] is None or last > device["last"][0]:
             device["last"] = (last, row["observed_at"])
+    # 没起名的盒子按 gateway_id 排序编号“盒子N”，刷新后编号不互换
+    unnamed = sorted(d["id"] for d in devices if not d["name"])
+    for device in devices:
+        if not device["name"]:
+            device["name"] = f"盒子{unnamed.index(device['id']) + 1}"
     result = []
     for device in devices:
         last, text = device["last"]
@@ -155,6 +163,21 @@ def _profile(tx, unit_id):
     }
 
 
+def _series_rows(tx, params):
+    """曲线取数（照 market_export.read_chunk）。窗口内同一“盒子+通道”有多个来源身份（换探头、迁移）会报
+    SCREEN_SOURCE_IDENTITY_REQUIRED、超行数报 SCREEN_POND_CHANNEL_LIMIT：照 alert_cases._telemetry_rows 在保存点里查，
+    出错回滚保存点、返回空曲线（不 500、不污染本事务）；串行化失败和死锁照常抛出交给重试。"""
+    try:
+        with tx.connection.transaction():
+            rows = tx.one("SELECT farm.koi_unit_telemetry(%s,%s,%s,%s,%s,%s,%s) AS rows", params)["rows"]
+    except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
+        raise
+    except psycopg.Error as error:
+        log.warning("insurer series: telemetry query failed (%s)", type(error).__name__)
+        return []
+    return rows if isinstance(rows, list) else []
+
+
 def _series(tx, unit_id, channel_key, range_id):
     if range_id not in RANGES:
         fail("VALIDATION_FAILED", "曲线范围只能是 24h 或 7d", 422)
@@ -166,11 +189,10 @@ def _series(tx, unit_id, channel_key, range_id):
     until = datetime.now(UTC)
     since = until - window
     gateway_id, _, channel_id = channel_key.partition("~")
-    rows = tx.one(
-        "SELECT farm.koi_unit_telemetry(%s,%s,%s,%s,%s,%s,%s) AS rows",
-        (unit_id, reading["metric_code"], int(since.timestamp() * 1000), int(until.timestamp() * 1000),
-         gateway_id, channel_id, buckets),
-    )["rows"]
+    rows = _series_rows(
+        tx, (unit_id, reading["metric_code"], int(since.timestamp() * 1000), int(until.timestamp() * 1000),
+             gateway_id, channel_id, buckets)
+    )
     points = []
     for item in rows if isinstance(rows, list) else []:
         if item.get("metric_code") != reading["metric_code"]:

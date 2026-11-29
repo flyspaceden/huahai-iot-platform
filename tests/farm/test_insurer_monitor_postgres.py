@@ -161,3 +161,34 @@ def test_category_gate_and_non_pond(ins, probes):  # noqa: F811
     grant(ins, [str(plot)], ["PROFILE", "READINGS", "DEVICES", "WEATHER"])
     assert _readings(ins.client, plot) == {"available": False, "items": []}
     assert data(ins.client.get(f"{PREFIX}/insurer/units/{plot}/devices")) == {"available": False, "items": []}
+
+
+def test_series_with_changed_probe_is_empty_not_500(ins):  # noqa: F811
+    # 同一“盒子+通道”在 7 天窗口内换过测点（两个配置版本测点不同）：曲线函数报 SCREEN_SOURCE_IDENTITY_REQUIRED
+    now = datetime.now(UTC).replace(microsecond=0)
+    key = "x" + uuid4().hex[:6]
+    with platform() as c:
+        points = [str(uuid4()), str(uuid4())]
+        for point in points:
+            c.execute(
+                "INSERT INTO iot.measurement_points(point_id,station_id,name,created_by) VALUES(%s,%s,%s,%s)",
+                (point, ins.station, "换探头测点" + point[:4], ins.admin),
+            )
+            c.execute(
+                "INSERT INTO farm.unit_point_bindings(organization_id,station_id,unit_id,point_id,valid_from)"
+                " VALUES(%s,%s,%s,%s,%s)",
+                (ins.org, ins.station, ins.pond_a, point, now - timedelta(days=5)),
+            )
+        gw, configs = gateway(
+            c, None, ins.station, ins.admin, key, "ins-" + key + "-do",
+            [(1, points[0], now - timedelta(days=4)), (2, points[1], now - timedelta(days=1))],
+        )
+        store(c, gw, ins.station, configs[1]["config"], 1, now - timedelta(days=2), 6.1)
+        store(c, gw, ins.station, configs[2]["config"], 2, now - timedelta(minutes=10), 6.2)
+    grant(ins, [ins.pond_a], ["PROFILE", "READINGS", "DEVICES", "WEATHER"])
+    channel = _readings(ins.client, ins.pond_a)["items"][0]["channel_key"]
+    url = f"{PREFIX}/insurer/units/{ins.pond_a}/readings/series"
+    body = data(ins.client.get(url, params={"channel_key": channel, "range": "7d"}))
+    assert body == {"range": "7d", "points": []}
+    # 保存点回滚后同一事务仍可用：24 小时内只有新测点，曲线照常有点
+    assert data(ins.client.get(url, params={"channel_key": channel, "range": "24h"}))["points"]
