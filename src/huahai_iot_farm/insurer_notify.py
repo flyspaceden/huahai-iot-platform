@@ -6,7 +6,8 @@
 
 发送：每条在公司级事务（通知进程的任务身份）里 reserve（再判一次资格、占用小程序额度、置发送中）→
 事务外调通道的 send_to → 公司级事务里 finish（SENT / FAILED；
-失败 60 秒后由 insurer_alert_due 再取，最多 3 次）。
+可重试的失败 60 秒后由 insurer_alert_due 再取，最多 3 次；不可重试的记 FAILED_FINAL，不再取。
+服务号 WECHAT_43004（已取消关注）由 077 的 finish 顺带把这个人的服务号绑定改成未关注）。
 通道没配置：给 reserve 传 NULL，记 SKIPPED / NOT_CONFIGURED（不扣额度、不再重试）。
 """
 
@@ -16,6 +17,8 @@ import logging
 from datetime import datetime
 from urllib.parse import urlencode
 
+from psycopg import errors as pg_errors
+
 from . import alert_settings
 from .alert_channels import LOCAL_ZONE, NOTIFICATION_PAGE, ChannelError
 
@@ -24,6 +27,9 @@ log = logging.getLogger(__name__)
 PURPOSE_BY_LOG = {"OPENED": "OPEN", "ESCALATED": "ESCALATE", "RECOVERED": "RECOVER"}
 SEND_UNKNOWN = "SEND_RESULT_UNKNOWN"
 ENQUEUE_SQL = "SELECT farm.insurer_alert_enqueue(%s,%s) AS n"
+PLACE_LIMIT = 20
+# 并发冲突要让整个事务按现有机制重试，不能在保存点里吞掉（吞掉后保险接收人就漏排了）
+RETRY_ERRORS = (pg_errors.SerializationFailure, pg_errors.DeadlockDetected)
 
 
 def _local(value):
@@ -38,14 +44,41 @@ def plan_log(tx, alert, log_kind):
     purpose = PURPOSE_BY_LOG.get(log_kind)
     if alert.get("kind") != "WATER" or purpose is None:
         return 0
-    # 保存点：保险这边出错（函数缺失、序列化冲突…）只回滚这一步，不拖垮养殖公司的规划
+    # 保存点：保险这边出错（函数缺失…）只回滚这一步，不拖垮养殖公司的规划；
+    # 序列化冲突、死锁照样抛出，由整个事务重试
     try:
         with tx.connection.transaction():
             row = tx.one(ENQUEUE_SQL, (alert["alert_id"], purpose))
+    except RETRY_ERRORS:
+        raise
     except Exception as error:
         log.warning("insurer alert enqueue %s failed (%s)", alert["alert_id"], type(error).__name__)
         return 0
     return int((row or {}).get("n") or 0)
+
+
+def _place(parts, limit=PLACE_LIMIT):
+    """公司·基地·塘名，最多 limit 字：先截公司名、再截基地名（末尾加“…”，至少留 1 个字，还超就整段去掉），
+    塘名始终完整；只有塘名自己超过 limit 字才截塘名。"""
+    parts = [p for p in parts if p]
+    if not parts:
+        return "未命名塘"
+    text = "·".join(parts)
+    if len(text) <= limit:
+        return text
+    *heads, pond = parts
+    if len(pond) > limit:
+        return pond[: limit - 1] + "…"
+    for i, head in enumerate(heads):
+        over = len("·".join([*heads, pond])) - limit
+        if over <= 0:
+            break
+        keep = max(len(head) - over - 1, 1)
+        if keep < len(head):
+            heads[i] = head[:keep] + "…"
+    while heads and len("·".join([*heads, pond])) > limit:
+        heads.pop(0)
+    return "·".join([*heads, pond])
 
 
 def build_message(row):
@@ -59,14 +92,7 @@ def build_message(row):
         "ESCALATE": f"{name}升级为严重",
         "RECOVER": f"{name}已恢复正常",
     }[purpose]
-    place = (
-        "·".join(
-            p
-            for p in (alert.get("organization_name"), alert.get("station_name"), alert.get("unit_name"))
-            if p
-        )
-        or "未命名塘"
-    )
+    place = _place((alert.get("organization_name"), alert.get("station_name"), alert.get("unit_name")))
     raw = alert.get("last_value")
     # jsonb 里的数值读出来是 float：转成字符串再交给 Decimal，避免 3.2 变成一长串二进制尾数
     number = alert_settings._num(str(raw)) if raw is not None else None
@@ -138,7 +164,9 @@ def _deliver_one(service, actor, org, delivery_id, channels):
     try:
         message_id = _send(channel, row, delivery_id)
     except ChannelError as error:
-        _finish(service, actor, org, delivery_id, "FAILED", error.code)
+        # 不可重试（含 WECHAT_43004 已取消关注、结果不明）记 FAILED_FINAL，以后不再取到
+        status = "FAILED" if error.retryable else "FAILED_FINAL"
+        _finish(service, actor, org, delivery_id, status, error.code)
         return "failed"
     except Exception as error:
         log.warning("insurer alert %s: channel raised unexpectedly (%s)", delivery_id, type(error).__name__)
