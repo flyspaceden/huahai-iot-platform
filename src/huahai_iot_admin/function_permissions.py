@@ -924,6 +924,9 @@ class MemoryFunctionPermissionStore:
             return result
 
 
+_NOT_GIVEN = object()
+
+
 class PostgresFunctionPermissionStore:
     def __init__(self, repository):
         self.repository = repository
@@ -1093,15 +1096,19 @@ class FunctionPermissionService:
         lookup = getattr(self.store, "insurer_screen_identity", None)
         return None if lookup is None else lookup(user.user_id)
 
-    def effective(self, user, organization_id=None, *, surface="BACKEND"):
+    def effective(self, user, organization_id=None, *, surface="BACKEND", insurer_identity=_NOT_GIVEN):
+        """insurer_identity：调用方（后台请求入口）本请求已查过的 admin_rpc.insurer_screen_identity 结果，
+        给了就直接用、不再查库；没给才自己查。"""
         user = effective_user(user, self.clock())
-        screen = self.insurer_screen_identity(user)
+        screen = self.insurer_screen_identity(user) if insurer_identity is _NOT_GIVEN else insurer_identity
         if screen is not None:
-            # 保险电脑账号只看保险大屏：不算角色基线、不退回“无公司范围账号”的后台只读权限
+            # 保险电脑账号只看保险大屏：不算角色基线、不退回“无公司范围账号”的后台只读权限。
+            # insurer_account：人的账号（扫码登录）PERSON，保险公司大屏幕账号 DISPLAY（迁移 077）
             return {
                 "surface_mode": "INSURER_SCREEN",
                 "effective_permissions": [],
                 "insurer": screen.get("insurer") if user.status is UserStatus.ACTIVE else None,
+                "insurer_account": "DISPLAY" if screen.get("kind") == "DISPLAY" else "PERSON",
             }
         if user.status is not UserStatus.ACTIVE:
             return {"version": 0, "grants": [], "effective_permissions": [], "surface_mode": "SCREEN_ONLY"}

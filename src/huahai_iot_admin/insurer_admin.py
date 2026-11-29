@@ -20,6 +20,7 @@
 写接口要求 CSRF + Idempotency-Key；同一人、同一操作、同一 Key → 同一个操作编号，数据库据此重放。
 手机号：接口收 11 位，规范化成 +86… 再进库；返回时去掉 +86。
 授权日期：YYYY-MM-DD 且开始不晚于结束，种类按固定目录校验并补上“基本档案”，都在进库之前判。
+大屏幕账号的密码在这里核规则、用 argon2id 哈希后作为单独参数进库；command_value（会原样写进审计）里没有密码。
 """
 
 from __future__ import annotations
@@ -39,12 +40,16 @@ from .iam_management import effective_user
 from .metadata_repository import MetadataRepositoryError
 from .models import SystemRole
 from .phone_auth import PhoneAuthError, normalize_phone
-from .security import user_agent_hash
+from .security import hash_admin_password, user_agent_hash
 
 PREFIX = "/api/iot/admin/v1"
 ACTION = "surface.backend.access"
 _COMMAND_NAMESPACE = UUID("8d3e5b71-2c4a-5f96-b1e7-4a0c9d2f6e15")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# 大屏幕账号的登录名与密码规则，同养殖公司大屏幕账号（huahai_iot_farm/screen_accounts.py）
+_LOGIN_NAME = re.compile(r"[a-z0-9_]{4,32}")
+_RESERVED_LOGIN_PREFIXES = ("sms_", "released_")
+_PASSWORD_MIN, _PASSWORD_MAX = 8, 1024
 _VALIDATION_MESSAGE = "填写的内容不完整或格式不对"
 _ERRORS: dict[str, tuple[int, str]] = {
     "ROLE_FORBIDDEN": (403, "只有平台超级管理员可以操作"),
@@ -65,6 +70,11 @@ _ERRORS: dict[str, tuple[int, str]] = {
     "SERIALIZATION_CONFLICT": (409, "同时有其他修改，请稍后重试。"),
     "AUTH_SESSION_INVALID": (401, "登录已失效，请重新登录。"),
     "AUTH_SESSION_REVOKED": (401, "登录已失效，请重新登录。"),
+    "LOGIN_NAME_TAKEN": (409, "这个登录账号已经被占用"),
+    "LOGIN_NAME_INVALID": (422, "登录账号只能用 4–32 位小写字母、数字或下划线"),
+    "PASSWORD_TOO_SHORT": (422, "密码至少 8 位"),
+    "PASSWORD_POLICY": (422, "密码不能包含空格"),
+    "INSURER_SUSPENDED": (409, "这家保险公司已停用，先恢复保险公司"),
 }
 
 
@@ -115,6 +125,24 @@ class GrantUpdateRequest(GrantRequest):
 
 class GrantRevokeRequest(_Body):
     expected_version: int = Field(strict=True, ge=1, le=2**63 - 1)
+
+
+class DisplayAccountCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # 密码原样，不去首尾空格；名称在接口里去空格
+    name: str = Field(min_length=1, max_length=64)
+    login_name: str = Field(min_length=1, max_length=64)
+    password: str = Field(max_length=_PASSWORD_MAX)
+
+
+class DisplayAccountUpdateRequest(_Body):
+    name: str | None = Field(default=None, min_length=1, max_length=32)
+    status: Literal["ACTIVE", "SUSPENDED"] | None = None
+    expected_version: int = Field(strict=True, ge=1, le=2**63 - 1)
+
+
+class DisplayAccountPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(max_length=_PASSWORD_MAX)
 
 
 class PostgresInsurerStore:
@@ -192,6 +220,28 @@ class PostgresInsurerStore:
 
     def insurer_grant_options(self, organization_id):
         return self._call("SELECT admin_rpc.insurer_grant_options(%s::uuid)", (organization_id,))
+
+    # 大屏幕账号（迁移 077）：密码只以哈希作为单独参数传入，不进 command_value。
+    def insurer_display_list(self, insurer_id):
+        return self._call("SELECT admin_rpc.insurer_display_list(%s::uuid)", (insurer_id,))
+
+    def insurer_display_create(self, insurer_id, name, login_name, password_hash, command_value):
+        return self._call(
+            "SELECT admin_rpc.insurer_display_create(%s::uuid,%s,%s,%s,%s::jsonb)",
+            (insurer_id, name, login_name, password_hash, self._json(command_value)), write=True,
+        )
+
+    def insurer_display_update(self, account_id, patch, expected_version, command_value):
+        return self._call(
+            "SELECT admin_rpc.insurer_display_update(%s::uuid,%s::jsonb,%s::bigint,%s::jsonb)",
+            (account_id, self._json(patch), expected_version, self._json(command_value)), write=True,
+        )
+
+    def insurer_display_set_password(self, account_id, password_hash, command_value):
+        return self._call(
+            "SELECT admin_rpc.insurer_display_set_password(%s::uuid,%s,%s::jsonb)",
+            (account_id, password_hash, self._json(command_value)), write=True,
+        )
 
 
 def _display_phone(member: Any) -> Any:
@@ -302,6 +352,17 @@ def install_insurer_routes(
         items = rpc(list_method, str(insurer_id)).get("items") or []
         if not any(isinstance(item, dict) and str(item.get(id_field)) == str(object_id) for item in items):
             raise api_error(404, "RESOURCE_NOT_FOUND", _ERRORS["RESOURCE_NOT_FOUND"][1])
+
+    def failure(reason_code: str):
+        status, message = _ERRORS[reason_code]
+        return api_error(status, reason_code, message)
+
+    def display_password_hash(password: str) -> str:
+        if len(password) < _PASSWORD_MIN:
+            raise failure("PASSWORD_TOO_SHORT")
+        if any(character.isspace() for character in password):
+            raise failure("PASSWORD_POLICY")
+        return hash_admin_password(password)
 
     def patch_of(payload: BaseModel) -> dict[str, Any]:
         fields = payload.model_fields_set - {"expected_version"}
@@ -425,3 +486,47 @@ def install_insurer_routes(
     def insurer_unit_matrix(request: Request, insurer_id: UUID, principal=authenticated_dependency):
         require_platform(request, principal, "insurer.matrix.read")
         return success(request, rpc("insurer_unit_matrix", str(insurer_id)))
+
+    @app.get(f"{PREFIX}/insurers/{{insurer_id}}/display-accounts")
+    def insurer_display_list(request: Request, insurer_id: UUID, principal=authenticated_dependency):
+        require_platform(request, principal, "insurer.display.read")
+        return success(request, rpc("insurer_display_list", str(insurer_id)))
+
+    @app.post(f"{PREFIX}/insurers/{{insurer_id}}/display-accounts")
+    def insurer_display_create(
+        request: Request, insurer_id: UUID, payload: DisplayAccountCreateRequest, principal=write_dependency
+    ):
+        require_platform(request, principal, "insurer.display.create")
+        command = command_value(request, principal, "insurer.display.create", str(insurer_id))
+        name = payload.name.strip()
+        if not name or len(name) > 32:
+            raise invalid("名称不能为空，最多 32 个字")
+        login_name = payload.login_name
+        if not _LOGIN_NAME.fullmatch(login_name) or login_name.startswith(_RESERVED_LOGIN_PREFIXES):
+            raise failure("LOGIN_NAME_INVALID")
+        password_hash = display_password_hash(payload.password)
+        value = rpc("insurer_display_create", str(insurer_id), name, login_name, password_hash, command)
+        return success(request, value, status_code=201)
+
+    @app.patch(f"{PREFIX}/insurers/{{insurer_id}}/display-accounts/{{account_id}}")
+    def insurer_display_update(
+        request: Request, insurer_id: UUID, account_id: UUID, payload: DisplayAccountUpdateRequest,
+        principal=write_dependency,
+    ):
+        require_platform(request, principal, "insurer.display.update")
+        command = command_value(request, principal, "insurer.display.update", str(account_id))
+        patch = patch_of(payload)
+        require_owned("insurer_display_list", "display_account_id", insurer_id, account_id)
+        value = rpc("insurer_display_update", str(account_id), patch, payload.expected_version, command)
+        return success(request, value)
+
+    @app.post(f"{PREFIX}/insurers/{{insurer_id}}/display-accounts/{{account_id}}/password")
+    def insurer_display_set_password(
+        request: Request, insurer_id: UUID, account_id: UUID, payload: DisplayAccountPasswordRequest,
+        principal=write_dependency,
+    ):
+        require_platform(request, principal, "insurer.display.password")
+        command = command_value(request, principal, "insurer.display.password", str(account_id))
+        password_hash = display_password_hash(payload.password)
+        require_owned("insurer_display_list", "display_account_id", insurer_id, account_id)
+        return success(request, rpc("insurer_display_set_password", str(account_id), password_hash, command))
