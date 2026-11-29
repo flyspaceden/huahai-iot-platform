@@ -1,5 +1,5 @@
 // 保险大屏：基地清单、轮廓投影、承保概况、只出现开放了的种类、预览带 as_insurer、登录落地、已不是保险人员。
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { loginDestination } from '../App'
 import type { AuthenticatedUser } from '../types'
 import InsurerScreen from './InsurerScreen'
@@ -7,8 +7,8 @@ import { setInsurerScreenTransport, type Home, type InsurerScreenTransport } fro
 import { bases, overview, project } from './model'
 
 type HomeUnit = Home['groups'][number]['units'][number]
-const unit = (id: string, categories: string[], status: HomeUnit['status'] = null): HomeUnit => ({
-  unit_id: id, name: `${id} 号塘`, code: id, unit_type: 'POND', categories, valid_until: '2027-11-16', status, readings: null,
+const unit = (id: string, categories: string[], status: HomeUnit['status'] = null, offline: boolean | null = categories.includes('DEVICES') ? false : null): HomeUnit => ({
+  unit_id: id, name: `${id} 号塘`, code: id, unit_type: 'POND', categories, valid_until: '2027-11-16', status, offline, readings: null,
 })
 const home = (units: HomeUnit[]): Home => ({
   insurer: { insurer_id: 'i1', name: '保险公司甲' },
@@ -24,7 +24,7 @@ const insurerUser = (insurer: { insurer_id: string; name: string } | null): Auth
 })
 const admin: AuthenticatedUser = { displayName: '平台', roles: ['PLATFORM_SUPER_ADMIN'] }
 
-/** 按路径（去掉查询串）回答；记下每一次收到的完整路径。 */
+/** 按路径（去掉查询串）回答；记下每一次收到的完整路径。answers 里删掉的路径之后回 404。 */
 function serve(answers: Record<string, unknown>) {
   const paths: string[] = []
   const transport: InsurerScreenTransport = {
@@ -77,8 +77,11 @@ it('project 把轮廓缩放进画布，没有轮廓的排成方块', () => {
 })
 
 it('overview 的在线数只算开了设备状态的塘口', () => {
-  const [base] = bases(home([unit('u1', ['PROFILE', 'DEVICES']), unit('u2', ['PROFILE', 'DEVICES'], 'OFFLINE'), unit('u3', ['PROFILE'])]))
+  const [base] = bases(home([unit('u1', ['PROFILE', 'DEVICES']), unit('u2', ['PROFILE', 'DEVICES'], 'OFFLINE', true), unit('u3', ['PROFILE'])]))
   expect(overview(base)).toEqual({ units: 3, online: 1, alerting: null })
+  // 又预警又离线：status 是 ALERTING，offline 仍为真 → 不算在线
+  const [both] = bases(home([unit('u1', ['PROFILE', 'DEVICES', 'ALERTS'], 'ALERTING', true), unit('u2', ['PROFILE', 'DEVICES'])]))
+  expect(overview(both)).toEqual({ units: 2, online: 1, alerting: 1 })
   const [plain] = bases(home([unit('u1', ['PROFILE'])]))
   expect(overview(plain).online).toBeNull()
 })
@@ -119,4 +122,33 @@ it('已不是保险人员时显示提示和退出', () => {
   expect(screen.getByText('已不能查看，请联系平台')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '退出' })).toBeInTheDocument()
   expect(paths).toEqual([])
+})
+
+/** 页面重新可见时会马上刷新一次（等同 60 秒到了）。 */
+const refresh = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+
+it('首页变成 404（授权整体失效）后不再显示任何塘，改显示提示和退出', async () => {
+  const answers: Record<string, unknown> = pondAnswers(home([unit('u1', ['PROFILE', 'READINGS'])]))
+  serve(answers)
+  window.history.replaceState(null, '', '/screens/insurer')
+  render(<InsurerScreen user={insurerUser({ insurer_id: 'i1', name: '保险公司甲' })} onLogout={async () => {}} />)
+  await screen.findByText('6.2')
+  delete answers['/insurer/home']
+  await refresh()
+  expect(await screen.findByText('已不能查看，请联系平台')).toBeInTheDocument()
+  expect(screen.queryByText('6.2')).toBeNull()
+  expect(screen.queryByText('u1 号塘')).toBeNull()
+  expect(screen.getByRole('button', { name: '退出' })).toBeInTheDocument()
+})
+
+it('右栏某块变成 404 后清空这一块，不保留旧数据', async () => {
+  const answers: Record<string, unknown> = pondAnswers(home([unit('u1', ['PROFILE', 'READINGS'])]))
+  serve(answers)
+  window.history.replaceState(null, '', '/screens/insurer')
+  render(<InsurerScreen user={insurerUser({ insurer_id: 'i1', name: '保险公司甲' })} onLogout={async () => {}} />)
+  await screen.findByText('6.2')
+  delete answers['/insurer/units/u1/readings']
+  await refresh()
+  await waitFor(() => expect(screen.queryByText('6.2')).toBeNull())
+  expect(screen.getByRole('heading', { name: '读数' })).toBeInTheDocument()
 })

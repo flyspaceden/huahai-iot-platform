@@ -49,7 +49,7 @@ function ScreenWorkspaceContent({ user, onLogout }: { user: AuthenticatedUser; o
   // 保险大屏：保险电脑账号访问任何别的路径都改到 /screens/insurer；别人只有带 as_insurer（平台预览）才能打开，否则回到 /screens
   const insurerAccount = access?.surface_mode === 'INSURER_SCREEN'
   const insurerPath = /^\/screens\/insurer\/?$/.test(path)
-  const preview = insurerPath && !insurerAccount && new URLSearchParams(window.location.search).has('as_insurer')
+  const preview = insurerPath && !insurerAccount && Boolean(new URLSearchParams(window.location.search).get('as_insurer'))
   useEffect(() => {
     if (insurerAccount && (path !== '/screens/insurer' || window.location.search || window.location.hash)) { window.history.replaceState(null, '', '/screens/insurer'); setPath('/screens/insurer') }
     else if (insurerPath && !insurerAccount && !preview) { window.history.replaceState(null, '', '/screens'); setPath('/screens') }

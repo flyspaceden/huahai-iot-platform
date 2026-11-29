@@ -17,7 +17,7 @@ export function bases(home: Home): Base[] {
 const has = (unit: HomeUnit, code: string) => unit.categories.includes(code)
 
 /**
- * 承保概况三个数。online：开了“设备状态”的塘口数减去离线的；这个基地没有一口塘开“设备状态”时为 null。
+ * 承保概况三个数。online：开了“设备状态”的塘口里 offline === false 的个数（又预警又离线的不算在线）；这个基地没有一口塘开“设备状态”时为 null。
  * alerting：开了“预警”且正在预警的塘数；没有一口塘开“预警”时为 null。
  */
 export function overview(base: Base): { units: number; online: number | null; alerting: number | null } {
@@ -25,7 +25,7 @@ export function overview(base: Base): { units: number; online: number | null; al
   const alerts = base.units.filter(unit => has(unit, 'ALERTS'))
   return {
     units: base.units.length,
-    online: devices.length ? devices.filter(unit => unit.status !== 'OFFLINE').length : null,
+    online: devices.length ? devices.filter(unit => unit.offline === false).length : null,
     alerting: alerts.length ? alerts.filter(unit => unit.status === 'ALERTING').length : null,
   }
 }

@@ -23,6 +23,8 @@ export interface Geometry { shape: unknown; coordinate_system: string }
 export interface HomeUnit {
   unit_id: string; name: string; code: string; unit_type: string; categories: string[]; valid_until: string
   status: UnitStatus
+  /** 开了“设备状态”的塘口按离线口径给真或假，其余 null；又预警又离线时 status=ALERTING、offline 仍为真。 */
+  offline: boolean | null
   readings: Array<{ metric_code: number; metric_name: string; value_text: string; unit: string }> | null
 }
 export interface Home {
@@ -94,6 +96,11 @@ export function setInsurerScreenTransport(next: InsurerScreenTransport | null) {
 const current = () => transport ?? (adminApi.mode === 'demo' ? demoInsurerScreenTransport : farmInsurerTransport)
 
 const enc = encodeURIComponent
+/** 拿不到（不是保险人员、授权收回、保险公司停用等一律 404）：这时不能再显示旧内容。网络错误、5xx 不算。 */
+export function isGone(reason: unknown): boolean {
+  const value = reason && typeof reason === 'object' ? reason as { status?: unknown; reasonCode?: unknown } : null
+  return value?.status === 404 || value?.reasonCode === 'RESOURCE_NOT_FOUND'
+}
 const DOWNLOAD = /^\/api\/iot\/farm\/v1(\/insurer\/media\/[A-Za-z0-9_-]{1,128}\/download)$/
 
 /** 每个接口一个函数；asInsurer 有值时每个请求都带 as_insurer（平台预览）。 */
@@ -143,11 +150,11 @@ const iso = (ms: number) => new Date(ms).toISOString()
 const ring = (lon: number, lat: number, w: number, h: number) => [[lon, lat], [lon + w, lat], [lon + w, lat + h], [lon, lat + h], [lon, lat]]
 const ALL: Category[] = ['PROFILE', 'READINGS', 'DEVICES', 'ALERTS', 'AI', 'DOCUMENTS', 'WEATHER']
 const DEMO_UNITS = [
-  { unit_id: 'demo-u1', name: '3 号塘', code: 'P3', unit_type: 'POND', station: 0, categories: ALL, status: 'ALERTING' as UnitStatus, shape: ring(113.3000, 22.1000, 0.0012, 0.0008), dissolved: '3.1' },
-  { unit_id: 'demo-u2', name: '4 号塘', code: 'P4', unit_type: 'POND', station: 0, categories: ALL, status: null, shape: ring(113.3015, 22.1000, 0.0010, 0.0008), dissolved: '6.4' },
-  { unit_id: 'demo-u3', name: '5 号塘', code: 'P5', unit_type: 'POND', station: 0, categories: ['PROFILE', 'READINGS', 'DEVICES'] as Category[], status: 'OFFLINE' as UnitStatus, shape: ring(113.3000, 22.1011, 0.0025, 0.0007), dissolved: '5.8' },
-  { unit_id: 'demo-u4', name: '东边地块', code: 'F1', unit_type: 'FIELD', station: 0, categories: ['PROFILE'] as Category[], status: null, shape: null, dissolved: '' },
-  { unit_id: 'demo-u5', name: '1 号塘', code: 'P1', unit_type: 'POND', station: 1, categories: ['PROFILE', 'READINGS'] as Category[], status: null, shape: null, dissolved: '7.0' },
+  { unit_id: 'demo-u1', name: '3 号塘', code: 'P3', unit_type: 'POND', station: 0, categories: ALL, status: 'ALERTING' as UnitStatus, offline: true, shape: ring(113.3000, 22.1000, 0.0012, 0.0008), dissolved: '3.1' },
+  { unit_id: 'demo-u2', name: '4 号塘', code: 'P4', unit_type: 'POND', station: 0, categories: ALL, status: null, offline: false, shape: ring(113.3015, 22.1000, 0.0010, 0.0008), dissolved: '6.4' },
+  { unit_id: 'demo-u3', name: '5 号塘', code: 'P5', unit_type: 'POND', station: 0, categories: ['PROFILE', 'READINGS', 'DEVICES'] as Category[], status: 'OFFLINE' as UnitStatus, offline: true, shape: ring(113.3000, 22.1011, 0.0025, 0.0007), dissolved: '5.8' },
+  { unit_id: 'demo-u4', name: '东边地块', code: 'F1', unit_type: 'FIELD', station: 0, categories: ['PROFILE'] as Category[], status: null, offline: null, shape: null, dissolved: '' },
+  { unit_id: 'demo-u5', name: '1 号塘', code: 'P1', unit_type: 'POND', station: 1, categories: ['PROFILE', 'READINGS'] as Category[], status: null, offline: null, shape: null, dissolved: '7.0' },
 ]
 const DEMO_STATIONS = [
   { organization: { id: 'demo-o1', name: '华海公司' }, station: { station_id: 'demo-s1', name: '永兴基地' } },
@@ -169,7 +176,7 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
       insurer: { insurer_id: params.get('as_insurer') ?? 'demo-i1', name: '保险公司甲' },
       stats: { units: DEMO_UNITS.length, alerting: 1, offline: 1 },
       groups: DEMO_STATIONS.map((station, index) => ({ ...station, units: DEMO_UNITS.filter(u => u.station === index).map(u => ({
-        unit_id: u.unit_id, name: u.name, code: u.code, unit_type: u.unit_type, categories: u.categories, valid_until: '2027-11-16', status: u.status,
+        unit_id: u.unit_id, name: u.name, code: u.code, unit_type: u.unit_type, categories: u.categories, valid_until: '2027-11-16', status: u.status, offline: u.offline,
         readings: u.unit_type === 'POND' && u.categories.includes('READINGS') ? [{ metric_code: 41206, metric_name: '溶解氧', value_text: u.dissolved, unit: 'mg/L' }] : null,
       })) })),
     } satisfies Home)

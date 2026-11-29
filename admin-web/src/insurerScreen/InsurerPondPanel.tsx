@@ -1,7 +1,7 @@
 // 右栏：选中塘的档案、读数和趋势、设备状态、这口塘的预警、AI 分析、报告和检测资料。
 // 每一块只在这口塘开放了对应种类时出现，没开放的种类不发请求。只读，没有任何填写、处理入口。
 import { useEffect, useState } from 'react'
-import type { Alert, AlertDetail, HomeUnit, InsurerScreenApi, SeriesPoint, SeriesRange } from './insurerScreen.api'
+import { isGone, type Alert, type AlertDetail, type HomeUnit, type InsurerScreenApi, type SeriesPoint, type SeriesRange } from './insurerScreen.api'
 import { panelSections } from './model'
 import { statusText } from './InsurerScope'
 
@@ -18,13 +18,13 @@ const LEVEL_TEXT: Record<string, string> = { LOW: '低', MEDIUM: '中', HIGH: '�
 const GRADE_TEXT: Record<string, string> = { ROUGH: '粗估', FIRM: '较准' }
 const RETRY = '暂时读取不到，稍后自动重试。'
 
-/** 读一次；tick 变了重读，读失败时保留上一次的内容。enabled 为 false 时不发请求。 */
+/** 读一次；tick 变了重读。网络错误、5xx 时保留上一次的内容；404（拿不到）时清空这一块。enabled 为 false 时不发请求。 */
 function useRead<T>(enabled: boolean, load: () => Promise<T>, deps: unknown[]) {
   const [state, setState] = useState<{ data: T | null; error: boolean }>({ data: null, error: false })
   useEffect(() => {
     if (!enabled) return
     let alive = true
-    load().then(data => { if (alive) setState({ data, error: false }) }).catch(() => { if (alive) setState(prior => ({ data: prior.data, error: true })) })
+    load().then(data => { if (alive) setState({ data, error: false }) }).catch(reason => { if (alive) setState(prior => ({ data: isGone(reason) ? null : prior.data, error: true })) })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, ...deps])

@@ -5,12 +5,13 @@ import { useEffect, useMemo, useState } from 'react'
 import type { AuthenticatedUser } from '../types'
 import InsurerPondPanel, { typeText, when } from './InsurerPondPanel'
 import InsurerScope, { statusText } from './InsurerScope'
-import { insurerScreenApi, type Alert, type GeometryItem, type Home } from './insurerScreen.api'
+import { insurerScreenApi, isGone, type Alert, type GeometryItem, type Home } from './insurerScreen.api'
 import { bases, overview } from './model'
 import './insurerScreen.css'
 
 const REFRESH_MS = 60_000
 const EMPTY = '暂时没有可以查看的塘。授权生效后会出现在这里。'
+const GONE = '已不能查看，请联系平台'
 
 /** 每 60 秒加一；页面不可见时不加，重新可见时马上加一次。 */
 function useTick() {
@@ -33,9 +34,9 @@ export default function InsurerScreen({ user, onLogout }: { user: AuthenticatedU
   const access = user.functionAccess
   const insurerAccount = access?.surface_mode === 'INSURER_SCREEN'
   if (insurerAccount && !access?.insurer) return <Shell>
-    <div className="isc-gone" role="alert"><p>已不能查看，请联系平台</p><button type="button" className="isc-btn" onClick={() => { void onLogout() }}>退出</button></div>
+    <div className="isc-gone" role="alert"><p>{GONE}</p><button type="button" className="isc-btn" onClick={() => { void onLogout() }}>退出</button></div>
   </Shell>
-  const asInsurer = insurerAccount ? null : new URLSearchParams(window.location.search).get('as_insurer')
+  const asInsurer = insurerAccount ? null : new URLSearchParams(window.location.search).get('as_insurer') || null
   return <InsurerScreenContent asInsurer={asInsurer} fallbackName={access?.insurer?.name ?? ''} onLogout={onLogout} />
 }
 
@@ -45,11 +46,13 @@ function InsurerScreenContent({ asInsurer, fallbackName, onLogout }: { asInsurer
   const [retry, setRetry] = useState(0)
   const [home, setHome] = useState<Home | null>(null)
   const [homeError, setHomeError] = useState(false)
+  // 首页 404 = 整体已不能查看：清空所有内容，不再显示停用前的数据
+  const [gone, setGone] = useState(false)
   const [readAt, setReadAt] = useState('')
   useEffect(() => {
     let alive = true
-    api.home().then(next => { if (!alive) return; setHome(next); setHomeError(false); setReadAt(new Date().toISOString()) })
-      .catch(() => { if (alive) setHomeError(true) })
+    api.home().then(next => { if (!alive) return; setHome(next); setHomeError(false); setGone(false); setReadAt(new Date().toISOString()) })
+      .catch(reason => { if (!alive) return; setHomeError(true); if (isGone(reason)) { setGone(true); setHome(null); setAlerts(null); setReadAt('') } })
     return () => { alive = false }
   }, [api, tick, retry])
 
@@ -78,7 +81,7 @@ function InsurerScreenContent({ asInsurer, fallbackName, onLogout }: { asInsurer
   useEffect(() => {
     if (!wantsAlerts) return
     let alive = true
-    api.openAlerts().then(result => { if (alive) { setAlerts(result); setAlertsError(false) } }).catch(() => { if (alive) setAlertsError(true) })
+    api.openAlerts().then(result => { if (alive) { setAlerts(result); setAlertsError(false) } }).catch(reason => { if (!alive) return; setAlertsError(true); if (isGone(reason)) setAlerts(null) })
     return () => { alive = false }
   }, [api, wantsAlerts, tick])
   const baseAlerts = alerts ? alerts.items.filter(alert => alertUnits.has(alert.unit_id)) : null
@@ -93,6 +96,10 @@ function InsurerScreenContent({ asInsurer, fallbackName, onLogout }: { asInsurer
       : <button type="button" className="isc-btn" onClick={() => { void onLogout() }}>退出</button>}
   </header>
 
+  // 已不能查看：和“不是保险在用人员”同一个样子，只留提示和一个按钮
+  if (gone) return <Shell><div className="isc-gone" role="alert"><p>{GONE}</p>{asInsurer
+    ? <button type="button" className="isc-btn" onClick={() => window.close()}>关闭预览</button>
+    : <button type="button" className="isc-btn" onClick={() => { void onLogout() }}>退出</button>}</div></Shell>
   if (!home) return <Shell>{top}<div className="isc-empty" role={homeError ? 'alert' : 'status'}>{homeError
     ? <>{asInsurer ? '这家保险公司暂时无法预览，' : '暂时读取不到，'}60 秒后自动重试。<button type="button" className="isc-btn" onClick={() => setRetry(value => value + 1)}>重新读取</button></>
     : '正在读取…'}</div></Shell>
