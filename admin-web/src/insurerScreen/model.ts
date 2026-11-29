@@ -1,5 +1,5 @@
 // 保险大屏的纯计算：基地清单、承保概况、塘轮廓投影、右栏要显示哪几块。
-import type { Geometry, Home, HomeUnit } from './insurerScreen.api'
+import type { Alert, Geometry, Home, HomeUnit } from './insurerScreen.api'
 
 export interface Base { key: string; label: string; stationId: string; stationName: string; units: HomeUnit[] }
 
@@ -28,6 +28,20 @@ export function overview(base: Base): { units: number; online: number | null; al
     online: devices.length ? devices.filter(unit => unit.offline === false).length : null,
     alerting: alerts.length ? alerts.filter(unit => unit.status === 'ALERTING').length : null,
   }
+}
+
+/**
+ * 预警状态的中文（与小程序 miniprogram/insurer/alert-state.js 同一规则）：只看 condition 和 handling，
+ * 不用后端的 display_state（那是 OPEN / CLAIMED / HANDLED 等代码，也会透露处理过程）。
+ */
+export function alertStateText(alert: Pick<Alert, 'condition' | 'handling'>): string {
+  if (alert.condition === 'ACTIVE') return alert.handling && alert.handling !== 'NONE' ? '养殖方处理中' : '进行中'
+  return alert.condition === 'RECOVERED' ? '已恢复' : '已结束'
+}
+
+/** 设备 / 探头状态的颜色：后端取值 NORMAL / DELAYED / OFFLINE / NO_DATA / NOT_INSTALLED（device_board.STATUS_LABELS）。 */
+export function deviceTone(status: string): string {
+  return status === 'NORMAL' ? 'st-ok' : status === 'DELAYED' ? 'st-warn' : 'st-off'
 }
 
 /** 右栏按这个顺序出块；只有塘口有读数、设备、预警、AI、报告；每块只在这口塘开放了对应种类时出现。 */

@@ -6,7 +6,7 @@ import type { AuthenticatedUser } from '../types'
 import InsurerPondPanel, { typeText, when } from './InsurerPondPanel'
 import InsurerScope, { statusText } from './InsurerScope'
 import { insurerScreenApi, isGone, type Alert, type GeometryItem, type Home } from './insurerScreen.api'
-import { bases, overview } from './model'
+import { alertStateText, bases, overview } from './model'
 import './insurerScreen.css'
 
 const REFRESH_MS = 60_000
@@ -141,7 +141,7 @@ function InsurerScreenContent({ asInsurer, fallbackName, onLogout }: { asInsurer
             : <ul className="isc-list">{baseAlerts.map(alert => <li key={alert.alert_id}>
               <button type="button" className="isc-alert" onClick={() => setUnitId(alert.unit_id)}>
                 <b>{alert.unit_name} · {alert.metric_name}</b>
-                <small>{alert.display_state} · {when(alert.opened_at)}</small>
+                <small>{alertStateText(alert)} · {when(alert.opened_at)}</small>
               </button>
             </li>)}</ul>}
           {alerts?.more && <small className="isc-muted">只显示最近的 50 条。</small>}

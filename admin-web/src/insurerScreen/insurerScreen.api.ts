@@ -36,7 +36,8 @@ export interface Profile {
   unit_id: string; name: string; code: string; unit_type: string; area_value: number | null; area_unit: string | null
   station: { station_id: string; name: string }; organization: { id: string; name: string }
   categories: string[]; valid_until: string
-  status: UnitStatus; species: string[]; geometry: Geometry | null
+  /** 单元本身的状态（farm.production_units.status），不是预警 / 离线。 */
+  status: 'ACTIVE' | 'INACTIVE'; species: string[]; geometry: Geometry | null
 }
 export interface Reading { channel_key: string; metric_code: number; metric_name: string; unit: string; value_text: string; observed_at: string; probe_name: string }
 export interface SeriesPoint { t: string; v: number }
@@ -187,7 +188,7 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
     }
     if (path === '/insurer/alerts') return answer({ more: false, items: [{
       alert_id: 'demo-a1', unit_id: 'demo-u1', unit_name: '3 号塘', station_name: '永兴基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
-      severity: 'HIGH', condition: 'ACTIVE', handling: 'ACKNOWLEDGED', display_state: '处理中', last_value: '3.1', peak_value: '2.8',
+      severity: 'WARNING', condition: 'ACTIVE', handling: 'CLAIMED', display_state: 'CLAIMED', last_value: '3.1', peak_value: '2.8',
       opened_at: iso(now - 2 * HOUR), recovered_at: null, duration_minutes: 120,
     }] })
     match = /^\/insurer\/units\/([^/]+)(\/.*)?$/.exec(path)
@@ -197,7 +198,7 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
     if (rest === '') return answer({
       unit_id: u.unit_id, name: u.name, code: u.code, unit_type: u.unit_type, area_value: pond ? 12 : 30, area_unit: '亩',
       station: DEMO_STATIONS[u.station].station, organization: DEMO_STATIONS[u.station].organization, categories: u.categories, valid_until: '2027-11-16',
-      status: u.status, species: pond ? ['南美白对虾'] : [], geometry: u.shape ? { shape: u.shape, coordinate_system: 'GCJ02' } : null,
+      status: 'ACTIVE', species: pond ? ['南美白对虾'] : [], geometry: u.shape ? { shape: u.shape, coordinate_system: 'GCJ02' } : null,
     } satisfies Profile)
     if (rest === '/readings') return answer({ available: pond, items: pond ? [
       { channel_key: 'demo-g1~do', metric_code: 41206, metric_name: '溶解氧', unit: 'mg/L', value_text: u.dissolved, observed_at: iso(now - 5 * 60_000), probe_name: '溶氧探头' },
@@ -206,13 +207,13 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
     ] : [] })
     if (rest === '/readings/series') { const range = params.get('range') === '7d' ? '7d' : '24h'; return answer({ range, points: demoSeries(range, params.get('channel_key')?.endsWith('temp') ? 24 : params.get('channel_key')?.endsWith('ph') ? 7.8 : Number(u.dissolved) || 6) }) }
     if (rest === '/devices') return answer({ available: pond, items: pond ? [{
-      name: '1 号采集盒', status: u.status === 'OFFLINE' ? 'OFFLINE' : 'ONLINE', status_label: u.status === 'OFFLINE' ? '离线' : '在线', last_data_at: iso(now - (u.status === 'OFFLINE' ? 9 * HOUR : 5 * 60_000)),
-      probes: [{ name: '溶氧探头', metric_name: '溶解氧', status: u.status === 'OFFLINE' ? 'OFFLINE' : 'ONLINE', status_label: u.status === 'OFFLINE' ? '离线' : '在线', last_data_at: iso(now - (u.status === 'OFFLINE' ? 9 * HOUR : 5 * 60_000)) }],
+      name: '1 号采集盒', status: u.status === 'OFFLINE' ? 'OFFLINE' : 'NORMAL', status_label: u.status === 'OFFLINE' ? '离线' : '正常', last_data_at: iso(now - (u.status === 'OFFLINE' ? 9 * HOUR : 5 * 60_000)),
+      probes: [{ name: '溶氧探头', metric_name: '溶解氧', status: u.status === 'OFFLINE' ? 'OFFLINE' : 'NORMAL', status_label: u.status === 'OFFLINE' ? '离线' : '正常', last_data_at: iso(now - (u.status === 'OFFLINE' ? 9 * HOUR : 5 * 60_000)) }],
     }] : [] })
     match = /^\/alerts\/([^/]+)$/.exec(rest)
     if (match) return answer({
       alert_id: 'demo-a1', unit_id: u.unit_id, unit_name: u.name, station_name: '永兴基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
-      severity: 'HIGH', condition: 'ACTIVE', handling: 'ACKNOWLEDGED', display_state: '处理中', last_value: '3.1', peak_value: '2.8',
+      severity: 'WARNING', condition: 'ACTIVE', handling: 'CLAIMED', display_state: 'CLAIMED', last_value: '3.1', peak_value: '2.8',
       opened_at: iso(now - 2 * HOUR), recovered_at: null, duration_minutes: 120, series: demoSeries('24h', 4),
     } satisfies AlertDetail)
     if (rest === '/ai') return answer({ available: pond, analysis: pond ? {

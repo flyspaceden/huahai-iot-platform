@@ -2,7 +2,7 @@
 // 每一块只在这口塘开放了对应种类时出现，没开放的种类不发请求。只读，没有任何填写、处理入口。
 import { useEffect, useState } from 'react'
 import { isGone, type Alert, type AlertDetail, type HomeUnit, type InsurerScreenApi, type SeriesPoint, type SeriesRange } from './insurerScreen.api'
-import { panelSections } from './model'
+import { alertStateText, deviceTone, panelSections } from './model'
 import { statusText } from './InsurerScope'
 
 /** 北京时间 MM-DD HH:mm。 */
@@ -81,9 +81,9 @@ function Devices({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string;
     {devices.error && <p className="isc-muted" role="status">{RETRY}</p>}
     {devices.data && !items.length && <p className="isc-muted">这口塘还没有收到过设备数据。</p>}
     <ul className="isc-list">{items.map((device, index) => <li key={index}>
-      <div className="isc-row"><span>{device.name}</span><span className={device.status === 'ONLINE' ? 'st-ok' : device.status === 'OFFLINE' ? 'st-off' : 'st-warn'}>{device.status_label}</span></div>
+      <div className="isc-row"><span>{device.name}</span><span className={deviceTone(device.status)}>{device.status_label}</span></div>
       <small className="isc-muted">最近数据 {when(device.last_data_at)}</small>
-      {device.probes.map((probe, i) => <div key={i} className="isc-row isc-row--sub"><span>{probe.name} · {probe.metric_name}</span><span className={probe.status === 'ONLINE' ? 'st-ok' : probe.status === 'OFFLINE' ? 'st-off' : 'st-warn'}>{probe.status_label}</span></div>)}
+      {device.probes.map((probe, i) => <div key={i} className="isc-row isc-row--sub"><span>{probe.name} · {probe.metric_name}</span><span className={deviceTone(probe.status)}>{probe.status_label}</span></div>)}
     </li>)}</ul>
   </section>
 }
@@ -97,7 +97,7 @@ function PondAlerts({ api, unitId, alerts }: { api: InsurerScreenApi; unitId: st
     {alerts === null ? <p className="isc-muted" role="status">正在读取…</p> : !alerts.length ? <p className="isc-muted">当前没有预警。</p>
       : <ul className="isc-list">{alerts.map(alert => <li key={alert.alert_id}>
         <button type="button" className="isc-alert" aria-expanded={open === alert.alert_id} onClick={() => setOpen(prior => prior === alert.alert_id ? '' : alert.alert_id)}>
-          <b>{alert.metric_name} · {alert.display_state}</b>
+          <b>{alert.metric_name} · {alertStateText(alert)}</b>
           <small>开始 {when(alert.opened_at)}{alert.last_value !== null ? ` · 最新 ${alert.last_value}${alert.unit ? ` ${alert.unit}` : ''}` : ''}</small>
         </button>
         {open === alert.alert_id && (shown
