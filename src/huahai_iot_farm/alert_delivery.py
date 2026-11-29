@@ -141,8 +141,8 @@ def _touch(tx, alert_id, **changes):
 
 def _plan_log(tx, entry, alert, now, channels):
     n = _plan_farm_log(tx, entry, alert, now, channels)
-    # 保险接收人另存在平台级表：在本事务的保存点里排队，出错只回滚保存点、记 warning，不影响养殖公司的规划；
-    # 返回值仍只计养殖公司的发送行
+    # 保险接收人另存在平台级表：在本事务的保存点里排队。序列化冲突、死锁照样抛出，整个事务（连同养殖公司的规划）
+    # 按现有机制重试；其他错误只回滚这个保存点、记 warning，不影响养殖公司的规划。返回值仍只计养殖公司的发送行
     insurer_notify.plan_log(tx, alert, entry["kind"])
     return n
 
