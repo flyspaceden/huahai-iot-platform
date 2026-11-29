@@ -8,7 +8,8 @@
 - 保险人员被停用 → 所有路由 401；任何响应里都没有 403。
 文件下载用的是授权还在时换到的真凭据（之后各情况都不该再能用）；预警编号是随机的（拿不到授权就到不了查编号这一步）。
 第 4 期的本人提醒设置（/insurer/me…）不看授权：保险人员在用时总能调到，其余规则同上。
-前提：本地专用测试库（已执行 070–076）。"""
+第 5 期保险公司的大屏幕账号：每个读接口和这家保险公司的人结果一致，本人设置一律 404，带 as_insurer 一律 404。
+前提：本地专用测试库（已执行 070–077）。"""
 
 import psycopg
 from fastapi.testclient import TestClient
@@ -199,5 +200,58 @@ def test_as_insurer_is_404_for_everyone_but_platform(ins, tmp_path):  # noqa: F8
             got = client.request(method, url, headers=headers, json=BODY.get((method, template)))
             if got.status_code != 404:
                 wrong.append((name, method, template, got.status_code))
+    revoke(ins, live)
+    assert wrong == []
+
+
+def test_display_account_reads_like_the_insurers_people(ins, tmp_path):  # noqa: F811
+    """大屏幕账号（电脑会话，带 insurer_display 标记）调每个 /insurer/ 路由：
+    读接口的状态码和内容与这家保险公司的人（小程序）一致；/insurer/me 能读（名字是账号名称、不收提醒）；
+    本人设置（PATCH /insurer/me、/insurer/me/…）404；每个路由带 as_insurer 404。
+    文件凭据各换各的（凭据记着是谁换的），下载各用自己的。"""
+    from test_insurer_display_postgres import DISPLAY_NAME
+    from test_insurer_display_postgres import _computers as _display_computers
+
+    pcs = _display_computers(ins, tmp_path)
+    screen = pcs["display"]
+    routes = insurer_routes(ins.app)
+    asset, _ = _photo(ins, ins.pond_a, "green")
+    live = grant(ins, [ins.pond_a], ALL)
+
+    def lease_of(client):
+        issued = data(client.post(f"{PREFIX}/insurer/units/{ins.pond_a}/media/{asset}/access"))
+        return {"asset": asset, "grant": issued["headers"]["X-Farm-Media-Grant"]}
+
+    leases = {"person": lease_of(ins.client), "screen": lease_of(screen)}
+    wrong = []
+    for method, template in routes:
+        mine = _call(screen, method, template, ins, leases["screen"])
+        if template == "/insurer/me" and method == "GET":
+            body = data(mine)
+            ok = body == {"insurer": {"insurer_id": ins.insurer["insurer_id"], "name": ins.insurer["name"]},
+                          "display_name": DISPLAY_NAME, "alert_push": False}
+        elif template == "/insurer/me" or template.startswith("/insurer/me/"):
+            ok = mine.status_code == 404
+        else:
+            theirs = _call(ins.client, method, template, ins, leases["person"])
+            ok = mine.status_code == theirs.status_code
+            if ok and mine.status_code == 200 and template.endswith("/download"):
+                ok = mine.content == theirs.content
+            elif ok and mine.status_code == 200 and not template.endswith("/access"):
+                ok = data(mine) == data(theirs)
+        if not ok:
+            wrong.append(("大屏幕账号", method, template, mine.status_code))
+
+    # 下载不读查询参数（as_insurer 记在凭据里，换凭据那一步带 as_insurer 已是 404），所以不列下载
+    me = f"as_insurer={ins.insurer['insurer_id']}"
+    for method, template in routes:
+        if template.endswith("/download"):
+            continue
+        url = PREFIX + template.format(unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=asset)
+        query = QUERY.get(template, "")
+        url += (query + "&" if query else "?") + me
+        got = screen.request(method, url, json=BODY.get((method, template)))
+        if got.status_code != 404:
+            wrong.append(("大屏幕账号带 as_insurer", method, template, got.status_code))
     revoke(ins, live)
     assert wrong == []
