@@ -366,3 +366,12 @@
   **第 3 期已定：一个都不复用。** 保险大屏是 admin-web 的独立一页 `/screens/insurer`（`admin-web/src/insurerScreen/`：`InsurerScreen`、`InsurerScope`、`InsurerPondPanel`），数据全部来自 `/api/iot/farm/v1/insurer/…`。`CommandScreen`、`useScreenPond`、`ScreenTrend`、`ScreenPondDocuments`、`PondAlertCenter` 都绑着“已发布的基地大屏”和基地级配置（接口、布局、发布版本），保险大屏没有这一层（第 3 期计划 Architecture 一节）；`WaterAnalysisPanel` 要求的字段（`reason`、`method_version`、`fraction_text`、`fraction_hours`）第 2 期的 AI 接口不返回，过不了 `validWaterAnalysis`，所以 AI 部分在 `InsurerPondPanel` 里按“风险等级、结论、建议、各项、局限”简单排，底部固定“AI 输出仅作参考”。只沿用现有大屏的深色配色 CSS 变量，不引入新配色。
 - 首页一次取多口塘的主要读数时的取数方式和缓存。
   **第 2 期已定**：`GET /insurer/home` 按养殖公司各开一次“读数”替身事务（`view_by_company`），对这家公司开了“读数”的塘口一次调 `farm.overview_iot(units[], '{}', metrics[])`（Python 封装 `market_export.read_latest`）批量取溶解氧、水温、pH 的当前读数，读数只认合格的设备读数（与单塘读数接口同一份判断 `insurer_monitor.qualified_reading`）；不做缓存，每次请求现查。
+- 保险公司的大屏幕账号怎么存、怎么登录、会话多长，保险公司停用后怎么办。
+  **第 5 期已定**：单独一张平台级表 `iam.insurer_display_accounts`（迁移 077，挂保险公司、不挂任何养殖公司），对应一个只有 VIEWER 角色、没有任何公司范围 / 基地范围 /
+  功能权限集的电脑账号，**不建业务人员**（`farm.business_users`）、不进保险人员名单（不收预警提醒）。登录走后台现有的账号密码登录；后台按
+  `admin_rpc.insurer_screen_identity` 返回 `kind:"DISPLAY"` 认出它，和扫码登录的保险电脑账号走同一道拦截（只能读登录信息、续期、退出、调 `/insurer/…` 读接口）；
+  农事侧另走“没有业务人员”的认人路径，库里由 `farm.insurer_display_view()` 和 `farm.insurer_can_read_unit` 新增的一支按电脑会话（`farm.admin_id`）认它，
+  看到的单元和这家保险公司的人完全一样；本人设置类接口、带 `as_insurer` 一律 404。
+  **大屏幕账号一直登录**（用户 2026-11-29 定）：会话空闲和最长时长都是 10 年，只有重设密码、停用账号、停用保险公司、回退 077 时退出；其他账号的会话规则不变。
+  **停用保险公司即全员退出**：`admin_rpc.insurer_update` 改成停用时作废它全部人员的小程序会话和电脑会话、停用它全部大屏幕账号的电脑账号并作废会话；
+  恢复时大屏幕账号直接恢复可登录，人员需要重新登录。077 回退时先停用全部大屏幕账号再删表，不会退回成默认带后台只读的普通账号。
