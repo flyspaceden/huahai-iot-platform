@@ -18,9 +18,13 @@ ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
 UP = ROOT / "sql/baseline/next/070_insurers.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/070_insurers_down.sql"
-# 071 的函数依赖 070（070 的回退在 071 还在时拒绝执行）：先回退 071，验完再重新执行
-UP_071 = ROOT / "sql/baseline/next/071_insurer_phone_exclusive.sql"
-DOWN_071 = ROOT / "sql/baseline/next/rollback/071_insurer_phone_exclusive_down.sql"
+# 071/072/073 都依赖 070（070 的回退在它们还在时拒绝执行）：按 073→072→071 的顺序先回退已存在的，事务结束整体回滚
+_NEXT = ROOT / "sql/baseline/next"
+LATER_DOWNS = (
+    ("farm.insurer_can_read_unit(uuid)", _NEXT / "rollback/073_history_contract_reapprove_insurer_down.sql"),
+    ("farm.insurer_can_read_unit(uuid)", _NEXT / "rollback/072_insurer_read_access_down.sql"),
+    ("farm.guard_insurer_membership()", _NEXT / "rollback/071_insurer_phone_exclusive_down.sql"),
+)
 BASIC = ["PROFILE", "READINGS", "DEVICES", "WEATHER"]
 TABLES = ("insurers", "insurer_members", "insurer_grants", "insurer_grant_stations", "insurer_grant_units")
 
@@ -244,7 +248,9 @@ def test_non_platform_admin_is_refused():
 
 def test_migration_070_round_trip():
     with _owner_tx() as c:
-        c.execute(_strip(DOWN_071.read_text()))
+        for marker, down in LATER_DOWNS:
+            if c.execute("SELECT to_regprocedure(%s) IS NOT NULL", (marker,)).fetchone()[0]:
+                c.execute(_strip(down.read_text()))
         c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))  # 可重复执行
         assert c.execute("SELECT " + ",".join(f"to_regclass('farm.{t}')" for t in TABLES)).fetchone() == (None,) * 5
@@ -255,4 +261,3 @@ def test_migration_070_round_trip():
         c.execute(_strip(UP.read_text()))
         c.execute(_strip(UP.read_text()))  # 可重复执行
         assert all(c.execute("SELECT " + ",".join(f"to_regclass('farm.{t}') IS NOT NULL" for t in TABLES)).fetchone())
-        c.execute(_strip(UP_071.read_text()))
