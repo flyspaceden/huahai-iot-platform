@@ -353,16 +353,19 @@ def install(router, run, service):
         )
 
         actor = service.context(request, organization_id, write=True)
+        # 资质证照/其他资料仍封存原件，但不读候选、不选识别配置、不建识别任务。
+        is_report = body.category == "LAB_REPORT"
+
         def prepare(tx):
             result = lab_source.prepare(tx, body, document_id)
-            if not result.get("replayed") and any(row.candidate_id for row in body.samples):
+            if is_report and not result.get("replayed") and any(row.candidate_id for row in body.samples):
                 result["receipt"] = lab_dispatch_results.for_document(tx, document_id, body.asset_id)
             return result
 
         prepared = service.run(actor, organization_id, prepare)
         seal = lab_source.materialize(service.private_storage_root, prepared)
         local_proof = None
-        if any(row.candidate_id for row in body.samples) and not prepared.get("replayed"):
+        if is_report and any(row.candidate_id for row in body.samples) and not prepared.get("replayed"):
             if service.lab_dispatch_receipts:
                 local_proof = lab_candidate_access.verified_candidates(
                     service.private_storage_root, seal, prepared.get("receipt"),
@@ -374,6 +377,8 @@ def install(router, run, service):
             if (local_proof is not None
                     and not lab_candidate_access.source_unchanged(service.private_storage_root, seal)):
                 fail("VERSION_CONFLICT", "原件已变化，请重新读取并核对", 409)
+            if not is_report:
+                return lab_documents.save_v2(tx, body, document_id, source_evidence=seal)
             return lab_documents.save_v2(
                 tx, body, document_id, source_evidence=seal,
                 extractor_profile=(prepared.get("extractor_profile")

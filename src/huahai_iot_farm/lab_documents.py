@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from psycopg.types.json import Jsonb
@@ -45,6 +45,41 @@ def _ids(values):
 
 def _write_units(tx, values):
     _reports().unit_scope(tx, values)
+
+
+def _write_scope(tx, scope_level, station_ids, unit_ids):
+    """资料归属写权限：公司级仅公司负责人；基地级逐个基地校验；塘级沿用塘写权限。"""
+    if scope_level == "COMPANY":
+        if not tx.is_company_permission_owner():
+            fail("SCOPE_FORBIDDEN", "只有公司负责人可以保存公司级资料", 403)
+        return
+    if scope_level == "STATION":
+        if not station_ids:
+            fail("DEPENDENCY_NOT_READY", "资料尚无明确的基地范围", 409)
+        for identity in _ids(station_ids):
+            tx.resource("station", identity)
+        return
+    _write_units(tx, unit_ids)
+
+
+def _row_scope(document):
+    return (
+        document.get("scope_level") or "UNIT",
+        _ids(document.get("station_ids") or []),
+        _ids(document.get("unit_ids") or []),
+    )
+
+
+def _payload_scope(payload):
+    return (
+        payload.get("scope_level") or "UNIT",
+        _ids(payload.get("station_ids") or []),
+        _ids(payload.get("unit_ids") or []),
+    )
+
+
+def _scope_dict(scope):
+    return {"scope_level": scope[0], "station_ids": scope[1], "unit_ids": scope[2]}
 
 
 def _can_write(tx, values):
@@ -428,16 +463,25 @@ def _compose(tx, body_row, old, source, *, replaced, document_id, profile, page_
 def _persist(tx, document, payload, changed, removed):
     identity, version = UUID(payload["document_id"]), payload["version"]
     units = [UUID(value) for value in payload["unit_ids"]]
+    category = payload.get("category") or "LAB_REPORT"
+    scope_level = payload.get("scope_level") or "UNIT"
+    stations = [UUID(value) for value in payload.get("station_ids") or []]
+    valid_until = date.fromisoformat(payload["valid_until"]) if payload.get("valid_until") else None
     if document:
         row = tx.one(
             "/*lab_v2:advance*/ UPDATE farm.lab_documents SET model_version=2,unit_id=NULL,batch_id=NULL,"
-            "unit_ids=%s,title=%s,current_version=%s,status=%s,updated_at=clock_timestamp() "
+            "unit_ids=%s,title=%s,current_version=%s,status=%s,category=%s,scope_level=%s,"
+            "station_ids=%s,valid_until=%s,updated_at=clock_timestamp() "
             "WHERE organization_id=%s AND document_id=%s AND current_version=%s RETURNING document_id",
             (
                 units,
                 payload["title"],
                 version,
                 payload["status"],
+                category,
+                scope_level,
+                stations,
+                valid_until,
                 tx.org,
                 identity,
                 document["current_version"],
@@ -458,6 +502,10 @@ def _persist(tx, document, payload, changed, removed):
                 "title": payload["title"],
                 "current_version": version,
                 "status": payload["status"],
+                "category": category,
+                "scope_level": scope_level,
+                "station_ids": stations,
+                "valid_until": valid_until,
                 "created_by": tx.actor,
             },
         )
@@ -549,12 +597,24 @@ def save_v2(
             "evidence_state": proof["state"],
         }
         upgrade = bool(document and document.get("model_version", 1) == 1)
+        old_category = (document.get("category") or "LAB_REPORT") if document else None
+        old_scope = _row_scope(document) if document else None
+        if body.category != "LAB_REPORT":
+            # 资质证照/其他资料：只存原件与归属，不写样本、不建识别任务、不写外发受理。
+            return _save_without_samples(
+                tx, body, document, identity, old, registry, source, old_scope,
+                replaced=replaced, upgrade=upgrade,
+            )
+        if old_category not in {None, "LAB_REPORT"}:
+            # 由资质/其他改回检测报告：原归属范围同样须有写权限。
+            _write_scope(tx, *old_scope)
         global_change = (
             not old
             or replaced
             or upgrade
             or old["source"].get("extractor_profile") != extractor_profile
             or any(getattr(body, field) != old.get(field) for field in ("title", "filename", "status"))
+            or old_category != "LAB_REPORT"
         )
         supplied = {str(row.sample_id) for row in body.samples}
         removed = sorted(set(old_samples) - supplied)
@@ -629,6 +689,10 @@ def save_v2(
             "filename": body.filename,
             "status": body.status,
             "reason": body.reason,
+            "category": "LAB_REPORT",
+            "scope_level": "UNIT",
+            "station_ids": [],
+            "valid_until": None,
             "unit_ids": unit_ids,
             "source": source,
             "samples": final,
@@ -640,6 +704,8 @@ def save_v2(
                 "new_unit_ids": _ids(new_units),
             },
         }
+        if old_category not in {None, "LAB_REPORT"}:
+            payload["change_summary"]["old_scope"] = _scope_dict(old_scope)
         _persist(tx, document, payload, changed, removed)
         task = queue_source_extraction(tx, identity, version, extractor_profile, source_evidence=proof)
         from .lab_dispatch_authorization import issue
@@ -657,6 +723,71 @@ def save_v2(
     return tx.command(
         "lab-documents" if not document_id else "lab-document-version:" + str(document_id), body, apply
     )
+
+
+def _save_without_samples(tx, body, document, identity, old, registry, source, old_scope, *, replaced, upgrade):
+    scope = (body.scope_level, _ids(body.station_ids), _ids(body.unit_ids))
+    _write_scope(tx, *scope)
+    if old_scope:
+        # 改分类或归属时，旧范围与新范围都要有写权限。
+        _write_scope(tx, *old_scope)
+    removed = sorted(key for key, row in registry.items() if row["active"])
+    valid_until = body.valid_until.isoformat() if body.valid_until else None
+    source = {**source, "extractor_profile": None}
+    fields = {
+        "title": body.title,
+        "filename": body.filename,
+        "status": body.status,
+        "category": body.category,
+        "scope_level": scope[0],
+        "station_ids": scope[1],
+        "unit_ids": scope[2],
+        "valid_until": valid_until,
+    }
+    if (
+        old
+        and not replaced
+        and not upgrade
+        and not removed
+        and fields == {
+            "title": old.get("title"),
+            "filename": old.get("filename"),
+            "status": old.get("status"),
+            "category": old.get("category") or "LAB_REPORT",
+            **_scope_dict(_payload_scope(old)),
+            "valid_until": old.get("valid_until"),
+        }
+    ):
+        fail("VALIDATION_FAILED", "资料没有修改，无需再次保存", 422)
+    version = body.expected_version + 1
+    payload = {
+        "schema_version": 2,
+        "document_id": str(identity),
+        "version": version,
+        "previous_version": body.expected_version or None,
+        "asset_id": str(body.asset_id),
+        "reason": body.reason,
+        **fields,
+        "source": source,
+        "samples": [],
+        "change_summary": {
+            "global": True,
+            "changed_sample_ids": [],
+            "removed_sample_ids": removed,
+            "old_unit_ids": _ids(value for key in removed for value in registry[key]["unit_ids"]),
+            "new_unit_ids": [],
+            "old_scope": _scope_dict(old_scope) if old_scope else None,
+        },
+    }
+    _persist(tx, document, payload, [], removed)
+    return {
+        "schema_version": 2,
+        "document_id": str(identity),
+        "version": version,
+        "current_version": version,
+        "review_status": "NONE",
+        "extraction_job_id": None,
+    }
 
 
 def read_version(tx, document_id, version=None):
@@ -715,7 +846,17 @@ def authorize_receipt(tx, response):
     changed_units = _ids([*footprint["old_unit_ids"], *footprint["new_unit_ids"]])
     if changed_units:
         _write_units(tx, changed_units)
-    if footprint["global"]:
+    if footprint["global"] and (
+        footprint.get("old_scope")
+        or (saved.get("category") or "LAB_REPORT") != "LAB_REPORT"
+        or (document.get("category") or "LAB_REPORT") != "LAB_REPORT"
+    ):
+        # 涉及公司/基地级资料的回执：保存时的新、旧范围及当前范围都须仍有写权限。
+        _write_scope(tx, *_payload_scope(saved))
+        _write_scope(tx, *_row_scope(document))
+        if footprint.get("old_scope"):
+            _write_scope(tx, *_payload_scope(footprint["old_scope"]))
+    elif footprint["global"]:
         _write_units(tx, _ids([*saved["unit_ids"], *document["unit_ids"]]))
     else:
         registry = _registry(tx, document["document_id"])
