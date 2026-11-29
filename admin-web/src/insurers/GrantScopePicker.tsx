@@ -1,5 +1,6 @@
 import { Checkbox, Segmented } from '../design'
 import type { GrantBody, GrantOptions, ScopeMode } from './insurers.api'
+import { unitTypeLabel } from './model'
 
 export interface GrantScopePickerProps {
   options: GrantOptions
@@ -36,7 +37,7 @@ export default function GrantScopePicker({ options, scope, onChange }: GrantScop
                   {station.units.length
                     ? <div className="ins-tree__units">
                       {station.units.map(unit => (
-                        <Checkbox key={unit.unit_id} label={unit.unit_type === 'POND' ? unit.name : `${unit.name}（地块）`}
+                        <Checkbox key={unit.unit_id} label={unit.unit_type === 'POND' ? unit.name : `${unit.name}（${unitTypeLabel(unit.unit_type)}）`}
                           checked={scope.unit_ids.includes(unit.unit_id)}
                           onChange={event => onChange({ ...scope, unit_ids: ordered(toggle(scope.unit_ids, unit.unit_id, event.target.checked), unitIds) })} />
                       ))}

@@ -3,7 +3,7 @@ import { Button, EmptyState, ErrorState, Loading, Pill, Segmented, cx } from '..
 import GrantDrawer from './GrantDrawer'
 import GrantMatrix from './GrantMatrix'
 import { insurerErrorText, insurerErrorUncertain, insurersApi, newKey, type Catalog, type Grant, type Insurer, type MatrixGroup } from './insurers.api'
-import { addOneYear, createCommandKeys, grantBody, grantStateLabel, presetLabel, scopeText } from './model'
+import { addOneYear, createCommandKeys, grantBody, grantStateLabel, presetLabel, pruneScope, scopeCount, scopeText } from './model'
 
 type View = 'list' | 'matrix'
 
@@ -50,9 +50,22 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
       setBusy(null)
     }
   }
-  const extend = (grant: Grant) => {
-    const body = { ...grantBody(grant), valid_until: addOneYear(grant.valid_until) }
-    void run(grant, `extend:${grant.grant_id}`, [body, grant.version], key => insurersApi.updateGrant(insurer.insurer_id, grant.grant_id, body, grant.version, key))
+  // 延期一年：原内容只改结束日；先与当前可选项取交集，去掉已停用的塘或基地（否则整条会被拒绝）
+  const extend = async (grant: Grant) => {
+    if (busy) return
+    const slot = `extend:${grant.grant_id}`
+    setBusy(slot); setError(grant.grant_id, '')
+    let body
+    try {
+      const options = await insurersApi.grantOptions(grant.organization.id)
+      body = pruneScope({ ...grantBody(grant), valid_until: addOneYear(grant.valid_until) }, options, grant).body
+    } catch (reason) {
+      setBusy(null); setError(grant.grant_id, insurerErrorText(reason)); return
+    }
+    setBusy(null)
+    if (!scopeCount(body)) { setError(grant.grant_id, '这条授权里的塘都已停用，请收回后重新授权。'); return }
+    const next = body
+    await run(grant, slot, [next, grant.version], key => insurersApi.updateGrant(insurer.insurer_id, grant.grant_id, next, grant.version, key))
   }
   const revoke = (grant: Grant) => void run(grant, `revoke:${grant.grant_id}`, grant.version, key => insurersApi.revokeGrant(insurer.insurer_id, grant.grant_id, grant.version, key))
   const openDrawer = (grant: Grant | null) => { serial.current += 1; setDrawer({ grant, serial: serial.current }) }
@@ -95,7 +108,7 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
                   </>
                   : <>
                     <Button size="sm" disabled={Boolean(busy)} onClick={() => openDrawer(grant)}>修改</Button>
-                    <Button size="sm" loading={busy === `extend:${grant.grant_id}`} disabled={Boolean(busy)} onClick={() => extend(grant)}>延期一年</Button>
+                    <Button size="sm" loading={busy === `extend:${grant.grant_id}`} disabled={Boolean(busy)} onClick={() => void extend(grant)}>延期一年</Button>
                     <Button size="sm" variant="danger" disabled={Boolean(busy)} onClick={() => { setError(grant.grant_id, ''); setConfirm(grant.grant_id) }}>收回</Button>
                   </>}
               </div>

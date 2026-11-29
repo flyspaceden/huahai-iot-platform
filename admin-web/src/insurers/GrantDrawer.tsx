@@ -5,7 +5,7 @@ import {
   beijingToday, insurerErrorText, insurerErrorUncertain, insurersApi, newKey,
   type Catalog, type Grant, type GrantBody, type GrantOptions, type GrantableCompany, type Insurer,
 } from './insurers.api'
-import { createCommandKeys, defaultValidUntil, grantBody, grantSummary } from './model'
+import { createCommandKeys, defaultValidUntil, grantBody, grantSummary, pruneScope } from './model'
 
 export interface GrantDrawerProps {
   open: boolean
@@ -42,6 +42,8 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
   const [optionsTry, setOptionsTry] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [removed, setRemoved] = useState<string[]>([])
+  const pruned = useRef(false)
   const keys = useRef(createCommandKeys(newKey))
 
   // 养殖公司：只列水产养殖、在用的；新建时默认选第一家
@@ -70,6 +72,17 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
       .catch(reason => { if (alive) setOptionsError(insurerErrorText(reason)) })
     return () => { alive = false }
   }, [open, organizationId, optionsTry])
+
+  // 修改时：已停用的塘或基地不在可选项里，从草稿中去掉并就地说明（否则保存会被整条拒绝）
+  useEffect(() => {
+    if (!grant || !options || pruned.current || options.organization.id !== grant.organization.id) return
+    pruned.current = true
+    setDraft(prior => {
+      const result = pruneScope(prior, options, grant)
+      setRemoved(result.removed)
+      return result.body
+    })
+  }, [grant, options])
 
   const codes = useMemo(() => catalog.categories.map(item => item.code), [catalog])
   const required = useMemo(() => catalog.categories.filter(item => item.required).map(item => item.code), [catalog])
@@ -138,7 +151,10 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
               ? <ErrorState compact title="基地和塘没有读到" message={optionsError} onRetry={() => setOptionsTry(value => value + 1)} />
               : !options
                 ? <Loading compact label="正在读取基地和塘…" />
-                : <GrantScopePicker options={options} scope={draft.scope} onChange={scope => update({ scope })} />}
+                : <>
+                  {removed.length > 0 && <p className="ins-warn" role="alert">已停用的塘或基地不再出现在授权里：{removed.join('、')}</p>}
+                  <GrantScopePicker options={options} scope={draft.scope} onChange={scope => update({ scope })} />
+                </>}
         </section>
 
         <section className="ins-step" aria-labelledby="ins-step-data">

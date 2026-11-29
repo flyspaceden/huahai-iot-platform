@@ -116,3 +116,20 @@ it('添加人员失败时显示对应中文', async () => {
   expect(mutate).toHaveBeenCalledWith('/insurers/i1/members', 'POST', { display_name: '王经理', phone: '13800000001' }, { idempotencyKey: expect.any(String) })
   expect(await screen.findByRole('alert')).toHaveTextContent('这个手机号已经是养殖公司的人，不能再加为保险公司的人')
 })
+
+it('授权里含已停用的塘时修改能保存，提交的 unit_ids 不含停用的那口', async () => {
+  const stale: Grant = { ...grant, scope: { ...grant.scope, units: [...grant.scope.units, { unit_id: 'u9', name: '9 号塘', unit_type: 'POND', station_id: 's1', station_name: '永兴基地' }] } }
+  serve([stale])
+  mutate.mockResolvedValue({ ...grant, version: 4 })
+  render(<InsurersPage />)
+  const card = await screen.findByRole('article', { name: /华海公司/ })
+  fireEvent.click(within(card).getByRole('button', { name: '修改' }))
+  const drawer = await screen.findByRole('dialog', { name: '修改授权 · 保险公司甲' })
+  expect(await within(drawer).findByText('已停用的塘或基地不再出现在授权里：9 号塘')).toBeVisible()
+  expect(within(drawer).getByText(/永兴基地：3 号塘、4 号塘；/)).toBeVisible()
+  await act(async () => { fireEvent.click(within(drawer).getByRole('button', { name: '保存授权' })) })
+  const [path, method, body] = mutate.mock.calls[0]
+  expect([path, method]).toEqual(['/insurers/i1/grants/g1', 'PATCH'])
+  expect(body.scope).toEqual({ mode: 'UNITS', station_ids: [], unit_ids: ['u3', 'u4'] })
+  expect(body.expected_version).toBe(3)
+})

@@ -93,8 +93,28 @@ export function grantBody(grant: Grant): GrantBody {
   }
 }
 
-/** 塘和地块的类型名。 */
-export const unitTypeLabel = (unitType: string) => (unitType === 'POND' ? '塘口' : '地块')
+/** 塘和地块的类型名（与小程序 services/labels.js 同一套）。 */
+const UNIT_TYPE_LABELS: Record<string, string> = { POND: '塘口', COOP: '养殖舍', FIELD: '地块', OTHER: '其他' }
+export const unitTypeLabel = (unitType: string) => UNIT_TYPE_LABELS[unitType] ?? '其他'
+
+/**
+ * 授权范围与当前可选项取交集：塘或基地停用后不再出现在可选项里，保存时整条会被拒绝，
+ * 所以修改 / 延期前先去掉。removed 是去掉的名称（按原授权里的名称）。
+ */
+export function pruneScope(body: GrantBody, options: GrantOptions, grant?: Pick<Grant, 'scope'>): { body: GrantBody; removed: string[] } {
+  const stationIds = new Set(options.stations.map(station => station.station_id))
+  const unitIds = new Set(options.stations.flatMap(station => station.units.map(unit => unit.unit_id)))
+  const goneStations = body.scope.station_ids.filter(id => !stationIds.has(id))
+  const goneUnits = body.scope.unit_ids.filter(id => !unitIds.has(id))
+  const nameOf = (id: string) => grant?.scope.stations.find(station => station.station_id === id)?.name ?? grant?.scope.units.find(unit => unit.unit_id === id)?.name ?? '未命名'
+  return {
+    body: { ...body, scope: { ...body.scope, station_ids: body.scope.station_ids.filter(id => stationIds.has(id)), unit_ids: body.scope.unit_ids.filter(id => unitIds.has(id)) } },
+    removed: [...goneStations, ...goneUnits].map(nameOf),
+  }
+}
+
+/** 当前选法下还剩几个基地 / 塘。 */
+export const scopeCount = (body: GrantBody) => (body.scope.mode === 'STATIONS' ? body.scope.station_ids.length : body.scope.unit_ids.length)
 
 /** 手机号分段显示：138 0013 5501。 */
 export const phoneText = (phone: string) => /^\d{11}$/.test(phone) ? `${phone.slice(0, 3)} ${phone.slice(3, 7)} ${phone.slice(7)}` : phone
