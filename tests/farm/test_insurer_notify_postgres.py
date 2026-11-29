@@ -1,10 +1,11 @@
 """保险接收人的预警提醒（第 4 期 Task 2）：通知进程排队与发送。通道全部用替身，不连外网。
 
-前提：本地专用测试库（已执行到 next/073）。规划与发送走真实的 PostgresFarmRepository（多个连接、各自提交），
-没法放进单个回滚事务，所以 076 没常驻时本模块开始提交执行 076、结束执行回退（删表），库回到 073。
+前提：本地专用测试库（已执行到 next/075）。规划与发送走真实的 PostgresFarmRepository（多个连接、各自提交），
+没法放进单个回滚事务，所以 076/077 没常驻时本模块开始提交执行、结束执行回退，库回到原状。
 共享测试库里还有其他用例留下的预警，断言只看本用例自己的预警与人。
 """
 
+import contextlib
 import json
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -30,12 +31,15 @@ ADMIN = LOCAL_PROFILES["admin"]
 ORG = I["organization_id"]
 UP = ROOT / "sql/baseline/next/076_insurer_alert_push.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/076_insurer_alert_push_down.sql"
+UP_077 = ROOT / "sql/baseline/next/077_insurer_display_accounts.sql"
+DOWN_077 = ROOT / "sql/baseline/next/rollback/077_insurer_display_accounts_down.sql"
 MINI_APPID, OA_APPID, TPL = "wx-mini-ins-test", "wx-oa-ins-test", "tpl-ins-alert"
 
 
 @pytest.fixture(scope="module", autouse=True)
 def migration_076():
-    """076 没常驻时：模块开始提交执行、结束执行回退；已常驻（回归一起跑）时不动它。"""
+    """076、077 没常驻时：模块开始提交执行、结束按 077→076 回退；已常驻（回归一起跑）时不动它们。
+    077 改写了 076 的 insurer_alert_finish，所以 077 在时不能再执行 076 正向脚本。"""
     if not DSN_FILE.exists():
         pytest.skip("专用本地PostgreSQL未配置")
     dsn = DSN_FILE.read_text().strip()
@@ -44,12 +48,19 @@ def migration_076():
         resident = c.execute(
             "SELECT to_regprocedure('farm.insurer_alert_enqueue(uuid,text)') IS NOT NULL"
         ).fetchone()[0]
-        c.execute(UP.read_text())
+        sql_077 = "SELECT to_regclass('iam.insurer_display_accounts') IS NOT NULL"
+        resident_077 = c.execute(sql_077).fetchone()[0]
+        if not resident:
+            c.execute(UP.read_text())
+        if not resident_077:
+            c.execute(UP_077.read_text())
     try:
         yield
     finally:
-        if not resident:
-            with psycopg.connect(dsn, autocommit=True) as c:
+        with psycopg.connect(dsn, autocommit=True) as c:
+            if not resident_077:
+                c.execute(DOWN_077.read_text())
+            if not resident:
                 c.execute(DOWN.read_text())
 
 
@@ -157,8 +168,9 @@ def ins_rows(alert_id):
 
 
 def place(unit_id):
+    """这个塘的 公司·基地·塘名（按提醒的 20 字规则截过）。"""
     with owner() as c:
-        return "·".join(
+        return insurer_notify._place(
             c.execute(
                 "SELECT o.name,s.name,u.name FROM farm.production_units u "
                 "JOIN iot.stations s ON s.station_id=u.station_id "
@@ -373,3 +385,74 @@ def test_insurer_enqueue_error_does_not_block_farm_plan(database, service, clien
     ]
     assert {r["user_id"] for r in deliveries(alert)} == {str(farmer)}
     assert ins_rows(alert) == []
+
+
+class _SavepointTx:
+    """只够 plan_log 用的事务替身：保存点照常进出，排队这一步抛指定的错误。"""
+
+    def __init__(self, error):
+        self.error = error
+        self.connection = SimpleNamespace(transaction=contextlib.nullcontext)
+
+    def one(self, sql, params):
+        raise self.error
+
+
+@pytest.mark.parametrize("error", [psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected])
+def test_serialization_failure_is_not_swallowed(error):
+    alert = {"kind": "WATER", "alert_id": str(uuid4())}
+    with pytest.raises(error):
+        insurer_notify.plan_log(_SavepointTx(error("冲突")), alert, "OPENED")
+    # 其他错误照旧只记日志、不拖垮养殖公司的规划
+    other = _SavepointTx(psycopg.errors.UndefinedFunction("缺函数"))
+    assert insurer_notify.plan_log(other, alert, "OPENED") == 0
+
+
+def test_unsubscribed_oa_marks_binding_and_stops(database, service, clients):  # noqa: F811
+    u = unit(clients)
+    a1 = insurer(u)
+    alert = opened(u, severity="WARNING")
+    gone = [ChannelError("WECHAT_43004", retryable=False) for _ in range(3)]
+    chans = channels(WECHAT_OA={"errors": {a1.openid: gone}})
+    round_(database, service, chans)
+    with owner() as c:
+        oa_id, status, reason, attempts, next_at = c.execute(
+            "SELECT delivery_id::text,status,reason_code,attempts,next_attempt_at "
+            "FROM farm.insurer_alert_deliveries WHERE alert_id=%s AND user_id=%s AND channel='WECHAT_OA'",
+            (alert, a1.user_id),
+        ).fetchone()
+        subscribed = c.execute(
+            "SELECT subscribed FROM farm.insurer_channel_bindings WHERE user_id=%s AND channel='WECHAT_OA'",
+            (a1.user_id,),
+        ).fetchone()[0]
+    assert (status, reason, attempts, next_at) == ("FAILED", "WECHAT_43004", 1, None)
+    assert subscribed is False
+    due = run(database, lambda tx: tx.one("SELECT farm.insurer_alert_due(500) AS items", ()))["items"]
+    assert oa_id not in {d["delivery_id"] for d in due}
+    insurer_notify.dispatch(service, {"user_id": ADMIN}, ORG, chans, limit=500)
+    assert len(chans["WECHAT_OA"].errors[a1.openid]) == 2  # 只发过 1 次
+
+
+def test_location_keeps_pond_name():
+    company, station = "华" * 18, "基" * 6
+    row = {
+        "purpose": "OPEN",
+        "alert": {
+            "metric_code": 41206,
+            "severity": "WARNING",
+            "organization_name": company,
+            "station_name": station,
+            "unit_name": "3 号塘",
+            "last_value": 3.2,
+            "opened_at": datetime.now(UTC),
+            "unit_id": str(uuid4()),
+            "alert_id": str(uuid4()),
+        },
+    }
+    place = insurer_notify.build_message(row)["location"]
+    assert len(place) <= 20 and place.endswith("·" + station + "·3 号塘")
+    assert place.startswith("华") and place.split("·")[0].endswith("…")
+    # 塘名自己超过 20 字时才截塘名
+    row["alert"]["unit_name"] = "塘" * 25
+    place = insurer_notify.build_message(row)["location"]
+    assert place == "塘" * 19 + "…"
