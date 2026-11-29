@@ -1,0 +1,444 @@
+<title>保险公司授权样稿</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* 版式：顶部三个视图切换；每个视图 = 左侧说明 + 右侧样机（后台 / 手机 / 大屏）。单一浅色外观，大屏样机自带深色。 */
+:root{
+  color-scheme:light;
+  --bg:#F5F7F8; --surface:#FFFFFF; --ink:#0F1B23; --sub:#5A6A75; --faint:#7C8B94; --line:#E2E7EA; --line2:#EDF1F3;
+  --accent:#0E8586; --accent-ink:#0B6E6F; --accent-weak:#EAF4F4;
+  --warn:#B86E00; --warn-bg:#FFF3DF; --bad:#D3261C; --bad-bg:#FDEBE9; --ok:#13805B; --ok-bg:#E4F4EC; --idle:#5B6B73; --idle-bg:#EDF1F2;
+  --s-bg:#06131A; --s-panel:#0C212C; --s-line:#1C3B4A; --s-ink:#DCEAF0; --s-sub:#86A3B1; --s-accent:#3AD8C4; --s-warn:#FFB454; --s-bad:#FF7A6B;
+  --font:"Inter","Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+  --r:10px;
+}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:14px;line-height:1.55;
+  padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between}
+.top h1{margin:0;font-size:22px;font-weight:650;letter-spacing:.01em;text-wrap:balance}
+.top p{margin:2px 0 0;color:var(--sub)}
+.seg{display:inline-flex;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;padding:7px 14px;border-radius:999px;color:var(--sub);min-height:36px}
+.seg button[aria-pressed="true"]{background:var(--accent);color:#fff;font-weight:600}
+.view{display:grid;grid-template-columns:250px minmax(0,1fr);gap:16px;align-items:start}
+.note{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.note h2{margin:0;font-size:15px}
+.note ul{margin:0;padding-left:18px;color:var(--sub);display:flex;flex-direction:column;gap:6px}
+.note .who{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line2);padding-top:10px}
+.note .who span{color:var(--faint);font-size:12px}
+.tag{font-size:12px;color:var(--faint)}
+.stage{min-width:0}
+@media (max-width:900px){.view{grid-template-columns:1fr}}
+
+/* ---------- 后台样机 ---------- */
+.adm{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:grid;grid-template-columns:168px minmax(0,1fr)}
+.adm-side{background:#F7FAFA;border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px}
+.adm-side b{font-size:12px;color:var(--faint);font-weight:500;padding:8px 10px 4px}
+.adm-side span{padding:7px 10px;border-radius:7px;color:var(--sub)}
+.adm-side span.on{background:var(--accent-weak);color:var(--accent-ink);font-weight:600}
+.adm-main{padding:16px 18px 20px;display:flex;flex-direction:column;gap:14px;min-width:0}
+@media (max-width:760px){.adm{grid-template-columns:1fr}.adm-side{display:none}}
+.crumb{color:var(--faint);font-size:12px}
+.inslist{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.inscard{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;background:var(--surface);text-align:left;display:flex;flex-direction:column;gap:2px}
+.inscard[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.inscard strong{font-size:15px}
+.inscard small{color:var(--sub)}
+.tabs{display:flex;gap:18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs button{border:0;background:none;padding:8px 2px;color:var(--sub);border-bottom:2px solid transparent;margin-bottom:-1px;min-height:40px}
+.tabs button[aria-selected="true"]{color:var(--accent-ink);border-bottom-color:var(--accent);font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:7px 12px;min-height:36px}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.sm{padding:4px 9px;min-height:30px;font-size:13px}
+.btn.danger{color:var(--bad);border-color:#F1C5C0}
+.grant{border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 14px}
+.grant.off{background:#FAFBFB;color:var(--sub)}
+.grant h4{margin:0;font-size:15px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.grant p{margin:0;color:var(--sub)}
+.grant .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start;justify-content:flex-end}
+.grants{display:flex;flex-direction:column;gap:10px}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--idle-bg);color:var(--idle);font-weight:500;white-space:nowrap}
+.chip.ok{background:var(--ok-bg);color:var(--ok)} .chip.warn{background:var(--warn-bg);color:var(--warn)} .chip.bad{background:var(--bad-bg);color:var(--bad)} .chip.acc{background:var(--accent-weak);color:var(--accent-ink)}
+.cats{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line2);text-align:left;white-space:nowrap}
+th{font-size:12px;color:var(--sub);font-weight:500;background:#F7FAFA}
+tr:last-child td{border-bottom:0}
+td.c,th.c{text-align:center}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.dot.pend{background:transparent;border:2px solid var(--accent)}
+.grp td{background:#F7FAFA;font-weight:600;color:var(--sub);font-size:12px}
+.form{border:1px solid var(--accent);border-radius:var(--r);padding:14px 16px;display:flex;flex-direction:column;gap:16px;background:#FBFEFD}
+.form h3{margin:0;font-size:16px}
+.step{display:grid;grid-template-columns:118px minmax(0,1fr);gap:8px 14px}
+.step>label,.step>.lab{color:var(--sub);padding-top:6px}
+@media (max-width:640px){.step{grid-template-columns:1fr}.step>label,.step>.lab{padding-top:0;font-weight:600;color:var(--ink)}}
+.inp{border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:var(--surface);min-height:36px;max-width:100%}
+.row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.radio{display:inline-flex;gap:6px;align-items:center;min-height:32px}
+.tree{border:1px solid var(--line);border-radius:8px;padding:8px 12px;display:flex;flex-direction:column;gap:8px;background:var(--surface)}
+.tree .st{display:flex;flex-direction:column;gap:4px}
+.tree .units{display:flex;flex-wrap:wrap;gap:4px 16px;padding-left:22px}
+.tree label{display:inline-flex;gap:6px;align-items:center;min-height:30px}
+.presets{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.preset{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:9px 11px;text-align:left;display:flex;flex-direction:column;gap:2px}
+.preset[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-weak)}
+.preset b{font-size:14px}.preset small{color:var(--sub)}
+.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:4px 14px;margin-top:8px}
+.checks label{display:flex;gap:8px;align-items:flex-start;padding:5px 0}
+.checks small{display:block;color:var(--faint)}
+.sum{background:var(--accent-weak);border-radius:8px;padding:10px 12px;color:var(--accent-ink)}
+.err{color:var(--bad)}
+.empty{color:var(--faint);padding:14px;text-align:center;border:1px dashed var(--line);border-radius:var(--r)}
+
+/* ---------- 手机样机 ---------- */
+.phone-wrap{display:flex;justify-content:center}
+.phone{width:375px;max-width:100%;height:740px;background:#F4F7F7;border:1px solid var(--line);border-radius:26px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 8px 28px rgba(20,38,43,.10)}
+.ph-head{background:var(--accent);color:#fff;padding:14px 16px 12px;display:flex;flex-direction:column;gap:2px}
+.ph-head b{font-size:17px}.ph-head small{opacity:.85}
+.ph-head .back{border:0;background:rgba(255,255,255,.18);color:#fff;border-radius:999px;padding:4px 12px;align-self:flex-start;margin-bottom:6px;min-height:30px}
+.ph-body{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.ph-tab{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);background:var(--surface)}
+.ph-tab button{border:0;background:none;padding:10px 0 12px;color:var(--faint);min-height:48px}
+.ph-tab button[aria-pressed="true"]{color:var(--accent-ink);font-weight:600}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{background:var(--surface);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column}
+.stat b{font-size:20px;font-variant-numeric:tabular-nums}.stat small{color:var(--sub)}
+.filters{display:flex;gap:6px;flex-wrap:wrap}
+.filters button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 12px;color:var(--sub);min-height:30px}
+.filters button[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.gtitle{font-size:12px;color:var(--sub);margin:4px 2px 0}
+.ucard{background:var(--surface);border:0;border-radius:12px;padding:11px 12px;text-align:left;display:flex;flex-direction:column;gap:7px;width:100%}
+.ucard .hd{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.ucard .hd b{font-size:15px}
+.vals{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.val{background:#F4F7F7;border-radius:8px;padding:5px 8px}
+.val small{color:var(--sub);display:block;font-size:11px}.val b{font-variant-numeric:tabular-nums}.val b.lo{color:var(--bad)}
+.sec{background:var(--surface);border-radius:12px;padding:11px 12px;display:flex;flex-direction:column;gap:8px}
+.sec h5{margin:0;font-size:14px;display:flex;justify-content:space-between;align-items:center}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 12px}.kv span{color:var(--sub)}
+.tl{display:flex;flex-direction:column;gap:6px}.tl div{display:flex;gap:10px}.tl time{color:var(--faint);min-width:52px;font-variant-numeric:tabular-nums}
+.pics{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.pic{aspect-ratio:1;border-radius:8px;background:linear-gradient(140deg,#BFD9D3,#7FB3A7);display:flex;align-items:flex-end;padding:4px 6px;color:#fff;font-size:11px}
+.pic.f{background:linear-gradient(140deg,#D9CDA8,#9BAE6A)}
+.nodata{color:var(--faint);font-size:13px}
+.sw{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.toggle{width:46px;height:28px;border-radius:999px;border:0;background:#C9D3D5;position:relative;flex:none}
+.toggle::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .15s}
+.toggle[aria-checked="true"]{background:var(--accent)}.toggle[aria-checked="true"]::after{left:21px}
+@media (prefers-reduced-motion:reduce){.toggle::after{transition:none}}
+
+/* ---------- 大屏样机 ---------- */
+.scr{background:var(--s-bg);color:var(--s-ink);border-radius:var(--r);padding:14px;display:flex;flex-direction:column;gap:12px}
+.scr-top{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
+.scr-top b{font-size:18px;letter-spacing:.06em}
+.scr-top small{color:var(--s-sub)}
+.sbase{display:flex;gap:6px;flex-wrap:wrap}
+.sbase button{border:1px solid var(--s-line);background:transparent;color:var(--s-sub);border-radius:6px;padding:5px 12px;min-height:34px}
+.sbase button[aria-pressed="true"]{border-color:var(--s-accent);color:var(--s-accent);background:rgba(58,216,196,.08)}
+.scr-grid{display:grid;grid-template-columns:210px minmax(0,1fr) 250px;gap:12px}
+@media (max-width:1000px){.scr-grid{grid-template-columns:1fr}}
+.sp{background:var(--s-panel);border:1px solid var(--s-line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.sp h6{margin:0;font-size:13px;color:var(--s-accent);font-weight:600;letter-spacing:.08em}
+.scol{display:flex;flex-direction:column;gap:12px;min-width:0}
+.snum{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.snum div{display:flex;flex-direction:column}.snum b{font-size:22px;font-variant-numeric:tabular-nums}.snum small{color:var(--s-sub);font-size:11px}
+.slist{display:flex;flex-direction:column;gap:4px}
+.slist button{display:flex;justify-content:space-between;gap:8px;border:1px solid transparent;background:rgba(255,255,255,.03);color:var(--s-ink);border-radius:6px;padding:6px 8px;text-align:left;min-height:34px}
+.slist button[aria-pressed="true"]{border-color:var(--s-accent)}
+.st-ok{color:var(--s-accent)}.st-warn{color:var(--s-warn)}.st-bad{color:var(--s-bad)}
+.smap{width:100%;height:auto;display:block}
+.sread{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.sread div{background:rgba(255,255,255,.04);border-radius:6px;padding:6px 8px}
+.sread small{display:block;color:var(--s-sub);font-size:11px}.sread b{font-size:17px;font-variant-numeric:tabular-nums}
+.salert{border-left:0;background:rgba(255,122,107,.10);border-radius:6px;padding:6px 8px}
+.salert small{color:var(--s-sub);display:block}
+.smuted{color:var(--s-sub);font-size:12px}
+</style>
+
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>保险公司授权样稿</h1>
+      <p>可以点。里面的公司、塘、读数都是示例，不是真实数据。在“后台”里改授权，“小程序”和“大屏”会跟着变。</p>
+    </div>
+    <div class="seg" role="group" aria-label="切换视图">
+      <button data-view="admin" aria-pressed="true">① 后台：授权设置</button>
+      <button data-view="mini" aria-pressed="false">② 小程序：保险公司看</button>
+      <button data-view="screen" aria-pressed="false">③ 大屏</button>
+    </div>
+  </div>
+
+  <section class="view" id="v-admin">
+    <aside class="note">
+      <h2>平台后台 · 保险公司</h2>
+      <span class="tag">只有平台超级管理员看得到这一页</span>
+      <ul>
+        <li>先选保险公司，再点“新建授权”。</li>
+        <li>选一套权限包，再单独加减某一类。</li>
+        <li>“按塘看”可以一眼核对每口塘到底开了哪几类。</li>
+        <li>授权到期自动失效，也可以延期或提前收回。</li>
+      </ul>
+    </aside>
+    <div class="stage"><div class="adm">
+      <nav class="adm-side" aria-label="后台菜单（示意）"><b>平台</b><span>公司</span><span class="on">保险公司</span><span>职责设置</span><b>运维</b><span>设备</span><span>系统</span></nav>
+      <div class="adm-main" id="adm-main"></div>
+    </div></div>
+  </section>
+
+  <section class="view" id="v-mini" hidden>
+    <aside class="note">
+      <h2>小程序 · 保险公司的人</h2>
+      <span class="tag">手机号登录后直接进这个首页</span>
+      <ul>
+        <li>只列出被授权的塘和地块，按养殖公司和基地分组。</li>
+        <li>点进一口塘，只出现被授权的那几类数据；没授权的整块不显示。</li>
+        <li>没有任何填写、处理的按钮。</li>
+        <li>勾了“预警”的塘出预警时，会收到微信提醒；可以在“我的”里关掉。</li>
+      </ul>
+      <div class="who"><span>现在演示的是</span><div class="seg" role="group" aria-label="演示身份" data-who></div></div>
+    </aside>
+    <div class="stage phone-wrap"><div class="phone" id="phone"></div></div>
+  </section>
+
+  <section class="view" id="v-screen" hidden>
+    <aside class="note">
+      <h2>大屏 · 保险公司</h2>
+      <span class="tag">电脑上打开，用小程序扫码登录；只能进大屏</span>
+      <ul>
+        <li>按基地切换；只有授权过的基地才出现。</li>
+        <li>地图上只画被授权的塘和地块，其他塘不出现。</li>
+        <li>没勾“预警”就没有预警栏；没勾“读数”就只显示档案。</li>
+        <li>不显示基地总览地图和卫星遥感图，因为那些会带出没授权的塘。</li>
+        <li>汇总数字只统计被授权的塘。</li>
+      </ul>
+      <div class="who"><span>现在演示的是</span><div class="seg" role="group" aria-label="演示身份" data-who></div></div>
+    </aside>
+    <div class="stage"><div class="scr" id="scr"></div></div>
+  </section>
+</div>
+
+<script>
+const TODAY='2026-11-29';
+const CATS=[
+ ['profile','基本档案','名称、面积、位置、品种（必选）'],
+ ['read','读数和曲线','探头当前读数、历史曲线'],
+ ['dev','设备状态','盒子和探头是否在线'],
+ ['alert','预警','预警内容和处理情况，并收到提醒'],
+ ['ai','AI 分析和建议','AI 水质分析、增氧建议'],
+ ['rec','养殖记录','放苗、投喂、死亡、转塘、捕捞'],
+ ['photo','现场照片','农事照片'],
+ ['doc','报告和检测资料','养殖报告、检测报告、资质证照'],
+ ['wx','天气','基地天气和预报']];
+const CN=Object.fromEntries(CATS.map(c=>[c[0],c[1]]));
+const BASE=['profile','read','dev','wx'];
+const PRESETS=[
+ {id:'base',n:'基础监测',use:'只确认塘在、数据正常',cats:BASE},
+ {id:'verify',n:'承保核验',use:'保前验标',cats:[...BASE,'rec','photo','doc']},
+ {id:'risk',n:'风险预警',use:'保险期内盯风险',cats:[...BASE,'alert','ai']},
+ {id:'all',n:'全部可看',use:'查勘定损',cats:CATS.map(c=>c[0])}];
+const COS=[
+ {id:'hh',n:'华海公司',stations:[{id:'yx',n:'永兴基地',units:[
+   {id:'yx1',n:'1 号塘',t:'P'},{id:'yx2',n:'2 号塘',t:'P'},{id:'yx3',n:'3 号塘',t:'P'},{id:'yx4',n:'4 号塘',t:'P'},{id:'yxf1',n:'东 1 号地块',t:'F'}]}]},
+ {id:'x',n:'X 养殖公司',stations:[
+   {id:'y',n:'Y 基地',units:[{id:'y1',n:'Y-01 塘',t:'P'},{id:'y2',n:'Y-02 塘',t:'P'},{id:'y3',n:'Y-03 塘',t:'P'}]},
+   {id:'z',n:'Z 基地',units:[{id:'z1',n:'Z-01 塘',t:'P'},{id:'z2',n:'Z-02 塘',t:'P'},{id:'zf1',n:'Z 北地块',t:'F'}]}]}];
+const INS=[
+ {id:'a',n:'保险公司甲',people:[{n:'陈经理',p:'138 0013 5501',st:'已登录'},{n:'林查勘',p:'139 0020 7742',st:'还没登录过'}],screens:[{n:'甲公司大厅屏',a:'jia_hall'}]},
+ {id:'b',n:'保险公司乙',people:[{n:'周主任',p:'137 0031 9028',st:'已登录'}],screens:[]}];
+let grants=[
+ {id:1,ins:'a',co:'hh',mode:'unit',st:[],un:['yx3','yx4'],cats:PRESETS[3].cats.slice(),from:'2026-11-17',to:'2027-11-16',note:'对虾养殖险 示范',revoked:false},
+ {id:2,ins:'a',co:'hh',mode:'unit',st:[],un:['yxf1'],cats:BASE.slice(),from:'2026-11-17',to:'2027-11-16',note:'种植险 示范',revoked:false},
+ {id:3,ins:'b',co:'x',mode:'station',st:['y','z'],un:[],cats:[...PRESETS[1].cats,'alert'],from:'2026-11-20',to:'2026-12-20',note:'',revoked:false}];
+let nextId=4;
+const ALERTS=[{u:'yx3',t:'溶解氧偏低',d:'3.1 mg/L，低于 4.0',time:'今天 05:12',st:'处理中'},{u:'y2',t:'水温骤降',d:'6 小时内下降 4.2℃',time:'昨天 22:40',st:'已处理'}];
+const OFFLINE=['z1'];
+const S={view:'admin',ins:'a',tab:'grants',gview:'list',draft:null,editing:null,confirm:null,perr:'',
+         mTab:'home',mUnit:null,mFilter:'all',push:true,sBase:null,sUnit:null};
+
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const co=id=>COS.find(c=>c.id===id);
+const allUnits=()=>COS.flatMap(c=>c.stations.flatMap(s=>s.units.map(u=>({...u,st:s,co:c}))));
+const unit=id=>allUnits().find(u=>u.id===id);
+const gUnits=g=>g.mode==='station'?co(g.co).stations.filter(s=>g.st.includes(s.id)).flatMap(s=>s.units.map(u=>u.id)):g.un;
+function gStatus(g){if(g.revoked)return['已收回',''];if(TODAY<g.from)return['未开始',''];if(TODAY>g.to)return['已到期',''];
+  const days=Math.round((new Date(g.to)-new Date(TODAY))/864e5);return days<=30?['生效中 · '+days+' 天后到期','warn']:['生效中','ok']}
+const live=g=>!g.revoked&&TODAY>=g.from&&TODAY<=g.to;
+function eff(ins,pendingToo){const m=new Map();grants.filter(g=>g.ins===ins&&(live(g)||(pendingToo&&!g.revoked&&TODAY<g.from))).forEach(g=>gUnits(g).forEach(u=>{
+  if(!m.has(u))m.set(u,{cats:new Set(),to:g.to,pend:new Set()});const e=m.get(u);g.cats.forEach(c=>live(g)?e.cats.add(c):e.pend.add(c));if(g.to>e.to)e.to=g.to}));return m}
+function presetLabel(cats){let best=null;PRESETS.forEach(p=>{const add=cats.filter(c=>!p.cats.includes(c)),rem=p.cats.filter(c=>!cats.includes(c));
+  const d=add.length+rem.length;if(!best||d<best.d)best={p,add,rem,d}});
+  return best.p.n+(best.add.length?'，另加：'+best.add.map(c=>CN[c]).join('、'):'')+(best.rem.length?'，去掉：'+best.rem.map(c=>CN[c]).join('、'):'')}
+function scopeText(g){const c=co(g.co);return g.mode==='station'?c.stations.filter(s=>g.st.includes(s.id)).map(s=>s.n+'（整个基地）').join('、')
+  :c.stations.map(s=>{const us=s.units.filter(u=>g.un.includes(u.id));return us.length?s.n+'：'+us.map(u=>u.n).join('、'):''}).filter(Boolean).join('；')}
+const hsh=s=>{let x=7;for(const ch of s)x=(x*31+ch.charCodeAt(0))>>>0;return x};
+const rng=seed=>{let s=seed;return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296}};
+function reads(u){const r=rng(hsh(u.id));if(u.t==='F')return[['土壤湿度',(48+r()*20).toFixed(0),'%'],['土壤温度',(18+r()*6).toFixed(1),'℃'],['土壤电导率',(0.8+r()*0.9).toFixed(2),'mS/cm']];
+  return[['溶解氧',u.id==='yx3'?'3.1':(5.2+r()*2.6).toFixed(1),'mg/L'],['水温',(22+r()*4).toFixed(1),'℃'],['pH',(7.4+r()*0.8).toFixed(1),'']]}
+function spark(id,stroke,w,h){const r=rng(hsh(id+'s'));let pts=[],v=.5;for(let i=0;i<24;i++){v=Math.min(.95,Math.max(.05,v+(r()-.5)*.3));pts.push((i*w/23).toFixed(1)+','+(h-3-v*(h-6)).toFixed(1))}
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img" aria-label="近 24 小时曲线" preserveAspectRatio="none"><polyline points="${pts.join(' ')}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round"/></svg>`}
+
+/* ---------------- 后台 ---------------- */
+function renderAdmin(){
+  const ins=INS.find(i=>i.id===S.ins),gs=grants.filter(g=>g.ins===S.ins),e=eff(S.ins,true);
+  let h=`<div class="crumb">平台 › 保险公司</div><div class="inslist">${INS.map(i=>{const m=eff(i.id,true);return `<button class="inscard" data-act="ins" data-id="${i.id}" aria-pressed="${i.id===S.ins}"><strong>${i.n}</strong><small>${i.people.length} 人 · ${grants.filter(g=>g.ins===i.id&&!g.revoked).length} 条授权 · ${m.size} 个塘/地块</small></button>`}).join('')}
+   <button class="inscard" data-act="noop" style="border-style:dashed;color:var(--sub);justify-content:center">＋ 新建保险公司</button></div>
+  <div class="bar"><div><strong style="font-size:17px">${ins.n}</strong> <span class="chip ok">在用</span></div><button class="btn" data-act="preview">以这家保险公司的视角预览 →</button></div>
+  <div class="tabs" role="tablist">${[['grants','授权'],['people','人员'],['screens','大屏幕账号']].map(t=>`<button role="tab" data-act="tab" data-id="${t[0]}" aria-selected="${S.tab===t[0]}">${t[1]}</button>`).join('')}</div>`;
+  if(S.tab==='grants'){
+    h+=`<div class="bar"><div class="seg" role="group" aria-label="看法"><button data-act="gview" data-id="list" aria-pressed="${S.gview==='list'}">按授权看</button><button data-act="gview" data-id="matrix" aria-pressed="${S.gview==='matrix'}">按塘看</button></div>
+      ${S.draft?'':'<button class="btn pri" data-act="new">＋ 新建授权</button>'}</div>`;
+    if(S.draft)h+=formHtml();
+    if(S.gview==='list'){
+      h+=gs.length?`<div class="grants">${gs.map(g=>{const[st,cls]=gStatus(g);return `<div class="grant ${live(g)?'':'off'}"><div>
+        <h4>${co(g.co).n}<span class="chip ${cls}">${st}</span></h4>
+        <p>${scopeText(g)}</p><p>${presetLabel(g.cats)}</p>
+        <div class="cats">${g.cats.map(c=>`<span class="chip acc">${CN[c]}</span>`).join('')}</div>
+        <p>${g.from} 至 ${g.to}${g.note?' · '+esc(g.note):''}</p></div>
+        <div class="acts">${g.revoked?'':S.confirm===g.id?`<button class="btn sm danger" data-act="revoke2" data-id="${g.id}">确认收回</button><button class="btn sm" data-act="cancelc">不收回</button>`
+          :`<button class="btn sm" data-act="edit" data-id="${g.id}">修改</button><button class="btn sm" data-act="extend" data-id="${g.id}">延期一年</button><button class="btn sm danger" data-act="revoke" data-id="${g.id}">收回</button>`}</div></div>`}).join('')}</div>`
+        :'<div class="empty">还没有授权。点“新建授权”开始。</div>';
+    }else{
+      const rows=[];COS.forEach(c=>c.stations.forEach(s=>{const us=s.units.filter(u=>e.has(u.id));if(!us.length)return;
+        rows.push(`<tr class="grp"><td colspan="${CATS.length+2}">${c.n} › ${s.n}</td></tr>`);
+        us.forEach(u=>{const x=e.get(u.id);rows.push(`<tr><td>${u.n} <span class="chip">${u.t==='F'?'地块':'塘口'}</span></td>${CATS.map(k=>`<td class="c">${x.cats.has(k[0])?'<span class="dot" title="能看"></span>':x.pend.has(k[0])?'<span class="dot pend" title="还没开始"></span>':''}</td>`).join('')}<td>${x.to}</td></tr>`)})}));
+      h+=rows.length?`<div class="scroll"><table><thead><tr><th>塘 / 地块</th>${CATS.map(k=>`<th class="c">${k[1]}</th>`).join('')}<th>到期</th></tr></thead><tbody>${rows.join('')}</tbody></table></div><span class="tag">实心点 = 现在能看；空心圈 = 授权还没到开始日期。</span>`:'<div class="empty">这家保险公司现在看不到任何塘。</div>';
+    }
+  }else if(S.tab==='people'){
+    h+=`<div class="scroll"><table><thead><tr><th>姓名</th><th>手机号</th><th>状态</th><th></th></tr></thead><tbody>${ins.people.map(p=>`<tr><td>${esc(p.n)}</td><td>${esc(p.p)}</td><td><span class="chip ${p.st==='已登录'?'ok':''}">${p.st}</span></td><td><button class="btn sm" data-act="noop">停用</button></td></tr>`).join('')}</tbody></table></div>
+    <div class="form" style="border-color:var(--line);background:var(--surface)"><div class="row"><label for="p-name">姓名</label><input class="inp" id="p-name" placeholder="例如 王经理"><label for="p-phone">手机号</label><input class="inp" id="p-phone" inputmode="numeric" placeholder="11 位手机号"><button class="btn pri" data-act="addp">添加</button></div>
+    ${S.perr?`<div class="err" role="alert">${S.perr}</div>`:''}<span class="tag">加好以后，这个人用手机号登录小程序就能看。试试输入 13800000001，这是一个已在养殖公司的号码。</span></div>`;
+  }else{
+    h+=ins.screens.length?`<div class="scroll"><table><thead><tr><th>名称</th><th>登录账号</th><th>能看的</th><th></th></tr></thead><tbody>${ins.screens.map(s=>`<tr><td>${s.n}</td><td>${s.a}</td><td>和这家保险公司的人一样</td><td><button class="btn sm" data-act="noop">重设密码</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">还没有大屏幕账号。办公室要长期挂屏时再建。</div>';
+    h+=`<div><button class="btn" data-act="noop">＋ 新建大屏幕账号</button></div>`;
+  }
+  document.getElementById('adm-main').innerHTML=h;
+}
+function formHtml(){const d=S.draft,c=co(d.co);
+  const tree=d.mode==='station'?c.stations.map(s=>`<label><input type="checkbox" data-f="st" value="${s.id}" ${d.st.includes(s.id)?'checked':''}>${s.n}（${s.units.length} 个，以后新建的自动包含）</label>`).join('')
+   :c.stations.map(s=>`<div class="st"><strong>${s.n}</strong><div class="units">${s.units.map(u=>`<label><input type="checkbox" data-f="un" value="${u.id}" ${d.un.includes(u.id)?'checked':''}>${u.n}${u.t==='F'?'（地块）':''}</label>`).join('')}</div></div>`).join('');
+  const n=d.mode==='station'?d.st.length:d.un.length,ok=n>0&&d.from<=d.to;
+  const cur=PRESETS.find(p=>p.cats.length===d.cats.length&&p.cats.every(k=>d.cats.includes(k)));
+  return `<div class="form"><h3>${S.editing?'修改授权':'新建授权'} · ${INS.find(i=>i.id===S.ins).n}</h3>
+  <div class="step"><label for="f-co">① 养殖公司</label><div><select class="inp" id="f-co" data-f="co">${COS.map(x=>`<option value="${x.id}" ${x.id===d.co?'selected':''}>${x.n}</option>`).join('')}</select></div></div>
+  <div class="step"><div class="lab">② 看哪些塘</div><div style="display:flex;flex-direction:column;gap:8px"><div class="row"><label class="radio"><input type="radio" name="mode" data-f="mode" value="station" ${d.mode==='station'?'checked':''}>整个基地</label><label class="radio"><input type="radio" name="mode" data-f="mode" value="unit" ${d.mode==='unit'?'checked':''}>指定的塘和地块</label></div><div class="tree">${tree}</div></div></div>
+  <div class="step"><div class="lab">③ 看哪些数据</div><div><div class="presets">${PRESETS.map(p=>`<button class="preset" data-act="preset" data-id="${p.id}" aria-pressed="${cur&&cur.id===p.id}"><b>${p.n}</b><small>${p.use} · ${p.cats.length} 类</small></button>`).join('')}</div>
+    <div class="checks">${CATS.map(k=>`<label><input type="checkbox" data-f="cat" value="${k[0]}" ${d.cats.includes(k[0])?'checked':''} ${k[0]==='profile'?'disabled':''}><span>${k[1]}<small>${k[2]}</small></span></label>`).join('')}</div></div></div>
+  <div class="step"><div class="lab">④ 有效期</div><div class="row"><input class="inp" type="date" data-f="from" id="f-from" aria-label="开始日期" value="${d.from}"><span>至</span><input class="inp" type="date" data-f="to" id="f-to" aria-label="结束日期" value="${d.to}"><button class="btn sm" data-act="year">从开始日起一年</button></div></div>
+  <div class="step"><label for="f-note">⑤ 备注</label><div><input class="inp" id="f-note" style="width:100%" placeholder="例如 保单号、险种（选填）" value="${esc(d.note)}"></div></div>
+  <div class="sum">${n?`${INS.find(i=>i.id===S.ins).n} 可以看 ${c.n} 的 ${scopeText(d)}；数据：${presetLabel(d.cats)}；${d.from} 至 ${d.to}。`:'请先勾选要给看的基地或塘。'}${d.from>d.to?' <span class="err">结束日期要晚于开始日期。</span>':''}</div>
+  <div class="row"><button class="btn pri" data-act="save" ${ok?'':'disabled style="opacity:.5"'}>保存授权</button><button class="btn" data-act="cancel">取消</button></div></div>`}
+function blank(){return{co:'hh',mode:'unit',st:[],un:[],cats:PRESETS[0].cats.slice(),from:TODAY,to:'2027-11-28',note:''}}
+function grabNote(){const el=document.getElementById('f-note');if(el&&S.draft)S.draft.note=el.value}
+
+document.getElementById('adm-main').addEventListener('click',ev=>{const b=ev.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,id=b.dataset.id;grabNote();
+  if(a==='ins'){S.ins=id;S.draft=null;S.editing=null;S.sBase=null;S.sUnit=null;S.mUnit=null}
+  else if(a==='tab'){S.tab=id;S.perr=''}
+  else if(a==='gview')S.gview=id;
+  else if(a==='new'){S.draft=blank();S.editing=null}
+  else if(a==='cancel'){S.draft=null;S.editing=null}
+  else if(a==='preset'){S.draft.cats=PRESETS.find(p=>p.id===id).cats.slice()}
+  else if(a==='year'){const d=new Date(S.draft.from);d.setFullYear(d.getFullYear()+1);d.setDate(d.getDate()-1);S.draft.to=d.toISOString().slice(0,10)}
+  else if(a==='save'){const d=S.draft;if(S.editing){Object.assign(grants.find(g=>g.id===S.editing),d)}else grants.push({...d,id:nextId++,ins:S.ins,revoked:false});S.draft=null;S.editing=null;S.gview='list'}
+  else if(a==='edit'){const g=grants.find(x=>x.id==id);S.draft={co:g.co,mode:g.mode,st:g.st.slice(),un:g.un.slice(),cats:g.cats.slice(),from:g.from,to:g.to,note:g.note};S.editing=g.id}
+  else if(a==='extend'){const g=grants.find(x=>x.id==id);const d=new Date(g.to);d.setFullYear(d.getFullYear()+1);g.to=d.toISOString().slice(0,10)}
+  else if(a==='revoke')S.confirm=+id;
+  else if(a==='cancelc')S.confirm=null;
+  else if(a==='revoke2'){grants.find(x=>x.id==id).revoked=true;S.confirm=null}
+  else if(a==='preview'){setView('mini');return}
+  else if(a==='addp'){const n=document.getElementById('p-name').value.trim(),p=document.getElementById('p-phone').value.replace(/\D/g,'');
+    if(!n)S.perr='请填姓名。';else if(p.length!==11)S.perr='手机号要 11 位。';else if(p==='13800000001')S.perr='这个手机号已经是养殖公司的人，不能再加为保险公司的人。';
+    else{INS.find(i=>i.id===S.ins).people.push({n,p:p.replace(/(\d{3})(\d{4})(\d{4})/,'$1 $2 $3'),st:'还没登录过'});S.perr=''}}
+  else return;
+  renderAdmin()});
+document.getElementById('adm-main').addEventListener('change',ev=>{const t=ev.target,f=t.dataset.f,d=S.draft;if(!f||!d)return;grabNote();
+  if(f==='co'){d.co=t.value;d.st=[];d.un=[]}else if(f==='mode'){d.mode=t.value}
+  else if(f==='st'||f==='un'){d[f]=t.checked?[...d[f],t.value]:d[f].filter(x=>x!==t.value)}
+  else if(f==='cat'){d.cats=CATS.map(k=>k[0]).filter(k=>k===t.value?t.checked:d.cats.includes(k))}
+  else if(f==='from'||f==='to'){if(t.value)d[f]=t.value}
+  renderAdmin()});
+
+/* ---------------- 小程序 ---------------- */
+function uStatus(u,x){if(x.cats.has('alert')&&ALERTS.some(a=>a.u===u.id&&a.st==='处理中'))return['预警中','bad'];if(x.cats.has('dev')&&OFFLINE.includes(u.id))return['设备离线','warn'];return x.cats.has('dev')?['正常','ok']:['','']}
+function renderMini(){const ins=INS.find(i=>i.id===S.ins),e=eff(S.ins),el=document.getElementById('phone');let h='';
+  const list=allUnits().filter(u=>e.has(u.id));
+  if(S.mUnit&&!e.has(S.mUnit))S.mUnit=null;
+  if(S.mUnit){const u=unit(S.mUnit),x=e.get(u.id),c=x.cats,F=u.t==='F',rd=reads(u),[st,cls]=uStatus(u,x),al=ALERTS.filter(a=>a.u===u.id);
+    const none='<div class="nodata">暂无数据</div>';
+    h=`<div class="ph-head"><button class="back" data-m="back">‹ 返回</button><b>${u.n}</b><small>${u.co.n} › ${u.st.n} · 可查看到 ${x.to}</small></div><div class="ph-body">
+    <div class="sec"><h5>基本档案${st?`<span class="chip ${cls}">${st}</span>`:''}</h5><div class="kv"><span>类型</span><b>${F?'地块':'塘口'}</b><span>面积</span><b>${F?'12.5 亩':'8.0 亩'}</b><span>${F?'作物':'品种'}</span><b>${F?'水稻':'南美白对虾'}</b><span>位置</span><b>已标定地理范围</b></div></div>
+    ${c.has('read')?`<div class="sec"><h5>读数和曲线<span class="tag">2 分钟前</span></h5><div class="vals">${rd.map(r=>`<div class="val"><small>${r[0]}</small><b class="${u.id==='yx3'&&r[0]==='溶解氧'?'lo':''}">${r[1]}</b> <small style="display:inline">${r[2]}</small></div>`).join('')}</div>${spark(u.id,'#0E8586',320,54)}<span class="tag">${rd[0][0]} · 近 24 小时</span></div>`:''}
+    ${c.has('dev')?`<div class="sec"><h5>设备状态</h5><div class="kv"><span>采集盒子</span><b>${OFFLINE.includes(u.id)?'离线（3 小时前）':'在线'}</b><span>探头</span><b>${F?'土壤三合一 1 支':'溶氧、pH、水温 共 3 支'}</b></div></div>`:''}
+    ${c.has('alert')?`<div class="sec"><h5>预警</h5>${F?none:al.length?al.map(a=>`<div><b>${a.t}</b> <span class="chip ${a.st==='处理中'?'bad':'ok'}">${a.st}</span><div class="tag">${a.d} · ${a.time}</div></div>`).join(''):'<div class="nodata">近 30 天没有预警</div>'}</div>`:''}
+    ${c.has('ai')?`<div class="sec"><h5>AI 分析和建议</h5>${F?none:`<div>${u.id==='yx3'?'凌晨溶解氧持续走低，建议提前开增氧机。':'水质平稳，未见明显风险。'}</div><span class="tag">AI 输出仅作参考</span>`}</div>`:''}
+    ${c.has('rec')?`<div class="sec"><h5>养殖记录</h5>${F?none:`<div class="tl"><div><time>11-28</time><span>投喂 42 kg</span></div><div><time>11-27</time><span>记死亡 约 0.6 kg</span></div><div><time>11-20</time><span>补苗 2 万尾</span></div><div><time>10-08</time><span>放苗 30 万尾</span></div></div>`}</div>`:''}
+    ${c.has('photo')?`<div class="sec"><h5>现场照片</h5><div class="pics">${['11-28','11-25','11-20'].map(d=>`<div class="pic ${F?'f':''}">${d}</div>`).join('')}</div></div>`:''}
+    ${c.has('doc')?`<div class="sec"><h5>报告和检测资料</h5>${F?none:'<div class="kv"><span>养殖报告</span><b>2026 年 11 月</b><span>检测报告</span><b>水质检测 11-12</b></div>'}</div>`:''}
+    ${c.has('wx')?`<div class="sec"><h5>天气</h5><div class="kv"><span>现在</span><b>多云 23℃ 东北风 3 级</b><span>明天</span><b>小雨 19–24℃</b></div></div>`:''}
+    </div>`;
+  }else if(S.mTab==='home'){
+    const act=list.filter(u=>uStatus(u,e.get(u.id))[0]==='预警中').length,off=list.filter(u=>uStatus(u,e.get(u.id))[0]==='设备离线').length;
+    const f=S.mFilter,show=list.filter(u=>f==='all'||(f==='alert'&&uStatus(u,e.get(u.id))[0]==='预警中')||(f==='P'&&u.t==='P')||(f==='F'&&u.t==='F'));
+    let body='',last='';show.forEach(u=>{const g=u.co.n+' › '+u.st.n;if(g!==last){body+=`<div class="gtitle">${g}</div>`;last=g}const x=e.get(u.id),[st,cls]=uStatus(u,x);
+      body+=`<button class="ucard" data-m="unit" data-id="${u.id}"><div class="hd"><b>${u.n}</b><span><span class="chip">${u.t==='F'?'地块':'塘口'}</span> ${st?`<span class="chip ${cls}">${st}</span>`:''}</span></div>
+      ${x.cats.has('read')?`<div class="vals">${reads(u).map(r=>`<div class="val"><small>${r[0]}</small><b class="${u.id==='yx3'&&r[0]==='溶解氧'&&x.cats.has('alert')?'lo':''}">${r[1]}</b></div>`).join('')}</div>`:'<span class="tag">只开放了档案</span>'}</button>`});
+    h=`<div class="ph-head"><b>${ins.n}</b><small>${ins.people[0].n} · 只读</small></div><div class="ph-body">
+      <div class="stats"><div class="stat"><b>${list.length}</b><small>塘 / 地块</small></div><div class="stat"><b style="color:${act?'var(--bad)':'inherit'}">${act}</b><small>预警中</small></div><div class="stat"><b>${off}</b><small>设备离线</small></div></div>
+      <div class="filters">${[['all','全部'],['alert','有预警'],['P','塘口'],['F','地块']].map(x=>`<button data-m="filter" data-id="${x[0]}" aria-pressed="${f===x[0]}">${x[1]}</button>`).join('')}</div>
+      ${show.length?body:`<div class="empty">${list.length?'没有符合的塘。':'暂时没有可以查看的塘。<br>授权生效后会出现在这里。'}</div>`}</div>`;
+  }else if(S.mTab==='alerts'){const al=ALERTS.filter(a=>e.has(a.u)&&e.get(a.u).cats.has('alert'));
+    h=`<div class="ph-head"><b>预警</b><small>只包含开放了“预警”的塘</small></div><div class="ph-body">${al.length?al.map(a=>{const u=unit(a.u);return `<button class="ucard" data-m="unit" data-id="${u.id}"><div class="hd"><b>${a.t}</b><span class="chip ${a.st==='处理中'?'bad':'ok'}">${a.st}</span></div><div>${u.co.n} › ${u.st.n} › ${u.n}</div><span class="tag">${a.d} · ${a.time}</span></button>`}).join(''):'<div class="empty">没有预警。</div>'}</div>`;
+  }else{h=`<div class="ph-head"><b>我的</b><small>${ins.people[0].n} · ${ins.people[0].p}</small></div><div class="ph-body">
+      <div class="sec"><div class="kv"><span>所属</span><b>${ins.n}</b><span>身份</span><b>保险公司人员（只读）</b></div></div>
+      <div class="sec"><div class="sw"><div><b>接收预警提醒</b><div class="tag">塘出预警时，微信通知我</div></div><button class="toggle" role="switch" aria-checked="${S.push}" aria-label="接收预警提醒" data-m="push"></button></div></div>
+      <div class="sec"><button class="btn pri" data-m="noop">扫码登录大屏</button><button class="btn" data-m="noop">退出登录</button></div></div>`}
+  if(!S.mUnit)h+=`<div class="ph-tab">${[['home','首页'],['alerts','预警'],['me','我的']].map(t=>`<button data-m="tab" data-id="${t[0]}" aria-pressed="${S.mTab===t[0]}">${t[1]}</button>`).join('')}</div>`;
+  el.innerHTML=h}
+document.getElementById('phone').addEventListener('click',ev=>{const b=ev.target.closest('[data-m]');if(!b)return;const a=b.dataset.m,id=b.dataset.id;
+  if(a==='unit')S.mUnit=id;else if(a==='back')S.mUnit=null;else if(a==='tab')S.mTab=id;else if(a==='filter')S.mFilter=id;else if(a==='push')S.push=!S.push;else return;renderMini()});
+
+/* ---------------- 大屏 ---------------- */
+function renderScreen(){const ins=INS.find(i=>i.id===S.ins),e=eff(S.ins),el=document.getElementById('scr');
+  const bases=COS.flatMap(c=>c.stations.filter(s=>s.units.some(u=>e.has(u.id))).map(s=>({...s,co:c})));
+  if(!bases.length){el.innerHTML=`<div class="scr-top"><b>${ins.n} · 承保监测</b></div><div class="sp"><span class="smuted">暂时没有可以查看的基地。</span></div>`;return}
+  if(!bases.some(b=>b.id===S.sBase))S.sBase=bases[0].id;
+  const base=bases.find(b=>b.id===S.sBase),us=base.units.filter(u=>e.has(u.id)).map(u=>({...u,st:base,co:base.co}));
+  if(!us.some(u=>u.id===S.sUnit))S.sUnit=us[0].id;
+  const sel=us.find(u=>u.id===S.sUnit),sx=e.get(sel.id).cats,any=k=>us.some(u=>e.get(u.id).cats.has(k));
+  const stOf=u=>uStatus(u,e.get(u.id)),al=ALERTS.filter(a=>us.some(u=>u.id===a.u&&e.get(u.id).cats.has('alert')));
+  const cls=s=>s==='预警中'?'st-bad':s==='设备离线'?'st-warn':'st-ok';
+  const col={'预警中':'var(--s-bad)','设备离线':'var(--s-warn)'};
+  const W=560,H=300,n=us.length,cw=Math.min(150,(W-40)/Math.min(n,3)-14);
+  const map=us.map((u,i)=>{const cx=30+(i%3)*(cw+14),cy=40+Math.floor(i/3)*120,s=stOf(u)[0],c=col[s]||'var(--s-accent)',on=u.id===S.sUnit;
+    return `<g data-s="unit" data-id="${u.id}" style="cursor:pointer"><rect x="${cx}" y="${cy}" width="${cw}" height="96" rx="${u.t==='F'?4:18}" fill="${on?'rgba(58,216,196,.16)':'rgba(58,216,196,.06)'}" stroke="${c}" stroke-width="${on?2.5:1.2}"/>
+    <text x="${cx+12}" y="${cy+26}" fill="var(--s-ink)" font-size="14" font-weight="600">${u.n}</text><text x="${cx+12}" y="${cy+46}" fill="var(--s-sub)" font-size="11">${u.t==='F'?'地块':'塘口'}${s?' · '+s:''}</text>
+    ${e.get(u.id).cats.has('read')?`<text x="${cx+12}" y="${cy+78}" fill="${c}" font-size="18" font-weight="600">${reads(u)[0][1]}</text><text x="${cx+12+reads(u)[0][1].length*11}" y="${cy+78}" fill="var(--s-sub)" font-size="10"> ${reads(u)[0][0]}</text>`:''}</g>`}).join('');
+  const rd=reads(sel);
+  el.innerHTML=`<div class="scr-top"><div><b>${ins.n} · 承保监测</b> <small>只读 · 2026-11-29 10:24</small></div><div class="sbase">${bases.map(b=>`<button data-s="base" data-id="${b.id}" aria-pressed="${b.id===S.sBase}">${b.co.n} · ${b.n}</button>`).join('')}</div></div>
+  <div class="scr-grid"><div class="scol">
+     <div class="sp"><h6>承保概况</h6><div class="snum"><div><b>${us.length}</b><small>塘 / 地块</small></div><div><b>${any('dev')?us.filter(u=>!OFFLINE.includes(u.id)).length:'–'}</b><small>设备在线</small></div><div><b class="${al.some(a=>a.st==='处理中')?'st-bad':''}">${any('alert')?al.filter(a=>a.st==='处理中').length:'–'}</b><small>预警中</small></div></div></div>
+     <div class="sp"><h6>塘和地块</h6><div class="slist">${us.map(u=>{const s=stOf(u)[0];return `<button data-s="unit" data-id="${u.id}" aria-pressed="${u.id===S.sUnit}"><span>${u.n}</span><span class="${cls(s)}">${s||'已授权'}</span></button>`}).join('')}</div></div>
+   </div>
+   <div class="sp"><h6>${base.n} · 承保范围</h6><svg class="smap" viewBox="0 0 ${W} ${H}" role="img" aria-label="被授权的塘和地块分布示意"><rect x="1" y="1" width="${W-2}" height="${H-2}" rx="8" fill="rgba(255,255,255,.02)" stroke="var(--s-line)"/>${map}</svg><span class="smuted">只画出授权给 ${ins.n} 的塘和地块，这个基地的其他塘不出现。</span></div>
+   <div class="scol">
+     <div class="sp"><h6>${sel.n}</h6>${sx.has('read')?`<div class="sread">${rd.map(r=>`<div><small>${r[0]}</small><b>${r[1]}</b></div>`).join('')}</div>${spark(sel.id,'#3AD8C4',220,56)}<span class="smuted">${rd[0][0]} · 近 24 小时</span>`:'<span class="smuted">这口塘只开放了档案。</span>'}</div>
+     ${any('alert')?`<div class="sp"><h6>预警</h6>${al.length?al.map(a=>`<div class="salert"><b>${unit(a.u).n} · ${a.t}</b><small>${a.d} · ${a.time} · ${a.st}</small></div>`).join(''):'<span class="smuted">当前没有预警</span>'}</div>`:''}
+   </div></div>`}
+document.getElementById('scr').addEventListener('click',ev=>{const b=ev.target.closest('[data-s]');if(!b)return;if(b.dataset.s==='base'){S.sBase=b.dataset.id;S.sUnit=null}else S.sUnit=b.dataset.id;renderScreen()});
+
+/* ---------------- 切换 ---------------- */
+function renderWho(){document.querySelectorAll('[data-who]').forEach(el=>{el.innerHTML=INS.map(i=>`<button data-who-id="${i.id}" aria-pressed="${i.id===S.ins}">${i.n}</button>`).join('')})}
+document.addEventListener('click',ev=>{const w=ev.target.closest('[data-who-id]');if(w){S.ins=w.dataset.whoId;S.mUnit=null;S.sBase=null;S.sUnit=null;S.draft=null;renderAll();return}
+  const v=ev.target.closest('[data-view]');if(v)setView(v.dataset.view)});
+function setView(v){S.view=v;['admin','mini','screen'].forEach(k=>{document.getElementById('v-'+k).hidden=k!==v});
+  document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===v));renderAll();try{history.replaceState(null,'','#'+v)}catch(e){}}
+function renderAll(){renderWho();renderAdmin();renderMini();renderScreen()}
+const start=(location.hash||'').slice(1);setView(['admin','mini','screen'].includes(start)?start:'admin');
+window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(['admin','mini','screen'].includes(v)&&v!==S.view)setView(v)});
+</script>
