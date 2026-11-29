@@ -323,7 +323,9 @@ def test_http_company_admin_adding_insurer_phone_is_409(scene):  # noqa: F811
     committed_insurer(scene.person("保险人员", phone=phone))
     boss = scene.client("超管")
     checked = boss.post(scene.path("/members/phone-check"), json={"phone": phone})
-    assert checked.status_code == 200 and checked.json()["data"]["outcome"] == "INSURER"
+    # 对养殖公司一侧只给中性结果：不能区分“保险人员”和其他不能加的号
+    assert checked.status_code == 200 and checked.json()["data"] == {"outcome": "NOT_ADDABLE"}
+    assert "INSURER" not in checked.text and "保险" not in checked.text
     response = boss.post(scene.path("/members"), json=command(
         display_name="王小明", phone=phone, role_code="FARMER",
         scope={"mode": "UNITS", "unit_ids": scene.ids.units["east"][:1]}))

@@ -77,7 +77,7 @@ export default function AddPersonDrawer({ mode, onClose, client, org, authority,
       if (!choice) {
         const found = await peopleApi.phoneCheck(client, org, normalized)
         if (found.outcome === 'ACTIVE_HERE' || found.outcome === 'STOPPED') { setCheck(found); return }
-        if (found.outcome === 'INSURER') { setFormError('这个手机号不能添加，请联系平台'); return }
+        if (found.outcome === 'NOT_ADDABLE') { setFormError('这个手机号不能添加，请联系平台'); return }
       }
       const result = await peopleApi.add(client, org, { display_name: name.trim(), phone: normalized, role_code: role, scope: toScopeInput(scope), ...(choice ? { if_stopped: choice } : {}) })
       setDone(result); setCheck(null)

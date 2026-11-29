@@ -250,6 +250,9 @@ def phone_check(tx, body):
     phone = normalize_phone(body.phone)
     judged = sql(tx, "SELECT farm.member_phone_check(%s) AS v", (phone,))["v"]
     outcome = judged["outcome"]
+    if outcome == "INSURER":
+        # 库里的 INSURER 不透给养殖公司一侧：只说“不能添加”，不能借此探出谁是保险公司的人
+        return {"outcome": "NOT_ADDABLE"}
     result = {"outcome": outcome}
     if outcome in {"ACTIVE_HERE", "STOPPED"} and judged.get("display_name"):
         # 只有在本公司有（过）成员关系的人才带姓名（SQL 已按此返回）

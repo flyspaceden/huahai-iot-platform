@@ -109,8 +109,8 @@ it('已停用的人：可恢复或“是另一个人”（先确认后果，再�
   await waitFor(() => expect(find(calls, '/organizations/o/members', 'POST')?.[2]).toMatchObject({ if_stopped: 'NEW_PERSON', phone: '+8613700000005' }))
 })
 
-it('手机号是保险公司的人：查号就停下，提示联系平台，不透露原因、不提交添加', async () => {
-  const calls = mount({ handler: path => path.endsWith('/members/phone-check') ? { outcome: 'INSURER' } : undefined })
+it('手机号不能添加（NOT_ADDABLE）：查号就停下，提示联系平台，不透露原因、不提交添加', async () => {
+  const calls = mount({ handler: path => path.endsWith('/members/phone-check') ? { outcome: 'NOT_ADDABLE' } : undefined })
   const drawer = await fillAdd('钱经理', '13900000007')
   fireEvent.click(drawer.getByRole('button', { name: '添加' }))
   expect(await drawer.findByText('这个手机号不能添加，请联系平台')).toBeVisible()

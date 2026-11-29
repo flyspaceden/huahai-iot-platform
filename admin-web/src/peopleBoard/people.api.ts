@@ -42,8 +42,8 @@ export interface MemberAuthority {
   assignable_roles: RoleCode[]
   pending_count: number
 }
-/** INSURER：这个号是保险公司的人（071）；养殖公司一侧只提示“联系平台”，不透露原因。 */
-export type PhoneOutcome = 'NEW' | 'SAME_PERSON' | 'ACTIVE_HERE' | 'STOPPED' | 'INSURER'
+/** NOT_ADDABLE：这个号不能加进养殖公司；接口不说原因，界面只提示“联系平台”。 */
+export type PhoneOutcome = 'NEW' | 'SAME_PERSON' | 'ACTIVE_HERE' | 'STOPPED' | 'NOT_ADDABLE'
 export interface PhoneCheck { outcome: PhoneOutcome; display_name?: string; member?: MemberItem; stopped_here?: boolean; can_be_new_person?: boolean
   /** 当前人能否选“是另一个人”（旧主人没在本公司待过时只有公司超管能选）；旧服务不返回时按 can_be_new_person。 */
   new_person_allowed?: boolean }

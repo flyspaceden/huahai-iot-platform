@@ -163,7 +163,7 @@ B 全程为 `39d7a31c6bba2000e9037ea7f9df433f3c304ebe4bb79dbb853c7a7f39bbf8b1`�
 
 ## 7. 遗留
 
-- 小程序不在本仓库：养殖公司在小程序里加人 / 改手机号查到 `member_phone_check` 的新结果 `INSURER` 时的显示（应为“这个手机号不能添加，请联系平台”），要在小程序仓库补。
+- 小程序不在本仓库：养殖公司在小程序里加人时，查手机号接口（`POST …/members/phone-check`）可能返回新结果 `NOT_ADDABLE`，小程序按 `NOT_ADDABLE` 显示“这个手机号不能添加，请联系平台”，要在小程序仓库补（接口对养殖公司一侧不再出现 `INSURER`）。
   服务端加人已用 `PHONE_NOT_ADDABLE` 拦住，不会加成。
 - `farm.insurer_can_read_unit`（替身事务里的逐塘再核）直接判人员与保险公司在用，没有再判 `business_users.status`；入口 `insurer_access.view` 先经 `current_insurer()`，平台停用的人到不了替身事务。第 2 期接九类数据时留意。
 - 测试环境：`tests/test_pond_catalog.py`、`test_remote_monitoring.py`、`test_remote_sensing_refresh.py`、`test_remote_water_quality.py` 需要 numpy / rasterio，项目依赖里没有声明，本机全量跑时排除。
