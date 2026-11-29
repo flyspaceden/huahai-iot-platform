@@ -64,6 +64,15 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
+-- 前置检查：074 必须已执行（下面改写的 admin_rpc.insurer_member_unbind_wechat 调 074 的
+-- farm.insurer_person_unbind_wechat；plpgsql 建函数时不校验被调函数，所以在这里先核）
+DO $$
+BEGIN
+  IF to_regprocedure('farm.insurer_person_unbind_wechat(uuid)') IS NULL THEN
+    RAISE EXCEPTION '076 被拒绝：074 尚未执行，先执行 074' USING ERRCODE = '55000';
+  END IF;
+END $$;
+
 -- ── 表 ───────────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS farm.insurer_channel_bindings (
     user_id uuid NOT NULL REFERENCES farm.business_users(user_id),

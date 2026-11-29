@@ -7,10 +7,18 @@
 -- admin_rpc.revoke_user_sessions 作废它全部电脑会话（否则回退后它们是带 VIEWER 角色和短信手机号身份的普通
 -- “无公司范围账号”，能用短信验证码登进后台）。账号行、角色、手机号身份、linked_admin_user_id 保留不删。
 -- 回退顺序：须先回代码（后台按新表放行保险接口、拒绝其他接口），再执行本脚本；之后才能回退 074。
--- 可重复执行。
+-- 074 已回退时拒绝执行。可重复执行。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
+
+-- 回退顺序守卫：074 已回退时拒绝（本脚本会把 074 版 insurer_can_read_unit 写回去，与“074 已回退”不一致）
+DO $$
+BEGIN
+  IF to_regprocedure('farm.insurer_person_stop_sessions(uuid)') IS NULL THEN
+    RAISE EXCEPTION '075 回退被拒绝：074 已回退，回退顺序应为 076 → 075 → 074' USING ERRCODE = '55000';
+  END IF;
+END $$;
 
 DROP FUNCTION IF EXISTS farm.insurer_preview(uuid);
 DROP FUNCTION IF EXISTS admin_rpc.insurer_screen_identity(uuid);
