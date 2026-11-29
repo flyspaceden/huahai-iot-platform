@@ -177,14 +177,25 @@ def install_company_opening_routes(
         key = idempotency_key(request)
         phone, hashed = phone_identity(payload.phone)
         adder = repository_method("add_company_super_admin")
-        result = rpc(lambda: adder(
-            str(organization_id),
-            display_name=payload.name,
-            phone=phone,
-            phone_hash=hashed,
-            password_hash=shadow_password_hash(),
-            command_id=command_id(principal, f"company.super_admin.add:{organization_id}", key),
-        ))
+        platform = SystemRole.PLATFORM_SUPER_ADMIN in effective_user(principal.user, clock()).roles
+
+        def add():
+            try:
+                return adder(
+                    str(organization_id),
+                    display_name=payload.name,
+                    phone=phone,
+                    phone_hash=hashed,
+                    password_hash=shadow_password_hash(),
+                    command_id=command_id(principal, f"company.super_admin.add:{organization_id}", key),
+                )
+            except MetadataRepositoryError as exc:
+                # 养殖公司一侧（不是平台超管）不透露“这是保险公司的人”，只说不能添加
+                if exc.reason_code == "PHONE_BELONGS_TO_INSURER" and not platform:
+                    raise api_error(409, "PHONE_NOT_ADDABLE", "这个手机号不能添加，请联系平台") from None
+                raise
+
+        result = rpc(add)
         return success(request, result)
 
     @app.post(f"{PREFIX}/auth/password/set")

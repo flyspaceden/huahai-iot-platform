@@ -71,6 +71,8 @@ def build(*, sms=True):
         # 登录名只是以 sms_ 开头的普通账号（不是短信账号）
         AdminUser("ops", "sms_ops", "运维", password_hash, frozenset({SystemRole.VIEWER}),
                   organization_scopes=frozenset({ORG})),
+        AdminUser("company-admin", "company-admin", "公司超管", password_hash, frozenset({SystemRole.ORG_ADMIN}),
+                  organization_scopes=frozenset({ORG})),
     ]
     repo = FakeRepo(users=users)
     service = None
@@ -361,3 +363,31 @@ def test_open_company_insurer_phone_message():
             "reason_code": "PHONE_BELONGS_TO_INSURER",
             "message": "这个手机号已经是保险公司的人",
         }
+
+
+def test_add_super_admin_insurer_phone_hidden_from_company_admin():
+    """加公司超管时手机号是保险公司在用人员：公司超管只看到“不能添加”，平台超管照旧看到原因。"""
+    from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+
+    client, repo = build()
+
+    def insurer(organization_id, **kwargs):
+        raise MetadataRepositoryError(409, "PHONE_BELONGS_TO_INSURER", "insurer")
+
+    repo.add_company_super_admin = insurer
+    with client:
+        csrf = login(client, "company-admin")
+        response = write(client, csrf, f"/organizations/{ORG}/super-admins",
+                         {"name": "李", "phone": "13900001111"})
+        assert response.status_code == 409, response.text
+        assert response.json()["error"] == {
+            "reason_code": "PHONE_NOT_ADDABLE",
+            "message": "这个手机号不能添加，请联系平台",
+        }
+        assert "保险" not in response.text and "INSURER" not in response.text
+    with client:
+        csrf = login(client, "platform")
+        response = write(client, csrf, f"/organizations/{ORG}/super-admins",
+                         {"name": "李", "phone": "13900001111"}, key="key-2")
+        assert response.status_code == 409, response.text
+        assert response.json()["error"]["reason_code"] == "PHONE_BELONGS_TO_INSURER"
