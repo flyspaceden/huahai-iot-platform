@@ -16,6 +16,7 @@ from test_insurers_070_postgres import (
     _add_member,
     _admin_user,
     _body,
+    _cmd,
     _company,
     _create,
     _person,
@@ -335,6 +336,21 @@ def test_binding_and_subscription_are_own_only(scene):
     assert flags == {a: (True, True), scene.a2["user_id"]: (False, False)}
 
 
+def test_admin_unbind_wechat_drops_oa_binding(scene):
+    """平台解除微信绑定（通常是换了微信）：连同这个人的服务号绑定一起删，旧微信不再收提醒；别人的不动。"""
+    c = scene.c
+    a, a2 = scene.a1["user_id"], scene.a2["user_id"]
+    _as_insurer(c, a, "SELECT farm.insurer_oa_bind(%s,'oa-unbind-a',true)", (OA,))
+    _as_insurer(c, a2, "SELECT farm.insurer_oa_bind(%s,'oa-unbind-a2',true)", (OA,))
+    _act_as(c, scene.admin, scene.session)
+    result = _one(c, "SELECT admin_rpc.insurer_member_unbind_wechat(%s,%s::jsonb)",
+                  (scene.a1["insurer_member_id"], _cmd()))
+    _owner(c)
+    assert result["wechat_bound"] is False
+    assert c.execute("SELECT user_id::text FROM farm.insurer_channel_bindings WHERE user_id = ANY(%s::uuid[])",
+                     ([a, a2],)).fetchall() == [(a2,)]  # a 的没了，a2 的还在
+
+
 def _in_notifications_scope(c, org):
     c.execute("RESET ROLE")
     c.execute("SET LOCAL SESSION AUTHORIZATION huahai_farm_runtime")  # runtime_task_session 要求会话账号是运行账号
@@ -410,10 +426,14 @@ def test_migration_076_round_trip():
             "CREATE OR REPLACE FUNCTION farm.runtime_task_scopes(")
         assert _body_of(c, "admin_rpc.insurer_member_list(uuid)") == _original(
             "sql/baseline/next/070_insurers.sql", "CREATE OR REPLACE FUNCTION admin_rpc.insurer_member_list(")
+        assert _body_of(c, "admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)") == _original(
+            "sql/baseline/next/074_insurer_phase2.sql",
+            "CREATE OR REPLACE FUNCTION admin_rpc.insurer_member_unbind_wechat(")
         c.execute(_strip(UP.read_text()))
         c.execute(_strip(UP.read_text()))  # 可重复执行
         assert all(_one(c, "SELECT to_regprocedure(%s)", (f,)) is not None for f in FUNCTIONS)
         assert "insurer_alert_deliveries" in _body_of(c, "farm.runtime_task_scopes(text,uuid,uuid,integer)")
+        assert "insurer_channel_bindings" in _body_of(c, "admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)")
         owners = c.execute("SELECT c.relname, pg_get_userbyid(c.relowner) FROM pg_class c "
                            "WHERE c.oid IN (" + ",".join(f"'farm.{t}'::regclass" for t in TABLES) + ")").fetchall()
         assert {o for _, o in owners} == {"huahai_owner"}

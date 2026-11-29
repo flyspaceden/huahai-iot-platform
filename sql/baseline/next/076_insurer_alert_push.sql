@@ -51,10 +51,14 @@
 --                              清单内（sql/postgresql/farm/150_history_projection.sql 及 024 / 073 的重新批准都没有它），
 --                              043–073 也没有再重定义过它。
 --   admin_rpc.insurer_member_list  取 070 的定义，每个 Member 多两项 alert_push、oa_bound；属主、授权不变。
---   补充授权：huahai_admin_rpc_owner 对 farm.insurer_channel_bindings 的 SELECT (user_id, channel)（人员列表算 oa_bound）。
+--   admin_rpc.insurer_member_unbind_wechat  取 074 的定义逐字保留，只在解除微信身份之后加一句删这个人的
+--                              farm.insurer_channel_bindings 行（换了微信，旧微信不再收提醒）；属主、授权不变。
+--   补充授权：huahai_admin_rpc_owner 对 farm.insurer_channel_bindings 的 SELECT (user_id, channel)（人员列表算 oa_bound）
+--   和 DELETE（后台解除微信绑定时删服务号绑定）。
 -- 新函数一律 SECURITY DEFINER + search_path=pg_catalog + 全限定名 + REVOKE PUBLIC。
 -- 依赖 005（farm.alerts）、042（runtime_task_scopes 原文）、070（保险公司表、farm.insurer_grant_unit_rows）、
--- 072（farm.current_insurer）；不依赖 074 / 075。不改 farm.can_read_unit，不在历史投影函数指纹契约内。
+-- 072（farm.current_insurer）、074（admin_rpc.insurer_member_unbind_wechat 原文）；不依赖 075。
+-- 不改 farm.can_read_unit，不在历史投影函数指纹契约内。
 -- 只加不删已有数据，可重复执行。回退：sql/baseline/next/rollback/076_insurer_alert_push_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -574,5 +578,52 @@ $$;
 ALTER FUNCTION admin_rpc.insurer_member_list(uuid) OWNER TO huahai_admin_rpc_owner;
 REVOKE ALL ON FUNCTION admin_rpc.insurer_member_list(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION admin_rpc.insurer_member_list(uuid) TO huahai_admin_login;
+
+-- ── 后台解除微信绑定：074 定义逐字保留，只加“删这个人的服务号绑定” ──────────────────────────
+-- 平台解除微信绑定通常是换了微信，旧微信不该再收保险预警提醒；属主、授权不变。
+GRANT DELETE ON TABLE farm.insurer_channel_bindings TO huahai_admin_rpc_owner;
+CREATE OR REPLACE FUNCTION admin_rpc.insurer_member_unbind_wechat(p_member_id uuid, command_value jsonb)
+RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  actor uuid;
+  key_hash character(64);
+  cached jsonb;
+  member farm.insurer_members%ROWTYPE;
+  v_phone text;
+  before_value jsonb;
+  result jsonb;
+BEGIN
+  actor := admin_rpc.role_settings_actor();
+  IF p_member_id IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
+  key_hash := admin_rpc.insurer_command_key('insurer.member.unbind_wechat', command_value);
+  cached := admin_rpc.begin_idempotent_write(actor, 'insurer.member.unbind_wechat', key_hash,
+    encode(public.digest(jsonb_build_object('member_id', p_member_id)::text, 'sha256'), 'hex'));
+  IF cached IS NOT NULL THEN RETURN cached; END IF;
+
+  -- 先取手机号锁再锁行（与 insurer_member_add / update 同一顺序）
+  SELECT b.phone INTO v_phone FROM farm.insurer_members m JOIN farm.business_users b ON b.user_id = m.user_id
+  WHERE m.insurer_member_id = p_member_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
+  IF v_phone IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('company-super-admin-phone:' || v_phone, 0));
+  END IF;
+  SELECT * INTO member FROM farm.insurer_members m WHERE m.insurer_member_id = p_member_id FOR UPDATE;
+  before_value := admin_rpc.insurer_member_json(p_member_id);
+  PERFORM farm.insurer_person_unbind_wechat(member.user_id);
+  DELETE FROM farm.insurer_channel_bindings cb WHERE cb.user_id = member.user_id;
+
+  result := admin_rpc.insurer_member_json(p_member_id);
+  PERFORM admin_rpc.insurer_write_audit(actor, 'insurer.member.unbind_wechat', key_hash, command_value,
+    'insurer_member', p_member_id, NULL, before_value, result);
+  PERFORM admin_rpc.finish_idempotent_write(actor, 'insurer.member.unbind_wechat', key_hash, result);
+  RETURN result;
+END
+$$;
+ALTER FUNCTION admin_rpc.insurer_member_unbind_wechat(uuid, jsonb) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.insurer_member_unbind_wechat(uuid, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.insurer_member_unbind_wechat(uuid, jsonb) TO huahai_admin_login;
 
 COMMIT;

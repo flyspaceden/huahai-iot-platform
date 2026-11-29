@@ -1,11 +1,12 @@
 -- 回退 076_insurer_alert_push：farm.runtime_task_scopes 还原为 042 的原文（去掉保险发送记录那一支），
 -- admin_rpc.insurer_member_list 还原为 070 的原文（去掉 alert_push、oa_bound），属主与授权不变；
+-- admin_rpc.insurer_member_unbind_wechat 还原为 074 的原文（去掉删服务号绑定那一句），属主与授权不变；
 -- 删 076 的 9 个对外函数和 4 个内部函数，删三张表 farm.insurer_alert_deliveries / insurer_alert_subscriptions /
 -- insurer_channel_bindings（huahai_admin_rpc_owner 的列权限随表一起删掉）。
 -- 注意：删表会丢掉保险人员的服务号绑定、小程序订阅额度和全部保险预警发送记录；farm.insurer_members.alert_push
 -- 是 070 的列，不动。须先回代码（通知进程和农事接口会调用这些函数），再执行本脚本。
 -- 若 076 之外还有函数引用这些表或函数，本脚本拒绝执行。不涉及历史投影函数指纹契约。
--- 可重复执行（076 未执行时只把两个函数重写为同一原文）。
+-- 可重复执行（076 未执行时只把三个函数重写为同一原文）。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -89,6 +90,49 @@ ALTER FUNCTION admin_rpc.insurer_member_list(uuid) OWNER TO huahai_admin_rpc_own
 REVOKE ALL ON FUNCTION admin_rpc.insurer_member_list(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION admin_rpc.insurer_member_list(uuid) TO huahai_admin_login;
 
+-- ── 后台解除微信绑定：074 原文 ─────────────────────────────────────────────────
+CREATE OR REPLACE FUNCTION admin_rpc.insurer_member_unbind_wechat(p_member_id uuid, command_value jsonb)
+RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  actor uuid;
+  key_hash character(64);
+  cached jsonb;
+  member farm.insurer_members%ROWTYPE;
+  v_phone text;
+  before_value jsonb;
+  result jsonb;
+BEGIN
+  actor := admin_rpc.role_settings_actor();
+  IF p_member_id IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
+  key_hash := admin_rpc.insurer_command_key('insurer.member.unbind_wechat', command_value);
+  cached := admin_rpc.begin_idempotent_write(actor, 'insurer.member.unbind_wechat', key_hash,
+    encode(public.digest(jsonb_build_object('member_id', p_member_id)::text, 'sha256'), 'hex'));
+  IF cached IS NOT NULL THEN RETURN cached; END IF;
+
+  -- 先取手机号锁再锁行（与 insurer_member_add / update 同一顺序）
+  SELECT b.phone INTO v_phone FROM farm.insurer_members m JOIN farm.business_users b ON b.user_id = m.user_id
+  WHERE m.insurer_member_id = p_member_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
+  IF v_phone IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('company-super-admin-phone:' || v_phone, 0));
+  END IF;
+  SELECT * INTO member FROM farm.insurer_members m WHERE m.insurer_member_id = p_member_id FOR UPDATE;
+  before_value := admin_rpc.insurer_member_json(p_member_id);
+  PERFORM farm.insurer_person_unbind_wechat(member.user_id);
+
+  result := admin_rpc.insurer_member_json(p_member_id);
+  PERFORM admin_rpc.insurer_write_audit(actor, 'insurer.member.unbind_wechat', key_hash, command_value,
+    'insurer_member', p_member_id, NULL, before_value, result);
+  PERFORM admin_rpc.finish_idempotent_write(actor, 'insurer.member.unbind_wechat', key_hash, result);
+  RETURN result;
+END
+$$;
+ALTER FUNCTION admin_rpc.insurer_member_unbind_wechat(uuid, jsonb) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.insurer_member_unbind_wechat(uuid, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.insurer_member_unbind_wechat(uuid, jsonb) TO huahai_admin_login;
 -- 回退顺序守卫：076 之外的函数若还引用这些表或函数，先删会让它们调用时报错
 DO $$
 DECLARE
