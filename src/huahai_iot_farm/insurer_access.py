@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from .repository import fail
+from .repository import FarmError, fail
 
 # 九类数据 → 替身事务里给的只读权限码（PROFILE 每次都会并上）
 CATEGORY_PERMISSIONS: dict[str, frozenset[str]] = {
@@ -34,6 +34,8 @@ class InsurerView:
     insurer_id: str
     unit_ids: tuple[str, ...]  # 本次事务里允许读的单元
     codes: frozenset[str]  # 本次事务里的只读权限码
+    # 为真时事务里去掉此刻已失效的单元继续（一个都不剩才 404）；为假时全部仍有效才行
+    drop_stale: bool = False
 
 
 def identity(tx) -> dict | None:
@@ -46,19 +48,48 @@ def visible_units(tx) -> list[dict]:
     return tx.one("SELECT farm.insurer_visible_units() AS units")["units"] or []
 
 
-def _codes(category):
-    return CATEGORY_PERMISSIONS[category] | CATEGORY_PERMISSIONS["PROFILE"]
+def _codes(category, extra=()):
+    codes = CATEGORY_PERMISSIONS[category] | CATEGORY_PERMISSIONS["PROFILE"]
+    for other in extra:
+        codes = codes | CATEGORY_PERMISSIONS[other]
+    return codes
 
 
 def _lookup(service, actor):
     """身份级只读事务里取保险身份和此刻能看的单元。"""
-    return service.run(actor, None, lambda tx: {"insurer": identity(tx), "units": visible_units(tx)})
+    return service.run(
+        actor, None, lambda tx: {"insurer": identity(tx), "units": visible_units(tx)}, read_only=True
+    )
 
 
-def view(service, actor, unit_id: str, category: str, operation):
-    """以保险查看替身读一口塘：operation(tx) 在该塘所属公司的只读事务里执行。
-    tx.insurer_unit 是 insurer_visible_units 里这口塘的那一项（公司、基地名称、种类、结束日）。"""
-    if category not in CATEGORY_PERMISSIONS:
+def _prepare(service, tx, visible, page=None):
+    """替身事务里的请求上下文（api.py 的 run() 给公司接口设的那几样，保险查看不经过它）。"""
+    tx.insurer_visible = visible
+    tx.alert_cursor_key = getattr(service, "alert_cursor_key", None)
+    if page is not None:
+        tx.pagination = page
+
+
+def _run(service, actor, organization_id, read, insurer_view):
+    """开替身事务；替身里任何 403（缺权限码、范围外）一律按“没有找到”处理。"""
+    try:
+        return service.run(actor, organization_id, read, insurer_view=insurer_view)
+    except FarmError as exc:
+        if exc.status == 403:
+            fail()
+        raise
+
+
+def view(service, actor, unit_id: str, category: str, operation, *, also=(), widen=False, page=None):
+    """以保险查看替身读一口塘：operation(tx) 在该塘所属公司的只读事务里执行，返回值过 formulas.filter_response。
+    - also：这口塘同时开了这些种类时，把它们的权限码也并进替身（没开的不并）；
+    - widen：替身范围放到“这家公司里此刻开了 category 的全部可见单元”，默认只有这一口；
+    - page：(signing_key, cursor, limit, filters)，给了就设 tx.pagination。
+    事务里可用：tx.insurer_unit（insurer_visible_units 里这口塘那一项）、tx.insurer_visible（此刻全部可见单元）、
+    tx.alert_cursor_key（= service.alert_cursor_key）。"""
+    from . import formulas
+
+    if category not in CATEGORY_PERMISSIONS or any(other not in CATEGORY_PERMISSIONS for other in also):
         fail()
     try:
         wanted = str(UUID(str(unit_id)))
@@ -69,22 +100,45 @@ def view(service, actor, unit_id: str, category: str, operation):
     unit = next((u for u in found["units"] if str(u["unit_id"]) == wanted), None) if me else None
     if not unit or category not in (unit.get("categories") or []):
         fail()
+    opened = unit.get("categories") or []
+    units = [wanted]
+    if widen:
+        units += [
+            str(u["unit_id"])
+            for u in found["units"]
+            if str(u["organization_id"]) == str(unit["organization_id"])
+            and str(u["unit_id"]) != wanted
+            and category in (u.get("categories") or [])
+        ]
 
     def read(tx):
+        # widen 下范围里其他失效的单元已去掉；被看的这口塘必须仍可读
+        if wanted not in tx.insurer_units:
+            fail()
+        _prepare(service, tx, found["units"], page)
         tx.insurer_unit = unit
-        return operation(tx)
+        return formulas.filter_response(tx, operation(tx))
 
-    return service.run(
+    return _run(
+        service,
         actor,
         unit["organization_id"],
         read,
-        insurer_view=InsurerView(str(me["insurer_id"]), (wanted,), _codes(category)),
+        InsurerView(
+            str(me["insurer_id"]),
+            tuple(units),
+            _codes(category, [c for c in also if c in opened]),
+            drop_stale=widen,
+        ),
     )
 
 
 def view_by_company(service, actor, category: str, operation) -> list:
     """开放了 category 的单元按公司分组，每家公司一个只读替身事务；
-    operation(tx, units) 的结果按公司顺序（insurer_visible_units 的排序）收集成列表。"""
+    operation(tx, units) 的结果按公司顺序（insurer_visible_units 的排序）收集成列表。
+    某口塘在两次事务之间失效时去掉它继续（units 与 tx.insurer_units 都只剩仍有效的），一家公司全失效就跳过这家。"""
+    from . import formulas
+
     if category not in CATEGORY_PERMISSIONS:
         fail()
     found = _lookup(service, actor)
@@ -97,14 +151,28 @@ def view_by_company(service, actor, category: str, operation) -> list:
             by_company.setdefault(str(unit["organization_id"]), []).append(unit)
     results = []
     for organization_id, units in by_company.items():
-        results.append(
-            service.run(
-                actor,
-                organization_id,
-                lambda tx, units=units: operation(tx, units),
-                insurer_view=InsurerView(
-                    str(me["insurer_id"]), tuple(str(u["unit_id"]) for u in units), _codes(category)
-                ),
+
+        def read(tx, units=units):
+            _prepare(service, tx, found["units"])
+            live = set(tx.insurer_units)
+            return formulas.filter_response(tx, operation(tx, [u for u in units if str(u["unit_id"]) in live]))
+
+        try:
+            results.append(
+                _run(
+                    service,
+                    actor,
+                    organization_id,
+                    read,
+                    InsurerView(
+                        str(me["insurer_id"]),
+                        tuple(str(u["unit_id"]) for u in units),
+                        _codes(category),
+                        drop_stale=True,
+                    ),
+                )
             )
-        )
+        except FarmError as exc:
+            if exc.status != 404:
+                raise
     return results

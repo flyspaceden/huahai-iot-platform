@@ -1097,8 +1097,20 @@ set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),s
                     if insurer_view is not None:
                         tx.insurer_units = [str(value) for value in insurer_view.unit_ids]
                         tx.insurer_codes = frozenset(insurer_view.codes)
-                        # 本事务内由库再核一次：每个单元此刻都还在授权里（查范围与真正读取之间被收回也读不到）
-                        if not tx.insurer_units or not tx.one(
+                        # 本事务内由库再核一次：每个单元此刻都还在授权里（查范围与真正读取之间被收回也读不到）。
+                        # drop_stale：去掉已失效的继续（列表类读取），一个都不剩才 404；否则全部仍有效才行。
+                        if tx.insurer_units and getattr(insurer_view, "drop_stale", False):
+                            tx.insurer_units = [
+                                row["unit_id"]
+                                for row in tx.all(
+                                    "SELECT u::text AS unit_id FROM unnest(%s::uuid[]) WITH ORDINALITY t(u,n) "
+                                    "WHERE farm.insurer_can_read_unit(u) ORDER BY n",
+                                    (tx.insurer_units,),
+                                )
+                            ]
+                            if not tx.insurer_units:
+                                fail()
+                        elif not tx.insurer_units or not tx.one(
                             "SELECT bool_and(farm.insurer_can_read_unit(u)) AS ok FROM unnest(%s::uuid[]) u",
                             (tx.insurer_units,),
                         )["ok"]:

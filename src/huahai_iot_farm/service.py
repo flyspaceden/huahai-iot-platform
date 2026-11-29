@@ -200,7 +200,7 @@ class FarmService:
                 actor["_member_write"] = True
         return actor
 
-    def run(self, actor, org, operation, insurer_view=None):
+    def run(self, actor, org, operation, insurer_view=None, read_only=False):
         requested = operation
 
         def operation(tx):
@@ -247,6 +247,8 @@ class FarmService:
             **({"screen_surface": True} if actor.get("screen_surface") else {}),
             # 保险查看替身（insurer_access.view）：有值才传，测试里很多假仓库的 run 签名很窄
             **({"insurer_view": insurer_view} if insurer_view is not None else {}),
+            # 只读事务（保险身份查找等）：同上，有值才传
+            **({"read_only": True} if read_only else {}),
         )
 
     def local_session(self, request, profile):
