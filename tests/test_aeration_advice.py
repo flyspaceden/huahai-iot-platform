@@ -208,3 +208,12 @@ def test_reported_oxygen_channel_matches_station_point_and_metric_only():
     assert reported_oxygen_channel(YONGXING_STATION, [{**row, "metric_code": 41201}]) is None
     assert reported_oxygen_channel(YONGXING_STATION, [row, {**row, "channel_id": "b"}]) is None
     assert reported_oxygen_channel("another-station", [row]) is None
+    assert reported_oxygen_channel(YONGXING_STATION, [{**row, "gateway_id": None}]) is None
+
+
+def test_oxygen_without_gateway_cannot_pair_with_gatewayless_temperature():
+    metrics = readings()
+    metrics[0]["gateway_id"] = None
+    metrics[1]["gateway_id"] = None
+    result = predict(metrics)
+    assert result["saved_kwh"] == 0 and result["evidence"]["temperature_c"] is None

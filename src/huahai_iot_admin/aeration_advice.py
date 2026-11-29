@@ -130,7 +130,8 @@ def reported_oxygen_channel(station_id, rows):
     """本站当前恰好一条“永兴测点 + 溶氧41206”的行才返回；零条或多条都不预测。"""
     if str(station_id) != YONGXING_STATION:
         return None
-    matching = [row for row in rows if isinstance(row, dict)
+    # 网关号必须存在：否则水温按 gateway_id 跟随时会出现 None == None 的误配。
+    matching = [row for row in rows if isinstance(row, dict) and row.get("gateway_id")
                 and _point_of(row) == DO_POINT and _code_of(row) == 41206]
     return matching[0] if len(matching) == 1 else None
 
