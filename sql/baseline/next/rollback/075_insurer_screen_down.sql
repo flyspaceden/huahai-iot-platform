@@ -3,9 +3,10 @@
 -- 还原为 074 的原文（属主与授权不变）；删 farm.insurer_preview(uuid)、admin_rpc.insurer_screen_identity(uuid)、
 -- admin_rpc.ensure_insurer_shadow_account(text, text, text)、iam.qr_login_scanner_allowed(uuid) 和表
 -- iam.insurer_screen_accounts。
--- 不动其他数据：已经为保险人员建的电脑账号（iam.admin_users / user_roles / phone_identities、linked_admin_user_id）
--- 保留，它们没有任何公司范围；回退后后台把它们当作普通的“无公司范围账号”，所以须先回代码（后台按新表放行保险接口、
--- 拒绝其他接口），并在回退前作废这些账号的电脑会话，再执行本脚本。之后才能回退 074。
+-- 回退会停用全部保险电脑账号：删表之前，表里登记的每个电脑账号 iam.admin_users.status 改为 DISABLED，并用
+-- admin_rpc.revoke_user_sessions 作废它全部电脑会话（否则回退后它们是带 VIEWER 角色和短信手机号身份的普通
+-- “无公司范围账号”，能用短信验证码登进后台）。账号行、角色、手机号身份、linked_admin_user_id 保留不删。
+-- 回退顺序：须先回代码（后台按新表放行保险接口、拒绝其他接口），再执行本脚本；之后才能回退 074。
 -- 可重复执行。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -218,6 +219,18 @@ GRANT EXECUTE ON FUNCTION farm.insurer_can_read_unit(uuid)
   TO huahai_farm_iot_read_owner, huahai_farm_runtime, huahai_farm_water_read_owner;
 
 DROP FUNCTION IF EXISTS iam.qr_login_scanner_allowed(uuid);
+
+-- ── 停用全部保险电脑账号并作废会话，再删表 ─────────────────────────────────────────────────
+DO $$
+BEGIN
+  IF pg_catalog.to_regclass('iam.insurer_screen_accounts') IS NOT NULL THEN
+    UPDATE iam.admin_users u SET status = 'DISABLED'
+    FROM iam.insurer_screen_accounts a
+    WHERE u.user_id = a.admin_user_id AND u.status <> 'DISABLED';
+    PERFORM admin_rpc.revoke_user_sessions(a.admin_user_id, pg_catalog.now()) FROM iam.insurer_screen_accounts a;
+  END IF;
+END
+$$;
 DROP TABLE IF EXISTS iam.insurer_screen_accounts;
 
 COMMIT;

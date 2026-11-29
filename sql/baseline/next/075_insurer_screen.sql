@@ -10,13 +10,15 @@
 --                                           电脑端按 admin_rpc.insurer_screen_identity 只放行保险接口。
 --   新函数：
 --   iam.qr_login_scanner_allowed(person)    能扫码 / 确认的人：iam.qr_login_person_allowed(person)（017，原样），或者这个人
---                                           在用、手机号已验证、且 farm.person_is_active_insurer(person)（070）。
+--                                           在用、手机号已验证、且是在用保险公司的在用人员（farm.person_is_active_insurer
+--                                           的口径再加“保险公司在用”，免得停用保险公司下的人也被建出电脑账号）。
 --                                           属主 huahai_admin_rpc_owner，不授给任何角色（只在下面三个函数里调用）。
 --   admin_rpc.ensure_insurer_shadow_account(p_phone, p_phone_hash, p_password_hash) RETURNS uuid
 --                                           参数同 admin_rpc.ensure_member_shadow_account。这个手机号对应的人是保险在用人员时：
 --                                           没有电脑账号就照 015 新建（sms_ 登录名、VIEWER、iam.phone_identities、回写
 --                                           linked_admin_user_id、记审计），不写任何公司范围；已关联的电脑账号须是可用的成员影子
---                                           账号（同 015 判断），否则返回空；然后登记进 iam.insurer_screen_accounts（已登记则不变）。
+--                                           账号（同 015 判断），否则返回空；然后登记进 iam.insurer_screen_accounts（这个人已有旧登记时
+--                                           改登记到现在的账号）。
 --                                           不是保险在用人员返回空。属主 huahai_admin_rpc_owner，只授 huahai_admin_login。
 --   admin_rpc.insurer_screen_identity(p_admin_user uuid) RETURNS jsonb
 --                                           不在 iam.insurer_screen_accounts 里 → NULL；在 → {insurer: {insurer_id, name} | null}
@@ -67,7 +69,9 @@ CREATE OR REPLACE FUNCTION iam.qr_login_scanner_allowed(person uuid) RETURNS boo
     OR (EXISTS (SELECT 1 FROM farm.business_users b
                 WHERE b.user_id = person AND b.status = 'ACTIVE' AND b.phone IS NOT NULL
                   AND b.phone_verified_at IS NOT NULL)
-        AND farm.person_is_active_insurer(person))
+        AND EXISTS (SELECT 1 FROM farm.insurer_members m
+                    JOIN farm.insurers i ON i.insurer_id = m.insurer_id AND i.status = 'ACTIVE'
+                    WHERE m.user_id = person AND m.status = 'ACTIVE'))
 $$;
 ALTER FUNCTION iam.qr_login_scanner_allowed(uuid) OWNER TO huahai_admin_rpc_owner;
 REVOKE ALL ON FUNCTION iam.qr_login_scanner_allowed(uuid) FROM PUBLIC;
@@ -332,8 +336,10 @@ BEGIN
             'RECORDED', 'INSURER_SCREEN_ACCOUNT_CREATED');
   END IF;
 
+  -- 这个人有旧登记（例如停用后让号清空了 linked_admin_user_id、又恢复成保险人员）时改登记到现在的账号，
+  -- 保证返回的账号一定登记在表里，不会成为普通的“无公司范围账号”
   INSERT INTO iam.insurer_screen_accounts(admin_user_id, user_id) VALUES (admin_id, person.user_id)
-  ON CONFLICT DO NOTHING;
+  ON CONFLICT (user_id) DO UPDATE SET admin_user_id = EXCLUDED.admin_user_id;
   RETURN admin_id;
 END
 $$;

@@ -119,6 +119,16 @@ def test_ensure_insurer_shadow_account_has_no_company_scope(ins):  # noqa: F811
     assert ensure(phone) == account
     assert ensure(new_phone()) is None
 
+    # 旧登记还在、但人已不再关联旧账号（停用后让号清空了 linked_admin_user_id，又恢复成保险人员）：
+    # 新建的账号必须改登记进表，不能成为普通的无公司范围账号
+    with owner() as c:
+        c.execute("UPDATE farm.business_users SET linked_admin_user_id=NULL WHERE user_id=%s", (ins.person,))
+    renewed = ensure(phone)
+    assert renewed is not None and renewed != account
+    with owner() as c:
+        assert c.execute("SELECT admin_user_id FROM iam.insurer_screen_accounts WHERE user_id=%s",
+                         (ins.person,)).fetchall() == [(renewed,)]
+
 
 def test_insurer_screen_identity_follows_status(ins):  # noqa: F811
     account = ensure(phone_of(ins.person))
@@ -176,8 +186,15 @@ def _owner_tx():
             c.rollback()
 
 
-def test_migration_075_round_trip():
+def test_migration_075_round_trip(ins):  # noqa: F811
+    account = ensure(phone_of(ins.person))
     with _owner_tx() as c:
+        c.execute(
+            "INSERT INTO iam.admin_sessions(session_family_id,user_id,token_hash,csrf_hash,idle_expires_at,"
+            "absolute_expires_at,auth_time) VALUES(gen_random_uuid(),%s,%s,repeat('b',64),"
+            "now()+interval '1 hour',now()+interval '1 day',now())",
+            (account, secrets.token_hex(32)),
+        )
 
         def state():
             return c.execute(
@@ -193,6 +210,11 @@ def test_migration_075_round_trip():
         c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))  # 可重复执行
         assert state() == (False, False, True, False)
+        # 回退会停用全部保险电脑账号并作废它们的会话
+        status = c.execute("SELECT status FROM iam.admin_users WHERE user_id=%s", (account,)).fetchone()[0]
+        assert status == "DISABLED"
+        assert c.execute("SELECT bool_and(revoked_at IS NOT NULL) FROM iam.admin_sessions WHERE user_id=%s",
+                         (account,)).fetchone()[0] is True
         restored = c.execute(
             "SELECT bool_or(position('insurer_screen_accounts' in prosrc) > 0 "
             "OR position('farm.admin_id' in prosrc) > 0 "
