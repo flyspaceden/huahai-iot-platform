@@ -42,7 +42,8 @@ it('只选塘和原件即可直接引用，不填猜测采样时间或增加复�
   fireEvent.change(screen.getByLabelText('样本归属'), { target: { value: 'UNIT:pond' } }); fireEvent.click(screen.getByRole('button', { name: '选择合成检测原件' })); expect(screen.getByRole('button', { name: '选择合成检测原件' })).toHaveAttribute('data-purpose', 'LAB_REPORT')
   fireEvent.click(screen.getByRole('button', { name: '保存并引用' })); await waitFor(() => expect(h.request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1))
   const body = h.request.mock.calls.find(([, method]) => method === 'POST')![2]
-  expect(body).toMatchObject({ schema_version: 2, expected_version: 0, asset_id: 'new-asset', title: '机构原件.pdf', samples: [{ unit_id: 'pond', batch_id: null, sample: { sampled_at: null, sample_date: null }, results: [], dirty_paths: [] }] }); expect(body).not.toHaveProperty('review_status')
+  expect(body).toMatchObject({ schema_version: 2, expected_version: 0, asset_id: 'new-asset', title: '机构原件', samples: [{ unit_id: 'pond', batch_id: null, sample: { sampled_at: null, sample_date: null }, results: [], dirty_paths: [] }] }); expect(body).not.toHaveProperty('review_status')
+  for (const key of ['category', 'scope_level', 'station_ids', 'unit_ids', 'valid_until']) expect(body).not.toHaveProperty(key)
 })
 it('已存在的未检出限定符、检出限与精确时间在仅改名称时逐字保留', async () => {
   const h = fixture(); render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />); await edit()
@@ -133,4 +134,13 @@ it('撤权后迟到的最新资料不得重新显示服务器快照或接受旧�
   const h = fixture((path, method) => { if (method === 'POST') throw new FarmRequestError('VERSION_CONFLICT', '已有新版', 409); if (hold && path.endsWith('/lab-documents/doc') && method === 'GET') return held })
   const props = { userId: 'user', client: h.client, company: 'A', options, onPendingChange: vi.fn() }, view = render(<QualityLabDocuments {...props} />); await edit(); fireEvent.change(screen.getByLabelText('更正原因'), { target: { value: '保原稿' } }); fireEvent.click(screen.getByRole('button', { name: '保存更正' })); hold = true; fireEvent.click(await screen.findByRole('button', { name: '读取最新资料' })); view.rerender(<QualityLabDocuments {...props} options={{ ...options, permissions: { ...flags, can_read_lab: true, can_edit_lab: false } }} />)
   await act(async () => release({ ...original, document: { ...original.document, current_version: 2 }, version: { ...original.version, version: 2, title: '迟到的服务器最新私密标题' } })); expect(screen.queryByText('迟到的服务器最新私密标题')).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: '已核对，按当前草稿另行更正' })).not.toBeInTheDocument()
+})
+it('列表显示分类、归属与过期，按分类筛选请求带 category', async () => {
+  const h = fixture(path => path.includes('/lab-documents?') ? { items: [{ ...original.document, title: '营业执照', category: 'QUALIFICATION', scope_level: 'COMPANY', station_ids: [], valid_until: '2020-01-01' }, { ...original.document, document_id: 'old', title: '旧检测' }], has_more: false, next_cursor: null, permissions: { ...flags, can_edit_company_lab: true } } : undefined)
+  render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />)
+  const rows = await screen.findAllByRole('listitem')
+  expect(within(rows[0]).getByText('资质证照')).toBeVisible(); expect(within(rows[0]).getByText('公司')).toBeVisible(); expect(within(rows[0]).getByText('已过期')).toBeVisible()
+  expect(within(rows[1]).getByText('检测报告')).toBeVisible(); expect(within(rows[1]).getByText('本塘')).toBeVisible()
+  fireEvent.change(screen.getByLabelText('检测资料分类'), { target: { value: 'QUALIFICATION' } })
+  await waitFor(() => expect(h.request.mock.calls.some(([path]) => String(path).includes('category=QUALIFICATION'))).toBe(true))
 })

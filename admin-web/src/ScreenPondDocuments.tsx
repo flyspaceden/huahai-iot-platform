@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { request } from './api/http'
 import type { ScreenPondFrame } from './screenPondData'
 import { documentFilename, documentPath, loadPondOriginal, parsePondDocuments, type PondDocument } from './pondDocumentData'
+import { CATEGORY_LABELS, SCOPE_LABELS, groupScreenDocuments, isExpired, shanghaiToday } from './labDocumentCategory'
 import './screen-pond-documents.css'
 
 type Preview = { item: PondDocument; url: string }
@@ -43,7 +44,7 @@ export default function ScreenPondDocuments({ frame, unitId, onScopeChanged }: {
     const active = () => !controller.signal.aborted && ticket === sequence.current && scopeRef.current === scope
     update({ loading: true, error: '' })
     try {
-      const query = new URLSearchParams({ limit: '20' }); if (cursor) query.set('cursor', cursor)
+      const query = new URLSearchParams({ limit: '50' }); if (cursor) query.set('cursor', cursor)
       const page = parsePondDocuments(await request(documentPath(frame, unitId) + '?' + query, { signal: controller.signal }), frame, unitId)
       if (!active()) return
       if (page.has_more && (page.next_cursor === cursor || cursors.current.has(page.next_cursor!))) throw new Error('资料分页未继续，请刷新资料重新读取。')
@@ -89,10 +90,15 @@ export default function ScreenPondDocuments({ frame, unitId, onScopeChanged }: {
     {shown.error && <p className="pond-documents-error" role="alert">{shown.error}</p>}
     {shown.notice && <p role="status">{shown.notice}</p>}
     {!shown.loading && !shown.error && !shown.rows.length && <p className="command-empty">本塘暂无资质或检测资料</p>}
-    <div className="pond-documents-list">{shown.rows.map(item => <article key={item.document_id}>
-      <div className="pond-document-copy"><h4>{item.title}</h4>{item.filename && item.filename !== item.title && <p>{item.filename}</p>}<time dateTime={item.created_at}>{when(item.created_at)}</time></div>
-      <div className="pond-document-actions"><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'preview')}>{shown.operation === item.document_id + ':preview' ? '正在校验原件…' : '查看原件'}</button><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'download')}>{shown.operation === item.document_id + ':download' ? '正在校验原件…' : '下载原件'}</button></div>
-    </article>)}</div>
+    {(() => { const today = shanghaiToday(); return groupScreenDocuments(shown.rows).map(group => <section key={group.category} className="pond-documents-group" aria-label={CATEGORY_LABELS[group.category]}>
+      <h4 className="pond-documents-group-title">{CATEGORY_LABELS[group.category]} {group.items.length} 份</h4>
+      <div className="pond-documents-list">{group.items.map(item => <article key={item.document_id}>
+        <div className="pond-document-copy"><h5>{item.title}</h5>
+          <p className="pond-document-tags"><span className={'pond-document-tag scope-' + item.scope_level.toLowerCase()}>{SCOPE_LABELS[item.scope_level]}</span>{item.valid_until && (isExpired(item.valid_until, today) ? <span className="pond-document-tag expired">已过期</span> : <span className="pond-document-tag">有效期至 {item.valid_until}</span>)}</p>
+          {item.filename && item.filename !== item.title && <p>{item.filename}</p>}<time dateTime={item.created_at}>{when(item.created_at)}</time></div>
+        <div className="pond-document-actions"><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'preview')}>{shown.operation === item.document_id + ':preview' ? '正在校验原件…' : '查看原件'}</button><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'download')}>{shown.operation === item.document_id + ':download' ? '正在校验原件…' : '下载原件'}</button></div>
+      </article>)}</div>
+    </section>) })()}
     {shown.more && <button className="pond-documents-more" type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void read(shown.cursor, true)}>更多资料</button>}
     {shown.preview && <section ref={previewRef} className="pond-document-preview" aria-label="资料原件预览"><header><h4>{shown.preview.item.filename || shown.preview.item.title}</h4><button type="button" onClick={closePreview}>关闭预览</button></header>{shown.preview.item.content_type === 'application/pdf' ? <iframe title="PDF资料原件" src={shown.preview.url} /> : <img alt={shown.preview.item.title + '原件'} src={shown.preview.url} />}</section>}
   </section>

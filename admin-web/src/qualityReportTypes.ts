@@ -1,3 +1,4 @@
+import type { LabCategory, LabScope } from './labDocumentCategory'
 export interface QualityComparisonSelection { mode: 'PREVIOUS_EQUAL_DAYS' | 'CUSTOM'; date_from?: string; date_to?: string }
 export interface QualityComparisonWindow { time_from: string; time_to: string; time_zone: string; date_from?: string; date_to?: string; unit_id?: string; duration_seconds?: string }
 export interface QualityComparisonSpec extends QualityComparisonWindow { version: 1; selector: QualityComparisonSelection }
@@ -15,10 +16,11 @@ export interface QualityPeriodSide { sample_count: number; valid_count: number; 
 export type QualityView = 'reports' | 'labDocuments' | 'reportStandards'
 export const qualityDataPermissions = ['reports.read', 'reports.generate', 'reports.download', 'lab.read', 'lab.edit', 'report_standards.read', 'report_standards.configure']
 export const qualityPermissions = [...qualityDataPermissions, 'lab.external_configure']
-export interface QualityPermissions { can_read: boolean; can_generate: boolean; can_download: boolean; can_read_lab: boolean; can_edit_lab: boolean; can_read_standards: boolean; can_configure_standards: boolean }
+export interface QualityPermissions { can_read: boolean; can_generate: boolean; can_download: boolean; can_read_lab: boolean; can_edit_lab: boolean; can_read_standards: boolean; can_configure_standards: boolean; can_edit_company_lab?: boolean }
 export interface QualityUnit { can_generate: boolean; can_edit_lab: boolean; unit_id: string; station_id: string; code: string | null; name: string; base_name: string; business_timezone: string | null; timezone_version: number | null }
 export interface QualityBatch { can_generate: boolean; can_edit_lab: boolean; batch_id: string; batch_code: string; species_name: string | null; status: string; unit_ids: string[]; start_date: string | null; end_date: string | null; business_timezone?: string | null; timezone_version?: number | null }
-export interface QualityOptions { metric_options?: Array<{ code: number; label: string; unit: string }>; unit_options: QualityUnit[]; batch_options: QualityBatch[]; permissions: QualityPermissions }
+export interface QualityStation { station_id: string; base_name: string; can_edit_lab: boolean }
+export interface QualityOptions { metric_options?: Array<{ code: number; label: string; unit: string }>; unit_options: QualityUnit[]; batch_options: QualityBatch[]; station_options?: QualityStation[]; permissions: QualityPermissions }
 export interface QualityReport { comparison?: QualityComparisonSpec; report_id: string; report_type: 'POND_PERIOD' | 'BATCH'; title: string; unit_id: string | null; batch_id: string | null; unit_ids: string[]; date_from: string; date_to: string; time_zone: string; latest_version: number | null; pending_update: boolean; update_state?: 'PENDING' | 'RUNNING' | 'FAILED' | 'CURRENT'; update_error?: string; current_job_id?: string | null; last_job_id?: string | null; batch_status?: 'PLANNED' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED' | null; awaiting_batch_completion?: boolean; updated_at: string }
 export type QualityJobStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED'
 export interface QualityJob { job_id: string; report_id: string; status: QualityJobStatus; version: number | null; error: string; created_at: string; updated_at: string }
@@ -27,7 +29,7 @@ export interface QualityPreview { current_period?: QualityComparisonWindow; comp
 export const qualityStatusLabels: Record<QualityJobStatus, string> = { PENDING: '排队生成', RUNNING: '正在生成', SUCCEEDED: '已出具', FAILED: '生成失败' }
 export interface LabSample { institution: string | null; report_number: string | null; sample_number: string | null; sample_matrix: string | null; species_name: string | null; sampled_at: string | null; sample_date: string | null; report_date: string | null; sampling_location: string | null }
 export interface LabResult { name: string; raw_result: string; qualifier: 'VALUE' | 'LT' | 'LE' | 'GT' | 'GE' | 'NOT_DETECTED' | 'UNREADABLE' | 'MISSING'; value: string | null; unit: string | null; method: string | null; lod: string | null; loq: string | null; page: number | null; analyte_form: string | null }
-export interface LabDocument { document_id: string; title?: string; unit_id: string | null; batch_id: string | null; current_version: number; status: 'ACTIVE' | 'INACTIVE'; updated_at: string }
+export interface LabDocument { document_id: string; title?: string; unit_id: string | null; batch_id: string | null; current_version: number; status: 'ACTIVE' | 'INACTIVE'; updated_at: string; created_at?: string; category?: LabCategory; scope_level?: LabScope; station_ids?: string[]; unit_ids?: string[]; valid_until?: string | null }
 export interface LabVersion { document_id: string; version: number; asset_id: string; title: string; unit_id: string | null; batch_id: string | null; sample: LabSample; results: LabResult[]; status: 'ACTIVE' | 'INACTIVE'; reason: string; created_at: string; created_by: string; institution_verified: false; asset?: { asset_id: string; content_type: string; filename: string | null; byte_size: number; sha256: string } }
 export interface LabDetail { can_open_original: boolean; is_historical?: boolean; document: LabDocument; version: LabVersion; permissions: QualityPermissions }
 export interface ReportStandardClause { metric_code?: number | null; name: string; matrix: string | null; species_name: string | null; analyte_form: string | null; unit: string; method: string | null; lower: string | null; upper: string | null; page: number | null; verified: boolean }
