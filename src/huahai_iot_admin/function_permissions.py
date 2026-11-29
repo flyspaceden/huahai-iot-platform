@@ -743,6 +743,12 @@ class MemoryFunctionPermissionStore:
         }
         self.owner_events = []
         self.owner_receipts = {}
+        # 保险电脑账号（迁移 075 iam.insurer_screen_accounts）：admin_user_id → {"insurer": {…} | None}
+        self.insurer_screens = {}
+
+    def insurer_screen_identity(self, user_id):
+        with self.lock:
+            return deepcopy(self.insurer_screens.get(user_id))
 
     def is_company_owner(self, user_id, organization_id):
         with self.lock:
@@ -922,6 +928,13 @@ class PostgresFunctionPermissionStore:
     def __init__(self, repository):
         self.repository = repository
 
+    def insurer_screen_identity(self, user_id):
+        """不是保险电脑账号 → None；是 → {"insurer": {insurer_id, name} | None}（迁移 075）。"""
+        rpc = getattr(self.repository, "_rpc", None)
+        if rpc is None:
+            return None
+        return rpc("SELECT admin_rpc.insurer_screen_identity(%s)", (user_id,))
+
     def read(self, user_id, organization_id, *, actor_id=None):
         action = "function.permissions.self" if actor_id == user_id else "function.permissions.manage"
         return self.repository._protected_rpc(
@@ -1075,8 +1088,21 @@ class FunctionPermissionService:
             _failure(403, "ROLE_FORBIDDEN", "仅平台超级管理员或本公司现任公司超级管理员可管理功能权限。")
         return actor
 
+    def insurer_screen_identity(self, user):
+        """按账号是否登记在 iam.insurer_screen_accounts 判断（与登录方式无关）：不是 → None。"""
+        lookup = getattr(self.store, "insurer_screen_identity", None)
+        return None if lookup is None else lookup(user.user_id)
+
     def effective(self, user, organization_id=None, *, surface="BACKEND"):
         user = effective_user(user, self.clock())
+        screen = self.insurer_screen_identity(user)
+        if screen is not None:
+            # 保险电脑账号只看保险大屏：不算角色基线、不退回“无公司范围账号”的后台只读权限
+            return {
+                "surface_mode": "INSURER_SCREEN",
+                "effective_permissions": [],
+                "insurer": screen.get("insurer") if user.status is UserStatus.ACTIVE else None,
+            }
         if user.status is not UserStatus.ACTIVE:
             return {"version": 0, "grants": [], "effective_permissions": [], "surface_mode": "SCREEN_ONLY"}
         if organization_id is None:
@@ -1189,6 +1215,8 @@ class FunctionPermissionService:
         ):
             _failure(403, "SCOPE_FORBIDDEN", "全局只读范围不能执行写操作。")
         result = self.effective(user, organization_id, surface=surface)
+        if result["surface_mode"] == "INSURER_SCREEN":
+            _failure(403, "INSURER_SCREEN_ONLY", "该账号只能查看保险大屏。")
         if surface == "BACKEND" and result["surface_mode"] == "SCREEN_ONLY":
             _failure(403, "SCREEN_ONLY", "该账号仅可访问只读大屏。")
         surface_code = "surface.screen.access" if surface == "SCREEN" else "surface.backend.access"

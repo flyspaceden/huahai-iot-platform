@@ -276,17 +276,26 @@ def install_qr_login_routes(
         return response
 
     def account_for(confirmed):
-        """确认人的电脑账号：手机号能算摘要时先确保成员影子账号（与短信登录同一函数），找不到再用关联账号。"""
+        """确认人的电脑账号：手机号能算摘要时先确保成员影子账号（与短信登录同一函数），不是成员再试保险电脑账号，
+        都找不到再用关联账号（保险在用人员不回落）。"""
         phone, linked = confirmed.get("phone"), confirmed.get("linked_admin_user_id")
-        user_id = None
+        user_id, insurer = None, False
         if phone_service is not None and phone:
             try:
                 user_id = phone_service.ensure_member_account(phone)
+                ensure_insurer = getattr(phone_service, "ensure_insurer_account", None)
+                if user_id is None and ensure_insurer is not None:
+                    # 保险在用人员：专用电脑账号，不挂公司范围，请求入口只放行保险接口（api.require_session）
+                    user_id = ensure_insurer(phone)
+                    insurer = user_id is not None
                 if user_id is None:
                     found = phone_service.user_for_phone_hash(phone_service.otp.phone_hash(phone))
                     user_id = found.user_id if found else None
             except PhoneAuthError:
-                user_id = None
+                user_id, insurer = None, False
+        if confirmed.get("insurer") is True and not insurer:
+            # 保险在用人员（075 qr_login_poll）拿不到保险电脑账号：直接拒绝，不回落到旧的后台账号
+            return None
         user_id = user_id or linked
         user = repo.get_user(str(user_id)) if user_id else None
         if user is None:
@@ -298,7 +307,7 @@ def install_qr_login_routes(
             or not is_sms_login_name(user.login_name)
             or SystemRole.PLATFORM_SUPER_ADMIN in user.roles
             or not user.roles
-            or not (user.organization_scopes or user.has_global_read_scope)
+            or not (insurer or user.organization_scopes or user.has_global_read_scope)
         ):
             return None
         return user

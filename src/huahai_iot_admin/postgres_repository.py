@@ -1003,6 +1003,11 @@ class _PostgresAdminCore:
         """
         self._current_token_hash.set(hashed_token)
 
+    def insurer_screen_identity(self, user_id: str) -> Any:
+        """保险电脑账号（迁移 075 iam.insurer_screen_accounts）：不是 → None；是 → {"insurer": {…} | None}。
+        查询失败照常抛错（请求入口据此拒绝，不当成“不是保险账号”）。"""
+        return self._rpc("SELECT admin_rpc.insurer_screen_identity(%s)", (user_id,))
+
     def resolve_session(self, hashed_token: str, now: datetime) -> SessionResolution:
         value = self._rpc("SELECT admin_rpc.resolve_session(%s, %s)", (hashed_token, now))
         state = SessionState(str(value["state"]))

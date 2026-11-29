@@ -46,6 +46,15 @@ class PhoneIamService:
         phone = normalize_phone(phone)
         return ensure(phone, self.otp.phone_hash(phone), hash_admin_password(secrets.token_urlsafe(32)))
 
+    def ensure_insurer_account(self, phone):
+        """扫码确认人不是养殖成员时：这个人是保险在用人员 → 按需建保险电脑账号（不挂任何公司范围，
+        登记进 iam.insurer_screen_accounts，只能进保险接口），返回账号编号；不是 / 存储不支持 → None。"""
+        ensure = getattr(self.store, "ensure_insurer_shadow_account", None)
+        if ensure is None:
+            return None
+        phone = normalize_phone(phone)
+        return ensure(phone, self.otp.phone_hash(phone), hash_admin_password(secrets.token_urlsafe(32)))
+
     def _call(self, op, **payload):
         result = self.store.identity(op, payload)
         if result.get("error"):
@@ -254,6 +263,14 @@ class PostgresPhoneIdentityStore:
     def ensure_member_shadow_account(self, phone, phone_hash, password_hash):
         value = self.repo._rpc(
             "SELECT admin_rpc.ensure_member_shadow_account(%s,%s,%s)",
+            (phone, phone_hash, password_hash),
+            write=True,
+        )
+        return None if value is None else str(value)
+
+    def ensure_insurer_shadow_account(self, phone, phone_hash, password_hash):
+        value = self.repo._rpc(
+            "SELECT admin_rpc.ensure_insurer_shadow_account(%s,%s,%s)",
             (phone, phone_hash, password_hash),
             write=True,
         )

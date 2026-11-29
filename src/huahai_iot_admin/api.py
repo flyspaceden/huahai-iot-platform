@@ -69,6 +69,15 @@ from .security import (
 API_PREFIX = "/api/iot/admin/v1"
 SESSION_COOKIE = "__Host-huai_admin_session"
 MFA_COOKIE = "__Host-huai_admin_mfa"
+# 保险电脑账号能用的全部带会话接口（登录本身不带会话、不经 require_session）：其余一律 INSURER_SCREEN_ONLY
+INSURER_SCREEN_ROUTES = frozenset({
+    ("GET", f"{API_PREFIX}/me"),
+    ("GET", f"{API_PREFIX}/me/logins"),
+    ("POST", f"{API_PREFIX}/auth/session/bootstrap"),
+    ("POST", f"{API_PREFIX}/auth/refresh"),
+    ("POST", f"{API_PREFIX}/auth/logout"),
+})
+INSURER_FARM_PREFIX = "/api/iot/farm/v1/insurer/"
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,6 +368,9 @@ def create_admin_app(
         value["mfa_assurance_required"] = current_settings.require_login_mfa and user.requires_mfa
         if function_permission_service is not None:
             value["function_access"] = function_permission_service.effective(user)
+            if value["function_access"]["surface_mode"] == "INSURER_SCREEN":
+                value["function_access"]["route_permissions"] = []
+                return value
             from .permission_routes import route_permission
 
             routes = []
@@ -727,6 +739,28 @@ def create_admin_app(
         if touched is None:
             raise AdminApiError(401, "AUTH_SESSION_REVOKED", "The session was revoked.")
         principal = Principal(user=resolution.user, session=touched, raw_token=raw_token)
+        # 保险电脑账号（登记在 iam.insurer_screen_accounts，与登录方式无关）只能读自己的登录信息、续期、退出、
+        # 调 /api/iot/farm/v1/insurer/…；其他一律 403，在这里统一判（farm_iam_authenticator 也经过这里）。
+        # 不挂在可选的功能权限服务上：扫码签发保险账号不依赖它，直接经后台仓库查（查询失败抛错 = 拒绝）。
+        # 没有这个方法的仓库（内存演示 / 测试替身）不会有保险电脑账号。
+        insurer_lookup = getattr(repo, "insurer_screen_identity", None)
+        insurer_screen = insurer_lookup is not None and insurer_lookup(resolution.user.user_id) is not None
+        if insurer_screen:
+            route_path = getattr(request.scope.get("route"), "path", request.url.path)
+            if not (
+                (request.method, route_path) in INSURER_SCREEN_ROUTES
+                or (route_path.startswith(INSURER_FARM_PREFIX)
+                    and request.url.path.startswith(INSURER_FARM_PREFIX))
+            ):
+                record_event(
+                    request,
+                    action="request.insurer_screen",
+                    result="DENIED",
+                    reason_code="INSURER_SCREEN_ONLY",
+                    actor_hint=resolution.user.user_id,
+                    target_hint=request.url.path,
+                )
+                raise AdminApiError(403, "INSURER_SCREEN_ONLY", "该账号只能查看保险大屏。")
         from .pond_request_context import current_pond_request, parse_pond_request
         request.state.pond_request_context = parse_pond_request(request, principal.user.user_id) if farm_service is not None else None
         current_pond_request.set(request.state.pond_request_context)
@@ -737,6 +771,9 @@ def create_admin_app(
             bind = getattr(repo, "bind_session_context", None)
             if bind is not None:
                 bind(hashed)
+            if insurer_screen:
+                # 放行的几条不算后台功能权限（保险接口的可见范围由农事侧按保险身份判）
+                return principal
             route = request.scope.get("route")
             permission = route_permission(getattr(route, "path", request.url.path), request.method,
                                           body=getattr(request, "_json", None), query=dict(request.query_params))
