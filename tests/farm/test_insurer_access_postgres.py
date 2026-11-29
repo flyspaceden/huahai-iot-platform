@@ -38,7 +38,7 @@ def test_insurer_person_lists_and_reads_only_granted_units(granted):
     assert unit["station"] == {"station_id": granted.s.ids.east, "name": "东平基地"}
     assert unit["organization"]["id"] == str(granted.s.ids.org) and unit["categories"] == BASIC
     assert set(unit) == {"unit_id", "name", "code", "unit_type", "area_value", "area_unit", "station",
-                         "organization", "categories", "valid_until"}
+                         "organization", "categories", "valid_until", "status", "species", "geometry"}
     assert error(granted.client.get(f"{PREFIX}/insurer/units/{granted.b}"), 404) == "RESOURCE_NOT_FOUND"
 
 
