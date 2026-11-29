@@ -38,7 +38,8 @@
 --        （reserve 之后进程崩溃）改成 FAILED / UNKNOWN_RESULT、next_attempt_at=NULL，不再重试、小程序额度不还
 --   farm.insurer_alert_reserve(p_delivery, p_miniapp_appid, p_oa_appid, p_template_id)
 --        再判一次资格和预警状态，不该发置 SKIPPED 并返回 {skipped: 原因}（INACTIVE / PUSH_OFF / NO_ACCESS /
---        ALERT_ENDED / NOT_BOUND / NO_CREDIT）；该发置 SENDING、attempts+1，返回 {channel, purpose, to, alert:{…}}；
+--        ALERT_ENDED / NOT_CONFIGURED（该通道 appid 或模板传 NULL，不扣额度）/ NOT_BOUND / NO_CREDIT）；
+--        该发置 SENDING、attempts+1，返回 {channel, purpose, to, alert:{…}}；
 --        小程序通道在这里扣一个额度；不在到期状态（已在发送中 / 已发 / 已跳过）返回 NULL
 --   farm.insurer_alert_finish(p_delivery, p_status, p_reason, p_message_id)  回写 SENT / FAILED（失败 60 秒后重试；
 --        p_reason = 'NOT_CONFIGURED' 不设 next_attempt_at，以后不再取到）；小程序失败把额度还回去
@@ -387,6 +388,11 @@ BEGIN
   reason := farm.insurer_alert_block_reason(d.insurer_id, d.user_id, d.unit_id);
   IF reason IS NULL AND d.purpose IN ('OPEN', 'ESCALATE') AND a.condition <> 'ACTIVE' THEN
     reason := 'ALERT_ENDED';
+  END IF;
+  -- 通道没配置（通知进程传 NULL）：记 NOT_CONFIGURED，不扣额度，以后不再取到
+  IF reason IS NULL AND ((d.channel = 'WECHAT_OA' AND p_oa_appid IS NULL)
+      OR (d.channel = 'MINIAPP' AND (p_miniapp_appid IS NULL OR p_template_id IS NULL))) THEN
+    reason := 'NOT_CONFIGURED';
   END IF;
   IF reason IS NULL AND d.channel = 'WECHAT_OA' THEN
     SELECT b.external_id INTO v_to FROM farm.insurer_channel_bindings b

@@ -7,7 +7,7 @@
 发送：每条在公司级事务（通知进程的任务身份）里 reserve（再判一次资格、占用小程序额度、置发送中）→
 事务外调通道的 send_to → 公司级事务里 finish（SENT / FAILED；
 失败 60 秒后由 insurer_alert_due 再取，最多 3 次）。
-通道没配置：不调 reserve（否则会被记成 NOT_BOUND / NO_CREDIT），见 dispatch 的说明。
+通道没配置：给 reserve 传 NULL，记 SKIPPED / NOT_CONFIGURED（不扣额度、不再重试）。
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 
 PURPOSE_BY_LOG = {"OPENED": "OPEN", "ESCALATED": "ESCALATE", "RECOVERED": "RECOVER"}
 SEND_UNKNOWN = "SEND_RESULT_UNKNOWN"
+ENQUEUE_SQL = "SELECT farm.insurer_alert_enqueue(%s,%s) AS n"
 
 
 def _local(value):
@@ -33,11 +34,17 @@ def _local(value):
 
 
 def plan_log(tx, alert, log_kind):
-    """和养殖公司的规划同一个事务：给这条处理记录对应的保险接收人排队，返回新排的行数。"""
+    """和养殖公司的规划同一个事务（保存点内）：给这条处理记录对应的保险接收人排队，返回新排的行数。"""
     purpose = PURPOSE_BY_LOG.get(log_kind)
     if alert.get("kind") != "WATER" or purpose is None:
         return 0
-    row = tx.one("SELECT farm.insurer_alert_enqueue(%s,%s) AS n", (alert["alert_id"], purpose))
+    # 保存点：保险这边出错（函数缺失、序列化冲突…）只回滚这一步，不拖垮养殖公司的规划
+    try:
+        with tx.connection.transaction():
+            row = tx.one(ENQUEUE_SQL, (alert["alert_id"], purpose))
+    except Exception as error:
+        log.warning("insurer alert enqueue %s failed (%s)", alert["alert_id"], type(error).__name__)
+        return 0
     return int((row or {}).get("n") or 0)
 
 
@@ -81,14 +88,26 @@ def build_message(row):
     }
 
 
+FINISH_TRIES = 3
+
+
 def _finish(service, actor, org, delivery_id, status, reason=None, message_id=None):
-    service.run(
-        actor,
-        org,
-        lambda tx: tx.execute(
-            "SELECT farm.insurer_alert_finish(%s,%s,%s,%s)", (delivery_id, status, reason, message_id)
-        ),
-    )
+    """回写结果。结果已确定、只是写库可能失败：共试 3 次（照 alert_delivery._deliver_one），
+    免得停在 SENDING 被 30 分钟收尾成 UNKNOWN_RESULT（OPEN 记成未知就收不到恢复提醒）。"""
+    for attempt in range(FINISH_TRIES):
+        try:
+            service.run(
+                actor,
+                org,
+                lambda tx: tx.execute(
+                    "SELECT farm.insurer_alert_finish(%s,%s,%s,%s)", (delivery_id, status, reason, message_id)
+                ),
+            )
+            return
+        except Exception as failure:
+            log.warning("insurer alert %s: write-back failed (%s)", delivery_id, type(failure).__name__)
+            if attempt == FINISH_TRIES - 1:
+                raise
 
 
 def _send(channel, row, delivery_id):
@@ -102,14 +121,13 @@ def _send(channel, row, delivery_id):
 def _deliver_one(service, actor, org, delivery_id, channels):
     """一条：公司级事务里 reserve → 事务外发送 → 公司级事务里 finish。
     返回 sent / failed / skipped 或 None。"""
-    mini, oa = channels["MINIAPP"], channels["WECHAT_OA"]
+    mini, oa = channels.get("MINIAPP"), channels.get("WECHAT_OA")
+    # 通道没配置（或本机演练通道没有这些属性）传 NULL：reserve 记 SKIPPED / NOT_CONFIGURED，不扣额度
+    config = (getattr(mini, "appid", None), getattr(oa, "appid", None), getattr(mini, "template_id", None))
     row = service.run(
         actor,
         org,
-        lambda tx: tx.one(
-            "SELECT farm.insurer_alert_reserve(%s,%s,%s,%s) AS r",
-            (delivery_id, mini.appid, oa.appid, mini.template_id),
-        ),
+        lambda tx: tx.one("SELECT farm.insurer_alert_reserve(%s,%s,%s,%s) AS r", (delivery_id, *config)),
     )
     row = (row or {}).get("r")
     if not row:
@@ -132,14 +150,7 @@ def _deliver_one(service, actor, org, delivery_id, channels):
 
 def dispatch(service, actor, organization_id, channels, *, limit=50):
     """发送本公司到期的保险提醒；返回处理的条数（发出、失败、跳过都算）。逐条隔离，某条出错不拖住整轮。
-
-    两个通道要都配置好才发：运行账号读不到发送表，insurer_alert_due 只给编号、不给通道，
-    reserve 之前分不出哪条属于没配置的通道；而 reserve 会把没配置的通道
-    记成 NOT_BOUND / NO_CREDIT（永久跳过），
-    insurer_alert_finish 又只收 SENDING 的行。所以任一通道没配置时本轮不取、不动，行留在 PENDING 等配置好。
-    """
-    if channels.get("MINIAPP") is None or channels.get("WECHAT_OA") is None:
-        return 0
+    没配置的通道由 reserve 记成 SKIPPED / NOT_CONFIGURED。"""
 
     def due(tx):
         row = tx.one("SELECT farm.insurer_alert_due(%s) AS items", (limit,))

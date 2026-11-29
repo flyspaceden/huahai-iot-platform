@@ -1,7 +1,7 @@
 """保险接收人的预警提醒（第 4 期 Task 2）：通知进程排队与发送。通道全部用替身，不连外网。
 
 前提：本地专用测试库（已执行到 next/073）。规划与发送走真实的 PostgresFarmRepository（多个连接、各自提交），
-没法放进单个回滚事务，所以本模块开始时提交执行 076、结束时执行 076 的回退（删表），库回到 073。
+没法放进单个回滚事务，所以 076 没常驻时本模块开始提交执行 076、结束执行回退（删表），库回到 073。
 共享测试库里还有其他用例留下的预警，断言只看本用例自己的预警与人。
 """
 
@@ -35,16 +35,22 @@ MINI_APPID, OA_APPID, TPL = "wx-mini-ins-test", "wx-oa-ins-test", "tpl-ins-alert
 
 @pytest.fixture(scope="module", autouse=True)
 def migration_076():
+    """076 没常驻时：模块开始提交执行、结束执行回退；已常驻（回归一起跑）时不动它。"""
     if not DSN_FILE.exists():
         pytest.skip("专用本地PostgreSQL未配置")
-    with psycopg.connect(DSN_FILE.read_text().strip(), autocommit=True) as c:
+    dsn = DSN_FILE.read_text().strip()
+    with psycopg.connect(dsn, autocommit=True) as c:
         assert c.info.dbname == "huahai_farm_local_20261015" and c.info.host == "127.0.0.1"
+        resident = c.execute(
+            "SELECT to_regprocedure('farm.insurer_alert_enqueue(uuid,text)') IS NOT NULL"
+        ).fetchone()[0]
         c.execute(UP.read_text())
     try:
         yield
     finally:
-        with psycopg.connect(DSN_FILE.read_text().strip(), autocommit=True) as c:
-            c.execute(DOWN.read_text())
+        if not resident:
+            with psycopg.connect(dsn, autocommit=True) as c:
+                c.execute(DOWN.read_text())
 
 
 class InsFake(Fake):
@@ -338,3 +344,32 @@ def test_farm_delivery_behaviour_unchanged(database, service, clients):  # noqa:
             ).fetchall()
         ]
     assert kinds.count("NOTIFIED") == 2
+
+
+def test_unconfigured_channel_is_skipped_others_sent(database, service, clients):  # noqa: F811
+    u = unit(clients)
+    a1 = insurer(u)
+    alert = opened(u, severity="WARNING")
+    chans = channels()
+    chans["MINIAPP"] = None  # 小程序通道没配置
+    round_(database, service, chans)
+    assert len(got(chans, a1)) == 1
+    rows = {(r[1], r[2]): r[3:5] for r in ins_rows(alert)}
+    assert rows[("MINIAPP", "OPEN")] == ("SKIPPED", "NOT_CONFIGURED")
+    assert rows[("WECHAT_OA", "OPEN")] == ("SENT", None)
+
+
+def test_insurer_enqueue_error_does_not_block_farm_plan(database, service, clients, monkeypatch):  # noqa: F811
+    u = unit(clients)
+    farmer = recipient(u)
+    insurer(u)
+    alert = opened(u, severity="WARNING")
+    monkeypatch.setattr(insurer_notify, "ENQUEUE_SQL", "SELECT farm.insurer_no_such_function(%s,%s) AS n")
+    chans = channels()
+    round_(database, service, chans)
+    assert sorted((r["channel"], r["status"]) for r in deliveries(alert)) == [
+        ("MINIAPP", "SENT"),
+        ("WECHAT_OA", "SENT"),
+    ]
+    assert {r["user_id"] for r in deliveries(alert)} == {str(farmer)}
+    assert ins_rows(alert) == []

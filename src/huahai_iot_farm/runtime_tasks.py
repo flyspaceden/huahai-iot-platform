@@ -196,7 +196,14 @@ def notify_once(service, actor, company_id, *, now=None):
         )
     sent = alert_delivery.dispatch(service, actor, company_id, channels=channels, now=at)
     # 保险接收人（平台级发送记录，同一任务身份、公司级事务）
-    insurer = insurer_notify.dispatch(service, actor, company_id, channels)
+    try:
+        insurer = insurer_notify.dispatch(service, actor, company_id, channels)
+    except Exception as error:
+        # 保险部分出错不影响养殖公司这一轮（已各自提交），下一轮再来
+        logging.getLogger(__name__).warning(
+            "insurer alert dispatch failed for company %s (%s)", company_id, type(error).__name__
+        )
+        insurer = 0
     return {"planned": planned, **sent, "processed": bool(planned or sum(sent.values()) or insurer)}
 
 
