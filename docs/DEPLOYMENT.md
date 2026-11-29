@@ -2513,3 +2513,64 @@ psql -X -d huahai_iot -Atc "SELECT to_regclass('iam.insurer_screen_accounts'), t
 - **075 回退会停用全部保险电脑账号**：删表之前把登记过的每个电脑账号改成 `DISABLED`，并作废它们的全部电脑会话（否则回退后它们会变成带 VIEWER 角色、能用短信登录后台的普通“无公司范围账号”）。账号行、角色、手机号身份保留不删。重新执行 075 后这些账号仍是停用的：075 只接受可用的已关联账号，对应保险人员扫码登录会被拒绝，要平台手工处理。
 - 回退后扫码又只认养殖公司在用成员；保险人员扫码会得到“请先在小程序里加入公司”。
 - 16.5 的整体回退顺序相应变为：075 → 074 → 073 → 072 → 071 → 070。
+
+### 16.8 第 4 期：迁移 076、给保险公司的人发预警提醒（2026-11-29，未部署）
+
+被授权的塘出水质预警、升级为严重、恢复正常时，对这口塘开了“预警”的保险公司在用人员收到微信提醒（服务号模板消息、小程序订阅消息），
+点开进小程序的保险预警详情；保险人员在小程序“我的”页绑定服务号、开关提醒、增加小程序提醒次数；后台“保险公司 → 人员”多显示“预警提醒”一列。
+养殖公司一侧（发送记录、处理过程、预警设置页、短信计数）不因保险接收人多出任何一行。
+计划 `docs/plans/INSURER_ACCESS_PHASE4_PLAN_20261129.md`，验收 `docs/plans/INSURER_ACCESS_PHASE4_ACCEPTANCE_20261129.md`。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `076_insurer_alert_push.sql` | 三张平台级新表 `farm.insurer_channel_bindings` / `insurer_alert_subscriptions` / `insurer_alert_deliveries`（属主 `huahai_owner`，运行账号无直接权限）；保险人员自用的 5 个函数、通知进程用的 4 个函数（只授 `huahai_farm_runtime`）；改写 042 的 `farm.runtime_task_scopes`（`notifications` 分支多一支“有到期的保险发送记录”）、070 的 `admin_rpc.insurer_member_list`（多 `alert_push`、`oa_bound`）、074 的 `admin_rpc.insurer_member_unbind_wechat`（解除微信绑定时一并删服务号绑定） | `rollback/076_insurer_alert_push_down.sql`（还原 042、070、074 的原文，删新函数和三张表；**会丢掉保险人员的服务号绑定、小程序订阅额度和全部保险发送记录**） |
+
+可重复执行。**不改 `farm.can_read_unit`、不碰历史投影契约**（`runtime_task_scopes` 不在契约清单里，已核对 150 / 024 / 073）。
+
+**上线前闸门（要用户授权）**：076 在生产备份演练库（55859）上执行、回退、再执行各一遍，前后都核对 `farm._history_contract_ok()` 为 `t`、哈希不变；
+并核对 `farm.runtime_task_scopes('notifications', …)` 对现有公司的结果在执行前后不变（没有保险发送记录时这一支恒为假）。
+
+**执行顺序：070 → … → 074 → 075 → 076 → 换代码（API、全部 farm worker、admin-web）→ 小程序上传。** 076 排在 075 之后（它改写 074 的函数，必须在 074 之后；不依赖 075 的内容）、换代码之前。
+
+```bash
+# 以 huahai_owner；在 16.7 的 075 之后执行
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/076_insurer_alert_push.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_farm_runtime','farm.insurer_alert_reserve(uuid,text,text,text)','EXECUTE'), has_function_privilege('public','farm.insurer_alert_reserve(uuid,text,text,text)','EXECUTE'), has_table_privilege('huahai_farm_runtime','farm.insurer_alert_deliveries','SELECT')"
+# 期望 t | f | f
+```
+
+- **076 必须先于代码执行**：新代码的通知规划（`alert_delivery._plan_log` → `insurer_notify.plan_log`）每条处理记录都调 076 的 `farm.insurer_alert_enqueue`，
+  `notify_once` 每轮还调 `insurer_alert_due` / `reserve` / `finish`。076 没执行时养殖公司的提醒照发（保险这一步在保存点里、出错只记 warning），
+  但这段时间的保险提醒**全部丢掉、事后不会补**，小程序“我的”页的提醒设置和后台人员表报错。
+- **通知进程要随后端一起重启**：保险提醒由 `huahai-farm-notifications` 发，只重启 API（`huahai-iot-admin`）不会发任何保险提醒；
+  照 16.7 / §10 的写法把 API 和全部 farm worker（至少 evaluate、notifications）切到同一个新 release 再重启，用 `/proc/<主进程>/cwd` 确认。
+  服务号、小程序订阅模板沿用现有配置（`farm-api.env`、`farm-notifications.env` 不新增变量）；某个通道没配置时对应提醒记 `SKIPPED` / `NOT_CONFIGURED`，不重试。
+- **nginx（农事，edge 与 relay 两层都要加，少一层就 404）**，共 5 条：
+  1. `deploy/nginx/farm-alerts-v2-routes.conf` 第 17–18 行：`GET /api/iot/farm/v1/insurer/me/alert-channels`、`POST /api/iot/farm/v1/insurer/me/alert-subscriptions`。
+  2. `deploy/nginx/farm-oa-binding-routes.conf` 第 10–11 行：`POST /api/iot/farm/v1/insurer/me/alert-channels/wechat-oa/bind-token`、`DELETE /api/iot/farm/v1/insurer/me/alert-channels/wechat-oa`。
+  3. 主表 `deploy/farm/nginx-farm-route-map.conf.example` 第 35 行（第 34 行是注释）：`PATCH /api/iot/farm/v1/insurer/me`（第一个 map `$huahai_farm_route_allowed`）。
+  绑定页 `GET /oa/bind`、回调 `GET /oa/callback` 沿用已有放行（按令牌种类分两路），不用新加。后台 nginx 本期不新增接口（人员列表沿用已有路由）。
+  未登录探测应得 401/403，不能是 404。
+- **小程序在后端上线之后再上传**（本期小程序：保险“我的”页的预警提醒设置；提醒点开 `pages/aiDetection/index?insurer=1…` 进保险预警详情，没登录时登录后回到那条预警）。
+  服务号绑定页在小程序里用 web-view 打开，域名已是小程序业务域名（现有绑定在用），不用新配。上传、设体验版、提审、发布都要用户单独授权。
+
+上线后核对：
+- **先用平台自己的测试手机号建一个保险人员、授权一口演练塘（含“预警”），在小程序“我的”页绑定服务号、增加提醒次数，让这口塘真出一次水质预警，
+  确认服务号和小程序订阅各收到一条、能点开进保险预警详情、内容没有阈值和人名；确认通过后再给真实的保险公司开。**
+- 同一条预警在养殖公司的小程序和后台预警详情里，通知名单和处理过程里没有这个测试保险人员；预警设置页的接收人里也没有。
+- 后台人员表“预警提醒”一列与这个人的实际状态一致。
+
+**回退：先回小程序和代码（API 与全部 farm worker 一起切回不含第 4 期代码的 release，并去掉本节 5 条 nginx 放行、reload），再回 076；之后才能按 16.7 回 075。**
+反过来（新代码还在跑就回 076）：通知规划每条都报 warning、保险提醒全丢，“我的”页提醒设置报错。
+
+```bash
+# 先切回不含第 4 期代码的 release；再：
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/076_insurer_alert_push_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT to_regclass('farm.insurer_alert_deliveries'), to_regprocedure('farm.insurer_alert_reserve(uuid,text,text,text)')"   # 两个都空
+```
+
+- 076 回退删三张表：保险人员的服务号绑定、订阅额度、发送记录都没了；再执行 076 后要重新绑定服务号、重新增加提醒次数。`farm.insurer_members.alert_push` 是 070 的列，不动。
+- 16.5 的整体回退顺序相应变为：076 → 075 → 074 → 073 → 072 → 071 → 070。

@@ -270,11 +270,19 @@
 - 保险大屏只用塘一级的读取（塘目录、塘快照、历史曲线、塘预警、塘资料），由新的保险大屏接口按授权分公司取数；不调用按整个基地出数的接口（基地快照、地图、遥感、总览）。
 - 保险公司的大屏幕账号：现有 `iam.screen_accounts` 强制属于一家养殖公司，不能直接用；另建一张小表，登录、设密码、停用的做法照 022。
 
-**六、预警提醒**
+**六、预警提醒**（第 4 期实际做法，迁移 076；原设想“追加接收人、发送记录落在养殖公司名下”已放弃，原因见末条）
 
-- `alert_settings.resolve_recipients`（`alert_settings.py:323`）之后追加保险接收人；`_access_map`（`:180`）和 `alert_delivery._access`（`alert_delivery.py:360`）现在要求成员关系，保险接收人改走保险查看层的核对。
-- 服务号绑定和订阅现在按“公司 + 人”存（`farm.alert_channel_bindings`、`farm.pond_alert_subscriptions`）。保险公司的人要“绑定一次、所有授权塘生效”，需要不挂养殖公司的绑定存法。
-- 发送记录 `farm.alert_deliveries` 按公司存，保险接收人的记录照常落在塘所属公司名下，但不能出现在养殖公司能看到的任何发送记录页面里。
+- 保险公司的人**不进**养殖公司的接收人名单和三张提醒表：服务号绑定、小程序订阅额度、发送记录各用一张平台级新表
+  `farm.insurer_channel_bindings`（按人，一人一个服务号 openid，openid 不能被别人抢绑）、`farm.insurer_alert_subscriptions`（按人和这次授权操作编号）、
+  `farm.insurer_alert_deliveries`（按预警、人、通道、提醒种类各一行），不写 `farm.alert_channel_bindings`、`farm.pond_alert_subscriptions`、
+  `farm.alert_deliveries`，也不往 `farm.alert_logs` 写“已通知谁”。`alert_settings.resolve_recipients`、`_access_map`、`alert_delivery._access` 都没改。
+- 运行账号对三张表没有任何直接权限，全部经 076 的数据库函数：排队（`farm.insurer_alert_enqueue`，随养殖公司的通知规划在同一事务的保存点里调）、
+  取到期（`insurer_alert_due`）、发送前再判一次资格并占用（`insurer_alert_reserve`）、回写（`insurer_alert_finish`）。通知进程处理某家养殖公司时顺带发这家公司的保险提醒，
+  事务仍是这家公司的任务身份；通道的“发出去”一步复用现有代码，收件人地址由保险的表给。
+- 只发水质预警的新预警、升级、恢复三种；内容不带阈值和任何人名，位置写“公司·基地·塘名”，点开进小程序的保险预警详情。
+- **为什么单独存**：预警详情会直接列出这条预警名下的全部发送记录，处理过程里还会写“已通知 某某·微信”（真实姓名），小程序和后台都显示
+  （`alert_cases.py:351-400`、`alert_delivery.py:325-348`）。保险接收人的记录只要落进养殖公司名下的表，养殖公司就能看到保险公司的人，违反 §2
+  “养殖公司看不到保险公司的人”。
 
 **七、平台后台接口**
 
@@ -346,6 +354,12 @@
 - 保险身份的会话用现有 IDENTITY 会话加身份判断，还是新增一种会话类型。
   **第 1 期已定**：沿用现有身份级会话（不带公司），每次请求用 `farm.current_insurer()` 现判（保险公司在用、人员在用、该人 `farm.business_users.status='ACTIVE'`）；不新增会话类型，授权收回 / 到期下一次请求即失效。保险人员申请公司上下文返回 403。
 - 服务号绑定和订阅不挂养殖公司的具体存法。
+  **第 4 期已定**：单独三张平台级表（迁移 076），只按人存、不带养殖公司：服务号绑定 `farm.insurer_channel_bindings`（主键 `(user_id, channel)`，
+  唯一 `(channel, appid, external_id)`，一个服务号 openid 只能绑一个人，已在别人名下时拒绝）；小程序订阅额度 `farm.insurer_alert_subscriptions`
+  （主键 `(user_id, grant_id, template_id)`，同一次授权重复提交不重复记，接受的记 1 次额度，发送时扣、发送失败还回去）；发送记录
+  `farm.insurer_alert_deliveries`。这样“绑定一次、所有授权塘生效”，也不会出现在养殖公司的任何页面。服务号绑定令牌另分一种“保险人员”令牌
+  （只含人和保险公司，不含养殖公司），`/oa/bind`、`/oa/callback` 沿用原地址、按令牌种类分两路。平台在后台“解除微信绑定”时一并删这个人的服务号绑定
+  （通常是换了微信，旧微信不该再收提醒）。三张表运行账号都不能直接读写，只经 076 的函数。
 - 小程序保险分包的底部导航用自定义组件还是页内切换。
   **第 2 期已定**：分包 `insurer/` 内的自定义组件 `insurer/components/tabs`（首页 / 预警 / 我的三项），点别的项用 `wx.redirectTo`，页面栈不加深；不用全局 tabBar，不复用主包页面。
 - 保险大屏复用哪些现有塘级组件（`ScreenTrend`、`ScreenPondDocuments`、`WaterAnalysisPanel`、`PondAlertCenter` 等）。
