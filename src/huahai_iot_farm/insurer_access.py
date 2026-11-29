@@ -90,10 +90,17 @@ def resolve(service, actor, as_insurer=None) -> tuple[dict | None, list[dict]]:
 
 def _preview_actor(actor):
     """平台预览用的事务身份：只有电脑会话的平台超管才有；不带业务身份（看到的只按保险公司的授权算，
-    不沾操作人自己在养殖公司里的成员关系），不带电脑账号的基地范围。"""
+    不沾操作人自己在养殖公司里的成员关系），不带电脑账号的基地范围，也不带操作人自己的权限管理身份。"""
     if actor.get("platform_super_admin") is not True or not actor.get("admin_user_id"):
         return None
-    return {**actor, "user_id": None, "iam_stations": None}
+    return {
+        **actor,
+        "user_id": None,
+        "iam_stations": None,
+        "platform_permission_admin": False,
+        "owner_permission_admin": False,
+        "trusted_company_permission_owner": False,
+    }
 
 
 def _tx_actor(actor, as_insurer):

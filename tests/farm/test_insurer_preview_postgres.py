@@ -226,3 +226,18 @@ def test_view_by_company_refuses_preview_for_non_platform():
         )
     assert raised.value.status == 404
 
+
+def test_preview_actor_drops_permission_admin_flags():
+    """预览事务身份不带操作人自己的权限管理身份。"""
+    from huahai_iot_farm import insurer_access
+
+    actor = {
+        "user_id": str(uuid4()), "admin_user_id": str(uuid4()), "platform_super_admin": True,
+        "iam_stations": [str(uuid4())], "platform_permission_admin": True, "owner_permission_admin": True,
+        "trusted_company_permission_owner": True,
+    }
+    preview = insurer_access._preview_actor(actor)
+    assert preview["user_id"] is None and preview["iam_stations"] is None
+    assert preview["platform_permission_admin"] is False
+    assert preview["owner_permission_admin"] is False
+    assert preview["trusted_company_permission_owner"] is False
