@@ -276,9 +276,11 @@ def install(router, run, service):
             refresh = changed and receipt is not None and receipt["outcome"] in {"SUCCEEDED", "IN_FLIGHT"}
             if receipt:
                 if valid and receipt["outcome"] in {"SUCCEEDED", "IN_FLIGHT"}:
-                    from .lab_field_extraction import NO_LOCAL_FIELDS_ISSUE, VISUAL_PENDING_ISSUE
+                    from .lab_field_extraction import (
+                        LEGACY_VISUAL_PENDING_ISSUE, NO_LOCAL_FIELDS_ISSUE, VISUAL_PENDING_ISSUE,
+                    )
 
-                    obsolete = {VISUAL_PENDING_ISSUE}
+                    obsolete = {VISUAL_PENDING_ISSUE, LEGACY_VISUAL_PENDING_ISSUE}
                     if local or receipt["outcome"] == "IN_FLIGHT":
                         obsolete.add(NO_LOCAL_FIELDS_ISSUE)
                     exposed["issues"] = [item for item in exposed["issues"]

@@ -305,18 +305,22 @@ def test_connected_candidate_projects_internal_receipt_without_raw_cache(setup, 
 
 def test_completed_visual_receipt_removes_only_obsolete_local_parser_notices(setup, monkeypatch):
     from huahai_iot_farm import lab_dispatch_results
-    from huahai_iot_farm.lab_field_extraction import NO_LOCAL_FIELDS_ISSUE, VISUAL_PENDING_ISSUE
+    from huahai_iot_farm.lab_field_extraction import (
+        LEGACY_VISUAL_PENDING_ISSUE, NO_LOCAL_FIELDS_ISSUE, VISUAL_PENDING_ISSUE,
+    )
     client, _repo, _state, _seal, local, _fake, org, _doc, job = setup
     client.app.state.farm_service.lab_dispatch_receipts = True
     monkeypatch.setattr(lab_dispatch_results, 'read', lambda *_: {'outcome': 'SUCCEEDED'})
     monkeypatch.setattr(lab_candidate_access, 'verified_candidates', lambda *_: {
-        'candidates': [local], 'issues': [VISUAL_PENDING_ISSUE, NO_LOCAL_FIELDS_ISSUE, '检测方法未提供'],
+        'candidates': [local],
+        'issues': [VISUAL_PENDING_ISSUE, LEGACY_VISUAL_PENDING_ISSUE, NO_LOCAL_FIELDS_ISSUE, '检测方法未提供'],
         'has_visual': False,
     })
     value = client.get(f'{PREFIX}/organizations/{org}/lab-extraction-jobs/{job}').json()['data']
     assert value['model_state'] == 'READY'
     assert '检测方法未提供' in value['issues']
     assert VISUAL_PENDING_ISSUE not in value['issues'] and NO_LOCAL_FIELDS_ISSUE not in value['issues']
+    assert LEGACY_VISUAL_PENDING_ISSUE not in value['issues']
 
 
 def test_receipt_completed_during_read_requests_refresh_instead_of_claiming_unknown(setup, monkeypatch):
