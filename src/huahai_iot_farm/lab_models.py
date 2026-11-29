@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import math
+from datetime import date
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from . import models as m
 from .lab_document_evidence import EXTRACTOR_VERSION
@@ -17,6 +27,16 @@ SAMPLE_PATHS = tuple("sample." + field for field in SAMPLE_FIELDS)
 EDITABLE_PATHS = (*SAMPLE_PATHS, "results")
 MAX_SAMPLES = 1000
 MAX_RESULTS = 1000
+MAX_SCOPE_STATIONS = 200
+MAX_SCOPE_UNITS = 1000
+# 分类/归属是后加字段：取默认值时不进入序列化结果，旧客户端请求与幂等重放的命令摘要逐字不变。
+SCOPE_DEFAULTS = {
+    "category": "LAB_REPORT",
+    "scope_level": "UNIT",
+    "station_ids": [],
+    "unit_ids": [],
+    "valid_until": None,
+}
 
 
 class LabSampleV2(m.Input):
@@ -50,8 +70,18 @@ class LabSaveV2(m.Command):
     title: str = Field(min_length=1, max_length=300)
     filename: str | None = Field(max_length=300)
     status: Literal["ACTIVE", "INACTIVE"]
-    samples: list[LabSampleV2] = Field(min_length=1, max_length=MAX_SAMPLES)
+    samples: list[LabSampleV2] = Field(max_length=MAX_SAMPLES)
     reason: str = Field(min_length=1, max_length=2000)
+    category: Literal["QUALIFICATION", "LAB_REPORT", "OTHER"] = "LAB_REPORT"
+    scope_level: Literal["COMPANY", "STATION", "UNIT"] = "UNIT"
+    station_ids: list[UUID] = Field(default_factory=list, max_length=MAX_SCOPE_STATIONS)
+    unit_ids: list[UUID] = Field(default_factory=list, max_length=MAX_SCOPE_UNITS)
+    valid_until: date | None = None
+
+    @field_validator("station_ids", "unit_ids")
+    @classmethod
+    def distinct_ids(cls, value):
+        return list(dict.fromkeys(value))
 
     @model_validator(mode="after")
     def unique_samples(self):
@@ -61,6 +91,34 @@ class LabSaveV2(m.Command):
         if sum(len(row.results) for row in self.samples) > MAX_RESULTS:
             raise ValueError("整份资料的检测项目超过允许数量")
         return self
+
+    @model_validator(mode="after")
+    def category_shape(self):
+        if self.valid_until is not None and self.category != "QUALIFICATION":
+            raise ValueError("只有资质证照可以填写有效期")
+        if self.category == "LAB_REPORT":
+            if not self.samples:
+                raise ValueError("检测报告至少需要一个样本")
+            if self.scope_level != "UNIT" or self.station_ids or self.unit_ids:
+                raise ValueError("检测报告的归属由样本关联的塘决定，不能另选公司、基地或塘")
+            return self
+        if self.samples:
+            raise ValueError("资质证照和其他资料不填写样本")
+        if self.scope_level == "UNIT" and (not self.unit_ids or self.station_ids):
+            raise ValueError("归属本塘时请选择至少一口塘，且不能同时选择基地")
+        if self.scope_level == "STATION" and (not self.station_ids or self.unit_ids):
+            raise ValueError("归属基地时请选择至少一个基地，且不能同时选择塘")
+        if self.scope_level == "COMPANY" and (self.station_ids or self.unit_ids):
+            raise ValueError("归属公司时不能再选择基地或塘")
+        return self
+
+    @model_serializer(mode="wrap")
+    def legacy_compatible_dump(self, handler: SerializerFunctionWrapHandler, info: SerializationInfo):
+        data = handler(self)
+        for field, default in SCOPE_DEFAULTS.items():
+            if field in data and getattr(self, field) == default:
+                data.pop(field)
+        return data
 
 
 class SourceEvidence(BaseModel):
