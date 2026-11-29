@@ -147,3 +147,45 @@ def test_every_insurer_route_is_closed_without_a_live_grant(ins):  # noqa: F811
     revoke(ins, held)
 
     assert wrong == []
+
+
+def test_as_insurer_is_404_for_everyone_but_platform(ins, tmp_path):  # noqa: F811
+    """第 3 期平台预览：每个 /insurer/ 路由带 as_insurer，由不是平台超管的人调用 → 404。
+    授权（全部种类）此刻生效，这些人不带参数时能读，所以 404 只能来自参数本身。
+    文件下载用平台超管预览时换到的凭据（凭据里记着 as_insurer），由别人拿去下载。"""
+    from test_insurer_preview_postgres import _computers
+
+    pcs = _computers(ins, tmp_path)
+    routes = insurer_routes(ins.app)
+    asset, _ = _photo(ins, ins.pond_a, "green")
+    live = grant(ins, [ins.pond_a], ALL)
+    me = f"as_insurer={ins.insurer['insurer_id']}"
+    issued = data(pcs["platform"].post(f"{PREFIX}/insurer/units/{ins.pond_a}/media/{asset}/access?{me}"))
+    assert pcs["platform"].get(issued["url"], headers=issued["headers"]).status_code == 200
+    lease = {"asset": asset, "grant": issued["headers"]["X-Farm-Media-Grant"]}
+    # 不带参数时保险人员能读（对照）
+    assert ins.client.get(f"{PREFIX}/insurer/units/{ins.pond_a}").status_code == 200
+    assert data(ins.client.get(f"{PREFIX}/insurer/units"))["groups"]
+
+    token = _session(ins.s.ids.people["超管"], None)
+    callers = {
+        "保险人员本人（小程序）": ins.client,
+        "保险人员本人（电脑）": pcs["insurer"],
+        "养殖公司超管（电脑，非平台）": pcs["farm"],
+        "养殖公司的人（公司会话）": ins.farm,
+        "养殖公司的人（身份级会话）": TestClient(ins.app, headers={"Authorization": "Bearer " + token}),
+    }
+    wrong = []
+    for name, client in callers.items():
+        for method, template in routes:
+            url = PREFIX + template.format(
+                unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=asset
+            )
+            query = QUERY.get(template, "")
+            url += (query + "&" if query else "?") + me
+            headers = {"X-Farm-Media-Grant": lease["grant"]} if template.endswith("/download") else {}
+            got = client.request(method, url, headers=headers)
+            if got.status_code != 404:
+                wrong.append((name, method, template, got.status_code))
+    revoke(ins, live)
+    assert wrong == []
