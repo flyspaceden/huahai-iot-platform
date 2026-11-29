@@ -25,6 +25,9 @@
 --                                                判断前取同一把手机号锁 company-super-admin-phone:<手机号>，与 070 加保险人员串行。
 --                                                已核对：farm.company_memberships 的触发器与表权限不在
 --                                                farm.history_projection_contract（sql/postgresql/farm/150*）的契约清单里。
+--   注：019:672 的注释（“只改 user_id：成员表守卫触发器不经过”）对本触发器已过时——071 的触发器含 UPDATE OF user_id，
+--       019 认领合并（MERGE）把成员关系改到“我”名下时也会经过它；但保险公司在用人员一方在 farm.phone_claim_outcome
+--       里早已判成 CONFLICT，走不到 MERGE，所以这一步不会因本触发器失败。019 原文不改。
 --   授权：farm.person_is_active_insurer(uuid) EXECUTE → huahai_farm_runtime（加入申请接口判断）、
 --         huahai_admin_rpc_owner（provision_company_super_admin 的属主）。不授 BYPASSRLS。
 --
