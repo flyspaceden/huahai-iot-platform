@@ -10,24 +10,27 @@ import './insurers.css'
 type Tab = 'grants' | 'people' | 'displays'
 
 /** 新建 / 修改保险公司：只填名称和备注（修改带 expected_version）。 */
-function InsurerFormDrawer({ editing, onClose, onSaved }: { editing?: Insurer; onClose: () => void; onSaved: (insurer: Insurer) => void }) {
+type CommandKeys = ReturnType<typeof createCommandKeys>
+
+/** 幂等键由页面持有：关掉再打开重试同样内容时沿用原键；结果不确定时 onUncertain 刷新列表。 */
+function InsurerFormDrawer({ editing, keys, onClose, onSaved, onUncertain }: { editing?: Insurer; keys: CommandKeys; onClose: () => void; onSaved: (insurer: Insurer) => void; onUncertain?: () => void }) {
   const [name, setName] = useState(editing?.name ?? '')
   const [note, setNote] = useState(editing?.note ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const keys = useRef(createCommandKeys(newKey))
   async function save() {
     const body = { name: name.trim(), note: note.trim() }
     if (!body.name || busy) return
     const slot = editing ? 'update' : 'create'
-    const key = keys.current.keyFor(slot, editing ? { ...body, v: editing.version } : body)
+    const key = keys.keyFor(slot, editing ? { ...body, v: editing.version } : body)
     setBusy(true); setError('')
     try {
       const saved = editing ? await insurersApi.update(editing.insurer_id, body, editing.version, key) : await insurersApi.create(body, key)
-      keys.current.settle(slot)
+      keys.settle(slot)
       onSaved(saved)
     } catch (reason) {
-      if (!insurerErrorUncertain(reason)) keys.current.settle(slot)
+      if (!insurerErrorUncertain(reason)) keys.settle(slot)
+      else onUncertain?.()
       setError(insurerErrorText(reason))
     } finally {
       setBusy(false)
@@ -49,20 +52,20 @@ function InsurerFormDrawer({ editing, onClose, onSaved }: { editing?: Insurer; o
 }
 
 /** 停用保险公司要第二次确认：它的人和大屏幕账号会立即退出。 */
-function SuspendInsurerDialog({ insurer, onClose, onSaved }: { insurer: Insurer; onClose: () => void; onSaved: (insurer: Insurer) => void }) {
+function SuspendInsurerDialog({ insurer, keys, onClose, onSaved, onUncertain }: { insurer: Insurer; keys: CommandKeys; onClose: () => void; onSaved: (insurer: Insurer) => void; onUncertain: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const keys = useRef(createCommandKeys(newKey))
   async function run() {
     if (busy) return
-    const key = keys.current.keyFor('suspend', { status: 'SUSPENDED', v: insurer.version })
+    const key = keys.keyFor('suspend', { status: 'SUSPENDED', v: insurer.version })
     setBusy(true); setError('')
     try {
       const saved = await insurersApi.update(insurer.insurer_id, { status: 'SUSPENDED' }, insurer.version, key)
-      keys.current.settle('suspend')
+      keys.settle('suspend')
       onSaved(saved)
     } catch (reason) {
-      if (!insurerErrorUncertain(reason)) keys.current.settle('suspend')
+      if (!insurerErrorUncertain(reason)) keys.settle('suspend')
+      else onUncertain()
       setError(insurerErrorText(reason))
     } finally {
       setBusy(false)
@@ -90,6 +93,10 @@ export default function InsurersPage() {
   const [suspending, setSuspending] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [headError, setHeadError] = useState('')
+  // 新建、修改、停用、恢复的幂等键都放在页面这一级
+  const createKeys = useRef(createCommandKeys(newKey))
+  const editKeys = useRef(createCommandKeys(newKey))
+  const suspendKeys = useRef(createCommandKeys(newKey))
   const restoreKeys = useRef(createCommandKeys(newKey))
 
   useEffect(() => {
@@ -130,6 +137,7 @@ export default function InsurersPage() {
       replace(saved); refreshList()
     } catch (reason) {
       if (!insurerErrorUncertain(reason)) restoreKeys.current.settle('restore')
+      else refreshList()
       setHeadError(insurerErrorText(reason))
     } finally {
       setRestoring(false)
@@ -183,15 +191,15 @@ export default function InsurersPage() {
         )}
 
       {creating && (
-        <InsurerFormDrawer onClose={() => setCreating(false)}
+        <InsurerFormDrawer keys={createKeys.current} onClose={() => setCreating(false)} onUncertain={refreshList}
           onSaved={created => { setCreating(false); setInsurers(prior => [...(prior ?? []), created]); setSelected(created.insurer_id); setTab('grants'); refreshList() }} />
       )}
       {editing && current && (
-        <InsurerFormDrawer editing={current} onClose={() => setEditing(false)}
+        <InsurerFormDrawer editing={current} keys={editKeys.current} onClose={() => setEditing(false)} onUncertain={refreshList}
           onSaved={saved => { setEditing(false); replace(saved); refreshList() }} />
       )}
       {suspending && current && (
-        <SuspendInsurerDialog insurer={current} onClose={() => setSuspending(false)}
+        <SuspendInsurerDialog insurer={current} keys={suspendKeys.current} onClose={() => setSuspending(false)} onUncertain={refreshList}
           onSaved={saved => { setSuspending(false); replace(saved); refreshList() }} />
       )}
     </section>

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, Dialog, Drawer, EmptyState, ErrorState, Loading, Pill, Table, TextField, Truncate, type TableColumn } from '../design'
 import { TimeText } from '../timeText'
 import { insurerErrorText, insurerErrorUncertain, insurersApi, newKey, type DisplayAccount, type Insurer } from './insurers.api'
-import { DISPLAY_LOGIN_RULE, DISPLAY_PASSWORD_MIN, createCommandKeys, displayLoginProblem, displayPasswordProblem } from './model'
+import { DISPLAY_LOGIN_RULE, DISPLAY_PASSWORD_MIN, createCommandKeys, displayLoginProblem, displayPasswordProblem, secretFingerprint } from './model'
 
 type CommandKeys = ReturnType<typeof createCommandKeys>
 type Action = { kind: 'rename' | 'password' | 'stop'; account: DisplayAccount }
@@ -20,7 +20,9 @@ function subscribeNarrow(notify: () => void) {
 }
 const narrowNow = () => typeof window.matchMedia === 'function' && window.matchMedia(narrowQuery).matches
 
-const statusPill = (a: DisplayAccount) => (a.status === 'ACTIVE' ? <Pill tone="ok">正常</Pill> : <Pill tone="neutral">已停用</Pill>)
+/** 保险公司停用时，账号本身仍是“在用”，但背后的登录账号已停，界面写“暂不能登录”。 */
+const statusPill = (a: DisplayAccount, insurerOff: boolean) => (a.status !== 'ACTIVE' ? <Pill tone="neutral">已停用</Pill>
+  : insurerOff ? <Pill tone="warn">暂不能登录</Pill> : <Pill tone="ok">正常</Pill>)
 const lastLogin = (a: DisplayAccount) => (a.last_login_at ? <TimeText value={a.last_login_at} /> : <span className="ins-muted">还没登录过</span>)
 
 /** 跑一次写操作：成功或明确失败后换新键；结果不确定时保留原键，下次点同样内容沿用。 */
@@ -46,6 +48,7 @@ export default function InsurerDisplays({ insurer }: { insurer: Insurer }) {
   const [rowError, setRowError] = useState('')
   const [notice, setNotice] = useState('')
   const keys = useRef(createCommandKeys(newKey))
+  const insurerOff = insurer.status === 'SUSPENDED'
 
   useEffect(() => {
     let alive = true
@@ -91,7 +94,7 @@ export default function InsurerDisplays({ insurer }: { insurer: Insurer }) {
   const columns: TableColumn<DisplayAccount>[] = [
     { key: 'name', title: '名称', minWidth: 140, render: a => <Truncate text={a.name} /> },
     { key: 'login', title: '登录账号', minWidth: 130, render: a => <span className="ins-mono">{a.login_name}</span> },
-    { key: 'status', title: '状态', width: 88, render: statusPill },
+    { key: 'status', title: '状态', width: 104, render: a => statusPill(a, insurerOff) },
     { key: 'last', title: '最近登录', width: 140, render: lastLogin },
     { key: 'actions', title: '操作', minWidth: 240, render: actions },
   ]
@@ -100,7 +103,7 @@ export default function InsurerDisplays({ insurer }: { insurer: Insurer }) {
     <ul className="ins-display-cards" aria-label="大屏幕账号">
       {rows.map(a => (
         <li key={a.display_account_id} className="ins-display-card">
-          <div className="ins-display-card__head"><strong className="ins-display-card__name">{a.name}</strong>{statusPill(a)}</div>
+          <div className="ins-display-card__head"><strong className="ins-display-card__name">{a.name}</strong>{statusPill(a, insurerOff)}</div>
           <dl className="ins-facts">
             <div><dt>登录账号</dt><dd className="ins-mono">{a.login_name}</dd></div>
             <div><dt>最近登录</dt><dd>{lastLogin(a)}</dd></div>
@@ -118,6 +121,7 @@ export default function InsurerDisplays({ insurer }: { insurer: Insurer }) {
         <p className="ins-muted">大屏幕账号用于办公室长期挂着的屏幕，用账号密码登录，看到的和这家保险公司的人一样。登录后一直保持登录，重设密码或停用后才会退出。</p>
         {items && items.length > 0 && create}
       </div>
+      {insurerOff && <p className="ins-warn" role="status">保险公司已停用，这些大屏幕账号现在都不能登录。</p>}
       {loadError ? <ErrorState message={loadError} onRetry={() => setTick(value => value + 1)} retryLabel="重新读取" />
         : !items ? <Loading label="正在读取大屏幕账号…" />
           : items.length === 0 ? <EmptyState title="还没有大屏幕账号" description="新建一个，给办公室的屏幕用：填名称、登录账号和密码，屏幕上登录即可。" action={create} />
@@ -160,7 +164,7 @@ function CreateDisplayDrawer({ insurer, keys, onClose, onCreated, onUncertain }:
     if (next.name || next.login || next.password) return
     setBusy(true); setFormError('')
     try {
-      const account = await runWrite(keys, 'create', body, key => insurersApi.createDisplay(insurer.insurer_id, body, key))
+      const account = await runWrite(keys, 'create', { ...body, password: secretFingerprint(password) }, key => insurersApi.createDisplay(insurer.insurer_id, body, key))
       setDone({ account, password })
       onCreated(account)
     } catch (reason) {
@@ -238,7 +242,7 @@ function PasswordDialog({ insurer, account, keys, onClose, onDone }: WriteProps 
     if (next) { setProblem(next); return }
     setBusy(true); setError('')
     try {
-      const saved = await runWrite(keys, `password:${account.display_account_id}`, { password },
+      const saved = await runWrite(keys, `password:${account.display_account_id}`, { password: secretFingerprint(password) },
         key => insurersApi.setDisplayPassword(insurer.insurer_id, account.display_account_id, password, key))
       onDone(saved); onClose()
     } catch (reason) { setError(insurerErrorText(reason)) } finally { setBusy(false) }

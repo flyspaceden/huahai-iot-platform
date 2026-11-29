@@ -165,6 +165,15 @@ export function createCommandKeys(newKey: () => string) {
 export const DISPLAY_LOGIN_RULE = '4–32 位小写字母、数字或下划线'
 export const displayLoginProblem = (value: string) =>
   /^[a-z0-9_]{4,32}$/.test(value) && !/^(sms_|released_)/.test(value) ? '' : `登录账号只能用${DISPLAY_LOGIN_RULE}，不能以 sms_ 或 released_ 开头`
+/** 密码的指纹（长度 + FNV-1a 32 位）：幂等键只记指纹判断“是不是同样内容”，内存里不留明文密码。 */
+export function secretFingerprint(value: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `${value.length}:${hash.toString(16)}`
+}
 /** 大屏幕账号的密码规则（同后端）：至少 8 位、不含空格；不去首尾空格。 */
 export const DISPLAY_PASSWORD_MIN = 8
 export const displayPasswordProblem = (value: string) =>

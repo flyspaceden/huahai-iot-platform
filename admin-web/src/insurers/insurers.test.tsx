@@ -269,3 +269,14 @@ it('停用保险公司要第二次确认，带 expected_version', async () => {
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '确认停用' })) })
   expect(mutate).toHaveBeenCalledWith('/insurers/i1', 'PATCH', { status: 'SUSPENDED', expected_version: 1 }, { idempotencyKey: expect.any(String) })
 })
+
+it('保险公司停用时提示大屏幕账号都不能登录，在用的账号写“暂不能登录”', async () => {
+  serve([], [], [display, { ...display, display_account_id: 'd2', name: '前台屏', login_name: 'ins_desk', status: 'SUSPENDED' }], [{ ...insurer, status: 'SUSPENDED' }])
+  await openDisplays()
+  expect(await screen.findByText('保险公司已停用，这些大屏幕账号现在都不能登录。')).toBeVisible()
+  const table = await screen.findByRole('table', { name: '大屏幕账号' })
+  const rowOf = (name: string) => within(table).getByText(name).closest('tr') as HTMLElement
+  expect(within(rowOf('理赔中心大屏')).getByText('暂不能登录')).toBeVisible()
+  expect(within(rowOf('前台屏')).getByText('已停用')).toBeVisible()
+  expect(within(table).queryByText('正常')).not.toBeInTheDocument()
+})
