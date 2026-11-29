@@ -172,9 +172,13 @@ def test_display_account_reaches_only_insurer_reads(display):
         response = pc.post(ADMIN + "/auth/password/set", json={"new_password": "abcdefgh123"},
                            headers={"Idempotency-Key": "display-password-set"})
         assert denied(response) == "INSURER_SCREEN_ONLY"
-        # 农事侧的保险接口入口不拦它（农事侧怎么认它由 Task 3 做）
-        insurer_me = pc.get(FARM + "/insurer/me")
-        assert insurer_me.status_code != 403 or insurer_me.json()["error"]["reason_code"] != "INSURER_SCREEN_ONLY"
+        # 端到端：真实后台的 farm_iam_authenticator 带上大屏幕账号标记和名称，农事侧按它认人
+        home = data(pc.get(FARM + "/insurer/home"))
+        assert home["insurer"] == {"insurer_id": insurer["insurer_id"], "name": insurer["name"]}
+        assert home["stats"]["units"] == 0
+        me = data(pc.get(FARM + "/insurer/me"))
+        assert me == {"insurer": {"insurer_id": insurer["insurer_id"], "name": insurer["name"]},
+                      "display_name": "会议室大屏", "alert_push": False}
     platform.__exit__(None, None, None)
 
 
