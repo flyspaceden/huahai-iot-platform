@@ -49,6 +49,15 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
+-- 前置检查：074 必须已执行（下面改写的 farm.insurer_can_read_unit 以 074 的版本为底，回退也写回 074 的原文；
+-- 写法同 076 开头的检查）
+DO $$
+BEGIN
+  IF to_regprocedure('farm.insurer_person_stop_sessions(uuid)') IS NULL THEN
+    RAISE EXCEPTION '075 被拒绝：074 尚未执行，先执行 074' USING ERRCODE = '55000';
+  END IF;
+END $$;
+
 -- ── 表：保险专用电脑账号 ─────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS iam.insurer_screen_accounts (
   admin_user_id uuid PRIMARY KEY REFERENCES iam.admin_users(user_id),

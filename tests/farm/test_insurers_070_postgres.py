@@ -18,10 +18,11 @@ ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
 UP = ROOT / "sql/baseline/next/070_insurers.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/070_insurers_down.sql"
-# 071–076 都依赖 070（070 的回退在它们还在时拒绝执行）：按 076→075→074→073→072→071 的顺序先回退已存在的，
+# 071–077 都依赖 070（070 的回退在它们还在时拒绝执行）：按 077→076→075→074→073→072→071 的顺序先回退已存在的，
 # 事务结束整体回滚
 _NEXT = ROOT / "sql/baseline/next"
 LATER_DOWNS = (
+    ("farm.insurer_display_view()", _NEXT / "rollback/077_insurer_display_accounts_down.sql"),
     ("farm.insurer_alert_reserve(uuid,text,text,text)", _NEXT / "rollback/076_insurer_alert_push_down.sql"),
     ("farm.insurer_preview(uuid)", _NEXT / "rollback/075_insurer_screen_down.sql"),
     ("admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)", _NEXT / "rollback/074_insurer_phase2_down.sql"),
