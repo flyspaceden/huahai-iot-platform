@@ -800,6 +800,15 @@ def _save_without_samples(tx, body, document, identity, old, registry, source, o
         },
     }
     _persist(tx, document, payload, [], removed)
+    if document:
+        # 原检测报告未结束的识别任务一并作废：否则公司 / 基地级行上 unit_ids 为空，认领时卡住整个队列。
+        tx.execute(
+            "/*lab_v2:stale_document_jobs*/ UPDATE farm.lab_extraction_jobs SET status='STALE',"
+            "error_code='SOURCE_CHANGED',error='资料已改为资质证照/其他资料，识别已停止',"
+            "lease_token=NULL,lease_owner=NULL,lease_until=NULL,updated_at=clock_timestamp() "
+            "WHERE organization_id=%s AND status IN ('PENDING','RUNNING') AND document_id=%s",
+            (tx.org, identity),
+        )
     return {
         "schema_version": 2,
         "document_id": str(identity),
@@ -1061,6 +1070,15 @@ def claim_extraction(tx, job_id=None, *, extractor_profile=DEFAULT_PROFILE):
     if not job:
         return None
     document = _document(tx, job["document_id"])
+    if (document.get("category") or "LAB_REPORT") != "LAB_REPORT":
+        # 兜底：资质证照 / 其他资料不识别；不按公司 / 基地写权限校验（识别执行身份通常不是公司负责人）。
+        tx.execute(
+            "/*lab_v2:stale_job*/ UPDATE farm.lab_extraction_jobs SET status='STALE',"
+            "error_code='SOURCE_CHANGED',error=%s,lease_token=NULL,lease_owner=NULL,lease_until=NULL,"
+            "updated_at=clock_timestamp() WHERE organization_id=%s AND job_id=%s",
+            ("资料已改为资质证照/其他资料，识别已停止", tx.org, job["job_id"]),
+        )
+        return None
     _write_units(tx, document["unit_ids"])
     cached_application = (job["phase"] == "APPLY_READY" and job.get("extraction_result") is not None
                           or job.get("model_result") is not None)

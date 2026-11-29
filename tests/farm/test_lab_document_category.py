@@ -1,6 +1,6 @@
 """资质证照/其他资料保存：不建样本与识别任务、公司/基地/塘写权限、改分类。"""
 
-from datetime import date
+from datetime import date, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -33,6 +33,15 @@ class ScopeTx(MemoryTx):
         if str(identity) not in self.write_stations:
             fail()
         return {"station_id": UUID(str(identity))}
+
+    def execute(self, sql, params=()):
+        if "/*lab_v2:stale_document_jobs*/" in sql:
+            for job in self.jobs.values():
+                if str(job["document_id"]) == str(params[-1]) and job["status"] in {"PENDING", "RUNNING"}:
+                    job.update(status="STALE", error_code="SOURCE_CHANGED", lease_token=None,
+                               lease_owner=None, lease_until=None)
+            return
+        return super().execute(sql, params)
 
     def station(self):
         identity = uuid4()
@@ -130,3 +139,20 @@ def test_valid_until_persisted_on_row_and_payload():
     saved = save(tx, record(tx.asset(), unit_ids=[unit], valid_until=date(2027, 6, 30)))
     assert tx.docs[saved["document_id"]]["valid_until"] == date(2027, 6, 30)
     assert tx.versions[(saved["document_id"], 1)]["payload"]["valid_until"] == "2027-06-30"
+
+
+def test_switch_to_company_qualification_stales_pending_job_and_queue_moves_on():
+    tx = ScopeTx()
+    tx.owner = True
+    unit, asset = tx.unit(), tx.asset()
+    switched = save(tx, request(asset, [sample(unit)]))
+    other = save(tx, request(tx.asset("b" * 64), [sample(unit)]))
+    job = tx.jobs[switched["extraction_job_id"]]
+    job["created_at"] = tx.now - timedelta(minutes=5)  # 最早的 PENDING
+    save(tx, record(asset, 1, scope_level="COMPANY"), UUID(switched["document_id"]))
+    assert job["status"] == "STALE"
+    claimed = d.claim_extraction(tx)
+    assert claimed and str(claimed["job_id"]) == other["extraction_job_id"]
+    # 兜底：即使任务没被作废，认领到非检测报告也只标 STALE、返回 None
+    job.update(status="PENDING")
+    assert d.claim_extraction(tx, job["job_id"]) is None and job["status"] == "STALE"
