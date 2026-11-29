@@ -347,5 +347,7 @@
   **第 1 期已定**：沿用现有身份级会话（不带公司），每次请求用 `farm.current_insurer()` 现判（保险公司在用、人员在用、该人 `farm.business_users.status='ACTIVE'`）；不新增会话类型，授权收回 / 到期下一次请求即失效。保险人员申请公司上下文返回 403。
 - 服务号绑定和订阅不挂养殖公司的具体存法。
 - 小程序保险分包的底部导航用自定义组件还是页内切换。
+  **第 2 期已定**：分包 `insurer/` 内的自定义组件 `insurer/components/tabs`（首页 / 预警 / 我的三项），点别的项用 `wx.redirectTo`，页面栈不加深；不用全局 tabBar，不复用主包页面。
 - 保险大屏复用哪些现有塘级组件（`ScreenTrend`、`ScreenPondDocuments`、`WaterAnalysisPanel`、`PondAlertCenter` 等）。
 - 首页一次取多口塘的主要读数时的取数方式和缓存。
+  **第 2 期已定**：`GET /insurer/home` 按养殖公司各开一次“读数”替身事务（`view_by_company`），对这家公司开了“读数”的塘口一次调 `farm.overview_iot(units[], '{}', metrics[])`（Python 封装 `market_export.read_latest`）批量取溶解氧、水温、pH 的当前读数，读数只认合格的设备读数（与单塘读数接口同一份判断 `insurer_monitor.qualified_reading`）；不做缓存，每次请求现查。

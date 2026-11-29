@@ -2396,6 +2396,8 @@ SELECT count(*) FROM pg_trigger WHERE tgname='guard_insurer_membership';        
 
 ### 16.5 回退：先回代码，再按 073 → 072 → 071 → 070 回库
 
+**074（第 2 期，见 16.6）已执行时，先按 16.6 回退 074，再执行下面的循环**（073 的回退文件本身不检查 074）。
+
 ```bash
 # 先切回不含保险代码的 release，去掉两处 nginx 放行并 reload；再：
 for f in 073_history_contract_reapprove_insurer 072_insurer_read_access 071_insurer_phone_exclusive 070_insurers; do
@@ -2410,3 +2412,52 @@ psql -X -d huahai_iot -Atc "SELECT expected_fingerprint FROM farm.history_projec
 - 只想下线功能、保留数据：回代码 + 回 073、072 即可（保险人员从此读不到任何东西），070、071 可以留着。
 - **070 的回退会删掉全部保险公司、人员和授权**，非必要不执行。为保险人员建的 `farm.business_users` 行不删。
 - 反过来先回库（新代码还在跑）：072 一回退，新代码的 `/me` 全部 500。所以一定先回代码。
+
+### 16.6 第 2 期：迁移 074、九类数据接口与小程序保险分包（2026-11-29，未部署）
+
+农事侧给保险人员补齐九类数据的只读接口（共 17 条 `/insurer/…`，含首页、跨公司预警、文件凭据与下载）；后台“保险公司 → 人员”加“解除微信绑定”；
+小程序新增保险分包 `insurer/`（登录后按 `/me` 的 `insurer` 分流）。计划 `docs/plans/INSURER_ACCESS_PHASE2_PLAN_20261129.md`，
+验收 `docs/plans/INSURER_ACCESS_PHASE2_ACCEPTANCE_20261129.md`。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `074_insurer_phase2.sql` | 改写 `farm.insurer_can_read_unit`（改成定点查，语义同 072）；`admin_rpc.insurer_member_update` 停用时作废这个人的小程序会话和成员影子账号的电脑会话；`admin_rpc.insurer_member_add` 加人后撤回他在各养殖公司待处理的加入申请；新函数 `admin_rpc.insurer_member_unbind_wechat(uuid, jsonb)`（只授 `huahai_admin_login`）和三个内部辅助 `farm.insurer_person_*` | `rollback/074_insurer_phase2_down.sql`（还原三个函数、删新函数；**不恢复**已作废的会话、已删的微信身份、已撤回的申请） |
+
+只改函数、不改表结构和数据，可重复执行。**不改 `farm.can_read_unit`、不碰历史投影契约**（`insurer_can_read_unit` 不在契约函数表里）。
+
+**上线前闸门**：074 先在生产备份演练库（55859）上执行、回退、再执行各一遍，前后都核对 `farm._history_contract_ok()` 为 `t`、哈希不变；要用户授权后才在生产执行。
+
+**执行顺序：070 → 071 → 072 → 073 → 074 → 换代码（API 与 admin-web）→ 小程序上传。**
+
+```bash
+# 以 huahai_owner；在 16.2 的 073 之后执行
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/074_insurer_phase2.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)','EXECUTE'), has_function_privilege('public','admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)','EXECUTE')"
+# 期望 t | f
+```
+
+- 074 要在换代码之前：新代码的后台“解除微信绑定”直接调 074 的新函数，074 没执行时这个按钮报 500；停用保险人员不作废旧会话（第 1 期行为）。其余接口不依赖 074。
+- **nginx（两层都要加，少一层就 404）**：
+  1. 后台：`deploy/nginx-admin-route-map.conf.example` 第 152 行 `POST …/insurers/{id}/members/{id}/unbind-wechat`（与 16.3 的 13 条同在 `$huahai_admin_route_allowed`，**边缘与 IoT 两台都要加**；第 1 期的 13 条加这一条共 14 条）。
+  2. 农事：`deploy/farm/nginx-farm-route-map.conf.example` 第 19–32 行新增 14 条（`/insurer/home`、读数 / 曲线 / 设备、跨公司与单塘预警及详情、AI、养殖记录、照片、报告和资料、天气、文件凭据 `POST …/media/{uuid}/access`、下载 `GET /insurer/media/{uuid}/download`），连同 16.3 的 3 条共 17 条。**edge 与 relay 两层**都放进第一个 map `$huahai_farm_route_allowed`。未登录探测应得 401/403，不能是 404。
+- 文件下载走 `/insurer/media/{asset_id}/download`，凭据在请求头 `X-Farm-Media-Grant`；relay / edge 不要剥掉这个头，也不要缓存响应（后端已回 `Cache-Control: private, no-store`）。
+- **小程序在后端上线之后再上传。** 旧版小程序遇到保险人员会停在“我的公司”页，不报错，所以后端可以先上。上传、设体验版、提审、发布都要用户单独授权；上传前提交并打 `v<版本号>` 标签，并在微信开发者工具或真机上走查一遍。
+
+上线后核对：
+- 保险人员冷启动小程序直接进保险首页（不经过“我的公司”）；`GET /api/iot/farm/v1/insurer/home` 200。
+- 养殖公司的人 `GET /api/iot/farm/v1/insurer/home` 404、`/insurer/units` 200 且 `groups=[]`；小程序照常进“我的公司”。
+- 后台对一个保险人员点“解除微信绑定”后，他的人员行显示“还没登录过”；停用保险人员后他的旧小程序会话立即 401。
+
+**回退：先回小程序（撤回体验版 / 回滚线上版本）和代码，再回 074，之后才能按 16.5 回 073 → 072 → 071 → 070。**
+
+```bash
+# 先切回不含第 2 期代码的 release，去掉本节新增的 nginx 放行并 reload；再：
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/074_insurer_phase2_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+```
+
+- 074 回退只还原函数，第 1 期代码在回退后照常工作；只回 074 不回 070–073 也可以。
+- 回退前已经作废的会话、删掉的微信身份不恢复（这些人重新登录即可）。
+- 16.5 的整体回退顺序相应变为：074 → 073 → 072 → 071 → 070。
