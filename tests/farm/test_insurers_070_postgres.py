@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 DSN_FILE = ROOT / ".local/farm-dev/owner-dsn"
 UP = ROOT / "sql/baseline/next/070_insurers.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/070_insurers_down.sql"
+# 071 的函数依赖 070（070 的回退在 071 还在时拒绝执行）：先回退 071，验完再重新执行
+UP_071 = ROOT / "sql/baseline/next/071_insurer_phone_exclusive.sql"
+DOWN_071 = ROOT / "sql/baseline/next/rollback/071_insurer_phone_exclusive_down.sql"
 BASIC = ["PROFILE", "READINGS", "DEVICES", "WEATHER"]
 TABLES = ("insurers", "insurer_members", "insurer_grants", "insurer_grant_stations", "insurer_grant_units")
 
@@ -241,6 +244,7 @@ def test_non_platform_admin_is_refused():
 
 def test_migration_070_round_trip():
     with _owner_tx() as c:
+        c.execute(_strip(DOWN_071.read_text()))
         c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))  # 可重复执行
         assert c.execute("SELECT " + ",".join(f"to_regclass('farm.{t}')" for t in TABLES)).fetchone() == (None,) * 5
@@ -251,3 +255,4 @@ def test_migration_070_round_trip():
         c.execute(_strip(UP.read_text()))
         c.execute(_strip(UP.read_text()))  # 可重复执行
         assert all(c.execute("SELECT " + ",".join(f"to_regclass('farm.{t}') IS NOT NULL" for t in TABLES)).fetchone())
+        c.execute(_strip(UP_071.read_text()))
