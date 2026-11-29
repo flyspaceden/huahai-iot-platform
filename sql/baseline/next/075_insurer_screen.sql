@@ -32,7 +32,10 @@
 --                                           属主 huahai_owner，只授 huahai_farm_runtime。
 --   改写（CREATE OR REPLACE，原文逐字保留，签名、属主、授权都不变）：
 --   farm.qr_login_scan / farm.qr_login_confirm / admin_rpc.qr_login_poll（017，之后没有迁移重定义过）
---                                           只把调用 iam.qr_login_person_allowed 的地方换成 iam.qr_login_scanner_allowed。
+--                                           只把调用 iam.qr_login_person_allowed 的地方换成 iam.qr_login_scanner_allowed；
+--                                           admin_rpc.qr_login_poll 的 CONFIRMED 返回另加 'insurer'
+--                                           （farm.person_is_active_insurer(扫码人)，属主 huahai_admin_rpc_owner 有执行权）：
+--                                           电脑端据此在保险在用人员拿不到保险电脑账号时直接拒绝，不回落到旧后台账号。
 --   admin_rpc.ensure_member_shadow_account（015，之后没有迁移重定义过；020 里相似的代码不是这个函数）
 --                                           末尾加：这个人现在有在用成员关系且不是保险在用人员时，删掉他在
 --                                           iam.insurer_screen_accounts 的行（保险人员被停用后又加入养殖公司）。
@@ -76,7 +79,7 @@ $$;
 ALTER FUNCTION iam.qr_login_scanner_allowed(uuid) OWNER TO huahai_admin_rpc_owner;
 REVOKE ALL ON FUNCTION iam.qr_login_scanner_allowed(uuid) FROM PUBLIC;
 
--- ── 改写 017：扫码三个函数（原文逐字保留，只换判断函数） ─────────────────────────────────────
+-- ── 改写 017：扫码三个函数（原文逐字保留，只换判断函数；poll 的 CONFIRMED 另加 insurer） ─────────────────────────────────────
 CREATE OR REPLACE FUNCTION admin_rpc.qr_login_poll(p_challenge_id uuid, p_browser_hash text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog'
@@ -113,7 +116,8 @@ BEGIN
       RETURN pg_catalog.jsonb_build_object('status', 'EXPIRED');
     END IF;
     RETURN pg_catalog.jsonb_build_object('status', 'CONFIRMED', 'display_name', person.display_name,
-                                         'phone', person.phone, 'linked_admin_user_id', person.linked_admin_user_id);
+                                         'phone', person.phone, 'linked_admin_user_id', person.linked_admin_user_id,
+                                         'insurer', farm.person_is_active_insurer(person.user_id));
   END IF;
   -- CONSUMED / EXPIRED：同一挑战不会第二次签发会话
   RETURN pg_catalog.jsonb_build_object('status', 'EXPIRED');

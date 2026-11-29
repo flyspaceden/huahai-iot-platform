@@ -334,6 +334,35 @@ def test_insurer_gate_does_not_depend_on_function_permission_service(apps, ins):
         assert pc.post(ADMIN + "/auth/logout").status_code == 200
 
 
+def test_insurer_with_old_backend_account_is_refused(apps, ins):  # noqa: F811
+    """保险在用人员关联着一个有公司范围的旧后台账号（不是成员影子账号，ensure_insurer 返回空）：
+    扫码不能回落到这个旧账号进完整后台。"""
+    verify_phone(ins.person)
+    with owner() as c:
+        old = c.execute(
+            "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+            "VALUES(%s,'旧后台账号','$argon2id$test','ACTIVE') RETURNING user_id",
+            ("sms_" + secrets.token_hex(32),),
+        ).fetchone()[0]
+        c.execute("INSERT INTO iam.user_roles(user_id,role_id) SELECT %s,role_id FROM iam.roles "
+                  "WHERE role_code='ORG_ADMIN'", (old,))
+        c.execute("INSERT INTO iam.user_organization_scopes(user_id,organization_id) VALUES(%s,%s)",
+                  (old, ins.org))
+        c.execute("UPDATE farm.business_users SET linked_admin_user_id=%s WHERE user_id=%s",
+                  (old, ins.person))
+    with browser(apps) as pc:
+        created = pc.post(ADMIN + "/auth/qr/challenges").json()["data"]
+        code = created["qr"]["text"].removeprefix("HUAHAI-LOGIN:")
+        assert ins.client.post(FARM + f"/me/qr-login/{code}/scan").status_code == 200
+        assert ins.client.post(FARM + f"/me/qr-login/{code}/confirm").status_code == 200
+        done = pc.get(ADMIN + f"/auth/qr/challenges/{created['challenge_id']}")
+        assert denied(done) == "QR_ACCOUNT_UNAVAILABLE"
+        assert not pc.cookies.get(SESSION_COOKIE)
+    with owner() as c:
+        sessions = c.execute("SELECT count(*) FROM iam.admin_sessions WHERE user_id=%s", (old,)).fetchone()[0]
+        assert sessions == 0
+
+
 def test_farm_member_qr_login_unchanged(apps, ins):  # noqa: F811
     member = ins.s.ids.people["超管"]
     verify_phone(member)

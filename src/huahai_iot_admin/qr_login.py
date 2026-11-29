@@ -277,7 +277,7 @@ def install_qr_login_routes(
 
     def account_for(confirmed):
         """确认人的电脑账号：手机号能算摘要时先确保成员影子账号（与短信登录同一函数），不是成员再试保险电脑账号，
-        都找不到再用关联账号。"""
+        都找不到再用关联账号（保险在用人员不回落）。"""
         phone, linked = confirmed.get("phone"), confirmed.get("linked_admin_user_id")
         user_id, insurer = None, False
         if phone_service is not None and phone:
@@ -293,6 +293,9 @@ def install_qr_login_routes(
                     user_id = found.user_id if found else None
             except PhoneAuthError:
                 user_id, insurer = None, False
+        if confirmed.get("insurer") is True and not insurer:
+            # 保险在用人员（075 qr_login_poll）拿不到保险电脑账号：直接拒绝，不回落到旧的后台账号
+            return None
         user_id = user_id or linked
         user = repo.get_user(str(user_id)) if user_id else None
         if user is None:
