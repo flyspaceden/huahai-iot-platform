@@ -210,3 +210,19 @@ def test_platform_preview_reads_every_screen_category(ins, tmp_path):  # noqa: F
     for path in paths[2:]:
         assert error(pc.get(joiner(path)), 404) == "RESOURCE_NOT_FOUND", path
     revoke(ins, only)
+
+
+def test_view_by_company_refuses_preview_for_non_platform():
+    """as_insurer 有值但调用人不是平台超管：直接 404，不静默返回空列表（不碰库）。"""
+    import pytest
+
+    from huahai_iot_farm import insurer_access
+    from huahai_iot_farm.repository import FarmError
+
+    actor = {"user_id": str(uuid4()), "admin_user_id": str(uuid4()), "platform_super_admin": False}
+    with pytest.raises(FarmError) as raised:
+        insurer_access.view_by_company(
+            object(), actor, "PROFILE", lambda tx, units: units, as_insurer=str(uuid4())
+        )
+    assert raised.value.status == 404
+

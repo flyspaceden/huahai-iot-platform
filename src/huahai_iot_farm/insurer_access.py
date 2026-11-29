@@ -189,6 +189,8 @@ def view_by_company(service, actor, category: str, operation, *, as_insurer=None
 
     if category not in CATEGORY_PERMISSIONS:
         fail()
+    if as_insurer is not None and _preview_actor(actor) is None:
+        fail()  # 不是平台超管却带了预览参数：404，不静默返回空列表
     me, visible = resolve(service, actor, as_insurer)
     found = {"insurer": me, "units": visible}
     if not me:
