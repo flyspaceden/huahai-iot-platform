@@ -183,8 +183,10 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             },
         )
 
-    def run(request, org, callback, write=False, status=200, platform=False, queue=None):
-        actor = service.context(request, org, write)
+    def run(request, org, callback, write=False, status=200, platform=False, queue=None, actor=None):
+        # actor：调用方已认过人时直接给（保险 /insurer/me、/insurer/units 先要分出大屏幕账号），不再认第二次
+        if actor is None:
+            actor = service.context(request, org, write)
         expected_actor = request.headers.get("x-farm-expected-actor")
         if expected_actor is not None and expected_actor != str(actor["user_id"]):
             fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
@@ -610,6 +612,21 @@ FROM farm.company_memberships m JOIN iot.organizations o USING(organization_id) 
                 },
             )
 
+        actor = insurer_ctx._actor(request)
+        if actor.get("insurer_display") is True:
+            # 大屏幕账号：保险身份由库按电脑会话认（farm.insurer_display_view），名字是账号名称，不收提醒
+            insurer, _units = insurer_access.resolve(service, actor)
+            if not insurer:
+                fail()
+            return result(
+                request,
+                {
+                    "insurer": {"insurer_id": insurer["insurer_id"], "name": insurer["name"]},
+                    "display_name": actor.get("insurer_display_name"),
+                    "alert_push": False,
+                },
+            )
+
         def get(tx):
             insurer = insurer_access.identity(tx)
             if not insurer:
@@ -621,14 +638,18 @@ FROM farm.company_memberships m JOIN iot.organizations o USING(organization_id) 
                 "alert_push": insurer.get("alert_push"),
             }
 
-        return run(request, None, get)
+        return run(request, None, get, actor=actor)
 
     @router.get("/insurer/units")
     def insurer_units(request: Request):
         if request.query_params.get("as_insurer") is not None:
             _actor, _insurer, units = insurer_ctx.who(request)
             return result(request, insurer_groups(units))
-        return run(request, None, lambda tx: insurer_groups(insurer_access.visible_units(tx)))
+        actor = insurer_ctx._actor(request)
+        if actor.get("insurer_display") is True:
+            _insurer, units = insurer_access.resolve(service, actor)
+            return result(request, insurer_groups(units))
+        return run(request, None, lambda tx: insurer_groups(insurer_access.visible_units(tx)), actor=actor)
 
     # 第 2 期起各类数据的保险查看接口（见 insurer_api；GET /insurer/units/{unit_id} 在 insurer_monitor）
     insurer_api.install(router, service=service, result=result, signing_key=signing_key)

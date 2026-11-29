@@ -1058,9 +1058,12 @@ class PostgresFarmRepository:
             fail("SCOPE_FORBIDDEN", "大屏幕账号只能读取", 403)
         read_only = read_only or (screen_account and not history_queue)
         # 保险查看替身（insurer_access.view）：一律只读，必须有人、有被看那口塘所属的公司。
-        # 唯一可以没有人的是平台预览（as_insurer）：平台超管 + 电脑会话（admin_id），范围只按保险公司的授权算。
+        # 可以没有人的只有两种，都必须有电脑会话（admin_id）：平台预览（as_insurer，平台超管），
+        # 和保险公司的大屏幕账号（insurer_view.display）。真正认人由库里的 farm.insurer_can_read_unit 做。
         if insurer_view is not None:
-            previewing = not actor and platform_super_admin and admin_id
+            previewing = not actor and admin_id and (
+                platform_super_admin or getattr(insurer_view, "display", False) is True
+            )
             if (not actor and not previewing) or not organization_id or screen_account or history_queue:
                 fail("SCOPE_FORBIDDEN", "保险查看缺少身份或公司", 403)
             read_only = True

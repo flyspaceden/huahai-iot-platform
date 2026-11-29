@@ -186,6 +186,13 @@ def _same_session(actor, claims) -> bool:
     )
 
 
+def _actor_claim(actor):
+    """凭据里的 actor：保险人员是业务人员编号；大屏幕账号（电脑会话，没有业务人员）是 None。"""
+    if actor.get("insurer_display") is True:
+        return None
+    return str(actor["user_id"])
+
+
 def install(router, ctx):
     @router.get("/insurer/units/{unit_id}/photos")
     def insurer_photos(request: Request, unit_id: UUID):
@@ -205,7 +212,7 @@ def install(router, ctx):
     @router.post("/insurer/units/{unit_id}/media/{asset_id}/access")
     def insurer_media_access(request: Request, unit_id: UUID, asset_id: UUID):
         as_insurer = ctx.preview(request)
-        actor, insurer, _units = ctx.who(request, as_insurer=as_insurer)
+        actor, insurer, _units = ctx.who(request, as_insurer=as_insurer, write=True)
         authorize(ctx, request, unit_id, asset_id, as_insurer=as_insurer)
         admin = bool(actor.get("admin_user_id"))
         if admin and not actor.get("admin_session_id"):
@@ -216,7 +223,8 @@ def install(router, ctx):
             "kind": GRANT_KIND,
             "asset": str(asset_id),
             "unit": str(unit_id),
-            "actor": str(actor["user_id"]),
+            # 大屏幕账号没有业务人员：actor 记 null，只按电脑账号和电脑会话核（_same_session）
+            "actor": _actor_claim(actor),
             "session": None if admin else str(actor["session_id"]),
             "admin_user_id": str(actor["admin_user_id"]) if admin else None,
             "admin_session_id": str(actor["admin_session_id"]) if admin else None,
@@ -241,7 +249,7 @@ def install(router, ctx):
             fail("MEDIA_GRANT_EXPIRED", "文件查看授权已过期，请重新打开", 410)
         if (
             claims.get("asset") != str(asset_id)
-            or claims.get("actor") != str(actor["user_id"])
+            or claims.get("actor") != _actor_claim(actor)
             or claims.get("insurer") != str(insurer["insurer_id"])
             or not _same_session(actor, claims)
         ):
