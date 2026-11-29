@@ -15,6 +15,21 @@ map "$request_method:$uri" $huahai_farm_route_allowed {
     "~^GET:/api/iot/farm/v1/insurer/me$" 1;
     "~^GET:/api/iot/farm/v1/insurer/units$" 1;
     "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
+    # 保险公司查看第 2 期：九类数据（身份级会话；除换取文件凭据外全部只读）
+    "~^GET:/api/iot/farm/v1/insurer/home$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/readings$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/readings/series$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/devices$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/alerts$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/alerts$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/alerts/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/records$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/photos$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/documents$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/weather$" 1;
+    "~^POST:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/access$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/download$" 1;
     "~^GET:/api/iot/farm/v1/role-definitions$" 1;
     "~^GET:/api/iot/farm/v1/me/join-requests$" 1;
     "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/alert-baselines$" 1;

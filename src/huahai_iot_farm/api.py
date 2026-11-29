@@ -16,11 +16,13 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, BackgroundTasks, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
 from . import (
     insurer_access,
+    insurer_api,
     oa_binding,
     drug_detail_switch,
     alert_cases,
@@ -451,7 +453,13 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             if row:
                 row["phone_masked"] = phone_binding.mask(row.pop("phone"))  # 小程序“我的账号”显示
                 row["login_alert_count"] = login_records.alert_count(tx)  # 没看过的新电脑登录（迁移 020）
-                insurer = insurer_access.identity(tx)  # 保险公司的人：小程序据此进保险查看界面
+                # 保险公司的人：小程序据此进保险查看界面。保存点包住：库还没执行 072（没有
+                # farm.current_insurer）时按“不是保险人员”处理，/me 不能因此 500
+                try:
+                    with tx.connection.transaction():
+                        insurer = insurer_access.identity(tx)
+                except psycopg.errors.UndefinedFunction:
+                    insurer = None
                 row["insurer"] = (
                     {"insurer_id": insurer["insurer_id"], "name": insurer["name"]} if insurer else None
                 )
@@ -633,6 +641,9 @@ FROM farm.company_memberships m JOIN iot.organizations o USING(organization_id) 
             }
 
         return result(request, insurer_access.view(service, actor, str(unit_id), "PROFILE", get))
+
+    # 第 2 期起各类数据的保险查看接口（见 insurer_api）
+    insurer_api.install(router, service=service, result=result, signing_key=signing_key)
 
     @router.get("/companies/{organization_id}/join-stations")
     def join_stations(request: Request, organization_id: UUID):
