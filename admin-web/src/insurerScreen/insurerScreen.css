@@ -1,0 +1,87 @@
+/* 保险大屏：深色，颜色全部取大屏令牌 --sc-*（screen-tokens.css，和 CommandScreen 同一套），不引入新的配色。 */
+.isc {
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: radial-gradient(circle at 50% 0, var(--sc-glow), transparent 60%), var(--sc-bg);
+  color: var(--sc-ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.isc button { font: inherit; cursor: pointer; }
+.isc button:focus-visible, .isc-scope__unit:focus-visible { outline: 2px solid var(--sc-focus); outline-offset: 2px; }
+.isc h2, .isc h3, .isc h4, .isc p { margin: 0; }
+.isc h2 { font-size: 18px; color: var(--sc-ink); }
+.isc h3 { font-size: 13px; color: var(--sc-accent-strong); font-weight: 600; letter-spacing: .08em; }
+.isc h4 { font-size: 12px; color: var(--sc-muted); font-weight: 600; }
+
+.isc-top { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+.isc-top__title b { font-size: var(--sc-fs-title, 22px); letter-spacing: .06em; }
+.isc-top__title small { margin-left: 10px; color: var(--sc-muted); }
+.isc-preview { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--sc-warn); background: var(--sc-warn-weak); color: var(--sc-warn-ink); font-weight: 600; }
+.isc-bases { display: flex; gap: 6px; flex-wrap: wrap; }
+.isc-bases button, .isc-choices button, .isc-btn {
+  border: 1px solid var(--sc-line); background: transparent; color: var(--sc-muted); border-radius: 6px; padding: 5px 12px; min-height: 34px;
+}
+.isc-bases button[aria-pressed="true"], .isc-choices button[aria-pressed="true"] { border-color: var(--sc-accent-strong); color: var(--sc-accent-strong); background: var(--sc-accent-weak); }
+.isc-btn:hover { color: var(--sc-ink); border-color: var(--sc-line-strong); }
+
+.isc-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr) 360px; gap: 14px; align-items: start; }
+@media (max-width: 1099px) { .isc-grid { grid-template-columns: 1fr; } }
+.isc-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.isc-panel { background: var(--sc-surface); border: 1px solid var(--sc-line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+.isc-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.isc-nums div { display: flex; flex-direction: column; }
+.isc-nums b { font-size: var(--sc-fs-kpi, 26px); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.isc-nums small { color: var(--sc-muted); font-size: 12px; }
+
+.isc-units { display: flex; flex-direction: column; gap: 4px; }
+.isc-units button { display: flex; justify-content: space-between; gap: 8px; border: 1px solid transparent; background: var(--sc-raised); color: var(--sc-ink); border-radius: 6px; padding: 6px 10px; text-align: left; min-height: 36px; }
+.isc-units button[aria-pressed="true"] { border-color: var(--sc-accent-strong); }
+
+.st-ok { color: var(--sc-ok-ink); }
+.st-warn { color: var(--sc-warn-ink); }
+.st-bad { color: var(--sc-crit-ink); }
+.st-off { color: var(--sc-muted); }
+.isc-muted { color: var(--sc-muted); font-size: 12px; }
+.isc-stale { margin: 0; }
+
+.isc-scope { width: 100%; height: auto; display: block; }
+.isc-scope__frame { fill: var(--sc-map-water); stroke: var(--sc-line); }
+.isc-scope__unit { cursor: pointer; outline: none; }
+.isc-scope__unit path, .isc-scope__unit rect { fill: var(--sc-map-authorized); fill-opacity: .55; stroke: var(--sc-map-authorized-line); stroke-width: 1.5; }
+.isc-scope__unit.is-alerting path, .isc-scope__unit.is-alerting rect { fill: var(--sc-crit-weak); fill-opacity: .9; stroke: var(--sc-crit-ink); }
+.isc-scope__unit.is-offline path, .isc-scope__unit.is-offline rect { fill: var(--sc-neutral-weak); fill-opacity: .9; stroke: var(--sc-line-strong); }
+.isc-scope__unit.is-selected path, .isc-scope__unit.is-selected rect { stroke-width: 3.5; fill-opacity: 1; }
+.isc-scope__name { fill: var(--sc-ink); font-size: 15px; font-weight: 600; pointer-events: none; }
+.isc-scope__value { fill: var(--sc-muted); font-size: 12px; pointer-events: none; }
+
+.isc-reads { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.isc-reads div { background: var(--sc-raised); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; }
+.isc-reads small { color: var(--sc-muted); font-size: 11px; }
+.isc-reads b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.isc-choices { display: flex; gap: 6px; flex-wrap: wrap; }
+.isc-choices button { min-height: 30px; padding: 3px 10px; font-size: 12px; }
+.isc-trend { margin: 0; }
+.isc-trend svg { width: 100%; height: auto; display: block; background: var(--sc-raised); border-radius: 6px; }
+.isc-trend polyline { fill: none; stroke: var(--sc-accent-strong); stroke-width: 2; }
+
+.isc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.isc-list p { font-size: 13px; }
+.isc-row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.isc-row--sub { padding-left: 10px; font-size: 12px; }
+.isc-alert { width: 100%; display: flex; flex-direction: column; text-align: left; gap: 2px; border: 0; border-radius: 6px; padding: 6px 8px; background: var(--sc-crit-weak); color: var(--sc-ink); }
+.isc-alert small { color: var(--sc-muted); }
+.isc-alert-detail { padding: 4px 2px; display: flex; flex-direction: column; gap: 4px; }
+.isc-ai { display: flex; flex-direction: column; gap: 6px; }
+.isc-ai b { color: var(--sc-accent-strong); margin-right: 4px; }
+.isc-ai__note { border-top: 1px solid var(--sc-line); padding-top: 6px; }
+.isc-link { border: 0; background: transparent; color: var(--sc-accent-strong); padding: 2px 4px; white-space: nowrap; }
+.isc-link:disabled { color: var(--sc-muted); cursor: default; }
+
+.isc-empty, .isc-gone { margin: 15vh auto 0; max-width: 520px; text-align: center; display: flex; flex-direction: column; gap: 14px; align-items: center; color: var(--sc-muted); font-size: 16px; }
+.isc-gone p { color: var(--sc-ink); font-size: 18px; }

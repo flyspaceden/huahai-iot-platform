@@ -129,8 +129,10 @@ const pageSnapshotModules: Partial<Record<Page, AdminSnapshotOptions['modules']>
   telemetry: ['protocol'], ingress: [], security: ['security'], corrections: ['corrections'],
   protocol: ['protocol'], health: ['health'], recovery: ['recovery'], advice: ['advice'], audit: ['audit'],
 }
-function loginDestination(user: AuthenticatedUser, preservePath: boolean) {
+export function loginDestination(user: AuthenticatedUser, preservePath: boolean) {
   const access = user.functionAccess
+  // 保险电脑账号只能进保险大屏：不论从哪个地址进来、要不要保留原地址，一律落到这里
+  if (access?.surface_mode === 'INSURER_SCREEN') return '/screens/insurer'
   const backend = access?.route_permissions
     ? access.surface_mode === 'BACKEND_AND_SCREEN' && access.effective_permissions.includes('surface.backend.access')
     : !user.roles.every(role => ['VIEWER', 'STATION_OPERATOR'].includes(role))
@@ -650,7 +652,8 @@ export default function App() {
   const sensorOnboardingRoute = window.location.pathname === '/sensor-onboarding'
   const lightweightPage = initialAdminPage(window.location.search)
   const lightweightRoute = adminApi.mode === 'api' && ['roles', 'platform-settings', 'insurers', 'add-box', 'add-probe', ...farmSidePages].includes(lightweightPage)
-  const screenRoute = /^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) || (adminApi.mode === 'api' && Boolean(user?.functionAccess ? user.functionAccess.surface_mode === 'SCREEN_ONLY' || user.functionAccess.route_permissions && !user.functionAccess.effective_permissions.includes('surface.backend.access') : !gatewayRoute && !sensorOnboardingRoute && user?.roles.every(role => role === 'VIEWER' || role === 'STATION_OPERATOR')))
+  const insurerScreenAccount = user?.functionAccess?.surface_mode === 'INSURER_SCREEN'
+  const screenRoute = insurerScreenAccount || /^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) || (adminApi.mode === 'api' && Boolean(user?.functionAccess ? user.functionAccess.surface_mode === 'SCREEN_ONLY' || user.functionAccess.route_permissions && !user.functionAccess.effective_permissions.includes('surface.backend.access') : !gatewayRoute && !sensorOnboardingRoute && user?.roles.every(role => role === 'VIEWER' || role === 'STATION_OPERATOR')))
   const forbiddenEntry = Boolean(user && !user.functionAccess?.route_permissions && (
     ((gatewayRoute || sensorOnboardingRoute) && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(role)))
     || (/^\/(screens|screen-settings)(\/|$)/.test(window.location.pathname) && user.roles.length > 0 && !user.roles.some(role => ['PLATFORM_SUPER_ADMIN', 'AUDITOR', 'ORG_ADMIN', 'STATION_OPERATOR', 'VIEWER'].includes(role)))
@@ -832,8 +835,8 @@ export default function App() {
     try { await adminApi.logout() } finally { clearSessionState(); if (typeof BroadcastChannel !== 'undefined') { const channel = new BroadcastChannel('huahai-session-state'); channel.postMessage('logout'); channel.close() } }
   }
   const protectedView = (content: React.ReactNode) => <PermissionContext.Provider value={user.functionAccess}>{navigationNotice && <div className="toast" role="status">{navigationNotice}</div>}{content}</PermissionContext.Provider>
-  if (user.functionAccess?.route_permissions && !(user.functionAccess.surface_mode === 'BACKEND_AND_SCREEN' && user.functionAccess.effective_permissions.includes('surface.backend.access')) && !user.functionAccess.effective_permissions.includes('surface.screen.access')) return <main role="alert">当前账号尚未获授权进入后台或大屏，请联系公司超级管理员。</main>
-  if (screenRoute) return user.functionAccess?.route_permissions && !user.functionAccess.effective_permissions.includes('surface.screen.access') ? <main role="alert">当前账号没有基地大屏的查看权限。</main> : protectedView(<RouteContent key={loadAttempt}><ScreenWorkspace user={user} onLogout={logout} /></RouteContent>)
+  if (!insurerScreenAccount && user.functionAccess?.route_permissions && !(user.functionAccess.surface_mode === 'BACKEND_AND_SCREEN' && user.functionAccess.effective_permissions.includes('surface.backend.access')) && !user.functionAccess.effective_permissions.includes('surface.screen.access')) return <main role="alert">当前账号尚未获授权进入后台或大屏，请联系公司超级管理员。</main>
+  if (screenRoute) return !insurerScreenAccount && user.functionAccess?.route_permissions && !user.functionAccess.effective_permissions.includes('surface.screen.access') ? <main role="alert">当前账号没有基地大屏的查看权限。</main> : protectedView(<RouteContent key={loadAttempt}><ScreenWorkspace user={user} onLogout={logout} /></RouteContent>)
   if (gatewayRoute) return protectedView(<RouteContent key={loadAttempt}><GatewayOnboardingPortal user={user} onLogout={logout} /></RouteContent>)
   if (sensorOnboardingRoute) return protectedView(<RouteContent key={loadAttempt}><SensorOnboardingPortal user={user} onLogout={logout} /></RouteContent>)
   if (lightweightRoute) return protectedView(<AuthenticatedDataShell key={loadAttempt} initialPage={lightweightPage} page={page} onPage={selectPage} user={user} error="" onLogout={logout} onPasswordChanged={clearSessionState} onRetry={() => {}} />)
