@@ -22,6 +22,9 @@ def read_scope_sql(tx, alias="u"):
     例外是大屏读取事务（screen_surface）：大屏只用它读本基地塘口挂的化验单（列表与原件，只读），
     检测报告列表 / 详情不走大屏事务，仍然关着。"""
     member = tx.membership()
+    if member.get("role_code") == "INSURER_VIEWER":
+        # 保险查看替身不享受“整个基地共享”（第 2 期做报告和检测资料时再按设计稿放开）
+        return "FALSE", []
     if (member.get("role_code") == SCREEN_VIEWER and not tx.is_company_permission_owner()
             and not getattr(tx, "screen_surface", False)):
         return "FALSE", []
