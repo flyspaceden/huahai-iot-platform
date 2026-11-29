@@ -133,3 +133,18 @@ it('授权里含已停用的塘时修改能保存，提交的 unit_ids 不含停
   expect(body.scope).toEqual({ mode: 'UNITS', station_ids: [], unit_ids: ['u3', 'u4'] })
   expect(body.expected_version).toBe(3)
 })
+
+it('延期一年时去掉已停用的塘，并在卡片上提示', async () => {
+  const stale: Grant = { ...grant, scope: { ...grant.scope, units: [...grant.scope.units, { unit_id: 'u9', name: '9 号塘', unit_type: 'POND', station_id: 's1', station_name: '永兴基地' }] } }
+  serve([stale])
+  mutate.mockResolvedValue({ ...grant, valid_until: '2028-11-16', version: 4 })
+  render(<InsurersPage />)
+  const card = await screen.findByRole('article', { name: /华海公司/ })
+  await act(async () => { fireEvent.click(within(card).getByRole('button', { name: '延期一年' })) })
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+  const [path, method, body] = mutate.mock.calls[0]
+  expect([path, method]).toEqual(['/insurers/i1/grants/g1', 'PATCH'])
+  expect(body.scope.unit_ids).toEqual(['u3', 'u4'])
+  expect(body.valid_until).toBe('2028-11-16')
+  expect(await screen.findByText('已延期一年；已停用的塘或基地不再出现在授权里：9 号塘')).toBeVisible()
+})

@@ -18,6 +18,7 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
   const [confirm, setConfirm] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [notices, setNotices] = useState<Record<string, string>>({})
   const keys = useRef(createCommandKeys(newKey))
   const serial = useRef(0)
 
@@ -33,19 +34,24 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
   const reload = useCallback(() => { setTick(value => value + 1); onChanged?.() }, [onChanged])
   const setError = (id: string, text: string) => setErrors(prior => { const next = { ...prior }; if (text) next[id] = text; else delete next[id]; return next })
 
-  async function run(grant: Grant, slot: string, body: unknown, call: (key: string) => Promise<Grant>) {
-    if (busy) return
+  const setNotice = (id: string, text: string) => setNotices(prior => { const next = { ...prior }; if (text) next[id] = text; else delete next[id]; return next })
+
+  /** 执行写操作；成功返回 true。 */
+  async function run(grant: Grant, slot: string, body: unknown, call: (key: string) => Promise<Grant>): Promise<boolean> {
+    if (busy) return false
     const key = keys.current.keyFor(slot, body)
-    setBusy(slot); setError(grant.grant_id, '')
+    setBusy(slot); setError(grant.grant_id, ''); setNotice(grant.grant_id, '')
     try {
       const saved = await call(key)
       keys.current.settle(slot)
       setGrants(prior => prior?.map(item => item.grant_id === saved.grant_id ? saved : item) ?? prior)
       setConfirm(null)
       reload()
+      return true
     } catch (reason) {
       if (!insurerErrorUncertain(reason)) keys.current.settle(slot)
       setError(grant.grant_id, insurerErrorText(reason))
+      return false
     } finally {
       setBusy(null)
     }
@@ -54,18 +60,20 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
   const extend = async (grant: Grant) => {
     if (busy) return
     const slot = `extend:${grant.grant_id}`
-    setBusy(slot); setError(grant.grant_id, '')
-    let body
+    setBusy(slot); setError(grant.grant_id, ''); setNotice(grant.grant_id, '')
+    let body, removed: string[]
     try {
       const options = await insurersApi.grantOptions(grant.organization.id)
-      body = pruneScope({ ...grantBody(grant), valid_until: addOneYear(grant.valid_until) }, options, grant).body
+      ;({ body, removed } = pruneScope({ ...grantBody(grant), valid_until: addOneYear(grant.valid_until) }, options, grant))
     } catch (reason) {
       setBusy(null); setError(grant.grant_id, insurerErrorText(reason)); return
     }
     setBusy(null)
-    if (!scopeCount(body)) { setError(grant.grant_id, '这条授权里的塘都已停用，请收回后重新授权。'); return }
+    if (!scopeCount(body)) { setError(grant.grant_id, '这条授权里的塘或基地都已停用，请收回后重新授权。'); return }
     const next = body
-    await run(grant, slot, [next, grant.version], key => insurersApi.updateGrant(insurer.insurer_id, grant.grant_id, next, grant.version, key))
+    const ok = await run(grant, slot, [next, grant.version], key => insurersApi.updateGrant(insurer.insurer_id, grant.grant_id, next, grant.version, key))
+    // 去掉了停用的塘或基地时，在这张卡片上原处告诉操作人
+    if (ok && removed.length) setNotice(grant.grant_id, `已延期一年；已停用的塘或基地不再出现在授权里：${removed.join('、')}`)
   }
   const revoke = (grant: Grant) => void run(grant, `revoke:${grant.grant_id}`, grant.version, key => insurersApi.revokeGrant(insurer.insurer_id, grant.grant_id, grant.version, key))
   const openDrawer = (grant: Grant | null) => { serial.current += 1; setDrawer({ grant, serial: serial.current }) }
@@ -97,6 +105,7 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
               </div>
               <p className="ins-grant__line">{grant.valid_from} 至 {grant.valid_until}{grant.note ? ` · ${grant.note}` : ''}</p>
               {errors[grant.grant_id] && <p className="ins-error" role="alert">{errors[grant.grant_id]}</p>}
+              {notices[grant.grant_id] && <p className="ins-warn" role="status">{notices[grant.grant_id]}</p>}
             </div>
             {grant.state !== 'REVOKED' && (
               <div className="ins-grant__acts">
