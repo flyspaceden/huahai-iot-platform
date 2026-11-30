@@ -776,13 +776,13 @@ q "SELECT expected_fingerprint FROM farm.history_projection_contract WHERE signa
    PG -v insurer_id="$I_ID" -v insurer_name="$I_NAME" -v dry_run=1 < "$R/sql/ops/delete_insurer_test_data.sql"   # 试跑：打印每张表影响行数后整体回滚
    ```
 
-   核对试跑打印的行数合理（只涉及这一家：人员数、授权数、大屏幕账号数与走查时建的一致），再真跑：
+   试跑判据：rc=0；NOTICE 以“【试跑，结束后整体回滚，库里不变】保险公司「…」(…)：”开头并列出每张表行数，最后一行是“试跑结束：已整体回滚，库里没有任何改动。”。`dry_run` 一定写成 `=1` / `=0`（只写 `-v dry_run` 不带 `=` 会被当成没传、直接真执行）。核对试跑打印的行数合理（只涉及这一家：人员数、授权数、大屏幕账号数与走查时建的一致），再真跑：
 
    ```bash
    PG -v insurer_id="$I_ID" -v insurer_name="$I_NAME" -v dry_run=0 < "$R/sql/ops/delete_insurer_test_data.sql"
    ```
 
-   判据：rc=0，最后一条 NOTICE 是“已删除保险公司「…」(…): 发送记录 …、订阅额度 …、授权 …、大屏幕账号登记 …、人员关系 …、服务号绑定 …；人员删除 … / 保留 … / 仍在别家 …；电脑账号退役 …”，原样记进部署记录。报“只能删除已停用（SUSPENDED）的保险公司”就回第 1 步；其他报错整体已回滚，停下报告。
+   真跑判据：rc=0，汇总 NOTICE 以“已删除保险公司「…」(…)：”开头，列出发送记录 …、订阅额度 …、授权 …、大屏幕账号登记 …、人员关系 …、服务号绑定 …；人员删除 … / 保留 … / 仍在别家 …；电脑账号退役 …”，原样记进部署记录。报“只能删除已停用（SUSPENDED）的保险公司”就回第 1 步；其他报错整体已回滚，停下报告。
 4. 删后核对：
 
    ```bash
