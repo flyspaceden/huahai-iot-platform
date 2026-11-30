@@ -301,7 +301,7 @@ up 072_insurer_read_access && up 073_history_contract_reapprove_insurer && contr
 q "SELECT expected_fingerprint FROM farm.history_projection_contract WHERE signature='farm.can_read_unit(uuid)'"
 ```
 
-- 072 之后、073 之前契约短暂为 `f`，历史索引进程会因 `CONTRACT_MISMATCH` 自停，073 后恢复——所以两条连着跑。
+- 072 之后、073 之前契约短暂为 `f`，历史索引进程 `huahai-history-indexer.service` 会因 `CONTRACT_MISMATCH` 以退出码 78 自停，**不会自动恢复**（单元有 `RestartPreventExitStatus=78`）——所以两条连着跑，且 **073 之后必须手动 `systemctl reset-failed huahai-history-indexer; systemctl start huahai-history-indexer`，看 journal 出现 `IDLE` 且 `contract_hash` 为 `39d7a31c…`**（2026-11-30 生产实际发生：12:18:08 停，约 9 分钟后手动拉起，queued 0，无数据损失）。
 - **073 之后立即断言**：`contract` 必须是 `t|39d7a31c6bba2000e9037ea7f9df433f3c304ebe4bb79dbb853c7a7f39bbf8b1`，指纹必须是 `8bc099a9557a88b46fb7f6e8a30b999c`。
 - **不是 `t`、或 073 报错中止**（生产上 `can_read_unit` 的指纹和 073 写死的不同）：立即 `down 073_history_contract_reapprove_insurer; down 072_insurer_read_access`（073 中止时只回 072），`contract` 回到 `t`，**不要换代码**，停下报告用户（要拿新备份重算、改 073、重新演练）。
   注：§16.2 这里写的是“按 16.4 回退”，实际回退步骤在 §16.5，以本条为准。
@@ -837,6 +837,8 @@ systemctl restart huahai-farm-evaluate huahai-farm-notifications huahai-farm-qua
 
 ### 9.5 库：077 → 070（IoT 机）
 
+> **契约短暂为 f 的回退（073→072 等）之后，同样要手动拉起 `huahai-history-indexer` 并核对 `IDLE` + 正确 `contract_hash`（见 3.5）。**
+
 **先导出名单（回退前，表一删就没了）**：
 
 ```bash
@@ -867,6 +869,8 @@ down 070_insurers && contract                      # t（070 回退前再问一�
 - 回退后再上线时恢复账号：按 §16.7“回退 075 后再执行 075”和 §16.9“回退 077 后再执行 077”的恢复 SQL，用上面导出的两份 CSV。
 
 ### 9.6 迁移中途失败（代码还没换）
+
+> **契约短暂为 f 的回退（073→072 等）之后，同样要手动拉起 `huahai-history-indexer` 并核对 `IDLE` + 正确 `contract_hash`（见 3.5）。**
 
 旧代码在跑，回库安全：从已执行的最后一个开始倒着回，回到“执行前”的状态。例如 073 断言失败：只回 073、072（3.5–3.6）。076 失败：076 自己整体回滚，不用回；要不要连 075 → 070 一起回，问用户。
 
