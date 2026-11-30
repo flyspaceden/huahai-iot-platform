@@ -2328,6 +2328,8 @@ SELECT to_regprocedure('farm.pathogen_drug_detail_enabled()') IS NOT NULL
 
 ## 16. 保险公司查看授权第 1 期（迁移 070–073，2026-11-29，未部署）
 
+> **2026-11-29 与资料分类（062）合并发布时，按统一清单 `docs/plans/RELEASE_20261129_INSURER_DOCS_RUNBOOK.md` 执行**（062 → 070 → … → 077、换代码、nginx、网页、小程序、回退顺序与前置条件都以它为准）；本节下面各期的说明是它的依据。
+
 平台后台“保险公司”页（只平台超级管理员）：建保险公司、加人、按公司授权（整个基地 / 指定的塘、九类数据、起止日期）、收回；
 农事侧给保险人员三个只读接口（身份级会话）。设计 `docs/plans/INSURER_ACCESS_DESIGN_20261128.md`，
 计划 `docs/plans/INSURER_ACCESS_PHASE1_PLAN_20261129.md`，验收 `docs/plans/INSURER_ACCESS_PHASE1_ACCEPTANCE_20261129.md`。
