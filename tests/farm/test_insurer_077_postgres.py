@@ -258,6 +258,8 @@ def test_password_reset_and_suspend_revoke_sessions(scene):
     renamed = _display_update(s, {"name": "二楼屏"})
     assert renamed["name"] == "二楼屏" and renamed["version"] == 2
     assert _live_sessions(c, s.display_admin) == 1  # 只改名不掉线
+    # 电脑账号的显示名跟着改（后台 /me 显示的名字）
+    assert _one(c, "SELECT display_name FROM iam.admin_users WHERE user_id=%s", (s.display_admin,)) == "二楼屏"
 
     reset = _rpc(s, "SELECT admin_rpc.insurer_display_set_password(%s,%s,%s::jsonb)",
                  (s.display["display_account_id"], "$argon2id$new-077", _cmd()))

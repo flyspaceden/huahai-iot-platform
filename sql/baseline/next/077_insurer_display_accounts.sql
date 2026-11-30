@@ -21,7 +21,7 @@
 --        不分大小写不重复（LOGIN_NAME_TAKEN）；保险公司停用中 → INSURER_SUSPENDED
 --   admin_rpc.insurer_display_update(p_account, p_patch{name?, status?}, p_expected_version, command_value)
 --        停用：电脑账号 DISABLED 并作废会话（SCREEN_ACCOUNT_CHANGED）；恢复：保险公司在用时电脑账号 ACTIVE，
---        保险公司停用中 → INSURER_SUSPENDED；只改名不动电脑账号（不掉线）
+--        保险公司停用中 → INSURER_SUSPENDED；改名同步电脑账号的 display_name（不掉线）
 --   admin_rpc.insurer_display_set_password(p_account, p_password_hash, command_value)   改密码并作废会话（PASSWORD_CHANGED）
 --   DisplayAccount = {display_account_id, insurer_id, name, login_name, status, last_login_at, version}
 --   （last_login_at 取法同 022 iam.screen_account_item）。密码摘要每次计算都不同，不进幂等请求指纹。
@@ -283,7 +283,11 @@ BEGIN
   SET name = v_name, status = v_status, version = x.version + 1, updated_at = now()
   WHERE x.display_account_id = a.display_account_id
   RETURNING * INTO a;
-  -- 只改名不动电脑账号（电脑账号一改就会让在用的屏幕掉线）
+  -- 改名同步电脑账号的显示名（只改 display_name，不作废会话、不掉线）；状态之外不动电脑账号
+  IF p_patch ? 'name' THEN
+    UPDATE iam.admin_users u SET display_name = v_name
+    WHERE u.user_id = a.admin_user_id AND u.display_name IS DISTINCT FROM v_name;
+  END IF;
   IF p_patch ? 'status' AND v_status = 'SUSPENDED' THEN
     UPDATE iam.admin_users u SET status = 'DISABLED' WHERE u.user_id = a.admin_user_id AND u.status <> 'DISABLED';
     PERFORM iam.login_record_revoke_sessions(a.admin_user_id, NULL, 'SCREEN_ACCOUNT_CHANGED');
