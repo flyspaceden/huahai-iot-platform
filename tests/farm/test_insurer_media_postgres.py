@@ -60,6 +60,17 @@ def _lab(ins, title, units, color):  # noqa: F811
     return created["document_id"], asset
 
 
+def _plain(ins, title, category, scope_level, color, *, units=(), stations=()):  # noqa: F811
+    """资质证照 / 其他资料（062 起）：不填样本，归属公司 / 基地 / 塘由 scope_level 决定。"""
+    asset, raw = _upload(ins, "LAB_REPORT", color)
+    created = data(ins.farm.post(ins.s.path("/lab-documents"), json=command(
+        schema_version=2, expected_version=0, asset_id=asset, title=title, filename="doc.png",
+        status="ACTIVE", samples=[], reason="保险查看用例", category=category, scope_level=scope_level,
+        unit_ids=list(units), station_ids=list(stations),
+    )), 201)
+    return created["document_id"], asset, raw
+
+
 def _report(ins, tmp_path, title, units, day):  # noqa: F811
     """不走生成任务，用属主连接直接插一份已生成的报告（报告行 + 第 1 版 + 已核验的 PDF 文件）。"""
     raw = b"%PDF-1.4\n% " + title.encode() + b"\n%%EOF\n"
@@ -122,8 +133,9 @@ def test_document_needs_every_unit_granted(ins):  # noqa: F811
     grant(ins, [ins.pond_a], BASIC + ["DOCUMENTS"])
     assert listed() == [first]
     item = data(ins.client.get(f"{INS}/units/{ins.pond_a}/documents"))["lab_documents"][0]
-    assert set(item) == {"document_id", "title", "updated_at", "asset_id", "content_type"}
+    assert set(item) == {"document_id", "title", "category", "updated_at", "asset_id", "content_type"}
     assert item["asset_id"] == first_asset and item["content_type"] == "image/png"
+    assert item["category"] == "LAB_REPORT"
     assert error(_access(ins.client, ins.pond_a, second_asset), 404) == "RESOURCE_NOT_FOUND"
 
     grant(ins, [ins.pond_b], BASIC)
@@ -190,3 +202,33 @@ def test_report_needs_every_unit_granted(ins, tmp_path):  # noqa: F811
     grant(ins, [ins.pond_b], BASIC + ["DOCUMENTS"])  # 另一塘也开了之后才出现，证明上面不是因为插入有误
     body = data(ins.client.get(f"{INS}/units/{ins.pond_a}/documents"))
     assert sorted(r["report_id"] for r in body["reports"]) == sorted([mine, both])
+
+
+def test_documents_only_unit_level_for_insurer(ins):  # noqa: F811
+    """用户 2026-11-29 定：保险公司只看直接挂在授权塘上的资料；公司级、基地级（含“基地级自动含新塘”）一律不给，
+    资质证照 / 检测报告 / 其他三类只要是塘级照常给。"""
+    company, company_asset, _ = _plain(ins, "营业执照", "QUALIFICATION", "COMPANY", "red")
+    station, station_asset, _ = _plain(ins, "基地证照", "QUALIFICATION", "STATION", "yellow",
+                                       stations=[ins.station])
+    mine, mine_asset, raw = _plain(ins, "本塘证照", "QUALIFICATION", "UNIT", "green", units=[ins.pond_a])
+    other, other_asset, _ = _plain(ins, "别塘资料", "OTHER", "UNIT", "blue", units=[ins.pond_b])
+    # 基地授权（STATIONS）让两口塘都在 S 里：基地级资料按塘当前基地本来“能挂上”，仍不给
+    grant(ins, [ins.station], BASIC + ["DOCUMENTS"], mode="STATIONS")
+
+    body = data(ins.client.get(f"{INS}/units/{ins.pond_a}/documents"))
+    assert [d["document_id"] for d in body["lab_documents"]] == [mine]
+    assert body["lab_documents"][0]["category"] == "QUALIFICATION"
+    got = _download(ins.client, data(_access(ins.client, ins.pond_a, mine_asset)))
+    assert got.status_code == 200 and got.content == raw
+    for asset in (company_asset, station_asset, other_asset):
+        assert error(_access(ins.client, ins.pond_a, asset), 404) == "RESOURCE_NOT_FOUND"
+        assert error(ins.client.get(f"{INS}/media/{asset}/download"), 404) == "RESOURCE_NOT_FOUND"
+    # 别塘级资料只在别塘自己下列出；公司级、基地级在哪口塘下都不出现
+    body_b = data(ins.client.get(f"{INS}/units/{ins.pond_b}/documents"))
+    assert [d["document_id"] for d in body_b["lab_documents"]] == [other]
+    assert error(_access(ins.client, ins.pond_b, company_asset), 404) == "RESOURCE_NOT_FOUND"
+    assert error(_access(ins.client, ins.pond_b, station_asset), 404) == "RESOURCE_NOT_FOUND"
+    # 公司负责人自己仍能在公司资料列表看到四份（证明公司级 / 基地级确实建成且可见）
+    listed = data(ins.farm.get(ins.s.path("/lab-documents")))
+    ids = {row["document_id"] for row in listed["items"]}
+    assert {company, station, mine, other} <= ids

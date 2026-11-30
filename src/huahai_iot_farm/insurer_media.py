@@ -4,6 +4,8 @@
   （它们只看 photos.read，不按塘过滤）。
 - 报告和检测资料：S = 这家保险公司此刻在这家养殖公司里开了“报告和检测资料”的全部单元（view(widen=True) 后的
   tx.insurer_units）；只列 unit_ids 含这口塘、且 unit_ids 全在 S 里的。不借用 quality_reports 的列表和 read_scope_sql。
+  检测资料只取直接挂在塘上的（scope_level='UNIT'，062 起）：公司级、基地级资料（含“基地级自动含新塘”）一律不给
+  保险公司看（用户 2026-11-29 定）；资质证照 / 检测报告 / 其他三类只要是塘级且挂在授权塘上都照常给，列表带 category。
 - 文件凭据：另开一对身份级路由，不改公司接口的 access-url / download，也不经 media.asset_access。
   凭据 = JSON 的十六进制 + "." + HMAC-SHA256，120 秒，带 kind=INSURER（下载时核对，不对 404）；平台预览时
   凭据里记 as_insurer，下载按它重做判定。下载时核签名、种类、过期（410）、文件、人、保险公司、会话，
@@ -31,7 +33,7 @@ LIST_LIMIT = 100
 PHOTO_PAGE = 30
 PHOTO_FIELDS = ("photo_id", "asset_id", "captured_at", "capture_date", "category_code")
 REPORT_FIELDS = ("report_id", "title", "report_type", "date_from", "date_to", "updated_at", "asset_id")
-LAB_FIELDS = ("document_id", "title", "updated_at", "asset_id", "content_type")
+LAB_FIELDS = ("document_id", "title", "category", "updated_at", "asset_id", "content_type")
 
 # 当前归属是这口塘的照片（没作废、文件已核验）；captured_at 以 occurred_at 名义给 tx.page 按时间翻页
 _PHOTOS = """SELECT p.photo_id,p.asset_id,c.effective_capture_at AS occurred_at,
@@ -61,14 +63,14 @@ _REPORTS = """SELECT r.report_id,r.title,r.report_type,r.date_from,r.date_to,r.u
     AND %s::uuid=ANY(r.unit_ids) AND r.unit_ids <@ %s::uuid[] AND v.unit_ids <@ %s::uuid[] {extra}
     ORDER BY r.updated_at DESC,r.report_id LIMIT {limit}"""
 
-# 在用的检测资料：当前版本的原件
-_LAB = """SELECT d.document_id,d.title,d.updated_at,v.asset_id,s.content_type
+# 在用的检测资料：当前版本的原件；只取塘级归属（公司级 / 基地级不给保险公司，见模块说明）
+_LAB = """SELECT d.document_id,d.title,d.category,d.updated_at,v.asset_id,s.content_type
     FROM farm.lab_documents d
     JOIN farm.lab_document_versions v ON v.organization_id=d.organization_id AND v.document_id=d.document_id
         AND v.version=d.current_version
     JOIN farm.media_assets s ON s.asset_id=v.asset_id AND s.organization_id=d.organization_id
         AND s.upload_state='VERIFIED'
-    WHERE d.organization_id=%s AND d.status='ACTIVE'
+    WHERE d.organization_id=%s AND d.status='ACTIVE' AND d.scope_level='UNIT'
     AND %s::uuid=ANY(d.unit_ids) AND d.unit_ids <@ %s::uuid[] {extra}
     ORDER BY d.updated_at DESC,d.document_id LIMIT {limit}"""
 

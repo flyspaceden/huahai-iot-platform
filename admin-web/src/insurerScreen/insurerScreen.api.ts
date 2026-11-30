@@ -73,7 +73,8 @@ export interface Analysis {
 }
 export interface Advice { title: string; content: string; severity: string; generated_at: string; valid_until: string | null }
 export interface Report { report_id: string; title: string; report_type: string; date_from: string; date_to: string; updated_at: string; asset_id: string }
-export interface LabDocument { document_id: string; title: string; updated_at: string; asset_id: string; content_type: string }
+// category：资质证照 QUALIFICATION / 检测报告 LAB_REPORT / 其他 OTHER（062 起后端返回；保险只拿得到塘级资料）
+export interface LabDocument { document_id: string; title: string; category?: 'QUALIFICATION' | 'LAB_REPORT' | 'OTHER'; updated_at: string; asset_id: string; content_type: string }
 export interface GeometryItem { unit_id: string; name: string; unit_type: string; geometry: Geometry | null }
 export interface MediaAccess { url: string; headers: { 'X-Farm-Media-Grant': string }; expires_at: string }
 
