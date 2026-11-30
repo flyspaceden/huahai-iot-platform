@@ -769,10 +769,17 @@ q "SELECT expected_fingerprint FROM farm.history_projection_contract WHERE signa
      | tee "$V/insurer-test-accounts.txt"
    ```
 
-3. 执行（与脚本头注释的 `psql -v insurer_id=… -f …` 等价，改成经 `docker exec -i` 从标准输入喂入）：
+3. 先试跑，再真跑（经 `docker exec -i` 从标准输入喂入；脚本要求编号和名称都对上，`dry_run` 只认 0 / 1；退役前会自查每个电脑账号确实只是这家的大屏幕账号或保险扫码账号、没有 VIEWER 以外的在用角色，不满足整体回滚）：
 
    ```bash
-   PG -v insurer_id="$I_ID" < "$R/sql/ops/delete_insurer_test_data.sql"
+   I_NAME='<测试保险公司名称，与第 1 步查到的完全一致>'
+   PG -v insurer_id="$I_ID" -v insurer_name="$I_NAME" -v dry_run=1 < "$R/sql/ops/delete_insurer_test_data.sql"   # 试跑：打印每张表影响行数后整体回滚
+   ```
+
+   核对试跑打印的行数合理（只涉及这一家：人员数、授权数、大屏幕账号数与走查时建的一致），再真跑：
+
+   ```bash
+   PG -v insurer_id="$I_ID" -v insurer_name="$I_NAME" -v dry_run=0 < "$R/sql/ops/delete_insurer_test_data.sql"
    ```
 
    判据：rc=0，最后一条 NOTICE 是“已删除保险公司「…」(…): 发送记录 …、订阅额度 …、授权 …、大屏幕账号登记 …、人员关系 …、服务号绑定 …；人员删除 … / 保留 … / 仍在别家 …；电脑账号退役 …”，原样记进部署记录。报“只能删除已停用（SUSPENDED）的保险公司”就回第 1 步；其他报错整体已回滚，停下报告。
