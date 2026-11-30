@@ -233,6 +233,23 @@ def test_suspended_display_account_cannot_log_in(display):
     platform.__exit__(None, None, None)
 
 
+
+def test_renaming_display_account_keeps_screen_logged_in(display):
+    """平台改大屏幕账号名称：只改登记名，挂墙屏幕用原 Cookie 仍在登录
+    （不碰电脑账号，免得它的 version 变了、会话以 USER_CHANGED 作废）。"""
+    platform = platform_browser(display)
+    insurer, account, login_name = new_screen(display, platform)
+    path = f"/insurers/{insurer['insurer_id']}/display-accounts/{account['display_account_id']}"
+    with browser(display) as pc:
+        assert login(pc, login_name, SCREEN_PASSWORD).status_code == 200
+        patch = {"name": "二楼屏", "expected_version": account["version"]}
+        renamed = data(write(platform, "PATCH", path, patch))
+        assert renamed["name"] == "二楼屏"
+        me = pc.get(ADMIN + "/me")
+        assert me.status_code == 200, me.text
+    platform.__exit__(None, None, None)
+
+
 def close_to(span, expected):
     return abs(span - expected) < timedelta(minutes=1)
 
