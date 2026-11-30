@@ -258,8 +258,6 @@ def test_password_reset_and_suspend_revoke_sessions(scene):
     renamed = _display_update(s, {"name": "二楼屏"})
     assert renamed["name"] == "二楼屏" and renamed["version"] == 2
     assert _live_sessions(c, s.display_admin) == 1  # 只改名不掉线
-    # 电脑账号的显示名跟着改（后台 /me 显示的名字）
-    assert _one(c, "SELECT display_name FROM iam.admin_users WHERE user_id=%s", (s.display_admin,)) == "二楼屏"
 
     reset = _rpc(s, "SELECT admin_rpc.insurer_display_set_password(%s,%s,%s::jsonb)",
                  (s.display["display_account_id"], "$argon2id$new-077", _cmd()))
@@ -401,6 +399,18 @@ def test_account_management_cannot_touch_insurer_accounts(scene):
     _act_with(c, s.admin, s.session, "iam.role.assign")
     error = _db_error(c, "SELECT admin_rpc.apply_user_role_change_request(%s,%s,repeat('a',64),now(),%s::jsonb)",
                       (request, s.admin, _cmd()))
+    _owner(c)
+    assert error is not None and MANAGED in error, error
+    # 收回角色 / 换范围申请（iam.access.maintain / admin_user_access，object_id 同样是账号）：应用时同样挡
+    access = _one(c, "INSERT INTO iam.change_requests(action,object_type,object_id,payload,payload_hash,"
+                     "base_version,scope_hash,evidence_hash,approval_policy,expires_at,created_by,"
+                     "intended_applier_id) VALUES('iam.access.maintain','admin_user_access',%s,"
+                     "'{\"operation\":\"REPLACE_SCOPES\"}'::jsonb,repeat('a',64),1,repeat('a',64),repeat('a',64),"
+                     "'{\"required_approvals\":1}'::jsonb,now()+interval '1 hour',%s,%s) RETURNING request_id",
+                  (str(person_pc), s.admin, plain))
+    _act_with(c, s.admin, s.session, "iam.role.assign")
+    error = _db_error(c, "SELECT admin_rpc.apply_user_role_change_request(%s,%s,repeat('a',64),now(),%s::jsonb)",
+                      (access, s.admin, _cmd()))
     _owner(c)
     assert error is not None and MANAGED in error, error
     # 后台不能绕过外面这一层直接调原函数；保险账号状态没被动过

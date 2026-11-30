@@ -21,7 +21,7 @@
 --        不分大小写不重复（LOGIN_NAME_TAKEN）；保险公司停用中 → INSURER_SUSPENDED
 --   admin_rpc.insurer_display_update(p_account, p_patch{name?, status?}, p_expected_version, command_value)
 --        停用：电脑账号 DISABLED 并作废会话（SCREEN_ACCOUNT_CHANGED）；恢复：保险公司在用时电脑账号 ACTIVE，
---        保险公司停用中 → INSURER_SUSPENDED；改名同步电脑账号的 display_name（不掉线）
+--        保险公司停用中 → INSURER_SUSPENDED；只改名只改登记表名称、不动电脑账号（不掉线）
 --   admin_rpc.insurer_display_set_password(p_account, p_password_hash, command_value)   改密码并作废会话（PASSWORD_CHANGED）
 --   DisplayAccount = {display_account_id, insurer_id, name, login_name, status, last_login_at, version}
 --   （last_login_at 取法同 022 iam.screen_account_item）。密码摘要每次计算都不同，不进幂等请求指纹。
@@ -58,7 +58,7 @@
 --   通用账号管理不能改保险公司管的电脑账号（改名包一层，原函数改名为 <名字>_before_077、原文与属主不变，
 --   只收回 huahai_admin_login 的执行权；同名同签名的新函数属主、授权同原函数）：
 --   admin_rpc.update_admin_user（改名、改状态）、create_user_role_change_request /
---   create_user_access_change_request（申请改角色、范围）、apply_user_role_change_request（应用申请，目标取自申请单）、
+--   create_user_access_change_request（申请改角色、范围）、apply_user_role_change_request（应用改角色和收回角色 / 换范围申请，目标取自申请单）、
 --   set_function_permissions（功能权限）——目标账号登记在 iam.insurer_screen_accounts（075，人的账号）或
 --   iam.insurer_display_accounts（大屏幕账号）→ INSURER_MANAGED_ACCOUNT（后台 409，提示到“保险公司”页管理）。
 --   admin_rpc.page_admin_users（列表）不改，照常显示。判断用内部函数 admin_rpc.insurer_managed_account(uuid)
@@ -283,11 +283,8 @@ BEGIN
   SET name = v_name, status = v_status, version = x.version + 1, updated_at = now()
   WHERE x.display_account_id = a.display_account_id
   RETURNING * INTO a;
-  -- 改名同步电脑账号的显示名（只改 display_name，不作废会话、不掉线）；状态之外不动电脑账号
-  IF p_patch ? 'name' THEN
-    UPDATE iam.admin_users u SET display_name = v_name
-    WHERE u.user_id = a.admin_user_id AND u.display_name IS DISTINCT FROM v_name;
-  END IF;
+  -- 只改名不动电脑账号：iam.admin_users 每次 UPDATE 都由 admin_users_version_guard 让 version+1，
+  -- resolve_session 见 user_version 不一致就以 USER_CHANGED 作废会话，在用的屏幕会掉线（连 display_name 也不同步）
   IF p_patch ? 'status' AND v_status = 'SUSPENDED' THEN
     UPDATE iam.admin_users u SET status = 'DISABLED' WHERE u.user_id = a.admin_user_id AND u.status <> 'DISABLED';
     PERFORM iam.login_record_revoke_sessions(a.admin_user_id, NULL, 'SCREEN_ACCOUNT_CHANGED');
@@ -699,7 +696,9 @@ REVOKE ALL ON FUNCTION admin_rpc.create_user_access_change_request(
 GRANT EXECUTE ON FUNCTION admin_rpc.create_user_access_change_request(
   uuid, text, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb) TO huahai_admin_login;
 
--- 应用已批准的角色 / 范围申请：目标账号取自申请单（077 之前建的申请单也挡）
+-- 应用已批准的申请：目标账号取自申请单（077 之前建的申请单也挡）。原函数既应用改角色申请
+-- （iam.role.assign / admin_user），也应用 iam.access.maintain / admin_user_access（REVOKE_ROLE、REPLACE_SCOPES），
+-- 两种的 object_id 都是账号 id
 CREATE OR REPLACE FUNCTION admin_rpc.apply_user_role_change_request(
     identifier uuid, actor_value uuid, supplied_payload_hash character, occurred_at timestamptz,
     command_value jsonb) RETURNS jsonb
@@ -708,7 +707,7 @@ CREATE OR REPLACE FUNCTION admin_rpc.apply_user_role_change_request(
     AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM iam.change_requests r
-             WHERE r.request_id = identifier AND r.object_type = 'admin_user'
+             WHERE r.request_id = identifier AND r.object_type IN ('admin_user', 'admin_user_access')
                AND admin_rpc.insurer_managed_account(r.object_id::uuid)) THEN
     RAISE EXCEPTION 'HUAI_REASON:INSURER_MANAGED_ACCOUNT';
   END IF;
