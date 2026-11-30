@@ -336,6 +336,76 @@ def test_list_has_next_expiry_in_days(scene):
     assert "next_expiry_in_days" in created and created["next_expiry_in_days"] is None
 
 
+MANAGED = "HUAI_REASON:INSURER_MANAGED_ACCOUNT"
+
+
+def _act_with(c, user, session, action):
+    """平台超管再带上一项后台能力（通用账号管理函数开头 iam.require_capability 要它）。"""
+    _act_as(c, user, session)
+    c.execute("RESET ROLE")
+    c.execute("INSERT INTO iam.request_capabilities(backend_pid,transaction_id,action,actor_id,session_id) "
+              "VALUES(pg_backend_pid(),txid_current(),%s,%s,%s)", (action, user, session))
+    c.execute("SET LOCAL ROLE huahai_admin_login")
+
+
+def _db_error(c, sql, params):
+    """在保存点里调一次，返回数据库报的错（没报错返回 None）。"""
+    try:
+        with c.transaction():
+            c.execute(sql, params)
+    except psycopg.Error as error:
+        return str(error)
+    return None
+
+
+def test_account_management_cannot_touch_insurer_accounts(scene):
+    """通用账号管理（改名改状态、申请改角色 / 范围、功能权限、应用申请）对保险公司管的电脑账号一律
+    INSURER_MANAGED_ACCOUNT；人的账号（075 登记）同样挡；普通账号照常走原函数。"""
+    s, c = scene, scene.c
+    def account(name):
+        return _one(c, "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+                       "VALUES(%s,%s,%s,'ACTIVE') RETURNING user_id", (_login(), name, HASH))
+
+    person_pc, plain = account("保险人员电脑账号"), account("普通账号")
+    c.execute("INSERT INTO iam.insurer_screen_accounts(admin_user_id,user_id) VALUES(%s,%s)", (person_pc, s.person))
+    hour = "now()+interval '1 hour'"
+    calls = (
+        ("iam.user.update", "SELECT admin_rpc.update_admin_user(%s,1,'改个名',NULL,%s::jsonb)",
+         lambda u: (u, _cmd())),
+        ("iam.role.assign", "SELECT admin_rpc.create_user_role_change_request(%s,'VIEWER','{}','{}',NULL,'试',1,"
+                            + hour + ",%s::jsonb)", lambda u: (u, _cmd())),
+        ("iam.role.assign", "SELECT admin_rpc.create_user_access_change_request(%s,'GRANT','VIEWER','{}','{}',"
+                            "NULL,'试',1," + hour + ",%s::jsonb)", lambda u: (u, _cmd())),
+        ("function.permissions.manage", "SELECT admin_rpc.set_function_permissions(%s,%s,0,'[]'::jsonb,'ADMIN',"
+                                        "'试',gen_random_uuid())", lambda u: (u, s.farm.org)),
+    )
+    for action, sql, params in calls:
+        for target in (s.display_admin, person_pc):
+            _act_with(c, s.admin, s.session, action)
+            error = _db_error(c, sql, params(target))
+            _owner(c)
+            assert error is not None and MANAGED in error, (sql, target, error)
+        _act_with(c, s.admin, s.session, action)
+        error = _db_error(c, sql, params(plain))
+        _owner(c)
+        assert error is None or MANAGED not in error, (sql, error)
+    # 已有的、指向保险账号的申请单：应用时同样挡
+    request = _one(c, "INSERT INTO iam.change_requests(action,object_type,object_id,payload,payload_hash,"
+                      "base_version,scope_hash,evidence_hash,approval_policy,expires_at,created_by,"
+                      "intended_applier_id) VALUES('iam.role.assign','admin_user',%s,'{}'::jsonb,repeat('a',64),1,"
+                      "repeat('a',64),repeat('a',64),'{\"required_approvals\":1}'::jsonb,now()+interval '1 hour',"
+                      "%s,%s) RETURNING request_id", (str(s.display_admin), s.admin, plain))
+    _act_with(c, s.admin, s.session, "iam.role.assign")
+    error = _db_error(c, "SELECT admin_rpc.apply_user_role_change_request(%s,%s,repeat('a',64),now(),%s::jsonb)",
+                      (request, s.admin, _cmd()))
+    _owner(c)
+    assert error is not None and MANAGED in error, error
+    # 后台不能绕过外面这一层直接调原函数；保险账号状态没被动过
+    assert _one(c, "SELECT has_function_privilege('huahai_admin_login',"
+                   "'admin_rpc.update_admin_user_before_077(uuid,bigint,text,text,jsonb)','EXECUTE')") is False
+    assert _admin_status(c, s.display_admin) == "ACTIVE"
+
+
 def test_migration_077_round_trip():
     with _tx() as c:
         admin, session = _admin_user(c, "往返平台超管", platform=True)
@@ -357,8 +427,27 @@ def test_migration_077_round_trip():
                     c.execute("ALTER TABLE farm.insurer_alert_deliveries RENAME TO insurer_alert_deliveries_x")
                 c.execute(_strip(script.read_text()))
 
+        # 通用账号管理五个函数：回退后原函数（原文、属主）改回原名，后台又能直接调
+        wrapped = {
+            "update_admin_user": "uuid,bigint,text,text,jsonb",
+            "create_user_role_change_request": "uuid,text,uuid[],uuid[],timestamptz,text,bigint,timestamptz,jsonb",
+            "create_user_access_change_request":
+                "uuid,text,text,uuid[],uuid[],timestamptz,text,bigint,timestamptz,jsonb",
+            "apply_user_role_change_request": "uuid,uuid,character,timestamptz,jsonb",
+            "set_function_permissions": "uuid,uuid,bigint,jsonb,text,text,uuid",
+        }
+        originals = {name: _one(c, "SELECT (prosrc, proowner) FROM pg_proc WHERE oid=%s::regprocedure",
+                                (f"admin_rpc.{name}_before_077({args})",)) for name, args in wrapped.items()}
+
         c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))  # 可重复执行
+        for name, args in wrapped.items():
+            assert _one(c, "SELECT to_regprocedure(%s)", (f"admin_rpc.{name}_before_077({args})",)) is None
+            restored = f"admin_rpc.{name}({args})"
+            assert _one(c, "SELECT (prosrc, proowner) FROM pg_proc WHERE oid=%s::regprocedure",
+                        (restored,)) == originals[name], name
+            assert _one(c, "SELECT has_function_privilege('huahai_admin_login',%s,'EXECUTE')", (restored,)), name
+        assert _one(c, "SELECT to_regprocedure('admin_rpc.insurer_managed_account(uuid)')") is None
         assert _one(c, "SELECT to_regclass('iam.insurer_display_accounts')") is None
         assert _admin_status(c, account) == "DISABLED" and _live_sessions(c, account) == 0
         for f in ("admin_rpc.insurer_display_list(uuid)", "farm.insurer_display_view()"):

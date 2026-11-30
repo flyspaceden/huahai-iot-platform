@@ -55,6 +55,15 @@
 --   farm.insurer_alert_finish（076 最终版）   p_status 多接受 FAILED_FINAL：存成 FAILED、next_attempt_at=NULL（不再取到）；
 --                                         p_reason='WECHAT_43004'（已取消关注）时回写这个人的服务号绑定 subscribed=false。
 --
+--   通用账号管理不能改保险公司管的电脑账号（改名包一层，原函数改名为 <名字>_before_077、原文与属主不变，
+--   只收回 huahai_admin_login 的执行权；同名同签名的新函数属主、授权同原函数）：
+--   admin_rpc.update_admin_user（改名、改状态）、create_user_role_change_request /
+--   create_user_access_change_request（申请改角色、范围）、apply_user_role_change_request（应用申请，目标取自申请单）、
+--   set_function_permissions（功能权限）——目标账号登记在 iam.insurer_screen_accounts（075，人的账号）或
+--   iam.insurer_display_accounts（大屏幕账号）→ INSURER_MANAGED_ACCOUNT（后台 409，提示到“保险公司”页管理）。
+--   admin_rpc.page_admin_users（列表）不改，照常显示。判断用内部函数 admin_rpc.insurer_managed_account(uuid)
+--   （属主 huahai_admin_rpc_owner，只授 huahai_admin_data_rpc_owner）。
+--
 --   已核对：以上改写的函数在 076 之后没有迁移重定义过，都不在历史投影函数指纹契约清单里
 --   （sql/postgresql/farm/150_history_projection.sql，073 重新批准的也是同一份清单）；不碰 farm.can_read_unit。
 -- 新函数一律 SECURITY DEFINER + search_path=pg_catalog + 全限定名 + REVOKE PUBLIC；不授 BYPASSRLS。
@@ -582,5 +591,148 @@ $$;
 ALTER FUNCTION farm.insurer_alert_finish(uuid, text, text, text) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.insurer_alert_finish(uuid, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.insurer_alert_finish(uuid, text, text, text) TO huahai_farm_runtime;
+
+-- ── 通用账号管理不能改保险公司管的电脑账号（人的账号 075、大屏幕账号 077） ─────────────────────────
+-- 内部：这个电脑账号是不是登记在 iam.insurer_screen_accounts 或 iam.insurer_display_accounts
+CREATE OR REPLACE FUNCTION admin_rpc.insurer_managed_account(p_admin_user uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT EXISTS (SELECT 1 FROM iam.insurer_screen_accounts a WHERE a.admin_user_id = p_admin_user)
+      OR EXISTS (SELECT 1 FROM iam.insurer_display_accounts d WHERE d.admin_user_id = p_admin_user)
+$$;
+ALTER FUNCTION admin_rpc.insurer_managed_account(uuid) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.insurer_managed_account(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.insurer_managed_account(uuid) TO huahai_admin_data_rpc_owner;
+
+-- 原函数改名为 <名字>_before_077（原文、属主不变，收回 huahai_admin_login 的执行权），同名同签名的新函数
+-- 先判目标账号，是保险公司管的 → INSURER_MANAGED_ACCOUNT，否则原样转给原函数。写法同
+-- sql/postgresql/permissions/003 对 iam.iam_actor_can_manage 的改名包一层。已改名时跳过（可重复执行）。
+DO $$
+DECLARE
+  f record;
+BEGIN
+  FOR f IN SELECT * FROM (VALUES
+    ('update_admin_user', 'uuid, bigint, text, text, jsonb'),
+    ('create_user_role_change_request', 'uuid, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb'),
+    ('create_user_access_change_request',
+     'uuid, text, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb'),
+    ('apply_user_role_change_request', 'uuid, uuid, character, timestamptz, jsonb'),
+    ('set_function_permissions', 'uuid, uuid, bigint, jsonb, text, text, uuid')) v(name, args)
+  LOOP
+    IF to_regprocedure(format('admin_rpc.%s_before_077(%s)', f.name, f.args)) IS NULL THEN
+      EXECUTE format('ALTER FUNCTION admin_rpc.%I(%s) RENAME TO %I', f.name, f.args, f.name || '_before_077');
+    END IF;
+    EXECUTE format('REVOKE ALL ON FUNCTION admin_rpc.%I(%s) FROM PUBLIC, huahai_admin_login',
+                   f.name || '_before_077', f.args);
+  END LOOP;
+END $$;
+
+CREATE OR REPLACE FUNCTION admin_rpc.update_admin_user(
+    identifier uuid, expected_version bigint, display_value text, status_value text, command_value jsonb)
+    RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+  IF admin_rpc.insurer_managed_account(identifier) THEN
+    RAISE EXCEPTION 'HUAI_REASON:INSURER_MANAGED_ACCOUNT';
+  END IF;
+  RETURN admin_rpc.update_admin_user_before_077(identifier, expected_version, display_value, status_value,
+                                                command_value);
+END
+$$;
+ALTER FUNCTION admin_rpc.update_admin_user(uuid, bigint, text, text, jsonb) OWNER TO huahai_admin_data_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.update_admin_user(uuid, bigint, text, text, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.update_admin_user(uuid, bigint, text, text, jsonb) TO huahai_admin_login;
+
+CREATE OR REPLACE FUNCTION admin_rpc.create_user_role_change_request(
+    identifier uuid, role_code_value text, organization_ids uuid[], station_ids uuid[],
+    valid_until_value timestamptz, reason_value text, base_version_value bigint, expires_at_value timestamptz,
+    command_value jsonb) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+  IF admin_rpc.insurer_managed_account(identifier) THEN
+    RAISE EXCEPTION 'HUAI_REASON:INSURER_MANAGED_ACCOUNT';
+  END IF;
+  RETURN admin_rpc.create_user_role_change_request_before_077(identifier, role_code_value, organization_ids,
+    station_ids, valid_until_value, reason_value, base_version_value, expires_at_value, command_value);
+END
+$$;
+ALTER FUNCTION admin_rpc.create_user_role_change_request(
+  uuid, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb) OWNER TO huahai_admin_data_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.create_user_role_change_request(
+  uuid, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.create_user_role_change_request(
+  uuid, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb) TO huahai_admin_login;
+
+CREATE OR REPLACE FUNCTION admin_rpc.create_user_access_change_request(
+    identifier uuid, operation_value text, role_code_value text, organization_ids uuid[], station_ids uuid[],
+    valid_until_value timestamptz, reason_value text, base_version_value bigint, expires_at_value timestamptz,
+    command_value jsonb) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+  IF admin_rpc.insurer_managed_account(identifier) THEN
+    RAISE EXCEPTION 'HUAI_REASON:INSURER_MANAGED_ACCOUNT';
+  END IF;
+  RETURN admin_rpc.create_user_access_change_request_before_077(identifier, operation_value, role_code_value,
+    organization_ids, station_ids, valid_until_value, reason_value, base_version_value, expires_at_value,
+    command_value);
+END
+$$;
+ALTER FUNCTION admin_rpc.create_user_access_change_request(
+  uuid, text, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb) OWNER TO huahai_admin_data_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.create_user_access_change_request(
+  uuid, text, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.create_user_access_change_request(
+  uuid, text, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb) TO huahai_admin_login;
+
+-- 应用已批准的角色 / 范围申请：目标账号取自申请单（077 之前建的申请单也挡）
+CREATE OR REPLACE FUNCTION admin_rpc.apply_user_role_change_request(
+    identifier uuid, actor_value uuid, supplied_payload_hash character, occurred_at timestamptz,
+    command_value jsonb) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM iam.change_requests r
+             WHERE r.request_id = identifier AND r.object_type = 'admin_user'
+               AND admin_rpc.insurer_managed_account(r.object_id::uuid)) THEN
+    RAISE EXCEPTION 'HUAI_REASON:INSURER_MANAGED_ACCOUNT';
+  END IF;
+  RETURN admin_rpc.apply_user_role_change_request_before_077(identifier, actor_value, supplied_payload_hash,
+                                                             occurred_at, command_value);
+END
+$$;
+ALTER FUNCTION admin_rpc.apply_user_role_change_request(uuid, uuid, character, timestamptz, jsonb)
+  OWNER TO huahai_admin_data_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.apply_user_role_change_request(uuid, uuid, character, timestamptz, jsonb)
+  FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.apply_user_role_change_request(uuid, uuid, character, timestamptz, jsonb)
+  TO huahai_admin_login;
+
+CREATE OR REPLACE FUNCTION admin_rpc.set_function_permissions(
+    target uuid, org uuid, expected bigint, new_grants jsonb, new_surface text, change_reason text, command uuid)
+    RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+  IF admin_rpc.insurer_managed_account(target) THEN
+    RAISE EXCEPTION 'HUAI_REASON:INSURER_MANAGED_ACCOUNT';
+  END IF;
+  RETURN admin_rpc.set_function_permissions_before_077(target, org, expected, new_grants, new_surface,
+                                                       change_reason, command);
+END
+$$;
+ALTER FUNCTION admin_rpc.set_function_permissions(uuid, uuid, bigint, jsonb, text, text, uuid)
+  OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.set_function_permissions(uuid, uuid, bigint, jsonb, text, text, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.set_function_permissions(uuid, uuid, bigint, jsonb, text, text, uuid)
+  TO huahai_admin_login;
 
 COMMIT;
