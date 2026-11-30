@@ -37,7 +37,7 @@ def prepare(tx, body, document_id=None):
     payload = documents._current_payload(tx, current) if current else None
     # 部分样本更正保留整份处理版本；不能顺带重新处理其他塘的样本。
     profile = ({"extractor_profile": payload["source"]["extractor_profile"]}
-               if current and not documents._can_write(tx, current["unit_ids"]) else {})
+               if current and not documents._can_write_scope(tx, documents._row_scope(current)) else {})
     asset = documents._asset(tx, body.asset_id, current_asset=(payload or {}).get("asset_id"))
     proof = documents._existing_evidence(tx, document_id, body.asset_id) if current else None
     if proof:

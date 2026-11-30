@@ -4,3 +4,6 @@
 .quality-lab-v2 .quality-actions { flex-wrap:wrap; }
 .quality-lab-v2 .quality-actions button { min-height: var(--control-md); overflow-wrap:anywhere; }
 .quality-lab-v2 section { min-width:0; }
+.quality-lab-v2 .quality-lab-choices { display:flex; flex-wrap:wrap; gap:var(--sp-8) var(--sp-16); border:0; padding:0; margin:0; min-width:0; }
+.quality-lab-v2 .quality-lab-choices label { display:inline-flex; align-items:center; gap:var(--sp-4); }
+.quality-lab-v2 .quality-lab-choices input { width:auto; min-height:auto; }

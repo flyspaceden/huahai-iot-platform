@@ -141,7 +141,7 @@ def install(router, run, service):
             )["n"]
             lab = tx.one(
                 """SELECT count(*) AS n FROM farm.lab_documents d
-                WHERE d.organization_id=%s AND d.status='ACTIVE' AND
+                WHERE d.organization_id=%s AND d.status='ACTIVE' AND d.category='LAB_REPORT' AND
                 ((d.model_version=1 AND (d.unit_id=ANY(%s::uuid[]) OR d.batch_id=%s)) OR
                 EXISTS(SELECT 1 FROM farm.lab_document_samples s WHERE s.organization_id=d.organization_id
                 AND s.document_id=d.document_id AND s.active AND
@@ -276,9 +276,11 @@ def install(router, run, service):
             refresh = changed and receipt is not None and receipt["outcome"] in {"SUCCEEDED", "IN_FLIGHT"}
             if receipt:
                 if valid and receipt["outcome"] in {"SUCCEEDED", "IN_FLIGHT"}:
-                    from .lab_field_extraction import NO_LOCAL_FIELDS_ISSUE, VISUAL_PENDING_ISSUE
+                    from .lab_field_extraction import (
+                        LEGACY_VISUAL_PENDING_ISSUE, NO_LOCAL_FIELDS_ISSUE, VISUAL_PENDING_ISSUE,
+                    )
 
-                    obsolete = {VISUAL_PENDING_ISSUE}
+                    obsolete = {VISUAL_PENDING_ISSUE, LEGACY_VISUAL_PENDING_ISSUE}
                     if local or receipt["outcome"] == "IN_FLIGHT":
                         obsolete.add(NO_LOCAL_FIELDS_ISSUE)
                     exposed["issues"] = [item for item in exposed["issues"]
@@ -353,16 +355,19 @@ def install(router, run, service):
         )
 
         actor = service.context(request, organization_id, write=True)
+        # 资质证照/其他资料仍封存原件，但不读候选、不选识别配置、不建识别任务。
+        is_report = body.category == "LAB_REPORT"
+
         def prepare(tx):
             result = lab_source.prepare(tx, body, document_id)
-            if not result.get("replayed") and any(row.candidate_id for row in body.samples):
+            if is_report and not result.get("replayed") and any(row.candidate_id for row in body.samples):
                 result["receipt"] = lab_dispatch_results.for_document(tx, document_id, body.asset_id)
             return result
 
         prepared = service.run(actor, organization_id, prepare)
         seal = lab_source.materialize(service.private_storage_root, prepared)
         local_proof = None
-        if any(row.candidate_id for row in body.samples) and not prepared.get("replayed"):
+        if is_report and any(row.candidate_id for row in body.samples) and not prepared.get("replayed"):
             if service.lab_dispatch_receipts:
                 local_proof = lab_candidate_access.verified_candidates(
                     service.private_storage_root, seal, prepared.get("receipt"),
@@ -374,6 +379,8 @@ def install(router, run, service):
             if (local_proof is not None
                     and not lab_candidate_access.source_unchanged(service.private_storage_root, seal)):
                 fail("VERSION_CONFLICT", "原件已变化，请重新读取并核对", 409)
+            if not is_report:
+                return lab_documents.save_v2(tx, body, document_id, source_evidence=seal)
             return lab_documents.save_v2(
                 tx, body, document_id, source_evidence=seal,
                 extractor_profile=(prepared.get("extractor_profile")

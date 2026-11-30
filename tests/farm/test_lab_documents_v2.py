@@ -160,8 +160,8 @@ class MemoryTx(Tx):
         if tag == "sample":
             return self._owned(self.samples.get((str(params[1]), str(params[2]))))
         if tag == "advance":
-            row = self.docs[str(params[5])]
-            if row["current_version"] != params[6]:
+            row = self.docs[str(params[-2])]
+            if row["current_version"] != params[-1]:
                 return None
             row.update(
                 model_version=2,
@@ -171,6 +171,10 @@ class MemoryTx(Tx):
                 title=params[1],
                 current_version=params[2],
                 status=params[3],
+                category=params[4],
+                scope_level=params[5],
+                station_ids=params[6],
+                valid_until=params[7],
             )
             return {"document_id": row["document_id"]}
         if tag == "legacy_protection":

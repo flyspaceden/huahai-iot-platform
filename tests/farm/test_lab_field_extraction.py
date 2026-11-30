@@ -225,14 +225,14 @@ def test_mixed_logo_page_keeps_verified_text_and_table_but_announces_unread_imag
 
     result = extract_fields(ir("样品编号：S01", [["项目", "结果"], ["合成甲", "8"]], visual=True))
     assert result["candidates"][0]["fields"]["results"][0]["value"] == "8"
-    assert any("图像" in issue and "不代表全文完整" in issue for issue in result["issues"])
+    assert any("扫描页或图片" in issue and "对照原件" in issue for issue in result["issues"])
 
 
 def test_scanned_business_page_with_native_footer_does_not_become_ready_business_fields():
     from huahai_iot_farm.lab_field_extraction import extract_fields
 
     result = extract_fields(ir("Page 1 / scanner footer", visual=True))
-    assert result["candidates"] == [] and any("图像" in message for message in result["issues"])
+    assert result["candidates"] == [] and any("扫描页或图片" in message for message in result["issues"])
 
 
 def test_image_is_pending_visual_without_ocr_or_business_candidates():
@@ -402,7 +402,7 @@ def test_generated_local_text_pdf_ir_to_candidates_preserves_source_cells_and_mi
         ("NOT_DETECTED", None),
     ]
     assert fields["results"][0]["lod"] == "0.001"
-    assert any("图像" in issue for issue in result["issues"])
+    assert any("扫描页或图片" in issue for issue in result["issues"])
     assert source.read_bytes() == raw
     refs = candidate_with_number(result, "S01")["evidence"]["results"]
     original = [cell for table in evidence["pages"][0]["tables"] for row in table["rows"] for cell in row]

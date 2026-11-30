@@ -13,6 +13,8 @@ from .repository import FarmError, digest, fail, items, serializable
 READ, GENERATE, DOWNLOAD = "reports.read", "reports.generate", "reports.download"
 LAB_READ, LAB_EDIT = "lab.read", "lab.edit"
 STANDARD_READ, STANDARD_EDIT = "report_standards.read", "report_standards.configure"
+LAB_CATEGORIES = {"QUALIFICATION", "LAB_REPORT", "OTHER"}
+LAB_SCOPES = {"COMPANY", "STATION", "UNIT"}
 ALL = {READ, GENERATE, DOWNLOAD, LAB_READ, LAB_EDIT, STANDARD_READ, STANDARD_EDIT}
 
 
@@ -33,6 +35,61 @@ def read_scope_sql(tx, alias="u"):
         f"FROM farm.production_units shared_u WHERE shared_u.organization_id=shared_s.organization_id "
         f"AND shared_u.station_id=shared_s.station_id AND ({unit}))))",
         [tx.org, *sp, *up],
+    )
+
+
+def lab_visibility_sql(tx, alias="d"):
+    """资料三层可见：公司级——本公司任一基地 / 塘有共享读；基地级——其中任一基地有共享读；
+    塘级——与原来一样，任一关联塘有共享读。只看大屏的例外沿用 read_scope_sql（返回 FALSE）。"""
+    company, cp = read_scope_sql(tx, "vis_c")
+    station, sp = read_scope_sql(tx, "vis_s")
+    unit, up = read_scope_sql(tx, "vis_u")
+    return (
+        f"""(CASE {alias}.scope_level
+        WHEN 'COMPANY' THEN EXISTS(SELECT 1 FROM iot.stations vis_c
+            WHERE vis_c.organization_id={alias}.organization_id AND ({company}))
+        WHEN 'STATION' THEN EXISTS(SELECT 1 FROM iot.stations vis_s
+            WHERE vis_s.organization_id={alias}.organization_id AND vis_s.station_id=ANY({alias}.station_ids)
+            AND ({station}))
+        ELSE EXISTS(SELECT 1 FROM unnest({alias}.unit_ids) vis_x(unit_id)
+            JOIN farm.production_units vis_u ON vis_u.unit_id=vis_x.unit_id
+            AND vis_u.organization_id={alias}.organization_id WHERE ({unit})) END)""",
+        [*cp, *sp, *up],
+    )
+
+
+def pond_documents_sql(alias="d", *, payload_check=True):
+    """某口塘下应列出的资料，带一个位置参数（塘 uuid）：公司级全部；塘当前所属基地的基地级
+    （以后新建 / 换基地的塘按当前基地实时算）；塘级按 unit_ids，payload_check 时再按当前版本
+    payload 的 v1/v2 塘快照核对（大屏原有判定）。不含可见性，须与 lab_visibility_sql 同用。"""
+    snapshot = (
+        f""" AND EXISTS(SELECT 1 FROM farm.lab_document_versions pd_v
+            WHERE pd_v.organization_id={alias}.organization_id AND pd_v.document_id={alias}.document_id
+            AND pd_v.version={alias}.current_version
+            AND ((pd_v.payload->'unit_ids') @> jsonb_build_array(pd_u.unit_id::text) OR (
+                coalesce(pd_v.payload->>'schema_version','1')='1'
+                AND (pd_v.payload->'unit_ids' IS NULL OR pd_v.payload->'unit_ids' IN ('null'::jsonb,'[]'::jsonb))
+                AND pd_v.payload->>'unit_id'=pd_u.unit_id::text)))"""
+        if payload_check
+        else ""
+    )
+    return (
+        f"""EXISTS(SELECT 1 FROM farm.production_units pd_u
+        WHERE pd_u.organization_id={alias}.organization_id AND pd_u.unit_id=%s::uuid AND (CASE {alias}.scope_level
+        WHEN 'COMPANY' THEN TRUE
+        WHEN 'STATION' THEN pd_u.station_id=ANY({alias}.station_ids)
+        ELSE pd_u.unit_id=ANY({alias}.unit_ids){snapshot} END))"""
+    )
+
+
+def lab_document_visible(tx, document_id):
+    scope, args = lab_visibility_sql(tx, "d")
+    return bool(
+        tx.one(
+            f"""SELECT d.document_id FROM farm.lab_documents d
+            WHERE d.organization_id=%s AND d.document_id=%s AND ({scope})""",
+            (tx.org, document_id, *args),
+        )
     )
 
 
@@ -64,6 +121,7 @@ def permissions(tx, unit_ids=None):
         "can_download": DOWNLOAD in allowed and readable,
         "can_read_lab": readable,
         "can_edit_lab": LAB_EDIT in allowed and writable,
+        "can_edit_company_lab": LAB_EDIT in allowed and tx.is_company_permission_owner(),
         "can_read_standards": bool(allowed & {STANDARD_READ, STANDARD_EDIT}),
         "can_configure_standards": STANDARD_EDIT in allowed,
     }
@@ -126,6 +184,16 @@ def options(tx):
             can_generate=GENERATE in tx.permissions() and _can_scope(tx, [row["unit_id"]]),
             can_edit_lab=LAB_EDIT in tx.permissions() and _can_scope(tx, [row["unit_id"]]),
         )
+    stations = tx.all(
+        f"""SELECT u.station_id,u.name AS base_name FROM iot.stations u
+        WHERE u.organization_id=%s AND ({scope}) ORDER BY u.name,u.station_id LIMIT 2001""",
+        (tx.org, *parameters),
+    )
+    if len(stations) > 2000:
+        fail("DEPENDENCY_NOT_READY", "授权基地目录过多，请先缩小资源范围", 409)
+    lab_edit = LAB_EDIT in tx.permissions()
+    for row in stations:
+        row["can_edit_lab"] = lab_edit and _can_station(tx, row["station_id"])
     batches = []
     candidates = tx.all(
         """SELECT p.batch_id,b.batch_code,b.status,b.start_date,b.end_date,s.name AS species_name
@@ -166,6 +234,7 @@ station_id=%s""",
     metrics = koi_manual.company_metric_options(tx, metric_options())
     return {
         "unit_options": units,
+        "station_options": stations,
         "batch_options": batches,
         "metric_options": metrics,
         "permissions": permissions(tx),
@@ -466,7 +535,11 @@ def validate_filters(params):
     try:
         if params.get("report_type") and params["report_type"] not in {"POND_PERIOD", "BATCH"}:
             raise ValueError()
-        for key in ("unit_id", "batch_id"):
+        if params.get("category") and params["category"] not in LAB_CATEGORIES:
+            raise ValueError()
+        if params.get("scope_level") and params["scope_level"] not in LAB_SCOPES:
+            raise ValueError()
+        for key in ("unit_id", "batch_id", "station_id"):
             if params.get(key):
                 UUID(str(params[key]))
         for key in ("date_from", "date_to"):
@@ -761,20 +834,36 @@ def _can_scope(tx, ids, *, read=False):
         return False
 
 
+def _can_station(tx, station_id):
+    try:
+        tx.resource("station", station_id)
+        return True
+    except FarmError as error:
+        if error.status in {403, 404}:
+            return False
+        raise
+
+
 def list_lab(tx, params):
     validate_filters(params)
     require_any(tx, {LAB_READ, LAB_EDIT})
-    scope, args = read_scope_sql(tx, "u")
-    where = [
-        "d.organization_id=%s",
-        f"""EXISTS(SELECT 1 FROM unnest(d.unit_ids) x(unit_id)
-        JOIN farm.production_units u ON u.unit_id=x.unit_id AND u.organization_id=d.organization_id
-        WHERE ({scope}))""",
-    ]
+    scope, args = lab_visibility_sql(tx, "d")
+    where = ["d.organization_id=%s", scope]
     values = [tx.org, *args]
+    for key in ("category", "scope_level"):
+        if params.get(key):
+            where.append(f"d.{key}=%s")
+            values.append(params[key])
+    if params.get("station_id"):
+        # 该基地的基地级 + 公司级 + 基地内塘的塘级（按塘当前所属基地）。
+        where.append("""(d.scope_level='COMPANY' OR (d.scope_level='STATION' AND %s::uuid=ANY(d.station_ids))
+            OR (d.scope_level='UNIT' AND EXISTS(SELECT 1 FROM farm.production_units fs_u
+            WHERE fs_u.organization_id=d.organization_id AND fs_u.station_id=%s::uuid
+            AND fs_u.unit_id=ANY(d.unit_ids))))""")
+        values.extend([params["station_id"], params["station_id"]])
     if params.get("unit_id"):
-        # 包含批次样本保存时的塘覆盖；移出样本后使用新的当前聚合范围。
-        where.append("%s::uuid=ANY(d.unit_ids)")
+        # 公司级 + 塘当前基地的基地级 + 本塘级；塘级仍按当前聚合范围（含批次样本保存时的塘覆盖）。
+        where.append(pond_documents_sql("d", payload_check=False))
         values.append(params["unit_id"])
     if params.get("batch_id"):
         where.append("""((d.model_version=1 AND d.batch_id=%s) OR
@@ -969,13 +1058,17 @@ WHERE organization_id=%s AND source_asset_id=%s ORDER BY created_at LIMIT 1""",
         fail()
     tx.membership()
     rows = tx.all(
-        """SELECT d.unit_ids FROM farm.lab_document_versions v JOIN farm.lab_documents d
-USING(organization_id,document_id) WHERE v.organization_id=%s AND v.asset_id=%s""",
+        """SELECT d.document_id,d.unit_ids,d.scope_level FROM farm.lab_document_versions v
+JOIN farm.lab_documents d USING(organization_id,document_id) WHERE v.organization_id=%s AND v.asset_id=%s""",
         (tx.org, asset["asset_id"]),
     )
-    # 更正归属后按当前正确基地访问；旧误归属不留下永久权限。
-    if any(_can_scope(tx, [unit], read=True) for row in rows for unit in row["unit_ids"]):
-        return asset
+    # 更正归属后按当前正确基地访问；旧误归属不留下永久权限。公司 / 基地级按资料三层可见性。
+    for row in rows:
+        if (row.get("scope_level") or "UNIT") == "UNIT":
+            if any(_can_scope(tx, [unit], read=True) for unit in row["unit_ids"]):
+                return asset
+        elif lab_document_visible(tx, row["document_id"]):
+            return asset
     if not rows and str(asset["uploaded_by"]) == str(tx.actor) and LAB_EDIT in tx.permissions():
         return asset
     fail()

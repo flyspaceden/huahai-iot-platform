@@ -11,7 +11,9 @@ from .lab_document_evidence import EXTRACTOR_VERSION, MAX_TABLE_CELLS, _rect
 from .lab_models import MAX_RESULTS, MAX_SAMPLES, EvidenceLocator, ExtractionMatch
 from .quality_report_models import LabResult, LabSample
 
-VISUAL_PENDING_ISSUE = "部分图像内容尚未识别；仅提取可核对的文字层和表格，不代表全文完整"
+VISUAL_PENDING_ISSUE = "这份文件含扫描页或图片，系统只能读出可复制的文字和表格，请对照原件核对、补填"
+# 旧文案：库里已存的识别结果可能仍带这句，过滤“过时提示”时两句都要认。
+LEGACY_VISUAL_PENDING_ISSUE = "部分图像内容尚未识别；仅提取可核对的文字层和表格，不代表全文完整"
 NO_LOCAL_FIELDS_ISSUE = "未能从可核对文字中提取样本字段或明确结果表，保留原件待核对"
 
 _KEYS = {
