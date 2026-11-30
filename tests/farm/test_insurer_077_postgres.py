@@ -31,6 +31,7 @@ DOWN_076 = ROOT / "sql/baseline/next/rollback/076_insurer_alert_push_down.sql"
 DOWN_075 = ROOT / "sql/baseline/next/rollback/075_insurer_screen_down.sql"
 DOWN_074 = ROOT / "sql/baseline/next/rollback/074_insurer_phase2_down.sql"
 UP_075 = ROOT / "sql/baseline/next/075_insurer_screen.sql"
+UP_076 = ROOT / "sql/baseline/next/076_insurer_alert_push.sql"
 HASH = "$argon2id$local-077"
 MINI, OA, TPL = "wx-mini-077", "wx-oa-077", "tpl-077"
 
@@ -418,9 +419,10 @@ def test_migration_077_round_trip():
                        (display["display_account_id"],))
         _pc_session(c, account)
 
-        # 乱序被拒：077 还在时不能回退 076 / 075 / 074，也不能重跑 075
+        # 乱序被拒：077 还在时不能回退 076 / 075 / 074，也不能重跑 075 / 076
         for script, message in ((DOWN_076, "076 回退被拒绝"), (DOWN_075, "075 回退被拒绝：077"),
-                                (DOWN_074, "074 回退被拒绝：077"), (UP_075, "075 被拒绝：077 已执行")):
+                                (DOWN_074, "074 回退被拒绝：077"), (UP_075, "075 被拒绝：077 已执行"),
+                                (UP_076, "076 被拒绝：077 已执行")):
             with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match=message), c.transaction():
                 if script is DOWN_074:  # 074 回退先查 075 / 076：本保存点里先拿掉它们的标记表，只留 077
                     c.execute("ALTER TABLE iam.insurer_screen_accounts RENAME TO insurer_screen_accounts_x")
