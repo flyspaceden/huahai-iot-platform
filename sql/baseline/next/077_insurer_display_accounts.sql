@@ -73,12 +73,16 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
--- 前置检查：076 必须已执行（下面改写 076 的 farm.insurer_alert_finish；plpgsql 建函数时不校验被调对象，所以在这里先核）
+-- 前置检查：075、076 必须已执行（下面改写 076 的 farm.insurer_alert_finish；plpgsql 建函数时不校验被调对象，所以在这里先核）
 DO $$
 BEGIN
   IF to_regprocedure('farm.insurer_alert_finish(uuid,text,text,text)') IS NULL
      OR to_regclass('farm.insurer_channel_bindings') IS NULL THEN
     RAISE EXCEPTION '077 被拒绝：076 尚未执行，先执行 076' USING ERRCODE = '55000';
+  END IF;
+  -- 075 也必须已执行（下面改写 075 的 insurer_screen_identity，它读 iam.insurer_screen_accounts）
+  IF to_regclass('iam.insurer_screen_accounts') IS NULL THEN
+    RAISE EXCEPTION '077 被拒绝：075 尚未执行，先执行 075' USING ERRCODE = '55000';
   END IF;
 END $$;
 

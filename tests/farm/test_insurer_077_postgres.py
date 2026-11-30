@@ -475,6 +475,11 @@ def test_migration_077_round_trip():
             c.execute(_strip(DOWN.read_text()))
             c.execute(_strip(DOWN_076.read_text()))
             c.execute(_strip(UP.read_text()))
+        # 075 缺失时（074、076 都在）执行 077 → 报“075 尚未执行”，而不是晦涩的“表不存在”
+        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="075 尚未执行"), c.transaction():
+            c.execute(_strip(DOWN.read_text()))
+            c.execute("ALTER TABLE iam.insurer_screen_accounts RENAME TO insurer_screen_accounts_x")
+            c.execute(_strip(UP.read_text()))
 
 
 def test_rollbacks_refuse_when_executor_cannot_bypass_rls(scene):
