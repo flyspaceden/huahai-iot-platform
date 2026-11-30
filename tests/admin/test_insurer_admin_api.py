@@ -364,3 +364,17 @@ def test_display_account_must_belong_to_insurer_in_path():
     assert writes[0] == ("insurer_display_update", (DISPLAY, {"status": "SUSPENDED"}, 1, writes[0][1][3]))
     assert writes[1][0] == "insurer_display_set_password" and writes[1][1][1].startswith("$argon2id$")
     assert SCREEN_PASSWORD not in repr(writes[1][1][2])
+
+
+def test_insurer_managed_account_maps_to_409_with_chinese_hint():
+    """077 的通用账号管理拦截：数据库报 INSURER_MANAGED_ACCOUNT → 409、提示到“保险公司”页管理。"""
+    import psycopg
+    import pytest
+
+    from huahai_iot_admin.postgres_repository import PostgresAdminRepository
+
+    with pytest.raises(MetadataRepositoryError) as caught:
+        PostgresAdminRepository._raise_database_error(psycopg.Error("HUAI_REASON:INSURER_MANAGED_ACCOUNT"))
+    assert caught.value.status_code == 409
+    assert caught.value.reason_code == "INSURER_MANAGED_ACCOUNT"
+    assert caught.value.message == "这是保险公司的账号，请到“保险公司”页管理。"

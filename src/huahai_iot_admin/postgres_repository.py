@@ -163,6 +163,7 @@ _STATUS_BY_REASON: dict[str, int] = {
     "FUNCTION_FORBIDDEN": 403,
     "SCOPE_FORBIDDEN": 403,
     "MEMBER_PRESET_NEEDS_RESET": 409,
+    "INSURER_MANAGED_ACCOUNT": 409,  # 077：通用账号管理不能改保险公司管的电脑账号
     "RESOURCE_NOT_FOUND": 404,
     "REQUEST_INVALID": 422,
     "REMOTE_MONITORING_INVALID": 422,
@@ -429,6 +430,8 @@ class _PostgresAdminCore:
             reason,
             ("请先在成员设置中保存本次职责或资源范围，再配置后台或大屏权限。"
              if reason == "MEMBER_PRESET_NEEDS_RESET" else
+             "这是保险公司的账号，请到“保险公司”页管理。"
+             if reason == "INSURER_MANAGED_ACCOUNT" else
              "The database rejected the operation; reload or review the request."),
         ) from exc
 
@@ -1004,7 +1007,10 @@ class _PostgresAdminCore:
         self._current_token_hash.set(hashed_token)
 
     def insurer_screen_identity(self, user_id: str) -> Any:
-        """保险电脑账号（迁移 075 iam.insurer_screen_accounts）：不是 → None；是 → {"insurer": {…} | None}。
+        """保险电脑账号（075 iam.insurer_screen_accounts 人的账号、
+        077 iam.insurer_display_accounts 大屏幕账号）：
+        不是 → None；是 → {"kind": "PERSON"|"DISPLAY", "insurer": {…} | None, …}
+        （DISPLAY 另带 display_name）。
         查询失败照常抛错（请求入口据此拒绝，不当成“不是保险账号”）。"""
         return self._rpc("SELECT admin_rpc.insurer_screen_identity(%s)", (user_id,))
 

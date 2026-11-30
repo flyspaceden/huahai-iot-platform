@@ -31,6 +31,7 @@ DOWN_076 = ROOT / "sql/baseline/next/rollback/076_insurer_alert_push_down.sql"
 DOWN_075 = ROOT / "sql/baseline/next/rollback/075_insurer_screen_down.sql"
 DOWN_074 = ROOT / "sql/baseline/next/rollback/074_insurer_phase2_down.sql"
 UP_075 = ROOT / "sql/baseline/next/075_insurer_screen.sql"
+UP_076 = ROOT / "sql/baseline/next/076_insurer_alert_push.sql"
 HASH = "$argon2id$local-077"
 MINI, OA, TPL = "wx-mini-077", "wx-oa-077", "tpl-077"
 
@@ -257,6 +258,8 @@ def test_password_reset_and_suspend_revoke_sessions(scene):
     renamed = _display_update(s, {"name": "二楼屏"})
     assert renamed["name"] == "二楼屏" and renamed["version"] == 2
     assert _live_sessions(c, s.display_admin) == 1  # 只改名不掉线
+    # 电脑账号的显示名跟着改（后台 /me 显示的名字）
+    assert _one(c, "SELECT display_name FROM iam.admin_users WHERE user_id=%s", (s.display_admin,)) == "二楼屏"
 
     reset = _rpc(s, "SELECT admin_rpc.insurer_display_set_password(%s,%s,%s::jsonb)",
                  (s.display["display_account_id"], "$argon2id$new-077", _cmd()))
@@ -336,6 +339,76 @@ def test_list_has_next_expiry_in_days(scene):
     assert "next_expiry_in_days" in created and created["next_expiry_in_days"] is None
 
 
+MANAGED = "HUAI_REASON:INSURER_MANAGED_ACCOUNT"
+
+
+def _act_with(c, user, session, action):
+    """平台超管再带上一项后台能力（通用账号管理函数开头 iam.require_capability 要它）。"""
+    _act_as(c, user, session)
+    c.execute("RESET ROLE")
+    c.execute("INSERT INTO iam.request_capabilities(backend_pid,transaction_id,action,actor_id,session_id) "
+              "VALUES(pg_backend_pid(),txid_current(),%s,%s,%s)", (action, user, session))
+    c.execute("SET LOCAL ROLE huahai_admin_login")
+
+
+def _db_error(c, sql, params):
+    """在保存点里调一次，返回数据库报的错（没报错返回 None）。"""
+    try:
+        with c.transaction():
+            c.execute(sql, params)
+    except psycopg.Error as error:
+        return str(error)
+    return None
+
+
+def test_account_management_cannot_touch_insurer_accounts(scene):
+    """通用账号管理（改名改状态、申请改角色 / 范围、功能权限、应用申请）对保险公司管的电脑账号一律
+    INSURER_MANAGED_ACCOUNT；人的账号（075 登记）同样挡；普通账号照常走原函数。"""
+    s, c = scene, scene.c
+    def account(name):
+        return _one(c, "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+                       "VALUES(%s,%s,%s,'ACTIVE') RETURNING user_id", (_login(), name, HASH))
+
+    person_pc, plain = account("保险人员电脑账号"), account("普通账号")
+    c.execute("INSERT INTO iam.insurer_screen_accounts(admin_user_id,user_id) VALUES(%s,%s)", (person_pc, s.person))
+    hour = "now()+interval '1 hour'"
+    calls = (
+        ("iam.user.update", "SELECT admin_rpc.update_admin_user(%s,1,'改个名',NULL,%s::jsonb)",
+         lambda u: (u, _cmd())),
+        ("iam.role.assign", "SELECT admin_rpc.create_user_role_change_request(%s,'VIEWER','{}','{}',NULL,'试',1,"
+                            + hour + ",%s::jsonb)", lambda u: (u, _cmd())),
+        ("iam.role.assign", "SELECT admin_rpc.create_user_access_change_request(%s,'GRANT','VIEWER','{}','{}',"
+                            "NULL,'试',1," + hour + ",%s::jsonb)", lambda u: (u, _cmd())),
+        ("function.permissions.manage", "SELECT admin_rpc.set_function_permissions(%s,%s,0,'[]'::jsonb,'ADMIN',"
+                                        "'试',gen_random_uuid())", lambda u: (u, s.farm.org)),
+    )
+    for action, sql, params in calls:
+        for target in (s.display_admin, person_pc):
+            _act_with(c, s.admin, s.session, action)
+            error = _db_error(c, sql, params(target))
+            _owner(c)
+            assert error is not None and MANAGED in error, (sql, target, error)
+        _act_with(c, s.admin, s.session, action)
+        error = _db_error(c, sql, params(plain))
+        _owner(c)
+        assert error is None or MANAGED not in error, (sql, error)
+    # 已有的、指向保险账号的申请单：应用时同样挡
+    request = _one(c, "INSERT INTO iam.change_requests(action,object_type,object_id,payload,payload_hash,"
+                      "base_version,scope_hash,evidence_hash,approval_policy,expires_at,created_by,"
+                      "intended_applier_id) VALUES('iam.role.assign','admin_user',%s,'{}'::jsonb,repeat('a',64),1,"
+                      "repeat('a',64),repeat('a',64),'{\"required_approvals\":1}'::jsonb,now()+interval '1 hour',"
+                      "%s,%s) RETURNING request_id", (str(s.display_admin), s.admin, plain))
+    _act_with(c, s.admin, s.session, "iam.role.assign")
+    error = _db_error(c, "SELECT admin_rpc.apply_user_role_change_request(%s,%s,repeat('a',64),now(),%s::jsonb)",
+                      (request, s.admin, _cmd()))
+    _owner(c)
+    assert error is not None and MANAGED in error, error
+    # 后台不能绕过外面这一层直接调原函数；保险账号状态没被动过
+    assert _one(c, "SELECT has_function_privilege('huahai_admin_login',"
+                   "'admin_rpc.update_admin_user_before_077(uuid,bigint,text,text,jsonb)','EXECUTE')") is False
+    assert _admin_status(c, s.display_admin) == "ACTIVE"
+
+
 def test_migration_077_round_trip():
     with _tx() as c:
         admin, session = _admin_user(c, "往返平台超管", platform=True)
@@ -348,17 +421,37 @@ def test_migration_077_round_trip():
                        (display["display_account_id"],))
         _pc_session(c, account)
 
-        # 乱序被拒：077 还在时不能回退 076 / 075 / 074，也不能重跑 075
+        # 乱序被拒：077 还在时不能回退 076 / 075 / 074，也不能重跑 075 / 076
         for script, message in ((DOWN_076, "076 回退被拒绝"), (DOWN_075, "075 回退被拒绝：077"),
-                                (DOWN_074, "074 回退被拒绝：077"), (UP_075, "075 被拒绝：077 已执行")):
+                                (DOWN_074, "074 回退被拒绝：077"), (UP_075, "075 被拒绝：077 已执行"),
+                                (UP_076, "076 被拒绝：077 已执行")):
             with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match=message), c.transaction():
                 if script is DOWN_074:  # 074 回退先查 075 / 076：本保存点里先拿掉它们的标记表，只留 077
                     c.execute("ALTER TABLE iam.insurer_screen_accounts RENAME TO insurer_screen_accounts_x")
                     c.execute("ALTER TABLE farm.insurer_alert_deliveries RENAME TO insurer_alert_deliveries_x")
                 c.execute(_strip(script.read_text()))
 
+        # 通用账号管理五个函数：回退后原函数（原文、属主）改回原名，后台又能直接调
+        wrapped = {
+            "update_admin_user": "uuid,bigint,text,text,jsonb",
+            "create_user_role_change_request": "uuid,text,uuid[],uuid[],timestamptz,text,bigint,timestamptz,jsonb",
+            "create_user_access_change_request":
+                "uuid,text,text,uuid[],uuid[],timestamptz,text,bigint,timestamptz,jsonb",
+            "apply_user_role_change_request": "uuid,uuid,character,timestamptz,jsonb",
+            "set_function_permissions": "uuid,uuid,bigint,jsonb,text,text,uuid",
+        }
+        originals = {name: _one(c, "SELECT (prosrc, proowner) FROM pg_proc WHERE oid=%s::regprocedure",
+                                (f"admin_rpc.{name}_before_077({args})",)) for name, args in wrapped.items()}
+
         c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))  # 可重复执行
+        for name, args in wrapped.items():
+            assert _one(c, "SELECT to_regprocedure(%s)", (f"admin_rpc.{name}_before_077({args})",)) is None
+            restored = f"admin_rpc.{name}({args})"
+            assert _one(c, "SELECT (prosrc, proowner) FROM pg_proc WHERE oid=%s::regprocedure",
+                        (restored,)) == originals[name], name
+            assert _one(c, "SELECT has_function_privilege('huahai_admin_login',%s,'EXECUTE')", (restored,)), name
+        assert _one(c, "SELECT to_regprocedure('admin_rpc.insurer_managed_account(uuid)')") is None
         assert _one(c, "SELECT to_regclass('iam.insurer_display_accounts')") is None
         assert _admin_status(c, account) == "DISABLED" and _live_sessions(c, account) == 0
         for f in ("admin_rpc.insurer_display_list(uuid)", "farm.insurer_display_view()"):
@@ -384,3 +477,36 @@ def test_migration_077_round_trip():
             c.execute(_strip(DOWN.read_text()))
             c.execute(_strip(DOWN_076.read_text()))
             c.execute(_strip(UP.read_text()))
+        # 075 缺失时（074、076 都在）执行 077 → 报“075 尚未执行”，而不是晦涩的“表不存在”
+        with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="075 尚未执行"), c.transaction():
+            c.execute(_strip(DOWN.read_text()))
+            c.execute("ALTER TABLE iam.insurer_screen_accounts RENAME TO insurer_screen_accounts_x")
+            c.execute(_strip(UP.read_text()))
+
+
+def test_rollbacks_refuse_when_executor_cannot_bypass_rls(scene):
+    """077、075 回退在执行者绕不过 iam.admin_users 的行级安全时（停用静默改 0 行）中止，而不是删表放过。"""
+    s, c = scene, scene.c
+    c.execute("RESET ROLE")
+    limited = "huahai_rollback_probe_" + uuid4().hex[:8]
+    c.execute(f"CREATE ROLE {limited} NOSUPERUSER NOBYPASSRLS")
+    c.execute(f"GRANT huahai_owner, huahai_admin_rpc_owner, huahai_admin_data_rpc_owner TO {limited}")
+    c.execute(f"GRANT USAGE, CREATE ON SCHEMA admin_rpc, iam, farm TO {limited}")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="077 回退被拒绝：有大屏幕账号没能停用"), \
+            c.transaction():
+        c.execute(f"SET LOCAL ROLE {limited}")
+        c.execute(_strip(DOWN.read_text()))
+    _owner(c)
+    assert _admin_status(c, s.display_admin) == "ACTIVE"
+
+    # 075：先以能绕过的身份回退 077，再登记一个在用的保险人员电脑账号
+    c.execute(_strip(DOWN.read_text()))
+    person_pc = _one(c, "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+                        "VALUES(%s,'人',%s,'ACTIVE') RETURNING user_id", (_login(), HASH))
+    c.execute("INSERT INTO iam.insurer_screen_accounts(admin_user_id,user_id) VALUES(%s,%s)", (person_pc, s.person))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="075 回退被拒绝：有保险电脑账号没能停用"), \
+            c.transaction():
+        c.execute(f"SET LOCAL ROLE {limited}")
+        c.execute(_strip(DOWN_075.read_text()))
+    _owner(c)
+    assert _admin_status(c, person_pc) == "ACTIVE"

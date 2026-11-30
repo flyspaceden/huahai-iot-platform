@@ -51,6 +51,9 @@ def _tx(apply=True):
         assert c.info.dbname == "huahai_farm_local_20261015" and c.info.host == "127.0.0.1"
         try:
             if apply:
+                # 库里已提交 077：先在本事务里回退它（076 正向在 077 还在时拒绝重跑）
+                if c.execute("SELECT to_regclass('iam.insurer_display_accounts') IS NOT NULL").fetchone()[0]:
+                    c.execute(_strip(DOWN_077.read_text()))
                 c.execute(_strip(UP.read_text()))
             yield c
         finally:
@@ -427,9 +430,6 @@ def test_migration_076_requires_074():
 
 def test_migration_076_round_trip():
     with _tx() as c:
-        # 库里已提交 077：先回退它（076 回退在 077 还在时拒绝）
-        if _one(c, "SELECT to_regclass('iam.insurer_display_accounts') IS NOT NULL"):
-            c.execute(_strip(DOWN_077.read_text()))
         c.execute(_strip(DOWN.read_text()))
         c.execute(_strip(DOWN.read_text()))  # 可重复执行
         assert c.execute("SELECT " + ",".join(f"to_regclass('farm.{t}')" for t in TABLES)).fetchone() == (None,) * 3

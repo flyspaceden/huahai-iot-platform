@@ -932,7 +932,8 @@ class PostgresFunctionPermissionStore:
         self.repository = repository
 
     def insurer_screen_identity(self, user_id):
-        """不是保险电脑账号 → None；是 → {"insurer": {insurer_id, name} | None}（迁移 075）。"""
+        """不是保险电脑账号 → None；是 → {"kind": "PERSON"|"DISPLAY", "insurer": {insurer_id, name} | None, …}
+        （迁移 075 人的账号、077 大屏幕账号）。"""
         rpc = getattr(self.repository, "_rpc", None)
         if rpc is None:
             return None

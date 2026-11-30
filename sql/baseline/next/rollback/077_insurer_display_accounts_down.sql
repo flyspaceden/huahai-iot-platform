@@ -2,7 +2,10 @@
 -- admin_rpc.insurer_update 与 admin_rpc.insurer_json 还原为 070 的原文、farm.insurer_alert_finish 还原为 076（最终修复版）的原文，
 -- 属主与授权不变；删 admin_rpc.insurer_display_list / insurer_display_create / insurer_display_update /
 -- insurer_display_set_password、farm.insurer_display_view、farm.current_insurer_display、farm.insurer_oa_mark_unsubscribed、
--- iam.insurer_display_item 和表 iam.insurer_display_accounts。
+-- iam.insurer_display_item 和表 iam.insurer_display_accounts；通用账号管理的五个函数（update_admin_user、
+-- create_user_role_change_request、create_user_access_change_request、apply_user_role_change_request、
+-- set_function_permissions）删掉 077 包的一层、<名字>_before_077 改回原名并还回 huahai_admin_login 的执行权，
+-- 删 admin_rpc.insurer_managed_account。
 -- 回退会停用全部保险大屏幕账号：删表之前，表里登记的每个电脑账号 iam.admin_users.status 改为 DISABLED，并用
 -- iam.login_record_revoke_sessions 作废它全部电脑会话（否则回退后它们是只有 VIEWER 角色、没有公司范围的普通账号，
 -- 默认带后台只读）。账号行与角色保留不删。
@@ -29,6 +32,7 @@ BEGIN
       'current_insurer_display', 'insurer_display_view', 'insurer_oa_mark_unsubscribed', 'insurer_can_read_unit',
       'insurer_alert_finish'))
     AND NOT (n.nspname = 'iam' AND p.proname = 'insurer_display_item')
+    AND NOT (n.nspname = 'admin_rpc' AND p.proname = 'insurer_managed_account')
     AND (p.prosrc LIKE '%insurer_display_accounts%' OR p.prosrc LIKE '%insurer_display_item%'
          OR p.prosrc LIKE '%current_insurer_display%' OR p.prosrc LIKE '%insurer_display_view%'
          OR p.prosrc LIKE '%insurer_oa_mark_unsubscribed%' OR p.prosrc LIKE '%insurer_display_list%'
@@ -50,6 +54,14 @@ BEGIN
     EXECUTE $q$
       SELECT count(iam.login_record_revoke_sessions(d.admin_user_id, NULL, 'INSURER_DISPLAY_RETIRED'))
       FROM iam.insurer_display_accounts d$q$;
+    -- 自检：执行者不能绕过 iam.admin_users 的行级安全时上面的 UPDATE 会静默改 0 行（行被藏起来时 NOT EXISTS 为真，
+    -- 这里拒绝而不是放过），删表后它们就成了带后台只读的普通账号
+    IF EXISTS (SELECT 1 FROM iam.insurer_display_accounts d
+               WHERE NOT EXISTS (SELECT 1 FROM iam.admin_users u
+                                 WHERE u.user_id = d.admin_user_id AND u.status = 'DISABLED')) THEN
+      RAISE EXCEPTION '077 回退被拒绝：有大屏幕账号没能停用（执行者须能绕过 iam.admin_users 的行级安全，见部署说明 §10.7.4(d)）'
+        USING ERRCODE = '42501';
+    END IF;
   END IF;
 END $$;
 
@@ -227,6 +239,29 @@ $$;
 ALTER FUNCTION farm.insurer_alert_finish(uuid, text, text, text) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.insurer_alert_finish(uuid, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.insurer_alert_finish(uuid, text, text, text) TO huahai_farm_runtime;
+
+-- 通用账号管理的五个函数：删掉 077 包的一层，<名字>_before_077 改回原名、还回 huahai_admin_login 的执行权
+-- （原文与属主本来就没动；未改名过时跳过）
+DO $$
+DECLARE
+  f record;
+BEGIN
+  FOR f IN SELECT * FROM (VALUES
+    ('update_admin_user', 'uuid, bigint, text, text, jsonb'),
+    ('create_user_role_change_request', 'uuid, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb'),
+    ('create_user_access_change_request',
+     'uuid, text, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb'),
+    ('apply_user_role_change_request', 'uuid, uuid, character, timestamptz, jsonb'),
+    ('set_function_permissions', 'uuid, uuid, bigint, jsonb, text, text, uuid')) v(name, args)
+  LOOP
+    IF to_regprocedure(format('admin_rpc.%s_before_077(%s)', f.name, f.args)) IS NOT NULL THEN
+      EXECUTE format('DROP FUNCTION IF EXISTS admin_rpc.%I(%s)', f.name, f.args);
+      EXECUTE format('ALTER FUNCTION admin_rpc.%I(%s) RENAME TO %I', f.name || '_before_077', f.args, f.name);
+      EXECUTE format('GRANT EXECUTE ON FUNCTION admin_rpc.%I(%s) TO huahai_admin_login', f.name, f.args);
+    END IF;
+  END LOOP;
+END $$;
+DROP FUNCTION IF EXISTS admin_rpc.insurer_managed_account(uuid);
 
 DROP FUNCTION IF EXISTS admin_rpc.insurer_display_set_password(uuid, text, jsonb);
 DROP FUNCTION IF EXISTS admin_rpc.insurer_display_update(uuid, jsonb, bigint, jsonb);

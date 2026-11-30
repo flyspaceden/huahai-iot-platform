@@ -2623,17 +2623,19 @@ psql -X -d huahai_iot -Atc "SELECT to_regclass('farm.insurer_alert_deliveries'),
 
 | 迁移 | 内容 | 回退 |
 |---|---|---|
-| `077_insurer_display_accounts.sql` | 新表 `iam.insurer_display_accounts`（属主 `huahai_admin_rpc_owner`，强制行级安全，只有属主策略）；平台管理函数 `admin_rpc.insurer_display_list / _create / _update / _set_password`（只授 `huahai_admin_login`）；农事侧 `farm.insurer_display_view()`（只授 `huahai_farm_runtime`）和两个内部函数；改写 075 的 `admin_rpc.insurer_screen_identity`（也认大屏幕账号，返回多 `kind`）与 `farm.insurer_can_read_unit`（多一支按 `farm.admin_id` 认大屏幕账号）、070 的 `admin_rpc.insurer_update`（停用作废全员会话、停用大屏幕账号；恢复时恢复大屏幕账号）与 `admin_rpc.insurer_json`（多 `next_expiry_in_days`）、076 的 `farm.insurer_alert_finish`（接受 `FAILED_FINAL`；服务号“已取消关注”回写绑定）；075 正向脚本补“074 已执行”检查；074、075 的回退在大屏幕账号表还在时拒绝执行 | `rollback/077_insurer_display_accounts_down.sql`（还原 075、070、076 的原文，删新函数和新表；**会停用全部保险大屏幕账号**，见下） |
+| `077_insurer_display_accounts.sql` | 新表 `iam.insurer_display_accounts`（属主 `huahai_admin_rpc_owner`，强制行级安全，只有属主策略）；平台管理函数 `admin_rpc.insurer_display_list / _create / _update / _set_password`（只授 `huahai_admin_login`）；农事侧 `farm.insurer_display_view()`（只授 `huahai_farm_runtime`）和两个内部函数；改写 075 的 `admin_rpc.insurer_screen_identity`（也认大屏幕账号，返回多 `kind`）与 `farm.insurer_can_read_unit`（多一支按 `farm.admin_id` 认大屏幕账号）、070 的 `admin_rpc.insurer_update`（停用作废全员会话、停用大屏幕账号；恢复时恢复大屏幕账号）与 `admin_rpc.insurer_json`（多 `next_expiry_in_days`）、076 的 `farm.insurer_alert_finish`（接受 `FAILED_FINAL`；服务号“已取消关注”回写绑定）；通用账号管理的 `admin_rpc.update_admin_user`、`create_user_role_change_request`、`create_user_access_change_request`、`apply_user_role_change_request`、`set_function_permissions` 改名包一层（原函数改名 `*_before_077`、原文属主不变），目标是保险公司管的电脑账号（075 人的账号、077 大屏幕账号）时拒绝（`INSURER_MANAGED_ACCOUNT`，后台 409“这是保险公司的账号，请到‘保险公司’页管理”），账号列表照常显示；075 正向脚本补“074 已执行”检查、076 正向脚本补“077 已执行就拒绝重跑”；074、075 的回退在大屏幕账号表还在时拒绝执行 | `rollback/077_insurer_display_accounts_down.sql`（还原 075、070、076 的原文和通用账号管理五个函数，删新函数和新表；**会停用全部保险大屏幕账号**，见下） |
 
 可重复执行。**不改 `farm.can_read_unit`、不碰历史投影契约。** 建大屏幕账号只写 `iam.admin_users`（登录名、argon2id 密码摘要）、`iam.user_roles`（只 VIEWER）和本表，
 **不写公司范围、基地范围、`function_permission_sets`、`farm.business_users`、`farm.insurer_members`**。
 
 **上线前闸门（要用户授权）**：077 和 074–076 一起，在生产备份演练库（55859）上执行、回退、再执行，前后都核对 `farm._history_contract_ok()` 为 `t`、哈希不变。
 
-**执行顺序：070 → … → 075 → 076 → 077 → 换代码（API、全部 farm worker、admin-web）。** 077 开头核 076 已执行（否则报“077 被拒绝：076 尚未执行”）。本期不改小程序。
+**执行顺序：070 → … → 075 → 076 → 077 → 换代码（API、全部 farm worker、admin-web）。** 077 开头核 075、076 已执行（否则报“077 被拒绝：075 / 076 尚未执行”）。本期不改小程序。
+
+**077 之后不要单独重跑 070–076 的正向脚本**：075、076 已有守卫，077 已执行时直接拒绝；070、072、074 没有守卫，077 之后被单独重跑会把它们改写过的函数写回旧版——070 写回旧的 `insurer_update` / `insurer_json`（停用保险公司不再踢人、不再停用大屏幕账号）、072 / 074 写回不认大屏幕账号和平台预览的 `insurer_can_read_unit`。失败方向都是“看不到”，不会多看；正式环境按顺序执行不会遇到。真要重跑，就按顺序一直重跑到 077。**以后的迁移若再改写 `insurer_update`、`insurer_json`、`insurer_can_read_unit`、`insurer_alert_finish`**（或通用账号管理那五个函数），必须同步更新 077 回退（它的依赖守卫只按函数名排除这些函数，挡不住，077 回退会静默写回旧版）。
 
 ```bash
-# 以 huahai_owner；在 16.8 的 076 之后执行
+# 以 huahai_owner（须满足 §10.7.4(d)）；在 16.8 的 076 之后执行
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/077_insurer_display_accounts.sql
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
@@ -2652,7 +2654,8 @@ psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','
 
 - 只对保险公司的大屏幕账号：会话的空闲时长和最长时长都是 10 年，Cookie 也是 10 年。其他账号不变——普通后台账号、保险人员扫码登录的电脑账号空闲 15 分钟 / 最长 8 小时，养殖公司的大屏幕账号照旧。
 - 只有这几种情况屏幕会退出：平台**重设密码**、**停用这个大屏幕账号**、**停用这家保险公司**、**回退 077**。改名不掉线。
-- 浏览器（Chrome）把 Cookie 有效期封顶在 400 天；屏幕开着时页面每 5 分钟续期一次、每次都重写 Cookie，所以实际不会到期。屏幕关机超过 400 天才需要重新输入密码。
+- 续期不打断登录：屏幕开着时页面每 5 分钟调一次 `/auth/refresh`。大屏幕账号续期**不换令牌**，只把空闲到期时间顺延（最长到期时间本来就是 10 年）并换新的 CSRF、重写 Cookie；某次续期响应因断网、休眠没到浏览器，浏览器手里的令牌仍然有效，不会被判“令牌重用”而掉线。其他账号续期照旧换令牌、旧令牌重用即作废整个会话。
+- Chrome 浏览器把 Cookie 有效期封顶在 400 天；屏幕开着时每 5 分钟续期一次、每次都重写 Cookie，会自动续上，所以实际不会到期。屏幕关机或页面关闭超过 400 天才需要重新输入密码。
 - 屏幕电脑丢了、换了位置或怀疑密码泄露：在后台对这个账号点“重设密码”或“停用”，旧屏幕立即退出。
 
 上线后核对：
@@ -2676,11 +2679,11 @@ psql -X -d huahai_iot -Atc "SELECT to_regclass('iam.insurer_display_accounts'), 
 ```
 
 - **077 回退会停用全部保险大屏幕账号**：删表之前把登记过的每个电脑账号改成 `DISABLED`，并作废它们的全部电脑会话（否则回退后它们是只有 VIEWER 角色、
-  没有公司范围的普通账号，默认带后台只读）。账号行、登录名、角色保留不删——所以这些登录名仍被占用，回退后再建同名账号会报“这个登录账号已经被占用”。
+  没有公司范围的普通账号，默认带后台只读）。停用后脚本自检：还有登记账号不是 `DISABLED`（执行者绕不过 `iam.admin_users` 的行级安全，不满足 §10.7.4(d)）就报“077 回退被拒绝：有大屏幕账号没能停用”并整体回滚，不删表；075 回退同样自检。账号行、登录名、角色保留不删——所以这些登录名仍被占用，回退后再建同名账号会报“这个登录账号已经被占用”。
 - 077 回退有依赖守卫：077 之外还有函数引用它的表或函数时拒绝执行。074、075 的回退在 `iam.insurer_display_accounts` 还在时拒绝执行（要先回 077）。
 - 16.5 的整体回退顺序相应变为：077 → 076 → 075 → 074 → 073 → 072 → 071 → 070。
 
-**回退 077 后再执行 077：恢复大屏幕账号**（以 huahai_owner；表在回退时已删，所以要用回退前第 1 步存下的名单）：
+**回退 077 后再执行 077：恢复大屏幕账号**（以 huahai_owner，须满足 §10.7.4(d)；表在回退时已删，所以要用回退前第 1 步存下的名单）：
 
 ```bash
 # 再执行 077（本节开头的步骤）后：先登记、再改回 ACTIVE（顺序不能反，否则账号会短暂成为普通“无公司范围账号”）；

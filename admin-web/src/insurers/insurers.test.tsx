@@ -202,7 +202,7 @@ it('新建大屏幕账号后只显示一次密码', async () => {
   serve()
   mutate.mockResolvedValue(display)
   await openDisplays()
-  expect(await screen.findByText(/登录后一直保持登录，重设密码或停用后才会退出/)).toBeVisible()
+  expect(await screen.findByText(/登录后一直保持登录（10 年）；只有重设密码、停用这个账号、停用这家保险公司时才会退出/)).toBeVisible()
   fireEvent.click(await screen.findByRole('button', { name: '新建大屏幕账号' }))
   const drawer = await screen.findByRole('dialog', { name: '新建大屏幕账号' })
   fireEvent.change(within(drawer).getByRole('textbox', { name: '名称' }), { target: { value: '理赔中心大屏' } })

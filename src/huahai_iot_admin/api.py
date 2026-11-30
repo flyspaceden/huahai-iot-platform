@@ -1492,7 +1492,26 @@ def create_admin_app(
     @app.post(f"{API_PREFIX}/auth/refresh")
     def refresh(request: Request):
         principal = require_session(request, csrf=True)
-        idle_seconds, absolute_seconds = session_seconds(insurer_identity(request, principal.user.user_id))
+        identity = insurer_identity(request, principal.user.user_id)
+        idle_seconds, absolute_seconds = session_seconds(identity)
+        if is_insurer_display(identity):
+            # 保险公司大屏幕账号一直登录：不换令牌，只顺延空闲到期时间
+            # （require_session 已按 10 年 touch_session），换一个新的 CSRF、重写 Cookie。
+            # 某次续期响应没到浏览器，浏览器手里的令牌仍然有效，不会被判重用而掉线。
+            new_csrf = new_opaque_token()
+            updated = repo.replace_session_csrf(principal.session.session_id, token_hash(new_csrf), clock())
+            if updated is None:
+                raise AdminApiError(401, "AUTH_SESSION_REVOKED", "The session was revoked.")
+            record_event(
+                request,
+                action="auth.session.extend",
+                result="SUCCESS",
+                reason_code="AUTH_SESSION_EXTENDED",
+                actor_hint=principal.user.user_id,
+            )
+            response = _success(request, {"status": "AUTHENTICATED", "csrf_token": new_csrf})
+            set_session_cookie(response, principal.raw_token, absolute_seconds)
+            return response
         refreshed_at = clock()
         new_raw_token = new_opaque_token()
         new_csrf = new_opaque_token()

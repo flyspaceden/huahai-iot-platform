@@ -31,7 +31,6 @@ DOWN = ROOT / "sql/baseline/next/rollback/074_insurer_phase2_down.sql"
 UP_075 = ROOT / "sql/baseline/next/075_insurer_screen.sql"
 DOWN_075 = ROOT / "sql/baseline/next/rollback/075_insurer_screen_down.sql"
 UP_076 = ROOT / "sql/baseline/next/076_insurer_alert_push.sql"
-DOWN_077 = ROOT / "sql/baseline/next/rollback/077_insurer_display_accounts_down.sql"
 DOWN_076 = ROOT / "sql/baseline/next/rollback/076_insurer_alert_push_down.sql"
 DOWN_077 = ROOT / "sql/baseline/next/rollback/077_insurer_display_accounts_down.sql"
 

@@ -61,7 +61,8 @@
 -- 依赖 005（farm.alerts）、042（runtime_task_scopes 原文）、070（保险公司表、farm.insurer_grant_unit_rows）、
 -- 072（farm.current_insurer）、074（admin_rpc.insurer_member_unbind_wechat 原文）；不依赖 075。
 -- 不改 farm.can_read_unit，不在历史投影函数指纹契约内。
--- 只加不删已有数据，可重复执行。回退：sql/baseline/next/rollback/076_insurer_alert_push_down.sql
+-- 只加不删已有数据，可重复执行（077 已执行时拒绝重跑，免得把 077 改写的函数写回旧版）。
+-- 回退：sql/baseline/next/rollback/076_insurer_alert_push_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -72,6 +73,10 @@ DO $$
 BEGIN
   IF to_regprocedure('farm.insurer_person_unbind_wechat(uuid)') IS NULL THEN
     RAISE EXCEPTION '076 被拒绝：074 尚未执行，先执行 074' USING ERRCODE = '55000';
+  END IF;
+  -- 077 已执行时重跑 076 会把 farm.insurer_alert_finish 写回不认 FAILED_FINAL、不回写已取消关注的旧版
+  IF to_regclass('iam.insurer_display_accounts') IS NOT NULL THEN
+    RAISE EXCEPTION '076 被拒绝：077 已执行，重跑 076 会覆盖 077 的函数' USING ERRCODE = '55000';
   END IF;
 END $$;
 
