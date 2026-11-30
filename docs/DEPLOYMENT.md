@@ -2636,6 +2636,9 @@ psql -X -d huahai_iot -Atc "SELECT to_regclass('farm.insurer_alert_deliveries'),
 
 ```bash
 # 以 huahai_owner（须满足 §10.7.4(d)）；在 16.8 的 076 之后执行
+# 先核执行者：077 要 ALTER … RENAME / OWNER TO 通用账号管理五个函数（属主 huahai_admin_data_rpc_owner / huahai_admin_rpc_owner），
+# 须是超级用户，或同时是这两个角色的成员；不满足时 077 会整体回滚（安全，但上线卡住）
+psql -X -d huahai_iot -Atc "SELECT r.rolsuper OR (pg_has_role(current_user,'huahai_admin_data_rpc_owner','MEMBER') AND pg_has_role(current_user,'huahai_admin_rpc_owner','MEMBER')) FROM pg_roles r WHERE r.rolname = current_user"   # 必须是 t
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/077_insurer_display_accounts.sql
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
