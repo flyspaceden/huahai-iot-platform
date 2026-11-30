@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { isGone, type Alert, type AlertDetail, type HomeUnit, type InsurerScreenApi, type SeriesPoint, type SeriesRange } from './insurerScreen.api'
 import { alertStateText, deviceTone, panelSections } from './model'
 import { statusText } from './InsurerScope'
+import { CATEGORY_LABELS, LAB_CATEGORIES, labCategoryOf } from '../labDocumentCategory'
 
 /** 北京时间 MM-DD HH:mm。 */
 export function when(value: string | null | undefined): string {
@@ -138,7 +139,10 @@ function Documents({ api, unitId, tick }: { api: InsurerScreenApi; unitId: strin
   const [error, setError] = useState('')
   const rows = [
     ...(documents.data?.reports ?? []).map(item => ({ key: 'r:' + item.report_id, title: item.title, sub: `${item.date_from} 至 ${item.date_to}`, updated: item.updated_at, asset: item.asset_id })),
-    ...(documents.data?.lab_documents ?? []).map(item => ({ key: 'd:' + item.document_id, title: item.title, sub: '检测资料', updated: item.updated_at, asset: item.asset_id })),
+    // 资料每条标分类名（与养殖公司资料分类同一套文字），按 资质证照 → 检测报告 → 其他资料 排，同类保持后端顺序；没有分类的旧资料算检测报告。
+    ...(documents.data?.lab_documents ?? []).map((item, index) => ({ item, index, category: labCategoryOf(item) }))
+      .sort((a, b) => LAB_CATEGORIES.indexOf(a.category) - LAB_CATEGORIES.indexOf(b.category) || a.index - b.index)
+      .map(({ item, category }) => ({ key: 'd:' + item.document_id, title: item.title, sub: CATEGORY_LABELS[category], updated: item.updated_at, asset: item.asset_id })),
   ]
   async function view(key: string, asset: string) {
     if (busy) return

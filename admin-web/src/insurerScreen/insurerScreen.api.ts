@@ -235,7 +235,11 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
       items: [{ key: 'tan', label: '总氨氮', unit: 'mg/L', grade: 'ROUGH', low_text: '0.4', high_text: '0.9' }, { key: 'no2', label: '亚硝酸盐', unit: 'mg/L', grade: 'ROUGH', value_text: '0.12' }], inputs: null,
     } : null, advice: pond ? [{ title: '凌晨增氧', content: '02:00–06:00 开增氧机。', severity: 'MEDIUM', generated_at: iso(now - HOUR), valid_until: null }] : [] })
     if (rest === '/documents') return answer({ available: pond, reports: pond ? [{ report_id: 'demo-r1', title: '11 月养殖报告', report_type: 'MONTHLY', date_from: '2026-11-01', date_to: '2026-11-30', updated_at: iso(now - 24 * HOUR), asset_id: 'demo-asset-1' }] : [],
-      lab_documents: pond ? [{ document_id: 'demo-d1', title: '水质检测报告', updated_at: iso(now - 72 * HOUR), asset_id: 'demo-asset-2', content_type: 'application/pdf' }] : [] })
+      lab_documents: pond ? [
+        { document_id: 'demo-d1', title: '水质检测报告', category: 'LAB_REPORT', updated_at: iso(now - 72 * HOUR), asset_id: 'demo-asset-2', content_type: 'application/pdf' },
+        { document_id: 'demo-d2', title: '水产养殖证', category: 'QUALIFICATION', updated_at: iso(now - 240 * HOUR), asset_id: 'demo-asset-3', content_type: 'application/pdf' },
+        { document_id: 'demo-d3', title: '苗种来源说明', category: 'OTHER', updated_at: iso(now - 120 * HOUR), asset_id: 'demo-asset-4', content_type: 'application/pdf' },
+      ] satisfies LabDocument[] : [] })
     throw new AdminRequestError('RESOURCE_NOT_FOUND', undefined, undefined, 404)
   },
   async post<T>(raw: string): Promise<T> {

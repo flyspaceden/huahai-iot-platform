@@ -205,3 +205,26 @@ it('曲线点的值是字符串（后端真实取值）时也能画出来，空�
   expect(screen.getByText(/最低 6 · 最高 6.5/)).toBeInTheDocument()
   expect(screen.queryByText('这段时间没有数据。')).toBeNull()
 })
+
+it('资料每条标出分类名：资质证照 → 检测报告 → 其他资料，没有分类的旧资料算检测报告', async () => {
+  serve({
+    ...pondAnswers(home([unit('u1', ['PROFILE', 'DOCUMENTS'])])),
+    '/insurer/units/u1/documents': { available: true, reports: [{ report_id: 'r1', title: '11 月养殖报告', report_type: 'MONTHLY', date_from: '2026-11-01', date_to: '2026-11-30', updated_at: '2026-11-29T02:00:00Z', asset_id: 'a0' }], lab_documents: [
+      { document_id: 'd1', title: '苗种来源说明', category: 'OTHER', updated_at: '2026-11-29T02:00:00Z', asset_id: 'a1', content_type: 'application/pdf' },
+      { document_id: 'd2', title: '旧水质单', updated_at: '2026-11-28T02:00:00Z', asset_id: 'a2', content_type: 'application/pdf' },
+      { document_id: 'd3', title: '水产养殖证', category: 'QUALIFICATION', updated_at: '2026-11-27T02:00:00Z', asset_id: 'a3', content_type: 'application/pdf' },
+      { document_id: 'd4', title: '药残检测', category: 'LAB_REPORT', updated_at: '2026-11-26T02:00:00Z', asset_id: 'a4', content_type: 'application/pdf' },
+    ] },
+  })
+  window.history.replaceState(null, '', '/screens/insurer')
+  render(<InsurerScreen user={insurerUser({ insurer_id: 'i1', name: '保险公司甲' })} onLogout={async () => {}} />)
+  const panel = await screen.findByRole('region', { name: '报告和检测资料' })
+  await waitFor(() => expect(panel.querySelectorAll('li')).toHaveLength(5))
+  const lines = Array.from(panel.querySelectorAll('li')).map(li => li.querySelector('span')!.textContent!)
+  expect(Array.from(panel.querySelectorAll('li b')).map(b => b.textContent)).toEqual(['11 月养殖报告', '水产养殖证', '旧水质单', '药残检测', '苗种来源说明'])
+  expect(lines[1]).toContain('资质证照')
+  expect(lines[2]).toContain('检测报告')
+  expect(lines[3]).toContain('检测报告')
+  expect(lines[4]).toContain('其他资料')
+  expect(panel.textContent).not.toMatch(/QUALIFICATION|LAB_REPORT|OTHER/)
+})
