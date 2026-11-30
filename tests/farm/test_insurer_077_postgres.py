@@ -401,6 +401,18 @@ def test_account_management_cannot_touch_insurer_accounts(scene):
                       (request, s.admin, _cmd()))
     _owner(c)
     assert error is not None and MANAGED in error, error
+    # 收回角色 / 换范围申请（iam.access.maintain / admin_user_access，object_id 同样是账号）：应用时同样挡
+    access = _one(c, "INSERT INTO iam.change_requests(action,object_type,object_id,payload,payload_hash,"
+                     "base_version,scope_hash,evidence_hash,approval_policy,expires_at,created_by,"
+                     "intended_applier_id) VALUES('iam.access.maintain','admin_user_access',%s,"
+                     "'{\"operation\":\"REPLACE_SCOPES\"}'::jsonb,repeat('a',64),1,repeat('a',64),repeat('a',64),"
+                     "'{\"required_approvals\":1}'::jsonb,now()+interval '1 hour',%s,%s) RETURNING request_id",
+                  (str(person_pc), s.admin, plain))
+    _act_with(c, s.admin, s.session, "iam.role.assign")
+    error = _db_error(c, "SELECT admin_rpc.apply_user_role_change_request(%s,%s,repeat('a',64),now(),%s::jsonb)",
+                      (access, s.admin, _cmd()))
+    _owner(c)
+    assert error is not None and MANAGED in error, error
     # 后台不能绕过外面这一层直接调原函数；保险账号状态没被动过
     assert _one(c, "SELECT has_function_privilege('huahai_admin_login',"
                    "'admin_rpc.update_admin_user_before_077(uuid,bigint,text,text,jsonb)','EXECUTE')") is False

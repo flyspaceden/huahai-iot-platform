@@ -58,7 +58,7 @@
 --   通用账号管理不能改保险公司管的电脑账号（改名包一层，原函数改名为 <名字>_before_077、原文与属主不变，
 --   只收回 huahai_admin_login 的执行权；同名同签名的新函数属主、授权同原函数）：
 --   admin_rpc.update_admin_user（改名、改状态）、create_user_role_change_request /
---   create_user_access_change_request（申请改角色、范围）、apply_user_role_change_request（应用申请，目标取自申请单）、
+--   create_user_access_change_request（申请改角色、范围）、apply_user_role_change_request（应用改角色和收回角色 / 换范围申请，目标取自申请单）、
 --   set_function_permissions（功能权限）——目标账号登记在 iam.insurer_screen_accounts（075，人的账号）或
 --   iam.insurer_display_accounts（大屏幕账号）→ INSURER_MANAGED_ACCOUNT（后台 409，提示到“保险公司”页管理）。
 --   admin_rpc.page_admin_users（列表）不改，照常显示。判断用内部函数 admin_rpc.insurer_managed_account(uuid)
@@ -696,7 +696,9 @@ REVOKE ALL ON FUNCTION admin_rpc.create_user_access_change_request(
 GRANT EXECUTE ON FUNCTION admin_rpc.create_user_access_change_request(
   uuid, text, text, uuid[], uuid[], timestamptz, text, bigint, timestamptz, jsonb) TO huahai_admin_login;
 
--- 应用已批准的角色 / 范围申请：目标账号取自申请单（077 之前建的申请单也挡）
+-- 应用已批准的申请：目标账号取自申请单（077 之前建的申请单也挡）。原函数既应用改角色申请
+-- （iam.role.assign / admin_user），也应用 iam.access.maintain / admin_user_access（REVOKE_ROLE、REPLACE_SCOPES），
+-- 两种的 object_id 都是账号 id
 CREATE OR REPLACE FUNCTION admin_rpc.apply_user_role_change_request(
     identifier uuid, actor_value uuid, supplied_payload_hash character, occurred_at timestamptz,
     command_value jsonb) RETURNS jsonb
@@ -705,7 +707,7 @@ CREATE OR REPLACE FUNCTION admin_rpc.apply_user_role_change_request(
     AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM iam.change_requests r
-             WHERE r.request_id = identifier AND r.object_type = 'admin_user'
+             WHERE r.request_id = identifier AND r.object_type IN ('admin_user', 'admin_user_access')
                AND admin_rpc.insurer_managed_account(r.object_id::uuid)) THEN
     RAISE EXCEPTION 'HUAI_REASON:INSURER_MANAGED_ACCOUNT';
   END IF;
