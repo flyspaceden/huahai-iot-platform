@@ -45,14 +45,18 @@ def _dsn():
     return make_conninfo(**params)
 
 
-def _run_script(dsn, insurer):
+def _run_script(dsn, insurer, name=None, *extra):
+    """name=None 时不传 insurer_name；extra 是额外的 -v 参数（如 "dry_run=1"）。"""
     if CONTAINER:
         cmd = ["docker", "exec", "-i", CONTAINER, "psql", "-U", conninfo_to_dict(dsn)["user"], "-d", DB, "-X", "-q"]
     elif shutil.which("psql"):
         cmd = ["psql", dsn, "-X", "-q"]
     else:
         pytest.skip("没有 psql（可设 HUAHAI_OPS_PG_CONTAINER 经容器执行）")
-    return subprocess.run(cmd + ["-v", f"insurer_id={insurer}", "-f", "-"], input=SCRIPT.read_text(),
+    args = ["-v", f"insurer_id={insurer}"] + (["-v", f"insurer_name={name}"] if name is not None else [])
+    for item in extra:
+        args += ["-v", item]
+    return subprocess.run(cmd + args + ["-f", "-"], input=SCRIPT.read_text(),
                           capture_output=True, text=True, timeout=120)
 
 
@@ -187,7 +191,8 @@ def scene():
                             other=str(other["insurer_id"]), grant=str(grant["grant_id"]), fresh=str(fresh_user),
                             fresh_phone=_one(c, "SELECT phone FROM farm.business_users WHERE user_id=%s", (fresh_user,)),
                             veteran=str(veteran), both=str(both["user_id"]), display_admin=display_admin,
-                            display_login=display_login, fresh_admin=fresh_admin, veteran_admin=veteran_admin)
+                            display_login=display_login, fresh_admin=fresh_admin, veteran_admin=veteran_admin,
+                            name=_one(c, "SELECT name FROM farm.insurers WHERE insurer_id=%s", (ins["insurer_id"],)))
         c.commit()
         yield s
 
@@ -227,13 +232,37 @@ def test_refuses_active_insurer_then_deletes_suspended_one(scene):
     before = _snapshot(c, s)
     assert all(before[k] >= 1 for k in before if k != "grant_stations")
 
-    refused = _run_script(s.dsn, s.ins)
+    refused = _run_script(s.dsn, s.ins, s.name)
     assert refused.returncode != 0 and "先在平台后台停用" in refused.stderr
     c.rollback()
     assert _snapshot(c, s) == before
 
     _suspend(s)
-    done = _run_script(s.dsn, s.ins)
+    # 名称二次确认：不传、传错都拒绝；dry_run 只认 0 / 1
+    missing = _run_script(s.dsn, s.ins)
+    assert missing.returncode != 0 and "缺少参数 insurer_name" in missing.stderr
+    wrong = _run_script(s.dsn, s.ins, s.name + "x")
+    assert wrong.returncode != 0 and "名称不符" in wrong.stderr
+    bad_dry = _run_script(s.dsn, s.ins, s.name, "dry_run=yes")
+    assert bad_dry.returncode != 0 and "dry_run 只能是 0 或 1" in bad_dry.stderr
+    c.rollback()
+    assert _snapshot(c, s) == before
+    # 试跑：打印每张表的影响行数，然后整体回滚，库里不变
+    states = lambda: c.execute("SELECT array_agg(status||login_name ORDER BY user_id) FROM iam.admin_users "  # noqa: E731
+                               "WHERE user_id = ANY(%s)", ([s.display_admin, s.fresh_admin],)).fetchone()[0]
+    accounts_before = states()
+    trial = _run_script(s.dsn, s.ins, s.name, "dry_run=1")
+    assert trial.returncode == 0, trial.stderr
+    assert "【试跑" in trial.stderr and "farm.insurer_alert_deliveries      1" in trial.stderr
+    assert "iam.admin_users 退役               2" in trial.stderr and "试跑结束" in trial.stdout
+    c.rollback()
+    assert _snapshot(c, s) == before
+    assert states() == accounts_before
+    assert _one(c, "SELECT count(*) FROM farm.business_users WHERE user_id=%s", (s.fresh,)) == 1
+    assert _one(c, "SELECT count(*) FROM iam.security_audit_events WHERE action='ops.insurer.delete_test_data' "
+                   "AND target_hint=%s", (s.ins,)) == 0
+
+    done = _run_script(s.dsn, s.ins, s.name, "dry_run=0")
     assert done.returncode == 0, done.stderr
     c.rollback()
 
@@ -273,5 +302,24 @@ def test_refuses_active_insurer_then_deletes_suspended_one(scene):
                    "AND target_hint=%s", (s.ins,)) == 1
 
     # 再跑一次：保险公司已不存在，拒绝
-    again = _run_script(s.dsn, s.ins)
+    again = _run_script(s.dsn, s.ins, s.name)
     assert again.returncode != 0 and "不存在" in again.stderr
+
+
+def test_self_check_refuses_account_with_platform_role(scene):
+    """被删人的保险电脑账号带了平台超管角色：退役前自查不通过，整体回滚，什么都不删。"""
+    s, c = scene, scene.c
+    _suspend(s)
+    c.execute("INSERT INTO iam.user_roles(user_id,role_id,valid_from) SELECT %s,role_id,now()-interval '1 minute' "
+              "FROM iam.roles WHERE role_code='PLATFORM_SUPER_ADMIN'", (s.fresh_admin,))
+    c.commit()
+    before = _snapshot(c, s)
+    refused = _run_script(s.dsn, s.ins, s.name)
+    assert refused.returncode != 0 and "自查不通过" in refused.stderr and str(s.fresh_admin) in refused.stderr
+    c.rollback()
+    assert _snapshot(c, s) == before
+    assert _one(c, "SELECT count(*) FROM farm.business_users WHERE user_id=%s", (s.fresh,)) == 1
+    assert c.execute("SELECT status, login_name FROM iam.admin_users WHERE user_id=%s",
+                     (s.fresh_admin,)).fetchone()[0] == "ACTIVE"
+    assert _one(c, "SELECT status FROM iam.admin_users WHERE user_id=%s", (s.display_admin,)) == "DISABLED"
+    assert _one(c, "SELECT login_name FROM iam.admin_users WHERE user_id=%s", (s.display_admin,)) == s.display_login
