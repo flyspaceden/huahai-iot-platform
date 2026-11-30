@@ -475,3 +475,31 @@ def test_migration_077_round_trip():
             c.execute(_strip(DOWN.read_text()))
             c.execute(_strip(DOWN_076.read_text()))
             c.execute(_strip(UP.read_text()))
+
+
+def test_rollbacks_refuse_when_executor_cannot_bypass_rls(scene):
+    """077、075 回退在执行者绕不过 iam.admin_users 的行级安全时（停用静默改 0 行）中止，而不是删表放过。"""
+    s, c = scene, scene.c
+    c.execute("RESET ROLE")
+    limited = "huahai_rollback_probe_" + uuid4().hex[:8]
+    c.execute(f"CREATE ROLE {limited} NOSUPERUSER NOBYPASSRLS")
+    c.execute(f"GRANT huahai_owner, huahai_admin_rpc_owner, huahai_admin_data_rpc_owner TO {limited}")
+    c.execute(f"GRANT USAGE, CREATE ON SCHEMA admin_rpc, iam, farm TO {limited}")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="077 回退被拒绝：有大屏幕账号没能停用"), \
+            c.transaction():
+        c.execute(f"SET LOCAL ROLE {limited}")
+        c.execute(_strip(DOWN.read_text()))
+    _owner(c)
+    assert _admin_status(c, s.display_admin) == "ACTIVE"
+
+    # 075：先以能绕过的身份回退 077，再登记一个在用的保险人员电脑账号
+    c.execute(_strip(DOWN.read_text()))
+    person_pc = _one(c, "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
+                        "VALUES(%s,'人',%s,'ACTIVE') RETURNING user_id", (_login(), HASH))
+    c.execute("INSERT INTO iam.insurer_screen_accounts(admin_user_id,user_id) VALUES(%s,%s)", (person_pc, s.person))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="075 回退被拒绝：有保险电脑账号没能停用"), \
+            c.transaction():
+        c.execute(f"SET LOCAL ROLE {limited}")
+        c.execute(_strip(DOWN_075.read_text()))
+    _owner(c)
+    assert _admin_status(c, person_pc) == "ACTIVE"

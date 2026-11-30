@@ -54,6 +54,14 @@ BEGIN
     EXECUTE $q$
       SELECT count(iam.login_record_revoke_sessions(d.admin_user_id, NULL, 'INSURER_DISPLAY_RETIRED'))
       FROM iam.insurer_display_accounts d$q$;
+    -- 自检：执行者不能绕过 iam.admin_users 的行级安全时上面的 UPDATE 会静默改 0 行（行被藏起来时 NOT EXISTS 为真，
+    -- 这里拒绝而不是放过），删表后它们就成了带后台只读的普通账号
+    IF EXISTS (SELECT 1 FROM iam.insurer_display_accounts d
+               WHERE NOT EXISTS (SELECT 1 FROM iam.admin_users u
+                                 WHERE u.user_id = d.admin_user_id AND u.status = 'DISABLED')) THEN
+      RAISE EXCEPTION '077 回退被拒绝：有大屏幕账号没能停用（执行者须能绕过 iam.admin_users 的行级安全，见部署说明 §10.7.4(d)）'
+        USING ERRCODE = '42501';
+    END IF;
   END IF;
 END $$;
 

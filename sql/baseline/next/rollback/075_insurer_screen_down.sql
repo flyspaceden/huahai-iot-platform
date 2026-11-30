@@ -245,6 +245,14 @@ BEGIN
     FROM iam.insurer_screen_accounts a
     WHERE u.user_id = a.admin_user_id AND u.status <> 'DISABLED';
     PERFORM admin_rpc.revoke_user_sessions(a.admin_user_id, pg_catalog.now()) FROM iam.insurer_screen_accounts a;
+    -- 自检：执行者不能绕过 iam.admin_users 的行级安全时上面的 UPDATE 会静默改 0 行（行被藏起来时 NOT EXISTS 为真，
+    -- 这里拒绝而不是放过），删表后它们就成了能登录的普通账号
+    IF EXISTS (SELECT 1 FROM iam.insurer_screen_accounts a
+               WHERE NOT EXISTS (SELECT 1 FROM iam.admin_users u
+                                 WHERE u.user_id = a.admin_user_id AND u.status = 'DISABLED')) THEN
+      RAISE EXCEPTION '075 回退被拒绝：有保险电脑账号没能停用（执行者须能绕过 iam.admin_users 的行级安全，见部署说明 §10.7.4(d)）'
+        USING ERRCODE = '42501';
+    END IF;
   END IF;
 END
 $$;
