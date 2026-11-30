@@ -1007,7 +1007,10 @@ class _PostgresAdminCore:
         self._current_token_hash.set(hashed_token)
 
     def insurer_screen_identity(self, user_id: str) -> Any:
-        """保险电脑账号（迁移 075 iam.insurer_screen_accounts）：不是 → None；是 → {"insurer": {…} | None}。
+        """保险电脑账号（075 iam.insurer_screen_accounts 人的账号、
+        077 iam.insurer_display_accounts 大屏幕账号）：
+        不是 → None；是 → {"kind": "PERSON"|"DISPLAY", "insurer": {…} | None, …}
+        （DISPLAY 另带 display_name）。
         查询失败照常抛错（请求入口据此拒绝，不当成“不是保险账号”）。"""
         return self._rpc("SELECT admin_rpc.insurer_screen_identity(%s)", (user_id,))
 

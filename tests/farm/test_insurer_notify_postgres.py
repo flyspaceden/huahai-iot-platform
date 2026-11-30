@@ -450,6 +450,7 @@ def test_unexpected_send_error_is_not_resent(database, service, clients):  # noq
     insurer_notify.dispatch(service, {"user_id": ADMIN}, ORG, chans, limit=500)
     assert len(chans["WECHAT_OA"].errors[a1.openid]) == 2  # 只发过 1 次
 
+
 def test_location_keeps_pond_name():
     company, station = "华" * 18, "基" * 6
     row = {
