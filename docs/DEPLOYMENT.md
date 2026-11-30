@@ -2325,3 +2325,392 @@ SELECT to_regprocedure('farm.pathogen_drug_detail_enabled()') IS NOT NULL
   down 开头有顺序检查：若 047 之外还有数据库函数引用平台开关，拒绝回退（先回退引入它们的迁移）。
 - 反过来先 down（新代码还在跑）：农事接口读开关出错，按**关闭**处理（照常 200，不带剂量，日志警告“详细用药开关读取失败，按关闭处理”），
   平台开关页读写报错；新代码进程一旦重启，启动检查失败、起不来。所以一定先回代码。
+
+## 16. 保险公司查看授权第 1 期（迁移 070–073，2026-11-29，未部署）
+
+平台后台“保险公司”页（只平台超级管理员）：建保险公司、加人、按公司授权（整个基地 / 指定的塘、九类数据、起止日期）、收回；
+农事侧给保险人员三个只读接口（身份级会话）。设计 `docs/plans/INSURER_ACCESS_DESIGN_20261128.md`，
+计划 `docs/plans/INSURER_ACCESS_PHASE1_PLAN_20261129.md`，验收 `docs/plans/INSURER_ACCESS_PHASE1_ACCEPTANCE_20261129.md`。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `070_insurers.sql` | 五张平台级表 `farm.insurers` / `insurer_members` / `insurer_grants` / `insurer_grant_stations` / `insurer_grant_units`；`admin_rpc.insurer_*` 平台管理函数（只授 `huahai_admin_login`）；内部函数 `farm.insurer_grant_unit_rows`、`farm.person_is_active_insurer` | `rollback/070_insurers_down.sql`（**删表，丢掉全部保险公司、人员和授权**；审计日志保留） |
+| `071_insurer_phone_exclusive.sql` | 养殖公司与保险公司手机号互斥：改写 5 个加人 / 认领函数，另改写解绑微信、改姓名 / 手机号 2 个函数（保险人员只由平台处理），`farm.company_memberships` 加触发器 `guard_insurer_membership` | `rollback/071_insurer_phone_exclusive_down.sql` |
+| `072_insurer_read_access.sql` | `farm.current_insurer()`、`farm.insurer_visible_units()`、`farm.insurer_can_read_unit(uuid)`；`farm.can_read_unit` 末尾加保险查看一支（**会让历史投影契约失配**） | `rollback/072_insurer_read_access_down.sql` |
+| `073_history_contract_reapprove_insurer.sql` | 重新批准 `can_read_unit` 新指纹 `8bc099a9557a88b46fb7f6e8a30b999c`，契约哈希保持不变（已建历史不重建） | `rollback/073_history_contract_reapprove_insurer_down.sql` |
+
+全部可重复执行，不改已有数据（070 只建新表）。
+
+### 16.1 上线前闸门（必须先过）
+
+- **072、073 未在生产备份演练库上演练通过前，不得在生产执行。** 本机演练（2026-11-29，生产备份恢复出的演练库）结果见验收文档“演练库验证”：
+  执行 / 回退 / 重执行三轮，`farm._history_contract_ok()` 始终为 `t`、`farm._history_contract_hash()` 始终为
+  `39d7a31c6bba2000e9037ea7f9df433f3c304ebe4bb79dbb853c7a7f39bbf8b1`。上线当天备份若晚于演练所用备份且中间改过 `can_read_unit` 相关函数，要重新演练。
+- **先核对线上提交号并合并。** 演练时线上是 `a667005`（`farm-20261129-screen`，晚于本分支基线 `514fe78`）。打包前先 `git merge` 线上当前提交，
+  不能用本分支直接覆盖别的会话已经上线的版本。
+
+### 16.2 执行顺序：070 → 071 → 072 → 073 → 换代码
+
+**数据库先于代码。** 新代码的 `/api/iot/farm/v1/me` 每次都调 `farm.current_insurer()`（072）：072 没执行就换代码，**所有人的 `/me` 报 500**（小程序、电脑后台农事页都进不去）。
+旧代码不碰这些对象，所以 070–073 可以提前执行。
+
+```bash
+# 以 huahai_owner 执行；每步前后核对历史契约
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 期望 t | 39d7a31c…f8b1
+for f in 070_insurers 071_insurer_phone_exclusive 072_insurer_read_access 073_history_contract_reapprove_insurer; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+done
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT expected_fingerprint FROM farm.history_projection_contract WHERE signature='farm.can_read_unit(uuid)'"
+# 期望 8bc099a9557a88b46fb7f6e8a30b999c
+```
+
+- 072 与 073 之间契约短暂失配，历史索引进程会因 `CONTRACT_MISMATCH` 自停，073 执行后恢复（同 023 → 024）。两条要紧接着执行。
+- **073 之后立刻断言 `farm._history_contract_ok()` 为 `t`。** 不为 `t`（例如生产上 `can_read_unit` 的指纹与 073 写的 X 不同，073 会中止并报错）：
+  立即按 16.4 回退 073、072，不要换代码；拿演练库重算 X、更新 073 后重新演练。
+- 071 第一次执行会打印 `NOTICE: trigger "guard_insurer_membership" … does not exist, skipping`，正常。重复执行时 070 打印若干 `already exists, skipping`、073 打印 `073: history contract already intact, nothing to do`，也正常。
+
+执行后核对（以 huahai_owner）：
+
+```sql
+SELECT has_function_privilege('huahai_farm_runtime','farm.current_insurer()','EXECUTE'),          -- t
+       has_function_privilege('huahai_admin_login','admin_rpc.insurer_list()','EXECUTE'),          -- t
+       has_table_privilege('huahai_farm_runtime','farm.insurers','SELECT'),                       -- f
+       has_function_privilege('public','admin_rpc.insurer_list()','EXECUTE');                     -- f
+SELECT count(*) FROM pg_trigger WHERE tgname='guard_insurer_membership';                          -- 1
+```
+
+### 16.3 nginx 两处放行
+
+两份示例都已写好，同步到现网 map 后 `nginx -t && nginx -s reload`：
+
+1. **后台**（`$huahai_admin_route_allowed`，`deploy/nginx-admin-route-map.conf.example`，**边缘与 IoT 两台都要加**）：
+   `/api/iot/admin/v1/insurers…` 共 13 条（catalog、grant-options、列表 / 新建 / 修改、人员三条、授权四条、unit-matrix）。只加一层时页面会被另一层拦掉。
+2. **农事**（`deploy/farm/nginx-farm-route-map.conf.example`，**edge 与 relay 两层各加一次**，照其它农事路由的做法放进两层 `nginx-farm-route-map` 的**第一个** map `$huahai_farm_route_allowed`；不要放进 `$huahai_farm_admin_route_allowed`）：`GET /api/iot/farm/v1/insurer/me`、`/insurer/units`、`/insurer/units/{uuid}` 三条。少加一层或放错 map 都是 404；两层分别 `nginx -t` 后 reload，未登录探测这三条应得 401/403，不能是 404。
+
+### 16.4 换代码与上线后核对
+
+- API 与 admin-web 静态资源一起切（“保险公司”菜单在 admin-web 里）。
+- 平台超管：电脑后台侧栏有“保险公司”；公司管理员没有，直接调 `GET /api/iot/admin/v1/insurers` 返回 403 `ROLE_FORBIDDEN`。
+- 普通养殖账号 `GET /api/iot/farm/v1/me` 照常 200、`insurer` 为 `null`。
+
+### 16.5 回退：先回代码，再按 073 → 072 → 071 → 070 回库
+
+**074（第 2 期，见 16.6）已执行时，先按 16.6 回退 074，再执行下面的循环**（073 的回退文件本身不检查 074）。
+
+```bash
+# 先切回不含保险代码的 release，去掉两处 nginx 放行并 reload；再：
+for f in 073_history_contract_reapprove_insurer 072_insurer_read_access 071_insurer_phone_exclusive 070_insurers; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/${f}_down.sql || break
+done
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT expected_fingerprint FROM farm.history_projection_contract WHERE signature='farm.can_read_unit(uuid)'"
+# 期望回到 fdbf62fee8e95e2250e68515e2652b14
+```
+
+- 顺序不能乱：每个回退文件开头都有守卫，上层迁移还在时拒绝执行；073 回退后到 072 回退前契约会短暂失配，属预期。
+- 只想下线功能、保留数据：回代码 + 回 073、072 即可（保险人员从此读不到任何东西），070、071 可以留着。
+- **070 的回退会删掉全部保险公司、人员和授权**，非必要不执行。为保险人员建的 `farm.business_users` 行不删。
+- 反过来先回库（新代码还在跑）：072 一回退，新代码的 `/me` 全部 500。所以一定先回代码。
+
+### 16.6 第 2 期：迁移 074、九类数据接口与小程序保险分包（2026-11-29，未部署）
+
+农事侧给保险人员补齐九类数据的只读接口（共 17 条 `/insurer/…`，含首页、跨公司预警、文件凭据与下载）；后台“保险公司 → 人员”加“解除微信绑定”；
+小程序新增保险分包 `insurer/`（登录后按 `/me` 的 `insurer` 分流）。计划 `docs/plans/INSURER_ACCESS_PHASE2_PLAN_20261129.md`，
+验收 `docs/plans/INSURER_ACCESS_PHASE2_ACCEPTANCE_20261129.md`。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `074_insurer_phase2.sql` | 改写 `farm.insurer_can_read_unit`（改成定点查，语义同 072）；`admin_rpc.insurer_member_update` 停用时作废这个人的小程序会话和成员影子账号的电脑会话；`admin_rpc.insurer_member_add` 加人后撤回他在各养殖公司待处理的加入申请；新函数 `admin_rpc.insurer_member_unbind_wechat(uuid, jsonb)`（只授 `huahai_admin_login`）和三个内部辅助 `farm.insurer_person_*` | `rollback/074_insurer_phase2_down.sql`（还原三个函数、删新函数；**不恢复**已作废的会话、已删的微信身份、已撤回的申请） |
+
+只改函数、不改表结构和数据，可重复执行。**不改 `farm.can_read_unit`、不碰历史投影契约**（`insurer_can_read_unit` 不在契约函数表里）。
+
+**上线前闸门**：074 先在生产备份演练库（55859）上执行、回退、再执行各一遍，前后都核对 `farm._history_contract_ok()` 为 `t`、哈希不变；要用户授权后才在生产执行。
+
+**执行顺序：070 → 071 → 072 → 073 → 074 → 换代码（API 与 admin-web）→ 小程序上传。**
+
+```bash
+# 以 huahai_owner；在 16.2 的 073 之后执行
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/074_insurer_phase2.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)','EXECUTE'), has_function_privilege('public','admin_rpc.insurer_member_unbind_wechat(uuid,jsonb)','EXECUTE')"
+# 期望 t | f
+```
+
+- 074 要在换代码之前：新代码的后台“解除微信绑定”直接调 074 的新函数，074 没执行时这个按钮报 500；停用保险人员不作废旧会话（第 1 期行为）。其余接口不依赖 074。
+- **nginx（两层都要加，少一层就 404）**：
+  1. 后台：`deploy/nginx-admin-route-map.conf.example` 第 152 行 `POST …/insurers/{id}/members/{id}/unbind-wechat`（与 16.3 的 13 条同在 `$huahai_admin_route_allowed`，**边缘与 IoT 两台都要加**；第 1 期的 13 条加这一条共 14 条）。
+  2. 农事：`deploy/farm/nginx-farm-route-map.conf.example` 第 19–32 行新增 14 条（`/insurer/home`、读数 / 曲线 / 设备、跨公司与单塘预警及详情、AI、养殖记录、照片、报告和资料、天气、文件凭据 `POST …/media/{uuid}/access`、下载 `GET /insurer/media/{uuid}/download`），连同 16.3 的 3 条共 17 条。**edge 与 relay 两层**都放进第一个 map `$huahai_farm_route_allowed`。未登录探测应得 401/403，不能是 404。
+- 文件下载走 `/insurer/media/{asset_id}/download`，凭据在请求头 `X-Farm-Media-Grant`；relay / edge 不要剥掉这个头，也不要缓存响应（后端已回 `Cache-Control: private, no-store`）。
+- **小程序在后端上线之后再上传。** 旧版小程序遇到保险人员会停在“我的公司”页，不报错，所以后端可以先上。上传、设体验版、提审、发布都要用户单独授权；上传前提交并打 `v<版本号>` 标签，并在微信开发者工具或真机上走查一遍。
+
+上线后核对：
+- 保险人员冷启动小程序直接进保险首页（不经过“我的公司”）；`GET /api/iot/farm/v1/insurer/home` 200。
+- 养殖公司的人 `GET /api/iot/farm/v1/insurer/home` 404、`/insurer/units` 200 且 `groups=[]`；小程序照常进“我的公司”。
+- 后台对一个保险人员点“解除微信绑定”后，他的人员行显示“还没登录过”；停用保险人员后他的旧小程序会话立即 401。
+
+**回退：先回小程序（撤回体验版 / 回滚线上版本）和代码，再回 074，之后才能按 16.5 回 073 → 072 → 071 → 070。**
+
+```bash
+# 先切回不含第 2 期代码的 release，去掉本节新增的 nginx 放行并 reload；再：
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/074_insurer_phase2_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+```
+
+- 074 回退只还原函数，第 1 期代码在回退后照常工作；只回 074 不回 070–073 也可以。
+- 回退前已经作废的会话、删掉的微信身份不恢复（这些人重新登录即可）。
+- 16.5 的整体回退顺序相应变为：074 → 073 → 072 → 071 → 070。
+
+### 16.7 第 3 期：迁移 075、保险大屏、保险人员扫码登录、平台预览（2026-11-29，未部署）
+
+保险人员用小程序扫码登录电脑，落在 admin-web 的 `/screens/insurer`（保险大屏），这种电脑账号只能调 `/api/iot/farm/v1/insurer/…`，
+其他后台和农事接口一律 403 `INSURER_SCREEN_ONLY`；平台超管在“保险公司”页点“预览大屏”，全部 `/insurer/…` 接口带 `as_insurer`
+按这家保险公司此刻的授权返回（别人带这个参数 404）。农事侧新增一条接口 `GET /insurer/stations/{station_id}/geometries`。
+计划 `docs/plans/INSURER_ACCESS_PHASE3_PLAN_20261129.md`，验收 `docs/plans/INSURER_ACCESS_PHASE3_ACCEPTANCE_20261129.md`。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `075_insurer_screen.sql` | 新表 `iam.insurer_screen_accounts`（保险专用电脑账号登记）；新函数 `iam.qr_login_scanner_allowed`、`admin_rpc.ensure_insurer_shadow_account`、`admin_rpc.insurer_screen_identity`（这两个只授 `huahai_admin_login`）、`farm.insurer_preview`（只授 `huahai_farm_runtime`）；改写 017 的 `farm.qr_login_scan` / `farm.qr_login_confirm` / `admin_rpc.qr_login_poll`（保险在用人员也能扫码，poll 的 CONFIRMED 另返回 `insurer`）、015 的 `admin_rpc.ensure_member_shadow_account`（末尾清掉已转回养殖公司成员的人的保险电脑账号登记）、074 的 `farm.insurer_can_read_unit`（平台预览一支再要求 `farm.admin_id` 不为空） | `rollback/075_insurer_screen_down.sql`（还原 017、015、074 的原文，删新函数和新表；**会停用全部保险电脑账号**，见下） |
+
+可重复执行。**不改 `farm.can_read_unit`、不碰历史投影契约**（改写的函数都不在契约清单里）。
+
+**上线前闸门（要用户授权）**：075 在生产备份演练库（55859）上执行、回退、再执行各一遍，前后都核对 `farm._history_contract_ok()` 为 `t`、哈希不变；
+并在演练库上实测一次“现有养殖公司成员扫码登录”仍然成功（075 改了扫码的三个函数）。
+
+**执行顺序：070 → … → 074 → 075 → 换代码（API 与 admin-web）→ 小程序上传。** 075 必须在 074 之后、换代码之前。
+
+```bash
+# 以 huahai_owner；在 16.6 的 074 之后执行
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/075_insurer_screen.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','admin_rpc.insurer_screen_identity(uuid)','EXECUTE'), has_function_privilege('huahai_farm_runtime','farm.insurer_preview(uuid)','EXECUTE'), has_function_privilege('public','farm.insurer_preview(uuid)','EXECUTE')"
+# 期望 t | t | f
+```
+
+- **新代码的后台启动时检查 `admin_rpc.insurer_screen_identity` 是否存在，075 没执行后台起不来**（`INSURER_SCREEN_MIGRATION_REQUIRED`）。所以 075 一定在换代码之前。
+- **nginx（农事，edge 与 relay 两层都要加，少一层就 404）**：`deploy/farm/nginx-farm-route-map.conf.example` 第 33 行
+  `GET /api/iot/farm/v1/insurer/stations/{uuid}/geometries`，放进第一个 map `$huahai_farm_route_allowed`（连同 16.3、16.6 共 18 条 `/insurer/`）。
+  `as_insurer` 是查询参数，map 按 `$uri` 判断，不用另加规则。后台 nginx 本期不新增接口（扫码登录接口沿用已有的）；`/screens/insurer` 是 admin-web 的前端路径。
+- **小程序在后端上线之后再上传**（本期小程序：保险“我的”页加“扫码登录大屏”，扫码确认页认保险人员、确认或取消后回保险“我的”页）。旧版小程序的保险分包没有扫码入口，后端先上不影响它。上传、设体验版、提审、发布都要用户单独授权。
+
+上线后核对：
+- 保险人员用小程序扫电脑上的二维码 → 浏览器进 `/screens/insurer`，顶栏是保险公司名称；地址栏改成 `/organizations` 等仍回到保险大屏，直接请求后台其他接口 403 `INSURER_SCREEN_ONLY`。
+- 养殖公司的人扫码登录照旧进原来的后台或大屏。
+- 平台超管在“保险公司”页点“预览大屏”，新标签页看到的范围与这家保险公司的人一致，有“预览”提示；非平台超管带 `as_insurer` 请求任何 `/insurer/…` 接口 404。
+
+**回退：075 必须连代码一起回退——先切回不含第 3 期代码的 release（并去掉本节的 nginx 放行、reload），再回 075；之后才能按 16.6 回 074。**
+反过来（新代码还在跑就回 075）：每个已登录的后台请求都要调 `admin_rpc.insurer_screen_identity`，回退后全部报错；后台重启时启动检查也不过。
+
+```bash
+# 先切回不含第 3 期代码的 release；再：
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/075_insurer_screen_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT to_regclass('iam.insurer_screen_accounts'), to_regprocedure('farm.insurer_preview(uuid)')"   # 两个都空
+```
+
+- **075 回退会停用全部保险电脑账号**：删表之前把登记过的每个电脑账号改成 `DISABLED`，并作废它们的全部电脑会话（否则回退后它们会变成带 VIEWER 角色、能用短信登录后台的普通“无公司范围账号”）。账号行、角色、手机号身份保留不删。重新执行 075 后这些账号仍是停用的，**重新扫码也不会新建账号**：`admin_rpc.ensure_insurer_shadow_account` 看到这个人已关联（`linked_admin_user_id` 不为空）但账号已停用就返回空，扫码登录被拒。恢复办法见下面“回退 075 后再执行 075：恢复保险电脑账号”。
+- 075 回退有顺序守卫：074 已回退时拒绝执行（报“075 回退被拒绝”）；074 回退在 075 或 076 还在时拒绝执行（报“074 回退被拒绝”）。
+
+**回退 075 后再执行 075：恢复保险电脑账号**（以 huahai_owner；表在回退时已删，所以要在回退**之前**先存下登记名单）：
+
+```bash
+# 1) 回退 075 之前：存下登记名单（不含手机号，只有两列编号）
+psql -X -d huahai_iot -Atc "COPY (SELECT admin_user_id, user_id FROM iam.insurer_screen_accounts) TO STDOUT WITH CSV" \
+  > /root/insurer_screen_accounts_$(date +%Y%m%d%H%M).csv
+# 2) 回退 075 …（上面的步骤）… 再执行 075（16.7 开头的步骤）
+# 3) 按名单恢复：先登记、再改回 ACTIVE（顺序不能反，否则账号会短暂成为普通“无公司范围账号”）；
+#    只恢复“人仍是保险在用人员、关联没变、仍是替身账号”的，其余保持停用
+psql -X -v ON_ERROR_STOP=1 -d huahai_iot <<'SQL'
+BEGIN;
+CREATE TEMP TABLE saved(admin_user_id uuid, user_id uuid) ON COMMIT DROP;
+\copy saved FROM '/root/insurer_screen_accounts_<时间>.csv' WITH CSV
+INSERT INTO iam.insurer_screen_accounts(admin_user_id, user_id)
+SELECT s.admin_user_id, s.user_id FROM saved s
+JOIN farm.business_users b ON b.user_id = s.user_id
+WHERE b.status = 'ACTIVE' AND b.linked_admin_user_id = s.admin_user_id
+  AND farm.person_is_active_insurer(s.user_id) AND iam.is_member_shadow_account(s.admin_user_id)
+ON CONFLICT (user_id) DO UPDATE SET admin_user_id = EXCLUDED.admin_user_id;
+UPDATE iam.admin_users u SET status = 'ACTIVE'
+FROM iam.insurer_screen_accounts a JOIN saved s ON s.admin_user_id = a.admin_user_id
+WHERE u.user_id = a.admin_user_id AND u.status = 'DISABLED';
+COMMIT;
+SQL
+```
+
+- 回退前没存名单时，用下面的查询列出候选（在用保险人员、关联的替身账号是 `DISABLED`），**和平台逐个核对**（回退前就被平台停用的账号也会列出来，分不出来），
+  把确认要恢复的写进同样两列的 CSV，再按第 3 步恢复：
+  `SELECT b.linked_admin_user_id, b.user_id FROM farm.business_users b JOIN iam.admin_users u ON u.user_id = b.linked_admin_user_id WHERE b.status = 'ACTIVE' AND u.status = 'DISABLED' AND farm.person_is_active_insurer(b.user_id) AND iam.is_member_shadow_account(b.linked_admin_user_id);`
+- 恢复后这些人的旧电脑会话仍是作废的，要重新扫码登录一次；之后核对 `admin_rpc.insurer_screen_identity` 对恢复的账号不为空。
+- 以上已在本地测试库验证：回退 075 → 再执行 075 后扫码返回空；按名单恢复后扫码返回原账号、状态 `ACTIVE`。
+- 回退后扫码又只认养殖公司在用成员；保险人员扫码会得到“请先在小程序里加入公司”。
+- 16.5 的整体回退顺序相应变为：075 → 074 → 073 → 072 → 071 → 070。
+
+### 16.8 第 4 期：迁移 076、给保险公司的人发预警提醒（2026-11-29，未部署）
+
+被授权的塘出水质预警、升级为严重、恢复正常时，对这口塘开了“预警”的保险公司在用人员收到微信提醒（服务号模板消息、小程序订阅消息），
+点开进小程序的保险预警详情；保险人员在小程序“我的”页绑定服务号、开关提醒、增加小程序提醒次数；后台“保险公司 → 人员”多显示“预警提醒”一列。
+养殖公司一侧（发送记录、处理过程、预警设置页、短信计数）不因保险接收人多出任何一行。
+计划 `docs/plans/INSURER_ACCESS_PHASE4_PLAN_20261129.md`，验收 `docs/plans/INSURER_ACCESS_PHASE4_ACCEPTANCE_20261129.md`。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `076_insurer_alert_push.sql` | 三张平台级新表 `farm.insurer_channel_bindings` / `insurer_alert_subscriptions` / `insurer_alert_deliveries`（属主 `huahai_owner`，运行账号无直接权限）；保险人员自用的 5 个函数、通知进程用的 4 个函数（只授 `huahai_farm_runtime`）；改写 042 的 `farm.runtime_task_scopes`（`notifications` 分支多一支“有到期的保险发送记录”）、070 的 `admin_rpc.insurer_member_list`（多 `alert_push`、`oa_bound`）、074 的 `admin_rpc.insurer_member_unbind_wechat`（解除微信绑定时一并删服务号绑定、作废这个人的保险电脑会话） | `rollback/076_insurer_alert_push_down.sql`（还原 042、070、074 的原文，删新函数和三张表；**会丢掉保险人员的服务号绑定、小程序订阅额度和全部保险发送记录**） |
+
+可重复执行。**不改 `farm.can_read_unit`、不碰历史投影契约**（`runtime_task_scopes` 不在契约清单里，已核对 150 / 024 / 073）。
+
+**上线前闸门（要用户授权）**：076 在生产备份演练库（55859）上执行、回退、再执行各一遍，前后都核对 `farm._history_contract_ok()` 为 `t`、哈希不变；
+并核对 `farm.runtime_task_scopes('notifications', …)` 对现有公司的结果在执行前后不变（没有保险发送记录时这一支恒为假）。
+
+**执行顺序：070 → … → 074 → 075 → 076 → 换代码（API、全部 farm worker、admin-web）→ 小程序上传。** 076 排在 075 之后（它改写 074 的函数，必须在 074 之后；不依赖 075 的内容）、换代码之前。
+
+```bash
+# 以 huahai_owner；在 16.7 的 075 之后执行
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/076_insurer_alert_push.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_farm_runtime','farm.insurer_alert_reserve(uuid,text,text,text)','EXECUTE'), has_function_privilege('public','farm.insurer_alert_reserve(uuid,text,text,text)','EXECUTE'), has_table_privilege('huahai_farm_runtime','farm.insurer_alert_deliveries','SELECT')"
+# 期望 t | f | f
+```
+
+- **076 必须先于代码执行**：新代码的通知规划（`alert_delivery._plan_log` → `insurer_notify.plan_log`）每条处理记录都调 076 的 `farm.insurer_alert_enqueue`，
+  `notify_once` 每轮还调 `insurer_alert_due` / `reserve` / `finish`。076 没执行时养殖公司的提醒照发（保险这一步在保存点里、出错只记 warning），
+  但这段时间的保险提醒**全部丢掉、事后不会补**，小程序“我的”页的提醒设置和后台人员表报错。
+- **通知进程要随后端一起重启**：保险提醒由 `huahai-farm-notifications` 发，只重启 API（`huahai-iot-admin`）不会发任何保险提醒；
+  照 16.7 / §10 的写法把 API 和全部 farm worker（至少 evaluate、notifications）切到同一个新 release 再重启，用 `/proc/<主进程>/cwd` 确认。
+  服务号、小程序订阅模板沿用现有配置（`farm-api.env`、`farm-notifications.env` 不新增变量）；某个通道没配置时对应提醒记 `SKIPPED` / `NOT_CONFIGURED`，不重试。
+- **nginx（农事，edge 与 relay 两层都要加，少一层就 404）**，共 5 条：
+  1. `deploy/nginx/farm-alerts-v2-routes.conf` 第 17–18 行：`GET /api/iot/farm/v1/insurer/me/alert-channels`、`POST /api/iot/farm/v1/insurer/me/alert-subscriptions`。
+  2. `deploy/nginx/farm-oa-binding-routes.conf` 第 10–11 行：`POST /api/iot/farm/v1/insurer/me/alert-channels/wechat-oa/bind-token`、`DELETE /api/iot/farm/v1/insurer/me/alert-channels/wechat-oa`。
+  3. 主表 `deploy/farm/nginx-farm-route-map.conf.example` 第 35 行（第 34 行是注释）：`PATCH /api/iot/farm/v1/insurer/me`（第一个 map `$huahai_farm_route_allowed`）。
+  绑定页 `GET /oa/bind`、回调 `GET /oa/callback` 沿用已有放行（按令牌种类分两路），不用新加。后台 nginx 本期不新增接口（人员列表沿用已有路由）。
+  未登录探测应得 401/403，不能是 404。
+- **小程序在后端上线之后再上传**（本期小程序：保险“我的”页的预警提醒设置；提醒点开 `pages/aiDetection/index?insurer=1…` 进保险预警详情，没登录时登录后回到那条预警）。
+  服务号绑定页在小程序里用 web-view 打开，域名已是小程序业务域名（现有绑定在用），不用新配。上传、设体验版、提审、发布都要用户单独授权。
+
+上线后核对：
+- **先用平台自己的测试手机号建一个保险人员、授权一口演练塘（含“预警”），在小程序“我的”页绑定服务号、增加提醒次数，让这口塘真出一次水质预警，
+  确认服务号和小程序订阅各收到一条、能点开进保险预警详情、内容没有阈值和人名；确认通过后再给真实的保险公司开。**
+- 同一条预警在养殖公司的小程序和后台预警详情里，通知名单和处理过程里没有这个测试保险人员；预警设置页的接收人里也没有。
+- 后台人员表“预警提醒”一列与这个人的实际状态一致。
+- 保险人员在小程序“我的”页**解除服务号绑定成功**（`DELETE /api/iot/farm/v1/insurer/me/alert-channels/wechat-oa`，edge 与 relay 两层都要通）。
+  注意：示例 `deploy/farm/nginx-farm-edge.locations.conf.example` 第 82 行（relay 第 88 行）的 `limit_except GET POST PUT PATCH` 不含 DELETE，
+  这是原有问题（养殖公司服务号解绑同样是 DELETE）；上线时核对线上配置已放行 DELETE，否则解绑得 405/403。
+- 平台在“保险公司 → 人员”给这个测试保险人员“解除微信绑定”后，他之前扫码登录的保险大屏退回登录页（电脑会话已作废）。
+
+**回退：先回小程序和代码（API 与全部 farm worker 一起切回不含第 4 期代码的 release，并去掉本节 5 条 nginx 放行、reload），再回 076；之后才能按 16.7 回 075。**
+反过来（新代码还在跑就回 076）：通知规划每条都报 warning、保险提醒全丢，“我的”页提醒设置报错。
+
+```bash
+# 先切回不含第 4 期代码的 release；再：
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/076_insurer_alert_push_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT to_regclass('farm.insurer_alert_deliveries'), to_regprocedure('farm.insurer_alert_reserve(uuid,text,text,text)')"   # 两个都空
+```
+
+- 076 正向执行先核 074 已执行（`farm.insurer_person_unbind_wechat` 不在就报“076 被拒绝：074 尚未执行”）。
+- 076 回退删三张表：保险人员的服务号绑定、订阅额度、发送记录都没了；再执行 076 后要重新绑定服务号、重新增加提醒次数。`farm.insurer_members.alert_push` 是 070 的列，不动。
+- 16.5 的整体回退顺序相应变为：076 → 075 → 074 → 073 → 072 → 071 → 070。
+
+### 16.9 第 5 期：迁移 077、保险公司的大屏幕账号、到期提醒、保险公司停用即退出（2026-11-29，未部署）
+
+平台超管在“保险公司 → 大屏幕账号”给保险公司建办公室挂墙屏幕用的账号（登录名 + 密码），屏幕在后台登录页用账号密码登录，落在保险大屏
+`/screens/insurer`，看到的和这家保险公司的人扫码登录看到的完全一样，进不了别的任何页面（其他后台和农事接口 403 `INSURER_SCREEN_ONLY`，
+本人提醒设置类接口 404，不收预警提醒）。“保险公司”列表的最近到期显示“还剩 N 天”，30 天内警示色；保险公司能在后台改名、停用、恢复，
+**停用即让它的人（小程序和电脑）和它的大屏幕账号全部退出**。计划 `docs/plans/INSURER_ACCESS_PHASE5_PLAN_20261129.md`，
+验收 `docs/plans/INSURER_ACCESS_PHASE5_ACCEPTANCE_20261129.md`。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `077_insurer_display_accounts.sql` | 新表 `iam.insurer_display_accounts`（属主 `huahai_admin_rpc_owner`，强制行级安全，只有属主策略）；平台管理函数 `admin_rpc.insurer_display_list / _create / _update / _set_password`（只授 `huahai_admin_login`）；农事侧 `farm.insurer_display_view()`（只授 `huahai_farm_runtime`）和两个内部函数；改写 075 的 `admin_rpc.insurer_screen_identity`（也认大屏幕账号，返回多 `kind`）与 `farm.insurer_can_read_unit`（多一支按 `farm.admin_id` 认大屏幕账号）、070 的 `admin_rpc.insurer_update`（停用作废全员会话、停用大屏幕账号；恢复时恢复大屏幕账号）与 `admin_rpc.insurer_json`（多 `next_expiry_in_days`）、076 的 `farm.insurer_alert_finish`（接受 `FAILED_FINAL`；服务号“已取消关注”回写绑定）；通用账号管理的 `admin_rpc.update_admin_user`、`create_user_role_change_request`、`create_user_access_change_request`、`apply_user_role_change_request`、`set_function_permissions` 改名包一层（原函数改名 `*_before_077`、原文属主不变），目标是保险公司管的电脑账号（075 人的账号、077 大屏幕账号）时拒绝（`INSURER_MANAGED_ACCOUNT`，后台 409“这是保险公司的账号，请到‘保险公司’页管理”），账号列表照常显示；075 正向脚本补“074 已执行”检查、076 正向脚本补“077 已执行就拒绝重跑”；074、075 的回退在大屏幕账号表还在时拒绝执行 | `rollback/077_insurer_display_accounts_down.sql`（还原 075、070、076 的原文和通用账号管理五个函数，删新函数和新表；**会停用全部保险大屏幕账号**，见下） |
+
+可重复执行。**不改 `farm.can_read_unit`、不碰历史投影契约。** 建大屏幕账号只写 `iam.admin_users`（登录名、argon2id 密码摘要）、`iam.user_roles`（只 VIEWER）和本表，
+**不写公司范围、基地范围、`function_permission_sets`、`farm.business_users`、`farm.insurer_members`**。
+
+**上线前闸门（要用户授权）**：077 和 074–076 一起，在生产备份演练库（55859）上执行、回退、再执行，前后都核对 `farm._history_contract_ok()` 为 `t`、哈希不变。
+
+**执行顺序：070 → … → 075 → 076 → 077 → 换代码（API、全部 farm worker、admin-web）。** 077 开头核 075、076 已执行（否则报“077 被拒绝：075 / 076 尚未执行”）。本期不改小程序。
+
+**077 之后不要单独重跑 070–076 的正向脚本**：075、076 已有守卫，077 已执行时直接拒绝；070、072、074 没有守卫，077 之后被单独重跑会把它们改写过的函数写回旧版——070 写回旧的 `insurer_update` / `insurer_json`（停用保险公司不再踢人、不再停用大屏幕账号）、072 / 074 写回不认大屏幕账号和平台预览的 `insurer_can_read_unit`。失败方向都是“看不到”，不会多看；正式环境按顺序执行不会遇到。真要重跑，就按顺序一直重跑到 077。**以后的迁移若再改写 `insurer_update`、`insurer_json`、`insurer_can_read_unit`、`insurer_alert_finish`**（或通用账号管理那五个函数），必须同步更新 077 回退（它的依赖守卫只按函数名排除这些函数，挡不住，077 回退会静默写回旧版）。
+
+```bash
+# 以 huahai_owner（须满足 §10.7.4(d)）；在 16.8 的 076 之后执行
+# 先核执行者：077 要 ALTER … RENAME / OWNER TO 通用账号管理五个函数（属主 huahai_admin_data_rpc_owner / huahai_admin_rpc_owner），
+# 须是超级用户，或同时是这两个角色的成员；不满足时 077 会整体回滚（安全，但上线卡住）
+psql -X -d huahai_iot -Atc "SELECT r.rolsuper OR (pg_has_role(current_user,'huahai_admin_data_rpc_owner','MEMBER') AND pg_has_role(current_user,'huahai_admin_rpc_owner','MEMBER')) FROM pg_roles r WHERE r.rolname = current_user"   # 必须是 t
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/077_insurer_display_accounts.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','admin_rpc.insurer_display_create(uuid,text,text,text,jsonb)','EXECUTE'), has_function_privilege('huahai_farm_runtime','farm.insurer_display_view()','EXECUTE'), has_function_privilege('public','farm.insurer_display_view()','EXECUTE'), has_table_privilege('huahai_farm_runtime','iam.insurer_display_accounts','SELECT')"
+# 期望 t | t | f | f
+```
+
+- **077 先于代码**：新代码的“大屏幕账号”标签和接口直接调 077 的函数，077 没执行时这一页报错、列表没有“还剩 N 天”；扫码登录的保险人员照常。
+  反过来，077 已执行而代码还是旧的：大屏幕账号能被认出是保险电脑账号（只放行保险接口），但旧农事代码找不到它的业务人员，读不到任何东西——安全，不会多看。
+- **nginx（后台，边缘与 IoT 两台都要加，少一层就 404）**：`deploy/nginx-admin-route-map.conf.example` 第 158–161 行，共 4 条，放进 `$huahai_admin_route_allowed`：
+  `GET` / `POST …/insurers/{id}/display-accounts`、`PATCH …/insurers/{id}/display-accounts/{id}`、`POST …/insurers/{id}/display-accounts/{id}/password`。
+  大屏幕账号登录走已有的 `POST /api/iot/admin/v1/auth/login`，读数据走 16.3–16.8 已放行的 `/api/iot/farm/v1/insurer/…`，农事 nginx 本期不新增。未登录探测应得 401/403，不能是 404。
+- 不新增 env。会话时长由代码定（`AdminSettings.insurer_display_session_seconds`，默认 10 年），不用配置。
+
+**“一直登录”说明（用户 2026-11-29 定）**：
+
+- 只对保险公司的大屏幕账号：会话的空闲时长和最长时长都是 10 年，Cookie 也是 10 年。其他账号不变——普通后台账号、保险人员扫码登录的电脑账号空闲 15 分钟 / 最长 8 小时，养殖公司的大屏幕账号照旧。
+- 只有这几种情况屏幕会退出：平台**重设密码**、**停用这个大屏幕账号**、**停用这家保险公司**、**回退 077**。改名不掉线。
+- 续期不打断登录：屏幕开着时页面每 5 分钟调一次 `/auth/refresh`。大屏幕账号续期**不换令牌**，只把空闲到期时间顺延（最长到期时间本来就是 10 年）并换新的 CSRF、重写 Cookie；某次续期响应因断网、休眠没到浏览器，浏览器手里的令牌仍然有效，不会被判“令牌重用”而掉线。其他账号续期照旧换令牌、旧令牌重用即作废整个会话。
+- Chrome 浏览器把 Cookie 有效期封顶在 400 天；屏幕开着时每 5 分钟续期一次、每次都重写 Cookie，会自动续上，所以实际不会到期。屏幕关机或页面关闭超过 400 天才需要重新输入密码。
+- 屏幕电脑丢了、换了位置或怀疑密码泄露：在后台对这个账号点“重设密码”或“停用”，旧屏幕立即退出。
+
+上线后核对：
+- 平台超管给一家测试保险公司建一个大屏幕账号（密码只在建好时显示一次），用它在后台登录页登录 → 进 `/screens/insurer`，内容与这家保险公司的人扫码登录看到的一致；
+  地址栏改 `/organizations`、`/insurers` 仍回保险大屏；直接请求后台其他接口 403 `INSURER_SCREEN_ONLY`。
+- `SELECT idle_expires_at - issued_at, absolute_expires_at - issued_at FROM iam.admin_sessions WHERE user_id = <它的 admin_user_id> AND revoked_at IS NULL` 约 3650 天。
+- `farm.business_users` 没有为它新增行（`SELECT count(*) FROM farm.business_users WHERE linked_admin_user_id = <它的 admin_user_id>` 为 0）。
+- 停用这家测试保险公司 → 它的人的小程序和保险大屏、它的大屏幕账号都退出，大屏幕账号登录失败；恢复后大屏幕账号能直接登录（保险人员重新扫码登录）。
+
+**回退：先回代码（API、全部 farm worker、admin-web 切回不含第 5 期代码的 release，去掉本节 4 条 nginx 放行并 reload），再回 077；之后才能按 16.8 回 076。**
+只回代码、不回 077 也安全（见上）。
+
+```bash
+# 1) 回退之前：存下大屏幕账号登记（不含密码和手机号）
+psql -X -d huahai_iot -Atc "COPY (SELECT display_account_id, insurer_id, admin_user_id, name, status, created_by, created_at FROM iam.insurer_display_accounts) TO STDOUT WITH CSV" \
+  > /root/insurer_display_accounts_$(date +%Y%m%d%H%M).csv
+# 2) 先切回不含第 5 期代码的 release；再：
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/077_insurer_display_accounts_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+psql -X -d huahai_iot -Atc "SELECT to_regclass('iam.insurer_display_accounts'), to_regprocedure('farm.insurer_display_view()')"   # 两个都空
+```
+
+- **077 回退会停用全部保险大屏幕账号**：删表之前把登记过的每个电脑账号改成 `DISABLED`，并作废它们的全部电脑会话（否则回退后它们是只有 VIEWER 角色、
+  没有公司范围的普通账号，默认带后台只读）。停用后脚本自检：还有登记账号不是 `DISABLED`（执行者绕不过 `iam.admin_users` 的行级安全，不满足 §10.7.4(d)）就报“077 回退被拒绝：有大屏幕账号没能停用”并整体回滚，不删表；075 回退同样自检。账号行、登录名、角色保留不删——所以这些登录名仍被占用，回退后再建同名账号会报“这个登录账号已经被占用”。
+- 077 回退有依赖守卫：077 之外还有函数引用它的表或函数时拒绝执行。074、075 的回退在 `iam.insurer_display_accounts` 还在时拒绝执行（要先回 077）。
+- 16.5 的整体回退顺序相应变为：077 → 076 → 075 → 074 → 073 → 072 → 071 → 070。
+
+**回退 077 后再执行 077：恢复大屏幕账号**（以 huahai_owner，须满足 §10.7.4(d)；表在回退时已删，所以要用回退前第 1 步存下的名单）：
+
+```bash
+# 再执行 077（本节开头的步骤）后：先登记、再改回 ACTIVE（顺序不能反，否则账号会短暂成为普通“无公司范围账号”）；
+# 只恢复“登记时在用、保险公司仍在用、电脑账号仍只有 VIEWER 角色”的，其余保持停用
+psql -X -v ON_ERROR_STOP=1 -d huahai_iot <<'SQL'
+BEGIN;
+CREATE TEMP TABLE saved(display_account_id uuid, insurer_id uuid, admin_user_id uuid, name text, status text,
+                        created_by uuid, created_at timestamptz) ON COMMIT DROP;
+\copy saved FROM '/root/insurer_display_accounts_<时间>.csv' WITH CSV
+INSERT INTO iam.insurer_display_accounts(display_account_id, insurer_id, admin_user_id, name, status, created_by, created_at)
+SELECT s.display_account_id, s.insurer_id, s.admin_user_id, s.name, s.status, s.created_by, s.created_at FROM saved s
+JOIN farm.insurers i ON i.insurer_id = s.insurer_id
+WHERE NOT EXISTS (SELECT 1 FROM iam.user_roles r JOIN iam.roles ro ON ro.role_id = r.role_id
+                  WHERE r.user_id = s.admin_user_id AND ro.role_code <> 'VIEWER')
+ON CONFLICT DO NOTHING;
+UPDATE iam.admin_users u SET status = 'ACTIVE'
+FROM iam.insurer_display_accounts d JOIN farm.insurers i ON i.insurer_id = d.insurer_id
+JOIN saved s ON s.display_account_id = d.display_account_id
+WHERE u.user_id = d.admin_user_id AND d.status = 'ACTIVE' AND i.status = 'ACTIVE' AND u.status = 'DISABLED';
+COMMIT;
+SQL
+```
+
+- 恢复后旧会话仍是作废的：每块屏幕要在现场重新输入一次登录名和密码（密码没变）；忘了密码就在后台“重设密码”。
+- 以上已在本地测试库验证（一个事务里回退 077 → 再执行 077 → 按名单恢复，然后整体回滚）：回退后账号 `DISABLED`、再执行后身份为空；恢复后 42 个在用大屏幕账号全部回到 `ACTIVE`，身份 `kind=DISPLAY`、`insurer` 不为空。
+- 回退前没存名单：大屏幕账号属于哪家保险公司已无从得知，只能在后台给每家保险公司**新建**大屏幕账号（用新的登录名，旧登录名仍被占用）；旧账号保持停用。
+- 恢复后核对：`SELECT admin_rpc.insurer_screen_identity(<admin_user_id>)` 的 `kind` 为 `DISPLAY`、`insurer` 不为空（以 `huahai_admin_login` 调用）；屏幕登录后进保险大屏。

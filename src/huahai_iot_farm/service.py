@@ -142,6 +142,26 @@ class FarmService:
             if organization_id and orgs is not None and str(organization_id) not in orgs:
                 fail("SCOPE_FORBIDDEN", "不在后台公司授权范围", 403)
             linked = self.repository.linked_actor(principal["admin_user_id"])
+            if not linked and principal.get("insurer_display") is True:
+                # 保险公司的大屏幕账号：没有业务人员，也绝不给它建（不调 ensure_admin_actor）。
+                # 只认身份级的 /insurer/… 请求；保险身份和能看的塘由库按 farm.admin_id 认（077 farm.insurer_display_view）。
+                if organization_id or not request.url.path.startswith("/api/iot/farm/v1/insurer/"):
+                    fail("INSURER_SCREEN_ONLY", "这个账号只能查看保险公司授权的养殖数据", 403)
+                return {
+                    "platform_super_admin": False,
+                    "trusted_company_permission_owner": False,
+                    "platform_permission_admin": False,
+                    "owner_permission_admin": False,
+                    "iam_organizations": None,
+                    "user_id": None,
+                    "organization_id": None,
+                    "scope_kind": "IDENTITY",
+                    "iam_stations": None,
+                    "admin_user_id": principal["admin_user_id"],
+                    "admin_session_id": principal.get("admin_session_id"),
+                    "insurer_display": True,
+                    "insurer_display_name": principal.get("insurer_display_name"),
+                }
             if not linked:
                 if request.url.path.endswith("/members/configuration-preview"):
                     fail("IDENTITY_CONTEXT_REQUIRED", "请先进入公司初始化业务身份，再预览成员配置", 409)
@@ -200,7 +220,7 @@ class FarmService:
                 actor["_member_write"] = True
         return actor
 
-    def run(self, actor, org, operation):
+    def run(self, actor, org, operation, insurer_view=None, read_only=False):
         requested = operation
 
         def operation(tx):
@@ -245,6 +265,10 @@ class FarmService:
             admin_id=actor.get("admin_user_id"),
             **({"screen_account": True} if actor.get("screen_account") else {}),
             **({"screen_surface": True} if actor.get("screen_surface") else {}),
+            # 保险查看替身（insurer_access.view）：有值才传，测试里很多假仓库的 run 签名很窄
+            **({"insurer_view": insurer_view} if insurer_view is not None else {}),
+            # 只读事务（保险身份查找等）：同上，有值才传
+            **({"read_only": True} if read_only else {}),
         )
 
     def local_session(self, request, profile):

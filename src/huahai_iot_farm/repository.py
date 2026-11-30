@@ -179,6 +179,10 @@ class Tx:
         self.screen_stations = None
         # 大屏读取事务（后台大屏塘口 / 预警接口）：“只看大屏”在这里多看读数、预警、设备（见 permission_items）
         self.screen_surface = False
+        # 保险查看替身（insurer_access.view）：本次允许读的单元与只读权限码，由 run(insurer_view=…) 赋值；
+        # 不是 None 时成员关系、负责人、权限、范围全部按替身算，不读任何成员关系行
+        self.insurer_units: list[str] | None = None
+        self.insurer_codes: frozenset[str] = frozenset()
 
     def one(self, sql, params=()):
         return self.connection.execute(sql, params).fetchone()
@@ -283,7 +287,9 @@ class Tx:
         if not 1 <= limit <= 200:
             fail("VALIDATION_FAILED", "分页大小必须在1至200之间", 422)
         scopes = (
-            self.all(
+            sorted(self.insurer_units)
+            if getattr(self, "insurer_units", None) is not None
+            else self.all(
                 """SELECT scope_id,valid_from,valid_until FROM farm.member_scopes WHERE organization_id=%s AND
 membership_id=%s AND valid_from<=now() AND (valid_until IS NULL OR valid_until>now()) ORDER
 BY scope_id""",
@@ -370,6 +376,19 @@ BY scope_id""",
         return self.one(query, [values[c] for c in columns])
 
     def membership(self):
+        if getattr(self, "insurer_units", None) is not None:
+            # 保险查看替身：只是本事务里的标记，不是职责，不取任何成员关系行
+            self.member = {
+                "membership_id": None,
+                "organization_id": self.org,
+                "user_id": self.actor,
+                "role_code": "INSURER_VIEWER",
+                "status": "ACTIVE",
+                "scope_mode": "SCOPED",
+                "version": 0,
+                "is_reviewer": False,
+            }
+            return self.member
         if self.member is None and self.screen_stations is not None:
             # 大屏幕账号按“只看大屏”职责算（同只看大屏的人），范围是它自己的基地，不取任何成员关系行
             self.member = {
@@ -409,6 +428,9 @@ AS is_reviewer
         return self.member
 
     def is_company_permission_owner(self):
+        # 保险查看替身最先判断：平台超管带着替身预览时也不能当成负责人拿到全公司
+        if getattr(self, "insurer_units", None) is not None:
+            return False
         if self.screen_stations is not None:
             return False
         if getattr(self, "platform_permission_admin", False) or getattr(self, "platform_super_admin", False):
@@ -430,6 +452,10 @@ AS is_reviewer
         from .effective_permissions import COMPANY_WIDE_CODES, member_permissions
         from .permission_items import SCREEN_SURFACE_FARM_READS, SCREEN_VIEWER
 
+        if getattr(self, "insurer_units", None) is not None:
+            # 保险查看替身：只有本次那一类数据的只读码，不读职责默认、不读个人调整
+            self._scope_denied = frozenset()
+            return set(self.insurer_codes)
         member = self.membership()
         if self.is_company_permission_owner():
             self._scope_denied = frozenset()
@@ -459,6 +485,24 @@ AS is_reviewer
         self.membership()
 
     def _member_scope_sql(self, kind, alias):
+        if getattr(self, "insurer_units", None) is not None:
+            # 保险查看替身：只有本次允许的单元（及其所在基地 / 塘组），不含仓库
+            units = list(self.insurer_units)
+            if kind == "unit":
+                return f"{alias}.unit_id=ANY(%s::uuid[])", [units]
+            if kind == "station":
+                return (
+                    f"{alias}.station_id IN (SELECT station_id FROM farm.production_units "
+                    "WHERE unit_id=ANY(%s::uuid[]))",
+                    [units],
+                )
+            if kind == "group":
+                return (
+                    f"{alias}.group_id IN (SELECT group_id FROM farm.production_units "
+                    "WHERE unit_id=ANY(%s::uuid[]))",
+                    [units],
+                )
+            return "FALSE", []
         if self.screen_stations is not None:
             return f"{alias}.station_id=ANY((SELECT farm.current_screen_account_stations())::uuid[])", []
         if self.is_company_permission_owner() or self.membership()["scope_mode"] == "ALL_COMPANY":
@@ -1003,6 +1047,7 @@ class PostgresFarmRepository:
         screen_account=False,
         screen_surface=False,
         history_queue=False,
+        insurer_view=None,
     ):
         # 大屏幕账号：没有业务身份，只读；能看的基地由库按电脑会话（farm.admin_id）推出。
         # 唯一例外 history_queue：大屏趋势首次读取时排历史索引的派生任务（系统缓存，不是业务数据）。
@@ -1012,6 +1057,16 @@ class PostgresFarmRepository:
         if history_queue and not (screen_account and getattr(operation, "screen_history_queue", False)):
             fail("SCOPE_FORBIDDEN", "大屏幕账号只能读取", 403)
         read_only = read_only or (screen_account and not history_queue)
+        # 保险查看替身（insurer_access.view）：一律只读，必须有人、有被看那口塘所属的公司。
+        # 可以没有人的只有两种，都必须有电脑会话（admin_id）：平台预览（as_insurer，平台超管），
+        # 和保险公司的大屏幕账号（insurer_view.display）。真正认人由库里的 farm.insurer_can_read_unit 做。
+        if insurer_view is not None:
+            previewing = not actor and admin_id and (
+                platform_super_admin or getattr(insurer_view, "display", False) is True
+            )
+            if (not actor and not previewing) or not organization_id or screen_account or history_queue:
+                fail("SCOPE_FORBIDDEN", "保险查看缺少身份或公司", 403)
+            read_only = True
         for attempt in range(3):
             try:
                 with self.connect_factory() as connection:
@@ -1024,12 +1079,14 @@ class PostgresFarmRepository:
                         connection.execute("SET LOCAL jit=off")
                     connection.execute(
                         """SELECT
-set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),set_config('farm.token_hash',%s,true),set_config('farm.admin_id',%s,true)""",
+set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),set_config('farm.token_hash',%s,true),set_config('farm.admin_id',%s,true),set_config('farm.insurer_id',%s,true)""",
                         (
                             str(actor) if actor else "",
                             str(organization_id) if organization_id else "",
                             token_hash or "",
                             str(admin_id) if admin_id else "",
+                            # 没有保险查看时写空串，不沿用连接上的旧值
+                            str(insurer_view.insurer_id) if insurer_view is not None else "",
                         ),
                     )
                     if verified_wechat:
@@ -1042,6 +1099,27 @@ set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),s
                         ("true" if platform_super_admin else "false",),
                     )
                     tx = Tx(connection, actor, organization_id)
+                    if insurer_view is not None:
+                        tx.insurer_units = [str(value) for value in insurer_view.unit_ids]
+                        tx.insurer_codes = frozenset(insurer_view.codes)
+                        # 本事务内由库再核一次：每个单元此刻都还在授权里（查范围与真正读取之间被收回也读不到）。
+                        # drop_stale：去掉已失效的继续（列表类读取），一个都不剩才 404；否则全部仍有效才行。
+                        if tx.insurer_units and getattr(insurer_view, "drop_stale", False):
+                            tx.insurer_units = [
+                                row["unit_id"]
+                                for row in tx.all(
+                                    "SELECT u::text AS unit_id FROM unnest(%s::uuid[]) WITH ORDINALITY t(u,n) "
+                                    "WHERE farm.insurer_can_read_unit(u) ORDER BY n",
+                                    (tx.insurer_units,),
+                                )
+                            ]
+                            if not tx.insurer_units:
+                                fail()
+                        elif not tx.insurer_units or not tx.one(
+                            "SELECT bool_and(farm.insurer_can_read_unit(u)) AS ok FROM unnest(%s::uuid[]) u",
+                            (tx.insurer_units,),
+                        )["ok"]:
+                            fail()
                     from .task_scopes import current_scope
 
                     task_scope = current_scope.get()
@@ -1067,6 +1145,9 @@ set_config('farm.actor_id',%s,true),set_config('farm.organization_id',%s,true),s
                             str(value) for value in (allowed if iam_stations is None else iam_stations)
                             if str(value) in allowed
                         ]
+                    elif insurer_view is not None:
+                        # 保险查看的范围只由授权定，不受电脑账号的基地范围影响
+                        tx.iam_stations = None
                     else:
                         tx.iam_stations = (
                             None if organization_id and tx.is_company_permission_owner() else iam_stations

@@ -41,6 +41,8 @@ SQL_ERRORS = {
         409,
     ),
     "PHONE_BELONGS_TO_OTHER": ("PHONE_BELONGS_TO_OTHER", "这个手机号已属于另一位用户，请换一个手机号", 409),
+    # 071：保险公司的在用人员不能加进养殖公司
+    "PHONE_NOT_ADDABLE": ("PHONE_NOT_ADDABLE", "这个手机号不能添加，请联系平台", 409),
     # 用户决定 5：解绑微信作用于整个人，他还在别的公司在用时只有平台超管能解绑
     "PERSON_ACTIVE_ELSEWHERE": ("PERSON_ACTIVE_ELSEWHERE", "这个人还在其他公司，请联系平台处理", 409),
     "MEMBER_NOT_ACTIVE": ("MEMBER_NOT_ACTIVE", "停用的人要先恢复，才能改手机号", 409),
@@ -248,6 +250,9 @@ def phone_check(tx, body):
     phone = normalize_phone(body.phone)
     judged = sql(tx, "SELECT farm.member_phone_check(%s) AS v", (phone,))["v"]
     outcome = judged["outcome"]
+    if outcome == "INSURER":
+        # 库里的 INSURER 不透给养殖公司一侧：只说“不能添加”，不能借此探出谁是保险公司的人
+        return {"outcome": "NOT_ADDABLE"}
     result = {"outcome": outcome}
     if outcome in {"ACTIVE_HERE", "STOPPED"} and judged.get("display_name"):
         # 只有在本公司有（过）成员关系的人才带姓名（SQL 已按此返回）

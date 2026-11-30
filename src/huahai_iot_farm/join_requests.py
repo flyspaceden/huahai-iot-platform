@@ -59,6 +59,9 @@ def create(tx, organization_id, body):
         )
         if not directory:
             fail()
+        if tx.one("SELECT farm.person_is_active_insurer(%s) AS insurer", (tx.actor,))["insurer"]:
+            # 071：保险公司的在用人员不能加入养殖公司
+            fail("PHONE_NOT_ADDABLE", "这个手机号不能添加，请联系平台", 409)
         if body.station_id is not None and not tx.one(
             "SELECT 1 FROM farm.public_join_stations(%s) WHERE station_id=%s",
             (organization_id, body.station_id),

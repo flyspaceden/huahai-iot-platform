@@ -16,6 +16,7 @@ from . import (
     alert_delivery,
     alert_engine,
     alert_weather,
+    insurer_notify,
     koi_alerts,
     koi_fish_photos,
     koi_manual,
@@ -194,7 +195,16 @@ def notify_once(service, actor, company_id, *, now=None):
             actor, company_id, lambda tx: alert_delivery.plan(tx, now=at, channels=channels)
         )
     sent = alert_delivery.dispatch(service, actor, company_id, channels=channels, now=at)
-    return {"planned": planned, **sent, "processed": bool(planned or sum(sent.values()))}
+    # 保险接收人（平台级发送记录，同一任务身份、公司级事务）
+    try:
+        insurer = insurer_notify.dispatch(service, actor, company_id, channels)
+    except Exception as error:
+        # 保险部分出错不影响养殖公司这一轮（已各自提交），下一轮再来
+        logging.getLogger(__name__).warning(
+            "insurer alert dispatch failed for company %s (%s)", company_id, type(error).__name__
+        )
+        insurer = 0
+    return {"planned": planned, **sent, "processed": bool(planned or sum(sent.values()) or insurer)}
 
 
 KOI_SUMMARY_BATCHES = 20

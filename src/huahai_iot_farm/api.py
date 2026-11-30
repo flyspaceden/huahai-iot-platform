@@ -16,10 +16,13 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, BackgroundTasks, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
 from . import (
+    insurer_access,
+    insurer_api,
     oa_binding,
     drug_detail_switch,
     alert_cases,
@@ -179,8 +182,10 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             },
         )
 
-    def run(request, org, callback, write=False, status=200, platform=False, queue=None):
-        actor = service.context(request, org, write)
+    def run(request, org, callback, write=False, status=200, platform=False, queue=None, actor=None):
+        # actor：调用方已认过人时直接给（保险 /insurer/me、/insurer/units 先要分出大屏幕账号），不再认第二次
+        if actor is None:
+            actor = service.context(request, org, write)
         expected_actor = request.headers.get("x-farm-expected-actor")
         if expected_actor is not None and expected_actor != str(actor["user_id"]):
             fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
@@ -449,6 +454,16 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
             if row:
                 row["phone_masked"] = phone_binding.mask(row.pop("phone"))  # 小程序“我的账号”显示
                 row["login_alert_count"] = login_records.alert_count(tx)  # 没看过的新电脑登录（迁移 020）
+                # 保险公司的人：小程序据此进保险查看界面。保存点包住：库还没执行 072（没有
+                # farm.current_insurer）时按“不是保险人员”处理，/me 不能因此 500
+                try:
+                    with tx.connection.transaction():
+                        insurer = insurer_access.identity(tx)
+                except psycopg.errors.UndefinedFunction:
+                    insurer = None
+                row["insurer"] = (
+                    {"insurer_id": insurer["insurer_id"], "name": insurer["name"]} if insurer else None
+                )
             return row
 
         return run(request, None, get)
@@ -561,6 +576,82 @@ FROM farm.company_memberships m JOIN iot.organizations o USING(organization_id) 
             return get(tx)
 
         return result(request, service.run(actor, None, operation))
+
+    # 保险公司查看（第 1 期只证明通道）：保险公司的人只有身份级会话，一律不走 run(request, org, …)
+    # 带 as_insurer（第 3 期平台预览）：经 insurer_api.Ctx.who 取预览身份和单元——
+    # 平台超管按这家保险公司此刻的授权返回，别人、编号不合法或保险公司不存在一律 404
+    insurer_ctx = insurer_api.Ctx(service=service, result=result, signing_key=signing_key)
+
+    def insurer_groups(units):
+        # insurer_visible_units 已按公司、基地、塘名排好；valid_until 已是北京时间结束日
+        groups, index = [], {}
+        for unit in units:
+            key = (str(unit["organization_id"]), str(unit["station_id"]))
+            if key not in index:
+                index[key] = {
+                    "organization": {"id": unit["organization_id"], "name": unit["organization_name"]},
+                    "station": {"station_id": unit["station_id"], "name": unit["station_name"]},
+                    "units": [],
+                }
+                groups.append(index[key])
+            fields = ("unit_id", "name", "code", "unit_type", "categories", "valid_until")
+            index[key]["units"].append({name: unit[name] for name in fields})
+        return {"groups": groups}
+
+    @router.get("/insurer/me")
+    def insurer_me(request: Request):
+        if request.query_params.get("as_insurer") is not None:
+            _actor, insurer, _units = insurer_ctx.who(request)
+            return result(
+                request,
+                {
+                    "insurer": {"insurer_id": insurer["insurer_id"], "name": insurer["name"]},
+                    "display_name": None,
+                    "alert_push": insurer.get("alert_push"),
+                },
+            )
+
+        actor = insurer_ctx._actor(request)
+        if actor.get("insurer_display") is True:
+            # 大屏幕账号：保险身份由库按电脑会话认（farm.insurer_display_view），名字是账号名称，不收提醒
+            insurer, _units = insurer_access.resolve(service, actor)
+            if not insurer:
+                fail()
+            return result(
+                request,
+                {
+                    "insurer": {"insurer_id": insurer["insurer_id"], "name": insurer["name"]},
+                    "display_name": actor.get("insurer_display_name"),
+                    "alert_push": False,
+                },
+            )
+
+        def get(tx):
+            insurer = insurer_access.identity(tx)
+            if not insurer:
+                fail()
+            user = tx.one("SELECT display_name FROM farm.business_users WHERE user_id=%s", (tx.actor,))
+            return {
+                "insurer": {"insurer_id": insurer["insurer_id"], "name": insurer["name"]},
+                "display_name": user["display_name"] if user else None,
+                "alert_push": insurer.get("alert_push"),
+            }
+
+        return run(request, None, get, actor=actor)
+
+    @router.get("/insurer/units")
+    def insurer_units(request: Request):
+        if request.query_params.get("as_insurer") is not None:
+            _actor, _insurer, units = insurer_ctx.who(request)
+            return result(request, insurer_groups(units))
+        actor = insurer_ctx._actor(request)
+        if actor.get("insurer_display") is True:
+            _insurer, units = insurer_access.resolve(service, actor)
+            return result(request, insurer_groups(units))
+        return run(request, None, lambda tx: insurer_groups(insurer_access.visible_units(tx)), actor=actor)
+
+    # 第 2 期起各类数据的保险查看接口（见 insurer_api；GET /insurer/units/{unit_id} 在 insurer_monitor）
+    insurer_api.install(router, service=service, result=result, signing_key=signing_key)
 
     @router.get("/companies/{organization_id}/join-stations")
     def join_stations(request: Request, organization_id: UUID):

@@ -46,8 +46,14 @@ def retired():
 
 
 def new_alert_routes():
-    """所有含 alert 的路由，去掉已停用的旧接口和线上原有的几条：剩下的就是新预警路由。"""
-    return sorted(route for route in api_routes() - retired() - EXISTING if "alert" in route[1])
+    """所有含 alert 的路由，去掉已停用的旧接口和线上原有的几条：剩下的就是新预警路由。
+    保险查看的 /insurer/… 路由不在这里，它们写在农事路由表示例里
+    （见 test_insurer_routes_are_in_the_farm_route_map_example）。"""
+    return sorted(
+        route
+        for route in api_routes() - retired() - EXISTING
+        if "alert" in route[1] and not route[1].startswith("/insurer/")
+    )
 
 
 def test_every_new_alert_route_is_in_the_nginx_conf():
@@ -119,3 +125,28 @@ def test_device_routes_are_in_the_farm_route_map_example():
     ):
         assert (method, path) in routes, (method, path)
         assert nginx_line(method, path) in first_map, (method, path)
+
+
+def test_insurer_routes_are_in_the_farm_route_map_example():
+    """保险查看的每一条 /insurer/ 路由都要在农事路由表示例的第一个 map 里；
+    第 4 期本人的提醒通道 / 订阅 / 服务号绑定（含 alert 或 DELETE）写在两份预警增量文件里，在那里也算。
+
+    上线时 edge 与 relay 两层照抄。"""
+    example = Path(__file__).resolve().parents[2] / "deploy/farm/nginx-farm-route-map.conf.example"
+    first_map = example.read_text().split('map "$request_method:$uri" $huahai_farm_route_allowed {', 1)[1]
+    first_map = first_map.split("\n}", 1)[0]
+    incremental = "".join(conf.read_text() for conf in CONFS)
+    insurer = sorted(route for route in api_routes() if route[1].startswith("/insurer/"))
+    assert len(insurer) >= 23
+    missing = [
+        f"{m} {p}" for m, p in insurer if nginx_line(m, p) not in first_map and nginx_line(m, p) not in incremental
+    ]
+    assert not missing, "这些保险查看路由没有写进农事路由表示例或预警增量文件：" + "；".join(missing)
+    # 预警增量文件里的保险路由只能是第 4 期本人的那四条（其余都该在主表）
+    in_incremental = {f"{m} {p}" for m, p in insurer if nginx_line(m, p) in incremental}
+    assert in_incremental == {
+        "GET /insurer/me/alert-channels",
+        "POST /insurer/me/alert-subscriptions",
+        "POST /insurer/me/alert-channels/wechat-oa/bind-token",
+        "DELETE /insurer/me/alert-channels/wechat-oa",
+    }, in_incremental

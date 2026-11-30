@@ -175,18 +175,25 @@ class MiniappChannel:
             raise ChannelUnavailable(NO_GRANT)
         return {"openid": identity["openid"], "grant_id": str(grant["grant_id"])}
 
+    @property
+    def template_id(self):
+        return self.provider.template_id
+
     def send(self, target, message, *, key=None):
-        title = message["title"]
+        return {"provider_message_id": self.send_to(target["openid"], message, page=detail_page(message))}
+
+    def send_to(self, openid, message, *, page):
+        """往一个 openid 发一条订阅消息（点开 page）；返回微信的消息编号。失败抛 ChannelError。"""
         try:
             receipt = self.provider.send_message(
-                openid=target["openid"],
+                openid=openid,
                 values={
                     "location": message["location"],
-                    "type_label": title,
+                    "type_label": message["title"],
                     "value": message["value_text"],
                     "time": message["time_text"],
                 },
-                page=detail_page(message),
+                page=page,
             )
         except WechatDeliveryError as error:
             raise ChannelError(
@@ -195,7 +202,7 @@ class MiniappChannel:
                 retryable=error.retryable,
                 unknown=error.unknown,
             ) from None
-        return {"provider_message_id": receipt.get("provider_message_id") or None}
+        return receipt.get("provider_message_id") or None
 
     def release(self, tx, target, error):
         alert_notifications.settle_grant(
@@ -315,6 +322,14 @@ class OfficialAccountChannel:
         return _clip(text, limit)
 
     def send(self, target, message, *, key=None):
+        return {
+            "provider_message_id": self.send_to(
+                target["openid"], message, page=detail_page(message), client_msg_id=key
+            )
+        }
+
+    def send_to(self, openid, message, *, page, client_msg_id=None):
+        """往一个 openid 发一条模板消息（点开小程序 page）；返回微信的消息编号。失败抛 ChannelError。"""
         values = {
             "title": message["title"],
             "location": message["location"],
@@ -323,13 +338,13 @@ class OfficialAccountChannel:
             "time": message["time_text"],
         }
         payload = {
-            "touser": target["openid"],
+            "touser": openid,
             "template_id": self.template_id,
-            "miniprogram": {"appid": self.miniprogram_appid, "pagepath": detail_page(message)},
+            "miniprogram": {"appid": self.miniprogram_appid, "pagepath": page},
             "data": {k: {"value": self._value(k, values[name])} for name, k in self.field_map.items()},
         }
-        if key:
-            payload["client_msg_id"] = str(key)[:64]
+        if client_msg_id:
+            payload["client_msg_id"] = str(client_msg_id)[:64]
         token = self.getStableAccessToken()
         try:
             result = self._transport(
@@ -352,7 +367,7 @@ class OfficialAccountChannel:
                 self._token.invalidate()
             raw = "WECHAT_" + str(code)
             raise ChannelError(wechat_reason(raw), code=raw, retryable=code in _WECHAT_RETRYABLE)
-        return {"provider_message_id": str(result.get("msgid", ""))[:200] or None}
+        return str(result.get("msgid", ""))[:200] or None
 
     def release(self, tx, target, error):
         if error.code == "WECHAT_43004":

@@ -1,0 +1,181 @@
+// 右栏：选中塘的档案、读数和趋势、设备状态、这口塘的预警、AI 分析、报告和检测资料。
+// 每一块只在这口塘开放了对应种类时出现，没开放的种类不发请求。只读，没有任何填写、处理入口。
+import { useEffect, useState } from 'react'
+import { isGone, type Alert, type AlertDetail, type HomeUnit, type InsurerScreenApi, type SeriesPoint, type SeriesRange } from './insurerScreen.api'
+import { alertStateText, deviceTone, panelSections } from './model'
+import { statusText } from './InsurerScope'
+
+/** 北京时间 MM-DD HH:mm。 */
+export function when(value: string | null | undefined): string {
+  if (!value || !Number.isFinite(Date.parse(value))) return '—'
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date(value)).map(part => [part.type, part.value]))
+  return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`
+}
+const TYPE_TEXT: Record<string, string> = { POND: '塘口', FIELD: '地块', COOP: '鸡舍', OTHER: '其他' }
+export const typeText = (type: string) => TYPE_TEXT[type] ?? '其他'
+const LEVEL_TEXT: Record<string, string> = { LOW: '低', MEDIUM: '中', HIGH: '高' }
+const GRADE_TEXT: Record<string, string> = { ROUGH: '粗估', FIRM: '较准' }
+const RETRY = '暂时读取不到，稍后自动重试。'
+
+/** 读一次；tick 变了重读。网络错误、5xx 时保留上一次的内容；404（拿不到）时清空这一块。enabled 为 false 时不发请求。 */
+function useRead<T>(enabled: boolean, load: () => Promise<T>, deps: unknown[]) {
+  const [state, setState] = useState<{ data: T | null; error: boolean }>({ data: null, error: false })
+  useEffect(() => {
+    if (!enabled) return
+    let alive = true
+    load().then(data => { if (alive) setState({ data, error: false }) }).catch(reason => { if (alive) setState(prior => ({ data: isGone(reason) ? null : prior.data, error: true })) })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, ...deps])
+  return state
+}
+
+/** 简单折线。 */
+export function Trend({ points, label }: { points: SeriesPoint[]; label: string }) {
+  const valid = points.filter(point => Number.isFinite(point.v) && Number.isFinite(Date.parse(point.t)))
+  if (valid.length < 2) return <p className="isc-muted">这段时间没有数据。</p>
+  const W = 320, H = 90, values = valid.map(point => point.v), times = valid.map(point => Date.parse(point.t))
+  const min = Math.min(...values), max = Math.max(...values), t0 = Math.min(...times), t1 = Math.max(...times)
+  const x = (t: number) => 4 + (t - t0) / (t1 - t0 || 1) * (W - 8), y = (v: number) => H - 6 - (v - min) / (max - min || 1) * (H - 12)
+  return <figure className="isc-trend">
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}><polyline points={valid.map(point => `${x(Date.parse(point.t)).toFixed(1)},${y(point.v).toFixed(1)}`).join(' ')} /></svg>
+    <figcaption className="isc-muted">{label} · 最低 {min} · 最高 {max}</figcaption>
+  </figure>
+}
+
+function Readings({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string; tick: number }) {
+  const readings = useRead(true, () => api.readings(unitId), [tick])
+  const items = readings.data?.items ?? []
+  const [channel, setChannel] = useState('')
+  const [range, setRange] = useState<SeriesRange>('24h')
+  const chosen = items.find(item => item.channel_key === channel) ?? items[0]
+  const series = useRead(Boolean(chosen), () => api.series(unitId, chosen!.channel_key, range), [chosen?.channel_key, range, tick])
+  return <section className="isc-panel" aria-label="读数">
+    <h3>读数</h3>
+    {readings.error && <p className="isc-muted" role="status">{RETRY}</p>}
+    {!readings.data ? !readings.error && <p className="isc-muted" role="status">正在读取…</p>
+      : !items.length ? <p className="isc-muted">这口塘暂时没有读数。</p>
+      : <>
+        <div className="isc-reads">{items.map(item => <div key={item.channel_key}>
+          <small>{item.metric_name}</small><b>{item.value_text}</b>{item.unit && <small>{item.unit}</small>}
+          <small>{when(item.observed_at)}</small>
+        </div>)}</div>
+        <h4>趋势</h4>
+        <div className="isc-choices" role="group" aria-label="选一路读数">{items.map(item => <button key={item.channel_key} type="button" aria-pressed={item.channel_key === chosen?.channel_key} onClick={() => setChannel(item.channel_key)}>{item.metric_name}</button>)}</div>
+        <div className="isc-choices" role="group" aria-label="时间范围">
+          <button type="button" aria-pressed={range === '24h'} onClick={() => setRange('24h')}>近 24 小时</button>
+          <button type="button" aria-pressed={range === '7d'} onClick={() => setRange('7d')}>近 7 天</button>
+        </div>
+        {series.error && !series.data && <p className="isc-muted" role="status">{RETRY}</p>}
+        {series.data && chosen && <Trend points={series.data.points} label={`${chosen.metric_name}${chosen.unit ? `（${chosen.unit}）` : ''} · ${range === '24h' ? '近 24 小时' : '近 7 天'}`} />}
+      </>}
+  </section>
+}
+
+function Devices({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string; tick: number }) {
+  const devices = useRead(true, () => api.devices(unitId), [tick])
+  const items = devices.data?.items ?? []
+  return <section className="isc-panel" aria-label="设备状态">
+    <h3>设备状态</h3>
+    {devices.error && <p className="isc-muted" role="status">{RETRY}</p>}
+    {devices.data && !items.length && <p className="isc-muted">这口塘还没有收到过设备数据。</p>}
+    <ul className="isc-list">{items.map((device, index) => <li key={index}>
+      <div className="isc-row"><span>{device.name}</span><span className={deviceTone(device.status)}>{device.status_label}</span></div>
+      <small className="isc-muted">最近数据 {when(device.last_data_at)}</small>
+      {device.probes.map((probe, i) => <div key={i} className="isc-row isc-row--sub"><span>{probe.name} · {probe.metric_name}</span><span className={deviceTone(probe.status)}>{probe.status_label}</span></div>)}
+    </li>)}</ul>
+  </section>
+}
+
+function PondAlerts({ api, unitId, alerts }: { api: InsurerScreenApi; unitId: string; alerts: Alert[] | null }) {
+  const [open, setOpen] = useState('')
+  const detail = useRead<AlertDetail>(Boolean(open), () => api.alert(unitId, open), [open])
+  const shown = detail.data?.alert_id === open ? detail.data : null
+  return <section className="isc-panel" aria-label="这口塘的预警">
+    <h3>这口塘的预警</h3>
+    {alerts === null ? <p className="isc-muted" role="status">正在读取…</p> : !alerts.length ? <p className="isc-muted">当前没有预警。</p>
+      : <ul className="isc-list">{alerts.map(alert => <li key={alert.alert_id}>
+        <button type="button" className="isc-alert" aria-expanded={open === alert.alert_id} onClick={() => setOpen(prior => prior === alert.alert_id ? '' : alert.alert_id)}>
+          <b>{alert.metric_name} · {alertStateText(alert)}</b>
+          <small>开始 {when(alert.opened_at)}{alert.last_value !== null ? ` · 最新 ${alert.last_value}${alert.unit ? ` ${alert.unit}` : ''}` : ''}</small>
+        </button>
+        {open === alert.alert_id && (shown
+          ? <div className="isc-alert-detail">
+            <small className="isc-muted">{shown.peak_value !== null ? `最严重 ${shown.peak_value}${shown.unit ? ` ${shown.unit}` : ''}` : ''}{shown.duration_minutes !== null ? ` · 已持续 ${shown.duration_minutes} 分钟` : ''}</small>
+            {shown.series && <Trend points={shown.series} label={`${shown.metric_name} · 预警前后`} />}
+          </div>
+          : <p className="isc-muted" role="status">{detail.error ? RETRY : '正在读取…'}</p>)}
+      </li>)}</ul>}
+  </section>
+}
+
+function AiAnalysis({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string; tick: number }) {
+  const ai = useRead(true, () => api.ai(unitId), [tick])
+  const analysis = ai.data?.analysis ?? null, advice = ai.data?.advice ?? []
+  return <section className="isc-panel" aria-label="AI 分析">
+    <h3>AI 分析</h3>
+    {ai.error && <p className="isc-muted" role="status">{RETRY}</p>}
+    {ai.data && !analysis && !advice.length && <p className="isc-muted">暂无分析：数据恢复后自动更新。</p>}
+    {analysis && <div className="isc-ai">
+      <div className="isc-row"><span>{analysis.level ? `风险：${LEVEL_TEXT[analysis.level] ?? analysis.level}` : '暂无结论'}</span><small className="isc-muted">{when(analysis.analyzed_at)} 分析</small></div>
+      {analysis.conclusion && <p><b>结论</b> {analysis.conclusion}</p>}
+      {analysis.advice && <p><b>建议</b> {analysis.advice}</p>}
+      {analysis.items.length > 0 && <ul className="isc-list">{analysis.items.map((item, index) => {
+        const value = item.value_text ?? (item.low_text !== undefined && item.high_text !== undefined ? `${item.low_text}–${item.high_text}` : '—')
+        return <li key={item.key ?? index} className="isc-row"><span>{item.label ?? '—'}</span><span>{value}{item.unit ? ` ${item.unit}` : ''}{item.grade ? ` · ${GRADE_TEXT[item.grade] ?? item.grade}` : ''}</span></li>
+      })}</ul>}
+      {analysis.limitation && <small className="isc-muted">{analysis.limitation}</small>}
+    </div>}
+    {advice.length > 0 && <ul className="isc-list">{advice.map((item, index) => <li key={index}><b>{item.title}</b><p>{item.content}</p><small className="isc-muted">{when(item.generated_at)}</small></li>)}</ul>}
+    <small className="isc-muted isc-ai__note">AI 输出仅作参考</small>
+  </section>
+}
+
+function Documents({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string; tick: number }) {
+  const documents = useRead(true, () => api.documents(unitId), [tick])
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const rows = [
+    ...(documents.data?.reports ?? []).map(item => ({ key: 'r:' + item.report_id, title: item.title, sub: `${item.date_from} 至 ${item.date_to}`, updated: item.updated_at, asset: item.asset_id })),
+    ...(documents.data?.lab_documents ?? []).map(item => ({ key: 'd:' + item.document_id, title: item.title, sub: '检测资料', updated: item.updated_at, asset: item.asset_id })),
+  ]
+  async function view(key: string, asset: string) {
+    if (busy) return
+    setBusy(key); setError('')
+    try { await api.openDocument(unitId, asset) }
+    catch { setError('文件暂时打不开，请稍后再试。') }
+    finally { setBusy('') }
+  }
+  return <section className="isc-panel" aria-label="报告和检测资料">
+    <h3>报告和检测资料</h3>
+    {documents.error && <p className="isc-muted" role="status">{RETRY}</p>}
+    {error && <p className="isc-muted" role="alert">{error}</p>}
+    {documents.data && !rows.length && <p className="isc-muted">暂时没有报告和检测资料。</p>}
+    <ul className="isc-list">{rows.map(row => <li key={row.key} className="isc-row">
+      <span><b>{row.title}</b><small className="isc-muted"> {row.sub} · {when(row.updated)}</small></span>
+      <button type="button" className="isc-link" disabled={Boolean(busy)} onClick={() => void view(row.key, row.asset)}>{busy === row.key ? '正在打开…' : '查看'}</button>
+    </li>)}</ul>
+  </section>
+}
+
+export default function InsurerPondPanel({ api, unit, tick, alerts }: { api: InsurerScreenApi; unit: HomeUnit; tick: number; alerts: Alert[] | null }) {
+  const sections = panelSections(unit)
+  const profile = useRead(true, () => api.profile(unit.unit_id), [tick])
+  const p = profile.data
+  return <div className="isc-col">
+    <section className="isc-panel" aria-label={unit.name}>
+      <h2>{unit.name}</h2>
+      <div className="isc-row"><span className="isc-muted">{typeText(unit.unit_type)}{unit.code ? ` · ${unit.code}` : ''}</span><span className={unit.status === 'ALERTING' ? 'st-bad' : unit.status === 'OFFLINE' ? 'st-off' : 'st-ok'}>{statusText(unit)}</span></div>
+      {p && <small className="isc-muted">{[p.species.length ? p.species.join('、') : '', p.area_value !== null ? `${p.area_value} ${p.area_unit ?? ''}`.trim() : ''].filter(Boolean).join(' · ')}</small>}
+      <small className="isc-muted">授权到 {unit.valid_until}</small>
+      {unit.unit_type !== 'POND' && <small className="isc-muted">{typeText(unit.unit_type)}暂时只有档案。</small>}
+      {unit.unit_type === 'POND' && sections.length === 1 && <small className="isc-muted">这口塘只开放了档案。</small>}
+    </section>
+    {sections.includes('READINGS') && <Readings api={api} unitId={unit.unit_id} tick={tick} />}
+    {sections.includes('DEVICES') && <Devices api={api} unitId={unit.unit_id} tick={tick} />}
+    {sections.includes('ALERTS') && <PondAlerts api={api} unitId={unit.unit_id} alerts={alerts} />}
+    {sections.includes('AI') && <AiAnalysis api={api} unitId={unit.unit_id} tick={tick} />}
+    {sections.includes('DOCUMENTS') && <Documents api={api} unitId={unit.unit_id} tick={tick} />}
+  </div>
+}

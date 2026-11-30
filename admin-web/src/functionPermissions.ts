@@ -1,6 +1,9 @@
 export interface FunctionAccess {
-  surface_mode: 'BACKEND_AND_SCREEN' | 'SCREEN_ONLY'
+  /** INSURER_SCREEN：保险电脑账号，只能进保险大屏 /screens/insurer，没有任何后台操作。 */
+  surface_mode: 'BACKEND_AND_SCREEN' | 'SCREEN_ONLY' | 'INSURER_SCREEN'
   effective_permissions: string[]
+  /** 只在 INSURER_SCREEN 时出现；为空表示这个人现在不是保险在用人员。 */
+  insurer?: { insurer_id: string; name: string } | null
   organization_id?: string
   is_company_permission_owner?: boolean
   organization_permissions?: Array<{ organization_id: string; surface_mode: 'BACKEND_AND_SCREEN' | 'SCREEN_ONLY'; effective_permissions: string[]; grants?: Array<{ permission_code: string; allowed: boolean }>; version: number; is_company_permission_owner: boolean }>
@@ -8,6 +11,7 @@ export interface FunctionAccess {
 }
 const prefix = '/api/iot/admin/v1'
 export function operationAllowed(access: FunctionAccess | undefined, path: string, method = 'GET', legacy = true): boolean {
+  if (access?.surface_mode === 'INSURER_SCREEN') return false
   if (!access?.route_permissions) return legacy
   const pathname = (path.startsWith('/api/') ? path : prefix + path).split('?')[0].replace(/\/$/, '')
   const matches = access.route_permissions.filter(route => route.method.toUpperCase() === method.toUpperCase() && (() => {

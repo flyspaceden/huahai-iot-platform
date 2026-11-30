@@ -236,6 +236,9 @@ def create_production_admin_app() -> FastAPI:
         clock=lambda: datetime.now(UTC),
         require_mfa=False,  # 与下方 AdminSettings(require_login_mfa=False) 保持一致
     )
+    # 每个已登录请求都经 admin_rpc.insurer_screen_identity 判断保险电脑账号（迁移 075）：没执行就不启动
+    if not repository._rpc("SELECT to_regprocedure('admin_rpc.insurer_screen_identity(uuid)') IS NOT NULL"):
+        raise RuntimeError("INSURER_SCREEN_MIGRATION_REQUIRED")
     if (screens_enabled or phone_service is not None) and not repository._rpc(
         "SELECT to_regprocedure('iam.station_scope_is_restricted(uuid)') IS NOT NULL"
     ):
