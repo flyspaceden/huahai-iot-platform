@@ -118,7 +118,7 @@ export default function InsurerDisplays({ insurer }: { insurer: Insurer }) {
   return (
     <div className="ins-tab">
       <div className="ins-bar">
-        <p className="ins-muted">大屏幕账号用于办公室长期挂着的屏幕，用账号密码登录，看到的和这家保险公司的人一样。登录后一直保持登录，重设密码或停用后才会退出。</p>
+        <p className="ins-muted">大屏幕账号用于办公室长期挂着的屏幕，用账号密码登录，看到的和这家保险公司的人一样。登录后一直保持登录（10 年）；只有重设密码、停用这个账号、停用这家保险公司时才会退出。屏幕页面开着就会自动续上登录，关着超过 400 天才要重新输入密码。</p>
         {items && items.length > 0 && create}
       </div>
       {insurerOff && <p className="ins-warn" role="status">保险公司已停用，这些大屏幕账号现在都不能登录。</p>}

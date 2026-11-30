@@ -27,7 +27,7 @@ from test_insurer_screen_login_postgres import (  # noqa: F401
     verify_phone,
 )
 
-from huahai_iot_admin.api import AdminSettings, create_admin_app
+from huahai_iot_admin.api import SESSION_COOKIE, AdminSettings, create_admin_app
 from huahai_iot_admin.function_permissions import FunctionPermissionService
 from huahai_iot_admin.postgres_repository import PostgresAdminRepository
 from huahai_iot_admin.security import hash_admin_password
@@ -273,6 +273,57 @@ def test_display_account_session_stays_logged_in(display, apps, ins):  # noqa: F
         assert person["user"]["function_access"]["insurer_account"] == "PERSON"
         idle, absolute = session_spans(person["user"]["user_id"])
         assert close_to(idle, timedelta(minutes=15)) and close_to(absolute, timedelta(hours=8))
+    platform.__exit__(None, None, None)
+
+
+def refresh_then_lose_response(pc):
+    """续期一次但假装响应没到浏览器：浏览器还拿着续期前的 Cookie，像前端那样先 bootstrap 拿 CSRF 再续期。
+    返回 (第一次续期是否换了令牌, 之后 bootstrap 的响应, 之后续期的响应或 None)。"""
+    before = pc.cookies.get(SESSION_COOKIE)
+    first = pc.post(ADMIN + "/auth/refresh")
+    assert first.status_code == 200, first.text
+    changed = pc.cookies.get(SESSION_COOKIE) != before
+    pc.cookies.clear()
+    pc.cookies.set(SESSION_COOKIE, before)
+    bootstrap = pc.post(ADMIN + "/auth/session/bootstrap")
+    if bootstrap.status_code != 200:
+        return changed, bootstrap, None
+    pc.headers["X-CSRF-Token"] = bootstrap.json()["data"]["csrf_token"]
+    return changed, bootstrap, pc.post(ADMIN + "/auth/refresh")
+
+
+def test_display_refresh_only_extends_and_survives_lost_response(display):
+    """大屏幕账号续期不换令牌、只顺延空闲到期时间；某次续期响应丢了也不掉线。普通账号照旧换令牌、旧令牌重用作废。"""
+    platform = platform_browser(display)
+    insurer, account, login_name = new_screen(display, platform)
+    screen_user = admin_user_of(account)
+    with browser(display) as pc:
+        assert login(pc, login_name, SCREEN_PASSWORD).status_code == 200
+        display["shift"][0] = timedelta(days=1)
+        changed, bootstrap, second = refresh_then_lose_response(pc)
+        assert not changed
+        assert bootstrap.status_code == 200, bootstrap.text
+        assert second is not None and second.status_code == 200, second.text
+        assert f"max-age={int(TEN_YEARS.total_seconds())}" in second.headers["set-cookie"].lower()
+        assert pc.get(ADMIN + "/me").status_code == 200
+        with owner() as c:
+            sessions, seen_ahead, tokens = c.execute(
+                "SELECT count(*), max(s.last_seen_at) - now(), "
+                "(SELECT count(*) FROM iam.admin_session_tokens t "
+                " JOIN iam.admin_sessions s2 USING (session_id) WHERE s2.user_id=%s) "
+                "FROM iam.admin_sessions s WHERE s.user_id=%s AND s.revoked_at IS NULL",
+                (screen_user, screen_user),
+            ).fetchone()
+        # 只有一个会话、一个令牌（没有轮换出新令牌），最近活动时间已按续期时刻顺延
+        assert sessions == 1 and tokens == 1
+        assert close_to(seen_ahead, timedelta(days=1))
+
+    # 普通账号（平台超管）：续期换令牌；拿续期前的令牌再来 = 重用，整族作废
+    display["shift"][0] = timedelta(0)
+    changed, bootstrap, second = refresh_then_lose_response(platform)
+    assert changed and second is None
+    assert bootstrap.status_code == 401
+    assert bootstrap.json()["error"]["reason_code"] == "AUTH_SESSION_TOKEN_REUSED"
     platform.__exit__(None, None, None)
 
 
