@@ -2894,6 +2894,40 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
             "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff",
         })
 
+    # ---- 品种病虫害知识：与 /knowledge 同为 iot.knowledge.read（route_permission 按 knowledge 资源判定），不限公司类型
+    @router.get(ORG_PATH + "/knowledge/species")
+    def knowledge_species(request: Request, organization_id: UUID):
+        from huahai_iot_admin import species_knowledge
+
+        def load(tx):
+            # 开关读取出错已在 enabled 里按关闭处理；串行化冲突照常抛出，不被下面的兜底吞掉
+            detail_enabled = drug_detail_switch.enabled(tx)
+            try:
+                items = species_knowledge.species_list()
+            except Exception:
+                log.warning("品种知识列表组装失败", exc_info=True)
+                fail("KNOWLEDGE_UNAVAILABLE", "品种知识暂不可用", 503)
+            return {"detail_enabled": detail_enabled, "items": items}
+
+        return run(request, organization_id, load)
+
+    @router.get(ORG_PATH + "/knowledge/species/{key}")
+    def knowledge_species_detail(request: Request, organization_id: UUID, key: str):
+        from huahai_iot_admin import species_knowledge
+
+        def load(tx):
+            detail_enabled = drug_detail_switch.enabled(tx)
+            try:
+                return species_knowledge.build(key, detail_enabled)
+            except KeyError:
+                # 未知品种、fish、资料里没有的品种：一律 404，不回显 key 或文件路径
+                fail("RESOURCE_NOT_FOUND", "品种不存在", 404)
+            except Exception:
+                log.warning("品种知识组装失败", exc_info=True)
+                fail("KNOWLEDGE_UNAVAILABLE", "品种知识暂不可用", 503)
+
+        return run(request, organization_id, load)
+
     from . import alert_retired
 
     alert_retired.install(router, service, result, ORG_PATH)

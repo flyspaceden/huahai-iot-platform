@@ -2326,6 +2326,29 @@ SELECT to_regprocedure('farm.pathogen_drug_detail_enabled()') IS NOT NULL
 - 反过来先 down（新代码还在跑）：农事接口读开关出错，按**关闭**处理（照常 200，不带剂量，日志警告“详细用药开关读取失败，按关闭处理”），
   平台开关页读写报错；新代码进程一旦重启，启动检查失败、起不来。所以一定先回代码。
 
+### 15.3 五个品种病虫害知识库（2026-12-02，未部署）
+
+新增两条只读接口，权限 `iot.knowledge.read`（与 `/knowledge` 相同，不加权限码），不限公司类型：
+
+- `GET /api/iot/farm/v1/organizations/{organization_id}/knowledge/species`：品种列表（鱼类通用、罗非鱼、荔枝、龙眼、圣女果、沉香）与 `detail_enabled`。
+- `GET .../knowledge/species/{key}`：`key` 只接受 `tilapia` / `lychee` / `longan` / `cherry_tomato` / `agarwood`，其余（含 `fish`）404 `RESOURCE_NOT_FOUND`；
+  资料文件 `crop_pest_knowledge.json` / `tilapia_disease_knowledge.json` 读不到或损坏时 503 `KNOWLEDGE_UNAVAILABLE`，原有 `/knowledge`、病原和锦鲤图片不受影响。
+  作物与罗非鱼的图片沿用第 15 节的 `.../knowledge/pathogen-media/{filename}` 路由（文件名前缀 `crop-` / `tilapia-`），不用另加白名单。
+
+1. **无数据库迁移**，不加权限码。
+2. **nginx 两层（边缘和中继）白名单各加两条**，写在 `/knowledge/pathogen-media/` 那行后面（同 `deploy/farm/nginx-farm-route-map.conf.example`）：
+
+   ```nginx
+   "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/knowledge/species$" 1;
+   "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/knowledge/species/[a-z_]{1,32}$" 1;
+   ```
+
+   两层都要 `nginx -t` 通过后再 reload；只加一层时小程序选品种会被另一层拦掉。
+3. **详细用药沿用第 15.2 节的平台开关**：关时作物药不返回 `dose` / `method` / `phi` / `max_uses` / `notes`，罗非鱼药不返回 `dose` / `course` / `withdrawal` / `not_for` / `notes`。
+4. **依赖**：必须与第 15 节病原知识库、第 15.2 节开关（迁移 047）一起或之后上线（罗非鱼引用条目、免责声明、禁用药清单和图片路由都取自病原知识库）。
+5. **上线顺序**：后端先上，再重发后台网页（admin-web 静态资源）和小程序。新小程序遇到旧后端（`/knowledge/species` 返回 404）时不显示品种选择，页面与现在一样。
+6. **回退**：切回旧 release，并在两层 nginx 去掉上面两条白名单，reload 即可；无数据需要清理。
+
 ## 16. 保险公司查看授权第 1 期（迁移 070–073，2026-11-29，未部署）
 
 > **2026-11-29 与资料分类（062）合并发布时，按统一清单 `docs/plans/RELEASE_20261129_INSURER_DOCS_RUNBOOK.md` 执行**（062 → 070 → … → 077、换代码、nginx、网页、小程序、回退顺序与前置条件都以它为准）；本节下面各期的说明是它的依据。
