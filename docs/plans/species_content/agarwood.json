@@ -1,0 +1,287 @@
+{
+  "sources": [
+    {"id": "gdly-2024-zhongshan", "title": "[中山] 林业部门联合高校科研助推沉香茶叶规模化生产", "kind": "省级林业部门公开资料（广东省林业局）", "locator": "2024-04-29 发布；正文黄野螟、迷向丝、4月防治、粘虫胶与诱虫灯各段", "url": "http://lyj.gd.gov.cn/gkmlpt/content/4/4415/post_4415226.html"},
+    {"id": "gdaas-2022-heortia", "title": "【南方农村报】沉香虫害如何防治？省农科院植保所专家把脉开方", "kind": "省级农科院公开资料（广东省农业科学院转载）", "locator": "2022-07-26 发布；第2段（主要害虫与成因）、第3段（防控建议）", "url": "http://www.gdaas.cn/mtjjn/content/mpost_999342.html"},
+    {"id": "hnly-2010-agarwood", "title": "沉香树常见病虫害防治", "kind": "省级林业部门公开资料（湖南省林业局）", "locator": "2010-04-13 发布；第1—5节（幼苗枯萎病、炭疽病、卷叶虫、天牛、金龟子）", "url": "http://lyj.hunan.gov.cn/tslm_71206/lykp/syjs/201512/t20151227_2605998.html"},
+    {"id": "hnly-2008-agarwood", "title": "沉香树(白木香、土沉香、女儿香、牙香树)病虫害防治", "kind": "省级林业部门公开资料（湖南省林业局）", "locator": "2008-01-09 发布；第1—5节，与 hnly-2010-agarwood 内容一致", "url": "http://lyj.hunan.gov.cn/tslm_71206/lykp/syjs/201512/t20151227_2611835.html"},
+    {"id": "implad-hn-2017", "title": "海南白木香主要病虫害发生与防治（中国现代中药 2017 年第 8 期，摘要与引言）", "kind": "中国医学科学院药用植物研究所海南分所公开资料（期刊摘要）", "locator": "摘要“结果”句；引言第1句（属瑞香科沉香属常绿乔木）、引言“唯一植物来源”句", "url": "https://m.fx361.com/news/2017/0921/14847022.html"},
+    {"id": "gxlky-2026-survey", "title": "广西白木香病虫害调查与鉴定（广西林业科学 2026 年第 55 卷第 1 期）", "kind": "省级林科院公开资料（广西壮族自治区林业科学研究院，期刊摘要）", "locator": "英文摘要：病害 8 种、害虫 11 种、H. vitessoides 发生率与虫害指数句", "url": "https://opaj.napstic.cn/periodicalArticle/0120260501726479"},
+    {"id": "forest-reg-art2", "title": "中华人民共和国森林法实施条例（国务院令第278号）", "kind": "行政法规", "locator": "第二条“林木，包括树木和竹子。”", "url": "https://www.gov.cn/gongbao/content/2000/content_60657.htm"},
+    {"id": "icama-query-20261202", "title": "中国农药信息网 农药登记数据查询（当前有效登记，不含已过有效期产品）", "kind": "农药登记数据", "locator": "2026-12-02 按作物/场所“沉香”“白木香”“土沉香”“中药材”“药材”“林木”“森林”“林”“木”“苗圃”及防治对象“黄野螟”“野螟”“食叶”“蚧”“煤烟”“煤污”模糊查询", "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/queryselect.do"},
+    {"id": "icama-PD85157-2", "title": "辛硫磷 40% 乳油 登记标签（PD85157-2）", "kind": "农药登记标签", "locator": "使用范围“林木/食叶害虫/500-1000毫升/亩/喷雾”；使用技术要求第1条（傍晚和夜间）、第6条（其他防治对象间隔7天，可连续1-3次）、第6条（其他作物安全间隔期7天，每季最多3次）；注意事项", "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD85157-2"},
+    {"id": "icama-PD20171744", "title": "金龟子绿僵菌CQMa421 80亿孢子/毫升 可分散油悬浮剂 登记标签（PD20171744）", "kind": "农药登记标签", "locator": "使用范围“林木/天牛/400-800倍/喷雾”；使用技术要求第1、3、4条；注意事项", "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20171744"},
+    {"id": "icama-PD20181675", "title": "噻虫啉 2% 微囊悬浮剂 登记标签（PD20181675）", "kind": "农药登记标签", "locator": "使用范围“林木/天牛/1000-2000倍液/喷雾”；使用技术要求第1、2条；注意事项第3、5条", "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20181675"},
+    {"id": "icama-PD20121086", "title": "吡虫啉 15% 微囊悬浮剂 登记标签（PD20121086）", "kind": "农药登记标签", "locator": "使用范围“林木/天牛/3000-4000倍液/喷雾”；使用技术要求；注意事项第2、6、7、8条", "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20121086"},
+    {"id": "icama-PD20096034", "title": "高效氯氰菊酯 3% 微囊悬浮剂 登记标签（PD20096034）", "kind": "农药登记标签", "locator": "使用范围“林木/天牛/500-1000倍液/喷雾”；使用技术要求第1、2条；注意事项第5、6条", "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20096034"},
+    {"id": "icama-PD86168", "title": "百菌清 10% 油剂 登记标签（PD86168）", "kind": "农药登记标签", "locator": "使用范围“林木/病害/200-250毫升/亩/超低量喷雾或喷烟”；使用技术要求第1、2条；注意事项第1、6条", "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD86168"},
+    {"id": "icama-PD86169-2", "title": "百菌清 2.5% 烟剂 登记标签（PD86169-2）", "kind": "农药登记标签", "locator": "使用范围“林木/病害/2000-3200克/亩/点燃放烟”；使用技术要求第1—3条；注意事项第4、5条", "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD86169-2"}
+  ],
+  "entries": [
+    {
+      "id": "agarwood-heortia-vitessoides",
+      "name": "黄野螟",
+      "latin": "Heortia vitessoides",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": ["agarwood"],
+      "parts": "叶片。幼虫集群取食叶片。",
+      "period": "广东中山一年可繁殖6—8代，5—7月为繁殖高峰；冬季（12月至翌年1月）以越冬蛹在树冠下土层中，成虫在此后羽化出土。",
+      "conditions": [
+        "林区杂草丛生、清园不及时，为成虫提供丰富蜜源和栖息地。",
+        "降雨多时施药窗口期短，喷药后遇雨冲刷药效大大降低，容易造成虫害爆发。"
+      ],
+      "signs": "幼虫集群取食为害，发生初期叶片皱缩卷曲；不及时防治，幼虫会向周围植株扩散。",
+      "confirmation": "在叶片皱缩卷曲处及其周围检查，看到集群取食的幼虫即可确认。",
+      "actions": [
+        "以预防为主，防早防小；发生初期查看天气、把握施药时机迅速防治，避免幼虫向周围植株扩散。",
+        "冬季成虫羽化出土前（12月至翌年1月），在树冠下浅翻土，使土层中的越冬蛹暴露于地面，人工灭蛹；或清除枯枝落叶和杂草，消灭越冬蛹。",
+        "平时防除林间杂草、及时清园，加强栽培管理。",
+        "繁殖高峰（5—7月）前的4月集中防治；可在林间悬挂释放性信息素的迷向丝，干扰成虫交配繁殖。",
+        "配合使用粘虫胶、诱虫灯等物理防治方法。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "未查到点名登记在沉香（白木香）上的药物；以下为按大类登记（登记作物“林木”、防治对象“食叶害虫”）的药物，标签未针对沉香叶、沉香药材的采收规定安全间隔期。以农艺、物理和生物措施为主。",
+        "basis": ["icama-query-20261202", "forest-reg-art2", "implad-hn-2017", "gdly-2024-zhongshan"],
+        "drugs": [
+          {
+            "name": "辛硫磷 40% 乳油",
+            "type": "CHEMICAL",
+            "species": ["agarwood"],
+            "registered_crop": "林木",
+            "target": "食叶害虫",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）；防治对象“食叶害虫”——广东省林业局 2024-04-29 称黄野螟为“专门危害沉香树的食叶害虫”。",
+            "dose": "500-1000毫升/亩",
+            "method": "喷雾",
+            "phi": "标签未单列林木；按标签“其他作物”为7天",
+            "max_uses": "标签未单列林木；按标签“其他作物”每季最多3次",
+            "notes": "见光易分解，最好在傍晚和夜间喷雾；视虫害发生情况间隔7天左右施药一次，可连续使用1-3次；不能与碱性药剂混用；对七星瓢虫等天敌杀伤力强。不同产品标签有差别，以所购产品标签为准。",
+            "basis": ["icama-PD85157-2"]
+          }
+        ]
+      },
+      "sources": ["gdly-2024-zhongshan", "gdaas-2022-heortia", "gxlky-2026-survey", "implad-hn-2017"]
+    },
+    {
+      "id": "agarwood-longhorn-beetle",
+      "name": "天牛",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": ["agarwood"],
+      "parts": "茎干、枝条、茎基和树头，幼虫咬食木质部。",
+      "period": "出处未写明具体发生月份；为害虫态为蛀入树体的幼虫。",
+      "conditions": [],
+      "signs": "幼虫从茎干、枝条或茎基、树头蛀入，咬食木质部，可见蛀孔；受害严重时树干枯死。",
+      "confirmation": "在茎干、枝条、茎基和树头查找蛀孔，并查找卵块和幼虫。",
+      "actions": [
+        "人工捕杀卵块和幼虫。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "未查到点名登记在沉香（白木香）上的药物；以下为按大类登记（登记作物“林木”、防治对象“天牛”）的药物，标签未针对沉香叶、沉香药材的采收规定安全间隔期。以人工捕杀为主。",
+        "basis": ["icama-query-20261202", "forest-reg-art2", "implad-hn-2017"],
+        "drugs": [
+          {
+            "name": "金龟子绿僵菌CQMa421 80亿孢子/毫升 可分散油悬浮剂",
+            "type": "BIOLOGICAL",
+            "species": ["agarwood"],
+            "registered_crop": "林木",
+            "target": "天牛",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）。",
+            "dose": "400-800倍",
+            "method": "喷雾",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "在害虫卵孵化盛期或低龄幼虫期使用；作用方式为触杀，喷雾应尽量全面周到，尽量喷在虫体或易与害虫接触的部位；药后12小时内下雨要补施；不可与碱性农药和杀菌剂混用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": ["icama-PD20171744"]
+          },
+          {
+            "name": "噻虫啉 2% 微囊悬浮剂",
+            "type": "CHEMICAL",
+            "species": ["agarwood"],
+            "registered_crop": "林木",
+            "target": "天牛",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）。",
+            "dose": "1000-2000倍液",
+            "method": "喷雾",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "掌握在天牛羽化盛期用药，林间喷雾；避免高温和大风大雨天气施药；对蜜蜂、家蚕有毒，开花植物花期、蚕室和桑园附近禁用，赤眼蜂等天敌放飞区域禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": ["icama-PD20181675"]
+          },
+          {
+            "name": "吡虫啉 15% 微囊悬浮剂",
+            "type": "CHEMICAL",
+            "species": ["agarwood"],
+            "registered_crop": "林木",
+            "target": "天牛",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）。",
+            "dose": "3000-4000倍液",
+            "method": "喷雾",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "于害虫发生始盛期施药，喷雾均匀；一般施药一次能预防天牛危害，雨林地区或雨季频繁地区每间隔30天使用一次；对蜂及家蚕高毒，蚕室、桑园附近禁用，蜜源植物开花期不得使用，赤眼蜂等天敌放飞区禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": ["icama-PD20121086"]
+          },
+          {
+            "name": "高效氯氰菊酯 3% 微囊悬浮剂",
+            "type": "CHEMICAL",
+            "species": ["agarwood"],
+            "registered_crop": "林木",
+            "target": "天牛",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）。",
+            "dose": "500-1000倍液",
+            "method": "喷雾",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "在每代成虫羽化期将药液喷施于树干、大枝和树冠层等害虫出没处；使用前摇匀；开花植物花期禁用，赤眼蜂等天敌放飞区域禁用，蚕室及桑园附近禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": ["icama-PD20096034"]
+          }
+        ]
+      },
+      "sources": ["hnly-2010-agarwood", "hnly-2008-agarwood", "implad-hn-2017"]
+    },
+    {
+      "id": "agarwood-leaf-roller",
+      "name": "卷叶虫",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": ["agarwood"],
+      "parts": "叶片。",
+      "period": "每年夏秋之间为害。",
+      "conditions": [],
+      "signs": "幼虫吐丝将叶片卷起，并躲藏在内蛀食叶肉，致使光合作用减弱，影响正常生长。",
+      "confirmation": "夏秋季检查卷起的叶片，卷叶内可见躲藏取食的幼虫。",
+      "actions": [
+        "发现卷叶及时剪除，集中深埋，减少虫害。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": ["icama-query-20261202"],
+        "drugs": []
+      },
+      "sources": ["hnly-2010-agarwood", "hnly-2008-agarwood"]
+    },
+    {
+      "id": "agarwood-chafer",
+      "name": "金龟子",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": ["agarwood"],
+      "parts": "幼芽、嫩梢、花朵。",
+      "period": "抽梢期和开花期。",
+      "conditions": [],
+      "signs": "抽梢和开花期幼芽、嫩梢、花朵受害。",
+      "confirmation": "抽梢期和开花期在幼芽、嫩梢和花朵上查找金龟子。",
+      "actions": [
+        "人工捕杀。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": ["icama-query-20261202"],
+        "drugs": []
+      },
+      "sources": ["hnly-2010-agarwood", "hnly-2008-agarwood"]
+    },
+    {
+      "id": "agarwood-anthracnose",
+      "name": "炭疽病",
+      "kind": "DISEASE",
+      "category": "FUNGUS",
+      "species": ["agarwood"],
+      "parts": "叶片。",
+      "period": "出处未写明具体发生月份；阴雨潮湿、露水大时多发。",
+      "conditions": [
+        "阴雨潮湿、露水大时有利于病害发生。"
+      ],
+      "signs": "叶片上初为褐色小点，后扩展呈圆形、椭圆形至不规则形斑，有些病斑呈轮纹状；严重时叶片脱落。",
+      "confirmation": "叶片上可见由褐色小点扩展成的圆形、椭圆形或不规则病斑，部分病斑呈轮纹状。",
+      "actions": [
+        "阴雨潮湿、露水大的时期加强检查，在发病初期开始防治。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "未查到点名登记在沉香（白木香）上的药物；以下为按大类登记（登记作物“林木”、防治对象“病害”）的药物，施用方式为林间超低量喷雾、喷烟或放烟，标签未针对沉香叶、沉香药材的采收规定安全间隔期。",
+        "basis": ["icama-query-20261202", "forest-reg-art2", "implad-hn-2017", "hnly-2010-agarwood"],
+        "drugs": [
+          {
+            "name": "百菌清 10% 油剂",
+            "type": "CHEMICAL",
+            "species": ["agarwood"],
+            "registered_crop": "林木",
+            "target": "病害",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）；防治对象“病害”为统称，炭疽病为白木香叶部病害（湖南省林业局）。",
+            "dose": "200-250毫升/亩",
+            "method": "超低量喷雾或喷烟",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "于病害发病前或初期用药效果最好；不能用水稀释，也不能用常规喷雾，以免造成药害；大风天气或预计2小时内降雨请勿施药；有毒易燃，不能与明火接触；梨、柿、桃、梅、苹果树和海桐对本品敏感，避免飘移。不同产品标签有差别，以所购产品标签为准。",
+            "basis": ["icama-PD86168"]
+          },
+          {
+            "name": "百菌清 2.5% 烟剂",
+            "type": "CHEMICAL",
+            "species": ["agarwood"],
+            "registered_crop": "林木",
+            "target": "病害",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）；防治对象“病害”为统称，炭疽病为白木香叶部病害（湖南省林业局）。",
+            "dose": "2000-3200克/亩",
+            "method": "点燃放烟",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "适用于树高、郁闭度0.6以上、山陡、缺水、缺劳力的林区；以傍晚日落后或早晨日出前放烟最适宜，遇雨、风大、雾天不宜放烟，应在无风或风速不超过1米/秒时放烟；严禁孕妇、哺乳期妇女、儿童放烟。不同产品标签有差别，以所购产品标签为准。",
+            "basis": ["icama-PD86169-2"]
+          }
+        ]
+      },
+      "sources": ["hnly-2010-agarwood", "hnly-2008-agarwood", "implad-hn-2017"]
+    },
+    {
+      "id": "agarwood-seedling-wilt",
+      "name": "幼苗枯萎病",
+      "kind": "DISEASE",
+      "category": "FUNGUS",
+      "species": ["agarwood"],
+      "parts": "苗床幼苗。",
+      "period": "育苗期（苗床）。",
+      "conditions": [
+        "老苗床。",
+        "排水不良。",
+        "种植密集。"
+      ],
+      "signs": "发生于苗床，致幼苗枯萎死亡。",
+      "confirmation": "苗床中出现幼苗枯萎死亡。",
+      "actions": [
+        "种植前消毒苗床、合理密植。",
+        "发病初期及时拔除病株。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": ["icama-query-20261202"],
+        "drugs": []
+      },
+      "sources": ["hnly-2010-agarwood", "hnly-2008-agarwood"]
+    }
+  ],
+  "image_candidates": [
+    {"entry_id": "agarwood-heortia-vitessoides", "kind": "PEST", "caption": "黄野螟成虫（斯里兰卡辛哈拉加森林）", "credit": "Charles J. Sharp", "license": "CC BY-SA 4.0", "source_url": "https://commons.wikimedia.org/wiki/File:Heortia_vitessoides.jpg", "page_url": "https://commons.wikimedia.org/wiki/File:Heortia_vitessoides.jpg", "why": "物种明确、授权明确的真实成虫照片；非白木香林内拍摄"},
+    {"entry_id": "agarwood-heortia-vitessoides", "kind": "PEST", "caption": "黄野螟成虫（台湾新北林口）", "credit": "Noroi", "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:Heortia_vitessoides_on_painted_wall.jpg", "page_url": "https://commons.wikimedia.org/wiki/File:Heortia_vitessoides_on_painted_wall.jpg", "why": "华南邻近地区拍摄的成虫照片，CC0；背景为墙面"},
+    {"entry_id": "agarwood-heortia-vitessoides", "kind": "PEST", "caption": "黄野螟成虫", "credit": "LiCheng Shih", "license": "CC BY 2.0", "source_url": "https://commons.wikimedia.org/wiki/File:Heortia_vitessoides_(35532878676).jpg", "page_url": "https://commons.wikimedia.org/wiki/File:Heortia_vitessoides_(35532878676).jpg", "why": "备选成虫照片，CC BY 2.0"}
+  ],
+  "rejected": [
+    {"name": "介壳虫", "reason": "未找到可读原文的合格出处：T/GDFS 57—2025（广东省林科院起草）全文站点 ttbz.org.cn 当日持续 504，检索摘要仅显示“咖啡黑盔蚧、桑白盾蚧”等名称，症状与措施无法核实；登记数据中“蚧”类登记作物均为柑橘、茶树、山楂、金银花等，无林木或沉香。"},
+    {"name": "根结线虫病", "reason": "药植所海南分所（2017 摘要）与广西林科院（2026 摘要）均列为主要、危害严重的病害，但两篇正文与 T/GDFS 57—2025 全文均无法读取，症状、条件与措施无合格原文可核；为保证每个字段有出处，本轮不收，建议补到全文后再加。"},
+    {"name": "煤烟病", "reason": "同上：药植所海南分所（2017）与广西林科院（2026，发病率44.09%）摘要列为主要病害，但症状与防治原文无法读取；登记数据中“煤烟病/煤污病”仅登记在火龙果、梨树上。"},
+    {"name": "立枯病（作为独立条目）", "reason": "药植所海南分所（2017 摘要）把立枯病列为海南白木香主要病害，但无法读到其症状原文，不能确认与湖南省林业局所写“幼苗枯萎病”是否同一病害，故不单列、也不写成别名。"},
+    {"name": "山地木蠹蛾、咖啡豹蠹蛾（Neurozerra conferta）", "reason": "不在设计稿候选内；仅在药植所海南分所与广西林科院摘要中列名，无症状与措施原文。"}
+  ]
+}
