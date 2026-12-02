@@ -1,0 +1,660 @@
+{
+  "version": "2026.12.02-c0",
+  "species": [
+    {
+      "key": "lychee",
+      "name": "荔枝",
+      "latin": "Litchi chinensis Sonn.",
+      "crop_class": "FRUIT",
+      "crop_names": [
+        "荔枝"
+      ]
+    },
+    {
+      "key": "longan",
+      "name": "龙眼",
+      "latin": "Dimocarpus longan Lour.",
+      "crop_class": "FRUIT",
+      "crop_names": [
+        "龙眼"
+      ]
+    },
+    {
+      "key": "cherry_tomato",
+      "name": "圣女果",
+      "latin": "Lycopersicon esculentum Mill.",
+      "crop_class": "VEGETABLE",
+      "crop_names": [
+        "番茄",
+        "樱桃番茄"
+      ]
+    },
+    {
+      "key": "agarwood",
+      "name": "沉香",
+      "latin": "Aquilaria sinensis (Lour.) Gilg",
+      "crop_class": "HERBAL",
+      "crop_names": [
+        "沉香",
+        "白木香",
+        "土沉香"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "moa-jxy-2026",
+      "title": "禁限用农药名录（农业农村部农产品质量安全监管司，2026年制）",
+      "kind": "农业农村部公开资料",
+      "locator": "附件《禁限（停）用农兽药名录.pdf》第1页“禁限用农药名录”：一、禁止使用的农药（60种）；二、限制使用的农药（20种）",
+      "url": "https://jgs.moa.gov.cn/gzdt/jgjdt/202608/t20260805_6486465.htm"
+    },
+    {
+      "id": "moa-gg1039",
+      "title": "中华人民共和国农业农村部公告第1039号（国家禁用农药品种）",
+      "kind": "农业农村部公告",
+      "locator": "正文“现将国家禁用农药品种公布如下”所列60个品种",
+      "url": "https://www.moa.gov.cn/govpublic/ZZYGLS/202607/t20260715_6485813.htm"
+    },
+    {
+      "id": "gbt-8321-1",
+      "title": "GB/T 8321.1-2000 农药合理使用准则（一）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D76C26D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-2",
+      "title": "GB/T 8321.2-2000 农药合理使用准则（二）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D7707CD3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-3",
+      "title": "GB/T 8321.3-2000 农药合理使用准则（三）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D77760D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-4",
+      "title": "GB/T 8321.4-2006 农药合理使用准则（四）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D7C138D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-5",
+      "title": "GB/T 8321.5-2006 农药合理使用准则（五）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D7C13CD3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-6",
+      "title": "GB/T 8321.6-2000 农药合理使用准则（六）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D78DA8D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-7",
+      "title": "GB/T 8321.7-2002 农药合理使用准则（七）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D7BE72D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-8",
+      "title": "GB/T 8321.8-2007 农药合理使用准则（八）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D77D1AD3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-9",
+      "title": "GB/T 8321.9-2009 农药合理使用准则（九）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D7D232D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-10",
+      "title": "GB/T 8321.10-2018 农药合理使用准则（十）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D82920D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gb-2763-2026",
+      "title": "GB 2763—2026 食品安全国家标准 食品中农药最大残留限量",
+      "kind": "国家标准（强制性，现行；2026-02-12发布，2026-03-01实施，代替GB 2763—2021和GB 2763.1—2022）",
+      "locator": "附录A 表A.1 食品类别及测定部位",
+      "url": "https://www.nhc.gov.cn/sps/c100088/202602/c0c4a9266f7e43cda1bf3bec59fc2786.shtml"
+    },
+    {
+      "id": "icama-data",
+      "title": "中国农药信息网 农药登记数据（农业农村部农药检定所主办）",
+      "kind": "农药登记数据",
+      "locator": "数据中心—农药登记（按有效成分、登记作物、防治对象查询当前有效登记）",
+      "url": "http://www.chinapesticide.org.cn/zwb/dataCenter"
+    },
+    {
+      "id": "chp-2025-vol1",
+      "title": "2025年版《中华人民共和国药典》一部目录（国家药监局 国家卫生健康委公告2025年第29号附件1）",
+      "kind": "药典目录",
+      "locator": "附件1“品名目次”—药材和饮片—七画：沉香",
+      "url": "https://www.gov.cn/zhengce/zhengceku/202503/P020250326411104895580.pdf"
+    }
+  ],
+  "drug_guide": {
+    "version": "2026.12.02-c0",
+    "reviewed_on": "2026-12-02",
+    "edition": "农业农村部农产品质量安全监管司《禁限用农药名录》（2026年制，2026年8月5日发布）：禁止使用的农药60种（与农业农村部公告第1039号公布的国家禁用农药品种一致），限制使用的农药20种。本表列全部60种禁用农药，以及限制使用农药中“禁止在蔬菜、瓜果、茶叶、菌类、中草药材上使用”的乙酰甲胺磷、丁硫克百威、乐果。其余限制使用品种未列入本表，其中毒死蜱、三唑磷禁止在蔬菜上使用，氟虫腈禁止在所有农作物上使用（玉米等部分旱田种子包衣除外），详见名录原文。沉香按2025年版《中国药典》一部收载的药材“沉香”归入中草药材。",
+    "disclaimer": "以上用药为参考建议，不构成植保处方。用药前请核对农药标签，按标签登记的作物、用量和安全间隔期使用，并咨询当地植保技术人员。因用药产生的后果由使用者自行承担，平台不承担法律责任。",
+    "banned": [
+      {
+        "name": "六六六",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "滴滴涕",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "毒杀芬",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "二溴氯丙烷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "杀虫脒",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "二溴乙烷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "除草醚",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "艾氏剂",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "狄氏剂",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "汞制剂",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "砷类",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "铅类",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "敌枯双",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氟乙酰胺",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甘氟",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "毒鼠强",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氟乙酸钠",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "毒鼠硅",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "内吸磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "硫环磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氯唑磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲胺磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "对硫磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲基对硫磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "久效磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "磷胺",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氯丹",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "灭蚁灵",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "六氯苯",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "苯线磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "地虫硫磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲基硫环磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "磷化钙",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "磷化镁",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "磷化锌",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "硫线磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "蝇毒磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "治螟磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "特丁硫磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氯磺隆",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "胺苯磺隆",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲磺隆",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "福美胂",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "福美甲胂",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "杀扑磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "2,4-滴丁酯",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "百草枯",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "三氯杀螨醇",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "硫丹",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "林丹",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氟虫胺",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "五氯酚钠",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲拌磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲基异柳磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "水胺硫磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "灭线磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氧乐果",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "克百威",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "灭多威",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "涕灭威",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "乙酰甲胺磷",
+        "scope": "RESTRICTED",
+        "basis": [
+          "moa-jxy-2026"
+        ]
+      },
+      {
+        "name": "丁硫克百威",
+        "scope": "RESTRICTED",
+        "basis": [
+          "moa-jxy-2026"
+        ]
+      },
+      {
+        "name": "乐果",
+        "scope": "RESTRICTED",
+        "basis": [
+          "moa-jxy-2026"
+        ]
+      }
+    ]
+  }
+}
