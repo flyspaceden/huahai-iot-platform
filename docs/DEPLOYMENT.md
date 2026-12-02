@@ -2336,7 +2336,8 @@ SELECT to_regprocedure('farm.pathogen_drug_detail_enabled()') IS NOT NULL
   作物与罗非鱼的图片沿用第 15 节的 `.../knowledge/pathogen-media/{filename}` 路由（文件名前缀 `crop-` / `tilapia-`），不用另加白名单。
 
 1. **无数据库迁移**，不加权限码。
-2. **nginx 两层（边缘和中继）白名单各加两条**，写在 `/knowledge/pathogen-media/` 那行后面（同 `deploy/farm/nginx-farm-route-map.conf.example`）：
+2. **上线前先核对线上 RELEASE-SHA**，把线上已有、本分支没有的提交合入后再打包，避免覆盖别的会话已上线的改动（本分支基于 `79ce538`）。
+3. **nginx 两层（边缘和中继）白名单各加两条**，写在 `/knowledge/pathogen-media/` 那行后面（同 `deploy/farm/nginx-farm-route-map.conf.example`）：
 
    ```nginx
    "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/knowledge/species$" 1;
@@ -2344,10 +2345,10 @@ SELECT to_regprocedure('farm.pathogen_drug_detail_enabled()') IS NOT NULL
    ```
 
    两层都要 `nginx -t` 通过后再 reload；只加一层时小程序选品种会被另一层拦掉。
-3. **详细用药沿用第 15.2 节的平台开关**：关时作物药不返回 `dose` / `method` / `phi` / `max_uses` / `notes`，罗非鱼药不返回 `dose` / `course` / `withdrawal` / `not_for` / `notes`。
-4. **依赖**：必须与第 15 节病原知识库、第 15.2 节开关（迁移 047）一起或之后上线（罗非鱼引用条目、免责声明、禁用药清单和图片路由都取自病原知识库）。
-5. **上线顺序**：后端先上，再重发后台网页（admin-web 静态资源）和小程序。新小程序遇到旧后端（`/knowledge/species` 返回 404）时不显示品种选择，页面与现在一样。
-6. **回退**：切回旧 release，并在两层 nginx 去掉上面两条白名单，reload 即可；无数据需要清理。
+4. **详细用药沿用第 15.2 节的平台开关**：关时作物药不返回 `dose` / `method` / `phi` / `max_uses` / `notes`，罗非鱼药不返回 `dose` / `course` / `withdrawal` / `not_for` / `notes`。沉香“林木”大类登记药的 `warning` 提醒不受开关控制，始终返回。
+5. **依赖**：必须与第 15 节病原知识库、第 15.2 节开关（迁移 047）一起或之后上线（罗非鱼引用条目、免责声明、禁用药清单和图片路由都取自病原知识库）。
+6. **上线顺序**：后端先上；再**重新打包后台网页**（admin-web 静态资源；大屏把资料 JSON 打进网页包，不重新打包大屏看不到品种）；最后**上传小程序**（分支 `claude/mini-species-knowledge`，上传 / 提审要用户点头）。新小程序遇到旧后端（`/knowledge/species` 返回 404）时不显示品种选择，页面与现在一样。
+7. **回退**：切回旧 release，并在两层 nginx 去掉上面两条白名单，reload 即可；后台网页、小程序回到上一版；无数据需要清理。
 
 ## 16. 保险公司查看授权第 1 期（迁移 070–073，2026-11-29，未部署）
 
