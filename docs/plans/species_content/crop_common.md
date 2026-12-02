@@ -1,5 +1,7 @@
 # 作物通用资料（C0）：禁限用农药清单、通用出处、品种表
 
+> **审查版快照，正式资料以 `src/huahai_iot_admin/data/` 为准，本文件不再维护。**（M1 已合并；合并时的修改和药名统一见 `docs/plans/SPECIES_PEST_CONTENT_TABLE_20261202.md`。）
+
 核对日期：2026-12-02。对应数据文件：`crop_common.json`（version `2026.12.02-c0`）。本文件逐条记录出处网址和原文位置；查不实的写“未能核实”。M1 已合并进 `src/huahai_iot_admin/data/crop_pest_knowledge.json`（version `2026.12.02-c1`），禁限用清单的 SCOPED 扩展见 2.3。
 
 ## 1. 现行禁限用农药名录：版本与依据

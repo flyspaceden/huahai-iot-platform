@@ -1,5 +1,7 @@
 # 沉香（白木香 Aquilaria sinensis）病虫害内容与用药对照表
 
+> **审查版快照，正式资料以 `src/huahai_iot_admin/data/` 为准，本文件不再维护。**（M1 已合并；合并时的修改和药名统一见 `docs/plans/SPECIES_PEST_CONTENT_TABLE_20261202.md`。）
+
 - 任务：C3（species-knowledge 2026-12-02）
 - 数据文件：`docs/plans/species_content/agarwood.json`
 - 核对日期：2026-12-02（农药登记数据为当日查询的“当前有效登记”，未勾选“包括已过有效期产品”）
