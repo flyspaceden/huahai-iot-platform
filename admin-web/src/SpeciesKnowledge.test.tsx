@@ -197,3 +197,16 @@ it('顶部说明：作物、罗非鱼换成按品种的说明和该品种资料�
   pick('鱼类通用')
   expect(intro().textContent).toBe(FISH_INTRO)
 })
+
+it('作物档案标题：学名为空时不多出分隔点', () => {
+  const entry = cropFixture.entries.find(e => e.id === 'fixture-no-drug')!, latin = entry.latin
+  entry.latin = ''
+  try {
+    render(<KnowledgeWorkspace stationName="测试基地" stationType="CROP"/>)
+    fireEvent.click(screen.getByRole('button', {name: /测试夹具无登记药/}))
+    const header = screen.getByRole('heading', {name: '测试夹具无登记药'}).closest('header')!
+    expect(header.querySelector('p')!.textContent).toBe('荔枝')
+    fireEvent.click(screen.getByRole('button', {name: /测试夹具共用病害/}))
+    expect(screen.getByRole('heading', {name: '测试夹具共用病害'}).closest('header')!.querySelector('p')!.textContent).toBe('荔枝 · Fixtura communis')
+  } finally { entry.latin = latin }
+})
