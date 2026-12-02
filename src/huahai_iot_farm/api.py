@@ -2919,7 +2919,7 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
             detail_enabled = drug_detail_switch.enabled(tx)
             try:
                 return species_knowledge.build(key, detail_enabled)
-            except KeyError:
+            except species_knowledge.UnknownSpecies:
                 # 未知品种、fish、资料里没有的品种：一律 404，不回显 key 或文件路径
                 fail("RESOURCE_NOT_FOUND", "品种不存在", 404)
             except Exception:
