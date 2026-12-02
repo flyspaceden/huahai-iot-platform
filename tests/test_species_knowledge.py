@@ -1,5 +1,6 @@
 """品种知识通用模块：品种列表、作物药按品种过滤与降级、开关裁剪、罗非鱼引用展开、图片放行。"""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -95,8 +96,27 @@ def test_basis_and_sources_are_expanded(species):
 
 def test_unknown_key_and_fish_raise(species):
     for key in ("fish", "mango", "../x", "", "cherry_tomato"):
-        with pytest.raises(KeyError):
+        with pytest.raises(species.UnknownSpecies) as info:
             species.build(key, True)
+        assert isinstance(info.value, KeyError)
+
+
+def test_broken_catalog_content_raises_catalog_error_not_key_error(species, monkeypatch, tmp_path):
+    content = json.loads((FIXTURES / "crop_pest_fixture.json").read_text(encoding="utf-8"))
+    content["entries"][0]["sources"].append("missing-src")
+    broken = tmp_path / "crop.json"
+    broken.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(species, "CROP_PATH", broken)
+    with pytest.raises(species.CatalogError) as info:
+        species.build("lychee", True)
+    assert not isinstance(info.value, KeyError)
+    tilapia = json.loads((FIXTURES / "tilapia_fixture.json").read_text(encoding="utf-8"))
+    tilapia["entries"][0]["drugs"] = [{"name": "病原库没有的药"}]
+    (tmp_path / "tilapia.json").write_text(json.dumps(tilapia, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(species, "TILAPIA_PATH", tmp_path / "tilapia.json")
+    with pytest.raises(species.CatalogError) as info:
+        species.build("tilapia", True)
+    assert not isinstance(info.value, KeyError)
 
 
 def test_media_path_allows_species_images_and_survives_broken_species_file(species, monkeypatch, tmp_path):
@@ -115,3 +135,7 @@ def test_media_path_allows_species_images_and_survives_broken_species_file(speci
     monkeypatch.setattr(species, "CROP_PATH", broken)
     assert pathogen_guide.media_path("ich-1.webp") == media / "ich-1.webp"
     assert pathogen_guide.media_path("crop-fixture-shared-1.webp") is None
+    # 作物资料损坏时，罗非鱼图片仍放行
+    assert "tilapia-fixture-1.webp" in species.media_names()
+    (media / "tilapia-fixture-1.webp").write_bytes(b"x")
+    assert pathogen_guide.media_path("tilapia-fixture-1.webp") == media / "tilapia-fixture-1.webp"

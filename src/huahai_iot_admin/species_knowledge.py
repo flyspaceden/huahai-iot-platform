@@ -77,13 +77,27 @@ def species_list() -> list[dict]:
     return [items[key] for key in SPECIES_ORDER if key in items]
 
 
+class UnknownSpecies(KeyError):
+    """未知品种 key、fish、资料里没有该作物：接口按 404 处理。"""
+
+
+class CatalogError(Exception):
+    """资料读不到或内容出错（出处 id 查不到、缺字段、引用条目或药名不存在等）：接口按 503 处理。
+
+    故意不继承 KeyError，避免资料写错被当成“没有这个品种”。
+    """
+
+
 def build(key: str, detail_enabled: bool) -> dict:
-    """未知 key、fish 抛 KeyError；资料缺失或损坏原样抛出。"""
-    if key == "tilapia":
-        return _build_tilapia(detail_enabled)
-    if key in CROP_KEYS:
-        return _build_crop(key, detail_enabled)
-    raise KeyError(key)
+    """未知 key、fish 抛 UnknownSpecies（KeyError 子类）；资料缺失、损坏或组装失败一律抛 CatalogError。"""
+    if key != "tilapia" and key not in CROP_KEYS:
+        raise UnknownSpecies(key)
+    try:
+        return _build_tilapia(detail_enabled) if key == "tilapia" else _build_crop(key, detail_enabled)
+    except (UnknownSpecies, CatalogError):
+        raise
+    except Exception as exc:
+        raise CatalogError(f"品种知识资料组装失败：{key}") from exc
 
 
 def _basis_fn(sources: dict[str, dict]):
@@ -97,7 +111,7 @@ def _build_crop(key: str, detail_enabled: bool) -> dict:
     content = crop_catalog()
     meta = next((item for item in content["species"] if item["key"] == key), None)
     if meta is None:
-        raise KeyError(key)
+        raise UnknownSpecies(key)
     basis = _basis_fn({source["id"]: source for source in content["sources"]})
 
     def drug(item):
