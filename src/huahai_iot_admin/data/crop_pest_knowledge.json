@@ -1676,7 +1676,7 @@
         ],
         "drugs": [
           {
-            "name": "80%代森锰锌可湿性粉剂",
+            "name": "代森锰锌 80%可湿性粉剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1695,7 +1695,7 @@
             ]
           },
           {
-            "name": "250克/升嘧菌酯悬浮剂",
+            "name": "嘧菌酯 250克/升悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1714,7 +1714,7 @@
             ]
           },
           {
-            "name": "280克/升氟噻唑·双炔酰悬浮剂",
+            "name": "氟噻唑·双炔酰 280克/升悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1733,7 +1733,7 @@
             ]
           },
           {
-            "name": "60%唑醚·代森联水分散粒剂",
+            "name": "唑醚·代森联 60%水分散粒剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1752,7 +1752,7 @@
             ]
           },
           {
-            "name": "33.5%喹啉铜悬浮剂",
+            "name": "喹啉铜 33.5%悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1771,7 +1771,7 @@
             ]
           },
           {
-            "name": "23.4%双炔酰菌胺悬浮剂",
+            "name": "双炔酰菌胺 23.4%悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1840,7 +1840,7 @@
         ],
         "drugs": [
           {
-            "name": "25%咪鲜胺乳油",
+            "name": "咪鲜胺 25%乳油",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1859,7 +1859,7 @@
             ]
           },
           {
-            "name": "25%咪鲜胺乳油",
+            "name": "咪鲜胺 25%乳油",
             "type": "CHEMICAL",
             "species": [
               "longan"
@@ -1878,7 +1878,7 @@
             ]
           },
           {
-            "name": "400克/升氯氟醚·吡唑酯悬浮剂",
+            "name": "氯氟醚·吡唑酯 400克/升悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1897,7 +1897,7 @@
             ]
           },
           {
-            "name": "325克/升苯甲·嘧菌酯悬浮剂",
+            "name": "苯甲·嘧菌酯 325克/升悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1916,7 +1916,7 @@
             ]
           },
           {
-            "name": "40%腈菌唑可湿性粉剂",
+            "name": "腈菌唑 40%可湿性粉剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1935,7 +1935,7 @@
             ]
           },
           {
-            "name": "10%苯醚甲环唑水分散粒剂",
+            "name": "苯醚甲环唑 10%水分散粒剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -1954,7 +1954,7 @@
             ]
           },
           {
-            "name": "40%苯甲·吡唑酯微乳剂",
+            "name": "苯甲·吡唑酯 40%微乳剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -2025,7 +2025,7 @@
         ],
         "drugs": [
           {
-            "name": "5%甲氨基阿维菌素苯甲酸盐微乳剂",
+            "name": "甲氨基阿维菌素苯甲酸盐 5%微乳剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -2044,7 +2044,7 @@
             ]
           },
           {
-            "name": "200克/升氯虫苯甲酰胺悬浮剂",
+            "name": "氯虫苯甲酰胺 200克/升悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -2063,7 +2063,7 @@
             ]
           },
           {
-            "name": "35%氯虫苯甲酰胺水分散粒剂",
+            "name": "氯虫苯甲酰胺 35%水分散粒剂",
             "type": "CHEMICAL",
             "species": [
               "longan"
@@ -2082,7 +2082,7 @@
             ]
           },
           {
-            "name": "40%除虫脲悬浮剂",
+            "name": "除虫脲 40%悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -2101,7 +2101,7 @@
             ]
           },
           {
-            "name": "8%高效氯氰菊酯·虱螨脲乳油",
+            "name": "高效氯氰菊酯·虱螨脲 8%乳油",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -2120,7 +2120,7 @@
             ]
           },
           {
-            "name": "200克/升四唑虫酰胺悬浮剂",
+            "name": "四唑虫酰胺 200克/升悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -2189,7 +2189,7 @@
         ],
         "drugs": [
           {
-            "name": "25克/升高效氯氟氰菊酯乳油",
+            "name": "高效氯氟氰菊酯 25克/升乳油",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -2208,7 +2208,7 @@
             ]
           },
           {
-            "name": "25克/升溴氰菊酯乳油",
+            "name": "溴氰菊酯 25克/升乳油",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -2227,7 +2227,7 @@
             ]
           },
           {
-            "name": "50克/升顺式氯氰菊酯乳油",
+            "name": "顺式氯氰菊酯 50克/升乳油",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -2246,7 +2246,7 @@
             ]
           },
           {
-            "name": "16%氯氰·马拉松乳油",
+            "name": "氯氰·马拉松 16%乳油",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -2409,7 +2409,7 @@
         ],
         "drugs": [
           {
-            "name": "22%高氯·辛硫磷乳油",
+            "name": "高氯·辛硫磷 22%乳油",
             "type": "CHEMICAL",
             "species": [
               "lychee"
@@ -4338,7 +4338,7 @@
         ],
         "drugs": [
           {
-            "name": "辛硫磷 40% 乳油",
+            "name": "辛硫磷 40%乳油",
             "type": "CHEMICAL",
             "species": [
               "agarwood"
@@ -4392,7 +4392,7 @@
         ],
         "drugs": [
           {
-            "name": "金龟子绿僵菌CQMa421 80亿孢子/毫升 可分散油悬浮剂",
+            "name": "金龟子绿僵菌CQMa421 80亿孢子/毫升可分散油悬浮剂",
             "type": "BIOLOGICAL",
             "species": [
               "agarwood"
@@ -4410,7 +4410,7 @@
             ]
           },
           {
-            "name": "噻虫啉 2% 微囊悬浮剂",
+            "name": "噻虫啉 2%微囊悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "agarwood"
@@ -4428,7 +4428,7 @@
             ]
           },
           {
-            "name": "吡虫啉 15% 微囊悬浮剂",
+            "name": "吡虫啉 15%微囊悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "agarwood"
@@ -4446,7 +4446,7 @@
             ]
           },
           {
-            "name": "高效氯氰菊酯 3% 微囊悬浮剂",
+            "name": "高效氯氰菊酯 3%微囊悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "agarwood"
@@ -4464,7 +4464,7 @@
             ]
           },
           {
-            "name": "氯氟·噻虫胺 25% 微囊悬浮-悬浮剂",
+            "name": "氯氟·噻虫胺 25%微囊悬浮-悬浮剂",
             "type": "CHEMICAL",
             "species": [
               "agarwood"
@@ -4582,7 +4582,7 @@
         ],
         "drugs": [
           {
-            "name": "百菌清 10% 油剂",
+            "name": "百菌清 10%油剂",
             "type": "CHEMICAL",
             "species": [
               "agarwood"
@@ -4600,7 +4600,7 @@
             ]
           },
           {
-            "name": "百菌清 2.5% 烟剂",
+            "name": "百菌清 2.5%烟剂",
             "type": "CHEMICAL",
             "species": [
               "agarwood"

@@ -6,6 +6,7 @@
 import json
 import re
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
@@ -38,6 +39,44 @@ REQUIRED_SCOPED = {
 # 用途限定（不直接施用于农作物）或不涉及本平台作物的限制使用品种，按裁定不列
 NOT_LISTED = {"溴甲烷", "磷化铝", "氯化苦", "丁酰肼", "丁酰肼（比久）",
               "氰戊菊酯", "氟苯虫酰胺", "杀鼠灵", "溴敌隆"}
+
+# M1 修复第 1 轮：荔枝龙眼、沉香稿的药名统一为圣女果写法“成分 含量剂型”（只改 name）。旧名 → 新名：
+DRUG_RENAMES = {
+    "80%代森锰锌可湿性粉剂": "代森锰锌 80%可湿性粉剂",
+    "23.4%双炔酰菌胺悬浮剂": "双炔酰菌胺 23.4%悬浮剂",
+    "60%唑醚·代森联水分散粒剂": "唑醚·代森联 60%水分散粒剂",
+    "33.5%喹啉铜悬浮剂": "喹啉铜 33.5%悬浮剂",
+    "250克/升嘧菌酯悬浮剂": "嘧菌酯 250克/升悬浮剂",
+    "280克/升氟噻唑·双炔酰悬浮剂": "氟噻唑·双炔酰 280克/升悬浮剂",
+    "25%咪鲜胺乳油": "咪鲜胺 25%乳油",
+    "400克/升氯氟醚·吡唑酯悬浮剂": "氯氟醚·吡唑酯 400克/升悬浮剂",
+    "325克/升苯甲·嘧菌酯悬浮剂": "苯甲·嘧菌酯 325克/升悬浮剂",
+    "40%腈菌唑可湿性粉剂": "腈菌唑 40%可湿性粉剂",
+    "10%苯醚甲环唑水分散粒剂": "苯醚甲环唑 10%水分散粒剂",
+    "40%苯甲·吡唑酯微乳剂": "苯甲·吡唑酯 40%微乳剂",
+    "200克/升四唑虫酰胺悬浮剂": "四唑虫酰胺 200克/升悬浮剂",
+    "200克/升氯虫苯甲酰胺悬浮剂": "氯虫苯甲酰胺 200克/升悬浮剂",
+    "35%氯虫苯甲酰胺水分散粒剂": "氯虫苯甲酰胺 35%水分散粒剂",
+    "5%甲氨基阿维菌素苯甲酸盐微乳剂": "甲氨基阿维菌素苯甲酸盐 5%微乳剂",
+    "16%氯氰·马拉松乳油": "氯氰·马拉松 16%乳油",
+    "22%高氯·辛硫磷乳油": "高氯·辛硫磷 22%乳油",
+    "25克/升溴氰菊酯乳油": "溴氰菊酯 25克/升乳油",
+    "50克/升顺式氯氰菊酯乳油": "顺式氯氰菊酯 50克/升乳油",
+    "25克/升高效氯氟氰菊酯乳油": "高效氯氟氰菊酯 25克/升乳油",
+    "8%高效氯氰菊酯·虱螨脲乳油": "高效氯氰菊酯·虱螨脲 8%乳油",
+    "40%除虫脲悬浮剂": "除虫脲 40%悬浮剂",
+    "辛硫磷 40% 乳油": "辛硫磷 40%乳油",
+    "金龟子绿僵菌CQMa421 80亿孢子/毫升 可分散油悬浮剂": "金龟子绿僵菌CQMa421 80亿孢子/毫升可分散油悬浮剂",
+    "噻虫啉 2% 微囊悬浮剂": "噻虫啉 2%微囊悬浮剂",
+    "吡虫啉 15% 微囊悬浮剂": "吡虫啉 15%微囊悬浮剂",
+    "高效氯氰菊酯 3% 微囊悬浮剂": "高效氯氰菊酯 3%微囊悬浮剂",
+    "氯氟·噻虫胺 25% 微囊悬浮-悬浮剂": "氯氟·噻虫胺 25%微囊悬浮-悬浮剂",
+    "百菌清 10% 油剂": "百菌清 10%油剂",
+    "百菌清 2.5% 烟剂": "百菌清 2.5%烟剂",
+}
+# 合并时经授权补的 basis（烟粉虱噻虫嗪补熊蜂提醒出处），其余字段都应与审查通过稿逐字相同
+BASIS_ADDED = {("tomato-whitefly", "噻虫嗪 25%水分散粒剂"): ["bj-2024-overwinter"]}
+DRAFTS = Path(__file__).resolve().parents[1] / "docs/plans/species_content"
 
 CROP_SOURCES = {s["id"] for s in CROP["sources"]}
 SPECIES = {s["key"]: s for s in CROP["species"]}
@@ -214,3 +253,25 @@ def test_images_metadata_complete():
                     assert image[field].startswith(prefix), image[field]
                 assert image["kind"] in IMAGE_KINDS
                 assert image["caption"] and image["credit"] and image["license"] and image["source_url"]
+
+
+def test_drug_renames_only_change_name():
+    # 新旧名去空格后字符相同（只调语序和空格）；资料里不再出现旧名
+    for old, new in DRUG_RENAMES.items():
+        assert sorted(old.replace(" ", "")) == sorted(new.replace(" ", "")), old
+    names = {d["name"] for _, d in crop_drugs()}
+    assert not names & set(DRUG_RENAMES)
+    assert all(re.fullmatch(r"\S+ \S+", n) or n.count(" ") == 2 for n in names)
+    # 除 name 外，每味药与审查通过稿（species_content/*.json）逐字相同
+    drafts = {}
+    for part in ("lychee_longan", "cherry_tomato", "agarwood"):
+        for entry in json.loads((DRAFTS / f"{part}.json").read_text(encoding="utf-8"))["entries"]:
+            for drug in entry["treatment"]["drugs"]:
+                key = (entry["id"], DRUG_RENAMES.get(drug["name"], drug["name"]), tuple(drug["species"]))
+                drafts[key] = drug
+    for entry, drug in crop_drugs():
+        draft = dict(drafts.pop((entry["id"], drug["name"], tuple(drug["species"]))))
+        draft["basis"] = draft["basis"] + BASIS_ADDED.get((entry["id"], drug["name"]), [])
+        assert {k: v for k, v in drug.items() if k != "name"} == \
+            {k: v for k, v in draft.items() if k != "name"}, (entry["id"], drug["name"])
+    assert not drafts
