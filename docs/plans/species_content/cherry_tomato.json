@@ -581,7 +581,7 @@
             "dose": "60-90毫升/亩",
             "method": "喷雾",
             "phi": "5天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "一季作物最多使用3次",
             "notes": "登记证 PD20150368（低毒）标签：于病害发生前或初见零星病斑时，按推荐剂量叶面喷雾1-2次,间隔7-10天。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20150368",
@@ -600,7 +600,7 @@
             "dose": "33-40克/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每个生长季最多施用3次",
             "notes": "登记证 PD20140543（低毒）标签：本品使用时期应于番茄晚疫病发生前或发生初期施药。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20140543",
@@ -620,7 +620,7 @@
             "dose": "25-35克/亩",
             "method": "喷雾",
             "phi": "14天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多使用3次",
             "notes": "登记证 PD20142468（低毒）标签：于发病初期开始喷雾，视病情可连续2—3次，施药间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20142468",
@@ -639,7 +639,7 @@
             "dose": "13-20毫升/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多使用3次",
             "notes": "登记证 PD20160340（微毒）标签：番茄/晚疫病:发病前保护性用药，每隔10天左右施用一次，共计2-3次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20160340",
@@ -659,7 +659,7 @@
             "dose": "100-150毫升/亩",
             "method": "喷雾",
             "phi": "标签未标注安全间隔期",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多使用3次",
             "notes": "登记证 PD20262223（低毒）标签：于番茄晚疫病发病前期或发病初期施药，间隔 7—10天施药1次，连续用药2—3次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20262223",
@@ -679,7 +679,7 @@
             "dose": "200-300倍液",
             "method": "喷雾",
             "phi": "2天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多使用次数为3次",
             "notes": "登记证 PD20098056（低毒）标签：防治番茄晚疫病，应在发病前或发病初期施药，每隔7天左右施药一次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20098056",
@@ -753,7 +753,7 @@
             "dose": "300-360克/亩",
             "method": "喷雾",
             "phi": "7天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多使用次数为3次",
             "notes": "登记证 PD20160854（低毒）标签：在番茄田间初见早疫病病斑时施药。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20160854",
@@ -772,7 +772,7 @@
             "dose": "75-100毫升/亩",
             "method": "喷雾",
             "phi": "2天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季作物最多施用均为3次",
             "notes": "登记证 PD20140410（低毒）标签：应在病害发生初期进行，每隔7—10天施用1次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20140410",
@@ -791,7 +791,7 @@
             "dose": "67-100克/亩",
             "method": "喷雾",
             "phi": "7天",
-            "max_uses": "每季最多 2次",
+            "max_uses": "每季最多使用2次",
             "notes": "登记证 PD20070061（低毒）标签：于早疫病发病前或初期，喷雾施药。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20070061",
@@ -810,7 +810,7 @@
             "dose": "246-316克/亩",
             "method": "喷雾",
             "phi": "15天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季作物最多施用3次",
             "notes": "登记证 PD20060210（低毒）标签：一般选在发病前或发病初期喷施，喷1-2次，间隔7-10天。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20060210",
@@ -829,7 +829,7 @@
             "dose": "15-25毫升/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季作物最多施药3次",
             "notes": "登记证 PD20190263（低毒）标签：番茄早疫病，发病前或发病初期第一次用药，间隔7—14天用药一次，视发病情况连续施药2—3次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20190263",
@@ -921,7 +921,7 @@
             "dose": "63-94毫升/亩",
             "method": "喷雾",
             "phi": "5天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多使用3次",
             "notes": "登记证 PD20120108（低毒）标签：于番茄灰霉病发生前或发生初期使用。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20120108",
@@ -941,7 +941,7 @@
             "dose": "30-50克/亩",
             "method": "喷雾",
             "phi": "5天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季作物周期的最多使用次数为3次",
             "notes": "登记证 PD20210965（低毒）标签：于番茄灰霉病发病前或发病初期施药，全株均匀喷雾，视发病情况，每隔7-10天施药一次，连续施药3次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20210965",
@@ -962,7 +962,7 @@
             "dose": "9-12毫升/亩",
             "method": "喷雾",
             "phi": "7天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多使用3次",
             "notes": "登记证 PD20183883（低毒）标签：可视发病情况隔7-10天连续施药2-3次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20183883",
@@ -982,7 +982,7 @@
             "dose": "250-300克/亩",
             "method": "点燃放烟",
             "phi": "5天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多用药3次",
             "notes": "登记证 PD20151828（低毒）标签：本品适宜在傍晚封棚后点燃。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20151828",
@@ -1090,7 +1090,7 @@
             "dose": "60-90毫升/亩",
             "method": "喷雾",
             "phi": "5天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "一季作物最多使用次数3次",
             "notes": "登记证 PD20142114（微毒）标签：于病害发生前或初见零星病斑时叶面喷雾1-2次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20142114",
@@ -1110,7 +1110,7 @@
             "dose": "40-50毫升/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 2次",
+            "max_uses": "每个生长周期最多施药2次",
             "notes": "登记证 PD20093522（低毒）标签：在发病初期开始用药，兑水喷雾，稀释2000—2500倍，可连续施药2次，每次间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20093522",
@@ -1129,7 +1129,7 @@
             "dose": "55-75克/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 2次",
+            "max_uses": "每个作物周期最多使用2次",
             "notes": "登记证 PD20111255（低毒）标签：在病害发生前或初期喷雾施药，间隔7—10天施药1次，连续施药2—3次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20111255",
@@ -1148,7 +1148,7 @@
             "dose": "5-6克/亩",
             "method": "喷雾",
             "phi": "5天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季作物最多使用3次",
             "notes": "登记证 PD20250131（低毒）标签：本品于番茄叶霉病发病初期施药，间隔7—10天用药，共施药3次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20250131",
@@ -1167,7 +1167,7 @@
             "dose": "100-140克/亩",
             "method": "喷雾",
             "phi": "5天",
-            "max_uses": "每季最多 4次",
+            "max_uses": "每季最多使用次数为4次",
             "notes": "登记证 PD138-91（低毒）标签：番茄、黄瓜、烟草、西瓜和葡萄在病害发生初期开始使用本品。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd138-91",
@@ -1332,7 +1332,7 @@
             "dose": "600-800倍液",
             "method": "灌根",
             "phi": "8天",
-            "max_uses": "每季最多 4次",
+            "max_uses": "每季最多使用4次",
             "notes": "登记证 PD20120264（低毒）标签：在青枯病发生初期或发病前进行第1次施药，采用灌根法施药，间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20120264",
@@ -1351,7 +1351,7 @@
             "dose": "160-200毫升/亩",
             "method": "茎基部喷淋",
             "phi": "5天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多施药3次",
             "notes": "登记证 PD20096932（低毒）标签：防治番茄青枯病，发病前或发病初期茎基部喷淋，间隔7—10天使用1次，连续2—3次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20096932",
@@ -1370,7 +1370,7 @@
             "dose": "300-500倍液",
             "method": "灌根或茎基部喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季作物最多用药3次",
             "notes": "登记证 PD20110274（低毒）标签：以预防为主，在初发病期防治。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20110274",
@@ -1411,7 +1411,8 @@
         "优先选用抗病品种，培育和使用无毒苗。",
         "拔除发病植株，清除棚室及周边杂草等寄主植物，合理轮作。",
         "用50-60目防虫网隔离烟粉虱，棚内挂黄板（15-20块/亩）诱杀。",
-        "换茬时高温闷棚：6-8月拔除植株、补好棚膜漏洞，封闭7-10天后清除残体。"
+        "换茬时高温闷棚：6-8月拔除植株、补好棚膜漏洞，封闭7-10天后清除残体。",
+        "传毒烟粉虱的用药见“烟粉虱”条目。"
       ],
       "images": [],
       "treatment": {
@@ -1436,11 +1437,11 @@
             ],
             "registered_crop": "番茄",
             "target": "病毒病",
-            "group_basis": "防治对象按上位类群“病毒病”登记，未单列黄化曲叶病毒病。归组依据：北京市农业农村局《番茄篇（四）》写明番茄黄化曲叶病毒病“由病毒引起”，属番茄病毒病；全国农技中心《2025年设施番茄病虫害绿色防控技术方案》把“病毒病”列为设施番茄主要病害并点名盐酸吗啉胍、氨基寡糖素、香菇多糖。",
+            "group_basis": "登记防治对象为“病毒病”（上位类群），未单列黄化曲叶病毒病；番茄黄化曲叶病毒病“由病毒引起”，属病毒病（北京市农业农村局《番茄篇（四）》）。直接依据：北京市农业农村局《冬季设施蔬菜主要病虫害综合防控技术指导意见》（2024-11-08）原文“番茄黄化曲叶病毒病可选用氨基寡糖素、香菇多糖、盐酸吗啉胍等药剂防治”。",
             "dose": "187-375克/亩",
             "method": "喷雾",
             "phi": "5天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多使用3次",
             "notes": "登记证 PD20101043（低毒）标签：在病害发病初期使用。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20101043",
@@ -1456,7 +1457,7 @@
             ],
             "registered_crop": "番茄",
             "target": "病毒病",
-            "group_basis": "防治对象按上位类群“病毒病”登记，未单列黄化曲叶病毒病。归组依据：北京市农业农村局《番茄篇（四）》写明番茄黄化曲叶病毒病“由病毒引起”，属番茄病毒病；全国农技中心《2025年设施番茄病虫害绿色防控技术方案》把“病毒病”列为设施番茄主要病害并点名盐酸吗啉胍、氨基寡糖素、香菇多糖。",
+            "group_basis": "登记防治对象为“病毒病”（上位类群），未单列黄化曲叶病毒病；番茄黄化曲叶病毒病“由病毒引起”，属病毒病（北京市农业农村局《番茄篇（四）》）。直接依据：北京市农业农村局《冬季设施蔬菜主要病虫害综合防控技术指导意见》（2024-11-08）原文“番茄黄化曲叶病毒病可选用氨基寡糖素、香菇多糖、盐酸吗啉胍等药剂防治”。",
             "dose": "20-33千克/亩",
             "method": "穴施",
             "phi": "标签未标注安全间隔期",
@@ -1477,7 +1478,7 @@
             ],
             "registered_crop": "番茄",
             "target": "病毒病",
-            "group_basis": "防治对象按上位类群“病毒病”登记，未单列黄化曲叶病毒病。归组依据：北京市农业农村局《番茄篇（四）》写明番茄黄化曲叶病毒病“由病毒引起”，属番茄病毒病；全国农技中心《2025年设施番茄病虫害绿色防控技术方案》把“病毒病”列为设施番茄主要病害并点名盐酸吗啉胍、氨基寡糖素、香菇多糖。",
+            "group_basis": "登记防治对象为“病毒病”（上位类群），未单列黄化曲叶病毒病；番茄黄化曲叶病毒病“由病毒引起”，属病毒病（北京市农业农村局《番茄篇（四）》）。直接依据：北京市农业农村局《冬季设施蔬菜主要病虫害综合防控技术指导意见》（2024-11-08）原文“番茄黄化曲叶病毒病可选用氨基寡糖素、香菇多糖、盐酸吗啉胍等药剂防治”。",
             "dose": "100-120毫升/亩",
             "method": "喷雾",
             "phi": "标签未标注安全间隔期",
@@ -1498,11 +1499,11 @@
             ],
             "registered_crop": "番茄",
             "target": "病毒病",
-            "group_basis": "防治对象按上位类群“病毒病”登记，未单列黄化曲叶病毒病。归组依据：北京市农业农村局《番茄篇（四）》写明番茄黄化曲叶病毒病“由病毒引起”，属番茄病毒病；全国农技中心《2025年设施番茄病虫害绿色防控技术方案》把“病毒病”列为设施番茄主要病害并点名盐酸吗啉胍、氨基寡糖素、香菇多糖。",
+            "group_basis": "登记防治对象为“病毒病”（上位类群），未单列黄化曲叶病毒病；番茄黄化曲叶病毒病“由病毒引起”，属病毒病（北京市农业农村局《番茄篇（四）》）。依据：北京市农业农村局《越冬茬设施番茄病虫绿色防控指导意见》（2024-09-30）防控对象写明“番茄黄化曲叶病毒病”，药剂段原文“病毒病可喷施5%氨基寡糖素水剂、2%香菇多糖水剂和30%毒氟磷可湿性粉剂等”。",
             "dose": "90-110克/亩",
             "method": "喷雾",
             "phi": "5天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季作物最多施药3次",
             "notes": "登记证 PD20160338（低毒）标签：防治水稻黑条矮缩病和番茄病毒病可连续用药2—3次，施药间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20160338",
@@ -1517,11 +1518,11 @@
             ],
             "registered_crop": "番茄",
             "target": "病毒病",
-            "group_basis": "防治对象按上位类群“病毒病”登记，未单列黄化曲叶病毒病。归组依据：北京市农业农村局《番茄篇（四）》写明番茄黄化曲叶病毒病“由病毒引起”，属番茄病毒病；全国农技中心《2025年设施番茄病虫害绿色防控技术方案》把“病毒病”列为设施番茄主要病害并点名盐酸吗啉胍、氨基寡糖素、香菇多糖。",
+            "group_basis": "登记防治对象为“病毒病”，番茄黄化曲叶病毒病属病毒病（北京市农业农村局《番茄篇（四）》：“由病毒引起”）；无出处单独点名本药用于黄化曲叶病毒病，仅按上位类群归组。",
             "dose": "85-100毫升/亩",
             "method": "喷雾",
             "phi": "10天",
-            "max_uses": "每季最多 3次",
+            "max_uses": "每季最多使用次数为3次",
             "notes": "登记证 PD20212690（微毒）标签：在病害发病前或发生初期用药，兑水量50—60公斤/亩，每隔7—10天左右喷施一次，可用药2—3次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20212690"
@@ -1591,7 +1592,7 @@
             "dose": "1000-1500克/亩",
             "method": "灌根",
             "phi": "标签未标注安全间隔期",
-            "max_uses": "每季最多 1次",
+            "max_uses": "每季作物最多使用1次",
             "notes": "登记证 PD20251752（低毒）标签：于番茄移栽时灌根施药1次，用水量200—400毫升/株。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20251752",
@@ -1687,7 +1688,7 @@
             "dose": "0.024-0.030毫升/株",
             "method": "灌根",
             "phi": "标签未标注安全间隔期",
-            "max_uses": "每季最多 1次",
+            "max_uses": "每季最多施用1次",
             "notes": "登记证 PD20121664（低毒）标签：防治番茄、西瓜和烟草根结线虫，按推荐剂量兑水在移栽当天进行灌根。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20121664",
@@ -1762,8 +1763,8 @@
             "dose": "33.3-40毫升/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 3次",
-            "notes": "登记证 PD20140322（微毒）标签：美洲斑潜蝇、豆荚螟、烟粉虱、蓟马、蚜虫、黄条跳甲、温室白粉虱，蓟马：害虫初现时施药。不同产品标签有差别，以所购产品标签为准。",
+            "max_uses": "每季最多使用3次",
+            "notes": "登记证 PD20140322（微毒）标签：害虫初现时施药；黄瓜、番茄、大葱、小白菜和水稻上推荐的用药时期：作物生长早期。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20140322",
               "moa-2025-tomato",
@@ -1782,7 +1783,7 @@
             "dose": "7-20克/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 2次",
+            "max_uses": "每季最多使用2次",
             "notes": "登记证 PD20152293（低毒）标签：防治番茄烟粉虱，于烟粉虱始盛期喷雾施药。用熊蜂授粉的棚室不可使用噻虫嗪（北京市农业农村局）。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20152293",
@@ -1801,7 +1802,7 @@
             "dose": "55-65毫升/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 2次",
+            "max_uses": "每季作物最多用药2次",
             "notes": "登记证 PD20190012（低毒）标签：烟粉虱发生初期喷雾处理。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20190012",
@@ -1820,7 +1821,7 @@
             "dose": "25-30毫升/亩",
             "method": "喷雾",
             "phi": "5天",
-            "max_uses": "每季最多 1次",
+            "max_uses": "每个生长季最多施用1次",
             "notes": "登记证 PD20212864（低毒）标签：在番茄烟粉虱发生始盛期，以推荐剂量下均匀喷雾施药1次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20212864",
@@ -1840,7 +1841,7 @@
             "dose": "300-500毫升/亩",
             "method": "喷雾",
             "phi": "5天",
-            "max_uses": "每季最多 1次",
+            "max_uses": "每季最多使用1次",
             "notes": "登记证 PD20190082（低毒）标签：防治番茄烟粉虱，于发生初期均匀喷雾。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20190082",
@@ -1860,7 +1861,7 @@
             "dose": "30-40毫升/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 1次",
+            "max_uses": "每季最多使用1次",
             "notes": "登记证 PD20184006（低毒）标签：在番茄烟粉虱成虫发生初期，按每亩推荐剂量对水45—60公斤，进行叶面均匀喷雾。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20184006",
@@ -1931,7 +1932,7 @@
             "dose": "14—18毫升/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 1次",
+            "max_uses": "每季最多使用1次",
             "notes": "登记证 PD20262806（低毒）标签：于番茄美洲斑潜蝇发生初期施药1次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20262806",
@@ -1952,7 +1953,7 @@
             "dose": "28-33毫升/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 2次",
+            "max_uses": "每季作物最多使用2次",
             "notes": "登记证 PD20094642（中等毒）标签：本品应于番茄美洲斑潜蝇初期，进行喷药防治。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20094642",
@@ -1973,7 +1974,7 @@
             "dose": "75-150毫升/亩",
             "method": "喷雾",
             "phi": "14天",
-            "max_uses": "每季最多 2次",
+            "max_uses": "每个作物周期的最多使用次数为2次",
             "notes": "登记证 PD20101222（中等毒）标签：本品于番茄斑潜蝇卵盛期至成虫危害期间施药。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20101222",
@@ -2039,7 +2040,7 @@
             "dose": "3.8-4.7毫升/平方米",
             "method": "苗床喷淋",
             "phi": "标签未标注安全间隔期",
-            "max_uses": "每季最多 1次",
+            "max_uses": "每季最多使用一次",
             "notes": "登记证 PD20190179（微毒）标签：本品仅适用于苗床。使用方法：移栽前2天苗床喷淋。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20190179",
@@ -2097,10 +2098,11 @@
             "dose": "10-20毫升/亩",
             "method": "喷雾",
             "phi": "7天",
-            "max_uses": "每季最多 2次",
+            "max_uses": "每季使用本品最多2次",
             "notes": "登记证 PD20171605（低毒）标签：于虫害发生初期喷雾处理。用熊蜂授粉的棚室不可使用噻虫嗪（北京市农业农村局）。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
-              "icama-pd20171605"
+              "icama-pd20171605",
+              "bj-2024-overwinter"
             ]
           }
         ]
@@ -2172,7 +2174,7 @@
             "dose": "50-70毫升/亩",
             "method": "喷雾",
             "phi": "3天",
-            "max_uses": "每季最多 2次",
+            "max_uses": "每季最多使用次数为2次",
             "notes": "登记证 PD20120240（低毒）标签：防治番茄潜叶蛾，应在卵孵盛期至低龄幼虫期施药1次。不同产品标签有差别，以所购产品标签为准。",
             "basis": [
               "icama-pd20120240",
@@ -2223,7 +2225,7 @@
       "caption": "番茄晚疫病：叶片褐色坏死大斑",
       "credit": "Scot Nelson from Honolulu, Hawaii, USA",
       "license": "CC0",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/0/06/Late_blight_of_tomato_caused_by_Phytophthora_infestans_%285815188381%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/0/06/Late_blight_of_tomato_caused_by_Phytophthora_infestans_%285815188381%29.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Late_blight_of_tomato_caused_by_Phytophthora_infestans_(5815188381).jpg",
       "why": "CC0 来源，作者明确放弃权利；病斑形态与北京资料“褐色坏死大斑”一致"
     },
@@ -2233,7 +2235,7 @@
       "caption": "番茄晚疫病重症植株",
       "credit": "Mary Ann Hansen, Virginia Polytechnic Institute and State University, United States",
       "license": "CC BY 3.0 US",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/1/10/Phytophthora_infestans_%28late_blight%29_on_tomato.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/1/10/Phytophthora_infestans_%28late_blight%29_on_tomato.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Phytophthora_infestans_(late_blight)_on_tomato.jpg",
       "why": "大学植保图库，授权明确；可展示茎叶受害"
     },
@@ -2243,7 +2245,7 @@
       "caption": "番茄早疫病：叶片同心轮纹病斑",
       "credit": "Clemson University - USDA Cooperative Extension Slide Series",
       "license": "CC BY 3.0 US",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/0/04/Alternaria_solani_-_leaf_lesions.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/0/04/Alternaria_solani_-_leaf_lesions.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Alternaria_solani_-_leaf_lesions.jpg",
       "why": "同心轮纹是出处所述典型特征"
     },
@@ -2253,7 +2255,7 @@
       "caption": "番茄早疫病叶片",
       "credit": "Dwight Sipler from Stow, MA, USA",
       "license": "CC BY 2.0",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/7/70/Early_blight_on_tomato_leaves_%287871930010%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/7/70/Early_blight_on_tomato_leaves_%287871930010%29.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Early_blight_on_tomato_leaves_(7871930010).jpg",
       "why": "补充一张田间照片"
     },
@@ -2263,7 +2265,7 @@
       "caption": "番茄叶霉病：叶背霉层",
       "credit": "Goldlocki",
       "license": "CC BY-SA 3.0",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/d/d8/TomateBlattUnterseiteSamtfleckenCladosporiumfulvum.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/d/d8/TomateBlattUnterseiteSamtfleckenCladosporiumfulvum.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:TomateBlattUnterseiteSamtfleckenCladosporiumfulvum.jpg",
       "why": "叶背霉层是与白粉病区分的关键"
     },
@@ -2273,17 +2275,17 @@
       "caption": "番茄叶霉病叶片症状",
       "credit": "Elizabeth Bush, Virginia Polytechnic Institute and State University",
       "license": "CC BY 3.0",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/7/75/Tomato_Leaf_Mold.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/7/75/Tomato_Leaf_Mold.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Tomato_Leaf_Mold.jpg",
       "why": "大学植保图库，授权明确"
     },
     {
       "entry_id": "tomato-powdery-mildew",
       "kind": "SYMPTOM",
-      "caption": "番茄白粉病：叶面白粉",
+      "caption": "番茄白粉病：叶面白粉（欧洲常见类型，非北京发现的辣椒拟粉孢型）",
       "credit": "Schlaghecken Josef",
       "license": "CC BY 4.0",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/f/f8/Tomaten-Echter_Mehltau-JS-1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/f/f8/Tomaten-Echter_Mehltau-JS-1.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Tomaten-Echter_Mehltau-JS-1.jpg",
       "why": "对应“叶片正面点、片状白粉”；注意：这是欧洲常见类型，不是北京发现的辣椒拟粉孢类型，图注需说明"
     },
@@ -2293,7 +2295,7 @@
       "caption": "番茄青枯病：植株萎蔫",
       "credit": "Clemson University - USDA Cooperative Extension Slide Series, , Bugwood.org",
       "license": "Public domain",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/1/13/Ralstonia_solanacearum_symptoms.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/1/13/Ralstonia_solanacearum_symptoms.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Ralstonia_solanacearum_symptoms.jpg",
       "why": "公有领域；展示整株萎蔫"
     },
@@ -2303,7 +2305,7 @@
       "caption": "番茄青枯病田间症状",
       "credit": "Scot Nelson",
       "license": "CC0",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/e/e1/Tomato_Bacterial_wilt_%28Pathogen_Ralstonia_solanacearum%29_%2812091835495%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/e/e1/Tomato_Bacterial_wilt_%28Pathogen_Ralstonia_solanacearum%29_%2812091835495%29.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Tomato_Bacterial_wilt_(Pathogen_Ralstonia_solanacearum)_(12091835495).jpg",
       "why": "CC0"
     },
@@ -2313,7 +2315,7 @@
       "caption": "番茄根结线虫病：根上的根结",
       "credit": "Plant pests and diseases",
       "license": "CC0",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/b/be/Tomato_%28Solanum_lycopersicum%29-_Galling_from_root-knot_nematodes.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/b/be/Tomato_%28Solanum_lycopersicum%29-_Galling_from_root-knot_nematodes.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Tomato_(Solanum_lycopersicum)-_Galling_from_root-knot_nematodes.jpg",
       "why": "CC0；直接展示“瘤子”"
     },
@@ -2323,7 +2325,7 @@
       "caption": "烟粉虱成虫",
       "credit": "Stephen Ausmus",
       "license": "Public domain",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/f/ff/Bemisia_tabaci_from_USDA_2.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/f/ff/Bemisia_tabaci_from_USDA_2.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Bemisia_tabaci_from_USDA_2.jpg",
       "why": "公有领域（美国农业部）"
     },
@@ -2333,7 +2335,7 @@
       "caption": "烟粉虱若虫（叶背）",
       "credit": "division, CSIRO",
       "license": "CC BY 3.0",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/2/20/CSIRO_ScienceImage_1489_Silverleaf_whitefly_Bemisia_tabaci_biotype_B.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/2/20/CSIRO_ScienceImage_1489_Silverleaf_whitefly_Bemisia_tabaci_biotype_B.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:CSIRO_ScienceImage_1489_Silverleaf_whitefly_Bemisia_tabaci_biotype_B.jpg",
       "why": "CSIRO 图库，CC BY 3.0"
     },
@@ -2343,7 +2345,7 @@
       "caption": "三叶草斑潜蝇成虫",
       "credit": "Lonsdale O, Murphy ST, Scheffer SJ",
       "license": "CC BY 4.0",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/c/cd/Liriomyza_trifolii_male.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/c/cd/Liriomyza_trifolii_male.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Liriomyza_trifolii_male.jpg",
       "why": "CC BY 4.0；只有虫体，缺番茄叶片潜道照片"
     },
@@ -2353,7 +2355,7 @@
       "caption": "西花蓟马成虫",
       "credit": "Jesse Rorabaugh",
       "license": "CC0",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/e/ef/Frankliniella_occidentalis_14827630.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/e/ef/Frankliniella_occidentalis_14827630.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Frankliniella_occidentalis_14827630.jpg",
       "why": "CC0；西花蓟马是出处列出的保护地蓟马种类之一"
     },
@@ -2363,7 +2365,7 @@
       "caption": "番茄潜叶蛾成虫",
       "credit": "Marja van der Straten, NVWA Plant Protection Service, Bugwood.org",
       "license": "CC BY 3.0 US",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/c/c8/Tuta_absoluta_5432149.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/c/c8/Tuta_absoluta_5432149.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Tuta_absoluta_5432149.jpg",
       "why": "荷兰植保局摄，授权明确；可对照“前翅具黑色斑点”"
     },
@@ -2373,7 +2375,7 @@
       "caption": "番茄潜叶蛾为害果实",
       "credit": "Metin GULESCI,  Leaf Tobacco, Bugwood.org",
       "license": "CC BY 3.0 US",
-      "source_url": "https://upload.wikimedia.org/wikipedia/commons/3/3a/Tuta_absoluta_Tomato_loss.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/3/3a/Tuta_absoluta_Tomato_loss.jpg",
       "page_url": "https://commons.wikimedia.org/wiki/File:Tuta_absoluta_Tomato_loss.jpg",
       "why": "展示钻蛀果实"
     }
