@@ -1,0 +1,1065 @@
+{
+  "version": "2026.12.02-c4",
+  "categories": [
+    {
+      "id": "parasite",
+      "name": "寄生虫"
+    },
+    {
+      "id": "bacteria",
+      "name": "细菌"
+    },
+    {
+      "id": "virus",
+      "name": "病毒"
+    },
+    {
+      "id": "fungus",
+      "name": "真菌／水霉"
+    }
+  ],
+  "sources": [
+    {
+      "id": "tilapia-fao-casip-2009",
+      "title": "FAO. 2009. Oreochromis niloticus（尼罗罗非鱼）. In: Cultured Aquatic Species Fact Sheets（养殖水生物种信息概况）. Text by Rakocy J.E., edited by Crespi V. & New M.（FAO CD-ROM I1129m，中文版、英文版）",
+      "locator": "“病害和控制措施 / Diseases and control measures”表（MAS、柱状菌病、爱德华菌病、链球菌病、水霉病、纤毛虫病、单殖吸虫各行）及其上方两段说明；“生物学特征”段（致死温度）",
+      "url": "https://www.fao.org/fishery/docs/CDrom/aquaculture/I1129m/file/zh/zh_niletilapia.htm"
+    },
+    {
+      "id": "tilapia-fao-v9551e-bact",
+      "title": "Paperna I. Parasites, infections and diseases of fishes in Africa: An update. CIFA Technical Paper 31, FAO, 1996 — 3. Bacterial infections",
+      "locator": "§3.1.1 Streptococcosis：Species affected、Geographic range、Diagnosis、Pathology、Epizootiology",
+      "url": "https://www.fao.org/4/v9551e/V9551E04.htm"
+    },
+    {
+      "id": "tilapia-fao-v9551e-protozoa",
+      "title": "Paperna I. Parasites, infections and diseases of fishes in Africa: An update. CIFA Technical Paper 31, FAO, 1996 — 5. Ectoparasitic protozoa（flagellates and ciliates）",
+      "locator": "Species affected；Life cycle and biology；Epizootiology（Chilodonella、trichodinids 与丽鱼科 / 罗非鱼各句）",
+      "url": "https://www.fao.org/4/v9551e/V9551E06.htm"
+    },
+    {
+      "id": "tilapia-woah-tilv-card",
+      "title": "WOAH Disease card: Infection with tilapia lake virus (TiLV) – a novel orthomyxo-like virus（updated 18/09/2022）",
+      "locator": "§2.1、§2.3、§3.1、§3.2、§5.2、§5.4、§8.1–8.3、§9",
+      "url": "https://woah.org/app/uploads/2022/11/a-woah-tilv-disease-card-sept-2022.pdf"
+    },
+    {
+      "id": "tilapia-woah-mpagrus1-card",
+      "title": "WOAH Disease card: Infection with Megalocytivirus pagrus1（updated on 05/03/2026）",
+      "locator": "§1.4、§2.3、§3.1、§3.2、§5.2、§5.4、§8.2、§8.3、§10；参考文献 Alathari et al. 2024（加纳沃尔特湖罗非鱼 ISKNV）",
+      "url": "https://www.woah.org/app/uploads/2025/03/dis-card-mpagrus1-march26.pdf"
+    },
+    {
+      "id": "koi-aepl-2021",
+      "title": "《中华人民共和国动物防疫法》（2021年1月22日第二次修订，2021年5月1日起施行）",
+      "locator": "第三条（动物定义）、第三十一条（疫情报告）",
+      "url": "https://www.xinhuanet.com/legal/2021-01/23/c_1127015298.htm"
+    },
+    {
+      "id": "koi-fao-ac264e",
+      "title": "Integrated Fish Farming in China, Chapter 6 Main Fish Diseases and Their Control（Li Shaoqi），FAO 文献库 AC264E",
+      "locator": "Bacterial gill rot、Ichthyophthiriasis、Trichodinasis、Dactylogyrosis、Lernaesis、Vertical scale disease、Saprolegniasis 各节",
+      "url": "https://www.fao.org/4/AC264E/AC264E07.htm"
+    },
+    {
+      "id": "koi-moa-gg573",
+      "title": "农业农村部公告第573号《一、二、三类动物疫病病种名录》",
+      "locator": "二类动物疫病“鱼类病（11种）”：鲤春病毒血症、锦鲤疱疹病毒病、鲤浮肿病等；三类“鱼类病（11种）”：小瓜虫病、粘孢子虫病、三代虫病、指环虫病等；2022-06-23 生效",
+      "url": "https://www.moa.gov.cn/govpublic/xmsyj/202206/t20220629_6403635.htm"
+    },
+    {
+      "id": "koi-vsms-cmsh-cvp",
+      "title": "穿梅三黄散说明书（2020年版中国兽药典）",
+      "locator": "【功能】【主治】【用法与用量】【注意事项】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A620210630084509/%E7%A9%BF%E6%A2%85%E4%B8%89%E9%BB%84%E6%95%A3%E8%AF%B4%E6%98%8E%E4%B9%A6%EF%BC%882020%E5%B9%B4%E7%89%88%E4%B8%AD%E5%9B%BD%E5%85%BD%E8%8D%AF%E5%85%B8%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-dahuangmo-cvp",
+      "title": "大黄末说明书（2020年版中国兽药典）",
+      "locator": "【主治】【用法与用量】【注意事项】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A620210630084509/%E5%A4%A7%E9%BB%84%E6%9C%AB%E8%AF%B4%E6%98%8E%E4%B9%A6%EF%BC%882020%E5%B9%B4%E7%89%88%E4%B8%AD%E5%9B%BD%E5%85%BD%E8%8D%AF%E5%85%B8%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-dahuangmo-sc",
+      "title": "大黄末（水产用）说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1388/%E5%A4%A7%E9%BB%84%E6%9C%AB%EF%BC%88%E6%B0%B4%E4%BA%A7%E7%94%A8%EF%BC%89%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-dhql",
+      "title": "大黄芩蓝散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1389/%E5%A4%A7%E9%BB%84%E8%8A%A9%E8%93%9D%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-dhqy-cvp",
+      "title": "大黄芩鱼散说明书（2020年版中国兽药典）",
+      "locator": "【功能】【主治】【用法与用量】【注意事项】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A620210630084509/%E5%A4%A7%E9%BB%84%E8%8A%A9%E9%B1%BC%E6%95%A3%E8%AF%B4%E6%98%8E%E4%B9%A6%EF%BC%882020%E5%B9%B4%E7%89%88%E4%B8%AD%E5%9B%BD%E5%85%BD%E8%8D%AF%E5%85%B8%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-dhwbz",
+      "title": "大黄五倍子散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1387/%E5%A4%A7%E9%BB%84%E4%BA%94%E5%80%8D%E5%AD%90%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-jjxh",
+      "title": "加减消黄散（水产用）说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/2068/%E5%8A%A0%E5%87%8F%E6%B6%88%E9%BB%84%E6%95%A3%EF%BC%88%E6%B0%B4%E4%BA%A7%E7%94%A8%EF%BC%89%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-pugan",
+      "title": "蒲甘散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1804/%E8%92%B2%E7%94%98%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-qbhb",
+      "title": "青板黄柏散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/2023/%E9%9D%92%E6%9D%BF%E9%BB%84%E6%9F%8F%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-sanhuang-sc",
+      "title": "三黄散（水产用）说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/2136/%E4%B8%89%E9%BB%84%E6%95%A3%EF%BC%88%E6%B0%B4%E4%BA%A7%E7%94%A8%EF%BC%89%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-shkushen",
+      "title": "双黄苦参散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/2091/%E5%8F%8C%E9%BB%84%E8%8B%A6%E5%8F%82%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-sqwh",
+      "title": "山青五黄散说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1394/%E5%B1%B1%E9%9D%92%E4%BA%94%E9%BB%84%E6%95%A3%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vsms-wubeizi",
+      "title": "五倍子末说明书（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】【不良反应】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%9B%BD%E5%86%85%E5%85%BD%E8%8D%AF%E8%AF%B4%E6%98%8E%E4%B9%A6/1585/%E4%BA%94%E5%80%8D%E5%AD%90%E6%9C%AB%EF%BC%882017%E5%B9%B4%E7%89%88%E5%85%BD%E8%8D%AF%E8%B4%A8%E9%87%8F%E6%A0%87%E5%87%86%EF%BC%89.pdf"
+    },
+    {
+      "id": "koi-vstd-blgm",
+      "title": "板蓝根末（2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%85%BD%E8%8D%AF%E5%9B%BD%E5%AE%B6%E6%A0%87%E5%87%86/554/%E4%B8%AD%E8%8D%AF%E6%A0%87%E5%87%86_%E9%83%A8%E5%88%86282.pdf"
+    },
+    {
+      "id": "koi-vstd-djhc",
+      "title": "地锦鹤草散（兽药国家标准，2017年版兽药质量标准）",
+      "locator": "【功能】【主治】【用法与用量】",
+      "url": "http://vdts.ivdc.org.cn:8099/cxPDF/%E5%85%BD%E8%8D%AF%E5%9B%BD%E5%AE%B6%E6%A0%87%E5%87%86/256/%E4%B8%AD%E8%8D%AF%E6%A0%87%E5%87%86_%E9%83%A8%E5%88%86218.pdf"
+    }
+  ],
+  "entries": [
+    {
+      "id": "aeromonas",
+      "ref": "aeromonas",
+      "category": "bacteria",
+      "reportable": {
+        "text": "淡水鱼细菌性败血症属于二类动物疫病（农业农村部公告第573号），嗜水气单胞菌可引起淡水鱼败血症。依《动物防疫法》第三十一条，发现动物染疫或者疑似染疫的，应当立即向所在地农业农村主管部门或者动物疫病预防控制机构报告，并迅速采取隔离等控制措施。疑似时请先报告，不要自行用药，不要转移鱼和水。",
+        "basis": [
+          "koi-moa-gg573",
+          "koi-aepl-2021",
+          "vstd-vac-ah"
+        ]
+      },
+      "actions": [
+        "疑似细菌性败血症时先按上报提示报告。",
+        "隔离病鱼，停止并池、调鱼和出售，病池的鱼和水不要转移。",
+        "检查溶解氧、氨氮、亚硝酸盐，减少投喂，清除残饵。",
+        "工具专池专用，死鱼及时捞出。",
+        "请执业兽医采样做细菌鉴定和药敏后再用药，不要自行用抗菌药；用药后遵守休药期，休药期未满不出售。"
+      ],
+      "tilapia_note": "FAO 资料把运动性气单胞菌败血症列为尼罗罗非鱼主要病害：病鱼失去平衡、游动无力、在水面喘气，鳍和皮肤出血或发炎，眼球突出、角膜混浊，腹部肿胀、内有混浊或带血液体；多为慢性，每天少量死亡。",
+      "drugs": [
+        {
+          "name": "嗜水气单胞菌败血症灭活疫苗"
+        },
+        {
+          "name": "盐酸多西环素粉（水产用）"
+        },
+        {
+          "name": "复方磺胺二甲嘧啶粉（水产用）"
+        },
+        {
+          "name": "硫酸新霉素粉（水产用）"
+        },
+        {
+          "name": "磺胺间甲氧嘧啶钠粉（水产用）"
+        },
+        {
+          "name": "复方磺胺嘧啶粉（水产用）"
+        },
+        {
+          "name": "复方磺胺甲噁唑粉（水产用）"
+        },
+        {
+          "name": "氟甲喹粉"
+        },
+        {
+          "name": "锦心口服液"
+        },
+        {
+          "name": "地锦草末"
+        },
+        {
+          "name": "溴氯海因粉（水产用）"
+        },
+        {
+          "name": "聚维酮碘溶液（水产用）"
+        },
+        {
+          "name": "高碘酸钠溶液（水产用）"
+        },
+        {
+          "name": "浓戊二醛溶液（水产用）"
+        },
+        {
+          "name": "稀戊二醛溶液（水产用）"
+        },
+        {
+          "name": "含氯石灰（水产用）"
+        }
+      ],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准：嗜水气单胞菌败血症灭活疫苗（原文适用“淡水鱼类特别是鲤科鱼”）；治疗用磺胺类、多西环素、新霉素、氟甲喹等处方抗菌药，锦心口服液、地锦草末等中药，以及水体消毒药；须执业兽医诊断后用药，遵守休药期。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "水产养殖生产者应按照产品说明书载明的作用与用途、用法与用量、疗程使用兽药，并依法做好用药记录，使用有休药期规定的兽药必须遵守休药期。",
+          "标有“处方药”的为兽用处方药，须凭执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "tilapia-fao-casip-2009",
+          "vstd-vac-ah",
+          "moa-mbz-2026",
+          "vstd-doxycycline",
+          "vstd-sm2-tmp",
+          "vstd-neomycin",
+          "vstd-smm-na",
+          "vstd-sd-tmp",
+          "vstd-smz-tmp",
+          "vstd-flumequine",
+          "moa-gg804",
+          "vsms-dijincao",
+          "vstd-bcdmh",
+          "vstd-pvp-iodine",
+          "vstd-naio4",
+          "vstd-glutaral-conc",
+          "vstd-glutaral-dil",
+          "vstd-chlorinated-lime"
+        ]
+      }
+    },
+    {
+      "id": "edwardsiella",
+      "ref": "edwardsiella",
+      "category": "bacteria",
+      "actions": [
+        "隔离病鱼，停止并池、调鱼和出售，病池的鱼和水不要转移。",
+        "检查水质，减少投喂，清除残饵和死鱼。",
+        "工具专池专用。",
+        "请执业兽医剖检、做细菌鉴定和药敏后再用药；用药后遵守休药期，休药期未满不出售。"
+      ],
+      "tilapia_note": "FAO 资料：罗非鱼爱德华菌病外部症状不多，剖检可见体腔有血色液体，肝发白、有花斑，脾肿大、暗红，肾肿大、变软。鱼爱德华氏菌病属三类动物疫病（农业农村部公告第573号）。病原库里的两种爱德华氏菌疫苗原文只用于大菱鲆、牙鲆，罗非鱼不适用。",
+      "drugs": [
+        {
+          "name": "恩诺沙星粉（水产用）"
+        },
+        {
+          "name": "盐酸多西环素粉（水产用）"
+        },
+        {
+          "name": "硫酸新霉素粉（水产用）"
+        },
+        {
+          "name": "磺胺间甲氧嘧啶钠粉（水产用）"
+        },
+        {
+          "name": "溴氯海因粉（水产用）"
+        },
+        {
+          "name": "聚维酮碘溶液（水产用）"
+        },
+        {
+          "name": "高碘酸钠溶液（水产用）"
+        },
+        {
+          "name": "浓戊二醛溶液（水产用）"
+        },
+        {
+          "name": "稀戊二醛溶液（水产用）"
+        },
+        {
+          "name": "含氯石灰（水产用）"
+        }
+      ],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用于罗非鱼的：恩诺沙星、多西环素、新霉素、磺胺间甲氧嘧啶钠等处方抗菌药及水体消毒药；两种爱德华氏菌疫苗原文只用于大菱鲆、牙鲆，不适用罗非鱼。须执业兽医诊断后用药，遵守休药期。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "水产养殖生产者应按照产品说明书载明的作用与用途、用法与用量、疗程使用兽药，并依法做好用药记录，使用有休药期规定的兽药必须遵守休药期。",
+          "标有“处方药”的为兽用处方药，须凭执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "tilapia-fao-casip-2009",
+          "koi-moa-gg573",
+          "vstd-enrofloxacin",
+          "vstd-doxycycline",
+          "vstd-neomycin",
+          "vstd-smm-na",
+          "vstd-bcdmh",
+          "vstd-pvp-iodine",
+          "vstd-naio4",
+          "vstd-glutaral-conc",
+          "vstd-glutaral-dil",
+          "vstd-chlorinated-lime",
+          "moa-mbz-2026"
+        ]
+      }
+    },
+    {
+      "id": "streptococcus",
+      "ref": "streptococcus",
+      "category": "bacteria",
+      "actions": [
+        "隔离病鱼，停止并池、调鱼和出售，病池的鱼和水不要转移。",
+        "减少捕捞、分塘、运输等操作；FAO 资料指出操作应激可使慢性感染转为急性暴发。",
+        "检查溶解氧、氨氮、水温，减少投喂，死鱼及时捞出。",
+        "工具专池专用。",
+        "请执业兽医采样做细菌鉴定后再处置；目前未查到国家批准的针对性药物，不要自行用抗菌药。"
+      ],
+      "tilapia_note": "罗非鱼链球菌病是 FAO 列出的尼罗罗非鱼主要病害：病鱼游动无力、乱游，体色发黑，眼球突出且混浊、出血，腹部膨大，鳃盖、口周、肛门和鳍基弥散出血，脾肿大近黑色，死亡率高。FAO 另一份资料指出：脑部是原发感染部位，典型表现为乱游、打转、胸鳍失控；急性期 3–4 天出现症状并有腹水，慢性期以眼球突出为特征；捕捞搬运等操作会使慢性转为急性暴发，死亡可达存栏的 50–60%；其中一种链球菌与越冬受冻罗非鱼发病有关。链球菌病属三类动物疫病（农业农村部公告第573号）。",
+      "drugs": [],
+      "treatment": {
+        "status": "NO_APPROVED_DRUG",
+        "summary": "目前未查到国家批准的针对性药物；须执业兽医诊断后处置。",
+        "prevention": [
+          "通过维持高质量环境以及减少操作压力，经常可以避免病害。（FAO 尼罗罗非鱼资料）",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "tilapia-fao-casip-2009",
+          "tilapia-fao-v9551e-bact",
+          "koi-moa-gg573",
+          "moa-mbz-2026",
+          "ivdc-vdb",
+          "ivdc-sms"
+        ]
+      }
+    },
+    {
+      "id": "ich",
+      "ref": "ich",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查水温、溶解氧、氨氮，减少投喂。",
+        "工具专池专用、清洗消毒。",
+        "请执业兽医刮片镜检确认，不要自行用未批准的药。"
+      ],
+      "tilapia_note": "FAO 资料把小瓜虫列为尼罗罗非鱼主要纤毛虫病之一，寄生于鳃和皮肤。小瓜虫病属三类动物疫病（农业农村部公告第573号）。",
+      "drugs": [],
+      "treatment": {
+        "status": "NO_APPROVED_DRUG",
+        "summary": "目前未查到国家批准的针对性药物；以预防和管理为主。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "tilapia-fao-casip-2009",
+          "koi-moa-gg573",
+          "moa-mbz-2026",
+          "ivdc-vdb",
+          "ivdc-sms"
+        ]
+      }
+    },
+    {
+      "id": "trichodina",
+      "ref": "trichodina",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查水质，减少投喂，清除残饵。",
+        "工具专池专用；鱼苗、幼鱼要勤检查。",
+        "请执业兽医镜检确认后用药。"
+      ],
+      "tilapia_note": "FAO 资料：丽鱼科（罗非鱼所属）幼鱼一离开亲鱼护幼，有时更早，就常大量感染车轮虫类；FAO 也把车轮虫列为尼罗罗非鱼主要纤毛虫病。病原库里的硫酸铜硫酸亚铁粉原文适用鱼种未列罗非鱼，复方甲苯咪唑粉只用于鳗鲡，罗非鱼都不列。",
+      "drugs": [
+        {
+          "name": "苦参末"
+        },
+        {
+          "name": "雷丸槟榔散"
+        }
+      ],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用于罗非鱼的：苦参末、雷丸槟榔散（原文适用“鱼”）。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "水产养殖生产者应按照产品说明书载明的作用与用途、用法与用量、疗程使用兽药，并依法做好用药记录，使用有休药期规定的兽药必须遵守休药期。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "tilapia-fao-casip-2009",
+          "tilapia-fao-v9551e-protozoa",
+          "vstd-kushen",
+          "vstd-leiwan-binglang",
+          "moa-mbz-2026"
+        ]
+      }
+    },
+    {
+      "id": "chilodonella",
+      "ref": "chilodonella",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "越冬期和冬末春初多检查鳃和体表。",
+        "检查水质，减少投喂，清除残饵。",
+        "工具专池专用。",
+        "请执业兽医镜检确认；目前未查到批准用于罗非鱼的针对性药物，不要自行用药。"
+      ],
+      "tilapia_note": "FAO 资料（CIFA 技术文件 31 第5章）：斜管虫在丽鱼科幼鱼中特别常见；以色列越冬养殖的杂交罗非鱼、南非池塘和水库的莫桑比克罗非鱼常大量感染；冬末春初即使水温已回升到 15℃ 以上，仍出现与 C. piscicola 重度感染相关的大批死亡，初冬死亡的鱼则以 C. hexasticha 为主。",
+      "drugs": [],
+      "treatment": {
+        "status": "NO_APPROVED_DRUG",
+        "summary": "病原库所列硫酸铜硫酸亚铁粉原文适用对象为草鱼、鲢、鳙、鲫、鲤、鲈、桂花鱼、鳗鲡、胡子鲇，未列罗非鱼，也没有“等”；罗非鱼目前未查到国家批准的针对性药物。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "tilapia-fao-v9551e-protozoa",
+          "vstd-cuso4-feso4",
+          "moa-mbz-2026"
+        ]
+      }
+    },
+    {
+      "id": "dactylogyrus",
+      "ref": "dactylogyrus",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查溶解氧，注意鱼是否浮头，必要时增氧。",
+        "工具专池专用。",
+        "请执业兽医镜检确认后用药；菊酯类原文鱼苗禁用，用药后遵守休药期。"
+      ],
+      "tilapia_note": "FAO 资料把指环虫、三代虫列为尼罗罗非鱼主要寄生虫病，寄生于体表、鳍或鳃。指环虫病属三类动物疫病（农业农村部公告第573号）。",
+      "drugs": [
+        {
+          "name": "阿苯达唑粉（水产用）"
+        },
+        {
+          "name": "苦参末"
+        },
+        {
+          "name": "氰戊菊酯溶液（水产用）"
+        },
+        {
+          "name": "溴氰菊酯溶液（水产用）"
+        },
+        {
+          "name": "高效氯氰菊酯溶液（水产用）"
+        }
+      ],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用于罗非鱼的：阿苯达唑粉、苦参末及氰戊菊酯、溴氰菊酯、高效氯氰菊酯（处方药，原文鱼苗禁用）。辛硫磷原文“鲷慎用”、敌百虫原文“特种水产动物慎用”，是否包括罗非鱼原文没写明，本资料暂不列。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "水产养殖生产者应按照产品说明书载明的作用与用途、用法与用量、疗程使用兽药，并依法做好用药记录，使用有休药期规定的兽药必须遵守休药期。",
+          "标有“处方药”的为兽用处方药，须凭执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "tilapia-fao-casip-2009",
+          "koi-moa-gg573",
+          "vstd-albendazole",
+          "vstd-kushen",
+          "vstd-fenvalerate",
+          "vstd-deltamethrin",
+          "vstd-beta-cypermethrin",
+          "moa-mbz-2026"
+        ]
+      }
+    },
+    {
+      "id": "gyrodactylus",
+      "ref": "gyrodactylus",
+      "category": "parasite",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查溶解氧，注意鱼是否浮头，必要时增氧。",
+        "工具专池专用。",
+        "请执业兽医镜检确认后用药；菊酯类原文鱼苗禁用，用药后遵守休药期。"
+      ],
+      "tilapia_note": "FAO 资料把指环虫、三代虫列为尼罗罗非鱼主要寄生虫病，寄生于体表、鳍或鳃。三代虫病属三类动物疫病（农业农村部公告第573号）。",
+      "drugs": [
+        {
+          "name": "阿苯达唑粉（水产用）"
+        },
+        {
+          "name": "苦参末"
+        },
+        {
+          "name": "氰戊菊酯溶液（水产用）"
+        },
+        {
+          "name": "溴氰菊酯溶液（水产用）"
+        },
+        {
+          "name": "高效氯氰菊酯溶液（水产用）"
+        }
+      ],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用于罗非鱼的：阿苯达唑粉、苦参末及氰戊菊酯、溴氰菊酯、高效氯氰菊酯（处方药，原文鱼苗禁用）。辛硫磷原文“鲷慎用”、敌百虫原文“特种水产动物慎用”，是否包括罗非鱼原文没写明，本资料暂不列。",
+        "prevention": [
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "水产养殖生产者应按照产品说明书载明的作用与用途、用法与用量、疗程使用兽药，并依法做好用药记录，使用有休药期规定的兽药必须遵守休药期。",
+          "标有“处方药”的为兽用处方药，须凭执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "tilapia-fao-casip-2009",
+          "koi-moa-gg573",
+          "vstd-albendazole",
+          "vstd-kushen",
+          "vstd-fenvalerate",
+          "vstd-deltamethrin",
+          "vstd-beta-cypermethrin",
+          "moa-mbz-2026"
+        ]
+      }
+    },
+    {
+      "id": "tilv",
+      "name": "罗非鱼湖病毒病",
+      "latin": "Tilapia tilapinevirus（罗非鱼湖病毒，TiLV）",
+      "category": "virus",
+      "hosts": "罗非鱼类：野生加利利罗非鱼、养殖尼罗罗非鱼和杂交罗非鱼（尼罗罗非鱼×奥利亚罗非鱼）均有因感染死亡的记录；实验感染可使丝足鲈死亡。已报道的暴发主要是鱼种受害，红罗非鱼鱼种投入网箱后一个月内死亡约 90%",
+      "signs": "眼部病变（晶状体混浊，严重时晶状体破裂），皮肤糜烂；剖检可见脑膜出血，脾和肾中度充血。罗非鱼出现高死亡并伴有眼部病变时应怀疑本病；死亡率最高可达约 90%",
+      "confirmation": "症状不能确诊；须由具备资质的实验室做核酸检测（WOAH 推荐两种实时荧光 RT-PCR 方法），也可用罗非鱼脑细胞或 E-11 细胞做病毒分离",
+      "actions": [
+        "出现大批死亡并伴眼部病变时，立即联系当地水产技术推广机构或动物疫病预防控制机构采样送检。",
+        "立即隔离病鱼，停止并池、调鱼和出售，病池的鱼和水都不要转移。",
+        "不要自行用药：目前没有经过证实能减轻养殖场疫情影响的方法，抗菌药对病毒无效。",
+        "网具、桶、车辆等工具和人员进出前后清洗消毒；死鱼及时捞出，按主管部门要求处理。",
+        "减少捕捞、转塘等应激；检查溶解氧和水质。"
+      ],
+      "tilapia_note": "WOAH 资料：本病与转塘有关，可能与应激有关；未发现温度、盐度等其他风险因素。已有证据提示可能垂直传播（亲鱼性腺、刚孵出的鱼苗检出病毒）。WOAH 已把罗非鱼湖病毒感染列入《水生动物卫生法典》疫病名录；本病不在农业农村部公告第573号名录中。",
+      "images": [],
+      "treatment": {
+        "status": "VACCINE_PREVENTION",
+        "summary": "目前国内没有国家批准的疫苗和治疗药物；以预防和生物安全管理为主，不要滥用抗菌药。",
+        "prevention": [
+          "限制从已知有本病的养殖场和水域调运活罗非鱼，可以限制疫病扩散。",
+          "对工具、车辆、人员采取清洗消毒等通用生物安全措施；常用消毒剂按使用条件使用对罗非鱼湖病毒有效。",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "tilapia-woah-tilv-card",
+          "moa-mbz-2026"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "tilapia-woah-tilv-card",
+        "koi-moa-gg573",
+        "moa-mbz-2026"
+      ]
+    },
+    {
+      "id": "isknv",
+      "name": "传染性脾肾坏死病",
+      "latin": "Megalocytivirus pagrus1 的 ISKNV 基因组（传染性脾肾坏死病毒）",
+      "category": "virus",
+      "hosts": "宿主很广，海水和淡水鱼类 50 多种；ISKNV 基因组感染鳜、美国红鱼、尖吻鲈、尼罗罗非鱼等养殖食用鱼，以及丽鱼科等淡水观赏鱼；各生活阶段都可受害",
+      "signs": "感染鱼可以不显症状；出现症状时可见严重贫血（鳃发白）、游动异常、鳃上出血点、脾和肾肿大、鳍和皮肤出血、眼球突出、腹水和腹部膨大",
+      "confirmation": "症状和组织切片都不能确诊，也不能区分病毒基因组；须由具备资质的实验室做 PCR 等核酸检测，确认基因组还需测序",
+      "reportable": {
+        "text": "传染性脾肾坏死病属于二类动物疫病（农业农村部公告第573号）。依《动物防疫法》第三十一条，发现动物染疫或者疑似染疫的，应当立即向所在地农业农村主管部门或者动物疫病预防控制机构报告，并迅速采取隔离等控制措施。疑似时请先报告，不要自行用药，不要转移鱼和水。",
+        "basis": [
+          "koi-moa-gg573",
+          "koi-aepl-2021"
+        ]
+      },
+      "actions": [
+        "疑似时先按上方提示向当地农业农村主管部门或动物疫病预防控制机构报告。",
+        "立即隔离病鱼，停止并池、调鱼和出售，病池的鱼和水都不要转移。",
+        "不要自行用药，抗菌药对病毒无效。",
+        "工具专池专用、清洗消毒，死鱼及时捞出，按主管部门要求处理。",
+        "检查水质和水温变化，减少惊扰和运输。",
+        "按主管部门或执业兽医的要求采样送检。"
+      ],
+      "tilapia_note": "WOAH 资料：加纳沃尔特湖养殖罗非鱼已发现 ISKNV 感染；水质差、调运发病鱼或疫情后外观健康的鱼、工具在水体间混用、水温波动（尤其升温）都会增加传播风险；鳜的试验中 ISKNV 只在水温 20℃ 以上发病。",
+      "images": [],
+      "treatment": {
+        "status": "VACCINE_PREVENTION",
+        "summary": "国内已批准的鳜传染性脾肾坏死病灭活疫苗（NH0618株）原文“仅用于接种健康鳜”，罗非鱼不适用；目前没有批准用于罗非鱼的疫苗和治疗药物，以预防和生物安全管理为主。",
+        "prevention": [
+          "保持水质，不调运发病鱼和疫情后外观健康的鱼，工具不在不同水体间混用。",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。"
+        ],
+        "basis": [
+          "tilapia-woah-mpagrus1-card",
+          "moa-mbz-2026",
+          "koi-moa-gg573"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "tilapia-woah-mpagrus1-card",
+        "koi-moa-gg573",
+        "koi-aepl-2021",
+        "moa-mbz-2026"
+      ]
+    },
+    {
+      "id": "columnaris",
+      "name": "柱状黄杆菌病（烂鳃病）",
+      "latin": "Flavobacterium columnare（柱状黄杆菌）",
+      "category": "bacteria",
+      "hosts": "尼罗罗非鱼（FAO 列为罗非鱼主要病害之一）；也感染草鱼、青鱼、鳙、鲤等",
+      "signs": "鳍破损，皮肤和鳍上出现不规则的发白到灰色斑块；鳃发白，有坏死灶",
+      "confirmation": "症状和其他鳃病相似，不能只看外观；由执业兽医或专业人员取鳃和体表病灶镜检，并做细菌分离鉴定",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼，工具专池专用。",
+        "检查水质，清除池底残饵、粪便等有机物。",
+        "减少投喂，清除残饵和死鱼，适当换水，降低密度。",
+        "操作轻柔，避免擦伤鳃和体表。",
+        "请执业兽医诊断后再用药；抗菌药为处方药，须凭处方使用，用药后遵守休药期。"
+      ],
+      "tilapia_note": "FAO《中国综合养鱼》资料（以草鱼等为主）：细菌性烂鳃病水温 15℃ 以下很少发生，20℃ 以上开始流行。",
+      "images": [],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "以下药物原文批准用于烂鳃（泛指），原文没有点名柱状黄杆菌：恩诺沙星粉（处方药），以及大黄末、三黄散等中药；须执业兽医诊断后用药，遵守休药期。",
+        "drugs": [
+          {
+            "name": "恩诺沙星粉（水产用）",
+            "type": "CHEMICAL",
+            "prescription": true,
+            "applies_to": "水产养殖动物",
+            "indication": "氟喹诺酮类抗菌药。用于治疗水产养殖动物由细菌性感染引起的出血性败血症、烂鳃病、打印病、肠炎病、赤鳍病、爱德华氏菌病等疾病。",
+            "dose": "以恩诺沙星计。拌饵投喂：一次量，每1kg体重，10～20mg。",
+            "course": "连用5～7日。",
+            "withdrawal": "500度日",
+            "not_for": "标准未列",
+            "notes": "不良反应：可致幼年动物脊椎病变和影响软骨生长；可致消化系统不良反应。避免与含阳离子（Al³⁺、Mg²⁺、Ca²⁺、Fe²⁺、Zn²⁺）的物质等同时内服；避免与四环素、利福平、甲砜霉素和氟苯尼考等有拮抗作用的药物配伍。",
+            "basis": [
+              "vstd-enrofloxacin",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "大黄末",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】健胃消食，泻热通肠，凉血解毒，破积行瘀。【主治】……鱼肠炎，烂腮，腐皮。",
+            "dose": "……拌饵投喂：每1kg体重，鱼5～10g；泼洒鱼池：每1m³水体，鱼2.5～4g。",
+            "course": "说明书未写疗程",
+            "withdrawal": "说明书未列；明白纸2号：无需制定",
+            "not_for": "说明书未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-dahuangmo-cvp",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "大黄末（水产用）",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】健胃消食，泻热通肠，凉血解毒，破积行瘀。【主治】细菌性烂鳃、赤皮、腐皮和烂尾病。",
+            "dose": "全池泼洒，每1m³水体，鱼2.5～4g。",
+            "course": "连用3日。",
+            "withdrawal": "说明书范本未列；明白纸2号：无需制定",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-dahuangmo-sc",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "大黄芩鱼散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼、虾",
+            "indication": "【功能】清热解毒。【主治】烂鳃。",
+            "dose": "拌饵投喂：每1kg体重，鱼、虾1g。",
+            "course": "连用3日。",
+            "withdrawal": "说明书未列；明白纸2号：无需制定",
+            "not_for": "说明书未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。【注意事项】暂无规定。",
+            "basis": [
+              "koi-vsms-dhqy-cvp",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "穿梅三黄散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌性败血症，肠炎，烂鳃与赤皮病。",
+            "dose": "拌饵投喂：每1kg体重，鱼0.6g。",
+            "course": "连用3～5日，必要时15日后可重复用药。",
+            "withdrawal": "说明书未列；明白纸2号：无需制定",
+            "not_for": "说明书未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。【注意事项】暂无规定。",
+            "basis": [
+              "koi-vsms-cmsh-cvp",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "大黄芩蓝散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒，凉血止血。【主治】细菌感染引起的出血、烂鳃、肠炎与赤皮。",
+            "dose": "拌饵投喂，每1kg体重，鱼0.5g。",
+            "course": "连用5日。",
+            "withdrawal": "说明书范本未列；明白纸2号：无需制定",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-dhql",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "大黄五倍子散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼、鳖",
+            "indication": "【功能】清热解毒、收湿敛疮。【主治】细菌性肠炎、烂鳃、烂肢、疖疮与腐皮病。",
+            "dose": "拌饵投喂，每1kg体重，鱼、鳖0.5～1.0g。",
+            "course": "连用5～7日。",
+            "withdrawal": "说明书范本未列；明白纸2号：无需制定",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-dhwbz",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "三黄散（水产用）",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌性败血症、烂鳃、肠炎和赤皮。",
+            "dose": "拌饵投喂：每1kg体重，鱼0.5g。",
+            "course": "连用4～6日。",
+            "withdrawal": "说明书范本未列；明白纸2号：无需制定",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-sanhuang-sc",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "山青五黄散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热泻火，理气活血。【主治】细菌性烂鳃、肠炎、赤皮和败血症。",
+            "dose": "拌饵投喂，每1kg体重，鱼2.5g。",
+            "course": "连用5日。",
+            "withdrawal": "说明书范本未列；明白纸2号：无需制定",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-sqwh",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "双黄苦参散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌性肠炎、烂鳃与赤皮。",
+            "dose": "拌饵投喂：每1kg体重，鱼2g。",
+            "course": "连用3～5日。",
+            "withdrawal": "说明书范本未列；明白纸2号：无需制定",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-shkushen",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "加减消黄散（水产用）",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热泻火，消肿解毒。【主治】细菌性肠炎、赤皮、出血与烂鳃。",
+            "dose": "拌饵投喂，治疗，一次量，每1kg体重，鱼0.2g，一日2次，连用5～7日；预防，每1kg体重，鱼0.1g，连用2日，每月用药1～2次。",
+            "course": "见用法用量（原文按治疗、预防分别写明）",
+            "withdrawal": "说明书范本未列；明白纸2号：无需制定",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-jjxh",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "地锦鹤草散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒，止血止痢。【主治】烂鳃、赤皮、肠炎、白头白嘴等细菌性疾病。",
+            "dose": "拌饵投喂：每1kg体重，鱼0.5～1g，连用3～5日。预防，疾病流行季节拌饵投喂，每1kg体重，鱼，0.5g，隔15日重复投喂1次。",
+            "course": "见用法用量（原文按治疗、预防分别写明）",
+            "withdrawal": "标准未列；明白纸2号：无需制定",
+            "not_for": "标准未列",
+            "notes": "标准未列",
+            "basis": [
+              "koi-vstd-djhc",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "板蓝根末",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热，解毒，凉血。【主治】细菌性肠炎、烂鳃和败血症。",
+            "dose": "拌饵投喂，每1kg体重，鱼0.5～1g。",
+            "course": "连用3～5日。",
+            "withdrawal": "标准未列；明白纸2号：无需制定",
+            "not_for": "标准未列",
+            "notes": "标准未列",
+            "basis": [
+              "koi-vstd-blgm",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "青板黄柏散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌性败血症、肠炎、烂鳃、竖鳞与腐皮。",
+            "dose": "拌饵投喂：每1kg体重，鱼0.3g。",
+            "course": "连用3～5日。",
+            "withdrawal": "说明书范本未列；明白纸2号：无需制定",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-qbhb",
+              "moa-mbz-2026"
+            ]
+          },
+          {
+            "name": "蒲甘散",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "鱼",
+            "indication": "【功能】清热解毒。【主治】细菌感染引起的败血症、肠炎、烂鳃、竖鳞与腐皮。",
+            "dose": "拌饵投喂，每1kg体重，鱼0.3g。",
+            "course": "连用5日。",
+            "withdrawal": "说明书范本未列；明白纸2号：无需制定",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-pugan",
+              "moa-mbz-2026"
+            ]
+          }
+        ],
+        "prevention": [
+          "水产养殖生产者应按照产品说明书载明的作用与用途、用法与用量、疗程使用兽药，并依法做好用药记录，使用有休药期规定的兽药必须遵守休药期。",
+          "标有“处方药”的为兽用处方药，须凭执业兽医开具的处方购买和使用。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。"
+        ],
+        "basis": [
+          "tilapia-fao-casip-2009",
+          "koi-fao-ac264e",
+          "moa-mbz-2026",
+          "vstd-enrofloxacin",
+          "koi-vsms-dahuangmo-cvp",
+          "koi-vsms-dahuangmo-sc",
+          "koi-vsms-dhqy-cvp",
+          "koi-vsms-cmsh-cvp",
+          "koi-vsms-dhql",
+          "koi-vsms-dhwbz",
+          "koi-vsms-sanhuang-sc",
+          "koi-vsms-sqwh",
+          "koi-vsms-shkushen",
+          "koi-vsms-jjxh",
+          "koi-vstd-djhc",
+          "koi-vstd-blgm",
+          "koi-vsms-qbhb",
+          "koi-vsms-pugan"
+        ]
+      },
+      "sources": [
+        "tilapia-fao-casip-2009",
+        "koi-fao-ac264e"
+      ]
+    },
+    {
+      "id": "saprolegnia",
+      "name": "水霉病",
+      "latin": "Saprolegnia spp.（水霉；FAO 罗非鱼资料列 Saprolegnia parasitica）",
+      "category": "fungus",
+      "hosts": "各种养殖鱼类的各个发育阶段；FAO 把水霉病列为尼罗罗非鱼主要病害之一",
+      "signs": "游动无力；体表长出白色、灰色或褐色、像棉絮一样的菌落；肌肉出现开放性损伤",
+      "confirmation": "肉眼可见棉絮状菌丝，由专业人员取样镜检确认",
+      "actions": [
+        "隔离病鱼，停止并池和调鱼。",
+        "检查鱼体有无伤口；水霉多从捕捞、运输、放养时造成的伤口侵入。",
+        "检查水温和水质，及时捞出死鱼和残饵。",
+        "请执业兽医确认后用药。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "APPROVED_DRUGS",
+        "summary": "国家批准可用：五倍子末（中药，原文主治水产动物水霉病、鳃霉病）。",
+        "drugs": [
+          {
+            "name": "五倍子末",
+            "type": "TCM",
+            "prescription": false,
+            "applies_to": "水产动物",
+            "indication": "【功能】敛疮止血。【主治】水产动物水霉病、鳃霉病。",
+            "dose": "拌饵投喂：每1kg体重，水产动物0.1～0.2g，每日3次，连用5～7日。泼洒：每1m³水体，水产动物0.3g，每日1次，连用2日。浸浴：每1m³水体，水产动物2～4g，浸30分钟。",
+            "course": "见用法用量（原文按用法分别写明）",
+            "withdrawal": "说明书范本未列；明白纸2号：无需制定",
+            "not_for": "说明书范本未列",
+            "notes": "【不良反应】按规定剂量使用，暂未见不良反应。",
+            "basis": [
+              "koi-vsms-wubeizi",
+              "moa-mbz-2026"
+            ]
+          }
+        ],
+        "prevention": [
+          "捕捞、运输、放养时避免鱼体受伤。",
+          "水产养殖生产者应按照产品说明书载明的作用与用途、用法与用量、疗程使用兽药，并依法做好用药记录，使用有休药期规定的兽药必须遵守休药期。",
+          "购买正规兽药：包装须有农业农村部核发的兽药产品批准文号（或进口兽药注册证号）和兽药追溯二维码；可在中国兽药信息网“国家兽药基础数据库”查询。",
+          "水产养殖规范用药“五个不用”：一不用禁停用药物；二不用假劣兽药；三不用原料药；四不用人用药；五不用未批准为水产养殖用兽药的药物。"
+        ],
+        "basis": [
+          "tilapia-fao-casip-2009",
+          "koi-fao-ac264e",
+          "koi-vsms-wubeizi",
+          "moa-mbz-2026"
+        ]
+      },
+      "sources": [
+        "tilapia-fao-casip-2009",
+        "koi-fao-ac264e",
+        "koi-vsms-wubeizi"
+      ]
+    }
+  ],
+  "image_candidates": [
+    {
+      "entry_id": "tilv",
+      "kind": "MICROSCOPE",
+      "caption": "人工感染罗非鱼湖病毒的尼罗罗非鱼肝、肾等器官组织切片病变随时间变化（论文图 3）",
+      "credit": "Mugimba KK, Lamkhannat M, Dubey S, Mutoloki S, Munang'andu HM, Evensen Ø.（Scientific Reports 2020）",
+      "license": "CC BY（Europe PMC 标注 cc by；下载前核对版本号）",
+      "source_url": "https://doi.org/10.1038/s41598-020-73781-y",
+      "page_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7684318/",
+      "why": "尼罗罗非鱼本种、明确开放授权；只有显微图，没有外观照片"
+    },
+    {
+      "entry_id": "tilv",
+      "kind": "SYMPTOM",
+      "caption": "检出罗非鱼湖病毒的野生罗非鱼和红鳍银鲫：体色异常、掉鳞、眼部异常、肝苍白有斑块（论文图 1）",
+      "credit": "Abdullah A, Pazai AMM, Ridzuan MSM, et al.（Veterinary World 2022）",
+      "license": "CC BY（Europe PMC 标注 cc by；下载前核对版本号）",
+      "source_url": "https://doi.org/10.14202/vetworld.2022.1097-1106",
+      "page_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9178594/",
+      "why": "有外观症状；但图中混有红鳍银鲫，鱼同时分离到气单胞菌等细菌，症状不全是 TiLV 所致，选用前需裁图并改说明"
+    },
+    {
+      "entry_id": "isknv",
+      "kind": "SYMPTOM",
+      "caption": "人工感染 ISKNV 的濒死尼罗罗非鱼幼鱼：体色发黑、鳃苍白、内脏苍白、脾萎缩（论文图 1）",
+      "credit": "França e Silva TM, de Queiróz GA, Leal CAG.（Animals 2024）",
+      "license": "CC BY（Europe PMC 标注 cc by；下载前核对版本号）",
+      "source_url": "https://doi.org/10.3390/ani14030452",
+      "page_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10854590/",
+      "why": "尼罗罗非鱼本种、明确开放授权"
+    },
+    {
+      "entry_id": "isknv",
+      "kind": "MICROSCOPE",
+      "caption": "人工感染 ISKNV 的尼罗罗非鱼脾、肾组织切片：可见含胞质内嗜碱性包涵体的巨大细胞（HE 染色，论文图 3）",
+      "credit": "França e Silva TM, de Queiróz GA, Leal CAG.（Animals 2024）",
+      "license": "CC BY（Europe PMC 标注 cc by；下载前核对版本号）",
+      "source_url": "https://doi.org/10.3390/ani14030452",
+      "page_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10854590/",
+      "why": "巨大细胞是 WOAH 资料所说的典型组织学变化"
+    },
+    {
+      "entry_id": "columnaris",
+      "kind": "SYMPTOM",
+      "caption": "尼罗罗非鱼鳃丝出血、溃烂，体表变色，鳃丝上有黄色菌落（论文图 1；病原为 Flavobacterium davisii）",
+      "credit": "Xu Y, Wang S, Zhou Y, et al.（Biology 2024）",
+      "license": "CC BY（Europe PMC 标注 cc by；下载前核对版本号）",
+      "source_url": "https://doi.org/10.3390/biology13110894",
+      "page_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11592246/",
+      "why": "罗非鱼烂鳃外观；但病原写作 F. davisii，不是条目写的 F. columnare，是否可用请用户定；不行就沿用锦鲤库 koi-columnaris-1/2/3（金鱼、锦鲤，非罗非鱼）"
+    },
+    {
+      "entry_id": "saprolegnia",
+      "kind": "SYMPTOM",
+      "caption": "人工感染寄生水霉的尼罗罗非鱼：体侧和鳍上棉絮状菌丝团，伴皮肤出血性溃疡（论文图 1）",
+      "credit": "El Gamal SA, Adawy RS, Zaki VH, Zahran E.（Scientific Reports 2023）",
+      "license": "CC BY（Europe PMC 标注 cc by；下载前核对版本号）",
+      "source_url": "https://doi.org/10.1038/s41598-023-36892-w",
+      "page_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10279727/",
+      "why": "尼罗罗非鱼本种、明确开放授权"
+    },
+    {
+      "entry_id": "saprolegnia",
+      "kind": "MICROSCOPE",
+      "caption": "感染寄生水霉的尼罗罗非鱼皮肤切片：PAS 染色可见红色菌丝（论文图 6C）",
+      "credit": "El Gamal SA, Adawy RS, Zaki VH, Zahran E.（Scientific Reports 2023）",
+      "license": "CC BY（Europe PMC 标注 cc by；下载前核对版本号）",
+      "source_url": "https://doi.org/10.1038/s41598-023-36892-w",
+      "page_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10279727/",
+      "why": "同一论文的显微图，需裁取 C 小图"
+    }
+  ],
+  "rejected": [
+    {
+      "name": "弗朗西斯菌病（Francisella orientalis）",
+      "reason": "未找到 WOAH 手册或疫病卡、FAO 技术文件、国标行标或农业农村部文件的出处；检索到的只有期刊论文、学位论文和一份 FAO 会议演示稿（不属于技术文件），按“查不到权威出处不上”处理。也不在农业农村部公告第573号名录内，明白纸2号没有主治点名该病的药。"
+    }
+  ]
+}
