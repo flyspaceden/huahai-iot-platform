@@ -180,3 +180,20 @@ it('选作物时栏目叫病虫害档案，并显示作物免责声明', () => {
   pick('鱼类通用')
   expect(screen.getByRole('button', {name: '病原档案'})).toBeInTheDocument()
 })
+
+it('顶部说明：作物、罗非鱼换成按品种的说明和该品种资料版本，鱼类通用不变', () => {
+  render(<KnowledgeWorkspace stationName="测试基地"/>)
+  const intro = () => document.querySelector('.kb-intro') as HTMLElement
+  const FISH_INTRO = `从水体变化，找到需要核查的病原按病原查条件、查证据、查下一步。环境线索需要与养殖品种、症状及检测结果一起判断。整理候选版 ${catalog.version}`
+  expect(intro().textContent).toBe(FISH_INTRO)
+  pick('荔枝')
+  expect(within(intro()).getByRole('heading', {name: '按品种查病虫害：看症状、怎么确认、怎么防，以及国家登记的用药。'})).toBeInTheDocument()
+  expect(intro().textContent).not.toMatch(/水体|病原/)
+  expect(within(intro()).getByText(`整理候选版 ${cropFixture.version}`)).toBeInTheDocument()
+  pick('罗非鱼')
+  expect(within(intro()).getByRole('heading', {name: '按品种查病虫害：看症状、怎么确认、怎么防，以及国家登记的用药。'})).toBeInTheDocument()
+  expect(intro().textContent).not.toMatch(/水体|病原/)
+  expect(within(intro()).getByText(`整理候选版 ${tilapiaFixture.version}`)).toBeInTheDocument()
+  pick('鱼类通用')
+  expect(intro().textContent).toBe(FISH_INTRO)
+})
