@@ -2276,7 +2276,26 @@
         "natesc-lychee-2026",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-litchi-stink-bug-1.webp",
+          "thumb": "crop-litchi-stink-bug-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "荔枝蝽成虫",
+          "credit": "Charles Lam from Hong Kong, China",
+          "license": "CC BY-SA 2.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Tessaratoma_papillosa_adult.jpg"
+        },
+        {
+          "file": "crop-litchi-stink-bug-2.webp",
+          "thumb": "crop-litchi-stink-bug-2-thumb.webp",
+          "kind": "PEST",
+          "caption": "荔枝蝽若虫（拍摄于龙眼树上）",
+          "credit": "Thomas Brown",
+          "license": "CC BY 2.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Lychee_Stink_Bug_Nymph_(Tessaratoma_papillosa)_(5780334127).jpg"
+        }
+      ]
     },
     {
       "id": "litchi-erinose-mite",
@@ -2323,7 +2342,26 @@
         "moa-rz-2025-qs2",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-litchi-erinose-mite-1.webp",
+          "thumb": "crop-litchi-erinose-mite-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "荔枝叶片上的瘿螨毛毡状为害",
+          "credit": "Forest and Kim Starr",
+          "license": "CC BY 3.0 US",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Starr-090421-6246-Litchi_chinensis-leaves_with_lychee_erinose_mite-Pukalani-Maui_(41353157841).jpg"
+        },
+        {
+          "file": "crop-litchi-erinose-mite-2.webp",
+          "thumb": "crop-litchi-erinose-mite-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "荔枝叶片瘿螨为害状",
+          "credit": "Forest and Kim Starr",
+          "license": "CC BY 3.0 US",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Starr-180406-0777-Litchi_chinensis-leaves_with_erinose_mite-DOFAW_Arboretum_Hilo-Hawaii_(26498177947).jpg"
+        }
+      ]
     },
     {
       "id": "litchi-looper",
@@ -2522,7 +2560,17 @@
         "gx-yulin-10",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-litchi-longicorn-1.webp",
+          "thumb": "crop-litchi-longicorn-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "龟背天牛成虫（馆藏标本照）",
+          "credit": "Noël Mal",
+          "license": "CC BY-SA 4.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Aristobia_testudo_(from_projects.biodiversity.be)_ID-707.jpg"
+        }
+      ]
     },
     {
       "id": "longan-witches-broom",
@@ -2636,7 +2684,26 @@
         "叶面喷施氨基寡糖素等免疫诱抗剂，提高抗寒、抗病性。",
         "选用抗（耐）病品种，与非茄科作物轮作倒茬。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-late-blight-1.webp",
+          "thumb": "crop-tomato-late-blight-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄晚疫病：叶片褐色坏死大斑",
+          "credit": "Scot Nelson from Honolulu, Hawaii, USA",
+          "license": "CC0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Late_blight_of_tomato_caused_by_Phytophthora_infestans_(5815188381).jpg"
+        },
+        {
+          "file": "crop-tomato-late-blight-2.webp",
+          "thumb": "crop-tomato-late-blight-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄晚疫病重症植株",
+          "credit": "Mary Ann Hansen, Virginia Polytechnic Institute and State University, United States",
+          "license": "CC BY 3.0 US",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Phytophthora_infestans_(late_blight)_on_tomato.jpg"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "以降湿、清除中心病株等农艺措施为主，发病前或发病初期用登记药剂保护。",
@@ -2810,7 +2877,26 @@
         "温室内控制好温度和湿度，加强通风透光。",
         "结果期定期摘除下部病叶，深埋或烧毁。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-early-blight-1.webp",
+          "thumb": "crop-tomato-early-blight-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄早疫病：叶片同心轮纹病斑",
+          "credit": "Clemson University - USDA Cooperative Extension Slide Series",
+          "license": "CC BY 3.0 US",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Alternaria_solani_-_leaf_lesions.jpg"
+        },
+        {
+          "file": "crop-tomato-early-blight-2.webp",
+          "thumb": "crop-tomato-early-blight-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄早疫病叶片",
+          "credit": "Dwight Sipler from Stow, MA, USA",
+          "license": "CC BY 2.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Early_blight_on_tomato_leaves_(7871930010).jpg"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "轮作、高垄、通风降湿、摘除下部病叶为主，发病前或初期用登记药剂。",
@@ -3148,7 +3234,26 @@
         "空气相对湿度宜控制在50%～60%，用滴灌、微喷少量多次浇水。",
         "选用抗（耐）病品种，覆膜膜下暗灌降低设施内空气湿度。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-leaf-mold-1.webp",
+          "thumb": "crop-tomato-leaf-mold-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄叶霉病：叶背霉层",
+          "credit": "Goldlocki",
+          "license": "CC BY-SA 3.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:TomateBlattUnterseiteSamtfleckenCladosporiumfulvum.jpg"
+        },
+        {
+          "file": "crop-tomato-leaf-mold-2.webp",
+          "thumb": "crop-tomato-leaf-mold-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄叶霉病叶片症状",
+          "credit": "Elizabeth Bush, Virginia Polytechnic Institute and State University",
+          "license": "CC BY 3.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Tomato_Leaf_Mold.jpg"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "先确诊（与拟粉孢白粉病区分），再以降湿、摘除病老叶为主，配合登记药剂。",
@@ -3294,7 +3399,17 @@
         "配方施肥、合理密植，适时浇水，棚内保持一定湿度，防止形成干燥环境。",
         "定植前可高温闷棚。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-powdery-mildew-1.webp",
+          "thumb": "crop-tomato-powdery-mildew-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄白粉病：叶面白粉（欧洲常见类型，非北京发现的辣椒拟粉孢型）",
+          "credit": "Schlaghecken Josef",
+          "license": "CC BY 4.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Tomaten-Echter_Mehltau-JS-1.jpg"
+        }
+      ],
       "treatment": {
         "status": "NO_REGISTERED_DRUG",
         "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
@@ -3333,7 +3448,26 @@
         "培育壮苗，移栽时少伤根，减少细菌从伤口侵入。",
         "与非茄科作物轮作倒茬。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-bacterial-wilt-1.webp",
+          "thumb": "crop-tomato-bacterial-wilt-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄青枯病：植株萎蔫",
+          "credit": "Clemson University - USDA Cooperative Extension Slide Series, Bugwood.org",
+          "license": "Public domain",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Ralstonia_solanacearum_symptoms.jpg"
+        },
+        {
+          "file": "crop-tomato-bacterial-wilt-2.webp",
+          "thumb": "crop-tomato-bacterial-wilt-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄青枯病田间症状",
+          "credit": "Scot Nelson",
+          "license": "CC0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Tomato_Bacterial_wilt_(Pathogen_Ralstonia_solanacearum)_(12091835495).jpg"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "以调酸、壮苗少伤根、轮作为主；登记药剂多为灌根、苗床泼浇，宜在发病前或初期用。",
@@ -3649,7 +3783,17 @@
         "盛夏6-8月日光高温消毒：拉秧后清残株杂草、深翻，撒碎稻草或麦秸和生石灰（各500千克/亩），旋耕后灌水覆膜、密闭棚室10-15天，遇持续阴雨延长到20-30天。",
         "夏季休耕时还可铺秸秆、有机肥和腐熟剂后深翻、浇水覆膜，高温处理20—30天，缓解盐渍化、预防土传病害。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-root-knot-nematode-1.webp",
+          "thumb": "crop-tomato-root-knot-nematode-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄根结线虫病：根上的根结",
+          "credit": "Plant pests and diseases",
+          "license": "CC0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Tomato_(Solanum_lycopersicum)-_Galling_from_root-knot_nematodes.jpg"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "以无病土育苗、清除病残体、夏季高温闷棚为主；登记药剂多在移栽前后沟施、穴施或灌根一次。",
@@ -3819,7 +3963,26 @@
         "发生初期释放天敌：丽蚜小蜂2000头/亩、隔7—10天一次、连放3—5次，或烟盲蝽1—2头/平方米、隔7天一次、连放2—3次。",
         "用熊蜂授粉的棚室，不可使用吡虫啉、噻虫嗪、高效氟氯氰菊酯等农药。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-whitefly-1.webp",
+          "thumb": "crop-tomato-whitefly-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "烟粉虱成虫",
+          "credit": "Stephen Ausmus",
+          "license": "Public domain",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Bemisia_tabaci_from_USDA_2.jpg"
+        },
+        {
+          "file": "crop-tomato-whitefly-2.webp",
+          "thumb": "crop-tomato-whitefly-2-thumb.webp",
+          "kind": "PEST",
+          "caption": "烟粉虱若虫（叶背）",
+          "credit": "division, CSIRO",
+          "license": "CC BY 3.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:CSIRO_ScienceImage_1489_Silverleaf_whitefly_Bemisia_tabaci_biotype_B.jpg"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "防虫网、黄板和天敌为主；虫口低时及早用药，注意轮换。用熊蜂授粉的棚室避开噻虫嗪。",
@@ -3992,7 +4155,17 @@
         "通风口、出入口覆盖40-60目防虫网，悬挂黄板诱杀。",
         "释放姬小蜂或潜蝇茧蜂等天敌。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-leafminer-fly-1.webp",
+          "thumb": "crop-tomato-leafminer-fly-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "三叶草斑潜蝇成虫",
+          "credit": "Lonsdale O, Murphy ST, Scheffer SJ",
+          "license": "CC BY 4.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Liriomyza_trifolii_male.jpg"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "防虫网、黄板、天敌为主；虫口低时及早防治。",
@@ -4100,7 +4273,17 @@
         "通风口、出入口覆盖40-60目防虫网；悬挂蓝板诱杀。",
         "发生初期释放天敌：小花蝽类500头/亩、隔7—10天一次、连放2—4次；或根部撒施剑毛帕厉螨、叶部撒施巴氏新小绥螨或胡瓜新小绥螨（各100—200头/平方米）。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-thrips-1.webp",
+          "thumb": "crop-tomato-thrips-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "西花蓟马成虫",
+          "credit": "Jesse Rorabaugh",
+          "license": "CC0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Frankliniella_occidentalis_14827630.jpg"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "防虫网、蓝板、天敌为主；番茄上登记药物较少，其中溴氰虫酰胺只登记在苗期苗床喷淋。",
@@ -4235,7 +4418,26 @@
         "监测到成虫即可释放螟黄赤眼蜂、短管赤眼蜂或小花蝽、烟盲蝽等天敌。",
         "用药时机：诱蛾量突增（较前一日增加3—5倍）后5—8天，或初见幼虫潜道时；宜在非雨天日落后喷药，喷匀叶片正反面。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-tuta-absoluta-1.webp",
+          "thumb": "crop-tomato-tuta-absoluta-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "番茄潜叶蛾成虫",
+          "credit": "Marja van der Straten, NVWA Plant Protection Service, Bugwood.org",
+          "license": "CC BY 3.0 US",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Tuta_absoluta_5432149.jpg"
+        },
+        {
+          "file": "crop-tomato-tuta-absoluta-2.webp",
+          "thumb": "crop-tomato-tuta-absoluta-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄潜叶蛾为害果实",
+          "credit": "Metin GULESCI, Leaf Tobacco, Bugwood.org",
+          "license": "CC BY 3.0 US",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Tuta_absoluta_Tomato_loss.jpg"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "以清洁育苗、防虫网、迷向和性诱、天敌为主；番茄上登记的只有乙基多杀菌素和苏云金杆菌G033A两种有效成分（按“潜叶蛾”登记）。",
@@ -4326,7 +4528,35 @@
         "繁殖高峰（5—7月）前的4月集中防治；可在林间悬挂释放性信息素的迷向丝，干扰成虫交配繁殖。",
         "配合使用粘虫胶、诱虫灯等物理防治方法。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-agarwood-heortia-vitessoides-1.webp",
+          "thumb": "crop-agarwood-heortia-vitessoides-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "黄野螟成虫（斯里兰卡辛哈拉加森林）",
+          "credit": "Charles J. Sharp",
+          "license": "CC BY-SA 4.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Heortia_vitessoides.jpg"
+        },
+        {
+          "file": "crop-agarwood-heortia-vitessoides-2.webp",
+          "thumb": "crop-agarwood-heortia-vitessoides-2-thumb.webp",
+          "kind": "PEST",
+          "caption": "黄野螟成虫（台湾新北林口）",
+          "credit": "Noroi",
+          "license": "CC0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Heortia_vitessoides_on_painted_wall.jpg"
+        },
+        {
+          "file": "crop-agarwood-heortia-vitessoides-3.webp",
+          "thumb": "crop-agarwood-heortia-vitessoides-3-thumb.webp",
+          "kind": "PEST",
+          "caption": "黄野螟成虫",
+          "credit": "LiCheng Shih",
+          "license": "CC BY 2.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Heortia_vitessoides_(35532878676).jpg"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "未查到点名登记在沉香（白木香）上的药物；以下为按大类登记（登记作物“林木”、防治对象“食叶害虫”）的药物，标签未针对沉香叶、沉香药材的采收规定安全间隔期。以农艺、物理和生物措施为主。",

@@ -565,7 +565,26 @@
         "减少捕捞、转塘等应激；检查溶解氧和水质。"
       ],
       "tilapia_note": "WOAH 资料：本病与转塘有关，可能与应激有关；未发现温度、盐度等其他风险因素。已有证据提示可能垂直传播（亲鱼性腺、刚孵出的鱼苗检出病毒）。WOAH 已把罗非鱼湖病毒感染列入《水生动物卫生法典》疫病名录；本病不在农业农村部公告第573号名录中。",
-      "images": [],
+      "images": [
+        {
+          "file": "tilapia-tilv-1.webp",
+          "thumb": "tilapia-tilv-1-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "人工感染罗非鱼湖病毒的尼罗罗非鱼肝、肾组织切片：感染前后各时间点的病变（论文图 3 a–i）",
+          "credit": "Mugimba KK, Lamkhannat M, Dubey S, Mutoloki S, Munang'andu HM, Evensen Ø.（Scientific Reports 2020）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7684318/"
+        },
+        {
+          "file": "tilapia-tilv-2.webp",
+          "thumb": "tilapia-tilv-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "检出罗非鱼湖病毒的野生罗非鱼：体色异常等外观变化（箭头）；同一批鱼还分离到气单胞菌等细菌，症状不全由该病毒引起（论文图 1 左上小图，已裁去红鳍银鲫）",
+          "credit": "Abdullah A, Pazai AMM, Ridzuan MSM, et al.（Veterinary World 2022）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9178594/"
+        }
+      ],
       "treatment": {
         "status": "VACCINE_PREVENTION",
         "summary": "目前国内没有国家批准的疫苗和治疗药物；以预防和生物安全管理为主，不要滥用抗菌药。",
@@ -611,7 +630,26 @@
         "按主管部门或执业兽医的要求采样送检。"
       ],
       "tilapia_note": "WOAH 资料：尼罗罗非鱼为易感种；水质差、调运发病鱼或疫情后外观健康的鱼、工具在水体间混用、水温波动（尤其升温）都会增加传播风险；鳜的试验中 ISKNV 只在水温 20℃ 以上发病。",
-      "images": [],
+      "images": [
+        {
+          "file": "tilapia-isknv-1.webp",
+          "thumb": "tilapia-isknv-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "人工感染 ISKNV 的濒死尼罗罗非鱼幼鱼：体色发黑、鳃苍白、内脏苍白、脾萎缩（论文图 1）",
+          "credit": "França e Silva TM, de Queiróz GA, Leal CAG.（Animals 2024）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10854590/"
+        },
+        {
+          "file": "tilapia-isknv-2.webp",
+          "thumb": "tilapia-isknv-2-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "人工感染 ISKNV 的尼罗罗非鱼脾组织切片：含胞质内嗜碱性包涵体的巨大细胞（箭头，HE 染色，论文图 3A）",
+          "credit": "França e Silva TM, de Queiróz GA, Leal CAG.（Animals 2024）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10854590/"
+        }
+      ],
       "treatment": {
         "status": "VACCINE_PREVENTION",
         "summary": "国内已批准的鳜传染性脾肾坏死病灭活疫苗（NH0618株）原文“仅用于接种健康鳜”，罗非鱼不适用；目前没有批准用于罗非鱼的疫苗和治疗药物，以预防和生物安全管理为主。",
@@ -649,7 +687,17 @@
         "操作轻柔，避免擦伤鳃和体表。",
         "请执业兽医诊断后再用药；抗菌药为处方药，须凭处方使用，用药后遵守休药期。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "tilapia-columnaris-1.webp",
+          "thumb": "tilapia-columnaris-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "尼罗罗非鱼鳃丝出血、溃烂，体表变色，鳃丝上有黄色菌落（论文图 1；病原为 Flavobacterium davisii）",
+          "credit": "Xu Y, Wang S, Zhou Y, et al.（Biology 2024）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11592246/"
+        }
+      ],
       "treatment": {
         "status": "APPROVED_DRUGS",
         "summary": "以下药物原文批准用于烂鳃（泛指），原文没有点名柱状黄杆菌：恩诺沙星粉（处方药），以及大黄末、三黄散等中药；须执业兽医诊断后用药，遵守休药期。",
@@ -941,7 +989,26 @@
         "检查水温和水质，及时捞出死鱼和残饵。",
         "请执业兽医确认后用药。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "tilapia-saprolegnia-1.webp",
+          "thumb": "tilapia-saprolegnia-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "人工感染寄生水霉的尼罗罗非鱼：体侧和鳍上棉絮状菌丝团，伴皮肤出血性溃疡（论文图 1）",
+          "credit": "El Gamal SA, Adawy RS, Zaki VH, Zahran E.（Scientific Reports 2023）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10279727/"
+        },
+        {
+          "file": "tilapia-saprolegnia-2.webp",
+          "thumb": "tilapia-saprolegnia-2-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "感染寄生水霉的尼罗罗非鱼皮肤切片：PAS 染色可见红色菌丝（箭头，论文图 6C）",
+          "credit": "El Gamal SA, Adawy RS, Zaki VH, Zahran E.（Scientific Reports 2023）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10279727/"
+        }
+      ],
       "treatment": {
         "status": "APPROVED_DRUGS",
         "summary": "国家批准可用：五倍子末（中药，原文主治水产动物水霉病、鳃霉病）。",

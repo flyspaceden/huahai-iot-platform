@@ -256,6 +256,27 @@ def test_images_metadata_complete():
                 assert image["caption"] and image["credit"] and image["license"] and image["source_url"]
 
 
+def registered_images():
+    own_tilapia = [e for e in TILAPIA["entries"] if "ref" not in e]
+    return [image for entry in CROP["entries"] + own_tilapia for image in entry.get("images", [])]
+
+
+def test_registered_image_files_exist_and_all_media_registered():
+    media = DATA / "pathogen_media"
+    images = registered_images()
+    registered = [image[k] for image in images for k in ("file", "thumb")]
+    assert len(registered) == len(set(registered))
+    for name in registered:
+        assert (media / name).is_file(), name
+    on_disk = {p.name for p in media.iterdir() if p.name.startswith(("crop-", "tilapia-"))}
+    assert on_disk == set(registered)
+    # 用户同意的清单：作物 24 张、罗非鱼 7 张
+    assert sum(i["file"].startswith("crop-") for i in images) == 24
+    assert sum(i["file"].startswith("tilapia-") for i in images) == 7
+    assert all(i["source_url"].startswith(("https://commons.wikimedia.org/wiki/File:",
+                                           "https://pmc.ncbi.nlm.nih.gov/articles/PMC")) for i in images)
+
+
 def test_drug_renames_only_change_name():
     # 新旧名去空格后字符相同（只调语序和空格）；资料里不再出现旧名
     for old, new in DRUG_RENAMES.items():
