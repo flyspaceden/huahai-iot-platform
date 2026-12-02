@@ -1,0 +1,11 @@
+{
+  "version": "2026.12.02-t1",
+  "categories": [
+    {"id": "parasite", "name": "寄生虫"},
+    {"id": "bacteria", "name": "细菌"},
+    {"id": "virus", "name": "病毒"},
+    {"id": "fungus", "name": "真菌／水霉"}
+  ],
+  "sources": [],
+  "entries": []
+}

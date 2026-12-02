@@ -1,0 +1,77 @@
+{
+  "version": "fixture-c1",
+  "species": [
+    {"key": "lychee", "name": "荔枝", "latin": "Litchi chinensis", "crop_class": "FRUIT", "crop_names": ["荔枝"]},
+    {"key": "longan", "name": "龙眼", "latin": "Dimocarpus longan", "crop_class": "FRUIT", "crop_names": ["龙眼"]}
+  ],
+  "categories": [{"id": "DISEASE", "name": "病害"}, {"id": "PEST", "name": "虫害"}],
+  "sources": [
+    {"id": "fixture-src-a", "title": "测试夹具出处甲", "kind": "STANDARD", "locator": "第1条", "url": "https://example.invalid/a"},
+    {"id": "fixture-src-b", "title": "测试夹具出处乙", "kind": "REGISTRATION", "locator": null, "url": "https://example.invalid/b"}
+  ],
+  "drug_guide": {
+    "version": "fixture-c1",
+    "reviewed_on": "2026-12-02",
+    "edition": "测试夹具：禁限用农药名录版本说明",
+    "disclaimer": "以上用药为参考建议，不构成植保处方。用药前请核对农药标签，按标签登记的作物、用量和安全间隔期使用，并咨询当地植保技术人员。因用药产生的后果由使用者自行承担，平台不承担法律责任。",
+    "banned": [{"name": "测试夹具禁用药", "scope": "ALL", "basis": ["fixture-src-a"]}]
+  },
+  "entries": [
+    {
+      "id": "fixture-shared", "name": "测试夹具共用病害", "aliases": ["测试夹具别名"], "latin": "Fixtura communis",
+      "kind": "DISEASE", "category": "FUNGUS", "species": ["lychee", "longan"],
+      "parts": "测试夹具：叶片", "period": "测试夹具：春季", "conditions": ["测试夹具：高湿"],
+      "signs": "测试夹具：叶面褐斑", "confirmation": "测试夹具：镜检",
+      "actions": ["测试夹具：清园"],
+      "images": [{"file": "crop-fixture-shared-1.webp", "thumb": "crop-fixture-shared-1-thumb.webp", "kind": "SYMPTOM",
+                  "caption": "测试夹具图片", "credit": "测试夹具", "license": "CC0", "source_url": "https://example.invalid/img"}],
+      "treatment": {"status": "REGISTERED", "summary": "测试夹具：两味药。", "basis": ["fixture-src-a"], "drugs": [
+        {"name": "测试夹具药甲 50%可湿性粉剂", "type": "CHEMICAL", "species": ["lychee"],
+         "registered_crop": "荔枝树", "target": "测试夹具病害", "group_basis": "",
+         "dose": "测试夹具剂量", "method": "喷雾", "phi": "10天", "max_uses": "2次", "notes": "测试夹具备注", "basis": ["fixture-src-b"]},
+        {"name": "测试夹具药乙 25%悬浮剂", "type": "BIOLOGICAL", "species": ["lychee", "longan"],
+         "registered_crop": "荔枝、龙眼", "target": "测试夹具病害", "group_basis": "",
+         "dose": "测试夹具剂量", "method": "喷雾", "phi": "7天", "max_uses": "3次", "notes": "测试夹具备注", "basis": ["fixture-src-b"]}
+      ]},
+      "sources": ["fixture-src-a", "fixture-src-b"]
+    },
+    {
+      "id": "fixture-lychee-drug-only", "name": "测试夹具仅荔枝有药", "latin": "Fixtura unica",
+      "kind": "PEST", "category": "INSECT", "species": ["lychee", "longan"],
+      "parts": "测试夹具：果实", "period": "测试夹具：夏季", "conditions": ["测试夹具：高温"],
+      "signs": "测试夹具：蛀果", "confirmation": "测试夹具：查虫体",
+      "actions": ["测试夹具：套袋"], "images": [],
+      "treatment": {"status": "REGISTERED", "summary": "测试夹具：一味药。", "basis": ["fixture-src-a"], "drugs": [
+        {"name": "测试夹具药丙 5%乳油", "type": "CHEMICAL", "species": ["lychee"],
+         "registered_crop": "荔枝", "target": "测试夹具害虫", "group_basis": "",
+         "dose": "测试夹具剂量", "method": "喷雾", "phi": "14天", "max_uses": "1次", "notes": "", "basis": ["fixture-src-b"]}
+      ]},
+      "sources": ["fixture-src-a"]
+    },
+    {
+      "id": "fixture-no-drug", "name": "测试夹具无登记药", "latin": "Fixtura nulla",
+      "kind": "DISEASE", "category": "VIRUS", "species": ["lychee"],
+      "parts": "测试夹具：枝梢", "period": "测试夹具：全年", "conditions": ["测试夹具：传毒昆虫"],
+      "signs": "测试夹具：花叶", "confirmation": "测试夹具：检测",
+      "actions": ["测试夹具：拔除病株"], "images": [],
+      "treatment": {"status": "NO_REGISTERED_DRUG", "summary": "测试夹具：未查到登记药物。", "basis": ["fixture-src-a"], "drugs": []},
+      "sources": ["fixture-src-a"]
+    },
+    {
+      "id": "fixture-quarantine", "name": "测试夹具检疫性害虫", "latin": "Fixtura quarantena",
+      "kind": "PEST", "category": "MITE", "species": ["lychee"],
+      "parts": "测试夹具：叶片", "period": "测试夹具：秋季", "conditions": ["测试夹具：干旱"],
+      "signs": "测试夹具：毛毡状", "confirmation": "测试夹具：放大镜",
+      "actions": ["测试夹具：上报"],
+      "quarantine": {"text": "测试夹具：检疫性有害生物", "basis": ["fixture-src-a"]},
+      "images": [{"file": "crop-fixture-quarantine-1.webp", "thumb": "crop-fixture-quarantine-1-thumb.webp", "kind": "PEST",
+                  "caption": "测试夹具图片", "credit": "测试夹具", "license": "CC BY 4.0", "source_url": "https://example.invalid/img2"}],
+      "treatment": {"status": "REGISTERED", "summary": "测试夹具：按大类登记。", "basis": ["fixture-src-a"], "drugs": [
+        {"name": "测试夹具药丁 99%矿物油", "type": "MINERAL", "species": ["lychee"],
+         "registered_crop": "果树", "target": "螨", "group_basis": "测试夹具出处甲：荔枝属果树",
+         "dose": "测试夹具剂量", "method": "喷雾", "phi": "不需要", "max_uses": "不限", "notes": "", "basis": ["fixture-src-b"]}
+      ]},
+      "sources": ["fixture-src-a"]
+    }
+  ]
+}

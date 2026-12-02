@@ -1,0 +1,19 @@
+{
+  "version": "2026.12.02-c1",
+  "species": [
+    {"key": "lychee", "name": "荔枝", "latin": "Litchi chinensis", "crop_class": "FRUIT", "crop_names": ["荔枝"]},
+    {"key": "longan", "name": "龙眼", "latin": "Dimocarpus longan", "crop_class": "FRUIT", "crop_names": ["龙眼"]},
+    {"key": "cherry_tomato", "name": "圣女果", "latin": "Solanum lycopersicum var. cerasiforme", "crop_class": "VEGETABLE", "crop_names": ["番茄", "樱桃番茄"]},
+    {"key": "agarwood", "name": "沉香", "latin": "Aquilaria sinensis", "crop_class": "HERBAL", "crop_names": ["沉香", "白木香", "土沉香"]}
+  ],
+  "categories": [{"id": "DISEASE", "name": "病害"}, {"id": "PEST", "name": "虫害"}],
+  "sources": [],
+  "drug_guide": {
+    "version": "2026.12.02-c1",
+    "reviewed_on": "",
+    "edition": "",
+    "disclaimer": "以上用药为参考建议，不构成植保处方。用药前请核对农药标签，按标签登记的作物、用量和安全间隔期使用，并咨询当地植保技术人员。因用药产生的后果由使用者自行承担，平台不承担法律责任。",
+    "banned": []
+  },
+  "entries": []
+}

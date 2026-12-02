@@ -1,0 +1,24 @@
+{
+  "version": "fixture-t1",
+  "categories": [{"id": "parasite", "name": "寄生虫"}, {"id": "bacteria", "name": "细菌"}, {"id": "virus", "name": "病毒"}, {"id": "fungus", "name": "真菌／水霉"}],
+  "sources": [{"id": "fixture-tilapia-src", "title": "测试夹具罗非鱼出处", "kind": "STANDARD", "locator": "第2条", "url": "https://example.invalid/t"}],
+  "entries": [
+    {"id": "trichodina", "ref": "trichodina", "category": "parasite",
+     "actions": ["测试夹具：镜检鳃部。"], "tilapia_note": "测试夹具：罗非鱼苗种期多发。",
+     "drugs": [{"name": "硫酸铜硫酸亚铁粉（水产用）"}],
+     "treatment": {"status": "APPROVED_DRUGS", "summary": "测试夹具：引用病原库用药。", "prevention": ["测试夹具：控制密度。"],
+                   "basis": ["fixture-tilapia-src"]}},
+    {"id": "fixture-tilapia-new", "name": "测试夹具罗非鱼病", "latin": "Fixtura tilapiae", "category": "virus",
+     "hosts": "测试夹具：罗非鱼", "signs": "测试夹具：体色发黑", "confirmation": "测试夹具：PCR",
+     "reportable": {"text": "测试夹具：二类动物疫病", "basis": ["fixture-tilapia-src"]},
+     "actions": ["测试夹具：隔离上报。"],
+     "images": [{"file": "tilapia-fixture-1.webp", "thumb": "tilapia-fixture-1-thumb.webp", "kind": "SYMPTOM",
+                 "caption": "测试夹具图片", "credit": "测试夹具", "license": "CC0", "source_url": "https://example.invalid/t-img"}],
+     "treatment": {"status": "APPROVED_DRUGS", "summary": "测试夹具：一味药。", "prevention": ["测试夹具：消毒。"],
+                   "basis": ["fixture-tilapia-src"], "drugs": [
+       {"name": "测试夹具水产药", "type": "CHEMICAL", "prescription": true, "applies_to": "罗非鱼",
+        "indication": "测试夹具：用于测试夹具罗非鱼病。", "dose": "测试夹具剂量", "course": "3天",
+        "withdrawal": "500度日", "not_for": "测试夹具", "notes": "测试夹具备注", "basis": ["fixture-tilapia-src"]}]},
+     "sources": ["fixture-tilapia-src"]}
+  ]
+}

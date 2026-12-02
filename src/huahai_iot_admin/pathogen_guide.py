@@ -71,6 +71,13 @@ def media_path(filename: str) -> Path | None:
     except Exception:
         # 锦鲤资料任何异常都不能拖垮病原图片：记一条警告，只用病原名单
         log.warning("锦鲤病害资料读取失败，图片放行只用病原名单", exc_info=True)
+    try:
+        # 品种（作物、罗非鱼）资料登记的图片也放行；与锦鲤各自独立，一份坏了不影响另一份
+        from .species_knowledge import media_names as species_media_names
+
+        listed |= species_media_names()
+    except Exception:
+        log.warning("品种知识资料读取失败，图片放行不含品种图片", exc_info=True)
     if filename not in listed:
         return None
     path = MEDIA_DIR / filename
