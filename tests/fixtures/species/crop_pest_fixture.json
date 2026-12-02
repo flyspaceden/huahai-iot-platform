@@ -14,7 +14,7 @@
     "reviewed_on": "2026-12-02",
     "edition": "测试夹具：禁限用农药名录版本说明",
     "disclaimer": "以上用药为参考建议，不构成植保处方。用药前请核对农药标签，按标签登记的作物、用量和安全间隔期使用，并咨询当地植保技术人员。因用药产生的后果由使用者自行承担，平台不承担法律责任。",
-    "banned": [{"name": "测试夹具禁用药", "scope": "ALL", "basis": ["fixture-src-a"]}]
+    "banned": [{"name": "测试夹具禁用药", "scope": "ALL", "basis": ["fixture-src-b"]}]
   },
   "entries": [
     {
@@ -69,7 +69,7 @@
       "treatment": {"status": "REGISTERED", "summary": "测试夹具：按大类登记。", "basis": ["fixture-src-a"], "drugs": [
         {"name": "测试夹具药丁 99%矿物油", "type": "MINERAL", "species": ["lychee"],
          "registered_crop": "果树", "target": "螨", "group_basis": "测试夹具出处甲：荔枝属果树",
-         "dose": "测试夹具剂量", "method": "喷雾", "phi": "不需要", "max_uses": "不限", "notes": "", "basis": ["fixture-src-b"]}
+         "dose": "测试夹具剂量", "method": "喷雾", "phi": "测试夹具间隔期不需要", "max_uses": "测试夹具次数不限", "notes": "", "basis": ["fixture-src-b"]}
       ]},
       "sources": ["fixture-src-a"]
     }

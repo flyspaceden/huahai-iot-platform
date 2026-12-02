@@ -1,20 +1,22 @@
 import { useState } from 'react'
-import { DrugSummary, PathogenImages, entryThumb, type PathogenEntry } from './PathogenDrugGuide'
+import { DrugSummary, PathogenImages, entryThumb, type WithImages } from './PathogenDrugGuide'
 import {
   cropEntries, cropSource, cropSpeciesInfo, speciesOptions, tilapiaCatalog, tilapiaEntries, tilapiaSource,
-  type CropEntry, type KnowledgeSource,
+  type CropEntry, type KnowledgeSource, type SpeciesOption,
 } from './speciesKnowledgeData'
 
 // 大屏品种切换 + 作物档案 + 罗非鱼档案。作物药只显示药名、类型、登记作物、防治对象，
 // 用量、施药方法、安全间隔期、次数、备注一律不渲染。
 
 const groups = [['AQUATIC', '水产'], ['CROP', '种植']] as const
-export function SpeciesSwitch({value, onChange}: {value: string; onChange: (key: string) => void}) {
+// 只有一个品种可选时不显示切换条（真实资料为空时页面与原来一致）
+export function SpeciesSwitch({value, onChange, options = speciesOptions}: {value: string; onChange: (key: string) => void; options?: SpeciesOption[]}) {
+  if (options.length <= 1) return null
   return <div className="kb-species" role="group" aria-label="品种">
     {groups.map(([group, label]) => {
-      const options = speciesOptions.filter(o => o.group === group)
-      return options.length > 0 && <div className="kb-species-group" key={group}><span aria-hidden="true">{label}</span>
-        {options.map(o => <button type="button" key={o.key} aria-pressed={value === o.key} onClick={() => onChange(o.key)}>{o.name}</button>)}</div>
+      const items = options.filter(o => o.group === group)
+      return items.length > 0 && <div className="kb-species-group" key={group}><span aria-hidden="true">{label}</span>
+        {items.map(o => <button type="button" key={o.key} aria-pressed={value === o.key} onClick={() => onChange(o.key)}>{o.name}</button>)}</div>
     })}
   </div>
 }
@@ -27,15 +29,14 @@ function SourceList({ids, find}: {ids: string[]; find: (id: string) => Knowledge
 const cropCategories: Record<string, string> = {FUNGUS: '真菌', OOMYCETE: '卵菌', BACTERIA: '细菌', VIRUS: '病毒', NEMATODE: '线虫', OTHER: '其他病原', INSECT: '昆虫', MITE: '螨类'}
 const cropKinds: Record<string, string> = {DISEASE: '病害', PEST: '虫害'}
 const cropDrugTypes: Record<string, string> = {CHEMICAL: '化学', BIOLOGICAL: '生物', BOTANICAL: '植物源', MINERAL: '矿物源'}
-const imagesOnly = (entry: {images: PathogenEntry['images']}): PathogenEntry => ({images: entry.images, treatment: {status: '', summary: '', drugs: [], prevention: [], basis: []}})
-const thumbOf = (entry: {images: PathogenEntry['images']}) => (thumb => thumb ? <img className="kb-media-index" src={thumb} alt=""/> : <i className="kb-media-index" aria-hidden="true"/>)(entryThumb(imagesOnly(entry)))
+const thumbOf = (entry: WithImages) => (thumb => thumb ? <img className="kb-media-index" src={thumb} alt=""/> : <i className="kb-media-index" aria-hidden="true"/>)(entryThumb(entry))
 
 function CropDrugs({entry, guide}: {entry: CropEntry; guide: NonNullable<ReturnType<typeof cropSpeciesInfo>>['guide']}) {
   const t = entry.treatment
   return <section className="kb-drug" aria-label="登记药物参考">
     <h4>登记药物</h4>
     {t.drugs.length > 0
-      ? <ul className="kb-drug-list kb-crop-drugs" aria-label="登记药物">{t.drugs.map(d => <li key={d.name}><span>{d.name}</span><small>{cropDrugTypes[d.type] ?? '农药'}</small>{d.group_basis && <b className="kb-drug-group">按大类登记</b>}<em className="kb-drug-applies">登记作物：{d.registered_crop}</em><em className="kb-drug-applies">防治对象：{d.target}</em></li>)}</ul>
+      ? <ul className="kb-drug-list kb-crop-drugs" aria-label="登记药物">{t.drugs.map(d => <li key={d.name}><span>{d.name}</span><small>{cropDrugTypes[d.type] ?? '农药'}</small><em className="kb-drug-applies">登记作物：{d.registered_crop}</em><em className="kb-drug-applies">防治对象：{d.target}</em>{d.group_basis && <em className="kb-drug-applies kb-drug-group">按大类登记：{d.group_basis}</em>}</li>)}</ul>
       : <><p className="kb-drug-status">未查到登记药物</p>{t.summary && <p>{t.summary}</p>}</>}
     <details className="kb-drug-banned-box"><summary>禁限用清单（{guide.banned.length} 项，点开查看）</summary>
       <ul className="kb-drug-banned">{guide.banned.map(b => <li key={b.name}>{b.name}</li>)}</ul>
@@ -52,13 +53,13 @@ export function CropArchive({speciesKey}: {speciesKey: string}) {
   const q = query.trim().toLowerCase()
   const entries = cropEntries(speciesKey).filter(e => (kind === 'all' || e.kind === kind) && `${e.name} ${(e.aliases ?? []).join(' ')} ${e.latin} ${e.signs}`.toLowerCase().includes(q))
   const selected = entries.find(e => e.id === selectedId) ?? entries[0]
-  const basis = selected ? [...selected.sources, ...selected.treatment.basis, ...selected.treatment.drugs.flatMap(d => d.basis), ...(selected.quarantine?.basis ?? [])] : []
+  const basis = selected ? [...selected.sources, ...selected.treatment.basis, ...selected.treatment.drugs.flatMap(d => d.basis), ...(selected.quarantine?.basis ?? []), ...info.guide.banned.flatMap(b => b.basis)] : []
   return <>
     <div className="kb-search"><label>查找病虫害<input type="search" placeholder="输入名称、别名、学名或症状" value={query} onChange={e => setQuery(e.target.value)}/></label>
       <div className="kb-kind-filter" role="group" aria-label="病虫害分类">{[['all', '全部'], ['DISEASE', '病害'], ['PEST', '虫害']].map(([id, label]) => <button type="button" key={id} aria-pressed={kind === id} onClick={() => setKind(id)}>{label}</button>)}</div></div>
     <div className="kb-browser"><nav className="kb-index" aria-label="病虫害目录"><p>{entries.length} 个病虫害档案</p>{entries.map(e => <button type="button" key={e.id} aria-pressed={selected?.id === e.id} onClick={() => setSelectedId(e.id)}>{thumbOf(e)}<span>{e.name}</span><small>{cropKinds[e.kind] ?? e.kind} · {cropCategories[e.category] ?? e.category}</small></button>)}{!entries.length && <p role="status">没有匹配条目，请更换关键词或分类。</p>}</nav>
       {selected && <article className="kb-dossier"><header><span className={'kb-category' + (selected.kind === 'PEST' ? ' pest' : '')}>{cropKinds[selected.kind] ?? selected.kind} · {cropCategories[selected.category] ?? selected.category}</span><h3>{selected.name}</h3><p>{info.species.name} · {selected.latin}</p></header>
-        <PathogenImages key={speciesKey + ':' + selected.id} entry={imagesOnly(selected)}/>
+        <PathogenImages key={speciesKey + ':' + selected.id} entry={selected}/>
         <dl><dt>别名与学名</dt><dd>{[...(selected.aliases ?? []), selected.latin].filter(Boolean).join('、')}</dd><dt>为害部位</dt><dd>{selected.parts}</dd><dt>常发时期</dt><dd>{selected.period}</dd><dt>发生条件</dt><dd>{selected.conditions.join('、')}</dd><dt>症状</dt><dd>{selected.signs}</dd><dt>怎么确认</dt><dd>{selected.confirmation}</dd></dl>
         <h4>防治措施</h4><ol>{selected.actions.map(a => <li key={a}>{a}</li>)}</ol>
         {selected.quarantine && <aside className="kb-caution kb-quarantine"><strong>检疫提示</strong><p>{selected.quarantine.text}</p></aside>}
@@ -84,7 +85,7 @@ export function TilapiaArchive() {
         {selected.tilapia_note && <aside className="kb-caution"><strong>罗非鱼养殖提示</strong><p>{selected.tilapia_note}</p></aside>}
         {selected.reportable && <aside className="kb-caution kb-reportable"><strong>疫病上报提示</strong><p>{selected.reportable.text}</p></aside>}
         <h4>核查与处置</h4><ol>{selected.actions.map(a => <li key={a}>{a}</li>)}</ol>
-        <DrugSummary entry={selected}/>
+        <DrugSummary entry={selected} findSource={tilapiaSource}/>
         <h4>依据与审核状态</h4><SourceList ids={[...selected.sources, ...selected.treatment.basis, ...(selected.reportable?.basis ?? [])]} find={tilapiaSource}/>
       </article>}</div>
   </>

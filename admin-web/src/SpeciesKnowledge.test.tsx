@@ -1,7 +1,10 @@
 import catalog from '../../src/huahai_iot_admin/data/pathogen_knowledge.json'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import cropFixture from '../../tests/fixtures/species/crop_pest_fixture.json'
+import tilapiaFixture from '../../tests/fixtures/species/tilapia_fixture.json'
 import { KnowledgeWorkspace } from './PathogenKnowledge'
+import { SpeciesSwitch } from './SpeciesKnowledge'
 import { bannedFor, defaultSpecies, speciesOptions } from './speciesKnowledgeData'
 
 // 真实资料骨架的条目为空，测试一律换成 tests/fixtures/species 下的夹具
@@ -14,6 +17,16 @@ const pick = (name: string) => fireEvent.click(within(speciesBar()).getByRole('b
 const drugList = () => screen.getByRole('list', {name: '登记药物'})
 
 beforeEach(() => localStorage.clear())
+
+// 夹具里所有剂量类字段的非空原文：作物 dose/method/phi/max_uses/notes，罗非鱼 dose/course/withdrawal/not_for/notes
+const values = (drugs: Record<string, unknown>[], fields: string[]) => drugs.flatMap(d => fields.map(f => d[f])).filter((v): v is string => typeof v === 'string' && v !== '')
+const cropHidden = values(cropFixture.entries.flatMap(e => e.treatment.drugs as Record<string, unknown>[]), ['dose', 'method', 'phi', 'max_uses', 'notes'])
+const tilapiaHidden = values(tilapiaFixture.entries.flatMap(e => ((e.treatment as {drugs?: Record<string, unknown>[]}).drugs ?? [])), ['dose', 'course', 'withdrawal', 'not_for', 'notes'])
+
+it('只有一个品种可选时不显示切换条', () => {
+  render(<SpeciesSwitch value="fish" onChange={() => {}} options={[{key: 'fish', name: '鱼类通用', group: 'AQUATIC'}]}/>)
+  expect(screen.queryByRole('group', {name: '品种'})).not.toBeInTheDocument()
+})
 
 it('切换条只列有条目的品种，顺序同 SPECIES_ORDER', () => {
   expect(speciesOptions.map(o => o.key)).toEqual(['fish', 'tilapia', 'lychee', 'longan'])
@@ -62,21 +75,23 @@ it('荔枝与龙眼共用条目的药按品种过滤', () => {
 
 it('大屏不显示用量和安全间隔期', () => {
   const {container} = render(<KnowledgeWorkspace stationName="测试基地" stationType="CROP"/>)
+  expect(cropHidden).toEqual(expect.arrayContaining(['测试夹具间隔期不需要', '测试夹具次数不限', '10天', '喷雾']))
+  expect(tilapiaHidden).toEqual(expect.arrayContaining(['测试夹具疗程3天', '测试夹具不适用对象', '500度日']))
   const check = () => {
     const text = container.textContent ?? ''
-    for (const hidden of ['测试夹具剂量', '测试夹具备注', '10天', '7天', '14天', '2次', '3次', '喷雾']) expect(text).not.toContain(hidden)
+    for (const hidden of cropHidden) expect(text).not.toContain(hidden)
   }
   expect(container.textContent).toContain('登记作物：荔枝树')
   expect(container.textContent).toContain('防治对象：测试夹具病害')
   check()
   fireEvent.click(screen.getByRole('button', {name: /测试夹具检疫性害虫/}))
-  expect(within(drugList()).getByText('按大类登记')).toBeInTheDocument()
+  expect(within(drugList()).getByText('按大类登记：测试夹具出处甲：荔枝属果树')).toBeInTheDocument()
   expect(screen.getByText('测试夹具：检疫性有害生物')).toBeInTheDocument()
   check()
   pick('罗非鱼')
   fireEvent.click(screen.getByRole('button', {name: /测试夹具罗非鱼病/}))
   const text = container.textContent ?? ''
-  for (const hidden of ['测试夹具剂量', '500度日', '测试夹具备注']) expect(text).not.toContain(hidden)
+  for (const hidden of tilapiaHidden) expect(text).not.toContain(hidden)
 })
 
 it('未登记药物与无图片的条目正常显示', () => {
@@ -86,6 +101,8 @@ it('未登记药物与无图片的条目正常显示', () => {
   expect(screen.getByText('未查到登记药物')).toBeVisible()
   expect(screen.getByText('图片待补')).toBeVisible()
   expect(screen.getByText('测试夹具：花叶')).toBeVisible()
+  // 依据收入禁限用清单的出处（夹具里禁用药的依据只有出处乙，本条目自身只引用出处甲）
+  expect(screen.getByRole('link', {name: '测试夹具出处乙'})).toBeInTheDocument()
 })
 
 it('作物分类与搜索', () => {
@@ -122,6 +139,9 @@ it('罗非鱼引用条目显示原文适用对象', () => {
   expect(screen.getByText('疫病上报提示')).toBeInTheDocument()
   expect(screen.getByText('测试夹具：二类动物疫病')).toBeInTheDocument()
   expect(screen.getByText('适用：罗非鱼')).toBeInTheDocument()
+  // 罗非鱼自有出处进入“用药与禁用依据”
+  const drugBasis = screen.getByRole('heading', {name: '用药与禁用依据'}).nextElementSibling as HTMLElement
+  expect(within(drugBasis).getByText('测试夹具罗非鱼出处')).toBeInTheDocument()
 })
 
 it('选作物时栏目叫病虫害档案，并显示作物免责声明', () => {
