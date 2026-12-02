@@ -1,19 +1,4665 @@
 {
   "version": "2026.12.02-c1",
   "species": [
-    {"key": "lychee", "name": "荔枝", "latin": "Litchi chinensis", "crop_class": "FRUIT", "crop_names": ["荔枝"]},
-    {"key": "longan", "name": "龙眼", "latin": "Dimocarpus longan", "crop_class": "FRUIT", "crop_names": ["龙眼"]},
-    {"key": "cherry_tomato", "name": "圣女果", "latin": "Solanum lycopersicum var. cerasiforme", "crop_class": "VEGETABLE", "crop_names": ["番茄", "樱桃番茄"]},
-    {"key": "agarwood", "name": "沉香", "latin": "Aquilaria sinensis", "crop_class": "HERBAL", "crop_names": ["沉香", "白木香", "土沉香"]}
+    {
+      "key": "lychee",
+      "name": "荔枝",
+      "latin": "Litchi chinensis Sonn.",
+      "crop_class": "FRUIT",
+      "crop_names": [
+        "荔枝"
+      ]
+    },
+    {
+      "key": "longan",
+      "name": "龙眼",
+      "latin": "Dimocarpus longan Lour.",
+      "crop_class": "FRUIT",
+      "crop_names": [
+        "龙眼"
+      ]
+    },
+    {
+      "key": "cherry_tomato",
+      "name": "圣女果",
+      "latin": "Lycopersicon esculentum Mill.",
+      "crop_class": "VEGETABLE",
+      "crop_names": [
+        "番茄",
+        "樱桃番茄"
+      ]
+    },
+    {
+      "key": "agarwood",
+      "name": "沉香",
+      "latin": "Aquilaria sinensis (Lour.) Gilg",
+      "crop_class": "HERBAL",
+      "crop_names": [
+        "沉香",
+        "白木香",
+        "土沉香"
+      ]
+    }
   ],
-  "categories": [{"id": "DISEASE", "name": "病害"}, {"id": "PEST", "name": "虫害"}],
-  "sources": [],
+  "categories": [
+    {
+      "id": "DISEASE",
+      "name": "病害"
+    },
+    {
+      "id": "PEST",
+      "name": "虫害"
+    }
+  ],
+  "sources": [
+    {
+      "id": "moa-jxy-2026",
+      "title": "禁限用农药名录（农业农村部农产品质量安全监管司，2026年制）",
+      "kind": "农业农村部公开资料",
+      "locator": "附件《禁限（停）用农兽药名录.pdf》第1页“禁限用农药名录”：一、禁止使用的农药（60种）；二、限制使用的农药（20种）；附件 PDF：https://jgs.moa.gov.cn/gzdt/jgjdt/202608/P020260825525332962180.pdf",
+      "url": "https://jgs.moa.gov.cn/gzdt/jgjdt/202608/t20260805_6486465.htm"
+    },
+    {
+      "id": "moa-gg1039",
+      "title": "中华人民共和国农业农村部公告第1039号（国家禁用农药品种）",
+      "kind": "农业农村部公告",
+      "locator": "正文“现将国家禁用农药品种公布如下”所列60个品种",
+      "url": "https://www.moa.gov.cn/govpublic/ZZYGLS/202607/t20260715_6485813.htm"
+    },
+    {
+      "id": "gbt-8321-1",
+      "title": "GB/T 8321.1-2000 农药合理使用准则（一）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D76C26D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-2",
+      "title": "GB/T 8321.2-2000 农药合理使用准则（二）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D7707CD3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-3",
+      "title": "GB/T 8321.3-2000 农药合理使用准则（三）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D77760D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-4",
+      "title": "GB/T 8321.4-2006 农药合理使用准则（四）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D7C138D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-5",
+      "title": "GB/T 8321.5-2006 农药合理使用准则（五）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D7C13CD3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-6",
+      "title": "GB/T 8321.6-2000 农药合理使用准则（六）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D78DA8D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-7",
+      "title": "GB/T 8321.7-2002 农药合理使用准则（七）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D7BE72D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-8",
+      "title": "GB/T 8321.8-2007 农药合理使用准则（八）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D77D1AD3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-9",
+      "title": "GB/T 8321.9-2009 农药合理使用准则（九）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D7D232D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gbt-8321-10",
+      "title": "GB/T 8321.10-2018 农药合理使用准则（十）",
+      "kind": "国家标准（推荐性，现行）",
+      "locator": "全文（按作物、防治对象列农药合理使用准则）",
+      "url": "https://std.samr.gov.cn/gb/search/gbDetailed?id=71F772D82920D3A7E05397BE0A0AB82A"
+    },
+    {
+      "id": "gb-2763-2026",
+      "title": "GB 2763—2026 食品安全国家标准 食品中农药最大残留限量",
+      "kind": "国家标准（强制性，现行；2026-02-12发布，2026-03-01实施，代替GB 2763—2021和GB 2763.1—2022）",
+      "locator": "附录A 表A.1 食品类别及测定部位；卫健委原页可能拒绝自动访问（抓取返回 HTTP 412），备用：宜昌市政府网站所载标准文本 https://img.yichang.gov.cn/upload2022/2026/0227/20260227113322878.pdf 第397～399页",
+      "url": "https://www.nhc.gov.cn/sps/c100088/202602/c0c4a9266f7e43cda1bf3bec59fc2786.shtml"
+    },
+    {
+      "id": "icama-data",
+      "title": "中国农药信息网 农药登记数据（农业农村部农药检定所主办）",
+      "kind": "农药登记数据",
+      "locator": "数据中心—农药登记（按有效成分、登记作物、防治对象查询当前有效登记）",
+      "url": "http://www.chinapesticide.org.cn/zwb/dataCenter"
+    },
+    {
+      "id": "chp-2025-vol1",
+      "title": "2025年版《中华人民共和国药典》一部目录（国家药监局 国家卫生健康委公告2025年第29号附件1）",
+      "kind": "药典目录",
+      "locator": "附件1“品名目次”—药材和饮片—七画：沉香",
+      "url": "https://www.gov.cn/zhengce/zhengceku/202503/P020250326411104895580.pdf"
+    },
+    {
+      "id": "fao-lychee-asia-ch7",
+      "title": "FAO RAP Publication 2002/16《The Lychee Crop in Asia and the Pacific》第7章 Major Pests and Diseases",
+      "kind": "FAO",
+      "locator": "§7.1 Major pests / §7.2 Major diseases（各小节号见条目）",
+      "url": "https://www.fao.org/4/AC681E/ac681e09.htm"
+    },
+    {
+      "id": "fao-lychee-china",
+      "title": "FAO RAP Publication 2002/04《Lychee Production in the Asia-Pacific Region》第6章 Lychee Production in China",
+      "kind": "FAO",
+      "locator": "Care and management of orchards — Pest and disease management 段",
+      "url": "https://www.fao.org/4/AC684E/ac684e07.htm"
+    },
+    {
+      "id": "fao-longan-asia",
+      "title": "FAO RAP Publication 2000《Longan Production in Asia》§10.7 Pests and Diseases",
+      "kind": "FAO",
+      "locator": "§10.7 Pests and Diseases（witches' broom 段）",
+      "url": "https://www.fao.org/4/x6908e/x6908e0c.htm"
+    },
+    {
+      "id": "natesc-lychee-2026",
+      "title": "全国农业技术推广服务中心《2026年荔枝病虫害绿色防控技术方案》（广西壮族自治区农业农村厅网站转载，2026-03-30）",
+      "kind": "NATESC",
+      "locator": "主要防治对象 / （一）农业防治 / （二）理化诱控 / （三）生物防治 / （四）科学用药",
+      "url": "http://nynct.gxzf.gov.cn/xwdt/syjs/t27414151.shtml"
+    },
+    {
+      "id": "moa-rz-2020-14",
+      "title": "农业农村部农垦局 热作病虫害监测与防控简报2020年第14期——荔枝秋梢期应注意加强对食叶类害虫的监测与防控",
+      "kind": "MOA",
+      "locator": "正文第1–2段",
+      "url": "https://nkj.moa.gov.cn/rzny/202009/t20200924_6353026.htm"
+    },
+    {
+      "id": "moa-rz-2024-9",
+      "title": "农业农村部农垦局 热作病虫害监测与防控简报2024年第9期——荔枝秋梢期的虫情发生情况及防治建议",
+      "kind": "MOA",
+      "locator": "正文第1段及措施1–4",
+      "url": "http://www.nkj.moa.gov.cn/rzny/202409/t20240902_6461639.htm"
+    },
+    {
+      "id": "moa-rz-2025-qs2",
+      "title": "农业农村部农垦局《荔枝第二批秋梢虫情及防治建议》（2025-09-30）",
+      "kind": "MOA",
+      "locator": "虫情段 / 防治建议(1)(2)(4)",
+      "url": "https://nkj.moa.gov.cn/rzny/202509/t20250930_6477924.htm"
+    },
+    {
+      "id": "moa-rz-2018-12",
+      "title": "农业农村部农垦局 热作病虫害监测与防控简报2018年第12期——加强海南荔枝梢期虫害监测防控（海南省农业科学院热带果树研究所专家措施）",
+      "kind": "MOA",
+      "locator": "防控措施1–4",
+      "url": "https://www.nkj.moa.gov.cn/rzny/201904/t20190428_6247743.htm"
+    },
+    {
+      "id": "gd-bcqb-2025-7",
+      "title": "广东省农业有害生物预警防控中心 农作物病虫情报（2025年第7期）：荔枝病虫发生预报（广东省农业农村厅网站）",
+      "kind": "PROVINCIAL",
+      "locator": "发生情况各段 / 形势分析段 / 防控建议“一要…二要…”",
+      "url": "https://dara.gd.gov.cn/sjfb/nqyj/content/post_4703445.html"
+    },
+    {
+      "id": "gx-bcqb-2018-8",
+      "title": "广西壮族自治区农业农村厅植物保护专栏 病虫情报第8期（2018-05-16）：及时做好荔枝、龙眼病虫害监测",
+      "kind": "PROVINCIAL",
+      "locator": "1 发生动态及趋势预测",
+      "url": "http://nynct.gxzf.gov.cn/gxzb/jsfw_85099/bcqb/t5393091.shtml"
+    },
+    {
+      "id": "gx-guigang-9",
+      "title": "贵港市农作物病虫情报第9期—因地制宜抓好荔枝、龙眼病虫害防治工作（贵港市农业农村局植保工作站，载广西壮族自治区农业农村厅网站）",
+      "kind": "PROVINCIAL",
+      "locator": "一、主要病虫害发生实况及其发生趋势分析 第1–6条 / 二、防治措施",
+      "url": "http://nynct.gxzf.gov.cn/xwdt/gxlb/gg/t20388305.shtml"
+    },
+    {
+      "id": "gx-yulin-10",
+      "title": "玉林市植保站 病虫情报（第10期）：荔枝龙眼果实膨大期主要病虫害发生趋势及防治意见（2025，载广西壮族自治区农业农村厅网站）",
+      "kind": "PROVINCIAL",
+      "locator": "发生趋势段 / 防控措施（一）–（四）",
+      "url": "http://nynct.gxzf.gov.cn/xwdt/gxlb/yl/t21165248.shtml"
+    },
+    {
+      "id": "gx-cangwu-2025",
+      "title": "苍梧县农业农村局《切实抓好当前荔枝病虫害防控工作》（2025-05-23，载广西壮族自治区农业农村厅网站）",
+      "kind": "PROVINCIAL",
+      "locator": "防控措施第1–5条",
+      "url": "http://nynct.gxzf.gov.cn/xwdt/gxlb/wz/t21130150.shtml"
+    },
+    {
+      "id": "gx-team-looper",
+      "title": "广西荔枝龙眼创新团队《荔枝龙眼秋梢期注意防治尺蠖》（广西壮族自治区农业农村厅网站植物保护专栏）",
+      "kind": "PROVINCIAL",
+      "locator": "正文第1–2段",
+      "url": "http://nynct.gxzf.gov.cn/gxzb/jsfw_85099/zbjs_88066/t7177523.shtml"
+    },
+    {
+      "id": "gx-team-psyllid",
+      "title": "广西荔枝龙眼创新团队信息平台《龙眼角颊木虱防治建议有哪些》（广西壮族自治区农业农村厅网站农技知识库）",
+      "kind": "PROVINCIAL",
+      "locator": "（1）农业防治 / （2）化学防治 末段",
+      "url": "http://nynct.gxzf.gov.cn/hdjl/znwd/njzsk/t19930904.shtml"
+    },
+    {
+      "id": "fj-bcfk-2021-5",
+      "title": "福建省农业农村厅 病虫发生与防控《及时防治荔枝、龙眼病虫害(2021年第5期)》",
+      "kind": "PROVINCIAL",
+      "locator": "1.荔枝蝽 / 2.龙眼角颊木虱 / 4.荔枝霜疫霉病",
+      "url": "https://nynct.fujian.gov.cn/ztzl/bcfsyfk/202104/t20210419_5577905.htm"
+    },
+    {
+      "id": "moa-gg-351",
+      "title": "农业农村部公告第351号 附件1《全国农业植物检疫性有害生物名单》（2020-11-04）",
+      "kind": "NOTICE",
+      "locator": "附件1 全部31项",
+      "url": "https://www.gov.cn/zhengce/zhengceku/2020-11/12/5560727/files/222121f9b8f94e9f8eb4c3fca98854d6.doc"
+    },
+    {
+      "id": "icama-reg",
+      "title": "中国农药信息网 农药登记数据（作物/场所“荔枝”“龙眼”模糊查询，不含已过有效期产品；核对日期 2026-12-02）",
+      "kind": "REGISTRATION_DB",
+      "locator": "queryselect.do 查询结果：荔枝 236 条、龙眼 6 条",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/queryselect.do"
+    },
+    {
+      "id": "icama-pd20060161",
+      "title": "农药登记证 PD20060161（代森锰锌）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20060161"
+    },
+    {
+      "id": "icama-pd20160585",
+      "title": "农药登记证 PD20160585（嘧菌酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20160585"
+    },
+    {
+      "id": "icama-pd20242044",
+      "title": "农药登记证 PD20242044（氟噻唑·双炔酰）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20242044"
+    },
+    {
+      "id": "icama-pd20161565",
+      "title": "农药登记证 PD20161565（唑醚·代森联）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20161565"
+    },
+    {
+      "id": "icama-pd20160823",
+      "title": "农药登记证 PD20160823（喹啉铜）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20160823"
+    },
+    {
+      "id": "icama-pd20102139",
+      "title": "农药登记证 PD20102139（双炔酰菌胺）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20102139"
+    },
+    {
+      "id": "icama-pd20080001",
+      "title": "农药登记证 PD20080001（咪鲜胺）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20080001"
+    },
+    {
+      "id": "icama-pd20220035",
+      "title": "农药登记证 PD20220035（氯氟醚·吡唑酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20220035"
+    },
+    {
+      "id": "icama-pd20150707",
+      "title": "农药登记证 PD20150707（苯甲·嘧菌酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20150707"
+    },
+    {
+      "id": "icama-pd20070199",
+      "title": "农药登记证 PD20070199（腈菌唑）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20070199"
+    },
+    {
+      "id": "icama-pd20070061",
+      "title": "中国农药信息网·农药登记数据 PD20070061（苯醚甲环唑 10%水分散粒剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20070061，有效期至 2032-3-9；登记信息“制剂用药量信息”及标签“使用范围和使用方法”“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=498e341facd444a5ad54bfc0af31c0fc"
+    },
+    {
+      "id": "icama-pd20230726",
+      "title": "农药登记证 PD20230726（苯甲·吡唑酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20230726"
+    },
+    {
+      "id": "icama-pd20120299",
+      "title": "农药登记证 PD20120299（甲氨基阿维菌素苯甲酸盐）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20120299"
+    },
+    {
+      "id": "icama-pd20100677",
+      "title": "农药登记证 PD20100677（氯虫苯甲酰胺）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20100677"
+    },
+    {
+      "id": "icama-pd20172200",
+      "title": "农药登记证 PD20172200（氯虫苯甲酰胺）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20172200"
+    },
+    {
+      "id": "icama-pd20161555",
+      "title": "农药登记证 PD20161555（除虫脲）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20161555"
+    },
+    {
+      "id": "icama-pd20200195",
+      "title": "农药登记证 PD20200195（高效氯氰菊酯·虱螨脲）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20200195"
+    },
+    {
+      "id": "icama-pd20220191",
+      "title": "农药登记证 PD20220191（四唑虫酰胺）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20220191"
+    },
+    {
+      "id": "icama-pd20094420",
+      "title": "农药登记证 PD20094420（高效氯氟氰菊酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20094420"
+    },
+    {
+      "id": "icama-pd1-85",
+      "title": "农药登记证 PD1-85（溴氰菊酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD1-85"
+    },
+    {
+      "id": "icama-pd20040208",
+      "title": "农药登记证 PD20040208（顺式氯氰菊酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20040208"
+    },
+    {
+      "id": "icama-pd20092984",
+      "title": "农药登记证 PD20092984（氯氰·马拉松）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20092984"
+    },
+    {
+      "id": "icama-pd20090437",
+      "title": "农药登记证 PD20090437（高氯·辛硫磷）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20090437"
+    },
+    {
+      "id": "moa-2025-tomato",
+      "title": "全国农业技术推广服务中心《2025年设施番茄病虫害绿色防控技术方案》（收于《2025年园艺作物重大病虫害防控技术方案》）",
+      "kind": "NATIONAL_TECH_PLAN",
+      "locator": "农业农村部网站 2025-02-28 发布页，“2025年设施番茄病虫害绿色防控技术方案”一节",
+      "url": "https://www.moa.gov.cn/xw/zxfb/202502/t20250228_6470757.htm"
+    },
+    {
+      "id": "moa-2024-tuta",
+      "title": "全国农业技术推广服务中心《2024年番茄潜叶蛾绿色防控技术方案》",
+      "kind": "NATIONAL_TECH_PLAN",
+      "locator": "农业农村部网站 2024-03-26 发布页",
+      "url": "https://www.moa.gov.cn/xw/zxfb/202403/t20240326_6452464.htm"
+    },
+    {
+      "id": "moa-2023-bio",
+      "title": "全国农业技术推广服务中心《2023年保护地蔬菜重要害虫生物防治技术方案》",
+      "kind": "NATIONAL_TECH_PLAN",
+      "locator": "农业农村部网站 2023-03-03 发布页，“四、主要防治技术”",
+      "url": "https://www.moa.gov.cn/ztzl/2023cg/jszd_29356/202303/t20230306_6422316.htm"
+    },
+    {
+      "id": "moa-351",
+      "title": "农业农村部公告第351号《全国农业植物检疫性有害生物名单》",
+      "kind": "REGULATION",
+      "locator": "附件1（2020-11-04）",
+      "url": "https://www.gov.cn/zhengce/zhengceku/2020-11/12/5560727/files/222121f9b8f94e9f8eb4c3fca98854d6.doc"
+    },
+    {
+      "id": "bj-2024-overwinter",
+      "title": "北京市农业农村局《越冬茬设施番茄病虫绿色防控指导意见》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2024-09-30 发布，二、防控对象；三、防治方法",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/543423545/index.html"
+    },
+    {
+      "id": "bj-2023-pm",
+      "title": "北京市农业农村局《作物生病不要慌，植物医生来帮忙-番茄篇（一）》（白粉病）",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2023-08-30 发布，1 症状识别 / 2 发病规律 / 3 防治措施",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/436217257/index.html"
+    },
+    {
+      "id": "bj-2023-graymold",
+      "title": "北京市农业农村局《作物生病不要慌，植物医生来帮忙-番茄篇（二）》（灰霉病）",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2023-08-31 发布，1 症状识别 / 2 发病规律 / 3 防治措施",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/436217254/index.html"
+    },
+    {
+      "id": "bj-2023-tylcv",
+      "title": "北京市农业农村局《作物生病不要慌，植物医生来帮忙-番茄篇（四）——番茄黄化曲叶病毒病》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2023-09-06 发布，1 症状识别 / 2 发病规律 / 3 防治措施",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/436225706/index.html"
+    },
+    {
+      "id": "bj-2023-rkn",
+      "title": "北京市农业农村局《作物生病不要慌，植物医生来帮忙-番茄篇（七）——番茄根结线虫病》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2023-09-12 发布，1 症状识别 / 2 发病规律 / 3 防治措施",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/436229610/index.html"
+    },
+    {
+      "id": "bj-2023-earlyblight",
+      "title": "北京市农业农村局《作物生病不要慌，植物医生来帮忙-番茄篇（十一）——番茄早疫病》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2023-09-19 发布，1 症状识别 / 2 发病规律 / 3 防治措施",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/436237947/index.html"
+    },
+    {
+      "id": "bj-2023-lateblight",
+      "title": "北京市农业农村局《寒潮来袭做好番茄晚疫病防控》（北京市植物保护站）",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2023-11-23 发布，一、症状识别 / 二、发病规律 / 三、防控要点",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/436302001/index.html"
+    },
+    {
+      "id": "bj-2024-leafmold-pm",
+      "title": "北京市农业农村局《番茄注意区分拟粉孢白粉病和叶霉病》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2024-04-11 发布，一、症状相同点 / 二、症状不同点",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/436430037/index.html"
+    },
+    {
+      "id": "bj-2023-smallpests",
+      "title": "北京市农业农村局《节气探农事｜雨水节气 防治小型害虫不能少》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2023-02-20 发布，生活习性 / 为害特点 / 防治措施",
+      "url": "https://nyncj.beijing.gov.cn/nyj/jcsn/jqkxc_zxgjc78/jqsy/326160737/index.html"
+    },
+    {
+      "id": "bj-2025-spring",
+      "title": "北京市农业农村局《想要“苗壮壮”,收好这份春季设施蔬菜病虫管控锦囊》（北京市植物保护站）",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2025-03-31 发布，病虫识别（3）白粉病、（8）蓟马、（9）番茄潜叶蛾",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/743577313/index.html"
+    },
+    {
+      "id": "bj-2024-tuta",
+      "title": "北京市农业农村局《番茄潜叶蛾绿色防控技术指导意见》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2024-03-06 发布",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/436377224/index.html"
+    },
+    {
+      "id": "bj-2023-tuta-class1",
+      "title": "北京市农业农村局《外来入侵重大蔬菜害虫番茄潜叶蛾纳入〈一类农作物病虫害名录〉管理》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2023-11-17 发布，导语 / 一、形态特征 / 二、寄主及危害症状",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/436287234/index.html"
+    },
+    {
+      "id": "bj-2025-autumn",
+      "title": "北京市农业农村局《秋茬蔬菜病虫害防控指导意见》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2025-08-15 发布，导语与生物防治段",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/743733887/index.html"
+    },
+    {
+      "id": "bj-2026-fruit",
+      "title": "北京市农业农村局《春茬设施番茄果实膨大阶段田间生产管理建议》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2026-05-20 发布，二（三）病虫防控",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/nyjstgqk/744038898/index.html"
+    },
+    {
+      "id": "bj-2024-winter",
+      "title": "北京市农业农村局《冬季设施蔬菜主要病虫害综合防控技术指导意见》",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2024-11-08 发布，二（一）病害防控",
+      "url": "https://nyncj.beijing.gov.cn/nyj/zwgk/ztgk/zwbhxx/543453437/index.html"
+    },
+    {
+      "id": "sh-2015-bacterialwilt",
+      "title": "上海市农业农村委员会·百问百答《如何防治番茄青枯病？》（上海三农服务热线，研究员 高文琦）",
+      "kind": "PROVINCIAL_TECH",
+      "locator": "2015-03-05，1 症状 / 2 发病条件 / 3 防治",
+      "url": "https://nyncw.sh.gov.cn/bwbdzzl/20181219/0009-108163.html"
+    },
+    {
+      "id": "icama-pd20150368",
+      "title": "中国农药信息网·农药登记数据 PD20150368（嘧菌酯 250克/升悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20150368，有效期至 2030-3-2；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=012635ab41f841febcf3c4edd497059b"
+    },
+    {
+      "id": "icama-pd20140543",
+      "title": "中国农药信息网·农药登记数据 PD20140543（烯酰吗啉 50%可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20140543，有效期至 2029-3-5；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=e76d826464564d0a85ea3202cbac7d07"
+    },
+    {
+      "id": "icama-pd20142468",
+      "title": "中国农药信息网·农药登记数据 PD20142468（氟啶胺 50%水分散粒剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20142468，有效期至 2029-11-16；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=84e449856004493590488fda273c0c75"
+    },
+    {
+      "id": "icama-pd20160340",
+      "title": "中国农药信息网·农药登记数据 PD20160340（氟噻唑吡乙酮 10%可分散油悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20160340，有效期至 2031-2-25；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=bc880a55a99748cd95c32fdb55304644"
+    },
+    {
+      "id": "icama-pd20262223",
+      "title": "中国农药信息网·农药登记数据 PD20262223（几丁聚糖 2%可溶液剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20262223，有效期至 2031-5-20；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=ff8080819e3f5967019e96bf792c31cc"
+    },
+    {
+      "id": "icama-pd20098056",
+      "title": "中国农药信息网·农药登记数据 PD20098056（多抗霉素 3%可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20098056，有效期至 2029-12-6；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=1ba832b72edc4b90aa5261b47ab8c0dc"
+    },
+    {
+      "id": "icama-pd20160854",
+      "title": "中国农药信息网·农药登记数据 PD20160854（多抗霉素 1.5%可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20160854，有效期至 2031-7-25；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=39ac43562ce4414b83758d0596cc54d6"
+    },
+    {
+      "id": "icama-pd20140410",
+      "title": "中国农药信息网·农药登记数据 PD20140410（异菌脲 500克/升悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20140410，有效期至 2029-2-23；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=b35513b30c4747cba45bd94bbf5b57bd"
+    },
+    {
+      "id": "icama-pd20060210",
+      "title": "中国农药信息网·农药登记数据 PD20060210（代森锰锌 50%可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20060210，有效期至 2031-12-10；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=1a9886104e4e41508b55fd938edc75fe"
+    },
+    {
+      "id": "icama-pd20190263",
+      "title": "中国农药信息网·农药登记数据 PD20190263（氯氟醚菌唑 400克/升悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20190263，有效期至 2030-1-6；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=6dea1353982247ee8896fce553715154"
+    },
+    {
+      "id": "icama-pd20160752",
+      "title": "中国农药信息网·农药登记数据 PD20160752（木霉菌 2亿孢子/克可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20160752，有效期至 2031-6-18；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=0b747f7987bf4375966489e681a1b8ad"
+    },
+    {
+      "id": "icama-pd20120108",
+      "title": "中国农药信息网·农药登记数据 PD20120108（嘧霉胺 400克/升悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20120108，有效期至 2032-1-28；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=b1aedb7fdf8a447c903204e06f2b993b"
+    },
+    {
+      "id": "icama-pd20210965",
+      "title": "中国农药信息网·农药登记数据 PD20210965（啶酰菌胺 50%水分散粒剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20210965，有效期至 2031-6-10；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=2c92800779d48917017a200bb4800cf2"
+    },
+    {
+      "id": "icama-pd20183883",
+      "title": "中国农药信息网·农药登记数据 PD20183883（咯菌腈 30%悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20183883，有效期至 2028-8-20；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=c6bff54dc6f649bc944abe8ae45ce28a"
+    },
+    {
+      "id": "icama-pd20151828",
+      "title": "中国农药信息网·农药登记数据 PD20151828（腐霉利 10%烟剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20151828，有效期至 2030-8-27；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=1aa18c606acf487f9a64571fdee4146b"
+    },
+    {
+      "id": "icama-pd20161313",
+      "title": "中国农药信息网·农药登记数据 PD20161313（木霉菌 2亿活孢子/克可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20161313，有效期至 2031-10-13；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=99e618f182b24f5187fc284dac5bcb45"
+    },
+    {
+      "id": "icama-pd20170254",
+      "title": "中国农药信息网·农药登记数据 PD20170254（枯草芽孢杆菌 1000亿孢子/克可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20170254，有效期至 2032-2-12；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=89c38b9a269d4408b03a5c2e3c7f648f"
+    },
+    {
+      "id": "icama-pd20142114",
+      "title": "中国农药信息网·农药登记数据 PD20142114（嘧菌酯 250克/升悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20142114，有效期至 2029-9-1；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=d17add5f804f414696e0967fbe057427"
+    },
+    {
+      "id": "icama-pd20093522",
+      "title": "中国农药信息网·农药登记数据 PD20093522（氟硅唑 10%水乳剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20093522，有效期至 2029-3-22；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=3fb69f4b64d84882899d54ad25d30bd9"
+    },
+    {
+      "id": "icama-pd20111255",
+      "title": "中国农药信息网·农药登记数据 PD20111255（甲基硫菌灵 70%水分散粒剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20111255，有效期至 2031-11-22；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=b2992b56dcd7465c82591b46a8e00893"
+    },
+    {
+      "id": "icama-pd20250131",
+      "title": "中国农药信息网·农药登记数据 PD20250131（春雷霉素盐酸盐 60%水分散粒剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20250131，有效期至 2030-1-15；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=ff808081948bf1bc0194d4b84f360832"
+    },
+    {
+      "id": "icama-pd138-91",
+      "title": "中国农药信息网·农药登记数据 PD138-91（多抗霉素 10%可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD138-91，有效期至 2031-6-15；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=c791bd3cf34543faa271dfc2c93bed38"
+    },
+    {
+      "id": "icama-pd20211364",
+      "title": "中国农药信息网·农药登记数据 PD20211364（解淀粉芽孢杆菌 QST713 10亿CFU/克悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20211364，有效期至 2031-9-2；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=2c9280077c19ff62017c3272567f0449"
+    },
+    {
+      "id": "icama-pd20096844",
+      "title": "中国农药信息网·农药登记数据 PD20096844（多粘类芽孢杆菌 0.1亿cfu/克细粒剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20096844，有效期至 2029-9-20；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=7136d7672ef3452ab63be791b447b838"
+    },
+    {
+      "id": "icama-pd20190069",
+      "title": "中国农药信息网·农药登记数据 PD20190069（荧光假单胞杆菌 5亿CFU/克颗粒剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20190069，有效期至 2029-4-21；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=18a0cc57cbac4536b83e712086f4b2df"
+    },
+    {
+      "id": "icama-pd20120264",
+      "title": "中国农药信息网·农药登记数据 PD20120264（中生菌素 3%可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20120264，有效期至 2032-2-14；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=958e121c64f24ad6ae7ceb98b158e03d"
+    },
+    {
+      "id": "icama-pd20096932",
+      "title": "中国农药信息网·农药登记数据 PD20096932（噻唑锌 20%悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20096932，有效期至 2029-9-24；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=327f5441f7e549eca973ce6301504f55"
+    },
+    {
+      "id": "icama-pd20110274",
+      "title": "中国农药信息网·农药登记数据 PD20110274（噻森铜 20%悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20110274，有效期至 2031-3-10；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=f510396efc7540db8f3d8390d629ff09"
+    },
+    {
+      "id": "icama-pd20101043",
+      "title": "中国农药信息网·农药登记数据 PD20101043（盐酸吗啉胍 5%可溶粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20101043，有效期至 2030-1-20；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=90ac6f76191f496092dcb657b337f232"
+    },
+    {
+      "id": "icama-pd20212698",
+      "title": "中国农药信息网·农药登记数据 PD20212698（氨基寡糖素 0.15%颗粒剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20212698，有效期至 2031-10-19；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=2c9280077cbc15b5017cfe5afc5c248a"
+    },
+    {
+      "id": "icama-pd20120292",
+      "title": "中国农药信息网·农药登记数据 PD20120292（香菇多糖 1%水剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20120292，有效期至 2032-2-16；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=a03384cebb224a17b224119dfe7bdb02"
+    },
+    {
+      "id": "icama-pd20160338",
+      "title": "中国农药信息网·农药登记数据 PD20160338（毒氟磷 30%可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20160338，有效期至 2031-2-25；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=3be4030701654a109ecfb1d62e56c311"
+    },
+    {
+      "id": "icama-pd20212690",
+      "title": "中国农药信息网·农药登记数据 PD20212690（宁南霉素 8%可溶液剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20212690，有效期至 2031-10-19；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=2c9280077cbc15b5017cfe5afc69265c"
+    },
+    {
+      "id": "icama-pd20251752",
+      "title": "中国农药信息网·农药登记数据 PD20251752（厚孢轮枝菌 2.5亿个孢子/克可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20251752，有效期至 2030-7-3；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=ff80808195eaeedb01980783a60c1bbd"
+    },
+    {
+      "id": "icama-pd20212700",
+      "title": "中国农药信息网·农药登记数据 PD20212700（淡紫拟青霉 10亿孢子/克颗粒剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20212700，有效期至 2031-10-19；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=2c9280077cbc15b5017cfe5afc6b26d4"
+    },
+    {
+      "id": "icama-pd20262924",
+      "title": "中国农药信息网·农药登记数据 PD20262924（杀线虫芽孢杆菌 B16 5亿CFU/克粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20262924，有效期至 2031-7-14；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=ff8080819f462839019f936c59db2140"
+    },
+    {
+      "id": "icama-pd20211358",
+      "title": "中国农药信息网·农药登记数据 PD20211358（苏云金杆菌HAN055 200亿CFU/克可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20211358，有效期至 2031-9-2；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=2c9280077c19ff62017c3271ce560416"
+    },
+    {
+      "id": "icama-pd20212683",
+      "title": "中国农药信息网·农药登记数据 PD20212683（蜡质芽孢杆菌 10亿CFU/毫升悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20212683，有效期至 2031-10-19；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=2c9280077cbc15b5017cfe5afc632547"
+    },
+    {
+      "id": "icama-pd20121664",
+      "title": "中国农药信息网·农药登记数据 PD20121664（氟吡菌酰胺 41.7%悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20121664，有效期至 2027-11-4；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=33886ecf5ea24792bfad1aa7a75c39f9"
+    },
+    {
+      "id": "icama-pd20140322",
+      "title": "中国农药信息网·农药登记数据 PD20140322（溴氰虫酰胺 10%可分散油悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20140322，有效期至 2029-2-12；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=2f49cb2d638d45b7ac1c1ef62d8923bc"
+    },
+    {
+      "id": "icama-pd20152293",
+      "title": "中国农药信息网·农药登记数据 PD20152293（噻虫嗪 25%水分散粒剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20152293，有效期至 2030-10-19；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=a964064e63e446e38e045f569248c5aa"
+    },
+    {
+      "id": "icama-pd20190012",
+      "title": "中国农药信息网·农药登记数据 PD20190012（双丙环虫酯 50克/升可分散液剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20190012，有效期至 2029-1-29；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=7273abb3d4eb4871b78a9fc0e5f1cfb2"
+    },
+    {
+      "id": "icama-pd20212864",
+      "title": "中国农药信息网·农药登记数据 PD20212864（螺虫乙酯 22.4%悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20212864，有效期至 2031-11-9；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=2c9280077d4c8701017d74fb00a1022f"
+    },
+    {
+      "id": "icama-pd20190082",
+      "title": "中国农药信息网·农药登记数据 PD20190082（矿物油 99%乳油）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20190082，有效期至 2029-6-13；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=7b805bf70ace4ae88c7d84d0255aadeb"
+    },
+    {
+      "id": "icama-pd20184006",
+      "title": "中国农药信息网·农药登记数据 PD20184006（氟吡呋喃酮 17%可溶液剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20184006，有效期至 2028-8-29；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=31d4c57b1f1742da9524ad9822943ff0"
+    },
+    {
+      "id": "icama-pd20262806",
+      "title": "中国农药信息网·农药登记数据 PD20262806（溴氰虫酰胺 10%可分散油悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20262806，有效期至 2031-7-14；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=ff8080819f462839019f936d174d21d2"
+    },
+    {
+      "id": "icama-pd20094642",
+      "title": "中国农药信息网·农药登记数据 PD20094642（高效氯氰菊酯 4.5%乳油）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20094642，有效期至 2029-4-9；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=d78fae85f1394840889c74c9b5d55ddc"
+    },
+    {
+      "id": "icama-pd20101222",
+      "title": "中国农药信息网·农药登记数据 PD20101222（高氯·杀虫单 16%微乳剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20101222，有效期至 2030-2-23；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=1e0c83cccc5645e29bfc497d1941c48e"
+    },
+    {
+      "id": "icama-pd20190179",
+      "title": "中国农药信息网·农药登记数据 PD20190179（溴氰虫酰胺 19%悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20190179，有效期至 2029-11-21；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=28af368763d54ca48e08874e04b90118"
+    },
+    {
+      "id": "icama-pd20253953",
+      "title": "中国农药信息网·农药登记数据 PD20253953（金龟子绿僵菌 100亿孢子/克可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20253953，有效期至 2030-12-21；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=ff8080819bb7af97019bbf392b3705e0"
+    },
+    {
+      "id": "icama-pd20250955",
+      "title": "中国农药信息网·农药登记数据 PD20250955（球孢白僵菌 150亿孢子/克可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20250955，有效期至 2030-5-5；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=ff80808195eaeedb0196e749f882561f"
+    },
+    {
+      "id": "icama-pd20171605",
+      "title": "中国农药信息网·农药登记数据 PD20171605（噻虫嗪 25%悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20171605，有效期至 2027-8-20；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=237407acf32746db95529bc573719b95"
+    },
+    {
+      "id": "icama-pd20120240",
+      "title": "中国农药信息网·农药登记数据 PD20120240（乙基多杀菌素 60克/升悬浮剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20120240，有效期至 2032-2-12；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=836155608b6741b9b457d0f79240aff7"
+    },
+    {
+      "id": "icama-pd20171726",
+      "title": "中国农药信息网·农药登记数据 PD20171726（苏云金杆菌G033A 32000IU/毫克可湿性粉剂）",
+      "kind": "PESTICIDE_REGISTRATION",
+      "locator": "登记证号 PD20171726，有效期至 2027-8-30；“制剂用药量信息”及标签“使用技术要求/注意事项”；核对日期 2026-12-02",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/viewpd.do?id=b8c8f142fcec427c9a879ca56c4340d1"
+    },
+    {
+      "id": "gdly-2024-zhongshan",
+      "title": "[中山] 林业部门联合高校科研助推沉香茶叶规模化生产",
+      "kind": "省级林业部门公开资料（广东省林业局）",
+      "locator": "2024-04-29 发布；正文黄野螟、迷向丝、4月防治、粘虫胶与诱虫灯各段",
+      "url": "http://lyj.gd.gov.cn/gkmlpt/content/4/4415/post_4415226.html"
+    },
+    {
+      "id": "gdaas-2022-heortia",
+      "title": "【南方农村报】沉香虫害如何防治？省农科院植保所专家把脉开方",
+      "kind": "省级农科院公开资料（广东省农业科学院转载）",
+      "locator": "2022-07-26 发布；第2段（主要害虫与成因）、第3段（防控建议）",
+      "url": "http://www.gdaas.cn/mtjjn/content/mpost_999342.html"
+    },
+    {
+      "id": "hnly-2010-agarwood",
+      "title": "沉香树常见病虫害防治",
+      "kind": "省级林业部门公开资料（湖南省林业局）",
+      "locator": "2010-04-13 发布；第1—5节（幼苗枯萎病、炭疽病、卷叶虫、天牛、金龟子）",
+      "url": "http://lyj.hunan.gov.cn/tslm_71206/lykp/syjs/201512/t20151227_2605998.html"
+    },
+    {
+      "id": "hnly-2008-agarwood",
+      "title": "沉香树(白木香、土沉香、女儿香、牙香树)病虫害防治",
+      "kind": "省级林业部门公开资料（湖南省林业局）",
+      "locator": "2008-01-09 发布；第1—5节，与 hnly-2010-agarwood 内容一致",
+      "url": "http://lyj.hunan.gov.cn/tslm_71206/lykp/syjs/201512/t20151227_2611835.html"
+    },
+    {
+      "id": "implad-hn-2017",
+      "title": "海南白木香主要病虫害发生与防治（中国现代中药 2017 年第 8 期，摘要与引言）",
+      "kind": "中国医学科学院药用植物研究所海南分所公开资料（期刊摘要）",
+      "locator": "摘要“结果”句；引言第1句（属瑞香科沉香属常绿乔木）、引言“唯一植物来源”句",
+      "url": "https://m.fx361.com/news/2017/0921/14847022.html"
+    },
+    {
+      "id": "gxlky-2026-survey",
+      "title": "广西白木香病虫害调查与鉴定（广西林业科学 2026 年第 55 卷第 1 期）",
+      "kind": "省级林科院公开资料（广西壮族自治区林业科学研究院，期刊摘要）",
+      "locator": "英文摘要：病害 8 种、害虫 11 种、H. vitessoides 发生率与虫害指数句",
+      "url": "https://opaj.napstic.cn/periodicalArticle/0120260501726479"
+    },
+    {
+      "id": "forest-reg-art2",
+      "title": "中华人民共和国森林法实施条例（2000年国务院令第278号发布，2011年、2016年修订本；FAOLEX 收录文本）",
+      "kind": "行政法规",
+      "locator": "第二条第三款“林木，包括树木和竹子。”（2000年发布本第二条同文；2018年修订本官方全文未能取得，见 md）",
+      "url": "https://faolex.fao.org/docs/pdf/chn154986.pdf"
+    },
+    {
+      "id": "icama-query-20261202",
+      "title": "中国农药信息网 农药登记数据查询（当前有效登记，不含已过有效期产品）",
+      "kind": "农药登记数据",
+      "locator": "2026-12-02 按作物/场所“沉香”“白木香”“土沉香”“中药材”“药材”“林木”“森林”“林”“木”“苗圃”及防治对象“黄野螟”“野螟”“食叶”“蚧”“煤烟”“煤污”模糊查询",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/queryselect.do"
+    },
+    {
+      "id": "icama-PD85157-2",
+      "title": "辛硫磷 40% 乳油 登记标签（PD85157-2）",
+      "kind": "农药登记标签",
+      "locator": "使用范围“林木/食叶害虫/500-1000毫升/亩/喷雾”；标签原文有两条均编为“6、”：前一条“其他防治对象……间隔7天左右施药一次，可连续使用1-3次”，后一条“……其他作物安全间隔期为7天，每季最多使用3次”；注意事项第1、3、4条",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD85157-2"
+    },
+    {
+      "id": "icama-PD20171744",
+      "title": "金龟子绿僵菌CQMa421 80亿孢子/毫升 可分散油悬浮剂 登记标签（PD20171744）",
+      "kind": "农药登记标签",
+      "locator": "使用范围“林木/天牛/400-800倍/喷雾”；使用技术要求第1、3、4条；注意事项",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20171744"
+    },
+    {
+      "id": "icama-PD20181675",
+      "title": "噻虫啉 2% 微囊悬浮剂 登记标签（PD20181675）",
+      "kind": "农药登记标签",
+      "locator": "使用范围“林木/天牛/1000-2000倍液/喷雾”；使用技术要求第1、2条；注意事项第3、5条",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20181675"
+    },
+    {
+      "id": "icama-PD20121086",
+      "title": "吡虫啉 15% 微囊悬浮剂 登记标签（PD20121086）",
+      "kind": "农药登记标签",
+      "locator": "使用范围“林木/天牛/3000-4000倍液/喷雾”；使用技术要求；注意事项第2、6、7、8条",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20121086"
+    },
+    {
+      "id": "icama-PD20096034",
+      "title": "高效氯氰菊酯 3% 微囊悬浮剂 登记标签（PD20096034）",
+      "kind": "农药登记标签",
+      "locator": "使用范围“林木/天牛/500-1000倍液/喷雾”；使用技术要求第1、2条；注意事项第5、6条",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20096034"
+    },
+    {
+      "id": "icama-PD20210218",
+      "title": "氯氟·噻虫胺 25% 微囊悬浮-悬浮剂 登记标签（PD20210218）",
+      "kind": "农药登记标签",
+      "locator": "有效成分“噻虫胺13%、高效氯氟氰菊酯12%”；使用范围“林木/天牛/10000—12500倍液/喷雾”；使用技术要求第1条（于林木天牛羽化初盛期施药、喷雾均匀周到）、第2条（安全间隔期只规定甘蓝、小麦、百合）、第3条（大风天或预计3小时内降雨勿施药）；注意事项",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20210218"
+    },
+    {
+      "id": "icama-PD86168",
+      "title": "百菌清 10% 油剂 登记标签（PD86168）",
+      "kind": "农药登记标签",
+      "locator": "使用范围“林木/病害/200-250毫升/亩/超低量喷雾或喷烟”；使用技术要求第1、2条；注意事项第1、6条",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD86168"
+    },
+    {
+      "id": "icama-PD86169-2",
+      "title": "百菌清 2.5% 烟剂 登记标签（PD86169-2）",
+      "kind": "农药登记标签",
+      "locator": "使用范围“林木/病害/2000-3200克/亩/点燃放烟”；使用技术要求第1—3条；注意事项第4、5条",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD86169-2"
+    },
+    {
+      "id": "moa-351-2020",
+      "title": "农业农村部公告第351号《全国农业植物检疫性有害生物名单》",
+      "kind": "部委公告",
+      "locator": "附件1，昆虫1—9、线虫10—12、细菌13—19、真菌20—25、病毒26—28、杂草29—31，共31种",
+      "url": "https://www.gov.cn/zhengce/zhengceku/2020-11/12/5560727/files/222121f9b8f94e9f8eb4c3fca98854d6.doc"
+    },
+    {
+      "id": "nfga-2013-quarantine",
+      "title": "全国林业检疫性有害生物名单（国家林业局2013年公告附件，国家林业局网站）",
+      "kind": "部委公告",
+      "locator": "第1页“全国林业检疫性有害生物名单”1—14种；第2页起为“全国林业危险性有害生物名单”（非检疫性）",
+      "url": "https://www.forestry.gov.cn/uploadfile/main/2013-1/file/2013-1-14-fc1f01fa05cb445ea6febed5fdfd86b9.pdf"
+    }
+  ],
   "drug_guide": {
     "version": "2026.12.02-c1",
-    "reviewed_on": "",
-    "edition": "",
+    "reviewed_on": "2026-12-02",
+    "edition": "农业农村部农产品质量安全监管司《禁限用农药名录》（2026年制，2026年8月5日发布）：禁止使用的农药60种（与农业农村部公告第1039号公布的国家禁用农药品种一致），限制使用的农药20种。本表列全部60种禁用农药，以及限制使用农药中与本平台作物有关的6种：乙酰甲胺磷、丁硫克百威、乐果（禁止在蔬菜、瓜果、茶叶、菌类、中草药材上使用），毒死蜱、三唑磷（禁止在蔬菜上使用），氟虫腈（禁止在所有农作物上使用，玉米等部分旱田种子包衣除外）；各品种只显示适用于该品种的条目。其余限制使用品种或限定在花生、茶树、水稻上禁用，或限定用途、不直接施用于农作物（检疫熏蒸、储粮、土壤熏蒸、杀鼠），不涉及本平台作物，未列入本表，详见名录原文。沉香按2025年版《中国药典》一部收载的药材“沉香”归入中草药材。",
     "disclaimer": "以上用药为参考建议，不构成植保处方。用药前请核对农药标签，按标签登记的作物、用量和安全间隔期使用，并咨询当地植保技术人员。因用药产生的后果由使用者自行承担，平台不承担法律责任。",
-    "banned": []
+    "banned": [
+      {
+        "name": "六六六",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "滴滴涕",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "毒杀芬",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "二溴氯丙烷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "杀虫脒",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "二溴乙烷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "除草醚",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "艾氏剂",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "狄氏剂",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "汞制剂",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "砷类",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "铅类",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "敌枯双",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氟乙酰胺",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甘氟",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "毒鼠强",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氟乙酸钠",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "毒鼠硅",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "内吸磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "硫环磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氯唑磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲胺磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "对硫磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲基对硫磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "久效磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "磷胺",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氯丹",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "灭蚁灵",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "六氯苯",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "苯线磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "地虫硫磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲基硫环磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "磷化钙",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "磷化镁",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "磷化锌",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "硫线磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "蝇毒磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "治螟磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "特丁硫磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氯磺隆",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "胺苯磺隆",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲磺隆",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "福美胂",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "福美甲胂",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "杀扑磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "2,4-滴丁酯",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "百草枯",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "三氯杀螨醇",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "硫丹",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "林丹",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氟虫胺",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "五氯酚钠",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲拌磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "甲基异柳磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "水胺硫磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "灭线磷",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "氧乐果",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "克百威",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "灭多威",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "涕灭威",
+        "scope": "ALL",
+        "basis": [
+          "moa-jxy-2026",
+          "moa-gg1039"
+        ]
+      },
+      {
+        "name": "乙酰甲胺磷",
+        "scope": "RESTRICTED",
+        "basis": [
+          "moa-jxy-2026"
+        ],
+        "range": "禁止在蔬菜、瓜果、茶叶、菌类、中草药材上使用。"
+      },
+      {
+        "name": "丁硫克百威",
+        "scope": "RESTRICTED",
+        "basis": [
+          "moa-jxy-2026"
+        ],
+        "range": "禁止在蔬菜、瓜果、茶叶、菌类、中草药材上使用。"
+      },
+      {
+        "name": "乐果",
+        "scope": "RESTRICTED",
+        "basis": [
+          "moa-jxy-2026"
+        ],
+        "range": "禁止在蔬菜、瓜果、茶叶、菌类、中草药材上使用。"
+      },
+      {
+        "name": "毒死蜱",
+        "scope": "SCOPED",
+        "classes": [
+          "VEGETABLE"
+        ],
+        "range": "禁止在蔬菜上使用。",
+        "basis": [
+          "moa-jxy-2026"
+        ]
+      },
+      {
+        "name": "三唑磷",
+        "scope": "SCOPED",
+        "classes": [
+          "VEGETABLE"
+        ],
+        "range": "禁止在蔬菜上使用。",
+        "basis": [
+          "moa-jxy-2026"
+        ]
+      },
+      {
+        "name": "氟虫腈",
+        "scope": "SCOPED",
+        "classes": [
+          "FRUIT",
+          "VEGETABLE",
+          "HERBAL"
+        ],
+        "range": "禁止在所有农作物上使用（玉米等部分旱田种子包衣除外）。",
+        "basis": [
+          "moa-jxy-2026"
+        ]
+      }
+    ]
   },
-  "entries": []
+  "entries": [
+    {
+      "id": "litchi-downy-blight",
+      "name": "霜疫霉病",
+      "aliases": [
+        "荔枝霜疫霉病"
+      ],
+      "latin": "Peronophythora litchii",
+      "kind": "DISEASE",
+      "category": "OOMYCETE",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "叶片、花穗、新梢和果实，果实直到采收前都可受侵染，花穗尤其易感。",
+      "period": "花蕾期至成熟期均可发生；果实着色期到成熟期遇多雨时加重。",
+      "conditions": [
+        "连续阴雨、气温22–25℃利于侵染",
+        "连续阴雨、阴天后发病加重",
+        "病菌在土壤或病果残体上越冬，孢子随风、雨、昆虫传播"
+      ],
+      "signs": "花穗腐烂、枯萎；果实上出现水渍状褐斑，后长出白色霜状霉层；未成熟果变褐；常引起大量落果和烂果。",
+      "confirmation": "树上或地上出现带典型霜状霉层的病果即可确认，应立即防治。",
+      "actions": [
+        "采果后修剪，剪除荫蔽枝、病枝、枯枝，树冠“开天窗”",
+        "冬季清园：病虫枝、枯枝、落叶集中无害化处理",
+        "雨后摇花，摇落花穗上的水珠、凋谢花和病花，防止沤花",
+        "多雨季节或果园积水时及时排涝",
+        "加强肥水管理，培养高光效树形，改善内膛光照"
+      ],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以下为中国农药信息网当前有效登记中、登记作物与防治对象对得上的部分产品（按全国农技中心方案和省级情报点名优先、低毒优先选取，最多6种）；只对标注的登记作物适用。",
+        "basis": [
+          "icama-reg",
+          "natesc-lychee-2026",
+          "gd-bcqb-2025-7"
+        ],
+        "drugs": [
+          {
+            "name": "80%代森锰锌可湿性粉剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "400-600倍液",
+            "method": "喷雾",
+            "phi": "10天",
+            "max_uses": "3次",
+            "notes": "保护性药剂；发病初期第一次施药，之后视病情每隔7—14天喷1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20060161",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "250克/升嘧菌酯悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "1250-1667倍液",
+            "method": "喷雾",
+            "phi": "15天",
+            "max_uses": "3次",
+            "notes": "可在花穗期、始花期、坐果期、小果期、中果期、果实转熟期施药，施药间隔10—15天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20160585",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "280克/升氟噻唑·双炔酰悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "2000-2500倍液",
+            "method": "喷雾",
+            "phi": "7天",
+            "max_uses": "2次",
+            "notes": "尽量在发病前或初见零星病斑时用药，推荐使用2次，间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20242044",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "60%唑醚·代森联水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "1000-2000倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "3次",
+            "notes": "标签要求推广使用前先在荔枝树上开展小范围作物安全性试验。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20161565",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "33.5%喹啉铜悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "1000-1500倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "3次",
+            "notes": "于发病初期开始施药；标签要求推广使用前先在荔枝树上开展小范围作物安全性试验。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20160823",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "23.4%双炔酰菌胺悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "1000-2000倍液",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "3次",
+            "notes": "在荔枝开花前、幼果期、中果期和转色期各使用一次，整株均匀喷雾。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20102139",
+              "icama-reg"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "fao-lychee-china",
+        "fj-bcfk-2021-5",
+        "gx-guigang-9",
+        "gx-yulin-10",
+        "gx-cangwu-2025",
+        "natesc-lychee-2026",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-anthracnose",
+      "name": "炭疽病",
+      "aliases": [
+        "荔枝炭疽病",
+        "龙眼炭疽病"
+      ],
+      "latin": "Colletotrichum gloeosporioides",
+      "kind": "DISEASE",
+      "category": "FUNGUS",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "叶片、枝条、花和花梗、果实。",
+      "period": "花期至果期均有发生；有时到采收后才表现出来。",
+      "conditions": [
+        "温暖多雨天气后易暴发",
+        "果期降雨集中、强降雨频繁利于发生流行"
+      ],
+      "signs": "叶片上为浅灰色小圆斑或叶尖、叶缘不规则褐色斑；果实上出现褐色斑点，品质下降，病果不能上市；花和果实上的症状比叶片明显得多；树势衰退。",
+      "confirmation": "依据叶片、果实病斑特征判断；病菌侵染后不一定立即发病，部分在采收后才显现。",
+      "actions": [
+        "修剪：短截或回缩，剪去枯枝、病虫枝、过密枝、重叠枝、交叉枝，改善通风透光",
+        "冬季清园，病虫枝、枯枝、落叶集中无害化处理",
+        "雨后摇花，防止沤花"
+      ],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以下为中国农药信息网当前有效登记中、登记作物与防治对象对得上的部分产品（按全国农技中心方案和省级情报点名优先、低毒优先选取，最多6种）；只对标注的登记作物适用。",
+        "basis": [
+          "icama-reg",
+          "natesc-lychee-2026",
+          "gd-bcqb-2025-7"
+        ],
+        "drugs": [
+          {
+            "name": "25%咪鲜胺乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "1000-1200倍液",
+            "method": "喷雾",
+            "phi": "21天",
+            "max_uses": "3次",
+            "notes": "于荔枝的小果期、中果期、果实转色初期施药，视病害发生情况每10—20天施药一次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20080001",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "25%咪鲜胺乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "longan"
+            ],
+            "registered_crop": "龙眼",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "1000-1200倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "3次",
+            "notes": "于龙眼的小果期、中果期、膨大期施药，视病害发生情况每10—20天施药一次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20080001",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "400克/升氯氟醚·吡唑酯悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "1500-3000倍液",
+            "method": "喷雾",
+            "phi": "21天",
+            "max_uses": "3次",
+            "notes": "发病前或发病初期第1次用药，间隔7—10天用药1次，视病情连续用药2—3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20220035",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "325克/升苯甲·嘧菌酯悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "1500-2000倍液",
+            "method": "喷雾",
+            "phi": "21天",
+            "max_uses": "3次",
+            "notes": "可施药3次，间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20150707",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "40%腈菌唑可湿性粉剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "4000-6000倍液",
+            "method": "喷雾",
+            "phi": "7天",
+            "max_uses": "3次",
+            "notes": "于荔枝开花前施药，间隔10天左右施药一次，连续施药3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20070199",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "10%苯醚甲环唑水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "650-1000倍液",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "3次",
+            "notes": "于炭疽病发病前或初期喷雾施药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20070061",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "40%苯甲·吡唑酯微乳剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "2000-4000倍液",
+            "method": "喷雾",
+            "phi": "21天",
+            "max_uses": "3次",
+            "notes": "荔枝树上喷湿叶片正反两面和果实为度；标签要求推广使用前先在荔枝树上开展小范围不同浓度药剂处理的作物安全性验证试验。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20230726",
+              "icama-reg"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "fao-lychee-china",
+        "gx-bcqb-2018-8",
+        "gx-yulin-10",
+        "gx-cangwu-2025",
+        "natesc-lychee-2026",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-fruit-borer",
+      "name": "蒂蛀虫",
+      "aliases": [
+        "荔枝蒂蛀虫",
+        "荔枝细蛾"
+      ],
+      "latin": "Conopomorpha sinensis",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "以幼虫钻蛀新梢、花穗、果实。",
+      "period": "一年多代、世代重叠（贵港一般4代：4月下旬至5月上旬第二代为害幼果，5月中下旬第三代为害膨大果，6月中下旬第四代为害成熟果）；花后任何时候都可在果实、嫩叶和新梢上产卵。",
+      "conditions": [
+        "早、中、迟熟品种混栽，果期食料充足，利于辗转为害",
+        "果期降雨集中、强降雨频繁利于发生",
+        "落地虫果不清理，下一代虫口基数高"
+      ],
+      "signs": "幼虫钻蛀果实，为害幼果引起严重落果，成熟期受害影响品质；钻蛀新梢、花穗致其枯萎。",
+      "confirmation": "卵极小、肉眼几乎看不见；可用“摇树惊蛾法”查成虫：握紧枝条突然抖动或拍击枝干，记成虫数，小型和中型果树单株1头、大型果树单株2头即需施药；也可调查落地果蛀果率。",
+      "actions": [
+        "结果期定期清理落地果，塑料袋闷杀或挖坑填埋",
+        "灯光干扰：在树冠上方0.5—1.0米挂15—20瓦LED白光灯，每亩20—30盏，夜间开启（注意用电安全）；或在收获前一个月挂灯",
+        "果穗套袋可阻隔成虫产卵",
+        "合理布局，集中连片种植生育期相近的品种"
+      ],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以下为中国农药信息网当前有效登记中、登记作物与防治对象对得上的部分产品（按全国农技中心方案和省级情报点名优先、低毒优先选取，最多6种）；只对标注的登记作物适用。",
+        "basis": [
+          "icama-reg",
+          "natesc-lychee-2026",
+          "gd-bcqb-2025-7",
+          "gx-yulin-10"
+        ],
+        "drugs": [
+          {
+            "name": "5%甲氨基阿维菌素苯甲酸盐微乳剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "2250-2850倍液",
+            "method": "喷雾",
+            "phi": "7天",
+            "max_uses": "1次",
+            "notes": "于荔枝树蒂蛀虫卵孵高峰期喷雾；施药田块及周边植物开花期禁用；标签要求推广使用前先在荔枝树上开展小范围的作物安全性试验。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20120299",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "200克/升氯虫苯甲酰胺悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "3000-6000倍液",
+            "method": "喷雾",
+            "phi": "10天",
+            "max_uses": "1次",
+            "notes": "成虫产卵期至卵孵盛期喷雾施药1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20100677",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "35%氯虫苯甲酰胺水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "longan"
+            ],
+            "registered_crop": "龙眼树",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "5000-9000倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "2次",
+            "notes": "适宜在卵孵盛期施药，可施药2次，间隔14天；标签要求推广使用前先在龙眼树上开展小范围作物安全性试验。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20172200",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "40%除虫脲悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "3000-4000倍液",
+            "method": "喷雾",
+            "phi": "10天",
+            "max_uses": "3次",
+            "notes": "在蒂蛀虫产卵盛期至低龄幼虫发生时使用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20161555",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "8%高效氯氰菊酯·虱螨脲乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "1000-1300倍",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "2次",
+            "notes": "在蒂蛀虫产卵盛期至低龄幼虫发生时使用，施药间隔7天；开花期不要施药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20200195",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "200克/升四唑虫酰胺悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "3000-5000倍液",
+            "method": "喷雾",
+            "phi": "10天",
+            "max_uses": "2次",
+            "notes": "于卵孵化高峰期喷雾施药，施药间隔期7天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20220191",
+              "icama-reg"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "fao-lychee-china",
+        "gd-bcqb-2025-7",
+        "gx-guigang-9",
+        "gx-yulin-10",
+        "gx-cangwu-2025",
+        "natesc-lychee-2026",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-stink-bug",
+      "name": "荔枝蝽",
+      "aliases": [
+        "荔枝蝽蟓",
+        "蝽象"
+      ],
+      "latin": "Tessaratoma papillosa",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "成虫、若虫刺吸嫩梢、嫩芽、花穗和幼果汁液。",
+      "period": "一年一代，成虫多在荔枝、龙眼上越冬；春季交尾产卵，广东产卵高峰在3月并可延续到9月；福建防治关键期为4月上中旬（越冬成虫交尾未产卵前）和5月1–2龄若虫盛发期。",
+      "conditions": [
+        "越冬虫源基数高",
+        "春季新梢、花穗抽发吸引雌虫",
+        "广西监测：龙眼上发生重于荔枝（2018年）"
+      ],
+      "signs": "嫩梢枯萎，落花、落果；每雌可产约14个卵块、每块约14粒卵，产于叶背。",
+      "confirmation": "调查百梢成虫量、若虫量和卵块量，在叶背查找卵块。",
+      "actions": [
+        "初花期释放平腹小蜂：每棵树挂1张卵卡（300—500粒寄生卵），间隔10—15天再放1次，连放2次",
+        "保护卵寄生蜂（平腹小蜂、跳小蜂等）"
+      ],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以下为中国农药信息网当前有效登记中、登记作物与防治对象对得上的部分产品（按全国农技中心方案和省级情报点名优先、低毒优先选取，最多6种）；只对标注的登记作物适用。",
+        "basis": [
+          "icama-reg",
+          "natesc-lychee-2026",
+          "gd-bcqb-2025-7"
+        ],
+        "drugs": [
+          {
+            "name": "25克/升高效氯氟氰菊酯乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蝽蟓",
+            "group_basis": "",
+            "dose": "2000-4000倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "2次",
+            "notes": "于蝽蟓越冬虫产卵或当年若虫发生期用药，可施药2次；施药田块及周边植物开花期禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20094420",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "25克/升溴氰菊酯乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蝽蟓",
+            "group_basis": "",
+            "dose": "3000-5000倍液",
+            "method": "喷雾",
+            "phi": "28天",
+            "max_uses": "3次",
+            "notes": "在卵孵盛期喷雾用药；标签每季最多使用次数原文为“茶树1次，大豆、花生、小麦、谷子和玉米2次，其它作物3次”，荔枝树属其它作物；开花植物花期禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd1-85",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "50克/升顺式氯氰菊酯乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蝽蟓",
+            "group_basis": "",
+            "dose": "2000-2500倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "3次",
+            "notes": "宜在成虫交尾产卵前和若虫发生期各施1次药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20040208",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "16%氯氰·马拉松乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蝽蟓",
+            "group_basis": "",
+            "dose": "1500-2000倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "3次",
+            "notes": "特别注意避免在近花期时使用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20092984",
+              "icama-reg"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "fao-lychee-china",
+        "fj-bcfk-2021-5",
+        "gx-guigang-9",
+        "gx-bcqb-2018-8",
+        "gd-bcqb-2025-7",
+        "natesc-lychee-2026",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-erinose-mite",
+      "name": "瘿螨",
+      "aliases": [
+        "荔枝瘿螨",
+        "毛毡病"
+      ],
+      "latin": "Aceria litchii",
+      "kind": "PEST",
+      "category": "MITE",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "新梢、嫩叶、嫩芽、花穗和幼果。",
+      "period": "随抽梢周期变化，夏季最多、冬季最少；贵港监测4月下旬以后加速繁殖，5月中旬至6月下旬为全年螨口高峰；秋梢期也是主要为害期。",
+      "conditions": [
+        "老果园和失管果园发生严重",
+        "带螨的压条苗带入；树与树接触、人员、风和蜜蜂传播"
+      ],
+      "signs": "嫩叶背面产生毛毡状绒毛（初为小泡，渐覆满叶片），颜色由银白变浅褐、深红褐，最后变黑；叶片卷曲，重时整个梢端畸形，被害叶干枯脱落；幼果受害易脱落，成果果面布满凹凸不平的褐色斑块。",
+      "confirmation": "以叶背毛毡状绒毛为特征；螨体仅约0.13毫米、粉白色、只有四只足，肉眼难见。",
+      "actions": [
+        "剪去被害枝条，连同落地枝条集中烧毁",
+        "适时修剪，剪除受害枝叶，改善果园通透性",
+        "利用捕食螨天敌：广东、广西、福建曾用长须螨科的 Agistemus exsertus 防治",
+        "夏、秋季定期检查叶片症状"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "fao-lychee-china",
+        "gx-guigang-9",
+        "gx-cangwu-2025",
+        "gd-bcqb-2025-7",
+        "moa-rz-2025-qs2",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-looper",
+      "name": "尺蠖",
+      "aliases": [
+        "荔枝尺蠖",
+        "尺蛾类"
+      ],
+      "latin": "Geometridae",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "嫩叶和新梢。",
+      "period": "秋梢期为主要为害期；成虫在长约5厘米的嫩梢叶片上产卵。",
+      "conditions": [
+        "7、8月高温少雨的年份发生偏重",
+        "台风损伤秋梢、老熟期延长时有加重可能"
+      ],
+      "signs": "幼虫咬食嫩梢嫩叶，食量随龄期增大，严重时叶片被吃光、仅剩秃枝。",
+      "confirmation": "幼虫有拟态，形似嫩梢，需仔细查看新梢；当约70%新梢长至5—10厘米且新梢上有明显虫口时为防治时机。",
+      "actions": [
+        "统一放梢，使全园新梢抽出时期一致",
+        "结合修剪剪除病虫枝、枯枝、弱枝，采果后清园",
+        "设置频振式杀虫灯，约10亩一盏",
+        "糖、醋、酒按1:1:1配液装入诱捕器，挂于离地1.5～2.0米的树冠中，每亩10～15个，每2周补液",
+        "加强监测：新梢抽出1～2厘米起查虫"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "gx-team-looper",
+        "moa-rz-2020-14",
+        "moa-rz-2024-9",
+        "moa-rz-2025-qs2",
+        "moa-rz-2018-12",
+        "gx-guigang-9",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-leafroller",
+      "name": "卷叶蛾",
+      "aliases": [
+        "卷叶虫",
+        "荔枝卷叶蛾"
+      ],
+      "latin": "Tortricidae（如 Adoxophyes cyrtosema、Homona coffearia）",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "嫩梢、叶片，也取食花和果实。",
+      "period": "秋梢期为害突出；成虫在长约5厘米的嫩梢叶片上产卵。",
+      "conditions": [
+        "7、8月高温少雨的年份发生偏重"
+      ],
+      "signs": "幼虫咬食嫩梢嫩叶，严重时整株嫩叶被食光。",
+      "confirmation": "新梢长约5厘米、第1—2复叶张开前查虫，此时为防治适期。",
+      "actions": [
+        "统一放梢，结合修剪剪除病虫枝",
+        "设置频振式杀虫灯诱杀成虫",
+        "糖醋酒诱捕器诱杀",
+        "轻度发生时人工摘除带幼虫的卷叶"
+      ],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以下为中国农药信息网当前有效登记中、登记作物与防治对象对得上的部分产品（按全国农技中心方案和省级情报点名优先、低毒优先选取，最多6种）；只对标注的登记作物适用。",
+        "basis": [
+          "icama-reg",
+          "natesc-lychee-2026"
+        ],
+        "drugs": [
+          {
+            "name": "22%高氯·辛硫磷乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "卷叶虫",
+            "group_basis": "",
+            "dose": "1500-2000倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "2次",
+            "notes": "在害虫发生早期喷施荔枝叶片。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20090437",
+              "icama-reg"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "moa-rz-2020-14",
+        "moa-rz-2024-9",
+        "moa-rz-2018-12",
+        "natesc-lychee-2026",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-leaf-gall-midge",
+      "name": "叶瘿蚊",
+      "aliases": [
+        "荔枝叶瘿蚊"
+      ],
+      "latin": "Litchiomyia chinensis",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee"
+      ],
+      "parts": "叶片（嫩叶）。",
+      "period": "幼虫在虫瘿内越冬，入土化蛹，3月起成虫羽化，一年约8代、世代重叠；春梢、秋梢期均有发生。",
+      "conditions": [
+        "喜潮湿、郁闭的树冠，在通风暴露处易干死",
+        "园内空气和土壤湿度高"
+      ],
+      "signs": "成虫在嫩叶上成行产卵，幼虫潜入叶肉，先成水渍状小点，后形成褐色虫瘿，虫瘿脱落后叶片呈穿孔状；严重时受害叶老化干枯。",
+      "confirmation": "嫩叶上出现成片水渍状小点或褐色虫瘿、穿孔；在易发果园监测效果有限，需预防为主。",
+      "actions": [
+        "采果后和冬季清园时剪除树冠内膛荫蔽、衰弱和带虫枝叶并烧毁",
+        "各次梢期做好疏梢",
+        "合理施肥，促各期新梢抽发整齐",
+        "合理修剪、注意排灌，降低园内空气和土壤湿度，不利于幼虫入土化蛹和成虫羽化"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "gx-cangwu-2025",
+        "moa-rz-2025-qs2",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-longicorn",
+      "name": "龟背天牛",
+      "aliases": [
+        "天牛"
+      ],
+      "latin": "Aristobia testudo",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "枝条（皮层和木质部）。",
+      "period": "一年一代，成虫6—8月出现；幼虫8月下旬起孵化，在皮下生活到次年1月后蛀入木质部。",
+      "conditions": [
+        "出处未列明具体发生条件；在广东为荔枝、龙眼上的严重害虫"
+      ],
+      "signs": "雌虫环剥枝条约10毫米宽的树皮并在伤口产卵，致梢端枯死折断；幼虫蛀道可长达60厘米，可致枝条死亡，但很少致整株死亡。",
+      "confirmation": "蛀道末端堆有虫粪，可据此找到幼虫。",
+      "actions": [
+        "成虫活动期定期巡查，捕捉成虫并清除卵和低龄幼虫",
+        "根据虫粪找到蛀道，用铁丝钩、小刀钩杀幼虫",
+        "用信息素诱杀天牛等蛀干害虫",
+        "用杀虫灯诱杀天牛科等趋光性害虫",
+        "冬季树干涂白"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "natesc-lychee-2026",
+        "gx-yulin-10",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "longan-witches-broom",
+      "name": "鬼帚病",
+      "aliases": [
+        "丛枝病",
+        "龙眼鬼帚病"
+      ],
+      "latin": "Longan witches' broom（中国报道为丝状病毒）",
+      "kind": "DISEASE",
+      "category": "VIRUS",
+      "species": [
+        "longan"
+      ],
+      "parts": "叶片、枝梢和花穗。",
+      "period": "出处未给出具体发生时期；症状表现在叶片、新梢和花穗上。",
+      "conditions": [
+        "由荔枝蝽、龙眼角颊木虱等媒介昆虫传播，广东报道瘿螨（Eriophyes dimocarpi）也可传播",
+        "带病种子、接穗及菟丝子传播",
+        "成年树感染率较高"
+      ],
+      "signs": "成熟叶畸形、嫩叶不能展开，病枝新梢簇生成团；花发育不良，病枝花穗花朵全部脱落、呈扫帚状。福建一般减产10%–20%，严重时超过50%。",
+      "confirmation": "依据枝梢簇生、嫩叶不展、无花扫帚状花穗等特征识别；目前无药可治。",
+      "actions": [
+        "严格检疫，培育和使用无病苗",
+        "选用抗病品种，重病园可用抗病品种接穗高接换种",
+        "及时防治荔枝蝽、角颊木虱等媒介昆虫",
+        "剪除并处理果园和苗圃中的病枝、病花穗和病苗",
+        "合理施肥、灌溉和土壤管理，增强树势"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg",
+          "fao-longan-asia"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "fao-longan-asia",
+        "gx-guigang-9",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "longan-psyllid",
+      "name": "角颊木虱",
+      "aliases": [
+        "龙眼角颊木虱"
+      ],
+      "latin": "Cornegenapsylla sinica",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "longan"
+      ],
+      "parts": "新梢、嫩叶（贵港情报另列花穗嫩茎；广西创新团队观察花穗上基本没有为害）。",
+      "period": "每年一般2个为害高峰，4～6月和9～10月，上半年重于下半年；春梢期（3—4月）重点防越冬代。",
+      "conditions": [
+        "管理差、冬梢多的果园发生较重",
+        "冬后虫口密度大、发生早"
+      ],
+      "signs": "集中为害嫩梢嫩叶；可传播龙眼鬼帚病。",
+      "confirmation": "每次新梢抽发3～5厘米时检查嫩梢嫩叶上的虫口。",
+      "actions": [
+        "力促新梢抽发整齐，减轻为害",
+        "结合采后修剪，剪除虫口密度大的复叶并集中销毁，减少越冬虫源",
+        "该虫重点为害嫩梢嫩叶、花穗上基本没有为害，监测和防治重点放在嫩梢嫩叶"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "fj-bcfk-2021-5",
+        "gx-team-psyllid",
+        "gx-guigang-9",
+        "fao-longan-asia",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "tomato-late-blight",
+      "name": "晚疫病",
+      "latin": "",
+      "kind": "DISEASE",
+      "category": "OOMYCETE",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "叶、茎、果均可受害；叶片多从叶尖、叶缘开始发病，青果易染病。",
+      "period": "冬季低温、高湿、寡照时易发生（越冬茬设施番茄）。",
+      "conditions": [
+        "低温高湿、植株叶片表面结露时易发病。",
+        "多年连作、密度过大、偏施氮肥、浇水过多或浇后遇阴霾天、保护地放风不及时，都会诱发或加重发生。",
+        "病菌随病残体在土壤中越冬，借气流、风雨、灌溉传播，形成中心病株后条件适合可迅速蔓延。"
+      ],
+      "signs": "叶片初为暗绿色水渍状不规则病斑，迅速扩展成褐色坏死大斑；叶柄和茎秆形成不规则褐色坏死斑；温湿度适宜时病部长出白色霉层；青果表面形成不规则云纹状病斑，果实一般不变软、不腐烂。",
+      "confirmation": "看三点：病斑暗绿色水渍状、扩展快；湿度大时病部长白色霉层；青果上是云纹状病斑、果实一般不软烂。易混淆：早疫病病斑黑色、有同心轮纹，潮湿时长的是黑色霉层。",
+      "actions": [
+        "棚室降湿保温：大风降温天缓慢揭保温被，多次短时放风，避免棚内长时间湿度过高。",
+        "采用滴灌、膜下暗灌降低湿度；发病后适当控制浇水，提高管理温度。",
+        "增加田间调查频次，发现中心病株及时清除病部，带出棚外深埋。",
+        "叶面喷施氨基寡糖素等免疫诱抗剂，提高抗寒、抗病性。",
+        "选用抗（耐）病品种，与非茄科作物轮作倒茬。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以降湿、清除中心病株等农艺措施为主，发病前或发病初期用登记药剂保护。",
+        "basis": [
+          "icama-pd20150368",
+          "icama-pd20140543",
+          "icama-pd20142468",
+          "icama-pd20160340",
+          "icama-pd20262223",
+          "icama-pd20098056",
+          "moa-2025-tomato",
+          "bj-2024-overwinter",
+          "bj-2023-lateblight",
+          "bj-2024-winter"
+        ],
+        "drugs": [
+          {
+            "name": "嘧菌酯 250克/升悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "晚疫病",
+            "group_basis": "",
+            "dose": "60-90毫升/亩",
+            "method": "喷雾",
+            "phi": "5天",
+            "max_uses": "一季作物最多使用3次",
+            "notes": "登记证 PD20150368（低毒）标签：于病害发生前或初见零星病斑时，按推荐剂量叶面喷雾1-2次,间隔7-10天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20150368",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "烯酰吗啉 50%可湿性粉剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "晚疫病",
+            "group_basis": "",
+            "dose": "33-40克/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每个生长季最多施用3次",
+            "notes": "登记证 PD20140543（低毒）标签：本品使用时期应于番茄晚疫病发生前或发生初期施药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20140543",
+              "bj-2024-overwinter",
+              "bj-2023-lateblight"
+            ]
+          },
+          {
+            "name": "氟啶胺 50%水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "晚疫病",
+            "group_basis": "",
+            "dose": "25-35克/亩",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "每季最多使用3次",
+            "notes": "登记证 PD20142468（低毒）标签：于发病初期开始喷雾，视病情可连续2—3次，施药间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20142468",
+              "bj-2024-overwinter"
+            ]
+          },
+          {
+            "name": "氟噻唑吡乙酮 10%可分散油悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "晚疫病",
+            "group_basis": "",
+            "dose": "13-20毫升/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每季最多使用3次",
+            "notes": "登记证 PD20160340（微毒）标签：番茄/晚疫病:发病前保护性用药，每隔10天左右施用一次，共计2-3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20160340",
+              "bj-2023-lateblight",
+              "bj-2024-winter"
+            ]
+          },
+          {
+            "name": "几丁聚糖 2%可溶液剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "晚疫病",
+            "group_basis": "",
+            "dose": "100-150毫升/亩",
+            "method": "喷雾",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "每季最多使用3次",
+            "notes": "登记证 PD20262223（低毒）标签：于番茄晚疫病发病前期或发病初期施药，间隔 7—10天施药1次，连续用药2—3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20262223",
+              "bj-2024-overwinter",
+              "bj-2023-lateblight"
+            ]
+          },
+          {
+            "name": "多抗霉素 3%可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "晚疫病",
+            "group_basis": "",
+            "dose": "200-300倍液",
+            "method": "喷雾",
+            "phi": "2天",
+            "max_uses": "每季最多使用次数为3次",
+            "notes": "登记证 PD20098056（低毒）标签：防治番茄晚疫病，应在发病前或发病初期施药，每隔7天左右施药一次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20098056",
+              "bj-2024-winter"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "bj-2023-lateblight",
+        "bj-2024-overwinter",
+        "bj-2023-earlyblight",
+        "moa-2025-tomato",
+        "bj-2024-winter",
+        "icama-pd20150368",
+        "icama-pd20140543",
+        "icama-pd20142468",
+        "icama-pd20160340",
+        "icama-pd20262223",
+        "icama-pd20098056"
+      ]
+    },
+    {
+      "id": "tomato-early-blight",
+      "name": "早疫病",
+      "latin": "",
+      "kind": "DISEASE",
+      "category": "FUNGUS",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "叶片、花、茎和果实。",
+      "period": "越冬茬设施番茄在翌年3至5月昼夜温差大、干湿交替时易发生。",
+      "conditions": [
+        "温度偏高、湿度偏大有利于发病。",
+        "病菌通过气流、微风、雨水传到番茄上，从气孔、伤口或表皮直接侵入。",
+        "侵入后2-3天就可形成病斑，生长期内可多次侵染。"
+      ],
+      "signs": "叶片先出现针尖大小的小黑点，后成圆形或不规则褐色病斑，边缘有浅绿色或黄色晕环，中部有同心轮纹，潮湿时长黑色霉层；茎分杈处有深褐色病斑；青果在花萼附近出现褐色或黑色斑，后期果实开裂，病部较硬。",
+      "confirmation": "典型特征：病斑黑色、有同心轮纹、边缘带黄色晕圈。易混淆：晚疫病病斑为暗绿色水渍状，潮湿时长白色霉层。",
+      "actions": [
+        "与非茄科作物实行三年轮作。",
+        "高垄栽培、合理施肥，缓苗后及时封垄。",
+        "温室内控制好温度和湿度，加强通风透光。",
+        "结果期定期摘除下部病叶，深埋或烧毁。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "轮作、高垄、通风降湿、摘除下部病叶为主，发病前或初期用登记药剂。",
+        "basis": [
+          "icama-pd20160854",
+          "icama-pd20140410",
+          "icama-pd20070061",
+          "icama-pd20060210",
+          "icama-pd20190263",
+          "icama-pd20160752",
+          "bj-2023-earlyblight",
+          "bj-2024-overwinter"
+        ],
+        "drugs": [
+          {
+            "name": "多抗霉素 1.5%可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "早疫病",
+            "group_basis": "",
+            "dose": "300-360克/亩",
+            "method": "喷雾",
+            "phi": "7天",
+            "max_uses": "每季最多使用次数为3次",
+            "notes": "登记证 PD20160854（低毒）标签：在番茄田间初见早疫病病斑时施药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20160854",
+              "bj-2023-earlyblight"
+            ]
+          },
+          {
+            "name": "异菌脲 500克/升悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "早疫病",
+            "group_basis": "",
+            "dose": "75-100毫升/亩",
+            "method": "喷雾",
+            "phi": "2天",
+            "max_uses": "每季作物最多施用均为3次",
+            "notes": "登记证 PD20140410（低毒）标签：应在病害发生初期进行，每隔7—10天施用1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20140410",
+              "bj-2023-earlyblight"
+            ]
+          },
+          {
+            "name": "苯醚甲环唑 10%水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "早疫病",
+            "group_basis": "",
+            "dose": "67-100克/亩",
+            "method": "喷雾",
+            "phi": "7天",
+            "max_uses": "每季最多使用2次",
+            "notes": "登记证 PD20070061（低毒）标签：于早疫病发病前或初期，喷雾施药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20070061",
+              "bj-2023-earlyblight"
+            ]
+          },
+          {
+            "name": "代森锰锌 50%可湿性粉剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "早疫病",
+            "group_basis": "",
+            "dose": "246-316克/亩",
+            "method": "喷雾",
+            "phi": "15天",
+            "max_uses": "每季作物最多施用3次",
+            "notes": "登记证 PD20060210（低毒）标签：一般选在发病前或发病初期喷施，喷1-2次，间隔7-10天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20060210",
+              "bj-2023-earlyblight"
+            ]
+          },
+          {
+            "name": "氯氟醚菌唑 400克/升悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "早疫病",
+            "group_basis": "",
+            "dose": "15-25毫升/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每季作物最多施药3次",
+            "notes": "登记证 PD20190263（低毒）标签：番茄早疫病，发病前或发病初期第一次用药，间隔7—14天用药一次，视发病情况连续施药2—3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20190263",
+              "bj-2024-overwinter"
+            ]
+          },
+          {
+            "name": "木霉菌 2亿孢子/克可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "早疫病",
+            "group_basis": "",
+            "dose": "100-300克/亩",
+            "method": "喷雾",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20160752（低毒）标签：防治灰霉病及早疫病：在发病初期或发病前开始施药，间隔 5—7天，连续施药3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20160752"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "bj-2023-earlyblight",
+        "bj-2024-overwinter",
+        "bj-2023-lateblight",
+        "icama-pd20160854",
+        "icama-pd20140410",
+        "icama-pd20070061",
+        "icama-pd20060210",
+        "icama-pd20190263",
+        "icama-pd20160752"
+      ]
+    },
+    {
+      "id": "tomato-gray-mold",
+      "name": "灰霉病",
+      "latin": "",
+      "kind": "DISEASE",
+      "category": "FUNGUS",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "主要为害果实，也可为害花、叶、茎。",
+      "period": "多发生于冬季和春季。",
+      "conditions": [
+        "典型低温高湿病害：适宜发病温度20-23℃，相对湿度80%以上、弱光有利于发病。",
+        "连阴雨天气、放风不及时、密度过大都有利于发生。",
+        "病菌随病残体在土中越夏或越冬，借气流、雨水和人为生产活动传播。"
+      ],
+      "signs": "发病部位长出大量鼠灰色霉层；多从叶尖、残存花瓣、果柄开始，叶片病斑呈“V”字形向内扩展；果实多从脐部或蒂部开始，病青果呈灰白色、软腐，密生鼠灰色霉层。",
+      "confirmation": "认准“鼠灰色霉层 + 叶片V字形病斑 + 果实从脐部或蒂部软腐”。易混淆：叶霉病的霉层先出现在叶背，初为乳黄色。",
+      "actions": [
+        "滴灌、膜下暗灌，降低湿度。",
+        "及时清除病花、病叶、病果，防止蔓延。",
+        "适当增施磷钾肥，提高抗病能力。",
+        "用熊蜂授粉：开花前1—2天放蜂，每1000平方米1箱（60—80只/箱），有助于降低灰霉病发生风险。",
+        "选晴好天气整枝打杈和采收，农事工具注意消毒。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "降湿、清除病花病果为主；灰霉病菌易产生抗药性，药剂需轮换。",
+        "basis": [
+          "icama-pd20120108",
+          "icama-pd20210965",
+          "icama-pd20183883",
+          "icama-pd20151828",
+          "icama-pd20161313",
+          "icama-pd20170254",
+          "moa-2025-tomato",
+          "bj-2023-graymold",
+          "bj-2024-overwinter"
+        ],
+        "drugs": [
+          {
+            "name": "嘧霉胺 400克/升悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "灰霉病",
+            "group_basis": "",
+            "dose": "63-94毫升/亩",
+            "method": "喷雾",
+            "phi": "5天",
+            "max_uses": "每季最多使用3次",
+            "notes": "登记证 PD20120108（低毒）标签：于番茄灰霉病发生前或发生初期使用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20120108",
+              "moa-2025-tomato",
+              "bj-2023-graymold"
+            ]
+          },
+          {
+            "name": "啶酰菌胺 50%水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "灰霉病",
+            "group_basis": "",
+            "dose": "30-50克/亩",
+            "method": "喷雾",
+            "phi": "5天",
+            "max_uses": "每季作物周期的最多使用次数为3次",
+            "notes": "登记证 PD20210965（低毒）标签：于番茄灰霉病发病前或发病初期施药，全株均匀喷雾，视发病情况，每隔7-10天施药一次，连续施药3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20210965",
+              "moa-2025-tomato",
+              "bj-2024-overwinter",
+              "bj-2023-graymold"
+            ]
+          },
+          {
+            "name": "咯菌腈 30%悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "灰霉病",
+            "group_basis": "",
+            "dose": "9-12毫升/亩",
+            "method": "喷雾",
+            "phi": "7天",
+            "max_uses": "每季最多使用3次",
+            "notes": "登记证 PD20183883（低毒）标签：可视发病情况隔7-10天连续施药2-3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20183883",
+              "moa-2025-tomato",
+              "bj-2023-graymold"
+            ]
+          },
+          {
+            "name": "腐霉利 10%烟剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄(保护地)",
+            "target": "灰霉病",
+            "group_basis": "",
+            "dose": "250-300克/亩",
+            "method": "点燃放烟",
+            "phi": "5天",
+            "max_uses": "每季最多用药3次",
+            "notes": "登记证 PD20151828（低毒）标签：本品适宜在傍晚封棚后点燃。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20151828",
+              "moa-2025-tomato",
+              "bj-2023-graymold"
+            ]
+          },
+          {
+            "name": "木霉菌 2亿活孢子/克可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "灰霉病",
+            "group_basis": "",
+            "dose": "125-250克/亩",
+            "method": "喷雾",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20161313（微毒）标签：在病害发生早期或发病前施用效果更佳。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20161313",
+              "bj-2024-overwinter"
+            ]
+          },
+          {
+            "name": "枯草芽孢杆菌 1000亿孢子/克可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "灰霉病",
+            "group_basis": "",
+            "dose": "60-80克/亩",
+            "method": "喷雾",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20170254（低毒）标签：本品应于灰霉病、稻瘟病发病前或初期施药，7-14天施药一次，连续施药2-3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20170254",
+              "bj-2024-overwinter"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "bj-2023-graymold",
+        "bj-2024-leafmold-pm",
+        "moa-2025-tomato",
+        "bj-2024-overwinter",
+        "icama-pd20120108",
+        "icama-pd20210965",
+        "icama-pd20183883",
+        "icama-pd20151828",
+        "icama-pd20161313",
+        "icama-pd20170254"
+      ]
+    },
+    {
+      "id": "tomato-leaf-mold",
+      "name": "叶霉病",
+      "latin": "",
+      "kind": "DISEASE",
+      "category": "FUNGUS",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "叶片；多从植株中下部叶片先发病，再向上蔓延。",
+      "period": "越冬茬设施番茄翌年3至5月；春茬设施番茄果实膨大期温度升高、湿度加大时。",
+      "conditions": [
+        "设施内温度升高、湿度加大时容易引发。"
+      ],
+      "signs": "初期叶片正面出现边缘不清的浅黄色斑；叶背先长霉层，初为乳黄色、较稀疏，后变黄褐色至紫褐色、茂密易见；湿度大时叶正面也能看到霉层。",
+      "confirmation": "与拟粉孢白粉病极易混淆：叶霉病叶背多数看不到黄色病斑，未见明显黄斑时叶背就能看到霉层，霉层黄褐至紫褐色、茂密；白粉病叶背多能看到淡黄色病斑，白色霉层稀疏难见。",
+      "actions": [
+        "及时摘除老叶及病叶、病枝、病果，拿到设施外集中处理。",
+        "空气相对湿度宜控制在50%～60%，用滴灌、微喷少量多次浇水。",
+        "选用抗（耐）病品种，覆膜膜下暗灌降低设施内空气湿度。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "先确诊（与拟粉孢白粉病区分），再以降湿、摘除病老叶为主，配合登记药剂。",
+        "basis": [
+          "icama-pd20142114",
+          "icama-pd20093522",
+          "icama-pd20111255",
+          "icama-pd20250131",
+          "icama-pd138-91",
+          "moa-2025-tomato",
+          "bj-2024-overwinter"
+        ],
+        "drugs": [
+          {
+            "name": "嘧菌酯 250克/升悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "叶霉病",
+            "group_basis": "",
+            "dose": "60-90毫升/亩",
+            "method": "喷雾",
+            "phi": "5天",
+            "max_uses": "一季作物最多使用次数3次",
+            "notes": "登记证 PD20142114（微毒）标签：于病害发生前或初见零星病斑时叶面喷雾1-2次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20142114",
+              "moa-2025-tomato",
+              "bj-2024-overwinter"
+            ]
+          },
+          {
+            "name": "氟硅唑 10%水乳剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "叶霉病",
+            "group_basis": "",
+            "dose": "40-50毫升/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每个生长周期最多施药2次",
+            "notes": "登记证 PD20093522（低毒）标签：在发病初期开始用药，兑水喷雾，稀释2000—2500倍，可连续施药2次，每次间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20093522",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "甲基硫菌灵 70%水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "叶霉病",
+            "group_basis": "",
+            "dose": "55-75克/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每个作物周期最多使用2次",
+            "notes": "登记证 PD20111255（低毒）标签：在病害发生前或初期喷雾施药，间隔7—10天施药1次，连续施药2—3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20111255",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "春雷霉素盐酸盐 60%水分散粒剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "叶霉病",
+            "group_basis": "",
+            "dose": "5-6克/亩",
+            "method": "喷雾",
+            "phi": "5天",
+            "max_uses": "每季作物最多使用3次",
+            "notes": "登记证 PD20250131（低毒）标签：本品于番茄叶霉病发病初期施药，间隔7—10天用药，共施药3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20250131",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "多抗霉素 10%可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "叶霉病",
+            "group_basis": "",
+            "dose": "100-140克/亩",
+            "method": "喷雾",
+            "phi": "5天",
+            "max_uses": "每季最多使用次数为4次",
+            "notes": "登记证 PD138-91（低毒）标签：番茄、黄瓜、烟草、西瓜和葡萄在病害发生初期开始使用本品。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd138-91",
+              "bj-2024-overwinter"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "bj-2024-leafmold-pm",
+        "bj-2024-overwinter",
+        "bj-2026-fruit",
+        "moa-2025-tomato",
+        "icama-pd20142114",
+        "icama-pd20093522",
+        "icama-pd20111255",
+        "icama-pd20250131",
+        "icama-pd138-91"
+      ]
+    },
+    {
+      "id": "tomato-powdery-mildew",
+      "name": "白粉病",
+      "latin": "",
+      "kind": "DISEASE",
+      "category": "FUNGUS",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "以叶片为主，叶柄、茎蔓次之。",
+      "period": "保护地番茄常见病害；春季（清明后）发生风险上升。",
+      "conditions": [
+        "病菌主要靠气流传播。",
+        "25-28℃和干燥条件下易流行，湿润环境下受抑制。"
+      ],
+      "signs": "叶片正面出现点状、片状白粉，严重时整片叶被白粉覆盖，像撒了一层面粉，甚至叶片萎黄、全株枯死。",
+      "confirmation": "注意另一类型：北京已发现由辣椒拟粉孢引起的番茄白粉病，叶背多能看到淡黄色病斑，后期病斑中央干枯变薄、深褐色易破裂，白色霉层稀疏难见，极易误诊为叶霉病。",
+      "actions": [
+        "优先选用抗病品种。",
+        "配方施肥、合理密植，适时浇水，棚内保持一定湿度，防止形成干燥环境。",
+        "定植前可高温闷棚。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [],
+        "drugs": []
+      },
+      "sources": [
+        "bj-2025-spring",
+        "bj-2023-pm",
+        "bj-2024-leafmold-pm"
+      ]
+    },
+    {
+      "id": "tomato-bacterial-wilt",
+      "name": "青枯病",
+      "aliases": [
+        "细菌性枯萎病"
+      ],
+      "latin": "",
+      "kind": "DISEASE",
+      "category": "BACTERIA",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "全株萎蔫；病茎下端及木质部变褐。",
+      "period": "苗期不表现症状，一般植株长到30厘米高时开始表现。",
+      "conditions": [
+        "酸性土。",
+        "大棚内土温陡升到25℃左右时病情加重，土温继续上升会造成大量植株死亡。",
+        "土壤含水量超过25%时利于发病。"
+      ],
+      "signs": "先是白天顶部叶片萎蔫、傍晚恢复；遇土壤缺水、高温，约7天病株枯死。病茎下端表皮粗糙不平，长出长短不一的不定根，潮湿时茎上有水浸状斑块后变褐，木质部褐色。",
+      "confirmation": "折断病茎、用手挤压，有乳白色黏液渗出，这是最大特征。易混淆：根结线虫病也会晴天中午萎蔫、傍晚恢复，但挖出根部可见大量根结。",
+      "actions": [
+        "调节土壤酸碱度：整地时每亩撒施生石灰50～100公斤。",
+        "培育壮苗，移栽时少伤根，减少细菌从伤口侵入。",
+        "与非茄科作物轮作倒茬。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以调酸、壮苗少伤根、轮作为主；登记药剂多为灌根、苗床泼浇，宜在发病前或初期用。",
+        "basis": [
+          "icama-pd20211364",
+          "icama-pd20096844",
+          "icama-pd20190069",
+          "icama-pd20120264",
+          "icama-pd20096932",
+          "icama-pd20110274",
+          "moa-2025-tomato"
+        ],
+        "drugs": [
+          {
+            "name": "解淀粉芽孢杆菌 QST713 10亿CFU/克悬浮剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "青枯病",
+            "group_basis": "",
+            "dose": "10毫升/平方米、 350-500毫升/亩",
+            "method": "苗床泼浇、灌根",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20211364（低毒）标签：防治番茄青枯病，应于移栽前进行苗床泼浇1次，移栽后进行灌根，可连续施药3—4次，7—10天一次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20211364",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "多粘类芽孢杆菌 0.1亿cfu/克细粒剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "青枯病",
+            "group_basis": "",
+            "dose": "1)300倍液 2)0.3克/平方米 3)1050-1400克/亩",
+            "method": "1)浸种2)苗床泼浇3)灌根",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20096844（微毒）标签：本微生物农药在作物的整个发育期需用药4次，分别于播种、假植、移栽定植和初发病时用药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20096844",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "荧光假单胞杆菌 5亿CFU/克颗粒剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄(大棚)",
+            "target": "青枯病",
+            "group_basis": "",
+            "dose": "稀释300-600倍液",
+            "method": "灌根",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20190069（微毒）标签：发病前或发病初期使用效果最佳，间隔7-10天使用一次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20190069",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "中生菌素 3%可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "青枯病",
+            "group_basis": "",
+            "dose": "600-800倍液",
+            "method": "灌根",
+            "phi": "8天",
+            "max_uses": "每季最多使用4次",
+            "notes": "登记证 PD20120264（低毒）标签：在青枯病发生初期或发病前进行第1次施药，采用灌根法施药，间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20120264",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "噻唑锌 20%悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "青枯病",
+            "group_basis": "",
+            "dose": "160-200毫升/亩",
+            "method": "茎基部喷淋",
+            "phi": "5天",
+            "max_uses": "每季最多施药3次",
+            "notes": "登记证 PD20096932（低毒）标签：防治番茄青枯病，发病前或发病初期茎基部喷淋，间隔7—10天使用1次，连续2—3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20096932",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "噻森铜 20%悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "青枯病",
+            "group_basis": "",
+            "dose": "300-500倍液",
+            "method": "灌根或茎基部喷雾",
+            "phi": "3天",
+            "max_uses": "每季作物最多用药3次",
+            "notes": "登记证 PD20110274（低毒）标签：以预防为主，在初发病期防治。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20110274",
+              "moa-2025-tomato"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "sh-2015-bacterialwilt",
+        "bj-2023-rkn",
+        "moa-2025-tomato",
+        "icama-pd20211364",
+        "icama-pd20096844",
+        "icama-pd20190069",
+        "icama-pd20120264",
+        "icama-pd20096932",
+        "icama-pd20110274"
+      ]
+    },
+    {
+      "id": "tomato-yellow-leaf-curl",
+      "name": "黄化曲叶病毒病",
+      "latin": "",
+      "kind": "DISEASE",
+      "category": "VIRUS",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "全株：植株矮化，上部新叶黄化卷曲，开花坐果和果实转色受影响。",
+      "period": "夏秋季节发病较重。",
+      "conditions": [
+        "自然条件下主要由烟粉虱传播，也可通过带毒种苗远距离传播。"
+      ],
+      "signs": "初期生长迟缓或停滞，植株明显矮化、节间变短；上部新叶边缘出现黄绿不均斑块，叶片黄化、变小、变厚、向上卷曲、叶质脆硬；后期开花坐果减少，果实小、膨大慢，成熟果实不能正常转色。",
+      "confirmation": "看上部新叶黄化、变小变厚、向上卷曲和植株矮化，同时查棚内烟粉虱：中午用手触碰植株，看是否有“小白蛾子”飞出。",
+      "actions": [
+        "优先选用抗病品种，培育和使用无毒苗。",
+        "拔除发病植株，清除棚室及周边杂草等寄主植物，合理轮作。",
+        "用50-60目防虫网隔离烟粉虱，棚内挂黄板（15-20块/亩）诱杀。",
+        "换茬时高温闷棚：6-8月拔除植株、补好棚膜漏洞，封闭7-10天后清除残体。",
+        "传毒烟粉虱的用药见“烟粉虱”条目。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "关键在防烟粉虱和用无毒苗；登记药物均按“病毒病”大类登记，未见单列黄化曲叶病毒病的登记。",
+        "basis": [
+          "icama-pd20101043",
+          "icama-pd20212698",
+          "icama-pd20120292",
+          "icama-pd20160338",
+          "icama-pd20212690",
+          "moa-2025-tomato",
+          "bj-2024-winter",
+          "bj-2024-overwinter"
+        ],
+        "drugs": [
+          {
+            "name": "盐酸吗啉胍 5%可溶粉剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "病毒病",
+            "group_basis": "登记防治对象为“病毒病”（上位类群），未单列黄化曲叶病毒病；番茄黄化曲叶病毒病“由病毒引起”，属病毒病（北京市农业农村局《番茄篇（四）》）。直接依据：北京市农业农村局《冬季设施蔬菜主要病虫害综合防控技术指导意见》（2024-11-08）原文“番茄黄化曲叶病毒病可选用氨基寡糖素、香菇多糖、盐酸吗啉胍等药剂防治”。",
+            "dose": "187-375克/亩",
+            "method": "喷雾",
+            "phi": "5天",
+            "max_uses": "每季最多使用3次",
+            "notes": "登记证 PD20101043（低毒）标签：在病害发病初期使用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20101043",
+              "moa-2025-tomato",
+              "bj-2024-winter"
+            ]
+          },
+          {
+            "name": "氨基寡糖素 0.15%颗粒剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "病毒病",
+            "group_basis": "登记防治对象为“病毒病”（上位类群），未单列黄化曲叶病毒病；番茄黄化曲叶病毒病“由病毒引起”，属病毒病（北京市农业农村局《番茄篇（四）》）。直接依据：北京市农业农村局《冬季设施蔬菜主要病虫害综合防控技术指导意见》（2024-11-08）原文“番茄黄化曲叶病毒病可选用氨基寡糖素、香菇多糖、盐酸吗啉胍等药剂防治”。",
+            "dose": "20-33千克/亩",
+            "method": "穴施",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20212698（微毒）标签：防治番茄病毒病，在番茄移栽前或移栽后均匀穴施在幼苗根系附近，施药深度为15厘米左右，施药一次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20212698",
+              "moa-2025-tomato",
+              "bj-2024-overwinter",
+              "bj-2024-winter"
+            ]
+          },
+          {
+            "name": "香菇多糖 1%水剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "病毒病",
+            "group_basis": "登记防治对象为“病毒病”（上位类群），未单列黄化曲叶病毒病；番茄黄化曲叶病毒病“由病毒引起”，属病毒病（北京市农业农村局《番茄篇（四）》）。直接依据：北京市农业农村局《冬季设施蔬菜主要病虫害综合防控技术指导意见》（2024-11-08）原文“番茄黄化曲叶病毒病可选用氨基寡糖素、香菇多糖、盐酸吗啉胍等药剂防治”。",
+            "dose": "100-120毫升/亩",
+            "method": "喷雾",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20120292（低毒）标签：应在发病初期用药，每隔7-10天用药1次，连续施用4次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20120292",
+              "moa-2025-tomato",
+              "bj-2024-overwinter",
+              "bj-2024-winter"
+            ]
+          },
+          {
+            "name": "毒氟磷 30%可湿性粉剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "病毒病",
+            "group_basis": "登记防治对象为“病毒病”（上位类群），未单列黄化曲叶病毒病；番茄黄化曲叶病毒病“由病毒引起”，属病毒病（北京市农业农村局《番茄篇（四）》）。依据：北京市农业农村局《越冬茬设施番茄病虫绿色防控指导意见》（2024-09-30）防控对象写明“番茄黄化曲叶病毒病”，药剂段原文“病毒病可喷施5%氨基寡糖素水剂、2%香菇多糖水剂和30%毒氟磷可湿性粉剂等”。",
+            "dose": "90-110克/亩",
+            "method": "喷雾",
+            "phi": "5天",
+            "max_uses": "每季作物最多施药3次",
+            "notes": "登记证 PD20160338（低毒）标签：防治水稻黑条矮缩病和番茄病毒病可连续用药2—3次，施药间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20160338",
+              "bj-2024-overwinter"
+            ]
+          },
+          {
+            "name": "宁南霉素 8%可溶液剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "病毒病",
+            "group_basis": "登记防治对象为“病毒病”，番茄黄化曲叶病毒病属病毒病（北京市农业农村局《番茄篇（四）》：“由病毒引起”）；无出处单独点名本药用于黄化曲叶病毒病，仅按上位类群归组。",
+            "dose": "85-100毫升/亩",
+            "method": "喷雾",
+            "phi": "10天",
+            "max_uses": "每季最多使用次数为3次",
+            "notes": "登记证 PD20212690（微毒）标签：在病害发病前或发生初期用药，兑水量50—60公斤/亩，每隔7—10天左右喷施一次，可用药2—3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20212690"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "bj-2023-tylcv",
+        "moa-2025-tomato",
+        "bj-2024-winter",
+        "bj-2024-overwinter",
+        "icama-pd20101043",
+        "icama-pd20212698",
+        "icama-pd20120292",
+        "icama-pd20160338",
+        "icama-pd20212690"
+      ]
+    },
+    {
+      "id": "tomato-root-knot-nematode",
+      "name": "根结线虫病",
+      "latin": "",
+      "kind": "DISEASE",
+      "category": "NEMATODE",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "根部：主根朽弱，侧根和须根上形成许多根结。",
+      "period": "雨季有利于根结线虫孵化和侵染。",
+      "conditions": [
+        "病原为南方根结线虫，初始虫源主要是病土或病苗。",
+        "最适温度25-30℃；高于40℃、低于5℃很少活动，55℃经10分钟致死。",
+        "砂土地比黏土田块发生重；干燥或过湿土壤中活动受抑制。"
+      ],
+      "signs": "植株生长缓慢、黄弱，晴天中午易萎蔫、傍晚恢复；严重时根部呈葡萄状；根结大小、形状不一，初为白色、质地柔软，后变淡灰褐色，表面有时龟裂。",
+      "confirmation": "挖出病株看根：侧根、须根上有大量“瘤子”；剖开根结镜检可见鸭梨状、乳白色的雌线虫。易混淆：青枯病也会中午萎蔫、傍晚恢复，但根上无根结，挤压病茎有乳白色黏液。",
+      "actions": [
+        "无病土育苗，选择抗病品种，彻底清除病残体。",
+        "盛夏6-8月日光高温消毒：拉秧后清残株杂草、深翻，撒碎稻草或麦秸和生石灰（各500千克/亩），旋耕后灌水覆膜、密闭棚室10-15天，遇持续阴雨延长到20-30天。",
+        "夏季休耕时还可铺秸秆、有机肥和腐熟剂后深翻、浇水覆膜，高温处理20—30天，缓解盐渍化、预防土传病害。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以无病土育苗、清除病残体、夏季高温闷棚为主；登记药剂多在移栽前后沟施、穴施或灌根一次。",
+        "basis": [
+          "icama-pd20251752",
+          "icama-pd20212700",
+          "icama-pd20262924",
+          "icama-pd20211358",
+          "icama-pd20212683",
+          "icama-pd20121664",
+          "moa-2025-tomato",
+          "bj-2024-overwinter"
+        ],
+        "drugs": [
+          {
+            "name": "厚孢轮枝菌 2.5亿个孢子/克可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "根结线虫",
+            "group_basis": "",
+            "dose": "1000-1500克/亩",
+            "method": "灌根",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "每季作物最多使用1次",
+            "notes": "登记证 PD20251752（低毒）标签：于番茄移栽时灌根施药1次，用水量200—400毫升/株。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20251752",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "淡紫拟青霉 10亿孢子/克颗粒剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "根结线虫",
+            "group_basis": "",
+            "dose": "1500-2500克/亩",
+            "method": "沟施",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20212700（低毒）标签：于番茄移栽前，开沟撒施施药1次，施药深度为20厘米左右。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20212700",
+              "moa-2025-tomato",
+              "bj-2024-overwinter"
+            ]
+          },
+          {
+            "name": "杀线虫芽孢杆菌 B16 5亿CFU/克粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "根结线虫",
+            "group_basis": "",
+            "dose": "1500-2500克/亩",
+            "method": "穴施",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20262924（微毒）标签：于番茄移栽时穴施，穴施比例按药剂：细土＝1：60的比例混匀，穴施后移栽。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20262924",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "苏云金杆菌HAN055 200亿CFU/克可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "根结线虫",
+            "group_basis": "",
+            "dose": "1500-2500克/亩",
+            "method": "灌根",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20211358（低毒）标签：于番茄定植时和定植一周后各施药一次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20211358",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "蜡质芽孢杆菌 10亿CFU/毫升悬浮剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "根结线虫",
+            "group_basis": "",
+            "dose": "4-7升/亩",
+            "method": "灌根",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20212683（低毒）标签：本品应在番茄根结线虫发病前或发病初期施药1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20212683",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "氟吡菌酰胺 41.7%悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "根结线虫",
+            "group_basis": "",
+            "dose": "0.024-0.030毫升/株",
+            "method": "灌根",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "每季最多施用1次",
+            "notes": "登记证 PD20121664（低毒）标签：防治番茄、西瓜和烟草根结线虫，按推荐剂量兑水在移栽当天进行灌根。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20121664",
+              "bj-2024-overwinter"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "bj-2023-rkn",
+        "sh-2015-bacterialwilt",
+        "moa-2025-tomato",
+        "bj-2024-overwinter",
+        "icama-pd20251752",
+        "icama-pd20212700",
+        "icama-pd20262924",
+        "icama-pd20211358",
+        "icama-pd20212683",
+        "icama-pd20121664"
+      ]
+    },
+    {
+      "id": "tomato-whitefly",
+      "name": "烟粉虱",
+      "latin": "",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "叶片（成虫趋嫩，多为害新生嫩叶）；蜜露污染叶片和果实。",
+      "period": "设施内一年可发生10余代，秋季是高发期。",
+      "conditions": [
+        "繁殖适温18-25℃。",
+        "以各虫态在土壤、病残体和杂草越冬。",
+        "成虫有群集性，对黄色有趋性。"
+      ],
+      "signs": "成虫、若虫吸食汁液，叶片褪绿、变黄、萎蔫，甚至全株枯死；分泌大量蜜露诱发煤污病；刺吸时传播病毒，以番茄黄化曲叶病毒病最严重。",
+      "confirmation": "挂黄板监测；中午用手触碰植株，有“小白蛾子”飞出即为发生。",
+      "actions": [
+        "清洁田园：整枝打杈残体带出棚外，采收后清除病残体、铲除棚室周边杂草。",
+        "培育无虫苗；通风口和门口覆盖60—80目防虫网阻隔。",
+        "悬挂黄色板诱杀。",
+        "发生初期释放天敌：丽蚜小蜂2000头/亩、隔7—10天一次、连放3—5次，或烟盲蝽1—2头/平方米、隔7天一次、连放2—3次。",
+        "用熊蜂授粉的棚室，不可使用吡虫啉、噻虫嗪、高效氟氯氰菊酯等农药。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "防虫网、黄板和天敌为主；虫口低时及早用药，注意轮换。用熊蜂授粉的棚室避开噻虫嗪。",
+        "basis": [
+          "icama-pd20140322",
+          "icama-pd20152293",
+          "icama-pd20190012",
+          "icama-pd20212864",
+          "icama-pd20190082",
+          "icama-pd20184006",
+          "moa-2025-tomato",
+          "bj-2023-smallpests",
+          "bj-2024-overwinter"
+        ],
+        "drugs": [
+          {
+            "name": "溴氰虫酰胺 10%可分散油悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "烟粉虱",
+            "group_basis": "",
+            "dose": "33.3-40毫升/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每季最多使用3次",
+            "notes": "登记证 PD20140322（微毒）标签：害虫初现时施药；黄瓜、番茄、大葱、小白菜和水稻上推荐的用药时期：作物生长早期。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20140322",
+              "moa-2025-tomato",
+              "bj-2023-smallpests"
+            ]
+          },
+          {
+            "name": "噻虫嗪 25%水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "烟粉虱",
+            "group_basis": "",
+            "dose": "7-20克/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每季最多使用2次",
+            "notes": "登记证 PD20152293（低毒）标签：防治番茄烟粉虱，于烟粉虱始盛期喷雾施药。用熊蜂授粉的棚室不可使用噻虫嗪（北京市农业农村局）。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20152293",
+              "moa-2025-tomato",
+              "bj-2024-overwinter"
+            ]
+          },
+          {
+            "name": "双丙环虫酯 50克/升可分散液剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "烟粉虱",
+            "group_basis": "",
+            "dose": "55-65毫升/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每季作物最多用药2次",
+            "notes": "登记证 PD20190012（低毒）标签：烟粉虱发生初期喷雾处理。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20190012",
+              "moa-2025-tomato"
+            ]
+          },
+          {
+            "name": "螺虫乙酯 22.4%悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "烟粉虱",
+            "group_basis": "",
+            "dose": "25-30毫升/亩",
+            "method": "喷雾",
+            "phi": "5天",
+            "max_uses": "每个生长季最多施用1次",
+            "notes": "登记证 PD20212864（低毒）标签：在番茄烟粉虱发生始盛期，以推荐剂量下均匀喷雾施药1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20212864",
+              "moa-2025-tomato",
+              "bj-2024-overwinter"
+            ]
+          },
+          {
+            "name": "矿物油 99%乳油",
+            "type": "MINERAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "烟粉虱",
+            "group_basis": "",
+            "dose": "300-500毫升/亩",
+            "method": "喷雾",
+            "phi": "5天",
+            "max_uses": "每季最多使用1次",
+            "notes": "登记证 PD20190082（低毒）标签：防治番茄烟粉虱，于发生初期均匀喷雾。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20190082",
+              "bj-2024-overwinter",
+              "bj-2023-smallpests"
+            ]
+          },
+          {
+            "name": "氟吡呋喃酮 17%可溶液剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "烟粉虱",
+            "group_basis": "",
+            "dose": "30-40毫升/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每季最多使用1次",
+            "notes": "登记证 PD20184006（低毒）标签：在番茄烟粉虱成虫发生初期，按每亩推荐剂量对水45—60公斤，进行叶面均匀喷雾。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20184006",
+              "bj-2024-overwinter",
+              "bj-2023-smallpests"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "bj-2023-smallpests",
+        "moa-2025-tomato",
+        "bj-2023-tylcv",
+        "bj-2024-overwinter",
+        "moa-2023-bio",
+        "icama-pd20140322",
+        "icama-pd20152293",
+        "icama-pd20190012",
+        "icama-pd20212864",
+        "icama-pd20190082",
+        "icama-pd20184006"
+      ]
+    },
+    {
+      "id": "tomato-leafminer-fly",
+      "name": "斑潜蝇",
+      "latin": "",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "叶片（幼虫潜食叶肉）。",
+      "period": "春秋两季是高发期，一年可发生多代。",
+      "conditions": [
+        "在设施土壤和植株残体上越冬。",
+        "成虫有趋黄性；管理粗放、施用杀虫剂较少的棚室发生严重。"
+      ],
+      "signs": "叶片上出现曲折蜿蜒的潜道；植株幼嫩时受害重，虫多时潜痕密布，短期内叶片发黄、枯焦或脱落；成虫产卵、取食刺破表皮，留下较粗大的产卵点和取食点。",
+      "confirmation": "看叶片上曲折蜿蜒的潜道和较粗大的产卵点、取食点；挂黄板监测成虫。易混淆：番茄潜叶蛾也在叶内潜食，但还钻蛀顶梢、嫩茎和果实，可用性诱捕器诱到成虫。",
+      "actions": [
+        "清洁田园，深翻土壤；避免茄果类、瓜豆类、十字花科叶菜类混栽套种。",
+        "通风口、出入口覆盖40-60目防虫网，悬挂黄板诱杀。",
+        "释放姬小蜂或潜蝇茧蜂等天敌。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "防虫网、黄板、天敌为主；虫口低时及早防治。",
+        "basis": [
+          "icama-pd20262806",
+          "icama-pd20094642",
+          "icama-pd20101222",
+          "moa-2025-tomato",
+          "bj-2024-overwinter",
+          "bj-2023-smallpests"
+        ],
+        "drugs": [
+          {
+            "name": "溴氰虫酰胺 10%可分散油悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "美洲斑潜蝇",
+            "group_basis": "",
+            "dose": "14—18毫升/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每季最多使用1次",
+            "notes": "登记证 PD20262806（低毒）标签：于番茄美洲斑潜蝇发生初期施药1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20262806",
+              "moa-2025-tomato",
+              "bj-2024-overwinter",
+              "bj-2023-smallpests"
+            ]
+          },
+          {
+            "name": "高效氯氰菊酯 4.5%乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "美洲斑潜蝇",
+            "group_basis": "",
+            "dose": "28-33毫升/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每季作物最多使用2次",
+            "notes": "登记证 PD20094642（中等毒）标签：本品应于番茄美洲斑潜蝇初期，进行喷药防治。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20094642",
+              "moa-2025-tomato",
+              "bj-2024-overwinter",
+              "bj-2023-smallpests"
+            ]
+          },
+          {
+            "name": "高氯·杀虫单 16%微乳剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "斑潜蝇",
+            "group_basis": "",
+            "dose": "75-150毫升/亩",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "每个作物周期的最多使用次数为2次",
+            "notes": "登记证 PD20101222（中等毒）标签：本品于番茄斑潜蝇卵盛期至成虫危害期间施药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20101222",
+              "bj-2024-overwinter"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "bj-2023-smallpests",
+        "bj-2024-overwinter",
+        "bj-2024-tuta",
+        "moa-2024-tuta",
+        "moa-2025-tomato",
+        "icama-pd20262806",
+        "icama-pd20094642",
+        "icama-pd20101222"
+      ]
+    },
+    {
+      "id": "tomato-thrips",
+      "name": "蓟马",
+      "latin": "",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "花、嫩梢、叶片。",
+      "period": "春季（4月）随气温回升进入高发期；夏末秋初呈上升趋势。",
+      "conditions": [
+        "气温偏高、降水少、早晚温差大时进入高发期（北京4月情况）。",
+        "保护地常见种类有棕榈蓟马、西花蓟马、葱蓟马、管蓟马等；对蓝色有趋性。"
+      ],
+      "signs": "叶片出现银白色斑痕，花朵褐变畸形，严重时落花落果。",
+      "confirmation": "悬挂蓝（粉）板加蓟马信息素监测。",
+      "actions": [
+        "通风口、出入口覆盖40-60目防虫网；悬挂蓝板诱杀。",
+        "发生初期释放天敌：小花蝽类500头/亩、隔7—10天一次、连放2—4次；或根部撒施剑毛帕厉螨、叶部撒施巴氏新小绥螨或胡瓜新小绥螨（各100—200头/平方米）。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "防虫网、蓝板、天敌为主；番茄上登记药物较少，其中溴氰虫酰胺只登记在苗期苗床喷淋。",
+        "basis": [
+          "icama-pd20190179",
+          "icama-pd20253953",
+          "icama-pd20250955",
+          "icama-pd20171605",
+          "bj-2024-overwinter",
+          "bj-2025-autumn"
+        ],
+        "drugs": [
+          {
+            "name": "溴氰虫酰胺 19%悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄(苗期)",
+            "target": "蓟马",
+            "group_basis": "",
+            "dose": "3.8-4.7毫升/平方米",
+            "method": "苗床喷淋",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "每季最多使用一次",
+            "notes": "登记证 PD20190179（微毒）标签：本品仅适用于苗床。使用方法：移栽前2天苗床喷淋。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20190179",
+              "bj-2024-overwinter"
+            ]
+          },
+          {
+            "name": "金龟子绿僵菌 100亿孢子/克可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "蓟马",
+            "group_basis": "",
+            "dose": "25-50克/亩",
+            "method": "喷雾",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20253953（微毒）标签：防治番茄蓟马时在番茄蓟马若虫发生期施药，均匀喷雾于植株至湿润欲滴，施药1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20253953",
+              "bj-2024-overwinter",
+              "bj-2025-autumn"
+            ]
+          },
+          {
+            "name": "球孢白僵菌 150亿孢子/克可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "蓟马",
+            "group_basis": "",
+            "dose": "34-66克/亩",
+            "method": "喷雾",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20250955（微毒）标签：于番茄蓟马若虫发生期均匀喷雾施药1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20250955",
+              "bj-2025-autumn"
+            ]
+          },
+          {
+            "name": "噻虫嗪 25%悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "蓟马",
+            "group_basis": "",
+            "dose": "10-20毫升/亩",
+            "method": "喷雾",
+            "phi": "7天",
+            "max_uses": "每季使用本品最多2次",
+            "notes": "登记证 PD20171605（低毒）标签：于虫害发生初期喷雾处理。用熊蜂授粉的棚室不可使用噻虫嗪（北京市农业农村局）。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20171605",
+              "bj-2024-overwinter"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "bj-2025-spring",
+        "bj-2025-autumn",
+        "moa-2023-bio",
+        "bj-2024-overwinter",
+        "moa-2025-tomato",
+        "icama-pd20190179",
+        "icama-pd20253953",
+        "icama-pd20250955",
+        "icama-pd20171605"
+      ]
+    },
+    {
+      "id": "tomato-tuta-absoluta",
+      "name": "番茄潜叶蛾",
+      "aliases": [
+        "番茄潜麦蛾",
+        "番茄麦蛾"
+      ],
+      "latin": "",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "cherry_tomato"
+      ],
+      "parts": "叶片、顶梢、腋芽、嫩茎和果实（幼虫潜入取食）。",
+      "period": "花期至果实成熟期是危害高峰；保护地重于露地，秋茬重于春茬。",
+      "conditions": [
+        "主要危害番茄，也危害茄子、马铃薯、人参果、烟草等；杂草龙葵是重要指示植物。",
+        "随带虫果实、苗木调运远距离扩散，也可随残体在温室周边近距离传播。",
+        "在植株上部刚展开的叶片上产卵占70%以上；老熟幼虫在表土层1-2厘米化蛹。"
+      ],
+      "signs": "幼虫潜食叶肉形成半透明潜道，叶片表皮呈窗纸状，叶片皱缩、干枯、脱落；蛀食顶芽、生长点致幼苗枯死；钻蛀花、果实和嫩茎，造成孔洞、畸形、落花落果。",
+      "confirmation": "用性诱捕器监测成虫（保护地每棚2个，每3天记录1次诱蛾量）；查叶片半透明潜道和果实孔洞。成虫体长5-7毫米，前翅有黑色斑点。",
+      "actions": [
+        "不从发生区购买、调运番茄苗；在育苗棚室或防虫网内集中育苗。",
+        "清洁田园：清除茄科残株和杂草，整枝打叉、疏花疏果的残枝落叶随手装袋集中销毁。",
+        "冬季低温冻棚（至少30天）、夏季高温闷棚。",
+        "棚室入口装60目防虫网双层门帘，通风口装防虫网；保护地每棚设1盏杀虫灯。",
+        "定植前放迷向丝或迷向管（每亩60根）；性诱捕器每亩8—10个诱杀成虫。",
+        "监测到成虫即可释放螟黄赤眼蜂、短管赤眼蜂或小花蝽、烟盲蝽等天敌。",
+        "用药时机：诱蛾量突增（较前一日增加3—5倍）后5—8天，或初见幼虫潜道时；宜在非雨天日落后喷药，喷匀叶片正反面。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以清洁育苗、防虫网、迷向和性诱、天敌为主；番茄上登记的只有乙基多杀菌素和苏云金杆菌G033A两种有效成分（按“潜叶蛾”登记）。",
+        "basis": [
+          "icama-pd20120240",
+          "icama-pd20171726",
+          "moa-2025-tomato",
+          "moa-2024-tuta",
+          "bj-2024-overwinter"
+        ],
+        "drugs": [
+          {
+            "name": "乙基多杀菌素 60克/升悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "潜叶蛾",
+            "group_basis": "",
+            "dose": "50-70毫升/亩",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "每季最多使用次数为2次",
+            "notes": "登记证 PD20120240（低毒）标签：防治番茄潜叶蛾，应在卵孵盛期至低龄幼虫期施药1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20120240",
+              "moa-2025-tomato",
+              "moa-2024-tuta",
+              "bj-2024-overwinter"
+            ]
+          },
+          {
+            "name": "苏云金杆菌G033A 32000IU/毫克可湿性粉剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "cherry_tomato"
+            ],
+            "registered_crop": "番茄",
+            "target": "潜叶蛾",
+            "group_basis": "",
+            "dose": "150-200克/亩",
+            "method": "喷雾",
+            "phi": "标签未标注安全间隔期",
+            "max_uses": "标签未标注每季最多使用次数",
+            "notes": "登记证 PD20171726（低毒）标签：防治番茄潜叶蛾，于番茄潜叶蛾卵孵化盛期至低龄幼虫期喷雾施药1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20171726",
+              "moa-2025-tomato",
+              "moa-2024-tuta",
+              "bj-2024-overwinter"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "bj-2024-tuta",
+        "moa-2024-tuta",
+        "bj-2023-tuta-class1",
+        "bj-2025-spring",
+        "moa-2025-tomato",
+        "bj-2024-overwinter",
+        "icama-pd20120240",
+        "icama-pd20171726"
+      ]
+    },
+    {
+      "id": "agarwood-heortia-vitessoides",
+      "name": "黄野螟",
+      "latin": "Heortia vitessoides",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "agarwood"
+      ],
+      "parts": "叶片。幼虫集群取食叶片。",
+      "period": "广东中山一年可繁殖6—8代，5—7月为繁殖高峰；冬季（12月至翌年1月）以越冬蛹在树冠下土层中，成虫在此后羽化出土。",
+      "conditions": [
+        "林区杂草丛生、清园不及时，为成虫提供丰富蜜源和栖息地。",
+        "降雨多时施药窗口期短，喷药后遇雨冲刷药效大大降低，容易造成虫害爆发。"
+      ],
+      "signs": "幼虫集群取食为害，发生初期叶片皱缩卷曲；不及时防治，幼虫会向周围植株扩散。",
+      "confirmation": "在叶片皱缩卷曲处及其周围检查，看到集群取食的幼虫即可确认。",
+      "actions": [
+        "以预防为主，防早防小；发生初期查看天气、把握施药时机迅速防治，避免幼虫向周围植株扩散。",
+        "冬季成虫羽化出土前（12月至翌年1月），在树冠下浅翻土，使土层中的越冬蛹暴露于地面，人工灭蛹；或清除枯枝落叶和杂草，消灭越冬蛹。",
+        "平时防除林间杂草、及时清园，加强栽培管理。",
+        "繁殖高峰（5—7月）前的4月集中防治；可在林间悬挂释放性信息素的迷向丝，干扰成虫交配繁殖。",
+        "配合使用粘虫胶、诱虫灯等物理防治方法。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "未查到点名登记在沉香（白木香）上的药物；以下为按大类登记（登记作物“林木”、防治对象“食叶害虫”）的药物，标签未针对沉香叶、沉香药材的采收规定安全间隔期。以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-query-20261202",
+          "forest-reg-art2",
+          "implad-hn-2017",
+          "gdly-2024-zhongshan"
+        ],
+        "drugs": [
+          {
+            "name": "辛硫磷 40% 乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "agarwood"
+            ],
+            "registered_crop": "林木",
+            "target": "食叶害虫",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）；防治对象“食叶害虫”——广东省林业局 2024-04-29 称黄野螟为“专门危害沉香树的食叶害虫”。",
+            "dose": "500-1000毫升/亩",
+            "method": "喷雾",
+            "phi": "标签未单列林木；按标签“其他作物”为7天",
+            "max_uses": "标签未单列林木；按标签“其他作物”每季最多3次",
+            "notes": "见光易分解，最好在傍晚和夜间喷雾；视虫害发生情况间隔7天左右施药一次，可连续使用1-3次；不能与碱性药剂混用；对七星瓢虫等天敌杀伤力强。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-PD85157-2"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "gdly-2024-zhongshan",
+        "gdaas-2022-heortia",
+        "gxlky-2026-survey",
+        "implad-hn-2017"
+      ]
+    },
+    {
+      "id": "agarwood-longhorn-beetle",
+      "name": "天牛",
+      "latin": "",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "agarwood"
+      ],
+      "parts": "茎干、枝条、茎基和树头，幼虫咬食木质部。",
+      "period": "出处未写明具体发生月份；为害虫态为蛀入树体的幼虫。",
+      "conditions": [],
+      "signs": "幼虫从茎干、枝条或茎基、树头蛀入，咬食木质部，可见蛀孔；受害严重时树干枯死。",
+      "confirmation": "在茎干、枝条、茎基和树头查找蛀孔，并查找卵块和幼虫。",
+      "actions": [
+        "人工捕杀卵块和幼虫。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "未查到点名登记在沉香（白木香）上的药物；以下为按大类登记（登记作物“林木”、防治对象“天牛”）的药物，标签未针对沉香叶、沉香药材的采收规定安全间隔期。以人工捕杀为主。",
+        "basis": [
+          "icama-query-20261202",
+          "forest-reg-art2",
+          "implad-hn-2017"
+        ],
+        "drugs": [
+          {
+            "name": "金龟子绿僵菌CQMa421 80亿孢子/毫升 可分散油悬浮剂",
+            "type": "BIOLOGICAL",
+            "species": [
+              "agarwood"
+            ],
+            "registered_crop": "林木",
+            "target": "天牛",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）。",
+            "dose": "400-800倍",
+            "method": "喷雾",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "在害虫卵孵化盛期或低龄幼虫期使用；作用方式为触杀，喷雾应尽量全面周到，尽量喷在虫体或易与害虫接触的部位；药后12小时内下雨要补施；不可与碱性农药和杀菌剂混用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-PD20171744"
+            ]
+          },
+          {
+            "name": "噻虫啉 2% 微囊悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "agarwood"
+            ],
+            "registered_crop": "林木",
+            "target": "天牛",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）。",
+            "dose": "1000-2000倍液",
+            "method": "喷雾",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "掌握在天牛羽化盛期用药，林间喷雾；避免高温和大风大雨天气施药；对蜜蜂、家蚕有毒，开花植物花期、蚕室和桑园附近禁用，赤眼蜂等天敌放飞区域禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-PD20181675"
+            ]
+          },
+          {
+            "name": "吡虫啉 15% 微囊悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "agarwood"
+            ],
+            "registered_crop": "林木",
+            "target": "天牛",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）。",
+            "dose": "3000-4000倍液",
+            "method": "喷雾",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "于害虫发生始盛期施药，喷雾均匀；一般施药一次能预防天牛危害，雨林地区或雨季频繁地区每间隔30天使用一次；对蜂及家蚕高毒，蚕室、桑园附近禁用，蜜源植物开花期不得使用，赤眼蜂等天敌放飞区禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-PD20121086"
+            ]
+          },
+          {
+            "name": "高效氯氰菊酯 3% 微囊悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "agarwood"
+            ],
+            "registered_crop": "林木",
+            "target": "天牛",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）。",
+            "dose": "500-1000倍液",
+            "method": "喷雾",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "在每代成虫羽化期将药液喷施于树干、大枝和树冠层等害虫出没处；使用前摇匀；开花植物花期禁用，赤眼蜂等天敌放飞区域禁用，蚕室及桑园附近禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-PD20096034"
+            ]
+          },
+          {
+            "name": "氯氟·噻虫胺 25% 微囊悬浮-悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "agarwood"
+            ],
+            "registered_crop": "林木",
+            "target": "天牛",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）。",
+            "dose": "10000—12500倍液",
+            "method": "喷雾",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "有效成分为噻虫胺13%、高效氯氟氰菊酯12%；于林木天牛羽化初盛期施药，喷雾均匀周到；大风天或预计3小时内降雨请勿施药；水产养殖区、河塘等水体及附近禁用，施药田块及其周边植物开花期禁用，蚕室和桑园附近禁用，赤眼蜂等天敌放飞区禁用；对眼睛有刺激性。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-PD20210218"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "hnly-2010-agarwood",
+        "hnly-2008-agarwood",
+        "implad-hn-2017"
+      ]
+    },
+    {
+      "id": "agarwood-leaf-roller",
+      "name": "卷叶虫",
+      "latin": "",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "agarwood"
+      ],
+      "parts": "叶片。",
+      "period": "每年夏秋之间为害。",
+      "conditions": [],
+      "signs": "幼虫吐丝将叶片卷起，并躲藏在内蛀食叶肉，致使光合作用减弱，影响正常生长。",
+      "confirmation": "夏秋季检查卷起的叶片，卷叶内可见躲藏取食的幼虫。",
+      "actions": [
+        "发现卷叶及时剪除，集中深埋，减少虫害。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-query-20261202"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "hnly-2010-agarwood",
+        "hnly-2008-agarwood"
+      ]
+    },
+    {
+      "id": "agarwood-chafer",
+      "name": "金龟子",
+      "latin": "",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "agarwood"
+      ],
+      "parts": "幼芽、嫩梢、花朵。",
+      "period": "抽梢期和开花期。",
+      "conditions": [],
+      "signs": "抽梢和开花期幼芽、嫩梢、花朵受害。",
+      "confirmation": "抽梢期和开花期在幼芽、嫩梢和花朵上查找金龟子。",
+      "actions": [
+        "人工捕杀。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-query-20261202"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "hnly-2010-agarwood",
+        "hnly-2008-agarwood"
+      ]
+    },
+    {
+      "id": "agarwood-anthracnose",
+      "name": "炭疽病",
+      "latin": "",
+      "kind": "DISEASE",
+      "category": "FUNGUS",
+      "species": [
+        "agarwood"
+      ],
+      "parts": "叶片。",
+      "period": "出处未写明具体发生月份；阴雨潮湿、露水大时多发。",
+      "conditions": [
+        "阴雨潮湿、露水大时有利于病害发生。"
+      ],
+      "signs": "叶片上初为褐色小点，后扩展呈圆形、椭圆形至不规则形斑，有些病斑呈轮纹状；严重时叶片脱落。",
+      "confirmation": "叶片上可见由褐色小点扩展成的圆形、椭圆形或不规则病斑，部分病斑呈轮纹状。",
+      "actions": [
+        "在发病初期开始防治。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "未查到点名登记在沉香（白木香）上的药物；以下为按大类登记（登记作物“林木”、防治对象“病害”）的药物，施用方式为林间超低量喷雾、喷烟或放烟，标签未针对沉香叶、沉香药材的采收规定安全间隔期。",
+        "basis": [
+          "icama-query-20261202",
+          "forest-reg-art2",
+          "implad-hn-2017",
+          "hnly-2010-agarwood"
+        ],
+        "drugs": [
+          {
+            "name": "百菌清 10% 油剂",
+            "type": "CHEMICAL",
+            "species": [
+              "agarwood"
+            ],
+            "registered_crop": "林木",
+            "target": "病害",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）；防治对象“病害”为统称，炭疽病为白木香叶部病害（湖南省林业局）。",
+            "dose": "200-250毫升/亩",
+            "method": "超低量喷雾或喷烟",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "于病害发病前或初期用药效果最好；不能用水稀释，也不能用常规喷雾，以免造成药害；大风天气或预计2小时内降雨请勿施药；有毒易燃，不能与明火接触；梨、柿、桃、梅、苹果树和海桐对本品敏感，避免飘移。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-PD86168"
+            ]
+          },
+          {
+            "name": "百菌清 2.5% 烟剂",
+            "type": "CHEMICAL",
+            "species": [
+              "agarwood"
+            ],
+            "registered_crop": "林木",
+            "target": "病害",
+            "group_basis": "按大类登记：登记作物“林木”——《森林法实施条例》第二条“林木，包括树木和竹子”，白木香为瑞香科沉香属常绿乔木（药植所海南分所 2017）；防治对象“病害”为统称，炭疽病为白木香叶部病害（湖南省林业局）。",
+            "dose": "2000-3200克/亩",
+            "method": "点燃放烟",
+            "phi": "标签未规定林木安全间隔期",
+            "max_uses": "标签未规定林木每季最多使用次数",
+            "notes": "适用于树高、郁闭度0.6以上、山陡、缺水、缺劳力的林区；以傍晚日落后或早晨日出前放烟最适宜，遇雨、风大、雾天不宜放烟，应在无风或风速不超过1米/秒时放烟；严禁孕妇、哺乳期妇女、儿童放烟。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-PD86169-2"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "hnly-2010-agarwood",
+        "hnly-2008-agarwood",
+        "implad-hn-2017"
+      ]
+    },
+    {
+      "id": "agarwood-seedling-wilt",
+      "name": "幼苗枯萎病",
+      "latin": "",
+      "kind": "DISEASE",
+      "category": "FUNGUS",
+      "species": [
+        "agarwood"
+      ],
+      "parts": "苗床幼苗。",
+      "period": "育苗期（苗床）。",
+      "conditions": [
+        "老苗床。",
+        "排水不良。",
+        "种植密集。"
+      ],
+      "signs": "发生于苗床，致幼苗枯萎死亡。",
+      "confirmation": "苗床中出现幼苗枯萎死亡。",
+      "actions": [
+        "种植前消毒苗床、合理密植。",
+        "发病初期及时拔除病株。"
+      ],
+      "images": [],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-query-20261202"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "hnly-2010-agarwood",
+        "hnly-2008-agarwood"
+      ]
+    }
+  ]
 }

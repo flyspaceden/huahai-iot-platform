@@ -98,7 +98,7 @@
 - period：gx-team-looper“秋梢期是尺蠖为害的主要时期”；moa-rz-2020-14 第2段（5cm 嫩梢产卵）
 - conditions：moa-rz-2020-14 第1段、moa-rz-2024-9 第1段（7、8月高温少雨）；moa-rz-2025-qs2（台风致秋梢老熟延长，有加重可能）
 - confirmation（指标）：moa-rz-2024-9 措施4（70%新梢长至5~10 cm 且有明显虫口）
-- actions：moa-rz-2024-9 措施1–2；moa-rz-2018-12 措施1、3（杀虫灯10亩/盏；糖醋酒1:1:1、离地1.5～2.0米、每亩10～15个、每2周补液）、4（“加强监测、及时施药”，按虫情监测结果防治；原文所列 Bt、核型多角体病毒等均未在荔枝、龙眼上登记，不写药名）
+- actions：moa-rz-2024-9 措施1–2；moa-rz-2018-12 措施1、3（杀虫灯10亩/盏；糖醋酒1:1:1、离地1.5～2.0米、每亩10～15个、每2周补液）、4（原文“加强监测、及时施药”；本条是 NO_REGISTERED_DRUG，M1 合并时 actions 只保留“加强监测：新梢抽出1～2厘米起查虫”，不写带用药意味的“及时防治”；原文所列 Bt、核型多角体病毒等均未在荔枝、龙眼上登记，不写药名）
 
 ### 卷叶蛾
 - parts：fao-lychee-asia-ch7 §7.1.4（In China, A. cyrtosema and H. coffearia also feed on leaves, flowers and fruit）；moa-rz-2020-14
