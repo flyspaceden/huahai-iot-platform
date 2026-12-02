@@ -1,0 +1,139 @@
+import catalog from '../../src/huahai_iot_admin/data/pathogen_knowledge.json'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { KnowledgeWorkspace } from './PathogenKnowledge'
+import { bannedFor, defaultSpecies, speciesOptions } from './speciesKnowledgeData'
+
+// 真实资料骨架的条目为空，测试一律换成 tests/fixtures/species 下的夹具
+vi.mock('../../src/huahai_iot_admin/data/crop_pest_knowledge.json', async () => ({default: (await import('../../tests/fixtures/species/crop_pest_fixture.json')).default}))
+vi.mock('../../src/huahai_iot_admin/data/tilapia_disease_knowledge.json', async () => ({default: (await import('../../tests/fixtures/species/tilapia_fixture.json')).default}))
+
+const DISCLAIMER = '以上用药为参考建议，不构成植保处方。用药前请核对农药标签，按标签登记的作物、用量和安全间隔期使用，并咨询当地植保技术人员。因用药产生的后果由使用者自行承担，平台不承担法律责任。'
+const speciesBar = () => screen.getByRole('group', {name: '品种'})
+const pick = (name: string) => fireEvent.click(within(speciesBar()).getByRole('button', {name}))
+const drugList = () => screen.getByRole('list', {name: '登记药物'})
+
+beforeEach(() => localStorage.clear())
+
+it('切换条只列有条目的品种，顺序同 SPECIES_ORDER', () => {
+  expect(speciesOptions.map(o => o.key)).toEqual(['fish', 'tilapia', 'lychee', 'longan'])
+  expect(speciesOptions.map(o => o.group)).toEqual(['AQUATIC', 'AQUATIC', 'CROP', 'CROP'])
+  expect(defaultSpecies()).toBe('fish')
+  expect(defaultSpecies('CROP')).toBe('lychee')
+})
+
+it('默认鱼类通用，内容与原来一致', () => {
+  render(<KnowledgeWorkspace stationName="测试基地"/>)
+  expect(within(speciesBar()).getByRole('button', {name: '鱼类通用'})).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', {name: '病原档案'})).toBeInTheDocument()
+  expect(screen.getByText(`${catalog.entries.length} 个病原档案`)).toBeInTheDocument()
+  expect(screen.getAllByText('小瓜虫').length).toBeGreaterThan(0)
+})
+
+it('种植基地第一次打开默认荔枝', () => {
+  render(<KnowledgeWorkspace stationName="测试种植基地" stationType="CROP"/>)
+  expect(within(speciesBar()).getByRole('button', {name: '荔枝'})).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('heading', {name: '测试夹具共用病害'})).toBeInTheDocument()
+})
+
+it('记住上次选的品种', () => {
+  const first = render(<KnowledgeWorkspace stationName="测试基地"/>)
+  pick('龙眼')
+  expect(localStorage.getItem('huahai.kb.species')).toBe('longan')
+  first.unmount()
+  render(<KnowledgeWorkspace stationName="测试基地"/>)
+  expect(within(speciesBar()).getByRole('button', {name: '龙眼'})).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('荔枝与龙眼共用条目的药按品种过滤', () => {
+  render(<KnowledgeWorkspace stationName="测试基地" stationType="CROP"/>)
+  expect(within(drugList()).getAllByRole('listitem')).toHaveLength(2)
+  pick('龙眼')
+  expect(screen.getByRole('heading', {name: '测试夹具共用病害'})).toBeInTheDocument()
+  const items = within(drugList()).getAllByRole('listitem')
+  expect(items).toHaveLength(1)
+  expect(items[0]).toHaveTextContent('测试夹具药乙 25%悬浮剂')
+  // 只登记在荔枝上的药，选龙眼时不出现；该条目在龙眼下降级为未查到登记药物
+  fireEvent.click(screen.getByRole('button', {name: /测试夹具仅荔枝有药/}))
+  expect(screen.queryByText(/测试夹具药丙/)).not.toBeInTheDocument()
+  expect(screen.getByText('未查到登记药物')).toBeInTheDocument()
+  expect(screen.getByText('未查到登记在龙眼上的药物；以农艺、物理和生物措施为主。')).toBeInTheDocument()
+})
+
+it('大屏不显示用量和安全间隔期', () => {
+  const {container} = render(<KnowledgeWorkspace stationName="测试基地" stationType="CROP"/>)
+  const check = () => {
+    const text = container.textContent ?? ''
+    for (const hidden of ['测试夹具剂量', '测试夹具备注', '10天', '7天', '14天', '2次', '3次', '喷雾']) expect(text).not.toContain(hidden)
+  }
+  expect(container.textContent).toContain('登记作物：荔枝树')
+  expect(container.textContent).toContain('防治对象：测试夹具病害')
+  check()
+  fireEvent.click(screen.getByRole('button', {name: /测试夹具检疫性害虫/}))
+  expect(within(drugList()).getByText('按大类登记')).toBeInTheDocument()
+  expect(screen.getByText('测试夹具：检疫性有害生物')).toBeInTheDocument()
+  check()
+  pick('罗非鱼')
+  fireEvent.click(screen.getByRole('button', {name: /测试夹具罗非鱼病/}))
+  const text = container.textContent ?? ''
+  for (const hidden of ['测试夹具剂量', '500度日', '测试夹具备注']) expect(text).not.toContain(hidden)
+})
+
+it('未登记药物与无图片的条目正常显示', () => {
+  render(<KnowledgeWorkspace stationName="测试基地" stationType="CROP"/>)
+  fireEvent.click(screen.getByRole('button', {name: /测试夹具无登记药/}))
+  expect(screen.getByRole('heading', {name: '测试夹具无登记药'})).toBeInTheDocument()
+  expect(screen.getByText('未查到登记药物')).toBeVisible()
+  expect(screen.getByText('图片待补')).toBeVisible()
+  expect(screen.getByText('测试夹具：花叶')).toBeVisible()
+})
+
+it('作物分类与搜索', () => {
+  render(<KnowledgeWorkspace stationName="测试基地" stationType="CROP"/>)
+  expect(screen.getByText('4 个病虫害档案')).toBeInTheDocument()
+  fireEvent.click(within(screen.getByRole('group', {name: '病虫害分类'})).getByRole('button', {name: '虫害'}))
+  expect(screen.getByText('2 个病虫害档案')).toBeInTheDocument()
+  fireEvent.click(within(screen.getByRole('group', {name: '病虫害分类'})).getByRole('button', {name: '全部'}))
+  fireEvent.change(screen.getByRole('searchbox'), {target: {value: '测试夹具别名'}})
+  expect(screen.getByText('1 个病虫害档案')).toBeInTheDocument()
+  fireEvent.change(screen.getByRole('searchbox'), {target: {value: 'fixtura nulla'}})
+  expect(screen.getByRole('heading', {name: '测试夹具无登记药'})).toBeInTheDocument()
+})
+
+it('禁限用清单按作物类别过滤', () => {
+  const banned = [{name: '甲', scope: 'ALL', basis: []}, {name: '乙', scope: 'RESTRICTED', basis: []}]
+  expect(bannedFor('FRUIT', banned).map(b => b.name)).toEqual(['甲', '乙'])
+  expect(bannedFor('VEGETABLE', banned).map(b => b.name)).toEqual(['甲', '乙'])
+  expect(bannedFor('HERBAL', banned).map(b => b.name)).toEqual(['甲', '乙'])
+  expect(bannedFor('OTHER', banned).map(b => b.name)).toEqual(['甲'])
+})
+
+it('罗非鱼引用条目显示原文适用对象', () => {
+  render(<KnowledgeWorkspace stationName="测试基地"/>)
+  pick('罗非鱼')
+  const source = catalog.entries.find(e => e.id === 'trichodina')!
+  const drug = source.treatment.drugs.find(d => d.name === '硫酸铜硫酸亚铁粉（水产用）')!
+  expect(screen.getByRole('heading', {name: source.name})).toBeInTheDocument()
+  expect(screen.getByText(`适用：${drug.applies_to}`)).toBeInTheDocument()
+  expect(screen.getByText('测试夹具：罗非鱼苗种期多发。')).toBeInTheDocument()
+  // 引用条目只展开资料里列出的那一味药
+  expect(screen.queryByText('苦参末')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', {name: /测试夹具罗非鱼病/}))
+  expect(screen.getByText('疫病上报提示')).toBeInTheDocument()
+  expect(screen.getByText('测试夹具：二类动物疫病')).toBeInTheDocument()
+  expect(screen.getByText('适用：罗非鱼')).toBeInTheDocument()
+})
+
+it('选作物时栏目叫病虫害档案，并显示作物免责声明', () => {
+  render(<KnowledgeWorkspace stationName="测试基地"/>)
+  expect(screen.queryByText(DISCLAIMER)).not.toBeInTheDocument()
+  pick('荔枝')
+  expect(screen.getByRole('button', {name: '病虫害档案'})).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.queryByRole('button', {name: '病原档案'})).not.toBeInTheDocument()
+  expect(screen.getByText(DISCLAIMER)).toBeInTheDocument()
+  const banned = screen.getByText(/禁限用清单（1 项/).closest('details')!
+  expect(banned).not.toHaveAttribute('open')
+  expect(within(banned).getByText('测试夹具禁用药')).toBeInTheDocument()
+  pick('鱼类通用')
+  expect(screen.getByRole('button', {name: '病原档案'})).toBeInTheDocument()
+})

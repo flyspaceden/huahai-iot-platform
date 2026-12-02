@@ -42,7 +42,7 @@ it('打开时提示服务类目；不填原因不能提交；提交带 expected_
   render(<PlatformSettingsPage />)
   fireEvent.click(await screen.findByRole('button', { name: '打开详细用药' }))
   const dialog = screen.getByRole('alertdialog')
-  expect(dialog).toHaveTextContent('打开前请确认微信小程序服务类目已包含相关类目；所有用药内容仍为参考建议')
+  expect(dialog).toHaveTextContent('打开前请确认微信小程序服务类目已包含相关类目（兽药、农药用药内容）；所有用药内容仍为参考建议')
   const confirm = within(dialog).getByRole('button', { name: '确认打开' })
   expect(confirm).toBeDisabled()
   fireEvent.change(within(dialog).getByLabelText(/修改原因/), { target: { value: '   ' } })
