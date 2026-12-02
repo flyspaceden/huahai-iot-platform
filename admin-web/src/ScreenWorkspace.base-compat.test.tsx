@@ -11,7 +11,7 @@ it.each(['PLATFORM_SUPER_ADMIN','VIEWER'])('keeps the account/navigation actions
  render(<ScreenWorkspace user={{displayName:'当前账号',roles:[role]}} onLogout={logout}/>)
  await screen.findByRole('heading',{name:'正式基地'})
  const nav=document.querySelector('.screens-nav')!
- expect(nav).toHaveTextContent('华海AI农业物联网 · 基地大屏目录')
+ expect(nav).toHaveTextContent('华海AI农业 · 基地大屏目录')
  expect(nav).toHaveTextContent('当前账号')
  expect(nav).toHaveTextContent('更换手机号')
  expect(nav).toHaveTextContent('退出')
