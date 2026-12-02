@@ -1,0 +1,1301 @@
+{
+  "sources": [
+    {
+      "id": "fao-lychee-asia-ch7",
+      "title": "FAO RAP Publication 2002/16《The Lychee Crop in Asia and the Pacific》第7章 Major Pests and Diseases",
+      "kind": "FAO",
+      "locator": "§7.1 Major pests / §7.2 Major diseases（各小节号见条目）",
+      "url": "https://www.fao.org/4/AC681E/ac681e09.htm"
+    },
+    {
+      "id": "fao-lychee-china",
+      "title": "FAO RAP Publication 2002/04《Lychee Production in the Asia-Pacific Region》第6章 Lychee Production in China",
+      "kind": "FAO",
+      "locator": "Care and management of orchards — Pest and disease management 段",
+      "url": "https://www.fao.org/4/AC684E/ac684e07.htm"
+    },
+    {
+      "id": "fao-longan-asia",
+      "title": "FAO RAP Publication 2000《Longan Production in Asia》§10.7 Pests and Diseases",
+      "kind": "FAO",
+      "locator": "§10.7 Pests and Diseases（witches' broom 段）",
+      "url": "https://www.fao.org/4/x6908e/x6908e0c.htm"
+    },
+    {
+      "id": "natesc-lychee-2026",
+      "title": "全国农业技术推广服务中心《2026年荔枝病虫害绿色防控技术方案》（广西壮族自治区农业农村厅网站转载，2026-03-30）",
+      "kind": "NATESC",
+      "locator": "主要防治对象 / （一）农业防治 / （二）理化诱控 / （三）生物防治 / （四）科学用药",
+      "url": "http://nynct.gxzf.gov.cn/xwdt/syjs/t27414151.shtml"
+    },
+    {
+      "id": "moa-rz-2020-14",
+      "title": "农业农村部农垦局 热作病虫害监测与防控简报2020年第14期——荔枝秋梢期应注意加强对食叶类害虫的监测与防控",
+      "kind": "MOA",
+      "locator": "正文第1–2段",
+      "url": "https://nkj.moa.gov.cn/rzny/202009/t20200924_6353026.htm"
+    },
+    {
+      "id": "moa-rz-2024-9",
+      "title": "农业农村部农垦局 热作病虫害监测与防控简报2024年第9期——荔枝秋梢期的虫情发生情况及防治建议",
+      "kind": "MOA",
+      "locator": "正文第1段及措施1–4",
+      "url": "http://www.nkj.moa.gov.cn/rzny/202409/t20240902_6461639.htm"
+    },
+    {
+      "id": "moa-rz-2025-qs2",
+      "title": "农业农村部农垦局《荔枝第二批秋梢虫情及防治建议》（2025-09-30）",
+      "kind": "MOA",
+      "locator": "虫情段 / 防治建议(1)(2)(4)",
+      "url": "https://nkj.moa.gov.cn/rzny/202509/t20250930_6477924.htm"
+    },
+    {
+      "id": "moa-rz-2018-12",
+      "title": "农业农村部农垦局 热作病虫害监测与防控简报2018年第12期——加强海南荔枝梢期虫害监测防控（海南省农业科学院热带果树研究所专家措施）",
+      "kind": "MOA",
+      "locator": "防控措施1–4",
+      "url": "https://www.nkj.moa.gov.cn/rzny/201904/t20190428_6247743.htm"
+    },
+    {
+      "id": "gd-bcqb-2025-7",
+      "title": "广东省农业有害生物预警防控中心 农作物病虫情报（2025年第7期）：荔枝病虫发生预报（广东省农业农村厅网站）",
+      "kind": "PROVINCIAL",
+      "locator": "发生情况各段 / 形势分析段 / 防控建议“一要…二要…”",
+      "url": "https://dara.gd.gov.cn/sjfb/nqyj/content/post_4703445.html"
+    },
+    {
+      "id": "gx-bcqb-2018-8",
+      "title": "广西壮族自治区农业农村厅植物保护专栏 病虫情报第8期（2018-05-16）：及时做好荔枝、龙眼病虫害监测",
+      "kind": "PROVINCIAL",
+      "locator": "1 发生动态及趋势预测",
+      "url": "http://nynct.gxzf.gov.cn/gxzb/jsfw_85099/bcqb/t5393091.shtml"
+    },
+    {
+      "id": "gx-guigang-9",
+      "title": "贵港市农作物病虫情报第9期—因地制宜抓好荔枝、龙眼病虫害防治工作（贵港市农业农村局植保工作站，载广西壮族自治区农业农村厅网站）",
+      "kind": "PROVINCIAL",
+      "locator": "一、主要病虫害发生实况及其发生趋势分析 第1–6条 / 二、防治措施",
+      "url": "http://nynct.gxzf.gov.cn/xwdt/gxlb/gg/t20388305.shtml"
+    },
+    {
+      "id": "gx-yulin-10",
+      "title": "玉林市植保站 病虫情报（第10期）：荔枝龙眼果实膨大期主要病虫害发生趋势及防治意见（2025，载广西壮族自治区农业农村厅网站）",
+      "kind": "PROVINCIAL",
+      "locator": "发生趋势段 / 防控措施（一）–（四）",
+      "url": "http://nynct.gxzf.gov.cn/xwdt/gxlb/yl/t21165248.shtml"
+    },
+    {
+      "id": "gx-cangwu-2025",
+      "title": "苍梧县农业农村局《切实抓好当前荔枝病虫害防控工作》（2025-05-23，载广西壮族自治区农业农村厅网站）",
+      "kind": "PROVINCIAL",
+      "locator": "防控措施第1–5条",
+      "url": "http://nynct.gxzf.gov.cn/xwdt/gxlb/wz/t21130150.shtml"
+    },
+    {
+      "id": "gx-team-looper",
+      "title": "广西荔枝龙眼创新团队《荔枝龙眼秋梢期注意防治尺蠖》（广西壮族自治区农业农村厅网站植物保护专栏）",
+      "kind": "PROVINCIAL",
+      "locator": "正文第1–2段",
+      "url": "http://nynct.gxzf.gov.cn/gxzb/jsfw_85099/zbjs_88066/t7177523.shtml"
+    },
+    {
+      "id": "gx-team-psyllid",
+      "title": "广西荔枝龙眼创新团队信息平台《龙眼角颊木虱防治建议有哪些》（广西壮族自治区农业农村厅网站农技知识库）",
+      "kind": "PROVINCIAL",
+      "locator": "（1）农业防治 / （2）化学防治 末段",
+      "url": "http://nynct.gxzf.gov.cn/hdjl/znwd/njzsk/t19930904.shtml"
+    },
+    {
+      "id": "fj-bcfk-2021-5",
+      "title": "福建省农业农村厅 病虫发生与防控《及时防治荔枝、龙眼病虫害(2021年第5期)》",
+      "kind": "PROVINCIAL",
+      "locator": "1.荔枝蝽 / 2.龙眼角颊木虱 / 4.荔枝霜疫霉病",
+      "url": "https://nynct.fujian.gov.cn/ztzl/bcfsyfk/202104/t20210419_5577905.htm"
+    },
+    {
+      "id": "moa-gg-351",
+      "title": "农业农村部公告第351号 附件1《全国农业植物检疫性有害生物名单》（2020-11-04）",
+      "kind": "NOTICE",
+      "locator": "附件1 全部31项",
+      "url": "https://www.gov.cn/zhengce/zhengceku/2020-11/12/5560727/files/222121f9b8f94e9f8eb4c3fca98854d6.doc"
+    },
+    {
+      "id": "icama-reg",
+      "title": "中国农药信息网 农药登记数据（作物/场所“荔枝”“龙眼”模糊查询，不含已过有效期产品；核对日期 2026-12-02）",
+      "kind": "REGISTRATION_DB",
+      "locator": "queryselect.do 查询结果：荔枝 236 条、龙眼 6 条",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/queryselect.do"
+    },
+    {
+      "id": "icama-pd20060161",
+      "title": "农药登记证 PD20060161（代森锰锌）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20060161"
+    },
+    {
+      "id": "icama-pd20160585",
+      "title": "农药登记证 PD20160585（嘧菌酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20160585"
+    },
+    {
+      "id": "icama-pd20242044",
+      "title": "农药登记证 PD20242044（氟噻唑·双炔酰）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20242044"
+    },
+    {
+      "id": "icama-pd20161565",
+      "title": "农药登记证 PD20161565（唑醚·代森联）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20161565"
+    },
+    {
+      "id": "icama-pd20160823",
+      "title": "农药登记证 PD20160823（喹啉铜）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20160823"
+    },
+    {
+      "id": "icama-pd20102139",
+      "title": "农药登记证 PD20102139（双炔酰菌胺）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20102139"
+    },
+    {
+      "id": "icama-pd20080001",
+      "title": "农药登记证 PD20080001（咪鲜胺）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20080001"
+    },
+    {
+      "id": "icama-pd20220035",
+      "title": "农药登记证 PD20220035（氯氟醚·吡唑酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20220035"
+    },
+    {
+      "id": "icama-pd20150707",
+      "title": "农药登记证 PD20150707（苯甲·嘧菌酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20150707"
+    },
+    {
+      "id": "icama-pd20070199",
+      "title": "农药登记证 PD20070199（腈菌唑）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20070199"
+    },
+    {
+      "id": "icama-pd20070061",
+      "title": "农药登记证 PD20070061（苯醚甲环唑）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20070061"
+    },
+    {
+      "id": "icama-pd20120299",
+      "title": "农药登记证 PD20120299（甲氨基阿维菌素苯甲酸盐）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20120299"
+    },
+    {
+      "id": "icama-pd20100677",
+      "title": "农药登记证 PD20100677（氯虫苯甲酰胺）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20100677"
+    },
+    {
+      "id": "icama-pd20172200",
+      "title": "农药登记证 PD20172200（氯虫苯甲酰胺）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20172200"
+    },
+    {
+      "id": "icama-pd20161555",
+      "title": "农药登记证 PD20161555（除虫脲）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20161555"
+    },
+    {
+      "id": "icama-pd20200195",
+      "title": "农药登记证 PD20200195（高效氯氰菊酯·虱螨脲）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20200195"
+    },
+    {
+      "id": "icama-pd20220191",
+      "title": "农药登记证 PD20220191（四唑虫酰胺）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20220191"
+    },
+    {
+      "id": "icama-pd20094420",
+      "title": "农药登记证 PD20094420（高效氯氟氰菊酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20094420"
+    },
+    {
+      "id": "icama-pd20095031",
+      "title": "农药登记证 PD20095031（溴氰菊酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20095031"
+    },
+    {
+      "id": "icama-pd20040208",
+      "title": "农药登记证 PD20040208（顺式氯氰菊酯）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20040208"
+    },
+    {
+      "id": "icama-pd20092984",
+      "title": "农药登记证 PD20092984（氯氰·马拉松）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20092984"
+    },
+    {
+      "id": "icama-pd20090437",
+      "title": "农药登记证 PD20090437（高氯·辛硫磷）登记信息与标签",
+      "kind": "REGISTRATION",
+      "locator": "标签“使用范围和使用方法”与“使用技术要求/注意事项”",
+      "url": "https://www.icama.cn/BasicdataSystem/pesticideRegistration/tagview.do?pdno=PD20090437"
+    }
+  ],
+  "entries": [
+    {
+      "id": "litchi-downy-blight",
+      "name": "霜疫霉病",
+      "aliases": [
+        "荔枝霜疫霉病"
+      ],
+      "latin": "Peronophythora litchii",
+      "kind": "DISEASE",
+      "category": "OOMYCETE",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "叶片、花穗、新梢和果实，果实直到采收前都可受侵染，花穗尤其易感。",
+      "period": "花蕾期至成熟期均可发生；果实着色期到成熟期遇多雨时加重。",
+      "conditions": [
+        "连续阴雨、气温22–25℃利于侵染",
+        "连续阴雨、阴天后发病加重",
+        "病菌在土壤或病果残体上越冬，孢子随风、雨、昆虫传播"
+      ],
+      "signs": "花穗腐烂、枯萎；果实上出现水渍状褐斑，后长出白色霜状霉层；未成熟果变褐；常引起大量落果和烂果。",
+      "confirmation": "树上或地上出现带典型霜状霉层的病果即可确认，应立即防治。",
+      "actions": [
+        "采果后修剪，剪除荫蔽枝、病枝、枯枝，树冠“开天窗”",
+        "冬季清园：病虫枝、枯枝、落叶集中无害化处理",
+        "雨后摇花，摇落花穗上的水珠、凋谢花和病花，防止沤花",
+        "多雨季节或果园积水时及时排涝",
+        "加强肥水管理，培养高光效树形，改善内膛光照"
+      ],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以下为中国农药信息网当前有效登记中、登记作物与防治对象对得上的部分产品（按全国农技中心方案和省级情报点名优先、低毒优先选取，最多6种）；只对标注的登记作物适用。",
+        "basis": [
+          "icama-reg",
+          "natesc-lychee-2026",
+          "gd-bcqb-2025-7"
+        ],
+        "drugs": [
+          {
+            "name": "80%代森锰锌可湿性粉剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "400-600倍液",
+            "method": "喷雾",
+            "phi": "10天",
+            "max_uses": "3次",
+            "notes": "保护性药剂；发病初期第一次施药，之后视病情每隔7—14天喷1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20060161",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "250克/升嘧菌酯悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "1250-1667倍液",
+            "method": "喷雾",
+            "phi": "15天",
+            "max_uses": "3次",
+            "notes": "可在花穗期、始花期、坐果期、小果期、中果期、果实转熟期施药，施药间隔10—15天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20160585",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "280克/升氟噻唑·双炔酰悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "2000-2500倍液",
+            "method": "喷雾",
+            "phi": "7天",
+            "max_uses": "2次",
+            "notes": "尽量在发病前或初见零星病斑时用药，推荐使用2次，间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20242044",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "60%唑醚·代森联水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "1000-2000倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "3次",
+            "notes": "标签要求推广使用前先在荔枝树上开展小范围作物安全性试验。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20161565",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "33.5%喹啉铜悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "1000-1500倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "3次",
+            "notes": "于发病初期开始施药；标签要求推广使用前先在荔枝树上开展小范围作物安全性试验。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20160823",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "23.4%双炔酰菌胺悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "霜疫霉病",
+            "group_basis": "",
+            "dose": "1000-2000倍液",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "3次",
+            "notes": "在荔枝开花前、幼果期、中果期和转色期各使用一次，整株均匀喷雾。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20102139",
+              "icama-reg"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "fao-lychee-china",
+        "fj-bcfk-2021-5",
+        "gx-guigang-9",
+        "gx-yulin-10",
+        "gx-cangwu-2025",
+        "natesc-lychee-2026",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-anthracnose",
+      "name": "炭疽病",
+      "aliases": [
+        "荔枝炭疽病",
+        "龙眼炭疽病"
+      ],
+      "latin": "Colletotrichum gloeosporioides",
+      "kind": "DISEASE",
+      "category": "FUNGUS",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "叶片、枝条、花和花梗、果实。",
+      "period": "花期至果期均有发生；有时到采收后才表现出来。",
+      "conditions": [
+        "温暖多雨天气后易暴发",
+        "果期降雨集中、强降雨频繁利于发生流行"
+      ],
+      "signs": "叶片上为浅灰色小圆斑或叶尖、叶缘不规则褐色斑；果实上出现褐色斑点，品质下降，病果不能上市；花和果实上的症状比叶片明显得多；树势衰退。",
+      "confirmation": "依据叶片、果实病斑特征判断；病菌侵染后不一定立即发病，部分在采收后才显现。",
+      "actions": [
+        "修剪：短截或回缩，剪去枯枝、病虫枝、过密枝、重叠枝、交叉枝，改善通风透光",
+        "冬季清园，病虫枝、枯枝、落叶集中无害化处理",
+        "雨后摇花，防止沤花"
+      ],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以下为中国农药信息网当前有效登记中、登记作物与防治对象对得上的部分产品（按全国农技中心方案和省级情报点名优先、低毒优先选取，最多6种）；只对标注的登记作物适用。",
+        "basis": [
+          "icama-reg",
+          "natesc-lychee-2026",
+          "gd-bcqb-2025-7"
+        ],
+        "drugs": [
+          {
+            "name": "25%咪鲜胺乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee",
+              "longan"
+            ],
+            "registered_crop": "荔枝；龙眼",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "1000-1200倍液",
+            "method": "喷雾",
+            "phi": "荔枝21天；龙眼14天",
+            "max_uses": "3次",
+            "notes": "荔枝于小果期、中果期、果实转色初期施药；龙眼于小果期、中果期、膨大期施药；视病情每10—20天施药一次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20080001",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "400克/升氯氟醚·吡唑酯悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "1500-3000倍液",
+            "method": "喷雾",
+            "phi": "21天",
+            "max_uses": "3次",
+            "notes": "发病前或发病初期第1次用药，间隔7—10天用药1次，视病情连续用药2—3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20220035",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "325克/升苯甲·嘧菌酯悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "1500-2000倍液",
+            "method": "喷雾",
+            "phi": "21天",
+            "max_uses": "3次",
+            "notes": "可施药3次，间隔7—10天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20150707",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "40%腈菌唑可湿性粉剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "4000-6000倍液",
+            "method": "喷雾",
+            "phi": "7天",
+            "max_uses": "3次",
+            "notes": "于荔枝开花前施药，间隔10天左右施药一次，连续施药3次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20070199",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "10%苯醚甲环唑水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "炭疽病",
+            "group_basis": "",
+            "dose": "650-1000倍液",
+            "method": "喷雾",
+            "phi": "3天",
+            "max_uses": "3次",
+            "notes": "于炭疽病发病前或初期喷雾施药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20070061",
+              "icama-reg"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "fao-lychee-china",
+        "gx-bcqb-2018-8",
+        "gx-yulin-10",
+        "gx-cangwu-2025",
+        "natesc-lychee-2026",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-fruit-borer",
+      "name": "蒂蛀虫",
+      "aliases": [
+        "荔枝蒂蛀虫",
+        "荔枝细蛾"
+      ],
+      "latin": "Conopomorpha sinensis",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "以幼虫钻蛀新梢、花穗、果实。",
+      "period": "一年多代、世代重叠（贵港一般4代：4月下旬至5月上旬第二代为害幼果，5月中下旬第三代为害膨大果，6月中下旬第四代为害成熟果）；花后任何时候都可在果实、嫩叶和新梢上产卵。",
+      "conditions": [
+        "早、中、迟熟品种混栽，果期食料充足，利于辗转为害",
+        "果期降雨集中、强降雨频繁利于发生",
+        "落地虫果不清理，下一代虫口基数高"
+      ],
+      "signs": "幼虫钻蛀果实，为害幼果引起严重落果，成熟期受害影响品质；钻蛀新梢、花穗致其枯萎。",
+      "confirmation": "卵极小、肉眼几乎看不见；可用“摇树惊蛾法”查成虫：握紧枝条突然抖动或拍击枝干，记成虫数，小型和中型果树单株1头、大型果树单株2头即需施药；也可调查落地果蛀果率。",
+      "actions": [
+        "结果期定期清理落地果，塑料袋闷杀或挖坑填埋",
+        "灯光干扰：在树冠上方0.5—1.0米挂15—20瓦LED白光灯，每亩20—30盏，夜间开启（注意用电安全）；或在收获前一个月挂灯",
+        "果穗套袋可阻隔成虫产卵",
+        "合理布局，集中连片种植生育期相近的品种"
+      ],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以下为中国农药信息网当前有效登记中、登记作物与防治对象对得上的部分产品（按全国农技中心方案和省级情报点名优先、低毒优先选取，最多6种）；只对标注的登记作物适用。",
+        "basis": [
+          "icama-reg",
+          "natesc-lychee-2026",
+          "gd-bcqb-2025-7",
+          "gx-yulin-10"
+        ],
+        "drugs": [
+          {
+            "name": "5%甲氨基阿维菌素苯甲酸盐微乳剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "2250-2850倍液",
+            "method": "喷雾",
+            "phi": "7天",
+            "max_uses": "1次",
+            "notes": "于荔枝树蒂蛀虫卵孵高峰期喷雾；施药田块及周边植物开花期禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20120299",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "200克/升氯虫苯甲酰胺悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "3000-6000倍液",
+            "method": "喷雾",
+            "phi": "10天",
+            "max_uses": "1次",
+            "notes": "成虫产卵期至卵孵盛期喷雾施药1次。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20100677",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "35%氯虫苯甲酰胺水分散粒剂",
+            "type": "CHEMICAL",
+            "species": [
+              "longan"
+            ],
+            "registered_crop": "龙眼树",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "5000-9000倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "2次",
+            "notes": "适宜在卵孵盛期施药，可施药2次，间隔14天；标签要求推广使用前先在龙眼树上开展小范围作物安全性试验。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20172200",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "40%除虫脲悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "3000-4000倍液",
+            "method": "喷雾",
+            "phi": "10天",
+            "max_uses": "3次",
+            "notes": "在蒂蛀虫产卵盛期至低龄幼虫发生时使用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20161555",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "8%高效氯氰菊酯·虱螨脲乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "1000-1300倍",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "2次",
+            "notes": "在蒂蛀虫产卵盛期至低龄幼虫发生时使用，施药间隔7天；开花期不要施药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20200195",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "200克/升四唑虫酰胺悬浮剂",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蒂蛀虫",
+            "group_basis": "",
+            "dose": "3000-5000倍液",
+            "method": "喷雾",
+            "phi": "10天",
+            "max_uses": "2次",
+            "notes": "于卵孵化高峰期喷雾施药，施药间隔期7天。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20220191",
+              "icama-reg"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "fao-lychee-china",
+        "gd-bcqb-2025-7",
+        "gx-guigang-9",
+        "gx-yulin-10",
+        "gx-cangwu-2025",
+        "natesc-lychee-2026",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-stink-bug",
+      "name": "荔枝蝽",
+      "aliases": [
+        "荔枝蝽蟓",
+        "蝽象"
+      ],
+      "latin": "Tessaratoma papillosa",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "成虫、若虫刺吸嫩梢、嫩芽、花穗和幼果汁液。",
+      "period": "一年一代，成虫多在荔枝、龙眼上越冬；春季交尾产卵，广东产卵高峰在3月并可延续到9月；福建防治关键期为4月上中旬（越冬成虫交尾未产卵前）和5月1–2龄若虫盛发期。",
+      "conditions": [
+        "越冬虫源基数高",
+        "春季新梢、花穗抽发吸引雌虫",
+        "广西监测：龙眼上发生重于荔枝（2018年）"
+      ],
+      "signs": "嫩梢枯萎，落花、落果；每雌可产约14个卵块、每块约14粒卵，产于叶背。",
+      "confirmation": "调查百梢成虫量、若虫量和卵块量，在叶背查找卵块。",
+      "actions": [
+        "初花期释放平腹小蜂：每棵树挂1张卵卡（300—500粒寄生卵），间隔10—15天再放1次，连放2次",
+        "保护卵寄生蜂（平腹小蜂、跳小蜂等）"
+      ],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以下为中国农药信息网当前有效登记中、登记作物与防治对象对得上的部分产品（按全国农技中心方案和省级情报点名优先、低毒优先选取，最多6种）；只对标注的登记作物适用。",
+        "basis": [
+          "icama-reg",
+          "natesc-lychee-2026",
+          "gd-bcqb-2025-7"
+        ],
+        "drugs": [
+          {
+            "name": "25克/升高效氯氟氰菊酯乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蝽蟓",
+            "group_basis": "",
+            "dose": "2000-4000倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "2次",
+            "notes": "于蝽蟓越冬虫产卵或当年若虫发生期用药，可施药2次；施药田块及周边植物开花期禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20094420",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "25克/升溴氰菊酯乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蝽蟓",
+            "group_basis": "",
+            "dose": "3000-5000倍液",
+            "method": "喷雾",
+            "phi": "9天",
+            "max_uses": "4次",
+            "notes": "虫害发生时施药一次；开花植物花期禁用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20095031",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "50克/升顺式氯氰菊酯乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蝽蟓",
+            "group_basis": "",
+            "dose": "2000-2500倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "3次",
+            "notes": "宜在成虫交尾产卵前和若虫发生期各施1次药。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20040208",
+              "icama-reg"
+            ]
+          },
+          {
+            "name": "16%氯氰·马拉松乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "蝽蟓",
+            "group_basis": "",
+            "dose": "1500-2000倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "3次",
+            "notes": "特别注意避免在近花期时使用。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20092984",
+              "icama-reg"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "fao-lychee-china",
+        "fj-bcfk-2021-5",
+        "gx-guigang-9",
+        "gx-bcqb-2018-8",
+        "gd-bcqb-2025-7",
+        "natesc-lychee-2026",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-erinose-mite",
+      "name": "瘿螨",
+      "aliases": [
+        "荔枝瘿螨",
+        "毛毡病"
+      ],
+      "latin": "Aceria litchii",
+      "kind": "PEST",
+      "category": "MITE",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "新梢、嫩叶、嫩芽、花穗和幼果。",
+      "period": "随抽梢周期变化，夏季最多、冬季最少；贵港监测4月下旬以后加速繁殖，5月中旬至6月下旬为全年螨口高峰；秋梢期也是主要为害期。",
+      "conditions": [
+        "老果园和失管果园发生严重",
+        "带螨的压条苗带入；树与树接触、人员、风和蜜蜂传播"
+      ],
+      "signs": "嫩叶背面产生毛毡状绒毛（初为小泡，渐覆满叶片），颜色由银白变浅褐、深红褐，最后变黑；叶片卷曲，重时整个梢端畸形，被害叶干枯脱落；幼果受害易脱落，成果果面布满凹凸不平的褐色斑块。",
+      "confirmation": "以叶背毛毡状绒毛为特征；螨体仅约0.13毫米、粉白色、只有四只足，肉眼难见。",
+      "actions": [
+        "剪去被害枝条，连同落地枝条集中烧毁",
+        "适时修剪，剪除受害枝叶，改善果园通透性",
+        "利用捕食螨天敌：广东、广西、福建曾用长须螨科的 Agistemus exsertus 防治",
+        "夏、秋季定期检查叶片症状"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "fao-lychee-china",
+        "gx-guigang-9",
+        "gx-cangwu-2025",
+        "gd-bcqb-2025-7",
+        "moa-rz-2025-qs2",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-looper",
+      "name": "尺蠖",
+      "aliases": [
+        "荔枝尺蠖",
+        "尺蛾类"
+      ],
+      "latin": "Geometridae",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "嫩叶和新梢。",
+      "period": "秋梢期为主要为害期；成虫在长约5厘米的嫩梢叶片上产卵。",
+      "conditions": [
+        "7、8月高温少雨的年份发生偏重",
+        "新梢抽发不整齐",
+        "台风损伤秋梢、老熟期延长时有加重可能"
+      ],
+      "signs": "幼虫咬食嫩梢嫩叶，食量随龄期增大，严重时叶片被吃光、仅剩秃枝。",
+      "confirmation": "幼虫有拟态，形似嫩梢，需仔细查看新梢；当约70%新梢长至5—10厘米且新梢上有明显虫口时为防治时机。",
+      "actions": [
+        "统一放梢，使全园新梢抽出时期一致",
+        "结合修剪剪除病虫枝、枯枝、弱枝，采果后清园",
+        "设置频振式杀虫灯，约10亩一盏",
+        "糖、醋、酒按1:1:1配液装入诱捕器，挂于离地1.5～2.0米的树冠中，每亩10～15个，每2周补液",
+        "新梢抽出1～2厘米时可选用苏云金杆菌（Bt）、油桐尺蠖核型多角体病毒等生物农药"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "gx-team-looper",
+        "moa-rz-2020-14",
+        "moa-rz-2024-9",
+        "moa-rz-2025-qs2",
+        "moa-rz-2018-12",
+        "gx-guigang-9",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-leafroller",
+      "name": "卷叶蛾",
+      "aliases": [
+        "卷叶虫",
+        "荔枝卷叶蛾"
+      ],
+      "latin": "Tortricidae（如 Adoxophyes cyrtosema、Homona coffearia）",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "嫩梢、叶片，也取食花和果实。",
+      "period": "秋梢期为害突出；成虫在长约5厘米的嫩梢叶片上产卵。",
+      "conditions": [
+        "7、8月高温少雨的年份发生偏重",
+        "新梢抽发不整齐"
+      ],
+      "signs": "幼虫咬食嫩梢嫩叶，严重时整株嫩叶被食光。",
+      "confirmation": "新梢长约5厘米、第1—2复叶张开前查虫，此时为防治适期。",
+      "actions": [
+        "统一放梢，结合修剪剪除病虫枝",
+        "设置频振式杀虫灯诱杀成虫",
+        "糖醋酒诱捕器诱杀",
+        "轻度发生时人工摘除带幼虫的卷叶",
+        "新梢抽出1～2厘米时可选用苏云金杆菌（Bt）等生物农药"
+      ],
+      "treatment": {
+        "status": "REGISTERED",
+        "summary": "以下为中国农药信息网当前有效登记中、登记作物与防治对象对得上的部分产品（按全国农技中心方案和省级情报点名优先、低毒优先选取，最多6种）；只对标注的登记作物适用。",
+        "basis": [
+          "icama-reg",
+          "natesc-lychee-2026"
+        ],
+        "drugs": [
+          {
+            "name": "22%高氯·辛硫磷乳油",
+            "type": "CHEMICAL",
+            "species": [
+              "lychee"
+            ],
+            "registered_crop": "荔枝树",
+            "target": "卷叶虫",
+            "group_basis": "",
+            "dose": "1500-2000倍液",
+            "method": "喷雾",
+            "phi": "14天",
+            "max_uses": "2次",
+            "notes": "在害虫发生早期喷施荔枝叶片。不同产品标签有差别，以所购产品标签为准。",
+            "basis": [
+              "icama-pd20090437",
+              "icama-reg"
+            ]
+          }
+        ]
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "moa-rz-2020-14",
+        "moa-rz-2024-9",
+        "moa-rz-2018-12",
+        "natesc-lychee-2026",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-leaf-gall-midge",
+      "name": "叶瘿蚊",
+      "aliases": [
+        "荔枝叶瘿蚊"
+      ],
+      "latin": "Litchiomyia chinensis",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee"
+      ],
+      "parts": "叶片（嫩叶）。",
+      "period": "幼虫在虫瘿内越冬，入土化蛹，3月起成虫羽化，一年约8代、世代重叠；春梢、秋梢期均有发生。",
+      "conditions": [
+        "喜潮湿、郁闭的树冠，在通风暴露处易干死",
+        "新梢抽发不整齐",
+        "园内空气和土壤湿度高"
+      ],
+      "signs": "成虫在嫩叶上成行产卵，幼虫潜入叶肉，先成水渍状小点，后形成褐色虫瘿，虫瘿脱落后叶片呈穿孔状；严重时受害叶老化干枯。",
+      "confirmation": "嫩叶上出现成片水渍状小点或褐色虫瘿、穿孔；在易发果园监测效果有限，需预防为主。",
+      "actions": [
+        "采果后和冬季清园时剪除树冠内膛荫蔽、衰弱和带虫枝叶并烧毁",
+        "各次梢期做好疏梢",
+        "合理施肥，促各期新梢抽发整齐",
+        "合理修剪、注意排灌，降低园内空气和土壤湿度，不利于幼虫入土化蛹和成虫羽化"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "gx-cangwu-2025",
+        "moa-rz-2025-qs2",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "litchi-longicorn",
+      "name": "龟背天牛",
+      "aliases": [
+        "天牛"
+      ],
+      "latin": "Aristobia testudo",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "lychee",
+        "longan"
+      ],
+      "parts": "枝条（皮层和木质部）。",
+      "period": "一年一代，成虫6—8月出现；幼虫8月下旬起孵化，在皮下生活到次年1月后蛀入木质部。",
+      "conditions": [
+        "出处未列明具体发生条件；在广东为荔枝、龙眼上的严重害虫"
+      ],
+      "signs": "雌虫环剥枝条约10毫米宽的树皮并在伤口产卵，致梢端枯死折断；幼虫蛀道可长达60厘米，可致枝条死亡，但很少致整株死亡。",
+      "confirmation": "蛀道末端堆有虫粪，可据此找到幼虫。",
+      "actions": [
+        "成虫活动期定期巡查，捕捉成虫并清除卵和低龄幼虫",
+        "根据虫粪找到蛀道，用铁丝钩、小刀钩杀幼虫",
+        "用信息素诱杀天牛等蛀干害虫",
+        "用杀虫灯诱杀天牛科等趋光性害虫",
+        "冬季树干涂白"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "fao-lychee-asia-ch7",
+        "natesc-lychee-2026",
+        "gx-yulin-10",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "longan-witches-broom",
+      "name": "鬼帚病",
+      "aliases": [
+        "丛枝病",
+        "龙眼鬼帚病"
+      ],
+      "latin": "Longan witches' broom（中国报道为丝状病毒）",
+      "kind": "DISEASE",
+      "category": "VIRUS",
+      "species": [
+        "longan"
+      ],
+      "parts": "叶片、枝梢和花穗。",
+      "period": "出处未给出具体发生时期；症状表现在叶片、新梢和花穗上。",
+      "conditions": [
+        "由荔枝蝽、龙眼角颊木虱等媒介昆虫传播，广东报道瘿螨（Eriophyes dimocarpi）也可传播",
+        "带病种子、接穗及菟丝子传播",
+        "成年树感染率较高"
+      ],
+      "signs": "成熟叶畸形、嫩叶不能展开，病枝新梢簇生成团；花发育不良，病枝花穗花朵全部脱落、呈扫帚状。福建一般减产10%–20%，严重时超过50%。",
+      "confirmation": "依据枝梢簇生、嫩叶不展、无花扫帚状花穗等特征识别；目前无药可治。",
+      "actions": [
+        "严格检疫，培育和使用无病苗",
+        "选用抗病品种，重病园可用抗病品种接穗高接换种",
+        "及时防治荔枝蝽、角颊木虱等媒介昆虫",
+        "剪除并处理果园和苗圃中的病枝、病花穗和病苗",
+        "合理施肥、灌溉和土壤管理，增强树势"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg",
+          "fao-longan-asia"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "fao-longan-asia",
+        "gx-guigang-9",
+        "icama-reg"
+      ],
+      "images": []
+    },
+    {
+      "id": "longan-psyllid",
+      "name": "角颊木虱",
+      "aliases": [
+        "龙眼角颊木虱"
+      ],
+      "latin": "Cornegenapsylla sinica",
+      "kind": "PEST",
+      "category": "INSECT",
+      "species": [
+        "longan"
+      ],
+      "parts": "新梢、嫩叶（贵港情报另列花穗嫩茎；广西创新团队观察花穗上基本没有为害）。",
+      "period": "每年一般2个为害高峰，4～6月和9～10月，上半年重于下半年；春梢期（3—4月）重点防越冬代。",
+      "conditions": [
+        "管理差、冬梢多的果园发生较重",
+        "冬后虫口密度大、发生早"
+      ],
+      "signs": "集中为害嫩梢嫩叶；可传播龙眼鬼帚病。",
+      "confirmation": "每次新梢抽发3～5厘米时检查嫩梢嫩叶上的虫口。",
+      "actions": [
+        "力促新梢抽发整齐，减轻为害",
+        "结合采后修剪，剪除虫口密度大的复叶并集中销毁，减少越冬虫源",
+        "需要用药时只处理嫩梢嫩叶，花穗不必喷"
+      ],
+      "treatment": {
+        "status": "NO_REGISTERED_DRUG",
+        "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
+        "basis": [
+          "icama-reg"
+        ],
+        "drugs": []
+      },
+      "sources": [
+        "fj-bcfk-2021-5",
+        "gx-team-psyllid",
+        "gx-guigang-9",
+        "fao-longan-asia",
+        "icama-reg"
+      ],
+      "images": []
+    }
+  ],
+  "image_candidates": [
+    {
+      "entry_id": "litchi-stink-bug",
+      "kind": "PEST",
+      "caption": "荔枝蝽成虫",
+      "credit": "Charles Lam from Hong Kong, China",
+      "license": "CC BY-SA 2.0",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/9/9e/Tessaratoma_papillosa_adult.jpg",
+      "page_url": "https://commons.wikimedia.org/wiki/File:Tessaratoma_papillosa_adult.jpg",
+      "why": "Wikimedia Commons 真实照片，物种 Tessaratoma papillosa 与条目一致，授权明确"
+    },
+    {
+      "entry_id": "litchi-stink-bug",
+      "kind": "PEST",
+      "caption": "荔枝蝽若虫（拍摄于龙眼树上）",
+      "credit": "Thomas Brown",
+      "license": "CC BY 2.0",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/c/cf/Lychee_Stink_Bug_Nymph_%28Tessaratoma_papillosa%29_%285780334127%29.jpg",
+      "page_url": "https://commons.wikimedia.org/wiki/File:Lychee_Stink_Bug_Nymph_(Tessaratoma_papillosa)_(5780334127).jpg",
+      "why": "真实照片，原说明写明在香港西贡龙眼树上拍摄，可示若虫形态"
+    },
+    {
+      "entry_id": "litchi-erinose-mite",
+      "kind": "SYMPTOM",
+      "caption": "荔枝叶片上的瘿螨毛毡状为害",
+      "credit": "Forest and Kim Starr",
+      "license": "CC BY 3.0 US",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/c/ca/Starr-090421-6246-Litchi_chinensis-leaves_with_lychee_erinose_mite-Pukalani-Maui_%2841353157841%29.jpg",
+      "page_url": "https://commons.wikimedia.org/wiki/File:Starr-090421-6246-Litchi_chinensis-leaves_with_lychee_erinose_mite-Pukalani-Maui_(41353157841).jpg",
+      "why": "真实田间照片，原说明为 leaves with lychee erinose mite，授权明确"
+    },
+    {
+      "entry_id": "litchi-erinose-mite",
+      "kind": "SYMPTOM",
+      "caption": "荔枝叶片瘿螨为害状",
+      "credit": "Forest and Kim Starr",
+      "license": "CC BY 3.0 US",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/e/eb/Starr-180406-0777-Litchi_chinensis-leaves_with_erinose_mite-DOFAW_Arboretum_Hilo-Hawaii_%2826498177947%29.jpg",
+      "page_url": "https://commons.wikimedia.org/wiki/File:Starr-180406-0777-Litchi_chinensis-leaves_with_erinose_mite-DOFAW_Arboretum_Hilo-Hawaii_(26498177947).jpg",
+      "why": "真实照片，第二个角度的毛毡状症状"
+    },
+    {
+      "entry_id": "litchi-longicorn",
+      "kind": "PEST",
+      "caption": "龟背天牛成虫",
+      "credit": "Noël Mal",
+      "license": "CC BY-SA 4.0",
+      "source_url": "https://upload.wikimedia.org/wikipedia/commons/5/5a/Aristobia_testudo_%28from_projects.biodiversity.be%29_ID-707.jpg",
+      "page_url": "https://commons.wikimedia.org/wiki/File:Aristobia_testudo_(from_projects.biodiversity.be)_ID-707.jpg",
+      "why": "物种 Aristobia testudo 与条目一致，授权明确；可能为标本照，使用前请确认是否合适"
+    }
+  ],
+  "rejected": [
+    {
+      "name": "酸腐病（荔枝）",
+      "reason": "在 FAO 文件、农业农村部和全国农技中心资料及所查省级情报中均未找到作为荔枝/龙眼主要病害的描述；登记库无对应防治对象。不收。"
+    },
+    {
+      "name": "藻斑病（荔枝）",
+      "reason": "仅 FAO《The Lychee Crop in Asia and the Pacific》§7.2.4 提到寄生藻在澳大利亚偶有为害，未见国内权威资料列为主要病害。不收。"
+    },
+    {
+      "name": "叶斑病（龙眼）",
+      "reason": "未找到国标行标或部、省级农业部门对龙眼叶斑病的公开描述。不收。"
+    },
+    {
+      "name": "白蛾蜡蝉（龙眼）",
+      "reason": "广西农业农村厅两篇专文（t2047734、t2047739）现已 404，只剩 2018 年第8期情报一句发生程度，症状、防治无一手出处可核。不收。"
+    },
+    {
+      "name": "亥麦蛾（龙眼）",
+      "reason": "未找到任何部、省级农业部门或 FAO 资料。不收。"
+    }
+  ]
+}
