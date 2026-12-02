@@ -25,7 +25,8 @@ export type CropEntry = {
   treatment: {status: string; summary: string; basis: string[]; drugs: CropDrug[]}
   sources: string[]
 }
-export type BannedPesticide = {name: string; scope: string; basis: string[]}
+// scope：ALL 全面禁用；RESTRICTED 在蔬菜、瓜果、茶叶、菌类、中草药材上禁用；SCOPED 只对 classes 里的作物类别禁用，range 为名录原文范围
+export type BannedPesticide = {name: string; scope: string; classes?: string[]; range?: string; basis: string[]}
 type CropCatalog = {
   version: string; species: CropSpecies[]; categories: {id: string; name: string}[]; sources: KnowledgeSource[]
   drug_guide: {version: string; reviewed_on: string; edition: string; disclaimer: string; banned: BannedPesticide[]}
@@ -75,11 +76,27 @@ export function defaultSpecies(stationType?: string): string {
   return 'fish'
 }
 
-// 禁限用清单按作物类别过滤：ALL 全部显示；RESTRICTED 在蔬菜、瓜果、茶叶、菌类、中草药材上禁用。
-// 沉香是否归中草药材由资料任务核实后决定，需要例外时只改这里。
+// 禁限用清单按作物类别过滤（与后端 species_knowledge.banned_for 口径一致）：ALL 全部显示；
+// RESTRICTED 在蔬菜、瓜果、茶叶、菌类、中草药材上禁用，三类作物都显示（沉香已核实按中草药材管理）；
+// SCOPED 只在 classes 含该作物类别时显示。未知 scope 不显示。
 const RESTRICTED_CROP_CLASSES = new Set(['FRUIT', 'VEGETABLE', 'HERBAL'])
-export function bannedFor<T extends {scope: string}>(cropClass: string, banned: T[]): T[] {
-  return banned.filter(b => b.scope === 'ALL' || (b.scope === 'RESTRICTED' && RESTRICTED_CROP_CLASSES.has(cropClass)))
+export const RESTRICTED_RANGE = '禁止在蔬菜、瓜果、茶叶、菌类、中草药材上使用。'
+export function bannedFor<T extends {scope: string; classes?: string[]}>(cropClass: string, banned: T[]): T[] {
+  return banned.filter(b => b.scope === 'ALL'
+    || (b.scope === 'RESTRICTED' && RESTRICTED_CROP_CLASSES.has(cropClass))
+    || (b.scope === 'SCOPED' && (b.classes ?? []).includes(cropClass)))
+}
+
+// 非全面禁用的条目按原文适用范围分组：[[范围原文, [药名…]], …]；RESTRICTED 缺 range 时用名录原文
+export function bannedRanges(banned: BannedPesticide[]): [string, string[]][] {
+  const groups = new Map<string, string[]>()
+  for (const b of banned) {
+    if (b.scope === 'ALL') continue
+    const range = b.range || (b.scope === 'RESTRICTED' ? RESTRICTED_RANGE : '')
+    if (!range) continue
+    groups.set(range, [...(groups.get(range) ?? []), b.name])
+  }
+  return [...groups]
 }
 
 export function cropSpeciesInfo(key: string) {

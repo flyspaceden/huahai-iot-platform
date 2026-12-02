@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { DrugSummary, PathogenImages, entryThumb, type WithImages } from './PathogenDrugGuide'
 import {
-  cropEntries, cropSource, cropSpeciesInfo, speciesOptions, tilapiaCatalog, tilapiaEntries, tilapiaSource,
+  bannedRanges, cropEntries, cropSource, cropSpeciesInfo, speciesOptions, tilapiaCatalog, tilapiaEntries, tilapiaSource,
   type CropEntry, type KnowledgeSource, type SpeciesOption,
 } from './speciesKnowledgeData'
 
@@ -32,14 +32,15 @@ const cropDrugTypes: Record<string, string> = {CHEMICAL: '化学', BIOLOGICAL: '
 const thumbOf = (entry: WithImages) => (thumb => thumb ? <img className="kb-media-index" src={thumb} alt=""/> : <i className="kb-media-index" aria-hidden="true"/>)(entryThumb(entry))
 
 function CropDrugs({entry, guide}: {entry: CropEntry; guide: NonNullable<ReturnType<typeof cropSpeciesInfo>>['guide']}) {
-  const t = entry.treatment
+  const t = entry.treatment, ranges = bannedRanges(guide.banned)
   return <section className="kb-drug" aria-label="登记药物参考">
     <h4>登记药物</h4>
     {t.drugs.length > 0
       ? <ul className="kb-drug-list kb-crop-drugs" aria-label="登记药物">{t.drugs.map(d => <li key={d.name}><span>{d.name}</span><small>{cropDrugTypes[d.type] ?? '农药'}</small><em className="kb-drug-applies">登记作物：{d.registered_crop}</em><em className="kb-drug-applies">防治对象：{d.target}</em>{d.group_basis && <em className="kb-drug-applies kb-drug-group">按大类登记：{d.group_basis}</em>}</li>)}</ul>
       : <><p className="kb-drug-status">未查到登记药物</p>{t.summary && <p>{t.summary}</p>}</>}
     <details className="kb-drug-banned-box"><summary>禁限用清单（{guide.banned.length} 项，点开查看）</summary>
-      <ul className="kb-drug-banned">{guide.banned.map(b => <li key={b.name}>{b.name}</li>)}</ul>
+      <ul className="kb-drug-banned">{guide.banned.filter(b => b.scope === 'ALL').map(b => <li key={b.name}>{b.name}</li>)}</ul>
+      {ranges.length > 0 && <ul className="kb-drug-banned-scoped" aria-label="限定范围禁用">{ranges.map(([range, names]) => <li key={range}><strong>{names.join('、')}</strong><span>{range}</span></li>)}</ul>}
       {guide.edition && <small className="kb-drug-meta">{guide.edition}</small>}
     </details>
     {guide.reviewed_on && <small className="kb-drug-meta">核对日期 {guide.reviewed_on}</small>}

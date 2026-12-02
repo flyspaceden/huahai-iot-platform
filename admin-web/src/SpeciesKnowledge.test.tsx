@@ -5,7 +5,7 @@ import cropFixture from '../../tests/fixtures/species/crop_pest_fixture.json'
 import tilapiaFixture from '../../tests/fixtures/species/tilapia_fixture.json'
 import { KnowledgeWorkspace } from './PathogenKnowledge'
 import { SpeciesSwitch } from './SpeciesKnowledge'
-import { bannedFor, defaultSpecies, speciesOptions } from './speciesKnowledgeData'
+import { bannedFor, bannedRanges, defaultSpecies, speciesOptions } from './speciesKnowledgeData'
 
 // 真实资料骨架的条目为空，测试一律换成 tests/fixtures/species 下的夹具
 vi.mock('../../src/huahai_iot_admin/data/crop_pest_knowledge.json', async () => ({default: (await import('../../tests/fixtures/species/crop_pest_fixture.json')).default}))
@@ -118,11 +118,17 @@ it('作物分类与搜索', () => {
 })
 
 it('禁限用清单按作物类别过滤', () => {
-  const banned = [{name: '甲', scope: 'ALL', basis: []}, {name: '乙', scope: 'RESTRICTED', basis: []}]
-  expect(bannedFor('FRUIT', banned).map(b => b.name)).toEqual(['甲', '乙'])
-  expect(bannedFor('VEGETABLE', banned).map(b => b.name)).toEqual(['甲', '乙'])
-  expect(bannedFor('HERBAL', banned).map(b => b.name)).toEqual(['甲', '乙'])
+  const banned = [{name: '甲', scope: 'ALL', basis: []}, {name: '乙', scope: 'RESTRICTED', basis: []},
+    {name: '丙', scope: 'SCOPED', classes: ['VEGETABLE'], range: '禁止在蔬菜上使用。', basis: []},
+    {name: '丁', scope: 'SCOPED', classes: ['FRUIT', 'VEGETABLE', 'HERBAL'], range: '禁止在所有农作物上使用。', basis: []},
+    {name: '戊', scope: 'PARTIAL', basis: []}]
+  expect(bannedFor('FRUIT', banned).map(b => b.name)).toEqual(['甲', '乙', '丁'])
+  expect(bannedFor('VEGETABLE', banned).map(b => b.name)).toEqual(['甲', '乙', '丙', '丁'])
+  expect(bannedFor('HERBAL', banned).map(b => b.name)).toEqual(['甲', '乙', '丁'])
   expect(bannedFor('OTHER', banned).map(b => b.name)).toEqual(['甲'])
+  // 非全面禁用的按原文范围分组；RESTRICTED 没写 range 时用名录原文
+  expect(bannedRanges(bannedFor('VEGETABLE', banned))).toEqual([
+    ['禁止在蔬菜、瓜果、茶叶、菌类、中草药材上使用。', ['乙']], ['禁止在蔬菜上使用。', ['丙']], ['禁止在所有农作物上使用。', ['丁']]])
 })
 
 it('罗非鱼引用条目显示原文适用对象', () => {
@@ -151,9 +157,16 @@ it('选作物时栏目叫病虫害档案，并显示作物免责声明', () => {
   expect(screen.getByRole('button', {name: '病虫害档案'})).toHaveAttribute('aria-pressed', 'true')
   expect(screen.queryByRole('button', {name: '病原档案'})).not.toBeInTheDocument()
   expect(screen.getByText(DISCLAIMER)).toBeInTheDocument()
-  const banned = screen.getByText(/禁限用清单（1 项/).closest('details')!
+  // 夹具：ALL 1 条、RESTRICTED 1 条、SCOPED 果树 1 条显示；SCOPED 蔬菜 1 条不显示
+  const banned = screen.getByText(/禁限用清单（3 项/).closest('details')!
   expect(banned).not.toHaveAttribute('open')
   expect(within(banned).getByText('测试夹具禁用药')).toBeInTheDocument()
+  const scoped = within(banned).getByRole('list', {name: '限定范围禁用'})
+  expect(within(scoped).getByText('测试夹具限制使用药')).toBeInTheDocument()
+  expect(within(scoped).getByText('禁止在蔬菜、瓜果、茶叶、菌类、中草药材上使用。')).toBeInTheDocument()
+  expect(within(scoped).getByText('测试夹具果树限用药')).toBeInTheDocument()
+  expect(within(scoped).getByText('测试夹具：禁止在果树上使用。')).toBeInTheDocument()
+  expect(within(banned).queryByText('测试夹具蔬菜限用药')).not.toBeInTheDocument()
   pick('鱼类通用')
   expect(screen.getByRole('button', {name: '病原档案'})).toBeInTheDocument()
 })

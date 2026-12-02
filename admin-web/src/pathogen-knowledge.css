@@ -46,6 +46,9 @@
 .kb-drug-notes,.kb-drug-basis{margin:0;padding-left:20px}.kb-drug-notes li,.kb-drug-basis li{margin:4px 0}
 .kb-drug-banned{display:flex;flex-wrap:wrap;gap:6px;padding:0;margin:0;list-style:none}
 .kb-drug-banned li{padding:3px 8px;border-radius:4px;font-size:var(--fs-12, 12px);color:var(--sc-crit-ink, #b01e15);background:var(--sc-crit-weak, #fceceb)}
+.kb-drug-banned-scoped{display:grid;gap:6px;padding:0;margin:10px 0 0;list-style:none}
+.kb-drug-banned-scoped li{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:var(--fs-12, 12px);color:var(--sc-muted, #526e65)}
+.kb-drug-banned-scoped strong{color:var(--sc-crit-ink, #b01e15);font-weight:600}
 .kb-drug-meta{display:block;margin-top:8px;font-size:var(--fs-12, 12px);color:var(--sc-muted, #526e65)}
 .kb-drug-disclaimer{margin:16px 0 0;padding:12px 14px;border-left:3px solid var(--sc-warn, #b88d3d);border-radius:0 5px 5px 0;color:var(--sc-warn-ink, #71511e);background:var(--sc-warn-weak, #fff4db)}
 .kb-drug-list li{flex-wrap:wrap}.kb-drug-applies{flex-basis:100%;font-style:normal;font-size:var(--fs-12, 12px);color:var(--sc-muted, #526e65)}
