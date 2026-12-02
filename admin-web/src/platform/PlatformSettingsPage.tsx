@@ -3,7 +3,7 @@ import { Button, Card, Dialog, ErrorState, Loading, PageHeader, Pill, Table, Tex
 import { DRUG_DETAIL_KEY, REASON_MAX, newKey, platformSettingsApi, type PlatformSettingEvent, type PlatformSettings } from './platformSettings.api'
 
 const DRUG_DETAIL_LABEL = '详细用药（用法用量、疗程、不能用于、注意事项）'
-const ENABLE_NOTICE = '打开前请确认微信小程序服务类目已包含相关类目；所有用药内容仍为参考建议'
+const ENABLE_NOTICE = '打开前请确认微信小程序服务类目已包含相关类目（兽药、农药用药内容）；所有用药内容仍为参考建议'
 export const CONFLICT_MESSAGE = '设置已被别人改过，已刷新'
 
 const stateText = (on: boolean) => (on ? '已打开' : '已关闭')

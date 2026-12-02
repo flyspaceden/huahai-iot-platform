@@ -17,8 +17,8 @@
      "treatment": {"status": "APPROVED_DRUGS", "summary": "测试夹具：一味药。", "prevention": ["测试夹具：消毒。"],
                    "basis": ["fixture-tilapia-src"], "drugs": [
        {"name": "测试夹具水产药", "type": "CHEMICAL", "prescription": true, "applies_to": "罗非鱼",
-        "indication": "测试夹具：用于测试夹具罗非鱼病。", "dose": "测试夹具剂量", "course": "3天",
-        "withdrawal": "500度日", "not_for": "测试夹具", "notes": "测试夹具备注", "basis": ["fixture-tilapia-src"]}]},
+        "indication": "测试夹具：用于测试夹具罗非鱼病。", "dose": "测试夹具剂量", "course": "测试夹具疗程3天",
+        "withdrawal": "500度日", "not_for": "测试夹具不适用对象", "notes": "测试夹具备注", "basis": ["fixture-tilapia-src"]}]},
      "sources": ["fixture-tilapia-src"]}
   ]
 }

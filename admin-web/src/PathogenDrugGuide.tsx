@@ -11,15 +11,17 @@ export type PathogenEntry = {
   treatment: {status: string; summary: string; drugs: PathogenDrug[]; prevention: string[]; basis: string[]}
 }
 
-const kinds: Record<string, string> = {MICROSCOPE: '显微照片', SYMPTOM: '症状照片', EM: '电镜照片'}
+const kinds: Record<string, string> = {MICROSCOPE: '显微照片', SYMPTOM: '症状照片', EM: '电镜照片', PEST: '虫体照片', FIELD: '田间照片'}
 const types: Record<string, string> = {VACCINE: '疫苗', TCM: '中药', CHEMICAL: '化学药', DISINFECTANT: '消毒药'}
 
-export function entryThumb(entry: PathogenEntry) {
+export type WithImages = {images: PathogenImage[]}
+
+export function entryThumb(entry: WithImages) {
   const image = entry.images.find(i => mediaUrl(i.thumb))
   return image ? mediaUrl(image.thumb) : undefined
 }
 
-export function PathogenImages({entry}: {entry: PathogenEntry}) {
+export function PathogenImages({entry}: {entry: WithImages}) {
   const images = entry.images.filter(i => mediaUrl(i.file))
   const [index, setIndex] = useState(0)
   const image = images[Math.min(index, images.length - 1)]
@@ -33,16 +35,20 @@ export function PathogenImages({entry}: {entry: PathogenEntry}) {
   </figure>
 }
 
-function sourceTitles(ids: string[]) {
-  return [...new Set(ids)].map(id => catalog.sources.find(s => s.id === id)?.title).filter((t): t is string => Boolean(t))
+type SourceLookup = (id: string) => {title: string} | undefined
+const pathogenSource: SourceLookup = id => catalog.sources.find(s => s.id === id)
+
+function sourceTitles(ids: string[], find: SourceLookup) {
+  return [...new Set(ids)].map(id => find(id)?.title).filter((t): t is string => Boolean(t))
 }
 
-export function DrugSummary({entry}: {entry: PathogenEntry}) {
+// findSource：品种档案（如罗非鱼）有自己的出处表时传入，默认查病原库
+export function DrugSummary({entry, findSource = pathogenSource}: {entry: PathogenEntry; findSource?: SourceLookup}) {
   const t = entry.treatment, guide = catalog.drug_guide
   const kinds = [t.drugs.some(d => d.type === 'VACCINE') && '疫苗', t.drugs.some(d => d.type === 'TCM') && '中药'].filter(Boolean)
   const label = t.status === 'VACCINE_PREVENTION' && kinds.length ? `国家批准${kinds.join('与')}` : '国家批准可用'
   // 用药依据与禁用依据合并成一个列表，避免和档案原有“依据与审核状态”出现两个相邻的“依据”标题
-  const basis = sourceTitles([...t.basis, ...guide.banned.flatMap(b => b.basis)])
+  const basis = sourceTitles([...t.basis, ...guide.banned.flatMap(b => b.basis)], findSource)
   return <section className="kb-drug" aria-label="国标用药参考">
     <h4>国标用药参考</h4>
     {t.status === 'NO_APPROVED_DRUG' ? <p className="kb-drug-status">目前没有国家批准的针对性药物</p>
