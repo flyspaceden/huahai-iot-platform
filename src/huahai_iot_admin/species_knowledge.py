@@ -17,6 +17,10 @@ CROP_KEYS = ("lychee", "longan", "cherry_tomato", "agarwood")
 CROP_PATH: Path = DATA / "crop_pest_knowledge.json"
 TILAPIA_PATH: Path = DATA / "tilapia_disease_knowledge.json"
 
+# 禁限用清单：RESTRICTED（在蔬菜、瓜果、茶叶、菌类、中草药材上禁用）对三类作物都显示；
+# SCOPED 只在 classes 含所选品种的 crop_class 时显示（如毒死蜱、三唑磷只对蔬菜）
+RESTRICTED_CROP_CLASSES = frozenset({"FRUIT", "VEGETABLE", "HERBAL"})
+
 # 开关关闭时不返回的字段；作物药始终返回 name/type/registered_crop/target/group_basis
 CROP_DETAIL_FIELDS = ("dose", "method", "phi", "max_uses", "notes")
 # 罗非鱼药同病原库：保留 withdrawal（受开关控制），始终返回 name/type/prescription/applies_to/indication
@@ -136,17 +140,45 @@ def _build_crop(key: str, detail_enabled: bool) -> dict:
         value["sources"] = basis(item.get("sources", []))
         return value
 
+    def banned_item(item):
+        # 返回 name/scope/basis，range（适用范围原文）有就带上；classes 只用于过滤，不返回
+        value = {"name": item["name"], "scope": item["scope"], "basis": basis(item["basis"])}
+        if item.get("range"):
+            value["range"] = item["range"]
+        return value
+
     guide = content["drug_guide"]
+    shown_banned = banned_for(meta["crop_class"], guide.get("banned", []))
     return {
         "species": {"key": key, "name": meta["name"], "latin": meta["latin"], "group": "CROP",
                     "crop_class": meta["crop_class"]},
         "version": content["version"],
         "detail_enabled": bool(detail_enabled),
         "categories": content["categories"],
-        "drug_guide": {**guide, "banned": [{**item, "basis": basis(item["basis"])}
-                                           for item in guide.get("banned", [])]},
+        "drug_guide": {**guide, "banned": [banned_item(item) for item in shown_banned]},
         "entries": [entry(item) for item in content["entries"] if key in item["species"]],
     }
+
+
+def banned_for(crop_class: str, banned: list[dict]) -> list[dict]:
+    """按作物类别过滤禁限用清单：ALL 全显示；RESTRICTED 三类作物都显示；SCOPED 只在 classes 含该类别时显示。
+
+    出现未知 scope 抛 CatalogError（资料写错不静默漏掉禁用药）。
+    """
+    shown = []
+    for item in banned:
+        scope = item["scope"]
+        if scope == "ALL":
+            applies = True
+        elif scope == "RESTRICTED":
+            applies = crop_class in RESTRICTED_CROP_CLASSES
+        elif scope == "SCOPED":
+            applies = crop_class in item["classes"]
+        else:
+            raise CatalogError(f"禁限用清单范围未知：{scope}")
+        if applies:
+            shown.append(item)
+    return shown
 
 
 def _build_tilapia(detail_enabled: bool) -> dict:

@@ -94,6 +94,27 @@ def test_basis_and_sources_are_expanded(species):
     assert set(g["drug_guide"]["banned"][0]["basis"][0]) == {"id", "title", "locator"}
 
 
+def test_banned_filtered_by_crop_class(species):
+    banned = species.build("lychee", True)["drug_guide"]["banned"]
+    # 蔬菜专用的 SCOPED 不出现在荔枝（FRUIT）上；SCOPED 和 RESTRICTED 带原文适用范围，classes 不返回
+    assert [b["name"] for b in banned] == ["测试夹具禁用药", "测试夹具限制使用药", "测试夹具果树限用药"]
+    assert [b["scope"] for b in banned] == ["ALL", "RESTRICTED", "SCOPED"]
+    assert "range" not in banned[0]
+    assert banned[1]["range"] == "禁止在蔬菜、瓜果、茶叶、菌类、中草药材上使用。"
+    assert banned[2]["range"] == "测试夹具：禁止在果树上使用。"
+    assert all("classes" not in b for b in banned)
+    items = [{"name": "全", "scope": "ALL"}, {"name": "限", "scope": "RESTRICTED"},
+             {"name": "菜", "scope": "SCOPED", "classes": ["VEGETABLE"]},
+             {"name": "三类", "scope": "SCOPED", "classes": ["FRUIT", "VEGETABLE", "HERBAL"]}]
+    names = lambda crop_class: [b["name"] for b in species.banned_for(crop_class, items)]  # noqa: E731
+    assert names("VEGETABLE") == ["全", "限", "菜", "三类"]
+    assert names("FRUIT") == ["全", "限", "三类"]
+    assert names("HERBAL") == ["全", "限", "三类"]
+    assert names("OTHER") == ["全"]
+    with pytest.raises(species.CatalogError):
+        species.banned_for("FRUIT", [{"name": "错", "scope": "PARTIAL"}])
+
+
 def test_unknown_key_and_fish_raise(species):
     for key in ("fish", "mango", "../x", "", "cherry_tomato"):
         with pytest.raises(species.UnknownSpecies) as info:
