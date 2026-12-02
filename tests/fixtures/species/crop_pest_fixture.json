@@ -48,7 +48,7 @@
       "actions": ["测试夹具：套袋"], "images": [],
       "treatment": {"status": "REGISTERED", "summary": "测试夹具：一味药。", "basis": ["fixture-src-a"], "drugs": [
         {"name": "测试夹具药丙 5%乳油", "type": "CHEMICAL", "species": ["lychee"],
-         "registered_crop": "荔枝", "target": "测试夹具害虫", "group_basis": "",
+         "registered_crop": "荔枝", "target": "测试夹具害虫", "group_basis": "", "warning": "测试夹具：常显提醒。",
          "dose": "测试夹具剂量", "method": "喷雾", "phi": "14天", "max_uses": "1次", "notes": "", "basis": ["fixture-src-b"]}
       ]},
       "sources": ["fixture-src-a"]

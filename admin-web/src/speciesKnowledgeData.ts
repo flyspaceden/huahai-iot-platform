@@ -14,6 +14,8 @@ export type KnowledgeSource = {id: string; title: string; kind?: string; locator
 export type CropSpecies = {key: string; name: string; latin: string; crop_class: string; crop_names: string[]}
 export type CropDrug = {
   name: string; type: string; species: string[]; registered_crop: string; target: string; group_basis: string; basis: string[]
+  // 常显提醒（如沉香“林木”大类登记的药），不属于开关裁剪字段，大屏在药名下显示
+  warning?: string
   // 资料里有用量等字段，大屏一律不渲染
   dose?: string; method?: string; phi?: string; max_uses?: string; notes?: string
 }

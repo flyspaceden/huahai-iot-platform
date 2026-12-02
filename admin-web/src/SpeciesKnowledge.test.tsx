@@ -94,6 +94,16 @@ it('大屏不显示用量和安全间隔期', () => {
   for (const hidden of tilapiaHidden) expect(text).not.toContain(hidden)
 })
 
+it('药名下常显 warning 提醒', () => {
+  render(<KnowledgeWorkspace stationName="测试基地" stationType="CROP"/>)
+  expect(screen.queryByRole('note')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', {name: /测试夹具仅荔枝有药/}))
+  const item = within(drugList()).getByRole('listitem')
+  expect(within(item).getByRole('note')).toHaveTextContent('测试夹具：常显提醒。')
+  // 在药名下、登记作物之前
+  expect(item.textContent).toMatch(/测试夹具药丙 5%乳油.*测试夹具：常显提醒。.*登记作物：荔枝/)
+})
+
 it('未登记药物与无图片的条目正常显示', () => {
   render(<KnowledgeWorkspace stationName="测试基地" stationType="CROP"/>)
   fireEvent.click(screen.getByRole('button', {name: /测试夹具无登记药/}))

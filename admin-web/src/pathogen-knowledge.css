@@ -62,4 +62,5 @@
 .kb-category.pest{background:var(--kb-warn);color:var(--kb-warn-ink)}
 .kb-crop-drugs .kb-drug-group{color:var(--sc-warn-ink, #71511e);overflow-wrap:anywhere}
 .kb-crop-drugs li{flex-direction:column;align-items:flex-start}.kb-crop-drugs .kb-drug-applies{flex-basis:auto}
+.kb-crop-drugs .kb-drug-warning{font-style:normal;font-size:var(--fs-12, 12px);line-height:1.5;color:var(--sc-warn-ink, #71511e);background:var(--sc-warn-weak, #fff4dc);border-left:3px solid var(--sc-warn, #c98a1b);padding:4px 8px;border-radius:4px;overflow-wrap:anywhere}
 @media(max-width:520px){.kb-species{gap:8px 14px}.kb-species button,.kb-kind-filter button{padding:6px 10px;font-size:12px}}
