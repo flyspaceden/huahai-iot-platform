@@ -70,6 +70,21 @@ def test_switch_off_strips_detail_fields(species):
                for e in t_off["entries"] for d in e["treatment"]["drugs"])
 
 
+def test_crop_warning_is_always_returned(species, monkeypatch, tmp_path):
+    # warning 不属于开关裁剪字段：开关开、关都原样返回
+    content = json.loads((FIXTURES / "crop_pest_fixture.json").read_text(encoding="utf-8"))
+    shared = next(e for e in content["entries"] if e["id"] == "fixture-shared")
+    shared["treatment"]["drugs"][0]["warning"] = "测试夹具：常显提醒。"
+    path = tmp_path / "crop.json"
+    path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(species, "CROP_PATH", path)
+    for detail in (True, False):
+        drugs = next(e for e in species.build("lychee", detail)["entries"]
+                     if e["id"] == "fixture-shared")["treatment"]["drugs"]
+        assert drugs[0]["warning"] == "测试夹具：常显提醒。"
+        assert "warning" not in drugs[1]
+
+
 def test_tilapia_keeps_withdrawal_when_on_and_expands_ref(species):
     on = species.build("tilapia", True)
     assert any("withdrawal" in d for e in on["entries"] for d in e["treatment"]["drugs"])

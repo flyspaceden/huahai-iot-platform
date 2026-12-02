@@ -29,6 +29,8 @@ ENTRY_KEYS = {"id", "name", "latin", "kind", "category", "species", "parts", "pe
 DRUG_KEYS = {"name", "type", "species", "registered_crop", "target", "group_basis", "dose", "method", "phi",
              "max_uses", "notes", "basis"}
 IMAGE_KINDS = {"SYMPTOM", "PEST", "MICROSCOPE", "FIELD"}
+# 用户裁定：沉香按“林木”大类登记的药常显这句提醒（不属于开关裁剪字段）
+AGARWOOD_FOREST_WARNING = "登记作物为林木，标签未规定沉香叶、沉香药材的安全间隔期；采叶、采香前请咨询当地植保或林业部门。"
 RESTRICTED_RANGE = "禁止在蔬菜、瓜果、茶叶、菌类、中草药材上使用。"
 # 名录“限制使用的农药”里与本平台作物有关的行，range 为原文逐字
 REQUIRED_SCOPED = {
@@ -124,7 +126,7 @@ def test_entry_counts():
 
 def test_every_drug_is_traceable():
     for entry, drug in crop_drugs():
-        assert set(drug) == DRUG_KEYS, (entry["id"], drug["name"])
+        assert set(drug) - {"warning"} == DRUG_KEYS, (entry["id"], drug["name"])
         assert drug["type"] in DRUG_TYPES
         assert drug["basis"] and set(drug["basis"]) <= CROP_SOURCES, (entry["id"], drug["name"])
         assert drug["species"] and set(drug["species"]) <= set(entry["species"]), (entry["id"], drug["name"])
@@ -136,6 +138,20 @@ def test_every_drug_is_traceable():
         assert refs <= CROP_SOURCES, (entry["id"], refs - CROP_SOURCES)
         # 有药的条目必须写明用药依据；没有登记药物的条目 basis 可为空
         assert entry["treatment"]["basis"] or not entry["treatment"]["drugs"], entry["id"]
+
+
+def test_agarwood_forest_drugs_carry_warning():
+    forest = [(e, d) for e, d in crop_drugs() if "agarwood" in d["species"] and "林木" in d["registered_crop"]]
+    assert len(forest) == 8
+    for entry, drug in crop_drugs():
+        if (entry, drug) in forest:
+            assert drug["group_basis"] and drug["warning"] == AGARWOOD_FOREST_WARNING, (entry["id"], drug["name"])
+        else:
+            assert "warning" not in drug, (entry["id"], drug["name"])
+    assert "warning" not in species_knowledge.CROP_DETAIL_FIELDS
+    built = species_knowledge.build("agarwood", False)
+    shown = [d for e in built["entries"] for d in e["treatment"]["drugs"] if "warning" in d]
+    assert len(shown) == 8 and all(d["warning"] == AGARWOOD_FOREST_WARNING for d in shown)
 
 
 def test_drug_cap_and_unique_names_per_species():
@@ -294,6 +310,7 @@ def test_drug_renames_only_change_name():
     for entry, drug in crop_drugs():
         draft = dict(drafts.pop((entry["id"], drug["name"], tuple(drug["species"]))))
         draft["basis"] = draft["basis"] + BASIS_ADDED.get((entry["id"], drug["name"]), [])
-        assert {k: v for k, v in drug.items() if k != "name"} == \
+        # warning 是 I1 按用户裁定新增的常显提醒，审查通过稿里没有
+        assert {k: v for k, v in drug.items() if k not in ("name", "warning")} == \
             {k: v for k, v in draft.items() if k != "name"}, (entry["id"], drug["name"])
     assert not drafts

@@ -91,6 +91,18 @@ def test_species_detail_route_respects_switch(species):
     assert all("withdrawal" not in drug and "dose" not in drug for drug in crop_drugs(t_off))
 
 
+def test_agarwood_forest_warning_returned_when_switch_off():
+    # 真实资料：沉香“林木”大类登记的药，开关关时 warning 仍在接口里
+    from huahai_iot_admin import species_knowledge
+
+    species_knowledge._cache.clear()
+    url = ORG.format(uuid4()) + "/knowledge/species/agarwood"
+    off = make_client(switch_on=False).get(url).json()["data"]
+    warned = [drug for drug in crop_drugs(off) if drug.get("warning")]
+    assert len(warned) == 8 and all(DETAIL.isdisjoint(drug) for drug in warned)
+    assert all(drug["warning"].startswith("登记作物为林木") for drug in warned)
+
+
 def test_unknown_or_fish_key_is_404(client):
     base = ORG.format(uuid4()) + "/knowledge/species/"
     for key in ("fish", "mango", "a" * 40, "Lychee", "cherry_tomato"):

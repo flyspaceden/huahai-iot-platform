@@ -70,6 +70,7 @@
 - `drug.type`：`CHEMICAL` 化学、`BIOLOGICAL` 生物、`BOTANICAL` 植物源、`MINERAL` 矿物源。
 - `drug.species`：这味药对条目里哪些品种有登记，必须是条目 `species` 的子集、非空。
 - `drug.group_basis`：按大类登记时写归组依据（出处 + 一句说明）；点名登记时为空串。为空串时 `registered_crop` 必须包含该药每个 `species` 的某个 `crop_names`。
+- `drug.warning`（可选）：常显提醒，不属于开关裁剪字段，接口始终原样返回，大屏和小程序在药名下常显（开关关时也显示）。目前只用于沉香按“林木”大类登记的药（用户 2026-12-02 裁定），原文：`登记作物为林木，标签未规定沉香叶、沉香药材的安全间隔期；采叶、采香前请咨询当地植保或林业部门。`
 - `banned.scope`：`ALL`（全面禁用，所有品种显示）或 `RESTRICTED`（在蔬菜、瓜果、茶叶、菌类、中草药材上禁用，三类作物都显示；沉香类别归属查不实时，沉香不显示 `RESTRICTED` 并在 `edition` 里注明）。
 - `treatment.status`：`REGISTERED`（`drugs` 非空）或 `NO_REGISTERED_DRUG`（`drugs` 为空）。
 - `quarantine`、`aliases` 可省略。图片 `kind`：`SYMPTOM` 症状、`PEST` 虫体、`MICROSCOPE` 显微、`FIELD` 田间。图片文件名匹配 `[a-z0-9-]{1,64}\.webp`，前缀 `crop-`。
