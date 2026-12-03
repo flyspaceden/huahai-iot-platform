@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from scope import classify, l2_hit, summary_markdown  # noqa: E402
+from scope import classify, l2_content_hit, l2_hit, parse_changed_lines, summary_markdown  # noqa: E402
 
 
 class ClassifyTest(unittest.TestCase):
@@ -55,6 +55,21 @@ class ClassifyTest(unittest.TestCase):
         r = classify([path], added_lines={path: "    service.require(user, 'pond:read', org)"})
         self.assertEqual(r.tier, "L2")
         self.assertTrue(r.l2_hits[0].startswith(path))
+
+    def test_deleted_auth_lines_make_l2_and_private_require_does_not(self):
+        diff = (
+            "diff --git a/src/a.py b/src/a.py\n--- a/src/a.py\n+++ b/src/a.py\n"
+            "@@ -3 +2,0 @@\n-    service.require(user, 'pond:read', org)\n"
+            "diff --git a/src/b.py b/src/b.py\n--- a/src/b.py\n+++ b/src/b.py\n"
+            "@@ -1,0 +2 @@\n+    _require(value)\n"
+            "diff --git a/sql/c.sql b/sql/c.sql\n--- a/sql/c.sql\n+++ /dev/null\n"
+            "@@ -1 +0,0 @@\n--- 注释行，删掉后在 -U0 里以 --- 开头\n"
+        )
+        lines = parse_changed_lines(diff)
+        self.assertEqual(lines["src/a.py"], "    service.require(user, 'pond:read', org)")
+        self.assertEqual(lines["sql/c.sql"], "-- 注释行，删掉后在 -U0 里以 --- 开头")
+        self.assertEqual(l2_content_hit(lines), ["src/a.py"])
+        self.assertEqual(l2_content_hit({"src/x.py": "check(x).require(y)"}), ["src/x.py"])
 
     def test_doc_read_by_web_runs_full_vitest_even_when_l0(self):
         r = classify(["docs/KNOWLEDGE.md"], docs_referenced_by=["admin-web/src/Knowledge.test.tsx"])

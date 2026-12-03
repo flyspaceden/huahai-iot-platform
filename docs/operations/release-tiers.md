@@ -16,7 +16,7 @@
 
 ## 二、判档
 
-拿不准就往高一档。CI 的 `scripts/ci/scope.py` 会在每个 PR 的 job summary 写出机器判档和命中的 L2 路径（按路径，加上代码新增行里的鉴权特征：`require(`、`permission_code`、`_FORBIDDEN`、`organization_scopes`、`station_scopes`、`INSURER_`；测试文件不按内容升档）；机器判档是**下限**，人只能往高调。唯一例外：机器会把只改文字的 `.tsx` 判成 L1，作者确认只改了文案时可以在 PR 里写明理由按 L0 走。
+拿不准就往高一档。CI 的 `scripts/ci/scope.py` 会在每个 PR 的 job summary 写出机器判档和命中的 L2 路径（按路径，加上代码**新增或删除**行里的鉴权特征：独立调用或方法调用的 `require(`（`_require(` 这类私有函数不算）、`permission_code`、`_FORBIDDEN`、`organization_scopes`、`station_scopes`、`INSURER_`；测试文件不按内容升档）。发布时 `scripts/release/deploy.py` 用同一套规则（路径 + `git diff -U0 <线上>..HEAD` 的增删行）做 L2 闸门；机器判档是**下限**，人只能往高调。唯一例外：机器会把只改文字的 `.tsx` 判成 L1，作者确认只改了文案时可以在 PR 里写明理由按 L0 走。
 
 | 档位 | 定义 |
 |---|---|

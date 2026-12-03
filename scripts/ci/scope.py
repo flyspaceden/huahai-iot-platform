@@ -36,9 +36,10 @@ L2_NAME = re.compile(
     r"mqtt|gateway|wechat|notif|alert_delivery|alert_channels|oa_binding|phone_runtime|sms|insurer)",
     re.I,
 )
-# 新增代码行里出现这些鉴权特征也算 L2（文件名看不出来的权限改动）
+# 新增或删除的代码行里出现这些鉴权特征也算 L2（文件名看不出来的权限改动；删掉一道权限检查同样危险）。
+# require( 只认独立调用或方法调用，不认 _require( 这类私有辅助函数
 L2_CONTENT = re.compile(
-    r"require\(|permission_code|_FORBIDDEN|organization_scopes|station_scopes|INSURER_"
+    r"(?<![\w])require\(|\.require\(|permission_code|_FORBIDDEN|organization_scopes|station_scopes|INSURER_"
 )
 CODE = re.compile(r"\.(?:py|ts|tsx|js|mjs|cjs|sh|sql|conf|service|example|json|toml|lock|ya?ml)$", re.I)
 # admin-web 里改动后需要全跑 vitest 的配置文件
@@ -75,7 +76,8 @@ def l2_hit(paths) -> list[str]:
 
 
 def l2_content_hit(added_lines: dict[str, str]) -> list[str]:
-    """按新增行内容判 L2：added_lines 为 {文件: 该文件全部新增行}，返回命中的文件。"""
+    """按改动行内容判 L2：added_lines 为 {文件: 该文件全部新增和删除行}，返回命中的文件。
+    供 scripts/release/deploy.py 导入，签名保持稳定。"""
     # 测试文件里断言权限码很常见，不据此升档
     return [p for p, text in added_lines.items()
             if not is_doc(p) and CODE.search(p) and not _is_test(p) and L2_CONTENT.search(text)]
@@ -107,14 +109,14 @@ def classify(files, *, added=(), deleted=(), docs_referenced_by=(), added_lines=
              force_full=False, reason="") -> Scope:
     """纯函数：按改动文件判出 scope 与档位。
 
-    docs_referenced_by：读取了改动文档的代码/测试路径；added_lines：{文件: 新增行文本}，用于按内容判 L2。
+    docs_referenced_by：读取了改动文档的代码/测试路径；added_lines：{文件: 新增和删除行文本}，用于按内容判 L2。
     """
     files = sorted(set(files))
     added, deleted = set(added), set(deleted)
     if force_full or not files:
         return Scope("both", "L2", True, True, True, "full", [], [], reason or "无法确定改动范围，按全量检查")
     hits = l2_hit(files)
-    hits += [f"{f}（新增行含鉴权特征）" for f in l2_content_hit(added_lines or {}) if f not in hits]
+    hits += [f"{f}（改动行含鉴权特征）" for f in l2_content_hit(added_lines or {}) if f not in hits]
     web_files = [f for f in files if is_web(f)]
     web = (bool(web_files) or any(f.startswith(WEB_SHARED) for f in files)
            or any(is_web(r) for r in docs_referenced_by))
@@ -152,18 +154,33 @@ def _names(*args: str) -> list[str]:
     return [n for n in _git("diff", "--no-renames", "--name-only", "-z", *args).split("\0") if n]
 
 
-def _added_lines(start: str, head: str, files: list[str]) -> dict[str, str]:
-    """取每个代码文件在 diff 里的新增行（+ 行）。"""
-    if not files:
-        return {}
+def parse_changed_lines(diff_text: str) -> dict[str, str]:
+    """从 `git diff --unified=0` 输出取每个文件的新增行和删除行（跳过 ---/+++ 文件头）。
+    纯函数，供 scripts/release/deploy.py 导入。删除的文件按 --- a/ 的路径记。"""
     result: dict[str, list[str]] = {}
     current = None
-    for line in _git("diff", "--no-renames", "--unified=0", start, head, "--", *files).splitlines():
-        if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else None
-        elif line.startswith("+") and current:
+    in_header = False
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            current, in_header = None, True
+        elif in_header and line.startswith("--- "):
+            if line.startswith("--- a/"):
+                current = line[6:]
+        elif in_header and line.startswith("+++ "):
+            if line.startswith("+++ b/"):
+                current = line[6:]
+        elif line.startswith("@@"):
+            in_header = False
+        elif not in_header and current and line[:1] in ("+", "-"):
             result.setdefault(current, []).append(line[1:])
     return {path: "\n".join(lines) for path, lines in result.items()}
+
+
+def _added_lines(start: str, head: str, files: list[str]) -> dict[str, str]:
+    """取每个代码文件在 diff 里的新增行和删除行。"""
+    if not files:
+        return {}
+    return parse_changed_lines(_git("diff", "--no-renames", "--unified=0", start, head, "--", *files))
 
 
 def from_git(base: str, head: str, event: str) -> Scope:
