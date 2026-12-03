@@ -232,7 +232,10 @@ class ScriptTest(unittest.TestCase):
     def test_rollback_checks_current_version(self):
         rb = d.render_backend_rollback_script(CFG, NAMES, "rollback-backend-1")
         self.assertIn('[ "$cur" = "$NEW_R" ]', rb)
-        self.assertIn('[ "$cur" = "$OLD_R" ] && [ "$left" = 0 ]', rb)  # 回滚核对失败后的重试
+        # 只有留下 rollback-failed 标记时才重试；否则直接退出、不重启
+        self.assertIn('[ "$cur" = "$OLD_R" ] && [ "$left" = 0 ] && [ -f "$V/rollback-failed" ]', rb)
+        self.assertIn("无需回滚（未重启任何单元）", rb)
+        self.assertIn('touch "$V/rollback-failed"', d.render_backend_rollback_script(CFG, NAMES, "r"))
         wr = d.render_web_rollback_script(CFG, NAMES, "rollback-web-1")
         self.assertIn("web-entry-new.txt", wr)
         self.assertIn('[ "$cur" = "$want" ]', wr)

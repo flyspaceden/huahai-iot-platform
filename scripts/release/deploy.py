@@ -649,10 +649,12 @@ rollback_backend() {
   sleep "$SETTLE"
   units
   if verify_units_on "$OLD_R" && healthz_ok; then
+    rm -f "$V/rollback-failed"
     echo "@@ ROLLBACK=OK"
     echo "回滚完成：10 个单元回到 $OLD_R（$(cat "$OLD_R/RELEASE-SHA.txt" 2>/dev/null)）"
     return 0
   fi
+  touch "$V/rollback-failed"
   echo "@@ ROLLBACK=FAILED"
   echo "回滚后核对仍不通过，需要人工处理（见 docs/operations/deploy-script.md 手动回滚）"
   return 1
@@ -1072,11 +1074,13 @@ if [ "$cur" = "$NEW_R" ]; then
   echo "将删除："; cat "$DROPIN_LIST"
   echo "@@ RESTART_AT=$T0 $(date +%Z)"
   rollback_backend || die "回滚后核对不通过"
-elif [ "$cur" = "$OLD_R" ] && [ "$left" = 0 ]; then
-  # 上一次回滚已删掉 drop-in 并 daemon-reload，只是重启后核对没通过：只做重启 + 核对的重试
+elif [ "$cur" = "$OLD_R" ] && [ "$left" = 0 ] && [ -f "$V/rollback-failed" ]; then
+  # 上一次回滚已删掉 drop-in 并 daemon-reload，只是重启后核对没通过（有 rollback-failed 标记）：只做重启 + 核对的重试
   echo "线上配置已指回旧目录、本次 drop-in 都已删除：只重启 10 个单元并核对"
   echo "@@ RESTART_AT=$T0 $(date +%Z)"
   rollback_backend || die "重启后核对仍不通过"
+elif [ "$cur" = "$OLD_R" ] && [ "$left" = 0 ]; then
+  die "线上已是旧版本 $OLD_R，本次 drop-in 都已不存在，且没有回滚失败记录：无需回滚（未重启任何单元）"
 else
   die "线上当前是 $cur（本次 drop-in 剩 $left 个），既不是这次发布的 $NEW_R，也不是已回滚待重试的状态，拒绝按这份备份回滚"
 fi
@@ -1553,6 +1557,8 @@ def cmd_rollback(cfg: Config, kind: str, names: Names, yes: bool) -> int:
         lines.append("- **需人工处理**：")
         if kind == "backend":
             cmds = backend_manual_hint(cfg, names, res.markers)
+            if res.markers.get("ROLLBACK") != "FAILED":
+                cmds = cmds[1:]  # 第一条就是刚被拒绝/失败的 rollback 命令，不重复建议
         else:
             cmds = manual_web_rollback(cfg, names)[1:]
         lines.extend("  " + x for x in cmds)

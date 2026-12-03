@@ -37,9 +37,9 @@ L2_NAME = re.compile(
     re.I,
 )
 # 新增或删除的代码行里出现这些鉴权特征也算 L2（文件名看不出来的权限改动；删掉一道权限检查同样危险）。
-# require( 只认独立调用或方法调用，不认 _require( 这类私有辅助函数
+# require( 含 _require(（alert_rule_history._require 是鉴权包装）；宁可多判也不漏判
 L2_CONTENT = re.compile(
-    r"(?<![\w])require\(|\.require\(|permission_code|_FORBIDDEN|organization_scopes|station_scopes|INSURER_"
+    r"(?<![A-Za-z0-9])_?require\(|\.require\(|permission_code|_FORBIDDEN|organization_scopes|station_scopes|INSURER_"
 )
 CODE = re.compile(r"\.(?:py|ts|tsx|js|mjs|cjs|sh|sql|conf|service|example|json|toml|lock|ya?ml)$", re.I)
 # admin-web 里改动后需要全跑 vitest 的配置文件

@@ -132,7 +132,8 @@ python3 scripts/release/deploy.py rollback web     --name <短名> [--date YYYYM
 
 - **后端**：先看线上当前的 WorkingDirectory：
   - **等于这次发布的新 release**：正常回滚，步骤见下。
-  - **等于旧 release，且清单里的 drop-in 都已不存在**：说明之前的回滚已经删掉 drop-in 并 `daemon-reload`，只是重启后核对没通过。这时只重启 10 个单元并重新核对（重试）。
+  - **等于旧 release、清单里的 drop-in 都已不存在，且备份目录里有 `rollback-failed` 标记**：说明之前的回滚已经删掉 drop-in 并 `daemon-reload`，只是重启后核对没通过。这时只重启 10 个单元并重新核对（重试）。
+  - **等于旧 release、drop-in 都已不存在、但没有 `rollback-failed` 标记**（发布在重启前就失败并已清理，或已回滚成功）：无需回滚，直接退出，不重启任何单元。
   - 其他情况一律拒绝（之后又发过版，或者状态对不上）。
 
   正常回滚：
