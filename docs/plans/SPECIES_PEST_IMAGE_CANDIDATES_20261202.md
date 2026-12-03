@@ -85,7 +85,7 @@ Wikimedia Commons 原图文件地址（`source_url`，下载时用）：
 >
 > 裁图：Q01、Q02 分别裁论文图 7 的 A（叶片）、B（果实），去掉 C、D 试纸条和电泳图；Q03 只留图 2 的 WT 果实小格（原论文小格仅 114×133，未放大）；Q04 只留图 1 中间一格，去掉英文标签；Q05 裁掉图片左下角的英文说明文字；Q06、Q07 把论文图 1 的 B（幼虫蛀果）、A（成虫）分开，并裁去圆圈字母；Q08～Q10、Q12 只裁掉空白背景；Q11、Q13、Q14 未裁切；Q15 只去掉右、下边缘 4 像素的灰边；Q16 用整张 0～4 级分级图（实拍照片，不是手绘）；Q17 只留图 8 的 J（分生孢子）。
 >
-> 授权提醒：Q10、Q14～Q16 为 CC BY-SA，裁切、转格式后的衍生图按相同授权发布。
+> 授权提醒：Q10、Q13～Q15 为 CC BY-SA，裁切、转格式后的衍生图按相同授权发布。
 
 | 编号 | 所属条目 | 图注 | 作者 | 授权 | 原图页面 | 文件名 |
 |---|---|---|---|---|---|---|
@@ -98,7 +98,7 @@ Wikimedia Commons 原图文件地址（`source_url`，下载时用）：
 | Q07 | 蒂蛀虫 `litchi-fruit-borer` | 荔枝蒂蛀虫成虫（静息状） | Kuo YY, Wang TC, Chen PC, Chang J, Nai YS.（Genes 2026；摄影 Tai-Chuan Wang） | CC BY 4.0 | https://pmc.ncbi.nlm.nih.gov/articles/PMC13205447/ | `crop-litchi-fruit-borer-2.webp` |
 | Q08 | 尺蠖 `litchi-looper` | 荔枝尺蠖（Perixera illepidaria）成虫（台湾嘉义） | Licheng Shih | CC BY 4.0 | https://www.inaturalist.org/photos/670367386 | `crop-litchi-looper-1.webp` |
 | Q09 | 尺蠖 `litchi-looper` | 青尺蛾（Thalassodes immissaria）成虫（拍摄于孟加拉国拉杰沙希） | Sabarni Sarker | CC BY 4.0 | https://www.inaturalist.org/photos/701632527 | `crop-litchi-looper-2.webp` |
-| Q10 | 卷叶蛾 `litchi-leafroller` | 柑橘长卷蛾（茶长卷蛾，Homona coffearia）成虫（香港八仙岭） | sk2 | CC BY-SA 4.0 | https://www.inaturalist.org/photos/698995180 | `crop-litchi-leafroller-1.webp` |
+| Q10 | 卷叶蛾 `litchi-leafroller` | 褐带长卷叶蛾（Homona coffearia）成虫（香港八仙岭） | sk2 | CC BY-SA 4.0 | https://www.inaturalist.org/photos/698995180 | `crop-litchi-leafroller-1.webp` |
 | Q11 | 角颊木虱 `longan-psyllid` | 龙眼叶片上的角颊木虱若虫及其虫瘿（台湾高雄） | 余世文 | CC0 | https://www.inaturalist.org/photos/434277043 | `crop-longan-psyllid-1.webp` |
 | Q12 | 角颊木虱 `longan-psyllid` | 角颊木虱成虫（香港卫奕信径） | Agnes Trekker | CC0 | https://www.inaturalist.org/photos/395922861 | `crop-longan-psyllid-2.webp` |
 | Q13 | 灰霉病 `tomato-gray-mold` | 番茄灰霉病：茎和枯叶上长满灰色霉层 | Rasbak | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Botrytis_tomaat.jpg | `crop-tomato-gray-mold-1.webp` |
