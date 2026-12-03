@@ -25,6 +25,7 @@ jobs:
       web: ${{ steps.scope.outputs.web }}
       python: ${{ steps.scope.outputs.python }}
       web_full: ${{ steps.scope.outputs.web_full }}
+      web_tests: ${{ steps.scope.outputs.web_tests }}
       web_files: ${{ steps.scope.outputs.web_files }}
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +33,8 @@ jobs:
           fetch-depth: 0
       - name: 分流脚本单测
         run: python3 scripts/ci/test_scope.py -v
+      - name: 发布脚本单测
+        run: python3 -m unittest discover -s scripts/release -p 'test_*.py'
       - name: 判定改动范围与档位
         id: scope
         env:
@@ -60,10 +63,11 @@ jobs:
       - name: 类型检查（必须 tsc -b）
         run: npx tsc -b --pretty false
       - name: 受影响的单测
-        # L0（只改样式/图片/文档）不跑单测；改依赖、配置、共享数据时全跑；其余只跑受影响用例
-        if: needs.scope.outputs.tier != 'L0'
+        # web_tests：full 全跑（改依赖/配置/共享数据，或改了被网页测试读取的文档）；
+        # related 只跑受影响用例；none（L0 样式/图片）不跑
+        if: needs.scope.outputs.web_tests != 'none'
         env:
-          WEB_FULL: ${{ needs.scope.outputs.web_full }}
+          WEB_FULL: ${{ needs.scope.outputs.web_tests == 'full' }}
           WEB_FILES: ${{ needs.scope.outputs.web_files }}
         run: |
           set -euo pipefail

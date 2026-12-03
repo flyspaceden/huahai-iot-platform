@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from scope import classify, summary_markdown  # noqa: E402
+from scope import classify, l2_hit, summary_markdown  # noqa: E402
 
 
 class ClassifyTest(unittest.TestCase):
@@ -43,6 +43,23 @@ class ClassifyTest(unittest.TestCase):
                 r = classify([path])
                 self.assertEqual(r.tier, "L2")
                 self.assertEqual(r.l2_hits, [path])
+
+    def test_l2_hit_is_path_only_list_api(self):
+        self.assertEqual(l2_hit(["docs/a.md", "sql/x.sql", "src/huahai_iot_farm/insurer_home.py"]),
+                         ["sql/x.sql", "src/huahai_iot_farm/insurer_home.py"])
+        self.assertEqual(l2_hit([]), [])
+
+    def test_added_auth_lines_make_l2(self):
+        path = "src/huahai_iot_farm/overview.py"
+        self.assertEqual(classify([path], added_lines={path: "x = 1"}).tier, "L1")
+        r = classify([path], added_lines={path: "    service.require(user, 'pond:read', org)"})
+        self.assertEqual(r.tier, "L2")
+        self.assertTrue(r.l2_hits[0].startswith(path))
+
+    def test_doc_read_by_web_runs_full_vitest_even_when_l0(self):
+        r = classify(["docs/KNOWLEDGE.md"], docs_referenced_by=["admin-web/src/Knowledge.test.tsx"])
+        self.assertEqual((r.tier, r.web, r.web_tests), ("L0", True, "full"))
+        self.assertEqual(classify(["admin-web/src/AdminSidebar.css"]).web_tests, "none")
 
     def test_python_change_is_l1_and_mixed_is_both(self):
         r = classify(["src/huahai_iot_farm/koi_texts.py", "tests/farm/test_koi_texts.py"])

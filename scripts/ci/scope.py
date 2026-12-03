@@ -33,8 +33,12 @@ L2_EXACT = {
 # 代码文件名里出现这些词：权限/IAM/登录/会话/鉴权、设备与网关接入、会给真人发消息的通知
 L2_NAME = re.compile(
     r"(?:auth|iam|login|session|permission|security|credential|password|role|access|"
-    r"mqtt|gateway|wechat|notif|alert_delivery|alert_channels|oa_binding|phone_runtime|sms)",
+    r"mqtt|gateway|wechat|notif|alert_delivery|alert_channels|oa_binding|phone_runtime|sms|insurer)",
     re.I,
+)
+# 新增代码行里出现这些鉴权特征也算 L2（文件名看不出来的权限改动）
+L2_CONTENT = re.compile(
+    r"require\(|permission_code|_FORBIDDEN|organization_scopes|station_scopes|INSURER_"
 )
 CODE = re.compile(r"\.(?:py|ts|tsx|js|mjs|cjs|sh|sql|conf|service|example|json|toml|lock|ya?ml)$", re.I)
 # admin-web 里改动后需要全跑 vitest 的配置文件
@@ -54,13 +58,31 @@ def is_web(path: str) -> bool:
     return path.startswith("admin-web/")
 
 
-def l2_hit(path: str) -> bool:
+def _l2_path(path: str) -> bool:
     if path in L2_EXACT or path.startswith(L2_PREFIXES):
         return True
     if is_doc(path) or IMAGE.search(path):
         return False
     name = path.rsplit("/", 1)[-1]
     return bool(CODE.search(path) and L2_NAME.search(name))
+
+
+def l2_hit(paths) -> list[str]:
+    """只按路径判 L2，返回命中的路径（保持顺序、去重）。供 scripts/release/deploy.py 导入，签名保持稳定。"""
+    if isinstance(paths, str):
+        paths = [paths]
+    return [p for p in dict.fromkeys(paths) if _l2_path(p)]
+
+
+def l2_content_hit(added_lines: dict[str, str]) -> list[str]:
+    """按新增行内容判 L2：added_lines 为 {文件: 该文件全部新增行}，返回命中的文件。"""
+    # 测试文件里断言权限码很常见，不据此升档
+    return [p for p, text in added_lines.items()
+            if not is_doc(p) and CODE.search(p) and not _is_test(p) and L2_CONTENT.search(text)]
+
+
+def _is_test(path: str) -> bool:
+    return path.startswith("tests/") or bool(re.search(r"\.(?:test|spec)\.[jt]sx?$|(?:^|/)test_[^/]*\.py$", path))
 
 
 def l0_file(path: str) -> bool:
@@ -75,18 +97,24 @@ class Scope:
     web: bool
     python: bool
     web_full: bool = False
+    web_tests: str = "none"
     web_files: list[str] = field(default_factory=list)
     l2_hits: list[str] = field(default_factory=list)
     reason: str = ""
 
 
-def classify(files, *, added=(), deleted=(), docs_referenced_by=(), force_full=False, reason="") -> Scope:
-    """纯函数：按改动文件判出 scope 与档位。docs_referenced_by 是“被代码/测试读取的文档”的读取方路径。"""
+def classify(files, *, added=(), deleted=(), docs_referenced_by=(), added_lines=None,
+             force_full=False, reason="") -> Scope:
+    """纯函数：按改动文件判出 scope 与档位。
+
+    docs_referenced_by：读取了改动文档的代码/测试路径；added_lines：{文件: 新增行文本}，用于按内容判 L2。
+    """
     files = sorted(set(files))
     added, deleted = set(added), set(deleted)
     if force_full or not files:
-        return Scope("both", "L2", True, True, True, [], [], reason or "无法确定改动范围，按全量检查")
-    hits = [f for f in files if l2_hit(f)]
+        return Scope("both", "L2", True, True, True, "full", [], [], reason or "无法确定改动范围，按全量检查")
+    hits = l2_hit(files)
+    hits += [f"{f}（新增行含鉴权特征）" for f in l2_content_hit(added_lines or {}) if f not in hits]
     web_files = [f for f in files if is_web(f)]
     web = (bool(web_files) or any(f.startswith(WEB_SHARED) for f in files)
            or any(is_web(r) for r in docs_referenced_by))
@@ -95,7 +123,9 @@ def classify(files, *, added=(), deleted=(), docs_referenced_by=(), force_full=F
     # CI 自身或分流脚本改了：两边都跑，确认流水线本身可用
     if any(f.startswith((".github/", "scripts/ci/")) for f in files):
         web = python = True
-    web_full = any(WEB_FULL.search(f) or f.startswith((".github/", "scripts/ci/") + WEB_SHARED) for f in files)
+    # 改了被网页读取的文档：web_files 可能为空，直接全跑 vitest，保证读取方测试真的执行
+    web_full = (any(WEB_FULL.search(f) or f.startswith((".github/", "scripts/ci/") + WEB_SHARED) for f in files)
+                or any(is_web(r) for r in docs_referenced_by))
     scope = "both" if web and python else "web" if web else "python" if python else "docs-only"
 
     if hits:
@@ -106,15 +136,34 @@ def classify(files, *, added=(), deleted=(), docs_referenced_by=(), force_full=F
         tier = "L0"
     else:
         tier = "L1"
-    return Scope(scope, tier, web, python, web_full, web_files, hits, reason)
+    # 网页单测：full 全跑 / related 只跑受影响 / none 不跑（L0 且无需全跑）
+    web_tests = "none" if not web else "full" if web_full else "none" if tier == "L0" else "related"
+    return Scope(scope, tier, web, python, web_full, web_tests, web_files, hits, reason)
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+    # 在仓库根目录执行，路径参数一律相对仓库根
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True,
+                         text=True).stdout.strip()
+    return subprocess.run(["git", "-C", top, *args], check=True, capture_output=True, text=True).stdout
 
 
 def _names(*args: str) -> list[str]:
     return [n for n in _git("diff", "--no-renames", "--name-only", "-z", *args).split("\0") if n]
+
+
+def _added_lines(start: str, head: str, files: list[str]) -> dict[str, str]:
+    """取每个代码文件在 diff 里的新增行（+ 行）。"""
+    if not files:
+        return {}
+    result: dict[str, list[str]] = {}
+    current = None
+    for line in _git("diff", "--no-renames", "--unified=0", start, head, "--", *files).splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("+") and current:
+            result.setdefault(current, []).append(line[1:])
+    return {path: "\n".join(lines) for path, lines in result.items()}
 
 
 def from_git(base: str, head: str, event: str) -> Scope:
@@ -136,7 +185,8 @@ def from_git(base: str, head: str, event: str) -> Scope:
                 readers = [line.split(":", 1)[1] for line in out.splitlines() if ":" in line]
             except subprocess.CalledProcessError:
                 readers = []
-        return classify(files, added=added, deleted=deleted, docs_referenced_by=readers)
+        return classify(files, added=added, deleted=deleted, docs_referenced_by=readers,
+                        added_lines=_added_lines(start, head, [f for f in files if not is_doc(f)]))
     except (subprocess.CalledProcessError, ValueError) as error:
         return classify([], force_full=True, reason=f"无法比较改动（{error}），按全量检查")
 
@@ -149,7 +199,8 @@ def summary_markdown(result: Scope) -> str:
         f"- 检查范围：`{result.scope}`（网页：{'是' if result.web else '否'}，Python：{'是' if result.python else '否'}）",
     ]
     if result.web:
-        lines.append(f"- 网页测试：{'全跑 vitest' if result.web_full else 'vitest related（只跑受影响用例）'}")
+        label = {"full": "全跑 vitest", "related": "vitest related（只跑受影响用例）", "none": "不跑单测（L0）"}
+        lines.append(f"- 网页测试：{label[result.web_tests]}")
     if result.reason:
         lines.append(f"- 说明：{result.reason}")
     if result.l2_hits:
@@ -171,7 +222,7 @@ def main(argv=None) -> int:
         with open(out, "a", encoding="utf-8") as fh:
             fh.write(f"scope={result.scope}\ntier={result.tier}\n")
             fh.write(f"web={str(result.web).lower()}\npython={str(result.python).lower()}\n")
-            fh.write(f"web_full={str(result.web_full).lower()}\n")
+            fh.write(f"web_full={str(result.web_full).lower()}\nweb_tests={result.web_tests}\n")
             fh.write(f"web_files={json.dumps(result.web_files, ensure_ascii=False)}\n")
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if step_summary:
