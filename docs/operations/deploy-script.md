@@ -1,6 +1,6 @@
 # 固定发布脚本 `scripts/release/deploy.py`
 
-把以往逐步手工执行的发布（例：`docs/plans/RELEASE_20261203_SPECIES_RUNBOOK.md` B0–B5、B7）固定成一个脚本：后端换 release（systemd drop-in）和后台网页（增量上传 + 换 `index.html`），每次自动快照，切换后检查不通过就自动回滚。
+这个脚本把以往逐步手工执行的发布（例如 `docs/plans/RELEASE_20261203_SPECIES_RUNBOOK.md` 的 B0–B5、B7）固定下来，管两件事：后端换 release（通过 systemd drop-in），后台网页增量上传后换 `index.html`。每次发布前自动备份，切换后检查不通过就自动回滚。
 
 **数据库迁移、nginx 白名单、小程序上传仍是人工步骤**（原因见最后一节）。
 
@@ -11,47 +11,62 @@
 
 ## 前置条件
 
-- 在仓库根目录执行，Python 3 标准库即可（测试需 pytest 或 unittest）。
-- 本机 `~/.ssh/aimaimai_deploy` 能登录边缘服务器；边缘上 `/etc/huahai-ops-ssh/id_ed25519` 能登录物联网服务器，`huahai-ops` 可 `sudo -n`。
+- 在仓库根目录执行，只需要 Python 3 标准库（跑测试需要 pytest 或 unittest）。
+- 本机 `~/.ssh/aimaimai_deploy` 能登录边缘服务器；边缘上 `/etc/huahai-ops-ssh/id_ed25519` 能登录物联网服务器，`huahai-ops` 能用 `sudo -n` 拿 root。
+- 物联网服务器要有 `flock`、`systemd-run`；边缘服务器要有 `flock`。边缘没有 `systemd-run` 时改用 `setsid nohup`。
 - 工作区干净，`HEAD` 等于 `origin/main`（脚本会先 `git fetch`）。
-- 线上 RELEASE-SHA 必须是 `HEAD` 的祖先（否则说明线上有 main 里没有的改动，先合进 main）。
-- 发网页需要本机 `npm`（脚本会 `npm ci` + `npm run build:api`）。
-- 主机、用户、私钥路径、域名、目录都是 `deploy.py` 顶部的 `Config` 常量，可用环境变量覆盖（如 `HUAHAI_EDGE_HOST`、`HUAHAI_ADMIN_DOMAIN`、`HUAHAI_SETTLE_SECONDS`）。脚本里没有任何密码。
+- 线上 RELEASE-SHA 必须是 `HEAD` 的祖先。不是的话，说明线上有 main 里没有的改动，要先合进 main。
+- 发网页需要本机有 `npm`。`admin-web/` 下有 `.env*` 文件（`*.example` 除外）时拒绝构建，本机环境变量里的 `VITE_*` 会在构建前清掉。
+- 主机、用户、私钥路径、域名、目录、锁文件都是 `deploy.py` 顶部 `Config` 里的常量，可以用环境变量覆盖，例如 `HUAHAI_EDGE_HOST`、`HUAHAI_ADMIN_DOMAIN`、`HUAHAI_SETTLE_SECONDS`。脚本里没有任何密码。
 
 ## 命名
 
-`--name` 是短名（小写字母/数字/短横线），`--date` 默认今天（YYYYMMDD）。`tag = <日期>-<短名>`：
+`--name` 是短名（小写字母、数字、短横线），`--date` 默认今天（YYYYMMDD）。下表中 `tag = <日期>-<短名>`：
 
 | 东西 | 位置 |
 |---|---|
 | release | 物联网 `/opt/huahai-iot-releases/farm-<tag>/platform`（含 `RELEASE-SHA.txt`） |
-| 安装包与 api.env | 物联网 `/data/import/farm-20261107/release-<tag>/`（`release-slim.tgz`、`api.env` 只有一行 `PYTHONPATH=<release>/src`） |
-| drop-in | 11 个目录各一份：目录里排序最后那个文件的前导 z 串再多一个 z + `-<短名>-<日期>.conf` |
-| 备份 | 两台各 `/var/backups/huahai-release-<tag>/`（目录 700、文件 600） |
+| 安装包与 api.env | 物联网 `/data/import/farm-20261107/release-<tag>/`。`api.env` 只有一行 `PYTHONPATH=<release>/src` |
+| drop-in | 11 个目录各一份。文件名 = 目录里排序最后那个文件的前导 z 串再多一个 z，后接 `-<短名>-<日期>.conf` |
+| 备份 | 两台服务器各一个 `/var/backups/huahai-release-<tag>/`（目录 700、文件 600） |
+| 运行记录 | 备份目录里的 `<步骤>-<时间>.sh/.log/.pid/.done`（`.done` 里是退出码） |
 
-跨天回滚时要带上发布当天的 `--date`。
+跨天回滚或查看结果时，要带上发布当天的 `--date`。
+
+## 执行方式（为什么本机断网也安全）
+
+- 所有远程动作都是本机先生成 bash 脚本，再经 stdin 传给 `bash -s`（物联网上是 `sudo -n bash -s`），不拼多层引号。ssh 带 `ServerAliveInterval=15`、`ServerAliveCountMax=4`。
+- **会改线上的主脚本**（后端切换、网页换入口、两种回滚）的执行方式：
+  - 先把整段脚本写进服务器的备份目录。
+  - 物联网上用 `systemd-run --collect` 在服务器上脱离会话执行；边缘上也用 `systemd-run`，没有的话用 `setsid nohup`。
+  - 脚本的输出写进 `.log`，结束时写 `.done`。本机只是跟随日志。
+  - 本机 Ctrl-C、断网或合盖，只会断掉“跟随”这一步。服务器上的脚本照样执行完；失败时照样自动回滚。
+  - 重新连上后，用 `status` 子命令查看结果。
+- **发布锁**：所有会改线上的脚本（包括建目录、网页备份）开头都会 `flock -n /run/lock/huahai-release.lock`。拿不到锁就停，两台服务器各有一把。
+- 失败处理钩子 `on_exit` 第一条语句先取退出码，紧接着 `set +e`，保证回滚过程不会因为中途某条命令出错而被打断。
 
 ## 子命令
-
-所有远程动作都是“本机生成好的 bash 脚本经 stdin 传给 `bash -s`”（物联网上是 `sudo -n bash -s`），不拼多层引号。
 
 ### `check`（只读）
 
 ```bash
-python3 scripts/release/deploy.py check [--migrations-applied] [--nginx-done] [--deploy-reviewed]
+python3 scripts/release/deploy.py check [--migrations-applied] [--nginx-done] [--deploy-reviewed] [--l2-approved]
 ```
 
-探测物联网（huahai-iot-admin 工作目录、RELEASE-SHA、10 个单元是否同一 release、11 个 drop-in 目录最后的文件、当前 api.env），核对 git，列出线上..HEAD 的改动并分类：
+先探测物联网服务器，内容包括：huahai-iot-admin 的工作目录、RELEASE-SHA、10 个单元是否在同一个 release 上、11 个 drop-in 目录里排序最后的文件、当前 api.env。然后核对 git，列出“线上..HEAD”的改动并按下表分类：
 
 | 改动 | 处理 |
 |---|---|
 | `src/`、`scripts/` | 需要 `backend` |
-| `admin-web/` | 需要 `web`（后端改动要先上，网页后上，§15.3） |
-| `sql/` | 必须先人工迁移，再加 `--migrations-applied` |
-| `deploy/` 下 nginx 相关 | 必须先人工改两层 nginx，再加 `--nginx-done` |
-| `deploy/` 下其他（单元 / env 示例） | 人工核对线上单元和 env，再加 `--deploy-reviewed` |
+| `src/huahai_iot_admin/data/` | 同时算后端和网页（大屏把资料打进网页包） |
+| `admin-web/` | 需要 `web`（有后端改动时先上后端，再上网页，见 §15.3） |
+| `sql/` | 先人工执行迁移，再加 `--migrations-applied` |
+| `deploy/` 下 nginx 相关 | 先人工改两层 nginx，再加 `--nginx-done` |
+| `deploy/` 下其他（单元、env 示例） | 人工核对线上单元文件和 env，再加 `--deploy-reviewed` |
 | `pyproject.toml`、`uv.lock` | 拒绝 |
-| 其他（`docs/`、`tests/` 等） | 不进安装包，忽略 |
+| `scripts/ci/`、`scripts/release/`、`scripts/dev/`、`docs/`、`tests/` 等 | 忽略。工具目录也不打进安装包 |
+
+**L2 闸门**：脚本按路径导入 `scripts/ci/scope.py`，调用 `l2_hit(paths)`。只要“线上..HEAD”里有改动命中 L2，就列出这些文件，并要求加 `--l2-approved` 才能继续。如果这个文件不存在或导入失败，按**全部改动都是 L2** 处理，并给出提示。
 
 ### `backend`
 
@@ -60,13 +75,30 @@ python3 scripts/release/deploy.py backend --name <短名>          # dry-run：�
 python3 scripts/release/deploy.py backend --name <短名> --yes    # 真正执行
 ```
 
-先自动跑 `check`。然后：
+先自动跑一遍 `check`，然后：
 
-1. 本机 `git archive` 精简包（`deploy pyproject.toml README.md scripts sql src uv.lock`），算 sha256。
-2. 物联网建上传目录（目录、release、备份目录任一已存在就停）；经两跳 ssh 的 stdin 上传 `.part`。
-3. 物联网一个脚本完成：核对线上与探测时一致（工作目录、SHA、每个 drop-in 目录最后的文件）→ 改名并校验 sha256 → 解包到 release（root、无 `__pycache__`/`._*`）→ 写 `RELEASE-SHA.txt` → `uv.lock`/`pyproject.toml` 与线上逐字节相同 → 写 api.env（线上 api.env 除 PYTHONPATH 外还有别的键就停）→ 共用 venv `-B` 导入预检 → 备份（drop-in 清单、`/etc/systemd/system/huahai-*` 打包、单元状态、NRestarts、契约、`release-before.txt`）→ 写 11 个 drop-in（清单 `dropins-<短名>.txt`），每个都必须是目录里排序最后 → `daemon-reload` → 10 个单元 `DropInPaths` 最后一项是新文件、`WorkingDirectory` 是新目录 → 重启 10 个单元（模板 `@` 不重启）→ 检查。
-4. 切换后检查（取自 runbook B3.3 / B7）：10 单元 active、NRestarts 不涨（以刚重启完的值为基准）、进程 cwd 是新目录、PYTHONPATH 含新目录 `src`、`healthz` 200、`journalctl --since 重启时刻` 无 `CONTRACT_REQUIRED|MIGRATION_REQUIRED|Traceback|KNOWLEDGE_UNAVAILABLE`、`systemctl --failed` 无 huahai、evaluate 进程 1 个、`huahai-history-indexer` active、契约前后一致；等 30 秒再复查单元、healthz、journal。
-5. 打印可贴进部署记录的摘要。
+1. 本机用 `git archive` 打精简包：包含 `deploy pyproject.toml README.md scripts sql src uv.lock`，排除上面三个工具目录。算 sha256，用完删掉临时目录。
+2. 在物联网服务器上建上传目录和备份目录（任一已存在就停），再经两跳 ssh 的 stdin 上传成 `.part` 文件。
+3. 在物联网服务器上脱离会话执行主脚本，按顺序：
+   - 核对线上和探测时一致：工作目录、SHA、每个 drop-in 目录里排序最后的文件。
+   - `.part` 改名，校验 sha256。
+   - 解包到 release 目录：属主 root，不能有 `__pycache__` 和 `._*`。写 `RELEASE-SHA.txt`。
+   - `uv.lock`、`pyproject.toml` 必须和线上逐字节相同。
+   - 写新 api.env。线上 api.env 里除 PYTHONPATH 外还有别的键就停。
+   - 用共用 venv 加 `-B` 做导入预检。
+   - 备份：drop-in 清单、`/etc/systemd/system/huahai-*` 打包、单元状态、NRestarts、契约、当前已失败单元的基线、`release-before.txt`。
+   - 写 11 个新 drop-in，每个都**先把路径记进 `dropins-<短名>.txt`，再写文件**。每个都必须是所在目录里排序最后的。
+   - `daemon-reload`，核对 10 个单元的 `DropInPaths` 最后一项是新文件、`WorkingDirectory` 是新目录。
+   - 重启 10 个单元（模板 `@` 不重启），然后做下面的检查。
+4. 切换后检查（取自 runbook B3.3 / B7）：
+   - 10 个单元都 active；NRestarts 以“刚重启完”时的值为基准，之后不能再涨。
+   - 进程 cwd 是新目录，PYTHONPATH 含新目录的 `src`。
+   - `healthz` 返回 200。
+   - **这 10 个单元**从重启时刻起的 journal 里，没有 `CONTRACT_REQUIRED|MIGRATION_REQUIRED|Traceback|KNOWLEDGE_UNAVAILABLE`。
+   - 与切换前的基线相比，`systemctl --failed` **没有新增**失败的 huahai 单元。
+   - evaluate 进程只有 1 个；`huahai-history-indexer` 是 active；契约前后一致。
+   - 等 30 秒后，再复查一遍单元、healthz、journal。
+5. 本机根据远程标记（`DROPINS_WRITTEN` / `SWITCHED` / `ROLLBACK` / `RESULT`）打印一段能直接贴进部署记录的摘要。需要人工处理时，摘要会明确写出来并给出命令。
 
 ### `web`
 
@@ -74,7 +106,20 @@ python3 scripts/release/deploy.py backend --name <短名> --yes    # 真正执�
 python3 scripts/release/deploy.py web --name <短名> [--yes]
 ```
 
-先自动跑 `check`（还有后端改动没上线就拒绝）。`--yes` 时：本机 `npm ci` → `npm run build:api` → 构建后工作区仍干净、无 `._*` → 边缘备份 `index.html`、文件清单、旧入口 → `COPYFILE_DISABLE=1 rsync --ignore-existing --exclude /index.html --exclude '._*'` 增量上传 → 传 `index.html.new` → 边缘核对（index 自备份后没被改、属主改回 root、无 `._*`、新 index 引用的 `assets/*` 全在、入口名等于本机构建）→ 原子换 `index.html` → 本机公网取 `https://iot-admin.huahainongke.com/`，入口 js 等于新构建且返回 200。
+先自动跑 `check`；还有后端改动没上线时拒绝。加 `--yes` 时按顺序：
+
+1. 本机构建：`npm ci` → `npm run build:api`，要求构建后工作区仍然干净、产物里没有 `._*`。
+2. 边缘备份 `index.html`、文件清单和旧入口。
+3. 增量上传：`COPYFILE_DISABLE=1 rsync -rltv --no-perms --chmod=D755,F644 --omit-dir-times --ignore-existing --exclude /index.html --exclude '._*'`。本机 macOS 自带的 rsync 2.6.9 支持这几个选项；如果换成 openrsync，要先确认它也支持。
+4. 单独上传 `index.html.new`。
+5. 边缘在服务器上脱离会话执行换入口，换之前先核对：
+   - index.html 在备份之后没被改过；
+   - 文件属主已改回 root；
+   - 目录里没有 `._*`；
+   - 新 index 引用的 `assets/*` 都在；
+   - 新 index 的入口名等于本机构建的入口名。
+   核对都通过后，原子替换 `index.html`，并把新入口写进 `web-entry-new.txt`。
+6. 本机从公网取 `https://iot-admin.huahainongke.com/`，确认入口 js 等于新构建且返回 200。不符就自动执行网页回滚。
 
 ### `rollback`
 
@@ -83,28 +128,43 @@ python3 scripts/release/deploy.py rollback backend --name <短名> [--date YYYYM
 python3 scripts/release/deploy.py rollback web     --name <短名> [--date YYYYMMDD] [--yes]
 ```
 
-同样默认 dry-run。
+同样默认 dry-run，执行时也是在服务器上脱离会话。
 
-- 后端：按 `dropins-<短名>.txt` 删除本次新 drop-in（只删 `/etc/systemd/system/huahai-*.service.d/*.conf` 下的）→ `daemon-reload` → 重启 10 个单元 → 核对全部回到 `release-before.txt` 里的旧目录、healthz 200。上一版 drop-in 一直保留，所以删掉新的就回到旧版。
-- 网页：把备份的 `web-index.before.html` 放回（旧 hash 资源都还在），公网核对入口回到旧值。
+- **后端**：先确认线上当前的 WorkingDirectory **仍等于这次发布的新 release**；不是的话拒绝（说明之后又发过版，或者已经回滚过）。然后：
+  - 按 `dropins-<短名>.txt` 删除本次新 drop-in，只删 `/etc/systemd/system/huahai-*.service.d/*.conf` 下的；
+  - `daemon-reload`，重启 10 个单元；
+  - 核对全部回到 `release-before.txt` 里的旧目录，healthz 返回 200。
+
+  上一版的 drop-in 一直保留着，所以删掉新的就回到了旧版。
+- **网页**：先确认线上入口**仍等于这次换上的入口**（`web-entry-new.txt`），不是的话拒绝。然后放回备份的 `web-index.before.html`（旧的带 hash 资源都还在），再从公网核对入口回到旧值。
+
+### `status`（只读）
+
+```bash
+python3 scripts/release/deploy.py status backend|web --name <短名> [--date YYYYMMDD]
+```
+
+列出备份目录里每次运行的退出码、是否仍在运行、标记行和日志最后 30 行，并给出中文结论。后端还会显示当前的工作目录。本机中断后，用它确认远程最终结果。
 
 ## 失败时自动做了什么
 
 | 失败位置 | 自动处理 |
 |---|---|
 | 检查 / 打包 / 建目录 / 上传 / 解包 / 预检 / 备份 | 直接停，线上没变（只多了新目录或备份文件） |
-| 写 drop-in 后、重启前 | 删除已写的新 drop-in，`daemon-reload`；服务没重启 |
-| 重启后任何检查不通过 | 删除新 drop-in → `daemon-reload` → 重启 10 单元 → 核对回到旧目录 |
-| 网页：换 `index.html` 前 | 删 `index.html.new`，线上入口没变（新增的 hash 文件留着无害） |
-| 网页：换后边缘核对或公网核对不通过 | 放回备份的 `index.html` |
+| 写 drop-in 后、重启前 | 按清单删除已写的新 drop-in，`daemon-reload`。服务没有重启 |
+| 重启后任何检查不通过 | 删除新 drop-in → `daemon-reload` → 重启 10 个单元 → 核对回到旧目录 |
+| 网页：换 `index.html` 之前 | 删除 `index.html.new`，线上入口没变（新增的带 hash 文件留着无害） |
+| 网页：换入口后，边缘核对或公网核对不通过 | 放回备份的 `index.html` |
+| 本机中断 / 断网 | 服务器上照常执行完，包括失败时的回滚。本机摘要写“结果未知”，用 `status` 查看 |
 
-自动回滚本身失败时，摘要会写“需人工处理”，按下一节手动回滚。
+自动回滚本身失败时（`ROLLBACK=FAILED`），摘要会写“**需人工处理**”，并给出下一节的命令。
 
 ## 手动回滚（脚本不可用时）
 
 物联网 root shell（`V=/var/backups/huahai-release-<tag>`）：
 
 ```bash
+systemctl show -p WorkingDirectory --value huahai-iot-admin   # 先确认线上仍是这次的新 release
 xargs rm -v < "$V/dropins-<短名>.txt"
 systemctl daemon-reload
 systemctl restart huahai-iot-admin
@@ -116,18 +176,31 @@ cat "$V/units-before.txt"   # 对照：cwd 应回到这里的旧目录
 边缘 root shell：
 
 ```bash
+grep -o 'assets/index-[^"]*\.js' /var/www/huahai-iot-admin/dist/api/index.html; cat /var/backups/huahai-release-<tag>/web-entry-new.txt   # 两者应相同
 cp /var/backups/huahai-release-<tag>/web-index.before.html /var/www/huahai-iot-admin/dist/api/index.html
 chown root:root /var/www/huahai-iot-admin/dist/api/index.html; chmod 644 /var/www/huahai-iot-admin/dist/api/index.html
 ```
 
-整套 systemd 目录还可以从 `$V/systemd-before.tgz` 对照恢复。release 目录、上传目录回滚后留着不删。
+整套 systemd 目录还可以对照 `$V/systemd-before.tgz` 恢复。回滚后 release 目录和上传目录留着，不删。如果锁文件被异常进程占着，先用 `fuser /run/lock/huahai-release.lock` 看是谁占着，确认没有发布在跑之后再处理。
+
+## drop-in 文件名到上限
+
+每发布一次，文件名就多一个 z；文件名上限是 255 字节，超过时脚本会拒绝。huahai-iot-admin 目前约 140 个 z，按每次多一个算，大约还能发 90 次。快到上限时，在维护窗口里人工整理，按顺序：
+
+1. `ls -1 <目录> | LC_ALL=C sort`，分清两类文件：发布类（只含 `WorkingDirectory=` / `EnvironmentFile=`）和非发布类（例如 water-analysis 那份带 `[Unit] Description=`）。非发布类一律保留。
+2. 新建一个短名文件，例如 `zz-current.conf`，内容和当前生效的最后一个发布 drop-in 相同；它必须排在所有非发布类 drop-in 之后。
+3. 删除全部旧的发布类 drop-in，然后 `daemon-reload`。
+4. 核对每个单元的 `systemctl show -p DropInPaths,WorkingDirectory`：工作目录必须没变。不需要重启。
+5. 在部署记录里写明。下次发布脚本会从 `zz-` 继续加 z。
+
+注意：整理之后，旧备份里的 drop-in 清单就不能再用来回滚了。
 
 ## 为什么迁移和 nginx 仍然手动
 
-- **数据库迁移**：每次的迁移顺序、前置只读核对、回退 SQL 都不同（见 `docs/DEPLOYMENT.md` 第 10.x、15.2、16 节各自的“顺序 / 回退”），有的不可回退、需要先做全库备份（第 11 节备份、第 12 节恢复演练）。脚本不执行 SQL，只在 `sql/` 有变化时要求 `--migrations-applied` 表示人已按文档做完。迁移一般在换代码之前。
-- **nginx**：白名单分边缘（宝塔 nginx）和中继两层，要插在指定 map 的指定行后面，两层都 `nginx -t` 通过才 reload（例：runbook B4、`docs/DEPLOYMENT.md` §15.3 第 3 条、§16.3）。位置判断靠人看现场更稳。先加白名单是无害的（旧代码对新路径返回 404），所以可以先做 nginx 再跑 `backend`。
-- **依赖 / 单元文件**：共用 venv 和单元文件变更影响所有 release，脚本一律拒绝或要求人工确认。
-- 数据库、TDengine 的备份恢复与升级见 `docs/DEPLOYMENT.md` 第 11–13 节；发布顺序见 §15.3 第 6 条（后端 → nginx → 网页 → 小程序）。
+- **数据库迁移**：每次的迁移顺序、前置只读核对、回退 SQL 都不一样（见 `docs/DEPLOYMENT.md` 第 10.x、15.2、16 节各自的“顺序 / 回退”）。有的迁移不能回退，必须先做全库备份（第 11 节备份、第 12 节恢复演练）。所以脚本不执行 SQL，只在 `sql/` 有变化时要求加 `--migrations-applied`，表示人已经按文档做完。迁移一般在换代码之前做。
+- **nginx**：白名单分边缘（宝塔 nginx）和中继两层，要插在指定 map 的指定行后面，两层都 `nginx -t` 通过后才 reload（例：runbook B4、`docs/DEPLOYMENT.md` §15.3 第 3 条、§16.3）。插在哪里由人看现场判断更稳。先加白名单是无害的（旧代码对新路径返回 404），所以可以先做 nginx，再跑 `backend`。
+- **依赖 / 单元文件**：共用 venv 和单元文件的改动会影响所有 release，脚本一律拒绝，或者要求人工确认。
+- 数据库、TDengine 的备份、恢复与升级见 `docs/DEPLOYMENT.md` 第 11–13 节；发布顺序见 §15.3 第 6 条（后端 → nginx → 网页 → 小程序）。
 
 ## 测试
 
@@ -136,4 +209,12 @@ python3 -m pytest scripts/release/test_deploy.py -q
 # 或：python3 -m unittest discover -s scripts/release -p 'test_*.py'
 ```
 
-只测纯函数：drop-in 文件名、改动分类、闸门（干净 / origin/main / 祖先 / 标志）、生成的远程脚本含关键步骤和回滚且 `bash -n` 通过、两跳命令无嵌套引号。不连任何服务器。
+测试只覆盖纯函数，不连任何服务器：
+
+- drop-in 文件名（含 255 字节上限）；
+- 改动分类（工具目录、共用资料）；
+- 闸门：干净、origin/main、祖先、各个标志、L2；
+- 发布结果判断；
+- 生成的远程脚本含锁、先记清单再写文件、关键步骤和回滚，且能通过 `bash -n`；
+- 脱离会话的启动器；
+- 两跳 ssh 命令没有嵌套引号。

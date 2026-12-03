@@ -2,25 +2,29 @@
 """华海农业物联网平台固定发布脚本（后端 systemd drop-in 切换 + 后台网页增量发布）。
 
 用法（在仓库根目录）：
-    python3 scripts/release/deploy.py check [--migrations-applied] [--nginx-done] [--deploy-reviewed]
+    python3 scripts/release/deploy.py check [--migrations-applied] [--nginx-done] [--deploy-reviewed] [--l2-approved]
     python3 scripts/release/deploy.py backend --name <短名> [--date YYYYMMDD] [--yes]
     python3 scripts/release/deploy.py web --name <短名> [--date YYYYMMDD] [--yes]
-    python3 scripts/release/deploy.py rollback backend --name <短名> [--date YYYYMMDD] [--yes]
-    python3 scripts/release/deploy.py rollback web --name <短名> [--date YYYYMMDD] [--yes]
+    python3 scripts/release/deploy.py rollback backend|web --name <短名> [--date YYYYMMDD] [--yes]
+    python3 scripts/release/deploy.py status backend|web --name <短名> [--date YYYYMMDD]
 
 说明见 docs/operations/deploy-script.md。只用 Python 3 标准库。
-所有远程命令都是“本机生成好的 bash 脚本经 stdin 传给 bash -s”，不拼多层引号。
-默认只打印将执行的远程脚本（dry-run），加 --yes 才真正执行。
-本脚本不读取、不输出任何密码或密钥内容（只引用 ssh 私钥路径，由 ssh 自己读取）。
+- 远程命令一律是“本机生成好的 bash 脚本经 stdin 传给 bash -s”，不拼多层引号。
+- 会改线上的主脚本先写进服务器备份目录，再用 systemd-run（没有就 setsid nohup）脱离会话执行，
+  本机只是跟随日志；本机中断或断网不影响远程执行完和失败自动回滚，重连后用 status 查看。
+- 默认只打印将执行的远程脚本（dry-run），加 --yes 才真正执行。
+- 不读取、不输出任何密码或密钥内容（只引用 ssh 私钥路径，由 ssh 自己读取）。
 """
 from __future__ import annotations
 
 import argparse
 import datetime as _dt
 import hashlib
+import importlib.util
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -65,9 +69,11 @@ class Config:
     web_root: str = _env("HUAHAI_WEB_ROOT", "/var/www/huahai-iot-admin/dist/api")
     # 两台共用
     backup_root: str = _env("HUAHAI_BACKUP_ROOT", "/var/backups")
-    # 重启后等待秒数 / 稳定性复查等待秒数
+    lock_file: str = _env("HUAHAI_LOCK_FILE", "/run/lock/huahai-release.lock")
+    # 重启后等待秒数 / 稳定性复查等待秒数 / 本机跟随远程日志的最长秒数
     settle_seconds: int = int(_env("HUAHAI_SETTLE_SECONDS", "15"))
     stable_seconds: int = int(_env("HUAHAI_STABLE_SECONDS", "30"))
+    follow_seconds: int = int(_env("HUAHAI_FOLLOW_SECONDS", "2400"))
 
 
 # 要切换并重启的 10 个单元（顺序照 runbook B3.1，admin 第一个重启）
@@ -91,6 +97,10 @@ DROPIN_UNITS: Tuple[str, ...] = UNITS + TEMPLATE_UNITS
 PACKAGE_PATHS: Tuple[str, ...] = (
     "deploy", "pyproject.toml", "README.md", "scripts", "sql", "src", "uv.lock",
 )
+# 不进安装包、也不算后端改动的工具目录（CI / 本发布脚本 / 本机开发脚本）
+TOOL_DIRS: Tuple[str, ...] = ("scripts/ci/", "scripts/release/", "scripts/dev/")
+# 既打进后端又打进后台网页包的资料目录
+SHARED_DATA_DIR = "src/huahai_iot_admin/data/"
 
 # 切换后 journal 里不允许出现的字样（runbook B3.3 / B7）
 JOURNAL_BAD_PATTERN = "CONTRACT_REQUIRED|MIGRATION_REQUIRED|Traceback|KNOWLEDGE_UNAVAILABLE"
@@ -100,7 +110,13 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
 DATE_RE = re.compile(r"^20\d{6}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 # 允许出现在远程命令行（非脚本体）里的字符；用来防止两跳 ssh 的引号问题
-SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9._/@~:=-]+$")
+SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9._/@~:=,-]+$")
+SSH_OPTS: Tuple[str, ...] = (
+    "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+    "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
+)
+DROPIN_NAME_MAX = 255  # 文件名字节上限（ext4/xfs）
+PAYLOAD_EOF = "HUAHAI_RELEASE_PAYLOAD_EOF"
 
 
 class DeployError(Exception):
@@ -112,7 +128,7 @@ def say(msg: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 纯函数：命名、改动分类、闸门
+# 纯函数：命名、改动分类、闸门、结果判断
 # ---------------------------------------------------------------------------
 
 
@@ -164,16 +180,12 @@ class Names:
     def dropin_list(self) -> str:
         return f"{self.backup_dir}/dropins-{self.name}.txt"
 
-    @property
-    def dropin_suffix(self) -> str:
-        return f"-{self.name}-{self.date}.conf"
-
 
 def next_dropin_name(last_file: Optional[str], name: str, date: str) -> str:
     """新 drop-in 文件名 = 目录里排序最后那个文件的前导 z 串再多一个 z + -<名>-<日期>.conf。
 
     systemd 按文件名字节序合并 drop-in，后者覆盖前者；'z'(0x7a) > '-'(0x2d)，
-    所以多一个 z 的文件一定排在最后。
+    所以多一个 z 的文件一定排在最后。文件名不能超过 255 字节（整理办法见文档）。
     """
     if not last_file:
         raise DeployError("drop-in 目录为空，不符合预期（以往每个目录都有上一版文件），停止")
@@ -181,6 +193,11 @@ def next_dropin_name(last_file: Optional[str], name: str, date: str) -> str:
     if zs == 0:
         raise DeployError(f"drop-in 目录最后一个文件不以 z 开头：{last_file}，不符合约定，停止")
     new = "z" * (zs + 1) + f"-{name}-{date}.conf"
+    if len(new.encode()) > DROPIN_NAME_MAX:
+        raise DeployError(
+            f"新 drop-in 文件名 {len(new.encode())} 字节，超过 {DROPIN_NAME_MAX}：先按 "
+            "docs/operations/deploy-script.md“drop-in 文件名到上限”人工整理"
+        )
     if not new > last_file:  # Python 字符串比较 = 字节序（均为 ASCII）
         raise DeployError(f"新文件 {new} 排序不在 {last_file} 之后，停止")
     return new
@@ -195,8 +212,8 @@ class Changes:
     deps: List[str] = field(default_factory=list)           # pyproject.toml / uv.lock：拒绝
     nginx: List[str] = field(default_factory=list)          # deploy/ 下 nginx 相关：人工
     deploy_other: List[str] = field(default_factory=list)   # deploy/ 下其他（单元/env 示例）：人工核对
-    web: List[str] = field(default_factory=list)            # admin-web/
-    ignored: List[str] = field(default_factory=list)        # 文档、测试等，不进安装包、不影响线上
+    web: List[str] = field(default_factory=list)            # admin-web/（及共用资料）
+    ignored: List[str] = field(default_factory=list)        # 文档、测试、工具脚本，不影响线上
 
     @property
     def needs_backend(self) -> bool:
@@ -215,10 +232,15 @@ def classify_changes(paths: Sequence[str]) -> Changes:
             continue
         if p in ("pyproject.toml", "uv.lock"):
             c.deps.append(p)
+        elif p.startswith(TOOL_DIRS):
+            c.ignored.append(p)
         elif p.startswith("sql/"):
             c.migrations.append(p)
         elif p.startswith("deploy/"):
             (c.nginx if "nginx" in p.lower() else c.deploy_other).append(p)
+        elif p.startswith(SHARED_DATA_DIR):
+            c.backend.append(p)
+            c.web.append(p)  # 大屏把资料打进网页包
         elif p.startswith(("src/", "scripts/")):
             c.backend.append(p)
         elif p.startswith("admin-web/"):
@@ -242,9 +264,11 @@ class Flags:
     migrations_applied: bool = False
     nginx_done: bool = False
     deploy_reviewed: bool = False
+    l2_approved: bool = False
 
 
-def evaluate_gate(target: str, repo: RepoState, changes: Changes, flags: Flags) -> Tuple[List[str], List[str]]:
+def evaluate_gate(target: str, repo: RepoState, changes: Changes, flags: Flags,
+                  l2_hits: Sequence[str] = ()) -> Tuple[List[str], List[str]]:
     """返回 (阻止继续的错误列表, 提示列表)。target 是 check / backend / web。"""
     errors: List[str] = []
     notes: List[str] = []
@@ -270,12 +294,17 @@ def evaluate_gate(target: str, repo: RepoState, changes: Changes, flags: Flags) 
         errors.append("deploy/ 下 nginx 配置有变化：先人工改两层 nginx（或确认无需改），再加 --nginx-done")
     if changes.deploy_other and not flags.deploy_reviewed:
         errors.append("deploy/ 下单元/环境示例有变化：先人工核对线上单元文件和 env，再加 --deploy-reviewed")
+    if l2_hits and not flags.l2_approved:
+        shown = list(l2_hits)[:30]
+        more = f"\n      …… 另有 {len(l2_hits) - 30} 个" if len(l2_hits) > 30 else ""
+        errors.append(f"有 {len(l2_hits)} 个改动命中 L2（需要用户另行批准后加 --l2-approved）：\n      "
+                      + "\n      ".join(shown) + more)
 
     if target == "backend":
         if same:
             errors.append("线上后端已是 HEAD，无需发布后端")
         elif not changes.needs_backend:
-            errors.append("线上..HEAD 没有 src/ 或 scripts/ 改动，不需要换后端（只改网页请用 web）")
+            errors.append("线上..HEAD 没有后端代码改动，不需要换后端（只改网页请用 web）")
     elif target == "web":
         if changes.needs_backend:
             errors.append("还有后端改动没上线：按 DEPLOYMENT.md §15.3 顺序先发后端，再发网页")
@@ -284,6 +313,22 @@ def evaluate_gate(target: str, repo: RepoState, changes: Changes, flags: Flags) 
         elif not changes.needs_web:
             notes.append("线上..HEAD 没有 admin-web/ 改动，网页发布可能没有必要")
     return errors, notes
+
+
+def load_l2_hits(root: Path, paths: Sequence[str]) -> Tuple[List[str], Optional[str]]:
+    """按路径导入 scripts/ci/scope.py 的 l2_hit(paths)；导入或调用失败时把全部改动视为 L2。"""
+    if not paths:
+        return [], None
+    p = root / "scripts" / "ci" / "scope.py"
+    try:
+        spec = importlib.util.spec_from_file_location("huahai_ci_scope", str(p))
+        if spec is None or spec.loader is None:
+            raise ImportError("找不到文件")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return list(mod.l2_hit(list(paths))), None
+    except Exception as e:  # noqa: BLE001 —— 任何失败都按最严处理
+        return list(paths), f"无法使用 {p}（{type(e).__name__}: {e}），按全部改动都是 L2 处理"
 
 
 def describe_plan(repo: RepoState, changes: Changes) -> List[str]:
@@ -307,8 +352,8 @@ def describe_plan(repo: RepoState, changes: Changes) -> List[str]:
     block("依赖文件（拒绝）", changes.deps)
     block("nginx 配置（人工）", changes.nginx)
     block("deploy/ 其他（人工核对）", changes.deploy_other)
-    block("后台网页 admin-web/", changes.web)
-    block("不影响线上（文档/测试等）", changes.ignored)
+    block("后台网页（含共用资料）", changes.web)
+    block("不影响线上（文档/测试/工具脚本等）", changes.ignored)
     steps = []
     if changes.migrations:
         steps.append("人工执行迁移（DEPLOYMENT.md 对应章节）")
@@ -320,6 +365,72 @@ def describe_plan(repo: RepoState, changes: Changes) -> List[str]:
         steps.append("python3 scripts/release/deploy.py web --name <短名> --yes")
     lines.append("本次计划：" + (" → ".join(steps) if steps else "无需发布"))
     return lines
+
+
+def manual_backend_rollback(names: Names) -> List[str]:
+    v = names.backup_dir
+    return [
+        f"python3 scripts/release/deploy.py rollback backend --name {names.name} --date {names.date} --yes",
+        "  脚本不可用时，物联网 root shell：",
+        f"  xargs rm -v < {v}/dropins-{names.name}.txt && systemctl daemon-reload",
+        "  systemctl restart " + " ".join(UNITS),
+        f"  然后对照 {v}/units-before.txt 核对 cwd 回到旧目录",
+    ]
+
+
+def manual_web_rollback(cfg: Config, names: Names) -> List[str]:
+    v, w = names.backup_dir, cfg.web_root
+    return [
+        f"python3 scripts/release/deploy.py rollback web --name {names.name} --date {names.date} --yes",
+        "  脚本不可用时，边缘 root shell：",
+        f"  cp {v}/web-index.before.html {w}/index.html && chown root:root {w}/index.html && chmod 644 {w}/index.html",
+    ]
+
+
+def backend_outcome(m: Dict[str, str]) -> Tuple[str, bool]:
+    """根据远程标记判断后端发布结果，返回 (中文结论, 是否需要人工处理)。"""
+    if m.get("RESULT") == "OK":
+        return "成功", False
+    if m.get("ROLLBACK") == "OK":
+        return "切换后检查失败，已自动回滚，线上回到旧版本", False
+    if m.get("ROLLBACK") == "FAILED":
+        return "切换后检查失败，自动回滚后核对仍不通过，需人工处理", True
+    if m.get("SWITCHED") == "1":
+        return "已重启到新版本，但没拿到检查结果或回滚标记，状态未知，需人工核对", True
+    if m.get("DROPINS_WRITTEN") == "1":
+        if m.get("DROPINS_REMOVED") == "OK":
+            return "重启前失败，新 drop-in 已删除，服务未重启，线上未变", False
+        return "重启前失败，新 drop-in 可能没删干净，需人工处理", True
+    if m.get("RESULT") == "FAILED":
+        return "在写 drop-in 之前失败，线上未变（只多了新目录/备份文件）", False
+    return "结果未知：本机没拿到远程结束标记，远程可能仍在执行，用 status 查看", True
+
+
+def web_outcome(switch_m: Dict[str, str], public_ok: Optional[bool],
+                rollback_m: Optional[Dict[str, str]]) -> Tuple[str, bool]:
+    if switch_m.get("RESULT") == "OK":
+        if public_ok:
+            return "成功", False
+        if rollback_m is not None and rollback_m.get("ROLLBACK") == "OK":
+            return "公网入口与新构建不符，已放回旧 index.html", False
+        return "公网入口与新构建不符，放回旧 index.html 未确认成功，需人工处理", True
+    if switch_m.get("RESULT") == "FAILED":
+        if switch_m.get("SWITCHED") == "1":
+            if switch_m.get("ROLLBACK") == "OK":
+                return "换入口后核对失败，已放回旧 index.html", False
+            return "换入口后核对失败，放回旧 index.html 失败，需人工处理", True
+        return "未换入口，线上未变（只多了新的带 hash 文件，无害）", False
+    return "结果未知：本机没拿到远程结束标记，远程可能仍在执行，用 status 查看", True
+
+
+def rollback_outcome(m: Dict[str, str]) -> Tuple[str, bool]:
+    if m.get("ROLLBACK") == "OK":
+        return "回滚成功", False
+    if m.get("ROLLBACK") == "FAILED":
+        return "回滚后核对不通过，需人工处理", True
+    if m.get("RESULT") == "FAILED":
+        return "拒绝回滚或回滚前失败（原因见上方输出），线上未动", True
+    return "结果未知：本机没拿到远程结束标记，用 status 查看", True
 
 
 # ---------------------------------------------------------------------------
@@ -335,10 +446,7 @@ def _check_safe(*args: str) -> None:
 
 def edge_ssh(cfg: Config) -> List[str]:
     _check_safe(cfg.edge_key, cfg.edge_user, cfg.edge_host)
-    return [
-        "ssh", "-i", os.path.expanduser(cfg.edge_key), "-o", "IdentitiesOnly=yes",
-        "-o", "BatchMode=yes", f"{cfg.edge_user}@{cfg.edge_host}",
-    ]
+    return ["ssh", "-i", os.path.expanduser(cfg.edge_key), *SSH_OPTS, f"{cfg.edge_user}@{cfg.edge_host}"]
 
 
 def edge_cmd(cfg: Config, remote: Sequence[str]) -> List[str]:
@@ -349,33 +457,45 @@ def edge_cmd(cfg: Config, remote: Sequence[str]) -> List[str]:
 def iot_cmd(cfg: Config, remote: Sequence[str]) -> List[str]:
     """本机 → 边缘 → 物联网。remote 每段只允许安全字符，整体用空格拼接，无引号嵌套。"""
     _check_safe(cfg.iot_key, cfg.iot_user, cfg.iot_host, *remote)
-    inner = [
-        "ssh", "-i", cfg.iot_key, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
-        f"{cfg.iot_user}@{cfg.iot_host}", *remote,
-    ]
+    inner = ["ssh", "-i", cfg.iot_key, *SSH_OPTS, f"{cfg.iot_user}@{cfg.iot_host}", *remote]
     return edge_ssh(cfg) + [" ".join(inner)]
 
 
 IOT_BASH = ("sudo", "-n", "bash", "-s")
 EDGE_BASH = ("bash", "-s")
-
 MARKER = "@@ "
 
 
-def run_script(cmd: List[str], script: str) -> Tuple[int, Dict[str, str]]:
-    """执行远程脚本，原样打印输出，并收集以 '@@ KEY=VALUE' 开头的标记行。"""
+@dataclass
+class RunResult:
+    rc: Optional[int]
+    markers: Dict[str, str]
+    events: List[Tuple[str, str]]
+    interrupted: bool = False
+
+
+def run_script(cmd: List[str], script: str) -> RunResult:
+    """执行远程脚本，原样打印输出，并收集以 '@@ KEY=VALUE' 开头的标记行。
+    本机 Ctrl-C 时结束本机 ssh 并返回 interrupted=True（不再抛出）。"""
     markers: Dict[str, str] = {}
+    events: List[Tuple[str, str]] = []
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert proc.stdin and proc.stdout
-    proc.stdin.write(script.encode())
-    proc.stdin.close()
-    for raw in proc.stdout:
-        line = raw.decode(errors="replace").rstrip("\n")
-        if line.startswith(MARKER) and "=" in line:
-            k, v = line[len(MARKER):].split("=", 1)
-            markers[k.strip()] = v.strip()
-        print("  │ " + line, flush=True)
-    return proc.wait(), markers
+    try:
+        proc.stdin.write(script.encode())
+        proc.stdin.close()
+        for raw in proc.stdout:
+            line = raw.decode(errors="replace").rstrip("\n")
+            if line.startswith(MARKER) and "=" in line:
+                k, v = line[len(MARKER):].split("=", 1)
+                markers[k.strip()] = v.strip()
+                events.append((k.strip(), v.strip()))
+            print("  │ " + line, flush=True)
+        return RunResult(proc.wait(), markers, events)
+    except KeyboardInterrupt:
+        proc.kill()
+        proc.wait()
+        return RunResult(None, markers, events, interrupted=True)
 
 
 def wrap_main(body: str) -> str:
@@ -388,12 +508,31 @@ def bash_vars(pairs: Sequence[Tuple[str, str]]) -> str:
     return "\n".join(f"{k}={shlex.quote(v)}" for k, v in pairs) + "\n"
 
 
-# 远程公用函数（物联网服务器）
-IOT_COMMON = r'''
+# 所有会改线上的脚本的开头：严格模式、日志/结束标记、发布锁、失败钩子。
+# on_exit 先取退出码，紧接着 set +e，保证失败处理（回滚）不会因中途某条命令出错而中断。
+PROLOGUE = r'''
 set -euo pipefail
 export LC_ALL=C
 step() { echo; echo "== $* =="; }
 die()  { echo "错误：$*" >&2; exit 1; }
+on_fail() { :; }
+on_exit() {
+  local rc=$?; set +e
+  trap - EXIT
+  if [ "$rc" -ne 0 ]; then on_fail; echo "@@ RESULT=FAILED"; fi
+  [ -n "${DONE:-}" ] && echo "$rc" > "$DONE"
+  exit "$rc"
+}
+if [ -n "${LOG:-}" ]; then exec >>"$LOG" 2>&1; fi
+if [ -n "${PIDF:-}" ]; then echo "$$" > "$PIDF"; fi
+trap on_exit EXIT
+mkdir -p "$(dirname "$LOCK")"
+exec 9>"$LOCK"
+flock -n 9 || die "另一个发布脚本正在运行（$LOCK 被占用），停止"
+'''
+
+# 物联网服务器公用函数
+IOT_FUNCS = r'''
 unit_pid() { systemctl show -p MainPID --value "$1"; }
 unit_cwd() { local p; p=$(unit_pid "$1"); [ "$p" != 0 ] && readlink "/proc/$p/cwd" 2>/dev/null || echo -; }
 unit_pp()  { local p; p=$(unit_pid "$1"); tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep '^PYTHONPATH=' || true; }
@@ -407,12 +546,12 @@ contract() {
 }
 restart_all() {
   systemctl restart huahai-iot-admin
-  local rest=""; for u in $UNITS; do [ "$u" = huahai-iot-admin ] || rest="$rest $u"; done
+  local rest="" u; for u in $UNITS; do [ "$u" = huahai-iot-admin ] || rest="$rest $u"; done
   # shellcheck disable=SC2086
   systemctl restart $rest
 }
 healthz_ok() {
-  local i code
+  local i code=""
   for i in 1 2 3 4 5 6 7 8 9 10; do
     code=$(curl -s -o /dev/null -w '%{http_code}' "$HEALTHZ_URL" || true)
     [ "$code" = 200 ] && { echo "healthz 200"; return 0; }
@@ -420,6 +559,13 @@ healthz_ok() {
   done
   echo "healthz 最后一次返回 $code"; return 1
 }
+# 只看本次的 10 个单元的 journal
+journal_bad() {
+  local args=() u
+  for u in $UNITS; do args+=(-u "$u"); done
+  journalctl "${args[@]}" --since "$1" --no-pager | grep -E "$BAD_RE" | head -n 5 || true
+}
+failed_huahai() { systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | grep huahai | sort || true; }
 # 核对 10 个单元都在 $1 这个 release 上、都 active；$2 非空时还比对 NRestarts 不涨
 verify_units_on() {
   local want="$1" restarts_file="${2:-}" bad=0 u cwd pp st n0 n1
@@ -438,6 +584,112 @@ verify_units_on() {
 }
 '''
 
+# 回滚函数：删除本次新 drop-in → daemon-reload → 重启 10 单元 → 核对回到旧 release
+BACKEND_ROLLBACK_FN = r'''
+rollback_backend() {
+  set +e
+  echo; echo "== 回滚后端：删除本次新 drop-in（清单 $DROPIN_LIST） =="
+  if [ -f "$DROPIN_LIST" ]; then
+    while IFS= read -r f; do
+      case "$f" in
+        /etc/systemd/system/huahai-*.service.d/*.conf) [ -e "$f" ] && rm -v -- "$f" ;;
+        "") ;;
+        *) echo "  跳过不在约定位置的路径：$f" ;;
+      esac
+    done < "$DROPIN_LIST"
+  else
+    echo "  没有清单文件，未删除任何 drop-in"
+  fi
+  systemctl daemon-reload
+  restart_all
+  sleep "$SETTLE"
+  units
+  if verify_units_on "$OLD_R" && healthz_ok; then
+    echo "@@ ROLLBACK=OK"
+    echo "回滚完成：10 个单元回到 $OLD_R（$(cat "$OLD_R/RELEASE-SHA.txt" 2>/dev/null)）"
+    return 0
+  fi
+  echo "@@ ROLLBACK=FAILED"
+  echo "回滚后核对仍不通过，需要人工处理（见 docs/operations/deploy-script.md 手动回滚）"
+  return 1
+}
+'''
+
+
+def run_files(names: Names, run: str) -> List[Tuple[str, str]]:
+    v = names.backup_dir
+    return [("LOG", f"{v}/{run}.log"), ("DONE", f"{v}/{run}.done"), ("PIDF", f"{v}/{run}.pid")]
+
+
+def render_launcher(names: Names, run: str, payload: str) -> str:
+    """把主脚本写进备份目录并脱离会话执行（systemd-run，没有就 setsid nohup）。"""
+    if any(line.strip() == PAYLOAD_EOF for line in payload.splitlines()):
+        raise DeployError("主脚本里出现了 heredoc 结束标记，停止")
+    body = bash_vars([("V", names.backup_dir), ("RUN", run), ("UNIT", f"huahai-release-{names.tag}-{run}")]) + r'''
+set -euo pipefail
+[ -d "$V" ] || { echo "错误：备份目录 $V 不存在" >&2; exit 1; }
+S="$V/$RUN.sh"
+[ ! -e "$S" ] || { echo "错误：$S 已存在" >&2; exit 1; }
+umask 077
+cat > "$S" <<'HUAHAI_RELEASE_PAYLOAD_EOF'
+''' + payload.rstrip("\n") + "\n" + PAYLOAD_EOF + r'''
+chmod 700 "$S"
+if command -v systemd-run >/dev/null 2>&1; then
+  systemd-run --quiet --collect --unit="$UNIT" /bin/bash "$S"
+  echo "已用 systemd-run 在服务器上脱离会话执行（单元 $UNIT）"
+else
+  setsid nohup /bin/bash "$S" >/dev/null 2>&1 </dev/null &
+  echo "已用 setsid nohup 在服务器上脱离会话执行"
+fi
+echo "@@ LAUNCHED=$RUN"
+'''
+    return wrap_main(body)
+
+
+def render_follow_script(names: Names, run: str, max_wait: int) -> str:
+    """只读：跟随远程日志直到结束标记出现。本机断开只会结束这个跟随，不影响主脚本。"""
+    body = bash_vars(run_files(names, run) + [("MAXWAIT", str(max_wait))]) + r'''
+set -uo pipefail
+i=0
+while [ ! -f "$LOG" ] && [ ! -f "$DONE" ] && [ "$i" -lt 30 ]; do sleep 1; i=$((i+1)); done
+if [ ! -f "$LOG" ] && [ ! -f "$DONE" ]; then echo "@@ FOLLOW=NOT_STARTED"; exit 0; fi
+tail -n +1 -F "$LOG" 2>/dev/null &
+tp=$!
+waited=0
+while [ ! -f "$DONE" ]; do
+  if [ -f "$PIDF" ] && ! kill -0 "$(cat "$PIDF")" 2>/dev/null; then
+    sleep 2; [ -f "$DONE" ] || { echo "@@ FOLLOW=DIED"; break; }
+  fi
+  if [ "$waited" -ge "$MAXWAIT" ]; then echo "@@ FOLLOW=TIMEOUT"; break; fi
+  sleep 2; waited=$((waited+2))
+done
+sleep 2; kill "$tp" 2>/dev/null
+[ -f "$DONE" ] && echo "@@ EXIT_CODE=$(cat "$DONE")"
+exit 0
+'''
+    return wrap_main(body)
+
+
+def render_status_script(names: Names, kind: str) -> str:
+    body = bash_vars([("V", names.backup_dir), ("KIND", kind)]) + r'''
+set -uo pipefail
+[ -d "$V" ] || { echo "没有备份目录 $V（这次发布没做过或 --date 不对）"; exit 0; }
+for s in $(ls -1 "$V" | grep '\.sh$' | sort); do
+  r=${s%.sh}
+  echo "@@ RUN=$r"
+  echo "=== $r 退出码：$(cat "$V/$r.done" 2>/dev/null || echo 无（未结束或被中断）)"
+  pid=$(cat "$V/$r.pid" 2>/dev/null || true)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "（仍在运行，pid $pid）"; fi
+  grep '^@@ ' "$V/$r.log" 2>/dev/null
+  echo "--- 日志最后 30 行"
+  tail -n 30 "$V/$r.log" 2>/dev/null | grep -v '^@@ '
+done
+if [ "$KIND" = backend ]; then
+  echo "当前 huahai-iot-admin 工作目录：$(systemctl show -p WorkingDirectory --value huahai-iot-admin)"
+fi
+'''
+    return wrap_main(body)
+
 
 # ---------------------------------------------------------------------------
 # 远程脚本生成（纯函数，可单测）
@@ -446,12 +698,9 @@ verify_units_on() {
 
 def render_probe_script(cfg: Config) -> str:
     """只读探测：线上 release、RELEASE-SHA、每个 drop-in 目录排序最后的文件、当前 api.env。"""
-    body = bash_vars([
-        ("UNITS", " ".join(UNITS)),
-        ("DROPIN_UNITS", " ".join(DROPIN_UNITS)),
-        ("PG_CONTAINER", cfg.pg_container),
-        ("HEALTHZ_URL", cfg.healthz_url),
-    ]) + IOT_COMMON + r'''
+    body = bash_vars([("UNITS", " ".join(UNITS)), ("DROPIN_UNITS", " ".join(DROPIN_UNITS))]) + r'''
+set -euo pipefail
+export LC_ALL=C
 wd=$(systemctl show -p WorkingDirectory --value huahai-iot-admin)
 echo "@@ ONLINE_RELEASE=$wd"
 echo "@@ ONLINE_SHA=$(cat "$wd/RELEASE-SHA.txt" 2>/dev/null || echo MISSING)"
@@ -491,14 +740,13 @@ class Probe:
 def parse_probe(markers: Dict[str, str]) -> Probe:
     unit_wd = {k.split(".", 1)[1]: v for k, v in markers.items() if k.startswith("UNIT_WD.")}
     last = {k.split(".", 1)[1]: v for k, v in markers.items() if k.startswith("DROPIN_LAST.")}
-    p = Probe(
+    return Probe(
         online_release=markers.get("ONLINE_RELEASE", ""),
         online_sha=markers.get("ONLINE_SHA", ""),
         unit_wd=unit_wd,
         dropin_last=last,
         online_envfile=markers.get("ONLINE_ENVFILE", ""),
     )
-    return p
 
 
 def validate_probe(p: Probe, cfg: Config) -> List[str]:
@@ -523,15 +771,16 @@ def plan_dropins(p: Probe, names: Names) -> List[Tuple[str, str, str]]:
     return [(n, p.dropin_last[n], next_dropin_name(p.dropin_last[n], names.name, names.date)) for n in DROPIN_UNITS]
 
 
-def render_backend_stage1(names: Names) -> str:
-    """建上传目录（只加文件）。"""
-    body = bash_vars([("I", names.upload_dir), ("RD", names.release_dir), ("V", names.backup_dir)]) + r'''
-set -euo pipefail
-[ ! -e "$RD" ] || { echo "错误：release 目录已存在 $RD（同名发布做过？换 --name）" >&2; exit 1; }
-[ ! -e "$V" ]  || { echo "错误：备份目录已存在 $V（同名发布做过？换 --name）" >&2; exit 1; }
-[ ! -e "$I" ]  || { echo "错误：上传目录已存在 $I（同名发布做过？换 --name）" >&2; exit 1; }
+def render_backend_stage1(cfg: Config, names: Names) -> str:
+    """建上传目录和备份目录（只加目录）。"""
+    body = bash_vars([("I", names.upload_dir), ("RD", names.release_dir), ("V", names.backup_dir),
+                      ("LOCK", cfg.lock_file)]) + PROLOGUE + r'''
+[ ! -e "$RD" ] || die "release 目录已存在 $RD（同名发布做过？换 --name）"
+[ ! -e "$V" ]  || die "备份目录已存在 $V（同名发布做过？换 --name）"
+[ ! -e "$I" ]  || die "上传目录已存在 $I（同名发布做过？换 --name）"
 install -d -m 755 -o root -g root "$I"
-echo "上传目录已建：$I"
+install -d -m 700 -o root -g root "$V"
+echo "上传目录 $I、备份目录 $V 已建"
 '''
     return wrap_main(body)
 
@@ -541,14 +790,14 @@ def upload_remote_cmd(names: Names) -> List[str]:
 
 
 def render_backend_script(cfg: Config, names: Names, probe: Probe, head: str, pkg_sha256: str,
-                          plan: List[Tuple[str, str, str]]) -> str:
+                          plan: List[Tuple[str, str, str]], run: str) -> str:
     dropin_plan = "\n".join(f"{u}|{last}|{new}" for u, last, new in plan)
-    header = bash_vars([
+    header = bash_vars(run_files(names, run) + [
+        ("LOCK", cfg.lock_file),
         ("UNITS", " ".join(UNITS)),
         ("PG_CONTAINER", cfg.pg_container),
         ("HEALTHZ_URL", cfg.healthz_url),
         ("VENV_PY", cfg.venv_python),
-        ("NAME", names.name),
         ("HEAD_SHA", head),
         ("PKG_SHA256", pkg_sha256),
         ("I", names.upload_dir),
@@ -566,61 +815,29 @@ def render_backend_script(cfg: Config, names: Names, probe: Probe, head: str, pk
         ("BAD_RE", JOURNAL_BAD_PATTERN),
         ("PKG_TOP", " ".join(sorted(PACKAGE_PATHS + ("RELEASE-SHA.txt",)))),
     ])
-    body = header + IOT_COMMON + BACKEND_BODY
-    return wrap_main(body)
+    return wrap_main(header + PROLOGUE + IOT_FUNCS + BACKEND_ROLLBACK_FN + BACKEND_BODY)
 
 
-# 回滚函数：删除本次新 drop-in → daemon-reload → 重启 10 单元 → 核对回到旧 release
-BACKEND_ROLLBACK_FN = r'''
-rollback_backend() {
-  set +e
-  echo; echo "== 回滚后端：删除本次新 drop-in（清单 $DROPIN_LIST） =="
-  if [ -f "$DROPIN_LIST" ]; then
-    while IFS= read -r f; do
-      case "$f" in
-        /etc/systemd/system/huahai-*.service.d/*.conf) [ -e "$f" ] && rm -v -- "$f" ;;
-        "") ;;
-        *) echo "  跳过不在约定位置的路径：$f" ;;
-      esac
-    done < "$DROPIN_LIST"
-  else
-    echo "  没有清单文件，未删除任何 drop-in"
-  fi
-  systemctl daemon-reload
-  restart_all
-  sleep "$SETTLE"
-  units
-  if verify_units_on "$OLD_R" && healthz_ok; then
-    echo "@@ ROLLBACK=OK"
-    echo "回滚完成：10 个单元回到 $OLD_R（$(cat "$OLD_R/RELEASE-SHA.txt" 2>/dev/null)）"
-    return 0
-  fi
-  echo "@@ ROLLBACK=FAILED"
-  echo "回滚后核对仍不通过，需要人工处理（见 docs/operations/deploy-script.md 手动回滚）"
-  return 1
-}
-'''
-
-BACKEND_BODY = BACKEND_ROLLBACK_FN + r'''
+BACKEND_BODY = r'''
 DROPINS_WRITTEN=0
 SWITCHED=0
-on_exit() {
-  local rc=$?
-  trap - EXIT
-  if [ "$rc" -ne 0 ]; then
-    if [ "$SWITCHED" = 1 ]; then
-      echo "!! 切换后检查失败，开始自动回滚"
-      rollback_backend || true
-    elif [ "$DROPINS_WRITTEN" = 1 ]; then
-      echo "!! 重启前失败，删除已写入的新 drop-in（服务未重启）"
-      [ -f "$DROPIN_LIST" ] && while IFS= read -r f; do [ -n "$f" ] && rm -fv -- "$f"; done < "$DROPIN_LIST"
-      systemctl daemon-reload
-    fi
-    echo "@@ RESULT=FAILED"
-  fi
-  exit "$rc"
+remove_new_dropins() {
+  local ok=1 f
+  [ -f "$DROPIN_LIST" ] && while IFS= read -r f; do
+    case "$f" in /etc/systemd/system/huahai-*.service.d/*.conf) rm -fv -- "$f" || ok=0 ;; esac
+  done < "$DROPIN_LIST"
+  systemctl daemon-reload || ok=0
+  if [ "$ok" = 1 ]; then echo "@@ DROPINS_REMOVED=OK"; else echo "@@ DROPINS_REMOVED=FAILED"; fi
 }
-trap on_exit EXIT
+on_fail() {
+  if [ "$SWITCHED" = 1 ]; then
+    echo "!! 切换后检查失败，开始自动回滚"
+    rollback_backend
+  elif [ "$DROPINS_WRITTEN" = 1 ]; then
+    echo "!! 重启前失败，删除已写入的新 drop-in（服务未重启）"
+    remove_new_dropins
+  fi
+}
 
 step "1/9 核对线上与探测时一致"
 [ "$(systemctl show -p WorkingDirectory --value huahai-iot-admin)" = "$OLD_R" ] || die "线上工作目录已变化，有人在发版？"
@@ -632,7 +849,7 @@ while IFS='|' read -r n last new; do
   [ ! -e "$d/$new" ] || die "$d/$new 已存在"
 done <<< "$DROPIN_PLAN"
 [ ! -e "$RD" ] || die "release 目录已存在 $RD"
-[ ! -e "$V" ]  || die "备份目录已存在 $V"
+[ ! -e "$V/release-before.txt" ] || die "$V 里已有一次发布的备份"
 [ -f "$I/release-slim.tgz.part" ] || die "没有上传的安装包 $I/release-slim.tgz.part"
 [ -x "$VENV_PY" ] || die "共用 venv 不在 $VENV_PY"
 systemctl show -p ExecStart --value huahai-iot-admin | grep -q "$(dirname "$(dirname "$VENV_PY")")" \
@@ -680,25 +897,29 @@ print("PREFLIGHT_OK", huahai_iot_admin.__file__)'
 [ "$(find "$R" -name '__pycache__' | wc -l)" = 0 ] || die "预检后出现 __pycache__"
 
 step "7/9 备份到 $V"
-( umask 077; install -d -m 700 "$V" )
+umask 077
 find /etc/systemd/system -path '*huahai*' -name '*.conf' | sort > "$V/dropins-before.txt"
 tar -czf "$V/systemd-before.tgz" /etc/systemd/system/huahai-* 2>/dev/null
 units > "$V/units-before.txt"
 for u in $UNITS; do echo "$u $(systemctl show -p NRestarts --value "$u")"; done > "$V/nrestarts-before.txt"
 contract > "$V/contract-before.txt"
+failed_huahai > "$V/failed-before.txt"
 printf 'OLD_R=%s\nOLD_SHA=%s\nOLD_ENV=%s\nNEW_R=%s\nNEW_SHA=%s\n' "$OLD_R" "$OLD_SHA" "$OLD_ENV" "$R" "$HEAD_SHA" > "$V/release-before.txt"
 : > "$DROPIN_LIST"
-chmod 600 "$V"/*
+chmod 600 "$V"/dropins-before.txt "$V"/systemd-before.tgz "$V"/units-before.txt "$V"/nrestarts-before.txt \
+          "$V"/contract-before.txt "$V"/failed-before.txt "$V"/release-before.txt "$DROPIN_LIST"
 cat "$V/units-before.txt"
 echo "契约（切换前）：$(cat "$V/contract-before.txt")"
+umask 022
 
-step "8/9 写 11 个新 drop-in，daemon-reload，核对排序"
+step "8/9 写 11 个新 drop-in（先记清单再写文件），daemon-reload，核对排序"
 DROPINS_WRITTEN=1
+echo "@@ DROPINS_WRITTEN=1"
 while IFS='|' read -r n last new; do
   d="/etc/systemd/system/$n.service.d"; f="$d/$new"
+  echo "$f" >> "$DROPIN_LIST"
   printf '[Service]\nWorkingDirectory=%s\nEnvironmentFile=%s\n' "$R" "$NEW_ENV" > "$f"
   chown root:root "$f"; chmod 644 "$f"
-  echo "$f" >> "$DROPIN_LIST"
   [ "$(ls -1 "$d" | grep '\.conf$' | sort | tail -n1)" = "$new" ] || die "$f 不是目录里排序最后的文件"
   echo "  $n z=$(expr "$new" : 'z*') $new"
 done <<< "$DROPIN_PLAN"
@@ -714,6 +935,7 @@ echo "10 个单元的 DropInPaths 最后一项都是本次新文件，WorkingDir
 
 step "9/9 重启 10 个单元并核对（失败自动回滚）"
 SWITCHED=1
+echo "@@ SWITCHED=1"
 T0=$(date '+%F %T')
 echo "@@ RESTART_AT=$T0 $(date +%Z)"
 restart_all
@@ -724,10 +946,10 @@ sleep "$SETTLE"
 units
 verify_units_on "$R" "$V/nrestarts-after-restart.txt" || die "单元状态不符"
 healthz_ok || die "healthz 不是 200"
-bad=$(journalctl -u huahai-iot-admin -u 'huahai-farm-*' --since "$T0" --no-pager | grep -E "$BAD_RE" | head -n 5 || true)
+bad=$(journal_bad "$T0")
 [ -z "$bad" ] || { echo "$bad"; die "journal 出现 $BAD_RE"; }
-failed=$(systemctl --failed --no-legend | grep huahai || true)
-[ -z "$failed" ] || { echo "$failed"; die "有失败的 huahai 单元"; }
+newfail=$(failed_huahai | comm -13 "$V/failed-before.txt" -)
+[ -z "$newfail" ] || { echo "$newfail"; die "切换后新增失败的 huahai 单元"; }
 ev=$(pgrep -fc 'runtime_tasks.*--task evaluate' || true)
 [ "$ev" = 1 ] || die "evaluate 进程数 $ev ≠ 1"
 [ "$(systemctl is-active huahai-history-indexer || true)" = active ] || die "huahai-history-indexer 不是 active"
@@ -737,7 +959,7 @@ echo "第一轮通过；等待 ${STABLE}s 复查是否稳定"
 sleep "$STABLE"
 verify_units_on "$R" "$V/nrestarts-after-restart.txt" || die "复查：单元不稳定"
 healthz_ok || die "复查：healthz 不是 200"
-bad=$(journalctl -u huahai-iot-admin -u 'huahai-farm-*' --since "$T0" --no-pager | grep -E "$BAD_RE" | head -n 5 || true)
+bad=$(journal_bad "$T0")
 [ -z "$bad" ] || { echo "$bad"; die "复查：journal 出现 $BAD_RE"; }
 units > "$V/units-after.txt"; chmod 600 "$V/units-after.txt"
 echo "@@ RESULT=OK"
@@ -745,21 +967,26 @@ echo "后端已切到 $HEAD_SHA（$R）"
 '''
 
 
-def render_backend_rollback_script(cfg: Config, names: Names) -> str:
-    """rollback backend：按备份目录里的清单还原。旧 release 从 release-before.txt 读。"""
-    header = bash_vars([
+def render_backend_rollback_script(cfg: Config, names: Names, run: str) -> str:
+    """rollback backend：按备份目录里的清单还原；先确认线上仍是该次发布的新版本。"""
+    header = bash_vars(run_files(names, run) + [
+        ("LOCK", cfg.lock_file),
         ("UNITS", " ".join(UNITS)),
         ("PG_CONTAINER", cfg.pg_container),
         ("HEALTHZ_URL", cfg.healthz_url),
         ("V", names.backup_dir),
         ("DROPIN_LIST", names.dropin_list),
         ("SETTLE", str(cfg.settle_seconds)),
+        ("BAD_RE", JOURNAL_BAD_PATTERN),
     ])
-    body = header + IOT_COMMON + BACKEND_ROLLBACK_FN + r'''
+    body = header + PROLOGUE + IOT_FUNCS + BACKEND_ROLLBACK_FN + r'''
 [ -f "$V/release-before.txt" ] || die "没有 $V/release-before.txt，找不到回滚目标"
 [ -f "$DROPIN_LIST" ] || die "没有 drop-in 清单 $DROPIN_LIST"
 OLD_R=$(sed -n 's/^OLD_R=//p' "$V/release-before.txt")
+NEW_R=$(sed -n 's/^NEW_R=//p' "$V/release-before.txt")
 [ -d "$OLD_R" ] || die "旧 release 目录不存在：$OLD_R"
+cur=$(systemctl show -p WorkingDirectory --value huahai-iot-admin)
+[ "$cur" = "$NEW_R" ] || die "线上当前是 $cur，不是这次发布的 $NEW_R（之后又发过版或已回滚），拒绝按这份备份回滚"
 echo "回滚目标：$OLD_R（$(cat "$OLD_R/RELEASE-SHA.txt")）"
 echo "将删除："; cat "$DROPIN_LIST"
 T0=$(date '+%F %T')
@@ -771,18 +998,18 @@ echo "契约：$(contract)（切换前 $(cat "$V/contract-before.txt")）"
 
 
 def render_web_backup_script(cfg: Config, names: Names, head: str) -> str:
-    body = bash_vars([("W", cfg.web_root), ("V", names.backup_dir), ("HEAD_SHA", head)]) + r'''
-set -euo pipefail
-export LC_ALL=C
-[ -f "$W/index.html" ] || { echo "错误：$W/index.html 不存在" >&2; exit 1; }
-[ ! -e "$V/web-index.before.html" ] || { echo "错误：$V/web-index.before.html 已存在（同名发布做过？换 --name）" >&2; exit 1; }
-[ ! -e "$W/index.html.new" ] || { echo "错误：残留 $W/index.html.new，先人工看是什么" >&2; exit 1; }
+    body = bash_vars([("W", cfg.web_root), ("V", names.backup_dir), ("HEAD_SHA", head),
+                      ("LOCK", cfg.lock_file)]) + PROLOGUE + r'''
+[ -f "$W/index.html" ] || die "$W/index.html 不存在"
+[ ! -e "$V/web-index.before.html" ] || die "$V/web-index.before.html 已存在（同名发布做过？换 --name）"
+[ ! -e "$W/index.html.new" ] || die "残留 $W/index.html.new，先人工看是什么"
 ( umask 077; install -d -m 700 "$V" )
+umask 077
 cp -p "$W/index.html" "$V/web-index.before.html"
 ( cd "$W" && find . -type f | sort ) > "$V/web-files-before.txt"
 grep -o 'assets/index-[^"]*\.js' "$V/web-index.before.html" | head -n1 > "$V/web-entry-before.txt"
 echo "$HEAD_SHA" > "$V/web-release.txt"
-chmod 600 "$V"/*
+chmod 600 "$V"/web-index.before.html "$V"/web-files-before.txt "$V"/web-entry-before.txt "$V"/web-release.txt
 echo "@@ OLD_WEB_ENTRY=$(cat "$V/web-entry-before.txt")"
 echo "备份完成：$V（文件 $(wc -l < "$V/web-files-before.txt") 个）"
 df -h / | tail -n1
@@ -790,22 +1017,33 @@ df -h / | tail -n1
     return wrap_main(body)
 
 
-def render_web_switch_script(cfg: Config, names: Names, new_entry: str) -> str:
-    body = bash_vars([("W", cfg.web_root), ("V", names.backup_dir), ("NEW_ENTRY", new_entry)]) + WEB_RESTORE_FN + r'''
-set -euo pipefail
-export LC_ALL=C
-die() { echo "错误：$*" >&2; exit 1; }
-SWITCHED=0
-on_exit() {
-  local rc=$?; trap - EXIT
-  if [ "$rc" -ne 0 ]; then
-    [ "$SWITCHED" = 1 ] && { echo "!! 换入口后失败，自动放回旧 index.html"; restore_web_index || true; }
-    rm -f "$W/index.html.new"
-    echo "@@ RESULT=FAILED"
+WEB_RESTORE_FN = r'''
+restore_web_index() {
+  set +e
+  if [ ! -f "$V/web-index.before.html" ]; then echo "没有备份 $V/web-index.before.html"; echo "@@ ROLLBACK=FAILED"; return 1; fi
+  cp "$V/web-index.before.html" "$W/index.html.rollback" \
+    && chown root:root "$W/index.html.rollback" && chmod 644 "$W/index.html.rollback" \
+    && mv -f "$W/index.html.rollback" "$W/index.html" \
+    && cmp -s "$W/index.html" "$V/web-index.before.html"
+  if [ $? -eq 0 ]; then
+    echo "@@ ROLLBACK=OK"
+    echo "已放回旧 index.html，入口 $(grep -o 'assets/index-[^"]*\.js' "$W/index.html" | head -n1)"
+    return 0
   fi
-  exit "$rc"
+  echo "@@ ROLLBACK=FAILED"; echo "放回旧 index.html 失败，需人工处理"; return 1
 }
-trap on_exit EXIT
+'''
+
+
+def render_web_switch_script(cfg: Config, names: Names, new_entry: str, run: str) -> str:
+    body = bash_vars(run_files(names, run) + [
+        ("LOCK", cfg.lock_file), ("W", cfg.web_root), ("V", names.backup_dir), ("NEW_ENTRY", new_entry),
+    ]) + PROLOGUE + WEB_RESTORE_FN + r'''
+SWITCHED=0
+on_fail() {
+  if [ "$SWITCHED" = 1 ]; then echo "!! 换入口后失败，自动放回旧 index.html"; restore_web_index; fi
+  rm -f "$W/index.html.new"
+}
 [ -f "$W/index.html.new" ] || die "没有上传的 index.html.new"
 cmp -s "$W/index.html" "$V/web-index.before.html" || die "index.html 在备份之后被改过，停止"
 find "$W" \( ! -user root -o ! -group root \) -exec chown root:root {} +   # rsync 会带本机属主，改回 root
@@ -821,7 +1059,9 @@ got=$(grep -o 'assets/index-[^"]*\.js' "$W/index.html.new" | head -n1)
 [ "$got" = "$NEW_ENTRY" ] || die "上传的 index.html.new 入口 $got ≠ 本机构建 $NEW_ENTRY"
 chown root:root "$W/index.html.new"; chmod 644 "$W/index.html.new"
 SWITCHED=1
+echo "@@ SWITCHED=1"
 mv -f "$W/index.html.new" "$W/index.html"
+( umask 077; echo "$NEW_ENTRY" > "$V/web-entry-new.txt" )
 now=$(grep -o 'assets/index-[^"]*\.js' "$W/index.html" | head -n1)
 [ "$now" = "$NEW_ENTRY" ] || die "换入口后 index.html 入口是 $now"
 echo "@@ RESULT=OK"
@@ -830,24 +1070,17 @@ echo "index.html 已换为 $NEW_ENTRY"
     return wrap_main(body)
 
 
-WEB_RESTORE_FN = r'''
-restore_web_index() {
-  [ -f "$V/web-index.before.html" ] || { echo "错误：没有备份 $V/web-index.before.html" >&2; return 1; }
-  cp "$V/web-index.before.html" "$W/index.html.rollback"
-  chown root:root "$W/index.html.rollback"; chmod 644 "$W/index.html.rollback"
-  mv -f "$W/index.html.rollback" "$W/index.html"
-  echo "@@ ROLLBACK=OK"
-  echo "已放回旧 index.html，入口 $(grep -o 'assets/index-[^"]*\.js' "$W/index.html" | head -n1)"
-}
-'''
-
-
-def render_web_rollback_script(cfg: Config, names: Names) -> str:
-    body = bash_vars([("W", cfg.web_root), ("V", names.backup_dir)]) + WEB_RESTORE_FN + r'''
-set -euo pipefail
-echo "当前入口 $(grep -o 'assets/index-[^"]*\.js' "$W/index.html" | head -n1)"
-restore_web_index
+def render_web_rollback_script(cfg: Config, names: Names, run: str) -> str:
+    """放回旧 index.html；先确认线上入口仍是该次换上的新入口。"""
+    body = bash_vars(run_files(names, run) + [
+        ("LOCK", cfg.lock_file), ("W", cfg.web_root), ("V", names.backup_dir),
+    ]) + PROLOGUE + WEB_RESTORE_FN + r'''
+[ -f "$V/web-entry-new.txt" ] || die "没有 $V/web-entry-new.txt：这次发布没换过入口，无需回滚"
+cur=$(grep -o 'assets/index-[^"]*\.js' "$W/index.html" | head -n1)
+want=$(cat "$V/web-entry-new.txt")
+[ "$cur" = "$want" ] || die "线上入口是 $cur，不是这次换上的 $want（之后又发过版或已回滚），拒绝按这份备份回滚"
 echo "@@ OLD_WEB_ENTRY=$(cat "$V/web-entry-before.txt" 2>/dev/null)"
+restore_web_index || die "放回失败"
 '''
     return wrap_main(body)
 
@@ -885,13 +1118,17 @@ def collect_repo_state(root: Path, online_sha: Optional[str]) -> Tuple[RepoState
     return RepoState(is_clean(root), head, origin, online_sha, ancestor), [p for p in paths if p]
 
 
-def build_package(root: Path, head: str) -> Tuple[Path, str, int]:
-    tmp = Path(tempfile.mkdtemp(prefix="huahai-release-"))
+def package_pathspecs() -> List[str]:
+    return list(PACKAGE_PATHS) + [f":(exclude){d.rstrip('/')}" for d in TOOL_DIRS]
+
+
+def build_package(root: Path, head: str, tmp: Path) -> Tuple[Path, str, int]:
     pkg = tmp / "release-slim.tgz"
-    git(root, "archive", "--format=tar.gz", "-o", str(pkg), head, *PACKAGE_PATHS)
+    git(root, "archive", "--format=tar.gz", "-o", str(pkg), head, "--", *package_pathspecs())
     with tarfile.open(pkg) as tf:
         names = tf.getnames()
-    bad = [n for n in names if "/._" in "/" + n or "__pycache__" in n or n.startswith((".git", "admin-web"))]
+    bad = [n for n in names if "/._" in "/" + n or "__pycache__" in n or n.startswith((".git", "admin-web"))
+           or n.startswith(TOOL_DIRS)]
     if bad:
         raise DeployError(f"安装包里有不该有的文件：{bad[:5]}")
     tops = {n.split("/", 1)[0] for n in names}
@@ -906,14 +1143,27 @@ def extract_entry(html: str) -> Optional[str]:
     return m.group(0) if m else None
 
 
+def web_build_env(base: Dict[str, str]) -> Dict[str, str]:
+    """构建环境：去掉所有 VITE_*，只由 build:api 脚本自己设 VITE_ADMIN_MODE=api。"""
+    return {k: v for k, v in base.items() if not k.startswith("VITE_")}
+
+
+def stray_env_files(web_dir: Path) -> List[str]:
+    return sorted(p.name for p in web_dir.glob(".env*") if not p.name.endswith(".example"))
+
+
 def build_web(root: Path) -> Tuple[Path, str]:
     web = root / "admin-web"
+    stray = stray_env_files(web)
+    if stray:
+        raise DeployError(f"admin-web 下有本地环境文件 {stray}，会混进构建，拒绝构建（移走后再来）")
+    env = web_build_env(dict(os.environ))
     say("· npm ci")
-    subprocess.run(["npm", "ci"], cwd=web, check=True)
+    subprocess.run(["npm", "ci"], cwd=web, check=True, env=env)
     say("· npm run build:api（VITE_ADMIN_MODE=api，含 CSS 顺序与地图资源检查）")
     dist = web / "dist" / "api"
-    subprocess.run(["rm", "-rf", str(dist)], check=True)
-    subprocess.run(["npm", "run", "build:api"], cwd=web, check=True)
+    shutil.rmtree(dist, ignore_errors=True)
+    subprocess.run(["npm", "run", "build:api"], cwd=web, check=True, env=env)
     if not is_clean(root):
         raise DeployError("构建后工作区变脏（npm ci / build 改了受版本控制的文件），停止")
     junk = [p for p in dist.rglob("*") if p.name.startswith("._") or p.name == ".DS_Store"]
@@ -943,8 +1193,10 @@ def public_entry(cfg: Config) -> Tuple[Optional[str], int]:
 
 def rsync_cmd(cfg: Config, src: str, dest: str, extra: Sequence[str]) -> List[str]:
     _check_safe(cfg.edge_user, cfg.edge_host, dest)
-    ssh = f"ssh -i {shlex.quote(os.path.expanduser(cfg.edge_key))} -o IdentitiesOnly=yes -o BatchMode=yes"
-    return ["rsync", "-rlptv", *extra, "-e", ssh, src, f"{cfg.edge_user}@{cfg.edge_host}:{dest}"]
+    ssh = " ".join(["ssh", "-i", shlex.quote(os.path.expanduser(cfg.edge_key)), *SSH_OPTS])
+    # 权限统一 目录 755 / 文件 644，不带本机目录时间；本机 macOS 自带 rsync 2.6.9 已支持这三个选项
+    return ["rsync", "-rltv", "--no-perms", "--chmod=D755,F644", "--omit-dir-times", *extra,
+            "-e", ssh, src, f"{cfg.edge_user}@{cfg.edge_host}:{dest}"]
 
 
 # ---------------------------------------------------------------------------
@@ -961,12 +1213,38 @@ def print_script(title: str, cmd: List[str], script: Optional[str]) -> None:
     say(f"----- {title} 结束 -----")
 
 
+def run_id(kind: str) -> str:
+    return f"{kind}-{_dt.datetime.now():%Y%m%d%H%M%S}"
+
+
+def status_hint(kind: str, names: Names) -> str:
+    return (f"远程脚本在服务器上脱离会话执行，不受本机中断影响（失败会自动回滚）。查看结果：\n"
+            f"  python3 scripts/release/deploy.py status {kind} --name {names.name} --date {names.date}")
+
+
+def launch_and_follow(cfg: Config, host_cmd: List[str], names: Names, run: str, payload: str,
+                      kind: str) -> RunResult:
+    """在服务器上脱离会话启动主脚本，然后跟随它的日志。"""
+    res = run_script(host_cmd, render_launcher(names, run, payload))
+    if res.interrupted:
+        say("\n!! 本机中断。启动请求可能已送达。" + status_hint(kind, names))
+        return res
+    if res.rc != 0 or res.markers.get("LAUNCHED") != run:
+        raise DeployError("在服务器上启动主脚本失败（未执行任何切换）")
+    say(f"· 跟随远程日志 {names.backup_dir}/{run}.log（Ctrl-C 只停止跟随）")
+    f = run_script(host_cmd, render_follow_script(names, run, cfg.follow_seconds))
+    if f.interrupted or "EXIT_CODE" not in f.markers:
+        say("\n!! 本机没拿到远程结束标记。" + status_hint(kind, names))
+    f.rc = int(f.markers["EXIT_CODE"]) if f.markers.get("EXIT_CODE", "").isdigit() else None
+    return f
+
+
 def run_probe(cfg: Config) -> Probe:
     say("· 只读探测物联网服务器（线上 release、RELEASE-SHA、drop-in 目录）")
-    rc, markers = run_script(iot_cmd(cfg, IOT_BASH), render_probe_script(cfg))
-    if rc != 0:
-        raise DeployError("探测物联网服务器失败")
-    probe = parse_probe(markers)
+    res = run_script(iot_cmd(cfg, IOT_BASH), render_probe_script(cfg))
+    if res.interrupted or res.rc != 0:
+        raise DeployError("探测物联网服务器失败或被中断")
+    probe = parse_probe(res.markers)
     errs = validate_probe(probe, cfg)
     if errs:
         raise DeployError("线上状态不符合约定：\n  " + "\n  ".join(errs))
@@ -982,7 +1260,12 @@ def do_check(cfg: Config, target: str, flags: Flags) -> Tuple[RepoState, Changes
     for line in describe_plan(repo, changes):
         say(line)
     say(f"线上 release：{probe.online_release}")
-    errors, notes = evaluate_gate(target, repo, changes, flags)
+    l2_hits, l2_note = load_l2_hits(root, paths)
+    if l2_note:
+        say("提示：" + l2_note)
+    if l2_hits:
+        say(f"命中 L2 的改动 {len(l2_hits)} 个")
+    errors, notes = evaluate_gate(target, repo, changes, flags, l2_hits)
     for n in notes:
         say("提示：" + n)
     if errors:
@@ -999,78 +1282,90 @@ def summary(lines: List[str]) -> None:
 
 
 def cmd_backend(cfg: Config, names: Names, flags: Flags, yes: bool) -> int:
-    repo, changes, probe = do_check(cfg, "backend", flags)
+    repo, _changes, probe = do_check(cfg, "backend", flags)
     root = repo_root()
-    say("\n【打包】git archive 精简包")
-    pkg, digest, size = build_package(root, repo.head)
-    say(f"安装包 {pkg}（{size} 字节） sha256 {digest}")
-    plan = plan_dropins(probe, names)
-    for u, last, new in plan:
-        say(f"  drop-in {u}: {last} → {new}")
-    stage1 = render_backend_stage1(names)
-    upload = iot_cmd(cfg, upload_remote_cmd(names))
-    main_script = render_backend_script(cfg, names, probe, repo.head, digest, plan)
-    if not yes:
-        print_script("第 1 步 建上传目录（物联网）", iot_cmd(cfg, IOT_BASH), stage1)
-        print_script("第 2 步 上传安装包（stdin = 安装包）", upload + ["<", str(pkg)], None)
-        print_script("第 3 步 解包、备份、切换、检查、失败自动回滚（物联网）", iot_cmd(cfg, IOT_BASH), main_script)
-        say("\n以上为 dry-run，未改动任何服务器。确认无误后加 --yes 执行。")
-        return 0
+    tmp = Path(tempfile.mkdtemp(prefix="huahai-release-"))
+    try:
+        say("\n【打包】git archive 精简包")
+        pkg, digest, size = build_package(root, repo.head, tmp)
+        say(f"安装包 {pkg}（{size} 字节） sha256 {digest}")
+        plan = plan_dropins(probe, names)
+        for u, last, new in plan:
+            say(f"  drop-in {u}: {last} → {new}")
+        run = run_id("backend")
+        stage1 = render_backend_stage1(cfg, names)
+        upload = iot_cmd(cfg, upload_remote_cmd(names))
+        payload = render_backend_script(cfg, names, probe, repo.head, digest, plan, run)
+        if not yes:
+            print_script("第 1 步 建上传目录和备份目录（物联网）", iot_cmd(cfg, IOT_BASH), stage1)
+            print_script("第 2 步 上传安装包（stdin = 安装包）", upload + ["<", str(pkg)], None)
+            print_script("第 3 步 把主脚本写进备份目录并脱离会话执行（物联网）", iot_cmd(cfg, IOT_BASH),
+                         render_launcher(names, run, payload))
+            say("第 4 步 本机跟随远程日志（只读），直到结束标记出现")
+            say("\n以上为 dry-run，未改动任何服务器。确认无误后加 --yes 执行。")
+            return 0
 
-    say("\n【1/3】建上传目录")
-    rc, _ = run_script(iot_cmd(cfg, IOT_BASH), stage1)
-    if rc != 0:
-        raise DeployError("建上传目录失败（未改动线上）")
-    say("【2/3】上传安装包")
-    with open(pkg, "rb") as fh:
-        if subprocess.run(upload, stdin=fh).returncode != 0:
-            raise DeployError(f"上传失败（未改动线上）；可删除 {names.upload_dir} 后重试")
-    say("【3/3】解包、备份、切换、检查")
-    rc, markers = run_script(iot_cmd(cfg, IOT_BASH), main_script)
-    ok = rc == 0 and markers.get("RESULT") == "OK"
-    rollback = f"python3 scripts/release/deploy.py rollback backend --name {names.name} --date {names.date} --yes"
+        say("\n【1/3】建上传目录和备份目录")
+        res = run_script(iot_cmd(cfg, IOT_BASH), stage1)
+        if res.interrupted or res.rc != 0:
+            raise DeployError("建目录失败或被中断（未改动线上）")
+        say("【2/3】上传安装包")
+        with open(pkg, "rb") as fh:
+            try:
+                rc = subprocess.run(upload, stdin=fh).returncode
+            except KeyboardInterrupt:
+                rc = 130
+        if rc != 0:
+            raise DeployError(f"上传失败或被中断（未改动线上）；删除 {names.upload_dir} 和 {names.backup_dir} 后可重试")
+        say("【3/3】服务器上执行：解包、备份、切换、检查（失败自动回滚）")
+        res = launch_and_follow(cfg, iot_cmd(cfg, IOT_BASH), names, run, payload, "backend")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    verdict, manual = backend_outcome(res.markers)
     lines = [
-        f"## {markers.get('RESTART_AT', '(未到重启)')} 后端发布 {names.tag}（deploy.py backend；结果：{'成功' if ok else '失败'}）",
+        f"## {res.markers.get('RESTART_AT', '(未到重启)')} 后端发布 {names.tag}（deploy.py backend；结果：{verdict}）",
         f"- 提交：{repo.head}（线上原为 {probe.online_sha}，{probe.online_release}）",
         f"- 安装包：{names.upload_dir}/release-slim.tgz（{size} 字节，sha256 {digest}）",
         f"- release：{names.release_platform}；api.env：{names.api_env}",
-        f"- 备份：物联网 {names.backup_dir}/（drop-in 清单 {names.dropin_list}）",
-        f"- 新 drop-in：" + "，".join(f"{u} z={len(n) - len(n.lstrip('z'))}" for u, _, n in plan),
+        f"- 备份：物联网 {names.backup_dir}/（drop-in 清单 {names.dropin_list}；运行日志 {run}.log）",
+        "- 新 drop-in：" + "，".join(f"{u} z={len(n) - len(n.lstrip('z'))}" for u, _, n in plan),
     ]
-    if ok:
-        lines.append(f"- 检查：10 单元 active、NRestarts 不涨、cwd/PYTHONPATH 在新目录、healthz 200、journal 无报错、"
-                     f"evaluate 1 个、history-indexer active、契约前后一致")
-        lines.append(f"- 回滚（未执行）：{rollback}")
-    else:
-        lines.append(f"- 自动回滚：{markers.get('ROLLBACK', '未进入切换阶段，线上未变')}")
-        lines.append(f"- 如需再次回滚：{rollback}")
+    if verdict == "成功":
+        lines.append("- 检查：10 单元 active、NRestarts 不涨、cwd/PYTHONPATH 在新目录、healthz 200、本次单元 journal 无报错、"
+                     "无新增 failed 单元、evaluate 1 个、history-indexer active、契约前后一致")
+        lines.append(f"- 回滚（未执行）：{manual_backend_rollback(names)[0]}")
+    elif manual:
+        lines.append("- **需人工处理**：")
+        lines.extend("  " + x for x in manual_backend_rollback(names))
+        lines.append(f"  查看远程结果：python3 scripts/release/deploy.py status backend --name {names.name} --date {names.date}")
     summary(lines)
-    return 0 if ok else 1
+    return 0 if verdict == "成功" else 1
 
 
 def cmd_web(cfg: Config, names: Names, flags: Flags, yes: bool) -> int:
     repo, _changes, _probe = do_check(cfg, "web", flags)
     root = repo_root()
-    rc, em = run_script(edge_cmd(cfg, EDGE_BASH), render_edge_probe_script(cfg))
-    if rc != 0:
+    em = run_script(edge_cmd(cfg, EDGE_BASH), render_edge_probe_script(cfg))
+    if em.interrupted or em.rc != 0:
         raise DeployError("探测边缘服务器失败")
-    old_entry = em.get("WEB_ENTRY", "")
+    old_entry = em.markers.get("WEB_ENTRY", "")
     say(f"线上网页入口：{old_entry}")
     backup = render_web_backup_script(cfg, names, repo.head)
     rs_assets_extra = ["--ignore-existing", "--exclude", "/index.html", "--exclude", "._*", "--exclude", ".DS_Store"]
+    switch_run = run_id("web-switch")
+    dist = root / "admin-web" / "dist" / "api"
     if not yes:
         placeholder = "assets/index-<构建后得到>.js"
-        dist = root / "admin-web" / "dist" / "api"
-        say("\n（dry-run 不构建；--yes 时先 npm ci && npm run build:api）")
+        say("\n（dry-run 不构建；--yes 时先 npm ci && npm run build:api，环境里的 VITE_* 会被清掉）")
         print_script("第 1 步 备份 index.html 与文件清单（边缘）", edge_cmd(cfg, EDGE_BASH), backup)
         print_script("第 2 步 增量上传（不覆盖、不传 index.html、排除 ._*）",
                      ["COPYFILE_DISABLE=1"] + rsync_cmd(cfg, f"{dist}/", cfg.web_root + "/", rs_assets_extra), None)
         print_script("第 3 步 上传 index.html.new",
                      rsync_cmd(cfg, f"{dist}/index.html", cfg.web_root + "/index.html.new", []), None)
-        print_script("第 4 步 核对并换入口（边缘，失败自动放回）", edge_cmd(cfg, EDGE_BASH),
-                     render_web_switch_script(cfg, names, placeholder))
-        say(f"第 5 步 本机公网取 https://{cfg.admin_domain}/ 确认入口 = 新构建；不符则自动执行：")
-        print_script("自动回滚脚本（边缘）", edge_cmd(cfg, EDGE_BASH), render_web_rollback_script(cfg, names))
+        print_script("第 4 步 核对并换入口（边缘，脱离会话执行，失败自动放回）", edge_cmd(cfg, EDGE_BASH),
+                     render_launcher(names, switch_run, render_web_switch_script(cfg, names, placeholder, switch_run)))
+        say(f"第 5 步 本机公网取 https://{cfg.admin_domain}/ 确认入口 = 新构建；不符则自动执行 rollback web")
         say("\n以上为 dry-run，未改动任何服务器。确认无误后加 --yes 执行。")
         return 0
 
@@ -1079,83 +1374,121 @@ def cmd_web(cfg: Config, names: Names, flags: Flags, yes: bool) -> int:
     n_files = sum(1 for p in dist.rglob("*") if p.is_file())
     say(f"新入口 {entry}，共 {n_files} 个文件")
     say("【2/5】备份边缘 index.html")
-    rc, bm = run_script(edge_cmd(cfg, EDGE_BASH), backup)
-    if rc != 0:
-        raise DeployError("备份失败（未改动线上）")
+    bm = run_script(edge_cmd(cfg, EDGE_BASH), backup)
+    if bm.interrupted or bm.rc != 0:
+        raise DeployError("备份失败或被中断（未改动线上）")
     say("【3/5】增量上传静态资源 + index.html.new")
     env = dict(os.environ, COPYFILE_DISABLE="1")
-    if subprocess.run(rsync_cmd(cfg, f"{dist}/", cfg.web_root + "/", rs_assets_extra), env=env).returncode != 0:
-        raise DeployError("rsync 失败（旧入口未变，可重跑；--ignore-existing 可重复）")
-    if subprocess.run(rsync_cmd(cfg, f"{dist}/index.html", cfg.web_root + "/index.html.new", []), env=env).returncode != 0:
-        raise DeployError("上传 index.html.new 失败（旧入口未变）")
-    say("【4/5】换入口")
-    rc, sm = run_script(edge_cmd(cfg, EDGE_BASH), render_web_switch_script(cfg, names, entry))
-    ok = rc == 0 and sm.get("RESULT") == "OK"
-    auto_rollback = "未换入口，线上未变" if not ok else ""
-    if ok:
+    try:
+        if subprocess.run(rsync_cmd(cfg, f"{dist}/", cfg.web_root + "/", rs_assets_extra), env=env).returncode != 0:
+            raise DeployError("rsync 失败（旧入口未变，可重跑；--ignore-existing 可重复）")
+        if subprocess.run(rsync_cmd(cfg, f"{dist}/index.html", cfg.web_root + "/index.html.new", []),
+                          env=env).returncode != 0:
+            raise DeployError("上传 index.html.new 失败（旧入口未变）")
+    except KeyboardInterrupt:
+        raise DeployError("上传被中断（旧入口未变；边缘可能残留 index.html.new，下次备份前需人工删除）")
+    say("【4/5】换入口（服务器上脱离会话执行）")
+    sm = launch_and_follow(cfg, edge_cmd(cfg, EDGE_BASH), names, switch_run,
+                           render_web_switch_script(cfg, names, entry, switch_run), "web")
+    public_ok: Optional[bool] = None
+    rollback_m: Optional[Dict[str, str]] = None
+    if sm.markers.get("RESULT") == "OK":
         say("【5/5】公网核对入口")
         got, code = None, 0
         for _ in range(5):
             try:
                 got, code = public_entry(cfg)
-            except Exception as e:  # 网络异常按不通过处理
+            except Exception as e:  # noqa: BLE001 —— 网络异常按不通过处理
                 say(f"  公网读取失败：{e}")
             if got == entry and code == 200:
                 break
             time.sleep(3)
         say(f"  公网入口 {got}，入口 js HTTP {code}")
-        if got != entry or code != 200:
-            ok = False
+        public_ok = got == entry and code == 200
+        if not public_ok:
             say("!! 公网入口与新构建不符，自动放回旧 index.html")
-            rc2, rm = run_script(edge_cmd(cfg, EDGE_BASH), render_web_rollback_script(cfg, names))
-            auto_rollback = "已放回旧 index.html" if rc2 == 0 and rm.get("ROLLBACK") == "OK" else "放回失败，需人工处理"
-    rollback = f"python3 scripts/release/deploy.py rollback web --name {names.name} --date {names.date} --yes"
+            rb_run = run_id("rollback-web")
+            rr = launch_and_follow(cfg, edge_cmd(cfg, EDGE_BASH), names, rb_run,
+                                   render_web_rollback_script(cfg, names, rb_run), "web")
+            rollback_m = rr.markers
+    verdict, manual = web_outcome(sm.markers, public_ok, rollback_m)
     lines = [
-        f"## {_dt.datetime.now():%Y-%m-%d %H:%M}（本机时间）后台网页发布 {names.tag}（deploy.py web；结果：{'成功' if ok else '失败'}）",
+        f"## {_dt.datetime.now():%Y-%m-%d %H:%M}（本机时间）后台网页发布 {names.tag}（deploy.py web；结果：{verdict}）",
         f"- 提交：{repo.head}；构建 npm run build:api，{n_files} 个文件",
-        f"- 入口：{bm.get('OLD_WEB_ENTRY', old_entry)} → {entry}；本次新增文件 {sm.get('WEB_ADDED', '?')} 个",
-        f"- 备份：边缘 {names.backup_dir}/web-index.before.html（及 web-files-before.txt）",
+        f"- 入口：{bm.markers.get('OLD_WEB_ENTRY', old_entry)} → {entry}；本次新增文件 {sm.markers.get('WEB_ADDED', '?')} 个",
+        f"- 备份：边缘 {names.backup_dir}/web-index.before.html（及 web-files-before.txt、运行日志）",
     ]
-    if ok:
+    if verdict == "成功":
         lines.append(f"- 公网 https://{cfg.admin_domain}/ 入口已是 {entry}，入口 js 200")
-        lines.append(f"- 回滚（未执行）：{rollback}")
-    else:
-        lines.append(f"- 自动处理：{auto_rollback}")
-        lines.append(f"- 如需再次回滚：{rollback}")
+        lines.append(f"- 回滚（未执行）：{manual_web_rollback(cfg, names)[0]}")
+    elif manual:
+        lines.append("- **需人工处理**：")
+        lines.extend("  " + x for x in manual_web_rollback(cfg, names))
+        lines.append(f"  查看远程结果：python3 scripts/release/deploy.py status web --name {names.name} --date {names.date}")
     summary(lines)
-    return 0 if ok else 1
+    return 0 if verdict == "成功" else 1
 
 
 def cmd_rollback(cfg: Config, kind: str, names: Names, yes: bool) -> int:
+    run = run_id(f"rollback-{kind}")
     if kind == "backend":
-        cmd, script = iot_cmd(cfg, IOT_BASH), render_backend_rollback_script(cfg, names)
+        host, payload = iot_cmd(cfg, IOT_BASH), render_backend_rollback_script(cfg, names, run)
         where = f"物联网 {names.backup_dir}"
     else:
-        cmd, script = edge_cmd(cfg, EDGE_BASH), render_web_rollback_script(cfg, names)
+        host, payload = edge_cmd(cfg, EDGE_BASH), render_web_rollback_script(cfg, names, run)
         where = f"边缘 {names.backup_dir}"
     if not yes:
-        print_script(f"回滚 {kind}（按 {where} 的备份）", cmd, script)
+        print_script(f"回滚 {kind}（按 {where} 的备份，脱离会话执行）", host, render_launcher(names, run, payload))
         say("\n以上为 dry-run，未改动任何服务器。确认无误后加 --yes 执行。")
         return 0
     say(f"【回滚 {kind}】按 {where} 的备份还原")
-    rc, markers = run_script(cmd, script)
-    ok = rc == 0 and markers.get("ROLLBACK") == "OK"
+    res = launch_and_follow(cfg, host, names, run, payload, kind)
+    verdict, manual = rollback_outcome(res.markers)
     extra = ""
-    if kind == "web" and ok:
-        want = markers.get("OLD_WEB_ENTRY")
+    if kind == "web" and res.markers.get("ROLLBACK") == "OK":
+        want = res.markers.get("OLD_WEB_ENTRY")
         try:
             got, code = public_entry(cfg)
             extra = f"；公网入口 {got}（HTTP {code}），期望 {want}"
-            ok = got == want and code == 200
-        except Exception as e:
+            if not (got == want and code == 200):
+                verdict, manual = "服务器上已放回，但公网入口与期望不符，需人工核对", True
+        except Exception as e:  # noqa: BLE001
             extra = f"；公网核对失败：{e}"
-            ok = False
-    summary([
-        f"## {markers.get('RESTART_AT', _dt.datetime.now().strftime('%Y-%m-%d %H:%M 本机时间'))} 回滚 {kind} {names.tag}"
-        f"（deploy.py rollback；结果：{'成功' if ok else '失败，需人工处理'}）",
-        f"- 依据备份：{where}{extra}",
-    ])
-    return 0 if ok else 1
+            verdict, manual = "服务器上已放回，公网未能核对，需人工核对", True
+    lines = [
+        f"## {res.markers.get('RESTART_AT', _dt.datetime.now().strftime('%Y-%m-%d %H:%M 本机时间'))} 回滚 {kind} {names.tag}"
+        f"（deploy.py rollback；结果：{verdict}）",
+        f"- 依据备份：{where}{extra}；运行日志 {run}.log",
+    ]
+    if manual:
+        lines.append("- **需人工处理**：")
+        cmds = manual_backend_rollback(names) if kind == "backend" else manual_web_rollback(cfg, names)
+        lines.extend("  " + x for x in cmds[1:])
+    summary(lines)
+    return 0 if not manual else 1
+
+
+def cmd_status(cfg: Config, kind: str, names: Names) -> int:
+    host = iot_cmd(cfg, IOT_BASH) if kind == "backend" else edge_cmd(cfg, EDGE_BASH)
+    res = run_script(host, render_status_script(names, kind))
+    # 按 RUN 分段，最后一段是最近一次执行
+    runs: List[Tuple[str, Dict[str, str]]] = []
+    for k, v in res.events:
+        if k == "RUN":
+            runs.append((v, {}))
+        elif runs:
+            runs[-1][1][k] = v
+    for r, m in runs:
+        if r.startswith("rollback-"):
+            verdict = rollback_outcome(m)[0]
+        elif r.startswith("backend"):
+            verdict = backend_outcome(m)[0]
+        else:
+            verdict = web_outcome(m, True if m.get("RESULT") == "OK" else None, None)[0]
+        say(f"· {r}：{verdict}")
+    if not runs:
+        say("· 没有找到运行记录")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1166,6 +1499,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--migrations-applied", action="store_true", help="sql/ 有变化时：确认已人工执行迁移")
         sp.add_argument("--nginx-done", action="store_true", help="deploy/ nginx 有变化时：确认已人工改好两层 nginx")
         sp.add_argument("--deploy-reviewed", action="store_true", help="deploy/ 其他变化：确认已人工核对线上单元/env")
+        sp.add_argument("--l2-approved", action="store_true", help="改动命中 L2：确认用户已另行批准")
 
     def add_name(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("--name", required=True, help="短名，如 species、images（小写字母/数字/短横线）")
@@ -1181,6 +1515,9 @@ def build_parser() -> argparse.ArgumentParser:
     rb.add_argument("kind", choices=("backend", "web"))
     add_name(rb)
     rb.add_argument("--yes", action="store_true", help="真正执行")
+    st = sub.add_parser("status", help="只读：查看某次发布在服务器上的执行结果")
+    st.add_argument("kind", choices=("backend", "web"))
+    add_name(st)
     return p
 
 
@@ -1189,12 +1526,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     cfg = Config()
     try:
         if args.cmd == "check":
-            do_check(cfg, "check", Flags(args.migrations_applied, args.nginx_done, args.deploy_reviewed))
+            do_check(cfg, "check",
+                     Flags(args.migrations_applied, args.nginx_done, args.deploy_reviewed, args.l2_approved))
             return 0
         names = Names(validate_name(args.name), validate_date(args.date), cfg)
         if args.cmd == "rollback":
             return cmd_rollback(cfg, args.kind, names, args.yes)
-        flags = Flags(args.migrations_applied, args.nginx_done, args.deploy_reviewed)
+        if args.cmd == "status":
+            return cmd_status(cfg, args.kind, names)
+        flags = Flags(args.migrations_applied, args.nginx_done, args.deploy_reviewed, args.l2_approved)
         if args.cmd == "backend":
             return cmd_backend(cfg, names, flags, args.yes)
         return cmd_web(cfg, names, flags, args.yes)
@@ -1204,6 +1544,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except subprocess.CalledProcessError as e:
         say(f"\n停止：命令失败 {e.cmd}（退出码 {e.returncode}）")
         return 2
+    except KeyboardInterrupt:
+        say("\n本机中断。若远程主脚本已启动，它会在服务器上继续执行完（失败自动回滚），"
+            "用 `python3 scripts/release/deploy.py status backend|web --name <短名> --date <日期>` 查看。")
+        return 130
 
 
 if __name__ == "__main__":
