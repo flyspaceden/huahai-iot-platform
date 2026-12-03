@@ -28,8 +28,8 @@ export function PathogenImages({entry}: {entry: WithImages}) {
   if (!image) return <figure className="kb-media kb-media-empty"><div className="kb-media-placeholder">图片待补</div></figure>
   return <figure className="kb-media">
     <img className="kb-media-main" src={mediaUrl(image.file)} alt={image.caption} loading="lazy"/>
-    <figcaption><span className="kb-media-kind">{kinds[image.kind] ?? '照片'}</span>{image.caption}
-      <small>图片：{image.credit} · 授权 {image.license} · <a href={image.source_url} target="_blank" rel="noopener noreferrer">原图出处</a></small>
+    <figcaption><span className="kb-media-kind">{image.credit ? kinds[image.kind] ?? '照片' : (kinds[image.kind] ?? '').replace('照片', '') || '图片'}</span>{image.caption}
+      {image.credit && <small>图片：{image.credit} · 授权 {image.license} · <a href={image.source_url} target="_blank" rel="noopener noreferrer">原图出处</a></small>}
     </figcaption>
     {images.length > 1 && <div className="kb-media-thumbs" role="group" aria-label="切换图片">{images.map((i, n) => <button type="button" key={i.file} aria-pressed={i === image} aria-label={`第 ${n + 1} 张：${i.caption}`} onClick={() => setIndex(n)}><img src={mediaUrl(i.thumb) ?? mediaUrl(i.file)} alt=""/></button>)}</div>}
   </figure>
