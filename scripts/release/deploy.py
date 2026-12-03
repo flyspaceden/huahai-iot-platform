@@ -315,20 +315,37 @@ def evaluate_gate(target: str, repo: RepoState, changes: Changes, flags: Flags,
     return errors, notes
 
 
-def load_l2_hits(root: Path, paths: Sequence[str]) -> Tuple[List[str], Optional[str]]:
-    """按路径导入 scripts/ci/scope.py 的 l2_hit(paths)；导入或调用失败时把全部改动视为 L2。"""
+def load_scope_module(root: Path):
+    """按路径导入 scripts/ci/scope.py。exec 前先登记 sys.modules：
+    scope.py 用了 dataclass + `from __future__ import annotations`，不登记会导入失败。"""
+    p = root / "scripts" / "ci" / "scope.py"
+    spec = importlib.util.spec_from_file_location("huahai_ci_scope", str(p))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"找不到 {p}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.modules.pop(spec.name, None)
+    return mod
+
+
+def load_l2_hits(root: Path, paths: Sequence[str], diff_text: str = "") -> Tuple[List[str], Optional[str]]:
+    """L2 闸门：scope.l2_hit(路径) + scope.l2_content_hit(增删行内容)。
+    diff_text 是 `git diff -U0 <线上>..HEAD` 的输出。导入或调用失败时把全部改动视为 L2。"""
     if not paths:
         return [], None
-    p = root / "scripts" / "ci" / "scope.py"
     try:
-        spec = importlib.util.spec_from_file_location("huahai_ci_scope", str(p))
-        if spec is None or spec.loader is None:
-            raise ImportError("找不到文件")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return list(mod.l2_hit(list(paths))), None
+        mod = load_scope_module(root)
+        hits = list(mod.l2_hit(list(paths)))
+        if diff_text:
+            for f in mod.l2_content_hit(mod.parse_changed_lines(diff_text)):
+                if f not in hits:
+                    hits.append(f"{f}（改动行含鉴权特征）")
+        return hits, None
     except Exception as e:  # noqa: BLE001 —— 任何失败都按最严处理
-        return list(paths), f"无法使用 {p}（{type(e).__name__}: {e}），按全部改动都是 L2 处理"
+        return list(paths), f"无法使用 scripts/ci/scope.py（{type(e).__name__}: {e}），按全部改动都是 L2 处理"
 
 
 def describe_plan(repo: RepoState, changes: Changes) -> List[str]:
@@ -376,6 +393,33 @@ def manual_backend_rollback(names: Names) -> List[str]:
         "  systemctl restart " + " ".join(UNITS),
         f"  然后对照 {v}/units-before.txt 核对 cwd 回到旧目录",
     ]
+
+
+def rollback_failed_hint(cfg: Config, names: Names) -> List[str]:
+    """回滚已做过但核对没通过时的提示：drop-in 已删、配置已指回旧目录，清单里的文件都不在了。"""
+    v = names.backup_dir
+    units = " ".join(UNITS)
+    return [
+        "回滚已删除本次新 drop-in 并 daemon-reload，线上单元配置已指回旧目录；没通过的是重启后的核对",
+        "（单元没起来 / 进程 cwd 不对 / healthz 非 200）。清单里的 drop-in 已不存在，不要再按清单删。",
+        f"1) 查原因：python3 scripts/release/deploy.py status backend --name {names.name} --date {names.date}",
+        f"   物联网 root shell：systemctl status {units} --no-pager | head -100",
+        "   journalctl -u huahai-iot-admin -n 100 --no-pager",
+        f"2) 原因排除后重试（此时只重启 + 核对）：python3 scripts/release/deploy.py rollback backend "
+        f"--name {names.name} --date {names.date} --yes",
+        f"3) 或手动：systemctl restart {units}",
+        f"   for u in {units}; do echo \"$u $(systemctl is-active $u) "
+        "$(readlink /proc/$(systemctl show -p MainPID --value $u)/cwd)\"; done",
+        f"   对照 {v}/units-before.txt；curl -s -o /dev/null -w '%{{http_code}}\\n' {cfg.healthz_url}",
+    ]
+
+
+def backend_manual_hint(cfg: Config, names: Names, m: Dict[str, str]) -> List[str]:
+    """需人工处理时给出的命令：回滚核对失败与一般情况分开。"""
+    if m.get("ROLLBACK") == "FAILED":
+        return rollback_failed_hint(cfg, names)
+    return manual_backend_rollback(names) + [
+        f"查看远程结果：python3 scripts/release/deploy.py status backend --name {names.name} --date {names.date}"]
 
 
 def manual_web_rollback(cfg: Config, names: Names) -> List[str]:
@@ -670,25 +714,59 @@ exit 0
     return wrap_main(body)
 
 
-def render_status_script(names: Names, kind: str) -> str:
-    body = bash_vars([("V", names.backup_dir), ("KIND", kind)]) + r'''
+def render_status_script(cfg: Config, names: Names, kind: str) -> str:
+    """只读：当前线上状态 + 备份目录里每次运行（按运行名末尾的时间戳排序）的标记与日志尾部。"""
+    body = bash_vars([("V", names.backup_dir), ("KIND", kind), ("W", cfg.web_root)]) + r'''
 set -uo pipefail
+if [ "$KIND" = backend ]; then
+  echo "@@ CUR_WD=$(systemctl show -p WorkingDirectory --value huahai-iot-admin)"
+else
+  echo "@@ CUR_WEB_ENTRY=$(grep -o 'assets/index-[^"]*\.js' "$W/index.html" 2>/dev/null | head -n1)"
+  echo "@@ NEW_WEB_ENTRY=$(cat "$V/web-entry-new.txt" 2>/dev/null)"
+  echo "@@ OLD_WEB_ENTRY=$(cat "$V/web-entry-before.txt" 2>/dev/null)"
+fi
 [ -d "$V" ] || { echo "没有备份目录 $V（这次发布没做过或 --date 不对）"; exit 0; }
-for s in $(ls -1 "$V" | grep '\.sh$' | sort); do
-  r=${s%.sh}
+for r in $(ls -1 "$V" | grep '\.sh$' | sed 's/\.sh$//' | awk -F- '{print $NF" "$0}' | sort | cut -d' ' -f2); do
   echo "@@ RUN=$r"
   echo "=== $r 退出码：$(cat "$V/$r.done" 2>/dev/null || echo 无（未结束或被中断）)"
   pid=$(cat "$V/$r.pid" 2>/dev/null || true)
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo "（仍在运行，pid $pid）"; fi
+  if [ ! -f "$V/$r.done" ] && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    echo "@@ RUNNING=1"; echo "（仍在运行，pid $pid）"
+  fi
   grep '^@@ ' "$V/$r.log" 2>/dev/null
   echo "--- 日志最后 30 行"
   tail -n 30 "$V/$r.log" 2>/dev/null | grep -v '^@@ '
 done
-if [ "$KIND" = backend ]; then
-  echo "当前 huahai-iot-admin 工作目录：$(systemctl show -p WorkingDirectory --value huahai-iot-admin)"
-fi
+exit 0
 '''
     return wrap_main(body)
+
+
+def run_verdict(run: str, m: Dict[str, str]) -> str:
+    """status 里每次运行的中文结论。"""
+    if m.get("RUNNING") == "1":
+        return "仍在执行"
+    if run.startswith("rollback-"):
+        return rollback_outcome(m)[0]
+    if run.startswith("backend"):
+        return backend_outcome(m)[0]
+    if m.get("RESULT") == "OK":
+        return "服务器已换入口（公网核对见当次输出）"
+    return web_outcome(m, None, None)[0]
+
+
+def split_status_events(events: Sequence[Tuple[str, str]]) -> Tuple[Dict[str, str], List[Tuple[str, Dict[str, str]]]]:
+    """把 status 输出的标记分成 (线上现状, [(运行名, 该次标记)])。"""
+    head: Dict[str, str] = {}
+    runs: List[Tuple[str, Dict[str, str]]] = []
+    for k, v in events:
+        if k == "RUN":
+            runs.append((v, {}))
+        elif runs:
+            runs[-1][1][k] = v
+        else:
+            head[k] = v
+    return head, runs
 
 
 # ---------------------------------------------------------------------------
@@ -986,12 +1064,22 @@ OLD_R=$(sed -n 's/^OLD_R=//p' "$V/release-before.txt")
 NEW_R=$(sed -n 's/^NEW_R=//p' "$V/release-before.txt")
 [ -d "$OLD_R" ] || die "旧 release 目录不存在：$OLD_R"
 cur=$(systemctl show -p WorkingDirectory --value huahai-iot-admin)
-[ "$cur" = "$NEW_R" ] || die "线上当前是 $cur，不是这次发布的 $NEW_R（之后又发过版或已回滚），拒绝按这份备份回滚"
+left=0
+while IFS= read -r f; do [ -n "$f" ] && [ -e "$f" ] && left=$((left+1)); done < "$DROPIN_LIST"
 echo "回滚目标：$OLD_R（$(cat "$OLD_R/RELEASE-SHA.txt")）"
-echo "将删除："; cat "$DROPIN_LIST"
 T0=$(date '+%F %T')
-echo "@@ RESTART_AT=$T0 $(date +%Z)"
-rollback_backend || die "回滚后核对不通过"
+if [ "$cur" = "$NEW_R" ]; then
+  echo "将删除："; cat "$DROPIN_LIST"
+  echo "@@ RESTART_AT=$T0 $(date +%Z)"
+  rollback_backend || die "回滚后核对不通过"
+elif [ "$cur" = "$OLD_R" ] && [ "$left" = 0 ]; then
+  # 上一次回滚已删掉 drop-in 并 daemon-reload，只是重启后核对没通过：只做重启 + 核对的重试
+  echo "线上配置已指回旧目录、本次 drop-in 都已删除：只重启 10 个单元并核对"
+  echo "@@ RESTART_AT=$T0 $(date +%Z)"
+  rollback_backend || die "重启后核对仍不通过"
+else
+  die "线上当前是 $cur（本次 drop-in 剩 $left 个），既不是这次发布的 $NEW_R，也不是已回滚待重试的状态，拒绝按这份备份回滚"
+fi
 echo "契约：$(contract)（切换前 $(cat "$V/contract-before.txt")）"
 '''
     return wrap_main(body)
@@ -1103,19 +1191,21 @@ def is_clean(root: Path) -> bool:
     return git(root, "status", "--porcelain").stdout.strip() == ""
 
 
-def collect_repo_state(root: Path, online_sha: Optional[str]) -> Tuple[RepoState, List[str]]:
+def collect_repo_state(root: Path, online_sha: Optional[str]) -> Tuple[RepoState, List[str], str]:
     say("· git fetch origin main")
     git(root, "fetch", "--quiet", "origin", "main")
     head = git(root, "rev-parse", "HEAD").stdout.strip()
     origin = git(root, "rev-parse", "origin/main").stdout.strip()
     ancestor = False
     paths: List[str] = []
+    diff_text = ""
     if online_sha and SHA_RE.match(online_sha):
         if git(root, "cat-file", "-e", f"{online_sha}^{{commit}}", check=False).returncode == 0:
             ancestor = git(root, "merge-base", "--is-ancestor", online_sha, "HEAD", check=False).returncode == 0
             if ancestor:
-                paths = git(root, "diff", "--name-only", online_sha, "HEAD").stdout.split("\n")
-    return RepoState(is_clean(root), head, origin, online_sha, ancestor), [p for p in paths if p]
+                paths = git(root, "diff", "--no-renames", "--name-only", online_sha, "HEAD").stdout.split("\n")
+                diff_text = git(root, "diff", "--no-renames", "--unified=0", online_sha, "HEAD").stdout
+    return RepoState(is_clean(root), head, origin, online_sha, ancestor), [p for p in paths if p], diff_text
 
 
 def package_pathspecs() -> List[str]:
@@ -1255,12 +1345,12 @@ def do_check(cfg: Config, target: str, flags: Flags) -> Tuple[RepoState, Changes
     root = repo_root()
     say("【检查】只读：本机 git 状态 + 线上版本")
     probe = run_probe(cfg)
-    repo, paths = collect_repo_state(root, probe.online_sha)
+    repo, paths, diff_text = collect_repo_state(root, probe.online_sha)
     changes = classify_changes(paths)
     for line in describe_plan(repo, changes):
         say(line)
     say(f"线上 release：{probe.online_release}")
-    l2_hits, l2_note = load_l2_hits(root, paths)
+    l2_hits, l2_note = load_l2_hits(root, paths, diff_text)
     if l2_note:
         say("提示：" + l2_note)
     if l2_hits:
@@ -1337,8 +1427,7 @@ def cmd_backend(cfg: Config, names: Names, flags: Flags, yes: bool) -> int:
         lines.append(f"- 回滚（未执行）：{manual_backend_rollback(names)[0]}")
     elif manual:
         lines.append("- **需人工处理**：")
-        lines.extend("  " + x for x in manual_backend_rollback(names))
-        lines.append(f"  查看远程结果：python3 scripts/release/deploy.py status backend --name {names.name} --date {names.date}")
+        lines.extend("  " + x for x in backend_manual_hint(cfg, names, res.markers))
     summary(lines)
     return 0 if verdict == "成功" else 1
 
@@ -1462,30 +1551,32 @@ def cmd_rollback(cfg: Config, kind: str, names: Names, yes: bool) -> int:
     ]
     if manual:
         lines.append("- **需人工处理**：")
-        cmds = manual_backend_rollback(names) if kind == "backend" else manual_web_rollback(cfg, names)
-        lines.extend("  " + x for x in cmds[1:])
+        if kind == "backend":
+            cmds = backend_manual_hint(cfg, names, res.markers)
+        else:
+            cmds = manual_web_rollback(cfg, names)[1:]
+        lines.extend("  " + x for x in cmds)
     summary(lines)
     return 0 if not manual else 1
 
 
 def cmd_status(cfg: Config, kind: str, names: Names) -> int:
     host = iot_cmd(cfg, IOT_BASH) if kind == "backend" else edge_cmd(cfg, EDGE_BASH)
-    res = run_script(host, render_status_script(names, kind))
-    # 按 RUN 分段，最后一段是最近一次执行
-    runs: List[Tuple[str, Dict[str, str]]] = []
-    for k, v in res.events:
-        if k == "RUN":
-            runs.append((v, {}))
-        elif runs:
-            runs[-1][1][k] = v
+    res = run_script(host, render_status_script(cfg, names, kind))
+    if res.interrupted or res.rc != 0:
+        say(f"\n停止：读取服务器状态失败（ssh 退出码 {res.rc}），结果未知")
+        return 2
+    head, runs = split_status_events(res.events)
+    say("")
+    if kind == "backend":
+        say(f"· 当前 huahai-iot-admin 工作目录：{head.get('CUR_WD') or '?'}")
+    else:
+        cur, new = head.get("CUR_WEB_ENTRY") or "?", head.get("NEW_WEB_ENTRY") or ""
+        rel = "等于这次换上的入口" if new and cur == new else (
+            "等于发布前的入口" if cur == head.get("OLD_WEB_ENTRY") else "与这次发布前后都不同")
+        say(f"· 当前线上入口：{cur}（{rel}）；这次换上的入口：{new or '（未换过）'}")
     for r, m in runs:
-        if r.startswith("rollback-"):
-            verdict = rollback_outcome(m)[0]
-        elif r.startswith("backend"):
-            verdict = backend_outcome(m)[0]
-        else:
-            verdict = web_outcome(m, True if m.get("RESULT") == "OK" else None, None)[0]
-        say(f"· {r}：{verdict}")
+        say(f"· {r}：{run_verdict(r, m)}")
     if not runs:
         say("· 没有找到运行记录")
     return 0

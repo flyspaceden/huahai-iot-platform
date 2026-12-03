@@ -133,7 +133,42 @@ class GateTest(unittest.TestCase):
             self.assertEqual(d.load_l2_hits(Path(t), ["src/a.py", "docs/b.md"]), (["src/a.py"], None))
 
 
+class RealScopeTest(unittest.TestCase):
+    """直接加载仓库里真实的 scripts/ci/scope.py（曾因未登记 sys.modules 而必定导入失败）。"""
+
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def test_path_hits(self):
+        hits, note = d.load_l2_hits(self.ROOT, ["docs/a.md", "sql/x.sql"])
+        self.assertIsNone(note)
+        self.assertEqual(hits, ["sql/x.sql"])
+
+    def test_content_hits_from_diff(self):
+        diff = ("diff --git a/src/huahai_iot_farm/overview.py b/src/huahai_iot_farm/overview.py\n"
+                "--- a/src/huahai_iot_farm/overview.py\n+++ b/src/huahai_iot_farm/overview.py\n"
+                "@@ -10 +9,0 @@\n-    service.require(user, 'pond:read', org)\n")
+        hits, note = d.load_l2_hits(self.ROOT, ["src/huahai_iot_farm/overview.py", "docs/a.md"], diff)
+        self.assertIsNone(note)
+        self.assertEqual(len(hits), 1)
+        self.assertTrue(hits[0].startswith("src/huahai_iot_farm/overview.py"))
+
+
 class OutcomeTest(unittest.TestCase):
+    def test_rollback_failed_hint_does_not_suggest_list_delete(self):
+        hint = "\n".join(d.backend_manual_hint(CFG, NAMES, {"SWITCHED": "1", "ROLLBACK": "FAILED"}))
+        self.assertNotIn("xargs rm", hint)
+        self.assertIn("只重启 + 核对", hint)
+        self.assertIn("xargs rm", "\n".join(d.backend_manual_hint(CFG, NAMES, {"SWITCHED": "1"})))
+
+    def test_status_split_and_verdict(self):
+        head, runs = d.split_status_events([
+            ("CUR_WD", "/x"), ("RUN", "backend-20261204120000"), ("SWITCHED", "1"), ("RUNNING", "1"),
+            ("RUN", "web-switch-20261204130000"), ("RESULT", "OK"),
+        ])
+        self.assertEqual(head, {"CUR_WD": "/x"})
+        self.assertEqual(d.run_verdict(*runs[0]), "仍在执行")
+        self.assertIn("服务器已换入口", d.run_verdict(*runs[1]))
+
     def test_backend(self):
         self.assertEqual(d.backend_outcome({"RESULT": "OK"}), ("成功", False))
         self.assertFalse(d.backend_outcome({"SWITCHED": "1", "ROLLBACK": "OK", "RESULT": "FAILED"})[1])
@@ -190,13 +225,14 @@ class ScriptTest(unittest.TestCase):
             self.assertTrue(bash_syntax_ok(s))
             self.assertIn("flock -n 9", s)
         for s in (d.render_probe_script(CFG), d.render_follow_script(NAMES, RUN, 60),
-                  d.render_status_script(NAMES, "backend")):
+                  d.render_status_script(CFG, NAMES, "backend"), d.render_status_script(CFG, NAMES, "web")):
             self.assertTrue(bash_syntax_ok(s))
             self.assertNotIn("flock", s)
 
     def test_rollback_checks_current_version(self):
         rb = d.render_backend_rollback_script(CFG, NAMES, "rollback-backend-1")
         self.assertIn('[ "$cur" = "$NEW_R" ]', rb)
+        self.assertIn('[ "$cur" = "$OLD_R" ] && [ "$left" = 0 ]', rb)  # 回滚核对失败后的重试
         wr = d.render_web_rollback_script(CFG, NAMES, "rollback-web-1")
         self.assertIn("web-entry-new.txt", wr)
         self.assertIn('[ "$cur" = "$want" ]', wr)
