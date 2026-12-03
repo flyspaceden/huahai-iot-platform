@@ -1,7 +1,7 @@
 """deploy.py 的少量单元测试：只测纯函数，不连任何服务器。
 
 运行：python3 -m pytest scripts/release/test_deploy.py -q
-  或：python3 -m unittest scripts/release/test_deploy.py
+  或：python3 -m unittest discover -s scripts/release -p 'test_*.py'
 """
 from __future__ import annotations
 

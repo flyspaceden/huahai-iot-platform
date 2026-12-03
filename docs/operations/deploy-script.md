@@ -133,6 +133,7 @@ chown root:root /var/www/huahai-iot-admin/dist/api/index.html; chmod 644 /var/ww
 
 ```bash
 python3 -m pytest scripts/release/test_deploy.py -q
+# 或：python3 -m unittest discover -s scripts/release -p 'test_*.py'
 ```
 
 只测纯函数：drop-in 文件名、改动分类、闸门（干净 / origin/main / 祖先 / 标志）、生成的远程脚本含关键步骤和回滚且 `bash -n` 通过、两跳命令无嵌套引号。不连任何服务器。
