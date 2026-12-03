@@ -64,12 +64,17 @@ def station_ids(response):
     return {row["station_id"] for row in response.json()["data"]}
 
 
+def business_calls(calls):
+    # 后台入口检查（surface.backend.access）另算，这里只数业务权限的复核次数
+    return [call for call in calls if call[0] != "surface.backend.access"]
+
+
 def test_owner_verified_single_company_state_is_reused_across_auth_worker_and_endpoint(setup):
     app, _, _, _, calls = setup
     with login(app, "owner") as c:
         calls.clear()
         assert station_ids(c.get("/api/iot/admin/v1/stations?organization_id=a")) == {"a1", "a2"}
-    assert calls == [("station:read", "a", "BACKEND")]
+    assert business_calls(calls) == [("station:read", "a", "BACKEND")]
 
 
 def test_aggregate_union_does_not_unlock_other_company_or_old_station_limits(setup):
@@ -77,7 +82,7 @@ def test_aggregate_union_does_not_unlock_other_company_or_old_station_limits(set
     with login(app, "member") as c:
         calls.clear()
         assert station_ids(c.get("/api/iot/admin/v1/stations")) == {"a1"}
-    assert calls == [("station:read", None, "BACKEND"), ("station:read", "b", "BACKEND")]
+    assert business_calls(calls) == [("station:read", None, "BACKEND"), ("station:read", "b", "BACKEND")]
 
 
 def test_revoked_grant_is_reloaded_on_next_normal_request(setup):
@@ -88,7 +93,7 @@ def test_revoked_grant_is_reloaded_on_next_normal_request(setup):
         calls.clear()
         r = c.get("/api/iot/admin/v1/stations?organization_id=a")
         assert r.status_code == 403 and r.json()["error"]["reason_code"] == "FUNCTION_FORBIDDEN"
-        assert calls == [("station:read", "a", "BACKEND")]
+        assert business_calls(calls) == [("station:read", "a", "BACKEND")]
 
 
 def test_owner_cannot_reuse_single_company_proof_for_other_company(setup):
@@ -108,7 +113,7 @@ def test_helpers_share_only_exact_actor_company_action_and_surface_state(setup):
         assert permits_resource(user, "a")
         assert not has_company_full_access(user, "a")
         assert pond_station_access(user, "a", "a1") is None
-        assert calls == [("station:read", "a", "BACKEND")]
+        assert business_calls(calls) == [("station:read", "a", "BACKEND")]
         current_function_context.set(FunctionContext(user.user_id, "sensor:update", "BACKEND", service, context.cache))
         assert not permits_resource(user, "a")
         current_function_context.set(FunctionContext(user.user_id, "station:read", "SCREEN", service, context.cache))

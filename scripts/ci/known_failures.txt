@@ -15,15 +15,13 @@ tests/admin/test_safe_logging_templates.py::test_complete_candidate_replaces_ser
 
 # —— 断言与当前代码行为不一致：多数像是测试替身过时，未逐条查明是否有真回归 ——
 tests/admin/test_metadata_read_concurrency.py::test_directory_pagination_checks_only_visible_lookahead_and_skips_prior_pages  # _cursor_page 新增 include 参数
-tests/admin/test_request_permission_reuse.py::test_owner_verified_single_company_state_is_reused_across_auth_worker_and_endpoint  # 代码多查一次 surface.backend.access
-tests/admin/test_request_permission_reuse.py::test_aggregate_union_does_not_unlock_other_company_or_old_station_limits  # 同上
-tests/admin/test_pond_telemetry.py::test_latest_only_fills_missing_name_for_same_point_without_changing_raw_identity  # 测点名补全结果与断言不同
-tests/admin/test_pond_telemetry.py::test_history_or_metadata_denial_does_not_change_reading[True]  # 同上
+tests/admin/test_pond_telemetry.py::test_latest_only_fills_missing_name_for_same_point_without_changing_raw_identity  # 疑似真实退化，待查：测点名补全结果与断言不同（docs/operations/known-issues.md）
+tests/admin/test_pond_telemetry.py::test_history_or_metadata_denial_does_not_change_reading[True]  # 疑似真实退化，待查（同上）
 tests/admin/test_pond_telemetry_http.py::test_admin_history_uses_index_and_keeps_pending_work[READY]  # 读取顺序多了 legacy，断言只期望 completed
 tests/admin/test_pond_telemetry_http.py::test_admin_history_uses_index_and_keeps_pending_work[BUILDING]  # 同上
 tests/admin/test_pond_telemetry_http.py::test_admin_series_keeps_exact_source_and_existing_sampling  # 替身返回 None 导致 AttributeError
-tests/farm_integration/test_snapshot_point_display.py::test_missing_name_uses_same_authorized_point_once_for_two_probes_without_changing_facts  # 补出的测点名为 None，断言期望“塘底测点”
-tests/farm_integration/test_snapshot_point_display.py::test_known_name_retained_and_missing_other_point_never_borrows_first_name  # 同上
+tests/farm_integration/test_snapshot_point_display.py::test_missing_name_uses_same_authorized_point_once_for_two_probes_without_changing_facts  # 疑似真实退化，待查：补出的测点名为 None，断言期望“塘底测点”
+tests/farm_integration/test_snapshot_point_display.py::test_known_name_retained_and_missing_other_point_never_borrows_first_name  # 疑似真实退化，待查（同上）
 
 # —— 只在 Linux / Python 3.11（CI 环境，与线上同版本）失败，开发机 macOS / 3.13 通过 ——
 # 2026-12-03 在 Linux 容器（非 root 用户、Python 3.11）实测得出。
@@ -33,7 +31,5 @@ tests/test_mqtt_encrypted_transfer.py::TransferTests::test_plain_digest_mismatch
 tests/test_mqtt_encrypted_transfer.py::TransferTests::test_private_key_manifest_and_user_required  # 同上
 tests/test_mqtt_encrypted_transfer.py::TransferTests::test_real_363_encrypt_111_decrypt_salt8_and_permissions  # 同上
 tests/test_mqtt_encrypted_transfer.py::TransferTests::test_wrong_key_fails_closed  # 同上
-tests/admin/test_sensor_app_commissioning.py::test_release_registration_requires_exact_confirmation_before_existing_rpc  # 发布锁文件路径在 Linux 普通用户下不可写（RELEASE_LOCK_UNAVAILABLE）
-tests/admin/test_sensor_app_commissioning.py::test_commission_requires_exact_confirmation_and_calls_fixed_rpc_without_artifact_path  # 同上
 tests/admin/test_phone_runtime_relay.py::test_private_relay_uses_website_certificate_hostname  # 测试替身缺 verify_mode，Python 3.11 的 http.client 会读它
 tests/test_weekly_runtime_installer.py::test_readonly_guard_accepts_exact_existing_private_owner_and_rejects_permission_drift  # 临时目录的上级目录权限与断言不同（Guard ownership drift）

@@ -36,6 +36,14 @@ MAX_DEVICES = 8
 MAX_CHANNELS = 32
 
 
+@pytest.fixture(autouse=True)
+def private_release_lock(tmp_path, monkeypatch):
+    # 生产锁 /run/... 在 Linux 普通用户下不可写；测试改用本用例私有的锁文件，串行化逻辑照常执行
+    import scripts.register_sensor_app_release as release
+
+    monkeypatch.setattr(release, "RELEASE_LOCK_PATH", str(tmp_path / "release.lock"))
+
+
 def reviewed_release() -> ReviewedRelease:
     body = b"print('known-good')\n"
     entry = {"path": "application.py", "size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
