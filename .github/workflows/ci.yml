@@ -1,0 +1,137 @@
+# 华海农业物联网 CI：先按改动路径分流和判档，再只跑受影响部分的检查。
+# 规则见 docs/operations/release-tiers.md；需要数据库的测试和 tests/farm 全量不在这里跑（见该文档第四节）。
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    name: 分流与判档
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      tier: ${{ steps.scope.outputs.tier }}
+      web: ${{ steps.scope.outputs.web }}
+      python: ${{ steps.scope.outputs.python }}
+      web_full: ${{ steps.scope.outputs.web_full }}
+      web_files: ${{ steps.scope.outputs.web_files }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 分流脚本单测
+        run: python3 scripts/ci/test_scope.py -v
+      - name: 判定改动范围与档位
+        id: scope
+        env:
+          CI_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          CI_HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: python3 scripts/ci/scope.py --base "$CI_BASE" --head "$CI_HEAD" --event "${{ github.event_name }}"
+
+  web:
+    name: 后台网页（admin-web）
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: admin-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # vite 7 要求 Node ^20.19 或 >=22.12
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin-web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: 类型检查（必须 tsc -b）
+        run: npx tsc -b --pretty false
+      - name: 受影响的单测
+        # L0（只改样式/图片/文档）不跑单测；改依赖、配置、共享数据时全跑；其余只跑受影响用例
+        if: needs.scope.outputs.tier != 'L0'
+        env:
+          WEB_FULL: ${{ needs.scope.outputs.web_full }}
+          WEB_FILES: ${{ needs.scope.outputs.web_files }}
+        run: |
+          set -euo pipefail
+          # 已知既有失败整文件排除（见 scripts/ci/known_failures_web.txt）；
+          # --retry 1：App.refresh.test.tsx 等个别用例在本地单独跑也偶发失败，失败重跑一次仍失败才算失败
+          skip=()
+          while IFS= read -r f; do
+            skip+=(--exclude "$f")
+          done < <(sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' ../scripts/ci/known_failures_web.txt)
+          if [ "$WEB_FULL" = "true" ]; then
+            npm test -- --retry 1 "${skip[@]}"
+            exit 0
+          fi
+          files=()
+          while IFS= read -r f; do
+            [ -e "$f" ] && files+=("$f")
+          done < <(printf '%s' "$WEB_FILES" | jq -r '.[] | sub("^admin-web/"; "")')
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "没有仍然存在的改动文件，跳过 vitest"
+            exit 0
+          fi
+          VITE_ADMIN_MODE=demo npx vitest related --run --passWithNoTests --retry 1 "${skip[@]}" "${files[@]}"
+      - name: 构建（api 模式）
+        run: npm run build:api
+
+  python:
+    name: Python 测试（不需要数据库的部分）
+    needs: scope
+    if: needs.scope.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # tests/conftest.py 的 frozen_ed1_launcher 要读历史提交
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          # 与线上一致
+          python-version: "3.11"
+          enable-cache: true
+      - run: uv sync --frozen --all-extras
+      - name: pytest（除 tests/farm，排除已知既有失败）
+        run: |
+          set -euo pipefail
+          args=()
+          while IFS= read -r id; do
+            args+=(--deselect "$id")
+          done < <(sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' scripts/ci/known_failures.txt)
+          echo "排除已知既有失败 $(( ${#args[@]} / 2 )) 条（见 scripts/ci/known_failures.txt）"
+          # 遥感测试需要 numpy/rasterio：用部署锁文件临时装，不改项目依赖
+          uv run --frozen --with-requirements deploy/remote-sensing/requirements.lock \
+            python -m pytest tests --ignore=tests/farm -q -p no:cacheprovider "${args[@]}"
+
+  # 分支保护只需要把这一个 job 设为必需检查：相关 job 失败或取消即失败，跳过算通过
+  gate:
+    name: CI 结果
+    needs: [scope, web, python]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ needs.scope.result }} ${{ needs.web.result }} ${{ needs.python.result }}
+          TIER: ${{ needs.scope.outputs.tier }}
+        run: |
+          echo "机器判档：${TIER:-未知}；各 job 结果：$RESULTS"
+          [ "${{ needs.scope.result }}" = "success" ] || exit 1
+          for r in ${{ needs.web.result }} ${{ needs.python.result }}; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done

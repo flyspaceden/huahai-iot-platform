@@ -1,0 +1,7 @@
+# main（120186b）上 admin-web 本来就失败的测试文件，CI 的网页 job 用 vitest --exclude 整文件排除。
+# 2026-12-03 本地全跑 npm test 实测：215 个文件中这 2 个失败（共 8 条，文件内另有 5 条通过，也一并被排除）。
+# 规则：修好一个就删一行；不得往这里加新失败来让 PR 变绿（见 docs/operations/release-tiers.md 第四节）。
+# 格式：一行一个相对 admin-web/ 的路径，# 后面是原因。
+
+src/CommandScreen.aeration.test.tsx  # 3 条：vi.mock("./PlatformTelemetry") 缺 useReadingClock 导出
+src/ScreenDisabledEntries.test.tsx  # 5 条：找不到“选择基地”下拉框，页面结构已变

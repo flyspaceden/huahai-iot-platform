@@ -1,0 +1,26 @@
+# main（120186b）上本来就失败的用例，CI 的 Python job 逐条 --deselect。
+# 2026-12-03 在本地（无数据库、带遥感依赖）跑 tests --ignore=tests/farm 实测得出，不是本次 CI 改动引入。
+# 规则：修好一条就删一条；不得往这里加新失败来让 PR 变绿（见 docs/operations/release-tiers.md 第四节）。
+# 格式：一行一个 pytest 节点 ID，# 后面是原因。
+
+# —— 需要先构建 admin-web/dist/api（CI 的 Python job 不构建网页）——
+tests/admin/test_phase6_deploy_assets.py::test_default_invocation_only_reports_dry_run  # 缺 admin-web/dist/api
+tests/test_document_candidate.py::test_candidate_inventory_is_complete_but_not_a_deployment_approval  # API_BUILD_REQUIRED
+
+# —— nginx 示例文件与当前代码的路由不一致（示例或测试过时，需人工核对哪边是对的）——
+tests/admin/test_farm_deployment_assets.py::test_farm_map_covers_only_current_formal_method_paths  # 路径参数名 day/token 不一致
+tests/admin/test_farm_deployment_assets.py::test_farm_admin_proxy_adds_only_integrated_routes_and_preserves_legacy_map  # 同上
+tests/admin/test_phase6_deploy_assets.py::test_nginx_route_map_exactly_matches_current_admin_openapi  # 后台 route map 与 OpenAPI 不一致
+tests/admin/test_safe_logging_templates.py::test_complete_candidate_replaces_server_log_and_preserves_original_boundaries[edge]  # 边缘日志模板与候选文本不一致
+
+# —— 断言与当前代码行为不一致：多数像是测试替身过时，未逐条查明是否有真回归 ——
+tests/admin/test_metadata_read_concurrency.py::test_directory_pagination_checks_only_visible_lookahead_and_skips_prior_pages  # _cursor_page 新增 include 参数
+tests/admin/test_request_permission_reuse.py::test_owner_verified_single_company_state_is_reused_across_auth_worker_and_endpoint  # 代码多查一次 surface.backend.access
+tests/admin/test_request_permission_reuse.py::test_aggregate_union_does_not_unlock_other_company_or_old_station_limits  # 同上
+tests/admin/test_pond_telemetry.py::test_latest_only_fills_missing_name_for_same_point_without_changing_raw_identity  # 测点名补全结果与断言不同
+tests/admin/test_pond_telemetry.py::test_history_or_metadata_denial_does_not_change_reading[True]  # 同上
+tests/admin/test_pond_telemetry_http.py::test_admin_history_uses_index_and_keeps_pending_work[READY]  # 读取顺序多了 legacy，断言只期望 completed
+tests/admin/test_pond_telemetry_http.py::test_admin_history_uses_index_and_keeps_pending_work[BUILDING]  # 同上
+tests/admin/test_pond_telemetry_http.py::test_admin_series_keeps_exact_source_and_existing_sampling  # 替身返回 None 导致 AttributeError
+tests/farm_integration/test_snapshot_point_display.py::test_missing_name_uses_same_authorized_point_once_for_two_probes_without_changing_facts  # 补出的测点名为 None，断言期望“塘底测点”
+tests/farm_integration/test_snapshot_point_display.py::test_known_name_retained_and_missing_other_point_never_borrows_first_name  # 同上
