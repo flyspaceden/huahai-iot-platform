@@ -2612,7 +2612,17 @@
         "moa-rz-2025-qs2",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-litchi-leaf-gall-midge-1.webp",
+          "thumb": "crop-litchi-leaf-gall-midge-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "荔枝小叶上散布的叶瘿蚊虫瘿，部分虫瘿脱落后留下褐边穿孔",
+          "credit": "",
+          "license": "",
+          "source_url": ""
+        }
+      ]
     },
     {
       "id": "litchi-longicorn",
@@ -2710,7 +2720,17 @@
         "gx-guigang-9",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-longan-witches-broom-1.webp",
+          "thumb": "crop-longan-witches-broom-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "龙眼鬼帚病：新梢簇生、小叶狭小皱缩卷曲，花穗节间短缩成秃枝扫帚状，左侧为正常复叶",
+          "credit": "",
+          "license": "",
+          "source_url": ""
+        }
+      ]
     },
     {
       "id": "longan-psyllid",
@@ -4764,7 +4784,17 @@
       "actions": [
         "人工捕杀卵块和幼虫。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-agarwood-longhorn-beetle-1.webp",
+          "thumb": "crop-agarwood-longhorn-beetle-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "白木香树干上的天牛成虫与蛀孔，孔口下方堆积木屑和虫粪",
+          "credit": "",
+          "license": "",
+          "source_url": ""
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "未查到点名登记在沉香（白木香）上的药物；以下为按大类登记（登记作物“林木”、防治对象“天牛”）的药物，标签未针对沉香叶、沉香药材的采收规定安全间隔期。以人工捕杀为主。",
@@ -4894,7 +4924,17 @@
       "actions": [
         "发现卷叶及时剪除，集中深埋，减少虫害。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-agarwood-leaf-roller-1.webp",
+          "thumb": "crop-agarwood-leaf-roller-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "白木香叶片被卷叶虫吐丝卷成筒，卷口丝网中探出幼虫，邻叶有啃食窗斑与缺刻",
+          "credit": "",
+          "license": "",
+          "source_url": ""
+        }
+      ],
       "treatment": {
         "status": "NO_REGISTERED_DRUG",
         "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
@@ -4925,7 +4965,17 @@
       "actions": [
         "人工捕杀。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-agarwood-chafer-1.webp",
+          "thumb": "crop-agarwood-chafer-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "白木香嫩梢上取食的金龟子，嫩叶被啃出缺刻和孔洞",
+          "credit": "",
+          "license": "",
+          "source_url": ""
+        }
+      ],
       "treatment": {
         "status": "NO_REGISTERED_DRUG",
         "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",
@@ -4959,6 +5009,15 @@
         "在发病初期开始防治。"
       ],
       "images": [
+        {
+          "file": "crop-agarwood-anthracnose-2.webp",
+          "thumb": "crop-agarwood-anthracnose-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "白木香叶片上的炭疽病斑：深褐边缘、灰褐中央，有的呈同心轮纹并散生小黑点，左叶病斑沿叶缘连片",
+          "credit": "",
+          "license": "",
+          "source_url": ""
+        },
         {
           "file": "crop-agarwood-anthracnose-1.webp",
           "thumb": "crop-agarwood-anthracnose-1-thumb.webp",
@@ -5047,7 +5106,17 @@
         "种植前消毒苗床、合理密植。",
         "发病初期及时拔除病株。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-agarwood-seedling-wilt-1.webp",
+          "thumb": "crop-agarwood-seedling-wilt-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "育苗袋中的白木香幼苗枯萎，病苗茎基部褐变缢缩、叶片黄褐萎垂或倒伏，两侧为健康苗",
+          "credit": "",
+          "license": "",
+          "source_url": ""
+        }
+      ],
       "treatment": {
         "status": "NO_REGISTERED_DRUG",
         "summary": "未查到登记在该作物上的药物；以农艺、物理和生物措施为主。",

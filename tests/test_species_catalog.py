@@ -310,10 +310,13 @@ def test_registered_image_files_exist_and_all_media_registered():
         assert (media / name).is_file(), name
     on_disk = {p.name for p in media.iterdir() if p.name.startswith(("crop-", "tilapia-"))}
     assert on_disk == set(registered)
-    # 用户同意的清单：作物 24 张 + 2026-12-03 补图 17 张、罗非鱼 7 张
-    assert sum(i["file"].startswith("crop-") for i in images) == 41
+    # 用户同意的清单：作物 24 张 + 2026-12-03 补图 17 张 + 自绘 7 张、罗非鱼 7 张
+    assert sum(i["file"].startswith("crop-") for i in images) == 48
+    assert sum(not i["credit"] for i in images) == 7
     assert sum(i["file"].startswith("tilapia-") for i in images) == 7
     # 自绘图 source_url 为空字符串（三项署名同时为空，见 check_image）
+    # 每个作物条目都至少有一张图（2026-12-03 用户要求全部补齐）
+    assert all(e["images"] for e in CROP["entries"])
     assert all(not i["source_url"] or i["source_url"].startswith((
         "https://commons.wikimedia.org/wiki/File:", "https://pmc.ncbi.nlm.nih.gov/articles/PMC",
         "https://www.inaturalist.org/photos/")) for i in images)
