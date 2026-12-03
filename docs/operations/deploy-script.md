@@ -66,7 +66,7 @@ python3 scripts/release/deploy.py check [--migrations-applied] [--nginx-done] [-
 | `pyproject.toml`、`uv.lock` | 拒绝 |
 | `scripts/ci/`、`scripts/release/`、`scripts/dev/`、`docs/`、`tests/` 等 | 忽略。工具目录也不打进安装包 |
 
-**L2 闸门**：脚本按路径导入 `scripts/ci/scope.py`，调用 `l2_hit(paths)`。只要“线上..HEAD”里有改动命中 L2，就列出这些文件，并要求加 `--l2-approved` 才能继续。如果这个文件不存在或导入失败，按**全部改动都是 L2** 处理，并给出提示。
+**L2 闸门**：脚本按路径导入 `scripts/ci/scope.py`，用和 CI 同一套规则判断“线上..HEAD”：`l2_hit(路径)`，加上 `l2_content_hit`（对 `git diff -U0 <线上>..HEAD` 的**新增和删除行**查鉴权特征，规则见 `release-tiers.md`）。只要有命中，就列出这些文件（按内容命中的标“改动行含鉴权特征”），并要求加 `--l2-approved` 才能继续。如果这个文件不存在或导入失败，按**全部改动都是 L2** 处理，并给出提示。
 
 ### `backend`
 
@@ -130,7 +130,12 @@ python3 scripts/release/deploy.py rollback web     --name <短名> [--date YYYYM
 
 同样默认 dry-run，执行时也是在服务器上脱离会话。
 
-- **后端**：先确认线上当前的 WorkingDirectory **仍等于这次发布的新 release**；不是的话拒绝（说明之后又发过版，或者已经回滚过）。然后：
+- **后端**：先看线上当前的 WorkingDirectory：
+  - **等于这次发布的新 release**：正常回滚，步骤见下。
+  - **等于旧 release，且清单里的 drop-in 都已不存在**：说明之前的回滚已经删掉 drop-in 并 `daemon-reload`，只是重启后核对没通过。这时只重启 10 个单元并重新核对（重试）。
+  - 其他情况一律拒绝（之后又发过版，或者状态对不上）。
+
+  正常回滚：
   - 按 `dropins-<短名>.txt` 删除本次新 drop-in，只删 `/etc/systemd/system/huahai-*.service.d/*.conf` 下的；
   - `daemon-reload`，重启 10 个单元；
   - 核对全部回到 `release-before.txt` 里的旧目录，healthz 返回 200。
@@ -144,7 +149,12 @@ python3 scripts/release/deploy.py rollback web     --name <短名> [--date YYYYM
 python3 scripts/release/deploy.py status backend|web --name <短名> [--date YYYYMMDD]
 ```
 
-列出备份目录里每次运行的退出码、是否仍在运行、标记行和日志最后 30 行，并给出中文结论。后端还会显示当前的工作目录。本机中断后，用它确认远程最终结果。
+先显示线上现状：后端是 huahai-iot-admin 当前的工作目录；网页是当前入口，并说明它等于这次换上的入口（`web-entry-new.txt`）、等于发布前的入口，还是都不是。然后按运行名末尾的时间戳排序，列出每次运行的退出码、标记行和日志最后 30 行，并给出中文结论：
+
+- 远程进程还活着就写“仍在执行”；
+- 网页换入口成功写“服务器已换入口（公网核对见当次输出）”，因为公网核对是在本机做的，status 看不到。
+
+ssh 失败时报错并返回非 0。本机中断后，用它确认远程最终结果。
 
 ## 失败时自动做了什么
 
@@ -157,7 +167,13 @@ python3 scripts/release/deploy.py status backend|web --name <短名> [--date YYY
 | 网页：换入口后，边缘核对或公网核对不通过 | 放回备份的 `index.html` |
 | 本机中断 / 断网 | 服务器上照常执行完，包括失败时的回滚。本机摘要写“结果未知”，用 `status` 查看 |
 
-自动回滚本身失败时（`ROLLBACK=FAILED`），摘要会写“**需人工处理**”，并给出下一节的命令。
+自动回滚核对失败时（`ROLLBACK=FAILED`），情况和一般失败不同：本次的新 drop-in **已经删掉**并 `daemon-reload` 过，线上单元配置已经指回旧目录，没通过的是重启后的核对（单元没起来、cwd 不对或 healthz 不是 200）。这时**不要**再按清单删文件。摘要会写“**需人工处理**”，并给出另一套提示：
+
+1. 用 `status`、`systemctl status <10 个单元>`、`journalctl -u huahai-iot-admin -n 100` 查原因；
+2. 原因排除后，执行 `rollback backend --yes`，这时它只做“重启 + 核对”；
+3. 或者手动 `systemctl restart` 10 个单元，对照 `units-before.txt` 核对 cwd，再用 curl 检查 healthz。
+
+网页放回失败时，摘要同样写“需人工处理”，并给出下一节的边缘命令。
 
 ## 手动回滚（脚本不可用时）
 
@@ -213,7 +229,8 @@ python3 -m pytest scripts/release/test_deploy.py -q
 
 - drop-in 文件名（含 255 字节上限）；
 - 改动分类（工具目录、共用资料）；
-- 闸门：干净、origin/main、祖先、各个标志、L2；
+- 闸门：干净、origin/main、祖先、各个标志、L2（含直接加载仓库真实 `scripts/ci/scope.py`、按删除行命中）；
+- 回滚核对失败后的提示与重试分支；status 的分段与结论；
 - 发布结果判断；
 - 生成的远程脚本含锁、先记清单再写文件、关键步骤和回滚，且能通过 `bash -n`；
 - 脱离会话的启动器；
