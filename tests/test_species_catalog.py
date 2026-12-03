@@ -260,16 +260,40 @@ def test_tilapia_reportable_has_basis():
         assert set(entry["reportable"]["basis"]) <= sources
 
 
+ATTRIBUTION = ("credit", "license", "source_url")
+
+
+def check_image(image, prefix):
+    for field in ("file", "thumb"):
+        assert re.fullmatch(r"[a-z0-9-]{1,64}\.webp", image[field]), image[field]
+        assert image[field].startswith(prefix), image[field]
+    assert image["kind"] in IMAGE_KINDS
+    assert image["caption"]
+    # 公开授权照片三项都要有；自绘图三项同时为空字符串；不允许只空其中一两项
+    filled = [bool(image[k]) for k in ATTRIBUTION]
+    assert all(filled) or (not any(filled) and all(image[k] == "" for k in ATTRIBUTION)), image["file"]
+
+
 def test_images_metadata_complete():
     groups = [(CROP["entries"], "crop-"), ([e for e in TILAPIA["entries"] if "ref" not in e], "tilapia-")]
     for entries, prefix in groups:
         for entry in entries:
             for image in entry.get("images", []):
-                for field in ("file", "thumb"):
-                    assert re.fullmatch(r"[a-z0-9-]{1,64}\.webp", image[field]), image[field]
-                    assert image[field].startswith(prefix), image[field]
-                assert image["kind"] in IMAGE_KINDS
-                assert image["caption"] and image["credit"] and image["license"] and image["source_url"]
+                check_image(image, prefix)
+
+
+def test_image_attribution_all_or_nothing():
+    base = {"file": "crop-x-1.webp", "thumb": "crop-x-1-thumb.webp", "kind": "SYMPTOM", "caption": "示意图",
+            "credit": "作者", "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:X.jpg"}
+    check_image(base, "crop-")
+    check_image({**base, "credit": "", "license": "", "source_url": ""}, "crop-")
+    for blank in (("credit",), ("license",), ("source_url",),
+                  ("credit", "license"), ("license", "source_url"), ("credit", "source_url")):
+        with pytest.raises(AssertionError):
+            check_image({**base, **{k: "" for k in blank}}, "crop-")
+    for missing in ("caption", "file", "thumb"):
+        with pytest.raises(AssertionError):
+            check_image({**base, "credit": "", "license": "", "source_url": "", missing: ""}, "crop-")
 
 
 def registered_images():
@@ -286,11 +310,13 @@ def test_registered_image_files_exist_and_all_media_registered():
         assert (media / name).is_file(), name
     on_disk = {p.name for p in media.iterdir() if p.name.startswith(("crop-", "tilapia-"))}
     assert on_disk == set(registered)
-    # 用户同意的清单：作物 24 张、罗非鱼 7 张
-    assert sum(i["file"].startswith("crop-") for i in images) == 24
+    # 用户同意的清单：作物 24 张 + 2026-12-03 补图 17 张、罗非鱼 7 张
+    assert sum(i["file"].startswith("crop-") for i in images) == 41
     assert sum(i["file"].startswith("tilapia-") for i in images) == 7
-    assert all(i["source_url"].startswith(("https://commons.wikimedia.org/wiki/File:",
-                                           "https://pmc.ncbi.nlm.nih.gov/articles/PMC")) for i in images)
+    # 自绘图 source_url 为空字符串（三项署名同时为空，见 check_image）
+    assert all(not i["source_url"] or i["source_url"].startswith((
+        "https://commons.wikimedia.org/wiki/File:", "https://pmc.ncbi.nlm.nih.gov/articles/PMC",
+        "https://www.inaturalist.org/photos/")) for i in images)
 
 
 def test_drug_renames_only_change_name():

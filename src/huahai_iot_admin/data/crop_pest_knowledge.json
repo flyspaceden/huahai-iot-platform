@@ -1801,7 +1801,35 @@
         "natesc-lychee-2026",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-litchi-downy-blight-1.webp",
+          "thumb": "crop-litchi-downy-blight-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "荔枝霜疫霉病：叶片病斑（实验室接种第 5 天；红线和数字是原论文的取样分区标记）",
+          "credit": "Wang R, Li B, Shi M, Zhao Y, Lin J, Chen Q, Liu P.（Plants 2024）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10891779/"
+        },
+        {
+          "file": "crop-litchi-downy-blight-2.webp",
+          "thumb": "crop-litchi-downy-blight-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "荔枝霜疫霉病：果实表面长出白色霜状霉层（实验室接种第 5 天；5 号为未接种对照，6、7 号为接种果）",
+          "credit": "Wang R, Li B, Shi M, Zhao Y, Lin J, Chen Q, Liu P.（Plants 2024）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10891779/"
+        },
+        {
+          "file": "crop-litchi-downy-blight-3.webp",
+          "thumb": "crop-litchi-downy-blight-3-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "荔枝霜疫霉病：果实褐色病斑（实验室接种野生型菌株 48 小时）",
+          "credit": "Yu G, Li W, Yang C, et al.（Microbiology Spectrum 2024）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10783124/"
+        }
+      ]
     },
     {
       "id": "litchi-anthracnose",
@@ -1983,7 +2011,26 @@
         "natesc-lychee-2026",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-litchi-anthracnose-1.webp",
+          "thumb": "crop-litchi-anthracnose-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "荔枝炭疽病典型症状：果皮上的褐色病斑",
+          "credit": "Xu B, Ma Z, Su X, He X, Wu X.（Frontiers in Plant Science 2025）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12766746/"
+        },
+        {
+          "file": "crop-litchi-anthracnose-2.webp",
+          "thumb": "crop-litchi-anthracnose-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "芒果花序炭疽病：花梗上的黑褐色病斑，花朵褐变枯死（寄主：芒果，同一病原）",
+          "credit": "Scot Nelson",
+          "license": "CC0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Mango_anthracnose_1a.jpg"
+        }
+      ]
     },
     {
       "id": "litchi-fruit-borer",
@@ -2150,7 +2197,26 @@
         "natesc-lychee-2026",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-litchi-fruit-borer-1.webp",
+          "thumb": "crop-litchi-fruit-borer-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "荔枝蒂蛀虫幼虫蛀食荔枝果实",
+          "credit": "Kuo YY, Wang TC, Chen PC, Chang J, Nai YS.（Genes 2026；摄影 Tai-Chuan Wang）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13205447/"
+        },
+        {
+          "file": "crop-litchi-fruit-borer-2.webp",
+          "thumb": "crop-litchi-fruit-borer-2-thumb.webp",
+          "kind": "PEST",
+          "caption": "荔枝蒂蛀虫成虫（静息状）",
+          "credit": "Kuo YY, Wang TC, Chen PC, Chang J, Nai YS.（Genes 2026；摄影 Tai-Chuan Wang）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13205447/"
+        }
+      ]
     },
     {
       "id": "litchi-stink-bug",
@@ -2409,7 +2475,26 @@
         "gx-guigang-9",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-litchi-looper-1.webp",
+          "thumb": "crop-litchi-looper-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "荔枝尺蠖（Perixera illepidaria）成虫（台湾嘉义）",
+          "credit": "Licheng Shih",
+          "license": "CC BY 4.0",
+          "source_url": "https://www.inaturalist.org/photos/670367386"
+        },
+        {
+          "file": "crop-litchi-looper-2.webp",
+          "thumb": "crop-litchi-looper-2-thumb.webp",
+          "kind": "PEST",
+          "caption": "青尺蛾（Thalassodes immissaria）成虫（拍摄于孟加拉国拉杰沙希）",
+          "credit": "Sabarni Sarker",
+          "license": "CC BY 4.0",
+          "source_url": "https://www.inaturalist.org/photos/701632527"
+        }
+      ]
     },
     {
       "id": "litchi-leafroller",
@@ -2475,7 +2560,17 @@
         "natesc-lychee-2026",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-litchi-leafroller-1.webp",
+          "thumb": "crop-litchi-leafroller-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "柑橘长卷蛾（茶长卷蛾，Homona coffearia）成虫（香港八仙岭）",
+          "credit": "sk2",
+          "license": "CC BY-SA 4.0",
+          "source_url": "https://www.inaturalist.org/photos/698995180"
+        }
+      ]
     },
     {
       "id": "litchi-leaf-gall-midge",
@@ -2657,7 +2752,26 @@
         "fao-longan-asia",
         "icama-reg"
       ],
-      "images": []
+      "images": [
+        {
+          "file": "crop-longan-psyllid-1.webp",
+          "thumb": "crop-longan-psyllid-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "龙眼叶片上的角颊木虱若虫及其虫瘿（台湾高雄）",
+          "credit": "余世文",
+          "license": "CC0",
+          "source_url": "https://www.inaturalist.org/photos/434277043"
+        },
+        {
+          "file": "crop-longan-psyllid-2.webp",
+          "thumb": "crop-longan-psyllid-2-thumb.webp",
+          "kind": "PEST",
+          "caption": "角颊木虱成虫（香港卫奕信径）",
+          "credit": "Agnes Trekker",
+          "license": "CC0",
+          "source_url": "https://www.inaturalist.org/photos/395922861"
+        }
+      ]
     },
     {
       "id": "tomato-late-blight",
@@ -3063,7 +3177,35 @@
         "用熊蜂授粉：开花前1—2天放蜂，每1000平方米1箱（60—80只/箱），有助于降低灰霉病发生风险。",
         "选晴好天气整枝打杈和采收，农事工具注意消毒。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-gray-mold-1.webp",
+          "thumb": "crop-tomato-gray-mold-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄灰霉病：茎和枯叶上长满灰色霉层",
+          "credit": "Rasbak",
+          "license": "CC BY-SA 3.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Botrytis_tomaat.jpg"
+        },
+        {
+          "file": "crop-tomato-gray-mold-2.webp",
+          "thumb": "crop-tomato-gray-mold-2-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄灰霉病：茎部病斑，表面有灰褐色霉层",
+          "credit": "Goldlocki",
+          "license": "CC BY-SA 3.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Tomate_Stängel_Botrytis.jpg"
+        },
+        {
+          "file": "crop-tomato-gray-mold-3.webp",
+          "thumb": "crop-tomato-gray-mold-3-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "病原菌显微形态（分离自草莓）：灰霉病菌分生孢子梗，放大 160 倍",
+          "credit": "Ninjatacoshell",
+          "license": "CC BY-SA 3.0",
+          "source_url": "https://commons.wikimedia.org/wiki/File:Botrytis_conidiophore_160X.png"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "降湿、清除病花病果为主；灰霉病菌易产生抗药性，药剂需轮换。",
@@ -3632,7 +3774,17 @@
         "换茬时高温闷棚：6-8月拔除植株、补好棚膜漏洞，封闭7-10天后清除残体。",
         "传毒烟粉虱的用药见“烟粉虱”条目。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-tomato-yellow-leaf-curl-1.webp",
+          "thumb": "crop-tomato-yellow-leaf-curl-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "番茄黄化曲叶病毒病病情分级：0 级无症状；1～3 级顶部新叶由叶缘黄化、卷曲逐渐加重；4 级严重黄化卷曲、植株矮缩",
+          "credit": "Huang L, Tang Y, Wang S, et al.（Viruses 2025）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11768724/"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "关键在防烟粉虱和用无毒苗；登记药物均按“病毒病”大类登记，未见单列黄化曲叶病毒病的登记。",
@@ -4806,7 +4958,17 @@
       "actions": [
         "在发病初期开始防治。"
       ],
-      "images": [],
+      "images": [
+        {
+          "file": "crop-agarwood-anthracnose-1.webp",
+          "thumb": "crop-agarwood-anthracnose-1-thumb.webp",
+          "kind": "MICROSCOPE",
+          "caption": "沉香炭疽菌（Colletotrichum aquilariae，分离自白木香）的分生孢子（比例尺 10 μm）",
+          "credit": "Zhang W, Fan X.（Journal of Fungi 2025）",
+          "license": "CC BY 4.0",
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12653916/"
+        }
+      ],
       "treatment": {
         "status": "REGISTERED",
         "summary": "未查到点名登记在沉香（白木香）上的药物；以下为按大类登记（登记作物“林木”、防治对象“病害”）的药物，施用方式为林间超低量喷雾、喷烟或放烟，标签未针对沉香叶、沉香药材的采收规定安全间隔期。",

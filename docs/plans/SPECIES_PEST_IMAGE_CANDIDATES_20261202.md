@@ -78,3 +78,38 @@ Wikimedia Commons 原图文件地址（`source_url`，下载时用）：
 1. 是否同意下载上表全部或部分图片（可按编号勾选）。
 2. P29（柱状黄杆菌病，病原 F. davisii）能否用。
 3. 有几张需要裁切或改图注后才能用：龟背天牛成虫（荔枝、龙眼）可能是标本照；罗非鱼湖病毒病外观图混有红鳍银鲫且合并细菌感染；PMC 论文图多为组图，只取对应小图。
+
+## 2026-12-03 补图
+
+> 用户同意的第二批公开授权照片，共收 **17 张**（作物图总数 24 → 41）。下载前逐张在原图页面再核授权：Commons 读文件页授权栏，iNaturalist 读每张照片自己的授权（不按观察记录整体），PMC 读论文全文 XML 的 license（6 篇均为 CC BY 4.0）。Commons 与 iNaturalist 取原图；PMC 插图取自 PMC 开放数据（AWS `pmc-oa-opendata` 公共桶，与论文页同一文件），Europe PMC 图片地址返回人机验证页，没有用。每张原图和最终 webp 都已目视检查。处理参数同上一轮：主图长边 ≤ 800、缩略图长边 ≤ 320、去元数据、webp。
+>
+> 裁图：Q01、Q02 分别裁论文图 7 的 A（叶片）、B（果实），去掉 C、D 试纸条和电泳图；Q03 只留图 2 的 WT 果实小格（原论文小格仅 114×133，未放大）；Q04 只留图 1 中间一格，去掉英文标签；Q05 裁掉图片左下角的英文说明文字；Q06、Q07 把论文图 1 的 B（幼虫蛀果）、A（成虫）分开，并裁去圆圈字母；Q08～Q10、Q12 只裁掉空白背景；Q11、Q13、Q14 未裁切；Q15 只去掉右、下边缘 4 像素的灰边；Q16 用整张 0～4 级分级图（实拍照片，不是手绘）；Q17 只留图 8 的 J（分生孢子）。
+>
+> 授权提醒：Q10、Q14～Q16 为 CC BY-SA，裁切、转格式后的衍生图按相同授权发布。
+
+| 编号 | 所属条目 | 图注 | 作者 | 授权 | 原图页面 | 文件名 |
+|---|---|---|---|---|---|---|
+| Q01 | 霜疫霉病 `litchi-downy-blight` | 荔枝霜疫霉病：叶片病斑（实验室接种第 5 天；红线和数字是原论文的取样分区标记） | Wang R, Li B, Shi M, Zhao Y, Lin J, Chen Q, Liu P.（Plants 2024） | CC BY 4.0 | https://pmc.ncbi.nlm.nih.gov/articles/PMC10891779/ | `crop-litchi-downy-blight-1.webp` |
+| Q02 | 霜疫霉病 `litchi-downy-blight` | 荔枝霜疫霉病：果实表面长出白色霜状霉层（实验室接种第 5 天；5 号为未接种对照，6、7 号为接种果） | Wang R, Li B, Shi M, Zhao Y, Lin J, Chen Q, Liu P.（Plants 2024） | CC BY 4.0 | https://pmc.ncbi.nlm.nih.gov/articles/PMC10891779/ | `crop-litchi-downy-blight-2.webp` |
+| Q03 | 霜疫霉病 `litchi-downy-blight` | 荔枝霜疫霉病：果实褐色病斑（实验室接种野生型菌株 48 小时） | Yu G, Li W, Yang C, et al.（Microbiology Spectrum 2024） | CC BY 4.0 | https://pmc.ncbi.nlm.nih.gov/articles/PMC10783124/ | `crop-litchi-downy-blight-3.webp` |
+| Q04 | 炭疽病 `litchi-anthracnose` | 荔枝炭疽病典型症状：果皮上的褐色病斑 | Xu B, Ma Z, Su X, He X, Wu X.（Frontiers in Plant Science 2025） | CC BY 4.0 | https://pmc.ncbi.nlm.nih.gov/articles/PMC12766746/ | `crop-litchi-anthracnose-1.webp` |
+| Q05 | 炭疽病 `litchi-anthracnose` | 芒果花序炭疽病：花梗上的黑褐色病斑，花朵褐变枯死（寄主：芒果，同一病原） | Scot Nelson | CC0 | https://commons.wikimedia.org/wiki/File:Mango_anthracnose_1a.jpg | `crop-litchi-anthracnose-2.webp` |
+| Q06 | 蒂蛀虫 `litchi-fruit-borer` | 荔枝蒂蛀虫幼虫蛀食荔枝果实 | Kuo YY, Wang TC, Chen PC, Chang J, Nai YS.（Genes 2026；摄影 Tai-Chuan Wang） | CC BY 4.0 | https://pmc.ncbi.nlm.nih.gov/articles/PMC13205447/ | `crop-litchi-fruit-borer-1.webp` |
+| Q07 | 蒂蛀虫 `litchi-fruit-borer` | 荔枝蒂蛀虫成虫（静息状） | Kuo YY, Wang TC, Chen PC, Chang J, Nai YS.（Genes 2026；摄影 Tai-Chuan Wang） | CC BY 4.0 | https://pmc.ncbi.nlm.nih.gov/articles/PMC13205447/ | `crop-litchi-fruit-borer-2.webp` |
+| Q08 | 尺蠖 `litchi-looper` | 荔枝尺蠖（Perixera illepidaria）成虫（台湾嘉义） | Licheng Shih | CC BY 4.0 | https://www.inaturalist.org/photos/670367386 | `crop-litchi-looper-1.webp` |
+| Q09 | 尺蠖 `litchi-looper` | 青尺蛾（Thalassodes immissaria）成虫（拍摄于孟加拉国拉杰沙希） | Sabarni Sarker | CC BY 4.0 | https://www.inaturalist.org/photos/701632527 | `crop-litchi-looper-2.webp` |
+| Q10 | 卷叶蛾 `litchi-leafroller` | 柑橘长卷蛾（茶长卷蛾，Homona coffearia）成虫（香港八仙岭） | sk2 | CC BY-SA 4.0 | https://www.inaturalist.org/photos/698995180 | `crop-litchi-leafroller-1.webp` |
+| Q11 | 角颊木虱 `longan-psyllid` | 龙眼叶片上的角颊木虱若虫及其虫瘿（台湾高雄） | 余世文 | CC0 | https://www.inaturalist.org/photos/434277043 | `crop-longan-psyllid-1.webp` |
+| Q12 | 角颊木虱 `longan-psyllid` | 角颊木虱成虫（香港卫奕信径） | Agnes Trekker | CC0 | https://www.inaturalist.org/photos/395922861 | `crop-longan-psyllid-2.webp` |
+| Q13 | 灰霉病 `tomato-gray-mold` | 番茄灰霉病：茎和枯叶上长满灰色霉层 | Rasbak | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Botrytis_tomaat.jpg | `crop-tomato-gray-mold-1.webp` |
+| Q14 | 灰霉病 `tomato-gray-mold` | 番茄灰霉病：茎部病斑，表面有灰褐色霉层 | Goldlocki | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Tomate_Stängel_Botrytis.jpg | `crop-tomato-gray-mold-2.webp` |
+| Q15 | 灰霉病 `tomato-gray-mold` | 病原菌显微形态（分离自草莓）：灰霉病菌分生孢子梗，放大 160 倍 | Ninjatacoshell | CC BY-SA 3.0 | https://commons.wikimedia.org/wiki/File:Botrytis_conidiophore_160X.png | `crop-tomato-gray-mold-3.webp` |
+| Q16 | 黄化曲叶病毒病 `tomato-yellow-leaf-curl` | 番茄黄化曲叶病毒病病情分级：0 级无症状；1～3 级顶部新叶由叶缘黄化、卷曲逐渐加重；4 级严重黄化卷曲、植株矮缩 | Huang L, Tang Y, Wang S, et al.（Viruses 2025） | CC BY 4.0 | https://pmc.ncbi.nlm.nih.gov/articles/PMC11768724/ | `crop-tomato-yellow-leaf-curl-1.webp` |
+| Q17 | 炭疽病 `agarwood-anthracnose` | 沉香炭疽菌（Colletotrichum aquilariae，分离自白木香）的分生孢子（比例尺 10 μm） | Zhang W, Fan X.（Journal of Fungi 2025） | CC BY 4.0 | https://pmc.ncbi.nlm.nih.gov/articles/PMC12653916/ | `crop-agarwood-anthracnose-1.webp` |
+
+没收的：
+
+| 候选 | 条目 | 原因 |
+|---|---|---|
+| iNat 386834594（余世文，CC0） | 角颊木虱 `longan-psyllid` | 只是备选：先看了 iNat 395922861，确认是角颊木虱成虫（观察记录为研究级），按要求收 395922861，不再用备选 |
+| 所有 c 级候选 | — | 按要求不收，这些条目另配自绘图 |
