@@ -43,7 +43,7 @@ it('retains a previously authorized directory on temporary failure, retries, and
   const view = render(<ScreenWorkspace user={{ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()}/>)
   try {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(screen.getByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '华海AI农业 · 指挥大屏' })).toBeInTheDocument()
     failure = 'ADMIN_HTTP_504'
     await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
     expect(screen.getByText(/目录更新暂未成功/)).toBeInTheDocument()
@@ -53,7 +53,7 @@ it('retains a previously authorized directory on temporary failure, retries, and
     expect(screen.queryByText(/目录更新暂未成功/)).not.toBeInTheDocument()
     failure = 'ROLE_FORBIDDEN'
     await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
-    expect(screen.queryByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '华海AI农业 · 指挥大屏' })).not.toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('当前账号没有此项权限')
   } finally { view.unmount(); vi.useRealTimers() }
 })
@@ -73,7 +73,7 @@ it('automatically recovers an initial timeout without a manual reload', async ()
     expect(screen.getByRole('alert')).toHaveTextContent('服务暂未响应，正在自动重试。')
     available = true
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-    expect(screen.getByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '华海AI农业 · 指挥大屏' })).toBeInTheDocument()
   } finally { view.unmount(); vi.useRealTimers() }
 })
 
@@ -84,13 +84,13 @@ it('clears cached authorization when a later 403 follows an earlier 504', async 
   const view = render(<ScreenWorkspace user={{ displayName: '管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()}/>)
   try {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(screen.getByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '华海AI农业 · 指挥大屏' })).toBeInTheDocument()
     failure = 'ADMIN_HTTP_504'
     await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
     expect(screen.getByText(/目录更新暂未成功/)).toBeVisible()
     failure = 'ADMIN_HTTP_403'
     await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-    expect(screen.queryByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '华海AI农业 · 指挥大屏' })).not.toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('当前账号没有此项权限')
   } finally { view.unmount(); vi.useRealTimers() }
 })
@@ -102,7 +102,7 @@ it('uses only the intersected authorized page for the platform wallboard', async
     ], total: 1, station_count: 1, test_station_count: 0, field_station_count: 0,
       unknown_station_count: 1, gateway_count: 1, sensor_count: 2 }}))
   render(<ScreenWorkspace user={{ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] }} onLogout={vi.fn()} />)
-  expect(await screen.findByRole('heading', { name: '华海AI农业物联网 · 指挥大屏' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: '华海AI农业 · 指挥大屏' })).toBeInTheDocument()
   expect(screen.getByLabelText('当前页平台基地统计')).toHaveTextContent('已发布大屏')
   expect(screen.getByRole('navigation', { name: '已发布基地大屏快捷入口' }).querySelector('a')).toHaveAttribute('href', '/screens/base/a')
   await waitFor(() => expect(document.querySelectorAll('.screen-map-marker')).toHaveLength(1))
@@ -141,7 +141,7 @@ it('does not show a late response from the previously selected base',async()=>{l
 it('keeps a published read failure visible instead of disguising it as demo',async()=>{http.request.mockImplementation(path=>String(path).includes('/snapshot')?Promise.reject(new Error('ADMIN_NETWORK_UNAVAILABLE')):pondRead(path));show();await choose();expect(await screen.findAllByText('读取暂未成功，请重试')).not.toHaveLength(0);expect(screen.queryByText(/DEMO/)).not.toBeInTheDocument();expect(screen.queryByText('6.25 mg/L')).not.toBeInTheDocument()})
 it('empty pond metrics never generate demo curves or query legacy production history',async()=>{snapshots.get(pondIds.base)!.observations=[];show();await choose();expect(screen.queryByText('6.25 mg/L')).not.toBeInTheDocument();expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument();expect(http.request.mock.calls.every(([path])=>!String(path).includes('/series?'))).toBe(true);expect(api.read.mock.calls.every(([path])=>!String(path).includes('/series?'))).toBe(true)})
 it('empty metrics retain only this pond real alerts while disabled modules stay explicit',async()=>{const s=snapshots.get(pondIds.base)!;s.observations=[];s.alert_page=pondSnapshot().alert_page;s.alerts=pondSnapshot().alerts;catalogs.get(pondIds.base)!.config.modules=['alerts'];s.module_status={...s.module_status,metrics:'DISABLED',devices:'DISABLED',trends:'DISABLED',alerts:'OK'};show();await choose();expect(await screen.findAllByText('溶氧偏低')).not.toHaveLength(0);expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument();expect(screen.queryByText('6.25 mg/L')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'全部指标与趋势'}));expect(screen.getByText('本塘未启用历史趋势')).toBeVisible()})
-it('before publication does not read base telemetry/latest or manufacture a pond',async()=>{published=false;show();await screen.findByRole('heading',{name:'华海AI农业物联网 · 指挥大屏'});expect(screen.getByLabelText('选择塘口')).toBeDisabled();expect(http.request).not.toHaveBeenCalled();expect(api.read.mock.calls.every(([path])=>!String(path).includes('telemetry/latest'))).toBe(true);expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument()})
+it('before publication does not read base telemetry/latest or manufacture a pond',async()=>{published=false;show();await screen.findByRole('heading',{name:'华海AI农业 · 指挥大屏'});expect(screen.getByLabelText('选择塘口')).toBeDisabled();expect(http.request).not.toHaveBeenCalled();expect(api.read.mock.calls.every(([path])=>!String(path).includes('telemetry/latest'))).toBe(true);expect(screen.queryByText(/DEMO 演示模式/)).not.toBeInTheDocument()})
 it('keeps base directory stats separate from pond values and public map context',async()=>{show();await choose();expect([...screen.getByLabelText('当前塘口监测概览').querySelectorAll('article span')].map(item=>item.textContent)).toEqual(['测点','通道','网关','探头','活动预警']);expect(screen.getByLabelText('当前塘口监测概览')).toHaveTextContent('活动预警');expect(screen.queryByText('登记网关')).not.toBeInTheDocument();expect(screen.queryByText('登记传感器')).not.toBeInTheDocument();expect(screen.getByText('基地公共地图与遥感')).toBeVisible();expect(screen.getByRole('button',{name:'查看基地遥感'})).toBeVisible();expect(screen.getByRole('region',{name:'传感器最近读数'})).toBeVisible()})
 it('loads only one pond snapshot and lights categories together after its valid result',async()=>{let finish!:(v:unknown)=>void;http.request.mockImplementation(path=>String(path).includes('/snapshot')?new Promise(resolve=>{finish=resolve}):pondRead(path));show();await choose();expect(sensingButton('水体')).toHaveAttribute('data-active','false');expect(http.request.mock.calls.filter(([path])=>String(path).includes('/snapshot'))).toHaveLength(1);await act(async()=>finish(snapshots.get(pondIds.base)));expect(sensingButton('水体')).toHaveAttribute('data-active','true');expect(api.read.mock.calls.some(([path])=>String(path).includes('/bootstrap')||String(path).includes('/snapshot'))).toBe(false)})
 it('partial reads use only returned pond observations and a confirmed empty clears highlights',async()=>{vi.useFakeTimers();show();await act(async()=>{});fireEvent.change(screen.getByLabelText('选择塘口'),{target:{value:pondIds.a}});await act(async()=>{});expect(sensingButton('水体')).toHaveAttribute('data-active','true');snapshots.get(pondIds.base)!.observations=[];snapshots.get(pondIds.base)!.module_status.metrics='PARTIAL_UNAVAILABLE';await act(async()=>vi.advanceTimersByTimeAsync(5000));expect(sensingButton('水体')).toHaveAttribute('data-active','false');snapshots.get(pondIds.base)!.module_status.metrics='NO_DATA';await act(async()=>vi.advanceTimersByTimeAsync(5000));expect(sensingButton('水体')).toHaveAttribute('data-active','false')})
