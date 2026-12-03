@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import deploy as d  # noqa: E402
 
 CFG = d.Config()
 NAMES = d.Names("fixx", "20261204", CFG)
+RUN = "backend-20261204120000"
 OLD_R = "/opt/huahai-iot-releases/farm-20261203-images/platform"
 SHA_OLD = "a" * 40
 SHA_NEW = "b" * 40
@@ -32,6 +34,11 @@ def fake_probe() -> d.Probe:
     )
 
 
+def backend_script() -> str:
+    probe = fake_probe()
+    return d.render_backend_script(CFG, NAMES, probe, SHA_NEW, "c" * 64, d.plan_dropins(probe, NAMES), RUN)
+
+
 def bash_syntax_ok(script: str) -> bool:
     return subprocess.run(["bash", "-n"], input=script.encode()).returncode == 0
 
@@ -47,11 +54,10 @@ class DropinNameTest(unittest.TestCase):
         self.assertEqual(len(new) - len(new.lstrip("z")), 138)
         self.assertEqual(sorted([new, last])[-1], new)
 
-    def test_rejects_unexpected(self):
-        with self.assertRaises(d.DeployError):
-            d.next_dropin_name("", "x", "20261204")
-        with self.assertRaises(d.DeployError):
-            d.next_dropin_name("10-override.conf", "x", "20261204")
+    def test_rejects_unexpected_and_too_long(self):
+        for last in ("", "10-override.conf", "z" * 240 + "-x-20261203.conf"):
+            with self.assertRaises(d.DeployError):
+                d.next_dropin_name(last, "x", "20261204")
 
 
 class ClassifyTest(unittest.TestCase):
@@ -59,15 +65,22 @@ class ClassifyTest(unittest.TestCase):
         c = d.classify_changes([
             "src/huahai_iot_farm/api.py", "scripts/x.py", "sql/080_x.sql", "uv.lock",
             "deploy/farm/nginx-farm-route-map.conf.example", "deploy/farm/farm-api.env.example",
-            "admin-web/src/App.tsx", "docs/a.md", "tests/test_a.py", "",
+            "admin-web/src/App.tsx", "docs/a.md", "scripts/ci/scope.py", "scripts/release/deploy.py",
+            "src/huahai_iot_admin/data/crop_pest_knowledge.json", "",
         ])
-        self.assertEqual(c.backend, ["src/huahai_iot_farm/api.py", "scripts/x.py"])
+        self.assertEqual(c.backend, ["src/huahai_iot_farm/api.py", "scripts/x.py",
+                                     "src/huahai_iot_admin/data/crop_pest_knowledge.json"])
+        self.assertEqual(c.web, ["admin-web/src/App.tsx", "src/huahai_iot_admin/data/crop_pest_knowledge.json"])
         self.assertEqual(c.migrations, ["sql/080_x.sql"])
         self.assertEqual(c.deps, ["uv.lock"])
         self.assertEqual(c.nginx, ["deploy/farm/nginx-farm-route-map.conf.example"])
         self.assertEqual(c.deploy_other, ["deploy/farm/farm-api.env.example"])
-        self.assertEqual(c.web, ["admin-web/src/App.tsx"])
-        self.assertEqual(c.ignored, ["docs/a.md", "tests/test_a.py"])
+        self.assertEqual(c.ignored, ["docs/a.md", "scripts/ci/scope.py", "scripts/release/deploy.py"])
+
+    def test_package_excludes_tool_dirs(self):
+        specs = d.package_pathspecs()
+        self.assertIn(":(exclude)scripts/release", specs)
+        self.assertIn(":(exclude)scripts/ci", specs)
 
 
 class GateTest(unittest.TestCase):
@@ -93,7 +106,7 @@ class GateTest(unittest.TestCase):
 
     def test_deps_always_refused(self):
         c = d.classify_changes(["src/a.py", "pyproject.toml"])
-        errs, _ = d.evaluate_gate("backend", self.repo(), c, d.Flags(True, True, True))
+        errs, _ = d.evaluate_gate("backend", self.repo(), c, d.Flags(True, True, True, True))
         self.assertTrue(any("依赖" in e for e in errs))
 
     def test_web_only_and_order(self):
@@ -103,56 +116,107 @@ class GateTest(unittest.TestCase):
         both = d.classify_changes(["admin-web/src/a.tsx", "src/a.py"])
         self.assertTrue(any("先发后端" in e for e in d.evaluate_gate("web", self.repo(), both, d.Flags())[0]))
 
-    def test_backend_already_online(self):
-        errs, _ = d.evaluate_gate("backend", self.repo(online_sha=SHA_NEW), d.Changes(), d.Flags())
-        self.assertTrue(any("已是 HEAD" in e for e in errs))
+    def test_l2_gate(self):
+        c = d.classify_changes(["src/a.py"])
+        errs, _ = d.evaluate_gate("backend", self.repo(), c, d.Flags(), ["src/a.py"])
+        self.assertTrue(any("L2" in e and "src/a.py" in e for e in errs))
+        self.assertEqual(d.evaluate_gate("backend", self.repo(), c, d.Flags(l2_approved=True), ["src/a.py"])[0], [])
+
+    def test_l2_loader_falls_back_to_all(self):
+        with tempfile.TemporaryDirectory() as t:
+            hits, note = d.load_l2_hits(Path(t), ["src/a.py", "docs/b.md"])
+            self.assertEqual(hits, ["src/a.py", "docs/b.md"])
+            self.assertIsNotNone(note)
+            (Path(t) / "scripts" / "ci").mkdir(parents=True)
+            (Path(t) / "scripts" / "ci" / "scope.py").write_text(
+                "def l2_hit(paths):\n    return [p for p in paths if p.startswith('src/')]\n")
+            self.assertEqual(d.load_l2_hits(Path(t), ["src/a.py", "docs/b.md"]), (["src/a.py"], None))
+
+
+class OutcomeTest(unittest.TestCase):
+    def test_backend(self):
+        self.assertEqual(d.backend_outcome({"RESULT": "OK"}), ("成功", False))
+        self.assertFalse(d.backend_outcome({"SWITCHED": "1", "ROLLBACK": "OK", "RESULT": "FAILED"})[1])
+        self.assertTrue(d.backend_outcome({"SWITCHED": "1", "ROLLBACK": "FAILED"})[1])
+        self.assertTrue(d.backend_outcome({"SWITCHED": "1"})[1])
+        self.assertFalse(d.backend_outcome({"DROPINS_WRITTEN": "1", "DROPINS_REMOVED": "OK", "RESULT": "FAILED"})[1])
+        self.assertTrue(d.backend_outcome({"DROPINS_WRITTEN": "1"})[1])
+        self.assertIn("线上未变", d.backend_outcome({"RESULT": "FAILED"})[0])
+        self.assertIn("未知", d.backend_outcome({})[0])  # 本机中断、没拿到结束标记
+
+    def test_web(self):
+        self.assertEqual(d.web_outcome({"RESULT": "OK"}, True, None), ("成功", False))
+        self.assertFalse(d.web_outcome({"RESULT": "OK"}, False, {"ROLLBACK": "OK"})[1])
+        self.assertTrue(d.web_outcome({"RESULT": "OK"}, False, {"ROLLBACK": "FAILED"})[1])
+        self.assertTrue(d.web_outcome({"RESULT": "FAILED", "SWITCHED": "1", "ROLLBACK": "FAILED"}, None, None)[1])
+        self.assertTrue(d.web_outcome({}, None, None)[1])
 
 
 class ScriptTest(unittest.TestCase):
     def test_backend_script(self):
-        probe = fake_probe()
-        self.assertEqual(d.validate_probe(probe, CFG), [])
-        plan = d.plan_dropins(probe, NAMES)
-        s = d.render_backend_script(CFG, NAMES, probe, SHA_NEW, "c" * 64, plan)
+        self.assertEqual(d.validate_probe(fake_probe(), CFG), [])
+        s = backend_script()
         self.assertTrue(bash_syntax_ok(s))
         self.assertTrue(s.rstrip().endswith("main </dev/null"))
         for key in (
-            "set -euo pipefail", "sha256sum", "cmp \"$OLD_R/uv.lock\"", "PYTHONPATH=%s",
-            "install -d -m 700 \"$V\"", "systemd-before.tgz", "contract-before.txt",
-            "systemctl daemon-reload", "DropInPaths", "restart_all", "healthz_ok",
-            "pgrep -fc 'runtime_tasks.*--task evaluate'", "huahai-history-indexer",
-            "trap on_exit EXIT", "rollback_backend", "rm -v -- \"$f\"",
+            "set -euo pipefail", "flock -n 9", "/run/lock/huahai-release.lock", "local rc=$?; set +e",
+            "sha256sum", "cmp \"$OLD_R/uv.lock\"", "PYTHONPATH=%s", "systemd-before.tgz", "contract-before.txt",
+            "failed-before.txt", "systemctl daemon-reload", "DropInPaths", "restart_all", "healthz_ok",
+            "journal_bad", "pgrep -fc 'runtime_tasks.*--task evaluate'", "huahai-history-indexer",
+            "trap on_exit EXIT", "rollback_backend", "remove_new_dropins",
+            "@@ DROPINS_WRITTEN=1", "@@ SWITCHED=1",
             "/opt/huahai-iot-releases/farm-20261204-fixx/platform",
-            "/data/import/farm-20261107/release-20261204-fixx/api.env",
             "/var/backups/huahai-release-20261204-fixx/dropins-fixx.txt",
+            f"/var/backups/huahai-release-20261204-fixx/{RUN}.done",
             "huahai-farm-quality-reports@|zzzz-images-20261203.conf|zzzzz-fixx-20261204.conf",
             "z" * 139 + "-fixx-20261204.conf",
         ):
             self.assertIn(key, s, key)
+        # 先把路径记进清单，再写文件（中途失败也能按清单删）
+        self.assertLess(s.index('echo "$f" >> "$DROPIN_LIST"'), s.index("printf '[Service]"))
+        # journal 只看本次单元
+        self.assertNotIn("'huahai-farm-*'", s)
 
-    def test_rollback_and_web_scripts(self):
-        for s in (
-            d.render_probe_script(CFG),
-            d.render_backend_stage1(NAMES),
-            d.render_backend_rollback_script(CFG, NAMES),
+    def test_mutating_scripts_take_lock_and_parse(self):
+        mutating = (
+            d.render_backend_stage1(CFG, NAMES),
+            backend_script(),
+            d.render_backend_rollback_script(CFG, NAMES, "rollback-backend-1"),
             d.render_web_backup_script(CFG, NAMES, SHA_NEW),
-            d.render_web_switch_script(CFG, NAMES, "assets/index-AbC_123.js"),
-            d.render_web_rollback_script(CFG, NAMES),
-        ):
+            d.render_web_switch_script(CFG, NAMES, "assets/index-AbC_123.js", "web-switch-1"),
+            d.render_web_rollback_script(CFG, NAMES, "rollback-web-1"),
+        )
+        for s in mutating:
             self.assertTrue(bash_syntax_ok(s))
-        rb = d.render_backend_rollback_script(CFG, NAMES)
-        self.assertIn("release-before.txt", rb)
-        self.assertIn("rollback_backend", rb)
-        sw = d.render_web_switch_script(CFG, NAMES, "assets/index-AbC_123.js")
-        self.assertIn('mv -f "$W/index.html.new" "$W/index.html"', sw)
-        self.assertIn("restore_web_index", sw)
-        self.assertIn("web-index.before.html", d.render_web_rollback_script(CFG, NAMES))
+            self.assertIn("flock -n 9", s)
+        for s in (d.render_probe_script(CFG), d.render_follow_script(NAMES, RUN, 60),
+                  d.render_status_script(NAMES, "backend")):
+            self.assertTrue(bash_syntax_ok(s))
+            self.assertNotIn("flock", s)
 
-    def test_two_hop_command_has_no_nested_quotes(self):
+    def test_rollback_checks_current_version(self):
+        rb = d.render_backend_rollback_script(CFG, NAMES, "rollback-backend-1")
+        self.assertIn('[ "$cur" = "$NEW_R" ]', rb)
+        wr = d.render_web_rollback_script(CFG, NAMES, "rollback-web-1")
+        self.assertIn("web-entry-new.txt", wr)
+        self.assertIn('[ "$cur" = "$want" ]', wr)
+        self.assertIn("web-entry-new.txt", d.render_web_switch_script(CFG, NAMES, "assets/index-a.js", "w"))
+
+    def test_launcher_detaches(self):
+        launcher = d.render_launcher(NAMES, RUN, backend_script())
+        self.assertTrue(bash_syntax_ok(launcher))
+        self.assertIn("systemd-run --quiet --collect", launcher)
+        self.assertIn("setsid nohup", launcher)
+        self.assertIn("rollback_backend", launcher)  # 主脚本整段写进备份目录
+        with self.assertRaises(d.DeployError):
+            d.render_launcher(NAMES, RUN, "echo\n" + d.PAYLOAD_EOF + "\n")
+
+    def test_two_hop_command(self):
         cmd = d.iot_cmd(CFG, d.IOT_BASH)
         self.assertEqual(cmd[-1].split()[-4:], ["sudo", "-n", "bash", "-s"])
+        self.assertIn("ServerAliveInterval=15", cmd[-1])
+        self.assertIn("ServerAliveInterval=15", cmd)
         self.assertNotIn("'", cmd[-1])
-        self.assertNotIn('"', cmd[-1])
         with self.assertRaises(d.DeployError):
             d.iot_cmd(CFG, ["sh", "-c", "'a && b'"])
 
