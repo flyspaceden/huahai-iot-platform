@@ -2,7 +2,7 @@
 
 ## 0. 先判档
 
-每个任务先按 `docs/operations/release-tiers.md` 判 L0 / L1 / L2，并在 PR 里写明；拿不准往高一档。main 等于线上：分支开发 → PR → CI 通过 → 合并 main → 只从 main HEAD 发布，发布前确认线上 RELEASE-SHA 是 main HEAD 的祖先。审查要点见根目录 `REVIEW.md`。
+每个任务先按 `docs/operations/release-tiers.md` 判 L0 / L1 / L2，并在 PR 里写明；拿不准往高一档。线上来自 main：分支开发 → PR → CI 通过 → 合并 main → 只从 main HEAD 发布；线上必须始终是 main 的祖先（main 上可能有已合并未发布的改动）。审查要点见根目录 `REVIEW.md`。
 
 - **L0**（只改文案/样式/图片/文档，≤10 个文件，不新增代码文件，不碰 L2 路径）：不审查，CI 通过即合并；用户已说上线就直接发布。
 - **L1**（普通功能和修复）：一轮审查（只看主要功能和权限安全），只跑相关测试；用户已说上线就发布，否则先问。

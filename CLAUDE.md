@@ -24,4 +24,5 @@
 
 ## 改动分档与发布（2026-12-03）
 
-- 每个任务先按 `docs/operations/release-tiers.md` 判 L0 / L1 / L2，审查要点见 `REVIEW.md`；main = 线上，只从 main HEAD 发布。
+- 每个任务先按 `docs/operations/release-tiers.md` 判 L0 / L1 / L2，审查要点见 `REVIEW.md`；只从 main HEAD 发布，线上必须始终是 main 的祖先。
+- 优先关系：单个改动按分档规则决定审查强度；按实施计划分任务开发时，沿用上面“按计划执行多任务开发的固定方式”；两者都适用时取更严的。
