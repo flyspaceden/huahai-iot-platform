@@ -39,3 +39,6 @@ outputs/
 
 # 前端工具缓存
 /.cache/
+
+# 发布脚本目录（上面的 release/ 规则会误伤）
+!scripts/release/
