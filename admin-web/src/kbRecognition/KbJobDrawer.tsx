@@ -157,9 +157,12 @@ export function KbJobDrawer({ api, client, company, jobId, config, retryAllowed,
     {opError && <p role="alert">{opError}</p>}
   </div>
 
-  const footer = job && (!isKbTerminal(job.state) || (retryAllowed && job.caps.retry)) ? <>
-    {!isKbTerminal(job.state) && <Button loading={busy === 'refresh'} disabled={busy !== null && busy !== 'refresh'} onClick={() => { setNotice(''); setOpError(''); read(job.job_id, true) }}>刷新</Button>}
-    {retryAllowed && job.caps.retry && <Button variant="primary" loading={busy === 'retry'} disabled={busy !== null && busy !== 'retry'} onClick={retry}>重新识别</Button>}
+  // 重新识别只给已结束的记录：排队/识别中时 caps.retry 与状态无关，避免再发起一次付费调用
+  const terminal = job ? isKbTerminal(job.state) : false
+  const canRetry = Boolean(job && terminal && retryAllowed && job.caps.retry)
+  const footer = job && (!terminal || canRetry) ? <>
+    {!terminal && <Button loading={busy === 'refresh'} disabled={busy !== null && busy !== 'refresh'} onClick={() => { setNotice(''); setOpError(''); read(job.job_id, true) }}>刷新</Button>}
+    {canRetry && <Button variant="primary" loading={busy === 'retry'} disabled={busy !== null && busy !== 'retry'} onClick={retry}>重新识别</Button>}
   </> : undefined
 
   return <Drawer open={Boolean(jobId)} onClose={onClose} title="识别详情" size="lg" footer={footer}>
