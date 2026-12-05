@@ -12,37 +12,54 @@ from . import ai_report_standards as std
 from .pond_map_provider import bounded_https
 from .quality_report_llm import BailianReportAnalysis
 
-PROMPT_VERSION = "AI_REPORT_INTERPRETATION_2"
+PROMPT_VERSION = "AI_REPORT_INTERPRETATION_3"
 MAX_ITEMS = 4
 MAX_TEXT = 160
+MAX_RENDERED = 400  # 占位符展开后的整句上限
 _LOG = logging.getLogger(__name__)
 # 模型不写数，要用数时写占位符 {证据id}，由程序换成该证据的“名称 数值 单位”
 _PLACEHOLDER = re.compile(r"\{([A-Za-z0-9_.]{1,80})\}")
 _SLOT = "\ufffc"  # 占位符抹掉后留的记号，便于判断它前后紧挨的字
 # 本报告引用的标准编号：只能原样写，核对前整串抹掉
 _STANDARD_CODES = tuple(code for code, _name in std.STANDARDS.values())
-# 中文数字（含大写、俗写）；不用 str.isnumeric()，它把“参”“什”“兆”“陌”也算数字
-_CN_NUMERALS = set("零〇一二两三四五六七八九十百千万亿廿卅卌"
-                   "壹贰叁叄肆伍陆柒捌玖拾佰仟仨俩兩萬億貳貮陸弌弍弎亖卄幺")
-# 含中文数字的普通词，整词豁免（“一下午”“十分钟”“第一天”不豁免）
+# 以下规则都在“去掉全部空白”的原文上判断；原文里的数字一律不许出现，默认拒、白名单放行
+# 计量单位和量词（占位符后紧跟、普通词后紧跟时都算数量）；排除“天气”“日期”“时间”等常用词
+_UNIT = (
+    "(?:小时|钟头|分钟|摄氏度|毫米|厘米|千米|公里|毫升|毫克|公斤|星期|礼拜|禮拜"
+    "|天(?!气)|日(?!期)|周|週|月(?!份)|年|旬|季(?!节)|夜|晚|午|钟|刻|分(?!析|布|别)|秒"
+    "|时(?!间|段|候|期|刻)|次|场|级|級|度|倍|口|塘(?!口)|个|個|成(?!因|为|长)|米|升|克|斤|吨|亩|℃|℉|°|%|％)"
+)
+# 含中文数字或“几/数/负/陆”的普通词，整词放行；后面紧跟单位时不放行（“一些天”“同一天”“十分钟”）
 _PLAIN_WORDS = re.compile(
-    "一些|一直|一般|一致|一起|一旦|一下(?!午)|一样|一定|一切|一部分|一段|一律|零星"
-    "|同一|统一|唯一|逐一|不一|万一|之一|进一步|第一(?![个天日周月季年期号])|十分(?!钟)"
+    "(?:一些|一直|一般|一致|一起|一旦|一下子|一下(?!午)|一样|一定|一切|一部分|一段|一律|零星"
+    "|同一|统一|唯一|逐一|不一|万一|之一|进一步|第一次|第一时间|十分|几乎|数据|数值|陆续"
+    "|负责|负荷|负担|负面|负载|胜负|抱负|欺负|辜负|参照|参考|参见|什么|陌生|征兆|预兆)(?!" + _UNIT + ")"
 )
-# 负号、正负号：Unicode Pd 类之外再补这些
-_MINUS_LIKE = set("\u2212\u207b\u208b\u2796\u02d7\u00b1\u2213")
-# “负”只许出现在这些词里
-_FU_WORDS = re.compile("负责|负荷|负担|负面|负载|胜负|抱负|欺负|辜负")
-# 不定量：半/几/数 后面跟量词、计量单位或“成”
-_VAGUE = re.compile(
-    "[半几数]\\s*(?:个|成|天|日|周|月|年|旬|季|夜|晚|礼拜|星期|小时|钟头|刻|分钟|秒"
-    "|次|场|级|度|倍|口|塘|毫米|厘米|米|公里|千米)"
+# 算作数字、但 unicodedata.numeric 查不出的字：俗写、繁体、异体、表情
+_EXTRA_NUMERALS = set("两兩俩倆仨双雙半几幾数數個负負皕廾弐壱〸〹〺🔟💯")
+# 负号、正负号（Unicode Pd 类之外再补这些）和百分号、千分号；其他符号类（S*）本来就整体拒
+_MINUS_LIKE = set("\u2212\u207b\u208b\u2796\u02d7\u00b1\u2213%％‰‱")
+# 相对数量、约数、日期位置词，出现即丢
+_VAGUE_WORDS = re.compile(
+    "零下|冰点|分之|左右|翻倍|减半|成倍|双倍|加倍|倍|大半|过半|若干|多日|多天|多次|连日|许多"
+    "|整月|整周|全天|首日|次日|前日|月初|月中|月末|月底|上旬|中旬|下旬|期初|期末|年初|年末|年底"
+    "|[整全](?:天|日|月|周|年|夜|旬|季)"
 )
-# 占位符后面紧挨的约数字、单位、字母或百分号：会改变或含糊证据的数
+# 占位符前紧挨的约数、比较、换算、序数词，以及别的塘口代称
+_BEFORE_SLOT = re.compile(
+    "(?:约|大约|近|将近|接近|逾|超过|不足|不到|日均|每天|每日|平均|比上期|较上期|增加|减少|上升|下降"
+    "|多于|少于|多|少|高出|低出|增|减|涨|达|第|低至|高达|降至|升至|增至|跌至|塘口[A-Z]{1,3})"
+    "(?:为|是|了|到)?" + _SLOT
+)
+# 占位符后（可隔“及/或/的/之/与/和”或一个左括号、左引号）紧跟单位、约数字；或紧跟字母、另一个占位符
 _AFTER_SLOT = re.compile(
-    _SLOT + "\\s*(?:多|余|半|来|左右|上下|有余|以上|以下|出头"
-    "|[天周月年次场级度倍个口塘℃℉°%％]|小时|分钟|秒|毫米|米|公里|[A-Za-z])"
+    _SLOT + "(?:[A-Za-z]|" + _SLOT + "|[及或的之与和（(【\\[“\"「]?"
+    "(?:" + _UNIT + "|多|余|半|来(?!源|自)|上下|有余|以上|以下|出头|更多|更少|许|前后))"
 )
+# “高于/低于”只许夹在两个占位符之间
+_COMPARE = re.compile("(?<!" + _SLOT + ")(?:高于|低于)|(?:高于|低于)(?!" + _SLOT + ")")
+_ALIAS = re.compile("塘口[A-Z]{1,3}(?![A-Za-z])")
+_LETTER_WORDS = frozenset({"pH", "GB", "QX", "T"})
 _BANNED = ("用药", "投药", "药物", "确诊", "诊断", "一定", "必然")
 _KEY = re.compile(r"[A-Za-z0-9_]{1,32}\Z")
 
@@ -51,9 +68,11 @@ PROMPT = """你是养殖基地报告的辅助分析员，只返回JSON，不返�
 返回格式：{"summary":[{"text":"…","evidence_ids":["…"]}],"risks":[{"text":"…","evidence_ids":["…"]}]}。
 summary最多4句，概括本期水质、天气和预警的主要情况；risks最多4条，指出可能的风险。
 每句text不超过160字，必须在evidence_ids里标明所引的证据编号（1到8个）。
-text里不许写任何数：阿拉伯数字、中文数字、日期、百分号、正负号、“零下”都不许写。
+只用简体中文，不用英文和罗马数字。text里不许写任何数：阿拉伯数字、中文数字、日期、百分号、正负号、“零下”都不许写；
+也不写序数（第几）、分数、倍数词（翻倍、减半等）、日期位置词（月初、上旬、次日、期末等）。
 要提到某项数据时写占位符{证据id}，程序会把它换成该证据的“名称 数值 单位”整段，
-所以占位符前后不要再写名称、单位或“多、余、左右”等字；占位符只能用本句evidence_ids里的编号。
+所以占位符前后不要再写名称、单位或“多、余、左右”等字，占位符前不加“约、近、超过、不足、日均”；
+每个占位符一句里只用一次，且只能用本句evidence_ids里的编号。
 例：{"text":"本期{weather.rain_days}，{weather.rain_total}，需核查排水情况。",
 "evidence_ids":["weather.rain_days","weather.rain_total"]}
 如需写依据标准，只能原样写以下编号：""" + "、".join(_STANDARD_CODES) + """。
@@ -172,20 +191,36 @@ def _phrase(fact: dict) -> str:
     return f"{label} {fact['value']}" + ("" if unit in ("", "%") else " ") + unit + note
 
 
-def _clean(text: str) -> bool:
-    """抹掉占位符和标准编号后的模型原文里不许有任何数、正负号、约数写法。"""
+def _clean(text: str, letters: frozenset[str]) -> str | None:
+    """检查抹掉占位符后的模型原文：默认拒，只放行简体汉字、标点、白名单词和白名单字母词。
+
+    通过时返回去掉空白后的原文（供后续禁用词等检查），不通过返回 None。
+    """
+    if any(unicodedata.category(ch) == "Cf" for ch in text):  # 零宽字符、软连字符等，一律丢
+        return None
     for code in _STANDARD_CODES:
-        text = text.replace(code, " ")
-    if "零下" in text or "{" in text or "}" in text:
-        return False
-    if _VAGUE.search(text) or _AFTER_SLOT.search(text) or _FU_WORDS.sub("", text).count("负"):
-        return False
-    text = _PLAIN_WORDS.sub(" ", text)
-    for ch in text:
-        if (ch in _CN_NUMERALS or ch in _MINUS_LIKE or ch in "%％"
-                or unicodedata.category(ch) in ("Nd", "Nl", "No", "Pd")):
-            return False
-    return True
+        text = text.replace(code, "")
+    compact = "".join(text.split())  # 去掉全部空白（含全角空格、\xa0）
+    if "{" in compact or "}" in compact:
+        return None
+    if (_VAGUE_WORDS.search(compact) or _BEFORE_SLOT.search(compact) or _AFTER_SLOT.search(compact)
+            or _COMPARE.search(compact)):
+        return None
+    rest = _ALIAS.sub("塘口", compact)
+    if any(word not in letters for word in re.findall("[A-Za-z]+", rest)):
+        return None
+    for ch in _PLAIN_WORDS.sub("", rest):
+        if ch == _SLOT:
+            continue
+        if ch in _EXTRA_NUMERALS or ch in _MINUS_LIKE:
+            return None
+        if unicodedata.numeric(ch, None) is not None:  # 含“参”“什”“兆”等，只在上面的普通词里放行
+            return None
+        category = unicodedata.category(ch)
+        if not ((category[0] == "P" and category != "Pd") or "\u4e00" <= ch <= "\u9fff"
+                or (ch.isascii() and ch.isalpha())):
+            return None  # 符号、表情、其他文字、控制字符等
+    return compact
 
 
 def _valid(item, known, risk):
@@ -198,15 +233,22 @@ def _valid(item, known, risk):
         return None
     if not text or len(text) > MAX_TEXT:
         return None
-    if any(found.group(1) not in refs for found in _PLACEHOLDER.finditer(text)):
-        return None  # 占位符必须是本句所引的证据
-    if not _clean(_PLACEHOLDER.sub(_SLOT, text)):
+    slots = [found.group(1) for found in _PLACEHOLDER.finditer(text)]
+    if any(ref not in refs for ref in slots) or len(slots) != len(set(slots)):
+        return None  # 占位符必须是本句所引的证据，且一句里不重复
+    # 字母词只认 pH、GB 等和所引证据单位里的字母（mg、L、m、s、mm）
+    letters = _LETTER_WORDS | {word for ref in refs
+                               for word in re.findall("[A-Za-z]+", known[ref].get("unit") or "")}
+    compact = _clean(_PLACEHOLDER.sub(_SLOT, text), frozenset(letters))
+    if compact is None:
         return None
-    if risk and "可能" not in text and "需核查" not in text:
+    if risk and "可能" not in compact and "需核查" not in compact:
         return None
-    if any(word in text for word in _BANNED):
+    if any(word in compact for word in _BANNED):
         return None
     rendered = _PLACEHOLDER.sub(lambda found: _phrase(known[found.group(1)]), text)
+    if len(rendered) > MAX_RENDERED:
+        return None
     return {"text": rendered, "evidence_ids": list(dict.fromkeys(refs))}
 
 

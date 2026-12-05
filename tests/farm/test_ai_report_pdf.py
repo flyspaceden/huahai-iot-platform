@@ -167,3 +167,44 @@ def test_base_without_weather_station(tmp_path, payload):
     assert "本期无气象站数据" in t and "本基地无气象站" in t
     assert "各塘口每日数据完整率" in t and "各塘口和气象站" not in t
     assert "气象站自动上报" not in t
+
+
+def test_placeholder_sentences_render_with_pond_names(tmp_path, payload):
+    """模型写占位符 → 程序换成证据原文（长名称、全角括注）→ PDF 里塘口代称换回塘名。"""
+    from huahai_iot_farm.ai_report_llm import interpret
+
+    class Fake:
+        def _chat(self, prompt, body):
+            return {
+                "summary": [
+                    {
+                        "text": "{u2.do.min}，{u2.do.below3_minutes}，同期{weather.hazard.1}。",
+                        "evidence_ids": ["u2.do.min", "u2.do.below3_minutes", "weather.hazard.1"],
+                    }
+                ],
+                "risks": [
+                    {"text": "{u2.do.min}，阴雨时可能再次缺氧，需核查增氧机。", "evidence_ids": ["u2.do.min"]}
+                ],
+            }, {}
+
+    payload["ai"] = interpret({key: value for key, value in payload.items() if key != "ai"}, Fake())
+    assert payload["ai"]["state"] == "READY" and len(payload["ai"]["risks"]) == 1
+    out = tmp_path / "p.pdf"
+    render(
+        payload,
+        out,
+        variant="INSURER",
+        party="示例保险公司",
+        report_no="AIR-M01-20261117-3FA9C1",
+        version=1,
+        generated_at=AT,
+        regenerated=False,
+        photo_root=None,
+    )
+    flat = "".join(text_of(out).split())
+    assert (
+        "2号塘溶解氧最低值2.6mg/L（标准下限3），2号塘溶解氧低于3mg/L累计时长130分钟，"
+        "同期灾害性天气：大雨2026-11-23日雨量31.8mm。"
+    ) in flat
+    assert "2号塘溶解氧最低值2.6mg/L（标准下限3），阴雨时可能再次缺氧，需核查增氧机。" in flat
+    assert "塘口B" not in flat
