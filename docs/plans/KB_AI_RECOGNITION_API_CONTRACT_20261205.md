@@ -32,8 +32,10 @@
   "species": [ {"key": "fish", "name": "鱼类"}, {"key": "tilapia", "name": "罗非鱼"},
                {"key": "lychee", "name": "荔枝"}, {"key": "longan", "name": "龙眼"},
                {"key": "cherry_tomato", "name": "圣女果"}, {"key": "agarwood", "name": "沉香"} ],
-  "disclaimer": "AI 识别结果仅供参考，请结合现场检查确认" }
+  "disclaimer": "AI 识别结果仅供参考，请结合现场检查确认",
+  "caps": { "create": true, "review": false } }
 ```
+`caps.create`：当前这个人能不能发起 / 重新识别（有 `kb_recognition.create`；平台超管恒为 false）。`caps.review`：能不能看全公司记录并判对错（有 `kb_recognition.review`，或平台超管）。两端显示入口和按钮**以 `caps` 为准**，不自己从权限码推断。
 `enabled=false` 时两端入口显示“暂未开放”，不让发起；记录仍可看。`species[].name` 以后端现有品种清单的名字为准。
 
 ### 3.2 `POST /kb-recognition-jobs`（需要 `create`）
@@ -45,7 +47,7 @@
   "note": "可不传，≤200 字" }
 ```
 返回 201 + Job（§4）。同一 `client_job_id` 重发返回同一条记录（200）。
-错误：503 `KB_RECOGNITION_DISABLED`；422 `KB_RECOGNITION_SPECIES_INVALID` / `KB_RECOGNITION_ASSET_INVALID`（不是本人上传的、不是 `KB_RECOGNITION`、未校验、重复、数量不对）/ `KB_RECOGNITION_NOTE_TOO_LONG`；403/404 塘不可见。
+错误：503 `KB_RECOGNITION_DISABLED`；422 `KB_RECOGNITION_SPECIES_INVALID` / `KB_RECOGNITION_ASSET_INVALID`（不是本人上传的、不是 `KB_RECOGNITION`、未校验、重复、数量不对）/ `KB_RECOGNITION_NOTE_TOO_LONG`；塘不存在或看不到一律 **404** `KB_RECOGNITION_UNIT_NOT_FOUND`（不能用 403：小程序 `services/api.js:21` 会把公司接口的 403 当成“整个公司授权失效”锁住会话）。本约定里 403 只用于“这个人没有对应权限码”和平台只读。
 
 ### 3.3 `GET /kb-recognition-jobs`
 查询参数：`scope=mine|all`（默认 `mine`；`all` 需要 `review` 或平台超管，否则 403）、`species_key`、`state`、`reviewed=yes|no`、`unit_id`、`from`、`to`（日期，按创建时间）、`cursor`、`limit`（默认 20，最大 50）。
@@ -70,6 +72,8 @@
   - `{"type":"NOT_IN_LIBRARY","name":"自己填的名称，1～60 字"}`；
   - `{"type":"UNCLEAR"}`（照片看不清、判不了）。
 - 可以重复判断，最新一条为准。返回更新后的 Job。
+- 判 `CORRECT` 且没带 `answer` 时，Job 里 `review.answer` 的形状：AI 结果是 `CANDIDATES` → 排第一的候选（`{"type":"ENTRY",…,"name":"…"}`）；`NO_MATCH` → `{"type":"NOT_IN_LIBRARY","name":null}`（两端显示“库里没有”）；`UNCLEAR` → `{"type":"UNCLEAR"}`（两端显示“照片看不清”）。
+- 幂等：同一 `client_command_id`（3.2、3.5 的 `client_job_id` 同理）内容相同返回同一结果；内容不同返回 409 `COMMAND_PAYLOAD_CONFLICT`。
 错误：409 `KB_RECOGNITION_NOT_REVIEWABLE`（记录不是 `SUCCEEDED`）；422 `KB_RECOGNITION_ANSWER_INVALID`。
 
 ## 4 Job 对象
