@@ -40,6 +40,16 @@ _PLAIN_WORDS = re.compile(
 _STANDARD = re.compile(
     r"(?<![A-Za-z])(GB|QX|SC|NY|HJ)\s*(/\s*T)?\s*(\d+)(?:\s*[-–—]\s*(\d{2}(?:\d{2})?))?(?!\d)"
 )
+# 数后紧跟的单位 → 量纲；同一量纲内写法互通，不同量纲之间不换算（“1 周”≠“1 天”）
+_DIMENSIONS = {
+    "个小时": "小时", "小时": "小时", "时": "小时", "分钟": "分钟",
+    "个星期": "周", "星期": "周", "周": "周", "个月": "月", "月": "月", "天": "天", "日": "天",
+    "次": "次", "级": "级", "毫米": "mm", "mm": "mm", "摄氏度": "℃", "℃": "℃", "°C": "℃", "度": "℃",
+    "%": "%", "％": "%", "毫克每升": "mg/L", "mg/l": "mg/L", "米每秒": "m/s", "m/s": "m/s",
+    "口": "塘", "塘": "塘", "个": "个",
+}
+_UNIT = re.compile("|".join(re.escape(word) for word in sorted(_DIMENSIONS, key=len, reverse=True)),
+                   re.IGNORECASE)
 _CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
               "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 _CN_UNITS = {"十": 10, "百": 100, "千": 1000}
@@ -221,8 +231,23 @@ def _cn_value(run: str) -> Decimal | None:
     return Decimal(total + section)
 
 
-def _numbers(text):
-    """句中出现的数；有核对不了的写法（约数、分数、说不准的中文数字）时返回 None（整句丢掉）。"""
+def _dimension(before: str, after: str, percent: bool) -> str | None:
+    """数后紧跟的单位的量纲；日期里的“年/月/日”不算单位，没跟单位返回 None。"""
+    if percent:
+        return "%"
+    if after[:1] == "年" or (before.endswith("月") and after[:1] in "日号"):
+        return None
+    if after[:1] == "月" and re.match(rf"月\s*[\d{_CN}]+\s*[日号]", after):
+        return None
+    unit = _UNIT.match(after)
+    return _DIMENSIONS[unit.group(0).lower() if unit.group(0).isascii() else unit.group(0)] if unit else None
+
+
+def _numbers(text, default_unit=None):
+    """句中出现的数，每个记作（数值, 量纲）；有核对不了的写法（约数、分数、说不准的中文数字）时返回 None。
+
+    default_unit 只给证据用：证据自带的单位套到没跟单位的数上（如“降雨天数 1”记作 1 天）。
+    """
     if _FRACTION.search(text):
         return None
     text = _STANDARD.sub(lambda found: "＿" if _standard_key(found) in _KNOWN_STANDARDS else found.group(0),
@@ -253,7 +278,10 @@ def _numbers(text):
             minus = not (joined or dash)
         if found.group("below") or minus:
             value = -value
-        out.add(value)
+        dimension = _dimension(before, after, bool(found.group("pct") or found.group("cheng")))
+        if dimension is None and default_unit:
+            dimension = _dimension("", default_unit, False)
+        out.add((value, dimension))
     return out
 
 
@@ -275,12 +303,21 @@ def _valid(item, known, risk):
         return None
     allowed = set()
     for ref in refs:
-        allowed |= _numbers(known[ref]["label"] + " " + known[ref]["value"]) or set()
-    if any(type(value) is Decimal and value < 0 for value in allowed):
+        fact = known[ref]
+        allowed |= _numbers(fact["label"] + " " + fact["value"], fact.get("unit")) or set()
+    values = {pair[0] for pair in allowed if type(pair) is tuple}
+    if any(value < 0 for value in values):
         allowed.add(_BELOW_ZERO)
     used = _numbers(text)
-    if used is None or not used <= allowed:
+    if used is None:
         return None
+    for pair in used:
+        # 句中数跟了单位：证据里必须有同值同量纲的数；没跟单位：只核对数值
+        if pair == _BELOW_ZERO or pair[1]:
+            if pair not in allowed:
+                return None
+        elif pair[0] not in values:
+            return None
     if risk and "可能" not in text and "需核查" not in text:
         return None
     if any(word in text for word in _BANNED) or _LONG_DIGITS.search(text):

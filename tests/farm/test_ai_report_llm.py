@@ -243,3 +243,28 @@ def test_unknown_standard_code_numbers_are_checked():
     assert not _probe("对照 GB 3838-2002，降雨一天。", RAIN)
     # 标准原文里的“16 小时”不在事实里，按普通数丢掉（宁丢不错）
     assert not _probe("GB 11607-89 要求一天中 16 小时以上溶解氧大于 5 mg/L。", "u1.do.min")
+
+
+@pytest.mark.parametrize("text", ["降雨一周。", "降雨一个月。", "降雨 1 小时。", "降雨1周。",
+                                  "降雨一个星期。", "降雨 1 次。", "降雨 1 mm。"])
+def test_unit_must_match_evidence_dimension(text):
+    # 事实是“降雨 1 天”：数值相同但量纲不同，不换算，直接丢
+    assert not _probe(text, RAIN)
+
+
+@pytest.mark.parametrize("text, ids", [
+    ("降雨一天。", [RAIN]), ("大雨 1 天。", [RAIN]), ("降雨1日。", [RAIN]), ("最低气温 2 ℃。", [TMIN]),
+    ("最低气温两摄氏度。", [TMIN]), ("出现参照十二级的大风。", ["weather.hazard.1"]),
+    ("塘口A溶解氧最低 2.6 mg/L，低于 3 毫克每升。", ["u1.do.min"]),
+    ("塘口B数据完整率 90%。", ["u2.completeness"]), ("最低气温出现在12月3日。", [TMIN, "weather.tmin_day"]),
+    ("塘口B pH 在 6.5–8.5 之间。", ["u2.ph.range"]),
+])
+def test_same_dimension_still_passes(text, ids):
+    assert _probe(text, *ids)
+
+
+def test_unit_mismatch_across_facts():
+    assert not _probe("最低气温 2 天。", TMIN)                         # ℃ 写成天
+    assert not _probe("瞬时风速 33.0 mm。", "weather.hazard.1")        # m/s 写成 mm
+    assert not _probe("塘口A低于 3 mg/L 累计 130 小时。", "u1.do.below3_minutes")  # 分钟写成小时
+    assert _probe("塘口A低于 3 mg/L 累计 130 分钟。", "u1.do.below3_minutes")
