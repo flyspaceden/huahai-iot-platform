@@ -15,7 +15,8 @@
 --   farm.ai_report_claim() → {job_id, lease_token, report_id, grant_id, station_id, kind, index, period_start,
 --        period_end, insurer_no, company_no, data_cutoff_at, attempts, reason, next_version, llm_attempted_at,
 --        llm_input_sha256, llm_result} | NULL
---        FOR UPDATE SKIP LOCKED 领一条：PENDING；RUNNING 且租约已过期；FAILED 且 attempts < 3 且到了重试时间
+--        先把租约已过期且已领满 3 次的 RUNNING 任务收尾成 FAILED（报告也 FAILED，已有版本不动）；
+--        再 FOR UPDATE SKIP LOCKED 领一条：PENDING；RUNNING 且租约已过期且 attempts < 3；FAILED 且 attempts < 3 且到了重试时间
 --        （lease_until，同 108 的写法）且这份报告没有别的未完成任务、也没有更新的任务。租约 600 秒、attempts+1；
 --        data_cutoff_at 只在第一次领取时写（之后重领不变）；next_version = latest_version + 1
 --   farm.ai_report_renew(p_job, p_token) → boolean       续租 600 秒；租约不对或已过期返回 false
@@ -42,7 +43,8 @@
 --        p_retry_seconds（1–86400）给了且 attempts < 3 时到点可重领；否则不再重试，报告也 FAILED
 --   租约不对（别家公司、令牌不符、不是 RUNNING、已过期）：context / save_llm / finish / empty / fail 报
 --   HUAI_REASON:REPORT_LEASE_CONFLICT；读数两个函数报 HUAI_REASON:RESOURCE_NOT_FOUND（同原函数）。
---   授权此刻已不可出（收回、去掉 DOCUMENTS、塘都停用等）：context 报 HUAI_REASON:RESOURCE_NOT_FOUND。
+--   授权此刻已不可出（收回、去掉 DOCUMENTS、塘都停用等），或报告的保险期起始日已不是授权此刻的 insured_from：
+--   context 报 HUAI_REASON:RESOURCE_NOT_FOUND，读数两个函数也拒绝，finish 报 VALIDATION_FAILED。
 --
 --   可出报告的条件（grants / enqueue / context 共用，见内部函数 farm.ai_report_scope_units）：授权未收回、保险期
 --   已填、categories 含 DOCUMENTS；保险公司 ACTIVE；公司 ACTIVE、水产养殖、不是测试公司（source_type 不是
@@ -57,7 +59,8 @@
 --
 --   改动的已有函数：
 --   farm.runtime_task_scopes  取 076 的定义逐字保留，只改两处：允许的任务名加 'ai-reports'；CASE 加一支
---        WHEN 'ai-reports' THEN 这家公司有未收回、已填保险期的授权。属主、SECURITY DEFINER、search_path、授权不变；
+--        WHEN 'ai-reports' THEN 这家公司有未收回、已填保险期的授权，或有可领的报告任务（授权后来收回 / 清空
+--        保险期时，任务进程仍会领到它，context 报 RESOURCE_NOT_FOUND 后不再重试地记失败，不会一直 PENDING）。属主、SECURITY DEFINER、search_path、授权不变；
 --        它不在历史投影函数指纹契约内（见 076 的核对）。
 --
 -- 属主：读数两个函数 huahai_farm_iot_read_owner，其余 huahai_owner（照 108 的 quality_report_* 租约函数）；
@@ -110,7 +113,11 @@ RETURNS TABLE(station_id uuid, unit_ids uuid[], period_from_ms bigint, period_un
     SET search_path TO 'pg_catalog'
     AS $$
   SELECT r.station_id,
-         ARRAY(SELECT x.unit_id FROM farm.ai_report_scope_units(r.grant_id, r.station_id) x ORDER BY x.unit_id),
+         -- 报告须属于授权此刻的保险期（保险期改过后，旧保险期的任务不能再读数、出报告）
+         ARRAY(SELECT x.unit_id FROM farm.ai_report_scope_units(r.grant_id, r.station_id) x
+               WHERE EXISTS (SELECT 1 FROM farm.insurer_grants g
+                             WHERE g.grant_id = r.grant_id AND g.insured_from = r.insured_from)
+               ORDER BY x.unit_id),
          (extract(epoch FROM ((r.period_start - 1)::timestamp AT TIME ZONE 'Asia/Shanghai')) * 1000)::bigint,
          (extract(epoch FROM ((r.period_end + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')) * 1000)::bigint,
          j.data_cutoff_at
@@ -225,10 +232,23 @@ DECLARE
   r farm.ai_reports%ROWTYPE;
 BEGIN
   IF farm.company() IS NULL THEN RETURN NULL; END IF;
+  -- 先收尾：租约已过期且已领满 3 次的任务（进程反复中断）不再重领，任务和报告都记 FAILED；已有版本不动
+  WITH dead AS (
+    UPDATE farm.ai_report_jobs x
+    SET status = 'FAILED', error = '租约多次过期（生成进程反复中断），已领满 3 次，不再重试',
+        lease_token = NULL, lease_until = NULL, updated_at = clock_timestamp()
+    WHERE x.job_id IN (SELECT d.job_id FROM farm.ai_report_jobs d
+                       WHERE d.organization_id = farm.company() AND d.status = 'RUNNING' AND d.attempts >= 3
+                         AND d.lease_until <= clock_timestamp()
+                       FOR UPDATE SKIP LOCKED)
+    RETURNING x.report_id)
+  UPDATE farm.ai_reports rp SET state = 'FAILED', updated_at = clock_timestamp()
+  WHERE rp.report_id IN (SELECT dead.report_id FROM dead);
+
   SELECT x.job_id INTO v_job FROM farm.ai_report_jobs x
   WHERE x.organization_id = farm.company()
     AND (x.status = 'PENDING'
-         OR (x.status = 'RUNNING' AND x.lease_until <= clock_timestamp())
+         OR (x.status = 'RUNNING' AND x.attempts < 3 AND x.lease_until <= clock_timestamp())
          OR (x.status = 'FAILED' AND x.attempts < 3 AND x.lease_until <= clock_timestamp()
              AND NOT EXISTS (SELECT 1 FROM farm.ai_report_jobs o
                              WHERE o.report_id = x.report_id AND o.job_id <> x.job_id
@@ -292,7 +312,8 @@ BEGIN
   SELECT * INTO g FROM farm.insurer_grants x WHERE x.grant_id = r.grant_id;
   SELECT jsonb_agg(jsonb_build_object('unit_id', u.unit_id, 'name', u.name, 'code', u.code)
                    ORDER BY u.name, u.unit_id)
-  INTO v_units FROM farm.ai_report_scope_units(r.grant_id, r.station_id) u;
+  INTO v_units FROM farm.ai_report_scope_units(r.grant_id, r.station_id) u
+  WHERE u.unit_id = ANY (l.unit_ids);
   IF v_units IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
   RETURN jsonb_build_object(
     'station', (SELECT jsonb_build_object('station_id', s.station_id, 'name', s.name, 'time_zone', 'Asia/Shanghai')
@@ -315,7 +336,8 @@ BEGIN
             FROM farm.alert_weather_source_versions v
             WHERE v.organization_id = r.organization_id AND v.station_id = r.station_id
               AND v.updated_at <= l.data_cutoff_at) p
-      WHERE (extract(epoch FROM p.updated_at) * 1000)::bigint < l.period_until_ms
+      WHERE p.next_at > p.updated_at  -- 同一时刻的多个版本只取最后一个，不给零宽的窗口
+        AND (extract(epoch FROM p.updated_at) * 1000)::bigint < l.period_until_ms
         AND (p.next_at = 'infinity'::timestamptz OR (extract(epoch FROM p.next_at) * 1000)::bigint > l.period_from_ms)),
       '[]'::jsonb));
 END
@@ -378,8 +400,8 @@ BEGIN
   -- 版本里的塘须都在授权此刻的范围内；文件须是本公司、用途对得上的报告文件
   IF cardinality(v_units) = 0
      OR EXISTS (SELECT 1 FROM unnest(v_units) u(unit_id)
-                WHERE NOT EXISTS (SELECT 1 FROM farm.ai_report_scope_units(r.grant_id, r.station_id) s
-                                  WHERE s.unit_id = u.unit_id))
+                WHERE NOT EXISTS (SELECT 1 FROM farm.ai_report_job_scope(p_job, p_token) s
+                                  WHERE u.unit_id = ANY (s.unit_ids)))
      OR NOT EXISTS (SELECT 1 FROM farm.media_assets a WHERE a.asset_id = v_insurer_asset
                       AND a.organization_id = r.organization_id AND a.upload_purpose = 'AI_REPORT_INSURER')
      OR (v_company_asset IS NOT NULL AND NOT EXISTS (
@@ -797,10 +819,13 @@ BEGIN
   -- 锦鲤鱼池例行任务：只挑锦鲤公司，且有在用的塘
   WHEN 'koi-routine' THEN o.business_type='KOI' AND EXISTS(SELECT 1 FROM farm.production_units u
     WHERE u.organization_id=o.organization_id AND u.status='ACTIVE' AND u.unit_type='POND')
-  -- 079：AI 分析报告任务：这家公司有未收回、已填保险期的授权
+  -- 079：AI 分析报告任务：这家公司有未收回、已填保险期的授权，或有可领的报告任务（授权失效后由任务进程收尾）
   WHEN 'ai-reports' THEN EXISTS(SELECT 1 FROM farm.insurer_grants g WHERE g.organization_id=o.organization_id
     AND g.status='ACTIVE' AND g.insured_from IS NOT NULL)
- ELSE false END
+    OR EXISTS(SELECT 1 FROM farm.ai_report_jobs j WHERE j.organization_id=o.organization_id
+      AND (j.status IN('PENDING','RUNNING')
+        OR (j.status='FAILED' AND j.attempts<3 AND j.lease_until<=clock_timestamp())))
+  ELSE false END
  ORDER BY o.organization_id,w.station_id LIMIT p_limit;
 END $$;
 ALTER FUNCTION farm.runtime_task_scopes(text,uuid,uuid,integer) OWNER TO huahai_owner;

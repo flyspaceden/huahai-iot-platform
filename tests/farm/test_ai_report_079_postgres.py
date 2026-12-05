@@ -215,7 +215,9 @@ def test_enqueue_is_idempotent_and_only_for_reportable_grants(scene):
     assert row[3] == f"AIR-M01-{tail}-" + _sha(f"{report}:I")[:6].upper()
     assert row[4] == f"AIC-M01-{tail}-" + _sha(f"{report}:C")[:6].upper()
     assert _one(c, "SELECT reason FROM farm.ai_report_jobs WHERE report_id=%s", (report,)) == "SCHEDULED"
-    assert _enqueue(s, index=2, start=TODAY - timedelta(days=5), end=TODAY) is None  # 还没结束的一期
+    assert (
+        _enqueue(s, index=2, start=TODAY - timedelta(days=5), end=TODAY + timedelta(days=1)) is None
+    )  # 还没结束的一期
     assert _enqueue(s, index=3, org=s.other.org) is None  # 别家公司的任务身份
 
     # 任一条件不满足：不出现在 grants 里，也不入队
@@ -474,3 +476,135 @@ def test_rollback_restores_076_and_reapplies(scene):
     assert body.strip() == (original + "END").strip()
     c.execute(_strip(UP.read_text()))
     assert "'ai-reports'" in _scopes_body(c)
+
+
+def _expire(c, job_id):
+    c.execute(
+        "UPDATE farm.ai_report_jobs SET lease_until=now()-interval '1 second' WHERE job_id=%s", (job_id,)
+    )
+
+
+def test_crash_reclaims_stop_after_three_attempts(scene):
+    s, c = scene, scene.c
+    first = _claimed(s)
+    assert _call(c, s.org, "farm.ai_report_finish", first["job_id"], first["lease_token"], _version(s)) == 1
+    c.execute("UPDATE farm.ai_reports SET state='PENDING' WHERE report_id=%s", (first["report_id"],))
+    job = str(
+        _one(
+            c,
+            "INSERT INTO farm.ai_report_jobs(report_id,organization_id,reason) "
+            "VALUES(%s,%s,'ADMIN_REGENERATE') RETURNING job_id",
+            (first["report_id"], s.org),
+        )
+    )
+    for attempt in (1, 2, 3):  # 每次领到后进程都中断、租约过期
+        got = _call(c, s.org, "farm.ai_report_claim")
+        assert (got["job_id"], got["attempts"]) == (job, attempt)
+        _expire(c, job)
+    assert _call(c, s.org, "farm.ai_report_claim") is None  # 第 4 次不再领
+    row = c.execute(
+        "SELECT status, error <> '', lease_until FROM farm.ai_report_jobs WHERE job_id=%s", (job,)
+    ).fetchone()
+    assert row == ("FAILED", True, None)
+    assert c.execute(
+        "SELECT state, latest_version, (SELECT count(*) FROM farm.ai_report_versions v "
+        "WHERE v.report_id=r.report_id) FROM farm.ai_reports r WHERE report_id=%s",
+        (first["report_id"],),
+    ).fetchone() == ("FAILED", 1, 1)
+
+
+def test_context_skips_zero_width_weather_windows(scene):
+    s, c = scene, scene.c
+    job = _claimed(s)
+    at = _one(c, "SELECT (%s::date + 3)::timestamp AT TIME ZONE 'Asia/Shanghai'", (START,))
+    c.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过修订记录外键
+    for version in (1, 2):  # 同一时刻的两个版本：第 1 版窗口宽度为 0
+        c.execute(
+            "INSERT INTO farm.alert_weather_source_versions(organization_id,station_id,version,"
+            "observed_point_ids,location_proof,station_snapshot,record_id,updated_by,updated_at,revision_id,"
+            "reason) VALUES(%s,%s,%s,ARRAY[gen_random_uuid()],'{}','{}',gen_random_uuid(),gen_random_uuid(),"
+            "%s,gen_random_uuid(),'测试')",
+            (s.org, s.station, version, at),
+        )
+    c.execute("SET LOCAL session_replication_role=origin")
+    ctx = _call(c, s.org, "farm.ai_report_context", job["job_id"], job["lease_token"])
+    windows = ctx["weather_versions"]
+    assert [w["version"] for w in windows] == [2]
+    assert all(w["from_ms"] < w["until_ms"] for w in windows)
+
+
+def test_job_for_old_insured_period_cannot_read(scene):
+    s, c = scene, scene.c
+    job = _claimed(s)
+    jid, token = job["job_id"], job["lease_token"]
+    c.execute(
+        "UPDATE farm.insurer_grants SET insured_from=insured_from+10, insured_until=insured_until+10 "
+        "WHERE grant_id=%s",
+        (s.grant,),
+    )
+    _raises(c, "RESOURCE_NOT_FOUND", s.org, "farm.ai_report_context", jid, token)
+    since = int(
+        _one(
+            c, "SELECT extract(epoch FROM (%s::date)::timestamp AT TIME ZONE 'Asia/Shanghai')*1000", (START,)
+        )
+    )
+    _raises(
+        c,
+        "RESOURCE_NOT_FOUND",
+        s.org,
+        "farm.ai_report_channel_rows",
+        jid,
+        token,
+        s.pond,
+        since,
+        since + DAY_MS,
+    )
+    _raises(c, "VALIDATION_FAILED", s.org, "farm.ai_report_finish", jid, token, _version(s))
+
+
+def test_job_of_revoked_grant_is_claimed_and_failed_not_left_pending(scene):
+    s, c = scene, scene.c
+    c.execute(
+        "INSERT INTO farm.site_settings(station_id,organization_id,business_timezone,farm_enabled_at) "
+        "VALUES(%s,%s,'Asia/Shanghai',clock_timestamp())",
+        (s.station, s.org),
+    )
+    report = _enqueue(s)
+    c.execute(
+        "UPDATE farm.insurer_grants SET status='REVOKED', revoked_at=now() WHERE grant_id=%s", (s.grant,)
+    )
+    assert _in_scope(c, "ai-reports", s.org)  # 授权没了，但还有可领的任务
+    job = _call(c, s.org, "farm.ai_report_claim")
+    _raises(c, "RESOURCE_NOT_FOUND", s.org, "farm.ai_report_context", job["job_id"], job["lease_token"])
+    _call(c, s.org, "farm.ai_report_fail", job["job_id"], job["lease_token"], "授权已失效", None)
+    assert _state(c, report) == ("FAILED", "FAILED")
+    assert not _in_scope(c, "ai-reports", s.org)
+    # 没有未完成任务：之后的重新生成不会撞上唯一索引
+    c.execute(
+        "INSERT INTO farm.ai_report_jobs(report_id,organization_id,reason) VALUES(%s,%s,'ADMIN_REGENERATE')",
+        (report, s.org),
+    )
+
+
+def test_runtime_task_scopes_differs_from_076_only_in_two_places():
+    import difflib
+
+    def fn(path):
+        text = path.read_text()
+        text = text[text.index("CREATE OR REPLACE FUNCTION farm.runtime_task_scopes(") :]
+        return text[: text.index("END $$;")].splitlines()
+
+    diff = [
+        line
+        for line in difflib.unified_diff(fn(NEXT / "076_insurer_alert_push.sql"), fn(UP), lineterm="", n=0)
+        if line[:1] in "+-" and not line.startswith(("+++", "---"))
+    ]
+    names = "IF p_task IS NULL OR p_task NOT IN('quality-reports','lab-documents','evaluate','notifications',"
+    names += "'weather','koi-routine'"
+    assert diff == [
+        "- " + names + ")",
+        "+ " + names + ",",
+        "+  'ai-reports')",
+    ] + [line for line in diff if line.startswith("+  ") and line != "+  'ai-reports')"]
+    added = "\n".join(line[1:] for line in diff[3:])
+    assert added.startswith("  -- 079") and "WHEN 'ai-reports' THEN" in added and "ELSE" not in added
