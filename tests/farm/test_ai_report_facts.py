@@ -248,6 +248,8 @@ def test_snapshot_details_follow_contract_b():
     assert w["valid_days"] == 30 and w["rain_total"] == "31.8" and w["rain_days"] == 1
     assert w["rain"][6] == {"mm": "31.8", "incomplete": False} and w["rain_unassigned"] == "0.0"
     assert w["humidity_mean"] == "70" and w["tmax_period"] == {"value": "36.4", "day": "2026-11-30"}
+    # 期内平均气温 = 各气象日日平均的平均：30 天里 1 天有一个 36.4，其余都是 22.0
+    assert w["temp_mean"] == "22.0"
     assert w["wind_max_period"] == {"value": "12.4", "day": "2026-12-09"}
     assert len(w["wind_rose"]) == 16 and w["wind_rose"][4] == "1.0000"
     labels = [(h["day"], h["label"]) for h in w["hazards"]]
@@ -523,3 +525,23 @@ def test_weather_station_starting_late_is_counted_from_period_start():
     row = next(r for r in p["completeness"]["rows"] if r["key"] == "weather")
     assert row["daily"][:5] == ["0.0"] * 5 and row["overall"] == "83.3"
     assert "气象站 11-17、11-18、11-19、11-20、11-21 无数据" in p["missing"]
+
+
+def test_period_mean_temperature_is_mean_of_daily_means():
+    # 前 15 个气象日每小时 20.0，后 15 天只在每天 20 时前的 3 个小时有 30.0：
+    # 按读数平均会偏向读数多的日子（约 21.1），按日平均的平均是 25.0
+    rows = []
+    for r in weather_rows():
+        if r["frozen"]["metric_code"] != 41101:
+            rows.append(r)
+            continue
+        at = datetime.fromtimestamp(r["observed_at_ms"] / 1000, LOCAL)
+        wday = (
+            at.date() + timedelta(days=1) if at.hour >= 20 and (at.hour, at.minute) != (20, 0) else at.date()
+        )
+        if wday <= date(2026, 12, 1):
+            rows.append(reading(41101, at, "20.0", unit="℃", source="WEATHER_OBSERVED"))
+        elif at.hour in (17, 18, 19):
+            rows.append(reading(41101, at, "30.0", unit="℃", source="WEATHER_OBSERVED"))
+    p = extract(Store(context=CTX_ALL, water={POND: do_rows()}, weather=rows), JOB)
+    assert p["weather"]["temp_mean"] == "25.0"

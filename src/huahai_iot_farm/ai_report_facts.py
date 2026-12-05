@@ -619,6 +619,9 @@ def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) ->
             )
             hot_hits.append(day)
     humidity = w.series["humidity"].period()
+    # 期内平均气温 = 各气象日日平均的平均（每天同权，不受各天读数多少影响）
+    day_means = [stat.mean for day, stat in temp.daily(weather_day).items() if day in set(days)]
+    temp_mean = sum(day_means, Decimal(0)) / len(day_means) if day_means else None
     block = {
         "days": [d.isoformat() for d in days],
         "valid_days": len(w.weather_days & set(days)),
@@ -634,6 +637,7 @@ def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) ->
         "rain_unassigned": _fmt(unassigned) if used["rain"] else None,
         "rain_resets": resets if used["rain"] else None,
         "humidity_mean": _fmt(humidity.mean, 0) if humidity else None,
+        "temp_mean": _fmt(temp_mean),
         "tmax_period": _period_peak(tmax, days, lambda a, b: a > b),
         "tmin_period": _period_peak(tmin, days, lambda a, b: a < b),
         "wind_max_period": _period_peak(wind_max, days, lambda a, b: a > b),

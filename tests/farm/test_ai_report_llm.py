@@ -140,3 +140,9 @@ def test_negative_fact_allows_matching_negative_text():
                        {"text": "期内最低气温 2 ℃。", "evidence_ids": ["weather.tmin"]}], "risks": []}
     got = interpret(cold, Fake(out))
     assert [s["text"] for s in got["summary"]] == ["期内最低气温零下 2 ℃。", "期内最低气温 -2.0 ℃。"]
+
+
+def test_period_mean_temperature_is_evidence():
+    facts = {e["id"]: e for e in evidence({"units": [], "weather": {"temp_mean": "18.9"}})}
+    assert facts["weather.temp_mean"] == {"id": "weather.temp_mean", "label": "期内平均气温",
+                                          "value": "18.9", "unit": "℃"}

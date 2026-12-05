@@ -117,6 +117,7 @@ def evidence(payload: dict) -> list[dict]:
             if type(point) is dict:
                 add(f"weather.{name}", label, point.get("value"), unit)
                 add(f"weather.{name}_day", label + "日期", point.get("day"))
+        add("weather.temp_mean", "期内平均气温", weather.get("temp_mean"), "℃")
         for index, hazard in enumerate(weather.get("hazards") or [], 1):
             if type(hazard) is dict and _text(hazard.get("label")):
                 value = " ".join(filter(None, [_text(hazard.get("day")), _text(hazard.get("text"))]))

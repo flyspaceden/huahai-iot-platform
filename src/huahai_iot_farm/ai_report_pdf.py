@@ -397,14 +397,15 @@ def _weather(story: _Story, weather):
     story.add(
         _tiles(
             [
-                ("总雨量", _v(weather.get("rain_total"), " mm"), ""),
-                ("降雨天数", _v(weather.get("rain_days"), " 天"), ""),
-                ("平均湿度", _v(weather.get("humidity_mean"), "%"), ""),
                 ("最高气温", tmax, tmax_day),
                 ("最低气温", tmin, tmin_day),
+                ("平均气温", _v(weather.get("temp_mean"), " ℃"), ""),
+                ("平均湿度", _v(weather.get("humidity_mean"), "%"), ""),
+                ("总雨量", _v(weather.get("rain_total"), " mm"), ""),
+                ("降雨天数", _v(weather.get("rain_days"), " 天"), ""),
                 ("瞬时最大风速", wind, wind_day),
             ],
-            3,
+            4,
         ),
         Spacer(1, 4),
     )

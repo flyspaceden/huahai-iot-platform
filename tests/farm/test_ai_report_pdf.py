@@ -121,5 +121,27 @@ def test_withheld_sections_leave_no_numbering_gap_or_weather_traces(tmp_path, pa
     assert "第一节小结和第四节风险提示" in t
     # 没开天气：完整率图没有气象站一行，口径说明也不讲气象
     assert "气象站" not in t and "20 时" not in t and "风速" not in t
+    assert "0.3 mm" not in t and "平均气温" not in t
     # 读不了的照片最多列 6 行，其余并成一句
     assert t.count("照片无法读取") == 6 and "另有 3 张照片未放入报告" in t
+
+
+def test_weather_mean_temperature_tile_and_rain_gauge_resolution_note(tmp_path, payload):
+    out = tmp_path / "w.pdf"
+    render(
+        payload,
+        out,
+        variant="INSURER",
+        party="示例保险公司",
+        report_no="AIR-M01-20261117-3FA9C1",
+        version=1,
+        generated_at=AT,
+        regenerated=False,
+        photo_root=None,
+    )
+    t = text_of(out).replace("\n", "")
+    # 第三节气象卡片：期内平均气温
+    assert "平均气温" in t and "18.9 ℃" in t
+    # 数据说明：设计稿 §7.4 的两条局限都写进口径说明
+    assert "清零前最后一小段雨量可能没有计入" in t
+    assert "雨量探头的分辨力约 0.3 mm，达不到气象自动站 0.1 mm 的指标。" in t
