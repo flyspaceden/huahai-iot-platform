@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
 import { FarmClient } from './api/farm'
+import { kbConfig } from './kbRecognition/testFixtures'
 
 const company = '10000000-0000-4000-8000-000000000001'
 const bootstrap = { organization: { organization_id: company, name: '测试公司' }, member: { user_id: 'member', role_code: 'PHOTO_MANAGER', scope_mode: 'ALL', is_reviewer: false, permissions: ['production.read', 'production.stock', 'production.mortality', 'photos.read', 'documents.read', 'documents.create', 'counting.read'] }, stations: [], groups: [], units: [], species: [], warehouses: [], feed_products: [], feed_lots: [], capabilities: { counting: false, photo_upload: true, iot_read: false }, business_timezones: {} }
@@ -414,6 +415,25 @@ it.each([false, true])('服务端塘图能力%s控制新入口，兼容未升级
   await selectCompany()
   if (enabled) { fireEvent.click(screen.getByRole('button', { name: '基地分布图' })); expect(await screen.findByText('还没有基地图')).toBeVisible() }
   else { expect(screen.queryByRole('button', { name: '基地分布图' })).not.toBeInTheDocument(); expect(calls.some(call => call.path.includes('/pond-maps'))).toBe(false) }
+})
+it.each([[['kb_recognition.create'], true], [['kb_recognition.review'], true], [[], false]] as const)('AI 识别分区按权限码 %j 显示', async (codes, visible) => {
+  const original = globalThis.fetch
+  let userId = 'member'
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path.includes('/organizations/') && path.endsWith('/bootstrap')) return data({ ...bootstrap, member: { ...bootstrap.member, user_id: userId, permissions: [...bootstrap.member.permissions, ...codes] } })
+    if (path.endsWith('/kb-recognition/config')) { calls.push({ path, body: undefined }); return data(kbConfig()) }
+    return original(path, init)
+  }))
+  await selectCompany()
+  if (visible) {
+    fireEvent.click(screen.getByRole('button', { name: 'AI 识别' })); expect(await screen.findByRole('table', { name: '识别记录' })).toBeVisible()
+    // 换账号（同一公司）后页面按 公司+账号 整体重挂，重新读识别设置，旧请求不会写进新账号的页面
+    const configReads = () => calls.filter(call => call.path.endsWith('/kb-recognition/config')).length
+    expect(configReads()).toBe(1)
+    userId = 'member-2'
+    fireEvent.click(screen.getByRole('button', { name: '刷新工作台' }))
+    await waitFor(() => expect(configReads()).toBe(2))
+  } else { expect(screen.queryByRole('button', { name: 'AI 识别' })).toBeNull(); expect(calls.some(call => call.path.includes('/kb-recognition'))).toBe(false) }
 })
 it('非塘单元保留旧新增入口及前导零编号，塘使用专门档案表单', async () => {
   const original = globalThis.fetch, posted: unknown[] = []
