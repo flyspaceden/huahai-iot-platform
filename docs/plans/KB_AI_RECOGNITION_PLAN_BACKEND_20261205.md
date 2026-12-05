@@ -856,7 +856,7 @@ def test_other_features_unaffected_when_provider_raises():
 Run: `uv run --frozen pytest tests/farm/test_kb_recognition_*.py tests/admin/test_farm_deployment_assets.py tests/farm/test_permission_items.py tests/farm/test_role_system_013_postgres.py -q`
 Expected: 全部 PASS，0 skip（skip 说明测试库没起，必须先起库再跑）
 
-- [ ] **Step 4: 回归 CI 范围（不含 tests/farm）与迁移演练**
+- [x] **Step 4: 回归 CI 范围（不含 tests/farm）与迁移演练**
 
 Run: `uv run --frozen python -m pytest tests --ignore=tests/farm -q -p no:cacheprovider`
 Expected: 与 `origin/main` 相比新增失败为 0（已知失败见 `scripts/ci/known_failures.txt`）。
@@ -921,8 +921,9 @@ git commit -m "test(kb-recognition): 本地端到端验证（假模型）"
 - **Step 1 未完成（未勾选）**：`scripts/dev/live_test_db.sh reset`（另起容器名/端口，不动共用的 `huahai-live-test-pg16`）在新库停在迁移 024（`024 requires contract90`），与本功能无关、本任务不修。改用已执行 090/091/092 的本机测试库容器 `huahai-kbr-t1-pg16`（127.0.0.1:55891，库 `huahai_farm_local_20261015`），先以属主把本工作区的 090、092、091 再执行一遍（可重复执行，均无报错）。
 - **Step 2**：`tests/farm/test_kb_recognition_e2e_postgres.py` 4 个用例（小程序全流程 + 判断 + 平台复判 + 用量 + 导出；结果未知后重新识别；自动换后备 + 重新识别从主模型开始；模型每次抛异常时照片上传 / 塘图列表 / 品种知识 / 病原图片照常）。
 - **Step 3**：先清空该测试库里的识别测试行（090 用例的回退夹具要求四张表与 KB_RECOGNITION 照片为空），再跑 Step 3 命令：137 passed、3 failed、0 skip、0 error。3 个失败均为既有：`test_farm_deployment_assets.py` 两条（已在 `scripts/ci/known_failures.txt`，原因同为路径参数名 day/token、version/slug），`test_role_system_013_postgres.py::test_role_definitions_items_and_role_checks`（本机库 `iam.function_permission_catalog` 为空，库状态问题）。
-- **Step 4 回归（未勾选，见下）**：CI 范围（排除 known_failures 22 条）3526 passed、447 skipped、3 failed。
+- **Step 4 回归（首轮，见下；修正后见本节末）**：CI 范围（排除 known_failures 22 条）3526 passed、447 skipped、3 failed。
   - `tests/admin/test_farm_api_environment.py::test_api_environment_does_not_override_existing_iot_features` —— **本功能引入的新失败**：Task 7（8ead134）在 `deploy/farm/farm-api.env.example` 加了 `HUAI_KB_RECOGNITION_*` 四个键，而该用例要求 farm-api.env 只含 `HUAI_FARM_` 前缀；在 ee7c622 上通过。需裁定改用例还是改键名，本任务未改。
   - `tests/farm_integration/test_iot_postgres.py` 两条：依赖本机测试库数据，ee7c622 上同库同样失败；CI 无库时跳过，非新增。
 - **Step 4 迁移演练**：同一本机测试库，先清空识别测试行，依次执行 091_down、092_down、090_down（均成功，表/函数/权限项全部删除）→ 090、092、091 → 再各执行一次，全部无报错；演练后 Step 2 的 4 个用例再跑一次通过。
 - **Step 5**：`git grep -nE "sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|PRIVATE)" -- . ':!*.lock'` 在本分支与 origin/main 均 0 命中，新测试文件 0 命中。
+- **修正一轮（主代理裁定保留 `HUAI_KB_RECOGNITION_*` 键名）**：`test_api_environment_does_not_override_existing_iot_features` 改为允许 `HUAI_FARM_` 或 `HUAI_KB_RECOGNITION_` 前缀（其余断言不变）。该文件 + 4 个端到端用例 7 passed；CI 范围重跑 3527 passed、447 skipped、2 failed（仅 `test_iot_postgres.py` 两条既有本机库失败，ee7c622 同样失败、CI 无库跳过），新增失败为 0，Step 4 勾选。Step 1 仍未勾选（reset 停在 024）。

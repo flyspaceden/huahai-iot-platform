@@ -15,7 +15,8 @@ def settings(name):
 def test_api_environment_does_not_override_existing_iot_features():
     values = settings("farm-api.env.example")
     assert values["HUAI_FARM_ENABLED"] == "true"
-    assert all(key.startswith("HUAI_FARM_") for key in values)
+    # 拍照识别开关是本服务自己的功能配置项，不会覆盖既有物联网功能
+    assert all(key.startswith(("HUAI_FARM_", "HUAI_KB_RECOGNITION_")) for key in values)
     assert not any(key.startswith("HUAI_SENSOR_") for key in values)
 
 
