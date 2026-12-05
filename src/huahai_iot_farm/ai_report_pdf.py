@@ -253,12 +253,14 @@ def _groups(series: list[tuple[str, list]], slots: dict[str, int]) -> list[list[
     return groups
 
 
-def _line_figure(story: _Story, title, unit, days, series, slots, refs, caption):
+def _line_figure(story: _Story, title, unit, days, series, slots, refs, caption, metric):
     # 同一指标拆成几张小图时，用全部塘口的数值定纵轴，各小图刻度一致便于对比
     pooled = [v for _, values in series for v in values]
     drawings = []
     for group in _groups(series, slots):
-        drawings += line_charts(title, unit, days, group, refs=refs, color_index=slots, y_values=pooled)
+        drawings += line_charts(
+            title, unit, days, group, refs=refs, color_index=slots, y_values=pooled, metric=metric
+        )
     if drawings:
         story.figure_of(drawings, caption)
 
@@ -514,20 +516,28 @@ def _water(story: _Story, water, units: list, slots: dict[str, int]):
     if not days:
         return
     order = [u.get("key") for u in units]
-    for name, title, unit, refs, caption in (
+    for name, metric, title, unit, refs, caption in (
         (
             "do_daily_min",
+            "do",
             "溶解氧逐日最低值",
             "mg/L",
             [(str(DO_MOST), "5 mg/L"), (str(DO_FLOOR), "3 mg/L")],
             "各塘溶解氧逐日最低值。两条虚线是 GB 11607-89 的 5 mg/L 和 3 mg/L；没有数据的日子曲线断开。",
         ),
-        ("temp_daily_mean", "水温逐日平均", "℃", [], "各塘水温逐日平均；没有数据的日子曲线断开。"),
+        (
+            "temp_daily_mean",
+            "water_temp",
+            "水温逐日平均",
+            "℃",
+            [],
+            "各塘水温逐日平均；没有数据的日子曲线断开。",
+        ),
     ):
         data = water.get(name) or {}
         series = [(names[k], list(data.get(k) or [None] * len(days))) for k in order if k in data]
         if series:
-            _line_figure(story, title, unit, days, series, slots, refs, caption)
+            _line_figure(story, title, unit, days, series, slots, refs, caption, metric)
 
 
 def _alerts(story: _Story, alerts):
