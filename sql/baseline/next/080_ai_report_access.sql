@@ -9,11 +9,16 @@
 --     · 报告的授权未收回、此刻在有效期内、categories 含 DOCUMENTS（farm.insurer_grant_unit_rows 展开 + 时间条件，
 --       展开同时要求养殖公司、基地、塘口在用）；
 --     · 报告的 insured_from 等于授权此刻的 insured_from（平台改了保险期，旧保险期的报告随之消失）；
---     · 报告 READY；最新版本的 unit_ids 不为空且每一口都在这条授权此刻展开的单元里。
+--     · 报告已有版本（看 latest_version 指向的最新版本，不看 state：重新生成进行中或失败 / 无数据时旧版照常可见；
+--       从没出过版本的报告不可见）；最新版本的 unit_ids 不为空，且每一口都在这条授权此刻展开的单元里、属于报告的基地；
+--     · 最新版本快照的 payload.categories 是数组，且是授权此刻 categories 的子集（关掉报告里任何一节对应的种类，
+--       整份报告就不可见；没有这一栏的版本一律不可见）；
+--     · 养殖公司、基地都不是测试数据（source_type <> 'TEST_GENERATOR' 且 data_truth <> 'TEST_ONLY'）。
 --     任一条件不满足：列表里没有、取文件返回 NULL（接口层回 404）。
 --   养殖公司（farm.company_ai_reports 与 farm.company_ai_report_asset_station）：
 --     · 按 farm.company() 认公司；调用人须是这家公司的在用成员或公司负责人，且不在保险查看上下文（farm.insurer_id 为空）；
---     · 公司已开通（farm.company_ai_report_access.enabled）；只给 READY 且最新版带公司版文件的报告；
+--     · 公司已开通（farm.company_ai_report_access.enabled）；只给已有版本且最新版带公司版文件的报告
+--       （同样不看 state，重新生成期间旧版照常可见）；
 --     · 返回里没有任何保险字段（grant_id、insurer_id、insurer_no、保险公司名都不出现）；
 --     · 取文件只认最新版的公司版文件（AI_REPORT_COMPANY），保险公司版文件编号返回 NULL。
 --     基地级的查看范围由接口层按返回的 station_id 再判断。
@@ -55,7 +60,7 @@ RETURNS TABLE(report_id uuid, version int)
   WITH me AS (
     SELECT (farm.current_insurer() ->> 'insurer_id')::uuid AS insurer_id
   ), live AS (
-    SELECT r.grant_id, r.unit_id
+    SELECT r.grant_id, r.unit_id, r.station_id
     FROM me CROSS JOIN LATERAL farm.insurer_grant_unit_rows(me.insurer_id) r
     WHERE me.insurer_id IS NOT NULL AND r.valid_from <= now() AND now() < r.valid_until
       AND 'DOCUMENTS' = ANY (r.categories)
@@ -65,12 +70,18 @@ RETURNS TABLE(report_id uuid, version int)
   JOIN farm.ai_reports a ON a.insurer_id = me.insurer_id
   JOIN farm.insurer_grants g ON g.grant_id = a.grant_id AND g.insurer_id = me.insurer_id
   JOIN farm.ai_report_versions v ON v.report_id = a.report_id AND v.version = a.latest_version
-  WHERE a.state = 'READY'
-    AND g.insured_from = a.insured_from
+  JOIN iot.organizations o ON o.organization_id = a.organization_id
+  JOIN iot.stations s ON s.station_id = a.station_id
+  WHERE g.insured_from = a.insured_from
+    AND o.source_type <> 'TEST_GENERATOR' AND o.data_truth <> 'TEST_ONLY'
+    AND s.source_type <> 'TEST_GENERATOR' AND s.data_truth <> 'TEST_ONLY'
+    AND pg_catalog.jsonb_typeof(v.payload -> 'categories') = 'array'
+    AND (v.payload -> 'categories') <@ pg_catalog.to_jsonb(g.categories)
     AND cardinality(v.unit_ids) > 0
     AND NOT EXISTS (
       SELECT 1 FROM unnest(v.unit_ids) AS x(unit_id)
-      WHERE NOT EXISTS (SELECT 1 FROM live l WHERE l.grant_id = a.grant_id AND l.unit_id = x.unit_id))
+      WHERE NOT EXISTS (SELECT 1 FROM live l
+                        WHERE l.grant_id = a.grant_id AND l.station_id = a.station_id AND l.unit_id = x.unit_id))
 $$;
 ALTER FUNCTION farm.insurer_ai_report_visible() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.insurer_ai_report_visible() FROM PUBLIC;
@@ -179,13 +190,13 @@ CREATE OR REPLACE FUNCTION farm.company_ai_reports() RETURNS jsonb
       JOIN farm.ai_reports a ON a.organization_id = opened.organization_id
       JOIN farm.ai_report_versions v ON v.report_id = a.report_id AND v.version = a.latest_version
       JOIN iot.stations s ON s.station_id = a.station_id AND s.organization_id = a.organization_id
-      WHERE a.state = 'READY' AND v.company_asset_id IS NOT NULL), '[]'::jsonb))
+      WHERE v.company_asset_id IS NOT NULL), '[]'::jsonb))
 $$;
 ALTER FUNCTION farm.company_ai_reports() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.company_ai_reports() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.company_ai_reports() TO huahai_farm_runtime;
 
--- ── 养殖公司：公司版文件属于哪个基地（不是本公司开通后 READY 报告最新版的公司版文件一律 NULL） ──────────
+-- ── 养殖公司：公司版文件属于哪个基地（不是本公司开通后某份报告最新版的公司版文件一律 NULL） ──────────
 CREATE OR REPLACE FUNCTION farm.company_ai_report_asset_station(p_asset uuid) RETURNS uuid
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
@@ -193,7 +204,7 @@ CREATE OR REPLACE FUNCTION farm.company_ai_report_asset_station(p_asset uuid) RE
   SELECT a.station_id
   FROM (SELECT farm.ai_report_member_company() AS organization_id) org
   JOIN farm.company_ai_report_access x ON x.organization_id = org.organization_id AND x.enabled
-  JOIN farm.ai_reports a ON a.organization_id = org.organization_id AND a.state = 'READY'
+  JOIN farm.ai_reports a ON a.organization_id = org.organization_id
   JOIN farm.ai_report_versions v ON v.report_id = a.report_id AND v.version = a.latest_version
   JOIN farm.media_assets m ON m.asset_id = v.company_asset_id AND m.organization_id = a.organization_id
    AND m.upload_purpose = 'AI_REPORT_COMPANY'

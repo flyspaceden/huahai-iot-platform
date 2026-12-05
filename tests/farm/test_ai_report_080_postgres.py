@@ -38,8 +38,9 @@ def _one(c, sql, params=()):
     return c.execute(sql, params).fetchone()[0]
 
 
-def _phone():
-    return "+86139" + str(uuid4().int)[:8]
+# 一看就是假的固定号码（事务结束整体回滚，不会留下）
+PHONE_MEMBER, PHONE_OTHER, PHONE_FARMER = "+8613900000001", "+8613900000002", "+8613900000003"
+CATEGORIES = ["READINGS", "DOCUMENTS", "WEATHER"]
 
 
 @contextmanager
@@ -85,12 +86,12 @@ def s():
         _act_as(c, admin, session)
         insurer = _create(c, "报告保险甲" + uuid4().hex[:6])["insurer_id"]
         other = _create(c, "报告保险乙" + uuid4().hex[:6])["insurer_id"]
-        member = str(_add_member(c, insurer, _phone())["user_id"])
-        other_member = str(_add_member(c, other, _phone())["user_id"])
-        body = _body(farm, units=farm.units, categories=("READINGS", "DOCUMENTS"))
+        member = str(_add_member(c, insurer, PHONE_MEMBER)["user_id"])
+        other_member = str(_add_member(c, other, PHONE_OTHER)["user_id"])
+        body = _body(farm, units=farm.units, categories=CATEGORIES)
         grant = _save_grant(c, insurer, body)["grant_id"]
         _owner(c)
-        farmer = str(_person(c, _phone(), company=farm.org))
+        farmer = str(_person(c, PHONE_FARMER, company=farm.org))
         insured_from = _one(c, "SELECT insured_from FROM farm.insurer_grants WHERE grant_id=%s", (grant,))
         report = str(_one(
             c, "INSERT INTO farm.ai_reports(grant_id,insurer_id,organization_id,station_id,insured_from,"
@@ -104,8 +105,9 @@ def s():
         com_asset = _asset(c, farm.org, farmer, "AI_REPORT_COMPANY")
         c.execute("INSERT INTO farm.ai_report_versions(report_id,version,content_sha256,payload,unit_ids,"
                   "insurer_asset_id,company_asset_id,insurer_pdf_sha256,company_pdf_sha256,data_cutoff_at) "
-                  "VALUES(%s,1,%s,'{}'::jsonb,%s::uuid[],%s,%s,%s,%s,now())",
-                  (report, SHA, farm.units, ins_asset, com_asset, SHA, SHA))
+                  "VALUES(%s,1,%s,%s::jsonb,%s::uuid[],%s,%s,%s,%s,now())",
+                  (report, SHA, json.dumps({"schema": "ai-report-facts-v1", "categories": CATEGORIES}),
+                   farm.units, ins_asset, com_asset, SHA, SHA))
         yield SimpleNamespace(c=c, farm=farm, admin=admin, session=session, insurer=insurer, member=member,
                               other_member=other_member, grant=grant, body=body, farmer=farmer, report=report,
                               ins_asset=ins_asset, com_asset=com_asset)
@@ -148,7 +150,8 @@ def test_insurer_sees_a_report_only_while_everything_still_holds(s):
 
     c = s.c
     breakers = {
-        "关掉报告和检测资料": lambda: _resave(s, categories=["READINGS"]),
+        "关掉报告和检测资料": lambda: _resave(s, categories=["READINGS", "WEATHER"]),
+        "关掉气象（报告里的一节）": lambda: _resave(s, categories=["READINGS", "DOCUMENTS"]),
         "去掉一口塘": lambda: _resave(s, scope={"mode": "UNITS", "unit_ids": s.farm.units[:1],
                                                "station_ids": []}),
         "授权到期": lambda: c.execute("UPDATE farm.insurer_grants SET valid_from=now()-interval '2 days',"
@@ -223,9 +226,16 @@ def test_regenerate_makes_one_open_job_and_admin_list_shows_it(s):
     [r] = listed["reports"]
     assert (r["report_id"], r["state"], r["latest_version"], r["job_status"], r["has_company_version"]) == (
         s.report, "PENDING", 1, "PENDING", True)
-    # 报告改回 PENDING 后保险公司暂时看不到
+    # 重新生成期间旧版照常可见（保险公司和养殖公司都是）
     listed, asset = _insurer_view(s, s.member)
-    assert listed["reports"] == [] and asset is None
+    assert [(r["report_id"], r["version"]) for r in listed["reports"]] == [(s.report, 1)]
+    assert asset["asset_id"] == s.ins_asset
+    _platform(s, "SELECT admin_rpc.company_ai_report_access_set(%s,true,0,'试用开通',%s::jsonb)",
+              (s.farm.org, _cmd()))
+    _farm(s.c, actor=s.farmer, org=s.farm.org)
+    assert [i["asset_id"] for i in _one(s.c, "SELECT farm.company_ai_reports()")["items"]] == [s.com_asset]
+    assert str(_one(s.c, "SELECT farm.company_ai_report_asset_station(%s)", (s.com_asset,))) == s.farm.station
+    _owner(s.c)
 
 
 def test_runtime_cannot_call_admin_functions_and_rollback_round_trip(s):
