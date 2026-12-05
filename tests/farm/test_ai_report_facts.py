@@ -495,3 +495,31 @@ def test_gust_above_level_12_reads_twelve_and_above():
     assert p["review"].index("瞬时最大风速参照 12 级 1 天（11-20）") < p["review"].index(
         "瞬时最大风速参照 12 级以上 2 天（12-09、12-10）"
     )
+
+
+def test_pond_completeness_counts_from_period_start_not_own_first_day():
+    # 2号塘整期在线；1号塘前 10 天（11-17 到 11-26）没数据：完整率 20/30，缺数据里写出这 10 天
+    other = [reading(41206, at, "6.5", unit="mg/L") for at in hours()]
+    tx = Store(
+        context=TWO_PONDS,
+        water={POND: do_rows(start="2026-11-27"), POND2: other},
+        weather=weather_rows(),
+    )
+    p = extract(tx, JOB)
+    assert p["period"]["data_from"] is None
+    late = next(u for u in p["units"] if u["name"] == "1号塘")
+    assert late["completeness"] == "66.7"
+    row = next(r for r in p["completeness"]["rows"] if r["label"] == "1号塘")
+    assert row["daily"][:10] == ["0.0"] * 10 and row["daily"][10] == "100.0"
+    assert "1号塘 11-17、11-18、11-19、11-20、11-21 等 10 天 无数据" in p["missing"]
+    # 整体：两塘 + 气象站，共 90 天里有 80 天
+    assert p["completeness"]["overall"] == "88.9"
+
+
+def test_weather_station_starting_late_is_counted_from_period_start():
+    late = [r for r in weather_rows() if r["observed_at_ms"] >= ms(datetime(2026, 11, 22, tzinfo=LOCAL))]
+    tx = Store(context=CTX_ALL, water={POND: do_rows()}, weather=late)
+    p = extract(tx, JOB)
+    row = next(r for r in p["completeness"]["rows"] if r["key"] == "weather")
+    assert row["daily"][:5] == ["0.0"] * 5 and row["overall"] == "83.3"
+    assert "气象站 11-17、11-18、11-19、11-20、11-21 无数据" in p["missing"]

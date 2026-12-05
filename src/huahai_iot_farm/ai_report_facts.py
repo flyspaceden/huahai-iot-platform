@@ -744,14 +744,16 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
         unit_rows.append(row)
     payload["units"] = unit_rows
 
-    # 完整率（READINGS）
+    # 完整率（READINGS）：从期初算起，早期断数也算缺；只有全部来源都晚开始时，
+    # 才按整个基地的“本期数据自”那天（first_day）算起，不按每个塘自己的第一天
     if readings:
         rows, have_all, total_all = [], 0, 0
         for unit_id, unit_row in zip(unit_ids, unit_rows, strict=True):
             pond = ponds[unit_id]
             hours = pond.hours()
             own_days = pond.days() & set(days)
-            since = min(own_days) if own_days else end + timedelta(days=1)
+            # 整期一条都没有的塘：完整率写“无数据”（§6.6），不计入整体
+            since = first_day if own_days else end + timedelta(days=1)
             daily, overall = completeness(hours, start, end, since)
             have, total = _coverage(hours, start, end, since)
             have_all, total_all = have_all + have, total_all + total
@@ -766,7 +768,7 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
             )
             _missing_row(missing, names[unit_id], daily, days, own_days)
         if weather_on:
-            since = min(weather.natural_days) if weather.natural_days else end + timedelta(days=1)
+            since = first_day if weather.natural_days else end + timedelta(days=1)
             daily, overall = completeness(weather.hours, start, end, since)
             have, total = _coverage(weather.hours, start, end, since)
             have_all, total_all = have_all + have, total_all + total
@@ -799,9 +801,7 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
                 )
             for level, grade in sorted(weather_used["wind_hits"]):
                 hits = weather_used["wind_hits"][(level, grade)]
-                review.append(
-                    f"瞬时最大风速参照 {grade} {len(hits)} 天（" + "、".join(map(_md, hits)) + "）"
-                )
+                review.append(f"瞬时最大风速参照 {grade} {len(hits)} 天（" + "、".join(map(_md, hits)) + "）")
             if weather_used["hot_hits"]:
                 hits = weather_used["hot_hits"]
                 review.append(f"高温日 {len(hits)} 天（" + "、".join(map(_md, hits)) + "）")
