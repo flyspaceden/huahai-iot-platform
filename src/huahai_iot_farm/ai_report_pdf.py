@@ -253,12 +253,14 @@ def _groups(series: list[tuple[str, list]], slots: dict[str, int]) -> list[list[
     return groups
 
 
-def _line_figure(story: _Story, title, unit, days, series, slots, refs, caption):
+def _line_figure(story: _Story, title, unit, days, series, slots, refs, caption, metric):
     # 同一指标拆成几张小图时，用全部塘口的数值定纵轴，各小图刻度一致便于对比
     pooled = [v for _, values in series for v in values]
     drawings = []
     for group in _groups(series, slots):
-        drawings += line_charts(title, unit, days, group, refs=refs, color_index=slots, y_values=pooled)
+        drawings += line_charts(
+            title, unit, days, group, refs=refs, color_index=slots, y_values=pooled, metric=metric
+        )
     if drawings:
         story.figure_of(drawings, caption)
 
@@ -371,7 +373,9 @@ def _unit_list(story: _Story, payload: dict, units: list):
         # 没开天气时不出现气象站这一行
         rows = [r for r in rows if not (isinstance(r, dict) and r.get("key") == "weather")]
     if rows:
-        who = "各塘口和气象站" if has_weather else "各塘口"
+        # 基地没有气象站时没有气象站这一行，图题也不提气象站
+        station_row = any(isinstance(r, dict) and r.get("key") == "weather" for r in rows)
+        who = "各塘口和气象站" if station_row else "各塘口"
         story.figure_of(
             [completeness_chart(list(completeness.get("days") or []), rows)],
             who + "每日数据完整率。深蓝为完整，浅蓝为略有缺失，橙色为缺失较多，空白为当天没有数据。",
@@ -395,14 +399,15 @@ def _weather(story: _Story, weather):
     story.add(
         _tiles(
             [
-                ("总雨量", _v(weather.get("rain_total"), " mm"), ""),
-                ("降雨天数", _v(weather.get("rain_days"), " 天"), ""),
-                ("平均湿度", _v(weather.get("humidity_mean"), "%"), ""),
                 ("最高气温", tmax, tmax_day),
                 ("最低气温", tmin, tmin_day),
+                ("平均气温", _v(weather.get("temp_mean"), " ℃"), ""),
+                ("平均湿度", _v(weather.get("humidity_mean"), "%"), ""),
+                ("总雨量", _v(weather.get("rain_total"), " mm"), ""),
+                ("降雨天数", _v(weather.get("rain_days"), " 天"), ""),
                 ("瞬时最大风速", wind, wind_day),
             ],
-            3,
+            4,
         ),
         Spacer(1, 4),
     )
@@ -514,20 +519,28 @@ def _water(story: _Story, water, units: list, slots: dict[str, int]):
     if not days:
         return
     order = [u.get("key") for u in units]
-    for name, title, unit, refs, caption in (
+    for name, metric, title, unit, refs, caption in (
         (
             "do_daily_min",
+            "do",
             "溶解氧逐日最低值",
             "mg/L",
             [(str(DO_MOST), "5 mg/L"), (str(DO_FLOOR), "3 mg/L")],
             "各塘溶解氧逐日最低值。两条虚线是 GB 11607-89 的 5 mg/L 和 3 mg/L；没有数据的日子曲线断开。",
         ),
-        ("temp_daily_mean", "水温逐日平均", "℃", [], "各塘水温逐日平均；没有数据的日子曲线断开。"),
+        (
+            "temp_daily_mean",
+            "water_temp",
+            "水温逐日平均",
+            "℃",
+            [],
+            "各塘水温逐日平均；没有数据的日子曲线断开。",
+        ),
     ):
         data = water.get(name) or {}
         series = [(names[k], list(data.get(k) or [None] * len(days))) for k in order if k in data]
         if series:
-            _line_figure(story, title, unit, days, series, slots, refs, caption)
+            _line_figure(story, title, unit, days, series, slots, refs, caption, metric)
 
 
 def _alerts(story: _Story, alerts):
@@ -656,7 +669,7 @@ def _notes(story: _Story, payload: dict, generated: str):
     sources = []
     if "completeness" in payload or "water" in payload:
         sources.append("水质探头")
-    if "weather" in payload:
+    if isinstance(payload.get("weather"), dict):  # 有气象站数据才列为来源
         sources.append("气象站")
     platform = [
         n for k, n in (("alerts", "预警"), ("records", "养殖记录"), ("photos", "照片")) if k in payload

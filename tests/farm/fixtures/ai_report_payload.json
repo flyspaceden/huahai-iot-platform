@@ -571,6 +571,7 @@
   "rain_unassigned": "0.0",
   "rain_resets": 0,
   "humidity_mean": "71",
+  "temp_mean": "18.9",
   "tmax_period": {
    "value": "27.4",
    "day": "2026-11-17"

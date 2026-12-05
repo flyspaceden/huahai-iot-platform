@@ -102,3 +102,47 @@ def test_needs_both_switches(tmp_path):
     assert build_from_environment(environ=env) is None
     env["HUAI_FARM_REPORT_EXTERNAL_PROCESSING_APPROVED"] = "true"
     assert build_from_environment(environ=env).model == "qwen3.8-flash"
+
+
+COLD = {"units": [], "weather": {"rain_days": 1, "tmin_period": {"value": "2.0", "day": "2026-12-03"},
+                                 "hazards": [{"day": "2026-11-23", "label": "大风",
+                                              "text": "瞬时最大风速 33.0 m/s，参照 12 级"}]}}
+
+
+def _kept(text, *ids):
+    """只送一句小结，返回是否保留。"""
+    got = interpret(COLD, Fake({"summary": [{"text": text, "evidence_ids": list(ids)}], "risks": []}))
+    return bool(got["summary"])
+
+
+def test_signed_and_chinese_numbers_must_match_evidence():
+    # 合规写法仍保留：日期里的连字符不是负号，阿拉伯数字照旧核对
+    assert _kept("期内最低气温 2.0 ℃，出现在 2026-12-03。", "weather.tmin", "weather.tmin_day")
+    assert _kept("降雨天数 1 天。", "weather.rain_days")
+    assert _kept("降雨一天。", "weather.rain_days")  # 中文数字换算后与证据一致
+    assert _kept("出现参照十二级的大风。", "weather.hazard.1")
+    # 负号、零下：事实是 2 ℃，写成 -2 ℃ 或零下 2 ℃ 都丢掉
+    assert not _kept("期内最低气温 -2 ℃。", "weather.tmin")
+    assert not _kept("期内最低气温 −2.0 ℃。", "weather.tmin")
+    assert not _kept("期内最低气温零下 2 ℃。", "weather.tmin")
+    assert not _kept("期内最低气温零下两度。", "weather.tmin")
+    # 中文数字：事实是 1 天，写成三天、二十天、三四天都丢掉
+    assert not _kept("大雨三天。", "weather.rain_days")
+    assert not _kept("降雨二十天。", "weather.rain_days")
+    assert not _kept("降雨三四天。", "weather.rain_days")
+    assert not _kept("出现参照十三级的大风。", "weather.hazard.1")
+
+
+def test_negative_fact_allows_matching_negative_text():
+    cold = {"units": [], "weather": {"tmin_period": {"value": "-2.0", "day": "2026-12-03"}}}
+    out = {"summary": [{"text": "期内最低气温零下 2 ℃。", "evidence_ids": ["weather.tmin"]},
+                       {"text": "期内最低气温 -2.0 ℃。", "evidence_ids": ["weather.tmin"]},
+                       {"text": "期内最低气温 2 ℃。", "evidence_ids": ["weather.tmin"]}], "risks": []}
+    got = interpret(cold, Fake(out))
+    assert [s["text"] for s in got["summary"]] == ["期内最低气温零下 2 ℃。", "期内最低气温 -2.0 ℃。"]
+
+
+def test_period_mean_temperature_is_evidence():
+    facts = {e["id"]: e for e in evidence({"units": [], "weather": {"temp_mean": "18.9"}})}
+    assert facts["weather.temp_mean"] == {"id": "weather.temp_mean", "label": "期内平均气温",
+                                          "value": "18.9", "unit": "℃"}

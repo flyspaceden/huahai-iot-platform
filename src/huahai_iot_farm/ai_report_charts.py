@@ -87,10 +87,30 @@ def _note(d: Drawing, x: float, y: float, text: str, *, lo: float = 0, hi: float
         _text(d, max(x - 12, lo + _width(text)), y, text, anchor="end")
 
 
-def _ticks(lo: float | None, hi: float | None, count: int = 4) -> list[float]:
-    """纵轴刻度：步长取 1 / 2 / 2.5 / 5 × 10ⁿ，刻度范围覆盖 [lo, hi]。"""
+# 各指标纵轴的最小跨度和下限：(最小跨度, 下限)。数据很平时以数据为中心撑开到最小跨度，
+# 免得 0.2 ℃ 的起伏占满整个高度、看着像骤降；不会为负的指标不撑到 0 以下
+MIN_SPANS = {
+    "water_temp": (2.0, None),
+    "do": (2.0, 0.0),
+    "ph": (1.0, 0.0),
+    "air_temp": (5.0, None),
+}
+
+
+def _ticks(
+    lo: float | None, hi: float | None, count: int = 4, *, min_span: float = 0.0, floor: float | None = None
+) -> list[float]:
+    """纵轴刻度：步长取 1 / 2 / 2.5 / 5 × 10ⁿ，刻度范围覆盖 [lo, hi]。
+
+    min_span：跨度不足时以数据中点为中心撑开；floor：撑开后不低于这个值（不足的部分移到上边）。
+    """
     if lo is None or hi is None:
         lo, hi = 0.0, 1.0
+    if hi - lo < min_span:
+        mid = (lo + hi) / 2
+        lo, hi = mid - min_span / 2, mid + min_span / 2
+        if floor is not None and lo < floor:
+            lo, hi = floor, hi + (floor - lo)
     if hi - lo < 1e-9:
         lo, hi = lo - 1, hi + 1
     raw = (hi - lo) / count
@@ -341,7 +361,15 @@ def weather_chart(weather: dict) -> Drawing:
     pool = [v for v in tmax + tmin + tmean if v is not None]
     top_a, bottom_a = height - 22, height - 112
     _text(d, x0, height - 12, "(a) 气温　℃", size=TITLE_SIZE)
-    to_y = _y_axis(d, x0, x1, bottom_a, top_a, _ticks(min(pool, default=None), max(pool, default=None)))
+    span, floor = MIN_SPANS["air_temp"]
+    to_y = _y_axis(
+        d,
+        x0,
+        x1,
+        bottom_a,
+        top_a,
+        _ticks(min(pool, default=None), max(pool, default=None), min_span=span, floor=floor),
+    )
     run: list[int] = []
     for i in range(n + 1):
         if i < n and tmax[i] is not None and tmin[i] is not None:
@@ -435,6 +463,7 @@ def line_charts(
     color_index: dict[str, int] | None = None,
     *,
     y_values: Sequence[str | None] | None = None,
+    metric: str | None = None,
 ) -> list[Drawing]:
     """一张最多 4 条线，超过的另起一张；所有分图共用同一纵轴范围便于对比。
 
@@ -443,6 +472,7 @@ def line_charts(
     由调用方保证同图内色位互不相同。
     ``y_values`` 给出时，纵轴范围按这些数值（再加标准线）计算，供调用方把同一指标拆成几次调用时
     各张小图仍共用同一纵轴；不给时按本次的各条线计算。
+    ``metric`` 是 MIN_SPANS 的键，给了就按该指标的最小跨度和下限定纵轴。
     """
     values = [[_num(v) for v in vals] for _, vals in series]
     ref_values = []
@@ -455,7 +485,8 @@ def line_charts(
     else:
         base = [v for vs in values for v in vs if v is not None]
     pool = base + [v for v, _ in ref_values if v is not None]
-    ticks = _ticks(min(pool, default=None), max(pool, default=None))
+    span, floor = MIN_SPANS[metric] if metric else (0.0, None)
+    ticks = _ticks(min(pool, default=None), max(pool, default=None), min_span=span, floor=floor)
     out = []
     for start in range(0, max(len(series), 1), MAX_LINES):
         chunk = []

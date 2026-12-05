@@ -88,3 +88,45 @@ def test_split_line_charts_can_share_one_y_axis():
         return [s for s in texts(d) if s.replace(".", "").isdigit()]
 
     assert axis(low) == axis(high) and "10" in axis(low) and "0" in axis(low)
+
+
+def y_ticks(d):
+    """左侧纵轴刻度数字（画在 x0 - 4 处、右对齐）。"""
+    labels = [n for n in d.getContents() if isinstance(n, String) and n.textAnchor == "end"]
+    return [float(n.text) for n in labels if n.x == 26]
+
+
+def test_narrow_range_is_widened_to_metric_minimum_span():
+    days = ["2026-11-17", "2026-11-18", "2026-11-19"]
+    # 水温只在 23.8–24.0 之间：纵轴至少跨 2 ℃，且以数据为中心
+    [d] = line_charts("水温逐日平均", "℃", days, [("1 号塘", ["23.8", "24.0", "23.9"])], metric="water_temp")
+    ticks = y_ticks(d)
+    assert ticks[-1] - ticks[0] >= 2 and ticks[0] <= 23.8 and ticks[-1] >= 24.0
+    assert ticks[0] >= 22 and ticks[-1] <= 26
+    # 不给 metric 时维持原样（只覆盖数据）
+    [raw] = line_charts("水温逐日平均", "℃", days, [("1 号塘", ["23.8", "24.0", "23.9"])])
+    assert y_ticks(raw)[-1] - y_ticks(raw)[0] < 2
+    # 溶解氧贴近 0：撑开到 2 mg/L 但不低于 0
+    [do] = line_charts("溶解氧逐日最低值", "mg/L", days, [("1 号塘", ["0.1", "0.3", "0.2"])], metric="do")
+    ticks = y_ticks(do)
+    assert ticks[0] == 0 and ticks[-1] - ticks[0] >= 2
+    # pH 至少 1
+    [ph] = line_charts("pH", "", days, [("1 号塘", ["7.5", "7.6", "7.5"])], metric="ph")
+    assert y_ticks(ph)[-1] - y_ticks(ph)[0] >= 1
+
+
+def test_weather_air_temperature_axis_spans_at_least_five_degrees():
+    days = ["2026-11-17", "2026-11-18"]
+    weather = {
+        "days": days,
+        "tmax": ["24.1", "24.2"],
+        "tmin": ["23.9", "24.0"],
+        "tmean": ["24.0", "24.1"],
+        "rain": [None, None],
+        "wind_max": [None, None],
+    }
+    d = weather_chart(weather)
+    # (a) 气温面板的刻度在最上方：取纵坐标最高的那组刻度
+    labels = [n for n in d.getContents() if isinstance(n, String) and n.textAnchor == "end" and n.x == 26]
+    top = [float(n.text) for n in labels if n.y > d.height - 120]
+    assert max(top) - min(top) >= 5

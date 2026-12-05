@@ -2781,6 +2781,28 @@ psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','
 # 期望 t | t | t | t | f | f
 ```
 
+**上线前只读检查（不改任何东西；以超级用户执行，两条都过了才往下走）**：
+
+```bash
+# 3) 平台指标目录：报告用到的 8 个指标都要在 iot.runtime_metric_catalog() 里，且单位与代码里的 METRIC_REGISTRY 一字不差
+#    （气象 41101 ℃、41102 %、41104 m/s、41115 °、41117 mm；水质 41201 ℃、41202 —（全角破折号）、41206 mg/L）
+psql -X -d huahai_iot -Atc "SELECT x.code, e->>'unit' AS catalog_unit, x.unit AS expected_unit, (e->>'unit') IS NOT DISTINCT FROM x.unit AS ok
+  FROM (VALUES (41101,'℃'),(41102,'%'),(41104,'m/s'),(41115,'°'),(41117,'mm'),(41201,'℃'),(41202,'—'),(41206,'mg/L')) x(code,unit)
+  LEFT JOIN jsonb_array_elements(iot.runtime_metric_catalog()) e ON (e->>'code')::int = x.code ORDER BY x.code"
+# 期望 8 行，最后一栏全是 t
+# 4) 要出报告的养殖公司都已开通农事（farm.site_settings.farm_enabled_at 有值）
+psql -X -d huahai_iot -Atc "SELECT o.organization_id, o.name, s.farm_enabled_at FROM iot.organizations o
+  LEFT JOIN farm.site_settings s ON s.organization_id = o.organization_id
+  WHERE o.organization_id IN (<目标公司编号，逗号分隔，每个加引号>) ORDER BY o.name"
+# 期望每家公司第三栏都有时间
+```
+
+- 第 3) 条不过的后果：目录里缺这几个指标，读数根本收不进来；单位不一致（例如写成 `°C`），报告取数时按单位核对会把这些读数整批丢掉。
+  气象读数全丢时报告里没有第三节；**授权只开了“天气”、没开“读数和曲线”的，整期一条合格读数都没有，报告是 EMPTY（不出文件）**。
+  水质单位不一致同理（水质读数也按单位核对）。不过就先停下来查目录，别填保险期。
+- 第 4) 条不过的后果：`ai-reports` 任务按 `farm.runtime_task_scopes` 选公司，没开通农事（也没有质量报告 / 化验任务记录）的公司
+  **永远不会被选到**，填了保险期也不出报告。
+
 **换后端**：与前面各节一样，从干净检出的已提交 SHA 构建 release，给 `huahai-iot-admin.service` 加 drop-in 指向新 release，
 `systemctl daemon-reload` 后重启；用 `systemctl status` 和 `/proc/<主进程>/cwd` 确认跑在新 release 上。
 依赖不变：报告用到的 `reportlab`、`pillow` 已在 `deploy/farm/requirements-report-runtime.candidate.lock` 里。
@@ -2824,8 +2846,13 @@ systemctl status huahai-farm-ai-reports.service; journalctl -u huahai-farm-ai-re
 
 #### 16.10.3 上线后要做的事
 
-1. **平台管理员给授权填保险期**（保险公司页 → 授权 → 保险期）。已有授权的保险期是空的，不填就不出报告；授权的数据种类要含“报告和检测资料”。
-2. **需要的公司开通**（公司管理 → AI 分析报告开关，要写原因）。不开通，养殖公司看不到公司版；保险公司那边不受影响。
+**顺序不能反：先开通公司，再填保险期。** 填保险期后任务第一轮就把已结束的各期补出来；那时公司还没开通，这些期就只出保险公司版、
+不出公司版，之后开通也不会自动补，要在后台逐份“重新生成”才有公司版。
+
+1. **需要的公司先开通**（公司管理 → AI 分析报告开关，要写原因）。不开通，养殖公司看不到公司版；保险公司那边不受影响。
+2. **再由平台管理员给授权填保险期**（保险公司页 → 授权 → 保险期）。已有授权的保险期是空的，不填就不出报告。
+   授权的数据种类**必须含“报告和检测资料”，并且至少再开“读数和曲线”“天气”中的一种**：没开“报告和检测资料”的授权不出报告；
+   两种读数都没开的，每期都没有合格读数，报告全是 EMPTY（不出文件）。
 3. **用线上已有的雨量读数把算法回算一遍，人工核对算得对**（设计稿 §15 第 5 条）。核对不过就先关掉相关公司 / 不填保险期，别让报告发出去。
 4. 核对：在后台“AI 分析报告”标签看到报告从排队到“已生成”；保险人员能看和下载保险公司版；开通的公司能看公司版、看不到任何保险公司信息；
    测试公司 / 测试基地不出报告。
@@ -2886,7 +2913,7 @@ DECLARE
   v_name text := pg_catalog.current_setting('ops.delete_insurer_name');
   ins farm.insurers%ROWTYPE;
 BEGIN
-  SELECT * INTO ins FROM farm.insurers WHERE insurer_id = v_insurer;
+  SELECT * INTO ins FROM farm.insurers WHERE insurer_id = v_insurer FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION '保险公司 % 不存在', v_insurer; END IF;
   IF ins.status <> 'SUSPENDED' THEN
     RAISE EXCEPTION '保险公司「%」现在是 %，只能清已停用（SUSPENDED）的保险公司：先在平台后台停用', ins.name, ins.status;

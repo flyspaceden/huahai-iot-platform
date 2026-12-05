@@ -25,6 +25,7 @@ from .ai_report_stats import (
     completeness,
     natural_day,
     wind_grade,
+    wind_grade_text,
     wind_rose,
 )
 from .models import measure_labels
@@ -49,6 +50,7 @@ MAX_PHOTOS = 6
 LOW_RATE = Decimal("95")
 MISSING_DAYS_SHOWN = 5
 WEATHER_LABEL = "气象站"
+NO_STATION = "本基地无气象站"
 
 
 # ---------- 小工具 ----------
@@ -374,8 +376,13 @@ def _read_pond(tx, job, unit_id: str, left: datetime, right: datetime, peaks: Pe
     sql = "SELECT * FROM farm.ai_report_channel_rows(%s,%s,%s,%s,%s) ORDER BY observed_at_ms,event_id"
     for since, until in _chunks(left, right):
         for row in _stream(tx, sql, (job["job_id"], job["lease_token"], unit_id, _ms(since), _ms(until))):
-            name = WATER_CODES.get(_code(row))
+            code = _code(row)
+            name = WATER_CODES.get(code)
             if name is None:
+                continue
+            # 单位与平台指标登记不一致的读数不收（accept_water 不查单位，同 _read_weather）
+            registered = METRIC_REGISTRY.get(code)
+            if registered is None or (row.get("frozen") or {}).get("unit") != registered.unit:
                 continue
             value = accept_water(row)
             if value is None:
@@ -593,17 +600,20 @@ def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) ->
                 )
                 rain_hits[grade].append((day, mm))
         if wind_max[i] is not None:
-            level = wind_grade(Decimal(wind_max[i]))
+            speed = Decimal(wind_max[i])
+            level = wind_grade(speed)
             if level is not None:
+                grade = wind_grade_text(speed)
                 hazards.append(
                     {
                         "day": day.isoformat(),
                         "label": "大风",
-                        "text": f"瞬时最大风速 {wind_max[i]} m/s，参照 {level} 级",
+                        "text": f"瞬时最大风速 {wind_max[i]} m/s，参照 {grade}",
                         "standard": std.STANDARDS["WIND"][0],
                     }
                 )
-                wind_hits[level].append(day)
+                # 键为（级别, 写法）：“12 级”排在“12 级以上”前面
+                wind_hits[(level, grade)].append(day)
         if tmax[i] is not None and Decimal(tmax[i]) >= std.HOT_DAY:
             hazards.append(
                 {
@@ -615,6 +625,9 @@ def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) ->
             )
             hot_hits.append(day)
     humidity = w.series["humidity"].period()
+    # 期内平均气温 = 各气象日日平均的平均（每天同权，不受各天读数多少影响）
+    day_means = [stat.mean for day, stat in temp.daily(weather_day).items() if day in set(days)]
+    temp_mean = sum(day_means, Decimal(0)) / len(day_means) if day_means else None
     block = {
         "days": [d.isoformat() for d in days],
         "valid_days": len(w.weather_days & set(days)),
@@ -630,6 +643,7 @@ def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) ->
         "rain_unassigned": _fmt(unassigned) if used["rain"] else None,
         "rain_resets": resets if used["rain"] else None,
         "humidity_mean": _fmt(humidity.mean, 0) if humidity else None,
+        "temp_mean": _fmt(temp_mean),
         "tmax_period": _period_peak(tmax, days, lambda a, b: a > b),
         "tmin_period": _period_peak(tmin, days, lambda a, b: a < b),
         "wind_max_period": _period_peak(wind_max, days, lambda a, b: a > b),
@@ -680,13 +694,16 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
 
     lo, hi = weather_bounds(start, end)
     station = context.get("station") or {}
+    versions = list(context.get("weather_versions") or [])
+    # 本期窗口里没有任何一个指定了测点的气象来源版本：这个基地没有气象站（不是“有站但缺数据”）
+    has_station = any(v.get("observed_point_ids") for v in versions)
     weather = None
     if weather_on:
         weather = _read_weather(
             tx,
             job,
             str(station.get("station_id") or job.get("station_id")),
-            list(context.get("weather_versions") or []),
+            versions,
             start,
             end,
             heartbeat,
@@ -740,14 +757,16 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
         unit_rows.append(row)
     payload["units"] = unit_rows
 
-    # 完整率（READINGS）
+    # 完整率（READINGS）：从期初算起，早期断数也算缺；只有全部来源都晚开始时，
+    # 才按整个基地的“本期数据自”那天（first_day）算起，不按每个塘自己的第一天
     if readings:
         rows, have_all, total_all = [], 0, 0
         for unit_id, unit_row in zip(unit_ids, unit_rows, strict=True):
             pond = ponds[unit_id]
             hours = pond.hours()
             own_days = pond.days() & set(days)
-            since = min(own_days) if own_days else end + timedelta(days=1)
+            # 整期一条都没有的塘：完整率写“无数据”（§6.6），不计入整体
+            since = first_day if own_days else end + timedelta(days=1)
             daily, overall = completeness(hours, start, end, since)
             have, total = _coverage(hours, start, end, since)
             have_all, total_all = have_all + have, total_all + total
@@ -761,8 +780,8 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
                 }
             )
             _missing_row(missing, names[unit_id], daily, days, own_days)
-        if weather_on:
-            since = min(weather.natural_days) if weather.natural_days else end + timedelta(days=1)
+        if weather_on and has_station:
+            since = first_day if weather.natural_days else end + timedelta(days=1)
             daily, overall = completeness(weather.hours, start, end, since)
             have, total = _coverage(weather.hours, start, end, since)
             have_all, total_all = have_all + have, total_all + total
@@ -775,13 +794,16 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
                 }
             )
             _missing_row(missing, WEATHER_LABEL, daily, days, weather.natural_days)
+        elif weather_on:
+            # 没有气象站：不出完整率行、不计入整体，只说明一句
+            missing.append(NO_STATION)
         payload["completeness"] = {
             "days": [d.isoformat() for d in days],
             "overall": _percent(have_all, total_all),
             "rows": rows,
         }
     elif weather_on and weather_block is None:
-        missing.append(WEATHER_LABEL + " 本期无数据")
+        missing.append(WEATHER_LABEL + " 本期无数据" if has_station else NO_STATION)
 
     # 气象
     if weather_on:
@@ -793,11 +815,9 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
                 review.append(
                     f"{grade} {len(hits)} 天（" + "；".join(f"{_md(d)}，{mm} mm" for d, mm in hits) + "）"
                 )
-            for level in sorted(weather_used["wind_hits"]):
-                hits = weather_used["wind_hits"][level]
-                review.append(
-                    f"瞬时最大风速参照 {level} 级 {len(hits)} 天（" + "、".join(map(_md, hits)) + "）"
-                )
+            for level, grade in sorted(weather_used["wind_hits"]):
+                hits = weather_used["wind_hits"][(level, grade)]
+                review.append(f"瞬时最大风速参照 {grade} {len(hits)} 天（" + "、".join(map(_md, hits)) + "）")
             if weather_used["hot_hits"]:
                 hits = weather_used["hot_hits"]
                 review.append(f"高温日 {len(hits)} 天（" + "、".join(map(_md, hits)) + "）")
