@@ -27,6 +27,9 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
     if head in {"permission-items", "role-definitions", "platform-settings", "insurers"}:
         # 权限清单任何登录者可读；职责设置、平台开关、保险公司授权只平台超管（接口与数据库函数各判一次）。
         return RoutePermission("surface.backend.access")
+    if head == "organizations" and "ai-report-access" in parts:
+        # 按公司开通 AI 分析报告：只平台超管（接口与数据库函数各判一次），不走公司资料的读写权限。
+        return RoutePermission("surface.backend.access")
     if head == "resource-options" and read:
         return RoutePermission("surface.backend.access")
     if head == "ponds" and read:
