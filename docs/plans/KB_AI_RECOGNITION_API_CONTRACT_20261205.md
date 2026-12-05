@@ -109,7 +109,7 @@
 ```
 
 - `origin`：`MINIAPP` | `ADMIN_WEB`。
-- `state` 与 `state_label`：`QUEUED` 排队中、`RUNNING` 识别中、`SUCCEEDED` 已完成、`FAILED_BEFORE_ATTEMPT` 识别失败、`UNKNOWN` 结果未知、`INVALID_RESULT` 识别失败（模型返回的内容不合格）。`QUEUED`/`RUNNING` 之外都是终态。`message` 是给用户看的一句话（失败原因或提示），终态成功时为空串。
+- `state` 与 `state_label`：`QUEUED` 排队中、`RUNNING` 识别中、`SUCCEEDED` 已完成、`FAILED_BEFORE_ATTEMPT` 识别失败、`UNKNOWN` 结果未知、`INVALID_RESULT` 识别失败（模型返回的内容不合格）。`QUEUED`/`RUNNING` 之外都是终态。`message` 是给用户看的一句话（失败原因或提示），终态成功时为空串。**排队/识别中也可能有 `message`**：主模型没成功、系统正自动换后备模型时，`state` 会从 `RUNNING` 回到 `QUEUED`，`message`=“第一次识别没有成功，正在换用备用模型再识别一次”；两端在等待状态下有 `message` 就显示它，继续轮询。
 - `result`：只有 `SUCCEEDED` 才不是 null。
   - `outcome`：`CANDIDATES`（有 1～3 个候选）| `NO_MATCH`（库里没有匹配的，`no_match_reason` 有一句原因）| `UNCLEAR`（照片看不清或不像病害照片，`no_match_reason` 写建议）。
   - `image_kind`：`PHONE_PHOTO` | `MICROSCOPE` | `UNKNOWN`。
