@@ -11,10 +11,10 @@
 **Spec:** `docs/plans/KOI_SCORING_DESIGN_20261205.md`（补充 `docs/plans/KOI_CHANNEL_DESIGN_20261125.md` 第 10 节）。
 
 **工作目录**
-- 平台：`/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-platform-koi-scoring-20261205`，分支 `claude/koi-scoring`（基于 origin/main ee7c622）。
-- 小程序：新建 worktree `/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-miniapp-koi-scoring-20261205`，分支 `claude/mini-koi-scoring`（基于小程序仓库 origin/main 6776e43）。
-- 模型来源（只读，不改动）：`/Users/jamesheden/Desktop/锦鲤`（脚本 `scripts/`，产物 `koi_champion_dataset/training/`，环境 `.venv-ml`）。
-- 模型包输出（本机，不进 git）：`/Users/jamesheden/Desktop/锦鲤/model-packages/koi-rank-20261205/`。
+- 平台：`<平台 worktree 目录>`，分支 `claude/koi-scoring`（基于 origin/main ee7c622）。
+- 小程序：新建 worktree `<小程序 worktree 目录>`，分支 `claude/mini-koi-scoring`（基于小程序仓库 origin/main 6776e43）。
+- 模型来源（只读，不改动）：`<本机训练结果目录>`（脚本 `scripts/`，产物 `koi_champion_dataset/training/`，环境 `.venv-ml`）。
+- 模型包输出（本机，不进 git）：`<本机模型包目录>/`。
 
 ## Global Constraints
 
@@ -154,13 +154,13 @@
   - `reference.band(score: int) -> str`。
   - `prepare.normalize_input(image: PIL.Image) -> PIL.Image`：EXIF 摆正 → RGB → 长边大于 750 时用 LANCZOS 缩到 750；返回的图不带 EXIF。
   - `prepare.Segmenter(onnx_path)`，`.mask(image: PIL.Image) -> np.ndarray`（uint8 0/1，和输入同尺寸）。直接用 onnxruntime 跑 `isnet-general-use.onnx`，**不依赖 rembg**；步骤与 rembg 2.0.88 的 `DisSession.predict` 一致：LANCZOS 缩到 1024×1024、除以像素最大值、减 0.5、NCHW float32；输出取 `[:,0]` 做 min-max 归一、×255 转 uint8、LANCZOS 放回原尺寸、`>127` 二值化。会话 1 个线程、CPU。
-  - `prepare.crop_fish(image: PIL.Image, mask: np.ndarray) -> tuple[np.ndarray | None, list[str]]`：返回（256×512 RGB 抠图，原因码列表）。逻辑逐行照搬 `/Users/jamesheden/Desktop/锦鲤/scripts/segment.py` 的 `clean` / `align` / `crop` 和 `process` 里的阈值（面积 <0.02 → 只返回 `NO_FISH`；面积不在 0.08–0.6 → `AREA_SMALL` / `AREA_LARGE`；碰边 → `TOUCHES_BORDER`；碎块 >0.15 → `FRAGMENTS`；细长比 <1.8 → `NOT_ELONGATED`；头尾比 <1.08 → `HEAD_UNCERTAIN`）。有任一原因码时抠图返回 None。抠图最后按 JPEG 质量 95 存取一遍（同 `predict.py` 的 `crop_fish`）。
-- `deploy/koi-scoring/requirements.lock`：`torch==2.7.1`、`timm==1.0.31`、`onnxruntime==1.32.0`、`numpy==2.4.6`、`opencv-python-headless==4.11.0.86`、`pillow==13.0.0`、`safetensors==0.8.0`（与 `/Users/jamesheden/Desktop/锦鲤/.venv-ml` 相同版本；文件头注明服务器上 torch 用 CPU 版安装包）。
+  - `prepare.crop_fish(image: PIL.Image, mask: np.ndarray) -> tuple[np.ndarray | None, list[str]]`：返回（256×512 RGB 抠图，原因码列表）。逻辑逐行照搬 `<本机训练结果目录>/scripts/segment.py` 的 `clean` / `align` / `crop` 和 `process` 里的阈值（面积 <0.02 → 只返回 `NO_FISH`；面积不在 0.08–0.6 → `AREA_SMALL` / `AREA_LARGE`；碰边 → `TOUCHES_BORDER`；碎块 >0.15 → `FRAGMENTS`；细长比 <1.8 → `NOT_ELONGATED`；头尾比 <1.08 → `HEAD_UNCERTAIN`）。有任一原因码时抠图返回 None。抠图最后按 JPEG 质量 95 存取一遍（同 `predict.py` 的 `crop_fish`）。
+- `deploy/koi-scoring/requirements.lock`：`torch==2.7.1`、`timm==1.0.31`、`onnxruntime==1.32.0`、`numpy==2.4.6`、`opencv-python-headless==4.11.0.86`、`pillow==13.0.0`、`safetensors==0.8.0`（与 `<本机训练结果目录>/.venv-ml` 相同版本；文件头注明服务器上 torch 用 CPU 版安装包）。
 
 - [ ] **Step 1: 建本机评分开发环境**（不进 git）
 
 ```bash
-cd /Users/jamesheden/Desktop/华海农业物联网/huahai-iot-platform-koi-scoring-20261205
+cd <平台 worktree 目录>
 uv venv .local/koi-scoring-venv --python 3.12
 uv pip install --python .local/koi-scoring-venv/bin/python -r deploy/koi-scoring/requirements.lock pytest
 ```
@@ -234,7 +234,7 @@ git commit -m "feat(koi-scoring): 推理库的照片预处理、抠图后处理�
 - Create: `scripts/koi_scoring/build_model_package.py`、`scripts/koi_scoring/compare_with_predict.py`
 - Modify: `.gitignore`（全仓库忽略 `*.pt`、`*.onnx`、`*.safetensors`）
 - Test: `tests/koi_scoring/test_serve.py`
-- Output（不进 git）：`/Users/jamesheden/Desktop/锦鲤/model-packages/koi-rank-20261205/`、`docs/plans/KOI_SCORING_MODEL_PARITY_20261205.md`（对比结果，进 git）
+- Output（不进 git）：`<本机模型包目录>/`、`docs/plans/KOI_SCORING_MODEL_PARITY_20261205.md`（对比结果，进 git）
 
 **Interfaces:**
 - Consumes: Task 1 的 `Reference`、`normalize_input`、`Segmenter`、`crop_fish`、`MODEL_VARIETY`、`MODEL_VERSION`。
@@ -284,11 +284,11 @@ def test_bad_request_line_is_failed_not_crash():
 
 - [ ] **Step 5: 写导出脚本并导出模型包**
 
-`scripts/koi_scoring/build_model_package.py --source /Users/jamesheden/Desktop/锦鲤 --out /Users/jamesheden/Desktop/锦鲤/model-packages/koi-rank-20261205`，用锦鲤目录自己的环境跑（它有 pandas 和训练脚本）：
+`scripts/koi_scoring/build_model_package.py --source <本机训练结果目录> --out <本机模型包目录>`，用锦鲤目录自己的环境跑（它有 pandas 和训练脚本）：
 
 ```bash
-cd /Users/jamesheden/Desktop/锦鲤 && .venv-ml/bin/python \
-  /Users/jamesheden/Desktop/华海农业物联网/huahai-iot-platform-koi-scoring-20261205/scripts/koi_scoring/build_model_package.py \
+cd <本机训练结果目录> && .venv-ml/bin/python \
+  <平台 worktree 目录>/scripts/koi_scoring/build_model_package.py \
   --source . --out model-packages/koi-rank-20261205
 ```
 Expected: 目录里有上面列的全部文件，总大小约 0.9–1.1GB；`reference.json` 共 8,997 条左右；脚本结尾打印各品种的支持区间（紅白应为 8–95）。锦鲤目录里除 `model-packages/` 外不新增、不修改任何文件。
@@ -300,12 +300,12 @@ Expected: 目录里有上面列的全部文件，总大小约 0.9–1.1GB；`ref
 - `compare`：用本机评分环境跑 `Scorer.score_file`（`length_cm = size_bu`），取 `raw_score` 和上面的 z 比；被拒的记原因。
 
 ```bash
-cd /Users/jamesheden/Desktop/锦鲤 && .venv-ml/bin/python \
-  /Users/jamesheden/Desktop/华海农业物联网/huahai-iot-platform-koi-scoring-20261205/scripts/koi_scoring/compare_with_predict.py \
-  baseline --source . --out /Users/jamesheden/Desktop/华海农业物联网/huahai-iot-platform-koi-scoring-20261205/.local/koi-parity-baseline.json
-cd /Users/jamesheden/Desktop/华海农业物联网/huahai-iot-platform-koi-scoring-20261205 && .local/koi-scoring-venv/bin/python \
-  scripts/koi_scoring/compare_with_predict.py compare --source /Users/jamesheden/Desktop/锦鲤 \
-  --model-dir /Users/jamesheden/Desktop/锦鲤/model-packages/koi-rank-20261205 --baseline .local/koi-parity-baseline.json
+cd <本机训练结果目录> && .venv-ml/bin/python \
+  <平台 worktree 目录>/scripts/koi_scoring/compare_with_predict.py \
+  baseline --source . --out <平台 worktree 目录>/.local/koi-parity-baseline.json
+cd <平台 worktree 目录> && .local/koi-scoring-venv/bin/python \
+  scripts/koi_scoring/compare_with_predict.py compare --source <本机训练结果目录> \
+  --model-dir <本机模型包目录> --baseline .local/koi-parity-baseline.json
 ```
 Expected（过关线）：被拒不超过 3 张；其余的 `|新 − 旧|` 平均 ≤ 0.1、Spearman 相关 ≥ 0.97；单张平均耗时和进程内存峰值打印出来。把结果表（含 `samples/` 3 张各自的 `raw_score`，服务器实测时对照）写进 `docs/plans/KOI_SCORING_MODEL_PARITY_20261205.md`。
 **不过关就停下回报**（写清差在哪一步：抠图、裁切还是打分），不要自己调阈值。
@@ -589,7 +589,7 @@ git commit -m "feat(koi): 品相评分领任务进程"
   2. **备份**：`pg_dump -Fc` 到 `/data/backups/huahai-koi-scoring-<日期>/`。
   3. **迁移 048** 的执行和核对（表、RLS、四个函数、运行角色权限）；回退脚本和它的安全闸。
   4. **评分环境**：服务器主机不能上外网。torch 的 CPU 版安装包在边缘机从 `https://download.pytorch.org/whl/cpu/` 下载（Python 3.12、manylinux x86_64、版本同锁文件），传到主机，`pip install --no-index --find-links <目录> torch==<版本>`；其余包走阿里云内网镜像 `http://mirrors.cloud.aliyuncs.com/pypi/simple/`（`--trusted-host mirrors.cloud.aliyuncs.com`）。环境用平台环境同一个 Python 3.12 解释器建在 `/data/huahai-koi-scoring/venv`，属主 root、其他用户只读。
-  5. **模型包**：从本机 `/Users/jamesheden/Desktop/锦鲤/model-packages/koi-rank-20261205/` 分片上传到 `/data/huahai-koi-scoring/models/koi-rank-20261205/`，传完用 `manifest.json` 逐个核对 sha256；属主 root，`huahai-iot-admin` 只读。
+  5. **模型包**：从本机 `<本机模型包目录>/` 分片上传到 `/data/huahai-koi-scoring/models/koi-rank-20261205/`，传完用 `manifest.json` 逐个核对 sha256；属主 root，`huahai-iot-admin` 只读。
   6. **服务器实测（过关线）**：在主机上用评分环境直接跑 `python -m huahai_koi_scoring.serve`（`PYTHONPATH` 指向当前 release 的 `src` 目录，那里只有本项目的包），喂模型包 `samples/` 的 3 张照片（不用生产数据），`raw_score` 与对比记录里的数相差应小于 0.05，在与单元相同的限制下（`systemd-run --scope -p MemoryMax=3G -p CPUQuota=100%`）记录每张耗时和内存峰值。**单张超过 90 秒或内存峰值超过 2.6G → 停下回报**，不启动服务。
   7. **安装单元**：放单元文件和环境文件，`daemon-reload`；不带 `--execute` 先跑一次检查；再按发布脚本发布后端（单元已在 `UNITS` 里，随发布切到新 release 并启动）。写清第一次安装时单元文件要先于发布脚本就位。
   8. **nginx**：路由白名单在 `nginx-farm-route-map.conf.example`（Task 4 已加两行）；生产上边缘机和中继两层各有一份，都要加这两行，分别 `nginx -t` 后 reload。
@@ -668,7 +668,7 @@ git commit -m "feat(deploy): 品相评分单元、环境文件与部署说明"
 - [ ] **Step 1: 建 worktree**
 
 ```bash
-cd /Users/jamesheden/Desktop/华海农业物联网/huahai-iot-miniapp-koi-20261126 && git fetch origin
+cd <小程序仓库目录> && git fetch origin
 git worktree add -b claude/mini-koi-scoring ../huahai-iot-miniapp-koi-scoring-20261205 origin/main
 ```
 
@@ -779,12 +779,12 @@ git commit -m "feat(miniapp/koi): 鱼详情的评分入口、照片分数与分�
 ```bash
 uv run python -m huahai_iot_farm.koi_score_worker \
   --scorer-python .local/koi-scoring-venv/bin/python \
-  --model-dir /Users/jamesheden/Desktop/锦鲤/model-packages/koi-rank-20261205 --poll-seconds 2 --execute
+  --model-dir <本机模型包目录> --poll-seconds 2 --execute
 ```
-在演练的锦鲤公司里建一条紅白的鱼，传一张数据集里的标准照片（`/Users/jamesheden/Desktop/锦鲤/koi_champion_dataset/show_entries/images/` 里取 `seg_ok==1` 的一张）并填体长，发起评分。
+在演练的锦鲤公司里建一条紅白的鱼，传一张数据集里的标准照片（`<数据集目录>/show_entries/images/` 里取 `seg_ok==1` 的一张）并填体长，发起评分。
 Expected: 约 1 分钟内状态变 SUCCEEDED，分数 0–99，详情里 `photos[].score` 和 `score_trend` 都有；记录耗时和进程内存峰值。
 
-- [ ] **Step 2: 不合格照片**：传一张不是单条鱼俯拍的照片（例如从 `/Users/jamesheden/Desktop/锦鲤/演示视频/` 某段视频里截一帧整池鱼的画面），发起评分。Expected: REJECTED，原因文字来自约定 A。
+- [ ] **Step 2: 不合格照片**：传一张不是单条鱼俯拍的照片（例如从 `<本机训练结果目录>/演示视频/` 某段视频里截一帧整池鱼的画面），发起评分。Expected: REJECTED，原因文字来自约定 A。
 
 - [ ] **Step 3: 权限**：只负责别的鱼池的员工、另一家公司的账号，对同一张照片 POST 和 GET 都拿不到（404 / 403）；水产公司账号调用 → 409 `KOI_ONLY`。
 

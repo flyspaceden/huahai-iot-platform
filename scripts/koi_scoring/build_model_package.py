@@ -1,7 +1,7 @@
 """从锦鲤训练目录导出评分模型包（模型文件不进 git）。
 
 用锦鲤目录自己的环境跑（要 pandas、timm、训练脚本）：
-  cd /Users/jamesheden/Desktop/锦鲤 && .venv-ml/bin/python <本脚本> \
+  cd <本机训练结果目录> && .venv-ml/bin/python <本脚本> \
       --source . --out model-packages/koi-rank-20261205
 只读锦鲤目录，只往 --out 写；--out 已存在时拒绝运行。
 """

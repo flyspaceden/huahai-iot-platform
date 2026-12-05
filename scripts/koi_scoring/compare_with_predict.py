@@ -1,7 +1,7 @@
 """新推理库与原 predict.py 的打分对比（模型包导出后跑一次）。
 
 baseline（锦鲤目录的 .venv-ml）：直接调原 scripts/predict.py 的 crop_fish / final_score，写每张的 z。
-  cd /Users/jamesheden/Desktop/锦鲤 && .venv-ml/bin/python <本脚本> baseline \
+  cd <本机训练结果目录> && .venv-ml/bin/python <本脚本> baseline \
       --source . --out <仓库>/.local/koi-parity-baseline.json
 compare（本机评分环境）：用 Scorer.score_file 打同一批照片，和 baseline 的 z 比。
   .local/koi-scoring-venv/bin/python <本脚本> compare --source <锦鲤目录> \
