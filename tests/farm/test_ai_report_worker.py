@@ -132,9 +132,10 @@ class FakeService:
 def fake_extract(monkeypatch):
     """取数换成假的：照真实流程先读 context、续一次租，再给快照。"""
 
-    def extract(tx, job, *, heartbeat=None):
-        assert tx.read_only
-        tx.one("SELECT farm.ai_report_context(%s,%s) AS value", (job["job_id"], job["lease_token"]))
+    def extract(tx, job, *, heartbeat=None, on_context=None):
+        assert tx.read_only and on_context is not None
+        context = tx.one("SELECT farm.ai_report_context(%s,%s) AS value", (job["job_id"], job["lease_token"]))
+        on_context(context["value"])
         if heartbeat:
             assert tx.service.depth == 1  # 只读事务还开着
             heartbeat()
@@ -151,6 +152,25 @@ def test_schedule_enqueues_each_due_month_once():
     assert [(c[2], c[3]) for c in svc.enqueued] == [("MONTH", 1), ("MONTH", 2)]
     assert [(str(c[4]), str(c[5])) for c in svc.enqueued] == [
         ("2026-11-17", "2026-12-16"), ("2026-12-17", "2027-01-16")]
+
+
+def test_schedule_skips_rejected_period_without_losing_others():
+    svc = FakeService(grants=[{"grant_id": G, "insurer_id": INSURER, "insured_from": "2026-11-17",
+                               "insured_until": "2027-11-16", "station_ids": [S]}])
+    original = svc.call
+
+    def call(tx, sql, params):
+        if "ai_report_enqueue" in sql and params[3] == 1:
+            raise psycopg.errors.RaiseException("HUAI_REASON:VALIDATION_FAILED")
+        return original(tx, sql, params)
+
+    svc.call = call
+    transactions = []
+    run = svc.run
+    svc.run = lambda *a, **k: transactions.append(1) or run(*a, **k)
+    assert schedule(svc, ACTOR, ORG, now=datetime(2027, 2, 17, 6, 0, tzinfo=LOCAL)) == 2
+    assert [c[3] for c in svc.enqueued] == [2, 3]
+    assert len(transactions) == 4  # 读授权一次 + 每期一个事务
 
 
 def test_schedule_each_station_and_nothing_before_due():
@@ -269,12 +289,34 @@ def test_unchanged_content_keeps_old_version_and_drops_new_files(tmp_path):
     assert "farm.ai_report_fail" not in svc.names()
 
 
-def test_retryable_error_backs_off_and_cleans_files(tmp_path):
-    svc = FakeService(job=dict(JOB, attempts=1), facts=PAYLOAD, provider=None, root=tmp_path,
-                      finish_error=OSError("disk"))
+def test_retryable_error_backs_off_and_cleans_files(tmp_path, monkeypatch):
+    real = worker.ai_report_pdf.render
+
+    def render(payload, path, **options):
+        real(payload, path, **options)
+        raise OSError("disk")  # 文件已写出一半后出错
+
+    monkeypatch.setattr(worker.ai_report_pdf, "render", render)
+    svc = FakeService(job=dict(JOB, attempts=1), facts=PAYLOAD, provider=None, root=tmp_path)
     run_once(svc, ACTOR, ORG)
     assert svc.calls[-1] == ("farm.ai_report_fail", JOB["job_id"], JOB["lease_token"], ANY, 30)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("error", [
+    OSError("disk"),
+    psycopg.OperationalError("连接在提交时断开"),
+    psycopg.InterfaceError("连接已关闭"),
+    FarmError("RETRYABLE_UNAVAILABLE", "数据服务暂时不可用", 503),
+])
+def test_unclear_finish_keeps_files_and_still_records_retry(tmp_path, caplog, error):
+    svc = FakeService(job=dict(JOB, attempts=1), facts=PAYLOAD, provider=None, root=tmp_path,
+                      company_enabled=True, finish_error=error)
+    assert run_once(svc, ACTOR, ORG) is True
+    kept = sorted(path.name for path in tmp_path.iterdir())
+    assert len(kept) == 2 and all(name in caplog.text for name in kept)
+    # 若其实已提交，任务已是 SUCCEEDED，fail 会因租约不符被库拒绝并被吞掉；没提交则按退避重试
+    assert svc.calls[-1][0] == "farm.ai_report_fail"
 
 
 def test_retry_delay_grows_and_stops_after_three_attempts(tmp_path):

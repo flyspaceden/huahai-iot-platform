@@ -51,7 +51,7 @@ def _value(tx, sql, params=()):
     return tx.one(sql, params)["value"]
 
 
-def _reason(error) -> str | None:
+def reason_code(error) -> str | None:
     """取出错误代码：FarmError 用 code；库函数 RAISE 的 HUAI_REASON:XXX 取 XXX。"""
     if isinstance(error, FarmError):
         return error.code
@@ -61,6 +61,9 @@ def _reason(error) -> str | None:
         match = _REASON.search(text)
         return match.group(1) if match else None
     return None
+
+
+_reason = reason_code
 
 
 def _retryable(error) -> bool:
@@ -86,52 +89,50 @@ def _discard(paths):
 
 
 def schedule(service, actor_id, organization_id, *, now=None) -> int:
-    """给当前公司每条可出报告的授权、每个基地，把已到期的各月建成报告和定时任务；返回新建了几份。"""
+    """给当前公司每条可出报告的授权、每个基地，把已到期的各月建成报告和定时任务；返回新建了几份。
+
+    每一期各用一个事务：某条授权或某一期被库拒绝（期次超过 99、保险期起始太早等），只记日志跳过，
+    不连累其他期。
+    """
     at = now or datetime.now(LOCAL)
     if at.tzinfo is None or at.utcoffset() is None:
         raise ValueError("排期时间必须带时区")
-
-    def work(tx):
-        created = 0
-        for grant in _value(tx, "SELECT farm.ai_report_grants() AS value") or []:
+    grants = _run(
+        service, actor_id, organization_id, lambda tx: _value(tx, "SELECT farm.ai_report_grants() AS value")
+    )
+    created = 0
+    for grant in grants or []:
+        try:
             periods = due_months(
                 date.fromisoformat(grant["insured_from"]), date.fromisoformat(grant["insured_until"]), at
             )
-            for station_id in grant.get("station_ids") or []:
-                for period in periods:
+        except (KeyError, TypeError, ValueError):
+            _log.warning("AI 分析报告排期跳过一条授权（保险期无效）：%s", grant.get("grant_id"))
+            continue
+        for station_id in grant.get("station_ids") or []:
+            for period in periods:
+                params = (grant["grant_id"], station_id, period.kind, period.index, period.start, period.end)
+                try:
                     # 已存在、未到期、不可出时库函数返回 NULL；同一期反复排也只建一次
-                    report_id = _value(
-                        tx,
-                        "SELECT farm.ai_report_enqueue(%s,%s,%s,%s,%s,%s) AS value",
-                        (grant["grant_id"], station_id, period.kind, period.index, period.start, period.end),
+                    report_id = _run(
+                        service,
+                        actor_id,
+                        organization_id,
+                        lambda tx, params=params: _value(
+                            tx, "SELECT farm.ai_report_enqueue(%s,%s,%s,%s,%s,%s) AS value", params
+                        ),
                     )
-                    created += report_id is not None
-        return created
-
-    return _run(service, actor_id, organization_id, work)
+                except Exception as error:
+                    _log.warning(
+                        "AI 分析报告排期跳过一期：授权 %s 基地 %s 第 %s 期（%s）",
+                        grant["grant_id"], station_id, period.index, _reason(error) or type(error).__name__,
+                    )
+                    continue
+                created += report_id is not None
+    return created
 
 
 # ---------- 取数 ----------
-
-
-class _ContextTx:
-    """把事务原样转给取数代码，只顺手记下取数时读到的 ai_report_context。
-
-    版本里的 unit_ids 必须和快照里的塘口出自同一次读取，不另读一次（两次之间塘口可能变）。
-    """
-
-    def __init__(self, tx):
-        self._tx = tx
-        self.context = None
-
-    def __getattr__(self, name):
-        return getattr(self._tx, name)
-
-    def one(self, sql, params=()):
-        row = self._tx.one(sql, params)
-        if "farm.ai_report_context(" in str(sql) and row is not None:
-            self.context = row["value"]
-        return row
 
 
 def _heartbeat(service, actor_id, organization_id, job):
@@ -154,9 +155,11 @@ def _heartbeat(service, actor_id, organization_id, job):
 
 def _extract(service, actor_id, organization_id, job, heartbeat):
     def read(tx):
-        recorder = _ContextTx(tx)
-        payload = ai_report_facts.extract(recorder, job, heartbeat=heartbeat)
-        return {"payload": payload, "context": recorder.context}
+        # 版本里的 unit_ids 必须和快照里的塘口出自同一次读取：用 extract 自己读到的 context，不另读一次
+        seen = {}
+        payload = ai_report_facts.extract(tx, job, heartbeat=heartbeat, on_context=lambda value: seen.update(
+            context=value))
+        return {"payload": payload, "context": seen.get("context")}
 
     return _run(service, actor_id, organization_id, read, read_only=True)
 
@@ -286,6 +289,13 @@ def _render(service, job, context, payload, parties, written):
     return files
 
 
+def _definite_rejection(error) -> bool:
+    """库明确拒绝（HUAI_REASON:…）或 4xx：事务一定没提交。"""
+    if isinstance(error, FarmError):
+        return error.status < 500
+    return isinstance(error, psycopg.Error) and reason_code(error) is not None
+
+
 def _fail(service, actor_id, organization_id, job, error):
     code = _reason(error)
     retry = (
@@ -318,6 +328,7 @@ def run_once(service, actor_id, organization_id, *, raise_errors=False) -> bool:
     if not job:
         return False
     written: list[Path] = []
+    finishing = False
     try:
         heartbeat = _heartbeat(service, actor_id, organization_id, job)
         prepared = _extract(service, actor_id, organization_id, job, heartbeat)
@@ -354,12 +365,20 @@ def run_once(service, actor_id, organization_id, *, raise_errors=False) -> bool:
             "llm_input_tokens": int(ai.get("input_tokens") or 0),
             "llm_output_tokens": int(ai.get("output_tokens") or 0),
         }
+        finishing = True
         version = _run(service, actor_id, organization_id, lambda tx: _finish(tx, job, files, document))
         if version != job["next_version"]:
             _discard(written)  # 内容没变：沿用旧版，刚写的文件不留
         return True
     except Exception as error:
-        _discard(written)
+        if finishing and not _definite_rejection(error):
+            # 写版本的事务结果不明（提交时断线等）：可能已经发布，文件一律保留；多出孤儿文件可以接受，
+            # 删掉已发布报告的文件不行
+            _log.warning(
+                "AI 分析报告写版本结果不明，保留文件：%s", "、".join(path.name for path in written)
+            )
+        else:
+            _discard(written)
         if _reason(error) == "REPORT_LEASE_CONFLICT":
             # 租约丢了：任务已归别人，不记失败，静静停下
             _log.warning("AI 分析报告任务租约已变化，本执行者停止：%s", job["job_id"])

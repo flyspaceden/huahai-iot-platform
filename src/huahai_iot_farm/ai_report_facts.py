@@ -643,11 +643,16 @@ def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) ->
 # ---------- 主流程 ----------
 
 
-def extract(tx, job: dict, *, heartbeat=None) -> dict | None:
-    """读一期数据，生成报告快照（数据约定 B，不含 ai）；整期一条合格读数都没有时返回 None。"""
+def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
+    """读一期数据，生成报告快照（数据约定 B，不含 ai）；整期一条合格读数都没有时返回 None。
+
+    on_context：给了就把本次读到的 ai_report_context 原样交给它（生成任务据此取版本的塘口范围）。
+    """
     context = tx.one("SELECT farm.ai_report_context(%s,%s) AS value", (job["job_id"], job["lease_token"]))[
         "value"
     ]
+    if on_context is not None:
+        on_context(context)
     categories = [str(c) for c in context.get("categories") or []]
     opened = set(categories)
     readings, weather_on = "READINGS" in opened, "WEATHER" in opened
