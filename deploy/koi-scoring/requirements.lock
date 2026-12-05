@@ -1,0 +1,12 @@
+# 锦鲤品相评分进程的依赖（独立虚拟环境，不进平台主项目依赖）。
+# 版本与模型训练环境（锦鲤/.venv-ml）一致，改版本前要重新核对评分结果。
+# 服务器上 torch 装 CPU 版：
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1
+# 再装其余依赖：pip install -r requirements.lock
+torch==2.7.1
+timm==1.0.31
+onnxruntime==1.32.0
+numpy==2.4.6
+opencv-python-headless==4.11.0.86
+pillow==13.0.0
+safetensors==0.8.0
