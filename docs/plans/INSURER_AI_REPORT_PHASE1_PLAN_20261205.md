@@ -102,12 +102,12 @@
 | `farm.insurer_ai_report_asset(p_report uuid) → jsonb` | 保险接口 | 此刻可见时返回 `{asset_id, organization_id, content_type, byte_size}`，否则 `NULL` |
 | `farm.insurer_ai_reports_preview(p_insurer uuid) → jsonb` | 保险接口（平台预览） | 形状同 `farm.insurer_ai_reports()`，按 `p_insurer` 此刻可见的算；认人口径同 075 `farm.insurer_preview`（`farm.platform_super_admin='true'` 且 `farm.admin_id` 不为空、保险公司在用），不满足时两栏为空数组 |
 | `farm.insurer_ai_report_asset_preview(p_insurer uuid, p_report uuid) → jsonb` | 保险接口（平台预览） | 形状同 `farm.insurer_ai_report_asset`；认人同上，不满足或不可见时 `NULL` |
-| `farm.company_ai_reports() → jsonb` | 公司接口 | `{enabled, items:[{report_id, station_id, station_name, kind, index, period_start, period_end, company_no, version, generated_at, asset_id}]}`；没开通时 `items` 为空。返回里**没有任何保险字段**。同一 (基地, 周期种类, 起止日) 有几家保险公司各一份报告时只给一条代表（稳定规则：已有版本的报告里取报告行建得最早的、同时刻取 `report_id` 最小的；重新生成不换代表），显示代表的最新版；代表最新版不带公司版时该窗口不显示 |
-| `farm.company_ai_report_asset_station(p_asset uuid) → uuid` | 公司接口 | 这个文件是当前公司某个窗口的代表报告（规则同上）最新版的公司版、且公司已开通时，返回基地编号；否则 `NULL` |
+| `farm.company_ai_reports() → jsonb` | 公司接口 | `{enabled, items:[{report_id, station_id, station_name, kind, index, period_start, period_end, company_no, version, generated_at, asset_id}]}`；没开通时 `items` 为空。返回里**没有任何保险字段**。同一基地有几家保险公司（几条授权）各出一串报告时只露一串（“先来的那一串占住它的窗口”）：按授权在这个基地最早一行报告的建立时间排先后（同时刻 `grant_id` 小者在前）；排在前面的授权的报告行（任何状态，有没有版本都算）占住与之重叠（两头都算）的同周期种类窗口，后面授权的这些报告对公司不出现；候选的最新版不带公司版时该窗口就是没有，不拿后面的顶上；首次生成、重新生成都不换 |
+| `farm.company_ai_report_asset_station(p_asset uuid) → uuid` | 公司接口 | 这个文件是当前公司一份可见报告（规则同上）最新版的公司版、且公司已开通时，返回基地编号；否则 `NULL` |
 
 **可出报告的条件**（`ai_report_grants`、`ai_report_enqueue`、`ai_report_context` 共用）：授权未收回、保险期已填、`categories` 含 `DOCUMENTS`；保险公司 `ACTIVE`；公司 `ACTIVE`、不是测试公司；基地在用、不是测试基地，且在这条授权里至少有一口在用的塘。**不看授权有效期**（最后一期要在保险期结束后才生成）。
 
-**保险公司此刻可见的条件**（`insurer_ai_reports`、`insurer_ai_report_asset` 共用）：调用人是这家保险公司的在用人员（大屏幕账号不算）；保险公司 `ACTIVE`；授权未收回、现在在有效期内、`categories` 含 `DOCUMENTS`；报告 `READY`；最新版本的 `unit_ids` 全部在这条授权此刻展开的单元里。
+**保险公司此刻可见的条件**（`insurer_ai_reports`、`insurer_ai_report_asset` 共用）：调用人是这家保险公司的在用人员（大屏幕账号不算）；保险公司 `ACTIVE`；授权未收回、现在在有效期内、`categories` 含 `DOCUMENTS`；报告已有最新版本（不看 `state`，重新生成中或失败时旧版照常可见）；最新版本的 `unit_ids` 全部在这条授权此刻展开的单元里。
 
 ### B. 报告快照（`ai_report_versions.payload`，Task 10 产出，Task 11、12 使用）
 
