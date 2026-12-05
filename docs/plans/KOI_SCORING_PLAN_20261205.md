@@ -83,7 +83,7 @@
 - 状态一致性 CHECK：SUCCEEDED 必有 score/band/reference_count/raw_score；REJECTED 必有非空 reject_reasons；FAILED 必有 failure_code。
 - 部分唯一索引 `koi_photo_scores_once`：`(organization_id, photo_id, model_version, length_cm) WHERE state <> 'FAILED'`。
 - 队列索引：`(requested_at) WHERE state IN ('QUEUED','RUNNING')`；查询索引：`(organization_id, fish_id)`、`(organization_id, photo_id, requested_at DESC)`。
-- RLS：`ENABLE` + `FORCE`，策略 `company_boundary`（同 061）。运行角色 `huahai_farm_runtime` 只有 `SELECT, INSERT`，**没有 UPDATE / DELETE**。
+- RLS：`ENABLE` + `FORCE`，策略 `company_boundary`（同 061）。运行角色 `huahai_farm_runtime` 只有 `SELECT, INSERT`，**没有 UPDATE / DELETE**。（终审修正：INSERT 收窄为列级，只给 `organization_id, photo_id, fish_id, model_version, variety, length_cm, requested_by`，状态取默认 QUEUED。）
 
 表 `farm.koi_score_worker`（单行）：`singleton boolean PK DEFAULT true CHECK (singleton)`、`model_version text`、`supported jsonb`、`beat_at timestamptz`。运行角色无任何表权限。
 

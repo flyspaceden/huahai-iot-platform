@@ -2831,10 +2831,15 @@ SELECT rolsuper FROM pg_roles WHERE rolname = 'huahai_owner';                   
 SELECT to_regclass('farm.koi_photo_scores'), to_regclass('farm.koi_score_worker');            -- 两个都不为空
 SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'farm.koi_photo_scores'::regclass;  -- t | t
 SELECT count(*) FROM pg_policies WHERE schemaname = 'farm' AND tablename = 'koi_photo_scores';  -- 1（company_boundary）
--- 运行角色：评分记录表只能 SELECT / INSERT，报到行表没有任何权限，四个函数能执行；PUBLIC 不能执行
+-- 运行角色：评分记录表只能 SELECT、只能 INSERT 发起评分那 7 列（不能插状态 / 分数），报到行表没有任何权限，
+-- 四个函数能执行；PUBLIC 不能执行
 SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_photo_scores', 'SELECT'),          -- t
+       has_table_privilege('huahai_farm_runtime', 'farm.koi_photo_scores', 'INSERT'),          -- f（只有列级）
        has_table_privilege('huahai_farm_runtime', 'farm.koi_photo_scores', 'UPDATE'),          -- f
        has_table_privilege('huahai_farm_runtime', 'farm.koi_score_worker', 'SELECT');          -- f
+SELECT string_agg(column_name, ',' ORDER BY column_name) FROM information_schema.column_privileges
+WHERE table_schema = 'farm' AND table_name = 'koi_photo_scores' AND grantee = 'huahai_farm_runtime'
+  AND privilege_type = 'INSERT';  -- fish_id,length_cm,model_version,organization_id,photo_id,requested_by,variety
 SELECT has_function_privilege('huahai_farm_runtime', 'farm.koi_score_claim(text,boolean)', 'EXECUTE'),       -- t
        has_function_privilege('huahai_farm_runtime', 'farm.koi_score_finish(uuid,uuid,jsonb)', 'EXECUTE'),   -- t
        has_function_privilege('huahai_farm_runtime', 'farm.koi_score_beat(text,jsonb)', 'EXECUTE'),          -- t

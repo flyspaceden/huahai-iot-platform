@@ -177,11 +177,12 @@ def request(tx, photo_id, body) -> dict:
         )
         if queued["n"] >= QUEUE_LIMIT:
             fail("KOI_SCORE_QUEUE_FULL", "评分排队中的照片太多，请稍后再试", 409)
-        # 鱼和品种取照片所属的鱼、体长取照片此刻的值：不接受请求里带来的任何这几项
+        # 鱼和品种取照片所属的鱼、体长取照片此刻的值：不接受请求里带来的任何这几项；
+        # 状态不写，取默认 QUEUED（运行账号只有这几列的 INSERT 权限）
         row = tx.one(
             """INSERT INTO farm.koi_photo_scores
- (organization_id,photo_id,fish_id,model_version,variety,length_cm,state,requested_by)
- VALUES(%s,%s,%s,%s,%s,%s,'QUEUED',%s) RETURNING *""",
+ (organization_id,photo_id,fish_id,model_version,variety,length_cm,requested_by)
+ VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
             (tx.org, photo_id, photo["fish_id"], model, fish["variety"], length, tx.actor),
         )
         return _view(row, length, service)

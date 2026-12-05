@@ -26,6 +26,9 @@ ORG_A = LOCAL_IDS["organization_id"]
 ORG_B = LOCAL_IDS["other_organization_id"]
 MODEL = "koi-rank-20261205"
 ALL_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+RUNTIME_INSERT_COLUMNS = {
+    "organization_id", "photo_id", "fish_id", "model_version", "variety", "length_cm", "requested_by",
+}
 
 
 def _connect(path, row_factory=dict_row):
@@ -113,8 +116,10 @@ def world():
             _clean(owner)
 
 
-def _insert(c, p, *, as_company=None, model=MODEL, length=45.0, state="QUEUED", **extra):
-    """插一条评分记录；as_company 给出时在该公司上下文里插（运行账号走 RLS），否则属主直插。"""
+def _insert(c, p, *, as_company=None, model=MODEL, length=45.0, state=None, **extra):
+    """插一条评分记录；as_company 给出时在该公司上下文里插（运行账号走 RLS），否则属主直插。
+
+    state 不给时不写这一列，取默认 QUEUED（运行账号只能插发起评分那几列）。"""
     columns = {
         "organization_id": p.org,
         "photo_id": p.photo,
@@ -122,8 +127,8 @@ def _insert(c, p, *, as_company=None, model=MODEL, length=45.0, state="QUEUED", 
         "model_version": model,
         "variety": "KOHAKU",
         "length_cm": length,
-        "state": state,
         "requested_by": p.user,
+        **({"state": state} if state else {}),
         **extra,
     }
     sql = (
@@ -135,6 +140,15 @@ def _insert(c, p, *, as_company=None, model=MODEL, length=45.0, state="QUEUED", 
     with c.transaction():
         c.execute("SELECT set_config('farm.organization_id',%s,true)", (as_company,))
         return c.execute(sql, tuple(columns.values())).fetchone()["score_id"]
+
+
+def _insert_columns(c, role):
+    rows = c.execute(
+        "SELECT attname FROM pg_attribute WHERE attrelid='farm.koi_photo_scores'::regclass AND attnum>0 "
+        "AND NOT attisdropped AND has_column_privilege(%s,attrelid,attnum,'INSERT')",
+        (role,),
+    ).fetchall()
+    return {r["attname"] for r in rows}
 
 
 def _privileges(c, role, table):
@@ -192,10 +206,17 @@ def _contract(c):
 
 def test_table_rls_and_grants(world):
     c = world.owner
-    # 运行角色：SELECT、INSERT 有；UPDATE、DELETE 没有；koi_score_worker 无任何表权限
-    assert _privileges(c, "huahai_farm_runtime", "farm.koi_photo_scores") == {"SELECT", "INSERT"}
+    # 运行角色：表级只有 SELECT；INSERT 只给发起评分那几列；UPDATE、DELETE 没有；koi_score_worker 无任何表权限
+    assert _privileges(c, "huahai_farm_runtime", "farm.koi_photo_scores") == {"SELECT"}
+    assert _insert_columns(c, "huahai_farm_runtime") == RUNTIME_INSERT_COLUMNS
     assert _privileges(c, "huahai_farm_runtime", "farm.koi_score_worker") == set()
     assert _rls_forced(c, "farm.koi_photo_scores")
+    # 运行账号插状态 / 分数列被拒，只插那几列可以（状态取默认 QUEUED）
+    for extra in ({"state": "SUCCEEDED"}, {"score": 99}, {"band": "TOP10"}, {"raw_score": 0.9}):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            _insert(world.runtime, world.a, as_company=ORG_A, **extra)
+    queued = _insert(world.runtime, world.a, as_company=ORG_A)
+    assert _state(c, queued) == ("QUEUED", None)
 
 
 def test_claim_finish_roundtrip_across_companies(world):
@@ -334,4 +355,5 @@ def test_rerun_and_down_guard(world):
     assert gone == {"s": None, "w": None, "f": None}
     c.execute(DOWN.read_text())  # 回退可重复执行
     c.execute(UP.read_text())
-    assert _privileges(c, "huahai_farm_runtime", "farm.koi_photo_scores") == {"SELECT", "INSERT"}
+    assert _privileges(c, "huahai_farm_runtime", "farm.koi_photo_scores") == {"SELECT"}
+    assert _insert_columns(c, "huahai_farm_runtime") == RUNTIME_INSERT_COLUMNS

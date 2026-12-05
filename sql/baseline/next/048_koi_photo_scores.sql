@@ -5,8 +5,9 @@
 --     SUCCEEDED 必有分数、档位、参照鱼条数、原始分；REJECTED 必有非空原因码；FAILED 必有失败码。
 --     部分唯一索引 koi_photo_scores_once：同公司、同照片、同模型、同体长只留一条非 FAILED（失败后可重评）。
 --     行级安全 ENABLE + FORCE，策略 company_boundary（同 044 / 061）；
---     运行账号 huahai_farm_runtime 只有 SELECT、INSERT（发起评分、读结果），没有 UPDATE / DELETE——
---     状态推进只经下面的评分进程函数。
+--     运行账号 huahai_farm_runtime 只有 SELECT 和发起评分要写的那几列的 INSERT（organization_id、photo_id、
+--     fish_id、model_version、variety、length_cm、requested_by；状态取默认 QUEUED），没有 UPDATE / DELETE，
+--     也不能插状态、分数等列——状态推进只经下面的评分进程函数。
 --   表 farm.koi_score_worker：评分进程报到（单行：模型版本、能评的品种与体长区间、最近心跳）。运行账号无任何表权限。
 --   函数（SECURITY DEFINER，search_path 固定，REVOKE ALL FROM PUBLIC，只授 huahai_farm_runtime）：
 --     farm.koi_score_claim(p_model_version, p_fresh)：系统任务身份；先清理（p_fresh 时在跑的记 INTERRUPTED、
@@ -86,9 +87,11 @@ DROP POLICY IF EXISTS company_boundary ON farm.koi_photo_scores;
 CREATE POLICY company_boundary ON farm.koi_photo_scores
   USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
 REVOKE ALL ON farm.koi_photo_scores FROM PUBLIC;
--- 先收回全部（重复执行时保证只剩 SELECT、INSERT）
+-- 先收回全部（表级收回连带收回列级；重复执行时保证只剩 SELECT 和下面几列的 INSERT）
 REVOKE ALL ON farm.koi_photo_scores FROM huahai_farm_runtime;
-GRANT SELECT, INSERT ON farm.koi_photo_scores TO huahai_farm_runtime;
+GRANT SELECT ON farm.koi_photo_scores TO huahai_farm_runtime;
+GRANT INSERT (organization_id, photo_id, fish_id, model_version, variety, length_cm, requested_by)
+    ON farm.koi_photo_scores TO huahai_farm_runtime;
 
 -- ── 评分进程报到（单行） ──────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS farm.koi_score_worker (
