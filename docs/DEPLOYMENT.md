@@ -2791,8 +2791,13 @@ pgtoc()  { docker exec -i "$PGC" pg_restore -l; }   # 从标准输入读 -Fc 备
   stat -fc %T /sys/fs/cgroup            # cgroup2fs = cgroup v2；tmpfs = v1
   ```
 
-  - systemd **< 243** 不认 `OOMPolicy=`（单元加载时只告警、忽略）：模型子进程被内存超限杀掉时会连带停掉整个单元，再由 `Restart=on-failure` 10 秒后拉起，这一张记失败，效果可以接受。
-  - systemd **< 247** 不认 `ProtectProc=`，同样只告警忽略（water-analysis 单元也一样）。
+  - 生产物联网主机是 **systemd 239**（见 `docs/STATION_REMOTE_ONBOARDING_20261014.md`）。
+  - systemd **< 243** 不认 `OOMPolicy=`（单元加载时只告警、忽略），也不跟踪内核的内存超限查杀：模型子进程被杀时单元照常运行，
+    主进程把这一张记失败、下一张前重新拉起子进程——正是想要的效果。（单元里 `OOMScoreAdjust=500` 让内核先杀评分进程，不殃及其他服务。）
+  - systemd **< 242** 不认 `RestrictSUIDSGID=`，**< 247** 不认 `ProtectProc=`，单元文件里都只告警忽略（water-analysis 单元也一样）；
+    但 `systemd-run -p` 遇到不认的属性会直接报错，所以 17.8 的 `SANDBOX` 按版本号才加 `RestrictSUIDSGID`。
+  - systemd 239 的一次性单元（`systemd-run`）有已知怪癖：超时类属性的 0 不当“不限”，单元可能刚起就被停（站点远程接入时踩过，
+    见上面那份文档）。17.8 / 17.9 的 `systemd-run` 不传任何超时属性；**先在测试环境跑一遍 17.8**，确认能跑完再上生产。
   - **cgroup v1** 上 `MemoryHigh=` 不生效（只有 v2 有），`MemoryMax=3G` 仍是硬上限；记下结果，写进部署记录。
 
 ### 17.2 备份
@@ -2957,12 +2962,14 @@ rm /root/koi-rank-20261205.tar   # 本机 /tmp、边缘机和 huahai-ops 家目�
 
 ```bash
 # 物联网主机（root）。与单元相同的用户、沙箱、限额（下面 17.9 的检查也用它）
+# 只放 systemd 239 就认的属性；RestrictSUIDSGID（242 起）按版本号才加。单元里的 ProtectProc（247）、OOMPolicy（243）这里不加。
 SANDBOX=(-p User=huahai-iot-admin -p Group=huahai-iot-admin -p UMask=0077 -p NoNewPrivileges=yes
          -p PrivateTmp=yes -p PrivateDevices=yes -p ProtectSystem=strict -p ProtectHome=yes
          -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectControlGroups=yes
-         -p RestrictSUIDSGID=yes -p LockPersonality=yes
+         -p LockPersonality=yes -p OOMScoreAdjust=500
          -p MemoryMax=3G -p CPUQuota=100% -p Nice=10 -p IOSchedulingClass=idle
          -p Environment=PYTHONDONTWRITEBYTECODE=1 -p Environment=OMP_NUM_THREADS=1 -p "Environment=PYTHONPATH=$R/src")
+[ "$(systemctl --version | awk 'NR==1{print $2}')" -ge 242 ] && SANDBOX+=(-p RestrictSUIDSGID=yes)
 K=/data/huahai-koi-scoring; M=$K/models/koi-rank-20261205; T=/root/koi-scoring-check-$(date +%Y%m%d); install -d -m 0700 "$T"
 "$K/venv/bin/python" -c 'import json, sys; m = sys.argv[1]
 for s in json.load(open(m + "/samples/samples.json")):
@@ -2996,7 +3003,7 @@ install -m 0600 -o huahai-iot-admin -g huahai-iot-admin "$R/deploy/farm/farm-koi
 ```
 
 - 单元里 `ExecStart` 的 python 路径换成线上平台环境的（`$VPY`，即 water-analysis 单元里的那个）；其余照示例。
-  示例里已有：`MemoryMax=3G`、`MemoryHigh=2600M`、`CPUQuota=100%`、`Nice=10`、`IOSchedulingClass=idle`、`KillMode=mixed`、`OOMPolicy=continue`、`TimeoutStopSec=330s`、`RequiresMountsFor=/data`；
+  示例里已有：`MemoryMax=3G`、`MemoryHigh=2600M`、`CPUQuota=100%`、`Nice=10`、`IOSchedulingClass=idle`、`KillMode=mixed`、`OOMPolicy=continue`、`OOMScoreAdjust=500`、`TimeoutStopSec=330s`、`RequiresMountsFor=/data`；
   不放开任何可写目录（照片私有目录和 `/data/huahai-koi-scoring` 在 `ProtectSystem=strict` 下只读）；不开 `MemoryDenyWriteExecute`（torch / onnxruntime 需要可执行内存映射）。
 - 环境文件两行按示例：`HUAI_KOI_SCORING_PYTHON=/data/huahai-koi-scoring/venv/bin/python`、`HUAI_KOI_SCORING_MODEL_DIR=/data/huahai-koi-scoring/models/koi-rank-20261205`。
 - 第一份 drop-in：复制 huahai-iot-admin 目录里排序最后的那份（同名、同内容，指向当前线上 release）。以后发布脚本靠它认出这个单元已装，跟着切 release：
@@ -3023,7 +3030,9 @@ install -m 0600 -o huahai-iot-admin -g huahai-iot-admin "$R/deploy/farm/farm-koi
   ```
 
   输出别的（如“评分进程未启动或本轮失败；请核对运行配置与权限……”、某项路径问题）就停，修好再来。
-  `systemd-run` 若不认某个 `-p` 属性（报 Unknown assignment），记下 17.1 的 systemd 版本，停下回报，不要改用 bash 读环境文件绕过。
+  `systemd-run` 若不认某个 `-p` 属性（报 Unknown assignment），记下 17.1 的 systemd 版本，停下回报，不要改用 bash 读环境文件绕过；
+  确认是沙箱属性（不是 `User=`、`MemoryMax=`、`EnvironmentFile=` 这类必需项）且该版本确实不支持时，经用户同意可从 `SANDBOX` 里去掉这一项再跑，
+  并记进部署记录（装好的单元文件里照样保留，systemd 只告警忽略）。
 - 用户同意后**人工启动**（开机自启，同时现在启动）：
 
   ```bash
@@ -3061,21 +3070,26 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<农事接口域名>/api/iot/f
   没有时回滚脚本 `systemctl stop` 它（不 disable）。之后要长期回到旧代码，再 `systemctl disable huahai-farm-koi-scoring`，免得开机时拉起来。
   被 stop 后再发布含评分代码的版本，发布脚本只 try-restart，不会把它拉起来：发布后人工 `systemctl start huahai-farm-koi-scoring`（并按 17.10 核对）。
 - **删表**（非必要不做；会永久丢掉全部评分结果）。前提：评分单元已停、代码已回到不含评分代码的 release（新代码在 048 回退后会拒绝启动）。
-  整段在一个 `set -e` 的子 shell 里跑：备份目录建不出来、备份失败、备份读不出目录，都会在 DELETE 之前停下；DELETE 前打印行数并要人工输入 `yes`：
+  整段在一个 `set -e` 的子 shell 里跑：`PGC` / `pgdb` 没定义、`$S` 下没有回退脚本、备份目录建不出来、备份失败、备份读不出目录、
+  数不出行数，都会在 DELETE 之前停下；DELETE 前打印行数并要人工输入 `yes`。DELETE 之后只用到开头已核对过的变量和文件：
 
   ```bash
   (
   set -euo pipefail
+  : "${PGC:?先按本节开头定义 PGC、pgdb、pgdump、pgtoc}"; declare -F pgdb pgdump pgtoc > /dev/null
+  DOWN="${S:?先按 17.3 把迁移文件传到主机并设好 S}/sql/baseline/next/rollback/048_koi_photo_scores_down.sql"
+  [ -f "$DOWN" ] || { echo "回退脚本不存在：$DOWN（按 17.3 从发布提交取出）" >&2; exit 1; }
   B=/data/backups/huahai-koi-scoring-rollback-$(date +%Y%m%d-%H%M)
   install -d -m 0700 "$B"
   [ "$(pgdb huahai_iot -Atc "SELECT rolsuper FROM pg_roles WHERE rolname = 'huahai_owner'")" = t ]   # 超级用户才不受 RLS 限制
   pgdump -t farm.koi_photo_scores > "$B/koi_photo_scores.dump"
   pgtoc < "$B/koi_photo_scores.dump" > "$B/koi_photo_scores.toc"
   grep -q 'TABLE DATA farm koi_photo_scores' "$B/koi_photo_scores.toc"
-  echo "备份：$B/koi_photo_scores.dump；评分记录 $(pgdb huahai_iot -Atc 'SELECT count(*) FROM farm.koi_photo_scores') 行"
+  n=$(pgdb huahai_iot -Atc 'SELECT count(*) FROM farm.koi_photo_scores'); [ -n "$n" ]   # 数不出来就停
+  echo "备份：$B/koi_photo_scores.dump；评分记录 $n 行"
   read -r -p "确认清空以上评分记录并回退 048？输入 yes：" ok; [ "$ok" = yes ]
   pgdb huahai_iot -c "DELETE FROM farm.koi_photo_scores"
-  pgdb huahai_iot < "$S/sql/baseline/next/rollback/048_koi_photo_scores_down.sql"
+  pgdb huahai_iot < "$DOWN"
   pgdb huahai_iot -Atc "SELECT to_regclass('farm.koi_photo_scores'), to_regprocedure('farm.koi_score_service()')"   # 两个都空
   )
   ```
