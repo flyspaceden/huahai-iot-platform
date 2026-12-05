@@ -169,6 +169,29 @@ def test_length_change_marks_stale_and_allows_rescore(koi_clients, env):
     assert again["length_stale"] is False
 
 
+def test_length_changed_back_shows_matching_score(koi_clients, env):
+    """45cm 评完 → 改 50cm 再评 → 改回 45cm：去重返回旧的 45cm 那条，
+    评分页、鱼详情、走势也都取它，不再标体长已改。"""
+    admin = koi_clients.admin
+    fish_id = fish_in(admin, env)
+    photo = photo_with_length(admin, env, fish_id)
+    beat(READY)
+    first = request_score(admin, photo).json()["data"]
+    finish_as_worker(first["score_id"], score=70, band="TOP50")
+    post(admin, f"{PHOTOS}/{photo}/length", length_cm=50)
+    second = request_score(admin, photo).json()["data"]
+    finish_as_worker(second["score_id"], score=90, band="TOP10")
+    post(admin, f"{PHOTOS}/{photo}/length", length_cm=45)
+    again = request_score(admin, photo).json()["data"]
+    assert again["score_id"] == first["score_id"] and again["length_stale"] is False
+    got = get_score(admin, photo)["score"]
+    assert got["score_id"] == first["score_id"] and got["score"] == 70 and got["length_stale"] is False
+    d = detail(admin, fish_id)
+    assert d["photos"][0]["score"]["score_id"] == first["score_id"]
+    assert d["photos"][0]["score"]["length_stale"] is False
+    assert [item["score"] for item in d["score_trend"]] == [70]
+
+
 def test_precheck_errors(koi_clients, env):
     admin = koi_clients.admin
     fish_id = fish_in(admin, env)

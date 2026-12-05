@@ -8,6 +8,8 @@
 - 只插 QUEUED 行；鱼、品种取照片所属的鱼，体长取照片此刻的体长；模型版本取评分进程报到的版本；
 - 同照片、同模型、同体长已有非 FAILED 记录时直接返回那条，不新建（失败的可以重评）；
 - 分数按建任务时的体长算：照片体长之后改了（含清空），旧分数标 length_stale，按新体长可再评；
+- 照片的“当前 / 最新”评分先取和照片现在体长、现在模型相符的非 FAILED 记录（体长改回去时就是去重返回的那条），
+  没有再按发起时间取最新；
 - 只给品相分（0–99）和档位，不给任何得奖概率；原始分（raw_score）不出接口。
 """
 
@@ -117,11 +119,22 @@ def _active_photo(tx, photo_id, *, lock=False):
     return photo
 
 
-def _latest(tx, photo_id):
+# 照片“当前”那条评分的排序：先取和照片现在体长、评分服务现在模型都相符的非 FAILED 记录
+# （发起评分去重时返回的就是它，可能比别的记录旧），再按发起时间取最新。服务没报到过时不比模型。
+_CURRENT_FIRST = """(s.state<>'FAILED' AND s.length_cm IS NOT DISTINCT FROM {length}
+ AND s.model_version=coalesce(%s, s.model_version)) DESC, s.requested_at DESC, s.score_id DESC"""
+
+
+def _model_of(service):
+    return service.get("model_version") if service else None
+
+
+def _latest(tx, photo_id, length, service):
+    order = _CURRENT_FIRST.format(length="%s::numeric")
     return tx.one(
-        """SELECT * FROM farm.koi_photo_scores WHERE organization_id=%s AND photo_id=%s
- ORDER BY requested_at DESC, score_id DESC LIMIT 1""",
-        (tx.org, photo_id),
+        f"""SELECT s.* FROM farm.koi_photo_scores s WHERE s.organization_id=%s AND s.photo_id=%s
+ ORDER BY {order} LIMIT 1""",
+        (tx.org, photo_id, length, _model_of(service)),
     )
 
 
@@ -186,7 +199,7 @@ def current(tx, photo_id) -> dict:
     photo = _active_photo(tx, photo_id)
     fish = visible_fish(tx, photo["fish_id"])
     service = service_state(tx)
-    row = None if photo["media_kind"] == VIDEO else _latest(tx, photo_id)
+    row = None if photo["media_kind"] == VIDEO else _latest(tx, photo_id, photo["length_cm"], service)
     return {
         "photo_id": photo["photo_id"],
         "fish_id": photo["fish_id"],
@@ -221,6 +234,7 @@ def for_fish(tx, fish_id, photos: list[dict]) -> tuple[dict, list[dict]]:
     """鱼详情用：返回（{photo_id: 照片项的 score}，score_trend）。调用方已核权限与范围。
 
     photos 是 photos_of 的结果（未作废）；只看其中的照片（视频恒为 null，不进走势）。
+    “最新”先取和照片现在体长、现在模型相符的非 FAILED 记录，再按发起时间（同 _latest）。
     走势：每张照片最新一条 SUCCEEDED；按（模型版本，日期）分组，平均分四舍五入，
     档位按平均分重算，日期升序。"""
     photo_ids = [str(p["photo_id"]) for p in photos if p["media_kind"] != VIDEO]
@@ -232,8 +246,9 @@ def for_fish(tx, fish_id, photos: list[dict]) -> tuple[dict, list[dict]]:
  JOIN farm.koi_fish_photos p ON p.organization_id=s.organization_id AND p.photo_id=s.photo_id
  JOIN farm.production_units u ON u.organization_id=p.organization_id AND u.unit_id=p.unit_id
  WHERE s.organization_id=%s AND p.fish_id=%s AND s.photo_id=ANY(%s::uuid[]) {extra}
- ORDER BY s.photo_id, s.requested_at DESC, s.score_id DESC"""
-    params = (tx.org, fish_id, photo_ids)
+ ORDER BY s.photo_id, {order}"""
+    base = base.replace("{order}", _CURRENT_FIRST.format(length="p.length_cm"))
+    params = (tx.org, fish_id, photo_ids, _model_of(service))
     latest = tx.all(base.format(extra=""), params)
     scores = {str(r["photo_id"]): _summary(r, r["photo_length"], service) for r in latest}
 
