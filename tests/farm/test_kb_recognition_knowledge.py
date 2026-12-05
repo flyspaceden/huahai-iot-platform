@@ -75,6 +75,17 @@ def test_validate_rejects_unknown_duplicate_or_too_many_ids(species):
             k.validate(raw, snap)
 
 
+@pytest.mark.parametrize("raw", [
+    '{"outcome":["CANDIDATES"],"candidates":[]}',
+    '{"outcome":"NO_MATCH","image_kind":{}}',
+    '{"outcome":"CANDIDATES","candidates":[{"entry_id":"ich","likelihood":["HIGH"],"reason":""}]}',
+    "[" * 100000 + "]" * 100000,
+])
+def test_validate_rejects_non_string_enum_values(species, raw):
+    with pytest.raises(k.InvalidResult):
+        k.validate(raw, k.snapshot("fish"))
+
+
 def test_validate_scrubs_drug_text_keeps_candidate(species):
     snap = k.snapshot("fish")
     for reason in ("建议用敌百虫泼洒", "水温 3MG"):

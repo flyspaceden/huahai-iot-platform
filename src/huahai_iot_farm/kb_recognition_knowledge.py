@@ -73,7 +73,9 @@ def _candidate(entry: dict, category_names: dict[str, str]) -> Candidate:
         entry_id=entry["id"],
         name=entry["name"],
         latin=entry.get("latin") or "",
-        category=category_names.get(entry.get("category") or "", entry.get("category") or ""),
+        # 病原、罗非鱼按 category 查中文名；作物的 categories 只按 kind（病害/虫害）给中文名
+        category=(category_names.get(entry.get("category") or "")
+                  or category_names.get(entry.get("kind") or "") or entry.get("category") or ""),
         summary=_WHITESPACE.sub("", str(signs))[:SUMMARY_LENGTH],
         thumb=images[0].get("thumb") if images else None,
     )
@@ -198,15 +200,16 @@ def validate(raw: str, snap: Snapshot) -> dict:
         text = fenced.group(1).strip()
     try:
         data = json.loads(text)
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, RecursionError) as exc:
         raise InvalidResult("结果不是合法 JSON") from exc
     if not isinstance(data, dict):
         raise InvalidResult("结果顶层须为对象")
     outcome = data.get("outcome")
-    if outcome not in OUTCOMES:
+    # 先判字符串再判成员：列表、对象不可哈希，直接 in 会抛 TypeError 而不是 InvalidResult
+    if not isinstance(outcome, str) or outcome not in OUTCOMES:
         raise InvalidResult("outcome 不合格")
     image_kind = data.get("image_kind", "UNKNOWN")
-    if image_kind not in IMAGE_KINDS:
+    if not isinstance(image_kind, str) or image_kind not in IMAGE_KINDS:
         raise InvalidResult("image_kind 不合格")
     image_clear = data.get("image_clear", True)
     if not isinstance(image_clear, bool):
@@ -230,7 +233,7 @@ def validate(raw: str, snap: Snapshot) -> dict:
                 raise InvalidResult("候选 id 不在知识库或重复")
             seen.add(entry_id)
             likelihood = item.get("likelihood")
-            if likelihood not in _LIKELIHOOD_ORDER:
+            if not isinstance(likelihood, str) or likelihood not in _LIKELIHOOD_ORDER:
                 raise InvalidResult("likelihood 不合格")
             reason = _check_text(item.get("reason"), "reason", terms)
             entry = library[entry_id]
