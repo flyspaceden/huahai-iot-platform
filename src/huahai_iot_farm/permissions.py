@@ -462,6 +462,11 @@ def route_permission(path, method):
         )
     if resource == "media":
         return None
+    if resource == "ai-reports":
+        # 承保基地 AI 分析报告（公司版）：要“看报告”。reports.read 是按基地派生的共享阅读码，
+        # 不在有效权限集合里（tx.require 会把非负责人全挡掉），所以这里不预检，
+        # 由 ai_report_company_api 在业务事务内用 quality_reports.require_any 判
+        return None
     if resource in {"document-jobs", "counting-jobs"}:
         return (
             ("documents" if resource == "document-jobs" else "counting")

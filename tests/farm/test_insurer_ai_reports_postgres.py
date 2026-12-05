@@ -4,7 +4,8 @@
 报告不走生成任务，用属主连接直接插（seed_ready_report）。
 
 供 Task 14 复用：
-- seed_ready_report(ins, grant_id, *, units, pdf, …) → report_id；
+- seed_ready_report(ins, grant_id, *, units, pdf, …, company_pdf=None) → report_id（SeededReport：str 子类，
+  另带 .insurer_asset / .company_asset 两个文件编号）；
 - regrant(ins, grant_id, units, categories)。"""
 
 import hashlib
@@ -34,13 +35,21 @@ INS = "/api/iot/farm/v1/insurer"
 PAST = (date.today() - timedelta(days=25), date.today() - timedelta(days=2))
 
 
+class SeededReport(str):
+    """seed_ready_report 的返回：本身就是 report_id（旧用例照常当字符串用），
+    另带保险公司版 / 公司版的文件编号（没登记公司版时 company_asset 为 None）。"""
+
+    insurer_asset: str
+    company_asset: str | None
+
+
 def _owner():
     return psycopg.connect(OWNER_DSN.read_text().strip())
 
 
 def seed_ready_report(
     ins, grant_id, *, units, pdf, kind="MONTH", index=1,  # noqa: F811
-    categories=None, insured=None, station=None, version=1,
+    categories=None, insured=None, station=None, version=1, company_pdf=None,
 ):
     """不走生成任务，用属主连接直接插一份 READY 报告：
     报告行 + 第 version 版（快照带 categories）+ 保险公司版 PDF。
@@ -48,7 +57,8 @@ def seed_ready_report(
       第 1 期通常尚未到期、列表里会有 upcoming）；给了 (起, 止)（如 PAST）就先把授权的保险期改成它；
     - 报告期 = 保险期第 index 期（只支持 MONTH 的推算；QUARTER / YEAR 直接用整个保险期）；
     - categories：快照的种类，默认取授权此刻的 categories；
-    - PDF 写进应用的私有存储目录（文件名 = 文件编号）。返回 report_id。"""
+    - company_pdf：给了就同时登记公司版 PDF（AI_REPORT_COMPANY，写进版本的 company_asset_id）；
+    - PDF 写进应用的私有存储目录（文件名 = 文件编号）。返回 SeededReport（即 report_id）。"""
     from huahai_iot_farm.ai_report_periods import month_period
 
     if insured is not None:
@@ -81,18 +91,34 @@ def seed_ready_report(
             "RETURNING asset_id",
             (ins.org, ins.s.ids.people["超管"], sha, len(pdf)),
         ).fetchone()[0])
+        company = None
+        if company_pdf is not None:
+            company = str(c.execute(
+                "INSERT INTO farm.media_assets(organization_id,uploaded_by,client_asset_id,object_key,sha256,"
+                "content_type,byte_size,upload_state,upload_purpose) VALUES(%s,%s,gen_random_uuid(),"
+                "gen_random_uuid()::text,%s,'application/pdf',%s,'VERIFIED','AI_REPORT_COMPANY') "
+                "RETURNING asset_id",
+                (ins.org, ins.s.ids.people["超管"], hashlib.sha256(company_pdf).hexdigest(),
+                 len(company_pdf)),
+            ).fetchone()[0])
         payload = {"schema": "ai-report-facts-v1",
                    "categories": list(categories) if categories is not None
                    else [x for x in granted if x != "PROFILE"]}
         c.execute(
             "INSERT INTO farm.ai_report_versions(report_id,version,content_sha256,payload,unit_ids,"
-            "insurer_asset_id,insurer_pdf_sha256,data_cutoff_at) "
-            "VALUES(%s,%s,%s,%s::jsonb,%s::uuid[],%s,%s,now())",
+            "insurer_asset_id,insurer_pdf_sha256,company_asset_id,company_pdf_sha256,data_cutoff_at) "
+            "VALUES(%s,%s,%s,%s::jsonb,%s::uuid[],%s,%s,%s,%s,now())",
             (report, version, hashlib.sha256(report.encode()).hexdigest(), json.dumps(payload),
-             [str(u) for u in units], asset, sha),
+             [str(u) for u in units], asset, sha, company,
+             hashlib.sha256(company_pdf).hexdigest() if company_pdf is not None else None),
         )
-    (ins.app.state.farm_service.private_storage_root / asset).write_bytes(pdf)
-    return report
+    root = ins.app.state.farm_service.private_storage_root
+    (root / asset).write_bytes(pdf)
+    if company is not None:
+        (root / company).write_bytes(company_pdf)
+    seeded = SeededReport(report)
+    seeded.insurer_asset, seeded.company_asset = asset, company
+    return seeded
 
 
 def regrant(ins, grant_id, units, categories):  # noqa: F811
