@@ -1375,8 +1375,9 @@ def public_entry(cfg: Config) -> Tuple[Optional[str], int]:
 def rsync_cmd(cfg: Config, src: str, dest: str, extra: Sequence[str]) -> List[str]:
     _check_safe(cfg.edge_user, cfg.edge_host, dest)
     ssh = " ".join(["ssh", "-i", shlex.quote(os.path.expanduser(cfg.edge_key)), *SSH_OPTS])
-    # 权限统一 目录 755 / 文件 644，不带本机目录时间；本机 macOS 自带 rsync 2.6.9 已支持这三个选项
-    return ["rsync", "-rltv", "--no-perms", "--chmod=D755,F644", "--omit-dir-times", *extra,
+    # 权限统一 目录 755 / 文件 644，不带本机目录时间。--chmod 用符号写法：数字写法（D755,F644）要 rsync 3.1+，
+    # 本机 macOS 自带的 rsync 2.6.9 会报 “Invalid argument passed to --chmod”
+    return ["rsync", "-rltv", "--no-perms", "--chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r", "--omit-dir-times", *extra,
             "-e", ssh, src, f"{cfg.edge_user}@{cfg.edge_host}:{dest}"]
 
 

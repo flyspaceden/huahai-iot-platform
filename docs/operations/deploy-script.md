@@ -110,7 +110,7 @@ python3 scripts/release/deploy.py web --name <短名> [--yes]
 
 1. 本机构建：`npm ci` → `npm run build:api`，要求构建后工作区仍然干净、产物里没有 `._*`。
 2. 边缘备份 `index.html`、文件清单和旧入口。
-3. 增量上传：`COPYFILE_DISABLE=1 rsync -rltv --no-perms --chmod=D755,F644 --omit-dir-times --ignore-existing --exclude /index.html --exclude '._*'`。本机 macOS 自带的 rsync 2.6.9 支持这几个选项；如果换成 openrsync，要先确认它也支持。
+3. 增量上传：`COPYFILE_DISABLE=1 rsync -rltv --no-perms --chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r --omit-dir-times --ignore-existing --exclude /index.html --exclude '._*'`（目录 755、文件 644）。`--chmod` 必须用符号写法：数字写法 `D755,F644` 要 rsync 3.1+，本机 macOS 自带的 rsync 2.6.9 会报 Invalid argument。本机 rsync 2.6.9 支持这几个选项；如果换成 openrsync，要先确认它也支持。
 4. 单独上传 `index.html.new`。
 5. 边缘在服务器上脱离会话执行换入口，换之前先核对：
    - index.html 在备份之后没被改过；

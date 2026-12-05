@@ -341,3 +341,11 @@ class ScriptTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RsyncChmodTest(unittest.TestCase):
+    def test_chmod_uses_symbolic_modes_for_macos_rsync_269(self):
+        # macOS 自带 rsync 2.6.9 不认数字写法（D755,F644 要 3.1+），只能用符号写法
+        cmd = d.rsync_cmd(CFG, "dist/", "/var/www/x/", [])
+        chmod = [a for a in cmd if a.startswith("--chmod=")]
+        self.assertEqual(chmod, ["--chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r"])
