@@ -831,7 +831,7 @@ git commit -m "docs(kb-recognition): 发布单元清单、部署步骤与用量�
 - Consumes: 全部前序任务。不调用真实模型、不读任何真实密钥文件。
 
 - [ ] **Step 1: 重建测试库**：`scripts/dev/live_test_db.sh reset`（新库按文件名顺序执行全部 `next/*.sql`，含 090、091、092）。
-- [ ] **Step 2: 写端到端用例**（`create_farm_app` + 本地会话 + 假 provider 的 `FarmService`，同一个 `private_storage_root`）：
+- [x] **Step 2: 写端到端用例**（`create_farm_app` + 本地会话 + 假 provider 的 `FarmService`，同一个 `private_storage_root`）：
 
 ```python
 def test_end_to_end_miniapp_flow():
@@ -851,7 +851,7 @@ def test_other_features_unaffected_when_provider_raises():
     # 假模型每次抛异常时，照片上传（purpose PHOTO）、塘图列表、/knowledge 接口照常 200
 ```
 
-- [ ] **Step 3: 跑端到端与全部新测试**
+- [x] **Step 3: 跑端到端与全部新测试**
 
 Run: `uv run --frozen pytest tests/farm/test_kb_recognition_*.py tests/admin/test_farm_deployment_assets.py tests/farm/test_permission_items.py tests/farm/test_role_system_013_postgres.py -q`
 Expected: 全部 PASS，0 skip（skip 说明测试库没起，必须先起库再跑）
@@ -862,8 +862,8 @@ Run: `uv run --frozen python -m pytest tests --ignore=tests/farm -q -p no:cachep
 Expected: 与 `origin/main` 相比新增失败为 0（已知失败见 `scripts/ci/known_failures.txt`）。
 迁移演练：在测试库 owner 连接依次执行 091_down、092_down、090_down（无数据时成功）→ 090、092、091 → 再各执行一次，均无报错。
 
-- [ ] **Step 5: 密钥扫描** — `git diff origin/main --stat` 与 `git grep -nE "sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|PRIVATE)" -- . ':!*.lock'` 无新增命中。
-- [ ] **Step 6: Commit**（只提交测试与本计划勾选）
+- [x] **Step 5: 密钥扫描** — `git diff origin/main --stat` 与 `git grep -nE "sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|PRIVATE)" -- . ':!*.lock'` 无新增命中。
+- [x] **Step 6: Commit**（只提交测试与本计划勾选）
 
 ```bash
 git add tests/farm/test_kb_recognition_e2e_postgres.py docs/plans/KB_AI_RECOGNITION_PLAN_BACKEND_20261205.md
@@ -913,3 +913,16 @@ git commit -m "test(kb-recognition): 本地端到端验证（假模型）"
 12-05 自动换后备修订时按设计推定、未单独请示的两点（主代理如不同意请指出）：①主模型 401/429 也换后备；②两个 env 示例里 `HUAI_KB_RECOGNITION_FALLBACK_MODEL` 留空，代码缺省仍是 `qwen4-35b-a3b`，即“实调确认前不自动换”。
 
 主代理 12-05 确认：①② 两点都同意。
+
+## 验证记录
+
+2026-12-05，Task 10（本机，假模型、不读密钥、不联网；未接触任何服务器）：
+
+- **Step 1 未完成（未勾选）**：`scripts/dev/live_test_db.sh reset`（另起容器名/端口，不动共用的 `huahai-live-test-pg16`）在新库停在迁移 024（`024 requires contract90`），与本功能无关、本任务不修。改用已执行 090/091/092 的本机测试库容器 `huahai-kbr-t1-pg16`（127.0.0.1:55891，库 `huahai_farm_local_20261015`），先以属主把本工作区的 090、092、091 再执行一遍（可重复执行，均无报错）。
+- **Step 2**：`tests/farm/test_kb_recognition_e2e_postgres.py` 4 个用例（小程序全流程 + 判断 + 平台复判 + 用量 + 导出；结果未知后重新识别；自动换后备 + 重新识别从主模型开始；模型每次抛异常时照片上传 / 塘图列表 / 品种知识 / 病原图片照常）。
+- **Step 3**：先清空该测试库里的识别测试行（090 用例的回退夹具要求四张表与 KB_RECOGNITION 照片为空），再跑 Step 3 命令：137 passed、3 failed、0 skip、0 error。3 个失败均为既有：`test_farm_deployment_assets.py` 两条（已在 `scripts/ci/known_failures.txt`，原因同为路径参数名 day/token、version/slug），`test_role_system_013_postgres.py::test_role_definitions_items_and_role_checks`（本机库 `iam.function_permission_catalog` 为空，库状态问题）。
+- **Step 4 回归（未勾选，见下）**：CI 范围（排除 known_failures 22 条）3526 passed、447 skipped、3 failed。
+  - `tests/admin/test_farm_api_environment.py::test_api_environment_does_not_override_existing_iot_features` —— **本功能引入的新失败**：Task 7（8ead134）在 `deploy/farm/farm-api.env.example` 加了 `HUAI_KB_RECOGNITION_*` 四个键，而该用例要求 farm-api.env 只含 `HUAI_FARM_` 前缀；在 ee7c622 上通过。需裁定改用例还是改键名，本任务未改。
+  - `tests/farm_integration/test_iot_postgres.py` 两条：依赖本机测试库数据，ee7c622 上同库同样失败；CI 无库时跳过，非新增。
+- **Step 4 迁移演练**：同一本机测试库，先清空识别测试行，依次执行 091_down、092_down、090_down（均成功，表/函数/权限项全部删除）→ 090、092、091 → 再各执行一次，全部无报错；演练后 Step 2 的 4 个用例再跑一次通过。
+- **Step 5**：`git grep -nE "sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|PRIVATE)" -- . ':!*.lock'` 在本分支与 origin/main 均 0 命中，新测试文件 0 命中。
