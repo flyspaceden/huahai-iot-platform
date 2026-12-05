@@ -64,8 +64,12 @@ def _as_initiator(service, job, operation):
 
 
 def _authorize(tx, job):
-    """发起人此刻仍是有效成员、仍有“AI 识别病虫害”、不是平台身份；电脑来源的后台身份仍可用；塘仍可见。"""
+    """发起人此刻仍是有效成员（业务账号未停用）、仍有“AI 识别病虫害”、不是平台身份；
+    电脑来源的后台身份仍可用；塘仍可见。"""
     try:
+        # 与发起时同一口径：成员关系和业务账号都须为 ACTIVE（tx.membership() 不看业务账号停用）
+        if not tx.one("SELECT farm.kb_recognition_member() AS value")["value"]:
+            fail("SCOPE_FORBIDDEN", "发起人已不是有效成员", 403)
         tx.membership()
         if job["origin"] == "ADMIN_WEB":
             context = tx.one(
