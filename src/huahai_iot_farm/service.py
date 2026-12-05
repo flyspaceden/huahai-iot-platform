@@ -50,6 +50,7 @@ class FarmService:
         quality_report_provider=None,
         lab_document_provider=None,
         koi_summary_provider=None,
+        ai_report_provider=None,
         lab_dispatch_authority=False,
         lab_dispatch_receipts=False,
         lab_dispatch_status=None,
@@ -85,6 +86,8 @@ class FarmService:
         self.lab_document_provider = lab_document_provider
         # 锦鲤每日摘要的模型客户端（只在 koi-routine 任务里装配；没有时出规则文字）
         self.koi_summary_provider = koi_summary_provider
+        # AI 分析报告的模型客户端（只在 ai-reports 任务里装配；没有时 AI 小结记“未开启”）
+        self.ai_report_provider = ai_report_provider
         self.lab_dispatch_authority = lab_dispatch_authority
         self.lab_dispatch_receipts = lab_dispatch_receipts
         self.lab_dispatch_status = lab_dispatch_status

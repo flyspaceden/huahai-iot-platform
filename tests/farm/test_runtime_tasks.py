@@ -45,6 +45,7 @@ def test_import_and_default_check_do_not_run_any_task(monkeypatch, capsys):
         (tasks.pond_map_worker, "run_once"), (tasks.weather_forecast, "for_station"),
         (tasks.quality_report_worker, "run_once"), (tasks.lab_document_worker, "run_once"),
         (tasks.koi_alerts, "seed_unit_items"), (tasks.koi_summary, "run_once"),
+        (tasks.ai_report_worker, "schedule"), (tasks.ai_report_worker, "run_once"),
     ]:
         monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("未允许执行不能处理任务"))
     importlib.reload(tasks)
@@ -100,8 +101,31 @@ def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
         tasks.lab_document_worker, "run_once", lambda *a, **k: calls.append("lab-documents") or {}
     )
     monkeypatch.setattr(tasks, "koi_routine_once", lambda *a, **k: calls.append("koi-routine") or {})
+    monkeypatch.setattr(tasks, "ai_reports_once", lambda *a, **k: calls.append("ai-reports") or {})
     assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
     assert calls == [task]
+
+
+def test_ai_reports_round_schedules_before_claiming(monkeypatch):
+    calls = []
+    monkeypatch.setattr(tasks.ai_report_worker, "schedule",
+                        lambda service, actor, company, **k: calls.append(("schedule", actor, company)) or 2)
+    monkeypatch.setattr(tasks.ai_report_worker, "run_once",
+                        lambda service, actor, company, **k: calls.append(("run", actor, company)) or True)
+    result = tasks.run_once(configured_service(), "ai-reports", interval_seconds=5,
+                            actor_id=ACTOR, company_id=ORG)
+    assert calls == [("schedule", ACTOR, ORG), ("run", ACTOR, ORG)]
+    assert result == {"scheduled": 2, "processed": True} and not tasks.incomplete(result)
+
+
+def test_ai_reports_factory_only_builds_its_own_model_client(monkeypatch):
+    from huahai_iot_farm import ai_report_llm, runtime
+
+    client = object()
+    monkeypatch.setattr(ai_report_llm, "build_from_environment", lambda: client)
+    assert runtime.provider_options(task="ai-reports", load_alert_provider_from_environment=False) == {
+        "ai_report_provider": client}
+    assert "ai_report_provider" not in runtime.provider_options(task="evaluate")
 
 
 def test_task_preflight_checks_the_named_company_without_claiming_work(monkeypatch):

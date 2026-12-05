@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from . import (
+    ai_report_worker,
     alert_cases,
     alert_delivery,
     alert_engine,
@@ -36,6 +37,7 @@ TASKS = {
     "quality-reports": "养殖质量与追溯报告",
     "lab-documents": "机构检测资料提取",
     "koi-routine": "锦鲤鱼池例行任务（开启默认预警、生成每日摘要、清除作废视频文件）",
+    "ai-reports": "AI 分析报告生成",
 }
 
 
@@ -210,6 +212,13 @@ def notify_once(service, actor, company_id, *, now=None):
 KOI_SUMMARY_BATCHES = 20
 
 
+def ai_reports_once(service, actor_id, company_id, *, now=None):
+    """AI 分析报告一轮：先把到期的各期排进队列，再领一条任务做完（各步各自事务）。"""
+    scheduled = ai_report_worker.schedule(service, actor_id, company_id, now=now)
+    processed = ai_report_worker.run_once(service, actor_id, company_id)
+    return {"scheduled": scheduled, "processed": processed}
+
+
 def koi_routine_once(service, actor, company_id, *, now=None):
     """锦鲤鱼池例行一轮：先开启新接探头的默认预警，再补当天的每日摘要，最后清作废视频的文件；各步各自事务。
 
@@ -287,6 +296,8 @@ def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None,
         return quality_report_worker.run_once(service, actor_id, company_id)
     if task == "lab-documents":
         return lab_document_worker.run_once(service, actor_id, company_id)
+    if task == "ai-reports":
+        return ai_reports_once(service, actor_id, company_id)
     actor = {"user_id": actor_id, "_independent_runtime_task": True}
     if task == "evaluate":
         return evaluate_once(
