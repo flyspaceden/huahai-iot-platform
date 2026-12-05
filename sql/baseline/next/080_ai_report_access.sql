@@ -2,10 +2,11 @@
 --   （计划 docs/plans/INSURER_AI_REPORT_PHASE1_PLAN_20261205.md Task 9 与“数据约定 A”，
 --   设计 docs/plans/INSURER_CROP_AI_REPORT_DESIGN_20261204.md §4、§13.2）。
 --
---   保险公司此刻可见的报告（farm.insurer_ai_reports 与 farm.insurer_ai_report_asset 共用，内部函数
---   farm.insurer_ai_report_visible()）：
---     · 调用人是这家保险公司的在用人员（farm.current_insurer()：按 farm.actor() 认人，大屏幕账号 actor 为空、不算）；
---       保险公司 ACTIVE；
+--   保险公司此刻可见的报告（内部函数 farm.insurer_ai_report_visible(p_insurer)，保险人员和平台预览共用）：
+--     · 保险人员：p_insurer = farm.current_insurer()（按 farm.actor() 认人，大屏幕账号 actor 为空、不算；保险公司 ACTIVE）；
+--     · 平台预览：p_insurer = farm.ai_report_preview_insurer(参数)，口径与 075 farm.insurer_preview 相同——只有
+--       farm.platform_super_admin = 'true' 且 farm.admin_id 不为空（都由运行时核验电脑会话后写入）、保险公司存在且在用
+--       才认，否则为空；没有别的途径让非平台人员以某家保险公司的身份看；
 --     · 报告的授权未收回、此刻在有效期内、categories 含 DOCUMENTS（farm.insurer_grant_unit_rows 展开 + 时间条件，
 --       展开同时要求养殖公司、基地、塘口在用）；
 --     · 报告的 insured_from 等于授权此刻的 insured_from（平台改了保险期，旧保险期的报告随之消失）；
@@ -15,14 +16,23 @@
 --       整份报告就不可见；没有这一栏的版本一律不可见）；
 --     · 养殖公司、基地都不是测试数据（source_type <> 'TEST_GENERATOR' 且 data_truth <> 'TEST_ONLY'）。
 --     任一条件不满足：列表里没有、取文件返回 NULL（接口层回 404）。
---   养殖公司（farm.company_ai_reports 与 farm.company_ai_report_asset_station）：
+--   对外函数（属主 huahai_owner，只授 huahai_farm_runtime）：
+--     farm.insurer_ai_reports() / farm.insurer_ai_report_asset(p_report)                 保险人员
+--     farm.insurer_ai_reports_preview(p_insurer) / farm.insurer_ai_report_asset_preview(p_insurer, p_report)  平台预览
+--     两组返回形状完全相同（内部共用 farm.insurer_ai_reports_of / farm.insurer_ai_report_asset_of）。
+--   养殖公司（farm.company_ai_reports 与 farm.company_ai_report_asset_station，属主 huahai_owner，只授 huahai_farm_runtime）：
 --     · 按 farm.company() 认公司；调用人须是这家公司的在用成员或公司负责人，且不在保险查看上下文（farm.insurer_id 为空）；
 --     · 公司已开通（farm.company_ai_report_access.enabled）；只给已有版本且最新版带公司版文件的报告
 --       （同样不看 state，重新生成期间旧版照常可见）；
+--     · 同一基地同一窗口可能有几家保险公司（几条授权）各出一份报告；对公司按 (基地, 周期种类, 起始日, 结束日)
+--       只露一份代表（内部函数 farm.company_ai_report_picked()，列表与取文件共用）：取最新版生成时间最晚的一份，
+--       同时刻取 report_id 最小的一份；窗口不同（保险期不同）各自一条。没被选中的报告，其公司版文件编号返回 NULL，
+--       免得公司按编号找到另外几份、数出有几家保险公司在看；
 --     · 返回里没有任何保险字段（grant_id、insurer_id、insurer_no、保险公司名都不出现）；
---     · 取文件只认最新版的公司版文件（AI_REPORT_COMPANY），保险公司版文件编号返回 NULL。
+--     · 取文件只认被选中报告最新版的公司版文件（AI_REPORT_COMPANY），保险公司版文件编号返回 NULL。
 --     基地级的查看范围由接口层按返回的 station_id 再判断。
---   以上四个函数属主 huahai_owner，只授 huahai_farm_runtime。
+--   以上内部函数（insurer_ai_report_visible、ai_report_preview_insurer、insurer_ai_reports_of、insurer_ai_report_asset_of、
+--   ai_report_member_company、company_ai_report_picked）属主 huahai_owner，不授给任何角色。
 --
 --   平台后台（属主 huahai_admin_rpc_owner，只授 huahai_admin_login；开头 admin_rpc.role_settings_actor()，
 --   非平台超管 ROLE_FORBIDDEN）：
@@ -35,7 +45,8 @@
 --     farm.ai_report_jobs 所需列的 INSERT。
 -- 新函数一律 SECURITY DEFINER + search_path=pg_catalog + 全限定名 + REVOKE PUBLIC；不授 BYPASSRLS。
 -- 依赖 078（报告表、开关表、保险期两栏）、070（farm.insurer_grant_unit_rows、admin_rpc.insurer_command_key /
--- insurer_write_audit）、072（farm.current_insurer）；不依赖 079（与 079 先后执行、先后回退都可以）。
+-- insurer_write_audit）、072（farm.current_insurer）；平台预览的会话设置口径照 075（不调用 075 的函数）；
+-- 不依赖 079（与 079 先后执行、先后回退都可以）。
 -- 不改表结构、不改已有函数、不改数据；不在历史投影函数指纹契约内。可重复执行。
 -- 回退：sql/baseline/next/rollback/080_ai_report_access_down.sql
 BEGIN;
@@ -51,28 +62,28 @@ BEGIN
   END IF;
 END $$;
 
--- ── 内部：当前保险人员此刻可见的报告（最新版本） ─────────────────────────────────────
-CREATE OR REPLACE FUNCTION farm.insurer_ai_report_visible()
+-- ── 内部：某家保险公司此刻可见的报告（最新版本）；保险人员和平台预览共用 ─────────────────────
+-- p_insurer 由调用方给定：保险人员那一支是 farm.current_insurer()，平台预览那一支是 farm.ai_report_preview_insurer()；
+-- 为空时什么都不返回。本函数不授给任何角色，只在下面几个函数里调用。
+CREATE OR REPLACE FUNCTION farm.insurer_ai_report_visible(p_insurer uuid)
 RETURNS TABLE(report_id uuid, version int)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
-  WITH me AS (
-    SELECT (farm.current_insurer() ->> 'insurer_id')::uuid AS insurer_id
-  ), live AS (
+  WITH live AS (
     SELECT r.grant_id, r.unit_id, r.station_id
-    FROM me CROSS JOIN LATERAL farm.insurer_grant_unit_rows(me.insurer_id) r
-    WHERE me.insurer_id IS NOT NULL AND r.valid_from <= now() AND now() < r.valid_until
+    FROM farm.insurer_grant_unit_rows(p_insurer) r
+    WHERE p_insurer IS NOT NULL AND r.valid_from <= now() AND now() < r.valid_until
       AND 'DOCUMENTS' = ANY (r.categories)
   )
   SELECT a.report_id, v.version
-  FROM me
-  JOIN farm.ai_reports a ON a.insurer_id = me.insurer_id
-  JOIN farm.insurer_grants g ON g.grant_id = a.grant_id AND g.insurer_id = me.insurer_id
+  FROM farm.ai_reports a
+  JOIN farm.insurer_grants g ON g.grant_id = a.grant_id AND g.insurer_id = p_insurer
   JOIN farm.ai_report_versions v ON v.report_id = a.report_id AND v.version = a.latest_version
   JOIN iot.organizations o ON o.organization_id = a.organization_id
   JOIN iot.stations s ON s.station_id = a.station_id
-  WHERE g.insured_from = a.insured_from
+  WHERE p_insurer IS NOT NULL AND a.insurer_id = p_insurer
+    AND g.insured_from = a.insured_from
     AND o.source_type <> 'TEST_GENERATOR' AND o.data_truth <> 'TEST_ONLY'
     AND s.source_type <> 'TEST_GENERATOR' AND s.data_truth <> 'TEST_ONLY'
     AND pg_catalog.jsonb_typeof(v.payload -> 'categories') = 'array'
@@ -83,22 +94,35 @@ RETURNS TABLE(report_id uuid, version int)
       WHERE NOT EXISTS (SELECT 1 FROM live l
                         WHERE l.grant_id = a.grant_id AND l.station_id = a.station_id AND l.unit_id = x.unit_id))
 $$;
-ALTER FUNCTION farm.insurer_ai_report_visible() OWNER TO huahai_owner;
-REVOKE ALL ON FUNCTION farm.insurer_ai_report_visible() FROM PUBLIC;
+ALTER FUNCTION farm.insurer_ai_report_visible(uuid) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.insurer_ai_report_visible(uuid) FROM PUBLIC;
 
--- ── 保险公司：报告列表 ───────────────────────────────────────────────────────────
--- grants：此刻可见、已填保险期、含 DOCUMENTS 的授权 × 基地（基地里至少一口授权内在用塘；测试公司、测试基地不列，
--- 它们不会出报告）；供接口层算“下一期”。reports：此刻可见的报告，新的在前。
-CREATE OR REPLACE FUNCTION farm.insurer_ai_reports() RETURNS jsonb
+-- ── 内部：平台预览认哪家保险公司 ────────────────────────────────────────────────────
+-- 口径与 075 farm.insurer_preview 的 me 子句逐字相同：farm.platform_super_admin = 'true' 且 farm.admin_id 不为空
+-- （都由运行时在核验电脑会话后写入），保险公司存在且在用，才返回 p_insurer；否则 NULL。不授给任何角色。
+CREATE OR REPLACE FUNCTION farm.ai_report_preview_insurer(p_insurer uuid) RETURNS uuid
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
-  WITH me AS (
-    SELECT (farm.current_insurer() ->> 'insurer_id')::uuid AS insurer_id
-  ), live AS (
+  SELECT i.insurer_id FROM farm.insurers i
+  WHERE i.insurer_id = p_insurer AND i.status = 'ACTIVE'
+    AND pg_catalog.current_setting('farm.platform_super_admin', true) = 'true'
+    AND nullif(pg_catalog.current_setting('farm.admin_id', true), '') IS NOT NULL
+$$;
+ALTER FUNCTION farm.ai_report_preview_insurer(uuid) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.ai_report_preview_insurer(uuid) FROM PUBLIC;
+
+-- ── 内部：某家保险公司的报告列表（保险人员和平台预览共用，返回形状完全相同） ─────────────────────
+-- grants：此刻可见、已填保险期、含 DOCUMENTS 的授权 × 基地（基地里至少一口授权内在用塘；测试公司、测试基地不列，
+-- 它们不会出报告）；供接口层算“下一期”。reports：此刻可见的报告，新的在前。p_insurer 为空时两栏都是空数组。
+CREATE OR REPLACE FUNCTION farm.insurer_ai_reports_of(p_insurer uuid) RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+  WITH live AS (
     SELECT DISTINCT r.grant_id, r.organization_id, r.station_id
-    FROM me CROSS JOIN LATERAL farm.insurer_grant_unit_rows(me.insurer_id) r
-    WHERE me.insurer_id IS NOT NULL AND r.valid_from <= now() AND now() < r.valid_until
+    FROM farm.insurer_grant_unit_rows(p_insurer) r
+    WHERE p_insurer IS NOT NULL AND r.valid_from <= now() AND now() < r.valid_until
       AND 'DOCUMENTS' = ANY (r.categories)
   )
   SELECT pg_catalog.jsonb_build_object(
@@ -123,31 +147,72 @@ CREATE OR REPLACE FUNCTION farm.insurer_ai_reports() RETURNS jsonb
           'period_end', pg_catalog.to_char(a.period_end, 'YYYY-MM-DD'),
           'insurer_no', a.insurer_no, 'version', v.version, 'generated_at', v.created_at)
         ORDER BY a.period_start DESC, a.period_kind, a.report_id)
-      FROM farm.insurer_ai_report_visible() x
+      FROM farm.insurer_ai_report_visible(p_insurer) x
       JOIN farm.ai_reports a ON a.report_id = x.report_id
       JOIN farm.ai_report_versions v ON v.report_id = x.report_id AND v.version = x.version), '[]'::jsonb))
 $$;
-ALTER FUNCTION farm.insurer_ai_reports() OWNER TO huahai_owner;
-REVOKE ALL ON FUNCTION farm.insurer_ai_reports() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION farm.insurer_ai_reports() TO huahai_farm_runtime;
+ALTER FUNCTION farm.insurer_ai_reports_of(uuid) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.insurer_ai_reports_of(uuid) FROM PUBLIC;
 
--- ── 保险公司：取保险公司版文件（此刻不可见一律 NULL） ─────────────────────────────────────
-CREATE OR REPLACE FUNCTION farm.insurer_ai_report_asset(p_report uuid) RETURNS jsonb
+-- ── 内部：某家保险公司取保险公司版文件（此刻不可见一律 NULL；保险人员和平台预览共用） ───────────────
+CREATE OR REPLACE FUNCTION farm.insurer_ai_report_asset_of(p_insurer uuid, p_report uuid) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
   SELECT pg_catalog.jsonb_build_object('asset_id', m.asset_id, 'organization_id', m.organization_id,
                                        'content_type', m.content_type, 'byte_size', m.byte_size)
-  FROM farm.insurer_ai_report_visible() x
+  FROM farm.insurer_ai_report_visible(p_insurer) x
   JOIN farm.ai_reports a ON a.report_id = x.report_id
   JOIN farm.ai_report_versions v ON v.report_id = x.report_id AND v.version = x.version
   JOIN farm.media_assets m ON m.asset_id = v.insurer_asset_id AND m.organization_id = a.organization_id
    AND m.upload_purpose = 'AI_REPORT_INSURER'
   WHERE x.report_id = p_report
 $$;
+ALTER FUNCTION farm.insurer_ai_report_asset_of(uuid, uuid) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.insurer_ai_report_asset_of(uuid, uuid) FROM PUBLIC;
+
+-- ── 保险公司：报告列表 / 取文件（按 farm.current_insurer() 认人） ─────────────────────────────
+CREATE OR REPLACE FUNCTION farm.insurer_ai_reports() RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT farm.insurer_ai_reports_of((farm.current_insurer() ->> 'insurer_id')::uuid)
+$$;
+ALTER FUNCTION farm.insurer_ai_reports() OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.insurer_ai_reports() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.insurer_ai_reports() TO huahai_farm_runtime;
+
+CREATE OR REPLACE FUNCTION farm.insurer_ai_report_asset(p_report uuid) RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT farm.insurer_ai_report_asset_of((farm.current_insurer() ->> 'insurer_id')::uuid, p_report)
+$$;
 ALTER FUNCTION farm.insurer_ai_report_asset(uuid) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.insurer_ai_report_asset(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.insurer_ai_report_asset(uuid) TO huahai_farm_runtime;
+
+-- ── 平台预览：以 p_insurer 的身份看报告列表 / 取文件（认人口径见 farm.ai_report_preview_insurer） ──────────
+-- 不是平台预览上下文、保险公司不存在或不在用：列表两栏为空数组、取文件 NULL。
+CREATE OR REPLACE FUNCTION farm.insurer_ai_reports_preview(p_insurer uuid) RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT farm.insurer_ai_reports_of(farm.ai_report_preview_insurer(p_insurer))
+$$;
+ALTER FUNCTION farm.insurer_ai_reports_preview(uuid) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.insurer_ai_reports_preview(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.insurer_ai_reports_preview(uuid) TO huahai_farm_runtime;
+
+CREATE OR REPLACE FUNCTION farm.insurer_ai_report_asset_preview(p_insurer uuid, p_report uuid) RETURNS jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT farm.insurer_ai_report_asset_of(farm.ai_report_preview_insurer(p_insurer), p_report)
+$$;
+ALTER FUNCTION farm.insurer_ai_report_asset_preview(uuid, uuid) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.insurer_ai_report_asset_preview(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.insurer_ai_report_asset_preview(uuid, uuid) TO huahai_farm_runtime;
 
 -- ── 内部：当前养殖公司（调用人是在用成员或负责人、不在保险查看上下文） ─────────────────────────
 CREATE OR REPLACE FUNCTION farm.ai_report_member_company() RETURNS uuid
@@ -164,19 +229,36 @@ $$;
 ALTER FUNCTION farm.ai_report_member_company() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.ai_report_member_company() FROM PUBLIC;
 
--- ── 养殖公司：报告列表（没开通 items 为空；没有任何保险字段） ─────────────────────────────
+-- ── 内部：当前养殖公司（已开通）此刻能看的报告，每个“基地 × 周期种类 × 起止日”只取一份代表 ─────────────
+-- 同一基地同一窗口可能有多家保险公司（多条授权）各出一份报告；对公司只露一份，免得从条数看出有几家在看。
+-- 候选：本公司报告、已有版本且最新版带公司版文件（AI_REPORT_COMPANY，属本公司）；按 (station_id, period_kind,
+-- period_start, period_end) 分组，取最新版 created_at 最晚的一份，同时刻取 report_id 最小的一份（结果确定）。
+-- 列表与取文件共用本函数：没被选中的那几份报告，它们的公司版文件编号对公司一律返回 NULL。不授给任何角色。
+CREATE OR REPLACE FUNCTION farm.company_ai_report_picked()
+RETURNS TABLE(report_id uuid, version int)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT DISTINCT ON (a.station_id, a.period_kind, a.period_start, a.period_end) a.report_id, v.version
+  FROM (SELECT farm.ai_report_member_company() AS organization_id) org
+  JOIN farm.company_ai_report_access x ON x.organization_id = org.organization_id AND x.enabled
+  JOIN farm.ai_reports a ON a.organization_id = org.organization_id
+  JOIN farm.ai_report_versions v ON v.report_id = a.report_id AND v.version = a.latest_version
+  JOIN farm.media_assets m ON m.asset_id = v.company_asset_id AND m.organization_id = a.organization_id
+   AND m.upload_purpose = 'AI_REPORT_COMPANY'
+  ORDER BY a.station_id, a.period_kind, a.period_start, a.period_end, v.created_at DESC, a.report_id
+$$;
+ALTER FUNCTION farm.company_ai_report_picked() OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.company_ai_report_picked() FROM PUBLIC;
+
+-- ── 养殖公司：报告列表（没开通 items 为空；没有任何保险字段；同一窗口只一条） ─────────────────────
 CREATE OR REPLACE FUNCTION farm.company_ai_reports() RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
-  WITH org AS (
-    SELECT farm.ai_report_member_company() AS organization_id
-  ), opened AS (
-    SELECT org.organization_id FROM org
-    JOIN farm.company_ai_report_access x ON x.organization_id = org.organization_id AND x.enabled
-  )
   SELECT pg_catalog.jsonb_build_object(
-    'enabled', EXISTS (SELECT 1 FROM opened),
+    'enabled', EXISTS (SELECT 1 FROM farm.company_ai_report_access x
+                       WHERE x.organization_id = farm.ai_report_member_company() AND x.enabled),
     'items', coalesce((
       SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
           'report_id', a.report_id, 'station_id', a.station_id, 'station_name', s.name,
@@ -186,28 +268,24 @@ CREATE OR REPLACE FUNCTION farm.company_ai_reports() RETURNS jsonb
           'company_no', a.company_no, 'version', v.version, 'generated_at', v.created_at,
           'asset_id', v.company_asset_id)
         ORDER BY a.period_start DESC, s.name, a.station_id, a.period_kind, a.report_id)
-      FROM opened
-      JOIN farm.ai_reports a ON a.organization_id = opened.organization_id
-      JOIN farm.ai_report_versions v ON v.report_id = a.report_id AND v.version = a.latest_version
-      JOIN iot.stations s ON s.station_id = a.station_id AND s.organization_id = a.organization_id
-      WHERE v.company_asset_id IS NOT NULL), '[]'::jsonb))
+      FROM farm.company_ai_report_picked() p
+      JOIN farm.ai_reports a ON a.report_id = p.report_id
+      JOIN farm.ai_report_versions v ON v.report_id = p.report_id AND v.version = p.version
+      JOIN iot.stations s ON s.station_id = a.station_id AND s.organization_id = a.organization_id), '[]'::jsonb))
 $$;
 ALTER FUNCTION farm.company_ai_reports() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.company_ai_reports() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.company_ai_reports() TO huahai_farm_runtime;
 
--- ── 养殖公司：公司版文件属于哪个基地（不是本公司开通后某份报告最新版的公司版文件一律 NULL） ──────────
+-- ── 养殖公司：公司版文件属于哪个基地（只认被选中那份报告最新版的公司版文件，其余一律 NULL） ──────────
 CREATE OR REPLACE FUNCTION farm.company_ai_report_asset_station(p_asset uuid) RETURNS uuid
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
   SELECT a.station_id
-  FROM (SELECT farm.ai_report_member_company() AS organization_id) org
-  JOIN farm.company_ai_report_access x ON x.organization_id = org.organization_id AND x.enabled
-  JOIN farm.ai_reports a ON a.organization_id = org.organization_id
-  JOIN farm.ai_report_versions v ON v.report_id = a.report_id AND v.version = a.latest_version
-  JOIN farm.media_assets m ON m.asset_id = v.company_asset_id AND m.organization_id = a.organization_id
-   AND m.upload_purpose = 'AI_REPORT_COMPANY'
+  FROM farm.company_ai_report_picked() p
+  JOIN farm.ai_reports a ON a.report_id = p.report_id
+  JOIN farm.ai_report_versions v ON v.report_id = p.report_id AND v.version = p.version
   WHERE p_asset IS NOT NULL AND v.company_asset_id = p_asset
   LIMIT 1
 $$;

@@ -1,4 +1,4 @@
-"""承保基地 AI 分析报告第 1 期（SQL 080）：保险公司、养殖公司、后台的读取函数与重新生成。
+"""承保基地 AI 分析报告第 1 期（SQL 080）：保险公司、平台预览、养殖公司、后台的读取函数与重新生成。
 前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 078、080（去掉 BEGIN/COMMIT）、
 直接往 078 的表里插一份 READY 报告和版本（不依赖 079），结束整体回滚。"""
 
@@ -28,9 +28,18 @@ from test_insurers_070_postgres import (
 UP_078 = ROOT / "sql/baseline/next/078_ai_report_core.sql"
 UP = ROOT / "sql/baseline/next/080_ai_report_access.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/080_ai_report_access_down.sql"
-FUNCS = ("farm.insurer_ai_reports()", "farm.insurer_ai_report_asset(uuid)", "farm.company_ai_reports()",
-         "farm.company_ai_report_asset_station(uuid)", "admin_rpc.insurer_ai_report_list(uuid)",
+FUNCS = ("farm.insurer_ai_reports()", "farm.insurer_ai_report_asset(uuid)",
+         "farm.insurer_ai_reports_preview(uuid)", "farm.insurer_ai_report_asset_preview(uuid,uuid)",
+         "farm.insurer_ai_reports_of(uuid)",
+         "farm.insurer_ai_report_asset_of(uuid,uuid)", "farm.insurer_ai_report_visible(uuid)",
+         "farm.ai_report_preview_insurer(uuid)", "farm.company_ai_reports()",
+         "farm.company_ai_report_asset_station(uuid)", "farm.company_ai_report_picked()",
+         "farm.ai_report_member_company()", "admin_rpc.insurer_ai_report_list(uuid)",
          "admin_rpc.insurer_ai_report_regenerate(uuid,jsonb)")
+# 不授给任何角色的内部函数：农事运行账号不能直接调用
+INTERNAL = ("farm.insurer_ai_reports_of(uuid)", "farm.insurer_ai_report_asset_of(uuid,uuid)",
+            "farm.insurer_ai_report_visible(uuid)", "farm.ai_report_preview_insurer(uuid)",
+            "farm.company_ai_report_picked()", "farm.ai_report_member_company()")
 SHA = "a" * 64
 
 
@@ -61,13 +70,15 @@ def _owner(c):
     c.execute("RESET ROLE")
 
 
-def _farm(c, *, actor="", org="", admin=""):
-    """农事运行账号的会话上下文。"""
+def _farm(c, *, actor="", org="", admin="", platform=False):
+    """农事运行账号的会话上下文。
+    platform=True 即运行时核验过电脑会话的平台超管（见 insurer_access._preview_actor）。"""
     c.execute("RESET ROLE")
     c.execute("SET LOCAL ROLE huahai_farm_runtime")
     c.execute("SELECT set_config('farm.organization_id',%s,true),set_config('farm.actor_id',%s,true),"
               "set_config('farm.admin_id',%s,true),set_config('farm.insurer_id','',true),"
-              "set_config('farm.platform_super_admin','false',true)", (str(org), str(actor), str(admin)))
+              "set_config('farm.platform_super_admin',%s,true)",
+              (str(org), str(actor), str(admin), "true" if platform else "false"))
 
 
 def _asset(c, org, uploader, purpose):
@@ -108,9 +119,9 @@ def s():
                   "VALUES(%s,1,%s,%s::jsonb,%s::uuid[],%s,%s,%s,%s,now())",
                   (report, SHA, json.dumps({"schema": "ai-report-facts-v1", "categories": CATEGORIES}),
                    farm.units, ins_asset, com_asset, SHA, SHA))
-        yield SimpleNamespace(c=c, farm=farm, admin=admin, session=session, insurer=insurer, member=member,
-                              other_member=other_member, grant=grant, body=body, farmer=farmer, report=report,
-                              ins_asset=ins_asset, com_asset=com_asset)
+        yield SimpleNamespace(c=c, farm=farm, admin=admin, session=session, insurer=insurer, other=other,
+                              member=member, other_member=other_member, grant=grant, body=body, farmer=farmer,
+                              report=report, ins_asset=ins_asset, com_asset=com_asset)
 
 
 def _platform(s, sql, params=()):
@@ -132,12 +143,66 @@ def _resave(s, **change):
               (s.insurer, s.grant, json.dumps(body), _grant_version(s), _cmd()))
 
 
-def _insurer_view(s, who):
+def _insurer_view(s, who, report=None):
     _farm(s.c, actor=who)
     listed = _one(s.c, "SELECT farm.insurer_ai_reports()")
-    asset = _one(s.c, "SELECT farm.insurer_ai_report_asset(%s)", (s.report,))
+    asset = _one(s.c, "SELECT farm.insurer_ai_report_asset(%s)", (report or s.report,))
     _owner(s.c)
     return listed, asset
+
+
+def _preview_view(s, insurer, report=None, **ctx):
+    """平台预览：默认是运行时给平台超管设的上下文（不带业务身份、带电脑会话、platform_super_admin=true）。"""
+    _farm(s.c, **(ctx or {"admin": s.admin, "platform": True}))
+    listed = _one(s.c, "SELECT farm.insurer_ai_reports_preview(%s)", (insurer,))
+    asset = _one(s.c, "SELECT farm.insurer_ai_report_asset_preview(%s,%s)", (insurer, report or s.report))
+    _owner(s.c)
+    return listed, asset
+
+
+def _add_report(s, grant, insurer, *, start_offset=0, index=1, created_at="now()"):
+    """往 grant 上直接插一份 READY 报告（保险起始日 + start_offset 天起 30 天）和带两份文件的版本 1。"""
+    c = s.c
+    _owner(c)
+    insured_from = _one(c, "SELECT insured_from FROM farm.insurer_grants WHERE grant_id=%s", (grant,))
+    start = insured_from + timedelta(days=start_offset)
+    tag = start.strftime("%Y%m%d")
+    report = str(_one(
+        c, "INSERT INTO farm.ai_reports(grant_id,insurer_id,organization_id,station_id,insured_from,"
+           "period_kind,period_index,period_start,period_end,insurer_no,company_no,latest_version,state) "
+           "VALUES(%s,%s,%s,%s,%s,'MONTH',%s,%s,%s,%s,%s,1,'READY') RETURNING report_id",
+        (grant, insurer, s.farm.org, s.farm.station, insured_from, index, start, start + timedelta(days=29),
+         f"AIR-M{index:02d}-{tag}-{uuid4().hex[:6].upper()}",
+         f"AIC-M{index:02d}-{tag}-{uuid4().hex[:6].upper()}")))
+    ins_asset = _asset(c, s.farm.org, s.farmer, "AI_REPORT_INSURER")
+    com_asset = _asset(c, s.farm.org, s.farmer, "AI_REPORT_COMPANY")
+    c.execute("INSERT INTO farm.ai_report_versions(report_id,version,content_sha256,payload,unit_ids,"
+              "insurer_asset_id,company_asset_id,insurer_pdf_sha256,company_pdf_sha256,data_cutoff_at,"
+              f"created_at) VALUES(%s,1,%s,%s::jsonb,%s::uuid[],%s,%s,%s,%s,now(),{created_at})",
+              (report, SHA, json.dumps({"schema": "ai-report-facts-v1", "categories": CATEGORIES}),
+               s.farm.units, ins_asset, com_asset, SHA, SHA))
+    return SimpleNamespace(report=report, ins_asset=ins_asset, com_asset=com_asset)
+
+
+def _second_grant(s):
+    """保险公司乙在同一基地上也有一条授权（同样两口塘、同样种类）。"""
+    _act_as(s.c, s.admin, s.session)
+    grant = _save_grant(s.c, s.other, s.body)["grant_id"]
+    _owner(s.c)
+    return grant
+
+
+def _company_view(s, *assets):
+    _farm(s.c, actor=s.farmer, org=s.farm.org)
+    listed = _one(s.c, "SELECT farm.company_ai_reports()")
+    files = [_one(s.c, "SELECT farm.company_ai_report_asset_station(%s)", (a,)) for a in assets]
+    _owner(s.c)
+    return listed, [None if f is None else str(f) for f in files]
+
+
+def _enable_company(s):
+    _platform(s, "SELECT admin_rpc.company_ai_report_access_set(%s,true,0,'试用开通',%s::jsonb)",
+              (s.farm.org, _cmd()))
 
 
 def test_insurer_sees_a_report_only_while_everything_still_holds(s):
@@ -168,6 +233,8 @@ def test_insurer_sees_a_report_only_while_everything_still_holds(s):
             listed, asset = _insurer_view(s, s.member)
             assert listed["reports"] == [], name
             assert asset is None, name
+            # 平台预览看到的和这家保险公司的人完全一样
+            assert _preview_view(s, s.insurer) == (listed, asset), name
     # 都恢复后又能看到
     assert _insurer_view(s, s.member)[1] is not None
 
@@ -250,3 +317,101 @@ def test_runtime_cannot_call_admin_functions_and_rollback_round_trip(s):
         assert _one(c, "SELECT to_regprocedure(%s)", (f,)) is None, f
     c.execute(_strip(UP.read_text()))
     assert _insurer_view(s, s.member)[1]["asset_id"] == s.ins_asset
+    assert _preview_view(s, s.insurer)[1]["asset_id"] == s.ins_asset
+
+
+def test_internal_functions_are_not_granted_to_runtime(s):
+    c = s.c
+    for f in INTERNAL:
+        assert _one(c, "SELECT has_function_privilege('huahai_farm_runtime',%s,'EXECUTE')", (f,)) is False, f
+        assert _one(c, "SELECT has_function_privilege('public', %s, 'EXECUTE')", (f,)) is False, f
+    _farm(c, actor=s.member)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), c.transaction():
+        c.execute("SELECT * FROM farm.insurer_ai_report_visible(%s)", (s.insurer,))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), c.transaction():
+        c.execute("SELECT farm.insurer_ai_reports_of(%s)", (s.insurer,))
+    _owner(c)
+
+
+def test_platform_preview_sees_exactly_what_the_insurer_sees(s):
+    mine = _insurer_view(s, s.member)
+    assert mine[1] is not None and [r["report_id"] for r in mine[0]["reports"]] == [s.report]
+    assert _preview_view(s, s.insurer) == mine
+    # 预览保险公司乙：乙没有授权，什么都没有；甲的报告文件也拿不到
+    empty = ({"grants": [], "reports": []}, None)
+    assert _preview_view(s, s.other) == _insurer_view(s, s.other_member) == empty
+    # 乙也有了自己的授权和报告：预览乙只见乙那份，预览甲只见甲那份
+    grant2 = _second_grant(s)
+    r2 = _add_report(s, grant2, s.other)
+    assert _preview_view(s, s.other, r2.report) == _insurer_view(s, s.other_member, r2.report)
+    assert [r["report_id"] for r in _preview_view(s, s.other)[0]["reports"]] == [r2.report]
+    assert _preview_view(s, s.other, r2.report)[1]["asset_id"] == r2.ins_asset
+    assert _preview_view(s, s.other, s.report)[1] is None
+    assert [r["report_id"] for r in _preview_view(s, s.insurer)[0]["reports"]] == [s.report]
+    assert _preview_view(s, s.insurer, r2.report)[1] is None
+    # 保险公司停用：预览什么都没有
+    with s.c.transaction(force_rollback=True):
+        _owner(s.c)
+        s.c.execute("UPDATE farm.insurers SET status='SUSPENDED' WHERE insurer_id=%s", (s.insurer,))
+        assert _preview_view(s, s.insurer) == ({"grants": [], "reports": []}, None)
+
+
+def test_non_platform_callers_cannot_use_preview(s):
+    empty = ({"grants": [], "reports": []}, None)
+    # 保险公司乙的人、保险公司甲自己的人（不带平台上下文）、养殖公司成员、
+    # 大屏幕账号（只有 admin_id）：都拿不到
+    assert _preview_view(s, s.insurer, actor=s.other_member) == empty
+    assert _preview_view(s, s.insurer, actor=s.member) == empty
+    assert _preview_view(s, s.insurer, actor=s.farmer, org=s.farm.org) == empty
+    assert _preview_view(s, s.insurer, admin=s.admin) == empty
+    # platform_super_admin=true 但没有电脑会话（admin_id 为空）也不行
+    assert _preview_view(s, s.insurer, actor=s.other_member, platform=True) == empty
+    # 不存在的保险公司
+    assert _preview_view(s, str(uuid4())) == empty
+
+
+def test_company_sees_one_entry_per_window_even_with_two_insurers(s):
+    _enable_company(s)
+    grant2 = _second_grant(s)
+    # 乙那份同一窗口、最新版更晚生成 → 公司只看到乙那份
+    with s.c.transaction(force_rollback=True):
+        r2 = _add_report(s, grant2, s.other, created_at="now() + interval '1 minute'")
+        listed, files = _company_view(s, r2.com_asset, s.com_asset)
+        assert [(i["report_id"], i["asset_id"]) for i in listed["items"]] == [(r2.report, r2.com_asset)]
+        assert files == [s.farm.station, None]   # 没被选中那份的公司版文件拿不到
+        text = json.dumps(listed)
+        hidden = ("insurer", "grant", "AIR-", s.report, s.com_asset, s.insurer, s.other, s.grant, grant2)
+        assert not any(k in text for k in hidden)
+        # 保险公司一侧不变：各看各的
+        assert [r["report_id"] for r in _insurer_view(s, s.member)[0]["reports"]] == [s.report]
+        theirs = _insurer_view(s, s.other_member, r2.report)
+        assert [r["report_id"] for r in theirs[0]["reports"]] == [r2.report]
+        assert _insurer_view(s, s.member)[1]["asset_id"] == s.ins_asset
+        assert _insurer_view(s, s.other_member, r2.report)[1]["asset_id"] == r2.ins_asset
+    # 乙那份更早生成 → 公司只看到甲那份
+    with s.c.transaction(force_rollback=True):
+        r2 = _add_report(s, grant2, s.other, created_at="now() - interval '1 hour'")
+        listed, files = _company_view(s, s.com_asset, r2.com_asset)
+        assert [i["report_id"] for i in listed["items"]] == [s.report]
+        assert files == [s.farm.station, None]
+    # 同时刻生成 → 取 report_id 小的那份（结果确定）
+    with s.c.transaction(force_rollback=True):
+        r2 = _add_report(s, grant2, s.other)
+        low, high = sorted([(s.report, s.com_asset), (r2.report, r2.com_asset)])
+        listed, files = _company_view(s, low[1], high[1])
+        assert [(i["report_id"], i["asset_id"]) for i in listed["items"]] == [low]
+        assert files == [s.farm.station, None]
+
+
+def test_company_keeps_different_windows_apart(s):
+    _enable_company(s)
+    grant2 = _second_grant(s)
+    r2 = _add_report(s, grant2, s.other, start_offset=30, index=2)
+    listed, files = _company_view(s, s.com_asset, r2.com_asset)
+    assert sorted(i["report_id"] for i in listed["items"]) == sorted([s.report, r2.report])
+    assert files == [s.farm.station, s.farm.station]
+    # 不开通时什么都没有
+    with s.c.transaction(force_rollback=True):
+        _platform(s, "SELECT admin_rpc.company_ai_report_access_set(%s,false,1,'停用',%s::jsonb)",
+                  (s.farm.org, _cmd()))
+        assert _company_view(s, s.com_asset, r2.com_asset) == ({"enabled": False, "items": []}, [None, None])
