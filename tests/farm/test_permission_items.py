@@ -5,9 +5,10 @@ from collections import Counter
 from huahai_iot_admin.function_permissions import PERMISSION_CATALOG as BACKEND_CATALOG
 from huahai_iot_farm import permission_items as pi
 from huahai_iot_farm.permissions import PERMISSION_CODES as FARM_CODES
+from huahai_iot_farm.permissions import route_permission
 
 BACKEND_CODES = {row["code"] for row in BACKEND_CATALOG}
-PER_CATEGORY = {1: 8, 2: 8, 3: 5, 4: 5, 5: 8, 6: 6, 7: 6, 8: 8, 9: 4, 10: 7, 11: 6, 12: 5, 13: 3}
+PER_CATEGORY = {1: 8, 2: 9, 3: 5, 4: 6, 5: 8, 6: 6, 7: 6, 8: 8, 9: 4, 10: 7, 11: 6, 12: 5, 13: 3}
 NOT_GRANTABLE_PREFIXES = ("members.", "company.directory.", "iam:", "audit:", "admin_job:")
 
 
@@ -73,3 +74,13 @@ def test_items_for_codes_round_trip():
 def test_audit_and_admin_job_are_platform_only():
     flags = {row["code"]: row["platform_only"] for row in BACKEND_CATALOG}
     assert all(flags[c] for c in ("audit:read", "audit:export", "admin_job:read", "admin_job:create"))
+
+
+def test_kb_recognition_items_and_defaults():
+    assert pi._BY_KEY["kb_recognition"].farm_codes == ("kb_recognition.create",)
+    assert pi._BY_KEY["kb_recognition_review"].label == "判断识别结果"
+    has = {r for r, items in pi.ROLE_DEFAULT_ITEMS.items() if "kb_recognition" in items}
+    assert has == {"COMPANY_ADMIN", "MANAGER", "TECHNICIAN", "FARMER", "WAREHOUSE", "EQUIPMENT"}
+    has = {r for r, items in pi.ROLE_DEFAULT_ITEMS.items() if "kb_recognition_review" in items}
+    assert has == {"COMPANY_ADMIN", "MANAGER", "TECHNICIAN"}
+    assert route_permission("/api/iot/farm/v1/organizations/x/kb-recognition-jobs", "POST") is None
