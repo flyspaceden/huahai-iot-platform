@@ -1,13 +1,14 @@
 """病虫害知识库 AI 拍照识别：后台识别进程的单轮处理（由 runtime_tasks 的 kb-recognition 任务调用）。
 
 一次 run_once 最多领取一条任务、最多发出一次模型调用：
-- 第 1 次用任务冻结的主模型；主模型“已开始”后没拿到合格结果，且任务冻结了后备、本进程有后备单价 → 记录回排队，
+- 第 1 次用任务冻结的主模型；主模型“已开始”后没拿到合格结果，且任务冻结的后备等于本进程配置的后备、
+  本进程有后备单价 → 记录回排队，
   由下一次 run_once 用后备模型调一次
   （库函数按 attempt_no 兜底：永远没有第 3 次、同一模型永远不调两次）。
 - “已开始”之后的任何失败都不用同一模型重发；
   还没开始就失败的（权限变化、照片校验、知识库坏、密钥读不到）不换后备，
   例外只有主模型自身的配置问题（不在白名单 / 没单价）——有后备就直接换。
-- 进程在“已开始”之后被杀：由认领函数的清扫按单价清单决定换后备或终态，这里不做特殊处理。
+- 进程在“已开始”之后被杀：由认领函数的清扫按传入的可换后备（同上口径）决定换后备或终态，这里不做特殊处理。
 日志不写照片内容、密钥、模型原文。
 """
 
@@ -64,8 +65,12 @@ def _as_initiator(service, job, operation):
 
 
 def _authorize(tx, job):
-    """发起人此刻仍是有效成员、仍有“AI 识别病虫害”、不是平台身份；电脑来源的后台身份仍可用；塘仍可见。"""
+    """发起人此刻仍是有效成员（业务账号未停用）、仍有“AI 识别病虫害”、不是平台身份；
+    电脑来源的后台身份仍可用；塘仍可见。"""
     try:
+        # 与发起时同一口径：成员关系和业务账号都须为 ACTIVE（tx.membership() 不看业务账号停用）
+        if not tx.one("SELECT farm.kb_recognition_member() AS value")["value"]:
+            fail("SCOPE_FORBIDDEN", "发起人已不是有效成员", 403)
         tx.membership()
         if job["origin"] == "ADMIN_WEB":
             context = tx.one(
@@ -148,7 +153,7 @@ def run_once(service) -> bool:
         None,
         None,
         lambda tx: tx.one(
-            "SELECT farm.kb_recognition_claim(%s) AS value", (settings.priced_models(),)
+            "SELECT farm.kb_recognition_claim(%s) AS value", (settings.switchable_fallbacks(),)
         )["value"],
     )
     if job is None:

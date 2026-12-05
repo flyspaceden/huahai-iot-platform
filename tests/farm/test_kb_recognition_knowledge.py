@@ -95,6 +95,17 @@ def test_validate_scrubs_drug_text_keeps_candidate(species):
     assert r["outcome"] == "NO_MATCH" and r["candidates"] == [] and r["no_match_reason"] == ""
 
 
+@pytest.mark.parametrize("reason, expected", [
+    ("吻合度约90%", ""), ("约九成可能", ""), ("建议喷杀菌剂防治", ""), ("可用杀虫剂", ""),
+    ("建议用1000倍液喷雾", ""), ("按每立方米2克", ""),
+    ("圆形虫体，可见马蹄形大核", "圆形虫体，可见马蹄形大核"),
+])
+def test_validate_scrubs_percent_and_dose_advice(species, reason, expected):
+    r = k.validate(_raw(candidates=[{"entry_id": "ich", "likelihood": "HIGH", "reason": reason}]),
+                   k.snapshot("fish"))
+    assert r["candidates"][0]["entry_id"] == "ich" and r["candidates"][0]["reason"] == expected
+
+
 def test_drug_terms_cover_core_names():
     # 用真实三份资料（夹具里没有代森锰锌、唑醚·代森联）
     t = k.drug_terms()
