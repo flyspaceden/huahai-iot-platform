@@ -160,21 +160,26 @@ def _preview_view(s, insurer, report=None, **ctx):
     return listed, asset
 
 
-def _add_report(s, grant, insurer, *, start_offset=0, index=1, created_at="now()", report_created_at="now()"):
-    """往 grant 上直接插一份 READY 报告（保险起始日 + start_offset 天起 30 天）和带两份文件的版本 1。"""
+def _add_report(s, grant, insurer, *, start_offset=0, index=1, created_at="now()", report_created_at="now()",
+                insured_shift=0, state="READY", versioned=True):
+    """往 grant 上直接插一份报告：保险起始日 = 授权的 + insured_shift 天，窗口从它起 start_offset 天起 30 天；
+    versioned 时再插带两份文件的版本 1，否则 latest_version 为空（PENDING / EMPTY / FAILED 那样）。"""
     c = s.c
     _owner(c)
     insured_from = _one(c, "SELECT insured_from FROM farm.insurer_grants WHERE grant_id=%s", (grant,))
+    insured_from += timedelta(days=insured_shift)
     start = insured_from + timedelta(days=start_offset)
     tag = start.strftime("%Y%m%d")
     report = str(_one(
         c, "INSERT INTO farm.ai_reports(grant_id,insurer_id,organization_id,station_id,insured_from,"
            "period_kind,period_index,period_start,period_end,insurer_no,company_no,latest_version,state,"
-           f"created_at) VALUES(%s,%s,%s,%s,%s,'MONTH',%s,%s,%s,%s,%s,1,'READY',{report_created_at}) "
+           f"created_at) VALUES(%s,%s,%s,%s,%s,'MONTH',%s,%s,%s,%s,%s,%s,%s,{report_created_at}) "
            "RETURNING report_id",
         (grant, insurer, s.farm.org, s.farm.station, insured_from, index, start, start + timedelta(days=29),
          f"AIR-M{index:02d}-{tag}-{uuid4().hex[:6].upper()}",
-         f"AIC-M{index:02d}-{tag}-{uuid4().hex[:6].upper()}")))
+         f"AIC-M{index:02d}-{tag}-{uuid4().hex[:6].upper()}", 1 if versioned else None, state)))
+    if not versioned:
+        return SimpleNamespace(report=report, ins_asset=None, com_asset=None)
     ins_asset = _asset(c, s.farm.org, s.farmer, "AI_REPORT_INSURER")
     com_asset = _asset(c, s.farm.org, s.farmer, "AI_REPORT_COMPANY")
     c.execute("INSERT INTO farm.ai_report_versions(report_id,version,content_sha256,payload,unit_ids,"
@@ -197,7 +202,8 @@ def _regenerate(s, report, version, *, created_at="now() + interval '2 hours'", 
               (report, version, str(version) * 64,
                json.dumps({"schema": "ai-report-facts-v1", "categories": CATEGORIES}),
                s.farm.units, ins_asset, com_asset, SHA, SHA if company else None))
-    c.execute("UPDATE farm.ai_reports SET latest_version=%s WHERE report_id=%s", (version, report))
+    c.execute("UPDATE farm.ai_reports SET latest_version=%s,state='READY' WHERE report_id=%s",
+              (version, report))
     return SimpleNamespace(ins_asset=ins_asset, com_asset=com_asset)
 
 
@@ -390,7 +396,7 @@ def test_non_platform_callers_cannot_use_preview(s):
 def test_company_sees_one_entry_per_window_even_with_two_insurers(s):
     _enable_company(s)
     grant2 = _second_grant(s)
-    # 乙那份报告行建得更晚（哪怕它的版本更新）→ 公司只看到甲那份
+    # 乙在这个基地的报告行建得更晚（哪怕它的版本更新）→ 甲那一串占住窗口，公司只看到甲那份
     with s.c.transaction(force_rollback=True):
         r2 = _add_report(s, grant2, s.other, report_created_at="now() + interval '1 minute'",
                          created_at="now() + interval '1 hour'")
@@ -406,19 +412,57 @@ def test_company_sees_one_entry_per_window_even_with_two_insurers(s):
         assert [r["report_id"] for r in theirs[0]["reports"]] == [r2.report]
         assert _insurer_view(s, s.member)[1]["asset_id"] == s.ins_asset
         assert _insurer_view(s, s.other_member, r2.report)[1]["asset_id"] == r2.ins_asset
-    # 乙那份报告行建得更早 → 公司只看到乙那份
+    # 乙在这个基地的报告行建得更早 → 乙那一串占住窗口
     with s.c.transaction(force_rollback=True):
         r2 = _add_report(s, grant2, s.other, report_created_at="now() - interval '1 hour'")
         listed, files = _company_view(s, r2.com_asset, s.com_asset)
         assert [i["report_id"] for i in listed["items"]] == [r2.report]
         assert files == [s.farm.station, None]
-    # 同时刻建 → 取 report_id 小的那份（结果确定）
+    # 同时刻 → grant_id 小的那条授权在前（结果确定）
     with s.c.transaction(force_rollback=True):
         r2 = _add_report(s, grant2, s.other)
-        low, high = sorted([(s.report, s.com_asset), (r2.report, r2.com_asset)])
-        listed, files = _company_view(s, low[1], high[1])
-        assert [(i["report_id"], i["asset_id"]) for i in listed["items"]] == [low]
+        low, high = sorted([(s.grant, s.report, s.com_asset), (grant2, r2.report, r2.com_asset)])
+        listed, files = _company_view(s, low[2], high[2])
+        assert [(i["report_id"], i["asset_id"]) for i in listed["items"]] == [low[1:]]
         assert files == [s.farm.station, None]
+
+
+def test_unversioned_earlier_report_still_occupies_its_window(s):
+    _enable_company(s)
+    grant2 = _second_grant(s)
+    # 甲第 2 个月没生成成功（FAILED、没有版本），乙同一窗口出了 → 公司这个窗口什么都没有
+    a2 = _add_report(s, s.grant, s.insurer, start_offset=30, index=2, state="FAILED", versioned=False,
+                     report_created_at="now() + interval '2 minutes'")
+    b2 = _add_report(s, grant2, s.other, start_offset=30, index=2,
+                     report_created_at="now() + interval '3 minutes'")
+    listed, files = _company_view(s, b2.com_asset)
+    assert [i["report_id"] for i in listed["items"]] == [s.report] and files == [None]
+    # 后台重新生成甲第 2 个月、有了版本 → 公司看到甲的，乙的还是 NULL（占位没变）
+    v = _regenerate(s, a2.report, 1)
+    listed, files = _company_view(s, v.com_asset, b2.com_asset)
+    assert sorted(i["report_id"] for i in listed["items"]) == sorted([s.report, a2.report])
+    assert files == [s.farm.station, None]
+
+
+def test_offset_insured_periods_show_only_the_earlier_series(s):
+    _enable_company(s)
+    grant2 = _second_grant(s)
+    later = "now() + interval '1 minute'"
+    # 甲：第 1 个月 [f, f+29]（夹具）、第 2 个月 [f+30, f+59]；乙保险期晚 15 天：[f+15, f+44]、[f+45, f+74]
+    a2 = _add_report(s, s.grant, s.insurer, start_offset=30, index=2, report_created_at=later)
+    b1 = _add_report(s, grant2, s.other, insured_shift=15, report_created_at=later)
+    b2 = _add_report(s, grant2, s.other, insured_shift=15, start_offset=30, index=2, report_created_at=later)
+    listed, files = _company_view(s, s.com_asset, a2.com_asset, b1.com_asset, b2.com_asset)
+    assert sorted(i["report_id"] for i in listed["items"]) == sorted([s.report, a2.report])
+    assert files == [s.farm.station, s.farm.station, None, None]
+    # 甲这一串停了（没有第 3 个月）：乙第 3 个月 [f+75, f+104] 不与甲任何一期重叠 → 出现
+    b3 = _add_report(s, grant2, s.other, insured_shift=15, start_offset=60, index=3, report_created_at=later)
+    listed, files = _company_view(s, b3.com_asset, b2.com_asset)
+    assert sorted(i["report_id"] for i in listed["items"]) == sorted([s.report, a2.report, b3.report])
+    assert files == [s.farm.station, None]
+    # 两头都算重叠：乙一期正好从甲第 2 个月最后一天开始 → 不出现
+    b_edge = _add_report(s, grant2, s.other, start_offset=59, index=4, report_created_at=later)
+    assert _company_view(s, b_edge.com_asset)[1] == [None]
 
 
 def test_regenerating_never_switches_the_company_pick(s):

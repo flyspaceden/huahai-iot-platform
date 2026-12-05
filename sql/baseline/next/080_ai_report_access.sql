@@ -24,11 +24,11 @@
 --     · 按 farm.company() 认公司；调用人须是这家公司的在用成员或公司负责人，且不在保险查看上下文（farm.insurer_id 为空）；
 --     · 公司已开通（farm.company_ai_report_access.enabled）；只给已有版本且最新版带公司版文件的报告
 --       （同样不看 state，重新生成期间旧版照常可见）；
---     · 同一基地同一窗口可能有几家保险公司（几条授权）各出一份报告；对公司按 (基地, 周期种类, 起始日, 结束日)
---       只露一份代表（内部函数 farm.company_ai_report_picked()，列表与取文件共用）：在已有版本的报告里取报告行建得
---       最早的一份，同时刻取 report_id 最小的一份（稳定规则：任何一份重新生成都不会换代表）；代表那一条显示它自己的
---       最新版，最新版不带公司版文件时这个窗口对公司不显示（不换别的报告顶上）；窗口不同（保险期不同）各自一条。没被选中的报告，其公司版文件编号返回 NULL，
---       免得公司按编号找到另外几份、数出有几家保险公司在看；
+--     · 同一基地可能有几家保险公司（几条授权）各出一串报告（保险期不同时窗口还会错开）；对公司只露一串
+--       （内部函数 farm.company_ai_report_picked()，列表与取文件共用）：按授权在这个基地最早一行报告的建立时间排先后，
+--       排在前面的授权的报告行（任何状态，有没有版本都算）占住与之重叠的同种类窗口，后面授权的这些窗口对公司永远
+--       不出现；候选的最新版不带公司版时这个窗口就是没有，不拿后面的顶上。占位只看报告行，首次生成、重新生成
+--       都不会换掉公司看到的那份。没被选中的报告，其公司版文件编号返回 NULL，免得公司数出有几家保险公司在看；
 --     · 返回里没有任何保险字段（grant_id、insurer_id、insurer_no、保险公司名都不出现）；
 --     · 取文件只认被选中报告最新版的公司版文件（AI_REPORT_COMPANY），保险公司版文件编号返回 NULL。
 --     基地级的查看范围由接口层按返回的 station_id 再判断。
@@ -230,33 +230,45 @@ $$;
 ALTER FUNCTION farm.ai_report_member_company() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.ai_report_member_company() FROM PUBLIC;
 
--- ── 内部：当前养殖公司（已开通）此刻能看的报告，每个“基地 × 周期种类 × 起止日”只取一份代表 ─────────────
--- 同一基地同一窗口可能有多家保险公司（多条授权）各出一份报告；对公司只露一份，免得从条数看出有几家在看。
--- 候选：本公司报告中已有版本的（latest_version 不为空；版本只增不改，一旦有了就一直是候选）；按 (station_id,
--- period_kind, period_start, period_end) 分组，取报告行 created_at 最早的一份，同时刻取 report_id 最小的一份；
--- 再看这份代表的最新版：带属本公司的公司版文件（AI_REPORT_COMPANY）才给，不带则这个窗口对公司不显示（不退而求其次
--- 换别的报告）。规则必须稳定：选谁不看任何版本的内容和生成时间，所以任何一份重新生成（包括这次带不带公司版）都不会
--- 换代表；否则公司能从编号变化看出背后不止一份。
--- 列表与取文件共用本函数：没被选中的那几份报告，它们的公司版文件编号对公司一律返回 NULL。不授给任何角色。
+-- ── 内部：当前养殖公司（已开通）此刻能看的报告——“先来的那一串占住它的窗口” ─────────────────────────
+-- 同一基地可能有几家保险公司（几条授权）各出一串报告；保险期起始日不同时窗口还会错开。对公司只露一串，
+-- 免得从条数或重叠的日期看出有几家在看。规则（列表与取文件共用本函数）：
+--   1. 每个基地，把在这个基地有报告行的授权按“它在这个基地最早一行报告的 created_at”排先后，同时刻按 grant_id
+--      小的在前（报告行正常运行中不删，排位一旦定了就不变）；
+--   2. 报告 R 是候选，当且仅当这个基地没有排位在它的授权之前的授权、同周期种类、窗口与 R 重叠（两头都算，
+--      a.start <= b.end AND b.start <= a.end）的报告行——任何状态都算，没有版本的（PENDING / EMPTY / FAILED）也算；
+--   3. 候选的最新版带属本公司的公司版文件（AI_REPORT_COMPANY）才给；不带则这个窗口对公司就是没有
+--      （同只有一家保险公司、那期没出报告一样），不拿排位靠后的报告顶上。
+-- 效果：前一串还在出时，后一串与之重叠的窗口永远不出现；前一串停了（收回、保险期结束），后一串此后不重叠的窗口
+-- 才出现。占位只看报告行不看版本，所以首次生成、后台重新生成都不会换掉公司看到的那份。
+-- 没被选中的报告，其公司版文件编号对公司一律返回 NULL。不授给任何角色。
 CREATE OR REPLACE FUNCTION farm.company_ai_report_picked()
 RETURNS TABLE(report_id uuid, version int)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
-  WITH pick AS (
-    SELECT DISTINCT ON (a.station_id, a.period_kind, a.period_start, a.period_end)
-           a.report_id, a.organization_id, a.latest_version
-    FROM (SELECT farm.ai_report_member_company() AS organization_id) org
-    JOIN farm.company_ai_report_access x ON x.organization_id = org.organization_id AND x.enabled
-    JOIN farm.ai_reports a ON a.organization_id = org.organization_id
-    WHERE a.latest_version IS NOT NULL
-    ORDER BY a.station_id, a.period_kind, a.period_start, a.period_end, a.created_at, a.report_id
+  WITH org AS (
+    SELECT x.organization_id
+    FROM farm.company_ai_report_access x
+    WHERE x.organization_id = farm.ai_report_member_company() AND x.enabled
+  ), mine AS (
+    SELECT a.* FROM farm.ai_reports a JOIN org ON a.organization_id = org.organization_id
+  ), ranked AS (
+    SELECT m.station_id, m.grant_id, min(m.created_at) AS first_at
+    FROM mine m GROUP BY m.station_id, m.grant_id
   )
-  SELECT p.report_id, v.version
-  FROM pick p
-  JOIN farm.ai_report_versions v ON v.report_id = p.report_id AND v.version = p.latest_version
-  JOIN farm.media_assets m ON m.asset_id = v.company_asset_id AND m.organization_id = p.organization_id
+  SELECT a.report_id, v.version
+  FROM mine a
+  JOIN ranked ra ON ra.station_id = a.station_id AND ra.grant_id = a.grant_id
+  JOIN farm.ai_report_versions v ON v.report_id = a.report_id AND v.version = a.latest_version
+  JOIN farm.media_assets m ON m.asset_id = v.company_asset_id AND m.organization_id = a.organization_id
    AND m.upload_purpose = 'AI_REPORT_COMPANY'
+  WHERE NOT EXISTS (
+    SELECT 1 FROM mine b
+    JOIN ranked rb ON rb.station_id = b.station_id AND rb.grant_id = b.grant_id
+    WHERE b.station_id = a.station_id AND b.period_kind = a.period_kind
+      AND (rb.first_at, rb.grant_id) < (ra.first_at, ra.grant_id)
+      AND b.period_start <= a.period_end AND a.period_start <= b.period_end)
 $$;
 ALTER FUNCTION farm.company_ai_report_picked() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.company_ai_report_picked() FROM PUBLIC;
