@@ -132,7 +132,8 @@ def test_koi_fish_manage_hidden_for_aquaculture():
         body = c.execute(
             "SELECT prosrc FROM pg_proc WHERE oid=to_regprocedure('farm.ensure_runtime_task_actor(uuid)')"
         ).fetchone()["prosrc"]
-        assert "'koi.fish.manage'] LOOP" in body
+        # 091 之后清单末尾还会再加 AI 识别两码，这里只核对 044 加的码在清单里
+        assert "'koi.water.submit','koi.fish.manage'" in body
         missing = c.execute(
             "SELECT count(*) AS n FROM farm.runtime_task_actors t WHERE NOT EXISTS("
             "SELECT 1 FROM farm.member_permission_overrides o WHERE o.membership_id=t.membership_id "
