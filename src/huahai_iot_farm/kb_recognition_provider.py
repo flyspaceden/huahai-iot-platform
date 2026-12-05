@@ -57,12 +57,13 @@ class KbRecognitionSettings:
     prices: Mapping[str, Price]
 
     def fallback_usable(self, job_fallback: str | None) -> bool:
-        """任务冻结的后备模型非空且本进程有它的单价，才允许自动换。"""
-        return bool(job_fallback) and job_fallback in self.prices
+        """任务冻结的后备模型非空、等于本进程自己配置的后备模型、且本进程有它的单价，才允许自动换。
+        本进程后备留空 = 一律不换（即使任务冻结了代码默认后备、单价表里恰好有它的价）。"""
+        return bool(job_fallback) and job_fallback == self.fallback_model and job_fallback in self.prices
 
-    def priced_models(self) -> list[str]:
-        """本进程有单价的模型清单（按白名单顺序），传给认领函数。"""
-        return [model for model in MODELS if model in self.prices]
+    def switchable_fallbacks(self) -> list[str]:
+        """传给认领函数（清扫时判断能否换后备）的模型清单：只有本进程配置且有单价的那一个后备，否则为空。"""
+        return [self.fallback_model] if self.fallback_usable(self.fallback_model) else []
 
 
 def _flag(env: Mapping[str, str], key: str) -> bool:

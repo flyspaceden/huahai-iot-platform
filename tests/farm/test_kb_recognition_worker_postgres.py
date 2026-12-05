@@ -258,6 +258,13 @@ def test_e_empty_fallback_behaves_as_before(s):
     assert worker.run_once(s.service) is True
     assert row(job)["state"] == "UNKNOWN" and len(usage(job)) == 1
     assert worker.run_once(s.service) is False and fake.calls == [PRIMARY]
+    # 变体：任务冻结了后备（API 侧缺行走了代码默认）、单价也有，但识别进程自己的后备留空 → 不换
+    job, _ = create(s)
+    fake = FakeProvider(**{PRIMARY: "timeout", FALLBACK: "ok"})
+    use(s, fake, settings(fallback=None))
+    assert worker.run_once(s.service) is True
+    assert row(job)["state"] == "UNKNOWN" and len(usage(job)) == 1
+    assert worker.run_once(s.service) is False and fake.calls == [PRIMARY]
 
 
 def test_g_primary_config_problem_goes_straight_to_fallback(s):

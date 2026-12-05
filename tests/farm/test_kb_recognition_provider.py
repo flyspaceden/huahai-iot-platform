@@ -96,7 +96,7 @@ def test_settings_fallback_model():
     settings = p.settings_from_env(_env(), require_prices=True)
     assert settings.fallback_usable("qwen4-35b-a3b") is False
     assert settings.fallback_usable(None) is False
-    assert settings.priced_models() == ["qwen3.8-flash"]
+    assert settings.switchable_fallbacks() == []
 
 
 def test_prices_parse_and_required_for_default_model():

@@ -2806,7 +2806,8 @@ HUAI_KB_RECOGNITION_FALLBACK_MODEL=
 - `HUAI_KB_RECOGNITION_PRICES`：单价 JSON（元/百万 token），**开启时必填且必须含主模型**；示例文件里有设计 §5-22 的预置价，填前与百炼当前价目核对；
 - 两个开关先保持 `false`；`HUAI_KB_RECOGNITION_MODEL` / `HUAI_KB_RECOGNITION_FALLBACK_MODEL` 见下。
 
-**主模型、后备模型两个文件必须一致**（任务建时按 API 进程的配置冻结主 / 后备模型，识别进程按自己的配置和单价执行；不一致会导致后备不按预期换）。核对：
+**主模型、后备模型两个文件必须一致**（任务建时按 API 进程的配置冻结主 / 后备模型，识别进程按自己的配置和单价执行；
+只有任务冻结的后备**等于识别进程自己配置的后备**且有单价时才自动换，不一致就不换）。核对：
 
 ```bash
 sudo grep -h '^HUAI_KB_RECOGNITION_\(MODEL\|FALLBACK_MODEL\)=' /etc/huahai-iot-admin/farm-api.env /etc/huahai-iot-admin/farm-kb-recognition.env
@@ -2814,14 +2815,15 @@ sudo grep -h '^HUAI_KB_RECOGNITION_\(MODEL\|FALLBACK_MODEL\)=' /etc/huahai-iot-a
 ```
 
 **后备模型：在服务器上实调确认可用之前，`HUAI_KB_RECOGNITION_FALLBACK_MODEL=` 留空（= 不自动换）。** 注意是“写这一行、值为空”，
-不能删掉这一行（变量不存在时代码默认 `qwen4-35b-a3b`）。确认可用后两个文件同时改成 `qwen4-35b-a3b` 并重启两个单元。
+不能删掉这一行（变量不存在时代码默认 `qwen4-35b-a3b`，会被冻结进任务）。识别进程这一行留空时一律不换，
+即使任务里冻结了 `qwen4-35b-a3b`、单价示例里也有它的价。确认可用后两个文件同时改成 `qwen4-35b-a3b` 并重启两个单元。
 
 “自动换后备”规则（设计 §4-16、§7.3）：
 
 - 只有一种自动再调用：**主模型的请求已经发出、但没拿到合格结果**（超时、出错、进程被杀后被清扫、返回不合格）→ 记录回到排队、`attempt_no=2`，用后备模型调**一次**；
   后备也失败就是终态。一条记录最多 2 次调用，同一个模型绝不调两次。
 - 主模型给出合格结果（包括“库里没有”`NO_MATCH`、“看不清”`UNCLEAR`）不换；发出前失败（权限变化、照片校验、知识库、密钥）不换。
-- **后备模型必须在 `HUAI_KB_RECOGNITION_PRICES` 里有单价**，否则不自动换（日志一条 warning）；后备必须在白名单内且不同于主模型，否则启动即报错。
+- **任务冻结的后备必须等于识别进程配置的 `HUAI_KB_RECOGNITION_FALLBACK_MODEL`（非空），且在 `HUAI_KB_RECOGNITION_PRICES` 里有单价**，否则不自动换（日志一条 warning）；后备必须在白名单内且不同于主模型，否则启动即报错。
 - 整体换模型仍然只靠改两个文件后重启 API 与识别进程。
 
 **（3）百炼连接与密钥**：沿用 `HUAI_SENSOR_VISION_{API,ENDPOINT,ALLOWED_ORIGIN,KEY_FILE}`（`API=bailian`、北京百炼 endpoint）。
