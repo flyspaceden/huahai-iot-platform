@@ -1,7 +1,8 @@
 """保险公司查看接口 /insurer/…：路由骨架与请求上下文。
 
 各类数据的模块（insurer_monitor / insurer_alerts / insurer_insight / insurer_records / insurer_media /
-insurer_home，以及第 3、4 期的 insurer_screen / insurer_channels）各有一个 install(router, ctx)，由这里依次调用。
+insurer_home，以及第 3、4 期的 insurer_screen / insurer_channels）各有一个 install(router, ctx)，由这里依次调用
+（AI 报告第 1 期加了 insurer_ai_reports）。
 各模块取身份、开查看事务一律经 ctx.who / ctx.unit / ctx.companies，不直接调 insurer_access.identity / view /
 view_by_company（第 3 期的平台预览只改这三个方法的内部）。
 平台预览：全部 /insurer/… 接口都认查询参数 as_insurer=<保险公司编号>，只有平台超管（电脑会话）能用，
@@ -86,6 +87,7 @@ class Ctx:
 
 def install(router, *, service, result, signing_key) -> None:
     from . import (
+        insurer_ai_reports,
         insurer_alerts,
         insurer_channels,
         insurer_home,
@@ -106,5 +108,6 @@ def install(router, *, service, result, signing_key) -> None:
         insurer_home,
         insurer_screen,
         insurer_channels,
+        insurer_ai_reports,
     ):
         module.install(router, ctx)

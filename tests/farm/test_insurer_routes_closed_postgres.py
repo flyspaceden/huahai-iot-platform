@@ -9,6 +9,8 @@
 文件下载用的是授权还在时换到的真凭据（之后各情况都不该再能用）；预警编号是随机的（拿不到授权就到不了查编号这一步）。
 第 4 期的本人提醒设置（/insurer/me…）不看授权：保险人员在用时总能调到，其余规则同上。
 第 5 期保险公司的大屏幕账号：每个读接口和这家保险公司的人结果一致，本人设置一律 404，带 as_insurer 一律 404。
+AI 分析报告第 1 期（/insurer/ai-reports…）：保险人员没有生效授权时列表 200 且为空、凭据和下载 404；
+大屏幕账号一律 404（080 的库函数只认保险人员本人，见 insurer_ai_reports 模块说明）。
 前提：本地专用测试库（已执行 070–077）。"""
 
 import psycopg
@@ -19,12 +21,16 @@ from test_insurer_media_postgres import _photo
 from test_insurers_070_postgres import _cmd
 
 ALERT_ID = "00000000-0000-4000-8000-000000000001"
+# AI 分析报告编号是随机的（拿不到授权就到不了查编号这一步）
+REPORT_ID = "00000000-0000-4000-8000-000000000003"
 QUERY = {
     "/insurer/units/{unit_id}/readings/series": "?channel_key=g~c&range=24h",
     "/insurer/units/{unit_id}/alerts": "?state=open",
     "/insurer/alerts": "?state=open",
 }
-EMPTY_FOR_INSURER = {"/insurer/home", "/insurer/alerts"}
+EMPTY_FOR_INSURER = {"/insurer/home", "/insurer/alerts", "/insurer/ai-reports"}
+# AI 分析报告（080 按 farm.actor() 认保险人员）：大屏幕账号和平台预览一律 404，不与保险人员比对
+AI_REPORTS = "/insurer/ai-reports"
 # 第 4 期的本人提醒设置（/insurer/me…）：请求体合法，才轮得到身份核对（否则先 422）
 BODY = {
     ("PATCH", "/insurer/me"): {"alert_push": True},
@@ -51,7 +57,8 @@ def insurer_routes(app):
 
 def _call(client, method, template, ins, lease):  # noqa: F811
     url = PREFIX + template.format(
-        unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=lease["asset"]
+        unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=lease["asset"],
+        report_id=REPORT_ID,
     )
     url += QUERY.get(template, "")
     headers = {"X-Farm-Media-Grant": lease["grant"]} if template.endswith("/download") else {}
@@ -66,6 +73,8 @@ def _owner(sql, params):
 def _is_empty(template, body):
     if template == "/insurer/home":
         return body["groups"] == [] and body["stats"] == {"units": 0, "alerting": 0, "offline": 0}
+    if template == AI_REPORTS:
+        return body["items"] == []
     return body["items"] == [] and body["more"] is False
 
 
@@ -87,7 +96,7 @@ def _check(name, client, ins, lease, routes, *, member=True, profile_open=False)
             ok = got.status_code in PERSONAL_OK
         elif template in EMPTY_FOR_INSURER:
             ok = got.status_code == 200 and (profile_open or _is_empty(template, data(got)))
-            if profile_open and template == "/insurer/alerts":
+            if profile_open and template in {"/insurer/alerts", AI_REPORTS}:
                 ok = ok and data(got)["items"] == []
         elif profile_open and template in PROFILE_ONLY_OPEN:
             ok = got.status_code == 200
@@ -192,7 +201,8 @@ def test_as_insurer_is_404_for_everyone_but_platform(ins, tmp_path):  # noqa: F8
     for name, client in callers.items():
         for method, template in routes:
             url = PREFIX + template.format(
-                unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=asset
+                unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=asset,
+                report_id=REPORT_ID,
             )
             query = QUERY.get(template, "")
             url += (query + "&" if query else "?") + me
@@ -230,7 +240,7 @@ def test_display_account_reads_like_the_insurers_people(ins, tmp_path):  # noqa:
             body = data(mine)
             ok = body == {"insurer": {"insurer_id": ins.insurer["insurer_id"], "name": ins.insurer["name"]},
                           "display_name": DISPLAY_NAME, "alert_push": False}
-        elif template == "/insurer/me" or template.startswith("/insurer/me/"):
+        elif template == "/insurer/me" or template.startswith(("/insurer/me/", AI_REPORTS)):
             ok = mine.status_code == 404
         else:
             theirs = _call(ins.client, method, template, ins, leases["person"])
@@ -247,7 +257,9 @@ def test_display_account_reads_like_the_insurers_people(ins, tmp_path):  # noqa:
     for method, template in routes:
         if template.endswith("/download"):
             continue
-        url = PREFIX + template.format(unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=asset)
+        url = PREFIX + template.format(
+            unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=asset, report_id=REPORT_ID
+        )
         query = QUERY.get(template, "")
         url += (query + "&" if query else "?") + me
         got = screen.request(method, url, json=BODY.get((method, template)))

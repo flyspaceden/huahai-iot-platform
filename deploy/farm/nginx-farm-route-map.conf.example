@@ -33,6 +33,10 @@ map "$request_method:$uri" $huahai_farm_route_allowed {
     "~^GET:/api/iot/farm/v1/insurer/stations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/geometries$" 1;
     # 保险公司查看第 4 期：本人的提醒开关（身份级会话；含 alert 的另三条见 deploy/nginx/farm-alerts-v2-routes.conf、farm-oa-binding-routes.conf）
     "~^PATCH:/api/iot/farm/v1/insurer/me$" 1;
+    # 承保基地 AI 分析报告第 1 期：报告列表、换取下载凭据、下载（身份级会话）
+    "~^GET:/api/iot/farm/v1/insurer/ai-reports$" 1;
+    "~^POST:/api/iot/farm/v1/insurer/ai-reports/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/access$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/ai-reports/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/download$" 1;
     "~^GET:/api/iot/farm/v1/role-definitions$" 1;
     "~^GET:/api/iot/farm/v1/me/join-requests$" 1;
     "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/alert-baselines$" 1;
