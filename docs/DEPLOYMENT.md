@@ -3103,7 +3103,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<农事接口域名>/api/iot/f
 改 `/etc/huahai-iot-admin/farm-koi-scoring.env` 的 `HUAI_KOI_SCORING_MODEL_DIR`（改前留 `.bak`），`systemctl restart huahai-farm-koi-scoring`，再按 17.10 核对 `model_version`。
 **旧分数保留**（每条记录带自己的模型版本号）；旧模型目录确认不再回退后再删。依赖版本要变时，另建一个评分环境目录再切，不在原环境上升级。
 
-## 18. 病虫害拍照识别（迁移 090–092，2026-12-06 已上线，识别开关关着）
+## 18. 病虫害拍照识别（迁移 090–092，2026-12-06 已上线，07:54 开关已打开）
 
 用户在知识库页上传 1～3 张照片，后台识别进程 `huahai-farm-kb-recognition` 请百炼视觉模型从所选品种的知识库里挑条目；
 记录、人工判断对错、每次模型调用的用量与费用都存库。设计 `docs/plans/KB_AI_RECOGNITION_DESIGN_20261205.md`，
