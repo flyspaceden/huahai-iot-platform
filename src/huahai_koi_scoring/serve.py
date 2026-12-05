@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import sys
@@ -31,7 +32,7 @@ def _parse(line: str) -> tuple[object, dict | None]:
     """返回（id，请求）；请求不合规时请求为 None（id 能取到就带回）。"""
     try:
         req = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):  # 不是 JSON / 嵌套过深
         return None, None
     if not isinstance(req, dict):
         return None, None
@@ -40,20 +41,37 @@ def _parse(line: str) -> tuple[object, dict | None]:
         return None, None
     path, variety, length = req.get("path"), req.get("variety"), req.get("length_cm")
     if (not isinstance(path, str) or not isinstance(variety, str)
-            or isinstance(length, bool) or not isinstance(length, int | float)
-            or not math.isfinite(length)):
+            or isinstance(length, bool) or not isinstance(length, int | float)):
         return rid, None
-    return rid, req
+    try:
+        finite = math.isfinite(length)
+    except OverflowError:  # 超大整数字面量
+        finite = False
+    return (rid, req) if finite else (rid, None)
+
 
 
 def main(argv=None, scorer_factory=None, stdin=None, stdout=None) -> int:
     ap = argparse.ArgumentParser(prog="huahai_koi_scoring.serve")
     ap.add_argument("--model-dir", required=True)
     args = ap.parse_args(argv)
-    stdin = stdin if stdin is not None else sys.stdin
-    stdout = stdout if stdout is not None else sys.stdout
+    real_stdout = None
+    if stdin is None:
+        # 坏的 UTF-8 字节替换成 U+FFFD，变成一条不合规请求，不让迭代器抛错
+        stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace")
+    if stdout is None:
+        # 协议只走真正的标准输出；其他库误打的 print 一律改到标准错误
+        stdout = real_stdout = sys.stdout
+        sys.stdout = sys.stderr
     factory = scorer_factory or _load_scorer
+    try:
+        return _run(args, factory, stdin, stdout)
+    finally:
+        if real_stdout is not None:
+            sys.stdout = real_stdout
 
+
+def _run(args, factory, stdin, stdout) -> int:
     try:
         scorer = factory(Path(args.model_dir))
         ready = {"ready": True, "model_version": scorer.model_version, "supported": scorer.supported()}
@@ -68,17 +86,19 @@ def main(argv=None, scorer_factory=None, stdin=None, stdout=None) -> int:
         if not line.strip():
             continue
         started = time.monotonic()
-        rid, req = _parse(line)
-        if req is None:
-            print("koi-scoring: 请求行不合规", file=sys.stderr, flush=True)
-            result = {"state": "FAILED", "failure_code": "SCORER_ERROR"}
-        else:
-            try:
+        rid = None
+        failed = {"state": "FAILED", "failure_code": "SCORER_ERROR"}
+        try:  # 解析和打分都包在里面：任何异常都只让这一张失败（先解析出的 id 照样带回）
+            rid, req = _parse(line)
+            if req is None:
+                print("koi-scoring: 请求行不合规", file=sys.stderr, flush=True)
+                result = failed
+            else:
                 result = scorer.score_file(Path(req["path"]), req["variety"], float(req["length_cm"]))
-            except Exception as exc:  # noqa: BLE001 - 单张失败不影响后面的请求
-                print(f"koi-scoring: 请求 {rid} 出错 {type(exc).__name__}: {exc}",
-                      file=sys.stderr, flush=True)
-                result = {"state": "FAILED", "failure_code": "SCORER_ERROR"}
+        except Exception as exc:  # noqa: BLE001 - 单张失败不影响后面的请求
+            print(f"koi-scoring: 请求 {rid} 出错 {type(exc).__name__}: {exc}",
+                  file=sys.stderr, flush=True)
+            result = failed
         out = {"id": rid, **result, "elapsed_ms": int((time.monotonic() - started) * 1000)}
         try:
             _write(stdout, out)

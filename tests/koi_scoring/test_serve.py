@@ -51,3 +51,11 @@ def test_scorer_exception_becomes_failed_and_loop_continues():      # Review Foc
 def test_bad_request_line_is_failed_not_crash():
     out = run_serve(FakeScorer(result=OK), ["not json", REQ("c")])
     assert out[-1]["id"] == "c" and out[-1]["state"] == "SUCCEEDED"
+
+
+def test_hostile_request_lines_are_failed_not_crash():
+    huge = '{"id":"h","path":"/x.jpg","variety":"KOHAKU","length_cm":1' + "0" * 400 + "}"
+    deep = "[" * 100000 + "]" * 100000
+    out = run_serve(FakeScorer(result=OK), [huge, deep, REQ("d")])
+    assert out[1]["id"] == "h" and out[1]["state"] == "FAILED" and out[1]["failure_code"] == "SCORER_ERROR"
+    assert out[2]["state"] == "FAILED" and out[3]["id"] == "d" and out[3]["state"] == "SUCCEEDED"

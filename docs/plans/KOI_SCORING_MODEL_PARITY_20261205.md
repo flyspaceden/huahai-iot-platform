@@ -68,7 +68,7 @@
 | `samples/sanke.jpg` | alljapan56/alljapan56_1796-23016.jpg | SANKE | 40 | 0.1160 | 41 REST（参照 285） |
 | `samples/showa.jpg` | young42/young42_1420-23016.jpg | SHOWA | 63 | 0.6979 | 35 REST（参照 196） |
 
-服务器上同一模型包跑这 3 张，`raw_score` 应与上表一致（同为 CPU + ONNX，预期差 < 0.001）。
+服务器上同一模型包跑这 3 张，`raw_score` 与上表的差应在 0.05 以内（Linux 和 macOS 的 CPU 计算内核不同，掩膜可能差几个像素）；差超过 0.05 就停下回报，不要上线。
 
 ## 支持区间（导出时打印）
 
