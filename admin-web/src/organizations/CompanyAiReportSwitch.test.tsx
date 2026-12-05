@@ -98,3 +98,11 @@ it('结果不确定时再点一次沿用同一个编号', async () => {
   expect(mutate).toHaveBeenCalledTimes(2)
   expect(mutate.mock.calls[1][3].idempotencyKey).toBe(mutate.mock.calls[0][3].idempotencyKey)
 })
+
+it('第一次没读到时可以重新读取', async () => {
+  read.mockRejectedValueOnce(new AdminRequestError('ADMIN_HTTP_503', undefined, undefined, 503))
+  renderSwitch({ roles: ['PLATFORM_SUPER_ADMIN'] })
+  expect(await screen.findByText(/AI 分析报告：没读到/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '重新读取' }))
+  expect(await screen.findByText('AI 分析报告：未开通')).toBeInTheDocument()
+})

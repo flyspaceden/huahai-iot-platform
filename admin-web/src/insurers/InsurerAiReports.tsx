@@ -93,6 +93,7 @@ export default function InsurerAiReports({ insurer }: { insurer: Insurer }) {
   return (
     <div className="ins-tab">
       {notice && <p className="ins-notice" role="status">{notice}</p>}
+      {loadError && reports && <p className="ins-error" role="alert">{`没读到最新状态：${loadError}`}<Button size="sm" variant="text" onClick={() => setTick(value => value + 1)}>重新读取</Button></p>}
       {error && !confirm && <p className="ins-error" role="alert">{error}</p>}
       {body}
       {confirm && (

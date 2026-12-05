@@ -3,16 +3,25 @@ import { Button, Dialog, TextField } from '../design'
 import { insurerErrorText, insurerErrorUncertain, insurersApi, newKey, type Grant, type InsuredPeriod } from './insurers.api'
 import { createCommandKeys, insuredOutlastsGrant } from './model'
 
+/** 409 一类：状态已经变了，需要重新读取。 */
+const isConflict = (reason: unknown) => {
+  const value = reason && typeof reason === 'object' ? reason as { reasonCode?: unknown; status?: unknown } : null
+  return value?.status === 409 || ['CONFLICT', 'VERSION_CONFLICT', 'SETTING_UNCHANGED'].includes(String(value?.reasonCode ?? ''))
+}
+
 /**
  * 填写 / 修改一条授权的保险期（两头都含）。没填过时默认用授权的开始日和最后一天。
  * 幂等键在这个弹窗里保持：结果不确定时再点保存沿用原键，服务端不会重复写。
+ * 409（授权已收回、内容已被改过等）：弹窗留着显示中文说明，同时让授权列表和保险期重新读取。
  */
-export default function InsuredPeriodDialog({ insurerId, grant, insured, onClose, onSaved }: {
+export default function InsuredPeriodDialog({ insurerId, grant, insured, onClose, onSaved, onConflict }: {
   insurerId: string
   grant: Pick<Grant, 'grant_id' | 'organization' | 'valid_from' | 'valid_until'>
   insured: { insured_from: string | null; insured_until: string | null } | null
   onClose: () => void
   onSaved: (saved: InsuredPeriod) => void
+  /** 收到 409 时调用：重新读取授权和保险期。 */
+  onConflict?: () => void
 }) {
   const [from, setFrom] = useState(insured?.insured_from ?? grant.valid_from)
   const [until, setUntil] = useState(insured?.insured_until ?? grant.valid_until)
@@ -35,6 +44,7 @@ export default function InsuredPeriodDialog({ insurerId, grant, insured, onClose
     } catch (reason) {
       if (!insurerErrorUncertain(reason)) keys.current.settle(slot)
       setError(insurerErrorText(reason))
+      if (isConflict(reason)) onConflict?.()
     } finally {
       setBusy(false)
     }

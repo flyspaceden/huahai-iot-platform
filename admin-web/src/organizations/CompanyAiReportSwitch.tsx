@@ -44,7 +44,9 @@ export default function CompanyAiReportSwitch({ roles, organizationId, name, acc
   const [message, setMessage] = useState('')
   const keys = useRef(createCommandKeys(newKey))
   if (!isPlatform(roles)) return null
-  if (!access.list) return <span className="org-ai-access acc-muted">{access.failed ? 'AI 分析报告：没读到' : 'AI 分析报告：正在读取…'}</span>
+  if (!access.list) return access.failed
+    ? <span className="org-ai-access acc-muted">AI 分析报告：没读到<Button size="sm" variant="text" onClick={access.reload}>重新读取</Button></span>
+    : <span className="org-ai-access acc-muted">AI 分析报告：正在读取…</span>
 
   const current = accessOf(access.list, organizationId)
   const target = !current.enabled

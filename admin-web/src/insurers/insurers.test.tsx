@@ -405,3 +405,43 @@ it('这一期已经在生成时，重新生成给出中文提示', async () => {
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '确定' })) })
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('现在不能这样操作，请刷新后再试。')
 })
+
+it('设保险期遇到 409：弹窗里显示中文，并重新读取授权和保险期', async () => {
+  serveAi([sampleGrant], { grants: [aiGrant(null, null)], reports: [] })
+  mutate.mockRejectedValue(new AdminRequestError('CONFLICT', undefined, undefined, 409))
+  render(<InsurersPage />)
+  const card = await screen.findByRole('article', { name: /示例水产公司/ })
+  fireEvent.click(await within(card).findByRole('button', { name: '填写保险期' }))
+  const dialog = await screen.findByRole('dialog', { name: '保险期 · 示例水产公司' })
+  const reads = () => read.mock.calls.filter(([path]) => path === '/insurers/i9/ai-reports' || path === '/insurers/i9/grants').length
+  const before = reads()
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })) })
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('现在不能这样操作，请刷新后再试。')
+  await waitFor(() => expect(reads()).toBeGreaterThanOrEqual(before + 2))
+})
+
+it('保险期读不到时显示“保险期没读到”，报告资料提醒照样显示', async () => {
+  read.mockImplementation(async (path: string) => {
+    if (path === '/insurers/catalog') return BUILTIN_CATALOG
+    if (path === '/insurers') return { items: [sampleInsurer] }
+    if (path === '/insurers/i9/grants') return { items: [{ ...sampleGrant, categories: ['PROFILE'] }] }
+    throw new Error(`unexpected ${path}`)
+  })
+  render(<InsurersPage />)
+  const card = await screen.findByRole('article', { name: /示例水产公司/ })
+  expect(await within(card).findByText('保险期没读到')).toBeVisible()
+  expect(within(card).getByText('没开‘报告和检测资料’，不会出 AI 分析报告')).toBeVisible()
+})
+
+it('重新生成后重新读取失败，旧表格上方提示没读到', async () => {
+  serveAi([sampleGrant], { grants: [aiGrant('2026-11-17', '2027-11-16')], reports: [REPORT] })
+  mutate.mockResolvedValue({ report_id: 'r1', state: 'PENDING' })
+  render(<InsurersPage />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'AI 分析报告' }))
+  fireEvent.click(await screen.findByRole('button', { name: '重新生成' }))
+  const dialog = await screen.findByRole('alertdialog')
+  read.mockImplementation(async () => { throw new AdminRequestError('ADMIN_HTTP_503', undefined, undefined, 503) })
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '确定' })) })
+  expect(await screen.findByText(/没读到最新状态/)).toBeVisible()
+  expect(screen.getByText('生成中')).toBeVisible()
+})

@@ -19,8 +19,9 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
   const [confirm, setConfirm] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
-  // 各授权的保险期（来自 AI 分析报告接口）；读不到时不显示保险期这一块
+  // 各授权的保险期（来自 AI 分析报告接口）；读不到时显示“保险期没读到”
   const [insured, setInsured] = useState<Record<string, AiReportGrant> | null>(null)
+  const [insuredFailed, setInsuredFailed] = useState(false)
   const [insuredFor, setInsuredFor] = useState<Grant | null>(null)
   const keys = useRef(createCommandKeys(newKey))
   const serial = useRef(0)
@@ -38,8 +39,8 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
     if (view !== 'list') return
     let alive = true
     insurersApi.aiReports(insurer.insurer_id)
-      .then(data => { if (alive) setInsured(Object.fromEntries(data.grants.map(item => [item.grant_id, item]))) })
-      .catch(() => { /* 读不到保险期时只是不显示，不影响授权本身 */ })
+      .then(data => { if (!alive) return; setInsured(Object.fromEntries(data.grants.map(item => [item.grant_id, item]))); setInsuredFailed(false) })
+      .catch(() => { if (alive) setInsuredFailed(true) /* 不影响授权本身 */ })
     return () => { alive = false }
   }, [insurer.insurer_id, view, tick])
 
@@ -100,17 +101,17 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
                 {catalog.categories.filter(item => grant.categories.includes(item.code)).map(item => <span key={item.code} className="ins-chip ins-chip--accent">{item.label}</span>)}
               </div>
               <p className="ins-grant__line">{grant.valid_from} 至 {grant.valid_until}{grant.note ? ` · ${grant.note}` : ''}</p>
-              {insured && grant.state !== 'REVOKED' && (() => {
+              {grant.state !== 'REVOKED' && (insured ? (() => {
                 const period = insured[grant.grant_id]
                 const filled = Boolean(period?.insured_from && period?.insured_until)
-                return <>
+                return (
                   <div className="ins-grant__insured">
                     <span className={filled ? 'ins-grant__line' : 'ins-warn'}>{insuredText(period ?? { insured_from: null, insured_until: null })}</span>
                     {period && <Button size="sm" disabled={Boolean(busy)} onClick={() => setInsuredFor(grant)}>{filled ? '改保险期' : '填写保险期'}</Button>}
                   </div>
-                  {!grant.categories.includes('DOCUMENTS') && <p className="ins-warn">{NO_DOCUMENTS_TEXT}</p>}
-                </>
-              })()}
+                )
+              })() : insuredFailed && <p className="ins-muted">保险期没读到</p>)}
+              {grant.state !== 'REVOKED' && !grant.categories.includes('DOCUMENTS') && <p className="ins-warn">{NO_DOCUMENTS_TEXT}</p>}
               {errors[grant.grant_id] && <p className="ins-error" role="alert">{errors[grant.grant_id]}</p>}
             </div>
             {grant.state !== 'REVOKED' && (
@@ -141,6 +142,7 @@ export default function InsurerGrants({ insurer, catalog, onChanged }: { insurer
       {insuredFor && (
         <InsuredPeriodDialog insurerId={insurer.insurer_id} grant={insuredFor} insured={insured?.[insuredFor.grant_id] ?? null}
           onClose={() => setInsuredFor(null)}
+          onConflict={() => setTick(value => value + 1)}
           onSaved={saved => {
             setInsured(prior => prior && prior[saved.grant_id] ? { ...prior, [saved.grant_id]: { ...prior[saved.grant_id], insured_from: saved.insured_from, insured_until: saved.insured_until } } : prior)
             setInsuredFor(null)
