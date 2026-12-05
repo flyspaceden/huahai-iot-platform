@@ -50,8 +50,10 @@ class Segmenter:
         x = np.expand_dims(a.transpose((2, 0, 1)), 0).astype(np.float32)
         pred = self._session.run(None, {self._input: x})[0][:, 0, :, :]
         ma, mi = np.max(pred), np.min(pred)
-        pred = np.squeeze((pred - mi) / (ma - mi))
-        alpha = Image.fromarray((pred * 255).astype("uint8"), mode="L")
+        # 预测图是常数时（如纯色图）除零得 NaN，转 uint8 后为 0 → 全空掩膜 → NO_FISH，不报警告
+        with np.errstate(invalid="ignore", divide="ignore"):
+            pred = np.squeeze((pred - mi) / (ma - mi))
+            alpha = Image.fromarray((pred * 255).astype("uint8"), mode="L")
         alpha = alpha.resize(im.size, Image.Resampling.LANCZOS)
         return (np.array(alpha) > 127).astype(np.uint8)
 
