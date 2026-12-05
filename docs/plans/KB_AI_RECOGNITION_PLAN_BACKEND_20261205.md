@@ -25,7 +25,7 @@
 - 仓库公开，任何提交不得含密钥；密钥不离开服务器。示例文件只写路径和占位，密钥只经 `protected_model_key` 读取。
 - **L2**：迁移、权限、systemd、nginx、`scripts/release/` 都属 L2。每个迁移配回退脚本 `sql/baseline/next/rollback/NNN_*_down.sql`；迁移与回退都可重复执行（重跑不报错、不重复插数据）。合并前、执行迁移前、改 nginx 前各要用户明确同意（不在本计划内执行）。
 - 迁移编号：`090_kb_recognition.sql`、`091_kb_recognition_permissions.sql`、`092_kb_recognition_queue.sql`（现有最高 077）。
-- 默认模型 `qwen3.8-flash`；识别白名单只有 `qwen3.8-flash`、`qwen3-vl-plus`、`qwen4-35b-a3b`（新常量，不改另外三处白名单）。
+- 默认模型 `qwen3.8-flash`；识别白名单只有五个：`qwen3.8-flash`（默认）、`qwen3-vl-plus`、`qwen4-35b-a3b`、`qwen4-max`、`qwen3.8-max-0902`（后两个是用户 12-05 指定的备用；新常量，不改另外三处白名单）。**没有自动切换**：默认模型出错不会自动改用备用模型（会违反“不自动重发”、且备用模型贵十几倍），换模型只靠改配置 `HUAI_KB_RECOGNITION_MODEL` 后重启识别进程。
 - 不限次数：没有任何频率或次数限制代码。
 - 免责小字原文（逐字）：`AI 识别结果仅供参考，请结合现场检查确认`
 - 403 只用于“没有对应权限码”（`SCOPE_FORBIDDEN`）和 `KB_RECOGNITION_PLATFORM_READONLY`；塘不存在或看不到一律 404 `KB_RECOGNITION_UNIT_NOT_FOUND`；看不到的记录一律 404。
@@ -440,7 +440,7 @@ git commit -m "feat(kb-recognition): 知识库候选、提示词与结果校验"
 **Interfaces:**
 - Consumes: `pond_map_provider.bounded_https`、`PondMapProviderError`；`pond_map_stream`（经 `bounded_https` 流式读取）；`huahai_iot.vision_provider.protected_model_key`。
 - Produces:
-  - `MODELS = ("qwen3.8-flash", "qwen3-vl-plus", "qwen4-35b-a3b")`、`DEFAULT_MODEL = "qwen3.8-flash"`、`TIMEOUT_SECONDS = 60.0`、`MAX_OUTPUT_TOKENS = 1024`、`LONG_EDGE = 1600`、`JPEG_QUALITY = 85`。
+  - `MODELS = ("qwen3.8-flash", "qwen3-vl-plus", "qwen4-35b-a3b", "qwen4-max", "qwen3.8-max-0902")`、`DEFAULT_MODEL = "qwen3.8-flash"`、`TIMEOUT_SECONDS = 60.0`、`MAX_OUTPUT_TOKENS = 1024`、`LONG_EDGE = 1600`、`JPEG_QUALITY = 85`。
   - `@dataclass(frozen=True) class Price: input: Decimal; output: Decimal`（元/百万 token）
   - `@dataclass(frozen=True) class KbRecognitionSettings: endpoint: str; allowed_origin: str; key_file: Path; model: str; prices: Mapping[str, Price]`
   - `settings_from_env(environ: Mapping[str, str] | None = None, *, require_prices: bool) -> KbRecognitionSettings | None` — `HUAI_KB_RECOGNITION_ENABLED` 与 `HUAI_KB_RECOGNITION_EXTERNAL_PROCESSING_APPROVED` 不都为 `true`（不分大小写）→ None；都为 true 时要求 `HUAI_SENSOR_VISION_API=bailian`、`HUAI_SENSOR_VISION_ENDPOINT/ALLOWED_ORIGIN/KEY_FILE` 非空且通过与 `PondMapVisionProvider.__init__`（`pond_map_provider.py:504-541`）相同的北京百炼 endpoint/origin/绝对路径校验、`HUAI_KB_RECOGNITION_MODEL`（空则 `DEFAULT_MODEL`）在 `MODELS` 内；`HUAI_KB_RECOGNITION_PRICES` 为 JSON `{"<model>":{"input":<num>,"output":<num>}}`，键须在 `MODELS` 内、值 0～1000；`require_prices=True` 时默认模型必须有价。任一不满足 → `ValueError`（启动即报错，不悄悄关掉）。构造不读密钥、不联网。
@@ -463,7 +463,7 @@ def test_downscale_rotates_flattens_and_bounds_size():                          
     # 带 alpha 的 PNG → RGB；原 bytes 对象未被修改
 def test_request_body_and_started_order():
     # 假 transport 记录调用：on_attempt_started 在 transport 之前被调用一次；body["enable_thinking"] is False、
-    # stream True、include_usage True、temperature 0、qwen3.8-flash 用 max_completion_tokens、qwen4-35b-a3b 用 max_tokens；
+    # stream True、include_usage True、temperature 0、qwen3.8-flash 用 max_completion_tokens、其余四个模型（qwen3-vl-plus、qwen4-35b-a3b、qwen4-max、qwen3.8-max-0902）用 max_tokens；另加一条参数化用例：五个模型名都能通过配置校验，"qwen3.7-plus" 被拒；
     # 3 张图 → 3 个 image_url；body 里不含密钥文件路径
 def test_error_mapping():
     # transport 抛 PondMapProviderError("POND_MAP_PROVIDER_TIMEOUT") → code KB_RECOGNITION_PROVIDER_TIMEOUT、attempt_started、UNKNOWN；
@@ -602,7 +602,7 @@ git commit -m "feat(kb-recognition): 识别接口、照片授权与 nginx 路由
   - `runtime_tasks.TASKS["kb-recognition"] = "病虫害拍照识别"`；参数检查同 `pond-map`（不接受公司/人员/基地参数）；`check_task` 不因未配置而报错（关着时进程空转，见“计划中的取舍”）；`run_once` 分派 `{"processed": kb_recognition_worker.run_once(service)}`。
   - `runtime.provider_options`：任务集合加 `kb-recognition`；`task in {None, "kb-recognition"}` 时 `settings = settings_from_env(require_prices=(task == "kb-recognition"))`；有设置时 `protected_model_key(settings.key_file)` 先读一次（读不到 → `RuntimeError`，不泄露路径内容），API 进程给 `options["kb_recognition_settings"]`，任务进程另给 `options["kb_recognition_provider"]=KbRecognitionProvider(settings)`；`ValueError` → `RuntimeError("病虫害识别配置无效，未启动")`。
   - 启动契约：四张新表运行角色**没有表权限**，不进 `tables` 清单（那里要求 SELECT）；`functions` 清单加：`farm.kb_recognition_member()`、`farm.kb_recognition_create(uuid,text,uuid,text,text,jsonb,text)`、`farm.kb_recognition_retry(text,uuid,uuid,text,text)`、`farm.kb_recognition_get(text,uuid)`、`farm.kb_recognition_list(text,boolean,jsonb,jsonb,integer)`、`farm.kb_recognition_add_review(text,uuid,uuid,text,jsonb,text)`、`farm.kb_recognition_asset_visible(text,uuid)`、`farm.kb_recognition_claim()`、`farm.kb_recognition_transition(uuid,uuid,text,jsonb)`、`farm.kb_recognition_export_rows(uuid,timestamp with time zone,timestamp with time zone)`。
-  - systemd 示例：照 `huahai-farm-pond-map.service.example`，`ExecStart=… -m huahai_iot_farm.runtime_tasks --task kb-recognition --interval-seconds ${HUAI_FARM_TASK_INTERVAL_SECONDS} --execute`，`EnvironmentFile=` 依次 `farm-common.env`、`farm-kb-recognition.env`，`TimeoutStopSec=660s`（注释：单次外呼 60 秒）。env 示例：`HUAI_FARM_TASK_INTERVAL_SECONDS=`（空，注释“填 1”）、两个开关 `=false`、注释掉的 `# HUAI_KB_RECOGNITION_PRICES={"qwen3.8-flash":{"input":0.8,"output":2.7},"qwen4-35b-a3b":{"input":0.4,"output":2.4},"qwen3-vl-plus":{"input":1,"output":10}}`（设计 §5-22 的三个预置价；`qwen3-vl-plus` 取 ≤32K 一档）；不含任何密钥。
+  - systemd 示例：照 `huahai-farm-pond-map.service.example`，`ExecStart=… -m huahai_iot_farm.runtime_tasks --task kb-recognition --interval-seconds ${HUAI_FARM_TASK_INTERVAL_SECONDS} --execute`，`EnvironmentFile=` 依次 `farm-common.env`、`farm-kb-recognition.env`，`TimeoutStopSec=660s`（注释：单次外呼 60 秒）。env 示例：`HUAI_FARM_TASK_INTERVAL_SECONDS=`（空，注释“填 1”）、两个开关 `=false`、注释掉的 `# HUAI_KB_RECOGNITION_PRICES={"qwen3.8-flash":{"input":0.8,"output":2.7},"qwen4-35b-a3b":{"input":0.4,"output":2.4},"qwen3-vl-plus":{"input":1,"output":10},"qwen4-max":{"input":10,"output":30},"qwen3.8-max-0902":{"input":12,"output":36}}`（设计 §5-22 的五个预置价；`qwen3-vl-plus` 取 ≤32K 一档）；不含任何密钥。
 
 - [ ] **Step 1: 写失败测试**——worker 用真库 + 假 provider（实现 `recognize` 签名，按用例返回内容/抛错，记录调用次数），`FarmService` 用 `.local/farm-dev/runtime-dsn` 构造，私有目录用 `tmp_path`（chmod 700），照片文件写进去；数据建在 `LOCAL_IDS` 演练公司，用例结束由 owner 删除本用例建的任务行（reviews/usage 无行时可删；有 usage 的用例改为只断言、在模块收尾用 owner `ALTER TABLE … DISABLE TRIGGER immutable_history` 清理再恢复——或者每个用例建独立演练公司，二选一，以不留脏数据为准）：
 
@@ -790,8 +790,8 @@ git commit -m "test(kb-recognition): 本地端到端验证（假模型）"
 #### 上线前在服务器上做（实施者不执行；需用户同意后由主代理/运维执行）
 
 1. 在服务器用真实密钥、`qwen3.8-flash` 对知识库自带图片（如 `ich-1.webp` 转 JPEG、一张作物症状图）各调 2～3 次，记下单次耗时、`prompt_tokens`、`image_tokens`、`completion_tokens`，核对单次输入 ≤ 约 1 万 token、耗时远小于 60 秒超时和 90 秒租约。
-2. 用 `qwen4-35b-a3b` 实际调一次，确认 `enable_thinking:false` 被接受且返回里没有思考内容、`max_tokens` 参数名被接受、`usage` 正常返回；若参数名不同，只改 `kb_recognition_provider.py` 并补测试后再开放该模型。
-3. 上线当天再对一遍百炼北京价格页，三个模型的单价与 `HUAI_KB_RECOGNITION_PRICES` 示例一致再启用（设计 §5-22：`qwen3.8-flash` 0.8/2.7、`qwen4-35b-a3b` 0.4/2.4、`qwen3-vl-plus` 1/10；没价的模型任务会“发出前失败”）。
+2. 对 `qwen4-35b-a3b`、`qwen4-max`、`qwen3.8-max-0902` **各自在首次启用前**实际调一次（不必上线当天都测，哪个要用测哪个），确认 `enable_thinking:false` 被接受且返回里没有思考内容、`max_tokens` 参数名被接受、`usage` 正常返回；若参数名不同，只改 `kb_recognition_provider.py` 并补测试后再开放该模型。
+3. 上线当天再对一遍百炼北京价格页，五个模型的单价与 `HUAI_KB_RECOGNITION_PRICES` 示例一致再启用（设计 §5-22：`qwen3.8-flash` 0.8/2.7、`qwen4-35b-a3b` 0.4/2.4、`qwen3-vl-plus` 1/10、`qwen4-max` 10/30、`qwen3.8-max-0902` 12/36；没价的模型任务会“发出前失败”）。
 4. 执行迁移前做数据库备份并记下位置；迁移顺序 090 → 092 → 091；改 nginx 两层前再确认一次。
 5. 开关打开前确认 `huahai-farm-kb-recognition` 单元 active 且日志里没有配置错误；打开后看第一条真实任务的用量行。
 
