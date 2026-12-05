@@ -70,3 +70,55 @@ def test_grades():
         "暴雨",
         "特大暴雨",
     ]
+
+
+def _run(readings):
+    c = RainCounter()
+    for at, v in readings:
+        c.add(at, Decimal(v))
+    return c.finish()
+
+
+def test_single_spike_is_not_used_as_baseline():
+    # 20 → 80 尖峰被拒，下一条 20.3 仍按 20 算：只有 0.3，不当成复位；当天标不完整
+    r = _run([(T(23, 8), "20"), (T(23, 8, 0, 30), "80"), (T(23, 8, 1), "20.3")])
+    assert (r.total, r.resets, r.rejected) == (Decimal("0.3"), 0, 1)
+    assert r.daily[date(2026, 11, 23)] == DayRain(Decimal("0.3"), True)
+
+
+def test_real_level_jump_is_adopted_after_a_consistent_second_reading():
+    # 20 → 80 → 80.3：第二条与被拒的 80 自洽，改用它作基准，不计台阶雨量；之后正常累加
+    r = _run([(T(23, 8), "20"), (T(23, 8, 0, 30), "80"), (T(23, 8, 1), "80.3"), (T(23, 8, 2), "80.6")])
+    assert (r.total, r.resets, r.rejected) == (Decimal("0.3"), 0, 2)
+
+
+def test_gap_segment_over_hourly_limit_is_rejected():
+    # 中断 3 小时，按每小时 240 mm 折算上限 720 mm；801 mm 超限
+    r = _run([(T(23, 8), "1.0"), (T(23, 11), "802.0")])
+    assert (r.total, r.rejected) == (Decimal("0"), 1)
+    assert r.daily[date(2026, 11, 23)] == DayRain(Decimal("0"), True)
+
+
+def test_negative_reading_is_rejected_and_not_a_baseline():
+    r = _run([(T(23, 8), "1.0"), (T(23, 8, 1), "-5"), (T(23, 8, 2), "1.3")])
+    assert (r.total, r.resets, r.rejected) == (Decimal("0.3"), 0, 1)
+
+
+def test_gap_starting_exactly_at_20_belongs_to_next_day():
+    r = _run([(T(23, 20), "1.0"), (T(24, 8), "2.0")])
+    assert r.daily == {date(2026, 11, 24): DayRain(Decimal("1.0"), True)}
+    assert r.unassigned == 0
+
+
+def test_hourly_limit_discard_marks_day_incomplete():
+    readings = [(T(23, 8, m), str(30 * m)) for m in range(0, 10)]  # 每分钟 30 mm，9 分钟合计 270 mm
+    r = _run(readings)
+    assert (r.total, r.rejected) == (Decimal("0"), 9)
+    assert r.daily[date(2026, 11, 23)] == DayRain(Decimal("0"), True)
+
+
+def test_naive_datetime_is_rejected():
+    import pytest
+
+    with pytest.raises(ValueError):
+        RainCounter().add(datetime(2026, 11, 23, 8), Decimal("1"))
