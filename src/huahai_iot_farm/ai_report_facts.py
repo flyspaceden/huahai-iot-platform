@@ -765,10 +765,13 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
             pond = ponds[unit_id]
             hours = pond.hours()
             own_days = pond.days() & set(days)
-            # 整期一条都没有的塘：完整率写“无数据”（§6.6），不计入整体
+            # 整期一条合格读数都没有的塘：本行和图 1 写“无数据”（§6.6），格子留白；
+            # 但整体完整率按 0 计入（应有小时照常算、有数据小时为 0），不让它从分母里消失。
+            # 取数上下文认不出塘口有没有绑水质探头（探头只能从合格读数里看出来），
+            # 所以授权范围内的每口塘一律计入整体
             since = first_day if own_days else end + timedelta(days=1)
             daily, overall = completeness(hours, start, end, since)
-            have, total = _coverage(hours, start, end, since)
+            have, total = _coverage(hours, start, end, first_day)
             have_all, total_all = have_all + have, total_all + total
             unit_row["completeness"] = _fmt(overall)
             rows.append(
@@ -779,7 +782,10 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
                     "overall": _fmt(overall),
                 }
             )
-            _missing_row(missing, names[unit_id], daily, days, own_days)
+            if own_days:
+                _missing_row(missing, names[unit_id], daily, days, own_days)
+            else:
+                missing.append(f"{names[unit_id]} 整期无数据")
         if weather_on and has_station:
             since = first_day if weather.natural_days else end + timedelta(days=1)
             daily, overall = completeness(weather.hours, start, end, since)
