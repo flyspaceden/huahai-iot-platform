@@ -100,12 +100,14 @@
 | `farm.ai_report_fail(p_job uuid, p_token uuid, p_error text, p_retry_seconds int) → void` | 任务 | 任务 `FAILED`；`p_retry_seconds` 为 `NULL` 表示不再重试，同时报告 `FAILED` |
 | `farm.insurer_ai_reports() → jsonb` | 保险接口 | `{grants:[{grant_id, organization_name, station_id, station_name, insured_from, insured_until}], reports:[{report_id, grant_id, station_id, kind, index, period_start, period_end, insurer_no, version, generated_at}]}`，只含当前保险人员此刻可见的 |
 | `farm.insurer_ai_report_asset(p_report uuid) → jsonb` | 保险接口 | 此刻可见时返回 `{asset_id, organization_id, content_type, byte_size}`，否则 `NULL` |
-| `farm.company_ai_reports() → jsonb` | 公司接口 | `{enabled, items:[{report_id, station_id, station_name, kind, index, period_start, period_end, company_no, version, generated_at, asset_id}]}`；没开通时 `items` 为空。返回里**没有任何保险字段** |
-| `farm.company_ai_report_asset_station(p_asset uuid) → uuid` | 公司接口 | 这个文件是当前公司某份 `READY` 报告最新版的公司版、且公司已开通时，返回基地编号；否则 `NULL` |
+| `farm.insurer_ai_reports_preview(p_insurer uuid) → jsonb` | 保险接口（平台预览） | 形状同 `farm.insurer_ai_reports()`，按 `p_insurer` 此刻可见的算；认人口径同 075 `farm.insurer_preview`（`farm.platform_super_admin='true'` 且 `farm.admin_id` 不为空、保险公司在用），不满足时两栏为空数组 |
+| `farm.insurer_ai_report_asset_preview(p_insurer uuid, p_report uuid) → jsonb` | 保险接口（平台预览） | 形状同 `farm.insurer_ai_report_asset`；认人同上，不满足或不可见时 `NULL` |
+| `farm.company_ai_reports() → jsonb` | 公司接口 | `{enabled, items:[{report_id, station_id, station_name, kind, index, period_start, period_end, company_no, version, generated_at, asset_id}]}`；没开通时 `items` 为空。返回里**没有任何保险字段**。只算授权当前保险期的报告行（报告 `insured_from` 等于授权此刻的，改了保险期旧那串随之消失）。同一基地有几家保险公司（几条授权）各出一串报告时只露一串（“先来的那一串占住它的窗口”）：按授权在这个基地最早一行（当前保险期）报告的建立时间排先后（同时刻 `grant_id` 小者在前）；排在前面的授权的报告行（任何状态，有没有版本都算）占住与之重叠（两头都算）的同周期种类窗口，后面授权的这些报告对公司不出现；候选的最新版不带公司版时该窗口就是没有，不拿后面的顶上；首次生成、重新生成都不换 |
+| `farm.company_ai_report_asset_station(p_asset uuid) → uuid` | 公司接口 | 这个文件是当前公司一份可见报告（规则同上）最新版的公司版、且公司已开通时，返回基地编号；否则 `NULL` |
 
 **可出报告的条件**（`ai_report_grants`、`ai_report_enqueue`、`ai_report_context` 共用）：授权未收回、保险期已填、`categories` 含 `DOCUMENTS`；保险公司 `ACTIVE`；公司 `ACTIVE`、不是测试公司；基地在用、不是测试基地，且在这条授权里至少有一口在用的塘。**不看授权有效期**（最后一期要在保险期结束后才生成）。
 
-**保险公司此刻可见的条件**（`insurer_ai_reports`、`insurer_ai_report_asset` 共用）：调用人是这家保险公司的在用人员（大屏幕账号不算）；保险公司 `ACTIVE`；授权未收回、现在在有效期内、`categories` 含 `DOCUMENTS`；报告 `READY`；最新版本的 `unit_ids` 全部在这条授权此刻展开的单元里。
+**保险公司此刻可见的条件**（`insurer_ai_reports`、`insurer_ai_report_asset` 共用）：调用人是这家保险公司的在用人员（大屏幕账号不算）；保险公司 `ACTIVE`；授权未收回、现在在有效期内、`categories` 含 `DOCUMENTS`；报告已有最新版本（不看 `state`，重新生成中或失败时旧版照常可见）；最新版本的 `unit_ids` 全部在这条授权此刻展开的单元里。
 
 ### B. 报告快照（`ai_report_versions.payload`，Task 10 产出，Task 11、12 使用）
 
@@ -670,7 +672,7 @@ def test_another_company_cannot_see_or_claim(tx):
 
 **Interfaces:**
 - Consumes: Task 7 的表（测试里直接往表里插一份 `READY` 报告和版本，不依赖 Task 8）。
-- Produces: `farm.insurer_ai_reports`、`farm.insurer_ai_report_asset`、`farm.company_ai_reports`、`farm.company_ai_report_asset_station`、`admin_rpc.insurer_ai_report_list`、`admin_rpc.insurer_ai_report_regenerate`（签名和返回见“数据约定 A”）。
+- Produces: `farm.insurer_ai_reports`、`farm.insurer_ai_report_asset`、`farm.insurer_ai_reports_preview`、`farm.insurer_ai_report_asset_preview`、`farm.company_ai_reports`、`farm.company_ai_report_asset_station`、`admin_rpc.insurer_ai_report_list`、`admin_rpc.insurer_ai_report_regenerate`（签名和返回见“数据约定 A”）。
 
 要点：
 - 080 开头检查 078 已执行（不依赖 079，这样 T8、T9 可以同时做；回退时 080 在 079 之前或之后都行，各自只删自己的函数）。
