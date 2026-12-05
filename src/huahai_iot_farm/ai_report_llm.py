@@ -6,20 +6,61 @@ import os
 import re
 from decimal import Decimal, InvalidOperation
 
+from . import ai_report_standards as std
 from .pond_map_provider import bounded_https
 from .quality_report_llm import BailianReportAnalysis
 
 PROMPT_VERSION = "AI_REPORT_INTERPRETATION_1"
 MAX_ITEMS = 4
 MAX_TEXT = 160
-# 阿拉伯数字：前面紧挨数字时的“-”是日期或区间的连字符，不算负号；“零下 2”记作 -2
-_NUMBER = re.compile(r"(零下\s*)?(?:(?<![\d.])([-−－]))?(\d+(?:\.\d+)?)")
-# 中文数字后面跟计量单位（“三天”“十二级”“零下两度”）也是数，要核对
-_CN_NUMBER = re.compile(
-    r"(零下\s*)?([零〇一二两三四五六七八九十百]+)\s*(?=天|次|级|个|口|塘|mm|毫米|℃|度|小时|分钟|%|％)"
+# 中文数字字符；句中每一串都要换算核对，不只看后面跟计量单位的
+_CN = "零〇一二两三四五六七八九十百千万"
+# 负号写法：ASCII 连字符、减号、全角减号、小减号、短破折号、长破折号；前面紧挨数字时是区间或日期的连接号
+_MINUS = "-−－﹣–—"
+# 一个数：可带“零下/负”（中间可隔“约/大约/近”）、负号、“百分之”，后面可带“成”
+_NUMBER = re.compile(
+    rf"(?:(?P<below>零下|负)\s*(?:大约|约|近)?\s*)?(?P<minus>[{_MINUS}])?\s*(?P<pct>百分之)?"
+    rf"(?:(?P<ar>\d+(?:\.\d+)?)|(?P<cn>(?!零下)[{_CN}]+))(?P<cheng>\s*成)?"
+    r"|(?P<bare>零下)"
 )
-_CN_DIGITS = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
-_CN_UNITS = {"十": 10, "百": 100}
+# 只说“零下”不带数：表示低于 0，要求所引证据里有负数
+_BELOW_ZERO = "BELOW_ZERO"
+# 数后紧挨“几/余/多/来”（十几天、二十余天、三十多天、十来天、三个多月）或前面紧挨“几”（几十天）是约数，
+# 核对不了，整句丢掉
+_APPROX = "几余多来"
+# 分数只认“百分之”；“三分之一”“五百分之一”这类核对不了，整句丢掉
+_FRACTION = re.compile(rf"(?:[{_CN}\d]百|(?<!百))分之")
+# 含中文数字的普通词，整词豁免；前后紧挨数字时不算（“十一些”“同一二”“三十分”）
+_PLAIN_WORDS = re.compile(
+    rf"(?<![{_CN}\d])(?:一些|一直|一般|一致|一起|一旦|一下(?!午)|一样|一定|一切|一部分|一段|一律|零星)"
+    rf"|(?<![{_CN}\d])(?:同一|统一|唯一|逐一|不一|万一|(?<!分)之一)(?![{_CN}\d])"
+    rf"|进一步|(?<![{_CN}\d])第一(?![{_CN}\d个天日周月季年期号])|(?<![{_CN}\d])十分(?!钟)|零上"
+)
+# 标准编号（如 GB 11607-89、GB/T 28592-2012）里的数不是读数；只豁免本报告实际引用的标准
+_STANDARD = re.compile(
+    r"(?<![A-Za-z])(GB|QX|SC|NY|HJ)\s*(/\s*T)?\s*(\d+)(?:\s*[-–—]\s*(\d{2}(?:\d{2})?))?(?!\d)"
+)
+_CN_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_UNITS = {"十": 10, "百": 100, "千": 1000}
+
+
+def _standard_codes() -> frozenset[str]:
+    """本报告引用的标准编号，年份两位、四位两种写法都认，也认不带年份的写法。"""
+    codes = set()
+    for code, _name in std.STANDARDS.values():
+        found = _STANDARD.fullmatch(code)
+        prefix = found.group(1) + ("/T" if found.group(2) else "") + found.group(3)
+        codes.add(prefix)
+        year = found.group(4)
+        if year:
+            codes.add(f"{prefix}-{year}")
+            codes.add(f"{prefix}-{year[2:]}" if len(year) == 4 else
+                      f"{prefix}-{'19' if year > '30' else '20'}{year}")
+    return frozenset(codes)
+
+
+_KNOWN_STANDARDS = _standard_codes()
 _LONG_DIGITS = re.compile(r"\d{7,}")
 _BANNED = ("用药", "投药", "药物", "确诊", "诊断", "一定", "必然")
 _KEY = re.compile(r"[A-Za-z0-9_]{1,32}\Z")
@@ -136,35 +177,90 @@ def evidence(payload: dict) -> list[dict]:
 
 
 def _cn_value(run: str) -> Decimal | None:
-    """中文数字转数（到百位）；“三四天”这类说不准的写法返回 None。"""
-    if run.strip("零〇") == "":
-        return Decimal(0)
-    run = run.replace("〇", "").replace("零", "")  # “一百零五”里的零只是占位
-    total = current = 0
-    previous_digit = False
-    for ch in run:
-        if ch in _CN_DIGITS:
-            if previous_digit:
+    """中文数字转数（到万位）；说不准的写法（“三四天”“一百五”“十百”）返回 None。"""
+    if all(ch in _CN_DIGITS for ch in run):  # 没有十百千万
+        if len(run) == 1:
+            return Decimal(_CN_DIGITS[run])
+        if len(run) >= 3 and "两" not in run:  # “二〇二六”逐位读
+            return Decimal("".join(str(_CN_DIGITS[ch]) for ch in run))
+        return None  # “三四”“两三”是约数
+    total = section = 0
+    current, last_unit, zero_seen = None, None, False
+    for index, ch in enumerate(run):
+        if ch in "零〇":
+            if current is not None or last_unit is None:  # 零只能夹在位数后面占位
                 return None
-            current, previous_digit = _CN_DIGITS[ch], True
+            zero_seen = True
+        elif ch in _CN_DIGITS:
+            if current is not None:
+                return None
+            current = _CN_DIGITS[ch]
+        elif ch == "万":
+            if total:  # 只认一层“万”
+                return None
+            if current is None and section == 0:
+                if index > 0:
+                    return None
+                current = 1  # “万”打头当 1 万
+            total, section = (section + (current or 0)) * 10000, 0
+            current, last_unit, zero_seen = None, 10000, False
         else:
-            total += (current or 1) * _CN_UNITS[ch]
-            current, previous_digit = 0, False
-    return Decimal(total + current)
+            unit = _CN_UNITS[ch]
+            if current is None:
+                if index > 0:  # “十”“百”“千”打头当 1，中间缺数字（“一百十”）说不准
+                    return None
+                current = 1
+            if last_unit is not None and last_unit != 10000 and unit >= last_unit:  # “十百”位数颠倒
+                return None
+            section += current * unit
+            current, last_unit, zero_seen = None, unit, False
+    if current is not None:
+        if last_unit is not None and last_unit >= 100 and not zero_seen:  # “一百五”口语里是 150，说不准
+            return None
+        section += current
+    return Decimal(total + section)
 
 
 def _numbers(text):
-    """句中出现的数；有说不准的中文数字时返回 None（整句丢掉）。"""
+    """句中出现的数；有核对不了的写法（约数、分数、说不准的中文数字）时返回 None（整句丢掉）。"""
+    if _FRACTION.search(text):
+        return None
+    text = _STANDARD.sub(lambda found: "＿" if _standard_key(found) in _KNOWN_STANDARDS else found.group(0),
+                         text)
+    text = _PLAIN_WORDS.sub("＿", text)
     out = set()
-    for below, sign, digits in _NUMBER.findall(text):
-        value = Decimal(digits)
-        out.add(-value if below or sign else value)
-    for below, run in _CN_NUMBER.findall(text):
-        value = _cn_value(run)
-        if value is None:
+    for found in _NUMBER.finditer(text):
+        if found.group("bare"):
+            out.add(_BELOW_ZERO)
+            continue
+        before = text[:found.start()].rstrip()
+        after = text[found.end():].lstrip()
+        if before.endswith("几") or (after[:1] and after[0] in _APPROX) or after[:2] in ("个多", "个余"):
             return None
-        out.add(-value if below else value)
+        if found.group("ar"):
+            value = Decimal(found.group("ar"))
+        else:
+            value = _cn_value(found.group("cn"))
+            if value is None:
+                return None
+        if found.group("cheng"):
+            value *= 10
+        minus = found.group("minus")
+        if minus and not found.group("below"):
+            # 前面紧挨数字（可隔空格）是区间、日期的连接号；“——”是中文破折号
+            joined = before and (before[-1].isdigit() or before[-1] in _CN or before[-1] == ".")
+            dash = minus == "—" and before.endswith("—")
+            minus = not (joined or dash)
+        if found.group("below") or minus:
+            value = -value
+        out.add(value)
     return out
+
+
+def _standard_key(found) -> str:
+    """把句中的标准编号统一写成“GB/T28592-2012”的样子，便于和已知编号比对。"""
+    key = found.group(1) + ("/T" if found.group(2) else "") + found.group(3)
+    return f"{key}-{found.group(4)}" if found.group(4) else key
 
 
 def _valid(item, known, risk):
@@ -180,6 +276,8 @@ def _valid(item, known, risk):
     allowed = set()
     for ref in refs:
         allowed |= _numbers(known[ref]["label"] + " " + known[ref]["value"]) or set()
+    if any(type(value) is Decimal and value < 0 for value in allowed):
+        allowed.add(_BELOW_ZERO)
     used = _numbers(text)
     if used is None or not used <= allowed:
         return None
