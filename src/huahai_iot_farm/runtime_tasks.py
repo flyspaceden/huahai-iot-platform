@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from . import (
+    ai_report_worker,
     alert_cases,
     alert_delivery,
     alert_engine,
@@ -36,6 +37,7 @@ TASKS = {
     "quality-reports": "养殖质量与追溯报告",
     "lab-documents": "机构检测资料提取",
     "koi-routine": "锦鲤鱼池例行任务（开启默认预警、生成每日摘要、清除作废视频文件）",
+    "ai-reports": "AI 分析报告生成",
 }
 
 
@@ -210,6 +212,45 @@ def notify_once(service, actor, company_id, *, now=None):
 KOI_SUMMARY_BATCHES = 20
 
 
+AI_SCHEDULE_SECONDS = 600
+_ai_schedule_clock = None  # 测试可替换成返回带时区时间的函数
+_ai_schedule_last: dict[str, datetime] = {}
+_ai_schedule_lock = threading.Lock()
+
+
+def _ai_schedule_due(company_id, at):
+    """同一进程里每家公司排期节流：距上次满 10 分钟，或北京时间换了钟点，才再排；启动后第一轮立即排。"""
+    key = str(company_id)
+    local = at.astimezone(ai_report_worker.LOCAL)
+    hour = local.replace(minute=0, second=0, microsecond=0)
+    with _ai_schedule_lock:
+        last = _ai_schedule_last.get(key)
+        if last is not None and (local - last).total_seconds() < AI_SCHEDULE_SECONDS and (
+            hour == last.replace(minute=0, second=0, microsecond=0)
+        ):
+            return False
+        _ai_schedule_last[key] = local
+        return True
+
+
+def ai_reports_once(service, actor_id, company_id, *, now=None):
+    """AI 分析报告一轮：先把到期的各期排进队列（节流），再领一条任务做完（各步各自事务）。
+
+    排期出错只记日志，不影响领任务。"""
+    at = now or (_ai_schedule_clock or (lambda: datetime.now(ai_report_worker.LOCAL)))()
+    scheduled = 0
+    if _ai_schedule_due(company_id, at):
+        try:
+            scheduled = ai_report_worker.schedule(service, actor_id, company_id, now=at)
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                "AI 分析报告排期失败，本轮照常领任务：公司 %s（%s）",
+                company_id, ai_report_worker.reason_code(error) or type(error).__name__,
+            )
+    processed = ai_report_worker.run_once(service, actor_id, company_id)
+    return {"scheduled": scheduled, "processed": processed}
+
+
 def koi_routine_once(service, actor, company_id, *, now=None):
     """锦鲤鱼池例行一轮：先开启新接探头的默认预警，再补当天的每日摘要，最后清作废视频的文件；各步各自事务。
 
@@ -287,6 +328,8 @@ def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None,
         return quality_report_worker.run_once(service, actor_id, company_id)
     if task == "lab-documents":
         return lab_document_worker.run_once(service, actor_id, company_id)
+    if task == "ai-reports":
+        return ai_reports_once(service, actor_id, company_id, now=now)
     actor = {"user_id": actor_id, "_independent_runtime_task": True}
     if task == "evaluate":
         return evaluate_once(

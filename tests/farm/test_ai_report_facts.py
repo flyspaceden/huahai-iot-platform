@@ -206,6 +206,13 @@ def test_snapshot_from_one_pond_and_a_weather_station():
     assert "handled_by" not in json.dumps(p) and "note" not in json.dumps(p)
 
 
+def test_context_read_is_handed_to_caller_once():
+    seen = []
+    tx = Store(context=CTX_ALL, water={POND: do_rows()}, weather=weather_rows())
+    extract(tx, JOB, on_context=seen.append)
+    assert seen == [CTX_ALL]
+
+
 def test_snapshot_details_follow_contract_b():
     tx = Store(
         context=CTX_ALL,

@@ -227,6 +227,7 @@ def test_154_permission_list_covers_current_baseline_without_owner_or_switch_gra
         ("evaluate", runtime_tasks, "evaluate_once"),
         ("notifications", runtime_tasks, "notify_once"),
         ("weather", runtime_tasks, "refresh_weather_once"),
+        ("ai-reports", runtime_tasks, "ai_reports_once"),
     ],
 )
 def test_two_new_scopes_reach_original_runners_with_own_fixed_actor(monkeypatch, task, target, name):

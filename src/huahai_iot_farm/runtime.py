@@ -18,7 +18,7 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
     """各能力独立配置；私密文件有效也不代表调用或发送已发生。"""
     if task not in {
         None, "evaluate", "notifications", "weather", "pond-map", "quality-reports", "lab-documents",
-        "koi-routine",
+        "koi-routine", "ai-reports",
     }:
         raise ValueError("运行任务类型无效")
     if task == "evaluate":
@@ -101,6 +101,13 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
         report_provider = build_from_environment()
         if report_provider is not None:
             options["quality_report_provider"] = report_provider
+    if task in {None, "ai-reports"}:
+        # AI 分析报告的模型客户端：两个开关都开、连接配置齐全才有；没有时报告照常生成，AI 小结记“未开启”
+        from . import ai_report_llm
+
+        ai_report_provider = ai_report_llm.build_from_environment()
+        if ai_report_provider is not None:
+            options["ai_report_provider"] = ai_report_provider
     if task == "koi-routine":
         # 锦鲤每日摘要：三个开关都开才装配模型客户端；不开时例行任务照常运行，出规则文字
         from .koi_summary import build_from_environment as build_koi_summary
