@@ -117,7 +117,7 @@ export default function FarmFiles({ client, company, purpose, onUploaded, disabl
       active()
       if (signal.aborted) return
       if (standardSource && (!result || result.asset_id !== ticket.asset_id || result.upload_state !== 'VERIFIED' || result.sha256 !== digest || result.byte_size !== item.file.size)) throw new Error('标准原件登记结果未确认，请用原文件核对。')
-      update(item.client_asset_id, { state: standardSource ? '已校验文件摘要，保存时核对页码' : '已校验，可用于业务记录' })
+      update(item.client_asset_id, { state: standardSource ? '已校验文件摘要，保存时核对页码' : purpose === 'KB_RECOGNITION' ? '已校验，可用于识别' : '已校验，可用于业务记录' })
       onUploaded({ asset_id: ticket.asset_id, name: item.file.name, content_type: item.file.type })
     } catch (reason) { if (!controller.current.signal.aborted) update(item.client_asset_id, { state: '未确认完成', error: farmError(reason) }) }
     finally { lock.current = false; onBusyChange?.(false); if (!controller.current.signal.aborted) setBusy(false) }
