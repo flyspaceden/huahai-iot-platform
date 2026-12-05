@@ -18,7 +18,7 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
     """各能力独立配置；私密文件有效也不代表调用或发送已发生。"""
     if task not in {
         None, "evaluate", "notifications", "weather", "pond-map", "quality-reports", "lab-documents",
-        "koi-routine",
+        "koi-routine", "kb-recognition",
     }:
         raise ValueError("运行任务类型无效")
     if task == "evaluate":
@@ -96,6 +96,25 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
             options["pond_map_provider"] = pond_map
     except (ValueError, TypeError, OSError, ImportError):
         raise RuntimeError("塘图识别配置或图像依赖不可用，未启动识别任务") from None
+    if task in {None, "kb-recognition"}:
+        # 病虫害拍照识别：两个开关都开才装配；API 只要配置（建任务冻结模型），识别进程另要单价和调用客户端。
+        # 密钥文件先读一次核对可读，不留存、不输出路径或内容。
+        from huahai_iot.vision_provider import protected_model_key
+
+        from .kb_recognition_provider import KbRecognitionProvider, settings_from_env
+
+        try:
+            kb_settings = settings_from_env(require_prices=task == "kb-recognition")
+        except ValueError:
+            raise RuntimeError("病虫害识别配置无效，未启动") from None
+        if kb_settings is not None:
+            try:
+                protected_model_key(kb_settings.key_file)
+            except Exception:
+                raise RuntimeError("病虫害识别密钥文件不可用，未启动") from None
+            options["kb_recognition_settings"] = kb_settings
+            if task == "kb-recognition":
+                options["kb_recognition_provider"] = KbRecognitionProvider(kb_settings)
     if task in {None, "quality-reports"}:
         from .quality_report_llm import build_from_environment
         report_provider = build_from_environment()
@@ -344,6 +363,18 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.koi_unit_telemetry(uuid,integer,bigint,bigint,uuid,text,integer)",
             # 迁移 next/047：全平台“详细用药”开关读取（缺了启动即报错，不静默当关）
             "farm.pathogen_drug_detail_enabled()",
+            # 迁移 next/090、092：病虫害拍照识别。四张表运行角色没有表权限（全部经这些函数读写），
+            # 所以不进上面要求 SELECT 的表清单。
+            "farm.kb_recognition_member()",
+            "farm.kb_recognition_create(uuid,text,uuid,text,text,text,jsonb,text)",
+            "farm.kb_recognition_retry(text,uuid,uuid,text,text,text)",
+            "farm.kb_recognition_get(text,uuid)",
+            "farm.kb_recognition_list(text,boolean,jsonb,jsonb,integer)",
+            "farm.kb_recognition_add_review(text,uuid,uuid,text,jsonb,text)",
+            "farm.kb_recognition_asset_visible(text,uuid)",
+            "farm.kb_recognition_claim(text[])",
+            "farm.kb_recognition_transition(uuid,uuid,text,jsonb)",
+            "farm.kb_recognition_export_rows(uuid,timestamp with time zone,timestamp with time zone)",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "

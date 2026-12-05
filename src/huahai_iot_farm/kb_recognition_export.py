@@ -202,7 +202,9 @@ def main(argv=None, *, service_factory=None) -> int:
             from .runtime import build_farm_service
 
             service_factory = build_farm_service
-        service = service_factory(task="kb-recognition")
+        # 借用 evaluate 任务的“不装任何外呼”配置（同 market_export）：导出只读库和私有目录，
+        # 不需要识别单价、不读模型密钥，按运行手册只带 farm-common.env 即可启动
+        service = service_factory(load_alert_provider_from_environment=False, task="evaluate")
         if service is None:
             print("农事未启用（HUAI_FARM_ENABLED 不是 true），导出未启动")
             return 1

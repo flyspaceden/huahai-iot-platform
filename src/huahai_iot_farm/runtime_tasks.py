@@ -17,6 +17,7 @@ from . import (
     alert_engine,
     alert_weather,
     insurer_notify,
+    kb_recognition_worker,
     koi_alerts,
     koi_fish_photos,
     koi_manual,
@@ -36,6 +37,7 @@ TASKS = {
     "quality-reports": "养殖质量与追溯报告",
     "lab-documents": "机构检测资料提取",
     "koi-routine": "锦鲤鱼池例行任务（开启默认预警、生成每日摘要、清除作废视频文件）",
+    "kb-recognition": "病虫害拍照识别",
 }
 
 
@@ -53,9 +55,9 @@ def check_arguments(task, *, interval_seconds, actor_id=None, company_id=None, s
         ):
             raise ValueError("自动公司轮转不接受公司、人员或基地覆盖参数")
         return
-    if task == "pond-map":
+    if task in {"pond-map", "kb-recognition"}:
         if any(value is not None for value in (actor_id, company_id, station_id)):
-            raise ValueError("塘图任务按持久队列逐笔授权处理，不接受公司或人员过滤参数")
+            raise ValueError("塘图与病虫害识别任务按持久队列逐笔授权处理，不接受公司或人员过滤参数")
     elif actor_id is None or company_id is None:
         raise ValueError("该任务必须明确指定公司和具有相应权限的操作者")
     elif task != "weather" and station_id is not None:
@@ -74,6 +76,7 @@ def check_task(service, task, **options):
         raise RuntimeError("预警通知通道未初始化，通知任务未启动")
     if task == "pond-map" and service.pond_map_provider is None:
         raise RuntimeError("塘图识别服务未配置，任务未启动")
+    # kb-recognition 不在这里因未配置报错：识别开关关着时进程空转、不认领（见 kb_recognition_worker.run_once）
     if task == "weather":
         provider = service.weather_provider
         if not getattr(provider, "configured", False) or not callable(
@@ -86,7 +89,7 @@ def check_task_scope(service, task, *, actor_id, company_id, station_id=None, al
     if all_companies:
         task_scopes.check(service)
         return
-    if task == "pond-map":
+    if task in {"pond-map", "kb-recognition"}:
         return
 
     def read(tx):
@@ -283,6 +286,8 @@ def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None,
         ))
     if task == "pond-map":
         return {"processed": pond_map_worker.run_once(service)}
+    if task == "kb-recognition":
+        return {"processed": kb_recognition_worker.run_once(service)}
     if task == "quality-reports":
         return quality_report_worker.run_once(service, actor_id, company_id)
     if task == "lab-documents":
