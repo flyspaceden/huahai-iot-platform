@@ -25,7 +25,8 @@
 --     · 公司已开通（farm.company_ai_report_access.enabled）；只给已有版本且最新版带公司版文件的报告
 --       （同样不看 state，重新生成期间旧版照常可见）；
 --     · 同一基地可能有几家保险公司（几条授权）各出一串报告（保险期不同时窗口还会错开）；对公司只露一串
---       （内部函数 farm.company_ai_report_picked()，列表与取文件共用）：按授权在这个基地最早一行报告的建立时间排先后，
+--       （内部函数 farm.company_ai_report_picked()，列表与取文件共用）：只算授权当前保险期的报告行（改了保险期，
+--       旧保险期的报告对公司也消失）；按授权在这个基地最早一行（当前保险期）报告的建立时间排先后，
 --       排在前面的授权的报告行（任何状态，有没有版本都算）占住与之重叠的同种类窗口，后面授权的这些窗口对公司永远
 --       不出现；候选的最新版不带公司版时这个窗口就是没有，不拿后面的顶上。占位只看报告行，首次生成、重新生成
 --       都不会换掉公司看到的那份。没被选中的报告，其公司版文件编号返回 NULL，免得公司数出有几家保险公司在看；
@@ -233,6 +234,8 @@ REVOKE ALL ON FUNCTION farm.ai_report_member_company() FROM PUBLIC;
 -- ── 内部：当前养殖公司（已开通）此刻能看的报告——“先来的那一串占住它的窗口” ─────────────────────────
 -- 同一基地可能有几家保险公司（几条授权）各出一串报告；保险期起始日不同时窗口还会错开。对公司只露一串，
 -- 免得从条数或重叠的日期看出有几家在看。规则（列表与取文件共用本函数）：
+--   0. 只算授权当前保险期的报告行（报告 insured_from = 授权此刻的 insured_from）；平台改了保险期，旧保险期的行
+--      不参与排位、不占位、不当候选（同保险公司一侧一样消失），免得同一授权新旧两串错开显示；
 --   1. 每个基地，把在这个基地有报告行的授权按“它在这个基地最早一行报告的 created_at”排先后，同时刻按 grant_id
 --      小的在前（报告行正常运行中不删，排位一旦定了就不变）；
 --   2. 报告 R 是候选，当且仅当这个基地没有排位在它的授权之前的授权、同周期种类、窗口与 R 重叠（两头都算，
@@ -252,7 +255,11 @@ RETURNS TABLE(report_id uuid, version int)
     FROM farm.company_ai_report_access x
     WHERE x.organization_id = farm.ai_report_member_company() AND x.enabled
   ), mine AS (
-    SELECT a.* FROM farm.ai_reports a JOIN org ON a.organization_id = org.organization_id
+    -- 只算授权当前保险期的报告行（报告的 insured_from 等于授权此刻的 insured_from）；旧保险期的行不排位、不占位、
+    -- 不当候选，同保险公司一侧一样随之消失
+    SELECT a.* FROM farm.ai_reports a
+    JOIN org ON a.organization_id = org.organization_id
+    JOIN farm.insurer_grants g ON g.grant_id = a.grant_id AND g.insured_from = a.insured_from
   ), ranked AS (
     SELECT m.station_id, m.grant_id, min(m.created_at) AS first_at
     FROM mine m GROUP BY m.station_id, m.grant_id

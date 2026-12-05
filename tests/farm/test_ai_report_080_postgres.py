@@ -161,13 +161,12 @@ def _preview_view(s, insurer, report=None, **ctx):
 
 
 def _add_report(s, grant, insurer, *, start_offset=0, index=1, created_at="now()", report_created_at="now()",
-                insured_shift=0, state="READY", versioned=True):
-    """往 grant 上直接插一份报告：保险起始日 = 授权的 + insured_shift 天，窗口从它起 start_offset 天起 30 天；
+                state="READY", versioned=True):
+    """往 grant 上直接插一份报告：保险起始日取授权此刻的，窗口从它起 start_offset 天起 30 天；
     versioned 时再插带两份文件的版本 1，否则 latest_version 为空（PENDING / EMPTY / FAILED 那样）。"""
     c = s.c
     _owner(c)
     insured_from = _one(c, "SELECT insured_from FROM farm.insurer_grants WHERE grant_id=%s", (grant,))
-    insured_from += timedelta(days=insured_shift)
     start = insured_from + timedelta(days=start_offset)
     tag = start.strftime("%Y%m%d")
     report = str(_one(
@@ -205,6 +204,16 @@ def _regenerate(s, report, version, *, created_at="now() + interval '2 hours'", 
     c.execute("UPDATE farm.ai_reports SET latest_version=%s,state='READY' WHERE report_id=%s",
               (version, report))
     return SimpleNamespace(ins_asset=ins_asset, com_asset=com_asset)
+
+
+def _shift_insured(s, grant, days):
+    """平台把 grant 的保险期整体推后 days 天，返回新的保险起始日。"""
+    _owner(s.c)
+    f = _one(s.c, "SELECT insured_from FROM farm.insurer_grants WHERE grant_id=%s", (grant,))
+    new_from = f + timedelta(days=days)
+    _platform(s, "SELECT admin_rpc.insurer_grant_set_insured(%s,%s,%s,%s::jsonb)",
+              (grant, new_from.isoformat(), (new_from + timedelta(days=364)).isoformat(), _cmd()))
+    return new_from
 
 
 def _second_grant(s):
@@ -449,19 +458,22 @@ def test_offset_insured_periods_show_only_the_earlier_series(s):
     grant2 = _second_grant(s)
     later = "now() + interval '1 minute'"
     # 甲：第 1 个月 [f, f+29]（夹具）、第 2 个月 [f+30, f+59]；乙保险期晚 15 天：[f+15, f+44]、[f+45, f+74]
+    _shift_insured(s, grant2, 15)
     a2 = _add_report(s, s.grant, s.insurer, start_offset=30, index=2, report_created_at=later)
-    b1 = _add_report(s, grant2, s.other, insured_shift=15, report_created_at=later)
-    b2 = _add_report(s, grant2, s.other, insured_shift=15, start_offset=30, index=2, report_created_at=later)
+    b1 = _add_report(s, grant2, s.other, report_created_at=later)
+    b2 = _add_report(s, grant2, s.other, start_offset=30, index=2, report_created_at=later)
+    # 乙那边自己照常看得到（保险公司一侧不受影响）
+    assert len(_insurer_view(s, s.other_member, b1.report)[0]["reports"]) == 2
     listed, files = _company_view(s, s.com_asset, a2.com_asset, b1.com_asset, b2.com_asset)
     assert sorted(i["report_id"] for i in listed["items"]) == sorted([s.report, a2.report])
     assert files == [s.farm.station, s.farm.station, None, None]
     # 甲这一串停了（没有第 3 个月）：乙第 3 个月 [f+75, f+104] 不与甲任何一期重叠 → 出现
-    b3 = _add_report(s, grant2, s.other, insured_shift=15, start_offset=60, index=3, report_created_at=later)
+    b3 = _add_report(s, grant2, s.other, start_offset=60, index=3, report_created_at=later)
     listed, files = _company_view(s, b3.com_asset, b2.com_asset)
     assert sorted(i["report_id"] for i in listed["items"]) == sorted([s.report, a2.report, b3.report])
     assert files == [s.farm.station, None]
     # 两头都算重叠：乙一期正好从甲第 2 个月最后一天开始 → 不出现
-    b_edge = _add_report(s, grant2, s.other, start_offset=59, index=4, report_created_at=later)
+    b_edge = _add_report(s, grant2, s.other, start_offset=44, index=4, report_created_at=later)
     assert _company_view(s, b_edge.com_asset)[1] == [None]
 
 
@@ -488,6 +500,29 @@ def test_regenerating_never_switches_the_company_pick(s):
     # 甲重新生成出的新版不带公司版：这个窗口对公司不显示，也不换乙顶上
     _regenerate(s, s.report, 3, created_at="now() + interval '4 hours'", company=False)
     assert _company_view(s, v3.com_asset, v2.com_asset) == ({"enabled": True, "items": []}, [None, None])
+
+
+def test_changed_insured_period_drops_old_series_on_company_side(s):
+    _enable_company(s)
+    grant2 = _second_grant(s)
+    later = "now() + interval '1 minute'"
+    # 甲第 1 个月 [f, f+29] 先建；乙同窗口后建 → 被甲占住
+    b1 = _add_report(s, grant2, s.other, report_created_at=later)
+    assert _company_view(s, s.com_asset, b1.com_asset)[1] == [s.farm.station, None]
+    # 平台把甲的保险期改晚 15 天：甲旧保险期那份对公司消失（同保险公司一侧），
+    # 甲不再有当前保险期的报告行、不再占位 → 乙第 1 个月出现
+    _shift_insured(s, s.grant, 15)
+    listed, files = _company_view(s, s.com_asset, b1.com_asset)
+    assert [i["report_id"] for i in listed["items"]] == [b1.report]
+    assert files == [None, s.farm.station]
+    assert _insurer_view(s, s.member)[0]["reports"] == []
+    # 甲新保险期第 1 个月 [f+15, f+44]：甲的排位按新保险期最早一行算，晚于乙 → 与乙重叠的这期被乙占住
+    a1 = _add_report(s, s.grant, s.insurer, report_created_at="now() + interval '2 minutes'")
+    listed, files = _company_view(s, a1.com_asset, b1.com_asset, s.com_asset)
+    assert [i["report_id"] for i in listed["items"]] == [b1.report]
+    assert files == [None, s.farm.station, None]
+    # 保险公司甲那边看得到新保险期这份
+    assert [r["report_id"] for r in _insurer_view(s, s.member, a1.report)[0]["reports"]] == [a1.report]
 
 
 def test_company_keeps_different_windows_apart(s):
