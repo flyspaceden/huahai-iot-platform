@@ -201,11 +201,17 @@ class BailianReportAnalysis:
 
     def analyze(self, evidence):
         clean, _ = evidence_input(evidence)
+        result, _ = self._chat(PROMPT, {"evidence": clean})
+        validate_items(result, clean)
+        return result
+
+    def _chat(self, system_prompt, user):
+        """发一次请求，返回 (message.content 解析出的 JSON, usage)；不重试、不校验正文结构。"""
         limit = "max_completion_tokens" if self.model == "qwen3.8-flash" else "max_tokens"
         body = {"model": self.model, "stream": False, "enable_thinking": False,
                 "temperature": 0, "response_format": {"type": "json_object"}, limit: 4096,
-                "messages": [{"role": "system", "content": PROMPT},
-                             {"role": "user", "content": _json({"evidence": clean})}]}
+                "messages": [{"role": "system", "content": system_prompt},
+                             {"role": "user", "content": _json(user)}]}
         try:
             token = protected_model_key(self.key_file)
         except (OSError, ValueError) as error:
@@ -240,8 +246,8 @@ class BailianReportAnalysis:
             )
         except ValueError:
             raise _InterpretationError("OUTPUT_JSON_INVALID") from None
-        validate_items(result, clean)
-        return result
+        usage = response.get("usage")
+        return result, usage if type(usage) is dict else {}
 
 
 def build_from_environment(*, environ=None, transport=bounded_https):
