@@ -138,7 +138,11 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
         return JSONResponse(
             status_code=exc.status,
             content={
-                "error": {"reason_code": exc.code, "message": exc.message},
+                "error": {
+                    "reason_code": exc.code, "message": exc.message,
+                    # 少数可稍后重试的错误（如 AI 识别未开放）才带 retryable，其余错误体不变
+                    **({"retryable": True} if getattr(exc, "retryable", False) is True else {}),
+                },
                 "trace_id": getattr(request.state, "trace_id", str(uuid4())),
             },
         )
@@ -2947,6 +2951,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     from .pond_map_api import install as install_pond_maps
 
     install_pond_maps(router, run, service)
+    from .kb_recognition_api import install as install_kb_recognition
+
+    install_kb_recognition(router, service, result)
     from .collection_api import install as install_collection
 
     install_collection(router, run, service)

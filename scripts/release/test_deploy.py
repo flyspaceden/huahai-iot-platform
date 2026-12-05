@@ -44,6 +44,7 @@ def bash_syntax_ok(script: str) -> bool:
 
 
 KOI = "huahai-farm-koi-scoring"
+KBR = "huahai-farm-kb-recognition"
 
 
 def probe_with_optional(installed: bool, dropin: str = "zzzz-images-20261203.conf") -> d.Probe:
@@ -69,8 +70,10 @@ class UnitListTest(unittest.TestCase):
         self.assertEqual(d.UNITS[0], "huahai-iot-admin")  # admin 第一个重启
         self.assertEqual(d.UNITS[-1], "huahai-farm-water-analysis")
         self.assertEqual(d.DROPIN_UNITS, d.UNITS + d.TEMPLATE_UNITS)
-        self.assertEqual(d.OPTIONAL_UNITS, (KOI,))
+        self.assertEqual(d.OPTIONAL_UNITS, (KOI, KBR))
         self.assertNotIn(KOI, d.DROPIN_UNITS)
+        self.assertNotIn(KBR, d.DROPIN_UNITS)
+        self.assertEqual(d.OPTIONAL_UNIT_CODE[KBR], "src/huahai_iot_farm/kb_recognition_worker.py")
 
     def test_host_without_optional_unit_releases_normally(self):
         for probe in (fake_probe(), probe_with_optional(False), probe_with_optional(True, "")):

@@ -67,7 +67,7 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
                     segment = "[0-9a-f]{2,4096}[.][0-9a-f]{64}"
                 pattern = pattern.replace("{" + name + "}", segment)
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 264
+    assert len(expected) == 270
     assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text
@@ -300,8 +300,10 @@ def test_explicit_task_units_are_separate_nonroot_candidates(task):
         assert fragment in text
     assert "HUAI_ADMIN_TOTP" not in text and "PASSWORD=" not in text
     assert "systemctl " not in text and "--dsn " not in text and "/bin/sh" not in text
-    if task == "pond-map":
+    if task in {"pond-map", "kb-recognition"}:
+        assert "--all-companies" not in parts
         assert not any(flag in parts for flag in ["--company-id", "--actor-id", "--station-id"])
+        assert f"farm-{task}.env" in text
     else:
         assert "--all-companies" in parts
         assert not any(flag in parts for flag in ["--company-id", "--actor-id", "--station-id"])

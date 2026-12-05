@@ -1,0 +1,46 @@
+[Unit]
+Description=华海农事 病虫害拍照识别任务（候选，未启用）
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=huahai-iot-admin
+Group=huahai-iot-admin
+WorkingDirectory=/opt/huahai-iot-platform
+EnvironmentFile=/etc/huahai-iot-admin/farm-common.env
+EnvironmentFile=/etc/huahai-iot-admin/farm-kb-recognition.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_farm.runtime_tasks --task kb-recognition --interval-seconds ${HUAI_FARM_TASK_INTERVAL_SECONDS} --execute
+Restart=on-failure
+RestartSec=5s
+# 单次识别外呼最长60秒；沿用任务单元统一的660秒停止等待，足够持久状态收尾。
+TimeoutStopSec=660s
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+# API与任务使用同一服务用户，才能共享0700私有媒体目录；不让Nginx读取原件。
+StateDirectory=huahai-iot-admin
+StateDirectoryMode=0700
+LogsDirectory=huahai-iot-admin
+LogsDirectoryMode=0700
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target

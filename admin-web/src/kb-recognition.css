@@ -1,0 +1,78 @@
+/*
+ * AI 拍照识别（农事后台「AI 识别」分区）：照片、识别结果、条目预览。
+ * 清透数据：只用 tokens.css 变量，间距只用 --sp-*；文字一律换行不裁切。页面布局由页面容器任务追加。
+ */
+.kb-photos { display: flex; flex-wrap: wrap; gap: var(--sp-8); min-width: 0; }
+.kb-photo-thumb {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  width: 96px; height: 96px; padding: 0; overflow: hidden;
+  border: 1px solid var(--line); border-radius: var(--r-6); background: var(--surface-sunken);
+  color: var(--muted); font: inherit; font-size: var(--fs-12); text-align: center; cursor: zoom-in;
+}
+.kb-photo-thumb:disabled { cursor: default; }
+.kb-photo-thumb:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.kb-photo-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.kb-photo-thumb--error { padding: var(--sp-8); cursor: default; overflow-wrap: anywhere; }
+.kb-photo-full { display: grid; gap: var(--sp-8); justify-items: start; min-width: 0; }
+.kb-photo-full img { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; background: var(--surface-sunken); }
+
+.kb-result { display: grid; gap: var(--sp-8); min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.kb-result p, .kb-result h4 { margin: 0; }
+.kb-result-title { font-size: var(--fs-14); font-weight: var(--fw-semibold); }
+.kb-result-kind, .kb-result-hint, .kb-result-model { color: var(--muted); font-size: var(--fs-13); }
+.kb-candidates { display: grid; gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }
+.kb-candidate { display: flex; gap: var(--sp-12); align-items: flex-start; min-width: 0; padding: var(--sp-8); border: 1px solid var(--line); border-radius: var(--r-6); }
+.kb-candidate-thumb {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 48px;
+  border-radius: var(--r-6); background: var(--surface-sunken); object-fit: cover; color: var(--muted); font-size: var(--fs-12);
+}
+.kb-candidate-body { display: grid; gap: var(--sp-4); min-width: 0; }
+.kb-candidate-head { display: flex; flex-wrap: wrap; gap: var(--sp-8); align-items: center; min-width: 0; }
+.kb-candidate-latin { color: var(--muted); font-size: var(--fs-13); }
+.kb-candidate-reason { font-size: var(--fs-13); }
+.kb-disclaimer { margin: 0; font-size: var(--fs-12); color: var(--muted); }
+
+.kb-preview { display: grid; gap: var(--sp-12); min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.kb-preview p, .kb-preview h4 { margin: 0; }
+.kb-preview section { display: grid; gap: var(--sp-4); }
+.kb-preview h4 { font-size: var(--fs-14); font-weight: var(--fw-semibold); }
+.kb-preview .kb-media { margin: 0; border: 1px solid var(--line); border-radius: var(--r-6); overflow: hidden; background: var(--surface-sunken); }
+.kb-preview .kb-media-main { display: block; width: 100%; max-height: 360px; object-fit: contain; }
+.kb-preview .kb-media figcaption { display: grid; gap: var(--sp-4); padding: var(--sp-8) var(--sp-12); font-size: var(--fs-13); background: var(--surface); }
+.kb-preview .kb-media figcaption small { color: var(--muted); font-size: var(--fs-12); }
+.kb-preview .kb-media-kind { margin-right: var(--sp-8); color: var(--accent); font-size: var(--fs-12); }
+.kb-preview .kb-media-thumbs { display: flex; flex-wrap: wrap; gap: var(--sp-8); padding: 0 var(--sp-12) var(--sp-12); background: var(--surface); }
+.kb-preview .kb-media-thumbs button { padding: 0; border: 2px solid transparent; border-radius: var(--r-6); background: transparent; line-height: 0; }
+.kb-preview .kb-media-thumbs button[aria-pressed=true] { border-color: var(--accent); }
+.kb-preview .kb-media-thumbs img { width: 64px; height: 48px; object-fit: cover; }
+.kb-preview .kb-media-placeholder { padding: var(--sp-24); color: var(--muted); text-align: center; }
+.kb-preview-note { color: var(--muted); font-size: var(--fs-12); }
+
+/* 页面容器：上半区左发起、右结果（≤1100px 单栏），下半区识别记录 */
+.kb-page { display: grid; gap: var(--sp-24); min-width: 0; }
+.kb-top { display: grid; grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr); gap: var(--sp-20); align-items: start; min-width: 0; }
+@media (max-width: 1100px) { .kb-top { grid-template-columns: minmax(0, 1fr); } }
+.kb-top-start { min-width: 0; }
+.kb-start, .kb-live {
+  display: grid; gap: var(--sp-12); min-width: 0; padding: var(--sp-16);
+  border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); overflow-wrap: anywhere;
+}
+.kb-start p, .kb-live p { margin: 0; }
+.kb-records { display: grid; gap: var(--sp-12); min-width: 0; }
+.kb-records h3 { margin: 0; font-size: var(--fs-14); font-weight: var(--fw-semibold); }
+
+/* 详情抽屉：照片、基本信息、结果、判断各块之间留出间距 */
+.kb-job-detail { display: grid; gap: var(--sp-16); min-width: 0; }
+.kb-job-detail > section { display: grid; gap: var(--sp-8); min-width: 0; }
+.kb-job-detail > section > h4, .kb-job-detail > p { margin: 0; }
+.kb-job-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-4) var(--sp-12); margin: 0; font-size: var(--fs-13); }
+.kb-job-meta dt { color: var(--muted); }
+.kb-job-meta dd { margin: 0; overflow-wrap: anywhere; }
+.kb-review-line { margin: 0; color: var(--muted); font-size: var(--fs-13); }
+.kb-review-form { display: grid; gap: var(--sp-12); min-width: 0; margin: 0; padding: var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-6); }
+.kb-review-form legend { padding: 0 var(--sp-4); font-weight: var(--fw-semibold); }
+.kb-review-verdicts, .kb-review-actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); }
+.kb-review-wrong { display: grid; gap: var(--sp-12); min-width: 0; }
+.kb-review-choices { display: grid; gap: var(--sp-8); margin: 0; padding: 0; border: 0; min-width: 0; }
+.kb-review-choices legend { padding: 0; margin-bottom: var(--sp-4); font-size: var(--fs-13); color: var(--muted); }
+.kb-review-choice { display: flex; gap: var(--sp-8); align-items: center; }
