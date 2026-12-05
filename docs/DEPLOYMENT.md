@@ -2853,6 +2853,8 @@ sudo systemctl enable huahai-farm-kb-recognition      # 只开机自启，不 --
 ```
 
 随后 `deploy.py backend` 换代码时会给它加新 drop-in 并和其他单元一起重启（开关关着，空转）。
+**第一次带识别代码的发布如果自动回滚**：回滚目标（旧 release）没有 `src/huahai_iot_farm/kb_recognition_worker.py`，脚本会对这个单元 `systemctl disable --now`、
+不重启也不核对它，其余 10 个单元照常回滚并核对；这是预期行为。下次再发布含识别代码的版本时脚本会重新拉起它，开机自启要人工 `sudo systemctl enable huahai-farm-kb-recognition`。
 
 ### 17.4 nginx
 
@@ -2879,8 +2881,8 @@ sudo journalctl -u huahai-farm-kb-recognition -n 50 --no-pager   # 不应有 Tra
 ### 17.6 回退
 
 - **只停用功能**：两个文件的开关改回 `false`，重启 `huahai-iot-admin huahai-farm-kb-recognition`。已有记录、照片、用量都保留。
-- **回退代码**：切回不含识别代码的 release 之前，先 `sudo systemctl disable --now huahai-farm-kb-recognition`（旧代码没有这个任务）；
-  旧 release 里的 `deploy.py` 只认 10 个单元，按 `docs/operations/deploy-script.md` 回滚。nginx 的 6 条可留可删（留着时旧代码返回 404）。
+- **回退代码**：`deploy.py rollback backend` 回到不含识别代码的 release 时，会自动对 `huahai-farm-kb-recognition` 执行 `disable --now`（见 17.3）；
+  手动回滚同样要先停用它（`docs/operations/deploy-script.md`“手动回滚”）。旧 release 里的 `deploy.py` 只认 10 个单元。nginx 的 6 条可留可删（留着时旧代码返回 404）。
 - **回退迁移：先回代码，再回库**（反过来新代码会因启动检查全部起不来）。先回 091、092，再回 090：
 
 ```bash

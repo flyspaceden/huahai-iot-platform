@@ -93,6 +93,11 @@ UNITS: Tuple[str, ...] = (
 # 只加 drop-in、不重启的模板（没有实例在跑）
 TEMPLATE_UNITS: Tuple[str, ...] = ("huahai-farm-quality-reports@",)
 DROPIN_UNITS: Tuple[str, ...] = UNITS + TEMPLATE_UNITS
+# 新加的单元 → 它的代码在 release 里的标志文件。自动回滚时旧 release 没有这个文件（首次带上它的发布回滚到更早版本），
+# 就停用该单元而不是重启它（否则旧代码不认识这个任务，崩溃循环，回滚核对失败）；之后的发布照常重启它。
+UNIT_CODE_MARKERS: Dict[str, str] = {
+    "huahai-farm-kb-recognition": "src/huahai_iot_farm/kb_recognition_worker.py",
+}
 
 # git archive 精简包里的顶层路径（与 runbook B1 相同）
 PACKAGE_PATHS: Tuple[str, ...] = (
@@ -629,7 +634,7 @@ verify_units_on() {
 }
 '''
 
-# 回滚函数：删除本次新 drop-in → daemon-reload → 重启 10 单元 → 核对回到旧 release
+# 回滚函数：删除本次新 drop-in → daemon-reload → 停用旧 release 没有代码的新单元 → 重启其余单元 → 核对回到旧 release
 BACKEND_ROLLBACK_FN = r'''
 rollback_backend() {
   set +e
@@ -646,13 +651,23 @@ rollback_backend() {
     echo "  没有清单文件，未删除任何 drop-in"
   fi
   systemctl daemon-reload
+  # 旧 release 里没有代码的新单元：停用，不参与重启与核对
+  local mk mu mf
+  for mk in $UNIT_MARKERS; do
+    mu=${mk%%=*}; mf=${mk#*=}
+    if [ ! -e "$OLD_R/$mf" ]; then
+      echo "  $mu：旧 release 没有它的代码（缺 $mf），停用而不是重启（之后再发布含它的版本时由脚本重新拉起；开机自启需人工 systemctl enable $mu）"
+      systemctl disable --now "$mu"
+      UNITS=$(echo " $UNITS " | sed "s| $mu | |; s|^ *||; s| *$||")
+    fi
+  done
   restart_all
   sleep "$SETTLE"
   units
   if verify_units_on "$OLD_R" && healthz_ok; then
     rm -f "$V/rollback-failed"
     echo "@@ ROLLBACK=OK"
-    echo "回滚完成：11 个单元回到 $OLD_R（$(cat "$OLD_R/RELEASE-SHA.txt" 2>/dev/null)）"
+    echo "回滚完成：单元（$UNITS）回到 $OLD_R（$(cat "$OLD_R/RELEASE-SHA.txt" 2>/dev/null)）"
     return 0
   fi
   touch "$V/rollback-failed"
@@ -661,6 +676,10 @@ rollback_backend() {
   return 1
 }
 '''
+
+
+def unit_markers_var() -> str:
+    return " ".join(f"{u}={m}" for u, m in UNIT_CODE_MARKERS.items())
 
 
 def run_files(names: Names, run: str) -> List[Tuple[str, str]]:
@@ -876,6 +895,7 @@ def render_backend_script(cfg: Config, names: Names, probe: Probe, head: str, pk
     header = bash_vars(run_files(names, run) + [
         ("LOCK", cfg.lock_file),
         ("UNITS", " ".join(UNITS)),
+        ("UNIT_MARKERS", unit_markers_var()),
         ("PG_CONTAINER", cfg.pg_container),
         ("HEALTHZ_URL", cfg.healthz_url),
         ("VENV_PY", cfg.venv_python),
@@ -887,6 +907,7 @@ def render_backend_script(cfg: Config, names: Names, probe: Probe, head: str, pk
         ("NEW_ENV", names.api_env),
         ("V", names.backup_dir),
         ("DROPIN_LIST", names.dropin_list),
+        ("DROPIN_COUNT", str(len(DROPIN_UNITS))),
         ("OLD_R", probe.online_release),
         ("OLD_SHA", probe.online_sha),
         ("OLD_ENV", probe.online_envfile),
@@ -993,7 +1014,7 @@ cat "$V/units-before.txt"
 echo "契约（切换前）：$(cat "$V/contract-before.txt")"
 umask 022
 
-step "8/9 写 11 个新 drop-in（先记清单再写文件），daemon-reload，核对排序"
+step "8/9 写 $DROPIN_COUNT 个新 drop-in（先记清单再写文件），daemon-reload，核对排序"
 DROPINS_WRITTEN=1
 echo "@@ DROPINS_WRITTEN=1"
 while IFS='|' read -r n last new; do
@@ -1004,7 +1025,7 @@ while IFS='|' read -r n last new; do
   [ "$(ls -1 "$d" | grep '\.conf$' | sort | tail -n1)" = "$new" ] || die "$f 不是目录里排序最后的文件"
   echo "  $n z=$(expr "$new" : 'z*') $new"
 done <<< "$DROPIN_PLAN"
-[ "$(wc -l < "$DROPIN_LIST")" = 11 ] || die "新 drop-in 不是 11 个"
+[ "$(wc -l < "$DROPIN_LIST")" = "$DROPIN_COUNT" ] || die "新 drop-in 不是 $DROPIN_COUNT 个"
 systemctl daemon-reload
 while IFS='|' read -r n last new; do
   case "$n" in *@) continue ;; esac
@@ -1053,6 +1074,7 @@ def render_backend_rollback_script(cfg: Config, names: Names, run: str) -> str:
     header = bash_vars(run_files(names, run) + [
         ("LOCK", cfg.lock_file),
         ("UNITS", " ".join(UNITS)),
+        ("UNIT_MARKERS", unit_markers_var()),
         ("PG_CONTAINER", cfg.pg_container),
         ("HEALTHZ_URL", cfg.healthz_url),
         ("V", names.backup_dir),

@@ -50,6 +50,20 @@ class UnitsTest(unittest.TestCase):
         self.assertEqual(d.UNITS[0], "huahai-iot-admin")
         self.assertEqual(d.UNITS[-1], "huahai-farm-kb-recognition")
 
+    def test_dropin_count_follows_units(self):
+        # 11 个单元 + 1 个模板 = 12 个 drop-in；脚本里的数量核对取自 DROPIN_UNITS，不写死
+        self.assertEqual(len(d.DROPIN_UNITS), 12)
+        s = backend_script()
+        self.assertIn("DROPIN_COUNT=12\n", s)
+        self.assertIn('= "$DROPIN_COUNT" ] || die', s)
+        self.assertEqual(s.count("|zzzzz-fixx-20261204.conf"), 11)
+
+    def test_rollback_disables_unit_missing_in_old_release(self):
+        for s in (backend_script(), d.render_backend_rollback_script(CFG, NAMES, "r")):
+            self.assertIn("UNIT_MARKERS=huahai-farm-kb-recognition=src/huahai_iot_farm/kb_recognition_worker.py", s)
+            self.assertIn('systemctl disable --now "$mu"', s)
+            self.assertTrue(bash_syntax_ok(s))
+
 
 class DropinNameTest(unittest.TestCase):
     def test_one_more_z(self):
