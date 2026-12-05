@@ -60,7 +60,8 @@ export default function KbRecognitionPage({ client, company, userId, platformAdm
   return <section className="kb-page">
     <div className="kb-top">
       <div className="kb-top-start">{start}</div>
-      {canCreate && <KbLivePanel api={api} client={client} company={company} job={currentJob} disclaimer={config.disclaimer} retryAllowed={retryAllowed} onJobChanged={onJob} onOpenEntry={openEntry} />}
+      {/* 未开放时不显示结果面板（以免出现“点开始识别”的提示），记录照常可看 */}
+      {canCreate && config.enabled && <KbLivePanel api={api} client={client} company={company} job={currentJob} disclaimer={config.disclaimer} retryAllowed={retryAllowed} onJobChanged={onJob} onOpenEntry={openEntry} />}
     </div>
     <KbRecords api={api} client={client} company={company} config={config} units={units} retryAllowed={retryAllowed} refreshKey={0} updatedJob={updatedJob} onRetried={onJob} onOpenEntry={openEntry} />
     <KbEntryPreview target={entry} onClose={() => setEntry(null)} />

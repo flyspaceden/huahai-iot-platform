@@ -28,9 +28,12 @@ export function KbResultView({ job, disclaimer, onOpenEntry, showModel = false }
   if (job.state === 'QUEUED' || job.state === 'RUNNING') {
     // 排队/识别中也可能带 message（系统正自动换后备模型），照常显示，继续等
     return <div className="kb-result">
-      <div role="status" aria-live="polite"><strong>{job.state_label}…</strong></div>
+      {/* message 放进 status 区，读屏会播报（如换后备模型的提示） */}
+      <div role="status" aria-live="polite">
+        <strong>{job.state_label}…</strong>
+        {job.message && <p className="kb-result-hint">{job.message}</p>}
+      </div>
       <p className="kb-result-hint">通常几秒到十几秒</p>
-      {job.message && <p className="kb-result-hint">{job.message}</p>}
       {model}
     </div>
   }

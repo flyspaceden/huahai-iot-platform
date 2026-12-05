@@ -86,6 +86,14 @@ it('抽屉里没有 caps.review 时不出现判断按钮，判断行显示最新
   expect(within(dialog).queryByRole('button', { name: '说对了' })).toBeNull(); expect(within(dialog).queryByRole('button', { name: '重新识别' })).toBeNull()
 })
 
+it('抽屉里识别中的记录即使 caps.retry=true 也不出现重新识别', async () => {
+  const job = kbJob({ state: 'RUNNING', state_label: '识别中', result: null, created_by: { name: '丙', is_me: false }, caps: { retry: true, review: false } })
+  setup({ listJobs: vi.fn().mockResolvedValue({ items: [job], next_cursor: null }), getJob: vi.fn().mockResolvedValue(job) })
+  fireEvent.click(await screen.findByText('丙'))
+  const dialog = await screen.findByRole('dialog', { name: '识别详情' })
+  expect(await within(dialog).findByRole('button', { name: '刷新' })).toBeVisible(); expect(within(dialog).queryByRole('button', { name: '重新识别' })).toBeNull()
+})
+
 // 约定补充：说对了 + 库里没有（name=null）只显示「库里没有」；看不清显示「照片看不清」
 it.each([
   [{ verdict: 'CORRECT', answer: { type: 'NOT_IN_LIBRARY', name: null } }, '判断：说对了，正确答案：库里没有'],
