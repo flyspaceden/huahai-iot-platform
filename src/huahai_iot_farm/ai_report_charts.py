@@ -159,6 +159,11 @@ def _ref_line(d: Drawing, x0: float, x1: float, y: float, label: str, top: float
     _text(d, x1, ty, _fit(label, x1 - x0), color=MUTED, anchor="end")
 
 
+def _no_data(d: Drawing, x0: float, x1: float, bottom: float, top: float):
+    """整块绘图区没有任何数据时，在中央写“无数据”，不留空白。"""
+    _text(d, (x0 + x1) / 2, (bottom + top) / 2 - 3, "无数据", color=MUTED, anchor="middle")
+
+
 def _segments(xs: list[float], values: list[float | None], to_y) -> list[list[tuple[float, float]]]:
     """按 None 切段：缺数据处断开，绝不跨过空档连线。"""
     runs: list[list[tuple[float, float]]] = []
@@ -246,7 +251,7 @@ def completeness_chart(days: list[str], rows: list[dict]) -> Drawing:
                 )
             )
         overall = row.get("overall")
-        _text(d, WIDTH, y + 3, f"{overall}%" if overall is not None else "—", anchor="end")
+        _text(d, WIDTH, y + 3, f"{overall}%" if overall is not None else "无数据", anchor="end")
     # 图例
     x = x0
     legend = ((LEVEL_HIGH, "当日完整率 99% 以上"), (LEVEL_MID, "95%–99%"), (LEVEL_LOW, "低于 95%"))
@@ -344,6 +349,8 @@ def weather_chart(weather: dict) -> Drawing:
             d.add(Polygon([c for p in pts for c in p], fillColor=BAND, strokeColor=None))
         run = []
     _draw_line(d, xs, tmean, to_y, BLUE)
+    if not pool:
+        _no_data(d, x0, x1, bottom_a, top_a)
     for key, word, dy in (("tmax_period", "最高", 4), ("tmin_period", "最低", -10)):
         hit = _period_point(days, weather.get(key))
         v = _num(hit[1]) if hit else None
@@ -379,6 +386,8 @@ def weather_chart(weather: dict) -> Drawing:
             d.add(Rect(xs[i] - bar / 2, bottom_b, bar, h, fillColor=white, strokeColor=BLUE, strokeWidth=0.8))
         else:
             d.add(Rect(xs[i] - bar / 2, bottom_b, bar, h, fillColor=BLUE, strokeColor=None))
+    if all(v is None for v in mm):
+        _no_data(d, x0, x1, bottom_b, top_b)
     wet = [(v, i) for i, v in enumerate(mm) if v is not None and v > 0]
     if wet:
         v, i = max(wet)
@@ -396,6 +405,8 @@ def weather_chart(weather: dict) -> Drawing:
     to_y = _y_axis(d, x0, x1, bottom_c, top_c, _ticks(0, wind_top))
     _ref_line(d, x0, x1, to_y(WIND_LEVEL6), f"6 级风下限 {_fmt(WIND_LEVEL6)}", top_c)
     _draw_line(d, xs, wind, to_y, BLUE)
+    if all(v is None for v in wind):
+        _no_data(d, x0, x1, bottom_c, top_c)
     hit = _period_point(days, weather.get("wind_max_period"))
     v = _num(hit[1]) if hit else None
     if v is not None:
@@ -419,10 +430,16 @@ def line_charts(
 ) -> list[Drawing]:
     """一张最多 4 条线，超过的另起一张；所有分图共用同一纵轴范围便于对比。
 
-    ``refs`` 每项是 ``(数值, 说明文字)``，画成虚线；``color_index`` 让同一口塘在所有图里颜色不变。
+    ``refs`` 每项是 ``(数值, 说明文字)``，画成虚线；数值解析不了直接报错（防止顺序写反时标准线悄悄消失）。
+    ``color_index`` 让同一口塘在所有图里颜色不变；同一张图里两条线落到同一个色位时报错，
+    由调用方保证同图内色位互不相同。
     """
     values = [[_num(v) for v in vals] for _, vals in series]
-    ref_values = [(_num(v), str(label)) for v, label in refs]
+    ref_values = []
+    for v, label in refs:
+        if _num(v) is None:
+            raise ValueError(f"标准线数值无法解析：{v!r}（refs 每项应为 (数值, 说明文字)）")
+        ref_values.append((_num(v), str(label)))
     pool = [v for vs in values for v in vs if v is not None] + [v for v, _ in ref_values if v is not None]
     ticks = _ticks(min(pool, default=None), max(pool, default=None))
     out = []
@@ -430,8 +447,10 @@ def line_charts(
         chunk = []
         for pos, k in enumerate(range(start, min(start + MAX_LINES, len(series)))):
             name, raw = series[k]
-            slot = color_index[name] if color_index and name in color_index else pos
-            chunk.append((str(name), raw, values[k], HexColor(SERIES_COLORS[slot % len(SERIES_COLORS)])))
+            slot = (color_index[name] if color_index and name in color_index else pos) % len(SERIES_COLORS)
+            if slot in [c[4] for c in chunk]:
+                raise ValueError(f"同一张图里颜色重复：{name} 与另一条线都是第 {slot} 号色")
+            chunk.append((str(name), raw, values[k], HexColor(SERIES_COLORS[slot]), slot))
         out.append(_line_chart(title, unit, days, chunk, ref_values, ticks))
     return out
 
@@ -445,7 +464,7 @@ def _line_chart(title, unit, days, chunk, refs, ticks) -> Drawing:
     _text(d, x0, height - 12, heading, size=TITLE_SIZE)
     # 标题右侧的图例（墨色文字 + 色线），放不下就省略，线尾仍有名字
     lx = x0 + _width(heading, TITLE_SIZE) + 14
-    for name, _, _, color in chunk:
+    for name, _, _, color, _ in chunk:
         need = 15 + _width(name) + 10
         if lx + need > WIDTH:
             break
@@ -454,15 +473,19 @@ def _line_chart(title, unit, days, chunk, refs, ticks) -> Drawing:
         lx += need
     to_y = _y_axis(d, x0, x1, bottom, top, ticks)
     for value, label in refs:
-        if value is not None:
-            _ref_line(d, x0, x1, to_y(value), label, top)
+        _ref_line(d, x0, x1, to_y(value), label, top)
     xs = _day_xs(len(days), x0, x1)
     ends = []
-    for name, raw, vals, color in chunk:
+    for name, raw, vals, color, _ in chunk:
         _draw_line(d, xs, vals, to_y, color)
         last = next((i for i in range(min(len(vals), len(xs)) - 1, -1, -1) if vals[i] is not None), None)
         if last is not None:
-            ends.append([to_y(vals[last]), xs[last], to_y(vals[last]), f"{name} {raw[last]}", color])
+            ends.append([to_y(vals[last]), to_y(vals[last]), f"{name} {raw[last]}"])
+        else:
+            # 整期没数据的塘口：右侧写“名字 无数据”，排在最下面、不画引线
+            ends.append([bottom, None, f"{name} 无数据"])
+    if all(e[1] is None for e in ends):
+        _no_data(d, x0, x1, bottom, top)
     # 线尾标注：按高度排开，至少相隔 10，不出绘图区
     ends.sort(key=lambda e: -e[0])
     for k, e in enumerate(ends):
@@ -470,8 +493,11 @@ def _line_chart(title, unit, days, chunk, refs, ticks) -> Drawing:
     for k in range(len(ends) - 1, -1, -1):
         floor = bottom if k == len(ends) - 1 else ends[k + 1][0] + 10
         ends[k][0] = max(ends[k][0], floor)
-    for ly, px, py, label, color in ends:
-        d.add(Line(px + 2, py, x1 + 6, ly, strokeColor=color, strokeWidth=0.6))
+    # 引线只画在右侧空白里、用浅灰：从绘图区右边界起，绝不在数据区里补线
+    # （塘口提前停报时，最后一个点之后的空档保持空白）
+    for ly, py, label in ends:
+        if py is not None:
+            d.add(Line(x1 + 1, py, x1 + 6, ly, strokeColor=AXIS, strokeWidth=0.6))
         _text(d, x1 + 9, ly - 3, _fit(label, WIDTH - x1 - 9))
     _x_axis(d, days, xs, bottom)
     return d

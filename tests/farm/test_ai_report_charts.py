@@ -1,7 +1,8 @@
 """AI 分析报告五张图：断线、分组、颜色稳定、能渲染成 PDF。"""
 
+import pytest
 from reportlab.graphics import renderPDF
-from reportlab.graphics.shapes import PolyLine
+from reportlab.graphics.shapes import Line, PolyLine, String
 
 from huahai_iot_farm.ai_report_charts import completeness_chart, line_charts, weather_chart, wind_rose_chart
 
@@ -10,10 +11,19 @@ def polylines(d):
     return [n for n in d.getContents() if isinstance(n, PolyLine)]
 
 
+def texts(d):
+    return [n.text for n in d.getContents() if isinstance(n, String)]
+
+
 def test_line_chart_breaks_on_missing_days_and_never_bridges():
-    days = [f"2026-11-{d}" for d in range(17, 23)]
-    [d] = line_charts("溶解氧日最低值", "mg/L", days, [("1 号塘", ["5.6", "5.5", None, None, "5.3", "5.2"])])
+    days = [f"2026-11-{d}" for d in range(17, 25)]
+    # 中间缺两天、最后两天停报：断成两段，且停报后的空档里不能有任何彩色线
+    [d] = line_charts(
+        "溶解氧日最低值", "mg/L", days, [("1 号塘", ["5.6", "5.5", None, None, "5.3", "5.2", None, None])]
+    )
     assert len([p for p in polylines(d) if p.strokeColor.hexval() == "0x257de0"]) == 2
+    colored = [n for n in d.getContents() if isinstance(n, Line) and n.strokeColor.hexval() == "0x257de0"]
+    assert all(n.y1 > d.height - 20 for n in colored)  # 只剩标题行的图例短线
     assert renderPDF.drawToString(d)[:4] == b"%PDF"
 
 
@@ -46,3 +56,23 @@ def test_other_charts_render():
         weather_chart(weather),
     ):
         assert renderPDF.drawToString(d)[:4] == b"%PDF"
+
+
+def test_bad_input_raises_and_empty_data_says_no_data():
+    days = ["2026-11-17", "2026-11-18"]
+    with pytest.raises(ValueError):  # (说明, 数值) 写反
+        line_charts("溶解氧日最低值", "mg/L", days, [("1 号塘", ["5", "5"])], refs=[("标准", "5")])
+    with pytest.raises(ValueError):  # 同一张图两条线同色
+        line_charts(
+            "水温",
+            "℃",
+            days,
+            [("1 号塘", ["5", "5"]), ("2 号塘", ["5", "5"])],
+            color_index={"1 号塘": 0, "2 号塘": 4},
+        )
+    [d] = line_charts("水温", "℃", days, [("1 号塘", [None, None])])
+    assert "无数据" in texts(d)
+    rows = [{"key": "u1", "label": "1 号塘", "daily": [None, None], "overall": None}]
+    assert "无数据" in texts(completeness_chart(days, rows))
+    empty = weather_chart({"days": days, "rain": [None, None]})
+    assert texts(empty).count("无数据") == 3
