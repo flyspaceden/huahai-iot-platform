@@ -464,7 +464,15 @@ it.each([[['kb_recognition.create'], true], [['kb_recognition.review'], true], [
 - [ ] **Step 3: 类型检查** `npm run typecheck` → 无输出、退出码 0。
 - [ ] **Step 4: 构建** `npm run build:api` → 依次通过 validate-mode、`tsc -b`、`vite build`、`verify-css-order`、`verify-screen-map`（末行 `Existing map asset and lazy application reference verified`）。再确认知识库 JSON 没有进入 `FarmWorkspace` 首包：`ls -S dist/api/assets/*.js | head` 中含 `kbKnowledgeCatalog` 的应为独立 chunk（`grep -l "Ichthyophthirius" dist/api/assets/FarmWorkspace-*.js` 无结果）。
 - [ ] **Step 5: 密钥自查** `git diff origin/main --stat -- admin-web` 只含本计划「文件结构」与各任务 Files 列出的文件；`git diff origin/main -- admin-web | grep -inE "secret|api[_-]?key|token=|sk-"` 无命中（夹具里的 `X-Farm-Media-Grant` 假值除外）。
-- [ ] **Step 6: 本机界面走查（`npm run dev:farm`，连本地后端，后端计划完成后做）**：普通成员发起→看到结果与小字；技术员判对错（三种说错）；只看职责看不到分区；平台超管进入公司只能看/判；关开关显示「暂未开放」；显微照片能点开大图并新窗口看原尺寸。结果记录到交接说明，不替代自动测试。
+- [x] **Step 6: 本机界面走查（`npm run dev:farm`，连本地后端，后端计划完成后做）**：普通成员发起→看到结果与小字；技术员判对错（三种说错）；只看职责看不到分区；平台超管进入公司只能看/判；关开关显示「暂未开放」；显微照片能点开大图并新窗口看原尺寸。结果记录到交接说明，不替代自动测试。
+
+  **走查记录（2026-12-05，本机）**：实际用 `npm run dev:api` + `VITE_ADMIN_LOCAL_API=http://127.0.0.1:8942`（4192 端口，走真实 IAM 登录；`dev:farm` 不走 IAM 登录，不适用），后端为分支头 4ac7b12 的 IAM＋农事组合接口，独立本地库已按 090→092→091 迁移，识别进程用假模型（不读密钥、不联网）。全部通过：
+  - 养殖员：上传 2 张 2400×1800 JPEG → 开始识别 → 「识别中…」→ 候选（缩略图、学名、可能性标签、理由）+ 照片类型 + 免责小字；点候选打开条目预览（图片、症状、确认方法、用药去大屏提示）；点照片弹出大图，「在新窗口打开原图」为 `_blank`/`noreferrer`，原图 2400×1800；对「结果未知」记录点重新识别生成新记录。养殖员无判断按钮。
+  - 技术员：范围默认「全公司」；说错了 → 另一个条目（指环虫）/ 库里没有（不明寄生虫）/ 照片看不清，各显示「正确答案：…」；对「照片看不清」结果说对了；列表判断列随之更新。
+  - 只看：无「AI 识别」分区，页面未出现 403。
+  - 平台超管：只有记录区和「当前账号只能查看和判断识别记录。」，列表多「模型」列，详情无重新识别；说对了需从候选里选一个，保存后显示「（平台）」那条为最新判断。
+  - 关开关：显示「AI 识别暂未开放」，旧记录仍可看，详情不显示重新识别。
+  - 小问题（不影响使用，未改）：详情抽屉里照片缩略图与下方信息间距偏紧；开关关闭时「结果未知」记录的提示仍写「可以重新识别」（按钮已隐藏）；照片上传后的标签沿用通用文案「已校验，可用于业务记录」。
 
 ---
 
