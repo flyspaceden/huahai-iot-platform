@@ -49,10 +49,12 @@ CODE_MESSAGES = {
     "KB_RECOGNITION_INPUT_INVALID": "照片文件校验未通过，请重新上传后识别",
 }
 STATE_MESSAGES = {
-    "FAILED_BEFORE_ATTEMPT": "识别没有开始，可以重新识别",
-    "UNKNOWN": "识别结果未知，可以重新识别",
-    "INVALID_RESULT": "识别结果不合格，可以重新识别",
+    "FAILED_BEFORE_ATTEMPT": "识别没有开始",
+    "UNKNOWN": "识别结果未知",
+    "INVALID_RESULT": "识别结果不合格",
 }
+# 只有当前这个人此刻能重新识别（caps.retry）时才在失败提示后面加这句，避免开关关着或没权限时提示与按钮不一致
+RETRY_HINT = "，可以重新识别"
 # 库函数 HUAI_REASON:<码> → 接口错误
 DB_ERRORS = {
     "KB_RECOGNITION_PLATFORM_READONLY": ("平台管理员只能查看和判断识别结果，不能发起识别", 403),
@@ -191,13 +193,17 @@ def _seconds(value):
     return str(value)[:19] + "Z"
 
 
-def _message(row) -> str:
+def _message(row, can_retry: bool = False) -> str:
     state = row.get("state")
     if state in {"QUEUED", "RUNNING"}:
         return FALLBACK_MESSAGE if row.get("attempt_no") == 2 else ""
     if state == "SUCCEEDED":
         return ""
-    return CODE_MESSAGES.get(row.get("error_code") or "") or STATE_MESSAGES.get(state, "")
+    coded = CODE_MESSAGES.get(row.get("error_code") or "")
+    if coded:
+        return coded
+    base = STATE_MESSAGES.get(state, "")
+    return base + RETRY_HINT if base and can_retry else base
 
 
 def _result(row, knowledge, include_reasons):
@@ -234,6 +240,7 @@ def job_view(row: dict, *, actor, view: str, perms: frozenset[str], enabled: boo
     platform = view == "PLATFORM"
     state = row["state"]
     review = row.get("review")
+    can_retry = bool(enabled and CREATE in perms and not platform)
     output = {
         "job_id": row["job_id"],
         "species_key": row["species_key"],
@@ -244,7 +251,7 @@ def job_view(row: dict, *, actor, view: str, perms: frozenset[str], enabled: boo
         "origin": row["origin"],
         "state": state,
         "state_label": STATE_LABELS.get(state, ""),
-        "message": _message(row),
+        "message": _message(row, can_retry),
         "created_at": _seconds(row.get("created_at")),
         "finished_at": _seconds(row.get("finished_at")),
         "created_by": {"name": row.get("creator_name"), "is_me": str(row.get("created_by")) == str(actor)},
@@ -262,7 +269,7 @@ def job_view(row: dict, *, actor, view: str, perms: frozenset[str], enabled: boo
             "reviewed_at": _seconds(review.get("reviewed_at")),
         },
         "caps": {
-            "retry": bool(enabled and CREATE in perms and not platform),
+            "retry": can_retry,
             "review": bool((REVIEW in perms or platform) and state == "SUCCEEDED"),
         },
     }
