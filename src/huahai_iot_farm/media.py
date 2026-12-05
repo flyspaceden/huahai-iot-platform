@@ -101,6 +101,15 @@ upload_state='VERIFIED'""",
     )
     if not row:
         fail()
+    # 承保基地 AI 分析报告：保险公司版在养殖公司的任何接口都拿不到（含公司负责人）；
+    # 公司版只认库函数选中的那份报告最新版（ai_report_company_api.authorize_asset），
+    # 必须排在下面的“记录引用 / 上传者本人”等通用分支之前，免得绕过
+    if row.get("upload_purpose") == "AI_REPORT_INSURER":
+        fail()
+    if row.get("upload_purpose") == "AI_REPORT_COMPANY":
+        from .ai_report_company_api import authorize_asset as authorize_ai_report
+
+        return authorize_ai_report(tx, row, purpose=purpose)
     if row.get("upload_purpose") in {"LAB_REPORT", "QUALITY_REPORT", "REPORT_STANDARD_SOURCE"}:
         from .quality_reports import authorize_asset
 
