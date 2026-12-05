@@ -2850,13 +2850,16 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('far
 `upload_purpose` 改不了（有触发器拦着），只能删行。以超级用户或带 BYPASSRLS 的属主（表开着强制行级安全），在 080、079 回退之后、078 回退之前：
 
 ```bash
-# a) 先存清单（编号、公司、用途、状态、摘要），文件另行备份
-psql -X -d huahai_iot -Atc "COPY (SELECT asset_id, organization_id, upload_purpose, upload_state, sha256, byte_size, created_at FROM farm.media_assets WHERE upload_purpose IN ('AI_REPORT_INSURER','AI_REPORT_COMPANY')) TO STDOUT WITH CSV" \
+# a) 先存整行（全部列，恢复时要用），文件另行备份
+psql -X -d huahai_iot -Atc "COPY (SELECT * FROM farm.media_assets WHERE upload_purpose IN ('AI_REPORT_INSURER','AI_REPORT_COMPANY')) TO STDOUT WITH CSV" \
   > /root/ai_report_assets_$(date +%Y%m%d%H%M).csv
 # b) 按清单里 upload_state 为 VERIFIED 的编号，把私有文件目录下同名文件挪到备份目录（不要直接删）
-# c) 删行（单个事务；若被别的表的外键拒绝，说明有别的地方引用，停下来查，不要硬删）
-psql -X -v ON_ERROR_STOP=1 -d huahai_iot -c "BEGIN; DELETE FROM farm.media_assets WHERE upload_purpose IN ('AI_REPORT_INSURER','AI_REPORT_COMPANY'); COMMIT;"
+# c) 删行（单条语句本身就是一个事务；若被别的表的外键拒绝，说明有别的地方引用，停下来查，不要硬删）
+psql -X -v ON_ERROR_STOP=1 -d huahai_iot -c "DELETE FROM farm.media_assets WHERE upload_purpose IN ('AI_REPORT_INSURER','AI_REPORT_COMPANY')"
 ```
+
+- **c) 和 078 回退要紧接着执行。** c) 一旦执行，报告版本就指向不存在的文件行；这时如果改主意不回退 078、要往前继续用，
+  必须先用 a) 的清单和 b) 挪走的文件把这些行和文件恢复回去，否则已有报告都打不开。
 
 以上三步没有在库上演练过，第一次用前先在备份恢复出的演练库上走一遍。回退 078 后再执行 078：已有授权的保险期为空、所有公司回到没开通，要重新填 / 重新开；
 旧报告不会回来，任务会按保险期重新补出。
@@ -2864,13 +2867,34 @@ psql -X -v ON_ERROR_STOP=1 -d huahai_iot -c "BEGIN; DELETE FROM farm.media_asset
 #### 16.10.5 删测试保险公司前先清 AI 报告（`sql/ops/delete_insurer_test_data.sql` 的已知限制）
 
 `delete_insurer_test_data.sql` 写于 078 之前，不认识 AI 报告：这家保险公司一旦出过报告，`farm.ai_reports` 对授权和保险公司的外键会让脚本
-在删授权那一步失败、整体回滚（安全，但删不掉）；报告版本表只增不改，也不能直接 DELETE。在跑那个脚本之前，先单独清这家的 AI 报告
-（以超级用户或带 BYPASSRLS 的 `huahai_owner`，单个事务；先把 `COMMIT` 换成 `ROLLBACK` 试跑一遍看行数）：
+在删授权那一步失败、整体回滚（安全，但删不掉）；报告版本表只增不改，也不能直接 DELETE。在跑那个脚本之前，先单独清这家的 AI 报告：
+
+1. **先在后台把这家保险公司停用**（保险公司页 → 停用）。保险公司停用后，任务的排期（079 `farm.ai_report_grants` / `ai_report_enqueue`
+   要求保险公司 ACTIVE）不会再给它建报告；已排队的任务被领到时取数会报“不存在”并记失败、不再重试，所以清掉之后不会再冒出新报告。
+2. 再以超级用户或带 BYPASSRLS 的 `huahai_owner` 跑下面这段（单个事务；先把 `COMMIT` 换成 `ROLLBACK` 试跑一遍看行数）。
+   开头的检查照 `delete_insurer_test_data.sql`：编号、名称（与库里完全一致）都对，且已停用，才往下走，否则报错、什么都不改。
 
 ```bash
-psql -X -v ON_ERROR_STOP=1 -d huahai_iot -v insurer_id=<保险公司编号> <<'SQL'
+psql -X -v ON_ERROR_STOP=1 -d huahai_iot -v insurer_id=<保险公司编号> -v insurer_name='<保险公司名称>' <<'SQL'
 BEGIN;
 SET LOCAL lock_timeout = '5s';
+SELECT pg_catalog.set_config('ops.delete_insurer_id', :'insurer_id', true) AS insurer_id,
+       pg_catalog.set_config('ops.delete_insurer_name', :'insurer_name', true) AS insurer_name;
+DO $guard$
+DECLARE
+  v_insurer uuid := pg_catalog.current_setting('ops.delete_insurer_id')::uuid;
+  v_name text := pg_catalog.current_setting('ops.delete_insurer_name');
+  ins farm.insurers%ROWTYPE;
+BEGIN
+  SELECT * INTO ins FROM farm.insurers WHERE insurer_id = v_insurer;
+  IF NOT FOUND THEN RAISE EXCEPTION '保险公司 % 不存在', v_insurer; END IF;
+  IF ins.status <> 'SUSPENDED' THEN
+    RAISE EXCEPTION '保险公司「%」现在是 %，只能清已停用（SUSPENDED）的保险公司：先在平台后台停用', ins.name, ins.status;
+  END IF;
+  IF ins.name IS DISTINCT FROM v_name THEN
+    RAISE EXCEPTION '名称不符：编号 % 在库里叫「%」，参数 insurer_name 是「%」，未做任何改动', v_insurer, ins.name, v_name;
+  END IF;
+END $guard$;
 CREATE TEMP TABLE air_r ON COMMIT DROP AS SELECT report_id FROM farm.ai_reports WHERE insurer_id = :'insurer_id';
 CREATE TEMP TABLE air_a ON COMMIT DROP AS
   SELECT insurer_asset_id AS asset_id FROM farm.ai_report_versions WHERE report_id IN (SELECT report_id FROM air_r)
@@ -2889,6 +2913,10 @@ SQL
 ```
 
 - 删之前记下 `air_a` 里的文件编号，事务提交后把私有文件目录下这些同名文件挪走（不在库里就不会被下载到）。
+- 任务“内容没变、沿用旧版”时留下的 `upload_state='FAILED'` 文件行没有任何版本指向、只记了养殖公司，没法可靠地认出是哪家保险公司的，
+  这里不删；它们磁盘上没有文件、谁也下载不到，无害，回退 078 时由 16.10.4 的第 c) 步一并清掉。
+- **删掉一家保险公司可能改变养殖公司看到的是哪一串报告**：同一基地有几家保险公司各出一串时，公司只看排在最前的那一串（080 的规则）；
+  这家的报告删掉后，原来被它占住的窗口会改由下一家保险公司的报告顶上（公司版内容可能不同）。
 - 之后再照脚本头部的用法跑 `delete_insurer_test_data.sql`（先 `dry_run=1`）。
 - 这一段也没有在库上演练过；以后如果把它并进 `delete_insurer_test_data.sql`，要补本地库测试。
 
