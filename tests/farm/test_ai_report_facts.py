@@ -1,0 +1,470 @@
+"""Task 10：取数生成快照。用假的 tx 喂固定的行，不连库。"""
+
+import json
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+
+from huahai_iot_farm.ai_report_facts import extract
+from huahai_iot_farm.ai_report_stats import LOCAL
+
+POND = "00000000-0000-4000-8000-000000000001"
+POND2 = "00000000-0000-4000-8000-000000000002"
+STATION = "00000000-0000-4000-8000-0000000000aa"
+START, END = date(2026, 11, 17), date(2026, 12, 16)
+WINDOW_FROM = datetime.combine(START - timedelta(days=1), time(0), tzinfo=LOCAL)
+WINDOW_UNTIL = datetime.combine(END + timedelta(days=1), time(0), tzinfo=LOCAL)
+ALL = ["PROFILE", "READINGS", "DEVICES", "ALERTS", "RECORDS", "PHOTOS", "DOCUMENTS", "WEATHER"]
+
+
+def ms(at):
+    return int(at.timestamp() * 1000)
+
+
+CTX_ALL = {
+    "station": {"station_id": STATION, "name": "示例基地", "time_zone": "Asia/Shanghai"},
+    "insurer_name": "示例保险公司",
+    "company_name": "示例水产公司",
+    "company_enabled": True,
+    "categories": ALL,
+    "units": [{"unit_id": POND, "name": "1号塘", "code": "1"}],
+    "weather_versions": [
+        {"version": 3, "observed_point_ids": ["p"], "from_ms": ms(WINDOW_FROM), "until_ms": ms(WINDOW_UNTIL)}
+    ],
+}
+JOB = {
+    "job_id": "job",
+    "lease_token": "token",
+    "station_id": STATION,
+    "kind": "MONTH",
+    "index": 1,
+    "period_start": "2026-11-17",
+    "period_end": "2026-12-16",
+    "data_cutoff_at": datetime(2026, 12, 17, 6, tzinfo=LOCAL),
+}
+
+
+def hours(start=START, end=END, step=60):
+    at = datetime.combine(start, time(0), tzinfo=LOCAL)
+    last = datetime.combine(end + timedelta(days=1), time(0), tzinfo=LOCAL)
+    while at < last:
+        yield at
+        at += timedelta(minutes=step)
+
+
+def reading(code, at, value, *, unit=None, test_only=False, point="w1", source="DEVICE"):
+    frozen = {
+        "metric_code": code,
+        "value": str(value),
+        "quality": "GOOD",
+        "source_type": source,
+        "calibration_state": "VERIFIED",
+        "test_only": test_only,
+        "point_id": point,
+    }
+    if unit is not None:
+        frozen["unit"] = unit
+    return {
+        "event_id": f"{code}-{point}-{ms(at)}",
+        "observed_at_ms": ms(at),
+        "received_at": at,
+        "frozen": frozen,
+        "provenance": {"resolution_state": "RESOLVED"},
+        "channel": {"asset_id": "probe-1", "metric_code": code},
+    }
+
+
+def do_rows(low_on=None, start="2026-11-17", test_only=False):
+    rows = []
+    for at in hours(date.fromisoformat(start)):
+        value = Decimal("6.5")
+        if low_on and at.date().isoformat() == low_on and 3 <= at.hour <= 5:
+            value = Decimal("2.6")
+        rows.append(reading(41206, at, value, test_only=test_only))
+    return rows
+
+
+def temp_rows():
+    return [reading(41201, at, "21.0") for at in hours()]
+
+
+def ph_rows():
+    return [reading(41202, at, "7.6") for at in hours()]
+
+
+def weather_rows(rain_on=None, wind=None, hot_on=None):
+    """整点气象读数：期初前一天 20 时起到期末次日 0 点。rain_on={气象日: 当日雨量}。"""
+    rain_on = {date.fromisoformat(k): Decimal(v) for k, v in (rain_on or {}).items()}
+    rows, total = [], Decimal(0)
+    at = datetime.combine(START - timedelta(days=1), time(19), tzinfo=LOCAL)
+    while at < WINDOW_UNTIL:
+        wday = at.date() + timedelta(days=1) if at.hour > 20 or (at.hour == 20 and at.minute) else at.date()
+        # 雨量摊在当日 1 时到 6 时这 6 个整点上
+        if wday in rain_on and at.date() == wday and 1 <= at.hour <= 6:
+            total += rain_on[wday] / 6
+        weather = "WEATHER_OBSERVED"
+        tmax = "36.4" if hot_on and at.date().isoformat() == hot_on and at.hour == 14 else "22.0"
+        rows += [
+            reading(41101, at, tmax, unit="℃", source=weather),
+            reading(41102, at, "70", unit="%", source=weather),
+            reading(
+                41104,
+                at,
+                (wind or {}).get(at.date().isoformat(), "2.5") if at.hour == 12 else "2.0",
+                unit="m/s",
+                source=weather,
+            ),
+            reading(41115, at, "90", unit="°", source=weather),
+            reading(41117, at, total.quantize(Decimal("0.01")), unit="mm", source=weather),
+        ]
+        at += timedelta(hours=1)
+    return rows
+
+
+ALERT_HANDLED = {
+    "event_id": "a1",
+    "unit_id": POND,
+    "kind": "WATER",
+    "metric_code": 41206,
+    "severity": "WARNING",
+    "condition": "RECOVERED",
+    "triggered_at": datetime(2026, 11, 24, 3, 10, tzinfo=LOCAL),
+    "recovered_at": datetime(2026, 11, 24, 5, 50, tzinfo=LOCAL),
+    "closed_at": None,
+    "peak_value": Decimal("2.6"),
+    "last_value": Decimal("2.6"),
+    "threshold_text": "低于 4 mg/L",
+    "handled_at": datetime(2026, 11, 24, 3, 30, tzinfo=LOCAL),
+    "measures": ["AERATOR_ON"],
+}
+
+
+class Store:
+    org = "org"
+
+    def __init__(self, context, water=None, weather=None, alerts=(), records=(), photos=(), profiles=()):
+        self.context = context
+        self.water = water or {}
+        self.weather = weather or []
+        self.alerts = list(alerts)
+        self.records = list(records)
+        self.photos = list(photos)
+        self.profiles = list(profiles)
+        self.calls = []
+
+    def one(self, sql, params=()):
+        assert "ai_report_context" in sql
+        return {"value": self.context}
+
+    def all(self, sql, params=()):
+        self.calls.append(sql)
+        if "ai_report_channel_rows" in sql:
+            job, token, unit, since, until = params
+            assert (job, token) == ("job", "token")
+            # 079 的约束：时间范围在报告窗口内、单次最多 31 天
+            assert ms(WINDOW_FROM) <= since < until <= ms(WINDOW_UNTIL)
+            assert until - since <= 31 * 86400000
+            rows = [r for r in self.water.get(unit, []) if since <= r["observed_at_ms"] < until]
+            return sorted(rows, key=lambda r: (r["observed_at_ms"], r["event_id"]))
+        if "ai_report_weather_rows" in sql:
+            job, token, station, version, since, until = params
+            assert station == STATION and version == 3
+            assert ms(WINDOW_FROM) <= since < until <= ms(WINDOW_UNTIL)
+            assert until - since <= 31 * 86400000
+            rows = [r for r in self.weather if since <= r["observed_at_ms"] < until]
+            return sorted(rows, key=lambda r: (r["observed_at_ms"], r["event_id"]))
+        if "FROM farm.alerts" in sql:
+            assert "handled_by" not in sql and "note" not in sql
+            return [dict(a) for a in self.alerts]
+        if "FROM farm.production_units" in sql:
+            return [p for p in self.profiles if "area_value" in p]
+        if "FROM farm.production_events" in sql:
+            return list(self.records)
+        if "FROM farm.unit_cycles" in sql:
+            return [p for p in self.profiles if "species" in p]
+        if "FROM farm.photo_records" in sql:
+            return list(self.photos)
+        raise AssertionError(sql)
+
+
+def test_snapshot_from_one_pond_and_a_weather_station():
+    tx = Store(
+        context=CTX_ALL,
+        water={POND: do_rows(low_on="2026-11-24") + temp_rows() + ph_rows()},
+        weather=weather_rows(rain_on={"2026-11-23": "31.8"}),
+        alerts=[ALERT_HANDLED],
+    )
+    p = extract(tx, JOB)
+    assert p["schema"] == "ai-report-facts-v1" and p["units"][0]["alias"] == "塘口A"
+    assert p["water"]["units"][0]["do"]["min"] == "2.6"
+    assert p["weather"]["hazards"][0] == {
+        "day": "2026-11-23",
+        "label": "大雨",
+        "text": "日雨量 31.8 mm",
+        "standard": "GB/T 28592-2012",
+    }
+    assert p["alerts"]["items"][0]["measures"] == ["开增氧机"]
+    assert "handled_by" not in json.dumps(p) and "note" not in json.dumps(p)
+
+
+def test_snapshot_details_follow_contract_b():
+    tx = Store(
+        context=CTX_ALL,
+        water={POND: do_rows(low_on="2026-11-24") + temp_rows() + ph_rows()},
+        weather=weather_rows(
+            rain_on={"2026-11-23": "31.8"}, wind={"2026-12-09": "12.4"}, hot_on="2026-11-30"
+        ),
+        alerts=[ALERT_HANDLED],
+        profiles=[
+            {"unit_id": POND, "area_value": Decimal("3.20"), "area_unit": "亩"},
+            {"unit_id": POND, "species": "罗非鱼"},
+        ],
+    )
+    beats = []
+    p = extract(tx, JOB, heartbeat=lambda: beats.append(1))
+    assert beats
+    assert p["categories"] == ALL and p["kind"] == "MONTH" and p["index"] == 1
+    assert p["period"] == {"start": "2026-11-17", "end": "2026-12-16", "data_from": None}
+    assert p["station_name"] == "示例基地"
+    unit = p["units"][0]
+    assert unit["name"] == "1号塘" and unit["species"] == "罗非鱼" and unit["area"] == "3.2 亩"
+    assert unit["devices"] == "水质探头 1、气象站（共用）"
+    assert unit["completeness"] == "100.0" and unit["alerts"] == 1
+    rows = p["completeness"]["rows"]
+    assert [r["key"] for r in rows] == ["u1", "weather"] and len(rows[0]["daily"]) == 30
+    assert p["completeness"]["overall"] == "100.0"
+    water = p["water"]
+    assert water["units"][0]["do"]["below3_days"] == ["2026-11-24"]
+    assert water["units"][0]["do"]["below3_minutes"] == 180
+    assert water["units"][0]["ph"] == {"min": "7.6", "max": "7.6", "days_out": 0}
+    assert water["do_daily_min"]["u1"][7] == "2.6" and len(water["temp_daily_mean"]["u1"]) == 30
+    w = p["weather"]
+    assert w["valid_days"] == 30 and w["rain_total"] == "31.8" and w["rain_days"] == 1
+    assert w["rain"][6] == {"mm": "31.8", "incomplete": False} and w["rain_unassigned"] == "0.0"
+    assert w["humidity_mean"] == "70" and w["tmax_period"] == {"value": "36.4", "day": "2026-11-30"}
+    assert w["wind_max_period"] == {"value": "12.4", "day": "2026-12-09"}
+    assert len(w["wind_rose"]) == 16 and w["wind_rose"][4] == "1.0000"
+    labels = [(h["day"], h["label"]) for h in w["hazards"]]
+    assert labels == [("2026-11-23", "大雨"), ("2026-11-30", "高温日"), ("2026-12-09", "大风")]
+    assert w["hazards"][2]["text"] == "瞬时最大风速 12.4 m/s，参照 6 级"
+    assert p["review"] == [
+        "大雨 1 天（11-23，31.8 mm）",
+        "瞬时最大风速参照 6 级 1 天（12-09）",
+        "高温日 1 天（11-30）",
+        "溶解氧低于 3 mg/L 1 天（1号塘，11-24）",
+    ]
+    item = p["alerts"]["items"][0]
+    assert item == {
+        "opened_at": "2026-11-24 03:10",
+        "unit": "1号塘",
+        "text": "溶解氧偏低 2.6 mg/L",
+        "severity": "预警",
+        "handled_at": "2026-11-24 03:30",
+        "measures": ["开增氧机"],
+    }
+    assert p["alerts"]["total"] == 1 and p["alerts"]["handled"] == 1
+    codes = [s["code"] for s in p["standards"]]
+    assert codes[0] == "GB 11607-89" and "GB/T 28592-2012" in codes and "GB/T 35221-2017" in codes
+    assert p["missing"] == [] and p["records"] is None and p["photos"] == []
+    assert "ai" not in p
+
+
+def test_closed_categories_leave_no_key_and_missing_data_is_null():
+    tx = Store(
+        context=dict(CTX_ALL, categories=["PROFILE", "DOCUMENTS", "READINGS", "WEATHER"]),
+        water={POND: do_rows()},
+        weather=[],
+    )
+    p = extract(tx, JOB)
+    assert "alerts" not in p and "records" not in p and "photos" not in p
+    assert p["weather"] is None and p["water"]["units"][0]["ph"] is None
+    assert "alerts" not in p["units"][0] and p["units"][0]["devices"] is None
+    assert "气象站 本期无数据" in p["missing"]
+    assert not any("alerts" in sql or "photo" in sql or "production_events" in sql for sql in tx.calls)
+
+
+def test_weather_not_granted_leaves_no_weather_trace():
+    tx = Store(
+        context=dict(CTX_ALL, categories=[c for c in ALL if c != "WEATHER"]),
+        water={POND: do_rows() + temp_rows() + ph_rows()},
+        weather=weather_rows(rain_on={"2026-11-23": "31.8"}),
+    )
+    p = extract(tx, JOB)
+    text = json.dumps(p, ensure_ascii=False)
+    assert "weather" not in p and "气象" not in text and "雨" not in text and "风" not in text
+    assert [r["key"] for r in p["completeness"]["rows"]] == ["u1"]
+    assert p["units"][0]["devices"] == "水质探头 1"
+    assert [s["code"] for s in p["standards"]] == ["GB 11607-89"]
+    assert not any("ai_report_weather_rows" in sql for sql in tx.calls)
+
+
+def test_weather_rows_with_wrong_unit_are_dropped():
+    rows = [r for r in weather_rows() if r["frozen"]["metric_code"] != 41101]
+    at = datetime(2026, 11, 20, 12, tzinfo=LOCAL)
+    rows.append(reading(41101, at, "71.6", unit="℉", source="WEATHER_OBSERVED"))
+    tx = Store(context=CTX_ALL, water={}, weather=rows)
+    p = extract(tx, JOB)
+    assert p["weather"]["tmax_period"] == {"value": None, "day": None}
+    assert all(v is None for v in p["weather"]["tmax"])
+
+
+def test_only_test_or_bad_readings_means_no_report():
+    tx = Store(context=CTX_ALL, water={POND: do_rows(test_only=True)}, weather=[])
+    assert extract(tx, JOB) is None
+
+
+def test_late_start_is_stated():
+    tx = Store(context=CTX_ALL, water={POND: do_rows(start="2026-11-25")}, weather=[])
+    p = extract(tx, JOB)
+    assert p["period"]["data_from"] == "2026-11-25"
+    # 第一条读数之前的日子不算完整率
+    assert p["completeness"]["rows"][0]["daily"][:8] == [None] * 8
+    assert p["units"][0]["completeness"] == "100.0"
+
+
+TWO_PONDS = dict(
+    CTX_ALL,
+    units=[
+        {"unit_id": POND2, "name": "2号塘", "code": "2"},
+        {"unit_id": POND, "name": "1号塘", "code": "1"},
+    ],
+)
+DAY = datetime(2026, 12, 12, 9, tzinfo=LOCAL)
+
+
+def record(rid, event, lines, primary=None, feed="0"):
+    return {
+        "revision_id": rid,
+        "occurred_at": DAY,
+        "event_type": event,
+        "lines": [{"unit_id": u, "direction": d, "count_value": c} for u, d, c in lines],
+        "primary_unit_id": primary,
+        "feed_kg": feed,
+    }
+
+
+def test_units_sorted_by_name_records_and_photos():
+    records = [
+        record("r1", "FEED", [(POND, "OBSERVATION", None)], primary=POND, feed="60.500"),
+        record("r2", "MORTALITY", [(POND, "OUT", "12.000"), (POND2, "OBSERVATION", "99.000")]),
+        record("r3", "HARVEST", [(POND, "OUT", "500.000"), (POND2, "OBSERVATION", None)]),
+        # 多塘共用的投喂：整条记在主塘（2号塘）
+        record("r4", "FEED", [(POND, "OBSERVATION", None), (POND2, "OBSERVATION", None)], POND2, "30"),
+        record("r5", "TRANSFER", [(POND, "OUT", "100.000"), (POND2, "IN", "100.000")]),
+    ]
+    photos = [
+        {
+            "asset_id": f"asset-{i}",
+            "unit_id": POND2,
+            "effective_capture_at": datetime(2026, 11, 18, 8, tzinfo=LOCAL) + timedelta(days=i),
+        }
+        for i in range(10)
+    ]
+    tx = Store(
+        context=TWO_PONDS,
+        water={POND: do_rows(), POND2: do_rows()},
+        weather=[],
+        records=records,
+        photos=photos,
+    )
+    p = extract(tx, JOB)
+    assert [(u["key"], u["alias"], u["name"]) for u in p["units"]] == [
+        ("u1", "塘口A", "1号塘"),
+        ("u2", "塘口B", "2号塘"),
+    ]
+    assert p["records"]["units"][0] == {
+        "key": "u1",
+        "feed_kg": "60.5",
+        "feed_days": 1,
+        "dead_count": 12,
+        "events": "12-12 捕捞、12-12 转出",
+    }
+    # 观察行不算死亡、不算捕捞
+    assert p["records"]["units"][1] == {
+        "key": "u2",
+        "feed_kg": "30",
+        "feed_days": 1,
+        "dead_count": 0,
+        "events": "12-12 转入",
+    }
+    assert p["missing"] == ["气象站 本期无数据"]  # 没有投喂缺数说明
+    assert len(p["photos"]) == 6
+    assert p["photos"][0] == {"asset_id": "asset-0", "taken_at": "2026-11-18 08:00", "unit": "2号塘"}
+    assert p["photos"][-1]["asset_id"] == "asset-9"
+
+
+def test_shared_feed_without_primary_pond_is_null_not_zero():
+    records = [
+        record("r1", "FEED", [(POND, "OBSERVATION", None)], primary=POND, feed="10"),
+        record("r2", "FEED", [(POND, "OBSERVATION", None), (POND2, "OBSERVATION", None)], None, "30"),
+    ]
+    tx = Store(context=TWO_PONDS, water={POND: do_rows()}, weather=[], records=records)
+    p = extract(tx, JOB)
+    for row in p["records"]["units"]:
+        assert row["feed_kg"] is None and row["feed_days"] is None
+    assert "1号塘、2号塘 有投喂记录找不到主塘，投喂量未计" in p["missing"]
+
+
+def test_device_and_critical_alerts_are_formatted():
+    # farm.alerts 没有来源或测试标记列：读出的行一律标 ALERT_ENGINE，partition_alerts 不会排除任何一条；
+    # 这里只验证设备离线和严重级别的写法
+    other = dict(
+        ALERT_HANDLED,
+        event_id="a2",
+        unit_id=POND,
+        kind="DEVICE",
+        metric_code=None,
+        severity="CRITICAL",
+        handled_at=None,
+        measures=None,
+    )
+    tx = Store(context=CTX_ALL, water={POND: do_rows()}, weather=[], alerts=[ALERT_HANDLED, other])
+    p = extract(tx, JOB)
+    assert p["alerts"]["total"] == 2 and p["alerts"]["handled"] == 1
+    assert p["alerts"]["items"][1] == {
+        "opened_at": "2026-11-24 03:10",
+        "unit": "1号塘",
+        "text": "设备离线",
+        "severity": "严重",
+        "handled_at": None,
+        "measures": [],
+    }
+
+
+def test_period_peak_uses_only_in_period_readings():
+    # 预警跨出本期：峰值改用本期内读数的最差值
+    early = dict(
+        ALERT_HANDLED,
+        triggered_at=datetime(2026, 11, 10, 3, tzinfo=LOCAL),
+        recovered_at=datetime(2026, 11, 17, 2, 30, tzinfo=LOCAL),
+        peak_value=Decimal("1.1"),
+    )
+    tx = Store(context=CTX_ALL, water={POND: do_rows()}, weather=[], alerts=[early])
+    p = extract(tx, JOB)
+    assert p["alerts"]["items"][0]["text"] == "溶解氧偏低 6.5 mg/L"
+
+
+def test_weather_completeness_counts_hours_not_readings():
+    # 每 5 分钟一条，但只覆盖 11-20 的 10 点到 12 点：当天只有 2 个小时有数据
+    rows = []
+    at = datetime(2026, 11, 20, 10, tzinfo=LOCAL)
+    while at < datetime(2026, 11, 20, 12, tzinfo=LOCAL):
+        rows.append(reading(41101, at, "20.0", unit="℃", source="WEATHER_OBSERVED"))
+        at += timedelta(minutes=5)
+    tx = Store(context=CTX_ALL, water={POND: do_rows()}, weather=rows)
+    p = extract(tx, JOB)
+    row = p["completeness"]["rows"][1]
+    assert row["key"] == "weather" and row["daily"][3] == "8.3"
+    # 整期：自 11-20 起 27 天，只有 2 个小时
+    assert row["overall"] == "0.3"
+
+
+def test_second_rain_point_is_noted_in_missing():
+    rows = weather_rows(rain_on={"2026-11-23": "31.8"})
+    at = datetime(2026, 11, 21, 8, tzinfo=LOCAL)
+    rows += [
+        reading(41117, at + timedelta(hours=i), "1.0", unit="mm", source="WEATHER_OBSERVED", point="w2")
+        for i in range(3)
+    ]
+    p = extract(Store(context=CTX_ALL, water={POND: do_rows()}, weather=rows), JOB)
+    assert p["weather"]["rain_total"] == "31.8"
+    assert "气象站 有多个雨量点位同时有数据，只用了其中读数最多的一个" in p["missing"]
