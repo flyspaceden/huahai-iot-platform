@@ -1174,6 +1174,10 @@ class KoiFishPhotoVoid(KoiCommand):
     """作废一张鱼照片（只作废不删除）。"""
 
 
+class KoiPhotoScoreIn(KoiCommand):
+    """给一张鱼照片发起品相评分：只有命令编号；鱼、品种、体长都取照片此刻的值（koi_scores.request）。"""
+
+
 class KoiFishPhotoLength(KoiCommand):
     """补填 / 改 / 清空照片上的体长（null = 清空）；范围由 koi_fish_photos 核验。"""
 

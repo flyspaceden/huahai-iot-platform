@@ -785,6 +785,7 @@ git commit -m "feat(kb-recognition): 训练数据导出命令"
 
 **Files:**
 - Modify: `scripts/release/deploy.py:79-91`（`UNITS` 加 `"huahai-farm-kb-recognition"`，注释“10 个”改“11 个”，同文件其他“10 个单元”字样同改）
+  - **合并 main 后改为**：main 已有锦鲤评分的“可选单元”机制（`OPTIONAL_UNITS` / `OPTIONAL_UNIT_CODE`），识别单元改列为可选单元，不进 `UNITS`、不作为发布闸门；部署步骤见 `docs/DEPLOYMENT.md` 第 18 节。
 - Modify: `scripts/release/test_deploy.py`（随单元数调整的断言）
 - Modify: `docs/DEPLOYMENT.md`（`:2007` 环境文件对照表、`:2016-2018` 单元循环、`:2260` 任务单元列表各加新单元；新增一节「病虫害拍照识别」）
 - Test: `tests/farm/test_kb_recognition_deploy_doc.py`

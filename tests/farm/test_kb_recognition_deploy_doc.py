@@ -1,4 +1,4 @@
-"""AI 拍照识别 Task 9：发布单元清单含识别单元，部署文档写全迁移回退、开关、后备模型、用量与导出。"""
+"""AI 拍照识别 Task 9：识别单元是发布脚本的可选单元（不作为闸门），部署文档写全迁移回退、开关、后备模型、用量与导出。"""
 
 import importlib.util
 import sys
@@ -19,7 +19,8 @@ def _load_deploy():
 
 def test_deploy_units_and_doc():
     d = _load_deploy()
-    assert "huahai-farm-kb-recognition" in d.UNITS
+    assert "huahai-farm-kb-recognition" in d.OPTIONAL_UNITS and "huahai-farm-kb-recognition" not in d.UNITS
+    assert d.OPTIONAL_UNIT_CODE["huahai-farm-kb-recognition"] == "src/huahai_iot_farm/kb_recognition_worker.py"
     doc = (ROOT / "docs/DEPLOYMENT.md").read_text(encoding="utf-8")
     assert "090_kb_recognition_down.sql" in doc and "092_kb_recognition_queue_down.sql" in doc
     assert "091_kb_recognition_permissions_down.sql" in doc and "model_usage_records" in doc
