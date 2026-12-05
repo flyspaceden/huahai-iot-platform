@@ -11,9 +11,10 @@
   下载时重新调一次 farm.insurer_ai_report_asset，为 NULL 一律 404。
 - 可见性全部由库判（farm.insurer_ai_report_visible：授权在效、含 DOCUMENTS、塘仍全在授权里、
   快照种类是授权种类的子集…），这里不缓存、不另算。
-- 平台预览（as_insurer）和保险公司的大屏幕账号：080 的函数按 farm.actor() 认保险人员，
-  这两种身份都没有业务人员，库里看不到任何报告；为不把“看不到”伪装成“没有报告”，
-  这三条路由对它们一律 404（等库函数支持后再放开）。
+- 平台预览（as_insurer，只有平台超管的电脑会话能用）：三条路由都改调 080 的预览函数
+  farm.insurer_ai_reports_preview / farm.insurer_ai_report_asset_preview，看到的与这家保险公司的人完全一样；
+  预览换到的凭据里记 as_insurer，下载按它（不按下载请求的查询参数）重做判定，同 insurer_media。
+- 保险公司的大屏幕账号：080 只认保险人员本人和平台预览，大屏幕账号一律 404。
 - 不是保险人员、会话无效等一律沿用 ctx.who：拿不到 404，会话失效 401。"""
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from uuid import UUID
 from fastapi import Request
 from fastapi.responses import FileResponse
 
+from . import insurer_access
 from .ai_report_periods import LOCAL, TITLES, Period, next_month, period_label
 from .insurer_media import GRANT_HEADER, GRANT_SECONDS, _actor_claim, _same_session
 from .repository import fail
@@ -46,15 +48,21 @@ def _clock() -> datetime:
     return datetime.now(LOCAL)
 
 
-def _only_people(actor, as_insurer) -> None:
-    """平台预览和大屏幕账号：库函数认不出保险人员，一律 404（见模块说明）。"""
-    if as_insurer is not None or actor.get("insurer_display") is True or not actor.get("user_id"):
+def _no_display(actor, as_insurer) -> None:
+    """大屏幕账号一律 404（见模块说明）；本人查看还必须有业务人员。"""
+    if as_insurer is None and (actor.get("insurer_display") is True or not actor.get("user_id")):
         fail()
 
 
-def _read(ctx, actor, sql, params=()):
-    """身份级只读事务里调一个 080 的函数（同 insurer_access._lookup 的开法）。"""
-    return ctx.service.run(actor, None, lambda tx: tx.one(sql, params)["value"], read_only=True)
+def _read(actor, as_insurer, ctx, own_sql, preview_sql, params=()):
+    """身份级只读事务里调一个 080 的函数（同 insurer_access._lookup / resolve 的开法）。
+    平台预览：事务身份换成 insurer_access._tx_actor（不带业务身份，带平台超管和电脑会话），调预览函数。"""
+    if as_insurer is None:
+        return ctx.service.run(actor, None, lambda tx: tx.one(own_sql, params)["value"], read_only=True)
+    preview = insurer_access._tx_actor(actor, as_insurer)
+    return ctx.service.run(
+        preview, None, lambda tx: tx.one(preview_sql, (as_insurer, *params))["value"], read_only=True
+    )
 
 
 def _report_item(row) -> dict:
@@ -141,14 +149,21 @@ def _claims(ctx, token) -> dict:
         if type(claims.get("exp")) is not int:
             fail()
         UUID(str(claims["report"]))
+        if claims.get("as_insurer") is not None:
+            UUID(str(claims["as_insurer"]))
         return claims
     except (ValueError, KeyError, TypeError):
         fail()
 
 
-def _asset(ctx, actor, report_id) -> dict:
+def _asset(ctx, actor, as_insurer, report_id) -> dict:
     """此刻可见的保险公司版文件；不可见（库函数返回 NULL）一律 404。"""
-    found = _read(ctx, actor, "SELECT farm.insurer_ai_report_asset(%s) AS value", (str(report_id),))
+    found = _read(
+        actor, as_insurer, ctx,
+        "SELECT farm.insurer_ai_report_asset(%s) AS value",
+        "SELECT farm.insurer_ai_report_asset_preview(%s,%s) AS value",
+        (str(report_id),),
+    )
     if not found:
         fail()
     return found
@@ -159,16 +174,20 @@ def install(router, ctx):
     def insurer_ai_reports(request: Request):
         as_insurer = ctx.preview(request)
         actor, _insurer, _units = ctx.who(request, as_insurer=as_insurer)
-        _only_people(actor, as_insurer)
-        listed = _read(ctx, actor, "SELECT farm.insurer_ai_reports() AS value") or {}
+        _no_display(actor, as_insurer)
+        listed = _read(
+            actor, as_insurer, ctx,
+            "SELECT farm.insurer_ai_reports() AS value",
+            "SELECT farm.insurer_ai_reports_preview(%s) AS value",
+        ) or {}
         return ctx.result(request, {"items": group_reports(listed, _clock())})
 
     @router.post("/insurer/ai-reports/{report_id}/access")
     def insurer_ai_report_access(request: Request, report_id: UUID):
         as_insurer = ctx.preview(request)
         actor, insurer, _units = ctx.who(request, as_insurer=as_insurer, write=True)
-        _only_people(actor, as_insurer)
-        _asset(ctx, actor, report_id)
+        _no_display(actor, as_insurer)
+        _asset(ctx, actor, as_insurer, report_id)
         admin = bool(actor.get("admin_user_id"))
         if admin and not actor.get("admin_session_id"):
             fail("AUTH_REQUIRED", "电脑端查看必须使用当前登录", 401)
@@ -182,6 +201,8 @@ def install(router, ctx):
             "admin_user_id": str(actor["admin_user_id"]) if admin else None,
             "admin_session_id": str(actor["admin_session_id"]) if admin else None,
             "insurer": str(insurer["insurer_id"]),
+            # 平台预览时记下预览的保险公司；下载按它（不按下载请求的查询参数）重做判定
+            "as_insurer": as_insurer,
             "exp": int(_now()) + GRANT_SECONDS,
         }
         return ctx.result(request, {
@@ -194,9 +215,9 @@ def install(router, ctx):
     def insurer_ai_report_download(request: Request, report_id: UUID):
         ctx._actor(request)  # 会话失效先 401，再看凭据
         claims = _claims(ctx, request.headers.get(GRANT_HEADER, ""))
-        # 下载不读查询参数里的 as_insurer：凭据只发给保险人员本人，按本人重做判定
-        actor, insurer, _units = ctx.who(request, as_insurer=None)
-        _only_people(actor, None)
+        as_insurer = claims.get("as_insurer")
+        actor, insurer, _units = ctx.who(request, as_insurer=as_insurer)
+        _no_display(actor, as_insurer)
         if claims["exp"] <= _now():
             fail("MEDIA_GRANT_EXPIRED", "文件查看授权已过期，请重新打开", 410)
         if (
@@ -206,7 +227,7 @@ def install(router, ctx):
             or not _same_session(actor, claims)
         ):
             fail()
-        found = _asset(ctx, actor, report_id)
+        found = _asset(ctx, actor, as_insurer, report_id)
         path = ctx.service.private_storage_root / str(UUID(str(found["asset_id"])))
         if not path.is_file():
             fail()
