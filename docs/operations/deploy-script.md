@@ -27,7 +27,7 @@
 |---|---|
 | release | 物联网 `/opt/huahai-iot-releases/farm-<tag>/platform`（含 `RELEASE-SHA.txt`） |
 | 安装包与 api.env | 物联网 `/data/import/farm-20261107/release-<tag>/`。`api.env` 只有一行 `PYTHONPATH=<release>/src` |
-| drop-in | 12 个目录各一份（11 个单元 + 模板 `huahai-farm-quality-reports@`）。文件名 = 目录里排序最后那个文件的前导 z 串再多一个 z，后接 `-<短名>-<日期>.conf` |
+| drop-in | 11 个目录各一份（10 个单元 + 模板 `huahai-farm-quality-reports@`），可选单元装了时再多一份（见“可选单元”）。文件名 = 目录里排序最后那个文件的前导 z 串再多一个 z，后接 `-<短名>-<日期>.conf` |
 | 备份 | 两台服务器各一个 `/var/backups/huahai-release-<tag>/`（目录 700、文件 600） |
 | 运行记录 | 备份目录里的 `<步骤>-<时间>.sh/.log/.pid/.done`（`.done` 里是退出码） |
 
@@ -53,7 +53,7 @@
 python3 scripts/release/deploy.py check [--migrations-applied] [--nginx-done] [--deploy-reviewed] [--l2-approved]
 ```
 
-先探测物联网服务器，内容包括：huahai-iot-admin 的工作目录、RELEASE-SHA、11 个单元是否在同一个 release 上、12 个 drop-in 目录里排序最后的文件、当前 api.env。然后核对 git，列出“线上..HEAD”的改动并按下表分类：
+先探测物联网服务器，内容包括：huahai-iot-admin 的工作目录、RELEASE-SHA、10 个单元是否在同一个 release 上、11 个 drop-in 目录里排序最后的文件、可选单元装没装、当前 api.env。然后核对 git，列出“线上..HEAD”的改动并按下表分类：
 
 | 改动 | 处理 |
 |---|---|
@@ -87,14 +87,14 @@ python3 scripts/release/deploy.py backend --name <短名> --yes    # 真正执�
    - 写新 api.env。线上 api.env 里除 PYTHONPATH 外还有别的键就停。
    - 用共用 venv 加 `-B` 做导入预检。
    - 备份：drop-in 清单、`/etc/systemd/system/huahai-*` 打包、单元状态、NRestarts、契约、当前已失败单元的基线、`release-before.txt`。
-   - 写 12 个新 drop-in，每个都**先把路径记进 `dropins-<短名>.txt`，再写文件**。每个都必须是所在目录里排序最后的。
-   - `daemon-reload`，核对 11 个单元的 `DropInPaths` 最后一项是新文件、`WorkingDirectory` 是新目录。
-   - 重启 11 个单元（模板 `@` 不重启），然后做下面的检查。
+   - 写 11 个新 drop-in（可选单元装了时 12 个），每个都**先把路径记进 `dropins-<短名>.txt`，再写文件**。每个都必须是所在目录里排序最后的。
+   - `daemon-reload`，核对 10 个单元的 `DropInPaths` 最后一项是新文件、`WorkingDirectory` 是新目录。
+   - 重启 10 个单元（模板 `@` 不重启），可选单元只 `try-restart --no-block`，然后做下面的检查（可选单元不在检查里，状态只写进摘要）。
 4. 切换后检查（取自 runbook B3.3 / B7）：
-   - 11 个单元都 active；NRestarts 以“刚重启完”时的值为基准，之后不能再涨。
+   - 10 个单元都 active；NRestarts 以“刚重启完”时的值为基准，之后不能再涨。
    - 进程 cwd 是新目录，PYTHONPATH 含新目录的 `src`。
    - `healthz` 返回 200。
-   - **这 11 个单元**从重启时刻起的 journal 里，没有 `CONTRACT_REQUIRED|MIGRATION_REQUIRED|Traceback|KNOWLEDGE_UNAVAILABLE`。
+   - **这 10 个单元**从重启时刻起的 journal 里，没有 `CONTRACT_REQUIRED|MIGRATION_REQUIRED|Traceback|KNOWLEDGE_UNAVAILABLE`。
    - 与切换前的基线相比，`systemctl --failed` **没有新增**失败的 huahai 单元。
    - evaluate 进程只有 1 个；`huahai-history-indexer` 是 active；契约前后一致。
    - 等 30 秒后，再复查一遍单元、healthz、journal。
@@ -132,13 +132,13 @@ python3 scripts/release/deploy.py rollback web     --name <短名> [--date YYYYM
 
 - **后端**：先看线上当前的 WorkingDirectory：
   - **等于这次发布的新 release**：正常回滚，步骤见下。
-  - **等于旧 release、清单里的 drop-in 都已不存在，且备份目录里有 `rollback-failed` 标记**：说明之前的回滚已经删掉 drop-in 并 `daemon-reload`，只是重启后核对没通过。这时只重启 11 个单元并重新核对（重试）。
+  - **等于旧 release、清单里的 drop-in 都已不存在，且备份目录里有 `rollback-failed` 标记**：说明之前的回滚已经删掉 drop-in 并 `daemon-reload`，只是重启后核对没通过。这时只重启 10 个单元并重新核对（重试）。
   - **等于旧 release、drop-in 都已不存在、但没有 `rollback-failed` 标记**（发布在重启前就失败并已清理，或已回滚成功）：无需回滚，直接退出，不重启任何单元。
   - 其他情况一律拒绝（之后又发过版，或者状态对不上）。
 
   正常回滚：
   - 按 `dropins-<短名>.txt` 删除本次新 drop-in，只删 `/etc/systemd/system/huahai-*.service.d/*.conf` 下的；
-  - `daemon-reload`，重启 11 个单元；
+  - `daemon-reload`，重启 10 个单元；可选单元：旧 release 里有它的代码就 `try-restart --no-block`，没有就 `stop`；
   - 核对全部回到 `release-before.txt` 里的旧目录，healthz 返回 200。
 
   上一版的 drop-in 一直保留着，所以删掉新的就回到了旧版。
@@ -163,16 +163,16 @@ ssh 失败时报错并返回非 0。本机中断后，用它确认远程最终�
 |---|---|
 | 检查 / 打包 / 建目录 / 上传 / 解包 / 预检 / 备份 | 直接停，线上没变（只多了新目录或备份文件） |
 | 写 drop-in 后、重启前 | 按清单删除已写的新 drop-in，`daemon-reload`。服务没有重启 |
-| 重启后任何检查不通过 | 删除新 drop-in → `daemon-reload` → 重启 11 个单元 → 核对回到旧目录 |
+| 重启后任何检查不通过 | 删除新 drop-in → `daemon-reload` → 重启 10 个单元 → 核对回到旧目录 |
 | 网页：换 `index.html` 之前 | 删除 `index.html.new`，线上入口没变（新增的带 hash 文件留着无害） |
 | 网页：换入口后，边缘核对或公网核对不通过 | 放回备份的 `index.html` |
 | 本机中断 / 断网 | 服务器上照常执行完，包括失败时的回滚。本机摘要写“结果未知”，用 `status` 查看 |
 
 自动回滚核对失败时（`ROLLBACK=FAILED`），情况和一般失败不同：本次的新 drop-in **已经删掉**并 `daemon-reload` 过，线上单元配置已经指回旧目录，没通过的是重启后的核对（单元没起来、cwd 不对或 healthz 不是 200）。这时**不要**再按清单删文件。摘要会写“**需人工处理**”，并给出另一套提示：
 
-1. 用 `status`、`systemctl status <11 个单元>`、`journalctl -u huahai-iot-admin -n 100` 查原因；
+1. 用 `status`、`systemctl status <10 个单元>`、`journalctl -u huahai-iot-admin -n 100` 查原因；
 2. 原因排除后，执行 `rollback backend --yes`，这时它只做“重启 + 核对”；
-3. 或者手动 `systemctl restart` 11 个单元，对照 `units-before.txt` 核对 cwd，再用 curl 检查 healthz。
+3. 或者手动 `systemctl restart` 10 个单元，对照 `units-before.txt` 核对 cwd，再用 curl 检查 healthz。
 
 网页放回失败时，摘要同样写“需人工处理”，并给出下一节的边缘命令。
 
@@ -186,8 +186,8 @@ xargs rm -v < "$V/dropins-<短名>.txt"
 systemctl daemon-reload
 systemctl restart huahai-iot-admin
 systemctl restart huahai-farm-evaluate huahai-farm-notifications huahai-farm-quality-reports huahai-farm-weather \
-                  huahai-farm-lab-documents huahai-farm-pond-map huahai-farm-koi-routine huahai-farm-market-export huahai-farm-water-analysis \
-                  huahai-farm-koi-scoring
+                  huahai-farm-lab-documents huahai-farm-pond-map huahai-farm-koi-routine huahai-farm-market-export huahai-farm-water-analysis
+systemctl try-restart --no-block huahai-farm-koi-scoring   # 可选单元；旧 release 没有 src/huahai_iot_farm/koi_score_worker.py 时改为 systemctl stop
 cat "$V/units-before.txt"   # 对照：cwd 应回到这里的旧目录
 ```
 
@@ -213,17 +213,17 @@ chown root:root /var/www/huahai-iot-admin/dist/api/index.html; chmod 644 /var/ww
 
 注意：整理之后，旧备份里的 drop-in 清单就不能再用来回滚了。
 
-## 新增单元（第一次装）
+## 可选单元（`OPTIONAL_UNITS`）
 
-`UNITS` 里的每个单元，发布时都要满足：单元文件已装好、drop-in 目录里已有一份发布类 drop-in、`WorkingDirectory` 与 huahai-iot-admin 相同（探测不过就拒绝发布）；
-切换后都要 active（不 active 就整次发布自动回滚）。所以新单元第一次上线时，**单元文件、环境文件和第一份 drop-in 要在跑发布脚本之前人工就位**：
-第一份 drop-in 复制 huahai-iot-admin 目录里排序最后的那份（同名、同内容，指向当前线上 release），`daemon-reload`，`enable` 但不启动；
-发布脚本切换时把它连同其他单元一起切到新 release 并启动。
+`deploy.py` 里除了 10 个必选单元（`UNITS`），还有可选单元，目前只有 `huahai-farm-koi-scoring`（锦鲤品相评分，`docs/DEPLOYMENT.md` 第 17 节）。可选单元**从不作为发布或回滚的闸门**：
 
-第一次带上新单元的这次发布如果回滚：旧 release 里没有新单元的代码，它在旧 release 上起不来，回滚核对会报 `ROLLBACK=FAILED`。
-这时按“回滚核对失败”人工处理，先 `systemctl disable --now <新单元>` 再核对其余单元；新单元的善后见它所在的部署说明。
+- 探测时用 `systemctl cat` 看它装没装。没装，或 drop-in 目录里还没有发布类 drop-in：当它不存在，照常发布，`check` 照常通过。
+- 装了且有 drop-in：和别的单元一样写新 drop-in、记进清单、回滚时一起删（drop-in 个数按实际清单算）。
+- 不进 `restart_all`、单元核对、NRestarts、journal 检查和 failed 单元检查。切换后、回滚后只 `systemctl try-restart --no-block`：在跑就重启，停着就不动，
+  所以 `systemctl disable --now` 是跨发布一直有效的停用开关。回滚目标 release 里没有它的代码文件（`OPTIONAL_UNIT_CODE`）时改为 `systemctl stop`。
+- 摘要里多一行“可选单元 …：active / inactive / failed / not-installed（只报告，不作为闸门）”。
 
-例：`huahai-farm-koi-scoring`（2026-12-05 加入，单元共 11 个），见 `docs/DEPLOYMENT.md` 第 17 节。
+第一次装可选单元（单元文件、环境文件、第一份 drop-in = 复制 huahai-iot-admin 目录里排序最后的那份）和第一次启动都是人工做的，见各自的部署说明。
 
 ## 为什么迁移和 nginx 仍然手动
 
