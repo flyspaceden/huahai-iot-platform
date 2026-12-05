@@ -26,32 +26,33 @@
 - 回滚：按顺序写可直接复制的命令（路径可写，不写任何口令）。
 ```
 
-## 当前线上（2026-12-03 下午）
+## 当前线上（2026-12-06 07:46 CST）
 
 | 部分 | 当前版本 |
 |---|---|
-| 后端（API + 10 个 farm 单元） | 提交 `120186b`，release `farm-20261203-images`（`/opt/huahai-iot-releases/farm-20261203-images/platform`） |
-| 数据库迁移 | 最新已执行 `077`（2026-11-30）；12-02 之后无迁移 |
-| 后台 / 大屏网页 | 入口 `index-D6IWCeIV.js`，CSS `index-D5bdBPhK.css` |
-| 小程序 | 开发版 `0.6.8-rc.20261203`（提交 `08e7f06`，本地标签 `v0.6.8-rc.20261203`）；**未设体验版、未提审** |
+| 后端（API + 10 个 farm 单元 + 2 个可选单元） | 提交 `6668bf7`，release `farm-20261205-kb-recognition`（`/opt/huahai-iot-releases/farm-20261205-kb-recognition/platform`） |
+| 可选单元 | `huahai-farm-koi-scoring`（锦鲤品相评分，active）、`huahai-farm-kb-recognition`（病虫害拍照识别，active，**识别开关关着，空转**） |
+| 数据库迁移 | 最新已执行 048（12-06 早上，锦鲤会话）、090 → 092 → 091（12-06 07:34） |
+| 后台 / 大屏网页 | 入口 `index-DLTkhjHH.js`（从 main `36c42a7` 构建） |
+| 小程序 | 开发版 `0.6.9-rc.20261206`（提交 `d0251b6`，本地标签 `v0.6.9-rc.20261206`）；**未设体验版、未提审** |
 
 10 个随发布切换的单元：`huahai-iot-admin`、`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports`、
-`huahai-farm-weather`、`huahai-farm-lab-documents`、`huahai-farm-pond-map`、`huahai-farm-koi-routine`、`huahai-farm-market-export`、`huahai-farm-water-analysis`。
+`huahai-farm-weather`、`huahai-farm-lab-documents`、`huahai-farm-pond-map`、`huahai-farm-koi-routine`、`huahai-farm-market-export`、`huahai-farm-water-analysis`；
+另有两个可选单元跟着切 drop-in、只 try-restart、不作为闸门（`docs/operations/deploy-script.md`“可选单元”）。
 切换方式：每个单元加一个 systemd drop-in（文件名比上一版多一个 `z`，保证最后加载），覆盖 `WorkingDirectory` 和 PYTHONPATH 环境文件；旧 release 和旧 drop-in 都保留，所以回滚 = 删掉本次 drop-in。
 
-**当前生效的回滚方法**（回到 12-03 上午的 `59e7f86` / `farm-20261203-species`，无数据库动作）：
+**当前生效的回滚方法**（回到锦鲤评分版 `84cecc4` / `farm-20261205-koi-scoring`；识别的 090–092 迁移可以留着，旧代码不碰它们）：
 
 ```bash
-# 边缘服务器：网页回到 index-Dlv4E8y_.js
-cp /var/backups/huahai-release-20261203-images/web-index.before.html /var/www/huahai-iot-admin/dist/api/index.html
-# 物联网服务器：删本次 11 个 drop-in，重启 10 个单元
-xargs rm -v < /var/backups/huahai-release-20261203-images/dropins-images.txt && systemctl daemon-reload
-systemctl restart huahai-iot-admin huahai-farm-evaluate huahai-farm-notifications huahai-farm-quality-reports \
-  huahai-farm-weather huahai-farm-lab-documents huahai-farm-pond-map huahai-farm-koi-routine \
-  huahai-farm-market-export huahai-farm-water-analysis
+# 本机（仓库根目录，main）：网页回到 index-D6IWCeIV.js，后端回到 84cecc4（识别单元会被 stop）
+python3 scripts/release/deploy.py rollback web --name kbr-web --date 20261205 --yes
+python3 scripts/release/deploy.py rollback backend --name kb-recognition --date 20261205 --yes
+# 物联网服务器：要识别单元开机也不起来再
+systemctl disable huahai-farm-kb-recognition
 ```
 
-小程序回滚：重新上传 `0.6.7-rc.20261203`（提交 `7e2f795`）为开发版。再往前回退见下面各节。
+只想下线识别功能：两个 env 文件开关保持 / 改回 `false`，重启 `huahai-iot-admin huahai-farm-kb-recognition`（`docs/DEPLOYMENT.md` 18.6）。
+小程序回滚：重新上传 `0.6.8-rc.20261203`（提交 `08e7f06`）为开发版。再往前回退见下面各节。
 
 ## 历史索引（按时间倒序）
 
@@ -60,6 +61,8 @@ systemctl restart huahai-iot-admin huahai-farm-evaluate huahai-farm-notification
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 12-06 07:29 | 病虫害拍照 AI 识别上线（开关关）+ 发布脚本 rsync 热修复（#4） | `6668bf7` / farm-20261205-kb-recognition | 090 → 092 → 091 | 是，两层各 +6 | index-DLTkhjHH.js | 0.6.9-rc.20261206 | 见“当前线上” |
+| 12-06 07:05 | 锦鲤品相评分（另一会话执行；评分单元 MemoryHigh 放宽到 2900M） | `84cecc4` / farm-20261205-koi-scoring | 048 | 是，两层各 +2 | 不变 | — | deploy.py rollback backend --name koi-scoring |
 | 12-03 下午 | 知识页去提示条、分类栏修复（只改小程序） | 不变 | — | 否 | 不变 | 0.6.8-rc.20261203 | 重传 0.6.7 |
 | 12-03 12:14 | 病虫害知识库补齐图片（+17 张授权照片、+7 张自绘图） | `120186b` / farm-20261203-images | — | 否 | index-D6IWCeIV.js | 0.6.7-rc.20261203 | 见“当前线上” |
 | 12-03 09:25 | 五个品种病虫害知识库（荔枝/龙眼/圣女果/沉香/罗非鱼） | `59e7f86` / farm-20261203-species | — | 是，两层各 +2 | index-Dlv4E8y_.js | 0.6.6-rc.20261203 | 删 species drop-in，回 79ce538 |
@@ -113,6 +116,23 @@ systemctl restart huahai-iot-admin huahai-farm-evaluate huahai-farm-notification
 
 ## 最近发布详情
 
+### 2026-12-06 07:29–07:46 病虫害拍照 AI 识别上线，开关关（授权：“合并并测试”→ 选“上服务器，开关先关着”）
+- 代码：平台 main @`6668bf7`（PR #3）；release `/opt/huahai-iot-releases/farm-20261205-kb-recognition/platform`；网页从 main @`36c42a7`（含热修复 PR #4）构建。
+- 备份：物联网服务器 `/data/backups/huahai-kb-recognition-20261206/huahai_iot-before-090.dump`（858 MB，含 .toc、.sha256）；发布备份 `/var/backups/huahai-release-20261205-kb-recognition/`；边缘 `/var/backups/huahai-release-20261205-kbr-web/`（web-index.before.html）。
+- 迁移：先在 schema-only 恢复的临时库演练（正向两遍、回退、再正向）后删库；生产 07:34 按 090 → 092 → 091 执行，10 个函数可执行、2 个权限项、四表 FORCE RLS、`_history_contract_ok()` 前后均 t。
+- 配置：`farm-api.env` 加四行（开关 false、主模型 qwen3.8-flash、后备留空）；新建 `farm-kb-recognition.env`（0600，间隔 1 秒，开关 false，单价按设计预置价）；单元 `huahai-farm-kb-recognition` 按示例安装（python 换成线上平台环境），第一份 drop-in 复制 admin 最后一份。
+- nginx：边缘、中继两层各在第一个 map `$huahai_farm_route_allowed` 开头加 6 行（备份 `.bak-kb-recognition-20261206…`），两层 `nginx -t` 后 reload；公网未登录 GET 401、POST 无 body 422，未登记路径仍 nginx 404。
+- 切换：drop-in 后缀 `-kb-recognition-20261205.conf`，清单 `dropins-kb-recognition.txt`；10 单元 active、restarts 0、healthz 200、journal 无报错、契约一致；随后 `systemctl enable --now huahai-farm-kb-recognition`（空转，约 54 MB）。07:41 复查 12 个单元 active、Traceback 0、5xx 0。
+- 网页：第一次 `deploy.py web` 在 rsync 停下（macOS rsync 2.6.9 不认 `--chmod=D755,F644`，旧入口未变）→ 热修复 PR #4 改符号写法 → 用 `--name kbr-web` 重发：`index-D6IWCeIV.js` → `index-DLTkhjHH.js`，新增 43 个文件。
+- 小程序：开发版 `0.6.9-rc.20261206`（`d0251b6`，含识别分包和锦鲤评分页；主包 1.88 MB），未设体验版、未提审。
+- 待办：打开开关前在服务器上用真实密钥实调 qwen3.8-flash、核对百炼单价；后备模型实测可用前保持空。
+- 回滚：见“当前线上”。
+
+### 2026-12-06 07:05–07:25 锦鲤品相评分（另一会话执行；授权：“直接上线”）
+- 代码 `84cecc4`，release `farm-20261205-koi-scoring`；迁移 048（备份 `/data/backups/huahai-koi-scoring-20261206/`）；nginx 两层各 +2；评分环境 `/data/huahai-koi-scoring/`，模型包 koi-rank-20261205。
+- 服务器实测内存峰值约 2.6–2.7 GB，用户同意 `MemoryHigh` 放宽到 2900M（`MemoryMax=3G` 不变）后启动评分单元；小程序随 0.6.9-rc.20261206 一起上传。
+- 回滚：`python3 scripts/release/deploy.py rollback backend --name koi-scoring --date 20261205 --yes`；048 有评分数据后只能靠备份恢复（`docs/DEPLOYMENT.md` 17.12）。
+
 ### 2026-12-03 12:14–12:30 病虫害知识库补齐图片（授权：“把所有的图片都要补齐，然后发布”）
 
 - 代码：平台 `claude/species-images-20261203` @`120186b`（基于线上 59e7f86）：+17 张公开授权照片、+7 张自绘图（按用户要求不加署名标记），作物 29 条全部有图；无作者时大屏不显示署名行。sql / uv.lock / pyproject / deploy 与线上相同，**无迁移、nginx 不动**。
@@ -123,51 +143,6 @@ systemctl restart huahai-iot-admin huahai-farm-evaluate huahai-farm-notification
 - 小程序开发版 0.6.7-rc.20261203（7e2f795）已上传；下午又上传 0.6.8-rc.20261203（08e7f06，只改知识页提示条与分类栏）。均未设体验版、未提审。
 - 冒烟：契约不变、5xx 0、failed 0；公网 species / 图片路由 401（到后端），乱写路径仍 nginx 404。
 - 回滚：见上方“当前生效的回滚方法”。
-
-### 2026-12-03 09:25–09:37 五个品种病虫害知识库 B0–B7（授权：“1-7 步都放行”）
-
-- 依据：集成分支 `claude/release-20261203-species` 的 `docs/plans/RELEASE_20261203_SPECIES_RUNBOOK.md`；代码 `59e7f86`（species-knowledge 0b02b35 + 大屏标题 2ca7721）。**无迁移**，因此未做全库 dump。
-- B0 只读核对：线上 79ce538（farm-20261129-insurer）、10 单元 active、契约正常、边缘入口 index-DyD0qQzX.js。
-- B1 安装包 `/data/import/farm-20261107/release-20261203-species/release-slim.tgz`（sha256 前缀 `9dca4eb0`）；release `farm-20261203-species`；预检 `SPECIES_PREFLIGHT_OK`，6 个品种 62 条。
-- B2 备份：两台服务器各 `/var/backups/huahai-release-20261203-species/`（物联网：drop-in 清单、systemd 包、单元清单、契约、两份 nginx 副本；边缘：globals 副本、web-index.before.html、web-dist-before.tgz）。
-- B3 09:29:45 切换：11 个 drop-in（清单 `dropins-species.txt`），10 单元 active；新路由直连 404→401。
-- B4 nginx：两层各 +2 行（species 列表、species/{key}），插在 farm map 的 pathogen-media 行后（物联网 `02-huahai-farm-route-map.conf` 第 78–79 行，边缘 `01-huahai-iot-admin-globals.conf` 第 327–328 行），nginx -t 后 reload。
-- B5 09:36 网页：增量 102 个文件，入口 index-DyD0qQzX.js → **index-Dlv4E8y_.js**。
-- B6 小程序开发版 0.6.6-rc.20261203（58512fc）已上传。B7 冒烟全部正常。
-- 回滚（回到 79ce538）：
-
-```bash
-# 边缘服务器
-cp /var/backups/huahai-release-20261203-species/web-index.before.html /var/www/huahai-iot-admin/dist/api/index.html
-# 物联网服务器（若 images 版仍在，先按“当前线上”回滚 images）
-xargs rm -v < /var/backups/huahai-release-20261203-species/dropins-species.txt && systemctl daemon-reload
-# 然后重启同样的 10 个单元；nginx 两层可不回（旧代码对新路径返回 404），要回就把副本 cp 回去后 nginx -t && reload
-```
-
-### 2026-11-30 保险公司查看授权 + 资料分类（A1–A12）；2026-12-02 大屏标题
-
-- 代码：发布分支 `claude/release-20261129-insurer` @`79ce538`；release `farm-20261129-insurer`；安装包 sha256 前缀 `4cec63f1`。11-29 先在本机用生产备份恢复的演练库跑通 062+070–077 上线 / 回退演练。
-- A2 备份：物联网服务器 `/data/backups/huahai-release-20261129-insurer/database.dump`（全库，sha256 前缀 `19b7e275`）+ `/var/backups/huahai-release-20261129-insurer/`（systemd 包、drop-in 清单、3 份 nginx）；边缘同名目录（globals、edge snippet、web index）。
-- A3 12:18 迁移：062→070→071→072→073→074→075→076→077，均一次成功；每步后历史契约正常。**注意**：072 / 073 之间契约短暂不一致，`huahai-history-indexer` 自停（退出码 78，不自动恢复），手动 `systemctl reset-failed huahai-history-indexer && systemctl start huahai-history-indexer` 后恢复。
-- A4 12:26 换后端：11 个 drop-in（后缀 `-insurer-20261129.conf`，清单 `dropins-insurer.txt`），10 单元 active、healthz 200。
-- A5 12:34 nginx：两层 farm map +23、admin map +18；两层通用 farm 块 `limit_except` 加 DELETE。未登记的 DELETE 仍 404。
-- A6 12:45 网页：增量 45 个文件，入口 → index-ClK_hj9K.js；顺带清理 168 个 macOS `._*` 文件（先备份）。
-- A7 小程序开发版 0.6.5-rc.20261130（fe2b59b）。A11 / A12 平台超管走查后，用 `sql/ops/delete_insurer_test_data.sql` 删除测试保险公司数据。
-- 待用户真机：18 项清单（见发布分支 `.superpowers/sdd/RELEASE_20261129_INSURER/step-final-review.md`）**全部通过才给真实保险公司开通**；新版小程序正式发布前不建公司级 / 基地级资料（否则 062 不能回退）。
-- 回滚（顺序不能反）：
-
-```bash
-# 1. 边缘服务器：网页
-cp /var/backups/huahai-release-20261129-insurer/web-index.before.html /var/www/huahai-iot-admin/dist/api/index.html
-# 2. 物联网服务器：代码（回到 a667005 / farm-20261129-screen）
-xargs rm -v < /var/backups/huahai-release-20261129-insurer/dropins-insurer.txt && systemctl daemon-reload
-#    再重启 10 个单元
-# 3. nginx：两层用 /var/backups/huahai-release-20261129-insurer/ 里的副本 cp 回去，nginx -t && reload
-# 4. 数据库（必须在代码回退之后）：以数据库属主按 077→076→…→070 执行 sql/baseline/next/rollback/*_down.sql，
-#    062 最后回或不回；回过 073→072 后对 huahai-history-indexer 做 reset-failed + start
-```
-
-- **12-02 大屏标题**：分支 `claude/screen-title-20261202` @2ca7721，只改两处文字“华海AI农业物联网”→“华海AI农业”。后端、库、nginx 未动。网页增量上传，入口 index-ClK_hj9K.js → index-DyD0qQzX.js。回滚：`cp /var/backups/huahai-screen-title-20261202/web-index.before.html /var/www/huahai-iot-admin/dist/api/index.html`（边缘服务器）。大屏配置里的公司名 / 页脚不在这次范围。
 
 ## 脱敏自查（每次追加后在仓库根目录跑）
 
