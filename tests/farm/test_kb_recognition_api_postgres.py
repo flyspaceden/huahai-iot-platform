@@ -121,8 +121,10 @@ def test_reviewer_not_uploader_can_get_access_url_but_neither_permission_cannot(
     data(create(s, farmer, asset, unit_id=pond), 201)
     url = s.path(f"/media/{asset}/access-url")
     assert data(s.client("技术员B").post(url, json={"purpose": "VIEW"}))["url"]
-    for name in ("成员C", "只看", "养殖员D"):
+    for name in ("成员C", "只看"):
         assert error(s.client(name).post(url, json={"purpose": "VIEW"}), 403) == "SCOPE_FORBIDDEN", name
+    # 有发起权限但看不到这条记录：404，不是 403（小程序遇 403 会锁住公司会话）
+    assert error(s.client("养殖员D").post(url, json={"purpose": "VIEW"}), 404) == "RESOURCE_NOT_FOUND"
 
 
 def test_platform_super_admin_reads_and_reviews_but_cannot_create(scene):  # noqa: F811

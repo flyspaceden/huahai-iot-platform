@@ -387,7 +387,11 @@ def _date(value):
     try:
         if len(value) != 10:
             raise ValueError(value)
-        return date.fromisoformat(value).isoformat()
+        parsed = date.fromisoformat(value)
+        # 库里按“to + 1 天”取上界，最后一天会溢出
+        if parsed >= date.max:
+            raise ValueError(value)
+        return parsed.isoformat()
     except (ValueError, TypeError):
         fail("VALIDATION_FAILED", "日期格式应为 YYYY-MM-DD", 422)
 
@@ -552,4 +556,5 @@ def authorize_asset(tx, row) -> dict:
         return row
     if not platform and CREATE in perms and str(row["uploaded_by"]) == str(tx.actor):
         return row
-    fail("SCOPE_FORBIDDEN", "识别照片只对能看到对应识别记录的人可见", 403)
+    # 有识别权限码但看不到这条记录：404（约定 403 只用于缺权限码与平台只读；小程序遇 403 会锁住公司会话）
+    fail("RESOURCE_NOT_FOUND", "识别照片不存在或当前不可见", 404)
