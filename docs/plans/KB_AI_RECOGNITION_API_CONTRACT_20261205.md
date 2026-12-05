@@ -2,7 +2,7 @@
 
 设计稿：`docs/plans/KB_AI_RECOGNITION_DESIGN_20261205.md`。本文件是后端、小程序、电脑后台三份实施计划共同遵守的接口约定；三端任何一方要改这里的字段，必须先改本文件。
 
-所有路径都在农事 API 的公司前缀下：`/api/iot/farm/v1/organizations/{org}` + 下列路径。响应统一包在现有的 `{"data": …}` 里，错误沿用现有 `{status, reason_code, retryable}` 形状。
+所有路径都在农事 API 的公司前缀下：`/api/iot/farm/v1/organizations/{org}` + 下列路径。响应统一包在现有的 `{"data": …}` 里，错误沿用现有形状：HTTP 状态码表示错误类别，响应体为 `{"error": {"reason_code": …, "message": …}, "trace_id": …}`；只有可稍后重试的错误（如 AI 识别未开放）在 `error` 里多带 `"retryable": true`，其余错误不带这个键。
 
 ## 1 权限码
 
