@@ -47,3 +47,29 @@
 .kb-preview .kb-media-thumbs img { width: 64px; height: 48px; object-fit: cover; }
 .kb-preview .kb-media-placeholder { padding: var(--sp-24); color: var(--muted); text-align: center; }
 .kb-preview-note { color: var(--muted); font-size: var(--fs-12); }
+
+/* 页面容器：上半区左发起、右结果（≤1100px 单栏），下半区识别记录 */
+.kb-page { display: grid; gap: var(--sp-24); min-width: 0; }
+.kb-top { display: grid; grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr); gap: var(--sp-20); align-items: start; min-width: 0; }
+@media (max-width: 1100px) { .kb-top { grid-template-columns: minmax(0, 1fr); } }
+.kb-top-start { min-width: 0; }
+.kb-start, .kb-live {
+  display: grid; gap: var(--sp-12); min-width: 0; padding: var(--sp-16);
+  border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); overflow-wrap: anywhere;
+}
+.kb-start p, .kb-live p { margin: 0; }
+.kb-records { display: grid; gap: var(--sp-12); min-width: 0; }
+.kb-records h3 { margin: 0; font-size: var(--fs-14); font-weight: var(--fw-semibold); }
+
+/* 详情抽屉：基本信息与判断 */
+.kb-job-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-4) var(--sp-12); margin: 0; font-size: var(--fs-13); }
+.kb-job-meta dt { color: var(--muted); }
+.kb-job-meta dd { margin: 0; overflow-wrap: anywhere; }
+.kb-review-line { margin: 0; color: var(--muted); font-size: var(--fs-13); }
+.kb-review-form { display: grid; gap: var(--sp-12); min-width: 0; margin: 0; padding: var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-6); }
+.kb-review-form legend { padding: 0 var(--sp-4); font-weight: var(--fw-semibold); }
+.kb-review-verdicts, .kb-review-actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); }
+.kb-review-wrong { display: grid; gap: var(--sp-12); min-width: 0; }
+.kb-review-choices { display: grid; gap: var(--sp-8); margin: 0; padding: 0; border: 0; min-width: 0; }
+.kb-review-choices legend { padding: 0; margin-bottom: var(--sp-4); font-size: var(--fs-13); color: var(--muted); }
+.kb-review-choice { display: flex; gap: var(--sp-8); align-items: center; }
