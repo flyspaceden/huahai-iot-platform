@@ -26,12 +26,12 @@
 - 回滚：按顺序写可直接复制的命令（路径可写，不写任何口令）。
 ```
 
-## 当前线上（2026-12-06 07:46 CST）
+## 当前线上（2026-12-06 07:55 CST）
 
 | 部分 | 当前版本 |
 |---|---|
 | 后端（API + 10 个 farm 单元 + 2 个可选单元） | 提交 `6668bf7`，release `farm-20261205-kb-recognition`（`/opt/huahai-iot-releases/farm-20261205-kb-recognition/platform`） |
-| 可选单元 | `huahai-farm-koi-scoring`（锦鲤品相评分，active）、`huahai-farm-kb-recognition`（病虫害拍照识别，active，**识别开关关着，空转**） |
+| 可选单元 | `huahai-farm-koi-scoring`（锦鲤品相评分，active）、`huahai-farm-kb-recognition`（病虫害拍照识别，active，**识别开关 07:54 已打开**，主模型 qwen3.8-flash、自动后备 qwen4-35b-a3b） |
 | 数据库迁移 | 最新已执行 048（12-06 早上，锦鲤会话）、090 → 092 → 091（12-06 07:34） |
 | 后台 / 大屏网页 | 入口 `index-DLTkhjHH.js`（从 main `36c42a7` 构建） |
 | 小程序 | 开发版 `0.6.9-rc.20261206`（提交 `d0251b6`，本地标签 `v0.6.9-rc.20261206`）；**未设体验版、未提审** |
@@ -51,7 +51,7 @@ python3 scripts/release/deploy.py rollback backend --name kb-recognition --date 
 systemctl disable huahai-farm-kb-recognition
 ```
 
-只想下线识别功能：两个 env 文件开关保持 / 改回 `false`，重启 `huahai-iot-admin huahai-farm-kb-recognition`（`docs/DEPLOYMENT.md` 18.6）。
+只想下线识别功能：两个 env 文件开关改回 `false`（或用 `.bak-kbr-on-20261206075400` 备份覆盖回去），重启 `huahai-iot-admin huahai-farm-kb-recognition`（`docs/DEPLOYMENT.md` 18.6）。
 小程序回滚：重新上传 `0.6.8-rc.20261203`（提交 `08e7f06`）为开发版。再往前回退见下面各节。
 
 ## 历史索引（按时间倒序）
@@ -125,7 +125,7 @@ systemctl disable huahai-farm-kb-recognition
 - 切换：drop-in 后缀 `-kb-recognition-20261205.conf`，清单 `dropins-kb-recognition.txt`；10 单元 active、restarts 0、healthz 200、journal 无报错、契约一致；随后 `systemctl enable --now huahai-farm-kb-recognition`（空转，约 54 MB）。07:41 复查 12 个单元 active、Traceback 0、5xx 0。
 - 网页：第一次 `deploy.py web` 在 rsync 停下（macOS rsync 2.6.9 不认 `--chmod=D755,F644`，旧入口未变）→ 热修复 PR #4 改符号写法 → 用 `--name kbr-web` 重发：`index-D6IWCeIV.js` → `index-DLTkhjHH.js`，新增 43 个文件。
 - 小程序：开发版 `0.6.9-rc.20261206`（`d0251b6`，含识别分包和锦鲤评分页；主包 1.88 MB），未设体验版、未提审。
-- 待办：打开开关前在服务器上用真实密钥实调 qwen3.8-flash、核对百炼单价；后备模型实测可用前保持空。
+- 07:47–07:55 打开开关（授权：“试过就打开”）：服务器以服务身份实调 qwen3.8-flash 与 qwen4-35b-a3b 共 20 次（单次 1.1–3.5 秒、输入约 1.5k token、无思考内容、usage 正常）；百炼北京价格页五个模型单价与配置一致；两个 env 文件开关改 true、后备填 qwen4-35b-a3b（备份 `.bak-kbr-on-20261206075400`），重启 API 与识别单元，healthz 7 秒恢复，无报错、5xx 0。
 - 回滚：见“当前线上”。
 
 ### 2026-12-06 07:05–07:25 锦鲤品相评分（另一会话执行；授权：“直接上线”）
