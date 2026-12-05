@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Dialog, Drawer, EmptyState, ErrorState, Loading, PageHeader, Pill, Tabs, TextField, cx, tabPanelProps } from '../design'
+import InsurerAiReports from './InsurerAiReports'
 import InsurerDisplays from './InsurerDisplays'
 import InsurerGrants from './InsurerGrants'
 import InsurerPeople from './InsurerPeople'
@@ -7,7 +8,7 @@ import { BUILTIN_CATALOG, insurerErrorText, insurerErrorUncertain, insurersApi, 
 import { createCommandKeys, nextExpiryLabel } from './model'
 import './insurers.css'
 
-type Tab = 'grants' | 'people' | 'displays'
+type Tab = 'grants' | 'people' | 'displays' | 'ai-reports'
 
 /** 新建 / 修改保险公司：只填名称和备注（修改带 expected_version）。 */
 type CommandKeys = ReturnType<typeof createCommandKeys>
@@ -182,13 +183,15 @@ export default function InsurersPage() {
             </div>
             {headError && <p className="ins-error" role="alert">{headError}</p>}
             <Tabs label="保险公司详情" idPrefix="ins" value={tab} onChange={next => setTab(next as Tab)}
-              items={[{ key: 'grants', label: '授权' }, { key: 'people', label: '人员' }, { key: 'displays', label: '大屏幕账号' }]} />
+              items={[{ key: 'grants', label: '授权' }, { key: 'people', label: '人员' }, { key: 'displays', label: '大屏幕账号' }, { key: 'ai-reports', label: 'AI 分析报告' }]} />
             <div {...tabPanelProps('ins', tab)} className="ins-panel">
               {tab === 'grants'
                 ? <InsurerGrants key={current.insurer_id} insurer={current} catalog={catalog} onChanged={refreshList} />
                 : tab === 'people'
                   ? <InsurerPeople key={current.insurer_id} insurer={current} onChanged={refreshList} />
-                  : <InsurerDisplays key={current.insurer_id} insurer={current} />}
+                  : tab === 'displays'
+                    ? <InsurerDisplays key={current.insurer_id} insurer={current} />
+                    : <InsurerAiReports key={current.insurer_id} insurer={current} />}
             </div>
           </div>
         )}

@@ -76,3 +76,6 @@
   .done-card__mark, .done-card__mark svg { animation: none; }
   .org-page tr > td { transition: none; }
 }
+/* 公司行的“AI 分析报告：已开通 / 未开通”与开通 / 关闭按钮（只有平台超级管理员看得到） */
+.org-ai-access { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); min-height: 32px; font-size: var(--fs-13); color: var(--ink); }
+.org-ai-access__warn { color: var(--warn-ink); font-weight: var(--fw-medium); }
