@@ -4,10 +4,12 @@ ok        每个请求都回 SUCCEEDED、82 分、TOP25、参照 153、raw_score
 crash_on=N  第 N 个请求时直接退出（不回应）；其余同 ok
 hang      读到请求后不回应
 delay=S   每个请求先等 S 秒再回 ok
+env       同 ok，hello 行里多带 env（子进程看到的环境变量名）
 标准输入关闭时以 0 退出。
 """
 
 import json
+import os
 import sys
 import time
 
@@ -20,7 +22,10 @@ def _say(line):
 def main(argv):
     mode = argv[0] if argv else "ok"
     crash_on = int(mode.split("=", 1)[1]) if mode.startswith("crash_on=") else None
-    _say({"ready": True, "model_version": "koi-rank-20261205", "supported": {"KOHAKU": [[8, 95]]}})
+    hello = {"ready": True, "model_version": "koi-rank-20261205", "supported": {"KOHAKU": [[8, 95]]}}
+    if mode == "env":
+        hello["env"] = sorted(os.environ)
+    _say(hello)
     for count, raw in enumerate(sys.stdin, start=1):
         request = json.loads(raw)
         if crash_on == count:

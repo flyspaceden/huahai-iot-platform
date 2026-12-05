@@ -12,6 +12,7 @@ import argparse
 import io
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -60,14 +61,21 @@ def main(argv=None, scorer_factory=None, stdin=None, stdout=None) -> int:
         # 坏的 UTF-8 字节替换成 U+FFFD，变成一条不合规请求，不让迭代器抛错
         stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace")
     if stdout is None:
-        # 协议只走真正的标准输出；其他库误打的 print 一律改到标准错误
-        stdout = real_stdout = sys.stdout
+        # 协议只走真正的标准输出：先复制一份 fd 1 专给协议用，再把 fd 1 指到标准错误——
+        # 其他库误打的 print、原生库直接写 fd 1 的内容都进标准错误，不会混进协议
+        real_stdout = sys.stdout
+        real_stdout.flush()
+        stdout = os.fdopen(os.dup(1), "w", encoding="utf-8")
+        os.dup2(2, 1)
         sys.stdout = sys.stderr
     factory = scorer_factory or _load_scorer
     try:
         return _run(args, factory, stdin, stdout)
     finally:
         if real_stdout is not None:
+            stdout.flush()
+            os.dup2(stdout.fileno(), 1)  # 还原 fd 1
+            stdout.close()
             sys.stdout = real_stdout
 
 

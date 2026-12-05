@@ -2,6 +2,7 @@
 
 import json
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -121,3 +122,25 @@ def test_beats_while_job_in_flight(scorers, monkeypatch, tmp_path):
     assert koi_score_worker.run_once(service, scorers(fake("delay=1.5")), {}) is True
     assert calls[:2] == ["beat", "claim"] and calls[-1] == "finish"
     assert calls[2:-1].count("beat") >= 2  # 领取之后、写结果之前（子进程还在评）报到过
+
+
+def test_child_env_has_no_dsn_or_pythonpath(scorers, monkeypatch, tmp_path):
+    """子进程只拿白名单环境变量：看不到连接串 / 口令文件路径，也没有 PYTHONPATH。"""
+    monkeypatch.setenv("HUAI_FARM_POSTGRES_DSN_FILE", str(tmp_path / "dsn"))
+    monkeypatch.setenv("HUAI_FARM_POSTGRES_PASSWORD_FILE", str(tmp_path / "password"))
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    seen = set(scorers(fake("env")).start()["env"])
+    assert not {"HUAI_FARM_POSTGRES_DSN_FILE", "HUAI_FARM_POSTGRES_PASSWORD_FILE", "PYTHONPATH"} & seen
+    assert {"PATH", "LC_ALL", "OMP_NUM_THREADS", "PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED"} <= seen
+
+
+def test_stop_requested_skips_claim(scorers, tmp_path):
+    """收到停止信号（含重新拉起子进程期间）后不再领取任务。"""
+    calls = []
+    repository = SimpleNamespace(run=lambda actor, org, operation, **_: operation(_Tx(calls)))
+    service = SimpleNamespace(repository=repository, private_storage_root=tmp_path)
+    stopping = threading.Event()
+    stopping.set()
+    assert koi_score_worker.run_once(service, scorers(fake("ok")), {}, stopping) is False
+    assert "claim" not in calls

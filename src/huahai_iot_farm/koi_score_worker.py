@@ -32,7 +32,17 @@ BOOTSTRAP = (
 BEAT_SECONDS = 30  # 报到间隔；评分服务 120 秒内有报到才算可用（评一张图期间也照常报到）
 WAIT_SLICE_SECONDS = 5  # 等子进程回应时每次最多等这么久，中间回调 on_wait（用于报到）
 ERROR_WAIT_SECONDS = 30  # 一轮出错（如子进程起不来、库连不上）后等这么久再试
+# 子进程只拿这几项环境变量（加 LC_*）：不带连接串 / 口令文件路径，也不带 PYTHONPATH
+CHILD_ENV_KEYS = ("PATH", "HOME", "LANG", "TZ", "TMPDIR")
+CHILD_ENV_FIXED = {"OMP_NUM_THREADS": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
 log = logging.getLogger(__name__)
+
+
+def child_env(environ=None) -> dict:
+    """模型子进程的环境变量：白名单 + 固定的几项。"""
+    environ = os.environ if environ is None else environ
+    kept = {k: v for k, v in environ.items() if k in CHILD_ENV_KEYS or k.startswith("LC_")}
+    return {**kept, **CHILD_ENV_FIXED}
 
 
 def _failed(code: str) -> dict:
@@ -57,7 +67,7 @@ class ScorerProcess:
     def start(self) -> dict:
         """拉起子进程并读 hello 行；ready 不为真、超时或子进程退出都抛 RuntimeError（子进程已杀掉）。"""
         self._kill()
-        env = {**os.environ, "OMP_NUM_THREADS": "1"}
+        env = child_env()
         # 新会话：终端里的 Ctrl-C 只让领任务进程收尾，不直接打断正在评分的子进程
         self.process = subprocess.Popen(
             self.command,
@@ -167,9 +177,10 @@ def _call(service, sql: str, params: tuple):
     return service.repository.run(None, None, lambda tx: tx.one(sql, params)["value"])
 
 
-def run_once(service, scorer: ScorerProcess, state: dict) -> bool:
+def run_once(service, scorer: ScorerProcess, state: dict, stopping=None) -> bool:
     """报到（距上次 ≥30 秒）→ 领一个任务（进程启动后第一次领取 p_fresh=true）→ 打分 → 写结果。
 
+    stopping 已置位（含重新拉起子进程期间收到停止信号）时不再领取，返回 False。
     处理了任务返回 True。"""
     hello = scorer.ensure_started()  # 起不来就在领任务之前抛出，不白白占用任务
 
@@ -190,6 +201,8 @@ def run_once(service, scorer: ScorerProcess, state: dict) -> bool:
             log.warning("评分进行中报到失败（%s）", type(error).__name__)
 
     beat()
+    if stopping is not None and stopping.is_set():
+        return False  # 要停了：不再领新任务
     fresh = not state.get("claimed")
     job = _call(service, "SELECT farm.koi_score_claim(%s,%s) AS value", (hello["model_version"], fresh))
     state["claimed"] = True
@@ -224,7 +237,7 @@ def run_forever(service, scorer: ScorerProcess, *, poll_seconds: float, stopping
     state: dict = {}
     while not stopping.is_set():
         try:
-            processed = run_once(service, scorer, state)
+            processed = run_once(service, scorer, state, stopping)
         except Exception as error:  # 不写异常原文（可能带连接串或路径以外的内容），等一会儿再试
             log.error("评分进程本轮失败（%s），稍后再试", type(error).__name__)
             stopping.wait(ERROR_WAIT_SECONDS)
