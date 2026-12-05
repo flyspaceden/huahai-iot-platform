@@ -50,6 +50,7 @@ MAX_PHOTOS = 6
 LOW_RATE = Decimal("95")
 MISSING_DAYS_SHOWN = 5
 WEATHER_LABEL = "气象站"
+NO_STATION = "本基地无气象站"
 
 
 # ---------- 小工具 ----------
@@ -375,8 +376,13 @@ def _read_pond(tx, job, unit_id: str, left: datetime, right: datetime, peaks: Pe
     sql = "SELECT * FROM farm.ai_report_channel_rows(%s,%s,%s,%s,%s) ORDER BY observed_at_ms,event_id"
     for since, until in _chunks(left, right):
         for row in _stream(tx, sql, (job["job_id"], job["lease_token"], unit_id, _ms(since), _ms(until))):
-            name = WATER_CODES.get(_code(row))
+            code = _code(row)
+            name = WATER_CODES.get(code)
             if name is None:
+                continue
+            # 单位与平台指标登记不一致的读数不收（accept_water 不查单位，同 _read_weather）
+            registered = METRIC_REGISTRY.get(code)
+            if registered is None or (row.get("frozen") or {}).get("unit") != registered.unit:
                 continue
             value = accept_water(row)
             if value is None:
@@ -688,13 +694,16 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
 
     lo, hi = weather_bounds(start, end)
     station = context.get("station") or {}
+    versions = list(context.get("weather_versions") or [])
+    # 本期窗口里没有任何一个指定了测点的气象来源版本：这个基地没有气象站（不是“有站但缺数据”）
+    has_station = any(v.get("observed_point_ids") for v in versions)
     weather = None
     if weather_on:
         weather = _read_weather(
             tx,
             job,
             str(station.get("station_id") or job.get("station_id")),
-            list(context.get("weather_versions") or []),
+            versions,
             start,
             end,
             heartbeat,
@@ -771,7 +780,7 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
                 }
             )
             _missing_row(missing, names[unit_id], daily, days, own_days)
-        if weather_on:
+        if weather_on and has_station:
             since = first_day if weather.natural_days else end + timedelta(days=1)
             daily, overall = completeness(weather.hours, start, end, since)
             have, total = _coverage(weather.hours, start, end, since)
@@ -785,13 +794,16 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
                 }
             )
             _missing_row(missing, WEATHER_LABEL, daily, days, weather.natural_days)
+        elif weather_on:
+            # 没有气象站：不出完整率行、不计入整体，只说明一句
+            missing.append(NO_STATION)
         payload["completeness"] = {
             "days": [d.isoformat() for d in days],
             "overall": _percent(have_all, total_all),
             "rows": rows,
         }
     elif weather_on and weather_block is None:
-        missing.append(WEATHER_LABEL + " 本期无数据")
+        missing.append(WEATHER_LABEL + " 本期无数据" if has_station else NO_STATION)
 
     # 气象
     if weather_on:

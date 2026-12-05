@@ -117,8 +117,14 @@ def test_narrow_range_is_widened_to_metric_minimum_span():
 
 def test_weather_air_temperature_axis_spans_at_least_five_degrees():
     days = ["2026-11-17", "2026-11-18"]
-    weather = {"days": days, "tmax": ["24.1", "24.2"], "tmin": ["23.9", "24.0"], "tmean": ["24.0", "24.1"],
-               "rain": [None, None], "wind_max": [None, None]}
+    weather = {
+        "days": days,
+        "tmax": ["24.1", "24.2"],
+        "tmin": ["23.9", "24.0"],
+        "tmean": ["24.0", "24.1"],
+        "rain": [None, None],
+        "wind_max": [None, None],
+    }
     d = weather_chart(weather)
     # (a) 气温面板的刻度在最上方：取纵坐标最高的那组刻度
     labels = [n for n in d.getContents() if isinstance(n, String) and n.textAnchor == "end" and n.x == 26]

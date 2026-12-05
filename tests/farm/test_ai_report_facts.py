@@ -79,16 +79,16 @@ def do_rows(low_on=None, start="2026-11-17", test_only=False):
         value = Decimal("6.5")
         if low_on and at.date().isoformat() == low_on and 3 <= at.hour <= 5:
             value = Decimal("2.6")
-        rows.append(reading(41206, at, value, test_only=test_only))
+        rows.append(reading(41206, at, value, unit="mg/L", test_only=test_only))
     return rows
 
 
 def temp_rows():
-    return [reading(41201, at, "21.0") for at in hours()]
+    return [reading(41201, at, "21.0", unit="℃") for at in hours()]
 
 
 def ph_rows():
-    return [reading(41202, at, "7.6") for at in hours()]
+    return [reading(41202, at, "7.6", unit="—") for at in hours()]
 
 
 def weather_rows(rain_on=None, wind=None, hot_on=None):
@@ -545,3 +545,34 @@ def test_period_mean_temperature_is_mean_of_daily_means():
             rows.append(reading(41101, at, "30.0", unit="℃", source="WEATHER_OBSERVED"))
     p = extract(Store(context=CTX_ALL, water={POND: do_rows()}, weather=rows), JOB)
     assert p["weather"]["temp_mean"] == "25.0"
+
+
+def test_water_rows_with_wrong_unit_are_dropped():
+    # 水温写成 ℉、溶解氧写成 %：与平台指标登记不一致，整条不收；单位对的 pH 照常统计
+    wrong = [reading(41201, at, "69.8", unit="℉") for at in hours()]
+    wrong += [reading(41206, at, "80", unit="%") for at in hours()]
+    tx = Store(context=CTX_ALL, water={POND: wrong + ph_rows()}, weather=weather_rows())
+    p = extract(tx, JOB)
+    unit = p["water"]["units"][0]
+    assert unit["temp"] is None and unit["do"] is None and unit["ph"]["min"] == "7.6"
+    # 单位缺失也不收
+    bare = [reading(41206, at, "6.5") for at in hours()]
+    assert extract(Store(context=CTX_ALL, water={POND: bare}, weather=[]), JOB) is None
+
+
+def test_base_without_weather_station_says_so_and_is_not_counted_missing():
+    no_station = dict(CTX_ALL, weather_versions=[])
+    tx = Store(context=no_station, water={POND: do_rows()}, weather=[])
+    p = extract(tx, JOB)
+    assert p["weather"] is None
+    assert [r["key"] for r in p["completeness"]["rows"]] == ["u1"]
+    assert p["completeness"]["overall"] == "100.0"
+    assert "本基地无气象站" in p["missing"] and not any("气象站 本期无数据" in m for m in p["missing"])
+    assert not any("气象站 " in m for m in p["missing"])
+    # 测点清空的版本也算没有气象站
+    emptied = dict(CTX_ALL, weather_versions=[dict(CTX_ALL["weather_versions"][0], observed_point_ids=[])])
+    p = extract(Store(context=emptied, water={POND: do_rows()}, weather=[]), JOB)
+    assert "本基地无气象站" in p["missing"] and [r["key"] for r in p["completeness"]["rows"]] == ["u1"]
+    # 没开读数和曲线时同样说明
+    only_weather = dict(no_station, categories=["PROFILE", "DOCUMENTS", "WEATHER", "ALERTS"])
+    assert extract(Store(context=only_weather, water={}, weather=[]), JOB) is None

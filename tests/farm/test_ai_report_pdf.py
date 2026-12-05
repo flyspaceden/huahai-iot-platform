@@ -145,3 +145,25 @@ def test_weather_mean_temperature_tile_and_rain_gauge_resolution_note(tmp_path, 
     # 数据说明：设计稿 §7.4 的两条局限都写进口径说明
     assert "清零前最后一小段雨量可能没有计入" in t
     assert "雨量探头的分辨力约 0.3 mm，达不到气象自动站 0.1 mm 的指标。" in t
+
+
+def test_base_without_weather_station(tmp_path, payload):
+    payload["weather"] = None
+    payload["completeness"]["rows"] = [r for r in payload["completeness"]["rows"] if r["key"] != "weather"]
+    payload["missing"] = ["本基地无气象站"]
+    out = tmp_path / "n.pdf"
+    render(
+        payload,
+        out,
+        variant="INSURER",
+        party="示例保险公司",
+        report_no="AIR-M01-20261117-3FA9C1",
+        version=1,
+        generated_at=AT,
+        regenerated=False,
+        photo_root=None,
+    )
+    t = text_of(out).replace("\n", "")
+    assert "本期无气象站数据" in t and "本基地无气象站" in t
+    assert "各塘口每日数据完整率" in t and "各塘口和气象站" not in t
+    assert "气象站自动上报" not in t

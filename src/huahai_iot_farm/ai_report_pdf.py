@@ -373,7 +373,9 @@ def _unit_list(story: _Story, payload: dict, units: list):
         # 没开天气时不出现气象站这一行
         rows = [r for r in rows if not (isinstance(r, dict) and r.get("key") == "weather")]
     if rows:
-        who = "各塘口和气象站" if has_weather else "各塘口"
+        # 基地没有气象站时没有气象站这一行，图题也不提气象站
+        station_row = any(isinstance(r, dict) and r.get("key") == "weather" for r in rows)
+        who = "各塘口和气象站" if station_row else "各塘口"
         story.figure_of(
             [completeness_chart(list(completeness.get("days") or []), rows)],
             who + "每日数据完整率。深蓝为完整，浅蓝为略有缺失，橙色为缺失较多，空白为当天没有数据。",
@@ -667,7 +669,7 @@ def _notes(story: _Story, payload: dict, generated: str):
     sources = []
     if "completeness" in payload or "water" in payload:
         sources.append("水质探头")
-    if "weather" in payload:
+    if isinstance(payload.get("weather"), dict):  # 有气象站数据才列为来源
         sources.append("气象站")
     platform = [
         n for k, n in (("alerts", "预警"), ("records", "养殖记录"), ("photos", "照片")) if k in payload
