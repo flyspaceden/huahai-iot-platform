@@ -61,7 +61,6 @@
 .kb-records { display: grid; gap: var(--sp-12); min-width: 0; }
 .kb-records h3 { margin: 0; font-size: var(--fs-14); font-weight: var(--fw-semibold); }
 
-/* 详情抽屉：基本信息与判断 */
 /* 详情抽屉：照片、基本信息、结果、判断各块之间留出间距 */
 .kb-job-detail { display: grid; gap: var(--sp-16); min-width: 0; }
 .kb-job-detail > section { display: grid; gap: var(--sp-8); min-width: 0; }

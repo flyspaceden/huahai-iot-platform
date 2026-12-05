@@ -50,7 +50,7 @@
 
 **state_label**：`QUEUED`排队中、`RUNNING`识别中、`SUCCEEDED`已完成、`FAILED_BEFORE_ATTEMPT`识别失败、`UNKNOWN`结果未知、`INVALID_RESULT`识别失败。**likelihood_label**：可能性较高 / 可能性中等 / 可能性较低。
 
-**message（终态非成功时给用户的一句话，按 error_code）**：`KB_RECOGNITION_PERMISSION_CHANGED`→“发起人的识别权限已变化，未调用识别”；`KB_RECOGNITION_INPUT_INVALID`→“照片文件校验未通过，请重新上传后识别”；其他 `FAILED_BEFORE_ATTEMPT`→“识别没有开始，可以重新识别”；`UNKNOWN`→“识别结果未知，可以重新识别”；`INVALID_RESULT`→“识别结果不合格，可以重新识别”；`QUEUED`/`RUNNING` 且 `attempt_no=2` → “第一次识别没有成功，正在换用备用模型再识别一次”（约定 §4：状态会从 `RUNNING` 回到 `QUEUED`）；其余为空串。
+**message（终态非成功时给用户的一句话，按 error_code）**：`KB_RECOGNITION_PERMISSION_CHANGED`→“发起人的识别权限已变化，未调用识别”；`KB_RECOGNITION_INPUT_INVALID`→“照片文件校验未通过，请重新上传后识别”；其他 `FAILED_BEFORE_ATTEMPT`→“识别没有开始”；`UNKNOWN`→“识别结果未知”；`INVALID_RESULT`→“识别结果不合格”（这三句只在 `caps.retry` 为真时末尾加“，可以重新识别”）；`QUEUED`/`RUNNING` 且 `attempt_no=2` → “第一次识别没有成功，正在换用备用模型再识别一次”（约定 §4：状态会从 `RUNNING` 回到 `QUEUED`）；其余为空串。
 
 **自动换后备（全计划统一口径）**：
 - 任务行冻结三项：`primary_model`（建时的 `HUAI_KB_RECOGNITION_MODEL`）、`fallback_model`（建时的后备，空/等于主模型时为 NULL）、`attempt_no`（1 或 2）；`model` = 当前（终态时即最后一次）尝试的模型，第 1 次 = `primary_model`，第 2 次 = `fallback_model`。另记 `primary_called`（第 1 次是否写过 STARTED）与 `fallback_reason`（触发换模型的错误码）。
