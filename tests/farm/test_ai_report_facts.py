@@ -177,10 +177,10 @@ class Store:
             return [dict(a) for a in self.alerts]
         if "FROM farm.production_units" in sql:
             return [p for p in self.profiles if "area_value" in p]
-        if "FROM farm.unit_cycles" in sql:
-            return [p for p in self.profiles if "species" in p]
         if "FROM farm.production_events" in sql:
             return list(self.records)
+        if "FROM farm.unit_cycles" in sql:
+            return [p for p in self.profiles if "species" in p]
         if "FROM farm.photo_records" in sql:
             return list(self.photos)
         raise AssertionError(sql)
@@ -250,7 +250,7 @@ def test_snapshot_details_follow_contract_b():
         "大雨 1 天（11-23，31.8 mm）",
         "瞬时最大风速参照 6 级 1 天（12-09）",
         "高温日 1 天（11-30）",
-        "溶解氧低于 3 mg/L 1 次（1号塘，11-24）",
+        "溶解氧低于 3 mg/L 1 天（1号塘，11-24）",
     ]
     item = p["alerts"]["items"][0]
     assert item == {
@@ -321,51 +321,35 @@ def test_late_start_is_stated():
     assert p["units"][0]["completeness"] == "100.0"
 
 
+TWO_PONDS = dict(
+    CTX_ALL,
+    units=[
+        {"unit_id": POND2, "name": "2号塘", "code": "2"},
+        {"unit_id": POND, "name": "1号塘", "code": "1"},
+    ],
+)
+DAY = datetime(2026, 12, 12, 9, tzinfo=LOCAL)
+
+
+def record(rid, event, lines, primary=None, feed="0"):
+    return {
+        "revision_id": rid,
+        "occurred_at": DAY,
+        "event_type": event,
+        "lines": [{"unit_id": u, "direction": d, "count_value": c} for u, d, c in lines],
+        "primary_unit_id": primary,
+        "feed_kg": feed,
+    }
+
+
 def test_units_sorted_by_name_records_and_photos():
-    ctx = dict(
-        CTX_ALL,
-        units=[
-            {"unit_id": POND2, "name": "2号塘", "code": "2"},
-            {"unit_id": POND, "name": "1号塘", "code": "1"},
-        ],
-    )
-    day = datetime(2026, 12, 12, 9, tzinfo=LOCAL)
     records = [
-        {
-            "revision_id": "r1",
-            "occurred_at": day,
-            "event_type": "FEED",
-            "unit_count": 1,
-            "lines": [{"unit_id": POND, "direction": "OBSERVATION", "count_value": None}],
-            "feed_kg": "60.500",
-        },
-        {
-            "revision_id": "r2",
-            "occurred_at": day,
-            "event_type": "MORTALITY",
-            "unit_count": 1,
-            "lines": [{"unit_id": POND, "direction": "OUT", "count_value": "12.000"}],
-            "feed_kg": "0",
-        },
-        {
-            "revision_id": "r3",
-            "occurred_at": day,
-            "event_type": "HARVEST",
-            "unit_count": 1,
-            "lines": [{"unit_id": POND, "direction": "OUT", "count_value": "500.000"}],
-            "feed_kg": "0",
-        },
-        {
-            "revision_id": "r4",
-            "occurred_at": day,
-            "event_type": "FEED",
-            "unit_count": 2,
-            "lines": [
-                {"unit_id": POND, "direction": "OBSERVATION", "count_value": None},
-                {"unit_id": POND2, "direction": "OBSERVATION", "count_value": None},
-            ],
-            "feed_kg": "30",
-        },
+        record("r1", "FEED", [(POND, "OBSERVATION", None)], primary=POND, feed="60.500"),
+        record("r2", "MORTALITY", [(POND, "OUT", "12.000"), (POND2, "OBSERVATION", "99.000")]),
+        record("r3", "HARVEST", [(POND, "OUT", "500.000"), (POND2, "OBSERVATION", None)]),
+        # 多塘共用的投喂：整条记在主塘（2号塘）
+        record("r4", "FEED", [(POND, "OBSERVATION", None), (POND2, "OBSERVATION", None)], POND2, "30"),
+        record("r5", "TRANSFER", [(POND, "OUT", "100.000"), (POND2, "IN", "100.000")]),
     ]
     photos = [
         {
@@ -376,7 +360,11 @@ def test_units_sorted_by_name_records_and_photos():
         for i in range(10)
     ]
     tx = Store(
-        context=ctx, water={POND: do_rows(), POND2: do_rows()}, weather=[], records=records, photos=photos
+        context=TWO_PONDS,
+        water={POND: do_rows(), POND2: do_rows()},
+        weather=[],
+        records=records,
+        photos=photos,
     )
     p = extract(tx, JOB)
     assert [(u["key"], u["alias"], u["name"]) for u in p["units"]] == [
@@ -388,22 +376,37 @@ def test_units_sorted_by_name_records_and_photos():
         "feed_kg": "60.5",
         "feed_days": 1,
         "dead_count": 12,
-        "events": "12-12 捕捞",
+        "events": "12-12 捕捞、12-12 转出",
     }
+    # 观察行不算死亡、不算捕捞
     assert p["records"]["units"][1] == {
         "key": "u2",
-        "feed_kg": "0",
-        "feed_days": 0,
+        "feed_kg": "30",
+        "feed_days": 1,
         "dead_count": 0,
-        "events": "无",
+        "events": "12-12 转入",
     }
-    assert "1 条投喂记录涉及多口塘，未计入各塘投喂量" in p["missing"]
+    assert p["missing"] == ["气象站 本期无数据"]  # 没有投喂缺数说明
     assert len(p["photos"]) == 6
     assert p["photos"][0] == {"asset_id": "asset-0", "taken_at": "2026-11-18 08:00", "unit": "2号塘"}
     assert p["photos"][-1]["asset_id"] == "asset-9"
 
 
-def test_test_source_alerts_are_excluded():
+def test_shared_feed_without_primary_pond_is_null_not_zero():
+    records = [
+        record("r1", "FEED", [(POND, "OBSERVATION", None)], primary=POND, feed="10"),
+        record("r2", "FEED", [(POND, "OBSERVATION", None), (POND2, "OBSERVATION", None)], None, "30"),
+    ]
+    tx = Store(context=TWO_PONDS, water={POND: do_rows()}, weather=[], records=records)
+    p = extract(tx, JOB)
+    for row in p["records"]["units"]:
+        assert row["feed_kg"] is None and row["feed_days"] is None
+    assert "1号塘、2号塘 有投喂记录找不到主塘，投喂量未计" in p["missing"]
+
+
+def test_device_and_critical_alerts_are_formatted():
+    # farm.alerts 没有来源或测试标记列：读出的行一律标 ALERT_ENGINE，partition_alerts 不会排除任何一条；
+    # 这里只验证设备离线和严重级别的写法
     other = dict(
         ALERT_HANDLED,
         event_id="a2",
@@ -438,3 +441,30 @@ def test_period_peak_uses_only_in_period_readings():
     tx = Store(context=CTX_ALL, water={POND: do_rows()}, weather=[], alerts=[early])
     p = extract(tx, JOB)
     assert p["alerts"]["items"][0]["text"] == "溶解氧偏低 6.5 mg/L"
+
+
+def test_weather_completeness_counts_hours_not_readings():
+    # 每 5 分钟一条，但只覆盖 11-20 的 10 点到 12 点：当天只有 2 个小时有数据
+    rows = []
+    at = datetime(2026, 11, 20, 10, tzinfo=LOCAL)
+    while at < datetime(2026, 11, 20, 12, tzinfo=LOCAL):
+        rows.append(reading(41101, at, "20.0", unit="℃", source="WEATHER_OBSERVED"))
+        at += timedelta(minutes=5)
+    tx = Store(context=CTX_ALL, water={POND: do_rows()}, weather=rows)
+    p = extract(tx, JOB)
+    row = p["completeness"]["rows"][1]
+    assert row["key"] == "weather" and row["daily"][3] == "8.3"
+    # 整期：自 11-20 起 27 天，只有 2 个小时
+    assert row["overall"] == "0.3"
+
+
+def test_second_rain_point_is_noted_in_missing():
+    rows = weather_rows(rain_on={"2026-11-23": "31.8"})
+    at = datetime(2026, 11, 21, 8, tzinfo=LOCAL)
+    rows += [
+        reading(41117, at + timedelta(hours=i), "1.0", unit="mm", source="WEATHER_OBSERVED", point="w2")
+        for i in range(3)
+    ]
+    p = extract(Store(context=CTX_ALL, water={POND: do_rows()}, weather=rows), JOB)
+    assert p["weather"]["rain_total"] == "31.8"
+    assert "气象站 有多个雨量点位同时有数据，只用了其中读数最多的一个" in p["missing"]

@@ -1,7 +1,8 @@
 """AI 分析报告：取一期数据并生成报告快照（计划“数据约定 B”，不含 ai 键）。
 
-只通过 079 的任务函数读数（ai_report_context / ai_report_channel_rows / ai_report_weather_rows），
-预警、养殖记录、照片照质量报告的读法，但只取快照里列出的字段：不取处理人、备注等。
+探头读数只通过 079 的任务函数取（ai_report_context / ai_report_channel_rows / ai_report_weather_rows）；
+塘的面积品种、预警、养殖记录、照片是在 farm.company() 下直接查表，范围限定为 context 给出的塘口，
+照质量报告的读法，但只取快照里列出的字段：不取处理人、备注等。
 授权没开的种类，对应的键整个不出现，也不留任何痕迹（完整率行、设备说明、回顾、标准、缺数说明）。
 """
 
@@ -197,15 +198,18 @@ def _alert_text(row: dict, metrics: dict) -> str:
 
 
 def _records(tx, unit_ids: list[str], left: datetime, right: datetime) -> list[dict]:
-    """养殖记录：照 quality_report_facts 的作业查询，只取类型、时间、塘、数量和投喂公斤。"""
+    """养殖记录：照 quality_report_facts 的作业查询，只取类型、时间、塘、方向、数量和投喂公斤。
+
+    投喂量口径同 insurer_records._events：整条记录的投喂公斤记在主塘期（primary_cycle_id）所在的塘。
+    """
     return tx.all(
         """SELECT r.revision_id,r.occurred_at,e.event_type,
         coalesce((SELECT jsonb_agg(jsonb_build_object('unit_id',l.unit_id,'direction',l.direction,
           'count_value',l.count_value::text))
         FROM farm.production_record_locations l
         WHERE l.revision_id=r.revision_id AND l.unit_id=ANY(%s::uuid[])),'[]') AS lines,
-        (SELECT count(DISTINCT l.unit_id) FROM farm.production_record_locations l
-        WHERE l.revision_id=r.revision_id) AS unit_count,
+        (SELECT fc.unit_id FROM farm.unit_cycles fc WHERE fc.organization_id=r.organization_id
+        AND fc.cycle_id=e.primary_cycle_id) AS primary_unit_id,
         (coalesce((SELECT sum(m.quantity_kg) FROM farm.material_uses m
         WHERE m.feeding_event_revision_id=r.revision_id),0)
         + coalesce((SELECT sum(f.quantity_kg) FROM farm.feed_record_lines f
@@ -220,41 +224,50 @@ def _records(tx, unit_ids: list[str], left: datetime, right: datetime) -> list[d
     )
 
 
-def _records_block(rows: list[dict], keys: dict[str, str], missing: list[str]) -> dict | None:
+def _records_block(
+    rows: list[dict], keys: dict[str, str], names: dict[str, str], missing: list[str]
+) -> dict | None:
     if not rows:
         return None
     per: dict[str, dict] = {}
-    shared_feeds = 0
+    unknown_feed: set[str] = set()  # 有投喂记录但找不到主塘的塘：投喂量和天数写 null
     for row in rows:
         day = natural_day(instant(row["occurred_at"]))
-        units = {str(line["unit_id"]) for line in row.get("lines") or []} & set(keys)
         event = row.get("event_type")
+        lines = [line for line in row.get("lines") or [] if str(line["unit_id"]) in keys]
         if event == "FEED":
-            if len(units) != 1 or int(row.get("unit_count") or 0) != 1:
-                # 一条投喂记录涉及多口塘：不分摊，只在缺数据里说明
-                shared_feeds += 1
-                for unit in units:
+            primary = row.get("primary_unit_id")
+            primary = str(primary) if primary is not None else None
+            if primary is None:
+                for line in lines:
+                    unit = str(line["unit_id"])
                     per.setdefault(unit, _empty_record())
-                continue
-            unit = next(iter(units))
-            item = per.setdefault(unit, _empty_record())
-            item["feed"] += number(row.get("feed_kg")) or Decimal(0)
-            item["feed_days"].add(day)
+                    unknown_feed.add(unit)
+            elif primary in keys:
+                item = per.setdefault(primary, _empty_record())
+                item["feed"] += number(row.get("feed_kg")) or Decimal(0)
+                item["feed_days"].add(day)
+            # 主塘不在本报告范围：这条投喂量属于别的塘，不计
             continue
-        for line in row.get("lines") or []:
-            unit = str(line["unit_id"])
-            if unit not in keys:
+        for line in lines:
+            direction = line.get("direction")
+            # 观察行不是数量变化（同 insurer_records 的 direction<>'OBSERVATION'）
+            if direction not in {"IN", "OUT"}:
                 continue
+            unit = str(line["unit_id"])
             item = per.setdefault(unit, _empty_record())
             if event == "MORTALITY":
+                if direction != "OUT":
+                    continue
                 count = number(line.get("count_value"))
                 item["dead"] = None if count is None or item["dead"] is None else item["dead"] + count
             elif event == "TRANSFER":
-                item["events"].append((day, "转入" if line.get("direction") == "IN" else "转出"))
+                item["events"].append((day, "转入" if direction == "IN" else "转出"))
             elif event in EVENT_WORDS:
                 item["events"].append((day, EVENT_WORDS[event]))
-    if shared_feeds:
-        missing.append(f"{shared_feeds} 条投喂记录涉及多口塘，未计入各塘投喂量")
+    if unknown_feed:
+        shown = "、".join(names[u] for u in keys if u in unknown_feed)
+        missing.append(f"{shown} 有投喂记录找不到主塘，投喂量未计")
     out = []
     for unit, key in keys.items():
         item = per.get(unit)
@@ -266,11 +279,12 @@ def _records_block(rows: list[dict], keys: dict[str, str], missing: list[str]) -
             text = _md(day) + " " + word
             if text not in events:
                 events.append(text)
+        unknown = unit in unknown_feed
         out.append(
             {
                 "key": key,
-                "feed_kg": _plain(item["feed"].quantize(Decimal("0.1"), ROUND_HALF_UP)),
-                "feed_days": len(item["feed_days"]),
+                "feed_kg": None if unknown else _plain(item["feed"].quantize(Decimal("0.1"), ROUND_HALF_UP)),
+                "feed_days": None if unknown else len(item["feed_days"]),
                 "dead_count": None if item["dead"] is None else int(item["dead"]),
                 "events": "、".join(events) or "无",
             }
@@ -468,7 +482,8 @@ def _read_weather(
                     point = str((row.get("frozen") or {}).get("point_id"))
                     out.rain.append((int(version["version"]), point, at, value))
                 if first <= at < last:
-                    out.hours.add(at)
+                    # 完整率按整点小时计，先取整到小时（同 Series.hours）
+                    out.hours.add(at.astimezone(LOCAL).replace(minute=0, second=0, microsecond=0))
                     out.natural_days.add(natural_day(at))
                 if not lo < at <= hi:
                     continue
@@ -488,9 +503,14 @@ def _rain(points: list[tuple[int, str, datetime, Decimal]], lo: datetime, hi: da
     for version, point, at, value in points:
         groups[(version, point)].append((at, value))
     chosen: dict[int, list[tuple[datetime, Decimal]]] = {}
+    counts: dict[int, int] = defaultdict(int)  # 每个版本期内有数据的雨量点位数
     for (version, _), rows in sorted(groups.items()):
+        if any(lo < at <= hi for at, _ in rows):
+            counts[version] += 1
         if version not in chosen or len(rows) > len(chosen[version]):
             chosen[version] = rows
+    # 同一版本有多个雨量点位有数据时只用了一个，要在缺数据里说明
+    dropped = sum(1 for n in counts.values() if n > 1)
     daily: dict[date, DayRain] = {}
     total = unassigned = Decimal(0)
     resets = 0
@@ -521,7 +541,7 @@ def _rain(points: list[tuple[int, str, datetime, Decimal]], lo: datetime, hi: da
         total += result.unassigned
         unassigned += result.unassigned
         resets += result.resets
-    return daily, total, unassigned, resets
+    return daily, total, unassigned, resets, dropped
 
 
 def _period_peak(values: list[str | None], days: list[date], better) -> dict:
@@ -537,8 +557,9 @@ def _period_peak(values: list[str | None], days: list[date], better) -> dict:
 def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) -> tuple[dict | None, dict]:
     """返回（weather 快照, 供回顾和标准用的事实）。"""
     temp, wind = w.series["temp"], w.series["wind"]
-    daily_rain, total, unassigned, resets = _rain(w.rain, lo, hi)
+    daily_rain, total, unassigned, resets, dropped = _rain(w.rain, lo, hi)
     used = {
+        "rain_points_dropped": dropped,
         "temp": bool(temp.points),
         "wind": bool(wind.points),
         "rain": bool(daily_rain) or total > 0,
@@ -761,6 +782,8 @@ def extract(tx, job: dict, *, heartbeat=None) -> dict | None:
     if weather_on:
         payload["weather"] = weather_block
         if weather_block is not None:
+            if weather_used["rain_points_dropped"]:
+                missing.append(WEATHER_LABEL + " 有多个雨量点位同时有数据，只用了其中读数最多的一个")
             for grade, hits in weather_used["rain_hits"].items():
                 review.append(
                     f"{grade} {len(hits)} 天（" + "；".join(f"{_md(d)}，{mm} mm" for d, mm in hits) + "）"
@@ -790,7 +813,7 @@ def extract(tx, job: dict, *, heartbeat=None) -> dict | None:
                 below = item["do"]["below3_days"]
                 if below:
                     shown = "、".join(_md(date.fromisoformat(d)) for d in below)
-                    review.append(f"溶解氧低于 3 mg/L {len(below)} 次（{names[unit_id]}，{shown}）")
+                    review.append(f"溶解氧低于 3 mg/L {len(below)} 天（{names[unit_id]}，{shown}）")
             if pond.series["temp"].points:
                 temp_mean[key] = _daily(pond.series["temp"], days, natural_day, lambda s: s.mean)
             if pond.series["ph"].points:
@@ -837,7 +860,7 @@ def extract(tx, job: dict, *, heartbeat=None) -> dict | None:
 
     # 养殖记录、照片
     if "RECORDS" in opened:
-        payload["records"] = _records_block(_records(tx, unit_ids, left, right), keys, missing)
+        payload["records"] = _records_block(_records(tx, unit_ids, left, right), keys, names, missing)
     if "PHOTOS" in opened:
         payload["photos"] = _photos(tx, unit_ids, left, right, names)
 
