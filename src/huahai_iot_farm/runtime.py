@@ -441,6 +441,13 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "AND NOT attisdropped)=4,false)"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_KOI_FISH_VIDEO_CONTRACT_REQUIRED")
+        # 迁移 next/048：锦鲤品相评分（评分表 + 评分服务状态函数）。新代码先于 048 上线时，
+        # 鱼详情会因查评分表 / 调 farm.koi_score_service() 而 500，所以缺了直接拒绝启动。
+        if connection.execute(
+            "SELECT coalesce(to_regclass('farm.koi_photo_scores') IS NOT NULL "
+            "AND to_regprocedure('farm.koi_score_service()') IS NOT NULL,false)"
+        ).fetchone()[0] is not True:
+            raise RuntimeError("FARM_KOI_SCORE_CONTRACT_REQUIRED")
         if acceptance == "true" and connection.execute(
             "SELECT coalesce(pg_has_role(current_user,to_regrole('huahai_lab_api_authority'),'MEMBER') "
             "AND NOT pg_has_role('huahai_farm_runtime',to_regrole('huahai_lab_api_authority'),'MEMBER') "

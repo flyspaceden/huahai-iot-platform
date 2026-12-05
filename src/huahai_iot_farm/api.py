@@ -35,6 +35,7 @@ from . import (
     koi_fish_photos,
     koi_fish_records,
     koi_manual,
+    koi_scores,
     alert_notifications,
     alert_rule_center,
     alert_weather,
@@ -1492,6 +1493,17 @@ RETURNING *""",
     @router.post(ORG_PATH + "/koi/fish-photos/{photo_id}/length")
     def koi_fish_photo_length(request: Request, organization_id: UUID, photo_id: UUID, body: m.KoiFishPhotoLength):
         return run(request, organization_id, lambda tx: koi_fish_photos.set_length(tx, photo_id, body), True)
+
+    # ---- 锦鲤品相评分：发起评分（koi.fish.manage）、读最新一条结果（photos.read）
+    @router.post(ORG_PATH + "/koi/fish-photos/{photo_id}/scores")
+    def koi_fish_photo_score_add(
+        request: Request, organization_id: UUID, photo_id: UUID, body: m.KoiPhotoScoreIn
+    ):
+        return run(request, organization_id, lambda tx: koi_scores.request(tx, photo_id, body), True, 201)
+
+    @router.get(ORG_PATH + "/koi/fish-photos/{photo_id}/score")
+    def koi_fish_photo_score(request: Request, organization_id: UUID, photo_id: UUID):
+        return run(request, organization_id, lambda tx: koi_scores.current(tx, photo_id))
 
     @router.get(ORG_PATH + "/alerts")
     def alerts_list(

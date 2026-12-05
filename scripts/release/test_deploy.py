@@ -43,6 +43,82 @@ def bash_syntax_ok(script: str) -> bool:
     return subprocess.run(["bash", "-n"], input=script.encode()).returncode == 0
 
 
+KOI = "huahai-farm-koi-scoring"
+
+
+def probe_with_optional(installed: bool, dropin: str = "zzzz-images-20261203.conf") -> d.Probe:
+    p = fake_probe()
+    p.optional_installed = {KOI: installed}
+    p.dropin_last[KOI] = dropin
+    return p
+
+
+def script_for(probe: d.Probe) -> str:
+    return d.render_backend_script(CFG, NAMES, probe, SHA_NEW, "c" * 64, d.plan_dropins(probe, NAMES), RUN)
+
+
+def koi_lines_are_optional_only(script: str) -> bool:
+    """评分单元只能出现在可选单元清单、failed 排除式和 drop-in 计划里，不进 UNITS（重启 / 核对 / journal）。"""
+    return all(line.startswith(("OPT_SPEC=", "OPT_FAILED_RE=")) or "|" in line
+               for line in script.splitlines() if KOI in line)
+
+
+class UnitListTest(unittest.TestCase):
+    def test_mandatory_units_unchanged(self):
+        self.assertEqual(len(d.UNITS), 10)
+        self.assertEqual(d.UNITS[0], "huahai-iot-admin")  # admin 第一个重启
+        self.assertEqual(d.UNITS[-1], "huahai-farm-water-analysis")
+        self.assertEqual(d.DROPIN_UNITS, d.UNITS + d.TEMPLATE_UNITS)
+        self.assertEqual(d.OPTIONAL_UNITS, (KOI,))
+        self.assertNotIn(KOI, d.DROPIN_UNITS)
+
+    def test_host_without_optional_unit_releases_normally(self):
+        for probe in (fake_probe(), probe_with_optional(False), probe_with_optional(True, "")):
+            self.assertEqual(d.validate_probe(probe, CFG), [])
+            plan = d.plan_dropins(probe, NAMES)
+            self.assertEqual(len(plan), 11)
+            s = script_for(probe)
+            self.assertTrue(bash_syntax_ok(s))
+            self.assertIn("DROPIN_COUNT=11", s)
+            self.assertIn("OPT_SPEC=''", s)
+            self.assertNotIn(f"{KOI}|zzzz", s)
+
+    def test_installed_optional_unit_gets_dropin_but_is_never_a_gate(self):
+        probe = probe_with_optional(True)
+        plan = d.plan_dropins(probe, NAMES)
+        self.assertEqual(len(plan), 12)
+        self.assertEqual(plan[-1], (KOI, "zzzz-images-20261203.conf", "zzzzz-fixx-20261204.conf"))
+        s = script_for(probe)
+        self.assertTrue(bash_syntax_ok(s))
+        self.assertIn("DROPIN_COUNT=12", s)
+        self.assertIn('= "$DROPIN_COUNT" ] || die', s)
+        self.assertIn(f"OPT_SPEC='{KOI}|src/huahai_iot_farm/koi_score_worker.py'", s)
+        self.assertIn('systemctl try-restart --no-block "$u"', s)
+        self.assertIn('optional_kick "$R"', s)
+        self.assertIn("optional_state", s)
+        self.assertIn('grep -Ev "$OPT_FAILED_RE"', s)
+        self.assertTrue(koi_lines_are_optional_only(s))
+        self.assertNotIn(KOI, [line for line in s.splitlines() if line.startswith("UNITS=")][0])
+
+    def test_rollback_kicks_or_stops_optional_unit(self):
+        rb = d.render_backend_rollback_script(CFG, NAMES, "rollback-backend-1")
+        self.assertTrue(bash_syntax_ok(rb))
+        self.assertIn('optional_kick "$OLD_R"', rb)
+        self.assertIn('systemctl stop --no-block "$u"', rb)
+        self.assertIn('[ ! -f "$want/$code" ]', rb)
+        self.assertTrue(koi_lines_are_optional_only(rb))
+
+    def test_probe_and_summary(self):
+        self.assertIn("OPTIONAL_INSTALLED", d.render_probe_script(CFG))
+        p = d.parse_probe({"ONLINE_RELEASE": OLD_R, f"OPTIONAL_INSTALLED.{KOI}": "1", f"DROPIN_LAST.{KOI}": "zz-a-20261201.conf"})
+        self.assertEqual(d.managed_optional_units(p), (KOI,))
+        self.assertEqual(d.managed_optional_units(probe_with_optional(True, "10-override.conf")), ())
+        self.assertEqual(d.optional_state_lines({f"OPTIONAL_STATE.{KOI}": "failed"}),
+                         [f"- 可选单元 {KOI}：failed（只报告，不作为闸门）"])
+        self.assertEqual(d.backend_outcome({"RESULT": "OK", f"OPTIONAL_STATE.{KOI}": "failed"}),
+                         d.backend_outcome({"RESULT": "OK"}))
+
+
 class DropinNameTest(unittest.TestCase):
     def test_one_more_z(self):
         self.assertEqual(d.next_dropin_name("zzzz-images-20261203.conf", "fixx", "20261204"),
