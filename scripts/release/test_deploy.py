@@ -43,6 +43,14 @@ def bash_syntax_ok(script: str) -> bool:
     return subprocess.run(["bash", "-n"], input=script.encode()).returncode == 0
 
 
+class UnitsTest(unittest.TestCase):
+    def test_eleven_units_admin_first(self):
+        # 病虫害拍照识别加了第 11 个单元；admin 仍第一个重启
+        self.assertEqual(len(d.UNITS), 11)
+        self.assertEqual(d.UNITS[0], "huahai-iot-admin")
+        self.assertEqual(d.UNITS[-1], "huahai-farm-kb-recognition")
+
+
 class DropinNameTest(unittest.TestCase):
     def test_one_more_z(self):
         self.assertEqual(d.next_dropin_name("zzzz-images-20261203.conf", "fixx", "20261204"),
