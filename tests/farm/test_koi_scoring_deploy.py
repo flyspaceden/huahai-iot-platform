@@ -11,7 +11,8 @@ def test_unit_limits_and_command():
     assert "-m huahai_iot_farm.koi_score_worker" in unit and "--execute" in unit
     for line in ("MemoryMax=3G", "CPUQuota=100%", "Nice=10", "IOSchedulingClass=idle", "User=huahai-iot-admin",
                  "ProtectSystem=strict", "EnvironmentFile=/etc/huahai-iot-admin/farm-koi-scoring.env",
-                 "KillMode=mixed", "OOMPolicy=continue", "TimeoutStopSec=330s"):
+                 "KillMode=mixed", "OOMPolicy=continue", "OOMScoreAdjust=500",
+                 "TimeoutStopSec=330s"):
         assert line in unit
     assert "MemoryDenyWriteExecute=true" not in unit and "ReadWritePaths" not in unit
 

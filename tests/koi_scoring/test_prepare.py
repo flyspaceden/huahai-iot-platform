@@ -74,3 +74,17 @@ def test_segmenter_mask_shape():
     image, _ = synthetic_fish()
     m = Segmenter(ISNET).mask(image)
     assert m.shape == (500, 350) and m.dtype == np.uint8 and set(np.unique(m)) <= {0, 1}
+
+
+def test_opencv_uses_one_thread(monkeypatch):
+    """导入预处理模块时把 OpenCV 设成 1 个线程（评分是后台活）。
+
+    macOS 的 GCD 后端 getNumThreads 不反映设定值，所以记下调用而不是读回线程数。"""
+    import importlib
+
+    from huahai_koi_scoring import prepare
+
+    calls = []
+    monkeypatch.setattr(cv2, "setNumThreads", calls.append)
+    importlib.reload(prepare)
+    assert calls == [1]

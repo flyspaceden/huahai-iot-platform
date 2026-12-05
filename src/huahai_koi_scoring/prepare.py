@@ -12,6 +12,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
+cv2.setNumThreads(1)  # 评分是后台活，同 torch / onnxruntime 只开 1 个线程
+
 MAX_SIDE = 750
 OUT_W, OUT_H = 256, 512
 BG = (128, 128, 128)

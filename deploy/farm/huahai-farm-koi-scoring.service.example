@@ -27,6 +27,8 @@ KillSignal=SIGTERM
 KillMode=mixed
 # 模型子进程超内存被内核杀掉时，不连带停掉整个单元：主进程把这一张记失败、重新拉起子进程，后面的任务照常处理。
 OOMPolicy=continue
+# 主机内存吃紧时让内核先杀评分进程（子进程继承本值，常驻内存最大的模型子进程最先被杀），不殃及接口和其他单元。
+OOMScoreAdjust=500
 # 资源限额：评分只是后台活，不能挤占其他单元。torch / onnxruntime 各只开 1 个线程（进程内设定），这里再限 1 个核。
 MemoryHigh=2600M
 MemoryMax=3G
