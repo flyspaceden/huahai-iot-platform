@@ -251,8 +251,18 @@ def seed_readings(ins, insured_from, *, test_only=False):  # noqa: F811
     return heavy
 
 
-def insured_two_months_ago():
-    today = datetime.now(LOCAL).date()
+def pin_clock(monkeypatch):
+    """整个用例只取一次“现在”，排期时钟钉在这一刻：避免跑到北京时间 06:00 前后，
+    前几轮和后几轮对“第 2 个月是否到期”看法不一样。
+    （数据库里 farm.ai_report_enqueue 只拒绝“期末不早于今天”的期；第 2 个月昨天就结束了，
+    数据库时钟不决定它到不到期；领任务不看到期。所以只钉排期时钟就够。）"""
+    now = datetime.now(LOCAL)
+    monkeypatch.setattr(runtime_tasks, "_ai_schedule_clock", lambda: now)
+    return now
+
+
+def insured_two_months_ago(now):
+    today = now.date()
     insured_from = _add_months(today, -2)
     return insured_from, _add_months(insured_from, 12) - timedelta(days=1)
 
@@ -299,14 +309,15 @@ def insurer_download(ins, report):  # noqa: F811
 
 
 def test_full_flow_from_readings_to_insurer_and_company_pdf(ins, monkeypatch):  # noqa: F811
-    insured_from, insured_until = insured_two_months_ago()
+    now = pin_clock(monkeypatch)
+    insured_from, insured_until = insured_two_months_ago(now)
     grant(ins, [ins.pond_a, ins.pond_b], ALL, insured=(insured_from, insured_until))
     heavy = seed_readings(ins, insured_from)
 
     # ── 任务跑两轮：两轮都排期，各领一条任务 ──
     first, second = run_round(ins, monkeypatch), run_round(ins, monkeypatch)
-    # 第 2 个月昨天结束：北京时间今天 06:00 以后才到期（跑测试的时刻不同，两种都对）
-    due = [p.index for p in due_months(insured_from, insured_until, datetime.now(LOCAL))]
+    # 第 2 个月昨天结束：北京时间今天 06:00 以后才到期（钉住的时刻在 06:00 前后两种都对，整个用例口径一致）
+    due = [p.index for p in due_months(insured_from, insured_until, now)]
     assert due in ([1], [1, 2])
     assert first["processed"] is True and second["processed"] is (due == [1, 2])
     rows = reports(ins)
@@ -336,8 +347,17 @@ def test_full_flow_from_readings_to_insurer_and_company_pdf(ins, monkeypatch):  
     assert "本期未生成 AI 解读" in text  # AI 关闭照常出
     # 雨量：小雨 2 + 大雨 36 + 清零后 4 = 42 mm；大雨那一天写出来
     assert f"大雨 1 天（{heavy:%m-%d}，36.0 mm）" in text and "42.0 mm" in text
-    # 3 小时中断那天完整率低于 95%；缺数据写“无数据”（品种、面积没登记）
-    assert f"{insured_from + timedelta(days=12):%m-%d} 完整率低于 95%" in text and "无数据" in text
+    # 3 小时中断那天完整率低于 95%
+    assert f"{insured_from + timedelta(days=12):%m-%d} 完整率低于 95%" in text
+    # 缺数据写“无数据”：塘表里品种、面积两格（没登记），养殖记录（没登记）
+    lines = text.splitlines()
+    for pond in ("东平基地1号塘", "东平基地2号塘"):
+        assert any(line.startswith(f"{pond} 无数据 无数据 ") for line in lines), pond
+    assert "养殖记录：无数据" in text
+    # 水质表：造数 溶解氧 6.5+1.5·sin、水温 24+2·sin、pH 7.5+0.2·sin → 平均 / 最低、范围（两口塘各一行）
+    days = (month1.end - month1.start).days + 1  # 第 1 期天数（随跑测试的日期是 30 或 31 天）
+    water = [line for line in lines if line.startswith(f"{days} 天 ")]
+    assert water == [f"{days} 天 6.5 / 5.0 {days} / {days} 天 无 22.0–26.0 7.3–7.7"] * 2, water
     assert ins.insurer["name"] in text
     assert not PHONE.search(text)
 
@@ -367,14 +387,15 @@ def test_full_flow_from_readings_to_insurer_and_company_pdf(ins, monkeypatch):  
 
 
 def test_same_readings_marked_test_only_give_empty_report(ins, monkeypatch):  # noqa: F811
-    insured_from, insured_until = insured_two_months_ago()
+    now = pin_clock(monkeypatch)
+    insured_from, insured_until = insured_two_months_ago(now)
     grant(ins, [ins.pond_a, ins.pond_b], ALL, insured=(insured_from, insured_until))
     seed_readings(ins, insured_from, test_only=True)
     run_round(ins, monkeypatch)
     run_round(ins, monkeypatch)
     rows = reports(ins)
     assert [r["period_index"] for r in rows] == [
-        p.index for p in due_months(insured_from, insured_until, datetime.now(LOCAL))
+        p.index for p in due_months(insured_from, insured_until, now)
     ]
     assert all(r["state"] == "EMPTY" and r["latest_version"] is None and r["versions"] == 0 for r in rows)
     # 保险公司列表里没有可下载的报告
@@ -428,7 +449,9 @@ def weather_metrics():
     yield
     if added:
         with owner() as c:
-            c.execute("SET LOCAL session_replication_role=replica")  # 版本表不许删：只为撤掉本用例补的登记
-            c.execute("DELETE FROM iot.metric_definitions WHERE code=ANY(%s)", (added,))
+            # 版本表有“不许删”触发器：只有删本用例补的版本行时用 replica 跳过
+            c.execute("SET LOCAL session_replication_role=replica")
             c.execute("DELETE FROM iot.metric_definition_versions WHERE code=ANY(%s)", (added,))
+            # 指标登记照常删（origin）：告警、传感器、观测事件等还引用着就报外键错，不会悄悄删
             c.execute("SET LOCAL session_replication_role=origin")
+            c.execute("DELETE FROM iot.metric_definitions WHERE code=ANY(%s)", (added,))
