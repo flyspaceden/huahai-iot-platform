@@ -37,6 +37,8 @@ WIND_GRADES = [
     (11, Decimal("28.5")),
     (12, Decimal("32.7")),
 ]
+# 12 级的上限是 36.9 m/s；达到 37.0 只写“12 级以上”，不再细分 13–17 级
+WIND_ABOVE_TOP = Decimal("37.0")
 
 # 高温日：日最高气温 ≥ 35 ℃（QX/T 595-2021）
 HOT_DAY = Decimal("35")

@@ -11,6 +11,7 @@ from huahai_iot_farm.ai_report_stats import (
     completeness,
     natural_day,
     wind_grade,
+    wind_grade_text,
     wind_rose,
 )
 
@@ -87,3 +88,14 @@ def test_wind_rose_and_grade():
         6,
         8,
     )
+
+
+def test_wind_grade_text_caps_at_twelve_and_above():
+    # 12 级是 32.7–36.9 m/s；37.0 起只写“12 级以上”，不细分 13–17 级
+    assert wind_grade_text(Decimal("10.7")) is None
+    assert wind_grade_text(Decimal("10.8")) == "6 级"
+    assert wind_grade_text(Decimal("32.7")) == "12 级"
+    assert wind_grade_text(Decimal("36.9")) == "12 级"
+    assert wind_grade_text(Decimal("37.0")) == "12 级以上"
+    assert wind_grade_text(Decimal("45")) == "12 级以上"
+    assert wind_grade(Decimal("45")) == 12

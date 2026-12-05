@@ -475,3 +475,23 @@ def test_second_rain_point_is_noted_in_missing():
     p = extract(Store(context=CTX_ALL, water={POND: do_rows()}, weather=rows), JOB)
     assert p["weather"]["rain_total"] == "31.8"
     assert "气象站 有多个雨量点位同时有数据，只用了其中读数最多的一个" in p["missing"]
+
+
+def test_gust_above_level_12_reads_twelve_and_above():
+    tx = Store(
+        context=CTX_ALL,
+        water={POND: do_rows()},
+        weather=weather_rows(wind={"2026-11-20": "36.9", "2026-12-09": "40.1", "2026-12-10": "45"}),
+    )
+    p = extract(tx, JOB)
+    texts = [h["text"] for h in p["weather"]["hazards"] if h["label"] == "大风"]
+    assert texts == [
+        "瞬时最大风速 36.9 m/s，参照 12 级",
+        "瞬时最大风速 40.1 m/s，参照 12 级以上",
+        "瞬时最大风速 45.0 m/s，参照 12 级以上",
+    ]
+    assert "瞬时最大风速参照 12 级 1 天（11-20）" in p["review"]
+    assert "瞬时最大风速参照 12 级以上 2 天（12-09、12-10）" in p["review"]
+    assert p["review"].index("瞬时最大风速参照 12 级 1 天（11-20）") < p["review"].index(
+        "瞬时最大风速参照 12 级以上 2 天（12-09、12-10）"
+    )

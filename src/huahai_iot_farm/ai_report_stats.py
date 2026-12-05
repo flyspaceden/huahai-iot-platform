@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
-from .ai_report_standards import DO_FLOOR, DO_HOURS, DO_MOST, WIND_GRADES
+from .ai_report_standards import DO_FLOOR, DO_HOURS, DO_MOST, WIND_ABOVE_TOP, WIND_GRADES
 from .quality_report_analysis import number
 
 LOCAL = ZoneInfo("Asia/Shanghai")
@@ -220,3 +220,13 @@ def wind_grade(speed: Decimal) -> int | None:
         if speed >= lower:
             grade = level
     return grade
+
+
+def wind_grade_text(speed: Decimal) -> str | None:
+    """风力等级的写法：“6 级”……“12 级”；达到 37.0 m/s（超出 12 级上限 36.9）写“12 级以上”。"""
+    level = wind_grade(speed)
+    if level is None:
+        return None
+    if speed >= WIND_ABOVE_TOP:
+        return f"{WIND_GRADES[-1][0]} 级以上"
+    return f"{level} 级"

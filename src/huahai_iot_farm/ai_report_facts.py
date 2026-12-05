@@ -25,6 +25,7 @@ from .ai_report_stats import (
     completeness,
     natural_day,
     wind_grade,
+    wind_grade_text,
     wind_rose,
 )
 from .models import measure_labels
@@ -593,17 +594,20 @@ def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) ->
                 )
                 rain_hits[grade].append((day, mm))
         if wind_max[i] is not None:
-            level = wind_grade(Decimal(wind_max[i]))
+            speed = Decimal(wind_max[i])
+            level = wind_grade(speed)
             if level is not None:
+                grade = wind_grade_text(speed)
                 hazards.append(
                     {
                         "day": day.isoformat(),
                         "label": "大风",
-                        "text": f"瞬时最大风速 {wind_max[i]} m/s，参照 {level} 级",
+                        "text": f"瞬时最大风速 {wind_max[i]} m/s，参照 {grade}",
                         "standard": std.STANDARDS["WIND"][0],
                     }
                 )
-                wind_hits[level].append(day)
+                # 键为（级别, 写法）：“12 级”排在“12 级以上”前面
+                wind_hits[(level, grade)].append(day)
         if tmax[i] is not None and Decimal(tmax[i]) >= std.HOT_DAY:
             hazards.append(
                 {
@@ -793,10 +797,10 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
                 review.append(
                     f"{grade} {len(hits)} 天（" + "；".join(f"{_md(d)}，{mm} mm" for d, mm in hits) + "）"
                 )
-            for level in sorted(weather_used["wind_hits"]):
-                hits = weather_used["wind_hits"][level]
+            for level, grade in sorted(weather_used["wind_hits"]):
+                hits = weather_used["wind_hits"][(level, grade)]
                 review.append(
-                    f"瞬时最大风速参照 {level} 级 {len(hits)} 天（" + "、".join(map(_md, hits)) + "）"
+                    f"瞬时最大风速参照 {grade} {len(hits)} 天（" + "、".join(map(_md, hits)) + "）"
                 )
             if weather_used["hot_hits"]:
                 hits = weather_used["hot_hits"]
