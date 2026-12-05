@@ -1,7 +1,8 @@
 """AI 拍照识别：所选品种的知识库候选快照、给模型的提示词、模型返回结果的校验。
 
 只读现有资料加载函数（病原库、作物、罗非鱼），不改它们。校验保证：结果里的条目只能是所选品种
-知识库里的 id，名称等一律取知识库快照，不用模型给的名字；说明里夹药名、剂量就清空说明但保留候选。
+知识库里的 id，名称等一律取知识库快照，不用模型给的名字；
+说明里夹药名、剂量、用药建议或百分比就清空说明但保留候选。
 """
 from __future__ import annotations
 
@@ -25,6 +26,14 @@ SUMMARY_LENGTH = 150
 # 药名之外一律视为用药建议的固定词
 _FIXED_DRUG_TERMS = frozenset({"用药", "剂量", "mg", "毫克", "毫升", "ppm",
                                "药浴", "泼洒", "施药", "喷施", "克/亩"})
+# 说明里出现以下任一就清空说明（保留候选）：百分比与“几成可能”这类比例说法（可能性只显示标签）、
+# 泛称药物词、数字后跟剂量单位（如 2克、1.5mg/L、10ppm）
+_ADVICE_PATTERN = re.compile(
+    r"[%％‰]|百分之|几成|[零一二两三四五六七八九十\d]成(?:可能|把握|概率|以上|左右|的可能)"
+    r"|杀菌剂|杀虫剂|消毒剂|抗生素|农药|药剂|药物|倍液|稀释"
+    r"|\d+(?:\.\d+)?\s*(?:毫克|千克|公斤|克|毫升|升|mg|kg|g|ml|l|ppm)(?![a-z])",
+    re.IGNORECASE,
+)
 _FENCE = re.compile(r"\A```(?:json)?[ \t]*\n?(.*?)\n?```\Z", re.DOTALL | re.IGNORECASE)
 _NAME_CUT = re.compile(r"[ （(]")
 _WHITESPACE = re.compile(r"\s+")
@@ -185,7 +194,7 @@ def _check_text(value, field: str, terms: frozenset[str]) -> str:
     if len(text) > MAX_TEXT:
         raise InvalidResult(f"{field} 超过 {MAX_TEXT} 字")
     lowered = text.lower()
-    if any(term.lower() in lowered for term in terms):
+    if any(term.lower() in lowered for term in terms) or _ADVICE_PATTERN.search(text):
         return ""
     return text
 
