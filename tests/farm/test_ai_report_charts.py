@@ -76,3 +76,15 @@ def test_bad_input_raises_and_empty_data_says_no_data():
     assert "无数据" in texts(completeness_chart(days, rows))
     empty = weather_chart({"days": days, "rain": [None, None]})
     assert texts(empty).count("无数据") == 3
+
+
+def test_split_line_charts_can_share_one_y_axis():
+    days = ["2026-11-17", "2026-11-18"]
+    pooled = ["1.0", "2.0", "9.0", "10.0"]
+    [low] = line_charts("溶解氧", "mg/L", days, [("1 号塘", ["1.0", "2.0"])], y_values=pooled)
+    [high] = line_charts("溶解氧", "mg/L", days, [("2 号塘", ["9.0", "10.0"])], y_values=pooled)
+
+    def axis(d):
+        return [s for s in texts(d) if s.replace(".", "").isdigit()]
+
+    assert axis(low) == axis(high) and "10" in axis(low) and "0" in axis(low)
