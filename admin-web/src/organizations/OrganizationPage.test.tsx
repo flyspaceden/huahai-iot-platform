@@ -182,3 +182,14 @@ it('不是平台超级管理员时公司行没有“改类型”', async () => {
   expect(await screen.findByRole('button', { name: '东海渔业' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '改类型' })).not.toBeInTheDocument()
 })
+
+it('平台超级管理员在公司行里看到 AI 分析报告的开通状态（没有记录的公司算未开通）', async () => {
+  const base = read.getMockImplementation()!
+  read.mockImplementation(async (path: string) => path === '/organizations/ai-report-access'
+    ? { items: [{ organization_id: 'other', enabled: true, version: 1, updated_at: null }] }
+    : base(path))
+  mount()
+  const row = (await screen.findByRole('button', { name: '东海渔业' })).closest('tr') as HTMLElement
+  expect(await within(row).findByText('AI 分析报告：未开通')).toBeInTheDocument()
+  expect(within(row).getByRole('button', { name: '开通' })).toBeInTheDocument()
+})

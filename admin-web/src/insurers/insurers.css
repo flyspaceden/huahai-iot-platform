@@ -188,3 +188,10 @@
 .ins-display-card__name { min-width: 0; font-size: var(--fs-14); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
 .ins-done { display: flex; flex-direction: column; gap: var(--sp-12); padding: var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface-sunken); }
 .ins-done__title { margin: 0; font-size: var(--fs-16); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+
+/* —— AI 分析报告：授权卡片上的保险期、报告标签 —— */
+.ins-grant__insured { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); font-size: var(--fs-13); }
+.ins-grant__insured .ins-warn { font-weight: var(--fw-medium); }
+.ins-reports { display: flex; flex-direction: column; gap: var(--sp-16); min-width: 0; }
+.ins-reports__group { display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }
+.ins-reports__title { margin: 0; font-size: var(--fs-16); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }

@@ -19,6 +19,9 @@
 //   POST  /insurers/{insurer_id}/display-accounts                 新建 {name, login_name, password}
 //   PATCH /insurers/{insurer_id}/display-accounts/{id}            改名 / 停用 / 恢复 {name?, status?, expected_version}
 //   POST  /insurers/{insurer_id}/display-accounts/{id}/password   重设密码 {password}
+//   GET   /insurers/{insurer_id}/ai-reports                        AI 分析报告：各授权的保险期与各期报告
+//   PUT   /insurers/{insurer_id}/grants/{grant_id}/insured-period  设保险期 {insured_from, insured_until}
+//   POST  /insurers/{insurer_id}/ai-reports/{report_id}/regenerate 重新生成 {}
 import { adminApi } from '../api'
 
 export type CategoryCode = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'PHOTOS' | 'DOCUMENTS' | 'WEATHER'
@@ -100,6 +103,39 @@ export interface GrantBody {
 /** 授权里可选的养殖公司（GET /organizations 里水产养殖、在用的）。 */
 export interface GrantableCompany { id: string; name: string }
 
+/** AI 分析报告接口里的一条授权：保险期（YYYY-MM-DD，两头都含；没填时都是 null）。 */
+export interface AiReportGrant {
+  grant_id: string
+  organization_name: string
+  insured_from: string | null
+  insured_until: string | null
+  status: GrantState
+  /** 授权的最后一天（含）。 */
+  valid_until: string
+}
+export type AiReportKind = 'MONTH' | 'QUARTER' | 'YEAR'
+export type AiReportState = 'PENDING' | 'READY' | 'EMPTY' | 'FAILED'
+/** 一期报告（一条授权 × 一个基地 × 一期）。 */
+export interface AiReport {
+  report_id: string
+  grant_id: string
+  organization_name: string
+  station_name: string
+  kind: AiReportKind
+  index: number
+  period_start: string
+  period_end: string
+  state: AiReportState
+  latest_version: number | null
+  generated_at: string | null
+  job_status: string | null
+  job_error: string | null
+  has_company_version: boolean
+}
+export interface AiReportList { grants: AiReportGrant[]; reports: AiReport[] }
+export interface InsuredPeriodBody { insured_from: string; insured_until: string }
+export interface InsuredPeriod extends InsuredPeriodBody { grant_id: string }
+
 /* ———————— 内置清单：与后端 /insurers/catalog 一致（读不到时兜底，演示模式也用它） ———————— */
 
 const BASIC = ['PROFILE', 'READINGS', 'DEVICES', 'WEATHER']
@@ -144,6 +180,8 @@ const ERROR_TEXT: Record<string, string> = {
   PASSWORD_TOO_SHORT: '密码至少 8 位',
   PASSWORD_POLICY: '密码不能包含空格',
   INSURER_SUSPENDED: '这家保险公司已停用，先恢复保险公司',
+  // 设保险期：授权已收回；重新生成：这一期正在生成
+  CONFLICT: '现在不能这样操作，请刷新后再试',
 }
 const reasonCodeOf = (reason: unknown): string => {
   if (typeof reason === 'string') return reason
@@ -174,7 +212,7 @@ export function insurerErrorText(reason: unknown): string {
 
 /* ———————— 传输层：默认走 adminApi；演示模式换成内存实现 ———————— */
 
-export type WriteMethod = 'POST' | 'PATCH'
+export type WriteMethod = 'POST' | 'PATCH' | 'PUT'
 export interface InsurersTransport {
   read<T>(path: string): Promise<T>
   write<T>(path: string, method: WriteMethod, payload: Record<string, unknown>, idempotencyKey: string): Promise<T>
@@ -191,7 +229,7 @@ const current = () => transport ?? (adminApi.mode === 'demo' ? demoInsurersTrans
 /* ———————— 演示数据（VITE_ADMIN_MODE=demo）：公司、塘、读数都是示例 ———————— */
 
 interface DemoDisplay extends DisplayAccount { password: string }
-interface DemoGrant { grant_id: string; insurer_id: string; body: GrantBody; revoked: boolean; version: number }
+interface DemoGrant { grant_id: string; insurer_id: string; body: GrantBody; revoked: boolean; version: number; insured?: InsuredPeriodBody | null }
 const DAY = 86_400_000
 /** 北京时间的今天（YYYY-MM-DD）。 */
 export function beijingToday(now = Date.now()): string { return new Date(now + 8 * 3_600_000).toISOString().slice(0, 10) }
@@ -231,9 +269,16 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
   }
   const ALL = BUILTIN_CATALOG.presets[3].categories
   const grants: DemoGrant[] = [
-    { grant_id: 'dg1', insurer_id: 'demo-a', revoked: false, version: 1, body: { organization_id: 'demo-hh', scope: { mode: 'UNITS', station_ids: [], unit_ids: ['yx3', 'yx4'] }, categories: [...ALL], valid_from: '2026-11-17', valid_until: '2027-11-16', note: '对虾养殖险 示范' } },
+    { grant_id: 'dg1', insurer_id: 'demo-a', revoked: false, version: 1, body: { organization_id: 'demo-hh', scope: { mode: 'UNITS', station_ids: [], unit_ids: ['yx3', 'yx4'] }, categories: [...ALL], valid_from: '2026-11-17', valid_until: '2027-11-16', note: '对虾养殖险 示范' }, insured: { insured_from: '2026-09-17', insured_until: '2027-11-16' } },
     { grant_id: 'dg2', insurer_id: 'demo-a', revoked: false, version: 1, body: { organization_id: 'demo-hh', scope: { mode: 'UNITS', station_ids: [], unit_ids: ['yxf1'] }, categories: [...BASIC], valid_from: '2026-11-17', valid_until: '2027-11-16', note: '种植险 示范' } },
     { grant_id: 'dg3', insurer_id: 'demo-b', revoked: false, version: 1, body: { organization_id: 'demo-x', scope: { mode: 'STATIONS', station_ids: ['y', 'z'], unit_ids: [] }, categories: ['PROFILE', 'READINGS', 'DEVICES', 'ALERTS', 'RECORDS', 'PHOTOS', 'DOCUMENTS', 'WEATHER'], valid_from: '2026-11-20', valid_until: '2026-12-20', note: '' } },
+  ]
+  // 演示用的 AI 分析报告（只给 dg1 的永兴基地）：第 1 个月已生成，第 2 个月没有数据
+  const reports: Array<AiReport & { insurer_id: string }> = [
+    { insurer_id: 'demo-a', report_id: 'dr2', grant_id: 'dg1', organization_name: options['demo-hh'].organization.name, station_name: options['demo-hh'].stations[0].name, kind: 'MONTH', index: 2, period_start: '2026-10-17', period_end: '2026-11-16',
+      state: 'EMPTY', latest_version: null, generated_at: null, job_status: 'SUCCEEDED', job_error: null, has_company_version: false },
+    { insurer_id: 'demo-a', report_id: 'dr1', grant_id: 'dg1', organization_name: options['demo-hh'].organization.name, station_name: options['demo-hh'].stations[0].name, kind: 'MONTH', index: 1, period_start: '2026-09-17', period_end: '2026-10-16',
+      state: 'READY', latest_version: 2, generated_at: '2026-10-17T06:00:12+08:00', job_status: 'SUCCEEDED', job_error: null, has_company_version: true },
   ]
   const replays = new Map<string, unknown>()
   let serial = 1
@@ -418,6 +463,24 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
         return toGrant(row)
       }
     }
+    m = path.match(/^\/insurers\/([^/]+)\/grants\/([^/]+)\/insured-period$/)
+    if (method === 'PUT' && m) {
+      const row = grants.find(item => item.insurer_id === m![1] && item.grant_id === m![2])
+      if (!row) throw fail('RESOURCE_NOT_FOUND', 404)
+      const from = String(payload.insured_from ?? ''), until = String(payload.insured_until ?? '')
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(until) || until < from) throw fail('VALIDATION_FAILED', 422)
+      if (row.revoked) throw fail('CONFLICT', 409)
+      row.insured = { insured_from: from, insured_until: until }
+      return { grant_id: row.grant_id, ...row.insured }
+    }
+    m = path.match(/^\/insurers\/([^/]+)\/ai-reports\/([^/]+)\/regenerate$/)
+    if (method === 'POST' && m) {
+      const row = reports.find(item => item.insurer_id === m![1] && item.report_id === m![2])
+      if (!row) throw fail('RESOURCE_NOT_FOUND', 404)
+      if (row.state === 'PENDING') throw fail('CONFLICT', 409)
+      row.state = 'PENDING'
+      return { report_id: row.report_id, state: 'PENDING', job_id: `dj-${serial++}` }
+    }
     throw fail('DEMO_WRITE_DISABLED', 400)
   }
   return {
@@ -425,6 +488,19 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       if (path === '/insurers/catalog') return structuredClone(BUILTIN_CATALOG) as T
       if (path === '/insurers') return { items: insurers.map(summary) } as T
       if (path.startsWith('/organizations')) return structuredClone(companies) as T
+      const ai = path.match(/^\/insurers\/([^/]+)\/ai-reports$/)
+      if (ai) {
+        findInsurer(ai[1])
+        const out: AiReportList = {
+          grants: grants.filter(g => g.insurer_id === ai[1]).map(g => {
+            const state = stateOf(g)
+            return { grant_id: g.grant_id, organization_name: options[g.body.organization_id].organization.name, insured_from: g.insured?.insured_from ?? null,
+              insured_until: g.insured?.insured_until ?? null, status: state, valid_until: g.body.valid_until }
+          }),
+          reports: reports.filter(r => r.insurer_id === ai[1]).map(({ insurer_id: _insurer, ...row }) => ({ ...row })),
+        }
+        return out as T
+      }
       const opt = path.match(/^\/insurers\/grant-options\?organization_id=(.+)$/)
       if (opt) { const found = options[decodeURIComponent(opt[1])]; if (!found) throw fail('COMPANY_NOT_GRANTABLE', 422); return structuredClone(found) as T }
       const sub = path.match(/^\/insurers\/([^/]+)\/(members|grants|unit-matrix|display-accounts)$/)
@@ -492,6 +568,16 @@ export const insurersApi = {
     current().write<Grant>(`/insurers/${seg(insurerId)}/grants/${seg(grantId)}`, 'PATCH', { ...body, expected_version: expectedVersion }, key),
   revokeGrant: (insurerId: string, grantId: string, expectedVersion: number, key: string) =>
     current().write<Grant>(`/insurers/${seg(insurerId)}/grants/${seg(grantId)}/revoke`, 'POST', { expected_version: expectedVersion }, key),
+  /** 某家保险公司各授权的保险期与各期 AI 分析报告。 */
+  async aiReports(insurerId: string): Promise<AiReportList> {
+    const data = await current().read<Partial<AiReportList> | null>(`/insurers/${seg(insurerId)}/ai-reports`)
+    if (!data || !Array.isArray(data.grants) || !Array.isArray(data.reports)) throw new Error('INSURER_RESPONSE_INVALID')
+    return { grants: data.grants, reports: data.reports }
+  },
+  setInsuredPeriod: (insurerId: string, grantId: string, body: InsuredPeriodBody, key: string) =>
+    current().write<InsuredPeriod>(`/insurers/${seg(insurerId)}/grants/${seg(grantId)}/insured-period`, 'PUT', { ...body }, key),
+  regenerateAiReport: (insurerId: string, reportId: string, key: string) =>
+    current().write<{ report_id: string; state: AiReportState }>(`/insurers/${seg(insurerId)}/ai-reports/${seg(reportId)}/regenerate`, 'POST', {}, key),
   async unitMatrix(insurerId: string): Promise<MatrixGroup[]> {
     const data = await current().read<{ groups?: unknown }>(`/insurers/${seg(insurerId)}/unit-matrix`)
     if (!data || !Array.isArray(data.groups)) throw new Error('INSURER_RESPONSE_INVALID')
