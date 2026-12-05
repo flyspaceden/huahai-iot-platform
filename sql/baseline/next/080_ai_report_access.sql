@@ -25,8 +25,9 @@
 --     · 公司已开通（farm.company_ai_report_access.enabled）；只给已有版本且最新版带公司版文件的报告
 --       （同样不看 state，重新生成期间旧版照常可见）；
 --     · 同一基地同一窗口可能有几家保险公司（几条授权）各出一份报告；对公司按 (基地, 周期种类, 起始日, 结束日)
---       只露一份代表（内部函数 farm.company_ai_report_picked()，列表与取文件共用）：取最新版生成时间最晚的一份，
---       同时刻取 report_id 最小的一份；窗口不同（保险期不同）各自一条。没被选中的报告，其公司版文件编号返回 NULL，
+--       只露一份代表（内部函数 farm.company_ai_report_picked()，列表与取文件共用）：在已有版本的报告里取报告行建得
+--       最早的一份，同时刻取 report_id 最小的一份（稳定规则：任何一份重新生成都不会换代表）；代表那一条显示它自己的
+--       最新版，最新版不带公司版文件时这个窗口对公司不显示（不换别的报告顶上）；窗口不同（保险期不同）各自一条。没被选中的报告，其公司版文件编号返回 NULL，
 --       免得公司按编号找到另外几份、数出有几家保险公司在看；
 --     · 返回里没有任何保险字段（grant_id、insurer_id、insurer_no、保险公司名都不出现）；
 --     · 取文件只认被选中报告最新版的公司版文件（AI_REPORT_COMPANY），保险公司版文件编号返回 NULL。
@@ -231,22 +232,31 @@ REVOKE ALL ON FUNCTION farm.ai_report_member_company() FROM PUBLIC;
 
 -- ── 内部：当前养殖公司（已开通）此刻能看的报告，每个“基地 × 周期种类 × 起止日”只取一份代表 ─────────────
 -- 同一基地同一窗口可能有多家保险公司（多条授权）各出一份报告；对公司只露一份，免得从条数看出有几家在看。
--- 候选：本公司报告、已有版本且最新版带公司版文件（AI_REPORT_COMPANY，属本公司）；按 (station_id, period_kind,
--- period_start, period_end) 分组，取最新版 created_at 最晚的一份，同时刻取 report_id 最小的一份（结果确定）。
+-- 候选：本公司报告中已有版本的（latest_version 不为空；版本只增不改，一旦有了就一直是候选）；按 (station_id,
+-- period_kind, period_start, period_end) 分组，取报告行 created_at 最早的一份，同时刻取 report_id 最小的一份；
+-- 再看这份代表的最新版：带属本公司的公司版文件（AI_REPORT_COMPANY）才给，不带则这个窗口对公司不显示（不退而求其次
+-- 换别的报告）。规则必须稳定：选谁不看任何版本的内容和生成时间，所以任何一份重新生成（包括这次带不带公司版）都不会
+-- 换代表；否则公司能从编号变化看出背后不止一份。
 -- 列表与取文件共用本函数：没被选中的那几份报告，它们的公司版文件编号对公司一律返回 NULL。不授给任何角色。
 CREATE OR REPLACE FUNCTION farm.company_ai_report_picked()
 RETURNS TABLE(report_id uuid, version int)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
     AS $$
-  SELECT DISTINCT ON (a.station_id, a.period_kind, a.period_start, a.period_end) a.report_id, v.version
-  FROM (SELECT farm.ai_report_member_company() AS organization_id) org
-  JOIN farm.company_ai_report_access x ON x.organization_id = org.organization_id AND x.enabled
-  JOIN farm.ai_reports a ON a.organization_id = org.organization_id
-  JOIN farm.ai_report_versions v ON v.report_id = a.report_id AND v.version = a.latest_version
-  JOIN farm.media_assets m ON m.asset_id = v.company_asset_id AND m.organization_id = a.organization_id
+  WITH pick AS (
+    SELECT DISTINCT ON (a.station_id, a.period_kind, a.period_start, a.period_end)
+           a.report_id, a.organization_id, a.latest_version
+    FROM (SELECT farm.ai_report_member_company() AS organization_id) org
+    JOIN farm.company_ai_report_access x ON x.organization_id = org.organization_id AND x.enabled
+    JOIN farm.ai_reports a ON a.organization_id = org.organization_id
+    WHERE a.latest_version IS NOT NULL
+    ORDER BY a.station_id, a.period_kind, a.period_start, a.period_end, a.created_at, a.report_id
+  )
+  SELECT p.report_id, v.version
+  FROM pick p
+  JOIN farm.ai_report_versions v ON v.report_id = p.report_id AND v.version = p.latest_version
+  JOIN farm.media_assets m ON m.asset_id = v.company_asset_id AND m.organization_id = p.organization_id
    AND m.upload_purpose = 'AI_REPORT_COMPANY'
-  ORDER BY a.station_id, a.period_kind, a.period_start, a.period_end, v.created_at DESC, a.report_id
 $$;
 ALTER FUNCTION farm.company_ai_report_picked() OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.company_ai_report_picked() FROM PUBLIC;
