@@ -480,7 +480,7 @@ def test_other_charts_render():
 
 **Interfaces:**
 - Produces:
-  - `PROMPT_VERSION = "AI_REPORT_INTERPRETATION_1"`
+  - `PROMPT_VERSION = "AI_REPORT_INTERPRETATION_3"`
   - `evidence(payload: dict) -> list[dict]`：从快照生成证据，每项 `{id, label, value, unit?}`；塘口一律用 `alias`（“塘口A”），不含基地名、公司名、保险公司名、任何人名。至少包含：各塘溶解氧均值 / 最低值 / 最低值日期、达标天数、低于 3 的时长；水温范围；pH 范围；总雨量、降雨天数、最高 / 最低气温及日期、瞬时最大风速及日期；灾害性天气每条；预警总数和已处理数；各塘完整率。
   - `interpret(payload: dict, provider) -> dict`：返回快照里 `ai` 那一块（见“数据约定 B”）。`provider is None` → `state="OFF"`，不发请求。
   - `restore_names(text: str, units: list[dict]) -> str`（把“塘口A”换回塘名）
