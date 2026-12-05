@@ -518,6 +518,85 @@ def test_pond_completeness_counts_from_period_start_not_own_first_day():
     assert p["completeness"]["overall"] == "88.9"
 
 
+def _two_ponds_report(silent_rows):
+    """2号塘整期在线、气象站整期在线；1号塘给 silent_rows。"""
+    full = [reading(41206, at, "6.5", unit="mg/L") for at in hours()]
+    tx = Store(context=TWO_PONDS, water={POND: silent_rows, POND2: full}, weather=weather_rows())
+    return extract(tx, JOB)
+
+
+def _pond_one(p):
+    unit = next(u for u in p["units"] if u["name"] == "1号塘")
+    row = next(r for r in p["completeness"]["rows"] if r["label"] == "1号塘")
+    return unit, row
+
+
+def test_silent_pond_with_probe_counts_as_zero_in_overall():
+    # 1号塘有探头在报数，但整期没有一条合格读数（全是测试数据）：
+    # 本行和图 1 写“无数据”，整体按 0 计入——两塘 + 气象站共 90 天里有 60 天
+    p = _two_ponds_report(do_rows(test_only=True))
+    unit, row = _pond_one(p)
+    assert unit["completeness"] is None and row["overall"] is None
+    assert row["daily"] == [None] * 30
+    assert p["completeness"]["overall"] == "66.7"
+    assert "1号塘 整期无数据" in p["missing"]
+    assert not any(m.startswith("1号塘 ") and m != "1号塘 整期无数据" for m in p["missing"])
+    assert p["period"]["data_from"] is None
+
+
+def test_pond_without_any_reading_is_also_counted():
+    # 取数上下文认不出塘口有没有绑探头（设备一栏只能从合格读数看出来），
+    # 所以一条读数都没有的塘同样按 0 计入整体，缺数据里写“整期无数据”
+    p = _two_ponds_report([])
+    unit, row = _pond_one(p)
+    assert "水质探头" not in unit["devices"] and unit["completeness"] is None and row["overall"] is None
+    assert p["completeness"]["overall"] == "66.7"
+    assert "1号塘 整期无数据" in p["missing"]
+
+
+def test_pond_with_one_hour_of_data_counts_and_lists_empty_days():
+    at = datetime(2026, 11, 20, 9, tzinfo=LOCAL)
+    p = _two_ponds_report([reading(41206, at, "6.5", unit="mg/L")])
+    unit, row = _pond_one(p)
+    assert unit["completeness"] == "0.1" and row["overall"] == "0.1"
+    assert row["daily"][3] == "4.2" and row["daily"][0] == "0.0"
+    # 1441 / 2160 小时
+    assert p["completeness"]["overall"] == "66.7"
+    assert "1号塘 11-17、11-18、11-19、11-21、11-22 等 29 天 无数据" in p["missing"]
+    assert "1号塘 11-20 完整率低于 95%" in p["missing"]
+
+
+def test_silent_pond_agrees_across_tile_table_chart_and_ai_facts(tmp_path):
+    from huahai_iot_farm.ai_report_llm import evidence
+    from huahai_iot_farm.ai_report_pdf import render
+
+    p = _two_ponds_report([])
+    facts = {f["id"]: f["value"] for f in evidence(p)}
+    silent = next(u["key"] for u in p["units"] if u["name"] == "1号塘")
+    online = next(u["key"] for u in p["units"] if u["name"] == "2号塘")
+    assert f"{silent}.completeness" not in facts and facts[f"{online}.completeness"] == "100.0"
+    out = tmp_path / "r.pdf"
+    render(
+        p,
+        out,
+        variant="INSURER",
+        party="示例保险公司",
+        report_no="AIR-M01-20261117-3FA9C1",
+        version=1,
+        generated_at=datetime(2026, 12, 17, 6, tzinfo=LOCAL),
+        regenerated=False,
+        photo_root=None,
+    )
+    import pdfplumber
+
+    with pdfplumber.open(str(out)) as pdf:
+        lines = "".join(page.extract_text() or "" for page in pdf.pages).splitlines()
+    assert "2 口 66.7% 0 次 0 天" in lines  # 第一节数据完整率格子
+    assert "1号塘 无数据 无数据 气象站（共用） 无数据 0 次" in lines  # 塘口一览
+    assert "1号塘 无数据" in lines  # 图 1 右侧
+    assert any("1号塘 整期无数据" in line for line in lines)  # 第八节缺数据情况
+
+
 def test_weather_station_starting_late_is_counted_from_period_start():
     late = [r for r in weather_rows() if r["observed_at_ms"] >= ms(datetime(2026, 11, 22, tzinfo=LOCAL))]
     tx = Store(context=CTX_ALL, water={POND: do_rows()}, weather=late)
