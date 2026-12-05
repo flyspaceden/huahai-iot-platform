@@ -2740,3 +2740,165 @@ SQL
 - 以上已在本地测试库验证（一个事务里回退 077 → 再执行 077 → 按名单恢复，然后整体回滚）：回退后账号 `DISABLED`、再执行后身份为空；恢复后 42 个在用大屏幕账号全部回到 `ACTIVE`，身份 `kind=DISPLAY`、`insurer` 不为空。
 - 回退前没存名单：大屏幕账号属于哪家保险公司已无从得知，只能在后台给每家保险公司**新建**大屏幕账号（用新的登录名，旧登录名仍被占用）；旧账号保持停用。
 - 恢复后核对：`SELECT admin_rpc.insurer_screen_identity(<admin_user_id>)` 的 `kind` 为 `DISPLAY`、`insurer` 不为空（以 `huahai_admin_login` 调用）；屏幕登录后进保险大屏。
+
+### 16.10 AI 分析报告（078–080）：承保基地 AI 分析报告第 1 期（2026-12-05，未上线）
+
+平台管理员在保险授权里填“保险期”；任务 `ai-reports` 按保险期给每个基地自动出月报 / 季报 / 年报（保险公司版、养殖公司版两份 PDF）；
+保险公司在保险大屏 / 小程序里看和下载（数据种类“报告和检测资料”管）；平台按公司开通后，养殖公司能看公司版。
+设计 `docs/plans/INSURER_CROP_AI_REPORT_DESIGN_20261204.md`，计划 `docs/plans/INSURER_AI_REPORT_PHASE1_PLAN_20261205.md`。
+
+**本节全部是给运维人员的步骤，没有在任何服务器上做过。** 凡是碰服务器的步骤（备份、执行迁移、换代码、装服务、改 nginx、改开关、上传小程序）
+都是 L2 动作：每一步执行前都要用户明确同意。命令里的库名、路径照前面各节的写法，真实地址、密码不写进本文件。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `078_ai_report_core.sql` | 授权加保险期两栏 `insured_from` / `insured_until`（新建授权时默认填成授权有效期，已有授权留空等平台补填）；报告三张表 `farm.ai_reports` / `ai_report_jobs` / `ai_report_versions`（版本只增不改）；按公司开通开关 `farm.company_ai_report_access` 和修改记录；`farm.media_assets.upload_purpose` 加 `AI_REPORT_INSURER`、`AI_REPORT_COMPANY`；后台函数 `admin_rpc.insurer_grant_set_insured`、`company_ai_report_access_list / _set` | `rollback/078_ai_report_core_down.sql`（**删表删栏：报告记录、公司开通状态、各授权填好的保险期全部丢掉**；审计日志保留） |
+| `079_ai_report_worker.sql` | 任务用的函数 `farm.ai_report_grants / _enqueue / _claim / _renew / _context / _save_llm / _finish / _empty / _fail` 和两个读数函数；改写 `farm.runtime_task_scopes`（认 `ai-reports`） | `rollback/079_ai_report_worker_down.sql` |
+| `080_ai_report_access.sql` | 读取函数：保险人员 `farm.insurer_ai_reports()` / `insurer_ai_report_asset(uuid)`、平台预览 `farm.insurer_ai_reports_preview(uuid)` / `insurer_ai_report_asset_preview(uuid,uuid)`、养殖公司 `farm.company_ai_reports()` / `company_ai_report_asset_station(uuid)`（含“同一基地只露一串”的规则）；后台 `admin_rpc.insurer_ai_report_list(uuid)` / `insurer_ai_report_regenerate(uuid,jsonb)` | `rollback/080_ai_report_access_down.sql` |
+
+三条都可重复执行，都不在历史投影契约内（执行前后 `farm._history_contract_ok()` 应一直是 `t`）。078 要求 077 已执行；079、080 都要求 078 已执行，彼此不依赖。
+平台预览和公司“同一基地只露一串”都在 080 里，没有额外要部署的东西。
+
+#### 16.10.1 上线顺序
+
+**备份数据库 → 078 → 079 → 080 → 后端（API 进程）→ 新服务单元 `huahai-farm-ai-reports` → 网页（admin-web）→ 小程序。** 每一步都先问用户。
+
+- **后端必须在 080 之后换。** API 进程同时提供后台接口和农事接口：后台的保险期、开通开关接口要 078，报告列表 / 重新生成要 080；
+  农事侧保险公司和养殖公司的报告接口要 080。080 没执行就换代码，这些新接口报 500（其它接口不受影响）。
+- **任务服务要在 079、080 都执行之后才启动**（079 没执行时 `runtime_task_scopes` 不认 `ai-reports`，任务起不来）。
+- 旧代码不碰这三条迁移的对象，所以 078–080 可以提前执行。
+
+```bash
+# 0) 备份（照 §11 的做法，存到服务器上的备份目录）；确认备份文件大小正常再往下
+# 1) 以 huahai_owner 执行（须满足 §10.7.4(d)）；三条接着执行，每条前后核对历史契约
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+for f in 078_ai_report_core 079_ai_report_worker 080_ai_report_access; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+done
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+# 2) 权限核对
+psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','admin_rpc.insurer_grant_set_insured(uuid,date,date,jsonb)','EXECUTE'), has_function_privilege('huahai_farm_runtime','farm.ai_report_claim()','EXECUTE'), has_function_privilege('huahai_farm_runtime','farm.insurer_ai_reports()','EXECUTE'), has_function_privilege('huahai_admin_login','admin_rpc.insurer_ai_report_list(uuid)','EXECUTE'), has_function_privilege('public','farm.insurer_ai_reports()','EXECUTE'), has_table_privilege('huahai_farm_runtime','farm.ai_reports','SELECT')"
+# 期望 t | t | t | t | f | f
+```
+
+**换后端**：与前面各节一样，从干净检出的已提交 SHA 构建 release，给 `huahai-iot-admin.service` 加 drop-in 指向新 release，
+`systemctl daemon-reload` 后重启；用 `systemctl status` 和 `/proc/<主进程>/cwd` 确认跑在新 release 上。
+依赖不变：报告用到的 `reportlab`、`pillow` 已在 `deploy/farm/requirements-report-runtime.candidate.lock` 里。
+
+**装新服务单元**（示例 `deploy/farm/huahai-farm-ai-reports.service.example`、`deploy/farm/farm-ai-reports.env.example`）：
+
+```bash
+install -o root -g root -m 0644 deploy/farm/huahai-farm-ai-reports.service.example /etc/systemd/system/huahai-farm-ai-reports.service
+install -o root -g huahai-iot-admin -m 0640 deploy/farm/farm-ai-reports.env.example /etc/huahai-iot-admin/farm-ai-reports.env
+# 编辑 /etc/huahai-iot-admin/farm-ai-reports.env：HUAI_FARM_TASK_INTERVAL_SECONDS=60（必须填，示例里留空）；两个开关先保持 false
+# ExecStart / WorkingDirectory 要指向与 API 同一个 release（照其它 farm worker 的 drop-in 写法）
+systemctl daemon-reload && systemctl enable --now huahai-farm-ai-reports.service
+systemctl status huahai-farm-ai-reports.service; journalctl -u huahai-farm-ai-reports.service -n 50
+```
+
+- 任务名 `ai-reports`，`--all-companies` 轮转所有公司；每家公司的“排期”在进程内节流（启动后第一轮立即排，之后距上次满 10 分钟或北京时间换了钟点才再排），
+  每轮另外领一条生成任务做完。只装这一个单元，不建 `@` 实例。
+- **模型开关**：`HUAI_FARM_AI_REPORT_LLM_ENABLED`、`HUAI_FARM_REPORT_EXTERNAL_PROCESSING_APPROVED` 两个都是 `true`，
+  且 `farm-common.env` 里 `HUAI_SENSOR_VISION_API=bailian`、`HUAI_SENSOR_VISION_ENDPOINT` / `_ALLOWED_ORIGIN` / `_MODEL` / `_KEY_FILE` 都齐全，才会调模型写“AI 小结”；
+  否则报告照常生成，小结记“未开启”。外发给模型的只有程序算好的汇总统计数字。
+  **用户 2026-12-05 已同意外发统计数字；上线时按 L2 规矩再向用户确认一次，才把两个开关改成 `true`**，改完 `systemctl restart huahai-farm-ai-reports`。
+  示例里两个开关都是 `false`。（实际代码读的变量名就是这三个：`HUAI_FARM_TASK_INTERVAL_SECONDS`、`HUAI_FARM_AI_REPORT_LLM_ENABLED`、`HUAI_FARM_REPORT_EXTERNAL_PROCESSING_APPROVED`，
+  与计划一致；只是间隔在示例里按部署检查的要求留空、上线时填 60。）
+- **上线那一刻，保险期里已经结束的各月（以及已结束的季、年）会自动补出**：任务第一轮排期就把保险期内、北京今天之前已结束的各期都排进队列，
+  然后一轮一条地生成。授权多、保险期长时会持续一段时间，属正常。
+
+**网页**：admin-web 换静态资源（保险公司页的“保险期”和“AI 分析报告”标签、公司管理的开通开关、保险大屏和公司侧的报告列表）。
+
+**小程序**：在小程序仓库的分支 `claude/mini-ai-reports-20261205` 上；上传开发版 / 提交审核是单独的 L2 步骤，要用户另外同意。必须在后端换好之后。
+
+#### 16.10.2 nginx 放行（两层都要加，少一层就 404）
+
+示例都已写好，同步到现网 map 后**各自** `nginx -t` 再 reload；未登录探测这些路径应得 401/403，不能是 404。
+
+1. **农事**（`deploy/farm/nginx-farm-route-map.conf.example` 的第一个 map `$huahai_farm_route_allowed`，**边缘和中继两层各加一次**），共 4 条：
+   `GET /api/iot/farm/v1/insurer/ai-reports`、`POST …/insurer/ai-reports/{uuid}/access`、`GET …/insurer/ai-reports/{uuid}/download`、
+   `GET …/organizations/{uuid}/ai-reports`（养殖公司的文件走已有的 media access-url / download，不新增）。
+2. **后台**（`deploy/nginx-admin-route-map.conf.example` 的 `$huahai_admin_route_allowed`，**边缘与 IoT 两台都要加**），共 5 条：
+   `GET /api/iot/admin/v1/organizations/ai-report-access`、`PUT …/organizations/{id}/ai-report-access`、
+   `GET …/insurers/{id}/ai-reports`、`POST …/insurers/{id}/ai-reports/{id}/regenerate`、`PUT …/insurers/{id}/grants/{id}/insured-period`。
+
+#### 16.10.3 上线后要做的事
+
+1. **平台管理员给授权填保险期**（保险公司页 → 授权 → 保险期）。已有授权的保险期是空的，不填就不出报告；授权的数据种类要含“报告和检测资料”。
+2. **需要的公司开通**（公司管理 → AI 分析报告开关，要写原因）。不开通，养殖公司看不到公司版；保险公司那边不受影响。
+3. **用线上已有的雨量读数把算法回算一遍，人工核对算得对**（设计稿 §15 第 5 条）。核对不过就先关掉相关公司 / 不填保险期，别让报告发出去。
+4. 核对：在后台“AI 分析报告”标签看到报告从排队到“已生成”；保险人员能看和下载保险公司版；开通的公司能看公司版、看不到任何保险公司信息；
+   测试公司 / 测试基地不出报告。
+5. 保险期改了，旧保险期的报告对保险公司和养殖公司都会消失，新保险期重新出——这是设计如此。
+
+#### 16.10.4 回退：停新服务 → 080 回退 → 079 回退 → 078 回退
+
+先停新服务（下面第一行），再回代码（API、admin-web 切回上一 release，去掉本节 9 条 nginx 放行并 reload），然后才回库。只回代码、不回库也安全：旧代码不碰这三条迁移的对象。
+
+```bash
+systemctl disable --now huahai-farm-ai-reports.service
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/080_ai_report_access_down.sql
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/079_ai_report_worker_down.sql
+# 078 回退前，必须先处理 AI 报告用途的文件（见下），否则 078 回退会拒绝执行
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/078_ai_report_core_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('farm.ai_reports')"   # t | 空
+```
+
+**078 回退前处理 AI 报告文件**：078 回退要把 `farm.media_assets.upload_purpose` 的检查改回原来五个值，库里只要还有
+`AI_REPORT_INSURER` / `AI_REPORT_COMPANY` 的行就拒绝执行。这些行有两种：一种是报告版本指向的 PDF（私有文件目录下以文件编号命名的文件）；
+另一种是“内容没变、沿用旧版”时任务留下的行，`upload_state='FAILED'`、没有任何版本指向、磁盘上也没有文件。
+`upload_purpose` 改不了（有触发器拦着），只能删行。以超级用户或带 BYPASSRLS 的属主（表开着强制行级安全），在 080、079 回退之后、078 回退之前：
+
+```bash
+# a) 先存清单（编号、公司、用途、状态、摘要），文件另行备份
+psql -X -d huahai_iot -Atc "COPY (SELECT asset_id, organization_id, upload_purpose, upload_state, sha256, byte_size, created_at FROM farm.media_assets WHERE upload_purpose IN ('AI_REPORT_INSURER','AI_REPORT_COMPANY')) TO STDOUT WITH CSV" \
+  > /root/ai_report_assets_$(date +%Y%m%d%H%M).csv
+# b) 按清单里 upload_state 为 VERIFIED 的编号，把私有文件目录下同名文件挪到备份目录（不要直接删）
+# c) 删行（单个事务；若被别的表的外键拒绝，说明有别的地方引用，停下来查，不要硬删）
+psql -X -v ON_ERROR_STOP=1 -d huahai_iot -c "BEGIN; DELETE FROM farm.media_assets WHERE upload_purpose IN ('AI_REPORT_INSURER','AI_REPORT_COMPANY'); COMMIT;"
+```
+
+以上三步没有在库上演练过，第一次用前先在备份恢复出的演练库上走一遍。回退 078 后再执行 078：已有授权的保险期为空、所有公司回到没开通，要重新填 / 重新开；
+旧报告不会回来，任务会按保险期重新补出。
+
+#### 16.10.5 删测试保险公司前先清 AI 报告（`sql/ops/delete_insurer_test_data.sql` 的已知限制）
+
+`delete_insurer_test_data.sql` 写于 078 之前，不认识 AI 报告：这家保险公司一旦出过报告，`farm.ai_reports` 对授权和保险公司的外键会让脚本
+在删授权那一步失败、整体回滚（安全，但删不掉）；报告版本表只增不改，也不能直接 DELETE。在跑那个脚本之前，先单独清这家的 AI 报告
+（以超级用户或带 BYPASSRLS 的 `huahai_owner`，单个事务；先把 `COMMIT` 换成 `ROLLBACK` 试跑一遍看行数）：
+
+```bash
+psql -X -v ON_ERROR_STOP=1 -d huahai_iot -v insurer_id=<保险公司编号> <<'SQL'
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+CREATE TEMP TABLE air_r ON COMMIT DROP AS SELECT report_id FROM farm.ai_reports WHERE insurer_id = :'insurer_id';
+CREATE TEMP TABLE air_a ON COMMIT DROP AS
+  SELECT insurer_asset_id AS asset_id FROM farm.ai_report_versions WHERE report_id IN (SELECT report_id FROM air_r)
+  UNION SELECT company_asset_id FROM farm.ai_report_versions WHERE report_id IN (SELECT report_id FROM air_r) AND company_asset_id IS NOT NULL;
+SELECT (SELECT count(*) FROM air_r) AS reports, (SELECT count(*) FROM air_a) AS files;
+-- 版本表平时只增不改：只在本事务里临时关掉保护触发器，删完立刻打开
+ALTER TABLE farm.ai_report_versions DISABLE TRIGGER immutable_history;
+DELETE FROM farm.ai_report_versions WHERE report_id IN (SELECT report_id FROM air_r);
+ALTER TABLE farm.ai_report_versions ENABLE TRIGGER immutable_history;
+DELETE FROM farm.ai_report_jobs WHERE report_id IN (SELECT report_id FROM air_r);
+DELETE FROM farm.ai_reports WHERE report_id IN (SELECT report_id FROM air_r);
+DELETE FROM farm.media_assets WHERE upload_purpose IN ('AI_REPORT_INSURER','AI_REPORT_COMPANY')
+  AND asset_id IN (SELECT asset_id FROM air_a);
+COMMIT;
+SQL
+```
+
+- 删之前记下 `air_a` 里的文件编号，事务提交后把私有文件目录下这些同名文件挪走（不在库里就不会被下载到）。
+- 之后再照脚本头部的用法跑 `delete_insurer_test_data.sql`（先 `dry_run=1`）。
+- 这一段也没有在库上演练过；以后如果把它并进 `delete_insurer_test_data.sql`，要补本地库测试。
+
+#### 16.10.6 本地测试（发布前）
+
+078–080 的迁移测试和接口测试对本地测试库的状态要求相反，**不能在同一个库状态下一起跑**：
+
+- `tests/farm/test_ai_report_078_postgres.py`、`test_ai_report_079_postgres.py`、`test_ai_report_080_postgres.py`：要求本地专用测试库**停在 077**
+  （078–080 都没执行）、审计表是空的；每个用例在事务里执行迁移、结束整体回滚。
+- 接口测试（如 `tests/farm/test_insurer_ai_reports_postgres.py`、`tests/farm/test_ai_report_company_postgres.py`、`tests/admin/test_ai_report_admin_api.py`）：要求 078–080 **已提交**在库里。
+- 做法：两个都是全新建的本地库分开跑——先在停在 077 的库跑三条迁移测试；再用另一个停在 077 的全新库执行 078–080 后跑接口测试
+  （测试只认本地专用库名，所以“另一个库”的做法是从 077 状态的模板库 `createdb -T` 重建）。都在本机 `127.0.0.1`，不连线上。
+- 不依赖数据库的部分：`uv run --extra dev pytest tests/farm/test_insurer_catalog.py tests/farm/test_alert_nginx_routes.py tests/farm/test_report_runtime_candidate_lock.py -q`。
