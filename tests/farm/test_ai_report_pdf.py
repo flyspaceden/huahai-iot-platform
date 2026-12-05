@@ -92,3 +92,34 @@ def test_file_is_exclusive_and_removed_on_error(tmp_path, payload, monkeypatch):
     with pytest.raises(RuntimeError):
         render(payload, half, **args)
     assert not half.exists()
+
+
+def test_withheld_sections_leave_no_numbering_gap_or_weather_traces(tmp_path, payload):
+    payload.pop("alerts")
+    payload.pop("weather")
+    payload["missing"] = ["2 号塘 11-25 完整率低于 95%"]
+    payload["review"] = ["溶解氧低于 3 mg/L 1 次（2 号塘，11-24）"]
+    payload["standards"] = [{"code": "GB 11607-89", "name": "渔业水质标准", "use": "溶解氧、pH"}]
+    payload["photos"] = [
+        {"asset_id": "bad", "taken_at": f"2026-12-0{i} 08:00", "unit": "1 号塘"} for i in range(1, 10)
+    ]
+    out = tmp_path / "f.pdf"
+    render(
+        payload,
+        out,
+        variant="COMPANY",
+        party="示例养殖公司",
+        report_no="AIC-M01-20261117-77B2D0",
+        version=1,
+        generated_at=AT,
+        regenerated=False,
+        photo_root=None,
+    )
+    t = text_of(out)
+    # 节号连续：一 概况、二 一览、三 水质、四 风险、五 照片记录、六 数据说明
+    assert "三、水质监测" in t and "四、灾害和病害风险提示" in t and "六、数据说明" in t and "七、" not in t
+    assert "第一节小结和第四节风险提示" in t
+    # 没开天气：完整率图没有气象站一行，口径说明也不讲气象
+    assert "气象站" not in t and "20 时" not in t and "风速" not in t
+    # 读不了的照片最多列 6 行，其余并成一句
+    assert t.count("照片无法读取") == 6 and "另有 3 张照片未放入报告" in t

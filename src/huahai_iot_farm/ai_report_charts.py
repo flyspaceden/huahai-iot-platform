@@ -152,11 +152,17 @@ def _x_axis(d: Drawing, days: Sequence[str], xs: list[float], y: float, most: in
         _text(d, xs[i], y - 12, _short(days[i]), color=MUTED, anchor="middle")
 
 
-def _ref_line(d: Drawing, x0: float, x1: float, y: float, label: str, top: float):
-    """标准虚线 + 右端说明文字（靠近顶边时写在线下方）。"""
+def _ref_line(d: Drawing, x0: float, x1: float, y: float, label: str, top: float, *, left: bool = False):
+    """标准虚线 + 说明文字（靠近顶边时写在线下方）。
+
+    默认写在右端；``left=True`` 时写在绘图区内左端，避开右侧线尾标注。
+    """
     d.add(Line(x0, y, x1, y, strokeColor=MUTED, strokeWidth=0.6, strokeDashArray=DASH))
     ty = y + 3 if y + 12 <= top else y - 9
-    _text(d, x1, ty, _fit(label, x1 - x0), color=MUTED, anchor="end")
+    if left:
+        _text(d, x0 + 3, ty, _fit(label, x1 - x0), color=MUTED)
+    else:
+        _text(d, x1, ty, _fit(label, x1 - x0), color=MUTED, anchor="end")
 
 
 def _no_data(d: Drawing, x0: float, x1: float, bottom: float, top: float):
@@ -427,12 +433,16 @@ def line_charts(
     series: list[tuple[str, list[str | None]]],
     refs: list[tuple[str, str]] = (),
     color_index: dict[str, int] | None = None,
+    *,
+    y_values: Sequence[str | None] | None = None,
 ) -> list[Drawing]:
     """一张最多 4 条线，超过的另起一张；所有分图共用同一纵轴范围便于对比。
 
     ``refs`` 每项是 ``(数值, 说明文字)``，画成虚线；数值解析不了直接报错（防止顺序写反时标准线悄悄消失）。
     ``color_index`` 让同一口塘在所有图里颜色不变；同一张图里两条线落到同一个色位时报错，
     由调用方保证同图内色位互不相同。
+    ``y_values`` 给出时，纵轴范围按这些数值（再加标准线）计算，供调用方把同一指标拆成几次调用时
+    各张小图仍共用同一纵轴；不给时按本次的各条线计算。
     """
     values = [[_num(v) for v in vals] for _, vals in series]
     ref_values = []
@@ -440,7 +450,11 @@ def line_charts(
         if _num(v) is None:
             raise ValueError(f"标准线数值无法解析：{v!r}（refs 每项应为 (数值, 说明文字)）")
         ref_values.append((_num(v), str(label)))
-    pool = [v for vs in values for v in vs if v is not None] + [v for v, _ in ref_values if v is not None]
+    if y_values is not None:
+        base = [v for v in (_num(x) for x in y_values) if v is not None]
+    else:
+        base = [v for vs in values for v in vs if v is not None]
+    pool = base + [v for v, _ in ref_values if v is not None]
     ticks = _ticks(min(pool, default=None), max(pool, default=None))
     out = []
     for start in range(0, max(len(series), 1), MAX_LINES):
@@ -473,7 +487,7 @@ def _line_chart(title, unit, days, chunk, refs, ticks) -> Drawing:
         lx += need
     to_y = _y_axis(d, x0, x1, bottom, top, ticks)
     for value, label in refs:
-        _ref_line(d, x0, x1, to_y(value), label, top)
+        _ref_line(d, x0, x1, to_y(value), label, top, left=True)
     xs = _day_xs(len(days), x0, x1)
     ends = []
     for name, raw, vals, color, _ in chunk:

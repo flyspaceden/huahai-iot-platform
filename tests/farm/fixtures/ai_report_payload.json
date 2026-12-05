@@ -25,7 +25,7 @@
    "name": "1 号塘",
    "species": "罗非鱼",
    "area": "3.2 亩",
-   "devices": "水质探头 1 · 气象站（共用）",
+   "devices": "水质探头 1",
    "completeness": "99.3",
    "alerts": 1
   },
@@ -35,7 +35,7 @@
    "name": "2 号塘",
    "species": "罗非鱼",
    "area": "2.8 亩",
-   "devices": "水质探头 1 · 气象站（共用）",
+   "devices": "水质探头 1",
    "completeness": "98.4",
    "alerts": 3
   },
@@ -45,7 +45,7 @@
    "name": "3 号塘",
    "species": "草鱼",
    "area": "4.0 亩",
-   "devices": "水质探头 1 · 气象站（共用）",
+   "devices": "水质探头 1",
    "completeness": "99.1",
    "alerts": 1
   },
@@ -55,7 +55,7 @@
    "name": "5 号塘",
    "species": "罗非鱼",
    "area": null,
-   "devices": "水质探头 1 · 气象站（共用）",
+   "devices": "水质探头 1",
    "completeness": "99.5",
    "alerts": 1
   }

@@ -109,7 +109,9 @@ def _p(text, style=BODY) -> Paragraph:
 
 
 def _md(day) -> str:
-    """2026-11-23 → 11-23；解析不了原样返回。"""
+    """2026-11-23 → 11-23；null 写“无数据”，解析不了原样返回。"""
+    if day is None or day == "":
+        return NO_DATA
     try:
         return date.fromisoformat(str(day)).strftime("%m-%d")
     except ValueError:
@@ -203,18 +205,23 @@ def _ai_texts(ai, name: str) -> list[str]:
 
 
 class _Story:
-    """按顺序收集版块，图按实际出现的顺序编号。"""
+    """按顺序收集版块；节和图都按实际出现的顺序编号（没开的节不留空号，免得看出少了哪一节）。"""
 
     def __init__(self):
         self.flow: list = []
         self.figure = 0
+        self.sections = 0
+        # 第六节风险提示实际排到第几节；第八节说明 AI 内容时引用
+        self.risk_section: int | None = None
 
     def add(self, *items):
         self.flow.extend(items)
 
-    def section(self, number: int, title: str):
+    def section(self, title: str) -> int:
+        self.sections += 1
         self.flow.append(CondPageBreak(110))
-        self.flow.append(_p(f"{CHINESE_NUMBERS[number - 1]}、{title}", SECTION))
+        self.flow.append(_p(f"{CHINESE_NUMBERS[self.sections - 1]}、{title}", SECTION))
+        return self.sections
 
     def figure_of(self, drawings: list, caption: str):
         self.figure += 1
@@ -247,9 +254,11 @@ def _groups(series: list[tuple[str, list]], slots: dict[str, int]) -> list[list[
 
 
 def _line_figure(story: _Story, title, unit, days, series, slots, refs, caption):
+    # 同一指标拆成几张小图时，用全部塘口的数值定纵轴，各小图刻度一致便于对比
+    pooled = [v for _, values in series for v in values]
     drawings = []
     for group in _groups(series, slots):
-        drawings += line_charts(title, unit, days, group, refs=refs, color_index=slots)
+        drawings += line_charts(title, unit, days, group, refs=refs, color_index=slots, y_values=pooled)
     if drawings:
         story.figure_of(drawings, caption)
 
@@ -295,7 +304,7 @@ def _photo_cell(data: BytesIO, caption: str, width: float) -> list:
 
 
 def _overview(story: _Story, payload: dict, units: list):
-    story.section(1, "本期概况")
+    story.section("本期概况")
     period = payload.get("period") or {}
     if period.get("data_from"):
         story.add(
@@ -335,7 +344,7 @@ def _overview(story: _Story, payload: dict, units: list):
 
 
 def _unit_list(story: _Story, payload: dict, units: list):
-    story.section(2, "承保塘口一览")
+    story.section("承保塘口一览")
     has_rate, has_alerts = "completeness" in payload, "alerts" in payload
     header = ["塘口", "品种", "面积", "监测设备"]
     widths = [0.14, 0.12, 0.12, 0.34]
@@ -356,15 +365,21 @@ def _unit_list(story: _Story, payload: dict, units: list):
         rows.append(row)
     story.add(_table(header, rows, [w * scale for w in widths]), Spacer(1, 8))
     completeness = payload.get("completeness")
-    if isinstance(completeness, dict) and completeness.get("rows"):
+    rows = list(completeness.get("rows") or []) if isinstance(completeness, dict) else []
+    has_weather = "weather" in payload
+    if not has_weather:
+        # 没开天气时不出现气象站这一行
+        rows = [r for r in rows if not (isinstance(r, dict) and r.get("key") == "weather")]
+    if rows:
+        who = "各塘口和气象站" if has_weather else "各塘口"
         story.figure_of(
-            [completeness_chart(list(completeness.get("days") or []), completeness["rows"])],
-            "各塘口和气象站每日数据完整率。深蓝为完整，浅蓝为略有缺失，橙色为缺失较多，空白为当天没有数据。",
+            [completeness_chart(list(completeness.get("days") or []), rows)],
+            who + "每日数据完整率。深蓝为完整，浅蓝为略有缺失，橙色为缺失较多，空白为当天没有数据。",
         )
 
 
 def _weather(story: _Story, weather):
-    story.section(3, "本期气象（基地气象站实测）")
+    story.section("本期气象（基地气象站实测）")
     if not isinstance(weather, dict):
         story.add(_p("本期无气象站数据"))
         return
@@ -429,7 +444,7 @@ def _below3(do: dict) -> str:
 
 
 def _water(story: _Story, water, units: list, slots: dict[str, int]):
-    story.section(4, "水质监测")
+    story.section("水质监测")
     if not isinstance(water, dict):
         story.add(_p(NO_DATA))
         return
@@ -517,12 +532,10 @@ def _water(story: _Story, water, units: list, slots: dict[str, int]):
 
 def _alerts(story: _Story, alerts):
     if not isinstance(alerts, dict):
-        story.section(5, "预警与处置记录")
+        story.section("预警与处置记录")
         story.add(_p(NO_DATA))
         return
-    story.section(
-        5, f"预警与处置记录（共 {_v(alerts.get('total'))} 次，已处理 {_v(alerts.get('handled'))} 次）"
-    )
+    story.section(f"预警与处置记录（共 {_v(alerts.get('total'))} 次，已处理 {_v(alerts.get('handled'))} 次）")
     items = alerts.get("items") or []
     if not items:
         story.add(_p("本期没有预警。"))
@@ -549,7 +562,7 @@ def _alerts(story: _Story, alerts):
 
 
 def _risks(story: _Story, payload: dict, units: list):
-    story.section(6, "灾害和病害风险提示")
+    story.risk_section = story.section("灾害和病害风险提示")
     review = [_clean(r) for r in payload.get("review") or []]
     story.add(_p("本期实测回顾　" + ("；".join(review) if review else "无") + "。"), Spacer(1, 6))
     risks = _ai_texts(payload.get("ai"), "risks")
@@ -560,16 +573,18 @@ def _risks(story: _Story, payload: dict, units: list):
 def _photos_records(story: _Story, payload: dict, units: list, photo_root):
     has_photos, has_records = "photos" in payload, "records" in payload
     title = "现场照片与养殖记录" if has_photos and has_records else ("现场照片" if has_photos else "养殖记录")
-    story.section(7, title)
+    story.section(title)
     if has_photos:
         photos = payload["photos"] or []
         cells, lines, width = [], [], (WIDTH - 12) / 3
         for photo in photos:
             caption = " ".join(_clean(x) for x in (photo.get("taken_at"), photo.get("unit")) if x)
-            data = _photo_bytes(photo_root, photo.get("asset_id")) if len(cells) < MAX_PHOTOS else None
+            if len(cells) >= MAX_PHOTOS:
+                break  # 放满 6 张后其余的只计数
+            data = _photo_bytes(photo_root, photo.get("asset_id"))
             if data is not None:
                 cells.append(_photo_cell(data, caption, width - 8))
-            elif len(cells) < MAX_PHOTOS:
+            elif len(lines) < MAX_PHOTOS:
                 lines.append(caption + "：照片无法读取")
         if cells:
             while len(cells) % 3:
@@ -617,8 +632,27 @@ def _photos_records(story: _Story, payload: dict, units: list, photo_root):
             story.add(_p("养殖记录：" + NO_DATA))
 
 
+_WEATHER_WORDS = ("气象", "雨量", "风速")
+
+
+def _notes_for(payload: dict) -> list[str]:
+    """口径说明：没开天气时去掉只讲气象的句子；第一句只留水质那半句。"""
+    notes = list(NOTES)
+    if "weather" not in payload:
+        out = []
+        for note in notes:
+            if "；" in note and any(w in note for w in _WEATHER_WORDS):
+                note = note.split("；")[-1]
+            if not any(w in note for w in _WEATHER_WORDS):
+                out.append(note)
+        notes = out
+    if "alerts" not in payload:
+        notes = [n for n in notes if not n.startswith("预警")]
+    return notes
+
+
 def _notes(story: _Story, payload: dict, generated: str):
-    story.section(8, "数据说明")
+    story.section("数据说明")
     sources = []
     if "completeness" in payload or "water" in payload:
         sources.append("水质探头")
@@ -630,7 +664,7 @@ def _notes(story: _Story, payload: dict, generated: str):
     source_text = "、".join(sources) + "自动上报的合格读数" if sources else "平台档案"
     if platform:
         source_text += "；" + "、".join(platform) + "来自平台记录"
-    source_text += "。未经人工修改。"
+    source_text += "。报告内容由系统按本期数据快照自动生成，未经人工修改。"
     standards = [
         f"{_clean(s.get('code'))}《{_clean(s.get('name'))}》"
         + (f"（{_clean(s['use'])}）" if s.get("use") else "")
@@ -639,15 +673,18 @@ def _notes(story: _Story, payload: dict, generated: str):
     ]
     missing = [_clean(m) for m in payload.get("missing") or []]
     ai = payload.get("ai") if isinstance(payload.get("ai"), dict) else {}
+    where = "第一节小结" + (
+        f"和第{CHINESE_NUMBERS[story.risk_section - 1]}节风险提示" if story.risk_section else ""
+    )
     ai_text = (
-        "第一节小结和第六节提示由 AI 根据本报告中的数字生成，仅作辅助参考。"
+        where + "由 AI 根据本报告中的数字生成，仅作辅助参考。"
         if ai.get("state") == "READY" and (_ai_texts(ai, "summary") or _ai_texts(ai, "risks"))
         else NO_AI + "。"
     )
     rows = [
         ["数据来源", source_text],
         ["依据的标准", "；".join(standards) + "。" if standards else "无"],
-        ["口径说明", "".join(NOTES)],
+        ["口径说明", "".join(_notes_for(payload))],
         ["缺数据情况", "；".join(missing) + "。" if missing else "无"],
         ["AI 内容", ai_text + DISCLAIMER],
         ["生成方式", generated],
