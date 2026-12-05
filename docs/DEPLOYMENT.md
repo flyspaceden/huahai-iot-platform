@@ -2004,7 +2004,7 @@ sudo grep -rRlF '<env文件>' /etc/systemd/system     # -R 跟随软链（unit �
    |---|---|
    | `farm-lab-source.env` | `huahai-farm-source.service` |
    | `farm-api.env` | `huahai-iot-admin.service`（drop-in `huahai-iot-admin.service.d/91-farm-feature-20261107.conf`）、`huahai-farm-net1-check.service` |
-   | `farm-common.env` | `huahai-farm-koi-routine.service`、`huahai-farm-weather.service` 与 `huahai-farm-weather@.service`、`huahai-farm-lab-documents.service` 与 `huahai-farm-lab-documents@.service`、`huahai-farm-quality-reports.service` 与 `huahai-farm-quality-reports@.service`、`huahai-farm-evaluate.service`、`huahai-farm-pond-map.service`、`huahai-farm-notifications.service` |
+   | `farm-common.env` | `huahai-farm-koi-routine.service`、`huahai-farm-weather.service` 与 `huahai-farm-weather@.service`、`huahai-farm-lab-documents.service` 与 `huahai-farm-lab-documents@.service`、`huahai-farm-quality-reports.service` 与 `huahai-farm-quality-reports@.service`、`huahai-farm-evaluate.service`、`huahai-farm-pond-map.service`、`huahai-farm-notifications.service`、`huahai-farm-kb-recognition.service`（病虫害拍照识别上线后才有，见第 17 节） |
 
    **只停 / 只启原来在跑的**：表里的服务不一定都在运行（一次性服务、定时触发的服务平时就是 `inactive`），
    原来没在跑的**只加 drop-in、不启动**，否则第 5 步会把本来没在跑的单元拉起来。
@@ -2015,7 +2015,7 @@ sudo grep -rRlF '<env文件>' /etc/systemd/system     # -R 跟随软链（unit �
 # 表里每个非模板服务逐个看当前状态，记下 active / activating 的
 for u in huahai-farm-source huahai-iot-admin huahai-farm-net1-check huahai-farm-koi-routine huahai-farm-weather \
          huahai-farm-lab-documents huahai-farm-quality-reports huahai-farm-evaluate huahai-farm-pond-map \
-         huahai-farm-notifications; do
+         huahai-farm-notifications huahai-farm-kb-recognition; do
   printf '%s %s\n' "$u" "$(systemctl is-active "$u")"
 done
 # 模板服务的实例
@@ -2258,7 +2258,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop
 
 - `huahai-iot-admin.service`：后台 API，内嵌农事接口和小程序接口（`huahai-iot-admin-farm.conf`）；
 - 走 `huahai_iot_farm.runtime_tasks` 的任务单元：`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-weather` / `huahai-farm-weather@*`、
-  `huahai-farm-quality-reports` / `huahai-farm-quality-reports@*`、`huahai-farm-lab-documents` / `huahai-farm-lab-documents@*`、`huahai-farm-pond-map`、`huahai-farm-koi-routine`；
+  `huahai-farm-quality-reports` / `huahai-farm-quality-reports@*`、`huahai-farm-lab-documents` / `huahai-farm-lab-documents@*`、`huahai-farm-pond-map`、`huahai-farm-koi-routine`、`huahai-farm-kb-recognition`（第 17 节）；
 - `huahai-farm-market-export`（农贸市场导出，同样调用 `build_farm_service`）。
 
 这些单元都是 `Restart=on-failure`，起不来会每 5 秒反复重启（崩溃循环）；其中 `huahai-farm-evaluate` / `huahai-farm-notifications` 停摆意味着**塘口预警不再产生、不再发出**。
@@ -2740,3 +2740,200 @@ SQL
 - 以上已在本地测试库验证（一个事务里回退 077 → 再执行 077 → 按名单恢复，然后整体回滚）：回退后账号 `DISABLED`、再执行后身份为空；恢复后 42 个在用大屏幕账号全部回到 `ACTIVE`，身份 `kind=DISPLAY`、`insurer` 不为空。
 - 回退前没存名单：大屏幕账号属于哪家保险公司已无从得知，只能在后台给每家保险公司**新建**大屏幕账号（用新的登录名，旧登录名仍被占用）；旧账号保持停用。
 - 恢复后核对：`SELECT admin_rpc.insurer_screen_identity(<admin_user_id>)` 的 `kind` 为 `DISPLAY`、`insurer` 不为空（以 `huahai_admin_login` 调用）；屏幕登录后进保险大屏。
+
+## 17. 病虫害拍照识别（迁移 090–092，2026-12-05，未上线）
+
+用户在知识库页上传 1～3 张照片，后台识别进程 `huahai-farm-kb-recognition` 请百炼视觉模型从所选品种的知识库里挑条目；
+记录、人工判断对错、每次模型调用的用量与费用都存库。设计 `docs/plans/KB_AI_RECOGNITION_DESIGN_20261205.md`，
+三端接口约定 `docs/plans/KB_AI_RECOGNITION_API_CONTRACT_20261205.md`，后端计划 `docs/plans/KB_AI_RECOGNITION_PLAN_BACKEND_20261205.md`。
+
+迁移、权限、systemd、nginx 都属 L2：**执行迁移前、改 nginx 前、打开开关前各要用户明确同意**。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `090_kb_recognition.sql` | 四张表 `farm.kb_recognition_jobs` / `kb_recognition_images` / `kb_recognition_reviews` / `model_usage_records`（FORCE RLS，运行角色无表权限）；上传用途加 `KB_RECOGNITION`；建任务、读取、判断、照片可见函数 | `rollback/090_kb_recognition_down.sql`（**有数据安全闸**，见 17.6） |
+| `092_kb_recognition_queue.sql` | 识别进程的认领 `farm.kb_recognition_claim`、状态迁移 `farm.kb_recognition_transition`（同一事务写用量）、导出读取 `farm.kb_recognition_export_rows` | `rollback/092_kb_recognition_queue_down.sql`（只删三个函数，不动数据） |
+| `091_kb_recognition_permissions.sql` | 两个权限项“AI 识别病虫害”（`kb_recognition.create`）、“判断识别结果”（`kb_recognition.review`）及职责默认；系统任务账号显式拒绝这两项 | `rollback/091_kb_recognition_permissions_down.sql`（只删权限，不碰识别数据） |
+
+全部可重复执行。
+
+### 17.1 迁移：先备份，再按 090 → 092 → 091 执行，然后才换代码
+
+**数据库先于代码。** 新代码的农事启动检查（`runtime.py` 启动必需函数清单）要求 090、092 的十个函数都在且 `huahai_farm_runtime` 可执行，
+缺了启动即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`）——和 15.2 一样，`huahai-iot-admin` 与全部农事任务单元都会起不来。旧代码不碰这些对象，所以可以提前执行。
+
+1. **备份**：按第 11 节做一次全库逻辑备份并核对 SHA-256，**把备份文件的完整路径记进部署记录**（090 一旦有数据，回退只能靠它，见 17.6）。
+2. 以 huahai_owner 执行（顺序固定 090 → 092 → 091）：
+
+```bash
+for f in 090_kb_recognition 092_kb_recognition_queue 091_kb_recognition_permissions; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+done
+```
+
+3. 执行后核对（以 huahai_owner，两条都必须是 `t`）：
+
+```sql
+SELECT bool_and(to_regprocedure(f) IS NOT NULL AND has_function_privilege('huahai_farm_runtime', f, 'EXECUTE'))
+FROM unnest(ARRAY[
+  'farm.kb_recognition_member()',
+  'farm.kb_recognition_create(uuid,text,uuid,text,text,text,jsonb,text)',
+  'farm.kb_recognition_retry(text,uuid,uuid,text,text,text)',
+  'farm.kb_recognition_get(text,uuid)',
+  'farm.kb_recognition_list(text,boolean,jsonb,jsonb,integer)',
+  'farm.kb_recognition_add_review(text,uuid,uuid,text,jsonb,text)',
+  'farm.kb_recognition_asset_visible(text,uuid)',
+  'farm.kb_recognition_claim(text[])',
+  'farm.kb_recognition_transition(uuid,uuid,text,jsonb)',
+  'farm.kb_recognition_export_rows(uuid,timestamp with time zone,timestamp with time zone)']) AS f;
+SELECT count(*) = 2 FROM farm.permission_items WHERE item_key IN ('kb_recognition', 'kb_recognition_review');
+```
+
+### 17.2 配置：两个 env 文件 + 密钥文件
+
+**（1）`/etc/huahai-iot-admin/farm-api.env`（API 进程）加四行**（示例 `deploy/farm/farm-api.env.example`）：
+
+```bash
+HUAI_KB_RECOGNITION_ENABLED=false
+HUAI_KB_RECOGNITION_EXTERNAL_PROCESSING_APPROVED=false
+HUAI_KB_RECOGNITION_MODEL=qwen3.8-flash
+HUAI_KB_RECOGNITION_FALLBACK_MODEL=
+```
+
+**（2）`/etc/huahai-iot-admin/farm-kb-recognition.env`（识别进程）**：从示例复制（`sudo install -m 0600 -o huahai-iot-admin -g huahai-iot-admin deploy/farm/farm-kb-recognition.env.example /etc/huahai-iot-admin/farm-kb-recognition.env`，同 `farm-market-export.env`），填：
+
+- `HUAI_FARM_TASK_INTERVAL_SECONDS=1`（每秒看一次队列）；
+- `HUAI_KB_RECOGNITION_PRICES`：单价 JSON（元/百万 token），**开启时必填且必须含主模型**；示例文件里有设计 §5-22 的预置价，填前与百炼当前价目核对；
+- 两个开关先保持 `false`；`HUAI_KB_RECOGNITION_MODEL` / `HUAI_KB_RECOGNITION_FALLBACK_MODEL` 见下。
+
+**主模型、后备模型两个文件必须一致**（任务建时按 API 进程的配置冻结主 / 后备模型，识别进程按自己的配置和单价执行；不一致会导致后备不按预期换）。核对：
+
+```bash
+sudo grep -h '^HUAI_KB_RECOGNITION_\(MODEL\|FALLBACK_MODEL\)=' /etc/huahai-iot-admin/farm-api.env /etc/huahai-iot-admin/farm-kb-recognition.env
+# 两个 MODEL 行相同、两个 FALLBACK_MODEL 行相同
+```
+
+**后备模型：在服务器上实调确认可用之前，`HUAI_KB_RECOGNITION_FALLBACK_MODEL=` 留空（= 不自动换）。** 注意是“写这一行、值为空”，
+不能删掉这一行（变量不存在时代码默认 `qwen4-35b-a3b`）。确认可用后两个文件同时改成 `qwen4-35b-a3b` 并重启两个单元。
+
+“自动换后备”规则（设计 §4-16、§7.3）：
+
+- 只有一种自动再调用：**主模型的请求已经发出、但没拿到合格结果**（超时、出错、进程被杀后被清扫、返回不合格）→ 记录回到排队、`attempt_no=2`，用后备模型调**一次**；
+  后备也失败就是终态。一条记录最多 2 次调用，同一个模型绝不调两次。
+- 主模型给出合格结果（包括“库里没有”`NO_MATCH`、“看不清”`UNCLEAR`）不换；发出前失败（权限变化、照片校验、知识库、密钥）不换。
+- **后备模型必须在 `HUAI_KB_RECOGNITION_PRICES` 里有单价**，否则不自动换（日志一条 warning）；后备必须在白名单内且不同于主模型，否则启动即报错。
+- 整体换模型仍然只靠改两个文件后重启 API 与识别进程。
+
+**（3）百炼连接与密钥**：沿用 `HUAI_SENSOR_VISION_{API,ENDPOINT,ALLOWED_ORIGIN,KEY_FILE}`（`API=bailian`、北京百炼 endpoint）。
+API 进程从原 admin env 读取，识别进程从 `farm-common.env` 读取，两边都要有；开关打开时缺任何一项进程启动即报错。
+密钥文件沿用 `HUAI_SENSOR_VISION_KEY_FILE`，生产是 `/etc/huahai-iot-admin/farm-vision.key`（`0600`，属主 huahai-iot-admin）。
+**密钥不复制到别处、不放进任何 env 文件、不提交仓库**；只核对权限，不要 `cat`：
+
+```bash
+sudo stat -c '%a %U' /etc/huahai-iot-admin/farm-vision.key    # 期望 600 huahai-iot-admin
+```
+
+### 17.3 安装 systemd 单元
+
+从 `deploy/farm/huahai-farm-kb-recognition.service.example` 安装为 `/etc/systemd/system/huahai-farm-kb-recognition.service`
+（读 `farm-common.env` + `farm-kb-recognition.env`，服务用户 huahai-iot-admin）。开关关着时进程空转：不认领任务、不报错、不调模型（开关只在进程启动时读，改了要重启）。
+
+发布脚本 `scripts/release/deploy.py` 已把它列为第 11 个单元，脚本要求每个单元的工作目录与 `huahai-iot-admin` 相同、drop-in 目录里有 `z` 开头的 `.conf`。
+所以**第一次用脚本发布之前**，先照线上 admin 的最后一个发布 drop-in 给它建一份初始 drop-in（只含 `WorkingDirectory=` 与 `EnvironmentFile=`），**只装不启动**
+（线上旧代码没有 `kb-recognition` 任务，启动会崩溃循环）：
+
+```bash
+sudo install -m 0644 deploy/farm/huahai-farm-kb-recognition.service.example /etc/systemd/system/huahai-farm-kb-recognition.service
+sudo install -d -m 0755 /etc/systemd/system/huahai-farm-kb-recognition.service.d
+last=$(ls -1 /etc/systemd/system/huahai-iot-admin.service.d | grep '\.conf$' | LC_ALL=C sort | tail -n1)
+sudo cat "/etc/systemd/system/huahai-iot-admin.service.d/$last"   # 确认只有 [Service] / WorkingDirectory= / EnvironmentFile=
+sudo cp "/etc/systemd/system/huahai-iot-admin.service.d/$last" /etc/systemd/system/huahai-farm-kb-recognition.service.d/z-kb-recognition-initial.conf
+sudo systemctl daemon-reload
+sudo systemctl enable huahai-farm-kb-recognition      # 只开机自启，不 --now
+```
+
+随后 `deploy.py backend` 换代码时会给它加新 drop-in 并和其他单元一起重启（开关关着，空转）。
+**第一次带识别代码的发布如果自动回滚**：回滚目标（旧 release）没有 `src/huahai_iot_farm/kb_recognition_worker.py`，脚本会对这个单元 `systemctl disable --now`、
+不重启也不核对它，其余 10 个单元照常回滚并核对；这是预期行为。下次再发布含识别代码的版本时脚本会重新拉起它，开机自启要人工 `sudo systemctl enable huahai-farm-kb-recognition`。
+
+### 17.4 nginx
+
+农事 route map 示例 `deploy/farm/nginx-farm-route-map.conf.example` 已含 6 条新路由（`GET …/kb-recognition-jobs`、`GET …/kb-recognition-jobs/{uuid}`、`GET …/kb-recognition/config`、
+`POST …/kb-recognition-jobs`、`POST …/kb-recognition-jobs/{uuid}/retry`、`POST …/kb-recognition-jobs/{uuid}/reviews`），都在第一个 map `$huahai_farm_route_allowed` 里。
+**边缘、中继两层各自引入的 route map 都要同步**，两层分别 `nginx -t` 通过后 reload。先加白名单无害（旧代码对新路径返回 404）。
+同步后未登录探测这 6 条应得 401/403，不能是 404。
+
+### 17.5 上线顺序与打开开关
+
+1. 17.1 迁移 → 17.2 配置（开关 `false`）→ 17.3 装单元 → 17.4 nginx；
+2. **后端**：`deploy.py backend` 换代码（11 个单元一起切，识别开关关着）；
+3. **网页**（admin-web）；
+4. **小程序**；
+5. 用户同意后**打开开关**：`farm-api.env` 与 `farm-kb-recognition.env` **两个文件都要**把 `HUAI_KB_RECOGNITION_ENABLED` 和 `HUAI_KB_RECOGNITION_EXTERNAL_PROCESSING_APPROVED` 改为 `true`，然后
+
+```bash
+sudo systemctl restart huahai-iot-admin huahai-farm-kb-recognition
+sudo journalctl -u huahai-farm-kb-recognition -n 50 --no-pager   # 不应有 Traceback / ValueError
+```
+
+只开一边不行：API 开、识别进程关 → 记录一直排队；API 关 → 发起识别返回 503 `KB_RECOGNITION_DISABLED`。
+
+### 17.6 回退
+
+- **只停用功能**：两个文件的开关改回 `false`，重启 `huahai-iot-admin huahai-farm-kb-recognition`。已有记录、照片、用量都保留。
+- **回退代码**：`deploy.py rollback backend` 回到不含识别代码的 release 时，会自动对 `huahai-farm-kb-recognition` 执行 `disable --now`（见 17.3）；
+  手动回滚同样要先停用它（`docs/operations/deploy-script.md`“手动回滚”）。旧 release 里的 `deploy.py` 只认 10 个单元。nginx 的 6 条可留可删（留着时旧代码返回 404）。
+- **回退迁移：先回代码，再回库**（反过来新代码会因启动检查全部起不来）。先回 091、092，再回 090：
+
+```bash
+for f in 091_kb_recognition_permissions 092_kb_recognition_queue 090_kb_recognition; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/${f}_down.sql || break
+done
+```
+
+- **090 回退有数据安全闸**：四张表（含 `model_usage_records`）任一有行、或 `farm.media_assets` 有 `KB_RECOGNITION` 照片，就报“拒绝回退 090”并整体回滚。
+  识别记录、判断和用量表都只追加（改、删被触发器拒绝），**上线后一旦有数据，想回到 090 之前只能用 17.1 第 1 步记下的库备份恢复**（会丢掉备份之后全库的新数据，须用户另行批准）。
+  只想下线功能时回 091、092 就够了，090 留着。
+
+### 17.7 用量查询（只读，平台运维）
+
+每次真正发出的模型调用在 `farm.model_usage_records` 里恰好一行（`feature_code='KB_RECOGNITION'`，`source_id` = 识别记录，`attempt_no` 1 = 主模型、2 = 自动换的后备）。
+表开了 FORCE RLS，用 **huahai_owner** 在 psql 里执行（只读查询）：
+
+```sql
+SELECT o.name                                                        AS company,
+       to_char(u.created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM')  AS month,
+       u.model,
+       count(*)                                          AS calls,             -- 调用次数
+       count(*) FILTER (WHERE u.attempt_no = 2)          AS fallback_calls,    -- 其中自动换后备的次数
+       sum(u.input_tokens)                               AS input_tokens,
+       sum(u.output_tokens)                              AS output_tokens,
+       sum(u.cost_yuan)                                  AS cost_yuan,
+       count(*) FILTER (WHERE u.outcome <> 'SUCCEEDED')  AS not_succeeded,     -- 结果未知 / 失败
+       count(*) FILTER (WHERE u.cost_yuan IS NULL)       AS cost_unknown       -- token 未知、费用没算出
+FROM farm.model_usage_records u
+JOIN iot.organizations o ON o.organization_id = u.organization_id
+WHERE u.feature_code = 'KB_RECOGNITION'
+GROUP BY 1, 2, 3
+ORDER BY 2 DESC, 1, 3;
+```
+
+- `not_succeeded`、`cost_unknown` 的含义是**结果未知、token 未知，不等于没调用**：请求可能已经发出并被百炼计费（例如超时、进程被杀）。
+  这些行的 `sum` 不含它们的费用，与百炼账单对账时要单独看。
+- 只查某家公司或某个月：在 `WHERE` 里加 `AND u.organization_id = '<公司UUID>'` 或 `AND u.created_at >= '<YYYY-MM-01>'::date`。
+
+### 17.8 训练数据导出
+
+`src/huahai_iot_farm/kb_recognition_export.py`：导出某公司北京时间 `[--since, --until]`（含当天）里**已判断**的记录，输出原图 + `labels.jsonl`（不含人名、手机号、备注）。
+导出按 evaluate 任务的方式启动（不外呼、不读模型密钥、不需要单价），**只需 `farm-common.env`**。以服务用户、用线上 release 的代码执行，`--out` 必须是**不存在或空的新目录**：
+
+```bash
+R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin)
+sudo -u huahai-iot-admin bash -c 'set -a; . /etc/huahai-iot-admin/farm-common.env; set +a; cd "$1"; \
+  PYTHONPATH="$1/src" exec /opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_farm.kb_recognition_export \
+    --company <公司UUID> --since 2026-12-01 --until 2026-12-31 \
+    --out /var/lib/huahai-iot-admin/kb-export-<日期>' kb-export "$R"
+# 成功打印“导出完成：N 组”；目录权限 0700
+```
+
+**导出物含客户照片**：只经加密渠道取走，不发群、不进仓库；**用完立即删除**服务器上的导出目录（`sudo rm -rf /var/lib/huahai-iot-admin/kb-export-<日期>`）和取走的副本。
