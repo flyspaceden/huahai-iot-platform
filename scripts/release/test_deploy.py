@@ -43,6 +43,17 @@ def bash_syntax_ok(script: str) -> bool:
     return subprocess.run(["bash", "-n"], input=script.encode()).returncode == 0
 
 
+class UnitListTest(unittest.TestCase):
+    def test_units(self):
+        self.assertEqual(len(d.UNITS), 11)
+        self.assertEqual(len(set(d.UNITS)), 11)
+        self.assertEqual(d.UNITS[0], "huahai-iot-admin")  # admin 第一个重启
+        self.assertEqual(d.UNITS[-1], "huahai-farm-koi-scoring")
+        self.assertEqual(d.DROPIN_UNITS, d.UNITS + d.TEMPLATE_UNITS)
+        # 远程脚本里写死的 drop-in 个数要跟着单元清单改（12 = 11 个单元 + 1 个模板）
+        self.assertIn(f'= {len(d.DROPIN_UNITS)} ] || die "新 drop-in 不是 {len(d.DROPIN_UNITS)} 个"', backend_script())
+
+
 class DropinNameTest(unittest.TestCase):
     def test_one_more_z(self):
         self.assertEqual(d.next_dropin_name("zzzz-images-20261203.conf", "fixx", "20261204"),

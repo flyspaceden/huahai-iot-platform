@@ -76,7 +76,7 @@ class Config:
     follow_seconds: int = int(_env("HUAHAI_FOLLOW_SECONDS", "2400"))
 
 
-# 要切换并重启的 10 个单元（顺序照 runbook B3.1，admin 第一个重启）
+# 要切换并重启的 11 个单元（顺序照 runbook B3.1，admin 第一个重启）
 UNITS: Tuple[str, ...] = (
     "huahai-iot-admin",
     "huahai-farm-evaluate",
@@ -88,6 +88,7 @@ UNITS: Tuple[str, ...] = (
     "huahai-farm-koi-routine",
     "huahai-farm-market-export",
     "huahai-farm-water-analysis",
+    "huahai-farm-koi-scoring",
 )
 # 只加 drop-in、不重启的模板（没有实例在跑）
 TEMPLATE_UNITS: Tuple[str, ...] = ("huahai-farm-quality-reports@",)
@@ -603,14 +604,14 @@ healthz_ok() {
   done
   echo "healthz 最后一次返回 $code"; return 1
 }
-# 只看本次的 10 个单元的 journal
+# 只看本次的 11 个单元的 journal
 journal_bad() {
   local args=() u
   for u in $UNITS; do args+=(-u "$u"); done
   journalctl "${args[@]}" --since "$1" --no-pager | grep -E "$BAD_RE" | head -n 5 || true
 }
 failed_huahai() { systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | grep huahai | sort || true; }
-# 核对 10 个单元都在 $1 这个 release 上、都 active；$2 非空时还比对 NRestarts 不涨
+# 核对 11 个单元都在 $1 这个 release 上、都 active；$2 非空时还比对 NRestarts 不涨
 verify_units_on() {
   local want="$1" restarts_file="${2:-}" bad=0 u cwd pp st n0 n1
   for u in $UNITS; do
@@ -628,7 +629,7 @@ verify_units_on() {
 }
 '''
 
-# 回滚函数：删除本次新 drop-in → daemon-reload → 重启 10 单元 → 核对回到旧 release
+# 回滚函数：删除本次新 drop-in → daemon-reload → 重启 11 单元 → 核对回到旧 release
 BACKEND_ROLLBACK_FN = r'''
 rollback_backend() {
   set +e
@@ -651,7 +652,7 @@ rollback_backend() {
   if verify_units_on "$OLD_R" && healthz_ok; then
     rm -f "$V/rollback-failed"
     echo "@@ ROLLBACK=OK"
-    echo "回滚完成：10 个单元回到 $OLD_R（$(cat "$OLD_R/RELEASE-SHA.txt" 2>/dev/null)）"
+    echo "回滚完成：11 个单元回到 $OLD_R（$(cat "$OLD_R/RELEASE-SHA.txt" 2>/dev/null)）"
     return 0
   fi
   touch "$V/rollback-failed"
@@ -992,7 +993,7 @@ cat "$V/units-before.txt"
 echo "契约（切换前）：$(cat "$V/contract-before.txt")"
 umask 022
 
-step "8/9 写 11 个新 drop-in（先记清单再写文件），daemon-reload，核对排序"
+step "8/9 写 12 个新 drop-in（先记清单再写文件），daemon-reload，核对排序"
 DROPINS_WRITTEN=1
 echo "@@ DROPINS_WRITTEN=1"
 while IFS='|' read -r n last new; do
@@ -1003,7 +1004,7 @@ while IFS='|' read -r n last new; do
   [ "$(ls -1 "$d" | grep '\.conf$' | sort | tail -n1)" = "$new" ] || die "$f 不是目录里排序最后的文件"
   echo "  $n z=$(expr "$new" : 'z*') $new"
 done <<< "$DROPIN_PLAN"
-[ "$(wc -l < "$DROPIN_LIST")" = 11 ] || die "新 drop-in 不是 11 个"
+[ "$(wc -l < "$DROPIN_LIST")" = 12 ] || die "新 drop-in 不是 12 个"
 systemctl daemon-reload
 while IFS='|' read -r n last new; do
   case "$n" in *@) continue ;; esac
@@ -1011,9 +1012,9 @@ while IFS='|' read -r n last new; do
   [ "$lastpath" = "/etc/systemd/system/$n.service.d/$new" ] || die "$n 生效的最后一个 drop-in 是 $lastpath，不是本次新文件"
   [ "$(systemctl show -p WorkingDirectory --value "$n")" = "$R" ] || die "$n daemon-reload 后 WorkingDirectory 不是 $R"
 done <<< "$DROPIN_PLAN"
-echo "10 个单元的 DropInPaths 最后一项都是本次新文件，WorkingDirectory 都是 $R"
+echo "11 个单元的 DropInPaths 最后一项都是本次新文件，WorkingDirectory 都是 $R"
 
-step "9/9 重启 10 个单元并核对（失败自动回滚）"
+step "9/9 重启 11 个单元并核对（失败自动回滚）"
 SWITCHED=1
 echo "@@ SWITCHED=1"
 T0=$(date '+%F %T')
@@ -1076,7 +1077,7 @@ if [ "$cur" = "$NEW_R" ]; then
   rollback_backend || die "回滚后核对不通过"
 elif [ "$cur" = "$OLD_R" ] && [ "$left" = 0 ] && [ -f "$V/rollback-failed" ]; then
   # 上一次回滚已删掉 drop-in 并 daemon-reload，只是重启后核对没通过（有 rollback-failed 标记）：只做重启 + 核对的重试
-  echo "线上配置已指回旧目录、本次 drop-in 都已删除：只重启 10 个单元并核对"
+  echo "线上配置已指回旧目录、本次 drop-in 都已删除：只重启 11 个单元并核对"
   echo "@@ RESTART_AT=$T0 $(date +%Z)"
   rollback_backend || die "重启后核对仍不通过"
 elif [ "$cur" = "$OLD_R" ] && [ "$left" = 0 ]; then
@@ -1426,7 +1427,7 @@ def cmd_backend(cfg: Config, names: Names, flags: Flags, yes: bool) -> int:
         "- 新 drop-in：" + "，".join(f"{u} z={len(n) - len(n.lstrip('z'))}" for u, _, n in plan),
     ]
     if verdict == "成功":
-        lines.append("- 检查：10 单元 active、NRestarts 不涨、cwd/PYTHONPATH 在新目录、healthz 200、本次单元 journal 无报错、"
+        lines.append("- 检查：11 单元 active、NRestarts 不涨、cwd/PYTHONPATH 在新目录、healthz 200、本次单元 journal 无报错、"
                      "无新增 failed 单元、evaluate 1 个、history-indexer active、契约前后一致")
         lines.append(f"- 回滚（未执行）：{manual_backend_rollback(names)[0]}")
     elif manual:

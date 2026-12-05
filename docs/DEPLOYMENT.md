@@ -2740,3 +2740,296 @@ SQL
 - 以上已在本地测试库验证（一个事务里回退 077 → 再执行 077 → 按名单恢复，然后整体回滚）：回退后账号 `DISABLED`、再执行后身份为空；恢复后 42 个在用大屏幕账号全部回到 `ACTIVE`，身份 `kind=DISPLAY`、`insurer` 不为空。
 - 回退前没存名单：大屏幕账号属于哪家保险公司已无从得知，只能在后台给每家保险公司**新建**大屏幕账号（用新的登录名，旧登录名仍被占用）；旧账号保持停用。
 - 恢复后核对：`SELECT admin_rpc.insurer_screen_identity(<admin_user_id>)` 的 `kind` 为 `DISPLAY`、`insurer` 不为空（以 `huahai_admin_login` 调用）；屏幕登录后进保险大屏。
+
+## 17. 锦鲤品相评分（迁移 048，2026-12-05，未上线）
+
+锦鲤公司给一张鱼照片发起评分，后台一个评分进程（`huahai-farm-koi-scoring`，全平台只起一个）跨公司领取排队的任务，
+用模型包 `koi-rank-20261205` 算出品相分（0–99）和档位，写回数据库。设计 `docs/plans/KOI_SCORING_DESIGN_20261205.md`，
+计划 `docs/plans/KOI_SCORING_PLAN_20261205.md`，模型对照记录 `docs/plans/KOI_SCORING_MODEL_PARITY_20261205.md`。
+
+| 东西 | 位置 |
+|---|---|
+| 迁移 / 回退 | `sql/baseline/next/048_koi_photo_scores.sql` / `sql/baseline/next/rollback/048_koi_photo_scores_down.sql` |
+| 单元 / 环境文件示例 | `deploy/farm/huahai-farm-koi-scoring.service.example` / `deploy/farm/farm-koi-scoring.env.example` |
+| 评分环境依赖锁 | `deploy/koi-scoring/requirements.lock`（独立虚拟环境，不进平台 `pyproject.toml` / `uv.lock`） |
+| 评分环境 | 物联网主机 `/data/huahai-koi-scoring/venv`（属主 root，其他用户只读） |
+| 模型包 | 本机 `/Users/jamesheden/Desktop/锦鲤/model-packages/koi-rank-20261205/`（16 个文件，约 0.96 GB，不进 git）→ 物联网主机 `/data/huahai-koi-scoring/models/koi-rank-20261205/`（属主 root，`huahai-iot-admin` 只读） |
+| nginx | `deploy/farm/nginx-farm-route-map.conf.example` 的两条：`POST …/koi/fish-photos/{uuid}/scores`、`GET …/koi/fish-photos/{uuid}/score` |
+
+**执行顺序：17.1 确认 → 17.2 备份 → 17.3 迁移 048 → 17.4 评分环境 → 17.5 模型包 → 17.6 服务器实测（过关才继续）→ 17.7 nginx → 17.8 装单元并发布后端 → 17.9 核对。**
+048 必须在新代码之前：新代码的鱼详情和评分接口都要调 048 的函数，函数不存在会报 500。nginx 先加是无害的（旧代码对新路径返回 404）。
+
+### 17.1 前提与确认点
+
+- 本次改动属 **L2**（迁移、systemd 单元、nginx、`scripts/release/`，见 `docs/operations/release-tiers.md`）。推送、合并、上线都要用户另行同意。
+- **执行迁移 048 之前、改 nginx 之前，各向用户确认一次**，得到同意再动。
+- 发布前核对线上 `RELEASE-SHA` 是 `origin/main` 的祖先（`deploy.py check` 也会查；不是祖先说明线上有 main 里没有的改动，先合进 main）：
+
+  ```bash
+  # 物联网主机上（root）：取线上提交号
+  cat "$(systemctl show -p WorkingDirectory --value huahai-iot-admin)/RELEASE-SHA.txt"
+  # 本机仓库：
+  git fetch origin && git merge-base --is-ancestor <线上提交号> origin/main && echo 是祖先
+  ```
+
+- 本节 `<发布提交>` 指这次要发布的 main 提交号，`<短SHA>` 是它的前 7 位。
+
+### 17.2 备份
+
+迁移前整库备份（以 huahai_owner；目录 700）：
+
+```bash
+B=/data/backups/huahai-koi-scoring-$(date +%Y%m%d)
+sudo install -d -m 0700 "$B"
+pg_dump -Fc -d huahai_iot -f "$B/huahai_iot-before-048.dump"
+pg_restore -l "$B/huahai_iot-before-048.dump" > /dev/null && echo 备份可读
+```
+
+### 17.3 迁移 048
+
+048 只加两张新表（`farm.koi_photo_scores` 评分记录、`farm.koi_score_worker` 评分进程报到行）和四个函数（`farm.koi_score_claim` / `koi_score_finish` / `koi_score_beat` / `koi_score_service`），
+不改已有表、函数和授权，**不涉及历史投影函数指纹契约**。四个函数属主 `huahai_owner`、`SECURITY DEFINER`（同 061 AI 水质分析）；评分进程以系统任务身份（不带公司上下文）调用它们。可重复执行。
+
+先在备份恢复出的临时库上试跑（同第 12 节），再在生产执行（以 huahai_owner）：
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot_restore_test -f sql/baseline/next/048_koi_photo_scores.sql
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/048_koi_photo_scores.sql
+```
+
+执行后核对：
+
+```sql
+-- 表：两张都在；评分记录表开了 RLS 且 FORCE
+SELECT to_regclass('farm.koi_photo_scores'), to_regclass('farm.koi_score_worker');            -- 两个都不为空
+SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'farm.koi_photo_scores'::regclass;  -- t | t
+SELECT count(*) FROM pg_policies WHERE schemaname = 'farm' AND tablename = 'koi_photo_scores';  -- 1（company_boundary）
+-- 运行角色：评分记录表只能 SELECT / INSERT，报到行表没有任何权限，四个函数能执行；PUBLIC 不能执行
+SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_photo_scores', 'SELECT'),          -- t
+       has_table_privilege('huahai_farm_runtime', 'farm.koi_photo_scores', 'UPDATE'),          -- f
+       has_table_privilege('huahai_farm_runtime', 'farm.koi_score_worker', 'SELECT');          -- f
+SELECT has_function_privilege('huahai_farm_runtime', 'farm.koi_score_claim(text,boolean)', 'EXECUTE'),       -- t
+       has_function_privilege('huahai_farm_runtime', 'farm.koi_score_finish(uuid,uuid,jsonb)', 'EXECUTE'),   -- t
+       has_function_privilege('huahai_farm_runtime', 'farm.koi_score_beat(text,jsonb)', 'EXECUTE'),          -- t
+       has_function_privilege('huahai_farm_runtime', 'farm.koi_score_service()', 'EXECUTE'),                 -- t
+       has_function_privilege('public', 'farm.koi_score_claim(text,boolean)', 'EXECUTE');                    -- f
+SELECT p.proname, pg_get_userbyid(p.proowner), p.prosecdef FROM pg_proc p
+WHERE p.pronamespace = 'farm'::regnamespace AND p.proname LIKE 'koi\_score\_%' ORDER BY 1;     -- 四行，都是 huahai_owner | t
+SELECT farm._history_contract_ok();                                                            -- t（执行前后不变）
+```
+
+**回退脚本** `sql/baseline/next/rollback/048_koi_photo_scores_down.sql` 删四个函数和两张表。它有安全闸：**库里只要有任何评分记录就拒绝执行**并报错（删表会永久丢失评分结果）。
+回退的完整步骤见 17.10。
+
+### 17.4 评分环境（物联网主机，独立虚拟环境）
+
+物联网主机不能上外网，但能访问阿里云内网 pip 镜像；边缘机能访问 `download.pytorch.org`。
+**torch 与 torchvision 必须是同一对 CPU 版**（锁文件头部的要求）：在边缘机下载两个 CPU 版安装包传到主机；其余包走内网镜像，一律 `--no-deps`（版本全在锁文件里）。
+环境用平台环境同一个 Python 3.12 解释器建（锁文件要求 Python ≥ 3.11；下载的安装包也按 3.12 选）。
+
+0. 新代码这时还没发布（线上 release 里没有 `huahai_koi_scoring`）。先把**发布提交**里本节要用的文件放到物联网主机一个只读的检查目录 `C`，17.4、17.6、17.8 都从这里取：
+
+   ```bash
+   # 本机：打包发布提交的 src、依赖锁和两份单元示例，经边缘机传到物联网主机 huahai-ops 家目录（同下面第 1 步的 scp 方式）
+   git archive --format=tar.gz -o /tmp/koi-src-<短SHA>.tgz <发布提交> src deploy/koi-scoring/requirements.lock \
+     deploy/farm/huahai-farm-koi-scoring.service.example deploy/farm/farm-koi-scoring.env.example
+   # 物联网主机（root）：
+   C=/data/huahai-koi-scoring/check-<短SHA>
+   install -d -o root -g root -m 0755 /data/huahai-koi-scoring "$C"
+   tar --no-same-owner -C "$C" -xzf ~huahai-ops/koi-src-<短SHA>.tgz; chmod -R go-w,a+rX "$C"
+   ```
+
+1. 边缘机：下载两个 CPU 版安装包（Python 3.12、manylinux x86_64，版本同锁文件），传到物联网主机：
+
+   ```bash
+   W=~/koi-scoring-wheels; mkdir -p "$W"
+   python3 -m pip download --no-deps --only-binary=:all: --python-version 3.12 --implementation cp --abi cp312 \
+     --platform manylinux_2_28_x86_64 --index-url https://download.pytorch.org/whl/cpu -d "$W" \
+     torch==2.7.1 torchvision==0.22.1
+   ls -l "$W"   # 期望两个文件：torch-2.7.1+cpu-cp312-cp312-manylinux_2_28_x86_64.whl、torchvision-0.22.1+cpu-cp312-cp312-manylinux_2_28_x86_64.whl
+   sha256sum "$W"/*.whl
+   scp -i /etc/huahai-ops-ssh/id_ed25519 "$W"/*.whl huahai-ops@<物联网主机>:   # 放进 huahai-ops 的家目录
+   ```
+
+   文件名里必须有 `+cpu`；没有就是下到了带 CUDA 的版本，不要用。
+
+2. 物联网主机（root）：建环境，先装两个 CPU 版安装包，再按锁文件装其余包，最后核对：
+
+   ```bash
+   VPY=$(systemctl show -p ExecStart --value huahai-farm-water-analysis | grep -o '/[^ ;]*/bin/python' | head -n1)  # 平台环境的 python
+   BASE=$("$VPY" -c 'import sys; print(sys.base_prefix + "/bin/python%d.%d" % sys.version_info[:2])'); "$BASE" -V   # 期望 Python 3.12.x
+   K=/data/huahai-koi-scoring
+   install -d -o root -g root -m 0755 "$K" "$K/wheels" "$K/models"
+   install -o root -g root -m 0644 ~huahai-ops/torch-2.7.1+cpu-*.whl ~huahai-ops/torchvision-0.22.1+cpu-*.whl "$K/wheels/"
+   sha256sum "$K"/wheels/*.whl          # 与边缘机上的一致
+   umask 022
+   "$BASE" -m venv "$K/venv"
+   "$K/venv/bin/python" -m pip install --no-index --find-links "$K/wheels" --no-deps torch==2.7.1 torchvision==0.22.1
+   "$K/venv/bin/python" -m pip install --no-deps --index-url http://mirrors.cloud.aliyuncs.com/pypi/simple/ \
+     --trusted-host mirrors.cloud.aliyuncs.com -r "$C/deploy/koi-scoring/requirements.lock"
+   "$K/venv/bin/python" -m pip check                    # 期望 No broken requirements found.
+   "$K/venv/bin/python" -c 'import torch, torchvision, onnxruntime, timm; print(torch.__version__, torchvision.__version__)'
+   # 期望 2.7.1+cpu 0.22.1+cpu
+   chown -R root:root "$K/venv"; chmod -R go-w "$K/venv"
+   sudo -u huahai-iot-admin "$K/venv/bin/python" -c 'import torch' && echo 服务用户可用
+   ```
+
+   锁文件里的 `torch==2.7.1` / `torchvision==0.22.1` 已由 CPU 版满足，按锁文件安装时不会再下载它们。
+
+### 17.5 模型包（本机 → 边缘机 → 物联网主机，分片传）
+
+```bash
+# 本机：打包、分片（每片 100 MB），记下整包 sha256
+cd /Users/jamesheden/Desktop/锦鲤/model-packages
+COPYFILE_DISABLE=1 tar --no-mac-metadata -cf /tmp/koi-rank-20261205.tar koi-rank-20261205
+shasum -a 256 /tmp/koi-rank-20261205.tar
+cd /tmp && split -b 100m koi-rank-20261205.tar koi-rank-20261205.tar.part-
+# 本机 → 边缘机（断了只重传那一片），边缘机 → 物联网主机（同 17.4 的 scp 方式）
+scp -i ~/.ssh/aimaimai_deploy /tmp/koi-rank-20261205.tar.part-* <边缘用户>@<边缘主机>:koi-scoring-model/
+```
+
+物联网主机（root）拼回、核对整包 sha256、解开，再用 `manifest.json` **逐个文件核对 sha256**：
+
+```bash
+K=/data/huahai-koi-scoring; M=$K/models/koi-rank-20261205
+cat ~huahai-ops/koi-scoring-model/koi-rank-20261205.tar.part-* > /root/koi-rank-20261205.tar
+sha256sum /root/koi-rank-20261205.tar        # 与本机记下的一致
+tar --no-same-owner -C "$K/models" -xf /root/koi-rank-20261205.tar
+cd "$M" && find . -type f | wc -l            # 16
+python3 -c 'import json; [print(h + "  " + p) for p, h in json.load(open("manifest.json"))["files"].items()]' | sha256sum -c --strict
+# 期望 15 行 OK（manifest.json 自己不在清单里）
+chown -R root:huahai-iot-admin "$M"
+find "$M" -type d -exec chmod 0750 {} +; find "$M" -type f -exec chmod 0640 {} +
+sudo -u huahai-iot-admin test -r "$M/manifest.json" && echo 服务用户可读
+rm /root/koi-rank-20261205.tar   # 分片在边缘机和 huahai-ops 家目录里的也删掉
+```
+
+### 17.6 服务器实测（过关线，不过就停）
+
+在主机上用评分环境直接跑模型子进程 `python -m huahai_koi_scoring.serve`，喂模型包 `samples/` 的 3 张照片（**不用生产数据**），限制与单元相同（`MemoryMax=3G`、`CPUQuota=100%`、单线程）。
+`PYTHONPATH` 指向 17.4 第 0 步的检查目录里发布提交的 `src`（那里只有本项目的包，不会盖住评分环境里锁定的第三方包）。
+
+```bash
+# 物联网主机（root）
+C=/data/huahai-koi-scoring/check-<短SHA>
+K=/data/huahai-koi-scoring; M=$K/models/koi-rank-20261205; T=/root/koi-scoring-check-$(date +%Y%m%d); install -d -m 0700 "$T"
+"$K/venv/bin/python" -c 'import json, sys; m = sys.argv[1]
+for s in json.load(open(m + "/samples/samples.json")):
+    print(json.dumps({"id": s["file"], "path": m + "/" + s["file"], "variety": s["variety"], "length_cm": s["length_cm"]}))' "$M" > "$T/requests.jsonl"
+systemd-run --scope -p MemoryMax=3G -p CPUQuota=100% --uid=huahai-iot-admin --gid=huahai-iot-admin \
+  env -i PATH=/usr/bin:/bin OMP_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$C/src" \
+  "$K/venv/bin/python" -c 'import resource, subprocess, sys, time
+t = time.monotonic(); r = subprocess.run(sys.argv[1:])
+print("总耗时 %.1f 秒，内存峰值 %d MB" % (time.monotonic() - t, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024), file=sys.stderr)
+sys.exit(r.returncode)' "$K/venv/bin/python" -m huahai_koi_scoring.serve --model-dir "$M" \
+  < "$T/requests.jsonl" > "$T/responses.jsonl" 2> "$T/serve.err"
+cat "$T/responses.jsonl"; tail -n 3 "$T/serve.err"
+```
+
+逐项核对：
+
+- 第一行 `{"ready": true, "model_version": "koi-rank-20261205", …}`，后面 3 行 `state` 都不是 `FAILED`。
+- `raw_score` 与对照记录（`docs/plans/KOI_SCORING_MODEL_PARITY_20261205.md`“服务器实测对照”）**相差小于 0.05**：
+  `samples/kohaku.jpg` 0.4009、`samples/sanke.jpg` 0.1160、`samples/showa.jpg` 0.6979（同为 CPU + ONNX，预期差 < 0.001）。
+- 每张耗时看各行 `elapsed_ms`；内存峰值看 `serve.err` 最后一行。本机参考：加载约 15 秒、每张约 5.7 秒（最慢 7.3 秒）、峰值约 2.08 GB。
+- **单张超过 90 秒，或内存峰值超过 2.6G（2600 MB）→ 停下回报用户，不装单元、不启动服务。** 子进程被 `MemoryMax` 杀掉（`responses.jsonl` 不足 4 行）同样算不过。
+
+把三张的分数、耗时、峰值记进部署记录。
+
+### 17.7 nginx 两层放行（先问用户）
+
+`deploy/farm/nginx-farm-route-map.conf.example` 里的两条（`POST …/koi/fish-photos/{uuid}/scores`、`GET …/koi/fish-photos/{uuid}/score`）照原样加进**边缘与中继两层** `nginx-farm-route-map` 的**第一个** map `$huahai_farm_route_allowed`（各一次，不要放进 `$huahai_farm_admin_route_allowed`）。
+两层分别 `nginx -t` 通过后再 reload；只加一层或放错 map，小程序调这两个接口都是 404。
+
+### 17.8 装单元并发布后端
+
+**第一次安装时，单元文件、环境文件和第一份 drop-in 要在跑发布脚本之前就位**：发布脚本只切换 `UNITS` 里已装好的单元（`huahai-farm-koi-scoring` 已在 `scripts/release/deploy.py` 的 `UNITS` 末尾），探测时没有单元或 drop-in 就拒绝发布（见 `docs/operations/deploy-script.md`“新增单元”）。
+
+```bash
+# 物联网主机（root）；示例文件取 17.4 第 0 步的检查目录（与发布提交一致）
+C=/data/huahai-koi-scoring/check-<短SHA>
+install -m 0644 "$C/deploy/farm/huahai-farm-koi-scoring.service.example" /etc/systemd/system/huahai-farm-koi-scoring.service
+install -m 0600 -o huahai-iot-admin -g huahai-iot-admin "$C/deploy/farm/farm-koi-scoring.env.example" /etc/huahai-iot-admin/farm-koi-scoring.env
+```
+
+- 单元里 `ExecStart` 的 python 路径换成线上平台环境的（同 17.4 的 `$VPY`，即 `systemctl show -p ExecStart huahai-farm-water-analysis` 里的那个）；其余照示例。
+  示例里已有：`MemoryMax=3G`、`MemoryHigh=2600M`、`CPUQuota=100%`、`Nice=10`、`IOSchedulingClass=idle`、`KillMode=mixed`、`OOMPolicy=continue`、`TimeoutStopSec=330s`、`RequiresMountsFor=/data`；
+  不放开任何可写目录（照片私有目录和 `/data/huahai-koi-scoring` 在 `ProtectSystem=strict` 下只读）；不开 `MemoryDenyWriteExecute`（torch / onnxruntime 需要可执行内存映射）。
+- 环境文件两行按示例：`HUAI_KOI_SCORING_PYTHON=/data/huahai-koi-scoring/venv/bin/python`、`HUAI_KOI_SCORING_MODEL_DIR=/data/huahai-koi-scoring/models/koi-rank-20261205`。
+- 第一份 drop-in：复制 huahai-iot-admin 目录里排序最后的那份（同名、同内容，指向当前线上 release）：
+
+  ```bash
+  last=$(ls -1 /etc/systemd/system/huahai-iot-admin.service.d | grep '\.conf$' | LC_ALL=C sort | tail -n1)
+  install -d -m 0755 /etc/systemd/system/huahai-farm-koi-scoring.service.d
+  install -m 0644 "/etc/systemd/system/huahai-iot-admin.service.d/$last" "/etc/systemd/system/huahai-farm-koi-scoring.service.d/$last"
+  cat "/etc/systemd/system/huahai-farm-koi-scoring.service.d/$last"   # 只有 [Service]、WorkingDirectory=、EnvironmentFile= 三行
+  systemctl daemon-reload
+  systemctl enable huahai-farm-koi-scoring     # 只 enable，不启动：线上 release 里还没有评分代码
+  ```
+
+- **不带 `--execute` 先跑一次检查**（服务用户、单元同样的环境文件、检查目录里的新代码；只检查参数、数据库任务身份、评分 python 可执行、模型目录和 `manifest.json` 可读、`serve.py` 在，不拉起子进程、不领任务）：
+
+  ```bash
+  sudo -u huahai-iot-admin env -i PATH=/usr/bin:/bin bash -c 'set -a; . /etc/huahai-iot-admin/farm-common.env; \
+    . /etc/huahai-iot-admin/farm-koi-scoring.env; set +a; \
+    PYTHONPATH=/data/huahai-koi-scoring/check-<短SHA>/src PYTHONDONTWRITEBYTECODE=1 exec <平台环境 python，即 17.4 的 $VPY> -m huahai_iot_farm.koi_score_worker \
+      --scorer-python "$HUAI_KOI_SCORING_PYTHON" --model-dir "$HUAI_KOI_SCORING_MODEL_DIR"'
+  # 期望最后一行含“检查通过”；不通过就停，按提示修好再继续
+  ```
+
+- 发布后端（本机，按 `docs/operations/deploy-script.md`）：
+
+  ```bash
+  python3 scripts/release/deploy.py check --migrations-applied --nginx-done --deploy-reviewed --l2-approved
+  python3 scripts/release/deploy.py backend --name koi-scoring          # dry-run，看清改动
+  python3 scripts/release/deploy.py backend --name koi-scoring --yes
+  ```
+
+  脚本把 11 个单元一起切到新 release 并重启，评分单元这时第一次以 `--execute` 启动。
+- 以后每次发布都会重启评分单元：手上正有一张在评时，停止要等它评完（最长约 5 分钟，`TimeoutStopSec=330s`），发布会相应变慢，属预期。
+- 第一次发布如果自动回滚：评分单元在旧 release 上起不来（旧代码没有这个模块），回滚核对会报 `ROLLBACK=FAILED`。
+  这时先 `systemctl disable --now huahai-farm-koi-scoring`，再按 `deploy-script.md`“回滚核对失败”核对其余 10 个单元；查清原因后再重新发布。
+- 发布核对通过后删掉检查目录（`huahai-ops` 家目录里传上来的文件也删掉）：`rm -rf /data/huahai-koi-scoring/check-<短SHA>`。
+
+### 17.9 上线后核对
+
+```bash
+systemctl is-active huahai-farm-koi-scoring                       # active
+journalctl -u huahai-farm-koi-scoring -n 50 --no-pager            # 子进程就绪、没有 Traceback / 报错
+systemctl show -p MemoryCurrent,CPUQuotaPerSecUSec,NRestarts huahai-farm-koi-scoring
+psql -X -d huahai_iot -Atc "SELECT farm.koi_score_service()"      # "ready": true，model_version 为 koi-rank-20261205
+systemctl status huahai-iot-admin huahai-farm-water-analysis --no-pager | head -n 30   # 其他单元照常
+free -m                                                           # 评分单元常驻约 2 GB，看主机剩余内存
+# 未登录调新接口：期望 401，不能是 404（404 说明 nginx 少一层或放错 map）
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://<农事接口域名>/api/iot/farm/v1/organizations/<公司编号>/koi/fish-photos/00000000-0000-0000-0000-000000000000/scores"
+curl -s -o /dev/null -w '%{http_code}\n' "https://<农事接口域名>/api/iot/farm/v1/organizations/<公司编号>/koi/fish-photos/00000000-0000-0000-0000-000000000000/score"
+```
+
+另看一两分钟内其他单元的负载和内存（`top`、`systemctl status`），没有被挤占。
+
+### 17.10 回退
+
+- **只下线评分**（最常用）：`systemctl disable --now huahai-farm-koi-scoring`。约 2 分钟后 `farm.koi_score_service()` 的 `ready` 变为 false，
+  详情里 `scoring.available=false`，小程序不再显示“品相评分”入口，发起评分返回 503；**已有的分数仍能看**。不用改 nginx。
+- 代码：回到同样含评分代码的 release，照常用发布脚本回滚（`python3 scripts/release/deploy.py rollback backend --name <短名> --date <发布日期> --yes`）。
+  **回到不含评分代码的 release**（例如撤掉本次发布）时，评分单元在旧 release 上起不来，脚本的回滚核对必然不过：
+  先按上一条停掉并 disable 评分单元，再按 `docs/operations/deploy-script.md`“手动回滚”删本次 drop-in、`daemon-reload`、重启其余 10 个单元并核对（评分单元不重启）。
+  之后若长期不再上评分，把单元文件、环境文件和 drop-in 目录移走、`daemon-reload`，并把 `deploy.py` 的 `UNITS` 去掉它再发布，否则下次发布探测会拒绝。
+- **删表**（非必要不做；会永久丢掉全部评分结果）：先停单元、代码已回退，再备份评分记录，人工清空后跑回退脚本（以 huahai_owner；它是超级用户，不受 RLS 限制，先核对 `rolsuper` 为 `t`）：
+
+  ```bash
+  psql -X -d huahai_iot -Atc "SELECT rolsuper FROM pg_roles WHERE rolname = 'huahai_owner'"   # t
+  pg_dump -Fc -d huahai_iot -t farm.koi_photo_scores -f /data/backups/huahai-koi-scoring-$(date +%Y%m%d)/koi_photo_scores-before-rollback.dump
+  psql -X -v ON_ERROR_STOP=1 -d huahai_iot -c "DELETE FROM farm.koi_photo_scores"
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/048_koi_photo_scores_down.sql
+  psql -X -d huahai_iot -Atc "SELECT to_regclass('farm.koi_photo_scores'), to_regprocedure('farm.koi_score_service()')"   # 两个都空
+  ```
+
+  不清空就跑回退脚本，它会拒绝并报“拒绝回退 048：库里已有锦鲤品相评分记录”，什么都不删。
+- 评分环境和模型包留在 `/data/huahai-koi-scoring` 不影响其他服务，确定不再用时再删。
+
+### 17.11 以后换模型
+
+新模型包放进新目录（例如 `/data/huahai-koi-scoring/models/<新版本号>/`，按 17.5 传、核对 sha256、设属主和权限），按 17.6 用新目录实测过关，
+改 `/etc/huahai-iot-admin/farm-koi-scoring.env` 的 `HUAI_KOI_SCORING_MODEL_DIR`（改前留 `.bak`），`systemctl restart huahai-farm-koi-scoring`，再按 17.9 核对 `model_version`。
+**旧分数保留**（每条记录带自己的模型版本号）；旧模型目录确认不再回退后再删。依赖版本要变时，另建一个评分环境目录再切，不在原环境上升级。

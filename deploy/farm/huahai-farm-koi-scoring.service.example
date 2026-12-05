@@ -1,0 +1,58 @@
+[Unit]
+Description=华海农事 锦鲤品相评分（全平台一个进程，领取排队的评分任务，只写评分结果）
+Wants=network-online.target
+After=network-online.target
+# 评分环境和模型包都在数据盘：/data 没挂上时不启动。
+RequiresMountsFor=/data
+# 连续启动失败（如配置错误、模型包不全）时 5 分钟内最多重启 5 次，之后停下等人工处理。
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=huahai-iot-admin
+Group=huahai-iot-admin
+WorkingDirectory=/opt/huahai-iot-platform
+EnvironmentFile=/etc/huahai-iot-admin/farm-common.env
+EnvironmentFile=/etc/huahai-iot-admin/farm-koi-scoring.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_farm.koi_score_worker --scorer-python ${HUAI_KOI_SCORING_PYTHON} --model-dir ${HUAI_KOI_SCORING_MODEL_DIR} --poll-seconds 2 --execute
+Restart=on-failure
+RestartSec=10s
+# 单张最长评 300 秒，收到停止信号后会把手上这张评完再退出；留 330 秒收尾。调整单张超时须重新核对本项。
+TimeoutStopSec=330s
+KillSignal=SIGTERM
+# 停止时 SIGTERM 只发给领任务的主进程（由它收尾、再关模型子进程）；超时后 SIGKILL 发给整组，包括模型子进程。
+KillMode=mixed
+# 模型子进程超内存被内核杀掉时，不连带停掉整个单元：主进程把这一张记失败、重新拉起子进程，后面的任务照常处理。
+OOMPolicy=continue
+# 资源限额：评分只是后台活，不能挤占其他单元。torch / onnxruntime 各只开 1 个线程（进程内设定），这里再限 1 个核。
+MemoryHigh=2600M
+MemoryMax=3G
+CPUQuota=100%
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+# 本进程不写任何文件（结果只写数据库，日志走 journal），不放开任何可写目录，也不声明 StateDirectory / LogsDirectory。
+# 照片私有目录和 /data/huahai-koi-scoring（评分环境、模型包）在 ProtectSystem=strict 下只读，够用。
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+# 不开 MemoryDenyWriteExecute：torch / onnxruntime 需要可执行的内存映射，开了模型加载不起来。
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target
