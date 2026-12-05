@@ -12,7 +12,14 @@ from .quality_report_llm import BailianReportAnalysis
 PROMPT_VERSION = "AI_REPORT_INTERPRETATION_1"
 MAX_ITEMS = 4
 MAX_TEXT = 160
-_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# 阿拉伯数字：前面紧挨数字时的“-”是日期或区间的连字符，不算负号；“零下 2”记作 -2
+_NUMBER = re.compile(r"(零下\s*)?(?:(?<![\d.])([-−－]))?(\d+(?:\.\d+)?)")
+# 中文数字后面跟计量单位（“三天”“十二级”“零下两度”）也是数，要核对
+_CN_NUMBER = re.compile(
+    r"(零下\s*)?([零〇一二两三四五六七八九十百]+)\s*(?=天|次|级|个|口|塘|mm|毫米|℃|度|小时|分钟|%|％)"
+)
+_CN_DIGITS = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_UNITS = {"十": 10, "百": 100}
 _LONG_DIGITS = re.compile(r"\d{7,}")
 _BANNED = ("用药", "投药", "药物", "确诊", "诊断", "一定", "必然")
 _KEY = re.compile(r"[A-Za-z0-9_]{1,32}\Z")
@@ -127,8 +134,36 @@ def evidence(payload: dict) -> list[dict]:
     return items
 
 
+def _cn_value(run: str) -> Decimal | None:
+    """中文数字转数（到百位）；“三四天”这类说不准的写法返回 None。"""
+    if run.strip("零〇") == "":
+        return Decimal(0)
+    run = run.replace("〇", "").replace("零", "")  # “一百零五”里的零只是占位
+    total = current = 0
+    previous_digit = False
+    for ch in run:
+        if ch in _CN_DIGITS:
+            if previous_digit:
+                return None
+            current, previous_digit = _CN_DIGITS[ch], True
+        else:
+            total += (current or 1) * _CN_UNITS[ch]
+            current, previous_digit = 0, False
+    return Decimal(total + current)
+
+
 def _numbers(text):
-    return {Decimal(match) for match in _NUMBER.findall(text)}
+    """句中出现的数；有说不准的中文数字时返回 None（整句丢掉）。"""
+    out = set()
+    for below, sign, digits in _NUMBER.findall(text):
+        value = Decimal(digits)
+        out.add(-value if below or sign else value)
+    for below, run in _CN_NUMBER.findall(text):
+        value = _cn_value(run)
+        if value is None:
+            return None
+        out.add(-value if below else value)
+    return out
 
 
 def _valid(item, known, risk):
@@ -143,8 +178,9 @@ def _valid(item, known, risk):
         return None
     allowed = set()
     for ref in refs:
-        allowed |= _numbers(known[ref]["label"] + " " + known[ref]["value"])
-    if not _numbers(text) <= allowed:
+        allowed |= _numbers(known[ref]["label"] + " " + known[ref]["value"]) or set()
+    used = _numbers(text)
+    if used is None or not used <= allowed:
         return None
     if risk and "可能" not in text and "需核查" not in text:
         return None
