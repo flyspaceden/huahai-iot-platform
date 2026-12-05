@@ -3,6 +3,7 @@
 ok        每个请求都回 SUCCEEDED、82 分、TOP25、参照 153、raw_score 0.91
 crash_on=N  第 N 个请求时直接退出（不回应）；其余同 ok
 hang      读到请求后不回应
+delay=S   每个请求先等 S 秒再回 ok
 标准输入关闭时以 0 退出。
 """
 
@@ -26,6 +27,8 @@ def main(argv):
             sys.exit(3)
         if mode == "hang":
             time.sleep(3600)
+        if mode.startswith("delay="):
+            time.sleep(float(mode.split("=", 1)[1]))
         _say(
             {
                 "id": request["id"],

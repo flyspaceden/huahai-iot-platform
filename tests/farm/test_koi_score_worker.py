@@ -3,6 +3,8 @@
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -94,3 +96,28 @@ def test_check_mode_starts_nothing(tmp_path, capsys, monkeypatch):
     )
     assert "检查通过" in capsys.readouterr().out and FakeService.calls == ["check"]
     assert spawned == []
+
+
+class _Tx:
+    def __init__(self, calls):
+        self.calls = calls
+
+    def one(self, sql, params):
+        name = sql.split("farm.koi_score_", 1)[1].split("(", 1)[0]
+        self.calls.append(name)
+        if name == "claim":
+            job = {"score_id": "s1", "lease_token": "t1", "asset_id": str(uuid4()), "variety": "KOHAKU"}
+            return {"value": {**job, "length_cm": 45.0}}
+        return {"value": True}
+
+
+def test_beats_while_job_in_flight(scorers, monkeypatch, tmp_path):
+    """一张评得慢时，等回应期间仍按报到间隔报到（服务不会因为一张慢图显示不可用）。"""
+    monkeypatch.setattr(koi_score_worker, "BEAT_SECONDS", 0.2)
+    monkeypatch.setattr(koi_score_worker, "WAIT_SLICE_SECONDS", 0.1)
+    calls = []
+    repository = SimpleNamespace(run=lambda actor, org, operation, **_: operation(_Tx(calls)))
+    service = SimpleNamespace(repository=repository, private_storage_root=tmp_path)
+    assert koi_score_worker.run_once(service, scorers(fake("delay=1.5")), {}) is True
+    assert calls[:2] == ["beat", "claim"] and calls[-1] == "finish"
+    assert calls[2:-1].count("beat") >= 2  # 领取之后、写结果之前（子进程还在评）报到过

@@ -29,7 +29,8 @@ BOOTSTRAP = (
     "m = u.module_from_spec(s); sys.modules[s.name] = m; s.loader.exec_module(m)\n"
     "from huahai_koi_scoring.serve import main; sys.exit(main(sys.argv[1:]))\n"
 )
-BEAT_SECONDS = 30  # 报到间隔；评分服务 120 秒内有报到才算可用
+BEAT_SECONDS = 30  # 报到间隔；评分服务 120 秒内有报到才算可用（评一张图期间也照常报到）
+WAIT_SLICE_SECONDS = 5  # 等子进程回应时每次最多等这么久，中间回调 on_wait（用于报到）
 ERROR_WAIT_SECONDS = 30  # 一轮出错（如子进程起不来、库连不上）后等这么久再试
 log = logging.getLogger(__name__)
 
@@ -83,8 +84,10 @@ class ScorerProcess:
     def ensure_started(self) -> dict:
         return self.hello if self.alive() and self.hello else self.start()
 
-    def score(self, job: dict) -> dict:
-        """评一张。超时或子进程退出 / 说错话时杀掉子进程，这一张记失败；下一张前自动重新拉起。"""
+    def score(self, job: dict, *, on_wait=None) -> dict:
+        """评一张。超时或子进程退出 / 说错话时杀掉子进程，这一张记失败；下一张前自动重新拉起。
+
+        on_wait：等回应期间每过一小段（≤ WAIT_SLICE_SECONDS）在本线程回调一次，供调用方报到。"""
         if not self.alive():
             try:
                 self.start()
@@ -96,7 +99,13 @@ class ScorerProcess:
         except (OSError, ValueError):
             self._kill()
             return _failed("SCORER_ERROR")
-        reply = self._next(time.monotonic() + self.request_timeout)
+        deadline = time.monotonic() + self.request_timeout
+        while True:
+            reply = self._next(min(deadline, time.monotonic() + WAIT_SLICE_SECONDS))
+            if reply != "TIMEOUT" or time.monotonic() >= deadline:
+                break
+            if on_wait is not None:
+                on_wait()
         if reply == "TIMEOUT":
             self._kill()
             return _failed("TIMEOUT")
@@ -163,14 +172,24 @@ def run_once(service, scorer: ScorerProcess, state: dict) -> bool:
 
     处理了任务返回 True。"""
     hello = scorer.ensure_started()  # 起不来就在领任务之前抛出，不白白占用任务
-    now = time.monotonic()
-    if now - state.get("beat_at", float("-inf")) >= BEAT_SECONDS:
-        _call(
-            service,
-            "SELECT farm.koi_score_beat(%s,%s) AS value",
-            (hello["model_version"], Jsonb(hello.get("supported") or {})),
-        )
-        state["beat_at"] = now
+
+    def beat():
+        now = time.monotonic()
+        if now - state.get("beat_at", float("-inf")) >= BEAT_SECONDS:
+            _call(
+                service,
+                "SELECT farm.koi_score_beat(%s,%s) AS value",
+                (hello["model_version"], Jsonb(hello.get("supported") or {})),
+            )
+            state["beat_at"] = now
+
+    def beat_while_scoring():
+        try:
+            beat()
+        except Exception as error:  # 报到失败不打断手上这张；下一小段再试
+            log.warning("评分进行中报到失败（%s）", type(error).__name__)
+
+    beat()
     fresh = not state.get("claimed")
     job = _call(service, "SELECT farm.koi_score_claim(%s,%s) AS value", (hello["model_version"], fresh))
     state["claimed"] = True
@@ -184,7 +203,7 @@ def run_once(service, scorer: ScorerProcess, state: dict) -> bool:
         "length_cm": float(job["length_cm"]),
     }
     try:
-        result = scorer.score(request)
+        result = scorer.score(request, on_wait=beat_while_scoring)
     except Exception as error:
         log.error("评分任务 %s 子进程异常（%s），记为失败", job["score_id"], type(error).__name__)
         result = _failed("SCORER_ERROR")
