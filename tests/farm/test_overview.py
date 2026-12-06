@@ -421,3 +421,58 @@ def test_overview_gives_soil_metrics_to_fields_and_keeps_ponds(monkeypatch):
     assert calls == [([pond], [], [41206, 41201, 41202, 41207])]
     assert [i["metric_code"] for i in pond_only["units"]["items"][0]["telemetry"]["items"]] == [
         41206, 41201, 41202, 41207]
+
+
+
+def _field_overview(monkeypatch):
+    """一口塘 + 一块地块的首页；fail["on"] 给了单元编号时，查到这个单元的 overview_iot 抛数据库错误。"""
+    tx, pond, field = fake_tx(monkeypatch, {"iot.telemetry.read"})
+    units = o.visible_units(tx)
+    units[1]["unit_type"] = "FIELD"
+    tx.page = lambda _sql, params, **_kw: PageRows(
+        [u for u in units if u["unit_id"] in params[1]], None, False
+    )
+    tx.resource = lambda *_: {}
+    calls, savepoints, fail = [], [], {"on": None}
+    tx.connection = SimpleNamespace(transaction=lambda: savepoints.append(1) or nullcontext())
+
+    def one(sql, params=()):
+        if "overview_iot" not in sql:
+            return {"unit_ids": []}
+        ids = [str(u) for u in params[0]]
+        calls.append(ids)
+        if fail["on"] in ids:
+            raise psycopg.errors.RaiseException("boom")
+        rows = [
+            {"unit_id": u, "metric_code": 41302 if u == str(field) else 41206, "value_text": "1.0",
+             "point_id": f"p-{u}", "channel_id": "c", "observed_at": "2026-12-05T00:00:00Z"}
+            for u in ids
+        ]
+        return {"facts": {"readings": rows, "alerts": []}}
+
+    tx.one = one
+    return tx, str(pond), str(field), calls, savepoints, fail
+
+
+NOW = datetime(2026, 12, 5, 1, tzinfo=UTC)
+
+
+def test_overview_skips_empty_pond_query_when_only_fields_are_selected(monkeypatch):
+    tx, _pond, field, calls, _, _ = _field_overview(monkeypatch)
+    result = o.read(tx, unit_id=field, iot_enabled=True, now=NOW)
+    assert calls == [[field]]
+    assert result["modules"]["telemetry"]["state"] == "AVAILABLE"
+
+
+def test_field_query_error_does_not_turn_pond_readings_into_error(monkeypatch):
+    """塘口和地块各用一个保存点：地块那一查出错，塘口读数照常（和没有地块时一样）；只选地块时才是 ERROR。"""
+    tx, pond, field, _calls, savepoints, fail = _field_overview(monkeypatch)
+    fail["on"] = field
+    result = o.read(tx, iot_enabled=True, now=NOW)
+    assert result["modules"]["telemetry"]["state"] == "AVAILABLE" and len(savepoints) == 2
+    by = {u["unit_type"]: u for u in result["units"]["items"]}
+    assert by["POND"]["telemetry"]["items"][0]["value_text"] == "1.0"
+    assert o.read(tx, unit_id=field, iot_enabled=True, now=NOW)["modules"]["telemetry"]["state"] == "ERROR"
+    # 塘口那一查出错：照旧整张读数卡为 ERROR
+    fail["on"] = pond
+    assert o.read(tx, iot_enabled=True, now=NOW)["modules"]["telemetry"]["state"] == "ERROR"
