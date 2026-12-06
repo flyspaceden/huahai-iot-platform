@@ -618,6 +618,12 @@ def _water(story: _Story, water, units: list, slots: dict[str, int], part: str |
             _line_figure(story, title, unit, days, series, slots, refs, caption, metric)
 
 
+def _opened(payload: dict, category: str) -> bool:
+    """授权是否开了这一类（没有 categories 的旧快照按都开了算）。"""
+    categories = payload.get("categories")
+    return not isinstance(categories, list) or category in categories
+
+
 def _soil_cell(item, unit: str = "") -> str:
     """平均值一行、范围一行；没有数据写“无数据”。"""
     if not isinstance(item, dict) or item.get("mean") is None:
@@ -647,13 +653,50 @@ def _drought_cell(item: dict) -> str:
     return head + (f"\n（{basis}）" if basis else "")
 
 
-def _soil(story: _Story, soil, units: list, slots: dict[str, int], part: str | None = None):
-    """土壤监测（地块）：四项均值和范围、pH 档位、干旱天数（参照）；图 4 土壤湿度逐日平均，降雨日灰底。"""
+def _soil(
+    story: _Story,
+    soil,
+    units: list,
+    slots: dict[str, int],
+    part: str | None = None,
+    *,
+    readings: bool = True,
+    documents: bool = True,
+):
+    """土壤监测（地块）。开了读数时出四项均值和范围、pH 档位、干旱天数（参照）
+    和土壤湿度逐日平均图（降雨日灰底）；开了“报告和检测资料”时出氮磷钾化验值表和分级图。"""
     story.section("土壤监测", part)
     if not isinstance(soil, dict):
         story.add(_p(NO_DATA))
         return
     names = {u.get("key"): _clean(u.get("name")) for u in units}
+    if readings:
+        _soil_probes(story, soil, names)
+    chart_rows = _nutrients(story, soil, units) if documents else []
+    days = list(soil.get("days") or [])
+    data = (soil.get("humidity_daily_mean") or {}) if readings else {}
+    order = [u.get("key") for u in units if _is_field(u)]
+    series = [(names[k], list(data.get(k) or [None] * len(days))) for k in order if k in data and k in names]
+    if days and series:
+        bands = soil.get("rain_days")
+        bands = [bool(b) for b in bands] if isinstance(bands, list) and any(bands) else None
+        caption = (
+            "各地块土壤湿度逐日平均，线尾写地块名；"
+            + ("灰底为降雨日；" if bands else "")
+            + "没有数据的日子曲线断开。"
+        )
+        _line_figure(story, "土壤湿度逐日平均", "%", days, series, slots, [], caption, "soil_humidity", bands)
+    # 图 5：至少一个地块有化验值才出
+    if any(row[code] is not None for row in chart_rows for code in NPK_CODES):
+        story.figure_of(
+            [nutrient_chart(chart_rows)],
+            "各地块碱解氮、有效磷、速效钾化验值在六级分级中的位置，点旁写地块名和数值；"
+            "超出色带右端的画在右端；没有化验值的地块不画点。",
+        )
+
+
+def _soil_probes(story: _Story, soil: dict, names: dict):
+    """土壤探头四项、pH 档位、干旱天数表和干旱 / pH 的参照说明。"""
     rows = []
     for item in soil.get("units") or []:
         if not isinstance(item, dict):
@@ -704,27 +747,6 @@ def _soil(story: _Story, soil, units: list, slots: dict[str, int], part: str | N
         ),
         Spacer(1, 8),
     )
-    chart_rows = _nutrients(story, soil, units)
-    days = list(soil.get("days") or [])
-    data = soil.get("humidity_daily_mean") or {}
-    order = [u.get("key") for u in units if _is_field(u)]
-    series = [(names[k], list(data.get(k) or [None] * len(days))) for k in order if k in data and k in names]
-    if days and series:
-        bands = soil.get("rain_days")
-        bands = [bool(b) for b in bands] if isinstance(bands, list) and any(bands) else None
-        caption = (
-            "各地块土壤湿度逐日平均，线尾写地块名；"
-            + ("灰底为降雨日；" if bands else "")
-            + "没有数据的日子曲线断开。"
-        )
-        _line_figure(story, "土壤湿度逐日平均", "%", days, series, slots, [], caption, "soil_humidity", bands)
-    # 图 5：至少一个地块有化验值才出
-    if any(row[code] is not None for row in chart_rows for code in NPK_CODES):
-        story.figure_of(
-            [nutrient_chart(chart_rows)],
-            "各地块碱解氮、有效磷、速效钾化验值在六级分级中的位置，点旁写地块名和数值；"
-            "超出色带右端的画在右端；没有化验值的地块不画点。",
-        )
 
 
 def _nutrient_cell(item) -> str:
@@ -910,7 +932,8 @@ _WEATHER_WORDS = ("气象", "雨量", "风速")
 
 def _notes_for(payload: dict) -> list[str]:
     """口径说明：没开天气时去掉只讲气象的句子；第一句只留水质那半句；没有地块（soil）时不印土壤的两句。"""
-    notes = [n for n in NOTES if "soil" in payload or n not in SOIL_NOTES]
+    probes = "soil" in payload and _opened(payload, "READINGS")
+    notes = [n for n in NOTES if probes or n not in SOIL_NOTES]
     if "weather" not in payload:
         out = []
         for note in notes:
@@ -930,7 +953,7 @@ def _notes(story: _Story, payload: dict, generated: str):
     ponds = [u for u in payload.get("units") or [] if not _is_field(u)]
     if ("completeness" in payload and (ponds or "soil" not in payload)) or "water" in payload:
         sources.append("水质探头")
-    if "soil" in payload:
+    if "soil" in payload and _opened(payload, "READINGS"):
         sources.append("土壤探头")
     if isinstance(payload.get("weather"), dict):  # 有气象站数据才列为来源
         sources.append("气象站")
@@ -941,7 +964,9 @@ def _notes(story: _Story, payload: dict, generated: str):
     if platform:
         source_text += "；" + "、".join(platform) + "来自平台记录"
     soil_units = (payload.get("soil") or {}).get("units") if isinstance(payload.get("soil"), dict) else None
-    if any(isinstance(u, dict) and isinstance(u.get("nutrients"), dict) for u in soil_units or []):
+    if _opened(payload, "DOCUMENTS") and any(
+        isinstance(u, dict) and isinstance(u.get("nutrients"), dict) for u in soil_units or []
+    ):
         source_text += "；氮磷钾化验值来自上传的化验单"
     source_text += "。报告内容由系统按本期数据快照自动生成，未经人工修改。"
     standards = [
@@ -955,7 +980,7 @@ def _notes(story: _Story, payload: dict, generated: str):
     missing = [_clean(m) for m in payload.get("missing") or []]
     soil = payload.get("soil") if isinstance(payload.get("soil"), dict) else {}
     undated = soil.get("undated_lab_count")
-    if type(undated) is int and undated > 0:
+    if type(undated) is int and undated > 0 and _opened(payload, "DOCUMENTS"):
         missing.append(f"有 {undated} 份化验单未填采样日期，未列入本期")
     ai = payload.get("ai") if isinstance(payload.get("ai"), dict) else {}
     where = "第一节小结" + (
@@ -1086,7 +1111,15 @@ def render(
     if "water" in payload:
         _water(story, payload["water"], units, slots, "甲" if both else None)
     if "soil" in payload:
-        _soil(story, payload["soil"], units, slots, "乙" if both else None)
+        _soil(
+            story,
+            payload["soil"],
+            units,
+            slots,
+            "乙" if both else None,
+            readings=_opened(payload, "READINGS"),
+            documents=_opened(payload, "DOCUMENTS"),
+        )
     if "alerts" in payload:
         _alerts(story, payload["alerts"], payload.get("field_notes"))
     if "weather" in payload or "water" in payload or "soil" in payload:

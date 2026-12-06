@@ -180,7 +180,9 @@ def conclusions(payload: dict) -> list[dict]:
     if "water" in payload:
         _water(payload["water"], aliases, total_days, add)
     if "soil" in payload:
-        _soil(payload["soil"], fields, total_days, add)
+        # 没开读数（只开了“报告和检测资料”）：不谈探头，免得把没授权的探头说成“没有土壤读数”
+        if "READINGS" in _list(payload.get("categories")):
+            _soil(payload["soil"], fields, total_days, add)
         _npk(payload["soil"], fields, add)
     _completeness(payload.get("completeness"), aliases, "weather" in payload, add, fields)
     _alerts(payload.get("alerts"), add)

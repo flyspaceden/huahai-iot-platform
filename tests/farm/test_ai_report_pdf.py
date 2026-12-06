@@ -350,3 +350,23 @@ def test_pdf_shows_values_basis_and_never_says_national_standard(tmp_path, paylo
     payload["soil"]["units"][0]["nutrients"] = None
     text = render_text(tmp_path, payload)
     assert "还没有化验数据" in text and "化验值在六级分级中的位置" not in text
+
+
+def test_soil_probe_table_needs_readings_and_lab_table_needs_documents(tmp_path, payload):
+    """土壤探头表、湿度图和两句土壤口径只在开了读数时出；氮磷钾表和图只在开了“报告和检测资料”时出。"""
+    payload["categories"] = [c for c in payload["categories"] if c != "READINGS"]
+    for key in ("water", "completeness"):
+        payload.pop(key)
+    for item in payload["soil"]["units"]:
+        for key in ("valid_days", "temp", "humidity", "ec", "ph", "drought"):
+            item[key] = None
+    payload["soil"].update(humidity_daily_mean={}, rain_days=None, undated_lab_count=1)
+    text = render_text(tmp_path, payload)
+    assert "氮磷钾化验值" in text and "四级偏低" in text and "有 1 份化验单未填采样日期，未列入本期" in text
+    assert "土壤含水率" not in text and "干旱参照" not in text and "土壤湿度逐日平均" not in text
+    # 数据来源不写土壤探头（一览表“设备”一列照常列出），也不印两句土壤探头口径
+    assert "数据来源 气象站自动上报的合格读数" in text and "田间持水量折算" not in text
+    payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    payload["categories"] = [c for c in payload["categories"] if c != "DOCUMENTS"]
+    text = render_text(tmp_path, payload)
+    assert "土壤含水率" in text and "氮磷钾化验值" not in text and "化验值在六级分级中的位置" not in text

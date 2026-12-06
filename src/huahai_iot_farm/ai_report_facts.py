@@ -738,6 +738,10 @@ def _range(series: Series, places: int) -> dict | None:
     }
 
 
+# 一个地块的探头各项（没开读数时都为空）
+SOIL_PROBE_KEYS = ("valid_days", "temp", "humidity", "ec", "ph", "drought")
+
+
 def _soil_unit(key: str, field: _Field, profile: dict, days: list[date]) -> dict:
     """一个地块的土壤四项（整期均值和范围）、pH 档位（按整期平均的显示值）、干旱各档天数。"""
     out: dict = {"key": key, "valid_days": len(field.days() & set(days))}
@@ -1006,13 +1010,19 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
             else None
         )
 
-    # 土壤（地块）：授权开了读数、基地有地块才出现；有地块但整期没数据为 null
+    # 土壤（地块）：基地有地块、授权开了读数或“报告和检测资料”才出现。
+    # 开了读数：探头四项、干旱、pH、湿度曲线；有地块但整期没有探头数据也没有化验值时为 null。
+    # 只开了“报告和检测资料”：探头各项为空、不读探头，只列化验值和没填日期的份数（一节总是出现）。
     soil_used = {"drought": False, "ph": False, "npk": False}
     labs_on = "DOCUMENTS" in opened
-    if readings and field_ids:
+    if field_ids and (readings or labs_on):
         soil_units, humidity_mean = [], {}
         for unit_id in field_ids:
-            field, key = ponds[unit_id], keys[unit_id]
+            key = keys[unit_id]
+            if not readings:
+                soil_units.append(dict.fromkeys(SOIL_PROBE_KEYS, None) | {"key": key})
+                continue
+            field = ponds[unit_id]
             item = _soil_unit(key, field, profiles[unit_id], days)
             soil_units.append(item)
             if field.series["humidity"].points:
@@ -1030,7 +1040,7 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
                     )
         rain_days = None
         # 降雨日画灰底：要开了天气、有气象站雨量数据；没有就不画、图注也不提
-        if weather_on and weather_block is not None and weather_used["rain"]:
+        if readings and weather_on and weather_block is not None and weather_used["rain"]:
             rain_days = [
                 bool(r and (number(r.get("mm")) or Decimal(0)) >= std.RAIN_GRADES[0][0])
                 for r in weather_block["rain"]
@@ -1055,7 +1065,7 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
         }
         if labs_on:
             block["undated_lab_count"] = undated
-        payload["soil"] = block if soil_days or soil_used["npk"] or undated else None
+        payload["soil"] = block if not readings or soil_days or soil_used["npk"] or undated else None
     if field_ids:
         payload["field_notes"] = [FIELD_NOTE]
 
