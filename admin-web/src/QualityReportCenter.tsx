@@ -79,8 +79,8 @@ export default function QualityReportCenter({ client, company, userId, options, 
   const selectedUnit = acceptedUnit?.unit_id === unitId && selectedFromOptions?.can_generate ? { ...selectedFromOptions, business_timezone: acceptedUnit.business_timezone, timezone_version: acceptedUnit.timezone_version } : selectedFromOptions
   const canGenerate = options.permissions.can_generate && !generationBlocked
   const canView = options.permissions.can_read
-  // 养殖报告只适用于塘口：地块只挂检测资料，不进报告中心的选塘下拉
-  const pondUnits = options.unit_options.filter(unit => unit.unit_type === 'POND')
+  // 养殖报告只适用于塘口：地块只挂检测资料，不进报告中心的选塘下拉；旧后端不返回 unit_type 时都是塘口
+  const pondUnits = options.unit_options.filter(unit => unit.unit_type === undefined || unit.unit_type === 'POND')
   const writableUnits = pondUnits.filter(unit => unit.can_generate === true)
   function change(set: (value: string) => void, value: string) { if (!busy && !uncertain && !conflict && !checkingSettings) { set(value); body.current = null; if (set === setUnitId) setAcceptedUnit(null); setError('') } }
   useEffect(() => { if (!canGenerate) { setLatestUnit(null); setAcceptedUnit(null) } }, [canGenerate])
