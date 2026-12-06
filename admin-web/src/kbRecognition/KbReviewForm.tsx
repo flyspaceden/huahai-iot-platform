@@ -24,7 +24,9 @@ export function KbReviewForm({ job, species, onSubmit, busy }: { job: KbJob; spe
   // 只有一个候选时就是它；多个候选必须由用户选
   const [picked, setPicked] = useState<number | null>(candidates.length === 1 ? 0 : null)
   const [wrongType, setWrongType] = useState<WrongType | null>(null)
-  const [speciesKey, setSpeciesKey] = useState(job.species_key)
+  // 记录的品种不在当前公司可选清单里（如公司已不是锦鲤公司）时退回清单第一项
+  const defaultSpecies = species.some(s => s.key === job.species_key) ? job.species_key : species[0]?.key ?? job.species_key
+  const [speciesKey, setSpeciesKey] = useState(defaultSpecies)
   const [entryId, setEntryId] = useState('')
   const [name, setName] = useState('')
   const [catalog, setCatalog] = useState<CatalogModule | 'error' | null>(null)
@@ -57,7 +59,7 @@ export function KbReviewForm({ job, species, onSubmit, busy }: { job: KbJob; spe
 
   const reset = () => {
     setVerdict(null); setPicked(candidates.length === 1 ? 0 : null); setWrongType(null)
-    setSpeciesKey(job.species_key); setEntryId(''); setName('')
+    setSpeciesKey(defaultSpecies); setEntryId(''); setName('')
   }
 
   return <fieldset className="kb-review-form" disabled={busy}>

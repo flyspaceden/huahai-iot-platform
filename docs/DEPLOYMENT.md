@@ -3116,6 +3116,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<农事接口域名>/api/iot/f
 | `090_kb_recognition.sql` | 四张表 `farm.kb_recognition_jobs` / `kb_recognition_images` / `kb_recognition_reviews` / `model_usage_records`（FORCE RLS，运行角色无表权限）；上传用途加 `KB_RECOGNITION`；建任务、读取、判断、照片可见函数 | `rollback/090_kb_recognition_down.sql`（**有数据安全闸**，见 18.6） |
 | `092_kb_recognition_queue.sql` | 识别进程的认领 `farm.kb_recognition_claim`、状态迁移 `farm.kb_recognition_transition`（同一事务写用量）、导出读取 `farm.kb_recognition_export_rows` | `rollback/092_kb_recognition_queue_down.sql`（只删三个函数，不动数据） |
 | `091_kb_recognition_permissions.sql` | 两个权限项“AI 识别病虫害”（`kb_recognition.create`）、“判断识别结果”（`kb_recognition.review`）及职责默认；系统任务账号显式拒绝这两项 | `rollback/091_kb_recognition_permissions_down.sql`（只删权限，不碰识别数据） |
+| `093_kb_recognition_koi.sql`（未上线，见 18.9） | 品种加「锦鲤」`koi`：品种 CHECK 加 `koi`；`farm.kb_recognition_create` / `farm.kb_recognition_retry` 只在锦鲤公司（`farm.company_business_type() = 'KOI'`）放行 `koi`，否则 `KB_RECOGNITION_SPECIES_INVALID`；签名、授权不变 | `rollback/093_kb_recognition_koi_down.sql`（**库里已有锦鲤识别记录就拒绝回退**，数据不动，见 18.9） |
 
 全部可重复执行。
 
@@ -3308,3 +3309,33 @@ sudo -u huahai-iot-admin bash -c 'set -a; . /etc/huahai-iot-admin/farm-common.en
 ```
 
 **导出物含客户照片**：只经加密渠道取走，不发群、不进仓库；**用完立即删除**服务器上的导出目录（`sudo rm -rf /var/lib/huahai-iot-admin/kb-export-<日期>`）和取走的副本。
+
+### 18.9 加锦鲤品种（093，未上线）
+
+识别品种加「锦鲤」（键 `koi`），只给锦鲤公司。设计 `docs/plans/KB_AI_RECOGNITION_KOI_DESIGN_20261206.md`，计划 `docs/plans/KB_AI_RECOGNITION_KOI_PLAN_20261206.md`。
+执行迁移、换代码、上传小程序前都要用户明确同意（L2）。不动识别开关、不改 nginx、不换模型。
+
+**顺序：备份 → 093 → 后端 → 网页 → 小程序。**
+
+1. **备份**：按第 11 节做一次全库逻辑备份并核对 SHA-256，备份文件完整路径记进部署记录。
+2. 以 huahai_owner 执行 093（可重复执行）。**093 可以在旧代码运行时提前执行**：旧代码不会发 `koi`，两个函数签名和授权都不变，旧代码照常工作。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/093_kb_recognition_koi.sql
+```
+
+3. 执行后核对（以 huahai_owner，必须是 `t`）：
+
+```sql
+SELECT pg_get_constraintdef(oid) LIKE '%koi%'
+FROM pg_constraint
+WHERE conrelid = 'farm.kb_recognition_jobs'::regclass AND conname = 'kb_recognition_jobs_species_key_check';
+```
+
+4. 后端（`deploy.py backend`）→ 网页（admin-web）→ 小程序。
+   后端发布后看发布摘要里识别进程（`huahai-farm-kb-recognition`）那一行确认已重启；没重启成功的话，新提交的锦鲤任务会被旧进程标成“知识库不可用”。
+5. 上线后在服务器上用锦鲤快照实调一次模型（用 `kb_recognition_knowledge.snapshot("koi")` 生成提示词，照开开关前的实调做法），确认能返回合格结果，再用锦鲤公司账号在小程序真机走一遍。
+
+**回退**：先回代码，再回库。`rollback/093_kb_recognition_koi_down.sql` 把品种 CHECK 恢复成 6 个值、两个函数恢复成 090 原文。
+**回退闸门**：`farm.kb_recognition_jobs` 里只要有一条 `species_key = 'koi'` 的记录，回退就报“093 回退被拒绝：库里已有锦鲤识别记录”并整体回滚、数据不动——
+这些记录是训练数据，不能删。此时想下线锦鲤只需回退代码（回退到的旧代码不给锦鲤选项，093 留着无害；还在排队的锦鲤任务会被旧识别进程标为“知识库不可用”）；确需回到 093 之前只能用第 1 步的备份恢复或与负责人确认处理办法。

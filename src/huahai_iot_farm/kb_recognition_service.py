@@ -25,6 +25,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field
 
 from . import kb_recognition_knowledge as kb
+from . import koi_manual
 from . import models as m
 from .repository import FarmError, fail
 
@@ -174,10 +175,11 @@ class _Knowledge:
     def species_name(self, key):
         if self._names is None:
             try:
-                self._names = {item["key"]: item["name"] for item in kb.species_options()}
+                # 记录上的品种名与当前公司类型无关：一律带上锦鲤
+                self._names = {item["key"]: item["name"] for item in kb.species_options(koi=True)}
             except Exception:
                 self._names = {}
-        return self._names.get(key, key)
+        return self._names.get(key, kb.KOI_NAME if key == kb.KOI else key)
 
     def available(self, species_key, entry_id):
         key = (species_key, entry_id)
@@ -206,13 +208,15 @@ def _message(row, can_retry: bool = False) -> str:
     return base + RETRY_HINT if base and can_retry else base
 
 
-def _result(row, knowledge, include_reasons):
+def _result(row, knowledge, include_reasons, koi):
     stored = row.get("result")
     if row.get("state") != "SUCCEEDED" or not stored:
         return None
     candidates = []
     for item in stored.get("candidates") or []:
-        available = knowledge.available(item.get("species_key"), item.get("entry_id"))
+        # 锦鲤候选只有锦鲤公司能点进详情（公司改成水产后留下的旧记录不给详情和缩略图）
+        available = (koi or item.get("species_key") != kb.KOI) and knowledge.available(
+            item.get("species_key"), item.get("entry_id"))
         candidate = {
             "species_key": item.get("species_key"),
             "entry_id": item.get("entry_id"),
@@ -231,16 +235,19 @@ def _result(row, knowledge, include_reasons):
         "image_kind": stored.get("image_kind"),
         "candidates": candidates,
         "no_match_reason": stored.get("no_match_reason"),
+        # 黄框只在详情给，按存库的原始候选算；列表恒为 null
+        "report_notice": kb.report_notice(stored.get("candidates") or []) if include_reasons else None,
     }
 
 
 def job_view(row: dict, *, actor, view: str, perms: frozenset[str], enabled: bool, include_reasons: bool,
-             knowledge: _Knowledge | None = None) -> dict:
+             knowledge: _Knowledge | None = None, koi: bool = False) -> dict:
+    """koi：当前公司是否锦鲤公司；锦鲤记录在非锦鲤公司不能重新识别、候选不给详情。"""
     knowledge = knowledge or _Knowledge()
     platform = view == "PLATFORM"
     state = row["state"]
     review = row.get("review")
-    can_retry = bool(enabled and CREATE in perms and not platform)
+    can_retry = bool(enabled and CREATE in perms and not platform and (koi or row["species_key"] != kb.KOI))
     output = {
         "job_id": row["job_id"],
         "species_key": row["species_key"],
@@ -260,7 +267,7 @@ def job_view(row: dict, *, actor, view: str, perms: frozenset[str], enabled: boo
             {"index": i["index"], "asset_id": i["asset_id"], "width": i["width"], "height": i["height"]}
             for i in row.get("images") or []
         ],
-        "result": _result(row, knowledge, include_reasons),
+        "result": _result(row, knowledge, include_reasons, koi),
         "review": None if not review else {
             "verdict": review.get("verdict"),
             "answer": review.get("answer"),
@@ -288,7 +295,8 @@ def _show(tx, service, view, perms, job_id):
     if not row:
         fail("RESOURCE_NOT_FOUND", DB_ERRORS["RESOURCE_NOT_FOUND"][0], 404)
     return job_view(
-        row, actor=tx.actor, view=view, perms=perms, enabled=_enabled(service), include_reasons=True
+        row, actor=tx.actor, view=view, perms=perms, enabled=_enabled(service), include_reasons=True,
+        koi=koi_manual.is_koi(tx),
     )
 
 
@@ -306,7 +314,8 @@ def config(tx, service) -> dict:
     return {
         "enabled": _enabled(service),
         "max_images": MAX_IMAGES,
-        "species": kb.species_options(),
+        # 锦鲤只给锦鲤公司，且排第一；其他公司与原来相同
+        "species": kb.species_options(koi=koi_manual.is_koi(tx)),
         "disclaimer": kb.DISCLAIMER,
         "caps": allowed,
     }
@@ -344,6 +353,9 @@ def create_job(tx, body: JobCreate, service) -> tuple[dict, bool]:
     if len(note) > NOTE_MAX:
         fail("KB_RECOGNITION_NOTE_TOO_LONG", DB_ERRORS["KB_RECOGNITION_NOTE_TOO_LONG"][0], 422)
     if body.species_key not in kb.SPECIES_KEYS:
+        fail("KB_RECOGNITION_SPECIES_INVALID", DB_ERRORS["KB_RECOGNITION_SPECIES_INVALID"][0], 422)
+    # 非锦鲤公司绕过界面硬发锦鲤：在调库之前拒绝（库函数 093 也会再查一次）
+    if body.species_key == kb.KOI and not koi_manual.is_koi(tx):
         fail("KB_RECOGNITION_SPECIES_INVALID", DB_ERRORS["KB_RECOGNITION_SPECIES_INVALID"][0], 422)
     if body.unit_id is not None:
         try:
@@ -464,10 +476,11 @@ def list_jobs(tx, params: Mapping[str, str], service) -> dict:
     next_cursor = _encode_cursor(rows[limit - 1]) if len(rows) > limit else None
     knowledge = _Knowledge()
     enabled = _enabled(service)
+    koi = koi_manual.is_koi(tx)  # 整页只查一次
     return {
         "items": [
             job_view(row, actor=tx.actor, view=view, perms=perms, enabled=enabled, include_reasons=False,
-                     knowledge=knowledge)
+                     knowledge=knowledge, koi=koi)
             for row in rows[:limit]
         ],
         "next_cursor": next_cursor,
@@ -488,8 +501,11 @@ def _entry_answer(candidate) -> dict:
             "name": candidate["name"]}
 
 
-def resolve_answer(row, verdict, answer: Answer | None) -> dict:
-    """把判断请求换成存库的答案（约定 §3.6）；不合格一律 KB_RECOGNITION_ANSWER_INVALID。"""
+def resolve_answer(row, verdict, answer: Answer | None, *, koi: bool = False) -> dict:
+    """把判断请求换成存库的答案（约定 §3.6）；不合格一律 KB_RECOGNITION_ANSWER_INVALID。
+
+    koi：当前公司是否锦鲤公司；非锦鲤公司“说错了”不能选锦鲤条目作答案。
+    """
     stored = row.get("result") or {}
     outcome = stored.get("outcome")
     candidates = stored.get("candidates") or []
@@ -519,6 +535,8 @@ def resolve_answer(row, verdict, answer: Answer | None) -> dict:
         # 知识库任一品种的条目，不限于发起时选的品种；名称取当前知识库快照
         if not answer.species_key or not answer.entry_id:
             _invalid_answer()
+        if answer.species_key == kb.KOI and not koi:
+            _invalid_answer()
         entry = kb.find_entry(answer.species_key, answer.entry_id)
         if entry is None:
             _invalid_answer()
@@ -539,7 +557,7 @@ def add_review(tx, job_id, body: ReviewCreate, service) -> dict:
         fail("RESOURCE_NOT_FOUND", DB_ERRORS["RESOURCE_NOT_FOUND"][0], 404)
     if row["state"] != "SUCCEEDED":
         fail("KB_RECOGNITION_NOT_REVIEWABLE", DB_ERRORS["KB_RECOGNITION_NOT_REVIEWABLE"][0], 409)
-    answer = resolve_answer(row, body.verdict, body.answer)
+    answer = resolve_answer(row, body.verdict, body.answer, koi=koi_manual.is_koi(tx))
     request_hash = _hash({
         "verdict": body.verdict,
         "answer": body.answer.model_dump() if body.answer is not None else None,

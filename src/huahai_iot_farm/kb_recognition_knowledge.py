@@ -1,6 +1,6 @@
 """AI 拍照识别：所选品种的知识库候选快照、给模型的提示词、模型返回结果的校验。
 
-只读现有资料加载函数（病原库、作物、罗非鱼），不改它们。校验保证：结果里的条目只能是所选品种
+只读现有资料加载函数（病原库、作物、罗非鱼、锦鲤），不改它们。校验保证：结果里的条目只能是所选品种
 知识库里的 id，名称等一律取知识库快照，不用模型给的名字；
 说明里夹药名、剂量、用药建议或百分比就清空说明但保留候选。
 """
@@ -10,11 +10,18 @@ import json
 import re
 from dataclasses import dataclass
 
-from huahai_iot_admin import pathogen_guide, species_knowledge
+from huahai_iot_admin import koi_disease_guide, pathogen_guide, species_knowledge
 
-SPECIES_KEYS: tuple[str, ...] = species_knowledge.SPECIES_ORDER
+KOI = "koi"
+KOI_NAME = "锦鲤"
+# 锦鲤只给锦鲤公司用（由调用方按公司类型把关），资料来自锦鲤病害知识库
+SPECIES_KEYS: tuple[str, ...] = species_knowledge.SPECIES_ORDER + (KOI,)
 DISCLAIMER = "AI 识别结果仅供参考，请结合现场检查确认"
 PROMPT_VERSION = "kb-recognition-v1"
+# 锦鲤候选里有二类动物疫病条目时，详情页显示的黄框原文（一字不改）
+REPORT_NOTICE = ("疑似二类动物疫病：照片只能提示疑似，确诊须送检（如 PCR）。"
+                 "疑似时请先向当地农业农村主管部门报告，不要自行用药，不要转移鱼和水。")
+_PCR_HINT = "（如 PCR）"
 LIKELIHOOD_LABELS: dict[str, str] = {"HIGH": "可能性较高", "MEDIUM": "可能性中等", "LOW": "可能性较低"}
 
 OUTCOMES = frozenset({"CANDIDATES", "NO_MATCH", "UNCLEAR"})
@@ -68,9 +75,19 @@ class Snapshot:
     entries: tuple[Candidate, ...]
 
 
-def species_options() -> list[dict]:
-    """[{key,name}]，按固定品种顺序；某份资料读不到时 species_list 已跳过对应品种。"""
-    return [{"key": item["key"], "name": item["name"]} for item in species_knowledge.species_list()]
+def species_options(koi: bool = False) -> list[dict]:
+    """[{key,name}]，按固定品种顺序；某份资料读不到时 species_list 已跳过对应品种。
+
+    koi=True（锦鲤公司）时锦鲤排第一；锦鲤资料读不到就不加锦鲤，不抛错。
+    """
+    options = [{"key": item["key"], "name": item["name"]} for item in species_knowledge.species_list()]
+    if koi:
+        try:
+            snapshot(KOI)
+        except KnowledgeUnavailable:
+            return options
+        options.insert(0, {"key": KOI, "name": KOI_NAME})
+    return options
 
 
 def _candidate(entry: dict, category_names: dict[str, str]) -> Candidate:
@@ -104,6 +121,10 @@ def snapshot(species_key: str) -> Snapshot:
         if species_key == "fish":
             content = pathogen_guide._catalog()
             version = f"pathogen:{content['version']}"
+        elif species_key == KOI:
+            # build(False)：引用条目的名称、要点、图片取病原库，不含剂量
+            content = koi_disease_guide.build(False)
+            version = f"koi:{content['version']}+pathogen:{pathogen_guide._catalog()['version']}"
         else:
             content = species_knowledge.build(species_key, False)
             if species_key == "tilapia":
@@ -140,17 +161,21 @@ def _name_terms(name: str) -> set[str]:
     return terms
 
 
-def drug_terms() -> frozenset[str]:
-    """三份资料里的全部药名与禁用药名（含简称）+ 固定用药词。资料坏抛 KnowledgeUnavailable。"""
+def drug_terms(species_key: str | None = None) -> frozenset[str]:
+    """三份资料里的全部药名与禁用药名（含简称）+ 固定用药词；锦鲤时再并入锦鲤库药名。
+
+    资料坏抛 KnowledgeUnavailable。只有锦鲤才读锦鲤库，锦鲤资料坏了不连累其他品种。
+    """
     try:
-        pathogens = pathogen_guide._catalog()
-        crop = species_knowledge.crop_catalog()
-        tilapia = species_knowledge.tilapia_catalog()
+        contents = [pathogen_guide._catalog(), species_knowledge.crop_catalog(),
+                    species_knowledge.tilapia_catalog()]
+        if species_key == KOI:
+            contents.append(koi_disease_guide.catalog())
         names: list[str] = []
-        for content in (pathogens, crop, tilapia):
+        for content in contents:
             for entry in content["entries"]:
                 names += [d["name"] for d in (entry.get("treatment") or {}).get("drugs", [])]
-                # 罗非鱼引用病原条目时，药名列在条目自己的 drugs 里
+                # 罗非鱼、锦鲤引用病原条目时，药名列在条目自己的 drugs 里
                 names += [d["name"] for d in entry.get("drugs", []) if isinstance(d, dict)]
             names += [b["name"] for b in (content.get("drug_guide") or {}).get("banned", [])]
     except Exception as exc:
@@ -162,7 +187,7 @@ def drug_terms() -> frozenset[str]:
 
 
 def build_prompt(snap: Snapshot) -> str:
-    species_name = next((o["name"] for o in species_options() if o["key"] == snap.species_key),
+    species_name = next((o["name"] for o in species_options(koi=True) if o["key"] == snap.species_key),
                         snap.species_key)
     lines = "\n".join(f"{c.entry_id}｜{c.name}｜{c.latin}｜{c.category}｜{c.summary}" for c in snap.entries)
     return f"""你是水产与作物病虫害识别助手，帮养殖、种植人员把照片和知识库条目对照。
@@ -224,7 +249,7 @@ def validate(raw: str, snap: Snapshot) -> dict:
     if not isinstance(image_clear, bool):
         raise InvalidResult("image_clear 须为布尔值")
 
-    terms = drug_terms()
+    terms = drug_terms(snap.species_key)
     candidates = data.get("candidates")
     result = {"outcome": outcome, "image_kind": image_kind, "image_clear": image_clear,
               "candidates": [], "no_match_reason": None}
@@ -258,3 +283,20 @@ def validate(raw: str, snap: Snapshot) -> dict:
         if reason is not None:
             result["no_match_reason"] = _check_text(reason, "no_match_reason", terms)
     return result
+
+
+def report_notice(candidates: list[dict]) -> str | None:
+    """候选（存库形状）里有锦鲤库带 reportable 标记的条目时返回黄框文字，否则 None。
+
+    带标记的候选里没有病毒类时去掉“（如 PCR）”。锦鲤资料读不到返回 None，不抛错。
+    """
+    try:
+        reportable = {entry["id"]: entry.get("category")
+                      for entry in koi_disease_guide.catalog()["entries"] if "reportable" in entry}
+    except Exception:
+        return None
+    hits = [reportable[c.get("entry_id")] for c in candidates or []
+            if isinstance(c, dict) and c.get("species_key") == KOI and c.get("entry_id") in reportable]
+    if not hits:
+        return None
+    return REPORT_NOTICE if "virus" in hits else REPORT_NOTICE.replace(_PCR_HINT, "")

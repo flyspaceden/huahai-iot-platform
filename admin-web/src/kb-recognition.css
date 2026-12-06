@@ -18,6 +18,7 @@
 
 .kb-result { display: grid; gap: var(--sp-8); min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
 .kb-result p, .kb-result h4 { margin: 0; }
+.kb-report-notice { padding: var(--sp-12) var(--sp-16); background: var(--warn-weak); color: var(--warn-ink); border-left: 3px solid var(--warn); border-radius: var(--r-6); font-weight: var(--fw-semibold); }
 .kb-result-title { font-size: var(--fs-14); font-weight: var(--fw-semibold); }
 .kb-result-kind, .kb-result-hint, .kb-result-model { color: var(--muted); font-size: var(--fs-13); }
 .kb-candidates { display: grid; gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }

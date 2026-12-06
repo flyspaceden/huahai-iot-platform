@@ -26,3 +26,4 @@ def test_deploy_units_and_doc():
     assert "091_kb_recognition_permissions_down.sql" in doc and "model_usage_records" in doc
     assert "HUAI_KB_RECOGNITION_EXTERNAL_PROCESSING_APPROVED" in doc and "kb_recognition_export" in doc
     assert "HUAI_KB_RECOGNITION_FALLBACK_MODEL" in doc and "attempt_no" in doc
+    assert "093_kb_recognition_koi.sql" in doc and "093_kb_recognition_koi_down.sql" in doc

@@ -37,6 +37,7 @@
 ```
 `caps.create`：当前这个人能不能发起 / 重新识别（有 `kb_recognition.create`；平台超管恒为 false）。`caps.review`：能不能看全公司记录并判对错（有 `kb_recognition.review`，或平台超管）。两端显示入口和按钮**以 `caps` 为准**，不自己从权限码推断。
 `enabled=false` 时两端入口显示“暂未开放”，不让发起；记录仍可看。`species[].name` 以后端现有品种清单的名字为准。
+`species` 按公司类型给（2026-12-06 加锦鲤）：锦鲤公司（`farm.company_business_type() = 'KOI'`）第一项是 `{"key": "koi", "name": "锦鲤"}`，其余按上面原顺序；其他公司没有锦鲤，与上面逐字相同。锦鲤病害资料读不到时锦鲤公司也不出现锦鲤。
 
 ### 3.2 `POST /kb-recognition-jobs`（需要 `create`）
 ```json
@@ -48,6 +49,7 @@
 ```
 返回 201 + Job（§4）。同一 `client_job_id` 重发返回同一条记录（200）。
 错误：503 `KB_RECOGNITION_DISABLED`；422 `KB_RECOGNITION_SPECIES_INVALID` / `KB_RECOGNITION_ASSET_INVALID`（不是本人上传的、不是 `KB_RECOGNITION`、未校验、重复、数量不对）/ `KB_RECOGNITION_NOTE_TOO_LONG`；塘不存在或看不到一律 **404** `KB_RECOGNITION_UNIT_NOT_FOUND`（不能用 403：小程序 `services/api.js:21` 会把公司接口的 403 当成“整个公司授权失效”锁住会话）。本约定里 403 只用于“这个人没有对应权限码”和平台只读。
+非锦鲤公司发 `species_key=koi`（绕过界面硬发）→ 422 `KB_RECOGNITION_SPECIES_INVALID`，不建记录。
 
 ### 3.3 `GET /kb-recognition-jobs`
 查询参数：`scope=mine|all`（默认 `mine`；`all` 需要 `review` 或平台超管，否则 403）、`species_key`、`state`、`reviewed=yes|no`、`unit_id`、`from`、`to`（日期，按创建时间）、`cursor`、`limit`（默认 20，最大 50）。
@@ -59,6 +61,7 @@
 
 ### 3.5 `POST /kb-recognition-jobs/{job_id}/retry`（需要 `create`，且能看到这条记录）
 请求 `{ "client_job_id": "<uuid>" }`。用同一组照片、同品种、同塘、同备注新建一条，`retry_of` 指向原记录。返回 201 + 新 Job。任何状态的记录都可以重新识别，包括结果未知。503 同 3.2。
+`koi` 记录而当前公司不是锦鲤公司（如公司由锦鲤改成水产后留下的旧记录）→ 422 `KB_RECOGNITION_SPECIES_INVALID`，不建记录；这种记录的 `caps.retry` 为 false。
 
 ### 3.6 `POST /kb-recognition-jobs/{job_id}/reviews`（需要 `review`，或平台超管）
 ```json
@@ -68,7 +71,7 @@
 ```
 - `verdict=CORRECT`：`answer` 可不传（默认取 AI 排第一的候选）；传了必须是候选之一。AI 结果是 `NO_MATCH` 或 `UNCLEAR` 时判 `CORRECT` 不带 `answer`（表示“确实库里没有 / 确实看不清”）。
 - `verdict=WRONG`：`answer` 必填，三选一：
-  - `{"type":"ENTRY","species_key":"…","entry_id":"…"}`（知识库任一品种的条目，不限于发起时选的品种）；
+  - `{"type":"ENTRY","species_key":"…","entry_id":"…"}`（知识库任一品种的条目，不限于发起时选的品种；非锦鲤公司不能选 `koi` 条目，否则 422 `KB_RECOGNITION_ANSWER_INVALID`）；
   - `{"type":"NOT_IN_LIBRARY","name":"自己填的名称，1～60 字"}`；
   - `{"type":"UNCLEAR"}`（照片看不清、判不了）。
 - 可以重复判断，最新一条为准。返回更新后的 Job。
@@ -100,7 +103,8 @@
         "reason": "圆形虫体，可见马蹄形大核",
         "thumb": "ich-1-thumb.webp",
         "detail_available": true } ],
-    "no_match_reason": null },
+    "no_match_reason": null,
+    "report_notice": null },
   "review": {
     "verdict": "WRONG",
     "answer": { "type": "ENTRY", "species_key": "fish", "entry_id": "trichodina", "name": "车轮虫" },
@@ -115,10 +119,11 @@
   - `image_kind`：`PHONE_PHOTO` | `MICROSCOPE` | `UNKNOWN`。
   - `likelihood`：`HIGH` 可能性较高 | `MEDIUM` 可能性中等 | `LOW` 可能性较低。
   - `thumb`：条目第一张图的缩略图文件名，走现有 `GET /knowledge/pathogen-media/{文件名}`；没有图为 null。
-  - `detail_available`：条目现在是否还在知识库里（false 时只显示名字，不能点）。
-  - 条目详情跳转：`species_key=fish` → 病原详情（用 `entry_id`）；其他 → 品种详情（`species_key` + `entry_id`）。
+  - `detail_available`：条目现在是否还在知识库里（false 时只显示名字，不能点）。`koi` 候选而当前公司不是锦鲤公司时恒为 false，`thumb` 为 null。
+  - `report_notice`：锦鲤候选里有国家规定须报告的二类动物疫病时给的黄框文字，否则 null。条件：候选里有 `species_key == "koi"` 且该条目在锦鲤病害库里带 `reportable` 标记（现为 `khv`、`svc`、`cev`、`aeromonas`，后端读资料得到）。原文（一字不改）：`疑似二类动物疫病：照片只能提示疑似，确诊须送检（如 PCR）。疑似时请先向当地农业农村主管部门报告，不要自行用药，不要转移鱼和水。` 带标记的候选里没有病毒类（`category == "virus"`）时去掉“（如 PCR）”，其余不变。**只在详情（3.2、3.4、3.5、3.6 的回包）里有文字，列表里恒为 null**；两端有文字就原样显示黄框，不自己判断。鱼类通用库（`species_key=fish`）的嗜水气单胞菌不出黄框。
+  - 条目详情跳转：`species_key=fish` → 病原详情（用 `entry_id`）；`koi` → 锦鲤病害详情（用 `entry_id`；小程序 `/koi/disease/detail/index`，电脑后台用打包的锦鲤库预览）；其他 → 品种详情（`species_key` + `entry_id`）。
 - `review`：没判过为 null。`reviewer_origin`：`COMPANY` | `PLATFORM`。同时有平台和公司的判断时，这里显示平台最新的那条。
-- `caps.retry`：当前这个人能不能点“重新识别”。`caps.review`：能不能判对错（有权限且 `state=SUCCEEDED`）。
+- `caps.retry`：当前这个人能不能点“重新识别”；`koi` 记录而当前公司不是锦鲤公司时为 false。`caps.review`：能不能判对错（有权限且 `state=SUCCEEDED`）。
 - `created_by.name` 对没有 `review` 权限的人、且不是自己发起的记录，仍然返回姓名（同塘同事可见）。不返回手机号。
 - 平台超管看到的 Job 多一个字段 `"model": "qwen3.8-flash"`；公司的人看不到这个字段。
 
