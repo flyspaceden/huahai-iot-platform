@@ -235,6 +235,8 @@ def test_provider_off_means_no_record_and_ai_off(tmp_path):
     assert "farm.ai_report_save_llm" not in svc.names()
     ai = svc.finished["payload"]["ai"]
     assert ai["state"] == "OFF" and ai["calls"] == 0 and svc.finished["llm_calls"] == 0
+    # 开关关着也按优先级列出系统生成的结论
+    assert ai["summary"] and {i["source"] for i in ai["summary"] + ai["risks"]} == {"SYSTEM"}
 
 
 def test_attempt_is_recorded_before_call_then_result(tmp_path):
@@ -253,6 +255,8 @@ def test_unknown_previous_model_attempt_is_not_repeated(tmp_path):
     run_once(svc, ACTOR, ORG)
     assert svc.provider.calls == 0 and svc.finished["payload"]["ai"]["state"] == "FAILED"
     assert "farm.ai_report_save_llm" not in svc.names()
+    fallback = svc.finished["payload"]["ai"]["summary"]
+    assert fallback and {i["source"] for i in fallback} == {"SYSTEM"}
 
 
 def test_saved_result_for_same_input_is_reused(tmp_path):
@@ -291,7 +295,8 @@ def test_conclusion_error_gives_failed_ai_but_report_still_finishes(tmp_path, mo
     svc = FakeService(job=JOB, facts=PAYLOAD, provider=Spy(), root=tmp_path)
     run_once(svc, ACTOR, ORG)
     assert svc.provider.calls == 0 and "farm.ai_report_save_llm" not in svc.names()
-    assert svc.finished["payload"]["ai"]["state"] == "FAILED"
+    ai = svc.finished["payload"]["ai"]
+    assert ai["state"] == "FAILED" and ai["summary"] == [] and ai["risks"] == []
 
 
 def test_content_hash_covers_parties_engine_and_template():

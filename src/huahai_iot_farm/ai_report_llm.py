@@ -5,7 +5,11 @@
 印到报告上的永远是程序写的原句，模型返回的任何文字都不会印出来。
 
 数据不全时的统一写法（设计稿 §6.6）：小结里由逐日序列得出的句子，所用序列的有效天数少于本期天数时，
-句末一律带“，按 N 天有效数据”；序列整期没有数据时，相关句子不生成。
+一律带“，按 N 天有效数据”（句中有“依据”时放在依据之前）；序列整期没有数据时，相关句子不生成。
+
+报告上怎么列（2026-12-05 用户定）：严重项（见 SEVERE）不管模型选没选一律列入、排在最前、标“系统生成”，
+可超出每处 4 条的上限；其余名额放模型挑的（标“AI 挑选”）。模型没开、调用失败、一条没挑时，
+按 priority 取前几条补满（标“系统生成”）。某一处一条候选都没有时，PDF 如实写一句。
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ from .ai_report_stats import wind_grade, wind_grade_text
 from .pond_map_provider import bounded_https
 from .quality_report_llm import BailianReportAnalysis
 
-PROMPT_VERSION = "AI_REPORT_INTERPRETATION_4"
+PROMPT_VERSION = "AI_REPORT_INTERPRETATION_5"
 MAX_ITEMS = 4  # 小结、风险提示各最多 4 条（PDF 版面按此设计）
 KINDS = {"summary": "summary", "risks": "risk"}  # 输出里的列表名 → 候选句类别
 _LOG = logging.getLogger(__name__)
@@ -36,9 +40,19 @@ _DO_FLOOR_TEXT = f"“其余任何时候不得低于 {std.DO_FLOOR} mg/L”"
 # 溶解氧日判定的转述（不加引号）
 _DO_DAY_RULE = f"一天中 {std.DO_HOURS} 小时以上大于 {std.DO_MOST} mg/L 的要求"
 _RAIN_ORDER = {name: index for index, (_lower, name) in enumerate(std.RAIN_GRADES)}
+# 严重项（2026-12-05 用户定）：不管模型选没选一律列入、排在最前、标“系统生成”。
+# 溶解氧低于国标 3 mg/L；灾害性天气（日雨量大雨及以上、瞬时风速参照 6 级及以上、高温日，与 hazards 同口径）；
+# 塘口或气象站整期无数据。按候选句 id 冒号前的部分认。
+SEVERE = frozenset({
+    "do_below_std", "do_below_std_risk",
+    "rain_grade", "rain_heavy_risk", "wind_grade", "wind_risk", "hot_days", "hot_risk",
+    "no_water", "no_water_all", "no_weather",
+})
+AI, SYSTEM = "AI", "SYSTEM"  # 每条结论的来源：AI 挑选 / 系统生成
 
 PROMPT = """你是养殖基地报告的辅助分析员，只返回JSON，不返回其他文字。
-输入的candidates是程序已按本期实测数据写好的句子，每项有id、kind、text：kind为summary的是小结候选，kind为risk的是风险提示候选。
+输入的candidates是程序已按本期实测数据写好的句子，每项有id、kind、severe、text：kind为summary的是小结候选，kind为risk的是风险提示候选。
+severe为true的是严重项，系统一定会列出，你不必再挑，把名额留给其他句子。
 你的任务只是挑选和排序，不写任何句子：从kind为summary的候选里挑出最能概括本期情况的，最多4条；
 从kind为risk的候选里挑出最需要关注的，最多4条；两组各自按重要性从高到低排列。
 返回格式：{"summary":["候选id",…],"risks":["候选id",…]}。列表里只写输入里出现过的id，不改写、不新增、不重复。
@@ -124,7 +138,7 @@ def _period_days(payload: dict) -> int | None:
 
 
 def conclusions(payload: dict) -> list[dict]:
-    """从快照生成候选句：每条 {id, kind, text, evidence_ids, priority}，按 priority 从小到大排。
+    """从快照生成候选句：每条 {id, kind, text, evidence_ids, priority, severe}，按 priority 从小到大排。
 
     kind 为 summary（小结）或 risk（风险提示）；塘口一律用别名（塘口A…），由 restore_names 换回塘名，
     不放基地、公司、保险公司、人名和塘名。条件不成立的句子不生成。
@@ -142,17 +156,15 @@ def conclusions(payload: dict) -> list[dict]:
     total_days = _period_days(payload)
 
     _period(_dict(payload.get("period")), add)
-    silent = False  # 已授权的类别里有没有整期无数据的（塘口或气象站）
     if "weather" in payload:
-        silent |= _weather(payload["weather"], total_days, NO_STATION in _list(payload.get("missing")), add)
+        _weather(payload["weather"], total_days, NO_STATION in _list(payload.get("missing")), add)
     if "water" in payload:
-        silent |= _water(payload["water"], aliases, total_days, add)
+        _water(payload["water"], aliases, total_days, add)
     _completeness(payload.get("completeness"), aliases, "weather" in payload, add)
     _alerts(payload.get("alerts"), add)
 
-    has_data = any(type(payload.get(k)) is dict for k in ("weather", "water", "alerts", "completeness"))
-    if has_data and not silent and not any(item["kind"] == "risk" for item in out):
-        add("no_risk", "risk", 99, "按本期已有的实测数据，暂无需核查的风险事项。", [])
+    for item in out:
+        item["severe"] = item["id"].split(":")[0] in SEVERE
     out.sort(key=lambda item: item["priority"])
     return out
 
@@ -195,12 +207,12 @@ def _when(series: list[tuple[str, Decimal, str]], value: Decimal) -> str:
     return days[0] + (f" 等 {len(days)} 天" if len(days) > 1 else "")
 
 
-def _weather(weather, total_days, no_station, add) -> bool:
-    """气象：降雨、雨量等级、风力等级、高温日、气温；判法与灾害性天气表相同。返回气象站是否整期无数据。"""
+def _weather(weather, total_days, no_station, add):
+    """气象：降雨、雨量等级、风力等级、高温日、气温；判法与灾害性天气表相同。"""
     if type(weather) is not dict:
         if not no_station:  # 有站但整期没数据；基地没有气象站时不提
             add("no_weather", "risk", 55, f"{WEATHER_LABEL}本期无数据，需核查设备在线情况。", ["weather"])
-        return True
+        return
     rain_code, wind_code, hot_code = (std.STANDARDS[k][0] for k in ("RAIN", "WIND", "HOT"))
     rain, wind, tmax, tmin = (_daily(weather, k) for k in ("rain", "wind_max", "tmax", "tmin"))
 
@@ -222,8 +234,8 @@ def _weather(weather, total_days, no_station, add) -> bool:
     for grade in sorted(heavy, key=lambda name: -_RAIN_ORDER[name]):  # 重的等级在前
         hits = heavy[grade]
         add(f"rain_grade:{grade}", "summary", 20,
-            f"本期日雨量为{grade}的有 {len(hits)} 天（{_hits(hits, 'mm')}），依据 {rain_code}"
-            f"{_basis(len(rain), total_days)}。", ["weather.rain"])
+            f"本期日雨量为{grade}的有 {len(hits)} 天（{_hits(hits, 'mm')}）{_basis(len(rain), total_days)}，"
+            f"依据 {rain_code}。", ["weather.rain"])
     if heavy:
         count = sum(len(hits) for hits in heavy.values())
         add("rain_heavy_risk", "risk", 30,
@@ -238,8 +250,8 @@ def _weather(weather, total_days, no_station, add) -> bool:
             windy.setdefault((level, wind_grade_text(speed)), []).append((day, text))
     for (_level, grade), hits in sorted(windy.items(), reverse=True):  # 风大的在前
         add(f"wind_grade:{grade.replace(' ', '')}", "summary", 30,
-            f"本期日瞬时最大风速参照 {grade}的有 {len(hits)} 天（{_hits(hits, 'm/s')}），依据 {wind_code}"
-            f"{_basis(len(wind), total_days)}。", ["weather.wind_max"])
+            f"本期日瞬时最大风速参照 {grade}的有 {len(hits)} 天（{_hits(hits, 'm/s')}）"
+            f"{_basis(len(wind), total_days)}，依据 {wind_code}。", ["weather.wind_max"])
     six, six_speed = std.WIND_GRADES[0]
     if windy:
         count = sum(len(hits) for hits in windy.values())
@@ -257,8 +269,8 @@ def _weather(weather, total_days, no_station, add) -> bool:
     hot = [day for day, value, _text in tmax if value >= std.HOT_DAY]
     if hot:
         add("hot_days", "summary", 32,
-            f"本期日最高气温达到 {std.HOT_DAY} ℃ 的高温日有 {len(hot)} 天（{_day_list(hot)}），"
-            f"依据 {hot_code}{_basis(len(tmax), total_days)}。", ["weather.tmax"])
+            f"本期日最高气温达到 {std.HOT_DAY} ℃ 的高温日有 {len(hot)} 天（{_day_list(hot)}）"
+            f"{_basis(len(tmax), total_days)}，依据 {hot_code}。", ["weather.tmax"])
         add("hot_risk", "risk", 40,
             f"本期有 {len(hot)} 天高温日，可能使塘口水温升高、溶解氧下降，需核查增氧安排。", ["weather.tmax"])
 
@@ -282,30 +294,27 @@ def _weather(weather, total_days, no_station, add) -> bool:
             f"本期气温最高 {high_text} ℃（{_when(tmax, high)}），最低 {low_text} ℃（{_when(tmin, low)}）"
             f"{tail}{_basis(len(tmax), total_days)}。",
             ["weather.tmax", "weather.tmin"] + (["weather.temp_mean"] if mean is not None else []))
-    return False
 
 
-def _water(water, aliases, total_days, add) -> bool:
-    """水质：各塘溶解氧低于 3、日判定、最低的塘口、pH、水温范围、整期无数据。返回是否有塘整期无数据。"""
+def _water(water, aliases, total_days, add):
+    """水质：各塘溶解氧低于 3、日判定、最低的塘口、pH、水温范围、整期无数据。"""
     total = len(aliases)
     if type(water) is not dict:
         if total:
             add("no_water_all", "risk", 55, "本期各塘都没有合格的水质读数，需核查探头和数据上传情况。", [])
-        return True
+        return
     rows, seen = [], set()
     for row in _list(water.get("units")):
         key = row.get("key") if type(row) is dict else None
         if type(key) is str and key in aliases and key not in seen:
             seen.add(key)
             rows.append(row)
-    silent = False
     valid = {}  # 塘 → 有效天数
     do_rows, lows = [], []
     for row in rows:
         key, alias = row["key"], aliases[row["key"]]
         days = _count(row.get("valid_days"))
         if days == 0:
-            silent = True
             add(f"no_water:{key}", "risk", 55,
                 f"{alias}本期没有合格的水质读数，需核查探头和数据上传情况。", [f"{key}.valid_days"])
             continue
@@ -384,7 +393,6 @@ def _water(water, aliases, total_days, add) -> bool:
         add("water_temp", "summary", 60,
             f"{_who([aliases[k] for k in keys], total)}水温 {coldest[3]}–{warmest[4]} ℃{basis(keys)}。",
             [f"{k}.temp.range" for k in keys])
-    return silent
 
 
 def _do(key, alias, do, add):
@@ -478,16 +486,17 @@ def _alerts(alerts, add):
         add("alerts_unhandled", "risk", 20, f"本期有 {total - handled} 次预警未处理，需核查处置情况。", refs)
 
 
-# ---------- 模型只挑选排序 ----------
+# ---------- 模型只挑选排序；严重项必列，不用模型时按 priority 兜底 ----------
 
 
 def model_input(items: list[dict]) -> dict:
-    """送给模型的只有候选句的 id、kind、text（统计数字和塘口代称，不含任何名称）。"""
-    return {"candidates": [{"id": c["id"], "kind": c["kind"], "text": c["text"]} for c in items]}
+    """送给模型的只有候选句的 id、kind、severe、text（统计数字和塘口代称，不含任何名称）。"""
+    return {"candidates": [{"id": c["id"], "kind": c["kind"], "severe": c["severe"], "text": c["text"]}
+                           for c in items]}
 
 
 def _pick(ids, by_id: dict, kind: str) -> list[dict]:
-    """按模型给的顺序取候选句原文：不是列表的整项作废；不认识的、重复的、类别不对的、不是字符串的跳过。"""
+    """按模型给的顺序取候选句：不是列表的整项作废；不认识的、重复的、类别不对的、不是字符串的跳过。"""
     if type(ids) is not list:
         return []
     picked, seen = [], set()
@@ -498,42 +507,81 @@ def _pick(ids, by_id: dict, kind: str) -> list[dict]:
         if item is None or item["kind"] != kind:
             continue
         seen.add(value)
-        picked.append({"text": item["text"], "evidence_ids": list(item["evidence_ids"])})
-        if len(picked) == MAX_ITEMS:
-            break
+        picked.append(item)
     return picked
 
 
-def interpret(payload: dict, provider) -> dict:
-    """返回快照里的 ai 块；provider 为 None 时不发请求。印出的文字一律是候选句原文。"""
-    result = {"state": "OFF", "summary": [], "risks": [], "prompt_version": PROMPT_VERSION,
-              "calls": 0, "input_tokens": 0, "output_tokens": 0}
-    if provider is None:
-        return result
+def _entry(item: dict, source: str) -> dict:
+    return {"text": item["text"], "evidence_ids": list(item["evidence_ids"]), "source": source,
+            "severe": item["severe"]}
+
+
+def _assemble(items: list[dict], picks: dict[str, list[dict]] | None) -> dict[str, list[dict]]:
+    """拼出小结和风险提示：严重项全部在前（系统生成，可超出上限）；其余名额放模型挑的（AI 挑选）。
+
+    picks 为 None（模型没开、失败、一条没挑）或某一类模型一条没挑时，这一类按 priority 补满（系统生成）。
+    """
+    out = {}
+    for name, kind in KINDS.items():
+        pool = [c for c in items if c["kind"] == kind]
+        listed = [_entry(c, SYSTEM) for c in pool if c["severe"]]
+        room = max(MAX_ITEMS - len(listed), 0)
+        chosen = (picks or {}).get(name) or []
+        if chosen:
+            listed += [_entry(c, AI) for c in chosen if not c["severe"]][:room]
+        else:
+            listed += [_entry(c, SYSTEM) for c in pool if not c["severe"]][:room]
+        out[name] = listed
+    return out
+
+
+def _base(state: str) -> dict:
+    return {"state": state, "summary": [], "risks": [], "prompt_version": PROMPT_VERSION,
+            "calls": 0, "input_tokens": 0, "output_tokens": 0}
+
+
+def without_model(payload: dict, state: str) -> dict:
+    """不用模型（开关关着、调用失败或结果不明）时的 ai 块：严重项 + 按 priority 取前几条，全部标系统生成。"""
     try:
         items = conclusions(payload)
-    except Exception as error:  # 候选句出错不能拖垮整份报告
+    except Exception as error:  # 候选句出错不能拖垮整份报告：两处都没有条目
         _LOG.warning("AI 分析候选句生成出错：%s", type(error).__name__)
-        return {**result, "state": "FAILED"}
+        return _base("FAILED")
+    return {**_base(state), **_assemble(items, None)}
+
+
+def interpret(payload: dict, provider) -> dict:
+    """返回快照里的 ai 块。印出的文字一律是候选句原文；每条带 source（AI 挑选 / 系统生成）和 severe。
+
+    state：OFF 开关关着、FAILED 候选句出错或调用失败、REJECTED 模型一个有效 id 都没给（或根本没有候选句）、
+    READY 模型挑了。除 READY 外都按 priority 兜底；calls 和用量照实记。
+    """
+    if provider is None:
+        return without_model(payload, "OFF")
+    try:
+        items = conclusions(payload)
+    except Exception as error:
+        _LOG.warning("AI 分析候选句生成出错：%s", type(error).__name__)
+        return _base("FAILED")
     if not items:
-        return {**result, "state": "REJECTED"}
-    result["calls"] = 1
+        return _base("REJECTED")  # 没有候选句：不发请求
+    result = {**_base("FAILED"), "calls": 1}
     try:
         output, usage = provider._chat(PROMPT, model_input(items))
     except Exception:  # 请求或解析出错：不重试、不暴露异常内容
-        return {**result, "state": "FAILED"}
+        return {**result, **_assemble(items, None)}
     if type(usage) is dict:  # 输出结构再不对，已经发生的调用用量也要记下
         for target, source in [("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")]:
             value = usage.get(source)
             if type(value) is int and value >= 0:
                 result[target] = value
     if type(output) is not dict:
-        return {**result, "state": "FAILED"}
+        return {**result, **_assemble(items, None)}
     by_id = {item["id"]: item for item in items}
-    for name, kind in KINDS.items():
-        result[name] = _pick(output.get(name), by_id, kind)
-    result["state"] = "READY" if result["summary"] or result["risks"] else "REJECTED"
-    return result
+    picks = {name: _pick(output.get(name), by_id, kind) for name, kind in KINDS.items()}
+    if not any(picks.values()):
+        return {**result, "state": "REJECTED", **_assemble(items, None)}
+    return {**result, "state": "READY", **_assemble(items, picks)}
 
 
 def restore_names(text: str, units: list[dict]) -> str:

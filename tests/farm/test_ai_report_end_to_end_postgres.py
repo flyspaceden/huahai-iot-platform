@@ -4,7 +4,7 @@
 一段 3 小时中断）→ 按生产进程的方式（task_scopes.execute 取任务身份 → runtime_tasks.run_once('ai-reports')）
 跑两轮 → 保险公司列表 / 下载 → 公司没开通时看不到 → 开通后后台重新生成 → 公司拿到的 PDF 里没有保险公司名字。
 另一条：同样的读数标成测试资料 → 报告是 EMPTY，不出文件。
-AI 开关保持关闭（服务上不装模型），报告照常出、写“未生成 AI 解读”。
+AI 开关保持关闭（服务上不装模型），报告照常出，小结和风险提示由程序按优先级列出、标“系统生成”。
 
 前提：本地专用测试库，078–080 已提交
 （迁移用例 test_ai_report_078/079/080 要另一个停在 077 的库，见验收记录）。
@@ -344,7 +344,10 @@ def test_full_flow_from_readings_to_insurer_and_company_pdf(ins, monkeypatch):  
     assert month_items[one["report_id"]]["period_label"].endswith("（保险期第 1 个月）")
     text = pdf_text(insurer_download(ins, one["report_id"]))
     assert DISCLAIMER in text  # 固定句
-    assert "本期未生成 AI 解读" in text  # AI 关闭照常出
+    # AI 关闭照常出：程序按优先级列结论，标“系统生成”；大雨是严重项，一定列出
+    assert "本期未生成 AI 解读" not in text and "系统生成" in text
+    assert "本期未经 AI 挑选" in text and "AI 挑选" not in text.replace("本期未经 AI 挑选", "")
+    assert "本期日雨量为大雨的有 1 天" in text
     # 雨量：小雨 2 + 大雨 36 + 清零后 4 = 42 mm；大雨那一天写出来
     assert f"大雨 1 天（{heavy:%m-%d}，36.0 mm）" in text and "42.0 mm" in text
     # 3 小时中断那天完整率低于 95%

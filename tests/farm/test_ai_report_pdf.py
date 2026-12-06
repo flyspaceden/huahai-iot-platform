@@ -62,7 +62,8 @@ def test_closed_sections_vanish_and_missing_data_is_said(tmp_path, payload):
     )
     t = text_of(out)
     assert "预警与处置记录" not in t and "现场照片" not in t and "本期预警" not in t
-    assert "本期无气象站数据" in t and "本期未生成 AI 解读" in t
+    assert "本期无气象站数据" in t and "本期无可列出的结论。" in t
+    assert "本期无可列出的风险提示。" in t and "AI 挑选" not in t and "系统生成" not in t
     assert "四、水质监测" in t and "无数据" in t
     assert "第 2 版，12 月 17 日重新生成" in t
     assert "无权限" not in t
@@ -97,6 +98,10 @@ def test_file_is_exclusive_and_removed_on_error(tmp_path, payload, monkeypatch):
 def test_withheld_sections_leave_no_numbering_gap_or_weather_traces(tmp_path, payload):
     payload.pop("alerts")
     payload.pop("weather")
+    # 天气不开放时 AI 一节也按去掉天气后的数据重新挑（严重天气句不再出现）
+    from huahai_iot_farm.ai_report_llm import without_model
+
+    payload["ai"] = without_model({key: value for key, value in payload.items() if key != "ai"}, "OFF")
     payload["missing"] = ["2 号塘 11-25 完整率低于 95%"]
     payload["review"] = ["溶解氧低于 3 mg/L 1 天（2 号塘，11-24）"]
     payload["standards"] = [{"code": "GB 11607-89", "name": "渔业水质标准", "use": "溶解氧、pH"}]
@@ -169,20 +174,8 @@ def test_base_without_weather_station(tmp_path, payload):
     assert "气象站自动上报" not in t
 
 
-def test_selected_conclusions_render_with_pond_names(tmp_path, payload):
-    """模型只给 id 和顺序 → PDF 印程序写的原句，塘口代称换回塘名，顺序照模型。"""
-    from huahai_iot_farm.ai_report_llm import interpret
-
-    class Fake:
-        def _chat(self, prompt, body):
-            return {
-                "summary": ["alerts", "do_below_std:u2", "do_lowest"],
-                "risks": ["ph_out_risk:u4", "do_below_std_risk:u2", "编造的句子"],
-            }, {}
-
-    payload["ai"] = interpret({key: value for key, value in payload.items() if key != "ai"}, Fake())
-    assert payload["ai"]["state"] == "READY" and len(payload["ai"]["risks"]) == 2
-    out = tmp_path / "p.pdf"
+def render_to(tmp_path, payload, name="p.pdf"):
+    out = tmp_path / name
     render(
         payload,
         out,
@@ -194,22 +187,80 @@ def test_selected_conclusions_render_with_pond_names(tmp_path, payload):
         regenerated=False,
         photo_root=None,
     )
-    flat = "".join(text_of(out).split())
-    first = flat.index("本期预警6次，都已处理。")
-    second = flat.index("2号塘溶解氧有1天出现低于3mg/L的读数（11-24），最低2.6mg/L，累计2小时10分，")
-    third = flat.index("各塘溶解氧最低值中，2号塘最低，为2.6mg/L，各塘按各自有效天数统计（见水质表）。")
-    assert first < second < third
-    assert flat.index("5号塘pH有超出6.5–8.5的日子，需核查该塘水体pH变化情况。") < flat.index(
-        "2号塘本期有溶解氧低于3mg/L的时段，可能出现缺氧，需核查增氧设备运行情况。"
-    )
+    return out
+
+
+def test_selected_conclusions_render_with_pond_names(tmp_path, payload):
+    """严重项（系统生成）排最前，模型挑的（AI 挑选）跟在后面；印程序原句，代称换回塘名。"""
+    from huahai_iot_farm.ai_report_llm import interpret
+
+    class Fake:
+        def _chat(self, prompt, body):
+            return {
+                "summary": ["alerts", "do_below_std:u2", "do_lowest"],
+                "risks": ["ph_out_risk:u4", "do_below_std_risk:u2", "编造的句子"],
+            }, {}
+
+    payload["ai"] = interpret({key: value for key, value in payload.items() if key != "ai"}, Fake())
+    assert payload["ai"]["state"] == "READY"
+    assert [i["source"] for i in payload["ai"]["risks"]] == ["SYSTEM", "SYSTEM", "SYSTEM", "AI"]
+    flat = "".join(text_of(render_to(tmp_path, payload)).split())
+    order = [
+        "2号塘溶解氧有1天出现低于3mg/L的读数（11-24），最低2.6mg/L，累计2小时10分，",
+        "本期日雨量为大雨的有1天（11-23，31.8mm），按29天有效数据，依据GB/T28592-2012。",
+        "本期预警6次，都已处理。",
+        "2号塘本期有溶解氧低于3mg/L的时段，可能出现缺氧，需核查增氧设备运行情况。",
+        "5号塘pH有超出6.5–8.5的日子，需核查该塘水体pH变化情况。",
+    ]
+    at = [flat.index(text) for text in order]
+    assert at == sorted(at)
+    # 2 号塘严重句模型也挑了，只印一次
+    assert flat.count("2号塘溶解氧有1天出现低于3mg/L的读数") == 1
     assert "编造" not in flat and "塘口B" not in flat
+    # 标签按每条的 source 字段印
+    assert flat.count("系统生成") == 6 and flat.count("AI挑选") == 2
+    assert "结论由系统按实测数据写出，AI负责挑选和排序。" in flat
+
+
+def test_switch_off_prints_system_conclusions_with_tags(tmp_path, payload):
+    """开关关着：按优先级列系统生成的结论，不出现“AI 挑选”。"""
+    from huahai_iot_farm.ai_report_llm import without_model
+
+    payload["ai"] = without_model({key: value for key, value in payload.items() if key != "ai"}, "OFF")
+    assert payload["ai"]["state"] == "OFF" and payload["ai"]["summary"]
+    flat = "".join(text_of(render_to(tmp_path, payload)).split())
+    assert "本期未经AI挑选" in flat and "本期未生成AI解读" not in flat
+    assert "AI挑选" not in flat.replace("本期未经AI挑选", "") and "系统生成" in flat
+    assert "AI分析仅作辅助参考；实测数据和化验单原件是依据。" in flat
+
+
+def test_old_snapshot_without_source_is_tagged_by_state(tmp_path, payload):
+    """旧快照条目没有 source：READY 视作 AI 挑选，其余视作系统生成。"""
+    for item in payload["ai"]["summary"] + payload["ai"]["risks"]:
+        item.pop("source", None)
+    flat = "".join(text_of(render_to(tmp_path, payload, "r.pdf")).split())
+    assert "AI挑选" in flat and "系统生成" not in flat
+    payload["ai"]["state"] = "FAILED"
+    flat = "".join(text_of(render_to(tmp_path, payload, "f.pdf")).split())
+    assert "AI挑选" not in flat.replace("本期未经AI挑选", "") and "系统生成" in flat
+
+
+def test_severe_items_past_the_cap_all_render(tmp_path, payload):
+    """严重项超过 4 条照样全部印出，排版不出错。"""
+    texts = [f"严重测试句第{n}条，内容较长用于检查换行和分页是否正常，" * 3 for n in range(1, 8)]
+    items = [{"text": t, "evidence_ids": [], "source": "SYSTEM", "severe": True} for t in texts]
+    payload["ai"] = {**payload["ai"], "summary": items, "risks": items}
+    flat = "".join(text_of(render_to(tmp_path, payload)).split())
+    for text in texts:
+        assert flat.count(text) == 2
+    assert flat.count("系统生成") == 14
 
 
 def test_below3_cell_shows_days_even_without_duration(tmp_path, payload):
     """低于 3 的读数算不出时长（单条读数、前后断数）时，表格照样写出日期，与 AI 句子对得上。"""
     from huahai_iot_farm.ai_report_pdf import _below3
 
-    assert _below3({"below3_minutes": 0, "below3_days": ["2026-12-16"]}) == "12-16 有读数，时长未计"
+    assert _below3({"below3_minutes": 0, "below3_days": ["2026-12-16"]}) == "12-16 有低于 3 的读数，时长未计"
     assert _below3({"below3_minutes": 0, "below3_days": []}) == "无"
     assert _below3({"below3_minutes": 130, "below3_days": ["2026-11-24"]}) == "11-24 共 2 小时 10 分"
     assert _below3({"below3_minutes": None}) == "无数据"
@@ -227,6 +278,6 @@ def test_below3_cell_shows_days_even_without_duration(tmp_path, payload):
         photo_root=None,
     )
     lines = text_of(out).splitlines()
-    # 窄列里会折行：日期在上一行，“有读数，时长未计”在下一行
-    at = lines.index("有读数，时长未计")
-    assert lines[at - 2] == "12-16" and lines[at - 1].startswith("1 号塘 30 天 6.8 / 3.0")
+    # 窄列里会折行：日期在上一行，“的读数，时长未计”在下一行
+    at = lines.index("的读数，时长未计")
+    assert lines[at - 2] == "12-16 有低于 3" and lines[at - 1].startswith("1 号塘 30 天 6.8 / 3.0")

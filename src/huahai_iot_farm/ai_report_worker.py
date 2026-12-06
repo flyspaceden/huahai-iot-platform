@@ -167,16 +167,9 @@ def _extract(service, actor_id, organization_id, job, heartbeat):
 # ---------- AI ----------
 
 
-def _ai_failed():
-    return {
-        "state": "FAILED",
-        "summary": [],
-        "risks": [],
-        "prompt_version": ai_report_llm.PROMPT_VERSION,
-        "calls": 0,
-        "input_tokens": 0,
-        "output_tokens": 0,
-    }
+def _ai_failed(facts):
+    """调用失败或结果不明：不再调模型，按 priority 兜底（系统生成）。"""
+    return ai_report_llm.without_model(facts, "FAILED")
 
 
 def _save_llm(service, actor_id, organization_id, job, input_sha256, result):
@@ -195,26 +188,26 @@ def _interpret(service, actor_id, organization_id, job, facts):
     """返回快照里的 ai 块。模型最多调一次：先记“已尝试”再调，结果不明的不再调。"""
     provider = getattr(service, "ai_report_provider", None)
     if provider is None:
-        # AI 未开启：不记、不调，ai.state = OFF
+        # AI 未开启：不记、不调，ai.state = OFF，按 priority 兜底（系统生成）
         return ai_report_llm.interpret(facts, None)
     try:
         candidates = ai_report_llm.conclusions(facts)
     except Exception as error:
-        # 候选句出错：按 AI 失败处理，报告照常生成（写“本期未生成 AI 解读”），不调模型
+        # 候选句出错：按 AI 失败处理，报告照常生成（两处都没有条目，PDF 如实写一句），不调模型
         _log.warning("AI 分析候选句生成出错：%s", type(error).__name__)
-        return _ai_failed()
+        return _ai_failed(facts)
     if not candidates:
         # 没有候选句：interpret 不发请求，直接 REJECTED
         return ai_report_llm.interpret(facts, provider)
-    # 摘要随提示词版本和候选句（id、类别、原文）变：任何一处变了都重新调用
+    # 摘要随提示词版本和候选句（id、类别、严重、原文）变：任何一处变了都重新调用
     sent = ai_report_llm.model_input(candidates)
     input_sha256 = digest({"prompt_version": ai_report_llm.PROMPT_VERSION, **sent})
     cached = job.get("llm_result")
     if cached is not None and job.get("llm_input_sha256") == input_sha256:
-        return cached if isinstance(cached, dict) and cached.get("state") else _ai_failed()
+        return cached if isinstance(cached, dict) and cached.get("state") else _ai_failed(facts)
     if job.get("llm_attempted_at") is not None and cached is None:
         # 上次已发出请求但结果没记下（进程中断等）：不重复调用
-        return _ai_failed()
+        return _ai_failed(facts)
     _save_llm(service, actor_id, organization_id, job, input_sha256, None)
     result = ai_report_llm.interpret(facts, provider)
     _save_llm(service, actor_id, organization_id, job, input_sha256, result)
