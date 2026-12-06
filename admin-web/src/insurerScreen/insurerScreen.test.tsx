@@ -3,8 +3,8 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { loginDestination } from '../App'
 import type { AuthenticatedUser } from '../types'
 import InsurerScreen from './InsurerScreen'
-import { setInsurerScreenTransport, type Home, type InsurerScreenTransport } from './insurerScreen.api'
-import { bases, overview, project } from './model'
+import { setInsurerScreenTransport, type Home, type InsurerScreenTransport, type SoilNutrients } from './insurerScreen.api'
+import { bases, nutrientView, overview, project } from './model'
 
 type HomeUnit = Home['groups'][number]['units'][number]
 const unit = (id: string, categories: string[], status: HomeUnit['status'] = null, offline: boolean | null = categories.includes('DEVICES') ? false : null): HomeUnit => ({
@@ -323,4 +323,72 @@ it('在线数把开了设备状态的地块也算上', () => {
   expect(overview(base).online).toBe(2)
   const [offline] = bases(home([unit('u1', ['PROFILE', 'DEVICES']), field(['PROFILE', 'DEVICES'], true)]))
   expect(overview(offline).online).toBe(1)
+})
+
+/* ———————— 地块（第 3 期）：土壤养分（氮磷钾）化验值 ———————— */
+
+/** 后端 soil_nutrient_reads.latest 的真实形状（结构 B）：固定三项、顺序氮磷钾；没化验的项数值和级别为空。 */
+const NUTRIENTS: SoilNutrients = {
+  available: true, sampled_on: '2026-12-01', institution: '示例检测中心', document_id: 'd9', asset_id: 'a9', stale: false, basis: '全国第二次土壤普查养分分级',
+  items: [
+    { code: 'N', element: '氮', name: '碱解氮', value_text: '78', unit: 'mg/kg', grade: 4, grade_label: '四级偏低', hint: '氮偏低，建议补充氮肥，具体用量请农技人员确定' },
+    { code: 'P', element: '磷', name: '有效磷', value_text: '18.5', unit: 'mg/kg', grade: 3, grade_label: '三级中等', hint: '磷含量中等' },
+    { code: 'K', element: '钾', name: '速效钾', value_text: null, unit: 'mg/kg', grade: null, grade_label: null, hint: '这次化验没有这一项' },
+  ],
+}
+const withDocuments = (u: HomeUnit, nutrients: unknown = NUTRIENTS) => ({
+  ...fieldAnswers(u),
+  '/insurer/units/f1/documents': { available: true, reports: [], lab_documents: [{ document_id: 'd9', title: '荔枝一区土壤化验单', category: 'LAB_REPORT', updated_at: '2026-12-02T02:00:00Z', asset_id: 'a9', content_type: 'application/pdf' }] },
+  '/insurer/units/f1/soil-nutrients': nutrients,
+})
+
+it('地块面板显示氮磷钾化验值、分级和依据，卡片在资料列表上面', async () => {
+  serve(withDocuments(field(['PROFILE', 'DOCUMENTS'])))
+  openField()
+  expect(await screen.findByText('土壤养分（氮磷钾）')).toBeInTheDocument()
+  expect(await screen.findByText('四级偏低')).toBeInTheDocument()
+  expect(screen.getByText(/依据：全国第二次土壤普查养分分级/)).toBeInTheDocument()
+  expect(screen.getByText(/采样日期 2026-12-01 · 示例检测中心/)).toBeInTheDocument()
+  expect(screen.getByText('氮偏低，建议补充氮肥，具体用量请农技人员确定')).toBeInTheDocument()
+  const panel = screen.getByRole('region', { name: '报告和检测资料' })
+  await waitFor(() => expect(panel.textContent).toContain('荔枝一区土壤化验单'))
+  expect(panel.textContent!.indexOf('土壤养分（氮磷钾）')).toBeLessThan(panel.textContent!.indexOf('荔枝一区土壤化验单'))
+  expect(screen.getByRole('button', { name: '查看化验单' })).toBeInTheDocument()
+  expect(screen.queryByText(/国家标准|演示|养殖报告/)).toBeNull()
+})
+
+it('还没有化验时整块写明', async () => {
+  serve(withDocuments(field(['PROFILE', 'DOCUMENTS']), { available: false, items: [] }))
+  openField()
+  expect(await screen.findByText('还没有化验数据')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '查看化验单' })).toBeNull()
+})
+
+it('nutrientView：没有化验、超过一年、缺一项、没填采样日期', () => {
+  expect(nutrientView({ available: false, items: [] }).available).toBe(false)
+  const v = nutrientView({ ...NUTRIENTS, stale: true })
+  expect(v.dateText).toBe('采样日期 2026-12-01（已超过一年）')
+  expect(v.basis).toBe('依据：全国第二次土壤普查养分分级')
+  expect(v.cells.map(cell => cell.tone)).toEqual(['warn', 'plain', 'muted'])
+  expect(v.cells[2]).toMatchObject({ element: '钾', valueText: '未检', tone: 'muted' })
+  expect(v.assetId).toBe('a9')
+  expect(nutrientView({ ...NUTRIENTS, sampled_on: null, stale: false }).dateText).toBe('采样日期未填')
+  expect(nutrientView({ ...NUTRIENTS, basis: '国家标准' }).basis).toBe('依据：全国第二次土壤普查养分分级')
+})
+
+it('地块没开报告和检测资料就不出现，也不请求化验值', async () => {
+  const paths = serve(withDocuments(field(['PROFILE', 'READINGS'])))
+  openField()
+  await screen.findByText('24.6')
+  expect(screen.queryByText('土壤养分（氮磷钾）')).toBeNull()
+  expect(paths.some(path => /soil-nutrients|documents/.test(path))).toBe(false)
+})
+
+it('塘口的报告和检测资料不请求化验值', async () => {
+  const paths = serve({ ...pondAnswers(home([unit('u1', ['PROFILE', 'DOCUMENTS'])])), '/insurer/units/u1/documents': { available: true, reports: [], lab_documents: [] } })
+  window.history.replaceState(null, '', '/screens/insurer')
+  render(<InsurerScreen user={insurerUser({ insurer_id: 'i1', name: '保险公司甲' })} onLogout={async () => {}} />)
+  expect(await screen.findByText('暂时没有报告和检测资料。')).toBeInTheDocument()
+  expect(screen.queryByText('土壤养分（氮磷钾）')).toBeNull()
+  expect(paths.some(path => path.includes('soil-nutrients'))).toBe(false)
 })

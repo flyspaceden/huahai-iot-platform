@@ -1,5 +1,5 @@
 // 右栏：选中塘的档案、读数和趋势、设备状态、这口塘的预警、AI 分析、报告和检测资料；
-// 选中地块时是档案（作物、面积）、土壤读数和趋势、设备状态、气象站实测（哪类单元出哪几块见 model.UNIT_SECTIONS）。
+// 选中地块时是档案（作物、面积）、土壤读数和趋势、设备状态、报告和检测资料（最上面是氮磷钾化验值卡片）、气象站实测（哪类单元出哪几块见 model.UNIT_SECTIONS）。
 // 每一块只在这个单元开放了对应种类时出现，没开放的种类不发请求。只读，没有任何填写、处理入口。
 import { useEffect, useState } from 'react'
 import { isGone, type Alert, type AlertDetail, type HomeUnit, type InsurerScreenApi, type SeriesPoint, type SeriesRange } from './insurerScreen.api'
@@ -7,6 +7,7 @@ import { alertStateText, deviceTone, panelSections, unitText } from './model'
 import { statusText } from './InsurerScope'
 import { CATEGORY_LABELS, LAB_CATEGORIES, labCategoryOf } from '../labDocumentCategory'
 import WeatherObserved from './WeatherObserved'
+import SoilNutrients from './SoilNutrients'
 
 /** 北京时间 MM-DD HH:mm。 */
 export function when(value: string | null | undefined): string {
@@ -145,8 +146,10 @@ function AiAnalysis({ api, unitId, tick }: { api: InsurerScreenApi; unitId: stri
   </section>
 }
 
-function Documents({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string; tick: number }) {
+/** field 为真（地块）时，这一节先放氮磷钾化验值卡片，下面是资料列表；塘口不读化验值、样子不变。 */
+function Documents({ api, unitId, tick, field = false }: { api: InsurerScreenApi; unitId: string; tick: number; field?: boolean }) {
   const documents = useRead(true, () => api.documents(unitId), [tick])
+  const nutrients = useRead(field, () => api.soilNutrients(unitId), [tick])
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const rows = [
@@ -167,6 +170,7 @@ function Documents({ api, unitId, tick }: { api: InsurerScreenApi; unitId: strin
     <h3>报告和检测资料</h3>
     {documents.error && <p className="isc-muted" role="status">{RETRY}</p>}
     {error && <p className="isc-muted" role="alert">{error}</p>}
+    {field && <SoilNutrients data={nutrients.data} error={nutrients.error} busy={busy === 'nutrients'} onOpen={asset => void view('nutrients', asset)} />}
     {documents.data && !rows.length && <p className="isc-muted">暂时没有报告和检测资料。</p>}
     <ul className="isc-list">{rows.map(row => <li key={row.key} className="isc-row">
       <span><b>{row.title}</b><small className="isc-muted"> {row.sub} · {when(row.updated)}</small></span>
@@ -202,7 +206,7 @@ export default function InsurerPondPanel({ api, unit, tick, alerts }: { api: Ins
       : <Devices api={api} unitId={unit.unit_id} tick={tick} />)}
     {sections.includes('ALERTS') && <PondAlerts api={api} unitId={unit.unit_id} alerts={alerts} />}
     {sections.includes('AI') && <AiAnalysis api={api} unitId={unit.unit_id} tick={tick} />}
-    {sections.includes('DOCUMENTS') && <Documents api={api} unitId={unit.unit_id} tick={tick} />}
+    {sections.includes('DOCUMENTS') && <Documents api={api} unitId={unit.unit_id} tick={tick} field={field} />}
     {sections.includes('WEATHER') && <Weather api={api} unitId={unit.unit_id} tick={tick} />}
   </div>
 }
