@@ -161,9 +161,35 @@ def test_nutrient_chart_draws_only_plots_with_values():
     assert sum(isinstance(n, Circle) for n in d.getContents()) == 2
     # 超出色带右端的画在右端并照写数值
     def dot(value):
-        d = nutrient_chart([{"label": "地块A 荔枝一区", "N": value, "P": None, "K": None}])
+        row = {"label": "地块A 荔枝一区", "name": "荔枝一区", "N": value, "P": None, "K": None}
+        d = nutrient_chart([row])
         [c] = [n for n in d.getContents() if isinstance(n, Circle)]
         return c.cx, texts(d)
 
     (edge, _), (far, shown) = dot("180"), dot("260")
-    assert far == edge and dot("150")[0] < edge and "地块A 260" in shown
+    assert far == edge and dot("150")[0] < edge and "荔枝一区 260" in shown
+
+
+def test_nutrient_dot_sits_inside_the_band_grade_gives_and_uses_the_field_name():
+    """落在分级界线上的值（N 150、P 40、K 200 属二级；N 120 也属二级、N 30 属五级）
+    画在 grade() 给的那一段色带里；点旁写地块真名（与表格一致），不写代称。"""
+    from decimal import Decimal
+
+    from reportlab.graphics.shapes import Rect
+
+    from huahai_iot_farm.ai_report_charts import NPK_SHADES
+    from huahai_iot_farm.soil_nutrients import grade
+
+    for code, value in (("N", "150"), ("P", "40"), ("K", "200"), ("N", "120"), ("N", "30"), ("K", "260")):
+        row = {"label": "地块A 荔枝一区", "name": "荔枝一区", "N": None, "P": None, "K": None, code: value}
+        d = nutrient_chart([row])
+        [c] = [n for n in d.getContents() if isinstance(n, Circle)]
+        panel = "NPK".index(code)
+        band = NPK_SHADES[6 - grade(code, Decimal(value))]
+        rects = sorted(
+            (n for n in d.getContents() if isinstance(n, Rect) and n.fillColor == band and n.height > 10),
+            key=lambda n: n.x,
+        )
+        r = rects[panel]
+        assert r.x <= c.cx - c.r and c.cx + c.r <= r.x + r.width, (code, value)
+        assert f"荔枝一区 {value}" in texts(d) and not any(t.startswith("地块A ") for t in texts(d)[1:])

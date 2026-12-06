@@ -790,7 +790,9 @@ def _nutrients(story: _Story, soil: dict, units: list) -> list[dict]:
             rows.append([name, crop, NPK_NONE, "", "", "", ""])
         label = " ".join(x for x in (_clean(unit.get("alias") or ""), name) if x)
         shown = {code: (values.get(code) or {}).get("value") for code in NPK_CODES}
-        chart_rows.append({"label": label, **{c: None if v is None else _clean(v) for c, v in shown.items()}})
+        chart_rows.append(
+            {"label": label, "name": name, **{c: None if v is None else _clean(v) for c, v in shown.items()}}
+        )
     table = _table(
         [
             "地块",
