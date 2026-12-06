@@ -37,7 +37,7 @@ def test_insurer_and_company_versions_differ_only_in_party_and_number(tmp_path, 
     ).replace("AIC-M01-20261117-77B2D0", "N")
     assert "AI 分析仅作辅助参考；实测数据和化验单原件是依据。" in ta
     # AI 文字里的代称换回塘名，样稿标记不出现
-    assert "2 号塘 11-24 最低 2.6" in ta and "塘口B" not in ta
+    assert "2 号塘溶解氧有 1 天出现低于 3 mg/L 的读数（11-24），最低 2.6 mg/L" in ta and "塘口B" not in ta
     assert "格式样稿" not in ta and "第 1 页 / 共" in ta
     assert oct(a.stat().st_mode & 0o777) == "0o600"
 
@@ -169,26 +169,19 @@ def test_base_without_weather_station(tmp_path, payload):
     assert "气象站自动上报" not in t
 
 
-def test_placeholder_sentences_render_with_pond_names(tmp_path, payload):
-    """模型写占位符 → 程序换成证据原文（长名称、全角括注）→ PDF 里塘口代称换回塘名。"""
+def test_selected_conclusions_render_with_pond_names(tmp_path, payload):
+    """模型只给 id 和顺序 → PDF 印程序写的原句，塘口代称换回塘名，顺序照模型。"""
     from huahai_iot_farm.ai_report_llm import interpret
 
     class Fake:
         def _chat(self, prompt, body):
             return {
-                "summary": [
-                    {
-                        "text": "{u2.do.min}，{u2.do.below3_minutes}，同期{weather.hazard.1}。",
-                        "evidence_ids": ["u2.do.min", "u2.do.below3_minutes", "weather.hazard.1"],
-                    }
-                ],
-                "risks": [
-                    {"text": "{u2.do.min}，阴雨时可能再次缺氧，需核查增氧机。", "evidence_ids": ["u2.do.min"]}
-                ],
+                "summary": ["alerts", "do_below_std:u2", "do_lowest"],
+                "risks": ["ph_out_risk:u4", "do_below_std_risk:u2", "编造的句子"],
             }, {}
 
     payload["ai"] = interpret({key: value for key, value in payload.items() if key != "ai"}, Fake())
-    assert payload["ai"]["state"] == "READY" and len(payload["ai"]["risks"]) == 1
+    assert payload["ai"]["state"] == "READY" and len(payload["ai"]["risks"]) == 2
     out = tmp_path / "p.pdf"
     render(
         payload,
@@ -202,9 +195,11 @@ def test_placeholder_sentences_render_with_pond_names(tmp_path, payload):
         photo_root=None,
     )
     flat = "".join(text_of(out).split())
-    assert (
-        "2号塘溶解氧最低值2.6mg/L（标准下限3），2号塘溶解氧低于3mg/L累计时长130分钟，"
-        "同期灾害性天气：大雨2026-11-23日雨量31.8mm。"
-    ) in flat
-    assert "2号塘溶解氧最低值2.6mg/L（标准下限3），阴雨时可能再次缺氧，需核查增氧机。" in flat
-    assert "塘口B" not in flat
+    first = flat.index("本期预警6次，都已处理。")
+    second = flat.index("2号塘溶解氧有1天出现低于3mg/L的读数（11-24），最低2.6mg/L，累计2小时10分，")
+    third = flat.index("各塘溶解氧最低值中，2号塘最低，为2.6mg/L。")
+    assert first < second < third
+    assert flat.index("5号塘pH有超出6.5–8.5的日子，需核查该塘水体pH变化情况。") < flat.index(
+        "2号塘本期有溶解氧低于3mg/L的时段，可能出现缺氧，需核查增氧设备运行情况。"
+    )
+    assert "编造" not in flat and "塘口B" not in flat

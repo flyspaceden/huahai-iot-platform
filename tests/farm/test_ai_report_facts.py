@@ -567,14 +567,17 @@ def test_pond_with_one_hour_of_data_counts_and_lists_empty_days():
 
 
 def test_silent_pond_agrees_across_tile_table_chart_and_ai_facts(tmp_path):
-    from huahai_iot_farm.ai_report_llm import evidence
+    from huahai_iot_farm.ai_report_llm import conclusions
     from huahai_iot_farm.ai_report_pdf import render
 
     p = _two_ponds_report([])
-    facts = {f["id"]: f["value"] for f in evidence(p)}
+    found = {c["id"]: c["text"] for c in conclusions(p)}
     silent = next(u["key"] for u in p["units"] if u["name"] == "1号塘")
     online = next(u["key"] for u in p["units"] if u["name"] == "2号塘")
-    assert f"{silent}.completeness" not in facts and facts[f"{online}.completeness"] == "100.0"
+    # 整期无数据的塘：AI 候选句说“没有合格的水质读数”，不拿它的完整率说事
+    assert f"no_water:{silent}" in found and f"no_water:{online}" not in found
+    assert not any(k.endswith(":" + silent) and k.startswith("completeness") for k in found)
+    assert found["completeness_overall"] == "本期整体数据完整率 66.7%，低于 95%。"
     out = tmp_path / "r.pdf"
     render(
         p,

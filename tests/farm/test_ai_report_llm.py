@@ -1,45 +1,60 @@
+"""AI 小结和风险提示：程序写句子（条件成立才有），模型只挑选排序，印出的永远是程序原句。"""
+
 import json
+import re
+from copy import deepcopy
+from decimal import Decimal
 
 import pytest
 
 from huahai_iot_farm.ai_report_llm import (
+    MAX_ITEMS,
     PROMPT_VERSION,
     build_from_environment,
-    evidence,
+    conclusions,
     interpret,
+    model_input,
     restore_names,
 )
 
-PAYLOAD = {
-    "station_name": "华海一号基地",
-    "company_name": "某某水产公司",
-    "units": [{"key": "u2", "alias": "塘口B", "name": "老王的塘"}],
-    "water": {
-        "units": [
-            {
-                "key": "u2",
-                "valid_days": 30,
-                "do": {
-                    "mean": "6.1",
-                    "min": "2.6",
-                    "days_ok": 27,
-                    "days_judged": 30,
-                    "below3_minutes": 130,
-                    "below3_days": ["2026-11-24"],
-                },
-                "temp": {"min": "19.4", "max": "23.4"},
-                "ph": {"min": "7.0", "max": "8.3", "days_out": 0},
-            }
-        ]
-    },
-    "weather": {
-        "rain_total": "50.6",
-        "rain_days": 4,
-        "tmax_period": {"value": "27.4", "day": "2026-11-17"},
-        "hazards": [{"day": "2026-11-23", "label": "大雨", "text": "日雨量 31.8 mm"}],
-    },
-    "alerts": {"total": 6, "handled": 6, "items": [{"unit": "老王的塘", "text": "溶解氧偏低 3.8 mg/L"}]},
-}
+DAYS = ["2026-11-22", "2026-11-23", "2026-11-24"]
+
+
+def pond(key, *, do_min="4.2", below=(), minutes=0, ok=3, judged=3, ph=("7.0", "8.3", 0),
+         temp=("19.0", "23.0"), valid=3):
+    return {"key": key, "valid_days": valid,
+            "do": {"mean": "6.0", "min": do_min, "days_ok": ok, "days_judged": judged,
+                   "below3_minutes": minutes, "below3_days": list(below)},
+            "temp": {"min": temp[0], "max": temp[1]},
+            "ph": {"min": ph[0], "max": ph[1], "days_out": ph[2]}}
+
+
+def base():
+    """三口塘、气象站、预警都齐的快照；名称都是假的。"""
+    return {
+        "station_name": "某基地",
+        "company_name": "某公司",
+        "period": {"start": "2026-11-22", "end": "2026-11-24", "data_from": None},
+        "units": [{"key": f"u{i}", "alias": f"塘口{c}", "name": f"{c}号测试塘", "completeness": "99.0"}
+                  for i, c in zip((1, 2, 3), "ABC", strict=True)],
+        "completeness": {"days": DAYS, "overall": "99.0",
+                         "rows": [{"key": k, "daily": ["100.0"] * 3, "overall": "99.0"}
+                                  for k in ("u1", "u2", "u3", "weather")]},
+        "weather": {"days": DAYS, "tmax": ["20.0", "21.0", "22.0"], "tmin": ["10.0", "11.0", "12.0"],
+                    "wind_max": ["3.0", "4.0", "5.0"],
+                    "rain": [None, {"mm": "2.0", "incomplete": False}, None],
+                    "rain_total": "2.0", "rain_days": 1, "temp_mean": "16.0",
+                    "tmax_period": {"value": "22.0", "day": "2026-11-24"},
+                    "tmin_period": {"value": "10.0", "day": "2026-11-22"},
+                    "wind_max_period": {"value": "5.0", "day": "2026-11-24"},
+                    "hazards": []},
+        "water": {"days": DAYS, "units": [pond("u1"), pond("u2"), pond("u3")]},
+        "alerts": {"total": 2, "handled": 2, "items": [{"unit": "A号测试塘"}]},
+    }
+
+
+def by_id(payload):
+    return {c["id"]: c for c in conclusions(payload)}
 
 
 class Fake:
@@ -52,74 +67,376 @@ class Fake:
         return self.out, {"prompt_tokens": 900, "completion_tokens": 120}
 
 
-def low_id():
-    return next(e["id"] for e in evidence(PAYLOAD) if "do.min" in e["id"])
+# ---------- 候选句：条件成立才有，数由程序算 ----------
 
 
-def test_evidence_and_request_use_aliases_only():
-    text = json.dumps(evidence(PAYLOAD), ensure_ascii=False)
-    assert "塘口B" in text and "50.6" in text and "大雨" in text
-    fake = Fake({"summary": [], "risks": []})
-    interpret(PAYLOAD, fake)
-    sent = json.dumps(fake.users, ensure_ascii=False)
-    for secret in ["老王", "华海一号", "某某水产"]:
-        assert secret not in text and secret not in sent
+def test_calm_period_gives_neutral_sentences_only():
+    got = by_id(base())
+    assert set(got) == {"rain_total", "wind_calm", "no_hazard", "air_temp", "do_all_ok", "ph_ok",
+                        "water_temp", "completeness_overall", "alerts", "no_risk"}
+    assert got["rain_total"]["text"] == "本期降雨 1 天，总雨量 2.0 mm。"
+    assert got["wind_calm"]["text"] == "本期瞬时最大风速 5.0 m/s（11-24），低于 6 级风下限 10.8 m/s。"
+    assert got["air_temp"]["text"] == "本期气温最高 22.0 ℃（11-24），最低 10.0 ℃（11-22），平均 16.0 ℃。"
+    assert got["completeness_overall"]["text"] == "本期整体数据完整率 99.0%，各塘口和气象站整期都不低于 95%。"
+    assert got["alerts"]["text"] == "本期预警 2 次，都已处理。"
+    assert got["do_all_ok"]["text"].startswith("各塘溶解氧在全部判定日都满足“大于 5 mg/L 满 16 小时”")
+    assert got["ph_ok"]["text"] == "各塘 pH 都在淡水 6.5–8.5 范围内，依据 GB 11607-89。"
+    assert got["no_risk"]["kind"] == "risk" and "需核查" in got["no_risk"]["text"]
+    assert [c["priority"] for c in conclusions(base())] == sorted(c["priority"] for c in conclusions(base()))
 
 
-def test_invalid_sentences_are_dropped_one_by_one():
-    low = low_id()
-    out = {
-        "summary": [
-            {"text": f"{{{low}}}，可能与阴雨有关。", "evidence_ids": [low]},
-            {"text": "塘口B溶解氧最低 1.9 mg/L。", "evidence_ids": [low]},
-        ],
-        "risks": [
-            {"text": "塘口B可能再次缺氧，需核查增氧机。", "evidence_ids": [low]},
-            {"text": "建议立即用药。", "evidence_ids": [low]},
-        ],
-    }
-    got = interpret(PAYLOAD, Fake(out))
-    assert got["state"] == "READY" and len(got["summary"]) == 1 and len(got["risks"]) == 1
-    assert got["summary"][0]["text"] == "塘口B溶解氧最低值 2.6 mg/L（标准下限 3），可能与阴雨有关。"
-    assert (got["calls"], got["input_tokens"], got["output_tokens"]) == (1, 900, 120)
-    assert got["prompt_version"] == PROMPT_VERSION == "AI_REPORT_INTERPRETATION_3"
-    assert restore_names(got["summary"][0]["text"], PAYLOAD["units"]).startswith("老王的塘")
+def test_do_below_floor_with_numbers_and_boundary():
+    p = base()
+    p["water"]["units"][1] = pond("u2", do_min="2.6", below=["2026-11-24"], minutes=130, ok=2)
+    got = by_id(p)
+    assert got["do_below_std:u2"]["text"] == (
+        "塘口B溶解氧有 1 天出现低于 3 mg/L 的读数（11-24），最低 2.6 mg/L，累计 2 小时 10 分，"
+        "未达到 GB 11607-89“任何时候不得低于 3 mg/L”的要求。")
+    assert got["do_below_std_risk:u2"]["kind"] == "risk"
+    assert "do_all_ok" not in got and "no_risk" not in got
+    # 显示值四舍五入成 3.0（实际略低于 3）：照样报“有低于 3 的读数”，但不写“最低 3.0”
+    p["water"]["units"][1] = pond("u2", do_min="3.0", below=["2026-11-24"], minutes=0)
+    text = by_id(p)["do_below_std:u2"]["text"]
+    assert "最低" not in text and "累计" not in text
+    # 正好 3.0、没有低于 3 的读数：不出这句
+    p["water"]["units"][1] = pond("u2", do_min="3.0")
+    assert not any(k.startswith("do_below_std") for k in by_id(p))
 
 
-@pytest.mark.parametrize(
-    "item",
-    [
-        {"text": "塘口B溶解氧偏低。", "evidence_ids": []},  # 规则 1：至少 1 个
-        {"text": "塘口B溶解氧偏低。", "evidence_ids": ["nope"]},  # 规则 1：不在输入里
-        {"text": "塘口B溶解氧偏低，可能缺氧。" * 12, "evidence_ids": None},  # 规则 2：超 160 字
-        {"text": "塘口B溶解氧偏低。", "evidence_ids": None},  # 规则 3：风险缺“可能/需核查”
-        {"text": "塘口B可能缺氧，一定要处理。", "evidence_ids": None},  # 规则 4：禁用词
-        {"text": "塘口B可能缺氧，需核查 1234567。", "evidence_ids": None},  # 规则 5：写了数
-    ],
-)
-def test_each_rule_drops_only_the_bad_item(item):
-    low = low_id()
-    bad = {**item, "evidence_ids": [low] if item["evidence_ids"] is None else item["evidence_ids"]}
-    out = {"summary": [{"text": f"{{{low}}}。", "evidence_ids": [low]}], "risks": [bad]}
-    got = interpret(PAYLOAD, Fake(out))
-    assert got["state"] == "READY" and len(got["summary"]) == 1 and got["risks"] == []
-    assert (
-        len(interpret(PAYLOAD, Fake({"summary": [], "risks": [{**bad, "evidence_ids": [low] * 9}]}))["risks"])
-        == 0
+def test_lowest_pond_is_the_true_minimum_among_three():
+    p = base()
+    for unit, low in zip(p["water"]["units"], ["4.7", "3.4", "4.2"], strict=True):
+        unit["do"]["min"] = low
+    assert by_id(p)["do_lowest"]["text"] == "各塘溶解氧最低值中，塘口B最低，为 3.4 mg/L。"
+    # 数值比字符串大小：10.0 不能当成比 9.5 小
+    for unit, low in zip(p["water"]["units"], ["10.0", "9.5", "12.1"], strict=True):
+        unit["do"]["min"] = low
+    assert "塘口B最低，为 9.5" in by_id(p)["do_lowest"]["text"]
+    # 并列最低全部写出
+    for unit, low in zip(p["water"]["units"], ["2.6", "2.6", "4.2"], strict=True):
+        unit["do"]["min"] = low
+    assert by_id(p)["do_lowest"]["text"] == "各塘溶解氧最低值中，塘口A、塘口B并列最低，为 2.6 mg/L。"
+    # 各塘一样：不写
+    for unit in p["water"]["units"]:
+        unit["do"]["min"] = "4.2"
+    assert "do_lowest" not in by_id(p)
+    # 只有一口塘有溶解氧：不比较
+    p["water"]["units"] = [pond("u1")]
+    assert "do_lowest" not in by_id(p)
+
+
+def test_do_days_short_counts():
+    p = base()
+    p["water"]["units"][2] = pond("u3", ok=24, judged=27)
+    got = by_id(p)
+    assert got["do_days_short:u3"]["text"] == (
+        "塘口C溶解氧在 27 个判定日中有 3 天未"
+        "满足“大于 5 mg/L 满 16 小时”。"
+    )
+    assert "塘口C有 3 天" in got["do_days_short_risk:u3"]["text"]
+    assert "do_all_ok" not in got
+    p["water"]["units"][2] = pond("u3", ok=27, judged=27)
+    assert "do_days_short:u3" not in by_id(p)
+
+
+def test_ph_out_and_rounded_range_not_contradictory():
+    p = base()
+    p["water"]["units"][0] = pond("u1", ph=("7.3", "8.6", 1))
+    got = by_id(p)
+    assert got["ph_out:u1"]["text"] == (
+        "塘口A pH 有 1 天超出淡水 6.5–8.5 的范围，本期 pH 7.3–8.6，"
+        "依据 GB 11607-89。"
+    )
+    assert "ph_ok" not in got and "ph_out_risk:u1" in got
+    # 显示值 8.5（实测 8.52 四舍五入）：说超出但不写一个看起来在范围内的区间
+    p["water"]["units"][0] = pond("u1", ph=("7.3", "8.5", 1))
+    assert "本期 pH" not in by_id(p)["ph_out:u1"]["text"]
+    p["water"]["units"][0] = pond("u1", ph=("6.5", "8.5", 0))
+    assert "ph_out:u1" not in by_id(p) and "ph_ok" in by_id(p)
+
+
+def test_water_temp_range_spans_ponds():
+    p = base()
+    ranges = [("19.0", "23.0"), ("18.7", "22.7"), ("19.7", "23.7")]
+    for unit, t in zip(p["water"]["units"], ranges, strict=True):
+        unit["temp"] = {"min": t[0], "max": t[1]}
+    assert by_id(p)["water_temp"]["text"] == "各塘水温 18.7–23.7 ℃。"
+    p["water"]["units"][1]["temp"] = None  # 有一口塘没有水温：逐个写出代称，不写“各塘”
+    assert by_id(p)["water_temp"]["text"] == "塘口A、塘口C水温 19.0–23.7 ℃。"
+
+
+def test_heavy_rain_counts_grades_and_boundary():
+    p = base()
+    w = p["weather"]
+    w["rain"] = [{"mm": "31.8", "incomplete": False}, {"mm": "55.0", "incomplete": True},
+                 {"mm": "24.9", "incomplete": False}]
+    w["rain_total"], w["rain_days"] = "111.7", 3
+    w["hazards"] = [{"day": DAYS[0], "label": "大雨"}, {"day": DAYS[1], "label": "暴雨"}]
+    got = by_id(p)
+    assert got["rain_grade:大雨"]["text"] == (
+        "本期日雨量达到大雨等级的有 1 天（11-22，31.8 mm）"
+        "，依据 GB/T 28592-2012。"
+    )
+    assert got["rain_grade:暴雨"]["text"] == (
+        "本期日雨量达到暴雨等级的有 1 天（11-23，55.0 mm）"
+        "，依据 GB/T 28592-2012。"
+    )
+    assert "本期有 2 天日雨量达到大雨及以上" in got["rain_heavy_risk"]["text"]
+    assert got["rain_total"]["text"] == "本期降雨 3 天，总雨量 111.7 mm。"
+    assert "no_hazard" not in got
+    # 24.9 mm 是中雨：不算大雨
+    w["rain"] = [None, None, {"mm": "24.9", "incomplete": False}]
+    w["hazards"] = []
+    got = by_id(p)
+    assert not any(k.startswith("rain_grade") for k in got) and "rain_heavy_risk" not in got
+    # 没有降雨
+    w["rain"], w["rain_total"], w["rain_days"] = [None] * 3, "0.0", 0
+    got = by_id(p)
+    assert got["rain_none"]["text"] == "本期气象站没有记录到降雨。" and "rain_total" not in got
+
+
+def test_wind_grades_including_above_twelve_and_boundary():
+    p = base()
+    w = p["weather"]
+    w["wind_max"] = ["10.8", "40.1", "36.9"]
+    w["wind_max_period"] = {"value": "40.1", "day": DAYS[1]}
+    w["hazards"] = [{"day": d, "label": "大风"} for d in DAYS]
+    got = by_id(p)
+    assert got["wind_grade:6级"]["text"] == (
+        "本期日瞬时最大风速参照 6 级的有 1 天（11-22，10.8 m/s）"
+        "，依据 GB/T 28591-2012。"
+    )
+    assert got["wind_grade:12级"]["text"].startswith(
+        "本期日瞬时最大风速参照 12 级的有 1 天（"
+        "11-24，36.9 m/s）"
+    )
+    assert got["wind_grade:12级以上"]["text"].startswith(
+        "本期日瞬时最大风速参照 12 级以上的有 1 天（"
+        "11-23，40.1 m/s）"
+    )
+    assert "本期有 3 天瞬时最大风速参照 6 级及以上" in got["wind_risk"]["text"]
+    assert "wind_calm" not in got
+    # 10.7 m/s 不到 6 级
+    w["wind_max"], w["hazards"] = ["10.7", "1.0", "2.0"], []
+    w["wind_max_period"] = {"value": "10.7", "day": DAYS[0]}
+    got = by_id(p)
+    assert "wind_risk" not in got and "低于 6 级风下限 10.8 m/s" in got["wind_calm"]["text"]
+
+
+def test_hot_days_and_boundary():
+    p = base()
+    p["weather"]["tmax"] = ["35.0", "34.9", "36.2"]
+    p["weather"]["hazards"] = [{"day": DAYS[0], "label": "高温日"}, {"day": DAYS[2], "label": "高温日"}]
+    got = by_id(p)
+    assert got["hot_days"]["text"] == (
+        "本期日最高气温达到 35 ℃ 的高温日有 2 天（11-22、11-24）"
+        "，依据 QX/T 595-2021。"
+    )
+    assert "本期有 2 天高温日" in got["hot_risk"]["text"]
+    p["weather"]["tmax"], p["weather"]["hazards"] = ["34.9", "30.0", "20.0"], []
+    assert "hot_days" not in by_id(p)
+
+
+def test_completeness_bands():
+    p = base()
+    p["completeness"]["overall"] = "88.2"
+    p["completeness"]["rows"][1]["overall"] = "90.1"
+    p["completeness"]["rows"][0]["daily"] = ["100.0", "87.5", "0.0"]
+    got = by_id(p)
+    assert got["completeness_overall"]["text"] == "本期整体数据完整率 88.2%，低于 95%。"
+    assert got["completeness_low:u2"]["text"].startswith("塘口B本期数据完整率 90.1%，低于 95%")
+    assert got["completeness_days:u1"]["text"] == (
+        "塘口A有 2 天当日数据完整率低于 95%（11-23、11-24），需核查这些日子的设备在线情况。")
+    # 正好 95.0 不算低
+    p["completeness"]["overall"] = "95.0"
+    p["completeness"]["rows"][1]["overall"] = "95.0"
+    p["completeness"]["rows"][0]["daily"] = ["95.0", "100.0", "100.0"]
+    got = by_id(p)
+    assert got["completeness_overall"]["text"].startswith("本期整体数据完整率 95.0%，各塘口")
+    assert not any(k.startswith(("completeness_low", "completeness_days")) for k in got)
+
+
+def test_weather_row_not_mentioned_when_weather_closed():
+    p = base()
+    p.pop("weather")
+    p["completeness"]["rows"][3]["daily"] = ["0.0", "100.0", "100.0"]
+    got = by_id(p)
+    assert "completeness_days:weather" not in got
+    assert got["completeness_overall"]["text"] == "本期整体数据完整率 99.0%，各塘口整期都不低于 95%。"
+    assert not any("气象" in c["text"] or "降雨" in c["text"] for c in got.values())
+
+
+def test_silent_pond_and_missing_water():
+    p = base()
+    p["water"]["units"][0] = {"key": "u1", "valid_days": 0, "do": None, "temp": None, "ph": None}
+    p["completeness"]["rows"][0]["overall"] = None
+    got = by_id(p)
+    assert got["no_water:u1"]["text"] == "塘口A本期没有合格的水质读数，需核查探头和数据上传情况。"
+    assert "整期都不低于" not in got["completeness_overall"]["text"]
+    assert got["do_all_ok"]["text"].startswith("塘口B、塘口C溶解氧")  # 不写“各塘”
+    p["water"] = None
+    assert "no_water_all" in by_id(p)
+
+
+def test_alerts_counts():
+    p = base()
+    p["alerts"].update(total=6, handled=4)
+    got = by_id(p)
+    assert got["alerts"]["text"] == "本期预警 6 次，已处理 4 次，未处理 2 次。"
+    assert got["alerts_unhandled"]["text"] == "本期有 2 次预警未处理，需核查处置情况。"
+    p["alerts"].update(total=0, handled=0)
+    assert by_id(p)["alerts"]["text"] == "本期没有预警。"
+    p["alerts"].update(total=1, handled=2)  # 数据自相矛盾：不写
+    assert "alerts" not in by_id(p)
+
+
+def test_late_start():
+    p = base()
+    p["period"] = {"start": "2026-11-17", "end": "2026-12-16", "data_from": "2026-12-01"}
+    assert by_id(p)["late_start"]["text"] == (
+        "本期数据自 12 月 1 日起，期初 14 天没有合格读数，"
+        "统计不含这些日子。"
     )
 
 
-def test_off_rejected_and_failed():
-    assert interpret(PAYLOAD, None)["state"] == "OFF"
-    assert interpret(PAYLOAD, Fake({"summary": [], "risks": []}))["state"] == "REJECTED"
+def test_closed_categories_give_no_sentences():
+    p = base()
+    for key in ("weather", "water", "alerts", "completeness"):
+        p.pop(key)
+    assert conclusions(p) == []
+    assert interpret(p, Fake({"summary": [], "risks": []}))["state"] == "REJECTED"
+
+
+# “数 单位（日期），低于 [名称] 数 单位。”：取“低于”前一个数和这一小句最后一个数
+COMPARE = re.compile(
+    r"(\d+(?:\.\d+)?) ?(?:%|mg/L|m/s|℃)?(?:（[^）]*）)?，"
+    r"低于 [^，。]*?(\d+(?:\.\d+)?) ?(?:%|mg/L|m/s)?[，。]")
+
+
+def test_every_comparison_in_every_sentence_is_true():
+    """随机改数后，句中每个“A 低于 B”“A，低于 B”都按数值成立；风险句都只写可能 / 需核查。"""
+    import random
+
+    rng, checked = random.Random(7), 0
+    for _ in range(200):
+        p = base()
+        for unit in p["water"]["units"]:
+            low = Decimal(rng.randint(15, 60)) / 10
+            unit["do"]["min"] = str(low)
+            unit["do"]["below3_days"] = ["2026-11-23"] if low < 3 else []
+        p["weather"]["wind_max_period"]["value"] = str(Decimal(rng.randint(10, 150)) / 10)
+        p["weather"]["wind_max"] = [None, None, p["weather"]["wind_max_period"]["value"]]
+        p["completeness"]["overall"] = str(Decimal(rng.randint(800, 1000)) / 10)
+        for c in conclusions(p):
+            for a, b in COMPARE.findall(c["text"]):
+                checked += 1
+                assert Decimal(a) < Decimal(b), c["text"]
+            if c["id"] == "do_lowest":
+                shown = Decimal(re.search(r"为 ([\d.]+)", c["text"]).group(1))
+                assert shown == min(Decimal(u["do"]["min"]) for u in p["water"]["units"])
+            if c["kind"] == "risk":
+                assert "可能" in c["text"] or "需核查" in c["text"]
+            assert not any(w in c["text"] for w in ("用药", "投药", "诊断", "确诊", "一定", "必然"))
+    assert checked > 200  # 比较句确实被检查到了
+
+
+def test_names_never_sent_and_restored_on_code_text():
+    p = base()
+    p["water"]["units"][1] = pond("u2", do_min="2.6", below=["2026-11-24"], minutes=130)
+    sent = json.dumps(model_input(conclusions(p)), ensure_ascii=False)
+    for secret in ["测试塘", "某基地", "某公司"]:
+        assert secret not in sent
+    assert set(model_input(conclusions(p))["candidates"][0]) == {"id", "kind", "text"}
+    text = by_id(p)["do_below_std:u2"]["text"]
+    assert restore_names(text, p["units"]).startswith("B号测试塘溶解氧有 1 天")
+    units = [{"alias": "塘口A", "name": "甲"}, {"alias": "塘口AA", "name": "乙"}]
+    assert restore_names("塘口AA、塘口A", units) == "乙、甲"
+
+
+# ---------- 模型只挑选排序 ----------
+
+
+def p_low():
+    p = base()
+    p["water"]["units"][1] = pond("u2", do_min="2.6", below=["2026-11-24"], minutes=130)
+    p["alerts"].update(total=3, handled=2)
+    return p
+
+
+def test_model_picks_order_and_text_is_code_text():
+    p = p_low()
+    fake = Fake({"summary": ["alerts", "do_below_std:u2", "do_lowest"],
+                 "risks": ["alerts_unhandled", "do_below_std_risk:u2"]})
+    got = interpret(p, fake)
+    items = by_id(p)
+    assert got["state"] == "READY" and got["prompt_version"] == PROMPT_VERSION == "AI_REPORT_INTERPRETATION_4"
+    expected = ("alerts", "do_below_std:u2", "do_lowest"), ("alerts_unhandled", "do_below_std_risk:u2")
+    assert [s["text"] for s in got["summary"]] == [items[i]["text"] for i in expected[0]]
+    assert [r["text"] for r in got["risks"]] == [items[i]["text"] for i in expected[1]]
+    assert got["summary"][1]["evidence_ids"] == items["do_below_std:u2"]["evidence_ids"]
+    assert (got["calls"], got["input_tokens"], got["output_tokens"]) == (1, 900, 120)
+    assert fake.calls == 1 and fake.users[0] == model_input(conclusions(p))
+
+
+def test_unknown_duplicate_wrong_kind_and_prose_are_ignored():
+    p = p_low()
+    out = {"summary": ["nope", "alerts", "alerts", "alerts_unhandled", {"id": "do_lowest"}, 3, None,
+                       "塘口B溶解氧最低 1.0 mg/L。", "do_lowest"],
+           "risks": ["do_lowest", "alerts_unhandled", "alerts_unhandled"]}
+    got = interpret(p, Fake(out))
+    items = by_id(p)
+    assert [s["text"] for s in got["summary"]] == [items["alerts"]["text"], items["do_lowest"]["text"]]
+    assert [r["text"] for r in got["risks"]] == [items["alerts_unhandled"]["text"]]
+    assert "1.0" not in json.dumps(got, ensure_ascii=False)
+
+
+def test_caps_at_max_items():
+    p = p_low()
+    p["water"]["units"][2] = pond("u3", ok=1, judged=3, ph=("7.0", "8.7", 1))
+    p["completeness"]["rows"][0]["overall"] = "90.0"
+    summary = [c["id"] for c in conclusions(p) if c["kind"] == "summary"]
+    risks = [c["id"] for c in conclusions(p) if c["kind"] == "risk"]
+    assert len(summary) > MAX_ITEMS and len(risks) > MAX_ITEMS
+    got = interpret(p, Fake({"summary": summary, "risks": risks}))
+    assert len(got["summary"]) == MAX_ITEMS == 4 and len(got["risks"]) == MAX_ITEMS
+
+
+@pytest.mark.parametrize("out, state", [
+    ({"summary": [], "risks": []}, "REJECTED"),
+    ({}, "REJECTED"),
+    ({"summary": ["nope"], "risks": ["alerts"]}, "REJECTED"),
+    ({"summary": "本期一切正常。", "risks": []}, "FAILED"),
+    (["alerts"], "FAILED"),
+    ("本期一切正常", "FAILED"),
+])
+def test_empty_or_invalid_output_prints_no_ai(out, state):
+    got = interpret(p_low(), Fake(out))
+    assert got["state"] == state and got["summary"] == [] and got["risks"] == []
+
+
+def test_off_and_failed():
+    assert interpret(base(), None) == {
+        "state": "OFF", "summary": [], "risks": [], "prompt_version": PROMPT_VERSION,
+        "calls": 0, "input_tokens": 0, "output_tokens": 0,
+    }
 
     class Broken:
         def _chat(self, system_prompt, user):
             raise TimeoutError("network")
 
-    got = interpret(PAYLOAD, Broken())
+    got = interpret(base(), Broken())
     assert got["state"] == "FAILED" and got["calls"] == 1
-    assert interpret(PAYLOAD, Fake(["not", "an", "object"]))["state"] == "FAILED"
+
+
+def test_odd_payload_values_do_not_crash():
+    p = deepcopy(base())
+    p["water"]["units"][0]["do"] = {"min": True, "below3_days": "x", "days_ok": "3", "days_judged": None}
+    p["weather"]["tmax_period"] = {"value": "abc", "day": "bad"}
+    p["weather"]["rain"] = ["x", {"mm": None}, 5]
+    p["alerts"] = {"total": "6", "handled": 6}
+    p["completeness"]["overall"] = "NaN"
+    got = by_id(p)
+    assert "air_temp" not in got and "alerts" not in got and "completeness_overall" not in got
 
 
 def test_needs_both_switches(tmp_path):
@@ -135,489 +452,3 @@ def test_needs_both_switches(tmp_path):
     assert build_from_environment(environ=env) is None
     env["HUAI_FARM_REPORT_EXTERNAL_PROCESSING_APPROVED"] = "true"
     assert build_from_environment(environ=env).model == "qwen3.8-flash"
-
-
-# 复核探针用的事实：最低气温 2 ℃、降雨 1 天、雨量 50.6 mm、风速 33.0 m/s 参照 12 级以上、
-# 塘口A溶解氧最低 2.6 mg/L、低于 3 mg/L 累计 130 分钟、完整率 95 %；
-# 塘口B pH 6.5–8.5、溶解氧最低 4.8、完整率 90 %
-PROBE = {
-    "units": [
-        {"key": "u1", "alias": "塘口A", "name": "甲塘", "completeness": 95},
-        {"key": "u2", "alias": "塘口B", "name": "乙塘", "completeness": 90},
-    ],
-    "water": {
-        "units": [
-            {"key": "u1", "do": {"min": "2.6", "below3_minutes": 130}},
-            {"key": "u2", "do": {"min": "4.8"}, "ph": {"min": "6.5", "max": "8.5"}},
-        ]
-    },
-    "weather": {
-        "rain_days": 1,
-        "rain_total": "50.6",
-        "tmin_period": {"value": "2.0", "day": "2026-12-03"},
-        "hazards": [{"day": "2026-11-23", "label": "大风", "text": "瞬时最大风速 33.0 m/s，参照 12 级以上"}],
-    },
-}
-TMIN, RAIN, WIND = "weather.tmin", "weather.rain_days", "weather.hazard.1"
-
-
-def _render(text, *ids, risk=False):
-    """只送一句，返回保留下来的成句（丢掉则 None）。"""
-    item = {"text": text, "evidence_ids": list(ids)}
-    out = {"summary": [], "risks": [item]} if risk else {"summary": [item], "risks": []}
-    got = interpret(PROBE, Fake(out))
-    kept = got["risks" if risk else "summary"]
-    return kept[0]["text"] if kept else None
-
-
-@pytest.mark.parametrize(
-    "text, ids, expected",
-    [
-        ("降雨 {weather.rain_days}。", [RAIN], "降雨 降雨天数 1 天。"),
-        (
-            "本期{weather.rain_days}，{weather.rain_total}。",
-            [RAIN, "weather.rain_total"],
-            "本期降雨天数 1 天，期内总雨量 50.6 mm。",
-        ),
-        (
-            "{weather.tmin}，出现在{weather.tmin_day}。",
-            [TMIN, "weather.tmin_day"],
-            "期内最低气温 2.0 ℃，出现在期内最低气温日期 2026-12-03。",
-        ),
-        (
-            "{u1.do.min}，较{u2.do.min}偏低。",
-            ["u1.do.min", "u2.do.min"],
-            "塘口A溶解氧最低值 2.6 mg/L（标准下限 3），较塘口B溶解氧最低值 4.8 mg/L（标准下限 3）偏低。",
-        ),
-        (
-            "{u2.ph.range}，{u1.completeness}。",
-            ["u2.ph.range", "u1.completeness"],
-            "塘口BpH范围 6.5–8.5，塘口A数据完整率 95%。",
-        ),
-        (
-            "出现{weather.hazard.1}的大风天气。",
-            [WIND],
-            "出现灾害性天气：大风 2026-11-23 瞬时最大风速 33.0 m/s，参照 12 级以上的大风天气。",
-        ),
-        (
-            "对照 GB 11607-89，{u1.do.min}。",
-            ["u1.do.min"],
-            "对照 GB 11607-89，塘口A溶解氧最低值 2.6 mg/L（标准下限 3）。",
-        ),
-        (
-            "降雨等级按 GB/T 28592-2012，高温按 QX/T 595-2021，{weather.rain_days}。",
-            [RAIN],
-            "降雨等级按 GB/T 28592-2012，高温按 QX/T 595-2021，降雨天数 1 天。",
-        ),
-        (
-            "一些时段一直少雨，第一次大风十分明显，各塘基本一致。",
-            [RAIN],
-            "一些时段一直少雨，第一次大风十分明显，各塘基本一致。",
-        ),
-        ("塘口A负责人需核查增氧机负荷。", ["u1.do.min"], "塘口A负责人需核查增氧机负荷。"),
-    ],
-)
-def test_placeholders_render_evidence_text(text, ids, expected):
-    assert _render(text, *ids) == expected
-
-
-def test_pond_names_restored_after_rendering():
-    text = _render("{u1.do.min}，需核查。", "u1.do.min")
-    assert restore_names(text, PROBE["units"]) == "甲塘溶解氧最低值 2.6 mg/L（标准下限 3），需核查。"
-
-
-def test_uncited_or_unknown_placeholder_is_dropped():
-    assert _render("{u2.do.min}偏低。", "u1.do.min") is None  # 未在本句 evidence_ids 里
-    assert _render("{u9.do.min}偏低。", "u1.do.min") is None  # 不存在的证据
-    assert _render("{u1.do.min 偏低。", "u1.do.min") is None  # 残缺的占位符
-    assert _render("{weather.rain_days}。", RAIN) == "降雨天数 1 天。"
-
-
-# 复核员的探针：模型自己写的数一律丢（数值、负号、单位、约数、塘口错配都不可能再写进 PDF）
-@pytest.mark.parametrize(
-    "text",
-    [
-        # C1 / I5 / I6：标准线、日期里的数、别的塘口的数
-        "塘口A溶解氧最低 3 mg/L。",
-        "降雨天数为 3。",
-        "塘口B溶解氧最低 2.6 mg/L。",
-        # round 1：负号、零下、中文数字、单位、百分数、约数
-        "最低气温负2℃。",
-        "最低气温负两度。",
-        "最低气温 –2 ℃。",
-        "最低气温﹣2℃。",
-        "最低气温－2℃。",
-        "最低气温−2℃。",
-        "最低气温零下约2℃。",
-        "最低气温零下大约两度。",
-        "降雨三日。",
-        "持续三日。",
-        "出现三场大雨。",
-        "风速三十七米每秒。",
-        "零下两摄氏度。",
-        "溶解氧二毫克每升。",
-        "溶解氧二 mg/L。",
-        "完整率百分之九十。",
-        "完整率九成。",
-        "降雨十几天。",
-        "降雨二十余天。",
-        "雨量百余毫米。",
-        "降雨三十多天。",
-        "降雨一周。",
-        "降雨一个月。",
-        "降雨 1 小时。",
-        # I1：各种负号、正负号
-        "最低气温\u20102 ℃。",
-        "最低气温\u20112 ℃。",
-        "最低气温\u20122 ℃。",
-        "最低气温\u20152 ℃。",
-        "最低气温⁻2 ℃。",
-        "最低气温➖2 ℃。",
-        "最低气温˗2 ℃。",
-        "最低气温±2 ℃。",
-        "最低气温₋{weather.tmin}。",
-        "最低气温∓{weather.tmin}。",
-        # I2：零下/负 加任意词
-        "最低气温零下接近{weather.tmin}。",
-        "最低气温低至零下。",
-        "最低气温负{weather.tmin}。",
-        "最低气温负约{weather.tmin}。",
-        # I3：单位绕过
-        "降雨一年。",
-        "降雨 1 年。",
-        "降雨一整周。",
-        "降雨一礼拜。",
-        "降雨一旬。",
-        "降雨一季。",
-        "降雨一夜。",
-        "降雨一刻钟。",
-        "降雨 1 h。",
-        "降雨 1 d。",
-        "降雨 1 min。",
-        "风速 33 km/h。",
-        "风速 33 米/秒。",
-        "最低气温 2 ℉。",
-        "最低气温 2 °c。",
-        # I4：单位后的约数、占位符后的约数
-        "降雨一天多。",
-        "降雨 1 天余。",
-        "降雨一天半。",
-        "缺氧累计 130 分钟多。",
-        "{weather.rain_days}多。",
-        "{weather.rain_days}余。",
-        "{weather.rain_days}半。",
-        "{weather.rain_days}来。",
-        "{weather.rain_days}左右。",
-        "{weather.rain_days} 以上。",
-        "{weather.rain_days}天。",
-        "{weather.rain_days}%。",
-        # I7：廿卅叁仨俩、半/几/数 + 量词
-        "降雨廿天。",
-        "降雨卅天。",
-        "降雨叁天。",
-        "降雨仨天。",
-        "降雨俩天。",
-        "降雨半个月。",
-        "降雨半天。",
-        "降雨数天。",
-        "降雨几次。",
-        "降雨半成。",
-        # 全角、其他书写系统的数字，百分号
-        "降雨２天。",
-        "降雨𝟐天。",
-        "降雨٢天。",
-        "降雨②天。",
-        "降雨Ⅱ天。",
-        "完整率较高%。",
-        "完整率较高％。",
-        # 日期、区间、未引用的标准编号也不许模型自己写
-        "最低气温出现在 2026-12-03。",
-        "最低气温出现在十二月三日。",
-        "pH 6.5–8.5。",
-        "对照 GB 3838-2002。",
-        "对照 GB 11607-1989。",
-    ],
-)
-def test_reviewer_probes_are_rejected(text):
-    ids = [RAIN, TMIN, "weather.tmin_day", "weather.rain_total", WIND, "u1.do.min", "u1.do.below3_minutes"]
-    assert _render(text, *ids) is None
-
-
-def test_odd_text_does_not_crash_and_errors_drop_only_that_sentence(monkeypatch):
-    from huahai_iot_farm import ai_report_llm
-
-    for text in ["°c", "°C°c", "M/S", "", "   ", "\x00", "{", "}{"]:
-        assert _render(text, RAIN) in (None, text.strip())
-    real = ai_report_llm._clean
-
-    def boom(text, letters):
-        if "爆" in text:
-            raise RuntimeError("boom")
-        return real(text, letters)
-
-    monkeypatch.setattr(ai_report_llm, "_clean", boom)
-    out = {
-        "summary": [
-            {"text": "爆{weather.rain_days}。", "evidence_ids": [RAIN]},
-            {"text": "{weather.rain_days}。", "evidence_ids": [RAIN]},
-        ],
-        "risks": [],
-    }
-    got = interpret(PROBE, Fake(out))
-    assert got["state"] == "READY" and [s["text"] for s in got["summary"]] == ["降雨天数 1 天。"]
-
-
-def test_risk_sentence_with_placeholder():
-    assert _render(
-        "{u1.do.below3_minutes}，可能再次缺氧，需核查增氧机。", "u1.do.below3_minutes", risk=True
-    ) == ("塘口A溶解氧低于 3 mg/L 累计时长 130 分钟，可能再次缺氧，需核查增氧机。")
-    assert _render("{u1.do.below3_minutes}。", "u1.do.below3_minutes", risk=True) is None
-
-
-def test_period_mean_temperature_is_evidence():
-    facts = {e["id"]: e for e in evidence({"units": [], "weather": {"temp_mean": "18.9"}})}
-    assert facts["weather.temp_mean"] == {
-        "id": "weather.temp_mean",
-        "label": "期内平均气温",
-        "value": "18.9",
-        "unit": "℃",
-    }
-
-
-# 第三轮：默认拒、白名单放行
-ALL_IDS = [
-    RAIN,
-    TMIN,
-    "weather.tmin_day",
-    "weather.rain_total",
-    WIND,
-    "u1.do.min",
-    "u2.do.min",
-    "u1.completeness",
-]
-RT, DM = "{weather.rain_total}", "{u1.do.min}"
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        # N1：不可见字符、各种空白不能把“紧挨”拆开
-        "十分​钟内溶解氧骤降。",
-        "第一​天溶解氧偏低。",
-        "一下​午溶解氧偏低。",
-        "几​天溶解氧偏低。",
-        "{weather.rain_days}⁠左右。",
-        "{weather.rain_days}\xad多。",
-        "{weather.rain_days}﻿多。",
-        "{weather.rain_days}‍以上。",
-        "第一 天溶解氧偏低。",
-        "第一　天溶解氧偏低。",
-        "十分　钟内骤降。",
-        "{weather.rain_days}\xa0多。",
-        "{weather.rain_days} 天。",
-    ],
-)
-def test_round3_n1_invisible_and_whitespace(text):
-    assert _render(text, *ALL_IDS) is None
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        # N2：白名单词不能借后面的字组成数量
-        "仅十分之一时段缺数。",
-        "第一旬降雨偏多。",
-        "第一小时溶解氧骤降。",
-        "第一夜溶解氧偏低。",
-        "第一场雨后溶解氧偏低。",
-        "第一个月偏低。",
-        "一些天溶解氧偏低。",
-        "同一天降雨。",
-        "一段日溶解氧偏低。",
-    ],
-)
-def test_round3_n2_whitelist_cannot_leak_numbers(text):
-    assert _render(text, *ALL_IDS) is None
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        # N3：繁体、异体、表情、字母、罗马数字
-        "降雨Ⅲ天。",
-        "降雨ⅲ天。",
-        "降雨iii天。",
-        "降雨①天。",
-        "降雨²天。",
-        "降雨3️⃣天。",
-        "降雨🔟天。",
-        "完整率💯。",
-        "降雨皕天。",
-        "降雨倆天。",
-        "降雨弐天。",
-        "降雨壱天。",
-        "降雨廾天。",
-        "降雨㈢天。",
-        "降雨〸天。",
-        "降雨雙日。",
-        "幾天溶解氧偏低。",
-        "數天溶解氧偏低。",
-        "半個月溶解氧偏低。",
-        "气温為負。",
-        "負{weather.tmin}。",
-        "降雨参天。",
-        "降雨 two days。",
-        "水质属III类。",
-        "水质属IV类。",
-        "溶解氧 x2。",
-        "温度∞。",
-        "降雨Ｘ天。",
-        "降雨ⅹ天。",
-        "AI 判断溶解氧偏低。",
-    ],
-)
-def test_round3_n3_variants_emoji_letters(text):
-    assert _render(text, *ALL_IDS) is None
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        # N4：占位符前的约数、比较；占位符后隔连接词的约数
-        f"本期雨量超过{RT}。",
-        f"本期雨量不足{RT}。",
-        f"雨量约{RT}。",
-        f"雨量约为{RT}。",
-        f"雨量近{RT}。",
-        f"日均{RT}。",
-        f"每天{RT}。",
-        f"比上期多{RT}。",
-        f"较上期增加{RT}。",
-        f"最高达{DM}。",
-        f"逾{RT}。",
-        f"将近{RT}。",
-        f"不到{{{RAIN}}}。",
-        f"第{{{RAIN}}}。",
-        f"塘口B{DM}。",
-        f"塘口B溶解氧也低至{DM}。",
-        f"{DM}，高于标准。",
-        f"溶解氧低于{DM}。",
-        f"{DM}及以上。",
-        f"{DM}或更多。",
-        f"{RT}的半数。",
-        f"{RT}的倍数。",
-        f"{DM}，左右波动。",
-    ],
-)
-def test_round3_n4_framing_around_placeholders(text):
-    assert _render(text, *ALL_IDS) is None
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        # M1：相对数量词、日期位置词
-        f"本期{RT}，较上期翻倍。",
-        f"本期{RT}，较上期减半。",
-        f"过半塘口{DM}。",
-        "大半时段溶解氧偏低，需核查。",
-        "双塘溶解氧偏低。",
-        f"{RT}，较往年成倍增加。",
-        "若干天溶解氧偏低。",
-        f"首日出现{{{TMIN}}}。",
-        f"月初出现{{{TMIN}}}。",
-        f"上旬出现{{{TMIN}}}。",
-        f"下旬出现{{{TMIN}}}。",
-        f"期初出现{{{TMIN}}}。",
-        f"次日出现{{{TMIN}}}。",
-        "半数塘口偏低。",
-        "多日溶解氧偏低。",
-        "多次预警。",
-        "连日降雨。",
-        "许多天溶解氧偏低。",
-        "整月溶解氧偏低。",
-        "全天溶解氧偏低。",
-        "双倍雨量。",
-        "加倍降雨。",
-        "持续半月。",
-        "最低气温冰点以下。",
-    ],
-)
-def test_round3_m1_relative_and_date_position_words(text):
-    assert _render(text, *ALL_IDS) is None
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        # M2：占位符后紧跟任何单位（含隔一个括号）
-        "{weather.rain_days}日。",
-        "{weather.rain_days}星期。",
-        "{weather.rain_days}礼拜。",
-        "{weather.rain_total}毫升。",
-        "{weather.tmin}摄氏度。",
-        "{weather.tmin}（度）。",
-        "{weather.rain_total}mm。",
-        "{weather.rain_days}个月。",
-        "{u1.completeness}成。",
-    ],
-)
-def test_round3_m2_unit_after_placeholder(text):
-    assert _render(text, *ALL_IDS) is None
-
-
-def test_round3_m4_length_and_repeats():
-    assert _render("{weather.hazard.1}" * 8 + "。", WIND) is None  # 同一占位符重复
-    assert _render(f"{DM}，{DM}。", "u1.do.min") is None
-    assert _render(f"{DM}{{u2.do.min}}偏低。", "u1.do.min", "u2.do.min") is None  # 两个占位符紧挨
-
-    from huahai_iot_farm import ai_report_llm
-
-    long_label = {
-        "units": [],
-        "weather": {"hazards": [{"day": "2026-11-23", "label": "大风", "text": "说明" * 200}]},
-    }
-    got = interpret(long_label, Fake({"summary": [{"text": "{weather.hazard.1}。", "evidence_ids": [WIND]}]}))
-    assert got["summary"] == [] and ai_report_llm.MAX_RENDERED == 400
-
-
-@pytest.mark.parametrize(
-    "text, ids, expected",
-    [
-        (
-            "本期{weather.rain_days}，{weather.rain_total}，需核查排水情况。",
-            [RAIN, "weather.rain_total"],
-            "本期降雨天数 1 天，期内总雨量 50.6 mm，需核查排水情况。",
-        ),
-        (
-            "{u1.do.min}，较{u2.do.min}偏低。",
-            ["u1.do.min", "u2.do.min"],
-            "塘口A溶解氧最低值 2.6 mg/L（标准下限 3），较塘口B溶解氧最低值 4.8 mg/L（标准下限 3）偏低。",
-        ),
-        (
-            "{u1.do.min}低于{u2.do.min}，需核查增氧。",
-            ["u1.do.min", "u2.do.min"],
-            "塘口A溶解氧最低值 2.6 mg/L（标准下限 3）"
-            "低于塘口B溶解氧最低值 4.8 mg/L（标准下限 3），需核查增氧。",
-        ),
-        (
-            "参照 GB 11607-89 核查，{u1.do.min}，溶解氧数据几乎全部偏低。",
-            ["u1.do.min"],
-            "参照 GB 11607-89 核查，塘口A溶解氧最低值 2.6 mg/L（标准下限 3），溶解氧数据几乎全部偏低。",
-        ),
-        (
-            "一些时段一直少雨，一段时间溶解氧偏低，负责人需进一步核查。",
-            [RAIN],
-            "一些时段一直少雨，一段时间溶解氧偏低，负责人需进一步核查。",
-        ),
-        (
-            "出现{weather.hazard.1}的天气，第一时间需核查塘口A增氧设备。",
-            [WIND],
-            "出现灾害性天气：大风 2026-11-23 瞬时最大风速 33.0 m/s，参照 12 级以上的天气，"
-            "第一时间需核查塘口A增氧设备。",
-        ),
-        ("{u2.ph.range}，pH 稳定。", ["u2.ph.range"], "塘口BpH范围 6.5–8.5，pH 稳定。"),
-    ],
-)
-def test_round3_valid_sentences_still_pass(text, ids, expected):
-    assert _render(text, *ids) == expected

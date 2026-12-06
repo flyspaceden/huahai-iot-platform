@@ -39,9 +39,8 @@ class Spy:
 
     def _chat(self, prompt, body):
         self.calls += 1
-        first = body["evidence"][0]
-        return {"summary": [{"text": "本期数据已汇总", "evidence_ids": [first["id"]]}], "risks": []}, {
-            "prompt_tokens": 11, "completion_tokens": 7}
+        first = next(c for c in body["candidates"] if c["kind"] == "summary")
+        return {"summary": [first["id"]], "risks": []}, {"prompt_tokens": 11, "completion_tokens": 7}
 
 
 class FakeTx:
@@ -267,6 +266,21 @@ def test_saved_result_for_same_input_is_reused(tmp_path):
     assert again.provider.calls == 0 and "farm.ai_report_save_llm" not in again.names()
     assert again.finished["payload"]["ai"] == first.finished["payload"]["ai"]
     assert again.finished["content_sha256"] == first.finished["content_sha256"]
+
+
+def test_model_input_hash_changes_with_prompt_version_and_candidates(tmp_path, monkeypatch):
+    def saved_hash(facts, folder):
+        svc = FakeService(job=JOB, facts=facts, provider=Spy(), root=tmp_path / folder)
+        run_once(svc, ACTOR, ORG)
+        return [c for c in svc.calls if c[0] == "farm.ai_report_save_llm"][-1][3]
+
+    first = saved_hash(PAYLOAD, "a")
+    assert saved_hash(PAYLOAD, "b") == first
+    changed = deepcopy(PAYLOAD)
+    changed["alerts"]["handled"] = changed["alerts"]["total"] - 1  # 候选句变了
+    assert saved_hash(changed, "c") != first
+    monkeypatch.setattr(worker.ai_report_llm, "PROMPT_VERSION", "AI_REPORT_INTERPRETATION_X")
+    assert saved_hash(PAYLOAD, "d") != first
 
 
 def test_content_hash_covers_parties_engine_and_template():
