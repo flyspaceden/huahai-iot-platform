@@ -72,3 +72,14 @@ it('基地里没有塘口也没有地块时如实说明',async()=>{
  expect(await screen.findByText('这个基地还没有塘口或地块')).toBeInTheDocument()
  expect(screen.getByRole('button',{name:'重新读取'})).toBeEnabled()
 })
+it('一口塘加地块时仍自动选中这口塘；只有地块时不自动选，要手选',async()=>{
+ const field={...units[0],unit_id:'30000000-0000-4000-8000-000000000003',unit_type:'FIELD',code:null,name:'荔枝一区'}
+ api.read.mockImplementation(path=>Promise.resolve(String(path).startsWith('/ponds?')?{...directory,items:[{...units[0],unit_type:'POND'},field]}:gatewayPacket()))
+ const view=render(<AdminPondScope station={station} operation="gateways" account={owner}>{()=> <ScopeView/>}</AdminPondScope>)
+ await waitFor(()=>expect(screen.getByLabelText('当前塘口或地块')).toHaveValue(ids.a))
+ view.unmount();window.history.replaceState({},'','/')
+ api.read.mockImplementation(path=>Promise.resolve(String(path).startsWith('/ponds?')?{...directory,items:[field]}:gatewayPacket()))
+ render(<AdminPondScope station={station} operation="gateways" account={owner}>{()=> <ScopeView/>}</AdminPondScope>)
+ await screen.findByRole('option',{name:'地块 · 荔枝一区'});await act(async()=>{})
+ expect(screen.getByLabelText('当前塘口或地块')).toHaveValue('')
+})

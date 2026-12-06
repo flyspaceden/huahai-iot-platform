@@ -53,12 +53,15 @@ export function ScopeBar({ children, end, footer }: { children: ReactNode; end?:
 }
 
 export type PondProbeOperation = 'gateways' | 'sensors' | 'telemetry'
-/** 当前基地有没有可访问的塘（只认在用的塘）。读不到（无权限、网络）时返回 null，不当作“没有”。 */
+/**
+ * 当前基地有没有可访问的塘（只认在用的塘口；地块不算，旧后台不带 unit_type 的按塘口）。读不到（无权限、网络）时返回 null，不当作“没有”。
+ * 落地探测只为“没指定基地时先落到哪个基地”服务：只有地块的基地不当作首选，用户仍可在基地下拉里手选它再选地块。
+ */
 async function hasAccessiblePond(stationId: string, operation: PondProbeOperation, read: (path: string) => Promise<unknown>): Promise<boolean | null> {
   try {
     const result = await read('/ponds?' + new URLSearchParams({ station_id: stationId, operation }))
-    const items = result && typeof result === 'object' && Array.isArray((result as { items?: unknown }).items) ? (result as { items: Array<{ status?: unknown }> }).items : null
-    return items ? items.some(item => item?.status === 'ACTIVE') : null
+    const items = result && typeof result === 'object' && Array.isArray((result as { items?: unknown }).items) ? (result as { items: Array<{ status?: unknown; unit_type?: unknown }> }).items : null
+    return items ? items.some(item => item?.status === 'ACTIVE' && (item.unit_type === undefined || item.unit_type === 'POND')) : null
   } catch { return null }
 }
 
