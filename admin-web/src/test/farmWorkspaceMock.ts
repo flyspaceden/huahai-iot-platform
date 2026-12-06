@@ -16,6 +16,7 @@ const units = [
   { unit_id: uid(31), station_id: uid(11), group_id: uid(21), name: LONG_POND, code: 'YX-E-03', unit_type: 'POND', status: 'ACTIVE', business_timezone: 'Asia/Shanghai', station_name: LONG_STATION, group_name: groups[0].name },
   { unit_id: uid(32), station_id: uid(12), group_id: null, name: '2 号塘', code: null, unit_type: 'POND', status: 'ACTIVE', business_timezone: 'Asia/Shanghai', station_name: '河口试验站', group_name: null },
 ]
+const FIELD = { unit_id: uid(33), station_id: uid(11), group_id: uid(21), name: '荔枝一区', code: null, unit_type: 'FIELD', status: 'ACTIVE', area_value: '12.500', area_unit: '亩', version: 1 }
 const species = [{ species_id: uid(41), name: '南美白对虾（凡纳滨对虾，耐低盐品系 SIS-2026）', category_code: 'AQUACULTURE', status: 'ACTIVE' }]
 const warehouses = [{ warehouse_id: uid(51), name: '东区饲料总仓（含冷链与防潮分区）', warehouse_type: 'BASE', status: 'ACTIVE' }]
 const feedProducts = [{ product_id: uid(61), name: '海大牌南美白对虾膨化配合饲料 3 号（40% 蛋白）', brand: '海大' }]
@@ -37,6 +38,11 @@ function route(method: string, path: string): unknown {
   if (!path.startsWith(org)) return undefined
   const rest = path.slice(org.length).split('?')[0]
   if (rest === '/bootstrap') return { organization: { organization_id: ORG, name: LONG_COMPANY }, member: { user_id: 'me', membership_id: uid(1), role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_reviewer: true, is_company_permission_owner: true, permissions }, stations, groups, units, species, warehouses, feed_products: feedProducts, feed_lots: feedLots, templates: [], capabilities: { counting: true, photo_upload: true, iot_read: true, pond_maps: true }, business_timezones: { [stations[0].station_id]: 'Asia/Shanghai' } }
+  // 地块与基地气象站（样张）：一块地块、它的作物档案、基地气象站的可选测点
+  if (rest === '/pond-maps/options') return { stations: stations.map(({ station_id, name }) => ({ station_id, name })), groups: groups.map(({ group_id, station_id, name }) => ({ group_id, station_id, name })) }
+  if (rest === '/units' && method === 'GET' && path.includes('limit=50')) return { items: [...units.map(unit => ({ ...unit, area_value: '24.000', area_unit: '亩', version: 1 })), FIELD], has_more: false, next_cursor: null }
+  if (rest === `/units/${FIELD.unit_id}/field-profile`) return { unit_id: FIELD.unit_id, crop_code: 'lychee', crop_name: '荔枝', soil_texture: 'LOAM', field_capacity_pct: '32.00', version: 1 }
+  if (/^\/stations\/[^/]+\/weather-sources$/.test(rest)) return { station_id: rest.split('/')[2], station_name: '示例基地', version: 1, point_options: [{ point_id: uid(81), name: '气象站测点 A', metric_codes: [41101, 41117] }, { point_id: uid(82), name: '气象站测点 B', metric_codes: [41102] }], observed: { state: 'CONFIGURED', point_ids: [uid(81)], items: [] }, forecast: { state: 'NOT_CONFIGURED', provider: null }, permissions: { can_configure: true, can_read_weather: true } }
   if (rest === '/overview-settings') return { version: 1, metric_codes: [41206], metric_options: [{ code: 41206, label: '溶氧', unit: 'mg/L' }] }
   if (rest === '/members' && method === 'GET') return { items: rows.map(r => ({ ...r, status: 'ACTIVE', is_company_permission_owner: false })), has_more: false, next_cursor: null }
   if (method !== 'GET') return { ok: true }

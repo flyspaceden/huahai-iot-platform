@@ -19,7 +19,7 @@ type Row = Record<string, unknown>
 type Base = { id: string; code: string; name: string; organizationId: string; status: 'ACTIVE' | 'INACTIVE' | 'MAINTENANCE' }
 const text = (v: unknown) => (typeof v === 'string' ? v : '')
 
-export const INSTALL_STEPS = ['选择塘口', '连接盒子', '自动检测', '确认绑定', '完成'] as const
+export const INSTALL_STEPS = ['选择塘口或地块', '连接盒子', '自动检测', '确认绑定', '完成'] as const
 export type InstallStep = 1 | 2 | 3 | 4 | 5
 
 /** 技术接入页面（旧“新增网关接入”）：向导覆盖不了的情况由运维在这里处理。 */

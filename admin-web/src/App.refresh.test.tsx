@@ -42,7 +42,7 @@ const createOnlyUser: AuthenticatedUser = {
     route_permissions: [{ path: '/api/iot/admin/v1/gateway-onboardings', method: 'POST', permission_code: 'gateway:create', surface: 'BACKEND' }] },
 }
 function pondReads(sensors:Record<string,unknown>[]=[],latest:Record<string,unknown>[]=[]){adminApi.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/ponds?')?{station_id:'10000000-0000-4000-8000-000000000001',items:[{unit_id:pondUnit,station_id:'10000000-0000-4000-8000-000000000001',organization_id:'20000000-0000-4000-8000-000000000001',code:'34',name:'34号塘',status:'ACTIVE'}],read_only:true,has_more:false}:path.startsWith('/ponds/')?{items:[],unit_id:pondUnit,has_more:false,read_only:true,operation:'sensor.read',minimal_relation:true}:path.startsWith('/sensors?')?sensors:path.startsWith('/telemetry/latest?')?latest:path.startsWith('/sensor-model-templates')?{published:[]}:[]))}
-async function selectPond(){await screen.findByRole('option',{name:'34号塘'});fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:pondUnit}})}
+async function selectPond(){await screen.findByRole('option',{name:'塘口 · 34号塘'});fireEvent.change(screen.getByLabelText('当前塘口或地块'),{target:{value:pondUnit}})}
 
 async function signIn() {
   fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
@@ -727,7 +727,7 @@ describe('API 快照刷新', () => {
     expect(document.querySelector('.status-band')).not.toHaveTextContent('尚无观测记录')
     expect(adminApi.read.mock.calls.every(([path])=>!/^\/(?:gateways|sensors|telemetry)(?:[/?]|$)/.test(String(path)))).toBe(true)
     fireEvent.click(screen.getByRole('button',{name:'选择塘口查看采样'}))
-    expect(await screen.findByLabelText('当前塘口')).toHaveValue('')
+    expect(await screen.findByLabelText('当前塘口或地块')).toHaveValue('')
     expect(adminApi.read.mock.calls.every(([path])=>!String(path).startsWith('/telemetry/latest'))).toBe(true)
     await selectPond()
     await waitFor(()=>expect(adminApi.read.mock.calls.some(([path])=>String(path).startsWith('/telemetry/latest?')&&String(path).includes('unit_id='+pondUnit))).toBe(true))
