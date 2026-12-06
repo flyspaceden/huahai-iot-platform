@@ -121,7 +121,7 @@
   - `thumb`：条目第一张图的缩略图文件名，走现有 `GET /knowledge/pathogen-media/{文件名}`；没有图为 null。
   - `detail_available`：条目现在是否还在知识库里（false 时只显示名字，不能点）。`koi` 候选而当前公司不是锦鲤公司时恒为 false，`thumb` 为 null。
   - `report_notice`：锦鲤候选里有国家规定须报告的二类动物疫病时给的黄框文字，否则 null。条件：候选里有 `species_key == "koi"` 且该条目在锦鲤病害库里带 `reportable` 标记（现为 `khv`、`svc`、`cev`、`aeromonas`，后端读资料得到）。原文（一字不改）：`疑似二类动物疫病：照片只能提示疑似，确诊须送检（如 PCR）。疑似时请先向当地农业农村主管部门报告，不要自行用药，不要转移鱼和水。` 带标记的候选里没有病毒类（`category == "virus"`）时去掉“（如 PCR）”，其余不变。**只在详情（3.2、3.4、3.5、3.6 的回包）里有文字，列表里恒为 null**；两端有文字就原样显示黄框，不自己判断。鱼类通用库（`species_key=fish`）的嗜水气单胞菌不出黄框。
-  - 条目详情跳转：`species_key=fish` → 病原详情（用 `entry_id`）；其他 → 品种详情（`species_key` + `entry_id`）。
+  - 条目详情跳转：`species_key=fish` → 病原详情（用 `entry_id`）；`koi` → 锦鲤病害详情（用 `entry_id`；小程序 `/koi/disease/detail/index`，电脑后台用打包的锦鲤库预览）；其他 → 品种详情（`species_key` + `entry_id`）。
 - `review`：没判过为 null。`reviewer_origin`：`COMPANY` | `PLATFORM`。同时有平台和公司的判断时，这里显示平台最新的那条。
 - `caps.retry`：当前这个人能不能点“重新识别”；`koi` 记录而当前公司不是锦鲤公司时为 false。`caps.review`：能不能判对错（有权限且 `state=SUCCEEDED`）。
 - `created_by.name` 对没有 `review` 权限的人、且不是自己发起的记录，仍然返回姓名（同塘同事可见）。不返回手机号。
