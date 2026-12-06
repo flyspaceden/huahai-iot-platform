@@ -656,7 +656,7 @@ WHERE p.oid = to_regprocedure('farm.device_probe_last_data(uuid[])');
 三个迁移都只加或放宽、可重复执行（重复执行只出 NOTICE）；现行 release 与 010–012 兼容（旧代码不调用新函数），
 所以迁移可先于切代码执行。新代码依赖 011 / 012 的函数，**不能先切代码**。
 
-本机实测（旧代码 23f8fd8 跑在已执行 010–012 的库上）：admin、yongxing、曾尉峰按 0.4.2-rc 方式走的 41 步接口与改动前逐条一致。
+本机实测（旧代码 23f8fd8 跑在已执行 010–012 的库上）：admin、yongxing、公司负责人按 0.4.2-rc 方式走的 41 步接口与改动前逐条一致。
 唯一差别：012 放宽了 `farm.phone_in_use_by_other`，旧代码里新微信去绑定一个**已属于别人**的手机号时，不再得到原来的“手机号已被使用”，
 而是被唯一索引拦下、返回 409 `VERSION_CONFLICT`（“记录或有效范围已变化…”），数据不变。所以 **012 紧挨着切代码执行**
 （010、011 可以提前），把这个窗口压到最短。
@@ -734,7 +734,7 @@ WHERE o.state = 'ACTIVE'
   AND (m.membership_id IS NULL OR m.role_code <> 'COMPANY_ADMIN' OR m.status <> 'ACTIVE')
 ORDER BY org.name, b.display_name;
 
--- (b2) 同类参考：微信侧在任负责人（未关联后台账号，如曾尉峰）的成员职责（成员职责不是 COMPANY_ADMIN 时仍是负责人）
+-- (b2) 同类参考：微信侧在任负责人（未关联后台账号，如公司负责人）的成员职责（成员职责不是 COMPANY_ADMIN 时仍是负责人）
 SELECT org.name AS company, b.user_id AS person_id, b.display_name, m.role_code, m.status AS member_status, m.scope_mode
 FROM farm.company_permission_owners p
 JOIN farm.business_users b ON b.user_id = p.user_id
@@ -743,7 +743,7 @@ JOIN iot.organizations org ON org.organization_id = p.organization_id
 WHERE p.state = 'ACTIVE' AND b.linked_admin_user_id IS NULL
 ORDER BY org.name, b.display_name;
 
--- (c) 在用成员与微信侧负责人里没有手机号的人：开通 / 加超管 / 小程序认领都按手机号对人，这些人对不上（含曾尉峰）
+-- (c) 在用成员与微信侧负责人里没有手机号的人：开通 / 加超管 / 小程序认领都按手机号对人，这些人对不上（含公司负责人）
 SELECT org.name AS company, b.user_id AS person_id, b.display_name, m.role_code,
        b.linked_admin_user_id IS NOT NULL AS has_backend_account,
        EXISTS (SELECT 1 FROM farm.wechat_identities w WHERE w.user_id = b.user_id) AS has_wechat,
@@ -805,7 +805,7 @@ done
 - 先执行 10.7 的前提（短信配置、验证器开关两处一致）。电脑短信登录对所有成员开放后，短信配置失效 = 所有成员进不了电脑后台，切代码前再确认一次。
 - **现有人员（设计稿 §11-17）**：不做权限迁移；线上除 admin 外基本没有真实人员，上线时如还有其他人员，**直接删除，但执行前必须把名单给用户确认**。
   所以部署前先跑下面的**只读**名单，把结果交给用户；**用户确认之前不删任何一行**（本文不提供删除语句，删除另行办理）。
-  注意名单里很可能还有 10.7.4 提到的曾尉峰、yongxing（旧后台账号 yongxing 不是成员，但属“除 admin 外的人员”，是否保留由用户定）。
+  注意名单里很可能还有 10.7.4 提到的公司负责人、yongxing（旧后台账号 yongxing 不是成员，但属“除 admin 外的人员”，是否保留由用户定）。
 - 013 会改数据（不可自动还原）：`PHOTO_MANAGER` 成员 → `FARMER`；没有有效公司超级管理员任命的 `COMPANY_ADMIN` 成员 → `MANAGER` + 全公司范围。
   下面的名单第 (b) 项就是这两类人，执行前过目。
 

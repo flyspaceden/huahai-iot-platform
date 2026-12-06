@@ -29,7 +29,7 @@ const N = 36
 const stations = [{ id: uid(11), code: 'YX-E', name: LONG_STATION, organizationId: uid(1), status: 'ACTIVE', source: 'DEVICE' }]
 const approvals = Array.from({ length: N }, (_, i) => ({
   id: `req-${String(i).padStart(4, '0')}`, type: '设备变更', action: ['gateway.activate', 'inspection.finalize', 'iam.role.assign', 'batch.cancel', 'sensor.calibrate'][i % 5],
-  target: `${LONG_STATION}第${i + 1}号网关`, objectId: `obj-${i}`, applicant: i % 2 ? '曾尉峰（东区高位池夜班负责人兼设备维护）' : '陈小红', submittedAt: iso(i * 30), policy: '双人审批',
+  target: `${LONG_STATION}第${i + 1}号网关`, objectId: `obj-${i}`, applicant: i % 2 ? '示例负责人（东区高位池夜班负责人兼设备维护）' : '陈小红', submittedAt: iso(i * 30), policy: '双人审批',
   status: '待审批', rawStatus: statusRaw[i % statusRaw.length], source: 'DEVICE',
 }))
 const advice = Array.from({ length: N }, (_, i) => ({ id: `adv-${i}`, title: `${LONG_POND}溶氧偏低预警后的增氧机开启建议（第${i + 1}条，建议提前三十分钟开启二号叶轮增氧机）`, stationCode: 'YX-E', generatedBy: 'AI', validUntil: iso(-60), reviewStatus: '待审批', rawStatus: statusRaw[i % 3], source: 'AI_DERIVED', evidence: [] }))
@@ -39,7 +39,7 @@ const protocolChanges = Array.from({ length: N }, (_, i) => ({ id: `mcr-${i}`, t
 
 const data = {
   stations, organizations: [{ id: uid(1), name: '阳江永兴水产养殖专业合作社（东区高位池与育苗车间联合运营公司）' }], gateways: [], sensors: [], batches: [],
-  identityUsers: [{ id: uid(5), name: '曾尉峰（东区高位池夜班负责人兼设备维护）' }], approvals, advice, telemetryCorrections: corrections, feedingPlans: [], protocolMetrics: metrics, protocolChanges,
+  identityUsers: [{ id: uid(5), name: '示例负责人（东区高位池夜班负责人兼设备维护）' }], approvals, advice, telemetryCorrections: corrections, feedingPlans: [], protocolMetrics: metrics, protocolChanges,
   moduleAvailability: { approvals: true, advice: true, corrections: true, protocol: true, telemetry: true },
 } as unknown as AdminSnapshot
 
