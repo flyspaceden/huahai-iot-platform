@@ -1,7 +1,8 @@
 -- 回退 081_field_device_context：四个设备登记函数（farm.pond_admin_unit、admin_rpc.pond_options、
 -- farm.pond_point_options、farm.pond_gateway_relations）还原为基线快照 sql/baseline/live_schema_before_20261114.sql
 -- 的原文（只认 POND，pond_admin_unit 的返回没有 unit_type），属主与授权不变；删平台作物管理函数
--- admin_rpc.crop_list / crop_create / crop_update / crop_delete 与内部的 crop_json / crop_write_audit；删表
+-- admin_rpc.crop_list / crop_create / crop_update / crop_delete 与内部的 crop_json / crop_write_audit、
+-- 计数函数 farm.crop_field_counts()；删表
 -- farm.field_profile_events、farm.field_profiles（连同其上的策略），再删作物清单 farm.crops 与触发器函数
 -- farm.field_profiles_require_field()、farm.crops_guard()。地块档案和后台新加的作物随表删除，重新执行 081 后
 -- 地块档案为空、作物清单只剩内置四种。审计日志与幂等记录（iot.audit_logs、iam.idempotency_requests）里
@@ -39,7 +40,7 @@ BEGIN
   FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND p.prokind IN ('f', 'p')
-    AND NOT (n.nspname = 'farm' AND p.proname IN ('field_profiles_require_field', 'crops_guard'))
+    AND NOT (n.nspname = 'farm' AND p.proname IN ('field_profiles_require_field', 'crops_guard', 'crop_field_counts'))
     AND NOT (n.nspname = 'admin_rpc' AND p.proname IN ('crop_list', 'crop_create', 'crop_update', 'crop_delete',
                                                        'crop_json', 'crop_write_audit'))
     AND p.prosrc ~ '(field_profile|farm\.crops)';
@@ -179,6 +180,7 @@ DROP FUNCTION IF EXISTS admin_rpc.crop_create(text, jsonb);
 DROP FUNCTION IF EXISTS admin_rpc.crop_list();
 DROP FUNCTION IF EXISTS admin_rpc.crop_json(text);
 DROP FUNCTION IF EXISTS admin_rpc.crop_write_audit(uuid, text, character, jsonb, text, jsonb, jsonb);
+DROP FUNCTION IF EXISTS farm.crop_field_counts();
 
 -- ── 删地块档案两张表、作物清单（地块档案外键引用作物清单，先删档案）与触发器函数 ─────────────────
 DROP TABLE IF EXISTS farm.field_profile_events;

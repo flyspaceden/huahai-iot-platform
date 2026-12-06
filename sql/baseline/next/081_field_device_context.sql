@@ -24,8 +24,8 @@
 --                                    触发器 field_profiles_require_field（函数 farm.field_profiles_require_field()）：
 --                                    单元不是 FIELD 时拒绝写入（HUAI_REASON:FIELD_PROFILE_UNIT_NOT_FIELD）。
 --                                    授 huahai_farm_runtime：SELECT / INSERT / UPDATE。
---                                    另给 huahai_admin_rpc_owner：SELECT (crop_code) + 只读策略 crop_usage_count
---                                    （USING true），只为作物管理页数“几个地块在用”（所有公司合计，只给数字）。
+--                                    后台函数属主 huahai_admin_rpc_owner 不能直接读这张表；作物管理页的“几个地块在用”
+--                                    经下面的 farm.crop_field_counts() 取（所有公司合计，只给数字）。
 --   farm.field_profile_events        修改记录，只追加（farm.reject_history_mutation）：event_id bigserial、organization_id、
 --                                    unit_id、version、before_value（第一次填写为空）、after_value、actor、created_at；
 --                                    UNIQUE(organization_id, unit_id, version)。授 huahai_farm_runtime：SELECT / INSERT、
@@ -42,6 +42,9 @@
 --                                                            CROP_BUILTIN；版本不对 VERSION_CONFLICT；重名 CROP_NAME_TAKEN
 --   admin_rpc.crop_delete(crop_code, expected_version, command)
 --                                                            内置 CROP_BUILTIN；有地块在用 CROP_IN_USE
+--   内部计数（照 016 farm.role_member_counts / 070 farm.insurer_grant_unit_rows：属主 huahai_owner，SECURITY DEFINER，
+--     search_path=pg_catalog，REVOKE PUBLIC，只授 EXECUTE 给 huahai_admin_rpc_owner）：
+--     farm.crop_field_counts() → TABLE(crop_code, field_count)：每种作物的地块档案数（所有公司合计）。
 --   内部（不授任何运行角色）：admin_rpc.crop_json(crop_code)（单行返回形状）、
 --     admin_rpc.crop_write_audit(...)（同 070 admin_rpc.insurer_write_audit，只是对象编号是作物编码文本）。
 --   幂等与审计同 070：admin_rpc.insurer_command_key（command_id → sha256('<route_key>:'||command_id)，否则
@@ -66,7 +69,8 @@
 --
 -- 依赖 077（顺序前置）、farm.reject_history_mutation()（007）、016（admin_rpc.role_settings_actor）、
 -- 070（admin_rpc.insurer_command_key）。不依赖 078–080：和第 1 期谁先上线都行。
--- 注意：本文件改版（作物清单）前的 081 只在本机测试库执行过、没有上线；执行过旧版的库先用回退脚本退掉再执行本文件。
+-- 注意：本文件改版（作物清单）前的 081 只在本机测试库执行过、没有上线；执行过旧版的库（farm.field_profiles 带
+-- crop_name 列）开头直接报错，先用回退脚本退掉再执行本文件。
 -- 不在历史投影函数指纹契约内。可重复执行。回退：sql/baseline/next/rollback/081_field_device_context_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -78,6 +82,17 @@ BEGIN
   IF to_regclass('iam.insurer_display_accounts') IS NULL
      OR to_regprocedure('farm.insurer_display_view()') IS NULL THEN
     RAISE EXCEPTION '081 被拒绝：077 尚未执行，先执行 077' USING ERRCODE = '55000';
+  END IF;
+END $$;
+
+-- 前置检查：执行过旧版 081 的本机库（地块档案带 crop_name 列）不能就地升级
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+             WHERE a.attrelid = to_regclass('farm.field_profiles') AND a.attname = 'crop_name'
+               AND a.attnum > 0 AND NOT a.attisdropped) THEN
+    RAISE EXCEPTION '081 被拒绝：库里是旧版 081 的地块档案表（带 crop_name），先执行回退 rollback/081_field_device_context_down.sql 再执行本文件'
+      USING ERRCODE = '55000';
   END IF;
 END $$;
 
@@ -141,7 +156,8 @@ GRANT INSERT (name, created_by, updated_by),
 CREATE TABLE IF NOT EXISTS farm.field_profiles (
     organization_id uuid NOT NULL,
     unit_id uuid NOT NULL,
-    crop_code text NOT NULL CONSTRAINT field_profiles_crop_code_fkey REFERENCES farm.crops(crop_code),
+    crop_code text NOT NULL CONSTRAINT field_profiles_crop_code_fkey
+      REFERENCES farm.crops(crop_code) ON DELETE RESTRICT,
     soil_texture text,
     field_capacity_pct numeric(5,2),
     version bigint NOT NULL DEFAULT 1,
@@ -188,10 +204,6 @@ DROP POLICY IF EXISTS company_boundary ON farm.field_profiles;
 CREATE POLICY company_boundary ON farm.field_profiles
   USING (organization_id = farm.company()) WITH CHECK (organization_id = farm.company());
 GRANT SELECT, INSERT, UPDATE ON TABLE farm.field_profiles TO huahai_farm_runtime;
--- 作物管理页数“几个地块在用”：后台函数属主只读作物编码一列，跨公司只出合计数字
-GRANT SELECT (crop_code) ON TABLE farm.field_profiles TO huahai_admin_rpc_owner;
-DROP POLICY IF EXISTS crop_usage_count ON farm.field_profiles;
-CREATE POLICY crop_usage_count ON farm.field_profiles FOR SELECT TO huahai_admin_rpc_owner USING (true);
 
 -- ── 地块档案修改记录（只追加）─────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS farm.field_profile_events (
@@ -251,7 +263,18 @@ ALTER FUNCTION admin_rpc.crop_write_audit(uuid, text, character, jsonb, text, js
   OWNER TO huahai_admin_rpc_owner;
 REVOKE ALL ON FUNCTION admin_rpc.crop_write_audit(uuid, text, character, jsonb, text, jsonb, jsonb) FROM PUBLIC;
 
--- 内部：返回形状；field_count = 用它的地块档案数（所有公司合计，只给数字）
+-- 内部计数：每种作物的地块档案数（所有公司合计，只给数字；照 016 farm.role_member_counts，不授任何运行角色）
+CREATE OR REPLACE FUNCTION farm.crop_field_counts() RETURNS TABLE(crop_code text, field_count bigint)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT f.crop_code, count(*) FROM farm.field_profiles f GROUP BY f.crop_code
+$$;
+ALTER FUNCTION farm.crop_field_counts() OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.crop_field_counts() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.crop_field_counts() TO huahai_admin_rpc_owner;
+
+-- 内部：返回形状；field_count 取自 farm.crop_field_counts()
 CREATE OR REPLACE FUNCTION admin_rpc.crop_json(p_crop_code text) RETURNS jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog'
@@ -259,7 +282,8 @@ CREATE OR REPLACE FUNCTION admin_rpc.crop_json(p_crop_code text) RETURNS jsonb
   SELECT jsonb_build_object(
     'crop_code', c.crop_code, 'name', c.name, 'builtin', c.builtin, 'status', c.status,
     'sort_order', c.sort_order, 'version', c.version,
-    'field_count', (SELECT count(*) FROM farm.field_profiles f WHERE f.crop_code = c.crop_code))
+    'field_count', coalesce((SELECT n.field_count FROM farm.crop_field_counts() n
+                             WHERE n.crop_code = c.crop_code), 0))
   FROM farm.crops c WHERE c.crop_code = p_crop_code
 $$;
 ALTER FUNCTION admin_rpc.crop_json(text) OWNER TO huahai_admin_rpc_owner;
@@ -375,7 +399,8 @@ ALTER FUNCTION admin_rpc.crop_update(text, jsonb, bigint, jsonb) OWNER TO huahai
 REVOKE ALL ON FUNCTION admin_rpc.crop_update(text, jsonb, bigint, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION admin_rpc.crop_update(text, jsonb, bigint, jsonb) TO huahai_admin_login;
 
--- 有地块在用只能停用：先查一遍给出明确原因，外键（RESTRICT）兜住并发新加的地块档案
+-- 有地块在用只能停用：先经 farm.crop_field_counts() 查一遍给出明确原因，外键（ON DELETE RESTRICT）兜住
+-- 并发新加的地块档案（foreign_key_violation 同样报 CROP_IN_USE）
 CREATE OR REPLACE FUNCTION admin_rpc.crop_delete(
     p_crop_code text, p_expected_version bigint, command_value jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
@@ -401,7 +426,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
   IF item.version <> p_expected_version THEN RAISE EXCEPTION 'HUAI_REASON:VERSION_CONFLICT'; END IF;
   IF item.builtin THEN RAISE EXCEPTION 'HUAI_REASON:CROP_BUILTIN'; END IF;
-  IF EXISTS (SELECT 1 FROM farm.field_profiles f WHERE f.crop_code = p_crop_code) THEN
+  IF EXISTS (SELECT 1 FROM farm.crop_field_counts() n WHERE n.crop_code = p_crop_code) THEN
     RAISE EXCEPTION 'HUAI_REASON:CROP_IN_USE';
   END IF;
   before_value := admin_rpc.crop_json(p_crop_code);

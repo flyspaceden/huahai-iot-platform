@@ -243,6 +243,11 @@ def test_field_profile_only_for_fields_and_rollback(tx):
         None,
     )
     assert crop_functions(tx) == []
+    assert tx.execute(
+        "SELECT to_regprocedure('admin_rpc.crop_json(text)'),"
+        "to_regprocedure('admin_rpc.crop_write_audit(uuid,text,character,jsonb,text,jsonb,jsonb)'),"
+        "to_regprocedure('farm.crop_field_counts()')"
+    ).fetchone() == (None, None, None)
 
 
 def test_rollback_refused_while_a_box_sits_on_a_field(tx):
@@ -443,3 +448,43 @@ def test_crops_are_read_only_for_runtime_and_functions_are_platform_only(tx):
             (fn, fn),
         ).fetchone()
         assert (public_execute, runtime_execute) == (False, False), fn
+
+
+def test_crop_field_counts_is_only_for_the_platform_function_owner(tx):
+    run_migration(tx, "081_field_device_context.sql")
+    fn = "farm.crop_field_counts()"
+    assert tx.execute(
+        "SELECT has_function_privilege('huahai_farm_runtime',%s::regprocedure,'EXECUTE'),"
+        "has_function_privilege('huahai_admin_login',%s::regprocedure,'EXECUTE'),"
+        "EXISTS(SELECT 1 FROM pg_proc p, aclexplode(p.proacl) a WHERE p.oid=%s::regprocedure "
+        "AND a.grantee=0 AND a.privilege_type='EXECUTE'),"
+        "has_function_privilege('huahai_admin_rpc_owner',%s::regprocedure,'EXECUTE')",
+        (fn, fn, fn, fn),
+    ).fetchone() == (False, False, False, True)
+    # 后台函数属主不再能直接读地块档案表
+    assert not tx.execute(
+        "SELECT has_any_column_privilege('huahai_admin_rpc_owner','farm.field_profiles','SELECT')"
+    ).fetchone()[0]
+
+
+def test_rollback_refused_while_another_function_uses_crops(tx):
+    """依赖守卫也认只引用作物清单的函数。"""
+    run_migration(tx, "081_field_device_context.sql")
+    tx.execute(
+        "CREATE FUNCTION farm.test_081_uses_crops() RETURNS bigint LANGUAGE sql "
+        "AS 'SELECT count(*) FROM farm.crops'"
+    )
+    with (
+        pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="test_081_uses_crops"),
+        tx.transaction(),
+    ):
+        run_migration(tx, "rollback/081_field_device_context_down.sql")
+
+
+def test_081_refuses_an_old_shape_field_profiles_table(tx):
+    """执行过旧版 081（地块档案带 crop_name）的本机库：直接报错，要求先回退。"""
+    tx.execute(
+        "CREATE TABLE farm.field_profiles(organization_id uuid, unit_id uuid, crop_code text, crop_name text)"
+    )
+    with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="先执行回退"), tx.transaction():
+        run_migration(tx, "081_field_device_context.sql")
