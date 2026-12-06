@@ -197,7 +197,12 @@ def _interpret(service, actor_id, organization_id, job, facts):
     if provider is None:
         # AI 未开启：不记、不调，ai.state = OFF
         return ai_report_llm.interpret(facts, None)
-    candidates = ai_report_llm.conclusions(facts)
+    try:
+        candidates = ai_report_llm.conclusions(facts)
+    except Exception as error:
+        # 候选句出错：按 AI 失败处理，报告照常生成（写“本期未生成 AI 解读”），不调模型
+        _log.warning("AI 分析候选句生成出错：%s", type(error).__name__)
+        return _ai_failed()
     if not candidates:
         # 没有候选句：interpret 不发请求，直接 REJECTED
         return ai_report_llm.interpret(facts, provider)

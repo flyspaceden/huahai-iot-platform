@@ -98,7 +98,7 @@ def test_withheld_sections_leave_no_numbering_gap_or_weather_traces(tmp_path, pa
     payload.pop("alerts")
     payload.pop("weather")
     payload["missing"] = ["2 号塘 11-25 完整率低于 95%"]
-    payload["review"] = ["溶解氧低于 3 mg/L 1 次（2 号塘，11-24）"]
+    payload["review"] = ["溶解氧低于 3 mg/L 1 天（2 号塘，11-24）"]
     payload["standards"] = [{"code": "GB 11607-89", "name": "渔业水质标准", "use": "溶解氧、pH"}]
     payload["photos"] = [
         {"asset_id": "bad", "taken_at": f"2026-12-0{i} 08:00", "unit": "1 号塘"} for i in range(1, 10)
@@ -197,9 +197,36 @@ def test_selected_conclusions_render_with_pond_names(tmp_path, payload):
     flat = "".join(text_of(out).split())
     first = flat.index("本期预警6次，都已处理。")
     second = flat.index("2号塘溶解氧有1天出现低于3mg/L的读数（11-24），最低2.6mg/L，累计2小时10分，")
-    third = flat.index("各塘溶解氧最低值中，2号塘最低，为2.6mg/L。")
+    third = flat.index("各塘溶解氧最低值中，2号塘最低，为2.6mg/L，各塘按各自有效天数统计（见水质表）。")
     assert first < second < third
     assert flat.index("5号塘pH有超出6.5–8.5的日子，需核查该塘水体pH变化情况。") < flat.index(
         "2号塘本期有溶解氧低于3mg/L的时段，可能出现缺氧，需核查增氧设备运行情况。"
     )
     assert "编造" not in flat and "塘口B" not in flat
+
+
+def test_below3_cell_shows_days_even_without_duration(tmp_path, payload):
+    """低于 3 的读数算不出时长（单条读数、前后断数）时，表格照样写出日期，与 AI 句子对得上。"""
+    from huahai_iot_farm.ai_report_pdf import _below3
+
+    assert _below3({"below3_minutes": 0, "below3_days": ["2026-12-16"]}) == "12-16 有读数，时长未计"
+    assert _below3({"below3_minutes": 0, "below3_days": []}) == "无"
+    assert _below3({"below3_minutes": 130, "below3_days": ["2026-11-24"]}) == "11-24 共 2 小时 10 分"
+    assert _below3({"below3_minutes": None}) == "无数据"
+    payload["water"]["units"][0]["do"].update(min="3.0", below3_minutes=0, below3_days=["2026-12-16"])
+    out = tmp_path / "b.pdf"
+    render(
+        payload,
+        out,
+        variant="INSURER",
+        party="示例保险公司",
+        report_no="AIR-M01-20261117-3FA9C1",
+        version=1,
+        generated_at=AT,
+        regenerated=False,
+        photo_root=None,
+    )
+    lines = text_of(out).splitlines()
+    # 窄列里会折行：日期在上一行，“有读数，时长未计”在下一行
+    at = lines.index("有读数，时长未计")
+    assert lines[at - 2] == "12-16" and lines[at - 1].startswith("1 号塘 30 天 6.8 / 3.0")

@@ -3,17 +3,21 @@
 2026-12-05 用户决定：句子全部由程序按快照里的事实写好，模型只负责挑选和排序。
 每条候选句只有在它说的事在数据里确实成立时才生成；句中的比较、计数、“最低的塘口”都由程序算出。
 印到报告上的永远是程序写的原句，模型返回的任何文字都不会印出来。
+
+数据不全时的统一写法（设计稿 §6.6）：小结里由逐日序列得出的句子，所用序列的有效天数少于本期天数时，
+句末一律带“，按 N 天有效数据”；序列整期没有数据时，相关句子不生成。
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from . import ai_report_standards as std
-from .ai_report_facts import HAZARD_RAIN, LOW_RATE, MISSING_DAYS_SHOWN, WEATHER_LABEL
+from .ai_report_facts import HAZARD_RAIN, LOW_RATE, MISSING_DAYS_SHOWN, NO_STATION, WEATHER_LABEL
 from .ai_report_rain import rain_grade
 from .ai_report_stats import wind_grade, wind_grade_text
 from .pond_map_provider import bounded_https
@@ -22,8 +26,16 @@ from .quality_report_llm import BailianReportAnalysis
 PROMPT_VERSION = "AI_REPORT_INTERPRETATION_4"
 MAX_ITEMS = 4  # 小结、风险提示各最多 4 条（PDF 版面按此设计）
 KINDS = {"summary": "summary", "risks": "risk"}  # 输出里的列表名 → 候选句类别
+_LOG = logging.getLogger(__name__)
 _KEY = re.compile(r"[A-Za-z0-9_]{1,32}\Z")
+_ALIAS = re.compile(r"塘口[A-Z]{1,3}\Z")
+_LIMIT = Decimal("1e9")  # 超出这个量级的数当作坏数据
 _WATER = std.STANDARDS["WATER"][0]
+# 标准原文（GB 11607-89 溶解氧条款后半句），引号里只放原文
+_DO_FLOOR_TEXT = f"“其余任何时候不得低于 {std.DO_FLOOR} mg/L”"
+# 溶解氧日判定的转述（不加引号）
+_DO_DAY_RULE = f"一天中 {std.DO_HOURS} 小时以上大于 {std.DO_MOST} mg/L 的要求"
+_RAIN_ORDER = {name: index for index, (_lower, name) in enumerate(std.RAIN_GRADES)}
 
 PROMPT = """你是养殖基地报告的辅助分析员，只返回JSON，不返回其他文字。
 输入的candidates是程序已按本期实测数据写好的句子，每项有id、kind、text：kind为summary的是小结候选，kind为risk的是风险提示候选。
@@ -39,19 +51,27 @@ PROMPT = """你是养殖基地报告的辅助分析员，只返回JSON，不返�
 
 
 def _num(value) -> Decimal | None:
-    """快照里的数（字符串或数字）转 Decimal；空值、布尔值、解析不了的返回 None。"""
+    """快照里的数（字符串或数字）转 Decimal；空值、布尔值、解析不了的、量级离谱的返回 None。"""
     if type(value) not in (int, float, str):
         return None
     try:
         out = Decimal(str(value).strip())
     except (InvalidOperation, ValueError):
         return None
-    return out if out.is_finite() else None
+    return out if out.is_finite() and abs(out) < _LIMIT else None
 
 
 def _count(value) -> int | None:
     """天数、次数等计数：只认非负整数。"""
-    return value if type(value) is int and value >= 0 else None
+    return value if type(value) is int and 0 <= value < _LIMIT else None
+
+
+def _list(value) -> list:
+    return value if type(value) is list else []
+
+
+def _dict(value) -> dict:
+    return value if type(value) is dict else {}
 
 
 def _shown(value) -> str:
@@ -60,8 +80,10 @@ def _shown(value) -> str:
 
 
 def _md(day) -> str | None:
+    if type(day) is not str:
+        return None
     try:
-        return date.fromisoformat(str(day)).strftime("%m-%d")
+        return date.fromisoformat(day).strftime("%m-%d")
     except ValueError:
         return None
 
@@ -84,6 +106,20 @@ def _who(aliases: list[str], total: int) -> str:
     return "、".join(aliases)
 
 
+def _basis(have: int, total: int | None) -> str:
+    """有效天数少于本期天数时的句末说明。"""
+    return f"，按 {have} 天有效数据" if total and have < total else ""
+
+
+def _period_days(payload: dict) -> int | None:
+    period = _dict(payload.get("period"))
+    try:
+        start, end = date.fromisoformat(str(period.get("start"))), date.fromisoformat(str(period.get("end")))
+    except ValueError:
+        return None
+    return (end - start).days + 1 if end >= start else None
+
+
 # ---------- 候选句 ----------
 
 
@@ -99,47 +135,46 @@ def conclusions(payload: dict) -> list[dict]:
         out.append({"id": identifier, "kind": kind, "text": text, "evidence_ids": refs, "priority": priority})
 
     aliases = {}
-    for unit in payload.get("units") or []:
+    for unit in _list(payload.get("units")):
         if (type(unit) is dict and type(unit.get("key")) is str and _KEY.fullmatch(unit["key"])
-                and type(unit.get("alias")) is str and unit["alias"].strip()):
-            aliases[unit["key"]] = unit["alias"].strip()
+                and type(unit.get("alias")) is str and _ALIAS.fullmatch(unit["alias"])):
+            aliases[unit["key"]] = unit["alias"]
+    total_days = _period_days(payload)
 
-    _period(payload.get("period"), add)
-    _weather(payload.get("weather"), add)
+    _period(_dict(payload.get("period")), add)
+    silent = False  # 已授权的类别里有没有整期无数据的（塘口或气象站）
+    if "weather" in payload:
+        silent |= _weather(payload["weather"], total_days, NO_STATION in _list(payload.get("missing")), add)
     if "water" in payload:
-        _water(payload["water"], aliases, add)
+        silent |= _water(payload["water"], aliases, total_days, add)
     _completeness(payload.get("completeness"), aliases, "weather" in payload, add)
     _alerts(payload.get("alerts"), add)
 
     has_data = any(type(payload.get(k)) is dict for k in ("weather", "water", "alerts", "completeness"))
-    if has_data and not any(item["kind"] == "risk" for item in out):
+    if has_data and not silent and not any(item["kind"] == "risk" for item in out):
         add("no_risk", "risk", 99, "按本期已有的实测数据，暂无需核查的风险事项。", [])
     out.sort(key=lambda item: item["priority"])
     return out
 
 
 def _period(period, add):
-    if type(period) is not dict or not period.get("data_from"):
+    """本期数据自 X 起：与 PDF 第一节同一写法，不推算缺了几天（气象按 20 时分日，差几个小时说不准）。"""
+    if not period.get("data_from"):
         return
     try:
         start = date.fromisoformat(str(period.get("start")))
         since = date.fromisoformat(str(period["data_from"]))
     except ValueError:
         return
-    gap = (since - start).days
-    if gap > 0:
-        add("late_start", "summary", 5,
-            f"本期数据自 {since.month} 月 {since.day} 日起，期初 {gap} 天没有合格读数，统计不含这些日子。",
+    if since > start:
+        add("late_start", "summary", 5, f"本期数据自 {since.month} 月 {since.day} 日起。",
             ["period.data_from"])
 
 
 def _daily(weather: dict, name: str) -> list[tuple[str, Decimal, str]]:
     """气象逐日序列 → [(MM-DD, 数值, 快照写法)]，跳过没有数据的日子。"""
-    days, values = weather.get("days"), weather.get(name)
-    if type(days) is not list or type(values) is not list:
-        return []
     rows = []
-    for day, value in zip(days, values, strict=False):
+    for day, value in zip(_list(weather.get("days")), _list(weather.get(name)), strict=False):
         if type(value) is dict:  # 日雨量是 {"mm", "incomplete"}
             value = value.get("mm")
         number, label = _num(value), _md(day)
@@ -154,107 +189,142 @@ def _hits(hits: list[tuple[str, str]], unit: str) -> str:
     return shown + ("等" if len(hits) > MISSING_DAYS_SHOWN else "")
 
 
-def _weather(weather, add):
-    """气象：降雨、大雨及以上、风力等级、高温日、气温范围；判法与灾害性天气表相同（同一组函数和线）。"""
-    if type(weather) is not dict:
-        return
-    rain_code, wind_code, hot_code = (std.STANDARDS[k][0] for k in ("RAIN", "WIND", "HOT"))
+def _when(series: list[tuple[str, Decimal, str]], value: Decimal) -> str:
+    """极值出现的日子：只有一天写“MM-DD”，多天写“MM-DD 等 N 天”（MM-DD 为第一次出现）。"""
+    days = [day for day, number, _text in series if number == value]
+    return days[0] + (f" 等 {len(days)} 天" if len(days) > 1 else "")
 
+
+def _weather(weather, total_days, no_station, add) -> bool:
+    """气象：降雨、雨量等级、风力等级、高温日、气温；判法与灾害性天气表相同。返回气象站是否整期无数据。"""
+    if type(weather) is not dict:
+        if not no_station:  # 有站但整期没数据；基地没有气象站时不提
+            add("no_weather", "risk", 55, f"{WEATHER_LABEL}本期无数据，需核查设备在线情况。", ["weather"])
+        return True
+    rain_code, wind_code, hot_code = (std.STANDARDS[k][0] for k in ("RAIN", "WIND", "HOT"))
+    rain, wind, tmax, tmin = (_daily(weather, k) for k in ("rain", "wind_max", "tmax", "tmin"))
+
+    # 雨
     total, rain_days = _num(weather.get("rain_total")), _count(weather.get("rain_days"))
-    if total is not None and rain_days is not None:
+    if rain and total is not None and rain_days is not None:
+        basis = _basis(len(rain), total_days)
         if rain_days > 0:
             add("rain_total", "summary", 25,
-                f"本期降雨 {rain_days} 天，总雨量 {_shown(weather['rain_total'])} mm。",
+                f"本期降雨 {rain_days} 天，总雨量 {_shown(weather['rain_total'])} mm{basis}。",
                 ["weather.rain_days", "weather.rain_total"])
-        elif total == 0:
-            add("rain_none", "summary", 70, "本期气象站没有记录到降雨。", ["weather.rain_total"])
-
+        elif total == 0 and all(rain_grade(mm) is None for _d, mm, _t in rain):  # 逐日也确实都没雨
+            add("rain_none", "summary", 70, f"本期气象站没有记录到降雨{basis}。", ["weather.rain_total"])
     heavy: dict[str, list[tuple[str, str]]] = {}
-    for day, mm, text in _daily(weather, "rain"):
+    for day, mm, text in rain:
         grade = rain_grade(mm)
         if grade in HAZARD_RAIN:
             heavy.setdefault(grade, []).append((day, text))
-    for grade, hits in heavy.items():
+    for grade in sorted(heavy, key=lambda name: -_RAIN_ORDER[name]):  # 重的等级在前
+        hits = heavy[grade]
         add(f"rain_grade:{grade}", "summary", 20,
-            f"本期日雨量达到{grade}等级的有 {len(hits)} 天（{_hits(hits, 'mm')}），依据 {rain_code}。",
-            ["weather.rain"])
+            f"本期日雨量为{grade}的有 {len(hits)} 天（{_hits(hits, 'mm')}），依据 {rain_code}"
+            f"{_basis(len(rain), total_days)}。", ["weather.rain"])
     if heavy:
         count = sum(len(hits) for hits in heavy.values())
         add("rain_heavy_risk", "risk", 30,
             f"本期有 {count} 天日雨量达到大雨及以上，可能造成塘口水位上涨，需核查排水和防逃设施。",
             ["weather.rain"])
 
+    # 风
     windy: dict[tuple[int, str], list[tuple[str, str]]] = {}
-    for day, speed, text in _daily(weather, "wind_max"):
+    for day, speed, text in wind:
         level = wind_grade(speed)
         if level is not None:
             windy.setdefault((level, wind_grade_text(speed)), []).append((day, text))
-    for (_level, grade), hits in sorted(windy.items()):  # “12 级”排在“12 级以上”前面
+    for (_level, grade), hits in sorted(windy.items(), reverse=True):  # 风大的在前
         add(f"wind_grade:{grade.replace(' ', '')}", "summary", 30,
-            f"本期日瞬时最大风速参照 {grade}的有 {len(hits)} 天（{_hits(hits, 'm/s')}），依据 {wind_code}。",
-            ["weather.wind_max"])
+            f"本期日瞬时最大风速参照 {grade}的有 {len(hits)} 天（{_hits(hits, 'm/s')}），依据 {wind_code}"
+            f"{_basis(len(wind), total_days)}。", ["weather.wind_max"])
     six, six_speed = std.WIND_GRADES[0]
     if windy:
         count = sum(len(hits) for hits in windy.values())
         add("wind_risk", "risk", 35,
             f"本期有 {count} 天瞬时最大风速参照 {six} 级及以上，需核查增氧机、塘埂等设施有无受损。",
             ["weather.wind_max"])
-    else:
-        peak = weather.get("wind_max_period") if type(weather.get("wind_max_period")) is dict else {}
-        speed, day = _num(peak.get("value")), _md(peak.get("day"))
-        if speed is not None and day is not None and wind_grade(speed) is None:
-            add("wind_calm", "summary", 65,
-                f"本期瞬时最大风速 {_shown(peak['value'])} m/s（{day}），"
-                f"低于 {six} 级风下限 {six_speed} m/s。",
-                ["weather.wind_max"])
+    elif wind:
+        top = max(speed for _day, speed, _text in wind)
+        shown = next(text for _day, speed, text in wind if speed == top)
+        add("wind_calm", "summary", 65,
+            f"本期瞬时最大风速 {shown} m/s（{_when(wind, top)}），低于 {six} 级风下限 {six_speed} m/s"
+            f"{_basis(len(wind), total_days)}。", ["weather.wind_max"])
 
-    hot = [day for day, value, _text in _daily(weather, "tmax") if value >= std.HOT_DAY]
+    # 高温日
+    hot = [day for day, value, _text in tmax if value >= std.HOT_DAY]
     if hot:
         add("hot_days", "summary", 32,
             f"本期日最高气温达到 {std.HOT_DAY} ℃ 的高温日有 {len(hot)} 天（{_day_list(hot)}），"
-            f"依据 {hot_code}。",
-            ["weather.tmax"])
+            f"依据 {hot_code}{_basis(len(tmax), total_days)}。", ["weather.tmax"])
         add("hot_risk", "risk", 40,
             f"本期有 {len(hot)} 天高温日，可能使塘口水温升高、溶解氧下降，需核查增氧安排。", ["weather.tmax"])
 
-    # 没有任何灾害性天气：与 PDF 第三节“本期没有达到灾害性天气标准的日子”同一条件
-    if weather.get("hazards") == [] and not (heavy or windy or hot):
-        add("no_hazard", "summary", 28, "本期没有达到灾害性天气标准的日子。", ["weather.hazards"])
+    # 没有任何灾害性天气：气温、风、雨三条序列都有数据才写；按三条都有数据的天数说明
+    if not (heavy or windy or hot) and rain and wind and tmax:
+        both = {d for d, _n, _t in rain} & {d for d, _n, _t in wind} & {d for d, _n, _t in tmax}
+        if both:
+            add("no_hazard", "summary", 28,
+                f"本期没有达到灾害性天气标准的日子{_basis(len(both), total_days)}。", ["weather.hazards"])
 
-    high, low = weather.get("tmax_period"), weather.get("tmin_period")
-    if type(high) is dict and type(low) is dict:
-        values = (_num(high.get("value")), _num(low.get("value")), _md(high.get("day")), _md(low.get("day")))
-        hd, ld = values[2], values[3]
-        if None not in values:
-            mean = _num(weather.get("temp_mean"))
-            tail = f"，平均 {_shown(weather['temp_mean'])} ℃" if mean is not None else ""
-            add("air_temp", "summary", 55,
-                f"本期气温最高 {_shown(high['value'])} ℃（{hd}），"
-                f"最低 {_shown(low['value'])} ℃（{ld}）{tail}。",
-                ["weather.tmax", "weather.tmin"] + (["weather.temp_mean"] if mean is not None else []))
+    # 气温范围
+    # 日最高、日最低来自同一条气温序列，天数应当一样；对不上时不写，免得两个数按不同天数算
+    if tmax and tmin and {d for d, _n, _t in tmax} == {d for d, _n, _t in tmin}:
+        high = max(value for _d, value, _t in tmax)
+        low = min(value for _d, value, _t in tmin)
+        high_text = next(t for _d, v, t in tmax if v == high)
+        low_text = next(t for _d, v, t in tmin if v == low)
+        mean = _num(weather.get("temp_mean"))
+        tail = f"，平均 {_shown(weather['temp_mean'])} ℃" if mean is not None else ""
+        add("air_temp", "summary", 55,
+            f"本期气温最高 {high_text} ℃（{_when(tmax, high)}），最低 {low_text} ℃（{_when(tmin, low)}）"
+            f"{tail}{_basis(len(tmax), total_days)}。",
+            ["weather.tmax", "weather.tmin"] + (["weather.temp_mean"] if mean is not None else []))
+    return False
 
 
-def _water(water, aliases, add):
-    """水质：各塘溶解氧低于 3、达标天数、最低的塘口、pH、水温范围、整期无数据。"""
+def _water(water, aliases, total_days, add) -> bool:
+    """水质：各塘溶解氧低于 3、日判定、最低的塘口、pH、水温范围、整期无数据。返回是否有塘整期无数据。"""
     total = len(aliases)
     if type(water) is not dict:
         if total:
             add("no_water_all", "risk", 55, "本期各塘都没有合格的水质读数，需核查探头和数据上传情况。", [])
-        return
-    rows = [row for row in water.get("units") or [] if type(row) is dict and row.get("key") in aliases]
+        return True
+    rows, seen = [], set()
+    for row in _list(water.get("units")):
+        key = row.get("key") if type(row) is dict else None
+        if type(key) is str and key in aliases and key not in seen:
+            seen.add(key)
+            rows.append(row)
+    silent = False
+    valid = {}  # 塘 → 有效天数
     do_rows, lows = [], []
     for row in rows:
         key, alias = row["key"], aliases[row["key"]]
-        if _count(row.get("valid_days")) == 0:
+        days = _count(row.get("valid_days"))
+        if days == 0:
+            silent = True
             add(f"no_water:{key}", "risk", 55,
                 f"{alias}本期没有合格的水质读数，需核查探头和数据上传情况。", [f"{key}.valid_days"])
             continue
+        valid[key] = days
         if type(row.get("do")) is dict:
             do_rows.append(row)
             _do(key, alias, row["do"], add)
             low = _num(row["do"].get("min"))
             if low is not None:
                 lows.append((low, key))
+
+    def basis(keys):
+        """所列塘口有效天数不足本期天数时的说明：一口塘写天数，多口塘指向水质表。"""
+        days = [valid.get(k) for k in keys]
+        if not total_days or all(d is not None and d >= total_days for d in days):
+            return ""
+        if len(keys) == 1 and days[0] is not None:
+            return _basis(days[0], total_days)
+        return "，各塘按各自有效天数统计（见水质表）"
 
     # 溶解氧最低的塘口：取真正的最小值，同值并列全部写出；各塘都一样时不写
     bottom = min((low for low, _key in lows), default=None)
@@ -264,8 +334,7 @@ def _water(water, aliases, add):
         add("do_lowest", "summary", 15,
             f"{_who([aliases[k] for _low, k in lows], total)}溶解氧最低值中，"
             f"{'、'.join(aliases[k] for k in hits)}{'并列最低' if len(hits) > 1 else '最低'}，"
-            f"为 {shown} mg/L。",
-            [f"{k}.do.min" for k in hits])
+            f"为 {shown} mg/L{basis([k for _low, k in lows])}。", [f"{k}.do.min" for k in hits])
 
     # 有溶解氧数据的塘全部达标
     def fine(do):
@@ -274,13 +343,15 @@ def _water(water, aliases, add):
                 and bool(judged) and _count(do.get("days_ok")) == judged)
 
     if do_rows and all(fine(r["do"]) for r in do_rows):
+        keys = [r["key"] for r in do_rows]
         add("do_all_ok", "summary", 45,
-            f"{_who([aliases[r['key']] for r in do_rows], total)}溶解氧在全部判定日都满足"
-            f"“大于 {std.DO_MOST} mg/L 满 {std.DO_HOURS} 小时”，且没有低于 {std.DO_FLOOR} mg/L 的读数，"
-            f"依据 {_WATER}。", [f"{r['key']}.do.days_ok" for r in do_rows])
+            f"{_who([aliases[k] for k in keys], total)}溶解氧在数据够判定的每一天都满足{_DO_DAY_RULE}，"
+            f"且没有低于 {std.DO_FLOOR} mg/L 的读数，依据 {_WATER}{basis(keys)}。",
+            [f"{k}.do.days_ok" for k in keys])
 
     low_ph, high_ph = std.PH_RANGE
-    ph_rows = [r for r in rows if type(r.get("ph")) is dict and _count(r["ph"].get("days_out")) is not None]
+    ph_rows = [r for r in rows if r["key"] in valid and type(r.get("ph")) is dict
+               and _count(r["ph"].get("days_out")) is not None]
     for row in ph_rows:
         ph, key, alias = row["ph"], row["key"], aliases[row["key"]]
         if ph["days_out"] == 0:
@@ -296,27 +367,29 @@ def _water(water, aliases, add):
             f"{alias} pH 有超出 {low_ph}–{high_ph} 的日子，需核查该塘水体 pH 变化情况。",
             [f"{key}.ph.days_out"])
     if ph_rows and all(r["ph"]["days_out"] == 0 for r in ph_rows):
+        keys = [r["key"] for r in ph_rows]
         add("ph_ok", "summary", 50,
-            f"{_who([aliases[r['key']] for r in ph_rows], total)} pH 都在淡水 {low_ph}–{high_ph} 范围内，"
-            f"依据 {_WATER}。", [f"{r['key']}.ph.days_out" for r in ph_rows])
+            f"{_who([aliases[k] for k in keys], total)} pH 都在淡水 {low_ph}–{high_ph} 范围内，"
+            f"依据 {_WATER}{basis(keys)}。", [f"{k}.ph.days_out" for k in keys])
 
     temps = []  # 水温没有认定线，只写实测范围
     for row in rows:
-        temp = row.get("temp") if type(row.get("temp")) is dict else {}
+        temp = _dict(row.get("temp"))
         lo, hi = _num(temp.get("min")), _num(temp.get("max"))
-        if lo is not None and hi is not None:
+        if row["key"] in valid and lo is not None and hi is not None:
             temps.append((row["key"], lo, hi, _shown(temp["min"]), _shown(temp["max"])))
     if temps:
         coldest, warmest = min(temps, key=lambda t: t[1]), max(temps, key=lambda t: t[2])
+        keys = [t[0] for t in temps]
         add("water_temp", "summary", 60,
-            f"{_who([aliases[t[0]] for t in temps], total)}水温 {coldest[3]}–{warmest[4]} ℃。",
-            [f"{t[0]}.temp.range" for t in temps])
+            f"{_who([aliases[k] for k in keys], total)}水温 {coldest[3]}–{warmest[4]} ℃{basis(keys)}。",
+            [f"{k}.temp.range" for k in keys])
+    return silent
 
 
 def _do(key, alias, do, add):
-    """一口塘的溶解氧：有低于 3 mg/L 的读数、达标天数不足。"""
-    days = do.get("below3_days") if type(do.get("below3_days")) is list else []
-    below = [d for d in map(_md, days) if d]
+    """一口塘的溶解氧：有低于 3 mg/L 的读数、日判定不满足。"""
+    below = [d for d in map(_md, _list(do.get("below3_days"))) if d]
     if below:
         low, minutes = _num(do.get("min")), _count(do.get("below3_minutes"))
         parts = [f"{alias}溶解氧有 {len(below)} 天出现低于 {std.DO_FLOOR} mg/L 的读数（{_day_list(below)}）"]
@@ -325,19 +398,21 @@ def _do(key, alias, do, add):
         if minutes:
             parts.append(f"累计 {_span(minutes)}")
         add(f"do_below_std:{key}", "summary", 10,
-            "，".join(parts) + f"，未达到 {_WATER}“任何时候不得低于 {std.DO_FLOOR} mg/L”的要求。",
+            "，".join(parts) + f"，不符合 {_WATER} 中{_DO_FLOOR_TEXT}的规定。",
             [f"{key}.do.min", f"{key}.do.below3_days", f"{key}.do.below3_minutes"])
+        # 时长为 0（单条读数、前后断数）时没有“时段”可言，只说读数
+        what = "时段" if minutes else "读数"
         add(f"do_below_std_risk:{key}", "risk", 10,
-            f"{alias}本期有溶解氧低于 {std.DO_FLOOR} mg/L 的时段，可能出现缺氧，需核查增氧设备运行情况。",
+            f"{alias}本期有溶解氧低于 {std.DO_FLOOR} mg/L 的{what}，可能出现缺氧，需核查增氧设备运行情况。",
             [f"{key}.do.below3_days"])
     ok, judged = _count(do.get("days_ok")), _count(do.get("days_judged"))
     if ok is not None and judged and ok < judged:
         add(f"do_days_short:{key}", "summary", 40,
-            f"{alias}溶解氧在 {judged} 个判定日中有 {judged - ok} 天未满足“大于 {std.DO_MOST} mg/L "
-            f"满 {std.DO_HOURS} 小时”。", [f"{key}.do.days_ok"])
+            f"{alias}溶解氧在数据够判定的 {judged} 天中，有 {judged - ok} 天未满足 {_WATER} {_DO_DAY_RULE}。",
+            [f"{key}.do.days_ok"])
         add(f"do_days_short_risk:{key}", "risk", 50,
-            f"{alias}有 {judged - ok} 天溶解氧大于 {std.DO_MOST} mg/L 的时长不足 {std.DO_HOURS} 小时，"
-            "需核查增氧安排。", [f"{key}.do.days_ok"])
+            f"{alias}有 {judged - ok} 天未满足 {_WATER} 的溶解氧日判定，需核查增氧安排。",
+            [f"{key}.do.days_ok"])
 
 
 def _completeness(block, aliases, weather_on, add):
@@ -345,9 +420,13 @@ def _completeness(block, aliases, weather_on, add):
     if type(block) is not dict:
         return
     band = LOW_RATE
-    # 没开天气时不提气象站（与 PDF 图 1 同一做法）
-    rows = [r for r in block.get("rows") or []
-            if type(r) is dict and (weather_on or r.get("key") != "weather")]
+    rows, seen = [], set()
+    for row in _list(block.get("rows")):
+        key = row.get("key") if type(row) is dict else None
+        if type(key) is not str or key in seen or not (key in aliases or (key == "weather" and weather_on)):
+            continue  # 没开天气时不提气象站（与 PDF 图 1 同一做法）
+        seen.add(key)
+        rows.append(row)
     overall = _num(block.get("overall"))
     if overall is not None:
         if overall < band:
@@ -356,24 +435,24 @@ def _completeness(block, aliases, weather_on, add):
         else:
             tail = ""
             if rows and all((rate := _num(r.get("overall"))) is not None and rate >= band for r in rows):
-                station = "和气象站" if any(r.get("key") == "weather" for r in rows) else ""
-                tail = f"，各塘口{station}整期都不低于 {band}%"
+                ponds = [aliases[r["key"]] for r in rows if r["key"] != "weather"]
+                station = [WEATHER_LABEL] if len(ponds) < len(rows) else []
+                who = "各塘口" if len(ponds) == len(aliases) and len(ponds) > 1 else "、".join(ponds)
+                tail = f"，{'和'.join(filter(None, [who, *station]))}整期都不低于 {band}%"
             add("completeness_overall", "summary", 42,
                 f"本期整体数据完整率 {_shown(block['overall'])}%{tail}。", ["completeness.overall"])
-    days = block.get("days") if type(block.get("days")) is list else []
+    days = _list(block.get("days"))
     for row in rows:
-        key = row.get("key")
-        name = WEATHER_LABEL if key == "weather" else aliases.get(key)
-        if name is None:
-            continue
+        key = row["key"]
+        name = WEATHER_LABEL if key == "weather" else aliases[key]
         rate = _num(row.get("overall"))
         if rate is not None and rate < band:
             add(f"completeness_low:{key}", "risk", 60,
                 f"{name}本期数据完整率 {_shown(row['overall'])}%，低于 {band}%，相关统计可能不完整，"
                 "需核查设备在线情况。", [f"{key}.completeness"])
             continue  # 整期已低于 95%，不再逐日重复
-        daily = row.get("daily") if type(row.get("daily")) is list else []
-        low_days = [day for day, value in ((_md(d), _num(v)) for d, v in zip(days, daily, strict=False))
+        low_days = [day for day, value in ((_md(d), _num(v)) for d, v in zip(days, _list(row.get("daily")),
+                                                                                strict=False))
                     if day and value is not None and value < band]
         if low_days:
             add(f"completeness_days:{key}", "risk", 65,
@@ -407,8 +486,10 @@ def model_input(items: list[dict]) -> dict:
     return {"candidates": [{"id": c["id"], "kind": c["kind"], "text": c["text"]} for c in items]}
 
 
-def _pick(ids: list, by_id: dict, kind: str) -> list[dict]:
-    """按模型给的顺序取候选句原文：不认识的、重复的、类别不对的、不是字符串的一律跳过。"""
+def _pick(ids, by_id: dict, kind: str) -> list[dict]:
+    """按模型给的顺序取候选句原文：不是列表的整项作废；不认识的、重复的、类别不对的、不是字符串的跳过。"""
+    if type(ids) is not list:
+        return []
     picked, seen = [], set()
     for value in ids:
         if type(value) is not str or value in seen:
@@ -429,24 +510,28 @@ def interpret(payload: dict, provider) -> dict:
               "calls": 0, "input_tokens": 0, "output_tokens": 0}
     if provider is None:
         return result
-    items = conclusions(payload)
+    try:
+        items = conclusions(payload)
+    except Exception as error:  # 候选句出错不能拖垮整份报告
+        _LOG.warning("AI 分析候选句生成出错：%s", type(error).__name__)
+        return {**result, "state": "FAILED"}
     if not items:
         return {**result, "state": "REJECTED"}
     result["calls"] = 1
     try:
         output, usage = provider._chat(PROMPT, model_input(items))
-        if type(output) is not dict or any(type(output.get(name, [])) is not list for name in KINDS):
-            raise ValueError("模型输出结构不正确")
     except Exception:  # 请求或解析出错：不重试、不暴露异常内容
         return {**result, "state": "FAILED"}
-    if type(usage) is dict:
+    if type(usage) is dict:  # 输出结构再不对，已经发生的调用用量也要记下
         for target, source in [("input_tokens", "prompt_tokens"), ("output_tokens", "completion_tokens")]:
             value = usage.get(source)
             if type(value) is int and value >= 0:
                 result[target] = value
+    if type(output) is not dict:
+        return {**result, "state": "FAILED"}
     by_id = {item["id"]: item for item in items}
     for name, kind in KINDS.items():
-        result[name] = _pick(output.get(name, []), by_id, kind)
+        result[name] = _pick(output.get(name), by_id, kind)
     result["state"] = "READY" if result["summary"] or result["risks"] else "REJECTED"
     return result
 

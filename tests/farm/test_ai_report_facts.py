@@ -658,3 +658,49 @@ def test_base_without_weather_station_says_so_and_is_not_counted_missing():
     # 没开读数和曲线时同样说明
     only_weather = dict(no_station, categories=["PROFILE", "DOCUMENTS", "WEATHER", "ALERTS"])
     assert extract(Store(context=only_weather, water={}, weather=[]), JOB) is None
+
+
+# ---------- 审查探针 probe4：真实取数生成的快照上，AI 候选句与表格一致 ----------
+
+
+def _candidates(p):
+    from huahai_iot_farm.ai_report_llm import conclusions
+
+    return {c["id"]: c["text"] for c in conclusions(p)}
+
+
+def test_single_low_do_reading_in_last_hour_reads_as_reading_not_period():
+    rows = [reading(41206, at, "6.5", unit="mg/L") for at in hours()]
+    last = datetime.combine(END, time(23), tzinfo=LOCAL)
+    rows = [r for r in rows if r["observed_at_ms"] != ms(last)] + [reading(41206, last, "2.96", unit="mg/L")]
+    p = extract(Store(CTX_ALL, water={POND: rows}, weather=weather_rows()), JOB)
+    do = p["water"]["units"][0]["do"]
+    assert (do["min"], do["below3_minutes"], do["below3_days"]) == ("3.0", 0, ["2026-12-16"])
+    found = _candidates(p)
+    assert "最低" not in found["do_below_std:u1"] and "（12-16）" in found["do_below_std:u1"]
+    assert "读数" in found["do_below_std_risk:u1"] and "时段" not in found["do_below_std_risk:u1"]
+
+
+def test_do_day_rule_sentence_on_real_check():
+    rows = [reading(41206, at, "4.9" if at.minute == 0 else "7.0", unit="mg/L") for at in hours(step=10)]
+    p = extract(Store(CTX_ALL, water={POND: rows}, weather=weather_rows()), JOB)
+    found = _candidates(p)
+    assert found["do_days_short_risk:u1"] == (
+        "塘口A有 30 天未满足 GB 11607-89 的溶解氧日判定，"
+        "需核查增氧安排。"
+    )
+
+
+def test_silent_station_gives_risk_and_no_all_clear():
+    rows = [reading(41206, at, "6.5", unit="mg/L") for at in hours()]
+    p = extract(Store(CTX_ALL, water={POND: rows}, weather=[]), JOB)
+    found = _candidates(p)
+    assert found["no_weather"] == "气象站本期无数据，需核查设备在线情况。" and "no_risk" not in found
+
+
+def test_late_start_sentence_matches_data_from():
+    since = ms(datetime(2026, 11, 19, 21, tzinfo=LOCAL))
+    weather = [r for r in weather_rows() if r["observed_at_ms"] >= since]
+    p = extract(Store(CTX_ALL, water={POND: []}, weather=weather), JOB)
+    assert p["period"]["data_from"] == "2026-11-20"
+    assert _candidates(p)["late_start"] == "本期数据自 11 月 20 日起。"

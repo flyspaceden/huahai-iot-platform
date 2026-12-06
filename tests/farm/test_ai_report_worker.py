@@ -283,6 +283,17 @@ def test_model_input_hash_changes_with_prompt_version_and_candidates(tmp_path, m
     assert saved_hash(PAYLOAD, "d") != first
 
 
+def test_conclusion_error_gives_failed_ai_but_report_still_finishes(tmp_path, monkeypatch):
+    def boom(payload):
+        raise KeyError("坏数据")
+
+    monkeypatch.setattr(worker.ai_report_llm, "conclusions", boom)
+    svc = FakeService(job=JOB, facts=PAYLOAD, provider=Spy(), root=tmp_path)
+    run_once(svc, ACTOR, ORG)
+    assert svc.provider.calls == 0 and "farm.ai_report_save_llm" not in svc.names()
+    assert svc.finished["payload"]["ai"]["state"] == "FAILED"
+
+
 def test_content_hash_covers_parties_engine_and_template():
     payload = {**PAYLOAD, "ai": {"state": "OFF"}}
     insurer = content_sha256(payload, ["INSURER"])
