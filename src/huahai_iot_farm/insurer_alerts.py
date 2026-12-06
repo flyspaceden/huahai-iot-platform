@@ -94,7 +94,7 @@ def install(router, ctx):
     def insurer_unit_alerts(request: Request, unit_id: UUID):
         def read(tx):
             state = _state(request)
-            if not ctx.pond_only(tx):
+            if not ctx.supports(tx, "ALERTS"):
                 return {"available": False, "items": [], "next_cursor": None}
             if state == "open":  # 一次给全
                 items, next_cursor = _fetch(tx, "open", str(unit_id))[0], None
@@ -120,7 +120,7 @@ def install(router, ctx):
     @router.get("/insurer/units/{unit_id}/alerts/{alert_id}")
     def insurer_alert_detail(request: Request, unit_id: UUID, alert_id: UUID):
         def read(tx):
-            if not ctx.pond_only(tx):
+            if not ctx.supports(tx, "ALERTS"):
                 fail()
             row = alert_cases._load(tx, str(alert_id))
             if str(row["unit_id"]) != str(unit_id) or row["kind"] != "WATER":

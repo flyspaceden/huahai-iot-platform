@@ -2,12 +2,14 @@
 
 只返回计划“接口”一节列出的字段（Analysis / Advice / Weather），不转发内部读取的原始结果。"""
 
+import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
+import psycopg
 from fastapi import Request
 
-from . import alert_weather, water_analysis, weather
+from . import alert_weather, water_analysis, weather, weather_observed
 from .repository import FarmError
 
 ANALYSIS_KEYS = ("status", "level", "analyzed_at", "conclusion", "advice", "limitation", "items")
@@ -17,6 +19,9 @@ ADVICE_LIMIT = 20
 CURRENT_KEYS = ("state", "reason_code", "location_basis", "provider", "current", "received_at")
 FORECAST_KEYS = ("state", "issued_at", "valid_from", "valid_until", "items")
 LOCATION_BASES = {"BASE_LOCATION", "REGIONAL_REFERENCE"}
+# 气象站实测读出错：照样算配了气象站，给空列表和 error，天气预报不受影响
+OBSERVED_ERROR = {"configured": True, "items": [], "error": True}
+log = logging.getLogger(__name__)
 
 
 def _moment(value):
@@ -59,7 +64,7 @@ def _advice(tx, unit_id):
 
 
 def ai(ctx, tx):
-    if not ctx.pond_only(tx):
+    if not ctx.supports(tx, "AI"):
         return {"available": False, "analysis": None, "advice": []}
     unit_id = str(tx.insurer_unit["unit_id"])
     with_inputs = "READINGS" in (tx.insurer_unit.get("categories") or [])
@@ -83,6 +88,19 @@ def _forecast(tx, station_id):
     return {key: found.get(key) for key in FORECAST_KEYS}
 
 
+def _observed(tx, station_id):
+    """基地气象站实测（weather_observed.read，同公司侧）。在保存点里读，出错回滚保存点、返回 OBSERVED_ERROR，
+    不污染本事务；串行化失败和死锁照常抛出交给重试。"""
+    try:
+        with tx.connection.transaction():
+            return weather_observed.read(tx, station_id)
+    except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
+        raise
+    except (FarmError, psycopg.Error) as error:
+        log.warning("insurer weather: observed read failed (%s)", type(error).__name__)
+        return dict(OBSERVED_ERROR)
+
+
 def install(router, ctx):
     @router.get("/insurer/units/{unit_id}/ai")
     def insurer_unit_ai(request: Request, unit_id: UUID):
@@ -96,6 +114,7 @@ def install(router, ctx):
             station_id = tx.insurer_unit["station_id"]
             seen["station"] = weather.target(tx, station_id)
             seen["forecast"] = _forecast(tx, station_id)
+            seen["observed"] = _observed(tx, station_id)
             return {}
 
         ctx.unit(request, unit_id, "WEATHER", first)
@@ -108,6 +127,7 @@ def install(router, ctx):
             "station_name": station["name"],
             "current": _current(value, proof),
             "forecast": seen["forecast"],
+            "observed": seen["observed"],
         }
         # 再开一次查看事务确认授权仍在；不在就 404，不返回已取到的天气
         return ctx.unit(request, unit_id, "WEATHER", lambda tx: payload)

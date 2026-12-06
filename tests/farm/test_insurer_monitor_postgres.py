@@ -148,19 +148,25 @@ def test_category_gate_and_non_pond(ins, probes):  # noqa: F811
         assert error(ins.client.get(base + path), 404) == "RESOURCE_NOT_FOUND"
     assert error(ins.client.get(base + "/readings/series", params={"channel_key": "x~y", "range": "24h"}),
                  404) == "RESOURCE_NOT_FOUND"
-    # 地块（非塘口）授权 BASIC：读数和设备不可用、空内容
+    # 地块授权 BASIC：读数和设备可用（地块底座第 2 期），还没有读数时是空列表；
+    # 其它类型（COOP）读数和设备仍不可用、空内容
     with platform() as c:
         group = c.execute(
             "SELECT group_id FROM farm.production_units WHERE unit_id=%s", (ins.pond_a,)
         ).fetchone()[0]
-        plot = c.execute(
-            "INSERT INTO farm.production_units(organization_id,station_id,group_id,unit_type,name) "
-            "VALUES(%s,%s,%s,'FIELD','一号地块') RETURNING unit_id",
-            (ins.org, ins.station, group),
-        ).fetchone()[0]
-    grant(ins, [str(plot)], ["PROFILE", "READINGS", "DEVICES", "WEATHER"])
-    assert _readings(ins.client, plot) == {"available": False, "items": []}
-    assert data(ins.client.get(f"{PREFIX}/insurer/units/{plot}/devices")) == {"available": False, "items": []}
+        plot, coop = (
+            c.execute(
+                "INSERT INTO farm.production_units(organization_id,station_id,group_id,unit_type,name) "
+                "VALUES(%s,%s,%s,%s,%s) RETURNING unit_id",
+                (ins.org, ins.station, group, unit_type, name),
+            ).fetchone()[0]
+            for unit_type, name in (("FIELD", "一号地块"), ("COOP", "一号棚舍"))
+        )
+    grant(ins, [str(plot), str(coop)], ["PROFILE", "READINGS", "DEVICES", "WEATHER"])
+    assert _readings(ins.client, plot) == {"available": True, "items": []}
+    assert data(ins.client.get(f"{PREFIX}/insurer/units/{plot}/devices")) == {"available": True, "items": []}
+    assert _readings(ins.client, coop) == {"available": False, "items": []}
+    assert data(ins.client.get(f"{PREFIX}/insurer/units/{coop}/devices")) == {"available": False, "items": []}
 
 
 def test_series_with_changed_probe_is_empty_not_500(ins):  # noqa: F811

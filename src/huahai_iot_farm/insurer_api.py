@@ -19,6 +19,18 @@ from uuid import UUID
 from . import insurer_access
 from .repository import fail
 
+# 各类单元开哪几类数据（数据约定 C）。PROFILE、PHOTOS、WEATHER 对所有单元一直可用，不进这张表；
+# 不在表里的单元类型（COOP / OTHER）这几类一律不可用。小程序和保险大屏各有一份同样内容的表。
+UNIT_CATEGORIES: dict[str, frozenset[str]] = {
+    "POND": frozenset({"READINGS", "DEVICES", "ALERTS", "AI", "RECORDS", "DOCUMENTS"}),
+    "FIELD": frozenset({"READINGS", "DEVICES"}),  # 第 3 期加 DOCUMENTS，第 4 期加 ALERTS、RECORDS
+}
+
+
+def unit_supports(unit_type, category: str) -> bool:
+    return category in UNIT_CATEGORIES.get(unit_type, frozenset())
+
+
 # who / unit / companies 的 as_insurer 默认从查询参数取
 _FROM_QUERY = object()
 
@@ -80,9 +92,9 @@ class Ctx:
         query = request.query_params
         return (self.signing_key, query.get("cursor"), query.get("limit") or default_limit, {})
 
-    def pond_only(self, tx) -> bool:
-        """只有塘口有读数、设备、预警、AI、养殖记录、报告和检测资料。"""
-        return tx.insurer_unit["unit_type"] == "POND"
+    def supports(self, tx, category: str) -> bool:
+        """这口塘（这块地）的单元类型有没有 category 这一类数据（见 UNIT_CATEGORIES）。"""
+        return unit_supports(tx.insurer_unit.get("unit_type"), category)
 
 
 def install(router, *, service, result, signing_key) -> None:

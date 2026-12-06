@@ -1,4 +1,6 @@
 """保险公司查看接口：单塘档案扩充、读数、读数曲线、设备（第 2 期 Task 2）。经 insurer_api.Ctx 取身份、开查看事务。
+地块（地块底座第 2 期 Task 6）：读数和曲线只给土壤四项（overview.FIELD_METRICS），设备按全部读数行分组，
+档案多一个 crop（地块档案的作物），species 放作物名。
 
 不借用 unit_profiles.detail / device_board.devices / FarmIotReader（替身下 403 或读不到，见第 2 期计划“查实的现状”2、3），
 读数和曲线在替身事务里直接调 SQL：farm.iot_unit_telemetry（当前读数）、farm.koi_unit_telemetry（曲线），入口只靠 can_read_unit。
@@ -14,8 +16,9 @@ from uuid import UUID
 import psycopg
 from fastapi import Request
 
-from . import alert_settings
+from . import alert_settings, field_profiles
 from .device_board import STATUS_LABELS, _data_status
+from .overview import FIELD_METRICS
 from .repository import fail
 
 READING_KEYS = ("channel_key", "metric_code", "metric_name", "unit", "value_text", "observed_at", "probe_name")
@@ -77,6 +80,18 @@ def reading_rows(tx, unit_id) -> list[dict]:
             }
         )
     return items
+
+
+def unit_reading_rows(tx, unit_id) -> list[dict]:
+    """给读数和曲线用：塘口原样；地块只留土壤四项（FIELD_METRICS），按 FIELD_METRICS 的顺序排
+    （探头换算的氮磷钾等其它指标不出）。设备列表不经过这里，用 reading_rows 的全部行。"""
+    rows = reading_rows(tx, unit_id)
+    if tx.insurer_unit.get("unit_type") != "FIELD":
+        return rows
+    return sorted(
+        (row for row in rows if row["metric_code"] in FIELD_METRICS),
+        key=lambda row: FIELD_METRICS.index(row["metric_code"]),
+    )
 
 
 def _moment(value):
@@ -146,7 +161,10 @@ def _profile(tx, unit_id):
  ORDER BY version DESC LIMIT 1""",
         (tx.org, unit_id),
     )
-    return {
+    field = row["unit_type"] == "FIELD"
+    # 地块：作物取地块档案（上面 tx.resource 已核对这块地可见）；养殖品种放作物名，没填为 []
+    crop = field_profiles.crop_of(tx, unit_id) if field else None
+    profile = {
         "unit_id": row["unit_id"],
         "name": row["name"],
         "code": row["code"],
@@ -158,11 +176,14 @@ def _profile(tx, unit_id):
         "categories": seen["categories"],
         "valid_until": seen["valid_until"],
         "status": row["status"],
-        "species": [r["species"] for r in species],
+        "species": ([crop["name"]] if crop else []) if field else [r["species"] for r in species],
         "geometry": {"shape": geometry["shape"], "coordinate_system": geometry["coordinate_system"]}
         if geometry
         else None,
     }
+    if field:  # 塘口的档案不变（不多这个键）
+        profile["crop"] = crop
+    return profile
 
 
 def _series_rows(tx, params):
@@ -183,8 +204,8 @@ def _series_rows(tx, params):
 def _series(tx, unit_id, channel_key, range_id):
     if range_id not in RANGES:
         fail("VALIDATION_FAILED", "曲线范围只能是 24h 或 7d", 422)
-    # channel_key 必须是这口塘当前读数里的某一路
-    reading = next((r for r in reading_rows(tx, unit_id) if r["channel_key"] == channel_key), None)
+    # channel_key 必须是这口塘（这块地）当前读数里的某一路；地块只认土壤四项
+    reading = next((r for r in unit_reading_rows(tx, unit_id) if r["channel_key"] == channel_key), None)
     if reading is None:
         fail()
     window, buckets = RANGES[range_id]
@@ -213,9 +234,9 @@ def install(router, ctx):
     @router.get("/insurer/units/{unit_id}/readings")
     def insurer_readings(request: Request, unit_id: UUID):
         def get(tx):
-            if not ctx.pond_only(tx):
+            if not ctx.supports(tx, "READINGS"):
                 return dict(UNAVAILABLE)
-            items = [{key: row[key] for key in READING_KEYS} for row in reading_rows(tx, unit_id)]
+            items = [{key: row[key] for key in READING_KEYS} for row in unit_reading_rows(tx, unit_id)]
             return {"available": True, "items": items}
 
         return ctx.unit(request, unit_id, "READINGS", get)
@@ -223,7 +244,7 @@ def install(router, ctx):
     @router.get("/insurer/units/{unit_id}/readings/series")
     def insurer_series(request: Request, unit_id: UUID, channel_key: str = "", range: str = "24h"):  # noqa: A002
         def get(tx):
-            if not ctx.pond_only(tx):
+            if not ctx.supports(tx, "READINGS"):
                 fail()
             return _series(tx, unit_id, channel_key, range)
 
@@ -232,8 +253,9 @@ def install(router, ctx):
     @router.get("/insurer/units/{unit_id}/devices")
     def insurer_devices(request: Request, unit_id: UUID):
         def get(tx):
-            if not ctx.pond_only(tx):
+            if not ctx.supports(tx, "DEVICES"):
                 return dict(UNAVAILABLE)
+            # 地块用没筛过的全部读数行分组：基地气象站盒子装在这块地上时也算它的设备
             return {"available": True, "items": device_items(reading_rows(tx, unit_id), datetime.now(UTC))}
 
         return ctx.unit(request, unit_id, "DEVICES", get)
