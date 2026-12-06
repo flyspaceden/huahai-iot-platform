@@ -197,11 +197,18 @@ def _interpret(service, actor_id, organization_id, job, facts):
     if provider is None:
         # AI 未开启：不记、不调，ai.state = OFF
         return ai_report_llm.interpret(facts, None)
-    evidence = ai_report_llm.evidence(facts)
-    if not evidence:
-        # 没有可送的证据：interpret 不发请求，直接 REJECTED
+    try:
+        candidates = ai_report_llm.conclusions(facts)
+    except Exception as error:
+        # 候选句出错：按 AI 失败处理，报告照常生成（写“本期未生成 AI 解读”），不调模型
+        _log.warning("AI 分析候选句生成出错：%s", type(error).__name__)
+        return _ai_failed()
+    if not candidates:
+        # 没有候选句：interpret 不发请求，直接 REJECTED
         return ai_report_llm.interpret(facts, provider)
-    input_sha256 = digest({"prompt_version": ai_report_llm.PROMPT_VERSION, "evidence": evidence})
+    # 摘要随提示词版本和候选句（id、类别、原文）变：任何一处变了都重新调用
+    sent = ai_report_llm.model_input(candidates)
+    input_sha256 = digest({"prompt_version": ai_report_llm.PROMPT_VERSION, **sent})
     cached = job.get("llm_result")
     if cached is not None and job.get("llm_input_sha256") == input_sha256:
         return cached if isinstance(cached, dict) and cached.get("state") else _ai_failed()

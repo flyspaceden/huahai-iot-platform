@@ -1124,7 +1124,7 @@
  "review": [
   "大雨 1 天（11-23，31.8 mm）",
   "瞬时最大风速参照 6 级 1 天（12-09）",
-  "溶解氧低于 3 mg/L 1 次（2 号塘，11-24）"
+  "溶解氧低于 3 mg/L 1 天（2 号塘，11-24）"
  ],
  "missing": [
   "2 号塘 11-25 完整率低于 95%",
@@ -1156,27 +1156,54 @@
   "state": "READY",
   "summary": [
    {
-    "text": "本期 4 口塘数据完整率均在 98% 以上。11-22 至 11-24 连续阴雨期间各塘溶解氧下降，塘口B 11-24 最低 2.6 mg/L，低于标准下限 3 mg/L，可能与阴雨天光照不足有关。",
+    "text": "塘口B溶解氧有 1 天出现低于 3 mg/L 的读数（11-24），最低 2.6 mg/L，累计 2 小时 10 分，不符合 GB 11607-89 中“其余任何时候不得低于 3 mg/L”的规定。",
     "evidence_ids": [
-     "u2.do.min"
+     "u2.do.min",
+     "u2.do.below3_days",
+     "u2.do.below3_minutes"
     ]
-   }
-  ],
-  "risks": [
+   },
    {
-    "text": "11-22 至 11-24 三天阴雨，塘口B溶解氧降幅最大；阴雨再次出现时可能再次低于 3 mg/L，需核查该塘存塘量和增氧机功率是否匹配。",
+    "text": "各塘溶解氧最低值中，塘口B最低，为 2.6 mg/L，各塘按各自有效天数统计（见水质表）。",
     "evidence_ids": [
      "u2.do.min"
     ]
    },
    {
-    "text": "12-10 前后最低气温 8.6 ℃，各塘水温日平均降到约 19 ℃，需核查投喂量是否已下调。",
+    "text": "本期预警 6 次，都已处理。",
     "evidence_ids": [
-     "weather.tmin"
+     "alerts.total",
+     "alerts.handled"
+    ]
+   },
+   {
+    "text": "塘口D pH 有 1 天超出淡水 6.5–8.5 的范围，本期 pH 7.3–8.6，依据 GB 11607-89。",
+    "evidence_ids": [
+     "u4.ph.days_out"
     ]
    }
   ],
-  "prompt_version": "AI_REPORT_INTERPRETATION_3",
+  "risks": [
+   {
+    "text": "塘口B本期有溶解氧低于 3 mg/L 的时段，可能出现缺氧，需核查增氧设备运行情况。",
+    "evidence_ids": [
+     "u2.do.below3_days"
+    ]
+   },
+   {
+    "text": "塘口D pH 有超出 6.5–8.5 的日子，需核查该塘水体 pH 变化情况。",
+    "evidence_ids": [
+     "u4.ph.days_out"
+    ]
+   },
+   {
+    "text": "塘口B有 1 天当日数据完整率低于 95%（11-25），需核查当天的设备在线情况。",
+    "evidence_ids": [
+     "u2.completeness"
+    ]
+   }
+  ],
+  "prompt_version": "AI_REPORT_INTERPRETATION_4",
   "calls": 1,
   "input_tokens": 0,
   "output_tokens": 0

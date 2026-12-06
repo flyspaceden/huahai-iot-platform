@@ -39,7 +39,7 @@ from .ai_report_llm import restore_names
 from .ai_report_periods import TITLES, Period, period_label
 from .ai_report_standards import DISCLAIMER, DO_FLOOR, DO_MOST, NOTES
 
-TEMPLATE_VERSION = "ai-report-template-v1"
+TEMPLATE_VERSION = "ai-report-template-v2"
 VARIANTS = ("INSURER", "COMPANY")
 LOCAL = ZoneInfo("Asia/Shanghai")
 FONT = "STSong-Light"
@@ -440,11 +440,12 @@ def _below3(do: dict) -> str:
     minutes = do.get("below3_minutes")
     if minutes is None:
         return NO_DATA
+    days = "、".join(_md(d) for d in do.get("below3_days") or [])
     if int(minutes) == 0:
-        return "无"
+        # 有低于 3 的读数但算不出时长（单条读数、前后断数）：照样写出日期，与 AI 句子对得上
+        return days + " 有读数，时长未计" if days else "无"
     hours, rest = divmod(int(minutes), 60)
     span = (f"{hours} 小时 " if hours else "") + f"{rest} 分"
-    days = "、".join(_md(d) for d in do.get("below3_days") or [])
     return (days + " " if days else "") + "共 " + span
 
 
