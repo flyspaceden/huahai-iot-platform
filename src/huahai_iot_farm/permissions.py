@@ -369,7 +369,7 @@ def route_permission(path, method):
             return None
         if len(p) > 2 and p[-2:] == ["weather-forecast", "refresh"] and write:
             return None
-        if p[-1] in {"weather", "weather-forecast"}:
+        if p[-1] in {"weather", "weather-forecast", "weather-observed"}:
             return "iot.weather.read"
         if p[-1] == "settings" and write:
             return "structure.station.configure"

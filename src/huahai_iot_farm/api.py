@@ -63,6 +63,7 @@ from . import (
     unit_profiles,
     warehouse,
     weather,
+    weather_observed,
 )
 from . import models as m
 from . import login_records
@@ -257,6 +258,11 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
         if any(current.get(key) != station.get(key) for key in position):
             fail("VERSION_CONFLICT", "基地资料已变化，请重新读取天气", 409)
         return result(request, value)
+
+    @router.get(ORG_PATH + "/stations/{station_id}/weather-observed")
+    def station_weather_observed(request: Request, organization_id: UUID, station_id: UUID):
+        # 基地气象站实测七项和近 24 小时雨量（二期 Task 4）
+        return run(request, organization_id, lambda tx: weather_observed.read(tx, station_id))
 
     @router.get(ORG_PATH + "/overview")
     def overview_get(

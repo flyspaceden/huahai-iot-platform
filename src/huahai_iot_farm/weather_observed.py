@@ -1,0 +1,207 @@
+"""基地气象站实测：七项最新读数和近 24 小时雨量（地块底座第 2 期 Task 4）。
+
+取数只调一次 farm.station_weather_rows（过去 24 小时）。函数不按来源和质量筛，这里用一期的
+ai_report_stats.accept_weather 只收真实设备上报的合格读数；雨量差值用一期的 ai_report_rain.RainCounter。
+测点只看基地气象站的当前配置，改过配置后历史跟着变，这是预期行为。
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+
+from huahai_iot.metrics import METRIC_REGISTRY
+
+from .ai_report_rain import GAP_SECONDS, LOCAL, RainCounter
+from .ai_report_stats import accept_weather
+from .alert_settings import _num
+from .device_board import DELAYED_AFTER, OFFLINE_AFTER
+
+ITEMS = (
+    ("air_temp", 41101),
+    ("humidity", 41102),
+    ("pressure", 41103),
+    ("wind_speed", 41104),
+    ("wind_dir", 41115),
+    ("rain_24h", 41117),
+    ("light", 41105),
+)
+RAIN_LABEL = "近 24 小时雨量"
+WINDOW = timedelta(hours=24)
+# farm.station_weather_rows 一次最多给 12000 行，超出时只留最新的：正好这么多行时较早的读数可能被截掉
+ROW_CAP = 12000
+DIRECTIONS = (
+    "北",
+    "北东北",
+    "东北",
+    "东东北",
+    "东",
+    "东东南",
+    "东南",
+    "南东南",
+    "南",
+    "南西南",
+    "西南",
+    "西西南",
+    "西",
+    "西西北",
+    "西北",
+    "北西北",
+)
+_SECTOR = Decimal("22.5")
+_ONE_DECIMAL = Decimal("0.1")
+_CODES = {code: name for name, code in ITEMS}
+
+
+def direction_text(degrees: Decimal) -> str:
+    """角度换成 16 方位中文；北为 0°，每方位 22.5°，方位中线两侧各 11.25°。"""
+    angle = degrees % 360
+    if angle < 0:  # Decimal 取余跟被除数同号
+        angle += 360
+    return DIRECTIONS[int((angle + _SECTOR / 2) // _SECTOR) % 16]
+
+
+def _at(ms: int) -> datetime:
+    return datetime.fromtimestamp(ms / 1000, UTC)
+
+
+def _iso(at: datetime) -> str:
+    return at.astimezone(LOCAL).isoformat()
+
+
+def _state(age: timedelta) -> str:
+    if age <= DELAYED_AFTER:
+        return "AVAILABLE"
+    if age <= OFFLINE_AFTER:
+        return "STALE"
+    return "NO_DATA"
+
+
+def _item(name: str, code: int) -> dict:
+    metric = METRIC_REGISTRY.get(code)
+    unit = None if name == "wind_dir" else (metric.unit if metric else None)
+    label = RAIN_LABEL if name == "rain_24h" else (metric.name if metric else str(code))
+    item = {
+        "code": name,
+        "label": label,
+        "value_text": None,
+        "unit": unit,
+        "observed_at": None,
+        "state": "NO_DATA",
+    }
+    if name == "rain_24h":
+        item["incomplete"] = False
+    return item
+
+
+def _accepted(rows: list[dict], start: datetime, now: datetime):
+    """逐行筛出七项里的合格读数：(项, 测点, 时刻, 数值)。"""
+    for row in rows:
+        frozen = row.get("frozen") or {}
+        try:
+            code = int(frozen.get("metric_code"))
+        except (TypeError, ValueError):
+            continue
+        name = _CODES.get(code)
+        registered = METRIC_REGISTRY.get(code)
+        # 单位与平台指标登记不一致的读数不收（accept_weather 不查单位，同一期报告的取数）
+        if name is None or registered is None or frozen.get("unit") != registered.unit:
+            continue
+        value = accept_weather(row)
+        if value is None:
+            continue
+        try:
+            at = _at(int(row["observed_at_ms"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if start <= at <= now:
+            yield name, str(frozen.get("point_id")), at, value
+
+
+def _rain(
+    item: dict,
+    points: dict[str, list[tuple[datetime, Decimal]]],
+    start: datetime,
+    now: datetime,
+    truncated: bool,
+) -> None:
+    """近 24 小时雨量：取读数最多的一个雨量测点，相邻差值合计（RainCounter）。"""
+    if not points:
+        return
+    readings = sorted(max(points.values(), key=len), key=lambda r: r[0])
+    if len(readings) < 2:
+        return
+    latest = readings[-1][0]
+    state = _state(now - latest)
+    if state == "NO_DATA":
+        return
+    counter = RainCounter()
+    for at, value in readings:
+        counter.add(at, value)
+    result = counter.finish()
+    gap = timedelta(seconds=GAP_SECONDS)
+    incomplete = (
+        truncated
+        or result.rejected > 0
+        or result.unassigned > 0
+        or any(day.incomplete for day in result.daily.values())
+        # 窗口开头或结尾超过 1 小时没有读数，也算中断
+        or readings[0][0] - start > gap
+        or now - latest > gap
+    )
+    total = result.total.quantize(_ONE_DECIMAL, rounding=ROUND_HALF_UP)
+    item.update(
+        value_text=format(total, "f"), observed_at=_iso(latest), state=state, incomplete=bool(incomplete)
+    )
+
+
+def summarize(rows: Iterable[dict], *, now: datetime) -> list[dict]:
+    """七项按固定顺序；最新合格读数 30 分钟内 AVAILABLE，6 小时内 STALE，否则 NO_DATA。"""
+    if now.tzinfo is None:
+        raise ValueError("now 必须带时区")
+    rows = list(rows)
+    truncated = len(rows) >= ROW_CAP
+    start = now - WINDOW
+    latest: dict[str, tuple[datetime, Decimal]] = {}
+    rain: dict[str, list[tuple[datetime, Decimal]]] = defaultdict(list)
+    for name, point, at, value in _accepted(rows, start, now):
+        if name == "rain_24h":
+            rain[point].append((at, value))
+        elif name not in latest or at >= latest[name][0]:
+            latest[name] = (at, value)
+    items = []
+    for name, code in ITEMS:
+        item = _item(name, code)
+        if name == "rain_24h":
+            _rain(item, rain, start, now, truncated)
+        elif name in latest:
+            at, value = latest[name]
+            state = _state(now - at)
+            if state != "NO_DATA":
+                text = direction_text(value) if name == "wind_dir" else _num(value)
+                item.update(value_text=text, observed_at=_iso(at), state=state)
+        items.append(item)
+    return items
+
+
+def read(tx, station_id, *, now: datetime | None = None) -> dict:
+    """公司侧“气象实测”：基地没配气象站测点时 configured=false、items 为空。"""
+    tx.require("iot.weather.read")
+    station = tx.resource("station", station_id)
+    now = now or datetime.now(UTC)
+    source = tx.one(
+        "SELECT observed_point_ids FROM farm.alert_weather_sources "
+        "WHERE organization_id=%s AND station_id=%s",
+        (tx.org, station_id),
+    )
+    if not source or not source.get("observed_point_ids"):
+        return {"configured": False, "station_name": station.get("name"), "items": []}
+    until_ms = int(now.timestamp() * 1000) + 1  # 函数按 observed_at_ms < until_ms 取，包含 now 这一刻
+    since_ms = until_ms - int(WINDOW.total_seconds() * 1000)
+    rows = tx.all(
+        "SELECT * FROM farm.station_weather_rows(%s,%s,%s) ORDER BY observed_at_ms,event_id",
+        (station_id, since_ms, until_ms),
+    )
+    return {"configured": True, "station_name": station.get("name"), "items": summarize(rows, now=now)}

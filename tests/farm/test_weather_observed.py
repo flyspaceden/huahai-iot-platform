@@ -1,0 +1,146 @@
+"""基地气象站实测七项和近 24 小时雨量（二期 Task 4）：纯函数 + 假事务。"""
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from huahai_iot_farm.repository import FarmError
+from huahai_iot_farm.weather_observed import ROW_CAP, direction_text, read, summarize
+
+LOCAL = ZoneInfo("Asia/Shanghai")
+NOW = datetime(2026, 12, 5, 15, 0, tzinfo=LOCAL)
+UNITS = {41101: "℃", 41102: "%", 41103: "hPa", 41104: "m/s", 41105: "lux", 41115: "°", 41117: "mm"}
+
+
+def weather_row(code, value, at, *, quality="GOOD", source_type="DEVICE"):
+    """形状照 farm.station_weather_rows 的一行：frozen 里 metric_code 是整数。"""
+    ms = int(at.timestamp() * 1000)
+    return {
+        "event_id": f"{code}-{ms}",
+        "observed_at_ms": ms,
+        "received_at": at,
+        "frozen": {
+            "metric_code": code,
+            "unit": UNITS[code],
+            "value": value,
+            "quality": quality,
+            "calibration_state": "VERIFIED",
+            "source_type": source_type,
+            "point_id": "p1",
+        },
+        "provenance": {"resolution_state": "RESOLVED"},
+        "source_context": {"source_version": 1},
+    }
+
+
+def row(code, value, minutes_ago):
+    return weather_row(code, value, NOW - timedelta(minutes=minutes_ago))
+
+
+def test_seven_items_in_fixed_order_with_states():
+    rows = [
+        row(41101, "23.4", 1),
+        row(41104, "2.1", 90),
+        row(41115, "47", 1),
+        row(41117, "3.0", 600),
+        row(41117, "9.3", 300),
+        row(41117, "15.6", 1),
+    ]
+    items = summarize(rows, now=NOW)
+    assert [i["code"] for i in items] == [
+        "air_temp",
+        "humidity",
+        "pressure",
+        "wind_speed",
+        "wind_dir",
+        "rain_24h",
+        "light",
+    ]
+    by = {i["code"]: i for i in items}
+    assert (by["air_temp"]["value_text"], by["air_temp"]["state"]) == ("23.4", "AVAILABLE")
+    assert by["wind_speed"]["state"] == "STALE" and by["humidity"]["state"] == "NO_DATA"
+    assert by["wind_dir"]["value_text"] == "东北"
+    assert (by["rain_24h"]["label"], by["rain_24h"]["value_text"], by["rain_24h"]["incomplete"]) == (
+        "近 24 小时雨量",
+        "12.6",
+        True,
+    )
+
+
+def test_counter_reset_is_never_negative_and_one_reading_is_no_data():
+    rows = [row(41117, "8.4", 50), row(41117, "0.0", 40), row(41117, "0.6", 1)]
+    assert {i["code"]: i for i in summarize(rows, now=NOW)}["rain_24h"]["value_text"] == "0.6"
+    assert {i["code"]: i for i in summarize([row(41117, "8.4", 5)], now=NOW)}["rain_24h"][
+        "state"
+    ] == "NO_DATA"
+
+
+def test_bad_or_test_readings_are_ignored():
+    rows = [
+        weather_row(41101, "99", NOW, quality="BAD"),
+        weather_row(41101, "88", NOW, source_type="TEST_GENERATOR"),
+    ]
+    assert {i["code"]: i for i in summarize(rows, now=NOW)}["air_temp"]["state"] == "NO_DATA"
+
+
+def test_direction_text():
+    assert [direction_text(Decimal(d)) for d in ("0", "22.5", "349", "180")] == ["北", "北东北", "北", "南"]
+
+
+def test_full_24_hours_of_rain_is_complete():
+    rows = [row(41117, str(Decimal("0.1") * n), 1440 - 10 - 30 * n) for n in range(48)]
+    rain = {i["code"]: i for i in summarize(rows, now=NOW)}["rain_24h"]
+    assert (rain["value_text"], rain["state"], rain["incomplete"]) == ("4.7", "AVAILABLE", False)
+
+
+def test_row_cap_marks_rain_incomplete():
+    """函数只给最新的 12000 行：正好 12000 行时可能被截掉了较早的雨量，不能当作完整的小数。"""
+    filler = [row(41101, "20", 600 - n * 0.04) for n in range(ROW_CAP - 48)]
+    rain = [row(41117, str(Decimal("0.1") * n), 1440 - 10 - 30 * n) for n in range(48)]
+    rows = sorted(filler + rain, key=lambda r: r["observed_at_ms"])
+    assert len(rows) == ROW_CAP
+    item = {i["code"]: i for i in summarize(rows, now=NOW)}["rain_24h"]
+    assert item["incomplete"] is True
+
+
+class FakeTx:
+    org = "o1"
+
+    def __init__(self, *, points, rows, permissions=("iot.weather.read",)):
+        self.points, self.rows, self.perms, self.calls = points, rows, set(permissions), []
+
+    def require(self, code):
+        if code not in self.perms:
+            raise FarmError("PERMISSION_DENIED", "无权限", 403)
+
+    def resource(self, kind, resource_id, lock=False):
+        assert kind == "station"
+        return {"station_id": resource_id, "name": "东平基地"}
+
+    def one(self, sql, params=()):
+        assert "farm.alert_weather_sources" in sql
+        return {"observed_point_ids": self.points} if self.points is not None else None
+
+    def all(self, sql, params=()):
+        self.calls.append(params)
+        assert "farm.station_weather_rows" in sql
+        return self.rows
+
+
+def test_read_not_configured_and_configured():
+    tx = FakeTx(points=None, rows=[])
+    assert read(tx, "s1", now=NOW) == {"configured": False, "station_name": "东平基地", "items": []}
+    assert tx.calls == []
+    tx = FakeTx(points=["p1"], rows=[row(41101, "23.4", 1)])
+    result = read(tx, "s1", now=NOW)
+    assert result["configured"] is True and result["station_name"] == "东平基地"
+    assert result["items"][0]["value_text"] == "23.4"
+    station, since, until = tx.calls[0]
+    assert until - since == 24 * 3600 * 1000 and until >= int(NOW.astimezone(UTC).timestamp() * 1000)
+
+
+def test_read_needs_weather_permission():
+    with pytest.raises(FarmError):
+        read(FakeTx(points=["p1"], rows=[], permissions=()), "s1", now=NOW)
