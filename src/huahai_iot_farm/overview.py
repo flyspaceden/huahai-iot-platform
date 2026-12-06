@@ -29,6 +29,8 @@ def get_metric(code):
 DEFAULT_METRICS = [41206, 41201, 41202, 41207]
 # 地块卡片固定土壤四项（湿度、温度、电导率、pH）；探头换算的氮磷钾不显示。
 FIELD_METRICS = [41302, 41301, 41303, 41304]
+# 探头换算的氮磷钾（速效氮、有效磷、速效钾）：不采集、不显示，地块的设备和离线判断也不计
+CONVERTED_NPK_METRICS = frozenset({41307, 41308, 41309})
 UNIT_READ_PERMISSIONS = {"production.read", "iot.telemetry.read", "iot.alerts.read", "structure.unit.read"}
 
 

@@ -32,7 +32,10 @@ def test_field_readings_devices_and_series(ins):  # noqa: F811
     assert [i["metric_code"] for i in items] == [41302, 41301]  # 没有 41307，按土壤四项的顺序
     profile = data(ins.client.get(base))
     assert profile["crop"] == {"code": "lychee", "name": "荔枝"} and profile["species"] == ["荔枝"]
-    assert data(ins.client.get(base + "/devices"))["items"][0]["status"] == "NORMAL"
+    devices = data(ins.client.get(base + "/devices"))["items"]
+    assert devices[0]["status"] == "NORMAL"
+    assert all(p["metric_name"] != "速效氮" for d in devices for p in d["probes"])  # 没有 41307 那一路
+    assert len(devices[0]["probes"]) == 2
     params = {"channel_key": items[0]["channel_key"], "range": "24h"}
     series = data(ins.client.get(base + "/readings/series", params=params))
     assert series["points"]
@@ -74,8 +77,15 @@ def test_weather_observed_error_keeps_forecast(ins, monkeypatch):  # noqa: F811
 def test_home_shows_field_readings_and_offline(ins):  # noqa: F811
     field = make_field(ins)
     soil_probe(ins, field, {41302: "24.6"}, minutes_ago=7 * 60)
+    soil_probe(ins, field, {41307: "88"})  # 换算的氮刚有读数，也不能让地块算在线
     grant(ins, [str(field)], ["PROFILE", "READINGS", "DEVICES", "ALERTS"])
     home = data(ins.client.get(f"{PREFIX}/insurer/home"))
     unit = find_unit(home, field)
     assert unit["readings"][0]["metric_code"] == 41302 and unit["offline"] is True
     assert unit["status"] == "OFFLINE" and home["stats"]["alerting"] == 0  # 地块没有预警
+    # 41307 很久以前、41302 刚有读数：不算离线（换算的氮磷钾不计）
+    other = make_field(ins, name="荔枝二区")
+    soil_probe(ins, other, {41307: "88"}, minutes_ago=7 * 60)
+    soil_probe(ins, other, {41302: "24.6"})
+    grant(ins, [str(field), str(other)], ["PROFILE", "READINGS", "DEVICES", "ALERTS"])
+    assert find_unit(data(ins.client.get(f"{PREFIX}/insurer/home")), other)["offline"] is False

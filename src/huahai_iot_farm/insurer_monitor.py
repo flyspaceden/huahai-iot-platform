@@ -18,7 +18,7 @@ from fastapi import Request
 
 from . import alert_settings, field_profiles
 from .device_board import STATUS_LABELS, _data_status
-from .overview import FIELD_METRICS
+from .overview import CONVERTED_NPK_METRICS, FIELD_METRICS
 from .repository import fail
 
 READING_KEYS = ("channel_key", "metric_code", "metric_name", "unit", "value_text", "observed_at", "probe_name")
@@ -255,7 +255,10 @@ def install(router, ctx):
         def get(tx):
             if not ctx.supports(tx, "DEVICES"):
                 return dict(UNAVAILABLE)
-            # 地块用没筛过的全部读数行分组：基地气象站盒子装在这块地上时也算它的设备
-            return {"available": True, "items": device_items(reading_rows(tx, unit_id), datetime.now(UTC))}
+            # 地块用全部读数行分组（基地气象站盒子装在这块地上时也算它的设备），只去掉探头换算的氮磷钾
+            rows = reading_rows(tx, unit_id)
+            if tx.insurer_unit.get("unit_type") == "FIELD":
+                rows = [row for row in rows if row["metric_code"] not in CONVERTED_NPK_METRICS]
+            return {"available": True, "items": device_items(rows, datetime.now(UTC))}
 
         return ctx.unit(request, unit_id, "DEVICES", get)

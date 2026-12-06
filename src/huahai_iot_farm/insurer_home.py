@@ -18,7 +18,7 @@ from fastapi import Request
 
 from . import alert_settings, device_board, market_export
 from .insurer_monitor import qualified_reading
-from .overview import FIELD_METRICS
+from .overview import CONVERTED_NPK_METRICS, FIELD_METRICS
 
 MAIN_METRICS = (41206, 41201, 41202)  # 溶解氧、水温、pH，按这个顺序
 UNIT_FIELDS = ("unit_id", "name", "code", "unit_type", "categories", "valid_until")
@@ -37,11 +37,6 @@ def _ponds(units):
 
 def _fields(units):
     return [str(u["unit_id"]) for u in units if u.get("unit_type") == "FIELD"]
-
-
-def _monitored(units):
-    """有读数和设备的单元：塘口和地块。"""
-    return [str(u["unit_id"]) for u in units if u.get("unit_type") in ("POND", "FIELD")]
 
 
 def _latest_by_unit(rows):
@@ -90,12 +85,18 @@ def _main_readings(tx, ids, codes, known):
 
 def _last_data(tx, units):
     """DEVICES 事务：{unit_id: 最新一条读数的时间（ISO 字符串，结果要过 filter_response）| None}。
-    塘口和地块同一口径：全部已登记指标里最新的一条合格读数。"""
-    ponds = _monitored(units)
-    if not ponds:
+    塘口：全部已登记指标里最新的一条合格读数；地块同样，只是不计探头换算的氮磷钾。"""
+    ponds, fields = _ponds(units), _fields(units)
+    if not ponds and not fields:
         return {}
-    found = _latest_by_unit(market_export.read_latest(tx, ponds, list(alert_settings._metric_lookup())))
-    latest = {unit: max((r["_at"] for r in found.get(unit, {}).values()), default=None) for unit in ponds}
+    codes = list(alert_settings._metric_lookup())
+    found = _latest_by_unit(market_export.read_latest(tx, ponds, codes)) if ponds else {}
+    if fields:
+        found.update(_latest_by_unit(market_export.read_latest(
+            tx, fields, [code for code in codes if code not in CONVERTED_NPK_METRICS])))
+    latest = {
+        unit: max((r["_at"] for r in found.get(unit, {}).values()), default=None) for unit in ponds + fields
+    }
     return {unit: at.isoformat() if at else None for unit, at in latest.items()}
 
 
