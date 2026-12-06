@@ -69,8 +69,9 @@ def job_row(state="SUCCEEDED", attempt_no=1, *, outcome="CANDIDATES", candidates
 
 
 class FakeTx:
-    def __init__(self, perms, *, platform=False, job=None, jobs=()):
+    def __init__(self, perms, *, platform=False, job=None, jobs=(), koi=False):
         self.actor, self.org = ME, ORG
+        self.koi = koi
         self.platform_super_admin = platform
         self.insurer_units = None
         self.perms = set(perms)
@@ -103,6 +104,8 @@ class FakeTx:
             return {"v": {"review_id": str(uuid4()), "replayed": False}}
         if "media_assets" in sql:
             return {"n": len(params[1])}
+        if "company_business_type" in sql:
+            return {"business_type": "KOI" if self.koi else "AQUACULTURE"}
         raise AssertionError("不应调用的 SQL: " + sql)
 
     def called(self, name):
@@ -257,6 +260,63 @@ def test_review_answer_rules():
     assert reason(too_long, 422) == "KB_RECOGNITION_ANSWER_INVALID"
     assert review_answer(job_row(outcome="NO_MATCH"), {"verdict": "CORRECT"}) == {
         "type": "NOT_IN_LIBRARY", "name": None}
+
+
+KOI_CANDIDATES = [{"species_key": "koi", "entry_id": "khv", "name": "锦鲤疱疹病毒病", "latin": "CyHV-3",
+                   "likelihood": "HIGH", "reason": "鳃坏死", "thumb": "koi-khv-1-thumb.webp"}]
+
+
+def koi_row():
+    return {**job_row(candidates=KOI_CANDIDATES), "species_key": "koi"}
+
+
+def test_config_species_by_company_type():
+    keys = lambda koi: [s["key"] for s in make_client(FakeTx({CREATE}, koi=koi), kb_settings=settings())
+                        .get(BASE + "/kb-recognition/config").json()["data"]["species"]]
+    assert keys(True)[:3] == ["koi", "fish", "tilapia"]
+    assert "koi" not in keys(False) and keys(True)[1:] == keys(False)
+
+
+def test_koi_create_only_for_koi_company(tmp_path):
+    asset = uuid4(); jpeg(tmp_path, asset)
+    body = {"client_job_id": str(uuid4()), "species_key": "koi", "asset_ids": [str(asset)]}
+    tx = FakeTx({CREATE}, job=koi_row())
+    assert reason(make_client(tx, kb_settings=settings(), root=tmp_path).post(BASE + "/kb-recognition-jobs", json=body), 422) \
+        == "KB_RECOGNITION_SPECIES_INVALID"
+    assert tx.called("kb_recognition_create") == []
+    tx = FakeTx({CREATE}, job=koi_row(), koi=True)
+    created = make_client(tx, kb_settings=settings(), root=tmp_path).post(BASE + "/kb-recognition-jobs", json=body)
+    assert created.status_code == 201 and tx.called("kb_recognition_create")[0][1] == "koi"
+
+
+def test_koi_job_view_notice_and_former_koi_company():
+    def show(koi, include_reasons=True):
+        return svc.job_view(koi_row(), actor=ME, view="COMPANY", perms=frozenset({CREATE, REVIEW}), enabled=True,
+                            include_reasons=include_reasons, koi=koi)
+    detail = show(True)
+    assert detail["species_name"] == "锦鲤" and detail["caps"]["retry"] is True
+    assert detail["result"]["report_notice"].startswith("疑似二类动物疫病")
+    assert detail["result"]["candidates"][0]["detail_available"] is True
+    assert show(True, include_reasons=False)["result"]["report_notice"] is None
+    former = show(False)   # 公司已不是锦鲤公司
+    assert former["caps"]["retry"] is False and former["caps"]["review"] is True
+    assert former["result"]["candidates"][0]["detail_available"] is False
+    assert former["result"]["candidates"][0]["thumb"] is None
+    assert svc.job_view(job_row(), actor=ME, view="COMPANY", perms=frozenset({CREATE}), enabled=True,
+                        include_reasons=True)["result"]["report_notice"] is None
+
+
+def test_review_koi_answer_only_in_koi_company():
+    answer = {"verdict": "WRONG", "answer": {"type": "ENTRY", "species_key": "koi", "entry_id": "cev"}}
+    def send(koi):
+        job = job_row(); tx = FakeTx({REVIEW}, job=job, koi=koi)
+        response = make_client(tx, kb_settings=settings()).post(
+            BASE + f"/kb-recognition-jobs/{job['job_id']}/reviews", json={"client_command_id": str(uuid4()), **answer})
+        return response, tx
+    ok, tx = send(True)
+    assert ok.status_code == 200 and tx.called("kb_recognition_add_review")[0][4].obj == {
+        "type": "ENTRY", "species_key": "koi", "entry_id": "cev", "name": "鲤浮肿病"}
+    assert reason(send(False)[0], 422) == "KB_RECOGNITION_ANSWER_INVALID"
 
 
 def allowed(method, path):
