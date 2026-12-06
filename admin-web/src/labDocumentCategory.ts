@@ -16,6 +16,23 @@ export const isLabScope = (value: unknown): value is LabScope => LAB_SCOPES.incl
 export const labCategoryOf = (row: { category?: unknown } | null | undefined): LabCategory => isLabCategory(row?.category) ? row.category : 'LAB_REPORT'
 export const labScopeOf = (row: { scope_level?: unknown } | null | undefined): LabScope => isLabScope(row?.scope_level) ? row.scope_level : 'UNIT'
 
+/** 单元类型的叫法：资料可以挂塘口和地块；其他类型不在可选目录里。 */
+export const UNIT_TYPE_WORDS: Record<string, string> = { POND: '塘口', FIELD: '地块' }
+
+/** 下拉 / 多选里的单元名称：带类型前缀（“塘口 · 东平 / 1 号塘”）；不知道类型时不加。 */
+export function unitOptionLabel(item: { unit_type?: string; base_name: string; name: string }): string {
+  const word = item.unit_type ? UNIT_TYPE_WORDS[item.unit_type] : undefined
+  return (word ? word + ' · ' : '') + item.base_name + ' / ' + item.name
+}
+
+/** 单元级资料的归属标签：全是地块写“地块”，全是塘口保持原文字，两种都有写“塘口和地块”；有不知道类型的单元时保持原文字。 */
+export function unitScopeLabel(unitIds: readonly string[] | null | undefined, units: ReadonlyArray<{ unit_id: string; unit_type?: string }>, original: string): string {
+  const types = (unitIds ?? []).map(id => units.find(item => item.unit_id === id)?.unit_type)
+  if (!types.length || types.some(type => type !== 'POND' && type !== 'FIELD')) return original
+  if (types.every(type => type === 'FIELD')) return '地块'
+  return types.some(type => type === 'FIELD') ? '塘口和地块' : original
+}
+
 /** 按文件名猜分类：先资质、后检测，都不中为其他。 */
 export function guessCategory(filename: string): LabCategory {
   const name = String(filename || '')

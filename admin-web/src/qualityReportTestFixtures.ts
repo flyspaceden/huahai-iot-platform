@@ -1,5 +1,5 @@
 import type { QualityDetail, QualityOptions } from './qualityReportTypes'
-export const reportOptions: QualityOptions = { unit_options: [{ unit_id: 'pond', can_generate: true, can_edit_lab: true, station_id: 'base', code: '34', name: '34号塘', base_name: '海湾基地', business_timezone: 'Asia/Shanghai', timezone_version: 1 }], batch_options: [], permissions: { can_read: true, can_generate: true, can_download: true, can_read_lab: true, can_edit_lab: true, can_read_standards: true, can_configure_standards: true } }
+export const reportOptions: QualityOptions = { unit_options: [{ unit_id: 'pond', unit_type: 'POND', can_generate: true, can_edit_lab: true, station_id: 'base', code: '34', name: '34号塘', base_name: '海湾基地', business_timezone: 'Asia/Shanghai', timezone_version: 1 }], batch_options: [], permissions: { can_read: true, can_generate: true, can_download: true, can_read_lab: true, can_edit_lab: true, can_read_standards: true, can_configure_standards: true } }
 export function reportDetail(): QualityDetail {
   return {
     report: { report_id: 'report', report_type: 'POND_PERIOD', title: '34号塘时段报告', unit_id: 'pond', batch_id: null, unit_ids: ['pond'], date_from: '2026-10-01', date_to: '2026-10-20', time_zone: 'Asia/Shanghai', latest_version: 2, pending_update: true, updated_at: '' },

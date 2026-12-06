@@ -99,7 +99,7 @@ it('原件入口只用服务端can_open_original，不凭编辑功能推定历�
 it('基地共享只读塘列入资料筛选，上传对象只列明确可编辑的塘', async () => {
   const h = fixture(), readOnly = { ...options.unit_options[0], unit_id: 'read-only', name: '35号塘', can_generate: false, can_edit_lab: false }
   render(<QualityLabDocuments userId="user" client={h.client} company="A" options={{ ...options, unit_options: [...options.unit_options, readOnly] }} onPendingChange={vi.fn()} />)
-  await screen.findByRole('button', { name: '查看资料' }); expect(within(screen.getByLabelText('检测资料塘口')).getByRole('option', { name: '海湾基地 / 35号塘' })).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); expect(within(screen.getByLabelText('样本归属')).queryByRole('option', { name: '海湾基地 / 35号塘' })).not.toBeInTheDocument()
+  await screen.findByRole('button', { name: '查看资料' }); expect(within(screen.getByLabelText('检测资料塘口或地块')).getByRole('option', { name: '海湾基地 / 35号塘' })).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); expect(within(screen.getByLabelText('样本归属')).queryByRole('option', { name: '海湾基地 / 35号塘' })).not.toBeInTheDocument()
 })
 it('具全局资料编辑功能仍按目标级can_edit_lab隐藏只读塘资料更正', async () => {
   const h = fixture((path, method) => path.endsWith('/lab-documents/doc') && method === 'GET' ? { ...original, can_open_original: true, permissions: { ...flags, can_read_lab: true, can_edit_lab: false } } : undefined)
