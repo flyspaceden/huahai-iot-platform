@@ -3081,3 +3081,46 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('far
   第 1 期的 078 / 079 / 080 迁移测试同样要停在 077 的库。
 - 接口测试和贯通测试 `tests/farm/test_field_base_end_to_end_postgres.py` 要求 081、082、083 **已提交**在库里。两种要求相反，分两个库跑。
 - 命令：`PYTHONPATH=.:tests/admin uv run --extra dev --extra documents pytest tests/farm/test_field_base_end_to_end_postgres.py -q -p no:cacheprovider`。
+
+### 16.12 氮磷钾化验值：承保基地 AI 分析报告第 3 期（2026-12-05，未上线）
+
+平台管理员在后台“检测资料”里上传土壤化验单、样本选对应的地块后，系统从化验单里认出碱解氮、有效磷、速效钾三项（单位 mg/kg），
+按全国第二次土壤普查养分分级给出分级和方向性提示；养殖公司的地块详情、保险大屏 / 小程序的地块（“报告和检测资料”这一类）、AI 分析报告里都有。
+设计同上，计划 `docs/plans/INSURER_SOIL_NUTRIENTS_PHASE3_PLAN_20261205.md`，验收 `docs/plans/INSURER_SOIL_NUTRIENTS_PHASE3_ACCEPTANCE_20261205.md`。
+
+**本节全部是给运维人员的步骤，没有在任何服务器上做过。** 换代码、改 nginx、上传小程序都是 L2 动作，每一步执行前都要用户明确同意。
+
+#### 16.12.1 上线顺序
+
+本期**没有数据库迁移**。顺序：**后端（API 进程和 `huahai-farm-ai-reports`）→ 网页（admin-web）→ 小程序**，要在第 2 期（081–082）上线之后；
+报告里的氮磷钾要第 1 期和 083 也都上了。实际上本期和第 2 期是同一个后端 / 网页 release，和 16.11 一起换。
+
+- **后端和网页必须一起换**（同 16.11.1）：检测资料的样本归属、报告中心都要后端返回的 `unit_type`。
+- **新的保存规则**：地块的土壤化验，只要样本里有认得出的氮磷钾结果，正式保存（资料状态“直接引用”）时必须填采样日期、采样时间或报告日期中的一项，
+  否则保存被拒，提示“地块的土壤化验要填采样日期或报告日期”（422）。停用状态的资料、塘口和批次的检测资料不受影响。
+  两个保存入口（多样本和旧版单样本）都按这条。
+- **报告里不列没有日期的化验单**：线上已有的、或由图片识别自动填进去、没有任何日期的地块化验单，不进报告的氮磷钾表，
+  报告“数据说明”里写“有 N 份化验单未填采样日期，未列入本期”。
+- 小程序在集成分支 `claude/mini-field-base-20261205` 上（和第 2 期同一支）。
+
+#### 16.12.2 nginx 放行（边缘和中继两层都要加）
+
+`deploy/farm/nginx-farm-route-map.conf.example` 的第一个 map `$huahai_farm_route_allowed`，**边缘和中继两层各加一次**，共 2 条：
+
+- `GET /api/iot/farm/v1/organizations/{uuid}/units/{uuid}/soil-nutrients`（公司侧）；
+- `GET /api/iot/farm/v1/insurer/units/{uuid}/soil-nutrients`（保险侧，归“报告和检测资料”）。
+
+化验单原件的查看走已有的文件凭据路由（公司侧 `…/media/{uuid}/access-url` + `…/download`，保险侧 `…/insurer/units/{uuid}/media/{uuid}/access` +
+`…/insurer/media/{uuid}/download`），不新增。各自 `nginx -t` 再 reload；未登录探测应得 401/403，不能是 404。
+
+#### 16.12.3 回退
+
+退回上一个后端和网页版本（并去掉上面 2 条 nginx 放行）即可，数据不用动：已经挂到地块的化验单留着，旧版本照常把它们当检测资料显示。
+和 16.11 一起上线时，按 16.11.4 一起回退。
+
+#### 16.12.4 上线后平台管理员要做的事
+
+1. 在后台“检测资料”里上传土壤化验单，样本归属选对应的地块，填采样日期（或报告日期）。
+2. 核对检测项目的名字和单位：三项要叫“碱解氮 / 水解性氮 / 速效氮”“有效磷 / 速效磷”“速效钾”之一，单位要是 mg/kg，
+   系统才会显示成氮磷钾；认不出的（如以 P₂O₅、K₂O 计，或单位是 g/kg）留在化验单明细里，不显示成氮磷钾。
+3. 在保险授权里给地块开“报告和检测资料”。没开这一类、没授权这块地、或这份化验单还关联了没授权的单元，保险公司都看不到。
