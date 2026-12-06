@@ -205,7 +205,16 @@ def test_water_temp_range_and_pond_basis():
     assert by_id(p)["water_temp"]["text"] == "塘口A、塘口C水温 19.0–23.7 ℃。"
     p["water"]["units"][0]["valid_days"] = 2  # 有效天数不足本期：带说明
     assert by_id(p)["water_temp"]["text"].endswith("，各塘按各自有效天数统计（见水质表）。")
-    assert by_id(p)["ph_ok"]["text"].endswith("，各塘按各自有效天数统计（见水质表）。")
+    # “按有效天数”的说明放在“依据”前面
+    assert by_id(p)["ph_ok"]["text"].endswith("，各塘按各自有效天数统计（见水质表），依据 GB 11607-89。")
+    p["water"]["units"] = [pond(k, valid=2 if k == "u1" else 3) for k in ("u1", "u2", "u3")]
+    p["water"]["units"][0]["do"].update(days_ok=2, days_judged=2)
+    assert by_id(p)["do_all_ok"]["text"].endswith(
+        "，各塘按各自有效天数统计（见水质表），依据 GB 11607-89。"
+    )
+    p["units"] = p["units"][:1]
+    p["water"]["units"] = [pond("u1", valid=2)]
+    assert by_id(p)["ph_ok"]["text"].endswith("，按 2 天有效数据，依据 GB 11607-89。")
 
 
 def test_single_pond_never_says_each_pond():
@@ -219,6 +228,17 @@ def test_single_pond_never_says_each_pond():
         "本期整体数据完整率 99.0%，塘"
         "口A和气象站整期都不低于 95%。"
     )
+    # 只有一口塘：“都”不出现
+    assert by_id(p)["ph_ok"]["text"] == "塘口A pH 在淡水 6.5–8.5 范围内，依据 GB 11607-89。"
+    p["completeness"]["rows"] = p["completeness"]["rows"][:1]
+    p.pop("weather")
+    assert by_id(p)["completeness_overall"]["text"] == "本期整体数据完整率 99.0%，塘口A整期不低于 95%。"
+    p["alerts"] = {"total": 1, "handled": 1}
+    assert by_id(p)["alerts"]["text"] == "本期预警 1 次，已处理。"
+    p["water"] = None
+    assert by_id(p)["no_water_all"]["text"] == "塘口A本期没有合格的水质读数，需核查探头和数据上传情况。"
+    for text in texts(p):
+        assert "都" not in text, text
 
 
 def test_heavy_rain_grades_counted_exactly_and_ordered():
@@ -527,8 +547,20 @@ def test_model_picking_a_severe_item_is_not_duplicated():
     got = interpret(p_low(), Fake({"summary": ["do_below_std:u2", "alerts", "do_below_std:u2"],
                                    "risks": ["do_below_std_risk:u2"]}))
     assert ids_of(got, "summary") == [("do_below_std:u2", "SYSTEM"), ("alerts", "AI")]
-    # 风险区模型只挑了严重项：严重项照列，其余名额不补（模型已作了选择）
-    assert ids_of(got, "risks") == [("do_below_std_risk:u2", "SYSTEM")]
+    # 风险区模型只挑了严重项：去掉严重项后没有可用的挑选，空出的名额按 priority 补（系统生成）
+    assert ids_of(got, "risks") == [("do_below_std_risk:u2", "SYSTEM"), ("alerts_unhandled", "SYSTEM")]
+
+
+def test_model_picking_only_severe_items_falls_back_to_priority():
+    """模型两类都只挑了严重项：状态仍是 READY，名额按 priority 补满，全部系统生成。"""
+    p = p_low()
+    got = interpret(p, Fake({"summary": ["do_below_std:u2"], "risks": ["do_below_std_risk:u2"]}))
+    fallback = ai_report_llm.without_model(p, "OFF")
+    assert got["state"] == "READY" and got["calls"] == 1
+    for name in ("summary", "risks"):
+        assert got[name] == fallback[name]
+        assert {i["source"] for i in got[name]} == {"SYSTEM"}
+    assert len(got["summary"]) == ai_report_llm.MAX_ITEMS
 
 
 def test_unknown_duplicate_wrong_kind_and_prose_are_ignored():
@@ -630,6 +662,7 @@ def test_conclusion_error_gives_failed_with_nothing_listed(monkeypatch):
     fake = Fake({"summary": ["alerts"]})
     for got in (interpret(base(), fake), interpret(base(), None), ai_report_llm.without_model(base(), "OFF")):
         assert got["state"] == "FAILED" and got["summary"] == [] and got["risks"] == [] and got["calls"] == 0
+        assert got["conclusions_error"] is True  # PDF 据此写“未能生成”，与“一条候选都没有”区分
     assert fake.calls == 0
 
 
@@ -640,6 +673,7 @@ def test_no_candidates_no_call():
     fake = Fake({"summary": []})
     got = interpret(p, fake)
     assert got["state"] == "REJECTED" and got["summary"] == got["risks"] == [] and fake.calls == 0
+    assert "conclusions_error" not in got
 
 
 def test_bad_usage_is_ignored():

@@ -301,7 +301,8 @@ def _water(water, aliases, total_days, add):
     total = len(aliases)
     if type(water) is not dict:
         if total:
-            add("no_water_all", "risk", 55, "本期各塘都没有合格的水质读数，需核查探头和数据上传情况。", [])
+            who = "本期各塘都" if total > 1 else f"{next(iter(aliases.values()))}本期"
+            add("no_water_all", "risk", 55, f"{who}没有合格的水质读数，需核查探头和数据上传情况。", [])
         return
     rows, seen = [], set()
     for row in _list(water.get("units")):
@@ -355,7 +356,7 @@ def _water(water, aliases, total_days, add):
         keys = [r["key"] for r in do_rows]
         add("do_all_ok", "summary", 45,
             f"{_who([aliases[k] for k in keys], total)}溶解氧在数据够判定的每一天都满足{_DO_DAY_RULE}，"
-            f"且没有低于 {std.DO_FLOOR} mg/L 的读数，依据 {_WATER}{basis(keys)}。",
+            f"且没有低于 {std.DO_FLOOR} mg/L 的读数{basis(keys)}，依据 {_WATER}。",
             [f"{k}.do.days_ok" for k in keys])
 
     low_ph, high_ph = std.PH_RANGE
@@ -378,8 +379,8 @@ def _water(water, aliases, total_days, add):
     if ph_rows and all(r["ph"]["days_out"] == 0 for r in ph_rows):
         keys = [r["key"] for r in ph_rows]
         add("ph_ok", "summary", 50,
-            f"{_who([aliases[k] for k in keys], total)} pH 都在淡水 {low_ph}–{high_ph} 范围内，"
-            f"依据 {_WATER}{basis(keys)}。", [f"{k}.ph.days_out" for k in keys])
+            f"{_who([aliases[k] for k in keys], total)} pH {'都' if len(keys) > 1 else ''}在淡水 "
+            f"{low_ph}–{high_ph} 范围内{basis(keys)}，依据 {_WATER}。", [f"{k}.ph.days_out" for k in keys])
 
     temps = []  # 水温没有认定线，只写实测范围
     for row in rows:
@@ -446,7 +447,9 @@ def _completeness(block, aliases, weather_on, add):
                 ponds = [aliases[r["key"]] for r in rows if r["key"] != "weather"]
                 station = [WEATHER_LABEL] if len(ponds) < len(rows) else []
                 who = "各塘口" if len(ponds) == len(aliases) and len(ponds) > 1 else "、".join(ponds)
-                tail = f"，{'和'.join(filter(None, [who, *station]))}整期都不低于 {band}%"
+                parts = list(filter(None, [who, *station]))
+                both = "都" if len(parts) > 1 or who == "各塘口" else ""
+                tail = f"，{'和'.join(parts)}整期{both}不低于 {band}%"
             add("completeness_overall", "summary", 42,
                 f"本期整体数据完整率 {_shown(block['overall'])}%{tail}。", ["completeness.overall"])
     days = _list(block.get("days"))
@@ -479,7 +482,7 @@ def _alerts(alerts, add):
     if total == 0:
         add("alerts", "summary", 35, "本期没有预警。", ["alerts.total"])
     elif handled == total:
-        add("alerts", "summary", 35, f"本期预警 {total} 次，都已处理。", refs)
+        add("alerts", "summary", 35, f"本期预警 {total} 次，{'都' if total > 1 else ''}已处理。", refs)
     else:
         add("alerts", "summary", 35,
             f"本期预警 {total} 次，已处理 {handled} 次，未处理 {total - handled} 次。", refs)
@@ -519,16 +522,18 @@ def _entry(item: dict, source: str) -> dict:
 def _assemble(items: list[dict], picks: dict[str, list[dict]] | None) -> dict[str, list[dict]]:
     """拼出小结和风险提示：严重项全部在前（系统生成，可超出上限）；其余名额放模型挑的（AI 挑选）。
 
-    picks 为 None（模型没开、失败、一条没挑）或某一类模型一条没挑时，这一类按 priority 补满（系统生成）。
+    picks 为 None（模型没开、失败、一条没挑），或某一类模型没挑到严重项以外的句子时，
+    这一类按 priority 补满（系统生成）。
     """
     out = {}
     for name, kind in KINDS.items():
         pool = [c for c in items if c["kind"] == kind]
         listed = [_entry(c, SYSTEM) for c in pool if c["severe"]]
         room = max(MAX_ITEMS - len(listed), 0)
-        chosen = (picks or {}).get(name) or []
+        # 严重项已在前面列出：先从模型挑的里去掉，剩下没有可用的就按 priority 兜底
+        chosen = [c for c in (picks or {}).get(name) or [] if not c["severe"]]
         if chosen:
-            listed += [_entry(c, AI) for c in chosen if not c["severe"]][:room]
+            listed += [_entry(c, AI) for c in chosen][:room]
         else:
             listed += [_entry(c, SYSTEM) for c in pool if not c["severe"]][:room]
         out[name] = listed
@@ -540,13 +545,19 @@ def _base(state: str) -> dict:
             "calls": 0, "input_tokens": 0, "output_tokens": 0}
 
 
+def unavailable() -> dict:
+    """候选句本身出错时的 ai 块：FAILED，两处都没有条目，带 conclusions_error 标记，
+    PDF 据此写“未能生成”，与“一条候选都没有”区分开。"""
+    return {**_base("FAILED"), "conclusions_error": True}
+
+
 def without_model(payload: dict, state: str) -> dict:
     """不用模型（开关关着、调用失败或结果不明）时的 ai 块：严重项 + 按 priority 取前几条，全部标系统生成。"""
     try:
         items = conclusions(payload)
     except Exception as error:  # 候选句出错不能拖垮整份报告：两处都没有条目
         _LOG.warning("AI 分析候选句生成出错：%s", type(error).__name__)
-        return _base("FAILED")
+        return unavailable()
     return {**_base(state), **_assemble(items, None)}
 
 
@@ -562,7 +573,7 @@ def interpret(payload: dict, provider) -> dict:
         items = conclusions(payload)
     except Exception as error:
         _LOG.warning("AI 分析候选句生成出错：%s", type(error).__name__)
-        return _base("FAILED")
+        return unavailable()
     if not items:
         return _base("REJECTED")  # 没有候选句：不发请求
     result = {**_base("FAILED"), "calls": 1}

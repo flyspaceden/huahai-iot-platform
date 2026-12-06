@@ -54,6 +54,8 @@ NO_DATA = "无数据"
 # 某一处一条可列的结论都没有时如实写一句（不用“AI”二字）
 NO_SUMMARY = "本期无可列出的结论。"
 NO_RISKS = "本期无可列出的风险提示。"
+# 候选句本身出错（不是“一条都没有”）：如实说没生成，请读者看实测数据
+UNAVAILABLE = "未能生成，请以各节实测数据为准。"
 # 每条结论前的标记：模型挑的 / 程序列的（严重项必列、模型没开或失败时的兜底）
 SOURCE_TAGS = {"AI": "AI 挑选", "SYSTEM": "系统生成"}
 DISEASE_NOTE = "病害风险提示没有国家或行业标准的判定依据。"
@@ -202,6 +204,15 @@ def _ai_block(items: list, units: list) -> Table:
             style += [("BACKGROUND", (0, r), (0, r), PANEL), ("BOX", (0, r), (0, r), 0.6, RULE)]
     table.setStyle(TableStyle(style))
     return table
+
+
+def _ai_unavailable(ai) -> bool:
+    """结论没能生成：新快照带 conclusions_error；旧快照 FAILED 且两处都空也按没生成说。"""
+    if not isinstance(ai, dict):
+        return False
+    if ai.get("conclusions_error") is True:
+        return True
+    return ai.get("state") == "FAILED" and not ai.get("summary") and not ai.get("risks")
 
 
 def _ai_texts(ai, name: str) -> list[tuple[str, str]]:
@@ -356,7 +367,10 @@ def _overview(story: _Story, payload: dict, units: list):
             tiles.append(("灾害性天气", NO_DATA, "本期无气象站数据"))
     story.add(_tiles(tiles, 4), Spacer(1, 8))
     summary = _ai_texts(payload.get("ai"), "summary")
-    story.add(_ai_block(summary, units) if summary else _p(NO_SUMMARY))
+    if summary:
+        story.add(_ai_block(summary, units))
+    else:
+        story.add(_p("本期结论" + UNAVAILABLE if _ai_unavailable(payload.get("ai")) else NO_SUMMARY))
 
 
 def _unit_list(story: _Story, payload: dict, units: list):
@@ -594,7 +608,11 @@ def _risks(story: _Story, payload: dict, units: list):
     review = [_clean(r) for r in payload.get("review") or []]
     story.add(_p("本期实测回顾　" + ("；".join(review) if review else "无") + "。"), Spacer(1, 6))
     risks = _ai_texts(payload.get("ai"), "risks")
-    story.add(_ai_block(risks, units) if risks else _p(NO_RISKS), Spacer(1, 6))
+    if risks:
+        story.add(_ai_block(risks, units), Spacer(1, 6))
+    else:
+        empty = "本期风险提示" + UNAVAILABLE if _ai_unavailable(payload.get("ai")) else NO_RISKS
+        story.add(_p(empty), Spacer(1, 6))
     story.add(_p(DISCLAIMER + DISEASE_NOTE, SMALL))
 
 
@@ -709,8 +727,10 @@ def _notes(story: _Story, payload: dict, generated: str):
         ai_text = where + "的结论由系统按实测数据写出，AI 负责挑选和排序。"
     elif listed:
         ai_text = where + "的结论由系统按实测数据写出，本期未经 AI 挑选。"
+    elif _ai_unavailable(ai):
+        ai_text = where + "本期" + UNAVAILABLE
     else:
-        ai_text = where + "：" + NO_SUMMARY
+        ai_text = where + ("本期都无可列出的内容。" if story.risk_section else "：" + NO_SUMMARY)
     rows = [
         ["数据来源", source_text],
         ["依据的标准", "；".join(standards) + "。" if standards else "无"],

@@ -281,3 +281,24 @@ def test_below3_cell_shows_days_even_without_duration(tmp_path, payload):
     # 窄列里会折行：日期在上一行，“的读数，时长未计”在下一行
     at = lines.index("的读数，时长未计")
     assert lines[at - 2] == "12-16 有低于 3" and lines[at - 1].startswith("1 号塘 30 天 6.8 / 3.0")
+
+
+def test_conclusion_error_says_not_generated_in_sections_one_six_and_eight(tmp_path, payload):
+    """候选句出错：第一节、风险提示一节、第八节都说“未能生成”，风险提示不叫“结论”。"""
+    from huahai_iot_farm.ai_report_llm import unavailable
+
+    payload["ai"] = unavailable()
+    flat = "".join(text_of(render_to(tmp_path, payload)).split())
+    assert "本期结论未能生成，请以各节实测数据为准。" in flat
+    assert "本期风险提示未能生成，请以各节实测数据为准。" in flat
+    assert "第一节小结和第六节风险提示本期未能生成，请以各节实测数据为准。" in flat
+    assert "无可列出" not in flat and "系统生成" not in flat
+
+
+def test_no_candidates_keeps_nothing_to_list_wording(tmp_path, payload):
+    """一条候选都没有（不是出错）：保留“本期无可列出的……”，不说“未能生成”。"""
+    payload["ai"] = {"state": "REJECTED", "summary": [], "risks": []}
+    flat = "".join(text_of(render_to(tmp_path, payload)).split())
+    assert "本期无可列出的结论。" in flat and "本期无可列出的风险提示。" in flat
+    assert "第一节小结和第六节风险提示本期都无可列出的内容。" in flat
+    assert "未能生成" not in flat
