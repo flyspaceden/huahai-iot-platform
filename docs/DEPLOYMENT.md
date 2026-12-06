@@ -2982,10 +2982,13 @@ SQL
 **备份数据库 → 081 → 082 →（第 1 期的 078–080 已经上了才执行）083 → 后端（API 进程和 `huahai-farm-ai-reports`）→ 网页（admin-web）→ 小程序。** 每一步都先问用户。
 
 - 081、082 可以先于第 1 期上线；083 必须等 078–080 都上了以后（079 的两个函数是它要改的对象）。
+- **081 先上时，新代码上线前不要新建地块**：081 让旧后端的设备登记下拉（`/ponds`）也列出地块，旧网页会把地块当成塘口显示和登记。
 - **后端和网页必须一起换，不能只换一边。** 新网页的报告中心、检测资料、设备登记、地块页都要后端返回的 `unit_type`（塘口 / 地块）；
   旧后端不返回时，网页把单元按旧规则处理（地块会被当成塘口或读不出来）。后端先换、网页紧接着换，中间不要隔天。
 - 后端换代码要在 081、082 之后：新后端的地块档案、作物下拉、作物管理、气象实测接口要这两条迁移，没执行时这些接口报 500（其它接口不受影响）。
-- 第 1 期已上线时，`huahai-farm-ai-reports` 要和 API 用同一个 release 一起重启（报告引擎从 v2 升到 v3、模板 v3），083 要先于它执行。
+- 第 1 期已上线时，`huahai-farm-ai-reports` 要和 API 用同一个 release 一起换（报告引擎从 v1 升到 v3（提示词 5 → 7）、模板从 v3 升到 v4），083 要先于它执行。
+  **083 和这个服务紧挨着做**：执行 083 前先 `systemctl stop huahai-farm-ai-reports`，083 执行完、换好新 release 后马上 `systemctl start huahai-farm-ai-reports`，
+  中间不做别的；否则旧引擎（v1）在 083 之后会把地块当成没有水质数据的塘口写进报告（理由同 16.11.4）。
 - 本机测试环境要用 `uv run --extra dev --extra documents …`（报告测试要 `pypdf`）。
 
 ```bash
@@ -2995,8 +2998,10 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_co
 for f in 081_field_device_context 082_station_weather_rows; do
   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
 done
-# 第 1 期（078–080）已执行时才执行 083
+# 第 1 期（078–080）已执行时才执行 083：先停报告服务，083 之后换好新 release 立刻再启动（见上）
+systemctl stop huahai-farm-ai-reports
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/083_ai_report_fields.sql
+# …换好新 release（16.11.1 的“后端”一步）后：systemctl start huahai-farm-ai-reports
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
 # 2) 权限核对
 psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','admin_rpc.crop_list()','EXECUTE'), has_function_privilege('huahai_admin_login','admin_rpc.crop_delete(text,bigint,jsonb)','EXECUTE'), has_function_privilege('huahai_farm_runtime','farm.station_weather_rows(uuid,bigint,bigint,integer[])','EXECUTE'), has_table_privilege('huahai_farm_runtime','farm.field_profiles','UPDATE'), has_table_privilege('huahai_farm_runtime','farm.crops','INSERT'), has_function_privilege('public','admin_rpc.crop_list()','EXECUTE')"
@@ -3050,12 +3055,16 @@ psql -X -d huahai_iot -Atc "SELECT x.code, e->>'unit' AS catalog_unit, x.unit AS
 
 #### 16.11.4 回退：先回代码，再按 083 → 082 → 081 回库
 
-先把 API、`huahai-farm-ai-reports`（第 1 期已上线时）、admin-web 切回上一个 release，去掉本节 8 条 nginx 放行并 reload；然后才回库。
-081、082 只回代码不回库是安全的（旧代码不碰它们的对象）；**083 要紧跟着代码回退**：083 还在时，旧报告引擎（第 1 期）也会把地块排进报告范围，
-却只按塘口处理，地块可能以“无数据”的塘口出现在新出的报告里（没有在本机验证过旧引擎加 083 的组合）。
+第 1 期已上线时，**先 `systemctl stop huahai-farm-ai-reports`**，再把 API、`huahai-farm-ai-reports`、admin-web 切回上一个 release，
+去掉本节 8 条 nginx 放行并 reload；然后才回库。**报告服务等 083 回退完再 `systemctl start huahai-farm-ai-reports`**：
+083 还在时，旧报告引擎（第 1 期）也会把地块排进报告范围，却只按塘口处理，这时若有报告期结束，地块会以“无数据”的塘口
+（整期无数据的严重提示）出现在发给保险公司的报告里（没有在本机验证过旧引擎加 083 的组合）。
+081、082 只回代码不回库是安全的（旧代码不碰它们的对象）。
 
 ```bash
+# 报告服务此时应已停止（见上）；083 回退后再启动它
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/083_ai_report_fields_down.sql
+systemctl start huahai-farm-ai-reports   # 第 1 期已上线时
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/082_station_weather_rows_down.sql
 # 081 回退前：先把登记在地块上的盒子移到塘口或作废登记（见下）
 # 以 huahai_owner（或超级用户）执行下面所有语句：地块档案两张表强制行级安全，普通角色导出、计数都看不全
@@ -3111,7 +3120,9 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('far
   否则保存被拒，提示“地块的土壤化验要填采样日期或报告日期”（422）。停用状态的资料、塘口和批次的检测资料不受影响。
   两个保存入口（多样本和旧版单样本）都按这条。
 - **报告里不列没有日期的化验单**：线上已有的、或由图片识别自动填进去、没有任何日期的地块化验单，不进报告的氮磷钾表，
-  报告“数据说明”里写“有 N 份化验单未填采样日期，未列入本期”。
+  报告“数据说明”里写“有 N 份化验单未填采样日期，未列入本期”（只数填上日期后报告能用上的，“未检出”或单位不是 mg/kg 的不算）。
+- **只开“报告和检测资料”也有氮磷钾**：保险授权没开“读数和曲线”、开了“报告和检测资料”时，报告的土壤一节只列氮磷钾化验值，
+  不列探头数据，也不说“没有土壤读数”。
 - 小程序在集成分支 `claude/mini-field-base-20261205` 上（和第 2 期同一支）。
 
 #### 16.12.2 nginx 放行（边缘和中继两层都要加）
