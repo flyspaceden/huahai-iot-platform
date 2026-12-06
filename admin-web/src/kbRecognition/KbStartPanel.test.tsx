@@ -91,3 +91,13 @@ it('双击只发一次', () => {
   fireEvent.click(button); fireEvent.click(button)
   expect(createJob).toHaveBeenCalledTimes(1)
 })
+
+it('品种第一项是锦鲤时，直接提交 species_key=koi', async () => {
+  const createJob = vi.fn().mockResolvedValue(kbJob({ state: 'QUEUED', result: null }))
+  const onCreated = vi.fn()
+  const config = kbConfig({ species: [{ key: 'koi', name: '锦鲤' }, ...kbConfig().species] })
+  render(<KbStartPanel api={{ createJob } as unknown as KbApi} client={client} company="A" userId="u" config={config} units={[]} onCreated={onCreated} onPendingChange={vi.fn()} />)
+  uploadTwo(); start()
+  await waitFor(() => expect(onCreated).toHaveBeenCalledOnce())
+  expect(createJob.mock.calls[0][0].species_key).toBe('koi')
+})

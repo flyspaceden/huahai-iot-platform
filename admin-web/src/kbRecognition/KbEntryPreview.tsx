@@ -33,7 +33,7 @@ export function KbEntryPreview({ target, onClose }: { target: { species_key: str
       <catalog.PathogenImages key={key} entry={entry} />
       {entry.signs && <section><h4>症状</h4><p>{entry.signs}</p></section>}
       {entry.confirmation && <section><h4>确认方法</h4><p>{entry.confirmation}</p></section>}
-      <p className="kb-preview-note">用药与详细资料请在大屏「病虫害知识库」查看</p>
+      <p className="kb-preview-note">{target?.species_key === 'koi' ? '用药与详细资料请在小程序的锦鲤病害知识里查看' : '用药与详细资料请在大屏「病虫害知识库」查看'}</p>
     </>
   }
   return <Drawer open={Boolean(target)} onClose={onClose} title={target?.name ?? ''} size="lg">
