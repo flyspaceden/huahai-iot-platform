@@ -1,10 +1,12 @@
-// 右栏：选中塘的档案、读数和趋势、设备状态、这口塘的预警、AI 分析、报告和检测资料。
-// 每一块只在这口塘开放了对应种类时出现，没开放的种类不发请求。只读，没有任何填写、处理入口。
+// 右栏：选中塘的档案、读数和趋势、设备状态、这口塘的预警、AI 分析、报告和检测资料；
+// 选中地块时是档案（作物、面积）、土壤读数和趋势、设备状态、气象站实测（哪类单元出哪几块见 model.UNIT_SECTIONS）。
+// 每一块只在这个单元开放了对应种类时出现，没开放的种类不发请求。只读，没有任何填写、处理入口。
 import { useEffect, useState } from 'react'
 import { isGone, type Alert, type AlertDetail, type HomeUnit, type InsurerScreenApi, type SeriesPoint, type SeriesRange } from './insurerScreen.api'
 import { alertStateText, deviceTone, panelSections } from './model'
 import { statusText } from './InsurerScope'
 import { CATEGORY_LABELS, LAB_CATEGORIES, labCategoryOf } from '../labDocumentCategory'
+import WeatherObserved from './WeatherObserved'
 
 /** 北京时间 MM-DD HH:mm。 */
 export function when(value: string | null | undefined): string {
@@ -45,18 +47,18 @@ export function Trend({ points, label }: { points: SeriesPoint[]; label: string 
   </figure>
 }
 
-function Readings({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string; tick: number }) {
+function Readings({ api, unitId, tick, title = '读数', empty = '这口塘暂时没有读数。' }: { api: InsurerScreenApi; unitId: string; tick: number; title?: string; empty?: string }) {
   const readings = useRead(true, () => api.readings(unitId), [tick])
   const items = readings.data?.items ?? []
   const [channel, setChannel] = useState('')
   const [range, setRange] = useState<SeriesRange>('24h')
   const chosen = items.find(item => item.channel_key === channel) ?? items[0]
   const series = useRead(Boolean(chosen), () => api.series(unitId, chosen!.channel_key, range), [chosen?.channel_key, range, tick])
-  return <section className="isc-panel" aria-label="读数">
-    <h3>读数</h3>
+  return <section className="isc-panel" aria-label={title}>
+    <h3>{title}</h3>
     {readings.error && <p className="isc-muted" role="status">{RETRY}</p>}
     {!readings.data ? !readings.error && <p className="isc-muted" role="status">正在读取…</p>
-      : !items.length ? <p className="isc-muted">这口塘暂时没有读数。</p>
+      : !items.length ? <p className="isc-muted">{empty}</p>
       : <>
         <div className="isc-reads">{items.map(item => <div key={item.channel_key}>
           <small>{item.metric_name}</small><b>{item.value_text}</b>{item.unit && <small>{item.unit}</small>}
@@ -74,18 +76,28 @@ function Readings({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string
   </section>
 }
 
-function Devices({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string; tick: number }) {
+function Devices({ api, unitId, tick, empty = '这口塘还没有收到过设备数据。' }: { api: InsurerScreenApi; unitId: string; tick: number; empty?: string }) {
   const devices = useRead(true, () => api.devices(unitId), [tick])
   const items = devices.data?.items ?? []
   return <section className="isc-panel" aria-label="设备状态">
     <h3>设备状态</h3>
     {devices.error && <p className="isc-muted" role="status">{RETRY}</p>}
-    {devices.data && !items.length && <p className="isc-muted">这口塘还没有收到过设备数据。</p>}
+    {devices.data && !items.length && <p className="isc-muted">{empty}</p>}
     <ul className="isc-list">{items.map((device, index) => <li key={index}>
       <div className="isc-row"><span>{device.name}</span><span className={deviceTone(device.status)}>{device.status_label}</span></div>
       <small className="isc-muted">最近数据 {when(device.last_data_at)}</small>
       {device.probes.map((probe, i) => <div key={i} className="isc-row isc-row--sub"><span>{probe.name} · {probe.metric_name}</span><span className={deviceTone(probe.status)}>{probe.status_label}</span></div>)}
     </li>)}</ul>
+  </section>
+}
+
+/** 地块的“气象站实测”：读天气接口，只用其中的 observed（实时天气和预报这里不显示）。 */
+function Weather({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string; tick: number }) {
+  const weather = useRead(true, () => api.weather(unitId), [tick])
+  return <section className="isc-panel" aria-label="气象站实测">
+    <h3>气象站实测</h3>
+    {weather.error && <p className="isc-muted" role="status">{RETRY}</p>}
+    {weather.data ? <WeatherObserved observed={weather.data.observed} /> : !weather.error && <p className="isc-muted" role="status">正在读取…</p>}
   </section>
 }
 
@@ -167,19 +179,30 @@ export default function InsurerPondPanel({ api, unit, tick, alerts }: { api: Ins
   const sections = panelSections(unit)
   const profile = useRead(true, () => api.profile(unit.unit_id), [tick])
   const p = profile.data
+  const field = unit.unit_type === 'FIELD'
+  const area = p && p.area_value !== null ? `${p.area_value} ${p.area_unit ?? ''}`.trim() : ''
+  // 地块：作物、面积（作物取 crop，没有时退回 species）；塘口照旧：品种、面积
+  const crop = p ? p.crop?.name ?? p.species[0] ?? '' : ''
   return <div className="isc-col">
     <section className="isc-panel" aria-label={unit.name}>
       <h2>{unit.name}</h2>
       <div className="isc-row"><span className="isc-muted">{typeText(unit.unit_type)}{unit.code ? ` · ${unit.code}` : ''}</span><span className={unit.status === 'ALERTING' ? 'st-bad' : unit.status === 'OFFLINE' ? 'st-off' : 'st-ok'}>{statusText(unit)}</span></div>
-      {p && <small className="isc-muted">{[p.species.length ? p.species.join('、') : '', p.area_value !== null ? `${p.area_value} ${p.area_unit ?? ''}`.trim() : ''].filter(Boolean).join(' · ')}</small>}
+      {p && !field && <small className="isc-muted">{[p.species.length ? p.species.join('、') : '', area].filter(Boolean).join(' · ')}</small>}
+      {p && field && <small className="isc-muted">{[crop ? `作物 ${crop}` : '作物未填写', area].filter(Boolean).join(' · ')}</small>}
       <small className="isc-muted">授权到 {unit.valid_until}</small>
-      {unit.unit_type !== 'POND' && <small className="isc-muted">{typeText(unit.unit_type)}暂时只有档案。</small>}
+      {unit.unit_type !== 'POND' && !field && <small className="isc-muted">{typeText(unit.unit_type)}暂时只有档案。</small>}
       {unit.unit_type === 'POND' && sections.length === 1 && <small className="isc-muted">这口塘只开放了档案。</small>}
+      {field && sections.length === 1 && <small className="isc-muted">这个地块只开放了档案。</small>}
     </section>
-    {sections.includes('READINGS') && <Readings api={api} unitId={unit.unit_id} tick={tick} />}
-    {sections.includes('DEVICES') && <Devices api={api} unitId={unit.unit_id} tick={tick} />}
+    {sections.includes('READINGS') && (field
+      ? <Readings api={api} unitId={unit.unit_id} tick={tick} title="土壤读数" empty="这个地块还没有读数。" />
+      : <Readings api={api} unitId={unit.unit_id} tick={tick} />)}
+    {sections.includes('DEVICES') && (field
+      ? <Devices api={api} unitId={unit.unit_id} tick={tick} empty="这个地块还没有收到过设备数据。" />
+      : <Devices api={api} unitId={unit.unit_id} tick={tick} />)}
     {sections.includes('ALERTS') && <PondAlerts api={api} unitId={unit.unit_id} alerts={alerts} />}
     {sections.includes('AI') && <AiAnalysis api={api} unitId={unit.unit_id} tick={tick} />}
     {sections.includes('DOCUMENTS') && <Documents api={api} unitId={unit.unit_id} tick={tick} />}
+    {sections.includes('WEATHER') && <Weather api={api} unitId={unit.unit_id} tick={tick} />}
   </div>
 }
