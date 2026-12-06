@@ -26,20 +26,31 @@ _SPACE = re.compile(r"\s+")
 _TAIL_BRACKET = re.compile(r"[（(]([^（）()]*)[）)]$")
 # 括号里写了氧化物（换算成 P2O5、K2O 的数）的不认，和分级表对不上
 _OXIDE = ("P2O5", "K2O")
+_SUBSCRIPTS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+# 数值上限（mg/kg）：超过的视为无效，防止极大指数进入格式化
+_MAX_VALUE = Decimal(10**6)
 _ALIAS_CODE = {alias: code for code in CODES for alias in ALIASES[code]}
 
 
-def nutrient_code(name: str) -> str | None:
-    """检测项目名 → N/P/K；认不出返回 None。"""
+def _clean_name(name) -> str | None:
+    """整理检测项目名：去掉所有空白和末尾一对括号；括号里写了氧化物的返回 None。"""
     if not isinstance(name, str):
         return None
     text = _SPACE.sub("", name)
     match = _TAIL_BRACKET.search(text)
     if match:
-        if any(oxide in match.group(1).upper() for oxide in _OXIDE):
+        # 下标数字（P₂O₅、K₂O）先转成普通数字，再按氧化物写法判断
+        inside = match.group(1).translate(_SUBSCRIPTS).upper()
+        if any(oxide in inside for oxide in _OXIDE):
             return None
         text = text[: match.start()]
-    return _ALIAS_CODE.get(text)
+    return text
+
+
+def nutrient_code(name: str) -> str | None:
+    """检测项目名 → N/P/K；认不出返回 None。"""
+    text = _clean_name(name)
+    return _ALIAS_CODE.get(text) if text is not None else None
 
 
 def unit_ok(unit: str | None) -> bool:
@@ -80,7 +91,7 @@ def _value(raw) -> Decimal | None:
         value = Decimal(str(raw).strip())
     except (InvalidOperation, ValueError):
         return None
-    if not value.is_finite() or value < 0:
+    if not value.is_finite() or value < 0 or value > _MAX_VALUE:
         return None
     return value
 
@@ -91,14 +102,13 @@ def pick(results: list[dict]) -> dict[str, dict]:
     for result in results or ():
         if not isinstance(result, dict) or result.get("qualifier") != "VALUE":
             continue
-        code = nutrient_code(result.get("name"))
+        alias = _clean_name(result.get("name"))
+        code = _ALIAS_CODE.get(alias) if alias is not None else None
         if code is None or not unit_ok(result.get("unit")):
             continue
         value = _value(result.get("value"))
         if value is None:
             continue
-        alias = _SPACE.sub("", result["name"])
-        alias = _TAIL_BRACKET.sub("", alias)
         rank = ALIASES[code].index(alias)
         # 同一项有多个结果时取别名排在前面的；同一别名保留先出现的
         if code not in found or rank < found[code][0]:

@@ -13,8 +13,9 @@ def R(name, value, unit="mg/kg", qualifier="VALUE"):
 def test_names_are_recognised_despite_brackets_and_spaces():
     good = ("碱解氮", "碱解氮(N)", " 水解性氮 ", "有效磷（P）", "速效钾 (K)")
     assert [nutrient_code(n) for n in good] == ["N", "N", "N", "P", "K"]
-    bad = ("全氮", "全磷", "缓效钾", "有效磷（P2O5 计）", "速效钾(K2O)", "有机质")
-    assert [nutrient_code(n) for n in bad] == [None] * 6
+    bad = ("全氮", "全磷", "缓效钾", "有效磷（P2O5 计）", "速效钾(K2O)", "有机质",
+           "有效磷（以P₂O₅计）", "速效钾（以K₂O计）")
+    assert [nutrient_code(n) for n in bad] == [None] * 8
 
 
 def test_only_mg_per_kg_counts():
@@ -32,7 +33,8 @@ def test_grades_and_boundaries():
 
 def test_pick_and_items():
     picked = pick([R("有机质", "21.3", "g/kg"), R("速效氮", "70"), R("碱解氮", "85"), R("有效磷", "22.5"),
-                   R("速效钾", "1.2", "g/kg"), R("速效钾", "<30", qualifier="LT")])
+                   R("速效钾", "1.2", "g/kg"), R("速效钾", "<30", qualifier="LT"),
+                   R("速效钾", "1e999999999")])
     assert {k: (v["name"], v["value"]) for k, v in picked.items()} == {
         "N": ("碱解氮", Decimal("85")), "P": ("有效磷", Decimal("22.5"))}
     n, p, k = items(picked)
