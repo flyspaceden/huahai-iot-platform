@@ -250,3 +250,28 @@ def test_rollback_refused_while_a_box_sits_on_a_field(tx):
         tx.transaction(),
     ):
         run_migration(tx, "rollback/081_field_device_context_down.sql")
+
+
+def test_rollback_refused_while_another_function_uses_field_profiles(tx):
+    """守卫一：081 之外还有函数引用地块档案（如 083）时拒绝回退。"""
+    run_migration(tx, "081_field_device_context.sql")
+    tx.execute(
+        "CREATE FUNCTION farm.test_081_uses_field_profiles() RETURNS bigint LANGUAGE sql "
+        "AS 'SELECT count(*) FROM farm.field_profiles'"
+    )
+    with (
+        pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="test_081_uses_field_profiles"),
+        tx.transaction(),
+    ):
+        run_migration(tx, "rollback/081_field_device_context_down.sql")
+
+
+def test_rollback_refused_for_a_role_that_cannot_bypass_rls(tx):
+    """执行角色守卫：不能绕过行级安全的角色看不全数据，直接拒绝。"""
+    run_migration(tx, "081_field_device_context.sql")
+    with (
+        pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="不能绕过行级安全"),
+        tx.transaction(),
+    ):
+        tx.execute("SET LOCAL ROLE huahai_farm_runtime")
+        run_migration(tx, "rollback/081_field_device_context_down.sql")

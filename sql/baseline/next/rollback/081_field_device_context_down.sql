@@ -3,6 +3,8 @@
 -- 的原文（只认 POND，pond_admin_unit 的返回没有 unit_type），属主与授权不变；删表 farm.field_profile_events、
 -- farm.field_profiles 与触发器函数 farm.field_profiles_require_field()。地块档案随表删除，重新执行 081 后为空。
 -- 拒绝执行的情形：
+--   · 执行角色既不是超级用户也没有 BYPASSRLS：下面两个守卫读的 iot.gateways、iot.stations、farm.production_units
+--     都强制行级安全，普通角色读到 0 行会让守卫静默放行，所以必须用能绕过行级安全的角色执行（如 huahai_owner）；
 --   · 083（或更晚的迁移）还在：有 081 之外的函数引用 farm.field_profiles / farm.field_profile_events → 先回退它们；
 --   · 有盒子当前登记或部署在地块上（farm.collection_pond_assignment 当前解析到 FIELD 单元）→ 先把这些盒子移到塘口
 --     或作废登记，否则回退后这些盒子会从设备登记的各个入口消失。
@@ -11,6 +13,16 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
+
+-- 执行角色守卫：守卫读的表都强制行级安全，看不全就不能判断，直接拒绝（检查写法同 071）
+DO $$
+BEGIN
+  IF NOT coalesce((SELECT r.rolsuper OR r.rolbypassrls FROM pg_catalog.pg_roles r
+                   WHERE r.rolname = current_user), false) THEN
+    RAISE EXCEPTION '081 回退被拒绝：当前角色 % 不能绕过行级安全，守卫看不全数据；请用超级用户或带 BYPASSRLS 的角色（如 huahai_owner）执行', current_user
+      USING ERRCODE = '55000';
+  END IF;
+END $$;
 
 -- 回退顺序守卫：081 之外的函数若还引用地块档案两张表（083 的 farm.ai_report_context 等），先删表会让它们调用时报错
 DO $$
