@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from decimal import Decimal, InvalidOperation
 
 from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, PolyLine, Rect, String, Wedge
 from reportlab.lib.colors import HexColor, white
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 
-from .soil_nutrients import BOUNDS, CODES
+from .soil_nutrients import BOUNDS, CODES, grade
 
 WIDTH = 480
 FONT = "STSong-Light"
@@ -585,6 +586,8 @@ def _line_chart(title, unit, days, chunk, refs, ticks, bands=None) -> Drawing:
 NPK_SHADES = [HexColor(c) for c in ("#EDF4FD", "#D2E4FB", "#AFCEF6", "#82B2EE", "#5592E2", "#2F6FC4")]
 NPK_LEGEND = ("极缺", "缺乏", "偏低", "中等", "较丰富", "丰富")
 NPK_TITLES = {"N": "碱解氮", "P": "有效磷", "K": "速效钾"}
+# 点的半径 3.5 + 段间 1 的空隙：点心离段边至少这么远，整个点落在本段色带里
+_NPK_DOT_ROOM = 4.5
 
 
 def _npk_edges(code: str) -> list[float]:
@@ -593,20 +596,25 @@ def _npk_edges(code: str) -> list[float]:
     return [0.0, *inner, inner[-1] + (inner[-1] - inner[-2])]
 
 
-def _npk_x(value: float, edges: list[float], x0: float, seg: float) -> float:
-    """数值在色带上的横坐标：每段等宽、段内按数值线性；超出右端的画在右端。"""
-    if value >= edges[-1]:
-        return x0 + seg * 6
-    for k in range(6):
-        if value < edges[k + 1]:
-            return x0 + seg * (k + (value - edges[k]) / (edges[k + 1] - edges[k]))
-    return x0 + seg * 6
+def _npk_x(code: str, raw, value: float, edges: list[float], x0: float, seg: float) -> float:
+    """数值在色带上的横坐标：每段等宽，段按 grade() 给的级别取（界线上的值归较高一级，如 N 150 属二级），
+    段内按数值线性；点（半径 3.5）整个落在这一段里，超出右端的画在右端。"""
+    try:
+        level = grade(code, Decimal(str(raw).strip()))  # 和表格同一个级别（按快照里的十进制写法）
+    except (InvalidOperation, ValueError):
+        level = grade(code, Decimal(repr(value)))
+    k = 6 - level
+    low, high = edges[k], edges[k + 1]
+    frac = (value - low) / (high - low)
+    margin = min(_NPK_DOT_ROOM / seg, 0.5)
+    return x0 + seg * (k + min(max(frac, margin), 1 - margin))
 
 
 def nutrient_chart(rows: list[dict]) -> Drawing:
     """氮、磷、钾各一条横向六级色带，每行一个地块；有化验值的画点，点旁写“地块名 数值”。
 
-    rows：[{"label": "地块A 荔枝一区", "N": "85" | None, "P": …, "K": …}]。数值照快照写法原样印；
+    rows：[{"label": "地块A 荔枝一区", "name": "荔枝一区", "N": "85" | None, "P": …, "K": …}]。
+    数值照快照写法原样印；点旁写 name（地块真名）。
     超出色带右端的画在右端。没有化验值的地块那一行只留名字，不画点。文字一律墨色 / 次要灰。
     """
     labels = [str(r.get("label") or "") for r in rows]
@@ -636,10 +644,11 @@ def nutrient_chart(rows: list[dict]) -> Drawing:
             if value is None or value < 0:
                 continue
             y = top - (r + 0.5) * row_h
-            x = _npk_x(value, edges, x0, seg)
+            x = _npk_x(code, row.get(code), value, edges, x0, seg)
             d.add(Line(x0, y, x, y, strokeColor=white, strokeWidth=1))
             d.add(Circle(x, y, 3.5, fillColor=INK, strokeColor=white, strokeWidth=1.5))
-            name = label.split(" ")[0] if label else ""
+            # 点旁写地块真名（与表格一致）；旧调用没给 name 时退回整行标签
+            name = str(row.get("name") or label)
             text = f"{name} {row.get(code)}".strip()
             right, room = x0 + panel, _width(text, 7.5)
             # 点旁的字放在白底小签上，深色色段上也看得清；右边放不下就放到点的左侧

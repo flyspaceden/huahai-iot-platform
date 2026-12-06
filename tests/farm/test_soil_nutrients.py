@@ -55,3 +55,30 @@ def test_requires_field_sample_date():
     assert not requires_field_sample_date("FIELD", empty, other)
     assert not requires_field_sample_date("POND", empty, npk)
     assert not requires_field_sample_date(None, empty, npk)
+
+
+def test_tiny_exponent_values_are_rejected():
+    """mg/kg 的值不会小到 1e-7 以下：极小指数按无效处理，免得格式化出上百万位的字符串。"""
+    picked = pick([R("碱解氮", "1e-1000000"), R("有效磷", "0.000001"), R("速效钾", "0")])
+    assert {k: v["value"] for k, v in picked.items()} == {"P": Decimal("0.000001"), "K": Decimal("0")}
+    assert "N" not in pick([R("碱解氮", "1e-7")])
+
+
+def test_undated_count_only_counts_samples_the_report_could_use():
+    """没填日期的份数只数报告真能用上的（pick 认得出数值的）：速效钾“未检出”、单位是 g/kg 的都不算。"""
+    from huahai_iot_farm.soil_nutrient_reads import undated_count
+
+    class Tx:
+        org = "org"
+
+        def all(self, sql, params):
+            assert "IS NULL" in sql and params[1] == ["f"]
+            return [
+                {"document_id": "d1", "sample_id": "s1", "results": [R("速效钾", "未检出")]},
+                {"document_id": "d2", "sample_id": "s2", "results": [R("速效钾", "1.2", "g/kg")]},
+                {"document_id": "d3", "sample_id": "s3", "results": [R("速效钾", "<30", qualifier="LT")]},
+                {"document_id": "d4", "sample_id": "s4", "results": [R("有效磷", "22.5")]},
+                {"document_id": "d4", "sample_id": "s4", "results": [R("有效磷", "22.5")]},
+            ]
+
+    assert undated_count(Tx(), ["f"]) == 1

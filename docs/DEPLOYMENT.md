@@ -656,7 +656,7 @@ WHERE p.oid = to_regprocedure('farm.device_probe_last_data(uuid[])');
 三个迁移都只加或放宽、可重复执行（重复执行只出 NOTICE）；现行 release 与 010–012 兼容（旧代码不调用新函数），
 所以迁移可先于切代码执行。新代码依赖 011 / 012 的函数，**不能先切代码**。
 
-本机实测（旧代码 23f8fd8 跑在已执行 010–012 的库上）：admin、yongxing、曾尉峰按 0.4.2-rc 方式走的 41 步接口与改动前逐条一致。
+本机实测（旧代码 23f8fd8 跑在已执行 010–012 的库上）：admin、yongxing、公司负责人按 0.4.2-rc 方式走的 41 步接口与改动前逐条一致。
 唯一差别：012 放宽了 `farm.phone_in_use_by_other`，旧代码里新微信去绑定一个**已属于别人**的手机号时，不再得到原来的“手机号已被使用”，
 而是被唯一索引拦下、返回 409 `VERSION_CONFLICT`（“记录或有效范围已变化…”），数据不变。所以 **012 紧挨着切代码执行**
 （010、011 可以提前），把这个窗口压到最短。
@@ -734,7 +734,7 @@ WHERE o.state = 'ACTIVE'
   AND (m.membership_id IS NULL OR m.role_code <> 'COMPANY_ADMIN' OR m.status <> 'ACTIVE')
 ORDER BY org.name, b.display_name;
 
--- (b2) 同类参考：微信侧在任负责人（未关联后台账号，如曾尉峰）的成员职责（成员职责不是 COMPANY_ADMIN 时仍是负责人）
+-- (b2) 同类参考：微信侧在任负责人（未关联后台账号，如公司负责人）的成员职责（成员职责不是 COMPANY_ADMIN 时仍是负责人）
 SELECT org.name AS company, b.user_id AS person_id, b.display_name, m.role_code, m.status AS member_status, m.scope_mode
 FROM farm.company_permission_owners p
 JOIN farm.business_users b ON b.user_id = p.user_id
@@ -743,7 +743,7 @@ JOIN iot.organizations org ON org.organization_id = p.organization_id
 WHERE p.state = 'ACTIVE' AND b.linked_admin_user_id IS NULL
 ORDER BY org.name, b.display_name;
 
--- (c) 在用成员与微信侧负责人里没有手机号的人：开通 / 加超管 / 小程序认领都按手机号对人，这些人对不上（含曾尉峰）
+-- (c) 在用成员与微信侧负责人里没有手机号的人：开通 / 加超管 / 小程序认领都按手机号对人，这些人对不上（含公司负责人）
 SELECT org.name AS company, b.user_id AS person_id, b.display_name, m.role_code,
        b.linked_admin_user_id IS NOT NULL AS has_backend_account,
        EXISTS (SELECT 1 FROM farm.wechat_identities w WHERE w.user_id = b.user_id) AS has_wechat,
@@ -805,7 +805,7 @@ done
 - 先执行 10.7 的前提（短信配置、验证器开关两处一致）。电脑短信登录对所有成员开放后，短信配置失效 = 所有成员进不了电脑后台，切代码前再确认一次。
 - **现有人员（设计稿 §11-17）**：不做权限迁移；线上除 admin 外基本没有真实人员，上线时如还有其他人员，**直接删除，但执行前必须把名单给用户确认**。
   所以部署前先跑下面的**只读**名单，把结果交给用户；**用户确认之前不删任何一行**（本文不提供删除语句，删除另行办理）。
-  注意名单里很可能还有 10.7.4 提到的曾尉峰、yongxing（旧后台账号 yongxing 不是成员，但属“除 admin 外的人员”，是否保留由用户定）。
+  注意名单里很可能还有 10.7.4 提到的公司负责人、yongxing（旧后台账号 yongxing 不是成员，但属“除 admin 外的人员”，是否保留由用户定）。
 - 013 会改数据（不可自动还原）：`PHOTO_MANAGER` 成员 → `FARMER`；没有有效公司超级管理员任命的 `COMPANY_ADMIN` 成员 → `MANAGER` + 全公司范围。
   下面的名单第 (b) 项就是这两类人，执行前过目。
 
@@ -2970,7 +2970,7 @@ SQL
 
 | 迁移 | 内容 | 回退 |
 |---|---|---|
-| `081_field_device_context.sql` | 平台作物清单 `farm.crops`（内置荔枝 / 龙眼 / 圣女果 / 沉香）和平台函数 `admin_rpc.crop_list / crop_create / crop_update / crop_delete`（只授 `huahai_admin_login`，只平台超管能用）；地块档案 `farm.field_profiles` 和修改记录 `farm.field_profile_events`（强制行级安全）；设备登记四个函数（`farm.pond_admin_unit`、`admin_rpc.pond_options`、`farm.pond_point_options`、`farm.pond_gateway_relations`）从只认塘口放开到塘口和地块 | `rollback/081_field_device_context_down.sql`（**删表：地块档案、修改记录和后台新加的作物全部丢掉**，重新执行 081 后作物只剩内置四种；审计日志保留） |
+| `081_field_device_context.sql` | 平台作物清单 `farm.crops`（内置荔枝 / 龙眼 / 圣女果 / 沉香）和平台函数 `admin_rpc.crop_list / crop_create / crop_update / crop_delete`（只授 `huahai_admin_login`，只平台超管能用）；地块档案 `farm.field_profiles` 和修改记录 `farm.field_profile_events`（强制行级安全）；设备登记四个函数（`farm.pond_admin_unit`、`admin_rpc.pond_options`、`farm.pond_point_options`、`farm.pond_gateway_relations`）从只认塘口放开到塘口和地块 | `rollback/081_field_device_context_down.sql`（删表；**还有地块档案、修改记录、后台新加的作物或被停用的内置作物时拒绝执行**，要回退得先导出备份并清掉，见 16.11.4；审计日志保留） |
 | `082_station_weather_rows.sql` | `farm.station_weather_rows(uuid,bigint,bigint,integer[])`：按基地读气象站读数（不绑定报告任务），公司侧和保险侧的“气象实测”用它 | `rollback/082_station_weather_rows_down.sql`（只删函数） |
 | `083_ai_report_fields.sql` | 重写 079 的两个函数：`farm.ai_report_scope_units`（可出报告的范围从“塘”变成“塘或地块”）、`farm.ai_report_context`（每个单元多带类型、作物、土壤质地、田间持水量） | `rollback/083_ai_report_fields_down.sql`（两个函数还原为 079 原文；已出的含地块的报告留着，仍能看） |
 
@@ -2982,10 +2982,13 @@ SQL
 **备份数据库 → 081 → 082 →（第 1 期的 078–080 已经上了才执行）083 → 后端（API 进程和 `huahai-farm-ai-reports`）→ 网页（admin-web）→ 小程序。** 每一步都先问用户。
 
 - 081、082 可以先于第 1 期上线；083 必须等 078–080 都上了以后（079 的两个函数是它要改的对象）。
+- **081 先上时，新代码上线前不要新建地块**：081 让旧后端的设备登记下拉（`/ponds`）也列出地块，旧网页会把地块当成塘口显示和登记。
 - **后端和网页必须一起换，不能只换一边。** 新网页的报告中心、检测资料、设备登记、地块页都要后端返回的 `unit_type`（塘口 / 地块）；
   旧后端不返回时，网页把单元按旧规则处理（地块会被当成塘口或读不出来）。后端先换、网页紧接着换，中间不要隔天。
 - 后端换代码要在 081、082 之后：新后端的地块档案、作物下拉、作物管理、气象实测接口要这两条迁移，没执行时这些接口报 500（其它接口不受影响）。
-- 第 1 期已上线时，`huahai-farm-ai-reports` 要和 API 用同一个 release 一起重启（报告引擎从 v2 升到 v3、模板 v3），083 要先于它执行。
+- 第 1 期已上线时，`huahai-farm-ai-reports` 要和 API 用同一个 release 一起换（报告引擎从 v1 升到 v3（提示词 5 → 7）、模板从 v3 升到 v4），083 要先于它执行。
+  **083 和这个服务紧挨着做**：执行 083 前先 `systemctl stop huahai-farm-ai-reports`，083 执行完、换好新 release 后马上 `systemctl start huahai-farm-ai-reports`，
+  中间不做别的；否则旧引擎（v1）在 083 之后会把地块当成没有水质数据的塘口写进报告（理由同 16.11.4）。
 - 本机测试环境要用 `uv run --extra dev --extra documents …`（报告测试要 `pypdf`）。
 
 ```bash
@@ -2995,8 +2998,10 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_co
 for f in 081_field_device_context 082_station_weather_rows; do
   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
 done
-# 第 1 期（078–080）已执行时才执行 083
+# 第 1 期（078–080）已执行时才执行 083：先停报告服务，083 之后换好新 release 立刻再启动（见上）
+systemctl stop huahai-farm-ai-reports
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/083_ai_report_fields.sql
+# …换好新 release（16.11.1 的“后端”一步）后：systemctl start huahai-farm-ai-reports
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
 # 2) 权限核对
 psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','admin_rpc.crop_list()','EXECUTE'), has_function_privilege('huahai_admin_login','admin_rpc.crop_delete(text,bigint,jsonb)','EXECUTE'), has_function_privilege('huahai_farm_runtime','farm.station_weather_rows(uuid,bigint,bigint,integer[])','EXECUTE'), has_table_privilege('huahai_farm_runtime','farm.field_profiles','UPDATE'), has_table_privilege('huahai_farm_runtime','farm.crops','INSERT'), has_function_privilege('public','admin_rpc.crop_list()','EXECUTE')"
@@ -3050,29 +3055,44 @@ psql -X -d huahai_iot -Atc "SELECT x.code, e->>'unit' AS catalog_unit, x.unit AS
 
 #### 16.11.4 回退：先回代码，再按 083 → 082 → 081 回库
 
-先把 API、`huahai-farm-ai-reports`（第 1 期已上线时）、admin-web 切回上一个 release，去掉本节 8 条 nginx 放行并 reload；然后才回库。
-081、082 只回代码不回库是安全的（旧代码不碰它们的对象）；**083 要紧跟着代码回退**：083 还在时，旧报告引擎（第 1 期）也会把地块排进报告范围，
-却只按塘口处理，地块可能以“无数据”的塘口出现在新出的报告里（没有在本机验证过旧引擎加 083 的组合）。
+第 1 期已上线时，**先 `systemctl stop huahai-farm-ai-reports`**，再把 API、`huahai-farm-ai-reports`、admin-web 切回上一个 release，
+去掉本节 8 条 nginx 放行并 reload；然后才回库。**报告服务等 083 回退完再 `systemctl start huahai-farm-ai-reports`**：
+083 还在时，旧报告引擎（第 1 期）也会把地块排进报告范围，却只按塘口处理，这时若有报告期结束，地块会以“无数据”的塘口
+（整期无数据的严重提示）出现在发给保险公司的报告里（没有在本机验证过旧引擎加 083 的组合）。
+081、082 只回代码不回库是安全的（旧代码不碰它们的对象）。
 
 ```bash
+# 报告服务此时应已停止（见上）；083 回退后再启动它
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/083_ai_report_fields_down.sql
+systemctl start huahai-farm-ai-reports   # 第 1 期已上线时
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/082_station_weather_rows_down.sql
-# 081 回退前先把登记在地块上的盒子移到塘口或作废登记（见下）
+# 081 回退前：先把登记在地块上的盒子移到塘口或作废登记（见下）
+# 以 huahai_owner（或超级用户）执行下面所有语句：地块档案两张表强制行级安全，普通角色导出、计数都看不全
+psql -X -d huahai_iot -Atc "SELECT (SELECT count(*) FROM farm.field_profiles), (SELECT count(*) FROM farm.field_profile_events), (SELECT count(*) FROM farm.crops WHERE NOT builtin OR status <> 'ACTIVE')"
+# 三个数都是 0 → 直接执行最后的 081 回退；任何一个不是 0 → 081 回退会拒绝。要回退必须先问用户，同意丢掉这些数据后：
+#   a) 导出备份（三份都要；确认文件非空、行数和上面的计数一致）
+TS=$(date +%Y%m%d%H%M)
+psql -X -d huahai_iot -Atc "COPY (SELECT p.*, c.name AS crop_name FROM farm.field_profiles p JOIN farm.crops c USING (crop_code)) TO STDOUT WITH CSV HEADER" > /root/field_profiles_$TS.csv
+psql -X -d huahai_iot -Atc "COPY (SELECT * FROM farm.field_profile_events ORDER BY event_id) TO STDOUT WITH CSV HEADER" > /root/field_profile_events_$TS.csv
+psql -X -d huahai_iot -Atc "COPY (SELECT * FROM farm.crops ORDER BY sort_order, crop_code) TO STDOUT WITH CSV HEADER" > /root/crops_$TS.csv
+#   b) 清掉：修改记录和地块档案清空、后台新加的作物删掉、停用的内置作物恢复启用
+psql -X -v ON_ERROR_STOP=1 -d huahai_iot -c "BEGIN; TRUNCATE farm.field_profile_events, farm.field_profiles; DELETE FROM farm.crops WHERE NOT builtin; UPDATE farm.crops SET status='ACTIVE' WHERE builtin AND status<>'ACTIVE'; COMMIT;"
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/081_field_device_context_down.sql
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('farm.crops'), to_regclass('farm.field_profiles')"   # t | 空 | 空
 ```
 
 - **083 回退**要以超级用户或 `huahai_owner` 执行（要改属主为 `huahai_owner` 的函数）；079 已回退时它拒绝执行（无事可做）。
   回退后已出的含地块的报告仍在、仍能看；只有地块、没有在用塘的基地不再出新报告。
-- **081 回退会拒绝执行**的三种情形：
+- **081 回退会拒绝执行**的四种情形（都在同一个事务里检查，拒绝时什么都不改）：
   1. 执行角色既不是超级用户也没有 BYPASSRLS（守卫读的表都强制行级安全，普通角色看不全）——用 `huahai_owner`；
   2. 083 还在（有 081 之外的函数引用地块档案或作物清单）——先回退 083；
-  3. 有盒子当前登记在地块上——先在后台把这些盒子移到塘口或作废登记，否则回退后它们会从设备登记的各个入口消失。报错信息里列了盒子编号。
-- **081 回退不会因为地块档案或作物有数据而拒绝**：只要上面三条都过了，它就把地块档案、修改记录、后台新加的作物连表删掉。
-  要保留的话，回退前先存一份：
-  `psql -X -d huahai_iot -Atc "COPY (SELECT p.*, c.name AS crop_name FROM farm.field_profiles p JOIN farm.crops c USING (crop_code)) TO STDOUT WITH CSV HEADER" > /root/field_profiles_$(date +%Y%m%d%H%M).csv`（以超级用户或 BYPASSRLS 角色），
-  `farm.crops` 同样存一份。地块本身（`farm.production_units` 里 `unit_type='FIELD'` 的行）不删，回退后只是不能再登记设备、没有作物。
-- 回退 081 后再执行 081：作物只剩内置四种、所有地块档案为空，要重新填。
+  3. 有盒子当前登记在地块上——先在后台把这些盒子移到塘口或作废登记，否则回退后它们会从设备登记的各个入口消失。报错信息里列了盒子编号；
+  4. 还有要保留的数据：地块档案（`farm.field_profiles`）或修改记录（`farm.field_profile_events`）有任何一行，或作物清单里有后台新加的作物、
+     有被停用的内置作物（重新执行 081 会把它恢复启用）。报错信息里写了档案和修改记录的条数、这些作物的编号和名字。
+     **没有跳过开关**（照 078“还有 AI 报告文件”的先例）：确认不要这些数据时，按上面代码块里 a) 导出备份、b) 清掉，再重新执行 081 回退。
+     清空用 `TRUNCATE`（修改记录只追加，逐行删除会被拒绝）；内置作物不能删，只把状态改回启用。
+- 地块本身（`farm.production_units` 里 `unit_type='FIELD'` 的行）不删，回退后只是不能再登记设备、没有作物。
+- 回退 081 后再执行 081：作物只剩内置四种、所有地块档案为空；要恢复时照备份的 CSV 重新在后台填（作物先在作物管理里加回来）。
 
 #### 16.11.5 本地测试（发布前）
 
@@ -3100,7 +3120,9 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('far
   否则保存被拒，提示“地块的土壤化验要填采样日期或报告日期”（422）。停用状态的资料、塘口和批次的检测资料不受影响。
   两个保存入口（多样本和旧版单样本）都按这条。
 - **报告里不列没有日期的化验单**：线上已有的、或由图片识别自动填进去、没有任何日期的地块化验单，不进报告的氮磷钾表，
-  报告“数据说明”里写“有 N 份化验单未填采样日期，未列入本期”。
+  报告“数据说明”里写“有 N 份化验单未填采样日期，未列入本期”（只数填上日期后报告能用上的，“未检出”或单位不是 mg/kg 的不算）。
+- **只开“报告和检测资料”也有氮磷钾**：保险授权没开“读数和曲线”、开了“报告和检测资料”时，报告的土壤一节只列氮磷钾化验值，
+  不列探头数据，也不说“没有土壤读数”。
 - 小程序在集成分支 `claude/mini-field-base-20261205` 上（和第 2 期同一支）。
 
 #### 16.12.2 nginx 放行（边缘和中继两层都要加）

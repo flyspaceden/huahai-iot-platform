@@ -86,8 +86,10 @@ def latest(
 
 
 def undated_count(tx, unit_ids, *, visibility=None) -> int:
-    """这些地块里没填采样日期（采样日期、采样时刻、报告日期都没有或格式不对）、又认得出氮磷钾项目的
-    在用化验样本份数。latest 给了 as_of 时这些样本不会被取到，报告据此如实写一句。范围同 latest。"""
+    """这些地块里没填采样日期（采样日期、采样时刻、报告日期都没有或格式不对）、填上日期后报告就能用上
+    （soil_nutrients.pick 认得出至少一项氮磷钾数值）的在用化验样本份数。
+    latest 给了 as_of 时这些样本不会被取到，报告据此如实写一句。范围同 latest。
+    保存时的 requires_field_sample_date 只看名字，比这里严。"""
     if not unit_ids:
         return 0
     where, args = "", []
@@ -109,7 +111,7 @@ def undated_count(tx, unit_ids, *, visibility=None) -> int:
     seen = set()
     for row in rows:
         results = row["results"] if isinstance(row["results"], list) else []
-        if any(isinstance(r, dict) and soil_nutrients.nutrient_code(r.get("name")) for r in results):
+        if soil_nutrients.pick(results):
             seen.add((str(row["document_id"]), str(row["sample_id"])))
     return len(seen)
 

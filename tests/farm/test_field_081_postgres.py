@@ -226,7 +226,16 @@ def test_gateway_onboarding_for_a_field(tx):
     ]
 
 
-def test_field_profile_only_for_fields_and_rollback(tx):
+# 部署说明 §16.11.4 里“确认不要这些数据后再回退”的清理语句（导出备份之后、以 huahai_owner 执行）
+CLEAR_FIELD_DATA = (
+    "TRUNCATE farm.field_profile_events, farm.field_profiles",
+    "DELETE FROM farm.crops WHERE NOT builtin",
+    "UPDATE farm.crops SET status='ACTIVE' WHERE builtin AND status<>'ACTIVE'",
+)
+
+
+def test_field_profile_only_for_fields_and_rollback_refused_with_data(tx):
+    """地块档案只能挂在地块上；还有地块档案、修改记录、后台新加的作物时，081 回退拒绝执行（不静默删数据）。"""
     run_migration(tx, "081_field_device_context.sql")
     with pytest.raises(psycopg.errors.CheckViolation, match="FIELD_PROFILE_UNIT_NOT_FIELD"), tx.transaction():
         insert_profile(tx, make_unit(tx, "POND"), crop_code="lychee")
@@ -234,8 +243,40 @@ def test_field_profile_only_for_fields_and_rollback(tx):
     with pytest.raises(psycopg.errors.RaiseException), tx.transaction():  # 修改记录只追加
         tx.execute("DELETE FROM farm.field_profile_events")
     as_crop_admin(tx)
-    crop_create(tx, "白菜")  # 后台新加的作物、作物管理函数随回退一并删除
+    crop_create(tx, "白菜")
     tx.execute("RESET ROLE")
+    with (
+        pytest.raises(
+            psycopg.errors.ObjectNotInPrerequisiteState,
+            match=r"081 回退被拒绝：还有地块档案 1 条、修改记录 1 条、需保留的作物（.*白菜.*）",
+        ),
+        tx.transaction(),
+    ):
+        run_migration(tx, "rollback/081_field_device_context_down.sql")
+    assert tx.execute("SELECT count(*) FROM farm.field_profiles").fetchone()[0] == 1
+
+
+def test_rollback_refused_while_a_builtin_crop_is_disabled(tx):
+    """内置作物被停用：重新执行 081 会把它恢复成启用，所以也拒绝回退。"""
+    run_migration(tx, "081_field_device_context.sql")
+    tx.execute("UPDATE farm.crops SET status='DISABLED' WHERE crop_code='lychee'")
+    with (
+        pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match=r"内置，已停用"),
+        tx.transaction(),
+    ):
+        run_migration(tx, "rollback/081_field_device_context_down.sql")
+
+
+def test_rollback_succeeds_after_field_data_is_cleared(tx):
+    """按部署说明清掉地块档案、修改记录、后台新加的作物并把内置作物恢复启用后，回退成功、表和函数都删掉。"""
+    run_migration(tx, "081_field_device_context.sql")
+    insert_profile(tx, make_unit(tx, "FIELD"), crop_code="lychee")
+    tx.execute("UPDATE farm.crops SET status='DISABLED' WHERE crop_code='cherry_tomato'")
+    as_crop_admin(tx)
+    crop_create(tx, "白菜")  # 后台新加的作物
+    tx.execute("RESET ROLE")
+    for statement in CLEAR_FIELD_DATA:
+        tx.execute(statement)
     run_migration(tx, "rollback/081_field_device_context_down.sql")
     assert call(tx, "farm.pond_admin_unit", make_unit(tx, "FIELD"), ADMIN) is None
     assert tx.execute("SELECT to_regclass('farm.field_profiles'),to_regclass('farm.crops')").fetchone() == (

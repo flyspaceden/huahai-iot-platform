@@ -6,7 +6,7 @@ import '../shell.css'
 // 仅本机开发样张：把页面放进与正式后台相同的外壳（侧栏 + 顶栏 + 页面框架），
 // 让人工检查和 scripts/dev/layout_audit.js 版面审计看到的就是线上的结构。
 const LONG_USER = '本机演练账号（超长显示名称，用来检查顶栏省略效果）'
-const LONG_COMPANY = '阳江永兴水产养殖专业合作社（东区高位池与育苗车间联合运营公司）'
+const LONG_COMPANY = '示例养殖合作社（东区高位池与育苗车间联合运营公司）'
 
 export default function LocalShell({ page, title, badges, children }: { page: AdminPage; title: string; badges?: AdminNavBadges; children: ReactNode }) {
   return (

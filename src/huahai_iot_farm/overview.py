@@ -465,28 +465,33 @@ def read(
     modules["alerts"], alert_counts = _current_alerts(tx, selected_ids, permissions)
     reading_rows, iot_error = [], None
     if iot_enabled and "iot.telemetry.read" in permissions:
-        try:
-            # SQL异常在独立savepoint内回滚，其他已授权模块仍能显示。
-            with tx.connection.transaction():
-                if not field_ids:
-                    facts = tx.one(
-                        "SELECT farm.overview_iot(%s,%s,%s) AS facts", (selected_ids, [], codes)
-                    )["facts"]
-                    reading_rows = facts["readings"]
-                else:
-                    # 地块另查土壤四项：塘口仍按公司设置的指标查（overview_iot 一次最多 12 项）。
-                    field_set = set(field_ids)
-                    others = [u for u in selected_ids if u not in field_set]
+        field_set = set(field_ids)
+        others = [u for u in selected_ids if u not in field_set]
+        # 塘口按公司设置的指标查（没有地块时参数与改动前相同）；只选了地块时不查空的塘口
+        if others or not field_ids:
+            try:
+                # SQL异常在独立savepoint内回滚，其他已授权模块仍能显示。
+                with tx.connection.transaction():
+                    reading_rows = tx.one(
+                        "SELECT farm.overview_iot(%s,%s,%s) AS facts", (others, [], codes)
+                    )["facts"]["readings"]
+            except psycopg.Error:
+                iot_error = "ERROR"
+        if field_ids and iot_error is None:
+            # 地块另查土壤四项（overview_iot 一次最多 12 项），用自己的 savepoint：
+            # 地块这一查出错只丢地块读数，塘口读数照常；只选了地块时整张卡为 ERROR。
+            try:
+                with tx.connection.transaction():
                     reading_rows = [
-                        *tx.one("SELECT farm.overview_iot(%s,%s,%s) AS facts", (others, [], codes))["facts"][
-                            "readings"
-                        ],
+                        *reading_rows,
                         *tx.one(
                             "SELECT farm.overview_iot(%s,%s,%s) AS facts", (field_ids, [], FIELD_METRICS)
                         )["facts"]["readings"],
                     ]
-        except psycopg.Error:
-            iot_error = "ERROR"
+            except psycopg.Error:
+                logging.getLogger(__name__).exception("overview field readings failed")
+                if not others:
+                    iot_error = "ERROR"
     readings = label_readings(tx, [reading_view(row, now) for row in reading_rows])
     state = (
         "FORBIDDEN"

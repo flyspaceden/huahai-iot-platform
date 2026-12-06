@@ -822,3 +822,29 @@ def test_snapshot_takes_the_latest_lab_values_up_to_period_end():
     ctx = dict(CTX_TWO_FIELDS, categories=[c for c in ALL if c != "DOCUMENTS"])
     p = extract(Store(context=ctx, soil=SOIL_ROWS, labs=labs), JOB)
     assert "nutrients" not in p["soil"]["units"][0] and "undated_lab_count" not in p["soil"]
+
+
+def test_documents_without_readings_still_reports_lab_values_and_no_probe_gaps():
+    """授权只开“报告和检测资料”、没开读数：地块照样列化验值和没填日期的份数，不读探头、不说“没有土壤读数”。"""
+    from huahai_iot_farm.ai_report_llm import conclusions
+
+    labs = {"f-a": [lab("2026-11-20", N="85", P="22.5")], "f-b": [lab(None, K="120")]}
+    ctx = dict(CTX_TWO_FIELDS, categories=["PROFILE", "DOCUMENTS", "WEATHER"])
+    tx = Store(context=ctx, soil=SOIL_ROWS, labs=labs, weather=weather_rows())
+    p = extract(tx, JOB)
+    assert not any("ai_report_channel_rows" in sql for sql in tx.calls)  # 没开读数：不读探头
+    a, b = p["soil"]["units"]
+    found = [(i["code"], i["value"]) for i in a["nutrients"]["items"]]
+    assert found == [("N", "85"), ("P", "22.5"), ("K", None)]
+    assert b["nutrients"] is None and p["soil"]["undated_lab_count"] == 1
+    for item in (a, b):
+        assert all(item[k] is None for k in ("valid_days", "temp", "humidity", "ec", "ph", "drought"))
+    assert p["soil"]["humidity_daily_mean"] == {} and p["soil"]["rain_days"] is None
+    assert {"code": "", "name": "全国第二次土壤普查养分分级", "use": "氮磷钾分级"} in p["standards"]
+    ids = [c["id"] for c in conclusions(p)]
+    assert "npk:f1" in ids and "npk_low_risk:f1" in ids
+    assert not any(i.startswith(("no_soil", "soil_range", "drought")) for i in ids)
+    # 没有任何化验值：土壤一节仍在（每个地块写“还没有化验数据”），也不说“没有土壤读数”
+    p = extract(Store(context=ctx, soil=SOIL_ROWS, labs={}, weather=weather_rows()), JOB)
+    assert [u["nutrients"] for u in p["soil"]["units"]] == [None, None]
+    assert not any(c["id"].startswith("no_soil") for c in conclusions(p))

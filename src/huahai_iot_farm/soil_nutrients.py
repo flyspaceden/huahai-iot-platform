@@ -29,6 +29,8 @@ _OXIDE = ("P2O5", "K2O")
 _SUBSCRIPTS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
 # 数值上限（mg/kg）：超过的视为无效，防止极大指数进入格式化
 _MAX_VALUE = Decimal(10**6)
+# 数值下限：非零值的数量级不小于 1e-6
+_MIN_EXPONENT = -6
 _ALIAS_CODE = {alias: code for code in CODES for alias in ALIASES[code]}
 
 
@@ -109,6 +111,9 @@ def _value(raw) -> Decimal | None:
     except (InvalidOperation, ValueError):
         return None
     if not value.is_finite() or value < 0 or value > _MAX_VALUE:
+        return None
+    # 极小指数（如 1e-1000000）格式化后是上百万位的字符串；mg/kg 的值不会小于 1e-6，按无效处理
+    if value != 0 and value.adjusted() < _MIN_EXPONENT:
         return None
     return value
 

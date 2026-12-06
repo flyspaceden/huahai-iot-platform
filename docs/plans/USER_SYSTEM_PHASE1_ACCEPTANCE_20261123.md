@@ -6,7 +6,7 @@
 代码：平台 `claude/user-system-simplify`（验收时 HEAD 见文末“提交”），小程序 `claude/mini-user-system-p1` 3eb2e59（本次未改）。
 
 **没有验证的（须另行验收）**：真实微信登录（`code` 换 `openid`）、真实短信下发与到达、真手机上的小程序（含微信开发者工具官方编译、
-体验版 / 提审）、生产数据（含曾尉峰、yongxing、admin 的真实记录）、生产 Nginx 白名单、多台电脑并发。本记录全部是本机测试库 +
+体验版 / 提审）、生产数据（含公司负责人、yongxing、admin 的真实记录）、生产 Nginx 白名单、多台电脑并发。本记录全部是本机测试库 +
 本机进程 + 无头浏览器 / 接口模拟的结果。
 
 ---
@@ -36,7 +36,7 @@ iam.function_permission_catalog` 原样执行（得到 9 个角色、52 个权�
 | 公司 | `华海公司`（1 个基地 `华海一号基地`）、`阳江永兴水产`（`永兴一号基地`、`永兴二号基地`），均 ACTIVE。 |
 | admin | `iam.admin_users`：登录名 `admin`、ACTIVE、`mfa_status=ENROLLED`，并有已确认的验证器凭据（`iam.admin_mfa_credentials`）；角色 `PLATFORM_SUPER_ADMIN`；无公司范围。另有一条关联的农事人员（`linked_admin_user_id=admin`，后台第一次进农事时系统本来也会建这一条）。 |
 | yongxing | `iam.admin_users`：登录名 `yongxing`、ACTIVE、未登记验证器、`station_scope_restricted=true`；角色 `VIEWER`；公司范围 `阳江永兴水产`，基地范围只有 `永兴一号基地`。 |
-| 曾尉峰 | 只在小程序侧：`farm.business_users`（姓名“曾尉峰”，业务 ID 用与生产相同的 `5738d56a-…`，`linked_admin_user_id=NULL`，`phone=NULL`）+ 1 个微信身份 + `华海公司` 成员（`MANAGER` / `SCOPED`）+ 农事侧负责人任命 `farm.company_permission_owners`（ACTIVE，版本 1，由 admin 的农事人员任命）；没有后台账号。 |
+| 公司负责人 | 只在小程序侧：`farm.business_users`（姓名同生产，业务 ID 用与生产相同的 `5738d56a-…`，`linked_admin_user_id=NULL`，`phone=NULL`）+ 1 个微信身份 + `华海公司` 成员（`MANAGER` / `SCOPED`）+ 农事侧负责人任命 `farm.company_permission_owners`（ACTIVE，版本 1，由 admin 的农事人员任命）；没有后台账号。 |
 
 口令和密钥只在本机 `reference-accounts.json`（0600）。
 
@@ -98,8 +98,8 @@ iam.function_permission_catalog` 原样执行（得到 9 个角色、52 个权�
 
 ### 6. 给已有公司再加一位超级管理员成功；移除最后一位被拒绝 — **PASS（修复后）**
 
-- 加一位：公司管理 → 华海公司（已有曾尉峰）[超级管理员] → [添加超级管理员]“李第二 / 13900002222”→ [添加]。看到“李第二 已添加为超级管理员”，
-  名单变为“曾尉峰 · 微信已绑定”“李第二 · 139****2222 · 未登录过”，公司行显示“曾尉峰 等 2 位”。曾尉峰的记录不变（见第 8 条）。
+- 加一位：公司管理 → 华海公司（已有公司负责人）[超级管理员] → [添加超级管理员]“李第二 / 13900002222”→ [添加]。看到“李第二 已添加为超级管理员”，
+  名单变为“公司负责人 · 微信已绑定”“李第二 · 139****2222 · 未登录过”，公司行显示“公司负责人 等 2 位”。公司负责人的记录不变（见第 8 条）。
 - 移除最后一位：以平台身份进“人员”，选验收甲公司（只有张验收一位超管），在张验收一行点 [停用]；再点 [改职责和塘] 把职责改成养殖员 → [保存]。
   服务端两次都返回 409 `LAST_SUPER_ADMIN`，数据未变。
 - **第一次发现缺陷（FAIL）**：行内 [停用] 被拒绝后页面上什么都不显示（错误只写进抽屉里的提示位，抽屉没打开），看起来像点了没反应。
@@ -116,25 +116,25 @@ iam.function_permission_catalog` 原样执行（得到 9 个角色、52 个权�
   两家 iam 负责人都 ACTIVE。短信登录直接进入后台（落在“公司：华海公司”；切换到验收乙公司本次未在界面上操作）。
 - 证据：`shots/34-open-second-company-same-phone.png`、`35-companies-after-second.png`、`50-li-two-companies-sms-login.png`；`evidence-db.log`“item6/7”。
 
-### 8. admin、曾尉峰、yongxing 的登录和权限与改动前一致；旧版小程序可继续使用 — **PASS**
+### 8. admin、公司负责人、yongxing 的登录和权限与改动前一致；旧版小程序可继续使用 — **PASS**
 
 - 做了什么：两个库造完全相同的参考账号后，用同一个脚本 `probe_reference.py` 分别对“改动前代码 + 改动前库（18943）”和
   “改动后代码 + 改动后库（18942）”走同一串接口，共 41 步：
   - admin / yongxing：账号密码登录、`/me`、`/organizations`、`/stations`、`/users`、`/roles`、`/function-permissions`、`/resource-options/stations`、
     三个基地详情、农事 `/me`、`/me/companies`、`/auth/company-context`、公司 bootstrap（yongxing 另试华海公司）。
-  - 曾尉峰按小程序 0.4.2-rc 的调用方式（Bearer）：`POST /auth/wechat` → `/me` → `/me/phone` → `/me/companies` → `/me/join-requests` →
+  - 公司负责人按小程序 0.4.2-rc 的调用方式（Bearer）：`POST /auth/wechat` → `/me` → `/me/phone` → `/me/companies` → `/me/join-requests` →
     `POST /auth/company-context` → `/organizations/{华海}/bootstrap` → 别家公司 bootstrap → `/me/managed-members` → `/me/managed-join-requests`。
   比较时去掉令牌 / 时间等易变字段，路由权限表按集合比。
-- 看到（`probe-diff.txt`）：37 步完全一致（状态码与内容），曾尉峰 10 步全部一致（只有随机生成的成员行 ID 不同）——仍是“华海公司 · MANAGER · SCOPED”、
+- 看到（`probe-diff.txt`）：37 步完全一致（状态码与内容），公司负责人 10 步全部一致（只有随机生成的成员行 ID 不同）——仍是“华海公司 · MANAGER · SCOPED”、
   bootstrap `is_company_permission_owner=true`、权限清单相同、别家公司 403、`/me/phone` 仍提示待绑定。yongxing 仍是 VIEWER、只能看永兴一号基地
   （其他基地 404、人员 / 角色 / 功能权限 403、农事接口 403）。admin 仍是平台超管、全部 200。不同的 4 步都是**只加不改**：
   `/auth/login` 与 `/me` 的路由权限表多了本期 3 条新路由（`POST /organizations/open`、`GET/POST /organizations/{id}/super-admins`），
   `/me` 多了 `password_settable:false`（两人都是普通登录名账号，不能走“设置登录密码”）。浏览器里 admin 账号密码登录无验证码一步
   （`shots/02-admin-after-login.png`），yongxing 登录直接到永兴一号基地（`shots/52-yongxing-login.png`）。
-  数据库：曾尉峰在整个验收过程中（包括华海公司加了李第二之后）未关联后台账号、无手机号、1 个微信身份、负责人任命 ACTIVE 版本 1、成员 MANAGER / SCOPED 不变。
-- 旧版小程序：上面曾尉峰一段就是 0.4.2-rc 的调用方式；另外第 2 条里认领后旧令牌 401、同一微信重新登录即落到被认领的人，
+  数据库：公司负责人在整个验收过程中（包括华海公司加了李第二之后）未关联后台账号、无手机号、1 个微信身份、负责人任命 ACTIVE 版本 1、成员 MANAGER / SCOPED 不变。
+- 旧版小程序：上面公司负责人一段就是 0.4.2-rc 的调用方式；另外第 2 条里认领后旧令牌 401、同一微信重新登录即落到被认领的人，
   旧版小程序不认 `data.session` 也能按“重新登录”继续用。
-- 证据：`probe-pre.json`、`probe-new.json`、`probe-diff.txt`、`diff_probe.py`；`evidence-db.log`“item6 曾尉峰”。
+- 证据：`probe-pre.json`、`probe-new.json`、`probe-diff.txt`、`diff_probe.py`；`evidence-db.log`“item6 公司负责人”。
 
 ## 4. 回归
 

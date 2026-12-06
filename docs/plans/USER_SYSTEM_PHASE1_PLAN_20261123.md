@@ -19,7 +19,7 @@
 - 不授予任何角色 BYPASSRLS；需要跨人写 `farm.*` 表时在 definer 函数内用 `set_config('farm.actor_id', …, true)` 切换。
 - 写操作带幂等操作编号（后台 `Idempotency-Key`，小程序 `idempotencyKey`）；结果不确定时用同一编号核对，不重复开通。
 - 手机号统一归一化为 `+861XXXXXXXXXX`；手机号摘要只能由 Python 用 `huahai_iot_admin.phone_auth` 现有 `phone_hash` 算法计算（密钥不进数据库）。
-- 现有账号 admin、yongxing、曾尉峰（微信侧公司最高负责人，未关联后台账号）的登录与权限不变；旧版小程序（0.3.13 / 0.4.2-rc）在新后端上继续可用。
+- 现有账号 admin、yongxing、公司负责人（微信侧公司最高负责人，未关联后台账号）的登录与权限不变；旧版小程序（0.3.13 / 0.4.2-rc）在新后端上继续可用。
 - 每个任务结束：本任务测试通过 + `ruff check src tests`（后端）/ `npm run typecheck`（admin-web）通过，单独提交，提交信息 `type(scope): 中文描述`，结尾 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
 
 ## Review Focus
@@ -267,7 +267,7 @@
 - Create: `docs/plans/USER_SYSTEM_PHASE1_ACCEPTANCE_20261123.md`
 
 - [ ] **Step 1: 起本机环境**：`scripts/dev/live_test_db.sh reset`（会顺序执行 next/001–012）；后端本地模式启动（照 `docs/FARM_RUNTIME_READINESS_20261027.md` 或现有本地启动说明，短信用 `LocalTestSender`）；`cd admin-web && npm run dev`。
-- [ ] **Step 2: 按设计稿 §8 第一期验收 1–8 条逐条走**（浏览器实走后台；小程序用页面用例 + 接口调用模拟微信登录），每条记录：做了什么、看到什么、截图路径（`.local/user-system-p1/`）。第 8 条：admin 密码登录、yongxing 登录、曾尉峰（本地造同形数据）微信侧负责人身份与改动前一致；用 0.4.2-rc 的接口调用方式调一遍 `/auth/wechat`、`/me/phone`、`/me/companies`、`/bootstrap` 确认兼容。
+- [ ] **Step 2: 按设计稿 §8 第一期验收 1–8 条逐条走**（浏览器实走后台；小程序用页面用例 + 接口调用模拟微信登录），每条记录：做了什么、看到什么、截图路径（`.local/user-system-p1/`）。第 8 条：admin 密码登录、yongxing 登录、公司负责人（本地造同形数据）微信侧负责人身份与改动前一致；用 0.4.2-rc 的接口调用方式调一遍 `/auth/wechat`、`/me/phone`、`/me/companies`、`/bootstrap` 确认兼容。
 - [ ] **Step 3: 全量回归**：后端 `PYTHONPATH=src pytest tests -q`、admin-web `npm test && npm run typecheck && npm run build`、小程序 `npm test && npm run check`，与改动前对比无新增失败。
 - [ ] **Step 4: 写验收记录与部署文档，Commit** `docs(user-system): 第一期本地验收记录与部署步骤`
 
