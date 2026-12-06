@@ -19,8 +19,10 @@ import RoleSettingsPage from './roles/RoleSettingsPage'
 import { createDemoRolesTransport, setRolesTransport } from './roles/roles.api'
 import PlatformSettingsPage from './platform/PlatformSettingsPage'
 import { createDemoPlatformSettingsTransport, setPlatformSettingsTransport } from './platform/platformSettings.api'
+import CropsPage from './crops/CropsPage'
+import { createDemoCropsTransport, setCropsTransport } from './crops/crops.api'
 
-// 仅本机开发样张：?mock=1&view=overview|organizations|roles|platform-settings。需 VITE_ADMIN_MODE=api 与 VITE_FARM_LOCAL_TEST=true，并只在本机地址启用。
+// 仅本机开发样张：?mock=1&view=overview|organizations|roles|platform-settings|crops。需 VITE_ADMIN_MODE=api 与 VITE_FARM_LOCAL_TEST=true，并只在本机地址启用。
 // 与 App 相同，people-management.css / asset-workspace.css 由外壳静态带入。
 const params = new URLSearchParams(window.location.search)
 const enabled = farmLocalEnabled() && params.has('mock')
@@ -29,6 +31,8 @@ if (enabled) installAccessMock()
 if (enabled) setRolesTransport(createDemoRolesTransport())
 // 平台开关样张：内存里的演示开关（与演示模式同一实现）
 if (enabled) setPlatformSettingsTransport(createDemoPlatformSettingsTransport())
+// 作物管理样张：内存里的演示作物清单（与演示模式同一实现）
+if (enabled) setCropsTransport(createDemoCropsTransport())
 const view = params.get('view') ?? 'overview'
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -37,6 +41,8 @@ createRoot(document.getElementById('root')!).render(
         ? <LocalShell page="roles" title="职责设置"><RoleSettingsPage /></LocalShell>
       : view === 'platform-settings'
         ? <LocalShell page="platform-settings" title="平台开关"><PlatformSettingsPage /></LocalShell>
+      : view === 'crops'
+        ? <LocalShell page="crops" title="作物管理"><CropsPage /></LocalShell>
       : view === 'organizations'
         ? <LocalShell page="organizations" title="公司"><OrganizationsSample /></LocalShell>
         : <LocalShell page="overview" title="运营总览"><OverviewPage data={overviewSnapshot} hasStation={!params.has('empty')} canCreateStation onPage={() => {}} onDetail={() => {}} /></LocalShell>}

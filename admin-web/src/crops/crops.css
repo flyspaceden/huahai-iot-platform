@@ -1,0 +1,8 @@
+/* 平台“作物管理”页面：表格 + 行操作。只用设计令牌。 */
+.crop-page { display: flex; flex-direction: column; gap: var(--sp-16); max-width: 1376px; margin: 0 auto; min-width: 0; }
+.crop-muted { color: var(--muted); font-size: var(--fs-13); margin: 0; }
+.crop-error { color: var(--crit-ink); font-size: var(--fs-13); margin: 0; }
+.crop-notice { color: var(--ok-ink); font-size: var(--fs-13); margin: 0; }
+.crop-name { display: inline-flex; align-items: center; gap: var(--sp-8); min-width: 0; overflow-wrap: anywhere; }
+.crop-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.crop-form { display: flex; flex-direction: column; gap: var(--sp-12); }
