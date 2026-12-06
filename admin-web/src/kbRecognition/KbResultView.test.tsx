@@ -37,3 +37,18 @@ it('只有 showModel 且有 model 才显示模型', () => {
   rerender(<KbResultView job={kbJob({ model: 'qwen3.8-flash' })} disclaimer={disclaimer} showModel />)
   expect(screen.getByText('模型：qwen3.8-flash')).toBeVisible()
 })
+
+const notice = '疑似二类动物疫病：照片只能提示疑似，确诊须送检（如 PCR）。疑似时请先向当地农业农村主管部门报告，不要自行用药，不要转移鱼和水。'
+it('有 report_notice 时在候选列表之前显示黄框', () => {
+  const { container } = render(<KbResultView job={kbJob({ result: { ...kbJob().result!, report_notice: notice } })} disclaimer={disclaimer} />)
+  const box = screen.getByRole('note'); expect(box).toHaveTextContent(notice)
+  expect(box.compareDocumentPosition(container.querySelector('.kb-candidates')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+it('report_notice 为 null、缺键或不是 CANDIDATES 时不显示黄框', () => {
+  const { rerender } = render(<KbResultView job={kbJob({ result: { ...kbJob().result!, report_notice: null } })} disclaimer={disclaimer} />)
+  expect(screen.queryByRole('note')).toBeNull()
+  rerender(<KbResultView job={kbJob()} disclaimer={disclaimer} />)
+  expect(screen.queryByRole('note')).toBeNull()
+  rerender(<KbResultView job={kbJob({ result: { ...kbJob().result!, outcome: 'NO_MATCH', candidates: [], no_match_reason: '原因', report_notice: notice } })} disclaimer={disclaimer} />)
+  expect(screen.queryByRole('note')).toBeNull()
+})

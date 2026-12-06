@@ -36,6 +36,8 @@ export interface KbResult {
   image_kind: KbImageKind
   candidates: KbCandidate[]
   no_match_reason: string | null
+  /** 国家规定须报告疫病的黄框文字；只在详情里给，列表里为 null */
+  report_notice?: string | null
 }
 /** 判断里的正确答案；回包里 ENTRY 带 name，NOT_IN_LIBRARY 的 name 在“说对了 + 库里没有”时为 null */
 export type KbAnswer =

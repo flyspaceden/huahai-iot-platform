@@ -48,6 +48,7 @@ export function KbResultView({ job, disclaimer, onOpenEntry, showModel = false }
   return <div className="kb-result">
     <p className="kb-result-kind">照片类型：<span>{IMAGE_KIND_TEXT[result.image_kind] ?? IMAGE_KIND_TEXT.UNKNOWN}</span></p>
     {result.outcome === 'CANDIDATES' && <>
+      {result.report_notice && <p className="kb-report-notice" role="note">{result.report_notice}</p>}
       <h4 className="kb-result-title">AI 认为可能是</h4>
       <ul className="kb-candidates">{result.candidates.map(c => <Candidate key={`${c.species_key}:${c.entry_id}`} candidate={c} onOpenEntry={onOpenEntry} />)}</ul>
     </>}
