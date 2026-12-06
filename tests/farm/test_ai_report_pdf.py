@@ -1,6 +1,7 @@
 """AI 分析报告 PDF：两个版本只差报送单位和编号、没开的节整节不出现、文件安全写入。"""
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -331,3 +332,21 @@ def test_pdf_has_soil_section_and_pond_only_report_is_unchanged(tmp_path, payloa
     payload["units"] = [u for u in payload["units"] if u["type"] == "POND"]
     text = render_text(tmp_path, payload)
     assert "土壤监测" not in text and "承保塘口一览" in text
+
+
+def test_pdf_shows_values_basis_and_never_says_national_standard(tmp_path, payload):
+    text = render_text(tmp_path, payload)
+    assert "氮磷钾化验值" in text and "四级偏低" in text and "还没有化验数据" in text
+    assert "全国第二次土壤普查养分分级" in text
+    assert "国家标准全国第二次" not in text and "kg/亩" not in text
+    # 图号按出现顺序：夹具有塘口，这张排在土壤湿度图后面
+    assert "《全国第二次" not in text and re.search(r"图 7\W各地块碱解氮", text)
+    assert "未填采样日期" not in text
+    # 已超过一年、没填采样日期的份数（数据说明）；所有地块都没有化验值时不出这张图
+    payload["soil"]["units"][0]["nutrients"]["stale"] = True
+    payload["soil"]["undated_lab_count"] = 2
+    text = render_text(tmp_path, payload)
+    assert "（已超过一年）" in text and "有 2 份化验单未填采样日期，未列入本期" in text
+    payload["soil"]["units"][0]["nutrients"] = None
+    text = render_text(tmp_path, payload)
+    assert "还没有化验数据" in text and "化验值在六级分级中的位置" not in text

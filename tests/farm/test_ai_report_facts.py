@@ -1,5 +1,6 @@
 """Task 10：取数生成快照。用假的 tx 喂固定的行，不连库。"""
 
+import itertools
 import json
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -145,7 +146,8 @@ class Store:
     org = "org"
 
     def __init__(
-        self, context, water=None, weather=None, alerts=(), records=(), photos=(), profiles=(), soil=None
+        self, context, water=None, weather=None, alerts=(), records=(), photos=(), profiles=(), soil=None,
+        labs=None,
     ):
         self.context = context
         # 地块的土壤读数与塘口的水质读数走同一个读数函数，按单元编号放在一起
@@ -155,7 +157,18 @@ class Store:
         self.records = list(records)
         self.photos = list(photos)
         self.profiles = list(profiles)
+        self.labs = labs or {}  # 地块 → 化验样本（lab() 造），三期 Task 8
         self.calls = []
+
+    # 化验单可见性（quality_reports.lab_visibility_sql）用到的成员信息：任务身份看得到全公司
+    def membership(self):
+        return {"role_code": "OWNER"}
+
+    def is_company_permission_owner(self):
+        return True
+
+    def scope_sql(self, kind, alias):
+        return "TRUE", []
 
     def one(self, sql, params=()):
         assert "ai_report_context" in sql
@@ -163,6 +176,14 @@ class Store:
 
     def all(self, sql, params=()):
         self.calls.append(sql)
+        # 化验单查询带的可见性条件里也有 farm.production_units，要排在前面认
+        if "FROM farm.lab_document_samples" in sql:
+            if "unit_id=ANY" in sql:  # 没填采样日期的份数
+                return [r for u in params[1] for r in self.labs.get(u, []) if r["sampled_on"] is None]
+            unit, as_of = params[1], params[-1]
+            assert isinstance(as_of, date)  # 只取报告期结束日及以前的
+            rows = [r for r in self.labs.get(unit, []) if r["sampled_on"] and r["sampled_on"] <= as_of]
+            return sorted(rows, key=lambda r: r["sampled_on"], reverse=True)
         if "ai_report_channel_rows" in sql:
             job, token, unit, since, until = params
             assert (job, token) == ("job", "token")
@@ -762,3 +783,42 @@ def test_snapshot_includes_fields_and_skips_drought_without_soil_profile():
     assert hazard == {"day": "2026-12-11", "label": "达到荔枝寒害临界温度", "text": "日最低气温 4.6 ℃",
                       "standard": "QX/T 258-2015"}
     assert [r["key"] for r in p["completeness"]["rows"]] == ["u1", "f1", "f2", "weather"]
+
+
+# ---------- 氮磷钾化验值（土壤氮磷钾三期 Task 8） ----------
+
+CTX_TWO_FIELDS = dict(CTX_ALL, units=[field_unit("f-a", crop="lychee", texture="LOAM", capacity="32.0"),
+                                      field_unit("f-b", crop="longan", texture=None, capacity=None)])
+SOIL_ROWS = {"f-a": soil_rows(), "f-b": soil_rows()}
+
+
+_LAB_SERIAL = itertools.count(1)
+
+
+def lab(sampled_on, **values):
+    names = {"N": "碱解氮", "P": "有效磷", "K": "速效钾"}
+    day = date.fromisoformat(sampled_on) if sampled_on else None
+    serial = next(_LAB_SERIAL)
+    return {"document_id": f"doc-{serial}", "sample_id": f"s-{serial}", "asset_id": "asset",
+            "sampled_on": day, "institution": "示例检测中心", "updated_at": None,
+            "results": [{"name": names.get(k, k), "value": v, "unit": "mg/kg", "qualifier": "VALUE"}
+                        for k, v in values.items()]}
+
+
+def test_snapshot_takes_the_latest_lab_values_up_to_period_end():
+    labs = {"f-a": [lab("2026-11-20", N="85", P="22.5"), lab("2026-12-20", N="140")], "f-b": []}
+    p = extract(Store(context=CTX_TWO_FIELDS, soil=SOIL_ROWS, labs=labs), JOB)  # 报告期到 2026-12-16
+    a, b = p["soil"]["units"]
+    assert a["nutrients"]["sampled_on"] == "2026-11-20"
+    assert [(i["code"], i["value"], i["grade"]) for i in a["nutrients"]["items"]] == [
+        ("N", "85", 4), ("P", "22.5", 2), ("K", None, None)]
+    assert b["nutrients"] is None
+    # 已超过一年按报告期结束日算；没填采样日期的只计份数；依据只写普查分级的名称
+    labs = {"f-a": [lab("2025-12-15", N="85")], "f-b": [lab(None, K="120"), lab(None, pH="5")]}
+    p = extract(Store(context=CTX_TWO_FIELDS, soil=SOIL_ROWS, labs=labs), JOB)
+    assert p["soil"]["units"][0]["nutrients"]["stale"] is True and p["soil"]["undated_lab_count"] == 1
+    assert {"code": "", "name": "全国第二次土壤普查养分分级", "use": "氮磷钾分级"} in p["standards"]
+    # 没开“报告和检测资料”：不读化验单，快照里不留痕迹
+    ctx = dict(CTX_TWO_FIELDS, categories=[c for c in ALL if c != "DOCUMENTS"])
+    p = extract(Store(context=ctx, soil=SOIL_ROWS, labs=labs), JOB)
+    assert "nutrients" not in p["soil"]["units"][0] and "undated_lab_count" not in p["soil"]

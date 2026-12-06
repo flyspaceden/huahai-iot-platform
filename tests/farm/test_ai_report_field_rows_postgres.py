@@ -10,8 +10,9 @@ from datetime import datetime, timedelta
 
 from field_scene import make_field, soil_probe
 from insurer_scene import grant, ins, platform, scene  # noqa: F401
+from soil_lab_scene import R, soil_lab
 
-from huahai_iot_farm import ai_report_worker, task_scopes
+from huahai_iot_farm import ai_report_worker, quality_reports, soil_nutrient_reads, task_scopes
 from huahai_iot_farm.ai_report_periods import LOCAL
 
 
@@ -49,3 +50,59 @@ def test_field_soil_readings_come_back_through_report_extraction(ins):  # noqa: 
     assert soil["humidity"]["mean"] == "24.6" and soil["temp"]["mean"] == "21.3", soil
     assert soil["ec"] is None and soil["ph"] is None
     assert "88" not in str(soil)  # 41307（氮）不进报告
+
+
+def _extract_as_task(ins, start, end, grant_id, extra=None):  # noqa: F811
+    """生产进程的任务身份下入队、领取、取数；extra(tx) 给了就在同一个任务身份的只读事务里再跑一次。"""
+    with platform() as c:
+        c.execute(
+            "INSERT INTO farm.site_settings(station_id,organization_id,business_timezone,farm_enabled_at) "
+            "VALUES(%s,%s,'Asia/Shanghai',clock_timestamp()) ON CONFLICT DO NOTHING",
+            (ins.station, ins.org),
+        )
+    service = ins.app.state.farm_service
+
+    def operation(actor, company, _station):
+        def task(callback, **options):
+            return ai_report_worker._run(service, actor, company, callback, **options)
+
+        enqueue = "SELECT farm.ai_report_enqueue(%s,%s,'MONTH',1,%s,%s) AS value"
+        assert task(lambda tx: tx.one(enqueue, (grant_id, ins.station, start, end))["value"]) is not None
+        job = task(lambda tx: tx.one("SELECT farm.ai_report_claim() AS value")["value"])
+        assert job is not None
+        got = ai_report_worker._extract(service, actor, company, job, lambda: None)
+        return got, (task(extra, read_only=True) if extra else None)
+
+    return task_scopes.execute(service, {"organization_id": ins.org, "station_id": None}, operation)
+
+
+def test_lab_values_and_undated_count_under_the_report_task_identity(ins):  # noqa: F811
+    """三期 Task 8：报告的任务身份看得到地块的化验单——latest 取到期末以前最近一份有日期的；
+    undated_count 只数没填日期、认得出氮磷钾的那份（有日期的、认不出的都不算）。"""
+    today = datetime.now(LOCAL).date()
+    start, end = today - timedelta(days=20), today - timedelta(days=1)
+    field = make_field(ins, crop="lychee")
+    soil_probe(ins, field, {41302: "24.6"}, minutes_ago=36 * 60)
+    dated = soil_lab(ins, field, sample_date=(end - timedelta(days=3)).isoformat(),
+                     results=[R("碱解氮", "85"), R("有效磷", "22.5")])
+    soil_lab(ins, field, sample_date=None, results=[R("速效钾", "120")])  # 没填日期：只计份数
+    soil_lab(ins, field, sample_date=None, results=[R("有机质", "20", "g/kg")])  # 认不出氮磷钾：不算
+    soil_lab(ins, field, sample_date=today.isoformat(), results=[R("碱解氮", "140")])  # 晚于期末：不取
+    grant_id = grant(ins, [ins.station], ["PROFILE", "READINGS", "DOCUMENTS"], mode="STATIONS",
+                     valid_from=start.isoformat(), insured=(start, start + timedelta(days=364)))
+
+    def direct(tx):
+        vis = quality_reports.lab_visibility_sql(tx, "d")
+        latest = soil_nutrient_reads.latest(tx, field, visibility=vis, as_of=end, today=end)
+        return latest, soil_nutrient_reads.undated_count(tx, [field], visibility=vis)
+
+    got, (latest, undated) = _extract_as_task(ins, start, end, grant_id, direct)
+    assert latest["available"] and latest["document_id"] == dated.document_id
+    assert latest["sampled_on"] == (end - timedelta(days=3)).isoformat() and undated == 1
+    facts = got["payload"]
+    [unit] = [u for u in facts["units"] if u["type"] == "FIELD"]
+    [soil] = [x for x in facts["soil"]["units"] if x["key"] == unit["key"]]
+    assert soil["nutrients"]["sampled_on"] == latest["sampled_on"]
+    assert [(i["code"], i["value"], i["grade"]) for i in soil["nutrients"]["items"]] == [
+        ("N", "85", 4), ("P", "22.5", 2), ("K", None, None)]
+    assert facts["soil"]["undated_lab_count"] == 1
