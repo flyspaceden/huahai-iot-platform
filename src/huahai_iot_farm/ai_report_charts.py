@@ -3,7 +3,7 @@
 只用 ``reportlab.graphics.shapes`` 手画（不用 ``reportlab.graphics.charts``），
 这样缺数据处断线、标准虚线、线尾标注都能精确控制。入参的数值都是快照里的字符串，
 ``None`` 表示没有数据。画法对照样稿 FIG1（完整率）、FIG2（风玫瑰）、FIG3（气象三联）、
-FIG6/FIG7（塘口折线）、FIG4（地块土壤湿度，降雨日灰底）。
+FIG6/FIG7（塘口折线）、FIG4（地块土壤湿度，降雨日灰底）、FIG5（氮磷钾化验值的分级位置）。
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, PolyLine, 
 from reportlab.lib.colors import HexColor, white
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+from .soil_nutrients import BOUNDS, CODES
 
 WIDTH = 480
 FONT = "STSong-Light"
@@ -574,4 +576,81 @@ def _line_chart(title, unit, days, chunk, refs, ticks, bands=None) -> Drawing:
             d.add(Line(x1 + 1, py, x1 + 6, ly, strokeColor=AXIS, strokeWidth=0.6))
         _text(d, x1 + 9, ly - 3, _fit(label, WIDTH - x1 - 9))
     _x_axis(d, days, xs, bottom)
+    return d
+
+
+# ---------- 图 5：氮磷钾化验值在六级分级里的位置 ----------
+
+# 六段从浅到深同一色相（蓝）：左起六级极缺 → 一级丰富
+NPK_SHADES = [HexColor(c) for c in ("#EDF4FD", "#D2E4FB", "#AFCEF6", "#82B2EE", "#5592E2", "#2F6FC4")]
+NPK_LEGEND = ("极缺", "缺乏", "偏低", "中等", "较丰富", "丰富")
+NPK_TITLES = {"N": "碱解氮", "P": "有效磷", "K": "速效钾"}
+
+
+def _npk_edges(code: str) -> list[float]:
+    """色带七个端点（mg/kg）：0、各级分界值从小到大，最右一段与前一段同宽。"""
+    inner = sorted(float(b) for b in BOUNDS[code])
+    return [0.0, *inner, inner[-1] + (inner[-1] - inner[-2])]
+
+
+def _npk_x(value: float, edges: list[float], x0: float, seg: float) -> float:
+    """数值在色带上的横坐标：每段等宽、段内按数值线性；超出右端的画在右端。"""
+    if value >= edges[-1]:
+        return x0 + seg * 6
+    for k in range(6):
+        if value < edges[k + 1]:
+            return x0 + seg * (k + (value - edges[k]) / (edges[k + 1] - edges[k]))
+    return x0 + seg * 6
+
+
+def nutrient_chart(rows: list[dict]) -> Drawing:
+    """氮、磷、钾各一条横向六级色带，每行一个地块；有化验值的画点，点旁写“地块名 数值”。
+
+    rows：[{"label": "地块A 荔枝一区", "N": "85" | None, "P": …, "K": …}]。数值照快照写法原样印；
+    超出色带右端的画在右端。没有化验值的地块那一行只留名字，不画点。文字一律墨色 / 次要灰。
+    """
+    labels = [str(r.get("label") or "") for r in rows]
+    row_h, head, ticks, foot = 20, 16, 12, 18
+    label_room = min(max((_width(s) for s in labels), default=30) + 8, 96)
+    gap = 12
+    panel = (WIDTH - label_room - gap * 2) / 3
+    seg = panel / 6
+    band_h = len(rows) * row_h
+    height = head + band_h + ticks + foot
+    top = height - head
+    bottom = top - band_h
+    d = Drawing(WIDTH, height)
+    for r, label in enumerate(labels):
+        y = top - (r + 0.5) * row_h
+        _text(d, 0, y - 3, _fit(label, label_room - 6))
+    for p, code in enumerate(CODES):
+        x0 = label_room + p * (panel + gap)
+        edges = _npk_edges(code)
+        _text(d, x0, height - 10, f"{NPK_TITLES[code]}　mg/kg", size=TITLE_SIZE)
+        for k, shade in enumerate(NPK_SHADES):
+            d.add(Rect(x0 + k * seg, bottom, seg - 1, band_h, fillColor=shade, strokeColor=None))
+            if k:
+                _text(d, x0 + k * seg - 0.5, bottom - 9, _fmt(edges[k]), size=7, color=MUTED, anchor="middle")
+        for r, (row, label) in enumerate(zip(rows, labels, strict=True)):
+            value = _num(row.get(code))
+            if value is None or value < 0:
+                continue
+            y = top - (r + 0.5) * row_h
+            x = _npk_x(value, edges, x0, seg)
+            d.add(Line(x0, y, x, y, strokeColor=white, strokeWidth=1))
+            d.add(Circle(x, y, 3.5, fillColor=INK, strokeColor=white, strokeWidth=1.5))
+            name = label.split(" ")[0] if label else ""
+            text = f"{name} {row.get(code)}".strip()
+            right, room = x0 + panel, _width(text, 7.5)
+            # 点旁的字放在白底小签上，深色色段上也看得清；右边放不下就放到点的左侧
+            start = x + 6 if x + 6 + room <= right else x - 6 - room
+            d.add(Rect(start - 1.5, y - 5, room + 3, 10, rx=1.5, ry=1.5, fillColor=white, strokeColor=None))
+            _text(d, start, y - 2.6, text, size=7.5)
+    # 图例
+    x = label_room
+    for shade, name in zip(NPK_SHADES, NPK_LEGEND, strict=True):
+        d.add(Rect(x, 3, 8, 8, fillColor=shade, strokeColor=AXIS, strokeWidth=0.3))
+        _text(d, x + 11, 4, name, color=MUTED)
+        x += 11 + _width(name) + 12
+    _text(d, WIDTH, 4, "横轴刻度为各级分界值", color=MUTED, anchor="end")
     return d

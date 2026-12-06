@@ -304,7 +304,7 @@ def test_content_hash_covers_parties_engine_and_template():
     insurer = content_sha256(payload, ["INSURER"])
     assert insurer != content_sha256(payload, ["INSURER", "COMPANY"])
     assert content_sha256(payload, ["COMPANY", "INSURER"]) == content_sha256(payload, ["INSURER", "COMPANY"])
-    assert ENGINE_VERSION == "ai-report-engine-v2"
+    assert ENGINE_VERSION == "ai-report-engine-v3"
 
 
 def test_unchanged_content_keeps_old_version_and_drops_new_files(tmp_path):

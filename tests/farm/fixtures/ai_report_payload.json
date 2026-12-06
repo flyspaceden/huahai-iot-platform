@@ -1134,6 +1134,34 @@
      },
      "texture": "壤土",
      "capacity": "32.0"
+    },
+    "nutrients": {
+     "sampled_on": "2026-11-20",
+     "institution": "示例检测中心",
+     "stale": false,
+     "items": [
+      {
+       "code": "N",
+       "name": "碱解氮",
+       "value": "85",
+       "grade": 4,
+       "grade_label": "四级偏低"
+      },
+      {
+       "code": "P",
+       "name": "有效磷",
+       "value": "22.5",
+       "grade": 2,
+       "grade_label": "二级较丰富"
+      },
+      {
+       "code": "K",
+       "name": "速效钾",
+       "value": null,
+       "grade": null,
+       "grade_label": null
+      }
+     ]
     }
    },
    {
@@ -1160,7 +1188,8 @@
      "max": "5.6",
      "band": "轻度酸化"
     },
-    "drought": null
+    "drought": null,
+    "nutrients": null
    }
   ],
   "days": [
@@ -1292,7 +1321,8 @@
    false,
    false,
    false
-  ]
+  ],
+  "undated_lab_count": 0
  },
  "alerts": {
   "total": 6,
@@ -1460,6 +1490,11 @@
    "code": "HJ 964-2018",
    "name": "环境影响评价技术导则 土壤环境",
    "use": "土壤酸碱度分档（参照）"
+  },
+  {
+   "code": "",
+   "name": "全国第二次土壤普查养分分级",
+   "use": "氮磷钾分级"
   }
  ],
  "ai": {

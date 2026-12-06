@@ -2,9 +2,15 @@
 
 import pytest
 from reportlab.graphics import renderPDF
-from reportlab.graphics.shapes import Line, PolyLine, String
+from reportlab.graphics.shapes import Circle, Line, PolyLine, String
 
-from huahai_iot_farm.ai_report_charts import completeness_chart, line_charts, weather_chart, wind_rose_chart
+from huahai_iot_farm.ai_report_charts import (
+    completeness_chart,
+    line_charts,
+    nutrient_chart,
+    weather_chart,
+    wind_rose_chart,
+)
 
 
 def polylines(d):
@@ -146,3 +152,18 @@ def test_rain_days_are_shaded_grey_and_absent_without_bands():
     [plain] = line_charts("土壤湿度", "%", days, series, metric="soil_humidity")
     assert not [n for n in plain.getContents() if isinstance(n, Rect)]
     assert renderPDF.drawToString(d)[:4] == b"%PDF"
+
+
+def test_nutrient_chart_draws_only_plots_with_values():
+    d = nutrient_chart([{"label": "地块A", "N": "85", "P": "22.5", "K": None},
+                        {"label": "地块B", "N": None, "P": None, "K": None}])
+    assert renderPDF.drawToString(d)[:4] == b"%PDF"
+    assert sum(isinstance(n, Circle) for n in d.getContents()) == 2
+    # 超出色带右端的画在右端并照写数值
+    def dot(value):
+        d = nutrient_chart([{"label": "地块A 荔枝一区", "N": value, "P": None, "K": None}])
+        [c] = [n for n in d.getContents() if isinstance(n, Circle)]
+        return c.cx, texts(d)
+
+    (edge, _), (far, shown) = dot("180"), dot("260")
+    assert far == edge and dot("150")[0] < edge and "地块A 260" in shown

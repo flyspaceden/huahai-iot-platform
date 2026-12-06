@@ -85,6 +85,35 @@ def latest(
     return dict(EMPTY, items=[])
 
 
+def undated_count(tx, unit_ids, *, visibility=None) -> int:
+    """这些地块里没填采样日期（采样日期、采样时刻、报告日期都没有或格式不对）、又认得出氮磷钾项目的
+    在用化验样本份数。latest 给了 as_of 时这些样本不会被取到，报告据此如实写一句。范围同 latest。"""
+    if not unit_ids:
+        return 0
+    where, args = "", []
+    if visibility is not None:
+        sql, extra = visibility
+        where, args = f" AND ({sql})", list(extra)
+    rows = tx.all(
+        f"""SELECT s.document_id,s.sample_id,s.payload->'results' AS results
+            FROM farm.lab_document_samples s
+            JOIN farm.lab_documents d ON d.organization_id=s.organization_id AND d.document_id=s.document_id
+            JOIN farm.lab_document_versions v ON v.organization_id=d.organization_id
+                AND v.document_id=d.document_id AND v.version=d.current_version
+            JOIN farm.media_assets a ON a.organization_id=v.organization_id AND a.asset_id=v.asset_id
+                AND a.upload_state='VERIFIED'
+            WHERE s.organization_id=%s AND s.active AND s.unit_id=ANY(%s::uuid[]) AND d.status='ACTIVE'
+                AND d.category='LAB_REPORT' AND d.scope_level='UNIT' AND {_SAMPLED_ON} IS NULL{where}""",
+        (tx.org, [str(x) for x in unit_ids], *args),
+    )
+    seen = set()
+    for row in rows:
+        results = row["results"] if isinstance(row["results"], list) else []
+        if any(isinstance(r, dict) and soil_nutrients.nutrient_code(r.get("name")) for r in results):
+            seen.add((str(row["document_id"]), str(row["sample_id"])))
+    return len(seen)
+
+
 def read(tx, unit_id):
     """公司路由：要能看检测资料（lab.read / lab.edit），能看这块地，且它是地块；只算这个人看得到的资料。"""
     reports.require_any(tx, {reports.LAB_READ, reports.LAB_EDIT})

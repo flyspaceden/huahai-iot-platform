@@ -2,7 +2,8 @@
 
 只排版，不取数、不计算、不调用模型；快照里的数值已是显示用的字符串，原样写出。
 保险公司版和公司版用同一份快照，只有“报送单位”和“报告编号”不同。
-版式对照样稿 ⑨⑩⑪（设计稿 §6.3–§6.5）；地块部分对照样稿 ④⑤ 和 FIG4（二期 Task 10）。
+版式对照样稿 ⑨⑩⑪（设计稿 §6.3–§6.5）；地块部分对照样稿 ④⑤ 和 FIG4（二期 Task 10）；
+氮磷钾化验值表和图 5 对照样稿 ⑤ 和 FIG5（土壤氮磷钾三期 Task 8）。
 没有地块的报告（快照里没有 soil、units 里没有 FIELD）排出来与只有塘口时完全相同。
 """
 
@@ -35,7 +36,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from .ai_report_charts import completeness_chart, line_charts, weather_chart, wind_rose_chart
+from .ai_report_charts import completeness_chart, line_charts, nutrient_chart, weather_chart, wind_rose_chart
 from .ai_report_llm import restore_names
 from .ai_report_periods import TITLES, Period, period_label
 from .ai_report_standards import DISCLAIMER, DO_FLOOR, DO_MOST, NOTES, SOIL_NOTES, STANDARDS
@@ -63,6 +64,13 @@ DISEASE_NOTE = "病害风险提示没有国家或行业标准的判定依据。"
 # 地块预警还没开：一览表“本期预警”一格
 FIELD_ALERTS_OFF = "未开通"
 NO_SOIL_PROFILE = "未填土壤质地，只列实测值"
+# 氮磷钾化验值表（三期）
+NPK_CODES = ("N", "P", "K")
+NPK_NONE = "还没有化验数据"
+NPK_STALE = "（已超过一年）"
+NPK_NO_DATE = "采样日期未填"
+NPK_NO_INSTITUTION = "未填"
+NPK_NOT_TESTED = "本次未化验"
 
 # 颜色照样稿：墨色正文、灰色次要字、浅灰底的表头和数字卡片、蓝色 AI 标记
 INK = colors.HexColor("#0F1B23")
@@ -87,6 +95,7 @@ CELL = _style("cell", 8.5, 12)
 HEAD_CELL = _style("head", 8.5, 12, SUBTLE)
 TITLE = _style("title", 19, 26, spaceBefore=4, spaceAfter=6)
 SECTION = _style("section", 12.5, 18, spaceBefore=10, spaceAfter=6)
+SUBHEAD = _style("subhead", 9.5, 14, spaceBefore=2, spaceAfter=4)
 CAPTION = _style("caption", 8.5, 12, MUTED, spaceBefore=2, spaceAfter=8)
 TILE_NAME = _style("tile_name", 8.5, 11, MUTED)
 TILE_VALUE = _style("tile_value", 15, 20)
@@ -695,20 +704,89 @@ def _soil(story: _Story, soil, units: list, slots: dict[str, int], part: str | N
         ),
         Spacer(1, 8),
     )
+    chart_rows = _nutrients(story, soil, units)
     days = list(soil.get("days") or [])
     data = soil.get("humidity_daily_mean") or {}
     order = [u.get("key") for u in units if _is_field(u)]
     series = [(names[k], list(data.get(k) or [None] * len(days))) for k in order if k in data and k in names]
-    if not days or not series:
-        return
-    bands = soil.get("rain_days")
-    bands = [bool(b) for b in bands] if isinstance(bands, list) and any(bands) else None
-    caption = (
-        "各地块土壤湿度逐日平均，线尾写地块名；"
-        + ("灰底为降雨日；" if bands else "")
-        + "没有数据的日子曲线断开。"
+    if days and series:
+        bands = soil.get("rain_days")
+        bands = [bool(b) for b in bands] if isinstance(bands, list) and any(bands) else None
+        caption = (
+            "各地块土壤湿度逐日平均，线尾写地块名；"
+            + ("灰底为降雨日；" if bands else "")
+            + "没有数据的日子曲线断开。"
+        )
+        _line_figure(story, "土壤湿度逐日平均", "%", days, series, slots, [], caption, "soil_humidity", bands)
+    # 图 5：至少一个地块有化验值才出
+    if any(row[code] is not None for row in chart_rows for code in NPK_CODES):
+        story.figure_of(
+            [nutrient_chart(chart_rows)],
+            "各地块碱解氮、有效磷、速效钾化验值在六级分级中的位置，点旁写地块名和数值；"
+            "超出色带右端的画在右端；没有化验值的地块不画点。",
+        )
+
+
+def _nutrient_cell(item) -> str:
+    if not isinstance(item, dict) or item.get("value") is None:
+        return NPK_NOT_TESTED
+    text = _clean(item["value"])
+    return text + ("\n" + _clean(item["grade_label"]) if item.get("grade_label") else "")
+
+
+def _nutrients(story: _Story, soil: dict, units: list) -> list[dict]:
+    """氮磷钾化验值表（开了“报告和检测资料”才有）：每个地块一行，没有化验的写“还没有化验数据”。
+    返回图 5 用的行。"""
+    items = [u for u in soil.get("units") or [] if isinstance(u, dict) and "nutrients" in u]
+    if not items:
+        return []
+    by_key = {u.get("key"): u for u in units}
+    rows, spans, chart_rows = [], [], []
+    for item in items:
+        unit = by_key.get(item.get("key")) or {}
+        name = _clean(unit.get("name")) if unit.get("name") is not None else _v(item.get("key"))
+        crop = _v(unit.get("species"))
+        found = item.get("nutrients")
+        values = {}
+        if isinstance(found, dict):
+            values = {i.get("code"): i for i in found.get("items") or [] if isinstance(i, dict)}
+            day = found.get("sampled_on")
+            day_text = _clean(day) if day else NPK_NO_DATE
+            if found.get("stale"):
+                day_text += "\n" + NPK_STALE
+            rows.append(
+                [
+                    name,
+                    crop,
+                    day_text,
+                    _clean(found.get("institution") or NPK_NO_INSTITUTION),
+                    *(_nutrient_cell(values.get(code)) for code in NPK_CODES),
+                ]
+            )
+        else:
+            spans.append(len(rows) + 1)
+            rows.append([name, crop, NPK_NONE, "", "", "", ""])
+        label = " ".join(x for x in (_clean(unit.get("alias") or ""), name) if x)
+        shown = {code: (values.get(code) or {}).get("value") for code in NPK_CODES}
+        chart_rows.append({"label": label, **{c: None if v is None else _clean(v) for c, v in shown.items()}})
+    table = _table(
+        [
+            "地块",
+            "作物",
+            "采样日期",
+            "检测机构",
+            "碱解氮 mg/kg\n数值 / 分级",
+            "有效磷 mg/kg\n数值 / 分级",
+            "速效钾 mg/kg\n数值 / 分级",
+        ],
+        rows,
+        [0.13, 0.09, 0.16, 0.16, 0.15, 0.15, 0.16],
     )
-    _line_figure(story, "土壤湿度逐日平均", "%", days, series, slots, [], caption, "soil_humidity", bands)
+    table.setStyle(TableStyle([("SPAN", (2, r), (-1, r)) for r in spans]))
+    # 小标题、表和分级依据排在一起，不拆页
+    basis = _p(f"分级依据：{STANDARDS['NPK'][1]}。", SMALL)
+    story.add(KeepTogether([_p("氮磷钾化验值", SUBHEAD), table, Spacer(1, 4), basis]), Spacer(1, 8))
+    return chart_rows
 
 
 def _alerts(story: _Story, alerts, field_notes=None):
@@ -862,14 +940,23 @@ def _notes(story: _Story, payload: dict, generated: str):
     source_text = "、".join(sources) + "自动上报的合格读数" if sources else "平台档案"
     if platform:
         source_text += "；" + "、".join(platform) + "来自平台记录"
+    soil_units = (payload.get("soil") or {}).get("units") if isinstance(payload.get("soil"), dict) else None
+    if any(isinstance(u, dict) and isinstance(u.get("nutrients"), dict) for u in soil_units or []):
+        source_text += "；氮磷钾化验值来自上传的化验单"
     source_text += "。报告内容由系统按本期数据快照自动生成，未经人工修改。"
     standards = [
         f"{_clean(s.get('code'))}《{_clean(s.get('name'))}》"
         + (f"（{_clean(s['use'])}）" if s.get("use") else "")
+        if s.get("code")
+        else _clean(s["name"])  # 没有编号的（氮磷钾分级）只写名称，不加书名号和用途
         for s in payload.get("standards") or []
-        if isinstance(s, dict) and s.get("code")
+        if isinstance(s, dict) and (s.get("code") or s.get("name"))
     ]
     missing = [_clean(m) for m in payload.get("missing") or []]
+    soil = payload.get("soil") if isinstance(payload.get("soil"), dict) else {}
+    undated = soil.get("undated_lab_count")
+    if type(undated) is int and undated > 0:
+        missing.append(f"有 {undated} 份化验单未填采样日期，未列入本期")
     ai = payload.get("ai") if isinstance(payload.get("ai"), dict) else {}
     where = "第一节小结" + (
         f"和第{CHINESE_NUMBERS[story.risk_section - 1]}节风险提示" if story.risk_section else ""

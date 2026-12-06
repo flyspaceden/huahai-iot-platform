@@ -20,7 +20,8 @@ from huahai_iot_farm.ai_report_llm import (
 )
 
 DAYS = ["2026-11-22", "2026-11-23", "2026-11-24"]
-BANNED = ("用药", "投药", "诊断", "确诊", "一定", "必然", "判定日", "None", "nan", "inf", "[", "{")
+BANNED = ("用药", "投药", "诊断", "确诊", "一定", "必然", "判定日", "None", "nan", "inf", "[", "{",
+          "公斤/亩", "kg/亩", "斤/亩")
 
 
 def pond(key, *, do_min="4.2", below=(), minutes=0, ok=3, judged=3, ph=("7.0", "8.3", 0),
@@ -533,7 +534,7 @@ def test_model_picks_follow_severe_and_keep_model_order():
     p = p_low()
     fake = Fake({"summary": ["alerts", "do_lowest"], "risks": ["alerts_unhandled"]})
     got = interpret(p, fake)
-    assert got["state"] == "READY" and got["prompt_version"] == PROMPT_VERSION == "AI_REPORT_INTERPRETATION_6"
+    assert got["state"] == "READY" and got["prompt_version"] == PROMPT_VERSION == "AI_REPORT_INTERPRETATION_7"
     assert ids_of(got, "summary") == [("do_below_std:u2", "SYSTEM"), ("alerts", "AI"), ("do_lowest", "AI")]
     assert ids_of(got, "risks") == [("do_below_std_risk:u2", "SYSTEM"), ("alerts_unhandled", "AI")]
     items = by_id(p)
@@ -761,3 +762,26 @@ def test_field_candidates_use_field_aliases_and_crop_cold_is_severe():
             target[path[-1]] = junk
             for c in conclusions(q):
                 assert not any(w in c["text"].lower() for w in ("none", "nan", "inf", "[", "{")), (path, c)
+
+
+def test_field_lab_values_give_ordinary_candidates_with_grades_only():
+    """氮磷钾化验值（三期 Task 8）：数值和分级、四级及以下的风险提示；不是严重项，不写用量、不写“国家标准”；
+    快照里的级别和数值对不上的不写。"""
+    import pathlib
+
+    fixture = pathlib.Path(__file__).parent / "fixtures" / "ai_report_payload.json"
+    p = json.loads(fixture.read_text(encoding="utf-8"))
+    got = {c["id"]: c for c in conclusions(p)}
+    assert got["npk:f1"]["text"] == (
+        "地块A土壤化验（2026-11-20 采样）：碱解氮 85 mg/kg，四级偏低；有效磷 22.5 mg/kg，二级较丰富，"
+        "分级依据全国第二次土壤普查养分分级。")
+    assert got["npk_low_risk:f1"]["text"] == "地块A碱解氮四级偏低，可能影响作物长势，需核查地块养分管理情况。"
+    assert not got["npk:f1"]["severe"] and not got["npk_low_risk:f1"]["severe"]
+    assert "npk:f2" not in got
+    for c in got.values():
+        assert "国家标准" not in c["text"] and not any(w in c["text"] for w in BANNED), c["text"]
+    p["soil"]["units"][0]["nutrients"]["stale"] = True
+    p["soil"]["units"][0]["nutrients"]["items"][0]["grade"] = 3  # 85 不是三级：这一项不写
+    got = {c["id"]: c for c in conclusions(p)}
+    assert "采样已超过一年" in got["npk:f1"]["text"] and "碱解氮" not in got["npk:f1"]["text"]
+    assert "npk_low_risk:f1" not in got

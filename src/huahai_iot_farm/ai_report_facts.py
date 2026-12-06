@@ -9,6 +9,10 @@
 （作物编码、作物名、土壤质地、田间持水量）。
 地块的土壤四项（41301–41304）经同一个读数函数取，合格判断同水质；探头换算的氮磷钾（41307–41309）不取。
 作物低温只认作物编码（荔枝、龙眼寒害临界温度，圣女果霜冻三档），记进 weather.hazards；干旱、pH 只“参照”。
+
+氮磷钾（三期，土壤氮磷钾计划“数据约定 C”）：开了“报告和检测资料”时，soil.units[] 每项多 nutrients
+（只来自化验单，经 soil_nutrient_reads.latest 在公司任务身份下读，不带保险侧范围条件），
+soil 多 undated_lab_count（没填采样日期、未列入本期的化验样本份数）。
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from huahai_iot.metrics import METRIC_REGISTRY
 
 from . import ai_report_standards as std
+from . import quality_reports, soil_nutrient_reads
 from .ai_report_rain import GAP_SECONDS, DayRain, RainCounter, rain_grade, weather_bounds, weather_day
 from .ai_report_stats import (
     LOCAL,
@@ -1002,7 +1007,8 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
         )
 
     # 土壤（地块）：授权开了读数、基地有地块才出现；有地块但整期没数据为 null
-    soil_used = {"drought": False, "ph": False}
+    soil_used = {"drought": False, "ph": False, "npk": False}
+    labs_on = "DOCUMENTS" in opened
     if readings and field_ids:
         soil_units, humidity_mean = [], {}
         for unit_id in field_ids:
@@ -1029,16 +1035,27 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
                 bool(r and (number(r.get("mm")) or Decimal(0)) >= std.RAIN_GRADES[0][0])
                 for r in weather_block["rain"]
             ]
-        payload["soil"] = (
-            {
-                "units": soil_units,
-                "days": [d.isoformat() for d in days],
-                "humidity_daily_mean": humidity_mean,
-                "rain_days": rain_days,
-            }
-            if soil_days
-            else None
-        )
+        # 氮磷钾化验值（三期）：开了“报告和检测资料”才取；每个地块取报告期结束日及以前最近的一次，
+        # 是否“已超过一年”按报告期结束日算（重新生成结果不变）；没填采样日期的化验单不取，只计份数
+        undated = None
+        if labs_on:
+            visibility = quality_reports.lab_visibility_sql(tx, "d")
+            for unit_id, item in zip(field_ids, soil_units, strict=True):
+                item["nutrients"] = _nutrients(
+                    soil_nutrient_reads.latest(tx, unit_id, visibility=visibility, as_of=end, today=end)
+                )
+                if item["nutrients"] is not None:
+                    soil_used["npk"] = True
+            undated = soil_nutrient_reads.undated_count(tx, field_ids, visibility=visibility)
+        block = {
+            "units": soil_units,
+            "days": [d.isoformat() for d in days],
+            "humidity_daily_mean": humidity_mean,
+            "rain_days": rain_days,
+        }
+        if labs_on:
+            block["undated_lab_count"] = undated
+        payload["soil"] = block if soil_days or soil_used["npk"] or undated else None
     if field_ids:
         payload["field_notes"] = [FIELD_NOTE]
 
@@ -1102,11 +1119,34 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
         standards.append(_standard("DROUGHT", "土壤干旱（参照）"))
     if soil_used["ph"]:
         standards.append(_standard("SOIL_PH", "土壤酸碱度分档（参照）"))
+    if soil_used["npk"]:
+        standards.append(_standard("NPK", "氮磷钾分级"))
 
     payload["review"] = review
     payload["missing"] = missing
     payload["standards"] = standards
     return payload
+
+
+def _nutrients(latest: dict) -> dict | None:
+    """结构 B → 快照里的 nutrients（数据约定 C）；没有可用的化验值为 None。"""
+    if not latest.get("available"):
+        return None
+    return {
+        "sampled_on": latest.get("sampled_on"),
+        "institution": latest.get("institution"),
+        "stale": bool(latest.get("stale")),
+        "items": [
+            {
+                "code": i["code"],
+                "name": i["name"],
+                "value": i["value_text"],
+                "grade": i["grade"],
+                "grade_label": i["grade_label"],
+            }
+            for i in latest.get("items") or []
+        ],
+    }
 
 
 def _standard(key: str, use: str) -> dict:
