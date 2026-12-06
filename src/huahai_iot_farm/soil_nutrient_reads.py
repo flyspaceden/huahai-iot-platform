@@ -1,0 +1,98 @@
+"""地块最近一次土壤化验：从在用的检测报告样本里取最近一份认出氮磷钾的，给出数值、分级和方向性提示。
+
+公司侧和保险侧共用 latest（结构 B）；公司路由用 read（查权限、确认是地块、带公司侧可见性）。
+只读化验单上的真实数值，不碰探头读数。"""
+
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from . import quality_reports as reports
+from . import soil_nutrients
+from .repository import fail
+
+BEIJING = ZoneInfo("Asia/Shanghai")
+CANDIDATES = 50
+EMPTY = {"available": False, "items": []}
+
+# 采样日期：sample_date；没有取 sampled_at 的北京日期；再没有取 report_date（格式不对的当作没填）
+_SAMPLED_ON = r"""COALESCE(
+    CASE WHEN s.payload->'sample'->>'sample_date' ~ '^\d{4}-\d{2}-\d{2}$'
+        THEN (s.payload->'sample'->>'sample_date')::date END,
+    CASE WHEN s.payload->'sample'->>'sampled_at' ~ '^\d{4}-\d{2}-\d{2}T'
+        THEN ((s.payload->'sample'->>'sampled_at')::timestamptz AT TIME ZONE 'Asia/Shanghai')::date END,
+    CASE WHEN s.payload->'sample'->>'report_date' ~ '^\d{4}-\d{2}-\d{2}$'
+        THEN (s.payload->'sample'->>'report_date')::date END)"""
+
+
+def _year_before(day: date) -> date:
+    try:
+        return day.replace(year=day.year - 1)
+    except ValueError:  # 2 月 29 日
+        return day.replace(year=day.year - 1, day=28)
+
+
+def latest(
+    tx, unit_id, *, visibility=None, within=None, as_of: date | None = None, today: date | None = None
+):
+    """结构 B。visibility：公司侧可见性 (sql, args)，别名 d；within：保险侧授权单元，资料的 unit_ids
+    须全在里面；as_of：只看采样日期不晚于它的（采样日期未填的不算）。"""
+    where, args = [], []
+    if visibility is not None:
+        sql, extra = visibility
+        where.append(f"({sql})")
+        args.extend(extra)
+    if within is not None:
+        where.append("d.unit_ids <@ %s::uuid[]")
+        args.append([str(x) for x in within])
+    if as_of is not None:
+        where.append("sampled_on <= %s")
+        args.append(as_of)
+    rows = tx.all(
+        f"""SELECT * FROM (SELECT d.organization_id,d.document_id,d.scope_level,d.unit_ids,d.station_ids,
+            d.updated_at,v.asset_id,
+            s.payload->'sample'->>'institution' AS institution,s.payload->'results' AS results,
+            {_SAMPLED_ON} AS sampled_on
+            FROM farm.lab_document_samples s
+            JOIN farm.lab_documents d ON d.organization_id=s.organization_id AND d.document_id=s.document_id
+            JOIN farm.lab_document_versions v ON v.organization_id=d.organization_id
+                AND v.document_id=d.document_id AND v.version=d.current_version
+            WHERE s.organization_id=%s AND s.active AND s.unit_id=%s AND d.status='ACTIVE'
+                AND d.category='LAB_REPORT' AND d.scope_level='UNIT') d
+        {"WHERE " + " AND ".join(where) if where else ""}
+        ORDER BY sampled_on DESC NULLS LAST,updated_at DESC,document_id LIMIT {CANDIDATES}""",
+        (tx.org, unit_id, *args),
+    )
+    for row in rows:
+        results = row["results"] if isinstance(row["results"], list) else []
+        picked = soil_nutrients.pick(results)
+        if not picked:
+            continue
+        sampled_on = row["sampled_on"]
+        today = today or datetime.now(BEIJING).date()
+        institution = row["institution"] if isinstance(row["institution"], str) else None
+        return {
+            "available": True,
+            "sampled_on": sampled_on.isoformat() if sampled_on else None,
+            "institution": institution,
+            "document_id": str(row["document_id"]),
+            "asset_id": str(row["asset_id"]),
+            "stale": bool(sampled_on and sampled_on < _year_before(today)),
+            "basis": soil_nutrients.BASIS,
+            "items": soil_nutrients.items(picked),
+        }
+    return dict(EMPTY, items=[])
+
+
+def read(tx, unit_id):
+    """公司路由：要能看检测资料（lab.read / lab.edit），能看这块地，且它是地块；只算这个人看得到的资料。"""
+    reports.require_any(tx, {reports.LAB_READ, reports.LAB_EDIT})
+    reports.unit_scope(tx, [unit_id], read=True)
+    unit = tx.one(
+        "SELECT unit_type FROM farm.production_units WHERE organization_id=%s AND unit_id=%s",
+        (tx.org, unit_id),
+    )
+    if not unit:
+        fail()
+    if unit["unit_type"] != "FIELD":
+        fail("VALIDATION_FAILED", "土壤化验只适用于地块", 422)
+    return latest(tx, unit_id, visibility=reports.lab_visibility_sql(tx, "d"))

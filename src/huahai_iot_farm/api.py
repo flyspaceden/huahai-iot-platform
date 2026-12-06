@@ -769,6 +769,12 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
     def unit_profile(request: Request, organization_id: UUID, unit_id: UUID):
         return run(request, organization_id, lambda tx: unit_profiles.detail(tx, unit_id))
 
+    @router.get(ORG_PATH + "/units/{unit_id}/soil-nutrients")
+    def unit_soil_nutrients(request: Request, organization_id: UUID, unit_id: UUID):
+        from . import soil_nutrient_reads
+
+        return run(request, organization_id, lambda tx: soil_nutrient_reads.read(tx, unit_id))
+
     @router.get(ORG_PATH + "/units/{unit_id}/profile-history")
     def unit_profile_history(request: Request, organization_id: UUID, unit_id: UUID):
         return run(request, organization_id, lambda tx: unit_profiles.history(tx, unit_id))
