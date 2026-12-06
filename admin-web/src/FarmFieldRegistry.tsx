@@ -7,25 +7,29 @@ import { Button, NumberField, Select, TextField } from './design'
 
 /** 地块：生产单元里 unit_type=FIELD 的那一类；作物和土壤放在单独的地块档案里。 */
 type Field = { unit_id: string; station_id: string; group_id: string; unit_type: string; name: string; area_value: string | null; area_unit: string | null; status: string; version: number }
-export type FieldProfile = { unit_id: string; crop_code: string | null; crop_name: string | null; soil_texture: string | null; field_capacity_pct: string | number | null; version: number }
+export type FieldProfile = { unit_id: string; crop_code: string | null; crop_name: string | null; crop_status?: string | null; soil_texture: string | null; field_capacity_pct: string | number | null; version: number }
+/** GET ORG/crops：平台作物清单里在用的作物（按平台排好的顺序）。 */
+type CropOption = { code: string; name: string }
 type Parents = { stations: { station_id: string; name: string }[]; groups: { group_id: string; station_id: string; name: string }[] }
-type Draft = { name: string; group_id: string; area_value: string; area_unit: string; crop_code: string; crop_name: string; soil_texture: string; field_capacity_pct: string }
+type Draft = { name: string; group_id: string; area_value: string; area_unit: string; crop_code: string; soil_texture: string; field_capacity_pct: string }
 
-export const CROPS = [{ value: 'lychee', label: '荔枝' }, { value: 'longan', label: '龙眼' }, { value: 'cherry_tomato', label: '圣女果' }, { value: 'agarwood', label: '沉香' }, { value: 'other', label: '其他' }]
 export const SOILS = [{ value: '', label: '不填' }, { value: 'SAND', label: '砂土' }, { value: 'LOAM', label: '壤土' }, { value: 'CLAY', label: '黏土' }]
 const AREA_UNITS = ['亩', '平方米', '公顷']
 const READ_PERMISSIONS = ['structure.unit.read', 'structure.unit.create', 'structure.unit.update']
-const blank = (): Draft => ({ name: '', group_id: '', area_value: '', area_unit: '', crop_code: '', crop_name: '', soil_texture: '', field_capacity_pct: '' })
+const blank = (): Draft => ({ name: '', group_id: '', area_value: '', area_unit: '', crop_code: '', soil_texture: '', field_capacity_pct: '' })
 const capacityText = (value: FieldProfile['field_capacity_pct']) => value == null ? '' : String(value)
-const draftFrom = (field: Field, profile: FieldProfile | undefined): Draft => ({ name: field.name, group_id: field.group_id, area_value: field.area_value || '', area_unit: field.area_unit || '', crop_code: profile?.crop_code || '', crop_name: profile?.crop_code === 'other' ? profile.crop_name || '' : '', soil_texture: profile?.soil_texture || '', field_capacity_pct: capacityText(profile?.field_capacity_pct ?? null) })
+const draftFrom = (field: Field, profile: FieldProfile | undefined): Draft => ({ name: field.name, group_id: field.group_id, area_value: field.area_value || '', area_unit: field.area_unit || '', crop_code: profile?.crop_code || '', soil_texture: profile?.soil_texture || '', field_capacity_pct: capacityText(profile?.field_capacity_pct ?? null) })
 const reasonCode = (error: unknown) => error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
 const validProfile = (value: FieldProfile, unit: string) => !!value && value.unit_id === unit && Number.isSafeInteger(value.version)
 const validParents = (value: Parents) => Array.isArray(value?.stations) && Array.isArray(value?.groups)
-export const cropLabel = (profile: FieldProfile | undefined) => profile?.crop_code ? profile.crop_name || CROPS.find(row => row.value === profile.crop_code)?.label || '未填写' : '未填写'
+const validCrops = (value: { items?: unknown }) => Array.isArray(value?.items) && value.items.every(row => row && typeof row === 'object' && typeof (row as CropOption).code === 'string' && typeof (row as CropOption).name === 'string')
+const disabledMark = (profile: FieldProfile) => profile.crop_status === 'DISABLED' ? '（已停用）' : ''
+/** 列表里的作物：读档案失败写“未读取”，没填过写“未填写”。 */
+export const cropLabel = (profile: FieldProfile | undefined, failed = false) => failed ? '未读取' : profile?.crop_code ? (profile.crop_name || profile.crop_code) + disabledMark(profile) : '未填写'
 
 /** 后台“基地与生产单元”里的地块：新建地块、选作物、填土壤质地和田间持水量。 */
 export default function FarmFieldRegistry({ client, company, permissions, onSaved }: { client: FarmClient; company: string; permissions: string[]; onSaved?: () => void }) {
-  const [rows, setRows] = useState<Field[]>([]), [profiles, setProfiles] = useState<Record<string, FieldProfile>>({}), [parents, setParents] = useState<Parents>({ stations: [], groups: [] })
+  const [rows, setRows] = useState<Field[]>([]), [profiles, setProfiles] = useState<Record<string, FieldProfile>>({}), [unread, setUnread] = useState<Record<string, true>>({}), [crops, setCrops] = useState<CropOption[] | null>(null), [cropError, setCropError] = useState(''), [parents, setParents] = useState<Parents>({ stations: [], groups: [] })
   const [cursor, setCursor] = useState<string | null>(null), [selected, setSelected] = useState<Field | null>(null), [creating, setCreating] = useState(false), [draft, setDraft] = useState<Draft>(blank)
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
   const epoch = useRef(0), activeCompany = useRef(company)
@@ -38,12 +42,19 @@ export default function FarmFieldRegistry({ client, company, permissions, onSave
     const found = await Promise.all(fields.map(field => client.request<FieldProfile>(path(`/units/${encodeURIComponent(field.unit_id)}/field-profile`)).then(value => validProfile(value, field.unit_id) ? value : null).catch(() => null)))
     if (!active(ticket)) return
     setProfiles(previous => ({ ...previous, ...Object.fromEntries(found.filter((row): row is FieldProfile => !!row).map(row => [row.unit_id, row])) }))
+    setUnread(previous => { const next = { ...previous }; fields.forEach((field, index) => { if (found[index]) delete next[field.unit_id]; else next[field.unit_id] = true }); return next })
   }
   useEffect(() => {
     const ticket = ++epoch.current
-    setRows([]); setProfiles({}); setSelected(null); setCreating(false); setDraft(blank()); setError(''); setNotice(''); setBusy(false)
+    setRows([]); setProfiles({}); setUnread({}); setCrops(null); setCropError(''); setSelected(null); setCreating(false); setDraft(blank()); setError(''); setNotice(''); setBusy(false)
     if (!permissions.some(code => READ_PERMISSIONS.includes(code))) return
     setLoading(true)
+    // 作物下拉读平台清单（只列在用的）；读不到时不让保存，免得存进清单里没有的作物。
+    client.request<{ items: CropOption[] }>(path('/crops')).then(value => {
+      if (!active(ticket)) return
+      if (!validCrops(value)) throw new Error('作物清单没有读全')
+      setCrops(value.items)
+    }).catch(() => { if (active(ticket)) setCropError('作物清单没有读取成功，请刷新页面后再选作物。') })
     void Promise.all([
       client.request<Parents>(path('/pond-maps/options')),
       canRead ? client.request<FarmPage<Field>>(path('/units?limit=50')) : Promise.resolve({ items: [], has_more: false, next_cursor: null }),
@@ -76,18 +87,17 @@ export default function FarmFieldRegistry({ client, company, permissions, onSave
       const profile = await client.request<FieldProfile>(path(`/units/${encodeURIComponent(field.unit_id)}/field-profile`))
       if (!active(ticket)) return
       if (!validProfile(profile, field.unit_id)) throw new Error('地块档案没有读全，请重试。')
-      setProfiles(previous => ({ ...previous, [field.unit_id]: profile }))
+      setProfiles(previous => ({ ...previous, [field.unit_id]: profile })); setUnread(previous => { const next = { ...previous }; delete next[field.unit_id]; return next })
       setSelected(field); setCreating(false); setDraft(draftFrom(field, profile))
     } catch (failure) { if (active(ticket)) setError(farmError(failure)) } finally { if (active(ticket)) setLoading(false) }
   }
   /** 作物、土壤、持水量的检查；返回要提交的地块档案内容，不合格时返回提示。 */
   function profileBody(): Record<string, unknown> | string {
+    if (!crops) return cropError || '作物清单还在读取，请稍候。'
     if (!draft.crop_code) return '请选择作物。'
-    const cropName = draft.crop_name.trim()
-    if (draft.crop_code === 'other' && (!cropName || cropName.length > 40)) return '请填写作物名称，最多 40 个字。'
     const capacity = draft.field_capacity_pct.trim()
     if (capacity && (!/^\d{1,3}(?:\.\d{1,2})?$/.test(capacity) || Number(capacity) <= 0 || Number(capacity) > 100)) return '田间持水量要大于 0、不超过 100，最多两位小数。'
-    return { crop_code: draft.crop_code, ...(draft.crop_code === 'other' ? { crop_name: cropName } : {}), soil_texture: draft.soil_texture || null, field_capacity_pct: capacity || null }
+    return { crop_code: draft.crop_code, soil_texture: draft.soil_texture || null, field_capacity_pct: capacity || null }
   }
   async function create(event: FormEvent) {
     event.preventDefault(); if (busy || !canCreate) return
@@ -158,9 +168,12 @@ export default function FarmFieldRegistry({ client, company, permissions, onSave
   const groupLabel = (group: Parents['groups'][number]) => [parents.stations.find(station => station.station_id === group.station_id)?.name, group.name].filter(Boolean).join(' / ')
   const set = (key: keyof Draft) => (event: { target: { value: string } }) => setDraft(previous => ({ ...previous, [key]: event.target.value }))
   const editing = creating || !!selected
+  // 编辑已有地块：它当前的作物若已停用（或不在在用清单里），仍放进下拉，标“已停用”。
+  const currentProfile = selected ? profiles[selected.unit_id] : undefined
+  const cropOptions = (crops ?? []).map(row => ({ value: row.code, label: row.name }))
+  if (!creating && currentProfile?.crop_code && !cropOptions.some(row => row.value === currentProfile.crop_code)) cropOptions.push({ value: currentProfile.crop_code, label: (currentProfile.crop_name || currentProfile.crop_code) + (currentProfile.crop_status === 'DISABLED' ? '（已停用）' : '') })
   const profileFields = <>
-    <Select label="作物" value={draft.crop_code} placeholder="请选择" options={CROPS} onChange={set('crop_code')} />
-    {draft.crop_code === 'other' && <TextField label="作物名称" value={draft.crop_name} maxLength={40} onChange={set('crop_name')} />}
+    <Select label="作物" value={draft.crop_code} placeholder={crops ? '请选择' : cropError ? '作物清单没读到' : '正在读取作物…'} options={cropOptions} onChange={set('crop_code')} error={cropError || undefined} />
     <Select label="土壤质地" value={draft.soil_texture} options={SOILS} onChange={set('soil_texture')} />
     <NumberField label="田间持水量" unit="%" value={draft.field_capacity_pct} onChange={set('field_capacity_pct')} hint="按体积含水率填，单位 %。填了土壤质地和这一项，报告才会按国家标准判定干旱。" />
   </>
@@ -168,7 +181,7 @@ export default function FarmFieldRegistry({ client, company, permissions, onSave
     {error && <p className="form-error" role="alert">{error}</p>}{notice && <p className="farm-notice" role="status">{notice}</p>}{loading && <p role="status">正在读取地块…</p>}
     <div className="unit-registry-layout"><div>
       {rows.map(field => <button type="button" className={'unit-registry-row ' + (selected?.unit_id === field.unit_id ? 'selected' : '')} key={field.unit_id} disabled={!canRead || busy || loading} onClick={() => { void open(field) }}>
-        <span><strong>{field.name}</strong><span style={{ display: 'block' }}>{cropLabel(profiles[field.unit_id])}</span></span>
+        <span><strong>{field.name}</strong><span style={{ display: 'block' }}>{cropLabel(profiles[field.unit_id], !!unread[field.unit_id])}</span></span>
         <span>{field.area_value ? `${field.area_value} ${field.area_unit || ''}` : '面积未填写'}</span><em>{field.status === 'ACTIVE' ? '在用' : '停用'}</em>
       </button>)}
       {!loading && !rows.length && <p>{cursor ? '这一页没有地块，可以继续读取。' : '还没有地块。'}</p>}

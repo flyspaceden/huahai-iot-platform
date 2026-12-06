@@ -13,11 +13,11 @@ type Channel=Pick<Row,'gateway_id'|'channel_id'|'point_id'|'physical_asset_id'|'
 const key=(r:Channel|Row)=>JSON.stringify([r.gateway_id,r.channel_id,r.point_id,r.metric_code,r.physical_asset_id,r.asset_id,r.unit])
 const local=(d:Date)=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
 const code=(e:unknown)=>e&&typeof e==='object'&&'reasonCode'in e?String(e.reasonCode):e instanceof Error?e.message:''
-const message=(e:unknown)=>{
+const message=(e:unknown,unitType?:string|null)=>{
  const reason=code(e)
  if(reason==='HISTORY_INDEX_UPDATING')return '历史数据正在整理，请稍后重新读取。'
  if(reason==='HISTORY_INDEX_UNAVAILABLE')return '历史数据暂不可用，请稍后重试。'
- return /AUTH_SESSION/.test(reason)?'登录已失效，请重新登录':reason==='ADMIN_CAPABILITY_DISABLED'?'遥测服务尚未启用':/POND|SCOPE|FORBIDDEN|RESOURCE_NOT_FOUND/.test(reason)?pondContextError(e):/SCREEN_SOURCE_IDENTITY_REQUIRED/.test(reason)?'请明确选择探头、测点和原始单位':/TOO_LARGE/.test(reason)?'请缩短时间范围后重新查询':'数据暂时无法读取，请重试'
+ return /AUTH_SESSION/.test(reason)?'登录已失效，请重新登录':reason==='ADMIN_CAPABILITY_DISABLED'?'遥测服务尚未启用':/POND|SCOPE|FORBIDDEN|RESOURCE_NOT_FOUND/.test(reason)?pondContextError(e,unitType):/SCREEN_SOURCE_IDENTITY_REQUIRED/.test(reason)?'请明确选择探头、测点和原始单位':/TOO_LARGE/.test(reason)?'请缩短时间范围后重新查询':'数据暂时无法读取，请重试'
 }
 const source=(s:string)=>({DEVICE:'设备采集',TEST_GENERATOR:'合成测试数据',MANUAL:'人工记录',LAB:'实验室',AI_DERIVED:'AI分析',LEGACY_IMPORT:'历史导入'}as Record<string,string>)[s]??'来源待核实'
 const validIdentity=(r:Record<string,unknown>)=>['gateway_id','channel_id','point_id','unit'].every(k=>typeof r[k]==='string'&&((k==='unit')||!!r[k]))&&Number.isInteger(r.metric_code)&&(r.physical_asset_id===null||typeof r.physical_asset_id==='string')&&(r.asset_id===null||typeof r.asset_id==='string')
@@ -34,7 +34,7 @@ function Content({station,metrics}:{station?:Station;metrics:ProtocolMetric[]}){
   window.dispatchEvent(new CustomEvent(HISTORY_FOCUS_EVENT,{detail:true}))
   return()=>{window.dispatchEvent(new CustomEvent(HISTORY_FOCUS_EVENT,{detail:false}))}
  },[mode])
- const fail=(e:unknown)=>{if(/AUTH_SESSION/.test(code(e)))window.dispatchEvent(new Event('huahai-admin-session-ended'));setError(message(e))}
+ const fail=(e:unknown)=>{if(/AUTH_SESSION/.test(code(e)))window.dispatchEvent(new Event('huahai-admin-session-ended'));setError(message(e,pond.unit?.unit_type))}
  useEffect(()=>{
   const controller=new AbortController()
   let running=false
@@ -95,7 +95,7 @@ function Content({station,metrics}:{station?:Station;metrics:ProtocolMetric[]}){
     if(new Set(found.map(key)).size!==found.length)throw new Error('ADMIN_RESPONSE_INVALID')
     setChannels(found)
    }catch(error){
-    if(current())setCatalogError(message(error))
+    if(current())setCatalogError(message(error,pond.unit?.unit_type))
    }finally{
     if(current())setCatalogBusy(false)
    }

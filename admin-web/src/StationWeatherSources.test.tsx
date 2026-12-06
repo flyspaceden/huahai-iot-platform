@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import StationWeatherSources from './StationWeatherSources'
-import type { FarmClient } from './api/farm'
+import { FarmRequestError, type FarmClient } from './api/farm'
 
 const SOURCES = {
   station_id: 's1', station_name: '示例基地', version: 3,
@@ -12,12 +12,12 @@ const SOURCES = {
 const SAVED = { station_id: 's1', version: 4, provider: 'TENCENT_LOCATION', observed_point_ids: ['p1'] }
 const props = (client: FarmClient) => ({ client, company: 'org', stations: [{ station_id: 's1', name: '示例基地' }], permissions: ['iot.weather.configure', 'iot.weather.read'] })
 type Call = { key: string; body?: Record<string, unknown> }
-function mockClient(routes: Record<string, unknown>) {
+function mockClient(routes: Record<string, unknown | (() => unknown)>) {
   const calls: Call[] = []
   const request = vi.fn(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
     const key = method + ' ' + path.replace('/organizations/org', '')
     calls.push({ key, body })
-    if (key in routes) return routes[key]
+    if (key in routes) { const value = routes[key]; return typeof value === 'function' ? value() : value }
     throw new Error('unexpected ' + key)
   })
   return { calls, client: { request, organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient }
@@ -39,4 +39,13 @@ it('没有可选测点时说明原因，只读账号不能保存', async () => {
   render(<StationWeatherSources {...props(client)} permissions={['iot.weather.read']} />)
   expect(await screen.findByText('这个基地还没有报过气象读数的测点。')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '保存' })).not.toBeInTheDocument()
+})
+
+it('只改测点被“基地位置未核实”拒收时，说清楚要先核实基地位置', async () => {
+  const { client } = mockClient({ 'GET /stations/s1/weather-sources': SOURCES, 'PUT /stations/s1/weather-sources': () => { throw new FarmRequestError('DEPENDENCY_NOT_READY', '依赖未就绪', 409) } })
+  render(<StationWeatherSources {...props(client)} />)
+  fireEvent.click(await screen.findByLabelText('气象站测点 A'))
+  fireEvent.change(screen.getByLabelText('原因'), { target: { value: '新装气象站' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('基地位置需要先重新核实，才能保存气象站测点')
 })

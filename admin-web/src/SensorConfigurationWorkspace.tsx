@@ -46,8 +46,8 @@ export function usableConfiguration(value: unknown): value is CollectionConfig {
     && device.template && typeof device.template.template_id === 'string' && Number.isInteger(device.template.version) && Array.isArray(device.template.blocks) && device.template.blocks.length > 0 && Array.isArray(device.template.outputs)
     && device.template.outputs.every(output => output && typeof output.channel_key === 'string' && typeof output.unit === 'string' && Number.isInteger(output.metric_code)))
 }
-const errorText = (error: unknown) => {
-  if(error&&typeof error==='object'&&'reasonCode'in error&&/POND|COLLECTION_TARGET/.test(String(error.reasonCode)))return pondContextError(error)
+const errorText = (error: unknown, unitType?: string | null) => {
+  if(error&&typeof error==='object'&&'reasonCode'in error&&/POND|COLLECTION_TARGET/.test(String(error.reasonCode)))return pondContextError(error, unitType)
   const code = error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
   if (code === 'CONFIG_METRIC_STATION_MISMATCH') return '已启用指标不适用于当前基地类别。请核对基地类别，或停用不匹配的通道后重新检查；本次未发布，不会修改正在采集的配置。'
   if (code === 'CONFIG_METRIC_UNAVAILABLE') return '已启用指标尚未获准入库。请先核对指标登记状态；本次未发布，不会修改正在采集的配置。'
@@ -124,7 +124,7 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
           setRuntime(status.status === 'fulfilled' ? status.value : null)
           setMonitoringUnavailable(samples.status === 'rejected' || status.status === 'rejected'); setMonitoringPending(false)
         }).catch(reason => {
-          if (valid()) { setMonitoringPending(false); setError(errorText(reason)); if (pondAccessEnded(reason)) { setSnapshot(null); setReadings([]); setRuntime(null); setPoints([]); setEditing(null); setBusEditing(null); setHistory(null); setMaintenanceOpen(false) } }
+          if (valid()) { setMonitoringPending(false); setError(errorText(reason, pondApi.context?.unit?.unit_type)); if (pondAccessEnded(reason)) { setSnapshot(null); setReadings([]); setRuntime(null); setPoints([]); setEditing(null); setBusEditing(null); setHistory(null); setMaintenanceOpen(false) } }
         })
         const details = Promise.all([
           adminApi.read<{ published: PublishedModel[] }>(`/sensor-model-templates?organization_id=${encodeURIComponent(organizationId)}&summary=true`,controller.signal),
@@ -132,10 +132,10 @@ function SensorConfigurationWorkspaceContent({ station, gateways, roles, metrics
         ]).then(([catalog, positions]) => {
           if (valid()) { setModels(catalog.published.filter(m => m.organization_id === organizationId)); setPoints(positions); setDetailsReady(true) }
         }).catch(reason => {
-          if (valid()) { setDetailsReady(false); setError(errorText(reason)) }
+          if (valid()) { setDetailsReady(false); setError(errorText(reason, pondApi.context?.unit?.unit_type)) }
         }).finally(() => { if (valid()) setDetailsLoading(false) })
         await Promise.all([state, details])
-      } catch (reason) { if (active && !controller.signal.aborted && generation.current === current && pondApi.context?.isCurrent()) {setError(errorText(reason));if(pondAccessEnded(reason)){setSnapshot(null);setReadings([]);setRuntime(null);setPoints([]);setEditing(null);setBusEditing(null);setHistory(null);setMaintenanceOpen(false)}} }
+      } catch (reason) { if (active && !controller.signal.aborted && generation.current === current && pondApi.context?.isCurrent()) {setError(errorText(reason, pondApi.context?.unit?.unit_type));if(pondAccessEnded(reason)){setSnapshot(null);setReadings([]);setRuntime(null);setPoints([]);setEditing(null);setBusEditing(null);setHistory(null);setMaintenanceOpen(false)}} }
       finally { busy = false }
     }
     void load()
@@ -213,7 +213,7 @@ function BusEditor({ edit, gatewayId, onClose, onSaved }: { edit: Edit; gatewayI
     const changed = changeBus(edit.configuration, busId, baudrate, parity, stopBits)
     const body = { desired: { node_id: changed.node_id, buses: changed.buses, devices: changed.devices }, expected_revision: edit.revision }
     try { await pondApi.mutate(`/gateways/${gatewayId}/configuration/preview`, 'POST', body, { idempotencyKey: nonce.current + '-preview' }); await pondApi.mutate(`/gateways/${gatewayId}/configuration`, 'POST', body, { idempotencyKey: nonce.current }); onSaved() }
-    catch (reason) { setError(errorText(reason)) } finally { lock.current = false; setBusy(false) }
+    catch (reason) { setError(errorText(reason, pondApi.context?.unit?.unit_type)) } finally { lock.current = false; setBusy(false) }
   }
   return <AssetDialog title="总线通信参数" onClose={() => { if (!busy) onClose() }}><p className="boundary-note">同一总线上的所有探头必须使用相同通信参数。这里只改网关，不会改传感器内部参数。</p>
     <fieldset className="collection-fields" disabled={busy} onChange={() => { nonce.current = key(); setError('') }}>
@@ -228,7 +228,7 @@ function BusEditor({ edit, gatewayId, onClose, onSaved }: { edit: Edit; gatewayI
 function InlineInstallation({ children }: { children: ReactNode; title: string; onClose: () => void }) { return <div className="onboarding-installation">{children}</div> }
 
 export function CollectionEditor({ edit, gatewayId, stationId, models, points, metrics, preferredTemplateKey, onClose, onSaved, inline = false, checkpoint, onCheckpoint, fixedContext = false, probeGateway, onRefresh }: { edit: Edit; gatewayId: string; stationId: string; models: PublishedModel[]; points: Point[]; metrics: ProtocolMetric[]; preferredTemplateKey: string; onClose: () => void; onSaved: (assetId: string) => void; inline?: boolean; checkpoint?: InstallationCheckpoint; onCheckpoint?: (value: InstallationCheckpoint) => void; fixedContext?: boolean; probeGateway?: Gateway; onRefresh?: () => void }) {
-  const pondApi=useInstallationApi()
+  const pondApi=useInstallationApi(), unitType=useAdminPond()?.unit?.unit_type
   const original = edit.device
   const addOnly = inline && fixedContext && !original
   const preferred = models.find(model => templateKey(model.template) === preferredTemplateKey)
@@ -262,7 +262,7 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
     try {
       const created = await pondApi.mutate<Point>('/measurement-points', 'POST', { station_id: stationId, name: newPoint.trim() }, { idempotencyKey: requestKey.current + '-point' })
       setCreatedPoints(current => current.some(point => point.point_id === created.point_id) ? current : [...current, created]); setPointId(created.point_id); invalidated()
-    } catch (reason) { setError(errorText(reason)) } finally { lock.current = false; setBusy(false) }
+    } catch (reason) { setError(errorText(reason, unitType)) } finally { lock.current = false; setBusy(false) }
   }
   const submit = async (publish: boolean) => {
     if (lock.current || !template || (publish ? !preview && !addOnly : !!preview)) return
@@ -299,7 +299,7 @@ export function CollectionEditor({ edit, gatewayId, stationId, models, points, m
       const status = reason && typeof reason === 'object' && 'status' in reason ? Number(reason.status) : 0
       const rejected = (status >= 400 && status < 500 && status !== 408 && code !== 'IDEMPOTENCY_CONFLICT') || code === 'CONFIG_VERSION_CONFLICT' || code.startsWith('CONFIG_METRIC_')
       if (addOnly && writing && rejected) { setPreview(null); requestKey.current = key() }
-      setError(errorText(reason) + (writing && !rejected ? '请核对本次保存结果。' : ''))
+      setError(errorText(reason, unitType) + (writing && !rejected ? '请核对本次保存结果。' : ''))
     }
     finally { lock.current = false; if (active.current) setBusy(false) }
   }
