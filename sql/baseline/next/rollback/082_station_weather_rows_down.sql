@@ -1,4 +1,5 @@
--- 回退 082_station_weather_rows：只删 farm.station_weather_rows(uuid,bigint,bigint)。不改表、不删数据。
+-- 回退 082_station_weather_rows：只删 farm.station_weather_rows(uuid,bigint,bigint,integer[])
+-- （以及 082 上线前本机库可能留下的 3 参数旧签名）。不改表、不删数据。
 -- 回退顺序：先回代码（公司侧 / 保险侧的“气象实测”读取），再执行本脚本。若 082 之外还有函数引用本函数
 -- （更晚的迁移），本脚本拒绝执行。
 -- 不涉及历史投影函数指纹契约。可重复执行（082 未执行时是空操作）。
@@ -23,6 +24,7 @@ BEGIN
   END IF;
 END $$;
 
+DROP FUNCTION IF EXISTS farm.station_weather_rows(uuid, bigint, bigint, integer[]);
 DROP FUNCTION IF EXISTS farm.station_weather_rows(uuid, bigint, bigint);
 
 COMMIT;

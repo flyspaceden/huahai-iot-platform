@@ -2,7 +2,8 @@
 --   （计划 docs/plans/INSURER_FIELD_BASE_PHASE2_PLAN_20261205.md Task 2 与“数据约定 A”的 082）。
 --
 --   新函数（属主 huahai_farm_iot_read_owner，只授 huahai_farm_runtime；按 farm.company() 限定在当前公司）：
---   farm.station_weather_rows(selected_station uuid, since_ms bigint, until_ms bigint)
+--   farm.station_weather_rows(selected_station uuid, since_ms bigint, until_ms bigint,
+--                             metric_codes integer[] DEFAULT NULL)
 --        RETURNS TABLE(event_id uuid, observed_at_ms bigint, received_at timestamptz, frozen jsonb,
 --                      provenance jsonb, source_context jsonb)
 --        函数体取 farm.quality_report_weather_rows 的现行定义（sql/postgresql/farm/110_*.sql:223；基线快照
@@ -16,6 +17,11 @@
 --           （超出报 HUAI_REASON:VALIDATION_FAILED），最多 12000 行（超出时保留最新的 12000 行，仍按
 --           observed_at_ms, event_id 升序返回）。
 --        其余照旧：since_ms >= 0、until_ms <= 4102444800000、since_ms < until_ms，测点超过 30 个报 VALIDATION_FAILED。
+--        ④ 第 4 个参数 metric_codes（可空，默认 NULL = 白名单内全部指标）：不为空时只留指标编码在其中、且仍在上面
+--           白名单内的读数；这个筛选在 12000 行上限之前做。原因：白名单 15 项按 30 秒一条上报，24 小时就超过
+--           12000 行，截断后雨量只剩最近几小时；调用方（公司侧/保险侧“气象实测”）因此把雨量单独取 24 小时、
+--           其余六项只取 6 小时，各自都不会被截断。
+--        082 未上线前曾以 3 个参数的签名执行过（本机库）：本文件先删掉旧签名再建新签名，避免两个重载调用时歧义。
 --        只返回读数原样（frozen），来源 DEVICE、质量 GOOD 的筛选由调用方做（同原函数）。
 --
 -- 依赖 077（顺序前置，下面检查）；不依赖 081。不改表结构、不改已有函数、不改数据；不在历史投影函数指纹契约内。
@@ -34,7 +40,11 @@ BEGIN
   END IF;
 END $$;
 
-CREATE OR REPLACE FUNCTION farm.station_weather_rows(selected_station uuid,since_ms bigint,until_ms bigint)
+-- 082 未上线前的 3 参数旧签名（只可能存在于本机库）：删掉，免得与新签名（第 4 参数有默认值）调用歧义
+DROP FUNCTION IF EXISTS farm.station_weather_rows(uuid,bigint,bigint);
+
+CREATE OR REPLACE FUNCTION farm.station_weather_rows(selected_station uuid,since_ms bigint,until_ms bigint,
+ metric_codes integer[] DEFAULT NULL)
 RETURNS TABLE(event_id uuid,observed_at_ms bigint,received_at timestamptz,
  frozen jsonb,provenance jsonb,source_context jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,farm,iot AS $$
@@ -81,6 +91,8 @@ BEGIN
    AND e.observed_at_ms>=since_ms AND e.observed_at_ms<until_ms
    AND e.frozen->>'point_id'=ANY(ARRAY(SELECT x::text FROM unnest(points) x))
    AND e.frozen->>'metric_code' ~ '^[1-9][0-9]{4}$'
+   -- 082 ④：调用方指定的指标（仍须在下面的白名单内）；在 12000 行上限之前筛
+   AND (metric_codes IS NULL OR e.frozen->>'metric_code'=ANY(ARRAY(SELECT x::text FROM unnest(metric_codes) x)))
    -- 15项既有环境指标按其固定物理含义共享；不把所有OTHER或水质放进基地环境。
    AND (e.frozen->>'metric_code'=ANY(ARRAY['41101','41102','41103','41104','41105','41107','41108',
      '41111','41112','41115','41116','41117','41118','41119','41120'])
@@ -166,10 +178,10 @@ BEGIN
    'station_data_truth_at_query',e.station_data_truth,'input_source','WEATHER_OBSERVED')
  FROM capped e ORDER BY e.observed_at_ms,e.event_id;
 END $$;
-ALTER FUNCTION farm.station_weather_rows(uuid,bigint,bigint) OWNER TO huahai_farm_iot_read_owner;
-REVOKE ALL ON FUNCTION farm.station_weather_rows(uuid,bigint,bigint) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION farm.station_weather_rows(uuid,bigint,bigint) TO huahai_farm_runtime;
-ALTER FUNCTION farm.station_weather_rows(uuid,bigint,bigint) SET plan_cache_mode=force_generic_plan;
-ALTER FUNCTION farm.station_weather_rows(uuid,bigint,bigint) SET jit=off;
+ALTER FUNCTION farm.station_weather_rows(uuid,bigint,bigint,integer[]) OWNER TO huahai_farm_iot_read_owner;
+REVOKE ALL ON FUNCTION farm.station_weather_rows(uuid,bigint,bigint,integer[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.station_weather_rows(uuid,bigint,bigint,integer[]) TO huahai_farm_runtime;
+ALTER FUNCTION farm.station_weather_rows(uuid,bigint,bigint,integer[]) SET plan_cache_mode=force_generic_plan;
+ALTER FUNCTION farm.station_weather_rows(uuid,bigint,bigint,integer[]) SET jit=off;
 
 COMMIT;

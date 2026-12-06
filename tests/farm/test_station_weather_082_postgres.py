@@ -170,6 +170,18 @@ def test_rows_for_a_station_that_has_only_fields(scene):
     assert rows[0]["source_context"]["source_version"] == 1
 
 
+def test_metric_codes_filter_keeps_only_requested_whitelisted_metrics(scene):
+    station, field = field_only_station(scene)
+    point = weather_point(scene, station, readings={41101: ["23.4"], 41117: ["1.2", "1.5"]})
+    set_weather_source(scene, station, [point])
+    as_member(scene, can_read=[field])
+    rows = call_rows(scene, FN, station, MS(-3600), MS(0), [41117])
+    assert [r["frozen"]["metric_code"] for r in rows] == [41117, 41117]
+    air = call_rows(scene, FN, station, MS(-3600), MS(0), [41101])
+    assert [r["frozen"]["metric_code"] for r in air] == [41101]
+    assert len(call_rows(scene, FN, station, MS(-3600), MS(0), None)) == 3
+
+
 def test_nothing_without_configuration_and_404_without_any_readable_unit(scene):
     station, field = field_only_station(scene)
     as_member(scene, can_read=[field])
@@ -188,7 +200,7 @@ def test_window_is_capped(scene):
 
 def test_only_runtime_may_call_and_rollback_reapplies(scene):
     c = scene.c
-    sig = "farm.station_weather_rows(uuid,bigint,bigint)"
+    sig = "farm.station_weather_rows(uuid,bigint,bigint,integer[])"
     grantees = {
         r[0]
         for r in c.execute(
