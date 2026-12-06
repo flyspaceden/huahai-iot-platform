@@ -205,7 +205,7 @@ def install(router, ctx):
     @router.get("/insurer/units/{unit_id}/documents")
     def insurer_documents(request: Request, unit_id: UUID):
         def read(tx):
-            if not ctx.pond_only(tx):
+            if not ctx.supports(tx, "DOCUMENTS"):
                 return {"available": False, "reports": [], "lab_documents": []}
             return {"available": True, **document_rows(tx, unit_id)}
 

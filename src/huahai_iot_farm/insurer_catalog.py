@@ -12,7 +12,7 @@ CATEGORIES: tuple[dict[str, Any], ...] = (
     {"code": "PROFILE", "label": "基本档案", "required": True,
      "hint": "名称、编号、面积、位置和地理范围、养殖品种、所属基地和公司"},
     {"code": "READINGS", "label": "读数和曲线", "required": False,
-     "hint": "探头当前读数、历史曲线"},
+     "hint": "探头当前读数、历史曲线（塘口水质、地块土壤）"},
     {"code": "DEVICES", "label": "设备状态", "required": False,
      "hint": "盒子和探头是否在线、最后上报时间；设备离线在这里看"},
     {"code": "ALERTS", "label": "预警", "required": False,
@@ -26,7 +26,7 @@ CATEGORIES: tuple[dict[str, Any], ...] = (
     {"code": "DOCUMENTS", "label": "报告和检测资料", "required": False,
      "hint": "养殖报告、机构检测报告、资质证照、AI 分析报告；可以打开原件"},
     {"code": "WEATHER", "label": "天气", "required": False,
-     "hint": "塘或地块所在基地的天气和预报"},
+     "hint": "塘或地块所在基地的天气和预报；基地有气象站时还有气象站实测"},
 )
 
 _ORDER: tuple[str, ...] = tuple(item["code"] for item in CATEGORIES)

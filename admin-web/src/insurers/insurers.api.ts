@@ -142,14 +142,14 @@ const BASIC = ['PROFILE', 'READINGS', 'DEVICES', 'WEATHER']
 export const BUILTIN_CATALOG: Catalog = {
   categories: [
     { code: 'PROFILE', label: '基本档案', hint: '名称、面积、位置、品种（必选）', required: true },
-    { code: 'READINGS', label: '读数和曲线', hint: '探头当前读数、历史曲线', required: false },
+    { code: 'READINGS', label: '读数和曲线', hint: '探头当前读数、历史曲线（塘口水质、地块土壤）', required: false },
     { code: 'DEVICES', label: '设备状态', hint: '盒子和探头是否在线', required: false },
     { code: 'ALERTS', label: '预警', hint: '预警内容和处理情况，并收到提醒', required: false },
     { code: 'AI', label: 'AI 分析和建议', hint: 'AI 水质分析、增氧建议', required: false },
     { code: 'RECORDS', label: '养殖记录', hint: '放苗、投喂、死亡、转塘、捕捞', required: false },
     { code: 'PHOTOS', label: '现场照片', hint: '农事照片', required: false },
     { code: 'DOCUMENTS', label: '报告和检测资料', hint: '养殖报告、检测报告、资质证照', required: false },
-    { code: 'WEATHER', label: '天气', hint: '基地天气和预报', required: false },
+    { code: 'WEATHER', label: '天气', hint: '塘或地块所在基地的天气和预报；基地有气象站时还有气象站实测', required: false },
   ],
   presets: [
     { code: 'BASIC', label: '基础监测', use: '只确认塘在、数据正常', categories: BASIC },
