@@ -2957,3 +2957,127 @@ SQL
 - 做法：两个都是全新建的本地库分开跑——先在停在 077 的库跑三条迁移测试；再用另一个停在 077 的全新库执行 078–080 后跑接口测试
   （测试只认本地专用库名，所以“另一个库”的做法是从 077 状态的模板库 `createdb -T` 重建）。都在本机 `127.0.0.1`，不连线上。
 - 不依赖数据库的部分：`uv run --extra dev pytest tests/farm/test_insurer_catalog.py tests/farm/test_alert_nginx_routes.py tests/farm/test_report_runtime_candidate_lock.py -q`。
+
+### 16.11 地块底座（081–083）：承保基地 AI 分析报告第 2 期（2026-12-05，未上线）
+
+种植基地的地块（代码里是 `FIELD`）有了档案（作物、土壤质地、田间持水量）、能登记盒子和土壤探头、能看土壤四项读数；
+基地气象站的七项实测（含“近 24 小时雨量”）在公司侧和保险侧都能看；平台后台加“作物管理”页（全平台一份作物清单）；
+保险公司授权里可以勾地块，读数、设备、天气这几类对地块生效；AI 分析报告加上地块。
+设计 `docs/plans/INSURER_CROP_AI_REPORT_DESIGN_20261204.md`，计划 `docs/plans/INSURER_FIELD_BASE_PHASE2_PLAN_20261205.md`
+（作物清单按 `docs/plans/INSURER_FIELD_CROPS_ADDENDUM_20261205.md`），验收 `docs/plans/INSURER_FIELD_BASE_PHASE2_ACCEPTANCE_20261205.md`。
+
+**本节全部是给运维人员的步骤，没有在任何服务器上做过。** 备份、执行迁移、换代码、改 nginx、上传小程序都是 L2 动作，每一步执行前都要用户明确同意。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `081_field_device_context.sql` | 平台作物清单 `farm.crops`（内置荔枝 / 龙眼 / 圣女果 / 沉香）和平台函数 `admin_rpc.crop_list / crop_create / crop_update / crop_delete`（只授 `huahai_admin_login`，只平台超管能用）；地块档案 `farm.field_profiles` 和修改记录 `farm.field_profile_events`（强制行级安全）；设备登记四个函数（`farm.pond_admin_unit`、`admin_rpc.pond_options`、`farm.pond_point_options`、`farm.pond_gateway_relations`）从只认塘口放开到塘口和地块 | `rollback/081_field_device_context_down.sql`（**删表：地块档案、修改记录和后台新加的作物全部丢掉**，重新执行 081 后作物只剩内置四种；审计日志保留） |
+| `082_station_weather_rows.sql` | `farm.station_weather_rows(uuid,bigint,bigint,integer[])`：按基地读气象站读数（不绑定报告任务），公司侧和保险侧的“气象实测”用它 | `rollback/082_station_weather_rows_down.sql`（只删函数） |
+| `083_ai_report_fields.sql` | 重写 079 的两个函数：`farm.ai_report_scope_units`（可出报告的范围从“塘”变成“塘或地块”）、`farm.ai_report_context`（每个单元多带类型、作物、土壤质地、田间持水量） | `rollback/083_ai_report_fields_down.sql`（两个函数还原为 079 原文；已出的含地块的报告留着，仍能看） |
+
+三条都可重复执行，都不在历史投影契约内（执行前后 `farm._history_contract_ok()` 不变）。081、082 只要求 077 已执行，**不依赖第 1 期（078–080）**；
+083 要求 079 和 081 都已执行。
+
+#### 16.11.1 上线顺序
+
+**备份数据库 → 081 → 082 →（第 1 期的 078–080 已经上了才执行）083 → 后端（API 进程和 `huahai-farm-ai-reports`）→ 网页（admin-web）→ 小程序。** 每一步都先问用户。
+
+- 081、082 可以先于第 1 期上线；083 必须等 078–080 都上了以后（079 的两个函数是它要改的对象）。
+- **后端和网页必须一起换，不能只换一边。** 新网页的报告中心、检测资料、设备登记、地块页都要后端返回的 `unit_type`（塘口 / 地块）；
+  旧后端不返回时，网页把单元按旧规则处理（地块会被当成塘口或读不出来）。后端先换、网页紧接着换，中间不要隔天。
+- 后端换代码要在 081、082 之后：新后端的地块档案、作物下拉、作物管理、气象实测接口要这两条迁移，没执行时这些接口报 500（其它接口不受影响）。
+- 第 1 期已上线时，`huahai-farm-ai-reports` 要和 API 用同一个 release 一起重启（报告引擎从 v2 升到 v3、模板 v3），083 要先于它执行。
+- 本机测试环境要用 `uv run --extra dev --extra documents …`（报告测试要 `pypdf`）。
+
+```bash
+# 0) 备份（照 §11）；确认备份文件大小正常再往下
+# 1) 以 huahai_owner 执行（须满足 §10.7.4(d)）
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
+for f in 081_field_device_context 082_station_weather_rows; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+done
+# 第 1 期（078–080）已执行时才执行 083
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/083_ai_report_fields.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
+# 2) 权限核对
+psql -X -d huahai_iot -Atc "SELECT has_function_privilege('huahai_admin_login','admin_rpc.crop_list()','EXECUTE'), has_function_privilege('huahai_admin_login','admin_rpc.crop_delete(text,bigint,jsonb)','EXECUTE'), has_function_privilege('huahai_farm_runtime','farm.station_weather_rows(uuid,bigint,bigint,integer[])','EXECUTE'), has_table_privilege('huahai_farm_runtime','farm.field_profiles','UPDATE'), has_table_privilege('huahai_farm_runtime','farm.crops','INSERT'), has_function_privilege('public','admin_rpc.crop_list()','EXECUTE')"
+# 期望 t | t | t | t | f | f
+psql -X -d huahai_iot -Atc "SELECT crop_code, name, builtin, status FROM farm.crops ORDER BY sort_order"
+# 期望 4 行：lychee 荔枝 / longan 龙眼 / cherry_tomato 圣女果 / agarwood 沉香，都是 t | ACTIVE
+```
+
+- 081 第一次执行会打印几条 `NOTICE: trigger … does not exist, skipping` / `policy … does not exist, skipping`，082 打印旧签名 `does not exist, skipping`，都正常。
+- 081 开头有两道前置检查：077 没执行、或库里是改版前的旧 081（地块档案带 `crop_name` 列，只在本机库出现过）都直接拒绝。
+
+**上线前只读检查（不改任何东西）**：气象七项要在平台指标目录里、单位与代码一字不差，否则“气象实测”这一项一直是“无数据”。
+在第 1 期 16.10.1 第 3) 条的基础上，多核对大气压力 41103（hPa）和光照强度 41105（lux）：
+
+```bash
+psql -X -d huahai_iot -Atc "SELECT x.code, e->>'unit' AS catalog_unit, x.unit AS expected_unit, (e->>'unit') IS NOT DISTINCT FROM x.unit AS ok
+  FROM (VALUES (41101,'℃'),(41102,'%'),(41103,'hPa'),(41104,'m/s'),(41105,'lux'),(41115,'°'),(41117,'mm')) x(code,unit)
+  LEFT JOIN jsonb_array_elements(iot.runtime_metric_catalog()) e ON (e->>'code')::int = x.code ORDER BY x.code"
+# 期望 7 行，最后一栏全是 t；缺哪项，那一项在页面上就一直写“无数据”（其余几项不受影响）
+```
+
+**小程序**：在小程序仓库的集成分支 `claude/mini-field-base-20261205` 上（第 2、3 期的小程序改动都在这一支）；上传开发版 / 提交审核是单独的 L2 步骤。必须在后端换好之后。
+
+#### 16.11.2 nginx 放行（两层都要加，少一层就 404）
+
+示例都已写好，同步到现网 map 后**各自** `nginx -t` 再 reload；未登录探测这些路径应得 401/403，不能是 404。
+
+1. **农事**（`deploy/farm/nginx-farm-route-map.conf.example` 的第一个 map `$huahai_farm_route_allowed`，**边缘和中继两层各加一次**），共 4 条：
+   `GET /api/iot/farm/v1/organizations/{uuid}/units/{uuid}/field-profile`、`PUT …/units/{uuid}/field-profile`、
+   `GET …/organizations/{uuid}/stations/{uuid}/weather-observed`、`GET …/organizations/{uuid}/crops`（养殖公司建地块时的作物下拉）。
+2. **后台**（`deploy/nginx-admin-route-map.conf.example` 的 `$huahai_admin_route_allowed`，**边缘与 IoT 两台都要加**），作物管理 4 条：
+   `GET /api/iot/admin/v1/crops`、`POST …/crops`、`PATCH …/crops/{code}`、`POST …/crops/{code}/delete`（删除用 POST，部署检查不允许 DELETE 路由）。
+   这 4 条由后台 API 提供（`src/huahai_iot_admin/crop_admin.py`，和保险公司页同一个进程，只平台超管能用）。
+3. **保险侧没有新路由**：地块走已有的 `/api/iot/farm/v1/insurer/units/{uuid}`、`…/readings`、`…/readings/series`、`…/devices`、`…/weather`
+   （气象实测放在 `…/weather` 的 `observed` 里）、`/insurer/home`。
+
+#### 16.11.3 上线后平台管理员要做的事
+
+1. **建地块、填作物**：后台“基地与生产单元” → 地块 → 新建地块，选作物；要判干旱的再填土壤质地和田间持水量（按体积含水率）。
+   作物清单不够用时，先在“人员与公司 → 作物管理”里新增（新加的作物没有低温判断）。
+2. **装好设备后登记**：盒子和土壤探头照常走安装向导 / 设备登记，选这块地块（只有地块、没有塘的基地也能选）。
+   只显示真实设备上报的合格读数；探头换算的氮磷钾（41307–41309）不显示。
+3. **到“基地气象站”里勾测点**：气象站的盒子登记到这个基地任意一个塘或地块后，在“基地与生产单元 → 基地气象站”选基地、勾它的测点、写原因保存。
+   不勾，页面写“这个基地还没有气象站”。
+4. **在保险授权里勾上地块和种类**：保险公司页 → 授权 → 指定单元里勾地块（或整个基地），数据种类按需开“读数和曲线”“设备”“天气”
+   （“报告和检测资料”见 16.12）。地块还没有预警（第 4 期才有）：保险侧地块的“预警”这一类返回“不可用”，保险首页地块不会显示“预警中”。
+5. **上线前用线上已有的雨量读数把“近 24 小时雨量”回算几次降雨过程，人工核对**（设计稿 §15 第 5 条）：挑最近几次有雨的日子，
+   以只读方式取那段时间这个基地气象站测点的累计雨量读数（`iot.channel_ingest` 里指标 41117、来源 DEVICE、质量 GOOD 的行），
+   按“相邻读数的增加量相加、读数变小按清零处理”手算，和页面上的“近 24 小时雨量”、报告里的日雨量对一遍。
+   核对不过先别在保险授权里给保险公司开“天气”。
+
+#### 16.11.4 回退：先回代码，再按 083 → 082 → 081 回库
+
+先把 API、`huahai-farm-ai-reports`（第 1 期已上线时）、admin-web 切回上一个 release，去掉本节 8 条 nginx 放行并 reload；然后才回库。
+081、082 只回代码不回库是安全的（旧代码不碰它们的对象）；**083 要紧跟着代码回退**：083 还在时，旧报告引擎（第 1 期）也会把地块排进报告范围，
+却只按塘口处理，地块可能以“无数据”的塘口出现在新出的报告里（没有在本机验证过旧引擎加 083 的组合）。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/083_ai_report_fields_down.sql
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/082_station_weather_rows_down.sql
+# 081 回退前先把登记在地块上的盒子移到塘口或作废登记（见下）
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/081_field_device_context_down.sql
+psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('farm.crops'), to_regclass('farm.field_profiles')"   # t | 空 | 空
+```
+
+- **083 回退**要以超级用户或 `huahai_owner` 执行（要改属主为 `huahai_owner` 的函数）；079 已回退时它拒绝执行（无事可做）。
+  回退后已出的含地块的报告仍在、仍能看；只有地块、没有在用塘的基地不再出新报告。
+- **081 回退会拒绝执行**的三种情形：
+  1. 执行角色既不是超级用户也没有 BYPASSRLS（守卫读的表都强制行级安全，普通角色看不全）——用 `huahai_owner`；
+  2. 083 还在（有 081 之外的函数引用地块档案或作物清单）——先回退 083；
+  3. 有盒子当前登记在地块上——先在后台把这些盒子移到塘口或作废登记，否则回退后它们会从设备登记的各个入口消失。报错信息里列了盒子编号。
+- **081 回退不会因为地块档案或作物有数据而拒绝**：只要上面三条都过了，它就把地块档案、修改记录、后台新加的作物连表删掉。
+  要保留的话，回退前先存一份：
+  `psql -X -d huahai_iot -Atc "COPY (SELECT p.*, c.name AS crop_name FROM farm.field_profiles p JOIN farm.crops c USING (crop_code)) TO STDOUT WITH CSV HEADER" > /root/field_profiles_$(date +%Y%m%d%H%M).csv`（以超级用户或 BYPASSRLS 角色），
+  `farm.crops` 同样存一份。地块本身（`farm.production_units` 里 `unit_type='FIELD'` 的行）不删，回退后只是不能再登记设备、没有作物。
+- 回退 081 后再执行 081：作物只剩内置四种、所有地块档案为空，要重新填。
+
+#### 16.11.5 本地测试（发布前）
+
+- 081、082、083 的迁移测试（`tests/farm/test_field_081_postgres.py`、`test_station_weather_082_postgres.py`、`test_ai_report_083_postgres.py`）
+  要求本地专用测试库**停在 077**（081 还没执行），每个用例在事务里执行迁移、结束整体回滚；`test_ai_report_083_postgres.py` 在事务里自己补上还没执行的 078、079、081。
+  第 1 期的 078 / 079 / 080 迁移测试同样要停在 077 的库。
+- 接口测试和贯通测试 `tests/farm/test_field_base_end_to_end_postgres.py` 要求 081、082、083 **已提交**在库里。两种要求相反，分两个库跑。
+- 命令：`PYTHONPATH=.:tests/admin uv run --extra dev --extra documents pytest tests/farm/test_field_base_end_to_end_postgres.py -q -p no:cacheprovider`。
