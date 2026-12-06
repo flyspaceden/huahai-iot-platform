@@ -22,6 +22,7 @@ from test_insurer_monitor_postgres import _probe
 from test_koi_fast_series_045_postgres import gateway, store
 
 from huahai_iot.metrics import METRIC_REGISTRY
+from huahai_iot_admin.function_permissions import PERMISSION_CATALOG
 
 # 气象七项：(项, 指标, 最新值)；雨量另造累计值
 WEATHER = {41101: "23.4", 41102: "81", 41103: "1006.2", 41104: "2.4", 41105: "12000", 41115: "135"}
@@ -88,6 +89,7 @@ def field_only_station(ins):  # noqa: F811
 def register_box(ins, station, unit):  # noqa: F811
     """以平台超管身份走一遍后台“给塘口 / 地块登记盒子”的函数（081 放开到地块），返回登记结果。"""
     with platform() as c:  # 照 test_field_081_postgres：属主连接 + 本事务的设备登记授权
+        added = platform_permissions(c)
         for action in DEVICE_ACTIONS:
             c.execute(
                 "INSERT INTO iam.request_capabilities(backend_pid,transaction_id,action,actor_id,session_id) "
@@ -100,7 +102,37 @@ def register_box(ins, station, unit):  # noqa: F811
             (station, unit, "SN-FB11-" + uuid4().hex[:8], uuid4().hex * 2, str(uuid4())),
         ).fetchone()[0]
         leave_admin(c)
+        drop_permissions(c, added)
     return options, made
+
+
+def platform_permissions(c):
+    """本地测试库可能只有表结构、没有功能权限目录：本事务给平台超管角色补齐（照 test_field_081_postgres 的
+    _platform_admin），返回本事务新加的行，登记完删掉，不留在库里。"""
+    permissions = []
+    for item in PERMISSION_CATALOG:
+        resource, _, action = item["code"].partition(":")
+        row = c.execute(
+            "INSERT INTO iam.permissions(permission_code,resource,action,risk_level,maker_checker_required) "
+            "VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING permission_id",
+            (item["code"], resource, action or "access", item["risk_level"], item["maker_checker_required"]),
+        ).fetchone()
+        if row:
+            permissions.append(row[0])
+    links = c.execute(
+        "INSERT INTO iam.role_permissions(role_id,permission_id) SELECT r.role_id,p.permission_id "
+        "FROM iam.roles r,iam.permissions p WHERE r.role_code='PLATFORM_SUPER_ADMIN' ON CONFLICT DO NOTHING "
+        "RETURNING role_id,permission_id"
+    ).fetchall()
+    return permissions, links
+
+
+def drop_permissions(c, added):
+    permissions, links = added
+    for link in links:
+        c.execute("DELETE FROM iam.role_permissions WHERE role_id=%s AND permission_id=%s", link)
+    if permissions:
+        c.execute("DELETE FROM iam.permissions WHERE permission_id=ANY(%s)", (permissions,))
 
 
 def weather_station(ins, station):  # noqa: F811
