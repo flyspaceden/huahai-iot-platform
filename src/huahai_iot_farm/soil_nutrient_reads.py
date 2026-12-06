@@ -49,17 +49,19 @@ def latest(
         args.append(as_of)
     rows = tx.all(
         f"""SELECT * FROM (SELECT d.organization_id,d.document_id,d.scope_level,d.unit_ids,d.station_ids,
-            d.updated_at,v.asset_id,
+            d.updated_at,v.asset_id,s.sample_id,
             s.payload->'sample'->>'institution' AS institution,s.payload->'results' AS results,
             {_SAMPLED_ON} AS sampled_on
             FROM farm.lab_document_samples s
             JOIN farm.lab_documents d ON d.organization_id=s.organization_id AND d.document_id=s.document_id
             JOIN farm.lab_document_versions v ON v.organization_id=d.organization_id
                 AND v.document_id=d.document_id AND v.version=d.current_version
+            JOIN farm.media_assets a ON a.organization_id=v.organization_id AND a.asset_id=v.asset_id
+                AND a.upload_state='VERIFIED'
             WHERE s.organization_id=%s AND s.active AND s.unit_id=%s AND d.status='ACTIVE'
                 AND d.category='LAB_REPORT' AND d.scope_level='UNIT') d
         {"WHERE " + " AND ".join(where) if where else ""}
-        ORDER BY sampled_on DESC NULLS LAST,updated_at DESC,document_id LIMIT {CANDIDATES}""",
+        ORDER BY sampled_on DESC NULLS LAST,updated_at DESC,document_id,sample_id LIMIT {CANDIDATES}""",
         (tx.org, unit_id, *args),
     )
     for row in rows:
