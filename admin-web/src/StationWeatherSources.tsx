@@ -54,7 +54,8 @@ export default function StationWeatherSources({ client, company, stations, permi
       setSources({ ...sources, version: saved.version, observed: { ...sources.observed, point_ids: ids }, forecast: { ...sources.forecast, provider: saved.provider ?? provider } })
       setChecked(ids); setReason(''); setNotice('基地气象站已保存。')
     } catch (failure) {
-      if (epoch.current === ticket) setError(reasonCode(failure) === 'VERSION_CONFLICT' ? '这个基地的气象站刚被别人改过，请点“重新读取”后再保存。' : farmError(failure))
+      // 这里只改测点、预报来源原样带回；基地位置证明失效时后端以 DEPENDENCY_NOT_READY 拒收，要说清楚先去核实位置。
+      if (epoch.current === ticket) setError(reasonCode(failure) === 'VERSION_CONFLICT' ? '这个基地的气象站刚被别人改过，请点“重新读取”后再保存。' : reasonCode(failure) === 'DEPENDENCY_NOT_READY' ? '基地位置需要先重新核实，才能保存气象站测点' : farmError(failure))
     } finally { if (epoch.current === ticket) setBusy(false) }
   }
   if (!allowed) return null

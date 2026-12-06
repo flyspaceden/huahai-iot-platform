@@ -11,7 +11,9 @@ import { newCommandId, plainError } from '../pondBoard/api'
 import { nowInputValue, toInstant } from '../pondBoard/time'
 import { deviceApi, deviceName, deviceTitle, isUncertain, syncPending, transferApi, transferErrors, uniquePending, withTarget, type Device, type PendingChange } from './api'
 
-export type MoveUnit = { unit_id: string; name: string; station_id?: string | null }
+export type MoveUnit = { unit_id: string; name: string; station_id?: string | null; unit_type?: string | null }
+/** 次要文字里的“塘 / 地块”：地块（FIELD）说“地块”，其余（含不知道类型）说“塘”。 */
+const placeWord = (unit?: { unit_type?: string | null } | null) => unit?.unit_type === 'FIELD' ? '地块' : '塘'
 type Stay = { gatewayId: string; busId: string; address: string }
 type StepState = 'todo' | 'running' | 'done' | 'failed'
 interface Step { key: string; kind: 'sync' | 'transfer' | 'config' | 'move'; probe?: Device; changes?: PendingChange[]; label: string; state: StepState; error?: string }
@@ -67,6 +69,8 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
   const plan = useRef<Plan | null>(null)
   const formId = 'box-move-form'
   const canStay = otherBoxes.length > 0
+  // 原来所在的单元、这次选的目标单元：次要文字按它们的类型说“塘”或“地块”
+  const from = placeWord(units.find(u => u.unit_id === device.unit_id)), to = placeWord(targets.find(u => u.unit_id === unitId))
 
   // 原塘其他盒子各有哪些总线（多总线时才让选）；读不到时按探头现在的总线
   useEffect(() => {
@@ -263,10 +267,10 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
         <fieldset className="board-choices device-move__probes">
           <legend>盒子上的探头</legend>
           {!probes.length ? <p className="board-muted">这个盒子上还没有探头，只换盒子。</p> : <>
-            <p className="board-muted">这些探头会跟着盒子一起换到新塘</p>
+            <p className="board-muted">{`这些探头会跟着盒子一起换到新${to}`}</p>
             {canStay
-              ? <p className="board-muted">不跟着走的取消勾选：它会留在原塘，接到原塘的另一个盒子上。</p>
-              : <p className="board-muted" id={lockedId}>原塘没有别的盒子，探头只能跟着盒子走</p>}
+              ? <p className="board-muted">{`不跟着走的取消勾选：它会留在原${from}，接到原${from}的另一个盒子上。`}</p>
+              : <p className="board-muted" id={lockedId}>{`原${from}没有别的盒子，探头只能跟着盒子走`}</p>}
             {probes.map(probe => {
               const stay = stays[probe.device_id]
               const list = stay ? buses?.get(stay.gatewayId) : undefined
@@ -298,10 +302,10 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
             : '你没有采集配置权限，请有权限的人在设备中心点“同步配置”；不影响这次换塘。'}`}</p>
         )}
         <p className="board-muted">{!Object.keys(stays).length
-          ? '这里只登记盒子已经搬到新塘，不会远程改设备配置。'
+          ? `这里只登记盒子已经搬到新${to}，不会远程改设备配置。`
           : canSync
-            ? '会先把留下的探头逐只登记到原塘的盒子上并更新采集配置，全部成功后才登记盒子换塘。'
-            : '会先把留下的探头逐只登记到原塘的盒子上，再登记盒子换塘。你没有采集配置权限：留下的探头的采集配置要由有权限的人在设备中心点“同步配置”，同步前它们不会出数据。'}</p>
+            ? `会先把留下的探头逐只登记到原${from}的盒子上并更新采集配置，全部成功后才登记盒子换塘。`
+            : `会先把留下的探头逐只登记到原${from}的盒子上，再登记盒子换塘。你没有采集配置权限：留下的探头的采集配置要由有权限的人在设备中心点“同步配置”，同步前它们不会出数据。`}</p>
         {error && <p className="board-error" role="alert">{error}</p>}
       </form>
     </Dialog>
