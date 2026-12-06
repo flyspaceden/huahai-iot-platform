@@ -44,7 +44,7 @@
   - `FieldProfileSave.crop_code: str`（1–40 字，不再是 `Literal`）。`crop_of(tx, unit_id) → {code, name} | None` 连表取名字。
 - 平台侧（`src/huahai_iot_admin`，新建 `crop_admin.py`，照 `insurer_admin.py` 的 `require_platform` / `idempotency_key` / `command_value` 写法，路由前缀并入 `permission_routes.py:27` 那组平台路由）：
   - `GET /crops` → `{items:[{crop_code, name, builtin, status, sort_order, version, field_count, has_cold_rule}]}`；`has_cold_rule` 由程序按低温标准表判断（内置四种里有国标/行标的为 `true`）。
-  - `POST /crops` `{name}`；`PATCH /crops/{crop_code}` `{expected_version, name?, status?, sort_order?}`；`DELETE /crops/{crop_code}?expected_version=`。写操作要 `Idempotency-Key`。
+  - `POST /crops` `{name}`；`PATCH /crops/{crop_code}` `{expected_version, name?, status?, sort_order?}`；`POST /crops/{crop_code}/delete` `{expected_version}`（后台部署不允许 DELETE 路由，照保险公司“收回授权”用 POST）。写操作要 `Idempotency-Key`。
   - 错误文案：`CROP_NAME_TAKEN` “已经有同名作物”；`CROP_BUILTIN` “内置作物不能改名或删除，可以停用”；`CROP_IN_USE` “还有地块在用这个作物，只能停用”；`VERSION_CONFLICT` 照现有写法。
 
 ### C'. 网页（admin-web）
