@@ -41,7 +41,7 @@ from .ai_report_llm import restore_names
 from .ai_report_periods import TITLES, Period, period_label
 from .ai_report_standards import DISCLAIMER, DO_FLOOR, DO_MOST, NOTES, SOIL_NOTES, STANDARDS
 
-TEMPLATE_VERSION = "ai-report-template-v3"
+TEMPLATE_VERSION = "ai-report-template-v4"
 VARIANTS = ("INSURER", "COMPANY")
 LOCAL = ZoneInfo("Asia/Shanghai")
 FONT = "STSong-Light"
