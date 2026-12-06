@@ -282,7 +282,9 @@ def crop_cold(crop_code: str, day: date, tmin: Decimal) -> str | None:
             return f"达到{CROP_COLD_NAMES[crop_code]}寒害临界温度"
         return None
     if crop_code == TOMATO_CROP:
-        for lower, upper, name in TOMATO_FROST:
-            if tmin <= upper and (lower is None or tmin > lower):
+        for index, (lower, upper, name) in enumerate(TOMATO_FROST):
+            # 每档含下限；只有第一档（轻霜冻）含上限 1.0 ℃
+            below_upper = tmin <= upper if index == 0 else tmin < upper
+            if below_upper and (lower is None or tmin >= lower):
                 return name
     return None

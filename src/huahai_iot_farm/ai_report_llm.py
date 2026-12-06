@@ -578,17 +578,23 @@ def _soil(soil, fields, total_days, add):
         if valid is None:
             continue
         basis = _basis(valid, total_days)
-        # 四项范围：没有认定线，只写实测范围（电导率、土壤温度、过湿都只列实测值）
+        # 四项均值和范围：没有认定线，只写实测值（电导率、土壤温度、过湿都只列实测值；pH 档位另一句）
         parts = []
-        for name, word, unit in (("temp", "土壤温度", " ℃"), ("humidity", "土壤湿度", "%（体积含水率）"),
-                                 ("ec", "电导率", " mS/cm")):
+        for name, word, unit in (("temp", "土壤温度", " ℃"), ("humidity", "土壤湿度（体积含水率）", "%"),
+                                 ("ec", "电导率", " mS/cm"), ("ph", "土壤 pH", "")):
             item = _dict(row.get(name))
-            lo, hi = _num(item.get("min")), _num(item.get("max"))
-            if lo is not None and hi is not None and lo <= hi:
-                parts.append(f"{word} {_shown(item['min'])}–{_shown(item['max'])}{unit}")
+            lo, hi, avg = _num(item.get("min")), _num(item.get("max")), _num(item.get("mean"))
+            if lo is None or hi is None or lo > hi:
+                continue
+            span = f"{_shown(item['min'])}–{_shown(item['max'])}{unit}"
+            if avg is not None and lo <= avg <= hi:  # 均值对不上范围就只写范围
+                gap = " " if word[-1].isascii() else ""  # “土壤 pH 平均”：英文结尾加空格
+                parts.append(f"{word}{gap}平均 {_shown(item['mean'])}{unit}、范围 {span}")
+            else:
+                parts.append(f"{word} {span}")
         if parts:
             add(f"soil_range:{key}", "summary", 66, f"{alias}本期{'，'.join(parts)}{basis}。",
-                [f"{key}.temp", f"{key}.humidity", f"{key}.ec"])
+                [f"{key}.temp", f"{key}.humidity", f"{key}.ec", f"{key}.ph"])
         # pH：按整期平均的档位；档位与平均值对得上才写
         ph = _dict(row.get("ph"))
         mean = _num(ph.get("mean"))

@@ -733,6 +733,9 @@ def test_field_candidates_use_field_aliases_and_crop_cold_is_severe():
     assert got["drought:f1"]["severe"] is False and "drought:f2" not in got  # 地块B 没填质地：不判
     assert got["soil_ph:f2"]["text"] == "地块B土壤 pH 本期平均 5.2，参照 HJ 964-2018 属于“轻度酸化”。"
     assert "soil_ph_risk:f2" in got and "soil_ph_risk:f1" not in got
+    assert got["soil_range:f1"]["text"] == (
+        "地块A本期土壤温度平均 21.4 ℃、范围 16.9–25.6 ℃，土壤湿度（体积含水率）平均 24.2%、范围 17.6–31.4%，"
+        "电导率平均 0.42 mS/cm、范围 0.33–0.58 mS/cm，土壤 pH 平均 5.8、范围 5.5–6.1。")
     assert got["completeness_overall"]["text"] == (
         "本期整体数据完整率 99.1%，各塘口、各地块和气象站整期都不低于 95%。")
     cold = got["crop_cold:lychee"]

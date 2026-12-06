@@ -33,6 +33,15 @@ def test_drought_ph_and_crop_cold_lines():
     assert crop_cold("agarwood", date(2026, 12, 11), D("-3")) is None
 
 
+def test_tomato_frost_band_boundaries():
+    """§9.1 按裁定：每档含下限，轻霜冻含上限 1.0 ℃；更低（< −1.5 ℃）为重霜冻。"""
+    day = date(2026, 12, 11)
+    edges = ("1.0", "1.01", "0.0", "-0.01", "-1.5", "-1.51")
+    got = {v: crop_cold("cherry_tomato", day, Decimal(v)) for v in edges}
+    assert got == {"1.0": "轻霜冻", "1.01": None, "0.0": "轻霜冻", "-0.01": "中霜冻", "-1.5": "中霜冻",
+                   "-1.51": "重霜冻"}
+
+
 def test_cold_rule_crops_are_shared_with_admin_crop_page():
     """报告的低温判断和后台作物管理页的“低温判断 有 / 无”是同一份编码。"""
     assert ADMIN_COLD_RULE_CROPS is COLD_RULE_CROPS

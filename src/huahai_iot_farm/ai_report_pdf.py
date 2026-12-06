@@ -671,7 +671,7 @@ def _soil(story: _Story, soil, units: list, slots: dict[str, int], part: str | N
                     "地块",
                     "有效天数",
                     "土壤温度 ℃\n平均 / 范围",
-                    "土壤湿度 %\n平均 / 范围",
+                    "土壤含水率 %\n平均 / 范围",
                     "电导率 mS/cm\n平均 / 范围",
                     "pH\n平均 / 范围 / 档位",
                     "干旱天数\n（参照）",
