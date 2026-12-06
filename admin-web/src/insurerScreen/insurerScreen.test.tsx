@@ -306,6 +306,18 @@ it('只开了档案的地块写明；气象站没配或读不到时整块写明'
   expect(await screen.findByText('气象站实测暂时读不到')).toBeInTheDocument()
 })
 
+it('土壤 pH 的单位“—”不显示在数值旁和曲线标题里', async () => {
+  const answers = fieldAnswers(field(['PROFILE', 'READINGS']))
+  serve({ ...answers, '/insurer/units/f1/readings': { available: true, items: [
+    { channel_key: 'g1~ph', metric_code: 41304, metric_name: '土壤pH', unit: '—', value_text: '5.6', observed_at: '2026-12-05T02:00:00Z', probe_name: '土壤探头' },
+  ] } })
+  openField()
+  const panel = await screen.findByRole('region', { name: '土壤读数' })
+  await screen.findByText('5.6')
+  expect(await screen.findByRole('img', { name: /土壤pH/ })).toHaveAttribute('aria-label', '土壤pH · 近 24 小时')
+  expect(panel.textContent).not.toContain('—')
+})
+
 it('在线数把开了设备状态的地块也算上', () => {
   const [base] = bases(home([unit('u1', ['PROFILE', 'DEVICES']), field(['PROFILE', 'DEVICES'])]))
   expect(overview(base).online).toBe(2)

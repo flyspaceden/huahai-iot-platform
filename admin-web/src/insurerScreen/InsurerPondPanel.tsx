@@ -3,7 +3,7 @@
 // 每一块只在这个单元开放了对应种类时出现，没开放的种类不发请求。只读，没有任何填写、处理入口。
 import { useEffect, useState } from 'react'
 import { isGone, type Alert, type AlertDetail, type HomeUnit, type InsurerScreenApi, type SeriesPoint, type SeriesRange } from './insurerScreen.api'
-import { alertStateText, deviceTone, panelSections } from './model'
+import { alertStateText, deviceTone, panelSections, unitText } from './model'
 import { statusText } from './InsurerScope'
 import { CATEGORY_LABELS, LAB_CATEGORIES, labCategoryOf } from '../labDocumentCategory'
 import WeatherObserved from './WeatherObserved'
@@ -61,7 +61,7 @@ function Readings({ api, unitId, tick, title = '读数', empty = '这口塘暂�
       : !items.length ? <p className="isc-muted">{empty}</p>
       : <>
         <div className="isc-reads">{items.map(item => <div key={item.channel_key}>
-          <small>{item.metric_name}</small><b>{item.value_text}</b>{item.unit && <small>{item.unit}</small>}
+          <small>{item.metric_name}</small><b>{item.value_text}</b>{unitText(item.unit) && <small>{unitText(item.unit)}</small>}
           <small>{when(item.observed_at)}</small>
         </div>)}</div>
         <h4>趋势</h4>
@@ -71,7 +71,7 @@ function Readings({ api, unitId, tick, title = '读数', empty = '这口塘暂�
           <button type="button" aria-pressed={range === '7d'} onClick={() => setRange('7d')}>近 7 天</button>
         </div>
         {series.error && !series.data && <p className="isc-muted" role="status">{RETRY}</p>}
-        {series.data && chosen && <Trend points={series.data.points} label={`${chosen.metric_name}${chosen.unit ? `（${chosen.unit}）` : ''} · ${range === '24h' ? '近 24 小时' : '近 7 天'}`} />}
+        {series.data && chosen && <Trend points={series.data.points} label={`${chosen.metric_name}${unitText(chosen.unit) ? `（${unitText(chosen.unit)}）` : ''} · ${range === '24h' ? '近 24 小时' : '近 7 天'}`} />}
       </>}
   </section>
 }

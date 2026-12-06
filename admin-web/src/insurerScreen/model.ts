@@ -39,6 +39,12 @@ export function alertStateText(alert: Pick<Alert, 'condition' | 'handling'>): st
   return alert.condition === 'RECOVERED' ? '已恢复' : '已结束'
 }
 
+/** 读数单位的显示文字：指标登记里“没有单位”记作“—”（如土壤 pH 41304），后端原样透传；“—”和空白都按没有单位处理（同 ScreenAlertDetails 的 unit()）。 */
+export function unitText(value: string | null | undefined): string {
+  const text = (value ?? '').trim()
+  return text === '—' ? '' : text
+}
+
 /** 设备 / 探头状态的颜色：后端取值 NORMAL / DELAYED / OFFLINE / NO_DATA / NOT_INSTALLED（device_board.STATUS_LABELS）。 */
 export function deviceTone(status: string): string {
   return status === 'NORMAL' ? 'st-ok' : status === 'DELAYED' ? 'st-warn' : 'st-off'

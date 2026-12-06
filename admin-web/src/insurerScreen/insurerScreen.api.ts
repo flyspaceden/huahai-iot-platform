@@ -237,7 +237,7 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
       { channel_key: 'demo-g4~sm', metric_code: 41302, metric_name: '土壤湿度', unit: '%VWC', value_text: '24.6', observed_at: iso(now - 12 * 60_000), probe_name: '土壤探头' },
       { channel_key: 'demo-g4~st', metric_code: 41301, metric_name: '土壤温度', unit: '℃', value_text: '21.3', observed_at: iso(now - 12 * 60_000), probe_name: '土壤探头' },
       { channel_key: 'demo-g4~ec', metric_code: 41303, metric_name: '土壤电导率', unit: 'mS/cm', value_text: '0.42', observed_at: iso(now - 12 * 60_000), probe_name: '土壤探头' },
-      { channel_key: 'demo-g4~ph', metric_code: 41304, metric_name: '土壤pH', unit: '', value_text: '5.6', observed_at: iso(now - 12 * 60_000), probe_name: '土壤探头' },
+      { channel_key: 'demo-g4~ph', metric_code: 41304, metric_name: '土壤pH', unit: '—', value_text: '5.6', observed_at: iso(now - 12 * 60_000), probe_name: '土壤探头' },
     ] satisfies Reading[] })
     if (rest === '/readings') return answer({ available: pond, items: pond ? [
       { channel_key: 'demo-g1~do', metric_code: 41206, metric_name: '溶解氧', unit: 'mg/L', value_text: u.dissolved, observed_at: iso(now - 5 * 60_000), probe_name: '溶氧探头' },
