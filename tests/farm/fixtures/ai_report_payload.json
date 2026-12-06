@@ -372,9 +372,9 @@
    "14.2",
    "14.0",
    "13.8",
+   "9.0",
    "8.6",
-   "8.6",
-   "8.2",
+   "9.2",
    "13.0",
    "12.8",
    "12.6",
@@ -1161,26 +1161,33 @@
      "u2.do.min",
      "u2.do.below3_days",
      "u2.do.below3_minutes"
-    ]
+    ],
+    "source": "SYSTEM",
+    "severe": true
+   },
+   {
+    "text": "本期日雨量为大雨的有 1 天（11-23，31.8 mm），按 29 天有效数据，依据 GB/T 28592-2012。",
+    "evidence_ids": [
+     "weather.rain"
+    ],
+    "source": "SYSTEM",
+    "severe": true
+   },
+   {
+    "text": "本期日瞬时最大风速参照 6 级的有 1 天（12-09，12.4 m/s），按 29 天有效数据，依据 GB/T 28591-2012。",
+    "evidence_ids": [
+     "weather.wind_max"
+    ],
+    "source": "SYSTEM",
+    "severe": true
    },
    {
     "text": "各塘溶解氧最低值中，塘口B最低，为 2.6 mg/L，各塘按各自有效天数统计（见水质表）。",
     "evidence_ids": [
      "u2.do.min"
-    ]
-   },
-   {
-    "text": "本期预警 6 次，都已处理。",
-    "evidence_ids": [
-     "alerts.total",
-     "alerts.handled"
-    ]
-   },
-   {
-    "text": "塘口D pH 有 1 天超出淡水 6.5–8.5 的范围，本期 pH 7.3–8.6，依据 GB 11607-89。",
-    "evidence_ids": [
-     "u4.ph.days_out"
-    ]
+    ],
+    "source": "AI",
+    "severe": false
    }
   ],
   "risks": [
@@ -1188,22 +1195,36 @@
     "text": "塘口B本期有溶解氧低于 3 mg/L 的时段，可能出现缺氧，需核查增氧设备运行情况。",
     "evidence_ids": [
      "u2.do.below3_days"
-    ]
+    ],
+    "source": "SYSTEM",
+    "severe": true
+   },
+   {
+    "text": "本期有 1 天日雨量达到大雨及以上，可能造成塘口水位上涨，需核查排水和防逃设施。",
+    "evidence_ids": [
+     "weather.rain"
+    ],
+    "source": "SYSTEM",
+    "severe": true
+   },
+   {
+    "text": "本期有 1 天瞬时最大风速参照 6 级及以上，需核查增氧机、塘埂等设施有无受损。",
+    "evidence_ids": [
+     "weather.wind_max"
+    ],
+    "source": "SYSTEM",
+    "severe": true
    },
    {
     "text": "塘口D pH 有超出 6.5–8.5 的日子，需核查该塘水体 pH 变化情况。",
     "evidence_ids": [
      "u4.ph.days_out"
-    ]
-   },
-   {
-    "text": "塘口B有 1 天当日数据完整率低于 95%（11-25），需核查当天的设备在线情况。",
-    "evidence_ids": [
-     "u2.completeness"
-    ]
+    ],
+    "source": "AI",
+    "severe": false
    }
   ],
-  "prompt_version": "AI_REPORT_INTERPRETATION_4",
+  "prompt_version": "AI_REPORT_INTERPRETATION_5",
   "calls": 1,
   "input_tokens": 0,
   "output_tokens": 0

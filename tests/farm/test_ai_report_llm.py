@@ -86,7 +86,7 @@ class Fake:
 def test_calm_period_gives_neutral_sentences_only():
     got = by_id(base())
     assert set(got) == {"rain_total", "wind_calm", "no_hazard", "air_temp", "do_all_ok", "ph_ok",
-                        "water_temp", "completeness_overall", "alerts", "no_risk"}
+                        "water_temp", "completeness_overall", "alerts"}
     assert got["rain_total"]["text"] == "本期降雨 1 天，总雨量 2.0 mm。"
     assert got["wind_calm"]["text"] == "本期瞬时最大风速 5.0 m/s（11-24），低于 6 级风下限 10.8 m/s。"
     assert got["no_hazard"]["text"] == "本期没有达到灾害性天气标准的日子。"
@@ -98,7 +98,9 @@ def test_calm_period_gives_neutral_sentences_only():
         "各塘溶解氧在数据够判定的每一天都满足一天中 16 小时以上大于 5 mg/L 的要求，"
         "且没有低于 3 mg/L 的读数，依据 GB 11607-89。")
     assert got["ph_ok"]["text"] == "各塘 pH 都在淡水 6.5–8.5 范围内，依据 GB 11607-89。"
-    assert got["no_risk"]["kind"] == "risk"
+    # 2026-12-05 用户定：去掉“暂无需核查的风险事项”，风险区为空时由 PDF 如实写一句
+    assert not any(c["kind"] == "risk" for c in got.values())
+    assert not any(c["severe"] for c in got.values())
     priorities = [c["priority"] for c in conclusions(base())]
     assert priorities == sorted(priorities)
 
@@ -112,7 +114,7 @@ def test_do_below_floor_with_numbers_and_boundary():
         "不符合 GB 11607-89 中“其余任何时候不得低于 3 mg/L”的规定。")
     assert got["do_below_std_risk:u2"]["text"] == (
         "塘口B本期有溶解氧低于 3 mg/L 的时段，可能出现缺氧，需核查增氧设备运行情况。")
-    assert "do_all_ok" not in got and "no_risk" not in got
+    assert "do_all_ok" not in got
     # 正好 3.0、没有低于 3 的读数：不出这句
     p["water"]["units"][1] = pond("u2", do_min="3.0")
     assert not any(k.startswith("do_below_std") for k in by_id(p))
@@ -203,7 +205,16 @@ def test_water_temp_range_and_pond_basis():
     assert by_id(p)["water_temp"]["text"] == "塘口A、塘口C水温 19.0–23.7 ℃。"
     p["water"]["units"][0]["valid_days"] = 2  # 有效天数不足本期：带说明
     assert by_id(p)["water_temp"]["text"].endswith("，各塘按各自有效天数统计（见水质表）。")
-    assert by_id(p)["ph_ok"]["text"].endswith("，各塘按各自有效天数统计（见水质表）。")
+    # “按有效天数”的说明放在“依据”前面
+    assert by_id(p)["ph_ok"]["text"].endswith("，各塘按各自有效天数统计（见水质表），依据 GB 11607-89。")
+    p["water"]["units"] = [pond(k, valid=2 if k == "u1" else 3) for k in ("u1", "u2", "u3")]
+    p["water"]["units"][0]["do"].update(days_ok=2, days_judged=2)
+    assert by_id(p)["do_all_ok"]["text"].endswith(
+        "，各塘按各自有效天数统计（见水质表），依据 GB 11607-89。"
+    )
+    p["units"] = p["units"][:1]
+    p["water"]["units"] = [pond("u1", valid=2)]
+    assert by_id(p)["ph_ok"]["text"].endswith("，按 2 天有效数据，依据 GB 11607-89。")
 
 
 def test_single_pond_never_says_each_pond():
@@ -217,6 +228,17 @@ def test_single_pond_never_says_each_pond():
         "本期整体数据完整率 99.0%，塘"
         "口A和气象站整期都不低于 95%。"
     )
+    # 只有一口塘：“都”不出现
+    assert by_id(p)["ph_ok"]["text"] == "塘口A pH 在淡水 6.5–8.5 范围内，依据 GB 11607-89。"
+    p["completeness"]["rows"] = p["completeness"]["rows"][:1]
+    p.pop("weather")
+    assert by_id(p)["completeness_overall"]["text"] == "本期整体数据完整率 99.0%，塘口A整期不低于 95%。"
+    p["alerts"] = {"total": 1, "handled": 1}
+    assert by_id(p)["alerts"]["text"] == "本期预警 1 次，已处理。"
+    p["water"] = None
+    assert by_id(p)["no_water_all"]["text"] == "塘口A本期没有合格的水质读数，需核查探头和数据上传情况。"
+    for text in texts(p):
+        assert "都" not in text, text
 
 
 def test_heavy_rain_grades_counted_exactly_and_ordered():
@@ -350,7 +372,7 @@ def test_weather_row_not_mentioned_when_weather_closed():
     assert not any("气象" in c["text"] or "降雨" in c["text"] for c in got.values())
 
 
-def test_silent_station_blocks_no_risk_and_says_so():
+def test_silent_station_says_so():
     """审查探针：气象站整期无数据时不能说“暂无需核查”。"""
     p = base()
     p["weather"] = None
@@ -429,11 +451,11 @@ def test_every_comparison_in_every_sentence_is_true():
             if c["id"] == "do_lowest":
                 shown = Decimal(re.search(r"为 ([\d.]+)", c["text"]).group(1))
                 assert shown == min(Decimal(u["do"]["min"]) for u in p["water"]["units"])
-            if c["kind"] == "risk" and c["id"] != "no_risk":
+            if c["kind"] == "risk":
                 assert ASK.search(c["text"]), c["text"]
             assert not any(w in c["text"] for w in BANNED), c["text"]
     assert checked > 150  # 比较句确实被检查到了
-    assert not ASK.search("按本期已有的实测数据，暂无需核查的风险事项。")
+    assert not ASK.search("暂无需核查的风险事项。")
 
 
 JUNK = [None, True, 0, -1, 1.5, float("nan"), float("inf"), "", "abc", "NaN", "Infinity", "1e400", [], {},
@@ -472,65 +494,117 @@ def test_junk_anywhere_never_crashes_or_prints_junk():
                 assert not any(w in c["text"].lower() for w in ("none", "nan", "inf", "[", "{")), (path, c)
 
 
-def test_names_never_sent_and_restored_on_code_text():
-    p = base()
-    p["water"]["units"][1] = pond("u2", do_min="2.6", below=["2026-11-24"], minutes=130)
-    sent = json.dumps(model_input(conclusions(p)), ensure_ascii=False)
-    for secret in ["测试塘", "某基地", "某公司"]:
-        assert secret not in sent
-    assert set(model_input(conclusions(p))["candidates"][0]) == {"id", "kind", "text"}
-    text = by_id(p)["do_below_std:u2"]["text"]
-    assert restore_names(text, p["units"]).startswith("B号测试塘溶解氧有 1 天")
-    units = [{"alias": "塘口A", "name": "甲"}, {"alias": "塘口AA", "name": "乙"}]
-    assert restore_names("塘口AA、塘口A", units) == "乙、甲"
-
-
-# ---------- 模型只挑选排序 ----------
+# ---------- 模型只挑选排序；严重项必列；不用模型时兜底 ----------
 
 
 def p_low():
+    """塘口B低于 3（严重项：小结、风险各一条）+ 2 次预警未处理。"""
     p = base()
     p["water"]["units"][1] = pond("u2", do_min="2.6", below=["2026-11-24"], minutes=130)
     p["alerts"].update(total=3, handled=2)
     return p
 
 
-def test_model_picks_order_and_text_is_code_text():
+def ids_of(result, name):
+    texts = {c["text"]: c["id"] for c in conclusions(p_low())}
+    return [(texts.get(item["text"]), item["source"]) for item in result[name]]
+
+
+def test_severe_list_matches_spec():
+    spec = {
+        "do_below_std", "do_below_std_risk", "rain_grade", "rain_heavy_risk", "wind_grade", "wind_risk",
+        "hot_days", "hot_risk", "no_water", "no_water_all", "no_weather"}
+    assert spec == ai_report_llm.SEVERE
+    p = base()
+    p["water"]["units"][0] = pond("u1", do_min="2.0", below=["2026-11-23"], minutes=20, ok=1)
+    p["water"]["units"][1] = {"key": "u2", "valid_days": 0, "do": None, "temp": None, "ph": None}
+    p["weather"].update(rain=rain("30.0", "0.0", "0.0"), rain_total="30.0", wind_max=["11.0", "1.0", "1.0"],
+                        tmax=["36.0", "20.0", "20.0"])
+    severe = {c["id"] for c in conclusions(p) if c["severe"]}
+    assert severe == {"do_below_std:u1", "do_below_std_risk:u1", "rain_grade:大雨", "rain_heavy_risk",
+                      "wind_grade:6级", "wind_risk", "hot_days", "hot_risk", "no_water:u2"}
+    p["weather"] = None
+    assert by_id(p)["no_weather"]["severe"] and not by_id(p)["do_days_short:u1"]["severe"]
+
+
+def test_model_picks_follow_severe_and_keep_model_order():
     p = p_low()
-    fake = Fake({"summary": ["alerts", "do_below_std:u2", "do_lowest"],
-                 "risks": ["alerts_unhandled", "do_below_std_risk:u2"]})
+    fake = Fake({"summary": ["alerts", "do_lowest"], "risks": ["alerts_unhandled"]})
     got = interpret(p, fake)
+    assert got["state"] == "READY" and got["prompt_version"] == PROMPT_VERSION == "AI_REPORT_INTERPRETATION_5"
+    assert ids_of(got, "summary") == [("do_below_std:u2", "SYSTEM"), ("alerts", "AI"), ("do_lowest", "AI")]
+    assert ids_of(got, "risks") == [("do_below_std_risk:u2", "SYSTEM"), ("alerts_unhandled", "AI")]
     items = by_id(p)
-    assert got["state"] == "READY" and got["prompt_version"] == PROMPT_VERSION == "AI_REPORT_INTERPRETATION_4"
-    expected = ("alerts", "do_below_std:u2", "do_lowest"), ("alerts_unhandled", "do_below_std_risk:u2")
-    assert [s["text"] for s in got["summary"]] == [items[i]["text"] for i in expected[0]]
-    assert [r["text"] for r in got["risks"]] == [items[i]["text"] for i in expected[1]]
-    assert got["summary"][1]["evidence_ids"] == items["do_below_std:u2"]["evidence_ids"]
+    alerts = items["alerts"]
+    assert got["summary"][1] == {"text": alerts["text"], "evidence_ids": alerts["evidence_ids"],
+                                 "source": "AI", "severe": False}
     assert (got["calls"], got["input_tokens"], got["output_tokens"]) == (1, 900, 120)
     assert fake.calls == 1 and fake.users[0] == model_input(conclusions(p))
+    assert any(c["severe"] for c in fake.users[0]["candidates"])
+
+
+def test_model_picking_a_severe_item_is_not_duplicated():
+    got = interpret(p_low(), Fake({"summary": ["do_below_std:u2", "alerts", "do_below_std:u2"],
+                                   "risks": ["do_below_std_risk:u2"]}))
+    assert ids_of(got, "summary") == [("do_below_std:u2", "SYSTEM"), ("alerts", "AI")]
+    # 风险区模型只挑了严重项：去掉严重项后没有可用的挑选，空出的名额按 priority 补（系统生成）
+    assert ids_of(got, "risks") == [("do_below_std_risk:u2", "SYSTEM"), ("alerts_unhandled", "SYSTEM")]
+
+
+def test_model_picking_only_severe_items_falls_back_to_priority():
+    """模型两类都只挑了严重项：状态仍是 READY，名额按 priority 补满，全部系统生成。"""
+    p = p_low()
+    got = interpret(p, Fake({"summary": ["do_below_std:u2"], "risks": ["do_below_std_risk:u2"]}))
+    fallback = ai_report_llm.without_model(p, "OFF")
+    assert got["state"] == "READY" and got["calls"] == 1
+    for name in ("summary", "risks"):
+        assert got[name] == fallback[name]
+        assert {i["source"] for i in got[name]} == {"SYSTEM"}
+    assert len(got["summary"]) == ai_report_llm.MAX_ITEMS
 
 
 def test_unknown_duplicate_wrong_kind_and_prose_are_ignored():
-    p = p_low()
     out = {"summary": ["nope", "alerts", "alerts", "alerts_unhandled", {"id": "do_lowest"}, 3, None,
                        "塘口B溶解氧最低 1.0 mg/L。", "ALERTS", "alerts ", "do_lowest"],
            "risks": ["do_lowest", "alerts_unhandled", "alerts_unhandled"]}
-    got = interpret(p, Fake(out))
-    items = by_id(p)
-    assert [s["text"] for s in got["summary"]] == [items["alerts"]["text"], items["do_lowest"]["text"]]
-    assert [r["text"] for r in got["risks"]] == [items["alerts_unhandled"]["text"]]
-    assert "1.0" not in json.dumps(got, ensure_ascii=False)
+    got = interpret(p_low(), Fake(out))
+    assert ids_of(got, "summary") == [("do_below_std:u2", "SYSTEM"), ("alerts", "AI"), ("do_lowest", "AI")]
+    assert ids_of(got, "risks") == [("do_below_std_risk:u2", "SYSTEM"), ("alerts_unhandled", "AI")]
+    assert "1.0 mg/L" not in json.dumps(got, ensure_ascii=False)
 
 
-def test_caps_at_max_items():
+def test_model_picks_fill_only_remaining_room():
     p = p_low()
     p["water"]["units"][2] = pond("u3", ok=1, judged=3, ph=("7.0", "8.7", 1))
     p["completeness"]["rows"][0]["overall"] = "90.0"
-    summary = [c["id"] for c in conclusions(p) if c["kind"] == "summary"]
-    risks = [c["id"] for c in conclusions(p) if c["kind"] == "risk"]
-    assert len(summary) > MAX_ITEMS and len(risks) > MAX_ITEMS
+    summary = [c["id"] for c in conclusions(p) if c["kind"] == "summary" and not c["severe"]]
+    risks = [c["id"] for c in conclusions(p) if c["kind"] == "risk" and not c["severe"]]
     got = interpret(p, Fake({"summary": summary, "risks": risks}))
     assert len(got["summary"]) == MAX_ITEMS == 4 and len(got["risks"]) == MAX_ITEMS
+    assert [i["source"] for i in got["summary"]] == ["SYSTEM", "AI", "AI", "AI"]
+
+
+def everything_severe():
+    """三口塘都低于 3 + 大雨 + 6 级风 + 高温：小结严重项 6 条，超出上限 4。"""
+    p = base()
+    p["water"]["units"] = [
+        pond(k, do_min="2.0", below=["2026-11-23"], minutes=20) for k in ("u1", "u2", "u3")
+    ]
+    p["weather"].update(rain=rain("30.0", "0.0", "0.0"), rain_total="30.0", wind_max=["11.0", "1.0", "1.0"],
+                        tmax=["36.0", "20.0", "20.0"])
+    return p
+
+
+def test_severe_items_all_listed_even_past_the_cap():
+    p = everything_severe()
+    severe = [c["id"] for c in conclusions(p) if c["kind"] == "summary" and c["severe"]]
+    assert len(severe) == 6
+    got = interpret(p, Fake({"summary": ["alerts", "water_temp"], "risks": []}))
+    assert got["state"] == "READY" and len(got["summary"]) == 6
+    assert all(i["source"] == "SYSTEM" and i["severe"] for i in got["summary"])
+    texts = {c["text"]: c["id"] for c in conclusions(p)}
+    assert [texts[i["text"]] for i in got["summary"]] == severe  # 按 priority
+    assert len(got["risks"]) == 6  # 3 口塘 + 雨 + 风 + 高温
 
 
 @pytest.mark.parametrize("out, state", [
@@ -542,19 +616,64 @@ def test_caps_at_max_items():
     ("本期一切正常", "FAILED"),
     (None, "FAILED"),
 ])
-def test_empty_or_invalid_output_prints_no_ai(out, state):
+def test_rejected_or_failed_output_falls_back_to_priority(out, state):
     got = interpret(p_low(), Fake(out))
-    assert got["state"] == state and got["summary"] == [] and got["risks"] == []
-    # 调用已经发生：用量照记
-    assert (got["calls"], got["input_tokens"], got["output_tokens"]) == (1, 900, 120)
+    assert got["state"] == state
+    assert (got["calls"], got["input_tokens"], got["output_tokens"]) == (1, 900, 120)  # 用量照记
+    expected = [c for c in conclusions(p_low()) if c["kind"] == "summary"][:MAX_ITEMS]
+    assert [i["text"] for i in got["summary"]] == [c["text"] for c in expected]
+    assert all(i["source"] == "SYSTEM" for i in got["summary"] + got["risks"])
+    assert ids_of(got, "risks")[0] == ("do_below_std_risk:u2", "SYSTEM")
+
+
+def test_off_falls_back_without_calling():
+    got = interpret(p_low(), None)
+    assert got["state"] == "OFF" and (got["calls"], got["input_tokens"]) == (0, 0)
+    assert ids_of(got, "summary")[0] == ("do_below_std:u2", "SYSTEM") and len(got["summary"]) == MAX_ITEMS
+    assert all(i["source"] == "SYSTEM" for i in got["summary"] + got["risks"])
+    assert got == ai_report_llm.without_model(p_low(), "OFF")
+    # 风险候选一条都没有：风险区为空（PDF 如实写一句），不出“暂无需核查”
+    assert interpret(base(), None)["risks"] == []
+
+
+def test_call_failure_falls_back():
+    class Broken:
+        def _chat(self, system_prompt, user):
+            raise TimeoutError("network")
+
+    got = interpret(p_low(), Broken())
+    assert got["state"] == "FAILED" and got["calls"] == 1
+    assert ids_of(got, "summary")[0] == ("do_below_std:u2", "SYSTEM") and got["summary"]
 
 
 @pytest.mark.parametrize("risks", [None, "alerts_unhandled", {"id": "x"}, 3])
-def test_one_bad_list_drops_only_itself(risks):
+def test_one_bad_list_falls_back_only_itself(risks):
     got = interpret(p_low(), Fake({"summary": ["alerts"], "risks": risks}))
-    assert got["state"] == "READY" and len(got["summary"]) == 1 and got["risks"] == []
-    got = interpret(p_low(), Fake({"summary": ["alerts"]}))  # 缺 risks
-    assert got["state"] == "READY" and len(got["summary"]) == 1
+    assert got["state"] == "READY"
+    assert ids_of(got, "summary") == [("do_below_std:u2", "SYSTEM"), ("alerts", "AI")]
+    assert ids_of(got, "risks") == [("do_below_std_risk:u2", "SYSTEM"), ("alerts_unhandled", "SYSTEM")]
+
+
+def test_conclusion_error_gives_failed_with_nothing_listed(monkeypatch):
+    def boom(payload):
+        raise ZeroDivisionError
+
+    monkeypatch.setattr(ai_report_llm, "conclusions", boom)
+    fake = Fake({"summary": ["alerts"]})
+    for got in (interpret(base(), fake), interpret(base(), None), ai_report_llm.without_model(base(), "OFF")):
+        assert got["state"] == "FAILED" and got["summary"] == [] and got["risks"] == [] and got["calls"] == 0
+        assert got["conclusions_error"] is True  # PDF 据此写“未能生成”，与“一条候选都没有”区分
+    assert fake.calls == 0
+
+
+def test_no_candidates_no_call():
+    p = base()
+    for key in ("weather", "water", "alerts", "completeness"):
+        p.pop(key)
+    fake = Fake({"summary": []})
+    got = interpret(p, fake)
+    assert got["state"] == "REJECTED" and got["summary"] == got["risks"] == [] and fake.calls == 0
+    assert "conclusions_error" not in got
 
 
 def test_bad_usage_is_ignored():
@@ -563,26 +682,16 @@ def test_bad_usage_is_ignored():
     assert (got["input_tokens"], got["output_tokens"]) == (0, 0)
 
 
-def test_off_and_failed(monkeypatch):
-    assert interpret(base(), None) == {
-        "state": "OFF", "summary": [], "risks": [], "prompt_version": PROMPT_VERSION,
-        "calls": 0, "input_tokens": 0, "output_tokens": 0,
-    }
-
-    class Broken:
-        def _chat(self, system_prompt, user):
-            raise TimeoutError("network")
-
-    got = interpret(base(), Broken())
-    assert got["state"] == "FAILED" and got["calls"] == 1
-
-    def boom(payload):
-        raise ZeroDivisionError
-
-    monkeypatch.setattr(ai_report_llm, "conclusions", boom)
-    fake = Fake({"summary": ["alerts"]})
-    got = interpret(base(), fake)
-    assert got["state"] == "FAILED" and got["calls"] == 0 and fake.calls == 0
+def test_names_never_sent_and_restored_on_code_text():
+    p = p_low()
+    sent = json.dumps(model_input(conclusions(p)), ensure_ascii=False)
+    for secret in ["测试塘", "某基地", "某公司"]:
+        assert secret not in sent
+    assert set(model_input(conclusions(p))["candidates"][0]) == {"id", "kind", "severe", "text"}
+    text = by_id(p)["do_below_std:u2"]["text"]
+    assert restore_names(text, p["units"]).startswith("B号测试塘溶解氧有 1 天")
+    units = [{"alias": "塘口A", "name": "甲"}, {"alias": "塘口AA", "name": "乙"}]
+    assert restore_names("塘口AA、塘口A", units) == "乙、甲"
 
 
 def test_needs_both_switches(tmp_path):

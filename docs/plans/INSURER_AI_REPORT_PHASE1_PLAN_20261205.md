@@ -147,8 +147,8 @@
   "review": ["大雨 1 天（11-23，31.8 mm）"],
   "missing": ["2 号塘 11-25 完整率低于 95%"],
   "standards": [{"code": "GB 11607-89", "name": "渔业水质标准", "use": "溶解氧、pH"}],
-  "ai": {"state": "READY", "summary": [{"text": "…", "evidence_ids": ["…"]}], "risks": [],
-         "prompt_version": "AI_REPORT_INTERPRETATION_4", "calls": 1, "input_tokens": 0, "output_tokens": 0}
+  "ai": {"state": "READY", "summary": [{"text": "…", "evidence_ids": ["…"], "source": "AI", "severe": false}], "risks": [],
+         "prompt_version": "AI_REPORT_INTERPRETATION_5", "calls": 1, "input_tokens": 0, "output_tokens": 0}
 }
 ```
 
@@ -480,7 +480,8 @@ def test_other_charts_render():
 
 **Interfaces:**
 - Produces:
-  - `PROMPT_VERSION = "AI_REPORT_INTERPRETATION_4"`（2026-12-05 改为“程序写句子、模型只挑选排序”：`conclusions(payload)` 生成候选句 `{id, kind, text, evidence_ids, priority}`，条件成立才生成；模型只收到 `model_input()` 的 `{candidates: [{id, kind, text}]}`，只返回 `{"summary": [id…], "risks": [id…]}`，印出的是程序原句。下面的 `evidence()` 和逐句核对规则已被取代，仅作历史记录，以设计稿 §6.5 为准）
+  - 2026-12-05 第二轮：`PROMPT_VERSION = "AI_REPORT_INTERPRETATION_5"`；候选句多一个 `severe` 字段，严重项（`SEVERE`）必列在前；`without_model(payload, state)` 在 OFF/FAILED/REJECTED 时按优先级兜底；保存的每条结论为 `{text, evidence_ids, source: "AI"|"SYSTEM", severe}`；`no_risk` 取消；PDF 模板 `ai-report-template-v3` 按 `source` 印“AI 挑选”/“系统生成”。规则以设计稿 §6.5 为准。
+  - （第一轮）`PROMPT_VERSION = "AI_REPORT_INTERPRETATION_4"`（2026-12-05 改为“程序写句子、模型只挑选排序”：`conclusions(payload)` 生成候选句 `{id, kind, text, evidence_ids, priority}`，条件成立才生成；模型只收到 `model_input()` 的 `{candidates: [{id, kind, text}]}`，只返回 `{"summary": [id…], "risks": [id…]}`，印出的是程序原句。下面的 `evidence()` 和逐句核对规则已被取代，仅作历史记录，以设计稿 §6.5 为准）
   - `evidence(payload: dict) -> list[dict]`：从快照生成证据，每项 `{id, label, value, unit?}`；塘口一律用 `alias`（“塘口A”），不含基地名、公司名、保险公司名、任何人名。至少包含：各塘溶解氧均值 / 最低值 / 最低值日期、达标天数、低于 3 的时长；水温范围；pH 范围；总雨量、降雨天数、最高 / 最低气温及日期、瞬时最大风速及日期；灾害性天气每条；预警总数和已处理数；各塘完整率。
   - `interpret(payload: dict, provider) -> dict`：返回快照里 `ai` 那一块（见“数据约定 B”）。`provider is None` → `state="OFF"`，不发请求。
   - `restore_names(text: str, units: list[dict]) -> str`（把“塘口A”换回塘名）

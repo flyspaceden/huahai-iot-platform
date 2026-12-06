@@ -39,7 +39,7 @@ from .ai_report_llm import restore_names
 from .ai_report_periods import TITLES, Period, period_label
 from .ai_report_standards import DISCLAIMER, DO_FLOOR, DO_MOST, NOTES
 
-TEMPLATE_VERSION = "ai-report-template-v2"
+TEMPLATE_VERSION = "ai-report-template-v3"
 VARIANTS = ("INSURER", "COMPANY")
 LOCAL = ZoneInfo("Asia/Shanghai")
 FONT = "STSong-Light"
@@ -51,7 +51,13 @@ WIDTH = A4[0] - 2 * MARGIN
 MAX_PHOTOS = 6
 PHOTO_PIXELS = 600
 NO_DATA = "无数据"
-NO_AI = "本期未生成 AI 解读"
+# 某一处一条可列的结论都没有时如实写一句（不用“AI”二字）
+NO_SUMMARY = "本期无可列出的结论。"
+NO_RISKS = "本期无可列出的风险提示。"
+# 候选句本身出错（不是“一条都没有”）：如实说没生成，请读者看实测数据
+UNAVAILABLE = "未能生成，请以各节实测数据为准。"
+# 每条结论前的标记：模型挑的 / 程序列的（严重项必列、模型没开或失败时的兜底）
+SOURCE_TAGS = {"AI": "AI 挑选", "SYSTEM": "系统生成"}
 DISEASE_NOTE = "病害风险提示没有国家或行业标准的判定依据。"
 
 # 颜色照样稿：墨色正文、灰色次要字、浅灰底的表头和数字卡片、蓝色 AI 标记
@@ -81,6 +87,7 @@ CAPTION = _style("caption", 8.5, 12, MUTED, spaceBefore=2, spaceAfter=8)
 TILE_NAME = _style("tile_name", 8.5, 11, MUTED)
 TILE_VALUE = _style("tile_value", 15, 20)
 TAG = _style("tag", 8, 10, AI_INK, alignment=1)
+SYSTEM_TAG = _style("system_tag", 8, 10, SUBTLE, alignment=1)
 
 
 # ---------- 文字小工具 ----------
@@ -178,8 +185,11 @@ def _tiles(items: list[tuple[str, str, str]], columns: int) -> Table:
 
 
 def _ai_block(items: list, units: list) -> Table:
-    """AI 写的几条，每条前面一个“AI 生成”标记。"""
-    rows = [[_p("AI 生成", TAG), _p(restore_names(text, units))] for text in items]
+    """小结或风险提示的几条，每条前面一个标记：“AI 挑选”或“系统生成”。"""
+    rows = [
+        [_p(SOURCE_TAGS[source], TAG if source == "AI" else SYSTEM_TAG), _p(restore_names(text, units))]
+        for text, source in items
+    ]
     table = Table(rows, colWidths=[46, WIDTH - 46], hAlign="LEFT")
     style = [
         ("BOX", (0, 0), (-1, -1), 0.6, RULE),
@@ -187,20 +197,35 @@ def _ai_block(items: list, units: list) -> Table:
         ("TOPPADDING", (0, 0), (-1, -1), 6),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
     ]
-    for r in range(len(rows)):
-        style += [("BACKGROUND", (0, r), (0, r), AI_BG), ("BOX", (0, r), (0, r), 0.6, AI_EDGE)]
+    for r, (_text, source) in enumerate(items):
+        if source == "AI":
+            style += [("BACKGROUND", (0, r), (0, r), AI_BG), ("BOX", (0, r), (0, r), 0.6, AI_EDGE)]
+        else:
+            style += [("BACKGROUND", (0, r), (0, r), PANEL), ("BOX", (0, r), (0, r), 0.6, RULE)]
     table.setStyle(TableStyle(style))
     return table
 
 
-def _ai_texts(ai, name: str) -> list[str]:
-    if not isinstance(ai, dict) or ai.get("state") != "READY":
+def _ai_unavailable(ai) -> bool:
+    """结论没能生成：新快照带 conclusions_error；旧快照 FAILED 且两处都空也按没生成说。"""
+    if not isinstance(ai, dict):
+        return False
+    if ai.get("conclusions_error") is True:
+        return True
+    return ai.get("state") == "FAILED" and not ai.get("summary") and not ai.get("risks")
+
+
+def _ai_texts(ai, name: str) -> list[tuple[str, str]]:
+    """[(文字, 来源)]；来源按每条的 source 字段，没有该字段的旧快照：READY 算 AI 挑选，其余算系统生成。"""
+    if not isinstance(ai, dict):
         return []
+    default = "AI" if ai.get("state") == "READY" else "SYSTEM"
     out = []
     for item in ai.get(name) or []:
         text = item.get("text") if isinstance(item, dict) else None
         if isinstance(text, str) and text.strip():
-            out.append(text)
+            source = item.get("source", default)
+            out.append((text, source if source in SOURCE_TAGS else "SYSTEM"))
     return out
 
 
@@ -342,7 +367,10 @@ def _overview(story: _Story, payload: dict, units: list):
             tiles.append(("灾害性天气", NO_DATA, "本期无气象站数据"))
     story.add(_tiles(tiles, 4), Spacer(1, 8))
     summary = _ai_texts(payload.get("ai"), "summary")
-    story.add(_ai_block(summary, units) if summary else _p(NO_AI))
+    if summary:
+        story.add(_ai_block(summary, units))
+    else:
+        story.add(_p("本期结论" + UNAVAILABLE if _ai_unavailable(payload.get("ai")) else NO_SUMMARY))
 
 
 def _unit_list(story: _Story, payload: dict, units: list):
@@ -443,7 +471,7 @@ def _below3(do: dict) -> str:
     days = "、".join(_md(d) for d in do.get("below3_days") or [])
     if int(minutes) == 0:
         # 有低于 3 的读数但算不出时长（单条读数、前后断数）：照样写出日期，与 AI 句子对得上
-        return days + " 有读数，时长未计" if days else "无"
+        return days + " 有低于 3 的读数，时长未计" if days else "无"
     hours, rest = divmod(int(minutes), 60)
     span = (f"{hours} 小时 " if hours else "") + f"{rest} 分"
     return (days + " " if days else "") + "共 " + span
@@ -580,7 +608,11 @@ def _risks(story: _Story, payload: dict, units: list):
     review = [_clean(r) for r in payload.get("review") or []]
     story.add(_p("本期实测回顾　" + ("；".join(review) if review else "无") + "。"), Spacer(1, 6))
     risks = _ai_texts(payload.get("ai"), "risks")
-    story.add(_ai_block(risks, units) if risks else _p(NO_AI), Spacer(1, 6))
+    if risks:
+        story.add(_ai_block(risks, units), Spacer(1, 6))
+    else:
+        empty = "本期风险提示" + UNAVAILABLE if _ai_unavailable(payload.get("ai")) else NO_RISKS
+        story.add(_p(empty), Spacer(1, 6))
     story.add(_p(DISCLAIMER + DISEASE_NOTE, SMALL))
 
 
@@ -690,11 +722,15 @@ def _notes(story: _Story, payload: dict, generated: str):
     where = "第一节小结" + (
         f"和第{CHINESE_NUMBERS[story.risk_section - 1]}节风险提示" if story.risk_section else ""
     )
-    ai_text = (
-        where + "由 AI 根据本报告中的数字生成，仅作辅助参考。"
-        if ai.get("state") == "READY" and (_ai_texts(ai, "summary") or _ai_texts(ai, "risks"))
-        else NO_AI + "。"
-    )
+    listed = _ai_texts(ai, "summary") + _ai_texts(ai, "risks")
+    if any(source == "AI" for _text, source in listed):
+        ai_text = where + "的结论由系统按实测数据写出，AI 负责挑选和排序。"
+    elif listed:
+        ai_text = where + "的结论由系统按实测数据写出，本期未经 AI 挑选。"
+    elif _ai_unavailable(ai):
+        ai_text = where + "本期" + UNAVAILABLE
+    else:
+        ai_text = where + ("本期都无可列出的内容。" if story.risk_section else "：" + NO_SUMMARY)
     rows = [
         ["数据来源", source_text],
         ["依据的标准", "；".join(standards) + "。" if standards else "无"],
