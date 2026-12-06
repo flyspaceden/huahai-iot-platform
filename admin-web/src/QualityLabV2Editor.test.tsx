@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import QualityLabV2Editor from './QualityLabV2Editor'
-import type { FarmClient } from './api/farm'
+import { FarmRequestError, type FarmClient } from './api/farm'
 import type { QualityOptions } from './qualityReportTypes'
 import { reportOptions } from './qualityReportTestFixtures'
 import { emptyLabSample, type LabV2Detail } from './qualityLabV2'
@@ -85,4 +85,16 @@ it('归属单选的塘口一项：未选写“塘口或地块”，全选地块�
   expect(screen.getByRole('radio', { name: '地块' })).toBeChecked()
   fireEvent.click(within(choices).getByRole('checkbox', { name: '塘口 · 海湾基地 / 34号塘' }))
   expect(screen.getByRole('radio', { name: '塘口和地块' })).toBeChecked()
+})
+
+it('地块化验缺日期被拒时，显示后端给的提示', async () => {
+  uploadName = '土壤化验单.pdf'
+  const h = harness()
+  h.request.mockImplementation(async (_path: string, method = 'GET') => { if (method === 'POST') throw new FarmRequestError('VALIDATION_FAILED', '地块的土壤化验要填采样日期或报告日期', 422) })
+  render(<QualityLabV2Editor {...h.props} />)
+  fireEvent.change(screen.getByLabelText('样本归属'), { target: { value: 'UNIT:' + id(1) } })
+  fireEvent.click(screen.getByRole('button', { name: '选择原件' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存并引用' }))
+  expect(await screen.findByText('地块的土壤化验要填采样日期或报告日期')).toBeInTheDocument()
+  expect(h.props.onSaved).not.toHaveBeenCalled()
 })

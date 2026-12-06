@@ -76,3 +76,48 @@ def test_farming_report_is_refused_for_a_field(ctx):
     made = ctx.owner.post(base + "/quality-reports", json=report_body(ctx, unit=field))
     assert made.status_code == 422, made.text
     assert "养殖报告只适用于塘口" in made.text
+
+
+# 三期 Task 2b：地块的土壤化验（有氮磷钾）正式保存时必须有日期
+DATE_MESSAGE = "地块的土壤化验要填采样日期或报告日期"
+
+
+def npk_body(ctx, *, unit, status="ACTIVE", **dates):
+    from huahai_iot_farm.quality_report_models import LabSample
+
+    sample = LabSample(institution="示例检测中心", sample_number="S-2", **dates)
+    return command(
+        schema_version=2, expected_version=0, asset_id=_asset(ctx), title="土壤化验单", filename="soil.png",
+        status=status, reason="上传土壤化验单",
+        samples=[{"sample_id": str(uuid4()), "unit_id": unit, "batch_id": None,
+                  "sample": sample.model_dump(mode="json"),
+                  "results": [{"name": "碱解氮", "raw_result": "120", "qualifier": "VALUE",
+                               "value": "120", "unit": "mg/kg"}],
+                  "dirty_paths": ["sample.institution", "sample.sample_number", "results",
+                                  *("sample." + key for key in dates)]}],
+    )
+
+
+def test_field_npk_needs_a_date_before_it_counts(ctx):
+    field = make_field(ctx)
+    url = f"{PREFIX}/organizations/{ctx.org}/lab-documents"
+    refused = ctx.owner.post(url, json=npk_body(ctx, unit=field))
+    assert refused.status_code == 422, refused.text
+    assert DATE_MESSAGE in refused.text
+    # 任一日期即可；停用（未直接引用）的资料可以先存
+    assert ctx.owner.post(url, json=npk_body(ctx, unit=field, report_date="2026-12-01")).status_code == 201
+    assert ctx.owner.post(url, json=npk_body(ctx, unit=field, status="INACTIVE")).status_code == 201
+    # 旧单样本入口同一规则
+    legacy = ctx.owner.post(url, json=command(
+        asset_id=_asset(ctx), unit_id=field, title="土壤化验单", status="ACTIVE",
+        results=[{"name": "速效钾", "raw_result": "160", "qualifier": "VALUE",
+                  "value": "160", "unit": "mg/kg"}],
+    ))
+    assert legacy.status_code == 422, legacy.text
+    assert DATE_MESSAGE in legacy.text
+
+
+def test_pond_npk_named_result_without_date_is_unchanged(ctx):
+    url = f"{PREFIX}/organizations/{ctx.org}/lab-documents"
+    saved = ctx.owner.post(url, json=npk_body(ctx, unit=ctx.pond))
+    assert saved.status_code == 201, saved.text

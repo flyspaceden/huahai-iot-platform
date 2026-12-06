@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from .lab_models import EDITABLE_PATHS, SAMPLE_FIELDS, ExtractionMatch, LabSaveV2, SourceEvidence
 from .quality_report_models import LabResult, LabSample
 from .repository import FarmError, fail, serializable
+from .soil_nutrients import FIELD_SAMPLE_DATE_MESSAGE, requires_field_sample_date
 
 DEFAULT_PROFILE = "LAB_DOCUMENT_EVIDENCE_V2"
 LOCAL_CANDIDATE_PROFILE = "LAB_LOCAL_REEXTRACT_V1"
@@ -45,6 +46,28 @@ def _ids(values):
 
 def _write_units(tx, values):
     _reports().unit_scope(tx, values)
+
+
+def guard_field_sample_dates(tx, samples):
+    """正式保存（直接引用）前：关联地块且有氮磷钾结果的样本，采样日期、采样时刻、报告日期至少填一个。
+
+    单元类型一律从数据库读，不用前端传来的值；塘口、批次样本不受影响。
+    """
+    unit_ids = _ids(row["unit_id"] for row in samples if row.get("unit_id"))
+    if not unit_ids:
+        return
+    types = {
+        str(row["unit_id"]): row["unit_type"]
+        for row in tx.all(
+            "/*lab_v2:field_sample_date*/ SELECT unit_id,unit_type FROM farm.production_units "
+            "WHERE organization_id=%s AND unit_id=ANY(%s)",
+            (tx.org, [UUID(value) for value in unit_ids]),
+        )
+    }
+    for row in samples:
+        unit_type = types.get(str(row["unit_id"])) if row.get("unit_id") else None
+        if requires_field_sample_date(unit_type, row.get("sample"), row.get("results")):
+            fail("VALIDATION_FAILED", FIELD_SAMPLE_DATE_MESSAGE, 422)
 
 
 def _write_scope(tx, scope_level, station_ids, unit_ids):
@@ -681,6 +704,12 @@ def save_v2(
             _write_units(tx, _ids([*((old or {}).get("unit_ids", [])), *unit_ids]))
         if not global_change and not changed and not removed:
             fail("VALIDATION_FAILED", "资料没有修改，无需再次保存", 422)
+        if body.status == "ACTIVE":
+            # 直接引用（报告会取用）才检查；停用的资料可以先存。
+            # 本次新改的样本必查；新建或由停用改为直接引用时，整份资料的样本都查。
+            # 未改动的旧样本不追溯。
+            activated = not old or old.get("status") != "ACTIVE"
+            guard_field_sample_dates(tx, final if activated else changed)
         if upgrade:
             for sample in old["samples"]:
                 tx.insert(

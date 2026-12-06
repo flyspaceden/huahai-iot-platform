@@ -771,6 +771,15 @@ upload_state='VERIFIED' AND upload_purpose='LAB_REPORT'""",
             fail("VERSION_CONFLICT", "资料已采用多样本管理，请读取最新资料后更正", 409)
         if (current["current_version"] if current else 0) != body.expected_version:
             fail("VERSION_CONFLICT", "机构资料已有新版本，请保留输入后核对", 409)
+        if body.status == "ACTIVE" and body.unit_id:
+            # 旧单样本入口同样可能关联地块：规则与多样本资料一致
+            from .lab_documents import guard_field_sample_dates
+
+            guard_field_sample_dates(tx, [{
+                "unit_id": str(body.unit_id),
+                "sample": body.sample.model_dump(mode="json"),
+                "results": [row.model_dump(mode="json") for row in body.results],
+            }])
         identity = document_id or uuid4()
         version = body.expected_version + 1
         payload = body.model_dump(mode="json", exclude={"client_command_id", "expected_version"}) | {
