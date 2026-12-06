@@ -413,6 +413,9 @@ def route_permission(path, method):
             if suffix == "water-monitor":
                 return "iot.alerts.read"
         return f"structure.{kind}." + ("create" if method == "POST" else "update" if write else "read")
+    if resource == "crops":
+        # 地块作物下拉（全平台共用清单，只读）
+        return "structure.unit.read"
     if resource == "species":
         return "species." + ("create" if method == "POST" else "update" if write else "read")
     if resource == "templates":

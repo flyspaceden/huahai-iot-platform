@@ -27,6 +27,8 @@ STATIC_FIELDS = (
     "updated_at",
 )
 POND_FIELDS = {"code", "area_value", "area_unit"}
+AREA_FIELDS = {"area_value", "area_unit"}
+AREA_UNIT_TYPES = {"POND", "FIELD"}  # 面积塘和地块都能改；编号仍只给塘
 
 
 class UnitPatch(m.Command):
@@ -122,8 +124,10 @@ def patch(tx, unit_id, body: UnitPatch):
         before = tx.resource("unit", unit_id, True)
         if before["version"] != body.expected_version:
             fail("VERSION_CONFLICT", "单元档案已有新版本，请重新读取后核对", 409)
-        if POND_FIELDS & body.model_fields_set and before["unit_type"] != "POND":
-            fail("VALIDATION_FAILED", "本次编号和面积更正仅适用于塘档案", 422)
+        if "code" in body.model_fields_set and before["unit_type"] != "POND":
+            fail("VALIDATION_FAILED", "编号更正仅适用于塘档案", 422)
+        if AREA_FIELDS & body.model_fields_set and before["unit_type"] not in AREA_UNIT_TYPES:
+            fail("VALIDATION_FAILED", "面积更正仅适用于塘和地块档案", 422)
         changes = {
             key: getattr(body, key)
             for key in ("name", "status", "code", "area_value", "area_unit")
