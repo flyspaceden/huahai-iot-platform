@@ -2,10 +2,13 @@
 
 - 照片：只列当前归属是这口塘（UNIT_ONLY / UNIT_CYCLE）、没作废、文件已核验的照片；不借用公司照片列表和 Tx.photo
   （它们只看 photos.read，不按塘过滤）。
-- 报告和检测资料：S = 这家保险公司此刻在这家养殖公司里开了“报告和检测资料”的全部单元（view(widen=True) 后的
-  tx.insurer_units）；只列 unit_ids 含这口塘、且 unit_ids 全在 S 里的。不借用 quality_reports 的列表和 read_scope_sql。
+- 报告和检测资料（塘口和地块，按 UNIT_CATEGORIES）：S = 这家保险公司此刻在这家养殖公司里开了
+  “报告和检测资料”的全部单元（view(widen=True) 后的 tx.insurer_units）；只列 unit_ids 含这口塘、且 unit_ids
+  全在 S 里的。不借用 quality_reports 的列表和 read_scope_sql。
   检测资料只取直接挂在塘上的（scope_level='UNIT'，062 起）：公司级、基地级资料（含“基地级自动含新塘”）一律不给
   保险公司看（用户 2026-11-29 定）；资质证照 / 检测报告 / 其他三类只要是塘级且挂在授权塘上都照常给，列表带 category。
+- 地块土壤化验值（土壤氮磷钾第 3 期 Task 4）：/soil-nutrients 复用 soil_nutrient_reads.latest，
+  范围条件同检测资料。
 - 文件凭据：另开一对身份级路由，不改公司接口的 access-url / download，也不经 media.asset_access。
   凭据 = JSON 的十六进制 + "." + HMAC-SHA256，120 秒，带 kind=INSURER（下载时核对，不对 404）；平台预览时
   凭据里记 as_insurer，下载按它重做判定。下载时核签名、种类、过期（410）、文件、人、保险公司、会话，
@@ -24,6 +27,7 @@ from uuid import UUID
 from fastapi import Request
 from fastapi.responses import FileResponse
 
+from . import soil_nutrient_reads
 from .repository import FarmError, fail
 
 GRANT_SECONDS = 120
@@ -101,12 +105,12 @@ def document_rows(tx, unit_id) -> dict:
     }
 
 
-def _photo_asset(tx, unit_id, asset_id):
+def _photo_asset(_ctx, tx, unit_id, asset_id):
     return tx.one(_PHOTOS.format(extra="AND p.asset_id=%s"), (tx.org, str(unit_id), str(asset_id)))
 
 
-def _document_asset(tx, unit_id, asset_id):
-    if tx.insurer_unit["unit_type"] != "POND":  # 只有塘口有报告和检测资料
+def _document_asset(ctx, tx, unit_id, asset_id):
+    if not ctx.supports(tx, "DOCUMENTS"):  # 单元类型没有“报告和检测资料”（同 /documents 的判断）
         return None
     scope = list(tx.insurer_units)
     only = "AND v.asset_id=%s"
@@ -126,7 +130,7 @@ def _authorize(ctx, request, unit_id, asset_id, as_insurer) -> tuple[str, str]:
     ):
         try:
             found = raw.unit(
-                request, unit_id, category, lambda tx, find=find: {"row": find(tx, unit_id, asset_id)},
+                request, unit_id, category, lambda tx, find=find: {"row": find(ctx, tx, unit_id, asset_id)},
                 as_insurer=as_insurer, **kw,
             )["row"]
         except FarmError as exc:
@@ -208,6 +212,21 @@ def install(router, ctx):
             if not ctx.supports(tx, "DOCUMENTS"):
                 return {"available": False, "reports": [], "lab_documents": []}
             return {"available": True, **document_rows(tx, unit_id)}
+
+        return ctx.unit(request, unit_id, "DOCUMENTS", read, widen=True)
+
+    @router.get("/insurer/units/{unit_id}/soil-nutrients")
+    def insurer_soil_nutrients(request: Request, unit_id: UUID):
+        """地块最近一次土壤化验值（结构 B），归“报告和检测资料”。化验单的范围同 _LAB：
+        塘级（单元级）归属、文件已核验、关联的单元全在 S（widen 后的 tx.insurer_units）里。塘口给“不可用”。"""
+
+        def read(tx):
+            if tx.insurer_unit.get("unit_type") != "FIELD" or not ctx.supports(tx, "DOCUMENTS"):
+                return dict(soil_nutrient_reads.EMPTY, items=[])
+            # 和 _LAB 一样要求资料归属里含这块地，返回的 asset_id 才能经 media/{asset_id}/access 打开
+            mine = ("%s::uuid=ANY(d.unit_ids)", [str(unit_id)])
+            within = list(tx.insurer_units)
+            return soil_nutrient_reads.latest(tx, str(unit_id), visibility=mine, within=within)
 
         return ctx.unit(request, unit_id, "DOCUMENTS", read, widen=True)
 

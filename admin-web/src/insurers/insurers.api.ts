@@ -148,7 +148,7 @@ export const BUILTIN_CATALOG: Catalog = {
     { code: 'AI', label: 'AI 分析和建议', hint: 'AI 水质分析、增氧建议', required: false },
     { code: 'RECORDS', label: '养殖记录', hint: '放苗、投喂、死亡、转塘、捕捞', required: false },
     { code: 'PHOTOS', label: '现场照片', hint: '农事照片', required: false },
-    { code: 'DOCUMENTS', label: '报告和检测资料', hint: '养殖报告、检测报告、资质证照', required: false },
+    { code: 'DOCUMENTS', label: '报告和检测资料', hint: '养殖报告、检测报告、资质证照、地块的土壤化验值', required: false },
     { code: 'WEATHER', label: '天气', hint: '塘或地块所在基地的天气和预报；基地有气象站时还有气象站实测', required: false },
   ],
   presets: [

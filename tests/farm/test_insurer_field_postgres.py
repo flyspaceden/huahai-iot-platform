@@ -52,7 +52,8 @@ def test_field_without_grant_or_category_gets_nothing(ins):  # noqa: F811
     grant(ins, [str(field)], ["PROFILE", "READINGS", "ALERTS", "AI", "RECORDS", "DOCUMENTS"])
     base = f"{PREFIX}/insurer/units/{field}"
     assert data(ins.client.get(base + "/alerts"))["available"] is False  # 第 4 期才有
-    assert data(ins.client.get(base + "/documents"))["available"] is False  # 第 3 期才有
+    documents = data(ins.client.get(base + "/documents"))  # 土壤氮磷钾第 3 期起地块也有报告和检测资料
+    assert documents == {"available": True, "reports": [], "lab_documents": []}
 
 
 def test_weather_carries_station_observed_values(ins, weather_station):  # noqa: F811

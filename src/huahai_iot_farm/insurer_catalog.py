@@ -24,7 +24,7 @@ CATEGORIES: tuple[dict[str, Any], ...] = (
     {"code": "PHOTOS", "label": "现场照片", "required": False,
      "hint": "农事照片"},
     {"code": "DOCUMENTS", "label": "报告和检测资料", "required": False,
-     "hint": "养殖报告、机构检测报告、资质证照、AI 分析报告；可以打开原件"},
+     "hint": "养殖报告、机构检测报告、资质证照、AI 分析报告、地块的土壤化验值；可以打开原件"},
     {"code": "WEATHER", "label": "天气", "required": False,
      "hint": "塘或地块所在基地的天气和预报；基地有气象站时还有气象站实测"},
 )
