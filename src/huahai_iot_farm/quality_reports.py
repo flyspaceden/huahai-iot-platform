@@ -172,19 +172,21 @@ def options(tx):
     require_any(tx, ALL)
     scope, parameters = read_scope_sql(tx, "u")
     units = tx.all(
-        f"""SELECT u.unit_id,u.station_id,u.code,u.name,s.name AS base_name,
+        f"""SELECT u.unit_id,u.station_id,u.unit_type,u.code,u.name,s.name AS base_name,
         z.business_timezone,z.version AS timezone_version FROM farm.production_units u
         JOIN iot.stations s USING(station_id) LEFT JOIN farm.site_settings z
         ON z.organization_id=u.organization_id AND z.station_id=u.station_id
-        WHERE u.organization_id=%s AND u.unit_type='POND' AND ({scope})
+        WHERE u.organization_id=%s AND u.unit_type IN ('POND','FIELD') AND ({scope})
         ORDER BY s.name,u.code,u.unit_id LIMIT 5001""",
         (tx.org, *parameters),
     )
     if len(units) > 5000:
-        fail("DEPENDENCY_NOT_READY", "授权塘目录过多，请先缩小资源范围", 409)
+        fail("DEPENDENCY_NOT_READY", "授权塘口和地块目录过多，请先缩小资源范围", 409)
     for row in units:
+        # 地块只能挂检测资料，养殖报告只适用于塘口
         row.update(
-            can_generate=GENERATE in tx.permissions() and _can_scope(tx, [row["unit_id"]]),
+            can_generate=row["unit_type"] == "POND" and GENERATE in tx.permissions()
+            and _can_scope(tx, [row["unit_id"]]),
             can_edit_lab=LAB_EDIT in tx.permissions() and _can_scope(tx, [row["unit_id"]]),
         )
     stations = tx.all(
@@ -298,6 +300,8 @@ def resolve_scope(tx, body, now=None, *, trusted=False, read=False):
             )
         else:
             unit = tx.resource("unit", body.unit_id)
+        if not unit or unit["unit_type"] != "POND":
+            fail("VALIDATION_FAILED", "养殖报告只适用于塘口", 422)
         setting = tx.one(
             """SELECT business_timezone,version FROM farm.site_settings WHERE organization_id=%s AND
 station_id=%s""",

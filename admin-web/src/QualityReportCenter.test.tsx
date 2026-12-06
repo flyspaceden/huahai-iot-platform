@@ -4,7 +4,7 @@ import { FarmRequestError, type FarmClient } from './api/farm'
 import type { QualityOptions, QualityReport } from './qualityReportTypes'
 
 const permissions = { can_read: true, can_generate: true, can_download: true, can_read_lab: false, can_edit_lab: false, can_read_standards: false, can_configure_standards: false }
-const options: QualityOptions = { unit_options: [{ unit_id: 'pond', can_generate: true, can_edit_lab: true, station_id: 'base', code: '34', name: '34号塘', base_name: '海湾基地', business_timezone: 'Asia/Shanghai', timezone_version: 2 }], batch_options: [], permissions }
+const options: QualityOptions = { unit_options: [{ unit_id: 'pond', unit_type: 'POND', can_generate: true, can_edit_lab: true, station_id: 'base', code: '34', name: '34号塘', base_name: '海湾基地', business_timezone: 'Asia/Shanghai', timezone_version: 2 }], batch_options: [], permissions }
 const report: QualityReport = { report_id: 'report', report_type: 'POND_PERIOD', title: '34号塘养殖报告', unit_id: 'pond', batch_id: null, unit_ids: ['pond'], date_from: '2026-10-01', date_to: '2026-10-20', time_zone: 'Asia/Shanghai', latest_version: 1, pending_update: false, updated_at: '2026-10-20T00:00:00Z' }
 function fixture(custom?: (path: string, method: string, body: unknown) => unknown) {
   const request = vi.fn().mockImplementation(async (path: string, method = 'GET', body?: unknown) => {

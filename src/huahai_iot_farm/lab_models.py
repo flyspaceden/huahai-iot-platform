@@ -53,7 +53,7 @@ class LabSampleV2(m.Input):
     @model_validator(mode="after")
     def fixed_snapshot(self):
         if bool(self.unit_id) == bool(self.batch_id):
-            raise ValueError("每个样本须明确关联一口塘或一个批次")
+            raise ValueError("每个样本须明确关联一口塘、一个地块或一个批次")
         if self.sample.model_fields_set != set(SAMPLE_FIELDS):
             raise ValueError("样本字段快照未完整提交，不能把缺失字段当作清空")
         if len(set(self.dirty_paths)) != len(self.dirty_paths) or any(

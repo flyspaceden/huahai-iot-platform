@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import QualityLabV2Editor from './QualityLabV2Editor'
 import type { FarmClient } from './api/farm'
 import type { QualityOptions } from './qualityReportTypes'
@@ -61,4 +61,28 @@ it('历史版本没有分类时按检测报告显示样本，不借用资料行�
   render(<QualityLabV2Editor {...h.props} original={original} readOnly />)
   expect(screen.getByRole('radio', { name: '检测报告' })).toBeChecked()
   expect(screen.getByText(/样本 1/)).toBeInTheDocument()
+})
+
+it('样本的下拉列出塘口和地块，并带类型', () => {
+  const h = harness()
+  const pond = { ...options.unit_options[0], unit_type: 'POND' }
+  render(<QualityLabV2Editor {...h.props} options={{ ...options, unit_options: [pond, { ...pond, unit_id: id(2), name: '荔枝一区', unit_type: 'FIELD', can_generate: false }] }} />)
+  const select = screen.getByLabelText('样本归属')
+  expect(within(select).getByRole('option', { name: /地块 · .*荔枝一区/ })).toBeInTheDocument()
+  expect(within(select).getByRole('option', { name: '塘口 · 海湾基地 / 34号塘' })).toBeInTheDocument()
+  expect(within(select).getByRole('option', { name: '请选择塘口、地块或明确批次' })).toBeInTheDocument()
+})
+
+it('归属单选的塘口一项：未选写“塘口或地块”，全选地块写“地块”，混选写“塘口和地块”', () => {
+  uploadName = '其他说明.pdf'
+  const h = harness()
+  const pond = { ...options.unit_options[0], unit_type: 'POND' }
+  render(<QualityLabV2Editor {...h.props} options={{ ...options, unit_options: [pond, { ...pond, unit_id: id(2), name: '荔枝一区', unit_type: 'FIELD', can_generate: false }] }} />)
+  fireEvent.click(screen.getByRole('radio', { name: '其他资料' }))
+  fireEvent.click(screen.getByRole('radio', { name: '塘口或地块' }))
+  const choices = screen.getByRole('group', { name: '所属塘口或地块' })
+  fireEvent.click(within(choices).getByRole('checkbox', { name: '地块 · 海湾基地 / 荔枝一区' }))
+  expect(screen.getByRole('radio', { name: '地块' })).toBeChecked()
+  fireEvent.click(within(choices).getByRole('checkbox', { name: '塘口 · 海湾基地 / 34号塘' }))
+  expect(screen.getByRole('radio', { name: '塘口和地块' })).toBeChecked()
 })

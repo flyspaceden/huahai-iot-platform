@@ -20,7 +20,7 @@ class ScopeTx:
 
     def resource(self, kind, identity):
         assert kind == "unit" and identity == UNIT
-        return {"unit_id": UNIT, "station_id": "one-base", "name": "1号塘"}
+        return {"unit_id": UNIT, "unit_type": "POND", "station_id": "one-base", "name": "1号塘"}
 
     def one(self, sql, params):
         assert "farm.site_settings" in sql

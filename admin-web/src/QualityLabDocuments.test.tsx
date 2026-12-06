@@ -38,7 +38,7 @@ it('仅资料编辑权限也可读必要字段和原件，不开放生产或通�
 })
 it('只选塘和原件即可直接引用，不填猜测采样时间或增加复核门禁', async () => {
   const h = fixture(); render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); expect(screen.getByText('上传后将直接引用到各样本所选塘／批次的报告中。')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); expect(screen.getByText('上传后将直接引用到各样本所选塘口／批次的养殖报告中（地块样本不进养殖报告）。')).toBeVisible()
   fireEvent.change(screen.getByLabelText('样本归属'), { target: { value: 'UNIT:pond' } }); fireEvent.click(screen.getByRole('button', { name: '选择合成检测原件' })); expect(screen.getByRole('button', { name: '选择合成检测原件' })).toHaveAttribute('data-purpose', 'LAB_REPORT')
   fireEvent.click(screen.getByRole('button', { name: '保存并引用' })); await waitFor(() => expect(h.request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1))
   const body = h.request.mock.calls.find(([, method]) => method === 'POST')![2]
@@ -99,7 +99,7 @@ it('原件入口只用服务端can_open_original，不凭编辑功能推定历�
 it('基地共享只读塘列入资料筛选，上传对象只列明确可编辑的塘', async () => {
   const h = fixture(), readOnly = { ...options.unit_options[0], unit_id: 'read-only', name: '35号塘', can_generate: false, can_edit_lab: false }
   render(<QualityLabDocuments userId="user" client={h.client} company="A" options={{ ...options, unit_options: [...options.unit_options, readOnly] }} onPendingChange={vi.fn()} />)
-  await screen.findByRole('button', { name: '查看资料' }); expect(within(screen.getByLabelText('检测资料塘口')).getByRole('option', { name: '海湾基地 / 35号塘' })).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); expect(within(screen.getByLabelText('样本归属')).queryByRole('option', { name: '海湾基地 / 35号塘' })).not.toBeInTheDocument()
+  await screen.findByRole('button', { name: '查看资料' }); expect(within(screen.getByLabelText('检测资料塘口或地块')).getByRole('option', { name: '海湾基地 / 35号塘' })).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: '上传检测资料' })); expect(within(screen.getByLabelText('样本归属')).queryByRole('option', { name: '海湾基地 / 35号塘' })).not.toBeInTheDocument()
 })
 it('具全局资料编辑功能仍按目标级can_edit_lab隐藏只读塘资料更正', async () => {
   const h = fixture((path, method) => path.endsWith('/lab-documents/doc') && method === 'GET' ? { ...original, can_open_original: true, permissions: { ...flags, can_read_lab: true, can_edit_lab: false } } : undefined)
@@ -119,7 +119,7 @@ it('旧准确时刻在基地时区缺失时仍原样保留，不因显示UTC而�
 it.each(['RETAIN', 'REASSIGN'])('旧批次缺当前chooser仍按新详情授权%s，更正不借目录缺失推无权', async mode => {
   const oldBatch = 'cancelled', saved: unknown[] = [], snapshot = { ...original, document: { ...original.document, unit_id: null, batch_id: oldBatch }, version: { ...original.version, unit_id: null, batch_id: oldBatch } }
   const h = fixture((path, method, body) => { if (path.endsWith('/lab-documents/doc') && method === 'GET') return snapshot; if (method === 'POST') saved.push(body) })
-  render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />); await edit(); expect(screen.getByLabelText('所属批次')).toHaveValue(oldBatch); expect(screen.getByRole('option', { name: '保留原批次关联（待核）' })).toBeInTheDocument(); if (mode === 'RETAIN') fireEvent.change(screen.getByLabelText('资料状态'), { target: { value: 'INACTIVE' } }); else { fireEvent.change(screen.getByLabelText('关联对象'), { target: { value: 'UNIT' } }); fireEvent.change(screen.getByLabelText('所属塘'), { target: { value: 'pond' } }) } fireEvent.change(screen.getByLabelText('更正原因'), { target: { value: '原批次关联需核对，先停用' } }); fireEvent.click(screen.getByRole('button', { name: '保存更正' })); await waitFor(() => expect(saved).toHaveLength(1)); expect(saved[0]).toMatchObject(mode === 'RETAIN' ? { batch_id: oldBatch, unit_id: null, status: 'INACTIVE' } : { batch_id: null, unit_id: 'pond', status: 'ACTIVE' })
+  render(<QualityLabDocuments userId="user" client={h.client} company="A" options={options} onPendingChange={vi.fn()} />); await edit(); expect(screen.getByLabelText('所属批次')).toHaveValue(oldBatch); expect(screen.getByRole('option', { name: '保留原批次关联（待核）' })).toBeInTheDocument(); if (mode === 'RETAIN') fireEvent.change(screen.getByLabelText('资料状态'), { target: { value: 'INACTIVE' } }); else { fireEvent.change(screen.getByLabelText('关联对象'), { target: { value: 'UNIT' } }); fireEvent.change(screen.getByLabelText('所属塘口或地块'), { target: { value: 'pond' } }) } fireEvent.change(screen.getByLabelText('更正原因'), { target: { value: '原批次关联需核对，先停用' } }); fireEvent.click(screen.getByRole('button', { name: '保存更正' })); await waitFor(() => expect(saved).toHaveLength(1)); expect(saved[0]).toMatchObject(mode === 'RETAIN' ? { batch_id: oldBatch, unit_id: null, status: 'INACTIVE' } : { batch_id: null, unit_id: 'pond', status: 'ACTIVE' })
 })
 
 it.each(['current', 'historical'])('资料%s按独立列保留原文与登记单位，不把8µg/kg拼成双份', async mode => {
@@ -143,4 +143,14 @@ it('列表显示分类、归属与过期，按分类筛选请求带 category', a
   expect(within(rows[1]).getByText('检测报告')).toBeVisible(); expect(within(rows[1]).getByText('本塘')).toBeVisible()
   fireEvent.change(screen.getByLabelText('检测资料分类'), { target: { value: 'QUALIFICATION' } })
   await waitFor(() => expect(h.request.mock.calls.some(([path]) => String(path).includes('category=QUALIFICATION'))).toBe(true))
+})
+
+it('旧版编辑器的单元下拉与新版一致：所属塘口或地块、带类型、空选项请选择塘口或地块', async () => {
+  const h = fixture(), typed = { ...options, unit_options: [{ ...options.unit_options[0], unit_type: 'POND' }, { ...options.unit_options[0], unit_id: 'field', name: '荔枝一区', unit_type: 'FIELD', can_generate: false }] }
+  render(<QualityLabDocuments userId="user" client={h.client} company="A" options={typed} onPendingChange={vi.fn()} />); await edit()
+  const select = screen.getByLabelText('所属塘口或地块')
+  expect(within(select).getByRole('option', { name: '请选择塘口或地块' })).toBeInTheDocument()
+  expect(within(select).getByRole('option', { name: '塘口 · 海湾基地 / 34号塘' })).toBeInTheDocument()
+  expect(within(select).getByRole('option', { name: '地块 · 海湾基地 / 荔枝一区' })).toBeInTheDocument()
+  expect(within(screen.getByLabelText('关联对象')).getByRole('option', { name: '塘口或地块' })).toBeInTheDocument()
 })
