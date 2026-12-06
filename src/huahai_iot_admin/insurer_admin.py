@@ -252,27 +252,9 @@ def _display_phone(member: Any) -> Any:
     return member
 
 
-def install_insurer_routes(
-    app, *, repository, clock, authenticated_dependency, write_dependency, success, api_error, record_event
-) -> None:
-    store = (
-        PostgresInsurerStore(repository)
-        if callable(getattr(repository, "_protected_rpc", None))
-        else repository
-    )
-
-    def rpc(method_name: str, /, *args):
-        method = getattr(store, method_name, None)
-        if method is None:
-            raise api_error(503, "INSURER_ACCESS_UNAVAILABLE", "当前环境不支持此操作。")
-        try:
-            return method(*args)
-        except MetadataRepositoryError as exc:
-            status, message = _ERRORS.get(exc.reason_code, (exc.status_code, "请求未完成，请刷新后重试。"))
-            raise api_error(status, exc.reason_code, message) from exc
-
-    def invalid(message: str = _VALIDATION_MESSAGE):
-        return api_error(422, "VALIDATION_FAILED", message)
+def platform_write_helpers(*, clock, api_error, record_event):
+    """只平台超管的后台接口共用（保险公司、作物管理）：
+    先判平台超管、取 Idempotency-Key、生成 command_value。"""
 
     def require_platform(request: Request, principal, action: str) -> None:
         if SystemRole.PLATFORM_SUPER_ADMIN in effective_user(principal.user, clock()).roles:
@@ -318,6 +300,35 @@ def install_insurer_routes(
                 "user_agent_hash": user_agent_hash(request.headers.get("user-agent")),
             },
         }
+
+    return require_platform, idempotency_key, command_value
+
+
+def install_insurer_routes(
+    app, *, repository, clock, authenticated_dependency, write_dependency, success, api_error, record_event
+) -> None:
+    store = (
+        PostgresInsurerStore(repository)
+        if callable(getattr(repository, "_protected_rpc", None))
+        else repository
+    )
+
+    def rpc(method_name: str, /, *args):
+        method = getattr(store, method_name, None)
+        if method is None:
+            raise api_error(503, "INSURER_ACCESS_UNAVAILABLE", "当前环境不支持此操作。")
+        try:
+            return method(*args)
+        except MetadataRepositoryError as exc:
+            status, message = _ERRORS.get(exc.reason_code, (exc.status_code, "请求未完成，请刷新后重试。"))
+            raise api_error(status, exc.reason_code, message) from exc
+
+    def invalid(message: str = _VALIDATION_MESSAGE):
+        return api_error(422, "VALIDATION_FAILED", message)
+
+    require_platform, idempotency_key, command_value = platform_write_helpers(
+        clock=clock, api_error=api_error, record_event=record_event
+    )
 
     def grant_body(payload: GrantRequest) -> dict[str, Any]:
         try:
