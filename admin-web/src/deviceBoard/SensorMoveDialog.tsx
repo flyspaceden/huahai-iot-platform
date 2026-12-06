@@ -131,7 +131,7 @@ export default function SensorMoveDialog({ client, org, device, canSync = true, 
         <form id={formId} className="board-form" onSubmit={e => void submit(e)} noValidate>
           {!units.length
             ? <EmptyState title="这个基地没有别的塘" description="探头只能在同一个基地里换塘。" compact />
-            : <Select label="换到哪口塘" disabled={locked} value={unitId} placeholder="请选择塘" onChange={e => { setUnitId(e.target.value); setGatewayId(''); setBusId(device.bus_id ?? '') }}
+            : <Select label="换到哪口塘或哪块地" disabled={locked} value={unitId} placeholder="请选择塘口或地块" onChange={e => { setUnitId(e.target.value); setGatewayId(''); setBusId(device.bus_id ?? '') }}
               options={units.map(u => ({ value: u.unit_id, label: u.name || u.code }))} />}
           {unitId && (boxes.length
             ? <Select label="接到哪个盒子" disabled={locked} value={target?.gateway_id ?? ''} placeholder="请选择盒子" onChange={e => { setGatewayId(e.target.value); setBusId(device.bus_id ?? '') }}

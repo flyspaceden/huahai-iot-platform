@@ -257,7 +257,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
       <form id={formId} className="board-form" onSubmit={submit} noValidate>
         {!targets.length
           ? <EmptyState title={install ? '这个基地没有可用的塘' : '这个基地没有别的塘'} description={install ? '盒子只能装到它所属基地里的塘。' : '盒子只能在同一个基地里换塘。'} compact />
-          : <Select label={install ? '装到哪口塘' : '搬到哪口塘'} value={unitId} placeholder="请选择塘" onChange={e => setUnitId(e.target.value)}
+          : <Select label={install ? '装到哪口塘或哪块地' : '搬到哪口塘或哪块地'} value={unitId} placeholder="请选择塘口或地块" onChange={e => setUnitId(e.target.value)}
             options={targets.map(u => ({ value: u.unit_id, label: u.name }))} />}
         <TextField label={install ? '装好的时间' : '搬过去的时间'} type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} />
         <fieldset className="board-choices device-move__probes">

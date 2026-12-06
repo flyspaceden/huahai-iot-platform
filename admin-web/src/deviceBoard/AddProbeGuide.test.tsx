@@ -77,7 +77,7 @@ it('第 1 步选塘后只列这口塘的盒子；没有盒子时提示先加盒�
   const onAddBox = vi.fn()
   pond.current.gateways = []
   render(<AddProbeGuide user={user} onAddBox={onAddBox} />)
-  expect(stepOf()).toContain('选塘和盒子')
+  expect(stepOf()).toContain('选塘口或地块和盒子')
   fireEvent.change(await screen.findByLabelText('塘口'), { target: { value: 'u1' } })
   expect(await screen.findByText('这口塘还没有盒子')).toBeInTheDocument()
   expect(screen.getByText(/先给这口塘加盒子/)).toBeInTheDocument()
@@ -131,7 +131,7 @@ it('带进来的基地不在授权范围：提示并回到第 1 步', async () =
   stations.mockResolvedValue([])
   render(<AddProbeGuide user={user} preset={{ mode: 'probes', stationId: 'st-x', unitId: 'u1', gatewayId: 'gw-1' }} />)
   expect(await screen.findByText(/找不到这个盒子所在的基地/)).toBeInTheDocument()
-  expect(stepOf()).toContain('选塘和盒子')
+  expect(stepOf()).toContain('选塘口或地块和盒子')
 })
 
 const resumeCard = () => screen.findByRole('group', { name: '上次加探头还没做完' })
@@ -193,7 +193,7 @@ it('从设备中心带盒子进来（或地址栏残留盒子）而本机有上�
   const box = screen.getByRole('group', { name: '当前盒子' })
   expect(box).toHaveTextContent('当前盒子：1号塘设备柜（1号塘）')
   fireEvent.click(within(box).getByRole('button', { name: '换一个盒子' }))
-  expect(stepOf()).toContain('选塘和盒子')
+  expect(stepOf()).toContain('选塘口或地块和盒子')
 })
 
 it('选“加一只新探头”：清掉引导与嵌入流程的进度，从第 1 步开始，公司 / 基地 / 塘 / 盒子按上次的盒子预填', async () => {
@@ -206,7 +206,7 @@ it('选“加一只新探头”：清掉引导与嵌入流程的进度，从第 
   fireEvent.click(within(await resumeCard()).getByRole('button', { name: /^加一只新探头/ }))
   expect(guideSaved()).toBe(false)
   expect(sessionStorage.getItem(TASK_KEY)).toBeNull()
-  expect(stepOf()).toContain('选塘和盒子')
+  expect(stepOf()).toContain('选塘口或地块和盒子')
   expect(screen.queryByRole('group', { name: '上次加探头还没做完' })).not.toBeInTheDocument()
   expect(await screen.findByLabelText(/^基地/)).toHaveValue('st-1')
   expect(screen.getByLabelText('塘口')).toHaveValue('u1')
@@ -308,7 +308,7 @@ it('手改的地址（塘或盒子与基地对不上、基地不属于地址栏�
   window.history.replaceState(null, '', '/?workspace=add-probe&station_id=st-1&unit_id=u1&gateway_id=gw-9')
   const first = render(<AddProbeGuide user={user} preset={presetFromLocation(window.location.search)} />)
   expect(await screen.findByRole('alert')).toHaveTextContent('地址里的塘或盒子与基地对不上，已忽略')
-  expect(stepOf()).toContain('选塘和盒子')
+  expect(stepOf()).toContain('选塘口或地块和盒子')
   const q = new URLSearchParams(window.location.search)
   expect(q.get('gateway_id')).toBeNull()
   expect(q.get('unit_id')).toBeNull()

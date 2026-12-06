@@ -1,0 +1,6 @@
+/* 基地气象站：选基地、勾测点、填原因。 */
+.station-weather-sources .ds-field{max-width:480px}
+.station-weather-sources form{margin-top:var(--sp-16);display:grid;gap:var(--sp-12)}
+.station-weather-sources fieldset{display:grid;gap:var(--sp-8);border:0;padding:0;margin:0;min-width:0}
+.station-weather-sources legend{font-weight:600;margin-bottom:var(--sp-8);padding:0}
+.station-weather-sources fieldset>p{margin:0}
