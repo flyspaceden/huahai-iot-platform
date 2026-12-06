@@ -53,6 +53,23 @@ def nutrient_code(name: str) -> str | None:
     return _ALIAS_CODE.get(text) if text is not None else None
 
 
+# 地块的土壤化验正式保存时必须有日期：报告按采样日期取数，没有日期的化验单进不了报告
+FIELD_SAMPLE_DATE_MESSAGE = "地块的土壤化验要填采样日期或报告日期"
+_SAMPLE_DATE_KEYS = ("sample_date", "sampled_at", "report_date")
+
+
+def requires_field_sample_date(unit_type, sample, results) -> bool:
+    """地块样本里有认得出的氮磷钾项目、却没有采样日期、采样时刻和报告日期中的任何一个时返回 True。
+
+    unit_type 必须由调用方从数据库读出，不能用前端传来的值；sample、results 为 JSON 形式的字典和列表。
+    """
+    if unit_type != "FIELD":
+        return False
+    if any((sample or {}).get(key) for key in _SAMPLE_DATE_KEYS):
+        return False
+    return any(isinstance(row, dict) and nutrient_code(row.get("name")) for row in results or ())
+
+
 def unit_ok(unit: str | None) -> bool:
     """单位是否为 mg/kg（几种常见写法都认）。"""
     if not isinstance(unit, str):

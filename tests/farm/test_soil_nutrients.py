@@ -42,3 +42,16 @@ def test_pick_and_items():
     assert (p["grade"], p["hint"], p["value_text"]) == (2, "磷含量充足", "22.5")
     assert (k["value_text"], k["grade"], k["hint"]) == (None, None, "这次化验没有这一项")
     assert "kg/亩" not in json.dumps([n, p, k], ensure_ascii=False)
+
+
+def test_requires_field_sample_date():
+    from huahai_iot_farm.soil_nutrients import requires_field_sample_date
+
+    npk, other = [{"name": "有效磷"}], [{"name": "pH"}]
+    empty = {"sample_date": None, "sampled_at": None, "report_date": None}
+    assert requires_field_sample_date("FIELD", empty, npk)
+    assert not requires_field_sample_date("FIELD", {**empty, "sampled_at": "2026-12-01T08:00:00+08:00"}, npk)
+    assert not requires_field_sample_date("FIELD", {**empty, "report_date": "2026-12-01"}, npk)
+    assert not requires_field_sample_date("FIELD", empty, other)
+    assert not requires_field_sample_date("POND", empty, npk)
+    assert not requires_field_sample_date(None, empty, npk)
