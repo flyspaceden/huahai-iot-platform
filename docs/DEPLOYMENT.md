@@ -2970,7 +2970,7 @@ SQL
 
 | 迁移 | 内容 | 回退 |
 |---|---|---|
-| `081_field_device_context.sql` | 平台作物清单 `farm.crops`（内置荔枝 / 龙眼 / 圣女果 / 沉香）和平台函数 `admin_rpc.crop_list / crop_create / crop_update / crop_delete`（只授 `huahai_admin_login`，只平台超管能用）；地块档案 `farm.field_profiles` 和修改记录 `farm.field_profile_events`（强制行级安全）；设备登记四个函数（`farm.pond_admin_unit`、`admin_rpc.pond_options`、`farm.pond_point_options`、`farm.pond_gateway_relations`）从只认塘口放开到塘口和地块 | `rollback/081_field_device_context_down.sql`（**删表：地块档案、修改记录和后台新加的作物全部丢掉**，重新执行 081 后作物只剩内置四种；审计日志保留） |
+| `081_field_device_context.sql` | 平台作物清单 `farm.crops`（内置荔枝 / 龙眼 / 圣女果 / 沉香）和平台函数 `admin_rpc.crop_list / crop_create / crop_update / crop_delete`（只授 `huahai_admin_login`，只平台超管能用）；地块档案 `farm.field_profiles` 和修改记录 `farm.field_profile_events`（强制行级安全）；设备登记四个函数（`farm.pond_admin_unit`、`admin_rpc.pond_options`、`farm.pond_point_options`、`farm.pond_gateway_relations`）从只认塘口放开到塘口和地块 | `rollback/081_field_device_context_down.sql`（删表；**还有地块档案、修改记录、后台新加的作物或被停用的内置作物时拒绝执行**，要回退得先导出备份并清掉，见 16.11.4；审计日志保留） |
 | `082_station_weather_rows.sql` | `farm.station_weather_rows(uuid,bigint,bigint,integer[])`：按基地读气象站读数（不绑定报告任务），公司侧和保险侧的“气象实测”用它 | `rollback/082_station_weather_rows_down.sql`（只删函数） |
 | `083_ai_report_fields.sql` | 重写 079 的两个函数：`farm.ai_report_scope_units`（可出报告的范围从“塘”变成“塘或地块”）、`farm.ai_report_context`（每个单元多带类型、作物、土壤质地、田间持水量） | `rollback/083_ai_report_fields_down.sql`（两个函数还原为 079 原文；已出的含地块的报告留着，仍能看） |
 
@@ -3057,22 +3057,33 @@ psql -X -d huahai_iot -Atc "SELECT x.code, e->>'unit' AS catalog_unit, x.unit AS
 ```bash
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/083_ai_report_fields_down.sql
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/082_station_weather_rows_down.sql
-# 081 回退前先把登记在地块上的盒子移到塘口或作废登记（见下）
+# 081 回退前：先把登记在地块上的盒子移到塘口或作废登记（见下）
+# 以 huahai_owner（或超级用户）执行下面所有语句：地块档案两张表强制行级安全，普通角色导出、计数都看不全
+psql -X -d huahai_iot -Atc "SELECT (SELECT count(*) FROM farm.field_profiles), (SELECT count(*) FROM farm.field_profile_events), (SELECT count(*) FROM farm.crops WHERE NOT builtin OR status <> 'ACTIVE')"
+# 三个数都是 0 → 直接执行最后的 081 回退；任何一个不是 0 → 081 回退会拒绝。要回退必须先问用户，同意丢掉这些数据后：
+#   a) 导出备份（三份都要；确认文件非空、行数和上面的计数一致）
+TS=$(date +%Y%m%d%H%M)
+psql -X -d huahai_iot -Atc "COPY (SELECT p.*, c.name AS crop_name FROM farm.field_profiles p JOIN farm.crops c USING (crop_code)) TO STDOUT WITH CSV HEADER" > /root/field_profiles_$TS.csv
+psql -X -d huahai_iot -Atc "COPY (SELECT * FROM farm.field_profile_events ORDER BY event_id) TO STDOUT WITH CSV HEADER" > /root/field_profile_events_$TS.csv
+psql -X -d huahai_iot -Atc "COPY (SELECT * FROM farm.crops ORDER BY sort_order, crop_code) TO STDOUT WITH CSV HEADER" > /root/crops_$TS.csv
+#   b) 清掉：修改记录和地块档案清空、后台新加的作物删掉、停用的内置作物恢复启用
+psql -X -v ON_ERROR_STOP=1 -d huahai_iot -c "BEGIN; TRUNCATE farm.field_profile_events, farm.field_profiles; DELETE FROM farm.crops WHERE NOT builtin; UPDATE farm.crops SET status='ACTIVE' WHERE builtin AND status<>'ACTIVE'; COMMIT;"
 PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/081_field_device_context_down.sql
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('farm.crops'), to_regclass('farm.field_profiles')"   # t | 空 | 空
 ```
 
 - **083 回退**要以超级用户或 `huahai_owner` 执行（要改属主为 `huahai_owner` 的函数）；079 已回退时它拒绝执行（无事可做）。
   回退后已出的含地块的报告仍在、仍能看；只有地块、没有在用塘的基地不再出新报告。
-- **081 回退会拒绝执行**的三种情形：
+- **081 回退会拒绝执行**的四种情形（都在同一个事务里检查，拒绝时什么都不改）：
   1. 执行角色既不是超级用户也没有 BYPASSRLS（守卫读的表都强制行级安全，普通角色看不全）——用 `huahai_owner`；
   2. 083 还在（有 081 之外的函数引用地块档案或作物清单）——先回退 083；
-  3. 有盒子当前登记在地块上——先在后台把这些盒子移到塘口或作废登记，否则回退后它们会从设备登记的各个入口消失。报错信息里列了盒子编号。
-- **081 回退不会因为地块档案或作物有数据而拒绝**：只要上面三条都过了，它就把地块档案、修改记录、后台新加的作物连表删掉。
-  要保留的话，回退前先存一份：
-  `psql -X -d huahai_iot -Atc "COPY (SELECT p.*, c.name AS crop_name FROM farm.field_profiles p JOIN farm.crops c USING (crop_code)) TO STDOUT WITH CSV HEADER" > /root/field_profiles_$(date +%Y%m%d%H%M).csv`（以超级用户或 BYPASSRLS 角色），
-  `farm.crops` 同样存一份。地块本身（`farm.production_units` 里 `unit_type='FIELD'` 的行）不删，回退后只是不能再登记设备、没有作物。
-- 回退 081 后再执行 081：作物只剩内置四种、所有地块档案为空，要重新填。
+  3. 有盒子当前登记在地块上——先在后台把这些盒子移到塘口或作废登记，否则回退后它们会从设备登记的各个入口消失。报错信息里列了盒子编号；
+  4. 还有要保留的数据：地块档案（`farm.field_profiles`）或修改记录（`farm.field_profile_events`）有任何一行，或作物清单里有后台新加的作物、
+     有被停用的内置作物（重新执行 081 会把它恢复启用）。报错信息里写了档案和修改记录的条数、这些作物的编号和名字。
+     **没有跳过开关**（照 078“还有 AI 报告文件”的先例）：确认不要这些数据时，按上面代码块里 a) 导出备份、b) 清掉，再重新执行 081 回退。
+     清空用 `TRUNCATE`（修改记录只追加，逐行删除会被拒绝）；内置作物不能删，只把状态改回启用。
+- 地块本身（`farm.production_units` 里 `unit_type='FIELD'` 的行）不删，回退后只是不能再登记设备、没有作物。
+- 回退 081 后再执行 081：作物只剩内置四种、所有地块档案为空；要恢复时照备份的 CSV 重新在后台填（作物先在作物管理里加回来）。
 
 #### 16.11.5 本地测试（发布前）
 

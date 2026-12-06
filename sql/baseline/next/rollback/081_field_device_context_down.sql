@@ -4,8 +4,8 @@
 -- admin_rpc.crop_list / crop_create / crop_update / crop_delete 与内部的 crop_json / crop_write_audit、
 -- 计数函数 farm.crop_field_counts()；删表
 -- farm.field_profile_events、farm.field_profiles（连同其上的策略），再删作物清单 farm.crops 与触发器函数
--- farm.field_profiles_require_field()、farm.crops_guard()。地块档案和后台新加的作物随表删除，重新执行 081 后
--- 地块档案为空、作物清单只剩内置四种。审计日志与幂等记录（iot.audit_logs、iam.idempotency_requests）里
+-- farm.field_profiles_require_field()、farm.crops_guard()。只在这些表里已没有需保留的数据时才删
+-- （见下面的数据守卫），重新执行 081 后地块档案为空、作物清单只剩内置四种。审计日志与幂等记录（iot.audit_logs、iam.idempotency_requests）里
 -- crop.* 的行保留不动。
 -- 拒绝执行的情形：
 --   · 执行角色既不是超级用户也没有 BYPASSRLS：下面两个守卫读的 iot.gateways、iot.stations、farm.production_units
@@ -14,6 +14,9 @@
 --     → 先回退它们；
 --   · 有盒子当前登记或部署在地块上（farm.collection_pond_assignment 当前解析到 FIELD 单元）→ 先把这些盒子移到塘口
 --     或作废登记，否则回退后这些盒子会从设备登记的各个入口消失。
+--   · 还有地块档案、地块档案修改记录、后台新加的作物，或有内置作物被停用 → 回退会删掉这些数据（重新执行 081
+--     也会把停用的内置作物恢复启用），所以不设跳过开关、直接拒绝；确认不要时先按部署说明 §16.11.4 导出备份并清掉，
+--     再重新执行本脚本。
 -- 回退顺序：先回代码（后台 / 小程序不再给地块调设备登记和地块档案），再执行本脚本。
 -- 不涉及历史投影函数指纹契约。可重复执行（081 未执行时只把四个函数重写为同一原文）。
 BEGIN;
@@ -66,6 +69,34 @@ BEGIN
   IF boxes IS NOT NULL THEN
     RAISE EXCEPTION '081 回退被拒绝：这些盒子当前登记在地块上（%），先把盒子移到塘口或作废登记', boxes
       USING ERRCODE = '55000';
+  END IF;
+END $$;
+
+-- 数据守卫：还有地块档案、修改记录、后台新加的作物或被停用的内置作物时拒绝（照 078“还有 AI 报告文件”的先例，
+-- 不设跳过开关）。必须放在执行角色守卫之后：两张地块档案表强制行级安全，看不全会读成 0 条。
+-- 081 未执行时表不存在，用 to_regclass 判断后再读（PL/pgSQL 语句按需才解析），脚本仍可重复执行。
+-- 确认不要这些数据时的做法见部署说明 §16.11.4：先导出备份，再清空修改记录和地块档案、删掉后台新加的作物、
+-- 把内置作物恢复启用，然后重新执行本脚本。
+DO $$
+DECLARE
+  profiles bigint := 0;
+  events bigint := 0;
+  crops text;
+BEGIN
+  IF to_regclass('farm.field_profiles') IS NOT NULL THEN
+    SELECT count(*) INTO profiles FROM farm.field_profiles;
+  END IF;
+  IF to_regclass('farm.field_profile_events') IS NOT NULL THEN
+    SELECT count(*) INTO events FROM farm.field_profile_events;
+  END IF;
+  IF to_regclass('farm.crops') IS NOT NULL THEN
+    SELECT string_agg(c.crop_code || ' ' || c.name || CASE WHEN c.builtin THEN '（内置，已停用）' ELSE '' END,
+                      '、' ORDER BY c.sort_order, c.crop_code)
+      INTO crops FROM farm.crops c WHERE NOT c.builtin OR c.status <> 'ACTIVE';
+  END IF;
+  IF profiles > 0 OR events > 0 OR crops IS NOT NULL THEN
+    RAISE EXCEPTION '081 回退被拒绝：还有地块档案 % 条、修改记录 % 条、需保留的作物（%）；回退会把它们一并删掉。确认不要时先按部署说明 §16.11.4 导出备份，再清空修改记录和地块档案、删掉后台新加的作物、把内置作物恢复启用，然后重新回退',
+      profiles, events, coalesce(crops, '无') USING ERRCODE = '55000';
   END IF;
 END $$;
 

@@ -16,7 +16,7 @@
 --   新表（farm 模式，属主 huahai_owner；行级安全、属主、授权照 farm.unit_profile_revisions 这一类公司内表：
 --   REVOKE PUBLIC，开启并强制行级安全，策略 company_boundary = organization_id = farm.company()）：
 --   farm.field_profiles              一个地块一行：PK(organization_id, unit_id)，外键 → farm.production_units；
---                                    crop_code → farm.crops(crop_code)（默认 RESTRICT：有地块在用的作物删不掉），
+--                                    crop_code → farm.crops(crop_code)（ON DELETE RESTRICT：有地块在用的作物删不掉），
 --                                    名字一律从 farm.crops 取（没有 crop_name 列）；
 --                                    soil_texture 可空，∈ SAND / LOAM / CLAY；
 --                                    field_capacity_pct numeric(5,2) 可空，(0, 100]（按体积含水率填）；
