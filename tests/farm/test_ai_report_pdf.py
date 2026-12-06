@@ -20,6 +20,17 @@ def payload():
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
+def ponds_only(payload):
+    """去掉夹具里的两个地块（二期加的），得到一期那样只有塘口的快照。"""
+    for key in ("soil", "field_notes"):
+        payload.pop(key, None)
+    fields = {u["key"] for u in payload["units"] if u.get("type") == "FIELD"}
+    payload["units"] = [u for u in payload["units"] if u["key"] not in fields]
+    rows = payload["completeness"]["rows"]
+    payload["completeness"]["rows"] = [r for r in rows if r["key"] not in fields]
+    return payload
+
+
 def text_of(path):
     with pdfplumber.open(str(path)) as pdf:
         return "".join(page.extract_text() or "" for page in pdf.pages)
@@ -43,6 +54,7 @@ def test_insurer_and_company_versions_differ_only_in_party_and_number(tmp_path, 
 
 
 def test_closed_sections_vanish_and_missing_data_is_said(tmp_path, payload):
+    ponds_only(payload)
     for key in ("alerts", "records", "photos"):
         payload.pop(key)
     payload["weather"] = None
@@ -96,6 +108,7 @@ def test_file_is_exclusive_and_removed_on_error(tmp_path, payload, monkeypatch):
 
 
 def test_withheld_sections_leave_no_numbering_gap_or_weather_traces(tmp_path, payload):
+    ponds_only(payload)
     payload.pop("alerts")
     payload.pop("weather")
     # 天气不开放时 AI 一节也按去掉天气后的数据重新挑（严重天气句不再出现）
@@ -153,6 +166,7 @@ def test_weather_mean_temperature_tile_and_rain_gauge_resolution_note(tmp_path, 
 
 
 def test_base_without_weather_station(tmp_path, payload):
+    ponds_only(payload)
     payload["weather"] = None
     payload["completeness"]["rows"] = [r for r in payload["completeness"]["rows"] if r["key"] != "weather"]
     payload["missing"] = ["本基地无气象站"]
@@ -302,3 +316,18 @@ def test_no_candidates_keeps_nothing_to_list_wording(tmp_path, payload):
     assert "本期无可列出的结论。" in flat and "本期无可列出的风险提示。" in flat
     assert "第一节小结和第六节风险提示本期都无可列出的内容。" in flat
     assert "未能生成" not in flat
+
+
+def render_text(tmp_path, payload):
+    path = render_to(tmp_path, payload, f"t{len(list(tmp_path.iterdir()))}.pdf")
+    return text_of(path).replace("\n", "")
+
+
+def test_pdf_has_soil_section_and_pond_only_report_is_unchanged(tmp_path, payload):
+    text = render_text(tmp_path, payload)
+    assert "承保塘口和地块一览" in text and "土壤监测" in text and "地块预警尚未开通" in text
+    for key in ("soil", "field_notes"):
+        payload.pop(key)
+    payload["units"] = [u for u in payload["units"] if u["type"] == "POND"]
+    text = render_text(tmp_path, payload)
+    assert "土壤监测" not in text and "承保塘口一览" in text

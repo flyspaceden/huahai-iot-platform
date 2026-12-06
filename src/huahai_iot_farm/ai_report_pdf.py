@@ -2,7 +2,8 @@
 
 只排版，不取数、不计算、不调用模型；快照里的数值已是显示用的字符串，原样写出。
 保险公司版和公司版用同一份快照，只有“报送单位”和“报告编号”不同。
-版式对照样稿 ⑨⑩⑪（设计稿 §6.3–§6.5）。
+版式对照样稿 ⑨⑩⑪（设计稿 §6.3–§6.5）；地块部分对照样稿 ④⑤ 和 FIG4（二期 Task 10）。
+没有地块的报告（快照里没有 soil、units 里没有 FIELD）排出来与只有塘口时完全相同。
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from reportlab.platypus import (
 from .ai_report_charts import completeness_chart, line_charts, weather_chart, wind_rose_chart
 from .ai_report_llm import restore_names
 from .ai_report_periods import TITLES, Period, period_label
-from .ai_report_standards import DISCLAIMER, DO_FLOOR, DO_MOST, NOTES
+from .ai_report_standards import DISCLAIMER, DO_FLOOR, DO_MOST, NOTES, SOIL_NOTES, STANDARDS
 
 TEMPLATE_VERSION = "ai-report-template-v3"
 VARIANTS = ("INSURER", "COMPANY")
@@ -59,6 +60,9 @@ UNAVAILABLE = "未能生成，请以各节实测数据为准。"
 # 每条结论前的标记：模型挑的 / 程序列的（严重项必列、模型没开或失败时的兜底）
 SOURCE_TAGS = {"AI": "AI 挑选", "SYSTEM": "系统生成"}
 DISEASE_NOTE = "病害风险提示没有国家或行业标准的判定依据。"
+# 地块预警还没开：一览表“本期预警”一格
+FIELD_ALERTS_OFF = "未开通"
+NO_SOIL_PROFILE = "未填土壤质地，只列实测值"
 
 # 颜色照样稿：墨色正文、灰色次要字、浅灰底的表头和数字卡片、蓝色 AI 标记
 INK = colors.HexColor("#0F1B23")
@@ -242,10 +246,13 @@ class _Story:
     def add(self, *items):
         self.flow.extend(items)
 
-    def section(self, title: str) -> int:
-        self.sections += 1
+    def section(self, title: str, part: str | None = None) -> int:
+        """part 为“甲”“乙”时排成“四（甲）、……”“四（乙）、……”：乙不另占节号。"""
+        if part != "乙":
+            self.sections += 1
         self.flow.append(CondPageBreak(110))
-        self.flow.append(_p(f"{CHINESE_NUMBERS[self.sections - 1]}、{title}", SECTION))
+        mark = f"（{part}）" if part else ""
+        self.flow.append(_p(f"{CHINESE_NUMBERS[self.sections - 1]}{mark}、{title}", SECTION))
         return self.sections
 
     def figure_of(self, drawings: list, caption: str):
@@ -278,13 +285,14 @@ def _groups(series: list[tuple[str, list]], slots: dict[str, int]) -> list[list[
     return groups
 
 
-def _line_figure(story: _Story, title, unit, days, series, slots, refs, caption, metric):
+def _line_figure(story: _Story, title, unit, days, series, slots, refs, caption, metric, bands=None):
     # 同一指标拆成几张小图时，用全部塘口的数值定纵轴，各小图刻度一致便于对比
     pooled = [v for _, values in series for v in values]
     drawings = []
     for group in _groups(series, slots):
+        extra = {"bands": bands} if bands else {}
         drawings += line_charts(
-            title, unit, days, group, refs=refs, color_index=slots, y_values=pooled, metric=metric
+            title, unit, days, group, refs=refs, color_index=slots, y_values=pooled, metric=metric, **extra
         )
     if drawings:
         story.figure_of(drawings, caption)
@@ -339,7 +347,14 @@ def _overview(story: _Story, payload: dict, units: list):
             Spacer(1, 4),
         )
     species = Counter(_clean(u.get("species")) for u in units if u.get("species"))
-    tiles = [("承保塘口", f"{len(units)} 口", "　".join(f"{k} {n}" for k, n in species.items()))]
+    sub = "　".join(f"{k} {n}" for k, n in species.items())
+    fields = sum(1 for u in units if _is_field(u))
+    if not fields:
+        tiles = [("承保塘口", f"{len(units)} 口", sub)]
+    elif fields == len(units):
+        tiles = [("承保地块", f"{fields} 块", sub)]
+    else:
+        tiles = [("承保塘口和地块", f"{len(units) - fields} 口 / {fields} 块", sub)]
     if "completeness" in payload:
         overall = (payload["completeness"] or {}).get("overall")
         tiles.append(("数据完整率", _v(overall, "%"), "设备自动上报"))
@@ -373,10 +388,32 @@ def _overview(story: _Story, payload: dict, units: list):
         story.add(_p("本期结论" + UNAVAILABLE if _ai_unavailable(payload.get("ai")) else NO_SUMMARY))
 
 
+def _is_field(unit) -> bool:
+    return isinstance(unit, dict) and unit.get("type") == "FIELD"
+
+
+def _who(units: list, station: bool) -> str:
+    """图 1 图题的主语：各塘口 / 各地块 / 各塘口、各地块，有气象站一行时加“和气象站”。"""
+    fields = any(_is_field(u) for u in units)
+    ponds = any(not _is_field(u) for u in units) or not fields
+    parts = (["各塘口"] if ponds else []) + (["各地块"] if fields else [])
+    if station:
+        return "、".join(parts) + "和气象站"
+    return "和".join(parts)
+
+
 def _unit_list(story: _Story, payload: dict, units: list):
-    story.section("承保塘口一览")
+    fields = any(_is_field(u) for u in units)
+    ponds = any(not _is_field(u) for u in units)
+    if fields:
+        story.section("承保塘口和地块一览" if ponds else "承保地块一览")
+    else:
+        story.section("承保塘口一览")
     has_rate, has_alerts = "completeness" in payload, "alerts" in payload
-    header = ["塘口", "品种", "面积", "监测设备"]
+    if fields:
+        header = ["塘口或地块" if ponds else "地块", "品种或作物" if ponds else "作物", "面积", "监测设备"]
+    else:
+        header = ["塘口", "品种", "面积", "监测设备"]
     widths = [0.14, 0.12, 0.12, 0.34]
     if has_rate:
         header.append("数据完整率")
@@ -391,7 +428,7 @@ def _unit_list(story: _Story, payload: dict, units: list):
         if has_rate:
             row.append(_v(u.get("completeness"), "%"))
         if has_alerts:
-            row.append(_v(u.get("alerts"), " 次"))
+            row.append(FIELD_ALERTS_OFF if _is_field(u) else _v(u.get("alerts"), " 次"))
         rows.append(row)
     story.add(_table(header, rows, [w * scale for w in widths]), Spacer(1, 8))
     completeness = payload.get("completeness")
@@ -403,7 +440,7 @@ def _unit_list(story: _Story, payload: dict, units: list):
     if rows:
         # 基地没有气象站时没有气象站这一行，图题也不提气象站
         station_row = any(isinstance(r, dict) and r.get("key") == "weather" for r in rows)
-        who = "各塘口和气象站" if station_row else "各塘口"
+        who = _who(units, station_row)
         story.figure_of(
             [completeness_chart(list(completeness.get("days") or []), rows)],
             who + "每日数据完整率。深蓝为完整，浅蓝为略有缺失，橙色为缺失较多，空白为当天没有数据。",
@@ -477,8 +514,8 @@ def _below3(do: dict) -> str:
     return (days + " " if days else "") + "共 " + span
 
 
-def _water(story: _Story, water, units: list, slots: dict[str, int]):
-    story.section("水质监测")
+def _water(story: _Story, water, units: list, slots: dict[str, int], part: str | None = None):
+    story.section("水质监测", part)
     if not isinstance(water, dict):
         story.add(_p(NO_DATA))
         return
@@ -572,15 +609,119 @@ def _water(story: _Story, water, units: list, slots: dict[str, int]):
             _line_figure(story, title, unit, days, series, slots, refs, caption, metric)
 
 
-def _alerts(story: _Story, alerts):
+def _soil_cell(item, unit: str = "") -> str:
+    """平均值一行、范围一行；没有数据写“无数据”。"""
+    if not isinstance(item, dict) or item.get("mean") is None:
+        return NO_DATA
+    text = _clean(item["mean"]) + unit
+    if item.get("min") is not None and item.get("max") is not None:
+        text += f"\n{_clean(item['min'])}–{_clean(item['max'])}"
+    return text
+
+
+def _drought_cell(item: dict) -> str:
+    drought = item.get("drought")
+    if not isinstance(drought, dict):
+        humidity = item.get("humidity")
+        return NO_SOIL_PROFILE if isinstance(humidity, dict) and humidity.get("mean") is not None else NO_DATA
+    counts = drought.get("days") or {}
+    lines = [f"{_clean(k)} {_clean(v)} 天" for k, v in counts.items() if v]
+    head = "\n".join(lines) if lines else "无干旱日"
+    basis = "、".join(
+        _clean(x)
+        for x in (
+            drought.get("texture"),
+            f"持水量 {drought['capacity']}%" if drought.get("capacity") else None,
+        )
+        if x
+    )
+    return head + (f"\n（{basis}）" if basis else "")
+
+
+def _soil(story: _Story, soil, units: list, slots: dict[str, int], part: str | None = None):
+    """土壤监测（地块）：四项均值和范围、pH 档位、干旱天数（参照）；图 4 土壤湿度逐日平均，降雨日灰底。"""
+    story.section("土壤监测", part)
+    if not isinstance(soil, dict):
+        story.add(_p(NO_DATA))
+        return
+    names = {u.get("key"): _clean(u.get("name")) for u in units}
+    rows = []
+    for item in soil.get("units") or []:
+        if not isinstance(item, dict):
+            continue
+        ph = item.get("ph")
+        ph_text = _soil_cell(ph)
+        if isinstance(ph, dict) and ph.get("band"):
+            ph_text += "\n" + _clean(ph["band"])
+        rows.append(
+            [
+                names.get(item.get("key"), _v(item.get("key"))),
+                _v(item.get("valid_days"), " 天"),
+                _soil_cell(item.get("temp")),
+                _soil_cell(item.get("humidity")),
+                _soil_cell(item.get("ec")),
+                ph_text,
+                _drought_cell(item),
+            ]
+        )
+    if rows:
+        story.add(
+            _table(
+                [
+                    "地块",
+                    "有效天数",
+                    "土壤温度 ℃\n平均 / 范围",
+                    "土壤含水率 %\n平均 / 范围",
+                    "电导率 mS/cm\n平均 / 范围",
+                    "pH\n平均 / 范围 / 档位",
+                    "干旱天数\n（参照）",
+                ],
+                rows,
+                [0.13, 0.1, 0.14, 0.14, 0.15, 0.16, 0.18],
+            ),
+            Spacer(1, 4),
+        )
+    else:
+        story.add(_p(NO_DATA))
+    drought_code, drought_name = STANDARDS["DROUGHT"]
+    ph_code, _ph_name = STANDARDS["SOIL_PH"]
+    story.add(
+        _p(
+            f"干旱参照 {drought_code}《{drought_name}》：土壤相对湿度（体积含水率 ÷ 田间持水量）"
+            "壤土 50%–60% 轻旱、40%–50% 中旱、30%–40% 重旱、低于 30% 特旱，砂土各线低 5、黏土各线高 5，"
+            f"按每天的平均湿度判。pH 档位按整期平均值参照 {ph_code} 附录 D，仅作参考。"
+            "土壤湿度为体积含水率；电导率、土壤温度只列实测值。",
+            SMALL,
+        ),
+        Spacer(1, 8),
+    )
+    days = list(soil.get("days") or [])
+    data = soil.get("humidity_daily_mean") or {}
+    order = [u.get("key") for u in units if _is_field(u)]
+    series = [(names[k], list(data.get(k) or [None] * len(days))) for k in order if k in data and k in names]
+    if not days or not series:
+        return
+    bands = soil.get("rain_days")
+    bands = [bool(b) for b in bands] if isinstance(bands, list) and any(bands) else None
+    caption = (
+        "各地块土壤湿度逐日平均，线尾写地块名；"
+        + ("灰底为降雨日；" if bands else "")
+        + "没有数据的日子曲线断开。"
+    )
+    _line_figure(story, "土壤湿度逐日平均", "%", days, series, slots, [], caption, "soil_humidity", bands)
+
+
+def _alerts(story: _Story, alerts, field_notes=None):
     if not isinstance(alerts, dict):
         story.section("预警与处置记录")
         story.add(_p(NO_DATA))
+        _field_notes(story, field_notes)
         return
     story.section(f"预警与处置记录（共 {_v(alerts.get('total'))} 次，已处理 {_v(alerts.get('handled'))} 次）")
     items = alerts.get("items") or []
     if not items:
         story.add(_p("本期没有预警。"))
+        _field_notes(story, field_notes)
         return
     rows = [
         [
@@ -601,6 +742,14 @@ def _alerts(story: _Story, alerts):
             [0.17, 0.11, 0.22, 0.08, 0.17, 0.25],
         )
     )
+    _field_notes(story, field_notes)
+
+
+def _field_notes(story: _Story, notes):
+    """第五节末尾：基地有地块时写一行“地块预警尚未开通”。"""
+    lines = [_clean(n) for n in notes or [] if isinstance(n, str) and n.strip()]
+    if lines:
+        story.add(Spacer(1, 4), _p("；".join(lines) + "。", SMALL))
 
 
 def _risks(story: _Story, payload: dict, units: list):
@@ -682,8 +831,8 @@ _WEATHER_WORDS = ("气象", "雨量", "风速")
 
 
 def _notes_for(payload: dict) -> list[str]:
-    """口径说明：没开天气时去掉只讲气象的句子；第一句只留水质那半句。"""
-    notes = list(NOTES)
+    """口径说明：没开天气时去掉只讲气象的句子；第一句只留水质那半句；没有地块（soil）时不印土壤的两句。"""
+    notes = [n for n in NOTES if "soil" in payload or n not in SOIL_NOTES]
     if "weather" not in payload:
         out = []
         for note in notes:
@@ -700,8 +849,11 @@ def _notes_for(payload: dict) -> list[str]:
 def _notes(story: _Story, payload: dict, generated: str):
     story.section("数据说明")
     sources = []
-    if "completeness" in payload or "water" in payload:
+    ponds = [u for u in payload.get("units") or [] if not _is_field(u)]
+    if ("completeness" in payload and (ponds or "soil" not in payload)) or "water" in payload:
         sources.append("水质探头")
+    if "soil" in payload:
+        sources.append("土壤探头")
     if isinstance(payload.get("weather"), dict):  # 有气象站数据才列为来源
         sources.append("气象站")
     platform = [
@@ -843,11 +995,14 @@ def render(
     _unit_list(story, payload, units)
     if "weather" in payload:
         _weather(story, payload["weather"])
+    both = "water" in payload and "soil" in payload
     if "water" in payload:
-        _water(story, payload["water"], units, slots)
+        _water(story, payload["water"], units, slots, "甲" if both else None)
+    if "soil" in payload:
+        _soil(story, payload["soil"], units, slots, "乙" if both else None)
     if "alerts" in payload:
-        _alerts(story, payload["alerts"])
-    if "weather" in payload or "water" in payload:
+        _alerts(story, payload["alerts"], payload.get("field_notes"))
+    if "weather" in payload or "water" in payload or "soil" in payload:
         _risks(story, payload, units)
     if "photos" in payload or "records" in payload:
         _photos_records(story, payload, units, photo_root)

@@ -11,7 +11,21 @@ from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
-from .ai_report_standards import DO_FLOOR, DO_HOURS, DO_MOST, WIND_ABOVE_TOP, WIND_GRADES
+from .ai_report_standards import (
+    CROP_COLD,
+    CROP_COLD_MONTHS,
+    CROP_COLD_NAMES,
+    DO_FLOOR,
+    DO_HOURS,
+    DO_MOST,
+    DROUGHT_LOAM,
+    DROUGHT_SHIFT,
+    SOIL_PH_BANDS,
+    TOMATO_CROP,
+    TOMATO_FROST,
+    WIND_ABOVE_TOP,
+    WIND_GRADES,
+)
 from .quality_report_analysis import number
 
 LOCAL = ZoneInfo("Asia/Shanghai")
@@ -230,3 +244,47 @@ def wind_grade_text(speed: Decimal) -> str | None:
     if speed >= WIND_ABOVE_TOP:
         return f"{WIND_GRADES[-1][0]} 级以上"
     return f"{level} 级"
+
+
+# ---------- 地块：干旱、土壤酸碱度、作物低温（设计稿 §9.1、§9.2） ----------
+
+
+def drought_grade(vwc: Decimal, capacity: Decimal, texture: str) -> str | None:
+    """干旱等级（GB/T 32136-2015）：土壤相对湿度 = 体积含水率 ÷ 田间持水量 × 100，按质地平移各线。
+
+    不旱、或质地 / 持水量不可用时返回 None（调用方先判断地块是否填了质地和持水量）。
+    """
+    shift = DROUGHT_SHIFT.get(texture)
+    if shift is None or capacity is None or capacity <= 0 or vwc is None:
+        return None
+    relative = vwc / capacity * 100
+    grade = None
+    for lower, name in DROUGHT_LOAM:
+        if relative < lower + shift:
+            grade = name  # 越往后越重：低于哪条线就至少是那一档
+    return grade
+
+
+def soil_ph_band(ph: Decimal) -> str:
+    """土壤酸碱度档位（HJ 964-2018 附录 D）：每档含下限、不含上限。"""
+    for upper, name in SOIL_PH_BANDS:
+        if upper is None or ph < upper:
+            return name
+    return SOIL_PH_BANDS[-1][1]
+
+
+def crop_cold(crop_code: str, day: date, tmin: Decimal) -> str | None:
+    """作物低温：荔枝、龙眼在 11 月到次年 3 月日最低气温 ≤ 临界温度时记“达到荔枝（龙眼）寒害临界温度”；
+    圣女果按番茄霜冻三档；其他作物（沉香、后台新加的）没有线，返回 None。只认作物编码。"""
+    if crop_code in CROP_COLD:
+        line = CROP_COLD[crop_code][0]
+        if day.month in CROP_COLD_MONTHS and tmin <= line:
+            return f"达到{CROP_COLD_NAMES[crop_code]}寒害临界温度"
+        return None
+    if crop_code == TOMATO_CROP:
+        for index, (lower, upper, name) in enumerate(TOMATO_FROST):
+            # 每档含下限；只有第一档（轻霜冻）含上限 1.0 ℃
+            below_upper = tmin <= upper if index == 0 else tmin < upper
+            if below_upper and (lower is None or tmin >= lower):
+                return name
+    return None

@@ -91,8 +91,9 @@ def ph_rows():
     return [reading(41202, at, "7.6", unit="—") for at in hours()]
 
 
-def weather_rows(rain_on=None, wind=None, hot_on=None):
-    """整点气象读数：期初前一天 20 时起到期末次日 0 点。rain_on={气象日: 当日雨量}。"""
+def weather_rows(rain_on=None, wind=None, hot_on=None, tmin_on=None):
+    """整点气象读数：期初前一天 20 时起到期末次日 0 点。rain_on={气象日: 当日雨量}；
+    tmin_on={日期: 当日 5 时的气温}（作物低温用）。"""
     rain_on = {date.fromisoformat(k): Decimal(v) for k, v in (rain_on or {}).items()}
     rows, total = [], Decimal(0)
     at = datetime.combine(START - timedelta(days=1), time(19), tzinfo=LOCAL)
@@ -103,6 +104,8 @@ def weather_rows(rain_on=None, wind=None, hot_on=None):
             total += rain_on[wday] / 6
         weather = "WEATHER_OBSERVED"
         tmax = "36.4" if hot_on and at.date().isoformat() == hot_on and at.hour == 14 else "22.0"
+        if tmin_on and at.hour == 5 and at.date().isoformat() in tmin_on:
+            tmax = tmin_on[at.date().isoformat()]
         rows += [
             reading(41101, at, tmax, unit="℃", source=weather),
             reading(41102, at, "70", unit="%", source=weather),
@@ -141,9 +144,12 @@ ALERT_HANDLED = {
 class Store:
     org = "org"
 
-    def __init__(self, context, water=None, weather=None, alerts=(), records=(), photos=(), profiles=()):
+    def __init__(
+        self, context, water=None, weather=None, alerts=(), records=(), photos=(), profiles=(), soil=None
+    ):
         self.context = context
-        self.water = water or {}
+        # 地块的土壤读数与塘口的水质读数走同一个读数函数，按单元编号放在一起
+        self.water = {**(water or {}), **(soil or {})}
         self.weather = weather or []
         self.alerts = list(alerts)
         self.records = list(records)
@@ -194,7 +200,7 @@ def test_snapshot_from_one_pond_and_a_weather_station():
         alerts=[ALERT_HANDLED],
     )
     p = extract(tx, JOB)
-    assert p["schema"] == "ai-report-facts-v1" and p["units"][0]["alias"] == "塘口A"
+    assert p["schema"] == "ai-report-facts-v2" and p["units"][0]["alias"] == "塘口A"
     assert p["water"]["units"][0]["do"]["min"] == "2.6"
     assert p["weather"]["hazards"][0] == {
         "day": "2026-11-23",
@@ -704,3 +710,55 @@ def test_late_start_sentence_matches_data_from():
     p = extract(Store(CTX_ALL, water={POND: []}, weather=weather), JOB)
     assert p["period"]["data_from"] == "2026-11-20"
     assert _candidates(p)["late_start"] == "本期数据自 11 月 20 日起。"
+
+
+# ---------- 地块（二期 Task 10） ----------
+
+POND_UNIT = {"unit_id": POND, "name": "1号塘", "code": "1", "unit_type": "POND", "crop_code": None,
+             "crop_name": None, "soil_texture": None, "field_capacity_pct": None}
+CROP_NAMES = {"lychee": "荔枝", "longan": "龙眼", "cherry_tomato": "圣女果", "agarwood": "沉香"}
+
+
+def field_unit(unit_id, *, crop, texture, capacity):
+    return {"unit_id": unit_id, "name": f"{CROP_NAMES[crop]}一区", "code": unit_id, "unit_type": "FIELD",
+            "crop_code": crop, "crop_name": CROP_NAMES[crop], "soil_texture": texture,
+            "field_capacity_pct": capacity}
+
+
+def soil_rows(vwc="17.0"):
+    rows = []
+    for at in hours(step=120):
+        rows += [
+            reading(41302, at, vwc, unit="%VWC", point="s1"),
+            reading(41301, at, "19.5", unit="℃", point="s1"),
+            reading(41303, at, "0.42", unit="mS/cm", point="s1"),
+            reading(41304, at, "5.8", unit="—", point="s1"),
+            reading(41307, at, "88", unit="mg/kg", point="s1"),  # 探头换算的氮：不取
+        ]
+    return rows
+
+
+def test_snapshot_includes_fields_and_skips_drought_without_soil_profile():
+    ctx = dict(CTX_ALL, units=[POND_UNIT, field_unit("f-a", crop="lychee", texture="LOAM", capacity="32.0"),
+                               field_unit("f-b", crop="longan", texture=None, capacity=None)])
+    p = extract(Store(context=ctx, water={POND: do_rows()},
+                      soil={"f-a": soil_rows(vwc="17.0"), "f-b": soil_rows(vwc="17.0")},
+                      weather=weather_rows(tmin_on={"2026-12-11": "4.6"})), JOB)
+    assert p["schema"] == "ai-report-facts-v2"
+    assert [u["type"] for u in p["units"]] == ["POND", "FIELD", "FIELD"]
+    a, b = p["soil"]["units"]
+    assert a["drought"]["days"]["轻旱"] > 0 and b["drought"] is None
+    assert {h["label"] for h in p["weather"]["hazards"]} >= {"达到荔枝寒害临界温度", "达到龙眼寒害临界温度"}
+    assert p["field_notes"] == ["地块预警尚未开通"]
+    # 地块：代称地块A/B、品种放作物名、土壤四项（换算氮磷钾不进）、pH 档位、灰底降雨日、预警格不写次数
+    assert [u["alias"] for u in p["units"]] == ["塘口A", "地块A", "地块B"]
+    assert p["units"][1]["species"] == "荔枝" and p["units"][1]["devices"] == "土壤探头 1、气象站（共用）"
+    assert p["units"][1]["alerts"] is None and p["units"][0]["alerts"] == 0
+    assert a["ph"] == {"mean": "5.8", "min": "5.8", "max": "5.8", "band": "无酸化或碱化"}
+    assert a["ec"]["mean"] == "0.42"
+    assert (a["drought"]["texture"], a["drought"]["capacity"]) == ("壤土", "32.0")
+    assert "41307" not in json.dumps(p) and p["soil"]["rain_days"] == [False] * 30
+    hazard = next(h for h in p["weather"]["hazards"] if h["label"] == "达到荔枝寒害临界温度")
+    assert hazard == {"day": "2026-12-11", "label": "达到荔枝寒害临界温度", "text": "日最低气温 4.6 ℃",
+                      "standard": "QX/T 258-2015"}
+    assert [r["key"] for r in p["completeness"]["rows"]] == ["u1", "f1", "f2", "weather"]
