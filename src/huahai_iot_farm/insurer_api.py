@@ -23,7 +23,7 @@ from .repository import fail
 # 不在表里的单元类型（COOP / OTHER）这几类一律不可用。小程序和保险大屏各有一份同样内容的表。
 UNIT_CATEGORIES: dict[str, frozenset[str]] = {
     "POND": frozenset({"READINGS", "DEVICES", "ALERTS", "AI", "RECORDS", "DOCUMENTS"}),
-    "FIELD": frozenset({"READINGS", "DEVICES"}),  # 第 3 期加 DOCUMENTS，第 4 期加 ALERTS、RECORDS
+    "FIELD": frozenset({"READINGS", "DEVICES", "DOCUMENTS"}),  # 第 4 期加 ALERTS、RECORDS
 }
 
 
