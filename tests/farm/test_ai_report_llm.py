@@ -513,7 +513,9 @@ def ids_of(result, name):
 def test_severe_list_matches_spec():
     spec = {
         "do_below_std", "do_below_std_risk", "rain_grade", "rain_heavy_risk", "wind_grade", "wind_risk",
-        "hot_days", "hot_risk", "no_water", "no_water_all", "no_weather"}
+        "hot_days", "hot_risk", "no_water", "no_water_all", "no_weather",
+        # 二期：作物低温（灾害性天气）、地块整期无数据（同塘口）
+        "crop_cold", "crop_cold_risk", "crop_frost", "crop_frost_risk", "no_soil", "no_soil_all"}
     assert spec == ai_report_llm.SEVERE
     p = base()
     p["water"]["units"][0] = pond("u1", do_min="2.0", below=["2026-11-23"], minutes=20, ok=1)
@@ -531,7 +533,7 @@ def test_model_picks_follow_severe_and_keep_model_order():
     p = p_low()
     fake = Fake({"summary": ["alerts", "do_lowest"], "risks": ["alerts_unhandled"]})
     got = interpret(p, fake)
-    assert got["state"] == "READY" and got["prompt_version"] == PROMPT_VERSION == "AI_REPORT_INTERPRETATION_5"
+    assert got["state"] == "READY" and got["prompt_version"] == PROMPT_VERSION == "AI_REPORT_INTERPRETATION_6"
     assert ids_of(got, "summary") == [("do_below_std:u2", "SYSTEM"), ("alerts", "AI"), ("do_lowest", "AI")]
     assert ids_of(got, "risks") == [("do_below_std_risk:u2", "SYSTEM"), ("alerts_unhandled", "AI")]
     items = by_id(p)
@@ -707,3 +709,52 @@ def test_needs_both_switches(tmp_path):
     assert build_from_environment(environ=env) is None
     env["HUAI_FARM_REPORT_EXTERNAL_PROCESSING_APPROVED"] = "true"
     assert build_from_environment(environ=env).model == "qwen3.8-flash"
+
+
+# ---------- 地块（二期 Task 10） ----------
+
+
+def test_field_candidates_use_field_aliases_and_crop_cold_is_severe():
+    """地块候选句：干旱按档天数、pH 档位、四项范围、作物低温（严重）、整期无数据（严重）；
+    送给模型的只有代称“地块A…”，不出现地块名和作物以外的名称；坏值不崩。"""
+    import pathlib
+
+    fixture = pathlib.Path(__file__).parent / "fixtures" / "ai_report_payload.json"
+    p = json.loads(fixture.read_text(encoding="utf-8"))
+    p.pop("ai")
+    p["weather"]["tmin"][25] = "4.6"
+    p["weather"]["hazards"].append({"day": "2026-12-12", "label": "达到荔枝寒害临界温度",
+                                    "text": "日最低气温 4.6 ℃", "standard": "QX/T 258-2015"})
+    # 4.6 ℃ 不是霜冻：与日最低气温对不上，不写
+    p["weather"]["hazards"].append({"day": "2026-12-12", "label": "圣女果轻霜冻",
+                                    "text": "日最低气温 4.6 ℃", "standard": "QX/T 88-2008"})
+    got = {c["id"]: c for c in conclusions(p)}
+    assert got["drought:f1"]["text"] == "地块A按土壤相对湿度逐日判定，本期有轻旱 3 天，参照 GB/T 32136-2015。"
+    assert got["drought:f1"]["severe"] is False and "drought:f2" not in got  # 地块B 没填质地：不判
+    assert got["soil_ph:f2"]["text"] == "地块B土壤 pH 本期平均 5.2，参照 HJ 964-2018 属于“轻度酸化”。"
+    assert "soil_ph_risk:f2" in got and "soil_ph_risk:f1" not in got
+    assert got["completeness_overall"]["text"] == (
+        "本期整体数据完整率 99.1%，各塘口、各地块和气象站整期都不低于 95%。")
+    cold = got["crop_cold:lychee"]
+    assert cold["severe"] and cold["text"] == (
+        "本期日最低气温达到荔枝寒害临界温度（5.0 ℃）的有 1 天（12-12），"
+        "按 29 天有效数据，依据 QX/T 258-2015。")
+    assert got["crop_cold_risk:lychee"]["severe"] and "crop_frost" not in got and "no_hazard" not in got
+    sent = json.dumps(model_input(conclusions(p)), ensure_ascii=False)
+    assert "地块A" in sent and "荔枝一区" not in sent and "圣女果二区" not in sent and "超标" not in sent
+    assert restore_names(got["drought:f1"]["text"], p["units"]).startswith("荔枝一区按土壤相对湿度")
+    p["soil"]["units"][1] = {"key": "f2", "valid_days": 0, "temp": None, "humidity": None, "ec": None,
+                             "ph": None, "drought": None}
+    assert {c["id"] for c in conclusions(p) if c["severe"]} >= {"no_soil:f2", "crop_cold:lychee"}
+    p["soil"] = None
+    assert "no_soil_all" in {c["id"] for c in conclusions(p)}
+    sample = {k: json.loads(fixture.read_text(encoding="utf-8"))[k] for k in ("units", "soil")}
+    for path in _paths(sample):
+        for junk in JUNK:
+            q = deepcopy(sample)
+            target = q
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = junk
+            for c in conclusions(q):
+                assert not any(w in c["text"].lower() for w in ("none", "nan", "inf", "[", "{")), (path, c)

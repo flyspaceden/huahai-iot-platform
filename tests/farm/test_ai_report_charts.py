@@ -130,3 +130,19 @@ def test_weather_air_temperature_axis_spans_at_least_five_degrees():
     labels = [n for n in d.getContents() if isinstance(n, String) and n.textAnchor == "end" and n.x == 26]
     top = [float(n.text) for n in labels if n.y > d.height - 120]
     assert max(top) - min(top) >= 5
+
+
+def test_rain_days_are_shaded_grey_and_absent_without_bands():
+    """图 4：bands[i] 为真的那一天画浅灰底，连续的并成一块并写“至……降雨”；不给 bands 就不画灰底。"""
+    from reportlab.graphics.shapes import Rect
+
+    days = [f"2026-11-{d}" for d in range(17, 27)]
+    series = [("荔枝一区", ["24.1", "23.8", "23.0", "30.2", "31.0", "29.5", "28.0", "27.1", "26.4", "25.8"])]
+    bands = [False, False, False, True, True, False, False, False, False, True]
+    [d] = line_charts("土壤湿度", "%", days, series, metric="soil_humidity", bands=bands)
+    grey = [n for n in d.getContents() if isinstance(n, Rect) and n.fillColor.hexval() == "0xf0f3f5"]
+    assert len(grey) == 2 and grey[0].width == pytest.approx(2 * grey[1].width)
+    assert "11-20 至 11-21 降雨" in texts(d)
+    [plain] = line_charts("土壤湿度", "%", days, series, metric="soil_humidity")
+    assert not [n for n in plain.getContents() if isinstance(n, Rect)]
+    assert renderPDF.drawToString(d)[:4] == b"%PDF"

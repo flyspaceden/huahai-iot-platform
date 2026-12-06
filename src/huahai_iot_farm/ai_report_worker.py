@@ -20,7 +20,7 @@ from . import ai_report_facts, ai_report_llm, ai_report_pdf
 from .ai_report_periods import LOCAL, due_months
 from .repository import FarmError, digest, serializable
 
-ENGINE_VERSION = "ai-report-engine-v1"
+ENGINE_VERSION = "ai-report-engine-v2"
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = 30
 PURPOSES = {"INSURER": "AI_REPORT_INSURER", "COMPANY": "AI_REPORT_COMPANY"}

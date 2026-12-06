@@ -1,9 +1,14 @@
-"""AI 分析报告：取一期数据并生成报告快照（计划“数据约定 B”，不含 ai 键）。
+"""AI 分析报告：取一期数据并生成报告快照（一期计划“数据约定 B”，二期计划“数据约定 D”加地块；不含 ai 键）。
 
 探头读数只通过 079 的任务函数取（ai_report_context / ai_report_channel_rows / ai_report_weather_rows）；
 塘的面积品种、预警、养殖记录、照片是在 farm.company() 下直接查表，范围限定为 context 给出的塘口，
 照质量报告的读法，但只取快照里列出的字段：不取处理人、备注等。
 授权没开的种类，对应的键整个不出现，也不留任何痕迹（完整率行、设备说明、回顾、标准、缺数说明）。
+
+地块（二期）：context 的 units 每项带 unit_type（没有时当塘口）和地块档案
+（作物编码、作物名、土壤质地、田间持水量）。
+地块的土壤四项（41301–41304）经同一个读数函数取，合格判断同水质；探头换算的氮磷钾（41307–41309）不取。
+作物低温只认作物编码（荔枝、龙眼寒害临界温度，圣女果霜冻三档），记进 weather.hazards；干旱、pH 只“参照”。
 """
 
 from __future__ import annotations
@@ -23,7 +28,10 @@ from .ai_report_stats import (
     accept_water,
     accept_weather,
     completeness,
+    crop_cold,
+    drought_grade,
     natural_day,
+    soil_ph_band,
     wind_grade,
     wind_grade_text,
     wind_rose,
@@ -32,9 +40,19 @@ from .models import measure_labels
 from .quality_report_analysis import instant, number, partition_alerts
 from .quality_report_facts import PeriodPeaks, _stream
 
-SCHEMA = "ai-report-facts-v1"
+SCHEMA = "ai-report-facts-v2"
 CHUNK = timedelta(days=31)
 WATER_CODES = {std.METRICS["do"]: "do", std.METRICS["water_temp"]: "temp", std.METRICS["ph"]: "ph"}
+# 地块土壤四项：指标编号 → 快照里的名字（探头换算的氮磷钾 41307–41309 不在其中，读到也丢掉）
+SOIL_CODES = {
+    std.METRICS["soil_temp"]: "temp",
+    std.METRICS["soil_humidity"]: "humidity",
+    std.METRICS["soil_ec"]: "ec",
+    std.METRICS["soil_ph"]: "ph",
+}
+# 各项的显示位数（电导率 mS/cm 两位，其余一位）
+SOIL_PLACES = {"temp": 1, "humidity": 1, "ec": 2, "ph": 1}
+FIELD_NOTE = "地块预警尚未开通"
 WEATHER_CODES = {
     std.METRICS["air_temp"]: "temp",
     std.METRICS["humidity"]: "humidity",
@@ -91,14 +109,14 @@ def _days(start: date, end: date) -> list[date]:
     return [start + timedelta(days=i) for i in range((end - start).days + 1)]
 
 
-def _alias(index: int) -> str:
-    """塘口A、塘口B……塘口Z、塘口AA……"""
+def _alias(index: int, word: str = "塘口") -> str:
+    """塘口A、塘口B……塘口Z、塘口AA……；地块同样写成地块A、地块B……"""
     letters = ""
     index += 1
     while index:
         index, rest = divmod(index - 1, 26)
         letters = chr(ord("A") + rest) + letters
-    return "塘口" + letters
+    return word + letters
 
 
 def _day_list(days: list[date]) -> str:
@@ -359,6 +377,8 @@ def _profiles(tx, unit_ids: list[str]) -> tuple[dict[str, str], dict[str, str]]:
 
 
 class _Pond:
+    CODES = WATER_CODES
+
     def __init__(self) -> None:
         self.series = {"do": Series(), "temp": Series(), "ph": Series()}
         self.do = DoCheck()
@@ -371,13 +391,32 @@ class _Pond:
         return {natural_day(at) for s in self.series.values() for at, _ in s.points}
 
 
-def _read_pond(tx, job, unit_id: str, left: datetime, right: datetime, peaks: PeriodPeaks | None) -> _Pond:
-    pond = _Pond()
+class _Field(_Pond):
+    """地块：土壤四项的合格读数（完整率、有效天数的算法同塘口）。"""
+
+    CODES = SOIL_CODES
+
+    def __init__(self) -> None:
+        self.series = {name: Series() for name in SOIL_CODES.values()}
+        self.do = None
+        self.probes: set[str] = set()
+
+
+def _read_pond(
+    tx,
+    job,
+    unit_id: str,
+    left: datetime,
+    right: datetime,
+    peaks: PeriodPeaks | None,
+    pond: _Pond | None = None,
+) -> _Pond:
+    pond = _Pond() if pond is None else pond
     sql = "SELECT * FROM farm.ai_report_channel_rows(%s,%s,%s,%s,%s) ORDER BY observed_at_ms,event_id"
     for since, until in _chunks(left, right):
         for row in _stream(tx, sql, (job["job_id"], job["lease_token"], unit_id, _ms(since), _ms(until))):
             code = _code(row)
-            name = WATER_CODES.get(code)
+            name = pond.CODES.get(code)
             if name is None:
                 continue
             # 单位与平台指标登记不一致的读数不收（accept_water 不查单位，同 _read_weather）
@@ -391,7 +430,7 @@ def _read_pond(tx, job, unit_id: str, left: datetime, right: datetime, peaks: Pe
             if not left <= at < right:
                 continue
             pond.series[name].add(at, value)
-            if name == "do":
+            if name == "do" and pond.do is not None:
                 pond.do.add(at, value)
             channel, frozen = row.get("channel") or {}, row.get("frozen") or {}
             probe = channel.get("asset_id") or frozen.get("asset_id") or frozen.get("point_id")
@@ -561,8 +600,13 @@ def _period_peak(values: list[str | None], days: list[date], better) -> dict:
     return {"value": best[0], "day": best[1].isoformat()} if best else {"value": None, "day": None}
 
 
-def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) -> tuple[dict | None, dict]:
-    """返回（weather 快照, 供回顾和标准用的事实）。"""
+def _weather_block(
+    w: _Weather, days: list[date], lo: datetime, hi: datetime, crops: list[str] = ()
+) -> tuple[dict | None, dict]:
+    """返回（weather 快照, 供回顾和标准用的事实）。
+
+    crops：本基地地块的作物编码（去重、按 COLD_RULE_CROPS 认）；有低温判断的作物按日最低气温记作物低温。
+    """
     temp, wind = w.series["temp"], w.series["wind"]
     daily_rain, total, unassigned, resets, dropped = _rain(w.rain, lo, hi)
     used = {
@@ -583,6 +627,7 @@ def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) ->
         for d in days
     ]
     hazards, rain_hits, wind_hits, hot_hits = [], defaultdict(list), defaultdict(list), []
+    crop_hits: dict[str, list[date]] = defaultdict(list)  # 档名 → 日子（作物低温，按出现顺序）
     for i, day in enumerate(days):
         item = daily_rain.get(day)
         if item is not None:
@@ -624,6 +669,26 @@ def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) ->
                 }
             )
             hot_hits.append(day)
+        # 作物低温（设计稿 §9.1）：用印出来的日最低气温判，与表格、图对得上
+        if tmin[i] is not None:
+            for crop in crops:
+                label = crop_cold(crop, day, Decimal(tmin[i]))
+                if label is None:
+                    continue
+                if crop == std.TOMATO_CROP:
+                    label = std.CROP_COLD_NAMES[crop] + label  # 圣女果轻霜冻……
+                    standard = std.STANDARDS["TOMATO_FROST"][0]
+                else:
+                    standard = std.CROP_COLD[crop][1]
+                hazards.append(
+                    {
+                        "day": day.isoformat(),
+                        "label": label,
+                        "text": f"日最低气温 {tmin[i]} ℃",
+                        "standard": standard,
+                    }
+                )
+                crop_hits[label].append(day)
     humidity = w.series["humidity"].period()
     # 期内平均气温 = 各气象日日平均的平均（每天同权，不受各天读数多少影响）
     day_means = [stat.mean for day, stat in temp.daily(weather_day).items() if day in set(days)]
@@ -650,8 +715,52 @@ def _weather_block(w: _Weather, days: list[date], lo: datetime, hi: datetime) ->
         "wind_rose": [str(v) for v in rose] if (rose := wind_rose(w.directions)) else None,
         "hazards": hazards,
     }
-    used.update(rain_hits=rain_hits, wind_hits=wind_hits, hot_hits=hot_hits)
+    used.update(rain_hits=rain_hits, wind_hits=wind_hits, hot_hits=hot_hits, crop_hits=crop_hits)
     return block, used
+
+
+# ---------- 土壤 ----------
+
+
+def _range(series: Series, places: int) -> dict | None:
+    stat = series.period()
+    if stat is None:
+        return None
+    return {
+        "mean": _fmt(stat.mean, places),
+        "min": _fmt(stat.minimum, places),
+        "max": _fmt(stat.maximum, places),
+    }
+
+
+def _soil_unit(key: str, field: _Field, profile: dict, days: list[date]) -> dict:
+    """一个地块的土壤四项（整期均值和范围）、pH 档位（按整期平均的显示值）、干旱各档天数。"""
+    out: dict = {"key": key, "valid_days": len(field.days() & set(days))}
+    for name in ("temp", "humidity", "ec", "ph"):
+        out[name] = _range(field.series[name], SOIL_PLACES[name])
+    if out["ph"] is not None:
+        out["ph"]["band"] = soil_ph_band(Decimal(out["ph"]["mean"]))
+    texture, capacity = profile.get("soil_texture"), number(profile.get("field_capacity_pct"))
+    out["drought"] = None
+    # 没填土壤质地或田间持水量的地块不判干旱（只列实测值）；有档案但整期没有湿度读数也不判
+    if (
+        texture in std.DROUGHT_SHIFT
+        and capacity is not None
+        and capacity > 0
+        and field.series["humidity"].points
+    ):
+        counts = dict.fromkeys(std.DROUGHT_LEVELS, 0)
+        for day, stat in field.series["humidity"].daily(natural_day).items():
+            if day in set(days):
+                grade = drought_grade(Decimal(_fmt(stat.mean)), capacity, texture)
+                if grade is not None:
+                    counts[grade] += 1
+        out["drought"] = {
+            "days": counts,
+            "texture": std.SOIL_TEXTURES[texture],
+            "capacity": _fmt(capacity),
+        }
+    return out
 
 
 # ---------- 主流程 ----------
@@ -675,18 +784,34 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
     left = datetime.combine(start, time(0), tzinfo=LOCAL)
     right = datetime.combine(end + timedelta(days=1), time(0), tzinfo=LOCAL)
 
-    raw_units = sorted(context.get("units") or [], key=lambda u: (str(u.get("name")), str(u["unit_id"])))
-    keys = {str(u["unit_id"]): f"u{i + 1}" for i, u in enumerate(raw_units)}
+    # 塘口在前、地块在后，各自按名称排；塘口键 u1…、代称塘口A…，地块键 f1…、代称地块A…
+    # （没有 unit_type 的旧 context 一律当塘口，塘口报告的键和代称与一期相同）
+    ordered = sorted(context.get("units") or [], key=lambda u: (str(u.get("name")), str(u["unit_id"])))
+    pond_units = [u for u in ordered if u.get("unit_type") != "FIELD"]
+    field_units = [u for u in ordered if u.get("unit_type") == "FIELD"]
+    raw_units = pond_units + field_units
+    keys = {str(u["unit_id"]): f"u{i + 1}" for i, u in enumerate(pond_units)}
+    keys.update({str(u["unit_id"]): f"f{i + 1}" for i, u in enumerate(field_units)})
+    aliases = {str(u["unit_id"]): _alias(i) for i, u in enumerate(pond_units)}
+    aliases.update({str(u["unit_id"]): _alias(i, "地块") for i, u in enumerate(field_units)})
     names = {str(u["unit_id"]): str(u.get("name")) for u in raw_units}
+    profiles = {str(u["unit_id"]): u for u in field_units}
     unit_ids = list(keys)
+    pond_ids = [str(u["unit_id"]) for u in pond_units]
+    field_ids = [str(u["unit_id"]) for u in field_units]
 
-    alert_rows = _alerts(tx, unit_ids, left, right) if "ALERTS" in opened else None
+    # 地块预警尚未开通：预警只查塘口
+    alert_rows = _alerts(tx, pond_ids, left, right) if "ALERTS" in opened else None
     peaks = PeriodPeaks(alert_rows, left, right) if alert_rows else None
 
     ponds: dict[str, _Pond] = {}
     if readings:
-        for unit_id in unit_ids:
+        for unit_id in pond_ids:
             ponds[unit_id] = _read_pond(tx, job, unit_id, left, right, peaks)
+            if heartbeat:
+                heartbeat()
+        for unit_id in field_ids:
+            ponds[unit_id] = _read_pond(tx, job, unit_id, left, right, None, _Field())
             if heartbeat:
                 heartbeat()
     if peaks is not None and readings:
@@ -709,12 +834,13 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
             heartbeat,
         )
 
-    # 整期一条合格读数都没有：不出报告
-    water_days = set().union(*(p.days() for p in ponds.values())) & set(days) if ponds else set()
+    # 整期一条合格读数都没有（塘口、地块、气象站合计）：不出报告
+    water_days = set().union(*(ponds[u].days() for u in pond_ids if u in ponds)) & set(days)
+    soil_days = set().union(*(ponds[u].days() for u in field_ids if u in ponds)) & set(days)
     weather_days = (weather.weather_days & set(days)) if weather else set()
-    if not water_days and not weather_days:
+    if not water_days and not soil_days and not weather_days:
         return None
-    first_day = min(water_days | weather_days)
+    first_day = min(water_days | soil_days | weather_days)
 
     missing: list[str] = []
     review: list[str] = []
@@ -733,24 +859,34 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
         "station_name": station.get("name"),
     }
 
-    # 塘口一览
+    # 塘口和地块一览（地块的“品种”放作物名）
     areas, species = _profiles(tx, unit_ids)
-    weather_block, weather_used = _weather_block(weather, days, lo, hi) if weather is not None else (None, {})
+    crops = [
+        code
+        for code in std.COLD_RULE_CROPS_ORDER
+        if any(str(profiles[u].get("crop_code")) == code for u in field_ids)
+    ]
+    weather_block, weather_used = (
+        _weather_block(weather, days, lo, hi, crops) if weather is not None else (None, {})
+    )
     shared_station = weather_on and weather_block is not None
     unit_rows = []
-    for i, unit_id in enumerate(unit_ids):
+    for unit_id in unit_ids:
+        field = unit_id in profiles
         row = {
             "key": keys[unit_id],
-            "alias": _alias(i),
+            "type": "FIELD" if field else "POND",
+            "alias": aliases[unit_id],
             "name": names[unit_id],
-            "species": species.get(unit_id),
+            "species": (profiles[unit_id].get("crop_name") or None) if field else species.get(unit_id),
             "area": areas.get(unit_id),
             "devices": None,
         }
         if "DEVICES" in opened:
             parts = []
             if unit_id in ponds and ponds[unit_id].probes:
-                parts.append(f"水质探头 {len(ponds[unit_id].probes)}")
+                word = "土壤探头" if field else "水质探头"
+                parts.append(f"{word} {len(ponds[unit_id].probes)}")
             if shared_station:
                 parts.append(WEATHER_LABEL + "（共用）")
             row["devices"] = "、".join(parts) or None
@@ -827,13 +963,15 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
             if weather_used["hot_hits"]:
                 hits = weather_used["hot_hits"]
                 review.append(f"高温日 {len(hits)} 天（" + "、".join(map(_md, hits)) + "）")
+            for label, hits in weather_used["crop_hits"].items():
+                review.append(f"{label} {len(hits)} 天（" + "、".join(map(_md, hits)) + "）")
 
     # 水质
     water_used = {"do": False, "ph": False}
-    if readings:
+    if readings and pond_ids:
         water_units = []
         do_min, temp_mean = {}, {}
-        for unit_id in unit_ids:
+        for unit_id in pond_ids:
             pond = ponds[unit_id]
             key = keys[unit_id]
             item = _water_unit(key, pond, days)
@@ -863,6 +1001,47 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
             else None
         )
 
+    # 土壤（地块）：授权开了读数、基地有地块才出现；有地块但整期没数据为 null
+    soil_used = {"drought": False, "ph": False}
+    if readings and field_ids:
+        soil_units, humidity_mean = [], {}
+        for unit_id in field_ids:
+            field, key = ponds[unit_id], keys[unit_id]
+            item = _soil_unit(key, field, profiles[unit_id], days)
+            soil_units.append(item)
+            if field.series["humidity"].points:
+                humidity_mean[key] = _daily(field.series["humidity"], days, natural_day, lambda s: s.mean)
+            if item["drought"] is not None:
+                soil_used["drought"] = True
+                hit = [f"{n} {c} 天" for n, c in item["drought"]["days"].items() if c]
+                if hit:
+                    review.append(f"{names[unit_id]} 参照干旱等级：" + "、".join(hit))
+            if item["ph"] is not None:
+                soil_used["ph"] = True
+                if item["ph"]["band"] != std.SOIL_PH_OK:
+                    review.append(
+                        f"{names[unit_id]} 土壤 pH 平均 {item['ph']['mean']}，参照{item['ph']['band']}"
+                    )
+        rain_days = None
+        # 降雨日画灰底：要开了天气、有气象站雨量数据；没有就不画、图注也不提
+        if weather_on and weather_block is not None and weather_used["rain"]:
+            rain_days = [
+                bool(r and (number(r.get("mm")) or Decimal(0)) >= std.RAIN_GRADES[0][0])
+                for r in weather_block["rain"]
+            ]
+        payload["soil"] = (
+            {
+                "units": soil_units,
+                "days": [d.isoformat() for d in days],
+                "humidity_daily_mean": humidity_mean,
+                "rain_days": rain_days,
+            }
+            if soil_days
+            else None
+        )
+    if field_ids:
+        payload["field_notes"] = [FIELD_NOTE]
+
     # 预警
     if alert_rows is not None:
         from .alert_settings import _metric_lookup
@@ -887,11 +1066,14 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
             "items": items,
         }
         for unit_id, unit_row in zip(unit_ids, unit_rows, strict=True):
-            unit_row["alerts"] = per_unit.get(unit_id, 0)
+            # 地块预警尚未开通：地块这一格不写次数
+            unit_row["alerts"] = None if unit_id in profiles else per_unit.get(unit_id, 0)
 
     # 养殖记录、照片
     if "RECORDS" in opened:
-        payload["records"] = _records_block(_records(tx, unit_ids, left, right), keys, names, missing)
+        # 种植记录尚未开通（第 4 期）：养殖记录只按塘口取
+        pond_keys = {u: keys[u] for u in pond_ids}
+        payload["records"] = _records_block(_records(tx, pond_ids, left, right), pond_keys, names, missing)
     if "PHOTOS" in opened:
         payload["photos"] = _photos(tx, unit_ids, left, right, names)
 
@@ -907,7 +1089,19 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
             standards.append(_standard("WIND", "风速"))
         if weather_used["temp"]:
             standards.append(_standard("HOT", "高温日"))
+            for crop in crops:
+                if crop == std.TOMATO_CROP:
+                    standards.append(_standard("TOMATO_FROST", "圣女果霜冻（番茄）"))
+                else:
+                    _line, code, name = std.CROP_COLD[crop]
+                    standards.append(
+                        {"code": code, "name": name, "use": f"{std.CROP_COLD_NAMES[crop]}寒害临界温度"}
+                    )
         standards.append(_standard("DAY", "20 时分日"))
+    if soil_used["drought"]:
+        standards.append(_standard("DROUGHT", "土壤干旱（参照）"))
+    if soil_used["ph"]:
+        standards.append(_standard("SOIL_PH", "土壤酸碱度分档（参照）"))
 
     payload["review"] = review
     payload["missing"] = missing

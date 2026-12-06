@@ -18,6 +18,8 @@ from typing import Any, Literal
 from fastapi import Path, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from huahai_iot_farm.ai_report_standards import COLD_RULE_CROPS
+
 from .insurer_admin import _ERRORS as _INSURER_ERRORS
 from .insurer_admin import platform_write_helpers
 from .metadata_repository import MetadataRepositoryError
@@ -26,7 +28,7 @@ PREFIX = "/api/iot/admin/v1"
 ACTION = "surface.backend.access"
 # 报告低温判断只认这几个内置编码（设计稿 §9.1）：荔枝 QX/T 258-2015、龙眼 QX/T 168-2012、
 # 圣女果（番茄）QX/T 88-2008。沉香没有对应的国家/行业低温标准；后台新加的作物都没有低温判断。
-COLD_RULE_CROPS = frozenset({"lychee", "longan", "cherry_tomato"})
+# 与 AI 分析报告的低温判断共用 ai_report_standards 里的同一份，两处不会不一致。
 _VALIDATION_MESSAGE = "填写的内容不完整或格式不对"
 _SHARED = (
     "ROLE_FORBIDDEN", "FUNCTION_FORBIDDEN", "SCOPE_FORBIDDEN", "VALIDATION_FAILED", "RESOURCE_NOT_FOUND",

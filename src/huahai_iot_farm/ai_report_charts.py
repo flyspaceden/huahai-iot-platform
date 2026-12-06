@@ -3,7 +3,7 @@
 只用 ``reportlab.graphics.shapes`` 手画（不用 ``reportlab.graphics.charts``），
 这样缺数据处断线、标准虚线、线尾标注都能精确控制。入参的数值都是快照里的字符串，
 ``None`` 表示没有数据。画法对照样稿 FIG1（完整率）、FIG2（风玫瑰）、FIG3（气象三联）、
-FIG6/FIG7（塘口折线）。
+FIG6/FIG7（塘口折线）、FIG4（地块土壤湿度，降雨日灰底）。
 """
 
 from __future__ import annotations
@@ -30,6 +30,8 @@ GRID = HexColor("#E2E7EA")
 AXIS = HexColor("#A9B4BB")
 BLUE = HexColor(SERIES_COLORS[0])
 BAND = HexColor("#cce3fd")
+# 降雨日的浅灰底（样稿 FIG4）
+RAIN_SHADE = HexColor("#F0F3F5")
 # 完整率三档：≥99 深蓝、95–99 浅蓝、<95 橙
 LEVEL_HIGH = HexColor("#0f4c97")
 LEVEL_MID = HexColor("#8ab9f1")
@@ -94,6 +96,7 @@ MIN_SPANS = {
     "do": (2.0, 0.0),
     "ph": (1.0, 0.0),
     "air_temp": (5.0, None),
+    "soil_humidity": (10.0, 0.0),
 }
 
 
@@ -464,6 +467,7 @@ def line_charts(
     *,
     y_values: Sequence[str | None] | None = None,
     metric: str | None = None,
+    bands: Sequence[bool] | None = None,
 ) -> list[Drawing]:
     """一张最多 4 条线，超过的另起一张；所有分图共用同一纵轴范围便于对比。
 
@@ -473,6 +477,7 @@ def line_charts(
     ``y_values`` 给出时，纵轴范围按这些数值（再加标准线）计算，供调用方把同一指标拆成几次调用时
     各张小图仍共用同一纵轴；不给时按本次的各条线计算。
     ``metric`` 是 MIN_SPANS 的键，给了就按该指标的最小跨度和下限定纵轴。
+    ``bands[i]`` 为真的那一天画浅灰底（地块土壤湿度图的降雨日）；不给就不画。
     """
     values = [[_num(v) for v in vals] for _, vals in series]
     ref_values = []
@@ -496,15 +501,39 @@ def line_charts(
             if slot in [c[4] for c in chunk]:
                 raise ValueError(f"同一张图里颜色重复：{name} 与另一条线都是第 {slot} 号色")
             chunk.append((str(name), raw, values[k], HexColor(SERIES_COLORS[slot]), slot))
-        out.append(_line_chart(title, unit, days, chunk, ref_values, ticks))
+        out.append(_line_chart(title, unit, days, chunk, ref_values, ticks, bands))
     return out
 
 
-def _line_chart(title, unit, days, chunk, refs, ticks) -> Drawing:
+def _shade(
+    d: Drawing, days: Sequence[str], bands: Sequence[bool], x0: float, x1: float, bottom: float, top: float
+):
+    """连续的降雨日并成一块浅灰底，底部写“MM-DD 至 MM-DD 降雨”（放不下就只画灰底，图注里有说明）。"""
+    n = len(days)
+    cell = (x1 - x0) / max(n, 1)
+    i = 0
+    while i < n:
+        if not (i < len(bands) and bands[i]):
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and j + 1 < len(bands) and bands[j + 1]:
+            j += 1
+        left, width = x0 + i * cell, (j - i + 1) * cell
+        d.add(Rect(left, bottom, width, top - bottom, fillColor=RAIN_SHADE, strokeColor=None))
+        label = (_short(days[i]) + (f" 至 {_short(days[j])}" if j > i else "")) + " 降雨"
+        if _width(label) + 4 <= width:
+            _text(d, left + width / 2, bottom + 4, label, color=MUTED, anchor="middle")
+        i = j + 1
+
+
+def _line_chart(title, unit, days, chunk, refs, ticks, bands=None) -> Drawing:
     height = 180
     x0, x1 = 30, WIDTH - 82
     top, bottom = height - 24, 22
     d = Drawing(WIDTH, height)
+    if bands:
+        _shade(d, days, bands, x0, x1, bottom, top)
     heading = f"{title}　{unit}" if unit else title
     _text(d, x0, height - 12, heading, size=TITLE_SIZE)
     # 标题右侧的图例（墨色文字 + 色线），放不下就省略，线尾仍有名字
