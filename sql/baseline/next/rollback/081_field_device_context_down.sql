@@ -1,11 +1,16 @@
 -- 回退 081_field_device_context：四个设备登记函数（farm.pond_admin_unit、admin_rpc.pond_options、
 -- farm.pond_point_options、farm.pond_gateway_relations）还原为基线快照 sql/baseline/live_schema_before_20261114.sql
--- 的原文（只认 POND，pond_admin_unit 的返回没有 unit_type），属主与授权不变；删表 farm.field_profile_events、
--- farm.field_profiles 与触发器函数 farm.field_profiles_require_field()。地块档案随表删除，重新执行 081 后为空。
+-- 的原文（只认 POND，pond_admin_unit 的返回没有 unit_type），属主与授权不变；删平台作物管理函数
+-- admin_rpc.crop_list / crop_create / crop_update / crop_delete 与内部的 crop_json / crop_write_audit；删表
+-- farm.field_profile_events、farm.field_profiles（连同其上的策略），再删作物清单 farm.crops 与触发器函数
+-- farm.field_profiles_require_field()、farm.crops_guard()。地块档案和后台新加的作物随表删除，重新执行 081 后
+-- 地块档案为空、作物清单只剩内置四种。审计日志与幂等记录（iot.audit_logs、iam.idempotency_requests）里
+-- crop.* 的行保留不动。
 -- 拒绝执行的情形：
 --   · 执行角色既不是超级用户也没有 BYPASSRLS：下面两个守卫读的 iot.gateways、iot.stations、farm.production_units
 --     都强制行级安全，普通角色读到 0 行会让守卫静默放行，所以必须用能绕过行级安全的角色执行（如 huahai_owner）；
---   · 083（或更晚的迁移）还在：有 081 之外的函数引用 farm.field_profiles / farm.field_profile_events → 先回退它们；
+--   · 083（或更晚的迁移）还在：有 081 之外的函数引用 farm.field_profiles / farm.field_profile_events / farm.crops
+--     → 先回退它们；
 --   · 有盒子当前登记或部署在地块上（farm.collection_pond_assignment 当前解析到 FIELD 单元）→ 先把这些盒子移到塘口
 --     或作废登记，否则回退后这些盒子会从设备登记的各个入口消失。
 -- 回退顺序：先回代码（后台 / 小程序不再给地块调设备登记和地块档案），再执行本脚本。
@@ -24,7 +29,8 @@ BEGIN
   END IF;
 END $$;
 
--- 回退顺序守卫：081 之外的函数若还引用地块档案两张表（083 的 farm.ai_report_context 等），先删表会让它们调用时报错
+-- 回退顺序守卫：081 之外的函数若还引用地块档案两张表或作物清单（083 的 farm.ai_report_context 等），
+-- 先删表会让它们调用时报错（081 自己的触发器函数和 admin_rpc.crop_* 不算）
 DO $$
 DECLARE
   dependent text;
@@ -33,10 +39,12 @@ BEGIN
   FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND p.prokind IN ('f', 'p')
-    AND NOT (n.nspname = 'farm' AND p.proname = 'field_profiles_require_field')
-    AND p.prosrc ~ 'field_profile';
+    AND NOT (n.nspname = 'farm' AND p.proname IN ('field_profiles_require_field', 'crops_guard'))
+    AND NOT (n.nspname = 'admin_rpc' AND p.proname IN ('crop_list', 'crop_create', 'crop_update', 'crop_delete',
+                                                       'crop_json', 'crop_write_audit'))
+    AND p.prosrc ~ '(field_profile|farm\.crops)';
   IF dependent IS NOT NULL THEN
-    RAISE EXCEPTION '081 回退被拒绝：083（或更晚的迁移）仍在，这些函数还依赖地块档案（%），先回退它们', dependent
+    RAISE EXCEPTION '081 回退被拒绝：083（或更晚的迁移）仍在，这些函数还依赖地块档案或作物清单（%），先回退它们', dependent
       USING ERRCODE = '55000';
   END IF;
 END $$;
@@ -164,9 +172,19 @@ ALTER FUNCTION farm.pond_point_options(uuid, timestamptz) OWNER TO huahai_farm_i
 REVOKE ALL ON FUNCTION farm.pond_point_options(uuid, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.pond_point_options(uuid, timestamptz) TO huahai_admin_data_rpc_owner;
 
--- ── 删地块档案两张表与触发器函数 ─────────────────────────────────────────────────────
+-- ── 删平台作物管理函数 ───────────────────────────────────────────────────────────
+DROP FUNCTION IF EXISTS admin_rpc.crop_delete(text, bigint, jsonb);
+DROP FUNCTION IF EXISTS admin_rpc.crop_update(text, jsonb, bigint, jsonb);
+DROP FUNCTION IF EXISTS admin_rpc.crop_create(text, jsonb);
+DROP FUNCTION IF EXISTS admin_rpc.crop_list();
+DROP FUNCTION IF EXISTS admin_rpc.crop_json(text);
+DROP FUNCTION IF EXISTS admin_rpc.crop_write_audit(uuid, text, character, jsonb, text, jsonb, jsonb);
+
+-- ── 删地块档案两张表、作物清单（地块档案外键引用作物清单，先删档案）与触发器函数 ─────────────────
 DROP TABLE IF EXISTS farm.field_profile_events;
 DROP TABLE IF EXISTS farm.field_profiles;
 DROP FUNCTION IF EXISTS farm.field_profiles_require_field();
+DROP TABLE IF EXISTS farm.crops;
+DROP FUNCTION IF EXISTS farm.crops_guard();
 
 COMMIT;
