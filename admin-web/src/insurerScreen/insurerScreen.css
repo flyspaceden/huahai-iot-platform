@@ -85,3 +85,7 @@
 
 .isc-empty, .isc-gone { margin: 15vh auto 0; max-width: 520px; text-align: center; display: flex; flex-direction: column; gap: 14px; align-items: center; color: var(--sc-muted); font-size: 16px; }
 .isc-gone p { color: var(--sc-ink); font-size: 18px; }
+
+/* 气象站实测：七项小格子；没数据的数值变灰，多久以前的说明用警示色 */
+.isc-observed .isc-observed__empty b { color: var(--sc-muted); font-size: 15px; }
+.isc-reads small.st-warn { color: var(--sc-warn-ink); }

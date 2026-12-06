@@ -17,11 +17,11 @@ export function bases(home: Home): Base[] {
 const has = (unit: HomeUnit, code: string) => unit.categories.includes(code)
 
 /**
- * 承保概况三个数。online：开了“设备状态”的塘口里 offline === false 的个数（又预警又离线的不算在线）；这个基地没有一口塘开“设备状态”时为 null。
+ * 承保概况三个数。online：开了“设备状态”的塘口和地块里 offline === false 的个数（又预警又离线的不算在线）；这个基地没有一个塘口或地块开“设备状态”时为 null。
  * alerting：开了“预警”且正在预警的塘数；没有一口塘开“预警”时为 null。
  */
 export function overview(base: Base): { units: number; online: number | null; alerting: number | null } {
-  const devices = base.units.filter(unit => unit.unit_type === 'POND' && has(unit, 'DEVICES'))
+  const devices = base.units.filter(unit => sectionsOf(unit.unit_type).includes('DEVICES') && has(unit, 'DEVICES'))
   const alerts = base.units.filter(unit => has(unit, 'ALERTS'))
   return {
     units: base.units.length,
@@ -39,16 +39,30 @@ export function alertStateText(alert: Pick<Alert, 'condition' | 'handling'>): st
   return alert.condition === 'RECOVERED' ? '已恢复' : '已结束'
 }
 
+/** 读数单位的显示文字：指标登记里“没有单位”记作“—”（如土壤 pH 41304），后端原样透传；“—”和空白都按没有单位处理（同 ScreenAlertDetails 的 unit()）。 */
+export function unitText(value: string | null | undefined): string {
+  const text = (value ?? '').trim()
+  return text === '—' ? '' : text
+}
+
 /** 设备 / 探头状态的颜色：后端取值 NORMAL / DELAYED / OFFLINE / NO_DATA / NOT_INSTALLED（device_board.STATUS_LABELS）。 */
 export function deviceTone(status: string): string {
   return status === 'NORMAL' ? 'st-ok' : status === 'DELAYED' ? 'st-warn' : 'st-off'
 }
 
-/** 右栏按这个顺序出块；只有塘口有读数、设备、预警、AI、报告；每块只在这口塘开放了对应种类时出现。 */
-const POND_SECTIONS = ['READINGS', 'DEVICES', 'ALERTS', 'AI', 'DOCUMENTS'] as const
-export type Section = 'PROFILE' | typeof POND_SECTIONS[number]
+/**
+ * 各类单元在右栏能出哪几块、按什么顺序（和后端 insurer_api.UNIT_CATEGORIES 同一份内容；后端那张表不含 WEATHER，因为天气对所有单元都可用，
+ * 这里只在地块面板出“气象站实测”）。塘口不变；地块第 2 期有土壤读数、设备、气象站实测（报告第 3 期、预警第 4 期再加）。其余类型只有档案。
+ */
+export type Section = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'DOCUMENTS' | 'WEATHER'
+export const UNIT_SECTIONS: Record<string, readonly Section[]> = {
+  POND: ['READINGS', 'DEVICES', 'ALERTS', 'AI', 'DOCUMENTS'],
+  FIELD: ['READINGS', 'DEVICES', 'WEATHER'],
+}
+const sectionsOf = (type: string): readonly Section[] => Object.hasOwn(UNIT_SECTIONS, type) ? UNIT_SECTIONS[type] : []
+/** 前面总有档案；其余按 UNIT_SECTIONS 的顺序，只留这个单元开放了的种类。 */
 export function panelSections(unit: HomeUnit): Section[] {
-  return ['PROFILE', ...(unit.unit_type === 'POND' ? POND_SECTIONS.filter(code => has(unit, code)) : [])]
+  return ['PROFILE', ...sectionsOf(unit.unit_type).filter(code => has(unit, code))]
 }
 
 /* ———————— 轮廓投影 ———————— */
