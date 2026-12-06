@@ -3333,6 +3333,8 @@ WHERE conrelid = 'farm.kb_recognition_jobs'::regclass AND conname = 'kb_recognit
 ```
 
 4. 后端（`deploy.py backend`）→ 网页（admin-web）→ 小程序。
+   后端发布后看发布摘要里识别进程（`huahai-farm-kb-recognition`）那一行确认已重启；没重启成功的话，新提交的锦鲤任务会被旧进程标成“知识库不可用”。
+5. 上线后在服务器上用锦鲤快照实调一次模型（用 `kb_recognition_knowledge.snapshot("koi")` 生成提示词，照开开关前的实调做法），确认能返回合格结果，再用锦鲤公司账号在小程序真机走一遍。
 
 **回退**：先回代码，再回库。`rollback/093_kb_recognition_koi_down.sql` 把品种 CHECK 恢复成 6 个值、两个函数恢复成 090 原文。
 **回退闸门**：`farm.kb_recognition_jobs` 里只要有一条 `species_key = 'koi'` 的记录，回退就报“093 回退被拒绝：库里已有锦鲤识别记录”并整体回滚、数据不动——
