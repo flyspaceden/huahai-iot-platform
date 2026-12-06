@@ -11,6 +11,7 @@
 //   GET  /insurer/units/{unit_id}/alerts/{alert_id}            预警详情（带曲线）
 //   GET  /insurer/units/{unit_id}/ai                           AI 分析和建议
 //   GET  /insurer/units/{unit_id}/documents                    报告和检测资料
+//   GET  /insurer/units/{unit_id}/soil-nutrients               地块最近一次土壤化验的氮磷钾（归“报告和检测资料”；第 3 期）
 //   POST /insurer/units/{unit_id}/media/{asset_id}/access      换文件凭据
 //   GET  /insurer/media/{asset_id}/download（带 X-Farm-Media-Grant）  文件本身
 // 平台预览：每个请求都带 as_insurer=<保险公司编号>（只有平台超级管理员能用，后端判）。
@@ -90,6 +91,16 @@ export interface ObservedItem {
 export interface Observed { configured: boolean; station_name?: string | null; items: ObservedItem[]; error?: boolean }
 /** 天气接口：现有的实时天气和预报原样透传（这里不用），加上气象站实测 observed。 */
 export interface UnitWeather { station_name: string; current: unknown; forecast: unknown; observed?: Observed }
+/** 氮磷钾的一项（后端 soil_nutrients.items）：固定三项、顺序 N/P/K；没化验的项 value_text、grade、grade_label 为 null。 */
+export interface SoilNutrientItem {
+  code: 'N' | 'P' | 'K'; element: string; name: string; value_text: string | null; unit: string
+  grade: number | null; grade_label: string | null; hint: string
+}
+/** 结构 B（soil_nutrient_reads.latest）：没有化验时只有 {available:false, items:[]}。basis 不直接显示（见 model.NUTRIENT_BASIS）。 */
+export interface SoilNutrients {
+  available: boolean; sampled_on?: string | null; institution?: string | null; document_id?: string; asset_id?: string
+  stale?: boolean; basis?: string; items: SoilNutrientItem[]
+}
 export interface GeometryItem { unit_id: string; name: string; unit_type: string; geometry: Geometry | null }
 export interface MediaAccess { url: string; headers: { 'X-Farm-Media-Grant': string }; expires_at: string }
 
@@ -151,6 +162,7 @@ export function insurerScreenApi(asInsurer?: string | null) {
       .then((data): AlertDetail => ({ ...data, series: data.series === null ? null : toPoints(data.series) })),
     ai: (unitId: string) => get<{ available: boolean; analysis: Analysis | null; advice: Advice[] }>(`${unit(unitId)}/ai`),
     documents: (unitId: string) => get<{ available: boolean; reports: Report[]; lab_documents: LabDocument[] }>(`${unit(unitId)}/documents`),
+    soilNutrients: (unitId: string) => get<SoilNutrients>(`${unit(unitId)}/soil-nutrients`),
     mediaAccess,
     /** 换凭据 → 带凭据头取文件 → 新标签页打开。标签页在点击时同步打开，避免被浏览器拦下。 */
     async openDocument(unitId: string, assetId: string) {
@@ -184,7 +196,7 @@ const DEMO_UNITS = [
   { unit_id: 'demo-u1', name: '3 号塘', code: 'P3', unit_type: 'POND', station: 0, categories: ALL, status: 'ALERTING' as UnitStatus, offline: true, shape: ring(113.3000, 22.1000, 0.0012, 0.0008), dissolved: '3.1' },
   { unit_id: 'demo-u2', name: '4 号塘', code: 'P4', unit_type: 'POND', station: 0, categories: ALL, status: null, offline: false, shape: ring(113.3015, 22.1000, 0.0010, 0.0008), dissolved: '6.4' },
   { unit_id: 'demo-u3', name: '5 号塘', code: 'P5', unit_type: 'POND', station: 0, categories: ['PROFILE', 'READINGS', 'DEVICES'] as Category[], status: 'OFFLINE' as UnitStatus, offline: true, shape: ring(113.3000, 22.1011, 0.0025, 0.0007), dissolved: '5.8' },
-  { unit_id: 'demo-u4', name: '荔枝一区', code: 'F1', unit_type: 'FIELD', station: 0, categories: ['PROFILE', 'READINGS', 'DEVICES', 'WEATHER'] as Category[], status: null, offline: false, shape: ring(113.3030, 22.1000, 0.0010, 0.0016), dissolved: '' },
+  { unit_id: 'demo-u4', name: '荔枝一区', code: 'F1', unit_type: 'FIELD', station: 0, categories: ['PROFILE', 'READINGS', 'DEVICES', 'DOCUMENTS', 'WEATHER'] as Category[], status: null, offline: false, shape: ring(113.3030, 22.1000, 0.0010, 0.0016), dissolved: '' },
   { unit_id: 'demo-u6', name: '荔枝二区', code: 'F2', unit_type: 'FIELD', station: 0, categories: ['PROFILE'] as Category[], status: null, offline: null, shape: null, dissolved: '' },
   { unit_id: 'demo-u5', name: '1 号塘', code: 'P1', unit_type: 'POND', station: 1, categories: ['PROFILE', 'READINGS'] as Category[], status: null, offline: null, shape: null, dissolved: '7.0' },
 ]
@@ -279,6 +291,17 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
       status: 'OK', level: 'MEDIUM', analyzed_at: iso(now - HOUR), conclusion: '夜间溶氧偏低，氨氮有上升趋势。', advice: '凌晨开足增氧，减少一次投喂。', limitation: '按溶氧、水温、pH 推算，未做化验。',
       items: [{ key: 'tan', label: '总氨氮', unit: 'mg/L', grade: 'ROUGH', low_text: '0.4', high_text: '0.9' }, { key: 'no2', label: '亚硝酸盐', unit: 'mg/L', grade: 'ROUGH', value_text: '0.12' }], inputs: null,
     } : null, advice: pond ? [{ title: '凌晨增氧', content: '02:00–06:00 开增氧机。', severity: 'MEDIUM', generated_at: iso(now - HOUR), valid_until: null }] : [] })
+    if (rest === '/soil-nutrients') return answer(field ? {
+      available: true, sampled_on: '2026-12-01', institution: '示例检测中心', document_id: 'demo-d4', asset_id: 'demo-asset-5', stale: false, basis: '全国第二次土壤普查养分分级',
+      items: [
+        { code: 'N', element: '氮', name: '碱解氮', value_text: '78', unit: 'mg/kg', grade: 4, grade_label: '四级偏低', hint: '氮偏低，建议补充氮肥，具体用量请农技人员确定' },
+        { code: 'P', element: '磷', name: '有效磷', value_text: '18.5', unit: 'mg/kg', grade: 3, grade_label: '三级中等', hint: '磷含量中等' },
+        { code: 'K', element: '钾', name: '速效钾', value_text: '156', unit: 'mg/kg', grade: 2, grade_label: '二级较丰富', hint: '钾含量充足' },
+      ],
+    } satisfies SoilNutrients : { available: false, items: [] } satisfies SoilNutrients)
+    if (rest === '/documents' && field) return answer({ available: true, reports: [], lab_documents: [
+      { document_id: 'demo-d4', title: '荔枝一区土壤化验单', category: 'LAB_REPORT', updated_at: iso(now - 96 * HOUR), asset_id: 'demo-asset-5', content_type: 'application/pdf' },
+    ] satisfies LabDocument[] })
     if (rest === '/documents') return answer({ available: pond, reports: pond ? [{ report_id: 'demo-r1', title: '11 月养殖报告', report_type: 'MONTHLY', date_from: '2026-11-01', date_to: '2026-11-30', updated_at: iso(now - 24 * HOUR), asset_id: 'demo-asset-1' }] : [],
       lab_documents: pond ? [
         { document_id: 'demo-d1', title: '水质检测报告', category: 'LAB_REPORT', updated_at: iso(now - 72 * HOUR), asset_id: 'demo-asset-2', content_type: 'application/pdf' },

@@ -89,3 +89,24 @@
 /* 气象站实测：七项小格子；没数据的数值变灰，多久以前的说明用警示色 */
 .isc-observed .isc-observed__empty b { color: var(--sc-muted); font-size: 15px; }
 .isc-reads small.st-warn { color: var(--sc-warn-ink); }
+/* 土壤养分（氮磷钾）化验值：分级文字墨色，颜色只在小色块上（ok 一二级 / plain 三级 / warn 四至六级 / muted 未检） */
+.isc-nutrients { display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--sc-line); }
+.isc-nutrients__head { display: flex; align-items: center; gap: 8px; }
+.isc-nutrients__head h4 { margin: 0; font-size: 15px; }
+.isc-tag { padding: 1px 8px; border-radius: 4px; background: var(--sc-accent-weak); color: var(--sc-accent-strong); font-size: 12px; font-weight: 600; }
+.isc-nutrients__empty { margin: 0; color: var(--sc-muted); }
+.isc-nutrients__cells { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.isc-nutrient { background: var(--sc-raised); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.isc-nutrient > small { color: var(--sc-muted); font-size: 11px; }
+.isc-nutrient__value { display: flex; align-items: baseline; gap: 3px; }
+.isc-nutrient__value b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.isc-nutrient__value small { color: var(--sc-muted); font-size: 11px; }
+.isc-nutrient.is-muted .isc-nutrient__value b { color: var(--sc-muted); font-size: 16px; }
+.isc-nutrient__grade { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--sc-ink); }
+.isc-nutrient__grade i { width: 8px; height: 8px; border-radius: 2px; flex: none; background: var(--sc-line-strong); }
+.isc-nutrient.is-ok .isc-nutrient__grade i { background: var(--sc-ok); }
+.isc-nutrient.is-plain .isc-nutrient__grade i { background: var(--sc-info); }
+.isc-nutrient.is-warn .isc-nutrient__grade i { background: var(--sc-warn); }
+.isc-nutrients__lines { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.isc-nutrients__lines p { margin: 0; }
+.isc-nutrients__foot { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
