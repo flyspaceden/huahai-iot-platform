@@ -85,10 +85,10 @@ def _weather_station(s, station, value):
 
 def test_field_only_station_weather_observed(scene):  # noqa: F811
     s = scene
-    station, _field = _field_only_station(s)
+    station, field = _field_only_station(s)
     path = s.path(f"/stations/{station}/weather-observed")
-    s.person("南岭场长", "MANAGER", phone=new_phone(), scopes=[("station", station)])
-    member = s.client("南岭场长")
+    s.person("南岭养殖员", "FARMER", phone=new_phone(), scopes=[("unit", field)])
+    member = s.client("南岭养殖员")  # 范围只有这一块地块
 
     before = data(member.get(path))
     assert before == {"configured": False, "station_name": "南岭基地", "items": []}
@@ -99,11 +99,11 @@ def test_field_only_station_weather_observed(scene):  # noqa: F811
     air = body["items"][0]
     assert (air["code"], air["value_text"], air["state"]) == ("air_temp", "23.4", "AVAILABLE")
 
-    s.person("南岭养殖员", "FARMER", phone=new_phone(), scopes=[("station", station)])
+    s.person("南岭养殖员二", "FARMER", phone=new_phone(), scopes=[("unit", field)])
     with owner() as c:
         c.execute(
             "INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,"
             "allowed,updated_by) VALUES(%s,%s,'iot.weather.read',false,%s)",
-            (s.ids.org, s.ids.members["南岭养殖员"], s.ids.people["南岭养殖员"]),
+            (s.ids.org, s.ids.members["南岭养殖员二"], s.ids.people["南岭养殖员二"]),
         )
-    assert error(s.client("南岭养殖员").get(path), 403)
+    assert error(s.client("南岭养殖员二").get(path), 403)

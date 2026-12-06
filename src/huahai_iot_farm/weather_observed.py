@@ -1,6 +1,8 @@
 """基地气象站实测：七项最新读数和近 24 小时雨量（地块底座第 2 期 Task 4）。
 
-取数只调一次 farm.station_weather_rows（过去 24 小时）。函数不按来源和质量筛，这里用一期的
+取数分两次调 farm.station_weather_rows（第 4 参数点名指标）：雨量单独取过去 24 小时，其余六项只取过去
+6 小时（再早的按状态规则本来就是“无数据”）。分开取是因为函数一次最多 12000 行、超出只留最新的，
+白名单全部指标按 30 秒一条 24 小时就会超，雨量会被截得只剩最近几小时。函数不按来源和质量筛，这里用一期的
 ai_report_stats.accept_weather 只收真实设备上报的合格读数；雨量差值用一期的 ai_report_rain.RainCounter。
 测点只看基地气象站的当前配置，改过配置后历史跟着变，这是预期行为。
 """
@@ -18,6 +20,7 @@ from .ai_report_rain import GAP_SECONDS, LOCAL, RainCounter
 from .ai_report_stats import accept_weather
 from .alert_settings import _num
 from .device_board import DELAYED_AFTER, OFFLINE_AFTER
+from .weather import target
 
 ITEMS = (
     ("air_temp", 41101),
@@ -29,6 +32,7 @@ ITEMS = (
     ("light", 41105),
 )
 RAIN_LABEL = "近 24 小时雨量"
+RAIN_CODE = 41117
 WINDOW = timedelta(hours=24)
 # farm.station_weather_rows 一次最多给 12000 行，超出时只留最新的：正好这么多行时较早的读数可能被截掉
 ROW_CAP = 12000
@@ -80,9 +84,9 @@ def _state(age: timedelta) -> str:
 
 
 def _item(name: str, code: int) -> dict:
-    metric = METRIC_REGISTRY.get(code)
-    unit = None if name == "wind_dir" else (metric.unit if metric else None)
-    label = RAIN_LABEL if name == "rain_24h" else (metric.name if metric else str(code))
+    metric = METRIC_REGISTRY[code]  # 七项都在平台指标登记里，标签和单位以登记为准
+    unit = None if name == "wind_dir" else metric.unit
+    label = RAIN_LABEL if name == "rain_24h" else metric.name
     item = {
         "code": name,
         "label": label,
@@ -157,12 +161,15 @@ def _rain(
     )
 
 
-def summarize(rows: Iterable[dict], *, now: datetime) -> list[dict]:
-    """七项按固定顺序；最新合格读数 30 分钟内 AVAILABLE，6 小时内 STALE，否则 NO_DATA。"""
+def summarize(rows: Iterable[dict], *, now: datetime, rain_truncated: bool | None = None) -> list[dict]:
+    """七项按固定顺序；最新合格读数 30 分钟内 AVAILABLE，6 小时内 STALE，否则 NO_DATA。
+
+    rain_truncated：雨量那次取数是否可能被截断；不给时按 rows 总行数是否到了 ROW_CAP 判。
+    """
     if now.tzinfo is None:
         raise ValueError("now 必须带时区")
     rows = list(rows)
-    truncated = len(rows) >= ROW_CAP
+    truncated = len(rows) >= ROW_CAP if rain_truncated is None else rain_truncated
     start = now - WINDOW
     latest: dict[str, tuple[datetime, Decimal]] = {}
     rain: dict[str, list[tuple[datetime, Decimal]]] = defaultdict(list)
@@ -186,10 +193,21 @@ def summarize(rows: Iterable[dict], *, now: datetime) -> list[dict]:
     return items
 
 
+def _rows(tx, station_id, now: datetime, window: timedelta, codes: list[int]) -> list[dict]:
+    until_ms = int(now.timestamp() * 1000) + 1  # 函数按 observed_at_ms < until_ms 取，包含 now 这一刻
+    since_ms = until_ms - int(window.total_seconds() * 1000)
+    return tx.all(
+        "SELECT * FROM farm.station_weather_rows(%s,%s,%s,%s::integer[]) ORDER BY observed_at_ms,event_id",
+        (station_id, since_ms, until_ms, codes),
+    )
+
+
 def read(tx, station_id, *, now: datetime | None = None) -> dict:
-    """公司侧“气象实测”：基地没配气象站测点时 configured=false、items 为空。"""
-    tx.require("iot.weather.read")
-    station = tx.resource("station", station_id)
+    """公司侧“气象实测”：基地没配气象站测点时 configured=false、items 为空。
+
+    可见性同基地天气（weather.target）：要“看天气”，能看这个基地或其中任一单元即可。
+    """
+    station = target(tx, station_id)
     now = now or datetime.now(UTC)
     source = tx.one(
         "SELECT observed_point_ids FROM farm.alert_weather_sources "
@@ -198,10 +216,7 @@ def read(tx, station_id, *, now: datetime | None = None) -> dict:
     )
     if not source or not source.get("observed_point_ids"):
         return {"configured": False, "station_name": station.get("name"), "items": []}
-    until_ms = int(now.timestamp() * 1000) + 1  # 函数按 observed_at_ms < until_ms 取，包含 now 这一刻
-    since_ms = until_ms - int(WINDOW.total_seconds() * 1000)
-    rows = tx.all(
-        "SELECT * FROM farm.station_weather_rows(%s,%s,%s) ORDER BY observed_at_ms,event_id",
-        (station_id, since_ms, until_ms),
-    )
-    return {"configured": True, "station_name": station.get("name"), "items": summarize(rows, now=now)}
+    rain = _rows(tx, station_id, now, WINDOW, [RAIN_CODE])
+    others = _rows(tx, station_id, now, OFFLINE_AFTER, [code for _, code in ITEMS if code != RAIN_CODE])
+    items = summarize([*rain, *others], now=now, rain_truncated=len(rain) >= ROW_CAP)
+    return {"configured": True, "station_name": station.get("name"), "items": items}

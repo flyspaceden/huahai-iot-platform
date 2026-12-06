@@ -106,6 +106,8 @@ def test_row_cap_marks_rain_incomplete():
 
 
 class FakeTx:
+    """假事务：按 SQL 认出基地（weather.target）、气象来源和两次取数；rows 按第 4 参数的指标分给两次调用。"""
+
     org = "o1"
 
     def __init__(self, *, points, rows, permissions=("iot.weather.read",)):
@@ -115,30 +117,47 @@ class FakeTx:
         if code not in self.perms:
             raise FarmError("PERMISSION_DENIED", "无权限", 403)
 
-    def resource(self, kind, resource_id, lock=False):
-        assert kind == "station"
-        return {"station_id": resource_id, "name": "东平基地"}
+    def scope_sql(self, kind, alias):
+        return "TRUE", []
 
     def one(self, sql, params=()):
-        assert "farm.alert_weather_sources" in sql
-        return {"observed_point_ids": self.points} if self.points is not None else None
+        if "farm.alert_weather_sources" in sql:
+            return {"observed_point_ids": self.points} if self.points is not None else None
+        assert "iot.stations" in sql and "s.status='ACTIVE'" in sql
+        return {"station_id": params[-1], "name": "东平基地", "latitude": None, "longitude": None}
 
     def all(self, sql, params=()):
         self.calls.append(params)
         assert "farm.station_weather_rows" in sql
-        return self.rows
+        codes = params[3]
+        return [r for r in self.rows if r["frozen"]["metric_code"] in codes]
 
 
 def test_read_not_configured_and_configured():
     tx = FakeTx(points=None, rows=[])
     assert read(tx, "s1", now=NOW) == {"configured": False, "station_name": "东平基地", "items": []}
     assert tx.calls == []
-    tx = FakeTx(points=["p1"], rows=[row(41101, "23.4", 1)])
+    tx = FakeTx(points=["p1"], rows=[row(41101, "23.4", 1), row(41117, "1.0", 120), row(41117, "1.5", 1)])
     result = read(tx, "s1", now=NOW)
     assert result["configured"] is True and result["station_name"] == "东平基地"
-    assert result["items"][0]["value_text"] == "23.4"
-    station, since, until = tx.calls[0]
-    assert until - since == 24 * 3600 * 1000 and until >= int(NOW.astimezone(UTC).timestamp() * 1000)
+    by = {i["code"]: i for i in result["items"]}
+    assert by["air_temp"]["value_text"] == "23.4" and by["rain_24h"]["value_text"] == "0.5"
+    # 两次取数：雨量单独 24 小时，其余六项 6 小时
+    (_, rain_since, rain_until, rain_codes), (_, since, until, codes) = tx.calls
+    now_ms = int(NOW.astimezone(UTC).timestamp() * 1000)
+    assert rain_codes == [41117] and rain_until - rain_since == 24 * 3600 * 1000 and rain_until >= now_ms
+    assert sorted(codes) == [41101, 41102, 41103, 41104, 41105, 41115] and until - since == 6 * 3600 * 1000
+
+
+def test_read_only_the_rain_call_decides_truncation():
+    """其余六项那次取满 12000 行不影响雨量；雨量那次取满才标不完整。"""
+    rain = [row(41117, str(Decimal("0.1") * n), 1440 - 10 - 30 * n) for n in range(48)]
+    others = [row(41101, "20", 300 - n * 0.02) for n in range(ROW_CAP)]
+    item = {i["code"]: i for i in read(FakeTx(points=["p1"], rows=rain + others), "s1", now=NOW)["items"]}
+    assert item["rain_24h"]["incomplete"] is False
+    padded = rain + [row(41117, "4.7", 9 - n * 0.0001) for n in range(ROW_CAP - 48)]
+    item = {i["code"]: i for i in read(FakeTx(points=["p1"], rows=padded), "s1", now=NOW)["items"]}
+    assert item["rain_24h"]["incomplete"] is True
 
 
 def test_read_needs_weather_permission():
