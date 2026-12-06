@@ -33,7 +33,7 @@ def test_snapshot_fish_and_crop_and_tilapia(species):
     assert tilapia.version.startswith("tilapia:") and "+pathogen:" in tilapia.version
     assert k.snapshot("lychee").version == "crop:fixture-c1"
     with pytest.raises(k.UnknownSpecies):
-        k.snapshot("koi")
+        k.snapshot("nope")
 
 
 def test_prompt_lists_only_selected_species_ids(species):
@@ -110,3 +110,43 @@ def test_drug_terms_cover_core_names():
     # 用真实三份资料（夹具里没有代森锰锌、唑醚·代森联）
     t = k.drug_terms()
     assert "代森锰锌" in t and "硫酸铜硫酸亚铁粉" in t and "唑醚" in t and "mg" in t
+
+
+def test_koi_snapshot_options_and_prompt(species):
+    from huahai_iot_admin import koi_disease_guide
+    s = k.snapshot("koi")
+    ids = {c.entry_id for c in s.entries}
+    assert len(s.entries) == len(koi_disease_guide.catalog()["entries"])
+    assert {"khv", "svc", "cev", "columnaris", "argulus", "ich"} <= ids
+    assert s.version.startswith("koi:") and "+pathogen:" in s.version
+    assert k.find_entry("koi", "khv").name == "锦鲤疱疹病毒病"
+    assert k.find_entry("koi", "ich").name == "小瓜虫"          # 引用条目的名称取病原库
+    assert "koi" not in [o["key"] for o in k.species_options()]
+    assert k.species_options(koi=True)[0] == {"key": "koi", "name": "锦鲤"}
+    assert [o["key"] for o in k.species_options(koi=True)][1:] == [o["key"] for o in k.species_options()]
+    assert "本次品种：锦鲤。" in k.build_prompt(s)
+    r = k.validate(_raw(candidates=[{"entry_id": "khv", "likelihood": "HIGH", "reason": "鳃坏死"}]), s)
+    assert r["candidates"][0]["species_key"] == "koi" and r["candidates"][0]["name"] == "锦鲤疱疹病毒病"
+
+
+def test_report_notice():
+    koi = lambda *ids: [{"species_key": "koi", "entry_id": i} for i in ids]
+    assert k.REPORT_NOTICE == ("疑似二类动物疫病：照片只能提示疑似，确诊须送检（如 PCR）。"
+                               "疑似时请先向当地农业农村主管部门报告，不要自行用药，不要转移鱼和水。")
+    assert k.report_notice(koi("ich", "cev")) == k.REPORT_NOTICE
+    assert k.report_notice(koi("aeromonas", "khv")) == k.REPORT_NOTICE
+    assert k.report_notice(koi("aeromonas")) == k.REPORT_NOTICE.replace("（如 PCR）", "")
+    assert k.report_notice(koi("ich", "columnaris")) is None
+    assert k.report_notice([{"species_key": "fish", "entry_id": "aeromonas"}]) is None
+    assert k.report_notice([]) is None
+
+
+def test_broken_koi_catalog_only_affects_koi(species, monkeypatch, tmp_path):
+    from huahai_iot_admin import koi_disease_guide
+    monkeypatch.setattr(koi_disease_guide, "CATALOG_PATH", tmp_path / "missing.json")
+    monkeypatch.setattr(koi_disease_guide, "_cache", None)
+    assert "koi" not in [o["key"] for o in k.species_options(koi=True)]
+    with pytest.raises(k.KnowledgeUnavailable):
+        k.snapshot("koi")
+    assert k.report_notice([{"species_key": "koi", "entry_id": "khv"}]) is None
+    assert k.snapshot("fish").entries and k.drug_terms("fish")   # 其他品种照常
