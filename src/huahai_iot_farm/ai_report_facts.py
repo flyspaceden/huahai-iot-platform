@@ -13,10 +13,17 @@
 氮磷钾（三期，土壤氮磷钾计划“数据约定 C”）：开了“报告和检测资料”时，soil.units[] 每项多 nutrients
 （只来自化验单，经 soil_nutrient_reads.latest 在公司任务身份下读，不带保险侧范围条件），
 soil 多 undated_lab_count（没填采样日期、未列入本期的化验样本份数）。
+
+地块预警、天气预警和种植记录（四期，“数据约定 D”）：开了“预警”时，预警按单元取（塘口水质、地块土壤、
+设备离线），再加上本基地的天气预警（不挂单元，unit 写“全基地”，说明去掉标准号）；每条多 key（单元键，
+天气预警为 null）和 type（标题：水质预警 / 土壤预警 / 暴雨预警… / 设备离线），供候选句按地块、按灾害分句；
+一览表里地块的本期预警数照实写。开了“养殖记录”且基地有地块时多 planting（种植记录：各类次数、
+最多 30 条明细（新的在前）、多出的条数），不含作废的，单元写键（f1…），不写名称。
 """
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -24,7 +31,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from huahai_iot.metrics import METRIC_REGISTRY
 
 from . import ai_report_standards as std
-from . import quality_reports, soil_nutrient_reads
+from . import planting_records, quality_reports, soil_nutrient_reads
 from .ai_report_rain import GAP_SECONDS, DayRain, RainCounter, rain_grade, weather_bounds, weather_day
 from .ai_report_stats import (
     LOCAL,
@@ -41,11 +48,12 @@ from .ai_report_stats import (
     wind_grade_text,
     wind_rose,
 )
+from .alert_view import type_label
 from .models import measure_labels
 from .quality_report_analysis import instant, number, partition_alerts
 from .quality_report_facts import PeriodPeaks, _stream
 
-SCHEMA = "ai-report-facts-v2"
+SCHEMA = "ai-report-facts-v3"
 CHUNK = timedelta(days=31)
 WATER_CODES = {std.METRICS["do"]: "do", std.METRICS["water_temp"]: "temp", std.METRICS["ph"]: "ph"}
 # 地块土壤四项：指标编号 → 快照里的名字（探头换算的氮磷钾 41307–41309 不在其中，读到也丢掉）
@@ -57,7 +65,13 @@ SOIL_CODES = {
 }
 # 各项的显示位数（电导率 mS/cm 两位，其余一位）
 SOIL_PLACES = {"temp": 1, "humidity": 1, "ec": 2, "ph": 1}
-FIELD_NOTE = "地块预警尚未开通"
+# 天气预警不挂单元：“单元”一格写全基地
+WHOLE_BASE = "全基地"
+# 预警说明括号里的标准号（GB/T 28592-2012、QX/T 88-2008、HJ 964-2018、GB 11607-89 这类）
+_STANDARD_CODE = re.compile(r"[A-Z]{2,3}(?:/[A-Z])? ?\d+(?:\.\d+)?-\d{2,4}")
+_BRACKET = re.compile(r"（([^（）]*)）")
+# 种植记录：明细最多列几条（新的在前），多出的只计数
+MAX_PLANTING = 30
 WEATHER_CODES = {
     std.METRICS["air_temp"]: "temp",
     std.METRICS["humidity"]: "humidity",
@@ -169,10 +183,13 @@ def _code(row: dict) -> int | None:
 # ---------- 预警、养殖记录、照片 ----------
 
 
-def _alerts(tx, unit_ids: list[str], left: datetime, right: datetime) -> list[dict]:
-    """期间预警：照 quality_report_facts.period_alerts，但不读处理人和备注。"""
+def _alerts(tx, unit_ids: list[str], station_id: str, left: datetime, right: datetime) -> list[dict]:
+    """期间预警：照 quality_report_facts.period_alerts，但不读处理人和备注。
+
+    四期：单元的预警（塘口水质、地块土壤、设备离线）之外，加上本基地的天气预警（kind='WEATHER'，不挂单元）。
+    """
     rows = tx.all(
-        """SELECT a.alert_id AS event_id,a.unit_id,a.kind,a.metric_code,a.severity,a.condition,
+        """SELECT a.alert_id AS event_id,a.unit_id,a.kind,a.hazard,a.metric_code,a.severity,a.condition,
  a.opened_at AS triggered_at,a.recovered_at,c.closed_at,a.peak_value,a.last_value,a.threshold_text,
  a.handled_at,h.measures
  FROM farm.alerts a
@@ -182,10 +199,12 @@ def _alerts(tx, unit_ids: list[str], left: datetime, right: datetime) -> list[di
  LEFT JOIN LATERAL (SELECT l2.measures FROM farm.alert_logs l2
    WHERE l2.organization_id=a.organization_id AND l2.alert_id=a.alert_id AND l2.kind='HANDLED'
    ORDER BY l2.at DESC,l2.log_id DESC LIMIT 1) h ON true
- WHERE a.organization_id=%s AND a.unit_id=ANY(%s::uuid[]) AND a.opened_at<%s
+ WHERE a.organization_id=%s
+ AND (a.unit_id=ANY(%s::uuid[]) OR (a.kind='WEATHER' AND a.station_id=%s::uuid))
+ AND a.opened_at<%s
  AND (a.condition='ACTIVE' OR coalesce(a.recovered_at,c.closed_at,a.opened_at)>=%s)
  ORDER BY a.opened_at,a.alert_id""",
-        (tx.org, unit_ids, right, left),
+        (tx.org, unit_ids, station_id, right, left),
     )
     result = []
     for row in rows:
@@ -195,7 +214,7 @@ def _alerts(tx, unit_ids: list[str], left: datetime, right: datetime) -> list[di
         result.append(
             {
                 **row,
-                "unit_id": str(row["unit_id"]),
+                "unit_id": None if row.get("unit_id") is None else str(row["unit_id"]),
                 "recovered_at": ended,
                 "source_type": "ALERT_ENGINE",
                 "test_only": False,
@@ -205,9 +224,24 @@ def _alerts(tx, unit_ids: list[str], left: datetime, right: datetime) -> list[di
     return kept
 
 
+def _weather_text(threshold: str) -> str:
+    """天气预警说明去掉括号里的标准号：“近 24 小时雨量 ≥ 50 mm（暴雨，参照 GB/T 28592-2012）”
+    → “近 24 小时雨量 ≥ 50 mm（暴雨）”；括号里只剩标准号时整个括号去掉。"""
+
+    def keep(match):
+        parts = [p for p in match.group(1).split("，") if not _STANDARD_CODE.search(p)]
+        return "（" + "，".join(parts) + "）" if parts else ""
+
+    return _BRACKET.sub(keep, threshold).strip()
+
+
 def _alert_text(row: dict, metrics: dict) -> str:
     if row.get("kind") == "DEVICE":
         return "设备离线"
+    if row.get("kind") == "WEATHER":
+        # 天气预警：照说明写（不按水质的“偏低 / 偏高”拼），没有说明时写标题
+        text = _weather_text(row.get("threshold_text") or "")
+        return text or type_label("WEATHER", None, row.get("hazard"))
     meta = metrics.get(row.get("metric_code"), {})
     name = meta.get("name") or str(row.get("metric_code"))
     words = row.get("threshold_text") or ""
@@ -762,6 +796,32 @@ def _weather_block(
     return block, used
 
 
+# ---------- 种植记录 ----------
+
+
+def _planting_block(rows: list[dict], keys: dict[str, str]) -> dict:
+    """种植记录（数据约定 D）：rows 已按发生时间新的在前、不含作废的（planting_records.period_items）。"""
+    counts: dict[str, int] = {}
+    for kind in planting_records.TYPE_LABELS:
+        found = sum(1 for r in rows if r.get("record_type") == kind)
+        if found:
+            counts[planting_records.TYPE_LABELS[kind]] = found
+    items = []
+    for row in rows[:MAX_PLANTING]:
+        parts = (row.get("material_name"), row.get("material_amount"))
+        material = " ".join(str(v).strip() for v in parts if v and str(v).strip())
+        items.append(
+            {
+                "day": natural_day(instant(row["occurred_at"])).isoformat(),
+                "unit": keys.get(str(row["unit_id"])),
+                "type": planting_records.TYPE_LABELS.get(row.get("record_type"), "其他"),
+                "note": (row.get("note") or "").strip() or None,
+                "material": material or None,
+            }
+        )
+    return {"counts": counts, "items": items, "omitted": max(len(rows) - MAX_PLANTING, 0)}
+
+
 # ---------- 土壤 ----------
 
 
@@ -847,8 +907,10 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
     pond_ids = [str(u["unit_id"]) for u in pond_units]
     field_ids = [str(u["unit_id"]) for u in field_units]
 
-    # 地块预警尚未开通：预警只查塘口
-    alert_rows = _alerts(tx, pond_ids, left, right) if "ALERTS" in opened else None
+    station = context.get("station") or {}
+    station_id = str(station.get("station_id") or job.get("station_id"))
+    # 预警：塘口、地块的单元预警加本基地的天气预警
+    alert_rows = _alerts(tx, unit_ids, station_id, left, right) if "ALERTS" in opened else None
     peaks = PeriodPeaks(alert_rows, left, right) if alert_rows else None
 
     ponds: dict[str, _Pond] = {}
@@ -858,14 +920,13 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
             if heartbeat:
                 heartbeat()
         for unit_id in field_ids:
-            ponds[unit_id] = _read_pond(tx, job, unit_id, left, right, None, _Field())
+            ponds[unit_id] = _read_pond(tx, job, unit_id, left, right, peaks, _Field())
             if heartbeat:
                 heartbeat()
     if peaks is not None and readings:
         peaks.apply()  # 跨出本期的预警：峰值改为本期内的最差值
 
     lo, hi = weather_bounds(start, end)
-    station = context.get("station") or {}
     versions = list(context.get("weather_versions") or [])
     # 本期窗口里没有任何一个指定了测点的气象来源版本：这个基地没有气象站（不是“有站但缺数据”）
     has_station = any(v.get("observed_point_ids") for v in versions)
@@ -874,7 +935,7 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
         weather = _read_weather(
             tx,
             job,
-            str(station.get("station_id") or job.get("station_id")),
+            station_id,
             versions,
             start,
             end,
@@ -1104,8 +1165,6 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
         if labs_on:
             block["undated_lab_count"] = undated
         payload["soil"] = block if not readings or soil_days or soil_used["npk"] or undated else None
-    if field_ids:
-        payload["field_notes"] = [FIELD_NOTE]
 
     # 预警
     if alert_rows is not None:
@@ -1114,11 +1173,17 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
         metrics = _metric_lookup()
         items, per_unit = [], defaultdict(int)
         for row in alert_rows:
-            per_unit[row["unit_id"]] += 1
+            unit_id = row["unit_id"]
+            weather_alert = row.get("kind") == "WEATHER"
+            if not weather_alert:
+                per_unit[unit_id] += 1
+            unit_type = "FIELD" if unit_id in profiles else ("POND" if unit_id else None)
             items.append(
                 {
                     "opened_at": _clock(row["triggered_at"]),
-                    "unit": names.get(row["unit_id"]),
+                    "unit": WHOLE_BASE if weather_alert else names.get(unit_id),
+                    "key": None if weather_alert else keys.get(unit_id),
+                    "type": type_label(row.get("kind") or "WATER", unit_type, row.get("hazard")),
                     "text": _alert_text(row, metrics),
                     "severity": SEVERITY.get(row.get("severity"), "预警"),
                     "handled_at": _clock(row.get("handled_at")),
@@ -1131,14 +1196,17 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
             "items": items,
         }
         for unit_id, unit_row in zip(unit_ids, unit_rows, strict=True):
-            # 地块预警尚未开通：地块这一格不写次数
-            unit_row["alerts"] = None if unit_id in profiles else per_unit.get(unit_id, 0)
+            # 天气预警不计入任何单元；地块的土壤预警、设备离线照实计
+            unit_row["alerts"] = per_unit.get(unit_id, 0)
 
-    # 养殖记录、照片
+    # 养殖记录（塘口）、种植记录（地块）、照片
     if "RECORDS" in opened:
-        # 种植记录尚未开通（第 4 期）：养殖记录只按塘口取
         pond_keys = {u: keys[u] for u in pond_ids}
         payload["records"] = _records_block(_records(tx, pond_ids, left, right), pond_keys, names, missing)
+        if field_ids:
+            payload["planting"] = _planting_block(
+                planting_records.period_items(tx, field_ids, left, right), keys
+            )
     if "PHOTOS" in opened:
         payload["photos"] = _photos(tx, unit_ids, left, right, names)
 

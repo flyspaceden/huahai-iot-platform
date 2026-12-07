@@ -23,7 +23,7 @@ def payload():
 
 def ponds_only(payload):
     """去掉夹具里的两个地块（二期加的），得到一期那样只有塘口的快照。"""
-    for key in ("soil", "field_notes"):
+    for key in ("soil", "planting"):
         payload.pop(key, None)
     fields = {u["key"] for u in payload["units"] if u.get("type") == "FIELD"}
     payload["units"] = [u for u in payload["units"] if u["key"] not in fields]
@@ -326,12 +326,15 @@ def render_text(tmp_path, payload):
 
 def test_pdf_has_soil_section_and_pond_only_report_is_unchanged(tmp_path, payload):
     text = render_text(tmp_path, payload)
-    assert "承保塘口和地块一览" in text and "土壤监测" in text and "地块预警尚未开通" in text
-    for key in ("soil", "field_notes"):
+    assert "承保塘口和地块一览" in text and "土壤监测" in text and "地块预警尚未开通" not in text
+    for key in ("soil", "planting"):
         payload.pop(key)
     payload["units"] = [u for u in payload["units"] if u["type"] == "POND"]
     text = render_text(tmp_path, payload)
     assert "土壤监测" not in text and "承保塘口一览" in text
+    # 只有塘口：第五节表头、第七节标题与三期相同
+    flat = "".join(text.split())
+    assert "发生时间塘口内容" in flat and "现场照片与养殖记录" in flat and "种植记录" not in flat
 
 
 def test_pdf_shows_values_basis_and_never_says_national_standard(tmp_path, payload):
@@ -370,3 +373,33 @@ def test_soil_probe_table_needs_readings_and_lab_table_needs_documents(tmp_path,
     payload["categories"] = [c for c in payload["categories"] if c != "DOCUMENTS"]
     text = render_text(tmp_path, payload)
     assert "土壤含水率" in text and "氮磷钾化验值" not in text and "化验值在六级分级中的位置" not in text
+
+
+def test_pdf_v5_has_planting_table_and_no_field_note(tmp_path, payload):
+    """四期：第五节有地块土壤预警和“全基地”的天气预警；第七节加种植记录小表，地块写名称。"""
+    assert ai_report_pdf.TEMPLATE_VERSION == "ai-report-template-v5"
+    payload["alerts"]["items"] += [
+        {"opened_at": "2026-12-01 10:00", "unit": "荔枝一区", "key": "f1", "type": "土壤预警",
+         "text": "土壤湿度偏低 14.2 %VWC", "severity": "预警", "handled_at": "2026-12-01 11:00",
+         "measures": ["灌溉"]},
+        {"opened_at": "2026-12-02 03:00", "unit": "全基地", "key": None, "type": "暴雨预警",
+         "text": "近 24 小时雨量 ≥ 50 mm（暴雨）", "severity": "预警", "handled_at": None, "measures": []},
+    ]
+    payload["units"][4]["alerts"] = 1
+    text = "".join(render_text(tmp_path, payload).split())
+    assert "种植记录" in text and "地块预警尚未开通" not in text and "未开通" not in text
+    assert "现场照片与养殖和种植记录" in text and "发生时间位置内容" in text
+    # 内容一格会折行，逐段核对
+    assert "全基地" in text and "近24小时雨量≥50" in text and "mm（暴雨）" in text
+    assert "土壤湿度偏低14.2" in text
+    assert "施肥1次、灌溉2次" in text and "水质、预警、养殖和种植记录按0点到24点" in text
+    assert "12-03荔枝一区施肥复合肥25公斤树盘环施" in text and "11-28圣女果二区灌溉" in text
+    assert "地块土壤预警和基地天气预警按各条说明里参照的标准线触发" in text
+    # 本期没有种植记录
+    payload["planting"] = {"counts": {}, "items": [], "omitted": 0}
+    assert "本期无种植记录" in render_text(tmp_path, payload)
+    # 只有地块、没有塘口：不印养殖记录表，标题只写种植记录
+    payload["units"] = [u for u in payload["units"] if u["type"] == "FIELD"]
+    payload["records"] = None
+    text = "".join(render_text(tmp_path, payload).split())
+    assert "现场照片与种植记录" in text and "养殖记录" not in text and "水质、预警和种植记录按" in text

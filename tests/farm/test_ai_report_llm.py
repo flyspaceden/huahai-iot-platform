@@ -413,6 +413,28 @@ def test_alerts_counts():
     assert "alerts" not in by_id(p)
 
 
+def test_soil_and_weather_alert_sentences():
+    """四期：地块土壤预警按地块各一句、基地天气预警按灾害各一句；数由程序按快照条目数出，不进严重项。"""
+    p = base()
+    p["units"].append({"key": "f1", "alias": "地块A", "name": "荔枝测试区", "type": "FIELD"})
+    item = {"unit": "荔枝测试区", "key": "f1", "type": "土壤预警", "handled_at": "2026-11-23 08:00"}
+    rain_ = {"unit": "全基地", "key": None, "type": "暴雨预警", "handled_at": None}
+    p["alerts"] = {"total": 4, "handled": 2, "items": [
+        item, dict(item), rain_, {"unit": "A号测试塘", "key": "u1", "type": "水质预警", "handled_at": None}]}
+    got = by_id(p)
+    assert got["soil_alerts:f1"]["text"] == "本期地块A出现土壤预警 2 次，均已处理。"
+    assert got["weather_alerts:RAIN"]["text"] == "本期基地出现暴雨预警 1 次，未处理。"
+    assert not got["soil_alerts:f1"]["severe"] and not got["weather_alerts:RAIN"]["severe"]
+    assert "荔枝测试区" not in json.dumps(model_input(conclusions(p)), ensure_ascii=False)
+    restored = restore_names(got["soil_alerts:f1"]["text"], p["units"])
+    assert restored == "本期荔枝测试区出现土壤预警 2 次，均已处理。"
+    p["alerts"]["items"][1]["handled_at"] = None
+    assert by_id(p)["soil_alerts:f1"]["text"] == "本期地块A出现土壤预警 2 次，已处理 1 次，未处理 1 次。"
+    # 条目指向不认识的地块、或不是这几种标题：不写
+    p["alerts"]["items"] = [dict(item, key="f9"), dict(rain_, type="设备离线")]
+    assert not any(i.startswith(("soil_alerts", "weather_alerts")) for i in by_id(p))
+
+
 def test_late_start_matches_pdf_wording():
     p = base()
     p["period"] = {"start": "2026-11-17", "end": "2026-12-16", "data_from": "2026-12-01"}

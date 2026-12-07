@@ -4,7 +4,8 @@
 用当前代码取数、按“未经 AI 挑选”写结论、排出保险版和公司版 PDF，再与 fixtures/ai_report_pond_only_base/ 里
 用基线代码跑同一组场景得到的结果比对：
 - PDF 抽出的文字逐字相同；
-- 取数快照除了二期有意加的两处（schema 从 v1 升到 v2、每个单元多一个 "type": "POND"）以外完全相同。
+- 取数快照除了有意加的几处（二期：schema 升版、每个单元多一个 "type": "POND"；四期：预警每条多 key 和 type）
+  以外完全相同。
 
 基线结果的生成办法（不连库，只要基线的 src 目录）：
     git archive 9f6f8f7 src | tar -x -C /tmp/base
@@ -94,6 +95,11 @@ def _without_phase2_additions(text: str) -> dict:
     facts.pop("schema")
     for unit in facts["units"]:
         assert unit.pop("type", "POND") == "POND"
+    # 四期有意加的：预警每条多 key（单元键）和 type（标题），只有塘口时只会是水质预警 / 设备离线
+    keys = {unit["key"] for unit in facts["units"]}
+    for item in (facts.get("alerts") or {}).get("items") or []:
+        assert item.pop("key", None) in keys | {None}
+        assert item.pop("type", "水质预警") in {"水质预警", "设备离线"}
     return facts
 
 

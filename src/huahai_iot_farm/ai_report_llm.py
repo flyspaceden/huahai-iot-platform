@@ -186,6 +186,7 @@ def conclusions(payload: dict) -> list[dict]:
         _npk(payload["soil"], fields, add)
     _completeness(payload.get("completeness"), aliases, "weather" in payload, add, fields)
     _alerts(payload.get("alerts"), add)
+    _field_weather_alerts(payload.get("alerts"), fields, add)
 
     for item in out:
         item["severe"] = item["id"].split(":")[0] in SEVERE
@@ -696,6 +697,53 @@ def _alerts(alerts, add):
         add("alerts", "summary", 35,
             f"本期预警 {total} 次，已处理 {handled} 次，未处理 {total - handled} 次。", refs)
         add("alerts_unhandled", "risk", 20, f"本期有 {total - handled} 次预警未处理，需核查处置情况。", refs)
+
+
+# 四期：地块土壤预警按地块、基地天气预警按灾害各出一句（标题与 alert_view.type_label 一致）
+_SOIL_ALERT = "土壤预警"
+_WEATHER_ALERTS = {"RAIN": "暴雨预警", "WIND": "大风预警", "HEAT": "高温预警", "COLD": "低温预警"}
+
+
+def _handled_words(total: int, handled: int) -> str:
+    if handled == total:
+        return "均已处理" if total > 1 else "已处理"
+    if handled == 0:
+        return "均未处理" if total > 1 else "未处理"
+    return f"已处理 {handled} 次，未处理 {total - handled} 次"
+
+
+def _field_weather_alerts(alerts, fields, add):
+    """“本期地块A出现土壤预警 2 次，均已处理。”“本期基地出现暴雨预警 1 次，未处理。”
+
+    按快照 alerts.items 逐条数：土壤预警只认指向本报告地块键的条目，天气预警只认不挂单元的条目；
+    条目形状不对的不计。都不进严重项（严重项里的灾害性天气按实测判，规则不变）。
+    """
+    if type(alerts) is not dict:
+        return
+    soil: dict[str, list[int]] = {}
+    weather: dict[str, list[int]] = {}
+    for item in _list(alerts.get("items")):
+        if type(item) is not dict:
+            continue
+        kind, key, handled = item.get("type"), item.get("key"), 1 if item.get("handled_at") else 0
+        if kind == _SOIL_ALERT and type(key) is str and key in fields:
+            soil.setdefault(key, [0, 0])
+            soil[key][0] += 1
+            soil[key][1] += handled
+        elif key is None and kind in _WEATHER_ALERTS.values():
+            weather.setdefault(kind, [0, 0])
+            weather[kind][0] += 1
+            weather[kind][1] += handled
+    for key, alias in fields.items():
+        if key in soil:
+            total, handled = soil[key]
+            add(f"soil_alerts:{key}", "summary", 36,
+                f"本期{alias}出现土壤预警 {total} 次，{_handled_words(total, handled)}。", ["alerts.items"])
+    for hazard, title in _WEATHER_ALERTS.items():
+        if title in weather:
+            total, handled = weather[title]
+            add(f"weather_alerts:{hazard}", "summary", 36,
+                f"本期基地出现{title} {total} 次，{_handled_words(total, handled)}。", ["alerts.items"])
 
 
 # ---------- 模型只挑选排序；严重项必列，不用模型时按 priority 兜底 ----------
