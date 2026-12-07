@@ -50,7 +50,8 @@
 ```
 返回 201 + Job（§4）。同一 `client_job_id` 重发返回同一条记录（200）。
 错误：503 `KB_RECOGNITION_DISABLED`；422 `KB_RECOGNITION_SPECIES_INVALID` / `KB_RECOGNITION_ASSET_INVALID`（不是本人上传的、不是 `KB_RECOGNITION`、未校验、重复、数量不对）/ `KB_RECOGNITION_NOTE_TOO_LONG`；塘不存在或看不到一律 **404** `KB_RECOGNITION_UNIT_NOT_FOUND`（不能用 403：小程序 `services/api.js:21` 会把公司接口的 403 当成“整个公司授权失效”锁住会话）。本约定里 403 只用于“这个人没有对应权限码”和平台只读。
-`species_key` 不在本公司清单里（绕过界面硬发）→ 422 `KB_RECOGNITION_SPECIES_INVALID`，不建记录：非锦鲤公司发 `koi`；锦鲤公司发 `koi` 以外的品种（2026-12-07 起）。与未知品种同一错误码。
+按公司类型拦截（绕过界面硬发）→ 422 `KB_RECOGNITION_SPECIES_INVALID`，不建记录：非锦鲤公司发 `koi`；锦鲤公司发 `koi` 以外的品种（2026-12-07 起）。与未知品种同一错误码。只看公司类型：锦鲤资料暂时读不到（config 给空清单）时后端不额外拦，锦鲤公司发 `koi` 照样建记录，由识别时报资料不可用。
+这个拦截在调库之前，先于同号重放：公司类型变了之后，用同一 `client_job_id` 重发以前已成功的请求，会收到 422 而不是 200 重放（记录其实已建好）；同号内容不同时也先回 422 而不是 409。
 
 ### 3.3 `GET /kb-recognition-jobs`
 查询参数：`scope=mine|all`（默认 `mine`；`all` 需要 `review` 或平台超管，否则 403）、`species_key`、`state`、`reviewed=yes|no`、`unit_id`、`from`、`to`（日期，按创建时间）、`cursor`、`limit`（默认 20，最大 50）。
@@ -62,7 +63,8 @@
 
 ### 3.5 `POST /kb-recognition-jobs/{job_id}/retry`（需要 `create`，且能看到这条记录）
 请求 `{ "client_job_id": "<uuid>" }`。用同一组照片、同品种、同塘、同备注新建一条，`retry_of` 指向原记录。返回 201 + 新 Job。任何状态的记录都可以重新识别，包括结果未知。503 同 3.2。
-原记录的品种不在当前公司清单里 → 422 `KB_RECOGNITION_SPECIES_INVALID`，不建记录；这种记录的 `caps.retry` 为 false。包括：`koi` 记录而当前公司不是锦鲤公司（如公司由锦鲤改成水产后留下的旧记录）；锦鲤公司以前用其他品种（如 `fish`）发的旧记录（2026-12-07 起，照样能看、能判对错）。
+按公司类型判原记录的品种不能重新识别 → 422 `KB_RECOGNITION_SPECIES_INVALID`，不建记录；这种记录的 `caps.retry` 为 false。包括：`koi` 记录而当前公司不是锦鲤公司（如公司由锦鲤改成水产后留下的旧记录）；锦鲤公司以前用其他品种（如 `fish`）发的旧记录（2026-12-07 起，照样能看、能判对错）。锦鲤资料暂时读不到时不额外拦（同 3.2）。
+**顺序与影响**：后端在调库函数之前先读原记录、按公司类型拦截，所以这个 422 **先于库函数的同号重放**（与 093 库函数里“放在同号重放之后”的顺序不同，以本条为准）。影响：公司类型变化后（含 12-07 上线前后，锦鲤公司对旧鱼类记录点过“重新识别”、回包丢了），用同一 `client_job_id` 再发一次已成功的重试，会从 200 重放变成 422，新记录其实已建好、不会多建；同号内容不同时也先回 422 而不是 409。看不到的记录不在后端拦，照旧由库函数报 404。
 
 ### 3.6 `POST /kb-recognition-jobs/{job_id}/reviews`（需要 `review`，或平台超管）
 ```json
@@ -72,7 +74,7 @@
 ```
 - `verdict=CORRECT`：`answer` 可不传（默认取 AI 排第一的候选）；传了必须是候选之一。AI 结果是 `NO_MATCH` 或 `UNCLEAR` 时判 `CORRECT` 不带 `answer`（表示“确实库里没有 / 确实看不清”）。
 - `verdict=WRONG`：`answer` 必填，三选一：
-  - `{"type":"ENTRY","species_key":"…","entry_id":"…"}`（当前公司清单里品种的条目，不限于发起时选的品种：非锦鲤公司不能选 `koi` 条目；锦鲤公司只能选 `koi` 条目（2026-12-07 起，旧鱼类记录也一样，库里没有就填“库里没有：××”）；否则 422 `KB_RECOGNITION_ANSWER_INVALID`）。`verdict=CORRECT` 确认的是记录自己的候选，不受这条限制（锦鲤公司旧记录的鱼类通用候选照样能判“说对了”）；
+  - `{"type":"ENTRY","species_key":"…","entry_id":"…"}`（按公司类型限定品种，不限于发起时选的品种：非锦鲤公司不能选 `koi` 条目；锦鲤公司只能选 `koi` 条目（2026-12-07 起，旧鱼类记录也一样，库里没有就填“库里没有：××”）；否则 422 `KB_RECOGNITION_ANSWER_INVALID`）。`verdict=CORRECT` 确认的是记录自己的候选，不受这条限制（锦鲤公司旧记录的鱼类通用候选照样能判“说对了”）；
   - `{"type":"NOT_IN_LIBRARY","name":"自己填的名称，1～60 字"}`；
   - `{"type":"UNCLEAR"}`（照片看不清、判不了）。
 - 可以重复判断，最新一条为准。返回更新后的 Job。
@@ -124,7 +126,7 @@
   - `report_notice`：锦鲤候选里有国家规定须报告的二类动物疫病时给的黄框文字，否则 null。条件：候选里有 `species_key == "koi"` 且该条目在锦鲤病害库里带 `reportable` 标记（现为 `khv`、`svc`、`cev`、`aeromonas`，后端读资料得到）。原文（一字不改）：`疑似二类动物疫病：照片只能提示疑似，确诊须送检（如 PCR）。疑似时请先向当地农业农村主管部门报告，不要自行用药，不要转移鱼和水。` 带标记的候选里没有病毒类（`category == "virus"`）时去掉“（如 PCR）”，其余不变。**只在详情（3.2、3.4、3.5、3.6 的回包）里有文字，列表里恒为 null**；两端有文字就原样显示黄框，不自己判断。鱼类通用库（`species_key=fish`）的嗜水气单胞菌不出黄框。
   - 条目详情跳转：`species_key=fish` → 病原详情（用 `entry_id`）；`koi` → 锦鲤病害详情（用 `entry_id`；小程序 `/koi/disease/detail/index`，电脑后台用打包的锦鲤库预览）；其他 → 品种详情（`species_key` + `entry_id`）。
 - `review`：没判过为 null。`reviewer_origin`：`COMPANY` | `PLATFORM`。同时有平台和公司的判断时，这里显示平台最新的那条。
-- `caps.retry`：当前这个人能不能点“重新识别”；记录品种不在当前公司清单里时为 false（`koi` 记录而当前公司不是锦鲤公司；锦鲤公司的非 `koi` 旧记录）。`caps.review`：能不能判对错（有权限且 `state=SUCCEEDED`）。
+- `caps.retry`：当前这个人能不能点“重新识别”；按公司类型判记录品种不能重新识别时为 false（`koi` 记录而当前公司不是锦鲤公司；锦鲤公司的非 `koi` 旧记录）。`caps.review`：能不能判对错（有权限且 `state=SUCCEEDED`）。
 - `created_by.name` 对没有 `review` 权限的人、且不是自己发起的记录，仍然返回姓名（同塘同事可见）。不返回手机号。
 - 平台超管看到的 Job 多一个字段 `"model": "qwen3.8-flash"`；公司的人看不到这个字段。
 
