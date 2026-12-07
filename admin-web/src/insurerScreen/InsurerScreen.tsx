@@ -6,7 +6,7 @@ import type { AuthenticatedUser } from '../types'
 import InsurerPondPanel, { typeText, when } from './InsurerPondPanel'
 import InsurerScope, { statusText } from './InsurerScope'
 import { insurerScreenApi, isGone, type Alert, type GeometryItem, type Home } from './insurerScreen.api'
-import { alertStateText, bases, overview } from './model'
+import { alertStateText, insurerAlertName, bases, overview } from './model'
 import './insurerScreen.css'
 
 const REFRESH_MS = 60_000
@@ -73,7 +73,7 @@ function InsurerScreenContent({ asInsurer, fallbackName, onLogout }: { asInsurer
     return () => { alive = false }
   }, [api, stationId])
 
-  // 基地预警栏：这个基地至少有一口塘开了“预警”才读
+  // 基地预警栏：这个基地至少有一个塘口或地块开了“预警”才读（天气预警的 unit_id 也是本基地开了“预警”的单元）
   const alertUnits = useMemo(() => new Set((base?.units ?? []).filter(item => item.categories.includes('ALERTS')).map(item => item.unit_id)), [base])
   const wantsAlerts = alertUnits.size > 0
   const [alerts, setAlerts] = useState<{ items: Alert[]; more: boolean } | null>(null)
@@ -133,14 +133,14 @@ function InsurerScreenContent({ asInsurer, fallbackName, onLogout }: { asInsurer
         <InsurerScope units={base.units} geometries={shownGeometries} selected={unit.unit_id} insurerName={name} onSelect={setUnitId} />
       </section>
       <div className="isc-col">
-        <InsurerPondPanel key={base.key + ':' + unit.unit_id} api={api} unit={unit} tick={tick} alerts={baseAlerts ? baseAlerts.filter(alert => alert.unit_id === unit.unit_id) : null} />
+        <InsurerPondPanel key={base.key + ':' + unit.unit_id} api={api} unit={unit} tick={tick} alerts={baseAlerts ? baseAlerts.filter(alert => alert.unit_id === unit.unit_id || Boolean(alert.place)) : null} />
         {wantsAlerts && <section className="isc-panel" aria-label="预警">
           <h3>预警</h3>
           {!baseAlerts ? <p className="isc-muted" role="status">{alertsError ? '暂时读取不到，稍后自动重试。' : '正在读取…'}</p>
             : !baseAlerts.length ? <p className="isc-muted">当前没有预警。</p>
             : <ul className="isc-list">{baseAlerts.map(alert => <li key={alert.alert_id}>
               <button type="button" className="isc-alert" onClick={() => setUnitId(alert.unit_id)}>
-                <b>{alert.unit_name} · {alert.metric_name}</b>
+                <b>{insurerAlertName(alert)}</b>
                 <small>{alertStateText(alert)} · {when(alert.opened_at)}</small>
               </button>
             </li>)}</ul>}

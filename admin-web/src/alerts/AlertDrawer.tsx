@@ -5,7 +5,7 @@ import FarmFiles, { type FarmUploadedFile } from '../FarmFiles'
 import { Button, Checkbox, Drawer, ErrorState, Loading, Pill, Textarea, useToast } from '../design'
 import { shortTime } from '../pondBoard/time'
 import {
-  alertError, alertsApi, channelLabels, durationText, errorCode, groupTimeline, measureLabel, measureOptionsFor, metricName, notifyAlertsChanged,
+  alertError, alertHeading, alertsApi, channelLabels, durationText, errorCode, groupTimeline, measureLabel, measureOptionsFor, metricName, notifyAlertsChanged,
   purposeLabels, rowTone, severityLabel, stateText, valueText, waveSummary,
   type AlertDelivery, type AlertDetail, type AlertLog, type AlertRow, type NotifyWave,
 } from './api'
@@ -141,12 +141,22 @@ function Deliveries({ deliveries }: { deliveries: AlertDelivery[] }) {
 
 interface Photo { photo_id: string; name: string }
 
+/** 备注示例按预警种类给：塘口照旧，地块、天气、设备各给贴切的例子。 */
+function notePlaceholder(detail: AlertDetail): string {
+  if (detail.kind === 'WEATHER') return '例如：已清理排水沟，加固了大棚'
+  if (detail.kind === 'DEVICE') return '例如：已更换电源，设备恢复上报'
+  if (detail.unit_type === 'FIELD') return '例如：已灌溉 1 小时，明早复看土壤湿度'
+  return '例如：开了 2 台增氧机，30 分钟后复看'
+}
+
 function HandleForm({ client, org, detail, canPhoto, onDone, onConflict }: {
   client: FarmClient; org: string; detail: AlertDetail; canPhoto: boolean
   onDone: (next: AlertDetail) => void; onConflict: (message: string) => void
 }) {
   const toast = useToast()
   const device = detail.kind === 'DEVICE'
+  // 天气预警不挂单元：处理照片必须属于基地里的某个单元，这里没法选，网页上不附照片（小程序可选单元附照片）
+  const weather = detail.kind === 'WEATHER'
   const [measures, setMeasures] = useState<string[]>([])
   const [note, setNote] = useState('')
   const [photos, setPhotos] = useState<Photo[]>([])
@@ -210,7 +220,7 @@ function HandleForm({ client, org, detail, canPhoto, onDone, onConflict }: {
       <fieldset className="alert-measures">
         <legend>处理措施（可多选）</legend>
         <div className="alert-measures__grid">
-          {measureOptionsFor(detail.kind).map(([code, label]) => (
+          {measureOptionsFor(detail.kind, detail.unit_type).map(([code, label]) => (
             <Checkbox key={code} label={label} checked={measures.includes(code)} onChange={event => toggle(code, event.target.checked)} />
           ))}
         </div>
@@ -219,8 +229,8 @@ function HandleForm({ client, org, detail, canPhoto, onDone, onConflict }: {
         <Checkbox label="同时生成报修工单" checked={repair && workOrder} disabled={!repair} onChange={event => setWorkOrder(event.target.checked)}
           hint={repair ? '会给这台设备开一张报修单；已有未完成的报修单时沿用，不重复开。' : '选了“设备检修”才会生成报修单。'} />
       )}
-      <Textarea label="备注" value={note} maxLength={500} placeholder="例如：开了 2 台增氧机，30 分钟后复看" onChange={event => setNote(event.target.value)} />
-      {canPhoto && (
+      <Textarea label="备注" value={note} maxLength={500} placeholder={notePlaceholder(detail)} onChange={event => setNote(event.target.value)} />
+      {canPhoto && !weather && (
         <div className="alert-photos">
           <FarmFiles client={client} company={org} purpose="PHOTO" disabled={photos.length >= 6 || busy || registering > 0} onBusyChange={setPhotoBusy} onUploaded={file => void uploaded(file)} />
           {photos.length > 0 && (
@@ -312,8 +322,8 @@ export default function AlertDrawer({ client, org, alert, permissions, onClose, 
   const active = row.condition === 'ACTIVE'
   const unit = row.unit ? ` ${row.unit}` : ''
   return (
-    <Drawer open onClose={onClose} size="lg" title={`${row.unit_name ?? '未关联塘'} · ${metricName(row.metric_name)}`}
-      description={`${row.station_name ?? ''}${row.station_name ? ' · ' : ''}${shortTime(row.opened_at)} 开始`}>
+    <Drawer open onClose={onClose} size="lg" title={alertHeading(row)}
+      description={`${row.station_name && row.kind !== 'WEATHER' ? `${row.station_name} · ` : ''}${shortTime(row.opened_at)} 开始`}>
       <div className="alert-drawer">
         <section className="alert-hero" data-tone={rowTone(row)} aria-label="当前数值">
           <Pill tone={rowTone(row)}>{`${severityLabel(row.severity)} · ${stateText(row)}`}</Pill>
@@ -324,9 +334,11 @@ export default function AlertDrawer({ client, org, alert, permissions, onClose, 
           <p className="alert-hero__why">
             {[row.threshold_text, `${active ? '已持续' : '持续'} ${durationText(row.duration_minutes)}`,
               row.peak_value != null ? `最极端 ${valueText(row.peak_value)}${unit}` : '',
-              row.recovered_at ? `${shortTime(row.recovered_at)} 恢复` : ''].filter(Boolean).join(' · ')}
+              row.recovered_at ? `${shortTime(row.recovered_at)} 恢复` : '',
+              row.closed_reason_text ?? ''].filter(Boolean).join(' · ')}
           </p>
-          {detail && <Sparkline detail={detail} />}
+          {/* 天气预警按基地气象站判断，没有单元曲线 */}
+          {detail && row.kind !== 'WEATHER' && <Sparkline detail={detail} />}
         </section>
 
         {error && <ErrorState title="没有读取成功" message={error} onRetry={load} compact />}

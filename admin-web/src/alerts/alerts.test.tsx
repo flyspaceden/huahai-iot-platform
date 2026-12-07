@@ -5,7 +5,7 @@ import AlertList from './AlertList'
 import AlertDefaultsDialog from './AlertDefaultsDialog'
 import { AlertPondSettings, TestSendCard } from './AlertSettings'
 import { AdminRequestError } from '../api/http'
-import { alertError, groupTimeline, measureOptionsFor, metricName, myOaState, recipientOaState, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
+import { alertError, alertTitle, groupTimeline, measureOptions, measureOptionsFor, metricName, myOaState, recipientOaState, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
 import { BADGE_FIRST_MS, useAlertBadge } from './useAlertBadge'
 import { FARM_COMPANY_EVENT } from '../pondBoard/useFarmCompany'
 
@@ -878,4 +878,75 @@ it('没有“提醒设置”权限时不显示解除按钮；接口拒绝时在�
   fireEvent.click(await screen.findByRole('button', { name: '解除服务号绑定：王师傅' }))
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '解除绑定' }))
   expect(await within(screen.getByRole('alertdialog')).findByRole('alert')).toHaveTextContent('没有这项操作的权限')
+})
+
+// ---------------------------------------------------------------- 第 4 期：地块土壤预警、基地天气预警、地块提醒设置
+
+it('天气预警只给天气措施，地块土壤预警给土壤措施，塘口不变；标题按种类', () => {
+  expect(measureOptionsFor('WEATHER', null).map(([code]) => code)).toEqual(['DRAIN', 'REINFORCE', 'COLD_PROTECT', 'HEAT_PROTECT', 'FALSE_ALARM', 'OTHER'])
+  expect(measureOptionsFor('WEATHER', null).map(([, label]) => label)).toEqual(['排水', '加固设施', '防寒保温', '遮阳降温', '误报', '其他'])
+  expect(measureOptionsFor('WATER', 'FIELD').map(([code]) => code)).toEqual(['IRRIGATE', 'DRAIN', 'ADJUST_PH', 'DEVICE_REPAIR', 'FALSE_ALARM', 'OTHER'])
+  expect(measureOptionsFor('WATER', 'POND')).toEqual(measureOptions)
+  expect(alertTitle({ kind: 'WEATHER', unit_type: null, hazard: 'COLD' })).toBe('低温预警')
+  expect(alertTitle({ kind: 'WATER', unit_type: 'FIELD', hazard: null })).toBe('土壤预警')
+  expect(alertTitle({ kind: 'WATER', unit_type: 'POND', hazard: null })).toBe('水质预警')
+})
+
+it('预警列表：地块显示“土壤预警”，天气预警显示“基地（全基地）”；天气详情只给天气措施、没有曲线、不出现“设备”', async () => {
+  // 后端 alert_cases._view 的真实形状：unit_type、hazard、title；天气预警 unit_id 为 null、station_name 是基地名
+  const soil = row({ alert_id: 's1', unit_id: 'f1', unit_name: '荔枝一区', unit_type: 'FIELD', hazard: null, title: '土壤预警',
+    metric_code: 41302, metric_name: '土壤湿度', unit: '%', last_value: '14.8', threshold_text: '低于预警下限 16（中旱，参照 GB/T 32136-2015）' })
+  const weather = row({ alert_id: 'w1', unit_id: null, unit_name: null, unit_code: null, unit_type: null, hazard: 'RAIN', title: '暴雨预警', kind: 'WEATHER',
+    metric_code: 41117, metric_name: '雨量', unit: 'mm', last_value: '62', threshold_text: '近 24 小时雨量 ≥ 50 mm（暴雨，参照 GB/T 28592-2012）',
+    display_state: 'CLAIMED', handling: 'CLAIMED', claimed_by_name: '我', claimed_by_me: true })
+  mockFarm(path => {
+    if (path.includes('/alerts?')) return { items: [soil, weather], counts: { active: 2, handling: 1, recovered_today: 0 }, next_cursor: null }
+    if (path.endsWith('/alerts/w1')) return detailOf(weather, { series: [], suggestion: '检查排水沟是否通畅' })
+    return {}
+  })
+  render(<AlertList />)
+  const items = await screen.findAllByRole('listitem')
+  expect(items[0]).toHaveTextContent('荔枝一区 · 土壤预警 · 土壤湿度')
+  expect(items[1]).toHaveTextContent('示例基地（全基地） · 暴雨预警')
+  fireEvent.click(within(items[1]).getByRole('button', { name: /^查看：/ }))
+  const dialog = await screen.findByRole('dialog')
+  const group = await within(dialog).findByRole('group', { name: '处理措施（可多选）' })
+  expect(within(group).getAllByRole('checkbox').map(box => box.closest('label')?.textContent)).toEqual(['排水', '加固设施', '防寒保温', '遮阳降温', '误报', '其他'])
+  expect(within(dialog).queryByText('暂无近 2 小时曲线。')).not.toBeInTheDocument()
+  expect(within(dialog).queryByLabelText('同时生成报修工单')).not.toBeInTheDocument()
+  expect(dialog.textContent).not.toMatch(/设备|塘|WEATHER|RAIN/)
+})
+
+const fieldSettings = (): UnitAlertSettings => settings({
+  unit_id: 'f1', version: 0, recipients: [], recipients_fallback: true,
+  items: [
+    { metric_code: 41302, name: '土壤湿度', unit: '%', enabled: true, configured: false, source: 'STANDARD',
+      standard_text: '土壤湿度低于田间持水量的 50%（中旱）报预警，低于 40%（重旱）报严重，参照 GB/T 32136-2015',
+      warn_low: '16.00', warn_high: null, crit_low: '12.80', crit_high: null, sustain_minutes: 60, probe_state: 'OK', last_value: '22.1', last_observed_at: '2026-12-07T03:00:00Z' },
+    { metric_code: 41304, name: '土壤pH', unit: '—', enabled: true, configured: false, source: 'STANDARD',
+      standard_text: '土壤 pH 低于 4.5（中度及以上酸化）或高于 9.0（中度及以上碱化）报预警，参照 HJ 964-2018',
+      warn_low: '4.5', warn_high: '9.0', crit_low: null, crit_high: null, sustain_minutes: 60, probe_state: 'OK', last_value: '5.6', last_observed_at: '2026-12-07T03:00:00Z' },
+    { metric_code: 41301, name: '土壤温度', unit: '℃', enabled: false, configured: false, source: null,
+      warn_low: null, warn_high: null, crit_low: null, crit_high: null, sustain_minutes: 60, probe_state: 'OK', last_value: '21.3', last_observed_at: '2026-12-07T03:00:00Z' },
+  ],
+  metric_options: [{ code: 41301, name: '土壤温度', unit: '℃' }, { code: 41302, name: '土壤湿度', unit: '%' }, { code: 41303, name: '土壤电导率', unit: 'mS/cm' }, { code: 41304, name: '土壤pH', unit: '—' }],
+})
+
+it('提醒设置：地块的湿度、pH 显示“按国家标准”和依据，没改过的国标项不当自设线提交，页面不出现“塘”', async () => {
+  const calls = mountPond((path, method) => {
+    if (path.endsWith('/alert-items')) return method === 'PUT' ? { ...fieldSettings(), version: 1 } : fieldSettings()
+    return undefined
+  })
+  expect((await screen.findAllByText('按国家标准')).length).toBe(2)
+  expect(screen.getByText(/土壤 pH 低于 4\.5（中度及以上酸化）/)).toBeInTheDocument()
+  // 国标项不能“移除”（移除也不会停报）；要停报用开关
+  expect(screen.queryByRole('button', { name: '移除土壤湿度' })).toBeNull()
+  // 只开土壤温度（自设）：国标两项没改过，不提交
+  fireEvent.click(within(screen.getByRole('group', { name: '土壤温度' })).getByRole('switch', { name: '开启' }))
+  fireEvent.change(within(screen.getByRole('group', { name: '土壤温度' })).getByLabelText('预警上限'), { target: { value: '35' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存提醒项' }))
+  await waitFor(() => expect(calls.some(([, m]) => m === 'PUT')).toBe(true))
+  const body = calls.find(([, m]) => m === 'PUT')![2] as { items: Array<{ metric_code: number }> }
+  expect(body.items.map(i => i.metric_code)).toEqual([41301])
+  expect(document.body.textContent).not.toContain('塘')
 })

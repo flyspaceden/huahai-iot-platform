@@ -1,4 +1,4 @@
-// 提醒设置：左边塘列表（开了几项、几人接收、探头问题），右边该塘提醒项 + 接收人 + 发送测试提醒；顶部“公司默认值”。
+// 提醒设置：左边塘口/地块列表（开了几项、几人接收、探头问题），右边该单元提醒项 + 接收人 + 发送测试提醒；顶部“公司默认值”。
 // AlertPondSettings 也被塘详情抽屉的“提醒”页签单独使用（单塘模式）。
 import { useCallback, useEffect, useState } from 'react'
 import type { FarmClient } from '../api/farm'
@@ -15,6 +15,14 @@ import '../board.css'
 import './alerts.css'
 
 const sourceText = { RESPONSIBLE: '塘负责人', MANUAL: '手动添加', MANAGER: '公司负责人' } as const
+const fieldSourceText = { ...sourceText, RESPONSIBLE: '地块负责人' } as const
+/** 地块可选的土壤四项（土壤温度、湿度、电导率、pH）。 */
+const SOIL_CODES = new Set([41301, 41302, 41303, 41304])
+/** 这份设置是不是地块的：有按国家标准判断的项，或者可选指标全是土壤四项。 */
+export function isFieldSettings(settings: Pick<UnitAlertSettings, 'items' | 'metric_options'>): boolean {
+  return settings.items.some(item => item.source === 'STANDARD')
+    || (settings.metric_options.length > 0 && settings.metric_options.every(option => SOIL_CODES.has(option.code)))
+}
 const sourceTone = { RESPONSIBLE: 'info', MANUAL: 'neutral', MANAGER: 'warn' } as const
 
 function channelSummary(r: Recipient, mine: MyChannels | null) {
@@ -58,6 +66,9 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload
   // 解除服务号绑定：先确认，再调用；完成后重读接收人
   const [unbinding, setUnbinding] = useState<Recipient | null>(null)
   const [unbindError, setUnbindError] = useState('')
+  const field = isFieldSettings(settings)
+  const here = field ? '这块地' : '这口塘'
+  const sources = field ? fieldSourceText : sourceText
   const [notice, setNotice] = useState('')
 
   async function unbind() {
@@ -111,19 +122,19 @@ function RecipientsCard({ client, org, settings, canConfigure, onSaved, onReload
   }
 
   return (
-    <Card title="接收人" headingLevel={3} description="塘负责人自动接收；可以再手动添加有这口塘查看权限的人。">
+    <Card title="接收人" headingLevel={3} description={`${sources.RESPONSIBLE}自动接收；可以再手动添加有${here}查看权限的人。`}>
       {settings.recipients_fallback && (
-        <p className="alert-callout" data-tone="warn">这口塘没有负责人，也没有手动添加的接收人，预警会通知公司负责人。</p>
+        <p className="alert-callout" data-tone="warn">{here}没有负责人，也没有手动添加的接收人，预警会通知公司负责人。</p>
       )}
       {settings.recipients.length === 0
-        ? <p className="alert-muted">没有人会收到这口塘的提醒。</p>
+        ? <p className="alert-muted">没有人会收到{here}的提醒。</p>
         : (
           <ul className="alert-people" aria-label="接收人">
             {settings.recipients.map(r => (
               <li key={r.user_id} className="alert-person">
                 <div className="alert-person__main">
                   <span className="alert-person__name">{r.name || '未命名成员'}</span>
-                  <Pill tone={sourceTone[r.source]} dot={false}>{sourceText[r.source]}</Pill>
+                  <Pill tone={sourceTone[r.source]} dot={false}>{sources[r.source]}</Pill>
                 </div>
                 <p className="alert-person__channels">{channelSummary(r, mine)}</p>
                 {unreachable(r, mine) && <p className="alert-error">收不到任何提醒：请让他在小程序里授权提醒、绑定服务号或验证手机号。</p>}
@@ -248,7 +259,7 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
     setSettings(null); setLoadError(''); setNotice(''); setSaveError(''); setConflict(null); setOverwrite(false)
     alertsApi.unitSettings(client, org, unitId)
       .then(value => { if (alive) apply(value) })
-      .catch(reason => { if (alive) setLoadError(alertError(reason, '这口塘的提醒设置没有读取成功。')) })
+      .catch(reason => { if (alive) setLoadError(alertError(reason, '提醒设置没有读取成功。')) })
     return () => { alive = false }
   }, [client, org, unitId, attempt, apply])
 
@@ -299,10 +310,15 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
 
   if (loadError) return <ErrorState title="没有读取成功" message={loadError} onRetry={() => setAttempt(n => n + 1)} compact />
   if (!settings) return <Loading label="正在读取提醒设置…" compact />
+  const field = isFieldSettings(settings)
   return (
     <div className="alert-pond-settings">
       <Card title="提醒项" headingLevel={3}
-        description={canConfigure ? '数值越过预警线并持续设定的分钟数才提醒；越过严重线升级为严重（会发短信）。' : '你可以查看本塘的提醒设置；修改需要“提醒设置”权限。'}>
+        description={canConfigure
+          ? field
+            ? '土壤湿度、pH 没有自设时按国家标准判断；自设了就按你设的线。数值越过预警线并持续设定的分钟数才提醒；越过严重线升级为严重（会发短信）。'
+            : '数值越过预警线并持续设定的分钟数才提醒；越过严重线升级为严重（会发短信）。'
+          : `你可以查看${field ? '本地块' : '本塘'}的提醒设置；修改需要“提醒设置”权限。`}>
         {conflict && (
           <div className="alert-callout" data-tone="warn" role="alert">
             <strong>{conflict.message}</strong>
@@ -340,7 +356,7 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
 
 function PondList({ units, selected, onSelect }: { units: SettingsUnit[]; selected: string; onSelect: (id: string) => void }) {
   return (
-    <ul className="alert-pond-list" aria-label="塘列表">
+    <ul className="alert-pond-list" aria-label="塘口和地块列表">
       {units.map(unit => (
         <li key={unit.unit_id}>
           <button type="button" className={cx('alert-pond-list__item', unit.unit_id === selected && 'is-active')} aria-current={unit.unit_id === selected ? 'true' : undefined}
@@ -377,14 +393,14 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
         setLoaded({ org, units: value.units })
         setSelected(current => (value.units.some(u => u.unit_id === current) ? current : value.units[0]?.unit_id ?? ''))
       })
-      .catch(reason => { if (alive) setListError(alertError(reason, '塘列表没有读取成功。')) })
+      .catch(reason => { if (alive) setListError(alertError(reason, '塘口和地块列表没有读取成功。')) })
     return () => { alive = false }
   }, [client, org, canRead, refresh])
   const units = loaded && loaded.org === org ? loaded.units : null
   const current = units?.find(u => u.unit_id === selected)
   return (
     <section className="board alerts-page">
-      <PageHeader title="提醒设置" description="每口塘设置哪些指标要提醒、提醒线多少、提醒谁；新塘开启提醒时按公司默认值预填。"
+      <PageHeader title="提醒设置" description="每口塘、每块地设置哪些指标要提醒、提醒线多少、提醒谁；新塘开启提醒时按公司默认值预填，地块没自设时按国家标准判断。"
         actions={org && canConfigure ? <Button onClick={() => setDefaultsOpen(true)}>公司默认值</Button> : undefined} />
       {companies && companies.length > 1 && (
         <Toolbar label="筛选">
@@ -399,18 +415,18 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
       {org && !canRead && <EmptyState title="没有查看预警的权限" description="请联系公司负责人开通“预警”权限。" />}
       {org && canRead && (
         listError ? <ErrorState title="没有读取成功" message={listError} onRetry={() => setRefresh(n => n + 1)} />
-          : !units ? <Loading label="正在读取塘…" />
-            : !units.length ? <EmptyState title="还没有可以设置的塘" description="请先在“基地”里建好塘，或请公司负责人给你分配塘。" />
+          : !units ? <Loading label="正在读取塘口和地块…" />
+            : !units.length ? <EmptyState title="还没有可以设置的塘口或地块" description="请先在“基地”里建好塘口或地块，或请公司负责人给你分配。" />
               : (
                 <div className="alert-settings">
                   <PondList units={units} selected={selected} onSelect={setSelected} />
                   <div className="alert-settings__panel">
-                    {/* 窄屏（≤1100）不放长长的塘列表，改成下拉选择，问题提示显示在下方 */}
+                    {/* 窄屏（≤1100）不放长长的列表，改成下拉选择，问题提示显示在下方 */}
                     <div className="alert-settings__picker">
-                      <Select label="选择塘" value={selected} onChange={event => setSelected(event.target.value)}
+                      <Select label="选择塘口/地块" value={selected} onChange={event => setSelected(event.target.value)}
                         options={units.map(u => ({ value: u.unit_id, label: u.problems.length ? `${u.name}（${u.problems.length} 个问题）` : u.name }))} />
                       {current && current.problems.length > 0 && (
-                        <ul className="alert-settings__problems" aria-label="本塘问题">
+                        <ul className="alert-settings__problems" aria-label="当前单元的问题">
                           {current.problems.map(problem => <li key={problem}>{problem}</li>)}
                         </ul>
                       )}

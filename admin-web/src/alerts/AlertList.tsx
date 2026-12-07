@@ -1,4 +1,4 @@
-// 预警列表：顶部三个计数（进行中 / 处理中 / 今日已恢复）+ 分段切换；每行严重度色条 + 塘·指标 + 当前值/阈值 + 持续 + 状态 + 主按钮。
+// 预警列表：顶部三个计数（进行中 / 处理中 / 今日已恢复）+ 分段切换；每行严重度色条 + 塘口/地块·指标（天气预警为“基地（全基地）·灾害”） + 当前值/阈值 + 持续 + 状态 + 主按钮。
 // 点开右侧抽屉看详情与处理。每 60 秒自动刷新（标签页隐藏时暂停）。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, EmptyState, ErrorState, KPI, KPIGrid, Loading, PageHeader, Pill, Segmented, Select, ToastProvider, Toolbar } from '../design'
@@ -6,7 +6,7 @@ import { shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import AlertDrawer from './AlertDrawer'
 import {
-  alertError, alertsApi, durationText, isDenied, metricName, notifyAlertsChanged, rowTone, severityLabel, stateText, valueText,
+  alertError, alertHeading, alertsApi, durationText, isDenied, notifyAlertsChanged, rowTone, severityLabel, stateText, valueText,
   type AlertCounts, type AlertKind, type AlertRow, type AlertStatus,
 } from './api'
 import '../board.css'
@@ -26,9 +26,10 @@ const rank = (row: AlertRow) => (row.severity === 'CRITICAL' ? 0 : 1)
 function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: () => void; onClaim: () => void; claiming: boolean }) {
   const tone = rowTone(row)
   const active = row.condition === 'ACTIVE'
-  const name = `${row.unit_name ?? '未关联塘'} · ${metricName(row.metric_name)}`
+  const name = alertHeading(row)
   const meta = [
-    row.station_name,
+    // 天气预警的标题里已经有基地名
+    row.kind === 'WEATHER' ? '' : row.station_name,
     active ? `已持续 ${durationText(row.duration_minutes)}` : row.recovered_at ? `${shortTime(row.recovered_at)} 已恢复 · 持续 ${durationText(row.duration_minutes)}` : `持续 ${durationText(row.duration_minutes)}`,
   ].filter(Boolean).join(' · ')
   return (
@@ -48,7 +49,7 @@ function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: 
         <Pill tone={tone}>{`${severityLabel(row.severity)} · ${stateText(row)}`}</Pill>
       </div>
       <div className="alert-row__actions">
-        {/* 每行按钮的读屏名称带上塘和指标，便于区分 */}
+        {/* 每行按钮的读屏名称带上塘口/地块和指标，便于区分 */}
         {/* 未认领的也可以先“查看”详情再决定是否认领 */}
         {row.display_state === 'OPEN' && <Button variant="primary" loading={claiming} onClick={onClaim} aria-label={`我来处理：${name}`}>我来处理</Button>}
         <Button onClick={onOpen} aria-label={`查看：${name}`}>查看</Button>
@@ -177,7 +178,7 @@ function AlertListPage({ local }: { local: boolean }) {
   const [emptyTitle, emptyDesc] = emptyText[status]
   return (
     <section className="board alerts-page">
-      <PageHeader title="预警列表" description="水质越线或设备离线时会在这里出现；点“我来处理”认领，处理完填写措施。"
+      <PageHeader title="预警列表" description="水质、土壤越线，基地出现灾害性天气，或设备离线时会在这里出现；点“我来处理”认领，处理完填写措施。"
         actions={org && canRead ? <Button onClick={() => setRefresh(n => n + 1)}>刷新</Button> : undefined} />
       {companies && (companies.length > 1 || (org && canRead)) && (
         <Toolbar label="筛选">
@@ -186,12 +187,12 @@ function AlertListPage({ local }: { local: boolean }) {
               options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
           )}
           {org && canRead && units.length > 1 && (
-            <Select label="塘" value={unitId} onChange={e => setUnitId(e.target.value)}
-              options={[{ value: '', label: '全部塘' }, ...units.map(u => ({ value: String(u.unit_id), label: String(u.name) }))]} />
+            <Select label="塘口/地块" value={unitId} onChange={e => setUnitId(e.target.value)}
+              options={[{ value: '', label: '全部' }, ...units.map(u => ({ value: String(u.unit_id), label: String(u.name) }))]} />
           )}
           {org && canRead && (
             <Select label="类型" value={kind} onChange={e => setKind(e.target.value as AlertKind | '')}
-              options={[{ value: '', label: '全部' }, { value: 'WATER', label: '水质' }, { value: 'DEVICE', label: '设备离线' }]} />
+              options={[{ value: '', label: '全部' }, { value: 'WATER', label: '水质/土壤' }, { value: 'WEATHER', label: '天气' }, { value: 'DEVICE', label: '设备离线' }]} />
           )}
         </Toolbar>
       )}
