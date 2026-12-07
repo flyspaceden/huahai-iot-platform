@@ -2,6 +2,8 @@
 
 状态：**本机贯通测试、全量测试对照、本机眼看已做完。没有部署，没有碰任何服务器或线上库。**
 
+注：本记录里的迁移原编号 078–083，2026-12-07 已改编号为 094–099（下文已用新编号）。执行顺序：**090–093 已在生产 → 094–099**。本机演练当时的库里还没有 090–093。
+
 对应设计与计划：`docs/plans/INSURER_CROP_AI_REPORT_DESIGN_20261204.md`（验收标准见 §14 第 3 行）、
 `docs/plans/INSURER_SOIL_NUTRIENTS_PHASE3_PLAN_20261205.md`（Task 9）。部署步骤在 `docs/DEPLOYMENT.md` §16.12。
 
@@ -30,7 +32,7 @@
 
 | 范围 | 结果 |
 |---|---|
-| 贯通测试，跑完全量的库（56411）和只有表结构的新库（56413，077 底子 + 078–083）各一次 | 都 passed |
+| 贯通测试，跑完全量的库（56411）和只有表结构的新库（56413，077 底子 + 094–099）各一次 | 都 passed |
 | 本期新增的测试（`test_soil_nutrients.py`、`test_soil_nutrient_reads_postgres.py`、`test_insurer_soil_nutrients_postgres.py`、`test_lab_field_samples_postgres.py`、`test_ai_report_soil.py`、`test_ai_report_field_rows_postgres.py` 的化验部分） | 在 `tests/farm` 全量里都通过（不在失败名单里） |
 | `tests/farm` 全量之前 / 之后对照、admin-web、小程序 | 和第 2 期同一次，见第 2 期记录第 3 节；新增失败的说明也在那里 |
 

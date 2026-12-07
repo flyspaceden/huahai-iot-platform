@@ -2741,7 +2741,7 @@ SQL
 - 回退前没存名单：大屏幕账号属于哪家保险公司已无从得知，只能在后台给每家保险公司**新建**大屏幕账号（用新的登录名，旧登录名仍被占用）；旧账号保持停用。
 - 恢复后核对：`SELECT admin_rpc.insurer_screen_identity(<admin_user_id>)` 的 `kind` 为 `DISPLAY`、`insurer` 不为空（以 `huahai_admin_login` 调用）；屏幕登录后进保险大屏。
 
-### 16.10 AI 分析报告（078–080）：承保基地 AI 分析报告第 1 期（2026-12-05，未上线）
+### 16.10 AI 分析报告（094–096）：承保基地 AI 分析报告第 1 期（2026-12-05，未上线）
 
 平台管理员在保险授权里填“保险期”；任务 `ai-reports` 按保险期给每个基地自动出月报 / 季报 / 年报（保险公司版、养殖公司版两份 PDF）；
 保险公司在保险大屏 / 小程序里看和下载（数据种类“报告和检测资料”管）；平台按公司开通后，养殖公司能看公司版。
@@ -2752,27 +2752,31 @@ SQL
 
 | 迁移 | 内容 | 回退 |
 |---|---|---|
-| `078_ai_report_core.sql` | 授权加保险期两栏 `insured_from` / `insured_until`（新建授权时默认填成授权有效期，已有授权留空等平台补填）；报告三张表 `farm.ai_reports` / `ai_report_jobs` / `ai_report_versions`（版本只增不改）；按公司开通开关 `farm.company_ai_report_access` 和修改记录；`farm.media_assets.upload_purpose` 加 `AI_REPORT_INSURER`、`AI_REPORT_COMPANY`；后台函数 `admin_rpc.insurer_grant_set_insured`、`company_ai_report_access_list / _set` | `rollback/078_ai_report_core_down.sql`（**删表删栏：报告记录、公司开通状态、各授权填好的保险期全部丢掉**；审计日志保留） |
-| `079_ai_report_worker.sql` | 任务用的函数 `farm.ai_report_grants / _enqueue / _claim / _renew / _context / _save_llm / _finish / _empty / _fail` 和两个读数函数；改写 `farm.runtime_task_scopes`（认 `ai-reports`） | `rollback/079_ai_report_worker_down.sql` |
-| `080_ai_report_access.sql` | 读取函数：保险人员 `farm.insurer_ai_reports()` / `insurer_ai_report_asset(uuid)`、平台预览 `farm.insurer_ai_reports_preview(uuid)` / `insurer_ai_report_asset_preview(uuid,uuid)`、养殖公司 `farm.company_ai_reports()` / `company_ai_report_asset_station(uuid)`（含“同一基地只露一串”的规则）；后台 `admin_rpc.insurer_ai_report_list(uuid)` / `insurer_ai_report_regenerate(uuid,jsonb)` | `rollback/080_ai_report_access_down.sql` |
+| `094_ai_report_core.sql` | 授权加保险期两栏 `insured_from` / `insured_until`（新建授权时默认填成授权有效期，已有授权留空等平台补填）；报告三张表 `farm.ai_reports` / `ai_report_jobs` / `ai_report_versions`（版本只增不改）；按公司开通开关 `farm.company_ai_report_access` 和修改记录；`farm.media_assets.upload_purpose` 加 `AI_REPORT_INSURER`、`AI_REPORT_COMPANY`；后台函数 `admin_rpc.insurer_grant_set_insured`、`company_ai_report_access_list / _set` | `rollback/094_ai_report_core_down.sql`（**删表删栏：报告记录、公司开通状态、各授权填好的保险期全部丢掉**；审计日志保留） |
+| `095_ai_report_worker.sql` | 任务用的函数 `farm.ai_report_grants / _enqueue / _claim / _renew / _context / _save_llm / _finish / _empty / _fail` 和两个读数函数；改写 `farm.runtime_task_scopes`（认 `ai-reports`） | `rollback/095_ai_report_worker_down.sql` |
+| `096_ai_report_access.sql` | 读取函数：保险人员 `farm.insurer_ai_reports()` / `insurer_ai_report_asset(uuid)`、平台预览 `farm.insurer_ai_reports_preview(uuid)` / `insurer_ai_report_asset_preview(uuid,uuid)`、养殖公司 `farm.company_ai_reports()` / `company_ai_report_asset_station(uuid)`（含“同一基地只露一串”的规则）；后台 `admin_rpc.insurer_ai_report_list(uuid)` / `insurer_ai_report_regenerate(uuid,jsonb)` | `rollback/096_ai_report_access_down.sql` |
 
-三条都可重复执行，都不在历史投影契约内（执行前后 `farm._history_contract_ok()` 应一直是 `t`）。078 要求 077 已执行；079、080 都要求 078 已执行，彼此不依赖。
-平台预览和公司“同一基地只露一串”都在 080 里，没有额外要部署的东西。
+三条都可重复执行，都不在历史投影契约内（执行前后 `farm._history_contract_ok()` 应一直是 `t`）。094 要求 077 和 090 已执行；095、096 都要求 094 已执行，彼此不依赖。
+
+**执行顺序：090–093 已在生产 → 094–099。** 本节与 16.11 的迁移原编号 078–083，2026-12-07 改编号为 094–099，排在已上线的病虫害拍照识别 090–093（第 18 节）之后；任何环境都按 090–093 → 094 → … → 099 的顺序执行。
+094 与 090 改同一个上传用途检查 `farm.media_assets_upload_purpose_check`：094 写的是两者的并集（090 的六个值 `POND_MAP`、`ALERT_RULE_IMPORT`、`LAB_REPORT`、`QUALITY_REPORT`、`REPORT_STANDARD_SOURCE`、`KB_RECOGNITION`，加 `AI_REPORT_INSURER`、`AI_REPORT_COMPANY`）；090 没执行时 094 拒绝执行（报“先执行 090–093”）。
+**094 之后不要单独重跑 090 的正向脚本**：090 会把这个检查重写成它自己的六个值，`AI_REPORT_INSURER` / `AI_REPORT_COMPANY` 随之消失（已有 AI 报告文件时在 `ADD CONSTRAINT` 失败；没有时静默去掉，之后报告任务写文件会被拒）。真要重跑 090，之后紧接着重跑 094。
+平台预览和公司“同一基地只露一串”都在 096 里，没有额外要部署的东西。
 
 #### 16.10.1 上线顺序
 
-**备份数据库 → 078 → 079 → 080 → 后端（API 进程）→ 新服务单元 `huahai-farm-ai-reports` → 网页（admin-web）→ 小程序。** 每一步都先问用户。
+**（090–093 已在生产）备份数据库 → 094 → 095 → 096 → 后端（API 进程）→ 新服务单元 `huahai-farm-ai-reports` → 网页（admin-web）→ 小程序。** 每一步都先问用户。
 
-- **后端必须在 080 之后换。** API 进程同时提供后台接口和农事接口：后台的保险期、开通开关接口要 078，报告列表 / 重新生成要 080；
-  农事侧保险公司和养殖公司的报告接口要 080。080 没执行就换代码，这些新接口报 500（其它接口不受影响）。
-- **任务服务要在 079、080 都执行之后才启动**（079 没执行时 `runtime_task_scopes` 不认 `ai-reports`，任务起不来）。
-- 旧代码不碰这三条迁移的对象，所以 078–080 可以提前执行。
+- **后端必须在 096 之后换。** API 进程同时提供后台接口和农事接口：后台的保险期、开通开关接口要 094，报告列表 / 重新生成要 096；
+  农事侧保险公司和养殖公司的报告接口要 096。096 没执行就换代码，这些新接口报 500（其它接口不受影响）。
+- **任务服务要在 095、096 都执行之后才启动**（095 没执行时 `runtime_task_scopes` 不认 `ai-reports`，任务起不来）。
+- 旧代码不碰这三条迁移的对象，所以 094–096 可以提前执行。
 
 ```bash
 # 0) 备份（照 §11 的做法，存到服务器上的备份目录）；确认备份文件大小正常再往下
 # 1) 以 huahai_owner 执行（须满足 §10.7.4(d)）；三条接着执行，每条前后核对历史契约
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
-for f in 078_ai_report_core 079_ai_report_worker 080_ai_report_access; do
+for f in 094_ai_report_core 095_ai_report_worker 096_ai_report_access; do
   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
 done
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
@@ -2858,23 +2862,25 @@ systemctl status huahai-farm-ai-reports.service; journalctl -u huahai-farm-ai-re
    测试公司 / 测试基地不出报告。
 5. 保险期改了，旧保险期的报告对保险公司和养殖公司都会消失，新保险期重新出——这是设计如此。
 
-#### 16.10.4 回退：停新服务 → 080 回退 → 079 回退 → 078 回退
+#### 16.10.4 回退：停新服务 → 096 回退 → 095 回退 → 094 回退
+
+**094 在库里时要回退 090（第 18 节），必须先回退 099–094**（099 → 098 → 097 按 16.11.4，再 096 → 095 → 094 按本节）。090 的回退脚本把上传用途检查改回 090 之前的五个值，会把 `AI_REPORT_INSURER`、`AI_REPORT_COMPANY` 一起删掉；库里已有 AI 报告文件时，它在 `ADD CONSTRAINT` 这一步失败、整体回滚。094 的回退只恢复 090 的六个值，不影响病虫害识别照片。
 
 先停新服务（下面第一行），再回代码（API、admin-web 切回上一 release，去掉本节 9 条 nginx 放行并 reload），然后才回库。只回代码、不回库也安全：旧代码不碰这三条迁移的对象。
 
 ```bash
 systemctl disable --now huahai-farm-ai-reports.service
-PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/080_ai_report_access_down.sql
-PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/079_ai_report_worker_down.sql
-# 078 回退前，必须先处理 AI 报告用途的文件（见下），否则 078 回退会拒绝执行
-PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/078_ai_report_core_down.sql
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/096_ai_report_access_down.sql
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/095_ai_report_worker_down.sql
+# 094 回退前，必须先处理 AI 报告用途的文件（见下），否则 094 回退会拒绝执行
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/094_ai_report_core_down.sql
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('farm.ai_reports')"   # t | 空
 ```
 
-**078 回退前处理 AI 报告文件**：078 回退要把 `farm.media_assets.upload_purpose` 的检查改回原来五个值，库里只要还有
+**094 回退前处理 AI 报告文件**：094 回退要把 `farm.media_assets.upload_purpose` 的检查改回 090 的六个值（`KB_RECOGNITION` 保留），库里只要还有
 `AI_REPORT_INSURER` / `AI_REPORT_COMPANY` 的行就拒绝执行。这些行有两种：一种是报告版本指向的 PDF（私有文件目录下以文件编号命名的文件）；
 另一种是“内容没变、沿用旧版”时任务留下的行，`upload_state='FAILED'`、没有任何版本指向、磁盘上也没有文件。
-`upload_purpose` 改不了（有触发器拦着），只能删行。以超级用户或带 BYPASSRLS 的属主（表开着强制行级安全），在 080、079 回退之后、078 回退之前：
+`upload_purpose` 改不了（有触发器拦着），只能删行。以超级用户或带 BYPASSRLS 的属主（表开着强制行级安全），在 096、095 回退之后、094 回退之前：
 
 ```bash
 # a) 先存整行（全部列，恢复时要用），文件另行备份
@@ -2885,18 +2891,18 @@ psql -X -d huahai_iot -Atc "COPY (SELECT * FROM farm.media_assets WHERE upload_p
 psql -X -v ON_ERROR_STOP=1 -d huahai_iot -c "DELETE FROM farm.media_assets WHERE upload_purpose IN ('AI_REPORT_INSURER','AI_REPORT_COMPANY')"
 ```
 
-- **c) 和 078 回退要紧接着执行。** c) 一旦执行，报告版本就指向不存在的文件行；这时如果改主意不回退 078、要往前继续用，
+- **c) 和 094 回退要紧接着执行。** c) 一旦执行，报告版本就指向不存在的文件行；这时如果改主意不回退 094、要往前继续用，
   必须先用 a) 的清单和 b) 挪走的文件把这些行和文件恢复回去，否则已有报告都打不开。
 
-以上三步没有在库上演练过，第一次用前先在备份恢复出的演练库上走一遍。回退 078 后再执行 078：已有授权的保险期为空、所有公司回到没开通，要重新填 / 重新开；
+以上三步没有在库上演练过，第一次用前先在备份恢复出的演练库上走一遍。回退 094 后再执行 094：已有授权的保险期为空、所有公司回到没开通，要重新填 / 重新开；
 旧报告不会回来，任务会按保险期重新补出。
 
 #### 16.10.5 删测试保险公司前先清 AI 报告（`sql/ops/delete_insurer_test_data.sql` 的已知限制）
 
-`delete_insurer_test_data.sql` 写于 078 之前，不认识 AI 报告：这家保险公司一旦出过报告，`farm.ai_reports` 对授权和保险公司的外键会让脚本
+`delete_insurer_test_data.sql` 写于 094 之前，不认识 AI 报告：这家保险公司一旦出过报告，`farm.ai_reports` 对授权和保险公司的外键会让脚本
 在删授权那一步失败、整体回滚（安全，但删不掉）；报告版本表只增不改，也不能直接 DELETE。在跑那个脚本之前，先单独清这家的 AI 报告：
 
-1. **先在后台把这家保险公司停用**（保险公司页 → 停用）。保险公司停用后，任务的排期（079 `farm.ai_report_grants` / `ai_report_enqueue`
+1. **先在后台把这家保险公司停用**（保险公司页 → 停用）。保险公司停用后，任务的排期（095 `farm.ai_report_grants` / `ai_report_enqueue`
    要求保险公司 ACTIVE）不会再给它建报告；已排队的任务被领到时取数会报“不存在”并记失败、不再重试，所以清掉之后不会再冒出新报告。
 2. 再以超级用户或带 BYPASSRLS 的 `huahai_owner` 跑下面这段（单个事务；先把 `COMMIT` 换成 `ROLLBACK` 试跑一遍看行数）。
    开头的检查照 `delete_insurer_test_data.sql`：编号、名称（与库里完全一致）都对，且已停用，才往下走，否则报错、什么都不改。
@@ -2941,24 +2947,24 @@ SQL
 
 - 删之前记下 `air_a` 里的文件编号，事务提交后把私有文件目录下这些同名文件挪走（不在库里就不会被下载到）。
 - 任务“内容没变、沿用旧版”时留下的 `upload_state='FAILED'` 文件行没有任何版本指向、只记了养殖公司，没法可靠地认出是哪家保险公司的，
-  这里不删；它们磁盘上没有文件、谁也下载不到，无害，回退 078 时由 16.10.4 的第 c) 步一并清掉。
-- **删掉一家保险公司可能改变养殖公司看到的是哪一串报告**：同一基地有几家保险公司各出一串时，公司只看排在最前的那一串（080 的规则）；
+  这里不删；它们磁盘上没有文件、谁也下载不到，无害，回退 094 时由 16.10.4 的第 c) 步一并清掉。
+- **删掉一家保险公司可能改变养殖公司看到的是哪一串报告**：同一基地有几家保险公司各出一串时，公司只看排在最前的那一串（096 的规则）；
   这家的报告删掉后，原来被它占住的窗口会改由下一家保险公司的报告顶上（公司版内容可能不同）。
 - 之后再照脚本头部的用法跑 `delete_insurer_test_data.sql`（先 `dry_run=1`）。
 - 这一段也没有在库上演练过；以后如果把它并进 `delete_insurer_test_data.sql`，要补本地库测试。
 
 #### 16.10.6 本地测试（发布前）
 
-078–080 的迁移测试和接口测试对本地测试库的状态要求相反，**不能在同一个库状态下一起跑**：
+094–096 的迁移测试和接口测试对本地测试库的状态要求相反，**不能在同一个库状态下一起跑**：
 
-- `tests/farm/test_ai_report_078_postgres.py`、`test_ai_report_079_postgres.py`、`test_ai_report_080_postgres.py`：要求本地专用测试库**停在 077**
-  （078–080 都没执行）、审计表是空的；每个用例在事务里执行迁移、结束整体回滚。
-- 接口测试（如 `tests/farm/test_insurer_ai_reports_postgres.py`、`tests/farm/test_ai_report_company_postgres.py`、`tests/admin/test_ai_report_admin_api.py`）：要求 078–080 **已提交**在库里。
-- 做法：两个都是全新建的本地库分开跑——先在停在 077 的库跑三条迁移测试；再用另一个停在 077 的全新库执行 078–080 后跑接口测试
-  （测试只认本地专用库名，所以“另一个库”的做法是从 077 状态的模板库 `createdb -T` 重建）。都在本机 `127.0.0.1`，不连线上。
+- `tests/farm/test_ai_report_094_postgres.py`、`test_ai_report_095_postgres.py`、`test_ai_report_096_postgres.py`：要求本地专用测试库**停在 093**
+  （077 底子上已提交 090–093，094–096 都没执行）、审计表是空的；每个用例在事务里执行迁移、结束整体回滚。
+- 接口测试（如 `tests/farm/test_insurer_ai_reports_postgres.py`、`tests/farm/test_ai_report_company_postgres.py`、`tests/admin/test_ai_report_admin_api.py`）：要求 094–096 **已提交**在库里。
+- 做法：两个都是全新建的本地库分开跑——先在停在 093 的库跑三条迁移测试；再用另一个停在 093 的全新库执行 094–096 后跑接口测试
+  （测试只认本地专用库名，所以“另一个库”的做法是从 093 状态的模板库 `createdb -T` 重建）。都在本机 `127.0.0.1`，不连线上。
 - 不依赖数据库的部分：`uv run --extra dev pytest tests/farm/test_insurer_catalog.py tests/farm/test_alert_nginx_routes.py tests/farm/test_report_runtime_candidate_lock.py -q`。
 
-### 16.11 地块底座（081–083）：承保基地 AI 分析报告第 2 期（2026-12-05，未上线）
+### 16.11 地块底座（097–099）：承保基地 AI 分析报告第 2 期（2026-12-05，未上线）
 
 种植基地的地块（代码里是 `FIELD`）有了档案（作物、土壤质地、田间持水量）、能登记盒子和土壤探头、能看土壤四项读数；
 基地气象站的七项实测（含“近 24 小时雨量”）在公司侧和保险侧都能看；平台后台加“作物管理”页（全平台一份作物清单）；
@@ -2970,37 +2976,39 @@ SQL
 
 | 迁移 | 内容 | 回退 |
 |---|---|---|
-| `081_field_device_context.sql` | 平台作物清单 `farm.crops`（内置荔枝 / 龙眼 / 圣女果 / 沉香）和平台函数 `admin_rpc.crop_list / crop_create / crop_update / crop_delete`（只授 `huahai_admin_login`，只平台超管能用）；地块档案 `farm.field_profiles` 和修改记录 `farm.field_profile_events`（强制行级安全）；设备登记四个函数（`farm.pond_admin_unit`、`admin_rpc.pond_options`、`farm.pond_point_options`、`farm.pond_gateway_relations`）从只认塘口放开到塘口和地块 | `rollback/081_field_device_context_down.sql`（删表；**还有地块档案、修改记录、后台新加的作物或被停用的内置作物时拒绝执行**，要回退得先导出备份并清掉，见 16.11.4；审计日志保留） |
-| `082_station_weather_rows.sql` | `farm.station_weather_rows(uuid,bigint,bigint,integer[])`：按基地读气象站读数（不绑定报告任务），公司侧和保险侧的“气象实测”用它 | `rollback/082_station_weather_rows_down.sql`（只删函数） |
-| `083_ai_report_fields.sql` | 重写 079 的两个函数：`farm.ai_report_scope_units`（可出报告的范围从“塘”变成“塘或地块”）、`farm.ai_report_context`（每个单元多带类型、作物、土壤质地、田间持水量） | `rollback/083_ai_report_fields_down.sql`（两个函数还原为 079 原文；已出的含地块的报告留着，仍能看） |
+| `097_field_device_context.sql` | 平台作物清单 `farm.crops`（内置荔枝 / 龙眼 / 圣女果 / 沉香）和平台函数 `admin_rpc.crop_list / crop_create / crop_update / crop_delete`（只授 `huahai_admin_login`，只平台超管能用）；地块档案 `farm.field_profiles` 和修改记录 `farm.field_profile_events`（强制行级安全）；设备登记四个函数（`farm.pond_admin_unit`、`admin_rpc.pond_options`、`farm.pond_point_options`、`farm.pond_gateway_relations`）从只认塘口放开到塘口和地块 | `rollback/097_field_device_context_down.sql`（删表；**还有地块档案、修改记录、后台新加的作物或被停用的内置作物时拒绝执行**，要回退得先导出备份并清掉，见 16.11.4；审计日志保留） |
+| `098_station_weather_rows.sql` | `farm.station_weather_rows(uuid,bigint,bigint,integer[])`：按基地读气象站读数（不绑定报告任务），公司侧和保险侧的“气象实测”用它 | `rollback/098_station_weather_rows_down.sql`（只删函数） |
+| `099_ai_report_fields.sql` | 重写 095 的两个函数：`farm.ai_report_scope_units`（可出报告的范围从“塘”变成“塘或地块”）、`farm.ai_report_context`（每个单元多带类型、作物、土壤质地、田间持水量） | `rollback/099_ai_report_fields_down.sql`（两个函数还原为 095 原文；已出的含地块的报告留着，仍能看） |
 
-三条都可重复执行，都不在历史投影契约内（执行前后 `farm._history_contract_ok()` 不变）。081、082 只要求 077 已执行，**不依赖第 1 期（078–080）**；
-083 要求 079 和 081 都已执行。
+三条都可重复执行，都不在历史投影契约内（执行前后 `farm._history_contract_ok()` 不变）。097、098 只要求 077 已执行，**不依赖第 1 期（094–096）**；
+099 要求 095 和 097 都已执行。
 
 #### 16.11.1 上线顺序
 
-**备份数据库 → 081 → 082 →（第 1 期的 078–080 已经上了才执行）083 → 后端（API 进程和 `huahai-farm-ai-reports`）→ 网页（admin-web）→ 小程序。** 每一步都先问用户。
+**执行顺序：090–093 已在生产 → 094–099。** 16.10 与本节的迁移原编号 078–083，2026-12-07 改编号为 094–099，排在已上线的病虫害拍照识别 090–093（第 18 节）之后；任何环境都按 090–093 → 094 → … → 099 的顺序执行。
 
-- 081、082 可以先于第 1 期上线；083 必须等 078–080 都上了以后（079 的两个函数是它要改的对象）。
-- **081 先上时，新代码上线前不要新建地块**：081 让旧后端的设备登记下拉（`/ponds`）也列出地块，旧网页会把地块当成塘口显示和登记。
+**（090–093 已在生产）备份数据库 → 097 → 098 →（第 1 期的 094–096 已经上了才执行）099 → 后端（API 进程和 `huahai-farm-ai-reports`）→ 网页（admin-web）→ 小程序。** 每一步都先问用户。
+
+- 097、098 可以先于第 1 期上线；099 必须等 094–096 都上了以后（095 的两个函数是它要改的对象）。
+- **097 先上时，新代码上线前不要新建地块**：097 让旧后端的设备登记下拉（`/ponds`）也列出地块，旧网页会把地块当成塘口显示和登记。
 - **后端和网页必须一起换，不能只换一边。** 新网页的报告中心、检测资料、设备登记、地块页都要后端返回的 `unit_type`（塘口 / 地块）；
   旧后端不返回时，网页把单元按旧规则处理（地块会被当成塘口或读不出来）。后端先换、网页紧接着换，中间不要隔天。
-- 后端换代码要在 081、082 之后：新后端的地块档案、作物下拉、作物管理、气象实测接口要这两条迁移，没执行时这些接口报 500（其它接口不受影响）。
-- 第 1 期已上线时，`huahai-farm-ai-reports` 要和 API 用同一个 release 一起换（报告引擎从 v1 升到 v3（提示词 5 → 7）、模板从 v3 升到 v4），083 要先于它执行。
-  **083 和这个服务紧挨着做**：执行 083 前先 `systemctl stop huahai-farm-ai-reports`，083 执行完、换好新 release 后马上 `systemctl start huahai-farm-ai-reports`，
-  中间不做别的；否则旧引擎（v1）在 083 之后会把地块当成没有水质数据的塘口写进报告（理由同 16.11.4）。
+- 后端换代码要在 097、098 之后：新后端的地块档案、作物下拉、作物管理、气象实测接口要这两条迁移，没执行时这些接口报 500（其它接口不受影响）。
+- 第 1 期已上线时，`huahai-farm-ai-reports` 要和 API 用同一个 release 一起换（报告引擎从 v1 升到 v3（提示词 5 → 7）、模板从 v3 升到 v4），099 要先于它执行。
+  **099 和这个服务紧挨着做**：执行 099 前先 `systemctl stop huahai-farm-ai-reports`，099 执行完、换好新 release 后马上 `systemctl start huahai-farm-ai-reports`，
+  中间不做别的；否则旧引擎（v1）在 099 之后会把地块当成没有水质数据的塘口写进报告（理由同 16.11.4）。
 - 本机测试环境要用 `uv run --extra dev --extra documents …`（报告测试要 `pypdf`）。
 
 ```bash
 # 0) 备份（照 §11）；确认备份文件大小正常再往下
 # 1) 以 huahai_owner 执行（须满足 §10.7.4(d)）
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # t | 39d7a31c…f8b1
-for f in 081_field_device_context 082_station_weather_rows; do
+for f in 097_field_device_context 098_station_weather_rows; do
   PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
 done
-# 第 1 期（078–080）已执行时才执行 083：先停报告服务，083 之后换好新 release 立刻再启动（见上）
+# 第 1 期（094–096）已执行时才执行 099：先停报告服务，099 之后换好新 release 立刻再启动（见上）
 systemctl stop huahai-farm-ai-reports
-PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/083_ai_report_fields.sql
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/099_ai_report_fields.sql
 # …换好新 release（16.11.1 的“后端”一步）后：systemctl start huahai-farm-ai-reports
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 必须仍是 t | 39d7a31c…f8b1
 # 2) 权限核对
@@ -3010,8 +3018,8 @@ psql -X -d huahai_iot -Atc "SELECT crop_code, name, builtin, status FROM farm.cr
 # 期望 4 行：lychee 荔枝 / longan 龙眼 / cherry_tomato 圣女果 / agarwood 沉香，都是 t | ACTIVE
 ```
 
-- 081 第一次执行会打印几条 `NOTICE: trigger … does not exist, skipping` / `policy … does not exist, skipping`，082 打印旧签名 `does not exist, skipping`，都正常。
-- 081 开头有两道前置检查：077 没执行、或库里是改版前的旧 081（地块档案带 `crop_name` 列，只在本机库出现过）都直接拒绝。
+- 097 第一次执行会打印几条 `NOTICE: trigger … does not exist, skipping` / `policy … does not exist, skipping`，098 打印旧签名 `does not exist, skipping`，都正常。
+- 097 开头有两道前置检查：077 没执行、或库里是改版前的旧 097（地块档案带 `crop_name` 列，只在本机库出现过）都直接拒绝。
 
 **上线前只读检查（不改任何东西）**：气象七项要在平台指标目录里、单位与代码一字不差，否则“气象实测”这一项一直是“无数据”。
 在第 1 期 16.10.1 第 3) 条的基础上，多核对大气压力 41103（hPa）和光照强度 41105（lux）：
@@ -3053,23 +3061,23 @@ psql -X -d huahai_iot -Atc "SELECT x.code, e->>'unit' AS catalog_unit, x.unit AS
    按“相邻读数的增加量相加、读数变小按清零处理”手算，和页面上的“近 24 小时雨量”、报告里的日雨量对一遍。
    核对不过先别在保险授权里给保险公司开“天气”。
 
-#### 16.11.4 回退：先回代码，再按 083 → 082 → 081 回库
+#### 16.11.4 回退：先回代码，再按 099 → 098 → 097 回库
 
 第 1 期已上线时，**先 `systemctl stop huahai-farm-ai-reports`**，再把 API、`huahai-farm-ai-reports`、admin-web 切回上一个 release，
-去掉本节 8 条 nginx 放行并 reload；然后才回库。**报告服务等 083 回退完再 `systemctl start huahai-farm-ai-reports`**：
-083 还在时，旧报告引擎（第 1 期）也会把地块排进报告范围，却只按塘口处理，这时若有报告期结束，地块会以“无数据”的塘口
-（整期无数据的严重提示）出现在发给保险公司的报告里（没有在本机验证过旧引擎加 083 的组合）。
-081、082 只回代码不回库是安全的（旧代码不碰它们的对象）。
+去掉本节 8 条 nginx 放行并 reload；然后才回库。**报告服务等 099 回退完再 `systemctl start huahai-farm-ai-reports`**：
+099 还在时，旧报告引擎（第 1 期）也会把地块排进报告范围，却只按塘口处理，这时若有报告期结束，地块会以“无数据”的塘口
+（整期无数据的严重提示）出现在发给保险公司的报告里（没有在本机验证过旧引擎加 099 的组合）。
+097、098 只回代码不回库是安全的（旧代码不碰它们的对象）。
 
 ```bash
-# 报告服务此时应已停止（见上）；083 回退后再启动它
-PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/083_ai_report_fields_down.sql
+# 报告服务此时应已停止（见上）；099 回退后再启动它
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/099_ai_report_fields_down.sql
 systemctl start huahai-farm-ai-reports   # 第 1 期已上线时
-PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/082_station_weather_rows_down.sql
-# 081 回退前：先把登记在地块上的盒子移到塘口或作废登记（见下）
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/098_station_weather_rows_down.sql
+# 097 回退前：先把登记在地块上的盒子移到塘口或作废登记（见下）
 # 以 huahai_owner（或超级用户）执行下面所有语句：地块档案两张表强制行级安全，普通角色导出、计数都看不全
 psql -X -d huahai_iot -Atc "SELECT (SELECT count(*) FROM farm.field_profiles), (SELECT count(*) FROM farm.field_profile_events), (SELECT count(*) FROM farm.crops WHERE NOT builtin OR status <> 'ACTIVE')"
-# 三个数都是 0 → 直接执行最后的 081 回退；任何一个不是 0 → 081 回退会拒绝。要回退必须先问用户，同意丢掉这些数据后：
+# 三个数都是 0 → 直接执行最后的 097 回退；任何一个不是 0 → 097 回退会拒绝。要回退必须先问用户，同意丢掉这些数据后：
 #   a) 导出备份（三份都要；确认文件非空、行数和上面的计数一致）
 TS=$(date +%Y%m%d%H%M)
 psql -X -d huahai_iot -Atc "COPY (SELECT p.*, c.name AS crop_name FROM farm.field_profiles p JOIN farm.crops c USING (crop_code)) TO STDOUT WITH CSV HEADER" > /root/field_profiles_$TS.csv
@@ -3077,29 +3085,29 @@ psql -X -d huahai_iot -Atc "COPY (SELECT * FROM farm.field_profile_events ORDER 
 psql -X -d huahai_iot -Atc "COPY (SELECT * FROM farm.crops ORDER BY sort_order, crop_code) TO STDOUT WITH CSV HEADER" > /root/crops_$TS.csv
 #   b) 清掉：修改记录和地块档案清空、后台新加的作物删掉、停用的内置作物恢复启用
 psql -X -v ON_ERROR_STOP=1 -d huahai_iot -c "BEGIN; TRUNCATE farm.field_profile_events, farm.field_profiles; DELETE FROM farm.crops WHERE NOT builtin; UPDATE farm.crops SET status='ACTIVE' WHERE builtin AND status<>'ACTIVE'; COMMIT;"
-PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/081_field_device_context_down.sql
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/097_field_device_context_down.sql
 psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('farm.crops'), to_regclass('farm.field_profiles')"   # t | 空 | 空
 ```
 
-- **083 回退**要以超级用户或 `huahai_owner` 执行（要改属主为 `huahai_owner` 的函数）；079 已回退时它拒绝执行（无事可做）。
+- **099 回退**要以超级用户或 `huahai_owner` 执行（要改属主为 `huahai_owner` 的函数）；095 已回退时它拒绝执行（无事可做）。
   回退后已出的含地块的报告仍在、仍能看；只有地块、没有在用塘的基地不再出新报告。
-- **081 回退会拒绝执行**的四种情形（都在同一个事务里检查，拒绝时什么都不改）：
+- **097 回退会拒绝执行**的四种情形（都在同一个事务里检查，拒绝时什么都不改）：
   1. 执行角色既不是超级用户也没有 BYPASSRLS（守卫读的表都强制行级安全，普通角色看不全）——用 `huahai_owner`；
-  2. 083 还在（有 081 之外的函数引用地块档案或作物清单）——先回退 083；
+  2. 099 还在（有 097 之外的函数引用地块档案或作物清单）——先回退 099；
   3. 有盒子当前登记在地块上——先在后台把这些盒子移到塘口或作废登记，否则回退后它们会从设备登记的各个入口消失。报错信息里列了盒子编号；
   4. 还有要保留的数据：地块档案（`farm.field_profiles`）或修改记录（`farm.field_profile_events`）有任何一行，或作物清单里有后台新加的作物、
-     有被停用的内置作物（重新执行 081 会把它恢复启用）。报错信息里写了档案和修改记录的条数、这些作物的编号和名字。
-     **没有跳过开关**（照 078“还有 AI 报告文件”的先例）：确认不要这些数据时，按上面代码块里 a) 导出备份、b) 清掉，再重新执行 081 回退。
+     有被停用的内置作物（重新执行 097 会把它恢复启用）。报错信息里写了档案和修改记录的条数、这些作物的编号和名字。
+     **没有跳过开关**（照 094“还有 AI 报告文件”的先例）：确认不要这些数据时，按上面代码块里 a) 导出备份、b) 清掉，再重新执行 097 回退。
      清空用 `TRUNCATE`（修改记录只追加，逐行删除会被拒绝）；内置作物不能删，只把状态改回启用。
 - 地块本身（`farm.production_units` 里 `unit_type='FIELD'` 的行）不删，回退后只是不能再登记设备、没有作物。
-- 回退 081 后再执行 081：作物只剩内置四种、所有地块档案为空；要恢复时照备份的 CSV 重新在后台填（作物先在作物管理里加回来）。
+- 回退 097 后再执行 097：作物只剩内置四种、所有地块档案为空；要恢复时照备份的 CSV 重新在后台填（作物先在作物管理里加回来）。
 
 #### 16.11.5 本地测试（发布前）
 
-- 081、082、083 的迁移测试（`tests/farm/test_field_081_postgres.py`、`test_station_weather_082_postgres.py`、`test_ai_report_083_postgres.py`）
-  要求本地专用测试库**停在 077**（081 还没执行），每个用例在事务里执行迁移、结束整体回滚；`test_ai_report_083_postgres.py` 在事务里自己补上还没执行的 078、079、081。
-  第 1 期的 078 / 079 / 080 迁移测试同样要停在 077 的库。
-- 接口测试和贯通测试 `tests/farm/test_field_base_end_to_end_postgres.py` 要求 081、082、083 **已提交**在库里。两种要求相反，分两个库跑。
+- 097、098、099 的迁移测试（`tests/farm/test_field_097_postgres.py`、`test_station_weather_098_postgres.py`、`test_ai_report_099_postgres.py`）
+  要求本地专用测试库**停在 093**（077 底子上已提交 090–093，097 还没执行），每个用例在事务里执行迁移、结束整体回滚；`test_ai_report_099_postgres.py` 在事务里自己补上还没执行的 094、095、097。
+  第 1 期的 094 / 095 / 096 迁移测试同样要停在 093 的库。
+- 接口测试和贯通测试 `tests/farm/test_field_base_end_to_end_postgres.py` 要求 097、098、099 **已提交**在库里。两种要求相反，分两个库跑。
 - 命令：`PYTHONPATH=.:tests/admin uv run --extra dev --extra documents pytest tests/farm/test_field_base_end_to_end_postgres.py -q -p no:cacheprovider`。
 
 ### 16.12 氮磷钾化验值：承保基地 AI 分析报告第 3 期（2026-12-05，未上线）
@@ -3112,8 +3120,8 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('far
 
 #### 16.12.1 上线顺序
 
-本期**没有数据库迁移**。顺序：**后端（API 进程和 `huahai-farm-ai-reports`）→ 网页（admin-web）→ 小程序**，要在第 2 期（081–082）上线之后；
-报告里的氮磷钾要第 1 期和 083 也都上了。实际上本期和第 2 期是同一个后端 / 网页 release，和 16.11 一起换。
+本期**没有数据库迁移**（迁移执行顺序同 16.10：090–093 已在生产 → 094–099）。顺序：**后端（API 进程和 `huahai-farm-ai-reports`）→ 网页（admin-web）→ 小程序**，要在第 2 期（097–098）上线之后；
+报告里的氮磷钾要第 1 期和 099 也都上了。实际上本期和第 2 期是同一个后端 / 网页 release，和 16.11 一起换。
 
 - **后端和网页必须一起换**（同 16.11.1）：检测资料的样本归属、报告中心都要后端返回的 `unit_type`。
 - **新的保存规则**：地块的土壤化验，只要样本里有认得出的氮磷钾结果，正式保存（资料状态“直接引用”）时必须填采样日期、采样时间或报告日期中的一项，
@@ -3672,6 +3680,7 @@ done
 - **090 回退有数据安全闸**：四张表（含 `model_usage_records`）任一有行、或 `farm.media_assets` 有 `KB_RECOGNITION` 照片，就报“拒绝回退 090”并整体回滚。
   识别记录、判断和用量表都只追加（改、删被触发器拒绝），**上线后一旦有数据，想回到 090 之前只能用 18.1 第 1 步记下的库备份恢复**（会丢掉备份之后全库的新数据，须用户另行批准）。
   只想下线功能时回 091、092 就够了，090 留着。
+- **094（承保基地 AI 分析报告，16.10）在库里时不能直接回 090**：先按 16.11.4、16.10.4 回退 099–094，再回 090。否则 090 的回退会把上传用途检查里的 `AI_REPORT_INSURER` / `AI_REPORT_COMPANY` 删掉（已有 AI 报告文件时在 `ADD CONSTRAINT` 失败、整体回滚）。
 
 ### 18.7 用量查询（只读，平台运维）
 

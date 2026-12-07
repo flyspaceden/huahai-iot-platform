@@ -1,3 +1,5 @@
+注：本计划的迁移 078–083 已于 2026-12-07 改编号为 094–099（排在已上线的 090–093 之后）
+
 # 承保基地 AI 分析报告 第 1 期（月报，先含鱼塘和气象）Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development。执行方式按仓库 `CLAUDE.md`“按计划执行多任务开发的固定方式”：写代码 Opus medium、每个任务审查 Opus high、互不冲突的任务同时做、全部完成后最终审查 Opus xhigh。步骤用 `- [ ]` 打勾。
