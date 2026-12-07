@@ -1,4 +1,4 @@
-// AI 识别发起面板：选品种、上传 1～3 张照片、可选关联塘或地块和备注，点「开始识别」。
+// AI 识别发起面板：选品种（清单只有一项时不显示下拉，直接用那一项）、上传 1～3 张照片、可选关联塘或地块和备注，点「开始识别」。
 // 同一内容重试沿用同一个 client_job_id（约定的幂等键），内容变了才换新号；ref 锁防双击。
 import { useEffect, useRef, useState } from 'react'
 import type { FarmClient } from '../api/farm'
@@ -38,7 +38,9 @@ export function KbStartPanel({ api, client, company, userId, config, units, onCr
   useEffect(() => () => { abort.current?.abort(); onPendingRef.current?.(false) }, [])
 
   const noteTooLong = Array.from(note).length > NOTE_LIMIT
-  const reason = assetIds.length < 1 || assetIds.length > config.max_images ? '请上传 1～3 张照片并完成校验。'
+  // 品种清单为空（如锦鲤资料暂时读不到）时禁止发起
+  const reason = config.species.length === 0 ? '识别品种暂不可用，请稍后再试。'
+    : assetIds.length < 1 || assetIds.length > config.max_images ? '请上传 1～3 张照片并完成校验。'
     : uploading ? '照片还在上传，请稍候。'
     : ''
   const blocked = Boolean(reason) || noteTooLong || !speciesKey
@@ -77,7 +79,7 @@ export function KbStartPanel({ api, client, company, userId, config, units, onCr
   }
 
   return <section className="kb-start" aria-label="发起识别">
-    <Select label="品种" value={speciesKey} disabled={submitting} options={config.species.map(s => ({ value: s.key, label: s.name }))} onChange={event => setSpeciesKey(event.target.value)} />
+    {config.species.length > 1 && <Select label="品种" value={speciesKey} disabled={submitting} options={config.species.map(s => ({ value: s.key, label: s.name }))} onChange={event => setSpeciesKey(event.target.value)} />}
     <FarmFiles key={filesKey} client={client} company={company} userId={userId} purpose="KB_RECOGNITION" maxFiles={config.max_images} disabled={submitting}
       onBusyChange={setUploading}
       onUploaded={file => setAssetIds(previous => previous.includes(file.asset_id) ? previous : [...previous, file.asset_id])} />

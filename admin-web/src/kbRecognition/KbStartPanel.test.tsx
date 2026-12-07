@@ -92,11 +92,12 @@ it('双击只发一次', () => {
   expect(createJob).toHaveBeenCalledTimes(1)
 })
 
-it('品种第一项是锦鲤时，直接提交 species_key=koi', async () => {
+it('品种清单只有锦鲤一项时不显示品种下拉，直接提交 species_key=koi', async () => {
   const createJob = vi.fn().mockResolvedValue(kbJob({ state: 'QUEUED', result: null }))
   const onCreated = vi.fn()
-  const config = kbConfig({ species: [{ key: 'koi', name: '锦鲤' }, ...kbConfig().species] })
+  const config = kbConfig({ species: [{ key: 'koi', name: '锦鲤' }] })
   render(<KbStartPanel api={{ createJob } as unknown as KbApi} client={client} company="A" userId="u" config={config} units={[]} onCreated={onCreated} onPendingChange={vi.fn()} />)
+  expect(screen.queryByLabelText('品种')).toBeNull()
   uploadTwo(); start()
   await waitFor(() => expect(onCreated).toHaveBeenCalledOnce())
   expect(createJob.mock.calls[0][0].species_key).toBe('koi')
