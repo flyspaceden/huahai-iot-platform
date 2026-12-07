@@ -1,6 +1,11 @@
-"""保险公司查看接口：养殖记录（第 2 期 Task 5）。经 insurer_api.Ctx 取身份、开查看事务。
+"""保险公司查看接口：养殖记录（第 2 期 Task 5）、地块的种植记录（第 4 期）。
+经 insurer_api.Ctx 取身份、开查看事务。
 
-GET /insurer/units/{unit_id}/records → {available, cycles:[Cycle], daily:[Daily], events:{items:[Event], next_cursor}}
+GET /insurer/units/{unit_id}/records →
+  {available, cycles:[Cycle], daily:[Daily], events:{items:[Event], next_cursor}, planting}
+- 塘口：planting 为 null，其余同第 2 期。
+- 地块：cycles / daily / events 为空，planting = {items:[InsurerPlanting], next_cursor}
+  （翻页参数 planting_cursor，每页 20 条）；不含作废的；不给照片，只给照片数 photo_count（照片在“现场照片”那一类里看）。
 - 查看事务 widen=True：只为读到转塘对方塘的名字；所有查询都显式带 unit_id = 这口塘。
 - 只返回白名单字段：不借用 record_detail（会核仓库范围）、workspace、formulas.load_sources。
 - 转塘对方塘：在本事务的 tx.insurer_units 里（这家保险公司此刻能看、且开了“养殖记录”）给塘名，否则给“其他塘”。
@@ -12,9 +17,16 @@ from uuid import UUID
 
 from fastapi import Request
 
+from . import planting_records
+
 DAILY_FIELDS = ("business_date", "event_type", "direction", "count", "weight_kg", "feed_kg")
 DAILY_DATES = 30
 HIDDEN_UNIT = "其他塘"
+PLANTING_LIMIT = 20
+PLANTING_FIELDS = (
+    "record_id", "type_label", "occurred_at", "note", "material_name", "material_amount", "recorder_name"
+)
+EMPTY = {"cycles": [], "daily": [], "events": {"items": [], "next_cursor": None}}
 
 
 def _cycles(tx, unit_id):
@@ -125,16 +137,31 @@ def records(service, tx, unit_id):
         "cycles": _cycles(tx, unit_id),
         "daily": _daily(service, tx, unit_id),
         "events": {"items": items, "next_cursor": getattr(events, "next_cursor", None)},
+        "planting": None,
     }
+
+
+def planting(tx, unit_id, cursor=None):
+    """地块的种植记录（不含作废的），只留白名单字段，照片只给张数。"""
+    got = planting_records.listing(
+        tx, str(UUID(str(unit_id))), cursor=cursor, limit=PLANTING_LIMIT, include_voided=False
+    )
+    items = [
+        {**{key: row[key] for key in PLANTING_FIELDS}, "photo_count": len(row["photos"])}
+        for row in got["items"]
+    ]
+    return {"available": True, **EMPTY, "planting": {"items": items, "next_cursor": got["next_cursor"]}}
 
 
 def install(router, ctx):
     @router.get("/insurer/units/{unit_id}/records")
     def insurer_records(request: Request, unit_id: UUID):
         def get(tx):
-            # 只有塘口有养殖记录；其他类型的单元不调读取函数
+            # 塘口有养殖记录、地块有种植记录；其他类型的单元不调读取函数
             if not ctx.supports(tx, "RECORDS"):
-                return {"available": False, "cycles": [], "daily": [], "events": {"items": [], "next_cursor": None}}
+                return {"available": False, **EMPTY, "planting": None}
+            if tx.insurer_unit.get("unit_type") == "FIELD":
+                return planting(tx, unit_id, request.query_params.get("planting_cursor") or None)
             return records(ctx.service, tx, unit_id)
 
         return ctx.unit(request, unit_id, "RECORDS", get, widen=True, page=ctx.page(request, 30))

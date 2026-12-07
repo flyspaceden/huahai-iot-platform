@@ -101,8 +101,9 @@ def _last_data(tx, units):
 
 
 def _open_alerts(tx, units):
-    """ALERTS 事务：{unit_id: 未结束的水质预警数}。"""
-    ponds = _ponds(units)
+    """ALERTS 事务：{unit_id: 未结束的水质类预警数}（塘口水质、地块土壤；
+    基地天气预警不挂单元，不算进单元状态）。"""
+    ponds = _ponds(units) + _fields(units)  # 塘口和地块
     if not ponds:
         return {}
     rows = tx.all(
@@ -136,10 +137,9 @@ def install(router, ctx):
         for unit in visible:
             unit_id = str(unit["unit_id"])
             opened = unit.get("categories") or []
-            pond = unit.get("unit_type") == "POND"
             monitored = unit.get("unit_type") in ("POND", "FIELD")
-            # 预警只算塘口（地块第 4 期才有预警）
-            alerting = pond and "ALERTS" in opened and alerts.get(unit_id, 0) > 0
+            # 预警算塘口和地块（地块第 4 期起有土壤预警）
+            alerting = monitored and "ALERTS" in opened and alerts.get(unit_id, 0) > 0
             offline = None
             if monitored and "DEVICES" in opened:
                 last = _when(last_data.get(unit_id))

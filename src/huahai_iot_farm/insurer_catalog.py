@@ -16,11 +16,13 @@ CATEGORIES: tuple[dict[str, Any], ...] = (
     {"code": "DEVICES", "label": "设备状态", "required": False,
      "hint": "盒子和探头是否在线、最后上报时间；设备离线在这里看"},
     {"code": "ALERTS", "label": "预警", "required": False,
-     "hint": "水质类预警的内容、发生时间、当前是否已处理；并收到预警提醒。不含设备离线"},
+     "hint": "塘口水质预警、地块土壤预警和所在基地的天气预警（暴雨、大风、高温、低温）的内容、发生时间、"
+             "当前是否已处理；并收到预警提醒。不含设备离线"},
     {"code": "AI", "label": "AI 分析和建议", "required": False,
      "hint": "AI 水质分析、增氧建议"},
     {"code": "RECORDS", "label": "养殖记录", "required": False,
-     "hint": "放苗、补苗、投喂、死亡、转塘、捕捞、每日汇总"},
+     "hint": "塘口的放苗、补苗、投喂、死亡、转塘、捕捞、每日汇总；"
+             "地块的种植记录（施肥、灌溉、打药、修剪、采收、巡园）"},
     {"code": "PHOTOS", "label": "现场照片", "required": False,
      "hint": "农事照片"},
     {"code": "DOCUMENTS", "label": "报告和检测资料", "required": False,

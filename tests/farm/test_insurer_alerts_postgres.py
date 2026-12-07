@@ -13,6 +13,7 @@ ALERT_KEYS = {
     "alert_id", "unit_id", "unit_name", "station_name", "organization_name",
     "metric_name", "unit", "severity", "condition", "handling", "display_state",
     "last_value", "peak_value", "opened_at", "recovered_at", "duration_minutes",
+    "title", "place",  # 第 4 期：标题（水质 / 土壤 / 天气）、天气预警的“某某基地（全基地）”
 }
 CLAIMER = "王认领人"
 
