@@ -39,7 +39,17 @@ from reportlab.platypus import (
 from .ai_report_charts import completeness_chart, line_charts, nutrient_chart, weather_chart, wind_rose_chart
 from .ai_report_llm import restore_names
 from .ai_report_periods import TITLES, Period, period_label
-from .ai_report_standards import DISCLAIMER, DO_FLOOR, DO_MOST, NOTES, SOIL_NOTES, STANDARDS
+from .ai_report_standards import (
+    COLD_ALERT_STANDARDS,
+    COLD_RULE_CROPS_ORDER,
+    CROP_COLD_NAMES,
+    DISCLAIMER,
+    DO_FLOOR,
+    DO_MOST,
+    NOTES,
+    SOIL_NOTES,
+    STANDARDS,
+)
 
 TEMPLATE_VERSION = "ai-report-template-v5"
 VARIANTS = ("INSURER", "COMPANY")
@@ -67,10 +77,14 @@ NO_PLANTING = "本期无种植记录"
 # 四期：口径说明里的两句按本报告实际内容改写（只有塘口、没有天气 / 土壤预警时与三期逐字相同）
 DAY_NOTE_RECORDS = "和养殖记录按 0 点到 24 点"
 ALERT_NOTE = "预警按养殖公司在平台设置的线触发，与上述标准线分开。"
-ALERT_NOTE_FIELD = (
-    "塘口预警按养殖公司在平台设置的线触发，与上述标准线分开；地块土壤预警和基地天气预警按各条说明里"
-    "参照的标准线触发，地块自设了线的以自设线为准。"
-)
+POND_ALERT_NOTE = "塘口预警按养殖公司在平台设置的线触发，与上述标准线分开"
+# 天气预警标题 → (灾害短名, 依据标准的键)；低温按到线的作物另取
+WEATHER_ALERT_BASIS = {
+    "暴雨预警": ("暴雨", "RAIN"),
+    "大风预警": ("大风", "WIND"),
+    "高温预警": ("高温", "HOT"),
+}
+COLD_ALERT_TYPE = "低温预警"
 NO_SOIL_PROFILE = "未填土壤质地，只列实测值"
 # 氮磷钾化验值表（三期）
 NPK_CODES = ("N", "P", "K")
@@ -1001,8 +1015,9 @@ def _notes_for(payload: dict) -> list[str]:
         notes = out
     if "alerts" not in payload:
         notes = [n for n in notes if not n.startswith("预警")]
-    elif _field_or_weather_alerts(payload):
-        notes = [ALERT_NOTE_FIELD if n == ALERT_NOTE else n for n in notes]
+    else:
+        alert_note = _alert_note(payload)
+        notes = [alert_note if n == ALERT_NOTE else n for n in notes]
     label = _record_label(payload, [u for u in payload.get("units") or [] if isinstance(u, dict)])
     if label and label != "养殖记录":
         joined = "、养殖和种植记录" if label == "养殖和种植记录" else "和种植记录"
@@ -1010,15 +1025,40 @@ def _notes_for(payload: dict) -> list[str]:
     return notes
 
 
-def _field_or_weather_alerts(payload: dict) -> bool:
-    """本期第五节有没有地块土壤预警或基地天气预警（有就改写“预警按养殖公司设置的线触发”那句）。"""
+def _alert_note(payload: dict) -> str:
+    """口径说明里讲预警线的那句：按本报告第五节实际出现的种类拼（塘口、地块土壤、基地天气），
+    依据的标准号取 STANDARDS。没有土壤和天气预警时与三期原文逐字相同。"""
     alerts = payload.get("alerts")
-    items = alerts.get("items") if isinstance(alerts, dict) else None
-    return any(
-        isinstance(a, dict)
-        and (a.get("unit") == WHOLE_BASE or a.get("type") not in (None, "水质预警", "设备离线"))
-        for a in items or []
-    )
+    raw = alerts.get("items") if isinstance(alerts, dict) else None
+    items = [a for a in raw or [] if isinstance(a, dict)]
+    types = {a.get("type") for a in items}
+    weather = [a for a in items if a.get("type") in WEATHER_ALERT_BASIS or a.get("type") == COLD_ALERT_TYPE]
+    if "土壤预警" not in types and not weather:
+        return ALERT_NOTE
+    parts = []
+    # 三期及以前的条目没有 type：不是“全基地”的就是塘口预警
+    if "水质预警" in types or any(a.get("type") is None and a.get("unit") != WHOLE_BASE for a in items):
+        parts.append(POND_ALERT_NOTE)
+    if "土壤预警" in types:
+        parts.append(
+            f"地块土壤预警默认参照 {STANDARDS['DROUGHT'][0]}（干旱）和 "
+            f"{STANDARDS['SOIL_PH'][0]}（酸碱度）的线触发，"
+            "地块自设了线的以自设线为准"
+        )
+    if weather:
+        basis = []
+        for title, (name, key) in WEATHER_ALERT_BASIS.items():
+            if title in types:
+                basis.append(f"{STANDARDS[key][0]}（{name}）")
+        if COLD_ALERT_TYPE in types:
+            # 低温按到线的作物取标准；说明里认不出作物时列出全部作物低温标准
+            texts = "".join(str(a.get("text") or "") for a in weather if a.get("type") == COLD_ALERT_TYPE)
+            crops = [c for c in COLD_RULE_CROPS_ORDER if CROP_COLD_NAMES[c] in texts]
+            crops = crops or list(COLD_RULE_CROPS_ORDER)
+            codes = "、".join(dict.fromkeys(COLD_ALERT_STANDARDS[c] for c in crops))
+            basis.append(f"{codes}（低温）")
+        parts.append("基地天气预警参照 " + "、".join(basis) + "的线触发")
+    return "；".join(parts) + "。"
 
 
 def _notes(story: _Story, payload: dict, generated: str):

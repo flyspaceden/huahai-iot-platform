@@ -969,10 +969,10 @@ def test_facts_include_field_and_weather_alerts_and_planting():
     rain = next(i for i in items if i["type"] == "暴雨预警")
     # 天气预警：写“全基地”、不挂单元，说明去掉标准号；从不写成设备离线
     assert rain == {"opened_at": "2026-11-24 03:10", "unit": "全基地", "key": None, "type": "暴雨预警",
-                    "text": "近 24 小时雨量 ≥ 50 mm（暴雨）", "severity": "预警", "handled_at": None,
+                    "text": "暴雨：近 24 小时雨量 ≥ 50 mm", "severity": "预警", "handled_at": None,
                     "measures": []}
     wind = next(i for i in items if i["type"] == "大风预警")
-    assert wind["text"] == "瞬时风速 ≥ 24.5 m/s（参照 10 级）" and wind["severity"] == "严重"
+    assert wind["text"] == "大风：瞬时风速 ≥ 24.5 m/s（参照 10 级）" and wind["severity"] == "严重"
     assert not any("设备" in i["text"] for i in items if i["key"] != "u1")
     assert p["alerts"]["total"] == 4
     # 一览表：地块的本期预警数照实写（天气预警不计入任何单元）
@@ -1006,3 +1006,21 @@ def test_planting_items_capped_at_30_newest_first():
     p = extract(tx, JOB)
     assert len(p["planting"]["items"]) == 30 and p["planting"]["omitted"] == 2
     assert p["planting"]["counts"] == {"灌溉": 32} and p["planting"]["items"][0]["day"] == "2026-12-16"
+
+
+def test_weather_alert_text_names_the_hazard_once():
+    from decimal import Decimal as D
+
+    from huahai_iot_farm.ai_report_facts import _alert_text
+    from huahai_iot_farm.weather_alert_rules import hazard_text
+
+    def text(hazard, severity="WARNING", lines=None):
+        row = {"kind": "WEATHER", "hazard": hazard, "threshold_text": hazard_text(hazard, severity, lines)}
+        return _alert_text(row, {})
+
+    assert text("RAIN") == "暴雨：近 24 小时雨量 ≥ 50 mm"
+    assert text("RAIN", "CRITICAL") == "暴雨：近 24 小时雨量 ≥ 100 mm（大暴雨）"
+    assert text("HEAT") == "高温：气温 ≥ 35 ℃"
+    lines = {"lychee": D("5.0"), "longan": D("5.0")}
+    assert text("COLD", lines=lines) == "低温：气温 ≤ 5.0 ℃，达到荔枝、龙眼寒害临界温度"
+    assert text("COLD", "CRITICAL") == "低温：气温低于 0.0 ℃，圣女果中霜冻"

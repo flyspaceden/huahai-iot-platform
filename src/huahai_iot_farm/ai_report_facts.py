@@ -224,12 +224,13 @@ def _alerts(tx, unit_ids: list[str], station_id: str, left: datetime, right: dat
     return kept
 
 
-def _weather_text(threshold: str) -> str:
+def _weather_text(threshold: str, name: str = "") -> str:
     """天气预警说明去掉括号里的标准号：“近 24 小时雨量 ≥ 50 mm（暴雨，参照 GB/T 28592-2012）”
-    → “近 24 小时雨量 ≥ 50 mm（暴雨）”；括号里只剩标准号时整个括号去掉。"""
+    → “近 24 小时雨量 ≥ 50 mm（暴雨）”；括号里只剩标准号时整个括号去掉。
+    name 给出时（灾害短名，前面会写成“暴雨：…”），括号里和它相同的那一段也去掉，免得重复。"""
 
     def keep(match):
-        parts = [p for p in match.group(1).split("，") if not _STANDARD_CODE.search(p)]
+        parts = [p for p in match.group(1).split("，") if not _STANDARD_CODE.search(p) and p != name]
         return "（" + "，".join(parts) + "）" if parts else ""
 
     return _BRACKET.sub(keep, threshold).strip()
@@ -239,9 +240,12 @@ def _alert_text(row: dict, metrics: dict) -> str:
     if row.get("kind") == "DEVICE":
         return "设备离线"
     if row.get("kind") == "WEATHER":
-        # 天气预警：照说明写（不按水质的“偏低 / 偏高”拼），没有说明时写标题
-        text = _weather_text(row.get("threshold_text") or "")
-        return text or type_label("WEATHER", None, row.get("hazard"))
+        # 天气预警：“灾害短名：说明”（如“暴雨：近 24 小时雨量 ≥ 50 mm”
+        # “大风：瞬时风速 ≥ 24.5 m/s（参照 10 级）”），
+        # 不按水质的“偏低 / 偏高”拼；没有说明时只写短名
+        name = type_label("WEATHER", None, row.get("hazard")).removesuffix("预警")
+        text = _weather_text(row.get("threshold_text") or "", name)
+        return f"{name}：{text}" if text else name
     meta = metrics.get(row.get("metric_code"), {})
     name = meta.get("name") or str(row.get("metric_code"))
     words = row.get("threshold_text") or ""

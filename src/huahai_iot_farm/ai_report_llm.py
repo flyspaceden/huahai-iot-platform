@@ -57,6 +57,8 @@ SEVERE = frozenset({
     "rain_grade", "rain_heavy_risk", "wind_grade", "wind_risk", "hot_days", "hot_risk",
     "no_water", "no_water_all", "no_weather",
     "crop_cold", "crop_cold_risk", "crop_frost", "crop_frost_risk", "no_soil", "no_soil_all",
+    # 四期：基地天气预警（暴雨 / 大风 / 高温 / 低温）属灾害性天气，必列（总控 2026-12-08 裁定）
+    "weather_alerts",
 })
 # 作物低温在 weather.hazards 里按依据标准认：荔枝、龙眼寒害临界温度 / 圣女果霜冻
 _COLD_STANDARDS = {code: crop for crop, (_line, code, _name) in std.CROP_COLD.items()}
@@ -176,7 +178,7 @@ def conclusions(payload: dict) -> list[dict]:
     _period(_dict(payload.get("period")), add)
     if "weather" in payload:
         _weather(payload["weather"], total_days, NO_STATION in _list(payload.get("missing")), add,
-                 ponds=bool(aliases) or not fields)
+                 ponds=bool(aliases) or not fields, alerted=_has_weather_alert(payload.get("alerts")))
     if "water" in payload:
         _water(payload["water"], aliases, total_days, add)
     if "soil" in payload:
@@ -241,8 +243,12 @@ _HOT_RISK = {
 }
 
 
-def _weather(weather, total_days, no_station, add, *, ponds=True):
-    """气象：降雨、雨量等级、风力等级、高温日、作物低温、气温；判法与灾害性天气表相同。"""
+def _weather(weather, total_days, no_station, add, *, ponds=True, alerted=False):
+    """气象：降雨、雨量等级、风力等级、高温日、作物低温、气温；判法与灾害性天气表相同。
+
+    alerted：本期第五节有基地天气预警。这时不写“本期没有达到灾害性天气标准的日子”，免得与预警自相矛盾
+    （实测日判按日值，预警按 10 分钟 / 24 小时窗口，两者可能不一致）。
+    """
     if type(weather) is not dict:
         if not no_station:  # 有站但整期没数据；基地没有气象站时不提
             add("no_weather", "risk", 55, f"{WEATHER_LABEL}本期无数据，需核查设备在线情况。", ["weather"])
@@ -311,7 +317,7 @@ def _weather(weather, total_days, no_station, add, *, ponds=True):
     cold = _crop_cold(weather, tmin, total_days, add)
 
     # 没有任何灾害性天气：气温、风、雨三条序列都有数据才写；按三条都有数据的天数说明
-    if not (heavy or windy or hot or cold) and rain and wind and tmax:
+    if not (heavy or windy or hot or cold or alerted) and rain and wind and tmax:
         both = {d for d, _n, _t in rain} & {d for d, _n, _t in wind} & {d for d, _n, _t in tmax}
         if both:
             add("no_hazard", "summary", 28,
@@ -712,11 +718,19 @@ def _handled_words(total: int, handled: int) -> str:
     return f"已处理 {handled} 次，未处理 {total - handled} 次"
 
 
+def _has_weather_alert(alerts) -> bool:
+    """快照预警条目里有没有基地天气预警（不挂单元、标题是暴雨 / 大风 / 高温 / 低温预警）。"""
+    if type(alerts) is not dict:
+        return False
+    return any(type(i) is dict and i.get("key") is None and i.get("type") in _WEATHER_ALERTS.values()
+               for i in _list(alerts.get("items")))
+
+
 def _field_weather_alerts(alerts, fields, add):
     """“本期地块A出现土壤预警 2 次，均已处理。”“本期基地出现暴雨预警 1 次，未处理。”
 
     按快照 alerts.items 逐条数：土壤预警只认指向本报告地块键的条目，天气预警只认不挂单元的条目；
-    条目形状不对的不计。都不进严重项（严重项里的灾害性天气按实测判，规则不变）。
+    条目形状不对的不计。天气预警属灾害性天气，进严重项（必列）；土壤预警不进。
     """
     if type(alerts) is not dict:
         return

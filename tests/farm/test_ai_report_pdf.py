@@ -383,18 +383,18 @@ def test_pdf_v5_has_planting_table_and_no_field_note(tmp_path, payload):
          "text": "土壤湿度偏低 14.2 %VWC", "severity": "预警", "handled_at": "2026-12-01 11:00",
          "measures": ["灌溉"]},
         {"opened_at": "2026-12-02 03:00", "unit": "全基地", "key": None, "type": "暴雨预警",
-         "text": "近 24 小时雨量 ≥ 50 mm（暴雨）", "severity": "预警", "handled_at": None, "measures": []},
+         "text": "暴雨：近 24 小时雨量 ≥ 50 mm", "severity": "预警", "handled_at": None, "measures": []},
     ]
     payload["units"][4]["alerts"] = 1
     text = "".join(render_text(tmp_path, payload).split())
     assert "种植记录" in text and "地块预警尚未开通" not in text and "未开通" not in text
     assert "现场照片与养殖和种植记录" in text and "发生时间位置内容" in text
     # 内容一格会折行，逐段核对
-    assert "全基地" in text and "近24小时雨量≥50" in text and "mm（暴雨）" in text
+    assert "全基地" in text and "暴雨：近24小时雨量≥" in text
     assert "土壤湿度偏低14.2" in text
     assert "施肥1次、灌溉2次" in text and "水质、预警、养殖和种植记录按0点到24点" in text
     assert "12-03荔枝一区施肥复合肥25公斤树盘环施" in text and "11-28圣女果二区灌溉" in text
-    assert "地块土壤预警和基地天气预警按各条说明里参照的标准线触发" in text
+    assert "塘口预警按养殖公司在平台设置的线触发，与上述标准线分开；地块土壤预警默认参照" in text
     # 本期没有种植记录
     payload["planting"] = {"counts": {}, "items": [], "omitted": 0}
     assert "本期无种植记录" in render_text(tmp_path, payload)
@@ -403,3 +403,36 @@ def test_pdf_v5_has_planting_table_and_no_field_note(tmp_path, payload):
     payload["records"] = None
     text = "".join(render_text(tmp_path, payload).split())
     assert "现场照片与种植记录" in text and "养殖记录" not in text and "水质、预警和种植记录按" in text
+
+
+def _item(unit, kind, text, key=None):
+    return {"opened_at": "2026-12-01 10:00", "unit": unit, "key": key, "type": kind, "text": text,
+            "severity": "预警", "handled_at": None, "measures": []}
+
+
+POND_ALERT = _item("1 号塘", "水质预警", "溶解氧偏低 3.8 mg/L", "u1")
+SOIL_ALERT = _item("荔枝一区", "土壤预警", "土壤湿度偏低 14.2 %VWC", "f1")
+RAIN_ALERT = _item("全基地", "暴雨预警", "暴雨：近 24 小时雨量 ≥ 50 mm")
+COLD_ALERT = _item("全基地", "低温预警", "低温：气温 ≤ 5.0 ℃，达到荔枝、龙眼寒害临界温度")
+
+
+def test_alert_note_lists_only_the_kinds_in_this_report():
+    """口径说明里讲预警线的那句按第五节实际出现的种类拼，标准号取 STANDARDS；只有塘口时与三期原文相同。"""
+    from huahai_iot_farm.ai_report_pdf import _alert_note
+
+    def note(*items):
+        return _alert_note({"alerts": {"total": len(items), "handled": 0, "items": list(items)}})
+
+    assert note(POND_ALERT) == "预警按养殖公司在平台设置的线触发，与上述标准线分开。"
+    assert note() == "预警按养殖公司在平台设置的线触发，与上述标准线分开。"
+    assert note(POND_ALERT, RAIN_ALERT) == (
+        "塘口预警按养殖公司在平台设置的线触发，与上述标准线分开；"
+        "基地天气预警参照 GB/T 28592-2012（暴雨）的线触发。")
+    assert note(SOIL_ALERT) == (
+        "地块土壤预警默认参照 GB/T 32136-2015（干旱）和 HJ 964-2018（酸碱度）的线触发，"
+        "地块自设了线的以自设线为准。")
+    assert note(POND_ALERT, SOIL_ALERT, RAIN_ALERT, COLD_ALERT) == (
+        "塘口预警按养殖公司在平台设置的线触发，与上述标准线分开；"
+        "地块土壤预警默认参照 GB/T 32136-2015（干旱）和 HJ 964-2018（酸碱度）的线触发，"
+        "地块自设了线的以自设线为准；"
+        "基地天气预警参照 GB/T 28592-2012（暴雨）、QX/T 258-2015、QX/T 168-2012（低温）的线触发。")
