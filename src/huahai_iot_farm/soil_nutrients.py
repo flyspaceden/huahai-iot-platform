@@ -90,6 +90,25 @@ def grade(code: str, value: Decimal) -> int:
     return 6
 
 
+_SHORT = {level: label[2:] for level, label in GRADE_LABELS.items()}
+
+
+def grade_short(grade: int) -> str:
+    """分级的简称：去掉“一级”等前缀，如 2 → “较丰富”。"""
+    return _SHORT[grade]
+
+
+def range_text(code: str, grade: int) -> str:
+    """这一级的数值范围（mg/kg，按 BOUNDS）：一级“高于 150 为丰富”，二到五级“120–150 为较丰富”，
+    六级“低于 30 为极缺”；磷、钾各用自己的界线。"""
+    bounds, short = BOUNDS[code], _SHORT[grade]
+    if grade == 1:
+        return f"高于 {bounds[0]} 为{short}"
+    if grade == 6:
+        return f"低于 {bounds[-1]} 为{short}"
+    return f"{bounds[grade - 1]}–{bounds[grade - 2]} 为{short}"
+
+
 def hint(code: str, grade: int | None) -> str:
     """方向性提示，不写施肥用量。"""
     element = ELEMENTS[code]

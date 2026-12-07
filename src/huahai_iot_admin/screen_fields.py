@@ -1,0 +1,259 @@
+"""公司大屏的地块画面（第 5 期 Task 1，“数据约定 B”）：选中地块时的快照。
+
+在同一个大屏只读事务里读完：探头土壤四项（insurer_monitor.reading_rows，入口只靠 can_read_unit，
+只收真实设备的合格读数）、
+最近一次土壤化验（soil_nutrient_reads.latest，按大屏的资料可见范围）、同基地各地块化验一览、
+基地气象站七项（weather_observed.observed，不另过“看天气”权限：本事务已核对能读本基地单元）、
+这块地的预警加本基地进行中的天气预警（结构与塘口快照的预警项相同）。
+不读塘口的通道、历史、设备目录和增氧建议；地块没有曲线和历史。"""
+
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from huahai_iot_farm import (
+    alert_settings,
+    alert_view,
+    field_profiles,
+    insurer_monitor,
+    quality_reports,
+    soil_nutrient_reads,
+    soil_nutrients,
+    weather_observed,
+)
+from huahai_iot_farm.alert_engine import NO_UNIT
+from huahai_iot_farm.repository import FarmError, fail
+
+from .screen_ponds import ALERT_FIELDS, _actor, _alert_page, _context
+
+BEIJING = ZoneInfo("Asia/Shanghai")
+# 样稿顺序：土壤温度、土壤湿度、电导率、pH
+READING_CODES = (41301, 41302, 41303, 41304)
+FRESH = timedelta(minutes=30)
+STALE = timedelta(hours=6)
+BASE_FIELDS_LIMIT = 12
+ALERT_LIMIT = 200  # 与塘口快照的预警块同一上限（alert_view.center 默认 200）
+EMPTY_NUTRIENTS = {"available": False, "items": []}
+ITEM_KEYS = ("code", "element", "name", "value_text", "unit", "grade", "grade_label")
+
+
+def snapshot(service, user, station, revision_id, config, unit_id) -> dict:
+    """单独读地块快照（只认地块，塘口编号 404）。
+    大屏路由经 screen_ponds.snapshot 在同一事务里分派到 build。"""
+    actor = _actor(service, user, station)
+
+    def get(tx):
+        scope, rows, unit, permissions = _context(
+            tx, user, station, revision_id, unit_id, unit_types=("POND", "FIELD")
+        )
+        if unit["unit_type"] != "FIELD":
+            fail()
+        return build(tx, station, config, scope, rows, unit, permissions)
+
+    return service.run(actor, station.organization_id, get)
+
+
+def _moment(value) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _beijing(value: datetime) -> str:
+    return value.astimezone(BEIJING).isoformat()
+
+
+def _readings(tx, unit_id, now: datetime, allowed: bool) -> list[dict]:
+    """固定四项；同一指标有几路时取最新的一路。30 分钟内 AVAILABLE，6 小时内 STALE，更久或没有 NO_DATA。"""
+    metrics = alert_settings._metric_lookup()
+    latest: dict[int, tuple[datetime, str]] = {}
+    if allowed:
+        for row in insurer_monitor.reading_rows(tx, unit_id):
+            code = row.get("metric_code")
+            at = _moment(row.get("observed_at"))
+            if code not in READING_CODES or at is None:
+                continue
+            if code not in latest or at > latest[code][0]:
+                latest[code] = (at, row["value_text"])
+    items = []
+    for code in READING_CODES:
+        meta = metrics.get(code, {})
+        unit = (meta.get("unit") or "").strip()
+        item = {
+            "code": code,
+            "label": meta.get("name") or str(code),
+            "value_text": None,
+            "unit": None if not unit or unit in NO_UNIT else unit,
+            "observed_at": None,
+            "state": "NO_DATA",
+        }
+        if code in latest:
+            at, text = latest[code]
+            age = now - at
+            if age <= STALE:
+                item.update(
+                    value_text=text,
+                    observed_at=_beijing(at),
+                    state="AVAILABLE" if age <= FRESH else "STALE",
+                )
+        items.append(item)
+    return items
+
+
+def _lab_visible(tx):
+    """大屏能看化验单时给可见范围（与塘口大屏看化验单同一口径），否则 None。"""
+    try:
+        quality_reports.require_any(tx, {quality_reports.LAB_READ, quality_reports.LAB_EDIT})
+    except FarmError as error:
+        if error.status != 403:
+            raise
+        return None
+    return quality_reports.lab_visibility_sql(tx, "d")
+
+
+def _nutrients(tx, unit_id, visibility, today: date) -> dict:
+    """三期结构 B：每项多 range_text，document_id 旁多 version；不带资产编号和方向性提示。"""
+    if visibility is None:
+        return dict(EMPTY_NUTRIENTS, items=[])
+    found = soil_nutrient_reads.latest(tx, unit_id, visibility=visibility, today=today)
+    if not found.get("available"):
+        return dict(EMPTY_NUTRIENTS, items=[])
+    version = tx.one(
+        "SELECT current_version FROM farm.lab_documents WHERE organization_id=%s AND document_id=%s",
+        (tx.org, found["document_id"]),
+    )
+    return {
+        "available": True,
+        "sampled_on": found["sampled_on"],
+        "institution": found["institution"],
+        "document_id": found["document_id"],
+        "version": version["current_version"] if version else None,
+        "stale": found["stale"],
+        "basis": found["basis"],
+        "items": [
+            {
+                **{key: item[key] for key in ITEM_KEYS},
+                "range_text": soil_nutrients.range_text(item["code"], item["grade"])
+                if item["grade"]
+                else None,
+            }
+            for item in found["items"]
+        ],
+    }
+
+
+def _base_fields(tx, rows, unit_id, visibility, today: date):
+    """本基地本事务能看的在用地块（目录顺序 code,unit_id），各自最近一次化验的三项；最多 12 块。"""
+    fields = [row for row in rows if row["unit_type"] == "FIELD" and row["status"] == "ACTIVE"]
+    listed, more = fields[:BASE_FIELDS_LIMIT], max(0, len(fields) - BASE_FIELDS_LIMIT)
+    out = []
+    for row in listed:
+        crop = field_profiles.crop_of(tx, row["unit_id"])
+        found = (
+            soil_nutrient_reads.latest(tx, row["unit_id"], visibility=visibility, today=today)
+            if visibility is not None
+            else EMPTY_NUTRIENTS
+        )
+        values = {
+            item["code"]: item for item in found.get("items", []) if item.get("value_text") is not None
+        }
+        out.append(
+            {
+                "unit_id": str(row["unit_id"]),
+                "name": row["name"],
+                "crop_name": crop["name"] if crop else None,
+                "selected": str(row["unit_id"]) == str(unit_id),
+                **{
+                    code: {
+                        "value_text": values[code]["value_text"],
+                        "grade_short": soil_nutrients.grade_short(values[code]["grade"]),
+                    }
+                    if code in values
+                    else None
+                    for code in soil_nutrients.CODES
+                },
+            }
+        )
+    return out, more
+
+
+def _weather_alerts(tx, station_id, show_base_name):
+    """本基地进行中的天气预警（不挂单元），转成塘口快照预警项的结构。
+    能读本基地单元即能看（同 alert_cases._visible）。"""
+    found = tx.all(
+        """SELECT a.*,st.name AS base_name,NULL::text AS pond_code,NULL::text AS pond_name,
+ NULL::text AS unit_type FROM farm.alerts a
+ LEFT JOIN iot.stations st ON st.organization_id=a.organization_id AND st.station_id=a.station_id
+ WHERE a.organization_id=%s AND a.kind='WEATHER' AND a.station_id=%s AND a.condition='ACTIVE'
+ ORDER BY CASE a.severity WHEN 'CRITICAL' THEN 0 ELSE 1 END,a.opened_at DESC,a.alert_id DESC LIMIT %s""",
+        (tx.org, station_id, ALERT_LIMIT + 1),
+    )
+    metrics = alert_settings._metric_lookup()
+    items = []
+    for row in found:
+        item = {
+            **alert_view.row_view(row, metrics),
+            "show_base_name": show_base_name,
+            "location_label": row.get("base_name") or "基地待核对",
+        }
+        items.append({key: item.get(key) for key in ALERT_FIELDS})
+    return items
+
+
+def _alerts(tx, station, unit_id, config, permissions) -> dict:
+    if "alerts" not in config["modules"]:
+        return {"items": [], "has_more": False, "module_status": "DISABLED"}
+    if "iot.alerts.read" not in permissions:
+        return {"items": [], "has_more": False, "module_status": "FORBIDDEN"}
+    page = _alert_page(tx, unit_id=unit_id, station_id=station.station_id)
+    single = (page.get("location_context") or {}).get("single_base", True)
+    weather = _weather_alerts(tx, station.station_id, not single)
+    # 严重在前，再按开始时间倒序，同一刻按编号倒序（与 alert_view.center 一致）
+    merged = sorted([*page["items"], *weather], key=lambda row: str(row["alert_id"]), reverse=True)
+    merged.sort(
+        key=lambda row: (0 if row["severity"] == "CRITICAL" else 1, -_moment(row["triggered_at"]).timestamp())
+    )
+    has_more = bool(page["has_more"]) or len(merged) > ALERT_LIMIT
+    return {"items": merged[:ALERT_LIMIT], "has_more": has_more, "module_status": "OK"}
+
+
+def build(tx, station, config, scope, rows, unit, permissions) -> dict:
+    """选中地块时的快照（数据约定 B）。scope / rows / unit / permissions 来自 screen_ponds._context
+    （unit_types 含 FIELD），rows 是本事务能看的本基地目录。"""
+    if unit["unit_type"] != "FIELD":
+        fail()
+    now = scope["scope_checked_at"]
+    today = now.astimezone(BEIJING).date()
+    unit_id = str(unit["unit_id"])
+    telemetry = "metrics" in config["modules"] and "iot.telemetry.read" in permissions
+    visibility = _lab_visible(tx)
+    station_name = getattr(station, "name", None)
+    base_fields, more = _base_fields(tx, rows, unit_id, visibility, today)
+    weather = weather_observed.observed(tx, station.station_id, now=now, station_name=station_name)
+    alerts = _alerts(tx, station, unit_id, config, permissions)
+    return {
+        **scope,
+        "unit_id": unit_id,
+        "unit_type": "FIELD",
+        "name": unit["name"],
+        "station_name": station_name,
+        "crop": field_profiles.crop_of(tx, unit_id),
+        "as_of": _beijing(now),
+        "readings": _readings(tx, unit_id, now, telemetry),
+        "nutrients": _nutrients(tx, unit_id, visibility, today),
+        "base_fields": base_fields,
+        "base_fields_more": more,
+        "weather": weather,
+        "alerts": alerts,
+        "module_status": {
+            "readings": "DISABLED"
+            if "metrics" not in config["modules"]
+            else "OK"
+            if telemetry
+            else "FORBIDDEN",
+            "nutrients": "OK" if visibility is not None else "FORBIDDEN",
+            "alerts": alerts["module_status"],
+        },
+        "read_only": True,
+    }

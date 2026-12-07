@@ -250,16 +250,21 @@ def read(tx, station_id, *, now: datetime | None = None) -> dict:
     可见性同基地天气（weather.target）：要“看天气”，能看这个基地或其中任一单元即可。
     """
     station = target(tx, station_id)
-    now = now or datetime.now(UTC)
+    return observed(tx, station_id, now=now or datetime.now(UTC), station_name=station.get("name"))
+
+
+def observed(tx, station_id, *, now: datetime, station_name: str | None) -> dict:
+    """“气象实测结构”本身，不查“看天气”权限：调用方须已核对能读这个基地
+    （公司侧 read 先过 weather.target；公司大屏在已核对本基地单元的大屏事务里直接调）。"""
     source = tx.one(
         "SELECT observed_point_ids FROM farm.alert_weather_sources "
         "WHERE organization_id=%s AND station_id=%s",
         (tx.org, station_id),
     )
     if not source or not source.get("observed_point_ids"):
-        return {"configured": False, "station_name": station.get("name"), "items": []}
+        return {"configured": False, "station_name": station_name, "items": []}
     rain = station_rows(tx, station_id, now, WINDOW, [RAIN_CODE])
     codes = [code for _, code in ITEMS if code != RAIN_CODE]
     others = station_rows(tx, station_id, now, OFFLINE_AFTER, codes)
     items = summarize([*rain, *others], now=now, rain_truncated=len(rain) >= ROW_CAP)
-    return {"configured": True, "station_name": station.get("name"), "items": items}
+    return {"configured": True, "station_name": station_name, "items": items}

@@ -98,19 +98,22 @@ def _actor(service, user, station):
     }
 
 
-def _context(tx, user, station, revision_id, unit_id=None):
+def _context(tx, user, station, revision_id, unit_id=None, unit_types: tuple[str, ...] = ("POND",)):
+    """大屏目录与当前单元。目录（塘口在前、地块在后，各按 code,unit_id）和 scope_fingerprint
+    总按塘口 + 地块算，各接口的指纹因此与目录一致；unit_types 只限定能选中的单元和返回的 rows（塘口专用接口默认只认塘口）。"""
     member, permissions = tx.membership(), tx.permissions()
     scope, params = tx.scope_sql("unit", "u")
-    rows = tx.all(
+    every = tx.all(
         "SELECT u.unit_id,u.station_id,u.code,u.name,u.unit_type,u.status,u.area_value,u.area_unit "
         "FROM farm.production_units u JOIN iot.stations s USING(organization_id,station_id) "
         f"WHERE u.organization_id=%s AND u.station_id=%s AND ({scope}) "
-        "AND u.unit_type='POND' AND s.status='ACTIVE' "
-        "ORDER BY u.code,u.unit_id LIMIT 10001",
+        "AND u.unit_type IN ('POND','FIELD') AND s.status='ACTIVE' "
+        "ORDER BY u.unit_type<>'POND',u.code,u.unit_id LIMIT 10001",
         [tx.org, station.station_id, *params],
     )
-    if len(rows) > 10000:
+    if len(every) > 10000:
         fail("SCREEN_POND_DIRECTORY_TOO_LARGE", "授权塘口目录过大，请缩小范围", 422)
+    rows = [row for row in every if row["unit_type"] in unit_types]
     chosen = None
     if unit_id is not None:
         chosen = next((row for row in rows if str(row["unit_id"]) == str(unit_id)), None)
@@ -147,7 +150,7 @@ def _context(tx, user, station, revision_id, unit_id=None):
                 member["membership_id"],
                 member["version"],
                 sorted(permissions),
-                rows,
+                every,
                 data_truth,
                 source_type,
             ]
@@ -203,7 +206,7 @@ def catalog(service, user, station, revision_id):
     actor = _actor(service, user, station)
 
     def get(tx):
-        scope, rows, _, _ = _context(tx, user, station, revision_id)
+        scope, rows, _, _ = _context(tx, user, station, revision_id, unit_types=("POND", "FIELD"))
         return {**scope, "items": rows, "total": len(rows), "complete": True, "read_only": True}
 
     return service.run(actor, station.organization_id, get)
@@ -887,7 +890,14 @@ def snapshot(
     actor = _actor(service, user, station)
 
     def get(tx):
-        scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id)
+        scope, rows, unit, permissions = _context(
+            tx, user, station, revision_id, unit_id, unit_types=("POND", "FIELD")
+        )
+        if unit["unit_type"] == "FIELD":
+            # 选中的是地块：交给地块快照（数据约定 B），不读塘口的通道、历史、设备和增氧建议
+            from . import screen_fields
+
+            return screen_fields.build(tx, station, config, scope, rows, unit, permissions)
         now = scope["scope_checked_at"]
         statuses, channels, observations, devices = {}, [], [], []
         telemetry = "iot.telemetry.read" in permissions
