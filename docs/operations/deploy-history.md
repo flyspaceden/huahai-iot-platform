@@ -26,14 +26,14 @@
 - 回滚：按顺序写可直接复制的命令（路径可写，不写任何口令）。
 ```
 
-## 当前线上（2026-12-08 02:00 CST）
+## 当前线上（2026-12-08 04:50 CST）
 
 | 部分 | 当前版本 |
 |---|---|
-| 后端（API + 10 个 farm 单元 + 3 个可选单元） | 提交 `a99b34b`，release `farm-20261207-ai-reports`（`/opt/huahai-iot-releases/farm-20261207-ai-reports/platform`） |
+| 后端（API + 10 个 farm 单元 + 3 个可选单元） | 提交 `86c0285`，release `farm-20261208-rain-edge`（`/opt/huahai-iot-releases/farm-20261208-rain-edge/platform`） |
 | 可选单元 | `huahai-farm-koi-scoring`（锦鲤品相评分，active）、`huahai-farm-kb-recognition`（病虫害拍照识别，active，开关开着）、**`huahai-farm-ai-reports`（承保基地 AI 分析报告，12-07 新装，active，两个模型开关开着；保险期还没填，所以还没有报告）** |
 | 数据库迁移 | 最新已执行 099（12-07 承保基地 AI 分析报告 094 → 099）；此前 093、090 → 092 → 091、048 |
-| 后台 / 大屏网页 | 入口 `index-CBCXb5NP.js`（从 main `a99b34b` 构建） |
+| 后台 / 大屏网页 | 入口 `index-DeXIxTsa.js`（从 main `86c0285` 构建） |
 | 小程序 | 开发版 `0.6.13-rc.20261207`（提交 `7e3cf19`，本地标签 `v0.6.13-rc.20261207`）；**未设体验版、未提审** |
 
 10 个随发布切换的单元：`huahai-iot-admin`、`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports`、
@@ -41,7 +41,14 @@
 另有三个可选单元跟着切 drop-in、只 try-restart、不作为闸门（`docs/operations/deploy-script.md`“可选单元”；`huahai-farm-ai-reports` 从 12-07 之后的发布起由脚本自动切换）。
 切换方式：每个单元加一个 systemd drop-in（文件名比上一版多一个 `z`，保证最后加载），覆盖 `WorkingDirectory` 和 PYTHONPATH 环境文件；旧 release 和旧 drop-in 都保留，所以回滚 = 删掉本次 drop-in。
 
-**当前生效的回滚方法**（回到锦鲤识别版 `4e1e318` / `farm-20261205-kb-koi`）：
+**当前生效的回滚方法**：只回退 12-08 的日雨量修复和演示名字清理（回到 `a99b34b` / `farm-20261207-ai-reports`，无迁移）：
+
+```bash
+python3 scripts/release/deploy.py rollback web --name rain-edge --date 20261208 --yes
+python3 scripts/release/deploy.py rollback backend --name rain-edge --date 20261208 --yes
+```
+
+再往前回到锦鲤识别版 `4e1e318` / `farm-20261205-kb-koi`（先做上面两步）：
 
 ```bash
 # 1) 先停并禁用报告服务（旧代码没有它）
@@ -64,6 +71,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 12-07（服务器 12-08 04:46–04:50） | 报告日雨量首尾缺测标“不完整”（#12）+ 演示数据名字清理（#10）随发布上线 | `86c0285` / farm-20261208-rain-edge | — | 否 | index-DeXIxTsa.js | 不变 | deploy.py rollback web/backend --name rain-edge |
 | 12-07（服务器 12-08 01:29–02:00） | 承保基地 AI 分析报告 1–3 期（报告、地块底座、氮磷钾）+ 新单元 huahai-farm-ai-reports | `a99b34b` / farm-20261207-ai-reports | 094 → 099 | 是，两层 farm +10、admin +9 | index-CBCXb5NP.js | 0.6.13-rc.20261207 | 见“当前线上” |
 | 12-06 12:44 | 拍照识别加「锦鲤」品种（只给锦鲤公司；须报告疫病黄框） | `4e1e318` / farm-20261205-kb-koi | 093 | 否 | index-JJ3L2CFR.js | 0.6.12-rc.20261206 | 见“当前线上” |
 | 12-06 07:29 | 病虫害拍照 AI 识别上线（开关关）+ 发布脚本 rsync 热修复（#4） | `6668bf7` / farm-20261205-kb-recognition | 090 → 092 → 091 | 是，两层各 +6 | index-DLTkhjHH.js | 0.6.9-rc.20261206 | 删 kb-recognition drop-in，回 84cecc4 |
@@ -121,6 +129,16 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 ## 最近发布详情
 
+### 2026-12-07（服务器 12-08 04:46–04:50 CST）报告日雨量首尾缺测标“不完整”（授权：“现在修”，部署时发现的缺陷直接修并重新部署）
+- 起因：上线后用线上雨量读数做只读回算核对，手算与系统一致；发现气象站当天中途上线或断线时，报告日雨量不标“不完整”。
+- 代码：#12 `claude/rain-edge-incomplete-20261207`（只改 `ai_report_facts.py`，加 4 条测试），合入 main `86c0285`；同时带上已合入的 #10 演示数据名字清理。release `/opt/huahai-iot-releases/farm-20261208-rain-edge/platform`；无迁移。
+- 备份：物联网服务器 `/var/backups/huahai-release-20261208-rain-edge/`（drop-in 清单 `dropins-rain-edge.txt`、运行日志）；边缘服务器 `/var/backups/huahai-release-20261208-rain-edge/`（`web-index.before.html`、`web-files-before.txt`）。
+- 切换：drop-in 后缀 `-rain-edge-20261208.conf`；10 个单元 active、NRestarts 不涨、healthz 200、journal 无报错；三个可选单元（含 `huahai-farm-ai-reports`，这次第一次由脚本自动切换）都 active，报告服务工作目录已在新 release、两个模型开关不变。
+- nginx：未改。
+- 网页：入口 `index-CBCXb5NP.js` → `index-DeXIxTsa.js`，新增文件 43 个。
+- 小程序：不变。
+- 回滚：见“当前线上”第一段命令。
+
 ### 2026-12-07（服务器 12-08 01:29–02:00 CST）承保基地 AI 分析报告 1–3 期（授权：“不用每一步问我，你直接执行”）
 - 代码：平台 main @`a99b34b`（PR #9；迁移原编号 078–083，同步 main 时改为 094–099，排在已上线的 090–093 之后）；release `/opt/huahai-iot-releases/farm-20261207-ai-reports/platform`；小程序 main @`7e3cf19`（小程序仓库 PR #8、#9）。
 - 只读核对：指标目录 41101–41105/41115/41117、41201/41202/41206、41301–41304 单位与代码一致；5 家公司都已开通农事；历史契约 t。
@@ -141,18 +159,6 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 - 网页：`index-DLTkhjHH.js` → `index-JJ3L2CFR.js`，新增 42 个文件，公网入口 200。
 - 实调：服务器以服务身份用部署后的代码跑一次 koi 快照（16 条，版本 `koi:2026.11.28-k1+pathogen:2026.11.28-r1`）+ 12-06 真机鲤浮肿病照片，qwen3.8-flash 3.2 秒，前三 khv(高)/columnaris(中)/aeromonas(低)，黄框文字返回正确；非锦鲤公司品种清单不含 koi。临时目录已删。
 - 小程序：开发版 `0.6.12-rc.20261206`（`3c847fa`，CI 547 通过、verify 通过），未设体验版、未提审。
-- 回滚：见“当前线上”。
-
-### 2026-12-06 07:29–07:46 病虫害拍照 AI 识别上线，开关关（授权：“合并并测试”→ 选“上服务器，开关先关着”）
-- 代码：平台 main @`6668bf7`（PR #3）；release `/opt/huahai-iot-releases/farm-20261205-kb-recognition/platform`；网页从 main @`36c42a7`（含热修复 PR #4）构建。
-- 备份：物联网服务器 `/data/backups/huahai-kb-recognition-20261206/huahai_iot-before-090.dump`（858 MB，含 .toc、.sha256）；发布备份 `/var/backups/huahai-release-20261205-kb-recognition/`；边缘 `/var/backups/huahai-release-20261205-kbr-web/`（web-index.before.html）。
-- 迁移：先在 schema-only 恢复的临时库演练（正向两遍、回退、再正向）后删库；生产 07:34 按 090 → 092 → 091 执行，10 个函数可执行、2 个权限项、四表 FORCE RLS、`_history_contract_ok()` 前后均 t。
-- 配置：`farm-api.env` 加四行（开关 false、主模型 qwen3.8-flash、后备留空）；新建 `farm-kb-recognition.env`（0600，间隔 1 秒，开关 false，单价按设计预置价）；单元 `huahai-farm-kb-recognition` 按示例安装（python 换成线上平台环境），第一份 drop-in 复制 admin 最后一份。
-- nginx：边缘、中继两层各在第一个 map `$huahai_farm_route_allowed` 开头加 6 行（备份 `.bak-kb-recognition-20261206…`），两层 `nginx -t` 后 reload；公网未登录 GET 401、POST 无 body 422，未登记路径仍 nginx 404。
-- 切换：drop-in 后缀 `-kb-recognition-20261205.conf`，清单 `dropins-kb-recognition.txt`；10 单元 active、restarts 0、healthz 200、journal 无报错、契约一致；随后 `systemctl enable --now huahai-farm-kb-recognition`（空转，约 54 MB）。07:41 复查 12 个单元 active、Traceback 0、5xx 0。
-- 网页：第一次 `deploy.py web` 在 rsync 停下（macOS rsync 2.6.9 不认 `--chmod=D755,F644`，旧入口未变）→ 热修复 PR #4 改符号写法 → 用 `--name kbr-web` 重发：`index-D6IWCeIV.js` → `index-DLTkhjHH.js`，新增 43 个文件。
-- 小程序：开发版 `0.6.9-rc.20261206`（`d0251b6`，含识别分包和锦鲤评分页；主包 1.88 MB），未设体验版、未提审。
-- 07:47–07:55 打开开关（授权：“试过就打开”）：服务器以服务身份实调 qwen3.8-flash 与 qwen4-35b-a3b 共 20 次（单次 1.1–3.5 秒、输入约 1.5k token、无思考内容、usage 正常）；百炼北京价格页五个模型单价与配置一致；两个 env 文件开关改 true、后备填 qwen4-35b-a3b（备份 `.bak-kbr-on-20261206075400`），重启 API 与识别单元，healthz 7 秒恢复，无报错、5xx 0。
 - 回滚：见“当前线上”。
 
 ## 脱敏自查（每次追加后在仓库根目录跑）
