@@ -6,7 +6,7 @@
 
 from datetime import UTC, datetime
 
-from . import alert_cases, alert_settings
+from . import alert_cases, alert_engine, alert_settings
 from .repository import fail
 
 DEVICE_TITLE = "设备离线"
@@ -23,6 +23,26 @@ def type_label(kind: str, unit_type: str | None, hazard: str | None) -> str:
     if kind == "WATER" and unit_type == "FIELD":
         return SOIL_TITLE
     return TYPE_LABELS[kind]
+
+
+def shown_unit(unit) -> str:
+    """提醒文字里跟在数值后面的单位：pH 这类登记为“—”的不写。"""
+    unit = (unit or "").strip()
+    return "" if unit in alert_engine.NO_UNIT else unit
+
+
+def with_base(base, core: str, limit: int = 20) -> str:
+    """天气预警提醒标题：“基地名 灾害标题”。总长超过 limit 字时先截基地名
+    （末尾加“…”），灾害标题始终完整；放不下基地名就只写灾害标题。"""
+    base = (base or "").strip()
+    if not base:
+        return core
+    room = limit - len(core) - 1
+    if len(base) <= room:
+        return f"{base} {core}"
+    if room >= 2:
+        return f"{base[: room - 1]}… {core}"
+    return core
 
 
 def row_view(row, metrics):

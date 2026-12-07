@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import alert_cases, alert_settings, insurer_notify
+from . import alert_cases, alert_settings, alert_view, insurer_notify
 from .alert_cases import CANCELLED
 from .alert_channels import (
     CHANNELS,
@@ -274,22 +274,50 @@ def _state_text(alert):
     }.get(state, "")
 
 
+def _weather_title(alert, purpose, level, seq):
+    """基地天气预警的标题：基地名 + 灾害标题（type_label），如“东平基地 暴雨预警”；不写单元名。"""
+    label = alert_view.type_label("WEATHER", None, alert.get("hazard"))  # 暴雨预警
+    hazard = label.removesuffix("预警")  # 暴雨
+    core = {
+        "OPEN": f"{hazard}{level}预警",
+        "ESCALATE": f"{label}升级为严重",
+        "REMIND": f"{hazard}严重预警无人处理·第{seq}次提醒",
+        "MANAGER": f"{hazard}严重预警30分钟无人处理",
+        "RECOVER": f"{label}已解除",
+    }[purpose]
+    return alert_view.with_base(alert.get("station_name"), core)
+
+
 def build_message(alert, purpose, seq=1):
     metrics = alert_settings._metric_lookup()
     device = alert["kind"] == "DEVICE"
+    weather = alert["kind"] == "WEATHER"
+    # 地块土壤预警和基地天气预警：数值后不写“—”这类空单位，说明文字自带括号，用逗号接（塘口照旧）
+    plain = weather or alert.get("unit_type") == "FIELD"
     meta = metrics.get(alert["metric_code"], {})
     name = "设备" if device else (meta.get("name") or str(alert["metric_code"]))
     level = "严重" if alert["severity"] == "CRITICAL" else ""
-    title = {
-        "OPEN": "设备离线" if device else f"{name}{level}预警",
-        "ESCALATE": f"{name}升级为严重",
-        "REMIND": f"{name}严重预警无人处理·第{seq}次提醒",
-        "MANAGER": f"{name}严重预警30分钟无人处理",
-        "RECOVER": "设备已恢复数据" if device else f"{name}已恢复正常",
-    }[purpose]
-    place = "·".join(p for p in (alert.get("station_name"), alert.get("unit_name")) if p) or "未命名塘"
+    if weather:
+        title = _weather_title(alert, purpose, level, seq)
+    else:
+        title = {
+            "OPEN": "设备离线" if device else f"{name}{level}预警",
+            "ESCALATE": f"{name}升级为严重",
+            "REMIND": f"{name}严重预警无人处理·第{seq}次提醒",
+            "MANAGER": f"{name}严重预警30分钟无人处理",
+            "RECOVER": "设备已恢复数据" if device else f"{name}已恢复正常",
+        }[purpose]
+    if weather:
+        place = "·".join(p for p in (alert.get("station_name"), "全基地") if p)
+    else:
+        place = "·".join(p for p in (alert.get("station_name"), alert.get("unit_name")) if p) or "未命名塘"
     if device:
         value = alert["threshold_text"] or "超过 30 分钟没有数据"
+    elif plain:
+        number = alert_settings._num(alert["last_value"])
+        value = f"{number}{alert_view.shown_unit(meta.get('unit'))}" if number is not None else "暂无读数"
+        if alert["threshold_text"]:
+            value += f"，{alert['threshold_text']}"
     else:
         number = alert_settings._num(alert["last_value"])
         value = f"{number}{meta.get('unit') or ''}" if number is not None else "暂无读数"
@@ -446,7 +474,7 @@ def _reserve(tx, delivery_id, channels, now):
     code = _moot(alert, d["purpose"]) or _access(tx, alert) or ("NOT_CONFIGURED" if channel is None else None)
     reason = None
     if code in CANCELLED:
-        reason = CANCELLED[code]
+        reason = alert_cases.cancel_reason(code, alert)
     elif code == "NOT_CONFIGURED":
         reason = NOT_CONFIGURED[d["channel"]]
     target = None

@@ -77,6 +77,16 @@ CANCELLED = {
     "INACTIVE": "账号已停用",
 }
 MOOT_CODES = frozenset(CANCELLED)
+# NO_ACCESS 按预警挂在哪里给文字（塘口照旧“这口塘”）
+NO_ACCESS_TEXT = {"FIELD": "已无权查看这块地", "WEATHER": "已无权查看这个基地"}
+
+
+def cancel_reason(code, alert):
+    """发送前取消的中文原因：NO_ACCESS 按塘口 / 地块 / 基地天气给文字，其余照 CANCELLED。"""
+    if code == "NO_ACCESS" and alert is not None:
+        key = "WEATHER" if alert.get("kind") == "WEATHER" else alert.get("unit_type")
+        return NO_ACCESS_TEXT.get(key, CANCELLED[code])
+    return CANCELLED[code]
 DEFAULT_SUGGESTION = "现场核实后处理"
 
 STATUS_SQL = {
@@ -291,7 +301,9 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
     tx.require(READ)
     if status not in STATUSES:
         fail("VALIDATION_FAILED", "预警状态无效", 422)
-    if kind is not None and kind not in KINDS:
+    # kind：一种（字符串）或几种（元组，如保险侧的水质 + 天气）
+    kinds = (kind,) if isinstance(kind, str) else tuple(kind) if kind is not None else None
+    if kinds is not None and (not kinds or any(k not in KINDS for k in kinds)):
         fail("VALIDATION_FAILED", "预警类型无效", 422)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
         fail("VALIDATION_FAILED", "分页大小必须在1至200之间", 422)
@@ -302,9 +314,9 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
         # 按单元筛：同时列出这个单元所在基地的天气预警
         where.append("(a.unit_id=%s OR (a.kind='WEATHER' AND a.station_id=%s))")
         args += [unit_id, unit["station_id"]]
-    if kind is not None:
-        where.append("a.kind=%s")
-        args.append(kind)
+    if kinds is not None:
+        where.append("a.kind=ANY(%s::text[])")
+        args.append(list(kinds))
     counts = tx.one(
         f"""SELECT count(*) FILTER (WHERE a.condition='ACTIVE' AND a.handling='NONE')::int AS active,
  count(*) FILTER (WHERE a.condition='ACTIVE' AND a.handling<>'NONE')::int AS handling,
@@ -315,7 +327,9 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
         args,
     )
     where.append(STATUS_SQL[status])
-    binding = _cursor_binding(tx, status, str(unit_id) if unit_id is not None else None, kind)
+    binding = _cursor_binding(
+        tx, status, str(unit_id) if unit_id is not None else None, kind if isinstance(kind, str) else kinds
+    )
     if cursor:
         rank, opened_at, alert_id = _decode_cursor(tx, cursor, binding)
         where.append(
