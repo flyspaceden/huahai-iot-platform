@@ -19,7 +19,7 @@ const snapshot: AdminSnapshot = {
   ],
   approvals: [
     { id: 'CR-20260902-03', stationCode: 'WH-AQ-01', type: '网关激活申请', target: 'GW-WH-002 · 备用网关', applicant: '示例成员甲（站点操作员）', submittedAt: '今日 09:24', policy: '两人审批；发起人不能自审', status: '待审批', rawStatus: 'PENDING_REVIEW', source: 'TEST_GENERATOR' },
-    { id: 'CR-20260902-02', stationCode: 'WH-AQ-01', type: '传感器标定记录', target: 'S-PH-001 · pH 传感器', applicant: '王蕾（检测人员）', submittedAt: '昨日 16:40', policy: '审核人复核', status: '待审批', rawStatus: 'PENDING_REVIEW', source: 'TEST_GENERATOR' },
+    { id: 'CR-20260902-02', stationCode: 'WH-AQ-01', type: '传感器标定记录', target: 'S-PH-001 · pH 传感器', applicant: '示例成员乙（检测人员）', submittedAt: '昨日 16:40', policy: '审核人复核', status: '待审批', rawStatus: 'PENDING_REVIEW', source: 'TEST_GENERATOR' },
   ],
   advice: [
     { id: 'ADV-TEST-012', title: '建议复核 pH 波动与投喂窗口', stationCode: 'WH-AQ-01', generatedBy: '规则引擎（测试环境）', validUntil: '2026-09-03 12:00', reviewStatus: '待审批', source: 'TEST_GENERATOR', evidence: ['pH 传感器 S-PH-001 · 测试数据 · 2 分钟前', '水温传感器 S-TEMP-001 · 测试数据 · 2 分钟前', '标定版本 CAL-20260801-03 · 有效'] },
@@ -57,7 +57,7 @@ const snapshot: AdminSnapshot = {
     { id: 'SEC-TEST-006', stationCode: 'WH-AQ-01', severity: '中', title: '隔离网关出现接入报文', status: '待核验', detectedAt: '2026-09-02 10:05:18', source: 'TEST_GENERATOR' },
   ],
   telemetryCorrections: [
-    { id: 'COR-TEST-004', stationCode: 'WH-AQ-01', telemetryId: 'TEL-TEST-002', originalValue: '7.2', proposedValue: '7.1', reason: '实验室复核记录与仪表时间窗匹配', applicant: '王蕾（检测人员）', status: '待审批', source: 'TEST_GENERATOR' },
+    { id: 'COR-TEST-004', stationCode: 'WH-AQ-01', telemetryId: 'TEL-TEST-002', originalValue: '7.2', proposedValue: '7.1', reason: '实验室复核记录与仪表时间窗匹配', applicant: '示例成员乙（检测人员）', status: '待审批', source: 'TEST_GENERATOR' },
   ],
   protocolMetrics: [
     { code: '41201', name: '水温', unit: '°C', version: 'v2.1', status: '生效', source: 'TEST_GENERATOR' },
