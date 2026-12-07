@@ -122,8 +122,10 @@ def test_koi_snapshot_options_and_prompt(species):
     assert k.find_entry("koi", "khv").name == "锦鲤疱疹病毒病"
     assert k.find_entry("koi", "ich").name == "小瓜虫"          # 引用条目的名称取病原库
     assert "koi" not in [o["key"] for o in k.species_options()]
-    assert k.species_options(koi=True)[0] == {"key": "koi", "name": "锦鲤"}
-    assert [o["key"] for o in k.species_options(koi=True)][1:] == [o["key"] for o in k.species_options()]
+    # 12-07：锦鲤公司只保留锦鲤；名称表仍含全部品种（旧记录照样显示中文名）
+    assert k.species_options(koi=True) == [{"key": "koi", "name": "锦鲤"}]
+    assert [o["key"] for o in k.species_options()] == [i["key"] for i in species.species_list()]
+    assert k.species_names()["koi"] == "锦鲤" and k.species_names()["fish"] == "鱼类通用"
     assert "本次品种：锦鲤。" in k.build_prompt(s)
     r = k.validate(_raw(candidates=[{"entry_id": "khv", "likelihood": "HIGH", "reason": "鳃坏死"}]), s)
     assert r["candidates"][0]["species_key"] == "koi" and r["candidates"][0]["name"] == "锦鲤疱疹病毒病"
@@ -145,7 +147,7 @@ def test_broken_koi_catalog_only_affects_koi(species, monkeypatch, tmp_path):
     from huahai_iot_admin import koi_disease_guide
     monkeypatch.setattr(koi_disease_guide, "CATALOG_PATH", tmp_path / "missing.json")
     monkeypatch.setattr(koi_disease_guide, "_cache", None)
-    assert "koi" not in [o["key"] for o in k.species_options(koi=True)]
+    assert k.species_options(koi=True) == []   # 不回退到其他品种
     with pytest.raises(k.KnowledgeUnavailable):
         k.snapshot("koi")
     assert k.report_notice([{"species_key": "koi", "entry_id": "khv"}]) is None

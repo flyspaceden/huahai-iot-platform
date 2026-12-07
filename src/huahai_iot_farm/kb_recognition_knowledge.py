@@ -76,18 +76,25 @@ class Snapshot:
 
 
 def species_options(koi: bool = False) -> list[dict]:
-    """[{key,name}]，按固定品种顺序；某份资料读不到时 species_list 已跳过对应品种。
+    """当前公司可选的品种 [{key,name}]。
 
-    koi=True（锦鲤公司）时锦鲤排第一；锦鲤资料读不到就不加锦鲤，不抛错。
+    koi=True（锦鲤公司）：只有锦鲤一项（12-07 用户决定）；锦鲤资料读不到时返回空列表，不回退到其他品种。
+    其他公司：按固定品种顺序的原 6 个品种，某份资料读不到时 species_list 已跳过对应品种。
     """
-    options = [{"key": item["key"], "name": item["name"]} for item in species_knowledge.species_list()]
     if koi:
         try:
             snapshot(KOI)
         except KnowledgeUnavailable:
-            return options
-        options.insert(0, {"key": KOI, "name": KOI_NAME})
-    return options
+            return []
+        return [{"key": KOI, "name": KOI_NAME}]
+    return [{"key": item["key"], "name": item["name"]} for item in species_knowledge.species_list()]
+
+
+def species_names() -> dict[str, str]:
+    """全部品种的 key→中文名（含锦鲤），与公司类型无关：给记录显示和提示词用，旧记录照样显示中文名。"""
+    names = {item["key"]: item["name"] for item in species_knowledge.species_list()}
+    names[KOI] = KOI_NAME
+    return names
 
 
 def _candidate(entry: dict, category_names: dict[str, str]) -> Candidate:
@@ -187,8 +194,7 @@ def drug_terms(species_key: str | None = None) -> frozenset[str]:
 
 
 def build_prompt(snap: Snapshot) -> str:
-    species_name = next((o["name"] for o in species_options(koi=True) if o["key"] == snap.species_key),
-                        snap.species_key)
+    species_name = species_names().get(snap.species_key, snap.species_key)
     lines = "\n".join(f"{c.entry_id}｜{c.name}｜{c.latin}｜{c.category}｜{c.summary}" for c in snap.entries)
     return f"""你是水产与作物病虫害识别助手，帮养殖、种植人员把照片和知识库条目对照。
 本次品种：{species_name}。只能从下面的候选清单里选条目。

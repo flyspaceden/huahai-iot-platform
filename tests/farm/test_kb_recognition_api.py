@@ -273,8 +273,9 @@ def koi_row():
 def test_config_species_by_company_type():
     keys = lambda koi: [s["key"] for s in make_client(FakeTx({CREATE}, koi=koi), kb_settings=settings())
                         .get(BASE + "/kb-recognition/config").json()["data"]["species"]]
-    assert keys(True)[:3] == ["koi", "fish", "tilapia"]
-    assert "koi" not in keys(False) and keys(True)[1:] == keys(False)
+    # 12-07：锦鲤公司只剩锦鲤；其他公司原 6 个品种不变
+    assert keys(True) == ["koi"]
+    assert keys(False) == ["fish", "tilapia", "lychee", "longan", "cherry_tomato", "agarwood"]
 
 
 def test_koi_create_only_for_koi_company(tmp_path):
@@ -287,6 +288,25 @@ def test_koi_create_only_for_koi_company(tmp_path):
     tx = FakeTx({CREATE}, job=koi_row(), koi=True)
     created = make_client(tx, kb_settings=settings(), root=tmp_path).post(BASE + "/kb-recognition-jobs", json=body)
     assert created.status_code == 201 and tx.called("kb_recognition_create")[0][1] == "koi"
+    # 锦鲤公司发其他品种 → 与未知品种同一错误码
+    tx = FakeTx({CREATE}, job=job_row(), koi=True)
+    fish = {**body, "client_job_id": str(uuid4()), "species_key": "fish"}
+    assert reason(make_client(tx, kb_settings=settings(), root=tmp_path).post(BASE + "/kb-recognition-jobs", json=fish),
+                  422) == "KB_RECOGNITION_SPECIES_INVALID"
+    assert tx.called("kb_recognition_create") == []
+
+
+def test_koi_company_old_fish_job_cannot_retry():
+    view = svc.job_view(job_row(), actor=ME, view="COMPANY", perms=frozenset({CREATE, REVIEW}), enabled=True,
+                        include_reasons=True, koi=True)
+    assert view["species_name"] == "鱼类通用"
+    assert view["caps"]["retry"] is False and view["caps"]["review"] is True
+    for job, koi in ((job_row(), True), (koi_row(), False)):
+        tx = FakeTx({CREATE}, job=job, koi=koi)
+        retried = make_client(tx, kb_settings=settings()).post(
+            BASE + f"/kb-recognition-jobs/{job['job_id']}/retry", json={"client_job_id": str(uuid4())})
+        assert reason(retried, 422) == "KB_RECOGNITION_SPECIES_INVALID"
+        assert tx.called("kb_recognition_retry") == []
 
 
 def test_koi_job_view_notice_and_former_koi_company():
@@ -317,6 +337,20 @@ def test_review_koi_answer_only_in_koi_company():
     assert ok.status_code == 200 and tx.called("kb_recognition_add_review")[0][4].obj == {
         "type": "ENTRY", "species_key": "koi", "entry_id": "cev", "name": "鲤浮肿病"}
     assert reason(send(False)[0], 422) == "KB_RECOGNITION_ANSWER_INVALID"
+
+
+def test_koi_company_review_answer_only_koi_entries():
+    def send(job, body):
+        tx = FakeTx({REVIEW}, job=job, koi=True)
+        response = make_client(tx, kb_settings=settings()).post(
+            BASE + f"/kb-recognition-jobs/{job['job_id']}/reviews", json={"client_command_id": str(uuid4()), **body})
+        return response, tx
+    fish_entry = {"verdict": "WRONG", "answer": {"type": "ENTRY", "species_key": "fish", "entry_id": "ich"}}
+    assert reason(send(koi_row(), fish_entry)[0], 422) == "KB_RECOGNITION_ANSWER_INVALID"
+    # “说对了”确认旧记录自己的鱼类通用候选：照旧允许
+    ok, tx = send(job_row(), {"verdict": "CORRECT"})
+    assert ok.status_code == 200 and tx.called("kb_recognition_add_review")[0][4].obj == {
+        "type": "ENTRY", "species_key": "fish", "entry_id": "ich", "name": "小瓜虫"}
 
 
 def allowed(method, path):

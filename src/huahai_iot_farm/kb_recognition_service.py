@@ -175,8 +175,8 @@ class _Knowledge:
     def species_name(self, key):
         if self._names is None:
             try:
-                # 记录上的品种名与当前公司类型无关：一律带上锦鲤
-                self._names = {item["key"]: item["name"] for item in kb.species_options(koi=True)}
+                # 记录上的品种名与当前公司类型无关：全部品种（含锦鲤）的名称表
+                self._names = kb.species_names()
             except Exception:
                 self._names = {}
         return self._names.get(key, kb.KOI_NAME if key == kb.KOI else key)
@@ -240,14 +240,20 @@ def _result(row, knowledge, include_reasons, koi):
     }
 
 
+def species_allowed(species_key: str, koi: bool) -> bool:
+    """当前公司能不能用这个品种发起 / 重新识别：锦鲤公司只能用锦鲤（12-07），其他公司不能用锦鲤。"""
+    return species_key == kb.KOI if koi else species_key != kb.KOI
+
+
 def job_view(row: dict, *, actor, view: str, perms: frozenset[str], enabled: bool, include_reasons: bool,
              knowledge: _Knowledge | None = None, koi: bool = False) -> dict:
-    """koi：当前公司是否锦鲤公司；锦鲤记录在非锦鲤公司不能重新识别、候选不给详情。"""
+    """koi：当前公司是否锦鲤公司；品种不在本公司清单里的记录不能重新识别（锦鲤公司的旧鱼类记录、
+    非锦鲤公司的锦鲤记录），锦鲤记录在非锦鲤公司候选不给详情。"""
     knowledge = knowledge or _Knowledge()
     platform = view == "PLATFORM"
     state = row["state"]
     review = row.get("review")
-    can_retry = bool(enabled and CREATE in perms and not platform and (koi or row["species_key"] != kb.KOI))
+    can_retry = bool(enabled and CREATE in perms and not platform and species_allowed(row["species_key"], koi))
     output = {
         "job_id": row["job_id"],
         "species_key": row["species_key"],
@@ -314,7 +320,7 @@ def config(tx, service) -> dict:
     return {
         "enabled": _enabled(service),
         "max_images": MAX_IMAGES,
-        # 锦鲤只给锦鲤公司，且排第一；其他公司与原来相同
+        # 锦鲤公司只有锦鲤一项；其他公司与原来相同（原 6 个品种）
         "species": kb.species_options(koi=koi_manual.is_koi(tx)),
         "disclaimer": kb.DISCLAIMER,
         "caps": allowed,
@@ -354,8 +360,9 @@ def create_job(tx, body: JobCreate, service) -> tuple[dict, bool]:
         fail("KB_RECOGNITION_NOTE_TOO_LONG", DB_ERRORS["KB_RECOGNITION_NOTE_TOO_LONG"][0], 422)
     if body.species_key not in kb.SPECIES_KEYS:
         fail("KB_RECOGNITION_SPECIES_INVALID", DB_ERRORS["KB_RECOGNITION_SPECIES_INVALID"][0], 422)
-    # 非锦鲤公司绕过界面硬发锦鲤：在调库之前拒绝（库函数 093 也会再查一次）
-    if body.species_key == kb.KOI and not koi_manual.is_koi(tx):
+    # 绕过界面硬发清单外品种（非锦鲤公司发锦鲤 / 锦鲤公司发其他品种）：在调库之前拒绝
+    # （非锦鲤公司发锦鲤，库函数 093 也会再查一次）
+    if not species_allowed(body.species_key, koi_manual.is_koi(tx)):
         fail("KB_RECOGNITION_SPECIES_INVALID", DB_ERRORS["KB_RECOGNITION_SPECIES_INVALID"][0], 422)
     if body.unit_id is not None:
         try:
@@ -385,6 +392,10 @@ def create_job(tx, body: JobCreate, service) -> tuple[dict, bool]:
 def retry_job(tx, job_id, body: JobRetry, service) -> tuple[dict, bool]:
     settings, perms = _require_create(tx, service)
     view = "COMPANY" if REVIEW in perms else "MINE"
+    # 原记录品种不在本公司清单里（锦鲤公司的旧鱼类记录等）不能重新识别；看不到的记录交给库函数报 404
+    original = _get(tx, view, job_id)
+    if original and not species_allowed(original["species_key"], koi_manual.is_koi(tx)):
+        fail("KB_RECOGNITION_SPECIES_INVALID", DB_ERRORS["KB_RECOGNITION_SPECIES_INVALID"][0], 422)
     # 含原记录编号：库里重新识别的重放只比摘要，不比 retry_of；也与新建的摘要区分开
     request_hash = _hash({"retry_of": str(job_id)})
     created = _call(
@@ -504,7 +515,8 @@ def _entry_answer(candidate) -> dict:
 def resolve_answer(row, verdict, answer: Answer | None, *, koi: bool = False) -> dict:
     """把判断请求换成存库的答案（约定 §3.6）；不合格一律 KB_RECOGNITION_ANSWER_INVALID。
 
-    koi：当前公司是否锦鲤公司；非锦鲤公司“说错了”不能选锦鲤条目作答案。
+    koi：当前公司是否锦鲤公司；“说错了”选条目时，锦鲤公司只能选锦鲤条目（12-07），非锦鲤公司不能选锦鲤条目。
+    “说对了”确认的是记录自己的候选，不受公司类型限制。
     """
     stored = row.get("result") or {}
     outcome = stored.get("outcome")
@@ -535,7 +547,7 @@ def resolve_answer(row, verdict, answer: Answer | None, *, koi: bool = False) ->
         # 知识库任一品种的条目，不限于发起时选的品种；名称取当前知识库快照
         if not answer.species_key or not answer.entry_id:
             _invalid_answer()
-        if answer.species_key == kb.KOI and not koi:
+        if not species_allowed(answer.species_key, koi):
             _invalid_answer()
         entry = kb.find_entry(answer.species_key, answer.entry_id)
         if entry is None:

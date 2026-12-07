@@ -1,4 +1,5 @@
-// 判断 AI 结果：说对了 / 说错了，说错时选出正确答案（知识库任一品种的条目、库里没有+名称、照片看不清）。
+// 判断 AI 结果：说对了 / 说错了，说错时选出正确答案（当前公司品种清单里的条目、库里没有+名称、照片看不清）。
+// 品种清单只有一项时（锦鲤公司只有锦鲤）不显示品种下拉，条目直接取那一项。
 // 说对了一律显式带上用户看到/选中的候选（这些判断以后是训练数据），不依赖服务端默认取 AI 第一个。
 import { useEffect, useId, useState } from 'react'
 import { Button, Select, TextField } from '../design'
@@ -86,7 +87,7 @@ export function KbReviewForm({ job, species, onSubmit, busy }: { job: KbJob; spe
         </label>)}
       </fieldset>
       {wrongType === 'ENTRY' && <>
-        <Select label="品种" value={speciesKey} options={species.map(s => ({ value: s.key, label: s.name }))} onChange={event => { setSpeciesKey(event.target.value); setEntryId('') }} />
+        {species.length > 1 && <Select label="品种" value={speciesKey} options={species.map(s => ({ value: s.key, label: s.name }))} onChange={event => { setSpeciesKey(event.target.value); setEntryId('') }} />}
         {catalog === 'error'
           ? <p role="alert">条目清单暂不可用，可改选「库里没有」或「照片看不清，判不了」</p>
           : catalog
