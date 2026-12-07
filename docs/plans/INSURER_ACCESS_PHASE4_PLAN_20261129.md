@@ -216,7 +216,7 @@ MiniappChannel.send_to(openid: str, message: dict, *, page: str) -> str
 ```python
 def test_open_alert_reaches_insurer_recipient():
     # 授权 pond_a 含 ALERTS，保险人员已绑服务号。造水质预警 + OPENED 记录 → plan → 两个 dispatch
-    # 假服务号通道收到一条：location == "华海公司·永兴基地·3 号塘"，value_text 里没有括号，
+    # 假服务号通道收到一条：location == "华海公司·示例基地·3 号塘"，value_text 里没有括号，
     #   state_text == "进行中"，page 以 "pages/aiDetection/index?insurer=1" 开头
     # insurer_alert_deliveries 里这行是 SENT
 

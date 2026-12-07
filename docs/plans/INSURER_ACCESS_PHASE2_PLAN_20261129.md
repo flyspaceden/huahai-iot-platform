@@ -807,7 +807,7 @@ test('没开照片时不请求照片', async () => { /* categories 不含 PHOTOS
 ```js
 test('rowView 的状态文字不带人名', () => {
   // {condition:'ACTIVE', handling:'NONE'} → '进行中'；{condition:'ACTIVE', handling:'CLAIMED'} → '养殖方处理中'
-  // {condition:'RECOVERED'} → '已恢复'；where === '华海公司 › 永兴基地 › 3 号塘'
+  // {condition:'RECOVERED'} → '已恢复'；where === '华海公司 › 示例基地 › 3 号塘'
 })
 test('底部预警页读跨公司接口并提示只显示 50 条', async () => {
   // 无参数 onShow → 请求 '/alerts?state=open'；返回 more:true → data.moreHint 有值

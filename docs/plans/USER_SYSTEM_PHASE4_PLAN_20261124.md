@@ -198,7 +198,7 @@ MemberItem = 现有成员字段（membership_id,user_id,display_name,role_code,s
 **Where:** 管理后台 worktree，从开工起与后端并行；接口按上面“接口”一节，用例里用假 `FarmClient`。
 
 **Files:**
-- Create: `admin-web/src/peopleBoard/ScopePicker.tsx`（三个单选：全公司 / 整个基地 / 指定的塘；基地多选；塘按基地分组勾选；场长时只列本基地且没有“全公司”；职责为场长 / 仓管员时没有“指定的塘”）、`AddPersonDrawer.tsx`（姓名、手机号、职责、范围 → 提交前调 F4：ACTIVE_HERE 显示“这个手机号已在本公司：姓名，职责”+[改职责和塘]；STOPPED 显示“这个手机号是已停用的 姓名”+[恢复姓名]/[是另一个人]（后者二次确认写明“原来的人保留全部记录，但不能再用这个手机号登录”；`can_be_new_person=false` 时不出现）→ F5；成功换成完成卡片“✓ 已添加 王小明”+[继续添加]，名单高亮新行）、`PersonDrawer.tsx`（姓名、手机号、微信状态、职责、范围、能做 / 不能做摘要；主按钮 [改职责和塘]；更多：停用 / 恢复（恢复无号时弹出填新手机号）、解除微信绑定（确认“对方手机上的小程序会立即退出，之后要重新验证手机号才能登录”）；个人调整区块只 `can_adjust` 时显示，沿用 `PermissionAdjustDrawer`）、`peopleBoard/people.api.ts`（F1–F13 封装与类型）
+- Create: `admin-web/src/peopleBoard/ScopePicker.tsx`（三个单选：全公司 / 整个基地 / 指定的塘；基地多选；塘按基地分组勾选；场长时只列本基地且没有“全公司”；职责为场长 / 仓管员时没有“指定的塘”）、`AddPersonDrawer.tsx`（姓名、手机号、职责、范围 → 提交前调 F4：ACTIVE_HERE 显示“这个手机号已在本公司：姓名，职责”+[改职责和塘]；STOPPED 显示“这个手机号是已停用的 姓名”+[恢复姓名]/[是另一个人]（后者二次确认写明“原来的人保留全部记录，但不能再用这个手机号登录”；`can_be_new_person=false` 时不出现）→ F5；成功换成完成卡片“✓ 已添加 示例成员甲”+[继续添加]，名单高亮新行）、`PersonDrawer.tsx`（姓名、手机号、微信状态、职责、范围、能做 / 不能做摘要；主按钮 [改职责和塘]；更多：停用 / 恢复（恢复无号时弹出填新手机号）、解除微信绑定（确认“对方手机上的小程序会立即退出，之后要重新验证手机号才能登录”）；个人调整区块只 `can_adjust` 时显示，沿用 `PermissionAdjustDrawer`）、`peopleBoard/people.api.ts`（F1–F13 封装与类型）
 - Modify: `peopleBoard/PeopleWorkspace.tsx`（按 §7.3：顶部 [添加人员]（主）；待批准块（姓名、手机号、“申请加入东平基地”、说明、[通过][不通过]），没有时不显示；筛选：搜索姓名或手机号、职责、基地、状态；表格列：姓名、手机号、职责（“养殖员 · 另加 1 项”）、范围、微信（已绑定 / 未登录过）、状态（在用绿 / 已停用灰）；点行开人员资料；按 F1 决定能看到的操作；加载骨架、失败 [重试]、空状态“还没有人员。点‘添加人员’把第一个人加进来。”）、`peopleBoard/api.ts`（改职责和塘改走 F6，通过申请带 `scope`）、`roles/RolePicker.tsx`（新增 `allowed?: RoleCode[]` 与 `allowSuperAdmin?: boolean`：场长看不到“场长”卡；添加人员时超管多一张可选的“公司超级管理员”卡，选它时范围收起，提交走 A3 `POST /organizations/{org}/super-admins`）
 - Test: `admin-web/src/peopleBoard/People.test.tsx`
 
@@ -228,7 +228,7 @@ MemberItem = 现有成员字段（membership_id,user_id,display_name,role_code,s
 - Modify: `pages/user/index.{js,wxml}`（“人员管理”入口：F1 `kind≠NONE` 才显示，带 `pending_count` 角标）、`pages/company/index.js:6`（按钮跳新名单）、`pages/company/people/index.js`（改为跳转到 `/people/list/index`，旧逻辑删除）
 - Test: `tests/people-flow.test.cjs`（新）；`tests/people-draft.test.cjs` 中针对旧单页的用例删除或改写为主流程
 
-- [ ] **Step 1: 失败用例**：名单页有待批准卡片与 [添加人员]；添加三步走完调 F4 → F5，`scope` 为 `{mode:"UNITS",unit_ids:[…]}`；F4 返回 ACTIVE_HERE 时停在第①步并显示“这个手机号已在本公司：王小明，养殖员”；场长身份第②步没有“场长”、第③步没有“全公司”；通过申请从待批准卡片进入、第③步默认选中申请的基地、提交 F13；人员资料“解除微信绑定”确认后调 F8；“我的”里普通养殖员看不到“人员管理”。
+- [ ] **Step 1: 失败用例**：名单页有待批准卡片与 [添加人员]；添加三步走完调 F4 → F5，`scope` 为 `{mode:"UNITS",unit_ids:[…]}`；F4 返回 ACTIVE_HERE 时停在第①步并显示“这个手机号已在本公司：示例成员甲，养殖员”；场长身份第②步没有“场长”、第③步没有“全公司”；通过申请从待批准卡片进入、第③步默认选中申请的基地、提交 F13；人员资料“解除微信绑定”确认后调 F8；“我的”里普通养殖员看不到“人员管理”。
 - [ ] **Step 2–4**：失败 → 实现 → 通过；`npm test`（相关文件）与 `npm run check` 通过。
 - [ ] **Step 5: Commit**（小程序仓库）`feat(miniapp): 人员管理——分步添加人员、通过申请、人员资料`
 

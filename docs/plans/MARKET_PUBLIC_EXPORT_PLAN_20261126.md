@@ -226,8 +226,8 @@ def test_window_chunks_resume_merge():
     merged = market_export.merge_points(previous, [(since + 900_020, 4.0), (since + 900_050, 5.0), (until + 5, 6.0)], since, until, 300_000)
     assert merged == [[since + 10, 2.0], [since + 600_010, 3.0], [since + 900_050, 5.0]]      # 窗口外的丢掉；同一段只留最晚的
 
-REGISTRY = {"company_name": "华海公司", "bases": [{"code": "yx", "name": "阳江永兴基地", "province": "广东省", "city": "阳江市", "district": "",
-    "address": "某路 1 号", "lat": 21.75, "lng": 111.85, "ponds": [{"code": "yx-00", "name": "永兴 0 号塘", "unit_id": "U1",
+REGISTRY = {"company_name": "华海公司", "bases": [{"code": "yx", "name": "示例基地", "province": "广东省", "city": "阳江市", "district": "",
+    "address": "某路 1 号", "lat": 21.75, "lng": 111.85, "ponds": [{"code": "yx-00", "name": "示例 0 号塘", "unit_id": "U1",
     "area_value": 5, "area_unit": "亩", "readings": [
         {"key": "r1", "label": "溶解氧 · 1 号探头", "metric_name": "溶解氧", "unit": "mg/L", "gateway_id": "G1", "channel_id": "c1", "metric_code": 41206},
         {"key": "r2", "label": "水温 · 1 号探头", "metric_name": "水温", "unit": "℃", "gateway_id": "G1", "channel_id": "c2", "metric_code": 41201}]}]}]}
