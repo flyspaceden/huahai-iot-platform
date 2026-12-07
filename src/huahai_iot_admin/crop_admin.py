@@ -5,7 +5,7 @@
 - PATCH  /crops/{crop_code}                       改名 / 停用恢复 / 排序（expected_version）
 - POST   /crops/{crop_code}/delete                删除（expected_version；只有没有地块在用的、非内置作物）
 
-平台超管在这里先判一次，数据库函数（迁移 081 的 admin_rpc.crop_*）按本事务会话再判一次。
+平台超管在这里先判一次，数据库函数（迁移 097 的 admin_rpc.crop_*）按本事务会话再判一次。
 删除用 POST …/delete（照保险公司“收回授权”的 POST …/revoke）：后台路由表与安装脚本不放行 DELETE 方法。
 写接口要求 CSRF + Idempotency-Key；同一人、同一操作、同一 Key → 同一个操作编号，数据库据此重放。
 内置四种不能改名、不能删，可以停用；有地块在用只能停用：这些规则由数据库判，这里只把原因换成中文。
@@ -65,7 +65,7 @@ class CropDeleteRequest(_Body):
 
 
 class PostgresCropStore:
-    """固定 RPC（迁移 081）；每次调用先由 iam.authorize_request 绑定本事务会话。方法名与数据库函数同名。"""
+    """固定 RPC（迁移 097）；每次调用先由 iam.authorize_request 绑定本事务会话。方法名与数据库函数同名。"""
 
     def __init__(self, repo):
         self.repo = repo

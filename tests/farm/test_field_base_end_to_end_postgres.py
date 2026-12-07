@@ -1,6 +1,6 @@
 """地块底座第 2 期贯通测试（Task 11）：只有地块的基地，从建地块到保险人员看见地块。
 
-走真实 HTTP（公司接口、保险接口）+ 本机专用测试库（farm-at-080 + 081、082、083 已提交）：
+走真实 HTTP（公司接口、保险接口）+ 本机专用测试库（farm-at-080 + 097、098、099 已提交）：
 只有地块的基地 → 公司接口建地块、存作物 → 平台函数给地块登记盒子 → 灌土壤四项和气象七项读数 →
 配基地气象站测点 → 只管这块地的成员看首页概览（土壤四项）和气象实测（七项有值）→
 保险人员授权后能读地块的读数、设备、气象实测，收回授权后全部 404 → 东平基地塘口的各接口结果和之前一样。
@@ -87,8 +87,8 @@ def field_only_station(ins):  # noqa: F811
 
 
 def register_box(ins, station, unit):  # noqa: F811
-    """以平台超管身份走一遍后台“给塘口 / 地块登记盒子”的函数（081 放开到地块），返回登记结果。"""
-    with platform() as c:  # 照 test_field_081_postgres：属主连接 + 本事务的设备登记授权
+    """以平台超管身份走一遍后台“给塘口 / 地块登记盒子”的函数（097 放开到地块），返回登记结果。"""
+    with platform() as c:  # 照 test_field_097_postgres：属主连接 + 本事务的设备登记授权
         added = platform_permissions(c)
         for action in DEVICE_ACTIONS:
             c.execute(
@@ -107,7 +107,7 @@ def register_box(ins, station, unit):  # noqa: F811
 
 
 def platform_permissions(c):
-    """本地测试库可能只有表结构、没有功能权限目录：本事务给平台超管角色补齐（照 test_field_081_postgres 的
+    """本地测试库可能只有表结构、没有功能权限目录：本事务给平台超管角色补齐（照 test_field_097_postgres 的
     _platform_admin），返回本事务新加的行，登记完删掉，不留在库里。"""
     permissions = []
     for item in PERMISSION_CATALOG:

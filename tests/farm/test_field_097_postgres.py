@@ -1,9 +1,9 @@
-"""地块底座第 2 期（SQL 081）：地块档案表、平台作物清单、设备登记总闸放开到地块（POND + FIELD）。
+"""地块底座第 2 期（SQL 097）：地块档案表、平台作物清单、设备登记总闸放开到地块（POND + FIELD）。
 只测主流程与安全：塘口经过四个函数的结果和放开前一样、只有地块的基地能列出地块并给地块登记盒子、
 COOP 仍然拿不到、地块档案只能挂在地块上且作物只能取自作物清单、平台作物管理函数的规则与授权、
 回退后地块又拿不到、作物清单一并删除。
-前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 081（去掉 BEGIN/COMMIT）、造数，
-结束整体回滚，不把 081 提交进库。"""
+前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 097（去掉 BEGIN/COMMIT）、造数，
+结束整体回滚，不把 097 提交进库。"""
 
 import json
 from datetime import timedelta
@@ -18,7 +18,7 @@ from huahai_iot_admin.function_permissions import PERMISSION_CATALOG
 
 NEXT = ROOT / "sql/baseline/next"
 ADMIN = UUID("00000000-0000-4000-8000-000000000081")  # 每个用例在事务内建的平台超管（随回滚消失）
-SERIAL = "SN-FIELD-081"
+SERIAL = "SN-FIELD-097"
 KEY_HASH = "f" * 64
 TRACE = UUID("00000000-0000-4000-8000-0000000000aa")
 ACTIONS = ("gateway.read", "gateway.create", "sensor.read", "sensor.create", "telemetry.read")
@@ -58,8 +58,8 @@ def _platform_admin(c):
     )
     c.execute(
         "INSERT INTO iam.admin_users(user_id,login_name,display_name,password_hash,status) "
-        "VALUES(%s,%s,'地块测试平台超管','$argon2id$local-081','ACTIVE')",
-        (ADMIN, "field081-" + uuid4().hex[:8]),
+        "VALUES(%s,%s,'地块测试平台超管','$argon2id$local-097','ACTIVE')",
+        (ADMIN, "field097-" + uuid4().hex[:8]),
     )
     c.execute(
         "INSERT INTO iam.user_roles(user_id,role_id,valid_from) SELECT %s,role_id,now()-interval '1 minute' "
@@ -179,7 +179,7 @@ def test_field_can_pass_the_device_gate_and_pond_is_unchanged(tx):
     before = pond_views(tx, station, pond)
     assert before[2] and before[2][0]["unit_id"] == str(pond)  # 塘口上有一个登记的盒子
     assert call(tx, "farm.pond_admin_unit", field, ADMIN) is None  # 迁移前不认地块
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     after = pond_views(tx, station, pond)
     assert {k: v for k, v in after[0].items() if k != "unit_type"} == before[0]
     assert after[0]["unit_type"] == "POND"
@@ -192,7 +192,7 @@ def test_field_can_pass_the_device_gate_and_pond_is_unchanged(tx):
 
 
 def test_station_with_only_fields_lists_them_for_onboarding(tx):
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     station = make_station(tx)
     field = make_unit(tx, "FIELD", station=station)
     make_unit(tx, "COOP", station=station)
@@ -203,7 +203,7 @@ def test_station_with_only_fields_lists_them_for_onboarding(tx):
 
 
 def test_gateway_onboarding_for_a_field(tx):
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     station = make_station(tx)
     field = make_unit(tx, "FIELD", station=station)
     as_platform(tx)
@@ -235,8 +235,8 @@ CLEAR_FIELD_DATA = (
 
 
 def test_field_profile_only_for_fields_and_rollback_refused_with_data(tx):
-    """地块档案只能挂在地块上；还有地块档案、修改记录、后台新加的作物时，081 回退拒绝执行（不静默删数据）。"""
-    run_migration(tx, "081_field_device_context.sql")
+    """地块档案只能挂在地块上；还有地块档案、修改记录、后台新加的作物时，097 回退拒绝执行（不静默删数据）。"""
+    run_migration(tx, "097_field_device_context.sql")
     with pytest.raises(psycopg.errors.CheckViolation, match="FIELD_PROFILE_UNIT_NOT_FIELD"), tx.transaction():
         insert_profile(tx, make_unit(tx, "POND"), crop_code="lychee")
     insert_profile(tx, make_unit(tx, "FIELD"), crop_code="lychee")
@@ -248,28 +248,28 @@ def test_field_profile_only_for_fields_and_rollback_refused_with_data(tx):
     with (
         pytest.raises(
             psycopg.errors.ObjectNotInPrerequisiteState,
-            match=r"081 回退被拒绝：还有地块档案 1 条、修改记录 1 条、需保留的作物（.*白菜.*）",
+            match=r"097 回退被拒绝：还有地块档案 1 条、修改记录 1 条、需保留的作物（.*白菜.*）",
         ),
         tx.transaction(),
     ):
-        run_migration(tx, "rollback/081_field_device_context_down.sql")
+        run_migration(tx, "rollback/097_field_device_context_down.sql")
     assert tx.execute("SELECT count(*) FROM farm.field_profiles").fetchone()[0] == 1
 
 
 def test_rollback_refused_while_a_builtin_crop_is_disabled(tx):
-    """内置作物被停用：重新执行 081 会把它恢复成启用，所以也拒绝回退。"""
-    run_migration(tx, "081_field_device_context.sql")
+    """内置作物被停用：重新执行 097 会把它恢复成启用，所以也拒绝回退。"""
+    run_migration(tx, "097_field_device_context.sql")
     tx.execute("UPDATE farm.crops SET status='DISABLED' WHERE crop_code='lychee'")
     with (
         pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match=r"内置，已停用"),
         tx.transaction(),
     ):
-        run_migration(tx, "rollback/081_field_device_context_down.sql")
+        run_migration(tx, "rollback/097_field_device_context_down.sql")
 
 
 def test_rollback_succeeds_after_field_data_is_cleared(tx):
     """按部署说明清掉地块档案、修改记录、后台新加的作物并把内置作物恢复启用后，回退成功、表和函数都删掉。"""
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     insert_profile(tx, make_unit(tx, "FIELD"), crop_code="lychee")
     tx.execute("UPDATE farm.crops SET status='DISABLED' WHERE crop_code='cherry_tomato'")
     as_crop_admin(tx)
@@ -277,7 +277,7 @@ def test_rollback_succeeds_after_field_data_is_cleared(tx):
     tx.execute("RESET ROLE")
     for statement in CLEAR_FIELD_DATA:
         tx.execute(statement)
-    run_migration(tx, "rollback/081_field_device_context_down.sql")
+    run_migration(tx, "rollback/097_field_device_context_down.sql")
     assert call(tx, "farm.pond_admin_unit", make_unit(tx, "FIELD"), ADMIN) is None
     assert tx.execute("SELECT to_regclass('farm.field_profiles'),to_regclass('farm.crops')").fetchone() == (
         None,
@@ -292,7 +292,7 @@ def test_rollback_succeeds_after_field_data_is_cleared(tx):
 
 
 def test_rollback_refused_while_a_box_sits_on_a_field(tx):
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     station = make_station(tx)
     field = make_unit(tx, "FIELD", station=station)
     as_platform(tx)
@@ -301,32 +301,32 @@ def test_rollback_refused_while_a_box_sits_on_a_field(tx):
         pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="当前登记在地块上"),
         tx.transaction(),
     ):
-        run_migration(tx, "rollback/081_field_device_context_down.sql")
+        run_migration(tx, "rollback/097_field_device_context_down.sql")
 
 
 def test_rollback_refused_while_another_function_uses_field_profiles(tx):
-    """守卫一：081 之外还有函数引用地块档案（如 083）时拒绝回退。"""
-    run_migration(tx, "081_field_device_context.sql")
+    """守卫一：097 之外还有函数引用地块档案（如 099）时拒绝回退。"""
+    run_migration(tx, "097_field_device_context.sql")
     tx.execute(
-        "CREATE FUNCTION farm.test_081_uses_field_profiles() RETURNS bigint LANGUAGE sql "
+        "CREATE FUNCTION farm.test_097_uses_field_profiles() RETURNS bigint LANGUAGE sql "
         "AS 'SELECT count(*) FROM farm.field_profiles'"
     )
     with (
-        pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="test_081_uses_field_profiles"),
+        pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="test_097_uses_field_profiles"),
         tx.transaction(),
     ):
-        run_migration(tx, "rollback/081_field_device_context_down.sql")
+        run_migration(tx, "rollback/097_field_device_context_down.sql")
 
 
 def test_rollback_refused_for_a_role_that_cannot_bypass_rls(tx):
     """执行角色守卫：不能绕过行级安全的角色看不全数据，直接拒绝。"""
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     with (
         pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="不能绕过行级安全"),
         tx.transaction(),
     ):
         tx.execute("SET LOCAL ROLE huahai_farm_runtime")
-        run_migration(tx, "rollback/081_field_device_context_down.sql")
+        run_migration(tx, "rollback/097_field_device_context_down.sql")
 
 
 # ── 平台作物清单（farm.crops）与平台作物管理函数（admin_rpc.crop_*）───────────────────────────
@@ -382,7 +382,7 @@ def crop_functions(c):
 
 
 def test_builtin_crops_seeded(tx):
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     rows = tx.execute(
         "SELECT crop_code,name,builtin,status FROM farm.crops ORDER BY sort_order,name"
     ).fetchall()
@@ -395,7 +395,7 @@ def test_builtin_crops_seeded(tx):
 
 
 def test_crop_create_is_idempotent_and_names_are_unique(tx):
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     as_crop_admin(tx)
     command_id = uuid4()
     made = crop_create(tx, " 白菜 ", command_id)
@@ -419,7 +419,7 @@ def test_crop_create_is_idempotent_and_names_are_unique(tx):
 
 
 def test_crop_update_rules(tx):
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     as_crop_admin(tx)
     with pytest.raises(psycopg.errors.RaiseException, match="CROP_BUILTIN"), tx.transaction():
         crop_update(tx, "lychee", {"name": "妃子笑"}, 1)
@@ -433,7 +433,7 @@ def test_crop_update_rules(tx):
 
 
 def test_crop_delete_rules(tx):
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     as_crop_admin(tx)
     with pytest.raises(psycopg.errors.RaiseException, match="CROP_BUILTIN"), tx.transaction():
         crop_delete(tx, "lychee", 1)
@@ -454,7 +454,7 @@ def test_crop_delete_rules(tx):
 
 
 def test_field_profile_crop_must_come_from_the_crop_list(tx):
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     assert (
         tx.execute(
             "SELECT count(*) FROM information_schema.columns WHERE table_schema='farm' "
@@ -468,7 +468,7 @@ def test_field_profile_crop_must_come_from_the_crop_list(tx):
 
 
 def test_crops_are_read_only_for_runtime_and_functions_are_platform_only(tx):
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     tx.execute("SET LOCAL ROLE huahai_farm_runtime")
     assert tx.execute("SELECT count(*) FROM farm.crops").fetchone()[0] == 4
     for sql in (
@@ -492,7 +492,7 @@ def test_crops_are_read_only_for_runtime_and_functions_are_platform_only(tx):
 
 
 def test_crop_field_counts_is_only_for_the_platform_function_owner(tx):
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     fn = "farm.crop_field_counts()"
     assert tx.execute(
         "SELECT has_function_privilege('huahai_farm_runtime',%s::regprocedure,'EXECUTE'),"
@@ -510,22 +510,22 @@ def test_crop_field_counts_is_only_for_the_platform_function_owner(tx):
 
 def test_rollback_refused_while_another_function_uses_crops(tx):
     """依赖守卫也认只引用作物清单的函数。"""
-    run_migration(tx, "081_field_device_context.sql")
+    run_migration(tx, "097_field_device_context.sql")
     tx.execute(
-        "CREATE FUNCTION farm.test_081_uses_crops() RETURNS bigint LANGUAGE sql "
+        "CREATE FUNCTION farm.test_097_uses_crops() RETURNS bigint LANGUAGE sql "
         "AS 'SELECT count(*) FROM farm.crops'"
     )
     with (
-        pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="test_081_uses_crops"),
+        pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="test_097_uses_crops"),
         tx.transaction(),
     ):
-        run_migration(tx, "rollback/081_field_device_context_down.sql")
+        run_migration(tx, "rollback/097_field_device_context_down.sql")
 
 
-def test_081_refuses_an_old_shape_field_profiles_table(tx):
-    """执行过旧版 081（地块档案带 crop_name）的本机库：直接报错，要求先回退。"""
+def test_097_refuses_an_old_shape_field_profiles_table(tx):
+    """执行过旧版 097（地块档案带 crop_name）的本机库：直接报错，要求先回退。"""
     tx.execute(
         "CREATE TABLE farm.field_profiles(organization_id uuid, unit_id uuid, crop_code text, crop_name text)"
     )
     with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="先执行回退"), tx.transaction():
-        run_migration(tx, "081_field_device_context.sql")
+        run_migration(tx, "097_field_device_context.sql")

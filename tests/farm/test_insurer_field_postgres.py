@@ -1,6 +1,6 @@
 """保险查看地块（地块底座第 2 期 Task 6）：土壤读数、设备、作物、基地气象站实测、保险首页。
 
-真实 HTTP + 本机专用测试库（已执行 081、082）。土壤读数照 test_insurer_monitor_postgres 的造法
+真实 HTTP + 本机专用测试库（已执行 097、098）。土壤读数照 test_insurer_monitor_postgres 的造法
 （合成盒子 + 测点显式绑定 + 直接写 iot.channel_ingest），气象站照 test_weather_observed_postgres。"""
 
 import pytest

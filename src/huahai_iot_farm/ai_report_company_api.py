@@ -1,6 +1,6 @@
 """养殖公司查看公司版承保基地 AI 分析报告（AI 报告第 1 期 Task 14）。
 
-- 列表 GET /organizations/{organization_id}/ai-reports：库函数 farm.company_ai_reports()（迁移 080）给出
+- 列表 GET /organizations/{organization_id}/ai-reports：库函数 farm.company_ai_reports()（迁移 096）给出
   这家公司（已开通时）能看的报告——“同一基地只露一串”、只给带公司版文件的最新版、没有任何保险字段，
   全部由库判；这里只再按“这个人能不能看这个基地”过滤，不增、不并、不另算。
   没开通：200 {enabled:false, can_download, items:[]}（小程序只在有报告查看权时才调）。

@@ -1,6 +1,6 @@
 """保险查看地块的土壤化验值和化验单（土壤氮磷钾第 3 期 Task 4）。
 
-真实 HTTP + 本机专用测试库（已执行 081、082）。化验单用 soil_lab_scene.soil_lab 直接写库。"""
+真实 HTTP + 本机专用测试库（已执行 097、098）。化验单用 soil_lab_scene.soil_lab 直接写库。"""
 
 from field_scene import make_field
 from insurer_scene import grant, ins, revoke, scene  # noqa: F401

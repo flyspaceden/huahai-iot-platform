@@ -78,7 +78,7 @@ def ins(scene):  # noqa: F811
 def grant(ins, units, categories, *, mode="UNITS", valid_from=None, valid_until=None, insured=None):
     """给 ins 的保险公司加一条授权（mode=STATIONS 时 units 是基地编号），返回 grant_id。
     insured=(起, 止)：保险期（date 或 YYYY-MM-DD，两头都含），
-    用 078 的 admin_rpc.insurer_grant_set_insured 改；不传时保持 078 触发器按有效期填的默认值。"""
+    用 094 的 admin_rpc.insurer_grant_set_insured 改；不传时保持 094 触发器按有效期填的默认值。"""
     today = date.today()
     body = {
         "organization_id": ins.org,

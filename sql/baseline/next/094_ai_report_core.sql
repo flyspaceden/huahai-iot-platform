@@ -1,4 +1,4 @@
--- 078：承保基地 AI 分析报告第 1 期——授权的保险期、报告三张表、按公司开通开关
+-- 094：承保基地 AI 分析报告第 1 期——授权的保险期、报告三张表、按公司开通开关
 --   （计划 docs/plans/INSURER_AI_REPORT_PHASE1_PLAN_20261205.md Task 7 与“数据约定 A”，
 --   设计 docs/plans/INSURER_CROP_AI_REPORT_DESIGN_20261204.md §4、§13.2）。
 --
@@ -11,10 +11,10 @@
 --   farm.media_assets.upload_purpose 的 CHECK 加 'AI_REPORT_INSURER'、'AI_REPORT_COMPANY'。
 --
 --   新表（farm 模式，属主 huahai_owner，不开行级安全，REVOKE PUBLIC 与 huahai_farm_runtime；运行账号一律经
---   079 / 080 的函数读写）：
+--   095 / 096 的函数读写）：
 --   farm.ai_reports                       一份报告 = 一条授权 × 一个基地 × 一个保险期 × 一期（月 / 季 / 年）；
 --                                         UNIQUE(grant_id, station_id, insured_from, period_kind, period_index)；
---                                         insurer_no（AIR-…）/ company_no（AIC-…）各自唯一，编号由 079 生成
+--                                         insurer_no（AIR-…）/ company_no（AIC-…）各自唯一，编号由 095 生成
 --   farm.ai_report_jobs                   生成任务（租约、重试、模型调用记录）；部分唯一索引 ai_report_one_open：
 --                                         同一份报告最多一条 PENDING / RUNNING
 --   farm.ai_report_versions               报告版本（快照 + 两个 PDF 文件编号），PK(report_id, version)、
@@ -39,11 +39,11 @@
 --
 --   补充授权（只给 huahai_admin_rpc_owner，均为它原先没有的最小权限）：
 --     farm.insurer_grants 的 UPDATE (insured_from, insured_until)；两张开关表的 SELECT 与所需列的 INSERT / UPDATE、
---     修改记录序列 USAGE。报告三张表的权限由 079 / 080 的函数各自授给属主。
+--     修改记录序列 USAGE。报告三张表的权限由 095 / 096 的函数各自授给属主。
 -- 新函数一律 SECURITY DEFINER（触发器函数除外）+ search_path=pg_catalog + 全限定名 + REVOKE PUBLIC；不授 BYPASSRLS。
 -- 依赖 070（保险表、admin_rpc.insurer_command_key / insurer_write_audit）、016（role_settings_actor）、
 -- 077（顺序前置）、farm.reject_history_mutation()（007）。不改任何已有函数、不在历史投影函数指纹契约内。
--- 只加不删已有数据，可重复执行。回退：sql/baseline/next/rollback/078_ai_report_core_down.sql
+-- 只加不删已有数据，可重复执行。回退：sql/baseline/next/rollback/094_ai_report_core_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -53,7 +53,7 @@ DO $$
 BEGIN
   IF to_regclass('iam.insurer_display_accounts') IS NULL
      OR to_regprocedure('farm.insurer_display_view()') IS NULL THEN
-    RAISE EXCEPTION '078 被拒绝：077 尚未执行，先执行 077' USING ERRCODE = '55000';
+    RAISE EXCEPTION '094 被拒绝：077 尚未执行，先执行 077' USING ERRCODE = '55000';
   END IF;
 END $$;
 

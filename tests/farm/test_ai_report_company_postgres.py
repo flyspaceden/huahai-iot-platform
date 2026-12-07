@@ -1,8 +1,8 @@
 """承保基地 AI 分析报告第 1 期 Task 14：养殖公司查看公司版报告（GET /organizations/{id}/ai-reports），
 以及通用文件接口（POST …/media/{asset_id}/access-url、GET …/download）对两种报告文件的把关。
-“同一基地只露一串”、只给公司版、没有保险字段全部由 080 的库函数判；这里验接口层：开通开关、
+“同一基地只露一串”、只给公司版、没有保险字段全部由 096 的库函数判；这里验接口层：开通开关、
 按基地查看范围过滤、can_download、保险公司版和没被选中的那串永远拿不到。
-前提：本地专用测试库（已执行 070–078、080；不需要 079）。报告用 Task 13 的 seed_ready_report 直接插。"""
+前提：本地专用测试库（已执行 070–077、094、096；不需要 095）。报告用 Task 13 的 seed_ready_report 直接插。"""
 
 import json
 from unittest.mock import ANY
@@ -14,7 +14,7 @@ from test_insurer_ai_reports_postgres import seed_ready_report
 
 
 def enable_company(ins, org, enabled=True):  # noqa: F811
-    """平台开 / 关这家公司的公司版报告（078 的 admin_rpc.company_ai_report_access_set，带当前版本）。"""
+    """平台开 / 关这家公司的公司版报告（094 的 admin_rpc.company_ai_report_access_set，带当前版本）。"""
     with owner() as c:
         row = c.execute(
             "SELECT version FROM farm.company_ai_report_access WHERE organization_id=%s", (org,)

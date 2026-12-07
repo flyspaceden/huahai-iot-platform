@@ -1,4 +1,4 @@
-"""平台后台作物管理接口 × 迁移 081 的真库对接。
+"""平台后台作物管理接口 × 迁移 097 的真库对接。
 
 接口层（install_crop_routes + PostgresCropStore）照常经 HTTP 调用；
 仓库的 _protected_rpc 接到本机测试库的一个事务上：
@@ -20,7 +20,7 @@ from huahai_iot_admin.repository import InMemoryAdminRepository
 from huahai_iot_admin.security import hash_admin_password
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "farm"))
-from test_field_081_postgres import insert_profile, make_unit  # noqa: E402
+from test_field_097_postgres import insert_profile, make_unit  # noqa: E402
 from test_insurers_070_postgres import DSN_FILE, _act_as, _admin_user  # noqa: E402
 
 ORIGIN = "https://crop-admin.test"
@@ -59,7 +59,7 @@ def api():
         assert c.info.dbname == "huahai_farm_local_20261015" and c.info.host == "127.0.0.1"
         try:
             if c.execute("SELECT to_regprocedure('admin_rpc.crop_list()')").fetchone()[0] is None:
-                pytest.skip("本机测试库未执行 081")
+                pytest.skip("本机测试库未执行 097")
             db_user, db_session = _admin_user(c, "作物对接平台超管", platform=True)
             c.execute("RESET ROLE")
             user = AdminUser("platform", "platform", "平台超管", hash_admin_password(PASSWORD),
@@ -99,7 +99,7 @@ def _listed(client):
     return {item["crop_code"]: item for item in _data(client.get(P + "/crops"))["items"]}
 
 
-def test_create_rename_disable_and_delete_against_081(api):
+def test_create_rename_disable_and_delete_against_097(api):
     client, csrf, c, repo = api
 
     listed = _listed(client)

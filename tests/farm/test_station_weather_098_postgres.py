@@ -1,5 +1,5 @@
-"""地块底座第 2 期（SQL 082）：farm.station_weather_rows 按基地读气象站读数，以及回退。
-前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 082（去掉 BEGIN/COMMIT）、造数，
+"""地块底座第 2 期（SQL 098）：farm.station_weather_rows 按基地读气象站读数，以及回退。
+前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 098（去掉 BEGIN/COMMIT）、造数，
 结束整体回滚。读数的造法照 test_insurer_monitor_postgres._probe：合成盒子 + 直接写 iot.channel_ingest。
 名称都是随机假值。"""
 
@@ -16,8 +16,8 @@ from test_insurers_070_postgres import DSN_FILE, ROOT, _admin_user, _company, _s
 from test_koi_fast_series_045_postgres import gateway, store
 
 NEXT = ROOT / "sql/baseline/next"
-UP = NEXT / "082_station_weather_rows.sql"
-DOWN = NEXT / "rollback/082_station_weather_rows_down.sql"
+UP = NEXT / "098_station_weather_rows.sql"
+DOWN = NEXT / "rollback/098_station_weather_rows_down.sql"
 FN = "farm.station_weather_rows"
 WEATHER = {41101: ("air", "℃"), 41117: ("rain", "mm")}
 
@@ -50,7 +50,7 @@ def scene():
                 "approved_at,effective_at) VALUES(%s,1,'STATION_REPORT',%s,%s,'NUMBER','ACTIVE','v2.1',"
                 "'pre-004 runtime snapshot; requires source reconciliation',%s,'EFFECTIVE',now(),now()) "
                 "RETURNING version_id",
-                (code, f"气象{code}", unit, hashlib.sha256(f"082-{code}".encode()).hexdigest()),
+                (code, f"气象{code}", unit, hashlib.sha256(f"098-{code}".encode()).hexdigest()),
             ).fetchone()[0]
             c.execute(
                 "INSERT INTO iot.metric_definitions(code,name,unit,value_type,registry_status,"

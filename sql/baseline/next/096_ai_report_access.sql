@@ -1,4 +1,4 @@
--- 080：承保基地 AI 分析报告第 1 期——保险公司、养殖公司、平台后台的读取函数与“重新生成”
+-- 096：承保基地 AI 分析报告第 1 期——保险公司、养殖公司、平台后台的读取函数与“重新生成”
 --   （计划 docs/plans/INSURER_AI_REPORT_PHASE1_PLAN_20261205.md Task 9 与“数据约定 A”，
 --   设计 docs/plans/INSURER_CROP_AI_REPORT_DESIGN_20261204.md §4、§13.2）。
 --
@@ -46,21 +46,21 @@
 --   补充授权（只给 huahai_admin_rpc_owner）：报告三张表 SELECT；farm.ai_reports 的 UPDATE (state, updated_at)；
 --     farm.ai_report_jobs 所需列的 INSERT。
 -- 新函数一律 SECURITY DEFINER + search_path=pg_catalog + 全限定名 + REVOKE PUBLIC；不授 BYPASSRLS。
--- 依赖 078（报告表、开关表、保险期两栏）、070（farm.insurer_grant_unit_rows、admin_rpc.insurer_command_key /
+-- 依赖 094（报告表、开关表、保险期两栏）、070（farm.insurer_grant_unit_rows、admin_rpc.insurer_command_key /
 -- insurer_write_audit）、072（farm.current_insurer）；平台预览的会话设置口径照 075（不调用 075 的函数）；
--- 不依赖 079（与 079 先后执行、先后回退都可以）。
+-- 不依赖 095（与 095 先后执行、先后回退都可以）。
 -- 不改表结构、不改已有函数、不改数据；不在历史投影函数指纹契约内。可重复执行。
--- 回退：sql/baseline/next/rollback/080_ai_report_access_down.sql
+-- 回退：sql/baseline/next/rollback/096_ai_report_access_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
--- 前置检查：078 必须已执行
+-- 前置检查：094 必须已执行
 DO $$
 BEGIN
   IF to_regclass('farm.ai_report_versions') IS NULL
      OR to_regprocedure('admin_rpc.company_ai_report_access_set(uuid,boolean,bigint,text,jsonb)') IS NULL THEN
-    RAISE EXCEPTION '080 被拒绝：078 尚未执行，先执行 078' USING ERRCODE = '55000';
+    RAISE EXCEPTION '096 被拒绝：094 尚未执行，先执行 094' USING ERRCODE = '55000';
   END IF;
 END $$;
 

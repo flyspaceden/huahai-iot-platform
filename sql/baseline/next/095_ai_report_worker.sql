@@ -1,4 +1,4 @@
--- 079：承保基地 AI 分析报告第 1 期——生成任务（ai-reports）用的函数
+-- 095：承保基地 AI 分析报告第 1 期——生成任务（ai-reports）用的函数
 --   （计划 docs/plans/INSURER_AI_REPORT_PHASE1_PLAN_20261205.md Task 8 与“数据约定 A”里“给谁 = 任务”的函数，
 --   设计 docs/plans/INSURER_CROP_AI_REPORT_DESIGN_20261204.md §4、§13.2）。
 --
@@ -65,21 +65,21 @@
 --
 -- 属主：读数两个函数 huahai_farm_iot_read_owner，其余 huahai_owner（照 108 的 quality_report_* 租约函数）；
 -- 一律 SECURITY DEFINER + 全限定名 + REVOKE ALL FROM PUBLIC，只授 huahai_farm_runtime。不授 BYPASSRLS。
--- 依赖 078（报告三张表、保险期两栏、AI 报告文件用途）、070（farm.insurer_grant_unit_rows）、076（runtime_task_scopes
+-- 依赖 094（报告三张表、保险期两栏、AI 报告文件用途）、070（farm.insurer_grant_unit_rows）、076（runtime_task_scopes
 -- 原文）、110 / 141（两个读数函数的现行定义）。不改任何表；不在历史投影函数指纹契约内。
--- 可重复执行。回退：sql/baseline/next/rollback/079_ai_report_worker_down.sql
+-- 可重复执行。回退：sql/baseline/next/rollback/095_ai_report_worker_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
--- 前置检查：078 必须已执行
+-- 前置检查：094 必须已执行
 DO $$
 BEGIN
   IF to_regclass('farm.ai_report_jobs') IS NULL OR to_regclass('farm.ai_report_versions') IS NULL
      OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
                     WHERE a.attrelid = 'farm.insurer_grants'::regclass AND a.attname = 'insured_from'
                       AND NOT a.attisdropped) THEN
-    RAISE EXCEPTION '079 被拒绝：078 尚未执行，先执行 078' USING ERRCODE = '55000';
+    RAISE EXCEPTION '095 被拒绝：094 尚未执行，先执行 094' USING ERRCODE = '55000';
   END IF;
 END $$;
 
@@ -496,7 +496,7 @@ CREATE OR REPLACE FUNCTION farm.ai_report_channel_rows(selected_job uuid, select
 AS $function$
 DECLARE cutoff timestamptz;target uuid;latest_only boolean:=false;selected_gateway uuid:=NULL;selected_channel text:=NULL;selected_metric integer:=NULL;
 BEGIN
- -- 079：任务和租约查 farm.ai_report_jobs，单元和时间范围按 ai_report_context 的范围（本期前后各一天内）
+ -- 095：任务和租约查 farm.ai_report_jobs，单元和时间范围按 ai_report_context 的范围（本期前后各一天内）
  SELECT l.data_cutoff_at INTO cutoff FROM farm.ai_report_job_scope(selected_job,selected_token) l
  WHERE selected_unit=ANY(l.unit_ids) AND since_ms IS NOT NULL AND until_ms IS NOT NULL
   AND since_ms>=l.period_from_ms AND until_ms<=l.period_until_ms;
@@ -625,7 +625,7 @@ AS $function$
 DECLARE cutoff timestamptz;window_from_ms bigint;window_until_ms bigint;
  points uuid[];source_start timestamptz;source_end timestamptz;
 BEGIN
- -- 079：任务和租约查 farm.ai_report_jobs，基地须是这份报告的基地且授权里仍有在用的塘
+ -- 095：任务和租约查 farm.ai_report_jobs，基地须是这份报告的基地且授权里仍有在用的塘
  SELECT l.data_cutoff_at,l.period_from_ms,l.period_until_ms INTO cutoff,window_from_ms,window_until_ms
  FROM farm.ai_report_job_scope(selected_job,selected_token) l
  WHERE l.station_id=selected_station AND cardinality(l.unit_ids)>0;
@@ -819,7 +819,7 @@ BEGIN
   -- 锦鲤鱼池例行任务：只挑锦鲤公司，且有在用的塘
   WHEN 'koi-routine' THEN o.business_type='KOI' AND EXISTS(SELECT 1 FROM farm.production_units u
     WHERE u.organization_id=o.organization_id AND u.status='ACTIVE' AND u.unit_type='POND')
-  -- 079：AI 分析报告任务：这家公司有未收回、已填保险期的授权，或有可领的报告任务（授权失效后由任务进程收尾）
+  -- 095：AI 分析报告任务：这家公司有未收回、已填保险期的授权，或有可领的报告任务（授权失效后由任务进程收尾）
   WHEN 'ai-reports' THEN EXISTS(SELECT 1 FROM farm.insurer_grants g WHERE g.organization_id=o.organization_id
     AND g.status='ACTIVE' AND g.insured_from IS NOT NULL)
     OR EXISTS(SELECT 1 FROM farm.ai_report_jobs j WHERE j.organization_id=o.organization_id

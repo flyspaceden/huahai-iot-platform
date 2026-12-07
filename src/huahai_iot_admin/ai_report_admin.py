@@ -1,10 +1,10 @@
 """承保基地 AI 分析报告（第 1 期，只平台超管）：保险期、报告列表、重新生成、按公司开通的平台后台接口。
 
-- GET /insurers/{insurer_id}/ai-reports                              某家保险公司的授权（含保险期）与报告（迁移 080）
-- PUT /insurers/{insurer_id}/grants/{grant_id}/insured-period        设保险期（迁移 078），请求体 {insured_from, insured_until}
-- POST /insurers/{insurer_id}/ai-reports/{report_id}/regenerate      重新生成（迁移 080）
-- GET /organizations/ai-report-access                                已有开通记录的公司（迁移 078）
-- PUT /organizations/{organization_id}/ai-report-access              开通/关闭（迁移 078），请求体 {enabled, expected_version, reason}
+- GET /insurers/{insurer_id}/ai-reports                              某家保险公司的授权（含保险期）与报告（迁移 096）
+- PUT /insurers/{insurer_id}/grants/{grant_id}/insured-period        设保险期（迁移 094），请求体 {insured_from, insured_until}
+- POST /insurers/{insurer_id}/ai-reports/{report_id}/regenerate      重新生成（迁移 096）
+- GET /organizations/ai-report-access                                已有开通记录的公司（迁移 094）
+- PUT /organizations/{organization_id}/ai-report-access              开通/关闭（迁移 094），请求体 {enabled, expected_version, reason}
 
 平台超管在这里先判一次，数据库函数按本事务会话再判一次。
 写接口要求 CSRF + Idempotency-Key；同一人、同一操作与对象、同一 Key → 同一个操作编号，数据库据此重放。
@@ -41,7 +41,7 @@ _ERRORS: dict[str, tuple[int, str]] = {
     "RESOURCE_NOT_FOUND": (404, "没有找到，可能已被删除"),
     "VERSION_CONFLICT": (409, "内容已被别人修改，请刷新后再试"),
     "SETTING_UNCHANGED": (409, "已经是这个状态，不用再改"),
-    # 078 设保险期：授权已收回；080 重新生成：报告正在生成或已有排队任务
+    # 094 设保险期：授权已收回；096 重新生成：报告正在生成或已有排队任务
     "CONFLICT": (409, "现在不能这样操作，请刷新后再试"),
     "IDEMPOTENCY_KEY_REUSED": (409, "请求已失效，请刷新后重试。"),
     "IDEMPOTENCY_REQUEST_IN_PROGRESS": (409, "上一次提交仍在处理，请稍后重试。"),
@@ -66,7 +66,7 @@ class CompanyAccessRequest(BaseModel):
 
 
 class PostgresAiReportAdminStore:
-    """固定 RPC（迁移 078、080）；每次调用先由 iam.authorize_request 绑定本事务会话。方法名与数据库函数同名。"""
+    """固定 RPC（迁移 094、096）；每次调用先由 iam.authorize_request 绑定本事务会话。方法名与数据库函数同名。"""
 
     def __init__(self, repo):
         self.repo = repo

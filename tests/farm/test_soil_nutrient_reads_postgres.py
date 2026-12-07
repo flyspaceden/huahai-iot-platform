@@ -1,5 +1,5 @@
 """三期 Task 3：地块最近一次土壤化验的氮磷钾和分级（公司接口）。
-前提：本地专用测试库（farm-at-080 + 081/082）。"""
+前提：本地专用测试库（farm-at-080 + 097/098）。"""
 
 from datetime import datetime, timedelta
 from types import SimpleNamespace

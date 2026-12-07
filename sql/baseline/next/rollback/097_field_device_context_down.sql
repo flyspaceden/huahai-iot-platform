@@ -1,24 +1,24 @@
--- 回退 081_field_device_context：四个设备登记函数（farm.pond_admin_unit、admin_rpc.pond_options、
+-- 回退 097_field_device_context：四个设备登记函数（farm.pond_admin_unit、admin_rpc.pond_options、
 -- farm.pond_point_options、farm.pond_gateway_relations）还原为基线快照 sql/baseline/live_schema_before_20261114.sql
 -- 的原文（只认 POND，pond_admin_unit 的返回没有 unit_type），属主与授权不变；删平台作物管理函数
 -- admin_rpc.crop_list / crop_create / crop_update / crop_delete 与内部的 crop_json / crop_write_audit、
 -- 计数函数 farm.crop_field_counts()；删表
 -- farm.field_profile_events、farm.field_profiles（连同其上的策略），再删作物清单 farm.crops 与触发器函数
 -- farm.field_profiles_require_field()、farm.crops_guard()。只在这些表里已没有需保留的数据时才删
--- （见下面的数据守卫），重新执行 081 后地块档案为空、作物清单只剩内置四种。审计日志与幂等记录（iot.audit_logs、iam.idempotency_requests）里
+-- （见下面的数据守卫），重新执行 097 后地块档案为空、作物清单只剩内置四种。审计日志与幂等记录（iot.audit_logs、iam.idempotency_requests）里
 -- crop.* 的行保留不动。
 -- 拒绝执行的情形：
 --   · 执行角色既不是超级用户也没有 BYPASSRLS：下面两个守卫读的 iot.gateways、iot.stations、farm.production_units
 --     都强制行级安全，普通角色读到 0 行会让守卫静默放行，所以必须用能绕过行级安全的角色执行（如 huahai_owner）；
---   · 083（或更晚的迁移）还在：有 081 之外的函数引用 farm.field_profiles / farm.field_profile_events / farm.crops
+--   · 099（或更晚的迁移）还在：有 097 之外的函数引用 farm.field_profiles / farm.field_profile_events / farm.crops
 --     → 先回退它们；
 --   · 有盒子当前登记或部署在地块上（farm.collection_pond_assignment 当前解析到 FIELD 单元）→ 先把这些盒子移到塘口
 --     或作废登记，否则回退后这些盒子会从设备登记的各个入口消失。
---   · 还有地块档案、地块档案修改记录、后台新加的作物，或有内置作物被停用 → 回退会删掉这些数据（重新执行 081
+--   · 还有地块档案、地块档案修改记录、后台新加的作物，或有内置作物被停用 → 回退会删掉这些数据（重新执行 097
 --     也会把停用的内置作物恢复启用），所以不设跳过开关、直接拒绝；确认不要时先按部署说明 §16.11.4 导出备份并清掉，
 --     再重新执行本脚本。
 -- 回退顺序：先回代码（后台 / 小程序不再给地块调设备登记和地块档案），再执行本脚本。
--- 不涉及历史投影函数指纹契约。可重复执行（081 未执行时只把四个函数重写为同一原文）。
+-- 不涉及历史投影函数指纹契约。可重复执行（097 未执行时只把四个函数重写为同一原文）。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -28,13 +28,13 @@ DO $$
 BEGIN
   IF NOT coalesce((SELECT r.rolsuper OR r.rolbypassrls FROM pg_catalog.pg_roles r
                    WHERE r.rolname = current_user), false) THEN
-    RAISE EXCEPTION '081 回退被拒绝：当前角色 % 不能绕过行级安全，守卫看不全数据；请用超级用户或带 BYPASSRLS 的角色（如 huahai_owner）执行', current_user
+    RAISE EXCEPTION '097 回退被拒绝：当前角色 % 不能绕过行级安全，守卫看不全数据；请用超级用户或带 BYPASSRLS 的角色（如 huahai_owner）执行', current_user
       USING ERRCODE = '55000';
   END IF;
 END $$;
 
--- 回退顺序守卫：081 之外的函数若还引用地块档案两张表或作物清单（083 的 farm.ai_report_context 等），
--- 先删表会让它们调用时报错（081 自己的触发器函数和 admin_rpc.crop_* 不算）
+-- 回退顺序守卫：097 之外的函数若还引用地块档案两张表或作物清单（099 的 farm.ai_report_context 等），
+-- 先删表会让它们调用时报错（097 自己的触发器函数和 admin_rpc.crop_* 不算）
 DO $$
 DECLARE
   dependent text;
@@ -48,12 +48,12 @@ BEGIN
                                                        'crop_json', 'crop_write_audit'))
     AND p.prosrc ~ '(field_profile|farm\.crops)';
   IF dependent IS NOT NULL THEN
-    RAISE EXCEPTION '081 回退被拒绝：083（或更晚的迁移）仍在，这些函数还依赖地块档案或作物清单（%），先回退它们', dependent
+    RAISE EXCEPTION '097 回退被拒绝：099（或更晚的迁移）仍在，这些函数还依赖地块档案或作物清单（%），先回退它们', dependent
       USING ERRCODE = '55000';
   END IF;
 END $$;
 
--- 地块上还有盒子时拒绝回退（只在 081 已执行、地块能登记盒子时才可能出现）
+-- 地块上还有盒子时拒绝回退（只在 097 已执行、地块能登记盒子时才可能出现）
 DO $$
 DECLARE
   boxes text;
@@ -67,14 +67,14 @@ BEGIN
     AND proof->>'resolution_state' = 'RESOLVED'
     AND u.unit_type = 'FIELD';
   IF boxes IS NOT NULL THEN
-    RAISE EXCEPTION '081 回退被拒绝：这些盒子当前登记在地块上（%），先把盒子移到塘口或作废登记', boxes
+    RAISE EXCEPTION '097 回退被拒绝：这些盒子当前登记在地块上（%），先把盒子移到塘口或作废登记', boxes
       USING ERRCODE = '55000';
   END IF;
 END $$;
 
--- 数据守卫：还有地块档案、修改记录、后台新加的作物或被停用的内置作物时拒绝（照 078“还有 AI 报告文件”的先例，
+-- 数据守卫：还有地块档案、修改记录、后台新加的作物或被停用的内置作物时拒绝（照 094“还有 AI 报告文件”的先例，
 -- 不设跳过开关）。必须放在执行角色守卫之后：两张地块档案表强制行级安全，看不全会读成 0 条。
--- 081 未执行时表不存在，用 to_regclass 判断后再读（PL/pgSQL 语句按需才解析），脚本仍可重复执行。
+-- 097 未执行时表不存在，用 to_regclass 判断后再读（PL/pgSQL 语句按需才解析），脚本仍可重复执行。
 -- 确认不要这些数据时的做法见部署说明 §16.11.4：先导出备份，再清空修改记录和地块档案、删掉后台新加的作物、
 -- 把内置作物恢复启用，然后重新执行本脚本。
 DO $$
@@ -95,7 +95,7 @@ BEGIN
       INTO crops FROM farm.crops c WHERE NOT c.builtin OR c.status <> 'ACTIVE';
   END IF;
   IF profiles > 0 OR events > 0 OR crops IS NOT NULL THEN
-    RAISE EXCEPTION '081 回退被拒绝：还有地块档案 % 条、修改记录 % 条、需保留的作物（%）；回退会把它们一并删掉。确认不要时先按部署说明 §16.11.4 导出备份，再清空修改记录和地块档案、删掉后台新加的作物、把内置作物恢复启用，然后重新回退',
+    RAISE EXCEPTION '097 回退被拒绝：还有地块档案 % 条、修改记录 % 条、需保留的作物（%）；回退会把它们一并删掉。确认不要时先按部署说明 §16.11.4 导出备份，再清空修改记录和地块档案、删掉后台新加的作物、把内置作物恢复启用，然后重新回退',
       profiles, events, coalesce(crops, '无') USING ERRCODE = '55000';
   END IF;
 END $$;

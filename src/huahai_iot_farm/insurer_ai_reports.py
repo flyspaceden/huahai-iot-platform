@@ -1,6 +1,6 @@
 """保险公司查看接口：承保基地 AI 分析报告的列表、文件凭据与下载（AI 报告第 1 期 Task 13）。
 
-- 列表 GET /insurer/ai-reports：库函数 farm.insurer_ai_reports()（迁移 080）给出此刻可见的
+- 列表 GET /insurer/ai-reports：库函数 farm.insurer_ai_reports()（迁移 096）给出此刻可见的
   “授权 × 基地”（带保险期）和此刻可见的报告；这里按基地分组成
   {station_id, station_name, organization_name, MONTH, QUARTER, YEAR, upcoming}。
   upcoming = 这个基地各条授权里最近一期还没到生成时间的月度报告（ai_report_periods.next_month），
@@ -11,10 +11,10 @@
   下载时重新调一次 farm.insurer_ai_report_asset，为 NULL 一律 404。
 - 可见性全部由库判（farm.insurer_ai_report_visible：授权在效、含 DOCUMENTS、塘仍全在授权里、
   快照种类是授权种类的子集…），这里不缓存、不另算。
-- 平台预览（as_insurer，只有平台超管的电脑会话能用）：三条路由都改调 080 的预览函数
+- 平台预览（as_insurer，只有平台超管的电脑会话能用）：三条路由都改调 096 的预览函数
   farm.insurer_ai_reports_preview / farm.insurer_ai_report_asset_preview，看到的与这家保险公司的人完全一样；
   预览换到的凭据里记 as_insurer，下载按它（不按下载请求的查询参数）重做判定，同 insurer_media。
-- 保险公司的大屏幕账号：080 只认保险人员本人和平台预览，大屏幕账号一律 404。
+- 保险公司的大屏幕账号：096 只认保险人员本人和平台预览，大屏幕账号一律 404。
 - 不是保险人员、会话无效等一律沿用 ctx.who：拿不到 404，会话失效 401。"""
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def _no_display(actor, as_insurer) -> None:
 
 
 def _read(actor, as_insurer, ctx, own_sql, preview_sql, params=()):
-    """身份级只读事务里调一个 080 的函数（同 insurer_access._lookup / resolve 的开法）。
+    """身份级只读事务里调一个 096 的函数（同 insurer_access._lookup / resolve 的开法）。
     平台预览：事务身份换成 insurer_access._tx_actor（不带业务身份，带平台超管和电脑会话），调预览函数。"""
     if as_insurer is None:
         return ctx.service.run(actor, None, lambda tx: tx.one(own_sql, params)["value"], read_only=True)

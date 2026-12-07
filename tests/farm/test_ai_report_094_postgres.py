@@ -1,6 +1,6 @@
-"""承保基地 AI 分析报告第 1 期（SQL 078）：授权的保险期两栏和默认触发器、四张新表、upload_purpose 两个新值、
+"""承保基地 AI 分析报告第 1 期（SQL 094）：授权的保险期两栏和默认触发器、四张新表、upload_purpose 两个新值、
 admin_rpc.insurer_grant_set_insured / company_ai_report_access_list / company_ai_report_access_set，以及回退。
-前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 078（去掉 BEGIN/COMMIT）、造数，
+前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 094（去掉 BEGIN/COMMIT）、造数，
 结束整体回滚。"""
 
 from contextlib import contextmanager
@@ -23,8 +23,8 @@ from test_insurers_070_postgres import (
     _strip,
 )
 
-UP = ROOT / "sql/baseline/next/078_ai_report_core.sql"
-DOWN = ROOT / "sql/baseline/next/rollback/078_ai_report_core_down.sql"
+UP = ROOT / "sql/baseline/next/094_ai_report_core.sql"
+DOWN = ROOT / "sql/baseline/next/rollback/094_ai_report_core_down.sql"
 TABLES = ("ai_reports", "ai_report_jobs", "ai_report_versions", "company_ai_report_access",
           "company_ai_report_access_events")
 SET = "SELECT admin_rpc.company_ai_report_access_set"
@@ -59,14 +59,14 @@ def _one(c, sql, params=()):
 
 @pytest.fixture
 def scene():
-    """一家养殖公司、一个平台超管、一个普通后台成员、一家保险公司（078 还没执行）。"""
+    """一家养殖公司、一个平台超管、一个普通后台成员、一家保险公司（094 还没执行）。"""
     with _tx() as c:
         farm = _company(c, "报告养殖")
         admin, session = _admin_user(c, "报告平台超管", platform=True)
         # _admin_user 的会话令牌摘要是固定值，同一事务里第二个账号的会话自己建
         plain = _one(c, "INSERT INTO iam.admin_users(login_name,display_name,password_hash,status) "
-                        "VALUES(%s,'报告普通成员','$argon2id$local-078','ACTIVE') RETURNING user_id",
-                     ("air078-" + uuid4().hex[:10],))
+                        "VALUES(%s,'报告普通成员','$argon2id$local-094','ACTIVE') RETURNING user_id",
+                     ("air094-" + uuid4().hex[:10],))
         plain_session = _one(
             c, "INSERT INTO iam.admin_sessions(session_family_id,user_id,token_hash,csrf_hash,"
                "idle_expires_at,absolute_expires_at,auth_time) VALUES(gen_random_uuid(),%s,%s,repeat('b',64),"
@@ -212,13 +212,13 @@ def test_rollback_round_trip_and_guards(scene):
                   "byte_size,upload_purpose) "
                   "VALUES(%s,%s,gen_random_uuid(),'application/pdf',1,'AI_REPORT_COMPANY')",
                   (s.farm.org, user))
-        with pytest.raises(psycopg.Error, match="078 回退被拒绝"), c.transaction():
+        with pytest.raises(psycopg.Error, match="094 回退被拒绝"), c.transaction():
             _down(c)
-    # 079 之后的函数还在时拒绝回退
+    # 095 之后的函数还在时拒绝回退
     with c.transaction(force_rollback=True):
         c.execute("CREATE FUNCTION farm.ai_report_claim() RETURNS jsonb LANGUAGE sql "
                   "AS $$ SELECT NULL::jsonb FROM farm.ai_report_jobs LIMIT 1 $$")
-        with pytest.raises(psycopg.Error, match="078 回退被拒绝"), c.transaction():
+        with pytest.raises(psycopg.Error, match="094 回退被拒绝"), c.transaction():
             _down(c)
 
     _down(c)

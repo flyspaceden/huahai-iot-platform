@@ -1,7 +1,7 @@
-"""地块底座第 2 期（SQL 083）：AI 分析报告的范围放开到地块，取数上下文给出单元类型和地块档案（作物名连表取）。
+"""地块底座第 2 期（SQL 099）：AI 分析报告的范围放开到地块，取数上下文给出单元类型和地块档案（作物名连表取）。
 只测主流程：塘口和地块都进 context、只有地块的基地也能出报告、回退后又只认塘口。
-前提：本地专用测试库（执行到 next/077 或更晚）。每个用例在一个事务内补上还没执行的 078、079、081，
-再执行 083（去掉 BEGIN/COMMIT），造数，结束整体回滚，不把 083 提交进库。"""
+前提：本地专用测试库（执行到 next/077 或更晚）。每个用例在一个事务内补上还没执行的 094、095、097，
+再执行 099（去掉 BEGIN/COMMIT），造数，结束整体回滚，不把 099 提交进库。"""
 
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -14,11 +14,11 @@ from test_insurers_070_postgres import DSN_FILE, ROOT, _company, _strip
 NEXT = ROOT / "sql/baseline/next"
 TODAY = date.today()
 START, END = TODAY - timedelta(days=70), TODAY - timedelta(days=41)  # 已结束的一期
-# 库里还没有这一步时才执行（本地库可能停在 077，也可能已执行到 082）
+# 库里还没有这一步时才执行（本地库可能停在 077，也可能已执行到 098）
 NEEDED = (
-    ("SELECT to_regclass('farm.ai_report_jobs')", "078_ai_report_core.sql"),
-    ("SELECT to_regprocedure('farm.ai_report_claim()')", "079_ai_report_worker.sql"),
-    ("SELECT to_regclass('farm.field_profiles')", "081_field_device_context.sql"),
+    ("SELECT to_regclass('farm.ai_report_jobs')", "094_ai_report_core.sql"),
+    ("SELECT to_regprocedure('farm.ai_report_claim()')", "095_ai_report_worker.sql"),
+    ("SELECT to_regclass('farm.field_profiles')", "097_field_device_context.sql"),
 )
 
 
@@ -36,14 +36,14 @@ def tx():
             for probe, name in NEEDED:
                 if c.execute(probe).fetchone()[0] is None:
                     run_migration(c, name)
-            run_migration(c, "083_ai_report_fields.sql")
+            run_migration(c, "099_ai_report_fields.sql")
             yield c
         finally:
             c.rollback()
 
 
 def call(c, fn, *args):
-    """以运行账号、这家公司的任务身份调用（照 test_ai_report_079_postgres 的 _call）。"""
+    """以运行账号、这家公司的任务身份调用（照 test_ai_report_095_postgres 的 _call）。"""
     c.execute("SET LOCAL ROLE huahai_farm_runtime")
     c.execute("SELECT set_config('farm.organization_id',%s,true)", (c.org,))
     try:
@@ -137,7 +137,7 @@ def test_field_only_base_is_reportable_and_rollback_restores_ponds_only(tx):
     job = claimed_job(tx, g, station)
     [unit] = call(tx, "farm.ai_report_context", job["job_id"], job["lease_token"])["units"]
     assert (unit["unit_type"], unit["crop_name"], unit["soil_texture"]) == ("FIELD", "沉香", None)
-    run_migration(tx, "rollback/083_ai_report_fields_down.sql")
+    run_migration(tx, "rollback/099_ai_report_fields_down.sql")
     assert [x for x in call(tx, "farm.ai_report_grants") if x["grant_id"] == g.grant] == []
     with pytest.raises(psycopg.Error, match="RESOURCE_NOT_FOUND"), tx.transaction():
         tx.execute("SET LOCAL ROLE huahai_farm_runtime")

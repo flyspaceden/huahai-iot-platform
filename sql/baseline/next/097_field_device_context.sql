@@ -1,5 +1,5 @@
--- 081：地块底座第 2 期——平台作物清单、地块档案表、设备登记放开到地块
---   （计划 docs/plans/INSURER_FIELD_BASE_PHASE2_PLAN_20261205.md Task 1 与“数据约定 A”的 081 部分；
+-- 097：地块底座第 2 期——平台作物清单、地块档案表、设备登记放开到地块
+--   （计划 docs/plans/INSURER_FIELD_BASE_PHASE2_PLAN_20261205.md Task 1 与“数据约定 A”的 097 部分；
 --   作物部分按补充 docs/plans/INSURER_FIELD_CROPS_ADDENDUM_20261205.md“A'. 数据库”，覆盖原“五选一、other 手填”）。
 --
 --   作物清单（全平台共用一份，不按公司隔离，不开行级安全；属主 huahai_owner，REVOKE PUBLIC）：
@@ -60,7 +60,7 @@
 --   farm.pond_gateway_relations(uuid, timestamptz)   同上的条件
 --   四个函数逐字继承基线快照 sql/baseline/live_schema_before_20261114.sql 的现行定义（:10642、:24416、:24616、:24879），
 --   只改上面写明的几处。已核对：这四个函数在 077 之后没有被重定义过（sql/baseline/next/ 里没有任何迁移重定义它们，
---   078–080 也没有）。属主与授权照原样重设一遍：
+--   094–096 也没有）。属主与授权照原样重设一遍：
 --     farm.pond_admin_unit / pond_point_options / pond_gateway_relations：属主 huahai_farm_iot_read_owner，
 --       只授 huahai_admin_data_rpc_owner；
 --     admin_rpc.pond_options：属主 huahai_admin_data_rpc_owner，只授 huahai_admin_login。
@@ -68,30 +68,30 @@
 --   COOP / OTHER 单元仍然拿不到（返回 NULL / 不进列表 / RESOURCE_NOT_FOUND）。
 --
 -- 依赖 077（顺序前置）、farm.reject_history_mutation()（007）、016（admin_rpc.role_settings_actor）、
--- 070（admin_rpc.insurer_command_key）。不依赖 078–080：和第 1 期谁先上线都行。
--- 注意：本文件改版（作物清单）前的 081 只在本机测试库执行过、没有上线；执行过旧版的库（farm.field_profiles 带
+-- 070（admin_rpc.insurer_command_key）。不依赖 094–096：和第 1 期谁先上线都行。
+-- 注意：本文件改版（作物清单）前的 097 只在本机测试库执行过、没有上线；执行过旧版的库（farm.field_profiles 带
 -- crop_name 列）开头直接报错，先用回退脚本退掉再执行本文件。
--- 不在历史投影函数指纹契约内。可重复执行。回退：sql/baseline/next/rollback/081_field_device_context_down.sql
+-- 不在历史投影函数指纹契约内。可重复执行。回退：sql/baseline/next/rollback/097_field_device_context_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
--- 前置检查：077 必须已执行（不检查 078–080）
+-- 前置检查：077 必须已执行（不检查 094–096）
 DO $$
 BEGIN
   IF to_regclass('iam.insurer_display_accounts') IS NULL
      OR to_regprocedure('farm.insurer_display_view()') IS NULL THEN
-    RAISE EXCEPTION '081 被拒绝：077 尚未执行，先执行 077' USING ERRCODE = '55000';
+    RAISE EXCEPTION '097 被拒绝：077 尚未执行，先执行 077' USING ERRCODE = '55000';
   END IF;
 END $$;
 
--- 前置检查：执行过旧版 081 的本机库（地块档案带 crop_name 列）不能就地升级
+-- 前置检查：执行过旧版 097 的本机库（地块档案带 crop_name 列）不能就地升级
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
              WHERE a.attrelid = to_regclass('farm.field_profiles') AND a.attname = 'crop_name'
                AND a.attnum > 0 AND NOT a.attisdropped) THEN
-    RAISE EXCEPTION '081 被拒绝：库里是旧版 081 的地块档案表（带 crop_name），先执行回退 rollback/081_field_device_context_down.sql 再执行本文件'
+    RAISE EXCEPTION '097 被拒绝：库里是旧版 097 的地块档案表（带 crop_name），先执行回退 rollback/097_field_device_context_down.sql 再执行本文件'
       USING ERRCODE = '55000';
   END IF;
 END $$;

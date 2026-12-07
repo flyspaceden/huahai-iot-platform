@@ -1,6 +1,6 @@
 """AI 分析报告：取一期数据并生成报告快照（一期计划“数据约定 B”，二期计划“数据约定 D”加地块；不含 ai 键）。
 
-探头读数只通过 079 的任务函数取（ai_report_context / ai_report_channel_rows / ai_report_weather_rows）；
+探头读数只通过 095 的任务函数取（ai_report_context / ai_report_channel_rows / ai_report_weather_rows）；
 塘的面积品种、预警、养殖记录、照片是在 farm.company() 下直接查表，范围限定为 context 给出的塘口，
 照质量报告的读法，但只取快照里列出的字段：不取处理人、备注等。
 授权没开的种类，对应的键整个不出现，也不留任何痕迹（完整率行、设备说明、回顾、标准、缺数说明）。

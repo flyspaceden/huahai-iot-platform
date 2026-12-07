@@ -187,7 +187,7 @@ class Store:
         if "ai_report_channel_rows" in sql:
             job, token, unit, since, until = params
             assert (job, token) == ("job", "token")
-            # 079 的约束：时间范围在报告窗口内、单次最多 31 天
+            # 095 的约束：时间范围在报告窗口内、单次最多 31 天
             assert ms(WINDOW_FROM) <= since < until <= ms(WINDOW_UNTIL)
             assert until - since <= 31 * 86400000
             rows = [r for r in self.water.get(unit, []) if since <= r["observed_at_ms"] < until]

@@ -1,7 +1,7 @@
 """基地气象站实测（二期 Task 4）：只有地块的基地配了气象站后，公司成员经真实 HTTP 读到气温；
 没有天气权限的人 403。
 
-前提：本地专用测试库（已执行 081、082）。读数的造法照 test_station_weather_082_postgres：
+前提：本地专用测试库（已执行 097、098）。读数的造法照 test_station_weather_098_postgres：
 合成盒子 + 直接写 iot.channel_ingest；名称、手机号都是随机假值。"""
 
 import hashlib
@@ -15,7 +15,7 @@ from test_koi_fast_series_045_postgres import gateway, store
 
 
 def _metric_41101(c):
-    """本机测试库的指标目录可能是空表：补上气温（replica 跳过触发器，同 082 的测试）。"""
+    """本机测试库的指标目录可能是空表：补上气温（replica 跳过触发器，同 098 的测试）。"""
     if c.execute("SELECT 1 FROM iot.metric_definitions WHERE code=41101").fetchone():
         return
     c.execute("SET LOCAL session_replication_role=replica")

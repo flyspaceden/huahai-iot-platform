@@ -1,6 +1,6 @@
-"""承保基地 AI 分析报告第 1 期（SQL 080）：保险公司、平台预览、养殖公司、后台的读取函数与重新生成。
-前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 078、080（去掉 BEGIN/COMMIT）、
-直接往 078 的表里插一份 READY 报告和版本（不依赖 079），结束整体回滚。"""
+"""承保基地 AI 分析报告第 1 期（SQL 096）：保险公司、平台预览、养殖公司、后台的读取函数与重新生成。
+前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 094、096（去掉 BEGIN/COMMIT）、
+直接往 094 的表里插一份 READY 报告和版本（不依赖 095），结束整体回滚。"""
 
 import json
 from contextlib import contextmanager
@@ -25,9 +25,9 @@ from test_insurers_070_postgres import (
     _strip,
 )
 
-UP_078 = ROOT / "sql/baseline/next/078_ai_report_core.sql"
-UP = ROOT / "sql/baseline/next/080_ai_report_access.sql"
-DOWN = ROOT / "sql/baseline/next/rollback/080_ai_report_access_down.sql"
+UP_094 = ROOT / "sql/baseline/next/094_ai_report_core.sql"
+UP = ROOT / "sql/baseline/next/096_ai_report_access.sql"
+DOWN = ROOT / "sql/baseline/next/rollback/096_ai_report_access_down.sql"
 FUNCS = ("farm.insurer_ai_reports()", "farm.insurer_ai_report_asset(uuid)",
          "farm.insurer_ai_reports_preview(uuid)", "farm.insurer_ai_report_asset_preview(uuid,uuid)",
          "farm.insurer_ai_reports_of(uuid)",
@@ -59,7 +59,7 @@ def _tx():
     with psycopg.connect(DSN_FILE.read_text().strip()) as c:
         assert c.info.dbname == "huahai_farm_local_20261015" and c.info.host == "127.0.0.1"
         try:
-            c.execute(_strip(UP_078.read_text()))
+            c.execute(_strip(UP_094.read_text()))
             c.execute(_strip(UP.read_text()))
             yield c
         finally:

@@ -2,7 +2,7 @@
 （task_scopes.execute）下入队、领取，再跑 ai_report_worker._extract（内部经 farm.ai_report_context /
 farm.ai_report_channel_rows）；快照的 soil 块有这块地的土壤湿度和温度，探头换算的氮（41307）不进报告。
 
-前提：本机专用测试库，已执行 081、082、083。造数照 test_insurer_field_postgres：合成土壤盒子 + 测点显式绑定
+前提：本机专用测试库，已执行 097、098、099。造数照 test_insurer_field_postgres：合成土壤盒子 + 测点显式绑定
 到地块 + 直接写 iot.channel_ingest（field_scene.soil_probe），读数落在已结束的一期（到北京时间昨天）里。
 名称都是随机假值。"""
 

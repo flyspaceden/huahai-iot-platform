@@ -1,38 +1,44 @@
--- 回退 083_ai_report_fields：farm.ai_report_scope_units 与 farm.ai_report_context 还原为 079 的原文
--- （只认 POND；context 的 units 每项只有 unit_id / name / code），属主与授权不变。不改表、不删数据：
--- 已生成的报告和版本（含地块的）留在 078 的表里，查看时的授权核对（080）不按单元类型判断，照常可见；
--- 回退后只有地块、没有在用塘口的基地不再出新报告，这类报告正在跑的任务会因 context 报 RESOURCE_NOT_FOUND 记失败。
--- 拒绝执行的情形：
---   · 执行角色不能改这两个函数（既不是超级用户、也不是 huahai_owner 的成员）：CREATE OR REPLACE 要求函数属主；
---   · 079 不在（两个函数不存在）：本脚本只还原，不重新建出 079 的函数，先执行 079 或改为回退 079。
--- 回退顺序：先回代码（ai-reports 任务进程：快照 v2 / ENGINE v2 → v1），再执行本脚本；之后才能回退 081
--- （081 的回退守卫在本脚本执行前会因 context 引用 farm.field_profiles / farm.crops 拒绝执行）。
--- 不涉及历史投影函数指纹契约。可重复执行（083 未执行时把两个函数重写为同一原文）。
+-- 099：地块底座第 2 期——AI 分析报告加上地块
+--   （计划 docs/plans/INSURER_FIELD_BASE_PHASE2_PLAN_20261205.md Task 10 与“数据约定 A”的 099；
+--   作物名按补充 docs/plans/INSURER_FIELD_CROPS_ADDENDUM_20261205.md“A'”从 farm.crops 连表取）。
+--
+--   已核对：这两个函数在 095 之后没有被重定义过（096、097、098 都没有改它们；基线快照
+--   sql/baseline/live_schema_before_20261114.sql 里没有它们），现行定义即 095_ai_report_worker.sql 的原文。
+--   下面两个函数逐字继承 095 的原文，只改写明的几处：
+--
+--   farm.ai_report_scope_units(p_grant, p_station)   只改一处：u.unit_type = 'POND' → u.unit_type IN ('POND','FIELD')。
+--        “可出报告”的条件因此从“至少有一口在用的塘”变成“至少有一个在用的塘或地块”。
+--        farm.ai_report_grants / farm.ai_report_enqueue / farm.ai_report_job_scope / farm.ai_report_finish 和
+--        两个读数函数都经这个内部函数判断范围，跟着变，本迁移不重写它们（计划写的“重定义 grants、enqueue”
+--        在这里由改内部函数一处完成，结果相同）。返回列不变（unit_id, name, code）。
+--        公司仍须是水产养殖（070 的 farm.insurer_grant_unit_rows），不新增公司类型。
+--   farm.ai_report_context(p_job, p_token)            只改 units 每项的内容：在 unit_id / name / code 之外多
+--        unit_type（POND / FIELD）、crop_code、crop_name（从 farm.crops 连表取）、soil_texture（SAND / LOAM / CLAY）、
+--        field_capacity_pct（文本，如 "32.00"）；塘口和没填档案的地块后四项为 null。排序、其余键不变。
+--        地块档案 farm.field_profiles 开了强制行级安全（organization_id = farm.company()），本函数在任务会话里调用，
+--        只读得到本公司的档案。
+--   属主、SECURITY DEFINER、search_path、授权照旧（scope_units 不授运行账号；context 只授 huahai_farm_runtime）。
+--
+-- 依赖 095（两个函数的原文）、097（farm.field_profiles、farm.crops）；前置检查见下。不改表、不改数据；
+-- 不在历史投影函数指纹契约内。可重复执行。
+-- 回退：sql/baseline/next/rollback/099_ai_report_fields_down.sql（两个函数还原为 095 原文）
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
--- 执行角色守卫：两个函数的属主是 huahai_owner
-DO $$
-BEGIN
-  IF NOT coalesce((SELECT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = current_user), false)
-     AND NOT pg_catalog.pg_has_role(current_user, 'huahai_owner', 'MEMBER') THEN
-    RAISE EXCEPTION '083 回退被拒绝：当前角色 % 不能改属主为 huahai_owner 的函数；请用超级用户或 huahai_owner 执行', current_user
-      USING ERRCODE = '55000';
-  END IF;
-END $$;
-
--- 079 必须还在：本脚本只还原两个函数的原文，不替已回退的 079 重新建函数
+-- 前置检查：095 和 097 必须已执行
 DO $$
 BEGIN
   IF to_regprocedure('farm.ai_report_context(uuid,uuid)') IS NULL
      OR to_regprocedure('farm.ai_report_scope_units(uuid,uuid)') IS NULL THEN
-    RAISE EXCEPTION '083 回退被拒绝：079 的函数不在（已回退 079？），本脚本无事可做' USING ERRCODE = '55000';
+    RAISE EXCEPTION '099 被拒绝：095 尚未执行，先执行 095' USING ERRCODE = '55000';
+  END IF;
+  IF to_regclass('farm.field_profiles') IS NULL OR to_regclass('farm.crops') IS NULL THEN
+    RAISE EXCEPTION '099 被拒绝：097 尚未执行，先执行 097' USING ERRCODE = '55000';
   END IF;
 END $$;
 
--- 以下两段逐字取自 079_ai_report_worker.sql
--- ── 内部：可出报告时，授权在这个基地的在用塘口 ────────────────────────────────────────
+-- ── 内部：可出报告时，授权在这个基地的在用塘口和地块 ──────────────────────────────────
 CREATE OR REPLACE FUNCTION farm.ai_report_scope_units(p_grant uuid, p_station uuid)
 RETURNS TABLE(unit_id uuid, name text, code text)
     LANGUAGE sql STABLE SECURITY DEFINER
@@ -46,8 +52,9 @@ RETURNS TABLE(unit_id uuid, name text, code text)
   JOIN iot.stations s ON s.station_id = p_station AND s.organization_id = g.organization_id
    AND s.source_type <> 'TEST_GENERATOR' AND s.data_truth <> 'TEST_ONLY'
   -- 070 的展开已限定：授权未收回、公司在用且是水产养殖、基地在用、单元在用
+  -- 099：塘口和地块都算
   JOIN farm.insurer_grant_unit_rows(g.insurer_id) r ON r.grant_id = g.grant_id AND r.station_id = s.station_id
-  JOIN farm.production_units u ON u.unit_id = r.unit_id AND u.unit_type = 'POND'
+  JOIN farm.production_units u ON u.unit_id = r.unit_id AND u.unit_type IN ('POND', 'FIELD')
   WHERE g.grant_id = p_grant AND g.organization_id = farm.company() AND g.status = 'ACTIVE'
     AND g.insured_from IS NOT NULL AND 'DOCUMENTS' = ANY (g.categories)
 $$;
@@ -70,9 +77,19 @@ BEGIN
   SELECT x.* INTO r FROM farm.ai_reports x JOIN farm.ai_report_jobs j ON j.report_id = x.report_id
   WHERE j.job_id = p_job;
   SELECT * INTO g FROM farm.insurer_grants x WHERE x.grant_id = r.grant_id;
-  SELECT jsonb_agg(jsonb_build_object('unit_id', u.unit_id, 'name', u.name, 'code', u.code)
+  -- 099：每项多 unit_type 和地块档案（作物名从 farm.crops 取）；塘口和没填档案的地块后四项为 null
+  SELECT jsonb_agg(jsonb_build_object('unit_id', u.unit_id, 'name', u.name, 'code', u.code,
+                                      'unit_type', pu.unit_type,
+                                      'crop_code', CASE WHEN pu.unit_type = 'FIELD' THEN fp.crop_code END,
+                                      'crop_name', CASE WHEN pu.unit_type = 'FIELD' THEN c.name END,
+                                      'soil_texture', CASE WHEN pu.unit_type = 'FIELD' THEN fp.soil_texture END,
+                                      'field_capacity_pct',
+                                      CASE WHEN pu.unit_type = 'FIELD' THEN fp.field_capacity_pct::text END)
                    ORDER BY u.name, u.unit_id)
   INTO v_units FROM farm.ai_report_scope_units(r.grant_id, r.station_id) u
+  JOIN farm.production_units pu ON pu.unit_id = u.unit_id
+  LEFT JOIN farm.field_profiles fp ON fp.organization_id = r.organization_id AND fp.unit_id = u.unit_id
+  LEFT JOIN farm.crops c ON c.crop_code = fp.crop_code
   WHERE u.unit_id = ANY (l.unit_ids);
   IF v_units IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
   RETURN jsonb_build_object(

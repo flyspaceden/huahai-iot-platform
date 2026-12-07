@@ -1,5 +1,5 @@
--- 082：地块底座第 2 期——按基地读气象站读数（不绑定报告任务）
---   （计划 docs/plans/INSURER_FIELD_BASE_PHASE2_PLAN_20261205.md Task 2 与“数据约定 A”的 082）。
+-- 098：地块底座第 2 期——按基地读气象站读数（不绑定报告任务）
+--   （计划 docs/plans/INSURER_FIELD_BASE_PHASE2_PLAN_20261205.md Task 2 与“数据约定 A”的 098）。
 --
 --   新函数（属主 huahai_farm_iot_read_owner，只授 huahai_farm_runtime；按 farm.company() 限定在当前公司）：
 --   farm.station_weather_rows(selected_station uuid, since_ms bigint, until_ms bigint,
@@ -21,12 +21,12 @@
 --           白名单内的读数；这个筛选在 12000 行上限之前做。原因：白名单 15 项按 30 秒一条上报，24 小时就超过
 --           12000 行，截断后雨量只剩最近几小时；调用方（公司侧/保险侧“气象实测”）因此把雨量单独取 24 小时、
 --           其余六项只取 6 小时，各自都不会被截断。
---        082 未上线前曾以 3 个参数的签名执行过（本机库）：本文件先删掉旧签名再建新签名，避免两个重载调用时歧义。
+--        098 未上线前曾以 3 个参数的签名执行过（本机库）：本文件先删掉旧签名再建新签名，避免两个重载调用时歧义。
 --        只返回读数原样（frozen），来源 DEVICE、质量 GOOD 的筛选由调用方做（同原函数）。
 --
--- 依赖 077（顺序前置，下面检查）；不依赖 081。不改表结构、不改已有函数、不改数据；不在历史投影函数指纹契约内。
+-- 依赖 077（顺序前置，下面检查）；不依赖 097。不改表结构、不改已有函数、不改数据；不在历史投影函数指纹契约内。
 -- 可重复执行。
--- 回退：sql/baseline/next/rollback/082_station_weather_rows_down.sql
+-- 回退：sql/baseline/next/rollback/098_station_weather_rows_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -36,11 +36,11 @@ DO $$
 BEGIN
   IF to_regclass('iam.insurer_display_accounts') IS NULL
      OR to_regprocedure('farm.insurer_display_view()') IS NULL THEN
-    RAISE EXCEPTION '082 被拒绝：077 尚未执行，先执行 077' USING ERRCODE = '55000';
+    RAISE EXCEPTION '098 被拒绝：077 尚未执行，先执行 077' USING ERRCODE = '55000';
   END IF;
 END $$;
 
--- 082 未上线前的 3 参数旧签名（只可能存在于本机库）：删掉，免得与新签名（第 4 参数有默认值）调用歧义
+-- 098 未上线前的 3 参数旧签名（只可能存在于本机库）：删掉，免得与新签名（第 4 参数有默认值）调用歧义
 DROP FUNCTION IF EXISTS farm.station_weather_rows(uuid,bigint,bigint);
 
 CREATE OR REPLACE FUNCTION farm.station_weather_rows(selected_station uuid,since_ms bigint,until_ms bigint,
@@ -50,16 +50,16 @@ RETURNS TABLE(event_id uuid,observed_at_ms bigint,received_at timestamptz,
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,farm,iot AS $$
 DECLARE points uuid[];source_version bigint;
 BEGIN
- -- 082 ①：调用人须能读这个基地里至少一个在用单元（塘或地块）
+ -- 098 ①：调用人须能读这个基地里至少一个在用单元（塘或地块）
  IF selected_station IS NULL OR NOT EXISTS(SELECT 1 FROM farm.production_units u
   WHERE u.organization_id=farm.company() AND u.station_id=selected_station AND u.status='ACTIVE'
   AND farm.can_read_unit(u.unit_id)) THEN
   RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
- -- 082 ③：一次最多 8 天
+ -- 098 ③：一次最多 8 天
  IF since_ms IS NULL OR until_ms IS NULL
  OR since_ms<0 OR until_ms>4102444800000 OR since_ms>=until_ms OR until_ms-since_ms>691200000 THEN
   RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
- -- 082 ②：测点取气象来源的当前行，不按版本
+ -- 098 ②：测点取气象来源的当前行，不按版本
  SELECT s.observed_point_ids,s.version INTO points,source_version
  FROM farm.alert_weather_sources s WHERE s.organization_id=farm.company() AND s.station_id=selected_station;
  IF cardinality(points)>30 THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
@@ -91,7 +91,7 @@ BEGIN
    AND e.observed_at_ms>=since_ms AND e.observed_at_ms<until_ms
    AND e.frozen->>'point_id'=ANY(ARRAY(SELECT x::text FROM unnest(points) x))
    AND e.frozen->>'metric_code' ~ '^[1-9][0-9]{4}$'
-   -- 082 ④：调用方指定的指标（仍须在下面的白名单内）；在 12000 行上限之前筛
+   -- 098 ④：调用方指定的指标（仍须在下面的白名单内）；在 12000 行上限之前筛
    AND (metric_codes IS NULL OR e.frozen->>'metric_code'=ANY(ARRAY(SELECT x::text FROM unnest(metric_codes) x)))
    -- 15项既有环境指标按其固定物理含义共享；不把所有OTHER或水质放进基地环境。
    AND (e.frozen->>'metric_code'=ANY(ARRAY['41101','41102','41103','41104','41105','41107','41108',
@@ -158,7 +158,7 @@ BEGIN
    OR p.proof->>'resolution_state'='RESOLVED'
   ORDER BY e.event_id
  ), capped AS (
-  -- 082：最多 12000 行，超出时保留最新的（调用方取最新读数和近 24 小时雨量）
+  -- 098：最多 12000 行，超出时保留最新的（调用方取最新读数和近 24 小时雨量）
   SELECT m.* FROM matched m ORDER BY m.observed_at_ms DESC,m.event_id DESC LIMIT 12000
  )
  SELECT e.event_id,e.observed_at_ms,e.received_at,e.frozen,

@@ -10,8 +10,8 @@
 第 4 期的本人提醒设置（/insurer/me…）不看授权：保险人员在用时总能调到，其余规则同上。
 第 5 期保险公司的大屏幕账号：每个读接口和这家保险公司的人结果一致，本人设置一律 404，带 as_insurer 一律 404。
 AI 分析报告第 1 期（/insurer/ai-reports…）：保险人员没有生效授权时列表 200 且为空、凭据和下载 404；
-平台预览同其他路由（非平台超管带 as_insurer 一律 404）；大屏幕账号一律 404（080 只认保险人员本人和平台预览）。
-前提：本地专用测试库（已执行 070–080）。"""
+平台预览同其他路由（非平台超管带 as_insurer 一律 404）；大屏幕账号一律 404（096 只认保险人员本人和平台预览）。
+前提：本地专用测试库（已执行 070–077、094–096）。"""
 
 import psycopg
 from fastapi.testclient import TestClient
@@ -29,7 +29,7 @@ QUERY = {
     "/insurer/alerts": "?state=open",
 }
 EMPTY_FOR_INSURER = {"/insurer/home", "/insurer/alerts", "/insurer/ai-reports"}
-# AI 分析报告：080 只认保险人员本人和平台预览，大屏幕账号一律 404，不与保险人员比对
+# AI 分析报告：096 只认保险人员本人和平台预览，大屏幕账号一律 404，不与保险人员比对
 AI_REPORTS = "/insurer/ai-reports"
 # 第 4 期的本人提醒设置（/insurer/me…）：请求体合法，才轮得到身份核对（否则先 422）
 BODY = {

@@ -1,17 +1,17 @@
--- 回退 079_ai_report_worker：删生成任务用的函数 farm.ai_report_grants / ai_report_enqueue / ai_report_claim /
+-- 回退 095_ai_report_worker：删生成任务用的函数 farm.ai_report_grants / ai_report_enqueue / ai_report_claim /
 -- ai_report_renew / ai_report_context / ai_report_channel_rows / ai_report_weather_rows / ai_report_save_llm /
 -- ai_report_finish / ai_report_empty / ai_report_fail 与内部函数 ai_report_scope_units / ai_report_job_scope /
 -- ai_report_lock_job；farm.runtime_task_scopes 还原为 076 的原文（去掉任务名 'ai-reports' 与它的一支），
--- 属主与授权不变。不动任何表和数据（报告、任务、版本留在 078 的表里；正在运行的任务停在 RUNNING，再执行 079
+-- 属主与授权不变。不动任何表和数据（报告、任务、版本留在 094 的表里；正在运行的任务停在 RUNNING，再执行 095
 -- 后租约过期即可重领）。
--- 回退顺序：先回代码（ai-reports 任务进程），再执行本脚本；之后才能回退 078。若 079 之外还有函数引用这些函数
--- （更晚的迁移），本脚本拒绝执行。不涉及历史投影函数指纹契约。可重复执行（079 未执行时只把 runtime_task_scopes
+-- 回退顺序：先回代码（ai-reports 任务进程），再执行本脚本；之后才能回退 094。若 095 之外还有函数引用这些函数
+-- （更晚的迁移），本脚本拒绝执行。不涉及历史投影函数指纹契约。可重复执行（095 未执行时只把 runtime_task_scopes
 -- 重写为同一原文）。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
--- 回退顺序守卫：079 之外的函数若还调用这些函数，先删会让它们调用时报错
+-- 回退顺序守卫：095 之外的函数若还调用这些函数，先删会让它们调用时报错
 DO $$
 DECLARE
   dependent text;
@@ -26,7 +26,7 @@ BEGIN
       'ai_report_empty', 'ai_report_fail', 'ai_report_scope_units', 'ai_report_job_scope', 'ai_report_lock_job'))
     AND p.prosrc ~ 'ai_report_(grants|enqueue|claim|renew|context|channel_rows|weather_rows|save_llm|finish|empty|fail|scope_units|job_scope|lock_job)\M';
   IF dependent IS NOT NULL THEN
-    RAISE EXCEPTION '079 回退被拒绝：这些函数仍调用 079 的函数（%），先回退引入它们的迁移', dependent
+    RAISE EXCEPTION '095 回退被拒绝：这些函数仍调用 095 的函数（%），先回退引入它们的迁移', dependent
       USING ERRCODE = '55000';
   END IF;
 END $$;

@@ -1,4 +1,4 @@
-// 平台“作物管理”接口（只平台超级管理员，迁移 081 + crop_admin.py）：
+// 平台“作物管理”接口（只平台超级管理员，迁移 097 + crop_admin.py）：
 //   GET   /crops                              作物清单 {items:[{crop_code, name, builtin, status, sort_order, version, field_count, has_cold_rule}]}
 //   POST  /crops                              新加作物 {name}
 //   PATCH /crops/{crop_code}                  改名 / 停用 / 恢复 {expected_version, name?, status?}

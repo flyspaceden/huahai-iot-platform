@@ -1,5 +1,5 @@
 """二期 Task 3：地块档案（作物、土壤质地、田间持水量）与作物下拉（公司接口）。
-作物清单在平台的 farm.crops（补充文档 B'）。前提：本地专用测试库（farm-at-080 + 081/082）。"""
+作物清单在平台的 farm.crops（补充文档 B'）。前提：本地专用测试库（farm-at-080 + 097/098）。"""
 
 from types import SimpleNamespace
 from uuid import uuid4

@@ -1,6 +1,6 @@
 """承保基地 AI 分析报告第 1 期 Task 13：保险公司的报告列表、文件凭据与下载（/insurer/ai-reports…）。
-可见性全部由 080 的库函数判；这里验接口层的分组、下一期、凭据核对，以及每一种失去查看资格的情况。
-前提：本地专用测试库（已执行 070–078、080；不需要 079）。
+可见性全部由 096 的库函数判；这里验接口层的分组、下一期、凭据核对，以及每一种失去查看资格的情况。
+前提：本地专用测试库（已执行 070–077、094、096；不需要 095）。
 报告不走生成任务，用属主连接直接插（seed_ready_report）。
 
 供 Task 14 复用：
@@ -259,7 +259,7 @@ def test_grant_token_checks(ins, monkeypatch):  # noqa: F811
 
 
 def test_preview_sees_exactly_what_the_insurer_sees_and_display_gets_404(ins, tmp_path):  # noqa: F811
-    """平台预览（as_insurer）经 080 的预览函数：列表、凭据、下载与这家保险公司的人一致；
+    """平台预览（as_insurer）经 096 的预览函数：列表、凭据、下载与这家保险公司的人一致；
     预览凭据记着 as_insurer，只能由换它的平台超管会话下载。大屏幕账号一律 404。"""
     from test_insurer_display_postgres import _computers as display_computers
     from test_insurer_preview_postgres import _computers as preview_computers

@@ -1,7 +1,7 @@
-"""承保基地 AI 分析报告第 1 期（SQL 079）：生成任务用的函数（ai_report_grants / enqueue / claim /
+"""承保基地 AI 分析报告第 1 期（SQL 095）：生成任务用的函数（ai_report_grants / enqueue / claim /
 renew / context / channel_rows / weather_rows / save_llm / finish / empty / fail）、
 runtime_task_scopes 认识 'ai-reports'，以及回退。
-前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 078、079（去掉 BEGIN/COMMIT）、
+前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 094、095（去掉 BEGIN/COMMIT）、
 造数，结束整体回滚。"""
 
 import hashlib
@@ -16,9 +16,9 @@ import pytest
 from test_insurers_070_postgres import DSN_FILE, ROOT, _company, _strip
 
 NEXT = ROOT / "sql/baseline/next"
-UP_078 = NEXT / "078_ai_report_core.sql"
-UP = NEXT / "079_ai_report_worker.sql"
-DOWN = NEXT / "rollback/079_ai_report_worker_down.sql"
+UP_094 = NEXT / "094_ai_report_core.sql"
+UP = NEXT / "095_ai_report_worker.sql"
+DOWN = NEXT / "rollback/095_ai_report_worker_down.sql"
 TODAY = date.today()
 START, END = TODAY - timedelta(days=70), TODAY - timedelta(days=41)  # 已结束的一期
 DAY_MS = 86_400_000
@@ -31,7 +31,7 @@ def _tx():
     with psycopg.connect(DSN_FILE.read_text().strip()) as c:
         assert c.info.dbname == "huahai_farm_local_20261015" and c.info.host == "127.0.0.1"
         try:
-            c.execute(_strip(UP_078.read_text()))
+            c.execute(_strip(UP_094.read_text()))
             c.execute(_strip(UP.read_text()))
             yield c
         finally:
@@ -607,4 +607,4 @@ def test_runtime_task_scopes_differs_from_076_only_in_two_places():
         "+  'ai-reports')",
     ] + [line for line in diff if line.startswith("+  ") and line != "+  'ai-reports')"]
     added = "\n".join(line[1:] for line in diff[3:])
-    assert added.startswith("  -- 079") and "WHEN 'ai-reports' THEN" in added and "ELSE" not in added
+    assert added.startswith("  -- 095") and "WHEN 'ai-reports' THEN" in added and "ELSE" not in added
