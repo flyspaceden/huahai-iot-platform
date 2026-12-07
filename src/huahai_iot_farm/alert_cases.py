@@ -31,6 +31,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import alert_settings, device_board
+from .models import MEASURE_LABELS
 from .repository import FarmError, digest, fail
 
 log = logging.getLogger(__name__)
@@ -49,6 +50,9 @@ SUGGESTIONS = {
     41202: "少量换水，检查水色和藻相",
     41207: "换水并减少投喂，必要时用水质改良剂",
     41208: "换水并减少投喂，必要时用水质改良剂",
+    # 地块土壤（四期）
+    41302: "检查灌溉，土壤偏干及时补水，过湿注意排水",
+    41304: "复测土壤酸碱度，必要时调节",
 }
 DEVICE_SUGGESTION = "检查网关供电和网络，必要时报修"
 # 发送前取消（alert_delivery 写入 reason_code + 中文 reason）：不是“没有可用通知方式”。按 reason_code 判断，改文案不影响。
@@ -74,7 +78,7 @@ _FROM = """FROM farm.alerts a
    AND st.station_id=coalesce(a.station_id,u.station_id)
  LEFT JOIN farm.business_users cb ON cb.user_id=a.claimed_by
  LEFT JOIN farm.business_users hb ON hb.user_id=a.handled_by"""
-_COLUMNS = """a.*, u.name AS unit_name, u.code AS unit_code, st.name AS station_name,
+_COLUMNS = """a.*, u.name AS unit_name, u.code AS unit_code, u.unit_type, st.name AS station_name,
  cb.display_name AS claimed_by_name, hb.display_name AS handled_by_name,
  CASE WHEN a.condition='CLOSED' THEN (SELECT max(l.at) FROM farm.alert_logs l
    WHERE l.organization_id=a.organization_id AND l.alert_id=a.alert_id
@@ -169,6 +173,9 @@ def _view(row, metrics, now, actor=None):
         "unit_code": row["unit_code"],
         "station_name": row["station_name"],
         "kind": row["kind"],
+        # 四期：POND / FIELD / null（基地天气预警不挂单元）；RAIN / WIND / HEAT / COLD / null
+        "unit_type": row.get("unit_type"),
+        "hazard": row.get("hazard"),
         "metric_code": row["metric_code"],
         "metric_name": (meta.get("name") or str(row["metric_code"]))
         if row["kind"] == "WATER"
@@ -489,6 +496,22 @@ def _photos(tx, photo_ids, unit_id):
 
 # 设备离线预警不能选水质措施（开增氧机、换水等）
 DEVICE_MEASURES = frozenset({"DEVICE_REPAIR", "FALSE_ALARM", "OTHER"})
+# 四期“数据约定 C3”：地块土壤预警、基地天气预警各自能选的措施（塘口水质预警不校验，和原来一样）
+SOIL_MEASURES = frozenset({"IRRIGATE", "DRAIN", "ADJUST_PH", "DEVICE_REPAIR", "FALSE_ALARM", "OTHER"})
+WEATHER_MEASURES = frozenset({"DRAIN", "REINFORCE", "COLD_PROTECT", "HEAT_PROTECT", "FALSE_ALARM", "OTHER"})
+
+
+def _check_measures(row, measures):
+    """按预警种类校验措施：地块土壤只能选 SOIL_MEASURES，天气只能选 WEATHER_MEASURES（不符 422）。"""
+    if row["kind"] == "WEATHER":
+        allowed, name = WEATHER_MEASURES, "天气预警"
+    elif row["kind"] == "WATER" and row.get("unit_type") == "FIELD":
+        allowed, name = SOIL_MEASURES, "土壤预警"
+    else:
+        return
+    if not set(measures) <= allowed:
+        names = "、".join(MEASURE_LABELS[code] for code in sorted(allowed, key=list(MEASURE_LABELS).index))
+        fail("VALIDATION_FAILED", f"{name}只能选择：{names}", 422)
 NO_WORK_ORDER = {"created": False, "reason": "无权限创建报修单，请联系设备负责人"}
 # 报修失败的原因按真实情况说：设备不存在 / 没装到塘里，不能一律说“无权限”。
 WORK_ORDER_SKIPPED = {
@@ -552,6 +575,7 @@ def handle(tx, alert_id, body):
         measures = list(dict.fromkeys(body.measures))
         if row["kind"] == "DEVICE" and not set(measures) <= DEVICE_MEASURES:
             fail("MEASURE_NOT_ALLOWED", "设备离线预警只能选择“设备检修”“误报”或“其他”", 422)
+        _check_measures(row, measures)
         note = (body.note or "").strip() or None
         photos = _photos(tx, body.photo_ids, row["unit_id"])
         order = _repair_order(tx, row, measures, note) if body.create_work_order else None

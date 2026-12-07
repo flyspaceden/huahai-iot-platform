@@ -15,7 +15,7 @@ from decimal import Decimal
 
 import psycopg
 
-from . import koi_manual, pond_alerts
+from . import koi_manual, pond_alerts, soil_alert_rules
 from .overview import visible_units
 from .repository import fail
 from .task_scopes import human_member_sql
@@ -61,8 +61,39 @@ def _company_metric_lookup(tx):
     return {code: o for code, o in known.items() if code not in KOI_ONLY_METRICS}
 
 
-def _require_known_metrics(tx, items):
-    known = _company_metric_lookup(tx)
+def _field_metric_lookup():
+    """地块可选的土壤四项（名字和单位取指标目录）。"""
+    known = _metric_lookup()
+    return {code: known[code] for code in soil_alert_rules.SOIL_METRICS if code in known}
+
+
+def _unit_type(tx, unit_id):
+    row = tx.one(
+        "SELECT unit_type FROM farm.production_units WHERE organization_id=%s AND unit_id=%s",
+        (tx.org, unit_id),
+    )
+    return (row or {}).get("unit_type")
+
+
+def _field_profile(tx, unit_id):
+    return tx.one(
+        """SELECT u.unit_id,u.created_at,p.soil_texture,p.field_capacity_pct,p.updated_at
+ FROM farm.production_units u LEFT JOIN farm.field_profiles p
+ ON p.organization_id=u.organization_id AND p.unit_id=u.unit_id
+ WHERE u.organization_id=%s AND u.unit_id=%s""",
+        (tx.org, unit_id),
+    )
+
+
+def _field_defaults(tx, unit_id):
+    """地块此刻的国标默认项（见 soil_alert_rules）。"""
+    row = _field_profile(tx, unit_id) or {}
+    profile = row if row.get("updated_at") is not None else None
+    return soil_alert_rules.default_items({**row, "organization_id": tx.org}, profile)
+
+
+def _require_known_metrics(tx, items, known=None):
+    known = _company_metric_lookup(tx) if known is None else known
     for item in items:
         if item.metric_code not in known:
             fail("UNKNOWN_METRIC", f"不支持的指标：{item.metric_code}", 422)
@@ -431,15 +462,45 @@ def unit_settings(tx, unit_id):
     return _unit_settings(tx, unit_id)
 
 
+def _field_items(tx, unit_id, rows, known):
+    """地块的设置项：自设行（CUSTOM / 停用为 null）、没自设时的国标默认项（STANDARD，附说明）、
+    其余土壤指标以“未开启”预填（null）。"""
+    items = {}
+    for code, row in rows.items():
+        items[code] = {**_item_view(row, known), "source": "CUSTOM" if row["enabled"] else None}
+    for code, row in _field_defaults(tx, unit_id).items():
+        if code not in items:
+            items[code] = {
+                **_item_view(row, known, configured=False),
+                "source": "STANDARD",
+                "standard_text": soil_alert_rules.standard_text(row),
+            }
+    blank = {"enabled": False, **dict.fromkeys(LEVEL_KEYS),
+             "sustain_minutes": soil_alert_rules.std.SOIL_ALERT_SUSTAIN_MINUTES}
+    for code in known:
+        if code not in items:
+            view = _item_view({**blank, "metric_code": code}, known, configured=False)
+            items[code] = {**view, "source": None}
+    return items
+
+
 def _unit_settings(tx, unit_id):
     _ensure_defaults(tx)
-    known = _company_metric_lookup(tx)
     rows = {r["metric_code"]: r for r in _unit_rows(tx, unit_id)}
-    items = {code: _item_view(row, known) for code, row in rows.items()}
-    # 默认值里还没配过的指标，以“未开启”的状态预填，方便在页面上直接打开。
-    for row in _default_rows(tx):
-        if row["metric_code"] not in items:
-            items[row["metric_code"]] = _item_view(row, known, enabled=False, configured=False)
+    if _unit_type(tx, unit_id) == "FIELD":
+        known = _field_metric_lookup()
+        items = _field_items(tx, unit_id, rows, known)
+    else:
+        known = _company_metric_lookup(tx)
+        items = {
+            code: {**_item_view(row, known), "source": "CUSTOM" if row["enabled"] else None}
+            for code, row in rows.items()
+        }
+        # 默认值里还没配过的指标，以“未开启”的状态预填，方便在页面上直接打开。
+        for row in _default_rows(tx):
+            if row["metric_code"] not in items:
+                view = _item_view(row, known, enabled=False, configured=False)
+                items[row["metric_code"]] = {**view, "source": None}
     readings = _latest_readings(tx, [unit_id], list(items))
     can_see_values = "iot.telemetry.read" in tx.permissions()
     for code, item in items.items():
@@ -465,7 +526,9 @@ def save_unit_items(tx, unit_id, body):
     def apply():
         tx.require(CONFIGURE)
         tx.resource("unit", unit_id)
-        _require_known_metrics(tx, body.items)
+        # 地块只接受土壤四项；塘口照旧（本公司可选的水质指标）
+        field = _unit_type(tx, unit_id) == "FIELD"
+        _require_known_metrics(tx, body.items, _field_metric_lookup() if field else None)
         tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-items:{tx.org}:{unit_id}",))
         current = tx.one(
             "SELECT coalesce(max(version),0) AS v FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s",
@@ -527,6 +590,34 @@ def save_unit_recipients(tx, unit_id, body):
 
 # ---------------------------------------------------------------- 总览
 
+def _add_field_defaults(tx, units, items):
+    """地块：把还没自设的国标默认项当作开启项计入 items（{unit_id: [行]}），
+    总览不再误报“还没有开启任何提醒”。"""
+    fields = [u for u in units if u.get("unit_type") == "FIELD"]
+    if not fields:
+        return
+    rows = {
+        str(r["unit_id"]): r
+        for r in tx.all(
+            """SELECT u.unit_id,u.created_at,p.soil_texture,p.field_capacity_pct,p.updated_at
+ FROM farm.production_units u LEFT JOIN farm.field_profiles p
+ ON p.organization_id=u.organization_id AND p.unit_id=u.unit_id
+ WHERE u.organization_id=%s AND u.unit_id=ANY(%s::uuid[])""",
+            (tx.org, [u["unit_id"] for u in fields]),
+        )
+    }
+    for unit in fields:
+        key = str(unit["unit_id"])
+        row = rows.get(key) or {}
+        profile = row if row.get("updated_at") is not None else None
+        configured = {r["metric_code"] for r in items.get(key, [])}
+        defaults = soil_alert_rules.default_items({**row, "organization_id": tx.org}, profile)
+        for code in defaults:
+            if code not in configured:
+                standard = {"unit_id": unit["unit_id"], "metric_code": code, "enabled": True}
+                items.setdefault(key, []).append(standard)
+
+
 def overview(tx):
     """提醒设置左侧列表：每口塘开了几项、几个人收、有什么问题。"""
     tx.require(READ)
@@ -545,6 +636,7 @@ def overview(tx):
         for r in tx.all("SELECT station_id,name FROM iot.stations WHERE organization_id=%s", (tx.org,))
     }
     known = _metric_lookup()
+    _add_field_defaults(tx, units, items)
     found = _recipient_sets(tx, ids)
     fallback = _fallback_managers_many(
         tx, [u for u in ids if not (found[str(u)]["responsible"] or found[str(u)]["manual"])]
@@ -567,10 +659,11 @@ def overview(tx):
         for row in sorted(enabled, key=lambda r: _rank(r["metric_code"])):
             state = _probe(readings.get((key, row["metric_code"]), []))[0]
             name = known.get(row["metric_code"], {}).get("name") or str(row["metric_code"])
+            place = "本地块" if unit.get("unit_type") == "FIELD" else "本塘"
             if state == "UNBOUND":
-                problems.append(f"本塘{name}探头未绑定")
+                problems.append(f"{place}{name}探头未绑定")
             elif state == "NO_DATA":
-                problems.append(f"本塘{name}没有收到可用数据")
+                problems.append(f"{place}{name}没有收到可用数据")
         result.append({
             "unit_id": unit["unit_id"],
             "name": unit["name"],

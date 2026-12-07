@@ -976,7 +976,10 @@ class AlertRecipientsSave(Command):
 
 
 AlertMeasure = Literal[
-    "AERATOR_ON", "WATER_CHANGE", "STOP_FEED", "REDUCE_FEED", "MEDICATE", "DEVICE_REPAIR", "FALSE_ALARM", "OTHER"
+    "AERATOR_ON", "WATER_CHANGE", "STOP_FEED", "REDUCE_FEED", "MEDICATE", "DEVICE_REPAIR", "FALSE_ALARM",
+    "OTHER",
+    # 四期：地块土壤、基地天气预警的措施（各自能选哪些见 alert_cases.SOIL_MEASURES / WEATHER_MEASURES）
+    "IRRIGATE", "DRAIN", "ADJUST_PH", "REINFORCE", "COLD_PROTECT", "HEAT_PROTECT",
 ]
 
 # 处理措施的中文名：后台/小程序/质量报告/大屏共用同一份（前端 alerts/api.ts 的 measureOptions 与此一致）
@@ -989,6 +992,12 @@ MEASURE_LABELS = {
     "DEVICE_REPAIR": "设备检修",
     "FALSE_ALARM": "误报",
     "OTHER": "其他",
+    "IRRIGATE": "灌溉",
+    "DRAIN": "排水",
+    "ADJUST_PH": "调节酸碱度",
+    "REINFORCE": "加固设施",
+    "COLD_PROTECT": "防寒保温",
+    "HEAT_PROTECT": "遮阳降温",
 }
 
 
