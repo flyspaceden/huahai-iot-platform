@@ -13,9 +13,10 @@
 --   已核对（2026-12-08，本机测试库执行到 099）：
 --     · farm.insurer_alert_enqueue 在 076 之后没有被重定义过（077–099 都没有改它；基线快照里没有它），
 --       库里现行 prosrc 与 076_insurer_alert_push.sql 原文逐字相同。
+--     · farm.insurer_alert_reserve 同上（076 之后没有被重定义过，现行 prosrc 与 076 原文逐字相同）。
 --     · farm.runtime_task_scopes 在 095 之后没有被重定义过（096–099 都没有改它），库里现行 prosrc 与
 --       095_ai_report_worker.sql 原文逐字相同。
---   两个函数逐字继承上述原文，只改写明的几处：
+--   三个函数逐字继承上述原文，只改写明的几处：
 --   farm.insurer_alert_enqueue(p_alert, p_purpose)
 --        塘口水质预警（kind='WATER' 且挂单元）的路径一字不改。原来“找不到这样的预警就返回 0”处，改为再看是不是本公司
 --        的基地天气预警（kind='WEATHER'），不是仍返回 0（设备预警照旧不发）。天气预警：
@@ -24,12 +25,14 @@
 --        insurer_alert_deliveries.unit_id 写这个人在这个基地里能收提醒的单元中 unit_id 最小的一个
 --        （076 的 reserve 用它复核资格；也只作跳转用）。RECOVER 照原样：取这条预警已发出 OPEN 的人
 --        （单元沿用那条 OPEN 记录的）。幂等键仍是 (alert_id, user_id, channel, purpose)。
+--   farm.insurer_alert_reserve(p_delivery, ...)  已核对：在 076 之后没有被重定义过（077–099 都没有改它），库里现行
+--        prosrc 与 076 原文逐字相同。只加一处：最后的 RETURN 之前，预警是 WEATHER 时另行返回——单元不靠
+--        alerts.unit_id（天气预警为空），改用发送记录的 unit_id 取单元名；基地名取预警 station_id 的 iot.stations.name；
+--        原有键不变（unit_id 给发送记录的单元），追加 kind、hazard，保证 alert 不为 NULL。塘口水质路径一字不改
+--        （资格复核本来就用发送记录的 unit_id）。发送文字由代码（insurer_notify.build_message，Task 6）负责。
 --   farm.runtime_task_scopes(...)   只改 evaluate 一支：在“有在用的塘 / 有开启提醒项 / 有进行中预警”之外，
 --        多“有在用的地块”或“有配了测点的气象站（farm.alert_weather_sources.observed_point_ids 非空）”。
---   两个函数的属主、SECURITY DEFINER、search_path、授权照旧（CREATE OR REPLACE 保留授权；enqueue 照 076 重申）。
---
---   未改（留给后续任务）：farm.insurer_alert_reserve 返回的 alert 信息按 alerts.unit_id 连单元取名，天气预警
---   unit_id 为空时这一项为 NULL——要让保险提醒真正发出天气预警，Task 6 改发送文字前须另行处理（见任务报告）。
+--   三个函数的属主、SECURITY DEFINER、search_path、授权照旧（CREATE OR REPLACE 保留授权；enqueue、reserve 照 076 重申）。
 --
 -- 依赖 076（enqueue 原文、insurer_alert_deliveries）、095（runtime_task_scopes 原文）、099（执行顺序）；
 -- farm.alert_weather_sources 是更早的基地天气设置建的表，此处只读；前置检查见下。不在历史投影函数指纹契约内。可重复执行。
@@ -148,6 +151,106 @@ $$;
 ALTER FUNCTION farm.insurer_alert_enqueue(uuid, text) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.insurer_alert_enqueue(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.insurer_alert_enqueue(uuid, text) TO huahai_farm_runtime;
+
+-- ── 保险提醒预约：076 原文，塘口路径一字不改，加基地天气预警的返回 ─────────────────────────
+CREATE OR REPLACE FUNCTION farm.insurer_alert_reserve(
+    p_delivery uuid, p_miniapp_appid text, p_oa_appid text, p_template_id text) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  d farm.insurer_alert_deliveries%ROWTYPE;
+  a farm.alerts%ROWTYPE;
+  reason text;
+  v_to text;
+  credit farm.insurer_alert_subscriptions%ROWTYPE;
+BEGIN
+  IF farm.company() IS NULL THEN RETURN NULL; END IF;
+  SELECT * INTO d FROM farm.insurer_alert_deliveries x
+  WHERE x.delivery_id = p_delivery AND x.organization_id = farm.company()
+    AND (x.status = 'PENDING' OR (x.status = 'FAILED' AND x.attempts < 3 AND x.next_attempt_at <= now()))
+  FOR UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT * INTO a FROM farm.alerts x WHERE x.organization_id = d.organization_id AND x.alert_id = d.alert_id;
+
+  reason := farm.insurer_alert_block_reason(d.insurer_id, d.user_id, d.unit_id);
+  IF reason IS NULL AND d.purpose IN ('OPEN', 'ESCALATE') AND a.condition <> 'ACTIVE' THEN
+    reason := 'ALERT_ENDED';
+  END IF;
+  -- 通道没配置（通知进程传 NULL）：记 NOT_CONFIGURED，不扣额度，以后不再取到
+  IF reason IS NULL AND ((d.channel = 'WECHAT_OA' AND p_oa_appid IS NULL)
+      OR (d.channel = 'MINIAPP' AND (p_miniapp_appid IS NULL OR p_template_id IS NULL))) THEN
+    reason := 'NOT_CONFIGURED';
+  END IF;
+  IF reason IS NULL AND d.channel = 'WECHAT_OA' THEN
+    SELECT b.external_id INTO v_to FROM farm.insurer_channel_bindings b
+    WHERE b.user_id = d.user_id AND b.channel = 'WECHAT_OA' AND b.appid = p_oa_appid AND b.subscribed;
+    IF v_to IS NULL THEN reason := 'NOT_BOUND'; END IF;
+  ELSIF reason IS NULL AND d.channel = 'MINIAPP' THEN
+    SELECT w.openid INTO v_to FROM farm.wechat_identities w
+    WHERE w.user_id = d.user_id AND w.appid = p_miniapp_appid
+    ORDER BY w.last_login_at DESC NULLS LAST, w.created_at DESC LIMIT 1;
+    IF v_to IS NULL THEN
+      reason := 'NOT_BOUND';
+    ELSE
+      SELECT * INTO credit FROM farm.insurer_alert_subscriptions s
+      WHERE s.user_id = d.user_id AND s.appid = p_miniapp_appid AND s.template_id = p_template_id
+        AND s.result = 'accept' AND s.available > 0
+      ORDER BY s.created_at, s.grant_id LIMIT 1
+      FOR UPDATE;
+      IF NOT FOUND THEN
+        reason := 'NO_CREDIT';
+      ELSE
+        UPDATE farm.insurer_alert_subscriptions s SET available = s.available - 1
+        WHERE s.user_id = credit.user_id AND s.grant_id = credit.grant_id AND s.template_id = credit.template_id;
+      END IF;
+    END IF;
+  END IF;
+
+  IF reason IS NOT NULL THEN
+    UPDATE farm.insurer_alert_deliveries x
+    SET status = 'SKIPPED', reason_code = reason, next_attempt_at = NULL, updated_at = now()
+    WHERE x.delivery_id = d.delivery_id;
+    RETURN jsonb_build_object('skipped', reason);
+  END IF;
+
+  UPDATE farm.insurer_alert_deliveries x
+  SET status = 'SENDING', attempts = x.attempts + 1, reason_code = NULL, next_attempt_at = NULL, updated_at = now(),
+      credit_grant_id = CASE WHEN d.channel = 'MINIAPP' THEN credit.grant_id END,
+      credit_template_id = CASE WHEN d.channel = 'MINIAPP' THEN credit.template_id END
+  WHERE x.delivery_id = d.delivery_id;
+  -- 100：基地天气预警不挂单元，不靠 alerts.unit_id 连单元：单元取发送记录里的 unit_id（资格复核和跳转用的那个），
+  -- 基地取预警的 station_id；原有键照旧（unit_id 给发送记录的单元），只追加 kind、hazard
+  IF a.kind = 'WEATHER' THEN
+    RETURN jsonb_build_object(
+      'channel', d.channel, 'purpose', d.purpose, 'to', v_to,
+      'alert', (SELECT jsonb_build_object(
+                  'alert_id', a.alert_id, 'unit_id', d.unit_id,
+                  'organization_name', o.name, 'station_name', s.name, 'unit_name', u.name,
+                  'metric_code', a.metric_code, 'severity', a.severity, 'last_value', a.last_value,
+                  'opened_at', a.opened_at, 'critical_since', a.critical_since, 'recovered_at', a.recovered_at,
+                  'kind', a.kind, 'hazard', a.hazard)
+                FROM iot.stations s
+                JOIN iot.organizations o ON o.organization_id = s.organization_id
+                LEFT JOIN farm.production_units u ON u.unit_id = d.unit_id AND u.organization_id = a.organization_id
+                WHERE s.station_id = a.station_id AND s.organization_id = a.organization_id));
+  END IF;
+  RETURN jsonb_build_object(
+    'channel', d.channel, 'purpose', d.purpose, 'to', v_to,
+    'alert', (SELECT jsonb_build_object(
+                'alert_id', a.alert_id, 'unit_id', a.unit_id,
+                'organization_name', o.name, 'station_name', s.name, 'unit_name', u.name,
+                'metric_code', a.metric_code, 'severity', a.severity, 'last_value', a.last_value,
+                'opened_at', a.opened_at, 'critical_since', a.critical_since, 'recovered_at', a.recovered_at)
+              FROM farm.production_units u
+              JOIN iot.stations s ON s.station_id = u.station_id
+              JOIN iot.organizations o ON o.organization_id = u.organization_id
+              WHERE u.unit_id = a.unit_id AND u.organization_id = a.organization_id));
+END
+$$;
+ALTER FUNCTION farm.insurer_alert_reserve(uuid, text, text, text) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.insurer_alert_reserve(uuid, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.insurer_alert_reserve(uuid, text, text, text) TO huahai_farm_runtime;
 
 -- ── 任务公司范围：095 原文，只在 evaluate 一支加地块与气象站 ──────────────────────────────
 CREATE OR REPLACE FUNCTION farm.runtime_task_scopes(p_task text,p_after_company uuid DEFAULT NULL,

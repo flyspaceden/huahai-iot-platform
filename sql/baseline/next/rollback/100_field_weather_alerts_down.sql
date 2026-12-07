@@ -1,4 +1,4 @@
--- 回退 100_field_weather_alerts：farm.insurer_alert_enqueue 还原为 076 的原文（只收塘口水质预警），
+-- 回退 100_field_weather_alerts：farm.insurer_alert_enqueue 与 farm.insurer_alert_reserve 还原为 076 的原文（只收塘口水质预警），
 -- farm.runtime_task_scopes 还原为 095 的原文（evaluate 不再挑只有地块 / 只有气象站的公司），属主与授权不变；
 -- 删唯一索引 alerts_one_active_weather，删约束 alerts_weather_check / alerts_hazard_kind_check / alerts_hazard_check
 -- 和列 farm.alerts.hazard，alerts_kind_check 同名还原为 kind IN ('WATER','DEVICE')。
@@ -7,12 +7,12 @@
 --     再把这些预警关闭并清理（发送记录引用预警，先删发送记录再删预警），然后执行本脚本；
 --   · 执行角色不能改属主为 huahai_owner 的函数和表（既不是超级用户、也不是 huahai_owner 的成员）。
 -- 回退顺序：先回代码，再执行本脚本；须先于 099 / 095 / 076 的回退。
--- 不涉及历史投影函数指纹契约。可重复执行（100 未执行时把两个函数重写为同一原文，其余为空操作）。
+-- 不涉及历史投影函数指纹契约。可重复执行（100 未执行时把三个函数重写为同一原文，其余为空操作）。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
--- 执行角色守卫：两个函数和 farm.alerts 的属主是 huahai_owner
+-- 执行角色守卫：三个函数和 farm.alerts 的属主是 huahai_owner
 DO $$
 BEGIN
   IF NOT coalesce((SELECT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = current_user), false)
@@ -38,7 +38,7 @@ BEGIN
   END IF;
 END $$;
 
--- 以下两段逐字取自 076_insurer_alert_push.sql 与 095_ai_report_worker.sql
+-- 以下三段逐字取自 076_insurer_alert_push.sql 与 095_ai_report_worker.sql
 CREATE OR REPLACE FUNCTION farm.insurer_alert_enqueue(p_alert uuid, p_purpose text) RETURNS integer
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog'
@@ -77,6 +77,89 @@ $$;
 ALTER FUNCTION farm.insurer_alert_enqueue(uuid, text) OWNER TO huahai_owner;
 REVOKE ALL ON FUNCTION farm.insurer_alert_enqueue(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.insurer_alert_enqueue(uuid, text) TO huahai_farm_runtime;
+
+CREATE OR REPLACE FUNCTION farm.insurer_alert_reserve(
+    p_delivery uuid, p_miniapp_appid text, p_oa_appid text, p_template_id text) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+  d farm.insurer_alert_deliveries%ROWTYPE;
+  a farm.alerts%ROWTYPE;
+  reason text;
+  v_to text;
+  credit farm.insurer_alert_subscriptions%ROWTYPE;
+BEGIN
+  IF farm.company() IS NULL THEN RETURN NULL; END IF;
+  SELECT * INTO d FROM farm.insurer_alert_deliveries x
+  WHERE x.delivery_id = p_delivery AND x.organization_id = farm.company()
+    AND (x.status = 'PENDING' OR (x.status = 'FAILED' AND x.attempts < 3 AND x.next_attempt_at <= now()))
+  FOR UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT * INTO a FROM farm.alerts x WHERE x.organization_id = d.organization_id AND x.alert_id = d.alert_id;
+
+  reason := farm.insurer_alert_block_reason(d.insurer_id, d.user_id, d.unit_id);
+  IF reason IS NULL AND d.purpose IN ('OPEN', 'ESCALATE') AND a.condition <> 'ACTIVE' THEN
+    reason := 'ALERT_ENDED';
+  END IF;
+  -- 通道没配置（通知进程传 NULL）：记 NOT_CONFIGURED，不扣额度，以后不再取到
+  IF reason IS NULL AND ((d.channel = 'WECHAT_OA' AND p_oa_appid IS NULL)
+      OR (d.channel = 'MINIAPP' AND (p_miniapp_appid IS NULL OR p_template_id IS NULL))) THEN
+    reason := 'NOT_CONFIGURED';
+  END IF;
+  IF reason IS NULL AND d.channel = 'WECHAT_OA' THEN
+    SELECT b.external_id INTO v_to FROM farm.insurer_channel_bindings b
+    WHERE b.user_id = d.user_id AND b.channel = 'WECHAT_OA' AND b.appid = p_oa_appid AND b.subscribed;
+    IF v_to IS NULL THEN reason := 'NOT_BOUND'; END IF;
+  ELSIF reason IS NULL AND d.channel = 'MINIAPP' THEN
+    SELECT w.openid INTO v_to FROM farm.wechat_identities w
+    WHERE w.user_id = d.user_id AND w.appid = p_miniapp_appid
+    ORDER BY w.last_login_at DESC NULLS LAST, w.created_at DESC LIMIT 1;
+    IF v_to IS NULL THEN
+      reason := 'NOT_BOUND';
+    ELSE
+      SELECT * INTO credit FROM farm.insurer_alert_subscriptions s
+      WHERE s.user_id = d.user_id AND s.appid = p_miniapp_appid AND s.template_id = p_template_id
+        AND s.result = 'accept' AND s.available > 0
+      ORDER BY s.created_at, s.grant_id LIMIT 1
+      FOR UPDATE;
+      IF NOT FOUND THEN
+        reason := 'NO_CREDIT';
+      ELSE
+        UPDATE farm.insurer_alert_subscriptions s SET available = s.available - 1
+        WHERE s.user_id = credit.user_id AND s.grant_id = credit.grant_id AND s.template_id = credit.template_id;
+      END IF;
+    END IF;
+  END IF;
+
+  IF reason IS NOT NULL THEN
+    UPDATE farm.insurer_alert_deliveries x
+    SET status = 'SKIPPED', reason_code = reason, next_attempt_at = NULL, updated_at = now()
+    WHERE x.delivery_id = d.delivery_id;
+    RETURN jsonb_build_object('skipped', reason);
+  END IF;
+
+  UPDATE farm.insurer_alert_deliveries x
+  SET status = 'SENDING', attempts = x.attempts + 1, reason_code = NULL, next_attempt_at = NULL, updated_at = now(),
+      credit_grant_id = CASE WHEN d.channel = 'MINIAPP' THEN credit.grant_id END,
+      credit_template_id = CASE WHEN d.channel = 'MINIAPP' THEN credit.template_id END
+  WHERE x.delivery_id = d.delivery_id;
+  RETURN jsonb_build_object(
+    'channel', d.channel, 'purpose', d.purpose, 'to', v_to,
+    'alert', (SELECT jsonb_build_object(
+                'alert_id', a.alert_id, 'unit_id', a.unit_id,
+                'organization_name', o.name, 'station_name', s.name, 'unit_name', u.name,
+                'metric_code', a.metric_code, 'severity', a.severity, 'last_value', a.last_value,
+                'opened_at', a.opened_at, 'critical_since', a.critical_since, 'recovered_at', a.recovered_at)
+              FROM farm.production_units u
+              JOIN iot.stations s ON s.station_id = u.station_id
+              JOIN iot.organizations o ON o.organization_id = u.organization_id
+              WHERE u.unit_id = a.unit_id AND u.organization_id = a.organization_id));
+END
+$$;
+ALTER FUNCTION farm.insurer_alert_reserve(uuid, text, text, text) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.insurer_alert_reserve(uuid, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.insurer_alert_reserve(uuid, text, text, text) TO huahai_farm_runtime;
 
 CREATE OR REPLACE FUNCTION farm.runtime_task_scopes(p_task text,p_after_company uuid DEFAULT NULL,
  p_after_station uuid DEFAULT NULL,p_limit integer DEFAULT 32)

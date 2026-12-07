@@ -136,11 +136,40 @@ def delivery_units(c, alert):
     }
 
 
+OA = "wx-oa-test"
+STEADY = ("organization_name", "station_name", "unit_name", "metric_code", "severity", "last_value")
+
+
+def bind_oa(c, user):
+    """给保险人员绑服务号（属主直接写，照 076 的 insurer_oa_bind 结果）。"""
+    c.execute(
+        "INSERT INTO farm.insurer_channel_bindings(user_id,channel,appid,external_id) "
+        "VALUES(%s,'WECHAT_OA',%s,%s)",
+        (user, OA, "oa-" + uuid4().hex[:8]),
+    )
+
+
+def reserve_oa(c, alert, purpose="OPEN"):
+    """取这条预警的服务号发送记录并预约（运行账号、公司身份），返回 reserve 的结果。"""
+    delivery = _one(
+        c,
+        "SELECT delivery_id FROM farm.insurer_alert_deliveries WHERE alert_id=%s AND channel='WECHAT_OA' "
+        "AND purpose=%s",
+        (alert, purpose),
+    )
+    c.execute("SET LOCAL ROLE huahai_farm_runtime")
+    c.execute("SELECT set_config('farm.organization_id',%s,true)", (c.farm.org,))
+    try:
+        return _one(c, "SELECT farm.insurer_alert_reserve(%s,NULL,%s,NULL)", (delivery, OA))
+    finally:
+        _owner(c)
+
+
 def pond_water_enqueue_result(c):
     """同一口塘、同一个授权了它的保险人员：一条水质预警 OPEN 后 RECOVER 的结果（保存点里做，结束撤回）。"""
     with c.transaction(force_rollback=True):
         pond = c.farm.units[0]
-        _insurer(c, [pond])
+        bind_oa(c, _insurer(c, [pond]))
         alert = str(
             _one(
                 c,
@@ -153,8 +182,16 @@ def pond_water_enqueue_result(c):
         )
         opened = call_enqueue(c, alert, "OPEN")
         again = call_enqueue(c, alert, "OPEN")
+        reserved = reserve_oa(c, alert)
+        assert reserved["alert"]["alert_id"] == alert and reserved["alert"]["unit_id"] == pond
+        reserve = (
+            reserved["channel"],
+            reserved["purpose"],
+            sorted(reserved["alert"]),
+            {k: reserved["alert"][k] for k in STEADY},
+        )
         c.execute(
-            "UPDATE farm.insurer_alert_deliveries SET status='SENT' WHERE alert_id=%s AND channel='MINIAPP'",
+            "UPDATE farm.insurer_alert_deliveries SET status='SENT' WHERE alert_id=%s AND purpose='OPEN'",
             (alert,),
         )
         recovered = call_enqueue(c, alert, "RECOVER")
@@ -171,7 +208,7 @@ def pond_water_enqueue_result(c):
             "WHERE alert_id=%s ORDER BY channel,purpose",
             (pond, alert),
         ).fetchall()
-        return opened, again, recovered, call_enqueue(c, device, "OPEN"), rows
+        return opened, again, recovered, call_enqueue(c, device, "OPEN"), rows, reserve
 
 
 def _enable(c, org):
@@ -277,6 +314,27 @@ def test_weather_enqueue_picks_smallest_unit_and_recover_goes_to_sent_open(tx):
     ).fetchall() == [(user, units[0])]
 
 
+def test_reserve_weather_alert_returns_base_name_and_hazard(tx):
+    run_migration(tx, UP)
+    station = make_station(tx)
+    unit = make_unit(tx, "FIELD", station=station)
+    bind_oa(tx, grant_alerts(tx, units=[unit]))
+    alert = insert_alert(tx, kind="WEATHER", station=station, hazard="WIND", metric_code=41104)
+    assert call_enqueue(tx, alert, "OPEN") == 2
+    got = reserve_oa(tx, alert)
+    assert (got["channel"], got["purpose"]) == ("WECHAT_OA", "OPEN") and got["alert"] is not None
+    names = tx.execute(
+        "SELECT s.name,u.name FROM farm.production_units u JOIN iot.stations s USING(station_id) "
+        "WHERE u.unit_id=%s",
+        (unit,),
+    ).fetchone()
+    a = got["alert"]
+    assert (a["alert_id"], a["unit_id"], a["kind"], a["hazard"]) == (alert, unit, "WEATHER", "WIND")
+    assert (
+        (a["station_name"], a["unit_name"]) == names and a["organization_name"] and a["metric_code"] == 41104
+    )
+
+
 def test_pond_water_enqueue_unchanged(tx):
     before = pond_water_enqueue_result(tx)  # 迁移前后对同一条塘口预警的结果一致
     run_migration(tx, UP)
@@ -331,6 +389,10 @@ def test_round_trip_and_refuse_rollback_with_weather_rows(tx):
     assert _body_of(tx, "farm.insurer_alert_enqueue(uuid,text)") == _original(
         "sql/baseline/next/076_insurer_alert_push.sql",
         "CREATE OR REPLACE FUNCTION farm.insurer_alert_enqueue(",
+    )
+    assert _body_of(tx, "farm.insurer_alert_reserve(uuid,text,text,text)") == _original(
+        "sql/baseline/next/076_insurer_alert_push.sql",
+        "CREATE OR REPLACE FUNCTION farm.insurer_alert_reserve(",
     )
     assert _body_of(tx, "farm.runtime_task_scopes(text,uuid,uuid,integer)") == _original(
         "sql/baseline/next/095_ai_report_worker.sql", "CREATE OR REPLACE FUNCTION farm.runtime_task_scopes("
