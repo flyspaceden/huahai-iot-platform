@@ -39,7 +39,7 @@ log = logging.getLogger(__name__)
 READ = "iot.alerts.read"
 HANDLE = "iot.alerts.handle"  # 认领、处理、备注
 STATUSES = ("active", "handling", "ended")
-KINDS = ("WATER", "DEVICE")
+KINDS = ("WATER", "DEVICE", "WEATHER")
 SERIES_WINDOW = timedelta(hours=2)
 SERIES_BUCKETS = 24
 DEVICE_NAME = "设备离线"
@@ -55,6 +55,20 @@ SUGGESTIONS = {
     41304: "复测土壤酸碱度，必要时调节",
 }
 DEVICE_SUGGESTION = "检查网关供电和网络，必要时报修"
+# 基地天气预警（四期 C2）：按灾害给建议，不出现“设备”字样
+WEATHER_SUGGESTIONS = {
+    "RAIN": "疏通沟渠及时排水，检查棚架和塘埂",
+    "WIND": "加固棚架、支架和覆盖物，暂停高处作业",
+    "HEAT": "遮阳降温，早晚补水，避开正午作业",
+    "COLD": "覆盖保温或熏烟防寒，关注夜间最低气温",
+}
+# 关闭原因（farm.alerts.closed_reason）的中文
+CLOSE_REASONS = {
+    "RULE_CHANGED": "因修改提醒设置关闭",
+    "DEVICE_RETIRED": "盒子已拆回或报废",
+    "CROP_LINE_ENDED": "作物低温线已不适用",
+    "WEATHER_SOURCE_REMOVED": "基地气象站已取消",
+}
 # 发送前取消（alert_delivery 写入 reason_code + 中文 reason）：不是“没有可用通知方式”。按 reason_code 判断，改文案不影响。
 CANCELLED = {
     "ALERT_ENDED": "预警已结束",
@@ -120,9 +134,11 @@ def case_lock(connect_factory, organization_id, alert_id=None, *, exclusive=Fals
         connection.close()
 
 
-def suggestion(kind, metric_code):
+def suggestion(kind, metric_code, hazard=None):
     if kind == "DEVICE":
         return DEVICE_SUGGESTION
+    if kind == "WEATHER":
+        return WEATHER_SUGGESTIONS.get(hazard or "", DEFAULT_SUGGESTION)
     return SUGGESTIONS.get(metric_code, DEFAULT_SUGGESTION)
 
 
@@ -135,14 +151,25 @@ def display_state(row):
 
 
 def _visible(tx):
-    """能看到这条预警的范围：有塘的按塘范围；没有塘的只给全公司范围的人。"""
+    """能看到这条预警的范围：有塘的按塘范围；没有塘的只给全公司范围的人。
+
+    基地天气预警（四期，不挂单元）：能看这个基地里任意一个在用单元的人都能看；全公司范围的人照旧都能看。
+    """
     scope, params = tx.scope_sql("unit", "u")
-    everywhere = getattr(tx, "iam_stations", None) is None and (
-        tx.is_company_permission_owner() or tx.membership()["scope_mode"] == "ALL_COMPANY"
+    base_scope, base_params = tx.scope_sql("unit", "wu")
+    everywhere = str(
+        getattr(tx, "iam_stations", None) is None
+        and (tx.is_company_permission_owner() or tx.membership()["scope_mode"] == "ALL_COMPANY")
+    ).upper()
+    weather = (
+        "(a.kind='WEATHER' AND (" + everywhere + " OR EXISTS(SELECT 1 FROM farm.production_units wu"
+        " WHERE wu.organization_id=a.organization_id AND wu.station_id=a.station_id AND wu.status='ACTIVE'"
+        f" AND ({base_scope}))))"
     )
     return (
-        f"((u.unit_id IS NOT NULL AND ({scope})) OR (a.unit_id IS NULL AND {str(everywhere).upper()}))",
-        params,
+        f"((u.unit_id IS NOT NULL AND ({scope}))"
+        f" OR (a.unit_id IS NULL AND a.kind<>'WEATHER' AND {everywhere}) OR {weather})",
+        [*params, *base_params],
     )
 
 
@@ -162,9 +189,16 @@ def _same(user_id, mine):
     return mine is not None and user_id is not None and str(user_id) == mine
 
 
+def _title(row):
+    from .alert_view import type_label  # alert_view 引用本模块，这里延迟导入
+
+    return type_label(row["kind"], row.get("unit_type"), row.get("hazard"))
+
+
 def _view(row, metrics, now, actor=None):
     meta = metrics.get(row["metric_code"], {})
     mine = str(actor) if actor is not None else None
+    measured = row["kind"] in ("WATER", "WEATHER")  # 天气预警也有指标名和单位，不显示成“设备离线”
     end = row["recovered_at"] or row.get("closed_at") or (now if row["condition"] == "ACTIVE" else None)
     return {
         "alert_id": row["alert_id"],
@@ -177,10 +211,10 @@ def _view(row, metrics, now, actor=None):
         "unit_type": row.get("unit_type"),
         "hazard": row.get("hazard"),
         "metric_code": row["metric_code"],
-        "metric_name": (meta.get("name") or str(row["metric_code"]))
-        if row["kind"] == "WATER"
-        else DEVICE_NAME,
-        "unit": meta.get("unit") if row["kind"] == "WATER" else None,
+        # 标题（列表、详情、提醒、报告共用）：水质预警 / 土壤预警 / 暴雨·大风·高温·低温预警 / 设备离线
+        "title": _title(row),
+        "metric_name": (meta.get("name") or str(row["metric_code"])) if measured else DEVICE_NAME,
+        "unit": meta.get("unit") if measured else None,
         "severity": row["severity"],
         "condition": row["condition"],
         "handling": row["handling"],
@@ -190,6 +224,9 @@ def _view(row, metrics, now, actor=None):
         "threshold_text": row["threshold_text"],
         "opened_at": row["opened_at"],
         "recovered_at": row["recovered_at"],
+        "closed_reason_text": CLOSE_REASONS.get(row.get("closed_reason") or "")
+        if row["condition"] == "CLOSED"
+        else None,
         "duration_minutes": max(0, int((end - row["opened_at"]).total_seconds() // 60)) if end else None,
         "claimed_by_name": row["claimed_by_name"],
         "claimed_at": row["claimed_at"],
@@ -258,13 +295,13 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
         fail("VALIDATION_FAILED", "预警类型无效", 422)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
         fail("VALIDATION_FAILED", "分页大小必须在1至200之间", 422)
-    if unit_id is not None:
-        tx.resource("unit", unit_id)
+    unit = tx.resource("unit", unit_id) if unit_id is not None else None
     visible, params = _visible(tx)
     where, args = ["a.organization_id=%s", visible], [tx.org, *params]
-    if unit_id is not None:
-        where.append("a.unit_id=%s")
-        args.append(unit_id)
+    if unit is not None:
+        # 按单元筛：同时列出这个单元所在基地的天气预警
+        where.append("(a.unit_id=%s OR (a.kind='WEATHER' AND a.station_id=%s))")
+        args += [unit_id, unit["station_id"]]
     if kind is not None:
         where.append("a.kind=%s")
         args.append(kind)
@@ -402,7 +439,7 @@ def _detail(tx, row):
         ],
         "no_channel_users": no_channel,
         "series": _series(tx, row, now),
-        "suggestion": suggestion(row["kind"], row["metric_code"]),
+        "suggestion": suggestion(row["kind"], row["metric_code"], row.get("hazard")),
     }
 
 
@@ -494,6 +531,31 @@ def _photos(tx, photo_ids, unit_id):
     return device_board.photos_for_unit(tx, photo_ids, unit_id, "这条预警的处理凭证")
 
 
+def _base_photos(tx, photo_ids, station_id):
+    """天气预警（不挂单元）的处理凭证：照片必须归到这个基地里的单元（同公司；没归单元的不收）。"""
+    seen = list(dict.fromkeys(str(p) for p in photo_ids))
+    for photo_id in seen:
+        try:
+            photo = tx.photo(photo_id)
+        except FarmError as error:
+            if error.status in {403, 404}:
+                fail("PHOTO_INVALID", "照片不存在或当前账号不能查看", 422)
+            raise
+        photo_unit = photo.get("unit_id")
+        if photo_unit is None:
+            fail("PHOTO_INVALID", "照片没有归到这个基地的塘或地块，不能作为这条预警的处理凭证", 422)
+        same = tx.one(
+            "SELECT 1 AS x FROM farm.production_units"
+            " WHERE organization_id=%s AND unit_id=%s AND station_id=%s",
+            (tx.org, photo_unit, station_id),
+        )
+        if not same:
+            fail("PHOTO_INVALID", "照片属于其他基地，不能作为这条预警的处理凭证", 422)
+        if photo.get("operation") == "VOID":
+            fail("PHOTO_INVALID", "照片已作废，不能作为这条预警的处理凭证", 422)
+    return seen
+
+
 # 设备离线预警不能选水质措施（开增氧机、换水等）
 DEVICE_MEASURES = frozenset({"DEVICE_REPAIR", "FALSE_ALARM", "OTHER"})
 # 四期“数据约定 C3”：地块土壤预警、基地天气预警各自能选的措施（塘口水质预警不校验，和原来一样）
@@ -577,7 +639,10 @@ def handle(tx, alert_id, body):
             fail("MEASURE_NOT_ALLOWED", "设备离线预警只能选择“设备检修”“误报”或“其他”", 422)
         _check_measures(row, measures)
         note = (body.note or "").strip() or None
-        photos = _photos(tx, body.photo_ids, row["unit_id"])
+        if row["kind"] == "WEATHER":
+            photos = _base_photos(tx, body.photo_ids, row["station_id"])
+        else:
+            photos = _photos(tx, body.photo_ids, row["unit_id"])
         order = _repair_order(tx, row, measures, note) if body.create_work_order else None
         payload = {k: v for k, v in (order or {}).items() if k == "work_order_id"} or None
         if payload and order.get("reused"):

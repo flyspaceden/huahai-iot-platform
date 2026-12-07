@@ -113,6 +113,26 @@ SOIL_ALERT_DROUGHT = (50, 40)
 # 默认线要持续越线这么多分钟才报（沿用塘口“持续若干分钟”的判断）
 SOIL_ALERT_SUSTAIN_MINUTES = 60
 
+# 基地天气预警的线（四期“数据约定 C2”；评价器 weather_alert_rules 用，能复用上面的常量就直接引用）。
+# 用户 2026-12-07 定：暴雨看近 24 小时雨量 ≥ 50 mm，大风按 8 级（瞬时风速 ≥ 17.2 m/s），高温 ≥ 35 ℃，
+# 低温按作物定线。
+# 严重档（建造者代定）：≥ 100 mm（大暴雨）、≥ 24.5 m/s（10 级）、圣女果低于 0.0 ℃（中霜冻）；高温没有严重档。
+_RAIN_LOWER = dict((name, lower) for lower, name in RAIN_GRADES)
+RAIN_ALERT = (_RAIN_LOWER["暴雨"], _RAIN_LOWER["大暴雨"])  # (50.0, 100.0) mm，GB/T 28592-2012
+WIND_ALERT_LEVELS = (8, 10)
+# (17.2, 24.5) m/s，GB/T 28591-2012
+WIND_ALERT = tuple(dict(WIND_GRADES)[level] for level in WIND_ALERT_LEVELS)
+HEAT_ALERT = HOT_DAY  # 35 ℃，QX/T 595-2021
+COLD_ALERT_MONTHS = CROP_COLD_MONTHS  # 荔枝、龙眼只在北京时间 11 月到次年 3 月判断
+# 荔枝、龙眼的低温线（≤ 5.0 ℃）与各自的标准编号
+COLD_ALERT_LINES = {crop: line for crop, (line, _code, _name) in CROP_COLD.items()}
+# 圣女果（QX/T 88-2008 番茄）：(≤ 1.0 ℃ 轻霜冻 → 预警线, 低于 0.0 ℃ 中霜冻 → 严重线)，全年判断
+TOMATO_ALERT = (TOMATO_FROST[0][1], TOMATO_FROST[0][0])
+COLD_ALERT_STANDARDS = {
+    **{crop: code for crop, (_line, code, _name) in CROP_COLD.items()},
+    TOMATO_CROP: "QX/T 88-2008",
+}
+
 # 依据标准：键 → (标准编号, 标准名称)
 STANDARDS = {
     "RAIN": ("GB/T 28592-2012", "降水量等级"),

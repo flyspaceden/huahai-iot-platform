@@ -1543,7 +1543,7 @@ RETURNING *""",
         organization_id: UUID,
         status: Literal["active", "handling", "ended"] = "active",
         unit_id: UUID | None = None,
-        kind: Literal["WATER", "DEVICE"] | None = None,
+        kind: Literal["WATER", "DEVICE", "WEATHER"] | None = None,
         limit: int = 50,
         cursor: str | None = None,
     ):

@@ -8,6 +8,9 @@
 
 计时一律按读数自带的采集时间（observed_at），不按评价时的墙钟；同一条读数重复出现不推进任何计时。
 
+基地天气（四期 C2）：每轮末尾调 weather_alert_rules.evaluate_stations，暴雨 / 大风 / 高温 / 作物低温，
+挂基地不挂单元。
+
 地块（四期 C1）：在用的地块每轮都评价（国标 pH 线所有地块都有），提醒项 = 自设行合并国标默认线
 （soil_alert_rules.merge），只认设备上报的读数；说明文字按项的来源加“自设线：”或国标等级后缀。塘口的判断不变。
 """
@@ -22,7 +25,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import soil_alert_rules
+from . import soil_alert_rules, weather_alert_rules
 from .repository import FarmError
 
 LOGGER = logging.getLogger(__name__)
@@ -621,6 +624,8 @@ def evaluate(tx, *, now=None, interval_seconds=None):
         "device_opened": 0,
         "device_recovered": 0,
         "failed_units": 0,
+        "weather_opened": 0,
+        "weather_recovered": 0,
     }
     scope, params = tx.scope_sql("unit", "u")
     units = tx.all(
@@ -674,6 +679,8 @@ def evaluate(tx, *, now=None, interval_seconds=None):
                 entry["units"][unit_id] = unit["station_id"]
                 entry["watched_since"] = min(entry["watched_since"], watched_since)
     _evaluate_devices(tx, gateways, enabled_units, untouched_units, scope, params, now, counts)
+    # 四期 C2：基地天气预警（每个基地一个保存点，出错只跳过这个基地，计入 failed_units）
+    weather_alert_rules.evaluate_stations(tx, now, counts)
     if counts["failed_units"] and not counts["units"]:
         # 尝试的塘全部失败：这一轮不能算“在监测”，不记心跳，大屏/总览随后显示监测中断（STALE）。
         LOGGER.error(
