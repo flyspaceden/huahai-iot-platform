@@ -2741,13 +2741,13 @@ SQL
 - 回退前没存名单：大屏幕账号属于哪家保险公司已无从得知，只能在后台给每家保险公司**新建**大屏幕账号（用新的登录名，旧登录名仍被占用）；旧账号保持停用。
 - 恢复后核对：`SELECT admin_rpc.insurer_screen_identity(<admin_user_id>)` 的 `kind` 为 `DISPLAY`、`insurer` 不为空（以 `huahai_admin_login` 调用）；屏幕登录后进保险大屏。
 
-### 16.10 AI 分析报告（094–096）：承保基地 AI 分析报告第 1 期（2026-12-05，未上线）
+### 16.10 AI 分析报告（094–096）：承保基地 AI 分析报告第 1 期（2026-12-05，2026-12-07 已上线）
 
 平台管理员在保险授权里填“保险期”；任务 `ai-reports` 按保险期给每个基地自动出月报 / 季报 / 年报（保险公司版、养殖公司版两份 PDF）；
 保险公司在保险大屏 / 小程序里看和下载（数据种类“报告和检测资料”管）；平台按公司开通后，养殖公司能看公司版。
 设计 `docs/plans/INSURER_CROP_AI_REPORT_DESIGN_20261204.md`，计划 `docs/plans/INSURER_AI_REPORT_PHASE1_PLAN_20261205.md`。
 
-**本节全部是给运维人员的步骤，没有在任何服务器上做过。** 凡是碰服务器的步骤（备份、执行迁移、换代码、装服务、改 nginx、改开关、上传小程序）
+**2026-12-07 已按本节在生产执行**（16.10–16.12 一次上线，记录见 `docs/operations/deploy-history.md`）。以后照本节操作时，凡是碰服务器的步骤（备份、执行迁移、换代码、装服务、改 nginx、改开关、上传小程序）
 都是 L2 动作：每一步执行前都要用户明确同意。命令里的库名、路径照前面各节的写法，真实地址、密码不写进本文件。
 
 | 迁移 | 内容 | 回退 |
@@ -2964,7 +2964,7 @@ SQL
   （测试只认本地专用库名，所以“另一个库”的做法是从 093 状态的模板库 `createdb -T` 重建）。都在本机 `127.0.0.1`，不连线上。
 - 不依赖数据库的部分：`uv run --extra dev pytest tests/farm/test_insurer_catalog.py tests/farm/test_alert_nginx_routes.py tests/farm/test_report_runtime_candidate_lock.py -q`。
 
-### 16.11 地块底座（097–099）：承保基地 AI 分析报告第 2 期（2026-12-05，未上线）
+### 16.11 地块底座（097–099）：承保基地 AI 分析报告第 2 期（2026-12-05，2026-12-07 已上线）
 
 种植基地的地块（代码里是 `FIELD`）有了档案（作物、土壤质地、田间持水量）、能登记盒子和土壤探头、能看土壤四项读数；
 基地气象站的七项实测（含“近 24 小时雨量”）在公司侧和保险侧都能看；平台后台加“作物管理”页（全平台一份作物清单）；
@@ -2972,7 +2972,7 @@ SQL
 设计 `docs/plans/INSURER_CROP_AI_REPORT_DESIGN_20261204.md`，计划 `docs/plans/INSURER_FIELD_BASE_PHASE2_PLAN_20261205.md`
 （作物清单按 `docs/plans/INSURER_FIELD_CROPS_ADDENDUM_20261205.md`），验收 `docs/plans/INSURER_FIELD_BASE_PHASE2_ACCEPTANCE_20261205.md`。
 
-**本节全部是给运维人员的步骤，没有在任何服务器上做过。** 备份、执行迁移、换代码、改 nginx、上传小程序都是 L2 动作，每一步执行前都要用户明确同意。
+**2026-12-07 已按本节在生产执行**（16.10–16.12 一次上线，记录见 `docs/operations/deploy-history.md`）。以后照本节操作时，备份、执行迁移、换代码、改 nginx、上传小程序都是 L2 动作，每一步执行前都要用户明确同意。
 
 | 迁移 | 内容 | 回退 |
 |---|---|---|
@@ -3110,13 +3110,13 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('far
 - 接口测试和贯通测试 `tests/farm/test_field_base_end_to_end_postgres.py` 要求 097、098、099 **已提交**在库里。两种要求相反，分两个库跑。
 - 命令：`PYTHONPATH=.:tests/admin uv run --extra dev --extra documents pytest tests/farm/test_field_base_end_to_end_postgres.py -q -p no:cacheprovider`。
 
-### 16.12 氮磷钾化验值：承保基地 AI 分析报告第 3 期（2026-12-05，未上线）
+### 16.12 氮磷钾化验值：承保基地 AI 分析报告第 3 期（2026-12-05，2026-12-07 已上线）
 
 平台管理员在后台“检测资料”里上传土壤化验单、样本选对应的地块后，系统从化验单里认出碱解氮、有效磷、速效钾三项（单位 mg/kg），
 按全国第二次土壤普查养分分级给出分级和方向性提示；养殖公司的地块详情、保险大屏 / 小程序的地块（“报告和检测资料”这一类）、AI 分析报告里都有。
 设计同上，计划 `docs/plans/INSURER_SOIL_NUTRIENTS_PHASE3_PLAN_20261205.md`，验收 `docs/plans/INSURER_SOIL_NUTRIENTS_PHASE3_ACCEPTANCE_20261205.md`。
 
-**本节全部是给运维人员的步骤，没有在任何服务器上做过。** 换代码、改 nginx、上传小程序都是 L2 动作，每一步执行前都要用户明确同意。
+**2026-12-07 已按本节在生产执行**（16.10–16.12 一次上线，记录见 `docs/operations/deploy-history.md`）。以后照本节操作时，换代码、改 nginx、上传小程序都是 L2 动作，每一步执行前都要用户明确同意。
 
 #### 16.12.1 上线顺序
 
@@ -3530,7 +3530,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<农事接口域名>/api/iot/f
 | `090_kb_recognition.sql` | 四张表 `farm.kb_recognition_jobs` / `kb_recognition_images` / `kb_recognition_reviews` / `model_usage_records`（FORCE RLS，运行角色无表权限）；上传用途加 `KB_RECOGNITION`；建任务、读取、判断、照片可见函数 | `rollback/090_kb_recognition_down.sql`（**有数据安全闸**，见 18.6） |
 | `092_kb_recognition_queue.sql` | 识别进程的认领 `farm.kb_recognition_claim`、状态迁移 `farm.kb_recognition_transition`（同一事务写用量）、导出读取 `farm.kb_recognition_export_rows` | `rollback/092_kb_recognition_queue_down.sql`（只删三个函数，不动数据） |
 | `091_kb_recognition_permissions.sql` | 两个权限项“AI 识别病虫害”（`kb_recognition.create`）、“判断识别结果”（`kb_recognition.review`）及职责默认；系统任务账号显式拒绝这两项 | `rollback/091_kb_recognition_permissions_down.sql`（只删权限，不碰识别数据） |
-| `093_kb_recognition_koi.sql`（未上线，见 18.9） | 品种加「锦鲤」`koi`：品种 CHECK 加 `koi`；`farm.kb_recognition_create` / `farm.kb_recognition_retry` 只在锦鲤公司（`farm.company_business_type() = 'KOI'`）放行 `koi`，否则 `KB_RECOGNITION_SPECIES_INVALID`；签名、授权不变 | `rollback/093_kb_recognition_koi_down.sql`（**库里已有锦鲤识别记录就拒绝回退**，数据不动，见 18.9） |
+| `093_kb_recognition_koi.sql`（2026-12-06 已上线，见 18.9） | 品种加「锦鲤」`koi`：品种 CHECK 加 `koi`；`farm.kb_recognition_create` / `farm.kb_recognition_retry` 只在锦鲤公司（`farm.company_business_type() = 'KOI'`）放行 `koi`，否则 `KB_RECOGNITION_SPECIES_INVALID`；签名、授权不变 | `rollback/093_kb_recognition_koi_down.sql`（**库里已有锦鲤识别记录就拒绝回退**，数据不动，见 18.9） |
 
 全部可重复执行。
 
@@ -3725,7 +3725,7 @@ sudo -u huahai-iot-admin bash -c 'set -a; . /etc/huahai-iot-admin/farm-common.en
 
 **导出物含客户照片**：只经加密渠道取走，不发群、不进仓库；**用完立即删除**服务器上的导出目录（`sudo rm -rf /var/lib/huahai-iot-admin/kb-export-<日期>`）和取走的副本。
 
-### 18.9 加锦鲤品种（093，未上线）
+### 18.9 加锦鲤品种（093，2026-12-06 已上线）
 
 识别品种加「锦鲤」（键 `koi`），只给锦鲤公司。设计 `docs/plans/KB_AI_RECOGNITION_KOI_DESIGN_20261206.md`，计划 `docs/plans/KB_AI_RECOGNITION_KOI_PLAN_20261206.md`。
 执行迁移、换代码、上传小程序前都要用户明确同意（L2）。不动识别开关、不改 nginx、不换模型。

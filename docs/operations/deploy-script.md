@@ -216,7 +216,7 @@ chown root:root /var/www/huahai-iot-admin/dist/api/index.html; chmod 644 /var/ww
 
 ## 可选单元（`OPTIONAL_UNITS`）
 
-`deploy.py` 里除了 10 个必选单元（`UNITS`），还有可选单元，目前有 `huahai-farm-koi-scoring`（锦鲤品相评分，`docs/DEPLOYMENT.md` 第 17 节）和 `huahai-farm-kb-recognition`（知识库拍照 AI 识别，`docs/DEPLOYMENT.md` 对应章节）。可选单元**从不作为发布或回滚的闸门**：
+`deploy.py` 里除了 10 个必选单元（`UNITS`），还有可选单元，目前有 `huahai-farm-koi-scoring`（锦鲤品相评分，`docs/DEPLOYMENT.md` 第 17 节）、`huahai-farm-kb-recognition`（知识库拍照 AI 识别，`docs/DEPLOYMENT.md` 对应章节）和 `huahai-farm-ai-reports`（承保基地 AI 分析报告，`docs/DEPLOYMENT.md` 16.10）。可选单元**从不作为发布或回滚的闸门**：
 
 - 探测时用 `systemctl cat` 看它装没装。没装，或 drop-in 目录里还没有发布类 drop-in：当它不存在，照常发布，`check` 照常通过。
 - 装了且有 drop-in：和别的单元一样写新 drop-in、记进清单、回滚时一起删（drop-in 个数按实际清单算）。
