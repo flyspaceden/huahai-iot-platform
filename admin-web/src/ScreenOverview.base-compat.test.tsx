@@ -249,7 +249,7 @@ it('shows ingested data before automatic publication instead of substituting dem
 })
 
 it('keeps the original five stats and binds remote imagery to the current base through switches and late replies', async () => {
-  const bases = [{status:'ACTIVE', station_id: 'own', station_name: '永兴基地', slug: 'own', published_revision_id: 'r' }, {status:'ACTIVE', station_id: 'maoming', station_name: '茂名基地', slug: 'maoming', published_revision_id: 'r' }, {status:'ACTIVE', station_id: 'none', station_name: '无遥感基地', slug: 'none', published_revision_id: 'r' }]
+  const bases = [{status:'ACTIVE', station_id: 'own', station_name: '示例基地', slug: 'own', published_revision_id: 'r' }, {status:'ACTIVE', station_id: 'maoming', station_name: '茂名基地', slug: 'maoming', published_revision_id: 'r' }, {status:'ACTIVE', station_id: 'none', station_name: '无遥感基地', slug: 'none', published_revision_id: 'r' }]
   const remote = (station_id: string, name: string) => ({ dataset_id: station_id, station_id, name, version: 'v1', observed_at: '2026-10-10T03:11:53Z', water_area_mu: 5.4, water_area_m2: 3600, bbox_wgs84: [111.85, 21.68, 111.95, 21.78], image_size: [100, 100], candidate_count: 1, valid_area_pct: 90.8, source: 'Sentinel-2 L2A', analysis_pixel_m: 20, association: 'TEMPORARY', ownership_status: 'UNCONFIRMED', conclusions: ['候选待核验'], credit: 'Copernicus' })
   const own = remote('own', '平冈样区'), maoming = remote('maoming', '电白样区')
   const detail = (summary: ReturnType<typeof remote>) => ({ ...summary, image_url: `/api/iot/admin/v1/remote-sensing/${summary.dataset_id}/image`, features: [{ id: 'water', label: summary.station_id, path: 'M10,10L30,10L30,30Z', area_m2: 3600, area_mu: 5.4 }], method: {} })

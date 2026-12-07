@@ -8,7 +8,7 @@ vi.mock('../api', () => ({ adminApi: { mode: 'api', read, changePassword: vi.fn(
 beforeEach(() => { read.mockReset(); resetTopbarContext() })
 
 const openAccount = async () => { fireEvent.click(await screen.findByRole('button', { name: '我的账号' })) }
-const mount = () => render(<AdminTopbar user={{ displayName: '张建国' }} context="海丰水产" platformAdmin={false} onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
+const mount = () => render(<AdminTopbar user={{ displayName: '示例负责人' }} context="海丰水产" platformAdmin={false} onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
 
 it('短信开通的账号在“我的账号”里显示“设置新密码”，打开设置登录密码', async () => {
   read.mockImplementation(async (path: string) => path === '/me' ? { password_settable: true } : { items: [] })

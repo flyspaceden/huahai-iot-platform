@@ -37,7 +37,7 @@ vi.mock('../SensorOnboardingWorkspace', async () => {
 })
 
 const user = { userId: 'u-1', displayName: '安装员', roles: ['STATION_OPERATOR'] } as unknown as AuthenticatedUser
-const base = { station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' }
+const base = { station_id: 'st-1', station_code: 'S1', name: '示例基地', organization_id: 'org-1', status: 'ACTIVE' }
 const template = { template_id: 't1', version: 1, source_ref: '', blocks: [{ block_id: 'b', function: 3, start: 0, count: 2 }], outputs: [{ channel_key: 'do', metric_code: 41206, unit: 'mg/L', block_id: 'b', register_offset: 0, data_type: 'f32', byte_order: 'ABCD', scale: 1, offset: 0, reject_negative: false }] }
 const device = (asset: string, address: number, channel: string) => ({ asset_id: asset, point_id: 'p1', bus_id: 'rs485-1', modbus_address: address, interval_seconds: 60, enabled: true, template, channels: [{ channel_id: channel, channel_key: 'do', binding_revision: 1, enabled: true }] })
 const config = { node_id: 'n', buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [device('a1', 1, 'c1'), device('a2', 2, 'c2')] }
@@ -298,7 +298,7 @@ it('公司按设备中心带来的公司预填（多家公司时），仍可改'
   render(<AddProbeGuide user={user} companyId="org-2" />)
   const company = await screen.findByLabelText('公司')
   await waitFor(() => expect(company).toHaveValue('org-2'))
-  expect(within(screen.getByLabelText(/^基地/)).queryByRole('option', { name: '永兴基地' })).not.toBeInTheDocument()
+  expect(within(screen.getByLabelText(/^基地/)).queryByRole('option', { name: '示例基地' })).not.toBeInTheDocument()
   fireEvent.change(company, { target: { value: 'org-1' } })
   expect(company).toHaveValue('org-1')
 })
@@ -358,7 +358,7 @@ function DirectTopbar({ page }: { page: 'add-box' | 'add-probe' }) {
 it('直接打开加探头（平台管理员，只带 company_id 与无效 unit_id）：补读公司名，下拉与顶栏显示名称不显示编号片段；去掉残留的 unit_id', async () => {
   resetCompanyNames()
   adminRead.mockImplementation(async (path: string) => {
-    if (path === '/organizations/org-1') return { organization_id: 'org-1', name: '永兴水产' }
+    if (path === '/organizations/org-1') return { organization_id: 'org-1', name: '示例养殖合作社' }
     if (path === '/organizations/org-2') return { organization_id: 'org-2', name: '河口水产' }
     return { items: [] }
   })
@@ -591,7 +591,7 @@ it('收到数据后点“下一步：确认收到数据”不再记进度；离�
 
 it('从“查看为什么没数据”转去加探头：本机还留着另一台盒子的进度时先问，不悄悄覆盖', async () => {
   writeProbeProgress('u-1', 'org-1', { stage: 'probes', at: Date.now(), probe: { step: 3, modelName: '溶氧探头' },
-    ctx: { base: { id: 'st-1', code: 'S1', name: '永兴基地', organizationId: 'org-1', status: 'ACTIVE' }, unitId: 'u1', unitName: '1号塘', gatewayId: 'gw-9', gatewayName: '9号盒子' } })
+    ctx: { base: { id: 'st-1', code: 'S1', name: '示例基地', organizationId: 'org-1', status: 'ACTIVE' }, unitId: 'u1', unitName: '1号塘', gatewayId: 'gw-9', gatewayName: '9号盒子' } })
   render(<AddProbeGuide user={user} preset={{ mode: 'check', stationId: 'st-1', unitId: 'u1', gatewayId: 'gw-1' }} />)
   fireEvent.click(await screen.findByRole('button', { name: '上一步：加探头' }))
   const card = await resumeCard()

@@ -244,7 +244,7 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
   ]
   const P = 'POND', F = 'FIELD'
   const options: Record<string, GrantOptions> = {
-    'demo-hh': { organization: { id: 'demo-hh', name: '华海公司' }, stations: [{ station_id: 'yx', name: '永兴基地', units: [
+    'demo-hh': { organization: { id: 'demo-hh', name: '华海公司' }, stations: [{ station_id: 'yx', name: '示例基地', units: [
       { unit_id: 'yx1', name: '1 号塘', code: 'YX-01', unit_type: P }, { unit_id: 'yx2', name: '2 号塘', code: 'YX-02', unit_type: P },
       { unit_id: 'yx3', name: '3 号塘', code: 'YX-03', unit_type: P }, { unit_id: 'yx4', name: '4 号塘', code: 'YX-04', unit_type: P },
       { unit_id: 'yxf1', name: '东 1 号地块', code: 'YX-F1', unit_type: F }] }] },
@@ -273,7 +273,7 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
     { grant_id: 'dg2', insurer_id: 'demo-a', revoked: false, version: 1, body: { organization_id: 'demo-hh', scope: { mode: 'UNITS', station_ids: [], unit_ids: ['yxf1'] }, categories: [...BASIC], valid_from: '2026-11-17', valid_until: '2027-11-16', note: '种植险 示范' } },
     { grant_id: 'dg3', insurer_id: 'demo-b', revoked: false, version: 1, body: { organization_id: 'demo-x', scope: { mode: 'STATIONS', station_ids: ['y', 'z'], unit_ids: [] }, categories: ['PROFILE', 'READINGS', 'DEVICES', 'ALERTS', 'RECORDS', 'PHOTOS', 'DOCUMENTS', 'WEATHER'], valid_from: '2026-11-20', valid_until: '2026-12-20', note: '' } },
   ]
-  // 演示用的 AI 分析报告（只给 dg1 的永兴基地）：第 1 个月已生成，第 2 个月没有数据
+  // 演示用的 AI 分析报告（只给 dg1 的示例基地）：第 1 个月已生成，第 2 个月没有数据
   const reports: Array<AiReport & { insurer_id: string }> = [
     { insurer_id: 'demo-a', report_id: 'dr2', grant_id: 'dg1', organization_name: options['demo-hh'].organization.name, station_name: options['demo-hh'].stations[0].name, kind: 'MONTH', index: 2, period_start: '2026-10-17', period_end: '2026-11-16',
       state: 'EMPTY', latest_version: null, generated_at: null, job_status: 'SUCCEEDED', job_error: null, has_company_version: false },

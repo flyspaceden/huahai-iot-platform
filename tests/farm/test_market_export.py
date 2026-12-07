@@ -69,9 +69,9 @@ def test_window_chunks_resume_merge():
 
 
 REGISTRY = {"company_name": "华海公司", "bases": [{
-    "code": "yx", "name": "阳江永兴基地", "province": "广东省", "city": "阳江市", "district": "",
+    "code": "yx", "name": "示例基地", "province": "广东省", "city": "阳江市", "district": "",
     "address": "某路 1 号", "lat": 21.75, "lng": 111.85, "ponds": [{
-        "code": "yx-00", "name": "永兴 0 号塘", "unit_id": "U1", "area_value": 5, "area_unit": "亩",
+        "code": "yx-00", "name": "示例 0 号塘", "unit_id": "U1", "area_value": 5, "area_unit": "亩",
         "readings": [
             {"key": "r1", "label": "溶解氧 · 1 号探头", "metric_name": "溶解氧", "unit": "mg/L",
              "gateway_id": "G1", "channel_id": "c1", "metric_code": 41206},
@@ -432,7 +432,7 @@ def test_failed_reading_keeps_previous_points_trimmed_to_window(tmp_path, monkey
 def two_ponds():
     registry = json.loads(json.dumps(REGISTRY))
     second = json.loads(json.dumps(registry["bases"][0]["ponds"][0]))
-    second.update(code="yx-01", name="永兴 1 号塘", unit_id="U2")
+    second.update(code="yx-01", name="示例 1 号塘", unit_id="U2")
     registry["bases"][0]["ponds"].append(second)
     return registry
 

@@ -125,7 +125,7 @@ describe('真实管理 API adapter', () => {
   it('映射已入库V2通道而不伪造旧sensor_id或可更正事件',async()=>{
     const data:Record<string,unknown>={
       '/organizations':[{organization_id:'org-v2',name:'华海'}],
-      '/stations':[{station_id:'base-v2',station_code:'YJ-V2',organization_id:'org-v2',name:'永兴'}],
+      '/stations':[{station_id:'base-v2',station_code:'YJ-V2',organization_id:'org-v2',name:'示例基地'}],
       '/metrics':[{code:41206,name:'溶解氧',unit:'mg/L'}],
       '/telemetry/latest':[{telemetry_id:'channel-event',station_id:'base-v2',sensor_id:null,gateway_id:'gw-v2',channel_id:'do-v2',point_name:'鱼塘东侧',bus_id:'rs485-1',modbus_address:1,metric_code:41206,observed_at:'2026-10-04T05:35:00Z',original:{value_text:'4.19',source_type:'DEVICE'},correction_eligible:false}],
     }

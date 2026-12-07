@@ -22,7 +22,7 @@ function mount(options: { kind?: string; handler?: Handler } = {}) {
     return { ok: true }
   })
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
-  admin.read.mockResolvedValue({ items: [{ user_id: 'u1', display_name: '张建国', phone_masked: '+86138****0000', wechat_bound: true, status: 'ACTIVE' }] })
+  admin.read.mockResolvedValue({ items: [{ user_id: 'u1', display_name: '示例负责人', phone_masked: '+86138****0000', wechat_bound: true, status: 'ACTIVE' }] })
   render(<CompanySettingsPage />)
   return calls
 }
@@ -38,32 +38,32 @@ it('超管：公司名称只读；关掉公开申请开关时带版本保存', a
   const patch = calls.find(([path, method]) => method === 'PATCH' && path.endsWith('/directory-settings'))!
   expect(patch[0]).toBe('/organizations/o/directory-settings')
   expect(patch[2]).toMatchObject({ expected_version: 4, public_join_enabled: false, client_command_id: expect.any(String) })
-  expect(within(screen.getByRole('list', { name: '超级管理员名单' })).getByText('张建国')).toBeVisible()
+  expect(within(screen.getByRole('list', { name: '超级管理员名单' })).getByText('示例负责人')).toBeVisible()
 })
 
 it('开关被别人刚改过：提示是谁改的并显示最新值', async () => {
   let reads = 0
   mount({ handler: (path, method) => {
     if (path.endsWith('/directory-settings') && method === 'PATCH') return new FarmRequestError('VERSION_CONFLICT', '版本冲突', 409)
-    if (path.endsWith('/directory-settings') && method === 'GET') { reads += 1; return { organization_id: 'o', public_join_enabled: reads === 1, public_summary: '', version: 4 + reads, updated_by_name: '李卫东' } }
+    if (path.endsWith('/directory-settings') && method === 'GET') { reads += 1; return { organization_id: 'o', public_join_enabled: reads === 1, public_summary: '', version: 4 + reads, updated_by_name: '示例成员乙' } }
   } })
   const toggle = await screen.findByRole('switch', { name: '允许在小程序里搜索到本公司并申请加入' })
   fireEvent.click(toggle)
-  expect(await screen.findByRole('alert')).toHaveTextContent('这个设置刚被李卫东改过，已显示最新的设置。')
+  expect(await screen.findByRole('alert')).toHaveTextContent('这个设置刚被示例成员乙改过，已显示最新的设置。')
   expect(screen.getByRole('switch', { name: '允许在小程序里搜索到本公司并申请加入' })).toHaveAttribute('aria-checked', 'false')
 })
 
 it('添加超级管理员：姓名、手机号两项，提交到后台接口并带操作编号', async () => {
   mount()
-  admin.mutate.mockResolvedValue({ user_id: 'u2', display_name: '陈海', phone_masked: '+86139****1111', reused: false })
+  admin.mutate.mockResolvedValue({ user_id: 'u2', display_name: '示例成员丙', phone_masked: '+86139****1111', reused: false })
   const card = (await screen.findByRole('heading', { name: '超级管理员' })).closest('section')!
   fireEvent.click(within(card).getByRole('button', { name: '添加' }))
   const drawer = within(await screen.findByRole('dialog', { name: '超级管理员 · 海丰水产' }))
-  fireEvent.change(drawer.getByLabelText('姓名'), { target: { value: '陈海' } })
+  fireEvent.change(drawer.getByLabelText('姓名'), { target: { value: '示例成员丙' } })
   fireEvent.change(drawer.getByLabelText('手机号'), { target: { value: '13911111111' } })
   fireEvent.click(drawer.getByRole('button', { name: '添加' }))
-  expect(await drawer.findByText('陈海 已添加为超级管理员')).toBeVisible()
-  expect(admin.mutate).toHaveBeenCalledWith('/organizations/o/super-admins', 'POST', { name: '陈海', phone: '13911111111' }, { idempotencyKey: expect.any(String) })
+  expect(await drawer.findByText('示例成员丙 已添加为超级管理员')).toBeVisible()
+  expect(admin.mutate).toHaveBeenCalledWith('/organizations/o/super-admins', 'POST', { name: '示例成员丙', phone: '13911111111' }, { idempotencyKey: expect.any(String) })
 })
 
 it('场长打开公司设置：只说明由公司超级管理员修改，不读设置', async () => {

@@ -11,7 +11,7 @@ vi.mock('../api', () => ({ adminApi: { mode: 'api', read, mutate } }))
 const insurer: Insurer = { insurer_id: 'i1', name: '保险公司甲', status: 'ACTIVE', note: '', version: 1, member_count: 0, grant_count: 1, unit_count: 2, next_expiry: '2027-11-16', next_expiry_in_days: 352 }
 const options: GrantOptions = {
   organization: { id: 'o1', name: '华海公司' },
-  stations: [{ station_id: 's1', name: '永兴基地', units: [
+  stations: [{ station_id: 's1', name: '示例基地', units: [
     { unit_id: 'u1', name: '1 号塘', code: 'P1', unit_type: 'POND' }, { unit_id: 'u2', name: '2 号塘', code: 'P2', unit_type: 'POND' },
     { unit_id: 'u3', name: '3 号塘', code: 'P3', unit_type: 'POND' }, { unit_id: 'u4', name: '4 号塘', code: 'P4', unit_type: 'POND' },
   ] }],
@@ -19,8 +19,8 @@ const options: GrantOptions = {
 const grant: Grant = {
   grant_id: 'g1', organization: { id: 'o1', name: '华海公司' },
   scope: { mode: 'UNITS', stations: [], units: [
-    { unit_id: 'u3', name: '3 号塘', unit_type: 'POND', station_id: 's1', station_name: '永兴基地' },
-    { unit_id: 'u4', name: '4 号塘', unit_type: 'POND', station_id: 's1', station_name: '永兴基地' },
+    { unit_id: 'u3', name: '3 号塘', unit_type: 'POND', station_id: 's1', station_name: '示例基地' },
+    { unit_id: 'u4', name: '4 号塘', unit_type: 'POND', station_id: 's1', station_name: '示例基地' },
   ] },
   categories: BUILTIN_CATALOG.categories.map(item => item.code), valid_from: '2026-11-17', valid_until: '2027-11-16',
   state: 'ACTIVE', expires_in_days: 352, note: '对虾养殖险', version: 3,
@@ -81,7 +81,7 @@ it('新建授权提交的字段正确', async () => {
   fireEvent.click(within(drawer).getByRole('checkbox', { name: '4 号塘' }))
   fireEvent.click(within(drawer).getByRole('button', { name: /^承保核验/ }))
   fireEvent.click(within(drawer).getByRole('switch', { name: '预警' }))
-  expect(within(drawer).getByText(/保险公司甲 可以看 华海公司 的 永兴基地：3 号塘、4 号塘；数据：承保核验，另加：预警；/)).toBeVisible()
+  expect(within(drawer).getByText(/保险公司甲 可以看 华海公司 的 示例基地：3 号塘、4 号塘；数据：承保核验，另加：预警；/)).toBeVisible()
   await act(async () => { fireEvent.click(within(drawer).getByRole('button', { name: '保存授权' })) })
   expect(mutate).toHaveBeenCalledTimes(1)
   const [path, method, body, opts] = mutate.mock.calls[0]
@@ -157,7 +157,7 @@ it('人员表显示提醒状态', async () => {
   expect(within(rowOf('周主任')).queryByRole('button', { name: /提醒/ })).not.toBeInTheDocument()
 })
 
-const stale: Grant = { ...grant, scope: { ...grant.scope, units: [...grant.scope.units, { unit_id: 'u9', name: '9 号塘', unit_type: 'POND', station_id: 's1', station_name: '永兴基地' }] } }
+const stale: Grant = { ...grant, scope: { ...grant.scope, units: [...grant.scope.units, { unit_id: 'u9', name: '9 号塘', unit_type: 'POND', station_id: 's1', station_name: '示例基地' }] } }
 
 it('含停用塘的授权延期一年：原范围原样提交，unit_ids 仍含停用的那口', async () => {
   serve([stale])
@@ -182,9 +182,9 @@ it('修改抽屉：原授权里停用的塘显示“（已停用）”并勾着�
   const drawer = await screen.findByRole('dialog', { name: '修改授权 · 保险公司甲' })
   const stopped = await within(drawer).findByRole('checkbox', { name: '9 号塘（已停用）' })
   expect(stopped).toBeChecked()
-  expect(within(drawer).getByText(/永兴基地：3 号塘、4 号塘、9 号塘（已停用）；/)).toBeVisible()
+  expect(within(drawer).getByText(/示例基地：3 号塘、4 号塘、9 号塘（已停用）；/)).toBeVisible()
   fireEvent.click(stopped)
-  expect(within(drawer).getByText(/永兴基地：3 号塘、4 号塘；/)).toBeVisible()
+  expect(within(drawer).getByText(/示例基地：3 号塘、4 号塘；/)).toBeVisible()
   await act(async () => { fireEvent.click(within(drawer).getByRole('button', { name: '保存授权' })) })
   const [path, method, body] = mutate.mock.calls[0]
   expect([path, method]).toEqual(['/insurers/i1/grants/g1', 'PATCH'])

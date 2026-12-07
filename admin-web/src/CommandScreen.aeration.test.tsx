@@ -14,13 +14,13 @@ vi.mock('./AquaticFeedKnowledge', () => ({ FeedKnowledgeWorkspace: () => <p>营�
 vi.mock('./ScreenLunarCalendar', () => ({ default: () => null }))
 
 const id = fixtures.high.station_id
-const stations = [{ station_id: id, station_name: '阳江永兴水产', source_type: 'DEVICE' },
+const stations = [{ station_id: id, station_name: '示例基地', source_type: 'DEVICE' },
   { station_id: 'another-base', station_name: '其他基地', source_type: 'DEVICE' }]
 afterEach(() => { vi.useRealTimers() })
 
 it('opens aeration advice on demand and clears it immediately on base navigation', async () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date(fixtures.high.generated_at))
-  const view = render(<CommandScreen scope="base" title="阳江永兴" stations={stations} selectedId={id} data={null} />)
+  const view = render(<CommandScreen scope="base" title="示例基地" stations={stations} selectedId={id} data={null} />)
   await act(async () => {})
   expect(screen.queryByRole('heading', { name: '现在建议开5台' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '增氧／投喂建议' }))

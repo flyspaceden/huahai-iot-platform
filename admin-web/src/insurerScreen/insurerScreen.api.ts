@@ -201,7 +201,7 @@ const DEMO_UNITS = [
   { unit_id: 'demo-u5', name: '1 号塘', code: 'P1', unit_type: 'POND', station: 1, categories: ['PROFILE', 'READINGS'] as Category[], status: null, offline: null, shape: null, dissolved: '7.0' },
 ]
 const DEMO_STATIONS = [
-  { organization: { id: 'demo-o1', name: '华海公司' }, station: { station_id: 'demo-s1', name: '永兴基地' } },
+  { organization: { id: 'demo-o1', name: '华海公司' }, station: { station_id: 'demo-s1', name: '示例基地' } },
   { organization: { id: 'demo-o2', name: '南沙水产' }, station: { station_id: 'demo-s2', name: '万顷沙基地' } },
 ]
 function demoSeries(range: SeriesRange, base: number): RawSeriesPoint[] {
@@ -231,7 +231,7 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
       return answer({ items: DEMO_UNITS.filter(u => u.station === index).map(u => ({ unit_id: u.unit_id, name: u.name, unit_type: u.unit_type, geometry: u.shape ? { shape: u.shape, coordinate_system: 'GCJ02' } : null })) })
     }
     if (path === '/insurer/alerts') return answer({ more: false, items: [{
-      alert_id: 'demo-a1', unit_id: 'demo-u1', unit_name: '3 号塘', station_name: '永兴基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
+      alert_id: 'demo-a1', unit_id: 'demo-u1', unit_name: '3 号塘', station_name: '示例基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
       severity: 'WARNING', condition: 'ACTIVE', handling: 'CLAIMED', display_state: 'CLAIMED', last_value: '3.1', peak_value: '2.8',
       opened_at: iso(now - 2 * HOUR), recovered_at: null, duration_minutes: 120,
     }] })
@@ -283,7 +283,7 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
     }] : [] })
     match = /^\/alerts\/([^/]+)$/.exec(rest)
     if (match) return answer({
-      alert_id: 'demo-a1', unit_id: u.unit_id, unit_name: u.name, station_name: '永兴基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
+      alert_id: 'demo-a1', unit_id: u.unit_id, unit_name: u.name, station_name: '示例基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
       severity: 'WARNING', condition: 'ACTIVE', handling: 'CLAIMED', display_state: 'CLAIMED', last_value: '3.1', peak_value: '2.8',
       opened_at: iso(now - 2 * HOUR), recovered_at: null, duration_minutes: 120, series: demoSeries('24h', 4),
     } satisfies Omit<AlertDetail, 'series'> & { series: RawSeriesPoint[] })

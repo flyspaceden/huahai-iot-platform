@@ -210,7 +210,7 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     const options = {
       kind: 'TRANSFER', source_id: 's1', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }, { kind: 'GATEWAY', id: 'g1', version: 5 }],
       source: { config_revision: 7, current_installation: { gateway_id: 'g1' } },
-      units: [{ unit_id: 'u1', station_id: 's1', station_name: '永兴', name: '1号塘', code: '1' }, { unit_id: 'u2', station_id: 's1', station_name: '永兴', name: '2号塘', code: '2' }, { unit_id: 'u9', station_id: 's9', station_name: '别的基地', name: '外基地塘', code: '9' }],
+      units: [{ unit_id: 'u1', station_id: 's1', station_name: '示例基地', name: '1号塘', code: '1' }, { unit_id: 'u2', station_id: 's1', station_name: '示例基地', name: '2号塘', code: '2' }, { unit_id: 'u9', station_id: 's9', station_name: '别的基地', name: '外基地塘', code: '9' }],
       gateways: [{ gateway_id: 'g1', name: '1号盒', version: 5, config_revision: 7, buses: [{ bus_id: 'rs485-1' }], current_deployment: { unit_id: 'u1' } },
         { gateway_id: 'g3', name: '2号塘盒子', version: 3, config_revision: 4, buses: [{ bus_id: 'rs485-1' }], current_deployment: { unit_id: 'u2' } }],
     }
@@ -248,7 +248,7 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
 
   it('探头换塘：目标塘没有盒子时提示先加盒子；接口错误码给出可读说明', async () => {
     const options = { kind: 'TRANSFER', source_id: 's1', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }], source: { config_revision: 7, current_installation: { gateway_id: 'g1' } },
-      units: [{ unit_id: 'u2', station_id: 's1', station_name: '永兴', name: '2号塘', code: '2' }, { unit_id: 'u3', station_id: 's1', station_name: '永兴', name: '3号塘', code: '3' }],
+      units: [{ unit_id: 'u2', station_id: 's1', station_name: '示例基地', name: '2号塘', code: '2' }, { unit_id: 'u3', station_id: 's1', station_name: '示例基地', name: '3号塘', code: '3' }],
       gateways: [{ gateway_id: 'g3', name: '2号塘盒子', version: 3, config_revision: 4, buses: [{ bus_id: 'rs485-1' }], current_deployment: { unit_id: 'u2' } }] }
     mountBoard([sensor({})], (path, method) => {
       if (path.includes('/collection/options?')) return options
@@ -508,7 +508,7 @@ describe('盒子换塘：探头跟着盒子走；不跟着走的先留在原塘�
 
 it('探头换塘：设备清单给了现在的总线与地址时预填', async () => {
   const options = { kind: 'TRANSFER', source_id: 's1', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }], source: { config_revision: 7, current_installation: { gateway_id: 'g1' } },
-    units: [{ unit_id: 'u2', station_id: 's1', station_name: '永兴', name: '2号塘', code: '2' }],
+    units: [{ unit_id: 'u2', station_id: 's1', station_name: '示例基地', name: '2号塘', code: '2' }],
     gateways: [{ gateway_id: 'g3', name: '2号塘盒子', version: 3, config_revision: 4, buses: [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }], current_deployment: { unit_id: 'u2' } }] }
   const probe = device({ kind: 'SENSOR', kind_label: '探头', device_id: 's1', name: '溶氧探头', can_move: false, address: 7, bus_id: 'rs485-2', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }] })
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
@@ -530,7 +530,7 @@ it('探头换塘：设备清单给了现在的总线与地址时预填', async (
 
 it('探头换塘：结果不明时锁住表单，只能按原内容重试（沿用原操作编号）；明确被拒后解锁', async () => {
   const options = { kind: 'TRANSFER', source_id: 's1', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }], source: { config_revision: 7, current_installation: { gateway_id: 'g1' } },
-    units: [{ unit_id: 'u2', station_id: 's1', station_name: '永兴', name: '2号塘', code: '2' }],
+    units: [{ unit_id: 'u2', station_id: 's1', station_name: '示例基地', name: '2号塘', code: '2' }],
     gateways: [{ gateway_id: 'g3', name: '2号塘盒子', version: 3, config_revision: 4, buses: [{ bus_id: 'rs485-1' }], current_deployment: { unit_id: 'u2' } }] }
   const probe = device({ kind: 'SENSOR', kind_label: '探头', device_id: 's1', name: '溶氧探头', can_move: false, address: 7, bus_id: 'rs485-1', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }] })
   const bodies: Array<Record<string, unknown>> = []
@@ -672,7 +672,7 @@ describe('筛选与按盒子归组', () => {
     window.history.replaceState(null, '', '/?workspace=devices' + search)
     vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
       if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '华海' }], has_more: false, next_cursor: null }
-      if (path.endsWith('/bootstrap')) return { member: { permissions: ['collection.read', 'collection.deploy'] }, units: [], stations: [{ station_id: 's1', name: '永兴基地' }, { station_id: 's2', name: '河口' }] }
+      if (path.endsWith('/bootstrap')) return { member: { permissions: ['collection.read', 'collection.deploy'] }, units: [], stations: [{ station_id: 's1', name: '示例基地' }, { station_id: 's2', name: '河口' }] }
       if (path.endsWith('/device-board')) return { ...board, items }
       return { items: [] }
     })
@@ -686,7 +686,7 @@ describe('筛选与按盒子归组', () => {
 
   it('探头归到所在盒子下，卡片按塘口分组；未安装的按基地归组，没有基地的归“未分配基地”', async () => {
     await mountFilters()
-    expect(headings()).toEqual(['永兴基地 · 2号塘', '永兴基地 · 1号塘', '河口 · 3号塘', '永兴基地 · 未安装', '未分配基地'])
+    expect(headings()).toEqual(['示例基地 · 2号塘', '示例基地 · 1号塘', '河口 · 3号塘', '示例基地 · 未安装', '未分配基地'])
     const probes = screen.getByRole('list', { name: '盒子 · 1号盒上的探头' })
     expect(within(probes).getAllByRole('group').map(g => g.getAttribute('aria-label'))).toEqual(['探头 · 溶氧探头 · 地址3', '探头 · 气象站 · 地址6'])
   })

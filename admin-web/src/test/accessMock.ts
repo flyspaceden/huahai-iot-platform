@@ -3,8 +3,8 @@
 // 不进入生产构建（本地入口本身不在构建入口里）。
 import type { AdminSnapshot } from '../types'
 
-const LONG_COMPANY = '阳江永兴水产养殖专业合作社（东区高位池与育苗车间联合运营公司）'
-const LONG_STATION = '永兴基地东区高位养殖区（含三号育苗车间与循环水处理站）'
+const LONG_COMPANY = '示例养殖合作社（东区高位池与育苗车间联合运营公司）'
+const LONG_STATION = '示例基地东区高位养殖区（含三号育苗车间与循环水处理站）'
 const LONG_NAME = '欧阳·买买提江·司马长风（东区夜班技术负责人）'
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
 
@@ -43,12 +43,12 @@ const roles = ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'INSPECT
 const managedCompanies = [
   { organization_id: 'org-1', name: LONG_COMPANY, status: 'ACTIVE', version: 3, credit_subject_ref: 'CR-91440300MA5F000X', source_type: 'ADMIN_MANAGED', management_summary: { permission_owners: [{ user_id: 'u-1', display_name: LONG_NAME, identity_kind: 'PHONE' }, { user_id: 'u-2', display_name: '王师傅', identity_kind: 'WECHAT' }], active_member_count: 128, station_count: 12, public_join_enabled: true } },
   { organization_id: 'org-2', name: '河口试验站', status: 'INACTIVE', version: 1, source_type: 'ADMIN_MANAGED', management_summary: { permission_owners: [], active_member_count: 0, station_count: 0, public_join_enabled: false } },
-  { organization_id: 'org-3', name: '永兴镇水产服务中心', status: 'ACTIVE', version: 2, source_type: 'ADMIN_MANAGED', management_summary: { permission_owners: [], active_member_count: 3, station_count: 1, public_join_enabled: false } },
+  { organization_id: 'org-3', name: '示例镇水产服务中心', status: 'ACTIVE', version: 2, source_type: 'ADMIN_MANAGED', management_summary: { permission_owners: [], active_member_count: 3, station_count: 1, public_join_enabled: false } },
 ]
 
 /** 运营总览样张：超长基地名、混合网关状态、待审批与需关注事项。 */
 export const overviewSnapshot = {
-  organizations: [{ id: 'org-1', name: LONG_COMPANY, status: 'ACTIVE', version: 3, source: 'ADMIN_MANAGED' }, { id: 'org-2', name: '河口试验站', status: 'INACTIVE', version: 1, source: 'ADMIN_MANAGED' }, { id: 'org-3', name: '永兴镇水产服务中心', status: 'ACTIVE', version: 2, source: 'ADMIN_MANAGED' }],
+  organizations: [{ id: 'org-1', name: LONG_COMPANY, status: 'ACTIVE', version: 3, source: 'ADMIN_MANAGED' }, { id: 'org-2', name: '河口试验站', status: 'INACTIVE', version: 1, source: 'ADMIN_MANAGED' }, { id: 'org-3', name: '示例镇水产服务中心', status: 'ACTIVE', version: 2, source: 'ADMIN_MANAGED' }],
   stations: [{ id: 'st-1', code: 'YX-E-2026-HIGH-POND-CLUSTER-03', name: LONG_STATION, organization: LONG_COMPANY, organizationId: 'org-1', status: 'ACTIVE', source: 'DEVICE', freshness: '3 分钟前更新（最近一次上报 2026-11-18 09:42:17）', gatewayCount: 6, sensorCount: 48 }],
   gateways: [{ code: 'gw-1', status: '正常' }, { code: 'gw-2', status: '正常' }, { code: 'gw-3', status: '已隔离' }],
   sensors: [{ code: 's-1', name: '东区三号高位养殖塘溶解氧传感器（底层 1.5 米处）', status: '需关注', calibration: '标定已过期 41 天，读数可能偏高，请尽快安排现场复核' }],

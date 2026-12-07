@@ -10,7 +10,7 @@ import { BADGE_FIRST_MS, useAlertBadge } from './useAlertBadge'
 import { FARM_COMPANY_EVENT } from '../pondBoard/useFarmCompany'
 
 const row = (over: Partial<AlertRow>): AlertRow => ({
-  alert_id: 'a1', unit_id: 'u1', unit_name: '1号塘', unit_code: null, station_name: '永兴基地', kind: 'WATER', metric_code: 41206,
+  alert_id: 'a1', unit_id: 'u1', unit_name: '1号塘', unit_code: null, station_name: '示例基地', kind: 'WATER', metric_code: 41206,
   metric_name: '溶解氧', unit: 'mg/L', severity: 'WARNING', condition: 'ACTIVE', handling: 'NONE', display_state: 'OPEN',
   last_value: '3.6', peak_value: '3.4', threshold_text: '低于预警下限 4', opened_at: '2026-11-18T03:00:00Z', recovered_at: null,
   duration_minutes: 12, claimed_by_name: null, claimed_at: null, handled_by_name: null, handled_at: null,

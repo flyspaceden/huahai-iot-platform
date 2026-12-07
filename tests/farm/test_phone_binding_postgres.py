@@ -102,7 +102,7 @@ def identity_ids(openid):
             "SELECT identity_id FROM farm.wechat_identities WHERE openid=%s", (openid,)).fetchall()]
 
 
-def verify_phone(client, sender, phone, name="王小明"):
+def verify_phone(client, sender, phone, name="示例成员甲"):
     sent = client.post(PREFIX + "/me/phone/codes", json={"phone": phone})
     assert sent.status_code == 200, sent.text
     return client.post(PREFIX + "/me/phone", json={
@@ -130,10 +130,10 @@ def test_bind_phone_with_sms_once(phone_app):
     assert sent.status_code == 200, sent.text
     code = sender.sent[-1]["code"]
     bound = client.post(PREFIX + "/me/phone", json={
-        "phone": phone, "challenge_id": sent.json()["data"]["challenge_id"], "code": code, "display_name": "王小明"})
+        "phone": phone, "challenge_id": sent.json()["data"]["challenge_id"], "code": code, "display_name": "示例成员甲"})
     assert bound.status_code == 200, bound.text
     status = client.get(PREFIX + "/me/phone").json()["data"]
-    assert status["binding_required"] is False and status["display_name"] == "王小明"
+    assert status["binding_required"] is False and status["display_name"] == "示例成员甲"
     assert status["phone"].endswith(phone[-4:]) and "****" in status["phone"]
 
 

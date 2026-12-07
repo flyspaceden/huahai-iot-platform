@@ -3,9 +3,9 @@
 // 不进入生产构建（本地入口本身也不在构建入口里）。
 
 const ORG = 'org-mock-1'
-const LONG_COMPANY = '阳江永兴水产养殖专业合作社（东区高位池与育苗车间联合运营公司）'
-const LONG_STATION = '永兴基地东区高位养殖区（含三号育苗车间与循环水处理站）'
-const LONG_POND = '永兴基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）'
+const LONG_COMPANY = '示例养殖合作社（东区高位池与育苗车间联合运营公司）'
+const LONG_STATION = '示例基地东区高位养殖区（含三号育苗车间与循环水处理站）'
+const LONG_POND = '示例基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）'
 const LONG_PERSON = '王师傅（东区夜班值班长，兼管三号育苗车间与循环水处理站）'
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
 

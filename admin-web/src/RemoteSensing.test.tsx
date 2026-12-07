@@ -72,9 +72,9 @@ it('keeps the acquisition date while showing the independent server check and it
 it('refreshes check status in an open popup without fetching the unchanged image or losing the candidate selection', async()=>{
   const read=vi.spyOn(adminApi,'read').mockResolvedValue(detail)
   const base={...summary,automatic_refresh:true,last_checked_at:'2026-10-15T01:30:00Z',next_check_at:'2026-10-20T01:30:00Z',update_status:'NO_USABLE_IMAGE',update_message:'保留上一期影像。'}
-  const view=render(<RemoteSensingDialog summary={base} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  const view=render(<RemoteSensingDialog summary={base} stationName="示例基地" onClose={()=>{}}/>)
   fireEvent.click(await screen.findByRole('button',{name:'查看候选 PG-025，水面 5.4 亩'}))
-  view.rerender(<RemoteSensingDialog summary={{...base,update_status:'FAILED',update_message:'检查失败，保留原影像，稍后自动重试。'}} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  view.rerender(<RemoteSensingDialog summary={{...base,update_status:'FAILED',update_message:'检查失败，保留原影像，稍后自动重试。'}} stationName="示例基地" onClose={()=>{}}/>)
   expect(screen.getByText('检查失败，保留原影像，稍后自动重试。')).toBeInTheDocument()
   expect(screen.getByRole('heading',{name:'候选 PG-025'})).toBeInTheDocument()
   expect(document.querySelector('svg image')).toHaveAttribute('href',detail.image_url)
@@ -84,7 +84,7 @@ it('refreshes check status in an open popup without fetching the unchanged image
 it('shows real image date, candidate details and explicit unassessed water quality', async () => {
   vi.spyOn(adminApi,'read').mockResolvedValue(detail)
   const close=vi.fn()
-  render(<RemoteSensingDialog summary={summary} stationName="阳江永兴水产" onClose={close}/>)
+  render(<RemoteSensingDialog summary={summary} stationName="示例基地" onClose={close}/>)
   const water=await screen.findByRole('button',{name:'查看候选 PG-025，水面 5.4 亩'})
   fireEvent.keyDown(water,{key:'Enter'})
   expect(screen.getByRole('heading',{name:'候选 PG-025'})).toBeInTheDocument()
@@ -96,7 +96,7 @@ it('shows real image date, candidate details and explicit unassessed water quali
 
 it('fails closed when an API result belongs to another dataset or image resource', async () => {
   vi.spyOn(adminApi,'read').mockResolvedValue({...detail,station_id:'other',image_url:'https://example.com/image.webp'})
-  render(<RemoteSensingDialog summary={summary} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  render(<RemoteSensingDialog summary={summary} stationName="示例基地" onClose={()=>{}}/>)
   await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('当前账号已无查看权限'))
   expect(document.querySelector('svg image')).toBeNull()
   expect(screen.queryByRole('button',{name:/查看候选/})).not.toBeInTheDocument()
@@ -104,7 +104,7 @@ it('fails closed when an API result belongs to another dataset or image resource
 
 it('does not show an old dataset while a new selection is loading', async () => {
   const read=vi.spyOn(adminApi,'read').mockResolvedValueOnce(detail).mockImplementationOnce(()=>new Promise(()=>{}))
-  const view=render(<RemoteSensingDialog summary={summary} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  const view=render(<RemoteSensingDialog summary={summary} stationName="示例基地" onClose={()=>{}}/>)
   await screen.findByRole('button',{name:/查看候选/})
   view.rerender(<RemoteSensingDialog summary={{...summary,dataset_id:'maoming',station_id:'maoming'}} stationName="茂名基地" onClose={()=>{}}/>)
   expect(screen.queryByRole('button',{name:/查看候选/})).not.toBeInTheDocument()
@@ -120,7 +120,7 @@ it('switches water screening with the selected candidate and clears values for i
     {...detail.features[0],area_m2:19600,water_quality:{core_pixels:25,chlorophyll:estimated,turbidity:{...estimated,value:.02}}},
     {...detail.features[0],id:'water-26',label:'PG-026',water_quality:{core_pixels:0,chlorophyll:insufficient,turbidity:insufficient}}
   ]})
-  render(<RemoteSensingDialog summary={{...summary,candidate_count:2}} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  render(<RemoteSensingDialog summary={{...summary,candidate_count:2}} stationName="示例基地" onClose={()=>{}}/>)
   const select=await screen.findByRole('combobox',{name:'选择候选塘面'})
   fireEvent.change(select,{target:{value:'water-25'}})
   const panel=within(screen.getByRole('region',{name:'水质遥感初筛'}))
@@ -133,7 +133,7 @@ it('switches water screening with the selected candidate and clears values for i
 it('removes private remote content after role expiry even when base IDs stay unchanged', async () => {
   vi.useFakeTimers()
   vi.spyOn(adminApi,'read').mockResolvedValueOnce({items:[summary]}).mockResolvedValueOnce(detail).mockResolvedValueOnce({items:[]})
-  function ProtectedView(){const catalog=useRemoteCatalog(true,'unchanged-base-ids');return <><span data-testid="remote-light">{catalog.items.length?'on':'off'}</span><RemoteSensingDialog summary={catalog.items[0]} stationName="永兴" onClose={()=>{}}/></>}
+  function ProtectedView(){const catalog=useRemoteCatalog(true,'unchanged-base-ids');return <><span data-testid="remote-light">{catalog.items.length?'on':'off'}</span><RemoteSensingDialog summary={catalog.items[0]} stationName="示例基地" onClose={()=>{}}/></>}
   render(<ProtectedView/>)
   await act(async()=>{await Promise.resolve();await Promise.resolve()})
   expect(screen.getByTestId('remote-light')).toHaveTextContent('on')
@@ -210,7 +210,7 @@ it('does not reuse a catalog across a changed path or a disabled reader', async 
 it('pans the full image, places the legend outside it and locates a selected edge candidate',async()=>{
   vi.stubGlobal('PointerEvent',class extends MouseEvent{pointerId:number;pointerType:string;constructor(type:string,options:PointerEventInit={}){super(type,options);this.pointerId=options.pointerId??1;this.pointerType=options.pointerType??'mouse'}})
   vi.spyOn(adminApi,'read').mockResolvedValue(detail)
-  render(<RemoteSensingDialog summary={summary} stationName="阳江永兴水产" onClose={()=>{}}/>)
+  render(<RemoteSensingDialog summary={summary} stationName="示例基地" onClose={()=>{}}/>)
   await screen.findByRole('button',{name:/查看候选/})
   const map=screen.getByRole('img',{name:/真实卫星影像/}),initial=map.getAttribute('viewBox')
   fireEvent.pointerDown(map,{pointerId:1,button:0,clientX:50,clientY:50})

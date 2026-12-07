@@ -5,7 +5,7 @@
     "profile_version": "yongxing-reference-v1",
     "profile": {
       "station_id": "8a8f96a4-ca51-409a-8ac2-418db39b3785",
-      "name": "阳江永兴 · 18亩金鲳塘",
+      "name": "示例基地 · 18亩金鲳塘",
       "unit_count": 7,
       "assumed_input_kw": 1.5,
       "area_mu": 18,
@@ -100,7 +100,7 @@
     "profile_version": "yongxing-reference-v1",
     "profile": {
       "station_id": "8a8f96a4-ca51-409a-8ac2-418db39b3785",
-      "name": "阳江永兴 · 18亩金鲳塘",
+      "name": "示例基地 · 18亩金鲳塘",
       "unit_count": 7,
       "assumed_input_kw": 1.5,
       "area_mu": 18,
@@ -205,7 +205,7 @@
     "profile_version": "yongxing-reference-v1",
     "profile": {
       "station_id": "8a8f96a4-ca51-409a-8ac2-418db39b3785",
-      "name": "阳江永兴 · 18亩金鲳塘",
+      "name": "示例基地 · 18亩金鲳塘",
       "unit_count": 7,
       "assumed_input_kw": 1.5,
       "area_mu": 18,

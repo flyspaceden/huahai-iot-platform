@@ -23,14 +23,14 @@ it('本人确认已配置邀请后自动完成开通，仍以后端签发会话�
 
 it('sms verify AUTHENTICATED calls onDone without mfa step', async () => {
  http.request.mockResolvedValueOnce({ challenge_id: 'c' })
-  .mockResolvedValueOnce({ status: 'AUTHENTICATED', user: { user_id: 'boss', display_name: '张建国', roles: ['ORG_ADMIN'] } })
+  .mockResolvedValueOnce({ status: 'AUTHENTICATED', user: { user_id: 'boss', display_name: '示例负责人', roles: ['ORG_ADMIN'] } })
  const done=vi.fn();render(<PhoneLogin onDone={done} onPassword={vi.fn()}/>)
  fireEvent.change(screen.getByLabelText('手机号（中国大陆 +86）'),{target:{value:'13800000000'}})
  fireEvent.click(screen.getByText('获取短信验证码'));await screen.findByRole('status')
  fireEvent.change(screen.getByLabelText('短信验证码'),{target:{value:'123456'}})
  await act(async()=>{fireEvent.click(screen.getByText('验证并进入'))})
  expect(http.request).toHaveBeenLastCalledWith('/auth/sms/verify',{method:'POST',body:JSON.stringify({challenge_id:'c',code:'123456',phone:'+8613800000000'})})
- expect(done).toHaveBeenCalledWith({userId:'boss',displayName:'张建国',roles:['ORG_ADMIN']})
+ expect(done).toHaveBeenCalledWith({userId:'boss',displayName:'示例负责人',roles:['ORG_ADMIN']})
  expect(document.body.textContent).not.toMatch(/验证器|恢复码/)
 })
 it('短信登录页没有验证器与恢复码入口；服务端仍要求验证器时不出现输入框，提示改用账号密码', async () => {

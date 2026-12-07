@@ -7,9 +7,9 @@ import { AdminRequestError } from '../api/http'
 const { mutate } = vi.hoisted(() => ({ mutate: vi.fn() }))
 vi.mock('../api', () => ({ adminApi: { mode: 'api', mutate } }))
 
-const opened = { organization_id: 'org-new', name: '海丰水产', status: 'ACTIVE', version: 1, super_admin: { user_id: 'u-9', display_name: '张建国', phone_masked: '+86138****0000', reused: false } }
+const opened = { organization_id: 'org-new', name: '海丰水产', status: 'ACTIVE', version: 1, super_admin: { user_id: 'u-9', display_name: '示例负责人', phone_masked: '+86138****0000', reused: false } }
 
-function fill(name = '海丰水产', admin = '张建国', phone = '13800000000') {
+function fill(name = '海丰水产', admin = '示例负责人', phone = '13800000000') {
   fireEvent.change(screen.getByLabelText('公司名称'), { target: { value: name } })
   fireEvent.change(screen.getByLabelText('超级管理员姓名'), { target: { value: admin } })
   fireEvent.change(screen.getByLabelText('超级管理员手机号'), { target: { value: phone } })
@@ -23,14 +23,14 @@ it('submits three fields with one idempotency key and shows done card', async ()
   render(<OpenCompanyDrawer open onClose={onClose} onOpened={onOpened} onEnter={onEnter} />)
   expect(screen.getByRole('dialog', { name: '开通公司' })).toBeInTheDocument()
   expect(screen.getByRole('radio', { name: '水产养殖' })).toBeChecked()
-  fill(' 海丰水产 ', '张建国', '138 0000 0000')
+  fill(' 海丰水产 ', '示例负责人', '138 0000 0000')
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开通' })) })
   expect(mutate).toHaveBeenCalledTimes(1)
   const [path, method, body, options] = mutate.mock.calls[0]
-  expect([path, method, body]).toEqual(['/organizations/open', 'POST', { name: '海丰水产', super_admin_name: '张建国', super_admin_phone: '13800000000', business_type: 'AQUACULTURE' }])
+  expect([path, method, body]).toEqual(['/organizations/open', 'POST', { name: '海丰水产', super_admin_name: '示例负责人', super_admin_phone: '13800000000', business_type: 'AQUACULTURE' }])
   expect(options.idempotencyKey).toEqual(expect.any(String))
   expect(await screen.findByText('海丰水产 已开通')).toBeVisible()
-  expect(screen.getByText('张建国')).toBeVisible()
+  expect(screen.getByText('示例负责人')).toBeVisible()
   expect(screen.getByText('138****0000')).toBeVisible()
   expect(screen.queryByText(/说明/)).not.toBeInTheDocument()
   expect(onOpened).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-new', name: '海丰水产' }))
@@ -45,7 +45,7 @@ it('继续开通下一家：清空表单并换一个新的操作编号', async (
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开通' })) })
   fireEvent.click(await screen.findByRole('button', { name: '继续开通下一家' }))
   expect(screen.getByLabelText('公司名称')).toHaveValue('')
-  fill('东平渔业', '李卫东', '13900000000')
+  fill('东平渔业', '示例成员乙', '13900000000')
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开通' })) })
   expect(mutate).toHaveBeenCalledTimes(2)
   expect(mutate.mock.calls[1][3].idempotencyKey).not.toBe(mutate.mock.calls[0][3].idempotencyKey)
@@ -83,7 +83,7 @@ it('核对多次仍不确定：保留填写，按钮改为再次核对，仍用�
 
 it('invalid phone shows inline error and blocks submit', async () => {
   render(<OpenCompanyDrawer open onClose={vi.fn()} onOpened={vi.fn()} onEnter={vi.fn()} />)
-  fill('海丰水产', '张建国', '1380000')
+  fill('海丰水产', '示例负责人', '1380000')
   fireEvent.blur(screen.getByLabelText('超级管理员手机号'))
   expect(screen.getByText('请输入 11 位手机号')).toBeVisible()
   expect(screen.getByLabelText('超级管理员手机号')).toHaveAttribute('aria-invalid', 'true')
@@ -149,7 +149,7 @@ it('结果未定时关掉抽屉再打开：沿用同一操作编号和填写内�
   // 再打开立即用同一编号核对，填写内容原样保留且只读
   expect(await screen.findByText('正在核对结果…')).toBeVisible()
   expect(screen.getByLabelText('公司名称')).toHaveValue('海丰水产')
-  expect(screen.getByLabelText('超级管理员姓名')).toHaveValue('张建国')
+  expect(screen.getByLabelText('超级管理员姓名')).toHaveValue('示例负责人')
   expect(screen.getByLabelText('超级管理员手机号')).toHaveValue('13800000000')
   expect(screen.getByLabelText('公司名称')).toHaveAttribute('readonly')
   expect(mutate.mock.calls.length).toBe(calls + 1)
@@ -163,7 +163,7 @@ it('结果未定时关掉抽屉再打开：沿用同一操作编号和填写内�
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '再打开' })) })
   expect(screen.getByLabelText('公司名称')).toHaveValue('')
   mutate.mockResolvedValueOnce(opened)
-  fill('东平渔业', '李卫东', '13900000000')
+  fill('东平渔业', '示例成员乙', '13900000000')
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开通' })) })
   expect(mutate.mock.calls.at(-1)![3].idempotencyKey).not.toBe(firstKey)
 })
@@ -189,7 +189,7 @@ it('公司类型选“锦鲤”：提交带 business_type=KOI，完成卡片显�
   fill()
   fireEvent.click(screen.getByRole('radio', { name: '锦鲤' }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开通' })) })
-  expect(mutate.mock.calls[0][2]).toEqual({ name: '海丰水产', super_admin_name: '张建国', super_admin_phone: '13800000000', business_type: 'KOI' })
+  expect(mutate.mock.calls[0][2]).toEqual({ name: '海丰水产', super_admin_name: '示例负责人', super_admin_phone: '13800000000', business_type: 'KOI' })
   expect(await screen.findByText('海丰水产 已开通')).toBeVisible()
   expect(screen.getByText('锦鲤')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '继续开通下一家' }))

@@ -20,8 +20,8 @@ import type { AdminSnapshot } from './types'
 
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const NOTE = '下午投喂时发现塘边增氧机二号叶轮有异响，已通知维修班，投喂量比计划少了约百分之十五，请夜班继续观察溶氧变化并及时记录。'
-const LONG_STATION = '永兴基地东区高位养殖区（含三号育苗车间与循环水处理站）'
-const LONG_POND = '永兴基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）'
+const LONG_STATION = '示例基地东区高位养殖区（含三号育苗车间与循环水处理站）'
+const LONG_POND = '示例基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）'
 const iso = (m: number) => new Date(Date.now() - m * 60_000).toISOString()
 const statusRaw = ['PENDING_REVIEW', 'APPROVED', 'REJECTED', 'APPLIED', 'DRAFT', 'EXPIRED']
 const N = 36
@@ -29,16 +29,16 @@ const N = 36
 const stations = [{ id: uid(11), code: 'YX-E', name: LONG_STATION, organizationId: uid(1), status: 'ACTIVE', source: 'DEVICE' }]
 const approvals = Array.from({ length: N }, (_, i) => ({
   id: `req-${String(i).padStart(4, '0')}`, type: '设备变更', action: ['gateway.activate', 'inspection.finalize', 'iam.role.assign', 'batch.cancel', 'sensor.calibrate'][i % 5],
-  target: `${LONG_STATION}第${i + 1}号网关`, objectId: `obj-${i}`, applicant: i % 2 ? '示例负责人（东区高位池夜班负责人兼设备维护）' : '陈小红', submittedAt: iso(i * 30), policy: '双人审批',
+  target: `${LONG_STATION}第${i + 1}号网关`, objectId: `obj-${i}`, applicant: i % 2 ? '示例负责人（东区高位池夜班负责人兼设备维护）' : '示例成员乙', submittedAt: iso(i * 30), policy: '双人审批',
   status: '待审批', rawStatus: statusRaw[i % statusRaw.length], source: 'DEVICE',
 }))
 const advice = Array.from({ length: N }, (_, i) => ({ id: `adv-${i}`, title: `${LONG_POND}溶氧偏低预警后的增氧机开启建议（第${i + 1}条，建议提前三十分钟开启二号叶轮增氧机）`, stationCode: 'YX-E', generatedBy: 'AI', validUntil: iso(-60), reviewStatus: '待审批', rawStatus: statusRaw[i % 3], source: 'AI_DERIVED', evidence: [] }))
-const corrections = Array.from({ length: N }, (_, i) => ({ id: `cor-${i}`, stationCode: 'YX-E', telemetryId: `tel-${i}`, originalValue: `${5 + i / 10} mg/L（传感器二号探头异常高值）`, proposedValue: `${4 + i / 10} mg/L`, reason: NOTE, applicant: '陈小红', status: '待审批', rawStatus: statusRaw[i % 3], source: 'MANUAL' }))
+const corrections = Array.from({ length: N }, (_, i) => ({ id: `cor-${i}`, stationCode: 'YX-E', telemetryId: `tel-${i}`, originalValue: `${5 + i / 10} mg/L（传感器二号探头异常高值）`, proposedValue: `${4 + i / 10} mg/L`, reason: NOTE, applicant: '示例成员乙', status: '待审批', rawStatus: statusRaw[i % 3], source: 'MANUAL' }))
 const metrics = Array.from({ length: N }, (_, i) => ({ code: String(41200 + i), name: `溶解氧饱和度（东区高位池循环水处理站出水端在线分析仪二号通道第${i + 1}号）`, unit: i % 4 ? 'mg/L' : '', version: '2.1', status: '生效', source: 'MANUAL', versionNumber: 1 }))
 const protocolChanges = Array.from({ length: N }, (_, i) => ({ id: `mcr-${i}`, title: `修改指标 41${200 + i}：${'兼容性说明很长'.repeat(6)}`, fromVersion: '1', toVersion: '2', status: '待审批', rawStatus: statusRaw[i % 3], source: 'MANUAL' }))
 
 const data = {
-  stations, organizations: [{ id: uid(1), name: '阳江永兴水产养殖专业合作社（东区高位池与育苗车间联合运营公司）' }], gateways: [], sensors: [], batches: [],
+  stations, organizations: [{ id: uid(1), name: '示例养殖合作社（东区高位池与育苗车间联合运营公司）' }], gateways: [], sensors: [], batches: [],
   identityUsers: [{ id: uid(5), name: '示例负责人（东区高位池夜班负责人兼设备维护）' }], approvals, advice, telemetryCorrections: corrections, feedingPlans: [], protocolMetrics: metrics, protocolChanges,
   moduleAvailability: { approvals: true, advice: true, corrections: true, protocol: true, telemetry: true },
 } as unknown as AdminSnapshot

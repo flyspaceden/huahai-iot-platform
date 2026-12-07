@@ -80,7 +80,7 @@ Object.assign(adminApi, { mode: 'api', read: async (raw: string) => {
 // ?pond=1：塘口模式（需 VITE_ADMIN_MODE=api 启动 vite），path 用 /screens/base/<塘口夹具基地 id>
 const pond = params.has('pond')
 if (pond) installScreenPondMock()
-const user = { userId: 'local-user', displayName: '华海农科平台运营值班长（夜班）· 欧阳慕容', roles: ['PLATFORM_SUPER_ADMIN'], farmEnabled: pond }
+const user = { userId: 'local-user', displayName: '华海农科平台运营值班长（夜班）· 示例值班员', roles: ['PLATFORM_SUPER_ADMIN'], farmEnabled: pond }
 const screenGrant = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'surface.screen.access', 'screen:read'], version: 1, is_company_permission_owner: false }
 const access = { organization_id: 'org-huahai', ...screenGrant, organization_permissions: [pondStationOrganization, ...screenCompanies.map(company => company.organization_id)].map(organization_id => ({ organization_id, ...screenGrant })) }
 createRoot(document.getElementById('root')!).render(

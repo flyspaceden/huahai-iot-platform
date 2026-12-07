@@ -84,11 +84,11 @@ it('带公司/基地/塘/盒子的首次链接须重验公司匹配，不能从�
 
 it('接入新传感器独立页（整页加载）顶栏显示本账号公司名，不显示平台管理', async () => {
   resetCompanyNames()
-  const request = vi.spyOn(FarmClient.prototype, 'request').mockResolvedValue({ items: [{ organization_id: 'org1', name: '永兴水产合作社' }], has_more: false, next_cursor: null } as never)
+  const request = vi.spyOn(FarmClient.prototype, 'request').mockResolvedValue({ items: [{ organization_id: 'org1', name: '示例养殖合作社' }], has_more: false, next_cursor: null } as never)
   render(<Portal user={user} onLogout={vi.fn()} />)
   const bar = document.querySelector<HTMLElement>('.topbar')!
   expect(bar).not.toHaveTextContent('平台管理')
-  expect(await within(bar).findByText('公司：永兴水产合作社')).toBeInTheDocument()
+  expect(await within(bar).findByText('公司：示例养殖合作社')).toBeInTheDocument()
   expect(bar).not.toHaveTextContent('平台管理')
   expect(request.mock.calls.filter(([path]) => String(path).startsWith('/me/companies'))).toHaveLength(1)
   request.mockRestore(); resetCompanyNames()
