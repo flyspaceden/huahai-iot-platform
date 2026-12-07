@@ -408,6 +408,10 @@ def route_permission(path, method):
             if suffix in {"alert-rules", "alert-plan", "alert-items", "alert-recipients"}:
                 # 独立动作/最高负责人以及塘范围在写事务内重新核验。
                 return None
+            if p[2] == "planting-records":
+                # 地块种植记录（四期 Task 5）：记、作废要“记观察”，看要“看生产记录”；
+                # 作废限本人或公司管理员、地块可见性都在业务事务内（planting_records）再核
+                return "production.observation" if write else "production.read"
             if suffix == "group-moves":
                 return "structure.unit.move_group" if write else "structure.unit.read"
             if suffix in {"workspace", "cycles", "daily-totals", "source-intakes"}:

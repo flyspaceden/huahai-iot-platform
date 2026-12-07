@@ -1182,3 +1182,44 @@ class KoiFishPhotoLength(KoiCommand):
     """补填 / 改 / 清空照片上的体长（null = 清空）；范围由 koi_fish_photos 核验。"""
 
     length_cm: KoiPhotoLength | None
+
+
+PLANTING_MATERIAL_TYPES = frozenset({"FERTILIZE", "SPRAY"})
+
+
+class PlantingRecordCreate(Command):
+    """地块种植记录（四期 Task 5）：类型、时间、说明、照片；施肥和打药另外选填“用了什么、用量”。
+    时间范围（不晚于现在 + 5 分钟、不早于 30 天前）和照片归属在 planting_records.create 里查
+    （同一命令编号重放时不再按当前时间判断）。空白文本按没填。"""
+
+    record_type: Literal["FERTILIZE", "IRRIGATE", "SPRAY", "PRUNE", "HARVEST", "PATROL"]
+    occurred_at: datetime
+    note: str | None = Field(default=None, max_length=300)
+    material_name: str | None = Field(default=None, max_length=30)
+    material_amount: str | None = Field(default=None, max_length=20)
+    photo_ids: list[UUID] = Field(default_factory=list, max_length=9)
+
+    @field_validator("note", "material_name", "material_amount")
+    @classmethod
+    def blank_is_none(cls, value):
+        return value or None
+
+    @field_validator("occurred_at")
+    @classmethod
+    def timezone_required(cls, value):
+        if value.tzinfo is None:
+            raise ValueError("发生时间必须含时区")
+        return value
+
+    @field_validator("photo_ids")
+    @classmethod
+    def unique_photos(cls, value):
+        if len(set(value)) != len(value):
+            raise PydanticCustomError("duplicate_photo", "照片不能重复")
+        return value
+
+    @model_validator(mode="after")
+    def material_only_for_fertilize_or_spray(self):
+        if self.record_type not in PLANTING_MATERIAL_TYPES and (self.material_name or self.material_amount):
+            raise PydanticCustomError("planting_material", "只有施肥和打药可以填写用了什么、用量")
+        return self

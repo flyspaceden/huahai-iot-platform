@@ -57,6 +57,7 @@ from . import (
     overview,
     photo_dates,
     phone_binding,
+    planting_records,
     pond_board,
     production,
     structure_move,
@@ -1736,6 +1737,28 @@ RETURNING *""",
             )
 
         return run(request, organization_id, get)
+
+    # 地块种植记录（四期 Task 5）：记（production.observation）、看（production.read）、
+    # 作废（本人或公司管理员）
+    @router.get(ORG_PATH + "/units/{unit_id}/planting-records")
+    def planting_record_list(
+        request: Request, organization_id: UUID, unit_id: UUID, cursor: str | None = None,
+        limit: int = planting_records.DEFAULT_LIMIT, include_voided: bool = False,
+    ):
+        return run(request, organization_id, lambda tx: planting_records.listing(
+            tx, str(unit_id), cursor=cursor, limit=limit, include_voided=include_voided))
+
+    @router.post(ORG_PATH + "/units/{unit_id}/planting-records")
+    def planting_record_create(
+        request: Request, organization_id: UUID, unit_id: UUID, body: m.PlantingRecordCreate
+    ):
+        return run(request, organization_id, lambda tx: planting_records.create(tx, str(unit_id), body), True)
+
+    @router.post(ORG_PATH + "/units/{unit_id}/planting-records/{record_id}/void")
+    def planting_record_void(request: Request, organization_id: UUID, unit_id: UUID, record_id: UUID):
+        return run(
+            request, organization_id, lambda tx: planting_records.void(tx, str(unit_id), str(record_id)), True
+        )
 
     def production_unit_options(tx, permission):
         tx.membership()
