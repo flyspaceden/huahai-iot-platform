@@ -1,7 +1,7 @@
 """承保基地 AI 分析报告第 1 期（SQL 095）：生成任务用的函数（ai_report_grants / enqueue / claim /
 renew / context / channel_rows / weather_rows / save_llm / finish / empty / fail）、
 runtime_task_scopes 认识 'ai-reports'，以及回退。
-前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 094、095（去掉 BEGIN/COMMIT）、
+前提：本地专用测试库（已执行到 next/077，并已提交 090–093）。每个用例在一个事务内执行 094、095（去掉 BEGIN/COMMIT）、
 造数，结束整体回滚。"""
 
 import hashlib

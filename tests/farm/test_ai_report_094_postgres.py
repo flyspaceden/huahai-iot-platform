@@ -1,7 +1,7 @@
 """承保基地 AI 分析报告第 1 期（SQL 094）：授权的保险期两栏和默认触发器、四张新表、upload_purpose 两个新值、
 admin_rpc.insurer_grant_set_insured / company_ai_report_access_list / company_ai_report_access_set，以及回退。
-前提：本地专用测试库（已执行到 next/077）。每个用例在一个事务内执行 094（去掉 BEGIN/COMMIT）、造数，
-结束整体回滚。"""
+前提：本地专用测试库（已执行到 next/077，并已提交线上的 090–093）。每个用例在一个事务内执行 094
+（去掉 BEGIN/COMMIT）、造数，结束整体回滚。"""
 
 from contextlib import contextmanager
 from datetime import date
@@ -25,10 +25,13 @@ from test_insurers_070_postgres import (
 
 UP = ROOT / "sql/baseline/next/094_ai_report_core.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/094_ai_report_core_down.sql"
+KB_DOWN = ROOT / "sql/baseline/next/rollback/090_kb_recognition_down.sql"
 TABLES = ("ai_reports", "ai_report_jobs", "ai_report_versions", "company_ai_report_access",
           "company_ai_report_access_events")
 SET = "SELECT admin_rpc.company_ai_report_access_set"
-OLD_PURPOSES = ["POND_MAP", "ALERT_RULE_IMPORT", "LAB_REPORT", "QUALITY_REPORT", "REPORT_STANDARD_SOURCE"]
+# 090（病虫害拍照识别，已在生产）之后的值表：094 回退要原样恢复成这六个
+OLD_PURPOSES = ["POND_MAP", "ALERT_RULE_IMPORT", "LAB_REPORT", "QUALITY_REPORT", "REPORT_STANDARD_SOURCE",
+                "KB_RECOGNITION"]
 
 
 @contextmanager
@@ -233,7 +236,48 @@ def test_rollback_round_trip_and_guards(scene):
     purpose = _one(c, "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
                       "WHERE conname='media_assets_upload_purpose_check'")
     assert "AI_REPORT_" not in purpose and all(p in purpose for p in OLD_PURPOSES)
+    assert purpose.count("'") == 2 * len(OLD_PURPOSES)  # 恰好是 090 的六个值
     g = _grant(s)  # 回退后照常能建授权
     _up(c)
     assert _insured(c, g) == (None, None)
     assert _insured(c, _grant(s)) == (date(2026, 11, 17), date(2027, 11, 16))
+
+
+def _media(c, org, user, purpose):
+    """往 farm.media_assets 插一条指定用途的文件记录（CHECK 不认这个用途时抛 CheckViolation）。"""
+    c.execute("INSERT INTO farm.media_assets(organization_id,uploaded_by,client_asset_id,content_type,"
+              "byte_size,upload_purpose) VALUES(%s,%s,gen_random_uuid(),'image/jpeg',1,%s)",
+              (org, user, purpose))
+
+
+def test_upload_purpose_check_keeps_kb_recognition_from_090(scene):
+    """090 与 094 改同一个上传用途 CHECK：090 + 094 之后病虫害识别照片和 AI 报告文件都能写；
+    094 回退后病虫害识别照片仍能写（回退恢复的是 090 的值表，不是 090 之前的五个值）。"""
+    s, c = scene, scene.c
+    assert _one(c, "SELECT to_regclass('farm.kb_recognition_jobs')") is not None, "本机库须已提交 090–093"
+    user = _one(c, "INSERT INTO farm.business_users(display_name,phone) VALUES('上传人',%s) "
+                   "RETURNING user_id",
+                ("+86139" + str(uuid4().int)[:8],))
+    _up(c)
+    purpose = _one(c, "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                      "WHERE conname='media_assets_upload_purpose_check'")
+    assert all(p in purpose for p in [*OLD_PURPOSES, "AI_REPORT_INSURER", "AI_REPORT_COMPANY"])
+    with c.transaction(force_rollback=True):
+        _media(c, s.farm.org, user, "KB_RECOGNITION")
+        _media(c, s.farm.org, user, "AI_REPORT_INSURER")
+        _media(c, s.farm.org, user, "AI_REPORT_COMPANY")
+    _down(c)
+    with c.transaction(force_rollback=True):
+        _media(c, s.farm.org, user, "KB_RECOGNITION")
+    with pytest.raises(psycopg.errors.CheckViolation), c.transaction():
+        _media(c, s.farm.org, user, "AI_REPORT_INSURER")
+
+
+def test_094_refuses_before_090(scene):
+    """090 没执行（这里在事务里临时回退 090）时 094 拒绝执行，提示先执行 090–093。"""
+    c = scene.c
+    c.execute("RESET ROLE")
+    c.execute(_strip(KB_DOWN.read_text()))
+    assert _one(c, "SELECT to_regclass('farm.kb_recognition_jobs')") is None
+    with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="先执行 090–093"), c.transaction():
+        _up(c)

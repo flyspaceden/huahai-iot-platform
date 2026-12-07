@@ -1,6 +1,6 @@
 """地块底座第 2 期（SQL 099）：AI 分析报告的范围放开到地块，取数上下文给出单元类型和地块档案（作物名连表取）。
 只测主流程：塘口和地块都进 context、只有地块的基地也能出报告、回退后又只认塘口。
-前提：本地专用测试库（执行到 next/077 或更晚）。每个用例在一个事务内补上还没执行的 094、095、097，
+前提：本地专用测试库（执行到 next/077 并已提交 090–093，或更晚）。每个用例在一个事务内补上还没执行的 094、095、097，
 再执行 099（去掉 BEGIN/COMMIT），造数，结束整体回滚，不把 099 提交进库。"""
 
 from datetime import date, timedelta
@@ -14,7 +14,7 @@ from test_insurers_070_postgres import DSN_FILE, ROOT, _company, _strip
 NEXT = ROOT / "sql/baseline/next"
 TODAY = date.today()
 START, END = TODAY - timedelta(days=70), TODAY - timedelta(days=41)  # 已结束的一期
-# 库里还没有这一步时才执行（本地库可能停在 077，也可能已执行到 098）
+# 库里还没有这一步时才执行（本地库可能停在 093，也可能已执行到 098）
 NEEDED = (
     ("SELECT to_regclass('farm.ai_report_jobs')", "094_ai_report_core.sql"),
     ("SELECT to_regprocedure('farm.ai_report_claim()')", "095_ai_report_worker.sql"),

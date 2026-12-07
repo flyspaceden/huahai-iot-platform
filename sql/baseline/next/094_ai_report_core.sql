@@ -8,7 +8,8 @@
 --     BEFORE INSERT 触发器 insurer_grants_default_insured（函数 farm.insurer_grants_default_insured()）：
 --     两栏都为空时填成授权有效期的北京日期（开始 = valid_from 的北京日期，结束 = valid_until 的北京日期 − 1，
 --     valid_until 是结束日次日 00:00+08、不含）。已有的授权保持为空，由平台在后台补填。
---   farm.media_assets.upload_purpose 的 CHECK 加 'AI_REPORT_INSURER'、'AI_REPORT_COMPANY'。
+--   farm.media_assets.upload_purpose 的 CHECK 在 090 的六个值（含 KB_RECOGNITION）之上加 'AI_REPORT_INSURER'、
+--     'AI_REPORT_COMPANY'（090 与本迁移改同一个 CHECK，本迁移写的是两者的并集，所以必须排在 090–093 之后）。
 --
 --   新表（farm 模式，属主 huahai_owner，不开行级安全，REVOKE PUBLIC 与 huahai_farm_runtime；运行账号一律经
 --   095 / 096 的函数读写）：
@@ -42,18 +43,22 @@
 --     修改记录序列 USAGE。报告三张表的权限由 095 / 096 的函数各自授给属主。
 -- 新函数一律 SECURITY DEFINER（触发器函数除外）+ search_path=pg_catalog + 全限定名 + REVOKE PUBLIC；不授 BYPASSRLS。
 -- 依赖 070（保险表、admin_rpc.insurer_command_key / insurer_write_audit）、016（role_settings_actor）、
--- 077（顺序前置）、farm.reject_history_mutation()（007）。不改任何已有函数、不在历史投影函数指纹契约内。
+-- 077、090（顺序前置：090 的上传用途 KB_RECOGNITION 要保留在 CHECK 里）、farm.reject_history_mutation()（007）。不改任何已有函数、不在历史投影函数指纹契约内。
 -- 只加不删已有数据，可重复执行。回退：sql/baseline/next/rollback/094_ai_report_core_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
--- 前置检查：077 必须已执行
+-- 前置检查：077 和 090 必须已执行
 DO $$
 BEGIN
   IF to_regclass('iam.insurer_display_accounts') IS NULL
      OR to_regprocedure('farm.insurer_display_view()') IS NULL THEN
     RAISE EXCEPTION '094 被拒绝：077 尚未执行，先执行 077' USING ERRCODE = '55000';
+  END IF;
+  -- 090 与本迁移改同一个上传用途 CHECK；090 没执行就先执行本迁移，之后 090 会把 AI 报告的两个用途删掉
+  IF to_regclass('farm.kb_recognition_jobs') IS NULL THEN
+    RAISE EXCEPTION '094 被拒绝：090 尚未执行（farm.kb_recognition_jobs 不存在），先执行 090–093' USING ERRCODE = '55000';
   END IF;
 END $$;
 
@@ -85,10 +90,11 @@ CREATE TRIGGER insurer_grants_default_insured
     FOR EACH ROW EXECUTE FUNCTION farm.insurer_grants_default_insured();
 
 -- ── 文件用途：AI 报告的保险公司版、公司版 ─────────────────────────────────────────────
+-- 090 的六个值（含 KB_RECOGNITION）原样保留，再加 AI 报告的两个值
 ALTER TABLE farm.media_assets DROP CONSTRAINT IF EXISTS media_assets_upload_purpose_check;
 ALTER TABLE farm.media_assets ADD CONSTRAINT media_assets_upload_purpose_check
   CHECK (upload_purpose IS NULL OR upload_purpose IN (
-    'POND_MAP', 'ALERT_RULE_IMPORT', 'LAB_REPORT', 'QUALITY_REPORT', 'REPORT_STANDARD_SOURCE',
+    'POND_MAP', 'ALERT_RULE_IMPORT', 'LAB_REPORT', 'QUALITY_REPORT', 'REPORT_STANDARD_SOURCE', 'KB_RECOGNITION',
     'AI_REPORT_INSURER', 'AI_REPORT_COMPANY'));
 
 -- ── 报告三张表 ───────────────────────────────────────────────────────────────────
