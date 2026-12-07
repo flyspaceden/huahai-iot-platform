@@ -229,13 +229,13 @@ describe('API 快照刷新', () => {
     const data=snapshot('既有基地');let created=false
     adminApi.verifyMfa.mockResolvedValue({userId:'actor',displayName:'平台管理员',roles:['PLATFORM_SUPER_ADMIN']})
     adminApi.getSnapshot.mockImplementation(async()=>({...data,organizations:created?[{id:'new-company',name:'海丰水产',status:'ACTIVE',version:1,source:'ADMIN_MANAGED'}]:[]}))
-    adminApi.read.mockImplementation(async(path:string)=>path.startsWith('/organizations?')?{items:created?[{organization_id:'new-company',name:'海丰水产',status:'ACTIVE',version:1,management_summary:{permission_owners:[{user_id:'boss',display_name:'张建国'}],active_member_count:1,station_count:0,public_join_enabled:false}}]:[],has_more:false,next_cursor:null}:{})
-    adminApi.mutate.mockImplementation(async(path:string)=>{if(path==='/organizations/open'){created=true;return{organization_id:'new-company',name:'海丰水产',status:'ACTIVE',version:1,super_admin:{user_id:'boss',display_name:'张建国',phone_masked:'+86138****0000',reused:false}}}throw new Error('Unexpected write')})
+    adminApi.read.mockImplementation(async(path:string)=>path.startsWith('/organizations?')?{items:created?[{organization_id:'new-company',name:'海丰水产',status:'ACTIVE',version:1,management_summary:{permission_owners:[{user_id:'boss',display_name:'示例负责人'}],active_member_count:1,station_count:0,public_join_enabled:false}}]:[],has_more:false,next_cursor:null}:{})
+    adminApi.mutate.mockImplementation(async(path:string)=>{if(path==='/organizations/open'){created=true;return{organization_id:'new-company',name:'海丰水产',status:'ACTIVE',version:1,super_admin:{user_id:'boss',display_name:'示例负责人',phone_masked:'+86138****0000',reused:false}}}throw new Error('Unexpected write')})
     render(<App/>);await signIn();openTools();fireEvent.click(screen.getByRole('button',{name:'公司'}))
     fireEvent.click(await screen.findByRole('button',{name:'开通公司'}))
     const drawer=within(screen.getByRole('dialog',{name:'开通公司'}))
     fireEvent.change(drawer.getByLabelText('公司名称'),{target:{value:'海丰水产'}})
-    fireEvent.change(drawer.getByLabelText('超级管理员姓名'),{target:{value:'张建国'}})
+    fireEvent.change(drawer.getByLabelText('超级管理员姓名'),{target:{value:'示例负责人'}})
     fireEvent.change(drawer.getByLabelText('超级管理员手机号'),{target:{value:'13800000000'}})
     await act(async()=>{fireEvent.click(drawer.getByRole('button',{name:'开通'}))})
     expect(await drawer.findByText('海丰水产 已开通')).toBeVisible()
@@ -244,8 +244,8 @@ describe('API 快照刷新', () => {
   it('开通公司：一次提交公司与超级管理员，完成卡片无“启用公司”引导，名单立即出现新公司并高亮',async()=>{
     const drawer=await openCompanyFromPage()
     expect(adminApi.mutate).toHaveBeenCalledTimes(1)
-    expect(adminApi.mutate).toHaveBeenCalledWith('/organizations/open','POST',{name:'海丰水产',super_admin_name:'张建国',super_admin_phone:'13800000000',business_type:'AQUACULTURE'},{idempotencyKey:expect.any(String)})
-    expect(drawer.getByText('张建国')).toBeVisible();expect(drawer.getByText('138****0000')).toBeVisible()
+    expect(adminApi.mutate).toHaveBeenCalledWith('/organizations/open','POST',{name:'海丰水产',super_admin_name:'示例负责人',super_admin_phone:'13800000000',business_type:'AQUACULTURE'},{idempotencyKey:expect.any(String)})
+    expect(drawer.getByText('示例负责人')).toBeVisible();expect(drawer.getByText('138****0000')).toBeVisible()
     expect(screen.queryByRole('button',{name:'启用公司'})).not.toBeInTheDocument()
     expect(screen.queryByRole('button',{name:'新建公司'})).not.toBeInTheDocument()
     // 名单不加筛选：查找框保持空白，靠高亮找到新公司
@@ -255,7 +255,7 @@ describe('API 快照刷新', () => {
     fireEvent.click(drawer.getByRole('button',{name:'关闭'}))
     const link=await screen.findByRole('button',{name:'海丰水产'})
     expect(link).toHaveAttribute('data-fresh','true')
-    expect(within(link.closest('tr')!).getByText('张建国')).toBeVisible()
+    expect(within(link.closest('tr')!).getByText('示例负责人')).toBeVisible()
   })
   it('完成卡片“进入这家公司”打开公司详情，可直达本公司基地',async()=>{
     const drawer=await openCompanyFromPage()
@@ -711,7 +711,7 @@ describe('API 快照刷新', () => {
   })
 
   it('尚未选塘是选择态，不把未请求的设备和采样误报失败或零数据', async () => {
-    const data=snapshot('阳江永兴水产')
+    const data=snapshot('示例基地')
     data.stations[0]={...data.stations[0],freshness:'尚无观测记录',gatewayCount:17,sensorCount:15}
     data.moduleAvailability={...data.moduleAvailability,gateways:false,sensors:false,telemetry:false}
     data.moduleReasons={gateways:'请先选择塘口',sensors:'请先选择塘口',telemetry:'请先选择塘口'}
@@ -1019,14 +1019,14 @@ describe('API 快照刷新', () => {
 })
 
 it('V2采样持续更新时不因旧传感器档案为空而显示离线或等待接入',async()=>{
- const data=snapshot('阳江永兴水产')
+ const data=snapshot('示例基地')
  data.gateways=[{id:'g-v2',code:'g-v2',name:'真实网关',stationCode:'S-1',serialNo:'v2',status:'正常',firmware:'2',lastSeen:'最后数据待核验',source:'DEVICE'}]
  data.sensors=[]
  data.moduleAvailability.sensors=false
- data.telemetry=[{id:'t-v2',stationCode:'S-1',sensorCode:'永兴1号塘',gatewayId:'g-v2',channelId:'c-v2',metric:'溶解氧',value:'3.92',observedAt:new Date().toISOString(),kind:'实时',source:'DEVICE'}]
+ data.telemetry=[{id:'t-v2',stationCode:'S-1',sensorCode:'示例1号塘',gatewayId:'g-v2',channelId:'c-v2',metric:'溶解氧',value:'3.92',observedAt:new Date().toISOString(),kind:'实时',source:'DEVICE'}]
  adminApi.restoreSession.mockResolvedValue({displayName:'管理员',roles:['PLATFORM_SUPER_ADMIN']})
  adminApi.getSnapshot.mockResolvedValue(data)
- pondReads([],[{station_id:data.stations[0].id,unit_id:pondUnit,gateway_id:'g-v2',channel_id:'c-v2',point_id:'point-v2',physical_asset_id:'physical-v2',asset_id:'asset-v2',metric_code:41206,unit:'mg/L',point_name:'永兴1号塘',observed_at:new Date().toISOString(),original:{value_text:'3.92',source_type:'DEVICE'}}])
+ pondReads([],[{station_id:data.stations[0].id,unit_id:pondUnit,gateway_id:'g-v2',channel_id:'c-v2',point_id:'point-v2',physical_asset_id:'physical-v2',asset_id:'asset-v2',metric_code:41206,unit:'mg/L',point_name:'示例1号塘',observed_at:new Date().toISOString(),original:{value_text:'3.92',source_type:'DEVICE'}}])
  render(<App/>)
  expect(await screen.findByText('在线',{selector:'.status'})).toBeInTheDocument()
  expect(screen.getByRole('heading',{name:'数据已接入'})).toBeInTheDocument()

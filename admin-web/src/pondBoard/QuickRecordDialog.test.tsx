@@ -16,7 +16,7 @@ function mount(kind: Parameters<typeof QuickRecordDialog>[0]['kind'], pond = sto
   const request = vi.spyOn(client, 'request')
   const saved = vi.fn()
   render(<QuickRecordDialog client={client} org="o1" pond={pond} kind={kind} species={species}
-    feedProducts={[{ product_id: 'p1', name: '膨化料', brand: '海大' }]} ponds={[pond]} onClose={vi.fn()} onSaved={saved} />)
+    feedProducts={[{ product_id: 'p1', name: '膨化料', brand: '示例饲料' }]} ponds={[pond]} onClose={vi.fn()} onSaved={saved} />)
   return { request, saved }
 }
 
@@ -25,7 +25,7 @@ beforeEach(() => localStorage.clear())
 it('喂料只填饲料和公斤即可保存，选中已有饲料时带产品编号，并记住上次用量', async () => {
   const { request, saved } = mount('FEED')
   request.mockResolvedValue({ record_id: 'r1', cycle_id: 'c1' })
-  fireEvent.change(screen.getByLabelText('饲料'), { target: { value: '海大 膨化料' } })
+  fireEvent.change(screen.getByLabelText('饲料'), { target: { value: '示例饲料 膨化料' } })
   fireEvent.change(screen.getByLabelText('喂了多少（公斤）'), { target: { value: '25' } })
   fireEvent.click(screen.getByRole('button', { name: '保存' }))
   await waitFor(() => expect(saved).toHaveBeenCalledWith('1号塘：已记喂料 25 公斤'))
@@ -33,7 +33,7 @@ it('喂料只填饲料和公斤即可保存，选中已有饲料时带产品编�
   expect(request.mock.calls[0][0]).toBe('/organizations/o1/production/events')
   expect(body).toMatchObject({ event_type: 'FEED', cycle_id: 'c1', feed_items: [{ product_id: 'p1', quantity_kg: '25' }] })
   expect(typeof body.client_command_id).toBe('string')
-  expect(JSON.parse(localStorage.getItem('huahai.pond.last-feed.u1') || '{}')).toEqual({ name: '海大 膨化料', kg: '25' })
+  expect(JSON.parse(localStorage.getItem('huahai.pond.last-feed.u1') || '{}')).toEqual({ name: '示例饲料 膨化料', kg: '25' })
 })
 
 it('喂料没填公斤时直接提示，不发请求', async () => {

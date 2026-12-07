@@ -5,7 +5,7 @@ from uuid import uuid4
 from people_scene import command, data, error, new_phone, owner, scene  # noqa: F401
 
 
-def add(client, s, phone, *, role="FARMER", name="王小明", **extra):
+def add(client, s, phone, *, role="FARMER", name="示例成员甲", **extra):
     scope = {"mode": "UNITS", "unit_ids": s.ids.units["east"][:1]}
     return client.post(
         s.path("/members"), json=command(display_name=name, phone=phone, role_code=role, scope=scope, **extra)
@@ -26,18 +26,18 @@ def test_add_member_four_outcomes(scene):  # noqa: F811
     assert check(boss, s, phone) == {"outcome": "NEW"}
     created = data(add(boss, s, phone), 201)
     member = created["member"]
-    assert created["outcome"] == "CREATED" and member["display_name"] == "王小明"
+    assert created["outcome"] == "CREATED" and member["display_name"] == "示例成员甲"
     assert member["phone_masked"] == phone[:6] + "****" + phone[-4:]
     assert member["wechat_bound"] is False and member["phone_verified"] is False
     assert member["scope"]["mode"] == "UNITS" and member["can_manage"] is True and member["is_self"] is False
 
     # ACTIVE_HERE：拒绝新增，提示姓名与职责
     judged = check(boss, s, phone)
-    assert judged["outcome"] == "ACTIVE_HERE" and judged["display_name"] == "王小明"
+    assert judged["outcome"] == "ACTIVE_HERE" and judged["display_name"] == "示例成员甲"
     assert judged["member"]["membership_id"] == member["membership_id"]
     refused = add(boss, s, phone)
     assert error(refused, 409) == "PHONE_ACTIVE_HERE"
-    assert refused.json()["error"]["message"] == "这个手机号已在本公司：王小明、养殖员"
+    assert refused.json()["error"]["message"] == "这个手机号已在本公司：示例成员甲、养殖员"
 
     # SAME_PERSON：别家公司在用的人 → 同一个人加入本公司
     other_phone = new_phone()

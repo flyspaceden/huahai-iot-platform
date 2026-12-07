@@ -12,7 +12,7 @@ it('公司概况成功后403清受限资料；取消管理资格立即隐藏旧�
 })
 it('公司查询每次只取一页，下一页带游标，改搜索回到第一页',async()=>{
  const read=vi.spyOn(adminApi,'read').mockResolvedValue({items:[row],next_cursor:'next',has_more:true} as never)
- const {rerender}=render(<Probe/>);await screen.findByText('负责人甲');expect(read).toHaveBeenCalledTimes(1);fireEvent.click(screen.getByRole('button',{name:'下一页'}));await waitFor(()=>expect(read.mock.calls.at(-1)![0]).toContain('cursor=next'));rerender(<Probe query="永兴"/>);await waitFor(()=>expect(read.mock.calls.at(-1)![0]).toContain('q=%E6%B0%B8%E5%85%B4'));expect(read.mock.calls.at(-1)![0]).not.toContain('cursor=');expect(read.mock.calls.at(-1)![0]).toContain('management_summary=true')
+ const {rerender}=render(<Probe/>);await screen.findByText('负责人甲');expect(read).toHaveBeenCalledTimes(1);fireEvent.click(screen.getByRole('button',{name:'下一页'}));await waitFor(()=>expect(read.mock.calls.at(-1)![0]).toContain('cursor=next'));rerender(<Probe query="示例"/>);await waitFor(()=>expect(read.mock.calls.at(-1)![0]).toContain('q=%E7%A4%BA%E4%BE%8B'));expect(read.mock.calls.at(-1)![0]).not.toContain('cursor=');expect(read.mock.calls.at(-1)![0]).toContain('management_summary=true')
 })
 it('失效游标回首页，畸形公司摘要作为读取失败而非可用数据',async()=>{
  let corrupt=false;const read=vi.spyOn(adminApi,'read').mockImplementation(async path=>{if(path.includes('cursor='))throw new AdminRequestError('CURSOR_INVALID',undefined,'分页已变化',409);return {items:corrupt?[{...row,management_summary:{...row.management_summary,permission_owners:[null],public_join_enabled:'false'}}]:[row],next_cursor:'expired',has_more:true} as never})

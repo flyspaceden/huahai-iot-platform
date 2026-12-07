@@ -6,9 +6,9 @@ import { alertRoute } from './alertsMock'
 import { BUILTIN_CATALOG, FACTORY_ROLE_ITEMS } from '../roles/roles.api'
 
 const ORG = 'org-mock-1'
-const LONG_COMPANY = '阳江永兴水产养殖专业合作社（东区高位池与育苗车间联合运营公司）'
-const LONG_STATION = '永兴基地东区高位养殖区（含三号育苗车间与循环水处理站）'
-const LONG_POND = '永兴基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）'
+const LONG_COMPANY = '示例养殖合作社（东区高位池与育苗车间联合运营公司）'
+const LONG_STATION = '示例基地东区高位养殖区（含三号育苗车间与循环水处理站）'
+const LONG_POND = '示例基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）'
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
 
 const stations = [
@@ -51,10 +51,10 @@ const reviewDays = [
   ] },
 ]
 const unreconciled = [
-  { record_id: 'r-1', current_version: 1, occurred_at: iso(30), business_date: '2026-11-18', unit_id: 'u-1', unit_name: LONG_POND, line_no: 1, product_id: null, feed_name: '海大牌南美白对虾膨化配合饲料 3 号（40% 蛋白）', quantity_kg: '1234.567' },
+  { record_id: 'r-1', current_version: 1, occurred_at: iso(30), business_date: '2026-11-18', unit_id: 'u-1', unit_name: LONG_POND, line_no: 1, product_id: null, feed_name: '示例牌南美白对虾膨化配合饲料 3 号（40% 蛋白）', quantity_kg: '1234.567' },
 ]
 const feedSources = [
-  { source_kind: 'ISSUE', source_id: 's-1', issue_line_id: 'il-1', source_binding_revision_id: 'b-1', allocation_id: null, allocation_revision_id: null, lot_id: 'l-1', feed_name: '南美白对虾膨化配合饲料 3 号（40% 蛋白）', brand: '海大', lot_number: 'HD-2026-1108-0032-A', source_quantity_kg: '2000', occurred_at: iso(60 * 30) },
+  { source_kind: 'ISSUE', source_id: 's-1', issue_line_id: 'il-1', source_binding_revision_id: 'b-1', allocation_id: null, allocation_revision_id: null, lot_id: 'l-1', feed_name: '南美白对虾膨化配合饲料 3 号（40% 蛋白）', brand: '示例饲料', lot_number: 'HD-2026-1108-0032-A', source_quantity_kg: '2000', occurred_at: iso(60 * 30) },
 ]
 
 const device = (over: Record<string, unknown>) => ({
@@ -87,7 +87,7 @@ const deviceBoard = {
   status_labels: {},
 }
 // 打开“显示已报废”：多一台已报废的盒子（排最后、灰显、没有操作按钮）
-const scrappedBox = device({ device_id: 'g-7', gateway_id: 'g-7', name: '华海/永兴ED1-V2-0001（烧毁，已换 2 号盒子）', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: iso(60 * 24 * 10),
+const scrappedBox = device({ device_id: 'g-7', gateway_id: 'g-7', name: '示例ED1-V2-0001（烧毁，已换 2 号盒子）', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: iso(60 * 24 * 10),
   can_move: false, can_retire: false, scrapped: true, retirement: { disposition: 'SCRAPPED', label: '已报废', occurred_at: iso(60 * 24 * 3) } })
 const workOrders = [
   { order_id: 'o-1', device_kind: 'GATEWAY', device_id: 'g-2', unit_id: 'u-1', title: '盒子不亮灯，溶氧读数一直是 0，重启配电箱后仍然没有恢复', detail: '夜班巡塘时发现，已拍照上传到小程序，请维修班带备用主板过来。', status: 'OPEN', status_label: '待处理', resolution: null, resolution_label: null, resolution_note: null, created_at: iso(60 * 8), closed_at: null, version: 1 },
@@ -97,14 +97,14 @@ const workOrders = [
 const permissions = ['iot.alerts.read', 'iot.alerts.configure', 'production.feed', 'production.mortality', 'production.harvest', 'production.stock', 'records.review', 'records.correct', 'inventory.read', 'collection.read', 'collection.deploy', 'members.permission_manage', 'members.join_review', 'members.update']
 
 // 人员页（people-local.html）：超长姓名、备注，含停用成员、公司负责人与“可能是同一个人”提示
-const LONG_PERSON = '欧阳慕容雪（东区高位池夜班值守负责人，兼三号育苗车间水质巡检）'
+const LONG_PERSON = '示例值班员（东区高位池夜班值守负责人，兼三号育苗车间水质巡检）'
 const member = (n: number, over: Record<string, unknown> = {}) => ({
   membership_id: `m-${n}`, user_id: `user-${n}`, display_name: n === 1 ? LONG_PERSON : `成员${n}`, applicant_name: null, contact_phone: `138${String(10000000 + n * 7919).slice(0, 8)}`,
   role_code: (['FARMER', 'MANAGER', 'TECHNICIAN', 'COMPANY_ADMIN', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER'] as const)[n % 8], status: 'ACTIVE', scope_mode: n % 3 ? 'SCOPED' : 'ALL_COMPANY', version: 1,
   identity_kind: n % 2 ? 'APP_SEPARATE' : 'IAM_SEPARATE', admin_user_id: null, is_company_permission_owner: n === 2, farm_access_summary: { active_scope_count: n % 5 }, ...over,
 })
 const members = [
-  member(1), member(2, { display_name: '李华（公司负责人，长期驻场）' }), member(3, { status: 'SUSPENDED' }),
+  member(1), member(2, { display_name: '示例成员乙（公司负责人，长期驻场）' }), member(3, { status: 'SUSPENDED' }),
   member(4, { display_name: LONG_PERSON, identity_kind: 'IAM_SEPARATE', contact_phone: null }), member(5), member(6, { contact_phone: '13800000006' }), member(7, { contact_phone: '138-0000-0006' }),
 ]
 const joinRequests = [
@@ -119,7 +119,7 @@ function route(method: string, path: string): unknown {
   const org = `/organizations/${ORG}`
   if (!path.startsWith(org)) return undefined
   const rest = path.slice(org.length)
-  if (rest === '/bootstrap') return { organization: { organization_id: ORG, name: LONG_COMPANY }, member: { user_id: 'me', role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_reviewer: true, permissions }, stations, groups: [], units, species: [{ species_id: 'sp-1', name: '南美白对虾' }, { species_id: 'sp-2', name: '草鱼' }], feed_products: [{ product_id: 'p-1', brand: '海大', name: '膨化料 3 号' }] }
+  if (rest === '/bootstrap') return { organization: { organization_id: ORG, name: LONG_COMPANY }, member: { user_id: 'me', role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_reviewer: true, permissions }, stations, groups: [], units, species: [{ species_id: 'sp-1', name: '南美白对虾' }, { species_id: 'sp-2', name: '草鱼' }], feed_products: [{ product_id: 'p-1', brand: '示例饲料', name: '膨化料 3 号' }] }
   if (rest.startsWith('/pond-board/units/')) { const id = decodeURIComponent(rest.split('/')[3]); const card = cards.find(c => c.unit_id === id) ?? cards[0]; return { ...card, area_value: '8.5', area_unit: '亩', totals: card.cycle ? { stocked_count: '1300000', feed_kg: '48210.25', mortality_count: '13600', harvest_count: null, harvest_kg: '0' } : null, timeline: card.cycle ? timeline : [] } }
   if (rest.startsWith('/pond-board/review-days')) return { items: reviewDays }
   if (rest.startsWith('/pond-board/unreconciled-feeds')) return { items: unreconciled }

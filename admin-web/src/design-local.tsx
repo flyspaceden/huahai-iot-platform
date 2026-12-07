@@ -13,13 +13,13 @@ import {
 // 仅本机开发样张（vite dev 打开 /design-local.html，不进入生产构建）：
 // 每个基础组件都用超长中文样例渲染，供人工检查和 scripts/dev/layout_audit.js 版面审计。
 
-const LONG_POND = '永兴基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）'
+const LONG_POND = '示例基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）'
 const LONG_METRIC = '溶解氧（底层探头，含温度补偿与盐度校正后的折算值）'
 
 interface AlertRow { id: string; pond: string; metric: string; value: number; unit: string; level: Tone; levelText: string; since: string; owner: string }
 const alertRows: AlertRow[] = [
-  { id: 'a1', pond: LONG_POND, metric: LONG_METRIC, value: 2.8, unit: 'mg/L', level: 'crit', levelText: '严重', since: '12 分钟', owner: '欧阳小明（夜班值守负责人）' },
-  { id: 'a2', pond: '2 号塘', metric: 'pH', value: 9.24, unit: '', level: 'warn', levelText: '预警', since: '1 小时 05 分', owner: '李华' },
+  { id: 'a1', pond: LONG_POND, metric: LONG_METRIC, value: 2.8, unit: 'mg/L', level: 'crit', levelText: '严重', since: '12 分钟', owner: '示例成员甲（夜班值守负责人）' },
+  { id: 'a2', pond: '2 号塘', metric: 'pH', value: 9.24, unit: '', level: 'warn', levelText: '预警', since: '1 小时 05 分', owner: '示例成员乙' },
   { id: 'a3', pond: '育苗车间 A-07 循环水池', metric: '水温', value: 31.6, unit: '℃', level: 'ok', levelText: '已恢复', since: '3 小时', owner: '—' },
 ]
 
@@ -70,8 +70,8 @@ function Showcase() {
         <Segmented label="时间范围" value={range} onChange={setRange} options={[{ value: '24h', label: '24 小时' }, { value: '7d', label: '7 天' }, { value: '30d', label: '近 30 天（含已归档）' }]} />
         <IconButton label="刷新列表" icon="↻" variant="secondary" />
       </>}>
-        <TextField label="搜索塘名称、基地名称或负责人姓名" placeholder="输入关键字，例如：三号塘、永兴、欧阳" />
-        <Select label="基地" placeholder="全部基地" options={[{ value: 'yx', label: '永兴基地（海南文昌市会文镇冯家湾养殖示范区）' }, { value: 'dz', label: '东寨港基地' }]} />
+        <TextField label="搜索塘名称、基地名称或负责人姓名" placeholder="输入关键字，例如：三号塘、示例基地、示例" />
+        <Select label="基地" placeholder="全部基地" options={[{ value: 'yx', label: '示例基地（海南文昌市会文镇冯家湾养殖示范区）' }, { value: 'dz', label: '东寨港基地' }]} />
         <Select label="指标" options={[{ value: 'do', label: LONG_METRIC }, { value: 'ph', label: 'pH' }]} />
       </Toolbar>
 
@@ -89,8 +89,8 @@ function Showcase() {
         </Card>
         <Card title="通知接收人" description="默认是塘负责人；可另外指定。">
           <div style={{ display: 'grid', gap: 'var(--sp-8)' }}>
-            <Checkbox label="欧阳小明（夜班值守负责人，服务号已绑定，短信可用）" defaultChecked />
-            <Checkbox label="李华" hint="没有可用通知方式：未关注服务号、未绑定手机号" />
+            <Checkbox label="示例成员甲（夜班值守负责人，服务号已绑定，短信可用）" defaultChecked />
+            <Checkbox label="示例成员乙" hint="没有可用通知方式：未关注服务号、未绑定手机号" />
             <Textarea label="备注" placeholder="例如：夜间优先电话联系" defaultValue={'超长不换行英文与编号测试：GW-20261118-0001-ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ'} />
           </div>
         </Card>

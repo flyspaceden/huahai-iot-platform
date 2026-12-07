@@ -26,10 +26,10 @@ class PreviewSession(BaseModel):
 def create_preview_app():
     orgs = [
         OrganizationRecord(o, name, "ACTIVE", DataTruth.TEST_ONLY, "TEST_GENERATOR", "本地权限夹具", False)
-        for o, name in [("preview-a", "永兴公司（本地权限夹具）"), ("preview-b", "茂名公司（本地权限夹具）")]
+        for o, name in [("preview-a", "示例养殖合作社（本地权限夹具）"), ("preview-b", "茂名公司（本地权限夹具）")]
     ]
     points = [
-        (YONGXING, "preview-a", "阳江永兴水产", "阳江市", 21.73, 111.9, "AQUACULTURE"),
+        (YONGXING, "preview-a", "示例基地", "阳江市", 21.73, 111.9, "AQUACULTURE"),
         ("local-overlap-a", "preview-a", "阳江同城基地甲（交互夹具）", "阳江市", 21.73, 111.9, "AQUACULTURE"),
         ("local-overlap-b", "preview-b", "阳江同城基地乙（交互夹具）", "阳江市", 21.73, 111.9, "AQUACULTURE"),
         (MAOMING, "preview-b", "茂名特色种植基地", "茂名市", 21.6627, 110.9255, "CROP"),
@@ -65,7 +65,7 @@ def create_preview_app():
         "company-a": AdminUser(
             "local-a",
             "a",
-            "永兴公司（本地模拟）",
+            "示例养殖合作社（本地模拟）",
             "not-a-password",
             frozenset({SystemRole.ORG_ADMIN}),
             frozenset({"preview-a"}),

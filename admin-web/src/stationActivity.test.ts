@@ -2,7 +2,7 @@ import {expect,it} from 'vitest'
 import {stationActivity,STATION_ACTIVITY_WINDOW_MS} from './stationActivity'
 import type {Gateway,Station,TelemetryRecord} from './types'
 const now=Date.parse('2026-10-09T10:00:00+08:00')
-const station:Station={code:'own',name:'永兴',organization:'华海',status:'ACTIVE',source:'DEVICE',freshness:'刚刚',gatewayCount:1,sensorCount:0}
+const station:Station={code:'own',name:'示例基地',organization:'华海',status:'ACTIVE',source:'DEVICE',freshness:'刚刚',gatewayCount:1,sensorCount:0}
 const gateway:Gateway={id:'g',code:'g',name:'g',stationCode:'own',serialNo:'s',status:'正常',firmware:'2',lastSeen:'最后数据待核验',source:'DEVICE'}
 const fact:TelemetryRecord={id:'t',stationCode:'own',sensorCode:'p',gatewayId:'g',channelId:'c',metric:'溶解氧',value:'3.92',observedAt:'2026-10-09T09:59:50+08:00',kind:'实时',source:'DEVICE'}
 const availability={gateways:true,telemetry:true}

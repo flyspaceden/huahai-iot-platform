@@ -7,8 +7,8 @@ import { phec5Draft, phec5Metrics } from './test/phec5-fixture'
 import type { CollectionConfig, Reading, Snapshot } from './SensorConfigurationWorkspace'
 import type { Gateway, Station } from './types'
 const original={...adminApi}
-const station:Station={id:'base',organizationId:'org',code:'BASE',name:'阳江永兴水产',organization:'华海农业',status:'ACTIVE',source:'TEST_GENERATOR',freshness:'',gatewayCount:1,sensorCount:0}
-const gateway:Gateway={id:'box',code:'BOX',stationCode:'BASE',name:'永兴采集盒',serialNo:'',status:'正常',firmware:'1.1.1',lastSeen:'',source:'TEST_GENERATOR'}
+const station:Station={id:'base',organizationId:'org',code:'BASE',name:'示例基地',organization:'华海农业',status:'ACTIVE',source:'TEST_GENERATOR',freshness:'',gatewayCount:1,sensorCount:0}
+const gateway:Gateway={id:'box',code:'BOX',stationCode:'BASE',name:'示例采集盒',serialNo:'',status:'正常',firmware:'1.1.1',lastSeen:'',source:'TEST_GENERATOR'}
 const template={...phec5Draft().candidate!,template_id:'model',outputs:phec5Draft().candidate!.outputs.map(o=>({...o,scale:o.metric_code===41204?1:o.scale}))}
 const device={asset_id:'asset',point_id:'point',bus_id:'rs485-1',modbus_address:20,interval_seconds:30,enabled:true,template,channels:template.outputs.map(o=>({channel_id:o.channel_key,channel_key:o.channel_key,binding_revision:1,enabled:true}))}
 const config:CollectionConfig={node_id:'node',buses:[{bus_id:'rs485-1',baudrate:9600,data_bits:8,parity:'N',stop_bits:1}],devices:[device]}

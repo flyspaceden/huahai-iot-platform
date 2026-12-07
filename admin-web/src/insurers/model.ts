@@ -18,7 +18,7 @@ export function presetLabel(categories: readonly string[], catalog: Catalog): st
     + (best.remove.length ? `，去掉：${best.remove.map(code => labelOf(catalog, code)).join('、')}` : '')
 }
 
-/** 范围文字：整个基地写“永兴基地（整个基地）”，用顿号连接；指定的塘按基地分组“永兴基地：3 号塘、4 号塘”，基地之间用分号。 */
+/** 范围文字：整个基地写“示例基地（整个基地）”，用顿号连接；指定的塘按基地分组“示例基地：3 号塘、4 号塘”，基地之间用分号。 */
 export function scopeText(grant: Pick<Grant, 'scope'>): string {
   if (grant.scope.mode === 'STATIONS') return grant.scope.stations.map(station => `${station.name}（整个基地）`).join('、')
   const groups: Array<{ id: string; name: string; units: string[] }> = []

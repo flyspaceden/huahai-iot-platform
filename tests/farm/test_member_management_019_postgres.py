@@ -163,7 +163,7 @@ def super_of(c, ids):
     return boss
 
 
-def add(c, actor, org, phone, role="FARMER", if_stopped=None, name="王小明"):
+def add(c, actor, org, phone, role="FARMER", if_stopped=None, name="示例成员甲"):
     as_runtime(c, actor, org)
     return one(
         c, "SELECT farm.add_member_by_phone(%s,%s,%s,'SCOPED',%s) AS v", (name, phone, role, if_stopped)
@@ -221,7 +221,7 @@ def test_phone_check_needs_manager_and_add_member_four_outcomes():
         assert created["outcome"] == "CREATED"
         owner(c)
         row = one(c, "SELECT * FROM farm.business_users WHERE user_id=%s", (created["user_id"],))
-        assert row["phone"] == phone and row["phone_verified_at"] is None and row["display_name"] == "王小明"
+        assert row["phone"] == phone and row["phone_verified_at"] is None and row["display_name"] == "示例成员甲"
         assert (
             one(
                 c,

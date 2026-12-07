@@ -15,7 +15,7 @@ const member = (over: Partial<MemberItem>): MemberItem => ({
   phone_masked: '+86138****0001', phone_verified: true, wechat_bound: true, can_manage: true, is_self: false,
   scope: { mode: 'UNITS', station_ids: [], unit_ids: ['p1'], label: '东平基地 1 口塘' }, ...over,
 })
-const request = { request_id: 'r1', user_id: 'u9', applicant_name: '林小海', contact_phone: null, phone_masked: '+86137****0002', note: '新来的投喂工', status: 'PENDING', version: 1, created_at: '2026-11-18T01:00:00Z', station_id: 's1', station_name: '东平基地' }
+const request = { request_id: 'r1', user_id: 'u9', applicant_name: '示例成员丙', contact_phone: null, phone_masked: '+86137****0002', note: '新来的投喂工', status: 'PENDING', version: 1, created_at: '2026-11-18T01:00:00Z', station_id: 's1', station_name: '东平基地' }
 
 type Handler = (path: string, method: string, body: Record<string, unknown> | undefined) => unknown
 function mount(options: { authority?: MemberAuthority; members?: MemberItem[]; handler?: Handler } = {}) {
@@ -44,7 +44,7 @@ const find = (calls: Array<[string, string, Record<string, unknown> | undefined]
 
 afterEach(() => vi.restoreAllMocks())
 
-async function fillAdd(name = '王小明', phone = '13600000003') {
+async function fillAdd(name = '示例成员甲', phone = '13600000003') {
   fireEvent.click(await screen.findByRole('button', { name: '添加人员' }))
   const drawer = within(await screen.findByRole('dialog', { name: '添加人员' }))
   fireEvent.change(drawer.getByLabelText('姓名'), { target: { value: name } })
@@ -54,7 +54,7 @@ async function fillAdd(name = '王小明', phone = '13600000003') {
 }
 
 it('超管添加人员：先查手机号，再带操作编号和范围添加；完成卡片 + 名单高亮新行', async () => {
-  const added = member({ membership_id: 'm9', display_name: '王小明', phone_masked: '+86136****0003', wechat_bound: false, phone_verified: false, scope: { mode: 'UNITS', station_ids: [], unit_ids: ['p2'], label: '东平基地 1 口塘' } })
+  const added = member({ membership_id: 'm9', display_name: '示例成员甲', phone_masked: '+86136****0003', wechat_bound: false, phone_verified: false, scope: { mode: 'UNITS', station_ids: [], unit_ids: ['p2'], label: '东平基地 1 口塘' } })
   let list = [member({})]
   const calls = mount({ handler: (path, method) => {
     if (path.endsWith('/members/phone-check')) return { outcome: 'NEW' }
@@ -63,14 +63,14 @@ it('超管添加人员：先查手机号，再带操作编号和范围添加；�
   } })
   const drawer = await fillAdd()
   fireEvent.click(drawer.getByRole('button', { name: '添加' }))
-  expect(await screen.findByRole('status', { name: '已添加 王小明' })).toBeVisible()
+  expect(await screen.findByRole('status', { name: '已添加 示例成员甲' })).toBeVisible()
   expect(find(calls, '/members/phone-check')?.[2]).toEqual({ phone: '+8613600000003' })
   const post = find(calls, '/organizations/o/members', 'POST')!
-  expect(post[2]).toMatchObject({ display_name: '王小明', phone: '+8613600000003', role_code: 'FARMER', scope: { mode: 'UNITS', unit_ids: ['p2'] } })
+  expect(post[2]).toMatchObject({ display_name: '示例成员甲', phone: '+8613600000003', role_code: 'FARMER', scope: { mode: 'UNITS', unit_ids: ['p2'] } })
   expect(post[2]?.client_command_id).toEqual(expect.any(String))
   expect(screen.getByRole('button', { name: '继续添加' })).toBeVisible()
   const table = screen.getByRole('table', { name: '人员名单' })
-  await waitFor(() => expect(within(table).getByText('王小明').closest('tr')).toHaveAttribute('data-tone', 'ok'))
+  await waitFor(() => expect(within(table).getByText('示例成员甲').closest('tr')).toHaveAttribute('data-tone', 'ok'))
 })
 
 it('公司超管打开人员页：不请求平台专属的职责定义（只读农事侧），名单照常出来', async () => {
@@ -95,9 +95,9 @@ it('手机号已在本公司：说明是谁、什么职责，并给 [改职责�
 it('已停用的人：可恢复或“是另一个人”（先确认后果，再提交 NEW_PERSON）', async () => {
   const calls = mount({ handler: (path, method) => {
     if (path.endsWith('/members/phone-check')) return { outcome: 'STOPPED', display_name: '老周', stopped_here: true, can_be_new_person: true }
-    if (path.endsWith('/members') && method === 'POST') return { outcome: 'NEW_PERSON', member: member({ membership_id: 'm7', display_name: '周新' }) }
+    if (path.endsWith('/members') && method === 'POST') return { outcome: 'NEW_PERSON', member: member({ membership_id: 'm7', display_name: '示例成员丁' }) }
   } })
-  const drawer = await fillAdd('周新', '13700000005')
+  const drawer = await fillAdd('示例成员丁', '13700000005')
   fireEvent.click(drawer.getByRole('button', { name: '添加' }))
   expect(await drawer.findByText('这个手机号是已停用的 老周')).toBeVisible()
   expect(drawer.getByRole('button', { name: '恢复老周' })).toBeVisible()
@@ -120,7 +120,7 @@ it('手机号不能添加（NOT_ADDABLE）：查号就停下，提示联系平�
 
 it('别家仍在用这个号：没有“是另一个人”，只能恢复', async () => {
   mount({ handler: path => path.endsWith('/members/phone-check') ? { outcome: 'STOPPED', display_name: '老周', stopped_here: true, can_be_new_person: false } : undefined })
-  const drawer = await fillAdd('周新', '13700000005')
+  const drawer = await fillAdd('示例成员丁', '13700000005')
   fireEvent.click(drawer.getByRole('button', { name: '添加' }))
   expect(await drawer.findByRole('button', { name: '恢复老周' })).toBeVisible()
   expect(drawer.queryByRole('button', { name: '是另一个人' })).not.toBeInTheDocument()
@@ -142,24 +142,24 @@ it('场长：职责里没有“场长”和“公司超级管理员”，范围�
 })
 
 it('通过申请：同一套职责和范围，默认选申请的基地，按钮“通过并加入”，提交带 scope', async () => {
-  const calls = mount({ handler: path => path.endsWith('/decision') ? { member: member({ membership_id: 'm5', display_name: '林小海' }) } : undefined })
+  const calls = mount({ handler: path => path.endsWith('/decision') ? { member: member({ membership_id: 'm5', display_name: '示例成员丙' }) } : undefined })
   const pending = await screen.findByRole('region', { name: '待批准' })
   expect(within(pending).getByText(/申请加入东平基地/)).toBeVisible()
   expect(within(pending).getByText(/137\*\*\*\*0002/)).toBeVisible()
   fireEvent.click(within(pending).getByRole('button', { name: '通过' }))
-  const drawer = within(await screen.findByRole('dialog', { name: '通过申请 · 林小海' }))
+  const drawer = within(await screen.findByRole('dialog', { name: '通过申请 · 示例成员丙' }))
   expect(drawer.queryByLabelText('姓名')).not.toBeInTheDocument()
   expect(drawer.getByLabelText('东平基地')).toBeChecked()
   fireEvent.click(drawer.getByRole('button', { name: '通过并加入' }))
   await waitFor(() => expect(find(calls, '/join-requests/r1/decision')?.[2]).toMatchObject({ decision: 'APPROVED', role_code: 'FARMER', expected_version: 1, scope: { mode: 'STATIONS', station_ids: ['s1'] } }))
-  expect(await screen.findByText('已通过：林小海')).toBeVisible()
+  expect(await screen.findByText('已通过：示例成员丙')).toBeVisible()
 })
 
 it('不通过必须写原因', async () => {
   const calls = mount()
   const pending = await screen.findByRole('region', { name: '待批准' })
   fireEvent.click(within(pending).getByRole('button', { name: '不通过' }))
-  const dialog = within(await screen.findByRole('dialog', { name: '不通过 · 林小海' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '不通过 · 示例成员丙' }))
   fireEvent.click(dialog.getByRole('button', { name: '不通过' }))
   expect(await dialog.findByRole('alert')).toHaveTextContent('请写一句不通过的原因')
   fireEvent.change(dialog.getByLabelText('不通过的原因'), { target: { value: '不是本公司员工' } })
@@ -290,27 +290,27 @@ it('大屏幕账号：窄屏（≤600）每个账号一张卡片，操作按钮�
 it('操作提示几秒后自动消失', async () => {
   mount({ handler: (path, method) => {
     if (path.endsWith('/members/phone-check')) return { outcome: 'NEW' }
-    if (path.endsWith('/members') && method === 'POST') return { outcome: 'CREATED', member: member({ membership_id: 'm9', display_name: '王小明' }) }
+    if (path.endsWith('/members') && method === 'POST') return { outcome: 'CREATED', member: member({ membership_id: 'm9', display_name: '示例成员甲' }) }
   } })
   const drawer = await fillAdd()
   fireEvent.click(drawer.getByRole('button', { name: '添加' }))
-  await screen.findByRole('status', { name: '已添加 王小明' })
+  await screen.findByRole('status', { name: '已添加 示例成员甲' })
   fireEvent.click(screen.getByRole('button', { name: '完成' }))
-  expect(await screen.findByText('已添加：王小明')).toBeVisible()
-  await waitFor(() => expect(screen.queryByText('已添加：王小明')).toBeNull(), { timeout: 5000 })
+  expect(await screen.findByText('已添加：示例成员甲')).toBeVisible()
+  await waitFor(() => expect(screen.queryByText('已添加：示例成员甲')).toBeNull(), { timeout: 5000 })
 }, 10000)
 
 it('没登录过的人：可改姓名和手机号；名单每行有“修改”入口', async () => {
-  const fresh = member({ wechat_bound: false, phone_verified: false, display_name: '陈志荣' })
+  const fresh = member({ wechat_bound: false, phone_verified: false, display_name: '示例成员己' })
   const calls = mount({ members: [fresh] })
-  fireEvent.click(await screen.findByRole('button', { name: '查看 陈志荣' }))
-  const drawer = within(await screen.findByRole('dialog', { name: '陈志荣' }))
+  fireEvent.click(await screen.findByRole('button', { name: '查看 示例成员己' }))
+  const drawer = within(await screen.findByRole('dialog', { name: '示例成员己' }))
   fireEvent.click(drawer.getByRole('button', { name: '改姓名和手机号' }))
-  const form = within(await screen.findByRole('dialog', { name: '改姓名和手机号 · 陈志荣' }))
-  fireEvent.change(form.getByLabelText('姓名'), { target: { value: '陈志龙' } })
+  const form = within(await screen.findByRole('dialog', { name: '改姓名和手机号 · 示例成员己' }))
+  fireEvent.change(form.getByLabelText('姓名'), { target: { value: '示例成员戊' } })
   fireEvent.change(form.getByLabelText('手机号'), { target: { value: '13300000009' } })
   fireEvent.click(form.getByRole('button', { name: '保存' }))
-  await waitFor(() => expect(find(calls, '/members/m1/name-phone', 'PATCH')?.[2]).toMatchObject({ expected_version: 3, display_name: '陈志龙', phone: '+8613300000009' }))
+  await waitFor(() => expect(find(calls, '/members/m1/name-phone', 'PATCH')?.[2]).toMatchObject({ expected_version: 3, display_name: '示例成员戊', phone: '+8613300000009' }))
 })
 
 it('登录过的人：手机号不能改，写明让本人在小程序里换；移出公司先确认', async () => {

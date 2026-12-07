@@ -7,7 +7,7 @@ import {
   type TableColumn,
 } from './index'
 
-const LONG = '永兴基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）溶解氧持续偏低'
+const LONG = '示例基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）溶解氧持续偏低'
 
 const tokensCss = readFileSync('src/design/tokens.css', 'utf8')
 const baseCss = readFileSync('src/design/base.css', 'utf8')
@@ -226,7 +226,7 @@ describe('表单', () => {
   })
 
   it('select shows the selected option in title', () => {
-    const options = [{ value: 'a', label: '永兴基地' }, { value: 'b', label: LONG }]
+    const options = [{ value: 'a', label: '示例基地' }, { value: 'b', label: LONG }]
     render(<Select label="基地" options={options} placeholder="请选择基地" />)
     const select = screen.getByLabelText('基地')
     expect(select).toHaveAttribute('title', '请选择基地')

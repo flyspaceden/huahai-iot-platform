@@ -116,7 +116,7 @@ def proved(c, user, phone):
     )
 
 
-ADD = "SELECT farm.add_member_by_phone('王小明',%s,'FARMER','SCOPED',NULL) AS v"
+ADD = "SELECT farm.add_member_by_phone('示例成员甲',%s,'FARMER','SCOPED',NULL) AS v"
 
 
 def test_farm_cannot_add_active_insurer_phone(scene):  # noqa: F811
@@ -348,7 +348,7 @@ def test_http_company_admin_adding_insurer_phone_is_409(scene):  # noqa: F811
     assert checked.status_code == 200 and checked.json()["data"] == {"outcome": "NOT_ADDABLE"}
     assert "INSURER" not in checked.text and "保险" not in checked.text
     response = boss.post(scene.path("/members"), json=command(
-        display_name="王小明", phone=phone, role_code="FARMER",
+        display_name="示例成员甲", phone=phone, role_code="FARMER",
         scope={"mode": "UNITS", "unit_ids": scene.ids.units["east"][:1]}))
     assert error(response, 409) == "PHONE_NOT_ADDABLE"
     assert response.json()["error"]["message"] == "这个手机号不能添加，请联系平台"

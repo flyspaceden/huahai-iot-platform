@@ -134,9 +134,9 @@ it('Farm草稿只预览布局：塘口五卡全部—，不把基地计数或任
 it('Farm布局范围标志必须顶层与snapshot一致，未知回包清预览，不退回基地数据',async()=>{const result=prepareLayoutPreview();api.mutate.mockResolvedValue({...result,snapshot:{...result.snapshot,mode:'LIVE_BASE',observations:[{value:'不应显示的基地值'}]}});render(<ScreenWorkspace user={{displayName:'配置员',roles:['PLATFORM_SUPER_ADMIN']}} onLogout={vi.fn()}/>);fireEvent.click(await screen.findByText('预览已保存草稿'));expect(await screen.findByRole('alert')).toHaveTextContent('布局预览范围未能核实');expect(document.querySelector('.screen-preview')).toBeNull();expect(screen.queryByText('不应显示的基地值')).not.toBeInTheDocument()})
 
 it('目录不等待附加概览，公司和基地读取成功后即可进入',async()=>{
- api.read.mockImplementation((path:string)=>path.startsWith('/screens?')?Promise.resolve({items:[{station_id:'one',organization_id:'huahai',station_name:'阳江永兴',slug:'one',status:'ACTIVE',published_revision_id:'r'}],total:1,filters:{organizations:[{organization_id:'huahai',name:'华海公司'}],station_types:[],source_types:[]}}):new Promise(()=>{}))
+ api.read.mockImplementation((path:string)=>path.startsWith('/screens?')?Promise.resolve({items:[{station_id:'one',organization_id:'huahai',station_name:'示例基地',slug:'one',status:'ACTIVE',published_revision_id:'r'}],total:1,filters:{organizations:[{organization_id:'huahai',name:'华海公司'}],station_types:[],source_types:[]}}):new Promise(()=>{}))
  render(<ScreenWorkspace user={user} onLogout={vi.fn()}/>)
- expect(await screen.findByRole('heading',{name:'阳江永兴',level:2})).toBeVisible()
+ expect(await screen.findByRole('heading',{name:'示例基地',level:2})).toBeVisible()
  expect(screen.getByLabelText('公司')).toHaveTextContent('华海公司')
  expect(screen.getByText('共 1 个授权基地')).toBeVisible()
 })

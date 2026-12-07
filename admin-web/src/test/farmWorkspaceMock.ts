@@ -2,8 +2,8 @@
 // 供人工检查与 scripts/dev/layout_audit.js 版面审计。不进入生产构建。
 const ORG = 'org-mock-1'
 const LONG_COMPANY = '示例养殖合作社（东区高位池与育苗车间联合运营公司）'
-const LONG_STATION = '永兴基地东区高位养殖区（含三号育苗车间与循环水处理站）'
-const LONG_POND = '永兴基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）'
+const LONG_STATION = '示例基地东区高位养殖区（含三号育苗车间与循环水处理站）'
+const LONG_POND = '示例基地东区三号高位养殖塘（南美白对虾标粗池，2026 年春季第二批）'
 const NOTE = '下午投喂时发现塘边增氧机二号叶轮有异响，已通知维修班，投喂量比计划少了约百分之十五，请夜班继续观察溶氧变化并及时记录。'
 const iso = (m: number) => new Date(Date.now() - m * 60_000).toISOString()
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`

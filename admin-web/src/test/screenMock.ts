@@ -10,7 +10,7 @@ const provinces: Array<[string, string, number, number]> = [
   ['浙江省', '宁波市', 29.87, 121.55], ['山东省', '东营市', 37.43, 118.67], ['湖北省', '荆州市', 30.33, 112.24], ['四川省', '眉山市', 30.05, 103.83],
 ]
 const longNames = [
-  '阳江永兴水产养殖专业合作社第三生产基地（高位池示范区）',
+  '示例养殖合作社第三生产基地（高位池示范区）',
   '茂名市电白区沙琅镇南美白对虾工厂化循环水养殖示范园',
   '湛江东海岛深海网箱金鲳鱼养殖与种苗繁育综合基地',
   '长沙望城区稻渔综合种养示范片区',
@@ -24,7 +24,7 @@ const longNames = [
   '眉山东坡区冷水鱼循环水养殖车间',
 ]
 const companies = [
-  { organization_id: 'org-yongxing', name: '阳江永兴水产养殖专业合作社联合社有限公司' },
+  { organization_id: 'org-yongxing', name: '示例养殖合作社联合社有限公司' },
   { organization_id: 'org-maoming', name: '茂名南海渔业科技发展股份有限公司' },
   { organization_id: 'org-huahai', name: '华海农科（广东）农业物联网技术服务有限公司' },
   { organization_id: 'org-hunan', name: '湖南洞庭湖区生态农业开发集团' },
@@ -75,7 +75,7 @@ export function alerts(count = alertTitles.length) {
   return alertTitles.slice(0, count).map(([title, severity, message], index) => ({ alert_id: `alert-${index + 1}`, title, severity, status: 'OPEN', message, detected_at: new Date(Date.now() - index * 3_600_000).toISOString() }))
 }
 export const devices = Array.from({ length: 8 }, (_, index) => ({
-  gateway_id: `gw-${index}`, gateway_code: index % 2 ? `阳江永兴三号高位池边缘网关-${index + 1}` : `GW-YJ-${String(index + 1).padStart(4, '0')}`,
+  gateway_id: `gw-${index}`, gateway_code: index % 2 ? `示例基地三号高位池边缘网关-${index + 1}` : `GW-YJ-${String(index + 1).padStart(4, '0')}`,
   online_status: index % 3 === 2 ? 'OFFLINE' : 'ONLINE', last_seen_at: new Date(Date.now() - index * 600_000).toISOString(),
 }))
 export const inspections = Array.from({ length: 5 }, (_, index) => ({

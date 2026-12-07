@@ -158,14 +158,14 @@ it('职责改名：行内改名称后与项一起保存，PUT 带 name，不带�
 it('人员名单：有个人调整的成员显示“养殖员 · 另加 N 项”', async () => {
   mountPeople({ owner: true, adjusted: 2 })
   const table = await screen.findByRole('table', { name: '人员名单' })
-  const row = within(table).getByText('王小明').closest('tr') as HTMLElement
+  const row = within(table).getByText('示例成员甲').closest('tr') as HTMLElement
   expect(within(row).getByText('养殖员 · 另加 2 项')).toBeVisible()
 })
 
 function mountPeople(options: { owner?: boolean; adjusted?: number } = {}) {
   const calls: Array<[string, string, unknown]> = []
   const member = {
-    membership_id: 'm1', user_id: 'u1', display_name: '王小明', applicant_name: null, contact_phone: '13800000001', role_code: 'FARMER', status: 'ACTIVE',
+    membership_id: 'm1', user_id: 'u1', display_name: '示例成员甲', applicant_name: null, contact_phone: '13800000001', role_code: 'FARMER', status: 'ACTIVE',
     scope_mode: 'SCOPED', version: 3, identity_kind: 'APP_SEPARATE', admin_user_id: null, is_company_permission_owner: false, farm_access_summary: { active_scope_count: 2 },
     adjusted_count: options.adjusted ?? 0, can_manage: true, scope: { mode: 'UNITS', station_ids: [], unit_ids: ['p1'], label: '1 口塘' },
   }
@@ -179,7 +179,7 @@ function mountPeople(options: { owner?: boolean; adjusted?: number } = {}) {
       ? { kind: 'SUPER_ADMIN', station_ids: [], all_company: true, can_adjust: true, assignable_roles: ['COMPANY_ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER'], pending_count: 0 }
       : { kind: 'STATION_MANAGER', station_ids: [], all_company: true, can_adjust: false, assignable_roles: ['TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER'], pending_count: 0 }
     if (path.includes('/join-requests')) return { items: [] }
-    if (path.includes('/members') && method === 'GET') return { items: [member, { ...member, membership_id: 'm0', user_id: 'u0', display_name: '张建国', role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_company_permission_owner: true }], has_more: false, next_cursor: null }
+    if (path.includes('/members') && method === 'GET') return { items: [member, { ...member, membership_id: 'm0', user_id: 'u0', display_name: '示例负责人', role_code: 'COMPANY_ADMIN', scope_mode: 'ALL_COMPANY', is_company_permission_owner: true }], has_more: false, next_cursor: null }
     return { ok: true }
   })
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
@@ -190,8 +190,8 @@ function mountPeople(options: { owner?: boolean; adjusted?: number } = {}) {
 it('人员页改职责（场长）：职责卡片没有公司超级管理员和场长，选技术员保存走 assignment', async () => {
   const calls = mountPeople()
   const table = await screen.findByRole('table', { name: '人员名单' })
-  fireEvent.click(within(table).getByText('王小明'))
-  const profile = within(await screen.findByRole('dialog', { name: '王小明' }))
+  fireEvent.click(within(table).getByText('示例成员甲'))
+  const profile = within(await screen.findByRole('dialog', { name: '示例成员甲' }))
   // 不是超管：人员资料里没有个人调整
   expect(profile.queryByRole('button', { name: '调整' })).not.toBeInTheDocument()
   fireEvent.click(profile.getByRole('button', { name: '改职责和塘' }))
@@ -208,9 +208,9 @@ it('人员页改职责（场长）：职责卡片没有公司超级管理员和�
 
 it('个人调整（公司超级管理员）：打开“捕捞”→ 摘要“将多给 1 项：捕捞”→ 保存只提交差异', async () => {
   const calls = mountPeople({ owner: true })
-  fireEvent.click(within(await screen.findByRole('table', { name: '人员名单' })).getByText('王小明'))
-  fireEvent.click(within(await screen.findByRole('dialog', { name: '王小明' })).getByRole('button', { name: '调整' }))
-  const drawer = within(await screen.findByRole('dialog', { name: '个人调整 · 王小明' }))
+  fireEvent.click(within(await screen.findByRole('table', { name: '人员名单' })).getByText('示例成员甲'))
+  fireEvent.click(within(await screen.findByRole('dialog', { name: '示例成员甲' })).getByRole('button', { name: '调整' }))
+  const drawer = within(await screen.findByRole('dialog', { name: '个人调整 · 示例成员甲' }))
   const harvest = await drawer.findByRole('switch', { name: '捕捞' })
   expect(harvest).toHaveAttribute('aria-checked', 'false')
   expect(drawer.getByText('和养殖员的默认权限一样')).toBeVisible()
@@ -222,5 +222,5 @@ it('个人调整（公司超级管理员）：打开“捕捞”→ 摘要“将
   const put = calls.find(([path, method]) => method === 'PUT' && path.endsWith('/members/m1/adjustments'))!
   expect(put[0]).toBe('/organizations/o/members/m1/adjustments')
   expect(put[2]).toMatchObject({ adjust: { harvest: true }, expected_version: 4 })
-  expect(await screen.findByText('已保存：王小明 的个人调整')).toBeVisible()
+  expect(await screen.findByText('已保存：示例成员甲 的个人调整')).toBeVisible()
 })

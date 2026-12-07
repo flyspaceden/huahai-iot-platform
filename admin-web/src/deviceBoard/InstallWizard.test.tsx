@@ -45,7 +45,7 @@ const flow = (over: Record<string, unknown> = {}) => { flowState.current = { ...
 beforeEach(() => {
   window.history.replaceState(null, '', '/?workspace=devices&install=1')
   stations.mockReset().mockResolvedValue([
-    { station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' },
+    { station_id: 'st-1', station_code: 'S1', name: '示例基地', organization_id: 'org-1', status: 'ACTIVE' },
     { station_id: 'st-2', station_code: 'S2', name: '河口站', organization_id: 'org-2', status: 'ACTIVE' },
   ])
   Object.values(flowActions).forEach(fn => fn.mockReset())
@@ -72,7 +72,7 @@ it('第 1 步：没选塘口不能下一步；选好公司/基地/塘口后进�
   const next = await screen.findByRole('button', { name: '下一步：连接盒子' })
   expect(next).toBeDisabled()
   fireEvent.change(screen.getByLabelText('塘口'), { target: { value: 'u1' } })
-  expect(screen.getByText('装在：永兴基地 · 3号塘')).toBeInTheDocument()
+  expect(screen.getByText('装在：示例基地 · 3号塘')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
   await waitFor(() => expect(stepOf()).toContain('连接盒子'))
   expect(screen.getByRole('region', { name: '加盒子' })).toHaveClass('install-wizard--locked')
@@ -114,7 +114,7 @@ it('第 3 步检测结果 → 第 4 步确认绑定：要选版本并勾选确�
   expect(screen.getByText('abcdef123456')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '下一步：确认绑定' }))
   await waitFor(() => expect(stepOf()).toContain('确认绑定'))
-  expect(screen.getByText('永兴基地', { selector: 'dd' })).toBeInTheDocument()
+  expect(screen.getByText('示例基地', { selector: 'dd' })).toBeInTheDocument()
   const install = screen.getByRole('button', { name: '安装并绑定' })
   expect(install).toBeDisabled()
   // 勾选确认（替身 setConfirmed 被调用），状态由 hook 回传
@@ -208,13 +208,13 @@ it('加盒子完成页：“接着给这个盒子加探头”是可选入口（�
 })
 
 it('先按权限定范围：平台管理员先选公司（只有一家也先显示公司）再选基地；公司账号只有自己公司时直接选基地', async () => {
-  stations.mockResolvedValue([{ station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' }, { station_id: 'st-3', station_code: 'S3', name: '东区基地', organization_id: 'org-1', status: 'ACTIVE' }])
+  stations.mockResolvedValue([{ station_id: 'st-1', station_code: 'S1', name: '示例基地', organization_id: 'org-1', status: 'ACTIVE' }, { station_id: 'st-3', station_code: 'S3', name: '东区基地', organization_id: 'org-1', status: 'ACTIVE' }])
   const admin = { ...user, roles: ['PLATFORM_SUPER_ADMIN'] } as unknown as AuthenticatedUser
   const first = render(<InstallWizard user={admin} onExit={vi.fn()} />)
   expect(await screen.findByLabelText(/^公司/)).toHaveValue('org-1')
   expect(screen.getByLabelText(/^基地/)).toBeEnabled()
   first.unmount()
-  stations.mockResolvedValue([{ station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' }, { station_id: 'st-2', station_code: 'S2', name: '河口站', organization_id: 'org-2', status: 'ACTIVE' }])
+  stations.mockResolvedValue([{ station_id: 'st-1', station_code: 'S1', name: '示例基地', organization_id: 'org-1', status: 'ACTIVE' }, { station_id: 'st-2', station_code: 'S2', name: '河口站', organization_id: 'org-2', status: 'ACTIVE' }])
   // 选定的公司会写进地址栏（顶栏跟着显示）；这里换一个没有公司的地址看“先选公司”
   window.history.replaceState(null, '', '/?workspace=add-box')
   const second = render(<InstallWizard user={admin} onExit={vi.fn()} />)
@@ -226,7 +226,7 @@ it('先按权限定范围：平台管理员先选公司（只有一家也先显�
   fireEvent.change(company, { target: { value: 'org-2' } })
   expect(within(screen.getByLabelText(/^基地/)).getByRole('option', { name: '河口站' })).toBeInTheDocument()
   second.unmount()
-  stations.mockResolvedValue([{ station_id: 'st-1', station_code: 'S1', name: '永兴基地', organization_id: 'org-1', status: 'ACTIVE' }, { station_id: 'st-3', station_code: 'S3', name: '东区基地', organization_id: 'org-1', status: 'ACTIVE' }])
+  stations.mockResolvedValue([{ station_id: 'st-1', station_code: 'S1', name: '示例基地', organization_id: 'org-1', status: 'ACTIVE' }, { station_id: 'st-3', station_code: 'S3', name: '东区基地', organization_id: 'org-1', status: 'ACTIVE' }])
   render(<InstallWizard user={user} onExit={vi.fn()} />)
   await screen.findByLabelText(/^基地/)
   expect(screen.queryByLabelText(/^公司/)).not.toBeInTheDocument()
@@ -259,7 +259,7 @@ function DirectTopbar({ page }: { page: 'add-box' | 'add-probe' }) {
 it('直接打开加盒子（平台管理员，地址栏带 company_id，缓存里还没有公司名）：补读公司名，公司下拉和顶栏显示名称，不显示编号片段；地址栏没有基地时去掉残留的 unit_id', async () => {
   resetCompanyNames()
   vi.mocked(adminApi.read).mockReset().mockImplementation(async (path: string) => {
-    if (path === '/organizations/org-1') return { organization_id: 'org-1', name: '永兴水产' }
+    if (path === '/organizations/org-1') return { organization_id: 'org-1', name: '示例养殖合作社' }
     if (path === '/organizations/org-2') throw new Error('forbidden')
     return {}
   })
@@ -267,10 +267,10 @@ it('直接打开加盒子（平台管理员，地址栏带 company_id，缓存�
   const admin = { ...user, roles: ['PLATFORM_SUPER_ADMIN'] } as unknown as AuthenticatedUser
   render(<><DirectTopbar page="add-box" /><InstallWizard user={admin} onExit={vi.fn()} /></>)
   const company = await screen.findByLabelText(/^公司/)
-  await waitFor(() => expect(within(company).getByRole('option', { name: '永兴水产' })).toBeInTheDocument())
+  await waitFor(() => expect(within(company).getByRole('option', { name: '示例养殖合作社' })).toBeInTheDocument())
   await waitFor(() => expect(within(company).getByRole('option', { name: '公司名暂未读取（第 2 家）' })).toBeInTheDocument())
   expect(document.body.textContent).not.toMatch(/公司（org-/)
-  expect(screen.getByRole('status', { name: '顶栏公司' })).toHaveTextContent('永兴水产')
+  expect(screen.getByRole('status', { name: '顶栏公司' })).toHaveTextContent('示例养殖合作社')
   expect(new URLSearchParams(window.location.search).get('unit_id')).toBeNull()
   expect(new URLSearchParams(window.location.search).get('company_id')).toBe('org-1')
 })

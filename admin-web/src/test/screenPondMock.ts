@@ -8,7 +8,7 @@ const prodShape = typeof location !== 'undefined' && new URLSearchParams(locatio
 // 默认带 AI 水质分析面板；?nowater=1 看没有该面板时的右栏
 const withWater = !(typeof location !== 'undefined' && new URLSearchParams(location.search).has('nowater'))
 const ponds = prodShape ? [{ unit_id: uuid('d', 1), code: '1', name: '测试1塘' }] : Array.from({ length: 12 }, (_, i) => ({ unit_id: uuid('d', i + 1), code: String(30 + i), name: i % 3 === 0 ? `${30 + i}号高位池（东北角 · 南美白对虾标粗池 · 循环水二期）` : `${30 + i}号塘` }))
-const baseName = '阳江永兴水产养殖专业合作社第三生产基地（高位池示范区）'
+const baseName = '示例养殖合作社第三生产基地（高位池示范区）'
 const metrics = [{ code: 41206, name: '溶解氧（饱和度修正）', unit: 'mg/L' }, { code: 41201, name: '水温', unit: '℃' }, { code: 41202, name: '水体 pH', unit: '' }, { code: 41207, name: '氨氮（总氨氮折算）', unit: 'mg/L' }, { code: 41208, name: '亚硝酸盐', unit: 'mg/L' }, { code: 41204, name: '电导率（25℃ 温度补偿）', unit: 'μS/cm' }, { code: 41209, name: '蓝绿藻浓度', unit: 'cells/mL' }]
 const values: Record<number, string> = { 41206: '2.85', 41201: '28.65', 41202: '7.62', 41207: '0.083', 41208: '0.031', 41204: '12608.5', 41209: '1250000' }
 
@@ -27,13 +27,13 @@ function snapshot(unitId: string) {
   const unit = ponds.find(item => item.unit_id === unitId) ?? ponds[0]
   const value = pondSnapshot(pondIds.a) as unknown as Record<string, unknown> & ReturnType<typeof pondSnapshot>
   const c = catalog(), base = value.channels[0] as Record<string, unknown>
-  const channels = metrics.map((metric, i) => ({ ...base, channel_id: `ch-${metric.code}`, metric_code: metric.code, unit: metric.unit, name: metric.name, point_name: i < 4 ? '3号高位池东北角溶氧探头（底层 1.5 米）' : '进水口多参数水质仪', gateway_name: '阳江永兴三号高位池边缘网关-1', ...(prodShape ? { bus_id: 'rs485-1', modbus_address: i < 4 ? 3 : 20 } : {}) }))
+  const channels = metrics.map((metric, i) => ({ ...base, channel_id: `ch-${metric.code}`, metric_code: metric.code, unit: metric.unit, name: metric.name, point_name: i < 4 ? '3号高位池东北角溶氧探头（底层 1.5 米）' : '进水口多参数水质仪', gateway_name: '示例基地三号高位池边缘网关-1', ...(prodShape ? { bus_id: 'rs485-1', modbus_address: i < 4 ? 3 : 20 } : {}) }))
   const alerts = [event(unit, 0, 'CRITICAL'), event(unit, 1, 'WARNING'), event(unit, 2, 'WARNING')].map(item => ({ ...item, unit_id: unit.unit_id }))
   return {
     ...value, ...c, unit_id: unit.unit_id, unit,
     observations: channels.map(channel => ({ ...channel, organization_id: c.organization_id, station_id: c.station_id, unit_id: unit.unit_id, value: values[channel.metric_code as number], value_text: values[channel.metric_code as number], observed_at: new Date().toISOString(), quality: prodShape && channel.metric_code === 41207 ? 'SUSPECT' : 'GOOD', calibration_state: 'VERIFIED', source_type: 'DEVICE', test_only: false, control_eligible: false })),
     channels, history_channels: channels, metrics,
-    devices: [0, 1, 2].map(i => ({ ...value.devices[0], equipment_id: `equipment-${i}`, name: i ? `阳江永兴三号高位池边缘网关-${i}` : 'GW-YJ-0001', ...(prodShape ? { config_pending: i === 1 } : {}) })),
+    devices: [0, 1, 2].map(i => ({ ...value.devices[0], equipment_id: `equipment-${i}`, name: i ? `示例基地三号高位池边缘网关-${i}` : 'GW-YJ-0001', ...(prodShape ? { config_pending: i === 1 } : {}) })),
     summary: { ...value.summary, point_count: 2, channel_count: channels.length, gateway_count: 3, sensor_count: 2, active_alert_count: alerts.length, critical_alert_count: 1 },
     alerts, alert_page: { ...value.alert_page!, items: alerts, location_context: { single_base: true, base_name: baseName } },
     ...(withWater ? { water_analysis: okAnalysis } : {}),

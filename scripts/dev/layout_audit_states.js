@@ -459,7 +459,7 @@
     const field = label => [...(drawer || document).querySelectorAll('.ds-field')].find(f => text(f.querySelector('label') || f).startsWith(label))?.querySelector('input')
     const nameInput = field('公司名称'), adminInput = field('超级管理员姓名'), phoneInput = field('超级管理员手机号')
     if (nameInput && adminInput && phoneInput) {
-      setVal(nameInput, '阳江永兴水产养殖专业合作社（东区高位池与育苗车间联合运营公司）'); setVal(adminInput, '欧阳·买买提江·司马长风（东区夜班技术负责人）'); setVal(phoneInput, '1380000')
+      setVal(nameInput, '示例养殖合作社（东区高位池与育苗车间联合运营公司）'); setVal(adminInput, '欧阳·买买提江·司马长风（东区夜班技术负责人）'); setVal(phoneInput, '1380000')
       phoneInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); phoneInput.blur(); await sleep(200)
       out.push(audit('开通公司：手机号校验提示'))
       setVal(phoneInput, '13800000000'); await sleep(100)

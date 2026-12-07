@@ -14,7 +14,7 @@ const home = (units: HomeUnit[]): Home => ({
   insurer: { insurer_id: 'i1', name: '保险公司甲' },
   stats: { units: units.length, alerting: 0, offline: 0 },
   groups: [
-    { organization: { id: 'o1', name: '华海公司' }, station: { station_id: 's1', name: '永兴基地' }, units },
+    { organization: { id: 'o1', name: '华海公司' }, station: { station_id: 's1', name: '示例基地' }, units },
     { organization: { id: 'o1', name: '华海公司' }, station: { station_id: 's2', name: '空基地' }, units: [] },
   ],
 })
@@ -43,7 +43,7 @@ function serve(answers: Record<string, unknown>) {
 const pondAnswers = (h: Home) => ({
   '/insurer/home': h,
   '/insurer/stations/s1/geometries': { items: h.groups[0].units.map(u => ({ unit_id: u.unit_id, name: u.name, unit_type: u.unit_type, geometry: null })) },
-  '/insurer/units/u1': { unit_id: 'u1', name: 'u1 号塘', code: 'u1', unit_type: 'POND', area_value: 12, area_unit: '亩', station: { station_id: 's1', name: '永兴基地' }, organization: { id: 'o1', name: '华海公司' }, categories: h.groups[0].units[0].categories, valid_until: '2027-11-16', status: 'ACTIVE', species: ['南美白对虾'], geometry: null },
+  '/insurer/units/u1': { unit_id: 'u1', name: 'u1 号塘', code: 'u1', unit_type: 'POND', area_value: 12, area_unit: '亩', station: { station_id: 's1', name: '示例基地' }, organization: { id: 'o1', name: '华海公司' }, categories: h.groups[0].units[0].categories, valid_until: '2027-11-16', status: 'ACTIVE', species: ['南美白对虾'], geometry: null },
   '/insurer/units/u1/readings': { available: true, items: [{ channel_key: 'g1~c1', metric_code: 41206, metric_name: '溶解氧', unit: 'mg/L', value_text: '6.2', observed_at: '2026-11-29T02:00:00Z', probe_name: '溶氧探头' }] },
   '/insurer/units/u1/readings/series': { range: '24h', points: [{ t: '2026-11-29T01:00:00Z', v: 6 }, { t: '2026-11-29T02:00:00Z', v: 6.2 }] },
 })
@@ -52,7 +52,7 @@ afterEach(() => { setInsurerScreenTransport(null); window.history.replaceState(n
 
 it('bases 只列有可见单元的基地，标签是“公司 · 基地”', () => {
   const list = bases(home([unit('u1', ['PROFILE'])]))
-  expect(list.map(item => item.label)).toEqual(['华海公司 · 永兴基地'])
+  expect(list.map(item => item.label)).toEqual(['华海公司 · 示例基地'])
   expect(list[0].stationId).toBe('s1')
   expect(list[0].units.map(item => item.unit_id)).toEqual(['u1'])
 })
@@ -155,7 +155,7 @@ it('右栏某块变成 404 后清空这一块，不保留旧数据', async () =>
 
 /** 后端真实取值：display_state 是代码、handling 是 NONE/CLAIMED/HANDLED、设备状态是 NORMAL/DELAYED/OFFLINE。 */
 const realAlert = (alert_id: string, condition: string, handling: string, display_state: string) => ({
-  alert_id, unit_id: 'u1', unit_name: 'u1 号塘', station_name: '永兴基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
+  alert_id, unit_id: 'u1', unit_name: 'u1 号塘', station_name: '示例基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
   severity: 'WARNING', condition, handling, display_state, last_value: '3.1', peak_value: '2.8',
   opened_at: '2026-11-29T01:00:00Z', recovered_at: null, duration_minutes: 60,
 })

@@ -15,7 +15,7 @@ const scenario = params.get('case') ?? 'critical'
 const scope = params.get('scope') === 'base' ? 'base' : params.get('scope') === 'company' ? 'company' : 'platform'
 const id = adviceFixtures.high.station_id
 const stations = [
-  {station_id:id,station_name:'阳江永兴水产 · 演示',province:'广东省',city:'阳江市',latitude:21.68,longitude:111.96,source_type:'DEVICE',data_truth:'TEST_ONLY',slug:'demo-yongxing',published_revision_id:'local-demo'},
+  {station_id:id,station_name:'示例基地 · 演示',province:'广东省',city:'阳江市',latitude:21.68,longitude:111.96,source_type:'DEVICE',data_truth:'TEST_ONLY',slug:'demo-yongxing',published_revision_id:'local-demo'},
   {station_id:'demo-maoming',station_name:'茂名水产基地 · 演示',province:'广东省',city:'茂名市',latitude:21.48,longitude:111.02,source_type:'DEVICE',data_truth:'TEST_ONLY',slug:'demo-maoming',published_revision_id:'local-demo'},
   {station_id:'demo-hunan',station_name:'湖南水产基地 · 演示',province:'湖南省',city:'长沙市',latitude:28.18,longitude:113.04,source_type:'DEVICE',data_truth:'TEST_ONLY',slug:'demo-hunan',published_revision_id:'local-demo'},
   {station_id:'demo-fujian',station_name:'福建水产基地 · 演示',province:'福建省',city:'漳州市',latitude:24.4,longitude:117.65,source_type:'DEVICE',data_truth:'TEST_ONLY',slug:'demo-fujian',published_revision_id:'local-demo'},

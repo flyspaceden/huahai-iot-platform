@@ -24,10 +24,10 @@ it('默认显示二维码与倒计时', async () => {
   expect(screen.getByText('1:50')).toBeInTheDocument()
 })
 it('轮询到已扫码显示姓名，到 AUTHENTICATED 调 onDone', async () => {
-  const user = { displayName: '张建国', roles: ['ORG_ADMIN'] }
-  const { done, client } = setup([{ status: 'PENDING' }, { status: 'SCANNED', display_name: '张建国' }, { status: 'AUTHENTICATED', user }])
+  const user = { displayName: '示例负责人', roles: ['ORG_ADMIN'] }
+  const { done, client } = setup([{ status: 'PENDING' }, { status: 'SCANNED', display_name: '示例负责人' }, { status: 'AUTHENTICATED', user }])
   await flush(1500); await flush(1500)
-  expect(screen.getByText(/已扫码（张建国），请在手机上确认/)).toBeInTheDocument()
+  expect(screen.getByText(/已扫码（示例负责人），请在手机上确认/)).toBeInTheDocument()
   await flush(1500)
   expect(done).toHaveBeenCalledWith(user)
   const calls = (client.poll as ReturnType<typeof vi.fn>).mock.calls.length
