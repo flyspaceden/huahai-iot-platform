@@ -58,3 +58,18 @@ it('读不到的候选只跳过；同一批候选本会话只探测一次', asyn
   expect(await stationWithPonds(stations, stations[0], 'gateways', read, 'u')).toBe('s-03')
   expect(calls).toHaveLength(before)
 })
+
+it('只有地块的基地不当作“有塘”：跳过它落到有塘口的基地；旧后台不带类型的按塘口', async () => {
+  const stations = [station(1), station(2), station(3)]
+  const items: Record<string, unknown[]> = {
+    's-01': [{ status: 'ACTIVE', unit_type: 'FIELD' }],
+    's-02': [{ status: 'ACTIVE', unit_type: 'FIELD' }, { status: 'ACTIVE', unit_type: 'POND' }],
+    's-03': [{ status: 'ACTIVE' }],
+  }
+  const read = (path: string) => Promise.resolve({ items: items[idOf(path)] })
+  expect(await stationWithPonds(stations, stations[0], 'gateways', read, 'u')).toBe('s-02')
+  resetPondProbe()
+  expect(await stationWithPonds([stations[0], stations[2]], stations[0], 'gateways', read, 'u')).toBe('s-03')
+  resetPondProbe()
+  expect(await stationWithPonds([stations[0]], stations[0], 'gateways', read, 'u')).toBeNull()
+})

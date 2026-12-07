@@ -6,7 +6,9 @@ GET /insurer/home：此刻能看的单元按公司、基地分组（沿用 insur
   一条合格读数都没有的塘给 false，不算离线；读数口径见 insurer_monitor.qualified_reading），其余 null；
   同时预警和离线时 status 是 ALERTING、offline 仍为真；
 - readings：开了“读数”的塘口给溶解氧、水温、pH 三项最新读数（没有的那项不出现），其余 null。
-只对塘口查读数、设备、预警。不是保险人员 404；是保险人员但没有生效授权 → 空分组、全 0。"""
+地块（地块底座第 2 期 Task 6）：读数给土壤四项（overview.FIELD_METRICS，同样没有的那项不出现），
+开了“设备状态”时 offline 同塘口口径给真假；地块没有预警，status 不会是 ALERTING，预警数只算塘口。
+只对塘口和地块查读数、设备，只对塘口查预警。不是保险人员 404；是保险人员但没有生效授权 → 空分组、全 0。"""
 
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ from fastapi import Request
 
 from . import alert_settings, device_board, market_export
 from .insurer_monitor import qualified_reading
+from .overview import CONVERTED_NPK_METRICS, FIELD_METRICS
 
 MAIN_METRICS = (41206, 41201, 41202)  # 溶解氧、水温、pH，按这个顺序
 UNIT_FIELDS = ("unit_id", "name", "code", "unit_type", "categories", "valid_until")
@@ -30,6 +33,10 @@ def _when(value):
 
 def _ponds(units):
     return [str(u["unit_id"]) for u in units if u.get("unit_type") == "POND"]
+
+
+def _fields(units):
+    return [str(u["unit_id"]) for u in units if u.get("unit_type") == "FIELD"]
 
 
 def _latest_by_unit(rows):
@@ -50,12 +57,17 @@ def _latest_by_unit(rows):
 
 
 def _readings(tx, units):
-    """READINGS 事务：{unit_id: 三项主要读数}。"""
-    ponds = _ponds(units)
-    if not ponds:
-        return {}
+    """READINGS 事务：{unit_id: 主要读数}；塘口三项水质，地块土壤四项。"""
     known = alert_settings._metric_lookup()
-    found = _latest_by_unit(market_export.read_latest(tx, ponds, list(MAIN_METRICS)))
+    result = _main_readings(tx, _ponds(units), MAIN_METRICS, known)
+    result.update(_main_readings(tx, _fields(units), FIELD_METRICS, known))
+    return result
+
+
+def _main_readings(tx, ids, codes, known):
+    if not ids:
+        return {}
+    found = _latest_by_unit(market_export.read_latest(tx, ids, list(codes)))
     return {
         unit: [
             {
@@ -64,20 +76,27 @@ def _readings(tx, units):
                 "value_text": alert_settings._num(found[unit][code]["_number"]),
                 "unit": found[unit][code].get("unit") or known.get(code, {}).get("unit"),
             }
-            for code in MAIN_METRICS
+            for code in codes
             if code in found.get(unit, {})
         ]
-        for unit in ponds
+        for unit in ids
     }
 
 
 def _last_data(tx, units):
-    """DEVICES 事务：{unit_id: 最新一条读数的时间（ISO 字符串，结果要过 filter_response）| None}。"""
-    ponds = _ponds(units)
-    if not ponds:
+    """DEVICES 事务：{unit_id: 最新一条读数的时间（ISO 字符串，结果要过 filter_response）| None}。
+    塘口：全部已登记指标里最新的一条合格读数；地块同样，只是不计探头换算的氮磷钾。"""
+    ponds, fields = _ponds(units), _fields(units)
+    if not ponds and not fields:
         return {}
-    found = _latest_by_unit(market_export.read_latest(tx, ponds, list(alert_settings._metric_lookup())))
-    latest = {unit: max((r["_at"] for r in found.get(unit, {}).values()), default=None) for unit in ponds}
+    codes = list(alert_settings._metric_lookup())
+    found = _latest_by_unit(market_export.read_latest(tx, ponds, codes)) if ponds else {}
+    if fields:
+        found.update(_latest_by_unit(market_export.read_latest(
+            tx, fields, [code for code in codes if code not in CONVERTED_NPK_METRICS])))
+    latest = {
+        unit: max((r["_at"] for r in found.get(unit, {}).values()), default=None) for unit in ponds + fields
+    }
     return {unit: at.isoformat() if at else None for unit, at in latest.items()}
 
 
@@ -118,9 +137,11 @@ def install(router, ctx):
             unit_id = str(unit["unit_id"])
             opened = unit.get("categories") or []
             pond = unit.get("unit_type") == "POND"
+            monitored = unit.get("unit_type") in ("POND", "FIELD")
+            # 预警只算塘口（地块第 4 期才有预警）
             alerting = pond and "ALERTS" in opened and alerts.get(unit_id, 0) > 0
             offline = None
-            if pond and "DEVICES" in opened:
+            if monitored and "DEVICES" in opened:
                 last = _when(last_data.get(unit_id))
                 offline = last is not None and now - last > device_board.OFFLINE_AFTER
             stats["alerting"] += int(bool(alerting))
@@ -138,7 +159,7 @@ def install(router, ctx):
                     **{name: unit[name] for name in UNIT_FIELDS},
                     "status": "ALERTING" if alerting else "OFFLINE" if offline else None,
                     "offline": offline,
-                    "readings": readings.get(unit_id, []) if pond and "READINGS" in opened else None,
+                    "readings": readings.get(unit_id, []) if monitored and "READINGS" in opened else None,
                 }
             )
         return ctx.result(

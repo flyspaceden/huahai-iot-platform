@@ -379,7 +379,7 @@ def route_permission(path, method):
             return None
         if len(p) > 2 and p[-2:] == ["weather-forecast", "refresh"] and write:
             return None
-        if p[-1] in {"weather", "weather-forecast"}:
+        if p[-1] in {"weather", "weather-forecast", "weather-observed"}:
             return "iot.weather.read"
         if p[-1] == "settings" and write:
             return "structure.station.configure"
@@ -394,6 +394,10 @@ def route_permission(path, method):
                 # 锦鲤鱼池接口：只读按“看读数”；写（填手工水质）在业务事务内先查公司类型（非锦鲤 409）再查权限——
                 # 非锦鲤公司成员的有效权限里没有锦鲤专用码，在这里预检会先回 403
                 return None if write else "iot.telemetry.read"
+            if suffix == "soil-nutrients":
+                # 地块土壤化验（只读）：lab.read 是派生共享阅读码，不在有效权限集合里，
+                # 由 soil_nutrient_reads.read 在业务事务内用 quality_reports.require_any 判
+                return None
             if suffix == "water-analysis":
                 # AI 水质分析（只读）：按“看读数”，塘可见性在业务事务内由 tx.resource 再核
                 return None if write else "iot.telemetry.read"
@@ -419,6 +423,9 @@ def route_permission(path, method):
             if suffix == "water-monitor":
                 return "iot.alerts.read"
         return f"structure.{kind}." + ("create" if method == "POST" else "update" if write else "read")
+    if resource == "crops":
+        # 地块作物下拉（全平台共用清单，只读）
+        return "structure.unit.read"
     if resource == "species":
         return "species." + ("create" if method == "POST" else "update" if write else "read")
     if resource == "templates":
@@ -471,6 +478,11 @@ def route_permission(path, method):
             else "read"
         )
     if resource == "media":
+        return None
+    if resource == "ai-reports":
+        # 承保基地 AI 分析报告（公司版）：要“看报告”。reports.read 是按基地派生的共享阅读码，
+        # 不在有效权限集合里（tx.require 会把非负责人全挡掉），所以这里不预检，
+        # 由 ai_report_company_api 在业务事务内用 quality_reports.require_any 判
         return None
     if resource in {"document-jobs", "counting-jobs"}:
         return (

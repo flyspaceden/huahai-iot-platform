@@ -75,8 +75,10 @@ def ins(scene):  # noqa: F811
     )
 
 
-def grant(ins, units, categories, *, mode="UNITS", valid_from=None, valid_until=None):
-    """给 ins 的保险公司加一条授权（mode=STATIONS 时 units 是基地编号），返回 grant_id。"""
+def grant(ins, units, categories, *, mode="UNITS", valid_from=None, valid_until=None, insured=None):
+    """给 ins 的保险公司加一条授权（mode=STATIONS 时 units 是基地编号），返回 grant_id。
+    insured=(起, 止)：保险期（date 或 YYYY-MM-DD，两头都含），
+    用 094 的 admin_rpc.insurer_grant_set_insured 改；不传时保持 094 触发器按有效期填的默认值。"""
     today = date.today()
     body = {
         "organization_id": ins.org,
@@ -90,8 +92,16 @@ def grant(ins, units, categories, *, mode="UNITS", valid_from=None, valid_until=
     with platform() as c:
         _act_as(c, ins.admin, ins.admin_session)
         saved = _save_grant(c, ins.insurer["insurer_id"], body)
+        if insured is not None:
+            set_insured_in(c, saved["grant_id"], *insured)
         leave_admin(c)
     return saved["grant_id"]
+
+
+def set_insured_in(c, grant_id, insured_from, insured_until):
+    """在已 _act_as 平台超管的连接里改一条授权的保险期。"""
+    c.execute("SELECT admin_rpc.insurer_grant_set_insured(%s::uuid,%s::date,%s::date,%s::jsonb)",
+              (grant_id, str(insured_from), str(insured_until), _cmd()))
 
 
 def revoke(ins, grant_id):

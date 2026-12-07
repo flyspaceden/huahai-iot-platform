@@ -1740,6 +1740,16 @@ def create_admin_app(
             request, run_iam(lambda: repo.list_permission_catalog(actor_id=principal.user.user_id))
         )
 
+    # 承保基地 AI 分析报告的平台后台接口：含固定路径 GET /organizations/ai-report-access，
+    # 必须在 GET /organizations/{organization_id} 之前登记，否则会被当成公司编号吃掉。
+    from .ai_report_admin import install_ai_report_routes
+
+    install_ai_report_routes(
+        app, repository=repo, clock=clock,
+        authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
+        success=_success, api_error=AdminApiError, record_event=record_event,
+    )
+
     @app.get(f"{API_PREFIX}/organizations")
     def organizations(
         request: Request,
@@ -2173,6 +2183,13 @@ def create_admin_app(
     from .insurer_admin import install_insurer_routes
 
     install_insurer_routes(
+        app, repository=repo, clock=clock,
+        authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
+        success=_success, api_error=AdminApiError, record_event=record_event,
+    )
+    from .crop_admin import install_crop_routes
+
+    install_crop_routes(
         app, repository=repo, clock=clock,
         authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
         success=_success, api_error=AdminApiError, record_event=record_event,

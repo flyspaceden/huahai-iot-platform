@@ -1,6 +1,6 @@
 // 保险公司页面的纯展示函数：权限包说明、范围文字、授权状态、一句话总结、默认有效期。
 import type { Tone } from '../design'
-import type { Catalog, Grant, GrantBody, GrantOptions } from './insurers.api'
+import type { AiReport, AiReportGrant, Catalog, Grant, GrantBody, GrantOptions } from './insurers.api'
 
 const labelOf = (catalog: Catalog, code: string) => catalog.categories.find(item => item.code === code)?.label ?? code
 
@@ -178,3 +178,33 @@ export function secretFingerprint(value: string): string {
 export const DISPLAY_PASSWORD_MIN = 8
 export const displayPasswordProblem = (value: string) =>
   value.length < DISPLAY_PASSWORD_MIN ? `密码至少 ${DISPLAY_PASSWORD_MIN} 位` : /\s/.test(value) ? '密码不能包含空格' : ''
+
+/* ———————— AI 分析报告 ———————— */
+
+/** 授权卡片上的保险期一行：有保险期“保险期 2026-11-17 至 2027-11-16”，没有时提醒不会出报告。 */
+export function insuredText(grant: Pick<AiReportGrant, 'insured_from' | 'insured_until'>): string {
+  return grant.insured_from && grant.insured_until ? `保险期 ${grant.insured_from} 至 ${grant.insured_until}` : '还没填保险期，不会出 AI 分析报告'
+}
+
+/** 授权没开“报告和检测资料”时的提醒。 */
+export const NO_DOCUMENTS_TEXT = '没开‘报告和检测资料’，不会出 AI 分析报告'
+
+/** 报告状态的中文。 */
+export function reportStateText(report: Pick<AiReport, 'state'>): string {
+  switch (report.state) {
+    case 'READY': return '已生成'
+    case 'PENDING': return '生成中'
+    case 'EMPTY': return '本期没有数据，没有出报告'
+    case 'FAILED': return '没有生成成功'
+    default: return '—'
+  }
+}
+
+/** 报告期：“2026-11-17 至 2026-12-16（保险期第 1 个月）”，与报告里的写法一致。 */
+export function reportPeriodText(report: Pick<AiReport, 'kind' | 'index' | 'period_start' | 'period_end'>): string {
+  const unit = report.kind === 'QUARTER' ? '个季度' : report.kind === 'YEAR' ? '年' : '个月'
+  return `${report.period_start} 至 ${report.period_end}（保险期第 ${report.index} ${unit}）`
+}
+
+/** 保险期结束日不早于授权最后一天时要提醒：授权到期后保险公司就看不到最后一期报告。 */
+export const insuredOutlastsGrant = (insuredUntil: string, grantValidUntil: string) => Boolean(insuredUntil && grantValidUntil && insuredUntil >= grantValidUntil)

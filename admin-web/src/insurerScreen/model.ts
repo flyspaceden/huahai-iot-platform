@@ -1,5 +1,5 @@
 // 保险大屏的纯计算：基地清单、承保概况、塘轮廓投影、右栏要显示哪几块。
-import type { Alert, Geometry, Home, HomeUnit } from './insurerScreen.api'
+import type { Alert, Geometry, Home, HomeUnit, SoilNutrients } from './insurerScreen.api'
 
 export interface Base { key: string; label: string; stationId: string; stationName: string; units: HomeUnit[] }
 
@@ -17,11 +17,11 @@ export function bases(home: Home): Base[] {
 const has = (unit: HomeUnit, code: string) => unit.categories.includes(code)
 
 /**
- * 承保概况三个数。online：开了“设备状态”的塘口里 offline === false 的个数（又预警又离线的不算在线）；这个基地没有一口塘开“设备状态”时为 null。
+ * 承保概况三个数。online：开了“设备状态”的塘口和地块里 offline === false 的个数（又预警又离线的不算在线）；这个基地没有一个塘口或地块开“设备状态”时为 null。
  * alerting：开了“预警”且正在预警的塘数；没有一口塘开“预警”时为 null。
  */
 export function overview(base: Base): { units: number; online: number | null; alerting: number | null } {
-  const devices = base.units.filter(unit => unit.unit_type === 'POND' && has(unit, 'DEVICES'))
+  const devices = base.units.filter(unit => sectionsOf(unit.unit_type).includes('DEVICES') && has(unit, 'DEVICES'))
   const alerts = base.units.filter(unit => has(unit, 'ALERTS'))
   return {
     units: base.units.length,
@@ -39,16 +39,75 @@ export function alertStateText(alert: Pick<Alert, 'condition' | 'handling'>): st
   return alert.condition === 'RECOVERED' ? '已恢复' : '已结束'
 }
 
+/** 读数单位的显示文字：指标登记里“没有单位”记作“—”（如土壤 pH 41304），后端原样透传；“—”和空白都按没有单位处理（同 ScreenAlertDetails 的 unit()）。 */
+export function unitText(value: string | null | undefined): string {
+  const text = (value ?? '').trim()
+  return text === '—' ? '' : text
+}
+
 /** 设备 / 探头状态的颜色：后端取值 NORMAL / DELAYED / OFFLINE / NO_DATA / NOT_INSTALLED（device_board.STATUS_LABELS）。 */
 export function deviceTone(status: string): string {
   return status === 'NORMAL' ? 'st-ok' : status === 'DELAYED' ? 'st-warn' : 'st-off'
 }
 
-/** 右栏按这个顺序出块；只有塘口有读数、设备、预警、AI、报告；每块只在这口塘开放了对应种类时出现。 */
-const POND_SECTIONS = ['READINGS', 'DEVICES', 'ALERTS', 'AI', 'DOCUMENTS'] as const
-export type Section = 'PROFILE' | typeof POND_SECTIONS[number]
+/**
+ * 各类单元在右栏能出哪几块、按什么顺序（和后端 insurer_api.UNIT_CATEGORIES 同一份内容；后端那张表不含 WEATHER，因为天气对所有单元都可用，
+ * 这里只在地块面板出“气象站实测”）。塘口不变；地块有土壤读数、设备、报告和检测资料（第 3 期：氮磷钾化验值 + 资料列表）、气象站实测（预警第 4 期再加）。
+ * 其余类型只有档案。
+ */
+export type Section = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'DOCUMENTS' | 'WEATHER'
+export const UNIT_SECTIONS: Record<string, readonly Section[]> = {
+  POND: ['READINGS', 'DEVICES', 'ALERTS', 'AI', 'DOCUMENTS'],
+  FIELD: ['READINGS', 'DEVICES', 'DOCUMENTS', 'WEATHER'],
+}
+const sectionsOf = (type: string): readonly Section[] => Object.hasOwn(UNIT_SECTIONS, type) ? UNIT_SECTIONS[type] : []
+/** 前面总有档案；其余按 UNIT_SECTIONS 的顺序，只留这个单元开放了的种类。 */
 export function panelSections(unit: HomeUnit): Section[] {
-  return ['PROFILE', ...(unit.unit_type === 'POND' ? POND_SECTIONS.filter(code => has(unit, code)) : [])]
+  return ['PROFILE', ...sectionsOf(unit.unit_type).filter(code => has(unit, code))]
+}
+
+/* ———————— 土壤养分（氮磷钾）化验值 ———————— */
+
+export type NutrientTone = 'ok' | 'plain' | 'warn' | 'muted'
+export interface NutrientCell { element: string; name: string; valueText: string; unit: string; gradeLabel: string; tone: NutrientTone }
+export interface NutrientView {
+  available: boolean; dateText: string; institution: string; stale: boolean; basis: string
+  cells: NutrientCell[]; lines: string[]; assetId: string | null
+}
+const NUTRIENT_CODES = [['N', '氮', '碱解氮'], ['P', '磷', '有效磷'], ['K', '钾', '速效钾']] as const
+/** 依据一栏是固定文字（与小程序同一裁定）：不显示后端 basis 原值，页面上不可能出现“国家标准”。 */
+export const NUTRIENT_BASIS = '依据：全国第二次土壤普查养分分级'
+const toneOf = (grade: number | null | undefined): NutrientTone => !grade ? 'muted' : grade <= 2 ? 'ok' : grade === 3 ? 'plain' : 'warn'
+const text = (value: unknown) => typeof value === 'string' ? value.trim() : ''
+
+/**
+ * 后端结构 B（soil_nutrient_reads.latest）→ 卡片要显示的内容。固定三格、顺序氮磷钾；没化验的一项写“未检”、不带单位和分级。
+ * 采样日期没填写“采样日期未填”；“（已超过一年）”只在有日期时加。结论一行一项，用后端的方向性提示（不含施肥用量）。
+ */
+export function nutrientView(raw: SoilNutrients | null | undefined): NutrientView {
+  const items = Array.isArray(raw?.items) ? raw!.items : []
+  const available = raw?.available === true && items.length > 0
+  const date = text(raw?.sampled_on)
+  const stale = available && raw?.stale === true
+  const cells: NutrientCell[] = [], lines: string[] = []
+  if (available) for (const [code, element, fallback] of NUTRIENT_CODES) {
+    const item = items.find(entry => entry?.code === code)
+    const value = text(item?.value_text)
+    const grade = value && typeof item?.grade === 'number' ? item.grade : null
+    cells.push({
+      element, name: text(item?.name) || fallback, valueText: value || '未检', unit: value ? unitText(item?.unit) : '',
+      gradeLabel: grade ? text(item?.grade_label) : '', tone: value ? toneOf(grade) : 'muted',
+    })
+    const hint = text(item?.hint)
+    lines.push(!value ? `${element}：这次化验没有这一项` : hint || `${element}：${text(item?.grade_label)}`)
+  }
+  return {
+    available,
+    dateText: date ? `采样日期 ${date}${stale ? '（已超过一年）' : ''}` : '采样日期未填',
+    institution: text(raw?.institution),
+    stale, basis: NUTRIENT_BASIS, cells, lines,
+    assetId: available && text(raw?.asset_id) ? text(raw?.asset_id) : null,
+  }
 }
 
 /* ———————— 轮廓投影 ———————— */

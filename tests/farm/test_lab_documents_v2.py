@@ -311,6 +311,9 @@ class MemoryTx(Tx):
     def all(self, sql, params=()):
         if "farm.command_records" in sql:
             return []
+        if "lab_v2:field_sample_date" in sql:
+            # 本假库只有塘口
+            return [{"unit_id": x, "unit_type": "POND"} for x in params[1] if str(x) in self.units]
         if "JOIN farm.lab_documents d" in sql:
             return [
                 {"unit_ids": self.docs[str(v["document_id"])]["unit_ids"]}

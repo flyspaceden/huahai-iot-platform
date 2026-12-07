@@ -53,6 +53,7 @@ from . import (
     managed_directory,
     company_owners,
     device_board,
+    field_profiles,
     overview,
     photo_dates,
     phone_binding,
@@ -64,6 +65,7 @@ from . import (
     unit_profiles,
     warehouse,
     weather,
+    weather_observed,
 )
 from . import models as m
 from . import login_records
@@ -262,6 +264,11 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
         if any(current.get(key) != station.get(key) for key in position):
             fail("VERSION_CONFLICT", "基地资料已变化，请重新读取天气", 409)
         return result(request, value)
+
+    @router.get(ORG_PATH + "/stations/{station_id}/weather-observed")
+    def station_weather_observed(request: Request, organization_id: UUID, station_id: UUID):
+        # 基地气象站实测七项和近 24 小时雨量（二期 Task 4）
+        return run(request, organization_id, lambda tx: weather_observed.read(tx, station_id))
 
     @router.get(ORG_PATH + "/overview")
     def overview_get(
@@ -767,6 +774,26 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
     @router.get(ORG_PATH + "/units/{unit_id}")
     def unit_profile(request: Request, organization_id: UUID, unit_id: UUID):
         return run(request, organization_id, lambda tx: unit_profiles.detail(tx, unit_id))
+
+    @router.get(ORG_PATH + "/units/{unit_id}/soil-nutrients")
+    def unit_soil_nutrients(request: Request, organization_id: UUID, unit_id: UUID):
+        from . import soil_nutrient_reads
+
+        return run(request, organization_id, lambda tx: soil_nutrient_reads.read(tx, unit_id))
+
+    @router.get(ORG_PATH + "/crops")
+    def field_crop_options(request: Request, organization_id: UUID):
+        return run(request, organization_id, field_profiles.crops)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/field-profile")
+    def unit_field_profile(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: field_profiles.read(tx, unit_id))
+
+    @router.put(ORG_PATH + "/units/{unit_id}/field-profile")
+    def unit_field_profile_save(
+        request: Request, organization_id: UUID, unit_id: UUID, body: field_profiles.FieldProfileSave
+    ):
+        return run(request, organization_id, lambda tx: field_profiles.save(tx, unit_id, body), True)
 
     @router.get(ORG_PATH + "/units/{unit_id}/profile-history")
     def unit_profile_history(request: Request, organization_id: UUID, unit_id: UUID):
@@ -2960,6 +2987,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     from .quality_report_api import install as install_quality_reports
 
     install_quality_reports(router, run, service)
+    from .ai_report_company_api import install as install_company_ai_reports
+
+    install_company_ai_reports(router, run, service)  # 养殖公司查看公司版承保基地 AI 分析报告
     from .location import install_location_routes
     install_location_routes(router, service, result)
     from .qr_login import install as install_qr_login

@@ -2,8 +2,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AdminRequestError } from '../api/http'
 import InsurersPage from './InsurersPage'
-import { BUILTIN_CATALOG, type DisplayAccount, type Grant, type GrantOptions, type Insurer, type Member } from './insurers.api'
-import { defaultValidUntil, grantStateLabel, presetLabel } from './model'
+import { BUILTIN_CATALOG, type AiReport, type AiReportList, type DisplayAccount, type Grant, type GrantOptions, type Insurer, type Member } from './insurers.api'
+import { defaultValidUntil, grantStateLabel, insuredText, presetLabel, reportPeriodText, reportStateText } from './model'
 
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('../api', () => ({ adminApi: { mode: 'api', read, mutate } }))
@@ -301,4 +301,147 @@ it('停用 A 结果不确定后，停用 B 用的是不同的幂等键', async (
   const [[pathA, , , optsA], [pathB, , , optsB]] = mutate.mock.calls
   expect([pathA, pathB]).toEqual(['/insurers/i1', '/insurers/i2'])
   expect(optsB.idempotencyKey).not.toBe(optsA.idempotencyKey)
+})
+
+/* ———————— AI 分析报告：保险期、报告标签 ———————— */
+
+const sampleInsurer: Insurer = { ...insurer, insurer_id: 'i9', name: '示例保险公司' }
+const sampleGrant: Grant = { ...grant, grant_id: 'g9', organization: { id: 'o9', name: '示例水产公司' }, scope: { mode: 'STATIONS', stations: [{ station_id: 's9', name: '示例基地' }], units: [] } }
+const REPORT: AiReport = {
+  report_id: 'r1', grant_id: 'g9', organization_name: '示例水产公司', station_name: '示例基地', kind: 'MONTH', index: 1,
+  period_start: '2026-11-17', period_end: '2026-12-16', state: 'READY', latest_version: 1, generated_at: '2026-12-17T06:00:05+08:00',
+  job_status: 'SUCCEEDED', job_error: null, has_company_version: true,
+}
+function serveAi(grants: Grant[], ai: AiReportList) {
+  read.mockImplementation(async (path: string) => {
+    if (path === '/insurers/catalog') return BUILTIN_CATALOG
+    if (path === '/insurers') return { items: [sampleInsurer] }
+    if (path === '/insurers/i9/grants') return { items: grants }
+    if (path === '/insurers/i9/ai-reports') return structuredClone(ai)
+    if (/^\/insurers\/i9\/(members|display-accounts)$/.test(path)) return { items: [] }
+    throw new Error(`unexpected ${path}`)
+  })
+}
+const aiGrant = (insured_from: string | null, insured_until: string | null) => ({ grant_id: 'g9', organization_name: '示例水产公司', insured_from, insured_until, status: 'ACTIVE' as const, valid_until: '2027-11-16' })
+
+it('保险期和报告状态的文字', () => {
+  expect(insuredText({ insured_from: '2026-11-17', insured_until: '2027-11-16' })).toBe('保险期 2026-11-17 至 2027-11-16')
+  expect(insuredText({ insured_from: null, insured_until: null })).toBe('还没填保险期，不会出 AI 分析报告')
+  expect(reportStateText({ state: 'READY' })).toBe('已生成')
+  expect(reportStateText({ state: 'PENDING' })).toBe('生成中')
+  expect(reportStateText({ state: 'EMPTY' })).toBe('本期没有数据，没有出报告')
+  expect(reportStateText({ state: 'FAILED' })).toBe('没有生成成功')
+  expect(reportPeriodText(REPORT)).toBe('2026-11-17 至 2026-12-16（保险期第 1 个月）')
+  expect(reportPeriodText({ ...REPORT, kind: 'QUARTER', index: 2 })).toMatch(/（保险期第 2 个季度）$/)
+})
+
+it('提醒没填保险期的授权，并能填写', async () => {
+  serveAi([sampleGrant], { grants: [aiGrant(null, null)], reports: [] })
+  mutate.mockResolvedValue({ grant_id: 'g9', insured_from: '2026-11-17', insured_until: '2027-11-10' })
+  render(<InsurersPage />)
+  const card = await screen.findByRole('article', { name: /示例水产公司/ })
+  expect(await within(card).findByText('还没填保险期，不会出 AI 分析报告')).toBeVisible()
+  fireEvent.click(within(card).getByRole('button', { name: '填写保险期' }))
+  const dialog = await screen.findByRole('dialog', { name: '保险期 · 示例水产公司' })
+  expect(within(dialog).getByText('每期报告在这一期结束后的第二天早上 6 点自动生成。')).toBeVisible()
+  // 默认是授权的开始日和最后一天：结束日不早于授权到期日，要提醒
+  expect(within(dialog).getByText(/授权到期后保险公司就看不到报告了/)).toBeVisible()
+  fireEvent.change(within(dialog).getByLabelText(/保险开始日/), { target: { value: '2026-11-17' } })
+  fireEvent.change(within(dialog).getByLabelText(/保险结束日/), { target: { value: '2027-11-10' } })
+  expect(within(dialog).queryByText(/授权到期后保险公司就看不到报告了/)).not.toBeInTheDocument()
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })) })
+  expect(mutate).toHaveBeenCalledWith('/insurers/i9/grants/g9/insured-period', 'PUT', { insured_from: '2026-11-17', insured_until: '2027-11-10' }, { idempotencyKey: expect.any(String) })
+  expect(await within(card).findByText('保险期 2026-11-17 至 2027-11-10')).toBeVisible()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+it('保险结束日早于开始日时不提交', async () => {
+  serveAi([sampleGrant], { grants: [aiGrant('2026-11-17', '2027-11-16')], reports: [] })
+  render(<InsurersPage />)
+  const card = await screen.findByRole('article', { name: /示例水产公司/ })
+  expect(await within(card).findByText('保险期 2026-11-17 至 2027-11-16')).toBeVisible()
+  fireEvent.click(within(card).getByRole('button', { name: '改保险期' }))
+  const dialog = await screen.findByRole('dialog', { name: '保险期 · 示例水产公司' })
+  fireEvent.change(within(dialog).getByLabelText(/保险结束日/), { target: { value: '2026-11-01' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('保险结束日不能早于开始日。')
+  expect(mutate).not.toHaveBeenCalled()
+})
+
+it('授权没开“报告和检测资料”时提醒不会出报告', async () => {
+  serveAi([{ ...sampleGrant, categories: ['PROFILE', 'READINGS'] }], { grants: [aiGrant('2026-11-17', '2027-11-16')], reports: [] })
+  render(<InsurersPage />)
+  const card = await screen.findByRole('article', { name: /示例水产公司/ })
+  expect(await within(card).findByText('没开‘报告和检测资料’，不会出 AI 分析报告')).toBeVisible()
+})
+
+it('报告标签列出各期状态，并能重新生成', async () => {
+  serveAi([sampleGrant], { grants: [aiGrant('2026-11-17', '2027-11-16')], reports: [{ ...REPORT, report_id: 'r2', index: 2, period_start: '2026-12-17', period_end: '2027-01-16', state: 'EMPTY', latest_version: null, generated_at: null, has_company_version: false }, REPORT] })
+  mutate.mockResolvedValue({ report_id: 'r2', state: 'PENDING' })
+  render(<InsurersPage />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'AI 分析报告' }))
+  const group = await screen.findByRole('region', { name: '示例水产公司 · 示例基地' })
+  const table = within(group).getByRole('table')
+  for (const title of ['报告期', '状态', '版本', '生成时间', '公司版', '操作']) expect(within(table).getByRole('columnheader', { name: title })).toBeVisible()
+  expect(within(table).getByText('本期没有数据，没有出报告')).toBeVisible()
+  expect(within(table).getByText('已生成')).toBeVisible()
+  expect(within(table).getByText('第 1 版')).toBeVisible()
+  fireEvent.click(within(table).getAllByRole('button', { name: '重新生成' })[0])
+  const dialog = await screen.findByRole('alertdialog', { name: '重新生成这一期？' })
+  expect(within(dialog).getByText('会生成新的一版，旧版保留。')).toBeVisible()
+  expect(mutate).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '确定' })) })
+  expect(mutate).toHaveBeenCalledWith('/insurers/i9/ai-reports/r2/regenerate', 'POST', {}, { idempotencyKey: expect.any(String) })
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+})
+
+it('这一期已经在生成时，重新生成给出中文提示', async () => {
+  serveAi([sampleGrant], { grants: [aiGrant('2026-11-17', '2027-11-16')], reports: [REPORT] })
+  mutate.mockRejectedValue(new AdminRequestError('CONFLICT', undefined, undefined, 409))
+  render(<InsurersPage />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'AI 分析报告' }))
+  fireEvent.click(await screen.findByRole('button', { name: '重新生成' }))
+  const dialog = await screen.findByRole('alertdialog')
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '确定' })) })
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('现在不能这样操作，请刷新后再试。')
+})
+
+it('设保险期遇到 409：弹窗里显示中文，并重新读取授权和保险期', async () => {
+  serveAi([sampleGrant], { grants: [aiGrant(null, null)], reports: [] })
+  mutate.mockRejectedValue(new AdminRequestError('CONFLICT', undefined, undefined, 409))
+  render(<InsurersPage />)
+  const card = await screen.findByRole('article', { name: /示例水产公司/ })
+  fireEvent.click(await within(card).findByRole('button', { name: '填写保险期' }))
+  const dialog = await screen.findByRole('dialog', { name: '保险期 · 示例水产公司' })
+  const reads = () => read.mock.calls.filter(([path]) => path === '/insurers/i9/ai-reports' || path === '/insurers/i9/grants').length
+  const before = reads()
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存' })) })
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('现在不能这样操作，请刷新后再试。')
+  await waitFor(() => expect(reads()).toBeGreaterThanOrEqual(before + 2))
+})
+
+it('保险期读不到时显示“保险期没读到”，报告资料提醒照样显示', async () => {
+  read.mockImplementation(async (path: string) => {
+    if (path === '/insurers/catalog') return BUILTIN_CATALOG
+    if (path === '/insurers') return { items: [sampleInsurer] }
+    if (path === '/insurers/i9/grants') return { items: [{ ...sampleGrant, categories: ['PROFILE'] }] }
+    throw new Error(`unexpected ${path}`)
+  })
+  render(<InsurersPage />)
+  const card = await screen.findByRole('article', { name: /示例水产公司/ })
+  expect(await within(card).findByText('保险期没读到')).toBeVisible()
+  expect(within(card).getByText('没开‘报告和检测资料’，不会出 AI 分析报告')).toBeVisible()
+})
+
+it('重新生成后重新读取失败，旧表格上方提示没读到', async () => {
+  serveAi([sampleGrant], { grants: [aiGrant('2026-11-17', '2027-11-16')], reports: [REPORT] })
+  mutate.mockResolvedValue({ report_id: 'r1', state: 'PENDING' })
+  render(<InsurersPage />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'AI 分析报告' }))
+  fireEvent.click(await screen.findByRole('button', { name: '重新生成' }))
+  const dialog = await screen.findByRole('alertdialog')
+  read.mockImplementation(async () => { throw new AdminRequestError('ADMIN_HTTP_503', undefined, undefined, 503) })
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '确定' })) })
+  expect(await screen.findByText(/没读到最新状态/)).toBeVisible()
+  expect(screen.getByText('生成中')).toBeVisible()
 })

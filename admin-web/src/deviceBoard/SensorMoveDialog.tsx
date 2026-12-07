@@ -10,8 +10,10 @@ import { deviceName, isUncertain, transferApi, transferErrors, withTarget, type 
 const codeOf = (reason: unknown) => (reason && typeof reason === 'object' && 'reasonCode' in reason ? String((reason as { reasonCode: unknown }).reasonCode) : '')
 const explain = (reason: unknown, fallback: string) => transferErrors[codeOf(reason)] ?? plainError(reason, fallback)
 
-export default function SensorMoveDialog({ client, org, device, canSync = true, onClose, onDone }: {
+export default function SensorMoveDialog({ client, org, device, canSync = true, unitTypes = {}, onClose, onDone }: {
   client: FarmClient; org: string; device: Device
+  /** 单元编号 → 类型（POND / FIELD…），取自公司资料；换塘选项里不带类型，次要文字靠它说“塘”或“地块” */
+  unitTypes?: Record<string, string>
   /** 有采集配置权限：登记后可当场“更新采集配置”；没有时提示待有权限的人在设备中心同步 */
   canSync?: boolean
   onClose: () => void; onDone: (message: string) => void
@@ -47,6 +49,8 @@ export default function SensorMoveDialog({ client, org, device, canSync = true, 
   const units = (options?.units ?? []).filter(u => u.station_id === device.station_id && u.unit_id !== device.unit_id)
   const boxes = (options?.gateways ?? []).filter(g => g.current_deployment?.unit_id === unitId && g.gateway_id !== sourceGateway)
   const target = boxes.find(g => g.gateway_id === gatewayId) ?? (boxes.length === 1 ? boxes[0] : undefined)
+  // 选中的目标是地块时，次要文字说“地块”，否则说“塘”
+  const toField = (units.find(u => u.unit_id === unitId)?.unit_type ?? unitTypes[unitId]) === 'FIELD', to = toField ? '地块' : '塘'
   const bus = target ? target.buses.find(b => b.bus_id === busId) ?? (target.buses.length === 1 ? target.buses[0] : undefined) : undefined
 
   async function submit(event: FormEvent) {
@@ -108,7 +112,7 @@ export default function SensorMoveDialog({ client, org, device, canSync = true, 
       footer={<Button variant="primary" onClick={() => onDone(later)}>知道了</Button>}>
       <div className="device-move">
         <p className="device-move__ok" role="status">{`换塘已登记${receipt.review_status === 'PENDING' ? '（等待复核）' : ''}。`}</p>
-        <p className="device-move__note">还要把两个盒子的采集配置同步好，探头才会在新塘出数据。你没有采集配置权限：请有权限的人在设备中心点这只探头的“同步配置”。</p>
+        <p className="device-move__note">{`还要把两个盒子的采集配置同步好，探头才会在新${to}出数据。`}你没有采集配置权限：请有权限的人在设备中心点这只探头的“同步配置”。</p>
       </div>
     </Dialog>
   )
@@ -118,7 +122,7 @@ export default function SensorMoveDialog({ client, org, device, canSync = true, 
         <Button variant="primary" loading={busy} onClick={() => void applyConfig()}>更新采集配置</Button></>}>
       <div className="device-move">
         <p className="device-move__ok" role="status">{`换塘已登记${receipt.review_status === 'PENDING' ? '（等待复核）' : ''}。`}</p>
-        <p className="device-move__note">还要把两个盒子的采集配置更新好：原来的盒子不再读这只探头，新塘的盒子开始读它。更新后盒子联网会自动生效。</p>
+        <p className="device-move__note">{`还要把两个盒子的采集配置更新好：原来的盒子不再读这只探头，新${to}的盒子开始读它。更新后盒子联网会自动生效。`}</p>
         {configError && <p className="form-error" role="alert">{configError}</p>}
       </div>
     </Dialog>
@@ -131,12 +135,12 @@ export default function SensorMoveDialog({ client, org, device, canSync = true, 
         <form id={formId} className="board-form" onSubmit={e => void submit(e)} noValidate>
           {!units.length
             ? <EmptyState title="这个基地没有别的塘" description="探头只能在同一个基地里换塘。" compact />
-            : <Select label="换到哪口塘" disabled={locked} value={unitId} placeholder="请选择塘" onChange={e => { setUnitId(e.target.value); setGatewayId(''); setBusId(device.bus_id ?? '') }}
+            : <Select label="换到哪口塘或哪块地" disabled={locked} value={unitId} placeholder="请选择塘口或地块" onChange={e => { setUnitId(e.target.value); setGatewayId(''); setBusId(device.bus_id ?? '') }}
               options={units.map(u => ({ value: u.unit_id, label: u.name || u.code }))} />}
           {unitId && (boxes.length
             ? <Select label="接到哪个盒子" disabled={locked} value={target?.gateway_id ?? ''} placeholder="请选择盒子" onChange={e => { setGatewayId(e.target.value); setBusId(device.bus_id ?? '') }}
               options={boxes.map(g => ({ value: g.gateway_id, label: g.name || '未命名盒子' }))} />
-            : <p className="form-error" role="alert">这口塘还没有盒子，探头要接在盒子上：请先给这口塘加盒子。</p>)}
+            : <p className="form-error" role="alert">{toField ? '这块地还没有盒子，探头要接在盒子上：请先给这块地加盒子。' : '这口塘还没有盒子，探头要接在盒子上：请先给这口塘加盒子。'}</p>)}
           {target && target.buses.length > 1 && (
             <Select label="接在哪条总线" disabled={locked} value={bus?.bus_id ?? ''} placeholder="请选择总线" onChange={e => setBusId(e.target.value)}
               options={target.buses.map(b => ({ value: b.bus_id, label: b.bus_id }))} />

@@ -17,7 +17,7 @@ export type QualityView = 'reports' | 'labDocuments' | 'reportStandards'
 export const qualityDataPermissions = ['reports.read', 'reports.generate', 'reports.download', 'lab.read', 'lab.edit', 'report_standards.read', 'report_standards.configure']
 export const qualityPermissions = [...qualityDataPermissions, 'lab.external_configure']
 export interface QualityPermissions { can_read: boolean; can_generate: boolean; can_download: boolean; can_read_lab: boolean; can_edit_lab: boolean; can_read_standards: boolean; can_configure_standards: boolean; can_edit_company_lab?: boolean }
-export interface QualityUnit { can_generate: boolean; can_edit_lab: boolean; unit_id: string; station_id: string; code: string | null; name: string; base_name: string; business_timezone: string | null; timezone_version: number | null }
+export interface QualityUnit { can_generate: boolean; can_edit_lab: boolean; unit_id: string; unit_type?: string; station_id: string; code: string | null; name: string; base_name: string; business_timezone: string | null; timezone_version: number | null }
 export interface QualityBatch { can_generate: boolean; can_edit_lab: boolean; batch_id: string; batch_code: string; species_name: string | null; status: string; unit_ids: string[]; start_date: string | null; end_date: string | null; business_timezone?: string | null; timezone_version?: number | null }
 export interface QualityStation { station_id: string; base_name: string; can_edit_lab: boolean }
 export interface QualityOptions { metric_options?: Array<{ code: number; label: string; unit: string }>; unit_options: QualityUnit[]; batch_options: QualityBatch[]; station_options?: QualityStation[]; permissions: QualityPermissions }

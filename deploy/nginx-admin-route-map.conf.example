@@ -133,11 +133,13 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/organizations$" 1;
     "~^POST:/api/iot/admin/v1/organizations$" 1;
     "~^POST:/api/iot/admin/v1/organizations/open$" 1;
+    "~^GET:/api/iot/admin/v1/organizations/ai-report-access$" 1;
     "~^GET:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^PATCH:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/transition$" 1;
     "~^GET:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/super-admins$" 1;
     "~^POST:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/super-admins$" 1;
+    "~^PUT:/api/iot/admin/v1/organizations/[A-Za-z0-9_.:-]{1,128}/ai-report-access$" 1;
     "~^GET:/api/iot/admin/v1/overview$" 1;
     "~^GET:/api/iot/admin/v1/permissions$" 1;
     "~^GET:/api/iot/admin/v1/permission-items$" 1;
@@ -159,6 +161,13 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/display-accounts$" 1;
     "~^PATCH:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/display-accounts/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/display-accounts/[A-Za-z0-9_.:-]{1,128}/password$" 1;
+    "~^GET:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/ai-reports$" 1;
+    "~^POST:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/ai-reports/[A-Za-z0-9_.:-]{1,128}/regenerate$" 1;
+    "~^PUT:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/grants/[A-Za-z0-9_.:-]{1,128}/insured-period$" 1;
+    "~^GET:/api/iot/admin/v1/crops$" 1;
+    "~^POST:/api/iot/admin/v1/crops$" 1;
+    "~^PATCH:/api/iot/admin/v1/crops/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/crops/[A-Za-z0-9_.:-]{1,128}/delete$" 1;
     "~^GET:/api/iot/admin/v1/platform-settings$" 1;
     "~^PUT:/api/iot/admin/v1/platform-settings/pathogen-drug-detail$" 1;
     "~^GET:/api/iot/admin/v1/role-definitions$" 1;

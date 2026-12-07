@@ -1,0 +1,6 @@
+/* 地块：编辑区用设计组件自带的标签样式，不套塘档案编辑区的标签规则。 */
+.field-registry-editor{background:var(--surface-sunken);padding:var(--sp-20);border-radius:var(--r-10)}
+.field-registry-editor h3{margin:0 0 var(--sp-16)}
+.field-registry-editor fieldset{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-16);border:0;padding:0;margin:0 0 var(--sp-20);min-width:0}
+.field-registry-editor fieldset>p{grid-column:1/-1;margin:0}
+@media (max-width: 640px){.field-registry-editor{padding:var(--sp-16)}.field-registry-editor fieldset{grid-template-columns:1fr;gap:var(--sp-12)}}

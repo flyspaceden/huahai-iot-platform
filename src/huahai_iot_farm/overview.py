@@ -27,6 +27,10 @@ def get_metric(code):
 
 
 DEFAULT_METRICS = [41206, 41201, 41202, 41207]
+# 地块卡片固定土壤四项（湿度、温度、电导率、pH）；探头换算的氮磷钾不显示。
+FIELD_METRICS = [41302, 41301, 41303, 41304]
+# 探头换算的氮磷钾（速效氮、有效磷、速效钾）：不采集、不显示，地块的设备和离线判断也不计
+CONVERTED_NPK_METRICS = frozenset({41307, 41308, 41309})
 UNIT_READ_PERMISSIONS = {"production.read", "iot.telemetry.read", "iot.alerts.read", "structure.unit.read"}
 
 
@@ -410,6 +414,7 @@ def read(
     selected_by_id = {str(u["unit_id"]): u for u in selected}
     configuration = settings(tx)
     codes = configuration["metric_codes"]
+    field_ids = [u["unit_id"] for u in selected if u.get("unit_type") == "FIELD"]
     page = tx.page(
         """SELECT unit_id,station_id,group_id,name,code,area_value,area_unit,unit_type,status FROM farm.production_units
  WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]) ORDER BY unit_id""",
@@ -460,15 +465,33 @@ def read(
     modules["alerts"], alert_counts = _current_alerts(tx, selected_ids, permissions)
     reading_rows, iot_error = [], None
     if iot_enabled and "iot.telemetry.read" in permissions:
-        try:
-            # SQL异常在独立savepoint内回滚，其他已授权模块仍能显示。
-            with tx.connection.transaction():
-                facts = tx.one(
-                    "SELECT farm.overview_iot(%s,%s,%s) AS facts", (selected_ids, [], codes)
-                )["facts"]
-            reading_rows = facts["readings"]
-        except psycopg.Error:
-            iot_error = "ERROR"
+        field_set = set(field_ids)
+        others = [u for u in selected_ids if u not in field_set]
+        # 塘口按公司设置的指标查（没有地块时参数与改动前相同）；只选了地块时不查空的塘口
+        if others or not field_ids:
+            try:
+                # SQL异常在独立savepoint内回滚，其他已授权模块仍能显示。
+                with tx.connection.transaction():
+                    reading_rows = tx.one(
+                        "SELECT farm.overview_iot(%s,%s,%s) AS facts", (others, [], codes)
+                    )["facts"]["readings"]
+            except psycopg.Error:
+                iot_error = "ERROR"
+        if field_ids and iot_error is None:
+            # 地块另查土壤四项（overview_iot 一次最多 12 项），用自己的 savepoint：
+            # 地块这一查出错只丢地块读数，塘口读数照常；只选了地块时整张卡为 ERROR。
+            try:
+                with tx.connection.transaction():
+                    reading_rows = [
+                        *reading_rows,
+                        *tx.one(
+                            "SELECT farm.overview_iot(%s,%s,%s) AS facts", (field_ids, [], FIELD_METRICS)
+                        )["facts"]["readings"],
+                    ]
+            except psycopg.Error:
+                logging.getLogger(__name__).exception("overview field readings failed")
+                if not others:
+                    iot_error = "ERROR"
     readings = label_readings(tx, [reading_view(row, now) for row in reading_rows])
     state = (
         "FORBIDDEN"
@@ -499,15 +522,18 @@ def read(
             if "photos.read" in permissions
             else photo_total
         )
-        row["alerts"] = {
-            "state": modules["alerts"]["state"],
-            "total": alert_counts.get(identity, 0)
-            if modules["alerts"]["state"] == "AVAILABLE"
-            else None,
-        }
+        unit_codes = FIELD_METRICS if row["unit_type"] == "FIELD" else codes
+        if row["unit_type"] != "FIELD":
+            # 地块没有塘口预警：不给 alerts 键
+            row["alerts"] = {
+                "state": modules["alerts"]["state"],
+                "total": alert_counts.get(identity, 0)
+                if modules["alerts"]["state"] == "AVAILABLE"
+                else None,
+            }
         selected_readings = [r for r in readings if str(r["unit_id"]) == identity]
         if modules["telemetry"]["state"] in {"AVAILABLE", "NO_DATA"}:
-            for code in codes:
+            for code in unit_codes:
                 if not any(r["metric_code"] == code for r in selected_readings):
                     definition = get_metric(code)
                     selected_readings.append(
@@ -526,7 +552,7 @@ def read(
                     )
             selected_readings.sort(
                 key=lambda r: (
-                    codes.index(r["metric_code"]),
+                    unit_codes.index(r["metric_code"]),
                     str(r.get("point_id")),
                     str(r.get("channel_id")),
                 )
@@ -541,6 +567,7 @@ def read(
         "business_date": day,
         "timezone": "Asia/Shanghai",
         "metric_codes": codes,
+        "field_metric_codes": FIELD_METRICS,
         "coverage": {
             "authorized_unit_count": len(authorized),
             "history_authorized_unit_count": len(history_authorized),

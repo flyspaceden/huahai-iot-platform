@@ -33,7 +33,7 @@ type Context = { base: InstallBase; unitId: string; unitName: string; gatewayId:
 /** probe：嵌入的“接入新传感器”做到哪（第几小步、型号名），给“继续上次”说清楚是哪只探头。 */
 type Saved = { stage: GuideStage; ctx: Context | null; at: number; probe?: { step: number; modelName: string } }
 
-const PROGRESS = ['选塘和盒子', '加探头', '确认收到数据', '完成']
+const PROGRESS = ['选塘口或地块和盒子', '加探头', '确认收到数据', '完成']
 const stageIndex: Record<GuideStage, number> = { pick: 1, probes: 2, data: 3, done: 4 }
 /** 嵌入的“接入新传感器”三小步（task.step 0–1 / 2 / 3） */
 const TASK_STEPS = ['选择探头', '检查并接入', '接收数据']

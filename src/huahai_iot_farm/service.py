@@ -50,6 +50,7 @@ class FarmService:
         quality_report_provider=None,
         lab_document_provider=None,
         koi_summary_provider=None,
+        ai_report_provider=None,
         lab_dispatch_authority=False,
         lab_dispatch_receipts=False,
         lab_dispatch_status=None,
@@ -90,6 +91,8 @@ class FarmService:
         # AI 拍照识别：配置为 None 即开关没开（接口 503，记录仍可看）；provider 只在识别后台进程里装配
         self.kb_recognition_settings = kb_recognition_settings
         self.kb_recognition_provider = kb_recognition_provider
+        # AI 分析报告的模型客户端（只在 ai-reports 任务里装配；没有时 AI 小结记“未开启”）
+        self.ai_report_provider = ai_report_provider
         self.lab_dispatch_authority = lab_dispatch_authority
         self.lab_dispatch_receipts = lab_dispatch_receipts
         self.lab_dispatch_status = lab_dispatch_status

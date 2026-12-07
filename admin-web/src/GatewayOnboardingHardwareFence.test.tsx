@@ -52,7 +52,7 @@ it('真实塘scope同步撤权使待返回会话失效，选过端口仍0open/0w
   let finish!:(value:unknown)=>void
   api.read.mockImplementation(async(path:string)=>path.startsWith('/ponds?')?{station_id:'base-a',items:[{unit_id:testUnit,station_id:'base-a',organization_id:'org-a',code:'34',name:'34号塘',status:'ACTIVE'}],has_more:false,read_only:true}:path.startsWith('/gateway-install')?[]:path.startsWith('/gateway-onboardings/session-a?')?new Promise(resolve=>{finish=resolve}):[session])
   render(<AdminPondScope station={{...station,organizationId:'org-a',status:'ACTIVE'}} operation="gateway_create" loadGateways={false}>{()=> <Workspace station={station} roles={['ORG_ADMIN']} onReady={vi.fn()}/>}</AdminPondScope>)
-  await screen.findByRole('option',{name:'34号塘'});fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:testUnit}});await connect();await waitFor(()=>expect(finish).toBeTypeOf('function'))
+  await screen.findByRole('option',{name:'塘口 · 34号塘'});fireEvent.change(screen.getByLabelText('当前塘口或地块'),{target:{value:testUnit}});await connect();await waitFor(()=>expect(finish).toBeTypeOf('function'))
   act(()=>window.dispatchEvent(new Event('huahai-permissions-changed')))
   await act(async()=>finish(session))
   expect(port.open).not.toHaveBeenCalled();expect(port.writer.write).not.toHaveBeenCalled();expect(api.mutate).not.toHaveBeenCalled()

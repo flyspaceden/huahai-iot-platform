@@ -133,7 +133,7 @@ def install(router, ctx):
     def insurer_records(request: Request, unit_id: UUID):
         def get(tx):
             # 只有塘口有养殖记录；其他类型的单元不调读取函数
-            if not ctx.pond_only(tx):
+            if not ctx.supports(tx, "RECORDS"):
                 return {"available": False, "cycles": [], "daily": [], "events": {"items": [], "next_cursor": None}}
             return records(ctx.service, tx, unit_id)
 

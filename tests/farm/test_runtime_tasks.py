@@ -45,6 +45,7 @@ def test_import_and_default_check_do_not_run_any_task(monkeypatch, capsys):
         (tasks.pond_map_worker, "run_once"), (tasks.weather_forecast, "for_station"),
         (tasks.quality_report_worker, "run_once"), (tasks.lab_document_worker, "run_once"),
         (tasks.koi_alerts, "seed_unit_items"), (tasks.koi_summary, "run_once"),
+        (tasks.ai_report_worker, "schedule"), (tasks.ai_report_worker, "run_once"),
         (tasks.kb_recognition_worker, "run_once"),
     ]:
         monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("未允许执行不能处理任务"))
@@ -104,8 +105,73 @@ def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
     monkeypatch.setattr(
         tasks.kb_recognition_worker, "run_once", lambda *a, **k: calls.append("kb-recognition") or False
     )
+    monkeypatch.setattr(tasks, "ai_reports_once", lambda *a, **k: calls.append("ai-reports") or {})
     assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
     assert calls == [task]
+
+
+def test_ai_reports_round_schedules_before_claiming(monkeypatch):
+    monkeypatch.setattr(tasks, "_ai_schedule_last", {})
+    calls = []
+    monkeypatch.setattr(tasks.ai_report_worker, "schedule",
+                        lambda service, actor, company, **k: calls.append(("schedule", actor, company)) or 2)
+    monkeypatch.setattr(tasks.ai_report_worker, "run_once",
+                        lambda service, actor, company, **k: calls.append(("run", actor, company)) or True)
+    result = tasks.run_once(configured_service(), "ai-reports", interval_seconds=5,
+                            actor_id=ACTOR, company_id=ORG)
+    assert calls == [("schedule", ACTOR, ORG), ("run", ACTOR, ORG)]
+    assert result == {"scheduled": 2, "processed": True} and not tasks.incomplete(result)
+
+
+def test_ai_reports_schedule_failure_still_claims(monkeypatch, caplog):
+    monkeypatch.setattr(tasks, "_ai_schedule_last", {})
+
+    def broken(*_a, **_k):
+        raise FarmError("RETRYABLE_UNAVAILABLE", "数据服务暂时不可用", 503)
+
+    monkeypatch.setattr(tasks.ai_report_worker, "schedule", broken)
+    monkeypatch.setattr(tasks.ai_report_worker, "run_once", lambda *a, **k: True)
+    assert tasks.ai_reports_once(configured_service(), ACTOR, ORG) == {"scheduled": 0, "processed": True}
+    assert "RETRYABLE_UNAVAILABLE" in caplog.text
+
+
+def test_ai_reports_schedule_is_throttled_per_company(monkeypatch):
+    from huahai_iot_farm.ai_report_periods import LOCAL
+
+    monkeypatch.setattr(tasks, "_ai_schedule_last", {})
+    clock = {"now": datetime(2026, 12, 17, 6, 1, tzinfo=LOCAL)}
+    monkeypatch.setattr(tasks, "_ai_schedule_clock", lambda: clock["now"])
+    scheduled = []
+    monkeypatch.setattr(tasks.ai_report_worker, "schedule",
+                        lambda service, actor, company, **k: scheduled.append((company, k["now"])) or 0)
+    monkeypatch.setattr(tasks.ai_report_worker, "run_once", lambda *a, **k: False)
+    other = uuid4()
+
+    def tick(minutes, company=ORG):
+        clock["now"] += timedelta(minutes=minutes)
+        before = len(scheduled)
+        tasks.ai_reports_once(configured_service(), ACTOR, company)
+        return len(scheduled) > before
+
+    assert tick(0)                 # 启动后第一轮立即排
+    assert not tick(3)             # 06:04，不到 10 分钟、同一钟点
+    assert tick(0, other)          # 别的公司各算各的
+    assert tick(8)                 # 06:12，满 10 分钟
+    assert not tick(5)             # 06:17
+    assert tick(38)                # 06:55
+    assert tick(6)                 # 07:01，换了钟点（距上次只有 6 分钟也排）
+    assert not tick(3)             # 07:04
+    assert scheduled[0][1] == datetime(2026, 12, 17, 6, 1, tzinfo=LOCAL)
+
+
+def test_ai_reports_factory_only_builds_its_own_model_client(monkeypatch):
+    from huahai_iot_farm import ai_report_llm, runtime
+
+    client = object()
+    monkeypatch.setattr(ai_report_llm, "build_from_environment", lambda: client)
+    assert runtime.provider_options(task="ai-reports", load_alert_provider_from_environment=False) == {
+        "ai_report_provider": client}
+    assert "ai_report_provider" not in runtime.provider_options(task="evaluate")
 
 
 def test_task_preflight_checks_the_named_company_without_claiming_work(monkeypatch):

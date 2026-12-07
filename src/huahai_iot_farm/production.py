@@ -747,7 +747,8 @@ def assert_asset(tx, asset_id):
 upload_state='VERIFIED'""",
         (tx.org, asset_id),
     )
-    if not asset:
+    if not asset or asset.get("upload_purpose") in {"AI_REPORT_INSURER", "AI_REPORT_COMPANY"}:
+        # 承保基地 AI 报告文件不能挂到记录上（免得经记录附件列出文件编号）；与文件不存在同样回答
         fail("DEPENDENCY_NOT_READY", "附件尚未完成校验", 409)
     # 别人的文件只有最高负责人能引用（保持原限制，不按更正权限放开，免得跨范围引用他人私有文件）
     if str(asset["uploaded_by"]) != str(tx.actor) and not tx.is_company_permission_owner():

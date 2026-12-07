@@ -110,7 +110,7 @@ class LabSave(m.Command):
     @model_validator(mode="after")
     def one_subject(self):
         if bool(self.unit_id) == bool(self.batch_id):
-            raise ValueError("请明确选择一口塘或一个批次")
+            raise ValueError("请明确选择一口塘、一个地块或一个批次")
         return self
 
 

@@ -35,7 +35,7 @@ const snapshot = (name: string): AdminSnapshot => ({
 
 const pondUnit='30000000-0000-4000-8000-000000000001'
 function pondReads(sensors:Record<string,unknown>[]=[],latest:Record<string,unknown>[]=[]){adminApi.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/ponds?')?{station_id:'10000000-0000-4000-8000-000000000001',items:[{unit_id:pondUnit,station_id:'10000000-0000-4000-8000-000000000001',organization_id:'20000000-0000-4000-8000-000000000001',code:'34',name:'34号塘',status:'ACTIVE'}],read_only:true,has_more:false}:path.startsWith('/ponds/')?{items:[],unit_id:pondUnit,has_more:false,read_only:true,operation:'sensor.read',minimal_relation:true}:path.startsWith('/sensors?')?sensors:path.startsWith('/telemetry/latest?')?latest:path.startsWith('/sensor-model-templates')?{published:[]}:[]))}
-async function selectPond(){await screen.findByRole('option',{name:'34号塘'});fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:pondUnit}})}
+async function selectPond(){await screen.findByRole('option',{name:'塘口 · 34号塘'});fireEvent.change(screen.getByLabelText('当前塘口或地块'),{target:{value:pondUnit}})}
 
 async function signIn() {
   fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
@@ -172,7 +172,7 @@ describe('旧版档案按需读取', () => {
     await screen.findByText('0 只当前探头')
     fireEvent.click(screen.getByRole('tab',{name:'旧版档案'}))
     await waitFor(()=>expect(pending).toHaveLength(1))
-    fireEvent.change(screen.getByLabelText('当前塘口'),{target:{value:other}})
+    fireEvent.change(screen.getByLabelText('当前塘口或地块'),{target:{value:other}})
     expect(pending[0].signal?.aborted).toBe(true)
     await act(async()=>pending[0].resolve([{sensor_id:'old-pond',sensor_code:'原塘旧档案',version:1}]))
     await screen.findByText('0 只当前探头')

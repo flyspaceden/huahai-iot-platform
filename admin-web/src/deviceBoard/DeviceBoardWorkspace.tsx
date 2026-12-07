@@ -405,7 +405,7 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
 
       {action?.kind === 'move' && board && (
         <BoxMoveDialog client={client} org={org} device={action.device} items={board.items} canSync={canSync}
-          units={units.map(u => ({ unit_id: String(u.unit_id), name: String(u.name ?? ''), station_id: u.station_id == null ? null : String(u.station_id) }))}
+          units={units.map(u => ({ unit_id: String(u.unit_id), name: String(u.name ?? ''), station_id: u.station_id == null ? null : String(u.station_id), unit_type: u.unit_type == null ? null : String(u.unit_type) }))}
           onClose={() => setAction(null)} onDone={message => { setAction(null); setNotice(message); void load() }} />
       )}
       {action?.kind === 'retire' && board && (
@@ -413,7 +413,7 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
           onClose={() => setAction(null)} onDone={message => { setAction(null); setNotice(message); void load() }} />
       )}
       {action?.kind === 'sensor-move' && (
-        <SensorMoveDialog client={client} org={org} device={action.device} canSync={canSync} onClose={() => setAction(null)}
+        <SensorMoveDialog client={client} org={org} device={action.device} canSync={canSync} unitTypes={Object.fromEntries((bootstrap?.units ?? []).map(u => [String(u.unit_id), String(u.unit_type ?? '')]))} onClose={() => setAction(null)}
           onDone={message => { setAction(null); setNotice(message); void load() }} />
       )}
       <Dialog open={Boolean(formAction)} onClose={closeAction} title={title} closeOnScrim={!busy}

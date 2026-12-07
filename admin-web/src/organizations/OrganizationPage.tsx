@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState, type ReactNode } from 'react'
+import CompanyAiReportSwitch, { useAiReportAccess } from './CompanyAiReportSwitch'
 import CompanyRename from './CompanyRename'
 import CompanyTypeChange from './CompanyTypeChange'
 import OpenCompanyDrawer, { type PendingOpening } from './OpenCompanyDrawer'
@@ -44,6 +45,8 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
   useEffect(()=>{if(!fresh)return;const timer=window.setTimeout(()=>setFresh(null),2000);return()=>window.clearTimeout(timer)},[fresh])
   // 新开通的公司出现在名单里时滚到可见处（名单不加筛选，靠高亮找到它）
   useEffect(()=>{if(fresh)document.querySelector<HTMLElement>('.org-page .org-link[data-fresh]')?.scrollIntoView?.({block:'nearest'})})
+  // 按公司开通 AI 分析报告：只有平台超级管理员读取和修改
+  const aiAccess=useAiReportAccess(currentRoles)
   const companyAccess=useContext(PermissionContext)
   const managedAllowed=canManage||Boolean(companyAccess?.is_company_permission_owner||companyAccess?.organization_permissions?.some(item=>item.is_company_permission_owner))
   const authorizationFrame=JSON.stringify([currentRoles,companyAccess])
@@ -72,7 +75,7 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
     {key:'size',title:'成员／基地',width:150,render:item=>summary(item.id)?<span className="acc-num">{`${summary(item.id)!.active_member_count} 人 / ${summary(item.id)!.station_count} 个基地`}</span>:'—'},
     {key:'join',title:'加入申请',width:110,render:item=>summary(item.id)?summary(item.id)!.public_join_enabled?'接受申请':'未开放':'—'},
     {key:'status',title:'状态',width:110,render:item=><Pill tone={statusTone(uiText(item.status))}>{uiText(item.status)}</Pill>},
-    {key:'action',title:'操作',width:340,render:item=><div className="org-actions"><Button size="sm" disabled={!managed(item.id)} onClick={()=>people(item.id)}>人员与权限</Button>{managed(item.id)&&<Button size="sm" onClick={()=>setSuperAdminsFor({id:item.id,name:item.name})}>超级管理员</Button>}{canManage&&<CompanyTypeChange id={item.id} name={item.name} businessType={item.businessType} version={item.version} onChanged={type=>{setRenamed(`已把“${item.name}”改为${businessTypeLabel(type)}。`);refreshCompanies()}}/>}<details className="org-more"><summary aria-label={`更多：${item.name}`}>更多</summary>{renderTransition(item,refreshCompanies,canManage)}</details></div>},
+    {key:'action',title:'操作',width:420,render:item=><div className="org-actions"><Button size="sm" disabled={!managed(item.id)} onClick={()=>people(item.id)}>人员与权限</Button>{managed(item.id)&&<Button size="sm" onClick={()=>setSuperAdminsFor({id:item.id,name:item.name})}>超级管理员</Button>}{canManage&&<CompanyTypeChange id={item.id} name={item.name} businessType={item.businessType} version={item.version} onChanged={type=>{setRenamed(`已把“${item.name}”改为${businessTypeLabel(type)}。`);refreshCompanies()}}/>}<CompanyAiReportSwitch roles={currentRoles} organizationId={item.id} name={item.name} access={aiAccess}/><details className="org-more"><summary aria-label={`更多：${item.name}`}>更多</summary>{renderTransition(item,refreshCompanies,canManage)}</details></div>},
   ]
   return <section className="acc-page org-page">
     <PageHeader title="公司" actions={canManage?<Button variant="primary" disabled={management.denied} onClick={()=>setOpening(true)}>开通公司</Button>:undefined}/>

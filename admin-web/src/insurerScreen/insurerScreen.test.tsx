@@ -1,10 +1,10 @@
 // 保险大屏：基地清单、轮廓投影、承保概况、只出现开放了的种类、预览带 as_insurer、登录落地、已不是保险人员。
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { loginDestination } from '../App'
 import type { AuthenticatedUser } from '../types'
 import InsurerScreen from './InsurerScreen'
-import { setInsurerScreenTransport, type Home, type InsurerScreenTransport } from './insurerScreen.api'
-import { bases, overview, project } from './model'
+import { setInsurerScreenTransport, type Home, type InsurerScreenTransport, type SoilNutrients } from './insurerScreen.api'
+import { bases, nutrientView, overview, project } from './model'
 
 type HomeUnit = Home['groups'][number]['units'][number]
 const unit = (id: string, categories: string[], status: HomeUnit['status'] = null, offline: boolean | null = categories.includes('DEVICES') ? false : null): HomeUnit => ({
@@ -227,4 +227,168 @@ it('资料每条标出分类名：资质证照 → 检测报告 → 其他资料
   expect(lines[3]).toContain('检测报告')
   expect(lines[4]).toContain('其他资料')
   expect(panel.textContent).not.toMatch(/QUALIFICATION|LAB_REPORT|OTHER/)
+})
+
+/* ———————— 地块（第 2 期）：土壤读数、设备、气象站实测 ———————— */
+
+const field = (categories: string[], offline: boolean | null = categories.includes('DEVICES') ? false : null): HomeUnit => ({
+  unit_id: 'f1', name: '荔枝一区', code: 'F1', unit_type: 'FIELD', categories, valid_until: '2027-11-16', status: null, offline, readings: null,
+})
+const MINUTE = 60_000
+/** 后端 weather_observed.read 的真实形状：state 是 AVAILABLE / STALE / NO_DATA，雨量带 incomplete。 */
+const OBSERVED = () => ({
+  configured: true, station_name: '东湖基地气象站', items: [
+    { code: 'air_temp', label: '空气温度', value_text: '23.4', unit: '℃', observed_at: new Date(Date.now() - 2 * MINUTE).toISOString(), state: 'AVAILABLE' },
+    { code: 'humidity', label: '相对湿度', value_text: '71', unit: '%', observed_at: new Date(Date.now() - 2 * MINUTE).toISOString(), state: 'AVAILABLE' },
+    { code: 'pressure', label: '大气压力', value_text: null, unit: 'hPa', observed_at: null, state: 'NO_DATA' },
+    { code: 'wind_speed', label: '风速', value_text: '2.1', unit: 'm/s', observed_at: new Date(Date.now() - 95 * MINUTE).toISOString(), state: 'STALE' },
+    { code: 'wind_dir', label: '风向', value_text: '东北', unit: null, observed_at: new Date(Date.now() - 2 * MINUTE).toISOString(), state: 'AVAILABLE' },
+    { code: 'rain_24h', label: '近 24 小时雨量', value_text: '12.6', unit: 'mm', observed_at: new Date(Date.now() - 2 * MINUTE).toISOString(), state: 'AVAILABLE', incomplete: true },
+    { code: 'light', label: '光照强度', value_text: '38200', unit: 'lux', observed_at: new Date(Date.now() - 40 * MINUTE).toISOString(), state: 'STALE' },
+  ],
+})
+const fieldAnswers = (u: HomeUnit, observed: unknown = OBSERVED()) => ({
+  '/insurer/home': home([u]),
+  '/insurer/stations/s1/geometries': { items: [{ unit_id: 'f1', name: '荔枝一区', unit_type: 'FIELD', geometry: null }] },
+  '/insurer/units/f1': { unit_id: 'f1', name: '荔枝一区', code: 'F1', unit_type: 'FIELD', area_value: 30, area_unit: '亩', station: { station_id: 's1', name: '东湖基地' }, organization: { id: 'o1', name: '示例农业' }, categories: u.categories, valid_until: '2027-11-16', status: 'ACTIVE', species: ['荔枝'], crop: { code: 'lychee', name: '荔枝' }, geometry: null },
+  '/insurer/units/f1/readings': { available: true, items: [
+    { channel_key: 'g1~sm', metric_code: 41302, metric_name: '土壤湿度', unit: '%VWC', value_text: '24.6', observed_at: '2026-12-05T02:00:00Z', probe_name: '土壤探头' },
+    { channel_key: 'g1~st', metric_code: 41301, metric_name: '土壤温度', unit: '℃', value_text: '21.3', observed_at: '2026-12-05T02:00:00Z', probe_name: '土壤探头' },
+  ] },
+  '/insurer/units/f1/readings/series': { range: '24h', points: [{ t: '2026-12-05T01:00:00Z', v: '24.1' }, { t: '2026-12-05T02:00:00Z', v: '24.6' }] },
+  '/insurer/units/f1/devices': { available: true, items: [{ name: '1 号采集盒', status: 'NORMAL', status_label: '正常', last_data_at: '2026-12-05T02:00:00Z', probes: [] }] },
+  '/insurer/units/f1/weather': { station_name: '东湖基地', current: null, forecast: null, observed },
+})
+const openField = () => {
+  window.history.replaceState(null, '', '/screens/insurer')
+  render(<InsurerScreen user={insurerUser({ insurer_id: 'i1', name: '保险公司甲' })} onLogout={async () => {}} />)
+}
+
+it('地块面板显示土壤读数、设备和气象站实测', async () => {
+  serve(fieldAnswers(field(['PROFILE', 'READINGS', 'DEVICES', 'WEATHER'])))
+  openField()
+  expect(await screen.findByRole('heading', { name: '土壤读数' })).toBeInTheDocument()
+  expect(await screen.findByText('24.6')).toBeInTheDocument()
+  expect(await screen.findByText('作物 荔枝 · 30 亩')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '设备状态' })).toBeInTheDocument()
+  const weather = await screen.findByRole('region', { name: '气象站实测' })
+  expect(await screen.findByText('近 24 小时雨量')).toBeInTheDocument()
+  expect(weather.textContent).toContain('数据有中断，实际可能更多')
+  expect(weather.textContent).toContain('1 小时前')
+  expect(weather.textContent).toContain('40 分钟前')
+  expect(weather.textContent).toContain('无数据')
+  expect(weather.textContent).not.toMatch(/AVAILABLE|STALE|NO_DATA/)
+  expect(screen.queryByText(/暂时只有档案/)).toBeNull()
+  expect(screen.queryByRole('heading', { name: '读数' })).toBeNull()
+})
+
+it('地块没开的种类不出现，也不去请求', async () => {
+  const paths = serve(fieldAnswers(field(['PROFILE', 'READINGS'])))
+  openField()
+  expect(await screen.findByRole('heading', { name: '土壤读数' })).toBeInTheDocument()
+  await screen.findByText('24.6')
+  expect(screen.queryByText('气象站实测')).toBeNull()
+  expect(screen.queryByText('设备状态')).toBeNull()
+  expect(paths.some(path => /\/(weather|devices|alerts|ai|documents)(\?|$)/.test(path))).toBe(false)
+})
+
+it('只开了档案的地块写明；气象站没配或读不到时整块写明', async () => {
+  serve(fieldAnswers(field(['PROFILE'])))
+  openField()
+  expect(await screen.findByText('这个地块只开放了档案。')).toBeInTheDocument()
+  cleanup()
+  serve(fieldAnswers(field(['PROFILE', 'WEATHER']), { configured: false, station_name: null, items: [] }))
+  openField()
+  expect(await screen.findByText('这个基地还没有气象站')).toBeInTheDocument()
+  cleanup()
+  serve(fieldAnswers(field(['PROFILE', 'WEATHER']), { configured: true, items: [], error: true }))
+  openField()
+  expect(await screen.findByText('气象站实测暂时读不到')).toBeInTheDocument()
+})
+
+it('土壤 pH 的单位“—”不显示在数值旁和曲线标题里', async () => {
+  const answers = fieldAnswers(field(['PROFILE', 'READINGS']))
+  serve({ ...answers, '/insurer/units/f1/readings': { available: true, items: [
+    { channel_key: 'g1~ph', metric_code: 41304, metric_name: '土壤pH', unit: '—', value_text: '5.6', observed_at: '2026-12-05T02:00:00Z', probe_name: '土壤探头' },
+  ] } })
+  openField()
+  const panel = await screen.findByRole('region', { name: '土壤读数' })
+  await screen.findByText('5.6')
+  expect(await screen.findByRole('img', { name: /土壤pH/ })).toHaveAttribute('aria-label', '土壤pH · 近 24 小时')
+  expect(panel.textContent).not.toContain('—')
+})
+
+it('在线数把开了设备状态的地块也算上', () => {
+  const [base] = bases(home([unit('u1', ['PROFILE', 'DEVICES']), field(['PROFILE', 'DEVICES'])]))
+  expect(overview(base).online).toBe(2)
+  const [offline] = bases(home([unit('u1', ['PROFILE', 'DEVICES']), field(['PROFILE', 'DEVICES'], true)]))
+  expect(overview(offline).online).toBe(1)
+})
+
+/* ———————— 地块（第 3 期）：土壤养分（氮磷钾）化验值 ———————— */
+
+/** 后端 soil_nutrient_reads.latest 的真实形状（结构 B）：固定三项、顺序氮磷钾；没化验的项数值和级别为空。 */
+const NUTRIENTS: SoilNutrients = {
+  available: true, sampled_on: '2026-12-01', institution: '示例检测中心', document_id: 'd9', asset_id: 'a9', stale: false, basis: '全国第二次土壤普查养分分级',
+  items: [
+    { code: 'N', element: '氮', name: '碱解氮', value_text: '78', unit: 'mg/kg', grade: 4, grade_label: '四级偏低', hint: '氮偏低，建议补充氮肥，具体用量请农技人员确定' },
+    { code: 'P', element: '磷', name: '有效磷', value_text: '18.5', unit: 'mg/kg', grade: 3, grade_label: '三级中等', hint: '磷含量中等' },
+    { code: 'K', element: '钾', name: '速效钾', value_text: null, unit: 'mg/kg', grade: null, grade_label: null, hint: '这次化验没有这一项' },
+  ],
+}
+const withDocuments = (u: HomeUnit, nutrients: unknown = NUTRIENTS) => ({
+  ...fieldAnswers(u),
+  '/insurer/units/f1/documents': { available: true, reports: [], lab_documents: [{ document_id: 'd9', title: '荔枝一区土壤化验单', category: 'LAB_REPORT', updated_at: '2026-12-02T02:00:00Z', asset_id: 'a9', content_type: 'application/pdf' }] },
+  '/insurer/units/f1/soil-nutrients': nutrients,
+})
+
+it('地块面板显示氮磷钾化验值、分级和依据，卡片在资料列表上面', async () => {
+  serve(withDocuments(field(['PROFILE', 'DOCUMENTS'])))
+  openField()
+  expect(await screen.findByText('土壤养分（氮磷钾）')).toBeInTheDocument()
+  expect(await screen.findByText('四级偏低')).toBeInTheDocument()
+  expect(screen.getByText(/依据：全国第二次土壤普查养分分级/)).toBeInTheDocument()
+  expect(screen.getByText(/采样日期 2026-12-01 · 示例检测中心/)).toBeInTheDocument()
+  expect(screen.getByText('氮偏低，建议补充氮肥，具体用量请农技人员确定')).toBeInTheDocument()
+  const panel = screen.getByRole('region', { name: '报告和检测资料' })
+  await waitFor(() => expect(panel.textContent).toContain('荔枝一区土壤化验单'))
+  expect(panel.textContent!.indexOf('土壤养分（氮磷钾）')).toBeLessThan(panel.textContent!.indexOf('荔枝一区土壤化验单'))
+  expect(screen.getByRole('button', { name: '查看化验单' })).toBeInTheDocument()
+  expect(screen.queryByText(/国家标准|演示|养殖报告/)).toBeNull()
+})
+
+it('还没有化验时整块写明', async () => {
+  serve(withDocuments(field(['PROFILE', 'DOCUMENTS']), { available: false, items: [] }))
+  openField()
+  expect(await screen.findByText('还没有化验数据')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '查看化验单' })).toBeNull()
+})
+
+it('nutrientView：没有化验、超过一年、缺一项、没填采样日期', () => {
+  expect(nutrientView({ available: false, items: [] }).available).toBe(false)
+  const v = nutrientView({ ...NUTRIENTS, stale: true })
+  expect(v.dateText).toBe('采样日期 2026-12-01（已超过一年）')
+  expect(v.basis).toBe('依据：全国第二次土壤普查养分分级')
+  expect(v.cells.map(cell => cell.tone)).toEqual(['warn', 'plain', 'muted'])
+  expect(v.cells[2]).toMatchObject({ element: '钾', valueText: '未检', tone: 'muted' })
+  expect(v.assetId).toBe('a9')
+  expect(nutrientView({ ...NUTRIENTS, sampled_on: null, stale: false }).dateText).toBe('采样日期未填')
+  expect(nutrientView({ ...NUTRIENTS, basis: '国家标准' }).basis).toBe('依据：全国第二次土壤普查养分分级')
+})
+
+it('地块没开报告和检测资料就不出现，也不请求化验值', async () => {
+  const paths = serve(withDocuments(field(['PROFILE', 'READINGS'])))
+  openField()
+  await screen.findByText('24.6')
+  expect(screen.queryByText('土壤养分（氮磷钾）')).toBeNull()
+  expect(paths.some(path => /soil-nutrients|documents/.test(path))).toBe(false)
+})
+
+it('塘口的报告和检测资料不请求化验值', async () => {
+  const paths = serve({ ...pondAnswers(home([unit('u1', ['PROFILE', 'DOCUMENTS'])])), '/insurer/units/u1/documents': { available: true, reports: [], lab_documents: [] } })
+  window.history.replaceState(null, '', '/screens/insurer')
+  render(<InsurerScreen user={insurerUser({ insurer_id: 'i1', name: '保险公司甲' })} onLogout={async () => {}} />)
+  expect(await screen.findByText('暂时没有报告和检测资料。')).toBeInTheDocument()
+  expect(screen.queryByText('土壤养分（氮磷钾）')).toBeNull()
+  expect(paths.some(path => path.includes('soil-nutrients'))).toBe(false)
 })

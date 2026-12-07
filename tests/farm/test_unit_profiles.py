@@ -238,8 +238,12 @@ def test_legacy_explicit_null_name_and_status_remain_no_change_without_invented_
     assert tx.audit[0]["reason"] is None
 
 
-@pytest.mark.parametrize("extension", [dict(code="002"), dict(area_value="1", area_unit="亩")])
-@pytest.mark.parametrize("unit_type", ["COOP", "FIELD", "OTHER"])
+# 二期起地块（FIELD）也能改面积；编号仍只给塘（地块改面积的正向用例在 test_field_profiles_postgres）
+@pytest.mark.parametrize(
+    "extension,unit_type",
+    [(dict(code="002"), t) for t in ("COOP", "FIELD", "OTHER")]
+    + [(dict(area_value="1", area_unit="亩"), t) for t in ("COOP", "OTHER")],
+)
 def test_non_pond_extensions_are_rejected_without_affecting_old_metadata_updates(extension, unit_type):
     tx = Tx()
     tx.unit["unit_type"] = unit_type
