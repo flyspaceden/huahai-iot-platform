@@ -67,8 +67,9 @@ def test_cold_line_by_crop_and_month():
 # ---------------------------------------------------------------- 评价器（真实气象读数）
 
 
-def run_evaluate(ins):
-    now = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=5)
+def run_evaluate(ins, seconds=5):
+    # 同一秒内连评两轮时 now 相同，日志 at 相同、排序不定：需要先后顺序的用例传更大的 seconds
+    now = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=seconds)
     return ins.repository().run(
         UUID(ins.s.ids.people["超管"]), UUID(ins.org), lambda tx: alert_engine.evaluate(tx, now=now)
     )
@@ -95,11 +96,11 @@ def test_rain_alert_opens_escalates_recovers_once_per_base(ins, weather_metrics)
     assert alert["metric_code"] == 41117 and str(alert["station_id"]) == ins.station
     assert alert["threshold_text"] == "近 24 小时雨量 ≥ 50 mm（暴雨，参照 GB/T 28592-2012）"
     weather_rows(ins, 41117, [(0, "101.0")])
-    run_evaluate(ins)
+    run_evaluate(ins, seconds=6)
     [alert] = weather_active(ins)
     assert alert["severity"] == "CRITICAL" and alert["peak_value"] == Decimal("101.0")
     assert alert["threshold_text"] == "近 24 小时雨量 ≥ 100 mm（大暴雨，参照 GB/T 28592-2012）"
-    run_evaluate(ins)
+    run_evaluate(ins, seconds=7)
     assert len(weather_active(ins)) == 1  # 每个基地每种灾害只有一条
     with owner() as c:
         logs = c.execute(
