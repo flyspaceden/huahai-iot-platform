@@ -616,7 +616,10 @@ def _rain(
 
 def _edge_gap_days(first: datetime, last: datetime, span_from: datetime, span_until: datetime) -> set[date]:
     """一段雨量读数开头和结尾的缺测落在哪个气象日：首条读数晚于当天应有的起点、或末条读数早于当天
-    应有的止点超过 1 小时（GAP_SECONDS）。应有的起止 = 当天 20 时分界与版本时段两者里更窄的那个。"""
+    应有的止点超过 1 小时（GAP_SECONDS）。应有的起止 = 当天 20 时分界与版本时段两者里更窄的那个。
+
+    正好 1 小时不算缺测，和读数中间断开的口径一致。版本中途切换时，前后两段之间的雨量本来就不计
+    （各版本各自差值），两边各容忍 1 小时，所以最多约 2 小时的雨可能既没算进去也不标。"""
     gap = timedelta(seconds=GAP_SECONDS)
     days: set[date] = set()
     first_day = weather_day(first)

@@ -557,6 +557,18 @@ def test_rain_version_switch_mid_day_is_not_a_gap():
     assert daily[date(2026, 11, 22)].incomplete is False and daily[date(2026, 11, 24)].incomplete is False
 
 
+def test_rain_edge_gap_of_exactly_one_hour_is_not_missing():
+    """首尾离当天分界正好 1 小时不算缺测，多 1 秒才算（与读数中间断开的口径一致）。"""
+    from huahai_iot_farm.ai_report_facts import _edge_gap_days
+
+    lo = datetime(2026, 11, 22, 20, tzinfo=LOCAL)
+    hi = datetime(2026, 11, 24, 20, tzinfo=LOCAL)
+    hour, sec = timedelta(hours=1), timedelta(seconds=1)
+    assert _edge_gap_days(lo + hour, hi - hour, lo, hi) == set()
+    both = {date(2026, 11, 23), date(2026, 11, 24)}
+    assert _edge_gap_days(lo + hour + sec, hi - hour - sec, lo, hi) == both
+
+
 def test_gust_above_level_12_reads_twelve_and_above():
     tx = Store(
         context=CTX_ALL,
