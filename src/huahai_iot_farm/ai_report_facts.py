@@ -487,6 +487,8 @@ class _Weather:
         self.series = {"temp": Series(), "humidity": Series(), "wind": Series()}
         self.directions: list[Decimal] = []
         self.rain: list[tuple[int, str, datetime, Decimal]] = []  # (版本, 点位, 时刻, 累计读数)
+        # 每个气象源版本在本期气象时段里管的那一段：(起, 止]，用来判当天开头 / 结尾缺测
+        self.rain_spans: dict[int, tuple[datetime, datetime]] = {}
         self.hours: set[datetime] = set()
         self.weather_days: set[date] = set()
         self.natural_days: set[date] = set()
@@ -505,6 +507,10 @@ def _read_weather(
     for version in versions:
         left = max(_at(int(version["from_ms"])), left_edge)
         right = min(_at(int(version["until_ms"])), right_edge)
+        out.rain_spans[int(version["version"])] = (
+            max(_at(int(version["from_ms"])), lo),
+            min(_at(int(version["until_ms"])), hi),
+        )
         for since, until in _chunks(left, right):
             params = (
                 job["job_id"],
@@ -548,8 +554,18 @@ def _read_weather(
     return out
 
 
-def _rain(points: list[tuple[int, str, datetime, Decimal]], lo: datetime, hi: datetime):
-    """每个气象源版本取读数最多的一个雨量点位，各自差值后合并。"""
+def _rain(
+    points: list[tuple[int, str, datetime, Decimal]],
+    lo: datetime,
+    hi: datetime,
+    spans: dict[int, tuple[datetime, datetime]] | None = None,
+):
+    """每个气象源版本取读数最多的一个雨量点位，各自差值后合并。
+
+    spans：各版本在本期气象时段里管的 (起, 止]；没给的版本按整期 (lo, hi] 算。
+    某版本的读数在当天开头晚于应有的起点、或在当天结尾早于应有的止点超过 1 小时（设备中途才上线、
+    中途断线），这一天的日雨量只是下限，标不完整（设计稿 §7.4 第 5 条）。
+    """
     groups: dict[tuple[int, str], list[tuple[datetime, Decimal]]] = defaultdict(list)
     for version, point, at, value in points:
         groups[(version, point)].append((at, value))
@@ -565,7 +581,7 @@ def _rain(points: list[tuple[int, str, datetime, Decimal]], lo: datetime, hi: da
     daily: dict[date, DayRain] = {}
     total = unassigned = Decimal(0)
     resets = 0
-    for rows in chosen.values():
+    for version, rows in chosen.items():
         rows = sorted(rows, key=lambda r: r[0])
         inside = [r for r in rows if lo < r[0] <= hi]
         if not inside:
@@ -579,20 +595,39 @@ def _rain(points: list[tuple[int, str, datetime, Decimal]], lo: datetime, hi: da
         for at, value in feed:
             counter.add(at, value)
         result = counter.finish()
+        span_from, span_until = (spans or {}).get(version, (lo, hi))
+        edge_days = _edge_gap_days(feed[0][0], feed[-1][0], span_from, span_until)
         for day, item in result.daily.items():
             if day <= weather_day(lo):
                 continue
+            incomplete = item.incomplete or day in edge_days
             prev = daily.get(day)
             daily[day] = (
-                DayRain(prev.mm + item.mm, prev.incomplete or item.incomplete)
+                DayRain(prev.mm + item.mm, prev.incomplete or incomplete)
                 if prev
-                else DayRain(item.mm, item.incomplete)
+                else DayRain(item.mm, incomplete)
             )
         total += sum((item.mm for day, item in result.daily.items() if day > weather_day(lo)), Decimal(0))
         total += result.unassigned
         unassigned += result.unassigned
         resets += result.resets
     return daily, total, unassigned, resets, dropped
+
+
+def _edge_gap_days(first: datetime, last: datetime, span_from: datetime, span_until: datetime) -> set[date]:
+    """一段雨量读数开头和结尾的缺测落在哪个气象日：首条读数晚于当天应有的起点、或末条读数早于当天
+    应有的止点超过 1 小时（GAP_SECONDS）。应有的起止 = 当天 20 时分界与版本时段两者里更窄的那个。"""
+    gap = timedelta(seconds=GAP_SECONDS)
+    days: set[date] = set()
+    first_day = weather_day(first)
+    day_from = datetime.combine(first_day - timedelta(days=1), time(20), tzinfo=LOCAL)
+    if first - max(span_from, day_from) > gap:
+        days.add(first_day)
+    last_day = weather_day(last)
+    day_until = datetime.combine(last_day, time(20), tzinfo=LOCAL)
+    if min(span_until, day_until) - last > gap:
+        days.add(last_day)
+    return days
 
 
 def _period_peak(values: list[str | None], days: list[date], better) -> dict:
@@ -613,7 +648,7 @@ def _weather_block(
     crops：本基地地块的作物编码（去重、按 COLD_RULE_CROPS 认）；有低温判断的作物按日最低气温记作物低温。
     """
     temp, wind = w.series["temp"], w.series["wind"]
-    daily_rain, total, unassigned, resets, dropped = _rain(w.rain, lo, hi)
+    daily_rain, total, unassigned, resets, dropped = _rain(w.rain, lo, hi, w.rain_spans)
     used = {
         "rain_points_dropped": dropped,
         "temp": bool(temp.points),

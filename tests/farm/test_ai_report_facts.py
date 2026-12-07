@@ -506,6 +506,57 @@ def test_second_rain_point_is_noted_in_missing():
     assert "气象站 有多个雨量点位同时有数据，只用了其中读数最多的一个" in p["missing"]
 
 
+def test_rain_day_is_incomplete_when_station_stops_mid_day():
+    """气象站当天中途断线：已算出的日雨量只是下限，要标不完整（后面的日子没有数据）。"""
+    cut = ms(datetime(2026, 11, 23, 17, tzinfo=LOCAL))
+    rows = [r for r in weather_rows(rain_on={"2026-11-23": "31.8"}) if r["observed_at_ms"] <= cut]
+    p = extract(Store(context=CTX_ALL, water={POND: do_rows()}, weather=rows), JOB)
+    assert p["weather"]["rain"][6] == {"mm": "31.8", "incomplete": True}
+    assert p["weather"]["rain"][7] is None
+    assert p["weather"]["rain"][5] == {"mm": "0.0", "incomplete": False}
+
+
+def test_rain_day_is_incomplete_when_station_starts_mid_day():
+    """气象站当天中途才开始报数：当天开头缺测，日雨量标不完整；之前的日子没有数据。"""
+    since = ms(datetime(2026, 11, 23, 3, tzinfo=LOCAL))
+    rows = [r for r in weather_rows(rain_on={"2026-11-23": "31.8"}) if r["observed_at_ms"] >= since]
+    p = extract(Store(context=CTX_ALL, water={POND: do_rows()}, weather=rows), JOB)
+    assert p["weather"]["rain"][6]["incomplete"] is True
+    assert p["weather"]["rain"][5] is None
+    assert p["weather"]["rain"][7] == {"mm": "0.0", "incomplete": False}
+
+
+def test_rain_version_switch_mid_day_is_not_a_gap():
+    """气象来源版本当天中途切换、前后读数接得上：不算缺测；前一版本提前断了才算。"""
+    from huahai_iot_farm.ai_report_facts import _rain
+    from huahai_iot_farm.ai_report_rain import weather_bounds
+
+    lo, hi = weather_bounds(date(2026, 11, 22), date(2026, 11, 24))
+    switch = datetime(2026, 11, 23, 14, tzinfo=LOCAL)
+    spans = {1: (lo, switch), 2: (switch, hi)}
+
+    def series(version, point, start, until):
+        out, at = [], start
+        while at < until:
+            out.append((version, point, at, Decimal("0")))
+            at += timedelta(minutes=30)
+        return out
+
+    joined = series(1, "a", lo, switch) + series(2, "b", switch, hi + timedelta(minutes=1))
+    daily = _rain(joined, lo, hi, spans)[0]
+    assert {d: v.incomplete for d, v in daily.items()} == {
+        date(2026, 11, 22): False,
+        date(2026, 11, 23): False,
+        date(2026, 11, 24): False,
+    }
+
+    tail = series(2, "b", switch, hi + timedelta(minutes=1))
+    early = series(1, "a", lo, switch - timedelta(hours=2)) + tail
+    daily = _rain(early, lo, hi, spans)[0]
+    assert daily[date(2026, 11, 23)].incomplete is True
+    assert daily[date(2026, 11, 22)].incomplete is False and daily[date(2026, 11, 24)].incomplete is False
+
+
 def test_gust_above_level_12_reads_twelve_and_above():
     tx = Store(
         context=CTX_ALL,
