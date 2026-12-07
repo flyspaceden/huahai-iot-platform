@@ -58,8 +58,8 @@ def add_planting(ins, field, *, record_type, material_name=None, photos=0, voide
     author = ins.s.ids.people["超管"]
     with owner() as c:
         return str(c.execute(
-            """INSERT INTO farm.planting_records(organization_id,station_id,unit_id,record_type,occurred_at,note,
-            material_name,material_amount,photo_ids,client_command_id,created_by,voided_at,voided_by)
+            """INSERT INTO farm.planting_records(organization_id,station_id,unit_id,record_type,occurred_at,
+            note,material_name,material_amount,photo_ids,client_command_id,created_by,voided_at,voided_by)
             VALUES(%s,%s,%s,%s,now()-interval '1 hour','测试记录',%s,%s,%s::uuid[],%s,%s,%s,%s)
             RETURNING record_id""",
             (ins.org, ins.station, field, record_type, material_name, "2 公斤" if material_name else None,
@@ -184,3 +184,35 @@ def test_message_texts():
     assert alert_cases.cancel_reason("NO_ACCESS", hot) == "已无权查看这个基地"
     assert alert_cases.cancel_reason("NO_ACCESS", field) == "已无权查看这块地"
     assert alert_cases.cancel_reason("NO_ACCESS", {**field, "unit_type": "POND"}) == "已无权查看这口塘"
+
+
+def _coop(ins, name="0号棚舍"):
+    """东平基地里一个名字排在最前面的棚舍（没有“预警”这一类）。"""
+    with owner() as c:
+        return str(c.execute(
+            "INSERT INTO farm.production_units(organization_id,station_id,group_id,unit_type,name) "
+            "SELECT organization_id,station_id,group_id,'COOP',%s FROM farm.production_units "
+            "WHERE unit_id=%s RETURNING unit_id",
+            (name, ins.pond_a),
+        ).fetchone()["unit_id"])
+
+
+def test_weather_jump_and_push_skip_other_unit_types(ins):
+    coop = _coop(ins)
+    field = make_field(ins)
+    grant(ins, [ins.station], ["ALERTS"], mode="STATIONS")  # 整个基地：塘口、地块、棚舍都在授权里
+    weather = open_weather_alert(ins, "WIND")
+    items = data(ins.client.get(f"{PREFIX}/insurer/alerts"))["items"]
+    item = next(i for i in items if i["alert_id"] == weather)
+    assert item["unit_id"] != coop and item["unit_id"] in {ins.pond_a, ins.pond_b, field}
+    assert ins.client.get(f"{PREFIX}/insurer/units/{item['unit_id']}/alerts/{weather}").status_code == 200
+    planned = planned_insurer_deliveries(ins, weather)
+    assert planned and all(unit != coop for unit, _ in planned)
+
+
+def test_alerts_only_on_other_unit_type_sees_no_weather(ins):
+    coop = _coop(ins)
+    grant(ins, [coop], ["ALERTS"])
+    weather = open_weather_alert(ins, "RAIN")
+    assert data(ins.client.get(f"{PREFIX}/insurer/alerts"))["items"] == []
+    assert planned_insurer_deliveries(ins, weather) == set()

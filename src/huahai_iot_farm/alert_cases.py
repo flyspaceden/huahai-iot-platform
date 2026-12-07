@@ -171,10 +171,12 @@ def _visible(tx):
         getattr(tx, "iam_stations", None) is None
         and (tx.is_company_permission_owner() or tx.membership()["scope_mode"] == "ALL_COMPANY")
     ).upper()
+    # 保险查看替身：只按塘口和地块算（棚舍等没有“预警”这一类）；公司成员照旧按任一在用单元
+    kinds = " AND wu.unit_type IN ('POND','FIELD')" if getattr(tx, "insurer_units", None) is not None else ""
     weather = (
         "(a.kind='WEATHER' AND (" + everywhere + " OR EXISTS(SELECT 1 FROM farm.production_units wu"
         " WHERE wu.organization_id=a.organization_id AND wu.station_id=a.station_id AND wu.status='ACTIVE'"
-        f" AND ({base_scope}))))"
+        f"{kinds} AND ({base_scope}))))"
     )
     return (
         f"((u.unit_id IS NOT NULL AND ({scope}))"

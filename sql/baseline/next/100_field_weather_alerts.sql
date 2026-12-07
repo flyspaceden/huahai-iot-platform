@@ -20,7 +20,8 @@
 --   farm.insurer_alert_enqueue(p_alert, p_purpose)
 --        塘口水质预警（kind='WATER' 且挂单元）的路径一字不改。原来“找不到这样的预警就返回 0”处，改为再看是不是本公司
 --        的基地天气预警（kind='WEATHER'），不是仍返回 0（设备预警照旧不发）。天气预警：
---        OPEN / ESCALATE 的资格人 = 保险人员里“这个基地至少有一个在用单元对他 insurer_alert_block_reason(...) IS NULL”
+--        OPEN / ESCALATE 的资格人 = 保险人员里“这个基地至少有一个在用塘口或地块（棚舍等没有“预警”这一类）
+--        对他 insurer_alert_block_reason(...) IS NULL”
 --        的人（即在这个基地任一单元开了“预警”、授权在有效期内、人和保险公司在用、开着提醒）；
 --        insurer_alert_deliveries.unit_id 写这个人在这个基地里能收提醒的单元中 unit_id 最小的一个
 --        （076 的 reserve 用它复核资格；也只作跳转用）。RECOVER 照原样：取这条预警已发出 OPEN 的人
@@ -102,7 +103,7 @@ BEGIN
       SELECT m.insurer_id, m.user_id, u.unit_id
       FROM farm.insurer_members m
       JOIN farm.production_units u ON u.organization_id = a.organization_id AND u.station_id = a.station_id
-       AND u.status = 'ACTIVE'
+       AND u.status = 'ACTIVE' AND u.unit_type IN ('POND', 'FIELD')  -- 棚舍等没有“预警”这一类，不作资格单元
       WHERE p_purpose IN ('OPEN', 'ESCALATE') AND m.status = 'ACTIVE'
         -- 只为少算：没有这家公司有效授权的保险公司，block_reason 一定是 NO_ACCESS（070 的授权展开同此口径）
         AND EXISTS (SELECT 1 FROM farm.insurer_grants g WHERE g.insurer_id = m.insurer_id

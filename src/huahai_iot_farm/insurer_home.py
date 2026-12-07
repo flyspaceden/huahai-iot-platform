@@ -103,14 +103,14 @@ def _last_data(tx, units):
 def _open_alerts(tx, units):
     """ALERTS 事务：{unit_id: 未结束的水质类预警数}（塘口水质、地块土壤；
     基地天气预警不挂单元，不算进单元状态）。"""
-    ponds = _ponds(units) + _fields(units)  # 塘口和地块
-    if not ponds:
+    units = _ponds(units) + _fields(units)  # 塘口和地块
+    if not units:
         return {}
     rows = tx.all(
         "SELECT unit_id, count(*) AS total FROM farm.alerts "
         "WHERE organization_id=%s AND kind='WATER' AND condition='ACTIVE' AND unit_id = ANY(%s::uuid[]) "
         "GROUP BY unit_id",
-        (tx.org, [u for u in ponds if u in set(tx.insurer_units)]),
+        (tx.org, [u for u in units if u in set(tx.insurer_units)]),
     )
     return {str(r["unit_id"]): int(r["total"]) for r in rows}
 

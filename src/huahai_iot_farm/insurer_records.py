@@ -5,7 +5,8 @@ GET /insurer/units/{unit_id}/records →
   {available, cycles:[Cycle], daily:[Daily], events:{items:[Event], next_cursor}, planting}
 - 塘口：planting 为 null，其余同第 2 期。
 - 地块：cycles / daily / events 为空，planting = {items:[InsurerPlanting], next_cursor}
-  （翻页参数 planting_cursor，每页 20 条）；不含作废的；不给照片，只给照片数 photo_count（照片在“现场照片”那一类里看）。
+  （翻页参数 planting_cursor，每页 20 条）；不含作废的；不给照片，只给照片数 photo_count
+  （照片在“现场照片”那一类里看）。
 - 查看事务 widen=True：只为读到转塘对方塘的名字；所有查询都显式带 unit_id = 这口塘。
 - 只返回白名单字段：不借用 record_detail（会核仓库范围）、workspace、formulas.load_sources。
 - 转塘对方塘：在本事务的 tx.insurer_units 里（这家保险公司此刻能看、且开了“养殖记录”）给塘名，否则给“其他塘”。

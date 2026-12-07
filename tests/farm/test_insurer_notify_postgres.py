@@ -204,6 +204,26 @@ def test_open_alert_reaches_insurer_recipient(database, service, clients):  # no
     assert rows[("MINIAPP", "OPEN")] == ("SKIPPED", "NOT_BOUND")  # 没用小程序登录过
 
 
+def test_field_soil_alert_reaches_insurer_as_soil(database, service, clients):  # noqa: F811
+    """第 4 期：地块的水质类预警经真实发送链路推成“土壤预警”，数值写指标名、不带“—”。"""
+    with owner() as c:
+        c.execute("SELECT set_config('farm.organization_id',%s,false)", (ORG,))
+        field = str(c.execute(
+            "INSERT INTO farm.production_units(organization_id,station_id,group_id,unit_type,name) "
+            "SELECT organization_id,station_id,group_id,'FIELD',%s FROM farm.production_units "
+            "WHERE unit_id=%s RETURNING unit_id",
+            ("测试地块-" + uuid4().hex[:6], unit(clients)),
+        ).fetchone()[0])
+    a1 = insurer(field)
+    alert = opened(field, severity="WARNING", metric=41304, last="4.4", peak="4.3",
+                   threshold="低于 4.5（中度及以上酸化，参照 HJ 964-2018）")
+    chans = channels()
+    round_(database, service, chans)
+    [sent] = got(chans, a1)
+    assert sent["message"]["title"] == "土壤预警" and sent["message"]["value_text"] == "土壤pH 4.4"
+    assert f"unit_id={field}" in sent["page"] and f"alert_id={alert}" in sent["page"]
+
+
 def test_farm_side_sees_nothing_about_insurer_recipients(database, service, clients):  # noqa: F811
     u = unit(clients)
     farmer = recipient(u)

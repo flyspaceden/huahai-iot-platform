@@ -61,13 +61,15 @@ def alert_view(row: dict, organization_name: str) -> dict:
 
 def _weather_units(tx, alert_ids):
     """{天气预警编号: 跳转单元编号}：这条预警的基地里、本事务 tx.insurer_units 中（开了“预警”的）
-    在用单元按名字排第一的那个。挑不到的（两次事务之间失效）不在结果里。"""
+    在用塘口或地块按名字排第一的那个（棚舍等其他类型没有“预警”这一类，不作跳转）。
+    挑不到的（两次事务之间失效）不在结果里。"""
     if not alert_ids:
         return {}
     rows = tx.all(
         """SELECT a.alert_id,(SELECT u.unit_id FROM farm.production_units u
             WHERE u.organization_id=a.organization_id AND u.station_id=a.station_id AND u.status='ACTIVE'
-            AND u.unit_id=ANY(%s::uuid[]) ORDER BY u.name,u.unit_id LIMIT 1) AS unit_id
+            AND u.unit_type IN ('POND','FIELD') AND u.unit_id=ANY(%s::uuid[])
+            ORDER BY u.name,u.unit_id LIMIT 1) AS unit_id
         FROM farm.alerts a WHERE a.organization_id=%s AND a.kind='WEATHER' AND a.alert_id=ANY(%s::uuid[])""",
         (list(tx.insurer_units), tx.org, [str(i) for i in alert_ids]),
     )
