@@ -549,7 +549,7 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
   ) : page === 'alert-settings' ? (
     adminApi.mode === 'api' ? <AlertSettings /> : <section className="page-section"><h1>提醒设置</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'farm' ? (
-    adminApi.mode === 'api' ? <FarmWorkspace /> : <section className="page-section"><h1>更多农事功能</h1><p>请使用在线管理模式，或显式启用的本地演练入口。</p></section>
+    adminApi.mode === 'api' ? <FarmWorkspace platformAdmin={platformAdmin} /> : <section className="page-section"><h1>更多农事功能</h1><p>请使用在线管理模式，或显式启用的本地演练入口。</p></section>
   ) : page === 'organizations' ? (
     <OrganizationPage actorId={user.userId} organizations={scopedData.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} renderTransition={organizationTransition} onPeople={id=>{const url=new URL(window.location.href);url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');window.history.replaceState(window.history.state,'',url.pathname+url.search);setPage('people')}} onStations={id=>{const url=new URL(window.location.href);url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.history.replaceState(window.history.state,'',url.pathname+url.search);setContextCompany(id);setPage('stations')}} />
   ) : page === 'stations' ? (

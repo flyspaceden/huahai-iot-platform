@@ -92,6 +92,23 @@ UNITS: Tuple[str, ...] = (
 # 只加 drop-in、不重启的模板（没有实例在跑）
 TEMPLATE_UNITS: Tuple[str, ...] = ("huahai-farm-quality-reports@",)
 DROPIN_UNITS: Tuple[str, ...] = UNITS + TEMPLATE_UNITS
+# 可选单元：主机上装了（且已有一份发布类 drop-in）才写 drop-in、跟着切 release；不进重启、核对、journal、
+# NRestarts、failed 闸门，切换和回滚后只 `try-restart --no-block`（没在跑就不启动），所以 `systemctl disable --now`
+# 跨发布一直有效。值 = 这个单元在 release 里必须有的代码文件；回滚目标里没有它就改为 stop。
+OPTIONAL_UNITS: Tuple[str, ...] = ("huahai-farm-koi-scoring", "huahai-farm-kb-recognition")
+OPTIONAL_UNIT_CODE: Dict[str, str] = {
+    "huahai-farm-koi-scoring": "src/huahai_iot_farm/koi_score_worker.py",
+    "huahai-farm-kb-recognition": "src/huahai_iot_farm/kb_recognition_worker.py",
+}
+
+
+def optional_spec(units: Sequence[str]) -> str:
+    """传给远程脚本的可选单元清单，每行 "单元|代码文件"。"""
+    return "\n".join(f"{u}|{OPTIONAL_UNIT_CODE.get(u, '')}" for u in units)
+
+
+# systemctl --failed 里要排除的可选单元（failed 闸门不看它们）
+OPTIONAL_FAILED_RE = "^(" + "|".join(OPTIONAL_UNITS) + r")\.service$"
 
 # git archive 精简包里的顶层路径（与 runbook B1 相同）
 PACKAGE_PATHS: Tuple[str, ...] = (
@@ -391,6 +408,8 @@ def manual_backend_rollback(names: Names) -> List[str]:
         "  脚本不可用时，物联网 root shell：",
         f"  xargs rm -v < {v}/dropins-{names.name}.txt && systemctl daemon-reload",
         "  systemctl restart " + " ".join(UNITS),
+        *[f"  可选单元：systemctl try-restart --no-block {u}（旧 release 没有 {OPTIONAL_UNIT_CODE.get(u, '它的代码')} 时改为 "
+          f"systemctl stop {u}）" for u in OPTIONAL_UNITS],
         f"  然后对照 {v}/units-before.txt 核对 cwd 回到旧目录",
     ]
 
@@ -609,7 +628,28 @@ journal_bad() {
   for u in $UNITS; do args+=(-u "$u"); done
   journalctl "${args[@]}" --since "$1" --no-pager | grep -E "$BAD_RE" | head -n 5 || true
 }
-failed_huahai() { systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | grep huahai | sort || true; }
+failed_huahai() { systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | grep huahai | grep -Ev "$OPT_FAILED_RE" | sort || true; }
+# 可选单元（OPT_SPEC 每行 "单元|代码文件"）：只 try-restart（没在跑就不动），目标 release 没有它的代码就 stop；从不作为闸门
+opt_installed() { systemctl cat "$1" >/dev/null 2>&1; }
+optional_kick() {
+  local want="$1" u code
+  while IFS='|' read -r u code; do
+    [ -n "$u" ] && opt_installed "$u" || continue
+    if [ -n "$code" ] && [ ! -f "$want/$code" ]; then
+      echo "  可选单元 $u：$want 里没有 $code，停掉"; systemctl stop --no-block "$u" || true
+    else
+      echo "  可选单元 $u：try-restart（没在跑就不启动）"; systemctl try-restart --no-block "$u" || true
+    fi
+  done <<< "$OPT_SPEC"
+}
+optional_state() {
+  local u code st
+  while IFS='|' read -r u code; do
+    [ -n "$u" ] || continue
+    if opt_installed "$u"; then st=$(systemctl is-active "$u" || true); else st=not-installed; fi
+    echo "@@ OPTIONAL_STATE.$u=$st"
+  done <<< "$OPT_SPEC"
+}
 # 核对 10 个单元都在 $1 这个 release 上、都 active；$2 非空时还比对 NRestarts 不涨
 verify_units_on() {
   local want="$1" restarts_file="${2:-}" bad=0 u cwd pp st n0 n1
@@ -646,8 +686,10 @@ rollback_backend() {
   fi
   systemctl daemon-reload
   restart_all
+  optional_kick "$OLD_R"
   sleep "$SETTLE"
   units
+  optional_state
   if verify_units_on "$OLD_R" && healthz_ok; then
     rm -f "$V/rollback-failed"
     echo "@@ ROLLBACK=OK"
@@ -778,7 +820,8 @@ def split_status_events(events: Sequence[Tuple[str, str]]) -> Tuple[Dict[str, st
 
 def render_probe_script(cfg: Config) -> str:
     """只读探测：线上 release、RELEASE-SHA、每个 drop-in 目录排序最后的文件、当前 api.env。"""
-    body = bash_vars([("UNITS", " ".join(UNITS)), ("DROPIN_UNITS", " ".join(DROPIN_UNITS))]) + r'''
+    body = bash_vars([("UNITS", " ".join(UNITS)), ("DROPIN_UNITS", " ".join(DROPIN_UNITS)),
+                      ("OPTIONAL_UNITS", " ".join(OPTIONAL_UNITS))]) + r'''
 set -euo pipefail
 export LC_ALL=C
 wd=$(systemctl show -p WorkingDirectory --value huahai-iot-admin)
@@ -788,6 +831,11 @@ for u in $UNITS; do echo "@@ UNIT_WD.$u=$(systemctl show -p WorkingDirectory --v
 for n in $DROPIN_UNITS; do
   d="/etc/systemd/system/$n.service.d"
   last=$(ls -1 "$d" 2>/dev/null | grep '\.conf$' | sort | tail -n1 || true)
+  echo "@@ DROPIN_LAST.$n=$last"
+done
+for n in $OPTIONAL_UNITS; do
+  if systemctl cat "$n" >/dev/null 2>&1; then echo "@@ OPTIONAL_INSTALLED.$n=1"; else echo "@@ OPTIONAL_INSTALLED.$n=0"; fi
+  last=$(ls -1 "/etc/systemd/system/$n.service.d" 2>/dev/null | grep '\.conf$' | sort | tail -n1 || true)
   echo "@@ DROPIN_LAST.$n=$last"
 done
 last_admin=$(ls -1 /etc/systemd/system/huahai-iot-admin.service.d | grep '\.conf$' | sort | tail -n1)
@@ -815,6 +863,7 @@ class Probe:
     unit_wd: Dict[str, str]
     dropin_last: Dict[str, str]
     online_envfile: str
+    optional_installed: Dict[str, bool] = field(default_factory=dict)
 
 
 def parse_probe(markers: Dict[str, str]) -> Probe:
@@ -826,6 +875,8 @@ def parse_probe(markers: Dict[str, str]) -> Probe:
         unit_wd=unit_wd,
         dropin_last=last,
         online_envfile=markers.get("ONLINE_ENVFILE", ""),
+        optional_installed={k.split(".", 1)[1]: v == "1" for k, v in markers.items()
+                            if k.startswith("OPTIONAL_INSTALLED.")},
     )
 
 
@@ -846,9 +897,38 @@ def validate_probe(p: Probe, cfg: Config) -> List[str]:
     return errs
 
 
+def managed_optional_units(p: Probe, names: Optional[Names] = None) -> Tuple[str, ...]:
+    """装了、且 drop-in 目录里已有一份发布类 drop-in（能接着加 z）的可选单元。其余可选单元当作不存在，照常发布。"""
+    out = []
+    for u in OPTIONAL_UNITS:
+        last = p.dropin_last.get(u, "")
+        if not (p.optional_installed.get(u) and last):
+            continue
+        try:
+            next_dropin_name(last, names.name if names else "x", names.date if names else "20000101")
+        except DeployError:
+            continue
+        out.append(u)
+    return tuple(out)
+
+
+def describe_optional(p: Probe) -> List[str]:
+    lines = []
+    managed = managed_optional_units(p)
+    for u in OPTIONAL_UNITS:
+        if u in managed:
+            lines.append(f"可选单元 {u}：已装，本次写 drop-in，切换后只 try-restart（不作为闸门）")
+        elif p.optional_installed.get(u):
+            lines.append(f"可选单元 {u}：已装但没有可用的发布类 drop-in，本次不管它")
+        else:
+            lines.append(f"可选单元 {u}：未安装，本次不管它")
+    return lines
+
+
 def plan_dropins(p: Probe, names: Names) -> List[Tuple[str, str, str]]:
-    """[(单元名, 目录里最后的文件, 新文件名)]"""
-    return [(n, p.dropin_last[n], next_dropin_name(p.dropin_last[n], names.name, names.date)) for n in DROPIN_UNITS]
+    """[(单元名, 目录里最后的文件, 新文件名)]；必选单元 + 模板 + 已装的可选单元"""
+    return [(n, p.dropin_last[n], next_dropin_name(p.dropin_last[n], names.name, names.date))
+            for n in DROPIN_UNITS + managed_optional_units(p, names)]
 
 
 def render_backend_stage1(cfg: Config, names: Names) -> str:
@@ -890,6 +970,9 @@ def render_backend_script(cfg: Config, names: Names, probe: Probe, head: str, pk
         ("OLD_SHA", probe.online_sha),
         ("OLD_ENV", probe.online_envfile),
         ("DROPIN_PLAN", dropin_plan),
+        ("DROPIN_COUNT", str(len(plan))),
+        ("OPT_SPEC", optional_spec([u for u, _, _ in plan if u in OPTIONAL_UNITS])),
+        ("OPT_FAILED_RE", OPTIONAL_FAILED_RE),
         ("SETTLE", str(cfg.settle_seconds)),
         ("STABLE", str(cfg.stable_seconds)),
         ("BAD_RE", JOURNAL_BAD_PATTERN),
@@ -992,7 +1075,7 @@ cat "$V/units-before.txt"
 echo "契约（切换前）：$(cat "$V/contract-before.txt")"
 umask 022
 
-step "8/9 写 11 个新 drop-in（先记清单再写文件），daemon-reload，核对排序"
+step "8/9 写 $DROPIN_COUNT 个新 drop-in（先记清单再写文件），daemon-reload，核对排序"
 DROPINS_WRITTEN=1
 echo "@@ DROPINS_WRITTEN=1"
 while IFS='|' read -r n last new; do
@@ -1003,7 +1086,7 @@ while IFS='|' read -r n last new; do
   [ "$(ls -1 "$d" | grep '\.conf$' | sort | tail -n1)" = "$new" ] || die "$f 不是目录里排序最后的文件"
   echo "  $n z=$(expr "$new" : 'z*') $new"
 done <<< "$DROPIN_PLAN"
-[ "$(wc -l < "$DROPIN_LIST")" = 11 ] || die "新 drop-in 不是 11 个"
+[ "$(wc -l < "$DROPIN_LIST")" = "$DROPIN_COUNT" ] || die "新 drop-in 不是 $DROPIN_COUNT 个"
 systemctl daemon-reload
 while IFS='|' read -r n last new; do
   case "$n" in *@) continue ;; esac
@@ -1011,7 +1094,7 @@ while IFS='|' read -r n last new; do
   [ "$lastpath" = "/etc/systemd/system/$n.service.d/$new" ] || die "$n 生效的最后一个 drop-in 是 $lastpath，不是本次新文件"
   [ "$(systemctl show -p WorkingDirectory --value "$n")" = "$R" ] || die "$n daemon-reload 后 WorkingDirectory 不是 $R"
 done <<< "$DROPIN_PLAN"
-echo "10 个单元的 DropInPaths 最后一项都是本次新文件，WorkingDirectory 都是 $R"
+echo "本次各单元的 DropInPaths 最后一项都是本次新文件，WorkingDirectory 都是 $R"
 
 step "9/9 重启 10 个单元并核对（失败自动回滚）"
 SWITCHED=1
@@ -1019,6 +1102,7 @@ echo "@@ SWITCHED=1"
 T0=$(date '+%F %T')
 echo "@@ RESTART_AT=$T0 $(date +%Z)"
 restart_all
+optional_kick "$R"
 # 手动 restart 可能清零 NRestarts，所以以“刚重启完”的值为基准，之后不许再涨（涨 = 崩溃循环）
 for u in $UNITS; do echo "$u $(systemctl show -p NRestarts --value "$u")"; done > "$V/nrestarts-after-restart.txt"
 chmod 600 "$V/nrestarts-after-restart.txt"
@@ -1042,6 +1126,7 @@ healthz_ok || die "复查：healthz 不是 200"
 bad=$(journal_bad "$T0")
 [ -z "$bad" ] || { echo "$bad"; die "复查：journal 出现 $BAD_RE"; }
 units > "$V/units-after.txt"; chmod 600 "$V/units-after.txt"
+optional_state
 echo "@@ RESULT=OK"
 echo "后端已切到 $HEAD_SHA（$R）"
 '''
@@ -1058,6 +1143,8 @@ def render_backend_rollback_script(cfg: Config, names: Names, run: str) -> str:
         ("DROPIN_LIST", names.dropin_list),
         ("SETTLE", str(cfg.settle_seconds)),
         ("BAD_RE", JOURNAL_BAD_PATTERN),
+        ("OPT_SPEC", optional_spec(OPTIONAL_UNITS)),
+        ("OPT_FAILED_RE", OPTIONAL_FAILED_RE),
     ])
     body = header + PROLOGUE + IOT_FUNCS + BACKEND_ROLLBACK_FN + r'''
 [ -f "$V/release-before.txt" ] || die "没有 $V/release-before.txt，找不到回滚目标"
@@ -1288,8 +1375,9 @@ def public_entry(cfg: Config) -> Tuple[Optional[str], int]:
 def rsync_cmd(cfg: Config, src: str, dest: str, extra: Sequence[str]) -> List[str]:
     _check_safe(cfg.edge_user, cfg.edge_host, dest)
     ssh = " ".join(["ssh", "-i", shlex.quote(os.path.expanduser(cfg.edge_key)), *SSH_OPTS])
-    # 权限统一 目录 755 / 文件 644，不带本机目录时间；本机 macOS 自带 rsync 2.6.9 已支持这三个选项
-    return ["rsync", "-rltv", "--no-perms", "--chmod=D755,F644", "--omit-dir-times", *extra,
+    # 权限统一 目录 755 / 文件 644，不带本机目录时间。--chmod 用符号写法：数字写法（D755,F644）要 rsync 3.1+，
+    # 本机 macOS 自带的 rsync 2.6.9 会报 “Invalid argument passed to --chmod”
+    return ["rsync", "-rltv", "--no-perms", "--chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r", "--omit-dir-times", *extra,
             "-e", ssh, src, f"{cfg.edge_user}@{cfg.edge_host}:{dest}"]
 
 
@@ -1354,6 +1442,8 @@ def do_check(cfg: Config, target: str, flags: Flags) -> Tuple[RepoState, Changes
     for line in describe_plan(repo, changes):
         say(line)
     say(f"线上 release：{probe.online_release}")
+    for line in describe_optional(probe):
+        say(line)
     l2_hits, l2_note = load_l2_hits(root, paths, diff_text)
     if l2_note:
         say("提示：" + l2_note)
@@ -1366,6 +1456,12 @@ def do_check(cfg: Config, target: str, flags: Flags) -> Tuple[RepoState, Changes
         raise DeployError("不能继续：\n  - " + "\n  - ".join(errors))
     say("检查通过。")
     return repo, changes, probe
+
+
+def optional_state_lines(markers: Dict[str, str]) -> List[str]:
+    """可选单元最后的状态（只报告，不影响结论）。"""
+    st = {k.split(".", 1)[1]: v for k, v in markers.items() if k.startswith("OPTIONAL_STATE.")}
+    return [f"- 可选单元 {u}：{st[u]}（只报告，不作为闸门）" for u in OPTIONAL_UNITS if u in st]
 
 
 def summary(lines: List[str]) -> None:
@@ -1424,6 +1520,7 @@ def cmd_backend(cfg: Config, names: Names, flags: Flags, yes: bool) -> int:
         f"- release：{names.release_platform}；api.env：{names.api_env}",
         f"- 备份：物联网 {names.backup_dir}/（drop-in 清单 {names.dropin_list}；运行日志 {run}.log）",
         "- 新 drop-in：" + "，".join(f"{u} z={len(n) - len(n.lstrip('z'))}" for u, _, n in plan),
+        *optional_state_lines(res.markers),
     ]
     if verdict == "成功":
         lines.append("- 检查：10 单元 active、NRestarts 不涨、cwd/PYTHONPATH 在新目录、healthz 200、本次单元 journal 无报错、"
@@ -1552,6 +1649,7 @@ def cmd_rollback(cfg: Config, kind: str, names: Names, yes: bool) -> int:
         f"## {res.markers.get('RESTART_AT', _dt.datetime.now().strftime('%Y-%m-%d %H:%M 本机时间'))} 回滚 {kind} {names.tag}"
         f"（deploy.py rollback；结果：{verdict}）",
         f"- 依据备份：{where}{extra}；运行日志 {run}.log",
+        *(optional_state_lines(res.markers) if kind == "backend" else []),
     ]
     if manual:
         lines.append("- **需人工处理**：")

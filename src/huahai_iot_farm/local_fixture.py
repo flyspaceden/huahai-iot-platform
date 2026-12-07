@@ -156,8 +156,11 @@ def seed_legacy_adjustments(connection):
         ).fetchone()
         if not row or row[1] not in {"FARMER", "MANAGER"}:
             continue
-        # 第三期后新增的码（报修、锦鲤填手工水质、锦鲤管理鱼档案）旧口径里没有，按新职责默认保留，不补成收回
-        legacy = baseline(row[1]) | {"repairs.report", "koi.water.submit", "koi.fish.manage"}
+        # 第三期后新增的码（报修、锦鲤填手工水质、锦鲤管理鱼档案、AI 识别病虫害）旧口径里没有，
+        # 按新职责默认保留，不补成收回
+        legacy = baseline(row[1]) | {
+            "repairs.report", "koi.water.submit", "koi.fish.manage", "kb_recognition.create"
+        }
         if user != LOCAL_PROFILES["reviewer"]:
             legacy.discard("records.review")
         current = role_codes(row[1])[0]

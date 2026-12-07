@@ -19,6 +19,10 @@ release/
 outputs/
 .DS_Store
 *.dump
+# 模型文件不进 git（锦鲤品相评分模型包在仓库外）
+*.pt
+*.onnx
+*.safetensors
 *.tar.gz
 *.tgz
 *.zip

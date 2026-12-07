@@ -32,7 +32,7 @@ def configured_service():
 
 def arguments(task="evaluate", *extra):
     result = ["--task", task, "--interval-seconds", "5"]
-    if task != "pond-map":
+    if task not in {"pond-map", "kb-recognition"}:  # 这两个任务按持久队列逐笔授权，不接受公司或人员参数
         result += ["--company-id", str(ORG), "--actor-id", str(ACTOR)]
     if task == "weather":
         result += ["--station-id", str(STATION)]
@@ -46,6 +46,7 @@ def test_import_and_default_check_do_not_run_any_task(monkeypatch, capsys):
         (tasks.quality_report_worker, "run_once"), (tasks.lab_document_worker, "run_once"),
         (tasks.koi_alerts, "seed_unit_items"), (tasks.koi_summary, "run_once"),
         (tasks.ai_report_worker, "schedule"), (tasks.ai_report_worker, "run_once"),
+        (tasks.kb_recognition_worker, "run_once"),
     ]:
         monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("未允许执行不能处理任务"))
     importlib.reload(tasks)
@@ -101,6 +102,9 @@ def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
         tasks.lab_document_worker, "run_once", lambda *a, **k: calls.append("lab-documents") or {}
     )
     monkeypatch.setattr(tasks, "koi_routine_once", lambda *a, **k: calls.append("koi-routine") or {})
+    monkeypatch.setattr(
+        tasks.kb_recognition_worker, "run_once", lambda *a, **k: calls.append("kb-recognition") or False
+    )
     monkeypatch.setattr(tasks, "ai_reports_once", lambda *a, **k: calls.append("ai-reports") or {})
     assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
     assert calls == [task]

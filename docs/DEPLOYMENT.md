@@ -2004,7 +2004,7 @@ sudo grep -rRlF '<env文件>' /etc/systemd/system     # -R 跟随软链（unit �
    |---|---|
    | `farm-lab-source.env` | `huahai-farm-source.service` |
    | `farm-api.env` | `huahai-iot-admin.service`（drop-in `huahai-iot-admin.service.d/91-farm-feature-20261107.conf`）、`huahai-farm-net1-check.service` |
-   | `farm-common.env` | `huahai-farm-koi-routine.service`、`huahai-farm-weather.service` 与 `huahai-farm-weather@.service`、`huahai-farm-lab-documents.service` 与 `huahai-farm-lab-documents@.service`、`huahai-farm-quality-reports.service` 与 `huahai-farm-quality-reports@.service`、`huahai-farm-evaluate.service`、`huahai-farm-pond-map.service`、`huahai-farm-notifications.service` |
+   | `farm-common.env` | `huahai-farm-koi-routine.service`、`huahai-farm-weather.service` 与 `huahai-farm-weather@.service`、`huahai-farm-lab-documents.service` 与 `huahai-farm-lab-documents@.service`、`huahai-farm-quality-reports.service` 与 `huahai-farm-quality-reports@.service`、`huahai-farm-evaluate.service`、`huahai-farm-pond-map.service`、`huahai-farm-notifications.service`、`huahai-farm-kb-recognition.service`（病虫害拍照识别上线后才有，见第 17 节） |
 
    **只停 / 只启原来在跑的**：表里的服务不一定都在运行（一次性服务、定时触发的服务平时就是 `inactive`），
    原来没在跑的**只加 drop-in、不启动**，否则第 5 步会把本来没在跑的单元拉起来。
@@ -2015,7 +2015,7 @@ sudo grep -rRlF '<env文件>' /etc/systemd/system     # -R 跟随软链（unit �
 # 表里每个非模板服务逐个看当前状态，记下 active / activating 的
 for u in huahai-farm-source huahai-iot-admin huahai-farm-net1-check huahai-farm-koi-routine huahai-farm-weather \
          huahai-farm-lab-documents huahai-farm-quality-reports huahai-farm-evaluate huahai-farm-pond-map \
-         huahai-farm-notifications; do
+         huahai-farm-notifications huahai-farm-kb-recognition; do
   printf '%s %s\n' "$u" "$(systemctl is-active "$u")"
 done
 # 模板服务的实例
@@ -2258,7 +2258,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop
 
 - `huahai-iot-admin.service`：后台 API，内嵌农事接口和小程序接口（`huahai-iot-admin-farm.conf`）；
 - 走 `huahai_iot_farm.runtime_tasks` 的任务单元：`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-weather` / `huahai-farm-weather@*`、
-  `huahai-farm-quality-reports` / `huahai-farm-quality-reports@*`、`huahai-farm-lab-documents` / `huahai-farm-lab-documents@*`、`huahai-farm-pond-map`、`huahai-farm-koi-routine`；
+  `huahai-farm-quality-reports` / `huahai-farm-quality-reports@*`、`huahai-farm-lab-documents` / `huahai-farm-lab-documents@*`、`huahai-farm-pond-map`、`huahai-farm-koi-routine`、`huahai-farm-kb-recognition`（第 17 节）；
 - `huahai-farm-market-export`（农贸市场导出，同样调用 `build_farm_service`）。
 
 这些单元都是 `Restart=on-failure`，起不来会每 5 秒反复重启（崩溃循环）；其中 `huahai-farm-evaluate` / `huahai-farm-notifications` 停摆意味着**塘口预警不再产生、不再发出**。
@@ -3146,3 +3146,602 @@ psql -X -d huahai_iot -Atc "SELECT farm._history_contract_ok(), to_regclass('far
 2. 核对检测项目的名字和单位：三项要叫“碱解氮 / 水解性氮 / 速效氮”“有效磷 / 速效磷”“速效钾”之一，单位要是 mg/kg，
    系统才会显示成氮磷钾；认不出的（如以 P₂O₅、K₂O 计，或单位是 g/kg）留在化验单明细里，不显示成氮磷钾。
 3. 在保险授权里给地块开“报告和检测资料”。没开这一类、没授权这块地、或这份化验单还关联了没授权的单元，保险公司都看不到。
+
+## 17. 锦鲤品相评分（迁移 048，2026-12-05，未上线）
+
+锦鲤公司给一张鱼照片发起评分，后台一个评分进程（单元 `huahai-farm-koi-scoring`，全平台只起一个）跨公司领取排队的任务，
+用模型包 `koi-rank-20261205` 算出品相分（0–99）和档位，写回数据库。设计 `docs/plans/KOI_SCORING_DESIGN_20261205.md`，
+计划 `docs/plans/KOI_SCORING_PLAN_20261205.md`，模型对照记录 `docs/plans/KOI_SCORING_MODEL_PARITY_20261205.md`。
+
+| 东西 | 位置 |
+|---|---|
+| 迁移 / 回退 | `sql/baseline/next/048_koi_photo_scores.sql` / `sql/baseline/next/rollback/048_koi_photo_scores_down.sql` |
+| 单元 / 环境文件示例 | `deploy/farm/huahai-farm-koi-scoring.service.example` / `deploy/farm/farm-koi-scoring.env.example` |
+| 评分环境依赖锁 | `deploy/koi-scoring/requirements.lock`（独立虚拟环境，不进平台 `pyproject.toml` / `uv.lock`） |
+| 评分环境 | 物联网主机 `/data/huahai-koi-scoring/venv`（属主 root，其他用户只读） |
+| 模型包 | 本机 `<本机模型包目录>/koi-rank-20261205/`（16 个文件，约 0.96 GB，不进 git）→ 物联网主机 `/data/huahai-koi-scoring/models/koi-rank-20261205/`（属主 root，`huahai-iot-admin` 只读） |
+| nginx | `deploy/farm/nginx-farm-route-map.conf.example` 的两条：`POST …/koi/fish-photos/{uuid}/scores`、`GET …/koi/fish-photos/{uuid}/score` |
+
+**评分单元不是平台发布的闸门。** 它在 `scripts/release/deploy.py` 里是**可选单元**（`OPTIONAL_UNITS`）：主机上装了它（且已有一份发布类 drop-in）时，
+发布脚本给它写 drop-in、跟着切 release，切换和回滚后只 `systemctl try-restart --no-block`（没在跑就不启动）；它不进重启、核对、journal、failed 检查，
+状态只写进摘要。没装时发布脚本当它不存在。回滚目标 release 里没有评分代码时，回滚脚本改为 `systemctl stop` 它。
+
+**执行顺序：17.1 确认 → 17.2 备份 → 17.3 迁移 048 → 17.4 nginx → 17.5 发布平台代码（这时还没装评分单元）→ 17.6 评分环境 → 17.7 模型包 →
+17.8 服务器实测（过关才继续）→ 17.9 装单元、人工启动 → 17.10 核对。** 以后的发布照常跑发布脚本（17.11）。
+
+本节的数据库命令都在**物联网主机 root shell** 里执行，经 PostgreSQL 容器以 `huahai_owner` 连接（同 `deploy.py` 的契约检查），先定义：
+
+```bash
+PGC=huahai-iot-postgres-1
+pgdb()   { local db="$1"; shift; docker exec -i -e PGOPTIONS='-c lock_timeout=5s' "$PGC" sh -c \
+           'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" exec psql -X -U huahai_owner -v ON_ERROR_STOP=1 -d "$0" "$@"' "$db" "$@"; }
+pgdump() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" exec pg_dump -Fc -U huahai_owner -d huahai_iot "$@"' pg_dump "$@"; }
+pgtoc()  { docker exec -i "$PGC" pg_restore -l; }   # 从标准输入读 -Fc 备份，列目录
+```
+
+### 17.1 前提与确认点
+
+- 本次改动属 **L2**（迁移、systemd 单元、nginx、`scripts/release/`，见 `docs/operations/release-tiers.md`）。推送、合并、上线都要用户另行同意。
+- **执行迁移 048 之前、改 nginx 之前，各向用户确认一次**，得到同意再动；**启动评分单元（17.9）之前再确认一次**。
+- 发布前核对线上 `RELEASE-SHA` 是 `origin/main` 的祖先（`deploy.py check` 也会查；不是祖先说明线上有 main 里没有的改动，先合进 main）：
+
+  ```bash
+  cat "$(systemctl show -p WorkingDirectory --value huahai-iot-admin)/RELEASE-SHA.txt"   # 物联网主机：线上提交号
+  git fetch origin && git merge-base --is-ancestor <线上提交号> origin/main && echo 是祖先   # 本机仓库
+  ```
+
+- 核对 systemd 与 cgroup（物联网主机）：
+
+  ```bash
+  systemctl --version | head -n1        # 记下版本号
+  stat -fc %T /sys/fs/cgroup            # cgroup2fs = cgroup v2；tmpfs = v1
+  ```
+
+  - 生产物联网主机是 **systemd 239**（见 `docs/STATION_REMOTE_ONBOARDING_20261014.md`）。
+  - systemd **< 243** 不认 `OOMPolicy=`（单元加载时只告警、忽略），也不跟踪内核的内存超限查杀：模型子进程被杀时单元照常运行，
+    主进程把这一张记失败、下一张前重新拉起子进程——正是想要的效果。（单元里 `OOMScoreAdjust=500` 让内核先杀评分进程，不殃及其他服务。）
+  - systemd **< 242** 不认 `RestrictSUIDSGID=`，**< 247** 不认 `ProtectProc=`，单元文件里都只告警忽略（water-analysis 单元也一样）；
+    但 `systemd-run -p` 遇到不认的属性会直接报错，所以 17.8 的 `SANDBOX` 按版本号才加 `RestrictSUIDSGID`。
+  - systemd 239 的一次性单元（`systemd-run`）有已知怪癖：超时类属性的 0 不当“不限”，单元可能刚起就被停（站点远程接入时踩过，
+    见上面那份文档）。17.8 / 17.9 的 `systemd-run` 不传任何超时属性；**先在测试环境跑一遍 17.8**，确认能跑完再上生产。
+  - **cgroup v1** 上 `MemoryHigh=` 不生效（只有 v2 有），`MemoryMax=3G` 仍是硬上限；记下结果，写进部署记录。
+
+### 17.2 备份
+
+迁移前整库备份（物联网主机 root；备份文件由 root shell 写到 `/data/backups`，目录 700）：
+
+```bash
+B=/data/backups/huahai-koi-scoring-$(date +%Y%m%d)
+install -d -m 0700 "$B" \
+  && pgdump > "$B/huahai_iot-before-048.dump" \
+  && pgtoc < "$B/huahai_iot-before-048.dump" > "$B/huahai_iot-before-048.toc" \
+  && echo "备份可读：$(wc -l < "$B/huahai_iot-before-048.toc") 行目录"
+```
+
+### 17.3 迁移 048（在平台代码之前）
+
+048 只加两张新表（`farm.koi_photo_scores` 评分记录、`farm.koi_score_worker` 评分进程报到行）和四个函数
+（`farm.koi_score_claim(text,boolean)` / `koi_score_finish(uuid,uuid,jsonb)` / `koi_score_beat(text,jsonb)` / `koi_score_service()`），
+不改已有表、函数和授权，**不涉及历史投影函数指纹契约**。四个函数属主 `huahai_owner`、`SECURITY DEFINER`（同 061 AI 水质分析），
+靠属主是超级用户跨公司读写；评分进程以系统任务身份（不带公司上下文）调用它们。可重复执行。
+
+**048 必须在新代码之前**：新代码启动时检查评分表和 `farm.koi_score_service()`，缺了直接拒绝启动（`FARM_KOI_SCORE_CONTRACT_REQUIRED`），发布脚本会自动回滚。
+
+迁移文件取自发布提交（例如本机 `git archive <发布提交> sql/baseline/next/048_koi_photo_scores.sql sql/baseline/next/rollback/048_koi_photo_scores_down.sql` 传到主机，下面记作目录 `$S`）。
+先在备份恢复出的临时库上试跑（同第 12 节），再在生产执行：
+
+```bash
+pgdb huahai_iot_restore_test < "$S/sql/baseline/next/048_koi_photo_scores.sql"
+pgdb huahai_iot < "$S/sql/baseline/next/048_koi_photo_scores.sql"
+```
+
+执行后核对（`pgdb huahai_iot -At <<'SQL'` … `SQL`）：
+
+```sql
+SELECT rolsuper FROM pg_roles WHERE rolname = 'huahai_owner';                                -- t（不是 t 就停）
+SELECT to_regclass('farm.koi_photo_scores'), to_regclass('farm.koi_score_worker');            -- 两个都不为空
+SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'farm.koi_photo_scores'::regclass;  -- t | t
+SELECT count(*) FROM pg_policies WHERE schemaname = 'farm' AND tablename = 'koi_photo_scores';  -- 1（company_boundary）
+-- 运行角色：评分记录表只能 SELECT、只能 INSERT 发起评分那 7 列（不能插状态 / 分数），报到行表没有任何权限，
+-- 四个函数能执行；PUBLIC 不能执行
+SELECT has_table_privilege('huahai_farm_runtime', 'farm.koi_photo_scores', 'SELECT'),          -- t
+       has_table_privilege('huahai_farm_runtime', 'farm.koi_photo_scores', 'INSERT'),          -- f（只有列级）
+       has_table_privilege('huahai_farm_runtime', 'farm.koi_photo_scores', 'UPDATE'),          -- f
+       has_table_privilege('huahai_farm_runtime', 'farm.koi_score_worker', 'SELECT');          -- f
+SELECT string_agg(column_name, ',' ORDER BY column_name) FROM information_schema.column_privileges
+WHERE table_schema = 'farm' AND table_name = 'koi_photo_scores' AND grantee = 'huahai_farm_runtime'
+  AND privilege_type = 'INSERT';  -- fish_id,length_cm,model_version,organization_id,photo_id,requested_by,variety
+SELECT has_function_privilege('huahai_farm_runtime', 'farm.koi_score_claim(text,boolean)', 'EXECUTE'),       -- t
+       has_function_privilege('huahai_farm_runtime', 'farm.koi_score_finish(uuid,uuid,jsonb)', 'EXECUTE'),   -- t
+       has_function_privilege('huahai_farm_runtime', 'farm.koi_score_beat(text,jsonb)', 'EXECUTE'),          -- t
+       has_function_privilege('huahai_farm_runtime', 'farm.koi_score_service()', 'EXECUTE'),                 -- t
+       has_function_privilege('public', 'farm.koi_score_claim(text,boolean)', 'EXECUTE');                    -- f
+SELECT p.proname, pg_get_userbyid(p.proowner), p.prosecdef FROM pg_proc p
+WHERE p.pronamespace = 'farm'::regnamespace AND p.proname LIKE 'koi\_score\_%' ORDER BY 1;     -- 四行，都是 huahai_owner | t
+SELECT farm._history_contract_ok();                                                            -- t（执行前后不变）
+SELECT farm.koi_score_service();                                                               -- 空（评分进程还没报到过）
+```
+
+回退脚本 `rollback/048_koi_photo_scores_down.sql` 删四个函数和两张表，有安全闸：库里只要有任何评分记录就拒绝执行，报
+“拒绝回退 048：库里已有锦鲤品相评分记录（farm.koi_photo_scores）……”，什么都不删。完整步骤见 17.12。
+
+### 17.4 nginx 两层放行（先问用户）
+
+`deploy/farm/nginx-farm-route-map.conf.example` 里的两条（`POST …/koi/fish-photos/{uuid}/scores`、`GET …/koi/fish-photos/{uuid}/score`）照原样加进**边缘与中继两层** `nginx-farm-route-map` 的**第一个** map `$huahai_farm_route_allowed`（各一次，不要放进 `$huahai_farm_admin_route_allowed`）。
+两层分别 `nginx -t` 通过后再 reload；只加一层或放错 map，小程序调这两个接口都是 404。先加是无害的（旧代码对新路径返回 404）。
+
+### 17.5 发布平台代码
+
+按 `docs/operations/deploy-script.md` 发后端（这时主机上还没有评分单元，发布脚本的 `check` 会打印“可选单元 huahai-farm-koi-scoring：未安装，本次不管它”）：
+
+```bash
+python3 scripts/release/deploy.py check --migrations-applied --nginx-done --deploy-reviewed --l2-approved
+python3 scripts/release/deploy.py backend --name koi-scoring          # dry-run，看清改动
+python3 scripts/release/deploy.py backend --name koi-scoring --yes
+```
+
+发布后：鱼详情里 `scoring.available=false`，小程序不显示“品相评分”入口，发起评分返回 503 `KOI_SCORING_UNAVAILABLE`。下面各步都在这个线上 release 上做：
+
+```bash
+R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin); cat "$R/RELEASE-SHA.txt"   # 应是这次发布的提交
+VPY=$(systemctl show -p ExecStart --value huahai-farm-water-analysis | grep -o '/[^ ;]*/bin/python' | head -n1)  # 平台环境的 python
+```
+
+### 17.6 评分环境（物联网主机，独立虚拟环境）
+
+物联网主机不能上外网，但能访问阿里云内网 pip 镜像；边缘机能访问 `download.pytorch.org`。
+**torch 与 torchvision 必须是同一对 CPU 版**（锁文件头部的要求）：在边缘机下载两个 CPU 版安装包传到主机；其余包走内网镜像，一律 `--no-deps`（版本全在锁文件里）。
+环境用平台环境同一个 Python 3.12 解释器建（锁文件要求 Python ≥ 3.11；下载的安装包也按 3.12 选）。
+
+1. 边缘机（root）：下载两个 CPU 版安装包（Python 3.12、manylinux x86_64，版本同锁文件），传到物联网主机 `huahai-ops` 家目录：
+
+   ```bash
+   W=~/koi-scoring-wheels; mkdir -p "$W"
+   python3 -m pip download --no-deps --only-binary=:all: --python-version 3.12 --implementation cp --abi cp312 \
+     --platform manylinux_2_28_x86_64 --index-url https://download.pytorch.org/whl/cpu -d "$W" \
+     torch==2.7.1 torchvision==0.22.1
+   ls -l "$W"; sha256sum "$W"/*.whl   # 两个文件，文件名都带 +cpu；没有 +cpu 就是带 CUDA 的版本，不要用
+   ssh -i /etc/huahai-ops-ssh/id_ed25519 huahai-ops@<物联网主机> mkdir -p koi-scoring-wheels
+   scp -i /etc/huahai-ops-ssh/id_ed25519 "$W"/*.whl huahai-ops@<物联网主机>:koi-scoring-wheels/
+   ```
+
+2. 物联网主机（root）：建环境，先装两个 CPU 版安装包，再按锁文件装其余包，最后核对：
+
+   ```bash
+   BASE=$("$VPY" -c 'import sys; print(sys.base_prefix + "/bin/python%d.%d" % sys.version_info[:2])'); "$BASE" -V   # 期望 Python 3.12.x
+   K=/data/huahai-koi-scoring
+   install -d -o root -g root -m 0755 "$K" "$K/wheels" "$K/models"
+   install -o root -g root -m 0644 ~huahai-ops/koi-scoring-wheels/*.whl "$K/wheels/"
+   sha256sum "$K"/wheels/*.whl          # 与边缘机上的一致
+   umask 022
+   "$BASE" -m venv "$K/venv"
+   "$K/venv/bin/python" -m pip install --no-index --find-links "$K/wheels" --no-deps torch==2.7.1 torchvision==0.22.1
+   "$K/venv/bin/python" -m pip install --no-deps --index-url http://mirrors.cloud.aliyuncs.com/pypi/simple/ \
+     --trusted-host mirrors.cloud.aliyuncs.com -r "$R/deploy/koi-scoring/requirements.lock"
+   "$K/venv/bin/python" -m pip check                    # 期望 No broken requirements found.
+   "$K/venv/bin/python" -c 'import torch, torchvision, onnxruntime, timm; print(torch.__version__, torchvision.__version__)'
+   # 期望 2.7.1+cpu 0.22.1+cpu
+   chown -R root:root "$K/venv"; chmod -R go-w "$K/venv"
+   ```
+
+   锁文件里的 `torch==2.7.1` / `torchvision==0.22.1` 已由 CPU 版满足，按锁文件安装时不会再下载它们。
+
+### 17.7 模型包（本机 → 边缘机 → 物联网主机，分片传）
+
+```bash
+# 本机：打包、分片（每片 100 MB），记下整包 sha256
+cd <本机模型包目录>
+COPYFILE_DISABLE=1 tar --no-mac-metadata -cf /tmp/koi-rank-20261205.tar koi-rank-20261205
+shasum -a 256 /tmp/koi-rank-20261205.tar
+cd /tmp && split -b 100m koi-rank-20261205.tar koi-rank-20261205.tar.part-
+# 本机 → 边缘机（断了只重传那一片）
+ssh -i ~/.ssh/aimaimai_deploy <边缘用户>@<边缘主机> mkdir -p koi-scoring-model
+scp -i ~/.ssh/aimaimai_deploy /tmp/koi-rank-20261205.tar.part-* <边缘用户>@<边缘主机>:koi-scoring-model/
+```
+
+```bash
+# 边缘机（root）→ 物联网主机 huahai-ops 家目录
+ssh -i /etc/huahai-ops-ssh/id_ed25519 huahai-ops@<物联网主机> mkdir -p koi-scoring-model
+scp -i /etc/huahai-ops-ssh/id_ed25519 ~<边缘用户>/koi-scoring-model/koi-rank-20261205.tar.part-* huahai-ops@<物联网主机>:koi-scoring-model/
+```
+
+物联网主机（root）拼回、核对整包 sha256、解开，再用 `manifest.json` **逐个文件核对 sha256**：
+
+```bash
+K=/data/huahai-koi-scoring; M=$K/models/koi-rank-20261205
+cat ~huahai-ops/koi-scoring-model/koi-rank-20261205.tar.part-* > /root/koi-rank-20261205.tar
+sha256sum /root/koi-rank-20261205.tar        # 与本机记下的一致
+tar --no-same-owner -C "$K/models" -xf /root/koi-rank-20261205.tar
+cd "$M" && find . -type f | wc -l            # 16
+"$VPY" -c 'import json; [print(h + "  " + p) for p, h in json.load(open("manifest.json"))["files"].items()]' | sha256sum -c --strict
+# 期望 15 行 OK（manifest.json 自己不在清单里）
+chown -R root:huahai-iot-admin "$M"
+find "$M" -type d -exec chmod 0750 {} +; find "$M" -type f -exec chmod 0640 {} +
+rm /root/koi-rank-20261205.tar   # 本机 /tmp、边缘机和 huahai-ops 家目录里的分片也删掉
+```
+
+### 17.8 服务器实测（过关线，不过就停）
+
+用评分环境直接跑模型子进程 `python -m huahai_koi_scoring.serve`，喂模型包 `samples/` 的 3 张照片（**不用生产数据**）。
+用一次性的 `systemd-run` 服务跑，带上与单元相同的用户、沙箱和限额，沙箱不兼容（例如读不到模型目录）在这里就能暴露，不等到启动单元。
+`PYTHONPATH` 指向线上 release 的 `src`（那里只有本项目的包，不会盖住评分环境里锁定的第三方包）。
+
+```bash
+# 物联网主机（root）。与单元相同的用户、沙箱、限额（下面 17.9 的检查也用它）
+# 只放 systemd 239 就认的属性；RestrictSUIDSGID（242 起）按版本号才加。单元里的 ProtectProc（247）、OOMPolicy（243）这里不加。
+SANDBOX=(-p User=huahai-iot-admin -p Group=huahai-iot-admin -p UMask=0077 -p NoNewPrivileges=yes
+         -p PrivateTmp=yes -p PrivateDevices=yes -p ProtectSystem=strict -p ProtectHome=yes
+         -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectControlGroups=yes
+         -p LockPersonality=yes -p OOMScoreAdjust=500
+         -p MemoryMax=3G -p CPUQuota=100% -p Nice=10 -p IOSchedulingClass=idle
+         -p Environment=PYTHONDONTWRITEBYTECODE=1 -p Environment=OMP_NUM_THREADS=1 -p "Environment=PYTHONPATH=$R/src")
+[ "$(systemctl --version | awk 'NR==1{print $2}')" -ge 242 ] && SANDBOX+=(-p RestrictSUIDSGID=yes)
+K=/data/huahai-koi-scoring; M=$K/models/koi-rank-20261205; T=/root/koi-scoring-check-$(date +%Y%m%d); install -d -m 0700 "$T"
+"$K/venv/bin/python" -c 'import json, sys; m = sys.argv[1]
+for s in json.load(open(m + "/samples/samples.json")):
+    print(json.dumps({"id": s["file"], "path": m + "/" + s["file"], "variety": s["variety"], "length_cm": s["length_cm"]}))' "$M" > "$T/requests.jsonl"
+systemd-run --wait --pipe --quiet "${SANDBOX[@]}" \
+  "$K/venv/bin/python" -c 'import resource, subprocess, sys, time
+t = time.monotonic(); r = subprocess.run(sys.argv[1:])
+print("总耗时 %.1f 秒，子进程内存峰值约 %d MB" % (time.monotonic() - t, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024), file=sys.stderr)
+sys.exit(r.returncode)' "$K/venv/bin/python" -m huahai_koi_scoring.serve --model-dir "$M" \
+  < "$T/requests.jsonl" > "$T/responses.jsonl" 2> "$T/serve.err"
+cat "$T/responses.jsonl"; tail -n 3 "$T/serve.err"
+```
+
+逐项核对：
+
+- 第一行 `{"ready": true, "model_version": "koi-rank-20261205", …}`，后面 3 行 `state` 都不是 `FAILED`。
+- `raw_score` 与对照记录（`docs/plans/KOI_SCORING_MODEL_PARITY_20261205.md`“服务器实测对照”）**相差小于 0.05**：
+  `samples/kohaku.jpg` 0.4009、`samples/sanke.jpg` 0.1160、`samples/showa.jpg` 0.6979（同为 CPU + ONNX，预期差 < 0.001）。
+- 每张耗时看各行 `elapsed_ms`；内存峰值看 `serve.err` 最后一行——这是模型子进程的 `ru_maxrss`（常驻内存峰值，近似值，不含页缓存）。
+  本机参考：加载约 15 秒、每张约 5.7 秒（最慢 7.3 秒）、峰值约 2.08 GB。
+- **单张超过 90 秒，或内存峰值超过 2.6G（2600 MB）→ 停下回报用户，不装单元、不启动服务。** 子进程被 `MemoryMax` 杀掉（`responses.jsonl` 不足 4 行）同样算不过。
+
+把三张的分数、耗时、峰值，以及 17.1 记下的 systemd 版本和 cgroup 版本记进部署记录。
+
+### 17.9 装单元，人工启动（先问用户）
+
+```bash
+# 物联网主机（root）；示例文件取线上 release 里的
+install -m 0644 "$R/deploy/farm/huahai-farm-koi-scoring.service.example" /etc/systemd/system/huahai-farm-koi-scoring.service
+install -m 0600 -o huahai-iot-admin -g huahai-iot-admin "$R/deploy/farm/farm-koi-scoring.env.example" /etc/huahai-iot-admin/farm-koi-scoring.env
+```
+
+- 单元里 `ExecStart` 的 python 路径换成线上平台环境的（`$VPY`，即 water-analysis 单元里的那个）；其余照示例。
+  示例里已有：`MemoryMax=3G`、`MemoryHigh=2600M`、`CPUQuota=100%`、`Nice=10`、`IOSchedulingClass=idle`、`KillMode=mixed`、`OOMPolicy=continue`、`OOMScoreAdjust=500`、`TimeoutStopSec=330s`、`RequiresMountsFor=/data`；
+  不放开任何可写目录（照片私有目录和 `/data/huahai-koi-scoring` 在 `ProtectSystem=strict` 下只读）；不开 `MemoryDenyWriteExecute`（torch / onnxruntime 需要可执行内存映射）。
+- 环境文件两行按示例：`HUAI_KOI_SCORING_PYTHON=/data/huahai-koi-scoring/venv/bin/python`、`HUAI_KOI_SCORING_MODEL_DIR=/data/huahai-koi-scoring/models/koi-rank-20261205`。
+- 第一份 drop-in：复制 huahai-iot-admin 目录里排序最后的那份（同名、同内容，指向当前线上 release）。以后发布脚本靠它认出这个单元已装，跟着切 release：
+
+  ```bash
+  last=$(ls -1 /etc/systemd/system/huahai-iot-admin.service.d | grep '\.conf$' | LC_ALL=C sort | tail -n1)
+  install -d -m 0755 /etc/systemd/system/huahai-farm-koi-scoring.service.d
+  install -m 0644 "/etc/systemd/system/huahai-iot-admin.service.d/$last" "/etc/systemd/system/huahai-farm-koi-scoring.service.d/$last"
+  cat "/etc/systemd/system/huahai-farm-koi-scoring.service.d/$last"   # 只有 [Service]、WorkingDirectory=、EnvironmentFile= 三行
+  systemctl daemon-reload
+  systemctl show -p WorkingDirectory --value huahai-farm-koi-scoring  # 等于 $R
+  ```
+
+- **不带 `--execute` 先跑一次检查**：同样用一次性服务、17.8 的 `SANDBOX`，环境文件交给 systemd 读（不用 bash 的 `.` 读环境文件）。
+  只检查参数、数据库任务身份、评分 python 可执行、模型目录和 `manifest.json` 可读、`serve.py` 在，不拉起子进程、不领任务：
+
+  ```bash
+  E=/etc/huahai-iot-admin/farm-koi-scoring.env
+  KPY=$(sed -n 's/^HUAI_KOI_SCORING_PYTHON=//p' "$E"); KDIR=$(sed -n 's/^HUAI_KOI_SCORING_MODEL_DIR=//p' "$E")
+  systemd-run --wait --pipe --quiet "${SANDBOX[@]}" -p WorkingDirectory="$R" \
+    -p EnvironmentFile=/etc/huahai-iot-admin/farm-common.env -p EnvironmentFile="$E" \
+    "$VPY" -m huahai_iot_farm.koi_score_worker --scorer-python "$KPY" --model-dir "$KDIR"
+  # 期望输出：运行参数、模型目录与数据库任务身份检查通过；没有拉起评分子进程，也没有领取任务
+  ```
+
+  输出别的（如“评分进程未启动或本轮失败；请核对运行配置与权限……”、某项路径问题）就停，修好再来。
+  `systemd-run` 若不认某个 `-p` 属性（报 Unknown assignment），记下 17.1 的 systemd 版本，停下回报，不要改用 bash 读环境文件绕过；
+  确认是沙箱属性（不是 `User=`、`MemoryMax=`、`EnvironmentFile=` 这类必需项）且该版本确实不支持时，经用户同意可从 `SANDBOX` 里去掉这一项再跑，
+  并记进部署记录（装好的单元文件里照样保留，systemd 只告警忽略）。
+- 用户同意后**人工启动**（开机自启，同时现在启动）：
+
+  ```bash
+  systemctl enable --now huahai-farm-koi-scoring
+  ```
+
+### 17.10 核对
+
+```bash
+systemctl is-active huahai-farm-koi-scoring                       # active
+journalctl -u huahai-farm-koi-scoring -n 50 --no-pager            # 没有 Traceback / 报错
+systemctl show -p MemoryCurrent,NRestarts huahai-farm-koi-scoring
+pgdb huahai_iot -Atc "SELECT farm.koi_score_service()"            # 启动约半分钟后 "ready": true，model_version 为 koi-rank-20261205
+systemctl status huahai-iot-admin huahai-farm-water-analysis --no-pager | head -n 30   # 其他单元照常
+free -m                                                           # 评分单元常驻约 2 GB，看主机剩余内存
+# 未登录调新接口：期望 401，不能是 404（404 说明 nginx 少一层或放错 map）
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "https://<农事接口域名>/api/iot/farm/v1/organizations/<公司编号>/koi/fish-photos/00000000-0000-0000-0000-000000000000/scores"
+curl -s -o /dev/null -w '%{http_code}\n' "https://<农事接口域名>/api/iot/farm/v1/organizations/<公司编号>/koi/fish-photos/00000000-0000-0000-0000-000000000000/score"
+```
+
+另看一两分钟内其他单元的负载和内存（`top`、`systemctl status`），没有被挤占。小程序锦鲤公司的鱼详情出现“品相评分”入口。
+
+### 17.11 以后的发布
+
+- 照常跑发布脚本。它看到评分单元已装，就给它写 drop-in、切到新 release，然后 `try-restart --no-block`：在跑就换新代码重启，停着就不动。
+  不等它重启完，也不核对它；摘要里有一行“可选单元 huahai-farm-koi-scoring：<状态>（只报告，不作为闸门）”，状态不是 active 时自己去看日志。
+- 手上正有一张在评时，它停下要等这张评完（最长约 5 分钟，`TimeoutStopSec=330s`）；发布脚本不等它，期间新代码要等它停完才起来。
+- **停用开关**：`systemctl disable --now huahai-farm-koi-scoring`。之后的发布只给它换 drop-in，不会把它拉起来；要恢复就再 `enable --now`。
+
+### 17.12 回退
+
+- **只下线评分**（最常用）：`systemctl disable --now huahai-farm-koi-scoring`。约 2 分钟后 `farm.koi_score_service()` 的 `ready` 变为 false，
+  详情里 `scoring.available=false`，小程序不再显示“品相评分”入口，发起评分返回 503；**已有的分数仍能看**。不用改 nginx。
+- **代码**：照常 `python3 scripts/release/deploy.py rollback backend --name <短名> --date <发布日期> --yes`。回滚目标 release 里有评分代码时评分单元 try-restart；
+  没有时回滚脚本 `systemctl stop` 它（不 disable）。之后要长期回到旧代码，再 `systemctl disable huahai-farm-koi-scoring`，免得开机时拉起来。
+  被 stop 后再发布含评分代码的版本，发布脚本只 try-restart，不会把它拉起来：发布后人工 `systemctl start huahai-farm-koi-scoring`（并按 17.10 核对）。
+- **删表**（非必要不做；会永久丢掉全部评分结果）。前提：评分单元已停、代码已回到不含评分代码的 release（新代码在 048 回退后会拒绝启动）。
+  整段在一个 `set -e` 的子 shell 里跑：`PGC` / `pgdb` 没定义、`$S` 下没有回退脚本、备份目录建不出来、备份失败、备份读不出目录、
+  数不出行数，都会在 DELETE 之前停下；DELETE 前打印行数并要人工输入 `yes`。DELETE 之后只用到开头已核对过的变量和文件：
+
+  ```bash
+  (
+  set -euo pipefail
+  : "${PGC:?先按本节开头定义 PGC、pgdb、pgdump、pgtoc}"; declare -F pgdb pgdump pgtoc > /dev/null
+  DOWN="${S:?先按 17.3 把迁移文件传到主机并设好 S}/sql/baseline/next/rollback/048_koi_photo_scores_down.sql"
+  [ -f "$DOWN" ] || { echo "回退脚本不存在：$DOWN（按 17.3 从发布提交取出）" >&2; exit 1; }
+  B=/data/backups/huahai-koi-scoring-rollback-$(date +%Y%m%d-%H%M)
+  install -d -m 0700 "$B"
+  [ "$(pgdb huahai_iot -Atc "SELECT rolsuper FROM pg_roles WHERE rolname = 'huahai_owner'")" = t ]   # 超级用户才不受 RLS 限制
+  pgdump -t farm.koi_photo_scores > "$B/koi_photo_scores.dump"
+  pgtoc < "$B/koi_photo_scores.dump" > "$B/koi_photo_scores.toc"
+  grep -q 'TABLE DATA farm koi_photo_scores' "$B/koi_photo_scores.toc"
+  n=$(pgdb huahai_iot -Atc 'SELECT count(*) FROM farm.koi_photo_scores'); [ -n "$n" ]   # 数不出来就停
+  echo "备份：$B/koi_photo_scores.dump；评分记录 $n 行"
+  read -r -p "确认清空以上评分记录并回退 048？输入 yes：" ok; [ "$ok" = yes ]
+  pgdb huahai_iot -c "DELETE FROM farm.koi_photo_scores"
+  pgdb huahai_iot < "$DOWN"
+  pgdb huahai_iot -Atc "SELECT to_regclass('farm.koi_photo_scores'), to_regprocedure('farm.koi_score_service()')"   # 两个都空
+  )
+  ```
+
+  不清空就跑回退脚本，它会拒绝并报“拒绝回退 048：库里已有锦鲤品相评分记录”，什么都不删。删表后再把单元文件、环境文件和 drop-in 目录移走、`daemon-reload`（发布脚本看不到它就当没装）。
+- 评分环境和模型包留在 `/data/huahai-koi-scoring` 不影响其他服务，确定不再用时再删。
+
+### 17.13 以后换模型
+
+新模型包放进新目录（例如 `/data/huahai-koi-scoring/models/<新版本号>/`，按 17.7 传、核对 sha256、设属主和权限），按 17.8 用新目录实测过关，
+改 `/etc/huahai-iot-admin/farm-koi-scoring.env` 的 `HUAI_KOI_SCORING_MODEL_DIR`（改前留 `.bak`），`systemctl restart huahai-farm-koi-scoring`，再按 17.10 核对 `model_version`。
+**旧分数保留**（每条记录带自己的模型版本号）；旧模型目录确认不再回退后再删。依赖版本要变时，另建一个评分环境目录再切，不在原环境上升级。
+
+## 18. 病虫害拍照识别（迁移 090–092，2026-12-06 已上线，07:54 开关已打开）
+
+用户在知识库页上传 1～3 张照片，后台识别进程 `huahai-farm-kb-recognition` 请百炼视觉模型从所选品种的知识库里挑条目；
+记录、人工判断对错、每次模型调用的用量与费用都存库。设计 `docs/plans/KB_AI_RECOGNITION_DESIGN_20261205.md`，
+三端接口约定 `docs/plans/KB_AI_RECOGNITION_API_CONTRACT_20261205.md`，后端计划 `docs/plans/KB_AI_RECOGNITION_PLAN_BACKEND_20261205.md`。
+
+迁移、权限、systemd、nginx 都属 L2：**执行迁移前、改 nginx 前、打开开关前各要用户明确同意**。
+
+| 迁移 | 内容 | 回退 |
+|---|---|---|
+| `090_kb_recognition.sql` | 四张表 `farm.kb_recognition_jobs` / `kb_recognition_images` / `kb_recognition_reviews` / `model_usage_records`（FORCE RLS，运行角色无表权限）；上传用途加 `KB_RECOGNITION`；建任务、读取、判断、照片可见函数 | `rollback/090_kb_recognition_down.sql`（**有数据安全闸**，见 18.6） |
+| `092_kb_recognition_queue.sql` | 识别进程的认领 `farm.kb_recognition_claim`、状态迁移 `farm.kb_recognition_transition`（同一事务写用量）、导出读取 `farm.kb_recognition_export_rows` | `rollback/092_kb_recognition_queue_down.sql`（只删三个函数，不动数据） |
+| `091_kb_recognition_permissions.sql` | 两个权限项“AI 识别病虫害”（`kb_recognition.create`）、“判断识别结果”（`kb_recognition.review`）及职责默认；系统任务账号显式拒绝这两项 | `rollback/091_kb_recognition_permissions_down.sql`（只删权限，不碰识别数据） |
+| `093_kb_recognition_koi.sql`（未上线，见 18.9） | 品种加「锦鲤」`koi`：品种 CHECK 加 `koi`；`farm.kb_recognition_create` / `farm.kb_recognition_retry` 只在锦鲤公司（`farm.company_business_type() = 'KOI'`）放行 `koi`，否则 `KB_RECOGNITION_SPECIES_INVALID`；签名、授权不变 | `rollback/093_kb_recognition_koi_down.sql`（**库里已有锦鲤识别记录就拒绝回退**，数据不动，见 18.9） |
+
+全部可重复执行。
+
+### 18.1 迁移：先备份，再按 090 → 092 → 091 执行，然后才换代码
+
+**数据库先于代码。** 新代码的农事启动检查（`runtime.py` 启动必需函数清单）要求 090、092 的十个函数都在且 `huahai_farm_runtime` 可执行，
+缺了启动即失败（`FARM_IOT_READ_CONTRACT_REQUIRED`）——和 15.2 一样，`huahai-iot-admin` 与全部农事任务单元都会起不来。旧代码不碰这些对象，所以可以提前执行。
+
+1. **备份**：按第 11 节做一次全库逻辑备份并核对 SHA-256，**把备份文件的完整路径记进部署记录**（090 一旦有数据，回退只能靠它，见 18.6）。
+2. 以 huahai_owner 执行（顺序固定 090 → 092 → 091）：
+
+```bash
+for f in 090_kb_recognition 092_kb_recognition_queue 091_kb_recognition_permissions; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/$f.sql || break
+done
+```
+
+3. 执行后核对（以 huahai_owner，两条都必须是 `t`）：
+
+```sql
+SELECT bool_and(to_regprocedure(f) IS NOT NULL AND has_function_privilege('huahai_farm_runtime', f, 'EXECUTE'))
+FROM unnest(ARRAY[
+  'farm.kb_recognition_member()',
+  'farm.kb_recognition_create(uuid,text,uuid,text,text,text,jsonb,text)',
+  'farm.kb_recognition_retry(text,uuid,uuid,text,text,text)',
+  'farm.kb_recognition_get(text,uuid)',
+  'farm.kb_recognition_list(text,boolean,jsonb,jsonb,integer)',
+  'farm.kb_recognition_add_review(text,uuid,uuid,text,jsonb,text)',
+  'farm.kb_recognition_asset_visible(text,uuid)',
+  'farm.kb_recognition_claim(text[])',
+  'farm.kb_recognition_transition(uuid,uuid,text,jsonb)',
+  'farm.kb_recognition_export_rows(uuid,timestamp with time zone,timestamp with time zone)']) AS f;
+SELECT count(*) = 2 FROM farm.permission_items WHERE item_key IN ('kb_recognition', 'kb_recognition_review');
+```
+
+### 18.2 配置：两个 env 文件 + 密钥文件
+
+**（1）`/etc/huahai-iot-admin/farm-api.env`（API 进程）加四行**（示例 `deploy/farm/farm-api.env.example`）：
+
+```bash
+HUAI_KB_RECOGNITION_ENABLED=false
+HUAI_KB_RECOGNITION_EXTERNAL_PROCESSING_APPROVED=false
+HUAI_KB_RECOGNITION_MODEL=qwen3.8-flash
+HUAI_KB_RECOGNITION_FALLBACK_MODEL=
+```
+
+**（2）`/etc/huahai-iot-admin/farm-kb-recognition.env`（识别进程）**：从示例复制（`sudo install -m 0600 -o huahai-iot-admin -g huahai-iot-admin deploy/farm/farm-kb-recognition.env.example /etc/huahai-iot-admin/farm-kb-recognition.env`，同 `farm-market-export.env`），填：
+
+- `HUAI_FARM_TASK_INTERVAL_SECONDS=1`（每秒看一次队列）；
+- `HUAI_KB_RECOGNITION_PRICES`：单价 JSON（元/百万 token），**开启时必填且必须含主模型**；示例文件里有设计 §5-22 的预置价，填前与百炼当前价目核对；
+- 两个开关先保持 `false`；`HUAI_KB_RECOGNITION_MODEL` / `HUAI_KB_RECOGNITION_FALLBACK_MODEL` 见下。
+
+**主模型、后备模型两个文件必须一致**（任务建时按 API 进程的配置冻结主 / 后备模型，识别进程按自己的配置和单价执行；
+只有任务冻结的后备**等于识别进程自己配置的后备**且有单价时才自动换，不一致就不换）。核对：
+
+```bash
+sudo grep -h '^HUAI_KB_RECOGNITION_\(MODEL\|FALLBACK_MODEL\)=' /etc/huahai-iot-admin/farm-api.env /etc/huahai-iot-admin/farm-kb-recognition.env
+# 两个 MODEL 行相同、两个 FALLBACK_MODEL 行相同
+```
+
+**后备模型：在服务器上实调确认可用之前，`HUAI_KB_RECOGNITION_FALLBACK_MODEL=` 留空（= 不自动换）。** 注意是“写这一行、值为空”，
+不能删掉这一行（变量不存在时代码默认 `qwen4-35b-a3b`，会被冻结进任务）。识别进程这一行留空时一律不换，
+即使任务里冻结了 `qwen4-35b-a3b`、单价示例里也有它的价。确认可用后两个文件同时改成 `qwen4-35b-a3b` 并重启两个单元。
+
+“自动换后备”规则（设计 §4-16、§7.3）：
+
+- 只有一种自动再调用：**主模型的请求已经发出、但没拿到合格结果**（超时、出错、进程被杀后被清扫、返回不合格）→ 记录回到排队、`attempt_no=2`，用后备模型调**一次**；
+  后备也失败就是终态。一条记录最多 2 次调用，同一个模型绝不调两次。
+- 主模型给出合格结果（包括“库里没有”`NO_MATCH`、“看不清”`UNCLEAR`）不换；发出前失败（权限变化、照片校验、知识库、密钥）不换。
+- **任务冻结的后备必须等于识别进程配置的 `HUAI_KB_RECOGNITION_FALLBACK_MODEL`（非空），且在 `HUAI_KB_RECOGNITION_PRICES` 里有单价**，否则不自动换（日志一条 warning）；后备必须在白名单内且不同于主模型，否则启动即报错。
+- 整体换模型仍然只靠改两个文件后重启 API 与识别进程。
+
+**（3）百炼连接与密钥**：沿用 `HUAI_SENSOR_VISION_{API,ENDPOINT,ALLOWED_ORIGIN,KEY_FILE}`（`API=bailian`、北京百炼 endpoint）。
+API 进程从原 admin env 读取，识别进程从 `farm-common.env` 读取，两边都要有；开关打开时缺任何一项进程启动即报错。
+密钥文件沿用 `HUAI_SENSOR_VISION_KEY_FILE`，生产是 `/etc/huahai-iot-admin/farm-vision.key`（`0600`，属主 huahai-iot-admin）。
+**密钥不复制到别处、不放进任何 env 文件、不提交仓库**；只核对权限，不要 `cat`：
+
+```bash
+sudo stat -c '%a %U' /etc/huahai-iot-admin/farm-vision.key    # 期望 600 huahai-iot-admin
+```
+
+### 18.3 安装 systemd 单元
+
+从 `deploy/farm/huahai-farm-kb-recognition.service.example` 安装为 `/etc/systemd/system/huahai-farm-kb-recognition.service`
+（读 `farm-common.env` + `farm-kb-recognition.env`，服务用户 huahai-iot-admin）。开关关着时进程空转：不认领任务、不报错、不调模型（开关只在进程启动时读，改了要重启）。
+
+发布脚本 `scripts/release/deploy.py` 把它列为**可选单元**（`OPTIONAL_UNITS`，与锦鲤评分相同，见 `docs/operations/deploy-script.md`“可选单元”）：
+装了且有发布类 drop-in 才跟着切 release，切换后只 `try-restart --no-block`（在跑就重启、停着不动），不作为发布或回滚的闸门。
+所以照线上 admin 的最后一个发布 drop-in 给它建一份初始 drop-in（只含 `WorkingDirectory=` 与 `EnvironmentFile=`），**只装不启动**
+（线上旧代码没有 `kb-recognition` 任务，启动会崩溃循环）：
+
+```bash
+sudo install -m 0644 deploy/farm/huahai-farm-kb-recognition.service.example /etc/systemd/system/huahai-farm-kb-recognition.service
+sudo install -d -m 0755 /etc/systemd/system/huahai-farm-kb-recognition.service.d
+last=$(ls -1 /etc/systemd/system/huahai-iot-admin.service.d | grep '\.conf$' | LC_ALL=C sort | tail -n1)
+sudo cat "/etc/systemd/system/huahai-iot-admin.service.d/$last"   # 确认只有 [Service] / WorkingDirectory= / EnvironmentFile=
+sudo install -m 0644 "/etc/systemd/system/huahai-iot-admin.service.d/$last" "/etc/systemd/system/huahai-farm-kb-recognition.service.d/$last"
+sudo systemctl daemon-reload
+```
+
+`deploy.py backend` 换上含识别代码的 release 后，单元仍是停着的（`try-restart` 不会拉起它），再人工启动：
+
+```bash
+sudo systemctl enable --now huahai-farm-kb-recognition   # 开关关着时空转
+sudo journalctl -u huahai-farm-kb-recognition -n 30 --no-pager
+```
+
+以后的发布照常跑脚本，摘要里有一行“可选单元 huahai-farm-kb-recognition：<状态>（只报告，不作为闸门）”，不是 active 时自己看日志。
+**停用开关**：`systemctl disable --now huahai-farm-kb-recognition`，之后的发布只换 drop-in、不会拉起它。
+回滚到没有 `src/huahai_iot_farm/kb_recognition_worker.py` 的 release 时，脚本对它执行 `systemctl stop`（不作为闸门）。
+
+### 18.4 nginx
+
+农事 route map 示例 `deploy/farm/nginx-farm-route-map.conf.example` 已含 6 条新路由（`GET …/kb-recognition-jobs`、`GET …/kb-recognition-jobs/{uuid}`、`GET …/kb-recognition/config`、
+`POST …/kb-recognition-jobs`、`POST …/kb-recognition-jobs/{uuid}/retry`、`POST …/kb-recognition-jobs/{uuid}/reviews`），都在第一个 map `$huahai_farm_route_allowed` 里。
+**边缘、中继两层各自引入的 route map 都要同步**，两层分别 `nginx -t` 通过后 reload。先加白名单无害（旧代码对新路径返回 404）。
+同步后未登录探测这 6 条应得 401/403，不能是 404。
+
+### 18.5 上线顺序与打开开关
+
+1. 18.1 迁移 → 18.2 配置（开关 `false`）→ 18.3 装单元 → 18.4 nginx；
+2. **后端**：`deploy.py backend` 换代码（识别单元作为可选单元跟着切 drop-in），然后 18.3 末尾人工 `enable --now` 识别单元（开关关着）；
+3. **网页**（admin-web）；
+4. **小程序**；
+5. 用户同意后**打开开关**：`farm-api.env` 与 `farm-kb-recognition.env` **两个文件都要**把 `HUAI_KB_RECOGNITION_ENABLED` 和 `HUAI_KB_RECOGNITION_EXTERNAL_PROCESSING_APPROVED` 改为 `true`，然后
+
+```bash
+sudo systemctl restart huahai-iot-admin huahai-farm-kb-recognition
+sudo journalctl -u huahai-farm-kb-recognition -n 50 --no-pager   # 不应有 Traceback / ValueError
+```
+
+只开一边不行：API 开、识别进程关 → 记录一直排队；API 关 → 发起识别返回 503 `KB_RECOGNITION_DISABLED`。
+
+### 18.6 回退
+
+- **只停用功能**：两个文件的开关改回 `false`，重启 `huahai-iot-admin huahai-farm-kb-recognition`。已有记录、照片、用量都保留。
+- **回退代码**：`deploy.py rollback backend` 回到不含识别代码的 release 时，脚本会对 `huahai-farm-kb-recognition` 执行 `systemctl stop`（见 18.3）；
+  要它重启后也不起来就再 `systemctl disable huahai-farm-kb-recognition`。手动回滚同样先停它（`docs/operations/deploy-script.md`“手动回滚”）。nginx 的 6 条可留可删（留着时旧代码返回 404）。
+- **回退迁移：先回代码，再回库**（反过来新代码会因启动检查全部起不来）。先回 091、092，再回 090：
+
+```bash
+for f in 091_kb_recognition_permissions 092_kb_recognition_queue 090_kb_recognition; do
+  PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/rollback/${f}_down.sql || break
+done
+```
+
+- **090 回退有数据安全闸**：四张表（含 `model_usage_records`）任一有行、或 `farm.media_assets` 有 `KB_RECOGNITION` 照片，就报“拒绝回退 090”并整体回滚。
+  识别记录、判断和用量表都只追加（改、删被触发器拒绝），**上线后一旦有数据，想回到 090 之前只能用 18.1 第 1 步记下的库备份恢复**（会丢掉备份之后全库的新数据，须用户另行批准）。
+  只想下线功能时回 091、092 就够了，090 留着。
+
+### 18.7 用量查询（只读，平台运维）
+
+每次真正发出的模型调用在 `farm.model_usage_records` 里恰好一行（`feature_code='KB_RECOGNITION'`，`source_id` = 识别记录，`attempt_no` 1 = 主模型、2 = 自动换的后备）。
+表开了 FORCE RLS，用 **huahai_owner** 在 psql 里执行（只读查询）：
+
+```sql
+SELECT o.name                                                        AS company,
+       to_char(u.created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM')  AS month,
+       u.model,
+       count(*)                                          AS calls,             -- 调用次数
+       count(*) FILTER (WHERE u.attempt_no = 2)          AS fallback_calls,    -- 其中自动换后备的次数
+       sum(u.input_tokens)                               AS input_tokens,
+       sum(u.output_tokens)                              AS output_tokens,
+       sum(u.cost_yuan)                                  AS cost_yuan,
+       count(*) FILTER (WHERE u.outcome <> 'SUCCEEDED')  AS not_succeeded,     -- 结果未知 / 失败
+       count(*) FILTER (WHERE u.cost_yuan IS NULL)       AS cost_unknown       -- token 未知、费用没算出
+FROM farm.model_usage_records u
+JOIN iot.organizations o ON o.organization_id = u.organization_id
+WHERE u.feature_code = 'KB_RECOGNITION'
+GROUP BY 1, 2, 3
+ORDER BY 2 DESC, 1, 3;
+```
+
+- `not_succeeded`、`cost_unknown` 的含义是**结果未知、token 未知，不等于没调用**：请求可能已经发出并被百炼计费（例如超时、进程被杀）。
+  这些行的 `sum` 不含它们的费用，与百炼账单对账时要单独看。
+- 只查某家公司或某个月：在 `WHERE` 里加 `AND u.organization_id = '<公司UUID>'` 或 `AND u.created_at >= '<YYYY-MM-01>'::date`。
+
+### 18.8 训练数据导出
+
+`src/huahai_iot_farm/kb_recognition_export.py`：导出某公司北京时间 `[--since, --until]`（含当天）里**已判断**的记录，输出原图 + `labels.jsonl`（不含人名、手机号、备注）。
+导出按 evaluate 任务的方式启动（不外呼、不读模型密钥、不需要单价），**只需 `farm-common.env`**。以服务用户、用线上 release 的代码执行，`--out` 必须是**不存在或空的新目录**：
+
+```bash
+R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin)
+sudo -u huahai-iot-admin bash -c 'set -a; . /etc/huahai-iot-admin/farm-common.env; set +a; cd "$1"; \
+  PYTHONPATH="$1/src" exec /opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_farm.kb_recognition_export \
+    --company <公司UUID> --since 2026-12-01 --until 2026-12-31 \
+    --out /var/lib/huahai-iot-admin/kb-export-<日期>' kb-export "$R"
+# 成功打印“导出完成：N 组”；目录权限 0700
+```
+
+**导出物含客户照片**：只经加密渠道取走，不发群、不进仓库；**用完立即删除**服务器上的导出目录（`sudo rm -rf /var/lib/huahai-iot-admin/kb-export-<日期>`）和取走的副本。
+
+### 18.9 加锦鲤品种（093，未上线）
+
+识别品种加「锦鲤」（键 `koi`），只给锦鲤公司。设计 `docs/plans/KB_AI_RECOGNITION_KOI_DESIGN_20261206.md`，计划 `docs/plans/KB_AI_RECOGNITION_KOI_PLAN_20261206.md`。
+执行迁移、换代码、上传小程序前都要用户明确同意（L2）。不动识别开关、不改 nginx、不换模型。
+
+**顺序：备份 → 093 → 后端 → 网页 → 小程序。**
+
+1. **备份**：按第 11 节做一次全库逻辑备份并核对 SHA-256，备份文件完整路径记进部署记录。
+2. 以 huahai_owner 执行 093（可重复执行）。**093 可以在旧代码运行时提前执行**：旧代码不会发 `koi`，两个函数签名和授权都不变，旧代码照常工作。
+
+```bash
+PGOPTIONS='-c lock_timeout=5s' psql -X -v ON_ERROR_STOP=1 -d huahai_iot -f sql/baseline/next/093_kb_recognition_koi.sql
+```
+
+3. 执行后核对（以 huahai_owner，必须是 `t`）：
+
+```sql
+SELECT pg_get_constraintdef(oid) LIKE '%koi%'
+FROM pg_constraint
+WHERE conrelid = 'farm.kb_recognition_jobs'::regclass AND conname = 'kb_recognition_jobs_species_key_check';
+```
+
+4. 后端（`deploy.py backend`）→ 网页（admin-web）→ 小程序。
+   后端发布后看发布摘要里识别进程（`huahai-farm-kb-recognition`）那一行确认已重启；没重启成功的话，新提交的锦鲤任务会被旧进程标成“知识库不可用”。
+5. 上线后在服务器上用锦鲤快照实调一次模型（用 `kb_recognition_knowledge.snapshot("koi")` 生成提示词，照开开关前的实调做法），确认能返回合格结果，再用锦鲤公司账号在小程序真机走一遍。
+
+**回退**：先回代码，再回库。`rollback/093_kb_recognition_koi_down.sql` 把品种 CHECK 恢复成 6 个值、两个函数恢复成 090 原文。
+**回退闸门**：`farm.kb_recognition_jobs` 里只要有一条 `species_key = 'koi'` 的记录，回退就报“093 回退被拒绝：库里已有锦鲤识别记录”并整体回滚、数据不动——
+这些记录是训练数据，不能删。此时想下线锦鲤只需回退代码（回退到的旧代码不给锦鲤选项，093 留着无害；还在排队的锦鲤任务会被旧识别进程标为“知识库不可用”）；确需回到 093 之前只能用第 1 步的备份恢复或与负责人确认处理办法。

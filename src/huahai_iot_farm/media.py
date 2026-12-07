@@ -17,7 +17,11 @@ from .production import effective_links
 from .repository import FarmError, effective_photo, fail, serializable
 
 MAX_BYTES = 20_000_000
-TYPED_UPLOAD_PURPOSES = {"POND_MAP", "ALERT_RULE_IMPORT", "LAB_REPORT", "REPORT_STANDARD_SOURCE"}
+TYPED_UPLOAD_PURPOSES = {
+    "POND_MAP", "ALERT_RULE_IMPORT", "LAB_REPORT", "REPORT_STANDARD_SOURCE", "KB_RECOGNITION",
+}
+# AI 拍照识别照片的像素上限（缩图前的原图；后台进程的缩图依赖这里先拦住超大图）
+KB_RECOGNITION_MAX_PIXELS = 64_000_000
 # 短视频只给锦鲤鱼档案用；其它入口（农事照片、文档整理、点数、记录附件）一律拒收
 VIDEO_TYPES = {"video/mp4"}
 VIDEO_PURPOSES = {"PHOTO", "ATTACHMENT", "DOCUMENT"}
@@ -52,6 +56,7 @@ def may_upload(tx):
     return bool(
         tx.permissions() & (UPLOAD_ACTIONS | {
             "pond_maps.upload", "iot.alert_imports.edit", "lab.edit", "report_standards.configure",
+            "kb_recognition.create",
         })
     )
 
@@ -72,6 +77,12 @@ def require_upload(tx, *, asset=None, purpose=None):
 
         write_member(tx)
         tx.require("pond_maps.upload")
+    elif purpose == "KB_RECOGNITION" or (asset and asset.get("upload_purpose") == "KB_RECOGNITION"):
+        # AI 拍照识别照片：平台超管只能看和判，不能上传
+        tx.membership()
+        if getattr(tx, "platform_super_admin", False) is True:
+            fail("KB_RECOGNITION_PLATFORM_READONLY", "平台管理员只能查看和判断识别结果，不能发起识别", 403)
+        tx.require("kb_recognition.create")
     elif not tx.permissions() & UPLOAD_ACTIONS:
         fail("SCOPE_FORBIDDEN", "没有文件上传对应的业务权限", 403)
 
@@ -132,6 +143,10 @@ upload_state='VERIFIED'""",
         if str(row["uploaded_by"]) == str(tx.actor) and "pond_maps.upload" in tx.permissions():
             return row
         fail("SCOPE_FORBIDDEN", "未登记塘图只对有上传权限的本人可见", 403)
+    if row.get("upload_purpose") == "KB_RECOGNITION":
+        from .kb_recognition_service import authorize_asset as authorize_kb_asset
+
+        return authorize_kb_asset(tx, row)
     photo_state = tx.one(
         """SELECT r.operation FROM farm.photo_records p JOIN farm.business_records b USING(record_id)
 JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id WHERE
@@ -319,6 +334,19 @@ FOR UPDATE""",
                     image.verify()
             except Exception:
                 fail("VALIDATION_FAILED", "塘图不是可验证的JPEG/PNG图片或像素过大", 422)
+        if asset.get("upload_purpose") == "KB_RECOGNITION":
+            from PIL import Image
+
+            try:
+                with Image.open(io.BytesIO(content)) as image:
+                    if (
+                        image.format not in {"JPEG", "PNG"}
+                        or image.width * image.height > KB_RECOGNITION_MAX_PIXELS
+                    ):
+                        raise ValueError("Unsupported recognition image")
+                    image.verify()
+            except Exception:
+                fail("VALIDATION_FAILED", "识别照片不是可验证的JPEG/PNG图片或像素过大", 422)
         tx.execute(
             "UPDATE farm.media_assets SET upload_state='VERIFIED',sha256=%s,object_key=%s WHERE asset_id=%s",
             (sha, str(asset_id), asset_id),

@@ -59,6 +59,8 @@ class FarmService:
         load_alert_channels_from_environment=True,
         oa_binding=None,
         alert_cursor_key=None,
+        kb_recognition_settings=None,
+        kb_recognition_provider=None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -86,6 +88,9 @@ class FarmService:
         self.lab_document_provider = lab_document_provider
         # 锦鲤每日摘要的模型客户端（只在 koi-routine 任务里装配；没有时出规则文字）
         self.koi_summary_provider = koi_summary_provider
+        # AI 拍照识别：配置为 None 即开关没开（接口 503，记录仍可看）；provider 只在识别后台进程里装配
+        self.kb_recognition_settings = kb_recognition_settings
+        self.kb_recognition_provider = kb_recognition_provider
         # AI 分析报告的模型客户端（只在 ai-reports 任务里装配；没有时 AI 小结记“未开启”）
         self.ai_report_provider = ai_report_provider
         self.lab_dispatch_authority = lab_dispatch_authority

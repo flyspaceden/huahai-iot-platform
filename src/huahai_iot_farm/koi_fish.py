@@ -340,11 +340,14 @@ def create(tx, body) -> dict:
 
 
 def detail(tx, fish_id) -> dict:
-    """一条鱼的档案页：资料、照片与视频（成长记录）、有效视频数、参赛记录、换池 / 状态流水。"""
+    """一条鱼的档案页：资料、照片与视频（成长记录）、有效视频数、参赛记录、换池 / 状态流水，
+    以及品相评分：评分服务是否可用（scoring）、
+    每张照片最新一条评分（photos[i].score，视频恒为 null）、分数走势（score_trend）。"""
     require_koi(tx)
     tx.require(READ)
     from .koi_fish_photos import photos_of
     from .koi_fish_records import events_of, shows_of
+    from .koi_scores import for_fish, service_state
 
     row = visible_fish(tx, fish_id)
     rows = fish_row(tx, [row])
@@ -355,9 +358,19 @@ def detail(tx, fish_id) -> dict:
         {"origin": row["origin"], "breeder": row["breeder"], "note": row["note"], "version": row["version"]}
     )
     permissions = tx.permissions()
+    photos = photos_of(tx, fish_id)
+    scores, trend = for_fish(tx, fish_id, photos)
+    for photo in photos:
+        photo["score"] = scores.get(str(photo["photo_id"]))
+    service = service_state(tx)
     return {
         "fish": fish,
-        "photos": photos_of(tx, fish_id),
+        "photos": photos,
+        "scoring": {
+            "available": bool(service and service.get("ready") is True),
+            "model_version": service.get("model_version") if service else None,
+        },
+        "score_trend": trend,
         "video_count": fish["video_count"],
         "shows": shows_of(tx, fish_id),
         "events": events_of(tx, fish_id),

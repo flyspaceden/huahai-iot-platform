@@ -35,6 +35,7 @@ from . import (
     koi_fish_photos,
     koi_fish_records,
     koi_manual,
+    koi_scores,
     alert_notifications,
     alert_rule_center,
     alert_weather,
@@ -139,7 +140,11 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
         return JSONResponse(
             status_code=exc.status,
             content={
-                "error": {"reason_code": exc.code, "message": exc.message},
+                "error": {
+                    "reason_code": exc.code, "message": exc.message,
+                    # 少数可稍后重试的错误（如 AI 识别未开放）才带 retryable，其余错误体不变
+                    **({"retryable": True} if getattr(exc, "retryable", False) is True else {}),
+                },
                 "trace_id": getattr(request.state, "trace_id", str(uuid4())),
             },
         )
@@ -1519,6 +1524,17 @@ RETURNING *""",
     @router.post(ORG_PATH + "/koi/fish-photos/{photo_id}/length")
     def koi_fish_photo_length(request: Request, organization_id: UUID, photo_id: UUID, body: m.KoiFishPhotoLength):
         return run(request, organization_id, lambda tx: koi_fish_photos.set_length(tx, photo_id, body), True)
+
+    # ---- 锦鲤品相评分：发起评分（koi.fish.manage）、读最新一条结果（photos.read）
+    @router.post(ORG_PATH + "/koi/fish-photos/{photo_id}/scores")
+    def koi_fish_photo_score_add(
+        request: Request, organization_id: UUID, photo_id: UUID, body: m.KoiPhotoScoreIn
+    ):
+        return run(request, organization_id, lambda tx: koi_scores.request(tx, photo_id, body), True, 201)
+
+    @router.get(ORG_PATH + "/koi/fish-photos/{photo_id}/score")
+    def koi_fish_photo_score(request: Request, organization_id: UUID, photo_id: UUID):
+        return run(request, organization_id, lambda tx: koi_scores.current(tx, photo_id))
 
     @router.get(ORG_PATH + "/alerts")
     def alerts_list(
@@ -2962,6 +2978,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     from .pond_map_api import install as install_pond_maps
 
     install_pond_maps(router, run, service)
+    from .kb_recognition_api import install as install_kb_recognition
+
+    install_kb_recognition(router, service, result)
     from .collection_api import install as install_collection
 
     install_collection(router, run, service)

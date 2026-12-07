@@ -90,6 +90,8 @@ _ROWS: tuple[tuple[str, int, str, Tier, tuple[str, ...], tuple[str, ...]], ...] 
     ("observation", 2, "记观察", "d", ("production.observation",), ()),
     ("photo_upload", 2, "拍照上传", "d", ("photos.submit",), ()),
     ("ai_counting", 2, "AI 点数", "d", ("counting.create", "counting.read"), ()),
+    # 病虫害知识库 AI 拍照识别：发起识别（看自己发起的记录）
+    ("kb_recognition", 2, "AI 识别病虫害", "d", ("kb_recognition.create",), ()),
     ("pdf_documents", 2, "整理 PDF 资料", "d", ("documents.create", "documents.read"), ()),
     # 锦鲤通道：手工水质读数（只在锦鲤公司可用；水产养殖公司勾了也用不上）
     ("koi_water", 2, "填手工水质（锦鲤）", "d", ("koi.water.submit",), ()),
@@ -107,6 +109,8 @@ _ROWS: tuple[tuple[str, int, str, Tier, tuple[str, ...], tuple[str, ...]], ...] 
     ("void_record", 4, "撤销记录", "d", ("records.void",), ()),
     ("correct_photo", 4, "更正照片归属", "d", ("photos.rearchive", "photos.correct"), ()),
     ("void_photo", 4, "撤销照片", "d", ("photos.void",), ()),
+    # AI 拍照识别：判断识别结果对不对（看全公司的识别记录）
+    ("kb_recognition_review", 4, "判断识别结果", "d", ("kb_recognition.review",), ()),
     # 5 预警
     ("handle_alert", 5, "处理预警（认领、处理、备注）", "d", ("iot.alerts.handle",), ()),
     ("alert_settings", 5, "改提醒设置", "d", ("iot.alerts.configure", "iot.alerts.species_configure"), ()),
@@ -235,13 +239,24 @@ ROLE_DEFAULT_ITEMS: dict[str, frozenset[str]] = {
     | {"repair"},
     "TECHNICIAN": VIEW_ITEMS
     | {"mortality", "observation", "photo_upload", "koi_water", "koi_fish"}
+    | {"kb_recognition", "kb_recognition_review"}
     | _category(5, "d")
     | _category(6, "d")
     | {"repair"},
     "FARMER": VIEW_ITEMS
-    | {"feed", "mortality", "observation", "photo_upload", "handle_alert", "repair", "koi_water", "koi_fish"},
-    "WAREHOUSE": VIEW_ITEMS | _category(7) | {"repair"},
-    "EQUIPMENT": VIEW_ITEMS | _category(10),
+    | {
+        "feed",
+        "mortality",
+        "observation",
+        "photo_upload",
+        "handle_alert",
+        "repair",
+        "koi_water",
+        "koi_fish",
+        "kb_recognition",
+    },
+    "WAREHOUSE": VIEW_ITEMS | _category(7) | {"repair", "kb_recognition"},
+    "EQUIPMENT": VIEW_ITEMS | _category(10) | {"kb_recognition"},
     "OBSERVER": VIEW_ITEMS,
     "SCREEN_VIEWER": {"view_screen"},
 }

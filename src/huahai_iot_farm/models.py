@@ -388,7 +388,7 @@ class UploadTicket(Input):
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     purpose: Literal[
         "PHOTO", "ATTACHMENT", "DOCUMENT", "POND_MAP", "ALERT_RULE_IMPORT", "LAB_REPORT",
-        "REPORT_STANDARD_SOURCE",
+        "REPORT_STANDARD_SOURCE", "KB_RECOGNITION",
     ] = "PHOTO"
 
     @model_validator(mode="after")
@@ -405,6 +405,10 @@ class UploadTicket(Input):
             self.content_type not in {"image/jpeg", "image/png"} or self.byte_size > POND_MAP_MAX_BYTES
         ):
             raise ValueError("塘图仅接受JPEG/PNG，最多8MiB")
+        if self.purpose == "KB_RECOGNITION" and (
+            self.content_type not in {"image/jpeg", "image/png"} or not self.sha256
+        ):
+            raise ValueError("识别照片仅接受JPEG/PNG，须提供文件摘要用于核对")
         return self
 
 
@@ -1168,6 +1172,10 @@ class KoiFishPhotoIn(KoiCommand):
 
 class KoiFishPhotoVoid(KoiCommand):
     """作废一张鱼照片（只作废不删除）。"""
+
+
+class KoiPhotoScoreIn(KoiCommand):
+    """给一张鱼照片发起品相评分：只有命令编号；鱼、品种、体长都取照片此刻的值（koi_scores.request）。"""
 
 
 class KoiFishPhotoLength(KoiCommand):

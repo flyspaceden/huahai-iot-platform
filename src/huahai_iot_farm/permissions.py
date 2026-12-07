@@ -65,6 +65,8 @@ CATALOG = {
     "koi.water": ["submit"],
     # 锦鲤通道第 2 步：鱼档案（建档、改资料、换池、改状态、参赛记录、拍照共用一个码），只在锦鲤公司可用
     "koi.fish": ["manage"],
+    # 病虫害知识库 AI 拍照识别：发起识别、判断识别结果（对 / 错）；读记录按两码任一，在业务事务内核验
+    "kb_recognition": ["create", "review"],
 }
 LABELS = {
     "company.directory": "公开申请设置",
@@ -101,6 +103,7 @@ LABELS = {
     "repairs": "设备报修",
     "koi.water": "锦鲤手工水质",
     "koi.fish": "锦鲤鱼档案",
+    "kb_recognition": "AI识别病虫害",
 }
 ACTIONS = {
     "read": "查看",
@@ -181,6 +184,9 @@ for item in PERMISSION_CATALOG:
     if item["code"] == "koi.water.submit":
         # “submit”在动作表里是“拍照上传”，这里单独起名
         item["label"] = LABELS["koi.water"] + " · 填手工水质"
+    if item["code"] == "kb_recognition.review":
+        # “review”在动作表里是“事后复核”，这里单独起名
+        item["label"] = LABELS["kb_recognition"] + " · 判断识别结果"
     if item["code"] == "photos.manage_unarchived":
         item.update(deprecated=True, delegable=False, label="照片 · 历史未归档读项（已统一照片查看）")
 PERMISSION_CODES = {p["code"] for p in PERMISSION_CATALOG}
@@ -284,6 +290,10 @@ def route_permission(path, method):
 
     if is_retired(method, "/" + tail[1]):
         # 已停用的旧预警接口：登录的公司成员都应看到“请更新小程序”，不因缺旧权限变成 403。
+        return None
+    if resource in {"kb-recognition", "kb-recognition-jobs"}:
+        # AI 拍照识别：发起要 kb_recognition.create，判对错要 kb_recognition.review，
+        # 读记录两码任一即可、平台超管另判，都在业务事务内核验
         return None
     if resource == "koi":
         if len(p) > 1 and (p[1] in {"fish", "fish-options"} or p[1].startswith("fish-")):
