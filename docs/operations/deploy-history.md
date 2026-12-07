@@ -26,22 +26,29 @@
 - 回滚：按顺序写可直接复制的命令（路径可写，不写任何口令）。
 ```
 
-## 当前线上（2026-12-08 04:50 CST）
+## 当前线上（2026-12-08 05:12 CST）
 
 | 部分 | 当前版本 |
 |---|---|
-| 后端（API + 10 个 farm 单元 + 3 个可选单元） | 提交 `86c0285`，release `farm-20261208-rain-edge`（`/opt/huahai-iot-releases/farm-20261208-rain-edge/platform`） |
-| 可选单元 | `huahai-farm-koi-scoring`（锦鲤品相评分，active）、`huahai-farm-kb-recognition`（病虫害拍照识别，active，开关开着）、**`huahai-farm-ai-reports`（承保基地 AI 分析报告，12-07 新装，active，两个模型开关开着；保险期还没填，所以还没有报告）** |
+| 后端（API + 10 个 farm 单元 + 3 个可选单元） | 提交 `4625d0f`，release `farm-20261207-kb-koi-only`（`/opt/huahai-iot-releases/farm-20261207-kb-koi-only/platform`） |
+| 可选单元 | `huahai-farm-koi-scoring`（锦鲤品相评分，active）、`huahai-farm-kb-recognition`（病虫害拍照识别，active，开关开着；**12-08 起锦鲤公司只有「锦鲤」一个品种**）、**`huahai-farm-ai-reports`（承保基地 AI 分析报告，12-07 新装，active，两个模型开关开着；保险期还没填，所以还没有报告）** |
 | 数据库迁移 | 最新已执行 099（12-07 承保基地 AI 分析报告 094 → 099）；此前 093、090 → 092 → 091、048 |
-| 后台 / 大屏网页 | 入口 `index-DeXIxTsa.js`（从 main `86c0285` 构建） |
-| 小程序 | 开发版 `0.6.13-rc.20261207`（提交 `7e3cf19`，本地标签 `v0.6.13-rc.20261207`）；**未设体验版、未提审** |
+| 后台 / 大屏网页 | 入口 `index-DsNPLmif.js`（从 main `4625d0f` 构建） |
+| 小程序 | 开发版 `0.6.14-rc.20261207`（提交 `ceb2849`，本地标签 `v0.6.14-rc.20261207`）；**未设体验版、未提审** |
 
 10 个随发布切换的单元：`huahai-iot-admin`、`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports`、
 `huahai-farm-weather`、`huahai-farm-lab-documents`、`huahai-farm-pond-map`、`huahai-farm-koi-routine`、`huahai-farm-market-export`、`huahai-farm-water-analysis`；
 另有三个可选单元跟着切 drop-in、只 try-restart、不作为闸门（`docs/operations/deploy-script.md`“可选单元”；`huahai-farm-ai-reports` 从 12-07 之后的发布起由脚本自动切换）。
 切换方式：每个单元加一个 systemd drop-in（文件名比上一版多一个 `z`，保证最后加载），覆盖 `WorkingDirectory` 和 PYTHONPATH 环境文件；旧 release 和旧 drop-in 都保留，所以回滚 = 删掉本次 drop-in。
 
-**当前生效的回滚方法**：只回退 12-08 的日雨量修复和演示名字清理（回到 `a99b34b` / `farm-20261207-ai-reports`，无迁移）：
+**当前生效的回滚方法**：先回退锦鲤公司只保留锦鲤（回到 `86c0285` / `farm-20261208-rain-edge`，无迁移）：
+
+```bash
+python3 scripts/release/deploy.py rollback web --name kb-koi-only-web --date 20261207 --yes
+python3 scripts/release/deploy.py rollback backend --name kb-koi-only --date 20261207 --yes
+```
+
+再往前只回退 12-08 的日雨量修复和演示名字清理（回到 `a99b34b` / `farm-20261207-ai-reports`，无迁移）：
 
 ```bash
 python3 scripts/release/deploy.py rollback web --name rain-edge --date 20261208 --yes
@@ -62,7 +69,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 迁移 094–099 回退按 `docs/DEPLOYMENT.md` 16.10.4 / 16.11.4（先回代码，再 099 → 094；097 在有地块档案或新加作物时拒绝回退）；
 全库备份 `/data/backups/huahai-ai-reports-20261207/database.dump`。只想停 AI 小结：`farm-ai-reports.env` 两个开关改回 `false`，`systemctl restart huahai-farm-ai-reports`。
 **以后要回退 090，必须先回退 094–099**（`docs/DEPLOYMENT.md` 18.6）。
-小程序回滚：重新上传 `0.6.12-rc.20261206`（提交 `3c847fa`）为开发版。再往前回退见下面各节。
+小程序回滚：重新上传 `0.6.13-rc.20261207`（提交 `7e3cf19`）为开发版。再往前回退见下面各节。
 
 ## 历史索引（按时间倒序）
 
@@ -71,6 +78,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 12-07（服务器 12-08 05:08–05:12） | 锦鲤公司拍照识别只保留「锦鲤」（不显示品种）；另：两个基地大屏公司名称去掉“物联网”（后台配置发布，不是代码） | `4625d0f` / farm-20261207-kb-koi-only | — | 否 | index-DsNPLmif.js | 0.6.14-rc.20261207 | 见“当前线上” |
 | 12-07（服务器 12-08 04:46–04:50） | 报告日雨量首尾缺测标“不完整”（#12）+ 演示数据名字清理（#10）随发布上线 | `86c0285` / farm-20261208-rain-edge | — | 否 | index-DeXIxTsa.js | 不变 | deploy.py rollback web/backend --name rain-edge |
 | 12-07（服务器 12-08 01:29–02:00） | 承保基地 AI 分析报告 1–3 期（报告、地块底座、氮磷钾）+ 新单元 huahai-farm-ai-reports | `a99b34b` / farm-20261207-ai-reports | 094 → 099 | 是，两层 farm +10、admin +9 | index-CBCXb5NP.js | 0.6.13-rc.20261207 | 见“当前线上” |
 | 12-06 12:44 | 拍照识别加「锦鲤」品种（只给锦鲤公司；须报告疫病黄框） | `4e1e318` / farm-20261205-kb-koi | 093 | 否 | index-JJ3L2CFR.js | 0.6.12-rc.20261206 | 见“当前线上” |
@@ -129,6 +137,14 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 ## 最近发布详情
 
+### 2026-12-07（服务器 12-08 05:08–05:12 CST）锦鲤公司拍照识别只保留「锦鲤」（授权：用户确认方案“可以”）
+- 代码：平台 main @`4625d0f`（PR #14）；release `/opt/huahai-iot-releases/farm-20261207-kb-koi-only/platform`；小程序 main @`ceb2849`（小程序仓库 PR #10）。**无迁移、nginx 不动、开关不动**。
+- 内容：锦鲤公司识别品种清单只有「锦鲤」，接口拒绝锦鲤公司发其他品种；锦鲤公司旧的其他品种记录可看可判、不能重新识别；“说错了”只能选锦鲤条目；电脑后台和小程序清单只有一项时不显示品种。水产等其他公司不变。
+- 切换：`deploy.py backend --name kb-koi-only`，drop-in 后缀 `-kb-koi-only-20261207.conf`；10 单元 active、复查稳定；三个可选单元 try-restart 后均 active。网页 `index-DeXIxTsa.js` → `index-DsNPLmif.js`，新增 43 个文件，公网入口 200；备份边缘 `/var/backups/huahai-release-20261207-kb-koi-only-web/`。
+- 小程序：开发版 `0.6.14-rc.20261207`（`ceb2849`，CI 通过、verify 通过），未设体验版、未提审。
+- 同时（数据操作，非代码）：用户登录后，执行者在后台「配置大屏」把阳江设备联调点、阳江永兴水产两个基地大屏的公司名称由“华海AI农业物联网”改为“华海AI农业”，保存→预览→发布（分别为第 5 版、第 2 版，原因“公司名称去掉‘物联网’（用户要求）”）。回滚：在该页“发布历史”对上一版点“回滚到此配置”。
+- 回滚：见“当前线上”。
+
 ### 2026-12-07（服务器 12-08 04:46–04:50 CST）报告日雨量首尾缺测标“不完整”（授权：“现在修”，部署时发现的缺陷直接修并重新部署）
 - 起因：上线后用线上雨量读数做只读回算核对，手算与系统一致；发现气象站当天中途上线或断线时，报告日雨量不标“不完整”。
 - 代码：#12 `claude/rain-edge-incomplete-20261207`（只改 `ai_report_facts.py`，加 4 条测试），合入 main `86c0285`；同时带上已合入的 #10 演示数据名字清理。release `/opt/huahai-iot-releases/farm-20261208-rain-edge/platform`；无迁移。
@@ -149,16 +165,6 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 - 网页：`index-JJ3L2CFR.js` → `index-CBCXb5NP.js`，新增 49 个文件，公网入口 200。
 - 报告服务：按示例安装 `huahai-farm-ai-reports`（python 换成线上平台环境），`farm-ai-reports.env`（0640，间隔 60 秒，两个模型开关 true），第一份 drop-in 复制 admin 本次那份并记进 `dropins-ai-reports.txt`；`enable --now` 后 active、restarts 0，各单元近 8 分钟日志 Traceback 0。保险授权的保险期尚未填写，报告 0 份。
 - 小程序：开发版 `0.6.13-rc.20261207`（`7e3cf19`，CI 610 通过、verify 通过；主包 1.9 MB，接近 2 MB 上限），未设体验版、未提审。
-- 回滚：见“当前线上”。
-
-### 2026-12-06 12:36–12:58 拍照识别加「锦鲤」品种（授权：“同意，合并并上线”）
-- 代码：平台 main @`4e1e318`（PR #7）；release `/opt/huahai-iot-releases/farm-20261205-kb-koi/platform`；小程序 main @`3c847fa`（小程序仓库 PR #7）。
-- 备份：物联网服务器 `/data/backups/huahai-kb-koi-20261206/huahai_iot-before-093.dump`（约 900 MB，含 .toc、.sha256、backup.done；用 systemd-run 脱离会话执行，第一次走 ssh 的备份被断开、已删重做）；发布备份 `/var/backups/huahai-release-20261205-kb-koi/`；边缘 `/var/backups/huahai-release-20261205-kb-koi-web/`。
-- 迁移：12:44 执行 093：CHECK 加 `koi`，`farm.kb_recognition_create` / `farm.kb_recognition_retry` 加“koi 只限锦鲤公司”；`_history_contract_ok()` 前后均 t，两函数 runtime 可执行。
-- 切换：`deploy.py backend --l2-approved --migrations-applied`，drop-in 后缀 `-kb-koi-20261205.conf`；10 单元 active、healthz 200、复查稳定；可选单元 koi-scoring、kb-recognition 均 try-restart 后 active（识别单元已跑新 release）。nginx 不动，开关不动。
-- 网页：`index-DLTkhjHH.js` → `index-JJ3L2CFR.js`，新增 42 个文件，公网入口 200。
-- 实调：服务器以服务身份用部署后的代码跑一次 koi 快照（16 条，版本 `koi:2026.11.28-k1+pathogen:2026.11.28-r1`）+ 12-06 真机鲤浮肿病照片，qwen3.8-flash 3.2 秒，前三 khv(高)/columnaris(中)/aeromonas(低)，黄框文字返回正确；非锦鲤公司品种清单不含 koi。临时目录已删。
-- 小程序：开发版 `0.6.12-rc.20261206`（`3c847fa`，CI 547 通过、verify 通过），未设体验版、未提审。
 - 回滚：见“当前线上”。
 
 ## 脱敏自查（每次追加后在仓库根目录跑）
