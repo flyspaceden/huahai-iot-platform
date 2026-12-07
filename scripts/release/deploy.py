@@ -95,10 +95,11 @@ DROPIN_UNITS: Tuple[str, ...] = UNITS + TEMPLATE_UNITS
 # 可选单元：主机上装了（且已有一份发布类 drop-in）才写 drop-in、跟着切 release；不进重启、核对、journal、
 # NRestarts、failed 闸门，切换和回滚后只 `try-restart --no-block`（没在跑就不启动），所以 `systemctl disable --now`
 # 跨发布一直有效。值 = 这个单元在 release 里必须有的代码文件；回滚目标里没有它就改为 stop。
-OPTIONAL_UNITS: Tuple[str, ...] = ("huahai-farm-koi-scoring", "huahai-farm-kb-recognition")
+OPTIONAL_UNITS: Tuple[str, ...] = ("huahai-farm-koi-scoring", "huahai-farm-kb-recognition", "huahai-farm-ai-reports")
 OPTIONAL_UNIT_CODE: Dict[str, str] = {
     "huahai-farm-koi-scoring": "src/huahai_iot_farm/koi_score_worker.py",
     "huahai-farm-kb-recognition": "src/huahai_iot_farm/kb_recognition_worker.py",
+    "huahai-farm-ai-reports": "src/huahai_iot_farm/ai_report_worker.py",
 }
 
 
