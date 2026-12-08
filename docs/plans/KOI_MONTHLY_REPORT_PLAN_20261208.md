@@ -26,9 +26,9 @@
 - 衍生指标（非离子氨、水温日变化、pH 日波动）本期不进月报，数据说明里写一句。
 - 两个仓库是**公开**的：提交、测试数据、文档里不能有密码、密钥、令牌、真实手机号、真实人名、真实公司名。测试公司名用“示例锦鲤场”。
 - 只在本机做：不推送、不部署、不上传小程序、不连生产。整件事是 **L2**（有迁移）：推送、合并、发布、执行迁移各要用户单独同意。
-- 平台分支：本计划所在的 `claude/koi-monthly-report-design-20261208`（基于 main @6eac214），开发接着在这个分支上做，工作区 `/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-platform-koi-monthly-20261208`。小程序：在 `/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-miniapp-koi-monthly-20261208` 从 `origin/main`（@9987860）新建工作区，分支 `claude/mini-koi-monthly-report-20261208`。
+- 平台分支：本计划所在的 `claude/koi-monthly-report-design-20261208`（基于 main @6eac214），开发接着在这个分支上做，工作区 `../huahai-iot-platform-koi-monthly-20261208`。小程序：在 `../huahai-iot-miniapp-koi-monthly-20261208` 从 `origin/main`（@9987860）新建工作区，分支 `claude/mini-koi-monthly-report-20261208`。
 - 迁移编号 102：动手前执行 `git fetch origin && git ls-tree --name-only origin/main sql/baseline/next/ | tail -3`，被占就顺延并全文替换。写法照 094–101，回退放 `rollback/`。改 `media_assets_upload_purpose_check` 时**逐字保留 094 里的八个值**再加一个。
-- 本机测试库：用已在跑的容器 `huahai-p45b-pg16`（端口 55942，结构已到 101）。把 `/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-platform-phase45-20261208/.local/farm-dev/` 里的 `owner-dsn`、`runtime-dsn`、`audit-owner-dsn`、`audit-runtime-dsn`、`test-pg-password` 复制到本工作区 `.local/farm-dev/`（目录 700、文件 600，不进 git）。**绝不使用端口 55801、55461**（`scripts/dev/live_test_db.sh` 默认是 55801，不要不带参数跑它）。
+- 本机测试库：用已在跑的容器 `huahai-p45b-pg16`（端口 55942，结构已到 101）。把 `../huahai-iot-platform-phase45-20261208/.local/farm-dev/` 里的 `owner-dsn`、`runtime-dsn`、`audit-owner-dsn`、`audit-runtime-dsn`、`test-pg-password` 复制到本工作区 `.local/farm-dev/`（目录 700、文件 600，不进 git）。**绝不使用端口 55801、55461**（`scripts/dev/live_test_db.sh` 默认是 55801，不要不带参数跑它）。
 - **不要过度测试**：每个任务只写证明主流程和权限安全的少量用例，只跑相关文件；`tests/farm` 全量只在最后一个任务跑一次（本机基线：main 上 56 failed / 18 errors 是原有的）。
 - 禁止 `git stash`、`git add -A`。提交写成 `type(scope): 中文描述`，末尾加 `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`。
 
@@ -636,7 +636,7 @@ git commit -m "feat(koi): 月度报告列表接口和文件权限"
 
 ### Task 8: 小程序「月度报告」
 
-**工作区：** `/Users/jamesheden/Desktop/华海农业物联网/huahai-iot-miniapp-koi-monthly-20261208`（从小程序仓库任一现有工作区执行 `git fetch origin && git worktree add -b claude/mini-koi-monthly-report-20261208 <该目录> origin/main`）。
+**工作区：** `../huahai-iot-miniapp-koi-monthly-20261208`（从小程序仓库任一现有工作区执行 `git fetch origin && git worktree add -b claude/mini-koi-monthly-report-20261208 <该目录> origin/main`）。
 
 **Files:**
 - Create: `miniprogram/services/koi-monthly.js`
