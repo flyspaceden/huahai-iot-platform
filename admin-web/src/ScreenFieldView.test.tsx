@@ -76,6 +76,10 @@ it('选地块：显示地块画面各块，不出现“塘”，不请求曲线�
   expect(right.children).toHaveLength(2)
   expect(right.querySelector('.command-map-panel')).toBe(right.children[0])
   expect(right.children[1]).toContainElement(main)
+  // 用户 12-08 定：地块画面雨量名称写“24 小时雨量”，不写“近 24 小时雨量”
+  const weather = within(left).getByRole('region', { name: '气象站实时读数' })
+  expect(within(weather).getByText('24 小时雨量')).toHaveAttribute('title', '24 小时雨量')
+  expect(within(weather).queryByText(/近 24 小时雨量/)).toBeNull()
   expect(screen.queryByText('施肥建议')).toBeNull()
   expect(screen.queryByRole('button', { name: /增氧/ })).toBeNull()
   expect(screen.queryByLabelText('当前塘口监测概览')).toBeNull()

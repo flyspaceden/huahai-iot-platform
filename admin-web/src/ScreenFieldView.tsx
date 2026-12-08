@@ -108,6 +108,12 @@ function BaseFields({ field, pending }: { field: ScreenFieldSnapshot | null; pen
   </Block>
 }
 
+// 用户 12-08 定：地块画面雨量写“24 小时雨量”（只改这里的显示；后端 RAIN_LABEL 和其他页面仍是“近 24 小时雨量”）
+export const FIELD_RAIN_LABEL = '24 小时雨量'
+function weatherLabel(item: { code: string; label: string }) {
+  return item.code === 'rain_24h' ? FIELD_RAIN_LABEL : item.label
+}
+
 function Weather({ field, pending }: { field: ScreenFieldSnapshot | null; pending: string }) {
   const weather = field?.weather
   // 基地根本没配气象站时，“未加入大屏配置”不如直接说没配
@@ -123,7 +129,7 @@ function Weather({ field, pending }: { field: ScreenFieldSnapshot | null; pendin
       : <div className="sf-tiles sf-tiles--weather">{weather.items.map(item => {
         const tile = observedTile(item, now)
         return <div key={item.code} className={tile.empty ? 'sf-tile is-empty' : 'sf-tile'}>
-          <small title={item.label}>{item.label}</small>
+          <small title={weatherLabel(item)}>{weatherLabel(item)}</small>
           <span className="sf-value"><b>{tile.value}</b>{tile.unit && <small>{tile.unit}</small>}</span>
           {tile.note && <small className={item.state === 'STALE' ? 'sf-note is-stale' : 'sf-note'} title={tile.note}>{tile.note}</small>}
         </div>
