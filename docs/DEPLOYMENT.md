@@ -3835,11 +3835,11 @@ git archive --format=tar <发布提交> sql/baseline/next scripts/provision_sens
 S=/data/import/billing-<日期>; install -d -m 0700 "$S" && tar -xf billing-<日期>.tar -C "$S"
 ```
 
-**第一步：在备份恢复出的临时库上试跑**（同第 12 节），顺序固定；任何一个失败整段以非 0 退出：
+**第一步：在备份恢复出的临时库上试跑**（同第 12 节），顺序固定；任何一个失败立即停止、整段以非 0 退出（`pgdb` 带 `-v ON_ERROR_STOP=1`，SQL 出错时 psql 返回非 0）：
 
 ```bash
-( set -e; for f in 110_billing_core 112_koi_score_claim_unit 111_billing_import_kb_history; do
-    pgdb huahai_iot_restore_test < "$S/sql/baseline/next/$f.sql"
+( for f in 110_billing_core 112_koi_score_claim_unit 111_billing_import_kb_history; do
+    pgdb huahai_iot_restore_test < "$S/sql/baseline/next/$f.sql" || exit 1
   done ) && echo 试跑全部通过
 ```
 
@@ -3848,8 +3848,8 @@ S=/data/import/billing-<日期>; install -d -m 0700 "$S" && tar -xf billing-<日
 **第二步：试跑通过、用户同意后在生产执行**（单独粘贴这一段）：
 
 ```bash
-( set -e; for f in 110_billing_core 112_koi_score_claim_unit 111_billing_import_kb_history; do
-    pgdb huahai_iot < "$S/sql/baseline/next/$f.sql"
+( for f in 110_billing_core 112_koi_score_claim_unit 111_billing_import_kb_history; do
+    pgdb huahai_iot < "$S/sql/baseline/next/$f.sql" || exit 1
   done ) && echo 生产执行完成
 ```
 
