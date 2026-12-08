@@ -62,7 +62,7 @@ GET  /v1/admin/usage/records?from&to[&tenant_id&feature&model&limit&before]
 GET  /v1/health                  → {"ok":true}   （不要令牌，不碰数据库）
 ```
 
-- 令牌分两种 scope：`METER`（只能调 `authorize` / `usage`）和 `ADMIN`（只能调 `/v1/admin/*`）。数据库里只存令牌的 sha256 十六进制。
+- 令牌分两种 scope：`METER`（记账用）和 `ADMIN`（管理用，只发给 8081）。`METER` 令牌调 `/v1/admin/*` 返回 403 `BILLING_SCOPE_FORBIDDEN`。数据库里只存令牌的 sha256 十六进制。
 - 两个管理保存接口的请求体**必须带 `actor`**（操作人编号，写进修改记录）。平台后台经 8081 转发时由 8081 填入当前后台用户的编号，浏览器不传。
 - 模型项：`{"model_code","provider","meter_kind","display_name","price":{"price_id","effective_from","tiers":[{"up_to_input_tokens":32000|null,"input":"0.8","output":"2.7"}],"unit_price":"0.05"|null}|null}`。
 - `meter_kind`：`TOKEN`（用 `tiers`）、`CALL` / `IMAGE` / `SECOND`（用 `unit_price`，元每次 / 每张 / 每秒）。`PUT` 不带 `tiers` 和 `unit_price` 时不动价格；
