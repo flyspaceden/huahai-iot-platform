@@ -6,6 +6,7 @@
 前置检查与执行角色守卫；回退脚本什么都不删。
 前提：本地专用测试库；每个用例一个事务（夹具先执行 110），属主身份造数据，结束回滚。"""
 
+import re
 from decimal import Decimal
 from uuid import uuid4
 
@@ -45,17 +46,20 @@ def _usage(c, job, attempt, model, outcome, tokens, cost, feature="KB_RECOGNITIO
         (ORG, USER, feature, job, attempt, model, outcome, *tokens, cost))
 
 
-def _imported(c):
+def _imported(c, ids):
+    """只看本用例造的调用：库里可能已有别的用例真提交的用量行。"""
     names = ",".join(COLUMNS)
-    rows = c.execute(f"SELECT {names} FROM billing.usage_records ORDER BY source_id,attempt_no").fetchall()
+    rows = c.execute(f"SELECT {names} FROM billing.usage_records WHERE source_id = ANY(%s) "
+                     "ORDER BY source_id,attempt_no", (list(ids),)).fetchall()
     return [dict(zip(COLUMNS, row, strict=True)) for row in rows]
 
 
-def _source(c):
+def _source(c, ids):
     rows = c.execute(
         "SELECT source_id::text,attempt_no,input_price,output_price,cost_yuan,input_tokens,image_tokens,"
         "output_tokens,outcome,model FROM farm.model_usage_records WHERE feature_code='KB_RECOGNITION' "
-        "AND model !~ ' ' ORDER BY source_id,attempt_no").fetchall()
+        "AND model !~ ' ' AND source_id::text = ANY(%s) ORDER BY source_id,attempt_no",
+        (list(ids),)).fetchall()
     return [tuple(r) for r in rows]
 
 
@@ -69,13 +73,14 @@ def scene(billing_db):
     # 别的功能的行不导入
     _usage(billing_db, uuid4(), 1, "qwen3.8-flash", "SUCCEEDED", (1, 1, 1), Decimal("0.1"),
            feature="OTHER_FEATURE")
-    return billing_db, str(with_unit), str(without_unit)
+    ids = [str(with_unit), str(without_unit)]
+    return billing_db, str(with_unit), str(without_unit), ids
 
 
 def test_import_copies_history_and_reruns_without_new_rows(scene):
-    c, with_unit, without_unit = scene
+    c, with_unit, without_unit, ids = scene
     apply(c, UP)
-    rows = _imported(c)
+    rows = _imported(c, ids)
     assert len(rows) == 3
     assert all(r["imported"] and r["caller_code"] == "migration-111" and r["seq"] == 1
                and r["price_id"] is None and r["tenant_id"] == ORG
@@ -83,17 +88,17 @@ def test_import_copies_history_and_reruns_without_new_rows(scene):
     # 成本、单价、token、结果、模型与原表逐行相等
     assert [(r["source_id"], r["attempt_no"], r["input_price"], r["output_price"], r["cost_yuan"],
              r["input_tokens"], r["image_tokens"], r["output_tokens"], r["outcome"], r["model_code"])
-            for r in rows] == _source(c)
+            for r in rows] == _source(c, ids)
     objects = {(r["source_id"], r["attempt_no"]): r["object_ids"] for r in rows}
     assert objects == {(with_unit, 1): [UNIT], (with_unit, 2): [UNIT], (without_unit, 1): []}
     unknown = next(r for r in rows if r["source_id"] == without_unit)
     assert (unknown["outcome"], unknown["cost_yuan"]) == ("UNKNOWN", Decimal("0"))
     apply(c, UP)
-    assert len(_imported(c)) == 3
+    assert len(_imported(c, ids)) == 3
 
 
 def test_import_keeps_rows_already_recorded_live(scene):
-    c, with_unit, _ = scene
+    c, with_unit, _, ids = scene
     token = register(c, "t-meter", "METER")
     as_service(c)
     live = c.execute("SELECT billing.record_usage(%s,%s)", (token, Jsonb({
@@ -103,26 +108,28 @@ def test_import_keeps_rows_already_recorded_live(scene):
     assert live["recorded"] is True
     c.execute("RESET ROLE")
     apply(c, UP)
-    rows = _imported(c)
+    rows = _imported(c, ids)
     assert len(rows) == 3
     kept = next(r for r in rows if (r["source_id"], r["attempt_no"]) == (with_unit, 2))
     assert (kept["imported"], kept["caller_code"], kept["input_tokens"]) == (False, "t-meter", 1000000)
 
 
 def test_rows_outside_billing_formats_are_skipped_with_warning(scene):
-    c, _, _ = scene
+    c, _, _, ids = scene
     bad = _job(c)
     _usage(c, bad, 1, "bad model/name", "SUCCEEDED", (1, 1, 1), Decimal("0.5"))
     notices = []
     c.add_notice_handler(lambda d: notices.append(d.message_primary))
     apply(c, UP)
-    assert len(_imported(c)) == 3
-    assert any("跳过 1 行" in n and str(bad) in n for n in notices)
-    assert any("新导入 3 行" in n for n in notices)
+    assert len(_imported(c, ids)) == 3
+    assert not _imported(c, [str(bad)])
+    # 库里可能还有别的用例留下、未导入的历史行，所以不核对确切行数
+    assert any("跳过" in n and str(bad) in n for n in notices)
+    assert any(re.search(r"新导入 \d+ 行", n) for n in notices)
 
 
 def test_prechecks_and_role_guard(scene):
-    c, _, _ = scene
+    c, _, _, _ = scene
     with pytest.raises(psycopg.Error) as caught, c.transaction():
         c.execute("ALTER TABLE billing.usage_records RENAME TO usage_records_moved")
         apply(c, UP)
@@ -135,10 +142,10 @@ def test_prechecks_and_role_guard(scene):
 
 
 def test_down_keeps_imported_rows(scene):
-    c, _, _ = scene
+    c, _, _, ids = scene
     apply(c, UP)
     notices = []
     c.add_notice_handler(lambda d: notices.append(d.message_primary))
     apply(c, DOWN)
-    assert len(_imported(c)) == 3
+    assert len(_imported(c, ids)) == 3
     assert any("imported" in n for n in notices)
