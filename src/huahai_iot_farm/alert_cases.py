@@ -57,7 +57,8 @@ SUGGESTIONS = {
 DEVICE_SUGGESTION = "检查网关供电和网络，必要时报修"
 # 基地天气预警（四期 C2）：按灾害给建议，不出现“设备”字样
 WEATHER_SUGGESTIONS = {
-    "RAIN": "疏通沟渠及时排水，检查棚架和塘埂",
+    # 暴雨的“塘埂 / 田埂”按基地里有什么定（见 _ridge）
+    "RAIN": "疏通沟渠及时排水，检查{ridge}",
     "WIND": "加固棚架、支架和覆盖物，暂停高处作业",
     "HEAT": "遮阳降温，早晚补水，避开正午作业",
     "COLD": "覆盖保温或熏烟防寒，关注夜间最低气温",
@@ -144,12 +145,34 @@ def case_lock(connect_factory, organization_id, alert_id=None, *, exclusive=Fals
         connection.close()
 
 
-def suggestion(kind, metric_code, hazard=None):
+def _ridge(unit_types):
+    """暴雨建议里检查什么：只有地块“棚架和田埂”，塘口和地块都有“棚架、塘埂和田埂”，
+    其余（只有塘口 / 查不到）照旧“棚架和塘埂”。"""
+    kinds = set(unit_types or ())
+    if "FIELD" in kinds:
+        return "棚架、塘埂和田埂" if "POND" in kinds else "棚架和田埂"
+    return "棚架和塘埂"
+
+
+def suggestion(kind, metric_code, hazard=None, unit_types=None):
+    """处置建议。天气预警的 unit_types 是预警所在基地在用单元的类型（POND / FIELD）。"""
     if kind == "DEVICE":
         return DEVICE_SUGGESTION
     if kind == "WEATHER":
-        return WEATHER_SUGGESTIONS.get(hazard or "", DEFAULT_SUGGESTION)
+        return WEATHER_SUGGESTIONS.get(hazard or "", DEFAULT_SUGGESTION).format(ridge=_ridge(unit_types))
     return SUGGESTIONS.get(metric_code, DEFAULT_SUGGESTION)
+
+
+def _base_unit_types(tx, row):
+    """天气预警所在基地在用单元有哪些类型（暴雨建议据此写塘埂 / 田埂）。"""
+    if row["kind"] != "WEATHER" or not row.get("station_id"):
+        return ()
+    found = tx.all(
+        "SELECT DISTINCT unit_type FROM farm.production_units "
+        "WHERE organization_id=%s AND station_id=%s AND status='ACTIVE'",
+        (tx.org, row["station_id"]),
+    )
+    return tuple(r["unit_type"] for r in found)
 
 
 def display_state(row):
@@ -455,7 +478,7 @@ def _detail(tx, row):
         ],
         "no_channel_users": no_channel,
         "series": _series(tx, row, now),
-        "suggestion": suggestion(row["kind"], row["metric_code"], row.get("hazard")),
+        "suggestion": suggestion(row["kind"], row["metric_code"], row.get("hazard"), _base_unit_types(tx, row)),
     }
 
 
