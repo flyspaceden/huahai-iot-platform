@@ -209,6 +209,8 @@ class BillingClient:
         if self._spool_dir is None or not self._flush_lock.acquire(blocking=False):
             return 0
         try:
+            # 长跑进程也要收回别的进程崩溃时留下的 .sending（仍按 300 秒的年龄规则，不抢正在发的）
+            self._recover_stale_sending()
             with self._state_lock:
                 self._last_flush = self._clock()
             return self._flush_locked(limit)

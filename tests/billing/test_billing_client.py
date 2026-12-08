@@ -421,3 +421,21 @@ def test_object_ids_are_deduped_and_capped_at_200_with_one_warning(tmp_path, cap
     assert [body["object_ids"] for body in opener.bodies("/v1/usage")] == [expected, expected]
     assert caplog.text.count("object_ids truncated") == 1
 
+
+def test_flush_recovers_stale_sending_left_by_a_crashed_process(tmp_path):
+    clock = FakeClock()
+    c = BillingClient(base_url=URL, token=TOKEN, spool_dir=tmp_path, opener=Down(), clock=clock)
+    report(c)
+    (spooled,) = tmp_path.glob("*.json")
+    # 另一个进程抢占后崩溃：留下 .sending。刚留下的不收回，超过 300 秒的才收回。
+    sending = spooled.with_suffix(".sending")
+    os.replace(spooled, sending)
+    c._opener = opener = Switchable()
+    clock.advance(31)
+    assert c.flush() == 0
+    assert list(tmp_path.glob("*.sending")) == [sending]
+    old = time.time() - 301
+    os.utime(sending, (old, old))
+    assert c.flush() == 1
+    assert len(opener.bodies("/v1/usage")) == 1
+    assert [p for p in tmp_path.iterdir() if p.is_file()] == []
