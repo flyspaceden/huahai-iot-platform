@@ -138,3 +138,15 @@ def test_read_main_flow(monkeypatch):
     assert worst == {"at": "2026-11-06 07:40", "level": "CRITICAL", "value": 3.2}
     assert pond["data_days"] == 2 and result["completeness"] == round(2 / 30, 2)
     assert koi_monthly_water.SAMPLES_PER_DAY * koi_monthly_water.CHUNK_DAYS <= 500
+
+
+def test_manual_stats_use_raw_values_and_low_concentration_keeps_3_places():
+    # 先取舍再平均会得到 0.01；用原值算、最后取舍应得 0.013，单条读数也保留 3 位
+    readings = [{"date": "2026-11-03", "value": 0.0124, "level": "GREAT"},
+                {"date": "2026-11-04", "value": 0.0134, "level": "GREAT"},
+                {"date": "2026-11-05", "value": 0.0144, "level": "GREAT"}]
+    tan = koi_monthly_water._manual_entry("tan", readings)
+    assert (tan["mean"], tan["min"], tan["max"]) == (0.013, 0.012, 0.014)
+    assert [r["value"] for r in tan["readings"]] == [0.012, 0.013, 0.014]
+    kh = koi_monthly_water._manual_entry("kh", [{"date": "2026-11-03", "value": 90.126, "level": "OK"}])
+    assert kh["mean"] == 90.13 and kh["readings"][0]["value"] == 90.13

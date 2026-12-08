@@ -24,14 +24,21 @@ LEVELS = ("GREAT", "OK", "WARN", "DANGER")
 # 永远手工的指标；氨氮、亚硝酸盐、硝酸盐在这口池没有探头读数时也用手工
 MANUAL_ONLY = ("kh", "gh", "chlorine")
 MANUAL_FALLBACK = ("tan", "nitrite", "nitrate")
+# 低浓度指标（常见值不到 1）：保留 3 位小数，其余 2 位；统计一律先用原值算、最后才取舍
+LOW_CONCENTRATION = ("tan", "nitrite", "chlorine")
 
 
 class WaterReadFailed(Exception):
     """水质数据读出错：月报这次生成算失败（排重试），不能出缺水质的报告。"""
 
 
-def _round(value: float | None) -> float | None:
-    return None if value is None else round(value, 2)
+def _round(value: float | None, places: int = 2) -> float | None:
+    return None if value is None else round(value, places)
+
+
+def places(key: str) -> int:
+    """这项指标在快照里保留几位小数。"""
+    return 3 if key in LOW_CONCENTRATION else 2
 
 
 def _day(moment: datetime) -> date:
@@ -73,10 +80,11 @@ def indicator_stats(key: str, daily: list[float | None]) -> dict | None:
             level = rate(key, value)
             if level is not None:
                 bands[level] += 1
+    digits = places(key)
     return {
-        "mean": _round(sum(values) / len(values)),
-        "min": _round(min(values)),
-        "max": _round(max(values)),
+        "mean": _round(sum(values) / len(values), digits),
+        "min": _round(min(values), digits),
+        "max": _round(max(values), digits),
         "data_days": len(values),
         "band_days": bands,
     }
@@ -143,6 +151,7 @@ def _probe_points(tx, unit_id, key, probe, days, end) -> list[tuple[datetime, fl
 
 
 def _manual_readings(tx, unit_id, key, start, end) -> list[dict]:
+    """本月手工读数，value 是原值（未取舍）；写进快照前用 _rounded_readings 取舍。"""
     rows = koi_manual.points(tx, unit_id, key, start, end)
     result = []
     for row in rows:
@@ -150,13 +159,19 @@ def _manual_readings(tx, unit_id, key, start, end) -> list[dict]:
         if not start <= measured < end:  # points 是闭区间，月末零点那条属于下个月
             continue
         value = float(row["value"])
-        result.append({"date": _day(measured).isoformat(), "value": _round(value), "level": rate(key, value)})
+        result.append({"date": _day(measured).isoformat(), "value": value, "level": rate(key, value)})
     return result
 
 
+def _rounded_readings(key, readings) -> list[dict]:
+    digits = places(key)
+    return [{**r, "value": _round(r["value"], digits)} for r in readings]
+
+
 def _manual_entry(key, readings) -> dict:
-    """手工指标一条（readings 非空）。"""
+    """手工指标一条（readings 非空，value 为原值）：平均、最低、最高用原值算，最后才取舍。"""
     item = INDICATORS[key]
+    digits = places(key)
     values = [r["value"] for r in readings]
     by_day: dict[str, list] = {}
     for r in readings:
@@ -170,12 +185,12 @@ def _manual_entry(key, readings) -> dict:
                 bands[worst] += 1
     return {
         "key": key, "name": item.name, "unit": item.unit, "source": "MANUAL",
-        "mean": _round(sum(values) / len(values)),
-        "min": _round(min(values)),
-        "max": _round(max(values)),
+        "mean": _round(sum(values) / len(values), digits),
+        "min": _round(min(values), digits),
+        "max": _round(max(values), digits),
         "data_days": len(by_day),
         "band_days": bands,
-        "readings": readings,
+        "readings": _rounded_readings(key, readings),
     }
 
 
@@ -186,7 +201,7 @@ def _probe_entry(key, daily) -> dict:
     }
     return {
         "key": key, "name": item.name, "unit": item.unit, "source": "PROBE", **stats,
-        "daily": [_round(v) for v in daily],
+        "daily": [_round(v, places(key)) for v in daily],
     }
 
 
@@ -204,7 +219,7 @@ def _pond(tx, unit, probe, days, start, end) -> tuple[dict, dict[str, list[float
                 if item.manual_allowed:
                     manual = _manual_readings(tx, unit_id, key, start, end)
                     if manual:
-                        entry["manual_readings"] = manual
+                        entry["manual_readings"] = _rounded_readings(key, manual)
                 indicators.append(entry)
             elif key in MANUAL_FALLBACK and (manual := _manual_readings(tx, unit_id, key, start, end)):
                 indicators.append(_manual_entry(key, manual))
