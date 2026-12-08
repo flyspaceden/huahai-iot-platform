@@ -51,7 +51,7 @@ def test_field_without_grant_or_category_gets_nothing(ins):  # noqa: F811
     assert data(ins.client.get(f"{PREFIX}/insurer/units/{field}"))["crop"] is None  # 没填作物
     grant(ins, [str(field)], ["PROFILE", "READINGS", "ALERTS", "AI", "RECORDS", "DOCUMENTS"])
     base = f"{PREFIX}/insurer/units/{field}"
-    assert data(ins.client.get(base + "/alerts"))["available"] is False  # 第 4 期才有
+    assert data(ins.client.get(base + "/alerts"))["available"] is True  # 第 4 期起地块有土壤预警
     documents = data(ins.client.get(base + "/documents"))  # 土壤氮磷钾第 3 期起地块也有报告和检测资料
     assert documents == {"available": True, "reports": [], "lab_documents": []}
 

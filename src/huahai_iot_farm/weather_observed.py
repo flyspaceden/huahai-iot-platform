@@ -57,6 +57,8 @@ DIRECTIONS = (
 _SECTOR = Decimal("22.5")
 _ONE_DECIMAL = Decimal("0.1")
 _CODES = {code: name for name, code in ITEMS}
+# 指标编码 → 项名（天气预警按编码取读数，四期 Task 4）
+CODE_NAMES = dict(_CODES)
 
 
 def direction_text(degrees: Decimal) -> str:
@@ -124,23 +126,20 @@ def _accepted(rows: list[dict], start: datetime, now: datetime):
             yield name, str(frozen.get("point_id")), at, value
 
 
-def _rain(
-    item: dict,
+def _rain_result(
     points: dict[str, list[tuple[datetime, Decimal]]],
     start: datetime,
     now: datetime,
     truncated: bool,
-) -> None:
-    """近 24 小时雨量：取读数最多的一个雨量测点，相邻差值合计（RainCounter）。"""
+) -> tuple[Decimal, bool, datetime] | None:
+    """近 24 小时雨量：取读数最多的一个雨量测点，相邻差值合计（RainCounter）。
+    返回 (雨量, 是否不完整, 最新读数时刻)；合格读数不到 2 条返回 None。"""
     if not points:
-        return
+        return None
     readings = sorted(max(points.values(), key=len), key=lambda r: r[0])
     if len(readings) < 2:
-        return
+        return None
     latest = readings[-1][0]
-    state = _state(now - latest)
-    if state == "NO_DATA":
-        return
     counter = RainCounter()
     for at, value in readings:
         counter.add(at, value)
@@ -155,10 +154,52 @@ def _rain(
         or readings[0][0] - start > gap
         or now - latest > gap
     )
-    total = result.total.quantize(_ONE_DECIMAL, rounding=ROUND_HALF_UP)
-    item.update(
-        value_text=format(total, "f"), observed_at=_iso(latest), state=state, incomplete=bool(incomplete)
-    )
+    return result.total.quantize(_ONE_DECIMAL, rounding=ROUND_HALF_UP), bool(incomplete), latest
+
+
+def _rain(
+    item: dict,
+    points: dict[str, list[tuple[datetime, Decimal]]],
+    start: datetime,
+    now: datetime,
+    truncated: bool,
+) -> None:
+    found = _rain_result(points, start, now, truncated)
+    if found is None:
+        return
+    total, incomplete, latest = found
+    state = _state(now - latest)
+    if state == "NO_DATA":
+        return
+    item.update(value_text=format(total, "f"), observed_at=_iso(latest), state=state, incomplete=incomplete)
+
+
+def accepted(rows: Iterable[dict], start: datetime, now: datetime):
+    """七项里 [start, now] 的合格读数：(项名, 测点, 时刻, 数值)。
+    天气预警（weather_alert_rules）用同一筛法。"""
+    return _accepted(list(rows), start, now)
+
+
+def rain_total(
+    rows: Iterable[dict], *, now: datetime, truncated: bool | None = None
+) -> tuple[Decimal | None, bool]:
+    """近 24 小时雨量和“是否不完整”（与“气象实测”的雨量同一算法）；合格读数不到 2 条时返回 (None, False)。
+
+    truncated：这次取数是否可能被截断；不给时按 rows 总行数是否到了 ROW_CAP 判。
+    """
+    if now.tzinfo is None:
+        raise ValueError("now 必须带时区")
+    rows = list(rows)
+    truncated = len(rows) >= ROW_CAP if truncated is None else truncated
+    start = now - WINDOW
+    points: dict[str, list[tuple[datetime, Decimal]]] = defaultdict(list)
+    for name, point, at, value in _accepted(rows, start, now):
+        if name == "rain_24h":
+            points[point].append((at, value))
+    found = _rain_result(points, start, now, truncated)
+    if found is None:
+        return None, False
+    return found[0], found[1]
 
 
 def summarize(rows: Iterable[dict], *, now: datetime, rain_truncated: bool | None = None) -> list[dict]:
@@ -193,7 +234,8 @@ def summarize(rows: Iterable[dict], *, now: datetime, rain_truncated: bool | Non
     return items
 
 
-def _rows(tx, station_id, now: datetime, window: timedelta, codes: list[int]) -> list[dict]:
+def station_rows(tx, station_id, now: datetime, window: timedelta, codes: list[int]) -> list[dict]:
+    """[now - window, now] 这个基地气象站的读数（farm.station_weather_rows 原样，不筛来源和质量）。"""
     until_ms = int(now.timestamp() * 1000) + 1  # 函数按 observed_at_ms < until_ms 取，包含 now 这一刻
     since_ms = until_ms - int(window.total_seconds() * 1000)
     return tx.all(
@@ -208,15 +250,21 @@ def read(tx, station_id, *, now: datetime | None = None) -> dict:
     可见性同基地天气（weather.target）：要“看天气”，能看这个基地或其中任一单元即可。
     """
     station = target(tx, station_id)
-    now = now or datetime.now(UTC)
+    return observed(tx, station_id, now=now or datetime.now(UTC), station_name=station.get("name"))
+
+
+def observed(tx, station_id, *, now: datetime, station_name: str | None) -> dict:
+    """“气象实测结构”本身，不查“看天气”权限：调用方须已核对能读这个基地
+    （公司侧 read 先过 weather.target；公司大屏在已核对本基地单元的大屏事务里直接调）。"""
     source = tx.one(
         "SELECT observed_point_ids FROM farm.alert_weather_sources "
         "WHERE organization_id=%s AND station_id=%s",
         (tx.org, station_id),
     )
     if not source or not source.get("observed_point_ids"):
-        return {"configured": False, "station_name": station.get("name"), "items": []}
-    rain = _rows(tx, station_id, now, WINDOW, [RAIN_CODE])
-    others = _rows(tx, station_id, now, OFFLINE_AFTER, [code for _, code in ITEMS if code != RAIN_CODE])
+        return {"configured": False, "station_name": station_name, "items": []}
+    rain = station_rows(tx, station_id, now, WINDOW, [RAIN_CODE])
+    codes = [code for _, code in ITEMS if code != RAIN_CODE]
+    others = station_rows(tx, station_id, now, OFFLINE_AFTER, codes)
     items = summarize([*rain, *others], now=now, rain_truncated=len(rain) >= ROW_CAP)
-    return {"configured": True, "station_name": station.get("name"), "items": items}
+    return {"configured": True, "station_name": station_name, "items": items}

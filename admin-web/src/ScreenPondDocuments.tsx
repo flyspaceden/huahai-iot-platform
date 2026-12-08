@@ -8,10 +8,11 @@ import './screen-pond-documents.css'
 type Preview = { item: PondDocument; url: string }
 type View = { scope: string; rows: PondDocument[]; cursor: string | null; more: boolean; loading: boolean; error: string; notice: string; operation: string; preview: Preview | null; blocked: boolean }
 const initial = (scope: string): View => ({ scope, rows: [], cursor: null, more: false, loading: true, error: '', notice: '', operation: '', preview: null, blocked: false })
-const errorText = (error: unknown) => error instanceof Error && /[\u3400-\u9fff]/.test(error.message) ? error.message : '本塘资料读取失败，请刷新资料重试。'
+const errorText = (error: unknown, place: string) => error instanceof Error && /[\u3400-\u9fff]/.test(error.message) ? error.message : place + '资料读取失败，请刷新资料重试。'
 const when = (value: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
 
-export default function ScreenPondDocuments({ frame, unitId, onScopeChanged }: { frame: ScreenPondFrame; unitId: string; onScopeChanged?: (fingerprint: string) => void }) {
+/** place：文字里的称呼（塘口“本塘”，地块“本地块”）；focusDocumentId：读到这份资料后直接打开原件预览（地块画面“查看化验单”）。 */
+export default function ScreenPondDocuments({ frame, unitId, onScopeChanged, place = '本塘', focusDocumentId }: { frame: ScreenPondFrame; unitId: string; onScopeChanged?: (fingerprint: string) => void; place?: string; focusDocumentId?: string }) {
   const scope = JSON.stringify([frame.viewer_id, frame.organization_id, frame.station_id, frame.revision_id, frame.membership_version, frame.scope_fingerprint, frame.data_truth, frame.source_type, frame.test_only, frame.synthetic_observations_allowed, frame.truth_label, unitId])
   const scopeRef = useRef(scope); scopeRef.current = scope
   const sequence = useRef(0), listAbort = useRef<AbortController | null>(null), fileAbort = useRef<AbortController | null>(null), urls = useRef(new Set<string>()), cursors = useRef(new Set<string>()), releaseTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
@@ -25,17 +26,17 @@ export default function ScreenPondDocuments({ frame, unitId, onScopeChanged }: {
     if (scopeRef.current === scope) setView({ ...initial(scope), loading: false, blocked: true, error: message })
   }
   const failed = (error: unknown, item?: PondDocument) => {
-    if (error instanceof Error && error.message === 'SCREEN_POND_SCOPE_CHANGED') { stop('本塘授权范围已变化，请重新进入授权目录。'); onScopeChanged?.(frame.scope_fingerprint) }
-    else if (error && typeof error === 'object' && 'status' in error && [401,403].includes(Number(error.status))) { stop('当前无权查看本塘资料，请重新进入授权目录。'); onScopeChanged?.(frame.scope_fingerprint) }
+    if (error instanceof Error && error.message === 'SCREEN_POND_SCOPE_CHANGED') { stop(place + '授权范围已变化，请重新进入授权目录。'); onScopeChanged?.(frame.scope_fingerprint) }
+    else if (error && typeof error === 'object' && 'status' in error && [401,403].includes(Number(error.status))) { stop('当前无权查看' + place + '资料，请重新进入授权目录。'); onScopeChanged?.(frame.scope_fingerprint) }
     else if (error && typeof error === 'object' && 'status' in error && Number(error.status) === 404) {
-      if (!item) { releaseUrls(); update({ ...initial(scope), loading: false, error: '本塘资料暂不可访问，请刷新资料重试。' }) }
+      if (!item) { releaseUrls(); update({ ...initial(scope), loading: false, error: place + '资料暂不可访问，请刷新资料重试。' }) }
       else {
         const preview = shown.preview?.item.document_id === item.document_id ? null : shown.preview
         if (shown.preview && !preview) { URL.revokeObjectURL(shown.preview.url); urls.current.delete(shown.preview.url) }
         update({ rows: shown.rows.filter(row => row.document_id !== item.document_id), preview, operation: '', error: '文件已更正、停用或不可访问，请刷新资料。' })
       }
     }
-    else update({ error: errorText(error) })
+    else update({ error: errorText(error, place) })
   }
   async function read(cursor: string | null, append: boolean) {
     if (cursor && (cursors.current.has(cursor) || cursors.current.size >= 100)) { update({ error: '资料分页未继续，请刷新资料重新读取。' }); return }
@@ -80,21 +81,37 @@ export default function ScreenPondDocuments({ frame, unitId, onScopeChanged }: {
     } catch (error) { if (active()) failed(error, item) }
     finally { if (active()) update({ operation: '' }) }
   }
+  const focused = useRef('')
+  useEffect(() => {
+    if (!focusDocumentId || focused.current === scope + ':' + focusDocumentId || shown.loading || shown.blocked || shown.operation) return
+    const item = shown.rows.find(row => row.document_id === focusDocumentId)
+    if (!item) {
+      // 化验单不在已读到的资料里：说清楚去哪里找；还有下一页时不记为已处理，翻到那一页再自动打开
+      if (shown.error) return
+      if (!shown.more) focused.current = scope + ':' + focusDocumentId
+      const notice = shown.more ? '这份化验单不在当前列表里，请点下方“更多资料”继续查找。' : '资料列表里没有找到这份化验单，可能已更正或停用，请刷新资料后再找。'
+      if (shown.notice !== notice) update({ notice })
+      return
+    }
+    focused.current = scope + ':' + focusDocumentId
+    void original(item, 'preview')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusDocumentId, scope, shown.loading, shown.blocked, shown.operation, shown.rows, shown.more, shown.error])
   // 打开预览后滚到预览区，避免原件显示在列表下方看不到
   const previewUrl = shown.preview?.url
   useEffect(() => { if (previewUrl) previewRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }) }, [previewUrl])
   function closePreview() { if (shown.preview) { URL.revokeObjectURL(shown.preview.url); urls.current.delete(shown.preview.url) }; update({ preview: null }) }
-  return <section className="screen-pond-documents" aria-label="本塘资质与检测资料">
+  return <section className="screen-pond-documents" aria-label={place + '资质与检测资料'}>
     <header><h3>资质与检测资料</h3><button type="button" onClick={() => setRefresh(value => value + 1)} disabled={shown.loading || !!shown.operation || shown.blocked}>刷新资料</button></header>
-    {shown.loading && <p className="command-empty" role="status">正在读取本塘资料…</p>}
+    {shown.loading && <p className="command-empty" role="status">正在读取{place}资料…</p>}
     {shown.error && <p className="pond-documents-error" role="alert">{shown.error}</p>}
     {shown.notice && <p role="status">{shown.notice}</p>}
-    {!shown.loading && !shown.error && !shown.rows.length && <p className="command-empty">本塘暂无资质或检测资料</p>}
+    {!shown.loading && !shown.error && !shown.rows.length && <p className="command-empty">{place}暂无资质或检测资料</p>}
     {(() => { const today = shanghaiToday(); return groupScreenDocuments(shown.rows).map(group => <section key={group.category} className="pond-documents-group" aria-label={CATEGORY_LABELS[group.category]}>
       <h4 className="pond-documents-group-title">{CATEGORY_LABELS[group.category]} {group.items.length} 份</h4>
       <div className="pond-documents-list">{group.items.map(item => <article key={item.document_id}>
         <div className="pond-document-copy"><h5>{item.title}</h5>
-          <p className="pond-document-tags"><span className={'pond-document-tag scope-' + item.scope_level.toLowerCase()}>{SCOPE_LABELS[item.scope_level]}</span>{item.valid_until && (isExpired(item.valid_until, today) ? <span className="pond-document-tag expired">已过期</span> : <span className="pond-document-tag">有效期至 {item.valid_until}</span>)}</p>
+          <p className="pond-document-tags"><span className={'pond-document-tag scope-' + item.scope_level.toLowerCase()}>{item.scope_level === 'UNIT' ? place : SCOPE_LABELS[item.scope_level]}</span>{item.valid_until && (isExpired(item.valid_until, today) ? <span className="pond-document-tag expired">已过期</span> : <span className="pond-document-tag">有效期至 {item.valid_until}</span>)}</p>
           {item.filename && item.filename !== item.title && <p>{item.filename}</p>}<time dateTime={item.created_at}>{when(item.created_at)}</time></div>
         <div className="pond-document-actions"><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'preview')}>{shown.operation === item.document_id + ':preview' ? '正在校验原件…' : '查看原件'}</button><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'download')}>{shown.operation === item.document_id + ':download' ? '正在校验原件…' : '下载原件'}</button></div>
       </article>)}</div>

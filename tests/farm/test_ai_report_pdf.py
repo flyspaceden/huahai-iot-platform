@@ -23,7 +23,7 @@ def payload():
 
 def ponds_only(payload):
     """去掉夹具里的两个地块（二期加的），得到一期那样只有塘口的快照。"""
-    for key in ("soil", "field_notes"):
+    for key in ("soil", "planting"):
         payload.pop(key, None)
     fields = {u["key"] for u in payload["units"] if u.get("type") == "FIELD"}
     payload["units"] = [u for u in payload["units"] if u["key"] not in fields]
@@ -326,12 +326,15 @@ def render_text(tmp_path, payload):
 
 def test_pdf_has_soil_section_and_pond_only_report_is_unchanged(tmp_path, payload):
     text = render_text(tmp_path, payload)
-    assert "承保塘口和地块一览" in text and "土壤监测" in text and "地块预警尚未开通" in text
-    for key in ("soil", "field_notes"):
+    assert "承保塘口和地块一览" in text and "土壤监测" in text and "地块预警尚未开通" not in text
+    for key in ("soil", "planting"):
         payload.pop(key)
     payload["units"] = [u for u in payload["units"] if u["type"] == "POND"]
     text = render_text(tmp_path, payload)
     assert "土壤监测" not in text and "承保塘口一览" in text
+    # 只有塘口：第五节表头、第七节标题与三期相同
+    flat = "".join(text.split())
+    assert "发生时间塘口内容" in flat and "现场照片与养殖记录" in flat and "种植记录" not in flat
 
 
 def test_pdf_shows_values_basis_and_never_says_national_standard(tmp_path, payload):
@@ -370,3 +373,93 @@ def test_soil_probe_table_needs_readings_and_lab_table_needs_documents(tmp_path,
     payload["categories"] = [c for c in payload["categories"] if c != "DOCUMENTS"]
     text = render_text(tmp_path, payload)
     assert "土壤含水率" in text and "氮磷钾化验值" not in text and "化验值在六级分级中的位置" not in text
+
+
+def test_pdf_v5_has_planting_table_and_no_field_note(tmp_path, payload):
+    """四期：第五节有地块土壤预警和“全基地”的天气预警；第七节加种植记录小表，地块写名称。"""
+    assert ai_report_pdf.TEMPLATE_VERSION == "ai-report-template-v5"
+    payload["alerts"]["items"] += [
+        {"opened_at": "2026-12-01 10:00", "unit": "荔枝一区", "key": "f1", "type": "土壤预警",
+         "text": "土壤湿度偏低 14.2 %VWC", "severity": "预警", "handled_at": "2026-12-01 11:00",
+         "measures": ["灌溉"]},
+        {"opened_at": "2026-12-02 03:00", "unit": "全基地", "key": None, "type": "暴雨预警",
+         "text": "暴雨：近 24 小时雨量 ≥ 50 mm", "severity": "预警", "handled_at": None, "measures": []},
+    ]
+    payload["units"][4]["alerts"] = 1
+    text = "".join(render_text(tmp_path, payload).split())
+    assert "种植记录" in text and "地块预警尚未开通" not in text and "未开通" not in text
+    # 用户 12-08 定：有地块时第七节标题叫“现场照片与农事记录”
+    assert "现场照片与农事记录" in text and "现场照片与养殖和种植记录" not in text
+    assert "发生时间位置内容" in text
+    # 内容一格会折行，逐段核对
+    assert "全基地" in text and "暴雨：近24小时雨量≥" in text
+    assert "土壤湿度偏低14.2" in text
+    assert "施肥1次、灌溉2次" in text and "水质、预警、养殖和种植记录按0点到24点" in text
+    assert "12-03荔枝一区施肥复合肥25公斤树盘环施" in text and "11-28圣女果二区灌溉" in text
+    assert "塘口预警按养殖公司在平台设置的线触发，与上述标准线分开；地块土壤预警默认参照" in text
+    # 本期没有种植记录
+    payload["planting"] = {"counts": {}, "items": [], "omitted": 0}
+    assert "本期无种植记录" in render_text(tmp_path, payload)
+    # 只有地块、没有塘口：不印养殖记录表，标题只写种植记录
+    payload["units"] = [u for u in payload["units"] if u["type"] == "FIELD"]
+    payload["records"] = None
+    text = "".join(render_text(tmp_path, payload).split())
+    assert "现场照片与农事记录" in text and "现场照片与种植记录" not in text
+    assert "养殖记录" not in text and "水质、预警和种植记录按" in text
+
+
+def _item(unit, kind, text, key=None):
+    return {"opened_at": "2026-12-01 10:00", "unit": unit, "key": key, "type": kind, "text": text,
+            "severity": "预警", "handled_at": None, "measures": []}
+
+
+POND_ALERT = _item("1 号塘", "水质预警", "溶解氧偏低 3.8 mg/L", "u1")
+SOIL_ALERT = _item("荔枝一区", "土壤预警", "土壤湿度偏低 14.2 %VWC", "f1")
+RAIN_ALERT = _item("全基地", "暴雨预警", "暴雨：近 24 小时雨量 ≥ 50 mm")
+COLD_ALERT = _item("全基地", "低温预警", "低温：气温 ≤ 5.0 ℃，达到荔枝、龙眼寒害临界温度")
+
+
+def test_alert_note_lists_only_the_kinds_in_this_report():
+    """口径说明里讲预警线的那句按第五节实际出现的种类拼，标准号取 STANDARDS；只有塘口时与三期原文相同。"""
+    from huahai_iot_farm.ai_report_pdf import _alert_note
+
+    def note(*items):
+        return _alert_note({"alerts": {"total": len(items), "handled": 0, "items": list(items)}})
+
+    assert note(POND_ALERT) == "预警按养殖公司在平台设置的线触发，与上述标准线分开。"
+    assert note() == "预警按养殖公司在平台设置的线触发，与上述标准线分开。"
+    assert note(POND_ALERT, RAIN_ALERT) == (
+        "塘口预警按养殖公司在平台设置的线触发，与上述标准线分开；"
+        "基地天气预警参照 GB/T 28592-2012（暴雨）的线触发。")
+    assert note(SOIL_ALERT) == (
+        "地块土壤预警默认参照 GB/T 32136-2015（干旱）和 HJ 964-2018（酸碱度）的线触发，"
+        "地块自设了线的以自设线为准。")
+    assert note(POND_ALERT, SOIL_ALERT, RAIN_ALERT, COLD_ALERT) == (
+        "塘口预警按养殖公司在平台设置的线触发，与上述标准线分开；"
+        "地块土壤预警默认参照 GB/T 32136-2015（干旱）和 HJ 964-2018（酸碱度）的线触发，"
+        "地块自设了线的以自设线为准；"
+        "基地天气预警参照 GB/T 28592-2012（暴雨）、QX/T 258-2015、QX/T 168-2012（低温）的线触发。")
+
+
+def test_hazard_tile_note_only_when_weather_alerts(tmp_path, payload):
+    """用户 12-08 定：本期有基地天气预警时，第一页“灾害性天气 N 天”卡片下印一句口径说明（程序给出）；
+    没有天气预警时卡片原样，不印这句。"""
+    note = "".join(ai_report_pdf.HAZARD_TILE_NOTE.split())
+    assert note == (
+        "注：灾害性天气天数按每日实测统计，天气预警按近24小时滚动雨量等实时窗口判断，两者口径不同。"
+    )
+    plain = "".join(render_text(tmp_path, json.loads(json.dumps(payload))).split())
+    assert "灾害性天气" in plain and note not in plain
+    # 只有土壤预警（不是天气预警）：不印
+    soil = json.loads(json.dumps(payload))
+    soil["alerts"]["items"].append(SOIL_ALERT)
+    assert note not in "".join(render_text(tmp_path, soil).split())
+    # 有暴雨预警：印在第一页
+    payload["alerts"]["items"].append(RAIN_ALERT)
+    path = render_to(tmp_path, payload, "rain.pdf")
+    with pdfplumber.open(str(path)) as pdf:
+        first = "".join((pdf.pages[0].extract_text() or "").split())
+    assert note in first
+    # 没开天气（没有卡片）：不印
+    payload.pop("weather")
+    assert note not in "".join(render_text(tmp_path, payload).split())

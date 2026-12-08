@@ -70,11 +70,14 @@ export default function LevelEditor({ rows, onChange, errors, metricOptions, mod
       {rows.map(({ item, draft }) => {
         const unit = item.unit ?? undefined
         const error = errors[draft.metric_code]
+        // 地块没自设、正在按国家标准判断的项：没改动时不提交（rowsToSubmit 按 configured=false 过滤），改了才成为自设线
+        const standard = item.source === 'STANDARD'
         return (
           <fieldset key={draft.metric_code} className="alert-level" data-off={mode === 'unit' && !draft.enabled ? 'true' : undefined}>
             <legend className="alert-level__legend">{metricName(item.name)}</legend>
             <div className="alert-level__head">
               <span className="alert-level__meta">
+                {standard && <Pill tone="info">按国家标准</Pill>}
                 {unit && <span>单位 {unit}</span>}
                 {item.probe_state && <Pill tone={probeTone[item.probe_state]}>{probeText[item.probe_state]}</Pill>}
                 {item.last_value != null && (
@@ -84,10 +87,13 @@ export default function LevelEditor({ rows, onChange, errors, metricOptions, mod
               {mode === 'unit' && (
                 <span className="alert-level__toggles">
                   <Switch label="开启" checked={draft.enabled} disabled={readOnly} onChange={checked => update(draft.metric_code, { enabled: checked })} />
-                  {!readOnly && <IconButton label={`移除${metricName(item.name)}`} icon="×" size="sm" onClick={() => onChange(rows.filter(row => row.draft.metric_code !== draft.metric_code))} />}
+                  {!readOnly && !standard && <IconButton label={`移除${metricName(item.name)}`} icon="×" size="sm" onClick={() => onChange(rows.filter(row => row.draft.metric_code !== draft.metric_code))} />}
                 </span>
               )}
             </div>
+            {standard && item.standard_text && (
+              <p className="alert-muted">{item.standard_text}。改了下面的线就按你设的线判断；关掉开关就是这一项不报。</p>
+            )}
             <div className="alert-level__fields">
               {LEVEL_KEYS.map(key => (
                 <NumberField key={key} label={levelLabels[key]} unit={unit} value={draft[key]} disabled={readOnly}

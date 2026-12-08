@@ -98,19 +98,22 @@ def _actor(service, user, station):
     }
 
 
-def _context(tx, user, station, revision_id, unit_id=None):
+def _context(tx, user, station, revision_id, unit_id=None, unit_types: tuple[str, ...] = ("POND",)):
+    """大屏目录与当前单元。目录（塘口在前、地块在后，各按 code,unit_id）和 scope_fingerprint
+    总按塘口 + 地块算，各接口的指纹因此与目录一致；unit_types 只限定能选中的单元和返回的 rows（塘口专用接口默认只认塘口）。"""
     member, permissions = tx.membership(), tx.permissions()
     scope, params = tx.scope_sql("unit", "u")
-    rows = tx.all(
+    every = tx.all(
         "SELECT u.unit_id,u.station_id,u.code,u.name,u.unit_type,u.status,u.area_value,u.area_unit "
         "FROM farm.production_units u JOIN iot.stations s USING(organization_id,station_id) "
         f"WHERE u.organization_id=%s AND u.station_id=%s AND ({scope}) "
-        "AND u.unit_type='POND' AND s.status='ACTIVE' "
-        "ORDER BY u.code,u.unit_id LIMIT 10001",
+        "AND u.unit_type IN ('POND','FIELD') AND s.status='ACTIVE' "
+        "ORDER BY u.unit_type<>'POND',u.code,u.unit_id LIMIT 10001",
         [tx.org, station.station_id, *params],
     )
-    if len(rows) > 10000:
+    if len(every) > 10000:
         fail("SCREEN_POND_DIRECTORY_TOO_LARGE", "授权塘口目录过大，请缩小范围", 422)
+    rows = [row for row in every if row["unit_type"] in unit_types]
     chosen = None
     if unit_id is not None:
         chosen = next((row for row in rows if str(row["unit_id"]) == str(unit_id)), None)
@@ -147,7 +150,7 @@ def _context(tx, user, station, revision_id, unit_id=None):
                 member["membership_id"],
                 member["version"],
                 sorted(permissions),
-                rows,
+                every,
                 data_truth,
                 source_type,
             ]
@@ -203,7 +206,7 @@ def catalog(service, user, station, revision_id):
     actor = _actor(service, user, station)
 
     def get(tx):
-        scope, rows, _, _ = _context(tx, user, station, revision_id)
+        scope, rows, _, _ = _context(tx, user, station, revision_id, unit_types=("POND", "FIELD"))
         return {**scope, "items": rows, "total": len(rows), "complete": True, "read_only": True}
 
     return service.run(actor, station.organization_id, get)
@@ -763,7 +766,7 @@ def _reading(row, unit, now, *, latest_only=False, allow_synthetic=False, test_o
     }
 
 
-def _alert_page(tx, unit_id=None, station_id=None, excluded_unit_id=None, critical=False):
+def _alert_page(tx, unit_id=None, station_id=None, excluded_unit_id=None, critical=False, pond_only=False):
     page = alert_presentation.present(
         tx,
         alert_view.center(
@@ -786,7 +789,11 @@ def _alert_page(tx, unit_id=None, station_id=None, excluded_unit_id=None, critic
             or (excluded_unit_id and str(row.get("unit_id")) == str(excluded_unit_id))
         ):
             fail("SCREEN_ALERT_DATA_INVALID", "塘口预警范围未能核实，请重新读取", 503)
-    return {**page, "items": [{key: row.get(key) for key in ALERT_FIELDS} for row in page["items"]]}
+    items = page["items"]
+    if pond_only:
+        # 塘口画面的“其他塘紧急”只列塘口：混合基地里地块的严重土壤预警、基地天气预警不进来
+        items = [row for row in items if row.get("unit_type") == "POND"]
+    return {**page, "items": [{key: row.get(key) for key in ALERT_FIELDS} for row in items]}
 
 
 def alert_explanation(service, user, station, revision_id, config, unit_id, alert_id):
@@ -820,7 +827,8 @@ def alert_explanation(service, user, station, revision_id, config, unit_id, aler
             "alert": {
                 key: value
                 for key, value in alert_view.row_view(found, metrics).items()
-                if key not in {"handled_by_name", "claimed_by_name"}
+                # unit_type 是给位置文字用的新字段，预警解释的返回保持原样
+                if key not in {"handled_by_name", "claimed_by_name", "unit_type"}
             },
             # 大屏常对外展示：只给动作类型、时间和措施名称，不含处理人姓名、备注、通知流水
             "logs": [
@@ -837,7 +845,12 @@ def critical(service, user, station, revision_id, config, excluded_unit_id=None)
     actor = _actor(service, user, station)
 
     def get(tx):
-        scope, rows, _, permissions = _context(tx, user, station, revision_id, excluded_unit_id)
+        # 不带排除参数时塘口和地块都算（纯地块基地的“其他紧急”也要能列出）；
+        # 带排除参数时仍只认塘口，传地块编号照旧 404
+        types = ("POND",) if excluded_unit_id else ("POND", "FIELD")
+        scope, rows, _, permissions = _context(
+            tx, user, station, revision_id, excluded_unit_id, unit_types=types
+        )
         state = (
             "DISABLED"
             if "alerts" not in config["modules"]
@@ -848,7 +861,11 @@ def critical(service, user, station, revision_id, config, excluded_unit_id=None)
         page = {"items": [], "has_more": False}
         if state == "NO_DATA" and rows:
             page = _alert_page(
-                tx, station_id=station.station_id, excluded_unit_id=excluded_unit_id, critical=True
+                tx,
+                station_id=station.station_id,
+                excluded_unit_id=excluded_unit_id,
+                critical=True,
+                pond_only=bool(excluded_unit_id),
             )
             state = "OK" if page["items"] else "NO_DATA"
         return {
@@ -887,7 +904,14 @@ def snapshot(
     actor = _actor(service, user, station)
 
     def get(tx):
-        scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id)
+        scope, rows, unit, permissions = _context(
+            tx, user, station, revision_id, unit_id, unit_types=("POND", "FIELD")
+        )
+        if unit["unit_type"] == "FIELD":
+            # 选中的是地块：交给地块快照（数据约定 B），不读塘口的通道、历史、设备和增氧建议
+            from . import screen_fields
+
+            return screen_fields.build(tx, station, config, scope, rows, unit, permissions)
         now = scope["scope_checked_at"]
         statuses, channels, observations, devices = {}, [], [], []
         telemetry = "iot.telemetry.read" in permissions

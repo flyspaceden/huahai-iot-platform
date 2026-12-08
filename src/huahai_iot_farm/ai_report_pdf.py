@@ -39,9 +39,19 @@ from reportlab.platypus import (
 from .ai_report_charts import completeness_chart, line_charts, nutrient_chart, weather_chart, wind_rose_chart
 from .ai_report_llm import restore_names
 from .ai_report_periods import TITLES, Period, period_label
-from .ai_report_standards import DISCLAIMER, DO_FLOOR, DO_MOST, NOTES, SOIL_NOTES, STANDARDS
+from .ai_report_standards import (
+    COLD_ALERT_STANDARDS,
+    COLD_RULE_CROPS_ORDER,
+    CROP_COLD_NAMES,
+    DISCLAIMER,
+    DO_FLOOR,
+    DO_MOST,
+    NOTES,
+    SOIL_NOTES,
+    STANDARDS,
+)
 
-TEMPLATE_VERSION = "ai-report-template-v4"
+TEMPLATE_VERSION = "ai-report-template-v5"
 VARIANTS = ("INSURER", "COMPANY")
 LOCAL = ZoneInfo("Asia/Shanghai")
 FONT = "STSong-Light"
@@ -61,8 +71,26 @@ UNAVAILABLE = "未能生成，请以各节实测数据为准。"
 # 每条结论前的标记：模型挑的 / 程序列的（严重项必列、模型没开或失败时的兜底）
 SOURCE_TAGS = {"AI": "AI 挑选", "SYSTEM": "系统生成"}
 DISEASE_NOTE = "病害风险提示没有国家或行业标准的判定依据。"
-# 地块预警还没开：一览表“本期预警”一格
-FIELD_ALERTS_OFF = "未开通"
+# 天气预警不挂单元：第五节“位置”一格（与 ai_report_facts.WHOLE_BASE 一致）
+WHOLE_BASE = "全基地"
+NO_PLANTING = "本期无种植记录"
+# 第七节标题里记录的叫法（有地块时）
+RECORDS_TITLE_WITH_FIELDS = "农事记录"
+# 第一页“灾害性天气 N 天”卡片的附注（用户 12-08 定，程序给出，不让模型写）：只在本期有基地天气预警时印
+HAZARD_TILE_NOTE = (
+    "注：灾害性天气天数按每日实测统计，天气预警按近 24 小时滚动雨量等实时窗口判断，两者口径不同。"
+)
+# 四期：口径说明里的两句按本报告实际内容改写（只有塘口、没有天气 / 土壤预警时与三期逐字相同）
+DAY_NOTE_RECORDS = "和养殖记录按 0 点到 24 点"
+ALERT_NOTE = "预警按养殖公司在平台设置的线触发，与上述标准线分开。"
+POND_ALERT_NOTE = "塘口预警按养殖公司在平台设置的线触发，与上述标准线分开"
+# 天气预警标题 → (灾害短名, 依据标准的键)；低温按到线的作物另取
+WEATHER_ALERT_BASIS = {
+    "暴雨预警": ("暴雨", "RAIN"),
+    "大风预警": ("大风", "WIND"),
+    "高温预警": ("高温", "HOT"),
+}
+COLD_ALERT_TYPE = "低温预警"
 NO_SOIL_PROFILE = "未填土壤质地，只列实测值"
 # 氮磷钾化验值表（三期）
 NPK_CODES = ("N", "P", "K")
@@ -389,12 +417,27 @@ def _overview(story: _Story, payload: dict, units: list):
             )
         else:
             tiles.append(("灾害性天气", NO_DATA, "本期无气象站数据"))
-    story.add(_tiles(tiles, 4), Spacer(1, 8))
+    if "weather" in payload and _has_weather_alert(payload):
+        story.add(_tiles(tiles, 4), _p(HAZARD_TILE_NOTE, SMALL), Spacer(1, 8))
+    else:
+        story.add(_tiles(tiles, 4), Spacer(1, 8))
     summary = _ai_texts(payload.get("ai"), "summary")
     if summary:
         story.add(_ai_block(summary, units))
     else:
         story.add(_p("本期结论" + UNAVAILABLE if _ai_unavailable(payload.get("ai")) else NO_SUMMARY))
+
+
+def _has_weather_alert(payload: dict) -> bool:
+    """快照第五节里有没有基地天气预警（挂“全基地”、标题是暴雨 / 大风 / 高温 / 低温预警）。"""
+    alerts = payload.get("alerts")
+    items = alerts.get("items") if isinstance(alerts, dict) else None
+    return any(
+        isinstance(a, dict)
+        and a.get("unit") == WHOLE_BASE
+        and (a.get("type") in WEATHER_ALERT_BASIS or a.get("type") == COLD_ALERT_TYPE)
+        for a in items or []
+    )
 
 
 def _is_field(unit) -> bool:
@@ -437,7 +480,7 @@ def _unit_list(story: _Story, payload: dict, units: list):
         if has_rate:
             row.append(_v(u.get("completeness"), "%"))
         if has_alerts:
-            row.append(FIELD_ALERTS_OFF if _is_field(u) else _v(u.get("alerts"), " 次"))
+            row.append(_v(u.get("alerts"), " 次"))
         rows.append(row)
     story.add(_table(header, rows, [w * scale for w in widths]), Spacer(1, 8))
     completeness = payload.get("completeness")
@@ -813,18 +856,20 @@ def _nutrients(story: _Story, soil: dict, units: list) -> list[dict]:
     return chart_rows
 
 
-def _alerts(story: _Story, alerts, field_notes=None):
+def _alerts(story: _Story, alerts, units: list):
     if not isinstance(alerts, dict):
         story.section("预警与处置记录")
         story.add(_p(NO_DATA))
-        _field_notes(story, field_notes)
         return
     story.section(f"预警与处置记录（共 {_v(alerts.get('total'))} 次，已处理 {_v(alerts.get('handled'))} 次）")
     items = alerts.get("items") or []
     if not items:
         story.add(_p("本期没有预警。"))
-        _field_notes(story, field_notes)
         return
+    # 基地有地块、或有天气预警（写“全基地”）时这一列叫“位置”；只有塘口时与三期相同叫“塘口”
+    place = any(_is_field(u) for u in units) or any(
+        isinstance(a, dict) and a.get("unit") == WHOLE_BASE for a in items
+    )
     rows = [
         [
             _v(a.get("opened_at")),
@@ -839,19 +884,11 @@ def _alerts(story: _Story, alerts, field_notes=None):
     ]
     story.add(
         _table(
-            ["发生时间", "塘口", "内容", "级别", "处理时间", "采取的措施"],
+            ["发生时间", "位置" if place else "塘口", "内容", "级别", "处理时间", "采取的措施"],
             rows,
             [0.17, 0.11, 0.22, 0.08, 0.17, 0.25],
         )
     )
-    _field_notes(story, field_notes)
-
-
-def _field_notes(story: _Story, notes):
-    """第五节末尾：基地有地块时写一行“地块预警尚未开通”。"""
-    lines = [_clean(n) for n in notes or [] if isinstance(n, str) and n.strip()]
-    if lines:
-        story.add(Spacer(1, 4), _p("；".join(lines) + "。", SMALL))
 
 
 def _risks(story: _Story, payload: dict, units: list):
@@ -867,9 +904,26 @@ def _risks(story: _Story, payload: dict, units: list):
     story.add(_p(DISCLAIMER + DISEASE_NOTE, SMALL))
 
 
+def _record_label(payload: dict, units: list) -> str | None:
+    """第七节里记录的叫法：只有塘口“养殖记录”、只有地块“种植记录”、都有“养殖和种植记录”。"""
+    planting = "planting" in payload
+    # 有塘口（或旧快照没有地块信息）时才有养殖记录
+    breeding = "records" in payload and (any(not _is_field(u) for u in units) or not planting)
+    if breeding and planting:
+        return "养殖和种植记录"
+    if breeding:
+        return "养殖记录"
+    return "种植记录" if planting else None
+
+
 def _photos_records(story: _Story, payload: dict, units: list, photo_root):
-    has_photos, has_records = "photos" in payload, "records" in payload
-    title = "现场照片与养殖记录" if has_photos and has_records else ("现场照片" if has_photos else "养殖记录")
+    has_photos = "photos" in payload
+    label = _record_label(payload, units)
+    has_records = label in ("养殖记录", "养殖和种植记录")
+    # 用户 12-08 定：有地块（有种植记录）时标题统一叫“农事记录”；只有塘口时仍是“养殖记录”，逐字不变
+    title_label = RECORDS_TITLE_WITH_FIELDS if label and label != "养殖记录" else label
+    title = (f"现场照片与{title_label}" if has_photos and title_label
+             else ("现场照片" if has_photos else title_label))
     story.section(title)
     if has_photos:
         photos = payload["photos"] or []
@@ -902,31 +956,70 @@ def _photos_records(story: _Story, payload: dict, units: list, photo_root):
             story.add(_p(f"另有 {extra} 张照片未放入报告。", SMALL))
         story.add(Spacer(1, 8))
     if has_records:
-        records = payload["records"]
-        if not isinstance(records, dict):
-            story.add(_p("养殖记录：" + NO_DATA))
-            return
-        names = {u.get("key"): _clean(u.get("name")) for u in units}
-        rows = [
-            [
-                names.get(r.get("key"), _v(r.get("key"))),
-                _v(r.get("feed_kg"), " kg"),
-                _v(r.get("feed_days"), " 天"),
-                _v(r.get("dead_count"), " 尾"),
-                _v(r.get("events")),
-            ]
-            for r in records.get("units") or []
+        _breeding(story, payload["records"], units)
+    if "planting" in payload:
+        _planting(story, payload["planting"], units)
+
+
+def _breeding(story: _Story, records, units: list):
+    if not isinstance(records, dict):
+        story.add(_p("养殖记录：" + NO_DATA))
+        return
+    names = {u.get("key"): _clean(u.get("name")) for u in units}
+    rows = [
+        [
+            names.get(r.get("key"), _v(r.get("key"))),
+            _v(r.get("feed_kg"), " kg"),
+            _v(r.get("feed_days"), " 天"),
+            _v(r.get("dead_count"), " 尾"),
+            _v(r.get("events")),
         ]
-        if rows:
-            story.add(
-                _table(
-                    ["塘口", "投喂量", "投喂天数", "死亡", "放苗、转塘、捕捞"],
-                    rows,
-                    [0.16, 0.17, 0.15, 0.15, 0.37],
-                )
+        for r in records.get("units") or []
+    ]
+    if rows:
+        story.add(
+            _table(
+                ["塘口", "投喂量", "投喂天数", "死亡", "放苗、转塘、捕捞"],
+                rows,
+                [0.16, 0.17, 0.15, 0.15, 0.37],
             )
-        else:
-            story.add(_p("养殖记录：" + NO_DATA))
+        )
+    else:
+        story.add(_p("养殖记录：" + NO_DATA))
+
+
+def _planting(story: _Story, planting, units: list):
+    """种植记录小表（四期）：各类次数一句，明细按时间新的在前，地块写名称（与其他各节一致）。"""
+    story.add(Spacer(1, 6))
+    if not isinstance(planting, dict):
+        story.add(_p("种植记录：" + NO_DATA))
+        return
+    items = [i for i in planting.get("items") or [] if isinstance(i, dict)]
+    counts = planting.get("counts") if isinstance(planting.get("counts"), dict) else {}
+    shown = [f"{_clean(k)} {_clean(v)} 次" for k, v in counts.items() if type(v) is int and v > 0]
+    if not items and not shown:
+        story.add(_p("种植记录：" + NO_PLANTING + "。"))
+        return
+    story.add(_p("种植记录　" + ("、".join(shown) if shown else NO_DATA) + "。"))
+    names = {u.get("key"): _clean(u.get("name")) for u in units if isinstance(u, dict)}
+    rows = [
+        [
+            _md(i.get("day")),
+            names.get(i.get("unit"), _v(i.get("unit"))),
+            _v(i.get("type")),
+            _clean(i["material"]) if i.get("material") else "—",
+            _clean(i["note"]) if i.get("note") else "—",
+        ]
+        for i in items
+    ]
+    if rows:
+        story.add(
+            Spacer(1, 4),
+            _table(["日期", "地块", "类型", "用了什么、用量", "说明"], rows, [0.12, 0.16, 0.1, 0.22, 0.4]),
+        )
+    omitted = planting.get("omitted")
+    if type(omitted) is int and omitted > 0:
+        story.add(_p(f"另有 {omitted} 条较早的种植记录未列出。", SMALL))
 
 
 _WEATHER_WORDS = ("气象", "雨量", "风速")
@@ -946,7 +1039,50 @@ def _notes_for(payload: dict) -> list[str]:
         notes = out
     if "alerts" not in payload:
         notes = [n for n in notes if not n.startswith("预警")]
+    else:
+        alert_note = _alert_note(payload)
+        notes = [alert_note if n == ALERT_NOTE else n for n in notes]
+    label = _record_label(payload, [u for u in payload.get("units") or [] if isinstance(u, dict)])
+    if label and label != "养殖记录":
+        joined = "、养殖和种植记录" if label == "养殖和种植记录" else "和种植记录"
+        notes = [n.replace(DAY_NOTE_RECORDS, joined + "按 0 点到 24 点") for n in notes]
     return notes
+
+
+def _alert_note(payload: dict) -> str:
+    """口径说明里讲预警线的那句：按本报告第五节实际出现的种类拼（塘口、地块土壤、基地天气），
+    依据的标准号取 STANDARDS。没有土壤和天气预警时与三期原文逐字相同。"""
+    alerts = payload.get("alerts")
+    raw = alerts.get("items") if isinstance(alerts, dict) else None
+    items = [a for a in raw or [] if isinstance(a, dict)]
+    types = {a.get("type") for a in items}
+    weather = [a for a in items if a.get("type") in WEATHER_ALERT_BASIS or a.get("type") == COLD_ALERT_TYPE]
+    if "土壤预警" not in types and not weather:
+        return ALERT_NOTE
+    parts = []
+    # 三期及以前的条目没有 type：不是“全基地”的就是塘口预警
+    if "水质预警" in types or any(a.get("type") is None and a.get("unit") != WHOLE_BASE for a in items):
+        parts.append(POND_ALERT_NOTE)
+    if "土壤预警" in types:
+        parts.append(
+            f"地块土壤预警默认参照 {STANDARDS['DROUGHT'][0]}（干旱）和 "
+            f"{STANDARDS['SOIL_PH'][0]}（酸碱度）的线触发，"
+            "地块自设了线的以自设线为准"
+        )
+    if weather:
+        basis = []
+        for title, (name, key) in WEATHER_ALERT_BASIS.items():
+            if title in types:
+                basis.append(f"{STANDARDS[key][0]}（{name}）")
+        if COLD_ALERT_TYPE in types:
+            # 低温按到线的作物取标准；说明里认不出作物时列出全部作物低温标准
+            texts = "".join(str(a.get("text") or "") for a in weather if a.get("type") == COLD_ALERT_TYPE)
+            crops = [c for c in COLD_RULE_CROPS_ORDER if CROP_COLD_NAMES[c] in texts]
+            crops = crops or list(COLD_RULE_CROPS_ORDER)
+            codes = "、".join(dict.fromkeys(COLD_ALERT_STANDARDS[c] for c in crops))
+            basis.append(f"{codes}（低温）")
+        parts.append("基地天气预警参照 " + "、".join(basis) + "的线触发")
+    return "；".join(parts) + "。"
 
 
 def _notes(story: _Story, payload: dict, generated: str):
@@ -959,8 +1095,9 @@ def _notes(story: _Story, payload: dict, generated: str):
         sources.append("土壤探头")
     if isinstance(payload.get("weather"), dict):  # 有气象站数据才列为来源
         sources.append("气象站")
+    label = _record_label(payload, payload.get("units") or [])
     platform = [
-        n for k, n in (("alerts", "预警"), ("records", "养殖记录"), ("photos", "照片")) if k in payload
+        n for k, n in (("alerts", "预警"), ("records", label), ("photos", "照片")) if k in payload and n
     ]
     source_text = "、".join(sources) + "自动上报的合格读数" if sources else "平台档案"
     if platform:
@@ -1123,10 +1260,10 @@ def render(
             documents=_opened(payload, "DOCUMENTS"),
         )
     if "alerts" in payload:
-        _alerts(story, payload["alerts"], payload.get("field_notes"))
+        _alerts(story, payload["alerts"], units)
     if "weather" in payload or "water" in payload or "soil" in payload:
         _risks(story, payload, units)
-    if "photos" in payload or "records" in payload:
+    if "photos" in payload or "records" in payload or "planting" in payload:
         _photos_records(story, payload, units, photo_root)
     _notes(story, payload, generated_note)
 

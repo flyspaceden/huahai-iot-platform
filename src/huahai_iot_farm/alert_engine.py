@@ -7,6 +7,12 @@
   这里只写预警和处理记录（`planned_at` 为空），不发任何通知；通知由通知规划器读处理记录后安排。
 
 计时一律按读数自带的采集时间（observed_at），不按评价时的墙钟；同一条读数重复出现不推进任何计时。
+
+基地天气（四期 C2）：每轮末尾调 weather_alert_rules.evaluate_stations，暴雨 / 大风 / 高温 / 作物低温，
+挂基地不挂单元。
+
+地块（四期 C1）：在用的地块每轮都评价（国标 pH 线所有地块都有），提醒项 = 自设行合并国标默认线
+（soil_alert_rules.merge），只认设备上报的读数；说明文字按项的来源加“自设线：”或国标等级后缀。塘口的判断不变。
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 from psycopg.types.json import Jsonb
 
+from . import soil_alert_rules, weather_alert_rules
 from .repository import FarmError
 
 LOGGER = logging.getLogger(__name__)
@@ -130,6 +137,15 @@ def threshold_text(item, level, unit, value=None) -> str:
     if unit in NO_UNIT:
         unit = ""
     return f"{text} {unit}" if unit and text else text
+
+
+def item_text(item, level, unit, value=None) -> str:
+    """提醒项的越线说明：塘口的项原样（threshold_text）；地块的项按来源加“自设线：”前缀或国标等级后缀。"""
+    text = threshold_text(item, level, unit, value)
+    if item.get("source") is None:
+        return text
+    side = direction(item, value) if value is not None else None
+    return soil_alert_rules.decorate(item, level, text, side)
 
 
 def recovery_window(item) -> timedelta:
@@ -426,7 +442,7 @@ def _evaluate_item(tx, unit, item, readings, alert, prior, now, counts):
     }
     for kind, level in actions:
         if kind == "OPEN":
-            text = threshold_text(item, level, unit_text, value)
+            text = item_text(item, level, unit_text, value)
             gateway = (reading or {}).get("gateway_id")
             row, created = _insert_alert(
                 tx,
@@ -465,7 +481,7 @@ def _evaluate_item(tx, unit, item, readings, alert, prior, now, counts):
             else:
                 after["active"] = alert["severity"] if alert else None
         elif kind == "ESCALATE" and alert is not None and alert["severity"] == WARNING:
-            text = threshold_text(item, CRITICAL, unit_text, value)
+            text = item_text(item, CRITICAL, unit_text, value)
             alert = (
                 tx.one(
                     """UPDATE farm.alerts SET severity='CRITICAL',threshold_text=%s,revision=revision+1,
@@ -521,13 +537,22 @@ def _evaluate_item(tx, unit, item, readings, alert, prior, now, counts):
             peak = min(peak, value)
         elif side == "HIGH":
             peak = max(peak, value)
-        text = threshold_text(item, alert["severity"], unit_text, peak)
+        text = item_text(item, alert["severity"], unit_text, peak)
         tx.execute(
             """UPDATE farm.alerts SET last_value=%s,peak_value=%s,threshold_text=%s
             WHERE organization_id=%s AND alert_id=%s AND condition='ACTIVE'""",
             (value, peak, text, tx.org, alert["alert_id"]),
         )
     _save_state(tx, unit["unit_id"], code, state, after)
+
+
+def _field_defaults(tx, unit):
+    profile = tx.one(
+        """SELECT soil_texture,field_capacity_pct,updated_at FROM farm.field_profiles
+        WHERE organization_id=%s AND unit_id=%s""",
+        (tx.org, unit["unit_id"]),
+    )
+    return soil_alert_rules.default_items({**unit, "organization_id": tx.org}, profile)
 
 
 def _evaluate_unit(tx, unit, now, counts):
@@ -539,6 +564,10 @@ def _evaluate_unit(tx, unit, now, counts):
             "SELECT * FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s", (tx.org, unit_id)
         )
     }
+    field = unit.get("unit_type") == "FIELD"
+    if field:
+        # 地块：国标默认线临时合进来；自设行（不论开没开）为准。下面“不在开启项里就关闭”按合并后的结果判断。
+        items = soil_alert_rules.merge(items, _field_defaults(tx, unit))
     active = {
         r["metric_code"]: r
         for r in tx.all(
@@ -571,6 +600,8 @@ def _evaluate_unit(tx, unit, now, counts):
     readings = [
         r for r in _latest_readings(tx, [unit_id], sorted(enabled)) if str(r.get("unit_id")) == str(unit_id)
     ]
+    if field:
+        readings = [r for r in readings if r.get("source_type") == "DEVICE"]  # 只认设备上报的读数
     for code in sorted(enabled):
         _evaluate_item(tx, unit, enabled[code], readings, active.get(code), states.get(code), now, counts)
     watched_since = min(instant(i["updated_at"]) or instant(i["created_at"]) for i in enabled.values())
@@ -593,16 +624,19 @@ def evaluate(tx, *, now=None, interval_seconds=None):
         "device_opened": 0,
         "device_recovered": 0,
         "failed_units": 0,
+        "weather_opened": 0,
+        "weather_recovered": 0,
     }
     scope, params = tx.scope_sql("unit", "u")
     units = tx.all(
-        f"""SELECT u.unit_id,u.station_id,ss.business_timezone,
+        f"""SELECT u.unit_id,u.station_id,ss.business_timezone,u.unit_type,u.created_at,
         (u.status='ACTIVE' AND s.status='ACTIVE') AS live
         FROM farm.production_units u JOIN iot.stations s ON s.station_id=u.station_id
         LEFT JOIN farm.site_settings ss ON ss.station_id=u.station_id AND ss.organization_id=u.organization_id
         WHERE u.organization_id=%s AND ({scope}) AND (
           EXISTS(SELECT 1 FROM farm.alert_items i WHERE i.organization_id=u.organization_id
                  AND i.unit_id=u.unit_id AND i.enabled)
+          OR (u.unit_type='FIELD' AND u.status='ACTIVE')
           OR EXISTS(SELECT 1 FROM farm.alerts a
                  WHERE a.organization_id=u.organization_id AND a.unit_id=u.unit_id
                  AND a.condition='ACTIVE'))
@@ -645,6 +679,8 @@ def evaluate(tx, *, now=None, interval_seconds=None):
                 entry["units"][unit_id] = unit["station_id"]
                 entry["watched_since"] = min(entry["watched_since"], watched_since)
     _evaluate_devices(tx, gateways, enabled_units, untouched_units, scope, params, now, counts)
+    # 四期 C2：基地天气预警（每个基地一个保存点，出错只跳过这个基地，计入 failed_units）
+    weather_alert_rules.evaluate_stations(tx, now, counts)
     if counts["failed_units"] and not counts["units"]:
         # 尝试的塘全部失败：这一轮不能算“在监测”，不记心跳，大屏/总览随后显示监测中断（STALE）。
         LOGGER.error(

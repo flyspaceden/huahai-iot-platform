@@ -82,3 +82,25 @@ def test_undated_count_only_counts_samples_the_report_could_use():
             ]
 
     assert undated_count(Tx(), ["f"]) == 1
+
+
+def test_range_text_and_short_label():
+    from huahai_iot_farm.soil_nutrients import grade_short, range_text
+
+    assert range_text("N", 1) == "高于 150 为丰富"
+    assert range_text("N", 3) == "90–120 为中等"
+    assert range_text("P", 4) == "5–10 为偏低"
+    assert range_text("K", 6) == "低于 30 为极缺"
+    assert grade_short(2) == "较丰富"
+
+
+def test_range_text_covers_every_grade_with_each_elements_bounds():
+    """每一级都有范围文字；同一级的范围和 grade() 的分界一致（磷、钾用自己的界线）。"""
+    from huahai_iot_farm.soil_nutrients import grade_short, range_text
+
+    assert [range_text("K", level) for level in range(1, 7)] == [
+        "高于 200 为丰富", "150–200 为较丰富", "100–150 为中等",
+        "50–100 为偏低", "30–50 为缺乏", "低于 30 为极缺",
+    ]
+    assert range_text("P", 2) == "20–40 为较丰富" and grade("P", Decimal("20")) == 2
+    assert [grade_short(level) for level in range(1, 7)] == ["丰富", "较丰富", "中等", "偏低", "缺乏", "极缺"]

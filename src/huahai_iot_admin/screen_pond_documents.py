@@ -56,7 +56,7 @@ def _rows(tx, unit_id):
 
 def list_documents(service, user, station, revision_id, unit_id, *, page_key, cursor=None, limit=20):
     def read(tx):
-        frame, _, _, _ = _context(tx, user, station, revision_id, unit_id)
+        frame, _, _, _ = _context(tx, user, station, revision_id, unit_id, ("POND", "FIELD"))
         quality_reports.require_any(tx, {"lab.read", "lab.edit"})
         tx.pagination = (page_key, cursor, limit, {"screen_scope": frame["scope_fingerprint"], "unit_id": str(unit_id)})
         rows = _rows(tx, unit_id)
@@ -77,7 +77,7 @@ def list_documents(service, user, station, revision_id, unit_id, *, page_key, cu
 
 def original_metadata(service, user, station, revision_id, unit_id, document_id, version):
     def read(tx):
-        frame, _, chosen, _ = _context(tx, user, station, revision_id, unit_id)
+        frame, _, chosen, _ = _context(tx, user, station, revision_id, unit_id, ("POND", "FIELD"))
         document = lab_documents.authorize_document_read(tx, document_id)
         if document["status"] != "ACTIVE":
             fail()

@@ -6,7 +6,10 @@ import { submit } from '../pondBoard/api'
 import type { Tone } from '../design'
 
 export type Severity = 'WARNING' | 'CRITICAL'
-export type AlertKind = 'WATER' | 'DEVICE'
+/** WATER：塘口水质 / 地块土壤（按 unit_type 区分）；DEVICE：设备离线；WEATHER：基地天气（不挂单元）。 */
+export type AlertKind = 'WATER' | 'DEVICE' | 'WEATHER'
+export type UnitType = 'POND' | 'FIELD'
+export type Hazard = 'RAIN' | 'WIND' | 'HEAT' | 'COLD'
 export type DisplayState = 'OPEN' | 'CLAIMED' | 'HANDLED' | 'RECOVERED' | 'AUTO_RECOVERED' | 'CLOSED'
 export type AlertStatus = 'active' | 'handling' | 'ended'
 
@@ -17,6 +20,13 @@ export interface AlertRow {
   unit_code: string | null
   station_name: string | null
   kind: AlertKind
+  /** 四期：POND / FIELD / null（基地天气预警不挂单元）；旧后端没有这两个字段。 */
+  unit_type?: UnitType | string | null
+  hazard?: Hazard | string | null
+  /** 后端给的标题（水质预警 / 土壤预警 / 暴雨·大风·高温·低温预警 / 设备离线）；没有时前端按 kind 自己算。 */
+  title?: string
+  /** 已关闭的预警的中文原因（如“基地气象站已取消”），其余为 null。 */
+  closed_reason_text?: string | null
   metric_code: number | null
   metric_name: string
   unit: string | null
@@ -79,6 +89,10 @@ export interface AlertItem {
   crit_low: string | null
   crit_high: string | null
   sustain_minutes: number
+  /** 四期：CUSTOM=公司自设；STANDARD=没自设、按国家标准判断（只有地块）；null=不判断。旧后端没有。 */
+  source?: 'CUSTOM' | 'STANDARD' | null
+  /** STANDARD 项的国标说明。 */
+  standard_text?: string
   probe_state?: ProbeState
   last_value?: string | null
   last_observed_at?: string | null
@@ -132,22 +146,54 @@ export interface LevelDraft {
 
 // ---------------------------------------------------------------- 文案
 
-export const measureOptions: Array<[string, string]> = [
-  ['AERATOR_ON', '开增氧机'], ['WATER_CHANGE', '换水'], ['STOP_FEED', '停止投喂'], ['REDUCE_FEED', '减少投喂'],
-  ['MEDICATE', '用药'], ['DEVICE_REPAIR', '设备检修'], ['FALSE_ALARM', '误报'], ['OTHER', '其他'],
-]
+/** 措施中文名，与后端 models.MEASURE_LABELS 一致。 */
+export const MEASURE_LABELS: Record<string, string> = {
+  AERATOR_ON: '开增氧机', WATER_CHANGE: '换水', STOP_FEED: '停止投喂', REDUCE_FEED: '减少投喂', MEDICATE: '用药',
+  DEVICE_REPAIR: '设备检修', FALSE_ALARM: '误报', OTHER: '其他',
+  IRRIGATE: '灌溉', DRAIN: '排水', ADJUST_PH: '调节酸碱度', REINFORCE: '加固设施', COLD_PROTECT: '防寒保温', HEAT_PROTECT: '遮阳降温',
+}
+const optionsOf = (codes: readonly string[]): Array<[string, string]> => codes.map(code => [code, MEASURE_LABELS[code]])
+/** 塘口水质预警的措施（原样不变）。 */
+export const measureOptions: Array<[string, string]> = optionsOf(['AERATOR_ON', 'WATER_CHANGE', 'STOP_FEED', 'REDUCE_FEED', 'MEDICATE', 'DEVICE_REPAIR', 'FALSE_ALARM', 'OTHER'])
 /** 设备离线预警只允许这三项（后端同样拒绝给设备预警提交水质措施）。 */
 export const deviceMeasureCodes = ['DEVICE_REPAIR', 'FALSE_ALARM', 'OTHER'] as const
-/** 按预警类型给出可选措施：设备离线只给“设备检修 / 误报 / 其他”，水质预警保持完整列表。 */
-export function measureOptionsFor(kind: AlertKind): Array<[string, string]> {
-  return kind === 'DEVICE' ? measureOptions.filter(([code]) => (deviceMeasureCodes as readonly string[]).includes(code)) : measureOptions
+/** 地块土壤预警（后端 alert_cases.SOIL_MEASURES）。 */
+export const soilMeasureCodes = ['IRRIGATE', 'DRAIN', 'ADJUST_PH', 'DEVICE_REPAIR', 'FALSE_ALARM', 'OTHER'] as const
+/** 基地天气预警（后端 alert_cases.WEATHER_MEASURES）。 */
+export const weatherMeasureCodes = ['DRAIN', 'REINFORCE', 'COLD_PROTECT', 'HEAT_PROTECT', 'FALSE_ALARM', 'OTHER'] as const
+/**
+ * 按预警种类给出可选措施：设备离线“设备检修 / 误报 / 其他”；地块土壤、基地天气各自一套（后端不符报 422）；
+ * 塘口水质保持完整列表。
+ */
+export function measureOptionsFor(kind: AlertKind, unitType?: string | null): Array<[string, string]> {
+  if (kind === 'DEVICE') return optionsOf(deviceMeasureCodes)
+  if (kind === 'WEATHER') return optionsOf(weatherMeasureCodes)
+  if (unitType === 'FIELD') return optionsOf(soilMeasureCodes)
+  return measureOptions
+}
+const HAZARD_TITLES: Record<string, string> = { RAIN: '暴雨预警', WIND: '大风预警', HEAT: '高温预警', COLD: '低温预警' }
+/** 预警标题（与后端 alert_view.type_label 同一规则）：塘口“水质预警”、地块“土壤预警”、天气按灾害、设备“设备离线”。 */
+export function alertTitle(row: Pick<AlertRow, 'kind'> & { unit_type?: string | null; hazard?: string | null; title?: string }): string {
+  if (row.title) return row.title
+  if (row.kind === 'WEATHER') return HAZARD_TITLES[row.hazard ?? ''] ?? '天气预警'
+  if (row.kind === 'DEVICE') return '设备离线'
+  return row.unit_type === 'FIELD' ? '土壤预警' : '水质预警'
+}
+/**
+ * 列表行和详情抽屉的标题：天气“某某基地（全基地） · 暴雨预警”；地块“地块名 · 土壤预警 · 指标”；
+ * 塘口和设备离线照旧“塘名 · 指标”。
+ */
+export function alertHeading(row: AlertRow): string {
+  if (row.kind === 'WEATHER') return `${row.station_name || '基地'}（全基地） · ${alertTitle(row)}`
+  if (row.kind === 'WATER' && row.unit_type === 'FIELD') return `${row.unit_name ?? '未关联地块'} · ${alertTitle(row)} · ${metricName(row.metric_name)}`
+  return `${row.unit_name ?? '未关联塘'} · ${metricName(row.metric_name)}`
 }
 /** 指标显示名：后端不同来源对 pH 的叫法不一（“水质PH”“水质 pH”“pH”），预警页面、提醒设置、公司默认值统一显示“pH”。 */
 export function metricName(name: string | null | undefined): string {
   const text = (name ?? '').trim()
   return /^(水质\s*)?p\s*h(\s*值)?$/i.test(text) ? 'pH' : text
 }
-export const measureLabel = (code: string) => measureOptions.find(([key]) => key === code)?.[1] ?? code
+export const measureLabel = (code: string) => MEASURE_LABELS[code] ?? code
 export const channelLabels: Record<string, string> = { MINIAPP: '小程序', WECHAT_OA: '服务号', SMS: '短信' }
 export const purposeLabels: Record<string, string> = {
   OPEN: '开始提醒', ESCALATE: '升级为严重', REMIND: '无人认领提醒', MANAGER: '通知公司负责人', RECOVER: '恢复通知', TEST: '测试提醒',
@@ -183,8 +229,8 @@ export function valueText(value: string | null | undefined): string {
   const n = Number(value)
   return Number.isFinite(n) ? n.toLocaleString('zh-CN', { maximumFractionDigits: 3 }) : value
 }
-export const placeText = (row: Pick<AlertRow, 'unit_name' | 'station_name'>) =>
-  [row.station_name, row.unit_name].filter(Boolean).join(' · ') || '未关联塘'
+export const placeText = (row: Pick<AlertRow, 'unit_name' | 'station_name'> & { kind?: AlertKind }) =>
+  row.kind === 'WEATHER' ? `${row.station_name || '基地'}（全基地）` : [row.station_name, row.unit_name].filter(Boolean).join(' · ') || '未关联塘'
 
 // ---------------------------------------------------------------- 时间线：通知按“波次”合并
 

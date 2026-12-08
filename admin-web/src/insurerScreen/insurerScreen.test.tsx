@@ -1,10 +1,10 @@
 // 保险大屏：基地清单、轮廓投影、承保概况、只出现开放了的种类、预览带 as_insurer、登录落地、已不是保险人员。
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { loginDestination } from '../App'
 import type { AuthenticatedUser } from '../types'
 import InsurerScreen from './InsurerScreen'
 import { setInsurerScreenTransport, type Home, type InsurerScreenTransport, type SoilNutrients } from './insurerScreen.api'
-import { bases, nutrientView, overview, project } from './model'
+import { alertStateText, bases, insurerAlertName, nutrientView, overview, project, sideOf } from './model'
 
 type HomeUnit = Home['groups'][number]['units'][number]
 const unit = (id: string, categories: string[], status: HomeUnit['status'] = null, offline: boolean | null = categories.includes('DEVICES') ? false : null): HomeUnit => ({
@@ -391,4 +391,53 @@ it('塘口的报告和检测资料不请求化验值', async () => {
   expect(await screen.findByText('暂时没有报告和检测资料。')).toBeInTheDocument()
   expect(screen.queryByText('土壤养分（氮磷钾）')).toBeNull()
   expect(paths.some(path => path.includes('soil-nutrients'))).toBe(false)
+})
+
+/* ———————— 地块（第 4 期）：预警（土壤 + 基地天气）和种植记录 ———————— */
+
+it('保险大屏的地块面板出现预警（土壤、全基地天气）和种植记录', async () => {
+  // 后端 insurer_alerts.alert_view 的真实形状：多 title、place；天气预警 unit_name 为 null、unit_id 是跳转单元
+  const soil = { ...realAlert('a1', 'ACTIVE', 'NONE', 'OPEN'), unit_id: 'f1', unit_name: '荔枝一区', metric_name: '土壤湿度', unit: '%', last_value: '14.8', title: '土壤预警', place: null }
+  const rain = { ...realAlert('a2', 'ACTIVE', 'CLAIMED', 'CLAIMED'), unit_id: 'f1', unit_name: null, station_name: '东湖基地', metric_name: '雨量', unit: 'mm', last_value: '62', title: '暴雨预警', place: '东湖基地（全基地）' }
+  const paths = serve({
+    ...fieldAnswers(field(['PROFILE', 'ALERTS', 'RECORDS'])),
+    '/insurer/alerts': { more: false, items: [soil, rain] },
+    '/insurer/units/f1/alerts/a2': { ...rain, series: null },
+    '/insurer/units/f1/records': { available: true, cycles: [], daily: [], events: { items: [], next_cursor: null }, planting: { next_cursor: null, items: [
+      { record_id: 'p1', type_label: '施肥', occurred_at: '2026-12-03T01:00:00Z', note: '树盘开沟施肥', material_name: '复合肥', material_amount: '25 公斤', photo_count: 2, recorder_name: '基地管理员' },
+    ] } },
+  })
+  openField()
+  expect(await screen.findByRole('heading', { name: '种植记录' })).toBeInTheDocument()
+  expect(await screen.findByText('施肥')).toBeInTheDocument()
+  expect(screen.getByText('用料 复合肥 25 公斤')).toBeInTheDocument()
+  expect(screen.getByText('附 2 张照片')).toBeInTheDocument()
+  const panel = screen.getByRole('region', { name: '相关预警' })
+  expect(await within(panel).findByText('土壤预警 · 土壤湿度 · 进行中')).toBeInTheDocument()
+  expect(within(panel).getByText('东湖基地（全基地） · 暴雨预警 · 处理中')).toBeInTheDocument()
+  // 右栏基地预警列表同样按种类写标题
+  expect(screen.getByText('荔枝一区 · 土壤预警 · 土壤湿度')).toBeInTheDocument()
+  // 天气预警的详情没有曲线
+  fireEvent.click(within(panel).getByText('东湖基地（全基地） · 暴雨预警 · 处理中'))
+  expect(await within(panel).findByText(/最严重/)).toBeInTheDocument()
+  expect(within(panel).queryByRole('img')).toBeNull()
+  expect(paths.some(path => path.startsWith('/insurer/units/f1/alerts/a2'))).toBe(true)
+  const right = screen.getByRole('region', { name: '荔枝一区' }).parentElement!
+  expect(right.textContent).not.toContain('塘')
+})
+
+test('预警种类优先看接口的 kind / unit_type，旧接口按 place / 标题兜底', () => {
+  // 标题、place 故意给成会推断错的样子
+  expect(sideOf({ kind: 'WEATHER', unit_type: null, title: '水质预警' })).toBe('WEATHER')
+  expect(sideOf({ kind: 'WATER', unit_type: 'FIELD', title: '水质预警' })).toBe('FIELD')
+  expect(sideOf({ kind: 'WATER', unit_type: 'POND', title: '土壤预警' })).toBe('POND')
+  expect(sideOf({ place: '东湖基地（全基地）', title: '暴雨预警' })).toBe('WEATHER')
+  expect(sideOf({ title: '土壤预警' })).toBe('FIELD')
+  expect(sideOf({ title: '水质预警' })).toBe('POND')
+  const claimed = { condition: 'ACTIVE', handling: 'CLAIMED' }
+  expect(alertStateText({ ...claimed, kind: 'WATER', unit_type: 'FIELD', title: '水质预警' })).toBe('种植方处理中')
+  expect(alertStateText({ ...claimed, kind: 'WEATHER', unit_type: null })).toBe('处理中')
+  expect(alertStateText({ ...claimed, kind: 'WATER', unit_type: 'POND' })).toBe('养殖方处理中')
+  expect(insurerAlertName({ unit_name: '荔枝一区', metric_name: '土壤湿度', title: '土壤预警', place: null, kind: 'WATER', unit_type: 'FIELD' }))
+    .toBe('荔枝一区 · 土壤预警 · 土壤湿度')
 })

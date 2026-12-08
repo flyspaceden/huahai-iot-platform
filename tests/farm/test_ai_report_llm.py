@@ -413,6 +413,30 @@ def test_alerts_counts():
     assert "alerts" not in by_id(p)
 
 
+def test_soil_and_weather_alert_sentences():
+    """四期：地块土壤预警按地块各一句、基地天气预警按灾害各一句；数由程序按快照条目数出，不进严重项。"""
+    p = base()
+    p["units"].append({"key": "f1", "alias": "地块A", "name": "荔枝测试区", "type": "FIELD"})
+    item = {"unit": "荔枝测试区", "key": "f1", "type": "土壤预警", "handled_at": "2026-11-23 08:00"}
+    rain_ = {"unit": "全基地", "key": None, "type": "暴雨预警", "handled_at": None}
+    p["alerts"] = {"total": 4, "handled": 2, "items": [
+        item, dict(item), rain_, {"unit": "A号测试塘", "key": "u1", "type": "水质预警", "handled_at": None}]}
+    got = by_id(p)
+    assert got["soil_alerts:f1"]["text"] == "本期地块A出现土壤预警 2 次，均已处理。"
+    assert got["weather_alerts:RAIN"]["text"] == "本期基地出现暴雨预警 1 次，未处理。"
+    assert not got["soil_alerts:f1"]["severe"] and got["weather_alerts:RAIN"]["severe"]
+    # 有天气预警时不写“本期没有达到灾害性天气标准的日子”（base 的实测本来会写这句）
+    assert "no_hazard" in by_id(base()) and "no_hazard" not in got
+    assert "荔枝测试区" not in json.dumps(model_input(conclusions(p)), ensure_ascii=False)
+    restored = restore_names(got["soil_alerts:f1"]["text"], p["units"])
+    assert restored == "本期荔枝测试区出现土壤预警 2 次，均已处理。"
+    p["alerts"]["items"][1]["handled_at"] = None
+    assert by_id(p)["soil_alerts:f1"]["text"] == "本期地块A出现土壤预警 2 次，已处理 1 次，未处理 1 次。"
+    # 条目指向不认识的地块、或不是这几种标题：不写
+    p["alerts"]["items"] = [dict(item, key="f9"), dict(rain_, type="设备离线")]
+    assert not any(i.startswith(("soil_alerts", "weather_alerts")) for i in by_id(p))
+
+
 def test_late_start_matches_pdf_wording():
     p = base()
     p["period"] = {"start": "2026-11-17", "end": "2026-12-16", "data_from": "2026-12-01"}
@@ -516,7 +540,9 @@ def test_severe_list_matches_spec():
         "do_below_std", "do_below_std_risk", "rain_grade", "rain_heavy_risk", "wind_grade", "wind_risk",
         "hot_days", "hot_risk", "no_water", "no_water_all", "no_weather",
         # 二期：作物低温（灾害性天气）、地块整期无数据（同塘口）
-        "crop_cold", "crop_cold_risk", "crop_frost", "crop_frost_risk", "no_soil", "no_soil_all"}
+        "crop_cold", "crop_cold_risk", "crop_frost", "crop_frost_risk", "no_soil", "no_soil_all",
+        # 四期：基地天气预警（灾害性天气必列）
+        "weather_alerts"}
     assert spec == ai_report_llm.SEVERE
     p = base()
     p["water"]["units"][0] = pond("u1", do_min="2.0", below=["2026-11-23"], minutes=20, ok=1)
@@ -785,3 +811,19 @@ def test_field_lab_values_give_ordinary_candidates_with_grades_only():
     got = {c["id"]: c for c in conclusions(p)}
     assert "采样已超过一年" in got["npk:f1"]["text"] and "碱解氮" not in got["npk:f1"]["text"]
     assert "npk_low_risk:f1" not in got
+
+
+def test_severe_rain_alert_is_listed_even_without_weather_category():
+    """只开“预警”、没开“天气”：一条严重暴雨预警进必列项（系统生成、排最前），也没有 no_hazard。"""
+    p = base()
+    p.pop("weather")
+    p["categories"] = ["PROFILE", "READINGS", "ALERTS"]
+    p["alerts"] = {"total": 1, "handled": 0, "items": [
+        {"unit": "全基地", "key": None, "type": "暴雨预警", "severity": "严重", "handled_at": None,
+         "text": "暴雨：近 24 小时雨量 ≥ 100 mm（大暴雨）"}]}
+    ids = [c["id"] for c in conclusions(p)]
+    assert "weather_alerts:RAIN" in ids and "no_hazard" not in ids
+    ai = interpret(p, None)
+    first = ai["summary"][0]
+    assert first["text"] == "本期基地出现暴雨预警 1 次，未处理。"
+    assert first["severe"] is True and first["source"] == "SYSTEM"

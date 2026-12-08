@@ -1,0 +1,143 @@
+"""公司大屏地块快照的纯逻辑（第 5 期 Task 1）：读数新旧口径、预警合并顺序。
+真库用例见 test_screen_fields_postgres.py。"""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from huahai_iot_admin import screen_fields as f
+
+NOW = datetime(2026, 12, 10, 7, 0, tzinfo=UTC)
+CONFIG = {"modules": ["metrics", "alerts"], "metric_codes": [], "channel_refs": []}
+
+
+def ago(**delta):
+    return (NOW - timedelta(**delta)).isoformat()
+
+
+def test_readings_fixed_order_and_freshness(monkeypatch):
+    rows = [
+        {"metric_code": 41301, "value_text": "22.4", "observed_at": ago(minutes=10)},
+        {"metric_code": 41301, "value_text": "21.0", "observed_at": ago(minutes=50)},
+        {"metric_code": 41302, "value_text": "31.5", "observed_at": (NOW - timedelta(hours=2)).isoformat()},
+        {"metric_code": 41303, "value_text": "0.4", "observed_at": (NOW - timedelta(hours=7)).isoformat()},
+        {"metric_code": 41307, "value_text": "88", "observed_at": NOW.isoformat()},  # 探头换算的氮不出
+    ]
+    monkeypatch.setattr(f.insurer_monitor, "reading_rows", lambda tx, unit: rows)
+    got = f._readings(object(), "u", NOW, True, CONFIG)
+    assert [r["code"] for r in got] == [41301, 41302, 41303, 41304]
+    assert [r["state"] for r in got] == ["AVAILABLE", "STALE", "NO_DATA", "NO_DATA"]
+    assert got[0]["value_text"] == "22.4" and got[0]["observed_at"] == "2026-12-10T14:50:00+08:00"
+    assert got[2]["value_text"] is None and got[2]["observed_at"] is None
+    assert got[3]["unit"] is None  # pH 的单位登记为“—”，不显示
+    # 没有读数权限：四项都是无数据，不去读
+    def refuse(tx, unit):
+        raise AssertionError("没有读数权限时不该去读")
+
+    monkeypatch.setattr(f.insurer_monitor, "reading_rows", refuse)
+    assert all(r["state"] == "NO_DATA" for r in f._readings(object(), "u", NOW, False, CONFIG))
+
+
+def test_alerts_merge_field_and_base_weather(monkeypatch):
+    def item(alert_id, severity, minutes):
+        return {"alert_id": alert_id, "severity": severity, "triggered_at": NOW - timedelta(minutes=minutes)}
+
+    page = {"items": [item("a1", "WARNING", 5), item("a2", "CRITICAL", 30)], "has_more": False,
+            "location_context": {"single_base": True}}
+    seen = {}
+    monkeypatch.setattr(f, "_alert_page", lambda tx, **kw: seen.update(kw) or page)
+    monkeypatch.setattr(f, "_weather_alerts", lambda tx, station, show: [item("w1", "WARNING", 1)])
+    station = SimpleNamespace(station_id="s1")
+    config = {"modules": ["alerts"]}
+    got = f._alerts(object(), station, "field", config, {"iot.alerts.read"})
+    assert [r["alert_id"] for r in got["items"]] == ["a2", "w1", "a1"]
+    assert got["module_status"] == "OK" and got["has_more"] is False
+    assert seen == {"unit_id": "field", "station_id": "s1"}
+    assert f._alerts(object(), station, "field", config, set())["module_status"] == "FORBIDDEN"
+    assert f._alerts(object(), station, "field", {"modules": []}, {"iot.alerts.read"})["items"] == []
+
+
+WATER_ONLY = {"modules": ["metrics", "alerts"], "metric_codes": [41201, 41206], "channel_refs": []}
+
+
+class WeatherTx:
+    org = "org"
+
+    def one(self, sql, params):
+        assert "alert_weather_sources" in sql
+        return {"observed_point_ids": ["p1"]}
+
+
+def test_whitelist_excludes_soil_and_weather(monkeypatch):
+    rows = [{"metric_code": 41301, "value_text": "22.4", "observed_at": ago(minutes=5),
+             "channel_key": "g~c1"}]
+    monkeypatch.setattr(f.insurer_monitor, "reading_rows", lambda tx, unit: rows)
+    # 白名单只有水质指标：地块四项全部 NOT_PUBLISHED
+    got = f._readings(object(), "u", NOW, True, WATER_ONLY)
+    assert [r["state"] for r in got] == ["NOT_PUBLISHED"] * 4 and got[0]["value_text"] is None
+    # 指定了通道、这路不在里面：这一项 NOT_PUBLISHED，其余没有读数的照旧 NO_DATA
+    refs = {"modules": ["metrics"], "metric_codes": [],
+            "channel_refs": [{"gateway_id": "g", "channel_id": "c2"}]}
+    assert [r["state"] for r in f._readings(object(), "u", NOW, True, refs)] == [
+        "NOT_PUBLISHED", "NO_DATA", "NO_DATA", "NO_DATA"]
+    # 气象：指定了通道整块不出；关掉 metrics 模块为 DISABLED；没有读数权限为 FORBIDDEN
+    monkeypatch.setattr(f.weather_observed, "observed", lambda *a, **k: pytest.fail("不该读气象"))
+    weather, status = f._weather(WeatherTx(), "s1", NOW, "东平", refs, True)
+    assert (weather, status) == ({"configured": True, "station_name": "东平", "items": []}, "NOT_PUBLISHED")
+    off = {"modules": ["alerts"], "metric_codes": [], "channel_refs": []}
+    assert f._weather(WeatherTx(), "s1", NOW, "东平", off, False)[1] == "DISABLED"
+    forbidden = {**off, "modules": ["metrics"]}
+    assert f._weather(WeatherTx(), "s1", NOW, "东平", forbidden, False)[1] == "FORBIDDEN"
+
+
+def test_weather_items_follow_metric_whitelist(monkeypatch):
+    items = [{"code": name} for name, _ in f.weather_observed.ITEMS]
+    monkeypatch.setattr(f.weather_observed, "observed",
+                        lambda *a, **k: {"configured": True, "station_name": "东平", "items": items})
+    config = {"modules": ["metrics"], "metric_codes": [41101, 41117], "channel_refs": []}
+    weather, status = f._weather(WeatherTx(), "s1", NOW, "东平", config, True)
+    assert [i["code"] for i in weather["items"]] == ["air_temp", "rain_24h"] and status == "OK"
+    assert f._weather(WeatherTx(), "s1", NOW, "东平", WATER_ONLY, True)[1] == "NOT_PUBLISHED"
+
+
+def test_location_label_field_has_no_pond_word():
+    from huahai_iot_farm.alert_presentation import location_label
+
+    pond = {"pond_code": "3", "pond_name": "三号", "base_name": "东平基地"}
+    assert location_label(pond, True) == "东平基地 · 3号塘"  # 塘口逐字不变
+    assert location_label({**pond, "unit_type": "POND"}, False) == "3号塘"
+    assert location_label({"pond_code": None, "pond_name": None}, False) == "未编号塘"
+    field = {"unit_type": "FIELD", "pond_code": "D1", "pond_name": "荔枝一区", "base_name": "东平基地"}
+    assert location_label(field, True) == "东平基地 · D1 荔枝一区"
+    assert location_label({**field, "pond_code": None}, False) == "荔枝一区"
+
+
+class WeatherAlertTx:
+    org = "org"
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def all(self, sql, params):
+        assert "a.kind='WEATHER'" in sql
+        return self.rows
+
+
+def test_weather_alert_title_follows_hazard():
+    """地块画面的天气预警标题按灾害取：暴雨不是“雨量预警”，高温和低温不都是“空气温度预警”。"""
+
+    def row(alert_id, hazard, metric_code, severity="WARNING"):
+        return {
+            "alert_id": alert_id, "organization_id": "org", "unit_id": None, "station_id": "s1",
+            "base_name": "东平基地", "pond_code": None, "pond_name": None, "unit_type": None,
+            "kind": "WEATHER", "hazard": hazard, "metric_code": metric_code, "severity": severity,
+            "condition": "ACTIVE", "handling": "NONE", "last_value": 1, "threshold_text": "x",
+            "opened_at": NOW, "recovered_at": None,
+        }
+
+    rows = [row("w1", "RAIN", 41117), row("w2", "HEAT", 41101), row("w3", "COLD", 41101),
+            row("w4", "RAIN", 41117, "CRITICAL")]
+    titles = [item["title"] for item in f._weather_alerts(WeatherAlertTx(rows), "s1", False)]
+    assert titles == ["暴雨预警", "高温预警", "低温预警", "暴雨严重预警"]
+    assert titles[1] != titles[2]

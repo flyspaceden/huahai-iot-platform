@@ -142,3 +142,13 @@ it('rejects unknown category in response',async()=>{
  expect(await screen.findByRole('alert')).toHaveTextContent('本塘资料返回不完整')
  expect(screen.queryByText('药残安全检测报告')).not.toBeInTheDocument()
 })
+it('地块“查看化验单”：在列表里就直接预览，不在第一页时提示去“更多资料”找',async()=>{
+ const doc=pondDocument()
+ const view=render(<ScreenPondDocuments frame={frame} unitId={pondIds.a} place="本地块" focusDocumentId={doc.document_id}/>)
+ await waitFor(()=>expect(mocks.original).toHaveBeenCalledTimes(1))
+ expect(view.container.querySelector('.pond-document-tag.scope-unit')).toHaveTextContent('本地块')
+ view.unmount()
+ mocks.request.mockResolvedValue({...documentPage(),has_more:true,next_cursor:'next-page'})
+ render(<ScreenPondDocuments frame={frame} unitId={pondIds.a} place="本地块" focusDocumentId="e0000000-0000-4000-8000-0000000000ff"/>)
+ expect(await screen.findByText('这份化验单不在当前列表里，请点下方“更多资料”继续查找。')).toBeVisible()
+})

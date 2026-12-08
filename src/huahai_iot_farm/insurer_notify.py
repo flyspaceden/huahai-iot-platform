@@ -1,6 +1,7 @@
 """保险接收人的预警提醒：排队（随养殖公司的通知规划）与发送（通知进程每轮顺带）。
 
-只发水质预警的三种提醒：新预警 OPEN、升级 ESCALATE、恢复 RECOVER。接收人、资格复核、发送记录全部在
+只发塘口水质预警、地块土壤预警（都是 kind='WATER'）和基地天气预警（kind='WEATHER'，四期）的三种提醒：
+新预警 OPEN、升级 ESCALATE、恢复 RECOVER；设备离线不发。接收人、资格复核、发送记录全部在
 076 的数据库函数里（平台级表 farm.insurer_alert_deliveries，运行账号不能直接读写），
 不写 farm.alert_deliveries / farm.alert_logs，养殖公司任何页面都看不到保险公司的人。
 
@@ -19,7 +20,7 @@ from urllib.parse import urlencode
 
 from psycopg import errors as pg_errors
 
-from . import alert_settings
+from . import alert_settings, alert_view
 from .alert_channels import LOCAL_ZONE, NOTIFICATION_PAGE, ChannelError
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ PURPOSE_BY_LOG = {"OPENED": "OPEN", "ESCALATED": "ESCALATE", "RECOVERED": "RECOV
 SEND_UNKNOWN = "SEND_RESULT_UNKNOWN"
 ENQUEUE_SQL = "SELECT farm.insurer_alert_enqueue(%s,%s) AS n"
 PLACE_LIMIT = 20
+KINDS = ("WATER", "WEATHER")  # 设备离线不给保险公司发
 # 并发冲突要让整个事务按现有机制重试，不能在保存点里吞掉（吞掉后保险接收人就漏排了）
 RETRY_ERRORS = (pg_errors.SerializationFailure, pg_errors.DeadlockDetected)
 
@@ -42,7 +44,7 @@ def _local(value):
 def plan_log(tx, alert, log_kind):
     """和养殖公司的规划同一个事务（保存点内）：给这条处理记录对应的保险接收人排队，返回新排的行数。"""
     purpose = PURPOSE_BY_LOG.get(log_kind)
-    if alert.get("kind") != "WATER" or purpose is None:
+    if alert.get("kind") not in KINDS or purpose is None:
         return 0
     # 保存点：保险这边出错（函数缺失…）只回滚这一步，不拖垮养殖公司的规划；
     # 序列化冲突、死锁照样抛出，由整个事务重试
@@ -81,22 +83,47 @@ def _place(parts, limit=PLACE_LIMIT):
     return "·".join([*heads, pond])
 
 
+def _titles(alert, name, level):
+    """三种提醒的标题。塘口照旧按指标名；地块写“土壤预警”；天气写“基地名 灾害标题”（不写单元名）。"""
+    kind = alert.get("kind") or "WATER"
+    if kind == "WEATHER":
+        label = alert_view.type_label("WEATHER", None, alert.get("hazard"))  # 暴雨预警
+        hazard = label.removesuffix("预警")
+        base = alert.get("station_name")
+        return {
+            "OPEN": alert_view.with_base(base, f"{hazard}{level}预警"),
+            "ESCALATE": alert_view.with_base(base, f"{label}升级为严重"),
+            "RECOVER": alert_view.with_base(base, f"{label}已解除"),
+        }
+    if alert.get("unit_type") == "FIELD":
+        label = alert_view.SOIL_TITLE  # 土壤预警
+        soil = label.removesuffix("预警")
+        return {"OPEN": f"{soil}{level}预警", "ESCALATE": f"{label}升级为严重", "RECOVER": f"{label}已解除"}
+    return {"OPEN": f"{name}{level}预警", "ESCALATE": f"{name}升级为严重", "RECOVER": f"{name}已恢复正常"}
+
+
 def build_message(row):
-    """reserve 的返回 → 提醒内容（不带阈值、不带人名；位置是 公司·基地·塘名）。纯函数。"""
+    """reserve 的返回 → 提醒内容（不带阈值、不带人名）。纯函数。
+    位置：塘口和地块是 公司·基地·单元名；基地天气预警是 公司·基地·全基地。
+    塘口水质预警的 reserve 返回不带 kind / unit_type，按塘口写（地块由 _deliver_one 补上 unit_type）。"""
     alert, purpose = row["alert"], row["purpose"]
     meta = alert_settings._metric_lookup().get(alert.get("metric_code"), {})
     name = meta.get("name") or str(alert.get("metric_code"))
     level = "严重" if alert.get("severity") == "CRITICAL" else ""
-    title = {
-        "OPEN": f"{name}{level}预警",
-        "ESCALATE": f"{name}升级为严重",
-        "RECOVER": f"{name}已恢复正常",
-    }[purpose]
-    place = _place((alert.get("organization_name"), alert.get("station_name"), alert.get("unit_name")))
+    title = _titles(alert, name, level)[purpose]
+    weather = alert.get("kind") == "WEATHER"
+    pond = not weather and alert.get("unit_type") != "FIELD"
+    last = "全基地" if weather else alert.get("unit_name")
+    place = _place((alert.get("organization_name"), alert.get("station_name"), last))
     raw = alert.get("last_value")
     # jsonb 里的数值读出来是 float：转成字符串再交给 Decimal，避免 3.2 变成一长串二进制尾数
     number = alert_settings._num(str(raw)) if raw is not None else None
-    value = f"{number}{meta.get('unit') or ''}" if number is not None else "暂无读数"
+    if pond:
+        value = f"{number}{meta.get('unit') or ''}" if number is not None else "暂无读数"
+    else:
+        # 地块、天气的标题不带指标：数值前写指标名（如“土壤pH 4.4”“雨量 62mm”），“—”这类空单位不写
+        unit = alert_view.shown_unit(meta.get("unit"))
+        value = f"{name} {number}{unit}" if number is not None else "暂无读数"
     if purpose == "RECOVER" and alert.get("recovered_at"):
         when = alert["recovered_at"]
     elif purpose == "ESCALATE":
@@ -144,18 +171,28 @@ def _send(channel, row, delivery_id):
     return channel.send_to(row["to"], message, page=message["page"])
 
 
+def _reserve(tx, delivery_id, config):
+    """reserve；塘口 / 地块的水质类预警 reserve 不返回单元类型：
+    同一事务里补上 unit_type（地块写“土壤预警”）。"""
+    found = tx.one("SELECT farm.insurer_alert_reserve(%s,%s,%s,%s) AS r", (delivery_id, *config))
+    row = (found or {}).get("r")
+    alert = (row or {}).get("alert")
+    if alert and alert.get("kind") is None and alert.get("unit_id"):
+        unit = tx.one(
+            "SELECT unit_type FROM farm.production_units WHERE organization_id=%s AND unit_id=%s",
+            (tx.org, alert["unit_id"]),
+        )
+        alert["unit_type"] = (unit or {}).get("unit_type")
+    return row
+
+
 def _deliver_one(service, actor, org, delivery_id, channels):
     """一条：公司级事务里 reserve → 事务外发送 → 公司级事务里 finish。
     返回 sent / failed / skipped 或 None。"""
     mini, oa = channels.get("MINIAPP"), channels.get("WECHAT_OA")
     # 通道没配置（或本机演练通道没有这些属性）传 NULL：reserve 记 SKIPPED / NOT_CONFIGURED，不扣额度
     config = (getattr(mini, "appid", None), getattr(oa, "appid", None), getattr(mini, "template_id", None))
-    row = service.run(
-        actor,
-        org,
-        lambda tx: tx.one("SELECT farm.insurer_alert_reserve(%s,%s,%s,%s) AS r", (delivery_id, *config)),
-    )
-    row = (row or {}).get("r")
+    row = service.run(actor, org, lambda tx: _reserve(tx, delivery_id, config))
     if not row:
         return None  # 已被别的进程取走、已发或已跳过
     if row.get("skipped"):

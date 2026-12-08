@@ -62,12 +62,18 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
                 elif name == "filename" and value["type"] == "string":
                     # 病原图片：文件名白名单（pathogen_guide.media_path 同一规则）
                     segment = "[a-z0-9-]{1,64}[.]webp"
+                elif name == "day" and value.get("format") == "date":
+                    # 按塘×天确认（pond-board …/days/{day}/confirm）：北京时间日期 YYYY-MM-DD
+                    segment = "[0-9]{4}-[0-9]{2}-[0-9]{2}"
+                elif name == "code" and value["type"] == "string":
+                    # 小程序确认登录电脑后台的短码（迁移 017，8 位字母数字）
+                    segment = "[A-Za-z0-9]{8}"
                 else:
                     assert name == "token" and value["type"] == "string"
                     segment = "[0-9a-f]{2,4096}[.][0-9a-f]{64}"
                 pattern = pattern.replace("{" + name + "}", segment)
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 271
+    assert len(expected) == 374
     assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text

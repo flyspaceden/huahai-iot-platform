@@ -147,7 +147,7 @@ class Store:
 
     def __init__(
         self, context, water=None, weather=None, alerts=(), records=(), photos=(), profiles=(), soil=None,
-        labs=None,
+        labs=None, planting=(),
     ):
         self.context = context
         # 地块的土壤读数与塘口的水质读数走同一个读数函数，按单元编号放在一起
@@ -158,6 +158,7 @@ class Store:
         self.photos = list(photos)
         self.profiles = list(profiles)
         self.labs = labs or {}  # 地块 → 化验样本（lab() 造），三期 Task 8
+        self.planting = list(planting)  # 种植记录行（四期 Task 10），带 voided 标记
         self.calls = []
 
     # 化验单可见性（quality_reports.lab_visibility_sql）用到的成员信息：任务身份看得到全公司
@@ -201,7 +202,14 @@ class Store:
             return sorted(rows, key=lambda r: (r["observed_at_ms"], r["event_id"]))
         if "FROM farm.alerts" in sql:
             assert "handled_by" not in sql and "note" not in sql
+            # 四期：同时取本基地的天气预警（不挂单元，按基地取）
+            assert "kind='WEATHER' AND a.station_id=" in sql and STATION in params
             return [dict(a) for a in self.alerts]
+        if "FROM farm.planting_records" in sql:
+            assert "voided_at IS NULL" in sql  # 作废的由查询排除
+            units = set(params[1])
+            return [{k: v for k, v in r.items() if k != "voided"} for r in self.planting
+                    if not r.get("voided") and r["unit_id"] in units]
         if "FROM farm.production_units" in sql:
             return [p for p in self.profiles if "area_value" in p]
         if "FROM farm.production_events" in sql:
@@ -221,7 +229,7 @@ def test_snapshot_from_one_pond_and_a_weather_station():
         alerts=[ALERT_HANDLED],
     )
     p = extract(tx, JOB)
-    assert p["schema"] == "ai-report-facts-v2" and p["units"][0]["alias"] == "塘口A"
+    assert p["schema"] == "ai-report-facts-v3" and p["units"][0]["alias"] == "塘口A"
     assert p["water"]["units"][0]["do"]["min"] == "2.6"
     assert p["weather"]["hazards"][0] == {
         "day": "2026-11-23",
@@ -292,6 +300,8 @@ def test_snapshot_details_follow_contract_b():
     assert item == {
         "opened_at": "2026-11-24 03:10",
         "unit": "1号塘",
+        "key": "u1",
+        "type": "水质预警",
         "text": "溶解氧偏低 2.6 mg/L",
         "severity": "预警",
         "handled_at": "2026-11-24 03:30",
@@ -459,6 +469,8 @@ def test_device_and_critical_alerts_are_formatted():
     assert p["alerts"]["items"][1] == {
         "opened_at": "2026-11-24 03:10",
         "unit": "1号塘",
+        "key": "u1",
+        "type": "设备离线",
         "text": "设备离线",
         "severity": "严重",
         "handled_at": None,
@@ -828,16 +840,16 @@ def test_snapshot_includes_fields_and_skips_drought_without_soil_profile():
     p = extract(Store(context=ctx, water={POND: do_rows()},
                       soil={"f-a": soil_rows(vwc="17.0"), "f-b": soil_rows(vwc="17.0")},
                       weather=weather_rows(tmin_on={"2026-12-11": "4.6"})), JOB)
-    assert p["schema"] == "ai-report-facts-v2"
+    assert p["schema"] == "ai-report-facts-v3"
     assert [u["type"] for u in p["units"]] == ["POND", "FIELD", "FIELD"]
     a, b = p["soil"]["units"]
     assert a["drought"]["days"]["轻旱"] > 0 and b["drought"] is None
     assert {h["label"] for h in p["weather"]["hazards"]} >= {"达到荔枝寒害临界温度", "达到龙眼寒害临界温度"}
-    assert p["field_notes"] == ["地块预警尚未开通"]
-    # 地块：代称地块A/B、品种放作物名、土壤四项（换算氮磷钾不进）、pH 档位、灰底降雨日、预警格不写次数
+    assert "field_notes" not in p
+    # 地块：代称地块A/B、品种放作物名、土壤四项（换算氮磷钾不进）、pH 档位、灰底降雨日、预警格照实写次数
     assert [u["alias"] for u in p["units"]] == ["塘口A", "地块A", "地块B"]
     assert p["units"][1]["species"] == "荔枝" and p["units"][1]["devices"] == "土壤探头 1、气象站（共用）"
-    assert p["units"][1]["alerts"] is None and p["units"][0]["alerts"] == 0
+    assert p["units"][1]["alerts"] == 0 and p["units"][0]["alerts"] == 0
     assert a["ph"] == {"mean": "5.8", "min": "5.8", "max": "5.8", "band": "无酸化或碱化"}
     assert a["ec"]["mean"] == "0.42"
     assert (a["drought"]["texture"], a["drought"]["capacity"]) == ("壤土", "32.0")
@@ -911,3 +923,104 @@ def test_documents_without_readings_still_reports_lab_values_and_no_probe_gaps()
     p = extract(Store(context=ctx, soil=SOIL_ROWS, labs={}, weather=weather_rows()), JOB)
     assert [u["nutrients"] for u in p["soil"]["units"]] == [None, None]
     assert not any(c["id"].startswith("no_soil") for c in conclusions(p))
+
+
+# ---------- 地块土壤预警、基地天气预警、种植记录（四期 Task 10） ----------
+
+FIELD_A = "00000000-0000-4000-8000-0000000000f1"
+CTX_POND_FIELD = dict(CTX_ALL, units=[POND_UNIT, field_unit(FIELD_A, crop="lychee", texture="LOAM",
+                                                             capacity="32.0")])
+SOIL_ALERT = dict(ALERT_HANDLED, event_id="s1", unit_id=FIELD_A, metric_code=41302,
+                  peak_value=Decimal("14.2"), last_value=Decimal("15.0"),
+                  threshold_text="低于 16 %VWC（中旱，参照 GB/T 32136-2015）", measures=["IRRIGATE"])
+RAIN_ALERT = dict(ALERT_HANDLED, event_id="w1", unit_id=None, kind="WEATHER", hazard="RAIN",
+                  metric_code=41117, peak_value=Decimal("63.5"), last_value=Decimal("63.5"),
+                  threshold_text="近 24 小时雨量 ≥ 50 mm（暴雨，参照 GB/T 28592-2012）",
+                  handled_at=None, measures=None)
+WIND_ALERT = dict(RAIN_ALERT, event_id="w2", hazard="WIND", metric_code=41104, severity="CRITICAL",
+                  threshold_text="瞬时风速 ≥ 24.5 m/s（参照 10 级，GB/T 28591-2012）")
+
+
+def planting(day, kind, *, note=None, name=None, amount=None, voided=False, unit=FIELD_A):
+    return {"unit_id": unit, "record_type": kind, "occurred_at": datetime.fromisoformat(day + "T08:30+08:00"),
+            "note": note, "material_name": name, "material_amount": amount, "voided": voided}
+
+
+def report_scene(categories):
+    ctx = dict(CTX_POND_FIELD, categories=sorted(categories))
+    return Store(context=ctx, water={POND: do_rows()}, soil={FIELD_A: soil_rows()},
+                 weather=weather_rows(), alerts=[ALERT_HANDLED, SOIL_ALERT, RAIN_ALERT, WIND_ALERT],
+                 planting=[planting("2026-12-03", "FERTILIZE", note="树盘施肥", name="复合肥",
+                                    amount="25 公斤"),
+                           planting("2026-11-20", "IRRIGATE"),
+                           planting("2026-12-05", "PATROL", note="记错了", voided=True)])
+
+
+def test_facts_include_field_and_weather_alerts_and_planting():
+    p = extract(report_scene({"ALERTS", "RECORDS", "READINGS", "WEATHER"}), JOB)
+    assert p["schema"] == "ai-report-facts-v3"
+    items = p["alerts"]["items"]
+    texts = [i["text"] for i in items]
+    assert any("暴雨" in t for t in texts) and any(i["unit"] == "全基地" for i in items)
+    assert "field_notes" not in p
+    soil = next(i for i in items if i["key"] == "f1")
+    assert soil["type"] == "土壤预警" and soil["text"] == "土壤湿度偏低 14.2 %VWC"
+    assert soil["measures"] == ["灌溉"]
+    rain = next(i for i in items if i["type"] == "暴雨预警")
+    # 天气预警：写“全基地”、不挂单元，说明去掉标准号；从不写成设备离线
+    assert rain == {"opened_at": "2026-11-24 03:10", "unit": "全基地", "key": None, "type": "暴雨预警",
+                    "text": "暴雨：近 24 小时雨量 ≥ 50 mm", "severity": "预警", "handled_at": None,
+                    "measures": []}
+    wind = next(i for i in items if i["type"] == "大风预警")
+    assert wind["text"] == "大风：瞬时风速 ≥ 24.5 m/s（参照 10 级）" and wind["severity"] == "严重"
+    assert not any("设备" in i["text"] for i in items if i["key"] != "u1")
+    assert p["alerts"]["total"] == 4
+    # 一览表：地块的本期预警数照实写（天气预警不计入任何单元）
+    assert [u["alerts"] for u in p["units"]] == [1, 1]
+    assert p["planting"]["counts"] == {"施肥": 1, "灌溉": 1}
+    assert all(i["type"] != "巡园" for i in p["planting"]["items"])  # 作废的巡园不进报告
+    assert p["planting"]["items"][0] == {"day": "2026-12-03", "unit": "f1", "type": "施肥",
+                                         "note": "树盘施肥", "material": "复合肥 25 公斤"}
+    assert p["planting"]["items"][1]["material"] is None and p["planting"]["omitted"] == 0
+    text = json.dumps(p["alerts"], ensure_ascii=False)
+    assert "WEATHER" not in text and "RAIN" not in text and "hazard" not in text
+
+
+def test_no_alerts_category_no_weather_alerts_and_no_records_no_planting():
+    tx = report_scene({"RECORDS", "READINGS", "WEATHER"})
+    p = extract(tx, JOB)
+    assert "alerts" not in p and not any("farm.alerts" in sql for sql in tx.calls)
+    assert "planting" in p
+    tx = report_scene({"ALERTS", "READINGS", "WEATHER"})
+    p = extract(tx, JOB)
+    assert "planting" not in p and not any("planting_records" in sql for sql in tx.calls)
+    # 基地没有地块：不出种植记录
+    p = extract(Store(context=CTX_ALL, water={POND: do_rows()}, weather=weather_rows()), JOB)
+    assert "planting" not in p
+
+
+def test_planting_items_capped_at_30_newest_first():
+    rows = [planting((START + timedelta(days=i % 30)).isoformat(), "IRRIGATE") for i in range(32)]
+    tx = report_scene({"RECORDS", "READINGS"})
+    tx.planting = sorted(rows, key=lambda r: r["occurred_at"], reverse=True)  # 查询已按时间新的在前
+    p = extract(tx, JOB)
+    assert len(p["planting"]["items"]) == 30 and p["planting"]["omitted"] == 2
+    assert p["planting"]["counts"] == {"灌溉": 32} and p["planting"]["items"][0]["day"] == "2026-12-16"
+
+
+def test_weather_alert_text_names_the_hazard_once():
+    from decimal import Decimal as D
+
+    from huahai_iot_farm.ai_report_facts import _alert_text
+    from huahai_iot_farm.weather_alert_rules import hazard_text
+
+    def text(hazard, severity="WARNING", lines=None):
+        row = {"kind": "WEATHER", "hazard": hazard, "threshold_text": hazard_text(hazard, severity, lines)}
+        return _alert_text(row, {})
+
+    assert text("RAIN") == "暴雨：近 24 小时雨量 ≥ 50 mm"
+    assert text("RAIN", "CRITICAL") == "暴雨：近 24 小时雨量 ≥ 100 mm（大暴雨）"
+    assert text("HEAT") == "高温：气温 ≥ 35 ℃"
+    lines = {"lychee": D("5.0"), "longan": D("5.0")}
+    assert text("COLD", lines=lines) == "低温：气温 ≤ 5.0 ℃，达到荔枝、龙眼寒害临界温度"
+    assert text("COLD", "CRITICAL") == "低温：气温低于 0.0 ℃，圣女果中霜冻"

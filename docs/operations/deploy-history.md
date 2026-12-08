@@ -71,6 +71,15 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 **以后要回退 090，必须先回退 094–099**（`docs/DEPLOYMENT.md` 18.6）。
 小程序回滚：重新上传 `0.6.13-rc.20261207`（提交 `7e3cf19`）为开发版。再往前回退见下面各节。
 
+## 待发布（未上线，只是说明）
+
+- **承保基地第 4 期：地块土壤预警、基地天气预警、种植记录**（平台分支 `claude/insurer-phase45-plans-20261208`，小程序分支 `claude/mini-field-alerts-records-20261208`）：本机验收见
+  `docs/plans/INSURER_FIELD_ALERTS_RECORDS_PHASE4_ACCEPTANCE_20261208.md`。尚未合并、未执行迁移、未改线上 nginx、未发布、未上传小程序；每一步都要用户单独同意。
+  上线顺序：执行迁移 100 → 101；两层 nginx 的 farm 白名单各加 3 条（种植记录，见 `deploy/farm/nginx-farm-route-map.conf.example`），admin 白名单不加；发后端；发网页；最后上传小程序（必须在后端之后）。
+  回退：先回代码，再 101 → 100 down；两层 nginx 新加的 3 条种植记录路由可以留着，旧代码对这些路径返回 404。上线后实际结果按“追加规则”另记，并删掉本条。
+- **承保基地第 5 期：公司大屏选地块显示地块画面**（同一平台分支）：本机验收见 `docs/plans/INSURER_COMPANY_SCREEN_FIELD_PHASE5_ACCEPTANCE_20261208.md`。
+  待发布：本期不加迁移、不改 nginx，只发后端和网页（须与第 4 期一起或在其后）；后端和网页必须一起发。尚未合并、未发布，每一步都要用户单独同意。
+
 ## 历史索引（按时间倒序）
 
 “迁移”一列：`—` 表示无迁移；“nginx”一列指路由白名单 / 站点配置是否改动；“网页入口”写发布后的入口文件，`不变` 表示未动网页；“小程序”只写当次上传的开发版。

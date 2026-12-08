@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import alert_cases, alert_settings, insurer_notify
+from . import alert_cases, alert_settings, alert_view, insurer_notify
 from .alert_cases import CANCELLED
 from .alert_channels import (
     CHANNELS,
@@ -74,13 +74,39 @@ def _alert_rows(tx, alert_ids):
     return {str(r["alert_id"]): r for r in rows}
 
 
+def _base_units(tx, alert):
+    """基地天气预警的单元：这个基地里在用的塘和地块。"""
+    return [
+        str(r["unit_id"])
+        for r in tx.all(
+            "SELECT unit_id FROM farm.production_units WHERE organization_id=%s AND station_id=%s"
+            " AND status='ACTIVE' ORDER BY unit_id",
+            (tx.org, alert["station_id"]),
+        )
+    ]
+
+
+def _weather_managers(tx, alert):
+    """基地天气预警没人负责时的公司负责人：对这个基地任一在用单元有权限的（最高负责人始终在内）。"""
+    found = alert_settings._fallback_managers_many(tx, _base_units(tx, alert))
+    people = [u for unit in found.values() for u in unit]
+    return list(dict.fromkeys(people)) or list(dict.fromkeys(alert_settings._managers(tx)))
+
+
 def _recipients(tx, alert):
+    if alert["kind"] == "WEATHER":
+        # 四期：这个基地所有在用单元的接收人（手动 ∪ 负责人）去重；一个都没有时发给管理者
+        sets = alert_settings._recipient_sets(tx, _base_units(tx, alert))
+        people = [u for found in sets.values() for u in (*found["responsible"], *found["manual"])]
+        return list(dict.fromkeys(people)) or _weather_managers(tx, alert)
     if alert["unit_id"] is None:
         return list(dict.fromkeys(alert_settings._managers(tx)))
     return list(alert_settings.resolve_recipients(tx, alert["unit_id"]))
 
 
 def _managers(tx, alert):
+    if alert["kind"] == "WEATHER":
+        return _weather_managers(tx, alert)
     if alert["unit_id"] is None:
         return list(dict.fromkeys(alert_settings._managers(tx)))
     return alert_settings._fallback_managers(tx, alert["unit_id"])
@@ -248,22 +274,50 @@ def _state_text(alert):
     }.get(state, "")
 
 
+def _weather_title(alert, purpose, level, seq):
+    """基地天气预警的标题：基地名 + 灾害标题（type_label），如“东平基地 暴雨预警”；不写单元名。"""
+    label = alert_view.type_label("WEATHER", None, alert.get("hazard"))  # 暴雨预警
+    hazard = label.removesuffix("预警")  # 暴雨
+    core = {
+        "OPEN": f"{hazard}{level}预警",
+        "ESCALATE": f"{label}升级为严重",
+        "REMIND": f"{hazard}严重预警无人处理·第{seq}次提醒",
+        "MANAGER": f"{hazard}严重预警30分钟无人处理",
+        "RECOVER": f"{label}已解除",
+    }[purpose]
+    return alert_view.with_base(alert.get("station_name"), core)
+
+
 def build_message(alert, purpose, seq=1):
     metrics = alert_settings._metric_lookup()
     device = alert["kind"] == "DEVICE"
+    weather = alert["kind"] == "WEATHER"
+    # 地块土壤预警和基地天气预警：数值后不写“—”这类空单位，说明文字自带括号，用逗号接（塘口照旧）
+    plain = weather or alert.get("unit_type") == "FIELD"
     meta = metrics.get(alert["metric_code"], {})
     name = "设备" if device else (meta.get("name") or str(alert["metric_code"]))
     level = "严重" if alert["severity"] == "CRITICAL" else ""
-    title = {
-        "OPEN": "设备离线" if device else f"{name}{level}预警",
-        "ESCALATE": f"{name}升级为严重",
-        "REMIND": f"{name}严重预警无人处理·第{seq}次提醒",
-        "MANAGER": f"{name}严重预警30分钟无人处理",
-        "RECOVER": "设备已恢复数据" if device else f"{name}已恢复正常",
-    }[purpose]
-    place = "·".join(p for p in (alert.get("station_name"), alert.get("unit_name")) if p) or "未命名塘"
+    if weather:
+        title = _weather_title(alert, purpose, level, seq)
+    else:
+        title = {
+            "OPEN": "设备离线" if device else f"{name}{level}预警",
+            "ESCALATE": f"{name}升级为严重",
+            "REMIND": f"{name}严重预警无人处理·第{seq}次提醒",
+            "MANAGER": f"{name}严重预警30分钟无人处理",
+            "RECOVER": "设备已恢复数据" if device else f"{name}已恢复正常",
+        }[purpose]
+    if weather:
+        place = "·".join(p for p in (alert.get("station_name"), "全基地") if p)
+    else:
+        place = "·".join(p for p in (alert.get("station_name"), alert.get("unit_name")) if p) or "未命名塘"
     if device:
         value = alert["threshold_text"] or "超过 30 分钟没有数据"
+    elif plain:
+        number = alert_settings._num(alert["last_value"])
+        value = f"{number}{alert_view.shown_unit(meta.get('unit'))}" if number is not None else "暂无读数"
+        if alert["threshold_text"]:
+            value += f"，{alert['threshold_text']}"
     else:
         number = alert_settings._num(alert["last_value"])
         value = f"{number}{meta.get('unit') or ''}" if number is not None else "暂无读数"
@@ -373,6 +427,16 @@ def _access(tx, alert):
         tx.require(READ)
         if alert["unit_id"] is not None:
             tx.resource("unit", alert["unit_id"])
+        elif alert["kind"] == "WEATHER":
+            # 基地天气预警：收件人此刻仍能看这条预警（能看这个基地任一在用单元，或全公司范围）
+            visible, params = alert_cases._visible(tx)
+            seen = tx.one(
+                f"SELECT 1 AS x {alert_cases._FROM}"
+                f" WHERE a.organization_id=%s AND a.alert_id=%s AND {visible}",
+                [tx.org, alert["alert_id"], *params],
+            )
+            if not seen:
+                return "NO_ACCESS"
         elif not (tx.is_company_permission_owner() or tx.membership()["scope_mode"] == "ALL_COMPANY"):
             return "NO_ACCESS"
     except FarmError as error:
@@ -410,7 +474,7 @@ def _reserve(tx, delivery_id, channels, now):
     code = _moot(alert, d["purpose"]) or _access(tx, alert) or ("NOT_CONFIGURED" if channel is None else None)
     reason = None
     if code in CANCELLED:
-        reason = CANCELLED[code]
+        reason = alert_cases.cancel_reason(code, alert)
     elif code == "NOT_CONFIGURED":
         reason = NOT_CONFIGURED[d["channel"]]
     target = None

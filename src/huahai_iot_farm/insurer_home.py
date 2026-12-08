@@ -101,15 +101,16 @@ def _last_data(tx, units):
 
 
 def _open_alerts(tx, units):
-    """ALERTS 事务：{unit_id: 未结束的水质预警数}。"""
-    ponds = _ponds(units)
-    if not ponds:
+    """ALERTS 事务：{unit_id: 未结束的水质类预警数}（塘口水质、地块土壤；
+    基地天气预警不挂单元，不算进单元状态）。"""
+    units = _ponds(units) + _fields(units)  # 塘口和地块
+    if not units:
         return {}
     rows = tx.all(
         "SELECT unit_id, count(*) AS total FROM farm.alerts "
         "WHERE organization_id=%s AND kind='WATER' AND condition='ACTIVE' AND unit_id = ANY(%s::uuid[]) "
         "GROUP BY unit_id",
-        (tx.org, [u for u in ponds if u in set(tx.insurer_units)]),
+        (tx.org, [u for u in units if u in set(tx.insurer_units)]),
     )
     return {str(r["unit_id"]): int(r["total"]) for r in rows}
 
@@ -136,10 +137,9 @@ def install(router, ctx):
         for unit in visible:
             unit_id = str(unit["unit_id"])
             opened = unit.get("categories") or []
-            pond = unit.get("unit_type") == "POND"
             monitored = unit.get("unit_type") in ("POND", "FIELD")
-            # 预警只算塘口（地块第 4 期才有预警）
-            alerting = pond and "ALERTS" in opened and alerts.get(unit_id, 0) > 0
+            # 预警算塘口和地块（地块第 4 期起有土壤预警）
+            alerting = monitored and "ALERTS" in opened and alerts.get(unit_id, 0) > 0
             offline = None
             if monitored and "DEVICES" in opened:
                 last = _when(last_data.get(unit_id))

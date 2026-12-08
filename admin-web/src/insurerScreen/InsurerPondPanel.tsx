@@ -1,9 +1,10 @@
-// 右栏：选中塘的档案、读数和趋势、设备状态、这口塘的预警、AI 分析、报告和检测资料；
-// 选中地块时是档案（作物、面积）、土壤读数和趋势、设备状态、报告和检测资料（最上面是氮磷钾化验值卡片）、气象站实测（哪类单元出哪几块见 model.UNIT_SECTIONS）。
+// 右栏：选中塘的档案、读数和趋势、设备状态、相关预警、AI 分析、报告和检测资料；
+// 选中地块时是档案（作物、面积）、土壤读数和趋势、设备状态、相关预警（土壤预警 + 所在基地的天气预警）、种植记录、
+// 报告和检测资料（最上面是氮磷钾化验值卡片）、气象站实测（哪类单元出哪几块见 model.UNIT_SECTIONS）。
 // 每一块只在这个单元开放了对应种类时出现，没开放的种类不发请求。只读，没有任何填写、处理入口。
 import { useEffect, useState } from 'react'
 import { isGone, type Alert, type AlertDetail, type HomeUnit, type InsurerScreenApi, type SeriesPoint, type SeriesRange } from './insurerScreen.api'
-import { alertStateText, deviceTone, panelSections, unitText } from './model'
+import { alertStateText, deviceTone, insurerAlertName, panelSections, unitText } from './model'
 import { statusText } from './InsurerScope'
 import { CATEGORY_LABELS, LAB_CATEGORIES, labCategoryOf } from '../labDocumentCategory'
 import WeatherObserved from './WeatherObserved'
@@ -102,25 +103,52 @@ function Weather({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string;
   </section>
 }
 
-function PondAlerts({ api, unitId, alerts }: { api: InsurerScreenApi; unitId: string; alerts: Alert[] | null }) {
+/** “相关预警”：塘口和地块同一个中性标题（列表里同时有所在基地的天气预警，不只是这口塘 / 这块地的）；天气预警没有曲线。 */
+function UnitAlerts({ api, alerts }: { api: InsurerScreenApi; alerts: Alert[] | null }) {
   const [open, setOpen] = useState('')
-  const detail = useRead<AlertDetail>(Boolean(open), () => api.alert(unitId, open), [open])
+  const chosen = alerts?.find(alert => alert.alert_id === open)
+  // 详情按预警自己的 unit_id 读（天气预警是后端挑的跳转单元）
+  const detail = useRead<AlertDetail>(Boolean(chosen), () => api.alert(chosen!.unit_id, open), [open])
   const shown = detail.data?.alert_id === open ? detail.data : null
-  return <section className="isc-panel" aria-label="这口塘的预警">
-    <h3>这口塘的预警</h3>
+  const title = '相关预警'
+  return <section className="isc-panel" aria-label={title}>
+    <h3>{title}</h3>
     {alerts === null ? <p className="isc-muted" role="status">正在读取…</p> : !alerts.length ? <p className="isc-muted">当前没有预警。</p>
       : <ul className="isc-list">{alerts.map(alert => <li key={alert.alert_id}>
         <button type="button" className="isc-alert" aria-expanded={open === alert.alert_id} onClick={() => setOpen(prior => prior === alert.alert_id ? '' : alert.alert_id)}>
-          <b>{alert.metric_name} · {alertStateText(alert)}</b>
-          <small>开始 {when(alert.opened_at)}{alert.last_value !== null ? ` · 最新 ${alert.last_value}${alert.unit ? ` ${alert.unit}` : ''}` : ''}</small>
+          <b>{insurerAlertName(alert, false)} · {alertStateText(alert)}</b>
+          <small>开始 {when(alert.opened_at)}{alert.last_value !== null ? ` · 最新 ${alert.last_value}${unitText(alert.unit) ? ` ${unitText(alert.unit)}` : ''}` : ''}</small>
         </button>
         {open === alert.alert_id && (shown
           ? <div className="isc-alert-detail">
-            <small className="isc-muted">{shown.peak_value !== null ? `最严重 ${shown.peak_value}${shown.unit ? ` ${shown.unit}` : ''}` : ''}{shown.duration_minutes !== null ? ` · 已持续 ${shown.duration_minutes} 分钟` : ''}</small>
+            <small className="isc-muted">{shown.peak_value !== null ? `最严重 ${shown.peak_value}${unitText(shown.unit) ? ` ${unitText(shown.unit)}` : ''}` : ''}{shown.duration_minutes !== null ? ` · 已持续 ${shown.duration_minutes} 分钟` : ''}</small>
             {shown.series && <Trend points={shown.series} label={`${shown.metric_name} · 预警前后`} />}
           </div>
           : <p className="isc-muted" role="status">{detail.error ? RETRY : '正在读取…'}</p>)}
       </li>)}</ul>}
+  </section>
+}
+
+/** 地块的种植记录（只读）：类型、时间、记录人、说明、施肥打药用了什么和用量、几张照片（照片在“现场照片”那一类里看）。 */
+function PlantingRecords({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string; tick: number }) {
+  const records = useRead(true, () => api.records(unitId), [tick])
+  const planting = records.data?.planting ?? null
+  const items = planting?.items ?? []
+  return <section className="isc-panel" aria-label="种植记录">
+    <h3>种植记录</h3>
+    {records.error && <p className="isc-muted" role="status">{RETRY}</p>}
+    {!records.data ? !records.error && <p className="isc-muted" role="status">正在读取…</p>
+      : !items.length ? <p className="isc-muted">这块地还没有种植记录。</p>
+      : <ul className="isc-list">{items.map(item => {
+        const material = [item.material_name, item.material_amount].filter(Boolean).join(' ')
+        return <li key={item.record_id}>
+          <div className="isc-row"><b>{item.type_label}</b><small className="isc-muted">{when(item.occurred_at)}{item.recorder_name ? ` · ${item.recorder_name}` : ''}</small></div>
+          {material && <small className="isc-muted">用料 {material}</small>}
+          {item.note && <p>{item.note}</p>}
+          {item.photo_count > 0 && <small className="isc-muted">附 {item.photo_count} 张照片</small>}
+        </li>
+      })}</ul>}
+    {planting?.next_cursor && <small className="isc-muted">只显示最近的 20 条。</small>}
   </section>
 }
 
@@ -204,7 +232,8 @@ export default function InsurerPondPanel({ api, unit, tick, alerts }: { api: Ins
     {sections.includes('DEVICES') && (field
       ? <Devices api={api} unitId={unit.unit_id} tick={tick} empty="这个地块还没有收到过设备数据。" />
       : <Devices api={api} unitId={unit.unit_id} tick={tick} />)}
-    {sections.includes('ALERTS') && <PondAlerts api={api} unitId={unit.unit_id} alerts={alerts} />}
+    {sections.includes('ALERTS') && <UnitAlerts api={api} alerts={alerts} />}
+    {sections.includes('RECORDS') && field && <PlantingRecords api={api} unitId={unit.unit_id} tick={tick} />}
     {sections.includes('AI') && <AiAnalysis api={api} unitId={unit.unit_id} tick={tick} />}
     {sections.includes('DOCUMENTS') && <Documents api={api} unitId={unit.unit_id} tick={tick} field={field} />}
     {sections.includes('WEATHER') && <Weather api={api} unitId={unit.unit_id} tick={tick} />}

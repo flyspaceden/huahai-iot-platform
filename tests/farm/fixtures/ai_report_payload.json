@@ -1,5 +1,5 @@
 {
- "schema": "ai-report-facts-v2",
+ "schema": "ai-report-facts-v3",
  "kind": "MONTH",
  "index": 1,
  "period": {
@@ -72,7 +72,7 @@
    "area": "12 亩",
    "devices": "土壤探头 1",
    "completeness": "98.8",
-   "alerts": null
+   "alerts": 0
   },
   {
    "key": "f2",
@@ -83,7 +83,7 @@
    "area": "3.5 亩",
    "devices": "土壤探头 1",
    "completeness": "97.2",
-   "alerts": null
+   "alerts": 0
   }
  ],
  "completeness": {
@@ -1446,9 +1446,36 @@
    "unit": "1 号塘"
   }
  ],
- "field_notes": [
-  "地块预警尚未开通"
- ],
+ "planting": {
+  "counts": {
+   "施肥": 1,
+   "灌溉": 2
+  },
+  "items": [
+   {
+    "day": "2026-12-03",
+    "unit": "f1",
+    "type": "施肥",
+    "note": "树盘环施",
+    "material": "复合肥 25 公斤"
+   },
+   {
+    "day": "2026-11-28",
+    "unit": "f2",
+    "type": "灌溉",
+    "note": null,
+    "material": null
+   },
+   {
+    "day": "2026-11-20",
+    "unit": "f1",
+    "type": "灌溉",
+    "note": "滴灌 2 小时",
+    "material": null
+   }
+  ],
+  "omitted": 0
+ },
  "review": [
   "大雨 1 天（11-23，31.8 mm）",
   "瞬时最大风速参照 6 级 1 天（12-09）",

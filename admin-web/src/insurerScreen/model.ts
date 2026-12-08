@@ -18,7 +18,7 @@ const has = (unit: HomeUnit, code: string) => unit.categories.includes(code)
 
 /**
  * 承保概况三个数。online：开了“设备状态”的塘口和地块里 offline === false 的个数（又预警又离线的不算在线）；这个基地没有一个塘口或地块开“设备状态”时为 null。
- * alerting：开了“预警”且正在预警的塘数；没有一口塘开“预警”时为 null。
+ * alerting：开了“预警”且正在预警的塘口和地块数；一个都没开“预警”时为 null。
  */
 export function overview(base: Base): { units: number; online: number | null; alerting: number | null } {
   const devices = base.units.filter(unit => sectionsOf(unit.unit_type).includes('DEVICES') && has(unit, 'DEVICES'))
@@ -31,11 +31,24 @@ export function overview(base: Base): { units: number; online: number | null; al
 }
 
 /**
+ * 哪一类预警（与小程序 miniprogram/insurer/alert-state.js 的 sideOf 同一规则）：优先看接口给的 kind / unit_type；
+ * 旧接口没有这两个字段时按 place（只有天气预警有）和标题“土壤预警”推断。
+ */
+export function sideOf(alert: Partial<Pick<Alert, 'title' | 'place' | 'kind' | 'unit_type'>>): 'WEATHER' | 'FIELD' | 'POND' {
+  if (alert.kind === 'WEATHER') return 'WEATHER'
+  if (alert.kind === 'WATER' && (alert.unit_type === 'FIELD' || alert.unit_type === 'POND')) return alert.unit_type
+  if (alert.place) return 'WEATHER'
+  return alert.title === '土壤预警' ? 'FIELD' : 'POND'
+}
+
+/**
  * 预警状态的中文（与小程序 miniprogram/insurer/alert-state.js 同一规则）：只看 condition 和 handling，
  * 不用后端的 display_state（那是 OPEN / CLAIMED / HANDLED 等代码，也会透露处理过程）。
  */
-export function alertStateText(alert: Pick<Alert, 'condition' | 'handling'>): string {
-  if (alert.condition === 'ACTIVE') return alert.handling && alert.handling !== 'NONE' ? '养殖方处理中' : '进行中'
+export function alertStateText(alert: Pick<Alert, 'condition' | 'handling'> & Partial<Pick<Alert, 'title' | 'place' | 'kind' | 'unit_type'>>): string {
+  // 谁在处理（与小程序一致）：塘口“养殖方处理中”（不变）、地块土壤“种植方处理中”、基地天气只写“处理中”
+  const who = ({ WEATHER: '', FIELD: '种植方', POND: '养殖方' } as const)[sideOf(alert)]
+  if (alert.condition === 'ACTIVE') return alert.handling && alert.handling !== 'NONE' ? `${who}处理中` : '进行中'
   return alert.condition === 'RECOVERED' ? '已恢复' : '已结束'
 }
 
@@ -52,13 +65,24 @@ export function deviceTone(status: string): string {
 
 /**
  * 各类单元在右栏能出哪几块、按什么顺序（和后端 insurer_api.UNIT_CATEGORIES 同一份内容；后端那张表不含 WEATHER，因为天气对所有单元都可用，
- * 这里只在地块面板出“气象站实测”）。塘口不变；地块有土壤读数、设备、报告和检测资料（第 3 期：氮磷钾化验值 + 资料列表）、气象站实测（预警第 4 期再加）。
- * 其余类型只有档案。
+ * 这里只在地块面板出“气象站实测”）。塘口不变；地块有土壤读数、设备、预警（第 4 期：土壤预警 + 所在基地的天气预警）、
+ * 种植记录（第 4 期）、报告和检测资料（第 3 期：氮磷钾化验值 + 资料列表）、气象站实测。其余类型只有档案。
  */
-export type Section = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'DOCUMENTS' | 'WEATHER'
+export type Section = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'DOCUMENTS' | 'WEATHER'
 export const UNIT_SECTIONS: Record<string, readonly Section[]> = {
   POND: ['READINGS', 'DEVICES', 'ALERTS', 'AI', 'DOCUMENTS'],
-  FIELD: ['READINGS', 'DEVICES', 'DOCUMENTS', 'WEATHER'],
+  FIELD: ['READINGS', 'DEVICES', 'ALERTS', 'RECORDS', 'DOCUMENTS', 'WEATHER'],
+}
+
+/**
+ * 保险看到的预警标题：天气“某某基地（全基地） · 暴雨预警”；地块“地块名 · 土壤预警 · 土壤湿度”；塘口照旧“塘名 · 溶解氧”。
+ * 种类按 sideOf 认（优先 kind / unit_type，旧接口按 place 兜底）。
+ */
+export function insurerAlertName(alert: Pick<Alert, 'unit_name' | 'metric_name' | 'title' | 'place'> & Partial<Pick<Alert, 'kind' | 'unit_type'>>, withUnit = true): string {
+  const side = sideOf(alert)
+  if (side === 'WEATHER') return [alert.place, alert.title ?? '天气预警'].filter(Boolean).join(' · ')
+  const soil = side === 'FIELD'
+  return [withUnit ? alert.unit_name : '', soil ? alert.title : '', alert.metric_name].filter(Boolean).join(' · ')
 }
 const sectionsOf = (type: string): readonly Section[] => Object.hasOwn(UNIT_SECTIONS, type) ? UNIT_SECTIONS[type] : []
 /** 前面总有档案；其余按 UNIT_SECTIONS 的顺序，只留这个单元开放了的种类。 */
@@ -77,7 +101,7 @@ export interface NutrientView {
 const NUTRIENT_CODES = [['N', '氮', '碱解氮'], ['P', '磷', '有效磷'], ['K', '钾', '速效钾']] as const
 /** 依据一栏是固定文字（与小程序同一裁定）：不显示后端 basis 原值，页面上不可能出现“国家标准”。 */
 export const NUTRIENT_BASIS = '依据：全国第二次土壤普查养分分级'
-const toneOf = (grade: number | null | undefined): NutrientTone => !grade ? 'muted' : grade <= 2 ? 'ok' : grade === 3 ? 'plain' : 'warn'
+export const toneOf = (grade: number | null | undefined): NutrientTone => !grade ? 'muted' : grade <= 2 ? 'ok' : grade === 3 ? 'plain' : 'warn'
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : ''
 
 /**

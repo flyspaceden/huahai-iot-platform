@@ -1,0 +1,83 @@
+/* 公司大屏的地块画面（样稿 ②）。颜色只用大屏令牌 --sc-* / --pc-*（screen-tokens.css），不写死新颜色。 */
+.screens-shell .command-single-viewport .sf-view{display:flex;flex-direction:column;gap:var(--sp-12);flex:1;min-height:0}
+.screens-shell .sf-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sp-8) var(--sp-16);flex:none}
+.screens-shell .sf-head h2{margin:0;font-size:var(--fs-28);font-weight:var(--fw-bold);color:var(--pc-ink)}
+.screens-shell .sf-head>span{font-size:var(--fs-14);color:var(--pc-muted)}
+.screens-shell .sf-head .sf-time{margin-left:auto;font-variant-numeric:tabular-nums}
+.screens-shell .sf-badge{padding:2px var(--sp-8);border-radius:var(--r-6);background:var(--sc-warn-weak);color:var(--sc-warn-ink)!important;font-weight:var(--fw-semibold)}
+.screens-shell .sf-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--sp-16);flex:1;min-height:0}
+.screens-shell .sf-column{display:flex;flex-direction:column;gap:var(--sp-12);min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.screens-shell .sf-column>*{flex:none}
+/* 右栏只放地图和预警（用户 12-08 定：气象挪到左栏）。预警块至少留出一条本地块预警加“还有 N 条”的高度，
+   其余给地图：1440×900 下地图看得见、本地块预警不点开至少能看到一条；条目按放得下的条数显示（与塘口画面同一规则） */
+.screens-shell .command-single-viewport .sf-column>.command-map-panel{flex:1 1 0;min-height:200px}
+.screens-shell .command-single-viewport .sf-column>.command-alert-overview{flex:1 1 0;min-height:var(--command-alert-min)}
+/* 够高的屏（与 command-viewport.css 的高度分档一致，851px 起）才把预警块下限抬到 340px；
+   矮屏（1366×768、1280×800 等）保持 --command-alert-min 的 180px，一屏放下“查看全部预警与处置” */
+@media(min-width:1101px) and (min-height:851px){
+  .screens-shell .command-single-viewport .sf-column>.command-alert-overview{min-height:max(var(--command-alert-min),340px)}
+}
+.screens-shell .command-single-viewport .sf-column>.command-alert-overview>header{padding:var(--sp-4) var(--sp-16);min-height:0}
+.screens-shell .command-single-viewport .sf-column>.command-alert-overview h2>span{font-size:var(--fs-20)}
+.screens-shell .platform-command .sf-block>header{padding:var(--sp-8) var(--sp-16);min-height:40px}
+.screens-shell .platform-command .sf-block h2{margin:0;font-size:var(--fs-16)}
+.screens-shell .sf-body{padding:var(--sp-12)}
+.screens-shell .sf-tag{font-size:var(--fs-12);padding:2px var(--sp-8);border-radius:var(--r-6);background:var(--sc-accent-weak);color:var(--sc-accent-strong);font-weight:var(--fw-semibold)}
+.screens-shell .sf-tiles{display:grid;gap:var(--sp-8)}
+.screens-shell .sf-tiles--four{grid-template-columns:repeat(4,minmax(0,1fr))}
+.screens-shell .sf-tiles--three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.screens-shell .sf-tiles--weather{grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--sp-4)}
+/* 气象七项排成一行、标题栏压紧（左栏放三块读数和化验，尽量少占高度） */
+.screens-shell .sf-weather .sf-body{padding:var(--sp-4) var(--sp-8) var(--sp-8)}
+.screens-shell .platform-command .sf-weather>header{min-height:32px;padding:var(--sp-4) var(--sp-16)}
+.screens-shell .sf-tiles--weather .sf-tile{padding:2px 6px;gap:0}
+.screens-shell .sf-tiles--weather .sf-value b{font-size:var(--fs-16)}
+.screens-shell .sf-tiles--weather .sf-value{flex-wrap:wrap;column-gap:2px}
+.screens-shell .sf-tiles--weather .sf-tile>small{line-height:1.3}
+/* 名称和说明各占一行（放不下用省略号，悬停看全文）：真实雨量带“数据有中断”说明时不让气象块变高、把本地块预警挤出一屏 */
+.screens-shell .sf-tiles--weather .sf-tile>small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screens-shell .sf-tile{display:flex;flex-direction:column;gap:2px;min-width:0;padding:var(--sp-8) var(--sp-12);border-radius:var(--r-10);background:var(--pc-raised)}
+.screens-shell .sf-tile>small{font-size:var(--fs-12);color:var(--pc-muted)}
+.screens-shell .sf-value{display:flex;align-items:baseline;gap:var(--sp-4);min-width:0}
+.screens-shell .sf-value b{font-size:var(--fs-20);font-variant-numeric:tabular-nums;color:var(--pc-ink)}
+.screens-shell .sf-value small{font-size:var(--fs-12);color:var(--pc-muted)}
+.screens-shell .sf-tile.is-empty .sf-value b,.screens-shell .sf-nutrient.is-muted .sf-value b{font-size:var(--fs-16);color:var(--pc-muted)}
+.screens-shell .sf-note{font-size:var(--fs-12);color:var(--pc-muted)}
+.screens-shell .sf-note.is-stale{color:var(--sc-warn-ink)}
+.screens-shell .sf-grade{display:flex;align-items:center;gap:5px;font-size:var(--fs-13);color:var(--pc-ink)}
+.screens-shell .sf-grade i{width:8px;height:8px;border-radius:2px;flex:none;background:var(--sc-line-strong)}
+.screens-shell .sf-grade.is-none{color:var(--pc-muted)}
+/* 分级颜色：与保险大屏氮磷钾卡片相同（ok 绿 / plain 蓝 / warn 橙） */
+.screens-shell .sf-nutrient.is-ok .sf-grade i{background:var(--sc-ok)}
+.screens-shell .sf-nutrient.is-plain .sf-grade i{background:var(--sc-info)}
+.screens-shell .sf-nutrient.is-warn .sf-grade i{background:var(--sc-warn)}
+.screens-shell .sf-nutrients-meta{display:flex;justify-content:space-between;align-items:center;gap:var(--sp-8);margin-bottom:var(--sp-8)}
+.screens-shell .sf-nutrients-meta small{font-size:var(--fs-12);color:var(--pc-muted)}
+.screens-shell .sf-link{border:1px solid var(--sc-accent-strong);border-radius:var(--r-6);background:transparent;color:var(--sc-accent-strong);font-size:var(--fs-12);padding:2px var(--sp-8);cursor:pointer;flex:none}
+.screens-shell .sf-link:focus-visible{outline:2px solid var(--sc-focus);outline-offset:2px}
+.screens-shell .sf-conclusion{margin:var(--sp-8) 0 0;font-size:var(--fs-13);color:var(--pc-ink)}
+.screens-shell .sf-table-wrap{overflow-x:auto}
+.screens-shell .sf-table{width:100%;border-collapse:collapse;font-size:var(--fs-13)}
+.screens-shell .sf-table th,.screens-shell .sf-table td{padding:6px var(--sp-8);text-align:left;border-bottom:1px solid var(--pc-line);white-space:nowrap;background:transparent;color:var(--pc-ink)}
+.screens-shell .sf-table thead th{font-size:var(--fs-12);color:var(--pc-muted);font-weight:var(--fw-semibold)}
+.screens-shell .sf-table tbody th{font-weight:var(--fw-semibold);color:var(--pc-ink)}
+.screens-shell .sf-table tbody th small{margin-left:var(--sp-4);font-weight:normal;color:var(--pc-muted)}
+.screens-shell .sf-table tr.is-selected{background:var(--sc-accent-weak)}
+.screens-shell .sf-cell{display:inline-flex;align-items:center;gap:var(--sp-4);font-variant-numeric:tabular-nums}
+.screens-shell .sf-chip{font-size:var(--fs-12);padding:0 6px;border-radius:var(--r-6);background:var(--sc-neutral-weak);color:var(--pc-muted)}
+.screens-shell .sf-chip.is-ok{background:var(--sc-ok-weak);color:var(--sc-ok-ink)}
+.screens-shell .sf-chip.is-plain{background:var(--sc-accent-weak);color:var(--sc-info)}
+.screens-shell .sf-chip.is-warn{background:var(--sc-warn-weak);color:var(--sc-warn-ink)}
+.screens-shell .sf-none{color:var(--pc-muted)}
+.screens-shell .sf-more{display:block;padding:0 var(--sp-12) var(--sp-12);font-size:var(--fs-12);color:var(--pc-muted)}
+.screens-shell .sf-alert-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--sp-8)}
+.screens-shell .sf-alert-list li{padding:var(--sp-8) var(--sp-12);border-radius:var(--r-10);background:var(--pc-raised)}
+.screens-shell .sf-alert-list li[data-critical="true"]{box-shadow:inset 3px 0 0 var(--sc-crit)}
+.screens-shell .sf-alert-list p{margin:var(--sp-4) 0 0}
+.screens-shell .sf-alert-list small{color:var(--pc-muted)}
+@media (max-width:1100px){
+  .screens-shell .sf-grid{grid-template-columns:1fr}
+  .screens-shell .sf-column{overflow:visible}
+  .screens-shell .sf-tiles--four{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .screens-shell .sf-tiles--weather{grid-template-columns:repeat(4,minmax(0,1fr))}
+}

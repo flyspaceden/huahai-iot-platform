@@ -13,6 +13,8 @@ ALERT_KEYS = {
     "alert_id", "unit_id", "unit_name", "station_name", "organization_name",
     "metric_name", "unit", "severity", "condition", "handling", "display_state",
     "last_value", "peak_value", "opened_at", "recovered_at", "duration_minutes",
+    "title", "place",  # 第 4 期：标题（水质 / 土壤 / 天气）、天气预警的“某某基地（全基地）”
+    "kind", "unit_type",  # 终审：预警种类（WATER / WEATHER）和单元类型（POND / FIELD / 天气 null）
 }
 CLAIMER = "王认领人"
 
@@ -76,6 +78,7 @@ def test_alert_rows_are_whitelisted_and_water_only(ins):  # noqa: F811
         items = r.json()["data"]["items"]
         assert [i["alert_id"] for i in items] == [water]
         assert set(items[0]) == ALERT_KEYS
+        assert (items[0]["kind"], items[0]["unit_type"]) == ("WATER", "POND")
         assert items[0]["organization_name"].startswith("第四期人员")
         for word in (CLAIMER, "threshold", "claimed", "低于 4 mg/L"):
             assert word not in r.text

@@ -571,6 +571,28 @@ def test_suggestions_per_metric():
     assert s("WATER", 41999) == "现场核实后处理"
 
 
+def test_rain_suggestion_follows_base_units():
+    """暴雨建议按基地里有什么写埂：纯地块基地不出现“塘”。"""
+    s = alert_cases.suggestion
+    assert s("WEATHER", 41117, "RAIN", ("FIELD",)) == "疏通沟渠及时排水，检查棚架和田埂"
+    assert s("WEATHER", 41117, "RAIN", ("POND",)) == "疏通沟渠及时排水，检查棚架和塘埂"
+    assert s("WEATHER", 41117, "RAIN", ("POND", "FIELD")) == "疏通沟渠及时排水，检查棚架、塘埂和田埂"
+    assert s("WEATHER", 41117, "RAIN") == "疏通沟渠及时排水，检查棚架和塘埂"  # 查不到单元：照旧
+    assert "塘" not in s("WEATHER", 41117, "RAIN", ("FIELD",))
+    assert s("WEATHER", 41101, "HEAT", ("FIELD",)) == "遮阳降温，早晚补水，避开正午作业"
+
+    class Tx:
+        org = "org"
+
+        def all(self, sql, params):
+            assert "status='ACTIVE'" in sql and params == ("org", "s1")
+            return [{"unit_type": "FIELD"}]
+
+    weather = {"kind": "WEATHER", "station_id": "s1"}
+    assert alert_cases._base_unit_types(Tx(), weather) == ("FIELD",)
+    assert alert_cases._base_unit_types(Tx(), {"kind": "WATER", "station_id": "s1"}) == ()
+
+
 def test_handle_validation_and_photos(database, clients):
     u = unit(clients)
     a = make_alert(u)

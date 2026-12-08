@@ -1,12 +1,12 @@
 """地块（unit_type='FIELD'）测试帮手（二期“数据约定 E”）。
 
 三期 Task 2 先建本文件只有 make_field；二期 Task 3 补 crop=（按 crop_code 写一行 farm.field_profiles）。
-soil_probe 由二期 Task 6 加。"""
+soil_probe 由二期 Task 6 加；member_with 由四期 Task 1 加。"""
 
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from people_scene import owner
+from people_scene import new_phone, owner
 
 # 土壤探头各指标的单位（与平台指标登记一致）
 SOIL_UNITS = {41301: "℃", 41302: "%VWC", 41303: "mS/cm", 41304: "—", 41307: "mg/kg"}
@@ -39,6 +39,40 @@ def make_field(scene_or_ins, *, name="荔枝一区", station=None, crop=None):
                 (s.ids.org, unit, crop, actor),
             )
         return str(unit)
+
+
+def member_with(scene_or_ins, permissions, *, units):
+    """（四期“数据约定 E”）建一个只管 units 这几个单元、农事权限只有 permissions 这几项的成员，
+    返回他的小程序客户端（TestClient；client.member_name 是 scene.ids.members / people 里的名字）。
+    按权限建，不按职责名：先按养殖员（FARMER）建成员、范围逐个写单元（people_scene.person(..., scopes=…)），
+    再把职责默认带来的农事码逐个写成“收回”的个人调整，permissions 写成“给”的个人调整
+    （照 test_ai_report_company_postgres.member_client 的 farm.member_permission_overrides 写法）。
+    基础结构读码（BASE_FARM_CODES）与 permissions 隐含的读码保留，其余一律收回。"""
+    from huahai_iot_farm.effective_permissions import effective_farm_permissions
+    from huahai_iot_farm.permission_items import BASE_FARM_CODES, implied_farm_reads
+
+    s = getattr(scene_or_ins, "s", scene_or_ins)
+    name = f"权限成员{len(s.ids.people)}-{uuid4().hex[:4]}"
+    s.person(name, "FARMER", phone=new_phone(), scopes=[("unit", unit) for unit in units])
+    keep = set(permissions) | BASE_FARM_CODES
+    for code in permissions:
+        keep |= set(implied_farm_reads(code))
+    with owner() as c:
+        rows = c.execute("SELECT item_key FROM farm.role_default_items WHERE role_code='FARMER'").fetchall()
+        items = [r["item_key"] for r in rows]
+        defaults = effective_farm_permissions(
+            "FARMER", {}, is_owner=False, all_company=True, role_items=items
+        )
+        grants = {code: True for code in permissions} | {code: False for code in defaults - keep}
+        for code, allowed in sorted(grants.items()):
+            c.execute(
+                "INSERT INTO farm.member_permission_overrides"
+                "(organization_id,membership_id,permission_code,allowed,updated_by) VALUES(%s,%s,%s,%s,%s)",
+                (s.ids.org, s.ids.members[name], code, allowed, s.ids.people[name]),
+            )
+    client = s.client(name)
+    client.member_name = name
+    return client
 
 
 def soil_probe(ins, unit, values, *, minutes_ago=10):

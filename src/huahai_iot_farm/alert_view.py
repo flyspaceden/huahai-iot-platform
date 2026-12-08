@@ -6,11 +6,43 @@
 
 from datetime import UTC, datetime
 
-from . import alert_cases, alert_settings
+from . import alert_cases, alert_engine, alert_settings
 from .repository import fail
 
 DEVICE_TITLE = "设备离线"
 TYPE_LABELS = {"WATER": "水质预警", "DEVICE": DEVICE_TITLE}
+# 四期：地块的“水质类”预警是土壤预警；基地天气预警按灾害取标题（列表、提醒、报告共用 type_label）
+SOIL_TITLE = "土壤预警"
+HAZARD_LABELS = {"RAIN": "暴雨预警", "WIND": "大风预警", "HEAT": "高温预警", "COLD": "低温预警"}
+
+
+def type_label(kind: str, unit_type: str | None, hazard: str | None) -> str:
+    """预警标题：塘口“水质预警”、地块“土壤预警”、天气“暴雨 / 大风 / 高温 / 低温预警”、设备“设备离线”。"""
+    if kind == "WEATHER":
+        return HAZARD_LABELS.get(hazard or "", "天气预警")
+    if kind == "WATER" and unit_type == "FIELD":
+        return SOIL_TITLE
+    return TYPE_LABELS[kind]
+
+
+def shown_unit(unit) -> str:
+    """提醒文字里跟在数值后面的单位：pH 这类登记为“—”的不写。"""
+    unit = (unit or "").strip()
+    return "" if unit in alert_engine.NO_UNIT else unit
+
+
+def with_base(base, core: str, limit: int = 20) -> str:
+    """天气预警提醒标题：“基地名 灾害标题”。总长超过 limit 字时先截基地名
+    （末尾加“…”），灾害标题始终完整；放不下基地名就只写灾害标题。"""
+    base = (base or "").strip()
+    if not base:
+        return core
+    room = limit - len(core) - 1
+    if len(base) <= room:
+        return f"{base} {core}"
+    if room >= 2:
+        return f"{base[: room - 1]}… {core}"
+    return core
 
 
 def row_view(row, metrics):
@@ -27,9 +59,11 @@ def row_view(row, metrics):
         "base_name": row.get("base_name"),
         "pond_code": row.get("pond_code"),
         "pond_name": row.get("pond_name"),
+        # 单元类型（POND / FIELD / 天气预警为 null）：位置文字据此区分塘口和地块
+        "unit_type": row.get("unit_type"),
         "alert_type": row["kind"],
         "kind": row["kind"],
-        "type_label": TYPE_LABELS[row["kind"]],
+        "type_label": type_label(row["kind"], row.get("unit_type"), row.get("hazard")),
         "metric_code": row["metric_code"],
         "metric_label": name,
         "severity": row["severity"],
@@ -112,7 +146,7 @@ def center(
     live = [r["unit_id"] for r in authorized if r["status"] == "ACTIVE" and r["station_status"] == "ACTIVE"]
     found = tx.all(
         """SELECT a.*,u.station_id AS unit_station_id,st.name AS base_name,
- u.code AS pond_code,u.name AS pond_name
+ u.code AS pond_code,u.name AS pond_name,u.unit_type
  FROM farm.alerts a
  JOIN farm.production_units u ON u.organization_id=a.organization_id AND u.unit_id=a.unit_id
  LEFT JOIN iot.stations st ON st.organization_id=a.organization_id AND st.station_id=u.station_id

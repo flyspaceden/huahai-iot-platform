@@ -10,6 +10,7 @@
 //   GET  /insurer/alerts?state=open                            跨公司未结束的预警（最多 50 条）
 //   GET  /insurer/units/{unit_id}/alerts/{alert_id}            预警详情（带曲线）
 //   GET  /insurer/units/{unit_id}/ai                           AI 分析和建议
+//   GET  /insurer/units/{unit_id}/records                      记录（地块只用其中的 planting：种植记录；第 4 期）
 //   GET  /insurer/units/{unit_id}/documents                    报告和检测资料
 //   GET  /insurer/units/{unit_id}/soil-nutrients               地块最近一次土壤化验的氮磷钾（归“报告和检测资料”；第 3 期）
 //   POST /insurer/units/{unit_id}/media/{asset_id}/access      换文件凭据
@@ -63,11 +64,23 @@ export interface Device {
   probes: Array<{ name: string; metric_name: string; status: string; status_label: string; last_data_at: string | null }>
 }
 export interface Alert {
-  alert_id: string; unit_id: string; unit_name: string; station_name: string; organization_name: string
+  /** 天气预警的 unit_id 是这个基地里能看预警的单元中名字排第一的那个（只用于跳详情），unit_name 为 null。 */
+  alert_id: string; unit_id: string; unit_name: string | null; station_name: string; organization_name: string
   metric_name: string; unit: string; severity: string; condition: string; handling: string; display_state: string
   last_value: string | number | null; peak_value: string | number | null
   opened_at: string; recovered_at: string | null; duration_minutes: number | null
+  /** 第 4 期：水质预警 / 土壤预警 / 暴雨·大风·高温·低温预警；place 只有天气预警有（“某某基地（全基地）”）。 */
+  title?: string; place?: string | null
+  /** 终审：WATER / WEATHER；unit_type 塘口 POND、地块 FIELD、天气 null。旧接口没有这两个字段，页面按 place / title 推断兜底（见 model.sideOf）。 */
+  kind?: 'WATER' | 'WEATHER'; unit_type?: 'POND' | 'FIELD' | null
 }
+/** 保险看到的一条种植记录（不含作废的；不给照片，只给张数）。 */
+export interface InsurerPlanting {
+  record_id: string; type_label: string; occurred_at: string; note: string | null
+  material_name: string | null; material_amount: string | null; photo_count: number; recorder_name: string | null
+}
+/** 记录接口：地块只用 planting（cycles / daily / events 为空）；塘口 planting 为 null。 */
+export interface UnitRecords { available: boolean; planting: { items: InsurerPlanting[]; next_cursor: string | null } | null }
 export interface AlertDetail extends Alert { series: SeriesPoint[] | null }
 export interface AnalysisItem { key?: string; label?: string; unit?: string; grade?: string; value_text?: string; low_text?: string; high_text?: string; extra_text?: string }
 export interface Analysis {
@@ -160,6 +173,7 @@ export function insurerScreenApi(asInsurer?: string | null) {
     openAlerts: () => get<{ items: Alert[]; more: boolean }>('/insurer/alerts?state=open'),
     alert: (unitId: string, alertId: string) => get<Omit<AlertDetail, 'series'> & { series: RawSeriesPoint[] | null }>(`${unit(unitId)}/alerts/${enc(alertId)}`)
       .then((data): AlertDetail => ({ ...data, series: data.series === null ? null : toPoints(data.series) })),
+    records: (unitId: string) => get<UnitRecords>(`${unit(unitId)}/records`),
     ai: (unitId: string) => get<{ available: boolean; analysis: Analysis | null; advice: Advice[] }>(`${unit(unitId)}/ai`),
     documents: (unitId: string) => get<{ available: boolean; reports: Report[]; lab_documents: LabDocument[] }>(`${unit(unitId)}/documents`),
     soilNutrients: (unitId: string) => get<SoilNutrients>(`${unit(unitId)}/soil-nutrients`),
@@ -196,7 +210,7 @@ const DEMO_UNITS = [
   { unit_id: 'demo-u1', name: '3 号塘', code: 'P3', unit_type: 'POND', station: 0, categories: ALL, status: 'ALERTING' as UnitStatus, offline: true, shape: ring(113.3000, 22.1000, 0.0012, 0.0008), dissolved: '3.1' },
   { unit_id: 'demo-u2', name: '4 号塘', code: 'P4', unit_type: 'POND', station: 0, categories: ALL, status: null, offline: false, shape: ring(113.3015, 22.1000, 0.0010, 0.0008), dissolved: '6.4' },
   { unit_id: 'demo-u3', name: '5 号塘', code: 'P5', unit_type: 'POND', station: 0, categories: ['PROFILE', 'READINGS', 'DEVICES'] as Category[], status: 'OFFLINE' as UnitStatus, offline: true, shape: ring(113.3000, 22.1011, 0.0025, 0.0007), dissolved: '5.8' },
-  { unit_id: 'demo-u4', name: '荔枝一区', code: 'F1', unit_type: 'FIELD', station: 0, categories: ['PROFILE', 'READINGS', 'DEVICES', 'DOCUMENTS', 'WEATHER'] as Category[], status: null, offline: false, shape: ring(113.3030, 22.1000, 0.0010, 0.0016), dissolved: '' },
+  { unit_id: 'demo-u4', name: '荔枝一区', code: 'F1', unit_type: 'FIELD', station: 0, categories: ['PROFILE', 'READINGS', 'DEVICES', 'ALERTS', 'RECORDS', 'DOCUMENTS', 'WEATHER'] as Category[], status: null, offline: false, shape: ring(113.3030, 22.1000, 0.0010, 0.0016), dissolved: '' },
   { unit_id: 'demo-u6', name: '荔枝二区', code: 'F2', unit_type: 'FIELD', station: 0, categories: ['PROFILE'] as Category[], status: null, offline: null, shape: null, dissolved: '' },
   { unit_id: 'demo-u5', name: '1 号塘', code: 'P1', unit_type: 'POND', station: 1, categories: ['PROFILE', 'READINGS'] as Category[], status: null, offline: null, shape: null, dissolved: '7.0' },
 ]
@@ -233,7 +247,11 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
     if (path === '/insurer/alerts') return answer({ more: false, items: [{
       alert_id: 'demo-a1', unit_id: 'demo-u1', unit_name: '3 号塘', station_name: '示例基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
       severity: 'WARNING', condition: 'ACTIVE', handling: 'CLAIMED', display_state: 'CLAIMED', last_value: '3.1', peak_value: '2.8',
-      opened_at: iso(now - 2 * HOUR), recovered_at: null, duration_minutes: 120,
+      opened_at: iso(now - 2 * HOUR), recovered_at: null, duration_minutes: 120, title: '水质预警', place: null,
+    }, {
+      alert_id: 'demo-a2', unit_id: 'demo-u4', unit_name: '荔枝一区', station_name: '示例基地', organization_name: '华海公司', metric_name: '土壤湿度', unit: '%VWC',
+      severity: 'WARNING', condition: 'ACTIVE', handling: 'NONE', display_state: 'OPEN', last_value: '14.8', peak_value: '14.2',
+      opened_at: iso(now - 5 * HOUR), recovered_at: null, duration_minutes: 300, title: '土壤预警', place: null,
     }] })
     match = /^\/insurer\/units\/([^/]+)(\/.*)?$/.exec(path)
     if (!match) throw new AdminRequestError('RESOURCE_NOT_FOUND', undefined, undefined, 404)
@@ -281,7 +299,16 @@ export const demoInsurerScreenTransport: InsurerScreenTransport = {
       name: '1 号采集盒', status: u.status === 'OFFLINE' ? 'OFFLINE' : 'NORMAL', status_label: u.status === 'OFFLINE' ? '离线' : '正常', last_data_at: iso(now - (u.status === 'OFFLINE' ? 9 * HOUR : 5 * 60_000)),
       probes: [{ name: '溶氧探头', metric_name: '溶解氧', status: u.status === 'OFFLINE' ? 'OFFLINE' : 'NORMAL', status_label: u.status === 'OFFLINE' ? '离线' : '正常', last_data_at: iso(now - (u.status === 'OFFLINE' ? 9 * HOUR : 5 * 60_000)) }],
     }] : [] })
+    if (rest === '/records') return answer({ available: pond || field, planting: field ? { next_cursor: null, items: [
+      { record_id: 'demo-p1', type_label: '施肥', occurred_at: iso(now - 26 * HOUR), note: '树盘开沟施肥', material_name: '复合肥', material_amount: '25 公斤', photo_count: 2, recorder_name: '基地管理员' },
+      { record_id: 'demo-p2', type_label: '巡园', occurred_at: iso(now - 72 * HOUR), note: '叶片正常，未见虫害', material_name: null, material_amount: null, photo_count: 0, recorder_name: '基地管理员' },
+    ] } : null } satisfies UnitRecords)
     match = /^\/alerts\/([^/]+)$/.exec(rest)
+    if (match && field) return answer({
+      alert_id: 'demo-a2', unit_id: u.unit_id, unit_name: u.name, station_name: '示例基地', organization_name: '华海公司', metric_name: '土壤湿度', unit: '%VWC',
+      severity: 'WARNING', condition: 'ACTIVE', handling: 'NONE', display_state: 'OPEN', last_value: '14.8', peak_value: '14.2',
+      opened_at: iso(now - 5 * HOUR), recovered_at: null, duration_minutes: 300, title: '土壤预警', place: null, series: demoSeries('24h', 16),
+    } satisfies Omit<AlertDetail, 'series'> & { series: RawSeriesPoint[] })
     if (match) return answer({
       alert_id: 'demo-a1', unit_id: u.unit_id, unit_name: u.name, station_name: '示例基地', organization_name: '华海公司', metric_name: '溶解氧', unit: 'mg/L',
       severity: 'WARNING', condition: 'ACTIVE', handling: 'CLAIMED', display_state: 'CLAIMED', last_value: '3.1', peak_value: '2.8',
