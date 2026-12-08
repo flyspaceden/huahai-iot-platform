@@ -94,12 +94,12 @@ def test_company_wide_manager_can_list(koi_clients, report):  # noqa: F811
     assert got.status_code == 200, got.text
     body = got.json()["data"]
     assert isinstance(body["can_download"], bool)
-    [ready, pending] = _mine(body)
+    [ready, stale] = _mine(body)
     assert set(ready) == {"month", "state", "asset_id", "generated_at"}
     assert ready["month"] == "1999-11" and ready["state"] == "READY" and ready["asset_id"] == report["asset"]
     assert ready["generated_at"]
-    # 库里的 RUNNING 对外报 PENDING，不给文件
-    assert pending["month"] == "1999-10" and pending["state"] == "PENDING" and pending["asset_id"] is None
+    # 1999-10 早已过了生成期，库里还是 RUNNING 也对外报 FAILED，不给文件
+    assert stale["month"] == "1999-10" and stale["state"] == "FAILED" and stale["asset_id"] is None
     months = [item["month"] for item in body["items"]]
     assert months == sorted(months, reverse=True) and len(months) <= 36
 
@@ -220,6 +220,29 @@ def test_report_file_cannot_be_attached_to_records(database, report):  # noqa: F
     """月报文件不能挂到生产记录上（免得经记录附件露出文件编号），与 AI 报告文件同样答 409。"""
     with pytest.raises(FarmError) as caught:
         PostgresFarmRepository(database).run(
-            LOCAL_PROFILES["admin"], I["organization_id"], lambda tx: production.assert_asset(tx, report["asset"])
+            LOCAL_PROFILES["admin"], I["organization_id"],
+            lambda tx: production.assert_asset(tx, report["asset"]),
         )
     assert caught.value.status == 409
+
+
+def test_unfinished_row_of_earlier_month_reports_failed():
+    """QUEUED / RUNNING：当前应出的月份报 PENDING，更早的月份（生成任务不会再做）报 FAILED。"""
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from huahai_iot_farm.koi_monthly_api import _current_month, _item
+
+    def state(month, raw, now):
+        row = {"month": month, "state": raw, "asset_id": None, "generated_at": None}
+        return _item(row, _current_month(now))["state"]
+
+    now = datetime(2026, 12, 8, 10, tzinfo=ZoneInfo("Asia/Shanghai"))
+    assert state(date(2026, 11, 1), "QUEUED", now) == "PENDING"
+    assert state(date(2026, 11, 1), "RUNNING", now) == "PENDING"
+    assert state(date(2026, 10, 1), "QUEUED", now) == "FAILED"
+    assert state(date(2026, 10, 1), "RUNNING", now) == "FAILED"
+    # 12 月 1 日 06:00 以前 11 月还没轮到：10 月照旧 PENDING，9 月 FAILED
+    early = datetime(2026, 12, 1, 3, tzinfo=ZoneInfo("Asia/Shanghai"))
+    assert state(date(2026, 10, 1), "QUEUED", early) == "PENDING"
+    assert state(date(2026, 9, 1), "QUEUED", early) == "FAILED"

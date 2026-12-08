@@ -2,7 +2,9 @@
 
 - 列表 GET /organizations/{organization_id}/koi/monthly-reports：
   {"can_download": bool, "items": [{"month": "YYYY-MM", "state", "asset_id", "generated_at"}]}，
-  按月份倒序最多 36 条；对外四种状态 READY / EMPTY / FAILED / PENDING（库里的 QUEUED、RUNNING 都报 PENDING）；
+  按月份倒序最多 36 条；对外四种状态 READY / EMPTY / FAILED / PENDING（库里的 QUEUED、RUNNING 都报 PENDING，
+  但月份早于当前应出月份（koi_monthly_worker.due_month）的 QUEUED / RUNNING 报 FAILED：
+  生成任务只做当前应出的月，更早的月份不会再有人接着做）；
   asset_id 只在 READY 时给，generated_at 只在 READY / EMPTY 时给（北京时间）。
 - 谁能看（后端唯一判定，can_view）：公司超级管理员（tx.is_company_permission_owner()），
   或成员职责是场长 / 公司管理员（MANAGER / COMPANY_ADMIN）且范围是全公司（ALL_COMPANY）。
@@ -17,12 +19,14 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import Request
 
 from .koi_manual import is_koi
+from .koi_monthly_worker import due_month
 from .repository import FarmError, fail
 
 ORG = "/organizations/{organization_id}"
@@ -58,8 +62,15 @@ def _require_view(tx) -> None:
         fail()
 
 
-def _item(row) -> dict:
+def _current_month(now: datetime) -> date | None:
+    """当前应出的月份；本月 1 日 06:00 以前（还没轮到上个月）取再上一个月。"""
+    return due_month(now) or due_month(now - timedelta(days=1))
+
+
+def _item(row, current: date | None) -> dict:
     state = PUBLIC_STATE[row["state"]]
+    if state == "PENDING" and current is not None and row["month"] < current:
+        state = "FAILED"  # 已过了它的生成期，生成任务不会再接着做
     generated = row["generated_at"] if state in {"READY", "EMPTY"} else None
     return {
         "month": row["month"].strftime("%Y-%m"),
@@ -69,14 +80,15 @@ def _item(row) -> dict:
     }
 
 
-def list_reports(tx) -> dict:
+def list_reports(tx, now: datetime | None = None) -> dict:
     _require_view(tx)
+    current = _current_month(now or datetime.now(UTC))
     rows = tx.all(
         """SELECT month, state, asset_id, generated_at FROM farm.koi_monthly_reports
         WHERE organization_id=%s ORDER BY month DESC LIMIT %s""",
         (tx.org, LIMIT),
     )
-    return {"can_download": can_download(tx), "items": [_item(row) for row in rows]}
+    return {"can_download": can_download(tx), "items": [_item(row, current) for row in rows]}
 
 
 def authorize_asset(tx, asset: dict, *, purpose: str) -> dict:
