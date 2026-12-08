@@ -27,7 +27,7 @@ describe('结构与默认展开', () => {
     const device = adminNavGroups.find(g => g.group === '设备')!
     expect(device.sub?.group).toBe('运维工具')
     expect(device.sub?.pages).toEqual(['gateways', 'sensors', 'sensor-config', 'mqtt', 'gateway-apps', 'gateway-onboarding', 'sensor-templates'])
-    expect(adminNavGroups.find(g => g.group === '人员与公司')!.entries.map(([key]) => key)).toEqual(['organizations', 'insurers', 'crops', 'people', 'roles', 'company-settings'])
+    expect(adminNavGroups.find(g => g.group === '人员与公司')!.entries.map(([key]) => key)).toEqual(['organizations', 'insurers', 'crops', 'billing', 'people', 'roles', 'company-settings'])
     expect(adminNavGroups.find(g => g.group === '系统')!.sub).toBeUndefined()
   })
 
@@ -200,19 +200,22 @@ describe('红点上浮与权限隐藏', () => {
 
 describe('人员与公司按“我能管谁”显示（§7.2）', () => {
   const entries = () => [...nav().querySelectorAll('.admin-nav-entry')].map(node => node.getAttribute('title'))
-  const peopleGroup = ['公司', '保险公司', '作物管理', '人员', '职责设置', '公司设置', '人员（待批准 2）', '人员（待批准 1）']
+  const peopleGroup = ['公司', '保险公司', '作物管理', 'AI 用量与成本', '人员', '职责设置', '公司设置', '人员（待批准 2）', '人员（待批准 1）']
   const shown = () => entries().filter(title => title && peopleGroup.includes(title))
-  it('平台超级管理员：公司 · 保险公司 · 作物管理 · 人员 · 职责设置，没有公司设置', () => {
+  it('平台超级管理员：公司 · 保险公司 · 作物管理 · AI 用量与成本 · 人员 · 职责设置，没有公司设置', () => {
     render(<AdminSidebar page="people" platformAdmin memberAuthority={{ kind: 'NONE', pending_count: 0 }} />)
-    expect(shown()).toEqual(['公司', '保险公司', '作物管理', '人员', '职责设置'])
+    expect(shown()).toEqual(['公司', '保险公司', '作物管理', 'AI 用量与成本', '人员', '职责设置'])
     expect(adminPageAllowed('insurers', undefined, true)).toBe(true)
     expect(adminPageAllowed('crops', undefined, true)).toBe(true)
+    expect(adminPageAllowed('billing', undefined, true)).toBe(true)
   })
   it('公司超级管理员：人员（待批准 N） · 公司设置', () => {
     render(<AdminSidebar page="people" memberAuthority={{ kind: 'SUPER_ADMIN', pending_count: 2 }} badges={{ people: 2 }} />)
     expect(shown()).toEqual(['人员（待批准 2）', '公司设置'])
     expect(adminPageAllowed('insurers', undefined, false)).toBe(false)
     expect(adminPageAllowed('crops', undefined, false)).toBe(false)
+    expect(adminPageAllowed('billing', undefined, false)).toBe(false)
+    expect(within(nav()).queryByRole('link', { name: 'AI 用量与成本' })).not.toBeInTheDocument()
     expect(within(nav()).getByRole('link', { name: '人员（待批准 2）' })).toHaveTextContent('待批准 2')
   })
   it('场长：只有人员；其他职责：整个分组不显示', () => {
