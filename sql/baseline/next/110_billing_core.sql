@@ -620,7 +620,8 @@ BEGIN
              r.outcome, r.payer, count(*) AS calls, sum(r.input_tokens) AS input_tokens,
              sum(r.image_tokens) AS image_tokens, sum(r.output_tokens) AS output_tokens,
              sum(r.seconds) AS seconds, sum(r.cost_yuan) AS cost_yuan,
-             count(*) FILTER (WHERE r.cost_yuan IS NULL) AS unpriced_calls
+             -- 未登记成本：记账时模型没有任何价格（price_id 空）；导入的历史行和有价格但没用量（失败 / 未知）的不算
+             count(*) FILTER (WHERE r.price_id IS NULL AND NOT r.imported) AS unpriced_calls
       FROM billing.usage_records r
       WHERE r.occurred_at >= q.from_at AND r.occurred_at < q.to_at
         AND (q.tenant_id IS NULL OR r.tenant_id = q.tenant_id)

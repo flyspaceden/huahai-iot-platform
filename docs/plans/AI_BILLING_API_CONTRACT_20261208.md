@@ -70,6 +70,7 @@ GET  /v1/health                  → {"ok":true}   （不要令牌，不碰数�
 - 金额：数据库里用 `numeric`，单位元，成本保留 6 位小数；接口里金额以字符串传。token 单价单位是“元 / 百万 token”。没登记价格的模型照样记一行，成本为空、`priced=false`。
 - summary 的行固定按“北京时间的日 × 公司 × 功能 × 模型 × 结果 × 谁出钱”汇总：
   `{"day","tenant_id","feature_code","model_code","outcome","payer","calls","input_tokens","image_tokens","output_tokens","seconds","cost_yuan","unpriced_calls"}`，
+  `unpriced_calls` 是记账时模型没有任何登记价格（`price_id` 为空）的调用次数，不含导入的历史行；有价格但没有用量（如失败、结果不明）的调用成本也为空，但不算在内。
   最多 5000 行，超了 `truncated=true`。`unreported` 是 15 分钟前已放行却没有用量的调用：`{"day","tenant_id","feature_code","model_code","calls"}`。日期范围最多 92 天。
 - records 每页最多 200 条，按时间倒序，`before` 是上一页最后一条的 `created_at`。
 - 错误体 `{"error":{"code":"…"}}`：

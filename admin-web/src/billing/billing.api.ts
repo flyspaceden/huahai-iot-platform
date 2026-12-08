@@ -71,9 +71,15 @@ export interface UsageRecord {
   output_tokens: number | null
   payer: Payer | null
   cost_yuan: string | null
+  /** 记账时匹配到的价格；空 = 模型当时没有登记成本。 */
+  price_id?: string | null
+  /** 从历史数据导入的行（没有 price_id，但成本是真实的）。 */
+  imported?: boolean
   occurred_at: string | null
   created_at: string
 }
+/** 明细行是否“未登记成本”：只有模型没有价格、且不是导入的行才算；有价格但没用量（失败 / 结果不明）的不算。 */
+export const recordUnpriced = (row: UsageRecord) => row.cost_yuan == null && !row.price_id && !row.imported
 export interface UsageRecordsPage { items: UsageRecord[]; next_before: string | null }
 
 export interface UsageFilter { from: string; to: string; tenant_id?: string; feature?: string; model?: string }
@@ -309,6 +315,7 @@ export function createDemoBillingTransport(): BillingTransport {
     input_tokens: item.input_tokens == null ? null : Math.round(item.input_tokens / item.calls), image_tokens: null,
     output_tokens: item.output_tokens == null ? null : Math.round(item.output_tokens / item.calls),
     cost_yuan: item.cost_yuan == null ? null : formatMicro(Math.round(toMicro(item.cost_yuan) / item.calls), 6),
+    price_id: item.unpriced_calls > 0 ? null : `demo-price-${item.model_code}`, imported: false,
     occurred_at: `${item.day}T${String(9 + n).padStart(2, '0')}:${String(10 + index).padStart(2, '0')}:00+08:00`,
     created_at: `${item.day}T${String(9 + n).padStart(2, '0')}:${String(10 + index).padStart(2, '0')}:01+08:00`,
   }))).sort((a, b) => b.created_at.localeCompare(a.created_at))

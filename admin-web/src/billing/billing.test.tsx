@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import BillingPage from './BillingPage'
-import { groupUsage, setBillingTransport, usageCsv, type ModelsData, type FeaturesData, type UsageRow, type UsageSummary } from './billing.api'
+import { groupUsage, setBillingTransport, usageCsv, type ModelsData, type FeaturesData, type UsageRecord, type UsageRow, type UsageSummary } from './billing.api'
 
 const usage = (over: Partial<UsageRow>): UsageRow => ({
   day: '2026-12-07', tenant_id: 'org-1', feature_code: 'KB_RECOGNITION', model_code: 'qwen3.8-flash', outcome: 'SUCCEEDED', payer: 'TENANT',
@@ -27,12 +27,12 @@ const FEATURES: FeaturesData = {
 }
 const NAMES = new Map([['org-1', '某某水产']])
 
-function serve(summary: Partial<UsageSummary> = {}) {
+function serve(summary: Partial<UsageSummary> = {}, records: UsageRecord[] = []) {
   const read = vi.fn(async (path: string) => {
     if (path === '/billing/models') return MODELS
     if (path === '/billing/features') return FEATURES
     if (path.startsWith('/billing/usage/summary')) return { rows: ROWS, unreported: [], truncated: false, ...summary }
-    if (path.startsWith('/billing/usage/records')) return { items: [], next_before: null }
+    if (path.startsWith('/billing/usage/records')) return { items: records, next_before: null }
     throw new Error('unexpected ' + path)
   })
   const write = vi.fn(async (_path: string, _method: string, payload: Record<string, unknown>, _key: string) => ({ ...payload }))
@@ -75,6 +75,29 @@ it('shows unpriced and unreported warnings', async () => {
   expect(screen.getByText('有 1 次调用已放行但没有回报用量')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '去“模型成本”' }))
   expect(screen.getByRole('tab', { name: '模型成本' })).toHaveAttribute('aria-selected', 'true')
+})
+
+const record = (over: Partial<UsageRecord>): UsageRecord => ({
+  usage_id: 'u1', feature_code: 'KB_RECOGNITION', tenant_id: 'org-1', object_ids: ['unit-1'], model_code: 'qwen3.8-flash', outcome: 'SUCCEEDED',
+  input_tokens: 100, image_tokens: null, output_tokens: 10, payer: 'TENANT', cost_yuan: '0.000107', price_id: 'p1', imported: false,
+  occurred_at: '2026-12-07T09:00:00+08:00', created_at: '2026-12-07T09:00:01+08:00', ...over,
+})
+
+it('records tab marks only calls without a price as unpriced', async () => {
+  serve({}, [
+    record({ usage_id: 'u-failed', outcome: 'FAILED', input_tokens: null, output_tokens: null, cost_yuan: null }),
+    record({ usage_id: 'u-imported', model_code: 'qwen4-max', cost_yuan: null, price_id: null, imported: true, created_at: '2026-12-07T08:00:01+08:00' }),
+    record({ usage_id: 'u-unpriced', model_code: 'qwen4-max', cost_yuan: null, price_id: null, created_at: '2026-12-07T07:00:01+08:00' }),
+  ])
+  render(<BillingPage companyNames={NAMES} />)
+  fireEvent.click(await screen.findByRole('button', { name: '查看明细' }))
+  const table = await screen.findByRole('table', { name: '调用明细' })
+  const rows = within(table).getAllByRole('row').slice(1)
+  expect(rows).toHaveLength(3)
+  expect(within(rows[0]).queryByText('未登记成本')).not.toBeInTheDocument()
+  expect(within(rows[0]).getByText('—')).toBeInTheDocument()
+  expect(within(rows[1]).queryByText('未登记成本')).not.toBeInTheDocument()
+  expect(within(rows[2]).getByText('未登记成本')).toBeInTheDocument()
 })
 
 it('saving a model price sends tiers and shows the effective-from notice', async () => {

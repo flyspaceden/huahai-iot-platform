@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Button, ErrorState, KPI, KPIGrid, Loading, Pill, Segmented, Select, Table, TextField, Toolbar, type SelectOption, type TableColumn } from '../design'
 import {
   FEATURE_FALLBACK, GROUP_TITLE, MAX_RANGE_DAYS, OUTCOME_TEXT, billingErrorText, daySpan, fetchUsageRecords, fetchUsageSummary, formatMicro,
-  groupUsage, shanghaiDay, shiftDay, toMicro, usageCsv, usageTotals,
+  groupUsage, recordUnpriced, shanghaiDay, shiftDay, toMicro, usageCsv, usageTotals,
   type FeaturesData, type GroupMode, type ModelsData, type UsageFilter, type UsageGroupRow, type UsageLabels, type UsageRecord, type UsageSummary,
 } from './billing.api'
 
@@ -74,7 +74,7 @@ function UsageRecords({ filter, labels }: { filter: UsageFilter; labels: UsageLa
     { key: 'model_code', title: '模型', minWidth: 140, truncate: true, render: row => labels.model(row.model_code) },
     { key: 'outcome', title: '结果', width: 120, render: row => <Pill tone={row.outcome === 'SUCCEEDED' ? 'ok' : row.outcome === 'FAILED' ? 'crit' : 'warn'}>{OUTCOME_TEXT[row.outcome] ?? row.outcome}</Pill> },
     { key: 'tokens', title: '输入 / 输出 token', width: 160, align: 'right', render: row => `${tokens(row.input_tokens)} / ${tokens(row.output_tokens)}` },
-    { key: 'cost_yuan', title: '成本（元）', width: 120, align: 'right', render: row => row.cost_yuan == null ? '未登记成本' : formatMicro(toMicro(row.cost_yuan), 6) },
+    { key: 'cost_yuan', title: '成本（元）', width: 120, align: 'right', render: row => row.cost_yuan != null ? formatMicro(toMicro(row.cost_yuan), 6) : recordUnpriced(row) ? '未登记成本' : '—' },
     { key: 'ponds', title: '涉及几口塘', width: 110, align: 'right', render: row => row.object_ids?.length ?? 0 },
   ]
   return (
