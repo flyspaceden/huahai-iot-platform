@@ -299,6 +299,10 @@ def route_permission(path, method):
         if len(p) > 1 and (p[1] in {"fish", "fish-options"} or p[1].startswith("fish-")):
             # 鱼档案：看按“看记录”（photos.read）；写（管理鱼档案）在业务事务内先查公司类型（非锦鲤 409）再查权限
             return None if write else "photos.read"
+        if len(p) > 1 and p[1] == "monthly-reports" and not write:
+            # 锦鲤月度养殖报告：谁能看只由 koi_monthly_api.can_view 在业务事务内判（没权限一律 404），
+            # 这里不预检“看读数”，免得没权限的人拿到 403、或有权看报告的人被读数权挡住
+            return None
         if len(p) > 1 and p[1] == "disease-knowledge" and not write:
             # 锦鲤病害知识库：与 /knowledge 同为“看知识库”
             return "iot.knowledge.read"
