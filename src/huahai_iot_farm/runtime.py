@@ -328,6 +328,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.koi_alert_seeded", "farm.koi_daily_summaries",
             # 迁移 next/044：锦鲤鱼档案（鱼、换池与状态流水、参赛记录、照片）
             "farm.koi_fish", "farm.koi_fish_events", "farm.koi_fish_shows", "farm.koi_fish_photos",
+            # 迁移 next/102：锦鲤月度养殖报告（列表接口、文件权限、koi-routine 生成任务都读这张表）
+            "farm.koi_monthly_reports",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
