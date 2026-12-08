@@ -119,11 +119,12 @@ it('lists unregistered models with a register action', async () => {
 
 it('export builds a csv with header and one line per row', async () => {
   const labels = { company: (id: string | null) => id == null ? '平台' : NAMES.get(id) ?? id, feature: (code: string) => code, model: (code: string) => code }
-  const rows = groupUsage([...ROWS, usage({ tenant_id: 'org-2', cost_yuan: '0.000001' })], 'company', labels)
+  const rows = groupUsage([...ROWS, usage({ tenant_id: 'org-2', cost_yuan: '0.000001' }), usage({ tenant_id: 'org-3', cost_yuan: null, calls: 4, unpriced_calls: 4 })], 'company', labels)
   const lines = usageCsv(rows, '公司').split('\r\n')
-  expect(lines[0]).toBe('公司,调用次数,成功,未成功,输入 token,输出 token,成本（元）')
+  expect(lines[0]).toBe('公司,调用次数,成功,未成功,输入 token,输出 token,成本（元）,未登记成本次数')
   expect(lines).toHaveLength(rows.length + 1)
-  expect(lines).toContain('某某水产,12,12,0,200,20,0.019916')
+  expect(lines).toContain('某某水产,12,12,0,200,20,0.019916,0')
+  expect(lines).toContain('org-3,4,4,0,100,10,0.000000,4')
 
   serve()
   const created: Blob[] = []
@@ -149,4 +150,22 @@ it('shows the service message when billing is unavailable, and the truncated hin
   render(<BillingPage companyNames={NAMES} />)
   const alert = (await screen.findByText('用量读取失败')).closest('[role="alert"]')
   expect(alert).toHaveTextContent(/^用量读取失败收费服务未配置重新读取$/)
+})
+
+it('a seeded model without a price that also shows up in unregistered is listed once and 登记 opens the existing record', async () => {
+  const { read, write } = serve()
+  const realShape: ModelsData = { items: MODELS.items, unregistered: [{ model_code: 'qwen4-max', calls: 3, last_seen: '2026-12-07T10:20:00+08:00' }, ...MODELS.unregistered] }
+  const fallback = read.getMockImplementation()!
+  read.mockImplementation(async (path: string) => path === '/billing/models' ? realShape : fallback(path))
+  render(<BillingPage companyNames={NAMES} />)
+  fireEvent.click(screen.getByRole('tab', { name: '模型成本' }))
+  await screen.findByRole('cell', { name: 'qwen4-max' })
+  const section = screen.getByRole('region', { name: '出现过但没登记的模型' })
+  expect(within(section).queryByText(/qwen4-max/)).not.toBeInTheDocument()
+  expect(within(section).queryByRole('button', { name: '登记qwen4-max' })).not.toBeInTheDocument()
+  expect(within(section).getByText(/koi-rank-20261205/)).toBeInTheDocument()
+  fireEvent.click(within(rowOf('qwen4-max')).getByRole('button', { name: '改qwen4-max的价格' }))
+  const dialog = await screen.findByRole('dialog', { name: '改价格 · qwen4-max' })
+  expect(within(dialog).getByLabelText(/服务商/)).toHaveValue('bailian')
+  expect(write).not.toHaveBeenCalled()
 })

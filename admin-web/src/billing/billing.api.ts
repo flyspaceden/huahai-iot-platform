@@ -184,10 +184,10 @@ function csvCell(value: string | number): string {
   if (typeof value === 'string' && /^[=+\-@\t\r]/.test(text)) text = `'${text}`
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
-/** 当前汇总表 → CSV 文本（不带 BOM，下载时再加）。成本导出 6 位小数，和收费服务一致。 */
+/** 当前汇总表 → CSV 文本（不带 BOM，下载时再加）。成本导出 6 位小数，和收费服务一致；未登记成本的次数单列，成本里没算它们。 */
 export function usageCsv(rows: readonly UsageGroupRow[], groupTitle = '汇总项'): string {
-  const head = [groupTitle, '调用次数', '成功', '未成功', '输入 token', '输出 token', '成本（元）']
-  const lines = rows.map(row => [row.label, row.calls, row.succeeded, row.notSucceeded, row.inputTokens, row.outputTokens, plainMicro(row.costMicro)])
+  const head = [groupTitle, '调用次数', '成功', '未成功', '输入 token', '输出 token', '成本（元）', '未登记成本次数']
+  const lines = rows.map(row => [row.label, row.calls, row.succeeded, row.notSucceeded, row.inputTokens, row.outputTokens, plainMicro(row.costMicro), row.unpricedCalls])
   return [head, ...lines].map(line => line.map(csvCell).join(',')).join('\r\n')
 }
 

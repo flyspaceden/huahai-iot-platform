@@ -134,6 +134,10 @@ export default function ModelsTab({ state, onReload }: { state: Loaded<ModelsDat
   const keys = useRef(createCommandKeys(newKey))
   const { data, error } = state
   if (!data) return error ? <ErrorState title="模型读取失败" message={error} onRetry={onReload} retryLabel="重新读取" /> : <Loading label="正在读取模型…" />
+  // 收费服务的 unregistered 列出所有“用过但没有价格”的模型，其中也包括已在模型表里、只是还没填价格的；
+  // 这些已经在上面的表里显示“未登记成本”，这里只列模型表里还没有的。
+  const known = new Map(data.items.map(item => [item.model_code, item]))
+  const unregistered = data.unregistered.filter(item => !known.has(item.model_code))
   const columns: TableColumn<BillingModel>[] = [
     { key: 'model_code', title: '模型', minWidth: 180, render: row => row.display_name && row.display_name !== row.model_code
       ? <span className="billing-model"><span>{row.display_name}</span><span className="billing-muted">{row.model_code}</span></span> : row.model_code },
@@ -148,11 +152,11 @@ export default function ModelsTab({ state, onReload }: { state: Loaded<ModelsDat
       <Table columns={columns} rows={data.items} rowKey="model_code" caption="模型成本" emptyText="还没有登记模型。" />
       <section className="billing-unregistered" aria-label="出现过但没登记的模型">
         <h2 className="billing-subtitle">出现过但没登记的模型</h2>
-        {data.unregistered.length === 0 ? <EmptyState compact title="没有" description="所有调用过的模型都已登记。" />
-          : <ul className="billing-list">{data.unregistered.map(item => (
+        {unregistered.length === 0 ? <EmptyState compact title="没有" description="所有调用过的模型都已登记。" />
+          : <ul className="billing-list">{unregistered.map(item => (
             <li key={item.model_code}>
               <span>{`${item.model_code}（${item.calls.toLocaleString('en-US')} 次，最近 ${shortDay(item.last_seen)}）`}</span>
-              <Button size="sm" aria-label={`登记${item.model_code}`} onClick={() => setEditing({ code: item.model_code })}>登记</Button>
+              <Button size="sm" aria-label={`登记${item.model_code}`} onClick={() => setEditing({ code: item.model_code, model: known.get(item.model_code) })}>登记</Button>
             </li>))}</ul>}
       </section>
       {editing && <ModelDialog code={editing.code} model={editing.model} keys={keys.current} onClose={() => setEditing(null)} onUncertain={onReload}
