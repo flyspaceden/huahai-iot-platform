@@ -72,7 +72,10 @@ def _lines(fish: dict, water: dict) -> list[str]:
         lines.append(f"本月 {growth['comparable']} 条鱼有可比体长，平均长了 {growth['mean']:.1f} 厘米。")
     if scores["scored"]:
         top = scores["bands"].get("TOP10") or 0
-        lines.append(f"本月 {scores['scored']} 条鱼有评分，其中 {top} 条在“{BAND_LABEL['TOP10']} 档”。")
+        line = f"本月 {scores['scored']} 条鱼有评分"
+        if top:  # 没有一条在前 10% 档时不写“其中 0 条”
+            line += f"，其中 {top} 条在“{BAND_LABEL['TOP10']} 档”"
+        lines.append(line + "。")
     return lines[:MAX_LINES]
 
 

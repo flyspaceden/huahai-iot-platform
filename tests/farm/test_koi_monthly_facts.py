@@ -106,3 +106,10 @@ def test_month_bounds_december():
     start, end, days = month_bounds(date(2026, 12, 1))
     assert start.isoformat() == "2026-12-01T00:00:00+08:00"
     assert end.isoformat() == "2027-01-01T00:00:00+08:00" and len(days) == 31
+
+
+def test_score_line_omits_zero_top10_clause():
+    fish = copy.deepcopy(FISH)
+    fish["scores"]["bands"] = {"TOP10": 0, "TOP25": 3, "TOP50": 5, "REST": 2}
+    lines = assemble(date(2026, 11, 1), fish, WATER)["overview"]["lines"]
+    assert lines[-1] == "本月 10 条鱼有评分。"
