@@ -122,9 +122,9 @@ function Weather({ field, pending }: { field: ScreenFieldSnapshot | null; pendin
       : <div className="sf-tiles sf-tiles--weather">{weather.items.map(item => {
         const tile = observedTile(item, now)
         return <div key={item.code} className={tile.empty ? 'sf-tile is-empty' : 'sf-tile'}>
-          <small>{item.label}</small>
+          <small title={item.label}>{item.label}</small>
           <span className="sf-value"><b>{tile.value}</b>{tile.unit && <small>{tile.unit}</small>}</span>
-          {tile.note && <small className={item.state === 'STALE' ? 'sf-note is-stale' : 'sf-note'}>{tile.note}</small>}
+          {tile.note && <small className={item.state === 'STALE' ? 'sf-note is-stale' : 'sf-note'} title={tile.note}>{tile.note}</small>}
         </div>
       })}</div>}
   </Block>

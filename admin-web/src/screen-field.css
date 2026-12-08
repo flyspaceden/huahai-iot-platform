@@ -28,6 +28,8 @@
 .screens-shell .sf-tiles--weather .sf-value b{font-size:var(--fs-16)}
 .screens-shell .sf-tiles--weather .sf-value{flex-wrap:wrap;column-gap:2px}
 .screens-shell .sf-tiles--weather .sf-tile>small{line-height:1.3}
+/* 名称和说明各占一行（放不下用省略号，悬停看全文）：真实雨量带“数据有中断”说明时不让气象块变高、把本地块预警挤出一屏 */
+.screens-shell .sf-tiles--weather .sf-tile>small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .screens-shell .sf-tile{display:flex;flex-direction:column;gap:2px;min-width:0;padding:var(--sp-8) var(--sp-12);border-radius:var(--r-10);background:var(--pc-raised)}
 .screens-shell .sf-tile>small{font-size:var(--fs-12);color:var(--pc-muted)}
 .screens-shell .sf-value{display:flex;align-items:baseline;gap:var(--sp-4);min-width:0}
