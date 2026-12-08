@@ -262,6 +262,13 @@ def test_missing_lab_preflight_contract_rejects_startup(runtime):
     assert runtime.rpc == []
 
 
+def test_missing_koi_monthly_reports_rejects_startup(runtime):
+    runtime.missing_tables.add("farm.koi_monthly_reports")
+    with pytest.raises(RuntimeError, match="FARM_MIGRATION_CONTRACT_REQUIRED"):
+        build(runtime)
+    assert runtime.rpc == []
+
+
 def test_missing107_rejects_startup_before_constructing_business_service(runtime):
     runtime.missing_tables.add("farm.cycle_lifecycle_events")
     with pytest.raises(RuntimeError, match="FARM_MIGRATION_CONTRACT_REQUIRED"):

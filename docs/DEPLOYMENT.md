@@ -3754,3 +3754,93 @@ WHERE conrelid = 'farm.kb_recognition_jobs'::regclass AND conname = 'kb_recognit
 **回退**：先回代码，再回库。`rollback/093_kb_recognition_koi_down.sql` 把品种 CHECK 恢复成 6 个值、两个函数恢复成 090 原文。
 **回退闸门**：`farm.kb_recognition_jobs` 里只要有一条 `species_key = 'koi'` 的记录，回退就报“093 回退被拒绝：库里已有锦鲤识别记录”并整体回滚、数据不动——
 这些记录是训练数据，不能删。此时想下线锦鲤只需回退代码（回退到的旧代码不给锦鲤选项，093 留着无害；还在排队的锦鲤任务会被旧识别进程标为“知识库不可用”）；确需回到 093 之前只能用第 1 步的备份恢复或与负责人确认处理办法。
+
+## 19. 锦鲤月度养殖报告（迁移 102，2026-12-08，未上线）
+
+每家锦鲤公司在北京时间每月 1 日 06:00 以后自动出上个月的养殖报告 PDF（一个月只出一次、不重新生成），
+由已有的例行任务 `koi-routine`（10.19）每轮末尾调 `koi_monthly_worker.run_once` 生成；公司负责人和全公司范围的场长 / 公司管理员在小程序锦鲤首页「月度报告」里看。
+设计 `docs/plans/KOI_MONTHLY_REPORT_DESIGN_20261208.md`，计划 `docs/plans/KOI_MONTHLY_REPORT_PLAN_20261208.md`，
+本机验收 `docs/plans/KOI_MONTHLY_REPORT_ACCEPTANCE_20261208.md`。
+
+| 东西 | 位置 |
+|---|---|
+| 迁移 / 回退 | `sql/baseline/next/102_koi_monthly_reports.sql` / `sql/baseline/next/rollback/102_koi_monthly_reports_down.sql` |
+| nginx | `deploy/farm/nginx-farm-route-map.conf.example` 的一条：`GET …/organizations/{uuid}/koi/monthly-reports`（文件走已有的 `media/{uuid}/access-url` 和 `download`） |
+| 例行任务 | `deploy/farm/huahai-farm-koi-routine.service.example` + `farm-koi-routine.env.example`（单元不变，只是多做一件事） |
+| 重出某月 | `scripts/koi_monthly_report_reset.py` |
+
+本次属 **L2**（迁移、nginx）。推送、合并、执行迁移、改 nginx、上线各要用户另行同意。
+
+### 19.1 顺序
+
+**确认 → 全库备份 → 迁移 102 → nginx（边缘、中继两层）→ 发布平台代码（API 与 `koi-routine` 都重启）→ 冒烟。** 迁移必须在代码之前：
+新代码启动时核对 `farm.koi_monthly_reports`（`runtime.py` 的必需表清单，缺则 `FARM_MIGRATION_CONTRACT_REQUIRED` 启动失败，同 042 / 044 的做法）。
+
+1. 备份：同 17.2 的写法，文件名改成 `huahai_iot-before-102.dump`。
+2. 迁移（以 `huahai_owner`，命令同 17.3 的 `pgdb`）：
+
+   ```bash
+   pgdb huahai_iot < sql/baseline/next/102_koi_monthly_reports.sql
+   ```
+
+   核对：
+
+   ```sql
+   SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid='farm.koi_monthly_reports'::regclass;  -- t | t
+   SELECT pg_get_constraintdef(oid) LIKE '%KOI_MONTHLY_REPORT%' FROM pg_constraint
+    WHERE conname='media_assets_upload_purpose_check';                                                     -- t
+   SELECT has_table_privilege('huahai_farm_runtime','farm.koi_monthly_reports','DELETE');                  -- f
+   ```
+
+3. nginx：把示例里那一行照原样加进**边缘与中继两层** `nginx-farm-route-map` 的**第一个** map `$huahai_farm_route_allowed`
+   （各一次，不要放进 `$huahai_farm_admin_route_allowed`），两层分别 `nginx -t` 通过后 reload。先加白名单无害（旧代码对新路径返回 404）。
+   **漏了这一行，小程序拿不到 200，入口一直不显示。**
+4. 发布平台代码（`scripts/release/deploy.py`），确认 API 与 `huahai-farm-koi-routine` 都已重启到新 release：
+
+   ```bash
+   systemctl restart huahai-farm-koi-routine   # 发布脚本没重启它时手动重启
+   ```
+
+5. **`koi-routine` 必须能拿到私有文件目录**：PDF 写在 `HUAI_FARM_PRIVATE_STORAGE_ROOT`（单元从 `farm-common.env` 读，和 API 同一服务用户、同一目录，
+   API 才读得到文件）。没配这个变量时生成任务直接跳过（不领任务、不报错、不出报告）；目录若迁到 `/data`（10.23.2），
+   单元的 drop-in 要加 `ReadWritePaths=`（见单元示例里的注释）。
+
+### 19.2 冒烟
+
+- 上线当月不会出报告（只在每月 1 日 06:00 以后出上个月的）。上线后先确认：
+  - `journalctl -u huahai-farm-koi-routine` 里没有 `锦鲤月度报告这一轮出错` / `锦鲤月报领任务失败`；
+  - 用锦鲤公司负责人账号调 `GET /api/iot/farm/v1/organizations/{公司}/koi/monthly-reports` 得 200（`items` 为空也算对）；
+    养殖员账号得 404。
+- 下一个 1 日 06:10 以后再看：`SELECT organization_id, month, state, attempts, error FROM farm.koi_monthly_reports ORDER BY month DESC;`
+  每家锦鲤公司一行，`READY` 或 `EMPTY`；`QUEUED` 带 `error` 的是在排重试（30 分钟、1、2、4 小时，第 5 次停在 `FAILED`）。
+  用负责人账号在小程序打开一份，看中文字体是否正常（字体不嵌入，靠手机系统字体）。
+
+### 19.3 重出某月
+
+只能重置**当前应出的那个月**（北京时间本月 1 日 06:00 以后的上个月）；别的月份退出码 3、什么都不改；没有这一行退出码 1。
+必须用**平台虚拟环境的 Python** 跑（脚本要导入 `huahai_iot_farm`，系统自带的 python3 导入不了），在 `koi-routine` 单元的同一工作目录里执行，DSN 只从文件读：
+
+```bash
+cd /opt/huahai-iot-platform
+/opt/huahai-iot-platform/.venv/bin/python scripts/koi_monthly_report_reset.py \
+  --dsn-file <属主 DSN 文件> --organization <公司 uuid> --month YYYY-MM
+```
+
+重置后行回到 `QUEUED`、次数清零，下一轮 `koi-routine`（最多 10 分钟）重新生成。原文件登记改成 `FAILED`，接口不再给它；
+**旧 PDF 文件留在私有目录里不删**（文件名就是原文件编号，脚本输出里有），确认新报告已出后可手动删掉。
+
+### 19.4 回退
+
+先回代码（停用后 `koi-routine` 不再排队 / 生成月报，列表接口和下载不再读月报），nginx 那一行可留着（旧代码答 404），最后才回库：
+
+```bash
+pgdb huahai_iot < sql/baseline/next/rollback/102_koi_monthly_reports_down.sql
+```
+
+回退脚本在表里还有报告、或还有 `KOI_MONTHLY_REPORT` 文件登记时拒绝执行：确认不要这些报告时先导出备份、清掉行和文件登记（私有目录里的 PDF 一并删），再执行。
+只想停掉月报而保留数据时，只回代码即可（表留着无害）。
+
+### 19.5 已知限制
+
+- 水质曲线和统计取的是**这口池现在绑定的那一路探头**；月中换过探头的池，换之前那一路的读数不进本月报告。
+- 氨氮、亚硝酸盐、余氯在快照和 PDF 里保留 3 位小数（计划约定 B 写的是 2 位），预警读数同样按指标取位。
