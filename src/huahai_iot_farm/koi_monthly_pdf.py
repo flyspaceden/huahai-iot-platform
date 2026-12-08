@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import (
+    CondPageBreak,
     KeepTogether,
     PageBreak,
     Paragraph,
@@ -44,6 +45,7 @@ from .ai_report_pdf import (
 from .koi_disease_risk import NOTE as RISK_NOTE
 from .koi_fish import SEXES, STATUS_LABELS
 from .koi_indicators import INDICATORS
+from .koi_monthly_water import places
 from .koi_scores import BAND_LABEL
 
 TEMPLATE_VERSION = "koi-monthly-template-v1"
@@ -56,6 +58,9 @@ UNRATED = "不评级"
 DASH = "—"
 RULE = HexColor("#C9D1D6")
 MINUS = "\u2212"
+# 小标题和表放在一起：表不超过这么多行时整块不拆页；更长的表只保证小标题下面至少排得下表头和几行
+LONG_TABLE_ROWS = 20
+HEAD_ROOM = 120
 
 LEVELS = (("GREAT", "优秀"), ("OK", "正常"), ("WARN", "注意"), ("DANGER", "危险"))
 LEVEL_LABELS = dict(LEVELS)
@@ -145,15 +150,19 @@ def _section(story: _Story, index: int):
     assert number == index + 1, "章节编号错位"
 
 
-def _sub(story: _Story, text: str):
-    story.add(_p(text, SUBHEAD))
-
-
-def _rows_or_none(story: _Story, header, rows, widths):
-    if rows:
-        story.add(_table(header, rows, widths))
+def _titled(story: _Story, title: str, *body):
+    """小标题连同下面的表（或“本月没有记录”）一起排，小标题不会单独留在页底。"""
+    head = _p(title, SUBHEAD)
+    rows = sum(len(b._cellvalues) - 1 for b in body if isinstance(b, Table))
+    if rows > LONG_TABLE_ROWS:
+        # 长表整块不拆会留大片空白：只要求页底剩余空间够放小标题、表头和几行，不够就换页
+        story.add(CondPageBreak(HEAD_ROOM), head, *body)
     else:
-        story.add(_p(NO_RECORD, NOTE))
+        story.add(KeepTogether([head, *body]))
+
+
+def _rows_or_none(story: _Story, title: str, header, rows, widths):
+    _titled(story, title, _table(header, rows, widths) if rows else _p(NO_RECORD, NOTE))
 
 
 # ---------- 一、本月概况 ----------
@@ -187,7 +196,11 @@ def _overview(story: _Story, overview: dict):
 # ---------- 二、水质 ----------
 
 
-def _band_cells(band_days) -> list[str]:
+def _band_cells(item: dict) -> list[str]:
+    """四档天数；本月没有数据的写“无数据”（不写 0 0 0 0），不评级的写“不评级”。四档合并成一格时只填第一格。"""
+    if not item.get("data_days"):
+        return [NO_DATA, "", "", ""]
+    band_days = item.get("band_days")
     if band_days is None:
         return [UNRATED, "", "", ""]
     return [_n(band_days.get(code)) for code, _ in LEVELS]
@@ -216,34 +229,43 @@ def _refs(key: str) -> list[tuple[str, str]]:
 
 
 def _pond_water(story: _Story, pond: dict, days: list[str]):
-    _sub(story, f"{pond['name']}（本月有水质数据 {_n(pond.get('data_days'))} 天）")
+    title = f"{pond['name']}（本月有水质数据 {_n(pond.get('data_days'))} 天）"
     indicators = [i for i in pond.get("indicators") or [] if isinstance(i, dict)]
     if not indicators:
-        story.add(_p(NO_RECORD, NOTE))
+        _titled(story, title, _p(NO_RECORD, NOTE))
         return
     header = ["指标", "来源", "月平均", "最低", "最高", "有数据天数"] + [label for _, label in LEVELS]
     widths = [0.17, 0.08, 0.10, 0.09, 0.09, 0.11, 0.09, 0.09, 0.09, 0.09]
     rows = []
-    unrated_rows = []
+    merged_rows = []  # 四档合并成一格的行（无数据、不评级）
     for item in indicators:
-        if item.get("band_days") is None:
-            unrated_rows.append(len(rows) + 1)
+        digits = places(item.get("key"))
+        if not item.get("data_days") or item.get("band_days") is None:
+            merged_rows.append(len(rows) + 1)
         rows.append(
             [
                 _indicator_name(item),
                 SOURCE_LABELS.get(item.get("source"), _t(item.get("source"))),
-                _n(item.get("mean")),
-                _n(item.get("min")),
-                _n(item.get("max")),
+                _n(item.get("mean"), digits),
+                _n(item.get("min"), digits),
+                _n(item.get("max"), digits),
                 _n(item.get("data_days")),
             ]
-            + _band_cells(item.get("band_days"))
+            + _band_cells(item)
         )
     table = _table(header, rows, widths)
-    if unrated_rows:
-        table.setStyle(TableStyle([("SPAN", (6, r), (9, r)) for r in unrated_rows]))
-    story.add(table)
-    story.add(_p("优秀 / 正常 / 注意 / 危险四列是按日平均值判档的天数；“不评级”的指标只给数值。", NOTE))
+    if merged_rows:
+        table.setStyle(TableStyle([("SPAN", (6, r), (9, r)) for r in merged_rows]))
+    _titled(
+        story,
+        title,
+        table,
+        _p(
+            "优秀 / 正常 / 注意 / 危险四列是按日平均值判档的天数；"
+            "“无数据”是本月没有读数，“不评级”的指标只给数值。",
+            NOTE,
+        ),
+    )
 
     for item in indicators:
         if item.get("source") != "PROBE":
@@ -254,7 +276,7 @@ def _pond_water(story: _Story, pond: dict, days: list[str]):
         daily = list(item.get("daily") or [])
         if not any(v is not None for v in daily):
             continue
-        values = [None if v is None else _n(v) for v in daily]
+        values = [None if v is None else _n(v, places(item["key"])) for v in daily]
         drawings = line_charts(
             f"{pond['name']} {item['name']}",
             item.get("unit") or "",
@@ -273,13 +295,14 @@ def _pond_water(story: _Story, pond: dict, days: list[str]):
                 [
                     _t(reading.get("date")),
                     _indicator_name(item),
-                    _n(reading.get("value")),
+                    _n(reading.get("value"), places(item.get("key"))),
                     LEVEL_LABELS.get(reading.get("level"), UNRATED),
                 ]
             )
-    _sub(story, f"{pond['name']} 手工读数")
     manual.sort(key=lambda r: r[0])
-    _rows_or_none(story, ["日期", "指标", "数值", "档位"], manual, [0.22, 0.34, 0.22, 0.22])
+    _rows_or_none(
+        story, f"{pond['name']} 手工读数", ["日期", "指标", "数值", "档位"], manual, [0.22, 0.34, 0.22, 0.22]
+    )
 
 
 def _water(story: _Story, ponds: list, days: list[str]):
@@ -296,7 +319,6 @@ def _water(story: _Story, ponds: list, days: list[str]):
 
 def _alerts_risks(story: _Story, alerts: dict, risks: list):
     _section(story, 2)
-    _sub(story, f"预警（本月共 {_n(alerts['total'])} 次）")
     rows = []
     for row in alerts.get("rows") or []:
         worst = row.get("worst") or {}
@@ -312,15 +334,15 @@ def _alerts_risks(story: _Story, alerts: dict, risks: list):
         )
     _rows_or_none(
         story,
+        f"预警（本月共 {_n(alerts['total'])} 次）",
         ["池", "指标", "次数", "最严重一次的时间", "级别", "读数"],
         rows,
         [0.17, 0.17, 0.10, 0.26, 0.12, 0.18],
     )
-    _sub(story, "病害风险")
     rows = [[_t(r.get("pond")), _t(r.get("name")), _n(r.get("days"))] for r in risks or []]
     body = _table(["池", "名称", "出现天数"], rows, [0.30, 0.45, 0.25]) if rows else _p(NO_RECORD, NOTE)
-    # 表和下面的口径说明不拆到两页
-    story.add(KeepTogether([body, _p(RISK_NOTE, NOTE)]))
+    # 小标题、表和下面的口径说明不拆到两页
+    _titled(story, "病害风险", body, _p(RISK_NOTE, NOTE))
 
 
 # ---------- 四、鱼群变化 ----------
@@ -335,7 +357,6 @@ def _stock(story: _Story, stock: dict):
     )
     # 内置中文字体没有减号 U+2212（显示成方框），减号单独用 Symbol 字体画，字符本身不变
     story.add(Paragraph(escape(formula).replace(MINUS, f'<font name="Symbol">{MINUS}</font>'), BIG))
-    _sub(story, "变动明细")
     rows = [
         [
             KIND_LABELS.get(c.get("kind"), _t(c.get("kind"))),
@@ -349,11 +370,11 @@ def _stock(story: _Story, stock: dict):
     ]
     _rows_or_none(
         story,
+        "变动明细",
         ["类型", "编号", "品种", "池", "录入日期", "实际日期"],
         rows,
         [0.12, 0.13, 0.13, 0.14, 0.18, 0.30],
     )
-    _sub(story, "换池")
     rows = [
         [
             _t(m.get("code")),
@@ -367,6 +388,7 @@ def _stock(story: _Story, stock: dict):
     ]
     _rows_or_none(
         story,
+        "换池",
         ["编号", "品种", "从", "到", "录入日期", "实际日期"],
         rows,
         [0.13, 0.13, 0.14, 0.14, 0.18, 0.28],
@@ -399,18 +421,15 @@ def _growth(story: _Story, growth: dict):
     if growth.get("mean") is not None:
         line += f"，平均长了 {_len(growth['mean'])} 厘米"
     story.add(_p(line + "。", BIG))
-    _sub(story, "按品种")
     rows = [
         [_t(v.get("variety")), _n(v.get("count")), _signed(v.get("mean"), 1)]
         for v in growth.get("by_variety") or []
     ]
-    _rows_or_none(story, ["品种", "可比条数", "平均增长（厘米）"], rows, [0.40, 0.25, 0.35])
+    _rows_or_none(story, "按品种", ["品种", "可比条数", "平均增长（厘米）"], rows, [0.40, 0.25, 0.35])
     header = ["编号", "品种", "池", "月初以前体长（厘米）", "本月体长（厘米）", "增长（厘米）"]
     widths = [0.13, 0.13, 0.16, 0.22, 0.20, 0.16]
-    _sub(story, "长得最快")
-    _rows_or_none(story, header, _fish_rows(growth.get("fastest"), _len), widths)
-    _sub(story, "长得最慢")
-    _rows_or_none(story, header, _fish_rows(growth.get("slowest"), _len), widths)
+    _rows_or_none(story, "长得最快", header, _fish_rows(growth.get("fastest"), _len), widths)
+    _rows_or_none(story, "长得最慢", header, _fish_rows(growth.get("slowest"), _len), widths)
 
 
 # ---------- 六、品相 ----------
@@ -432,10 +451,8 @@ def _scores(story: _Story, scores: dict):
         story.add(_p(NO_RECORD, NOTE))
     header = ["编号", "品种", "池", "月初以前评分", "本月评分", "变化"]
     widths = [0.14, 0.14, 0.18, 0.20, 0.18, 0.16]
-    _sub(story, "进步最多")
-    _rows_or_none(story, header, _fish_rows(scores.get("improved"), _n), widths)
-    _sub(story, "退步最多")
-    _rows_or_none(story, header, _fish_rows(scores.get("declined"), _n), widths)
+    _rows_or_none(story, "进步最多", header, _fish_rows(scores.get("improved"), _n), widths)
+    _rows_or_none(story, "退步最多", header, _fish_rows(scores.get("declined"), _n), widths)
 
 
 # ---------- 七、照片和参赛 ----------
@@ -454,7 +471,6 @@ def _media(story: _Story, media: dict):
         ),
         Spacer(1, 4),
     )
-    _sub(story, "本月登记的参赛记录")
     rows = [
         [
             _t(s.get("code")),
@@ -465,7 +481,13 @@ def _media(story: _Story, media: dict):
         ]
         for s in media.get("shows") or []
     ]
-    _rows_or_none(story, ["编号", "赛事", "年份", "组别", "名次"], rows, [0.14, 0.34, 0.12, 0.20, 0.20])
+    _rows_or_none(
+        story,
+        "本月登记的参赛记录",
+        ["编号", "赛事", "年份", "组别", "名次"],
+        rows,
+        [0.14, 0.34, 0.12, 0.20, 0.20],
+    )
 
 
 # ---------- 八、数据说明 ----------

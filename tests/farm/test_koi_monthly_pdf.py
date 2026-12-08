@@ -6,8 +6,11 @@ from datetime import date, datetime, timedelta
 
 import pytest
 from pypdf import PdfReader
+from reportlab.platypus import CondPageBreak, KeepTogether, Paragraph, SimpleDocTemplate
 
-from huahai_iot_farm.koi_monthly_pdf import TEMPLATE_VERSION, TITLE, render
+from huahai_iot_farm import koi_monthly_pdf
+from huahai_iot_farm.ai_report_pdf import _Story
+from huahai_iot_farm.koi_monthly_pdf import NO_DATA, TEMPLATE_VERSION, TITLE, _band_cells, render
 
 DAYS = [(date(2026, 11, 1) + timedelta(days=i)).isoformat() for i in range(30)]
 
@@ -334,3 +337,64 @@ def test_render_failure_leaves_no_file(tmp_path):
     with pytest.raises(KeyError):
         render({}, tmp_path / "r.pdf", company_name="示例锦鲤场", generated_at=AT)
     assert not (tmp_path / "r.pdf").exists()
+
+
+def test_render_failure_after_file_created_removes_it(tmp_path, monkeypatch):
+    # 文件已建好、写了一半时排版出错：半成品要删掉，异常照常抛出
+    def broken_build(self, flowables, **kwargs):
+        self.filename.write(b"%PDF-1.4 half")
+        raise RuntimeError("排版出错")
+
+    monkeypatch.setattr(SimpleDocTemplate, "build", broken_build)
+    target = tmp_path / "r.pdf"
+    with pytest.raises(RuntimeError, match="排版出错"):
+        render(SAMPLE, target, company_name="示例锦鲤场", generated_at=AT)
+    assert not target.exists()
+
+
+def test_band_cells_say_no_data_when_indicator_has_no_data_days():
+    zeros = {"GREAT": 0, "OK": 0, "WARN": 0, "DANGER": 0}
+    assert _band_cells({"data_days": 0, "band_days": zeros}) == [NO_DATA, "", "", ""]
+    assert _band_cells({"data_days": 0, "band_days": None}) == [NO_DATA, "", "", ""]
+    assert _band_cells({"data_days": 2, "band_days": {**zeros, "GREAT": 2}}) == ["2", "0", "0", "0"]
+
+
+def test_low_concentration_indicators_show_3_places(tmp_path):
+    payload = copy.deepcopy(SAMPLE)
+    tan = payload["ponds"][0]["indicators"][2]
+    tan.update(
+        mean=0.013,
+        min=0.004,
+        max=0.025,
+        manual_readings=[{"date": "2026-11-12", "value": 0.017, "level": "GREAT"}],
+    )
+    render(payload, tmp_path / "r.pdf", company_name="示例锦鲤场", generated_at=AT)
+    text = pdf_text(tmp_path / "r.pdf")
+    assert "0.0130.0040.025" in text and "0.017" in text
+
+
+def _titles_kept_with_body(flow) -> dict[str, str]:
+    """每个小标题后面跟着什么：KEEP = 和表包在同一个 KeepTogether 里；COND = 前面有 CondPageBreak。"""
+    found = {}
+    for i, item in enumerate(flow):
+        if isinstance(item, KeepTogether) and isinstance(item._content[0], Paragraph):
+            found[item._content[0].getPlainText()] = "KEEP"
+        elif isinstance(item, Paragraph) and i and isinstance(flow[i - 1], CondPageBreak):
+            found[item.getPlainText()] = "COND"
+    return found
+
+
+def test_subtitles_stay_with_their_tables():
+    story = _Story()
+    story.sections = 3  # 鱼群变化是第四节
+    koi_monthly_pdf._stock(story, SAMPLE["stock"])
+    found = _titles_kept_with_body(story.flow)
+    assert (found["变动明细"], found["换池"]) == ("KEEP", "KEEP")
+    # 很长的表不整块挪页，改成“页底空间不够放表头和几行就换页”
+    stock = copy.deepcopy(SAMPLE["stock"])
+    stock["changes"] = stock["changes"][:1] * 30
+    story = _Story()
+    story.sections = 3  # 鱼群变化是第四节
+    koi_monthly_pdf._stock(story, stock)
+    found = _titles_kept_with_body(story.flow)
+    assert (found["变动明细"], found["换池"]) == ("COND", "KEEP")
