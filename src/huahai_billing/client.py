@@ -34,7 +34,24 @@ _BREAKER_SECONDS = 30.0
 _AUTO_FLUSH_SECONDS = 30.0
 _MAX_SPOOL_FILES = 10_000
 _STALE_SENDING_SECONDS = 300.0
+_MAX_OBJECT_IDS = 200  # 与收费服务的字段限制一致；超了服务端会整条拒收（422），用量就丢了
+_object_ids_warned = threading.Event()  # 截断提示每个进程只打一次
 _URL_PATTERN = re.compile(r"^http://127\.0\.0\.1:\d{2,5}$")
+
+
+def _limit_object_ids(object_ids: Sequence[str]) -> list[str]:
+    """转成字符串、按出现顺序去重，最多留前 200 个（超了服务端会拒收整条用量）。"""
+    unique = list(dict.fromkeys(str(item) for item in object_ids))
+    if len(unique) > _MAX_OBJECT_IDS:
+        if not _object_ids_warned.is_set():
+            _object_ids_warned.set()
+            logger.warning(
+                "billing object_ids truncated to %s (got %s); further truncations not logged",
+                _MAX_OBJECT_IDS,
+                len(unique),
+            )
+        unique = unique[:_MAX_OBJECT_IDS]
+    return unique
 
 
 @dataclass(frozen=True)
@@ -292,7 +309,7 @@ class BillingClient:
             "attempt": key.attempt,
             "seq": key.seq,
             "tenant_id": None if tenant_id is None else str(tenant_id),
-            "object_ids": [str(item) for item in object_ids],
+            "object_ids": _limit_object_ids(object_ids),
             "model": str(model),
         }
 

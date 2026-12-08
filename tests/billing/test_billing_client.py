@@ -401,3 +401,23 @@ def test_client_from_env_rejects_fifo_and_non_ascii_token(tmp_path):
     token_file.chmod(0o600)
     with pytest.raises(ValueError):
         client_from_env({"HUAI_BILLING_URL": URL, "HUAI_BILLING_TOKEN_FILE": str(token_file)})
+
+
+def test_object_ids_are_deduped_and_capped_at_200_with_one_warning(tmp_path, caplog, monkeypatch):
+    from huahai_billing import client as client_module
+
+    monkeypatch.setattr(client_module, "_object_ids_warned", threading.Event())
+    opener = Switchable()
+    c = BillingClient(base_url=URL, token=TOKEN, spool_dir=tmp_path, opener=opener, clock=FakeClock())
+    ids = ["dup", *[f"u{i}" for i in range(250)], "dup"]
+    with caplog.at_level(logging.WARNING):
+        for _ in range(2):
+            c.authorize(KEY, tenant_id="o1", object_ids=ids, model="m")
+            c.report(
+                KEY, tenant_id="o1", object_ids=ids, model="m", outcome="SUCCEEDED", usage=Usage(calls=1)
+            )
+    expected = ["dup", *[f"u{i}" for i in range(199)]]
+    assert [body["object_ids"] for body in opener.bodies("/v1/authorize")] == [expected, expected]
+    assert [body["object_ids"] for body in opener.bodies("/v1/usage")] == [expected, expected]
+    assert caplog.text.count("object_ids truncated") == 1
+
