@@ -61,6 +61,7 @@ MINUS = "\u2212"
 # 小标题和表放在一起：表不超过这么多行时整块不拆页；更长的表只保证小标题下面至少排得下表头和几行
 LONG_TABLE_ROWS = 20
 HEAD_ROOM = 120
+SCORE_HEAD_ROOM = 250
 
 LEVELS = (("GREAT", "优秀"), ("OK", "正常"), ("WARN", "注意"), ("DANGER", "危险"))
 LEVEL_LABELS = dict(LEVELS)
@@ -351,7 +352,7 @@ def _water(story: _Story, ponds: list, days: list[str]):
         if _has_water_record(pond):
             _pond_water(story, pond, days)
     if quiet:
-        story.add(_p("以下鱼池本月没有水质记录：" + "、".join(str(p["name"]) for p in quiet), LINE))
+        story.add(_p("以下鱼池本月没有水质记录：" + "、".join(str(p["name"]) for p in quiet), SUBHEAD))
 
 
 # ---------- 三、预警和病害风险 ----------
@@ -482,6 +483,8 @@ def _band_text(code) -> str:
 
 
 def _scores(story: _Story, scores: dict):
+    # 章节标题、一句话和评分档表（小标题 + 4 行）大约要 250 点：页底不够就整节换页，免得标题孤零零留在页底
+    story.add(CondPageBreak(SCORE_HEAD_ROOM))
     _section(story, 5)
     story.add(_p(f"本月 {_n(scores['scored'])} 条鱼有照片评分。", BIG))
     bands = scores.get("bands") or {}
