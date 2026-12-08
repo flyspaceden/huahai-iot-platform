@@ -991,3 +991,42 @@ git commit -m "test(billing): 第一期整条链路验证"
 ## 验证记录
 
 （实施时填写：每个任务跑过的命令、结果、截图位置。）
+
+### Task 12（2026-12-08，分支 `claude/llm-billing` @a377809 + 本任务提交，基线 6eac214）
+
+**测试库**：`scripts/dev/live_test_db.sh reset` 在本分支停在 `next/024`（`024 requires contract90`，与本期无关），所以改用专用容器
+`HUAI_TEST_PG_NAME=huahai-billing-t12-pg16 HUAI_TEST_PG_PORT=55920 scripts/dev/live_test_db.sh up`（同样停在 024），再以属主身份按序手工执行
+`next/025 … 101`，然后从主库克隆审计库 `huahai_farm_audit_live`，再对主库执行 110 → 112 → 111（审计库只补 112），最后按脚本格式手写
+`.local/farm-dev/{owner,runtime,audit-owner,audit-runtime}-dsn`。脚本本身未改。审计库要在 110 **之前**克隆：否则审计库里也有授给
+`huahai_billing_service` 的对象，110 回退脚本 `DROP ROLE huahai_billing_service` 会因为“别的库还有依赖”失败（见下方问题 2）。每次需要“干净库”都按这个流程重建。
+
+**Step 1**：新增 `tests/billing/test_billing_end_to_end_postgres.py`（真库 + 后台线程里的 uvicorn 收费服务 + 真 `BillingClient` + 假百炼 transport），2 个用例都通过：
+计量调用落进管理汇总且成本按 0.8 / 2.7 算对；收费服务不可达时用量落留存、换指向真服务的客户端 `flush()` 补报 1 笔且只 1 笔、再 `flush()` 返回 0。
+
+**Step 2**（Python 用 `uv run --frozen --all-extras python -m pytest`；每类失败都在 `scripts/ci/known_failures.txt` 和基线 6eac214 的临时 worktree 上核对过）：
+
+| 命令 | 结果 | 结论 |
+|---|---|---|
+| `pytest tests/billing -q`（干净库） | 65 passed，0 skip | 通过 |
+| `pytest tests --ignore=tests/farm -q -p no:cacheprovider`（照 CI 加 `--with-requirements deploy/remote-sensing/requirements.lock`，否则 4 个遥感用例缺 numpy 收集失败） | 3659 passed / 448 skipped / 14 failed | 12 条都在 known_failures.txt 且基线同样失败；另 2 条 `tests/farm_integration/test_iot_postgres.py`（需库，CI 不跑）在基线对同一个库同样失败——全部既有 |
+| `pytest tests/farm -q`（加 `--continue-on-collection-errors`；不加时第 1 个收集错误 `test_channel_calibrations_postgres.py` 找不到 `test_postgres_calibration_adapter` 就中止，基线相同） | 干净库：分支 4454 passed / 231 failed / 192 errors；基线 4433 passed / 229 failed / 192 errors | 失败集合逐条对比：基线有的分支都有，分支多出的只有本期新增的 2 个用例（`test_kb_recognition_worker_postgres.py::test_kb_success_is_metered`、`::test_kb_invalid_result_is_metered_as_rejected`），失败原因与同文件里基线也失败的 14 条相同（整套跑时库被前面的用例改过，`farm.kb_recognition_claim` 不存在）；该文件在干净库单独跑 17 passed。其余失败来自写死的端口（55461 / 55239 / 55811 等）、库名断言、共享库互相污染和测试替身过时，与本期无关 |
+| `python3 -m unittest discover -s scripts/release -p 'test_*.py'` | 29 OK | 通过 |
+| `cd admin-web && npm ci && npx tsc -b --pretty false` | 0 错误 | 通过 |
+| `VITE_ADMIN_MODE=demo npx vitest run` | 2925 passed / 8 failed | 8 条都在 `CommandScreen.aeration.test.tsx`、`ScreenDisabledEntries.test.tsx`，基线同两个文件同样 8 failed——既有 |
+| `npm run build:api` | 通过 | 通过 |
+
+nginx 后台路由表那条既有失败（`test_nginx_route_map_exactly_matches_current_admin_openapi`）的差异只有 `role-definitions` 三行，收费路由与代码一致。
+
+**Step 3 本地手点**（全部只听 127.0.0.1，没碰任何远程主机）：收费服务用真库 store（`SET ROLE huahai_billing_service`）起在 58096；
+8081 用 `create_admin_app(InMemoryAdminRepository, billing_client=真 BillingClient + 本地登记的 ADMIN 令牌)` 起在 58081（账号和口令照
+`tests/admin/test_billing_admin_api.py` 的本地测试账号，库里没有可直接用的本地平台管理员）；`admin-web` 以
+`VITE_ADMIN_MODE=api VITE_ADMIN_LOCAL_API=http://127.0.0.1:58081` 起在 4193。内存仓库读不出总览，首页显示“管理数据暂不可用”，但侧栏和收费页面不受影响。
+
+- 平台超管：侧栏“人员与公司 → AI 用量与成本”能进；用量页能看到 Step 1 造的两笔（12000/3000 → ¥0.0177、10000/2000 → ¥0.0134）。截图 `.local/billing-t12/01-usage-summary-platform.jpg`。
+- “模型成本”给没价格的 `qwen4-max` 登记一档本地测试价（输入 2.4 / 输出 9.6，仅为测试值，不是官方价）→ 列表显示新价，库里 `billing.model_prices` 新增一行、`created_by` 是后台用户编号而不是网页传的值。截图 `.local/billing-t12/02-price-dialog-qwen4-max.jpg`、`03-models-after-save.jpg`。
+- 公司管理员：侧栏“人员与公司”下只有“人员”，直接打开 `?workspace=billing` 被带回首页；在页面里直接请求 `GET /billing/models`、`/billing/features`、`/billing/usage/summary` 都返回 403 `ROLE_FORBIDDEN`。截图 `.local/billing-t12/04-company-no-billing-entry.jpg`。
+
+**发现的问题（未改代码，交终审裁定）**：
+1. 计费区库测试不能在同一个库上重跑：`test_billing_111_postgres.py` 的 4 个用例假定 `billing.usage_records` 为空，而 `test_billing_store_postgres.py`、本任务的端到端测试和 `tests/farm` 里的计量用例都会真提交用量行。干净库第一次跑 65 passed，同库再跑 111 那 4 个就失败。
+2. 照 `live_test_db.sh up` 的顺序（先跑完全部 `next/*.sql` 再克隆审计库），审计库里也会有收费区对象，`test_billing_110_postgres.py::test_migration_reruns_and_down_refuses_with_data` 会因为 110 回退脚本 `DROP ROLE huahai_billing_service` 遇到别的库还有依赖而失败。线上如果同一实例里有别的库也装了 110，回退也会这样失败。
+3. 合并提醒：origin/main（99cda07）在基线之后给 `docs/DEPLOYMENT.md` 加了第 19 节（锦鲤月报），本分支的收费服务也用第 19 章，合并时要重新编号。
