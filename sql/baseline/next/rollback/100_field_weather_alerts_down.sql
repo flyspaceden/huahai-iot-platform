@@ -6,6 +6,8 @@
 --   · 还有天气预警（farm.alerts.kind='WEATHER'）或引用它们的记录：先回代码（评价进程不再产生天气预警），
 --     再按外键顺序清理——保险发送记录（farm.insurer_alert_deliveries）、公司侧提醒发送记录（farm.alert_deliveries）、
 --     预警日志（farm.alert_logs），最后删天气预警本身——然后执行本脚本；
+--     注意 farm.alert_logs 有只增不改触发器（006 alert_logs_append_only，属主也拦），清理须用超级用户在事务里
+--     SET LOCAL session_replication_role = replica 后再删（做法同 scripts/ops/cleanup_test_data.py）；
 --   · 执行角色不能改属主为 huahai_owner 的函数和表（既不是超级用户、也不是 huahai_owner 的成员）。
 -- 回退顺序：先回代码，再执行本脚本；须先于 099 / 095 / 076 的回退执行（与 100 正向脚本头部的说法一致）。
 -- 不涉及历史投影函数指纹契约。可重复执行（100 未执行时把三个函数重写为同一原文，其余为空操作）。
@@ -43,7 +45,7 @@ BEGIN
   JOIN farm.alerts a ON a.organization_id = l.organization_id AND a.alert_id = l.alert_id
   WHERE a.kind = 'WEATHER';
   IF alerts_left > 0 OR insurer_left > 0 OR company_left > 0 OR logs_left > 0 THEN
-    RAISE EXCEPTION '100 回退被拒绝：还有 % 条天气预警；先回代码，再依次清理天气预警的保险发送记录 farm.insurer_alert_deliveries（% 条）、公司提醒发送记录 farm.alert_deliveries（% 条）、预警日志 farm.alert_logs（% 条），最后删天气预警 farm.alerts，然后再回退',
+    RAISE EXCEPTION '100 回退被拒绝：还有 % 条天气预警；先回代码，再依次清理天气预警的保险发送记录 farm.insurer_alert_deliveries（% 条）、公司提醒发送记录 farm.alert_deliveries（% 条）、预警日志 farm.alert_logs（% 条，有只增不改触发器，须用超级用户 SET LOCAL session_replication_role=replica 后删），最后删天气预警 farm.alerts，然后再回退',
       alerts_left, insurer_left, company_left, logs_left USING ERRCODE = '55000';
   END IF;
 END $$;
