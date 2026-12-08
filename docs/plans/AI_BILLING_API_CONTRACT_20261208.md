@@ -1,7 +1,7 @@
 # AI 收费服务接入说明（第一期：只计量）
 
 给以后要接入收费服务的系统看。第一期只记“谁、为了什么、用哪个模型、花了多少”，**不拦截、不扣费**。
-设计 `docs/plans/AI_BILLING_DESIGN_20261208.md`，计划 `docs/plans/AI_BILLING_PHASE1_PLAN_20261208.md`，部署 `docs/DEPLOYMENT.md` 第 19 章。
+设计 `docs/plans/AI_BILLING_DESIGN_20261208.md`，计划 `docs/plans/AI_BILLING_PHASE1_PLAN_20261208.md`，部署 `docs/DEPLOYMENT.md` 第 20 章。
 
 **铁律：收费服务出任何故障都不能影响原功能。** 连不上、超时、返回错误、配置缺失，模型调用照常进行；计量代码里的异常一律吞掉并打日志，不向业务代码抛。
 没配置 `HUAI_BILLING_URL` 的进程完全不计量。
@@ -94,7 +94,7 @@ GET  /v1/health                  → {"ok":true}   （不要令牌，不碰数�
 
 ## 怎么接入
 
-1. **拿令牌**：找运维按 `docs/DEPLOYMENT.md` 19.7 给你的进程生成一个 `METER` 令牌并登记（调用方名字例如 `<系统>-<进程>`，`system` 用你系统的代码）。
+1. **拿令牌**：找运维按 `docs/DEPLOYMENT.md` 20.7 给你的进程生成一个 `METER` 令牌并登记（调用方名字例如 `<系统>-<进程>`，`system` 用你系统的代码）。
    令牌文件 0600、属主是你的进程用户。**令牌和它的哈希都不要贴进聊天、工单、提交。**
 2. **配环境变量**：上面 D 表的三个 `HUAI_BILLING_*`。进程用户要能写留存目录（systemd 单元给一个 `StateDirectory`）。
 3. **调用前 `authorize`、调用后 `usage`**，两种写法任选：

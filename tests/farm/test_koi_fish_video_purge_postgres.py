@@ -82,6 +82,7 @@ def test_purge_after_one_hour(database, tmp_path, koi_clients, env, monkeypatch)
     at = voided(admin, data)
     monkeypatch.setattr(runtime_tasks.koi_alerts, "seed_unit_items", lambda tx: 0)
     monkeypatch.setattr(koi_summary, "run_once", lambda *a, **k: 0)
+    monkeypatch.setattr(runtime_tasks.koi_monthly_worker, "run_once", lambda *a, **k: "none")  # 不出真月报
     service = task_service(database, tmp_path)
 
     def routine(now):

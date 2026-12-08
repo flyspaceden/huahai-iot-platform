@@ -3418,7 +3418,7 @@ install -m 0600 -o huahai-iot-admin -g huahai-iot-admin "$R/deploy/farm/farm-koi
 
 - 单元里 `ExecStart` 的 python 路径换成线上平台环境的（`$VPY`，即 water-analysis 单元里的那个）；其余照示例。
   示例里已有：`MemoryMax=3G`、`MemoryHigh=2600M`、`CPUQuota=100%`、`Nice=10`、`IOSchedulingClass=idle`、`KillMode=mixed`、`OOMPolicy=continue`、`OOMScoreAdjust=500`、`TimeoutStopSec=330s`、`RequiresMountsFor=/data`；
-  唯一可写目录是 `StateDirectory=huahai-iot-admin`（0700，2026-12-08 为 AI 用量计量的本地留存目录 `HUAI_BILLING_SPOOL_DIR=/var/lib/huahai-iot-admin/billing-spool` 加入，见 19.9；变量本身来自 `farm-common.env`）；
+  唯一可写目录是 `StateDirectory=huahai-iot-admin`（0700，2026-12-08 为 AI 用量计量的本地留存目录 `HUAI_BILLING_SPOOL_DIR=/var/lib/huahai-iot-admin/billing-spool` 加入，见 20.9；变量本身来自 `farm-common.env`）；
   照片私有目录和 `/data/huahai-koi-scoring` 在 `ProtectSystem=strict` 下只读；不开 `MemoryDenyWriteExecute`（torch / onnxruntime 需要可执行内存映射）。
 - 环境文件两行按示例：`HUAI_KOI_SCORING_PYTHON=/data/huahai-koi-scoring/venv/bin/python`、`HUAI_KOI_SCORING_MODEL_DIR=/data/huahai-koi-scoring/models/koi-rank-20261205`。
 - 第一份 drop-in：复制 huahai-iot-admin 目录里排序最后的那份（同名、同内容，指向当前线上 release）。以后发布脚本靠它认出这个单元已装，跟着切 release：
@@ -3756,7 +3756,97 @@ WHERE conrelid = 'farm.kb_recognition_jobs'::regclass AND conname = 'kb_recognit
 **回退闸门**：`farm.kb_recognition_jobs` 里只要有一条 `species_key = 'koi'` 的记录，回退就报“093 回退被拒绝：库里已有锦鲤识别记录”并整体回滚、数据不动——
 这些记录是训练数据，不能删。此时想下线锦鲤只需回退代码（回退到的旧代码不给锦鲤选项，093 留着无害；还在排队的锦鲤任务会被旧识别进程标为“知识库不可用”）；确需回到 093 之前只能用第 1 步的备份恢复或与负责人确认处理办法。
 
-## 19. AI 用量计量（收费系统第一期，迁移 110–112，2026-12-08，未上线）
+## 19. 锦鲤月度养殖报告（迁移 102，2026-12-08，已上线：服务器 2026-12-09 00:30 CST）
+
+每家锦鲤公司在北京时间每月 1 日 06:00 以后自动出上个月的养殖报告 PDF（一个月只出一次、不重新生成），
+由已有的例行任务 `koi-routine`（10.19）每轮末尾调 `koi_monthly_worker.run_once` 生成；公司负责人和全公司范围的场长 / 公司管理员在小程序锦鲤首页「月度报告」里看。
+设计 `docs/plans/KOI_MONTHLY_REPORT_DESIGN_20261208.md`，计划 `docs/plans/KOI_MONTHLY_REPORT_PLAN_20261208.md`，
+本机验收 `docs/plans/KOI_MONTHLY_REPORT_ACCEPTANCE_20261208.md`。
+
+| 东西 | 位置 |
+|---|---|
+| 迁移 / 回退 | `sql/baseline/next/102_koi_monthly_reports.sql` / `sql/baseline/next/rollback/102_koi_monthly_reports_down.sql` |
+| nginx | `deploy/farm/nginx-farm-route-map.conf.example` 的一条：`GET …/organizations/{uuid}/koi/monthly-reports`（文件走已有的 `media/{uuid}/access-url` 和 `download`） |
+| 例行任务 | `deploy/farm/huahai-farm-koi-routine.service.example` + `farm-koi-routine.env.example`（单元不变，只是多做一件事） |
+| 重出某月 | `scripts/koi_monthly_report_reset.py` |
+
+本次属 **L2**（迁移、nginx）。推送、合并、执行迁移、改 nginx、上线各要用户另行同意。
+
+### 19.1 顺序
+
+**确认 → 全库备份 → 迁移 102 → nginx（边缘、中继两层）→ 发布平台代码（API 与 `koi-routine` 都重启）→ 冒烟。** 迁移必须在代码之前：
+新代码启动时核对 `farm.koi_monthly_reports`（`runtime.py` 的必需表清单，缺则 `FARM_MIGRATION_CONTRACT_REQUIRED` 启动失败，同 042 / 044 的做法）。
+
+1. 备份：同 17.2 的写法，文件名改成 `huahai_iot-before-102.dump`。
+2. 迁移（以 `huahai_owner`，命令同 17.3 的 `pgdb`）：
+
+   ```bash
+   pgdb huahai_iot < sql/baseline/next/102_koi_monthly_reports.sql
+   ```
+
+   核对：
+
+   ```sql
+   SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid='farm.koi_monthly_reports'::regclass;  -- t | t
+   SELECT pg_get_constraintdef(oid) LIKE '%KOI_MONTHLY_REPORT%' FROM pg_constraint
+    WHERE conname='media_assets_upload_purpose_check';                                                     -- t
+   SELECT has_table_privilege('huahai_farm_runtime','farm.koi_monthly_reports','DELETE');                  -- f
+   ```
+
+3. nginx：把示例里那一行照原样加进**边缘与中继两层** `nginx-farm-route-map` 的**第一个** map `$huahai_farm_route_allowed`
+   （各一次，不要放进 `$huahai_farm_admin_route_allowed`），两层分别 `nginx -t` 通过后 reload。先加白名单无害（旧代码对新路径返回 404）。
+   **漏了这一行，小程序拿不到 200，入口一直不显示。**
+4. 发布平台代码（`scripts/release/deploy.py`），确认 API 与 `huahai-farm-koi-routine` 都已重启到新 release：
+
+   ```bash
+   systemctl restart huahai-farm-koi-routine   # 发布脚本没重启它时手动重启
+   ```
+
+5. **`koi-routine` 必须能拿到私有文件目录**：PDF 写在 `HUAI_FARM_PRIVATE_STORAGE_ROOT`（单元从 `farm-common.env` 读，和 API 同一服务用户、同一目录，
+   API 才读得到文件）。没配这个变量时生成任务直接跳过（不领任务、不报错、不出报告）；目录若迁到 `/data`（10.23.2），
+   单元的 drop-in 要加 `ReadWritePaths=`（见单元示例里的注释）。
+
+### 19.2 冒烟
+
+- 上线当月不会出报告（只在每月 1 日 06:00 以后出上个月的）。上线后先确认：
+  - `journalctl -u huahai-farm-koi-routine` 里没有 `锦鲤月度报告这一轮出错` / `锦鲤月报领任务失败`；
+  - 用锦鲤公司负责人账号调 `GET /api/iot/farm/v1/organizations/{公司}/koi/monthly-reports` 得 200（`items` 为空也算对）；
+    养殖员账号得 404。
+- 下一个 1 日 06:10 以后再看：`SELECT organization_id, month, state, attempts, error FROM farm.koi_monthly_reports ORDER BY month DESC;`
+  每家锦鲤公司一行，`READY` 或 `EMPTY`；`QUEUED` 带 `error` 的是在排重试（30 分钟、1、2、4 小时，第 5 次停在 `FAILED`）。
+  用负责人账号在小程序打开一份，看中文字体是否正常（字体不嵌入，靠手机系统字体）。
+
+### 19.3 重出某月
+
+只能重置**当前应出的那个月**（北京时间本月 1 日 06:00 以后的上个月）；别的月份退出码 3、什么都不改；没有这一行退出码 1。
+必须用**平台虚拟环境的 Python** 跑（脚本要导入 `huahai_iot_farm`，系统自带的 python3 导入不了），在 `koi-routine` 单元的同一工作目录里执行，DSN 只从文件读：
+
+```bash
+cd /opt/huahai-iot-platform
+/opt/huahai-iot-platform/.venv/bin/python scripts/koi_monthly_report_reset.py \
+  --dsn-file <属主 DSN 文件> --organization <公司 uuid> --month YYYY-MM
+```
+
+重置后行回到 `QUEUED`、次数清零，下一轮 `koi-routine`（最多 10 分钟）重新生成。原文件登记改成 `FAILED`，接口不再给它；
+**旧 PDF 文件留在私有目录里不删**（文件名就是原文件编号，脚本输出里有），确认新报告已出后可手动删掉。
+
+### 19.4 回退
+
+先回代码（停用后 `koi-routine` 不再排队 / 生成月报，列表接口和下载不再读月报），nginx 那一行可留着（旧代码答 404），最后才回库：
+
+```bash
+pgdb huahai_iot < sql/baseline/next/rollback/102_koi_monthly_reports_down.sql
+```
+
+回退脚本在表里还有报告、或还有 `KOI_MONTHLY_REPORT` 文件登记时拒绝执行：确认不要这些报告时先导出备份、清掉行和文件登记（私有目录里的 PDF 一并删），再执行。
+只想停掉月报而保留数据时，只回代码即可（表留着无害）。
+
+### 19.5 已知限制
+
+- 水质曲线和统计取的是**这口池现在绑定的那一路探头**；月中换过探头的池，换之前那一路的读数不进本月报告。
+- 氨氮、亚硝酸盐、余氯在快照和 PDF 里保留 3 位小数（计划约定 B 写的是 2 位），预警读数同样按指标取位。
+
+## 20. AI 用量计量（收费系统第一期，迁移 110–112，2026-12-08，未上线）
 
 平台上每一次大模型调用（拍照识别、质量报告解读、锦鲤每日摘要、锦鲤品相评分、AI 分析报告、塘口地图、传感器说明书识别；检测报告识别的代码也已接好）
 都向一个只听本机的收费服务（单元 `huahai-billing`，端口 **8096**）报一次“放行”和一次“用量”，收费服务按登记的模型单价算出成本存库；
@@ -3764,7 +3854,7 @@ WHERE conrelid = 'farm.kb_recognition_jobs'::regclass AND conname = 'kb_recognit
 用量先落到调用进程的本地留存目录，恢复后补报，同一笔只算一次。
 设计 `docs/plans/AI_BILLING_DESIGN_20261208.md`，计划 `docs/plans/AI_BILLING_PHASE1_PLAN_20261208.md`，接入说明 `docs/plans/AI_BILLING_API_CONTRACT_20261208.md`。
 
-### 19.1 东西和位置
+### 20.1 东西和位置
 
 | 东西 | 位置 |
 |---|---|
@@ -3772,7 +3862,7 @@ WHERE conrelid = 'farm.kb_recognition_jobs'::regclass AND conname = 'kb_recognit
 | 收费服务代码 | `src/huahai_billing/`（入口 `huahai_billing.app:create_billing_app`，客户端 `huahai_billing.client`，计量包装 `huahai_billing.meter`） |
 | 单元 / 环境文件示例 | `deploy/billing/huahai-billing.service.example` / `deploy/billing/billing.env.example` |
 | 系统用户 / 配置目录 | `huahai-billing` / `/etc/huahai-billing`（0700）：`billing.env`、`postgres.dsn`、`postgres.password` |
-| 数据库角色 | 迁移建 `huahai_billing_service`（NOLOGIN，只有 billing 区 USAGE 和 8 个接口函数的 EXECUTE，没有表权限）；登录账号 `huahai_billing_login` 由 19.5 单独建 |
+| 数据库角色 | 迁移建 `huahai_billing_service`（NOLOGIN，只有 billing 区 USAGE 和 8 个接口函数的 EXECUTE，没有表权限）；登录账号 `huahai_billing_login` 由 20.5 单独建 |
 | 调用方令牌 | `/etc/huahai-iot-admin/billing-meter.token`（农事各进程）、`/etc/huahai-iot-admin/billing-admin.token`（8081）、`/etc/huahai-sensor-config/billing-meter.token`（说明书识别） |
 | 本地留存目录 | 农事各进程 `/var/lib/huahai-iot-admin/billing-spool`；说明书识别 `/var/lib/huahai-document-worker/billing-spool` |
 | nginx | `deploy/nginx-admin-route-map.conf.example` 里 `billing/` 开头的 6 条（`$huahai_admin_route_allowed`） |
@@ -3780,10 +3870,10 @@ WHERE conrelid = 'farm.kb_recognition_jobs'::regclass AND conname = 'kb_recognit
 `huahai-billing` 在 `scripts/release/deploy.py` 里是**可选单元**（`OPTIONAL_UNITS`，与锦鲤评分、拍照识别相同）：主机上装了且有一份发布类 drop-in 才跟着切 release，
 切换后只 `try-restart --no-block`，不作为发布或回滚的闸门；回滚目标 release 里没有 `src/huahai_billing/app.py` 时，脚本对它执行 `systemctl stop`。
 
-**执行顺序：19.2 确认 → 19.3 备份 → 19.4 迁移 110、112、111 → 19.5 数据库登录账号 → 19.6 系统用户与目录 → 19.7 令牌登记 →
-19.11 nginx → 19.10 发布平台代码和网页 → 19.8 装单元、启动收费服务 → 19.9 给调用方加环境变量并逐个重启 → 19.12 核对（含 111 再执行一次）。**
-（19.11 要在 19.10 之前：发布脚本的 `check --nginx-done` 表示两层 nginx 都已加好；先加白名单无害，旧代码对新路径返回 404。
-19.8 要用含收费代码的 release，所以排在 19.10 之后。19.5、19.6 时线上还是旧 release，**所用的脚本和样例都取自 `$S`**（发布提交的归档），不取线上 release。）
+**执行顺序：20.2 确认 → 20.3 备份 → 20.4 迁移 110、112、111 → 20.5 数据库登录账号 → 20.6 系统用户与目录 → 20.7 令牌登记 →
+20.11 nginx → 20.10 发布平台代码和网页 → 20.8 装单元、启动收费服务 → 20.9 给调用方加环境变量并逐个重启 → 20.12 核对（含 111 再执行一次）。**
+（20.11 要在 20.10 之前：发布脚本的 `check --nginx-done` 表示两层 nginx 都已加好；先加白名单无害，旧代码对新路径返回 404。
+20.8 要用含收费代码的 release，所以排在 20.10 之后。20.5、20.6 时线上还是旧 release，**所用的脚本和样例都取自 `$S`**（发布提交的归档），不取线上 release。）
 
 本节的数据库命令都在**物联网主机 root shell** 里执行，经 PostgreSQL 容器以 `huahai_owner` 连接（定义同第 17 章开头）：
 
@@ -3795,17 +3885,17 @@ pgdump() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE"
 pgtoc()  { docker exec -i "$PGC" pg_restore -l; }
 ```
 
-### 19.2 前提与确认点
+### 20.2 前提与确认点
 
 - 本次改动属 **L2**（迁移、新数据库账号、新 systemd 单元、各进程环境变量、nginx、`scripts/release/`，见 `docs/operations/release-tiers.md`）。
-  **本章每一步（19.3–19.12，以及 19.13 的回退和 19.14 的改价）执行前都要用户当次明确同意**，一步的同意不延续到下一步；推送、合并 main 也要另行同意。
+  **本章每一步（20.3–20.12，以及 20.13 的回退和 20.14 的改价）执行前都要用户当次明确同意**，一步的同意不延续到下一步；推送、合并 main 也要另行同意。
   这些步骤只由运维在主机上执行，开发代理不连生产、不代为执行。
 - 发布前核对线上 `RELEASE-SHA` 是 `origin/main` 的祖先（同 17.1）。
 - **主机负载已满**（2 核，负载长期约 2.2）：单元里已限 `MemoryMax=256M`、`CPUQuota=50%`、`Nice=5`、单 worker。上线后和每次重启后看
   `systemctl status huahai-billing --no-pager` 的 Memory 和 CPU，以及 `top` 里其他服务没有被挤占；内存接近上限或 CPU 长时间顶满就停下回报。
 - 8096 端口未被占用：`ss -ltnp | grep ':8096 '` 应无输出。
 
-### 19.3 备份
+### 20.3 备份
 
 迁移前整库备份（同 17.2 的做法），**把备份文件完整路径记进部署记录**：
 
@@ -3817,14 +3907,14 @@ install -d -m 0700 "$B" \
   && echo "备份可读：$(wc -l < "$B/huahai_iot-before-110.toc") 行目录"
 ```
 
-### 19.4 迁移：110 → 112 → 111（在平台代码之前）
+### 20.4 迁移：110 → 112 → 111（在平台代码之前）
 
 - **110** 建 billing 区（表、8 个接口函数、`billing.register_caller`、初始数据：8 个功能、`qwen3.8-flash` 一档价格）和角色 `huahai_billing_service`（NOLOGIN）。
   不引用 farm / iot 的任何对象，不改现有表和函数，**不涉及历史投影函数指纹契约**。接口函数的第一个参数是调用方令牌的 sha256 十六进制；
-  `billing.register_caller(caller, system, scope, token_sha256)` 不授权给任何角色，**只有属主能调**（19.7 用）。`usage_records.caller_code` 不设外键（历史导入行是 `migration-111`）。
+  `billing.register_caller(caller, system, scope, token_sha256)` 不授权给任何角色，**只有属主能调**（20.7 用）。`usage_records.caller_code` 不设外键（历史导入行是 `migration-111`）。
 - **112** 改 `farm.koi_score_claim(text,boolean)` 的返回值，多 `fish_id`、`unit_id` 两个键（鱼当前所在的池）；签名、属主、授权不变，旧评分代码照常工作。前置：048 已执行。
 - **111** 把 `farm.model_usage_records` 里的拍照识别历史用量导入 `billing.usage_records`（`imported=true`，按调用编号 `ON CONFLICT DO NOTHING`，可重复执行）。
-  前置：090、110 已执行。**切换完成后（19.12）再执行一次**，补齐 19.4 到调用方开始计量之间新增的拍照识别记录。
+  前置：090、110 已执行。**切换完成后（20.12）再执行一次**，补齐 20.4 到调用方开始计量之间新增的拍照识别记录。
 
 本章要用的仓库文件都取自发布提交（同 17.3），本机打包传到主机，解开的目录下面记作 `$S`：
 
@@ -3872,25 +3962,25 @@ SELECT count(*) FROM farm.model_usage_records WHERE feature_code = 'KB_RECOGNITI
 SELECT farm._history_contract_ok();                                                          -- t（执行前后不变）
 ```
 
-### 19.5 建数据库登录账号
+### 20.5 建数据库登录账号
 
 用 `scripts/provision_sensor_database_login.py --service billing`：建 `huahai_billing_login`（LOGIN，只继承 `huahai_billing_service`，不授超级、建库、建角色、复制、BYPASSRLS），
 不改已有账号的口令，口令以 SCRAM 校验值发给数据库。**先不加 `--apply` 看一遍**（应输出 `READY_NOT_APPLIED`），用户同意后再加 `--apply`（`CONFIGURED_NOT_STARTED`）。
 
 ```bash
-install -d -m 0700 /etc/huahai-billing      # 19.6 建用户后再改属主
+install -d -m 0700 /etc/huahai-billing      # 20.6 建用户后再改属主
 ( umask 077; openssl rand -hex 32 | tr -d '\n' > /etc/huahai-billing/postgres.password )   # 口令只进这个文件
-# 线上 release 还是旧代码（脚本里没有 billing），所以脚本和 PYTHONPATH 都用 $S（19.4 解开的发布提交）
+# 线上 release 还是旧代码（脚本里没有 billing），所以脚本和 PYTHONPATH 都用 $S（20.4 解开的发布提交）
 cd "$S" && PYTHONPATH="$S/src" /opt/huahai-iot-platform/.venv/bin/python scripts/provision_sensor_database_login.py --service billing \
   --dsn 'host=127.0.0.1 port=5432 dbname=huahai_iot user=huahai_owner' --password-file <huahai_owner 口令文件（主机上的 Docker secret 文件）> \
   --expected-database huahai_iot --service-password-file /etc/huahai-billing/postgres.password
 # 看过输出、用户同意后，同一条命令末尾加 --apply 再跑一次
 ```
 
-（`--dsn` 是连接串本身、不带口令，口令只从 `--password-file` 读；python 路径若和线上平台环境不同，换成 `huahai-iot-admin` 单元 `ExecStart` 里的那个。）口令文件最终是 `0600`、属主 `huahai-billing`（19.6）。
+（`--dsn` 是连接串本身、不带口令，口令只从 `--password-file` 读；python 路径若和线上平台环境不同，换成 `huahai-iot-admin` 单元 `ExecStart` 里的那个。）口令文件最终是 `0600`、属主 `huahai-billing`（20.6）。
 **不要 `cat` 口令文件，不要把口令贴进聊天、工单、提交。**
 
-### 19.6 系统用户与目录
+### 20.6 系统用户与目录
 
 ```bash
 useradd --system --no-create-home --home-dir /nonexistent --shell /sbin/nologin huahai-billing
@@ -3903,7 +3993,7 @@ install -m 0600 -o huahai-billing -g huahai-billing "$S/deploy/billing/billing.e
 stat -c '%a %U %n' /etc/huahai-billing /etc/huahai-billing/*    # 目录 700，文件都是 600，属主都是 huahai-billing
 ```
 
-### 19.7 生成调用方令牌并登记
+### 20.7 生成调用方令牌并登记
 
 每个调用方一个令牌：`openssl rand -hex 32` 写成 0600 的文件（属主是**读它的那个进程的用户**，客户端只认属主本人的 0600 文件），
 `sha256sum` 取哈希（**去掉换行后再算**，客户端读令牌时会去掉首尾空白），以属主身份执行 `SELECT billing.register_caller('<名>','IOT','<METER|ADMIN>','<哈希>')`。
@@ -3933,9 +4023,9 @@ pgdb huahai_iot -Atc "SELECT caller_code, system_code, scope, enabled FROM billi
 
 **令牌和哈希都不要贴进聊天、工单、提交**，也不要 `cat` 令牌文件；只核对权限：`stat -c '%a %U %n' <令牌文件>`（`600 <属主>`）。
 
-### 19.8 装单元、建第一份 drop-in、启动收费服务
+### 20.8 装单元、建第一份 drop-in、启动收费服务
 
-在 19.10 把含收费代码的 release 发上线之后做。先重新取线上 release（这时应是新发布的那个）：
+在 20.10 把含收费代码的 release 发上线之后做。先重新取线上 release（这时应是新发布的那个）：
 
 ```bash
 R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin); cat "$R/RELEASE-SHA.txt"   # 应是这次发布的提交
@@ -3961,11 +4051,11 @@ printf 'header = "Authorization: Bearer %s"\n' "$(cat /etc/huahai-iot-admin/bill
   | curl -s -K - 127.0.0.1:8096/v1/admin/models | head -c 300; echo   # 有 items，qwen3.8-flash 带价格
 ```
 
-返回 503 `BILLING_UNAVAILABLE` 说明连不上数据库：查 DSN 文件、口令文件属主与权限、19.5 是否 `--apply`、PostgreSQL 的 `pg_hba.conf` 是否放行这个登录名。
+返回 503 `BILLING_UNAVAILABLE` 说明连不上数据库：查 DSN 文件、口令文件属主与权限、20.5 是否 `--apply`、PostgreSQL 的 `pg_hba.conf` 是否放行这个登录名。
 
 以后的发布照常跑发布脚本，摘要里有一行“可选单元 huahai-billing：<状态>（只报告，不作为闸门）”，不是 active 时自己看日志。
 
-### 19.9 给调用方加环境变量并逐个重启
+### 20.9 给调用方加环境变量并逐个重启
 
 三个变量（“共用约定 D”）：`HUAI_BILLING_URL`（必须形如 `http://127.0.0.1:<端口>`，**不设就不计量**）、`HUAI_BILLING_TOKEN_FILE`、`HUAI_BILLING_SPOOL_DIR`（绝对路径、进程可写）。
 改每个文件前留 `.bak`，每改一处重启对应进程、看日志，再做下一处。
@@ -4029,7 +4119,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$(cat /etc/huahai-iot-admin/bill
 
 **检测报告出口本期不动**：线上跑的是旧代码、没有真实调用，不给它加变量、不建令牌。
 
-### 19.10 发布平台代码和网页
+### 20.10 发布平台代码和网页
 
 按 `docs/operations/deploy-script.md` 发后端和网页（这时主机上还没有 `huahai-billing` 单元，`check` 会打印“可选单元 huahai-billing：未安装，本次不管它”）：
 
@@ -4041,7 +4131,7 @@ python3 scripts/release/deploy.py backend --name ai-billing --yes
 
 网页（admin-web）照常发布。新代码在调用方没配 `HUAI_BILLING_URL` 时完全不计量（等同本期之前的行为），所以先发代码、后配变量是安全的。
 
-### 19.11 nginx 两层各加 6 条路由
+### 20.11 nginx 两层各加 6 条路由
 
 照 15.2 的做法：`deploy/nginx-admin-route-map.conf.example` 里 `billing/` 开头的 6 条（紧跟 `crops` 那几行）照原样加进**边缘与 IoT 两台**的 `$huahai_admin_route_allowed`：
 
@@ -4062,7 +4152,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/admin/v
 
 收费服务本身（8096）不经 nginx、不对外。
 
-### 19.12 核对
+### 20.12 核对
 
 1. 在小程序做一次拍照识别 → 平台超级管理员打开电脑后台“AI 用量与成本”页，出现这一笔；成本和 `farm.model_usage_records` 里这次识别的 `cost_yuan` 一致：
 
@@ -4073,18 +4163,18 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/admin/v
 2. **故障演练**（用户同意后做）：`systemctl stop huahai-billing` → 再做一次识别 → 识别照常成功，`/var/lib/huahai-iot-admin/billing-spool/` 里多一个 `.json` 文件；
    `systemctl start huahai-billing`，**等 30 秒以上**（调用方连不上一次后熔断 30 秒，这期间的调用不尝试连接、照样落留存）→ 再做一次识别；
    补报在该进程这次成功连上收费服务时触发，之后留存文件消失、页面上出现这两笔、每笔只有一行。
-3. 后台“模型成本”页的“未登记”列表里出现的模型，按 19.14 登记单价。
+3. 后台“模型成本”页的“未登记”列表里出现的模型，按 20.14 登记单价。
 4. **再执行一次 111**（补齐切换期间新增的拍照识别记录；已经由服务记过的同一调用不会被覆盖）：
 
    ```bash
    pgdb huahai_iot < "$S/sql/baseline/next/111_billing_import_kb_history.sql"
    ```
 
-   读输出：`NOTICE` 报新导入 / 已存在 / 跳过各多少行；**出现“跳过”WARNING 就停**，按 19.4 的“111 跳过行”人工核对列出的编号。
+   读输出：`NOTICE` 报新导入 / 已存在 / 跳过各多少行；**出现“跳过”WARNING 就停**，按 20.4 的“111 跳过行”人工核对列出的编号。
 
 5. `systemctl status huahai-billing --no-pager`（内存、CPU）、`top` 一两分钟，其他单元没有被挤占；各调用方单元 `NRestarts` 不涨。
 
-### 19.13 回退
+### 20.13 回退
 
 - **立即回到不计量**（最常用）：把各进程环境文件里的 `HUAI_BILLING_URL`（8081 是 `HUAI_ADMIN_BILLING_URL` 和 `HUAI_ADMIN_BILLING_TOKEN_FILE` 两行一起）注释掉，逐个重启。之后没有任何进程连收费服务。
 - **停收费服务**：`systemctl disable --now huahai-billing`。之后的发布只给它换 drop-in，不会把它拉起来。不先做上一步也不影响业务（调用方放行并落留存），只是留存目录会积累文件。
@@ -4102,9 +4192,9 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/admin/v
   `huahai_billing_login` 仍是 `huahai_billing_service` 的成员时角色保留，确定不用后再单独删登录账号。
 - 令牌文件、`/etc/huahai-billing`、系统用户 `huahai-billing` 留着无害，确定不用后再删。
 
-### 19.14 以后新增模型或换模型
+### 20.14 以后新增模型或换模型
 
 - 新模型第一次被调用时会照样记账（成本为空），出现在后台“模型成本”页的“未登记”列表里；到该页登记单价（TOKEN 按输入 token 分档，或 CALL / IMAGE / SECOND 的单价）。
   **改价只影响以后的用量**，旧用量保留当时的单价和成本。换模型前先登记新模型单价，再改各进程的模型配置。
 - 锦鲤评分按模型版本号记账（`model_code` = 模型包版本，例如 `koi-rank-20261205`）：17.13 换模型版本后，要给新版本号登记单价（`SECOND` 或 `CALL`）。
-- 新增接入系统或新调用方：按 19.7 生成令牌、登记，接入写法见 `docs/plans/AI_BILLING_API_CONTRACT_20261208.md`。
+- 新增接入系统或新调用方：按 20.7 生成令牌、登记，接入写法见 `docs/plans/AI_BILLING_API_CONTRACT_20261208.md`。

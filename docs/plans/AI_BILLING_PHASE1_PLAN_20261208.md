@@ -894,14 +894,14 @@ git commit -m "feat(admin-web): 平台后台“AI 用量与成本”页"
 - Create: `deploy/billing/huahai-billing.service.example`、`deploy/billing/billing.env.example`
 - Modify: `scripts/provision_sensor_database_login.py:22-27`（`IDENTITIES` 加 `"billing": ("huahai_billing_login", "huahai_billing_service")`）
 - Modify: `scripts/release/deploy.py:98-104`（`OPTIONAL_UNITS` 末尾加 `"huahai-billing"`，`OPTIONAL_UNIT_CODE` 加 `"huahai-billing": "src/huahai_billing/app.py"`）、`scripts/release/test_deploy.py:74,78-79`
-- Modify: `docs/DEPLOYMENT.md`（新增第 19 章）
+- Modify: `docs/DEPLOYMENT.md`（新增第 20 章；原写第 19 章，合并 main 后因锦鲤月报占用第 19 章顺延）
 - Create: `docs/plans/AI_BILLING_API_CONTRACT_20261208.md`
 - Test: `tests/billing/test_billing_deploy_assets.py`
 
 **要点**
 - 单元：`User=huahai-billing`、`Group=huahai-billing`；`EnvironmentFile=/etc/huahai-billing/billing.env`；`ExecStart=/opt/huahai-iot-platform/.venv/bin/uvicorn huahai_billing.app:create_billing_app --factory --host 127.0.0.1 --port 8096 --no-access-log --workers 1`；加固项照 `deploy/farm/huahai-farm-kb-recognition.service.example` 全套（不要 `StateDirectory` / `LogsDirectory`，这个进程不写文件）；另加 `MemoryMax=256M`、`CPUQuota=50%`、`Nice=5`；`[Unit]` 里 `After=network-online.target docker.service`。
 - env 样例只有两行路径：`HUAI_BILLING_POSTGRES_DSN_FILE=/etc/huahai-billing/postgres.dsn`、`HUAI_BILLING_POSTGRES_PASSWORD_FILE=/etc/huahai-billing/postgres.password`。
-- `docs/DEPLOYMENT.md` 第 19 章“AI 用量计量（收费系统第一期）”，小节照第 17 章排：
+- `docs/DEPLOYMENT.md` 第 20 章“AI 用量计量（收费系统第一期）”，小节照第 17 章排：
   1. 东西和位置一览表；执行顺序。
   2. 前提与确认点：L2，逐步要用户同意；主机负载已满，上线后看 `systemctl status huahai-billing` 的内存和 CPU。
   3. 备份。
@@ -1029,4 +1029,4 @@ nginx 后台路由表那条既有失败（`test_nginx_route_map_exactly_matches_
 **发现的问题（未改代码，交终审裁定）**：
 1. 计费区库测试不能在同一个库上重跑：`test_billing_111_postgres.py` 的 4 个用例假定 `billing.usage_records` 为空，而 `test_billing_store_postgres.py`、本任务的端到端测试和 `tests/farm` 里的计量用例都会真提交用量行。干净库第一次跑 65 passed，同库再跑 111 那 4 个就失败。
 2. 照 `live_test_db.sh up` 的顺序（先跑完全部 `next/*.sql` 再克隆审计库），审计库里也会有收费区对象，`test_billing_110_postgres.py::test_migration_reruns_and_down_refuses_with_data` 会因为 110 回退脚本 `DROP ROLE huahai_billing_service` 遇到别的库还有依赖而失败。线上如果同一实例里有别的库也装了 110，回退也会这样失败。
-3. 合并提醒：origin/main（99cda07）在基线之后给 `docs/DEPLOYMENT.md` 加了第 19 节（锦鲤月报），本分支的收费服务也用第 19 章，合并时要重新编号。
+3. 合并提醒：origin/main（99cda07）在基线之后给 `docs/DEPLOYMENT.md` 加了第 19 节（锦鲤月报），本分支的收费服务也用第 19 章，合并时要重新编号。（已处理：本地合并 origin/main 时收费章改为第 20 章，引用一并更新。）

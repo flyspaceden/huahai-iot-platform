@@ -1,5 +1,5 @@
 # AI 收费第一期（只计量）：收费服务，只听本机 127.0.0.1:8096。
-# 部署步骤见 docs/DEPLOYMENT.md 第 19 章；接口约定见 docs/plans/AI_BILLING_API_CONTRACT_20261208.md。
+# 部署步骤见 docs/DEPLOYMENT.md 第 20 章；接口约定见 docs/plans/AI_BILLING_API_CONTRACT_20261208.md。
 # 发布脚本把它当可选单元（OPTIONAL_UNITS）：WorkingDirectory 与 PYTHONPATH 由发布类 drop-in 给出。
 [Unit]
 Description=华海 AI 用量计量服务（收费系统第一期）
