@@ -119,3 +119,30 @@ def test_scores_skip_stale_and_other_model():
     sc = build(data, NOV, DEC, opening=None)["scores"]
     assert sc["scored"] == 2 and [(i["code"], i["delta"]) for i in sc["improved"]] == [("A", 12)]
     assert sc["declined"] == []
+
+
+def test_scores_only_count_current_model():
+    # 评分服务现在是 m2：m1 的评分不计入档位，也不拿来比进步退步
+    data = rows(
+        [fish("a", "A"), fish("b", "B")],
+        photos=[photo("pa1", "a", "2026-10-10 09:00", 30), photo("pa2", "a", "2026-11-10 09:00", 32),
+                photo("pb2", "b", "2026-11-10 09:00", 33)],
+        scores=[score("pa1", "a", 60, "m2", 30, "2026-10-10 10:00"),
+                score("pa2", "a", 82, "m2", 32, "2026-11-10 10:00"),
+                score("pb2", "b", 95, "m1", 33, "2026-11-10 10:00")],
+    )
+    data["service"] = {"model_version": "m2", "ready": True}
+    result = build(data, NOV, DEC, opening=None)
+    sc = result["scores"]
+    assert sc["scored"] == 1 and sc["bands"]["TOP25"] == 1 and sc["bands"]["TOP10"] == 0
+    assert [(i["code"], i["delta"]) for i in sc["improved"]] == [("A", 22)]
+    assert {a["code"]: a["score"] for a in result["appendix"]} == {"A": 82, "B": None}
+
+
+def test_appendix_length_is_this_month_only():
+    data = rows([fish("a", "A"), fish("b", "B")],
+                photos=[photo("p1", "a", "2026-10-20 09:00", 30.0),
+                        photo("p2", "a", "2026-11-25 09:00", 34.5),
+                        photo("p3", "b", "2026-10-20 09:00", 20.0)])
+    appendix = build(data, NOV, DEC, opening=None)["appendix"]
+    assert {a["code"]: a["length"] for a in appendix} == {"A": 34.5, "B": None}

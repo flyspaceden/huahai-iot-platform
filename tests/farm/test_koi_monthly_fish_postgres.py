@@ -58,7 +58,7 @@ def test_read_as_task_actor_without_fish_permissions(database, tmp_path, koi_cli
     def operation(tx):
         # service.run 会把返回值转成 JSON 形状（时间变字符串），所以 build 也放在事务里调
         raw = read(tx, start, end)
-        rows = {k: (v if k == "ponds" else [r for r in v if str(r["fish_id"]) in mine])
+        rows = {k: (v if k in ("ponds", "service") else [r for r in v if str(r["fish_id"]) in mine])
                 for k, v in raw.items()}
         return {"rows": rows, "out": build(rows, start, end, opening=None)}
 

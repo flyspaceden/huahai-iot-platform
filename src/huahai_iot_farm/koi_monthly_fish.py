@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from .koi_board import _natural_key
 from .koi_fish import VARIETY_LABELS
-from .koi_scores import _stale
+from .koi_scores import _current_model, _stale, service_state
 
 TZ = ZoneInfo("Asia/Shanghai")
 KEEPING = "KEEPING"
@@ -65,7 +65,10 @@ def read(tx, start: datetime, end: datetime) -> dict:
         (org, end),
     )
     ponds = tx.all("SELECT unit_id, name FROM farm.production_units WHERE organization_id=%s", (org,))
+    # 评分服务现在的模型（与小程序“当前模型”同一口径；服务没报到过为 None，此时都算当前）
+    service = service_state(tx)
     return {
+        "service": service,
         "fish": fish,
         "events": events,
         "photos": photos,
@@ -230,12 +233,13 @@ def _growth(fishes, photos_by_fish, start, end):
     }, growth
 
 
-def _scores(fishes, photos, scores, start, end):
+def _scores(fishes, photos, scores, start, end, service=None):
+    """只认成功的、当前模型的、体长没改过的评分（设计稿 §7.6，与小程序显示口径一致）。"""
     by_photo = {str(p["photo_id"]): p for p in photos if p["media_kind"] == "PHOTO"}
     valid: dict[str, list[tuple]] = {}
     for s in scores:
         p = by_photo.get(str(s["photo_id"]))
-        if p is None or _stale(s, p["length_cm"]):
+        if p is None or _stale(s, p["length_cm"]) or not _current_model(s, service):
             continue
         valid.setdefault(str(p["fish_id"]), []).append((p["taken_at"], s["finished_at"] or p["taken_at"], s))
     latest, rows = {}, []
@@ -284,7 +288,7 @@ def build(rows: dict, start: datetime, end: datetime, opening: int | None) -> di
     for p in photos:
         photos_by_fish.setdefault(str(p["fish_id"]), []).append(p)
     growth, growth_of = _growth(fishes, photos_by_fish, start, end)
-    scores, score_of = _scores(fishes, photos, rows["scores"], start, end)
+    scores, score_of = _scores(fishes, photos, rows["scores"], start, end, rows.get("service"))
 
     month_photos = [p for p in photos if p["media_kind"] == "PHOTO" and start <= p["taken_at"] < end]
     by_id = {f.id: f for f in fishes}
@@ -306,8 +310,9 @@ def build(rows: dict, start: datetime, end: datetime, opening: int | None) -> di
     for f in fishes:
         if not (f.keeping_at(end) or f.id in gone):
             continue
+        # 体长 = 本月最后一次量的；本月没量过为 None（附表写“—”）
         sized = [p for p in photos_by_fish.get(f.id, [])
-                 if p["media_kind"] == "PHOTO" and p["length_cm"] is not None and p["taken_at"] < end]
+                 if p["media_kind"] == "PHOTO" and p["length_cm"] is not None and start <= p["taken_at"] < end]
         cur = score_of.get(f.id)
         appendix.append({
             "code": f.code, "variety": f.variety, "sex": f.row["sex"], "birth_year": f.row["birth_year"],
