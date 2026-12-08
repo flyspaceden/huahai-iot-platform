@@ -65,6 +65,10 @@ it('选地块：显示地块画面各块，不出现“塘”，不请求曲线�
   expect(within(view).getByText('90–120 为中等')).toBeInTheDocument()
   // 只有“基地其他紧急”里别的塘口自己的名字（35号塘）带“塘”，地块自己的各块不出现
   expect(view.textContent!.replace('35号塘', '')).not.toMatch(/塘/)
+  // 本地块预警摘要排在“基地其他紧急”前面（DOM 顺序，不靠 CSS）
+  const main = within(view).getByRole('region', { name: '本地块预警摘要' }), other = within(view).getByRole('region', { name: '本基地其他位置紧急摘要' })
+  expect(main.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(main).getByText(/土壤湿度偏低/)).toBeInTheDocument()
   expect(screen.queryByText('施肥建议')).toBeNull()
   expect(screen.queryByRole('button', { name: /增氧/ })).toBeNull()
   expect(screen.queryByLabelText('当前塘口监测概览')).toBeNull()
@@ -84,4 +88,15 @@ it('空地块三块都写清楚；未加入大屏配置的状态有中文提示'
   renderCommand()
   await waitFor(() => expect(screen.getByText('土壤读数尚未加入大屏配置')).toBeInTheDocument())
   expect(screen.getByText('气象站读数尚未加入大屏配置')).toBeInTheDocument()
+})
+
+it('无权看化验和预警时，一览表和预警摘要都写清楚', async () => {
+  const full = fieldSnapshotFixture()
+  fieldSnapshot = { ...full, nutrients: { available: false, items: [] }, alerts: { items: [], has_more: false, module_status: 'FORBIDDEN' }, module_status: { ...full.module_status, nutrients: 'FORBIDDEN', alerts: 'FORBIDDEN' } }
+  renderCommand()
+  await screen.findByRole('option', { name: '荔枝一区' })
+  fireEvent.change(screen.getByLabelText('选择塘口或地块'), { target: { value: fieldIds.a } })
+  await waitFor(() => expect(screen.getAllByText('当前无权查看化验数据')).toHaveLength(2))
+  expect(screen.queryByText('未化验')).toBeNull()
+  expect(within(screen.getByRole('region', { name: '本地块预警摘要' })).getByText('当前无权查看本地块预警')).toBeInTheDocument()
 })

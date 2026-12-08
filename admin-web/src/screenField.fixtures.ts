@@ -42,21 +42,26 @@ export function fieldSnapshotFixture(unit = fieldIds.a) {
       available: true, sampled_on: '2026-11-05', institution: '示例检测中心', document_id: fieldIds.document, version: 1, stale: false, basis: '全国第二次土壤普查养分分级',
       items: [
         nutrient('N', '氮', '碱解氮', '96', 3, '三级中等', '90–120 为中等'),
-        nutrient('P', '磷', '有效磷', '8', 5, '五级缺乏', '5–10 为缺乏'),
+        nutrient('P', '磷', '有效磷', '4', 5, '五级缺乏', '3–5 为缺乏'),
         nutrient('K', '钾', '速效钾', '80', 4, '四级偏低', '50–100 为偏低'),
       ],
     },
     base_fields: [
-      { unit_id: fieldIds.a, name: '荔枝一区', crop_name: '荔枝', selected: true, N: { value_text: '96', grade_short: '中等' }, P: { value_text: '8', grade_short: '缺乏' }, K: { value_text: '80', grade_short: '偏低' } },
+      { unit_id: fieldIds.a, name: '荔枝一区', crop_name: '荔枝', selected: true, N: { value_text: '96', grade_short: '中等' }, P: { value_text: '4', grade_short: '缺乏' }, K: { value_text: '80', grade_short: '偏低' } },
       { unit_id: fieldIds.b, name: '荔枝二区', crop_name: '荔枝', selected: false, N: { value_text: '130', grade_short: '较丰富' }, P: null, K: null },
     ],
     base_fields_more: 0,
     weather: {
       configured: true, station_name: '本地滨海基地',
+      // 与后端 weather_observed.observed 同一结构：七项固定顺序，标签、单位照平台指标登记，雨量写“近 24 小时雨量”
       items: [
-        { code: 'temperature', label: '气温', value_text: '24.1', unit: '℃', observed_at: now(), state: 'AVAILABLE' },
-        { code: 'humidity', label: '空气湿度', value_text: '76', unit: '%', observed_at: now(), state: 'AVAILABLE' },
-        { code: 'rain_24h', label: '近24小时雨量', value_text: '3.2', unit: 'mm', observed_at: now(), state: 'AVAILABLE' },
+        { code: 'air_temp', label: '空气温度', value_text: '24.1', unit: '℃', observed_at: now(), state: 'AVAILABLE' },
+        { code: 'humidity', label: '相对湿度', value_text: '76', unit: '%', observed_at: now(), state: 'AVAILABLE' },
+        { code: 'pressure', label: '大气压力', value_text: '1008.6', unit: 'hPa', observed_at: now(), state: 'AVAILABLE' },
+        { code: 'wind_speed', label: '风速', value_text: '3.4', unit: 'm/s', observed_at: now(), state: 'AVAILABLE' },
+        { code: 'wind_dir', label: '风向', value_text: '东南', unit: null, observed_at: now(), state: 'AVAILABLE' },
+        { code: 'rain_24h', label: '近 24 小时雨量', value_text: '3.2', unit: 'mm', observed_at: now(), state: 'AVAILABLE' },
+        { code: 'light', label: '光照强度', value_text: null, unit: 'lux', observed_at: null, state: 'NO_DATA' },
       ],
     },
     alerts: {

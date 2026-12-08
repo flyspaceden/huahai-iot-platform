@@ -40,7 +40,7 @@ export type CommandConfig = { title?: string; company_name?: string; footer?: st
 export type CommandSnapshot = {layout_only?:boolean; revision_id?: string; observations?: ScreenRow[]; alerts?: ScreenRow[]; inspections?: ScreenRow[]; advice?: ScreenRow[]; devices?: ScreenRow[]; module_status?: Record<string,string>; retrieved_at?: string; truth_label?: string }
 export type CommandData = { demo?: boolean; slug: string; boot: { revision: { revision_id: string; config?: CommandConfig } }; snapshot: CommandSnapshot; metrics: PlatformMetric[]; channels: PlatformChannel[] }
 // 选地块时预警块的称呼（不出现“塘”）
-const FIELD_ALERT_WORDS: ScreenAlertWords = { current: '本地块', other: '基地其他', otherScope: '本基地其他位置' }
+const FIELD_ALERT_WORDS: ScreenAlertWords = { current: '本地块', other: '基地其他', otherScope: '本基地其他位置', disabled: '本基地预警栏目未启用', forbidden: '当前无权查看本地块预警' }
 const clock = (date = new Date()) => new Intl.DateTimeFormat('zh-CN', { timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false }).format(date)
 const text = (value: unknown, fallback = '未提供') => typeof value === 'string' || typeof value === 'number' ? String(value) : fallback
 function Panel({ eyebrow, title, children, extra, className = '' }: { eyebrow?: string; title: string; children: ReactNode; extra?: ReactNode; className?: string }) {
@@ -149,7 +149,7 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
     {pond?.catalog?.test_only && <p className="command-demo-notice" role="status">{pond.catalog.synthetic_observations_allowed?'本地合成数据，不代表现场测量':'本地测试数据，不代表现场测量'}</p>}
     {data?.demo && <p className="command-demo-notice" role="status">DEMO 演示模式：当前基地暂无可展示的采集读数，指标及曲线为演示生成，不代表现场测量。{selected?.published_revision_id ? '告警与检测栏目保留实际记录。' : '独立基地屏尚未发布。'}</p>}
     {pond && fieldMode ? <ScreenFieldView key={'field:' + screenScope + ':' + pond.selected} field={pond.field} unitName={fieldUnit ? pondName(fieldUnit) : ''} stationName={selected?.station_name ?? ''} testOnly={Boolean(pond.catalog?.test_only)} message={pond.snapshotError} map={mapPanel} onOpenReport={documentId => openDetail('inspections', documentId)}
-      alerts={<ScreenAlertOverview snapshot={pond.field ? {alerts: pond.field.alerts.items.map(row => ({...row})), module_status: {alerts: pond.field.alerts.module_status}} : undefined} water={null} readError="" unavailable={pond.snapshotError ? '本地块预警暂不可用' : ''} otherAlerts={fieldOtherAlerts} mainHasMore={pond.field?.alerts.has_more} words={FIELD_ALERT_WORDS} onDetails={() => openDetail('alerts')}/>}/> :
+      alerts={<ScreenAlertOverview snapshot={pond.field ? {alerts: pond.field.alerts.items.map(row => ({...row})), module_status: {alerts: pond.field.alerts.module_status}} : undefined} water={null} readError="" unavailable={pond.snapshotError ? '本地块预警暂不可用' : ''} otherAlerts={fieldOtherAlerts} mainHasMore={pond.field?.alerts.has_more} words={FIELD_ALERT_WORDS} mainFirst onDetails={() => openDetail('alerts')}/>}/> :
     <div className="command-display-grid">
       {/* 方案 D：左半边整列是地图；右半边从上到下是 AI预警与处置 → 传感器最近读数 → AI 水质分析，超高时右栏内部滚动 */}
       {mapPanel}

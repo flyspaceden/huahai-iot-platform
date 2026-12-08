@@ -94,6 +94,7 @@ function BaseValue({ value }: { value: BaseFieldValue }) {
 function BaseFields({ field, pending }: { field: ScreenFieldSnapshot | null; pending: string }) {
   return <Block title="同基地各地块一览（化验值，mg/kg）" className="sf-base-fields">
     {!field ? <p className="command-empty" role="status">{pending}</p>
+      : field.module_status.nutrients === 'FORBIDDEN' ? <p className="command-empty">当前无权查看化验数据</p>
       : !field.base_fields.length ? <p className="command-empty">本基地暂无可显示的地块</p>
       : <div className="sf-table-wrap"><table className="sf-table">
         <thead><tr><th scope="col">地块</th><th scope="col">速效氮</th><th scope="col">速效磷</th><th scope="col">速效钾</th></tr></thead>

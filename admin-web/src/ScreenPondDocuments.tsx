@@ -85,11 +85,18 @@ export default function ScreenPondDocuments({ frame, unitId, onScopeChanged, pla
   useEffect(() => {
     if (!focusDocumentId || focused.current === scope + ':' + focusDocumentId || shown.loading || shown.blocked || shown.operation) return
     const item = shown.rows.find(row => row.document_id === focusDocumentId)
-    if (!item) return
+    if (!item) {
+      // 化验单不在已读到的资料里：说清楚去哪里找；还有下一页时不记为已处理，翻到那一页再自动打开
+      if (shown.error) return
+      if (!shown.more) focused.current = scope + ':' + focusDocumentId
+      const notice = shown.more ? '这份化验单不在当前列表里，请点下方“更多资料”继续查找。' : '资料列表里没有找到这份化验单，可能已更正或停用，请刷新资料后再找。'
+      if (shown.notice !== notice) update({ notice })
+      return
+    }
     focused.current = scope + ':' + focusDocumentId
     void original(item, 'preview')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusDocumentId, scope, shown.loading, shown.blocked, shown.operation, shown.rows])
+  }, [focusDocumentId, scope, shown.loading, shown.blocked, shown.operation, shown.rows, shown.more, shown.error])
   // 打开预览后滚到预览区，避免原件显示在列表下方看不到
   const previewUrl = shown.preview?.url
   useEffect(() => { if (previewUrl) previewRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }) }, [previewUrl])

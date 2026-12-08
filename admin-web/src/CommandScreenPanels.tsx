@@ -197,7 +197,7 @@ function FittedAlertList({ rows, cap, hasMore = false, label, className, lead, e
   </section>
 }
 /** 预警块里“本塘 / 其他塘”的称呼；选地块时换成地块的说法（默认是塘口原文）。 */
-export type ScreenAlertWords = { current: string; other: string; otherScope: string }
+export type ScreenAlertWords = { current: string; other: string; otherScope: string; disabled?: string; forbidden?: string }
 const POND_ALERT_WORDS: ScreenAlertWords = { current: '本塘', other: '其他塘', otherScope: '其他授权塘' }
 type OtherAlertSummary = { items: NonNullable<CommandSnapshot['alerts']>; available: boolean; message: string; hasMore: boolean }
 
@@ -222,7 +222,7 @@ function pondHealthIssue(health: PondAlertHealth | null | undefined) {
   return ''
 }
 
-export function ScreenAlertOverview({ snapshot, water, readError, unavailable, otherAlerts, mainHasMore, pondHealth, onDetails, words = POND_ALERT_WORDS }: { snapshot?: CommandSnapshot; water: WaterSnapshot | null; readError: string; unavailable: string; otherAlerts?: OtherAlertSummary; mainHasMore?: boolean; pondHealth?: PondAlertHealth | null; onDetails: () => void; words?: ScreenAlertWords }) {
+export function ScreenAlertOverview({ snapshot, water, readError, unavailable, otherAlerts, mainHasMore, pondHealth, onDetails, words = POND_ALERT_WORDS, mainFirst = false }: { snapshot?: CommandSnapshot; water: WaterSnapshot | null; readError: string; unavailable: string; otherAlerts?: OtherAlertSummary; mainHasMore?: boolean; pondHealth?: PondAlertHealth | null; onDetails: () => void; words?: ScreenAlertWords; mainFirst?: boolean }) {
   const alertStatus = snapshot?.module_status?.alerts
   const alerts = alertStatus === 'FORBIDDEN' ? [] : snapshot?.alerts ?? []
   const environment = water?.metrics.filter(metric => ['breach', 'pending', 'quality', 'stale', 'recovering'].includes(metric.status)) ?? []
@@ -234,18 +234,21 @@ export function ScreenAlertOverview({ snapshot, water, readError, unavailable, o
   const otherRows = otherAlerts?.available ? otherAlerts.items.map((row, index) => describe(row, index, true)) : []
   const alertsUnavailable = Boolean(unavailable || !snapshot || ['UNAVAILABLE', 'PARTIAL_UNAVAILABLE', 'DISABLED', 'FORBIDDEN'].includes(snapshot.module_status?.alerts ?? '') || pondHealth !== undefined && !['OK','NO_DATA'].includes(alertStatus ?? ''))
   const healthIssue = pondHealthIssue(pondHealth)
-  const sourceUnknown = unavailable || readError || (!snapshot ? '正在读取告警' : alertStatus === 'FORBIDDEN' ? '当前无权查看此栏目' : alertsUnavailable ? '告警数据尚不完整或未启用' : '')
+  const sourceUnknown = unavailable || readError || (!snapshot ? '正在读取告警' : alertStatus === 'FORBIDDEN' ? words.forbidden ?? '当前无权查看此栏目' : alertStatus === 'DISABLED' && words.disabled ? words.disabled : alertsUnavailable ? '告警数据尚不完整或未启用' : '')
   const unknown = sourceUnknown || healthIssue
   const level = otherRows.length || rows.some(row => row.critical) ? 'critical' : rows.length ? 'warning' : unknown || otherAlerts && !otherAlerts.available ? 'unknown' : 'quiet'
   const renderRow = (row: typeof rows[number]) => <button type="button" onClick={onDetails} className="command-alert-item" key={row.id} data-critical={row.critical}><span>{row.label}{row.critical ? ' · 优先' : ''}</span><h3 title={row.title}>{row.title}</h3><p>{row.detail}</p></button>
   const empty = <p className="command-alert-empty">{unknown ? '等待有效数据' : '当前无待处置记录'}{!otherAlerts && <small>环境线索与正式告警分别保留，不作感染诊断。</small>}</p>
   const mainCount = alertsUnavailable ? '—' : `${mainHasMore ? '≥' : ''}${alerts.length}`
+  const mainList = otherAlerts && <FittedAlertList label={words.current + '预警摘要'} className="command-alert-group command-alert-main" rows={rows} cap={2} hasMore={Boolean(mainHasMore)} moreLabel={words.current + '预警'} lead={unknown && !rows.length && <p className="command-alert-source-note" role="status">{unknown}</p>} empty={!unknown && empty} render={renderRow} onMore={onDetails}/>
   return <section className="command-panel command-alert-overview" data-level={level} aria-label="AI预警与处置">
     <header><h2><span aria-hidden="true">△</span> AI预警与处置</h2><span className="command-alert-level">{level === 'critical' ? '优先关注' : level === 'warning' ? '需要复核' : level === 'unknown' ? sourceUnknown ? '状态待核验' : healthIssue || '状态待核验' : '持续监测'}</span></header>
     <div className="command-alert-totals"><div><strong aria-label={otherAlerts ? words.current + '预警数量' : undefined}>{mainCount}</strong><span>{otherAlerts ? words.current + '预警' : '未恢复预警'}</span>{otherAlerts && unknown && rows.length > 0 && <small className="command-alert-total-note" role="status" title={unknown}>{unknown}</small>}</div>{otherAlerts ? <div><strong aria-label={words.otherScope + '紧急预警数量'}>{otherAlerts.available ? `${otherAlerts.hasMore ? '≥' : ''}${otherRows.length}` : '—'}</strong><span>{words.other}紧急</span></div> : <div><strong>{readError || !water ? '—' : environment.length}</strong><span>环境复核</span></div>}</div>
     {otherAlerts ? <div className="command-alert-items">
+      {/* mainFirst（地块画面）：本单元的预警摘要排在“其他紧急”前面；塘口画面保持其他塘在前 */}
+      {mainFirst && mainList}
       <section aria-label={words.otherScope + '紧急摘要'} className="command-alert-group">{otherRows.length ? otherRows.slice(0, 1).map(renderRow) : <p className="command-alert-source-note" role="status" data-quiet={otherAlerts.available || undefined}>{otherAlerts.available ? words.otherScope + '暂无紧急预警' : otherAlerts.message}</p>}</section>
-      <FittedAlertList label={words.current + '预警摘要'} className="command-alert-group command-alert-main" rows={rows} cap={2} hasMore={Boolean(mainHasMore)} moreLabel={words.current + '预警'} lead={unknown && !rows.length && <p className="command-alert-source-note" role="status">{unknown}</p>} empty={!unknown && empty} render={renderRow} onMore={onDetails}/>
+      {!mainFirst && mainList}
     </div> : <>
       {unknown && <p className="command-alert-unavailable" role="status">{unknown}；保留记录，不据此判断正常。</p>}
       <FittedAlertList className="command-alert-items" rows={rows} cap={3} moreLabel="预警" render={renderRow} onMore={onDetails}/>
