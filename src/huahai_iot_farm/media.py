@@ -121,6 +121,12 @@ upload_state='VERIFIED'""",
         from .ai_report_company_api import authorize_asset as authorize_ai_report
 
         return authorize_ai_report(tx, row, purpose=purpose)
+    # 锦鲤月度养殖报告：只认某行 READY 报告当前的文件，谁能看由 koi_monthly_api 唯一判定
+    # （同样排在通用分支之前）
+    if row.get("upload_purpose") == "KOI_MONTHLY_REPORT":
+        from .koi_monthly_api import authorize_asset as authorize_koi_monthly
+
+        return authorize_koi_monthly(tx, row, purpose=purpose)
     if row.get("upload_purpose") in {"LAB_REPORT", "QUALITY_REPORT", "REPORT_STANDARD_SOURCE"}:
         from .quality_reports import authorize_asset
 

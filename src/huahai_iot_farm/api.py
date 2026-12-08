@@ -3013,6 +3013,9 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     from .ai_report_company_api import install as install_company_ai_reports
 
     install_company_ai_reports(router, run, service)  # 养殖公司查看公司版承保基地 AI 分析报告
+    from .koi_monthly_api import install as install_koi_monthly_reports
+
+    install_koi_monthly_reports(router, run, service)  # 锦鲤月度养殖报告列表（文件走通用 media 接口）
     from .location import install_location_routes
     install_location_routes(router, service, result)
     from .qr_login import install as install_qr_login
