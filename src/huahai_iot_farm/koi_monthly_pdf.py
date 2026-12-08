@@ -485,7 +485,9 @@ def _scores(story: _Story, scores: dict):
     _section(story, 5)
     story.add(_p(f"本月 {_n(scores['scored'])} 条鱼有照片评分。", BIG))
     bands = scores.get("bands") or {}
-    rows = [[_band_text(code), _n(bands.get(code, 0)) + " 条"] for code in BAND_ORDER] if scores["scored"] else []
+    rows = []
+    if scores["scored"]:
+        rows = [[_band_text(code), _n(bands.get(code, 0)) + " 条"] for code in BAND_ORDER]
     _rows_or_none(story, "各评分档条数", ["评分档", "条数"], rows, [0.6, 0.4])
     header = ["编号", "品种", "池", "月初以前评分", "本月评分", "变化"]
     widths = [0.14, 0.14, 0.18, 0.20, 0.18, 0.16]

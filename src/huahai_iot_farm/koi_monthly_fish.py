@@ -312,7 +312,8 @@ def build(rows: dict, start: datetime, end: datetime, opening: int | None) -> di
             continue
         # 体长 = 本月最后一次量的；本月没量过为 None（附表写“—”）
         sized = [p for p in photos_by_fish.get(f.id, [])
-                 if p["media_kind"] == "PHOTO" and p["length_cm"] is not None and start <= p["taken_at"] < end]
+                 if p["media_kind"] == "PHOTO" and p["length_cm"] is not None
+                 and start <= p["taken_at"] < end]
         cur = score_of.get(f.id)
         appendix.append({
             "code": f.code, "variety": f.variety, "sex": f.row["sex"], "birth_year": f.row["birth_year"],
