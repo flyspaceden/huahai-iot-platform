@@ -118,6 +118,7 @@ def test_create_list_void(scene):
     assert voided["voided"] is True
     # 已作废的再作废原样返回
     assert data(void_record(scene.owner, field, made["record_id"])) == voided
+    assert voided["can_void"] is False  # 已作废的不再给“作废”
     assert data(list_records(scene.owner, field))["items"] == []
     assert data(list_records(scene.owner, field, include_voided=True))["items"][0]["voided"] is True
 
@@ -149,6 +150,12 @@ def test_permissions(scene):
     recorder = member_with(scene, ["production.read", "production.observation"], units=[field])
     error(void_record(recorder, field, made["record_id"]), 403)    # 不是本人、也不是管理员
     own = data(post_record(recorder, field, record_type="IRRIGATE"))
+    # can_void 与作废的判断一致：本人或管理员、有记录权限、没作废
+    assert own["can_void"] is True and made["can_void"] is True
+    flags = lambda client: {i["record_id"]: i["can_void"] for i in data(list_records(client, field))["items"]}  # noqa: E731
+    assert flags(recorder) == {made["record_id"]: False, own["record_id"]: True}
+    assert flags(viewer) == {made["record_id"]: False, own["record_id"]: False}  # 只能看的人
+    assert flags(scene.owner) == {made["record_id"]: True, own["record_id"]: True}  # 管理员
     assert data(void_record(recorder, field, own["record_id"]))["voided"] is True  # 本人可以作废
     stranger = member_with(scene, ["production.read", "production.observation"],
                            units=[make_field(scene, name="沉香一区")])

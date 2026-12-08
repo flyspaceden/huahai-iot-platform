@@ -35,7 +35,14 @@ _SELECT = """SELECT p.record_id,p.unit_id,p.record_type,p.occurred_at,p.note,p.m
     FROM farm.planting_records p LEFT JOIN farm.business_users w ON w.user_id=p.created_by"""
 
 
-def _view(row):
+def _void_rights(tx):
+    """(有记录权限, 是公司管理员)：页面据此决定每条记录显示不显示“作废”（与 void 的判断一致）。"""
+    return "production.observation" in tx.permissions(), tx.is_company_permission_owner()
+
+
+def _view(row, rights=(False, False), actor=None):
+    can_record, owner = rights
+    mine = actor is not None and str(row["created_by"]) == str(actor)
     return {
         "record_id": str(row["record_id"]),
         "unit_id": str(row["unit_id"]),
@@ -49,6 +56,8 @@ def _view(row):
         "recorder_name": row["recorder_name"],
         "created_at": row["created_at"],
         "voided": row["voided_at"] is not None,
+        # 本人或公司管理员、且有记录权限、还没作废：可以作废（保险侧白名单不含这个字段）
+        "can_void": row["voided_at"] is None and can_record and (mine or owner),
     }
 
 
@@ -110,7 +119,7 @@ def create(tx, unit_id: str, body: m.PlantingRecordCreate) -> dict:
     if existing:
         if not _same_command(existing, unit_id, tx.actor, body):
             fail("COMMAND_PAYLOAD_CONFLICT", "相同命令编号包含不同内容", 409)
-        return _view(existing)
+        return _view(existing, _void_rights(tx), tx.actor)
     now = datetime.now(UTC)
     if body.occurred_at > now + FUTURE_SKEW:
         fail("VALIDATION_FAILED", "发生时间不能晚于当前时间", 422)
@@ -125,7 +134,7 @@ def create(tx, unit_id: str, body: m.PlantingRecordCreate) -> dict:
          body.material_name, body.material_amount, [str(p) for p in body.photo_ids],
          body.client_command_id, tx.actor),
     )
-    return _view(_record(tx, unit_id, row["record_id"]))
+    return _view(_record(tx, unit_id, row["record_id"]), _void_rights(tx), tx.actor)
 
 
 def _decode_cursor(cursor):
@@ -162,8 +171,9 @@ def listing(tx, unit_id: str, *, cursor: str | None, limit: int, include_voided:
     )
     more = len(rows) > limit
     rows = rows[:limit]
+    rights = _void_rights(tx)
     return {
-        "items": [_view(row) for row in rows],
+        "items": [_view(row, rights, tx.actor) for row in rows],
         "next_cursor": _encode_cursor(rows[-1]) if more else None,
     }
 
@@ -184,7 +194,7 @@ def void(tx, unit_id: str, record_id: str) -> dict:
             (tx.actor, tx.org, unit_id, record_id),
         )
         row = _record(tx, unit_id, record_id)
-    return _view(row)
+    return _view(row, _void_rights(tx), tx.actor)
 
 
 def period_items(tx, unit_ids: list[str], left: datetime, right: datetime) -> list[dict]:

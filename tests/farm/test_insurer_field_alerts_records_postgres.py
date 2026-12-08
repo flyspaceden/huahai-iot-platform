@@ -140,6 +140,7 @@ def test_field_records_show_planting_without_photos_and_voided(ins):
     assert [i["record_id"] for i in got["planting"]["items"]] == [kept]
     first = got["planting"]["items"][0]
     assert first["photo_count"] == 2 and "photos" not in first
+    assert "can_void" not in first and "voided" not in first  # 保险侧白名单不含作废相关字段
     assert (first["type_label"], first["material_name"]) == ("打药", "波尔多液")
 
 
