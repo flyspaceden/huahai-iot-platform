@@ -132,7 +132,7 @@ CREATE TABLE IF NOT EXISTS billing.authorizations (
     decision text NOT NULL DEFAULT 'ALLOW',
     mode text NOT NULL DEFAULT 'METER_ONLY',
     reason text,
-    caller_code text NOT NULL REFERENCES billing.callers(caller_code),
+    caller_code text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT authorizations_pkey PRIMARY KEY (system_code, feature_code, source_id, attempt_no, seq),
     CONSTRAINT authorizations_system_check CHECK (system_code ~ '^[A-Z][A-Z0-9_]{1,39}$'),
@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS billing.authorizations (
     CONSTRAINT authorizations_tenant_check CHECK (tenant_id IS NULL OR tenant_id ~ '^[A-Za-z0-9_-]{1,64}$'),
     CONSTRAINT authorizations_objects_check CHECK (cardinality(object_ids) <= 200),
     CONSTRAINT authorizations_model_check CHECK (model_code ~ '^[A-Za-z0-9_.:-]{1,128}$'),
+    CONSTRAINT authorizations_caller_check CHECK (caller_code ~ '^[A-Za-z0-9_.:-]{1,64}$'),
     CONSTRAINT authorizations_decision_check CHECK (decision = 'ALLOW'),
     CONSTRAINT authorizations_mode_check CHECK (mode = 'METER_ONLY')
 );
@@ -173,7 +174,7 @@ CREATE TABLE IF NOT EXISTS billing.usage_records (
     unit_price numeric,
     cost_yuan numeric(14,6),
     occurred_at timestamptz NOT NULL,
-    caller_code text NOT NULL REFERENCES billing.callers(caller_code),
+    caller_code text NOT NULL,
     imported boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT usage_records_pkey PRIMARY KEY (usage_id),
@@ -186,6 +187,7 @@ CREATE TABLE IF NOT EXISTS billing.usage_records (
     CONSTRAINT usage_records_tenant_check CHECK (tenant_id IS NULL OR tenant_id ~ '^[A-Za-z0-9_-]{1,64}$'),
     CONSTRAINT usage_records_objects_check CHECK (cardinality(object_ids) <= 200),
     CONSTRAINT usage_records_model_check CHECK (model_code ~ '^[A-Za-z0-9_.:-]{1,128}$'),
+    CONSTRAINT usage_records_caller_check CHECK (caller_code ~ '^[A-Za-z0-9_.:-]{1,64}$'),
     CONSTRAINT usage_records_outcome_check CHECK (outcome IN ('SUCCEEDED', 'REJECTED', 'FAILED', 'UNKNOWN')),
     CONSTRAINT usage_records_counts_check CHECK (
       coalesce(input_tokens, 0) BETWEEN 0 AND 10000000000 AND coalesce(image_tokens, 0) BETWEEN 0 AND 10000000000
@@ -617,7 +619,7 @@ BEGIN
              r.outcome, r.payer, count(*) AS calls, sum(r.input_tokens) AS input_tokens,
              sum(r.image_tokens) AS image_tokens, sum(r.output_tokens) AS output_tokens,
              sum(r.seconds) AS seconds, sum(r.cost_yuan) AS cost_yuan,
-             count(*) FILTER (WHERE r.price_id IS NULL) AS unpriced_calls
+             count(*) FILTER (WHERE r.cost_yuan IS NULL) AS unpriced_calls
       FROM billing.usage_records r
       WHERE r.occurred_at >= q.from_at AND r.occurred_at < q.to_at
         AND (q.tenant_id IS NULL OR r.tenant_id = q.tenant_id)

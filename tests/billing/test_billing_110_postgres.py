@@ -123,6 +123,29 @@ def test_non_token_models(billing_db):
     assert call(billing_db, "record_usage", meter, row)["cost_yuan"] is None
 
 
+def test_unpriced_calls_counts_rows_without_cost(billing_db):
+    meter = register(billing_db, "t-meter", "METER")
+    admin = register(billing_db, "t-admin", "ADMIN")
+    # 导入的历史行：没有 price_id、但有真实成本，调用方也不是登记过的（不受外键限制）
+    billing_db.execute(
+        "INSERT INTO billing.usage_records(system_code,feature_code,source_id,attempt_no,seq,tenant_id,"
+        "model_code,outcome,seconds,payer,cost_yuan,occurred_at,caller_code,imported) "
+        "VALUES('IOT','KOI_SCORING','old',1,1,'org-unp','koi-rank-test','SUCCEEDED',10,'TENANT',1,"
+        "clock_timestamp(),'migration-test',true)")
+    as_service(billing_db)
+    call(billing_db, "admin_model_save", admin, "koi-rank-test", Jsonb(
+        {"provider": "local", "meter_kind": "SECOND", "display_name": "评分测试", "unit_price": "0.0005",
+         "actor": "tester"}))
+    row = usage(model="koi-rank-test", feature="KOI_SCORING", tenant_id="org-unp",
+                seconds=None, source_id="n")
+    assert call(billing_db, "record_usage", meter, row) == {
+        "recorded": True, "cost_yuan": None, "priced": True}
+    today = datetime.now(BEIJING).date().isoformat()
+    rows = call(billing_db, "admin_usage_summary", admin, Jsonb(
+        {"from": today, "to": today, "tenant_id": "org-unp"}))["rows"]
+    assert [(r["calls"], r["unpriced_calls"], r["cost_yuan"]) for r in rows] == [(2, 1, "1.000000")]
+
+
 def test_caller_rules(billing_db):
     meter = register(billing_db, "t-meter", "METER")
     as_service(billing_db)
