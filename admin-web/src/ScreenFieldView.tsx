@@ -1,6 +1,7 @@
 // 公司大屏选中地块时的画面（样稿 ②）：顶部地块名、种植基地、测试数据角标、数据时间；
-// 左栏：土壤实时读数（探头）四格 → 土壤养分（氮磷钾）化验值卡片 → 同基地各地块一览；
-// 右栏：基地地图（沿用塘口大屏的地图面板）→ 气象站实时读数七项 → 预警与处置（沿用塘口大屏的预警块）。
+// 左栏：土壤实时读数（探头）四格 → 气象站实时读数七项 → 土壤养分（氮磷钾）化验值卡片 → 同基地各地块一览；
+// 右栏：基地地图（沿用塘口大屏的地图面板）→ 预警与处置（沿用塘口大屏的预警块）。
+// 用户 12-08 定：气象挪到左栏，1440×900 下右栏地图有足够高度、本地块预警不点开也能看到（塘口画面不动）。
 // 只读；没有曲线、历史和施肥建议。数据缺失写“无数据”“还没有化验数据”“本基地没有配气象站”，不显示 0。
 import type { ReactNode } from 'react'
 import { when } from './insurerScreen/InsurerPondPanel'
@@ -148,12 +149,12 @@ export default function ScreenFieldView({ field, unitName, stationName, testOnly
     <div className="sf-grid">
       <div className="sf-column">
         <Readings field={field} pending={pending} />
+        <Weather field={field} pending={pending} />
         <Nutrients field={field} pending={pending} onOpenReport={onOpenReport} />
         <BaseFields field={field} pending={pending} />
       </div>
       <div className="sf-column">
         {map}
-        <Weather field={field} pending={pending} />
         {alerts}
       </div>
     </div>

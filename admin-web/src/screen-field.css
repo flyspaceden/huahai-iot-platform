@@ -8,9 +8,10 @@
 .screens-shell .sf-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--sp-16);flex:1;min-height:0}
 .screens-shell .sf-column{display:flex;flex-direction:column;gap:var(--sp-12);min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .screens-shell .sf-column>*{flex:none}
-.screens-shell .command-single-viewport .sf-column>.command-map-panel{flex:1 1 0;min-height:90px}
-/* 预警块和塘口画面一样占满剩余高度，条目按放得下的条数显示 */
-.screens-shell .command-single-viewport .sf-column>.command-alert-overview{flex:6 1 0;min-height:var(--command-alert-min)}
+/* 右栏只放地图和预警（用户 12-08 定：气象挪到左栏）。预警块至少留出一条本地块预警加“还有 N 条”的高度，
+   其余给地图：1440×900 下地图看得见、本地块预警不点开至少能看到一条；条目按放得下的条数显示（与塘口画面同一规则） */
+.screens-shell .command-single-viewport .sf-column>.command-map-panel{flex:1 1 0;min-height:200px}
+.screens-shell .command-single-viewport .sf-column>.command-alert-overview{flex:1 1 0;min-height:max(var(--command-alert-min),340px)}
 .screens-shell .command-single-viewport .sf-column>.command-alert-overview>header{padding:var(--sp-4) var(--sp-16);min-height:0}
 .screens-shell .command-single-viewport .sf-column>.command-alert-overview h2>span{font-size:var(--fs-20)}
 .screens-shell .platform-command .sf-block>header{padding:var(--sp-8) var(--sp-16);min-height:40px}
@@ -21,7 +22,7 @@
 .screens-shell .sf-tiles--four{grid-template-columns:repeat(4,minmax(0,1fr))}
 .screens-shell .sf-tiles--three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .screens-shell .sf-tiles--weather{grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--sp-4)}
-/* 右栏放三块：气象七项排成一行，给预警块留出至少一条本地块预警的高度 */
+/* 气象七项排成一行、标题栏压紧（左栏放三块读数和化验，尽量少占高度） */
 .screens-shell .sf-weather .sf-body{padding:var(--sp-4) var(--sp-8) var(--sp-8)}
 .screens-shell .platform-command .sf-weather>header{min-height:32px;padding:var(--sp-4) var(--sp-16)}
 .screens-shell .sf-tiles--weather .sf-tile{padding:2px 6px;gap:0}

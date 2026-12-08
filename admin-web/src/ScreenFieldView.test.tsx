@@ -69,6 +69,13 @@ it('选地块：显示地块画面各块，不出现“塘”，不请求曲线�
   const main = within(view).getByRole('region', { name: '本地块预警摘要' }), other = within(view).getByRole('region', { name: '本基地其他位置紧急摘要' })
   expect(main.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(within(main).getByText(/土壤湿度偏低/)).toBeInTheDocument()
+  // 用户 12-08 定：气象站读数在左栏（土壤读数之后），右栏只有地图和预警
+  const [left, right] = Array.from(view.querySelectorAll<HTMLElement>('.sf-grid > .sf-column'))
+  expect(Array.from(left.children).map(el => el.getAttribute('aria-label'))).toEqual(['土壤实时读数（探头）', '气象站实时读数', '土壤养分（氮磷钾）', '同基地各地块一览（化验值，mg/kg）'])
+  expect(within(right).queryByText('气象站实时读数')).toBeNull()
+  expect(right.children).toHaveLength(2)
+  expect(right.querySelector('.command-map-panel')).toBe(right.children[0])
+  expect(right.children[1]).toContainElement(main)
   expect(screen.queryByText('施肥建议')).toBeNull()
   expect(screen.queryByRole('button', { name: /增氧/ })).toBeNull()
   expect(screen.queryByLabelText('当前塘口监测概览')).toBeNull()
