@@ -4081,7 +4081,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$(cat /etc/huahai-iot-admin/bill
    每个重启后 `journalctl -u <单元> -n 30 --no-pager` 不应有 `billing disabled: invalid configuration`（有就是令牌文件属主 / 权限 / 地址写错，计量没开但业务照常）。
    这份 drop-in 叫 `billing-spool.conf`（以 `b` 开头，排在发布类 `z…` drop-in 之前）：发布脚本只看目录里排序最后的那份，不能起成 `z` 开头的名字。
 
-2. **8081**：`/etc/huahai-iot-admin/admin.env`（仓库里没有这个文件的样例），加两行（**要么都设要么都不设**，只设一个 8081 启动即报错；都不设时收费页面的接口返回 503）：
+2. **8081**：`/etc/huahai-iot-admin/admin.env`（仓库里没有这个文件的样例），加两行（**要么都设要么都不设**；都不设时收费页面的接口返回 503）：
 
    ```bash
    HUAI_ADMIN_BILLING_URL=http://127.0.0.1:8096
@@ -4089,8 +4089,9 @@ printf 'header = "Authorization: Bearer %s"\n' "$(cat /etc/huahai-iot-admin/bill
    ```
 
    8081 调收费服务的超时是 10 秒；不做就绪检查——收费服务**没起来**不影响 8081 启动。
-   但**这两个变量配错会让 8081 起不来**：只设一个，或令牌文件读不了 / 不合格（属主不是 8081 的运行用户、权限不是 0600、内容长度不对、路径不存在），
-   8081 启动时都直接报错退出，整个平台后台不可用。所以重启前先核对：
+   这两个变量**配错也不会让 8081 起不来**：只设一个、地址不是 `http://127.0.0.1:<端口>`，或令牌文件读不了 / 不合格（属主不是 8081 的运行用户、权限不是 0600、
+   内容长度不对、路径不存在）时，8081 照常启动，只在日志记一条 `admin billing disabled`（不含令牌内容和路径），收费页面的接口返回 503，其余后台功能不受影响。
+   所以重启后要看 `journalctl -u huahai-iot-admin -n 50 --no-pager | grep 'admin billing disabled'` 应为空；重启前先核对：
 
    ```bash
    stat -c '%a %U' /etc/huahai-iot-admin/billing-admin.token                                   # 600 huahai-iot-admin（8081 的运行用户）

@@ -3,6 +3,9 @@
 内存仓库 + 假收费客户端：谁能访问、Idempotency-Key、actor 由后台填、查询参数白名单、错误映射。
 收费服务本身由它自己的测试覆盖。"""
 
+import logging
+
+import pytest
 from fastapi.testclient import TestClient
 
 from huahai_billing.client import BillingError
@@ -178,14 +181,68 @@ def test_route_permission_requires_backend_access():
         assert route_permission(path, method).code == "surface.backend.access"
 
 
-def test_production_billing_env_must_be_paired(monkeypatch):
-    import pytest
+TOKEN_TEXT = "a" * 64
 
+
+def _bad_billing_env(kind, tmp_path):
+    token = tmp_path / "billing-admin.token"
+    token.write_text(TOKEN_TEXT)
+    token.chmod(0o600)
+    loose = tmp_path / "loose.token"
+    loose.write_text(TOKEN_TEXT)
+    loose.chmod(0o644)
+    short = tmp_path / "short.token"
+    short.write_text("short")
+    short.chmod(0o600)
+    url = "http://127.0.0.1:8096"
+    return {
+        "url_only": {"HUAI_ADMIN_BILLING_URL": url},
+        "token_only": {"HUAI_ADMIN_BILLING_TOKEN_FILE": str(token)},
+        "bad_url": {"HUAI_ADMIN_BILLING_URL": "http://10.0.0.1:8096",
+                    "HUAI_ADMIN_BILLING_TOKEN_FILE": str(token)},
+        "missing_token_file": {"HUAI_ADMIN_BILLING_URL": url,
+                               "HUAI_ADMIN_BILLING_TOKEN_FILE": str(tmp_path / "missing.token")},
+        "loose_permissions": {"HUAI_ADMIN_BILLING_URL": url, "HUAI_ADMIN_BILLING_TOKEN_FILE": str(loose)},
+        "invalid_token": {"HUAI_ADMIN_BILLING_URL": url, "HUAI_ADMIN_BILLING_TOKEN_FILE": str(short)},
+    }[kind]
+
+
+def test_production_billing_unset_is_unconfigured(monkeypatch):
     from huahai_iot_admin import production
 
     monkeypatch.delenv("HUAI_ADMIN_BILLING_URL", raising=False)
     monkeypatch.delenv("HUAI_ADMIN_BILLING_TOKEN_FILE", raising=False)
     assert production._billing_admin_client() is None
+
+
+def test_production_billing_valid_config_builds_client(monkeypatch, tmp_path):
+    from huahai_billing.client import BillingClient
+    from huahai_iot_admin import production
+
+    for key, value in _bad_billing_env("token_only", tmp_path).items():
+        monkeypatch.setenv(key, value)
     monkeypatch.setenv("HUAI_ADMIN_BILLING_URL", "http://127.0.0.1:8096")
-    with pytest.raises(RuntimeError, match="configured together"):
-        production._billing_admin_client()
+    assert isinstance(production._billing_admin_client(), BillingClient)
+
+
+@pytest.mark.parametrize(
+    "kind", ["url_only", "token_only", "bad_url", "missing_token_file", "loose_permissions", "invalid_token"]
+)
+def test_production_billing_misconfig_does_not_stop_8081(kind, monkeypatch, tmp_path, caplog):
+    from huahai_iot_admin import production
+
+    monkeypatch.delenv("HUAI_ADMIN_BILLING_URL", raising=False)
+    monkeypatch.delenv("HUAI_ADMIN_BILLING_TOKEN_FILE", raising=False)
+    for key, value in _bad_billing_env(kind, tmp_path).items():
+        monkeypatch.setenv(key, value)
+    with caplog.at_level(logging.ERROR, logger="huahai_iot_admin.production"):
+        billing_client = production._billing_admin_client()
+    assert billing_client is None
+    assert "admin billing disabled" in caplog.text
+    assert TOKEN_TEXT not in caplog.text and str(tmp_path) not in caplog.text
+    client, _billing = build(configured=False)
+    with client:
+        login(client, "platform")  # 其余后台功能照常
+        response = client.get(P + "/billing/models")
+    assert response.status_code == 503
+    assert response.json()["error"]["reason_code"] == "BILLING_UNAVAILABLE"

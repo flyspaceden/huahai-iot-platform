@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +24,8 @@ from .runtime_metric_catalog import (
 )
 from .tdengine_read_proxy import AdminTDengineProxyQuery
 from .tdengine_repository import PostgresTdengineAdminRepository
+
+logger = logging.getLogger(__name__)
 
 API_PREFIX = "/api/iot/admin/v1"
 
@@ -161,17 +164,24 @@ def _disable_unimplemented_routes(app: FastAPI, capabilities: dict[str, bool]) -
 
 def _billing_admin_client():
     """AI 用量与模型成本页面用的收费服务客户端。两个变量要么都设要么都不设；
-    不做就绪检查：收费服务没起来，8081 照样启动，页面接口返回 503。"""
+    不做就绪检查：收费服务没起来，8081 照样启动，页面接口返回 503。
+    配错（只设一个、地址不对、令牌文件读不了或不合格）也不拦 8081 启动：记一条 ERROR，
+    收费页面按“未配置”返回 503，其余后台功能照常。日志只写原因类别，不写令牌内容和路径。"""
     url = os.getenv("HUAI_ADMIN_BILLING_URL", "").strip()
     token_file = os.getenv("HUAI_ADMIN_BILLING_TOKEN_FILE", "").strip()
     if bool(url) != bool(token_file):
-        raise RuntimeError("admin billing URL and token file must be configured together")
+        logger.error("admin billing disabled: billing URL and token file must be configured together")
+        return None
     if not url:
         return None
     from huahai_billing.client import client_from_env
 
-    # 管理查询（汇总最多 92 天）比计量慢得多，超时放宽到 10 秒。
-    return client_from_env(prefix="HUAI_ADMIN_BILLING", timeout=10.0)
+    try:
+        # 管理查询（汇总最多 92 天）比计量慢得多，超时放宽到 10 秒。
+        return client_from_env(prefix="HUAI_ADMIN_BILLING", timeout=10.0)
+    except (ValueError, RuntimeError, OSError) as exc:
+        logger.error("admin billing disabled: invalid configuration (%s)", type(exc).__name__)
+        return None
 
 
 def create_production_admin_app() -> FastAPI:
