@@ -1,6 +1,6 @@
 // 保险大屏 /screens/insurer：保险公司的人用电脑看被授权的塘；平台超级管理员带 ?as_insurer= 预览某家保险公司看到的样子。
 // 顶栏（保险公司名称、基地切换、预览提示、退出）+ 左栏（承保概况、塘清单）+ 中栏（承保范围示意）+ 右栏（选中塘、基地预警）。
-// 每 60 秒重新取一次首页和当前塘的数据；页面不可见时暂停。只读，没有任何填写、处理入口；不显示阈值、人员姓名。
+// 每 60 秒重新取一次首页和当前塘的数据；页面不可见时暂停。只读，没有任何填写、处理入口；不显示阈值；预警不显示处理人姓名，地块种植记录显示记录人。
 import { useEffect, useMemo, useState } from 'react'
 import type { AuthenticatedUser } from '../types'
 import InsurerPondPanel, { typeText, when } from './InsurerPondPanel'

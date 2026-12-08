@@ -414,11 +414,11 @@ it('保险大屏的地块面板出现预警（土壤、全基地天气）和种�
   expect(screen.getByText('附 2 张照片')).toBeInTheDocument()
   const panel = screen.getByRole('region', { name: '这块地的预警' })
   expect(await within(panel).findByText('土壤预警 · 土壤湿度 · 进行中')).toBeInTheDocument()
-  expect(within(panel).getByText('东湖基地（全基地） · 暴雨预警 · 基地处理中')).toBeInTheDocument()
+  expect(within(panel).getByText('东湖基地（全基地） · 暴雨预警 · 处理中')).toBeInTheDocument()
   // 右栏基地预警列表同样按种类写标题
   expect(screen.getByText('荔枝一区 · 土壤预警 · 土壤湿度')).toBeInTheDocument()
   // 天气预警的详情没有曲线
-  fireEvent.click(within(panel).getByText('东湖基地（全基地） · 暴雨预警 · 基地处理中'))
+  fireEvent.click(within(panel).getByText('东湖基地（全基地） · 暴雨预警 · 处理中'))
   expect(await within(panel).findByText(/最严重/)).toBeInTheDocument()
   expect(within(panel).queryByRole('img')).toBeNull()
   expect(paths.some(path => path.startsWith('/insurer/units/f1/alerts/a2'))).toBe(true)

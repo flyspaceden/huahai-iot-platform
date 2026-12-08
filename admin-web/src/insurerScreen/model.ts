@@ -35,8 +35,8 @@ export function overview(base: Base): { units: number; online: number | null; al
  * 不用后端的 display_state（那是 OPEN / CLAIMED / HANDLED 等代码，也会透露处理过程）。
  */
 export function alertStateText(alert: Pick<Alert, 'condition' | 'handling'> & Partial<Pick<Alert, 'title' | 'place'>>): string {
-  // 谁在处理：塘口“养殖方”（不变）、地块土壤“种植方”、基地天气“基地”
-  const who = alert.place ? '基地' : alert.title === '土壤预警' ? '种植方' : '养殖方'
+  // 谁在处理（与小程序一致）：塘口“养殖方处理中”（不变）、地块土壤“种植方处理中”、基地天气只写“处理中”
+  const who = alert.place ? '' : alert.title === '土壤预警' ? '种植方' : '养殖方'
   if (alert.condition === 'ACTIVE') return alert.handling && alert.handling !== 'NONE' ? `${who}处理中` : '进行中'
   return alert.condition === 'RECOVERED' ? '已恢复' : '已结束'
 }
