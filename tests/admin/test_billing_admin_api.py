@@ -133,6 +133,23 @@ def test_feature_save_uses_iot_system():
     assert body == {**FEATURE_BODY, "actor": "platform"}
 
 
+def test_feature_save_rejects_nan_and_infinite_multiplier():
+    client, billing = build()
+    with client:
+        csrf = login(client, "platform")
+        headers = {"X-CSRF-Token": csrf, "Content-Type": "application/json"}
+        responses = []
+        for index, literal in enumerate(("NaN", "Infinity", "-Infinity")):
+            raw = '{"name": "知识库拍照 AI 识别", "payer": "TENANT", "multiplier": ' + literal + "}"
+            responses.append(client.put(
+                P + "/billing/features/KB_RECOGNITION", content=raw.encode(),
+                headers={**headers, "Idempotency-Key": f"nan-{index}"},
+            ))
+    for response in responses:
+        assert response.status_code == 422, response.text
+    assert billing.calls == []
+
+
 def test_usage_summary_forwards_only_known_query():
     client, billing = build()
     with client:

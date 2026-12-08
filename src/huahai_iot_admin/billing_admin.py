@@ -59,10 +59,10 @@ class ModelSaveRequest(_Body):
 class FeatureSaveRequest(_Body):
     name: str = Field(min_length=1, max_length=64, pattern=_NO_CONTROL)
     payer: Literal["TENANT", "PLATFORM"]
-    # 倍率本期只存不算；数字或数字字符串原样交给收费服务。
-    multiplier: StrictInt | StrictFloat | Annotated[str, Field(pattern=_DECIMAL)] = Field(
-        union_mode="left_to_right"
-    )
+    # 倍率本期只存不算；数字或数字字符串原样交给收费服务。NaN / 无穷大一律 422。
+    multiplier: StrictInt | Annotated[StrictFloat, Field(allow_inf_nan=False)] | Annotated[
+        str, Field(pattern=_DECIMAL)
+    ] = Field(union_mode="left_to_right")
 
 
 def install_billing_routes(
