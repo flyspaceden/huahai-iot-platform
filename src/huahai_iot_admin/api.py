@@ -355,6 +355,7 @@ def create_admin_app(
     farm_service: Any = None,
     function_permission_service: Any = None,
     qr_code_generator: Any = None,
+    billing_client: Any = None,
 ) -> FastAPI:
     """Build the isolated administration API.
 
@@ -2191,6 +2192,14 @@ def create_admin_app(
 
     install_crop_routes(
         app, repository=repo, clock=clock,
+        authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
+        success=_success, api_error=AdminApiError, record_event=record_event,
+    )
+    from .billing_admin import install_billing_routes
+
+    # 无条件注册（nginx 路由表逐行对照）；没配置收费服务时接口返回 503。
+    install_billing_routes(
+        app, billing_client=billing_client, clock=clock,
         authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
         success=_success, api_error=AdminApiError, record_event=record_event,
     )
