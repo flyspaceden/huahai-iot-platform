@@ -4,7 +4,7 @@ import { loginDestination } from '../App'
 import type { AuthenticatedUser } from '../types'
 import InsurerScreen from './InsurerScreen'
 import { setInsurerScreenTransport, type Home, type InsurerScreenTransport, type SoilNutrients } from './insurerScreen.api'
-import { bases, nutrientView, overview, project } from './model'
+import { alertStateText, bases, insurerAlertName, nutrientView, overview, project, sideOf } from './model'
 
 type HomeUnit = Home['groups'][number]['units'][number]
 const unit = (id: string, categories: string[], status: HomeUnit['status'] = null, offline: boolean | null = categories.includes('DEVICES') ? false : null): HomeUnit => ({
@@ -424,4 +424,20 @@ it('保险大屏的地块面板出现预警（土壤、全基地天气）和种�
   expect(paths.some(path => path.startsWith('/insurer/units/f1/alerts/a2'))).toBe(true)
   const right = screen.getByRole('region', { name: '荔枝一区' }).parentElement!
   expect(right.textContent).not.toContain('塘')
+})
+
+test('预警种类优先看接口的 kind / unit_type，旧接口按 place / 标题兜底', () => {
+  // 标题、place 故意给成会推断错的样子
+  expect(sideOf({ kind: 'WEATHER', unit_type: null, title: '水质预警' })).toBe('WEATHER')
+  expect(sideOf({ kind: 'WATER', unit_type: 'FIELD', title: '水质预警' })).toBe('FIELD')
+  expect(sideOf({ kind: 'WATER', unit_type: 'POND', title: '土壤预警' })).toBe('POND')
+  expect(sideOf({ place: '东湖基地（全基地）', title: '暴雨预警' })).toBe('WEATHER')
+  expect(sideOf({ title: '土壤预警' })).toBe('FIELD')
+  expect(sideOf({ title: '水质预警' })).toBe('POND')
+  const claimed = { condition: 'ACTIVE', handling: 'CLAIMED' }
+  expect(alertStateText({ ...claimed, kind: 'WATER', unit_type: 'FIELD', title: '水质预警' })).toBe('种植方处理中')
+  expect(alertStateText({ ...claimed, kind: 'WEATHER', unit_type: null })).toBe('处理中')
+  expect(alertStateText({ ...claimed, kind: 'WATER', unit_type: 'POND' })).toBe('养殖方处理中')
+  expect(insurerAlertName({ unit_name: '荔枝一区', metric_name: '土壤湿度', title: '土壤预警', place: null, kind: 'WATER', unit_type: 'FIELD' }))
+    .toBe('荔枝一区 · 土壤预警 · 土壤湿度')
 })

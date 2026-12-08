@@ -31,12 +31,23 @@ export function overview(base: Base): { units: number; online: number | null; al
 }
 
 /**
+ * 哪一类预警（与小程序 miniprogram/insurer/alert-state.js 的 sideOf 同一规则）：优先看接口给的 kind / unit_type；
+ * 旧接口没有这两个字段时按 place（只有天气预警有）和标题“土壤预警”推断。
+ */
+export function sideOf(alert: Partial<Pick<Alert, 'title' | 'place' | 'kind' | 'unit_type'>>): 'WEATHER' | 'FIELD' | 'POND' {
+  if (alert.kind === 'WEATHER') return 'WEATHER'
+  if (alert.kind === 'WATER' && (alert.unit_type === 'FIELD' || alert.unit_type === 'POND')) return alert.unit_type
+  if (alert.place) return 'WEATHER'
+  return alert.title === '土壤预警' ? 'FIELD' : 'POND'
+}
+
+/**
  * 预警状态的中文（与小程序 miniprogram/insurer/alert-state.js 同一规则）：只看 condition 和 handling，
  * 不用后端的 display_state（那是 OPEN / CLAIMED / HANDLED 等代码，也会透露处理过程）。
  */
-export function alertStateText(alert: Pick<Alert, 'condition' | 'handling'> & Partial<Pick<Alert, 'title' | 'place'>>): string {
+export function alertStateText(alert: Pick<Alert, 'condition' | 'handling'> & Partial<Pick<Alert, 'title' | 'place' | 'kind' | 'unit_type'>>): string {
   // 谁在处理（与小程序一致）：塘口“养殖方处理中”（不变）、地块土壤“种植方处理中”、基地天气只写“处理中”
-  const who = alert.place ? '' : alert.title === '土壤预警' ? '种植方' : '养殖方'
+  const who = ({ WEATHER: '', FIELD: '种植方', POND: '养殖方' } as const)[sideOf(alert)]
   if (alert.condition === 'ACTIVE') return alert.handling && alert.handling !== 'NONE' ? `${who}处理中` : '进行中'
   return alert.condition === 'RECOVERED' ? '已恢复' : '已结束'
 }
@@ -65,11 +76,12 @@ export const UNIT_SECTIONS: Record<string, readonly Section[]> = {
 
 /**
  * 保险看到的预警标题：天气“某某基地（全基地） · 暴雨预警”；地块“地块名 · 土壤预警 · 土壤湿度”；塘口照旧“塘名 · 溶解氧”。
- * 天气预警没有 kind 字段，按后端给的 place 认（只有天气预警有 place）。
+ * 种类按 sideOf 认（优先 kind / unit_type，旧接口按 place 兜底）。
  */
-export function insurerAlertName(alert: Pick<Alert, 'unit_name' | 'metric_name' | 'title' | 'place'>, withUnit = true): string {
-  if (alert.place) return `${alert.place} · ${alert.title ?? '天气预警'}`
-  const soil = alert.title === '土壤预警'
+export function insurerAlertName(alert: Pick<Alert, 'unit_name' | 'metric_name' | 'title' | 'place'> & Partial<Pick<Alert, 'kind' | 'unit_type'>>, withUnit = true): string {
+  const side = sideOf(alert)
+  if (side === 'WEATHER') return [alert.place, alert.title ?? '天气预警'].filter(Boolean).join(' · ')
+  const soil = side === 'FIELD'
   return [withUnit ? alert.unit_name : '', soil ? alert.title : '', alert.metric_name].filter(Boolean).join(' · ')
 }
 const sectionsOf = (type: string): readonly Section[] => Object.hasOwn(UNIT_SECTIONS, type) ? UNIT_SECTIONS[type] : []

@@ -71,6 +71,8 @@ export interface Alert {
   opened_at: string; recovered_at: string | null; duration_minutes: number | null
   /** 第 4 期：水质预警 / 土壤预警 / 暴雨·大风·高温·低温预警；place 只有天气预警有（“某某基地（全基地）”）。 */
   title?: string; place?: string | null
+  /** 终审：WATER / WEATHER；unit_type 塘口 POND、地块 FIELD、天气 null。旧接口没有这两个字段，页面按 place / title 推断兜底（见 model.sideOf）。 */
+  kind?: 'WATER' | 'WEATHER'; unit_type?: 'POND' | 'FIELD' | null
 }
 /** 保险看到的一条种植记录（不含作废的；不给照片，只给张数）。 */
 export interface InsurerPlanting {

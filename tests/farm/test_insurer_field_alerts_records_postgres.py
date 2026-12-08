@@ -105,14 +105,18 @@ def test_field_alerts_and_base_weather_visible_only_with_alerts(ins, weather_met
     item = next(i for i in got if i["alert_id"] == weather)
     assert item["unit_id"] == str(field) and item["place"].endswith("（全基地）")
     assert item["title"] == "暴雨预警" and item["unit_name"] is None
-    assert next(i for i in got if i["alert_id"] == soil)["title"] == "土壤预警"
+    assert (item["kind"], item["unit_type"]) == ("WEATHER", None)
+    soil_item = next(i for i in got if i["alert_id"] == soil)
+    assert soil_item["title"] == "土壤预警" and (soil_item["kind"], soil_item["unit_type"]) == ("WATER", "FIELD")
     across = data(ins.client.get(f"{PREFIX}/insurer/alerts"))["items"]
     assert {i["alert_id"] for i in across} == {soil, weather}
     assert next(i for i in across if i["alert_id"] == weather)["unit_id"] == str(field)
     detail = data(ins.client.get(f"{PREFIX}/insurer/units/{field}/alerts/{weather}"))
     assert detail["series"] is None and detail["unit_id"] == str(field)
+    # kind / unit_type 是给页面分“养殖方 / 种植方”的代码字段；其余字段里不出现内部代码
+    plain = [{k: v for k, v in row.items() if k not in {"kind", "unit_type"}} for row in [*got, detail]]
     for text in ("WEATHER", "WATER", "FIELD", "设备", "threshold"):
-        assert text not in str(got) + str(detail)
+        assert text not in str(plain)
 
 
 def test_weather_of_other_base_not_visible(ins):

@@ -38,7 +38,8 @@ ALERT_FIELDS = (
     "duration_minutes",
 )
 # 每项另加 title（水质预警 / 土壤预警 / 暴雨·大风·高温·低温预警）、
-# place（天气预警“某某基地（全基地）”，其余 null）
+# place（天气预警“某某基地（全基地）”，其余 null）、kind（WATER / WEATHER）、
+# unit_type（塘口 POND / 地块 FIELD / 天气预警 null；页面据此分“养殖方 / 种植方”）
 KINDS = ("WATER", "WEATHER")
 STATES = ("open", "ended")
 FETCH_LIMIT = 200  # 每次调 list_alerts 最多取多少
@@ -56,6 +57,8 @@ def alert_view(row: dict, organization_name: str) -> dict:
         "organization_name": organization_name,
         "title": row["title"],
         "place": f"{row['station_name'] or '基地'}（全基地）" if weather else None,
+        "kind": row["kind"],
+        "unit_type": None if weather else row.get("unit_type"),
     }
 
 
