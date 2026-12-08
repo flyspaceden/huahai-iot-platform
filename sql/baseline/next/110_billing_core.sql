@@ -281,14 +281,15 @@ EXCEPTION WHEN data_exception THEN
   RAISE EXCEPTION 'HUAI_REASON:BILLING_REQUEST_INVALID';
 END $$;
 
--- 按令牌认调用方：找不到或已停用 → BILLING_UNAUTHORIZED；要管理权限而不是 ADMIN → BILLING_SCOPE_FORBIDDEN
+-- 按令牌认调用方：找不到或已停用 → BILLING_UNAUTHORIZED；
+-- 作用域必须对口（管理接口只认 ADMIN，放行 / 记用量只认 METER），否则 → BILLING_SCOPE_FORBIDDEN
 CREATE OR REPLACE FUNCTION billing._caller(p_token text, p_admin boolean) RETURNS billing.callers
     LANGUAGE plpgsql STABLE SET search_path TO 'pg_catalog', 'pg_temp' AS $$
 DECLARE c billing.callers;
 BEGIN
   SELECT * INTO c FROM billing.callers WHERE token_sha256 = p_token AND enabled;
   IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_UNAUTHORIZED'; END IF;
-  IF p_admin AND c.scope <> 'ADMIN' THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_SCOPE_FORBIDDEN'; END IF;
+  IF p_admin <> (c.scope = 'ADMIN') THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_SCOPE_FORBIDDEN'; END IF;
   RETURN c;
 END $$;
 

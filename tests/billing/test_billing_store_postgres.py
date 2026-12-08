@@ -86,6 +86,11 @@ def test_real_roundtrip(tokens):
     with pytest.raises(StoreError) as caught:
         store.record_usage(tokens["meter"], {**usage, "outcome": "OK"})
     assert (caught.value.status, caught.value.code) == (422, "BILLING_REQUEST_INVALID")
+    # 管理令牌不能放行、不能记用量
+    for method, body in ((store.authorize, call), (store.record_usage, usage)):
+        with pytest.raises(StoreError) as caught:
+            method(tokens["admin"], {**body, "source_id": f"by-admin-{suffix}"})
+        assert (caught.value.status, caught.value.code) == (403, "BILLING_SCOPE_FORBIDDEN")
 
 
 def test_unknown_token_is_401(tokens):

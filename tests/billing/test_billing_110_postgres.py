@@ -148,9 +148,17 @@ def test_unpriced_calls_counts_rows_without_cost(billing_db):
 
 def test_caller_rules(billing_db):
     meter = register(billing_db, "t-meter", "METER")
+    admin = register(billing_db, "t-admin", "ADMIN")
     as_service(billing_db)
     fails(billing_db, "BILLING_UNAUTHORIZED", "authorize", "0" * 64, Jsonb(BASE))
+    # 记账令牌不能调管理接口
     fails(billing_db, "BILLING_SCOPE_FORBIDDEN", "admin_models", meter)
+    fails(billing_db, "BILLING_SCOPE_FORBIDDEN", "admin_features", meter)
+    fails(billing_db, "BILLING_SCOPE_FORBIDDEN", "admin_usage_summary", meter, Jsonb({}))
+    fails(billing_db, "BILLING_SCOPE_FORBIDDEN", "admin_usage_records", meter, Jsonb({}))
+    # 管理令牌不能放行、不能记用量
+    fails(billing_db, "BILLING_SCOPE_FORBIDDEN", "authorize", admin, Jsonb(BASE))
+    fails(billing_db, "BILLING_SCOPE_FORBIDDEN", "record_usage", admin, usage(source_id="by-admin"))
     fails(billing_db, "BILLING_SCOPE_FORBIDDEN", "authorize", meter, Jsonb({**BASE, "system": "OTHER"}))
     with pytest.raises(psycopg.errors.InsufficientPrivilege), billing_db.transaction():
         call(billing_db, "register_caller", "x", "IOT", "ADMIN", "1" * 64)

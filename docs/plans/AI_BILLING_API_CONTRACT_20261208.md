@@ -62,7 +62,7 @@ GET  /v1/admin/usage/records?from&to[&tenant_id&feature&model&limit&before]
 GET  /v1/health                  → {"ok":true}   （不要令牌，不碰数据库）
 ```
 
-- 令牌分两种 scope：`METER`（记账用）和 `ADMIN`（管理用，只发给 8081）。`METER` 令牌调 `/v1/admin/*` 返回 403 `BILLING_SCOPE_FORBIDDEN`。数据库里只存令牌的 sha256 十六进制。
+- 令牌分两种 scope：`METER`（记账用）和 `ADMIN`（管理用，只发给 8081）。`METER` 令牌调 `/v1/admin/*`、`ADMIN` 令牌调 `/v1/authorize` 或 `/v1/usage` 都返回 403 `BILLING_SCOPE_FORBIDDEN`。数据库里只存令牌的 sha256 十六进制。
 - 两个管理保存接口的请求体**必须带 `actor`**（操作人编号，写进修改记录）。平台后台经 8081 转发时由 8081 填入当前后台用户的编号，浏览器不传。
 - 模型项：`{"model_code","provider","meter_kind","display_name","price":{"price_id","effective_from","tiers":[{"up_to_input_tokens":32000|null,"input":"0.8","output":"2.7"}],"unit_price":"0.05"|null}|null}`。
 - `meter_kind`：`TOKEN`（用 `tiers`）、`CALL` / `IMAGE` / `SECOND`（用 `unit_price`，元每次 / 每张 / 每秒）。`PUT` 不带 `tiers` 和 `unit_price` 时不动价格；
@@ -74,7 +74,7 @@ GET  /v1/health                  → {"ok":true}   （不要令牌，不碰数�
 - records 每页最多 200 条，按时间倒序，`before` 是上一页最后一条的 `created_at`。
 - 错误体 `{"error":{"code":"…"}}`：
   - 401 `BILLING_UNAUTHORIZED`：令牌不认识或已停用；
-  - 403 `BILLING_SCOPE_FORBIDDEN`：记账令牌调管理接口，或请求里的 `system` 和令牌登记的不一致；
+  - 403 `BILLING_SCOPE_FORBIDDEN`：记账令牌调管理接口、管理令牌放行或记用量，或请求里的 `system` 和令牌登记的不一致；
   - 422 `BILLING_REQUEST_INVALID`；
   - 503 `BILLING_UNAVAILABLE`：数据库不可用等，不透出内部信息。
 - 字段限制：`feature`、`system` 匹配 `^[A-Z][A-Z0-9_]{1,39}$`；`model`、`source_id` 匹配 `^[A-Za-z0-9_.:-]{1,128}$`；
