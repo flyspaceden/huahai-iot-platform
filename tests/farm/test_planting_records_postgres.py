@@ -11,14 +11,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
+import field_scene
 import psycopg
 import pytest
 from field_scene import make_field
-from people_scene import OWNER_DSN, command, data, error, new_phone, owner
+from people_scene import OWNER_DSN, command, data, error, new_phone
 from people_scene import scene as base_scene  # noqa: F401
-
-from huahai_iot_farm.effective_permissions import effective_farm_permissions
-from huahai_iot_farm.permission_items import BASE_FARM_CODES, implied_farm_reads
 
 ROOT = OWNER_DSN.parents[2]
 # 两次提交同一命令要内容一致：默认发生时间取模块加载时的整点前一小时（不晚于现在、不早于 30 天前）
@@ -47,33 +45,10 @@ def _client(s, name):
 
 
 def member_with(scene, permissions, *, units):
-    """本地帮手（与 Task 1 要加进 field_scene 的 member_with 同签名）：
-    只管 units、农事权限只有 permissions 的成员。先按养殖员建成员、范围逐个写单元，
-    职责默认带来的其余农事码写成“收回”，permissions 写成“给”。"""
-    s = scene.s
-    name = f"权限成员{len(s.ids.people)}-{uuid4().hex[:4]}"
-    s.person(name, "FARMER", phone=new_phone(), scopes=[("unit", unit) for unit in units])
-    keep = set(permissions) | BASE_FARM_CODES
-    for code in permissions:
-        keep |= set(implied_farm_reads(code))
-    with owner() as c:
-        items = [
-            r["item_key"]
-            for r in c.execute(
-                "SELECT item_key FROM farm.role_default_items WHERE role_code='FARMER'"
-            ).fetchall()
-        ]
-        defaults = effective_farm_permissions(
-            "FARMER", {}, is_owner=False, all_company=True, role_items=items
-        )
-        grants = {code: True for code in permissions} | {code: False for code in defaults - keep}
-        for code, allowed in sorted(grants.items()):
-            c.execute(
-                "INSERT INTO farm.member_permission_overrides"
-                "(organization_id,membership_id,permission_code,allowed,updated_by) VALUES(%s,%s,%s,%s,%s)",
-                (s.ids.org, s.ids.members[name], code, allowed, s.ids.people[name]),
-            )
-    return _client(s, name)
+    """field_scene.member_with 建的成员，补上 client.org（帮手拼路径用）。"""
+    client = field_scene.member_with(scene, permissions, units=units)
+    client.org = str(scene.s.ids.org)
+    return client
 
 
 def field_photo(scene, unit):
