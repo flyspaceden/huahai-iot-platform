@@ -22,11 +22,13 @@ import logging
 import math
 import os
 import re
+import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
+from huahai_billing.meter import billing_call
 from huahai_iot.mqtt_payload_adapter import _reject_constant, _unique_object
 from huahai_iot.vision_provider import protected_model_key
 
@@ -359,15 +361,29 @@ def _alerts(tx, unit_id, now) -> list[dict]:
     ]
 
 
-def _write(tx, provider, facts) -> tuple[str, str, str | None]:
-    """(source, text, model)：模型可用且写得合格用模型的，否则规则文字。"""
+def _write(tx, provider, facts, *, unit_id, day) -> tuple[str, str, str | None]:
+    """(source, text, model)：模型可用且写得合格用模型的，否则规则文字。
+
+    计量：每次调用各算一笔（source_id 带随机尾巴，事务重跑时真的会再调一次）；文字被拒记 REJECTED。
+    with 在 try 里面：拿到回应后才抛的异常先穿出 with（记 REJECTED），再由 except 换成规则文字。"""
     if provider is not None and facts["coverage_hours"] >= MIN_COVERAGE_HOURS:
+        accepted = False
         try:
-            candidate = provider.summarize(facts)
+            with billing_call(
+                "KOI_DAILY_SUMMARY",
+                tenant_id=str(tx.org),
+                source_id=f"{unit_id}:{day.isoformat()}:{uuid.uuid4().hex[:12]}",
+                attempt=1,
+                object_ids=[str(unit_id)],
+            ) as call:
+                candidate = provider.summarize(facts)
+                accepted = isinstance(candidate, str) and validate_text(candidate, facts)
+                if not accepted:
+                    call.reject()
         except Exception as error:  # noqa: BLE001 —— 模型任何失败都只换成规则文字
             log.warning("koi summary: model unavailable (%s)", type(error).__name__)
             candidate = None
-        if isinstance(candidate, str) and validate_text(candidate, facts):
+        if accepted:
             return "AI", candidate.strip(), getattr(provider, "model", None)
         if candidate is not None:
             log.warning("koi summary: model text rejected")
@@ -427,7 +443,7 @@ def run_once(tx, provider, now, *, exclude=frozenset(), handled=None) -> int:
             continue  # 数据不足：不写，等数据够了的轮次再生成
         items = koi_board.build_items(probe, koi_manual.latest(tx, unit_id), day_series, now)
         facts = build_facts(items, stats, _alerts(tx, unit_id, now), coverage)
-        source, text, model = _write(tx, provider, facts)
+        source, text, model = _write(tx, provider, facts, unit_id=unit_id, day=day)
         row = tx.one(
             """INSERT INTO farm.koi_daily_summaries(organization_id,unit_id,summary_date,source,text,facts,
  model,prompt_version) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)

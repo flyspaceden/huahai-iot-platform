@@ -23,6 +23,7 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
         raise ValueError("运行任务类型无效")
     if task == "evaluate":
         return {}
+    from .billing_meter import farm_transport
     from .pond_map_provider import build_pond_map_provider_from_env
     from .tencent_weather import TencentCurrentWeather
     from .wechat_auth import WechatCodeExchange
@@ -83,7 +84,8 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
             raise RuntimeError("微信预警通知配置无效，未启用通知发送") from None
 
     try:
-        pond_map = build_pond_map_provider_from_env() if task in {None, "pond-map"} else None
+        pond_map = (build_pond_map_provider_from_env(transport=farm_transport())
+                    if task in {None, "pond-map"} else None)
         approved = os.getenv("HUAI_POND_MAP_EXTERNAL_PROCESSING_APPROVED", "").strip().casefold() == "true"
         enabled = os.getenv("HUAI_SENSOR_VISION_ENABLED", "").strip().casefold() == "true"
         if task in {None, "pond-map"} and enabled and approved:
@@ -114,17 +116,19 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
                 raise RuntimeError("病虫害识别密钥文件不可用，未启动") from None
             options["kb_recognition_settings"] = kb_settings
             if task == "kb-recognition":
-                options["kb_recognition_provider"] = KbRecognitionProvider(kb_settings)
+                options["kb_recognition_provider"] = KbRecognitionProvider(
+                    kb_settings, transport=farm_transport()
+                )
     if task in {None, "quality-reports"}:
         from .quality_report_llm import build_from_environment
-        report_provider = build_from_environment()
+        report_provider = build_from_environment(transport=farm_transport())
         if report_provider is not None:
             options["quality_report_provider"] = report_provider
     if task in {None, "ai-reports"}:
         # AI 分析报告的模型客户端：两个开关都开、连接配置齐全才有；没有时报告照常生成，AI 小结记“未开启”
         from . import ai_report_llm
 
-        ai_report_provider = ai_report_llm.build_from_environment()
+        ai_report_provider = ai_report_llm.build_from_environment(transport=farm_transport())
         if ai_report_provider is not None:
             options["ai_report_provider"] = ai_report_provider
     if task == "koi-routine":
@@ -132,7 +136,7 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
         from .koi_summary import build_from_environment as build_koi_summary
 
         try:
-            koi_summary_provider = build_koi_summary()
+            koi_summary_provider = build_koi_summary(transport=farm_transport())
         except (ValueError, TypeError):
             raise RuntimeError("锦鲤每日摘要模型配置无效，未启动例行任务") from None
         if koi_summary_provider is not None:
@@ -190,6 +194,10 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
         raise RuntimeError("HUAI_FARM_ENABLED must be true or false")
     if enabled != "true":
         return None
+    from . import billing_meter
+
+    # 大模型用量计量：没设 HUAI_BILLING_URL 就不计量；配置有误只记日志，不影响启动。
+    billing_meter.setup()
 
     acceptance = os.getenv("HUAI_FARM_LAB_ACCEPTANCE_AUTHORITY", "false")
     if acceptance not in {"true", "false"}:
