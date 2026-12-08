@@ -26,22 +26,33 @@
 - 回滚：按顺序写可直接复制的命令（路径可写，不写任何口令）。
 ```
 
-## 当前线上（2026-12-08 05:12 CST）
+## 当前线上（2026-12-08 11:10 CST）
 
 | 部分 | 当前版本 |
 |---|---|
-| 后端（API + 10 个 farm 单元 + 3 个可选单元） | 提交 `4625d0f`，release `farm-20261207-kb-koi-only`（`/opt/huahai-iot-releases/farm-20261207-kb-koi-only/platform`） |
+| 后端（API + 10 个 farm 单元 + 3 个可选单元） | 提交 `de968d3`，release `farm-20261207-phase45`（`/opt/huahai-iot-releases/farm-20261207-phase45/platform`） |
 | 可选单元 | `huahai-farm-koi-scoring`（锦鲤品相评分，active）、`huahai-farm-kb-recognition`（病虫害拍照识别，active，开关开着；**12-08 起锦鲤公司只有「锦鲤」一个品种**）、**`huahai-farm-ai-reports`（承保基地 AI 分析报告，12-07 新装，active，两个模型开关开着；保险期还没填，所以还没有报告）** |
-| 数据库迁移 | 最新已执行 099（12-07 承保基地 AI 分析报告 094 → 099）；此前 093、090 → 092 → 091、048 |
-| 后台 / 大屏网页 | 入口 `index-DsNPLmif.js`（从 main `4625d0f` 构建） |
-| 小程序 | 开发版 `0.6.14-rc.20261207`（提交 `ceb2849`，本地标签 `v0.6.14-rc.20261207`）；**未设体验版、未提审** |
+| 数据库迁移 | 最新已执行 101（12-08 承保基地第 4 期 100 → 101）；此前 094 → 099、093、090 → 092 → 091、048 |
+| 后台 / 大屏网页 | 入口 `index-B8iEPUoe.js`（从 main `de968d3` 构建） |
+| 小程序 | 开发版 `0.6.15-rc.20261208`（提交 `9987860`，本地标签 `v0.6.15-rc.20261208`，主包 1.64 MB）；**未设体验版、未提审** |
 
 10 个随发布切换的单元：`huahai-iot-admin`、`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports`、
 `huahai-farm-weather`、`huahai-farm-lab-documents`、`huahai-farm-pond-map`、`huahai-farm-koi-routine`、`huahai-farm-market-export`、`huahai-farm-water-analysis`；
 另有三个可选单元跟着切 drop-in、只 try-restart、不作为闸门（`docs/operations/deploy-script.md`“可选单元”；`huahai-farm-ai-reports` 从 12-07 之后的发布起由脚本自动切换）。
 切换方式：每个单元加一个 systemd drop-in（文件名比上一版多一个 `z`，保证最后加载），覆盖 `WorkingDirectory` 和 PYTHONPATH 环境文件；旧 release 和旧 drop-in 都保留，所以回滚 = 删掉本次 drop-in。
 
-**当前生效的回滚方法**：先回退锦鲤公司只保留锦鲤（回到 `86c0285` / `farm-20261208-rain-edge`，无迁移）：
+**当前生效的回滚方法**：先回退承保基地第 4、5 期（回到 `4625d0f` / `farm-20261207-kb-koi-only`）：
+
+```bash
+python3 scripts/release/deploy.py rollback web --name phase45-web --date 20261207 --yes
+python3 scripts/release/deploy.py rollback backend --name phase45 --date 20261207 --yes
+```
+
+代码回退后迁移 100、101 可以留着（旧代码不用它们）；要撤就按 101 → 100 执行 `sql/baseline/next/rollback/` 下的 down 脚本（有种植记录或天气预警时拒绝；
+`farm.alert_logs` 清理须超级用户并 `SET LOCAL session_replication_role = replica`）。两层 nginx 新加的 3 条种植记录路由可留（旧代码返回 404），
+要撤用 `.bak-phase45-20261208` 覆盖回去。全库备份 `/data/backups/huahai-phase45-20261208/database.dump`。小程序回滚：重新上传 `0.6.14-rc.20261207`（提交 `ceb2849`）。
+
+再往前回退锦鲤公司只保留锦鲤（回到 `86c0285` / `farm-20261208-rain-edge`，无迁移）：
 
 ```bash
 python3 scripts/release/deploy.py rollback web --name kb-koi-only-web --date 20261207 --yes
@@ -73,12 +84,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 ## 待发布（未上线，只是说明）
 
-- **承保基地第 4 期：地块土壤预警、基地天气预警、种植记录**（平台分支 `claude/insurer-phase45-plans-20261208`，小程序分支 `claude/mini-field-alerts-records-20261208`）：本机验收见
-  `docs/plans/INSURER_FIELD_ALERTS_RECORDS_PHASE4_ACCEPTANCE_20261208.md`。尚未合并、未执行迁移、未改线上 nginx、未发布、未上传小程序；每一步都要用户单独同意。
-  上线顺序：执行迁移 100 → 101；两层 nginx 的 farm 白名单各加 3 条（种植记录，见 `deploy/farm/nginx-farm-route-map.conf.example`），admin 白名单不加；发后端；发网页；最后上传小程序（必须在后端之后）。
-  回退：先回代码，再 101 → 100 down；两层 nginx 新加的 3 条种植记录路由可以留着，旧代码对这些路径返回 404。上线后实际结果按“追加规则”另记，并删掉本条。
-- **承保基地第 5 期：公司大屏选地块显示地块画面**（同一平台分支）：本机验收见 `docs/plans/INSURER_COMPANY_SCREEN_FIELD_PHASE5_ACCEPTANCE_20261208.md`。
-  待发布：本期不加迁移、不改 nginx，只发后端和网页（须与第 4 期一起或在其后）；后端和网页必须一起发。尚未合并、未发布，每一步都要用户单独同意。
+（无）
 
 ## 历史索引（按时间倒序）
 
@@ -87,6 +93,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 12-08（服务器 10:49–11:10） | 承保基地第 4 期（地块土壤预警、基地天气预警、种植记录）+ 第 5 期（公司大屏地块画面） | `de968d3` / farm-20261207-phase45 | 100 → 101 | 是，两层 farm 各 +3 | index-B8iEPUoe.js | 0.6.15-rc.20261208 | 见“当前线上” |
 | 12-07（服务器 12-08 05:08–05:12） | 锦鲤公司拍照识别只保留「锦鲤」（不显示品种）；另：两个基地大屏公司名称去掉“物联网”（后台配置发布，不是代码） | `4625d0f` / farm-20261207-kb-koi-only | — | 否 | index-DsNPLmif.js | 0.6.14-rc.20261207 | 见“当前线上” |
 | 12-07（服务器 12-08 04:46–04:50） | 报告日雨量首尾缺测标“不完整”（#12）+ 演示数据名字清理（#10）随发布上线 | `86c0285` / farm-20261208-rain-edge | — | 否 | index-DeXIxTsa.js | 不变 | deploy.py rollback web/backend --name rain-edge |
 | 12-07（服务器 12-08 01:29–02:00） | 承保基地 AI 分析报告 1–3 期（报告、地块底座、氮磷钾）+ 新单元 huahai-farm-ai-reports | `a99b34b` / farm-20261207-ai-reports | 094 → 099 | 是，两层 farm +10、admin +9 | index-CBCXb5NP.js | 0.6.13-rc.20261207 | 见“当前线上” |
