@@ -341,6 +341,43 @@ def test_unselected_critical_scope_and_exclusion_are_server_scoped():
         p.critical(service(tx), USER, STATION, "published", CONFIG, OTHER_UNIT)
 
 
+def _critical_row(alert_id, unit_id, unit_type):
+    return {
+        "alert_id": alert_id, "unit_id": unit_id, "unit_type": unit_type, "station_id": BASE,
+        "severity": "CRITICAL", "status": "ACTIVE", "test_only": False, "source_type": "ALERT_ENGINE",
+    }
+
+
+def _critical_with(monkeypatch, rows):
+    def center(tx, **options):
+        tx.last_alert_options = options
+        return {"items": rows, "has_more": False}
+
+    monkeypatch.setattr(p.alert_view, "center", center)
+
+
+def test_pond_screen_other_critical_lists_ponds_only(monkeypatch):
+    """混合基地：塘口画面（带排除参数）的“其他塘紧急”不含地块严重预警和天气预警；
+    不带排除参数（地块画面）照旧含地块。"""
+    other = str(uuid4())
+    rows = [_critical_row("p", other, "POND"), _critical_row("f", str(uuid4()), "FIELD"),
+            _critical_row("w", None, None)]
+    _critical_with(monkeypatch, rows)
+    tx = Tx()
+    pond_screen = p.critical(service(tx), USER, STATION, "published", CONFIG, UNIT)
+    assert [i["alert_id"] for i in pond_screen["items"]] == ["p"]
+    field_screen = p.critical(service(tx), USER, STATION, "published", CONFIG)
+    assert [i["alert_id"] for i in field_screen["items"]] == ["p", "f", "w"]
+
+
+def test_pond_only_base_other_critical_unchanged(monkeypatch):
+    rows = [_critical_row("p1", str(uuid4()), "POND"), _critical_row("p2", str(uuid4()), "POND")]
+    _critical_with(monkeypatch, rows)
+    tx = Tx()
+    got = p.critical(service(tx), USER, STATION, "published", CONFIG, UNIT)
+    assert [i["alert_id"] for i in got["items"]] == ["p1", "p2"] and got["module_status"] == "OK"
+
+
 def test_series_uses_sample_time_canonical_projection_not_current_channel_catalog_after_move():
     tx = Tx()
     tx.units[0]["status"] = "INACTIVE"

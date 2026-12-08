@@ -277,3 +277,34 @@ def test_field_only_station_lists_other_critical(scene, admin_app):  # noqa: F81
         assert "塘" not in value["items"][0]["location_label"]
         # 带排除参数时仍只认塘口：地块编号 404
         assert pc.get(base, params={"exclude_unit_id": a}).status_code == 404
+
+
+def test_mixed_base_pond_screen_other_critical_excludes_fields(scene, admin_app):  # noqa: F811
+    """混合基地：塘口画面的“其他塘紧急”只列别的塘口，不含地块的严重土壤预警；地块画面（不带排除）照旧含地块。"""
+    from datetime import UTC, datetime, timedelta
+
+    from people_scene import owner as connect
+
+    s = scene
+    standard_people(s)
+    publish_revision(s.ids.east)
+    pond, other = s.ids.units["east"][0], s.ids.units["east"][1]
+    field = make_field(s, name="荔枝一区")
+    with connect() as c:
+        def critical(unit, code):
+            return str(c.execute(
+                "INSERT INTO farm.alerts(organization_id,unit_id,station_id,kind,metric_code,severity,"
+                "condition,handling,opened_at,last_value,peak_value,threshold_text) "
+                "VALUES(%s,%s,%s,'WATER',%s,'CRITICAL','ACTIVE','NONE',%s,'1','1','低于 2') RETURNING alert_id",
+                (s.ids.org, unit, s.ids.east, code, datetime.now(UTC) - timedelta(minutes=10)),
+            ).fetchone()["alert_id"])
+
+        pond_alert, field_alert = critical(other, 41206), critical(field, 41304)
+    with screen_pc(s, admin_app) as pc:
+        base = ADMIN + f"/screens/{s.ids.east}/pond-critical-alerts"
+        got = pc.get(base, params={"exclude_unit_id": pond})
+        assert got.status_code == 200, got.text
+        ids = [i["alert_id"] for i in got.json()["data"]["items"]]
+        assert pond_alert in ids and field_alert not in ids
+        everything = [i["alert_id"] for i in data(pc.get(base))["items"]]
+        assert {pond_alert, field_alert} <= set(everything)

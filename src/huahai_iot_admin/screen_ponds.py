@@ -766,7 +766,7 @@ def _reading(row, unit, now, *, latest_only=False, allow_synthetic=False, test_o
     }
 
 
-def _alert_page(tx, unit_id=None, station_id=None, excluded_unit_id=None, critical=False):
+def _alert_page(tx, unit_id=None, station_id=None, excluded_unit_id=None, critical=False, pond_only=False):
     page = alert_presentation.present(
         tx,
         alert_view.center(
@@ -789,7 +789,11 @@ def _alert_page(tx, unit_id=None, station_id=None, excluded_unit_id=None, critic
             or (excluded_unit_id and str(row.get("unit_id")) == str(excluded_unit_id))
         ):
             fail("SCREEN_ALERT_DATA_INVALID", "塘口预警范围未能核实，请重新读取", 503)
-    return {**page, "items": [{key: row.get(key) for key in ALERT_FIELDS} for row in page["items"]]}
+    items = page["items"]
+    if pond_only:
+        # 塘口画面的“其他塘紧急”只列塘口：混合基地里地块的严重土壤预警、基地天气预警不进来
+        items = [row for row in items if row.get("unit_type") == "POND"]
+    return {**page, "items": [{key: row.get(key) for key in ALERT_FIELDS} for row in items]}
 
 
 def alert_explanation(service, user, station, revision_id, config, unit_id, alert_id):
@@ -857,7 +861,11 @@ def critical(service, user, station, revision_id, config, excluded_unit_id=None)
         page = {"items": [], "has_more": False}
         if state == "NO_DATA" and rows:
             page = _alert_page(
-                tx, station_id=station.station_id, excluded_unit_id=excluded_unit_id, critical=True
+                tx,
+                station_id=station.station_id,
+                excluded_unit_id=excluded_unit_id,
+                critical=True,
+                pond_only=bool(excluded_unit_id),
             )
             state = "OK" if page["items"] else "NO_DATA"
         return {
