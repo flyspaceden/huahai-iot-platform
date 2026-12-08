@@ -3,10 +3,11 @@
 -- 删唯一索引 alerts_one_active_weather，删约束 alerts_weather_check / alerts_hazard_kind_check / alerts_hazard_check
 -- 和列 farm.alerts.hazard，alerts_kind_check 同名还原为 kind IN ('WATER','DEVICE')。
 -- 拒绝执行的情形：
---   · 还有天气预警（farm.alerts.kind='WEATHER'）或它们的保险发送记录：先回代码（评价进程不再产生天气预警），
---     再把这些预警关闭并清理（发送记录引用预警，先删发送记录再删预警），然后执行本脚本；
+--   · 还有天气预警（farm.alerts.kind='WEATHER'）或引用它们的记录：先回代码（评价进程不再产生天气预警），
+--     再按外键顺序清理——保险发送记录（farm.insurer_alert_deliveries）、公司侧提醒发送记录（farm.alert_deliveries）、
+--     预警日志（farm.alert_logs），最后删天气预警本身——然后执行本脚本；
 --   · 执行角色不能改属主为 huahai_owner 的函数和表（既不是超级用户、也不是 huahai_owner 的成员）。
--- 回退顺序：先回代码，再执行本脚本；须先于 099 / 095 / 076 的回退。
+-- 回退顺序：先回代码，再执行本脚本；须先于 099 / 095 / 076 的回退执行（与 100 正向脚本头部的说法一致）。
 -- 不涉及历史投影函数指纹契约。可重复执行（100 未执行时把三个函数重写为同一原文，其余为空操作）。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -22,19 +23,28 @@ BEGIN
   END IF;
 END $$;
 
--- 数据守卫：还有天气预警或它们的保险发送记录时拒绝（还原后的约束容不下它们）
+-- 数据守卫：还有天气预警时拒绝（还原后的约束容不下它们）。引用 farm.alerts 的外键有三张表：
+-- farm.insurer_alert_deliveries、farm.alert_deliveries、farm.alert_logs，报错里逐项给出要清理的条数。
 DO $$
 DECLARE
   alerts_left bigint;
-  deliveries_left bigint;
+  insurer_left bigint;
+  company_left bigint;
+  logs_left bigint;
 BEGIN
   SELECT count(*) INTO alerts_left FROM farm.alerts a WHERE a.kind = 'WEATHER';
-  SELECT count(*) INTO deliveries_left FROM farm.insurer_alert_deliveries d
+  SELECT count(*) INTO insurer_left FROM farm.insurer_alert_deliveries d
   JOIN farm.alerts a ON a.organization_id = d.organization_id AND a.alert_id = d.alert_id
   WHERE a.kind = 'WEATHER';
-  IF alerts_left > 0 OR deliveries_left > 0 THEN
-    RAISE EXCEPTION '100 回退被拒绝：还有 % 条天气预警、% 条天气预警的保险发送记录；先回代码，关闭并清理这些记录后再回退',
-      alerts_left, deliveries_left USING ERRCODE = '55000';
+  SELECT count(*) INTO company_left FROM farm.alert_deliveries d
+  JOIN farm.alerts a ON a.organization_id = d.organization_id AND a.alert_id = d.alert_id
+  WHERE a.kind = 'WEATHER';
+  SELECT count(*) INTO logs_left FROM farm.alert_logs l
+  JOIN farm.alerts a ON a.organization_id = l.organization_id AND a.alert_id = l.alert_id
+  WHERE a.kind = 'WEATHER';
+  IF alerts_left > 0 OR insurer_left > 0 OR company_left > 0 OR logs_left > 0 THEN
+    RAISE EXCEPTION '100 回退被拒绝：还有 % 条天气预警；先回代码，再依次清理天气预警的保险发送记录 farm.insurer_alert_deliveries（% 条）、公司提醒发送记录 farm.alert_deliveries（% 条）、预警日志 farm.alert_logs（% 条），最后删天气预警 farm.alerts，然后再回退',
+      alerts_left, insurer_left, company_left, logs_left USING ERRCODE = '55000';
   END IF;
 END $$;
 

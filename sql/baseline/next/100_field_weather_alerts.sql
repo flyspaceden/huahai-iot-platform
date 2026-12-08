@@ -38,7 +38,8 @@
 -- 依赖 076（enqueue 原文、insurer_alert_deliveries）、095（runtime_task_scopes 原文）、099（执行顺序）；
 -- farm.alert_weather_sources 是更早的基地天气设置建的表，此处只读；前置检查见下。不在历史投影函数指纹契约内。可重复执行。
 -- 回退：sql/baseline/next/rollback/100_field_weather_alerts_down.sql（有天气预警或它的保险发送记录时拒绝回退）。
--- 回退顺序：须先于 095 / 076 的回退执行（它们会把 runtime_task_scopes / enqueue 还原为更早的原文）。
+-- 回退顺序：先回代码，再执行回退脚本；须先于 099 / 095 / 076 的回退执行（099 是本脚本的前置，
+--   095 / 076 的回退会把 runtime_task_scopes / enqueue 还原为更早的原文）。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
