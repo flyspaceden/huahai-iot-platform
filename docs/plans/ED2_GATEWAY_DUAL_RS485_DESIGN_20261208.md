@@ -64,7 +64,7 @@
 |---|---|---|
 | ssl（加密连接）接口不同 | **用了，两处**：连平台的 MQTT（`firmware/ed1_v1/wifi_runtime.py:73-81`，经 `hh_mqtt_base.py`），和下载程序包的 HTTPS（`firmware/ed1_v2/network_runtime.py:353-390`）。两处写法相同：`ssl.SSLContext(PROTOCOL_TLS_CLIENT)` → `verify_mode = CERT_REQUIRED` → `load_verify_locations(cafile=证书文件)` → `wrap_socket(sock, server_hostname=域名)` | **要给 ED2 另写一份加密连接的接法**（§5.3） |
 | ota（厂家的远程升级）接口不同 | **没用**。我们的程序升级是自己下载文件、自己换（`app_slots.py`），不调用厂家的升级接口 | 不受影响；但下载走的是上面那条 HTTPS，受 ssl 那一项影响 |
-| gpio 号要改 | **没用引脚号**。全部程序里没有按引脚号操作的地方，485 只按串口编号打开（`application.py:1864` 的 2 号串口） | 只需把串口编号放进板型表（§5.3）；ED2 上按编号打开串口时要不要另外给引脚号，见第 0 步 |
+| gpio 号要改 | **没用引脚号**。全部程序里没有按引脚号操作的地方，485 只按串口编号打开（`application.py:1864` 的 2 号串口） | ED1 的程序没有引脚号可改；但 ED2 的串口、485 收发切换、接口供电、4G 上电都要按引脚号操作（见下表），这些是 ED2 新增的 |
 
 **厂家案例库里查到的 ED2 细节**（“ED2 案例”分册：RS485 使用说明、ModBus 485 测试案例、4G 使用说明、4G 联网案例、OTA 使用说明、HTTP / MQTT 使用说明、常见反馈问题）
 
