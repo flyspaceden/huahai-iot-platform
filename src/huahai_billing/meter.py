@@ -199,7 +199,10 @@ def billing_call(
         errored = True
         raise
     finally:
-        _current.reset(token)
+        try:
+            _current.reset(token)
+        except Exception as exc:  # noqa: BLE001 - 跨上下文退出等情况：照样收尾，不改变业务结果
+            logger.error("billing scope reset failed: %s", type(exc).__name__)
         try:
             call._close(errored)
         except Exception as exc:  # noqa: BLE001 - 计量故障不得改变业务结果

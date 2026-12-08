@@ -213,3 +213,25 @@ def test_configure_from_env_bad_config_disables_without_raising(caplog):
     assert configure_from_env({}) is False
     assert configure_from_env({"HUAI_BILLING_URL": "http://10.0.0.1:8096"}) is False
     assert "billing disabled" in caplog.text
+
+
+def test_scope_exit_in_another_context_still_reports_and_keeps_business_result(caplog):
+    import contextvars
+    import logging
+
+    rec = Recorder()
+    configure(rec)
+    send = metered_transport(lambda *a, **k: reply())
+    scope = billing_call("KB_RECOGNITION", tenant_id="o1", source_id="ctx")
+    context = contextvars.copy_context()
+
+    def enter_and_call():
+        scope.__enter__()
+        return send("https://x", "tok", BODY, 60.0)
+
+    assert context.run(enter_and_call) == reply()
+    # 在另一个上下文退出：ContextVar.reset 会失败，但收尾照样跑、不向业务抛异常
+    with caplog.at_level(logging.ERROR):
+        assert scope.__exit__(None, None, None) is False
+    assert "billing scope reset failed" in caplog.text
+    assert [r[1] for r in rec.reports] == ["SUCCEEDED"]
