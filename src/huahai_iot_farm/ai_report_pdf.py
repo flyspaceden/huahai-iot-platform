@@ -76,6 +76,10 @@ WHOLE_BASE = "全基地"
 NO_PLANTING = "本期无种植记录"
 # 第七节标题里记录的叫法（有地块时）
 RECORDS_TITLE_WITH_FIELDS = "农事记录"
+# 第一页“灾害性天气 N 天”卡片的附注（用户 12-08 定，程序给出，不让模型写）：只在本期有基地天气预警时印
+HAZARD_TILE_NOTE = (
+    "注：灾害性天气天数按每日实测统计，天气预警按近 24 小时滚动雨量等实时窗口判断，两者口径不同。"
+)
 # 四期：口径说明里的两句按本报告实际内容改写（只有塘口、没有天气 / 土壤预警时与三期逐字相同）
 DAY_NOTE_RECORDS = "和养殖记录按 0 点到 24 点"
 ALERT_NOTE = "预警按养殖公司在平台设置的线触发，与上述标准线分开。"
@@ -413,12 +417,27 @@ def _overview(story: _Story, payload: dict, units: list):
             )
         else:
             tiles.append(("灾害性天气", NO_DATA, "本期无气象站数据"))
-    story.add(_tiles(tiles, 4), Spacer(1, 8))
+    if "weather" in payload and _has_weather_alert(payload):
+        story.add(_tiles(tiles, 4), _p(HAZARD_TILE_NOTE, SMALL), Spacer(1, 8))
+    else:
+        story.add(_tiles(tiles, 4), Spacer(1, 8))
     summary = _ai_texts(payload.get("ai"), "summary")
     if summary:
         story.add(_ai_block(summary, units))
     else:
         story.add(_p("本期结论" + UNAVAILABLE if _ai_unavailable(payload.get("ai")) else NO_SUMMARY))
+
+
+def _has_weather_alert(payload: dict) -> bool:
+    """快照第五节里有没有基地天气预警（挂“全基地”、标题是暴雨 / 大风 / 高温 / 低温预警）。"""
+    alerts = payload.get("alerts")
+    items = alerts.get("items") if isinstance(alerts, dict) else None
+    return any(
+        isinstance(a, dict)
+        and a.get("unit") == WHOLE_BASE
+        and (a.get("type") in WEATHER_ALERT_BASIS or a.get("type") == COLD_ALERT_TYPE)
+        for a in items or []
+    )
 
 
 def _is_field(unit) -> bool:

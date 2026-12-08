@@ -439,3 +439,27 @@ def test_alert_note_lists_only_the_kinds_in_this_report():
         "地块土壤预警默认参照 GB/T 32136-2015（干旱）和 HJ 964-2018（酸碱度）的线触发，"
         "地块自设了线的以自设线为准；"
         "基地天气预警参照 GB/T 28592-2012（暴雨）、QX/T 258-2015、QX/T 168-2012（低温）的线触发。")
+
+
+def test_hazard_tile_note_only_when_weather_alerts(tmp_path, payload):
+    """用户 12-08 定：本期有基地天气预警时，第一页“灾害性天气 N 天”卡片下印一句口径说明（程序给出）；
+    没有天气预警时卡片原样，不印这句。"""
+    note = "".join(ai_report_pdf.HAZARD_TILE_NOTE.split())
+    assert note == (
+        "注：灾害性天气天数按每日实测统计，天气预警按近24小时滚动雨量等实时窗口判断，两者口径不同。"
+    )
+    plain = "".join(render_text(tmp_path, json.loads(json.dumps(payload))).split())
+    assert "灾害性天气" in plain and note not in plain
+    # 只有土壤预警（不是天气预警）：不印
+    soil = json.loads(json.dumps(payload))
+    soil["alerts"]["items"].append(SOIL_ALERT)
+    assert note not in "".join(render_text(tmp_path, soil).split())
+    # 有暴雨预警：印在第一页
+    payload["alerts"]["items"].append(RAIN_ALERT)
+    path = render_to(tmp_path, payload, "rain.pdf")
+    with pdfplumber.open(str(path)) as pdf:
+        first = "".join((pdf.pages[0].extract_text() or "").split())
+    assert note in first
+    # 没开天气（没有卡片）：不印
+    payload.pop("weather")
+    assert note not in "".join(render_text(tmp_path, payload).split())
