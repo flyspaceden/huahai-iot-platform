@@ -388,7 +388,9 @@ def test_pdf_v5_has_planting_table_and_no_field_note(tmp_path, payload):
     payload["units"][4]["alerts"] = 1
     text = "".join(render_text(tmp_path, payload).split())
     assert "种植记录" in text and "地块预警尚未开通" not in text and "未开通" not in text
-    assert "现场照片与养殖和种植记录" in text and "发生时间位置内容" in text
+    # 用户 12-08 定：有地块时第七节标题叫“现场照片与农事记录”
+    assert "现场照片与农事记录" in text and "现场照片与养殖和种植记录" not in text
+    assert "发生时间位置内容" in text
     # 内容一格会折行，逐段核对
     assert "全基地" in text and "暴雨：近24小时雨量≥" in text
     assert "土壤湿度偏低14.2" in text
@@ -402,7 +404,8 @@ def test_pdf_v5_has_planting_table_and_no_field_note(tmp_path, payload):
     payload["units"] = [u for u in payload["units"] if u["type"] == "FIELD"]
     payload["records"] = None
     text = "".join(render_text(tmp_path, payload).split())
-    assert "现场照片与种植记录" in text and "养殖记录" not in text and "水质、预警和种植记录按" in text
+    assert "现场照片与农事记录" in text and "现场照片与种植记录" not in text
+    assert "养殖记录" not in text and "水质、预警和种植记录按" in text
 
 
 def _item(unit, kind, text, key=None):

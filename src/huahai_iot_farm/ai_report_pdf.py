@@ -74,6 +74,8 @@ DISEASE_NOTE = "病害风险提示没有国家或行业标准的判定依据。"
 # 天气预警不挂单元：第五节“位置”一格（与 ai_report_facts.WHOLE_BASE 一致）
 WHOLE_BASE = "全基地"
 NO_PLANTING = "本期无种植记录"
+# 第七节标题里记录的叫法（有地块时）
+RECORDS_TITLE_WITH_FIELDS = "农事记录"
 # 四期：口径说明里的两句按本报告实际内容改写（只有塘口、没有天气 / 土壤预警时与三期逐字相同）
 DAY_NOTE_RECORDS = "和养殖记录按 0 点到 24 点"
 ALERT_NOTE = "预警按养殖公司在平台设置的线触发，与上述标准线分开。"
@@ -899,7 +901,10 @@ def _photos_records(story: _Story, payload: dict, units: list, photo_root):
     has_photos = "photos" in payload
     label = _record_label(payload, units)
     has_records = label in ("养殖记录", "养殖和种植记录")
-    title = f"现场照片与{label}" if has_photos and label else ("现场照片" if has_photos else label)
+    # 用户 12-08 定：有地块（有种植记录）时标题统一叫“农事记录”；只有塘口时仍是“养殖记录”，逐字不变
+    title_label = RECORDS_TITLE_WITH_FIELDS if label and label != "养殖记录" else label
+    title = (f"现场照片与{title_label}" if has_photos and title_label
+             else ("现场照片" if has_photos else title_label))
     story.section(title)
     if has_photos:
         photos = payload["photos"] or []
