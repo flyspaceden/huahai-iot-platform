@@ -449,7 +449,7 @@ def test_production_factory_injects_farm_and_permissions_without_weakening_https
     monkeypatch.setenv("HUAI_SCREENS_ENABLED", "true")
     for key in ("HUAI_SENSOR_CONFIG_ENABLED", "HUAI_SENSOR_DIAGNOSTIC_ENABLED", "HUAI_SENSOR_ADDRESS_ENABLED",
                 "HUAI_DISEASE_DEMO_ENABLED", "HUAI_GATEWAY_ONBOARDING_ENABLED", "HUAI_ADMIN_READ_PROXY_URL",
-                "HUAI_ADMIN_READ_PROXY_TOKEN_FILE"):
+                "HUAI_ADMIN_READ_PROXY_TOKEN_FILE", "HUAI_ADMIN_BILLING_URL", "HUAI_ADMIN_BILLING_TOKEN_FILE"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(
         production, "_load_connection_material", lambda: (ADMIN_DSN, "fixture", {"test": "fixture"})

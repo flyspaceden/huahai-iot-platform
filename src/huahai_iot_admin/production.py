@@ -159,6 +159,21 @@ def _disable_unimplemented_routes(app: FastAPI, capabilities: dict[str, bool]) -
     app.openapi_schema = None
 
 
+def _billing_admin_client():
+    """AI 用量与模型成本页面用的收费服务客户端。两个变量要么都设要么都不设；
+    不做就绪检查：收费服务没起来，8081 照样启动，页面接口返回 503。"""
+    url = os.getenv("HUAI_ADMIN_BILLING_URL", "").strip()
+    token_file = os.getenv("HUAI_ADMIN_BILLING_TOKEN_FILE", "").strip()
+    if bool(url) != bool(token_file):
+        raise RuntimeError("admin billing URL and token file must be configured together")
+    if not url:
+        return None
+    from huahai_billing.client import client_from_env
+
+    # 管理查询（汇总最多 92 天）比计量慢得多，超时放宽到 10 秒。
+    return client_from_env(prefix="HUAI_ADMIN_BILLING", timeout=10.0)
+
+
 def create_production_admin_app() -> FastAPI:
     install_private_request_path_filter()
     if os.getenv("HUAI_ADMIN_REPOSITORY") != "postgresql":
@@ -268,6 +283,7 @@ def create_production_admin_app() -> FastAPI:
                              sensor_address_enabled=address_enabled,
                              screens_enabled=screens_enabled,
                              disease_demo_enabled=disease_demo_enabled)
+    billing_client = _billing_admin_client()
     farm_service, function_permission_service = build_farm_runtime(
         repository, admin_database_dsn=dsn, require_mfa=settings.require_login_mfa
     )
@@ -280,6 +296,7 @@ def create_production_admin_app() -> FastAPI:
         farm_service=farm_service,
         function_permission_service=function_permission_service,
         qr_code_generator=wxacode_from_environment(),
+        billing_client=billing_client,
     )
     if screens_enabled:
         app.state.screen_store.validate_contract()

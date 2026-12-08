@@ -411,8 +411,9 @@ class BillingClient:
 
 
 def client_from_env(
-    environ: Mapping[str, str] | None = None, *, prefix: str = "HUAI_BILLING"
+    environ: Mapping[str, str] | None = None, *, prefix: str = "HUAI_BILLING", timeout: float = 1.5
 ) -> BillingClient | None:
+    """timeout 默认 1.5 秒给计量用；后台管理接口（8081）传更长的值。"""
     env = os.environ if environ is None else environ
     url = env.get(f"{prefix}_URL", "").strip()
     if not url:
@@ -430,4 +431,4 @@ def client_from_env(
         if not os.path.isabs(spool_raw):
             raise ValueError(f"{prefix}_SPOOL_DIR must be an absolute path")
         spool_dir = Path(spool_raw)
-    return BillingClient(base_url=url, token=token, spool_dir=spool_dir)
+    return BillingClient(base_url=url, token=token, spool_dir=spool_dir, timeout=timeout)
