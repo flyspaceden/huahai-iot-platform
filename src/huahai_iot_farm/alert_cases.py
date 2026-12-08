@@ -88,6 +88,8 @@ def cancel_reason(code, alert):
         key = "WEATHER" if alert.get("kind") == "WEATHER" else alert.get("unit_type")
         return NO_ACCESS_TEXT.get(key, CANCELLED[code])
     return CANCELLED[code]
+
+
 DEFAULT_SUGGESTION = "现场核实后处理"
 
 STATUS_SQL = {
@@ -613,6 +615,8 @@ def _check_measures(row, measures):
     if not set(measures) <= allowed:
         names = "、".join(MEASURE_LABELS[code] for code in sorted(allowed, key=list(MEASURE_LABELS).index))
         fail("VALIDATION_FAILED", f"{name}只能选择：{names}", 422)
+
+
 NO_WORK_ORDER = {"created": False, "reason": "无权限创建报修单，请联系设备负责人"}
 # 报修失败的原因按真实情况说：设备不存在 / 没装到塘里，不能一律说“无权限”。
 WORK_ORDER_SKIPPED = {
