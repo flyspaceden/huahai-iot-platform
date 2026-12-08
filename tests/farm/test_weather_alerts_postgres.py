@@ -163,6 +163,7 @@ def test_weather_visibility_follows_any_unit_in_base(ins, weather_metrics):
     item = alert_list(member, ins)[0]
     assert item["unit_id"] is None and item["unit_type"] is None and item["hazard"] == "WIND"
     assert item["station_name"] == "东平基地" and item["title"] == "大风预警"
+    assert item["station_id"] == str(ins.station)  # 小程序按它挑本基地单元挂现场照片
 
 
 def set_recipients(ins, unit, people):
@@ -227,3 +228,21 @@ def test_weather_photos_must_belong_to_base(ins, weather_metrics, monkeypatch):
     east = make_field(ins)
     monkeypatch.setattr(Tx, "photo", lambda self, photo_id=None, record_id=None: {"unit_id": east})
     assert data(handle(ins, alert, ["DRAIN"], [str(uuid4())]))["handling"] == "HANDLED"
+
+
+def test_rain_suggestion_names_ridges_of_the_base(ins, weather_metrics):
+    """暴雨建议按基地里在用单元写埂：东平基地有塘口也有地块；西平只有地块时不出现“塘”。"""
+    weather_station(ins)
+    make_field(ins)
+    east = data(ins.farm.get(alerts_path(ins, f"/{open_weather_alert(ins, 'RAIN')}")))
+    assert east["suggestion"] == "疏通沟渠及时排水，检查棚架、塘埂和田埂"
+    assert east["station_id"] == str(ins.station)
+    with owner() as c:  # 西平基地的塘口停用，只剩地块
+        c.execute(
+            "UPDATE farm.production_units SET status='INACTIVE' WHERE organization_id=%s AND station_id=%s "
+            "AND unit_type='POND'",
+            (ins.org, ins.s.ids.west),
+        )
+    make_field(ins, station=ins.s.ids.west)
+    west = data(ins.farm.get(alerts_path(ins, f"/{open_weather_alert(ins, 'RAIN', station=ins.s.ids.west)}")))
+    assert west["suggestion"] == "疏通沟渠及时排水，检查棚架和田埂" and "塘" not in west["suggestion"]

@@ -106,6 +106,7 @@ _FROM = """FROM farm.alerts a
  LEFT JOIN farm.business_users cb ON cb.user_id=a.claimed_by
  LEFT JOIN farm.business_users hb ON hb.user_id=a.handled_by"""
 _COLUMNS = """a.*, u.name AS unit_name, u.code AS unit_code, u.unit_type, st.name AS station_name,
+ st.station_id AS base_station_id,
  cb.display_name AS claimed_by_name, hb.display_name AS handled_by_name,
  CASE WHEN a.condition='CLOSED' THEN (SELECT max(l.at) FROM farm.alert_logs l
    WHERE l.organization_id=a.organization_id AND l.alert_id=a.alert_id
@@ -243,6 +244,8 @@ def _view(row, metrics, now, actor=None):
         "unit_name": row["unit_name"],
         "unit_code": row["unit_code"],
         "station_name": row["station_name"],
+        # 所在基地（天气预警取自身，单元预警取单元的基地）：小程序据此挑本基地单元给天气预警挂现场照片
+        "station_id": row.get("base_station_id") or row.get("station_id"),
         "kind": row["kind"],
         # 四期：POND / FIELD / null（基地天气预警不挂单元）；RAIN / WIND / HEAT / COLD / null
         "unit_type": row.get("unit_type"),
