@@ -4011,7 +4011,9 @@ METER 令牌不能调管理接口（返回 403）；ADMIN 令牌只能调管理�
 reg() {   # 用法：reg <调用方> <METER|ADMIN> <令牌文件> <文件属主>
   ( umask 077; openssl rand -hex 32 | tr -d '\n' > "$3" ) && chown "$4:$4" "$3" && chmod 0600 "$3" || return 1
   local h; h=$(tr -d '\n' < "$3" | sha256sum | cut -d' ' -f1)
-  pgdb huahai_iot -v c="$1" -v s="$2" -v h="$h" <<'SQL'
+  # 哈希经标准输入交给 psql（不放进命令行参数，`ps` 里看不到）；heredoc 不加引号，$h 在这里展开
+  pgdb huahai_iot -v c="$1" -v s="$2" <<SQL
+\set h '$h'
 SELECT billing.register_caller(:'c', 'IOT', :'s', :'h');
 SQL
 }
