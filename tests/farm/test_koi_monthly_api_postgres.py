@@ -12,7 +12,7 @@ import pytest
 from koi_fixtures import koi_clients, koi_company, member_client, owner, set_business_type  # noqa: F401
 from test_farm_postgres import ORG_PATH, I, clients, database  # noqa: F401
 
-from huahai_iot_farm import koi_monthly_api, media
+from huahai_iot_farm import koi_monthly_api, media, production
 from huahai_iot_farm.insurer_access import InsurerView
 from huahai_iot_farm.local_fixture import LOCAL_PROFILES
 from huahai_iot_farm.repository import FarmError, PostgresFarmRepository
@@ -163,3 +163,63 @@ def test_file_access_follows_same_rule(database, tmp_path, koi_clients, report):
             (report["ready"],),
         )
     assert _access(admin, newer).status_code == 404
+
+
+def _company_owner(database, tmp_path):  # noqa: F811
+    """公司超级管理员（有效任命）；范围只给部分基地，证明靠的是超管身份而不是“全公司场长”那条。
+    返回 (client, cleanup)，cleanup 撤掉任命、让成员离职，不在共用库留下超管。"""
+    name = "锦鲤月报超管" + uuid4().hex[:6]
+    client = member_client(database, tmp_path, "COMPANY_ADMIN", name=name, scope_mode="SCOPED")
+    with owner() as c:
+        user, member = c.execute(
+            "SELECT m.user_id,m.membership_id FROM farm.company_memberships m JOIN farm.business_users u "
+            "USING(user_id) WHERE m.organization_id=%s AND u.display_name=%s",
+            (I["organization_id"], name),
+        ).fetchone()
+        c.execute(
+            "INSERT INTO farm.company_permission_owners(organization_id,user_id,membership_id,state,version,"
+            "appointed_by) VALUES(%s,%s,%s,'ACTIVE',1,%s)",
+            (I["organization_id"], user, member, user),
+        )
+        # 超管认定要求本人绑定过微信（farm.business_user_is_company_permission_owner）
+        c.execute(
+            "INSERT INTO farm.wechat_identities(user_id,appid,openid) VALUES(%s,'wx-koi-monthly-test',%s)",
+            (user, "openid-" + uuid4().hex),
+        )
+
+    def cleanup():
+        with owner() as c:
+            c.execute("DELETE FROM farm.company_permission_owners WHERE membership_id=%s", (member,))
+            c.execute("DELETE FROM farm.wechat_identities WHERE user_id=%s", (user,))
+            c.execute("UPDATE farm.company_memberships SET status='LEFT' WHERE membership_id=%s", (member,))
+
+    return client, cleanup
+
+
+def test_company_admin_and_owner_can_use_reports(database, tmp_path, report):  # noqa: F811
+    # 公司管理员职责（全公司）：能看列表
+    company_admin = member_client(database, tmp_path, "COMPANY_ADMIN", name="锦鲤月报公司管理员")
+    got = company_admin.get(URL)
+    assert got.status_code == 200, got.text
+    assert [item["month"] for item in _mine(got.json()["data"])] == ["1999-11", "1999-10"]
+    # 公司超级管理员：不靠个人调整也能下载
+    boss, cleanup = _company_owner(database, tmp_path)
+    try:
+        listed = boss.get(URL)
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["data"]["can_download"] is True
+        issued = _access(boss, report["asset"], "DOWNLOAD")
+        assert issued.status_code == 200, issued.text
+        lease = issued.json()["data"]
+        assert boss.get(lease["url"], headers=lease["headers"]).content == PDF
+    finally:
+        cleanup()
+
+
+def test_report_file_cannot_be_attached_to_records(database, report):  # noqa: F811
+    """月报文件不能挂到生产记录上（免得经记录附件露出文件编号），与 AI 报告文件同样答 409。"""
+    with pytest.raises(FarmError) as caught:
+        PostgresFarmRepository(database).run(
+            LOCAL_PROFILES["admin"], I["organization_id"], lambda tx: production.assert_asset(tx, report["asset"])
+        )
+    assert caught.value.status == 409
