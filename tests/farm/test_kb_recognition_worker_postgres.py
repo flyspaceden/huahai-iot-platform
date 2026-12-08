@@ -9,18 +9,24 @@
 前提：本地专用测试库已执行 090、091、092。"""
 
 import json
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from billing_fakes import Recorder
 from people_scene import data, new_phone, owner, scene  # noqa: F401
 from test_kb_recognition_api_postgres import deny, upload
 
+from huahai_billing import meter
+from huahai_billing.client import CallKey
 from huahai_iot_farm import kb_recognition_knowledge as kb
 from huahai_iot_farm import kb_recognition_worker as worker
+from huahai_iot_farm.billing_meter import farm_usage
 from huahai_iot_farm.kb_recognition_provider import (
     KbProviderError,
+    KbRecognitionProvider,
     KbRecognitionSettings,
     Price,
     ProviderReply,
@@ -342,3 +348,55 @@ def test_disabled_worker_claims_nothing(s):
     use(s, None)
     assert worker.run_once(s.service) is False
     assert row(job)["state"] == "QUEUED" and row(job)["attempts"] == 0
+
+
+@pytest.fixture
+def recorder():
+    rec = Recorder()
+    meter.configure(rec)
+    yield rec
+    meter.configure(None)
+
+
+def metered_provider(tmp_path, kind):
+    """真实 provider + 计量包装的假 transport（同 farm_transport() 的包法，只是底下不联网）。"""
+    key = tmp_path / "kb.key"
+    key.write_text("placeholder-not-a-key\n")
+    key.chmod(0o600)
+
+    def transport(endpoint, token, body, timeout):
+        return json.dumps({
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": reply(kind).content}}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 200,
+                      "prompt_tokens_details": {"image_tokens": 600}},
+        }).encode()
+
+    return KbRecognitionProvider(replace(settings(), key_file=key),
+                                 transport=meter.metered_transport(transport, read_usage=farm_usage))
+
+
+def test_kb_success_is_metered(s, recorder, tmp_path):
+    job, _ = create(s)
+    use(s, metered_provider(tmp_path, "ok"))
+    assert worker.run_once(s.service) is True
+    got = row(job)
+    assert got["state"] == "SUCCEEDED"
+    key = CallKey("IOT", "KB_RECOGNITION", str(job), 1, 1)
+    [authorized] = recorder.authorize_calls
+    assert authorized["key"] == key and authorized["model"] == PRIMARY
+    assert authorized["tenant_id"] == str(got["organization_id"])
+    assert authorized["object_ids"] == [str(got["unit_id"])]
+    [report] = recorder.report_calls
+    assert (report["key"], report["outcome"]) == (key, "SUCCEEDED")
+    assert report["usage"] == meter.Usage(input_tokens=1000, image_tokens=600, output_tokens=200)
+
+
+def test_kb_invalid_result_is_metered_as_rejected(s, recorder, tmp_path):
+    job, _ = create(s, fallback=None)
+    use(s, metered_provider(tmp_path, "outside"))
+    assert worker.run_once(s.service) is True
+    assert row(job)["state"] == "INVALID_RESULT"
+    [report] = recorder.report_calls
+    assert report["key"] == CallKey("IOT", "KB_RECOGNITION", str(job), 1, 1)
+    assert report["outcome"] == "REJECTED"

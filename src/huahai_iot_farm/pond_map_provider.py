@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import io
 import json
 import math
@@ -748,7 +749,8 @@ class PondMapVisionProvider:
             raise PondMapProviderError("POND_MAP_RESPONSE_ARCHIVE_FAILED", attempt_started=True) from None
         try:
             timeout = BAILIAN_TIMEOUT_SECONDS if self.api == "bailian" else TIMEOUT_SECONDS
-            if response_sink is not None and self.transport is bounded_https:
+            # 计量包装（functools.wraps）后仍按底层是否为 bounded_https 决定能否边读边存原响应。
+            if response_sink is not None and inspect.unwrap(self.transport) is bounded_https:
                 raw = self.transport(self.endpoint, token, body, timeout, response_sink=response_sink)
             else:
                 raw = self.transport(self.endpoint, token, body, timeout)

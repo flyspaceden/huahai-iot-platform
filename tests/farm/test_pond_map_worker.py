@@ -15,8 +15,12 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from billing_fakes import Recorder
 
+from huahai_billing import meter
+from huahai_billing.client import CallKey
 from huahai_iot_farm import pond_map_worker as worker
+from huahai_iot_farm.billing_meter import farm_usage
 from huahai_iot_farm.pond_map_provider import PROCESSING_VERSION, PondMapVisionProvider
 from huahai_iot_farm.repository import FarmError, serializable
 
@@ -666,4 +670,31 @@ def test_derived_payload_budget_is_checked_before_sql_without_retry_or_truncatio
     assert h.repo.events.count("outbound") == 1 and h.applied == []
     assert h.repo.payloads[-2] == ("UNKNOWN", {"error_code": "POND_MAP_RESULT_TOO_LARGE"})
     assert not any(op == "EXTRACTION" for op, _ in h.repo.payloads)
+    h.repo.assert_complete()
+
+
+def test_pond_map_metered(tmp_path, monkeypatch):
+    h = setup(tmp_path, monkeypatch)
+    provider = h.service.pond_map_provider
+    provider.transport = meter.metered_transport(provider.transport, read_usage=farm_usage)
+    h.job["attempts"] = 1
+    plan(
+        h,
+        Reply("CLAIM", h.job),
+        Reply("STARTED", started(h.job)),
+        Reply("EXTRACTION", saved(h.job)),
+        Reply("CLAIM", None),
+        Reply("FINISH", saved(h.job)),
+    )
+    recorder = Recorder()
+    meter.configure(recorder)
+    try:
+        assert worker.run_once(h.service) is True
+    finally:
+        meter.configure(None)
+    key = CallKey("IOT", "POND_MAP", h.job["job_id"], 1, 1)
+    [authorized] = recorder.authorize_calls
+    assert authorized["key"] == key and authorized["object_ids"] == []
+    assert authorized["tenant_id"] == h.job["organization_id"]
+    assert [(r["key"], r["outcome"]) for r in recorder.report_calls] == [(key, "SUCCEEDED")]
     h.repo.assert_complete()

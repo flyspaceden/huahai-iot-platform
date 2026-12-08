@@ -23,6 +23,8 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from huahai_billing.meter import billing_call
+
 from . import kb_recognition_knowledge as kb
 from .kb_recognition_provider import MODELS, KbProviderError, downscale
 from .repository import FarmError, fail
@@ -201,27 +203,36 @@ def run_once(service) -> bool:
 
             _as_initiator(service, job, commit)
 
-        reply = provider.recognize(model=model, prompt=prompt, images=images, on_attempt_started=started)
-        usage = _usage(reply.usage)
-        try:
-            result = kb.validate(reply.content, snap)
-        except kb.InvalidResult:
-            code = "KB_RECOGNITION_RESULT_INVALID"
-            if can_fallback:
-                _rpc(service, job, "FALLBACK",
-                     {"error_code": code, "usage_outcome": "SUCCEEDED", "usage": usage})
-                _log_fallback(job, code)
-            else:
-                _rpc(service, job, "INVALID_RESULT", {"error_code": code, "usage": usage})
-            return True
-        image_kind = result.get("image_kind")
-        image_clear = result.get("image_clear")
-        _rpc(service, job, "SUCCEEDED", {
-            "result": result,
-            "image_kind": image_kind if image_kind in kb.IMAGE_KINDS else None,
-            "image_clear": image_clear if type(image_clear) is bool else None,
-            "usage": usage,
-        })
+        # 计量：模型回了但结果不合格记 REJECTED；拿到回应后这段里抛异常也记 REJECTED
+        with billing_call(
+            "KB_RECOGNITION",
+            tenant_id=str(job["organization_id"]),
+            source_id=str(job["job_id"]),
+            attempt=job["attempt_no"],
+            object_ids=[str(job["unit_id"])] if job.get("unit_id") else [],
+        ) as call:
+            reply = provider.recognize(model=model, prompt=prompt, images=images, on_attempt_started=started)
+            usage = _usage(reply.usage)
+            try:
+                result = kb.validate(reply.content, snap)
+            except kb.InvalidResult:
+                call.reject()
+                code = "KB_RECOGNITION_RESULT_INVALID"
+                if can_fallback:
+                    _rpc(service, job, "FALLBACK",
+                         {"error_code": code, "usage_outcome": "SUCCEEDED", "usage": usage})
+                    _log_fallback(job, code)
+                else:
+                    _rpc(service, job, "INVALID_RESULT", {"error_code": code, "usage": usage})
+                return True
+            image_kind = result.get("image_kind")
+            image_clear = result.get("image_clear")
+            _rpc(service, job, "SUCCEEDED", {
+                "result": result,
+                "image_kind": image_kind if image_kind in kb.IMAGE_KINDS else None,
+                "image_clear": image_clear if type(image_clear) is bool else None,
+                "usage": usage,
+            })
         return True
     except _LeaseTooShort:
         log.warning("kb recognition job %s not started: lease too short, left for reclaim", job["job_id"])

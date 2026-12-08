@@ -11,6 +11,8 @@ from uuid import uuid4
 import psycopg
 from psycopg.types.json import Jsonb
 
+from huahai_billing.meter import billing_call
+
 from . import quality_report_facts as facts
 from . import quality_report_llm as llm
 from . import quality_reports as reports
@@ -562,7 +564,17 @@ organization_id=%s AND job_id=%s AND lease_token=%s""",
                 "reason": "原综合解读请求结果尚未确认，未重复调用；程序分析已保留",
             }
         )
-    result = freeze(llm.interpret(clean, provider))
+    # 计量：模型回了但解读没被采用（state 不是 READY）记 REJECTED
+    with billing_call(
+        "QUALITY_REPORT_AI",
+        tenant_id=str(company),
+        source_id=str(job["job_id"]),
+        attempt=job.get("attempts") or 1,
+        object_ids=[str(unit) for unit in (snapshot.get("scope") or {}).get("unit_ids") or []],
+    ) as call:
+        result = freeze(llm.interpret(clean, provider))
+        if result.get("state") != "READY":
+            call.reject()
 
     def cache(tx):
         current(tx, job)
