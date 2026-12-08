@@ -237,8 +237,13 @@ def _weather_alerts(tx, station_id, show_base_name):
     metrics = alert_settings._metric_lookup()
     items = []
     for row in found:
+        # 标题按灾害取（暴雨 / 大风 / 高温 / 低温），严重度写法同提醒：“暴雨严重预警”；
+        # row_view 的标题是“指标名+预警”，天气预警不能用（高温低温都会成“空气温度预警”）
+        hazard = alert_view.type_label("WEATHER", None, row.get("hazard")).removesuffix("预警")
+        level = "严重" if row["severity"] == "CRITICAL" else ""
         item = {
             **alert_view.row_view(row, metrics),
+            "title": f"{hazard}{level}预警",
             "show_base_name": show_base_name,
             "location_label": row.get("base_name") or "基地待核对",
         }

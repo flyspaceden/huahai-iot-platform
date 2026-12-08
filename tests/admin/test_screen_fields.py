@@ -111,3 +111,33 @@ def test_location_label_field_has_no_pond_word():
     field = {"unit_type": "FIELD", "pond_code": "D1", "pond_name": "荔枝一区", "base_name": "东平基地"}
     assert location_label(field, True) == "东平基地 · D1 荔枝一区"
     assert location_label({**field, "pond_code": None}, False) == "荔枝一区"
+
+
+class WeatherAlertTx:
+    org = "org"
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def all(self, sql, params):
+        assert "a.kind='WEATHER'" in sql
+        return self.rows
+
+
+def test_weather_alert_title_follows_hazard():
+    """地块画面的天气预警标题按灾害取：暴雨不是“雨量预警”，高温和低温不都是“空气温度预警”。"""
+
+    def row(alert_id, hazard, metric_code, severity="WARNING"):
+        return {
+            "alert_id": alert_id, "organization_id": "org", "unit_id": None, "station_id": "s1",
+            "base_name": "东平基地", "pond_code": None, "pond_name": None, "unit_type": None,
+            "kind": "WEATHER", "hazard": hazard, "metric_code": metric_code, "severity": severity,
+            "condition": "ACTIVE", "handling": "NONE", "last_value": 1, "threshold_text": "x",
+            "opened_at": NOW, "recovered_at": None,
+        }
+
+    rows = [row("w1", "RAIN", 41117), row("w2", "HEAT", 41101), row("w3", "COLD", 41101),
+            row("w4", "RAIN", 41117, "CRITICAL")]
+    titles = [item["title"] for item in f._weather_alerts(WeatherAlertTx(rows), "s1", False)]
+    assert titles == ["暴雨预警", "高温预警", "低温预警", "暴雨严重预警"]
+    assert titles[1] != titles[2]
