@@ -841,7 +841,12 @@ def critical(service, user, station, revision_id, config, excluded_unit_id=None)
     actor = _actor(service, user, station)
 
     def get(tx):
-        scope, rows, _, permissions = _context(tx, user, station, revision_id, excluded_unit_id)
+        # 不带排除参数时塘口和地块都算（纯地块基地的“其他紧急”也要能列出）；
+        # 带排除参数时仍只认塘口，传地块编号照旧 404
+        types = ("POND",) if excluded_unit_id else ("POND", "FIELD")
+        scope, rows, _, permissions = _context(
+            tx, user, station, revision_id, excluded_unit_id, unit_types=types
+        )
         state = (
             "DISABLED"
             if "alerts" not in config["modules"]

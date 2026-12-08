@@ -221,3 +221,59 @@ def test_member_with_one_field_sees_only_it(scene, admin_app):  # noqa: F811
         got = data(snap(pc, s, a))
         assert [f["unit_id"] for f in got["base_fields"]] == [a]
         assert snap(pc, s, b).status_code == 404
+
+
+def _field_only_station(s):
+    """同公司另建一个只有地块、没有塘口的基地，返回 station_id 字符串。"""
+    from people_scene import owner as connect
+
+    station = uuid4()
+    with connect() as c:
+        c.execute(
+            "INSERT INTO iot.stations(station_id,organization_id,station_code,name,station_type) "
+            "VALUES(%s,%s,%s,%s,'AQUACULTURE')",
+            (station, s.ids.org, "P5F-" + station.hex[:12], "南平种植基地"),
+        )
+        c.execute("UPDATE iot.stations SET status='ACTIVE' WHERE station_id=%s", (station,))
+        c.execute(
+            "INSERT INTO farm.management_groups(organization_id,station_id,name) VALUES(%s,%s,%s)",
+            (s.ids.org, station, "南平一组"),
+        )
+    return str(station)
+
+
+def test_field_only_station_lists_other_critical(scene, admin_app):  # noqa: F811
+    """纯地块基地：严重预警接口不带排除参数时，列出另一块地的严重土壤预警；带地块编号排除仍 404。"""
+    from datetime import UTC, datetime, timedelta
+
+    from people_scene import owner as connect
+
+    s = scene
+    standard_people(s)
+    south = _field_only_station(s)
+    publish_revision(south)
+    a, b = make_field(s, name="荔枝一区", station=south), make_field(s, name="龙眼一区", station=south)
+    login_name = new_login()
+    data(create(s.client("超管"), s, login_name, {"mode": "STATIONS", "station_ids": [south]}), 201)
+    with computer(admin_app) as pc:
+        assert login(pc, login_name) == 200
+        base = ADMIN + f"/screens/{south}/pond-critical-alerts"
+        empty = pc.get(base)
+        assert empty.status_code == 200, empty.text
+        assert empty.json()["data"]["module_status"] == "NO_DATA" and empty.json()["data"]["items"] == []
+        with connect() as c:
+            alert = str(c.execute(
+                "INSERT INTO farm.alerts(organization_id,unit_id,station_id,kind,metric_code,severity,"
+                "condition,handling,opened_at,last_value,peak_value,threshold_text) "
+                "VALUES(%s,%s,%s,'WATER',41304,'CRITICAL','ACTIVE','NONE',%s,'4.0','3.9','低于 4.5') "
+                "RETURNING alert_id",
+                (s.ids.org, b, south, datetime.now(UTC) - timedelta(minutes=20)),
+            ).fetchone()["alert_id"])
+        got = pc.get(base)
+        assert got.status_code == 200, got.text
+        value = got.json()["data"]
+        assert value["module_status"] == "OK" and value["excluded_unit_id"] is None
+        assert [(i["alert_id"], i["unit_id"]) for i in value["items"]] == [(alert, b)]
+        assert "塘" not in value["items"][0]["location_label"]
+        # 带排除参数时仍只认塘口：地块编号 404
+        assert pc.get(base, params={"exclude_unit_id": a}).status_code == 404
