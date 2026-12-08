@@ -160,3 +160,15 @@ def test_permissions(scene):
     stranger = member_with(scene, ["production.read", "production.observation"],
                            units=[make_field(scene, name="沉香一区")])
     error(list_records(stranger, field), 404)
+
+
+def test_tampered_cursor_is_422(scene):
+    import base64
+    import json
+
+    field = make_field(scene)
+    data(post_record(scene.owner, field, record_type="PATROL"))
+    for raw in ([1, 2], ["2026-12-01T00:00:00+00:00", 5], {"a": 1}, "x"):
+        cursor = base64.urlsafe_b64encode(json.dumps(raw).encode()).decode().rstrip("=")
+        got = scene.owner.get(_org_path(scene.owner, url(field, f"?cursor={cursor}")))
+        assert got.status_code == 422, (raw, got.text)

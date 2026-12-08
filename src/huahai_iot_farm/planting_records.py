@@ -142,7 +142,7 @@ def _decode_cursor(cursor):
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
         at, record_id = json.loads(raw)
         return datetime.fromisoformat(at), str(UUID(record_id))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, AttributeError):  # 篡改的游标（如编号不是字符串）一律 422，不报 500
         fail("VALIDATION_FAILED", "翻页位置无效，请刷新", 422)
 
 
