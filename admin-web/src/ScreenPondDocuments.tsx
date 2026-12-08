@@ -111,7 +111,7 @@ export default function ScreenPondDocuments({ frame, unitId, onScopeChanged, pla
       <h4 className="pond-documents-group-title">{CATEGORY_LABELS[group.category]} {group.items.length} 份</h4>
       <div className="pond-documents-list">{group.items.map(item => <article key={item.document_id}>
         <div className="pond-document-copy"><h5>{item.title}</h5>
-          <p className="pond-document-tags"><span className={'pond-document-tag scope-' + item.scope_level.toLowerCase()}>{SCOPE_LABELS[item.scope_level]}</span>{item.valid_until && (isExpired(item.valid_until, today) ? <span className="pond-document-tag expired">已过期</span> : <span className="pond-document-tag">有效期至 {item.valid_until}</span>)}</p>
+          <p className="pond-document-tags"><span className={'pond-document-tag scope-' + item.scope_level.toLowerCase()}>{item.scope_level === 'UNIT' ? place : SCOPE_LABELS[item.scope_level]}</span>{item.valid_until && (isExpired(item.valid_until, today) ? <span className="pond-document-tag expired">已过期</span> : <span className="pond-document-tag">有效期至 {item.valid_until}</span>)}</p>
           {item.filename && item.filename !== item.title && <p>{item.filename}</p>}<time dateTime={item.created_at}>{when(item.created_at)}</time></div>
         <div className="pond-document-actions"><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'preview')}>{shown.operation === item.document_id + ':preview' ? '正在校验原件…' : '查看原件'}</button><button type="button" disabled={shown.loading || !!shown.operation || shown.blocked} onClick={() => void original(item, 'download')}>{shown.operation === item.document_id + ':download' ? '正在校验原件…' : '下载原件'}</button></div>
       </article>)}</div>

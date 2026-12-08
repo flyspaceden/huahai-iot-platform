@@ -146,6 +146,7 @@ it('地块“查看化验单”：在列表里就直接预览，不在第一页�
  const doc=pondDocument()
  const view=render(<ScreenPondDocuments frame={frame} unitId={pondIds.a} place="本地块" focusDocumentId={doc.document_id}/>)
  await waitFor(()=>expect(mocks.original).toHaveBeenCalledTimes(1))
+ expect(view.container.querySelector('.pond-document-tag.scope-unit')).toHaveTextContent('本地块')
  view.unmount()
  mocks.request.mockResolvedValue({...documentPage(),has_more:true,next_cursor:'next-page'})
  render(<ScreenPondDocuments frame={frame} unitId={pondIds.a} place="本地块" focusDocumentId="e0000000-0000-4000-8000-0000000000ff"/>)
