@@ -75,6 +75,11 @@ def _unit_type(tx, unit_id):
     return (row or {}).get("unit_type")
 
 
+def _place(unit_type):
+    """提示里的单元称呼：地块写“这块地”，塘口照旧“这口塘”。"""
+    return "这块地" if unit_type == "FIELD" else "这口塘"
+
+
 def _field_profile(tx, unit_id):
     return tx.one(
         """SELECT u.unit_id,u.created_at,p.soil_texture,p.field_capacity_pct,p.updated_at
@@ -527,7 +532,8 @@ def save_unit_items(tx, unit_id, body):
         tx.require(CONFIGURE)
         tx.resource("unit", unit_id)
         # 地块只接受土壤四项；塘口照旧（本公司可选的水质指标）
-        field = _unit_type(tx, unit_id) == "FIELD"
+        unit_type = _unit_type(tx, unit_id)
+        field = unit_type == "FIELD"
         _require_known_metrics(tx, body.items, _field_metric_lookup() if field else None)
         tx.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-items:{tx.org}:{unit_id}",))
         current = tx.one(
@@ -535,7 +541,7 @@ def save_unit_items(tx, unit_id, body):
             (tx.org, unit_id),
         )["v"]
         if current != body.expected_version:
-            fail("VERSION_CONFLICT", "这口塘的提醒设置刚被别人改过，已为你刷新", 409)
+            fail("VERSION_CONFLICT", f"{_place(unit_type)}的提醒设置刚被别人改过，已为你刷新", 409)
         for item in body.items:
             tx.execute(
                 """INSERT INTO farm.alert_items(organization_id,unit_id,metric_code,enabled,warn_low,warn_high,
@@ -565,13 +571,14 @@ def save_unit_recipients(tx, unit_id, body):
         tx.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-recipients:{tx.org}:{unit_id}",)
         )
+        place = _place(_unit_type(tx, unit_id))
         if _manual_version(tx, unit_id) != body.expected_version:
-            fail("VERSION_CONFLICT", "这口塘的接收人刚被别人改过，已为你刷新", 409)
+            fail("VERSION_CONFLICT", f"{place}的接收人刚被别人改过，已为你刷新", 409)
         wanted = [str(u) for u in body.user_ids]
         responsible = {str(u) for u in _recipient_sets(tx, [unit_id])[str(unit_id)]["responsible"]}
         manual = [u for u in wanted if u not in responsible]  # 负责人自动接收，不重复登记也不再校验
         if set(manual) - _access_set(tx, unit, manual):
-            fail("RECIPIENT_NO_ACCESS", "只能选择有这口塘查看权限的在职成员", 422)
+            fail("RECIPIENT_NO_ACCESS", f"只能选择有{place}查看权限的在职成员", 422)
         tx.execute(
             """DELETE FROM farm.alert_recipients WHERE organization_id=%s AND unit_id=%s AND source='MANUAL'
  AND user_id<>ALL(%s::uuid[])""",

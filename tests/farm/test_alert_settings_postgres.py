@@ -400,3 +400,56 @@ def test_recipient_access_is_batched_and_requires_active_owner(configurer, datab
         ).fetchone()
         assert admin not in alert_settings._access_set(tx, row, [admin, members[0]])
         c.rollback()
+
+
+class PlaceTx:
+    """只够走到版本冲突 / 无权限提示的假事务：单元类型由参数给定。"""
+
+    org = "org"
+
+    def __init__(self, unit_type):
+        self.unit_type = unit_type
+
+    def require(self, code):
+        pass
+
+    def resource(self, kind, unit_id):
+        return {"unit_id": unit_id}
+
+    def one(self, sql, params):
+        return {"unit_type": self.unit_type} if "unit_type" in sql else {"v": 5}
+
+    def all(self, sql, params):
+        return []
+
+    def execute(self, sql, params=None):
+        pass
+
+    def command(self, key, body, apply):
+        return apply()
+
+
+@pytest.mark.parametrize("unit_type,place", [("FIELD", "这块地"), ("POND", "这口塘")])
+def test_conflict_and_access_messages_name_field_or_pond(monkeypatch, unit_type, place):
+    from types import SimpleNamespace
+
+    from huahai_iot_farm.repository import FarmError
+
+    soil = next(iter(alert_settings._field_metric_lookup()))
+    monkeypatch.setattr(alert_settings, "_company_metric_lookup", lambda tx: {soil: {}})
+    tx = PlaceTx(unit_type)
+    items = SimpleNamespace(expected_version=0, items=[SimpleNamespace(metric_code=soil)])
+    with pytest.raises(FarmError) as stale:
+        alert_settings.save_unit_items(tx, "u1", items)
+    assert stale.value.message == f"{place}的提醒设置刚被别人改过，已为你刷新"
+    with pytest.raises(FarmError) as stale_people:
+        alert_settings.save_unit_recipients(tx, "u1", SimpleNamespace(expected_version=0, user_ids=[]))
+    assert stale_people.value.message == f"{place}的接收人刚被别人改过，已为你刷新"
+    monkeypatch.setattr(alert_settings, "_recipient_sets", lambda tx, ids: {"u1": {"responsible": []}})
+    monkeypatch.setattr(alert_settings, "_access_set", lambda tx, unit, ids: set())
+    body = SimpleNamespace(expected_version=alert_settings._manual_version(tx, "u1"), user_ids=[uuid4()])
+    with pytest.raises(FarmError) as denied:
+        alert_settings.save_unit_recipients(tx, "u1", body)
+    assert denied.value.message == f"只能选择有{place}查看权限的在职成员"
+    if unit_type == "FIELD":
+        assert "塘" not in stale.value.message + stale_people.value.message + denied.value.message
