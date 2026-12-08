@@ -12,6 +12,8 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+import psycopg
+
 from . import alert_settings, koi_board, koi_disease_risk, koi_manual
 from .koi_indicators import INDICATORS, rate
 
@@ -153,6 +155,7 @@ def _manual_readings(tx, unit_id, key, start, end) -> list[dict]:
 
 
 def _manual_entry(key, readings) -> dict:
+    """手工指标一条（readings 非空）。"""
     item = INDICATORS[key]
     values = [r["value"] for r in readings]
     by_day: dict[str, list] = {}
@@ -167,11 +170,11 @@ def _manual_entry(key, readings) -> dict:
                 bands[worst] += 1
     return {
         "key": key, "name": item.name, "unit": item.unit, "source": "MANUAL",
-        "mean": _round(sum(values) / len(values)) if values else None,
-        "min": _round(min(values)) if values else None,
-        "max": _round(max(values)) if values else None,
+        "mean": _round(sum(values) / len(values)),
+        "min": _round(min(values)),
+        "max": _round(max(values)),
         "data_days": len(by_day),
-        "band_days": bands if readings else None,
+        "band_days": bands,
         "readings": readings,
     }
 
@@ -203,10 +206,11 @@ def _pond(tx, unit, probe, days, start, end) -> tuple[dict, dict[str, list[float
                     if manual:
                         entry["manual_readings"] = manual
                 indicators.append(entry)
-            elif key in MANUAL_FALLBACK:
-                indicators.append(_manual_entry(key, _manual_readings(tx, unit_id, key, start, end)))
-        elif key in MANUAL_ONLY:
-            indicators.append(_manual_entry(key, _manual_readings(tx, unit_id, key, start, end)))
+            elif key in MANUAL_FALLBACK and (manual := _manual_readings(tx, unit_id, key, start, end)):
+                indicators.append(_manual_entry(key, manual))
+        elif key in MANUAL_ONLY and (manual := _manual_readings(tx, unit_id, key, start, end)):
+            # 本月一条读数都没有的手工指标不列
+            indicators.append(_manual_entry(key, manual))
     data_days = None
     if daily_by_key:
         data_days = sum(1 for i in range(len(days)) if any(d[i] is not None for d in daily_by_key.values()))
@@ -258,13 +262,20 @@ def read(tx, start: datetime, end: datetime, now: datetime) -> dict:
     except Exception as error:
         raise WaterReadFailed("锦鲤病害资料读取失败") from error
 
-    units = tx.all(
+    rows = tx.all(
         """SELECT unit_id,name FROM farm.production_units
- WHERE organization_id=%s AND status='ACTIVE' AND unit_type='POND' ORDER BY name,unit_id""",
+ WHERE organization_id=%s AND status='ACTIVE' AND unit_type='POND'""",
         (tx.org,),
     )
+    # 与看板同样的数字感知排序：1 号池 < 2 号池 < 10 号池
+    units = sorted(
+        rows, key=lambda u: (koi_board._natural_key(u["name"]), u["name"] or "", str(u["unit_id"]))
+    )
     days = _days(start, end)
-    probe_all = koi_board._probe_readings(tx, [u["unit_id"] for u in units], now)
+    try:
+        probe_all = koi_board._probe_readings(tx, [u["unit_id"] for u in units], now, strict=True)
+    except psycopg.Error as error:
+        raise WaterReadFailed("探头最新读数读取失败") from error
     ponds, risks, ratios = [], [], []
     for unit in units:
         pond, daily_by_key = _pond(tx, unit, probe_all.get(str(unit["unit_id"]), {}), days, start, end)

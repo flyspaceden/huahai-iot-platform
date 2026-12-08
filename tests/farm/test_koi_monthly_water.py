@@ -37,7 +37,7 @@ class FakeTx:
 def _probe(monkeypatch, codes):
     reading = {"value": 1.0, "observed_at": NOW, "gateway_id": GATEWAY, "channel_id": "ch1"}
     probe = {UNIT: {c: [dict(reading)] for c in codes}}
-    monkeypatch.setattr(koi_board, "_probe_readings", lambda tx, ids, now: probe)
+    monkeypatch.setattr(koi_board, "_probe_readings", lambda tx, ids, now, strict=False: probe)
 
 
 def test_daily_means_group_by_beijing_day():
@@ -62,6 +62,18 @@ def test_read_raises_when_series_query_fails(monkeypatch):
     monkeypatch.setattr(koi_board, "_telemetry_rows", lambda *a: None)
     with pytest.raises(WaterReadFailed):
         read(FakeTx(), START, END, NOW)
+
+
+def test_read_raises_when_latest_readings_query_fails(monkeypatch):
+    # 最新读数（overview_iot）出错不能当成“没有探头”
+    import psycopg
+
+    class BrokenTx(FakeTx):
+        def one(self, sql, params=()):
+            raise psycopg.errors.UndefinedFunction("overview_iot broken")
+
+    with pytest.raises(WaterReadFailed):
+        read(BrokenTx(), START, END, NOW)
 
 
 def test_read_raises_when_disease_catalog_unreadable(monkeypatch):
@@ -119,7 +131,7 @@ def test_read_main_flow(monkeypatch):
     assert tan["source"] == "MANUAL" and tan["data_days"] == 1
     assert tan["band_days"] == {"GREAT": 0, "OK": 0, "WARN": 1, "DANGER": 0}  # 同一天取最差档
     assert [r["date"] for r in tan["readings"]] == ["2026-11-03", "2026-11-03"]
-    assert by_key["kh"]["readings"] == [] and by_key["kh"]["mean"] is None
+    assert "kh" not in by_key  # 本月没有读数的手工指标不列
     assert "do" not in by_key  # 没有探头读数的探头指标不列
     assert result["alerts"]["total"] == 2
     worst = result["alerts"]["rows"][0]["worst"]
