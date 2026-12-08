@@ -87,6 +87,23 @@ def test_growth_needs_length_before_and_in_month():
     assert g["fastest"][0]["delta"] == 4.5 and g["slowest"] == []
 
 
+def _comparable(n):
+    """n 条鱼都有可比体长，第 i 条长了 i 厘米。"""
+    fishes = [fish(f"f{i}", f"K-{i:02d}") for i in range(1, n + 1)]
+    photos = [p for i in range(1, n + 1) for p in (photo(f"b{i}", f"f{i}", "2026-10-20 09:00", 20.0),
+                                                   photo(f"a{i}", f"f{i}", "2026-11-20 09:00", 20.0 + i))]
+    return build(rows(fishes, photos=photos), NOV, DEC, opening=None)["growth"]
+
+
+def test_growth_fastest_and_slowest_split_without_overlap_when_few():
+    g = _comparable(7)
+    assert [r["code"] for r in g["fastest"]] == ["K-07", "K-06", "K-05", "K-04"]
+    assert [r["code"] for r in g["slowest"]] == ["K-01", "K-02", "K-03"]
+    g = _comparable(12)  # 10 条及以上照旧各取 5 条
+    assert [r["code"] for r in g["fastest"]] == ["K-12", "K-11", "K-10", "K-09", "K-08"]
+    assert [r["code"] for r in g["slowest"]] == ["K-01", "K-02", "K-03", "K-04", "K-05"]
+
+
 def test_scores_skip_stale_and_other_model():
     data = rows(
         [fish("a", "A"), fish("b", "B"), fish("c", "C")],

@@ -26,6 +26,7 @@ KEEPING = "KEEPING"
 GONE_KINDS = ("SOLD", "CULLED", "DEAD")
 BANDS = ("TOP10", "TOP25", "TOP50", "REST")
 TOP_N = 5
+SPLIT_BELOW = 10  # 可比的鱼少于这么多条时，最快 / 最慢按前后两半分，不重叠
 
 
 class LedgerMismatch(Exception):
@@ -209,7 +210,14 @@ def _growth(fishes, photos_by_fish, start, end):
     for r in rows:
         by_variety.setdefault(r["variety"], []).append(r["delta"])
     ranked = sorted(rows, key=lambda r: (-r["delta"], _natural_key(r["code"])))
-    slowest = sorted(rows, key=lambda r: (r["delta"], _natural_key(r["code"])))
+    if len(rows) < SPLIT_BELOW:
+        # 鱼少时最快取前 ceil(n/2) 条、最慢取后 floor(n/2) 条，同一条鱼不会两边都出现
+        half = (len(rows) + 1) // 2
+        fastest = ranked[:half]
+        slowest = sorted(ranked[half:], key=lambda r: (r["delta"], _natural_key(r["code"])))
+    else:
+        fastest = ranked[:TOP_N]
+        slowest = sorted(rows, key=lambda r: (r["delta"], _natural_key(r["code"])))[:TOP_N]
     return {
         "comparable": len(rows),
         "mean": round(sum(r["delta"] for r in rows) / len(rows), 2) if rows else None,
@@ -217,8 +225,8 @@ def _growth(fishes, photos_by_fish, start, end):
             {"variety": v, "count": len(ds), "mean": round(sum(ds) / len(ds), 2)}
             for v, ds in sorted(by_variety.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         ],
-        "fastest": ranked[:TOP_N],
-        "slowest": slowest[:TOP_N] if len(rows) >= 2 else [],
+        "fastest": fastest,
+        "slowest": slowest,
     }, growth
 
 
