@@ -1,0 +1,20 @@
+/* 平台“AI 用量与成本”页面：筛选条 + 指标 + 汇总表；模型 / 功能两张表和编辑对话框。只用设计令牌。 */
+.billing-page { display: flex; flex-direction: column; gap: var(--sp-16); max-width: 1376px; margin: 0 auto; min-width: 0; }
+.billing-panel { display: flex; flex-direction: column; gap: var(--sp-16); min-width: 0; outline: none; }
+.billing-stack { display: flex; flex-direction: column; gap: var(--sp-16); min-width: 0; }
+.billing-muted { color: var(--muted); font-size: var(--fs-13); margin: 0; }
+.billing-error { color: var(--crit-ink); font-size: var(--fs-13); margin: 0; }
+.billing-warn { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: 0; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-6); background: var(--warn-weak); color: var(--warn-ink); font-size: var(--fs-13); }
+.billing-group-mode { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-12); }
+.billing-model { display: inline-flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.billing-subtitle { margin: 0; font-size: var(--fs-14); font-weight: var(--fw-semibold); color: var(--ink); }
+.billing-unregistered { display: flex; flex-direction: column; gap: var(--sp-8); }
+.billing-list { display: flex; flex-direction: column; gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }
+.billing-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-12); font-size: var(--fs-14); overflow-wrap: anywhere; }
+.billing-form { display: flex; flex-direction: column; gap: var(--sp-12); }
+.billing-tiers { display: flex; flex-direction: column; gap: var(--sp-12); margin: 0; padding: var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-6); min-width: 0; }
+.billing-tiers > legend { padding: 0 var(--sp-4); font-size: var(--fs-13); color: var(--muted); }
+.billing-tier { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 48px; align-items: end; gap: var(--sp-8); }
+.billing-tier > :last-child:not(.ds-field) { justify-self: start; }
+@media (max-width: 560px) { .billing-tier { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.billing-tier__range { margin: 0; align-self: center; font-size: var(--fs-13); color: var(--muted); }
