@@ -4,8 +4,10 @@
 - 纯函数 `cold_line` / `judge`：不碰数据库，按本轮评价时刻为终点的窗口判断开、升、恢复。
 - `evaluate_stations(tx, now, counts)`：由 alert_engine.evaluate 在每轮末尾调用；只评价本公司“配了气象站测点、
   基地在用、基地里至少有一个在用单元”的基地。每个基地一个保存点（出错只跳过这个基地，计入 failed_units），
-  加锁 alert-weather:{org}:{station}。写库和处理记录（OPENED / ESCALATED / RECOVERED / CLOSED）照
-  alert_engine._evaluate_item 的写法，现有提醒规划器不用改就能接上。
+  加锁 alert-weather:{org}:{station}。气象站配置取消、基地停用或基地里已没有在用单元时，
+  进行中的天气预警关闭（原因 WEATHER_SOURCE_REMOVED / STATION_INACTIVE）。
+  写库和处理记录（OPENED / ESCALATED / RECOVERED / CLOSED）照 alert_engine._evaluate_item 的写法，
+  现有提醒规划器不用改就能接上。
 
 线和标准编号只在 ai_report_standards.py；读数的合格筛法和近 24 小时雨量与“气象实测”（weather_observed）
 同一套。
@@ -53,9 +55,12 @@ MIN_ROWS = 2
 # 关闭原因（中文见 alert_cases.CLOSE_REASONS）
 CROP_LINE_ENDED = "CROP_LINE_ENDED"
 WEATHER_SOURCE_REMOVED = "WEATHER_SOURCE_REMOVED"
+# 用户 12-08 定：基地停用、或基地里已没有在用单元（不再评价）时，进行中的天气预警关闭
+STATION_INACTIVE = "STATION_INACTIVE"
 CLOSE_NOTES = {
     CROP_LINE_ENDED: "作物低温线已不适用",
     WEATHER_SOURCE_REMOVED: "基地气象站已取消",
+    STATION_INACTIVE: "基地已停用",
 }
 # 单个基地语句超时 / 拿不到锁：只跳过这个基地；并发冲突和断连让外层整轮重试（同 alert_engine）
 SKIP_ERRORS = (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable)
@@ -408,6 +413,20 @@ def evaluate_stations(tx, now: datetime, counts: dict) -> None:
     ):
         _lock(tx, f"alert-weather:{tx.org}:{alert['station_id']}")
         _close(tx, alert, now, WEATHER_SOURCE_REMOVED)
+    # 基地停用，或基地里已没有在用单元（下面的评价不再轮到这个基地）：进行中的天气预警关闭，
+    # 否则会一直挂着。条件与下面挑基地的条件正好互补；塘口、地块自己的预警不动（照 alert_engine 原样保持）。
+    for alert in tx.all(
+        """SELECT a.* FROM farm.alerts a
+        LEFT JOIN iot.stations s ON s.organization_id=a.organization_id AND s.station_id=a.station_id
+        WHERE a.organization_id=%s AND a.kind='WEATHER' AND a.condition='ACTIVE'
+        AND (s.status IS DISTINCT FROM 'ACTIVE'
+             OR NOT EXISTS(SELECT 1 FROM farm.production_units u WHERE u.organization_id=a.organization_id
+                           AND u.station_id=a.station_id AND u.status='ACTIVE'))
+        ORDER BY a.station_id,a.hazard""",
+        (tx.org,),
+    ):
+        _lock(tx, f"alert-weather:{tx.org}:{alert['station_id']}")
+        _close(tx, alert, now, STATION_INACTIVE)
     stations = tx.all(
         """SELECT w.station_id FROM farm.alert_weather_sources w
         JOIN iot.stations s ON s.organization_id=w.organization_id AND s.station_id=w.station_id

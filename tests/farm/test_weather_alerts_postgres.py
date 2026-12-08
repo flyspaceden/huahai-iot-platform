@@ -246,3 +246,95 @@ def test_rain_suggestion_names_ridges_of_the_base(ins, weather_metrics):
     make_field(ins, station=ins.s.ids.west)
     west = data(ins.farm.get(alerts_path(ins, f"/{open_weather_alert(ins, 'RAIN', station=ins.s.ids.west)}")))
     assert west["suggestion"] == "疏通沟渠及时排水，检查棚架和田埂" and "塘" not in west["suggestion"]
+
+
+# ---------------------------------------------------------------- 基地停用（用户 12-08 定）
+
+
+def open_unit_alert(ins, unit, code):
+    """塘口水质 / 地块土壤预警（都记 kind=WATER，挂单元）。"""
+    with owner() as c:
+        return str(
+            c.execute(
+                "INSERT INTO farm.alerts(organization_id,unit_id,station_id,kind,metric_code,severity,"
+                "peak_value,last_value,threshold_text,opened_at) VALUES(%s,%s,%s,'WATER',%s,'WARNING',"
+                "1,1,'测试线',now()-interval '5 minutes') RETURNING alert_id",
+                (ins.org, unit, ins.station, code),
+            ).fetchone()["alert_id"]
+        )
+
+
+def alert_row(alert):
+    with owner() as c:
+        return c.execute("SELECT * FROM farm.alerts WHERE alert_id=%s", (alert,)).fetchone()
+
+
+def closed_log_note(alert):
+    with owner() as c:
+        rows = c.execute(
+            "SELECT note,payload FROM farm.alert_logs WHERE alert_id=%s AND kind='CLOSED'", (alert,)
+        ).fetchall()
+    return [(r["note"], r["payload"].get("reason")) for r in rows]
+
+
+def test_weather_alert_closes_when_base_inactive(ins, weather_metrics):
+    """基地停用：进行中的天气预警关闭，原因“基地已停用”；同基地塘口和地块自己的预警不动；别的基地不受影响。"""
+    from huahai_iot_farm.alert_cases import CLOSE_REASONS
+
+    weather_station(ins)
+    field = make_field(ins)
+    rain = open_weather_alert(ins, "RAIN")
+    west = open_weather_alert(ins, "RAIN", station=ins.s.ids.west)  # 西平基地没配气象站，按原规矩关
+    run_evaluate(ins)
+    assert alert_row(rain)["condition"] == "ACTIVE"  # 基地在用：照常评价，没有读数就不动
+    assert alert_row(west)["closed_reason"] == "WEATHER_SOURCE_REMOVED"
+    # 停用后才有的单元预警（停用的单元不评价，进行中的保持原样）
+    pond_alert = open_unit_alert(ins, ins.pond_a, 41101)
+    soil_alert = open_unit_alert(ins, field, 41302)
+    with owner() as c:
+        c.execute("UPDATE iot.stations SET status='INACTIVE' WHERE station_id=%s", (ins.station,))
+    try:
+        run_evaluate(ins, seconds=6)
+        row = alert_row(rain)
+        assert row["condition"] == "CLOSED" and row["closed_reason"] == "STATION_INACTIVE"
+        assert CLOSE_REASONS["STATION_INACTIVE"] == "基地已停用"
+        assert closed_log_note(rain) == [("基地已停用", "STATION_INACTIVE")]
+        assert alert_row(west)["closed_reason"] == "WEATHER_SOURCE_REMOVED"  # 已关闭的不再改
+        for alert in (pond_alert, soil_alert):
+            assert alert_row(alert)["condition"] == "ACTIVE" and alert_row(alert)["closed_reason"] is None
+        run_evaluate(ins, seconds=7)
+        assert closed_log_note(rain) == [("基地已停用", "STATION_INACTIVE")]  # 只关一次
+    finally:
+        with owner() as c:
+            c.execute("UPDATE iot.stations SET status='ACTIVE' WHERE station_id=%s", (ins.station,))
+    shown = data(ins.farm.get(alerts_path(ins, f"/{rain}")))
+    assert shown["condition"] == "CLOSED" and shown["closed_reason_text"] == "基地已停用"
+
+
+def test_weather_alert_closes_when_all_units_of_base_inactive(ins, weather_metrics):
+    """基地还在用，但基地里在用的塘口 / 地块（及其他单元）全部停用：同样关闭，原因“基地已停用”；
+    这些单元自己进行中的预警不动。"""
+    weather_station(ins)
+    field = make_field(ins)
+    wind = open_weather_alert(ins, "WIND")
+    with owner() as c:
+        c.execute(
+            "UPDATE farm.production_units SET status='INACTIVE' WHERE organization_id=%s AND station_id=%s "
+            "AND unit_type<>'POND'",
+            (ins.org, ins.station),
+        )
+    run_evaluate(ins)
+    assert alert_row(wind)["condition"] == "ACTIVE"  # 还有在用的塘口：照常评价
+    with owner() as c:
+        c.execute(
+            "UPDATE farm.production_units SET status='INACTIVE' WHERE organization_id=%s AND station_id=%s",
+            (ins.org, ins.station),
+        )
+    pond_alert = open_unit_alert(ins, ins.pond_a, 41101)
+    soil_alert = open_unit_alert(ins, field, 41302)
+    run_evaluate(ins, seconds=6)
+    row = alert_row(wind)
+    assert row["condition"] == "CLOSED" and row["closed_reason"] == "STATION_INACTIVE"
+    assert closed_log_note(wind) == [("基地已停用", "STATION_INACTIVE")]
+    for alert in (pond_alert, soil_alert):
+        assert alert_row(alert)["condition"] == "ACTIVE" and alert_row(alert)["closed_reason"] is None

@@ -69,6 +69,7 @@ CLOSE_REASONS = {
     "DEVICE_RETIRED": "盒子已拆回或报废",
     "CROP_LINE_ENDED": "作物低温线已不适用",
     "WEATHER_SOURCE_REMOVED": "基地气象站已取消",
+    "STATION_INACTIVE": "基地已停用",
 }
 # 发送前取消（alert_delivery 写入 reason_code + 中文 reason）：不是“没有可用通知方式”。按 reason_code 判断，改文案不影响。
 CANCELLED = {
