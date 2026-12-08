@@ -11,7 +11,12 @@
 /* 右栏只放地图和预警（用户 12-08 定：气象挪到左栏）。预警块至少留出一条本地块预警加“还有 N 条”的高度，
    其余给地图：1440×900 下地图看得见、本地块预警不点开至少能看到一条；条目按放得下的条数显示（与塘口画面同一规则） */
 .screens-shell .command-single-viewport .sf-column>.command-map-panel{flex:1 1 0;min-height:200px}
-.screens-shell .command-single-viewport .sf-column>.command-alert-overview{flex:1 1 0;min-height:max(var(--command-alert-min),340px)}
+.screens-shell .command-single-viewport .sf-column>.command-alert-overview{flex:1 1 0;min-height:var(--command-alert-min)}
+/* 够高的屏（与 command-viewport.css 的高度分档一致，851px 起）才把预警块下限抬到 340px；
+   矮屏（1366×768、1280×800 等）保持 --command-alert-min 的 180px，一屏放下“查看全部预警与处置” */
+@media(min-width:1101px) and (min-height:851px){
+  .screens-shell .command-single-viewport .sf-column>.command-alert-overview{min-height:max(var(--command-alert-min),340px)}
+}
 .screens-shell .command-single-viewport .sf-column>.command-alert-overview>header{padding:var(--sp-4) var(--sp-16);min-height:0}
 .screens-shell .command-single-viewport .sf-column>.command-alert-overview h2>span{font-size:var(--fs-20)}
 .screens-shell .platform-command .sf-block>header{padding:var(--sp-8) var(--sp-16);min-height:40px}
