@@ -44,7 +44,7 @@ def _water_line(ponds: list[dict]) -> str | None:
                 worst = (n, pond["name"], indicator["name"])
     if worst is not None:
         n, pond_name, indicator_name = worst
-        return f"本月 {len(ponds)} 口池中，{pond_name} 的{indicator_name}有 {n} 天进入“注意”或“危险”。"
+        return f"本月 {len(ponds)} 口池中，{pond_name}的{indicator_name}有 {n} 天进入“注意”或“危险”。"
     if any(_has_data(i) for p in ponds for i in p["indicators"]):
         return "本月各池水质日均值都在“优秀”或“正常”。"
     return None
@@ -107,10 +107,11 @@ def assemble(month: date, fish: dict, water: dict) -> dict:
 
 
 def is_empty(payload: dict) -> bool:
-    """设计稿 §6.5：所有池都没有任何指标数据，鱼群没有任何变动/换池，没有照片视频、评分、参赛。"""
+    """设计稿 §6.5：各池无指标数据、无预警，鱼群无变动/换池，无照片视频、评分、参赛。"""
     stock, media = payload["stock"], payload["media"]
     return (
-        not any(_has_data(i) for p in payload["ponds"] for i in p["indicators"])
+        not payload["alerts"]["total"]
+        and not any(_has_data(i) for p in payload["ponds"] for i in p["indicators"])
         and not stock["changes"]
         and not stock["moves"]
         and media["photos"] == 0

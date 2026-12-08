@@ -64,7 +64,7 @@ def test_assemble_overview_and_lines():
     assert p["overview"]["keeping"] == FISH["stock"]["closing"] and p["overview"]["alerts"] == 4
     assert p["overview"]["ponds"] == 3 and p["overview"]["completeness"] == 0.87
     assert p["overview"]["lines"] == [
-        "本月 3 口池中，1 号池 的氨氮有 2 天进入“注意”或“危险”。",
+        "本月 3 口池中，1 号池的氨氮有 2 天进入“注意”或“危险”。",
         "本月共 4 次预警，最多的是1 号池的氨氮（3 次）。",
         "月底在养 42 条，本月新建档 5 条、卖出 2 条、淘汰 1 条、死亡 1 条。",
         "本月 12 条鱼有可比体长，平均长了 1.8 厘米。",
@@ -89,6 +89,9 @@ def test_is_empty_only_when_nothing_at_all():
     assert is_empty(assemble(date(2026, 11, 1), EMPTY_FISH, EMPTY_WATER)) is True
     assert is_empty(assemble(date(2026, 11, 1), EMPTY_FISH, WATER)) is False       # 有水质
     assert is_empty(assemble(date(2026, 11, 1), ONE_MOVE_FISH, EMPTY_WATER)) is False  # 只有一次换池
+    alerts_only = copy.deepcopy(EMPTY_WATER)
+    alerts_only["alerts"] = copy.deepcopy(WATER["alerts"])
+    assert is_empty(assemble(date(2026, 11, 1), EMPTY_FISH, alerts_only)) is False  # 只有预警
 
 
 def test_month_bounds_december():
