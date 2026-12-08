@@ -412,7 +412,7 @@ it('保险大屏的地块面板出现预警（土壤、全基地天气）和种�
   expect(await screen.findByText('施肥')).toBeInTheDocument()
   expect(screen.getByText('用料 复合肥 25 公斤')).toBeInTheDocument()
   expect(screen.getByText('附 2 张照片')).toBeInTheDocument()
-  const panel = screen.getByRole('region', { name: '这块地的预警' })
+  const panel = screen.getByRole('region', { name: '相关预警' })
   expect(await within(panel).findByText('土壤预警 · 土壤湿度 · 进行中')).toBeInTheDocument()
   expect(within(panel).getByText('东湖基地（全基地） · 暴雨预警 · 处理中')).toBeInTheDocument()
   // 右栏基地预警列表同样按种类写标题

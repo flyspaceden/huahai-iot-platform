@@ -1,5 +1,5 @@
-// 右栏：选中塘的档案、读数和趋势、设备状态、这口塘的预警、AI 分析、报告和检测资料；
-// 选中地块时是档案（作物、面积）、土壤读数和趋势、设备状态、这块地的预警（土壤预警 + 所在基地的天气预警）、种植记录、
+// 右栏：选中塘的档案、读数和趋势、设备状态、相关预警、AI 分析、报告和检测资料；
+// 选中地块时是档案（作物、面积）、土壤读数和趋势、设备状态、相关预警（土壤预警 + 所在基地的天气预警）、种植记录、
 // 报告和检测资料（最上面是氮磷钾化验值卡片）、气象站实测（哪类单元出哪几块见 model.UNIT_SECTIONS）。
 // 每一块只在这个单元开放了对应种类时出现，没开放的种类不发请求。只读，没有任何填写、处理入口。
 import { useEffect, useState } from 'react'
@@ -103,14 +103,14 @@ function Weather({ api, unitId, tick }: { api: InsurerScreenApi; unitId: string;
   </section>
 }
 
-/** 塘口“这口塘的预警”；地块“这块地的预警”，同时列出所在基地的天气预警（天气预警没有曲线）。 */
-function UnitAlerts({ api, field, alerts }: { api: InsurerScreenApi; field: boolean; alerts: Alert[] | null }) {
+/** “相关预警”：塘口和地块同一个中性标题（列表里同时有所在基地的天气预警，不只是这口塘 / 这块地的）；天气预警没有曲线。 */
+function UnitAlerts({ api, alerts }: { api: InsurerScreenApi; alerts: Alert[] | null }) {
   const [open, setOpen] = useState('')
   const chosen = alerts?.find(alert => alert.alert_id === open)
   // 详情按预警自己的 unit_id 读（天气预警是后端挑的跳转单元）
   const detail = useRead<AlertDetail>(Boolean(chosen), () => api.alert(chosen!.unit_id, open), [open])
   const shown = detail.data?.alert_id === open ? detail.data : null
-  const title = field ? '这块地的预警' : '这口塘的预警'
+  const title = '相关预警'
   return <section className="isc-panel" aria-label={title}>
     <h3>{title}</h3>
     {alerts === null ? <p className="isc-muted" role="status">正在读取…</p> : !alerts.length ? <p className="isc-muted">当前没有预警。</p>
@@ -232,7 +232,7 @@ export default function InsurerPondPanel({ api, unit, tick, alerts }: { api: Ins
     {sections.includes('DEVICES') && (field
       ? <Devices api={api} unitId={unit.unit_id} tick={tick} empty="这个地块还没有收到过设备数据。" />
       : <Devices api={api} unitId={unit.unit_id} tick={tick} />)}
-    {sections.includes('ALERTS') && <UnitAlerts api={api} field={field} alerts={alerts} />}
+    {sections.includes('ALERTS') && <UnitAlerts api={api} alerts={alerts} />}
     {sections.includes('RECORDS') && field && <PlantingRecords api={api} unitId={unit.unit_id} tick={tick} />}
     {sections.includes('AI') && <AiAnalysis api={api} unitId={unit.unit_id} tick={tick} />}
     {sections.includes('DOCUMENTS') && <Documents api={api} unitId={unit.unit_id} tick={tick} field={field} />}
