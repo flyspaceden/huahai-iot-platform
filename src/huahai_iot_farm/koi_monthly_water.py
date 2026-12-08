@@ -194,6 +194,16 @@ def _manual_entry(key, readings) -> dict:
     }
 
 
+def manual_daily(readings: list[dict], days: list[date]) -> list[float | None]:
+    """手工读数按日取当天最高值（原值），给病害风险用；与 days 等长，没测的那天为 None。
+
+    只用于 MANUAL_FALLBACK（氨氮、亚硝酸盐、硝酸盐）：三项都是越高越差，取最高值就是当天最差的一次。"""
+    worst: dict[str, float] = {}
+    for r in readings:
+        worst[r["date"]] = max(worst.get(r["date"], r["value"]), r["value"])
+    return [worst.get(day.isoformat()) for day in days]
+
+
 def _probe_entry(key, daily) -> dict:
     item = INDICATORS[key]
     stats = indicator_stats(key, daily) or {
@@ -206,9 +216,14 @@ def _probe_entry(key, daily) -> dict:
 
 
 def _pond(tx, unit, probe, days, start, end) -> tuple[dict, dict[str, list[float | None]]]:
+    """返回 (池的快照, 给病害风险用的每日数值)。
+
+    每日数值：探头指标用日平均；没有探头、改用手工的氨氮 / 亚硝酸盐 / 硝酸盐用当天最高的手工读数
+    （与鱼池看板病害提示一致：没探头时手工读数也算）。data_days / 完整度只按探头算，不变。"""
     unit_id = unit["unit_id"]
     indicators = []
     daily_by_key: dict[str, list[float | None]] = {}
+    risk_daily: dict[str, list[float | None]] = {}
     for key, item in INDICATORS.items():
         if item.kind == "PROBE":
             points = _probe_points(tx, unit_id, key, probe, days, end)
@@ -223,6 +238,7 @@ def _pond(tx, unit, probe, days, start, end) -> tuple[dict, dict[str, list[float
                 indicators.append(entry)
             elif key in MANUAL_FALLBACK and (manual := _manual_readings(tx, unit_id, key, start, end)):
                 indicators.append(_manual_entry(key, manual))
+                risk_daily[key] = manual_daily(manual, days)
         elif key in MANUAL_ONLY and (manual := _manual_readings(tx, unit_id, key, start, end)):
             # 本月一条读数都没有的手工指标不列
             indicators.append(_manual_entry(key, manual))
@@ -230,7 +246,7 @@ def _pond(tx, unit, probe, days, start, end) -> tuple[dict, dict[str, list[float
     if daily_by_key:
         data_days = sum(1 for i in range(len(days)) if any(d[i] is not None for d in daily_by_key.values()))
     pond = {"unit_id": str(unit_id), "name": unit["name"], "data_days": data_days, "indicators": indicators}
-    return pond, daily_by_key
+    return pond, {**daily_by_key, **risk_daily}
 
 
 def _alerts(tx, ponds: list[dict], start, end) -> dict:
@@ -249,6 +265,7 @@ def _alerts(tx, ponds: list[dict], start, end) -> dict:
     for row in rows:
         grouped.setdefault((str(row["unit_id"]), row["metric_code"]), []).append(row)
     metrics = alert_settings._metric_lookup()
+    keys = {item.metric_code: key for key, item in INDICATORS.items() if item.metric_code is not None}
     result = []
     for (unit_id, code), group in sorted(grouped.items(), key=lambda kv: (order[kv[0][0]], kv[0][1])):
         worst = min(group, key=lambda r: (r["severity"] != "CRITICAL", r["opened_at"]))
@@ -260,7 +277,8 @@ def _alerts(tx, ponds: list[dict], start, end) -> dict:
             "worst": {
                 "at": worst["opened_at"].astimezone(LOCAL).strftime("%Y-%m-%d %H:%M"),
                 "level": worst["severity"],
-                "value": None if peak is None else _round(float(peak)),
+                # 读数按该指标的小数位：氨氮、亚硝酸盐保留 3 位（与水质表一致），其余 2 位
+                "value": None if peak is None else _round(float(peak), places(keys.get(code, ""))),
             },
         })
     return {"total": len(rows), "rows": result}
@@ -289,6 +307,8 @@ def read(tx, start: datetime, end: datetime, now: datetime) -> dict:
     days = _days(start, end)
     try:
         probe_all = koi_board._probe_readings(tx, [u["unit_id"] for u in units], now, strict=True)
+    except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
+        raise  # 原样抛出，让 repository 的事务重试接手
     except psycopg.Error as error:
         raise WaterReadFailed("探头最新读数读取失败") from error
     ponds, risks, ratios = [], [], []

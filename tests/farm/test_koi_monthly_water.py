@@ -150,3 +150,54 @@ def test_manual_stats_use_raw_values_and_low_concentration_keeps_3_places():
     assert [r["value"] for r in tan["readings"]] == [0.012, 0.013, 0.014]
     kh = koi_monthly_water._manual_entry("kh", [{"date": "2026-11-03", "value": 90.126, "level": "OK"}])
     assert kh["mean"] == 90.13 and kh["readings"][0]["value"] == 90.13
+
+
+def test_risk_uses_manual_fallback_when_no_probe(monkeypatch):
+    # 水温有探头（11-01 那天 20℃），亚硝酸盐没有探头、只有手工：当天两次取最高 0.2（注意）→ 那天算一天风险
+    _probe(monkeypatch, [41201])
+
+    def rows(tx, unit_id, code, since_ms, until_ms, gateway_id, channel_id, buckets):
+        if since_ms != koi_board.to_ms(START):
+            return []
+        return [{"observed_at": START + timedelta(hours=10), "original": {"value_text": "20"}}]
+
+    monkeypatch.setattr(koi_board, "_telemetry_rows", rows)
+    manual = {"nitrite": [{"value": 0.02, "measured_at": START + timedelta(hours=8)},
+                          {"value": 0.2, "measured_at": START + timedelta(hours=17)},
+                          {"value": 0.2, "measured_at": START + timedelta(days=1, hours=9)}]}  # 那天没水温
+    monkeypatch.setattr(koi_manual, "points", lambda tx, u, key, a, b: manual.get(key, []))
+    rules = [{"entry": "e1", "temp": {"min": 15, "max": 25}, "stressors": ["nitrite"]}]
+    from huahai_iot_admin import koi_disease_guide
+
+    monkeypatch.setattr(koi_disease_guide, "catalog", lambda: {"risk_rules": rules, "version": "v1"})
+    monkeypatch.setattr(koi_disease_guide, "entry_names", lambda: {"e1": "示例病"})
+
+    result = read(FakeTx(), START, END, NOW)
+
+    assert result["risks"] == [{"pond": "1 号池", "name": "示例病", "days": 1}]
+    assert result["ponds"][0]["data_days"] == 1  # 完整度仍只按探头算
+
+
+def test_alert_value_keeps_indicator_places(monkeypatch):
+    # 亚硝酸盐（41208）预警读数保留 3 位，溶解氧（41206）保留 2 位
+    _probe(monkeypatch, [])
+    monkeypatch.setattr(koi_manual, "points", lambda *a: [])
+    alerts = [{"unit_id": UNIT, "metric_code": 41208, "severity": "WARNING", "peak_value": 0.1234,
+               "opened_at": START + timedelta(days=1)},
+              {"unit_id": UNIT, "metric_code": 41206, "severity": "WARNING", "peak_value": 4.1234,
+               "opened_at": START + timedelta(days=2)}]
+    rows = read(FakeTx(alerts), START, END, NOW)["alerts"]["rows"]
+    assert [r["worst"]["value"] for r in rows] == [4.12, 0.123]
+
+
+@pytest.mark.parametrize("error", ["SerializationFailure", "DeadlockDetected"])
+def test_serialization_failure_is_not_wrapped(error):
+    # 并发冲突原样抛出，交给 repository 重试；别的库错误才算 WaterReadFailed
+    import psycopg
+
+    class ConflictTx(FakeTx):
+        def one(self, sql, params=()):
+            raise getattr(psycopg.errors, error)("conflict")
+
+    with pytest.raises(getattr(psycopg.errors, error)):
+        read(ConflictTx(), START, END, NOW)
