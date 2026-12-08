@@ -64,15 +64,30 @@ def _beijing(value: datetime) -> str:
     return value.astimezone(BEIJING).isoformat()
 
 
-def _readings(tx, unit_id, now: datetime, allowed: bool) -> list[dict]:
-    """固定四项；同一指标有几路时取最新的一路。30 分钟内 AVAILABLE，6 小时内 STALE，更久或没有 NO_DATA。"""
+def _published(config, code, gateway_id, channel_id) -> bool:
+    """大屏指标白名单，口径同塘口（screen_ponds._channels）：metric_codes 非空只认里面的指标，
+    channel_refs 非空时 (盒子, 通道) 必须在里面。"""
+    codes = set(config["metric_codes"])
+    refs = {(str(row["gateway_id"]), row["channel_id"]) for row in config["channel_refs"]}
+    return (not codes or code in codes) and (not refs or (str(gateway_id), channel_id) in refs)
+
+
+def _readings(tx, unit_id, now: datetime, allowed: bool, config) -> list[dict]:
+    """固定四项；同一指标有几路时取最新的一路。30 分钟内 AVAILABLE，6 小时内 STALE，更久或没有 NO_DATA。
+    不在大屏指标白名单里的项为 NOT_PUBLISHED（指标被排除，或这项的读数通道都不在白名单里）。"""
     metrics = alert_settings._metric_lookup()
+    codes = set(config["metric_codes"])
     latest: dict[int, tuple[datetime, str]] = {}
+    unpublished: set[int] = {code for code in READING_CODES if codes and code not in codes}
     if allowed:
         for row in insurer_monitor.reading_rows(tx, unit_id):
             code = row.get("metric_code")
             at = _moment(row.get("observed_at"))
             if code not in READING_CODES or at is None:
+                continue
+            gateway_id, _, channel_id = str(row.get("channel_key") or "").partition("~")
+            if not _published(config, code, gateway_id, channel_id):
+                unpublished.add(code)
                 continue
             if code not in latest or at > latest[code][0]:
                 latest[code] = (at, row["value_text"])
@@ -97,8 +112,38 @@ def _readings(tx, unit_id, now: datetime, allowed: bool) -> list[dict]:
                     observed_at=_beijing(at),
                     state="AVAILABLE" if age <= FRESH else "STALE",
                 )
+        elif code in unpublished:
+            item["state"] = "NOT_PUBLISHED"
         items.append(item)
     return items
+
+
+def _weather(tx, station_id, now: datetime, station_name, config, allowed: bool):
+    """气象七项，与土壤读数同一闸门（metrics 模块 + 读数权限）。白名单：metric_codes 非空只出里面的指标；
+    channel_refs 非空时整块不出（保守口径，气象站通道不在塘口通道白名单的口径里）。返回 (结构, 状态)。"""
+    if not allowed or config["channel_refs"]:
+        source = tx.one(
+            "SELECT observed_point_ids FROM farm.alert_weather_sources "
+            "WHERE organization_id=%s AND station_id=%s",
+            (tx.org, station_id),
+        )
+        configured = bool(source and source.get("observed_point_ids"))
+        status = (
+            "DISABLED"
+            if "metrics" not in config["modules"]
+            else "FORBIDDEN"
+            if not allowed
+            else "NOT_PUBLISHED"
+        )
+        return {"configured": configured, "station_name": station_name, "items": []}, status
+    weather = weather_observed.observed(tx, station_id, now=now, station_name=station_name)
+    codes = set(config["metric_codes"])
+    if codes and weather["configured"]:
+        names = {name: code for name, code in weather_observed.ITEMS}
+        weather = {**weather, "items": [i for i in weather["items"] if names.get(i["code"]) in codes]}
+        if not weather["items"]:
+            return weather, "NOT_PUBLISHED"
+    return weather, "OK"
 
 
 def _lab_visible(tx):
@@ -230,7 +275,8 @@ def build(tx, station, config, scope, rows, unit, permissions) -> dict:
     visibility = _lab_visible(tx)
     station_name = getattr(station, "name", None)
     base_fields, more = _base_fields(tx, rows, unit_id, visibility, today)
-    weather = weather_observed.observed(tx, station.station_id, now=now, station_name=station_name)
+    weather, weather_status = _weather(tx, station.station_id, now, station_name, config, telemetry)
+    readings = _readings(tx, unit_id, now, telemetry, config)
     alerts = _alerts(tx, station, unit_id, config, permissions)
     return {
         **scope,
@@ -240,7 +286,7 @@ def build(tx, station, config, scope, rows, unit, permissions) -> dict:
         "station_name": station_name,
         "crop": field_profiles.crop_of(tx, unit_id),
         "as_of": _beijing(now),
-        "readings": _readings(tx, unit_id, now, telemetry),
+        "readings": readings,
         "nutrients": _nutrients(tx, unit_id, visibility, today),
         "base_fields": base_fields,
         "base_fields_more": more,
@@ -249,9 +295,12 @@ def build(tx, station, config, scope, rows, unit, permissions) -> dict:
         "module_status": {
             "readings": "DISABLED"
             if "metrics" not in config["modules"]
-            else "OK"
-            if telemetry
-            else "FORBIDDEN",
+            else "FORBIDDEN"
+            if not telemetry
+            else "NOT_PUBLISHED"
+            if all(r["state"] == "NOT_PUBLISHED" for r in readings)
+            else "OK",
+            "weather": weather_status,
             "nutrients": "OK" if visibility is not None else "FORBIDDEN",
             "alerts": alerts["module_status"],
         },

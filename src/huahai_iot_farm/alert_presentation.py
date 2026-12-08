@@ -38,6 +38,11 @@ def present(tx, value):
 
 
 def location_label(event, show_base_name):
+    if event.get("unit_type") == "FIELD":
+        # 地块不叫“号塘”：有编号写“编号 地块名”，否则只写地块名
+        code, name = event.get("pond_code"), event.get("pond_name")
+        pond = " ".join(str(part) for part in (code, name) if part) or "未命名地块"
+        return (str(event.get("base_name") or "基地待核对") + " · " if show_base_name else "") + pond
     pond = str(event.get("pond_code") or event.get("pond_name") or "未编号塘")
     if event.get("pond_code"):
         pond += "号塘"

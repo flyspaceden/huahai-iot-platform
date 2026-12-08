@@ -8,6 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
+
+from huahai_iot_admin import screen_ponds
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "farm"))
 
 from field_scene import make_field, soil_probe  # noqa: E402
@@ -34,6 +38,67 @@ POND_SNAPSHOT_KEYS = {
     "devices", "metrics", "alerts", "alert_page", "module_status", "module_messages", "summary",
     "unassigned_policy", "read_only", "station", "screen", "revision", "config",
 }
+
+
+# 时间类和指纹字段：两次读取本来就不同，比较塘口快照时去掉
+VOLATILE = {"scope_fingerprint", "scope_checked_at", "retrieved_at", "as_of", "last_evaluated_at"}
+
+
+def _stable(value):
+    if isinstance(value, dict):
+        return {k: _stable(v) for k, v in value.items() if k not in VOLATILE}
+    if isinstance(value, list):
+        return [_stable(v) for v in value]
+    return value
+
+
+def _context_before_phase5(tx, user, station, revision_id, unit_id=None, unit_types=("POND",)):
+    """改前（89e0379）的 screen_ponds._context 原样抄录：只查塘口、指纹只按塘口算（unit_types 忽略）。"""
+    from huahai_iot_admin.screen_ponds import digest, fail, point_profiles
+
+    member, permissions = tx.membership(), tx.permissions()
+    scope, params = tx.scope_sql("unit", "u")
+    rows = tx.all(
+        "SELECT u.unit_id,u.station_id,u.code,u.name,u.unit_type,u.status,u.area_value,u.area_unit "
+        "FROM farm.production_units u JOIN iot.stations s USING(organization_id,station_id) "
+        f"WHERE u.organization_id=%s AND u.station_id=%s AND ({scope}) "
+        "AND u.unit_type='POND' AND s.status='ACTIVE' "
+        "ORDER BY u.code,u.unit_id LIMIT 10001",
+        [tx.org, station.station_id, *params],
+    )
+    chosen = None
+    if unit_id is not None:
+        chosen = next((row for row in rows if str(row["unit_id"]) == str(unit_id)), None)
+        if chosen is None:
+            fail()
+        current = tx.resource("unit", unit_id)
+        if str(current["station_id"]) != str(station.station_id):
+            fail()
+        chosen = {**chosen, "organization_id": str(station.organization_id)}
+    data_truth = str(getattr(station, "data_truth", "UNKNOWN"))
+    source_type = str(getattr(station, "source_type", "UNKNOWN"))
+    test_only = data_truth == "TEST_ONLY"
+    synthetic = test_only and source_type == "TEST_GENERATOR"
+    scope = {
+        "viewer_id": str(user.user_id),
+        "organization_id": str(station.organization_id),
+        "station_id": str(station.station_id),
+        "revision_id": str(revision_id),
+        "membership_version": member["version"],
+        "scope_checked_at": point_profiles._database_now(tx),
+        "data_truth": data_truth,
+        "source_type": source_type,
+        "test_only": test_only,
+        "synthetic_observations_allowed": synthetic,
+        "truth_label": "本地合成数据，不代表现场测量"
+        if synthetic
+        else getattr(station, "truth_label", "数据来源待核实"),
+        "scope_fingerprint": digest([
+            str(user.user_id), str(tx.org), str(station.station_id), str(revision_id),
+            member["membership_id"], member["version"], sorted(permissions), rows, data_truth, source_type,
+        ]),
+    }
+    return scope, rows, chosen, permissions
 
 
 def screen_pc(s, admin_app):  # noqa: F811
@@ -78,6 +143,11 @@ def test_screen_account_catalog_and_field_snapshot(scene, admin_app):  # noqa: F
         assert set(after) == POND_SNAPSHOT_KEYS
         assert after["scope_fingerprint"] == catalog["scope_fingerprint"] != before["scope_fingerprint"]
         assert after["unit"]["unit_id"] == pond and after["unit"]["unit_type"] == "POND"
+        # 同一份数据下，用改前的 _context 再读一次：去掉指纹和时间类字段后完全相等
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(screen_ponds, "_context", _context_before_phase5)
+            old = data(snap(pc, s, pond))
+        assert _stable(after) == _stable(old)
 
         # 空地块：三块各自无数据，不报错
         got = data(snap(pc, s, empty))

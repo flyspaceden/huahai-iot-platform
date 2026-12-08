@@ -59,6 +59,8 @@ def row_view(row, metrics):
         "base_name": row.get("base_name"),
         "pond_code": row.get("pond_code"),
         "pond_name": row.get("pond_name"),
+        # 单元类型（POND / FIELD / 天气预警为 null）：位置文字据此区分塘口和地块
+        "unit_type": row.get("unit_type"),
         "alert_type": row["kind"],
         "kind": row["kind"],
         "type_label": type_label(row["kind"], row.get("unit_type"), row.get("hazard")),

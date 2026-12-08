@@ -823,7 +823,8 @@ def alert_explanation(service, user, station, revision_id, config, unit_id, aler
             "alert": {
                 key: value
                 for key, value in alert_view.row_view(found, metrics).items()
-                if key not in {"handled_by_name", "claimed_by_name"}
+                # unit_type 是给位置文字用的新字段，预警解释的返回保持原样
+                if key not in {"handled_by_name", "claimed_by_name", "unit_type"}
             },
             # 大屏常对外展示：只给动作类型、时间和措施名称，不含处理人姓名、备注、通知流水
             "logs": [
