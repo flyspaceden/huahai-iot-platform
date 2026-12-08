@@ -3,8 +3,11 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import threading
+import time
 import urllib.error
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -305,3 +308,96 @@ def test_client_from_env(tmp_path):
         {"X_URL": URL, "X_TOKEN_FILE": str(token_file), "X_SPOOL_DIR": str(tmp_path / "spool")}, prefix="X"
     )
     assert isinstance(client, BillingClient)
+
+
+def test_freshly_claimed_old_record_is_not_reclaimed_by_startup_recovery(tmp_path):
+    clock = FakeClock()
+    opener = Switchable(up=False)
+    c = BillingClient(base_url=URL, token=TOKEN, spool_dir=tmp_path, opener=opener, clock=clock)
+    report(c)
+    (spooled,) = tmp_path.glob("*.json")
+    old = time.time() - 3600
+    os.utime(spooled, (old, old))
+    seen_during_send = []
+
+    class StartsAnotherProcess(Switchable):
+        def open(self, request, *, timeout):
+            # 另一个进程恰在发送途中启动：不能把刚抢到的记录当遗留件收回。
+            BillingClient(base_url=URL, token=TOKEN, spool_dir=tmp_path, opener=Down())
+            seen_during_send.append(sorted(p.suffix for p in tmp_path.iterdir() if p.is_file()))
+            return super().open(request, timeout=timeout)
+
+    c._opener = sender = StartsAnotherProcess()
+    clock.advance(31)
+    assert c.flush() == 1
+    assert seen_during_send == [[".sending"]]
+    assert len(sender.bodies("/v1/usage")) == 1
+    assert [p for p in tmp_path.iterdir() if p.is_file()] == []
+
+
+def test_auto_flush_runs_off_the_callers_thread(tmp_path):
+    clock = FakeClock()
+    c = BillingClient(base_url=URL, token=TOKEN, spool_dir=tmp_path, opener=Down(), clock=clock)
+    report(c)
+    release = threading.Event()
+    usage_threads = []
+
+    class SlowUsage(Switchable):
+        def open(self, request, *, timeout):
+            if request.full_url.endswith("/v1/usage"):
+                usage_threads.append(threading.get_ident())
+                release.wait(5)
+            return super().open(request, timeout=timeout)
+
+    c._opener = opener = SlowUsage()
+    clock.advance(31)
+    assert c.authorize(KEY, tenant_id="o1", object_ids=[], model="m").reachable is True
+    assert not release.is_set()  # authorize 已返回，补报仍卡在后台
+    release.set()
+    deadline = time.monotonic() + 5
+    while list(tmp_path.glob("*.json")) or list(tmp_path.glob("*.sending")):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert usage_threads and threading.get_ident() not in usage_threads
+    assert len(opener.bodies("/v1/usage")) == 1
+
+
+def test_unexpected_send_error_during_flush_restores_record(tmp_path):
+    clock = FakeClock()
+    c = BillingClient(base_url=URL, token=TOKEN, spool_dir=tmp_path, opener=Down(), clock=clock)
+    report(c)
+
+    class Broken:
+        def open(self, request, *, timeout):
+            raise RuntimeError("boom")
+
+    c._opener = Broken()
+    clock.advance(31)
+    assert c.flush() == 0
+    assert len(list(tmp_path.glob("*.json"))) == 1 and list(tmp_path.glob("*.sending")) == []
+
+
+def test_non_string_ids_are_sent_as_strings(tmp_path):
+    opener = Switchable()
+    c = BillingClient(base_url=URL, token=TOKEN, spool_dir=tmp_path, opener=opener, clock=FakeClock())
+    tenant, unit = uuid.uuid4(), uuid.uuid4()
+    assert (
+        c.report(
+            KEY, tenant_id=tenant, object_ids=[unit], model="m", outcome="SUCCEEDED", usage=Usage(calls=1)
+        )
+        is True
+    )
+    (body,) = opener.bodies("/v1/usage")
+    assert body["tenant_id"] == str(tenant) and body["object_ids"] == [str(unit)]
+
+
+def test_client_from_env_rejects_fifo_and_non_ascii_token(tmp_path):
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo, 0o600)
+    with pytest.raises(ValueError):
+        client_from_env({"HUAI_BILLING_URL": URL, "HUAI_BILLING_TOKEN_FILE": str(fifo)})
+    token_file = tmp_path / "token"
+    token_file.write_text("令" * 40)
+    token_file.chmod(0o600)
+    with pytest.raises(ValueError):
+        client_from_env({"HUAI_BILLING_URL": URL, "HUAI_BILLING_TOKEN_FILE": str(token_file)})

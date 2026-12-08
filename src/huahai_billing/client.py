@@ -273,9 +273,13 @@ class BillingClient:
         if self._spool_dir is None:
             return
         with self._state_lock:
-            due = self._last_flush is None or self._clock() - self._last_flush >= _AUTO_FLUSH_SECONDS
-        if due:
-            self.flush()
+            now = self._clock()
+            due = self._last_flush is None or now - self._last_flush >= _AUTO_FLUSH_SECONDS
+            if due:
+                self._last_flush = now
+        if due and not self._flush_lock.locked():
+            # 后台线程补报，绝不拖慢当前这次模型调用。
+            threading.Thread(target=self.flush, name="billing-auto-flush", daemon=True).start()
 
     # ---- 本地留存 ----
 
@@ -287,9 +291,9 @@ class BillingClient:
             "source_id": key.source_id,
             "attempt": key.attempt,
             "seq": key.seq,
-            "tenant_id": tenant_id,
-            "object_ids": list(object_ids),
-            "model": model,
+            "tenant_id": None if tenant_id is None else str(tenant_id),
+            "object_ids": [str(item) for item in object_ids],
+            "model": str(model),
         }
 
     @staticmethod
@@ -342,6 +346,7 @@ class BillingClient:
             sending = path.with_suffix(".sending")
             try:
                 os.replace(path, sending)  # 抢占：别的线程或进程已在发就跳过
+                os.utime(sending)  # 记下抢占时间，避免被别的进程当成遗留件收回
             except FileNotFoundError:
                 continue
             try:
@@ -355,7 +360,11 @@ class BillingClient:
                 status, _value = self._send("POST", "/v1/usage", body)
             except _Unreachable:
                 self._trip()
-                os.replace(sending, path)
+                self._restore(sending, path)
+                break
+            except Exception as exc:  # noqa: BLE001 - 不让已抢占的记录卡在 .sending
+                logger.error("billing replay failed: %s", type(exc).__name__)
+                self._restore(sending, path)
                 break
             if status == 200:
                 sending.unlink(missing_ok=True)
@@ -364,14 +373,22 @@ class BillingClient:
                 self._reject(sending, path.name, "422")
             else:
                 logger.warning("billing replay stopped status=%s", status)
-                os.replace(sending, path)
+                self._restore(sending, path)
                 break
         return sent
+
+    @staticmethod
+    def _restore(sending: Path, path: Path) -> None:
+        with contextlib.suppress(FileNotFoundError):
+            os.replace(sending, path)
 
     def _reject(self, sending: Path, name: str, why: str) -> None:
         rejected = self._spool_dir / "rejected"
         rejected.mkdir(mode=0o700, exist_ok=True)
-        os.replace(sending, rejected / name)
+        try:
+            os.replace(sending, rejected / name)
+        except FileNotFoundError:
+            return
         logger.error("billing spool record rejected (%s): %s", why, name)
 
     def _recover_stale_sending(self) -> None:
@@ -386,7 +403,7 @@ class BillingClient:
                     and entry.stat(follow_symlinks=False).st_mtime < cutoff
                 ):
                     path = Path(entry.path)
-                    os.replace(path, path.with_suffix(".json"))
+                    self._restore(path, path.with_suffix(".json"))
         except FileNotFoundError:
             return
         except OSError as exc:

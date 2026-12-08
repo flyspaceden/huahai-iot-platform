@@ -11,7 +11,7 @@ def read_protected(path: str, *, maximum_bytes: int = 4096) -> bytes:
     if not isinstance(path, str) or not os.path.isabs(path):
         raise ValueError("protected file path must be absolute")
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
     except OSError:
         raise ValueError("protected file cannot be opened") from None
     try:
@@ -45,6 +45,10 @@ def read_token(path: str) -> str:
         token = read_protected(path).decode("utf-8").strip()
     except UnicodeDecodeError:
         raise ValueError("token file content is invalid") from None
-    if not 32 <= len(token) <= 256 or any(c.isspace() for c in token):
+    if (
+        not 32 <= len(token) <= 256
+        or any(c.isspace() for c in token)
+        or not (token.isascii() and token.isprintable())
+    ):
         raise ValueError("token file content is invalid")
     return token
