@@ -89,7 +89,7 @@ export interface NutrientView {
 const NUTRIENT_CODES = [['N', '氮', '碱解氮'], ['P', '磷', '有效磷'], ['K', '钾', '速效钾']] as const
 /** 依据一栏是固定文字（与小程序同一裁定）：不显示后端 basis 原值，页面上不可能出现“国家标准”。 */
 export const NUTRIENT_BASIS = '依据：全国第二次土壤普查养分分级'
-const toneOf = (grade: number | null | undefined): NutrientTone => !grade ? 'muted' : grade <= 2 ? 'ok' : grade === 3 ? 'plain' : 'warn'
+export const toneOf = (grade: number | null | undefined): NutrientTone => !grade ? 'muted' : grade <= 2 ? 'ok' : grade === 3 ? 'plain' : 'warn'
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : ''
 
 /**

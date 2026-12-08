@@ -36,7 +36,7 @@ export function screenPondFrame(value: unknown, station: string, expected?: Scre
  if (expected && ['viewer_id','organization_id','station_id','revision_id','membership_version','scope_fingerprint','data_truth','source_type','test_only','synthetic_observations_allowed','truth_label'].some(key => frame[key as keyof ScreenPondFrame] !== expected[key as keyof ScreenPondFrame])) throw new Error('SCREEN_POND_SCOPE_CHANGED')
  return frame
 }
-const option = (value: unknown): value is ScreenPondOption => row(value) && screenPondUuid(value.unit_id) && (value.code === null || typeof value.code === 'string') && typeof value.name === 'string'
+const option = (value: unknown): value is ScreenPondOption => row(value) && screenPondUuid(value.unit_id) && (value.code === null || typeof value.code === 'string') && typeof value.name === 'string' && (value.unit_type === undefined || value.unit_type === 'POND' || value.unit_type === 'FIELD')
 function historyChannel(item: unknown) {
  return row(item) && [item.gateway_id,item.point_id].every(screenPondUuid) && channelId(item.channel_id) && Number.isInteger(item.metric_code) && typeof item.name==='string' && typeof item.unit==='string' && (item.physical_asset_id===null||screenPondUuid(item.physical_asset_id)) && (item.asset_id==null||typeof item.asset_id==='string')
 }
