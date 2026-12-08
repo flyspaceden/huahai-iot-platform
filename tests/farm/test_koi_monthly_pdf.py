@@ -398,3 +398,38 @@ def test_subtitles_stay_with_their_tables():
     koi_monthly_pdf._stock(story, stock)
     found = _titles_kept_with_body(story.flow)
     assert (found["变动明细"], found["换池"]) == ("COND", "KEEP")
+
+
+def test_manual_only_pond_quiet_ponds_and_number_formats(tmp_path):
+    payload = copy.deepcopy(SAMPLE)
+    payload["ponds"].append({
+        "unit_id": "u-3", "name": "3 号池", "data_days": None,
+        "indicators": [{
+            "key": "nitrite", "name": "亚硝酸盐", "unit": "mg/L", "source": "MANUAL",
+            "mean": 0.1, "min": 0.05, "max": 0.15, "data_days": 2, "band_days": None,
+            "readings": [{"date": "2026-11-03", "value": 0.05, "level": "GREAT"},
+                         {"date": "2026-11-03", "value": 0.15, "level": "WARN"},
+                         {"date": "2026-11-09", "value": 0.1, "level": "OK"}],
+        }],
+    })
+    payload["ponds"].append({"unit_id": "u-4", "name": "4 号池", "data_days": None, "indicators": []})
+    payload["alerts"]["rows"][0]["worst"]["value"] = 0.125
+    payload["growth"]["fastest"][0].update(before=29.0, after=30.0, delta=1.0)
+    payload["growth"]["by_variety"][0]["mean"] = 2.0
+    payload["appendix"][0].update(length=29.0, growth=-1.0)
+    render(payload, tmp_path / "r.pdf", company_name="示例锦鲤场", generated_at=AT)
+    text = pdf_text(tmp_path / "r.pdf")
+    # 只有手工读数的池写手工测过的天数，不写“有水质数据无数据天”
+    assert "3号池（本月有手工读数2天）" in text and "有水质数据无数据天" not in text
+    # 一点记录都没有的池合成一句，不再各自排小标题和空表
+    assert "以下鱼池本月没有水质记录：2号池、4号池" in text
+    assert "2号池（本月有水质数据" not in text and "4号池手工读数" not in text
+    assert "0.125" in text  # 预警读数保留 3 位
+    assert "29.030.0+1.0" in text and "+2.0" in text and "29.0-1.0" in text  # 体长固定 1 位
+
+
+def test_score_band_table_has_subtitle_kept_with_it():
+    story = _Story()
+    story.sections = 5  # 品相是第六节
+    koi_monthly_pdf._scores(story, SAMPLE["scores"])
+    assert _titles_kept_with_body(story.flow)["各评分档条数"] == "KEEP"

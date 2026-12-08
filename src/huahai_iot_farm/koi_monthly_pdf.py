@@ -116,6 +116,16 @@ def _len(value) -> str:
     return NO_DATA if value is None else f"{float(value):.1f}"
 
 
+def _len_signed(value) -> str:
+    """体长变化：固定 1 位小数，长了带“+”（如 +1.0），缩了带“-”，0 写 0.0。"""
+    if value is None:
+        return NO_DATA
+    text = f"{float(value):.1f}"
+    if text == "-0.0":
+        text = "0.0"
+    return "+" + text if text != "0.0" and not text.startswith("-") else text
+
+
 def _signed(value, places: int = 2) -> str:
     if value is None:
         return NO_DATA
@@ -228,9 +238,35 @@ def _refs(key: str) -> list[tuple[str, str]]:
     return out
 
 
+def _readings_of(item: dict) -> list:
+    """一项指标本月的手工读数：手工指标在 readings，探头指标附带的在 manual_readings。"""
+    readings = item.get("readings") if item.get("source") == "MANUAL" else item.get("manual_readings")
+    return [r for r in readings or [] if isinstance(r, dict)]
+
+
+def _indicators(pond: dict) -> list[dict]:
+    return [i for i in pond.get("indicators") or [] if isinstance(i, dict)]
+
+
+def _has_water_record(pond: dict) -> bool:
+    """这口池本月有没有任何水质记录（探头有数据的天，或至少一条手工读数）。"""
+    return any(i.get("data_days") or _readings_of(i) for i in _indicators(pond))
+
+
+def _pond_title(pond: dict) -> str:
+    """池名 + 本月数据天数：有探头的写探头有数据的天数；只有手工读数的写手工测过的天数。"""
+    data_days = pond.get("data_days")
+    if data_days is not None:
+        return f"{pond['name']}（本月有水质数据 {_n(data_days)} 天）"
+    manual_days = {r.get("date") for i in _indicators(pond) for r in _readings_of(i) if r.get("date")}
+    if manual_days:
+        return f"{pond['name']}（本月有手工读数 {len(manual_days)} 天）"
+    return str(pond["name"])
+
+
 def _pond_water(story: _Story, pond: dict, days: list[str]):
-    title = f"{pond['name']}（本月有水质数据 {_n(pond.get('data_days'))} 天）"
-    indicators = [i for i in pond.get("indicators") or [] if isinstance(i, dict)]
+    title = _pond_title(pond)
+    indicators = _indicators(pond)
     if not indicators:
         _titled(story, title, _p(NO_RECORD, NOTE))
         return
@@ -289,8 +325,7 @@ def _pond_water(story: _Story, pond: dict, days: list[str]):
 
     manual = []
     for item in indicators:
-        readings = item.get("readings") if item.get("source") == "MANUAL" else item.get("manual_readings")
-        for reading in readings or []:
+        for reading in _readings_of(item):
             manual.append(
                 [
                     _t(reading.get("date")),
@@ -310,8 +345,13 @@ def _water(story: _Story, ponds: list, days: list[str]):
     ponds = [p for p in ponds if isinstance(p, dict)]
     if not ponds:
         story.add(_p(NO_RECORD, NOTE))
+    # 本月一点水质记录都没有的池不逐个排空表，合成一句放在最后（概况里的鱼池数照样算它们）
+    quiet = [p for p in ponds if not _has_water_record(p)]
     for pond in ponds:
-        _pond_water(story, pond, days)
+        if _has_water_record(pond):
+            _pond_water(story, pond, days)
+    if quiet:
+        story.add(_p("以下鱼池本月没有水质记录：" + "、".join(str(p["name"]) for p in quiet), LINE))
 
 
 # ---------- 三、预警和病害风险 ----------
@@ -329,7 +369,8 @@ def _alerts_risks(story: _Story, alerts: dict, risks: list):
                 _n(row.get("count")),
                 _t(worst.get("at")),
                 SEVERITY_LABELS.get(worst.get("level"), _t(worst.get("level"))),
-                _n(worst.get("value")),
+                # 快照里已按指标取舍（氨氮、亚硝酸盐 3 位，其余 2 位），这里最多显示 3 位、去尾零
+                _n(worst.get("value"), 3),
             ]
         )
     _rows_or_none(
@@ -409,7 +450,7 @@ def _fish_rows(items: list, fmt) -> list[list[str]]:
             _t(f.get("pond")),
             fmt(f.get("before")),
             fmt(f.get("after")),
-            _signed(f.get("delta"), 1 if fmt is _len else 2),
+            _len_signed(f.get("delta")) if fmt is _len else _signed(f.get("delta")),
         ]
         for f in items or []
     ]
@@ -422,7 +463,7 @@ def _growth(story: _Story, growth: dict):
         line += f"，平均长了 {_len(growth['mean'])} 厘米"
     story.add(_p(line + "。", BIG))
     rows = [
-        [_t(v.get("variety")), _n(v.get("count")), _signed(v.get("mean"), 1)]
+        [_t(v.get("variety")), _n(v.get("count")), _len_signed(v.get("mean"))]
         for v in growth.get("by_variety") or []
     ]
     _rows_or_none(story, "按品种", ["品种", "可比条数", "平均增长（厘米）"], rows, [0.40, 0.25, 0.35])
@@ -444,11 +485,8 @@ def _scores(story: _Story, scores: dict):
     _section(story, 5)
     story.add(_p(f"本月 {_n(scores['scored'])} 条鱼有照片评分。", BIG))
     bands = scores.get("bands") or {}
-    if scores["scored"]:
-        rows = [[_band_text(code), _n(bands.get(code, 0)) + " 条"] for code in BAND_ORDER]
-        story.add(_table(["评分档", "条数"], rows, [0.6, 0.4]))
-    else:
-        story.add(_p(NO_RECORD, NOTE))
+    rows = [[_band_text(code), _n(bands.get(code, 0)) + " 条"] for code in BAND_ORDER] if scores["scored"] else []
+    _rows_or_none(story, "各评分档条数", ["评分档", "条数"], rows, [0.6, 0.4])
     header = ["编号", "品种", "池", "月初以前评分", "本月评分", "变化"]
     widths = [0.14, 0.14, 0.18, 0.20, 0.18, 0.16]
     _rows_or_none(story, "进步最多", header, _fish_rows(scores.get("improved"), _n), widths)
@@ -551,7 +589,7 @@ def _appendix(story: _Story, appendix: list):
             _t(f.get("pond")),
             STATUS_LABELS.get(f.get("status"), _t(f.get("status"))),
             _len(f.get("length")) if f.get("length") is not None else DASH,
-            _signed(f.get("growth"), 1) if f.get("growth") is not None else DASH,
+            _len_signed(f.get("growth")) if f.get("growth") is not None else DASH,
             _n(f.get("score")) if f.get("score") is not None else DASH,
             BAND_LABEL.get(f.get("band"), DASH),
             _n(f.get("photos")) if f.get("photos") is not None else DASH,
