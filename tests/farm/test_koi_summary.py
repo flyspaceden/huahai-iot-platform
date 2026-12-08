@@ -428,6 +428,7 @@ def test_routine_covers_seven_ponds_in_batches(database, koi_run, clients, fake_
     fake_probe.data[ponds[6]] = 5  # 一口数据不足：本轮跳过，不挡住其他塘
     calls = only_these_ponds(monkeypatch, ponds)
     monkeypatch.setattr(runtime_tasks.koi_alerts, "seed_unit_items", lambda tx: 0)
+    monkeypatch.setattr(runtime_tasks.koi_monthly_worker, "run_once", lambda *a, **k: "none")  # 不出真月报
     actor = task_actor(database)
     result = runtime_tasks.koi_routine_once(
         task_service(database, tmp_path), {"user_id": str(actor), "_independent_runtime_task": True},
@@ -466,6 +467,7 @@ def test_koi_routine_end_to_end_with_task_actor(database, koi_run, koi_unit_with
     monkeypatch.setattr(alert_settings, "_latest_readings", lambda tx, unit_ids, codes: {
         (str(unit_id), 41206): [reading]} if 41206 in codes else {})
     only_these_ponds(monkeypatch, [unit_id])
+    monkeypatch.setattr(runtime_tasks.koi_monthly_worker, "run_once", lambda *a, **k: "none")  # 不出真月报
     with owner() as c:
         c.execute("DELETE FROM farm.alert_defaults WHERE organization_id=%s", (I["organization_id"],))
     actor = task_actor(database)
