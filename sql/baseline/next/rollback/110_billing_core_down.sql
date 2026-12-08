@@ -5,7 +5,8 @@
 --   · billing.usage_records 或 billing.authorizations 里还有行：回退会把用量和放行记录一并删掉。
 --     不设跳过开关；确认不要时先导出备份、清空这两张表，再重新执行本脚本。
 -- 回退顺序：先停收费服务、去掉各进程的 HUAI_BILLING_URL（不计量即回到本期之前的行为），再执行本脚本。
--- 有登录账号（如 huahai_billing_login）仍是 huahai_billing_service 成员时角色保留，由部署另行处理。
+-- 有登录账号（如 huahai_billing_login）仍是 huahai_billing_service 成员时角色保留，由部署另行处理；
+-- 同一实例的别的库里还有授给它的对象时也保留（只打 NOTICE）。
 -- 可重复执行（110 未执行时什么也不做）。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -47,7 +48,12 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m
                      JOIN pg_catalog.pg_roles r ON r.oid = m.roleid
                      WHERE r.rolname = 'huahai_billing_service') THEN
-    DROP ROLE huahai_billing_service;
+    -- 同一实例的别的库里还有授给它的对象时保留角色（DROP ROLE 是实例级的），不让整个回退失败
+    BEGIN
+      DROP ROLE huahai_billing_service;
+    EXCEPTION WHEN dependent_objects_still_exist THEN
+      RAISE NOTICE '保留 huahai_billing_service：其他库仍有授权';
+    END;
   END IF;
 END $$;
 
