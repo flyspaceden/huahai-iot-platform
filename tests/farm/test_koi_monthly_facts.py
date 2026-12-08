@@ -85,6 +85,14 @@ def test_assemble_calm_month_lines():
     ]
 
 
+def test_calm_line_needs_a_graded_indicator_with_data():
+    # 只有不评级的电导率有数据、评级指标本月没数据：不写“都在优秀或正常”
+    water = copy.deepcopy(EMPTY_WATER)
+    water["ponds"][0]["indicators"].append(_probe("ec", "电导率", None))
+    lines = assemble(date(2026, 11, 1), EMPTY_FISH, water)["overview"]["lines"]
+    assert not any("优秀" in line for line in lines)
+
+
 def test_is_empty_only_when_nothing_at_all():
     assert is_empty(assemble(date(2026, 11, 1), EMPTY_FISH, EMPTY_WATER)) is True
     assert is_empty(assemble(date(2026, 11, 1), EMPTY_FISH, WATER)) is False       # 有水质

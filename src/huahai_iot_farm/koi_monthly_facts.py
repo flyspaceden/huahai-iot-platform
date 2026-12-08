@@ -45,7 +45,8 @@ def _water_line(ponds: list[dict]) -> str | None:
     if worst is not None:
         n, pond_name, indicator_name = worst
         return f"本月 {len(ponds)} 口池中，{pond_name}的{indicator_name}有 {n} 天进入“注意”或“危险”。"
-    if any(_has_data(i) for p in ponds for i in p["indicators"]):
+    # 只有不评级的指标（电导率、TDS）有数据时，说不上“都在优秀或正常”
+    if any(_has_data(i) and i.get("band_days") is not None for p in ponds for i in p["indicators"]):
         return "本月各池水质日均值都在“优秀”或“正常”。"
     return None
 
