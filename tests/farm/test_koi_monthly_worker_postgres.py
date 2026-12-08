@@ -211,3 +211,41 @@ def test_task_actor_passes_telemetry_read_gate(scene):
 
     assert s["service"].run(s["actor"], s["org"], lambda tx: series(tx, s["unit"])) is not None
     assert s["service"].run(s["actor"], s["org"], lambda tx: series(tx, uuid4())) is None
+
+
+def test_lease_taken_during_render_discards_result(scene, tmp_path, monkeypatch):
+    """排版期间租约被别人接走：登记回滚、文件删掉、行不被改成 READY，返回 none。"""
+    s = scene
+    s["add_fish"](dt("1998-11-10T09:00:00+08:00"))
+    real = koi_monthly_worker.koi_monthly_pdf.render
+
+    def stolen(payload, path, **kwargs):
+        with owner() as c:
+            c.execute("UPDATE farm.koi_monthly_reports SET lease_token=gen_random_uuid() "
+                      "WHERE organization_id=%s AND month='1998-11-01'", (s["org"],))
+        real(payload, path, **kwargs)
+
+    monkeypatch.setattr(koi_monthly_worker.koi_monthly_pdf, "render", stolen)
+    assert run_once(s["service"], s["actor"], s["org"], now=NOW) == "none"
+    row = report_row(s["org"], "1998-11-01")
+    assert row["state"] == "RUNNING" and row["asset_id"] is None and row["attempts"] == 0
+    assert list(tmp_path.iterdir()) == []
+    with owner() as c:
+        assert c.execute("SELECT count(*) FROM farm.media_assets WHERE organization_id=%s "
+                         "AND upload_purpose='KOI_MONTHLY_REPORT'", (s["org"],)).fetchone()[0] == 0
+
+
+def test_expired_lease_takeover_counts_as_failure(scene, tmp_path):
+    """过期租约被接管算一次失败：attempts=4 的过期 RUNNING 行直接停在 FAILED，不再生成。"""
+    s = scene
+    with owner() as c:
+        c.execute(
+            "INSERT INTO farm.koi_monthly_reports"
+            "(organization_id,month,state,attempts,lease_token,lease_until) "
+            "VALUES(%s,'1998-11-01','RUNNING',4,gen_random_uuid(),clock_timestamp()-interval '1 minute')",
+            (s["org"],))
+    assert run_once(s["service"], s["actor"], s["org"], now=NOW) == "failed"
+    row = report_row(s["org"], "1998-11-01")
+    assert row["state"] == "FAILED" and row["attempts"] == 5 and row["error"] == FINAL
+    assert row["lease_token"] is None and row["lease_until"] is None
+    assert list(tmp_path.iterdir()) == []

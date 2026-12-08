@@ -4,7 +4,7 @@
 1. 北京时间次月 1 日 06:00 以后才出上个月的报告（due_month）；
 2. 领任务：没有这一行就插一行（QUEUED），再用租约（15 分钟）把 QUEUED 到点的、
    或 RUNNING 租约过期的改成 RUNNING；
-   两个进程同时跑，只有一个能领到；
+   两个进程同时跑，只有一个能领到；接管过期租约算一次失败（进程反复被杀也会到 5 次上限，满了直接 FAILED）；
 3. 取数（一个事务）：鱼群加减式（月初数接上月报告的月底数）、水质、拼快照；
 4. 本月无数据 → EMPTY，不出文件；
 5. 否则排 PDF（每次一个新的文件编号，0600）；
@@ -65,14 +65,28 @@ def _claim(tx, month: date, token: str) -> dict | None:
  ON CONFLICT (organization_id, month) DO NOTHING""",
         (tx.org, month),
     )
-    return tx.one(
+    queued = tx.one(
         """UPDATE farm.koi_monthly_reports
  SET state='RUNNING', lease_token=%s, lease_until=clock_timestamp() + make_interval(mins => %s)
- WHERE organization_id=%s AND month=%s
-   AND ((state='QUEUED' AND next_attempt_at<=clock_timestamp())
-        OR (state='RUNNING' AND lease_until<=clock_timestamp()))
- RETURNING report_id, attempts""",
+ WHERE organization_id=%s AND month=%s AND state='QUEUED' AND next_attempt_at<=clock_timestamp()
+ RETURNING report_id, attempts, state""",
         (token, LEASE_MINUTES, tx.org, month),
+    )
+    if queued:
+        return queued
+    # 接管过期租约：上一个进程没做完（多半被杀），算一次失败；满 5 次直接停在 FAILED，不再领
+    return tx.one(
+        """UPDATE farm.koi_monthly_reports
+ SET attempts=attempts+1,
+     state=CASE WHEN attempts+1>=%(max)s THEN 'FAILED' ELSE 'RUNNING' END,
+     error=CASE WHEN attempts+1>=%(max)s THEN %(final)s ELSE error END,
+     lease_token=CASE WHEN attempts+1>=%(max)s THEN NULL ELSE %(token)s::uuid END,
+     lease_until=CASE WHEN attempts+1>=%(max)s THEN NULL
+                      ELSE clock_timestamp() + make_interval(mins => %(lease)s) END
+ WHERE organization_id=%(org)s AND month=%(month)s AND state='RUNNING' AND lease_until<=clock_timestamp()
+ RETURNING report_id, attempts, state""",
+        {"max": MAX_ATTEMPTS, "final": FINAL_ERROR, "token": token, "lease": LEASE_MINUTES,
+         "org": tx.org, "month": month},
     )
 
 
@@ -195,6 +209,9 @@ def run_once(service, actor, company_id, *, now: datetime) -> str:
         return "none"
     if not claimed:
         return "none"
+    if claimed["state"] == "FAILED":
+        log.warning("锦鲤月报租约多次过期，已停在失败：报告 %s", claimed["report_id"])
+        return "failed"
     report_id, attempts = claimed["report_id"], claimed["attempts"]
 
     written: list[Path] = []

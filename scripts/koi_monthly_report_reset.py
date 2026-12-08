@@ -8,6 +8,9 @@
 - 行改回 state='QUEUED'、attempts=0、next_attempt_at=now()、error=NULL，
   清空 asset_id / pdf_sha256 / payload / closing_keeping / generated_at / 租约；
 - 原文件登记（media_assets）改成 upload_state='FAILED'：旧文件不再可下载（月报文件只认 READY 行当前的文件）；
+- 只能重置当前应出的那个月（北京时间本月 1 日 06:00 以后的上个月，即 koi_monthly_worker.due_month(现在)）：
+  生成任务只出这个月，重置更早的月份会让报告永远停在排队、旧文件却已作废；月份不符（或本月 1 日 06:00 以前）
+  报错退出（退出码 3），什么都不改。
 - 没有这一行就报错退出（退出码 1），什么都不改。
 - DSN 只从文件读，不接受命令行明文；输出里不打印 DSN。
 """
@@ -16,11 +19,13 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from uuid import UUID
 
 import psycopg
+
+from huahai_iot_farm.koi_monthly_worker import due_month
 
 
 def _month(text: str) -> date:
@@ -67,6 +72,11 @@ def main(argv=None) -> int:
     parser.add_argument("--organization", required=True, type=UUID, help="公司编号（uuid）")
     parser.add_argument("--month", required=True, type=_month, help="报告月份 YYYY-MM")
     args = parser.parse_args(argv)
+    due = due_month(datetime.now(UTC))
+    if due != args.month:
+        allowed = f"{due:%Y-%m}" if due else "无（北京时间本月 1 日 06:00 以前）"
+        print(f"只能重置当前应出的那个月：{allowed}；收到 {args.month:%Y-%m}，未做任何修改", file=sys.stderr)
+        return 3
     dsn = args.dsn_file.read_text().strip()
     if not dsn:
         print("DSN 文件为空", file=sys.stderr)
