@@ -456,7 +456,7 @@ def test_production_factory_injects_farm_and_permissions_without_weakening_https
     monkeypatch.setenv("HUAI_SCREENS_ENABLED", "true")
     for key in ("HUAI_SENSOR_CONFIG_ENABLED", "HUAI_SENSOR_DIAGNOSTIC_ENABLED", "HUAI_SENSOR_ADDRESS_ENABLED",
                 "HUAI_DISEASE_DEMO_ENABLED", "HUAI_GATEWAY_ONBOARDING_ENABLED", "HUAI_ADMIN_READ_PROXY_URL",
-                "HUAI_ADMIN_READ_PROXY_TOKEN_FILE"):
+                "HUAI_ADMIN_READ_PROXY_TOKEN_FILE", "HUAI_ADMIN_BILLING_URL", "HUAI_ADMIN_BILLING_TOKEN_FILE"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(
         production, "_load_connection_material", lambda: (ADMIN_DSN, "fixture", {"test": "fixture"})
@@ -488,6 +488,42 @@ def test_production_factory_injects_farm_and_permissions_without_weakening_https
     assert not settings.sensor_config_enabled and not settings.gateway_onboarding_enabled
     assert app.state.runtime_metric_catalog_installed
     assert any("admin_rpc.runtime_metric_catalog()" in sql for sql, _ in runtime.rpc)
+
+
+def test_production_factory_starts_with_misconfigured_billing(runtime, monkeypatch, tmp_path):
+    """收费服务配错（这里是令牌文件不存在）不拦 8081 启动；收费页面按未配置处理。"""
+    from huahai_iot import vision_provider
+    from huahai_iot_admin import phone_runtime
+
+    repo = runtime.repository
+    repo.capabilities = {}
+    repo.validate_contract = lambda: {"test": True}
+    repo.aquaculture_available = lambda: False
+    repo.disease_demo_available = lambda: False
+    monkeypatch.setenv("HUAI_ADMIN_REPOSITORY", "postgresql")
+    for key in ("HUAI_SENSOR_CONFIG_ENABLED", "HUAI_SENSOR_DIAGNOSTIC_ENABLED", "HUAI_SENSOR_ADDRESS_ENABLED",
+                "HUAI_DISEASE_DEMO_ENABLED", "HUAI_GATEWAY_ONBOARDING_ENABLED", "HUAI_ADMIN_READ_PROXY_URL",
+                "HUAI_ADMIN_READ_PROXY_TOKEN_FILE", "HUAI_SCREENS_ENABLED"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HUAI_ADMIN_BILLING_URL", "http://127.0.0.1:8096")
+    monkeypatch.setenv("HUAI_ADMIN_BILLING_TOKEN_FILE", str(tmp_path / "missing.token"))
+    monkeypatch.setattr(
+        production, "_load_connection_material", lambda: (ADMIN_DSN, "fixture", {"test": "fixture"})
+    )
+    monkeypatch.setattr(production, "PostgresAdminRepository", lambda **_kwargs: repo)
+    monkeypatch.setattr(vision_provider, "build_vision_provider_from_env", lambda: None)
+    monkeypatch.setattr(phone_runtime, "load_phone_runtime", lambda **_kwargs: None)
+    monkeypatch.setattr(alert_notifications, "build_from_environment", lambda: None)
+    seen, original = {}, production.create_admin_app
+
+    def capture(**kwargs):
+        seen["billing_client"] = kwargs.get("billing_client", "missing")
+        return original(**kwargs)
+
+    monkeypatch.setattr(production, "create_admin_app", capture)
+    app = production.create_production_admin_app()
+    assert seen["billing_client"] is None
+    assert "/api/iot/admin/v1/billing/models" in app.openapi()["paths"]
 
 
 def test_connected_receipts_require_independent_api_identity_and_contract(runtime, monkeypatch):

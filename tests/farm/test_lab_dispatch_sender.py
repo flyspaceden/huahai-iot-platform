@@ -5,10 +5,14 @@ from contextlib import contextmanager
 from uuid import uuid4
 
 import pytest
+from billing_fakes import Exploding, Recorder
 from PIL import Image
 
+from huahai_billing import meter
+from huahai_billing.client import CallKey, Usage
 from huahai_iot_farm import lab_dispatch_sender as sender
 from huahai_iot_farm import lab_source
+from huahai_iot_farm.billing_meter import farm_usage
 from huahai_iot_farm.lab_document_provider import LabDocumentVisionProvider
 from huahai_iot_farm.lab_source_handoff import HandoffUnavailable, SourceSnapshot
 
@@ -270,3 +274,60 @@ def test_one_hundred_preparation_failures_do_not_hide_the_next_valid_document(co
     assert not database.attempts and len(database.preparations) == 100
     assert run(database, source, **options)['state'] == 'SUCCEEDED'
     assert len(database.attempts) == 1
+
+
+def metered(transport):
+    return meter.metered_transport(transport, read_usage=farm_usage)
+
+
+def with_usage(raw):
+    return json.dumps({**json.loads(raw), "usage": {"prompt_tokens": 900, "completion_tokens": 120}}).encode()
+
+
+def test_dispatch_is_metered(context):
+    database, source = context
+    recorder = Recorder()
+    meter.configure(recorder)
+    try:
+        got = run(database, source, transport=metered(lambda _e, _t, body, _o: with_usage(response(body))))
+    finally:
+        meter.configure(None)
+    assert got["state"] == "SUCCEEDED"
+    key = CallKey("IOT", "LAB_DOCUMENT", str(got["attempt_id"]), 1, 1)
+    organization = str(database.grants[0]["organization_id"])
+    assert [(c["key"], c["tenant_id"]) for c in recorder.authorize_calls] == [(key, organization)]
+    reports = [(c["key"], c["tenant_id"], c["model"], c["outcome"], c["usage"])
+               for c in recorder.report_calls]
+    assert reports == [
+        (key, organization, "qwen3-vl-plus", "SUCCEEDED", Usage(input_tokens=900, output_tokens=120))]
+
+
+@pytest.mark.parametrize(("failure", "outcome"), [("invalid", "REJECTED"), ("timeout", "UNKNOWN")])
+def test_unusable_response_is_metered_as_rejected(context, failure, outcome):
+    database, source = context
+
+    def transport(*_):
+        if failure == "timeout":
+            raise TimeoutError("synthetic timeout")
+        return b"incomplete provider response"
+
+    recorder = Recorder()
+    meter.configure(recorder)
+    try:
+        got = run(database, source, transport=metered(transport))
+    finally:
+        meter.configure(None)
+    assert got["state"] == ("UNUSABLE" if failure == "invalid" else "UNKNOWN")
+    attempt = next(iter(database.attempts.values()))["id"]
+    assert [(r["key"], r["outcome"]) for r in recorder.report_calls] == [
+        (CallKey("IOT", "LAB_DOCUMENT", str(attempt), 1, 1), outcome)]
+
+
+def test_billing_failure_does_not_change_dispatch(context):
+    database, source = context
+    meter.configure(Exploding())
+    try:
+        got = run(database, source, transport=metered(lambda _e, _t, body, _o: response(body)))
+    finally:
+        meter.configure(None)
+    assert got["state"] == "SUCCEEDED" and database.receipts[got["attempt_id"]]["response"]

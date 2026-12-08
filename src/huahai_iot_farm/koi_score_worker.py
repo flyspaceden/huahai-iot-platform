@@ -6,7 +6,9 @@ farm.koi_score_claim / farm.koi_score_finish / farm.koi_score_beat；
 子进程被杀或卡死时这一张记失败（SCORER_ERROR / TIMEOUT），下一张前自动重新拉起。
 子进程用评分环境自己的 Python，按包目录绝对路径加载 huahai_koi_scoring，不用 PYTHONPATH
 （否则平台环境里的第三方包会盖住评分环境里锁定的版本）。
-默认只检查；显式 --execute 才拉起子进程、领取任务。日志不写照片路径以外的业务内容，不写异常原文。"""
+默认只检查；显式 --execute 才拉起子进程、领取任务。日志不写照片路径以外的业务内容，不写异常原文。
+每评一张按 KOI_SCORING 计量一次（次数 + 秒数；迁移 112 起领取结果带鱼当前所在的池）；
+收费客户端由 build_farm_service 按 HUAI_BILLING_* 配置，没配置就不计量，计量故障不影响评分。"""
 
 import contextlib
 import json
@@ -20,6 +22,9 @@ from pathlib import Path
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
+
+from huahai_billing.client import Usage
+from huahai_billing.meter import billing_call
 
 PACKAGE = Path(__file__).resolve().parents[1] / "huahai_koi_scoring"  # 与 huahai_iot_farm 同级
 BOOTSTRAP = (
@@ -173,6 +178,24 @@ class ScorerProcess:
             self._reader = None
 
 
+def _billing_outcome(result) -> str:
+    """评分结果 → 计量结果：子进程超时（不知道评没评完）算 UNKNOWN，其余失败算 FAILED。"""
+    state = result.get("state") if isinstance(result, dict) else None
+    if state in ("SUCCEEDED", "REJECTED"):
+        return state
+    if state == "FAILED" and result.get("failure_code") == "TIMEOUT":
+        return "UNKNOWN"
+    return "FAILED"
+
+
+def _billing_seconds(result) -> float | None:
+    """子进程报的耗时（毫秒）换成秒；没有、不是数或为负 / 非有限值就为空。"""
+    elapsed = result.get("elapsed_ms") if isinstance(result, dict) else None
+    if isinstance(elapsed, int | float) and not isinstance(elapsed, bool) and 0 <= elapsed < float("inf"):
+        return elapsed / 1000
+    return None
+
+
 def _call(service, sql: str, params: tuple):
     return service.repository.run(None, None, lambda tx: tx.one(sql, params)["value"])
 
@@ -215,11 +238,22 @@ def run_once(service, scorer: ScorerProcess, state: dict, stopping=None) -> bool
         "variety": job["variety"],
         "length_cm": float(job["length_cm"]),
     }
-    try:
-        result = scorer.score(request, on_wait=beat_while_scoring)
-    except Exception as error:
-        log.error("评分任务 %s 子进程异常（%s），记为失败", job["score_id"], type(error).__name__)
-        result = _failed("SCORER_ERROR")
+    # 用量计量（112 起领取结果带出鱼当前所在的池）；计量自身的故障由 huahai_billing 吞掉，不影响评分与结果
+    # 取不到的键一律按空处理：计量参数不全不能让这张图评不了
+    tenant_id, unit_id = job.get("organization_id"), job.get("unit_id")
+    with billing_call(
+        "KOI_SCORING",
+        tenant_id=str(tenant_id) if tenant_id else None,
+        source_id=str(job["score_id"]),
+        object_ids=[str(unit_id)] if unit_id else [],
+    ) as call:
+        call.begin(hello["model_version"])
+        try:
+            result = scorer.score(request, on_wait=beat_while_scoring)
+        except Exception as error:
+            log.error("评分任务 %s 子进程异常（%s），记为失败", job["score_id"], type(error).__name__)
+            result = _failed("SCORER_ERROR")
+        call.finish(_billing_outcome(result), Usage(calls=1, seconds=_billing_seconds(result)))
     written = _call(
         service,
         "SELECT farm.koi_score_finish(%s,%s,%s) AS value",

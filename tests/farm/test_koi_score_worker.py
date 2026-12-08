@@ -144,3 +144,146 @@ def test_stop_requested_skips_claim(scorers, tmp_path):
     stopping.set()
     assert koi_score_worker.run_once(service, scorers(fake("ok")), {}, stopping) is False
     assert "claim" not in calls
+
+
+# ── 用量计量（收费第一期 Task 7）──────────────────────────────────────────────
+
+
+class _StubScorer:
+    """不拉子进程的评分器替身：hello 固定，score 返回给定结果（或抛给定异常）。"""
+
+    hello = {"ready": True, "model_version": "koi-rank-20261205", "supported": {}}
+
+    def __init__(self, result):
+        self.result = result
+        self.requests = []
+
+    def ensure_started(self):
+        return self.hello
+
+    def score(self, request, *, on_wait=None):
+        self.requests.append(request)
+        if isinstance(self.result, BaseException):
+            raise self.result
+        return dict(self.result)
+
+
+class _MeteredTx:
+    """claim 返回带 fish_id / unit_id 的任务（112 之后的形状），记下 finish 写回的结果。"""
+
+    def __init__(self, written, unit_id):
+        self.written = written
+        self.unit_id = unit_id
+
+    def one(self, sql, params):
+        if "koi_score_claim" in sql:
+            job = {
+                "score_id": "11111111-1111-1111-1111-111111111111",
+                "organization_id": "22222222-2222-2222-2222-222222222222",
+                "lease_token": "t1",
+                "asset_id": str(uuid4()),
+                "variety": "KOHAKU",
+                "length_cm": 45.0,
+                "fish_id": "33333333-3333-3333-3333-333333333333",
+                "unit_id": self.unit_id,
+            }
+            return {"value": job}
+        if "koi_score_finish" in sql:
+            self.written.append(params[2].obj)
+        return {"value": True}
+
+
+def _metered_service(tmp_path, written, unit_id="44444444-4444-4444-4444-444444444444"):
+    tx = _MeteredTx(written, unit_id)
+    repository = SimpleNamespace(run=lambda actor, org, operation, **_: operation(tx))
+    return SimpleNamespace(repository=repository, private_storage_root=tmp_path)
+
+
+@pytest.fixture
+def meter():
+    from huahai_billing.meter import configure
+
+    yield configure
+    configure(None)
+
+
+def test_score_is_metered(meter, tmp_path):
+    from billing_fakes import Recorder
+
+    from huahai_billing.client import CallKey, Usage
+
+    rec = Recorder()
+    meter(rec)
+    written = []
+    result = {
+        "state": "SUCCEEDED",
+        "score": 82,
+        "band": "TOP25",
+        "reference_count": 153,
+        "raw_score": 0.91,
+        "elapsed_ms": 12000,
+    }
+    service = _metered_service(tmp_path, written)
+    assert koi_score_worker.run_once(service, _StubScorer(result), {}) is True
+    score_id = "11111111-1111-1111-1111-111111111111"
+    key = CallKey("IOT", "KOI_SCORING", score_id, 1, 1)
+    assert rec.authorized == [
+        (
+            key,
+            "22222222-2222-2222-2222-222222222222",
+            ["44444444-4444-4444-4444-444444444444"],
+            "koi-rank-20261205",
+        )
+    ]
+    assert rec.reports == [(key, "SUCCEEDED", Usage(calls=1, seconds=12.0))]
+    assert rec.report_calls[0]["model"] == "koi-rank-20261205"
+    assert written == [result]  # 计量不改评分结果
+
+
+def test_scorer_timeout_is_metered_unknown(meter, tmp_path):
+    from billing_fakes import Recorder
+
+    from huahai_billing.client import Usage
+
+    rec = Recorder()
+    meter(rec)
+    written = []
+    service = _metered_service(tmp_path, written, unit_id=None)  # 鱼没有池：object_ids 为空
+    assert koi_score_worker.run_once(service, _StubScorer({"state": "FAILED", "failure_code": "TIMEOUT"}), {})
+    assert rec.authorize_calls[0]["object_ids"] == []
+    assert [(r[1], r[2]) for r in rec.reports] == [("UNKNOWN", Usage(calls=1, seconds=None))]
+    assert written == [{"state": "FAILED", "failure_code": "TIMEOUT"}]
+
+
+@pytest.mark.parametrize(
+    ("result", "outcome"),
+    [
+        ({"state": "REJECTED", "reasons": ["BLURRY"], "elapsed_ms": 300}, "REJECTED"),
+        ({"state": "FAILED", "failure_code": "SCORER_ERROR"}, "FAILED"),
+    ],
+)
+def test_score_outcomes_map(meter, tmp_path, result, outcome):
+    from billing_fakes import Recorder
+
+    rec = Recorder()
+    meter(rec)
+    koi_score_worker.run_once(_metered_service(tmp_path, []), _StubScorer(result), {})
+    assert [r[1] for r in rec.reports] == [outcome]
+
+
+def test_exploding_billing_does_not_change_scoring(meter, tmp_path):
+    """收费客户端 authorize / report 都抛异常：评分照常完成，写回的结果不变。"""
+    from billing_fakes import Exploding
+
+    meter(Exploding())
+    written = []
+    result = {
+        "state": "SUCCEEDED",
+        "score": 82,
+        "band": "TOP25",
+        "reference_count": 153,
+        "raw_score": 0.91,
+        "elapsed_ms": 12000,
+    }
+    assert koi_score_worker.run_once(_metered_service(tmp_path, written), _StubScorer(result), {}) is True
+    assert written == [result]

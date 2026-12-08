@@ -12,6 +12,8 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from huahai_billing.meter import billing_call
+
 from . import pond_map_service as maps
 from .pond_map_provider import (
     PROCESSING_VERSION,
@@ -213,41 +215,48 @@ def run_once(service, *, job_id=None):
 
         archive = (PondMapResponseArchive(service.private_storage_root, job)
                    if isinstance(provider, PondMapVisionProvider) else None)
-        try:
-            result = provider.extract(
-                content=content,
-                content_type=asset["content_type"],
-                sha256=job["image_sha256"],
-                on_attempt_started=started,
-                **({"response_sink": archive} if archive is not None else {}),
-            )
-        finally:
-            # 关闭、落盘失败不能被业务成功回执掩盖；原响应不因后续SQL异常丢失。
-            if archive is not None:
-                archive.close()
-        if (result.image_sha256, result.provider_code, result.model, result.processing_version) != (
-            job["image_sha256"],
-            job["provider_code"],
-            job["model"],
-            job["processing_version"],
+        # 计量：平台出钱，不带塘；不合格的分支都会抛异常，拿到回应后抛出即记 REJECTED
+        with billing_call(
+            "POND_MAP",
+            tenant_id=str(job["organization_id"]),
+            source_id=str(job["job_id"]),
+            attempt=job.get("attempts") or 1,
         ):
-            fail("POND_MAP_RESULT_BINDING_INVALID", "识别结果与冻结输入不同", 503)
-        payload = {
-            "provider_code": result.provider_code,
-            "model": result.model,
-            "processing_version": result.processing_version,
-            "image_sha256": result.image_sha256,
-            "items": maps.extraction_items(result),
-            "uncertainties": list(result.uncertainties),
-        }
-        if result.image_views is not None:
-            payload["image_views"] = result.image_views
-        if result.scan_report is not None:
-            payload["scan_report"] = result.scan_report
-        # 派生风险和观察报告可能放大响应，先守住SQL的2MB保存限额。
-        if len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()) > 1_000_000:
-            fail("POND_MAP_RESULT_TOO_LARGE", "识别结果超出保存限额，需核对原图", 503)
-        _rpc(service, job, "EXTRACTION", payload)
+            try:
+                result = provider.extract(
+                    content=content,
+                    content_type=asset["content_type"],
+                    sha256=job["image_sha256"],
+                    on_attempt_started=started,
+                    **({"response_sink": archive} if archive is not None else {}),
+                )
+            finally:
+                # 关闭、落盘失败不能被业务成功回执掩盖；原响应不因后续SQL异常丢失。
+                if archive is not None:
+                    archive.close()
+            if (result.image_sha256, result.provider_code, result.model, result.processing_version) != (
+                job["image_sha256"],
+                job["provider_code"],
+                job["model"],
+                job["processing_version"],
+            ):
+                fail("POND_MAP_RESULT_BINDING_INVALID", "识别结果与冻结输入不同", 503)
+            payload = {
+                "provider_code": result.provider_code,
+                "model": result.model,
+                "processing_version": result.processing_version,
+                "image_sha256": result.image_sha256,
+                "items": maps.extraction_items(result),
+                "uncertainties": list(result.uncertainties),
+            }
+            if result.image_views is not None:
+                payload["image_views"] = result.image_views
+            if result.scan_report is not None:
+                payload["scan_report"] = result.scan_report
+            # 派生风险和观察报告可能放大响应，先守住SQL的2MB保存限额。
+            if len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()) > 1_000_000:
+                fail("POND_MAP_RESULT_TOO_LARGE", "识别结果超出保存限额，需核对原图", 503)
+            _rpc(service, job, "EXTRACTION", payload)
     except Exception as error:
         # The durable marker wins over an unreliable transport exception. A lost
         # response after this point never turns into an automatic paid retry.
