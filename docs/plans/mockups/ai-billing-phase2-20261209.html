@@ -127,6 +127,7 @@ h4{margin:0;font-size:14px}
         <li>第二期提交后等平台确认到账；第三期在同一页加“微信支付”。</li>
         <li>塘和地块都是一个一个挑着开通，各按自己的面积算钱。</li>
         <li>没核定的显示“待平台核定”，不能勾选。</li>
+        <li>有优惠时显示原价、优惠名称和应付；折扣数字是示例。</li>
         <li>成员只能在自己权限内、已开通的塘和地块上用 AI 功能。</li>
       </ul>
     </aside>
@@ -189,7 +190,8 @@ h4{margin:0;font-size:14px}
             <div class="on"><b>年付</b><div class="muted">3,050 元 · 付 10 个月用 12 个月</div></div>
           </div>
           <div class="foot">
-            <div class="row"><span class="muted">已选 2 口塘、1 个地块 · 29 单元</span><span class="big" style="font-size:20px">3,050 元</span></div>
+            <div class="row"><span class="muted">已选 2 口塘、1 个地块 · 29 单元</span><span class="muted" style="text-decoration:line-through">3,050 元</span></div>
+            <div class="row"><span class="pill ok">首单优惠 9 折 −305 元</span><span class="big" style="font-size:20px">2,745 元</span></div>
             <button class="btn pri block" type="button">提交申请</button>
           </div>
         </div>
@@ -200,7 +202,8 @@ h4{margin:0;font-size:14px}
           <div class="bar"><i>‹</i>我的申请</div>
           <div class="card">
             <div class="row"><h3 style="margin:0">开通 · 年付</h3><span class="pill warn">待确认到账</span></div>
-            <div class="muted">1 号塘、2 号塘、荔枝园 A 区 · 3,050 元</div>
+            <div class="muted">1 号塘、2 号塘、荔枝园 A 区 · 2,745 元</div>
+            <div class="faint">原价 3,050 元 · 首单优惠 −305 元</div>
             <div class="faint">2026-12-10 提交 · 保留到 2026-12-17</div>
           </div>
           <div class="tip info">已提交。平台确认到账后立即生效。<br>付款方式：（平台联系方式，待定）</div>
@@ -278,6 +281,18 @@ h4{margin:0;font-size:14px}
           <div class="foot"><button class="btn pri block" type="button">加量</button></div>
         </div>
       </figure>
+      <figure class="ph" style="margin:0"><figcaption>第一次用完 · 自动送一次</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>AI 会员</div>
+          <div class="tip info">本周额度已用完，已免费为你加量一次。以后用完可以购买加量包。</div>
+          <div class="card">
+            <div class="row"><span class="muted">本周已用</span><span class="faint">周一 0 点重置</span></div>
+            <div class="big">67%</div>
+            <div class="meter"><span style="width:67%"></span></div>
+            <div class="faint">每家公司只有一次；功能不会中断</div>
+          </div>
+        </div>
+      </figure>
       <figure class="ph" style="margin:0"><figcaption>质量报告 · 只有程序分析</figcaption>
         <div class="scr">
           <div class="bar"><i>‹</i>养殖质量报告</div>
@@ -339,6 +354,17 @@ h4{margin:0;font-size:14px}
               <div class="kv"><span>新公司试用</span><b>关</b></div>
               <div class="kv"><span>申请保留</span><b>7 天</b></div>
             </div>
+            <h4>优惠活动</h4>
+            <div class="tw"><table>
+              <tr><th>活动</th><th>条件</th><th>优惠</th><th>有效期</th><th>启用</th><th></th></tr>
+              <tr><td>首单优惠</td><td>公司第一张付费的开通订单</td><td>9 折</td><td>长期</td><td><span class="pill ok">是</span></td><td><button class="link" type="button">改</button></td></tr>
+              <tr><td>全开优惠</td><td>公司所有塘和地块都开通</td><td>9.5 折</td><td>长期</td><td><span class="pill idle">否</span></td><td><button class="link" type="button">改</button></td></tr>
+              <tr><td>面积阶梯</td><td>超过 100 单元的部分</td><td>8 折</td><td>长期</td><td><span class="pill idle">否</span></td><td><button class="link" type="button">改</button></td></tr>
+            </table></div>
+            <div class="grid3">
+              <div class="kv"><span>第一次用完自动送</span><b>开 · 送 50%</b></div>
+            </div>
+            <div class="faint">几种优惠同时满足时只用减得最多的一种。折扣数字都是示例，待定。</div>
             <div class="faint">改“每周额度”和“倍率”时要选：只对新购和续费生效（默认），或立即对所有会员生效。</div>
           </div>
 
@@ -357,7 +383,7 @@ h4{margin:0;font-size:14px}
             <div class="tip">2 张申请待确认到账 · 1 家公司 7 天内到期</div>
             <div class="tw"><table>
               <tr><th>公司</th><th>状态</th><th>到期</th><th>已开通</th><th class="num">本周已用</th><th>待办</th><th></th></tr>
-              <tr><td>示例养殖公司</td><td><span class="pill warn">待确认到账</span></td><td class="muted">—</td><td class="muted">0 / 5</td><td class="num">—</td><td>开通 · 年付 · 3 个对象 · 3,050 元</td><td><button class="btn pri" type="button">确认到账</button></td></tr>
+              <tr><td>示例养殖公司</td><td><span class="pill warn">待确认到账</span></td><td class="muted">—</td><td class="muted">0 / 5</td><td class="num">—</td><td>开通 · 年付 · 3 个对象 · 2,745 元（首单优惠）</td><td><button class="btn pri" type="button">确认到账</button></td></tr>
               <tr><td>示例水产二场</td><td><span class="pill ok">已开通</span></td><td>2026-12-15 <span class="pill warn">5 天</span></td><td>2 / 2</td><td class="num">86%</td><td class="muted">—</td><td><button class="link" type="button">详情</button></td></tr>
               <tr><td>示例锦鲤公司</td><td><span class="pill ok">赠送中</span></td><td>2027-01-31</td><td>2 / 3</td><td class="num">12%</td><td class="muted">—</td><td><button class="link" type="button">详情</button></td></tr>
               <tr><td>示例合作社</td><td><span class="pill idle">未开通</span></td><td class="muted">—</td><td class="muted">0 / 1</td><td class="num">—</td><td class="muted">—</td><td><button class="link" type="button">详情</button></td></tr>
@@ -366,7 +392,11 @@ h4{margin:0;font-size:14px}
               <span class="faint">详情里可以：</span>
               <button class="btn" type="button">代办开通</button><button class="btn" type="button">赠送</button><button class="btn" type="button">重置本周用量</button><button class="btn" type="button">记退款</button>
             </div>
-            <div class="faint">确认到账时可以改实收金额，必须填原因。重置、赠送、退款都要填原因。</div>
+            <div class="row" style="flex-wrap:wrap;justify-content:flex-start;gap:8px">
+              <span class="faint">对所有会员公司：</span>
+              <button class="btn" type="button">批量重置本周用量</button><button class="btn" type="button">批量加本周额度</button><button class="btn" type="button">批量顺延天数</button>
+            </div>
+            <div class="faint">确认到账时可以改实收金额，必须填原因。重置、赠送、退款都要填原因；赠送和批量操作还要填活动名称。</div>
           </div>
 
           <div class="pane" id="p-watch">
