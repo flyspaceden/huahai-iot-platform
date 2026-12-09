@@ -24,10 +24,11 @@ const ORG2 = '6b0d1f0e-0000-4000-8000-000000000002'
 const ORDER_ID = '0c1d2e3f-0000-4000-8000-0000000000aa'
 const PENDING = {
   order_id: ORDER_ID, order_no: 'AI202612080001', tenant_id: ORG, kind: 'OPEN', cycle: 'YEAR', status: 'PENDING', list_fen: 305000, discount_fen: 30500,
-  promotion_name: '首单优惠', payable_fen: 274500, paid_fen: null, covers_from: null, covers_until: null, hold_until: '2026-12-15T00:00:00+08:00', addon_ratio: null,
+  promotion_name: '首单优惠', payable_fen: 274500, paid_fen: null, refunded_fen: 0, covers_from: null, covers_until: null, hold_until: '2026-12-15T00:00:00+08:00', addon_ratio: null,
   created_by_kind: 'COMPANY', created_at: '2026-12-08T10:00:00+08:00', confirmed_at: null,
   items: [{ object_id: 'u1', display_name: '1 号池', category_code: 'KOI', area_value: '150', area_unit: 'SQM', units: 2, unit_price_fen: 49000, subtotal_fen: 98000 }],
 }
+const PARTIAL = { ...PENDING, order_id: '0c1d2e3f-0000-4000-8000-0000000000bb', order_no: 'AI202611010002', status: 'PARTIALLY_REFUNDED', paid_fen: 274500, refunded_fen: 200000 }
 const TENANTS = [
   { tenant_id: ORG, status: 'NONE', expires_at: null, days_left: null, entitled_objects: 0, verified_objects: 1, percent: null, pending_orders: [PENDING], unverified_hint: false, organization_name: '示例锦鲤公司', business_type: 'KOI', unverified_count: 1 },
   { tenant_id: ORG2, status: 'EXPIRING', expires_at: '2026-12-13T00:00:00+08:00', days_left: 5, entitled_objects: 2, verified_objects: 2, percent: 86, pending_orders: [], unverified_hint: false, organization_name: '示例水产二场', business_type: 'AQUACULTURE', unverified_count: 0 },
@@ -42,7 +43,7 @@ function serve() {
     if (path === '/billing/promotions') return { items: PROMOTIONS }
     if (path === '/billing/watchlist?days=7') return { would_deny: [{ tenant_id: ORG, feature_code: 'KB_RECOGNITION', reason: 'NOT_ENTITLED', count: 4 }, { tenant_id: ORG, feature_code: 'KOI_SCORING', reason: 'NOT_ENTITLED', count: 2 }], projection: [{ tenant_id: ORG2, percent: 132 }] }
     if (path === '/billing/tenants') return { items: TENANTS }
-    if (path === `/billing/tenants/${ORG}`) return { ...TENANTS[0], entitlements: [], orders: [PENDING], grants: [] }
+    if (path === `/billing/tenants/${ORG}`) return { ...TENANTS[0], entitlements: [], orders: [PENDING, PARTIAL], grants: [] }
     if (path === `/billing/tenants/${ORG}/objects`) return { items: UNITS, unmatched: [] }
     throw new Error('unexpected ' + path)
   })
@@ -240,4 +241,26 @@ it('观察清单 lists would-be-denied calls and the projection', async () => {
   expect(within(first).getByText('4')).toBeInTheDocument()
   const projection = screen.getByRole('table', { name: /上周会用掉/ })
   expect(within(projection).getByText('132%')).toBeInTheDocument()
+})
+
+it('记退款 on a partly refunded order: capped at what is left, sends amount, reason and ends_at', async () => {
+  const { write } = serve()
+  await openTab('公司会员')
+  const row = (await screen.findByRole('cell', { name: '示例锦鲤公司' })).closest('tr') as HTMLElement
+  fireEvent.click(within(row).getByRole('button', { name: '详情' }))
+  const drawer = await screen.findByRole('dialog', { name: /示例锦鲤公司/ })
+  fireEvent.click(await within(drawer).findByRole('button', { name: '记退款AI202611010002' }))
+  const dialog = await screen.findByRole('dialog', { name: /记退款/ })
+  expect(within(dialog).getByText('已付 2,745.00 元 · 已退 2,000.00 元 · 最多可退 745.00 元')).toBeInTheDocument()
+  fireEvent.change(within(dialog).getByLabelText(/退款金额/), { target: { value: '800' } })
+  fireEvent.change(within(dialog).getByLabelText(/原因/), { target: { value: '少养了一个月' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '记退款' }))
+  expect(await within(dialog).findByText(/退款不能超过最多可退的 745.00 元/)).toBeInTheDocument()
+  expect(write).not.toHaveBeenCalled()
+  fireEvent.change(within(dialog).getByLabelText(/退款金额/), { target: { value: '500' } })
+  fireEvent.change(within(dialog).getByLabelText(/提前结束日期/), { target: { value: '2026-12-20' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '记退款' }))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+  expect(write.mock.calls[0].slice(0, 3)).toEqual([`/billing/orders/${PARTIAL.order_id}/refund`, 'POST',
+    { amount_fen: 50000, reason: '少养了一个月', ends_at: '2026-12-21T00:00:00+08:00' }])
 })

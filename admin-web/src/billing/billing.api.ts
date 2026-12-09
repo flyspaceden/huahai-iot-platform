@@ -353,7 +353,7 @@ function createDemoMembership() {
     // 一张公司自己申请、待确认到账的订单
     const q = quoteOf('org-demo-koi', { cycle: 'YEAR', object_ids: ['unit-koi-1', 'unit-koi-2'] })
     orders.push({ order_id: nextId(), order_no: 'DEMO000001', tenant_id: 'org-demo-koi', kind: 'OPEN', cycle: 'YEAR', status: 'PENDING', list_fen: q.list_fen, discount_fen: 0,
-      promotion_name: null, payable_fen: q.payable_fen, paid_fen: null, covers_from: null, covers_until: null, hold_until: null, addon_ratio: null,
+      promotion_name: null, payable_fen: q.payable_fen, paid_fen: null, refunded_fen: 0, covers_from: null, covers_until: null, hold_until: null, addon_ratio: null,
       created_by_kind: 'COMPANY', created_at: new Date().toISOString(), confirmed_at: null, items: q.items })
     syncPending()
   }
@@ -417,7 +417,7 @@ function createDemoMembership() {
       const order: Order = {
         order_id: nextId(), order_no: `DEMO${String(seq).padStart(6, '0')}`, tenant_id: org, kind: payload.kind as Order['kind'], cycle: (payload.cycle as Order['cycle']) ?? null,
         status: payload.confirm ? 'ACTIVE' : 'PENDING', list_fen: q.list_fen, discount_fen: 0, promotion_name: null, payable_fen: q.payable_fen,
-        paid_fen: payload.confirm ? q.payable_fen : null, covers_from: q.covers_from, covers_until: q.covers_until, hold_until: null, addon_ratio: null,
+        paid_fen: payload.confirm ? q.payable_fen : null, refunded_fen: 0, covers_from: q.covers_from, covers_until: q.covers_until, hold_until: null, addon_ratio: null,
         created_by_kind: 'PLATFORM', created_at: new Date().toISOString(), confirmed_at: payload.confirm ? new Date().toISOString() : null, items: q.items,
       }
       orders.push(order)
@@ -430,7 +430,12 @@ function createDemoMembership() {
       if (!order) throw fail('BILLING_NOT_FOUND', 404)
       if (m[2] === 'refund') {
         if (order.status !== 'ACTIVE' && order.status !== 'PARTIALLY_REFUNDED') throw fail('BILLING_CONFLICT', 409)
-        if (Number(payload.amount_fen) > 0) order.status = Number(payload.amount_fen) >= (order.paid_fen ?? 0) ? 'REFUNDED' : 'PARTIALLY_REFUNDED'
+        const amount = Number(payload.amount_fen) || 0
+        if (order.refunded_fen + amount > (order.paid_fen ?? 0)) throw fail('BILLING_CONFLICT', 409)
+        if (amount > 0) {
+          order.refunded_fen += amount
+          order.status = order.refunded_fen >= (order.paid_fen ?? 0) ? 'REFUNDED' : 'PARTIALLY_REFUNDED'
+        }
       } else {
         if (order.status !== 'PENDING') throw fail('BILLING_CONFLICT', 409)
         if (m[2] === 'confirm' && payload.paid_fen != null && payload.paid_fen !== order.payable_fen && !payload.reason) throw fail('BILLING_REQUEST_INVALID', 422)

@@ -137,6 +137,8 @@ export interface Order {
   promotion_name: string | null
   payable_fen: number
   paid_fen: number | null
+  /** 这张订单已经记过的退款合计（分） */
+  refunded_fen: number
   covers_from: string | null
   covers_until: string | null
   hold_until: string | null
