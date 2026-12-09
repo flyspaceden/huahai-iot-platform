@@ -77,7 +77,14 @@ def _order(value) -> dict:
     }
 
 
+def _not_insurer_view(tx) -> None:
+    """保险查看替身完全看不到公司的 AI 会员（照 ai_report_company_api 一律 404）。"""
+    if tx.membership().get("role_code") == "INSURER_VIEWER":
+        fail()
+
+
 def _require_owner(tx) -> None:
+    _not_insurer_view(tx)
     if not tx.is_company_permission_owner():
         fail("SCOPE_FORBIDDEN", "只有公司最高权限可以办理 AI 会员", 403)
 
@@ -125,6 +132,7 @@ def _pending_orders(tx, service) -> list[dict]:
 
 
 def overview(tx, service) -> dict:
+    _not_insurer_view(tx)
     gate = _gate(service)
     quota = gate.quota(_tenant(tx)) if gate is not None else None
     can_manage = bool(tx.is_company_permission_owner())
@@ -208,10 +216,15 @@ def create_order(tx, service, body: OrderInput) -> dict:
 
 def cancel_order(tx, service, order_id: UUID, body: CancelInput) -> dict:
     _require_owner(tx)
-    # 只认本公司、还在待确认的订单；别家的、已处理的一律 404
-    pending = _pending_orders(tx, service)
-    if not any(str(item.get("order_id")) == str(order_id) for item in pending):
+    # 只认本公司的订单：待确认的才去取消；已取消的（重试）原样返回已取消的订单；别家的、其他状态一律 404
+    listed = _admin(service, "GET", "/v1/admin/orders", query={"tenant_id": _tenant(tx)})
+    current = next(
+        (item for item in listed.get("items") or [] if str(item.get("order_id")) == str(order_id)), None
+    )
+    if current is None or current.get("status") not in {"PENDING", "CANCELLED"}:
         fail()
+    if current.get("status") == "CANCELLED":
+        return _order(current)
     request: dict = {"actor": str(tx.actor), "actor_kind": "COMPANY"}
     if body.reason:
         request["reason"] = body.reason
@@ -227,6 +240,7 @@ def install(router, run, service):
     def ai_membership_objects(request: Request, organization_id: UUID):
         return run(request, organization_id, lambda tx: objects(tx, service))
 
+    # 报价不写库，但仍按写请求走（write=True），与其他 POST 一样要过 CSRF 校验
     @router.post(BASE + "/quote")
     def ai_membership_quote(request: Request, organization_id: UUID, body: QuoteInput):
         return run(request, organization_id, lambda tx: quote(tx, service, body), True)

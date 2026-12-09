@@ -18,6 +18,8 @@ ME = str(uuid4())
 MINE = str(uuid4())
 ELSEWHERE = str(uuid4())
 ORDER_ID = str(uuid4())
+CANCELLED_ID = str(uuid4())
+ACTIVE_ID = str(uuid4())
 
 QUOTA = {
     "mode": "ENFORCE", "status": "ACTIVE", "expires_at": "2027-01-08T16:00:00Z", "days_left": 31,
@@ -47,7 +49,10 @@ class FakeGate:
     def admin(self, method, path, *, query=None, body=None):
         self.calls.append((method, path, query or body))
         if path == "/v1/admin/orders":
-            return {"items": [ORDER]}
+            items = [ORDER, {**ORDER, "order_id": CANCELLED_ID, "status": "CANCELLED"},
+                     {**ORDER, "order_id": ACTIVE_ID, "status": "ACTIVE"}]
+            wanted = (query or {}).get("status")
+            return {"items": [o for o in items if wanted is None or o["status"] == wanted]}
         if path.endswith("/orders") and method == "POST":
             return ORDER
         if path.endswith("/cancel"):
@@ -63,9 +68,13 @@ class FakeGate:
 
 
 class FakeTx:
-    def __init__(self, *, owner):
+    def __init__(self, *, owner, role="FARMER"):
         self.actor, self.org = ME, ORG
         self.owner = owner
+        self.role = role
+
+    def membership(self):
+        return {"role_code": self.role, "scope_mode": "ALL_COMPANY"}
 
     def is_company_permission_owner(self):
         return self.owner
@@ -81,8 +90,8 @@ class FakeTx:
         return [u for u in units if wanted is None or u["unit_id"] in wanted]
 
 
-def make_client(*, owner, gate):
-    tx = FakeTx(owner=owner)
+def make_client(*, owner, gate, role="FARMER"):
+    tx = FakeTx(owner=owner, role=role)
     service = SimpleNamespace(
         context=lambda request, organization_id=None, write=False: {"user_id": ME},
         run=lambda actor, org, operation: operation(tx),
@@ -177,6 +186,20 @@ def test_cancel_only_own_pending_order():
     [(_, path, sent)] = [c for c in gate.calls if c[1].endswith("/cancel")]
     assert path == f"/v1/admin/orders/{ORDER_ID}/cancel"
     assert sent == {"actor": ME, "actor_kind": "COMPANY"}
+    # 重试取消：已取消的原样返回，不再转给收费服务；已生效的不能取消
+    retried = client.post(f"{BASE}/orders/{CANCELLED_ID}/cancel", json={})
+    assert retried.status_code == 200 and retried.json()["data"]["order_id"] == CANCELLED_ID
+    assert retried.json()["data"]["status"] == "CANCELLED"
+    assert len([c for c in gate.calls if c[1].endswith("/cancel")]) == 1
+    assert client.post(f"{BASE}/orders/{ACTIVE_ID}/cancel", json={}).status_code == 404
+
+
+def test_insurer_view_sees_nothing():
+    gate = FakeGate()
+    client = make_client(owner=False, gate=gate, role="INSURER_VIEWER")
+    assert client.get(BASE).status_code == 404
+    assert client.get(BASE + "/orders").status_code == 404
+    assert gate.calls == []
 
 
 def test_route_permission_leaves_ai_membership_to_transaction():
