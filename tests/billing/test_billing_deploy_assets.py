@@ -35,3 +35,40 @@ def test_env_examples_hold_only_paths():
 def test_billing_identity_is_provisionable():
     module = _load("provision_sensor_database_login_t11", "scripts/provision_sensor_database_login.py")
     assert module.IDENTITIES["billing"] == ("huahai_billing_login", "huahai_billing_service")
+
+
+UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+SEG_RE = r"[A-Za-z0-9_.:-]{1,128}"
+
+
+def _map_block(relative, variable):
+    """取出某个 map 块（到第一个单独的 } 为止）。"""
+    text = (ROOT / relative).read_text(encoding="utf-8")
+    start = text.index(f"map \"$request_method:$uri\" {variable} {{")
+    return text[start:text.index("\n}", start)]
+
+
+def test_phase2_routes_in_both_route_maps():
+    """第二期：平台 18 条进管理后台 map，公司 6 条进农事第一张 map（不进 $huahai_farm_admin_route_allowed）。"""
+    admin = _map_block("deploy/nginx-admin-route-map.conf.example", "$huahai_admin_route_allowed")
+    a = "/api/iot/admin/v1/billing"
+    for method, path in (
+        ("GET", "/settings"), ("PUT", f"/settings/{SEG_RE}"),
+        ("GET", "/categories"), ("PUT", f"/categories/{SEG_RE}"),
+        ("GET", "/promotions"), ("PUT", f"/promotions/{SEG_RE}"),
+        ("GET", "/tenants"), ("GET", f"/tenants/{UUID_RE}"),
+        ("GET", f"/tenants/{UUID_RE}/objects"), ("PUT", f"/tenants/{UUID_RE}/objects/{SEG_RE}"),
+        ("POST", f"/tenants/{UUID_RE}/quote"), ("POST", f"/tenants/{UUID_RE}/orders"),
+        ("GET", "/orders"), ("POST", f"/orders/{UUID_RE}/confirm"),
+        ("POST", f"/orders/{UUID_RE}/cancel"), ("POST", f"/orders/{UUID_RE}/refund"),
+        ("POST", "/grants"), ("GET", "/watchlist"),
+    ):
+        assert f'"~^{method}:{a}{path}$" 1;' in admin, (method, path)
+
+    farm = _map_block("deploy/farm/nginx-farm-route-map.conf.example", "$huahai_farm_route_allowed")
+    f = f"/api/iot/farm/v1/organizations/{UUID_RE}/ai-membership"
+    for method, path in (
+        ("GET", ""), ("GET", "/objects"), ("POST", "/quote"),
+        ("GET", "/orders"), ("POST", "/orders"), ("POST", f"/orders/{UUID_RE}/cancel"),
+    ):
+        assert f'"~^{method}:{f}{path}$" 1;' in farm, (method, path)

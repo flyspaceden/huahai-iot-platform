@@ -4205,3 +4205,249 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/admin/v
   **改价只影响以后的用量**，旧用量保留当时的单价和成本。换模型前先登记新模型单价，再改各进程的模型配置。
 - 锦鲤评分按模型版本号记账（`model_code` = 模型包版本，例如 `koi-rank-20261205`）：17.13 换模型版本后，要给新版本号登记单价（`SECOND` 或 `CALL`）。
 - 新增接入系统或新调用方：按 20.7 生成令牌、登记，接入写法见 `docs/plans/AI_BILLING_API_CONTRACT_20261208.md`。
+
+## 21. AI 会员：开通与额度（收费系统第二期，迁移 113–116，未上线）
+
+在第 20 章的计量之上加“开通与额度”：平台给塘和地块核定面积、按面积单元报价、建单和确认到账、赠送和试用；
+每家公司每周有额度，按点数扣；总开关三档 `METER_ONLY`（只记账，上线默认）→ `OBSERVE`（观察）→ `ENFORCE`（真拦截）。
+**上线时是 `METER_ONLY`：对外行为和第一期完全一样**，用户只会多看到一个“AI 会员”入口，显示“未开通”。
+平台后台“AI 用量与成本”页多四栏（价格与参数、面积核定、公司会员、观察清单）；电脑后台公司侧多“AI 会员”页（概况给公司成员，办理只给公司最高权限）。
+小程序的“AI 会员”页在小程序仓库，另有计划 `docs/plans/AI_BILLING_PHASE2_MINIAPP_PLAN_20261209.md`，单独发版。
+设计 `docs/plans/AI_BILLING_PHASE2_DESIGN_20261209.md`，计划 `docs/plans/AI_BILLING_PHASE2_PLAN_20261209.md`，接入说明 `docs/plans/AI_BILLING_API_CONTRACT_20261208.md`（“第二期：开通与额度”一节）。
+
+### 21.1 东西和位置
+
+| 东西 | 位置 |
+|---|---|
+| 迁移 / 回退 | `sql/baseline/next/113_billing_entitlement_tables.sql`、`114_billing_membership.sql`、`115_billing_enforcement.sql`、`116_ai_report_unit_access.sql`；回退在 `sql/baseline/next/rollback/` 下同名 `_down.sql` |
+| 收费服务 | 仍是第 20 章的 `huahai-billing`（8096），新增 `POST /v1/check`、`GET /v1/tenants/{公司}/quota` 和一组 `/v1/admin/*` 管理接口；**单元、环境文件、系统用户、数据库账号、令牌都不变** |
+| 8081 | 平台路由 `src/huahai_iot_admin/billing_admin.py`（18 条，全部只给平台超管）；公司路由 `src/huahai_iot_farm/ai_membership_api.py`（6 条）；拍照识别和品相评分提交前的预查 `src/huahai_iot_farm/ai_gate.py`；公司版 AI 分析报告的查看条件 `src/huahai_iot_farm/ai_report_company_api.py`（用 116） |
+| 后台进程 | 拍照识别、质量报告解读、锦鲤每日摘要、锦鲤品相评分、检测报告识别：被拒时按各自方式降级（见 21.9）；`METER_ONLY` 下不会被拒 |
+| nginx | 管理后台 map 18 条（`deploy/nginx-admin-route-map.conf.example` 里紧跟第一期 6 条 `billing/` 之后）；农事第一张 map 6 条（`deploy/farm/nginx-farm-route-map.conf.example` 里紧跟公司版 `ai-reports` 那一条） |
+| 环境变量 | **不新增**。8081 继续用第 20.9 第 2 步的两个 `HUAI_ADMIN_BILLING_*`（预查和公司页额度都经这个管理客户端，`check` / `quota` 两种令牌都收）；农事各进程继续用 `HUAI_BILLING_*` |
+
+### 21.2 前提与确认点
+
+- **第 20 章已上线**（110–112 已执行，`huahai-billing` 在跑，8081 和农事各进程已配好变量）。没上线就先做第 20 章。
+- 本次属 **L2**（迁移、nginx、权限相关代码，见 `docs/operations/release-tiers.md`）。**本章每一步执行前都要用户当次明确同意**，一步的同意不延续到下一步；
+  推送、合并 main 另行同意；**21.11 每换一档都要用户另行同意**。这些步骤只由运维在主机上执行，开发代理不连生产、不代为执行。
+- 发布前核对线上 `RELEASE-SHA` 是 `origin/main` 的祖先（同 17.1）。
+- 数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`（物联网主机 root shell，以 `huahai_owner` 连接）。
+
+**执行顺序：21.2 确认 → 21.3 备份 → 21.4 迁移 113、114、115、116 → 21.6 nginx → 21.5 发布平台代码和网页 → 21.7 核对 → （以后）21.11 三步换档。**
+迁移必须在代码之前：新的收费服务启动时自检它要用的全部接口函数（`store.py` 的 `_CONTRACT`，含 113–115 新增的 20 个），缺一个就不启动
+（`BILLING_CONTRACT_REQUIRED`；调用方按“连不上”放行，业务不受影响，但计量中断）；新的公司版 AI 报告在收费服务连不上时会调 116 的函数。
+nginx 先加无害（旧代码对新路径返回 404），所以排在发布之前，发布脚本的 `check --nginx-done` 表示两层都已加好。
+
+### 21.3 备份
+
+同 20.3，文件名改成 `huahai_iot-before-113.dump`，**把备份文件完整路径记进部署记录**：
+
+```bash
+B=/data/backups/huahai-billing2-$(date +%Y%m%d)
+install -d -m 0700 "$B" \
+  && pgdump > "$B/huahai_iot-before-113.dump" \
+  && pgtoc < "$B/huahai_iot-before-113.dump" > "$B/huahai_iot-before-113.toc" \
+  && echo "备份可读：$(wc -l < "$B/huahai_iot-before-113.toc") 行目录"
+```
+
+### 21.4 迁移：113 → 114 → 115 → 116（在平台代码之前）
+
+- **113** 建第二期的表（参数、计费类别、优惠活动、计费对象与核定记录、公司会员、订单 / 明细 / 收款 / 退款、赠送、权益、每周账、本周追加），
+  放宽 `billing.authorizations` 的两条 CHECK（`decision` 加 `DENY`、`mode` 加 `OBSERVE` / `ENFORCE`）并加 `would_deny`、`denied_objects` 两列，
+  给 `billing.usage_records` 加 5 列（类别、倍率、点数、是否扣额度、所在周；只加列，只追加触发器不变）；参数、类别、优惠活动的管理函数。
+  初始数据：8 个参数（`ENFORCEMENT_MODE` = `METER_ONLY`，`TRIAL` 关）、IOT 的 4 个类别（估算价，未定价）、3 个优惠活动（全部关着）。
+  前置：110 已执行，否则拒绝（`113 被拒绝：billing 区不存在`）。
+- **114** 只加函数（面积核定、报价、订单、赠送、试用、公司会员总览），另加 `billing.grant_batches` 表和 `billing.refunds.command_id` 列。前置：113 已执行，否则拒绝。
+- **115** 只改函数：`authorize`、`record_usage` 换成第二期版本（`METER_ONLY` 下 `authorize` 的应答是第一期的三项加一个空的 `denied_objects`），
+  新增 `check`、`tenant_quota`、`admin_watchlist`。前置：114 已执行，否则拒绝。
+- **116** 加两个农事函数 `farm.company_ai_reports_for_units`、`farm.company_ai_report_asset_station_for_units`（只授 `huahai_farm_runtime`）和一个内部函数，
+  096 的函数一字不改、不改表、不改数据：平台手动开关关着时，报告涉及的塘和地块里至少有一个已开通 AI 会员，公司也能看这份公司版报告。前置：096 已执行，否则拒绝。
+- 四个都在单个事务里，`lock_timeout` 5 秒，可重复执行；113–115 只动 `billing` 区，不涉及历史投影函数指纹契约。
+
+取文件（同 20.4，从发布提交打包，解开的目录记作 `$S`）：
+
+```bash
+# 本机仓库
+git archive --format=tar <发布提交> sql/baseline/next > billing2-<日期>.tar
+# 传到物联网主机后（root）
+S=/data/import/billing2-<日期>; install -d -m 0700 "$S" && tar -xf billing2-<日期>.tar -C "$S"
+```
+
+**第一步：在备份恢复出的临时库上试跑**（同第 12 节），顺序固定，任何一个失败立即停止：
+
+```bash
+( for f in 113_billing_entitlement_tables 114_billing_membership 115_billing_enforcement 116_ai_report_unit_access; do
+    pgdb huahai_iot_restore_test < "$S/sql/baseline/next/$f.sql" || exit 1
+  done ) && echo 试跑全部通过
+```
+
+**没有打印“试跑全部通过”就停**，回报，不要往下执行生产。
+
+**第二步：试跑通过、用户同意后在生产执行**（单独粘贴这一段）：
+
+```bash
+( for f in 113_billing_entitlement_tables 114_billing_membership 115_billing_enforcement 116_ai_report_unit_access; do
+    pgdb huahai_iot < "$S/sql/baseline/next/$f.sql" || exit 1
+  done ) && echo 生产执行完成
+```
+
+执行后核对（`pgdb huahai_iot -At <<'SQL'` … `SQL`），每一行后面是期望值：
+
+```sql
+-- 113
+SELECT count(*) FROM billing.settings;                                                         -- 8
+SELECT value #>> '{}' FROM billing.settings WHERE setting_key = 'ENFORCEMENT_MODE';             -- METER_ONLY
+SELECT count(*) FROM billing.categories WHERE system_code = 'IOT';                              -- 4
+SELECT count(*), count(*) FILTER (WHERE enabled) FROM billing.promotions WHERE system_code = 'IOT';   -- 3 | 0
+SELECT has_function_privilege('huahai_billing_service', 'billing.admin_settings(text)', 'EXECUTE'),  -- t
+       has_table_privilege('huahai_billing_service', 'billing.orders', 'SELECT');                    -- f
+-- 114
+SELECT to_regclass('billing.grant_batches') IS NOT NULL;                                        -- t
+SELECT has_function_privilege('huahai_billing_service', 'billing.admin_order_confirm(text,text,jsonb)', 'EXECUTE');  -- t
+SELECT (SELECT count(*) FROM billing.orders), (SELECT count(*) FROM billing.entitlements);       -- 0 | 0
+-- 115
+SELECT has_function_privilege('huahai_billing_service', 'billing.check(text,jsonb)', 'EXECUTE'),          -- t
+       has_function_privilege('huahai_billing_service', 'billing.tenant_quota(text,text)', 'EXECUTE'),    -- t
+       has_function_privilege('huahai_billing_service', 'billing.admin_watchlist(text,jsonb)', 'EXECUTE'),-- t
+       has_function_privilege('huahai_billing_service', 'billing._decide(text,text,text,text[],timestamptz)', 'EXECUTE');  -- f
+-- 116
+SELECT has_function_privilege('huahai_farm_runtime', 'farm.company_ai_reports_for_units(uuid[])', 'EXECUTE'),                      -- t
+       has_function_privilege('huahai_farm_runtime', 'farm.company_ai_report_asset_station_for_units(uuid,uuid[])', 'EXECUTE'),   -- t
+       has_function_privilege('huahai_farm_runtime', 'farm.company_ai_report_picked_any()', 'EXECUTE');                           -- f
+SELECT farm._history_contract_ok();                                                             -- t（执行前后不变）
+```
+
+### 21.5 发布平台代码和网页
+
+按 `docs/operations/deploy-script.md` 发后端和网页（同 20.10）：
+
+```bash
+python3 scripts/release/deploy.py check --migrations-applied --nginx-done --deploy-reviewed --l2-approved
+python3 scripts/release/deploy.py backend --name ai-membership          # dry-run，看清改动
+python3 scripts/release/deploy.py backend --name ai-membership --yes
+```
+
+`huahai-billing` 是可选单元，发布脚本切 release 后对它 `try-restart`；摘要里那一行应是 active。不是 active 就看
+`journalctl -u huahai-billing -n 30 --no-pager`：出现 `BILLING_CONTRACT_REQUIRED` 说明 21.4 没执行完（或执行在了别的库），先补迁移再 `systemctl restart huahai-billing`。
+发布后照 20.2 看 `systemctl status huahai-billing --no-pager` 的 Memory / CPU。网页（admin-web）照常发布。
+
+### 21.6 nginx 两层各加 24 条路由
+
+照 20.11 的做法，两层（边缘与 IoT）**各加一次**，加完各自 `nginx -t` 通过后再 reload：
+
+1. **管理后台 map `$huahai_admin_route_allowed`**：`deploy/nginx-admin-route-map.conf.example` 里注释“AI 收费第二期（开通与额度）”下面的 18 条，紧跟第一期 6 条 `billing/` 之后。
+   公司编号、订单编号是 UUID 正则；参数键、类别代码、优惠代码、对象编号用通用段：
+
+   ```nginx
+       "~^GET:/api/iot/admin/v1/billing/settings$" 1;
+       "~^PUT:/api/iot/admin/v1/billing/settings/[A-Za-z0-9_.:-]{1,128}$" 1;
+       "~^GET:/api/iot/admin/v1/billing/categories$" 1;
+       "~^PUT:/api/iot/admin/v1/billing/categories/[A-Za-z0-9_.:-]{1,128}$" 1;
+       "~^GET:/api/iot/admin/v1/billing/promotions$" 1;
+       "~^PUT:/api/iot/admin/v1/billing/promotions/[A-Za-z0-9_.:-]{1,128}$" 1;
+       "~^GET:/api/iot/admin/v1/billing/tenants$" 1;
+       "~^GET:/api/iot/admin/v1/billing/tenants/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
+       "~^GET:/api/iot/admin/v1/billing/tenants/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/objects$" 1;
+       "~^PUT:/api/iot/admin/v1/billing/tenants/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/objects/[A-Za-z0-9_.:-]{1,128}$" 1;
+       "~^POST:/api/iot/admin/v1/billing/tenants/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/quote$" 1;
+       "~^POST:/api/iot/admin/v1/billing/tenants/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/orders$" 1;
+       "~^GET:/api/iot/admin/v1/billing/orders$" 1;
+       "~^POST:/api/iot/admin/v1/billing/orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/confirm$" 1;
+       "~^POST:/api/iot/admin/v1/billing/orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cancel$" 1;
+       "~^POST:/api/iot/admin/v1/billing/orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/refund$" 1;
+       "~^POST:/api/iot/admin/v1/billing/grants$" 1;
+       "~^GET:/api/iot/admin/v1/billing/watchlist$" 1;
+   ```
+
+2. **农事第一张 map `$huahai_farm_route_allowed`**（不是 `$huahai_farm_admin_route_allowed`，放错仍是 404）：`deploy/farm/nginx-farm-route-map.conf.example` 里注释“AI 收费第二期”下面的 6 条：
+
+   ```nginx
+       "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai-membership$" 1;
+       "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai-membership/objects$" 1;
+       "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai-membership/quote$" 1;
+       "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai-membership/orders$" 1;
+       "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai-membership/orders$" 1;
+       "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/ai-membership/orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cancel$" 1;
+   ```
+
+不登录直接访问应返回 401 或 403，**返回 404 说明漏了一层或放错 map**（`<公司编号>` 换成任意一个 UUID 形状的值即可）：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/admin/v1/billing/settings"
+curl -s -o /dev/null -w '%{http_code}\n' "https://<农事域名>/api/iot/farm/v1/organizations/<公司编号>/ai-membership"
+```
+
+### 21.7 核对（上线当天，`METER_ONLY`）
+
+1. **对外行为和第一期一样**：在小程序做一次拍照识别 → 照常出结果；看这次放行记录是放行、只记账、没有“会被拦”：
+
+   ```bash
+   pgdb huahai_iot -Atc "SELECT feature_code, decision, mode, would_deny, denied_objects FROM billing.authorizations ORDER BY created_at DESC LIMIT 1"
+   # 期望：KB_RECOGNITION|ALLOW|METER_ONLY||{}
+   ```
+
+   后台“AI 用量与成本”页照常出现这一笔（同 20.12 第 1 步）。
+2. **平台页四栏能打开**：平台超级管理员打开“AI 用量与成本”，“价格与参数”（显示 8 个参数，总开关是“只记账”，4 个类别、3 个优惠活动）、
+   “面积核定”（选一家公司能列出它的塘和地块，都是“未核定”）、“公司会员”、“观察清单”四栏都能打开，没有报错提示。
+3. **公司页显示“未开通”**：用一个公司最高权限账号打开电脑后台“AI 会员”页（或小程序“AI 会员”入口，如果小程序已发版），状态是“未开通”，没有百分比；
+   普通成员只看到概况、看不到办理入口。
+4. `journalctl -u huahai-iot-admin -n 50 --no-pager` 和 `journalctl -u huahai-billing -n 50 --no-pager` 没有 Traceback；
+   `systemctl status huahai-billing --no-pager` 内存、CPU 和上线前相当。
+
+### 21.8 回退
+
+- **立即回到第一期行为（最常用）**：总开关换回 `METER_ONLY`（平台后台“价格与参数”栏，填原因）。之后不再拦截，也不再记“会被拦”；
+  已扣的额度、已建的订单和权益都留着。页面打不开时的应急办法：`systemctl stop huahai-billing`——所有调用方按“连不上”放行、用量落本地留存，
+  恢复后补报（同 20.13）。
+- **代码**：`python3 scripts/release/deploy.py rollback backend --name <短名> --date <发布日期> --yes`。回到第一期代码时数据库对象可以留着
+  （第一期代码不调第二期的函数；第一期客户端不看 `authorize` 的结果，`METER_ONLY` 下的应答形状也兼容）。nginx 多出的 24 条留着无害（旧代码返回 404）。
+- **数据库**：需要删时**先回代码**，再按 **116 → 115 → 114 → 113** 的顺序执行回退脚本，任何一个拒绝就停：
+
+  ```bash
+  for f in 116_ai_report_unit_access 115_billing_enforcement 114_billing_membership 113_billing_entitlement_tables; do
+    pgdb huahai_iot < "$S/sql/baseline/next/rollback/${f}_down.sql" || break
+  done
+  ```
+
+  各自拒绝执行的条件（拒绝时什么都不改）：
+
+  | 回退 | 做什么 | 拒绝执行的条件 |
+  |---|---|---|
+  | 116 | 删 116 的三个农事函数，不动 096、不删数据 | 有 116 以外的函数引用这三个函数（更晚的迁移），要先回退那些迁移。另外：096 的回退要等 116 回退后才放行 |
+  | 115 | `authorize`、`record_usage` 恢复成 110 原文，删 `check` / `tenant_quota` / `admin_watchlist` 等；不改表、不删数据 | 执行角色既不是超级用户、也没有 BYPASSRLS（用 `huahai_owner`） |
+  | 114 | 删 114 的函数、`billing.grant_batches` 表和 `billing.refunds.command_id`；不删 113 的表和数据 | 同上（执行角色） |
+  | 113 | 删第二期的表、函数和列，`authorizations` 两条 CHECK 恢复成 110 的写法 | 执行角色不对；**`billing.orders`、`billing.entitlements`、`billing.grants`、`billing.objects` 任一有行**（订单、权益、赠送、核定过的面积会一并删掉——21.11 第一步核定过面积后就一定拒绝）；**`billing.authorizations` 里有 `DENY` 或非 `METER_ONLY` 档位的行**（换过“观察”或“真拦截”后就会有） |
+
+  113 拒绝时：确实不要这些数据，先导出备份、经用户另行批准清表，再重新回退；`change_log` 只追加，里面已有第二期记录时 113 回退保留第二期的 entity CHECK、只打 NOTICE。
+  回退 115 之后收费服务必须已是第一期代码（新代码启动自检会因缺函数拒绝启动）。
+
+### 21.9 被拒时各处的表现（`ENFORCE` 档才会出现）
+
+| 功能 | 在哪里拦 | 被拒时 |
+|---|---|---|
+| 拍照识别 | 8081 提交时预查（`check`）；后台进程调模型前 `authorize` | 提交回 **HTTP 402**（`AI_NOT_ENTITLED` / `AI_EXPIRED` / `AI_QUOTA_EXHAUSTED`），不建任务；进程里被拒的任务以 `KB_RECOGNITION_AI_NOT_ENTITLED` / `_EXPIRED` / `_QUOTA_EXHAUSTED` 结束（库里拍照识别的错误码只收 `KB_RECOGNITION_` 开头的），不换后备模型、不算失败 |
+| 锦鲤品相评分 | 8081 提交时预查；评分进程 `begin` 时看结果 | 提交回 402；进程里被拒的评分以对应原因结束 |
+| 养殖质量报告 AI 解读 | 解读前 `authorize` | 报告照常生成，只有程序分析，解读位置写明原因 |
+| 锦鲤每日摘要 | 生成前 `authorize` | 用规则文字 |
+| 检测报告识别 | 识别前 `authorize` | 记下原因，按现有降级处理 |
+| AI 分析报告（承保基地）、塘图识别、说明书识别 | 平台出钱，永不拦 | — |
+
+收费服务连不上、超时、出错时以上全部放行（第一期约定不变）。
+
+### 21.10 以后改参数
+
+价格、类别、优惠活动、试用、加量包等都在平台后台“价格与参数”栏改，每次改都记操作人和原因（`billing.change_log`）。
+改类别时可选“立即生效”（同时改这一类此刻有效权益的每周额度和倍率；月价不改）或只对之后新建的权益生效。**改价前先和用户确认数值。**
+
+### 21.11 上线后的三步（每换一档都要用户当次同意）
+
+1. **填参数并核定**（仍是 `METER_ONLY`）：用户定下各类别的单元大小、月价、倍率后，在“价格与参数”栏填好；在“面积核定”栏逐家核定现有的塘和地块（类别 + 核定面积）。
+   这一步之后 113 的回退会拒绝（见 21.8），这是预期的。
+2. **换“观察”（`OBSERVE`）**：用户同意后在“价格与参数”栏把总开关换成“观察”，填原因。仍然全部放行，但每次调用都记“如果真拦截会不会被拦”；
+   有权益的公司开始扣额度、能看到百分比。跑一到两周，看“观察清单”里会被拦到谁、次数多少，以及没开通的公司“如果全部开通上周会用掉百分之几”是否合理。
+3. **换“真拦截”（`ENFORCE`）**：用户定好价格、过渡期和开始日期，平台先给老公司赠送过渡期（“公司会员”栏的赠送），用户同意后把总开关换成“真拦截”，填原因
+   （页面先列出过去 7 天会被拦的公司和次数，确认后才生效）。“第一次用完自动送”只在这一档才发生。换档后当天抽查一次拍照识别（有权益的照常、没开通的被拒并有提示），
+   再看 `journalctl -u huahai-billing` 没有异常。
+
+每一步都能退回上一档；退回 `METER_ONLY` 等于回到第一期的行为（见 21.8 第一条）。
