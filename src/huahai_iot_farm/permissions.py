@@ -492,6 +492,10 @@ def route_permission(path, method):
         # 不在有效权限集合里（tx.require 会把非负责人全挡掉），所以这里不预检，
         # 由 ai_report_company_api 在业务事务内用 quality_reports.require_any 判
         return None
+    if resource == "ai-membership":
+        # 公司侧 AI 会员：概况任何成员可看，办理只限公司最高权限，
+        # 都由 ai_membership_api 在业务事务内用 is_company_permission_owner 判，不另加权限码
+        return None
     if resource in {"document-jobs", "counting-jobs"}:
         return (
             ("documents" if resource == "document-jobs" else "counting")
