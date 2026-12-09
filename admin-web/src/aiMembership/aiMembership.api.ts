@@ -92,3 +92,16 @@ export function dateText(value: string | null | undefined): string {
   const parts = Object.fromEntries(dateParts.formatToParts(time).map(part => [part.type, part.value]))
   return `${parts.year}-${parts.month}-${parts.day}`
 }
+
+/**
+ * 到期类时刻（expires_at / covers_until / hold_until / entitled_until 等）的北京日期。
+ * 后端存的是“最后一天的 24 点”= 次日 0 点（不含），直接按日期显示会晚一天；
+ * 这里先减 1 毫秒再取日期，得到“最后有效的那一天”。本来就是日期的原样返回。
+ */
+export function endDateText(value: string | null | undefined): string {
+  if (!value) return '—'
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
+  const time = Date.parse(value)
+  if (Number.isNaN(time)) return value
+  return dateText(new Date(time - 1).toISOString())
+}

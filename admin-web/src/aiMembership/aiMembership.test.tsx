@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { FarmClient } from '../api/farm'
 import AiMembershipPage from './AiMembershipPage'
 import { aiDenialText } from '../aiDenial'
-import type { MembershipOrder, MembershipOverview } from './aiMembership.api'
+import { endDateText, type MembershipOrder, type MembershipOverview } from './aiMembership.api'
 
 type Handler = (path: string, method: string, body: Record<string, unknown> | undefined) => unknown
 const overview = (patch: Partial<MembershipOverview> = {}): MembershipOverview => ({
@@ -117,4 +117,23 @@ it('报告 AI 解读被 AI 会员拦下：三种原因各一句话，其他码�
   expect(aiDenialText('AI_EXPIRED')).toContain('已到期')
   expect(aiDenialText('AI_QUOTA_EXHAUSTED')).toContain('周一 0 点重置')
   expect(aiDenialText('EXECUTION_FAILED')).toBeNull()
+})
+
+it('到期类时刻按“最后一天”显示：次日 0 点（北京时间）不含，减 1 毫秒取日期', () => {
+  expect(endDateText('2027-12-10T00:00:00+08:00')).toBe('2027-12-09')
+  expect(endDateText('2027-01-08T16:00:00+00:00')).toBe('2027-01-08')
+  expect(endDateText('2026-12-17T15:30:00+08:00')).toBe('2026-12-17')
+  expect(endDateText('2027-01-08')).toBe('2027-01-08')
+  expect(endDateText(null)).toBe('—')
+})
+
+it('总览“有效期至”和申请“保留到”显示最后一天，不晚一天', async () => {
+  mount(path => {
+    if (path.endsWith('/ai-membership')) return overview()
+    if (path.endsWith('/ai-membership/orders')) return { items: [pendingOrder] }
+    return undefined
+  })
+  expect(await screen.findByText('2027-01-08')).toBeVisible()
+  expect(screen.queryByText('2027-01-09')).not.toBeInTheDocument()
+  expect(await screen.findByText(/保留到 2026-12-17/)).toBeVisible()
 })

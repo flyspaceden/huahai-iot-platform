@@ -7,7 +7,7 @@ import { Button, Card, Checkbox, EmptyState, ErrorState, Loading, PageHeader, Pi
 import { plainError } from '../pondBoard/api'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
 import {
-  ADDON_TIERS, addonText, aiMembershipApi, areaText, cycleText, dateText, fenText, kindText, orderStatusText, statusText, unitTypeText,
+  ADDON_TIERS, addonText, aiMembershipApi, areaText, cycleText, dateText, endDateText, fenText, kindText, orderStatusText, statusText, unitTypeText,
   type MembershipObject, type MembershipOrder, type MembershipOverview, type MembershipQuote, type MembershipStatus, type OrderCycle, type OrderKind, type QuoteRequest,
 } from './aiMembership.api'
 import '../board.css'
@@ -110,7 +110,7 @@ function OverviewCard({ name, value, onAction }: { name: string; value: Membersh
       {value.unavailable && <p className="ai-membership__muted" role="status">AI 会员情况暂时看不到，请稍后再试。</p>}
       {!value.unavailable && <>
         {status === 'NONE' && <p className="ai-membership__muted">开通后可以使用拍照识别、报告 AI 解读等功能。</p>}
-        {value.expires_at && <p className="ai-membership__line">有效期至 <strong>{dateText(value.expires_at)}</strong></p>}
+        {value.expires_at && <p className="ai-membership__line">有效期至 <strong>{endDateText(value.expires_at)}</strong></p>}
         {percent !== null && <div className="ai-usage">
           <div className="ai-usage__head"><span>本周已用</span><strong>{percent}%</strong></div>
           <div className="ai-usage__bar" role="progressbar" aria-label="本周已用" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} data-warn={value.warn || undefined}>
@@ -138,7 +138,7 @@ function QuoteView({ quote }: { quote: MembershipQuote }) {
       <div><dt>原价</dt><dd>{fenText(quote.list_fen)}</dd></div>
       {quote.discount_fen > 0 && <div><dt>{quote.promotion?.name || '优惠'}</dt><dd>−{fenText(quote.discount_fen)}</dd></div>}
       <div className="ai-quote__payable"><dt>应付</dt><dd>{fenText(quote.payable_fen)}</dd></div>
-      {(quote.covers_from || quote.covers_until) && <div><dt>生效期</dt><dd>{quote.covers_from ? `${dateText(quote.covers_from)} 起` : '确认到账起'}{quote.covers_until ? `，到 ${dateText(quote.covers_until)}` : ''}</dd></div>}
+      {(quote.covers_from || quote.covers_until) && <div><dt>生效期</dt><dd>{quote.covers_from ? `${dateText(quote.covers_from)} 起` : '确认到账起'}{quote.covers_until ? `，到 ${endDateText(quote.covers_until)}` : ''}</dd></div>}
     </dl>
   )
 }
@@ -251,7 +251,7 @@ function OrderRow({ order, busy, onCancel }: { order: MembershipOrder; busy: boo
       <div className="ai-order__head"><strong>{title}</strong><Pill tone={orderTone[order.status] ?? 'neutral'}>{orderStatusText[order.status] ?? order.status}</Pill></div>
       <p className="ai-order__line">{[names, fenText(order.payable_fen)].filter(Boolean).join(' · ')}</p>
       {Boolean(order.discount_fen) && <p className="ai-order__meta">原价 {fenText(order.list_fen)} · {order.promotion_name || '优惠'} −{fenText(order.discount_fen)}</p>}
-      <p className="ai-order__meta">{dateText(order.created_at)} 提交{order.status === 'PENDING' && order.hold_until ? ` · 保留到 ${dateText(order.hold_until)}` : ''}{order.covers_until && order.status !== 'PENDING' ? ` · 管到 ${dateText(order.covers_until)}` : ''}</p>
+      <p className="ai-order__meta">{dateText(order.created_at)} 提交{order.status === 'PENDING' && order.hold_until ? ` · 保留到 ${endDateText(order.hold_until)}` : ''}{order.covers_until && order.status !== 'PENDING' ? ` · 管到 ${endDateText(order.covers_until)}` : ''}</p>
       {order.status === 'PENDING' && <p className="ai-order__meta">平台确认到账后生效。</p>}
       {order.status === 'PENDING' && <div className="ai-order__actions"><Button size="sm" onClick={onCancel} disabled={busy} loading={busy}>撤回申请</Button></div>}
     </li>
