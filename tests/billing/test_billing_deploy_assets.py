@@ -51,7 +51,8 @@ def _map_block(relative, variable):
 
 
 def test_phase2_routes_in_both_route_maps():
-    """第二期：平台 18 条进管理后台 map，公司 6 条进农事第一张 map（不进 $huahai_farm_admin_route_allowed）。"""
+    """第二期：平台 18 条进管理后台 map，公司 6 条进农事第一张 map
+    （不进 $huahai_farm_admin_route_allowed）。"""
     admin = _map_block("deploy/nginx-admin-route-map.conf.example", "$huahai_admin_route_allowed")
     a = "/api/iot/admin/v1/billing"
     phase2 = (
