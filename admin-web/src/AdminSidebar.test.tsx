@@ -208,6 +208,8 @@ describe('人员与公司按“我能管谁”显示（§7.2）', () => {
     expect(adminPageAllowed('insurers', undefined, true)).toBe(true)
     expect(adminPageAllowed('crops', undefined, true)).toBe(true)
     expect(adminPageAllowed('billing', undefined, true)).toBe(true)
+    // 直接打开地址也不放行
+    expect(adminPageAllowed('ai-membership', undefined, true)).toBe(false)
   })
   it('公司超级管理员：人员（待批准 N） · 公司设置 · AI 会员', () => {
     render(<AdminSidebar page="people" memberAuthority={{ kind: 'SUPER_ADMIN', pending_count: 2 }} badges={{ people: 2 }} />)
@@ -224,6 +226,11 @@ describe('人员与公司按“我能管谁”显示（§7.2）', () => {
     rerender(<AdminSidebar page="overview" memberAuthority={{ kind: 'NONE', pending_count: 0 }} />)
     fireEvent.click(head('人员与公司'))
     expect(shown()).toEqual(['AI 会员'])
+  })
+  it('保险查看账号：没有 AI 会员', () => {
+    const insurer: FunctionAccess = { surface_mode: 'INSURER_SCREEN', effective_permissions: [] }
+    expect(adminPageAllowed('ai-membership', insurer)).toBe(false)
+    expect(adminPageAllowed('ai-membership', { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: [] })).toBe(true)
   })
 })
 

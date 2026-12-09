@@ -61,6 +61,8 @@ export const platformOnlyPages: readonly AdminPage[] = ['organizations', 'insure
 export function adminPageAllowed(page: AdminPage, access?: FunctionAccess, platformAdmin = false): boolean {
   if (page === 'roles' || page === 'platform-settings' || page === 'insurers' || page === 'crops' || page === 'billing') return platformAdmin
   if (platformOnlyPages.includes(page) && !platformAdmin) return false
+  // AI 会员只给公司成员：平台超级管理员用平台的“AI 用量与成本”，保险查看账号一律不显示（后端也回 404）
+  if (page === 'ai-membership' && (platformAdmin || access?.surface_mode === 'INSURER_SCREEN')) return false
   if (!access?.route_permissions) return true
   if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
   if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')

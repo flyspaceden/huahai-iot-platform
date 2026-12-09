@@ -1,13 +1,14 @@
 // 公司侧 AI 会员主流程：普通成员没有办理按钮；勾两个塘看价格（请求带这两个编号、显示应付）；没有权益不显示百分比条；提交后列表出现“待确认到账”。
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { FarmClient } from '../api/farm'
 import AiMembershipPage from './AiMembershipPage'
-import { aiDenialText, type MembershipOrder, type MembershipOverview } from './aiMembership.api'
+import { aiDenialText } from '../aiDenial'
+import type { MembershipOrder, MembershipOverview } from './aiMembership.api'
 
 type Handler = (path: string, method: string, body: Record<string, unknown> | undefined) => unknown
 const overview = (patch: Partial<MembershipOverview> = {}): MembershipOverview => ({
   status: 'ACTIVE', expires_at: '2027-01-08T16:00:00+00:00', days_left: 31, percent: 47, warn: false, resets_at: '2026-12-13T16:00:00+00:00',
-  bonus_notice: false, entitled_count: 1, can_manage: true, unavailable: false, pending_orders: [], ...patch,
+  bonus_notice: false, entitled_count: 1, can_manage: true, unavailable: false, ...patch,
 })
 const objects = [
   { unit_id: 'p1', name: '1 号塘', unit_type: 'POND', verified: true, category_code: 'FISH', category_name: '养鱼', area_value: '16', area_unit: 'MU', units: 16, monthly_fen: 16000, entitled: false, entitled_until: null },
@@ -41,7 +42,7 @@ function mount(handler: Handler) {
 afterEach(() => { vi.restoreAllMocks() })
 
 it('普通成员：只看总览和一句说明，没有任何办理按钮', async () => {
-  mount(path => path.endsWith('/ai-membership') ? overview({ can_manage: false, pending_orders: undefined }) : undefined)
+  mount(path => path.endsWith('/ai-membership') ? overview({ can_manage: false }) : undefined)
   expect(await screen.findByText('开通、续费、加量由公司管理员办理。')).toBeVisible()
   expect(screen.getByRole('progressbar', { name: '本周已用' })).toHaveAttribute('aria-valuenow', '47')
   expect(screen.getByText('周一 0 点重置')).toBeVisible()
@@ -86,6 +87,29 @@ it('开通：勾两个塘看价格，请求带这两个编号并显示应付；�
   const orders = (await screen.findByRole('heading', { name: '我的申请' })).closest('section')!
   expect(await within(orders).findByText('待确认到账')).toBeVisible()
   expect(within(orders).getByRole('button', { name: '撤回申请' })).toBeVisible()
+})
+
+it('看价格后改成年付：迟到的月付价格不显示，也不给“提交申请”', async () => {
+  let answer!: (value: unknown) => void
+  mount(path => {
+    if (path.endsWith('/ai-membership')) return overview({ status: 'NONE', percent: null, expires_at: null, days_left: null, entitled_count: 0 })
+    if (path.endsWith('/ai-membership/quote')) return new Promise(resolve => { answer = resolve })
+  })
+  fireEvent.click(await screen.findByRole('button', { name: '开通' }))
+  const panel = (await screen.findByRole('heading', { name: '开通 AI 会员' })).closest('section')!
+  fireEvent.click(await within(panel).findByRole('checkbox', { name: /1 号塘/ }))
+  fireEvent.click(within(panel).getByRole('button', { name: '看价格' }))
+  fireEvent.click(within(panel).getByRole('radio', { name: '年付' }))
+  await act(async () => answer({ list_fen: 16000, discount_fen: 0, payable_fen: 16000, covers_from: null, covers_until: null, promotion: null, items: [] }))
+  expect(within(panel).queryByText('160 元')).not.toBeInTheDocument()
+  expect(within(panel).queryByRole('button', { name: '提交申请' })).not.toBeInTheDocument()
+  expect(within(panel).getByRole('button', { name: '看价格' })).toBeEnabled()
+})
+
+it('快到期：剩 0 天显示“今天到期”', async () => {
+  mount(path => path.endsWith('/ai-membership') ? overview({ status: 'EXPIRING', days_left: 0 }) : undefined)
+  expect(await screen.findByText('今天到期')).toBeVisible()
+  expect(screen.queryByText(/还有 0 天/)).not.toBeInTheDocument()
 })
 
 it('报告 AI 解读被 AI 会员拦下：三种原因各一句话，其他码不处理', () => {

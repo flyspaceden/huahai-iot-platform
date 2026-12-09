@@ -9,7 +9,7 @@ import QualityWeatherObserved, { validWeatherObserved } from './QualityWeatherOb
 import QualityReportComparison, { validPeriodComparison } from './QualityReportComparison'
 import { timeZoneLabel } from './timeZoneLabel'
 import { Button } from './design'
-import { aiDenialText } from './aiMembership/aiMembership.api'
+import { aiDenialText } from './aiDenial'
 
 const validComparison = (item: QualityStandardComparison) => Boolean(item && typeof item.reason === 'string' && ['PASS', 'FAIL', 'INSUFFICIENT'].includes(item.outcome) && (item.source_evidence_state === undefined || ['INCOMPLETE', 'MANUALLY_VERIFIED'].includes(item.source_evidence_state)) && (item.source_attachment === undefined || validStandardAttachment(item.source_attachment) && item.clause_page !== null && Number.isSafeInteger(item.clause_page) && item.clause_page > 0 && item.clause_page <= item.source_attachment.page_count))
 const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0

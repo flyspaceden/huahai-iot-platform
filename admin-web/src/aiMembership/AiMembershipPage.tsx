@@ -2,7 +2,7 @@
 //   总览（任何公司成员）：状态、到期日、本周已用百分比 + “周一 0 点重置”、快用完 / 快到期 / 自动加量提示；不显示点数。
 //   办理（只有 can_manage = 公司最高权限）：开通 / 续费 / 加塘（勾塘和地块 → 看价格 → 提交）、加量（两档）、我的申请（可撤回）。
 //   提交后等平台确认到账才生效；普通成员只看到一句“由公司管理员办理”。服务端仍逐条校验权限。
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Card, Checkbox, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented, Select, Toolbar, type Tone } from '../design'
 import { plainError } from '../pondBoard/api'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
@@ -30,17 +30,20 @@ export default function AiMembershipPage({ local = false }: { local?: boolean })
   const companyName = bootstrap?.organization?.name ?? companies?.find(c => c.organization_id === org)?.name ?? ''
   const canManage = overview.status === 'ready' && overview.value.can_manage
 
+  // 换公司后上一家迟到的应答不再写进页面
+  const currentOrg = useRef(org)
+  currentOrg.current = org
   const loadOverview = useCallback(async () => {
     if (!org) return
     setOverview({ status: 'loading' })
-    try { setOverview({ status: 'ready', value: await aiMembershipApi.overview(client, org) }) }
-    catch (reason) { setOverview({ status: 'error', message: plainError(reason, 'AI 会员情况没有读到，请稍后再试。') }) }
+    try { const value = await aiMembershipApi.overview(client, org); if (currentOrg.current === org) setOverview({ status: 'ready', value }) }
+    catch (reason) { if (currentOrg.current === org) setOverview({ status: 'error', message: plainError(reason, 'AI 会员情况没有读到，请稍后再试。') }) }
   }, [client, org])
   const loadOrders = useCallback(async () => {
     if (!org) return
     setOrders({ status: 'loading' })
-    try { setOrders({ status: 'ready', value: await aiMembershipApi.orders(client, org) }) }
-    catch (reason) { setOrders({ status: 'error', message: plainError(reason, '申请记录没有读到，请稍后再试。') }) }
+    try { const value = await aiMembershipApi.orders(client, org); if (currentOrg.current === org) setOrders({ status: 'ready', value }) }
+    catch (reason) { if (currentOrg.current === org) setOrders({ status: 'error', message: plainError(reason, '申请记录没有读到，请稍后再试。') }) }
   }, [client, org])
 
   // 换公司：清掉上一家的办理面板和提示
@@ -57,6 +60,7 @@ export default function AiMembershipPage({ local = false }: { local?: boolean })
     setCancelling(order.order_id); setOrdersError(''); setNotice('')
     try {
       await aiMembershipApi.cancel(client, org, order.order_id)
+      if (currentOrg.current !== org) return
       setNotice('已撤回申请。')
       void loadOrders()
     } catch (reason) { setOrdersError(plainError(reason, '没有撤回成功，请稍后再试。')) }
@@ -99,9 +103,10 @@ function OverviewCard({ name, value, onAction }: { name: string; value: Membersh
   const status = value.status
   const percent = typeof value.percent === 'number' ? Math.max(0, Math.min(100, value.percent)) : null
   const ending = status !== null && status !== 'NONE' && status !== 'EXPIRED' && typeof value.days_left === 'number' && value.days_left <= 7
+  const endingText = ending ? value.days_left! <= 0 ? '今天到期' : `还有 ${value.days_left} 天到期` : ''
   const paid = paidStatuses.includes(status)
   return (
-    <Card title={name || 'AI 会员'} actions={status ? <Pill tone={ending ? 'warn' : statusTone[status]}>{ending ? `还有 ${Math.max(0, value.days_left!)} 天到期` : statusText[status]}</Pill> : undefined} className="ai-membership__overview">
+    <Card title={name || 'AI 会员'} actions={status ? <Pill tone={ending ? 'warn' : statusTone[status]}>{ending ? endingText : statusText[status]}</Pill> : undefined} className="ai-membership__overview">
       {value.unavailable && <p className="ai-membership__muted" role="status">AI 会员情况暂时看不到，请稍后再试。</p>}
       {!value.unavailable && <>
         {status === 'NONE' && <p className="ai-membership__muted">开通后可以使用拍照识别、报告 AI 解读等功能。</p>}
@@ -139,25 +144,31 @@ function QuoteView({ quote }: { quote: MembershipQuote }) {
 }
 
 type ApiClient = ReturnType<typeof useFarmCompany>['client']
-/** 报价 + 提交的共用状态：改了选择就作废上一份报价。 */
+/**
+ * 报价 + 提交的共用状态。报价连同算价时的请求一起记下：只有和当前选择一致的报价才显示、才能提交，
+ * 所以“看价格”之后再改周期 / 档位 / 勾选，迟到的旧价格不会出现，也不会按新选择提交。
+ */
 function useQuote(client: ApiClient, org: string, request: QuoteRequest | null, onSubmitted: () => void) {
-  const [quote, setQuote] = useState<MembershipQuote | null>(null)
+  const [priced, setPriced] = useState<{ key: string; value: MembershipQuote } | null>(null)
   const [busy, setBusy] = useState<'quote' | 'submit' | ''>('')
-  const [failure, setFailure] = useState('')
+  const [failed, setFailed] = useState<{ key: string; message: string } | null>(null)
   const key = JSON.stringify(request)
-  useEffect(() => { setQuote(null); setFailure('') }, [key])
+  const quote = priced && priced.key === key ? priced.value : null
+  const failure = failed && failed.key === key ? failed.message : ''
   async function price() {
     if (!request || busy) return
-    setBusy('quote'); setFailure('')
-    try { setQuote(await aiMembershipApi.quote(client, org, request)) }
-    catch (reason) { setFailure(plainError(reason, '价格没有算出来，请稍后再试。')) }
+    const asked = key
+    setBusy('quote'); setFailed(null)
+    try { setPriced({ key: asked, value: await aiMembershipApi.quote(client, org, request) }) }
+    catch (reason) { setFailed({ key: asked, message: plainError(reason, '价格没有算出来，请稍后再试。') }) }
     finally { setBusy('') }
   }
   async function send() {
     if (!request || !quote || busy) return
-    setBusy('submit'); setFailure('')
+    const asked = key
+    setBusy('submit'); setFailed(null)
     try { await aiMembershipApi.create(client, org, request); onSubmitted() }
-    catch (reason) { setFailure(plainError(reason, '没有提交成功，请稍后再试。')); setBusy('') }
+    catch (reason) { setFailed({ key: asked, message: plainError(reason, '没有提交成功，请稍后再试。') }); setBusy('') }
   }
   return { quote, busy, failure, price, send }
 }

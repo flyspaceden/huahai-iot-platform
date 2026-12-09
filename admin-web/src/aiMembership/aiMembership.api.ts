@@ -23,8 +23,7 @@ export interface MembershipOverview {
   status: MembershipStatus | null; expires_at: string | null; days_left: number | null; percent: number | null
   warn: boolean | null; resets_at: string | null; bonus_notice: boolean | null; entitled_count: number | null
   can_manage: boolean; unavailable: boolean
-  /** 只有 can_manage 时有；null = 收费服务暂时读不到 */
-  pending_orders?: MembershipOrder[] | null
+  // 接口另带 pending_orders；页面统一用“我的申请”列表（/orders）一处来源，不读这一项
 }
 export interface MembershipObject {
   unit_id: string; name: string; unit_type: 'POND' | 'FIELD'; verified: boolean
@@ -92,12 +91,4 @@ export function dateText(value: string | null | undefined): string {
   if (Number.isNaN(time.getTime())) return value
   const parts = Object.fromEntries(dateParts.formatToParts(time).map(part => [part.type, part.value]))
   return `${parts.year}-${parts.month}-${parts.day}`
-}
-
-/** 养殖质量报告“AI 解读”被 AI 会员拦下时的一句话（不是“解读失败”）；不是这三个码返回 null。 */
-export function aiDenialText(code: string | null | undefined): string | null {
-  if (code === 'AI_NOT_ENTITLED') return '还没开通 AI 会员，本版未生成综合解读；统计结果和正式报告仍可查看。'
-  if (code === 'AI_EXPIRED') return 'AI 会员已到期，本版未生成综合解读；续费后新生成的报告会带解读。'
-  if (code === 'AI_QUOTA_EXHAUSTED') return '本周 AI 额度已用完，本版未生成综合解读；周一 0 点重置。'
-  return null
 }
