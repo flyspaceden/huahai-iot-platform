@@ -161,7 +161,11 @@ GET  /v1/tenants/{tenant_id}/quota     （两种令牌都行；只读）
   `warn` 表示已到提醒线；`resets_at` 是下周一 0 点；`entitled_object_ids` 是此刻有有效权益的对象；`bonus_notice` 表示本周送过“第一次用完自动送”。
 - 管理接口（`/v1/admin/settings`、`categories`、`promotions`、`tenants`、`tenants/{t}/objects`、`quote`、`orders`、`grants`、`watchlist` 等）只认管理令牌，
   只给 8081 用；新错误码 404 `BILLING_NOT_FOUND`、409 `BILLING_CONFLICT`（版本不符、状态不允许、已有待确认订单）、409 `BILLING_NOT_VERIFIED`（所选对象没核定）。
+- 建订单、记退款、赠送都带 `command_id` 做幂等：同一 `command_id` 再来一次时直接返回第一次的结果，**请求体不同也一样**（先写的为准，后来的内容被忽略，不报错）。
+  要换内容就换一个新的 `command_id`。
 - 加量包（`ADDON`）记退款只记钱和订单状态，**不收回本周已加的额度**（加的额度只在下单那一周有效，周一 0 点自然清掉）。平台后台记退款弹窗对加量包订单有同样提示。
+- 公司 AI 会员页的加量档位在第二期**写死为 50% / 100%**（`admin-web/src/aiMembership/aiMembership.api.ts` 的 `ADDON_TIERS`）。
+  只改参数 `ADDON.tiers` 不会改变公司页能选的档位，要连页面一起改。
 - **页面上不出现点数、成本、“这次消耗多少”**；给公司看的只有百分比和“周一 0 点重置”。
 
 ### Python 客户端
