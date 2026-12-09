@@ -27,6 +27,7 @@ from pydantic import Field
 from . import kb_recognition_knowledge as kb
 from . import koi_manual
 from . import models as m
+from .ai_gate import AiGate
 from .repository import FarmError, fail
 
 CREATE = "kb_recognition.create"
@@ -353,6 +354,10 @@ def _image_sizes(tx, asset_ids, service) -> list[dict]:
     return images
 
 
+def _ai_gate(service) -> AiGate:
+    return getattr(service, "ai_gate", None) or AiGate(None)
+
+
 def create_job(tx, body: JobCreate, service) -> tuple[dict, bool]:
     settings, perms = _require_create(tx, service)
     note = body.note or ""
@@ -364,15 +369,21 @@ def create_job(tx, body: JobCreate, service) -> tuple[dict, bool]:
     # （非锦鲤公司发锦鲤，库函数 093 也会再查一次）
     if not species_allowed(body.species_key, koi_manual.is_koi(tx)):
         fail("KB_RECOGNITION_SPECIES_INVALID", DB_ERRORS["KB_RECOGNITION_SPECIES_INVALID"][0], 422)
+    unit = None
     if body.unit_id is not None:
         try:
-            tx.resource("unit", body.unit_id)
+            unit = tx.resource("unit", body.unit_id)
         except FarmError as error:
             # 塘不存在或看不到一律 404（小程序把公司接口的 403 当成授权失效）
             if error.status in {403, 404}:
                 fail("KB_RECOGNITION_UNIT_NOT_FOUND", DB_ERRORS["KB_RECOGNITION_UNIT_NOT_FOUND"][0], 404)
             raise
     images = _image_sizes(tx, body.asset_ids, service)
+    # 校验都过了、写库之前问 AI 会员（被拒 402，收费服务连不上放行）
+    _ai_gate(service).require(
+        "KB_RECOGNITION", str(tx.org), [str(body.unit_id)] if body.unit_id else [],
+        unit_type=(unit or {}).get("unit_type"),
+    )
     request_hash = _hash({
         "species_key": body.species_key,
         "asset_ids": [str(value) for value in body.asset_ids],
@@ -396,6 +407,10 @@ def retry_job(tx, job_id, body: JobRetry, service) -> tuple[dict, bool]:
     original = _get(tx, view, job_id)
     if original and not species_allowed(original["species_key"], koi_manual.is_koi(tx)):
         fail("KB_RECOGNITION_SPECIES_INVALID", DB_ERRORS["KB_RECOGNITION_SPECIES_INVALID"][0], 422)
+    # 重新识别沿用原记录的塘；这里不另查塘的类型，提示语按塘 / 公司说。看不到的记录不预查，交给库函数报 404
+    if original:
+        unit_id = original.get("unit_id")
+        _ai_gate(service).require("KB_RECOGNITION", str(tx.org), [str(unit_id)] if unit_id else [])
     # 含原记录编号：库里重新识别的重放只比摘要，不比 retry_of；也与新建的摘要区分开
     request_hash = _hash({"retry_of": str(job_id)})
     created = _call(

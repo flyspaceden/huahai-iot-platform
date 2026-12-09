@@ -2255,6 +2255,10 @@ def create_admin_app(
 
         farm_service.iam_authenticator = farm_iam_authenticator
         farm_service.admin_session_cookie_names = frozenset({current_settings.session_cookie_name})
+        from huahai_iot_farm.ai_gate import AiGate
+
+        # 拍照识别 / 品相评分提交前的 AI 会员预查；没配置收费服务时放行
+        farm_service.ai_gate = AiGate(billing_client)
         install_farm_routes(app, service=farm_service)
     if function_permission_service is not None:
         from .function_permissions_api import install_function_permission_routes

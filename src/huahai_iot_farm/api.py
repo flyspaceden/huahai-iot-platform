@@ -1531,7 +1531,8 @@ RETURNING *""",
     def koi_fish_photo_score_add(
         request: Request, organization_id: UUID, photo_id: UUID, body: m.KoiPhotoScoreIn
     ):
-        return run(request, organization_id, lambda tx: koi_scores.request(tx, photo_id, body), True, 201)
+        return run(request, organization_id, lambda tx: koi_scores.request(
+            tx, photo_id, body, getattr(service, "ai_gate", None)), True, 201)
 
     @router.get(ORG_PATH + "/koi/fish-photos/{photo_id}/score")
     def koi_fish_photo_score(request: Request, organization_id: UUID, photo_id: UUID):
