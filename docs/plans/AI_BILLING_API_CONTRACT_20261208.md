@@ -183,3 +183,9 @@ GET  /v1/tenants/{tenant_id}/quota     （两种令牌都行；只读）
   `KB_RECOGNITION_AI_NOT_ENTITLED` / `KB_RECOGNITION_AI_EXPIRED` / `KB_RECOGNITION_AI_QUOTA_EXHAUSTED`。
 - 有现成降级的照用：质量报告只出程序分析、锦鲤每日摘要用规则文字。
 - 带对象调用时把涉及的塘、地块都放进 `object_ids`，拦截按对象判断；不带对象只看公司。
+
+### 公司版 AI 分析报告的查看条件（IOT 系统，迁移 116）
+
+- 总开关为 `OBSERVE` / `ENFORCE` 时：平台手动开关关着，但报告涉及的塘和地块里至少有一个在 `quota` 的 `entitled_object_ids` 里，公司也能看这份公司版报告。
+- `METER_ONLY`、收费服务没接或连不上（`quota` 回 `None`）时：不调 116 的函数，和第一期一样只看手动开关。收费服务故障不能把报告放给所有公司。
+- 换到 `OBSERVE` 就会生效（不必等 `ENFORCE`），换回 `METER_ONLY` 立即恢复第一期行为。
