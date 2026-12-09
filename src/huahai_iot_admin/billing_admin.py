@@ -343,12 +343,23 @@ def install_billing_routes(
             raise api_error(exc.status_code, exc.reason_code, exc.message) from exc
 
     def unverified_count(units: list[dict[str, Any]], objects: list[dict[str, Any]]) -> int:
-        verified = {str(item.get("object_id")) for item in objects if item.get("status") == "VERIFIED"}
+        # 核定过（VERIFIED）或平台已判停用（RETIRED）的都算处理过，不再算“还没核定”
+        handled = {
+            str(item.get("object_id")) for item in objects if item.get("status") in ("VERIFIED", "RETIRED")
+        }
         return sum(
             1 for unit in units
             if unit.get("status") == "ACTIVE" and unit.get("unit_type") in ("POND", "FIELD")
-            and str(unit.get("unit_id")) not in verified
+            and str(unit.get("unit_id")) not in handled
         )
+
+    def order_id_of(order: Any) -> str:
+        # 收费服务回的订单必须带合法编号，否则按“暂时不可用”处理，不让页面拿到 500
+        try:
+            return str(UUID(str(order["order_id"])))
+        except (TypeError, KeyError, ValueError):
+            logger.warning("billing order response without valid order_id")
+            raise api_error(*_UNAVAILABLE) from None
 
     @app.get(f"{PREFIX}/billing/settings")
     def billing_settings(request: Request, principal=authenticated_dependency):
@@ -409,11 +420,16 @@ def install_billing_routes(
             }
             count = None
             if list_company_units is not None and organization is not None:
-                objects = (
-                    forward("GET", f"/v1/admin/tenants/{tenant_id}/objects").get("items", [])
-                    if tenant_id in rows else []
-                )
-                count = unverified_count(company_units(tenant_id), objects)
+                # 一家读不出来（农事库或收费服务出错）只让这一家的个数为空，不连累整张列表
+                try:
+                    objects = (
+                        forward("GET", f"/v1/admin/tenants/{tenant_id}/objects").get("items", [])
+                        if tenant_id in rows else []
+                    )
+                    count = unverified_count(company_units(tenant_id), objects)
+                except Exception as exc:  # noqa: BLE001 - 已在 forward / company_units 里记过日志
+                    logger.warning("billing tenant row degraded: %s", type(exc).__name__)
+                    count = None
             items.append({
                 **row,
                 "organization_name": organization.name if organization is not None else None,
@@ -461,6 +477,7 @@ def install_billing_routes(
         require_platform(request, principal, "billing.object.save")
         idempotency_key(request)
         tenant_id = str(organization_id)
+        unit_id = unit_id.lower()  # 农事库的单元编号是小写 UUID 文本
         unit = next((item for item in company_units(tenant_id) if str(item["unit_id"]) == unit_id), None)
         if unit is None:
             raise api_error(*_NOT_FOUND)
@@ -491,18 +508,18 @@ def install_billing_routes(
         )
         body.pop("confirm", None)
         order = forward("POST", f"/v1/admin/tenants/{tenant_id}/orders", body=body)
+        order_id = order_id_of(order)
         record_event(
             request, action="billing.order.create", result="SUCCESS", reason_code="BILLING_ORDER_CREATED",
-            actor_hint=principal.user.user_id, target_hint=f"{tenant_id}/{order.get('order_id')}",
+            actor_hint=principal.user.user_id, target_hint=f"{tenant_id}/{order_id}",
         )
         if confirm:
             # 平台代办：建完立刻确认（按应付全额到账）；重试时收费服务对已生效的订单原样返回
-            confirm_path = f"/v1/admin/orders/{order['order_id']}/confirm"
-            order = forward("POST", confirm_path, body={"actor": actor(principal)})
+            order = forward("POST", f"/v1/admin/orders/{order_id}/confirm", body={"actor": actor(principal)})
             record_event(
                 request, action="billing.order.confirm", result="SUCCESS",
                 reason_code="BILLING_ORDER_CONFIRMED",
-                actor_hint=principal.user.user_id, target_hint=str(order.get("order_id")),
+                actor_hint=principal.user.user_id, target_hint=order_id,
             )
         return success(request, order)
 

@@ -81,11 +81,12 @@ def build(billing=None, *, configured=True, units=None):
     ]
     billing = billing if billing is not None else FakeBilling()
     company_units = units if units is not None else {}
+    lister = company_units if callable(company_units) else (lambda org: company_units.get(org, []))
     app = create_admin_app(
         repository=InMemoryAdminRepository(users=users, organizations=ORGANIZATIONS),
         settings=AdminSettings(allowed_origins=frozenset({ORIGIN}), require_login_mfa=False),
         billing_client=billing if configured else None,
-        billing_company_units=lambda organization_id: company_units.get(organization_id, []),
+        billing_company_units=lister,
     )
     return TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}), billing
 
@@ -373,7 +374,7 @@ def test_object_save_only_for_units_of_that_company():
         assert billing.calls == []
         named = put(client, csrf, f"/billing/tenants/{ORG}/objects/{UNIT}",
                     {**OBJECT_BODY, "display_name": "页面改的名"})
-        response = put(client, csrf, f"/billing/tenants/{ORG}/objects/{UNIT}", OBJECT_BODY)
+        response = put(client, csrf, f"/billing/tenants/{ORG}/objects/{UNIT.upper()}", OBJECT_BODY)
     assert foreign.status_code == 404
     assert foreign.json()["error"]["reason_code"] == "BILLING_NOT_FOUND"
     assert named.status_code == 422
@@ -407,17 +408,20 @@ def test_objects_merge_units_with_suggested_category():
 def test_tenants_list_adds_company_names_and_unverified_count():
     row = {"tenant_id": ORG, "status": "ACTIVE", "expires_at": None, "entitled_objects": 1,
            "verified_objects": 1, "percent": 10, "pending_orders": [], "unverified_hint": False}
+    units = {**UNITS, ORG: [*UNITS[ORG], _unit("retired-pond", "判停用的塘")]}
     billing = FakeBilling({
         ("GET", "/v1/admin/tenants"): {"items": [row]},
-        ("GET", f"/v1/admin/tenants/{ORG}/objects"): {"items": [{"object_id": UNIT, "status": "VERIFIED"}]},
+        ("GET", f"/v1/admin/tenants/{ORG}/objects"): {"items": [
+            {"object_id": UNIT, "status": "VERIFIED"}, {"object_id": "retired-pond", "status": "RETIRED"},
+        ]},
     })
-    client, _billing = build(billing, units=UNITS)
+    client, _billing = build(billing, units=units)
     with client:
         login(client, "platform")
         response = client.get(P + "/billing/tenants")
     assert response.status_code == 200, response.text
     items = {item["tenant_id"]: item for item in response.json()["data"]["items"]}
-    # 一号渔场：1 号塘已核定，东边地块没核定；鸡舍不算、停用塘不算
+    # 一号渔场：1 号塘已核定、判停用的塘已处理，东边地块没核定；鸡舍不算、停用塘不算
     assert items[ORG]["organization_name"] == "一号渔场"
     assert items[ORG]["unverified_count"] == 1 and items[ORG]["percent"] == 10
     # 锦鲤园收费服务还不认识：照样列出，状态 NONE，锦鲤池没核定
@@ -447,3 +451,31 @@ def test_platform_order_create_with_confirm_uses_stable_command_id():
     assert create1[3]["command_id"] == create2[3]["command_id"]  # 重试同一个编号，收费服务只建一张
     assert confirm1[1:] == (f"/v1/admin/orders/{ORDER}/confirm", None, {"actor": "platform"})
     assert again.status_code == 200
+
+
+def test_tenants_list_degrades_one_failing_company():
+    def units(organization_id):
+        if organization_id == KOI_ORG:
+            raise RuntimeError("farm down")
+        return UNITS[organization_id]
+
+    client, _billing = build(FakeBilling({("GET", "/v1/admin/tenants"): {"items": []}}), units=units)
+    with client:
+        login(client, "platform")
+        response = client.get(P + "/billing/tenants")
+    assert response.status_code == 200, response.text
+    items = {item["tenant_id"]: item for item in response.json()["data"]["items"]}
+    assert items[ORG]["unverified_count"] == 2
+    assert items[KOI_ORG]["unverified_count"] is None and items[KOI_ORG]["organization_name"] == "锦鲤园"
+
+
+def test_order_create_without_order_id_is_guarded_503():
+    billing = FakeBilling({("POST", f"/v1/admin/tenants/{ORG}/orders"): {"status": "PENDING"}})
+    client, _billing = build(billing)
+    with client:
+        csrf = login(client, "platform")
+        response = post(client, csrf, f"/billing/tenants/{ORG}/orders",
+                        {"kind": "OPEN", "cycle": "MONTH", "confirm": True})
+    assert response.status_code == 503
+    assert response.json()["error"]["reason_code"] == "BILLING_UNAVAILABLE"
+    assert [path for _m, path, _q, _b in billing.calls] == [f"/v1/admin/tenants/{ORG}/orders"]
