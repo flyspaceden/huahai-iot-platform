@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { EmptyState, PageHeader, Tabs, ToastProvider, tabPanelProps } from '../design'
+import { PageHeader, Tabs, ToastProvider, tabPanelProps } from '../design'
 import { billingErrorText, fetchFeatures, fetchModels } from './billing.api'
 import FeaturesTab from './FeaturesTab'
 import ModelsTab from './ModelsTab'
 import ObjectsTab from './ObjectsTab'
 import ParamsTab from './ParamsTab'
+import TenantsTab from './TenantsTab'
 import UsageTab from './UsageTab'
+import WatchTab from './WatchTab'
 import './billing.css'
 
 type TabKey = 'usage' | 'models' | 'features' | 'params' | 'objects' | 'tenants' | 'watchlist'
@@ -52,8 +54,8 @@ function BillingContent({ companyNames }: { companyNames: ReadonlyMap<string, st
         {tab === 'features' && <FeaturesTab state={features} onReload={reloadFeatures} />}
         {tab === 'params' && <ParamsTab companyNames={companyNames} />}
         {tab === 'objects' && <ObjectsTab />}
-        {tab === 'tenants' && <EmptyState title="公司会员" description="稍后提供。" />}
-        {tab === 'watchlist' && <EmptyState title="观察清单" description="稍后提供。" />}
+        {tab === 'tenants' && <TenantsTab companyNames={companyNames} />}
+        {tab === 'watchlist' && <WatchTab companyNames={companyNames} features={features.data?.items ?? null} />}
       </div>
     </section>
   )

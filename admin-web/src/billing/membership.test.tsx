@@ -20,6 +20,18 @@ const UNITS: CompanyUnit[] = [
   { unit_id: 'u3', name: '3 号池', unit_type: 'POND', area_value: null, area_unit: null, status: 'ACTIVE', business_type: 'KOI', suggested_category: 'KOI', billing: null },
 ]
 const ORG = '6b0d1f0e-0000-4000-8000-000000000001'
+const ORG2 = '6b0d1f0e-0000-4000-8000-000000000002'
+const ORDER_ID = '0c1d2e3f-0000-4000-8000-0000000000aa'
+const PENDING = {
+  order_id: ORDER_ID, order_no: 'AI202612080001', tenant_id: ORG, kind: 'OPEN', cycle: 'YEAR', status: 'PENDING', list_fen: 305000, discount_fen: 30500,
+  promotion_name: '首单优惠', payable_fen: 274500, paid_fen: null, covers_from: null, covers_until: null, hold_until: '2026-12-15T00:00:00+08:00', addon_ratio: null,
+  created_by_kind: 'COMPANY', created_at: '2026-12-08T10:00:00+08:00', confirmed_at: null,
+  items: [{ object_id: 'u1', display_name: '1 号池', category_code: 'KOI', area_value: '150', area_unit: 'SQM', units: 2, unit_price_fen: 49000, subtotal_fen: 98000 }],
+}
+const TENANTS = [
+  { tenant_id: ORG, status: 'NONE', expires_at: null, days_left: null, entitled_objects: 0, verified_objects: 1, percent: null, pending_orders: [PENDING], unverified_hint: false, organization_name: '示例锦鲤公司', business_type: 'KOI', unverified_count: 1 },
+  { tenant_id: ORG2, status: 'EXPIRING', expires_at: '2026-12-13T00:00:00+08:00', days_left: 5, entitled_objects: 2, verified_objects: 2, percent: 86, pending_orders: [], unverified_hint: false, organization_name: '示例水产二场', business_type: 'AQUACULTURE', unverified_count: 0 },
+]
 
 function serve() {
   const read = vi.fn(async (path: string): Promise<unknown> => {
@@ -28,12 +40,18 @@ function serve() {
     if (path === '/billing/settings') return { items: SETTINGS }
     if (path === '/billing/categories') return { items: CATEGORIES }
     if (path === '/billing/promotions') return { items: PROMOTIONS }
-    if (path === '/billing/watchlist?days=7') return { would_deny: [{ tenant_id: ORG, feature_code: 'KB_RECOGNITION', reason: 'NOT_ENTITLED', count: 4 }, { tenant_id: ORG, feature_code: 'KOI_SCORING', reason: 'NOT_ENTITLED', count: 2 }], projection: [] }
-    if (path === '/billing/tenants') return { items: [{ tenant_id: ORG, status: 'NONE', organization_name: '示例锦鲤公司', unverified_count: 1, pending_orders: [] }] }
+    if (path === '/billing/watchlist?days=7') return { would_deny: [{ tenant_id: ORG, feature_code: 'KB_RECOGNITION', reason: 'NOT_ENTITLED', count: 4 }, { tenant_id: ORG, feature_code: 'KOI_SCORING', reason: 'NOT_ENTITLED', count: 2 }], projection: [{ tenant_id: ORG2, percent: 132 }] }
+    if (path === '/billing/tenants') return { items: TENANTS }
+    if (path === `/billing/tenants/${ORG}`) return { ...TENANTS[0], entitlements: [], orders: [PENDING], grants: [] }
     if (path === `/billing/tenants/${ORG}/objects`) return { items: UNITS, unmatched: [] }
     throw new Error('unexpected ' + path)
   })
-  const write = vi.fn(async (_path: string, _method: string, payload: Record<string, unknown>, _key: string): Promise<unknown> => ({ ...payload }))
+  const write = vi.fn(async (path: string, _method: string, payload: Record<string, unknown>, _key: string): Promise<unknown> => {
+    if (path.endsWith('/quote')) return { list_fen: 98000, discount_fen: 0, promotion: null, payable_fen: 98000, covers_from: '2026-12-08T10:00:00+08:00', covers_until: '2027-12-09T00:00:00+08:00', items: PENDING.items }
+    if (path.endsWith('/orders')) return { ...PENDING, status: 'ACTIVE', paid_fen: 98000 }
+    if (path === '/billing/grants') return { affected: 1, batch_id: 'b1' }
+    return { ...payload }
+  })
   setBillingTransport({ read: read as never, write: write as never })
   return { read, write }
 }
@@ -111,4 +129,77 @@ it('verifying an object sends category, area, unit and reason; 409 shows the ref
   expect(path).toBe(`/billing/tenants/${ORG}/objects/u3`)
   expect(method).toBe('PUT')
   expect(payload).toEqual({ display_name: '3 号池', category_code: 'KOI', area_value: '80', area_unit: 'SQM', reason: '现场量过', expected_version: 0 })
+})
+
+it('公司会员: tip bar, no 点 column; confirming with a changed amount needs a reason', async () => {
+  const { write } = serve()
+  await openTab('公司会员')
+  expect(await screen.findByText(/1 张申请待确认到账/)).toBeInTheDocument()
+  expect(screen.getByText(/1 家公司 7 天内到期/)).toBeInTheDocument()
+  expect(screen.getByText(/1 家有还没核定的塘或地块/)).toBeInTheDocument()
+  for (const header of screen.getAllByRole('columnheader')) expect(header.textContent).not.toMatch(/点/)
+  expect(screen.getByText('86%')).toBeInTheDocument()
+  expect(screen.getByText('还有 5 天到期')).toBeInTheDocument()
+  const row = screen.getByRole('cell', { name: '示例锦鲤公司' }).closest('tr') as HTMLElement
+  fireEvent.click(within(row).getByRole('button', { name: '确认到账' }))
+  const dialog = await screen.findByRole('dialog', { name: /确认到账/ })
+  const paid = within(dialog).getByLabelText(/实收/) as HTMLInputElement
+  expect(paid.value).toBe('2745')
+  fireEvent.change(paid, { target: { value: '2700' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认到账' }))
+  expect(await within(dialog).findByText(/实收和应付不同，请填写原因/)).toBeInTheDocument()
+  expect(write).not.toHaveBeenCalled()
+  fireEvent.change(within(dialog).getByLabelText(/原因/), { target: { value: '对方少转 45 元，已同意' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认到账' }))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+  expect(write.mock.calls[0].slice(0, 3)).toEqual([`/billing/orders/${ORDER_ID}/confirm`, 'POST', { paid_fen: 270000, reason: '对方少转 45 元，已同意' }])
+})
+
+it('批量重置本周用量 shows how many companies and sends ALL_ACTIVE RESET with the campaign', async () => {
+  const { write } = serve()
+  await openTab('公司会员')
+  fireEvent.click(await screen.findByRole('button', { name: '批量重置本周用量' }))
+  const dialog = await screen.findByRole('dialog', { name: /批量重置本周用量/ })
+  expect(within(dialog).getByText(/会影响 1 家公司/)).toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认' }))
+  expect(await within(dialog).findByText(/请填写活动名称/)).toBeInTheDocument()
+  expect(write).not.toHaveBeenCalled()
+  fireEvent.change(within(dialog).getByLabelText(/活动名称/), { target: { value: '元旦回馈' } })
+  fireEvent.change(within(dialog).getByLabelText(/原因/), { target: { value: '系统故障补偿' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '确认' }))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+  const [path, method, payload] = write.mock.calls[0]
+  expect([path, method]).toEqual(['/billing/grants', 'POST'])
+  expect(payload).toEqual({ scope: 'ALL_ACTIVE', kind: 'RESET', campaign: '元旦回馈', reason: '系统故障补偿' })
+})
+
+it('代办开通: quote first, then create the order with confirm=true', async () => {
+  const { write, read } = serve()
+  await openTab('公司会员')
+  const row = (await screen.findByRole('cell', { name: '示例锦鲤公司' })).closest('tr') as HTMLElement
+  fireEvent.click(within(row).getByRole('button', { name: '详情' }))
+  const drawer = await screen.findByRole('dialog', { name: /示例锦鲤公司/ })
+  await waitFor(() => expect(read).toHaveBeenCalledWith(`/billing/tenants/${ORG}/objects`))
+  fireEvent.click(await within(drawer).findByRole('button', { name: '代办开通' }))
+  const dialog = await screen.findByRole('dialog', { name: /代办开通/ })
+  fireEvent.click(within(dialog).getByRole('radio', { name: '年付' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: '报价' }))
+  expect((await within(dialog).findAllByText('980.00 元')).length).toBeGreaterThan(0)
+  expect(write.mock.calls[0].slice(0, 3)).toEqual([`/billing/tenants/${ORG}/quote`, 'POST', { kind: 'OPEN', cycle: 'YEAR', object_ids: ['u1'] }])
+  fireEvent.click(within(dialog).getByRole('button', { name: '建单并确认到账' }))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+  expect(write.mock.calls[1].slice(0, 3)).toEqual([`/billing/tenants/${ORG}/orders`, 'POST', { kind: 'OPEN', cycle: 'YEAR', object_ids: ['u1'], confirm: true }])
+})
+
+it('观察清单 lists would-be-denied calls and the projection', async () => {
+  serve()
+  await openTab('观察清单')
+  const deny = await screen.findByRole('table', { name: /会被拦/ })
+  const first = within(deny).getAllByRole('row')[1]
+  expect(within(first).getByText('示例锦鲤公司')).toBeInTheDocument()
+  expect(within(first).getByText('知识库拍照 AI 识别')).toBeInTheDocument()
+  expect(within(first).getByText('没开通')).toBeInTheDocument()
+  expect(within(first).getByText('4')).toBeInTheDocument()
+  const projection = screen.getByRole('table', { name: /上周会用掉/ })
+  expect(within(projection).getByText('132%')).toBeInTheDocument()
 })

@@ -8,7 +8,7 @@
 // 金额都是字符串（元）。保存操作人由 8081 在服务端填，页面不传。写操作带 Idempotency-Key，结果不确定时沿用原键重试。
 import { adminApi } from '../api'
 import { insurerErrorText, insurerErrorUncertain, newKey } from '../insurers/insurers.api'
-import type { BillingObject, Category, CompanyUnit, Promotion, TenantRow } from './membership.api'
+import type { BillingObject, Category, CompanyUnit, GrantRecord, Order, OrderItem, Promotion, TenantRow } from './membership.api'
 
 export type MeterKind = 'TOKEN' | 'CALL' | 'IMAGE' | 'SECOND'
 export type Payer = 'TENANT' | 'PLATFORM'
@@ -315,6 +315,27 @@ function createDemoMembership() {
     unverified_hint: false, organization_name: name, business_type: type, unverified_count: unverified,
   })
   const tenants: TenantRow[] = [tenant('org-demo-koi', '示例锦鲤公司', 'KOI', 1), tenant('org-demo-fish', '示例养殖公司', 'AQUACULTURE', 2)]
+  // 演示用的订单与赠送记录（只模拟页面要的流程，不算真实会员期和额度）
+  const orders: Order[] = []
+  const grants: Record<string, GrantRecord[]> = {}
+  let seq = 0
+  const nextId = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`
+  const quoteOf = (org: string, payload: Record<string, unknown>) => {
+    const ids = Array.isArray(payload.object_ids) ? payload.object_ids.map(String) : []
+    const months = payload.cycle === 'YEAR' ? Number(settings.ANNUAL_PAID_MONTHS) : 1
+    const items: OrderItem[] = ids.map(id => {
+      const object = objects[org]?.find(row => row.object_id === id && row.status === 'VERIFIED')
+      const kind = categories.find(row => row.category_code === object?.category_code)
+      if (!object || !kind) throw fail('BILLING_NOT_VERIFIED', 409)
+      return { object_id: id, display_name: object.display_name, category_code: kind.category_code, area_value: object.area_value, area_unit: object.area_unit,
+        units: object.units, unit_price_fen: kind.monthly_price_fen, subtotal_fen: object.units * kind.monthly_price_fen * months }
+    })
+    const list = items.reduce((sum, item) => sum + item.subtotal_fen, 0)
+    const from = new Date(), until = new Date(from)
+    until.setMonth(until.getMonth() + (payload.cycle === 'YEAR' ? 12 : 1))
+    return { list_fen: list, discount_fen: 0, promotion: null, payable_fen: list, covers_from: from.toISOString(), covers_until: until.toISOString(), items }
+  }
+  const syncPending = () => { for (const row of tenants) row.pending_orders = orders.filter(order => order.tenant_id === row.tenant_id && order.status === 'PENDING') }
   const unit = (id: string, name: string, type: string, area: string | null, areaUnit: string | null, business: string): Omit<CompanyUnit, 'billing'> =>
     ({ unit_id: id, name, unit_type: type, area_value: area, area_unit: areaUnit, status: 'ACTIVE', business_type: business, suggested_category: type === 'POND' ? (business === 'KOI' ? 'KOI' : 'FISH') : null })
   const units: Record<string, Array<Omit<CompanyUnit, 'billing'>>> = {
@@ -328,12 +349,26 @@ function createDemoMembership() {
     ],
     'org-demo-fish': [],
   }
+  {
+    // 一张公司自己申请、待确认到账的订单
+    const q = quoteOf('org-demo-koi', { cycle: 'YEAR', object_ids: ['unit-koi-1', 'unit-koi-2'] })
+    orders.push({ order_id: nextId(), order_no: 'DEMO000001', tenant_id: 'org-demo-koi', kind: 'OPEN', cycle: 'YEAR', status: 'PENDING', list_fen: q.list_fen, discount_fen: 0,
+      promotion_name: null, payable_fen: q.payable_fen, paid_fen: null, covers_from: null, covers_until: null, hold_until: null, addon_ratio: null,
+      created_by_kind: 'COMPANY', created_at: new Date().toISOString(), confirmed_at: null, items: q.items })
+    syncPending()
+  }
   const read = (base: string): unknown => {
     if (base === '/billing/settings') return { items: Object.entries(settings).map(([key, value]) => ({ key, value, updated_by: null, updated_at: null })) }
     if (base === '/billing/categories') return { items: categories }
     if (base === '/billing/promotions') return { items: promotions }
     if (base === '/billing/tenants') return { items: tenants }
-    if (base === '/billing/watchlist') return { would_deny: [{ tenant_id: 'org-demo-fish', feature_code: 'KB_RECOGNITION', reason: 'NOT_ENTITLED', count: 6 }], projection: [] }
+    if (base === '/billing/watchlist') return { would_deny: [{ tenant_id: 'org-demo-fish', feature_code: 'KB_RECOGNITION', reason: 'NOT_ENTITLED', count: 6 }], projection: [{ tenant_id: 'org-demo-koi', percent: 64 }] }
+    const t = base.match(/^\/billing\/tenants\/([^/]+)$/)
+    if (t) {
+      const row = tenants.find(item => item.tenant_id === decodeURIComponent(t[1]))
+      if (!row) throw fail('BILLING_NOT_FOUND', 404)
+      return { ...row, entitlements: [], orders: orders.filter(order => order.tenant_id === row.tenant_id).reverse(), grants: grants[row.tenant_id] ?? [] }
+    }
     const m = base.match(/^\/billing\/tenants\/([^/]+)\/objects$/)
     if (m) {
       const org = decodeURIComponent(m[1])
@@ -372,6 +407,48 @@ function createDemoMembership() {
         starts_at: (payload.starts_at as string | undefined) ?? null, ends_at: (payload.ends_at as string | undefined) ?? null, enabled: payload.enabled === true, version: item.version + 1,
       })
       return item
+    }
+    m = path.match(/^\/billing\/tenants\/([^/]+)\/(quote|orders)$/)
+    if (m) {
+      const org = decodeURIComponent(m[1])
+      if (!objects[org]) throw fail('BILLING_NOT_FOUND', 404)
+      const q = quoteOf(org, payload)
+      if (m[2] === 'quote') return q
+      const order: Order = {
+        order_id: nextId(), order_no: `DEMO${String(seq).padStart(6, '0')}`, tenant_id: org, kind: payload.kind as Order['kind'], cycle: (payload.cycle as Order['cycle']) ?? null,
+        status: payload.confirm ? 'ACTIVE' : 'PENDING', list_fen: q.list_fen, discount_fen: 0, promotion_name: null, payable_fen: q.payable_fen,
+        paid_fen: payload.confirm ? q.payable_fen : null, covers_from: q.covers_from, covers_until: q.covers_until, hold_until: null, addon_ratio: null,
+        created_by_kind: 'PLATFORM', created_at: new Date().toISOString(), confirmed_at: payload.confirm ? new Date().toISOString() : null, items: q.items,
+      }
+      orders.push(order)
+      syncPending()
+      return order
+    }
+    m = path.match(/^\/billing\/orders\/([^/]+)\/(confirm|cancel|refund)$/)
+    if (m) {
+      const order = orders.find(row => row.order_id === decodeURIComponent(m![1]))
+      if (!order) throw fail('BILLING_NOT_FOUND', 404)
+      if (m[2] === 'refund') {
+        if (order.status !== 'ACTIVE' && order.status !== 'PARTIALLY_REFUNDED') throw fail('BILLING_CONFLICT', 409)
+        if (Number(payload.amount_fen) > 0) order.status = Number(payload.amount_fen) >= (order.paid_fen ?? 0) ? 'REFUNDED' : 'PARTIALLY_REFUNDED'
+      } else {
+        if (order.status !== 'PENDING') throw fail('BILLING_CONFLICT', 409)
+        if (m[2] === 'confirm' && payload.paid_fen != null && payload.paid_fen !== order.payable_fen && !payload.reason) throw fail('BILLING_REQUEST_INVALID', 422)
+        Object.assign(order, m[2] === 'confirm'
+          ? { status: 'ACTIVE', paid_fen: (payload.paid_fen as number | undefined) ?? order.payable_fen, confirmed_at: new Date().toISOString() }
+          : { status: 'CANCELLED' })
+      }
+      syncPending()
+      return order
+    }
+    if (path === '/billing/grants') {
+      const targets = payload.scope === 'TENANT' ? [String(payload.tenant_id)] : tenants.filter(row => ['TRIAL', 'GIFT', 'ACTIVE', 'EXPIRING'].includes(row.status)).map(row => row.tenant_id)
+      const batch = nextId()
+      for (const id of targets) {
+        (grants[id] ??= []).unshift({ grant_id: nextId(), batch_id: batch, kind: payload.kind as GrantRecord['kind'], campaign: String(payload.campaign), reason: String(payload.reason),
+          actor: 'demo', payload: {}, created_at: new Date().toISOString() })
+      }
+      return { affected: targets.length, batch_id: batch }
     }
     m = path.match(/^\/billing\/tenants\/([^/]+)\/objects\/([^/]+)$/)
     if (m) {

@@ -6,7 +6,15 @@
 //   GET /billing/tenants                          {items:[公司行]}（收费服务还不认识的公司也在，状态 NONE）
 //   GET /billing/tenants/{org}/objects            {items:[生产单元 + suggested_category + billing], unmatched:[计费对象]}
 //   PUT /billing/tenants/{org}/objects/{unit}     {display_name, category_code, area_value, area_unit, retired?, reason, expected_version}
+//   GET /billing/tenants/{org}                    公司行 + {entitlements, orders, grants}
+//   POST /billing/tenants/{org}/quote             {kind, cycle?, object_ids?, addon_ratio?} → 报价
+//   POST /billing/tenants/{org}/orders            报价请求 + {confirm?}（confirm=true：平台代办，建完立刻按应付确认）→ 订单
+//   POST /billing/orders/{id}/confirm             {paid_fen?, reason?}（实收和应付不同时必须带 reason）
+//   POST /billing/orders/{id}/cancel              {reason?}
+//   POST /billing/orders/{id}/refund              {amount_fen, reason, ends_at?, drop_object_ids?}
+//   POST /billing/grants                          {scope, tenant_id?, kind, object_ids?, days?, points?, ratio?, campaign, reason}
 //   GET /billing/watchlist?days                   {would_deny:[{tenant_id, feature_code, reason, count}], projection:[{tenant_id, percent}]}
+// 建单、退款、赠送的幂等编号由 8081 用 Idempotency-Key 算出，页面不传。
 // 金额一律整数“分”；页面输入用元，提交前换成分。操作人由 8081 在服务端填，页面不传。
 import { billingErrorText, current, newKey } from './billing.api'
 
@@ -142,6 +150,8 @@ export interface TenantRow {
   tenant_id: string
   status: MemberStatus
   expires_at: string | null
+  /** 离到期还有几天（向上取整）；收费服务还不认识的公司没有这一项。 */
+  days_left?: number | null
   entitled_objects: number
   verified_objects: number
   percent: number | null
@@ -152,6 +162,59 @@ export interface TenantRow {
   /** 还没核定的塘和地块个数；读不出来为 null */
   unverified_count: number | null
 }
+export interface Entitlement {
+  entitlement_id: string
+  object_id: string
+  starts_at: string
+  ends_at: string
+  source: 'PAID' | 'GIFT' | 'TRIAL'
+  order_id: string | null
+  grant_id: string | null
+  category_code: string
+  units: number
+  revoked_at: string | null
+  active: boolean
+}
+export interface GrantRecord {
+  grant_id: string
+  batch_id: string
+  kind: GrantKind
+  campaign: string
+  reason: string
+  actor: string
+  payload: Record<string, unknown>
+  created_at: string
+}
+export interface TenantDetail extends TenantRow { entitlements: Entitlement[]; orders: Order[]; grants: GrantRecord[] }
+
+export interface QuotePayload { kind: OrderKind; cycle?: Cycle; object_ids?: string[]; addon_ratio?: string }
+export interface Quote {
+  list_fen: number
+  discount_fen: number
+  promotion: { code: string; name: string } | null
+  payable_fen: number
+  covers_from: string | null
+  covers_until: string | null
+  items: OrderItem[]
+}
+export interface ConfirmPayload { paid_fen?: number; reason?: string }
+export interface CancelPayload { reason?: string }
+export interface RefundPayload { amount_fen: number; reason: string; ends_at?: string; drop_object_ids?: string[] }
+export type GrantKind = 'OBJECT_DAYS' | 'WEEK_POINTS' | 'WEEK_RATIO' | 'EXTEND_DAYS' | 'RESET'
+export interface GrantPayload {
+  scope: 'TENANT' | 'ALL_ACTIVE'
+  tenant_id?: string
+  kind: GrantKind
+  object_ids?: string[]
+  days?: number
+  points?: string
+  /** 本周基础额度的比例，例如 "0.5" */
+  ratio?: string
+  campaign: string
+  reason: string
+}
+export interface GrantResult { affected: number; batch_id: string }
+
 export interface Watchlist {
   would_deny: Array<{ tenant_id: string; feature_code: string; reason: string; count: number }>
   projection: Array<{ tenant_id: string; percent: number }>
@@ -161,6 +224,12 @@ export interface Watchlist {
 
 export const MODE_TEXT: Record<Mode, string> = { METER_ONLY: '只记账', OBSERVE: '观察', ENFORCE: '真拦截' }
 export const MEASURE_TEXT: Record<AreaUnit, string> = { MU: '亩', SQM: '平方米', HA: '公顷' }
+export const STATUS_TEXT: Record<MemberStatus, string> = { NONE: '未开通', TRIAL: '试用中', GIFT: '赠送中', ACTIVE: '已开通', EXPIRING: '即将到期', EXPIRED: '已到期' }
+export const ORDER_KIND_TEXT: Record<OrderKind, string> = { OPEN: '开通', RENEW: '续费', ADD_OBJECT: '加塘', ADDON: '加量包' }
+export const ORDER_STATUS_TEXT: Record<OrderStatus, string> = { PENDING: '待确认到账', ACTIVE: '已生效', CANCELLED: '已取消', REFUNDED: '已退款', PARTIALLY_REFUNDED: '部分退款' }
+export const CYCLE_TEXT: Record<Cycle, string> = { MONTH: '月付', YEAR: '年付' }
+export const SOURCE_TEXT: Record<Entitlement['source'], string> = { PAID: '付费', GIFT: '赠送', TRIAL: '试用' }
+export const DENY_TEXT: Record<string, string> = { NOT_ENTITLED: '没开通', EXPIRED: '已到期', QUOTA_EXHAUSTED: '额度用完' }
 export const UNIT_TYPE_TEXT: Record<string, string> = { POND: '塘', FIELD: '地块', COOP: '鸡舍', OTHER: '其他' }
 
 /** 分 → “1,234.50 元” */
@@ -235,4 +304,34 @@ export async function fetchWatchlist(days: number): Promise<Watchlist> {
   const data = await current().read<Partial<Watchlist>>(`/billing/watchlist?days=${days}`)
   if (!data || !Array.isArray(data.would_deny)) throw invalid()
   return { would_deny: data.would_deny, projection: Array.isArray(data.projection) ? data.projection : [] }
+}
+export async function fetchTenant(orgId: string): Promise<TenantDetail> {
+  const data = await current().read<Partial<TenantDetail>>(`/billing/tenants/${seg(orgId)}`)
+  if (!data || typeof data.tenant_id !== 'string') throw invalid()
+  return {
+    ...(data as TenantDetail),
+    pending_orders: Array.isArray(data.pending_orders) ? data.pending_orders : [],
+    entitlements: Array.isArray(data.entitlements) ? data.entitlements : [],
+    orders: Array.isArray(data.orders) ? data.orders : [],
+    grants: Array.isArray(data.grants) ? data.grants : [],
+  }
+}
+/** 报价不写任何东西，Idempotency-Key 每次新给。 */
+export function quote(orgId: string, payload: QuotePayload): Promise<Quote> {
+  return current().write<Quote>(`/billing/tenants/${seg(orgId)}/quote`, 'POST', { ...payload }, newKey())
+}
+export function createOrder(orgId: string, payload: QuotePayload & { confirm?: boolean }, idempotencyKey: string = newKey()): Promise<Order> {
+  return current().write<Order>(`/billing/tenants/${seg(orgId)}/orders`, 'POST', { ...payload }, idempotencyKey)
+}
+export function confirmOrder(id: string, payload: ConfirmPayload, idempotencyKey: string = newKey()): Promise<Order> {
+  return current().write<Order>(`/billing/orders/${seg(id)}/confirm`, 'POST', { ...payload }, idempotencyKey)
+}
+export function cancelOrder(id: string, payload: CancelPayload, idempotencyKey: string = newKey()): Promise<Order> {
+  return current().write<Order>(`/billing/orders/${seg(id)}/cancel`, 'POST', { ...payload }, idempotencyKey)
+}
+export function refundOrder(id: string, payload: RefundPayload, idempotencyKey: string = newKey()): Promise<Order> {
+  return current().write<Order>(`/billing/orders/${seg(id)}/refund`, 'POST', { ...payload }, idempotencyKey)
+}
+export function grant(payload: GrantPayload, idempotencyKey: string = newKey()): Promise<GrantResult> {
+  return current().write<GrantResult>('/billing/grants', 'POST', { ...payload }, idempotencyKey)
 }
