@@ -2,7 +2,11 @@
 以及通用文件接口（POST …/media/{asset_id}/access-url、GET …/download）对两种报告文件的把关。
 “同一基地只露一串”、只给公司版、没有保险字段全部由 096 的库函数判；这里验接口层：开通开关、
 按基地查看范围过滤、can_download、保险公司版和没被选中的那串永远拿不到。
-前提：本地专用测试库（已执行 070–077、094、096；不需要 095）。报告用 Task 13 的 seed_ready_report 直接插。"""
+AI 收费第二期 Task 10（迁移 116）：开关关着、收费总开关 OBSERVE / ENFORCE 时，
+报告涉及的塘和地块里至少一个已开通也能看（116 的 *_for_units 函数）；
+METER_ONLY、收费服务连不上时同第一期；以及 116 的回退。
+前提：本地专用测试库（已执行 070–077、094、096、116；不需要 095）。
+报告用 Task 13 的 seed_ready_report 直接插。"""
 
 import json
 from unittest.mock import ANY
@@ -268,6 +272,9 @@ def test_116_rollback_round_trip():
         granted = [c.execute("SELECT has_function_privilege('huahai_farm_runtime',%s,'EXECUTE') AS ok",
                              (f,)).fetchone()["ok"] for f in funcs]
         assert granted == [True, True, False]
+        public = [c.execute("SELECT has_function_privilege('public',%s,'EXECUTE') AS ok",
+                            (f,)).fetchone()["ok"] for f in funcs[:2]]
+        assert public == [False, False]
         for _ in range(2):
             c.execute(strip(down))
         assert present(c) == [False, False, False]

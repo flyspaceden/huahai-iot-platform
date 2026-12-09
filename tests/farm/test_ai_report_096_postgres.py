@@ -542,3 +542,26 @@ def test_company_keeps_different_windows_apart(s):
         _platform(s, "SELECT admin_rpc.company_ai_report_access_set(%s,false,1,'停用',%s::jsonb)",
                   (s.farm.org, _cmd()))
         assert _company_view(s, s.com_asset, r2.com_asset) == ({"enabled": False, "items": []}, [None, None])
+
+
+def test_116_picked_any_matches_096_picked_when_switch_on(s):
+    """116 的 company_ai_report_picked_any() 抄的是 096 company_ai_report_picked() 的排位：
+    开关开着时两者结果必须一样（两家保险公司窗口重叠 + 一个不重叠的后续窗口）。
+    内部函数不授运行账号，这里用属主连接带上公司会话设置来调。"""
+    _owner(s.c)
+    s.c.execute(_strip(UP_116.read_text()))
+    _enable_company(s)
+    grant2 = _second_grant(s)
+    overlapped = _add_report(s, grant2, s.other, report_created_at="now() + interval '1 minute'")
+    later = _add_report(s, grant2, s.other, start_offset=60, index=3)
+    _owner(s.c)
+    s.c.execute("SELECT set_config('farm.organization_id',%s,true),set_config('farm.actor_id',%s,true),"
+                "set_config('farm.insurer_id','',true)", (str(s.farm.org), str(s.farmer)))
+
+    def rows(fn):
+        return s.c.execute(f"SELECT report_id::text, version FROM farm.{fn}() ORDER BY 1").fetchall()
+
+    picked = rows("company_ai_report_picked")
+    assert sorted(r[0] for r in picked) == sorted([s.report, later.report])
+    assert overlapped.report not in {r[0] for r in picked}
+    assert rows("company_ai_report_picked_any") == picked

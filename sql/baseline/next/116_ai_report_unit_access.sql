@@ -13,6 +13,10 @@
 --   公司照 096 由 farm.ai_report_member_company() 认（按 farm.company()；调用人须是在用成员或负责人、不在保险查看上下文），
 --   不从参数取。“同一基地只露一串”照 096 farm.company_ai_report_picked() 的排位规则，只是不看开关：
 --   新内部函数 farm.company_ai_report_picked_any()（不授给任何角色）。
+--   注意：它是 096 farm.company_ai_report_picked() 的孪生副本（除去开关条件逐字相同），改排位规则时两处必须一起改；
+--   tests/farm/test_ai_report_096_postgres.py::test_116_picked_any_matches_096_picked_when_switch_on 校验两者一致。
+--   这两个 *_for_units 函数里，数据库不再独自把守手动开关：开关关着时放不放行取决于接口层传进来的 p_units
+--   （接口层只在收费总开关 OBSERVE / ENFORCE 时传已开通对象）。096 的两个原函数仍只认开关。
 --   对外函数属主 huahai_owner，SECURITY DEFINER + search_path=pg_catalog + 全限定名，REVOKE PUBLIC，只授 huahai_farm_runtime
 --   （与 096 的两个公司函数相同）。给保险公司的那份不受影响。
 -- 依赖 096（farm.ai_report_member_company、farm.company_ai_reports）。不改表、不改已有函数、不改数据。可重复执行。
