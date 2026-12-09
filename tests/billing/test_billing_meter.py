@@ -7,7 +7,15 @@ import pytest
 from billing_fakes import Exploding, Recorder
 
 from huahai_billing.client import CallKey, Usage
-from huahai_billing.meter import billing_call, configure, configure_from_env, metered_transport, openai_usage
+from huahai_billing.meter import (
+    BillingDenied,
+    billing_call,
+    check,
+    configure,
+    configure_from_env,
+    metered_transport,
+    openai_usage,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -64,6 +72,7 @@ def test_metered_transport_never_blocks_model_call():
     send = metered_transport(lambda *a, **k: reply())
     with billing_call("KB_RECOGNITION", tenant_id="o1", source_id="j1"):
         assert send("https://x", "tok", BODY, 60.0) == reply()
+    assert check("KB_RECOGNITION", tenant_id="o1").allowed is True
 
 
 def test_transport_error_classification():
@@ -235,3 +244,26 @@ def test_scope_exit_in_another_context_still_reports_and_keeps_business_result(c
         assert scope.__exit__(None, None, None) is False
     assert "billing scope reset failed" in caplog.text
     assert [r[1] for r in rec.reports] == ["SUCCEEDED"]
+
+
+def test_denied_call_never_reaches_the_model():
+    rec = Recorder(deny="NOT_ENTITLED")
+    configure(rec)
+    calls = []
+
+    def transport(*a, **k):
+        calls.append(a)
+        return reply()
+
+    send = metered_transport(transport)
+    with (
+        pytest.raises(BillingDenied) as info,
+        billing_call("KB_RECOGNITION", tenant_id="o1", source_id="j1", object_ids=["u1"]),
+    ):
+        send("https://x", "tok", BODY, 60.0)
+    assert info.value.reason == "NOT_ENTITLED"
+    assert info.value.denied_objects == ("u1",)
+    assert calls == [] and rec.reports == []
+    assert check("KB_RECOGNITION", tenant_id="o1", object_ids=["u1"]).allowed is False
+    configure(None)
+    assert check("KB_RECOGNITION", tenant_id="o1").allowed is True

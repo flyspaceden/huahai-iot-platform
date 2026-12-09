@@ -1,6 +1,6 @@
 """收费服务接入用客户端。
 
-决定性约束：authorize / report 永远不向业务代码抛异常，也不阻塞模型调用。
+决定性约束：authorize / check / quota / report 永远不向业务代码抛异常，也不阻塞模型调用。
 连不上就放行（fail-open）、短超时、熔断 30 秒，用量落本地留存目录，恢复后补报。
 补报靠服务端按调用编号幂等，同一笔只算一次。
 """
@@ -23,7 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from huahai_billing.files import read_token
 
@@ -79,9 +79,28 @@ class Decision:
     mode: str
     reason: str | None
     reachable: bool
+    denied_objects: tuple[str, ...] = ()
 
 
 _UNREACHABLE = Decision(True, "UNREACHABLE", None, False)
+
+
+def _decision(status: int, value: object) -> Decision | None:
+    """authorize / check 的应答 → Decision；形状不对回 None。多出的字段（如 would_deny）不管。"""
+    if (
+        status != 200
+        or not isinstance(value, dict)
+        or not isinstance(value.get("allowed"), bool)
+        or not isinstance(value.get("mode"), str)
+        or not (value.get("reason") is None or isinstance(value.get("reason"), str))
+    ):
+        return None
+    denied = value.get("denied_objects")
+    if denied is None:
+        denied = []
+    if not isinstance(denied, list) or not all(isinstance(item, str) for item in denied):
+        return None
+    return Decision(value["allowed"], value["mode"], value["reason"], True, tuple(denied))
 
 
 class BillingError(Exception):
@@ -152,20 +171,67 @@ class BillingClient:
             except _Unreachable:
                 self._trip()
                 return _UNREACHABLE
-            if (
-                status != 200
-                or not isinstance(value, dict)
-                or not isinstance(value.get("allowed"), bool)
-                or not isinstance(value.get("mode"), str)
-                or not (value.get("reason") is None or isinstance(value.get("reason"), str))
-            ):
+            decision = _decision(status, value)
+            if decision is None:
                 logger.warning("billing authorize unexpected response status=%s", status)
                 return _UNREACHABLE
             self._maybe_auto_flush()
-            return Decision(value["allowed"], value["mode"], value["reason"], True)
+            return decision
         except Exception as exc:  # noqa: BLE001 - 计量故障不得影响业务
             logger.error("billing authorize failed: %s", type(exc).__name__)
             return _UNREACHABLE
+
+    def check(
+        self,
+        *,
+        feature: str,
+        tenant_id: str | None,
+        object_ids: Sequence[str],
+        timeout: float | None = None,
+        system: str = "IOT",
+    ) -> Decision:
+        """只问“现在能不能用”，服务端不写任何记录。永不抛错：拿不到答案就放行（reachable=False）。"""
+        try:
+            if self._breaker_open():
+                return _UNREACHABLE
+            body = {
+                "system": str(system),
+                "feature": str(feature),
+                "tenant_id": None if tenant_id is None else str(tenant_id),
+                "object_ids": _limit_object_ids(object_ids),
+            }
+            try:
+                status, value = self._send("POST", "/v1/check", body, timeout=timeout)
+            except _Unreachable:
+                self._trip()
+                return _UNREACHABLE
+            decision = _decision(status, value)
+            if decision is None:
+                logger.warning("billing check unexpected response status=%s", status)
+                return _UNREACHABLE
+            return decision
+        except Exception as exc:  # noqa: BLE001 - 计量故障不得影响业务
+            logger.error("billing check failed: %s", type(exc).__name__)
+            return _UNREACHABLE
+
+    def quota(self, tenant_id: str, *, timeout: float | None = None) -> dict | None:
+        """公司本周额度概况；连不上、出错、形状不对都回 None，永不抛错。"""
+        try:
+            if self._breaker_open():
+                return None
+            path = "/v1/tenants/" + quote(str(tenant_id), safe="") + "/quota"
+            try:
+                status, value = self._send("GET", path, None, timeout=timeout)
+            except _Unreachable:
+                self._trip()
+                return None
+            if status != 200 or not isinstance(value, dict):
+                logger.warning("billing quota unexpected response status=%s", status)
+                return None
+            return value
+        except Exception as exc:  # noqa: BLE001 - 计量故障不得影响业务
+            logger.error("billing quota failed: %s", type(exc).__name__)
+            return None
 
     def report(
         self,
@@ -249,15 +315,18 @@ class BillingClient:
 
     # ---- HTTP ----
 
-    def _send(self, method: str, path: str, body: dict | None) -> tuple[int, object]:
+    def _send(
+        self, method: str, path: str, body: dict | None, *, timeout: float | None = None
+    ) -> tuple[int, object]:
         """返回 (状态码, 解析后的 JSON 或 None)。连不上 / 超时抛 _Unreachable。"""
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
         if data is not None:
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(self._base_url + path, data=data, headers=headers, method=method)
+        limit = self._timeout if timeout is None else timeout
         try:
-            with self._opener.open(request, timeout=self._timeout) as response:
+            with self._opener.open(request, timeout=limit) as response:
                 status = response.status
                 raw = response.read(_MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:

@@ -439,3 +439,71 @@ def test_flush_recovers_stale_sending_left_by_a_crashed_process(tmp_path):
     assert c.flush() == 1
     assert len(opener.bodies("/v1/usage")) == 1
     assert [p for p in tmp_path.iterdir() if p.is_file()] == []
+
+
+class Answering(Switchable):
+    """按路径固定回应 JSON 的假收费服务。"""
+
+    def __init__(self, answers):
+        super().__init__()
+        self.answers = answers
+        self.timeouts: list[float] = []
+
+    def open(self, request, *, timeout):
+        self.timeouts.append(timeout)
+        path = urlsplit(request.full_url).path
+        if path in self.answers:
+            with self._lock:
+                body = json.loads(request.data) if request.data else None
+                self.requests.append((request.get_method(), path, dict(request.header_items()), body))
+            return Response(200, self.answers[path])
+        return super().open(request, timeout=timeout)
+
+
+DENY = {"allowed": False, "mode": "ENFORCE", "reason": "QUOTA_EXHAUSTED", "denied_objects": []}
+
+
+def test_authorize_and_check_understand_denied(tmp_path):
+    opener = Answering(
+        {
+            "/v1/authorize": DENY,
+            "/v1/check": {
+                "allowed": True,
+                "mode": "OBSERVE",
+                "reason": None,
+                "denied_objects": ["u2"],
+                "would_deny": "NOT_ENTITLED",
+            },
+        }
+    )
+    c = BillingClient(base_url=URL, token=TOKEN, spool_dir=tmp_path, opener=opener)
+    decision = c.authorize(KEY, tenant_id="o1", object_ids=["u1"], model="m")
+    assert decision.allowed is False
+    assert decision == Decision(False, "ENFORCE", "QUOTA_EXHAUSTED", True, ())
+    checked = c.check(feature="KB_RECOGNITION", tenant_id="o1", object_ids=["u2"], timeout=0.5)
+    assert checked == Decision(True, "OBSERVE", None, True, ("u2",))
+    assert opener.bodies("/v1/check") == [
+        {"system": "IOT", "feature": "KB_RECOGNITION", "tenant_id": "o1", "object_ids": ["u2"]}
+    ]
+    assert opener.timeouts[-1] == 0.5
+
+
+def test_check_and_quota_fail_open(tmp_path):
+    clock = FakeClock()
+    c = BillingClient(base_url=URL, token=TOKEN, spool_dir=tmp_path, opener=Down(), clock=clock)
+    decision = c.check(feature="KB_RECOGNITION", tenant_id="o1", object_ids=[])
+    assert decision.allowed is True and decision.reachable is False
+    assert c.quota("o1") is None
+    # 形状不对也放行
+    c._opener = Answering({"/v1/check": {"allowed": "no"}, "/v1/tenants/o1/quota": ["x"]})
+    clock.advance(31)
+    assert c.check(feature="F", tenant_id="o1", object_ids=[]).reachable is False
+    assert c.quota("o1") is None
+
+
+def test_quota_returns_service_object(tmp_path):
+    quota = {"mode": "ENFORCE", "status": "ACTIVE", "percent": 40, "entitled_object_ids": ["u1"]}
+    opener = Answering({"/v1/tenants/o1/quota": quota})
+    c = BillingClient(base_url=URL, token=TOKEN, spool_dir=tmp_path, opener=opener)
+    assert c.quota("o1") == quota
+    assert opener.requests[-1][0] == "GET"
