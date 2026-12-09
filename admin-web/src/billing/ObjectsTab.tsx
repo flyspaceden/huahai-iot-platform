@@ -10,7 +10,7 @@ import {
 type CommandKeys = ReturnType<typeof createCommandKeys>
 interface Draft { category: string; area: string; unit: AreaUnit }
 
-const AREA_RE = /^\d{1,10}(\.\d{1,4})?$/
+const AREA_RE = /^\d{1,9}(\.\d{1,4})?$/
 const REASON_RE = /^[^\p{Cc}]{1,200}$/u
 const AREA_UNITS = (['MU', 'SQM', 'HA'] as const).map(value => ({ value, label: MEASURE_TEXT[value] }))
 const monthDay = (at: string | null) => at && Number.isFinite(Date.parse(at)) ? shanghaiDay(new Date(at)).slice(5) : ''
@@ -28,6 +28,7 @@ function draftUnits(draft: Draft, categories: Category[]): number | null {
   if (!kind || !AREA_RE.test(area) || Number(area) <= 0) return null
   return unitsOf(Number(area), draft.unit, Number(kind.unit_size), kind.unit_measure)
 }
+const equalDraft = (a: Draft, b: Draft) => a.category === b.category && a.unit === b.unit && a.area === b.area
 const sameDraft = (a: Draft, b: Draft) => a.category === b.category && a.unit === b.unit && Number(a.area) === Number(b.area) && a.area.trim() !== ''
 
 /** 保存核定：确认内容 + 必填原因。 */
@@ -44,7 +45,7 @@ function SaveObjectDialog({ orgId, unit, draft, categories, keys, onClose, onSav
     const text = reason.trim()
     if (!REASON_RE.test(text)) { setError('请填写原因'); return }
     const payload: ObjectPayload = {
-      display_name: unit.name.slice(0, 64), category_code: draft.category, area_value: draft.area.trim(), area_unit: draft.unit,
+      category_code: draft.category, area_value: draft.area.trim(), area_unit: draft.unit,
       reason: text, expected_version: unit.billing?.version ?? 0,
     }
     const slot = `object:${orgId}:${unit.unit_id}`
@@ -83,6 +84,10 @@ function CompanyObjects({ orgId, name, categories }: { orgId: string; name: stri
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [saving, setSaving] = useState<CompanyUnit | null>(null)
   const keys = useRef(createCommandKeys(newKey))
+  /** 上次读到的服务端值（草稿起点），用来判断哪些行有没保存的改动。 */
+  const baseline = useRef<Record<string, Draft>>({})
+  /** 刚保存的那一行：重读后换成服务端的新值。 */
+  const justSaved = useRef<string | null>(null)
   const reload = useCallback(() => setAttempt(value => value + 1), [])
   useEffect(() => {
     let alive = true
@@ -91,7 +96,16 @@ function CompanyObjects({ orgId, name, categories }: { orgId: string; name: stri
       .then(data => {
         if (!alive) return
         setState({ data, error: '' })
-        setDrafts(Object.fromEntries(data.items.map(unit => [unit.unit_id, draftOf(unit, categories)])))
+        const fresh = Object.fromEntries(data.items.map(unit => [unit.unit_id, draftOf(unit, categories)]))
+        const prior = baseline.current, saved = justSaved.current
+        // 别的行没保存的改动保留，不因为保存一行就被冲掉
+        setDrafts(current => Object.fromEntries(Object.entries(fresh).map(([id, draft]) => {
+          const mine = current[id]
+          const dirty = mine && prior[id] && !equalDraft(mine, prior[id])
+          return [id, dirty && id !== saved ? mine : draft]
+        })))
+        baseline.current = fresh
+        justSaved.current = null
       })
       .catch(reason => { if (alive) setState(prior => ({ ...prior, error: membershipErrorText(reason) })) })
     return () => { alive = false }
@@ -106,7 +120,8 @@ function CompanyObjects({ orgId, name, categories }: { orgId: string; name: stri
     .map(item => ({ value: item.category_code, label: item.name, disabled: !item.enabled }))
   const draftFor = (unit: CompanyUnit) => drafts[unit.unit_id] ?? draftOf(unit, categories)
   const setDraft = (unit: CompanyUnit, patch: Partial<Draft>) => setDrafts(prior => ({ ...prior, [unit.unit_id]: { ...draftFor(unit), ...patch } }))
-  const unverified = rows.filter(unit => !unit.billing).length
+  // 和 8081 的 unverified_count 同口径：只算在用的塘和地块
+  const unverified = rows.filter(unit => !unit.billing && unit.status === 'ACTIVE' && (unit.unit_type === 'POND' || unit.unit_type === 'FIELD')).length
 
   const columns: TableColumn<CompanyUnit>[] = [
     { key: 'name', title: '名称', minWidth: 110, truncate: true },
@@ -128,8 +143,11 @@ function CompanyObjects({ orgId, name, categories }: { orgId: string; name: stri
         : <Pill tone="ok">{`已核定 ${monthDay(row.billing.verified_at)}`.trim()}</Pill> },
     { key: 'actions', title: '操作', width: 90, render: row => {
       const draft = draftFor(row)
-      const ready = draftUnits(draft, categories) != null && !(row.billing && sameDraft(draft, draftOf(row, categories)) && row.billing.status !== 'RETIRED')
-      return <Button size="sm" aria-label={`保存${row.name}`} disabled={!ready} onClick={() => setSaving(row)}>保存</Button>
+      // 已停用的行再保存会改回“已核定”（收费服务不带 retired 即 VERIFIED），所以按钮叫“重新启用”
+      const retired = row.billing?.status === 'RETIRED'
+      const ready = draftUnits(draft, categories) != null && (retired || !(row.billing && sameDraft(draft, draftOf(row, categories))))
+      const label = retired ? '重新启用' : '保存'
+      return <Button size="sm" aria-label={`${label}${row.name}`} disabled={!ready} onClick={() => setSaving(row)}>{label}</Button>
     } },
   ]
 
@@ -146,7 +164,7 @@ function CompanyObjects({ orgId, name, categories }: { orgId: string; name: stri
       )}
       <p className="billing-muted">保存时要填原因；每次改动都留记录。不足一个单元向上取整，最少 1 单元。地块在同一张表里核定，类别由平台选“种菜”或“种果树”。</p>
       {saving && <SaveObjectDialog orgId={orgId} unit={saving} draft={draftFor(saving)} categories={categories} keys={keys.current}
-        onClose={() => setSaving(null)} onUncertain={reload} onSaved={() => { setSaving(null); reload() }} />}
+        onClose={() => setSaving(null)} onUncertain={reload} onSaved={() => { justSaved.current = saving.unit_id; setSaving(null); reload() }} />}
     </div>
   )
 }

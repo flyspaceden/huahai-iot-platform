@@ -456,11 +456,13 @@ function createDemoMembership() {
       const list = objects[org], kind = categories.find(row => row.category_code === payload.category_code)
       if (!list || !kind) throw fail('BILLING_REQUEST_INVALID', 422)
       const prior = list.find(row => row.object_id === id)
+      const unitName = units[org]?.find(row => row.unit_id === id)?.name
+      if (!unitName) throw fail('BILLING_NOT_FOUND', 404)
       if ((prior?.version ?? 0) !== payload.expected_version) throw fail('BILLING_CONFLICT', 409)
       const per = { SQM: 1, MU: 2000 / 3, HA: 10000 } as const
       const x = Number(payload.area_value) * per[payload.area_unit as 'MU'] / per[kind.unit_measure] / Number(kind.unit_size)
       const next: BillingObject = {
-        object_id: id, display_name: String(payload.display_name), category_code: kind.category_code, area_value: String(payload.area_value),
+        object_id: id, display_name: unitName, category_code: kind.category_code, area_value: String(payload.area_value),
         area_unit: payload.area_unit as 'MU', units: Math.max(1, Math.ceil(Math.round(x * 1e6) / 1e6)), status: payload.retired ? 'RETIRED' : 'VERIFIED',
         version: (prior?.version ?? 0) + 1, verified_at: new Date().toISOString(),
       }

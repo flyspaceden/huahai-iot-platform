@@ -138,7 +138,8 @@ function CategoryDialog({ item, costCap, keys, onClose, onSaved, onUncertain }: 
   const [measure, setMeasure] = useState<CategoryMeasure>(item.unit_measure)
   const [price, setPrice] = useState(fenToYuanInput(item.monthly_price_fen))
   const [multiplier, setMultiplier] = useState(item.multiplier)
-  const [weekly, setWeekly] = useState('')
+  // 预填现值：不动它就原样带回，不会被自动值悄悄改掉；清空才让收费服务按月价自动算
+  const [weekly, setWeekly] = useState(String(Number(item.weekly_points_per_unit)))
   const [enabled, setEnabled] = useState(item.enabled)
   const [scope, setScope] = useState<'new' | 'now'>('new')
   const [busy, setBusy] = useState(false)
@@ -181,7 +182,7 @@ function CategoryDialog({ item, costCap, keys, onClose, onSaved, onUncertain }: 
       </div>
       <NumberField label="月价 / 单元" required unit="元" value={price} onChange={event => edit(setPrice)(event.target.value)} />
       <NumberField label="倍率" required value={multiplier} hint="同样的调用，倍率越高用掉的额度越多。" onChange={event => edit(setMultiplier)(event.target.value)} />
-      <NumberField label="每周额度 / 单元" unit="点" value={weekly} placeholder={`现在 ${pointsText(item.weekly_points_per_unit)}`}
+      <NumberField label="每周额度 / 单元" unit="点" value={weekly} placeholder="留空则自动算"
         hint={`留空则自动算：月价 × 成本上限比例 × 12 ÷ 52${auto != null ? `，按现在填的月价是 ${pointsText(auto)}` : ''}。`}
         onChange={event => edit(setWeekly)(event.target.value)} />
       <Switch label="启用" checked={enabled} onChange={edit(setEnabled)} />

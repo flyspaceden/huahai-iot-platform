@@ -5,7 +5,7 @@
 //   GET /billing/promotions · PUT …/{code}        {name, discount_ratio, threshold_units?, starts_at?, ends_at?, enabled, expected_version}
 //   GET /billing/tenants                          {items:[公司行]}（收费服务还不认识的公司也在，状态 NONE）
 //   GET /billing/tenants/{org}/objects            {items:[生产单元 + suggested_category + billing], unmatched:[计费对象]}
-//   PUT /billing/tenants/{org}/objects/{unit}     {display_name, category_code, area_value, area_unit, retired?, reason, expected_version}
+//   PUT /billing/tenants/{org}/objects/{unit}     {category_code, area_value, area_unit, retired?, reason, expected_version}
 //   GET /billing/tenants/{org}                    公司行 + {entitlements, orders, grants}
 //   POST /billing/tenants/{org}/quote             {kind, cycle?, object_ids?, addon_ratio?} → 报价
 //   POST /billing/tenants/{org}/orders            报价请求 + {confirm?}（confirm=true：平台代办，建完立刻按应付确认）→ 订单
@@ -105,8 +105,8 @@ export interface CompanyUnit {
   billing: BillingObject | null
 }
 export interface ObjectsData { items: CompanyUnit[]; unmatched: BillingObject[] }
+/** 名称不传：8081 一律取农事库里这个单元的名字。 */
 export interface ObjectPayload {
-  display_name: string
   category_code: string
   area_value: string
   area_unit: AreaUnit

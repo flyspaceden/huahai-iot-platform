@@ -79,7 +79,9 @@ it('changing a category monthly price to 12.5 元 sends 1250 分 with the versio
   fireEvent.click(within(row).getByRole('button', { name: '改种菜' }))
   const dialog = await screen.findByRole('dialog', { name: '改计费类别 · 种菜' })
   fireEvent.change(within(dialog).getByLabelText(/月价/), { target: { value: '12.5' } })
-  // 每周额度留空 → 自动算，额度会变，所以要选生效方式（默认只对新购和续费）
+  // 每周额度预填现值；清空 → 收费服务自动算，额度会变，所以要选生效方式（默认只对新购和续费）
+  expect(within(dialog).getByLabelText(/每周额度/)).toHaveValue('27.6923')
+  fireEvent.change(within(dialog).getByLabelText(/每周额度/), { target: { value: '' } })
   expect(within(dialog).getByRole('radio', { name: '只对新购和续费生效' })).toHaveAttribute('aria-checked', 'true')
   fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
@@ -128,7 +130,43 @@ it('verifying an object sends category, area, unit and reason; 409 shows the ref
   const [path, method, payload] = write.mock.calls[0]
   expect(path).toBe(`/billing/tenants/${ORG}/objects/u3`)
   expect(method).toBe('PUT')
-  expect(payload).toEqual({ display_name: '3 号池', category_code: 'KOI', area_value: '80', area_unit: 'SQM', reason: '现场量过', expected_version: 0 })
+  expect(payload).toEqual({ category_code: 'KOI', area_value: '80', area_unit: 'SQM', reason: '现场量过', expected_version: 0 })
+})
+
+it('editing only the name of a category with a manual weekly value keeps that value and touches no member', async () => {
+  const { read, write } = serve()
+  const fallback = read.getMockImplementation()!
+  read.mockImplementation(async (path: string) => path === '/billing/categories'
+    ? { items: [{ ...CATEGORIES[1], weekly_points_per_unit: '50.0000' }] } : fallback(path))
+  await openTab('价格与参数')
+  const row = (await screen.findByRole('cell', { name: '种菜' })).closest('tr') as HTMLElement
+  fireEvent.click(within(row).getByRole('button', { name: '改种菜' }))
+  const dialog = await screen.findByRole('dialog', { name: '改计费类别 · 种菜' })
+  fireEvent.change(within(dialog).getByLabelText(/类别名称/), { target: { value: '蔬菜' } })
+  expect(within(dialog).queryByRole('radio', { name: '立即对所有会员生效' })).not.toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+  const payload = write.mock.calls[0][2]
+  expect(payload).toMatchObject({ name: '蔬菜', weekly_points_per_unit: '50', monthly_price_fen: 600 })
+  expect(payload).not.toHaveProperty('apply_now')
+})
+
+it('saving one object keeps unsaved edits in other rows', async () => {
+  const { read, write } = serve()
+  await openTab('面积核定')
+  fireEvent.change(await screen.findByLabelText('公司'), { target: { value: ORG } })
+  await screen.findByRole('cell', { name: '3 号池' })
+  fireEvent.change(screen.getByLabelText('1 号池的核定面积'), { target: { value: '200' } })
+  fireEvent.change(screen.getByLabelText('3 号池的核定面积'), { target: { value: '80' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存3 号池' }))
+  const dialog = await screen.findByRole('dialog', { name: '保存核定 · 3 号池' })
+  fireEvent.change(within(dialog).getByLabelText(/原因/), { target: { value: '现场量过' } })
+  const reads = read.mock.calls.filter(([path]) => path === `/billing/tenants/${ORG}/objects`).length
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(read.mock.calls.filter(([path]) => path === `/billing/tenants/${ORG}/objects`).length).toBe(reads + 1))
+  expect(write).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(screen.getByLabelText('3 号池的核定面积')).toHaveValue(''))
+  expect(screen.getByLabelText('1 号池的核定面积')).toHaveValue('200')
 })
 
 it('公司会员: tip bar, no 点 column; confirming with a changed amount needs a reason', async () => {
