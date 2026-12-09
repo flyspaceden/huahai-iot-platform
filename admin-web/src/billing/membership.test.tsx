@@ -134,6 +134,22 @@ it('verifying an object sends category, area, unit and reason; 409 shows the ref
   expect(payload).toEqual({ category_code: 'KOI', area_value: '80', area_unit: 'SQM', reason: '现场量过', expected_version: 0 })
 })
 
+it('an enabled category cannot be saved with 0 weekly points (entered, or auto from a 0 元 price)', async () => {
+  const { write } = serve()
+  await openTab('价格与参数')
+  const row = (await screen.findByRole('cell', { name: '种菜' })).closest('tr') as HTMLElement
+  fireEvent.click(within(row).getByRole('button', { name: '改种菜' }))
+  const dialog = await screen.findByRole('dialog', { name: '改计费类别 · 种菜' })
+  fireEvent.change(within(dialog).getByLabelText(/每周额度/), { target: { value: '0' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+  expect(await within(dialog).findByText('每周额度不能为 0')).toBeInTheDocument()
+  fireEvent.change(within(dialog).getByLabelText(/每周额度/), { target: { value: '' } })
+  fireEvent.change(within(dialog).getByLabelText(/月价/), { target: { value: '0' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
+  expect(await within(dialog).findByText('每周额度不能为 0')).toBeInTheDocument()
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('editing only the name of a category with a manual weekly value keeps that value and touches no member', async () => {
   const { read, write } = serve()
   const fallback = read.getMockImplementation()!

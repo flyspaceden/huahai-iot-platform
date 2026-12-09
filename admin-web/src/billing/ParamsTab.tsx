@@ -160,6 +160,8 @@ function CategoryDialog({ item, costCap, keys, onClose, onSaved, onUncertain }: 
     if (fen == null || fen > 100_000_000) { setError('月价要填 0 到 1,000,000 元之间的金额，最多 2 位小数。'); return }
     if (!MULTIPLIER_RE.test(m) || Number(m) < 0.001) { setError('倍率要填 0.001 到 99999.999 之间的数字，最多 3 位小数。'); return }
     if (w && !DECIMAL4_RE.test(w)) { setError('每周额度要填数字，最多 4 位小数；留空则自动算。'); return }
+    // 启用的类别每周额度为 0 时，开通了也一点都用不了（月价 0 元时自动算出来也是 0）
+    if (enabled && (w ? Number(w) === 0 : fen === 0 || auto === 0)) { setError('每周额度不能为 0'); return }
     const payload: CategoryPayload = {
       name: name.trim(), unit_size: s, unit_measure: measure, monthly_price_fen: fen, multiplier: m,
       ...(w ? { weekly_points_per_unit: w } : {}), enabled, ...(needScope ? { apply_now: scope === 'now' } : {}), expected_version: item.version,
