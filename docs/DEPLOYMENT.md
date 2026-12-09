@@ -3846,7 +3846,7 @@ pgdb huahai_iot < sql/baseline/next/rollback/102_koi_monthly_reports_down.sql
 - 水质曲线和统计取的是**这口池现在绑定的那一路探头**；月中换过探头的池，换之前那一路的读数不进本月报告。
 - 氨氮、亚硝酸盐、余氯在快照和 PDF 里保留 3 位小数（计划约定 B 写的是 2 位），预警读数同样按指标取位。
 
-## 20. AI 用量计量（收费系统第一期，迁移 110–112，2026-12-08，未上线）
+## 20. AI 用量计量（收费系统第一期，迁移 110–112，2026-12-09 已上线）
 
 平台上每一次大模型调用（拍照识别、质量报告解读、锦鲤每日摘要、锦鲤品相评分、AI 分析报告、塘口地图、传感器说明书识别；检测报告识别的代码也已接好）
 都向一个只听本机的收费服务（单元 `huahai-billing`，端口 **8096**）报一次“放行”和一次“用量”，收费服务按登记的模型单价算出成本存库；
@@ -3863,7 +3863,7 @@ pgdb huahai_iot < sql/baseline/next/rollback/102_koi_monthly_reports_down.sql
 | 单元 / 环境文件示例 | `deploy/billing/huahai-billing.service.example` / `deploy/billing/billing.env.example` |
 | 系统用户 / 配置目录 | `huahai-billing` / `/etc/huahai-billing`（0700）：`billing.env`、`postgres.dsn`、`postgres.password` |
 | 数据库角色 | 迁移建 `huahai_billing_service`（NOLOGIN，只有 billing 区 USAGE 和 8 个接口函数的 EXECUTE，没有表权限）；登录账号 `huahai_billing_login` 由 20.5 单独建 |
-| 调用方令牌 | `/etc/huahai-iot-admin/billing-meter.token`（农事各进程）、`/etc/huahai-iot-admin/billing-admin.token`（8081）、`/etc/huahai-sensor-config/billing-meter.token`（说明书识别） |
+| 调用方令牌 | `/etc/huahai-iot-admin/billing-meter.token`（农事各进程）、`/etc/huahai-iot-admin/billing-admin.token`（8081）、`/var/lib/huahai-sensor-config/document/billing-meter.token`（说明书识别） |
 | 本地留存目录 | 农事各进程 `/var/lib/huahai-iot-admin/billing-spool`；说明书识别 `/var/lib/huahai-document-worker/billing-spool` |
 | nginx | `deploy/nginx-admin-route-map.conf.example` 里 `billing/` 开头的 6 条（`$huahai_admin_route_allowed`） |
 
@@ -4005,7 +4005,7 @@ METER 令牌不能调管理接口（返回 403）；ADMIN 令牌只能调管理�
 |---|---|---|---|
 | `iot-farm` | `METER` | `/etc/huahai-iot-admin/billing-meter.token` | `huahai-iot-admin` |
 | `iot-admin-api` | `ADMIN` | `/etc/huahai-iot-admin/billing-admin.token` | `huahai-iot-admin` |
-| `iot-document-worker` | `METER` | `/etc/huahai-sensor-config/billing-meter.token` | 说明书识别进程的用户（`huahai-document-worker`） |
+| `iot-document-worker` | `METER` | `/var/lib/huahai-sensor-config/document/billing-meter.token` | 说明书识别进程的用户（`huahai-document-worker`） |
 
 ```bash
 reg() {   # 用法：reg <调用方> <METER|ADMIN> <令牌文件> <文件属主>
@@ -4019,7 +4019,7 @@ SQL
 }
 reg iot-farm            METER /etc/huahai-iot-admin/billing-meter.token     huahai-iot-admin
 reg iot-admin-api       ADMIN /etc/huahai-iot-admin/billing-admin.token     huahai-iot-admin
-reg iot-document-worker METER /etc/huahai-sensor-config/billing-meter.token huahai-document-worker
+reg iot-document-worker METER /var/lib/huahai-sensor-config/document/billing-meter.token huahai-document-worker
 pgdb huahai_iot -Atc "SELECT caller_code, system_code, scope, enabled FROM billing.callers ORDER BY 1"   # 三行，都是 IOT、enabled=t
 ```
 
@@ -4104,11 +4104,11 @@ printf 'header = "Authorization: Bearer %s"\n' "$(cat /etc/huahai-iot-admin/bill
    然后 `systemctl restart huahai-iot-admin`，`curl -s -o /dev/null -w '%{http_code}\n' 127.0.0.1:8081/healthz` 应为 200。
    **不是 200 就立即恢复**：`cp -p /etc/huahai-iot-admin/admin.env.bak /etc/huahai-iot-admin/admin.env && systemctl restart huahai-iot-admin`，再看 healthz，之后查 `journalctl -u huahai-iot-admin -n 50 --no-pager`。
 
-3. **说明书识别**：`/etc/huahai-sensor-config/document-worker.env`（示例 `deploy/sensor-config/document-worker.env.example`）加三行：
+3. **说明书识别**（**2026-12-09 上线时没有做这一步，见下面的说明**）：`/etc/huahai-sensor-config/document-worker.env`（示例 `deploy/sensor-config/document-worker.env.example`）加三行：
 
    ```bash
    HUAI_BILLING_URL=http://127.0.0.1:8096
-   HUAI_BILLING_TOKEN_FILE=/etc/huahai-sensor-config/billing-meter.token
+   HUAI_BILLING_TOKEN_FILE=/var/lib/huahai-sensor-config/document/billing-meter.token
    HUAI_BILLING_SPOOL_DIR=/var/lib/huahai-document-worker/billing-spool
    ```
 
@@ -4119,6 +4119,10 @@ printf 'header = "Authorization: Bearer %s"\n' "$(cat /etc/huahai-iot-admin/bill
    printf '[Service]\nStateDirectory=huahai-document-worker\nStateDirectoryMode=0700\n' > /etc/systemd/system/huahai-document-worker.service.d/billing-spool.conf
    systemctl daemon-reload && systemctl restart huahai-document-worker
    ```
+
+   **线上现状（2026-12-09）**：`huahai-document-worker` 的工作目录是 `/opt/huahai-iot-platform`（旧代码，不归发布脚本管，里面没有 `huahai_billing`），
+   所以上线时没有给它加变量，说明书识别暂时不计量。它的令牌已经登记，放在该进程存放其他凭据的目录 `/var/lib/huahai-sensor-config/document/`
+   （`/etc/huahai-sensor-config` 属 root、0700，这个进程读不到，令牌不能放那里）。示例文件 `deploy/sensor-config/document-worker.env.example` 里令牌那一行的路径以本节为准（示例文件下次改 `deploy/` 时一并更正）。等这个进程换到含收费代码的版本后再做本步。
 
 **检测报告出口本期不动**：线上跑的是旧代码、没有真实调用，不给它加变量、不建令牌。
 
