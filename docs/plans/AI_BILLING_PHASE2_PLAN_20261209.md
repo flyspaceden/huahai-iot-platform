@@ -552,4 +552,56 @@
 
 ## 验证记录
 
-（Task 15 填写）
+### Task 15（2026-12-09，分支 `claude/billing-phase2`，基线 818bb4a，被验证的提交 9f0ba26 + 本任务）
+
+**测试库**：全部在本机 Docker 里跑，没碰任何服务器。共用库 t12 没动：从它 `pg_dumpall` 复制出三个一次性容器——分支用一个、基线用一个、
+走查用一个，用完都删了；跑分支时临时把本工作区 `.local/farm-dev` 的 DSN 指到副本，跑完改回。基线 818bb4a 在临时 `git worktree` 里跑。
+
+**Step 1**：`tests/billing/test_billing_end_to_end_postgres.py` 新增 `test_phase2_enforce_end_to_end`，通过。这个用例要换总开关，还会留下订单和权益，
+所以不碰共用测试库，在同一个本地实例里临时建一个空库（只装 110、113–115），用完连库删掉。（第一版直接提交进共用库，同库再跑时
+113/114/115 里 4 个按全表计数的用例会失败，所以改成这样。）经过的步骤：只记账档下没开通的塘照常调用 → 换真拦截后经
+`metered_transport` 抛 `BillingDenied(NOT_ENTITLED, [该塘])`，假模型调用次数不变，`check` 也回 `allowed=false` → 核定两口塘，只给一口
+建年付单并确认 → 同一调用编号重来放行，`tenant_quota` 是 `ENFORCE / ACTIVE`、`entitled_object_ids` 只有这一口、`percent > 0`，库里已用点数
+等于这次的成本 × 100；没买的那口仍被拒 → 停掉收费服务：`check` 回 `allowed=true, reachable=false`，调用照常完成，用量进本地留存（1 个文件）
+→ 在同一端口重启、断路期拨过去后 `flush()` 补报 1 笔，已用点数只加一次；把同一份留存放回去再 `flush()`，服务端认出是同一调用，点数不变。
+`pytest tests/billing -q` 在同一个库上连跑两遍都是 112 passed。
+
+**Step 2**（Python 失败集合与基线逐条比对；Python 两条全量命令都加了 `--continue-on-collection-errors`，否则第一个收集错误就中止，
+基线一样）：
+
+| 命令 | 分支 | 基线 818bb4a | 结论 |
+|---|---|---|---|
+| `pytest tests/billing -q` | 112 passed | — | 通过 |
+| `pytest tests --ignore=tests/farm -q -p no:cacheprovider` | 3606 passed / 17 failed / 9 收集错误 | 3552 passed / 17 failed / 9 收集错误 | 失败集合完全相同，没有新增（9 个收集错误是缺 numpy 和 `scripts` 模块的环境问题；17 条含 known_failures.txt 里的、`test_farm_deployment_assets.py` 的 2 条、`test_deploy_assets.py`） |
+| `pytest tests/farm -q` | 4375 passed / 109 failed / 82 errors | 4350 passed / 104 failed / 82 errors | 基线有的失败分支都有；多出的 5 条都是本期新增的用例，见下 |
+| `admin-web: npm run typecheck` | 0 错误 | 0 错误 | 通过 |
+| `admin-web: npm test` | 2944 passed / 8 failed | 2923 passed / 11 failed | 分支的 8 条（`CommandScreen.aeration` 3 条、`ScreenDisabledEntries` 5 条）基线都有；两个文件单独跑时分支、基线都是同样 5 条失败，aeration 那 3 条只在整套高负载时超时 |
+| `admin-web: npm run build:api` | 通过 | — | `npm run build` 本身要求先设 `VITE_ADMIN_MODE`（`validate-mode.mjs`），所以按 CI 用 `build:api` |
+| `ruff check src tests` | 全库 2623 条（历史遗留） | — | 只看本期改动的 45 个 Python 文件：分支 176 条、基线同文件 175 条，新增 1 条：`tests/billing/test_billing_deploy_assets.py:54` E501（Task 14 引入，行长 112） |
+
+`tests/farm` 多出的 5 条：`test_ai_report_096_postgres.py::test_116_picked_any_matches_096_picked_when_switch_on`、
+`test_ai_report_company_postgres.py` 的两条 switch_off 用例（`farm.company_ai_reports_for_units` 不存在：t12 副本没执行 116）、
+`test_kb_recognition_worker_postgres.py` 的 `test_kb_denied_no_fallback` / `test_kb_denied_during_call_does_not_fall_back`
+（`farm.kb_recognition_claim` 不存在：整套跑时前面的用例改过库，同文件基线就有 16 条同样原因的失败）。在一个干净副本上补执行 116 后，
+这三个文件单独跑 **42 passed**，所以都是测试库环境问题，不是代码问题。简报里提到的 `test_koi_summary.py` 两条，这次分支和基线整套跑都通过了。
+`test_effective_permissions.py` 的 9 条端口断言、`test_farm_deployment_assets.py` 2 条：基线同样失败。
+
+**Step 3 本机走查**（只用本机地址；没有起完整的 8081 + 登录，原因：公司侧“AI 会员”页和拍照识别在演示模式下不可用（页面写着“请使用在线管理模式”），
+而在线模式要本地后台账号、会话和农事库登录，不在合理范围内。所以分两半做，两半都不是“在线模式下同一个浏览器里点完全程”）：
+
+1. **公司侧 + 402：真接口，没有浏览器。** 真农事接口（`create_farm_app`，TestClient 走真实 HTTP，运行账号连本地副本库）+ 本机端口上的真收费服务
+   （临时库）+ 8081 同款的管理令牌客户端 `AiGate`。一家新公司，两个基地各两口塘，用公司最高权限账号操作：
+   公司页初始 `NONE`、无百分比 → 平台核定东平 1 号塘（1 亩，1 单元）、2 号塘（2 亩，2 单元），公司页对象列表里这两口是“已核定”
+   → 公司报价年付：原价 30000 分（3 单元 × 1000 分 × 10 个月）、无优惠 → 公司提交申请，`PENDING`、`created_by_kind=COMPANY` → 平台确认到账
+   （连点两次）→ `ACTIVE`、实收 30000 分、管到一年后 → 公司页 `ACTIVE`、还剩 366 天、百分比 0%、已开通 2 → 换真拦截：
+   在未开通的西平 1 号塘提交拍照识别，回 **402 `AI_NOT_ENTITLED`“这口塘还没开通 AI 会员”**；在已开通的东平 1 号塘提交，201 `QUEUED`
+   → 停掉收费服务：未开通的塘提交也是 201（故障即放行），公司页 `unavailable=true`。百分比大于 0 的显示由 Step 1 覆盖。
+2. **平台侧页面：演示数据，用浏览器点。** `VITE_ADMIN_MODE=api VITE_FARM_LOCAL_TEST=true` 起开发服务，打开本机样张
+   `access-local.html?mock=1&view=billing`（平台“AI 用量与成本”页，用内存演示数据）：面积核定选“示例锦鲤公司”，3 号池填 120 平方米 → 弹窗显示
+   “养锦鲤 · 120 平方米 · 2 个单元”，必须填原因，保存后变“已核定”；公司会员页“确认到账”DEMO000001（年付、2 个对象、14700 元，实收默认等于应付），
+   提示“已确认到账，实收 14,700.00 元”，待确认的申请消失；价格与参数页总开关从“只记账”换“真拦截”，弹窗列出过去 7 天会被拦的公司和次数并要求填原因，
+   确认后显示“现在是‘真拦截’”。演示数据的小问题（只影响演示）：确认到账和核定以后，公司会员列表里的状态和“已开通 / 已核定”数没有跟着变（还是“未开通 0 / 0”）。
+
+**需要裁定 / 注意**：
+- Task 14 引入了 1 条 ruff E501（`tests/billing/test_billing_deploy_assets.py:54`），本任务没改别人的文件。
+- 共用测试库 t12 没有执行 116；需要 116 的用例在 t12 上会失败，要先在测试库补执行 116 或者重建库。
