@@ -1,7 +1,7 @@
-"""收费服务的数据库访问：只调 billing 区授权给服务角色的函数（迁移 110）。
+"""收费服务的数据库访问：只调 billing 区授权给服务角色的函数（迁移 110、113–115）。
 
 每次调用新开连接、READ COMMITTED、每个语句前 5 秒超时、成功后提交。
-函数抛的 HUAI_REASON:<CODE> 映射成 401 / 403 / 422；其余任何异常一律 503，不透出内部信息。
+函数抛的 HUAI_REASON:<CODE> 映射成 401 / 403 / 404 / 409 / 422；其余任何异常一律 503，不透出内部信息。
 """
 
 from __future__ import annotations
@@ -20,6 +20,9 @@ _REASONS = {
     "BILLING_UNAUTHORIZED": 401,
     "BILLING_SCOPE_FORBIDDEN": 403,
     "BILLING_REQUEST_INVALID": 422,
+    "BILLING_NOT_FOUND": 404,
+    "BILLING_CONFLICT": 409,
+    "BILLING_NOT_VERIFIED": 409,
 }
 _REASON_PATTERN = re.compile(r"HUAI_REASON:(BILLING_[A-Z_]+)")
 _CONTRACT = (
@@ -31,6 +34,27 @@ _CONTRACT = (
     "billing.admin_feature_save(text, text, text, jsonb)",
     "billing.admin_usage_summary(text, jsonb)",
     "billing.admin_usage_records(text, jsonb)",
+    # 第二期（113–115）
+    "billing.check(text, jsonb)",
+    "billing.tenant_quota(text, text)",
+    "billing.admin_settings(text)",
+    "billing.admin_setting_save(text, text, jsonb)",
+    "billing.admin_categories(text)",
+    "billing.admin_category_save(text, text, jsonb)",
+    "billing.admin_promotions(text)",
+    "billing.admin_promotion_save(text, text, jsonb)",
+    "billing.admin_objects(text, text)",
+    "billing.admin_object_save(text, text, text, jsonb)",
+    "billing.admin_quote(text, text, jsonb)",
+    "billing.admin_order_create(text, text, jsonb)",
+    "billing.admin_orders(text, jsonb)",
+    "billing.admin_order_confirm(text, text, jsonb)",
+    "billing.admin_order_cancel(text, text, jsonb)",
+    "billing.admin_order_refund(text, text, jsonb)",
+    "billing.admin_grant(text, jsonb)",
+    "billing.admin_tenants(text)",
+    "billing.admin_tenant(text, text)",
+    "billing.admin_watchlist(text, jsonb)",
 )
 
 
@@ -76,8 +100,72 @@ class PostgresBillingStore:
     def usage_records(self, token_sha256: str, filter: dict) -> dict:
         return self._call("billing.admin_usage_records(%s, %s)", token_sha256, Jsonb(filter))
 
+    # ---- 第二期：开通与额度（113–115）----
+
+    def check(self, token_sha256: str, request: dict) -> dict:
+        return self._call("billing.check(%s, %s)", token_sha256, Jsonb(request))
+
+    def tenant_quota(self, token_sha256: str, tenant_id: str) -> dict:
+        return self._call("billing.tenant_quota(%s, %s)", token_sha256, tenant_id)
+
+    def settings(self, token_sha256: str) -> dict:
+        return self._call("billing.admin_settings(%s)", token_sha256)
+
+    def setting_save(self, token_sha256: str, key: str, request: dict) -> dict:
+        return self._call("billing.admin_setting_save(%s, %s, %s)", token_sha256, key, Jsonb(request))
+
+    def categories(self, token_sha256: str) -> dict:
+        return self._call("billing.admin_categories(%s)", token_sha256)
+
+    def category_save(self, token_sha256: str, code: str, request: dict) -> dict:
+        return self._call("billing.admin_category_save(%s, %s, %s)", token_sha256, code, Jsonb(request))
+
+    def promotions(self, token_sha256: str) -> dict:
+        return self._call("billing.admin_promotions(%s)", token_sha256)
+
+    def promotion_save(self, token_sha256: str, code: str, request: dict) -> dict:
+        return self._call("billing.admin_promotion_save(%s, %s, %s)", token_sha256, code, Jsonb(request))
+
+    def objects(self, token_sha256: str, tenant_id: str) -> dict:
+        return self._call("billing.admin_objects(%s, %s)", token_sha256, tenant_id)
+
+    def object_save(self, token_sha256: str, tenant_id: str, object_id: str, request: dict) -> dict:
+        return self._call(
+            "billing.admin_object_save(%s, %s, %s, %s)", token_sha256, tenant_id, object_id, Jsonb(request)
+        )
+
+    def quote(self, token_sha256: str, tenant_id: str, request: dict) -> dict:
+        return self._call("billing.admin_quote(%s, %s, %s)", token_sha256, tenant_id, Jsonb(request))
+
+    def order_create(self, token_sha256: str, tenant_id: str, request: dict) -> dict:
+        return self._call("billing.admin_order_create(%s, %s, %s)", token_sha256, tenant_id, Jsonb(request))
+
+    def orders(self, token_sha256: str, filter: dict) -> dict:
+        return self._call("billing.admin_orders(%s, %s)", token_sha256, Jsonb(filter))
+
+    def order_confirm(self, token_sha256: str, order_id: str, request: dict) -> dict:
+        return self._call("billing.admin_order_confirm(%s, %s, %s)", token_sha256, order_id, Jsonb(request))
+
+    def order_cancel(self, token_sha256: str, order_id: str, request: dict) -> dict:
+        return self._call("billing.admin_order_cancel(%s, %s, %s)", token_sha256, order_id, Jsonb(request))
+
+    def order_refund(self, token_sha256: str, order_id: str, request: dict) -> dict:
+        return self._call("billing.admin_order_refund(%s, %s, %s)", token_sha256, order_id, Jsonb(request))
+
+    def grant(self, token_sha256: str, request: dict) -> dict:
+        return self._call("billing.admin_grant(%s, %s)", token_sha256, Jsonb(request))
+
+    def tenants(self, token_sha256: str) -> dict:
+        return self._call("billing.admin_tenants(%s)", token_sha256)
+
+    def tenant(self, token_sha256: str, tenant_id: str) -> dict:
+        return self._call("billing.admin_tenant(%s, %s)", token_sha256, tenant_id)
+
+    def watchlist(self, token_sha256: str, filter: dict) -> dict:
+        return self._call("billing.admin_watchlist(%s, %s)", token_sha256, Jsonb(filter))
+
     def check_contract(self) -> None:
-        """启动自检：8 个函数都在、当前身份都能执行；否则进程不起。"""
+        """启动自检：_CONTRACT 里的函数都在、当前身份都能执行；否则进程不起。"""
         try:
             with closing(self._open()) as connection:
                 ok = connection.execute(

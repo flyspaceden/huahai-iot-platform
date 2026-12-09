@@ -62,6 +62,18 @@ class FakeStore:
         self.calls.append(("usage_records", sha, filter))
         return {"items": [], "next_before": None}
 
+    def check(self, sha, request):
+        self.calls.append(("check", sha, request))
+        return {"allowed": True, "mode": "METER_ONLY", "reason": None, "denied_objects": []}
+
+    def tenant_quota(self, sha, tenant_id):
+        self.calls.append(("tenant_quota", sha, tenant_id))
+        return {"mode": "METER_ONLY", "status": "NONE", "percent": None}
+
+    def order_confirm(self, sha, order_id, request):
+        self.calls.append(("order_confirm", sha, order_id, request))
+        raise StoreError(409, "BILLING_CONFLICT")
+
 
 def client(store):
     return TestClient(create_billing_app(store=store))
@@ -160,6 +172,47 @@ def test_usage_summary_rejects_range_over_92_days():
         ("usage_summary", SHA, {"from": "2026-01-01", "to": "2026-04-02", "feature": "KB_RECOGNITION"}),
         ("usage_records", SHA, {"from": "2026-01-01", "to": "2026-01-02", "limit": 50}),
     ]
+
+
+def test_check_forwards_only_sent_fields():
+    store = FakeStore()
+    body = {"system": "IOT", "feature": "KB_RECOGNITION", "tenant_id": "org-1", "object_ids": ["p1"]}
+    r = client(store).post("/v1/check", json=body, headers=AUTH)
+    assert r.status_code == 200 and r.json()["denied_objects"] == []
+    r = client(store).post("/v1/check", json={"system": "IOT", "feature": "KB_RECOGNITION"}, headers=AUTH)
+    assert r.status_code == 200
+    assert store.calls == [
+        ("check", SHA, body),
+        ("check", SHA, {"system": "IOT", "feature": "KB_RECOGNITION"}),
+    ]
+
+
+def test_tenant_quota_forwards_path_and_rejects_bad_id():
+    store = FakeStore()
+    c = client(store)
+    r = c.get("/v1/tenants/org-1/quota", headers=AUTH)
+    assert r.status_code == 200 and r.json()["status"] == "NONE"
+    r = c.get("/v1/tenants/org.1/quota", headers=AUTH)
+    assert r.status_code == 422 and r.json() == {"error": {"code": "BILLING_REQUEST_INVALID"}}
+    assert store.calls == [("tenant_quota", SHA, "org-1")]
+
+
+def test_order_confirm_maps_conflict_to_409():
+    store = FakeStore()
+    c = client(store)
+    order_id = "0b6f4f3e-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
+    body = {"paid_fen": 26000, "actor": "admin:1"}
+    r = c.post(f"/v1/admin/orders/{order_id}/confirm", json=body, headers=AUTH)
+    assert r.status_code == 409 and r.json() == {"error": {"code": "BILLING_CONFLICT"}}
+    # 订单号不是 UUID、金额不是整数 → 422，不碰 store
+    assert c.post("/v1/admin/orders/not-a-uuid/confirm", json=body, headers=AUTH).status_code == 422
+    assert (
+        c.post(
+            f"/v1/admin/orders/{order_id}/confirm", json={**body, "paid_fen": 1.5}, headers=AUTH
+        ).status_code
+        == 422
+    )
+    assert store.calls == [("order_confirm", SHA, order_id, body)]
 
 
 def test_health_needs_no_token():

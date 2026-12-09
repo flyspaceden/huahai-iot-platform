@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 """收费服务 store 对真库：数据真的提交进本地测试库（用量表只追加，所以每个用例的编号带随机后缀）。
 
 前提：本地专用测试库（scripts/dev/live_test_db.sh up，写好 .local/farm-dev/owner-dsn）。
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import psycopg
 import pytest
-from billing_pg import MIGRATION, ROOT
+from billing_pg import MIGRATION, ROOT, apply, billing_db, register  # noqa: F401  （billing_db 是夹具）
 
 from huahai_billing.store import PostgresBillingStore, StoreError
 
@@ -109,8 +110,94 @@ def test_unreachable_database_is_503():
     assert "secret" not in str(caught.value)
 
 
-def test_check_contract_passes(tokens):
-    PostgresBillingStore(service_connection).check_contract()
+class _Savepoint:
+    """把夹具里那一个事务当成 store 的“新连接”：每次打开开一个保存点并切到服务角色，
+    commit 释放保存点（数据留在外层事务里，用例结束整体回滚），没提交就关闭则回到保存点。
+    这样第二期的迁移和订单、权益都不会提交进共用的本地测试库。"""
+
+    def __init__(self, connection):
+        self._c = connection
+        self._done = False
+        connection.execute("SAVEPOINT store_call")
+        connection.execute("SET LOCAL ROLE huahai_billing_service")
+
+    isolation_level = property(lambda self: None, lambda self, value: None)
+
+    def execute(self, *args):
+        return self._c.execute(*args)
+
+    def commit(self):
+        self._c.execute("RELEASE SAVEPOINT store_call")
+        self._c.execute("RESET ROLE")
+        self._done = True
+
+    def rollback(self):
+        if not self._done:
+            self._c.execute("ROLLBACK TO SAVEPOINT store_call")
+            self._c.execute("RELEASE SAVEPOINT store_call")
+            self._done = True
+
+    def close(self):
+        self.rollback()
+
+
+@pytest.fixture
+def phase2(billing_db):
+    for path in (
+        "sql/baseline/next/113_billing_entitlement_tables.sql",
+        "sql/baseline/next/114_billing_membership.sql",
+        "sql/baseline/next/115_billing_enforcement.sql",
+    ):
+        apply(billing_db, path)
+    store = PostgresBillingStore(lambda: _Savepoint(billing_db))
+    return store, register(billing_db, "p2-admin", "ADMIN"), register(billing_db, "p2-meter", "METER")
+
+
+def test_phase2_open_confirm_quota(phase2):
+    store, admin, meter = phase2
+    item = store.object_save(
+        admin,
+        "org-1",
+        "pond-1",
+        {
+            "display_name": "一号塘",
+            "category_code": "FISH",
+            "area_value": "16",
+            "area_unit": "MU",
+            "reason": "现场核定",
+            "expected_version": 0,
+            "actor": "admin:1",
+        },
+    )
+    assert (item["units"], item["status"]) == (16, "VERIFIED")
+    order = store.order_create(
+        admin,
+        "org-1",
+        {
+            "kind": "OPEN",
+            "cycle": "MONTH",
+            "object_ids": ["pond-1"],
+            "command_id": "cmd-1",
+            "actor": "admin:1",
+            "actor_kind": "PLATFORM",
+        },
+    )
+    assert (order["status"], order["payable_fen"]) == ("PENDING", 16000)
+    # 记账令牌不能确认到账
+    with pytest.raises(StoreError) as caught:
+        store.order_confirm(meter, order["order_id"], {"actor": "admin:1"})
+    assert (caught.value.status, caught.value.code) == (403, "BILLING_SCOPE_FORBIDDEN")
+    assert store.order_confirm(admin, order["order_id"], {"actor": "admin:1"})["status"] == "ACTIVE"
+    quota = store.tenant_quota(meter, "org-1")
+    assert (quota["status"], quota["entitled_object_ids"]) == ("ACTIVE", ["pond-1"])
+    # 已有生效订单再建同样的单不冲突，但对象没核定 → 409
+    with pytest.raises(StoreError) as caught:
+        store.quote(admin, "org-1", {"kind": "OPEN", "cycle": "MONTH", "object_ids": ["pond-x"]})
+    assert (caught.value.status, caught.value.code) == (409, "BILLING_NOT_VERIFIED")
+
+
+def test_check_contract_passes(phase2):
+    phase2[0].check_contract()
     # 没有函数执行权限的身份（农事运行账号）起不来
     with pytest.raises(RuntimeError, match="BILLING_CONTRACT_REQUIRED"):
         PostgresBillingStore(
