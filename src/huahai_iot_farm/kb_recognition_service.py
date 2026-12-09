@@ -27,6 +27,7 @@ from pydantic import Field
 from . import kb_recognition_knowledge as kb
 from . import koi_manual
 from . import models as m
+from .ai_gate import AiGate
 from .repository import FarmError, fail
 
 CREATE = "kb_recognition.create"
@@ -48,7 +49,15 @@ FALLBACK_MESSAGE = "第一次识别没有成功，正在换用备用模型再识
 CODE_MESSAGES = {
     "KB_RECOGNITION_PERMISSION_CHANGED": "发起人的识别权限已变化，未调用识别",
     "KB_RECOGNITION_INPUT_INVALID": "照片文件校验未通过，请重新上传后识别",
+    # 识别进程被 AI 会员拒绝（库里错误码须 KB_RECOGNITION_ 开头）
+    "KB_RECOGNITION_AI_NOT_ENTITLED": "还没开通 AI 会员",
+    "KB_RECOGNITION_AI_EXPIRED": "AI 会员已到期",
+    "KB_RECOGNITION_AI_QUOTA_EXHAUSTED": "本周 AI 额度已用完，周一 0 点重置",
 }
+# 只有 AI 会员被拒这三个码对外给 error_code，两端按代码判断（不认中文提示）；其他内部码一律回 null
+PUBLIC_ERROR_CODES = frozenset({
+    "KB_RECOGNITION_AI_NOT_ENTITLED", "KB_RECOGNITION_AI_EXPIRED", "KB_RECOGNITION_AI_QUOTA_EXHAUSTED",
+})
 STATE_MESSAGES = {
     "FAILED_BEFORE_ATTEMPT": "识别没有开始",
     "UNKNOWN": "识别结果未知",
@@ -265,6 +274,7 @@ def job_view(row: dict, *, actor, view: str, perms: frozenset[str], enabled: boo
         "state": state,
         "state_label": STATE_LABELS.get(state, ""),
         "message": _message(row, can_retry),
+        "error_code": row.get("error_code") if row.get("error_code") in PUBLIC_ERROR_CODES else None,
         "created_at": _seconds(row.get("created_at")),
         "finished_at": _seconds(row.get("finished_at")),
         "created_by": {"name": row.get("creator_name"), "is_me": str(row.get("created_by")) == str(actor)},
@@ -353,6 +363,21 @@ def _image_sizes(tx, asset_ids, service) -> list[dict]:
     return images
 
 
+def _ai_gate(service) -> AiGate:
+    return getattr(service, "ai_gate", None) or AiGate(None)
+
+
+def _unit_type(tx, unit_id):
+    """只为 AI 会员提示语分“塘 / 地块”；库函数已核过可见性，这里只取类型。"""
+    if not unit_id:
+        return None
+    row = tx.one(
+        "SELECT unit_type FROM farm.production_units WHERE organization_id=%s AND unit_id=%s",
+        (tx.org, unit_id),
+    )
+    return row["unit_type"] if row else None
+
+
 def create_job(tx, body: JobCreate, service) -> tuple[dict, bool]:
     settings, perms = _require_create(tx, service)
     note = body.note or ""
@@ -364,9 +389,10 @@ def create_job(tx, body: JobCreate, service) -> tuple[dict, bool]:
     # （非锦鲤公司发锦鲤，库函数 093 也会再查一次）
     if not species_allowed(body.species_key, koi_manual.is_koi(tx)):
         fail("KB_RECOGNITION_SPECIES_INVALID", DB_ERRORS["KB_RECOGNITION_SPECIES_INVALID"][0], 422)
+    unit = None
     if body.unit_id is not None:
         try:
-            tx.resource("unit", body.unit_id)
+            unit = tx.resource("unit", body.unit_id)
         except FarmError as error:
             # 塘不存在或看不到一律 404（小程序把公司接口的 403 当成授权失效）
             if error.status in {403, 404}:
@@ -385,6 +411,12 @@ def create_job(tx, body: JobCreate, service) -> tuple[dict, bool]:
         (body.client_job_id, body.species_key, body.unit_id, note, settings.model,
          settings.fallback_model or "", Jsonb(images), request_hash),
     )
+    # 同号重发直接回原记录；新建的才问 AI 会员。被拒抛 402，整个事务回滚，新行不落库
+    if not created["replayed"]:
+        _ai_gate(service).require(
+            "KB_RECOGNITION", str(tx.org), [str(body.unit_id)] if body.unit_id else [],
+            unit_type=(unit or {}).get("unit_type"),
+        )
     view = "COMPANY" if REVIEW in perms else "MINE"
     return _show(tx, service, view, perms, created["job_id"]), bool(created["replayed"])
 
@@ -403,6 +435,13 @@ def retry_job(tx, job_id, body: JobRetry, service) -> tuple[dict, bool]:
         "SELECT farm.kb_recognition_retry(%s,%s,%s,%s,%s,%s) AS v",
         (view, job_id, body.client_job_id, settings.model, settings.fallback_model or "", request_hash),
     )
+    # 同号重发直接回原记录；新建的才问 AI 会员（沿用原记录的塘）。被拒抛 402，整个事务回滚
+    if not created["replayed"]:
+        unit_id = (original or {}).get("unit_id")
+        _ai_gate(service).require(
+            "KB_RECOGNITION", str(tx.org), [str(unit_id)] if unit_id else [],
+            unit_type=_unit_type(tx, unit_id),
+        )
     return _show(tx, service, view, perms, created["job_id"]), bool(created["replayed"])
 
 

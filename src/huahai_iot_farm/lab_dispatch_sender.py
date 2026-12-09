@@ -13,9 +13,10 @@ from pathlib import Path
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from huahai_billing.meter import billing_call
+from huahai_billing.meter import BillingDenied, billing_call
 
 from . import billing_meter
+from .ai_denial import denial_code
 from .lab_dispatch_queue import pending
 from .lab_document_pages import PageRenderError
 from .lab_document_provider import (
@@ -66,7 +67,7 @@ def _require_writer(connection):
         raise RuntimeError("识别出口身份或数据库保护尚未准备好")
 
 
-def _dispatch(connect_factory, grant, provider, prepared, ready, wire):
+def _dispatch(connect_factory, grant, provider, prepared, ready, wire, denied=()):
     attempt = None
     # 公司锁保留到本次响应处理结束；关闭设置须等在途请求退出，不持有长数据库事务。
     with connect_factory() as connection:
@@ -98,7 +99,9 @@ def _dispatch(connect_factory, grant, provider, prepared, ready, wire):
                     outcome = "SUCCEEDED"
                 except Exception:
                     result = None
-                    outcome = "UNUSABLE" if wire else "UNKNOWN"
+                    # 收费服务拒绝时请求确定没发出：按不可用收尾（之后走现有的本地文字 + 核对原件），
+                    # 不当成结果未知
+                    outcome = "UNUSABLE" if wire or denied else "UNKNOWN"
                     # 回应超限时 wire 为空但计量已收到回应，同样不被采用。
                     call.reject()
             response = wire[0] if wire else None
@@ -106,7 +109,8 @@ def _dispatch(connect_factory, grant, provider, prepared, ready, wire):
                 "SELECT farm.lab_dispatch_finish(%s,%s,%s,%s)",
                 (attempt, outcome, response, Jsonb(result) if result is not None else None),
             )
-            return {"processed": True, "state": outcome, "attempt_id": attempt, "job_id": grant["job_id"]}
+            done = {"processed": True, "state": outcome, "attempt_id": attempt, "job_id": grant["job_id"]}
+            return {**done, "reason_code": denied[0]} if denied else done
         finally:
             try:
                 if attempt is not None:
@@ -129,10 +133,15 @@ def run_once(connect_factory, *, source_socket, publisher_uid,
     for grant in grants:
         if grant.get("guard_state") is not None:
             continue
-        wire = []
+        wire, denied = [], []
 
-        def record_response(endpoint, token, body, timeout, responses=wire):
-            raw = transport(endpoint, token, body, timeout)
+        def record_response(endpoint, token, body, timeout, responses=wire, denials=denied):
+            # 识别提供方会把任何异常包成识别失败，这里先记下“被收费服务拒绝”
+            try:
+                raw = transport(endpoint, token, body, timeout)
+            except BillingDenied as error:
+                denials.append(denial_code(error.reason))
+                raise
             if type(raw) is bytes and 0 < len(raw) <= MAX_RESPONSE_BYTES:
                 responses.append(raw)
             return raw
@@ -166,7 +175,7 @@ def run_once(connect_factory, *, source_socket, publisher_uid,
                 return {"processed": False, "state": "UNAVAILABLE"}
             return {"processed": False, "state": "WAITING"}
         try:
-            result = _dispatch(connect_factory, grant, provider, prepared, ready, wire)
+            result = _dispatch(connect_factory, grant, provider, prepared, ready, wire, denied)
         except Exception:
             # 开始或完成事务的提交结果不确定时，只保留记录供核对；不在本次内重发请求。
             return {"processed": False, "state": "UNAVAILABLE"}

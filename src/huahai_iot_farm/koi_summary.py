@@ -28,11 +28,12 @@ from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
-from huahai_billing.meter import billing_call
+from huahai_billing.meter import BillingDenied, billing_call
 from huahai_iot.mqtt_payload_adapter import _reject_constant, _unique_object
 from huahai_iot.vision_provider import protected_model_key
 
 from . import alert_settings, koi_board, koi_manual
+from .ai_denial import denial_code
 from .koi_indicators import INDICATORS, rate
 from .koi_texts import FORBIDDEN_TERMS
 from .pond_map_provider import bounded_https
@@ -380,6 +381,10 @@ def _write(tx, provider, facts, *, unit_id, day) -> tuple[str, str, str | None]:
                 accepted = isinstance(candidate, str) and validate_text(candidate, facts)
                 if not accepted:
                     call.reject()
+        except BillingDenied as denied:
+            # 会员没开通 / 到期 / 额度用完：没调模型，不算模型故障，照样用规则文字
+            log.info("koi summary: AI not allowed (%s), rule text used", denial_code(denied.reason))
+            candidate = None
         except Exception as error:  # noqa: BLE001 —— 模型任何失败都只换成规则文字
             log.warning("koi summary: model unavailable (%s)", type(error).__name__)
             candidate = None

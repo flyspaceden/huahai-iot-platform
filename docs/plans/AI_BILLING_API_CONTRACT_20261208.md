@@ -1,7 +1,8 @@
-# AI 收费服务接入说明（第一期：只计量）
+# AI 收费服务接入说明（第一期：只计量；第二期：开通与额度）
 
 给以后要接入收费服务的系统看。第一期只记“谁、为了什么、用哪个模型、花了多少”，**不拦截、不扣费**。
 设计 `docs/plans/AI_BILLING_DESIGN_20261208.md`，计划 `docs/plans/AI_BILLING_PHASE1_PLAN_20261208.md`，部署 `docs/DEPLOYMENT.md` 第 20 章。
+第二期（开通与额度）见文末“第二期：开通与额度”：设计 `docs/plans/AI_BILLING_PHASE2_DESIGN_20261209.md`，计划 `docs/plans/AI_BILLING_PHASE2_PLAN_20261209.md`，部署 `docs/DEPLOYMENT.md` 第 21 章。
 
 **铁律：收费服务出任何故障都不能影响原功能。** 连不上、超时、返回错误、配置缺失，模型调用照常进行；计量代码里的异常一律吞掉并打日志，不向业务代码抛。
 没配置 `HUAI_BILLING_URL` 的进程完全不计量。
@@ -113,12 +114,83 @@ GET  /v1/health                  → {"ok":true}   （不要令牌，不碰数�
    之后连上时再按原样重发。服务端按调用编号幂等，同一笔只算一次；重发得到 422 的放到一边、不再重发（内容本身有问题）。
    连不上后熔断一段时间（客户端是一次连不上就熔断 30 秒）不再尝试，避免每次模型调用都等超时。
 
-## 第二期会变的地方
+## 第二期：开通与额度（已实现，迁移 113–116）
 
-- `authorize` 可能返回 `{"allowed":false,"mode":…,"reason":"NOT_ENTITLED"|"EXPIRED"|"QUOTA_EXHAUSTED"}`：
-  - `NOT_ENTITLED`：这家公司 / 这个塘没开通这项功能；
-  - `EXPIRED`：开通已过期；
-  - `QUOTA_EXHAUSTED`：本周期额度用完。
-- **调用方现在就要想好被拒时的表现**：不发模型请求，给用户一句明确的提示（按原因区分），任务记为“未开通 / 已过期 / 额度用完”一类的终态，不要当成失败去重试。
-  收费服务连不上时仍然放行（fail-open 不变）。
-- 会新增查额度接口 `GET /v1/tenants/{公司}/quota`，以及点数（功能表里的倍率参与计算）、会员、价格等；第一期的接口和字段保持兼容。
+第一期的接口和字段全部保持兼容；“故障即放行”不变：`authorize`、`check`、`quota` 连不上、超时、出错、回了认不出的东西，一律当作放行（`quota` 当作“不知道”）。
+
+### 总开关三档
+
+全局一个开关 `ENFORCEMENT_MODE`（平台后台“价格与参数”栏改，必须填原因，留记录），不按公司分：
+
+| 档位 | `authorize` / `check` 回什么 | 额度 |
+|---|---|---|
+| `METER_ONLY`（上线默认） | 永远 `{"allowed":true,"mode":"METER_ONLY","reason":null,"denied_objects":[]}`，即第一期的三项加一个空的 `denied_objects` | 有有效权益的公司照扣（上线时没有权益，等于不扣） |
+| `OBSERVE` | 永远放行，多一项 `"would_deny"`：如果真拦截会是什么原因，不会被拦时为 `null` | 同上 |
+| `ENFORCE` | 按下面的判断：`{"allowed":false,"mode":"ENFORCE","reason":"…","denied_objects":[没过的对象…]}` 或放行 | 同上；另有“第一次用完自动送”（**只在这一档**、每家公司只送一次、只送当周） |
+
+### 判断顺序与原因码
+
+只有功能登记为公司出钱（`payer = TENANT`）且带了 `tenant_id` 的调用才判断；平台出钱、没登记的功能、没带公司的调用一律放行。
+
+1. 带了 `object_ids`：每个对象此刻都要有有效权益。没过的对象列进 `denied_objects`；它们都开通过（只是到期了）→ `EXPIRED`，否则 → `NOT_ENTITLED`。
+2. 没带对象：公司此刻有任一有效权益即可，否则同上按“开通过没有”分 `EXPIRED` / `NOT_ENTITLED`。
+3. 本周已用 ≥ 本周总额度 → `QUOTA_EXHAUSTED`。周按北京时间周一 0 点起算。
+
+| `reason` | 意思 | 给页面的 402 原因码 |
+|---|---|---|
+| `NOT_ENTITLED` | 从没开通过 | `AI_NOT_ENTITLED` |
+| `EXPIRED` | 开通过，已到期 | `AI_EXPIRED` |
+| `QUOTA_EXHAUSTED` | 本周额度用完，周一 0 点重置 | `AI_QUOTA_EXHAUSTED` |
+
+调用方认不出的 `reason` 一律放行并打日志（按协议不一致处理，不把用户挡在门外）。
+
+### 新接口
+
+```
+POST /v1/check                         （两种令牌都行；不写任何表）
+  请求 {"system","feature","tenant_id"|null,"object_ids":[...]}
+  回应 同 authorize（含 OBSERVE 下的 would_deny）
+
+GET  /v1/tenants/{tenant_id}/quota     （两种令牌都行；只读）
+  回应 {"mode","status","expires_at","days_left","percent","warn","resets_at",
+        "entitled_object_ids":[...],"bonus_notice":true|false}
+```
+
+- `check` 的 `system` 必须和令牌登记的一致，否则 403 `BILLING_SCOPE_FORBIDDEN`；字段限制同 C。
+- `status` ∈ `NONE` / `TRIAL` / `GIFT` / `ACTIVE` / `EXPIRING` / `EXPIRED`；`percent` 是本周已用百分比（0–100 的整数），公司没有有效权益时为 `null`；
+  `warn` 表示已到提醒线；`resets_at` 是下周一 0 点；`entitled_object_ids` 是此刻有有效权益的对象；`bonus_notice` 表示本周送过“第一次用完自动送”。
+- 管理接口（`/v1/admin/settings`、`categories`、`promotions`、`tenants`、`tenants/{t}/objects`、`quote`、`orders`、`grants`、`watchlist` 等）只认管理令牌，
+  只给 8081 用；新错误码 404 `BILLING_NOT_FOUND`、409 `BILLING_CONFLICT`（版本不符、状态不允许、已有待确认订单）、409 `BILLING_NOT_VERIFIED`（所选对象没核定）。
+- 建订单、记退款、赠送都带 `command_id` 做幂等：同一 `command_id` 再来一次时直接返回第一次的结果，**请求体不同也一样**（先写的为准，后来的内容被忽略，不报错）。
+  要换内容就换一个新的 `command_id`。
+- 加量包（`ADDON`）记退款只记钱和订单状态，**不收回本周已加的额度**（加的额度只在下单那一周有效，周一 0 点自然清掉）。平台后台记退款弹窗对加量包订单有同样提示。
+- 公司 AI 会员页的加量档位在第二期**写死为 50% / 100%**（`admin-web/src/aiMembership/aiMembership.api.ts` 的 `ADDON_TIERS`）。
+  只改参数 `ADDON.tiers` 不会改变公司页能选的档位，要连页面一起改。
+- **页面上不出现点数、成本、“这次消耗多少”**；给公司看的只有百分比和“周一 0 点重置”。
+
+### Python 客户端
+
+- `BillingClient.check(*, feature, tenant_id, object_ids, timeout=None, system="IOT") -> Decision`：**带 `system`**（其他系统接入时传自己的代码）；
+  `Decision` 是 `(allowed, mode, reason, reachable, denied_objects)`，拿不到答案时 `allowed=True`、`reachable=False`。永不抛错。
+- `BillingClient.quota(tenant_id, *, timeout=None) -> dict | None`：上面的 `quota` 应答；连不上、出错、形状不对回 `None`。永不抛错。
+- `huahai_billing.meter.check(feature, *, tenant_id, object_ids=())`：用进程配置的客户端和 `system`（`configure(..., system=…)`），没配置时放行。
+- 用户点按钮的那一刻（建任务之前）用 `check` 预查，超时要短（8081 用 1.5 秒）。
+
+### `BillingDenied`：被拒时调用方怎么做
+
+`metered_transport` 在 `authorize` 明确回 `allowed=false` 时**不发模型请求、不报用量**，抛 `huahai_billing.meter.BillingDenied`（`.reason`、`.denied_objects`）。
+它是计量代码唯一会抛给业务的异常，只在 `ENFORCE` 档出现。不走 HTTP 的模型用 `call.begin(model)` 时自己看返回的 `Decision.allowed`。调用方的要求：
+
+- **不当成故障**：不重试、不换后备模型、不算失败次数、不报警；任务以专门的“被拒”原因结束（不是“失败”）。
+- **按原因给出明确提示**：没开通 / 已到期 / 本周额度用完，分开说；能办理的人给“去开通 / 去续费 / 加量”，其他人给“请联系公司管理员”。
+- 页面接口被拒回 **HTTP 402** 加上表的原因码，**不用 403**（小程序把公司接口的 403 当成授权失效）。
+- 只有一个错误码字段、且有前缀约束的地方，把原因码接在前缀后面存。例：拍照识别任务的错误码只收 `KB_RECOGNITION_` 开头的，存成
+  `KB_RECOGNITION_AI_NOT_ENTITLED` / `KB_RECOGNITION_AI_EXPIRED` / `KB_RECOGNITION_AI_QUOTA_EXHAUSTED`。
+- 有现成降级的照用：质量报告只出程序分析、锦鲤每日摘要用规则文字。
+- 带对象调用时把涉及的塘、地块都放进 `object_ids`，拦截按对象判断；不带对象只看公司。
+
+### 公司版 AI 分析报告的查看条件（IOT 系统，迁移 116）
+
+- 总开关为 `OBSERVE` / `ENFORCE` 时：平台手动开关关着，但报告涉及的塘和地块里至少有一个在 `quota` 的 `entitled_object_ids` 里，公司也能看这份公司版报告。
+- `METER_ONLY`、收费服务没接或连不上（`quota` 回 `None`）时：不调 116 的函数，和第一期一样只看手动开关。收费服务故障不能把报告放给所有公司。
+- 换到 `OBSERVE` 就会生效（不必等 `ENFORCE`），换回 `METER_ONLY` 立即恢复第一期行为。

@@ -3,12 +3,14 @@
 - `configure` / `configure_from_env`：进程启动时设一次收费客户端；不设就完全不计量。
 - `billing_call`：给一段业务代码挂上“这次调用是谁、为了什么”的身份（放在 contextvars 里，线程各自独立）。
 - `metered_transport`：包住原 transport，在身份内每发一次请求就 authorize 一次；
+  收费服务明确拒绝（allowed=false）时不调模型、不报用量，抛 `BillingDenied`；
   transport 抛异常立即报 FAILED / UNKNOWN 并原样再抛；拿到回应的等 `billing_call` 退出时
   按 SUCCEEDED / REJECTED 再报。
-- `Call.begin` / `Call.finish`：给不走 HTTP 的模型（锦鲤评分）用。
+- `Call.begin` / `Call.finish`：给不走 HTTP 的模型（锦鲤评分）用；`begin` 的 Decision 由调用方自己看。
+- `check`：开始一件事之前先问能不能用，不记账。
 
-决定性约束：计量代码自身的任何异常都吞掉并打日志，绝不改变原 transport 的返回值和异常；
-`billing_call` 不吞业务异常。
+决定性约束：计量代码自身的任何异常都吞掉并打日志，绝不改变原 transport 的返回值和异常
+（唯一例外是收费服务明确拒绝时的 `BillingDenied`）；`billing_call` 不吞业务异常。
 """
 
 from __future__ import annotations
@@ -42,6 +44,15 @@ _warn_lock = threading.Lock()
 _warned_unscoped = False
 
 
+class BillingDenied(Exception):
+    """收费服务明确拒绝了这次模型调用（没开通 / 已到期 / 本周额度用完）。"""
+
+    def __init__(self, reason: str, denied_objects: Sequence[str] = ()) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.denied_objects = tuple(denied_objects)
+
+
 def configure(client: BillingClient | None, *, system: str = "IOT") -> None:
     """进程级，启动时调一次。传 None 关闭计量。"""
     global _client, _system
@@ -58,6 +69,18 @@ def configure_from_env(environ: Mapping[str, str] | None = None) -> bool:
         client = None
     configure(client)
     return client is not None
+
+
+def check(feature: str, *, tenant_id: str | None, object_ids: Sequence[str] = ()) -> Decision:
+    """开始之前先问能不能用，不记账；没配置客户端或出任何错都放行。"""
+    client = _client
+    if client is None:
+        return _UNMETERED
+    try:
+        return client.check(feature=feature, tenant_id=tenant_id, object_ids=object_ids, system=_system)
+    except Exception as exc:  # noqa: BLE001 - 计量故障不得影响业务
+        logger.error("billing check raised: %s", type(exc).__name__)
+        return _UNMETERED
 
 
 @dataclass(frozen=True)
@@ -104,6 +127,8 @@ class Call:
             pending = self._authorize(client, model)
             if pending is None:
                 return _UNMETERED
+            if _denial(pending) is not None:
+                return pending[1]  # 被拒：调用方不会调模型，这一笔不记、不报
             with self._lock:
                 self._begun = pending[0]
             return pending[1]
@@ -240,6 +265,9 @@ def metered_transport(transport, *, read_usage: Callable[[bytes], Usage | None] 
             _warn_unscoped()
             return transport(endpoint, token, body, timeout, **kwargs)
         prepared = call._authorize(client, _model_of(body))
+        denied = _denial(prepared)
+        if denied is not None:
+            raise denied
         try:
             raw = transport(endpoint, token, body, timeout, **kwargs)
         except Exception as exc:
@@ -254,6 +282,18 @@ def metered_transport(transport, *, read_usage: Callable[[bytes], Usage | None] 
         return raw
 
     return send
+
+
+def _denial(prepared: tuple[_Pending, Decision] | None) -> BillingDenied | None:
+    """收费服务明确说“不放行”才拒绝；Decision 读不了一律当放行。"""
+    try:
+        if prepared is None or prepared[1].allowed is not False:
+            return None
+        decision = prepared[1]
+        return BillingDenied(decision.reason or "", decision.denied_objects)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("billing decision unreadable: %s", type(exc).__name__)
+        return None
 
 
 def _count(value: object) -> int | None:

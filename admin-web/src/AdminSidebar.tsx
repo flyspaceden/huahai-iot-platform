@@ -5,7 +5,7 @@ import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
-export type AdminPage = 'roles' | 'platform-settings' | 'insurers' | 'crops' | 'billing' | 'people' | 'company-settings' | 'ponds' | 'devices' | 'add-box' | 'add-probe' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
+export type AdminPage = 'roles' | 'platform-settings' | 'insurers' | 'crops' | 'billing' | 'people' | 'company-settings' | 'ai-membership' | 'ponds' | 'devices' | 'add-box' | 'add-probe' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
 
 export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'review' | 'data' | 'people' | 'system'
 /**
@@ -26,7 +26,7 @@ export const adminNavGroups: AdminNavGroup[] = [
   },
   { group: '审核', icon: 'review', entries: [['approvals', '待审批'], ['advice', '建议审核']] },
   { group: '数据', icon: 'data', entries: [['telemetry', '实时与历史遥测'], ['corrections', '遥测更正申请'], ['ingress', '接入消息与拒绝'], ['protocol', '协议指标与变更']] },
-  { group: '人员与公司', icon: 'people', entries: [['organizations', '公司'], ['insurers', '保险公司'], ['crops', '作物管理'], ['billing', 'AI 用量与成本'], ['people', '人员'], ['roles', '职责设置'], ['company-settings', '公司设置']] },
+  { group: '人员与公司', icon: 'people', entries: [['organizations', '公司'], ['insurers', '保险公司'], ['crops', '作物管理'], ['billing', 'AI 用量与成本'], ['people', '人员'], ['roles', '职责设置'], ['company-settings', '公司设置'], ['ai-membership', 'AI 会员']] },
   { group: '系统', icon: 'system', entries: [['health', '系统健康'], ['security', '系统安全事件'], ['audit', '系统审计'], ['recovery', '备份恢复与外部对接'], ['platform-settings', '平台开关']] },
 ]
 /** 已被“加盒子”“加探头”取代、只给运维处理特殊情况的旧接入页：菜单上标“旧版”（页面名称不变）。 */
@@ -51,7 +51,7 @@ const pageReadPaths: Partial<Record<AdminPage, string>> = {
   health: '/system/health', recovery: '/system/jobs', approvals: '/change-requests', advice: '/decision-advice', audit: '/audit-logs',
 }
 /** 农事侧页面（按公司读取，需公司成员身份）：只看是否允许进入后台，具体功能由业务服务按公司权限判断。 */
-export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'company-settings', 'alerts', 'alert-settings']
+export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'company-settings', 'ai-membership', 'alerts', 'alert-settings']
 /** 只给平台超级管理员的页面（设计稿 §6.6、§7.2）：公司、保险公司、作物管理、AI 用量与成本、职责设置、平台开关。 */
 export const platformOnlyPages: readonly AdminPage[] = ['organizations', 'insurers', 'crops', 'billing', 'roles', 'platform-settings']
 /**
@@ -61,6 +61,8 @@ export const platformOnlyPages: readonly AdminPage[] = ['organizations', 'insure
 export function adminPageAllowed(page: AdminPage, access?: FunctionAccess, platformAdmin = false): boolean {
   if (page === 'roles' || page === 'platform-settings' || page === 'insurers' || page === 'crops' || page === 'billing') return platformAdmin
   if (platformOnlyPages.includes(page) && !platformAdmin) return false
+  // AI 会员只给公司成员：平台超级管理员用平台的“AI 用量与成本”，保险查看账号一律不显示（后端也回 404）
+  if (page === 'ai-membership' && (platformAdmin || access?.surface_mode === 'INSURER_SCREEN')) return false
   if (!access?.route_permissions) return true
   if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
   if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')
@@ -135,10 +137,11 @@ function autoKeys(page: AdminPage): ReadonlySet<string> {
  * 人员与公司菜单按“我能管谁”显示（§7.2）：平台超级管理员 = 公司 · 人员 · 职责设置（不显示“公司设置”）；
  * 公司超级管理员 = 人员 · 公司设置；场长 = 人员；其他职责不显示这个分组。
  * authority 为 null（还不知道）时“人员”照旧，“公司设置”不显示。
+ * “AI 会员”：公司成员都显示（普通成员只看总览）；平台超级管理员不显示（用平台的“AI 用量与成本”）。
  */
 export interface NavMemberAuthority { kind: 'SUPER_ADMIN' | 'STATION_MANAGER' | 'NONE'; pending_count: number }
 export function memberPageVisible(page: AdminPage, authority: NavMemberAuthority | null | undefined, platformAdmin: boolean): boolean {
-  if (platformAdmin) return page !== 'company-settings'
+  if (platformAdmin) return page !== 'company-settings' && page !== 'ai-membership'
   if (page === 'people') return authority?.kind !== 'NONE'
   if (page === 'company-settings') return authority?.kind === 'SUPER_ADMIN'
   return true

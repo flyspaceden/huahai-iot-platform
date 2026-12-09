@@ -540,3 +540,19 @@ def test_koi_summary_billing_failure_keeps_model_text(monkeypatch):
     finally:
         meter.configure(None)
     assert result == ("AI", GROUNDED, "qwen3.8-flash")
+
+
+def test_koi_summary_denied_uses_rule_text_without_model_fault(monkeypatch, caplog):
+    texts = [GROUNDED]
+    provider = metered_summary(monkeypatch, texts)
+    recorder = Recorder(deny="QUOTA_EXHAUSTED")
+    meter.configure(recorder)
+    try:
+        with caplog.at_level("INFO", logger=koi_summary.log.name):
+            result = koi_summary._write(type("Tx", (), {"org": I["organization_id"]})(), provider, FACTS,
+                                        unit_id=str(uuid4()), day=date(2026, 12, 8))
+    finally:
+        meter.configure(None)
+    assert result == ("RULE", koi_summary.fallback_text(FACTS), None)
+    assert texts == [GROUNDED] and recorder.report_calls == []  # 模型没调、也没报用量
+    assert "model unavailable" not in caplog.text and "AI_QUOTA_EXHAUSTED" in caplog.text

@@ -26,14 +26,14 @@
 - 回滚：按顺序写可直接复制的命令（路径可写，不写任何口令）。
 ```
 
-## 当前线上（2026-12-09 00:30 CST）
+## 当前线上（2026-12-09 08:06 CST）
 
 | 部分 | 当前版本 |
 |---|---|
-| 后端（API + 10 个 farm 单元 + 3 个可选单元） | 提交 `92aaf8d`，release `farm-20261208-koi-monthly`（`/opt/huahai-iot-releases/farm-20261208-koi-monthly/platform`）；`huahai-farm-koi-routine` 每月 1 日 06:00 后出上个月的锦鲤月度养殖报告 |
-| 可选单元 | `huahai-farm-koi-scoring`（锦鲤品相评分，active）、`huahai-farm-kb-recognition`（病虫害拍照识别，active，开关开着；**12-08 起锦鲤公司只有「锦鲤」一个品种**）、**`huahai-farm-ai-reports`（承保基地 AI 分析报告，12-07 新装，active，两个模型开关开着；保险期还没填，所以还没有报告）** |
-| 数据库迁移 | 最新已执行 102（12-08 锦鲤月度养殖报告）；此前 100 → 101（12-08 承保基地第 4 期）、 094 → 099、093、090 → 092 → 091、048 |
-| 后台 / 大屏网页 | 入口 `index-B8iEPUoe.js`（从 main `de968d3` 构建；12-08 锦鲤月报不动网页） |
+| 后端（API + 10 个 farm 单元 + 4 个可选单元） | 提交 `5a0584b`，release `farm-20261208-ai-billing`（`/opt/huahai-iot-releases/farm-20261208-ai-billing/platform`）；`huahai-farm-koi-routine` 每月 1 日 06:00 后出上个月的锦鲤月度养殖报告 |
+| 可选单元 | `huahai-farm-koi-scoring`（锦鲤品相评分，active）、`huahai-farm-kb-recognition`（病虫害拍照识别，active，开关开着；**12-08 起锦鲤公司只有「锦鲤」一个品种**）、**`huahai-farm-ai-reports`（承保基地 AI 分析报告，12-07 新装，active，两个模型开关开着；保险期还没填，所以还没有报告）**；**`huahai-billing`（AI 用量计量的收费服务，12-09 新装，只听本机 8096，active；只记账、不拦截、不扣费）** |
+| 数据库迁移 | 最新已执行 110 → 112 → 111（12-09 AI 用量计量）；此前 102（12-08 锦鲤月度养殖报告）、此前 100 → 101（12-08 承保基地第 4 期）、 094 → 099、093、090 → 092 → 091、048 |
+| 后台 / 大屏网页 | 入口 `index-C7vZn0Sm.js`（从 main `5a0584b` 构建；平台管理员多一个“AI 用量与成本”页） |
 | 小程序 | 开发版 `0.6.16-rc.20261208`（提交 `4940705`，本地标签 `v0.6.16-rc.20261208`，主包 1.93 MB）；**未设体验版、未提审** |
 
 10 个随发布切换的单元：`huahai-iot-admin`、`huahai-farm-evaluate`、`huahai-farm-notifications`、`huahai-farm-quality-reports`、
@@ -41,7 +41,19 @@
 另有三个可选单元跟着切 drop-in、只 try-restart、不作为闸门（`docs/operations/deploy-script.md`“可选单元”；`huahai-farm-ai-reports` 从 12-07 之后的发布起由脚本自动切换）。
 切换方式：每个单元加一个 systemd drop-in（文件名比上一版多一个 `z`，保证最后加载），覆盖 `WorkingDirectory` 和 PYTHONPATH 环境文件；旧 release 和旧 drop-in 都保留，所以回滚 = 删掉本次 drop-in。
 
-**当前生效的回滚方法**：先回退锦鲤月度养殖报告（回到 `de968d3` / `farm-20261207-phase45`，只有后端）：
+**当前生效的回滚方法**：先回退 AI 用量计量（回到 `92aaf8d` / `farm-20261208-koi-monthly`）。最快的办法不用回代码，只停计量：
+把 `farm-common.env` 里 `HUAI_BILLING_URL` 一行、`admin.env` 里 `HUAI_ADMIN_BILLING_` 开头的两行注释掉（两个文件都有 `.bak-ai-billing-20261209`），逐个重启对应单元；
+之后没有进程再连收费服务，AI 功能本身不受影响。需要时再 `systemctl disable --now huahai-billing`。要回代码：
+
+```bash
+python3 scripts/release/deploy.py rollback web --name ai-billing-web --date 20261208 --yes
+python3 scripts/release/deploy.py rollback backend --name ai-billing --date 20261208 --yes
+```
+
+迁移 110–112 可以留着（旧代码不碰 billing 区；112 只多返回两个键）；要撤按 `docs/DEPLOYMENT.md` 20.13。两层 nginx 新加的 6 条可留，要撤用 `.bak-ai-billing-20261209` 覆盖回去。
+全库备份 `/data/backups/huahai-billing-20261208/database.dump`。
+
+再往前回退锦鲤月度养殖报告（回到 `de968d3` / `farm-20261207-phase45`，只有后端）：
 
 ```bash
 python3 scripts/release/deploy.py rollback backend --name koi-monthly --date 20261208 --yes
@@ -103,6 +115,7 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 | 日期 | 内容 | 后端提交 / release | 迁移 | nginx | 网页入口 | 小程序 | 回滚要点 |
 |---|---|---|---|---|---|---|---|
+| 12-08（服务器 12-09 06:50–08:06） | AI 用量计量（收费系统第一期）：新收费服务 `huahai-billing`，各模型调用记用量和成本，平台后台“AI 用量与成本”页；只记账不收费 | `5a0584b` / farm-20261208-ai-billing | 110 → 112 → 111 | 是，两层 admin 各 +6 | index-C7vZn0Sm.js | 不变 | 见“当前线上” |
 | 12-08（服务器 12-09 00:04–00:30） | 锦鲤月度养殖报告（每月 1 日自动出上个月 PDF，小程序锦鲤首页「月度报告」） | `92aaf8d` / farm-20261208-koi-monthly | 102 | 是，两层 farm 各 +1 | 不变 | 0.6.16-rc.20261208 | 见“当前线上” |
 | 12-08（服务器 10:49–11:10） | 承保基地第 4 期（地块土壤预警、基地天气预警、种植记录）+ 第 5 期（公司大屏地块画面） | `de968d3` / farm-20261207-phase45 | 100 → 101 | 是，两层 farm 各 +3 | index-B8iEPUoe.js | 0.6.15-rc.20261208 | 见“当前线上” |
 | 12-07（服务器 12-08 05:08–05:12） | 锦鲤公司拍照识别只保留「锦鲤」（不显示品种）；另：两个基地大屏公司名称去掉“物联网”（后台配置发布，不是代码） | `4625d0f` / farm-20261207-kb-koi-only | — | 否 | index-DsNPLmif.js | 0.6.14-rc.20261207 | 见“当前线上” |
@@ -164,6 +177,20 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 
 ## 最近发布详情
 
+### 2026-12-08（服务器 12-09 06:50–08:06 CST）AI 用量计量上线（授权：“合并，开始部署”“一口气做完”）
+- 代码：平台 main @`5a0584b`（PR #20）；release `/opt/huahai-iot-releases/farm-20261208-ai-billing/platform`；迁移 110 → 112 → 111；小程序不变。
+- 只读核对：billing 区不存在、8096 空闲、拍照识别历史用量 12 行、历史契约 t。
+- 备份：物联网服务器 `/data/backups/huahai-billing-20261208/database.dump`（pg_dump -Fc，约 919 MB，dump.err 空，pg_restore --list 6540 行）；迁移日志 `migrate-*.log` 在同一目录。
+- 迁移：先在生产库一个事务里试跑三个文件后整体撤销（三个都成功，事后核对无残留），再正式执行，均无 ERROR；111 新导入 12 行、跳过 0 行；核对服务角色不可登录、只有接口函数的执行权、8 个功能、历史契约前后 t。切换后 111 再执行一次：新导入 0、已存在 12、跳过 0。
+- 新装：数据库登录账号 `huahai_billing_login`、系统用户 `huahai-billing`、`/etc/huahai-billing`（目录 700、文件 600）、单元 `huahai-billing`（复制 API 单元最后一份发布 drop-in）；登记三个调用方（农事进程、8081、说明书识别）。
+- nginx：中继 `01-huahai-admin-route-map.conf`、边缘 globals 文件的 `$huahai_admin_route_allowed` 在作物路由后各 +6，备份 `.bak-ai-billing-20261209`；两层 `nginx -t` 后 reload。公网未登录访问新接口 401。
+- 切换：`deploy.py backend --name ai-billing`，drop-in 后缀 `-ai-billing-20261208.conf`；10 单元 active、restarts 0、healthz 200、契约一致；三个原有可选单元 active。之后装收费服务并启动（健康检查通过，内存约 40 MB）。
+- 开启计量：`farm-common.env` 加 3 个变量（备份 `.bak-ai-billing-20261209`），锦鲤评分单元加 `billing-spool.conf`（可写目录）；12 个农事单元逐个重启，均 active、无报错。`admin.env` 加 2 个变量，8081 重启后 healthz 200。
+- **没做的**：说明书识别进程跑的是不归发布脚本管的旧代码目录，里面没有收费代码，没有给它加变量，暂不计量（`docs/DEPLOYMENT.md` 20.9 第 3 步已注明）。截至记录时还没有一笔真实调用经过计量，待一次真实拍照识别核对。
+- 网页：`deploy.py web --name ai-billing-web`，入口 `index-B8iEPUoe.js` → `index-C7vZn0Sm.js`，新增 45 个文件，公网入口 200。
+- 负载：逐个重启期间最高约 5.5，3 分钟内回到 2.3。
+- 回滚：见“当前线上”。
+
 ### 2026-12-08（服务器 12-09 00:04–00:30 CST）锦鲤月度养殖报告（授权：“不需要每一步都让我确定，你直接全部上传部署就行”）
 - 代码：平台 main @`92aaf8d`（PR #18）；release `/opt/huahai-iot-releases/farm-20261208-koi-monthly/platform`；小程序 main @`4940705`（小程序仓库 PR #12）。迁移 102，网页不动。
 - 只读核对：`farm.koi_monthly_reports` 不在、101 在、历史契约 t；上传用途检查 8 个值（102 重建后为这 8 个加 `KOI_MONTHLY_REPORT`）；`koi-routine` 与 API 同一服务用户，`farm-common.env` 已配私有目录且该用户可写。
@@ -182,16 +209,6 @@ python3 scripts/release/deploy.py rollback backend --name ai-reports --date 2026
 - 小程序：开发版 `0.6.14-rc.20261207`（`ceb2849`，CI 通过、verify 通过），未设体验版、未提审。
 - 同时（数据操作，非代码）：用户登录后，执行者在后台「配置大屏」把阳江设备联调点、阳江永兴水产两个基地大屏的公司名称由“华海AI农业物联网”改为“华海AI农业”，保存→预览→发布（分别为第 5 版、第 2 版，原因“公司名称去掉‘物联网’（用户要求）”）。回滚：在该页“发布历史”对上一版点“回滚到此配置”。
 - 回滚：见“当前线上”。
-
-### 2026-12-07（服务器 12-08 04:46–04:50 CST）报告日雨量首尾缺测标“不完整”（授权：“现在修”，部署时发现的缺陷直接修并重新部署）
-- 起因：上线后用线上雨量读数做只读回算核对，手算与系统一致；发现气象站当天中途上线或断线时，报告日雨量不标“不完整”。
-- 代码：#12 `claude/rain-edge-incomplete-20261207`（只改 `ai_report_facts.py`，加 4 条测试），合入 main `86c0285`；同时带上已合入的 #10 演示数据名字清理。release `/opt/huahai-iot-releases/farm-20261208-rain-edge/platform`；无迁移。
-- 备份：物联网服务器 `/var/backups/huahai-release-20261208-rain-edge/`（drop-in 清单 `dropins-rain-edge.txt`、运行日志）；边缘服务器 `/var/backups/huahai-release-20261208-rain-edge/`（`web-index.before.html`、`web-files-before.txt`）。
-- 切换：drop-in 后缀 `-rain-edge-20261208.conf`；10 个单元 active、NRestarts 不涨、healthz 200、journal 无报错；三个可选单元（含 `huahai-farm-ai-reports`，这次第一次由脚本自动切换）都 active，报告服务工作目录已在新 release、两个模型开关不变。
-- nginx：未改。
-- 网页：入口 `index-CBCXb5NP.js` → `index-DeXIxTsa.js`，新增文件 43 个。
-- 小程序：不变。
-- 回滚：见“当前线上”第一段命令。
 
 ## 脱敏自查（每次追加后在仓库根目录跑）
 

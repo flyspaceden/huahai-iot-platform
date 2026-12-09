@@ -2,7 +2,11 @@
 以及通用文件接口（POST …/media/{asset_id}/access-url、GET …/download）对两种报告文件的把关。
 “同一基地只露一串”、只给公司版、没有保险字段全部由 096 的库函数判；这里验接口层：开通开关、
 按基地查看范围过滤、can_download、保险公司版和没被选中的那串永远拿不到。
-前提：本地专用测试库（已执行 070–077、094、096；不需要 095）。报告用 Task 13 的 seed_ready_report 直接插。"""
+AI 收费第二期 Task 10（迁移 116）：开关关着、收费总开关 OBSERVE / ENFORCE 时，
+报告涉及的塘和地块里至少一个已开通也能看（116 的 *_for_units 函数）；
+METER_ONLY、收费服务连不上时同第一期；以及 116 的回退。
+前提：本地专用测试库（已执行 070–077、094、096、116；不需要 095）。
+报告用 Task 13 的 seed_ready_report 直接插。"""
 
 import json
 from unittest.mock import ANY
@@ -189,3 +193,92 @@ def test_insurer_stand_in_gets_404(ins):  # noqa: F811
     assert ins.client.get(f"{PREFIX}/organizations/{ins.org}/ai-reports").status_code in (403, 404)
     other = second_insurer_client(ins)
     assert other.get(f"{PREFIX}/organizations/{ins.org}/ai-reports").status_code in (403, 404)
+
+
+class _QuotaGate:
+    """只回 quota 的收费服务替身：entitled = 已开通对象编号；entitled=None = 收费服务连不上。"""
+
+    configured = True
+
+    def __init__(self, entitled, mode="ENFORCE"):
+        self.entitled, self.mode = entitled, mode
+
+    def quota(self, tenant_id):
+        return None if self.entitled is None else {"mode": self.mode, "entitled_object_ids": self.entitled}
+
+
+def _with_gate(ins, gate):  # noqa: F811
+    service = ins.app.state.farm_service
+    before = service.ai_gate
+    service.ai_gate = gate
+    return service, before
+
+
+def test_switch_off_but_an_involved_pond_entitled_shows_the_report(ins):  # noqa: F811
+    """开关关着、报告涉及的塘里有一口已开通、总开关 ENFORCE / OBSERVE → 能看、能取文件。"""
+    r = seed_ready_report(ins, grant(ins, [ins.pond_a], ["PROFILE", "DOCUMENTS"]), units=[ins.pond_a],
+                          pdf=b"%PDF-1.4 i", company_pdf=b"%PDF-1.4 c")
+    service, before = _with_gate(ins, _QuotaGate(["not-a-uuid", str(ins.pond_a)]))
+    try:
+        data = _list(ins.farm, ins.org)
+        assert data["enabled"] is True and [i["report_id"] for i in data["items"]] == [r]
+        assert download(ins.farm, ins.org, r.company_asset, "DOWNLOAD").content == b"%PDF-1.4 c"
+        assert access_url(ins.farm, ins.org, r.insurer_asset).status_code == 404  # 保险公司版照旧拿不到
+        service.ai_gate = _QuotaGate([str(ins.pond_a)], mode="OBSERVE")
+        assert [i["report_id"] for i in _list(ins.farm, ins.org)["items"]] == [r]
+    finally:
+        service.ai_gate = before
+
+
+def test_switch_off_and_nothing_entitled_shows_nothing(ins):  # noqa: F811
+    """开关关着时以下都和第一期一样看不到：开通的塘不在报告范围里、一个也没开通、
+    总开关 METER_ONLY（即使涉及的塘已开通）、收费服务连不上。"""
+    r = seed_ready_report(ins, grant(ins, [ins.pond_a], ["PROFILE", "DOCUMENTS"]), units=[ins.pond_a],
+                          pdf=b"%PDF-1.4 i", company_pdf=b"%PDF-1.4 c")
+    service, before = _with_gate(ins, None)
+    try:
+        for gate in (_QuotaGate([str(ins.pond_b)]), _QuotaGate([]),
+                     _QuotaGate([str(ins.pond_a)], mode="METER_ONLY"), _QuotaGate(None)):
+            service.ai_gate = gate
+            assert _list(ins.farm, ins.org) == {"enabled": False, "can_download": ANY, "items": []}
+            assert access_url(ins.farm, ins.org, r.company_asset).status_code == 404
+    finally:
+        service.ai_gate = before
+
+
+def test_116_rollback_round_trip():
+    """116 回退两遍都干净（只删自己的三个函数），再执行恢复；内部函数不授给运行账号。整段回滚。"""
+    from pathlib import Path
+
+    next_dir = Path(__file__).resolve().parents[2] / "sql/baseline/next"
+    up, down = (next_dir / "116_ai_report_unit_access.sql",
+                next_dir / "rollback/116_ai_report_unit_access_down.sql")
+
+    def strip(path):
+        lines = path.read_text().splitlines()
+        return "\n".join(line for line in lines if line.strip() not in {"BEGIN;", "COMMIT;"})
+
+    funcs = ("farm.company_ai_reports_for_units(uuid[])",
+             "farm.company_ai_report_asset_station_for_units(uuid,uuid[])",
+             "farm.company_ai_report_picked_any()")
+
+    def present(c):
+        sql = "SELECT to_regprocedure(%s) IS NOT NULL AS ok"
+        return [c.execute(sql, (f,)).fetchone()["ok"] for f in funcs]
+
+    with owner() as c, c.transaction(force_rollback=True):
+        c.execute(strip(up))
+        assert present(c) == [True, True, True]
+        granted = [c.execute("SELECT has_function_privilege('huahai_farm_runtime',%s,'EXECUTE') AS ok",
+                             (f,)).fetchone()["ok"] for f in funcs]
+        assert granted == [True, True, False]
+        public = [c.execute("SELECT has_function_privilege('public',%s,'EXECUTE') AS ok",
+                            (f,)).fetchone()["ok"] for f in funcs[:2]]
+        assert public == [False, False]
+        for _ in range(2):
+            c.execute(strip(down))
+        assert present(c) == [False, False, False]
+        kept = "SELECT to_regprocedure('farm.company_ai_reports()') IS NOT NULL AS ok"
+        assert c.execute(kept).fetchone()["ok"]  # 096 的函数不动
+        c.execute(strip(up))
+        assert present(c) == [True, True, True]

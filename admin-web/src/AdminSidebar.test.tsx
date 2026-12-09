@@ -27,7 +27,7 @@ describe('结构与默认展开', () => {
     const device = adminNavGroups.find(g => g.group === '设备')!
     expect(device.sub?.group).toBe('运维工具')
     expect(device.sub?.pages).toEqual(['gateways', 'sensors', 'sensor-config', 'mqtt', 'gateway-apps', 'gateway-onboarding', 'sensor-templates'])
-    expect(adminNavGroups.find(g => g.group === '人员与公司')!.entries.map(([key]) => key)).toEqual(['organizations', 'insurers', 'crops', 'billing', 'people', 'roles', 'company-settings'])
+    expect(adminNavGroups.find(g => g.group === '人员与公司')!.entries.map(([key]) => key)).toEqual(['organizations', 'insurers', 'crops', 'billing', 'people', 'roles', 'company-settings', 'ai-membership'])
     expect(adminNavGroups.find(g => g.group === '系统')!.sub).toBeUndefined()
   })
 
@@ -200,30 +200,37 @@ describe('红点上浮与权限隐藏', () => {
 
 describe('人员与公司按“我能管谁”显示（§7.2）', () => {
   const entries = () => [...nav().querySelectorAll('.admin-nav-entry')].map(node => node.getAttribute('title'))
-  const peopleGroup = ['公司', '保险公司', '作物管理', 'AI 用量与成本', '人员', '职责设置', '公司设置', '人员（待批准 2）', '人员（待批准 1）']
+  const peopleGroup = ['公司', '保险公司', '作物管理', 'AI 用量与成本', '人员', '职责设置', '公司设置', 'AI 会员', '人员（待批准 2）', '人员（待批准 1）']
   const shown = () => entries().filter(title => title && peopleGroup.includes(title))
-  it('平台超级管理员：公司 · 保险公司 · 作物管理 · AI 用量与成本 · 人员 · 职责设置，没有公司设置', () => {
+  it('平台超级管理员：公司 · 保险公司 · 作物管理 · AI 用量与成本 · 人员 · 职责设置，没有公司设置和 AI 会员', () => {
     render(<AdminSidebar page="people" platformAdmin memberAuthority={{ kind: 'NONE', pending_count: 0 }} />)
     expect(shown()).toEqual(['公司', '保险公司', '作物管理', 'AI 用量与成本', '人员', '职责设置'])
     expect(adminPageAllowed('insurers', undefined, true)).toBe(true)
     expect(adminPageAllowed('crops', undefined, true)).toBe(true)
     expect(adminPageAllowed('billing', undefined, true)).toBe(true)
+    // 直接打开地址也不放行
+    expect(adminPageAllowed('ai-membership', undefined, true)).toBe(false)
   })
-  it('公司超级管理员：人员（待批准 N） · 公司设置', () => {
+  it('公司超级管理员：人员（待批准 N） · 公司设置 · AI 会员', () => {
     render(<AdminSidebar page="people" memberAuthority={{ kind: 'SUPER_ADMIN', pending_count: 2 }} badges={{ people: 2 }} />)
-    expect(shown()).toEqual(['人员（待批准 2）', '公司设置'])
+    expect(shown()).toEqual(['人员（待批准 2）', '公司设置', 'AI 会员'])
     expect(adminPageAllowed('insurers', undefined, false)).toBe(false)
     expect(adminPageAllowed('crops', undefined, false)).toBe(false)
     expect(adminPageAllowed('billing', undefined, false)).toBe(false)
     expect(within(nav()).queryByRole('link', { name: 'AI 用量与成本' })).not.toBeInTheDocument()
     expect(within(nav()).getByRole('link', { name: '人员（待批准 2）' })).toHaveTextContent('待批准 2')
   })
-  it('场长：只有人员；其他职责：整个分组不显示', () => {
+  it('场长：人员 · AI 会员；其他职责：只有 AI 会员（只看总览）', () => {
     const { rerender } = render(<AdminSidebar page="people" memberAuthority={{ kind: 'STATION_MANAGER', pending_count: 1 }} badges={{ people: 1 }} />)
-    expect(shown()).toEqual(['人员（待批准 1）'])
+    expect(shown()).toEqual(['人员（待批准 1）', 'AI 会员'])
     rerender(<AdminSidebar page="overview" memberAuthority={{ kind: 'NONE', pending_count: 0 }} />)
-    expect(shown()).toEqual([])
-    expect(screen.queryByRole('button', { name: /^人员与公司/ })).not.toBeInTheDocument()
+    fireEvent.click(head('人员与公司'))
+    expect(shown()).toEqual(['AI 会员'])
+  })
+  it('保险查看账号：没有 AI 会员', () => {
+    const insurer: FunctionAccess = { surface_mode: 'INSURER_SCREEN', effective_permissions: [] }
+    expect(adminPageAllowed('ai-membership', insurer)).toBe(false)
+    expect(adminPageAllowed('ai-membership', { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: [] })).toBe(true)
   })
 })
 

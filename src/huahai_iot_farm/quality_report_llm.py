@@ -9,9 +9,11 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from huahai_billing.meter import BillingDenied
 from huahai_iot.mqtt_payload_adapter import _reject_constant, _unique_object
 from huahai_iot.vision_provider import protected_model_key
 
+from .ai_denial import denial_code
 from .pond_map_provider import PondMapProviderError, bounded_https
 
 PROMPT_VERSION = "FARM_REPORT_INTERPRETATION_1"
@@ -38,6 +40,10 @@ _FAILURES = {
     "MISSING_DATA_UNSUPPORTED": ("EVIDENCE", "综合解读资料缺项缺少明确证据"),
     "EXECUTION_INVALID": ("EXECUTION", "综合解读执行结果不符合要求"),
     "EXECUTION_FAILED": ("EXECUTION", "综合解读暂未完成，未自动重试"),
+    # AI 会员被拒（没调模型）：页面按这三个码显示提示，不显示“解读失败”
+    "AI_NOT_ENTITLED": ("BILLING", "AI 会员未开通，未生成综合解读"),
+    "AI_EXPIRED": ("BILLING", "AI 会员已到期，未生成综合解读"),
+    "AI_QUOTA_EXHAUSTED": ("BILLING", "本周 AI 额度已用完，未生成综合解读"),
 }
 _PROVIDER_FAILURES = {
     "POND_MAP_PROVIDER_AUTH_FAILED": "PROVIDER_AUTH_FAILED",
@@ -146,6 +152,17 @@ def validate_items(value, evidence):
     return checked
 
 
+def denied_result(reason, input_sha256=None):
+    """AI 会员被拒（没调模型）时的解读结果；不缓存，开通后同一份输入会正常解读。"""
+    base = {"provider_code": None, "model": None, "prompt_version": PROMPT_VERSION,
+            "input_sha256": input_sha256, "items": [], "error_code": None, "stage": None}
+    return _failure(base, denial_code(reason))
+
+
+def is_denied(result) -> bool:
+    return isinstance(result, dict) and result.get("stage") == "BILLING"
+
+
 def interpret(evidence, provider=None):
     """失败只影响辅助解读；调用方仍以程序事实出具正式版，绝不隐式重试。"""
     base = {"provider_code": None, "model": None, "prompt_version": PROMPT_VERSION,
@@ -163,6 +180,8 @@ def interpret(evidence, provider=None):
     try:
         output = provider.analyze(clean)
         items = validate_items(output, clean)
+    except BillingDenied as denied:
+        return _failure(base, denial_code(denied.reason))
     except _InterpretationError as error:
         return _failure(base, error.code, error.state)
     except PondMapProviderError as error:

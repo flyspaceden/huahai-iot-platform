@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 会员（第二期）页面样稿</title>
+<style>
+/* 版式：顶部视图切换；每个视图 = 左侧说明 + 右侧样机（手机 / 后台）。价格、公司名都是示例。 */
+:root{
+  color-scheme:light;
+  --bg:#F5F7F8; --surface:#FFFFFF; --ink:#0F1B23; --sub:#5A6A75; --faint:#7C8B94; --line:#E2E7EA; --line2:#EDF1F3;
+  --accent:#0E8586; --accent-ink:#0B6E6F; --accent-weak:#EAF4F4;
+  --warn:#B86E00; --warn-bg:#FFF3DF; --bad:#D3261C; --bad-bg:#FDEBE9; --ok:#13805B; --ok-bg:#E4F4EC; --idle:#5B6B73; --idle-bg:#EDF1F2;
+  --font:"Inter","Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --r:10px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:14px;line-height:1.55;padding:20px 16px 48px}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between}
+.top h1{margin:0;font-size:22px;font-weight:650}
+.top p{margin:2px 0 0;color:var(--sub)}
+.seg{display:inline-flex;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;padding:7px 14px;border-radius:999px;color:var(--sub);min-height:36px}
+.seg button[aria-pressed="true"]{background:var(--accent);color:#fff;font-weight:600}
+.view{display:grid;grid-template-columns:250px minmax(0,1fr);gap:16px;align-items:start}
+.view[hidden]{display:none}
+.note{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.note h2{margin:0;font-size:15px}
+.note ul{margin:0;padding-left:18px;color:var(--sub);display:flex;flex-direction:column;gap:6px}
+.stage{min-width:0}
+@media (max-width:900px){.view{grid-template-columns:1fr}}
+
+/* ---------- 手机样机 ---------- */
+.phones{display:flex;flex-wrap:wrap;gap:18px}
+.ph{width:286px;flex:0 0 auto;display:flex;flex-direction:column;gap:8px}
+.ph>figcaption{color:var(--sub);font-size:13px;font-weight:600}
+.scr{background:#F3F6F6;border:1px solid var(--line);border-radius:22px;padding:10px 10px 14px;min-height:520px;display:flex;flex-direction:column;gap:10px;box-shadow:0 1px 0 #fff inset}
+.bar{display:flex;align-items:center;justify-content:center;position:relative;height:34px;font-weight:600}
+.bar i{position:absolute;left:6px;font-style:normal;color:var(--sub)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px}
+.card h3{margin:0 0 6px;font-size:14px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.muted{color:var(--sub)} .faint{color:var(--faint);font-size:12px}
+.pill{display:inline-block;font-size:12px;border-radius:999px;padding:2px 9px;font-weight:600}
+.pill.ok{background:var(--ok-bg);color:var(--ok)} .pill.warn{background:var(--warn-bg);color:var(--warn)}
+.pill.bad{background:var(--bad-bg);color:var(--bad)} .pill.idle{background:var(--idle-bg);color:var(--idle)}
+.meter{height:10px;border-radius:999px;background:var(--line2);overflow:hidden;margin:8px 0 4px}
+.meter>span{display:block;height:100%;background:var(--accent);border-radius:999px}
+.meter.warn>span{background:var(--warn)} .meter.bad>span{background:var(--bad)}
+.big{font-size:26px;font-weight:650;letter-spacing:.01em}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:9px;padding:9px 12px;min-height:40px;font-weight:600}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.block{width:100%}
+.btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pick{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:start;padding:9px 0;border-top:1px solid var(--line2)}
+.pick:first-of-type{border-top:0}
+.box{width:20px;height:20px;border-radius:6px;border:1.5px solid var(--line);background:#fff;display:grid;place-items:center;color:#fff;font-size:13px;margin-top:1px}
+.box.on{background:var(--accent);border-color:var(--accent)}
+.box.off{background:var(--line2)}
+.tip{background:var(--warn-bg);color:#7A4A00;border-radius:10px;padding:10px 12px}
+.tip.bad{background:var(--bad-bg);color:#8E1B14}
+.tip.info{background:var(--accent-weak);color:var(--accent-ink)}
+.foot{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.cyc{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.cyc div{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff}
+.cyc div.on{border-color:var(--accent);background:var(--accent-weak)}
+
+/* ---------- 后台样机 ---------- */
+.adm{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:grid;grid-template-columns:168px minmax(0,1fr)}
+.adm-side{background:#F7FAFA;border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:2px}
+.adm-side b{font-size:12px;color:var(--faint);font-weight:500;padding:8px 10px 4px}
+.adm-side span{padding:7px 10px;border-radius:7px;color:var(--sub)}
+.adm-side span.on{background:var(--accent-weak);color:var(--accent-ink);font-weight:600}
+.adm-main{padding:16px 18px 20px;display:flex;flex-direction:column;gap:14px;min-width:0}
+@media (max-width:760px){.adm{grid-template-columns:1fr}.adm-side{display:none}}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:transparent;padding:8px 12px;color:var(--sub);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button[aria-selected="true"]{color:var(--accent-ink);border-bottom-color:var(--accent);font-weight:600}
+.pane[hidden]{display:none}
+.pane{display:flex;flex-direction:column;gap:14px}
+.pane+.pane{border-top:1px dashed var(--line);padding-top:14px}
+.pane[hidden]+.pane,.pane+.pane[hidden]{border-top:0;padding-top:0}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r)}
+table{border-collapse:collapse;width:100%;min-width:640px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line2);white-space:nowrap;vertical-align:middle}
+th{font-size:12px;color:var(--faint);font-weight:500;background:#FAFCFC}
+tr:last-child td{border-bottom:0}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.in{border:1px solid var(--line);border-radius:7px;padding:5px 8px;background:#fff;min-width:64px;display:inline-block}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kv{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px}
+.kv span{display:block;color:var(--faint);font-size:12px}
+.kv b{font-size:16px}
+.mode{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.mode span{padding:7px 12px;color:var(--sub);border-right:1px solid var(--line)}
+.mode span:last-child{border-right:0}
+.mode span.on{background:var(--accent);color:#fff;font-weight:600}
+.link{color:var(--accent-ink);font-weight:600;background:none;border:0;padding:0}
+h4{margin:0;font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>AI 会员（第二期）页面样稿</h1>
+      <p>公司名、价格、面积都是示例；价格等第一期实测后再定。塘和地块一样：挑着开通，按各自面积付费。</p>
+    </div>
+    <div class="seg" role="group" aria-label="切换视图">
+      <button type="button" aria-pressed="true" data-view="mini">小程序（公司）</button>
+      <button type="button" aria-pressed="false" data-view="block">被拦时的提示</button>
+      <button type="button" aria-pressed="false" data-view="plat">平台后台</button>
+    </div>
+  </div>
+
+  <!-- ================= 小程序 ================= -->
+  <section class="view" id="v-mini">
+    <aside class="note">
+      <h2>小程序 “我的” → AI 会员</h2>
+      <ul>
+        <li>公司所有成员都能看总览；只有公司最高权限能提交申请。</li>
+        <li>只显示百分比和重置时间，不显示点数。</li>
+        <li>第二期提交后等平台确认到账；第三期在同一页加“微信支付”。</li>
+        <li>塘和地块都是一个一个挑着开通，各按自己的面积算钱。</li>
+        <li>没核定的显示“待平台核定”，不能勾选。</li>
+        <li>有优惠时显示原价、优惠名称和应付；折扣数字是示例。</li>
+        <li>成员只能在自己权限内、已开通的塘和地块上用 AI 功能。</li>
+      </ul>
+    </aside>
+    <div class="stage phones">
+
+      <figure class="ph" style="margin:0"><figcaption>① 已开通</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>AI 会员</div>
+          <div class="card">
+            <div class="row"><h3 style="margin:0">示例养殖公司</h3><span class="pill ok">已开通</span></div>
+            <div class="muted">有效期至 2027-01-08</div>
+          </div>
+          <div class="card">
+            <div class="row"><span class="muted">本周已用</span><span class="faint">周一 0 点重置</span></div>
+            <div class="big">47%</div>
+            <div class="meter"><span style="width:47%"></span></div>
+          </div>
+          <div class="card">
+            <div class="row"><span>已开通 2 口塘、1 个地块</span><button class="link" type="button">查看</button></div>
+            <div class="faint">还有 2 口塘没开通</div>
+          </div>
+          <div class="foot">
+            <div class="btns"><button class="btn pri" type="button">续费</button><button class="btn" type="button">加塘</button><button class="btn" type="button">加量</button></div>
+            <button class="btn block" type="button">我的申请</button>
+          </div>
+        </div>
+      </figure>
+
+      <figure class="ph" style="margin:0"><figcaption>② 还没开通</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>AI 会员</div>
+          <div class="card">
+            <div class="row"><h3 style="margin:0">示例养殖公司</h3><span class="pill idle">未开通</span></div>
+            <div class="muted">开通后可以使用拍照识别、报告 AI 解读等功能。</div>
+          </div>
+          <div class="card">
+            <h3>可以开通的塘和地块</h3>
+            <div class="row"><span>1 号塘 · 养鱼 16 亩</span><span class="muted">160 元/月</span></div>
+            <div class="row"><span>2 号塘 · 养鱼 10 亩</span><span class="muted">100 元/月</span></div>
+            <div class="row"><span>荔枝园 A 区 · 果树 12 亩</span><span class="muted">45 元/月</span></div>
+            <div class="row"><span>3 号塘</span><span class="pill idle">待平台核定</span></div>
+          </div>
+          <div class="tip info">监测数据和普通预警不受影响，始终可以看。</div>
+          <div class="foot"><button class="btn pri block" type="button">去开通</button></div>
+        </div>
+      </figure>
+
+      <figure class="ph" style="margin:0"><figcaption>③ 选塘和地块、看价格</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>开通 AI 会员</div>
+          <div class="card">
+            <div class="pick"><span class="box on">✓</span><div>1 号塘<div class="faint">养鱼 · 核定 16 亩 · 16 单元</div></div><span>160 元/月</span></div>
+            <div class="pick"><span class="box on">✓</span><div>2 号塘<div class="faint">养鱼 · 核定 10 亩 · 10 单元</div></div><span>100 元/月</span></div>
+            <div class="pick"><span class="box on">✓</span><div>荔枝园 A 区<div class="faint">地块 · 种果树 · 核定 12 亩 · 3 单元</div></div><span>45 元/月</span></div>
+            <div class="pick"><span class="box"></span><div>4 号塘<div class="faint">养鱼 · 核定 5.2 亩 · 6 单元</div></div><span>60 元/月</span></div>
+            <div class="pick"><span class="box off"></span><div class="muted">3 号塘<div class="faint">待平台核定，暂时不能开通</div></div><span></span></div>
+          </div>
+          <div class="cyc">
+            <div><b>月付</b><div class="muted">305 元</div></div>
+            <div class="on"><b>年付</b><div class="muted">3,050 元 · 付 10 个月用 12 个月</div></div>
+          </div>
+          <div class="foot">
+            <div class="row"><span class="muted">已选 2 口塘、1 个地块 · 29 单元</span><span class="muted" style="text-decoration:line-through">3,050 元</span></div>
+            <div class="row"><span class="pill ok">首单优惠 9 折 −305 元</span><span class="big" style="font-size:20px">2,745 元</span></div>
+            <button class="btn pri block" type="button">提交申请</button>
+          </div>
+        </div>
+      </figure>
+
+      <figure class="ph" style="margin:0"><figcaption>④ 提交之后</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>我的申请</div>
+          <div class="card">
+            <div class="row"><h3 style="margin:0">开通 · 年付</h3><span class="pill warn">待确认到账</span></div>
+            <div class="muted">1 号塘、2 号塘、荔枝园 A 区 · 2,745 元</div>
+            <div class="faint">原价 3,050 元 · 首单优惠 −305 元</div>
+            <div class="faint">2026-12-10 提交 · 保留到 2026-12-17</div>
+          </div>
+          <div class="tip info">已提交。平台确认到账后立即生效。<br>付款方式：（平台联系方式，待定）</div>
+          <div class="card">
+            <div class="row"><h3 style="margin:0">加量 · 本周 +50%</h3><span class="pill ok">已生效</span></div>
+            <div class="faint">2026-12-03 · 当周有效</div>
+          </div>
+          <div class="foot"><button class="btn block" type="button">撤回申请</button></div>
+        </div>
+      </figure>
+
+      <figure class="ph" style="margin:0"><figcaption>⑤ 快到期 / 快用完</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>AI 会员</div>
+          <div class="card">
+            <div class="row"><h3 style="margin:0">示例养殖公司</h3><span class="pill warn">还有 5 天到期</span></div>
+            <div class="muted">有效期至 2026-12-15</div>
+          </div>
+          <div class="card">
+            <div class="row"><span class="muted">本周已用</span><span class="faint">周一 0 点重置</span></div>
+            <div class="big">86%</div>
+            <div class="meter warn"><span style="width:86%"></span></div>
+            <div class="faint" style="color:var(--warn)">本周额度即将用完</div>
+          </div>
+          <div class="foot">
+            <div class="btns"><button class="btn pri" type="button">续费</button><button class="btn" type="button">加塘</button><button class="btn" type="button">加量</button></div>
+          </div>
+        </div>
+      </figure>
+
+      <figure class="ph" style="margin:0"><figcaption>⑥ 普通成员看到的</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>AI 会员</div>
+          <div class="card">
+            <div class="row"><h3 style="margin:0">示例养殖公司</h3><span class="pill ok">已开通</span></div>
+            <div class="muted">有效期至 2027-01-08</div>
+          </div>
+          <div class="card">
+            <div class="row"><span class="muted">本周已用</span><span class="faint">周一 0 点重置</span></div>
+            <div class="big">47%</div>
+            <div class="meter"><span style="width:47%"></span></div>
+          </div>
+          <div class="tip info">开通、续费、加量由公司管理员办理。</div>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ================= 被拦提示 ================= -->
+  <section class="view" id="v-block">
+    <aside class="note">
+      <h2>真拦截打开之后</h2>
+      <ul>
+        <li>用户点的功能：点的那一刻就提示，不让他白等。</li>
+        <li>系统自动跑的功能：安静地降级，不弹提示。</li>
+        <li>数据、普通预警、已生成的报告不受影响。</li>
+        <li>地块同理，提示里写“这个地块”。</li>
+        <li>总开关关着或在“观察”档时，这些提示都不会出现。</li>
+      </ul>
+    </aside>
+    <div class="stage phones">
+      <figure class="ph" style="margin:0"><figcaption>拍照识别 · 这口塘没开通</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>拍照识别</div>
+          <div class="card"><div class="muted">3 号塘 · 已选 2 张照片</div></div>
+          <div class="tip">这口塘还没开通 AI 会员，暂时不能识别。</div>
+          <div class="foot"><button class="btn pri block" type="button">去开通</button><div class="faint" style="text-align:center">普通成员看到的是“请联系公司管理员开通”</div></div>
+        </div>
+      </figure>
+      <figure class="ph" style="margin:0"><figcaption>锦鲤评分 · 本周额度用完</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>品相评分</div>
+          <div class="card"><div class="muted">红白 · 2 号池</div></div>
+          <div class="tip bad">本周 AI 额度已用完，周一 0 点重置。</div>
+          <div class="foot"><button class="btn pri block" type="button">加量</button></div>
+        </div>
+      </figure>
+      <figure class="ph" style="margin:0"><figcaption>第一次用完 · 自动送一次</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>AI 会员</div>
+          <div class="tip info">本周额度已用完，已免费为你加量一次。以后用完可以购买加量包。</div>
+          <div class="card">
+            <div class="row"><span class="muted">本周已用</span><span class="faint">周一 0 点重置</span></div>
+            <div class="big">67%</div>
+            <div class="meter"><span style="width:67%"></span></div>
+            <div class="faint">每家公司只有一次；功能不会中断</div>
+          </div>
+        </div>
+      </figure>
+      <figure class="ph" style="margin:0"><figcaption>质量报告 · 只有程序分析</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>养殖质量报告</div>
+          <div class="card"><h3>程序分析</h3><div class="muted">溶氧达标率 96%，pH 波动正常，本周无超标。</div></div>
+          <div class="card"><h3>AI 解读</h3><div class="muted">这口塘还没开通 AI 会员。</div><button class="link" type="button">去开通</button></div>
+        </div>
+      </figure>
+      <figure class="ph" style="margin:0"><figcaption>锦鲤每日摘要 · 自动降级</figcaption>
+        <div class="scr">
+          <div class="bar"><i>‹</i>今日摘要</div>
+          <div class="card"><h3>2 号池</h3><div class="muted">水温 24.1℃，溶氧 7.2，pH 7.6，均在正常范围。今日已喂 2 次。</div><div class="faint">按规则生成</div></div>
+          <div class="tip info">没开通时摘要照常有，只是由规则生成，不提示。</div>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ================= 平台后台 ================= -->
+  <section class="view" id="v-plat">
+    <aside class="note">
+      <h2>平台后台（只有平台管理员）</h2>
+      <ul>
+        <li>在现有“AI 用量与成本”页里加四栏。</li>
+        <li>所有数都能改；改动留记录。</li>
+        <li>核定过的塘和地块才能开通。</li>
+        <li>总开关三档：只记账 → 观察 → 真拦截。</li>
+      </ul>
+    </aside>
+    <div class="stage">
+      <div class="adm">
+        <div class="adm-side"><b>人员与公司</b><span>公司</span><span>人员</span><span class="on">AI 用量与成本</span><b>其他</b><span>作物管理</span></div>
+        <div class="adm-main">
+          <div class="tabs" role="tablist">
+            <button type="button" role="tab" aria-selected="false" data-pane="p-use">用量与成本</button>
+            <button type="button" role="tab" aria-selected="true" data-pane="p-param">价格与参数</button>
+            <button type="button" role="tab" aria-selected="false" data-pane="p-area">面积核定</button>
+            <button type="button" role="tab" aria-selected="false" data-pane="p-co">公司会员</button>
+            <button type="button" role="tab" aria-selected="false" data-pane="p-watch">观察清单</button>
+          </div>
+
+          <div class="pane" id="p-use"><div class="muted">第一期已有的页面，不变。</div></div>
+
+          <div class="pane" id="p-param">
+            <div class="row" style="flex-wrap:wrap"><h4>总开关</h4>
+              <div class="mode"><span>只记账</span><span class="on">观察</span><span>真拦截</span></div></div>
+            <h4>计费类别</h4>
+            <div class="tw"><table>
+              <tr><th>类别</th><th>1 单元 =</th><th class="num">月价 / 单元</th><th class="num">倍率</th><th class="num">每周额度 / 单元</th><th>启用</th><th></th></tr>
+              <tr><td>种菜</td><td>1 亩</td><td class="num">6.00 元</td><td class="num">1</td><td class="num">28 点</td><td><span class="pill ok">是</span></td><td><button class="link" type="button">改</button></td></tr>
+              <tr><td>种果树</td><td>5 亩</td><td class="num">15.00 元</td><td class="num">1</td><td class="num">69 点</td><td><span class="pill ok">是</span></td><td><button class="link" type="button">改</button></td></tr>
+              <tr><td>养鱼</td><td>1 亩</td><td class="num">10.00 元</td><td class="num">1</td><td class="num">46 点</td><td><span class="pill ok">是</span></td><td><button class="link" type="button">改</button></td></tr>
+              <tr><td>养锦鲤</td><td>100 平方米</td><td class="num">490.00 元</td><td class="num">10</td><td class="num">2,262 点</td><td><span class="pill ok">是</span></td><td><button class="link" type="button">改</button></td></tr>
+            </table></div>
+            <div class="grid3">
+              <div class="kv"><span>成本上限比例</span><b>20%</b></div>
+              <div class="kv"><span>年付收几个月</span><b>10</b></div>
+              <div class="kv"><span>提示“即将用完”</span><b>80%</b></div>
+              <div class="kv"><span>加量包</span><b>50% / 100% · 加价 1.5 倍</b></div>
+              <div class="kv"><span>新公司试用</span><b>关</b></div>
+              <div class="kv"><span>申请保留</span><b>7 天</b></div>
+            </div>
+            <h4>优惠活动</h4>
+            <div class="tw"><table>
+              <tr><th>活动</th><th>条件</th><th>优惠</th><th>有效期</th><th>启用</th><th></th></tr>
+              <tr><td>首单优惠</td><td>公司第一张付费的开通订单</td><td>9 折</td><td>长期</td><td><span class="pill ok">是</span></td><td><button class="link" type="button">改</button></td></tr>
+              <tr><td>全开优惠</td><td>公司所有塘和地块都开通</td><td>9.5 折</td><td>长期</td><td><span class="pill idle">否</span></td><td><button class="link" type="button">改</button></td></tr>
+              <tr><td>面积阶梯</td><td>超过 100 单元的部分</td><td>8 折</td><td>长期</td><td><span class="pill idle">否</span></td><td><button class="link" type="button">改</button></td></tr>
+            </table></div>
+            <div class="grid3">
+              <div class="kv"><span>第一次用完自动送</span><b>开 · 送 50%</b></div>
+            </div>
+            <div class="faint">几种优惠同时满足时只用减得最多的一种。折扣数字都是示例，待定。</div>
+            <div class="faint">改“每周额度”和“倍率”时要选：只对新购和续费生效（默认），或立即对所有会员生效。</div>
+          </div>
+
+          <div class="pane" id="p-area">
+            <div class="row"><h4>示例锦鲤公司</h4><span class="faint">3 个单元 · 1 个未核定</span></div>
+            <div class="tw"><table>
+              <tr><th>名称</th><th>类型</th><th>公司自报</th><th>建议</th><th>计费类别</th><th>核定面积</th><th class="num">单元数</th><th>状态</th></tr>
+              <tr><td>1 号池</td><td>塘</td><td class="muted">没填</td><td class="muted">养锦鲤</td><td><span class="in">养锦鲤 ▾</span></td><td><span class="in">150</span> <span class="in">平方米 ▾</span></td><td class="num">2</td><td><span class="pill ok">已核定 12-10</span></td></tr>
+              <tr><td>2 号池</td><td>塘</td><td class="muted">没填</td><td class="muted">养锦鲤</td><td><span class="in">养锦鲤 ▾</span></td><td><span class="in">80</span> <span class="in">平方米 ▾</span></td><td class="num">1</td><td><span class="pill ok">已核定 12-10</span></td></tr>
+              <tr><td>3 号池</td><td>塘</td><td class="muted">没填</td><td class="muted">养锦鲤</td><td><span class="in">请选择 ▾</span></td><td><span class="in">&nbsp;</span> <span class="in">平方米 ▾</span></td><td class="num">—</td><td><span class="pill idle">未核定</span></td></tr>
+            </table></div>
+            <div class="faint">保存时要填原因；每次改动都留记录。不足一个单元向上取整，最少 1 单元。地块在同一张表里核定，类别由平台选“种菜”或“种果树”。</div>
+          </div>
+
+          <div class="pane" id="p-co">
+            <div class="tip">2 张申请待确认到账 · 1 家公司 7 天内到期</div>
+            <div class="tw"><table>
+              <tr><th>公司</th><th>状态</th><th>到期</th><th>已开通</th><th class="num">本周已用</th><th>待办</th><th></th></tr>
+              <tr><td>示例养殖公司</td><td><span class="pill warn">待确认到账</span></td><td class="muted">—</td><td class="muted">0 / 5</td><td class="num">—</td><td>开通 · 年付 · 3 个对象 · 2,745 元（首单优惠）</td><td><button class="btn pri" type="button">确认到账</button></td></tr>
+              <tr><td>示例水产二场</td><td><span class="pill ok">已开通</span></td><td>2026-12-15 <span class="pill warn">5 天</span></td><td>2 / 2</td><td class="num">86%</td><td class="muted">—</td><td><button class="link" type="button">详情</button></td></tr>
+              <tr><td>示例锦鲤公司</td><td><span class="pill ok">赠送中</span></td><td>2027-01-31</td><td>2 / 3</td><td class="num">12%</td><td class="muted">—</td><td><button class="link" type="button">详情</button></td></tr>
+              <tr><td>示例合作社</td><td><span class="pill idle">未开通</span></td><td class="muted">—</td><td class="muted">0 / 1</td><td class="num">—</td><td class="muted">—</td><td><button class="link" type="button">详情</button></td></tr>
+            </table></div>
+            <div class="row" style="flex-wrap:wrap;justify-content:flex-start;gap:8px">
+              <span class="faint">详情里可以：</span>
+              <button class="btn" type="button">代办开通</button><button class="btn" type="button">赠送</button><button class="btn" type="button">重置本周用量</button><button class="btn" type="button">记退款</button>
+            </div>
+            <div class="row" style="flex-wrap:wrap;justify-content:flex-start;gap:8px">
+              <span class="faint">对所有会员公司：</span>
+              <button class="btn" type="button">批量重置本周用量</button><button class="btn" type="button">批量加本周额度</button><button class="btn" type="button">批量顺延天数</button>
+            </div>
+            <div class="faint">确认到账时可以改实收金额，必须填原因。重置、赠送、退款都要填原因；赠送和批量操作还要填活动名称。</div>
+          </div>
+
+          <div class="pane" id="p-watch">
+            <div class="muted">观察档：现在不拦。下面是“如果今天打开真拦截”过去 7 天会被拦的调用。</div>
+            <div class="tw"><table>
+              <tr><th>公司</th><th>功能</th><th>原因</th><th class="num">次数</th></tr>
+              <tr><td>示例合作社</td><td>拍照识别</td><td>没开通</td><td class="num">6</td></tr>
+              <tr><td>示例锦鲤公司</td><td>锦鲤每日摘要</td><td>3 号池没核定</td><td class="num">7</td></tr>
+              <tr><td>示例水产二场</td><td>质量报告 AI 解读</td><td>额度用完</td><td class="num">2</td></tr>
+            </table></div>
+            <div class="faint">换到“真拦截”前，这张表和“还没核定的对象”会再显示一次，确认后才生效。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+<script>
+/* 没有脚本时三个视图和各栏全部摊开显示；有脚本时才收成切换。 */
+document.querySelectorAll('.view').forEach(function(v){v.hidden=(v.id!=='v-mini')});
+document.querySelectorAll('.pane').forEach(function(p){p.hidden=(p.id!=='p-param')});
+document.querySelectorAll('.seg button').forEach(function(b){
+  b.addEventListener('click',function(){
+    document.querySelectorAll('.seg button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b))});
+    document.querySelectorAll('.view').forEach(function(v){v.hidden=(v.id!=='v-'+b.dataset.view)});
+  });
+});
+document.querySelectorAll('.tabs button').forEach(function(b){
+  b.addEventListener('click',function(){
+    document.querySelectorAll('.tabs button').forEach(function(x){x.setAttribute('aria-selected',String(x===b))});
+    document.querySelectorAll('.pane').forEach(function(p){p.hidden=(p.id!==b.dataset.pane)});
+  });
+});
+</script>
+</body>
+</html>

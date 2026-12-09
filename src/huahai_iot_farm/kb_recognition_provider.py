@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
+from huahai_billing.meter import BillingDenied
 from huahai_iot.vision_provider import protected_model_key
 
 from .pond_map_provider import PondMapProviderError, bounded_https
@@ -330,6 +331,8 @@ class KbRecognitionProvider:
         on_attempt_started()
         try:
             raw = self.transport(self.settings.endpoint, token, body, TIMEOUT_SECONDS)
+        except BillingDenied:
+            raise  # 收费服务拒绝：请求没发出，原样交给识别进程按“被拒绝”收尾（不当成结果未知、不换后备）
         except PondMapProviderError as error:
             if error.code.endswith(("_AUTH_FAILED", "_RATE_LIMITED")):
                 raise KbProviderError("KB_RECOGNITION_PROVIDER_FAILED", True, "FAILED") from None

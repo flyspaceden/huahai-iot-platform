@@ -287,3 +287,16 @@ def test_exploding_billing_does_not_change_scoring(meter, tmp_path):
     }
     assert koi_score_worker.run_once(_metered_service(tmp_path, written), _StubScorer(result), {}) is True
     assert written == [result]
+
+
+def test_denied_score_is_not_run_and_not_a_scorer_error(meter, tmp_path):
+    from billing_fakes import Recorder
+
+    rec = Recorder(deny="QUOTA_EXHAUSTED")
+    meter(rec)
+    written = []
+    scorer = _StubScorer({"state": "SUCCEEDED", "score": 82})
+    assert koi_score_worker.run_once(_metered_service(tmp_path, written), scorer, {}) is True
+    assert scorer.requests == []  # 没评分
+    assert written == [{"state": "FAILED", "failure_code": "AI_QUOTA_EXHAUSTED"}]
+    assert len(rec.authorize_calls) == 1 and rec.reports == []  # 被拒的这一笔不报用量

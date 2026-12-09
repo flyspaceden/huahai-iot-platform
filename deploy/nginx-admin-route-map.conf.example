@@ -174,6 +174,25 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^PUT:/api/iot/admin/v1/billing/features/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^GET:/api/iot/admin/v1/billing/usage/summary$" 1;
     "~^GET:/api/iot/admin/v1/billing/usage/records$" 1;
+    # AI 收费第二期（开通与额度）：平台超管的价格与参数、面积核定、公司会员、观察清单
+    "~^GET:/api/iot/admin/v1/billing/settings$" 1;
+    "~^PUT:/api/iot/admin/v1/billing/settings/[A-Z][A-Z0-9_]{1,39}$" 1;
+    "~^GET:/api/iot/admin/v1/billing/categories$" 1;
+    "~^PUT:/api/iot/admin/v1/billing/categories/[A-Z][A-Z0-9_]{1,39}$" 1;
+    "~^GET:/api/iot/admin/v1/billing/promotions$" 1;
+    "~^PUT:/api/iot/admin/v1/billing/promotions/[A-Z][A-Z0-9_]{1,39}$" 1;
+    "~^GET:/api/iot/admin/v1/billing/tenants$" 1;
+    "~^GET:/api/iot/admin/v1/billing/tenants/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
+    "~^GET:/api/iot/admin/v1/billing/tenants/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/objects$" 1;
+    "~^PUT:/api/iot/admin/v1/billing/tenants/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/objects/[A-Za-z0-9_-]{1,64}$" 1;
+    "~^POST:/api/iot/admin/v1/billing/tenants/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/quote$" 1;
+    "~^POST:/api/iot/admin/v1/billing/tenants/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/orders$" 1;
+    "~^GET:/api/iot/admin/v1/billing/orders$" 1;
+    "~^POST:/api/iot/admin/v1/billing/orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/confirm$" 1;
+    "~^POST:/api/iot/admin/v1/billing/orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cancel$" 1;
+    "~^POST:/api/iot/admin/v1/billing/orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/refund$" 1;
+    "~^POST:/api/iot/admin/v1/billing/grants$" 1;
+    "~^GET:/api/iot/admin/v1/billing/watchlist$" 1;
     "~^GET:/api/iot/admin/v1/platform-settings$" 1;
     "~^PUT:/api/iot/admin/v1/platform-settings/pathogen-drug-detail$" 1;
     "~^GET:/api/iot/admin/v1/role-definitions$" 1;

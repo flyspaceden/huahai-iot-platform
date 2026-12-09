@@ -8,6 +8,7 @@
 // 金额都是字符串（元）。保存操作人由 8081 在服务端填，页面不传。写操作带 Idempotency-Key，结果不确定时沿用原键重试。
 import { adminApi } from '../api'
 import { insurerErrorText, insurerErrorUncertain, newKey } from '../insurers/insurers.api'
+import type { BillingObject, Category, CompanyUnit, GrantRecord, Order, OrderItem, Promotion, TenantRow } from './membership.api'
 
 export type MeterKind = 'TOKEN' | 'CALL' | 'IMAGE' | 'SECOND'
 export type Payer = 'TENANT' | 'PLATFORM'
@@ -242,7 +243,7 @@ export { newKey }
 
 export interface BillingTransport {
   read<T>(path: string): Promise<T>
-  write<T>(path: string, method: 'PUT', payload: Record<string, unknown>, idempotencyKey: string): Promise<T>
+  write<T>(path: string, method: 'PUT' | 'POST', payload: Record<string, unknown>, idempotencyKey: string): Promise<T>
 }
 const adminBillingTransport: BillingTransport = {
   read: path => adminApi.read(path),
@@ -251,7 +252,8 @@ const adminBillingTransport: BillingTransport = {
 let transport: BillingTransport | null = null
 /** 测试：换成别的实现；传 null 恢复默认。 */
 export function setBillingTransport(next: BillingTransport | null) { transport = next }
-const current = () => transport ?? (adminApi.mode === 'demo' ? demoBillingTransport : adminBillingTransport)
+/** 当前传输层（membership.api.ts 也用它）。 */
+export const current = () => transport ?? (adminApi.mode === 'demo' ? demoBillingTransport : adminBillingTransport)
 
 const seg = (value: string) => encodeURIComponent(value)
 function query(filter: Record<string, string | number | undefined>): string {
@@ -291,7 +293,195 @@ export async function fetchUsageRecords(filter: RecordsFilter): Promise<UsageRec
 /* ———————— 演示数据（VITE_ADMIN_MODE=demo） ———————— */
 
 const fail = (reasonCode: string, status: number) => Object.assign(new Error(reasonCode), { reasonCode, status })
+
+/** 演示用的 AI 会员数据：价格与参数、面积核定（版本号不符回 409，和收费服务一致）。 */
+function createDemoMembership() {
+  const settings: Record<string, unknown> = {
+    ENFORCEMENT_MODE: 'METER_ONLY', COST_CAP_RATIO: 0.2, ANNUAL_PAID_MONTHS: 10, WARN_RATIO: 0.8, ORDER_HOLD_DAYS: 7,
+    TRIAL: { enabled: false, days: 30, quota_ratio: 1 }, ADDON: { tiers: [0.5, 1], markup: 1.5 }, FIRST_EXHAUST_BONUS: { enabled: true, ratio: 0.5 },
+  }
+  const weekly = (fen: number) => (Math.round(fen * Number(settings.COST_CAP_RATIO) * 12 / 52 * 10000) / 10000).toFixed(4)
+  const category = (code: string, name: string, size: string, measure: 'MU' | 'SQM', fen: number, multiplier: string): Category =>
+    ({ category_code: code, name, unit_size: size, unit_measure: measure, monthly_price_fen: fen, multiplier, weekly_points_per_unit: weekly(fen), enabled: true, version: 1 })
+  const categories: Category[] = [
+    category('FISH', '养鱼', '1', 'MU', 1000, '1'), category('KOI', '养锦鲤', '100', 'SQM', 49000, '10'),
+    category('ORCHARD', '种果树', '5', 'MU', 1500, '1'), category('VEGETABLE', '种菜', '1', 'MU', 600, '1'),
+  ]
+  const promotion = (code: string, name: string, ratio: string, threshold: number | null): Promotion =>
+    ({ promotion_code: code, name, discount_ratio: ratio, threshold_units: threshold, starts_at: null, ends_at: null, enabled: false, version: 1 })
+  const promotions: Promotion[] = [promotion('AREA_TIER', '面积阶梯', '0.8', 100), promotion('ALL_OBJECTS', '全开优惠', '0.95', null), promotion('FIRST_ORDER', '首单优惠', '0.9', null)]
+  const tenant = (id: string, name: string, type: string, unverified: number): TenantRow => ({
+    tenant_id: id, status: 'NONE', expires_at: null, entitled_objects: 0, verified_objects: 0, percent: null, pending_orders: [],
+    unverified_hint: false, organization_name: name, business_type: type, unverified_count: unverified,
+  })
+  const tenants: TenantRow[] = [tenant('org-demo-koi', '示例锦鲤公司', 'KOI', 1), tenant('org-demo-fish', '示例养殖公司', 'AQUACULTURE', 2)]
+  // 演示用的订单与赠送记录（只模拟页面要的流程，不算真实会员期和额度）
+  const orders: Order[] = []
+  const grants: Record<string, GrantRecord[]> = {}
+  let seq = 0
+  const nextId = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`
+  const quoteOf = (org: string, payload: Record<string, unknown>) => {
+    const ids = Array.isArray(payload.object_ids) ? payload.object_ids.map(String) : []
+    const months = payload.cycle === 'YEAR' ? Number(settings.ANNUAL_PAID_MONTHS) : 1
+    const items: OrderItem[] = ids.map(id => {
+      const object = objects[org]?.find(row => row.object_id === id && row.status === 'VERIFIED')
+      const kind = categories.find(row => row.category_code === object?.category_code)
+      if (!object || !kind) throw fail('BILLING_NOT_VERIFIED', 409)
+      return { object_id: id, display_name: object.display_name, category_code: kind.category_code, area_value: object.area_value, area_unit: object.area_unit,
+        units: object.units, unit_price_fen: kind.monthly_price_fen, subtotal_fen: object.units * kind.monthly_price_fen * months }
+    })
+    const list = items.reduce((sum, item) => sum + item.subtotal_fen, 0)
+    const from = new Date(), until = new Date(from)
+    until.setMonth(until.getMonth() + (payload.cycle === 'YEAR' ? 12 : 1))
+    return { list_fen: list, discount_fen: 0, promotion: null, payable_fen: list, covers_from: from.toISOString(), covers_until: until.toISOString(), items }
+  }
+  const syncPending = () => { for (const row of tenants) row.pending_orders = orders.filter(order => order.tenant_id === row.tenant_id && order.status === 'PENDING') }
+  const unit = (id: string, name: string, type: string, area: string | null, areaUnit: string | null, business: string): Omit<CompanyUnit, 'billing'> =>
+    ({ unit_id: id, name, unit_type: type, area_value: area, area_unit: areaUnit, status: 'ACTIVE', business_type: business, suggested_category: type === 'POND' ? (business === 'KOI' ? 'KOI' : 'FISH') : null })
+  const units: Record<string, Array<Omit<CompanyUnit, 'billing'>>> = {
+    'org-demo-koi': [unit('unit-koi-1', '1 号池', 'POND', null, null, 'KOI'), unit('unit-koi-2', '2 号池', 'POND', null, null, 'KOI'), unit('unit-koi-3', '3 号池', 'POND', null, null, 'KOI')],
+    'org-demo-fish': [unit('unit-fish-1', '东塘', 'POND', '12', '亩', 'AQUACULTURE'), unit('unit-fish-2', '北边菜地', 'FIELD', '3', '亩', 'AQUACULTURE')],
+  }
+  const objects: Record<string, BillingObject[]> = {
+    'org-demo-koi': [
+      { object_id: 'unit-koi-1', display_name: '1 号池', category_code: 'KOI', area_value: '150', area_unit: 'SQM', units: 2, status: 'VERIFIED', version: 1, verified_at: '2026-12-10T10:00:00+08:00' },
+      { object_id: 'unit-koi-2', display_name: '2 号池', category_code: 'KOI', area_value: '80', area_unit: 'SQM', units: 1, status: 'VERIFIED', version: 1, verified_at: '2026-12-10T10:00:00+08:00' },
+    ],
+    'org-demo-fish': [],
+  }
+  {
+    // 一张公司自己申请、待确认到账的订单
+    const q = quoteOf('org-demo-koi', { cycle: 'YEAR', object_ids: ['unit-koi-1', 'unit-koi-2'] })
+    orders.push({ order_id: nextId(), order_no: 'DEMO000001', tenant_id: 'org-demo-koi', kind: 'OPEN', cycle: 'YEAR', status: 'PENDING', list_fen: q.list_fen, discount_fen: 0,
+      promotion_name: null, payable_fen: q.payable_fen, paid_fen: null, refunded_fen: 0, covers_from: null, covers_until: null, hold_until: null, addon_ratio: null,
+      created_by_kind: 'COMPANY', created_at: new Date().toISOString(), confirmed_at: null, items: q.items })
+    syncPending()
+  }
+  const read = (base: string): unknown => {
+    if (base === '/billing/settings') return { items: Object.entries(settings).map(([key, value]) => ({ key, value, updated_by: null, updated_at: null })) }
+    if (base === '/billing/categories') return { items: categories }
+    if (base === '/billing/promotions') return { items: promotions }
+    if (base === '/billing/tenants') return { items: tenants }
+    if (base === '/billing/watchlist') return { would_deny: [{ tenant_id: 'org-demo-fish', feature_code: 'KB_RECOGNITION', reason: 'NOT_ENTITLED', count: 6 }], projection: [{ tenant_id: 'org-demo-koi', percent: 64 }] }
+    const t = base.match(/^\/billing\/tenants\/([^/]+)$/)
+    if (t) {
+      const row = tenants.find(item => item.tenant_id === decodeURIComponent(t[1]))
+      if (!row) throw fail('BILLING_NOT_FOUND', 404)
+      return { ...row, entitlements: [], orders: orders.filter(order => order.tenant_id === row.tenant_id).reverse(), grants: grants[row.tenant_id] ?? [] }
+    }
+    const m = base.match(/^\/billing\/tenants\/([^/]+)\/objects$/)
+    if (m) {
+      const org = decodeURIComponent(m[1])
+      if (!units[org]) throw fail('BILLING_NOT_FOUND', 404)
+      return { items: units[org].map(item => ({ ...item, billing: objects[org].find(object => object.object_id === item.unit_id) ?? null })), unmatched: [] }
+    }
+    return undefined
+  }
+  const apply = (path: string, payload: Record<string, unknown>): unknown => {
+    let m = path.match(/^\/billing\/settings\/([^/]+)$/)
+    if (m) {
+      const key = decodeURIComponent(m[1])
+      if (!(key in settings) || (key === 'ENFORCEMENT_MODE' && !payload.reason)) throw fail('BILLING_REQUEST_INVALID', 422)
+      settings[key] = payload.value
+      return { key, value: payload.value, updated_by: 'demo', updated_at: new Date().toISOString() }
+    }
+    m = path.match(/^\/billing\/categories\/([^/]+)$/)
+    if (m) {
+      const item = categories.find(row => row.category_code === decodeURIComponent(m![1]))
+      if (!item || item.version !== payload.expected_version) throw fail('BILLING_CONFLICT', 409)
+      const fen = Number(payload.monthly_price_fen)
+      Object.assign(item, {
+        name: String(payload.name), unit_size: String(payload.unit_size), unit_measure: payload.unit_measure, monthly_price_fen: fen,
+        multiplier: String(payload.multiplier), weekly_points_per_unit: payload.weekly_points_per_unit == null ? weekly(fen) : Number(payload.weekly_points_per_unit).toFixed(4),
+        enabled: payload.enabled === true, version: item.version + 1,
+      })
+      return item
+    }
+    m = path.match(/^\/billing\/promotions\/([^/]+)$/)
+    if (m) {
+      const item = promotions.find(row => row.promotion_code === decodeURIComponent(m![1]))
+      if (!item) throw fail('BILLING_NOT_FOUND', 404)
+      if (item.version !== payload.expected_version) throw fail('BILLING_CONFLICT', 409)
+      Object.assign(item, {
+        name: String(payload.name), discount_ratio: String(payload.discount_ratio), threshold_units: (payload.threshold_units as number | undefined) ?? null,
+        starts_at: (payload.starts_at as string | undefined) ?? null, ends_at: (payload.ends_at as string | undefined) ?? null, enabled: payload.enabled === true, version: item.version + 1,
+      })
+      return item
+    }
+    m = path.match(/^\/billing\/tenants\/([^/]+)\/(quote|orders)$/)
+    if (m) {
+      const org = decodeURIComponent(m[1])
+      if (!objects[org]) throw fail('BILLING_NOT_FOUND', 404)
+      const q = quoteOf(org, payload)
+      if (m[2] === 'quote') return q
+      const order: Order = {
+        order_id: nextId(), order_no: `DEMO${String(seq).padStart(6, '0')}`, tenant_id: org, kind: payload.kind as Order['kind'], cycle: (payload.cycle as Order['cycle']) ?? null,
+        status: payload.confirm ? 'ACTIVE' : 'PENDING', list_fen: q.list_fen, discount_fen: 0, promotion_name: null, payable_fen: q.payable_fen,
+        paid_fen: payload.confirm ? q.payable_fen : null, refunded_fen: 0, covers_from: q.covers_from, covers_until: q.covers_until, hold_until: null, addon_ratio: null,
+        created_by_kind: 'PLATFORM', created_at: new Date().toISOString(), confirmed_at: payload.confirm ? new Date().toISOString() : null, items: q.items,
+      }
+      orders.push(order)
+      syncPending()
+      return order
+    }
+    m = path.match(/^\/billing\/orders\/([^/]+)\/(confirm|cancel|refund)$/)
+    if (m) {
+      const order = orders.find(row => row.order_id === decodeURIComponent(m![1]))
+      if (!order) throw fail('BILLING_NOT_FOUND', 404)
+      if (m[2] === 'refund') {
+        if (order.status !== 'ACTIVE' && order.status !== 'PARTIALLY_REFUNDED') throw fail('BILLING_CONFLICT', 409)
+        const amount = Number(payload.amount_fen) || 0
+        if (order.refunded_fen + amount > (order.paid_fen ?? 0)) throw fail('BILLING_CONFLICT', 409)
+        if (amount > 0) {
+          order.refunded_fen += amount
+          order.status = order.refunded_fen >= (order.paid_fen ?? 0) ? 'REFUNDED' : 'PARTIALLY_REFUNDED'
+        }
+      } else {
+        if (order.status !== 'PENDING') throw fail('BILLING_CONFLICT', 409)
+        if (m[2] === 'confirm' && payload.paid_fen != null && payload.paid_fen !== order.payable_fen && !payload.reason) throw fail('BILLING_REQUEST_INVALID', 422)
+        Object.assign(order, m[2] === 'confirm'
+          ? { status: 'ACTIVE', paid_fen: (payload.paid_fen as number | undefined) ?? order.payable_fen, confirmed_at: new Date().toISOString() }
+          : { status: 'CANCELLED' })
+      }
+      syncPending()
+      return order
+    }
+    if (path === '/billing/grants') {
+      const targets = payload.scope === 'TENANT' ? [String(payload.tenant_id)] : tenants.filter(row => ['TRIAL', 'GIFT', 'ACTIVE', 'EXPIRING'].includes(row.status)).map(row => row.tenant_id)
+      const batch = nextId()
+      for (const id of targets) {
+        (grants[id] ??= []).unshift({ grant_id: nextId(), batch_id: batch, kind: payload.kind as GrantRecord['kind'], campaign: String(payload.campaign), reason: String(payload.reason),
+          actor: 'demo', payload: {}, created_at: new Date().toISOString() })
+      }
+      return { affected: targets.length, batch_id: batch }
+    }
+    m = path.match(/^\/billing\/tenants\/([^/]+)\/objects\/([^/]+)$/)
+    if (m) {
+      const org = decodeURIComponent(m[1]), id = decodeURIComponent(m[2])
+      const list = objects[org], kind = categories.find(row => row.category_code === payload.category_code)
+      if (!list || !kind) throw fail('BILLING_REQUEST_INVALID', 422)
+      const prior = list.find(row => row.object_id === id)
+      const unitName = units[org]?.find(row => row.unit_id === id)?.name
+      if (!unitName) throw fail('BILLING_NOT_FOUND', 404)
+      if ((prior?.version ?? 0) !== payload.expected_version) throw fail('BILLING_CONFLICT', 409)
+      const per = { SQM: 1, MU: 2000 / 3, HA: 10000 } as const
+      const x = Number(payload.area_value) * per[payload.area_unit as 'MU'] / per[kind.unit_measure] / Number(kind.unit_size)
+      const next: BillingObject = {
+        object_id: id, display_name: unitName, category_code: kind.category_code, area_value: String(payload.area_value),
+        area_unit: payload.area_unit as 'MU', units: Math.max(1, Math.ceil(Math.round(x * 1e6) / 1e6)), status: payload.retired ? 'RETIRED' : 'VERIFIED',
+        version: (prior?.version ?? 0) + 1, verified_at: new Date().toISOString(),
+      }
+      if (prior) Object.assign(prior, next)
+      else list.push(next)
+      return next
+    }
+    return undefined
+  }
+  return { read, apply }
+}
+
 export function createDemoBillingTransport(): BillingTransport {
+  const membership = createDemoMembership()
   const models: BillingModel[] = ['qwen3.8-flash', 'qwen3-vl-plus', 'qwen4-35b-a3b', 'qwen4-max', 'qwen3.8-max-0902']
     .map(code => ({ model_code: code, provider: 'bailian', meter_kind: 'TOKEN' as const, display_name: code, price: null }))
   models[0].price = { price_id: 'demo-price-1', effective_from: '2026-01-01T00:00:00+08:00', tiers: [{ up_to_input_tokens: null, input: '0.8', output: '2.7' }], unit_price: null }
@@ -351,6 +541,8 @@ export function createDemoBillingTransport(): BillingTransport {
       Object.assign(feature, { name: String(payload.name), payer: payload.payer, multiplier: String(payload.multiplier) })
       return structuredClone(feature)
     }
+    const member = membership.apply(path, payload)
+    if (member !== undefined) return structuredClone(member)
     throw fail('RESOURCE_NOT_FOUND', 404)
   }
   return {
@@ -368,9 +560,11 @@ export function createDemoBillingTransport(): BillingTransport {
         const items = list.slice(0, limit)
         return structuredClone({ items, next_before: list.length > limit ? items.at(-1)!.created_at : null }) as T
       }
+      const member = membership.read(base)
+      if (member !== undefined) return structuredClone(member) as T
       throw fail('RESOURCE_NOT_FOUND', 404)
     },
-    async write<T>(path: string, method: 'PUT', payload: Record<string, unknown>, key: string) {
+    async write<T>(path: string, method: 'PUT' | 'POST', payload: Record<string, unknown>, key: string) {
       const replayKey = `${method} ${path}|${key}`
       if (replays.has(replayKey)) return structuredClone(replays.get(replayKey)) as T
       const result = apply(path, payload)

@@ -89,7 +89,7 @@ export interface QualityVersion {
     issues: Array<{ code: string; message: string; evidence_ids: string[] }>
     limitations?: Array<{ code: string; message: string; evidence_ids: string[] }>
   }
-  narrative: { state: 'READY' | 'NO_DATA' | 'NOT_CONFIGURED' | 'FAILED' | 'REJECTED'; evidence?: Array<{ id: string; label: string; value: unknown; unit?: string; status?: string }>; provider_code: string | null; model: string | null; prompt_version: string; input_sha256: string; items: Array<{ title: string; text: string; kind: 'OBSERVATION' | 'ASSOCIATION' | 'MISSING_DATA'; evidence_ids: string[] }>; reason: string }
+  narrative: { state: 'READY' | 'NO_DATA' | 'NOT_CONFIGURED' | 'FAILED' | 'REJECTED'; evidence?: Array<{ id: string; label: string; value: unknown; unit?: string; status?: string }>; provider_code: string | null; model: string | null; prompt_version: string; input_sha256: string; items: Array<{ title: string; text: string; kind: 'OBSERVATION' | 'ASSOCIATION' | 'MISSING_DATA'; evidence_ids: string[] }>; reason: string; /** 未生成的原因码；AI_NOT_ENTITLED / AI_EXPIRED / AI_QUOTA_EXHAUSTED = 被 AI 会员拦下（不是解读失败） */ error_code?: string | null }
   evidence: QualityEvidence[]
 }
 export interface QualityDetail { report: QualityReport; version: QualityVersion | null; permissions: QualityPermissions }
