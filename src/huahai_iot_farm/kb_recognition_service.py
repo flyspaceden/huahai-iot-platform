@@ -54,6 +54,10 @@ CODE_MESSAGES = {
     "KB_RECOGNITION_AI_EXPIRED": "AI 会员已到期",
     "KB_RECOGNITION_AI_QUOTA_EXHAUSTED": "本周 AI 额度已用完，周一 0 点重置",
 }
+# 只有 AI 会员被拒这三个码对外给 error_code，两端按代码判断（不认中文提示）；其他内部码一律回 null
+PUBLIC_ERROR_CODES = frozenset({
+    "KB_RECOGNITION_AI_NOT_ENTITLED", "KB_RECOGNITION_AI_EXPIRED", "KB_RECOGNITION_AI_QUOTA_EXHAUSTED",
+})
 STATE_MESSAGES = {
     "FAILED_BEFORE_ATTEMPT": "识别没有开始",
     "UNKNOWN": "识别结果未知",
@@ -270,6 +274,7 @@ def job_view(row: dict, *, actor, view: str, perms: frozenset[str], enabled: boo
         "state": state,
         "state_label": STATE_LABELS.get(state, ""),
         "message": _message(row, can_retry),
+        "error_code": row.get("error_code") if row.get("error_code") in PUBLIC_ERROR_CODES else None,
         "created_at": _seconds(row.get("created_at")),
         "finished_at": _seconds(row.get("finished_at")),
         "created_by": {"name": row.get("creator_name"), "is_me": str(row.get("created_by")) == str(actor)},
