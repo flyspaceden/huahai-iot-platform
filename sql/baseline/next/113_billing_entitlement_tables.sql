@@ -33,7 +33,7 @@
 --
 -- 前置检查：110 已执行（billing.usage_records 存在），否则拒绝。
 -- 不改 110 的任何函数；不在历史投影函数指纹契约内。可重复执行（种子不覆盖已改过的值）。
--- 回退：sql/baseline/next/rollback/113_billing_entitlement_tables_down.sql（有订单、权益或赠送时拒绝）
+-- 回退：sql/baseline/next/rollback/113_billing_entitlement_tables_down.sql（有订单、权益、赠送或核定对象时拒绝）
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -410,7 +410,7 @@ ALTER TABLE billing.usage_records DROP CONSTRAINT IF EXISTS usage_records_points
 ALTER TABLE billing.usage_records ADD CONSTRAINT usage_records_points_check
     CHECK ((points IS NULL OR points >= 0) AND (category_multiplier IS NULL OR category_multiplier > 0)
            AND (NOT charged OR (points IS NOT NULL AND week_start IS NOT NULL)));
-CREATE INDEX IF NOT EXISTS usage_records_tenant_week_idx ON billing.usage_records (tenant_id, week_start)
+CREATE INDEX IF NOT EXISTS usage_records_tenant_week_idx ON billing.usage_records (system_code, tenant_id, week_start)
     WHERE charged;
 
 ALTER TABLE billing.change_log DROP CONSTRAINT IF EXISTS change_log_entity_check;
@@ -586,7 +586,7 @@ CREATE OR REPLACE FUNCTION billing.admin_category_save(p_token text, p_code text
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'pg_temp' AS $$
 DECLARE
   c billing.callers; v_name text; v_size numeric; v_measure text; v_price bigint; v_multiplier numeric;
-  v_points numeric; v_enabled boolean; v_apply boolean; v_expected bigint; v_actor text; v_version integer;
+  v_points numeric; v_enabled boolean; v_apply boolean; v_expected bigint; v_actor text;
   v_before jsonb; v_after jsonb; v_now timestamptz := clock_timestamp();
 BEGIN
   c := billing._caller(p_token, true);
@@ -607,19 +607,29 @@ BEGIN
     v_points := round(v_price * (billing._setting('COST_CAP_RATIO') #>> '{}')::numeric * 12 / 52, 4);
   END IF;
 
-  SELECT k.version INTO v_version FROM billing.categories k
-  WHERE k.system_code = c.system_code AND k.category_code = p_code FOR UPDATE;
-  IF coalesce(v_version, 0) <> v_expected THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT'; END IF;
-  v_before := billing._category_item(c.system_code, p_code);
-  INSERT INTO billing.categories(system_code, category_code, name, unit_size, unit_measure, monthly_price_fen,
-                                 multiplier, weekly_points_per_unit, enabled, updated_by)
-  VALUES (c.system_code, p_code, v_name, v_size, v_measure, v_price, v_multiplier, round(v_points, 4),
-          v_enabled, v_actor)
-  ON CONFLICT (system_code, category_code) DO UPDATE
-    SET name = EXCLUDED.name, unit_size = EXCLUDED.unit_size, unit_measure = EXCLUDED.unit_measure,
-        monthly_price_fen = EXCLUDED.monthly_price_fen, multiplier = EXCLUDED.multiplier,
-        weekly_points_per_unit = EXCLUDED.weekly_points_per_unit, enabled = EXCLUDED.enabled,
-        version = billing.categories.version + 1, updated_by = EXCLUDED.updated_by, updated_at = v_now;
+  IF v_expected = 0 THEN
+    -- 新建：直接 INSERT；已存在（含并发的另一个新建先提交）→ BILLING_CONFLICT
+    v_before := NULL;
+    BEGIN
+      INSERT INTO billing.categories(system_code, category_code, name, unit_size, unit_measure, monthly_price_fen,
+                                     multiplier, weekly_points_per_unit, enabled, updated_by)
+      VALUES (c.system_code, p_code, v_name, v_size, v_measure, v_price, v_multiplier, round(v_points, 4),
+              v_enabled, v_actor);
+    EXCEPTION WHEN unique_violation THEN
+      RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT';
+    END;
+  ELSE
+    -- 修改：先锁行取改前快照，再只在版本号相符时改；不存在或不符 → BILLING_CONFLICT
+    PERFORM 1 FROM billing.categories k
+    WHERE k.system_code = c.system_code AND k.category_code = p_code FOR UPDATE;
+    v_before := billing._category_item(c.system_code, p_code);
+    UPDATE billing.categories
+    SET name = v_name, unit_size = v_size, unit_measure = v_measure, monthly_price_fen = v_price,
+        multiplier = v_multiplier, weekly_points_per_unit = round(v_points, 4), enabled = v_enabled,
+        version = version + 1, updated_by = v_actor, updated_at = v_now
+    WHERE system_code = c.system_code AND category_code = p_code AND version = v_expected;
+    IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT'; END IF;
+  END IF;
   IF v_apply THEN
     UPDATE billing.entitlements e
     SET weekly_points_per_unit = round(v_points, 4), multiplier = v_multiplier
@@ -649,7 +659,7 @@ CREATE OR REPLACE FUNCTION billing.admin_promotion_save(p_token text, p_code tex
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'pg_temp' AS $$
 DECLARE
   c billing.callers; v_name text; v_ratio numeric; v_threshold bigint; v_starts timestamptz; v_ends timestamptz;
-  v_enabled boolean; v_expected bigint; v_actor text; v_version integer; v_before jsonb; v_after jsonb;
+  v_enabled boolean; v_expected bigint; v_actor text; v_before jsonb; v_after jsonb;
 BEGIN
   c := billing._caller(p_token, true);
   IF p_code IS NULL OR p_code NOT IN ('FIRST_ORDER', 'ALL_OBJECTS', 'AREA_TIER') THEN
@@ -667,16 +677,16 @@ BEGIN
     RAISE EXCEPTION 'HUAI_REASON:BILLING_REQUEST_INVALID';
   END IF;
 
-  SELECT p.version INTO v_version FROM billing.promotions p
+  PERFORM 1 FROM billing.promotions p
   WHERE p.system_code = c.system_code AND p.promotion_code = p_code FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_NOT_FOUND'; END IF;
-  IF v_version <> v_expected THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT'; END IF;
   v_before := billing._promotion_item(c.system_code, p_code);
   UPDATE billing.promotions
   SET name = v_name, discount_ratio = v_ratio, threshold_units = v_threshold, starts_at = v_starts,
       ends_at = v_ends, enabled = v_enabled, version = version + 1, updated_by = v_actor,
       updated_at = clock_timestamp()
-  WHERE system_code = c.system_code AND promotion_code = p_code;
+  WHERE system_code = c.system_code AND promotion_code = p_code AND version = v_expected;
+  IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT'; END IF;
   v_after := billing._promotion_item(c.system_code, p_code);
   INSERT INTO billing.change_log(entity, entity_key, before, after, actor)
   VALUES ('PROMOTION', c.system_code || '/' || p_code, v_before, v_after, v_actor);

@@ -2,7 +2,8 @@
 -- 110 的写法（decision = 'ALLOW'、mode = 'METER_ONLY'），change_log 的 entity 恢复成 MODEL / FEATURE。
 -- 拒绝执行的情形：
 --   · 执行角色既不是超级用户、也没有 BYPASSRLS（与 110 回退同一守卫）；
---   · billing.orders、billing.entitlements、billing.grants 任一表里有行：回退会把订单、权益和赠送一并删掉。
+--   · billing.orders、billing.entitlements、billing.grants、billing.objects 任一表里有行：回退会把订单、权益、赠送
+--     和平台手工核定的面积一并删掉。
 --     不设跳过开关；确认不要时先导出备份、清空这些表，再重新执行本脚本；
 --   · billing.authorizations 里已有 DENY 或 METER_ONLY 以外档位的行：恢复 110 的 CHECK 会失败。
 -- usage_records 新加的 5 列（类别、倍率、点数、是否扣额度、所在周）连同其中的值一起删掉；没有权益时不会扣额度。
@@ -30,6 +31,7 @@ DECLARE
   order_rows bigint := 0;
   entitlement_rows bigint := 0;
   grant_rows bigint := 0;
+  object_rows bigint := 0;
   phase2_authorizations bigint := 0;
 BEGIN
   IF to_regclass('billing.orders') IS NOT NULL THEN
@@ -41,9 +43,12 @@ BEGIN
   IF to_regclass('billing.grants') IS NOT NULL THEN
     SELECT count(*) INTO grant_rows FROM billing.grants;
   END IF;
-  IF order_rows > 0 OR entitlement_rows > 0 OR grant_rows > 0 THEN
-    RAISE EXCEPTION '113 回退被拒绝：还有订单 % 张、权益 % 条、赠送 % 条；回退会把它们一并删掉。确认不要时先导出备份、清空这些表，然后重新回退',
-      order_rows, entitlement_rows, grant_rows USING ERRCODE = '55000';
+  IF to_regclass('billing.objects') IS NOT NULL THEN
+    SELECT count(*) INTO object_rows FROM billing.objects;
+  END IF;
+  IF order_rows > 0 OR entitlement_rows > 0 OR grant_rows > 0 OR object_rows > 0 THEN
+    RAISE EXCEPTION '113 回退被拒绝：还有订单 % 张、权益 % 条、赠送 % 条、核定对象 % 个；回退会把它们一并删掉。确认不要时先导出备份、清空这些表，然后重新回退',
+      order_rows, entitlement_rows, grant_rows, object_rows USING ERRCODE = '55000';
   END IF;
   IF to_regclass('billing.authorizations') IS NOT NULL THEN
     SELECT count(*) INTO phase2_authorizations FROM billing.authorizations

@@ -70,9 +70,17 @@ def test_category_save_computes_weekly_points_and_versions(db):
     assert round(Decimal(saved["weekly_points_per_unit"]), 4) == Decimal("46.1538")
     assert saved["version"] == fish["version"] + 1
     fails(db, "BILLING_CONFLICT", "admin_category_save", admin, "FISH", Jsonb(body))
+    # 种子本来就是 46.1538；换个月价确认真的是按请求自动算的
+    saved = call(db, "admin_category_save", admin, "FISH",
+                 Jsonb({**body, "monthly_price_fen": 49000, "expected_version": saved["version"]}))
+    assert Decimal(saved["weekly_points_per_unit"]) == Decimal("2261.5385")
+    # 新建用 expected_version=0；已存在再新建 → BILLING_CONFLICT
+    new = {**body, "name": "测试类别", "expected_version": 0}
+    assert call(db, "admin_category_save", admin, "TEST_CAT", Jsonb(new))["version"] == 1
+    fails(db, "BILLING_CONFLICT", "admin_category_save", admin, "TEST_CAT", Jsonb(new))
     db.execute("RESET ROLE")
     assert db.execute("SELECT count(*) FROM billing.change_log WHERE entity='CATEGORY' AND actor='tester'"
-                      ).fetchone()[0] == 1
+                      ).fetchone()[0] == 3
 
 
 def test_mode_change_requires_reason(db):
@@ -117,3 +125,13 @@ def test_rollback_restores_110(db):
         "AND table_name='usage_records' AND column_name='points'").fetchone()[0] == 0
     apply(db, UP)
     assert db.execute("SELECT count(*) FROM billing.categories").fetchone()[0] == 4
+
+
+def test_rollback_refuses_with_business_data(db):
+    db.execute("INSERT INTO billing.objects(system_code,tenant_id,object_id,display_name,category_code,"
+               "area_value,area_unit,units,verified_by) "
+               "VALUES('IOT','org-1','unit-1','一号塘','FISH',16,'MU',16,'tester')")
+    with pytest.raises(psycopg.Error) as caught, db.transaction():
+        apply(db, DOWN)
+    assert caught.value.sqlstate == "55000"
+    assert db.execute("SELECT to_regclass('billing.objects')").fetchone()[0] is not None
