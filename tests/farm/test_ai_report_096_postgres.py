@@ -28,6 +28,8 @@ from test_insurers_070_postgres import (
 UP_094 = ROOT / "sql/baseline/next/094_ai_report_core.sql"
 UP = ROOT / "sql/baseline/next/096_ai_report_access.sql"
 DOWN = ROOT / "sql/baseline/next/rollback/096_ai_report_access_down.sql"
+UP_116 = ROOT / "sql/baseline/next/116_ai_report_unit_access.sql"
+DOWN_116 = ROOT / "sql/baseline/next/rollback/116_ai_report_unit_access_down.sql"
 FUNCS = ("farm.insurer_ai_reports()", "farm.insurer_ai_report_asset(uuid)",
          "farm.insurer_ai_reports_preview(uuid)", "farm.insurer_ai_report_asset_preview(uuid,uuid)",
          "farm.insurer_ai_reports_of(uuid)",
@@ -343,11 +345,14 @@ def test_runtime_cannot_call_admin_functions_and_rollback_round_trip(s):
     with pytest.raises(psycopg.errors.InsufficientPrivilege), c.transaction():
         c.execute("SELECT admin_rpc.insurer_ai_report_list(%s)", (s.insurer,))
     _owner(c)
+    # 116 依赖 096：库里已执行 116 时先回退它（没执行时是空操作），096 回来后再恢复
+    c.execute(_strip(DOWN_116.read_text()))
     for _ in range(2):  # 可重复执行
         c.execute(_strip(DOWN.read_text()))
     for f in FUNCS:
         assert _one(c, "SELECT to_regprocedure(%s)", (f,)) is None, f
     c.execute(_strip(UP.read_text()))
+    c.execute(_strip(UP_116.read_text()))
     assert _insurer_view(s, s.member)[1]["asset_id"] == s.ins_asset
     assert _preview_view(s, s.insurer)[1]["asset_id"] == s.ins_asset
 

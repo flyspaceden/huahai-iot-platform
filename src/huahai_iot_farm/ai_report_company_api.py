@@ -10,7 +10,12 @@
   当前授权；只看大屏、保险查看替身都不享受）。reports.read 是按基地派生的共享阅读码，不在有效权限集合里，
   所以路由层不预检它，进业务事务后用 quality_reports.require_any 判。
 - 保险查看替身（INSURER_VIEWER）进这里一律 404（库函数在保险查看上下文里本来就什么都不给）。
-- generated_at 等时间原样返回（前端按北京时间显示）。"""
+- generated_at 等时间原样返回（前端按北京时间显示）。
+- AI 会员（收费第二期 Task 10，迁移 116）：平台手动开关关着时，报告涉及的塘和地块里
+  至少有一个已开通 AI 会员也能看。先走 096 的原函数（开关开着时和以前完全一样）；
+  没给出来才问收费服务要已开通对象，交给 116 的 *_for_units 函数筛。
+  收费服务没接（AiGate 未配置）→ 和第一期一样只看开关；接了但连不上（quota 回 None）
+  → 按开着处理。给保险公司的那份不受影响。"""
 
 from __future__ import annotations
 
@@ -25,6 +30,31 @@ from .repository import fail
 
 ORG = "/organizations/{organization_id}"
 KINDS = frozenset(TITLES)
+
+# install() 时记下农事服务：通用文件接口（media._asset_access）只把 tx 交过来，取 ai_gate 要靠它
+_service = None
+
+
+def _gate(service):
+    return getattr(service, "ai_gate", None)
+
+
+def _entitled_units(tx, gate):
+    """开关关着时额外放行的单元：() = 不额外放行（没接收费服务，同第一期；或一个也没开通）；
+    None = 收费服务连不上，按开着处理；否则是已开通对象里合法的 UUID（其余跳过）。"""
+    if gate is None or not getattr(gate, "configured", True):
+        return ()
+    quota = gate.quota(str(tx.org))
+    if quota is None:
+        return None
+    raw = quota.get("entitled_object_ids")
+    units = set()
+    for value in raw if isinstance(raw, list) else []:
+        try:
+            units.add(str(UUID(str(value))))
+        except ValueError:
+            continue
+    return sorted(units) or ()
 
 
 def _not_insurer_view(tx) -> None:
@@ -62,10 +92,16 @@ def _item(row) -> dict:
     }
 
 
-def list_reports(tx) -> dict:
+def list_reports(tx, gate=None) -> dict:
     _not_insurer_view(tx)
     reports.require_any(tx, {reports.READ})
     listed = tx.one("SELECT farm.company_ai_reports() AS value")["value"] or {}
+    if not listed.get("enabled"):
+        units = _entitled_units(tx, gate)
+        if units is None or units:
+            listed = tx.one(
+                "SELECT farm.company_ai_reports_for_units(%s::uuid[]) AS value", (units,)
+            )["value"] or {}
     can_download = reports.DOWNLOAD in tx.permissions()
     rows = [row for row in listed.get("items") or [] if row.get("kind") in KINDS]
     visible = _visible_stations(tx, {str(row["station_id"]) for row in rows})
@@ -86,6 +122,13 @@ def authorize_asset(tx, asset: dict, *, purpose: str) -> dict:
         "SELECT farm.company_ai_report_asset_station(%s) AS value", (asset["asset_id"],)
     )["value"]
     if station is None:
+        units = _entitled_units(tx, _gate(_service))
+        if units is None or units:
+            station = tx.one(
+                "SELECT farm.company_ai_report_asset_station_for_units(%s, %s::uuid[]) AS value",
+                (asset["asset_id"], units),
+            )["value"]
+    if station is None:
         fail()
     reports.require_any(tx, {reports.READ})
     if purpose == "DOWNLOAD":
@@ -96,6 +139,9 @@ def authorize_asset(tx, asset: dict, *, purpose: str) -> dict:
 
 
 def install(router, run, service):
+    global _service
+    _service = service
+
     @router.get(ORG + "/ai-reports")
     def company_ai_reports(request: Request, organization_id: UUID):
-        return run(request, organization_id, list_reports)
+        return run(request, organization_id, lambda tx: list_reports(tx, _gate(service)))

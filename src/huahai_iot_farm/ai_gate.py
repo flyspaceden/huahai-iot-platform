@@ -73,6 +73,11 @@ class AiGate:
         # 认不出的原因按协议不一致处理：放行并留痕，不把用户挡在门外
         logger.warning("billing check denied with unknown reason=%s; allowing", decision.reason)
 
+    @property
+    def configured(self) -> bool:
+        """是否接了收费服务（没接时各处按第一期行为走）。"""
+        return self._client is not None
+
     def quota(self, tenant_id: str) -> dict | None:
         if self._client is None:
             return None
