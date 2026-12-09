@@ -356,6 +356,7 @@ def create_admin_app(
     function_permission_service: Any = None,
     qr_code_generator: Any = None,
     billing_client: Any = None,
+    billing_company_units: Any = None,
 ) -> FastAPI:
     """Build the isolated administration API.
 
@@ -2197,11 +2198,20 @@ def create_admin_app(
     )
     from .billing_admin import install_billing_routes
 
+    # 平台核定 AI 会员面积时读这家公司的生产单元：默认用农事库连接（行级安全按公司）；测试可直接注入
+    farm_connect = getattr(getattr(farm_service, "repository", None), "connect_factory", None)
+    if billing_company_units is None and farm_connect is not None:
+        from functools import partial
+
+        from .billing_units import list_company_units
+
+        billing_company_units = partial(list_company_units, farm_connect)
     # 无条件注册（nginx 路由表逐行对照）；没配置收费服务时接口返回 503。
     install_billing_routes(
         app, billing_client=billing_client, clock=clock,
         authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
         success=_success, api_error=AdminApiError, record_event=record_event,
+        repository=repo, list_company_units=billing_company_units,
     )
     if current_settings.screens_enabled:
         from .screens import install_screen_routes

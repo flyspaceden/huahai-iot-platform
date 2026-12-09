@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from huahai_billing.client import BillingError
 from huahai_iot_admin.api import AdminSettings, create_admin_app
-from huahai_iot_admin.models import AdminUser, SystemRole
+from huahai_iot_admin.models import AdminUser, DataTruth, OrganizationRecord, SystemRole
 from huahai_iot_admin.permission_routes import route_permission
 from huahai_iot_admin.repository import InMemoryAdminRepository
 from huahai_iot_admin.security import hash_admin_password
@@ -25,21 +25,46 @@ TIERS = [{"up_to_input_tokens": 32000, "input": "0.8", "output": "2.7"},
 MODEL_BODY = {"provider": "bailian", "meter_kind": "TOKEN", "display_name": "千问 Max", "tiers": TIERS}
 FEATURE_BODY = {"name": "知识库拍照 AI 识别", "payer": "TENANT", "multiplier": 1}
 USAGE_QUERY = "from=2026-12-01&to=2026-12-08&feature=KB_RECOGNITION"
+KOI_ORG = "22222222-3333-4444-8555-666666666666"
+ORDER = "33333333-4444-4555-8666-777777777777"
+UNIT = "44444444-5555-4666-8777-888888888888"
+KOI_UNIT = "55555555-6666-4777-8888-999999999999"
+
+
+def _organization(organization_id, name, business_type):
+    return OrganizationRecord(organization_id, name, "ACTIVE", DataTruth.TEST_ONLY, "TEST", "测试数据", False,
+                              business_type=business_type)
+
+
+ORGANIZATIONS = (_organization(ORG, "一号渔场", "AQUACULTURE"), _organization(KOI_ORG, "锦鲤园", "KOI"))
+
+
+def _unit(unit_id, name, unit_type="POND", status="ACTIVE", business_type="AQUACULTURE"):
+    return {"unit_id": unit_id, "name": name, "unit_type": unit_type, "area_value": "5.2", "area_unit": "MU",
+            "status": status, "business_type": business_type}
+
+
+UNITS = {
+    ORG: [_unit(UNIT, "1号塘"), _unit("field-1", "东边地块", "FIELD"), _unit("coop-1", "鸡舍", "COOP"),
+          _unit("old-pond", "停用塘", status="INACTIVE")],
+    KOI_ORG: [_unit(KOI_UNIT, "锦鲤池", business_type="KOI")],
+}
 
 
 class FakeBilling:
-    def __init__(self):
+    def __init__(self, responses=None):
         self.calls = []
         self.fail = None
+        self.responses = responses or {}
 
     def admin(self, method, path, *, query=None, body=None):
         self.calls.append((method, path, query, body))
         if self.fail is not None:
             raise self.fail
-        return MODELS
+        return self.responses.get((method, path), MODELS)
 
 
-def build(billing=None, *, configured=True):
+def build(billing=None, *, configured=True, units=None):
     password_hash = hash_admin_password(PASSWORD)
     users = [
         AdminUser(
@@ -55,10 +80,12 @@ def build(billing=None, *, configured=True):
         ),
     ]
     billing = billing if billing is not None else FakeBilling()
+    company_units = units if units is not None else {}
     app = create_admin_app(
-        repository=InMemoryAdminRepository(users=users),
+        repository=InMemoryAdminRepository(users=users, organizations=ORGANIZATIONS),
         settings=AdminSettings(allowed_origins=frozenset({ORIGIN}), require_login_mfa=False),
         billing_client=billing if configured else None,
+        billing_company_units=lambda organization_id: company_units.get(organization_id, []),
     )
     return TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN}), billing
 
@@ -69,11 +96,15 @@ def login(client, name):
     return response.json()["data"]["csrf_token"]
 
 
-def put(client, csrf, path, body, key="key-1"):
+def put(client, csrf, path, body, key="key-1", method="PUT"):
     headers = {"X-CSRF-Token": csrf}
     if key:
         headers["Idempotency-Key"] = key
-    return client.put(P + path, json=body, headers=headers)
+    return client.request(method, P + path, json=body, headers=headers)
+
+
+def post(client, csrf, path, body, key="key-1"):
+    return put(client, csrf, path, body, key=key, method="POST")
 
 
 def test_platform_admin_reads_models():
@@ -263,3 +294,156 @@ def test_production_billing_misconfig_does_not_stop_8081(kind, monkeypatch, tmp_
         response = client.get(P + "/billing/models")
     assert response.status_code == 503
     assert response.json()["error"]["reason_code"] == "BILLING_UNAVAILABLE"
+
+
+# ---- 第二期：AI 会员平台管理 ----
+
+CATEGORY_BODY = {"name": "鱼塘", "unit_size": "1", "unit_measure": "MU", "monthly_price_fen": 1000,
+                 "multiplier": 1, "enabled": True, "apply_now": True, "expected_version": 1}
+OBJECT_BODY = {"category_code": "FISH", "area_value": "5.2", "area_unit": "MU", "reason": "现场核定",
+               "expected_version": 0}
+
+
+def test_membership_routes_are_platform_only():
+    client, billing = build(units=UNITS)
+    with client:
+        csrf = login(client, "company")
+        responses = [
+            client.get(P + "/billing/settings"),
+            put(client, csrf, "/billing/settings/ENFORCEMENT_MODE", {"value": "ENFORCE", "reason": "上线"}),
+            put(client, csrf, "/billing/categories/FISH", CATEGORY_BODY),
+            client.get(P + "/billing/tenants"),
+            client.get(P + f"/billing/tenants/{ORG}/objects"),
+            put(client, csrf, f"/billing/tenants/{ORG}/objects/{UNIT}", OBJECT_BODY),
+            post(client, csrf, f"/billing/tenants/{ORG}/orders", {"kind": "OPEN", "cycle": "YEAR"}),
+            post(client, csrf, f"/billing/orders/{ORDER}/confirm", {}),
+            post(client, csrf, "/billing/grants", {"scope": "ALL_ACTIVE", "kind": "EXTEND_DAYS", "days": 7,
+                                                   "campaign": "春节", "reason": "活动"}),
+        ]
+    for response in responses:
+        assert response.status_code == 403, response.text
+        assert response.json()["error"]["reason_code"] == "ROLE_FORBIDDEN"
+    assert billing.calls == []
+
+
+def test_setting_save_forwards_login_user_as_actor():
+    client, billing = build()
+    with client:
+        csrf = login(client, "platform")
+        body = {"value": "OBSERVE", "reason": "先观察一周"}
+        assert put(client, csrf, "/billing/settings/ENFORCEMENT_MODE", {**body, "actor": "someone-else"}) \
+            .status_code == 422
+        assert put(client, csrf, "/billing/settings/ENFORCEMENT_MODE", body, key=None).status_code == 428
+        response = put(client, csrf, "/billing/settings/ENFORCEMENT_MODE", body)
+        category = put(client, csrf, "/billing/categories/FISH", CATEGORY_BODY, key="key-2")
+    assert response.status_code == 200, response.text
+    assert category.status_code == 200, category.text
+    [(m1, p1, _q1, b1), (m2, p2, _q2, b2)] = billing.calls
+    assert (m1, p1, b1) == ("PUT", "/v1/admin/settings/ENFORCEMENT_MODE", {**body, "actor": "platform"})
+    assert (m2, p2, b2) == ("PUT", "/v1/admin/categories/FISH", {**CATEGORY_BODY, "actor": "platform"})
+
+
+def test_order_confirm_requires_idempotency_key_and_maps_conflict():
+    client, billing = build()
+    with client:
+        csrf = login(client, "platform")
+        missing = post(client, csrf, f"/billing/orders/{ORDER}/confirm", {"paid_fen": 900}, key=None)
+        assert billing.calls == []
+        billing.fail = BillingError(409, "BILLING_NOT_VERIFIED")
+        conflict = post(client, csrf, f"/billing/orders/{ORDER}/confirm", {"paid_fen": 900, "reason": "少付"})
+        billing.fail = BillingError(404, "BILLING_NOT_FOUND")
+        missing_order = post(client, csrf, f"/billing/orders/{ORDER}/cancel", {})
+    assert missing.status_code == 428
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["reason_code"] == "BILLING_NOT_VERIFIED"
+    assert missing_order.status_code == 404
+    assert missing_order.json()["error"]["reason_code"] == "BILLING_NOT_FOUND"
+    (_m, path, _q, body), (_m2, cancel_path, _q2, cancel_body) = billing.calls
+    assert (path, body) == (f"/v1/admin/orders/{ORDER}/confirm",
+                            {"paid_fen": 900, "reason": "少付", "actor": "platform"})
+    assert (cancel_path, cancel_body) == (f"/v1/admin/orders/{ORDER}/cancel",
+                                          {"actor": "platform", "actor_kind": "PLATFORM"})
+
+
+def test_object_save_only_for_units_of_that_company():
+    client, billing = build(units=UNITS)
+    with client:
+        csrf = login(client, "platform")
+        foreign = put(client, csrf, f"/billing/tenants/{ORG}/objects/{KOI_UNIT}", OBJECT_BODY)
+        assert billing.calls == []
+        named = put(client, csrf, f"/billing/tenants/{ORG}/objects/{UNIT}",
+                    {**OBJECT_BODY, "display_name": "页面改的名"})
+        response = put(client, csrf, f"/billing/tenants/{ORG}/objects/{UNIT}", OBJECT_BODY)
+    assert foreign.status_code == 404
+    assert foreign.json()["error"]["reason_code"] == "BILLING_NOT_FOUND"
+    assert named.status_code == 422
+    assert response.status_code == 200, response.text
+    [(method, path, _query, body)] = billing.calls
+    assert (method, path) == ("PUT", f"/v1/admin/tenants/{ORG}/objects/{UNIT}")
+    assert body == {**OBJECT_BODY, "display_name": "1号塘", "actor": "platform"}
+
+
+def test_objects_merge_units_with_suggested_category():
+    verified = {"object_id": UNIT, "status": "VERIFIED", "category_code": "FISH", "units": 6, "version": 1}
+    gone = {**verified, "object_id": "deleted-pond", "units": 1}
+    billing = FakeBilling({
+        ("GET", f"/v1/admin/tenants/{ORG}/objects"): {"items": [verified, gone]},
+        ("GET", f"/v1/admin/tenants/{KOI_ORG}/objects"): {"items": []},
+    })
+    client, _billing = build(billing, units=UNITS)
+    with client:
+        login(client, "platform")
+        response = client.get(P + f"/billing/tenants/{ORG}/objects")
+        koi = client.get(P + f"/billing/tenants/{KOI_ORG}/objects")
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    by_unit = {item["unit_id"]: item for item in data["items"]}
+    assert by_unit[UNIT]["billing"] == verified and by_unit[UNIT]["suggested_category"] == "FISH"
+    assert by_unit["field-1"]["billing"] is None and by_unit["field-1"]["suggested_category"] is None
+    assert data["unmatched"] == [gone]
+    assert koi.json()["data"]["items"][0]["suggested_category"] == "KOI"
+
+
+def test_tenants_list_adds_company_names_and_unverified_count():
+    row = {"tenant_id": ORG, "status": "ACTIVE", "expires_at": None, "entitled_objects": 1,
+           "verified_objects": 1, "percent": 10, "pending_orders": [], "unverified_hint": False}
+    billing = FakeBilling({
+        ("GET", "/v1/admin/tenants"): {"items": [row]},
+        ("GET", f"/v1/admin/tenants/{ORG}/objects"): {"items": [{"object_id": UNIT, "status": "VERIFIED"}]},
+    })
+    client, _billing = build(billing, units=UNITS)
+    with client:
+        login(client, "platform")
+        response = client.get(P + "/billing/tenants")
+    assert response.status_code == 200, response.text
+    items = {item["tenant_id"]: item for item in response.json()["data"]["items"]}
+    # 一号渔场：1 号塘已核定，东边地块没核定；鸡舍不算、停用塘不算
+    assert items[ORG]["organization_name"] == "一号渔场"
+    assert items[ORG]["unverified_count"] == 1 and items[ORG]["percent"] == 10
+    # 锦鲤园收费服务还不认识：照样列出，状态 NONE，锦鲤池没核定
+    assert items[KOI_ORG]["status"] == "NONE" and items[KOI_ORG]["unverified_count"] == 1
+    assert items[KOI_ORG]["organization_name"] == "锦鲤园"
+
+
+def test_platform_order_create_with_confirm_uses_stable_command_id():
+    order = {"order_id": ORDER, "status": "PENDING"}
+    billing = FakeBilling({
+        ("POST", f"/v1/admin/tenants/{ORG}/orders"): order,
+        ("POST", f"/v1/admin/orders/{ORDER}/confirm"): {**order, "status": "ACTIVE"},
+    })
+    client, _billing = build(billing)
+    with client:
+        csrf = login(client, "platform")
+        body = {"kind": "OPEN", "cycle": "YEAR", "object_ids": [UNIT], "confirm": True}
+        assert post(client, csrf, f"/billing/tenants/{ORG}/orders", body, key=None).status_code == 428
+        first = post(client, csrf, f"/billing/tenants/{ORG}/orders", body, key="open-1")
+        again = post(client, csrf, f"/billing/tenants/{ORG}/orders", body, key="open-1")
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["status"] == "ACTIVE"
+    create1, confirm1, create2, _confirm2 = billing.calls
+    assert create1[1] == f"/v1/admin/tenants/{ORG}/orders"
+    assert create1[3]["actor"] == "platform" and create1[3]["actor_kind"] == "PLATFORM"
+    assert "confirm" not in create1[3]
+    assert create1[3]["command_id"] == create2[3]["command_id"]  # 重试同一个编号，收费服务只建一张
+    assert confirm1[1:] == (f"/v1/admin/orders/{ORDER}/confirm", None, {"actor": "platform"})
+    assert again.status_code == 200
