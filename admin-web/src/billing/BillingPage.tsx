@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
-import { PageHeader, Tabs, ToastProvider, tabPanelProps } from '../design'
+import { EmptyState, PageHeader, Tabs, ToastProvider, tabPanelProps } from '../design'
 import { billingErrorText, fetchFeatures, fetchModels } from './billing.api'
 import FeaturesTab from './FeaturesTab'
 import ModelsTab from './ModelsTab'
+import ObjectsTab from './ObjectsTab'
+import ParamsTab from './ParamsTab'
 import UsageTab from './UsageTab'
 import './billing.css'
 
-type TabKey = 'usage' | 'models' | 'features'
-const TABS = [{ key: 'usage', label: '用量与成本' }, { key: 'models', label: '模型成本' }, { key: 'features', label: '功能' }]
+type TabKey = 'usage' | 'models' | 'features' | 'params' | 'objects' | 'tenants' | 'watchlist'
+const TABS = [
+  { key: 'usage', label: '用量与成本' }, { key: 'models', label: '模型成本' }, { key: 'features', label: '功能' },
+  { key: 'params', label: '价格与参数' }, { key: 'objects', label: '面积核定' }, { key: 'tenants', label: '公司会员' }, { key: 'watchlist', label: '观察清单' },
+]
 const EMPTY_NAMES: ReadonlyMap<string, string> = new Map()
 
 export interface Loaded<T> { data: T | null; error: string }
@@ -45,6 +50,10 @@ function BillingContent({ companyNames }: { companyNames: ReadonlyMap<string, st
         {tab === 'usage' && <UsageTab companyNames={companyNames} models={models.data} features={features.data} onGoModels={() => setTab('models')} />}
         {tab === 'models' && <ModelsTab state={models} onReload={reloadModels} />}
         {tab === 'features' && <FeaturesTab state={features} onReload={reloadFeatures} />}
+        {tab === 'params' && <ParamsTab companyNames={companyNames} />}
+        {tab === 'objects' && <ObjectsTab />}
+        {tab === 'tenants' && <EmptyState title="公司会员" description="稍后提供。" />}
+        {tab === 'watchlist' && <EmptyState title="观察清单" description="稍后提供。" />}
       </div>
     </section>
   )
