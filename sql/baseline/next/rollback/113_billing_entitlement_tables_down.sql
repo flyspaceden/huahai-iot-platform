@@ -2,6 +2,7 @@
 -- 110 的写法（decision = 'ALLOW'、mode = 'METER_ONLY'），change_log 的 entity 恢复成 MODEL / FEATURE。
 -- 拒绝执行的情形：
 --   · 执行角色既不是超级用户、也没有 BYPASSRLS（与 110 回退同一守卫）；
+--   · 114 还在（billing._ledger(text, text, date) 或 billing.grant_batches 存在）：114 的函数和表依赖本迁移的表，要先回退 114；
 --   · billing.orders、billing.entitlements、billing.grants、billing.objects 任一表里有行：回退会把订单、权益、赠送
 --     和平台手工核定的面积一并删掉。
 --     不设跳过开关；确认不要时先导出备份、清空这些表，再重新执行本脚本；
@@ -21,6 +22,12 @@ BEGIN
   IF NOT coalesce((SELECT r.rolsuper OR r.rolbypassrls FROM pg_catalog.pg_roles r
                    WHERE r.rolname = current_user), false) THEN
     RAISE EXCEPTION '113 回退被拒绝：当前角色 % 不能绕过行级安全；请用超级用户或带 BYPASSRLS 的角色（如 huahai_owner）执行', current_user
+      USING ERRCODE = '55000';
+  END IF;
+  -- 依赖守卫：114 还在时拒绝（114 的函数和 grant_batches 表依赖本迁移的表）
+  IF to_regprocedure('billing._ledger(text, text, date)') IS NOT NULL
+     OR to_regclass('billing.grant_batches') IS NOT NULL THEN
+    RAISE EXCEPTION '113 回退被拒绝：114 仍在（billing._ledger 或 billing.grant_batches 存在），先回退 114'
       USING ERRCODE = '55000';
   END IF;
 END $$;

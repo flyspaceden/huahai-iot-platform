@@ -1,7 +1,9 @@
 -- 回退 114_billing_membership：删除本迁移的函数（面积核定、报价、订单、赠送、试用、公司会员总览），
 -- 以及本迁移加的 billing.grant_batches 表、billing.refunds.command_id 列（含其约束与唯一索引）。
 -- 不删 113 的表和数据（订单、权益、赠送、核定对象等都留着，由 113 的回退管）。
--- 拒绝执行的情形：执行角色既不是超级用户、也没有 BYPASSRLS（与 110 / 113 回退同一守卫）。
+-- 拒绝执行的情形：
+--   · 执行角色既不是超级用户、也没有 BYPASSRLS（与 110 / 113 回退同一守卫）；
+--   · 115 还在（billing.tenant_quota(text, text) 存在）：115 的 authorize / record_usage 等调用本迁移的函数，要先回退 115。
 -- 回退顺序：先把收费服务回到不调用这些函数的版本，再执行本脚本。
 -- 可重复执行（114 未执行或 113 已回退时什么也不做）。
 BEGIN;
@@ -14,6 +16,11 @@ BEGIN
   IF NOT coalesce((SELECT r.rolsuper OR r.rolbypassrls FROM pg_catalog.pg_roles r
                    WHERE r.rolname = current_user), false) THEN
     RAISE EXCEPTION '114 回退被拒绝：当前角色 % 不能绕过行级安全；请用超级用户或带 BYPASSRLS 的角色（如 huahai_owner）执行', current_user
+      USING ERRCODE = '55000';
+  END IF;
+  -- 依赖守卫：115 还在时拒绝（115 的函数调用本迁移的函数）
+  IF to_regprocedure('billing.tenant_quota(text, text)') IS NOT NULL THEN
+    RAISE EXCEPTION '114 回退被拒绝：115 仍在（billing.tenant_quota 存在），先回退 115'
       USING ERRCODE = '55000';
   END IF;
 END $$;

@@ -4418,8 +4418,8 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
   |---|---|---|
   | 116 | 删 116 的三个农事函数，不动 096、不删数据 | 有 116 以外的函数引用这三个函数（更晚的迁移），要先回退那些迁移。另外：096 的回退要等 116 回退后才放行 |
   | 115 | `authorize`、`record_usage` 恢复成 110 原文，删 `check` / `tenant_quota` / `admin_watchlist` 等；不改表、不删数据 | 执行角色既不是超级用户、也没有 BYPASSRLS（用 `huahai_owner`） |
-  | 114 | 删 114 的函数、`billing.grant_batches` 表和 `billing.refunds.command_id`；不删 113 的表和数据 | 同上（执行角色） |
-  | 113 | 删第二期的表、函数和列，`authorizations` 两条 CHECK 恢复成 110 的写法 | 执行角色不对；**`billing.orders`、`billing.entitlements`、`billing.grants`、`billing.objects` 任一有行**（订单、权益、赠送、核定过的面积会一并删掉——21.11 第一步核定过面积后就一定拒绝）；**`billing.authorizations` 里有 `DENY` 或非 `METER_ONLY` 档位的行**（换过“观察”或“真拦截”后就会有） |
+  | 114 | 删 114 的函数、`billing.grant_batches` 表和 `billing.refunds.command_id`；不删 113 的表和数据 | 同上（执行角色）；**115 还在**（`billing.tenant_quota(text, text)` 存在），要先回退 115 |
+  | 113 | 删第二期的表、函数和列，`authorizations` 两条 CHECK 恢复成 110 的写法 | 执行角色不对；**114 还在**（`billing._ledger(text, text, date)` 或 `billing.grant_batches` 存在），要先回退 114；**`billing.orders`、`billing.entitlements`、`billing.grants`、`billing.objects` 任一有行**（订单、权益、赠送、核定过的面积会一并删掉——21.11 第一步核定过面积后就一定拒绝）；**`billing.authorizations` 里有 `DENY` 或非 `METER_ONLY` 档位的行**（换过“观察”或“真拦截”后就会有） |
 
   113 拒绝时：确实不要这些数据，先导出备份、经用户另行批准清表，再重新回退；`change_log` 只追加，里面已有第二期记录时 113 回退保留第二期的 entity CHECK、只打 NOTICE。
   回退 115 之后收费服务必须已是第一期代码（新代码启动自检会因缺函数拒绝启动）。

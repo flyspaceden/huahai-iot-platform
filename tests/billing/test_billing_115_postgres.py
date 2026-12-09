@@ -10,6 +10,7 @@
 from datetime import timedelta
 from decimal import Decimal
 
+import psycopg
 import pytest
 from billing_pg import apply, billing_db, register  # noqa: F401  （billing_db 是夹具）
 from psycopg.types.json import Jsonb
@@ -18,6 +19,10 @@ UP113 = "sql/baseline/next/113_billing_entitlement_tables.sql"
 UP114 = "sql/baseline/next/114_billing_membership.sql"
 UP = "sql/baseline/next/115_billing_enforcement.sql"
 DOWN = "sql/baseline/next/rollback/115_billing_enforcement_down.sql"
+DOWN114 = "sql/baseline/next/rollback/114_billing_membership_down.sql"
+DOWN113 = "sql/baseline/next/rollback/113_billing_entitlement_tables_down.sql"
+UP116 = "sql/baseline/next/116_ai_report_unit_access.sql"
+DOWN116 = "sql/baseline/next/rollback/116_ai_report_unit_access_down.sql"
 TENANT = "org-1"
 
 
@@ -422,3 +427,28 @@ def test_retry_recomputes_decision(db, tokens):
         "SELECT decision, reason, denied_objects, object_ids FROM billing.authorizations "
         "WHERE source_id='s1'",
     ) == ("ALLOW", None, [], ["p1"])
+
+
+def refused(c, path, needle):
+    with pytest.raises(psycopg.Error) as caught, c.transaction():
+        apply(c, path)
+    assert caught.value.sqlstate == "55000" and needle in str(caught.value)
+
+
+def test_rollback_guards_and_order(db):
+    """上层迁移还在时下层回退拒绝、什么都不改；按 116 → 115 → 114 → 113 依次回退能走完。"""
+    refused(db, DOWN114, "115 仍在")
+    refused(db, DOWN113, "114 仍在")
+    assert one(db, "SELECT to_regprocedure('billing.tenant_quota(text, text)')") is not None
+    assert one(db, "SELECT to_regprocedure('billing._ledger(text, text, date)')") is not None
+
+    apply(db, UP116)
+    apply(db, DOWN116)
+    apply(db, DOWN)
+    refused(db, DOWN113, "114 仍在")  # 115 回退后 114 仍挡着 113
+    apply(db, DOWN114)
+    apply(db, DOWN114)  # 可重复执行
+    assert one(db, "SELECT to_regclass('billing.grant_batches')") is None
+    apply(db, DOWN113)
+    assert one(db, "SELECT to_regclass('billing.orders')") is None
+    assert one(db, "SELECT to_regprocedure('billing.authorize(text, jsonb)')") is not None
