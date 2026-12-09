@@ -331,3 +331,23 @@ def test_billing_failure_does_not_change_dispatch(context):
     finally:
         meter.configure(None)
     assert got["state"] == "SUCCEEDED" and database.receipts[got["attempt_id"]]["response"]
+
+
+def test_denied_dispatch_is_not_sent_and_settles_as_unusable(context):
+    database, source = context
+    calls = []
+
+    def transport(_e, _t, body, _o):
+        calls.append("sent")
+        return response(body)
+
+    recorder = Recorder(deny="EXPIRED")
+    meter.configure(recorder)
+    try:
+        got = run(database, source, transport=metered(transport))
+    finally:
+        meter.configure(None)
+    # 确定没发出：不当成“结果未知”，按不可用收尾（之后走现有的本地文字 + 核对原件）
+    assert calls == [] and got["state"] == "UNUSABLE" and got["reason_code"] == "AI_EXPIRED"
+    assert recorder.report_calls == []
+    assert database.receipts[got["attempt_id"]] == {"outcome": "UNUSABLE", "response": None, "result": None}

@@ -400,3 +400,32 @@ def test_kb_invalid_result_is_metered_as_rejected(s, recorder, tmp_path):
     [report] = recorder.report_calls
     assert report["key"] == CallKey("IOT", "KB_RECOGNITION", str(job), 1, 1)
     assert report["outcome"] == "REJECTED"
+
+
+def test_kb_denied_no_fallback(s, tmp_path):
+    """被收费服务拒绝：标“已开始”之前就结束，不调模型、不换后备、不写用量。"""
+    job, _ = create(s)  # 建时冻结了后备模型
+    sent = []
+    key = tmp_path / "kb.key"
+    key.write_text("placeholder-not-a-key\n")
+    key.chmod(0o600)
+
+    def transport(*_):
+        sent.append(1)
+        raise AssertionError("被拒绝时不能调模型")
+
+    use(s, KbRecognitionProvider(replace(settings(), key_file=key),
+                                 transport=meter.metered_transport(transport, read_usage=farm_usage)))
+    rec = Recorder(deny="NOT_ENTITLED")
+    meter.configure(rec)
+    try:
+        assert worker.run_once(s.service) is True
+    finally:
+        meter.configure(None)
+    got = row(job)
+    assert (got["state"], got["error_code"]) == ("FAILED_BEFORE_ATTEMPT", "KB_RECOGNITION_AI_NOT_ENTITLED")
+    assert got["attempt_no"] == 1 and got["attempt_started_at"] is None and got["fallback_reason"] is None
+    assert sent == [] and rec.authorize_calls == [] and rec.report_calls == [] and usage(job) == []
+    assert [(c["feature"], c["object_ids"]) for c in rec.check_calls] == [
+        ("KB_RECOGNITION", [str(got["unit_id"])])]
+    assert worker.run_once(s.service) is False  # 没有回排队给后备模型

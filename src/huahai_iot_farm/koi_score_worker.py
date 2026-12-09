@@ -26,6 +26,8 @@ from psycopg.types.json import Jsonb
 from huahai_billing.client import Usage
 from huahai_billing.meter import billing_call
 
+from .ai_denial import denial_code
+
 PACKAGE = Path(__file__).resolve().parents[1] / "huahai_koi_scoring"  # 与 huahai_iot_farm 同级
 BOOTSTRAP = (
     "import importlib.util as u, sys\n"
@@ -247,13 +249,19 @@ def run_once(service, scorer: ScorerProcess, state: dict, stopping=None) -> bool
         source_id=str(job["score_id"]),
         object_ids=[str(unit_id)] if unit_id else [],
     ) as call:
-        call.begin(hello["model_version"])
-        try:
-            result = scorer.score(request, on_wait=beat_while_scoring)
-        except Exception as error:
-            log.error("评分任务 %s 子进程异常（%s），记为失败", job["score_id"], type(error).__name__)
-            result = _failed("SCORER_ERROR")
-        call.finish(_billing_outcome(result), Usage(calls=1, seconds=_billing_seconds(result)))
+        decision = call.begin(hello["model_version"])
+        if not decision.allowed:
+            # 会员没开通 / 到期 / 额度用完：不评分，原因码写进结果，不算评分器故障；这一笔报 REJECTED 不收钱
+            result = _failed(denial_code(decision.reason))
+            log.info("评分任务 %s 未评分：%s", job["score_id"], result["failure_code"])
+            call.finish("REJECTED", Usage())
+        else:
+            try:
+                result = scorer.score(request, on_wait=beat_while_scoring)
+            except Exception as error:
+                log.error("评分任务 %s 子进程异常（%s），记为失败", job["score_id"], type(error).__name__)
+                result = _failed("SCORER_ERROR")
+            call.finish(_billing_outcome(result), Usage(calls=1, seconds=_billing_seconds(result)))
     written = _call(
         service,
         "SELECT farm.koi_score_finish(%s,%s,%s) AS value",
