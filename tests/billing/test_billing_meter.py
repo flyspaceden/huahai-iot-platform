@@ -267,3 +267,13 @@ def test_denied_call_never_reaches_the_model():
     assert check("KB_RECOGNITION", tenant_id="o1", object_ids=["u1"]).allowed is False
     configure(None)
     assert check("KB_RECOGNITION", tenant_id="o1").allowed is True
+
+
+def test_denied_begin_reports_nothing():
+    rec = Recorder(deny="QUOTA_EXHAUSTED")
+    configure(rec)
+    with billing_call("KOI_SCORING", tenant_id="o1", source_id="sc1") as call:
+        decision = call.begin("koi-rank-1")
+        assert decision.allowed is False and decision.reason == "QUOTA_EXHAUSTED"
+        call.finish("REJECTED", Usage())  # 被拒后 finish 也不报
+    assert len(rec.authorize_calls) == 1 and rec.reports == []

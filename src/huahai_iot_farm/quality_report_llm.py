@@ -152,6 +152,17 @@ def validate_items(value, evidence):
     return checked
 
 
+def denied_result(reason, input_sha256=None):
+    """AI 会员被拒（没调模型）时的解读结果；不缓存，开通后同一份输入会正常解读。"""
+    base = {"provider_code": None, "model": None, "prompt_version": PROMPT_VERSION,
+            "input_sha256": input_sha256, "items": [], "error_code": None, "stage": None}
+    return _failure(base, denial_code(reason))
+
+
+def is_denied(result) -> bool:
+    return isinstance(result, dict) and result.get("stage") == "BILLING"
+
+
 def interpret(evidence, provider=None):
     """失败只影响辅助解读；调用方仍以程序事实出具正式版，绝不隐式重试。"""
     base = {"provider_code": None, "model": None, "prompt_version": PROMPT_VERSION,

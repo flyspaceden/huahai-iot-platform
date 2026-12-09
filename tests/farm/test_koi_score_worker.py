@@ -299,4 +299,4 @@ def test_denied_score_is_not_run_and_not_a_scorer_error(meter, tmp_path):
     assert koi_score_worker.run_once(_metered_service(tmp_path, written), scorer, {}) is True
     assert scorer.requests == []  # 没评分
     assert written == [{"state": "FAILED", "failure_code": "AI_QUOTA_EXHAUSTED"}]
-    assert [r[1] for r in rec.reports] == ["REJECTED"]  # 被拒的这一笔不收钱
+    assert len(rec.authorize_calls) == 1 and rec.reports == []  # 被拒的这一笔不报用量

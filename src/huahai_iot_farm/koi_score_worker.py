@@ -251,10 +251,9 @@ def run_once(service, scorer: ScorerProcess, state: dict, stopping=None) -> bool
     ) as call:
         decision = call.begin(hello["model_version"])
         if not decision.allowed:
-            # 会员没开通 / 到期 / 额度用完：不评分，原因码写进结果，不算评分器故障；这一笔报 REJECTED 不收钱
+            # 会员没开通 / 到期 / 额度用完：不评分，原因码写进结果，不算评分器故障；被拒的这一笔不报用量
             result = _failed(denial_code(decision.reason))
             log.info("评分任务 %s 未评分：%s", job["score_id"], result["failure_code"])
-            call.finish("REJECTED", Usage())
         else:
             try:
                 result = scorer.score(request, on_wait=beat_while_scoring)

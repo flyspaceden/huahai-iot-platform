@@ -49,6 +49,10 @@ FALLBACK_MESSAGE = "第一次识别没有成功，正在换用备用模型再识
 CODE_MESSAGES = {
     "KB_RECOGNITION_PERMISSION_CHANGED": "发起人的识别权限已变化，未调用识别",
     "KB_RECOGNITION_INPUT_INVALID": "照片文件校验未通过，请重新上传后识别",
+    # 识别进程被 AI 会员拒绝（库里错误码须 KB_RECOGNITION_ 开头）
+    "KB_RECOGNITION_AI_NOT_ENTITLED": "还没开通 AI 会员",
+    "KB_RECOGNITION_AI_EXPIRED": "AI 会员已到期",
+    "KB_RECOGNITION_AI_QUOTA_EXHAUSTED": "本周 AI 额度已用完，周一 0 点重置",
 }
 STATE_MESSAGES = {
     "FAILED_BEFORE_ATTEMPT": "识别没有开始",

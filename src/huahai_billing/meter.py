@@ -127,6 +127,8 @@ class Call:
             pending = self._authorize(client, model)
             if pending is None:
                 return _UNMETERED
+            if _denial(pending) is not None:
+                return pending[1]  # 被拒：调用方不会调模型，这一笔不记、不报
             with self._lock:
                 self._begun = pending[0]
             return pending[1]

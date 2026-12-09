@@ -20,7 +20,7 @@ from people_scene import data, new_phone, owner, scene  # noqa: F401
 from test_kb_recognition_api_postgres import deny, upload
 
 from huahai_billing import meter
-from huahai_billing.client import CallKey
+from huahai_billing.client import CallKey, Decision
 from huahai_iot_farm import kb_recognition_knowledge as kb
 from huahai_iot_farm import kb_recognition_worker as worker
 from huahai_iot_farm.billing_meter import farm_usage
@@ -429,3 +429,36 @@ def test_kb_denied_no_fallback(s, tmp_path):
     assert [(c["feature"], c["object_ids"]) for c in rec.check_calls] == [
         ("KB_RECOGNITION", [str(got["unit_id"])])]
     assert worker.run_once(s.service) is False  # 没有回排队给后备模型
+    assert detail(s, job)["message"] == "还没开通 AI 会员"
+
+
+class _CheckAllowsAuthorizeDenies(Recorder):
+    """check 放行、authorize 拒绝（两次询问之间额度刚好用完 / 刚到期）。"""
+
+    def authorize(self, key, *, tenant_id, object_ids, model):
+        super().authorize(key, tenant_id=tenant_id, object_ids=object_ids, model=model)
+        return Decision(False, "ENFORCE", "EXPIRED", True, tuple(object_ids))
+
+
+def test_kb_denied_during_call_does_not_fall_back(s, tmp_path):
+    """预查放行、调模型时才被拒：不调模型、不换后备，任务按原因码结束。"""
+    job, _ = create(s)
+    sent = []
+    key = tmp_path / "kb.key"
+    key.write_text("placeholder-not-a-key\n")
+    key.chmod(0o600)
+    use(s, KbRecognitionProvider(replace(settings(), key_file=key), transport=meter.metered_transport(
+        lambda *_: sent.append(1), read_usage=farm_usage)))
+    rec = _CheckAllowsAuthorizeDenies()
+    meter.configure(rec)
+    try:
+        assert worker.run_once(s.service) is True
+    finally:
+        meter.configure(None)
+    got = row(job)
+    assert (got["state"], got["error_code"]) == ("UNKNOWN", "KB_RECOGNITION_AI_EXPIRED")
+    assert got["attempt_no"] == 1 and got["fallback_reason"] is None
+    assert sent == [] and rec.report_calls == []
+    assert len(rec.check_calls) == 1 and len(rec.authorize_calls) == 1
+    assert [u["outcome"] for u in usage(job)] == ["FAILED"]  # 本地用量行：没有 token、不计费
+    assert worker.run_once(s.service) is False

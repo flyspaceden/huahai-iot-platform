@@ -11,6 +11,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.types.json import Jsonb
 
+from huahai_billing import meter
 from huahai_billing.meter import billing_call
 
 from . import quality_report_facts as facts
@@ -509,6 +510,11 @@ def _interpret(service, actor, company, job, snapshot, admin_id):
     provider = getattr(service, "quality_report_provider", None)
     if provider is None:
         return freeze(llm.interpret(clean, None))
+    object_ids = [str(unit) for unit in (snapshot.get("scope") or {}).get("unit_ids") or []]
+    # 先问 AI 会员，再记“已尝试”：被拒的结果不缓存，开通后同一份输入照常解读（收费服务连不上放行）
+    decision = meter.check("QUALITY_REPORT_AI", tenant_id=str(company), object_ids=object_ids)
+    if not decision.allowed:
+        return freeze(llm.denied_result(decision.reason))
 
     def before(tx):
         row, _ = authorize(tx, job)
@@ -570,7 +576,7 @@ organization_id=%s AND job_id=%s AND lease_token=%s""",
         tenant_id=str(company),
         source_id=str(job["job_id"]),
         attempt=job.get("attempts") or 1,
-        object_ids=[str(unit) for unit in (snapshot.get("scope") or {}).get("unit_ids") or []],
+        object_ids=object_ids,
     ) as call:
         result = freeze(llm.interpret(clean, provider))
         if result.get("state") != "READY":
@@ -578,6 +584,14 @@ organization_id=%s AND job_id=%s AND lease_token=%s""",
 
     def cache(tx):
         current(tx, job)
+        if llm.is_denied(result):
+            # 预查放行、调模型时才被拒：模型没调用，撤掉“已尝试”标记、不缓存，免得以后显示“结果尚未确认”
+            tx.execute(
+                """UPDATE farm.quality_report_jobs SET llm_attempted_at=NULL,llm_input_sha256=NULL
+WHERE organization_id=%s AND job_id=%s AND lease_token=%s AND llm_input_sha256=%s AND llm_result IS NULL""",
+                (tx.org, job["job_id"], job["lease_token"], input_hash),
+            )
+            return
         tx.execute(
             """UPDATE farm.quality_report_jobs SET llm_result=%s WHERE organization_id=%s AND job_id=%s AND
 lease_token=%s AND llm_input_sha256=%s""",
