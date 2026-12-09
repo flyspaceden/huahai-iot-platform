@@ -161,6 +161,7 @@ GET  /v1/tenants/{tenant_id}/quota     （两种令牌都行；只读）
   `warn` 表示已到提醒线；`resets_at` 是下周一 0 点；`entitled_object_ids` 是此刻有有效权益的对象；`bonus_notice` 表示本周送过“第一次用完自动送”。
 - 管理接口（`/v1/admin/settings`、`categories`、`promotions`、`tenants`、`tenants/{t}/objects`、`quote`、`orders`、`grants`、`watchlist` 等）只认管理令牌，
   只给 8081 用；新错误码 404 `BILLING_NOT_FOUND`、409 `BILLING_CONFLICT`（版本不符、状态不允许、已有待确认订单）、409 `BILLING_NOT_VERIFIED`（所选对象没核定）。
+- 加量包（`ADDON`）记退款只记钱和订单状态，**不收回本周已加的额度**（加的额度只在下单那一周有效，周一 0 点自然清掉）。平台后台记退款弹窗对加量包订单有同样提示。
 - **页面上不出现点数、成本、“这次消耗多少”**；给公司看的只有百分比和“周一 0 点重置”。
 
 ### Python 客户端

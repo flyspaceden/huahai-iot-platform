@@ -187,6 +187,7 @@ export function RefundDialog({ order, keys, onClose, onDone, onUncertain }: Comm
     <ActionDialog title={`记退款 · ${order.order_no}`} busy={busy} error={error} onClose={onClose} onSave={() => void save()} saveLabel="记退款" size="md">
       <OrderLines order={order} />
       <p className="billing-muted">{`已付 ${fenText(paid)} · 已退 ${fenText(refunded)} · 最多可退 ${fenText(left)}`}</p>
+      {order.kind === 'ADDON' && <p className="billing-muted">加量包退款不收回本周已加的额度。</p>}
       <p className="billing-muted">这里只记录线下已经退了多少钱，并按需要提前结束或撤掉对象。</p>
       <NumberField label="退款金额" unit="元" value={amount} onChange={event => edit(setAmount)(event.target.value)} />
       <TextField label="提前结束日期（选填）" type="date" value={endDay} hint="这一天整天仍有效，之后结束。" onChange={event => edit(setEndDay)(event.target.value)} />
