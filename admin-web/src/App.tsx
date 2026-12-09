@@ -64,6 +64,7 @@ const routeCode = {
   CropsPage: () => import('./crops/CropsPage'),
   BillingPage: () => import('./billing/BillingPage'),
   CompanySettingsPage: () => import('./company/CompanySettingsPage'),
+  AiMembershipPage: () => import('./aiMembership/AiMembershipPage'),
   AlertList: () => import('./alerts/AlertList'),
   AlertSettings: () => import('./alerts/AlertSettings'),
   ProtocolWorkspace: () => import('./ProtocolWorkspace'),
@@ -95,6 +96,7 @@ const InsurersPage = lazy(routeCode.InsurersPage)
 const CropsPage = lazy(routeCode.CropsPage)
 const BillingPage = lazy(routeCode.BillingPage)
 const CompanySettingsPage = lazy(routeCode.CompanySettingsPage)
+const AiMembershipPage = lazy(routeCode.AiMembershipPage)
 const AlertList = lazy(routeCode.AlertList)
 const AlertSettings = lazy(routeCode.AlertSettings)
 const ProtocolWorkspace = lazy(routeCode.ProtocolWorkspace)
@@ -114,7 +116,7 @@ function RouteContent({ children }: { children: React.ReactNode }) {
 
 type Page = AdminPage
 const pageCode: Partial<Record<Page, Array<() => Promise<unknown>>>> = {
-  farm: [routeCode.FarmWorkspace], ponds: [routeCode.PondBoardWorkspace], devices: [routeCode.DeviceBoardWorkspace], 'add-box': [routeCode.InstallWizard], 'add-probe': [routeCode.AddProbeGuide], people: [routeCode.PeopleWorkspace], 'company-settings': [routeCode.CompanySettingsPage], roles: [routeCode.RoleSettingsPage], 'platform-settings': [routeCode.PlatformSettingsPage], insurers: [routeCode.InsurersPage], crops: [routeCode.CropsPage], billing: [routeCode.BillingPage],
+  farm: [routeCode.FarmWorkspace], ponds: [routeCode.PondBoardWorkspace], devices: [routeCode.DeviceBoardWorkspace], 'add-box': [routeCode.InstallWizard], 'add-probe': [routeCode.AddProbeGuide], people: [routeCode.PeopleWorkspace], 'company-settings': [routeCode.CompanySettingsPage], 'ai-membership': [routeCode.AiMembershipPage], roles: [routeCode.RoleSettingsPage], 'platform-settings': [routeCode.PlatformSettingsPage], insurers: [routeCode.InsurersPage], crops: [routeCode.CropsPage], billing: [routeCode.BillingPage],
   alerts: [routeCode.AlertList], 'alert-settings': [routeCode.AlertSettings],
   stations: [routeCode.AssetWorkspace], gateways: [routeCode.AssetWorkspace],
   'gateway-onboarding': [routeCode.GatewayOnboardingWorkspace], mqtt: [routeCode.MqttWorkspace],
@@ -541,6 +543,8 @@ function Shell({ data, user, page, onPage: setPage, onLogout, onPasswordChanged,
     adminApi.mode === 'api' ? <PeopleWorkspace platformAdmin={platformAdmin} /> : <section className="page-section"><h1>人员</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'company-settings' ? (
     adminApi.mode === 'api' ? <CompanySettingsPage platformAdmin={platformAdmin} /> : <section className="page-section"><h1>公司设置</h1><p>请使用在线管理模式。</p></section>
+  ) : page === 'ai-membership' ? (
+    adminApi.mode === 'api' ? <AiMembershipPage /> : <section className="page-section"><h1>AI 会员</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'devices' ? (
     adminApi.mode === 'api' ? <DeviceBoardWorkspace user={user} onOpen={setPage} /> : <section className="page-section"><h1>设备中心</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'add-box' || page === 'add-probe' ? (
@@ -642,7 +646,7 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onRetry, o
       <main id="main" tabIndex={-1} className={[...farmSidePages, 'roles', 'platform-settings', 'insurers', 'crops', 'billing', 'add-box', 'add-probe'].includes(page) ? '' : 'empty-state'} aria-busy={![...farmSidePages, 'roles', 'platform-settings', 'insurers', 'crops', 'billing', 'add-box', 'add-probe'].includes(page) && !error}>
         {/* 退出失败等提示在所有页面都显示（包括农事/预警页面） */}
         {notice && <div className="toast" role="status">{notice}<button type="button" onClick={() => setNotice('')}>关闭</button></div>}
-        {!adminPageAllowed(page, access, platformAdmin) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : page === 'roles' ? <RouteContent key={page}><RoleSettingsPage /></RouteContent> : page === 'platform-settings' ? <RouteContent key={page}><PlatformSettingsPage /></RouteContent> : page === 'insurers' ? <RouteContent key={page}><InsurersPage /></RouteContent> : page === 'crops' ? <RouteContent key={page}><CropsPage /></RouteContent> : page === 'billing' ? <RouteContent key={page}><BillingPage companyNames={companyNames} /></RouteContent> : page === 'people' ? <RouteContent key={page}><PeopleWorkspace platformAdmin={platformAdmin} /></RouteContent> : page === 'company-settings' ? <RouteContent key={page}><CompanySettingsPage platformAdmin={platformAdmin} /></RouteContent> : page === 'devices' ? <RouteContent key={page}><DeviceBoardWorkspace user={user} onOpen={setPage} /></RouteContent> : page === 'add-box' ? <RouteContent key={page}><InstallWizard user={user} onExit={() => setPage('devices')} onBoxReady={ready => continueToProbes(ready, setPage)} /></RouteContent> : page === 'add-probe' ? <RouteContent key={page}><AddProbeGuide key={probeEntry} user={user} onExit={() => setPage('devices')} onAddBox={() => setPage('add-box')} /></RouteContent> : page === 'ponds' ? <RouteContent key={page}><PondBoardWorkspace /></RouteContent> : page === 'alerts' ? <RouteContent key={page}><AlertList /></RouteContent> : page === 'alert-settings' ? <RouteContent key={page}><AlertSettings /></RouteContent> : page === 'farm' ? <RouteContent key={page}><FarmWorkspace /></RouteContent> : <>
+        {!adminPageAllowed(page, access, platformAdmin) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : page === 'roles' ? <RouteContent key={page}><RoleSettingsPage /></RouteContent> : page === 'platform-settings' ? <RouteContent key={page}><PlatformSettingsPage /></RouteContent> : page === 'insurers' ? <RouteContent key={page}><InsurersPage /></RouteContent> : page === 'crops' ? <RouteContent key={page}><CropsPage /></RouteContent> : page === 'billing' ? <RouteContent key={page}><BillingPage companyNames={companyNames} /></RouteContent> : page === 'people' ? <RouteContent key={page}><PeopleWorkspace platformAdmin={platformAdmin} /></RouteContent> : page === 'company-settings' ? <RouteContent key={page}><CompanySettingsPage platformAdmin={platformAdmin} /></RouteContent> : page === 'ai-membership' ? <RouteContent key={page}><AiMembershipPage /></RouteContent> : page === 'devices' ? <RouteContent key={page}><DeviceBoardWorkspace user={user} onOpen={setPage} /></RouteContent> : page === 'add-box' ? <RouteContent key={page}><InstallWizard user={user} onExit={() => setPage('devices')} onBoxReady={ready => continueToProbes(ready, setPage)} /></RouteContent> : page === 'add-probe' ? <RouteContent key={page}><AddProbeGuide key={probeEntry} user={user} onExit={() => setPage('devices')} onAddBox={() => setPage('add-box')} /></RouteContent> : page === 'ponds' ? <RouteContent key={page}><PondBoardWorkspace /></RouteContent> : page === 'alerts' ? <RouteContent key={page}><AlertList /></RouteContent> : page === 'alert-settings' ? <RouteContent key={page}><AlertSettings /></RouteContent> : page === 'farm' ? <RouteContent key={page}><FarmWorkspace /></RouteContent> : <>
         <h1>{error ? '管理数据暂不可用' : '已登录，正在更新管理数据'}</h1>
         <p role={error ? 'alert' : 'status'}>{error ? `登录已完成，数据读取失败：${error}` : '正在读取你有权限查看的资料。完成后自动显示，不需要重新登录。'}</p>
         {error && <Button variant="primary" onClick={onRetry}>重新加载数据</Button>}</>}
