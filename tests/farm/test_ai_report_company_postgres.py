@@ -192,15 +192,15 @@ def test_insurer_stand_in_gets_404(ins):  # noqa: F811
 
 
 class _QuotaGate:
-    """只回 quota 的收费服务替身：entitled = 已开通对象编号；None = 收费服务连不上。"""
+    """只回 quota 的收费服务替身：entitled = 已开通对象编号；entitled=None = 收费服务连不上。"""
 
     configured = True
 
-    def __init__(self, entitled):
-        self.entitled = entitled
+    def __init__(self, entitled, mode="ENFORCE"):
+        self.entitled, self.mode = entitled, mode
 
     def quota(self, tenant_id):
-        return None if self.entitled is None else {"mode": "ENFORCE", "entitled_object_ids": self.entitled}
+        return None if self.entitled is None else {"mode": self.mode, "entitled_object_ids": self.entitled}
 
 
 def _with_gate(ins, gate):  # noqa: F811
@@ -211,7 +211,7 @@ def _with_gate(ins, gate):  # noqa: F811
 
 
 def test_switch_off_but_an_involved_pond_entitled_shows_the_report(ins):  # noqa: F811
-    """开关关着、报告涉及的塘里有一口已开通 → 能看、能取文件；收费服务连不上按开着处理。"""
+    """开关关着、报告涉及的塘里有一口已开通、总开关 ENFORCE / OBSERVE → 能看、能取文件。"""
     r = seed_ready_report(ins, grant(ins, [ins.pond_a], ["PROFILE", "DOCUMENTS"]), units=[ins.pond_a],
                           pdf=b"%PDF-1.4 i", company_pdf=b"%PDF-1.4 c")
     service, before = _with_gate(ins, _QuotaGate(["not-a-uuid", str(ins.pond_a)]))
@@ -220,20 +220,22 @@ def test_switch_off_but_an_involved_pond_entitled_shows_the_report(ins):  # noqa
         assert data["enabled"] is True and [i["report_id"] for i in data["items"]] == [r]
         assert download(ins.farm, ins.org, r.company_asset, "DOWNLOAD").content == b"%PDF-1.4 c"
         assert access_url(ins.farm, ins.org, r.insurer_asset).status_code == 404  # 保险公司版照旧拿不到
-        service.ai_gate = _QuotaGate(None)  # 收费服务连不上
+        service.ai_gate = _QuotaGate([str(ins.pond_a)], mode="OBSERVE")
         assert [i["report_id"] for i in _list(ins.farm, ins.org)["items"]] == [r]
     finally:
         service.ai_gate = before
 
 
 def test_switch_off_and_nothing_entitled_shows_nothing(ins):  # noqa: F811
-    """开关关着、开通的塘不在报告范围里（或没开通任何对象）→ 和现在一样看不到。"""
+    """开关关着时以下都和第一期一样看不到：开通的塘不在报告范围里、一个也没开通、
+    总开关 METER_ONLY（即使涉及的塘已开通）、收费服务连不上。"""
     r = seed_ready_report(ins, grant(ins, [ins.pond_a], ["PROFILE", "DOCUMENTS"]), units=[ins.pond_a],
                           pdf=b"%PDF-1.4 i", company_pdf=b"%PDF-1.4 c")
-    service, before = _with_gate(ins, _QuotaGate([str(ins.pond_b)]))
+    service, before = _with_gate(ins, None)
     try:
-        for entitled in ([str(ins.pond_b)], []):
-            service.ai_gate = _QuotaGate(entitled)
+        for gate in (_QuotaGate([str(ins.pond_b)]), _QuotaGate([]),
+                     _QuotaGate([str(ins.pond_a)], mode="METER_ONLY"), _QuotaGate(None)):
+            service.ai_gate = gate
             assert _list(ins.farm, ins.org) == {"enabled": False, "can_download": ANY, "items": []}
             assert access_url(ins.farm, ins.org, r.company_asset).status_code == 404
     finally:

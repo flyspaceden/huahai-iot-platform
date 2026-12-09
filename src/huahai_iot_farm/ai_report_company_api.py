@@ -14,8 +14,9 @@
 - AI 会员（收费第二期 Task 10，迁移 116）：平台手动开关关着时，报告涉及的塘和地块里
   至少有一个已开通 AI 会员也能看。先走 096 的原函数（开关开着时和以前完全一样）；
   没给出来才问收费服务要已开通对象，交给 116 的 *_for_units 函数筛。
-  收费服务没接（AiGate 未配置）→ 和第一期一样只看开关；接了但连不上（quota 回 None）
-  → 按开着处理。给保险公司的那份不受影响。"""
+  只在收费总开关为 OBSERVE / ENFORCE 时这样放行；METER_ONLY、收费服务没接或连不上（quota 回 None）
+  一律和第一期一样只看手动开关（METER_ONLY 不改变任何行为，故障也不能把报告放给所有公司）。
+  给保险公司的那份不受影响。"""
 
 from __future__ import annotations
 
@@ -39,14 +40,18 @@ def _gate(service):
     return getattr(service, "ai_gate", None)
 
 
-def _entitled_units(tx, gate):
-    """开关关着时额外放行的单元：() = 不额外放行（没接收费服务，同第一期；或一个也没开通）；
-    None = 收费服务连不上，按开着处理；否则是已开通对象里合法的 UUID（其余跳过）。"""
+# 收费总开关这两档才按已开通对象放行报告；METER_ONLY 和第一期完全一样
+_UNIT_ACCESS_MODES = frozenset({"OBSERVE", "ENFORCE"})
+
+
+def _entitled_units(tx, gate) -> list[str]:
+    """开关关着时额外放行的单元（已开通对象里合法的 UUID，其余跳过）；
+    收费服务没接、连不上、总开关是 METER_ONLY 或认不出时回空列表 = 不额外放行（同第一期）。"""
     if gate is None or not getattr(gate, "configured", True):
-        return ()
+        return []
     quota = gate.quota(str(tx.org))
-    if quota is None:
-        return None
+    if not isinstance(quota, dict) or quota.get("mode") not in _UNIT_ACCESS_MODES:
+        return []
     raw = quota.get("entitled_object_ids")
     units = set()
     for value in raw if isinstance(raw, list) else []:
@@ -54,7 +59,7 @@ def _entitled_units(tx, gate):
             units.add(str(UUID(str(value))))
         except ValueError:
             continue
-    return sorted(units) or ()
+    return sorted(units)
 
 
 def _not_insurer_view(tx) -> None:
@@ -98,7 +103,7 @@ def list_reports(tx, gate=None) -> dict:
     listed = tx.one("SELECT farm.company_ai_reports() AS value")["value"] or {}
     if not listed.get("enabled"):
         units = _entitled_units(tx, gate)
-        if units is None or units:
+        if units:
             listed = tx.one(
                 "SELECT farm.company_ai_reports_for_units(%s::uuid[]) AS value", (units,)
             )["value"] or {}
@@ -123,7 +128,7 @@ def authorize_asset(tx, asset: dict, *, purpose: str) -> dict:
     )["value"]
     if station is None:
         units = _entitled_units(tx, _gate(_service))
-        if units is None or units:
+        if units:
             station = tx.one(
                 "SELECT farm.company_ai_report_asset_station_for_units(%s, %s::uuid[]) AS value",
                 (asset["asset_id"], units),

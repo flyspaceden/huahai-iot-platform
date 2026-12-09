@@ -6,9 +6,9 @@
 --   报告涉及哪些塘和地块只在 farm.ai_report_versions.unit_ids 里。所以另加两个对外函数，096 一字不改：
 --     farm.company_ai_reports_for_units(p_units uuid[]) → 形状同 farm.company_ai_reports()；
 --     farm.company_ai_report_asset_station_for_units(p_asset uuid, p_units uuid[]) → 同 farm.company_ai_report_asset_station()。
---   放行条件：开关开着，或者被选中那份报告最新版的 unit_ids 与 p_units 有交集；p_units 为 NULL 表示收费服务连不上、
---   按“开着”处理（不按单元筛）。p_units 由接口层从收费服务的已开通对象得来；运行账号本来就能任意传单元编号，
---   NULL 并不多给什么——公司仍只看得到自己公司、被选中的那串（同 096）。
+--   放行条件：开关开着，或者被选中那份报告最新版的 unit_ids 与 p_units 有交集；p_units 为 NULL 或空时只看开关。
+--   p_units 由接口层从收费服务的已开通对象得来（只在总开关为 OBSERVE / ENFORCE 时传；METER_ONLY、收费服务没接或
+--   连不上时接口层不调本函数，和第一期一样只看开关）。公司仍只看得到自己公司、被选中的那串（同 096）。
 --   enabled：开关开着，或者至少有一份报告放行。
 --   公司照 096 由 farm.ai_report_member_company() 认（按 farm.company()；调用人须是在用成员或负责人、不在保险查看上下文），
 --   不从参数取。“同一基地只露一串”照 096 farm.company_ai_report_picked() 的排位规则，只是不看开关：
@@ -78,7 +78,7 @@ CREATE OR REPLACE FUNCTION farm.company_ai_reports_for_units(p_units uuid[]) RET
     JOIN farm.ai_report_versions v ON v.report_id = p.report_id AND v.version = p.version
     JOIN iot.stations s ON s.station_id = a.station_id AND s.organization_id = a.organization_id
     CROSS JOIN sw
-    WHERE sw.enabled OR p_units IS NULL OR v.unit_ids OPERATOR(pg_catalog.&&) p_units
+    WHERE sw.enabled OR v.unit_ids OPERATOR(pg_catalog.&&) p_units
   )
   SELECT pg_catalog.jsonb_build_object(
     'enabled', sw.enabled OR EXISTS (SELECT 1 FROM shown),
@@ -110,7 +110,7 @@ CREATE OR REPLACE FUNCTION farm.company_ai_report_asset_station_for_units(p_asse
   WHERE p_asset IS NOT NULL AND v.company_asset_id = p_asset
     AND (EXISTS (SELECT 1 FROM farm.company_ai_report_access x
                  WHERE x.organization_id = farm.ai_report_member_company() AND x.enabled)
-         OR p_units IS NULL OR v.unit_ids OPERATOR(pg_catalog.&&) p_units)
+         OR v.unit_ids OPERATOR(pg_catalog.&&) p_units)
   LIMIT 1
 $$;
 ALTER FUNCTION farm.company_ai_report_asset_station_for_units(uuid, uuid[]) OWNER TO huahai_owner;
