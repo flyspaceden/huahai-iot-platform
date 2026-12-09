@@ -11,10 +11,10 @@
 --              OBSERVE 放行，would_deny 记 _decide 的原因（应答多一项 would_deny，表里 denied_objects 记会被拦的对象）；
 --              ENFORCE 按 _decide。
 --   接口（SECURITY DEFINER，只授 huahai_billing_service）：
---     authorize     替换 110：写入改成 ON CONFLICT DO UPDATE（同一调用编号重试时重新判断）。
+--     authorize     替换 110：写入改成 ON CONFLICT DO UPDATE（同一调用编号重试时重新判断，连同对象和模型）。
 --     record_usage  替换 110：原有逻辑之后按共用约定 B 算点数，INSERT 时一次写好 category_code / category_multiplier /
 --                   points / charged / week_start（usage_records 只追加）；真插入且 charged 时锁 tenants → week_ledger，
---                   加 used_points，再判断“第一次用完自动送”（只送本周、只送一次）。三档都扣。应答不变。
+--                   加 used_points，再判断“第一次用完自动送”（只在 ENFORCE 档、只送本周、只送一次）。三档都扣。应答不变。
 --     check         两种令牌都行；同样的判断，不写任何表。
 --     tenant_quota  两种令牌都行；公司会员状态、本周百分比、提醒、重置时刻、已开通对象、本周是否送过；只读，不建每周账。
 --     admin_watchlist  只认管理令牌：最近 N 天“会被拦”的分组计数；没有有效权益的公司“如果全部开通，上周会用掉百分之几”。
@@ -128,7 +128,8 @@ BEGIN
           j.would_deny, j.denied_objects, c.caller_code)
   ON CONFLICT ON CONSTRAINT authorizations_pkey DO UPDATE
     SET decision = EXCLUDED.decision, mode = EXCLUDED.mode, reason = EXCLUDED.reason,
-        would_deny = EXCLUDED.would_deny, denied_objects = EXCLUDED.denied_objects;
+        would_deny = EXCLUDED.would_deny, denied_objects = EXCLUDED.denied_objects,
+        object_ids = EXCLUDED.object_ids, model_code = EXCLUDED.model_code;
   RETURN j.response;
 END $$;
 
@@ -244,8 +245,10 @@ BEGIN
     UPDATE billing.week_ledger SET used_points = used_points + v_points, updated_at = v_now
     WHERE system_code = k.system_code AND tenant_id = k.tenant_id AND week_start = v_week
     RETURNING * INTO l;
+    -- 只在真拦截档送（只记账 / 观察档不拦，不能把一次性的赠送用掉）；
     -- 只送本周（补报到过去周的用量不触发，免得把一次性的赠送用在已经过去的周）
-    IF v_tenant.first_exhaust_bonus_at IS NULL AND v_week = billing._week_start(v_now) AND l.base_points > 0 THEN
+    IF v_tenant.first_exhaust_bonus_at IS NULL AND v_week = billing._week_start(v_now) AND l.base_points > 0
+       AND billing._setting('ENFORCEMENT_MODE') #>> '{}' = 'ENFORCE' THEN
       v_cfg := billing._setting('FIRST_EXHAUST_BONUS');
       IF v_cfg IS NOT NULL AND coalesce((v_cfg ->> 'enabled')::boolean, false) THEN
         v_total := l.base_points + coalesce((SELECT sum(w.points) FROM billing.week_extras w
@@ -300,7 +303,7 @@ END $$;
 -- 观察清单：{days?}（1–92，默认 7）
 --   would_deny：最近 N 天 would_deny 非空的放行记录，按 公司 × 功能 × 原因 计数（最多 1000 组）；
 --   projection：此刻没有有效权益、但有已核定对象的公司，“如果全部开通，上周会用掉百分之几”
---     = floor(上周 Σ(cost_yuan × 100 × 功能倍率 × 类别倍率) × 100 ÷ Σ(已核定对象 单元数 × 类别每周额度))，不封顶；
+--     = least(2147483647, floor(上周 Σ(cost_yuan × 100 × 功能倍率 × 类别倍率) × 100 ÷ Σ(已核定对象 单元数 × 类别每周额度)))，不按 100 封顶；
 --     只算公司出钱、成功、有成本的调用；类别倍率取该公司已核定对象类别的最大值。
 CREATE OR REPLACE FUNCTION billing.admin_watchlist(p_token text, p_filter jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'pg_temp' AS $$
@@ -329,12 +332,12 @@ BEGIN
       SELECT jsonb_agg(jsonb_build_object('tenant_id', p.tenant_id, 'percent', p.percent)
                        ORDER BY p.percent DESC, p.tenant_id)
       FROM (SELECT o.tenant_id,
-                   floor(coalesce((SELECT sum(r.cost_yuan * 100 * coalesce(r.feature_multiplier, 1))
+                   least(2147483647, floor(coalesce((SELECT sum(r.cost_yuan * 100 * coalesce(r.feature_multiplier, 1))
                                    FROM billing.usage_records r
                                    WHERE r.system_code = c.system_code AND r.tenant_id = o.tenant_id
                                      AND r.payer = 'TENANT' AND r.outcome = 'SUCCEEDED' AND r.cost_yuan IS NOT NULL
                                      AND r.occurred_at >= v_from AND r.occurred_at < v_to), 0)
-                         * max(k.multiplier) * 100 / sum(o.units * k.weekly_points_per_unit))::integer AS percent
+                         * max(k.multiplier) * 100 / sum(o.units * k.weekly_points_per_unit)))::integer AS percent
             FROM billing.objects o
             JOIN billing.categories k ON k.system_code = o.system_code AND k.category_code = o.category_code
             WHERE o.system_code = c.system_code AND o.status = 'VERIFIED'

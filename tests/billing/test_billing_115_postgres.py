@@ -334,7 +334,9 @@ def test_base_never_drops_within_week(db, tokens):
     before = quota(db, meter)
     assert before["percent"] == 49 and before["status"] == "GIFT" and before["warn"] is False
     assert before["entitled_object_ids"] == ["p1", "p2"]
-    db.execute("UPDATE billing.entitlements SET ends_at=clock_timestamp() WHERE object_id='p2'")
+    db.execute(
+        "UPDATE billing.entitlements SET revoked_at=clock_timestamp() WHERE object_id='p2'"
+    )  # 周中撤销
     after = quota(db, meter)
     assert after["percent"] == 49 and after["entitled_object_ids"] == ["p1"]
     assert one(db, "SELECT count(*) FROM billing.week_ledger") == 1  # 查额度不建账
@@ -366,6 +368,27 @@ def test_first_exhaust_bonus_once(db, tokens):
     assert authorize(db, meter, "s2", ["p1"])["reason"] == "QUOTA_EXHAUSTED"
     assert one(db, "SELECT count(*) FROM billing.week_extras") == 1
 
+    # 到了下一周（把本周的账和送的时间挪到上周）再用完：不再送
+    db.execute("UPDATE billing.week_ledger SET week_start = week_start - 7")
+    db.execute("UPDATE billing.week_extras SET week_start = week_start - 7")
+    db.execute(
+        "UPDATE billing.tenants SET first_exhaust_bonus_at = first_exhaust_bonus_at - interval '7 days'"
+    )
+    assert quota(db, admin)["bonus_notice"] is False
+    usage(db, meter, "u3", 47, ["p1"])
+    assert authorize(db, meter, "s3", ["p1"])["reason"] == "QUOTA_EXHAUSTED"
+    assert one(db, "SELECT count(*) FROM billing.grants WHERE kind='FIRST_EXHAUST'") == 1
+
+
+def test_bonus_not_spent_without_enforce(db, tokens):
+    admin, meter = tokens  # 默认 METER_ONLY：照扣额度，但不送
+    verify(db, admin, "p1")
+    gift(db, admin, ["p1"], "g1")
+    usage(db, meter, "u1", 47, ["p1"])
+    assert quota(db, admin)["percent"] == 100
+    assert one(db, "SELECT count(*) FROM billing.grants WHERE kind='FIRST_EXHAUST'") == 0
+    assert one(db, "SELECT first_exhaust_bonus_at FROM billing.tenants WHERE tenant_id=%s", TENANT) is None
+
 
 def test_late_usage_goes_to_its_own_week(db, tokens):
     admin, meter = tokens
@@ -390,9 +413,12 @@ def test_retry_recomputes_decision(db, tokens):
     admin, meter = tokens
     mode(db, "ENFORCE")
     verify(db, admin, "p1")
-    assert authorize(db, meter, "s1", ["p1"])["allowed"] is False
+    verify(db, admin, "p2")
+    assert authorize(db, meter, "s1", ["p1", "p2"])["allowed"] is False
     gift(db, admin, ["p1"], "g1")
-    assert authorize(db, meter, "s1", ["p1"])["allowed"] is True
+    assert authorize(db, meter, "s1", ["p1"])["allowed"] is True  # 同一调用编号重试，对象也跟着更新
     assert row(
-        db, "SELECT decision, reason, denied_objects FROM billing.authorizations WHERE source_id='s1'"
-    ) == ("ALLOW", None, [])
+        db,
+        "SELECT decision, reason, denied_objects, object_ids FROM billing.authorizations "
+        "WHERE source_id='s1'",
+    ) == ("ALLOW", None, [], ["p1"])
