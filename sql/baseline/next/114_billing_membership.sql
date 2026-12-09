@@ -294,9 +294,9 @@ $$;
 
 -- ── 报价 ───────────────────────────────────────────────────────────────────────────
 -- 付费期起止（共用约定 B“付费期从哪天起”与“到期日”）；读 tenants（确认到账时调用方已锁住这一行）
---   OPEN：从 p_now；所选对象此刻都有有效权益（赠送 / 试用）时从其中最早的到期时刻；公司付费期未结束 → CONFLICT
+--   OPEN：从 p_now；所选对象此刻都有有效权益（赠送 / 试用）时从其中最早的到期时刻；公司此刻有有效付费权益 → CONFLICT
 --   RENEW：接在 paid_until 后面，锚定日沿用；已过期（或从没付过）从 p_now，锚定日换成今天
---   ADD_OBJECT：从 p_now 到 paid_until；付费期已结束 → CONFLICT
+--   ADD_OBJECT：从 p_now 到 paid_until；付费期已结束或所选对象此刻已有付费权益 → CONFLICT
 --   ADDON：从 p_now 到本周结束
 CREATE OR REPLACE FUNCTION billing._covers(p_system text, p_tenant text, p_kind text, p_cycle text, p_ids text[],
     p_now timestamptz, OUT covers_from timestamptz, OUT covers_until timestamptz, OUT anchor_day integer)
@@ -306,7 +306,12 @@ BEGIN
   SELECT * INTO t FROM billing.tenants x WHERE x.system_code = p_system AND x.tenant_id = p_tenant;
   v_months := CASE p_cycle WHEN 'YEAR' THEN 12 ELSE 1 END;
   IF p_kind = 'OPEN' THEN
-    IF t.paid_until IS NOT NULL AND t.paid_until > p_now THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT'; END IF;
+    -- 公司此刻还有有效的付费权益 → 应该续费或加塘，不能再开一期
+    IF EXISTS (SELECT 1 FROM billing.entitlements e
+               WHERE e.system_code = p_system AND e.tenant_id = p_tenant AND e.source = 'PAID'
+                 AND e.revoked_at IS NULL AND e.starts_at <= p_now AND e.ends_at > p_now) THEN
+      RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT';
+    END IF;
     covers_from := p_now;
     IF NOT EXISTS (SELECT 1 FROM unnest(p_ids) x(id)
                    WHERE NOT EXISTS (SELECT 1 FROM billing.entitlements e
@@ -336,6 +341,12 @@ BEGIN
     covers_until := billing._day_end(billing._end_date(v_day, v_months, anchor_day));
   ELSIF p_kind = 'ADD_OBJECT' THEN
     IF t.paid_until IS NULL OR t.paid_until <= p_now THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT'; END IF;
+    -- 所选对象此刻已有付费权益 → 不能再加
+    IF EXISTS (SELECT 1 FROM billing.entitlements e
+               WHERE e.system_code = p_system AND e.tenant_id = p_tenant AND e.object_id = ANY(p_ids)
+                 AND e.source = 'PAID' AND e.revoked_at IS NULL AND e.starts_at <= p_now AND e.ends_at > p_now) THEN
+      RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT';
+    END IF;
     covers_from := p_now;
     covers_until := t.paid_until;
     anchor_day := t.anchor_day;
@@ -420,7 +431,8 @@ BEGIN
     INTO v_factor
     FROM billing.orders o
     WHERE o.system_code = p_system AND o.tenant_id = p_tenant AND o.kind IN ('OPEN', 'RENEW')
-      AND o.status IN ('ACTIVE', 'PARTIALLY_REFUNDED') AND o.covers_until > p_now;
+      AND o.status IN ('ACTIVE', 'PARTIALLY_REFUNDED') AND o.covers_until > p_now
+      AND EXISTS (SELECT 1 FROM billing.entitlements e WHERE e.order_id = o.order_id AND e.revoked_at IS NULL);
     IF v_factor IS NULL OR v_factor <= 0 THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT'; END IF;
     SELECT coalesce(jsonb_agg(jsonb_build_object(
              'object_id', x.object_id, 'display_name', x.display_name, 'category_code', x.category_code,
@@ -459,7 +471,8 @@ END $$;
 
 -- ── 试用 ───────────────────────────────────────────────────────────────────────────
 -- 对象核定通过后调用（调用方已锁住对象行；这里再锁 tenants）：
---   还没用过试用且 TRIAL.enabled → 给公司此刻所有已核定对象建 TRIAL 权益（每周额度 × quota_ratio），记一条赠送，置 trial_used；
+--   试用只在公司第一次有对象核定通过时决定一次：此时无论试用开没开都置 trial_used（之后再打开试用也碰不到这家）；
+--   开着 → 给公司此刻所有已核定对象建 TRIAL 权益（每周额度 × quota_ratio），记一条赠送；
 --   试用期内 → 给还没有有效试用权益的已核定对象补一条，到同一时刻结束，额度比例取这次试用开始时记下的。
 CREATE OR REPLACE FUNCTION billing._trial(p_system text, p_tenant text, p_actor text) RETURNS void
     LANGUAGE plpgsql SET search_path TO 'pg_catalog', 'pg_temp' AS $$
@@ -468,6 +481,7 @@ DECLARE t billing.tenants; v_cfg jsonb; v_now timestamptz := clock_timestamp(); 
 BEGIN
   t := billing._lock_tenant(p_system, p_tenant);
   IF NOT t.trial_used THEN
+    UPDATE billing.tenants SET trial_used = true WHERE system_code = p_system AND tenant_id = p_tenant;
     v_cfg := billing._setting('TRIAL');
     IF v_cfg IS NULL OR NOT coalesce((v_cfg ->> 'enabled')::boolean, false) THEN RETURN; END IF;
     v_ratio := (v_cfg ->> 'quota_ratio')::numeric;
@@ -477,7 +491,6 @@ BEGIN
             jsonb_build_object('days', (v_cfg ->> 'days')::integer, 'quota_ratio', v_ratio::text,
                                'ends_at', v_ends))
     RETURNING grant_id INTO v_grant;
-    UPDATE billing.tenants SET trial_used = true WHERE system_code = p_system AND tenant_id = p_tenant;
   ELSE
     SELECT e.ends_at, e.grant_id INTO v_ends, v_grant FROM billing.entitlements e
     WHERE e.system_code = p_system AND e.tenant_id = p_tenant AND e.source = 'TRIAL' AND e.revoked_at IS NULL
@@ -703,9 +716,11 @@ BEGIN
         paid_until = v_until, cycle = o.cycle, anchor_day = cv.anchor_day
     WHERE system_code = o.system_code AND tenant_id = o.tenant_id;
   ELSIF o.kind = 'ADD_OBJECT' THEN
-    IF t.paid_until IS NULL OR t.paid_until <= v_now THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT'; END IF;
-    v_from := v_now;
-    v_until := t.paid_until;
+    -- 付费期已结束或对象已有付费权益 → BILLING_CONFLICT；到 tenants.paid_until 结束
+    SELECT * INTO cv FROM billing._covers(o.system_code, o.tenant_id, o.kind, o.cycle,
+      ARRAY(SELECT i.object_id FROM billing.order_items i WHERE i.order_id = o.order_id), v_now);
+    v_from := cv.covers_from;
+    v_until := cv.covers_until;
   ELSE
     IF o.addon_week <> billing._week_start(v_now) THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT'; END IF;
     v_from := v_now;
@@ -763,7 +778,8 @@ END $$;
 -- 记退款：{amount_fen, ends_at?, drop_object_ids?, reason, actor, command_id}
 --   command_id 重复 → 返回原来那笔（不重做）；累计退款不超过实收（否则 BILLING_CONFLICT）；
 --   只调整这张订单产生的权益：ends_at 提前（开始时刻不早于 ends_at 的撤销），drop_object_ids 撤销；
---   状态改 REFUNDED（退满）或 PARTIALLY_REFUNDED。回应 = 订单 + refund。
+--   之后按剩下的付费权益重算公司付费期（tenants.paid_from / paid_until，没有了就清空）和这张订单的 covers_until；
+--   状态改 REFUNDED（退满）或 PARTIALLY_REFUNDED。回应 = 订单 + refund。锁顺序：订单 → tenants。
 CREATE OR REPLACE FUNCTION billing.admin_order_refund(p_token text, p_order text, p_request jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'pg_temp' AS $$
 DECLARE
@@ -795,6 +811,7 @@ BEGIN
     END IF;
     SELECT coalesce(sum(x.amount_fen), 0) INTO v_done FROM billing.refunds x WHERE x.order_id = o.order_id;
     IF v_done + v_amount > o.paid_fen THEN RAISE EXCEPTION 'HUAI_REASON:BILLING_CONFLICT'; END IF;
+    PERFORM billing._lock_tenant(o.system_code, o.tenant_id);
 
     IF v_ends IS NOT NULL THEN
       UPDATE billing.entitlements SET revoked_at = v_now
@@ -805,6 +822,19 @@ BEGIN
     IF cardinality(v_drop) > 0 THEN
       UPDATE billing.entitlements SET revoked_at = v_now
       WHERE order_id = o.order_id AND revoked_at IS NULL AND object_id = ANY(v_drop);
+    END IF;
+    IF o.kind <> 'ADDON' THEN
+      -- 这张订单还剩权益时 covers_until 收到其中最晚的结束时刻（都撤销了就保持原值，作为历史）
+      UPDATE billing.orders x
+      SET covers_until = (SELECT max(e.ends_at) FROM billing.entitlements e
+                          WHERE e.order_id = o.order_id AND e.revoked_at IS NULL)
+      WHERE x.order_id = o.order_id
+        AND EXISTS (SELECT 1 FROM billing.entitlements e WHERE e.order_id = o.order_id AND e.revoked_at IS NULL);
+      UPDATE billing.tenants t
+      SET (paid_from, paid_until) = (SELECT min(e.starts_at), max(e.ends_at) FROM billing.entitlements e
+                                     WHERE e.system_code = o.system_code AND e.tenant_id = o.tenant_id
+                                       AND e.source = 'PAID' AND e.revoked_at IS NULL)
+      WHERE t.system_code = o.system_code AND t.tenant_id = o.tenant_id;
     END IF;
     BEGIN
       INSERT INTO billing.refunds(order_id, system_code, tenant_id, amount_fen, ends_at, drop_object_ids, reason,
@@ -831,7 +861,7 @@ END $$;
 -- ── 接口：赠送 ─────────────────────────────────────────────────────────────────────
 -- {scope: TENANT | ALL_ACTIVE, tenant_id?, kind, object_ids?, days?, points?, ratio?, campaign, reason, actor, command_id}
 --   OBJECT_DAYS：给指定已核定对象建 GIFT 权益 N 天（只限 TENANT）；WEEK_POINTS / WEEK_RATIO：本周追加（来源 GIFT）；
---   EXTEND_DAYS：所有未结束的权益 ends_at 加 N 天，tenants.paid_until 同步；RESET：reset_baseline = used_points。
+--   EXTEND_DAYS：所有未结束的权益 ends_at 加 N 天，tenants.paid_until 与未结束订单的 covers_until 同步；RESET：reset_baseline = used_points。
 --   ALL_ACTIVE：此刻有有效权益的每家公司各做一遍、各记一条 grants，共用 batch_id。
 --   command_id 重复 → 返回原来的 {affected, batch_id}，不重做。
 CREATE OR REPLACE FUNCTION billing.admin_grant(p_token text, p_request jsonb) RETURNS jsonb
@@ -919,6 +949,11 @@ BEGIN
       WHERE system_code = c.system_code AND tenant_id = v_t AND revoked_at IS NULL AND ends_at > v_now;
       UPDATE billing.tenants SET paid_until = paid_until + make_interval(days => v_days::integer)
       WHERE system_code = c.system_code AND tenant_id = v_t AND paid_until > v_now;
+      -- 订单的覆盖期跟着顺延，加塘补差按顺延后的这一期算
+      UPDATE billing.orders SET covers_until = covers_until + make_interval(days => v_days::integer),
+                                updated_at = v_now
+      WHERE system_code = c.system_code AND tenant_id = v_t AND kind <> 'ADDON'
+        AND status IN ('ACTIVE', 'PARTIALLY_REFUNDED') AND covers_until > v_now;
     ELSE
       UPDATE billing.week_ledger SET reset_baseline = used_points, updated_at = v_now
       WHERE system_code = c.system_code AND tenant_id = v_t AND week_start = v_week;

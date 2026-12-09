@@ -581,7 +581,7 @@ END $$;
 
 -- 新建或修改类别：expected_version 为 0 表示新建；不符 → BILLING_CONFLICT。
 -- 不带 weekly_points_per_unit 时按 月价 × COST_CAP_RATIO × 12 ÷ 52 自动算（4 位小数）。
--- apply_now = true 时同时把这个类别此刻有效的权益上的每周额度和倍率改成新值（月价不改）。
+-- apply_now = true 时同时把这个类别此刻有效的权益上的每周额度和倍率改成新值（月价不改；试用权益乘试用比例）。
 CREATE OR REPLACE FUNCTION billing.admin_category_save(p_token text, p_code text, p_request jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'pg_temp' AS $$
 DECLARE
@@ -632,7 +632,11 @@ BEGIN
   END IF;
   IF v_apply THEN
     UPDATE billing.entitlements e
-    SET weekly_points_per_unit = round(v_points, 4), multiplier = v_multiplier
+    -- 试用权益保留试用开始时记下的额度比例（114 写在 TRIAL 赠送的 payload.quota_ratio 里，没有按 1）
+    SET weekly_points_per_unit = round(v_points * CASE WHEN e.source = 'TRIAL' THEN coalesce(
+          (SELECT (g.payload ->> 'quota_ratio')::numeric FROM billing.grants g WHERE g.grant_id = e.grant_id), 1)
+          ELSE 1 END, 4),
+        multiplier = v_multiplier
     WHERE e.system_code = c.system_code AND e.category_code = p_code AND e.revoked_at IS NULL
       AND e.starts_at <= v_now AND e.ends_at > v_now;
   END IF;

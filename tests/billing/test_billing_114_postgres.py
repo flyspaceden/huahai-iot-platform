@@ -261,6 +261,15 @@ def test_add_object_prorata(db, admin):
         "SELECT ends_at = (SELECT paid_until FROM billing.tenants WHERE tenant_id='org-1') "
         "FROM billing.entitlements WHERE object_id='p2' AND source='PAID'",
     )
+    # 对象已有付费权益 → 不能再加塘
+    fails(
+        db,
+        "BILLING_CONFLICT",
+        "admin_quote",
+        admin,
+        "org-1",
+        Jsonb({"kind": "ADD_OBJECT", "object_ids": ["p2"]}),
+    )
     # 付费期已结束 → 不能建加塘订单
     db.execute(
         "UPDATE billing.tenants SET paid_from=now()-interval '400 days', "
@@ -356,6 +365,64 @@ def test_trial_starts_on_first_verification(db, admin):
     assert one(db, "SELECT count(*) FROM billing.grants WHERE kind='TRIAL'") == 1
     detail = call(db, "admin_tenant", admin, "org-1")
     assert detail["status"] == "TRIAL" and detail["entitled_objects"] == 2 and detail["percent"] == 0
+    # apply_now 改类别额度时，试用权益仍按试用比例打折
+    fish = next(i for i in call(db, "admin_categories", admin)["items"] if i["category_code"] == "FISH")
+    body = {
+        "name": "养鱼",
+        "unit_size": "1",
+        "unit_measure": "MU",
+        "monthly_price_fen": 1000,
+        "multiplier": "1",
+        "enabled": True,
+        "actor": "tester",
+        "weekly_points_per_unit": "60",
+        "apply_now": True,
+        "expected_version": fish["version"],
+    }
+    call(db, "admin_category_save", admin, "FISH", Jsonb(body))
+    assert (
+        str(one(db, "SELECT weekly_points_per_unit FROM billing.entitlements WHERE object_id='p1'"))
+        == "30.0000"
+    )
+
+
+def test_trial_decided_only_at_first_verification(db, admin):
+    verify(db, admin, "org-1", "p1", 2)  # 试用关着时第一次核定通过：这家公司的试用就此决定（没有）
+    assert one(db, "SELECT trial_used FROM billing.tenants WHERE tenant_id='org-1'")
+    db.execute("""UPDATE billing.settings SET value='{"enabled":true,"days":30,"quota_ratio":1}'
+                  WHERE setting_key='TRIAL'""")
+    verify(db, admin, "org-1", "p1", 3, version=1)
+    verify(db, admin, "org-1", "p2", 4)
+    assert one(db, "SELECT count(*) FROM billing.entitlements WHERE tenant_id='org-1'") == 0
+    verify(db, admin, "org-2", "p1", 2)  # 打开之后才第一次核定的公司照常开始试用
+    assert one(db, "SELECT source FROM billing.entitlements WHERE tenant_id='org-2'") == "TRIAL"
+
+
+def test_full_refund_frees_period_for_new_open(db, admin):
+    verify(db, admin, "org-1", "p1", 16)
+    opened = confirm(db, admin, create(db, admin, "org-1", "OPEN", ["p1"], "MONTH"))
+    cut = one(db, "SELECT clock_timestamp()")
+    refunded = call(
+        db,
+        "admin_order_refund",
+        admin,
+        opened["order_id"],
+        Jsonb(
+            {
+                "amount_fen": opened["paid_fen"],
+                "ends_at": cut.isoformat(),
+                "reason": "全退",
+                "actor": "tester",
+                "command_id": "refund-all",
+            }
+        ),
+    )
+    assert refunded["status"] == "REFUNDED" and at(refunded["covers_until"]) == cut
+    assert one(db, "SELECT paid_until FROM billing.tenants WHERE tenant_id='org-1'") == cut
+    again = confirm(db, admin, create(db, admin, "org-1", "OPEN", ["p1"], "MONTH", command="cmd-2"))
+    assert again["status"] == "ACTIVE" and at(again["covers_from"]) > cut
+    paid_from = one(db, "SELECT paid_from FROM billing.tenants WHERE tenant_id='org-1'")
+    assert paid_from == at(again["covers_from"])
 
 
 def test_category_apply_now_updates_active_entitlements(db, admin):
