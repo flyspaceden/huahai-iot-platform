@@ -1,0 +1,30 @@
+/* 顶栏 AI 额度细线：挂在顶栏（sticky）里、贴着顶栏下边缘，随顶栏一起固定在页面最上方。
+   看得见的线 3px；点击区 16px 透明：上半 8px 落在顶栏底部留白（顶栏内边距 8px），下半 8px 落在正文上方留白（正文上内边距 ≥16px），
+   不盖住顶栏按钮和页面内容的可点元素。颜色：绿 = --ok，黄 = 项目已用的黄色 #DCAD51，橙 = --warn，红 = --crit。 */
+.ai-quota-bar {
+  --ai-quota-caution: #DCAD51;
+  position: absolute; left: 0; right: 0; top: calc(100% - 8px); z-index: 1;
+  display: block; width: 100%; height: 16px; margin: 0; padding: 0;
+  border: 0; border-radius: 0; background: transparent; cursor: pointer;
+}
+.ai-quota-bar__track { position: absolute; left: 0; right: 0; top: 8px; height: 3px; background: var(--line); overflow: hidden; }
+.ai-quota-bar__fill { display: block; height: 100%; background: var(--ok); transition: width .3s ease; }
+.ai-quota-bar[data-tone="caution"] .ai-quota-bar__fill { background: var(--ai-quota-caution); }
+.ai-quota-bar[data-tone="warn"] .ai-quota-bar__fill { background: var(--warn); }
+.ai-quota-bar[data-tone="crit"] .ai-quota-bar__fill { background: var(--crit); }
+.ai-quota-bar:hover .ai-quota-bar__track { height: 5px; }
+.ai-quota-bar:focus { outline: none; }
+.ai-quota-bar:focus-visible .ai-quota-bar__track { height: 5px; outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .ai-quota-bar__fill { transition: none; } }
+
+.ai-quota-detail { display: grid; gap: var(--sp-8); }
+.ai-quota-detail p { margin: 0; color: var(--ink); font-size: var(--fs-14); }
+.ai-quota-detail__used strong { font-size: var(--fs-20); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; }
+.ai-quota-detail__bar { --ai-quota-caution: #DCAD51; height: 6px; border-radius: var(--r-pill); background: var(--surface-sunken); overflow: hidden; }
+.ai-quota-detail__bar > span { display: block; height: 100%; border-radius: inherit; background: var(--ok); }
+.ai-quota-detail__bar[data-tone="caution"] > span { background: var(--ai-quota-caution); }
+.ai-quota-detail__bar[data-tone="warn"] > span { background: var(--warn); }
+.ai-quota-detail__bar[data-tone="crit"] > span { background: var(--crit); }
+.ai-quota-detail__paused { color: var(--crit-ink) !important; font-weight: var(--fw-medium); }
+/* 顶栏不在后台外壳里（未 sticky 定位）时，也让细线贴着它的下边缘 */
+.topbar:has(> .ai-quota-bar) { position: relative; }

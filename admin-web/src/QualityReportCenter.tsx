@@ -9,6 +9,7 @@ import { archiveRejectedQualityCommand, assertQualityCommandAccess, knownContinu
 import { ComparisonWindowLabel, validComparisonWindow } from './QualityReportComparison'
 import { timeZoneLabel } from './timeZoneLabel'
 import { Button } from './design'
+import { refreshAiQuota } from './aiMembership/aiQuota'
 
 const validList = (data: FarmPage<QualityReport>) => Boolean(data && Array.isArray(data.items) && typeof data.has_more === 'boolean' && (!data.has_more || typeof data.next_cursor === 'string' && data.next_cursor) && data.items.every(row => row && typeof row.report_id === 'string' && typeof row.title === 'string' && ['POND_PERIOD', 'BATCH'].includes(row.report_type) && Array.isArray(row.unit_ids) && (row.awaiting_batch_completion === undefined || typeof row.awaiting_batch_completion === 'boolean') && (row.latest_version === null || Number.isSafeInteger(row.latest_version))))
 const validJob = (data: QualityJob) => Boolean(data && typeof data.job_id === 'string' && typeof data.report_id === 'string' && Object.hasOwn(qualityStatusLabels, data.status))
@@ -119,6 +120,7 @@ export default function QualityReportCenter({ client, company, userId, options, 
       if (!alive.current) return
       if (!result || typeof result.report_id !== 'string' || !result.report_id || typeof result.job_id !== 'string' || !result.job_id || !Object.hasOwn(qualityStatusLabels, result.status)) throw new FarmRequestError('RESPONSE_INVALID', '生成结果尚未确认，请核对原操作回执。')
       onCommandChange?.(null); body.current = null; setUncertain(false); setCreated(result); setCompose(false); list.reload()
+      refreshAiQuota() // 报告带 AI 解读：顶栏 AI 额度细线重新取
     } catch (reason) {
       if (!alive.current) return
       setError(farmError(reason)); let rejected = resumedWrite && knownContinuationRejection(reason)

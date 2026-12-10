@@ -2,6 +2,7 @@
 // 用 setTimeout 链：上一次请求回来之前不发下一次；终态、超时、卸载、换任务时停止并中止请求。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isKbTerminal, kbErrorMessage, kbPollDelay, type KbApi, type KbJob } from './kbRecognition.api'
+import { refreshAiQuota } from '../aiMembership/aiQuota'
 
 interface Polled { jobId: string; job: KbJob; timedOut: boolean; error: string }
 
@@ -43,7 +44,8 @@ export function useKbJobPolling(api: KbApi, job: KbJob | null, onJob?: (job: KbJ
         if (abort.signal.aborted) return
         setPolled({ jobId, job: next, timedOut: false, error: '' })
         onJobRef.current?.(next)
-        if (isKbTerminal(next.state)) return
+        // 识别结束（AI 已用过或被拒）：顶栏 AI 额度细线重新取
+        if (isKbTerminal(next.state)) { refreshAiQuota(); return }
         schedule()
       } catch (reason) {
         if (abort.signal.aborted) return

@@ -10,6 +10,7 @@ import {
   ADDON_TIERS, addonText, aiMembershipApi, areaText, cycleText, dateText, endDateText, fenText, kindText, orderStatusText, statusText, unitTypeText,
   type MembershipObject, type MembershipOrder, type MembershipOverview, type MembershipQuote, type MembershipStatus, type OrderCycle, type OrderKind, type QuoteRequest,
 } from './aiMembership.api'
+import { refreshAiQuota } from './aiQuota'
 import '../board.css'
 import './aiMembership.css'
 
@@ -46,6 +47,8 @@ export default function AiMembershipPage({ local = false }: { local?: boolean })
     catch (reason) { if (currentOrg.current === org) setOrders({ status: 'error', message: plainError(reason, '申请记录没有读到，请稍后再试。') }) }
   }, [client, org])
 
+  // 离开本页（可能办了加量或开通）：顶栏 AI 额度细线重新取
+  useEffect(() => () => refreshAiQuota(), [])
   // 换公司：清掉上一家的办理面板和提示
   useEffect(() => { setPanel(null); setNotice(''); setOrdersError(''); void loadOverview() }, [loadOverview])
   useEffect(() => { if (canManage) void loadOrders() }, [canManage, loadOrders])

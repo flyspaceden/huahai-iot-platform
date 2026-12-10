@@ -1,6 +1,7 @@
 // 后台顶栏（完整外壳、精简外壳、独立接入页共用）：左侧当前上下文（公司名；只有平台管理员会看到“平台管理”），
 // 右侧在所有页面一致：用户名、更换手机号、修改密码（短信开通的账号为“设置登录密码”）、退出（手机号与密码只在在线管理模式）。
-import { useEffect, useId, useState } from 'react'
+// 顶栏下边缘挂“AI 额度细线”（只在线管理模式、公司身份；与“AI 会员”页同一判断：平台管理员、保险查看账号不显示）。
+import { Suspense, lazy, useContext, useEffect, useId, useState } from 'react'
 import type React from 'react'
 import { adminApi } from './api'
 import PasswordInput from './PasswordInput'
@@ -10,7 +11,13 @@ import SetPasswordDialog from './account/SetPasswordDialog'
 import { readPasswordSettable } from './organizations/companyOpening.api'
 import { uiError } from './uiError'
 import type { AuthenticatedUser } from './types'
-import { PLATFORM_CONTEXT, ensureMyCompanyNames, myCompanyNamesLoading, useCompanyNames } from './companyContext'
+import { PLATFORM_CONTEXT, accessibleCompanyIds, ensureMyCompanyNames, myCompanyNamesLoading, useCompanyNames } from './companyContext'
+import { PermissionContext } from './PermissionContext'
+import { adminPageAllowed } from './AdminSidebar'
+import { resetAiQuota } from './aiMembership/aiQuota'
+
+/** AI 额度细线按需加载（要用农事接口与 AI 会员页的文字），不进外壳首屏。 */
+const AiQuotaBar = lazy(() => import('./aiMembership/AiQuotaBar'))
 
 export function PasswordChangeDialog({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
   const [currentPassword, setCurrentPassword] = useState('')
@@ -56,7 +63,7 @@ let lastContext = ''
 /** 本会话账号能否不输旧密码设置登录密码（短信开通的账号）；读到一次就记住。 */
 let passwordSettable: boolean | undefined
 /** 登出 / 换账号时清掉（App 在清理会话时调用）。 */
-export function resetTopbarContext() { lastContext = ''; passwordSettable = undefined }
+export function resetTopbarContext() { lastContext = ''; passwordSettable = undefined; resetAiQuota() }
 
 /** 分页读全“我的公司”（只给顶栏用公司名；农事接口按需动态加载，不进外壳首屏）。 */
 async function loadMyCompanies() {
@@ -97,6 +104,12 @@ export default function AdminTopbar({ user, context, platformAdmin, holdPrevious
   const [toastHost, setToastHost] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
   const online = adminApi.mode === 'api'
+  // 公司身份才显示 AI 额度细线：与“AI 会员”页同一判断（平台超管、保险查看账号不放行）
+  const access = useContext(PermissionContext)
+  const quotaBar = online && adminPageAllowed('ai-membership', access, platformAdmin)
+  // 只属一家公司时，地址栏没有 company_id 也按这家显示（与顶栏公司名同一规则）
+  const quotaCompanies = quotaBar ? accessibleCompanyIds(access) : null
+  const quotaSole = quotaCompanies?.size === 1 ? [...quotaCompanies][0] : ''
   const [settable, setSettable] = useState(passwordSettable === true)
   // 短信开通的账号（/me 的 password_settable）显示“设置登录密码”，不需要旧密码；读不到就按原样显示“修改密码”
   useEffect(() => {
@@ -125,6 +138,7 @@ export default function AdminTopbar({ user, context, platformAdmin, holdPrevious
         {online && <Button variant="text" type="button" onClick={() => setAccountOpen(true)}>我的账号</Button>}
         <Button variant="text" type="button" onClick={() => { void onLogout().catch(reason => onNotice?.(`退出失败：${uiError(reason, '退出未完成，请重试。')}`)) }}>退出</Button>
       </div>
+      {quotaBar && <Suspense fallback={null}><AiQuotaBar soleCompany={quotaSole} /></Suspense>}
     </header>
     {online && <Dialog open={accountOpen} onClose={() => setAccountOpen(false)} title="我的账号" size="md">
       <MyAccount name={user.displayName} platformAdmin={platformAdmin} passwordSettable={settable}
