@@ -100,8 +100,8 @@ export default function AdminTopbar({ user, context, companyId = '', platformAdm
   onNotice?: (message: string) => void
   /** 顶栏显示的公司对应的编号（companyContext.topbarCompany 算出的 id）；AI 额度细线按它取数，为空时不显示细线。 */
   companyId?: string
-  /** 细线说明里“查看额度”：外壳传入切页函数；不传时整页跳到 AI 会员页。 */
-  onOpenAiMembership?: () => void
+  /** 细线说明里“查看额度”：外壳传入切页函数（参数 = 细线那家公司的编号）；不传时整页跳到 AI 会员页。 */
+  onOpenAiMembership?: (companyId: string) => void
 }) {
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [settingPassword, setSettingPassword] = useState(false)

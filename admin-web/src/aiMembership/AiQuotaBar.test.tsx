@@ -158,6 +158,7 @@ describe('点开说明', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '查看额度' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onOpen).toHaveBeenCalledWith('org-a')
   })
   it('用完时加一句“本周 AI 已暂停”；关闭按钮能关', async () => {
     mockOverview(path => path.endsWith('/ai-membership') ? overview({ percent: 100 }) : {})
@@ -165,7 +166,7 @@ describe('点开说明', () => {
     fireEvent.click(await findBar())
     const dialog = screen.getByRole('dialog', { name: '本周 AI 额度' })
     expect(dialog).toHaveTextContent('本周已用 100%')
-    expect(within(dialog).getByRole('note')).toHaveTextContent('本周 AI 已暂停，下周一自动恢复，也可以加量')
+    expect(within(dialog).getByRole('note')).toHaveTextContent('本周 AI 已暂停，下周一自动恢复，也可以加量。')
     fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })

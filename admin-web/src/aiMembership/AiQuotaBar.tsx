@@ -22,7 +22,7 @@ function openByLocation(companyId: string) {
   window.location.assign(href.pathname + href.search)
 }
 
-export default function AiQuotaBar({ companyId, companyName, onOpen }: { companyId: string; companyName: string; onOpen?: () => void }) {
+export default function AiQuotaBar({ companyId, companyName, onOpen }: { companyId: string; companyName: string; onOpen?: (companyId: string) => void }) {
   const client = useMemo(() => new FarmClient(), [])
   const [shown, setShown] = useState<{ org: string; value: MembershipOverview | null } | null>(null)
   const [open, setOpen] = useState(false)
@@ -61,7 +61,7 @@ export default function AiQuotaBar({ companyId, companyName, onOpen }: { company
       <span className="ai-quota-bar__track" aria-hidden="true"><span className="ai-quota-bar__fill" style={{ width }} /></span>
     </button>
     <Dialog open={open} onClose={() => setOpen(false)} title="本周 AI 额度" closeLabel="关闭说明"
-      footer={<><Button onClick={() => setOpen(false)}>关闭</Button><Button variant="primary" onClick={() => { setOpen(false); if (onOpen) onOpen(); else openByLocation(companyId) }}>查看额度</Button></>}>
+      footer={<><Button onClick={() => setOpen(false)}>关闭</Button><Button variant="primary" onClick={() => { setOpen(false); if (onOpen) onOpen(companyId); else openByLocation(companyId) }}>查看额度</Button></>}>
       <div className="ai-quota-detail">
         {companyName && <p className="ai-quota-detail__company">公司：{companyName}</p>}
         <p className="ai-quota-detail__used">本周已用 <strong>{percent}%</strong></p>
@@ -69,7 +69,7 @@ export default function AiQuotaBar({ companyId, companyName, onOpen }: { company
         <p>每周一 00:00 重置{value.resets_at ? `（下次 ${dateText(value.resets_at)}）` : ''}</p>
         {value.status && <p>会员状态：{statusText[value.status] ?? value.status}</p>}
         {value.expires_at && <p>有效期至 {endDateText(value.expires_at)}</p>}
-        {exhausted && <p className="ai-quota-detail__paused" role="note">本周 AI 已暂停，下周一自动恢复，也可以加量</p>}
+        {exhausted && <p className="ai-quota-detail__paused" role="note">本周 AI 已暂停，下周一自动恢复，也可以加量。</p>}
       </div>
     </Dialog>
   </>

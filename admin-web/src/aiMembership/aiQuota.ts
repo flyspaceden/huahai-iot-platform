@@ -17,7 +17,7 @@ export function quotaTone(percent: number): QuotaTone {
   return 'ok'
 }
 
-/** 百分比收进 0～100 的整数范围；不是数字时为 null。 */
+/** 百分比收进 0～100 范围（不取整，后台给几位小数就显示几位）；不是数字时为 null。 */
 export function clampPercent(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : null
 }
