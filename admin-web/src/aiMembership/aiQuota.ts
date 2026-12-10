@@ -36,11 +36,21 @@ export function readAiQuota<T>(org: string, load: (org: string) => Promise<T>, n
   return promise
 }
 
-/** 作废缓存并通知细线重新取（AI 功能提交成功、离开 AI 会员页时调用）。 */
+/** 几处几乎同时要求刷新（例如两处同时轮询同一个识别任务）时合成一次通知。 */
+export const AI_QUOTA_REFRESH_DEBOUNCE_MS = 300
+let pending: ReturnType<typeof setTimeout> | undefined
+
+/** 作废缓存，稍等片刻（合并连发）后通知细线重新取（AI 功能提交成功、离开 AI 会员页时调用）。 */
 export function refreshAiQuota() {
   entry = null
-  if (typeof window !== 'undefined') window.dispatchEvent(new Event(AI_QUOTA_CHANGED_EVENT))
+  if (typeof window === 'undefined') return
+  clearTimeout(pending)
+  pending = setTimeout(() => {
+    pending = undefined
+    entry = null // 合并期间若有人按旧缓存取过，这里再作废一次，保证通知后取到的是新数据
+    window.dispatchEvent(new Event(AI_QUOTA_CHANGED_EVENT))
+  }, AI_QUOTA_REFRESH_DEBOUNCE_MS)
 }
 
 /** 登出 / 换账号时清掉（不通知）。 */
-export function resetAiQuota() { entry = null }
+export function resetAiQuota() { entry = null; clearTimeout(pending); pending = undefined }

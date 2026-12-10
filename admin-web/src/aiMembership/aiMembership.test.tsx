@@ -146,6 +146,6 @@ it('离开 AI 会员页（可能办了加量或开通）：通知顶栏 AI 额�
   expect(await screen.findByText('2027-01-08')).toBeVisible()
   expect(changed).not.toHaveBeenCalled()
   cleanup()
-  expect(changed).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
   window.removeEventListener(AI_QUOTA_CHANGED_EVENT, changed)
 })
