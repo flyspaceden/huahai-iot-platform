@@ -114,24 +114,44 @@ export interface TopbarContextInput {
  *   再退回任一已知公司；都取不到 → 空字符串（顶栏显示中性占位）。
  * - 公司名永远不是原始编号：基地上的公司名等于公司编号或像 UUID 时忽略。
  */
-export function topbarContextName({ page, platformAdmin, companyId, companyBases, station, names: known, soleCompanyId, allowedCompanyIds }: TopbarContextInput): string {
-  const nameOf = (id?: string) => {
-    if (!id || (!platformAdmin && allowedCompanyIds && allowedCompanyIds.size && !allowedCompanyIds.has(id))) return ''
+export function topbarContextName(input: TopbarContextInput): string {
+  return topbarCompany(input).name
+}
+
+/**
+ * 顶栏当前上下文：显示的文字（name，规则见 topbarContextName）和这段文字对应的公司编号（id）。
+ * “平台管理”、中性占位、或只知道基地上的公司名而没有编号时 id 为空字符串。
+ * 顶栏下的 AI 额度细线按这个 id 取数，保证细线和顶栏公司名永远是同一家。
+ */
+export function topbarCompany({ page, platformAdmin, companyId, companyBases, station, names: known, soleCompanyId, allowedCompanyIds }: TopbarContextInput): { id: string; name: string } {
+  const none = { id: '', name: '' }
+  const byId = (id?: string) => {
+    if (!id || (!platformAdmin && allowedCompanyIds && allowedCompanyIds.size && !allowedCompanyIds.has(id))) return none
     const name = known.get(id)
-    return name && name !== id && !isOpaqueIdentifier(name) ? name : ''
+    return name && name !== id && !isOpaqueIdentifier(name) ? { id, name } : none
   }
   const stationLabel = station?.organization?.trim() ?? ''
-  const stationCompany = station
-    ? nameOf(station.organizationId) || (stationLabel && stationLabel !== station.organizationId && !isOpaqueIdentifier(stationLabel) && (platformAdmin || !allowedCompanyIds?.size || !station.organizationId || allowedCompanyIds.has(station.organizationId)) ? stationLabel : '')
-    : ''
+  const stationCompany = () => {
+    if (!station) return none
+    const named = byId(station.organizationId)
+    if (named.name) return named
+    return stationLabel && stationLabel !== station.organizationId && !isOpaqueIdentifier(stationLabel) && (platformAdmin || !allowedCompanyIds?.size || !station.organizationId || allowedCompanyIds.has(station.organizationId))
+      ? { id: station.organizationId ?? '', name: stationLabel } : none
+  }
   const companyPage = companyPages.includes(page) || Boolean(companyBases)
+  const first = (...candidates: Array<() => { id: string; name: string }>) => {
+    for (const candidate of candidates) { const value = candidate(); if (value.name) return value }
+    return none
+  }
+  const platform = { id: '', name: PLATFORM_CONTEXT }
   if (!platformAdmin) {
     const onlyMine = mineIds.length === 1 ? mineIds[0] : undefined
-    return nameOf(soleCompanyId ?? onlyMine) || (companyPage ? nameOf(companyId) : stationCompany) || nameOf(companyId) || stationCompany || nameOf(onlyMine) || ''
+    return first(() => byId(soleCompanyId ?? onlyMine), () => companyPage ? byId(companyId) : stationCompany(), () => byId(companyId), stationCompany, () => byId(onlyMine))
   }
-  if (platformPages.includes(page)) return PLATFORM_CONTEXT
-  if (companyPage) return nameOf(companyId) || PLATFORM_CONTEXT
-  return stationCompany || PLATFORM_CONTEXT
+  if (platformPages.includes(page)) return platform
+  if (companyPage) { const named = byId(companyId); return named.name ? named : platform }
+  const named = stationCompany()
+  return named.name ? named : platform
 }
 
 /** 非平台管理员可访问的公司编号（功能权限里的公司列表；没有时看管理快照里的公司）。 */

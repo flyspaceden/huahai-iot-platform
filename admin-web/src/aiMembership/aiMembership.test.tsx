@@ -1,9 +1,10 @@
 // 公司侧 AI 会员主流程：普通成员没有办理按钮；勾两个塘看价格（请求带这两个编号、显示应付）；没有权益不显示百分比条；提交后列表出现“待确认到账”。
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { FarmClient } from '../api/farm'
 import AiMembershipPage from './AiMembershipPage'
 import { aiDenialText } from '../aiDenial'
 import { endDateText, type MembershipOrder, type MembershipOverview } from './aiMembership.api'
+import { AI_QUOTA_CHANGED_EVENT } from './aiQuota'
 
 type Handler = (path: string, method: string, body: Record<string, unknown> | undefined) => unknown
 const overview = (patch: Partial<MembershipOverview> = {}): MembershipOverview => ({
@@ -136,4 +137,15 @@ it('总览“有效期至”和申请“保留到”显示最后一天，不晚�
   expect(await screen.findByText('2027-01-08')).toBeVisible()
   expect(screen.queryByText('2027-01-09')).not.toBeInTheDocument()
   expect(await screen.findByText(/保留到 2026-12-17/)).toBeVisible()
+})
+
+it('离开 AI 会员页（可能办了加量或开通）：通知顶栏 AI 额度细线重新取', async () => {
+  const changed = vi.fn()
+  window.addEventListener(AI_QUOTA_CHANGED_EVENT, changed)
+  mount(path => path.endsWith('/ai-membership') ? overview() : undefined)
+  expect(await screen.findByText('2027-01-08')).toBeVisible()
+  expect(changed).not.toHaveBeenCalled()
+  cleanup()
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
+  window.removeEventListener(AI_QUOTA_CHANGED_EVENT, changed)
 })
