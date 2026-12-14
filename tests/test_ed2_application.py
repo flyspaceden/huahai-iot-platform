@@ -194,12 +194,14 @@ def snapshot(revision=1, baudrate=9600):
     return compile_configuration(body, revision, CapabilityProfile()).payload
 
 
-def start(root, *, saved=True, iterations=2, hardware="ED2-V1", clock=None, runtime=None):
+def start(root, *, saved=True, iterations=2, hardware="ED2-V1", clock=None, runtime=None, **private):
     if saved:
         (root / "state").mkdir()
         ConfigStore(str(root / "state/config")).commit(snapshot(), 1, 1)
+    value = config(root, hardware)
+    vars(value).update(private)
     return application.run(
-        runtime=runtime or Runtime(), config=config(root, hardware), root=str(root), clock=clock or Clock(),
+        runtime=runtime or Runtime(), config=value, root=str(root), clock=clock or Clock(),
         iterations=iterations,
     )
 
@@ -245,13 +247,15 @@ def test_ed2_uses_pending_epoch_for_new_configuration(tmp_path, machine):
 
 
 def test_ed2_restores_default_without_config(tmp_path, machine):
-    result = start(tmp_path, saved=False)
+    result = start(tmp_path, saved=False, UART_BAUDRATE=4800)
     app, group = result["application"], result["scheduler"]
     assert group.devices == []
     assert app.config_apply(json.loads(snapshot())) is True
     assert len(group.devices) == 2
     app.config_restore(None)
     assert group.devices == [] and app.scheduler is group
+    # 第 1 路用私有配置里的参数，第 2 路用默认值。
+    assert [machine.uarts[number].inits[-1]["baudrate"] for number in (1, 2)] == [4800, 9600]
     assert group.step(60000) == group.step(60000) == []
 
 
@@ -341,6 +345,18 @@ def test_ed2_refuses_unusable_address(store_module, machine, mac):
     with pytest.raises(store_module.CredentialError) as caught:
         store_module.device_uid("ED2-V1", machine=machine, network=Network(mac))
     assert caught.value.reason_code == "DEVICE_UID_UNAVAILABLE"
+
+
+@pytest.mark.parametrize("hardware,mac,key,reason", [
+    ("ED2-V1", bytes(6), KEY.hex(), "DEVICE_UID_UNAVAILABLE"),
+    ("ED3-V1", MAC, KEY.hex(), "HARDWARE_UNSUPPORTED"),
+    ("ED2-V1", MAC, "bad", "CREDENTIAL_STATE_UNAVAILABLE"),
+])
+def test_startup_names_the_uid_problem(tmp_path, monkeypatch, store_module, hardware, mac, key, reason):
+    monkeypatch.setitem(sys.modules, "network", Network(mac))
+    value = identity_config(tmp_path, hardware)
+    value.CONTROL_KEY_HEX = key
+    assert main.run(root=str(tmp_path), config=value) == "RECOVERY_" + reason
 
 
 def test_unknown_model_has_no_uid(store_module, machine):

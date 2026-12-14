@@ -118,8 +118,12 @@ def _committed_credentials(config, store=None):
             config.MQTT_PASSWORD = profile["password"]
             config.MQTT_CREDENTIAL_VERSION = profile["credential_version"]
         return config
-    except Exception:
-        raise AppSlotsError("CREDENTIAL_STATE_UNAVAILABLE") from None
+    except Exception as error:
+        reason = getattr(error, "reason_code", None)
+        # 取不到本机编号不是凭据损坏，原样报出来。
+        if reason not in ("DEVICE_UID_UNAVAILABLE", "HARDWARE_UNSUPPORTED"):
+            reason = "CREDENTIAL_STATE_UNAVAILABLE"
+        raise AppSlotsError(reason) from None
 
 
 def _read_manifest(path):

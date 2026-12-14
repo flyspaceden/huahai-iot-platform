@@ -793,6 +793,12 @@ def test_unknown_model_is_not_packaged(tmp_path):
     assert not (tmp_path / "bundle").exists()
 
 
+def test_new_model_refuses_old_config_template(tmp_path):
+    with pytest.raises(builder.BundleError, match="CONFIG_TEMPLATE_UNSUPPORTED"):
+        builder.build_bundle(tmp_path / "bundle", target_hardware="ED2-V1")
+    assert not (tmp_path / "bundle").exists()
+
+
 def test_bundle_command_line_selects_model(tmp_path):
     builder.main([
         str(tmp_path / "bundle"), "--version", "2.3.0", "--target-hardware", "ED2-V1",

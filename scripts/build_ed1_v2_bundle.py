@@ -377,6 +377,9 @@ def build_bundle(
     """
     if target_hardware not in ED1_MODELS and target_hardware not in MODEL_FILES:
         raise BundleError("TARGET_HARDWARE_UNSUPPORTED")
+    if target_hardware in MODEL_FILES and config_template == "config.example.py":
+        # 旧模板的 validate 只认 ED1，打进去要到盒子上才发现。
+        raise BundleError("CONFIG_TEMPLATE_UNSUPPORTED")
     output_dir = Path(output_dir)
     source_root = Path(source_root)
     if output_dir.exists():
