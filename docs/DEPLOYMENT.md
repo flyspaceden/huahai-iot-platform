@@ -4533,6 +4533,8 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 
 命令见 `deploy/sensor-config/README.md`“按型号打包和登记”。**登记安装包之后，数据库就退不回去了（见 22.5），所以放在最后，先确认 ED1 一切正常。**
 
+登记前，这一版程序必须先在一台真的 ED2 上跑过（检查项见 `docs/plans/ED2_GATEWAY_DUAL_RS485_PLAN_20261214.md` Task 9 Step 5b）。模拟盒子和自动测试通过不能代替这一步。
+
 ### 22.5 回退
 
 顺序和上线相反：先退代码（网页、后端、三个服务；先过上面第 2 条），再回退 131，最后 130。脚本在 `sql/baseline/next/rollback/`：
