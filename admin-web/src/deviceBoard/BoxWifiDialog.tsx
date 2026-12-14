@@ -1,4 +1,5 @@
 // 改盒子的 WiFi：盒子用 USB 接在这台电脑上，只经串口改，不经过平台。
+import { adminApi } from '../api'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, Dialog } from '../design'
 import { NO_WIFI, wifiProblem, WifiRejected, type Wifi } from '../boxWifi'
@@ -7,6 +8,17 @@ import { SerialPortHint, SerialPortTroubleshoot, noPortChosen } from '../SerialP
 import { uiError } from '../uiError'
 import { deviceName, type Device } from './api'
 import WifiFields from './WifiFields'
+
+/** 插着的是不是点开的这台：按盒子里的接入会话编号查接入记录；查不到或读不了就是 null。 */
+async function isSameBox(session: string | null, device: Device): Promise<boolean | null> {
+  if (!session || !device.station_id || !device.unit_id) return null
+  const path = '/gateway-onboardings?' + new URLSearchParams({ station_id: device.station_id, unit_id: device.unit_id })
+  const signal = AbortSignal.timeout(12000)
+  // 普通列表要查看权限，initial 列表只要新增权限，能读到哪份用哪份
+  const lists = await Promise.allSettled([path, path + '&initial=true'].map(p => adminApi.read<Array<{ id: string; gateway_id: string }>>(p, signal)))
+  const row = lists.flatMap(l => (l.status === 'fulfilled' && Array.isArray(l.value) ? l.value : [])).find(r => r.id === session)
+  return row ? row.gateway_id === device.gateway_id : null
+}
 
 export default function BoxWifiDialog({ device, onClose, onDone }: { device: Device; onClose: () => void; onDone: (message: string) => void }) {
   const [wifi, setWifi] = useState<Wifi>(NO_WIFI)
@@ -29,8 +41,10 @@ export default function BoxWifiDialog({ device, onClose, onDone }: { device: Dev
       // 选串口必须紧跟点击；窗口已关掉就不再打开串口
       serial.current = await GatewaySerial.choosePort()
       await serial.current.activate(() => { if (!alive.current) throw new Error('已取消。') })
+      const same = await isSameBox(await serial.current.installedSession(), device)
+      if (same === false) throw new Error('插着的不是这台盒子，请换一台或从它自己的菜单里改。')
       await serial.current.rewriteWifi(wifi)
-      if (alive.current) onDone(`WiFi 已改好：${deviceName(device)}。盒子正在重启。`)
+      if (alive.current) onDone(same ? `WiFi 已改好：${deviceName(device)}。盒子正在重启。` : '插着的这台盒子 WiFi 已改好，正在重启。')
     } catch (reason) {
       if (!alive.current) return
       if (reason instanceof WifiRejected) setWifiError(reason.message)

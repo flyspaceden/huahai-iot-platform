@@ -4,8 +4,8 @@ export type WifiResult = 'OK' | 'NOT_FOUND' | 'REJECTED' | 'TIMEOUT'
 export const NO_WIFI: Wifi = { ssid: '', password: '' }
 
 export const wifiFailure: Record<Exclude<WifiResult, 'OK'>, string> = {
-  NOT_FOUND: '没搜到这个 WiFi',
-  REJECTED: 'WiFi 密码不对',
+  NOT_FOUND: '没搜到这个 WiFi（要 2.4G，且不能隐藏名称）',
+  REJECTED: 'WiFi 密码不对，或信号太弱',
   TIMEOUT: '没连上这个 WiFi，请检查信号后再试',
 }
 

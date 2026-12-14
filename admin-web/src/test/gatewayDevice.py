@@ -14,7 +14,8 @@ class PowerCut(BaseException):
     """真断电：盒子上的 except / 清理代码都来不及执行。"""
 # wifi：盒子周围唯一的 WiFi；network：脚本有没有碰过 network 模块
 state={'fault':'','free_bytes':7800000 if MODEL=='ED2' else 1000000,'machine':MACHINES[MODEL],'mac':'0211223344a5',
-       'wifi':{'ssid':'','password':''},'events':[],'network':[]}
+       'wifi':{'ssid':'','password':''},'wrong_status':202,'log':False,'events':[],'network':[]}
+LOG='W (812) wifi:state: auth -> init (b0)'
 def mapped(path):
     parts=str(path).lstrip('/').split('/')
     if '..' in parts:raise OSError('path invalid')
@@ -57,6 +58,7 @@ class WLAN:
     def active(self,value=None):
         if value is None:return WLAN.on
         WLAN.on=value
+        if state['log']:print(LOG)
     def config(self,name=None,**values):
         if name=='mac':
             if not WLAN.on:raise OSError('interface off')
@@ -64,11 +66,12 @@ class WLAN:
         state['network'].extend(values)
     def scan(self):
         state['network'].append('scan')
+        if state['fault']=='scan-fails':raise OSError('Wifi Internal State Error')
         return [(b'neighbour',b'',1,-70,3,0),(state['wifi']['ssid'].encode(),b'',6,-50,3,0)]
     def connect(self,ssid,password):
         state['network'].append('connect')
         WLAN.linked=(ssid,password)==(state['wifi']['ssid'],state['wifi']['password']) and state['fault']!='no-ip'
-        WLAN.code=1010 if WLAN.linked else 1001 if state['fault']=='no-ip' else 202
+        WLAN.code=1010 if WLAN.linked else 1001 if state['fault']=='no-ip' else state['wrong_status']
     def status(self):return WLAN.code
     def isconnected(self):return WLAN.linked
     def disconnect(self):
@@ -95,5 +98,7 @@ for line in sys.stdin:
         try:
             with contextlib.redirect_stdout(out):exec(request['code'],namespace)
         except (Exception,PowerCut):err='device command failed'
+        # 开着无线时厂家系统的日志随时混进同一个串口
+        if state['log'] and WLAN.on:err+=LOG+'\r\n';print(LOG,file=out)
         result={'out':out.getvalue(),'error':err}
     print(json.dumps(result),flush=True)

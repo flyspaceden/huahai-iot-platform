@@ -28,12 +28,18 @@ def _try(ssid, password):
   except Exception: return None
  if not w.active(): w.active(True)
  quiet(w.disconnect)
+ scanned=False
  for _ in range(3):
-  if any([bytes(r[0])==ssid.encode() for r in (quiet(w.scan) or ())]): break
+  found=quiet(w.scan)
+  if found is not None:
+   scanned=True
+   if any([bytes(r[0])==ssid.encode() for r in found]): break
   time.sleep_ms(500)
- else: return 'NOT_FOUND'
+ else:
+  if not scanned: raise OSError()
+  return 'NOT_FOUND'
  missing=getattr(network,'STAT_NO_AP_FOUND',None)
- rejected=[getattr(network,n,None) for n in ('STAT_WRONG_PASSWORD','STAT_HANDSHAKE_TIMEOUT')]+[15]
+ rejected=[getattr(network,n,None) for n in ('STAT_WRONG_PASSWORD','STAT_HANDSHAKE_TIMEOUT')]+[204,15]
  failed=getattr(network,'STAT_CONNECT_FAIL',None)
  quiet(w.config,reconnects=2)
  try:
@@ -62,7 +68,7 @@ const NETWORK_MODE = `def _mode():
  except OSError: pass
  return ''
 m=_mode()
-print(m if m in ('LTE','WIFI') else 'NONE')`
+`
 
 // 旧文件直到最后一次改名前都不动；断电只会多留一个临时文件，下次覆盖。
 const REWRITE_WIFI = `import os
@@ -91,6 +97,24 @@ def _rewrite(lines, ssid, password):
  os.rename(tmp,'/device_config.py')
  if hasattr(os,'sync'): os.sync()
 `
+
+// 只取出 ONBOARDING_SESSION_ID 的值，配置的其他内容留在盒子上
+const INSTALLED_SESSION = `def _session():
+ try:
+  with open('/device_config.py') as f:
+   for line in f:
+    if line.split('=',1)[0].strip()=='ONBOARDING_SESSION_ID':
+     v=line.split('=',1)[1].strip().strip(chr(34)+chr(39))
+     return v if len(v)==36 else ''
+ except OSError: pass
+ return ''
+`
+
+// 开着无线时，厂家系统的日志会混进同一个串口：要读的结果单独一行、带固定前缀，只认这一行
+const RESULT = '@@HH@@'
+const say = (value: string) => `print(chr(10)+${q(RESULT)}+${value})`
+/** 去掉整行的厂家日志，例如“W (812) wifi:…”。 */
+const withoutLogs = (s: string) => s.replace(/^(?:\x1b\[[\d;]*m)?[EWIDV] \(\d+\) .*$/gm, '').trim()
 
 export class GatewaySerial {
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null
@@ -173,7 +197,7 @@ export class GatewaySerial {
     }
     throw new Error('设备响应超时或连接中断，请重新选择盒子后继续。')
   }
-  private async execute(code: string, timeout = 10000, failed = '设备执行失败，安装尚未确认完成。') {
+  private async run(code: string, timeout: number) {
     if (this.commands) throw new Error('串口正在执行上一项操作。')
     this.commands = true
     try {
@@ -182,14 +206,27 @@ export class GatewaySerial {
       const output = await this.until('\x04', timeout)
       const error = await this.until('\x04')
       await this.until('>')
-      if (error.trim()) throw new Error(failed)
-      return output.trim()
+      return { output, error }
     } finally { this.commands = false }
   }
+  private async execute(code: string) {
+    const { output, error } = await this.run(code, 10000)
+    if (withoutLogs(error)) throw new Error('设备执行失败，安装尚未确认完成。')
+    return withoutLogs(output)
+  }
+  /** 执行一段用 say() 报结果的命令；say() 放在最后一句，没有那一行就是没执行完。 */
+  private async ask(code: string, failed = '设备执行失败，安装尚未确认完成。', timeout = 10000) {
+    const { output } = await this.run(code, timeout)
+    const line = output.split(/[\r\n]+/).filter(l => l.startsWith(RESULT)).pop()
+    if (line === undefined) throw new Error(failed)
+    return line.slice(RESULT.length)
+  }
   /** 只读型号，不写文件、不启动网络。 */
-  async identify(): Promise<string> { return this.execute('import os\nprint(os.uname().machine)') }
+  async identify(): Promise<string> { return this.ask('import os\n' + say('os.uname().machine')) }
+  /** 盒子里记的接入会话编号；没装过或没有这一项时为 null。 */
+  async installedSession(): Promise<string | null> { return (await this.ask(INSTALLED_SESSION + say('_session()'))) || null }
   async probe(model: BoxModel): Promise<DeviceProbe> {
-    const raw = await this.execute(`import os, machine, json, binascii, hashlib
+    const raw = await this.ask(`import os, machine, json, binascii, hashlib
 u=os.uname()
 def _exists(p):
  try: os.stat(p); return True
@@ -238,8 +275,9 @@ if valid:
 v=os.statvfs('/')
 ${model.uid_source === 'WIFI_MAC' ? WIFI_UID : 'uid=machine.unique_id()'}
 version=u.machine.split('module V',1)[1].split(' ',1)[0] if 'module V' in u.machine else 'UNKNOWN'
-print(json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':binascii.hexlify(uid).decode(),'free_bytes':v[0]*v[3],'existing_identity':_exists('/device_config.py'),'main_sha256':_hash('/main.py'),'marker':m,'marker_corrupt':bad,'identity_session':identity,'main_size':os.stat('/main.py')[6] if _exists('/main.py') else 0,'slot_recovery_required':recovery,'slots_initialized':bool(valid)}))`)
-    const found = JSON.parse(raw) as Omit<DeviceProbe, 'hardware'>
+${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':binascii.hexlify(uid).decode(),'free_bytes':v[0]*v[3],'existing_identity':_exists('/device_config.py'),'main_sha256':_hash('/main.py'),'marker':m,'marker_corrupt':bad,'identity_session':identity,'main_size':os.stat('/main.py')[6] if _exists('/main.py') else 0,'slot_recovery_required':recovery,'slots_initialized':bool(valid)})`)}`)
+    let found: Omit<DeviceProbe, 'hardware'>
+    try { found = JSON.parse(raw) } catch { throw new Error('盒子的检测结果没有读完整，请重新连接盒子后再试。') }
     if (!found.uid) throw new Error('读不到盒子的网卡地址，请给盒子断电重启后再试。')
     const same = model.uname_machine ? found.uname_machine === model.uname_machine : isLegacyEd1(found.uname_machine)
     return { ...found, hardware: same ? model.hardware : 'UNKNOWN', vendor_firmware: same && model.uname_machine ? model.vendor_firmware : found.vendor_firmware }
@@ -261,7 +299,7 @@ print(json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bina
   }
   /** 让盒子用这组名称和密码试连一次（最多 20 秒），结束后断开。 */
   async tryWifi(w: Wifi): Promise<WifiResult> {
-    const result = await this.execute(`${TRY_WIFI}print(_try(${q(w.ssid)},${q(w.password)}))`, 60000, '盒子没能试连 WiFi，请重新连接盒子后再试。')
+    const result = await this.ask(TRY_WIFI + say(`_try(${q(w.ssid)},${q(w.password)})`), '盒子没能试连 WiFi，请重新连接盒子后再试。', 60000)
     if (!['OK', 'NOT_FOUND', 'REJECTED', 'TIMEOUT'].includes(result)) throw new Error('盒子没能试连 WiFi，请重新连接盒子后再试。')
     return result as WifiResult
   }
@@ -269,13 +307,13 @@ print(json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bina
   async rewriteWifi(w: Wifi): Promise<void> {
     const problem = wifiProblem(w)
     if (problem) throw new WifiRejected(problem)
-    const mode = await this.execute(NETWORK_MODE)
+    const mode = await this.ask(NETWORK_MODE + say("(m if m in ('LTE','WIFI') else 'NONE')"))
     if (mode === 'LTE') throw new Error('这台盒子用 4G 上网，没有 WiFi 可改。')
     if (mode !== 'WIFI') throw new Error('这台盒子还没有装过程序，请用“加盒子”安装。')
     const result = await this.tryWifi(w)
     if (result !== 'OK') throw new WifiRejected(wifiFailure[result])
     const lines = Object.entries(wifiLines(w)).map(([name, line]) => `${q(name)}:${q(line)}`).join(',')
-    await this.execute(`${REWRITE_WIFI}_rewrite({${lines}},${q(w.ssid)},${q(w.password)})`, 20000, 'WiFi 没有确认改好，请重新连接盒子后再试。')
+    await this.ask(`${REWRITE_WIFI}_rewrite({${lines}},${q(w.ssid)},${q(w.password)})\n${say("'DONE'")}`, 'WiFi 没有确认改好，请重新连接盒子后再试。', 20000)
     await this.close()
   }
   async install(payload: Installation, report: (s: string) => void, { model, wifi }: { model: BoxModel; wifi?: Wifi }) {

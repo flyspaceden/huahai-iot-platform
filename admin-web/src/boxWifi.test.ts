@@ -61,6 +61,27 @@ describe('在盒子上', () => {
     expect(Math.max(...device.writes.map(w => w.size))).toBe(128)
     device.writes.forEach((w, i) => { if (i && device.writes[i - 1].size === 128) expect(w.at - device.writes[i - 1].at).toBeGreaterThanOrEqual(9) })
   })
+  it.each([204, 15])('握手超时（状态 %i）也算密码不对或信号弱', async wrong_status => {
+    const { device, serial } = await box()
+    await device.set({ wifi: fresh, wrong_status })
+    expect(await serial.tryWifi({ ...fresh, password: 'wrong-password' })).toBe('REJECTED')
+  })
+  it('扫描一直报错时说没能试连，不说没搜到', async () => {
+    const { device, serial } = await box()
+    await device.set({ wifi: fresh, fault: 'scan-fails' })
+    await expect(serial.tryWifi(fresh)).rejects.toThrow('盒子没能试连 WiFi')
+  })
+  it('厂家日志混进串口时，检测、试连、安装、改 WiFi 照常', async () => {
+    const { device, serial } = await box()
+    await device.set({ wifi: fresh, log: true })
+    expect((await serial.probe(ED2)).uid).toBe('0211223344a5')
+    expect(await serial.tryWifi(fresh)).toBe('OK')
+    await serial.install(await fakeInstallation({ uid: '0211223344a5', config: template }), vi.fn(), { model: ED2, wifi: fresh })
+    expect(await serial.installedSession()).toBe('aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa')
+    await serial.rewriteWifi(fresh)
+    await device.set({ log: false })
+    expect(await readBack(device)).toEqual(fresh)
+  })
   it('改 WiFi 只动两行，文件内容不传回浏览器', async () => {
     const { device, serial } = await box()
     const before = applyWifi(bytes(template), old)

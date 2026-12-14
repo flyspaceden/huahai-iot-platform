@@ -142,7 +142,7 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
         <p>等了约 1.5 分钟，盒子没有接这次检查。请检查：</p>
         <ol aria-label="盒子排查清单">
           <li>电源灯：盒子有没有通电、指示灯亮不亮。</li>
-          <li>网络灯：4G 指示灯是否正常，天线和 SIM 卡是否插好。</li>
+          <li>网络灯：指示灯是否正常。4G 盒子看天线和 SIM 卡有没有插好，WiFi 盒子看 WiFi 有没有改过。</li>
           <li>还是不行：给盒子断电重启一次，等 1–2 分钟联网后再读一次。</li>
         </ol>
         {again}
