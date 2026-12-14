@@ -772,7 +772,7 @@ def test_bundles_have_expected_files_and_size(tmp_path):
         assert manifest["vendor_firmware_min"] == manifest["vendor_firmware_max"] == vendor_firmware
         return result, manifest["total_size"], {item["path"] for item in manifest["files"]}
 
-    multi = {"board_ed2.py", "multi_bus.py"}
+    multi = {"board_ed2.py", "multi_bus.py", "segment_outbox.py"}
     ed1, ed1_size, ed1_paths = build("ED1-V2", "2.1.6")
     ed2, ed2_size, ed2_paths = build("ED2-V1", "0.1.1", config_template="config.v2.example.py")
     assert ed1_size <= 131072 and ed1_paths == set(builder.PACKAGE_FILES)

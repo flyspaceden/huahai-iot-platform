@@ -1,7 +1,11 @@
 """多路 485 管理：对外和单路的 SerialScheduler 一样，里面每一路各有一个。
 
 两路轮流读，不同时读。两路上可以有相同地址的探头。
+一路串口打不开时，另一路照常读；坏的那路隔一会儿再开，它的探头报读取失败。
 """
+
+REOPEN_INTERVAL_MS = 30000
+_PORT_FAILED = "UART_CONFIGURATION_FAILED"
 
 
 class MultiBusError(ValueError):
@@ -19,7 +23,7 @@ def _init_uart(uart, settings):
         uart.init(baudrate=settings["baudrate"], bits=settings["data_bits"], parity=parity,
                   stop=settings["stop_bits"], timeout=0)
     except Exception:
-        _error("UART_CONFIGURATION_FAILED")
+        _error(_PORT_FAILED)
 
 
 class SerialGroup:
@@ -36,6 +40,7 @@ class SerialGroup:
         self._default_buses = [first] + [{"bus_id": name} for name in self._names[1:]]
         self._settings = []
         self._schedulers = []
+        self._dead = {}  # 打不开的那一路的序号 → 下次再开的时刻
         self._turn = 0
 
     def _ordered_settings(self, buses):
@@ -78,26 +83,55 @@ class SerialGroup:
             for index, item in enumerate(settings)
         ]
         touched = 0
+        failed = []
         try:
             for index, item in enumerate(settings):
                 touched = index + 1
-                _init_uart(self._uarts[index], item)
+                try:
+                    _init_uart(self._uarts[index], item)
+                except MultiBusError:
+                    # 开机时打不开、或本来就坏着的一路，不拦住好的那一路。
+                    if self._settings and index not in self._dead:
+                        raise
+                    failed.append(index)
+            if len(failed) == len(settings):
+                _error(_PORT_FAILED)
         except MultiBusError as error:
             # 出错的那一路可能已改了一半，也要改回去；一路改不回去不影响另一路。
             for index in range(min(touched, len(self._settings))):
-                try:  # noqa: SIM105 - MicroPython 没有 contextlib
+                try:
                     _init_uart(self._uarts[index], self._settings[index])
                 except MultiBusError:
-                    pass
+                    self._mark_dead(index)
             raise error
         self._settings = settings
         self._schedulers = candidates
+        self._dead = {}
+        for index in failed:
+            self._mark_dead(index)
         self._turn = 0
         return True
 
+    def _mark_dead(self, index):
+        self._dead[index] = self._schedulers[index]._later(self._clock.ticks_ms(), REOPEN_INTERVAL_MS)
+
+    def _reopen(self, index):
+        try:
+            _init_uart(self._uarts[index], self._settings[index])
+        except MultiBusError:
+            self._mark_dead(index)
+            return False
+        del self._dead[index]
+        child = self._schedulers[index]
+        for device in child.devices:
+            child.reset_device(device["asset_id"])  # 坏着的时候没轮到过，马上读
+        return True
+
     def _scheduler(self, bus_id):
-        for child in self._schedulers:
+        for index, child in enumerate(self._schedulers):
             if child.bus_id == bus_id:
+                if index in self._dead and not self._reopen(index):
+                    _error(_PORT_FAILED)
                 return child
         _error("UNKNOWN_BUS")
 
@@ -105,9 +139,13 @@ class SerialGroup:
         """只读一路；先记好下一次轮到谁，这一路出错也不耽误另一路。"""
         if not self._schedulers:
             _error("SERIAL_GROUP_NOT_CONFIGURED")
-        child = self._schedulers[self._turn]
-        self._turn = (self._turn + 1) % len(self._schedulers)
-        return child.step(now_ms)
+        index = self._turn
+        self._turn = (index + 1) % len(self._schedulers)
+        if index in self._dead and (
+            self._clock.ticks_diff(self._clock.ticks_ms(), self._dead[index]) < 0 or not self._reopen(index)
+        ):
+            return []
+        return self._schedulers[index].step(now_ms)
 
     def diagnostic_read(self, bus_id, address, function, start, count):
         return self._scheduler(bus_id).diagnostic_read(bus_id, address, function, start, count)
@@ -121,8 +159,13 @@ class SerialGroup:
 
     def state(self, asset_id=None):
         merged = {}
-        for child in self._schedulers:
-            merged.update(child.state())
+        for index, child in enumerate(self._schedulers):
+            states = child.state()
+            if index in self._dead:
+                for item in states.values():
+                    item["healthy"] = False
+                    item["last_error"] = _PORT_FAILED
+            merged.update(states)
         if asset_id is None:
             return merged
         if asset_id not in merged:

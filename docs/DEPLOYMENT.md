@@ -4538,9 +4538,9 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 顺序和上线相反：先退代码（网页、后端、三个服务；先过上面第 2 条），再回退 131，最后 130。脚本在 `sql/baseline/next/rollback/`：
 
 ```bash
-for f in 131_gateway_multi_bus 130_gateway_hardware_models; do
-  pgdb huahai_iot < "$S/sql/baseline/next/rollback/${f}_down.sql" || break
-done
+( for f in 131_gateway_multi_bus 130_gateway_hardware_models; do
+    pgdb huahai_iot < "$S/sql/baseline/next/rollback/${f}_down.sql" || exit 1
+  done ) && echo 回退执行完成
 ```
 
 | 回退 | 拒绝执行的条件（什么都不改） |
