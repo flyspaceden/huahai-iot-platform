@@ -271,7 +271,7 @@ it('保存旧探头后可以接入下一只，旧检查点不覆盖新盒子和�
     return { ...snapshot, desired_revision: 1, sync_status: 'WAITING_DEVICE', payload: JSON.stringify(body.desired) }
   })
   const view = render(<SensorOnboardingWorkspace {...props} />)
-  fireEvent.change(await screen.findByLabelText('连接的总线'), { target: { value: 'rs485-1' } })
+  fireEvent.change(await screen.findByLabelText('接在哪一路'), { target: { value: 'rs485-1' } })
   fireEvent.click(await selectKnownProbe(7))
   expect(await screen.findByRole('button', { name: '加一只新探头' })).toBeEnabled()
   view.unmount()
@@ -282,7 +282,7 @@ it('保存旧探头后可以接入下一只，旧检查点不覆盖新盒子和�
   window.history.replaceState(null, '', '/sensor-onboarding?gateway_id=g2&bus_id=rs485-2&address=11&template=air%3A1')
   try {
     render(<SensorOnboardingWorkspace {...props} gateways={[nextGateway]} />)
-    expect(await screen.findByLabelText('连接的总线')).toHaveValue('rs485-2')
+    expect(await screen.findByLabelText('接在哪一路')).toHaveValue('rs485-2')
     expect(screen.getByLabelText('连接的盒子')).toHaveValue('g2')
     expect(screen.getByLabelText('探头实际地址')).toHaveValue(11)
     expect(mutate).toHaveBeenCalledTimes(2)
@@ -297,12 +297,12 @@ it('改址承接使用设备确认的总线和实际地址，不沿用先前选�
       ? Promise.resolve({ request_id: 'address-job', status: 'APPLIED', bus_id: 'rs485-2', new_address: 11 })
       : original(path))
   render(<SensorOnboardingWorkspace {...props} />)
-  fireEvent.change(await screen.findByLabelText('连接的总线'), { target: { value: 'rs485-1' } })
+  fireEvent.change(await screen.findByLabelText('接在哪一路'), { target: { value: 'rs485-1' } })
   const details = screen.getByText('硬件地址工具').closest('details')!
   details.open = true
   fireEvent(details, new Event('toggle'))
   fireEvent.click(await screen.findByRole('button', { name: '用新地址新增采样配置' }))
-  expect(screen.getByLabelText('连接的总线')).toHaveValue('rs485-2')
+  expect(screen.getByLabelText('接在哪一路')).toHaveValue('rs485-2')
   expect(screen.getByLabelText('探头实际地址')).toHaveValue(11)
   expect(mutate).not.toHaveBeenCalled()
 })
@@ -352,4 +352,53 @@ it('收到这只探头的新数据就算做完：清掉本次进度并告诉引�
   expect(await screen.findByText('已收到这只探头的新数据')).toBeInTheDocument()
   await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith({ step: 3, modelName: '空气温湿度探头', complete: true }))
   expect(sessionStorage.getItem(key)).toBeNull()
+})
+
+describe('485 有几路', () => {
+  const boxes = [gateway, { ...gateway, id: 'g2', name: '第二台盒子' }]
+  const withBuses = (bus_ids?: string[]) => {
+    const original = read.getMockImplementation()!
+    read.mockImplementation((path: string) => path.split('?')[0].endsWith('/configuration') ? Promise.resolve({ ...snapshot, payload: null, bus_ids }) : original(path))
+    mutate.mockImplementation(async (path: string, _method: string, body: { desired: CollectionConfig }) => path.split('?')[0].endsWith('/preview') ? addition(body) : { ...snapshot, desired_revision: 1 })
+  }
+  const desired = () => (mutate.mock.calls[0][2] as { desired: CollectionConfig }).desired
+
+  it('两路的盒子：让用户选接在哪一路，不预选，没选不能继续；换盒子、换型号后要重选', async () => {
+    withBuses(['rs485-1', 'rs485-2'])
+    read.mockImplementation((previous => (path: string) => path.includes('sensor-model-templates') ? Promise.resolve({ published: [model, { ...model, model_name: '另一种探头', template: { ...template, template_id: 'soil' } }], drafts: [] }) : previous(path))(read.getMockImplementation()!))
+    render(<SensorOnboardingWorkspace {...props} gateways={boxes} />)
+    fireEvent.change(await screen.findByLabelText('连接的盒子'), { target: { value: 'g1' } })
+    await fillContext(1)
+    await screen.findByRole('option', { name: '空气温湿度探头（版本 1）' })
+    fireEvent.change(screen.getByLabelText('探头型号'), { target: { value: 'air:1' } })
+    const port = () => screen.getByLabelText('接在哪一路') as HTMLSelectElement
+    expect(port()).toHaveValue('')
+    expect([...port().options].slice(1).map(o => o.textContent)).toEqual(['485 第 1 路（A1/B1）', '485 第 2 路（A2/B2）'])
+    expect(screen.getByRole('button', { name: '下一步：检查连接' })).toBeDisabled()
+    expect(screen.getByText('请选择接在哪一路')).toBeInTheDocument()
+    fireEvent.change(port(), { target: { value: 'rs485-2' } })
+    expect(screen.getByRole('button', { name: '下一步：检查连接' })).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('探头型号'), { target: { value: 'soil:1' } })
+    expect(port()).toHaveValue('')
+    fireEvent.change(port(), { target: { value: 'rs485-2' } })
+    fireEvent.change(screen.getByLabelText('连接的盒子'), { target: { value: 'g2' } })
+    expect(await screen.findByLabelText('接在哪一路')).toHaveValue('')
+    await fillContext(1)
+    fireEvent.change(port(), { target: { value: 'rs485-2' } })
+    fireEvent.click(screen.getByRole('button', { name: '下一步：检查连接' }))
+    fireEvent.click(await screen.findByRole('button', { name: '开始接入' }))
+    await waitFor(() => expect(mutate).toHaveBeenCalled())
+    expect(desired().buses.map(bus => bus.bus_id)).toEqual(['rs485-1', 'rs485-2'])
+    expect(desired().devices[0]).toMatchObject({ bus_id: 'rs485-2', modbus_address: 1 })
+  })
+
+  it.each([[undefined, 'rs485-1'], [['rs485'], 'rs485']])('一路的盒子（%s）：不问接在哪一路，直接用它的那一路', async (bus_ids, expected) => {
+    withBuses(bus_ids)
+    render(<SensorOnboardingWorkspace {...props} />)
+    fireEvent.click(await selectKnownProbe(1))
+    expect(screen.queryByLabelText('接在哪一路')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('本次安装信息')).toHaveTextContent('485 · 地址 1')
+    await waitFor(() => expect(mutate).toHaveBeenCalled())
+    expect(desired().devices[0].bus_id).toBe(expected)
+  })
 })

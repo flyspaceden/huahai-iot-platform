@@ -1,12 +1,13 @@
 // 让盒子对一只探头当场读一次（只读一次寄存器，不改配置、不开始采集），结果用大白话说。
 // 用在：设备中心“查看为什么没数据”（进来自动读一次）、加探头第 3 步每只等数据的探头旁的“当场读一次”。
-// 发起、轮询、解码与“检查连接”同一套（sensorDiagnosticRead）。探头按“这台盒子 + 总线 + 地址”在当前已生效配置里找
+// 发起、轮询、解码与“检查连接”同一套（sensorDiagnosticRead）。探头按“这台盒子 + 哪一路 + 地址”在当前已生效配置里找
 // （设备中心的探头编号是实物编号，和配置里的技术编号不是同一个），用它的型号第一个能试读的读取块。
 import { useEffect, useRef, useState } from 'react'
 import { usePondApi } from '../AdminPondContext'
 import type { CollectionConfig, PhysicalSensor, Snapshot } from '../SensorConfigurationWorkspace'
 import type { ProtocolMetric } from '../types'
-import { Button } from '../design'
+import { busName, soleBus } from '../busName'
+import { Button, Select } from '../design'
 import { BOX_BUSY_HINT, DIAGNOSTIC_POLL_UNTIL_EXPIRED, configReadiness, diagnosticBlock, diagnosticRequestError, previewDiagnostic, runDiagnosticRead, type DiagnosticState } from '../sensorDiagnosticRead'
 import '../probe-notice.css'
 
@@ -20,14 +21,16 @@ type Outcome =
   | { kind: 'bad'; state: DiagnosticState }
   | { kind: 'offline' }
   | { kind: 'waiting' }
+  | { kind: 'choose' }
   | { kind: 'empty' } | { kind: 'unsynced' } | { kind: 'missing' } | { kind: 'disabled' } | { kind: 'unsupported' }
   | { kind: 'busy' }
   | { kind: 'error'; text: string }
 
-/** 探头在已生效配置里的位置：总线 + 地址（总线未知时只按地址，且地址唯一才算找到）。 */
+/** 探头在已生效配置里的位置：哪一路 + 地址。没带是哪一路时，只有一路的盒子就用那一路；多路不按地址猜。 */
 export type ProbeTarget = { busId?: string | null; address: number }
 export function findConfigured(config: CollectionConfig, target: ProbeTarget): PhysicalSensor | undefined {
-  const same = config.devices.filter(d => d.modbus_address === target.address && (!target.busId || d.bus_id === target.busId))
+  const bus = target.busId || soleBus(config)
+  const same = config.devices.filter(d => d.modbus_address === target.address && d.bus_id === bus)
   return same.length === 1 ? same[0] : undefined
 }
 
@@ -38,7 +41,7 @@ function badFrameText(code: string | null) {
   return '盒子读这只探头时出错：请检查探头供电、接线和地址后再读一次。'
 }
 
-export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot, config, metrics, compact = false, blocked = false, onRunning }: { gatewayId: string; target: ProbeTarget; sensorName?: string
+export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, snapshot, config, metrics, compact = false, blocked = false, onRunning }: { gatewayId: string; target: ProbeTarget; sensorName?: string
   /** 同一台盒子上另一只探头正在试读（服务端一台盒子同一时间只接一个）：“再读一次”先不能点 */
   blocked?: boolean
   /** 告诉页面这里是否正在试读，好让同一台盒子的其他“当场读一次”先等一等 */
@@ -52,6 +55,10 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
   const [elapsed, setElapsed] = useState(0)
   const generation = useRef(0)
   const latest = useRef({ api, snapshot, config, metrics }); latest.current = { api, snapshot, config, metrics }
+  // 没带是哪一路、盒子又有两路：让用户选，不按地址猜
+  const [port, setPort] = useState('')
+  const asking = !opened.busId && config.buses.length > 1
+  const target: ProbeTarget = asking ? { ...opened, busId: port } : opened
   const device = findConfigured(config, target)
   const baudrate = config.buses.find(b => b.bus_id === device?.bus_id)?.baudrate
 
@@ -63,6 +70,7 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
     setOutcome({ kind: 'running', submitted: false })
     const readiness = configReadiness(snapshot)
     if (readiness.kind !== 'ready') { setOutcome({ kind: readiness.kind }); return }
+    if (!opened.busId && config.buses.length > 1 && !port) { setOutcome({ kind: 'choose' }); return }
     const found = findConfigured(config, target)
     if (!found || !readiness.buses.includes(found.bus_id)) { setOutcome({ kind: 'missing' }); return }
     if (!found.enabled) { setOutcome({ kind: 'disabled' }); return }
@@ -116,7 +124,10 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
   const tone = outcome.kind === 'ok' ? 'ok' : outcome.kind === 'running' ? undefined : ['silent', 'bad', 'offline', 'waiting'].includes(outcome.kind) ? 'crit' : 'warn'
   return (
     <section className="probe-notice" data-tone={tone} aria-label={`当场读一次：${name}`} aria-live="polite">
-      {!compact && <p className="probe-notice__title">{`让盒子当场读一次：${name}（地址 ${device?.modbus_address ?? target.address}）`}</p>}
+      {!compact && <p className="probe-notice__title">{config.buses.length > 1 && target.busId ? `让盒子当场读一次：${name} · ${busName(target.busId, config.buses.length)} · 地址 ${target.address}` : `让盒子当场读一次：${name}（地址 ${target.address}）`}</p>}
+      {asking && <Select label="接在哪一路" value={port} disabled={running} placeholder="请选择" options={config.buses.map(b => ({ value: b.bus_id, label: busName(b.bus_id, config.buses.length) }))}
+        onChange={e => { generation.current++; setPort(e.target.value); setOutcome({ kind: 'choose' }) }} />}
+      {outcome.kind === 'choose' && <div className="probe-notice__actions"><Button disabled={blocked || !port} onClick={() => void run()}>当场读一次</Button>{blocked && <span className="probe-notice__hint">{BOX_BUSY_HINT}</span>}</div>}
       {outcome.kind === 'running' && <p role="status">{`${outcome.submitted ? '已发给盒子，正在等回复' : '正在核对盒子配置'}…（${elapsed} 秒，一般 10–30 秒；盒子没回应时最多等约 1.5 分钟）`}</p>}
       {outcome.kind === 'ok' && <>
         <p role="status"><strong>探头有回应</strong></p>

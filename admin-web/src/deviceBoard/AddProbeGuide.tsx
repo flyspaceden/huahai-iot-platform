@@ -17,6 +17,7 @@ import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, cx }
 import type { InstallBase } from './InstallWizard'
 import { GUIDE_QUERY_KEYS, readProbeProgress, writeProbeProgress } from './addProbeProgress'
 import { announceCompany, dropParams, useCompanyLabels } from './companyScope'
+import { busName } from '../busName'
 import ProbeDiagnosis, { findConfigured, type ProbeTarget } from './ProbeDiagnosis'
 import { BOX_BUSY_HINT } from '../sensorDiagnosticRead'
 import './install-wizard.css'
@@ -319,7 +320,7 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
       if (synced && !failing) reasons.push(`还没到下一次采集（每 ${device.interval_seconds} 秒一次），稍等后点“刷新”。`)
       if (!canSamples) reasons.push('当前账号不能查看读数，请联系管理员确认数据。')
     }
-    return { device, title: `${point?.name ?? '测点'} · 地址 ${device.modbus_address}`, channels, ok, reasons }
+    return { device, title: `${point?.name ?? '测点'}${pack.config.buses.length > 1 ? ` · ${busName(device.bus_id, pack.config.buses.length)}` : ''} · 地址 ${device.modbus_address}`, channels, ok, reasons }
   })
   const okCount = rows.filter(r => r.ok).length
   // 地址栏带来的探头没有名称时，用它的测点名称说是哪只
