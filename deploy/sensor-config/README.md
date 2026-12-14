@@ -46,11 +46,48 @@
 
 ## 程序包登记与首次安装基线
 
-1. `build_ed1_v2_bundle.py`只构建本地候选安装包，不含设备凭据，不声称完成实机验收。默认兼容范围仅为已观察到的ED1 V1厂商固件1.0.9，不能扩展到未经验证版本。
+1. `build_ed1_v2_bundle.py`只构建本地候选安装包，不含设备凭据，不声称完成实机验收。默认兼容范围仅为已观察到的ED1 V1厂商固件1.0.9，不能扩展到未经验证版本。ED1-V2、ED2-V1见下面“按型号打包和登记”。
 2. 审查测试报告后，用`prepare_sensor_app_artifact.py --bundle <候选目录> --review-evidence <审核记录> --output <新的私有目录>`生成固定manifest、程序文件和证据摘要。审核记录必须真实，不能把仿真写成实体板验收。
 3. `register_sensor_app_release.py register`默认只预检；核对数据库、版本、程序和测试证据hash后才显式应用。发布身份只使用`huahai_release_operator`固定RPC，不给浏览器上传代码的能力。
 4. 首次手工安装通用程序并通过本地试运行后，`commission`预检当前设备hello、运行回报、已登记包及明确的硬件/厂商固件/启动器和经验证容量。明确确认后登记已运行健康的A槽，首次远程升级B才有可回退基线。
 5. 新控制主题ACL使用单节点工具，要求调用当前身份/准入预检RPC的受控运维数据库身份；不能拿普通后台会话直接调用。旧密码不轮换，失败时仅补齐或回退本次精确ACL。
+
+### 按型号打包和登记
+
+每种盒子各打一个包、各登记一次。型号和厂家固件必须是数据库 `iot.gateway_hardware_profiles` 里 `ACTIVE` 的组合。登记 ED2 之前先做完 [部署手册第 22 章](../../docs/DEPLOYMENT.md) 的前几步。
+
+| 型号 | `--target-hardware` | `--vendor-firmware` | `--version` | 程序上限（字节） |
+|---|---|---|---|---|
+| ED1 V2 | `ED1-V2` | `2.1.6` | `2.x.y` | 131072 |
+| ED2 V1 | `ED2-V1` | `0.1.1` | `2.x.y-ed2` | 262144 |
+
+- **版本号**：比线上最新版大，全平台不能重复；ED2 一律带 `-ed2` 后缀，ED1 不带。
+- **模板**：两种型号都要写 `--config-template config.v2.example.py`。不写就会用仓库里的 `config.example.py`，线上没有这一份，装机时会被拒绝。
+
+在仓库里打包并生成待登记目录（`<…>` 按上表换；输出目录必须是新的）：
+
+```bash
+uv run python scripts/build_ed1_v2_bundle.py <候选目录> --version <版本号> --target-hardware <型号> --vendor-firmware <厂家固件> --config-template config.v2.example.py
+uv run python scripts/prepare_sensor_app_artifact.py --bundle <候选目录> --review-evidence <审核记录> --output <私有目录>
+```
+
+登记用**新 release** 的代码运行（旧代码不收超过 131072 字节的包）。两条命令都是先不带 `--apply` 预检，核对后再带；先登记程序，再登记安装包：
+
+```bash
+# 1. 程序：预检，核对输出里的版本、型号对应的大小和指纹
+python scripts/register_sensor_app_release.py register --dsn <无密码DSN> --password-file <文件> --expected-database <库名> --artifact-dir <私有目录> | tee pre.json
+# 核对后登记：--confirm 要和预检给出的确认文字逐字相同
+python scripts/register_sensor_app_release.py register --dsn <无密码DSN> --password-file <文件> --expected-database <库名> --artifact-dir <私有目录> \
+  --apply --confirm "$(python -c 'import json; print(json.load(open("pre.json"))["confirmation"])')"
+
+# 2. 安装包：预检，成功时打印 INSTALL_SHA256 和 VERIFIED_NOT_REGISTERED（程序没登记时预检会失败）
+python scripts/register_gateway_install_bundle.py --bundle-dir <候选目录> --dsn <无密码DSN> --password-file <文件>
+# 核对后登记，成功时打印 REGISTERED
+python scripts/register_gateway_install_bundle.py --bundle-dir <候选目录> --dsn <无密码DSN> --password-file <文件> \
+  --apply --reviewed-install-sha256 <上一步的 INSTALL_SHA256> --review-evidence-sha256 <审核记录文件的 sha256>
+```
+
+盒子出厂自带 `main.py` 时，安装包的预检和登记都要加 `--factory-main-sha256 <出厂 main.py 的 sha256>`，否则网页不肯覆盖它。ED2 出厂没有 `main.py`，不用加。
 
 ## 回退
 
