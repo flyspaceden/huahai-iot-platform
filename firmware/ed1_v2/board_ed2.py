@@ -3,6 +3,8 @@
 只打进 ED2 的程序包。对外仍是串口的 any / read / write，轮询器不用改。
 """
 
+from template_codec import crc16
+
 HARDWARE = "ED2-V1"
 _MACHINE_PREFIX = "HaaS506-ED2 "
 _INTERFACE_POWER_PIN = 40
@@ -12,11 +14,22 @@ PORTS = (("rs485-1", 1, 33, 34, 35), ("rs485-2", 2, 38, 39, 37))
 _SETTLE_US = 200
 _MAX_STRAY = 16
 _CHUNK = 256
+_BUFFER = _MAX_STRAY + 255
 
 
 class BoardError(ValueError):
     def __init__(self, reason_code):
         self.reason_code = reason_code
+
+
+def _expected_answer(request):
+    """请求对应的 (地址, 功能码, 整帧长度)；不认识的请求不过滤。"""
+    if len(request) >= 6:
+        if request[1] in (3, 4):
+            return request[0], request[1], 5 + 2 * (request[4] << 8 | request[5])
+        if request[1] in (6, 16):
+            return request[0], request[1], 8
+    return None
 
 
 class BoardUart:
@@ -32,9 +45,8 @@ class BoardUart:
         self._reset(None)
 
     def _reset(self, expected):
-        # expected：等待对上的 (地址, 功能码)；None 表示原样放行。
+        # None 表示原样放行。
         self._expected = expected
-        self._stray = 0
         self._buffer = b""
 
     def init(self, baudrate, bits, parity, stop, timeout):
@@ -53,7 +65,7 @@ class BoardUart:
 
     def write(self, data):
         self._drain()
-        self._reset((data[0], data[1]) if len(data) >= 2 else None)
+        self._reset(_expected_answer(data))
         clock = self._clock
         try:
             self._direction.value(1)
@@ -70,30 +82,36 @@ class BoardUart:
         return written
 
     def _filter(self):
+        """找到校验正确的整帧才放行。
+
+        只看开头两字节不够：地址和功能码相同的探头（3、4），杂字节正好等于地址时会错位。
+        """
         data = self._buffer
-        address, function = self._expected
-        start = 0
-        while len(data) - start >= 2:
-            if data[start] == address and data[start + 1] in (function, function | 0x80):
-                self._expected = None
+        address, function, size = self._expected
+        first = None
+        waiting = False
+        for start in range(min(_MAX_STRAY + 1, len(data) - 1)):
+            if data[start] != address or data[start + 1] not in (function, function | 0x80):
+                continue
+            end = start + (size if data[start + 1] == function else 5)
+            if end > len(data):
+                waiting = True
+            elif crc16(data[start:end - 2]) == data[end - 2:end]:
+                first, waiting = start, False
                 break
-            start += 1
-            self._stray += 1
-            if self._stray > _MAX_STRAY:
-                # 当作没有回答，到下次 write 才复位。
-                self._buffer = b""
-                return
-        self._buffer = data[start:]
+            elif first is None:
+                first = start
+        if first is not None and not waiting:
+            # 都到齐却没有一个校验正确时，从第一个放行，由轮询器报校验错。
+            self._expected = None
+            self._buffer = data[first:]
 
     def any(self):
-        if self._stray > _MAX_STRAY:
-            return 0
-        room = _CHUNK - len(self._buffer)
-        waiting = min(room, self._uart.any())
+        waiting = min(_BUFFER - len(self._buffer), self._uart.any())
         if waiting:
             self._buffer += self._uart.read(waiting) or b""
-        if self._expected is not None:
-            self._filter()
+            if self._expected is not None:
+                self._filter()
         return len(self._buffer) if self._expected is None else 0
 
     def read(self, n):

@@ -1,15 +1,26 @@
 """ED2 板级支持：收发切换的时序、杂字节过滤、引脚和板型核对。"""
 
 import importlib.util
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-PATH = Path(__file__).resolve().parents[1] / "firmware/ed1_v2/board_ed2.py"
-spec = importlib.util.spec_from_file_location("ed2_board_under_test", PATH)
-board = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(board)
+FIRMWARE = Path(__file__).resolve().parents[1] / "firmware/ed1_v2"
+sys.path.insert(0, str(FIRMWARE))
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location("ed2_board_test_" + name, FIRMWARE / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+board = load("board_ed2")
+scheduler = load("scheduler")
+crc16 = load("template_codec").crc16
 
 REQ = bytes.fromhex("010300000001840a")
 RSP = bytes.fromhex("010302000a3843")
@@ -44,6 +55,7 @@ class Box:
                 self.inits = [options]
                 self.busy_polls = 0
                 self.write_error = None
+                self.arrivals = []  # 发送之后陆续到达的内容，每等 1 次到一段
                 box.uarts[number] = self
                 box.events.append(f"uart{number}")
 
@@ -78,6 +90,15 @@ class Box:
     def ticks_diff(self, current, start):
         return current - start
 
+    def ticks_ms(self):
+        return self.us // 1000
+
+    def sleep_ms(self, amount):
+        self.us += amount * 1000
+        for raw in self.uarts.values():
+            if raw.arrivals and "write" in self.events:
+                raw.rx += raw.arrivals.pop(0)
+
     def sleep_us(self, amount):
         self.events.append(f"sleep_us:{amount}")
         self.us += amount
@@ -95,6 +116,16 @@ def first():
     box, ports = open_box()
     box.events.clear()
     return box, ports[0][1], box.uarts[1]
+
+
+def ask(address, function, count):
+    body = bytes((address, function, 0, 0, 0, count))
+    return body + crc16(body)
+
+
+def answer(address, function, count):
+    body = bytes((address, function, 2 * count)) + b"\x00\x0a" * count
+    return body + crc16(body)
 
 
 def exchange(request, received):
@@ -150,15 +181,65 @@ def test_exception_reply_passes():
     assert exchange(REQ, b"\x00" + reply) == reply
 
 
-def test_lone_address_byte_waits_for_second(first):
+def test_partial_frame_waits_for_the_rest(first):
     _, port, raw = first
     port.write(REQ)
-    raw.rx = b"\x01"
+    raw.rx = b"\x1d" + RSP[:4]
     assert port.any() == 0 and port.read(7) is None
-    raw.rx = b"\x03"
-    assert port.any() == 2
-    raw.rx = RSP[2:]
-    assert port.read(1) + port.read(6) == RSP
+    raw.rx = RSP[4:]
+    assert port.any() == len(RSP) and port.read(7) == RSP
+
+
+@pytest.mark.parametrize("address,function,count", [(3, 3, 1), (4, 4, 2), (1, 3, 5)])
+def test_stray_equal_to_address_and_function(address, function, count):
+    reply = answer(address, function, count)
+    for stray in (address, function):
+        assert exchange(ask(address, function, count), bytes((stray,)) + reply) == reply
+
+
+def test_longest_frame_fits_behind_most_stray_bytes(first):
+    _, port, raw = first
+    reply = answer(3, 3, 125)
+    port.write(ask(3, 3, 125))
+    raw.rx = b"\x03" * 16 + reply
+    assert port.any() == 255 and port.read(255) == reply
+
+
+def test_address_write_echo_passes():
+    body = bytes.fromhex("010607d00002")
+    echo = body + crc16(body)
+    assert exchange(echo, b"\x60\x01" + echo) == echo
+
+
+def test_bad_crc_is_passed_up():
+    broken = RSP[:-1] + b"\x00"
+    assert exchange(REQ, b"\x00" + broken) == broken
+
+
+def test_scheduler_reads_probe_three_behind_stray_byte():
+    box, ports = open_box()
+    raw = box.uarts[2]
+    reply = answer(3, 3, 1)
+    # 杂字节 03 = 地址 = 功能码，整帧分两段到。
+    raw.arrivals = [b"\x03" + reply[:3], reply[3:]]
+    probe = {
+        "asset_id": "a", "point_id": "p", "bus_id": "rs485-2", "modbus_address": 3,
+        "template": {
+            "template_id": "t", "version": 1, "source_ref": "test",
+            "blocks": [{"block_id": "b", "function": 3, "start": 0, "count": 1}],
+            "outputs": [{
+                "channel_key": "temperature", "metric_code": 41301, "unit": "℃", "block_id": "b",
+                "register_offset": 0, "data_type": "u16", "byte_order": "AB", "scale": 0.1, "offset": 0.0,
+                "reject_negative": True,
+            }],
+        },
+        "channels": [{"channel_id": "c", "channel_key": "temperature"}],
+    }
+    box.events.clear()
+    runner = scheduler.SerialScheduler(ports[1][1], box, [probe])
+    events = runner.step(0)
+    assert runner.state("a")["last_error"] is None
+    assert [(e["raw_frame_hex"], e["value"]) for e in events] == [(reply.hex(), 1.0)]
 
 
 def test_too_many_stray_bytes_is_silence(first):
