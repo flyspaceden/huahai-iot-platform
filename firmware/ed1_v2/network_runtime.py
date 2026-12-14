@@ -609,7 +609,15 @@ class Runtime:
             import machine
             from credential_store import CredentialStore
 
-            uid = binascii.hexlify(machine.unique_id()).decode()
+            model = getattr(config, "HARDWARE", "ED1-V1")
+            if model in ("ED1-V1", "ED1-V2"):
+                # 现场 ED1 的 credential_store.py 没有 device_uid，不能依赖它。
+                uid = machine.unique_id()
+            else:
+                from credential_store import device_uid
+
+                uid = device_uid(model, network=network_module)
+            uid = binascii.hexlify(uid).decode()
             hardware = binascii.hexlify(hashlib.sha256(uid.encode()).digest()).decode()
             self.credential_store = CredentialStore(
                 config, getattr(config, "APP_ROOT", "/ed1").rstrip("/") + "/state/identity", hardware

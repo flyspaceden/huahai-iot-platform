@@ -102,14 +102,12 @@ def _committed_credentials(config, store=None):
             import binascii
             import hashlib
 
-            import machine
-
             support = getattr(config, "SUPPORT_PATH", "/ed1/support")
             if support not in sys.path:
                 sys.path.insert(0, support)
-            from credential_store import CredentialStore
+            from credential_store import CredentialStore, device_uid
 
-            uid = binascii.hexlify(machine.unique_id()).decode()
+            uid = binascii.hexlify(device_uid(getattr(config, "HARDWARE", DEFAULT_HARDWARE))).decode()
             hardware = binascii.hexlify(hashlib.sha256(uid.encode()).digest()).decode()
             store = CredentialStore(config, getattr(config, "APP_ROOT", "/ed1") + "/state/identity", hardware)
         config.CREDENTIAL_ROOT_SCHEMA = CREDENTIAL_RUNTIME_SCHEMA
@@ -153,6 +151,8 @@ def _clear_slot_module_cache():
         "network_runtime",
         "credential_store",
         "template_codec",
+        "board_ed2",
+        "multi_bus",
     ):
         sys.modules.pop(name, None)
 
