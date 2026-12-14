@@ -776,7 +776,8 @@ def test_register_script_accepts_ed2_bundle(tmp_path):
 
     def load(folder, low, high):
         script("build_ed1_v2_bundle").build_bundle(
-            tmp_path / folder, target_hardware="ED2-V1", vendor_firmware_min=low, vendor_firmware_max=high
+            tmp_path / folder, target_hardware="ED2-V1", vendor_firmware_min=low, vendor_firmware_max=high,
+            config_template="config.v2.example.py",
         )
         return script("register_gateway_install_bundle").load_bundle(tmp_path / folder)[0]
 
