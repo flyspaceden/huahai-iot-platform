@@ -244,6 +244,31 @@ def test_missing_newest_segment_does_not_repeat_ids(tmp_path):
     assert again.enqueue_event(event(1), observed_at_ms=1800000000000) not in used
 
 
+@pytest.mark.parametrize("bad,kept", [(0, 70), (2, 100)])
+def test_broken_segment_is_set_aside(tmp_path, bad, kept):
+    module = outbox("segment_outbox")
+    path = str(tmp_path / "queue.json")
+    box = module.SegmentOutbox(path, NODE)
+    fill(box, 0, 120)
+    Path(f"{path}.{bad}").write_bytes(b"{")
+    again = module.SegmentOutbox(path, NODE)
+    assert len(again.items) == kept and Path(path + ".bad").exists()
+    used = {item["message_id"] for item in box.items}
+    fresh = again.enqueue_event(event(1), observed_at_ms=1800000000000)
+    assert fresh not in used
+    # 没来得及写就断电，重启后编号也不会和用过的重。
+    fresh = module.SegmentOutbox(path, NODE).enqueue_event(event(1), observed_at_ms=1800000000000)
+    assert fresh not in used
+
+
+def test_unwritten_readings_are_not_published(tmp_path):
+    module = outbox("segment_outbox")
+    box = module.SegmentOutbox(str(tmp_path / "queue.json"), NODE)
+    box.enqueue_event(event(1), observed_at_ms=1800000000000)
+    with pytest.raises(OSError):
+        box.publish_pending(None)
+
+
 class PowerCut(BaseException):
     """断电：后面的清理也不会执行。"""
 
