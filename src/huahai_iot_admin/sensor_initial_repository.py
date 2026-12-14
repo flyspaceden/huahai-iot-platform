@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 from huahai_iot.sensor_configuration import Bus, CapabilityProfile, ConfigurationError, encoded
 
 from .metadata_repository import MetadataRepositoryError
-from .sensor_config_repository import SensorConfigurationRepository
+from .sensor_config_repository import SensorConfigurationRepository, profile_for_buses
 from .sensor_initial_api import public_job, public_options
 from .sensor_initial_plan import build_initial_probe_plan
 
@@ -89,7 +89,9 @@ class SensorInitializationRepository:
             "max_interval_seconds": 86400,
         }
         try:
-            self._profile(bundle)
+            profile = self._profile(bundle)
+            if previous:
+                profile_for_buses(profile, bundle["snapshot"], previous.spec.buses)
         except ConfigurationError as error:
             value["can_create"] = False
             value["readiness"] = {"state": "BLOCKED", "reason_code": error.reason_code}
@@ -127,15 +129,16 @@ class SensorInitializationRepository:
         if previous is None:
             if bundle.get("initial_bus_allowed") is not True:
                 raise ConfigurationError("SENSOR_INITIAL_BASE_NOT_READY")
-            initial_buses = (Bus(bus_id="rs485-1"),)
+            initial_buses = tuple(Bus(bus_id=name) for name in bundle["snapshot"]["bus_ids"])
         else:
             initial_buses = None
+        buses = previous.spec.buses if previous else initial_buses
         plan = build_initial_probe_plan(
             previous,
             node_id=bundle["node_id"],
             job=job,
             settings=body,
-            profile=self._profile(bundle),
+            profile=profile_for_buses(self._profile(bundle), bundle["snapshot"], buses),
             initial_buses=initial_buses,
         )
         config = plan.configuration

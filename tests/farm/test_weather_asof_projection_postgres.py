@@ -63,11 +63,11 @@ def weather_scene(request):
         "schema": "HH-CONFIG-v1",
         "revision": 1,
         "node_id": "weather-" + gateway,
-        "buses": [{"bus_id": "rs485", "kind": "MODBUS_RTU", "port": "UART1", "baudrate": 9600}],
+        "buses": [{"bus_id": "rs485-1", "kind": "MODBUS_RTU", "port": "UART1", "baudrate": 9600}],
         "devices": [{
             "asset_id": "weather-probe-" + gateway,
             "point_id": point,
-            "bus_id": "rs485",
+            "bus_id": "rs485-1",
             "modbus_address": 1,
             "enabled": True,
             "channels": [{"channel_id": "weather-" + gateway, "channel_key": "air",

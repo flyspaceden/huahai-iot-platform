@@ -282,7 +282,7 @@ def test_config_pending_follows_probe_transfer_plan_imports(collection_scene, mo
     body = c.command(
         cm.SensorTransfer,
         [("SENSOR", sensor), ("GATEWAY", source), ("GATEWAY", target)],
-        target_gateway_id=target, target_bus_id="rs485", target_modbus_address=7,
+        target_gateway_id=target, target_bus_id="rs485-1", target_modbus_address=7,
         source_config_revision=1, target_config_revision=1, occurred_at=AT + timedelta(days=1),
     )
     from huahai_iot_farm import collection_service as service
@@ -343,7 +343,7 @@ def test_pending_changes_use_constant_queries_and_hide_invisible_ponds_for_membe
     body = c.command(
         cm.SensorTransfer,
         [("SENSOR", sensor), ("GATEWAY", source), ("GATEWAY", target)],
-        target_gateway_id=target, target_bus_id="rs485", target_modbus_address=7,
+        target_gateway_id=target, target_bus_id="rs485-1", target_modbus_address=7,
         source_config_revision=1, target_config_revision=1, occurred_at=AT + timedelta(days=1),
     )
     change = str(c.run(lambda tx: service.transfer(tx, sensor, body))["change_id"])

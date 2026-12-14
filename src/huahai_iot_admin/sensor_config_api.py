@@ -73,7 +73,8 @@ def _safe_message(reason_code: str) -> str:
         "CONFIG_SIZE_EXCEEDED": "配置大小超过网关限制。",
         "BUS_CAPACITY_EXCEEDED": "采样计划超过总线通信预算，请延长周期或拆分到另一盒子。",
         "MESSAGE_CAPACITY_EXCEEDED": "采样计划超过上传速率预算，请延长周期或减少启用通道。",
-        "BUS_COUNT_UNSUPPORTED": "当前ED1配置仅支持一条RS485总线。",
+        "BUS_COUNT_UNSUPPORTED": "这台盒子没有这么多路 485。",
+        "CONFIG_BUS_LIST_INVALID": "这台盒子的 485 路数和配置对不上，请刷新后重试。",
         "DEVICE_PROFILE_NOT_VERIFIED": "请先完成这台盒子的首次通用程序安装与能力登记；现有采集保持不变。",
         "CONFIG_METRIC_STATION_MISMATCH": (
             "已启用指标不适用于当前基地类别。请核对基地类别或停用不匹配的通道；本次未发布。"
