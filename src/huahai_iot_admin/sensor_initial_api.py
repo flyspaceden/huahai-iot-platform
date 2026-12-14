@@ -194,6 +194,7 @@ def install_sensor_initial_routes(
             "SENSOR_INITIAL_CONTEXT_CHANGED": "本次探头已被调整，请联系有配置权限的人。",
             "SENSOR_INITIAL_APPEND_ONLY": "只能配置本次新探头，原盒子和其它探头必须保持不变。",
             "SENSOR_INITIAL_BASE_NOT_READY": "盒子的基础采集配置尚未就绪。",
+            "CONFIG_BUS_LIST_INVALID": "这台盒子的 485 路数和配置对不上，请刷新后重试。",
             "MODBUS_ADDRESS_CONFLICT": "该总线地址已占用，请核对探头实际地址。",
             "IDEMPOTENCY_CONFLICT": "请求编号与原内容不一致，请保留原步骤核对。",
             "RESOURCE_NOT_FOUND": "任务不存在或当前无权访问。",

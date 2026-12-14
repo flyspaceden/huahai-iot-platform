@@ -26,6 +26,14 @@ from huahai_iot.sensor_configuration import (
 from .metadata_repository import MetadataRepositoryError
 
 
+def profile_for_buses(profile: CapabilityProfile, snapshot, buses) -> CapabilityProfile:
+    """总线名必须和数据库给的清单（iot.gateway_bus_ids）一致；路数上限随清单走。"""
+    expected = snapshot["bus_ids"]
+    if sorted(bus.bus_id for bus in buses) != sorted(expected):
+        raise ConfigurationError("CONFIG_BUS_LIST_INVALID")
+    return profile.model_copy(update={"max_buses": len(expected)})
+
+
 class SensorConfigurationRepository:
     def __init__(
         self,
@@ -167,9 +175,9 @@ class SensorConfigurationRepository:
         snapshot = self.get(identifier, unit_id) if unit_id else self.get(identifier)
         if snapshot["node_id"] != desired.node_id:
             raise ConfigurationError("GATEWAY_NODE_MISMATCH")
-        plan = plan_configuration(
-            self._previous(snapshot), desired, expected_revision, self._effective_profile(identifier, unit_id)
-        )
+        previous = self._previous(snapshot)
+        profile = profile_for_buses(self._effective_profile(identifier, unit_id), snapshot, desired.buses)
+        plan = plan_configuration(previous, desired, expected_revision, profile)
         if self.require_metric_admission:
             gateway, station = self._context(identifier, unit_id)
             accepted = self._call(

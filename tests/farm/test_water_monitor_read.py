@@ -96,6 +96,7 @@ def saved_monitor():
             "SELECT node_id FROM iot.gateways WHERE gateway_id=%s", (ids["gateway"],)
         ).fetchone()[0]
         canonical = {
+            "buses": [{"bus_id": "rs485-1"}],
             "devices": [
                 {"point_id": ids["point"], "channels": [{"channel_id": "wm-channel", "binding_revision": 7}]}
             ]

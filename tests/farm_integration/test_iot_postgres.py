@@ -35,7 +35,8 @@ def source():
     owner.execute("INSERT INTO iot.measurement_points(point_id,station_id,name,created_by) VALUES(%s,%s,%s,%s)", (point, station, key, uid))
     owner.execute("INSERT INTO farm.unit_point_bindings(organization_id,station_id,unit_id,point_id,valid_from) VALUES(%s,%s,%s,%s,%s)",
                   (ids["organization_id"], station, unit["unit_id"], point, now - timedelta(days=1)))
-    payload = {"devices": [{"asset_id": key, "point_id": str(point), "enabled": True, "bus_id": "bus", "modbus_address": 1,
+    payload = {"buses": [{"bus_id": "rs485-1"}], "devices": [{
+                "asset_id": key, "point_id": str(point), "enabled": True, "bus_id": "rs485-1", "modbus_address": 1,
                 "channels": [{"channel_id": "do", "channel_key": "do", "binding_revision": 1, "enabled": True}],
                 "template": {"outputs": [{"channel_key": "do", "metric_code": 41206, "unit": "mg/L"}]}}]}
     for revision in (1, 2):

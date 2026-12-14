@@ -1275,7 +1275,7 @@ def test_current_pond_permissions_allow_a_to_b_settings_and_b_to_c_transfer(stri
         models.SensorTransfer,
         resources,
         target_gateway_id=target,
-        target_bus_id="rs485",
+        target_bus_id="rs485-1",
         target_modbus_address=7,
         source_config_revision=2,
         target_config_revision=1,

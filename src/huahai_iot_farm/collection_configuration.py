@@ -31,6 +31,9 @@ class ConfigurationImport(Command):
         return value
 
 
+BUS_LIST_MESSAGE = "这台盒子的 485 路数和配置对不上，请刷新后重试。"
+
+
 def _call(function, *args, **kwargs):
     from huahai_iot.sensor_configuration import ConfigurationError
     from huahai_iot_admin.metadata_repository import MetadataRepositoryError
@@ -38,8 +41,12 @@ def _call(function, *args, **kwargs):
     try:
         return function(*args, **kwargs)
     except MetadataRepositoryError as error:
+        if error.reason_code == "CONFIG_BUS_LIST_INVALID":  # 数据库触发器拒绝，已是 422
+            fail(error.reason_code, BUS_LIST_MESSAGE, error.status_code)
         fail(error.reason_code, "采集配置请求未完成，请核对设备权限或重新读取配置", error.status_code)
     except ConfigurationError as error:
+        if error.reason_code == "CONFIG_BUS_LIST_INVALID":
+            fail(error.reason_code, BUS_LIST_MESSAGE, 422)
         fail(error.reason_code, "采集配置已变化或不符合设备能力，请重新读取核对", 409)
 
 

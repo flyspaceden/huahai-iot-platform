@@ -13,6 +13,13 @@ from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 from huahai_iot_admin.sensor_config_repository import SensorConfigurationRepository
 
 
+class SinglePortJournal(SensorConfigurationRepository):
+    """旧迁移链的快照函数没有 bus_ids（131 才加），这里的盒子都只有一路。"""
+
+    def get(self, identifier, unit_id=None):
+        return {**super().get(identifier, unit_id), "bus_ids": ["rs485-1"]}
+
+
 @pytest.fixture
 def journal(db):
     with psycopg.connect(db[0]) as c:
@@ -23,7 +30,7 @@ def journal(db):
             ).read_text()
         )
     mqtt, station, gateway = actor_repo(db)
-    repo = SensorConfigurationRepository(mqtt.repository, CapabilityProfile())
+    repo = SinglePortJournal(mqtt.repository, CapabilityProfile())
     node = repo.get(gateway)["node_id"]
     return repo, station, gateway, node
 

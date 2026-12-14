@@ -222,6 +222,26 @@ def test_original_device_profile_gate_still_rejects_missing_device_baseline(conf
     assert calls and all(not write for _, _, write in calls)
 
 
+def test_bus_list_mismatch_is_422_with_the_agreed_text_from_backend_and_database():
+    from huahai_iot.sensor_configuration import ConfigurationError
+    from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+    from huahai_iot_farm.collection_configuration import _call
+
+    code = "CONFIG_BUS_LIST_INVALID"
+    for error in (ConfigurationError(code), MetadataRepositoryError(422, code, "database")):
+
+        def refuse(error=error):
+            raise error
+
+        with pytest.raises(FarmError) as caught:
+            _call(refuse)
+        assert (caught.value.status, caught.value.code, caught.value.message) == (
+            422,
+            code,
+            "这台盒子的 485 路数和配置对不上，请刷新后重试。",
+        )
+
+
 def test_channel_lineage_uses_output_key_when_canonical_channel_order_differs():
     from huahai_iot_farm.collection_service import _channel_links
 

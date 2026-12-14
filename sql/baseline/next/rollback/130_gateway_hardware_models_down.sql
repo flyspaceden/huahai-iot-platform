@@ -15,6 +15,9 @@ LOCK TABLE iot.gateway_onboardings, iot.gateway_install_bundles, iot.sensor_app_
 DO $$
 DECLARE bundles bigint; sessions bigint; capabilities bigint;
 BEGIN
+  -- 131 的 iot.gateway_bus_ids 要读型号名单；先删名单，所有配置读取和保存都会报错
+  IF to_regprocedure('iot.gateway_bus_ids(uuid)') IS NOT NULL THEN
+    RAISE EXCEPTION '130 回退被拒绝：131 还在，请先执行 131_gateway_multi_bus_down.sql'; END IF;
   SELECT count(*) INTO bundles FROM iot.gateway_install_bundles WHERE hardware <> 'ED1-V2';
   SELECT count(*) INTO sessions FROM iot.gateway_onboardings WHERE probe->>'hardware' <> 'ED1-V2';
   SELECT count(*) INTO capabilities FROM iot.sensor_app_gateway_capabilities
