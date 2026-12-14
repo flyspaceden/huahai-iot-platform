@@ -3,7 +3,8 @@
 整份重写 1000 条（约 400 KB）太慢。这里每段约 50 条、一个文件，格式和单文件队列相同：
 新读数只重写最后一段，一轮读数攒在一起写一次；前面的段不再改，整段都有回执后删掉。
 回执不单独写文件，断电最多让一段多发一次，平台按编号去重。
-最后一段一直留着，下一个编号记在它里面。
+每次开机用新的随机编号前缀，从新的一段写起：编号不靠存储里剩下的东西，不会重。
+以前的读数保留原来的编号。
 """
 
 import os
@@ -32,31 +33,50 @@ class SegmentOutbox(Outbox):
     def _load(self):
         folder, name = self.path.rsplit("/", 1)
         prefix = name + "."
-        numbers = sorted(
-            int(entry[len(prefix):]) for entry in os.listdir(folder)
-            if entry.startswith(prefix) and entry[len(prefix):].isdigit()
-        )
-        stream_id = self.stream_id
-        broken = []
+        numbers = set()
+        for entry in os.listdir(folder):
+            if entry.startswith(prefix):
+                number = entry[len(prefix):]
+                if number.endswith(".tmp"):
+                    number = number[:-4]
+                if number.isdigit():
+                    numbers.add(int(number))
+        numbers = sorted(numbers)
         for number in numbers:
-            try:
-                state = self._read(self._segment_path(number))
-            except OutboxError:
-                # 坏了一段不能让盒子起不来：其余的照发，坏的挪开。
-                # 坏的是最后一段时，用过的编号就不知道了，换一个新的编号前缀。
-                broken.append(number)
-                self.stream_id, self.next_sequence = stream_id, 0
-                continue
-            self.stream_id = state["stream_id"]
-            self.next_sequence = state["next_sequence"]
-            self.segments.append([number, state["items"]])
-            self.items = self.items + state["items"]
-        if not self.segments or self.segments[-1][0] != numbers[-1]:
-            self.segments.append([numbers[-1] + 1 if numbers else 0, []])
-        if broken:
-            self.flush()  # 先记下新的编号前缀，再挪走坏的
-            for number in broken:
-                os.rename(self._segment_path(number), self.path + ".bad")
+            items = self._load_segment(self._segment_path(number))
+            if items is not None:
+                self.segments.append([number, items])
+                self.items = self.items + items
+        self.segments.append([numbers[-1] + 1 if numbers else 0, []])
+        self._drop_finished()
+
+    def _load_segment(self, path):
+        """读一段。坏了、读不出都不能让盒子起不来：挪开，接着读别的段。"""
+        temporary = path + ".tmp"
+        state = self._try_read(path)
+        if state is None:
+            # 改名时断电，旧文件可能已经没了，内容都在临时文件里。
+            state = self._try_read(temporary)
+            if state is not None:
+                try:  # noqa: SIM105 - MicroPython 没有 contextlib
+                    os.rename(temporary, path)
+                except OSError:
+                    pass  # 下次开机再改名
+                return state["items"]
+        _remove(temporary)
+        return None if state is None else state["items"]
+
+    def _try_read(self, path):
+        try:
+            return self._read(path)
+        except (OutboxError, OSError):
+            if not path.endswith(".tmp"):
+                _remove(self.path + ".bad")
+                try:  # noqa: SIM105 - 挪不开就留着，下次开机再试
+                    os.rename(path, self.path + ".bad")
+                except OSError:
+                    pass
+            return None
 
     def _commit(self, items, next_sequence=None):
         """只改内存；新读数等 flush 写进文件后才发。"""
