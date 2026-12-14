@@ -14,7 +14,7 @@
 
 - 整件事 **L2**。合并、执行迁移、登记程序包、发布，每一项都要用户当次同意。本计划的开发部分（Task 1–8）只到“本地做完、验证通过、本地提交”为止，不推送。
 - ED1 的程序包必须 ≤ **131072** 字节；现在是 129348，只剩 1724。`application.py`、`network_runtime.py` 的改动要尽量小，新逻辑放新文件。单文件上限 65536 不变。
-- `firmware/ed1_v2/config.example.py` **一个字节都不改**（sha256 以 `c84b28713b55` 开头），已登记的 ED1 安装包靠它的指纹。
+- `firmware/ed1_v2/config.example.py` **一个字节都不改**（sha256 以 `c84b28713b55` 开头）。线上装机服务加载的是它更早的一版（提交 a1d520f，`cda07c70dfa2…`，在 `/opt/huahai-iot-platform/firmware/ed1_v2/`），唯一已登记的 ED1 安装包（程序 1.1.0）认的就是那一版：**上线时不能用仓库这份去覆盖它**。
 - 现场 ED1 的 `main.py`、`app_slots.py`、`credential_store.py` 不随远程升级更新，所以 `network_runtime.py` 在 ED1 上不得依赖这三个文件的新内容。
 - 现有 ED1 测试的断言不放宽；只允许把写死的值换成“名单里 ED1 那一行”。
 - WiFi 名称和密码：不发给服务器、不写日志、不进报错文字、不存浏览器存储。
@@ -87,7 +87,7 @@
 
 只执行 SELECT，走现有只读通道，不输出任何密码、盒子编号。
 
-- [ ] **Step 1: 查下面几项**
+- [x] **Step 1: 查下面几项**（2026-12-14 已做，结果见文末）
 
 | 查什么 | 期望 | 不符合怎么办 |
 |---|---|---|
@@ -202,7 +202,7 @@ def test_register_script_accepts_ed2_bundle(tmp_path): ...  # load_bundle 不再
 - [ ] **Step 7: 实现**
   - `Probe`：`hardware: str` 按 `^[A-Z0-9][A-Z0-9-]{0,31}$`，`vendor_firmware: str` 按 `^[0-9]+(\.[0-9]+){0,3}$`，`uname_machine: str | None`（≤128，可打印 ASCII）。`uname_machine` 为空时不写进提交给数据库的 JSON。
   - `PrivateDelivery`：查询多取 `b.hardware, b.vendor_firmware, m.network_mode`；模板按 `sha256 → 文本` 建表。
-  - `handle_hello`：查询多取安装包的型号和厂家固件，两条 INSERT 用它们；能力行改 `ON CONFLICT(gateway_id) DO UPDATE SET hardware, vendor_firmware, config_schema, launcher_version`。
+  - `handle_hello`（跑在下发配置的服务里，不在装机服务里）：查询多取安装包的型号和厂家固件，两条 INSERT 用它们；运行它的数据库账号要有能力表的 UPDATE 权限，缺就在 130 里只补这几列；能力行改 `ON CONFLICT(gateway_id) DO UPDATE SET hardware, vendor_firmware, config_schema, launcher_version`。
   - `run_gateway_onboarding_service.py`：`--config-template` 改 `action="append"`，示例单元文件写两个。
 
 - [ ] **Step 8: 跑测试** — `uv run pytest tests/farm/test_gateway_hardware_130_postgres.py tests/farm/test_initial_gateway_onboarding_postgres.py tests/admin/test_gateway_onboarding.py tests/admin/test_gateway_onboarding_api.py tests/admin/test_gateway_onboarding_retry.py -q`，期望全过；原 ED1 用例不改断言。
@@ -337,7 +337,7 @@ def test_bundles_have_expected_files_and_size(tmp_path):
 **Interfaces:**
 - Consumes: Task 1 的型号表。
 - Produces:
-  - `iot.gateway_bus_ids(target uuid) RETURNS jsonb`：按 `iot.sensor_app_gateway_capabilities.hardware` 查型号表；查不到返回 `["rs485-1"]`。
+  - `iot.gateway_bus_ids(target uuid) RETURNS jsonb`：先按 `iot.sensor_app_gateway_capabilities.hardware` 查型号表，查不到（旧盒子、`ED1-V1`）按 `["rs485-1"]`；如果这台盒子最新一版配置的总线条数和它相同，就沿用那一版的名字和顺序（线上有 3 台旧盒子叫 `rs485`）。
   - 配置快照和首次接入资料里多一项 `bus_ids`（有序字符串数组），网页据此建空配置。
   - 原因码 `CONFIG_BUS_LIST_INVALID`，文字“这台盒子的 485 路数和配置对不上，请刷新后重试。”
 
@@ -347,7 +347,7 @@ def test_bundles_have_expected_files_and_size(tmp_path):
 # 数据库
 def test_131_bus_list_by_model(scene): ...            # ED1 一路、ED2 两路、没有能力行的旧盒子一路
 def test_131_trigger_rejects_wrong_bus_list(scene): ...   # ED2 只给一路、ED1 给两路 → CONFIG_BUS_LIST_INVALID（直接调保存函数，绕过后端）
-def test_131_old_name_is_kept(scene): ...             # 旧盒子上一版叫 "bus-a" → 继续用 "bus-a" 能存
+def test_131_old_name_is_kept(scene): ...             # 没有能力行、上一版叫 "rs485" → bus_ids 返回 ["rs485"]，继续用它能存，换成 "rs485-1" 拒绝
 def test_bus_settings_saved_before_first_probe(scene):
     save_config(ed2, buses=[bus("rs485-1", 4800), bus("rs485-2", 9600)], devices=[])
     mark_applied(ed2)
@@ -364,7 +364,7 @@ def test_load_is_summed_across_ports(): ...           # 两路各 0.35 → BUS_C
 
 - [ ] **Step 3: 写 131 迁移**（替换方法同 130）
   1. `iot.gateway_bus_ids`（属主 `huahai_owner`，`STABLE SECURITY DEFINER`，`EXECUTE` 只给 `huahai_admin_data_rpc_owner`）。
-  2. `iot.sensor_configuration_versions` 加 `BEFORE INSERT` 触发器 `sensor_configuration_bus_list_guard`：总线名的集合等于型号清单，或等于这台盒子上一版的集合，否则 `RAISE 'HUAI_REASON:CONFIG_BUS_LIST_INVALID'`；重名也拒绝。
+  2. `iot.sensor_configuration_versions` 加 `BEFORE INSERT` 触发器 `sensor_configuration_bus_list_guard`：总线名的集合必须等于 `iot.gateway_bus_ids(NEW.gateway_id)`，否则 `RAISE 'HUAI_REASON:CONFIG_BUS_LIST_INVALID'`；重名也拒绝。
   3. 三个快照函数：`'payload_hash',v.payload_hash,` → 后面加 `'bus_ids',iot.gateway_bus_ids(g.gateway_id),`（各 1 次）。
   4. `sensor_initial_bundle`、`sensor_initial_validate`：写死的单路清单换成由 `iot.gateway_bus_ids(...)` 逐路生成的 `{"bus_id":…,"baudrate":9600,"data_bits":8,"parity":"N","stop_bits":1}`，顺序同型号表（各 1 次）。
   5. `operator_rpc.sensor_app_release_register`：`total_size>131072` → 按 `target_hardware` 取型号表的 `max_package_bytes`，查不到用 131072。
@@ -492,10 +492,11 @@ it('offers only versions for this box model', …)                     // 升级
 ### Task 8: 总审查和合并准备
 
 - [ ] **Step 1: 演练迁移**：本地测试库执行 130 → 131 → 回退 131 → 回退 130 → 再执行一遍，四个函数的 md5 与“查实的现状”一致。
-- [ ] **Step 2: 全量测试跑一次**：`uv run pytest -q`（含 `tests/farm`）、`cd admin-web && npx tsc -b && npm test && npm run build:api`。
-- [ ] **Step 3: 整支分支审查**（Opus xhigh，功能 + 安全，最多 3 轮）。安全重点：WiFi 密码有没有外泄的路；不在名单的盒子能不能绕过；两份状态机是否都改到；ED1 的包和配置是否逐字节不变。
-- [ ] **Step 4: 更新文档**：`docs/DEPLOYMENT.md`（迁移、回退、装机服务多一个模板）、`deploy/sensor-config/README.md`（按型号打包的命令）、`docs/README.md` 登记设计稿和本计划。
-- [ ] **Step 5: 向用户报告，请求同意推送和开 PR。合并另外再问。**
+- [ ] **Step 2: 用真打出来的 ED2 包在本地库走一遍**：登记程序（超过 131072 字节）→ 登记安装包 → 检测 → 准备 → 交付 → 上线消息 → 能力行是 ED2-V1、`bus_ids` 是两路。写成 `tests/farm/test_ed2_onboarding_postgres.py` 一条用例。
+- [ ] **Step 3: 全量测试跑一次**：`uv run pytest -q`（含 `tests/farm`）、`cd admin-web && npx tsc -b && npm test && npm run build:api`。
+- [ ] **Step 4: 整支分支审查**（Opus xhigh，功能 + 安全，最多 3 轮）。安全重点：WiFi 密码有没有外泄的路；不在名单的盒子能不能绕过；两份状态机是否都改到；ED1 的包和配置是否逐字节不变。
+- [ ] **Step 5: 更新文档**：`docs/DEPLOYMENT.md`（迁移、回退、装机服务多一个模板）、`deploy/sensor-config/README.md`（按型号打包的命令）、`docs/README.md` 登记设计稿和本计划。
+- [ ] **Step 6: 向用户报告，请求同意推送和开 PR。合并另外再问。**
 
 ---
 
@@ -503,7 +504,15 @@ it('offers only versions for this box model', …)                     // 升级
 
 - [ ] **Step 1: 再跑一次 Task 0 的核对**，并确认此刻没有进行到一半的装机。
 - [ ] **Step 2: 备份数据库 → 执行 130、131。** 可以完整回退，直到装上第一台 ED2；之后数据库不能退，只能往前修。
-- [ ] **Step 3: 发后端**（`deploy.py backend`）；装机服务的启动参数加第二个 `--config-template`，重启。
+- [ ] **Step 3: 发后端**（`deploy.py backend`）。它只切 `huahai-iot-admin` 等单元，下面三个服务**不在它的清单里**，发完后逐个手动切（systemd drop-in 改 `PYTHONPATH` 和工作目录到新 release，旧 drop-in 留备份，一个确认正常再切下一个）：
+
+| 服务 | 现在跑的代码 | 为什么要切 |
+|---|---|---|
+| `huahai-gateway-onboarding` | `/opt/huahai-iot-platform`（装机服务是 a1d520f 版，比主线旧） | 按型号填配置、认多份模板 |
+| `huahai-config-dispatch` | `farm-20261112-reported-observer-round5` | `handle_hello` 登记型号；程序包上限 |
+| `huahai-config-download` | `farm-20261112-control-runtime-round4` | 程序包上限 |
+
+  切之前先列出每个服务现用版本到新版本之间它会用到的文件差异，逐条确认不会带上没打算上线的行为。release 包里没有 `firmware/`：新模板单独传到 `/opt/huahai-iot-platform/firmware/ed1_v2/config.v2.example.py`；装机服务的启动参数保留原来那一个 `--config-template`，再加一个指向新文件。
 - [ ] **Step 4: 发网页**（`deploy.py web`）。
 - [ ] **Step 5: 确认 ED1 没受影响**：线上 ED1 继续上报；打开一台 ED1 的采集配置，只预览不保存，通过。手头有可试的 ED1 就完整装一次；没有的话，下一台新 ED1 装机时我在场盯着。
 - [ ] **Step 6: 打包并登记 ED2 程序**（先不带 `--apply` 预检，核对输出后再带）
@@ -532,6 +541,15 @@ uv run python scripts/register_gateway_install_bundle.py --bundle-dir <候选目
 
 - [ ] **Step 8: 用第二台 ED2 核对编号不同，才能批量装机。** 记录写进 `docs/operations/deploy-history.md`。
 
-## 线上核对结果
+## 线上核对结果（2026-12-14，只读）
 
-（Task 0 执行后填写。）
+| 查的 | 结果 |
+|---|---|
+| 四个函数的 md5、要替换的文字出现次数 | 全部和本文件一致；全库只有这 5 个函数写死 `ED1-V2` / `2.1.6` / `rs485-1` |
+| 总线名 | 7 台有配置的盒子都是一路：4 台叫 `rs485-1`，**3 台叫 `rs485`** → Task 4 的总线清单沿用旧名 |
+| 安装包 | 只有 1 个（ED1-V2 / 2.1.6 / 程序 1.1.0），模板指纹 **`cda07c70dfa2…`**，和线上装机服务加载的文件一致，和仓库现在这份不同 → 见 Global Constraints |
+| 约束名 | 同本文件 |
+| 能力行 | ED1-V1 一台、ED1-V2 两台；有配置但没有能力行的 4 台 → 按一路处理 |
+| 装机记录 | READY 2、CANCELLED 2，没有进行到一半的 |
+| 新表、新函数的名字 | 都没被占用 |
+| 服务从哪里跑 | 装机、下发配置、下发程序三个服务不归 `deploy.py` 管 → 见 Task 9 Step 3 |
