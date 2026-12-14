@@ -21,14 +21,15 @@ import { buildCards, countStatus, filterCard, groupCards, inScope, NO_FILTERS, N
 // 加盒子向导、加探头引导只在点开时下载（含串口与接入逻辑）
 const InstallWizard = lazy(() => import('./InstallWizard'))
 const AddProbeGuide = lazy(() => import('./AddProbeGuide'))
+const BoxWifiDialog = lazy(() => import('./BoxWifiDialog'))
 type View = { kind: 'box' } | { kind: 'probe'; preset?: GuidePreset } | null
 
 // 状态颜色只表达严重程度：离线/从未收到数据=红，延迟=橙，正常=绿，未安装=灰。
 const statusTone: Record<DataStatus, Tone> = { NORMAL: 'ok', DELAYED: 'warn', OFFLINE: 'crit', NO_DATA: 'crit', NOT_INSTALLED: 'neutral' }
 type Tab = 'devices' | 'orders'
 
-/** 盒子行“更多”：拆回（在塘里时）/ 报废。点外面或按 Esc 收起。 */
-function MoreMenu({ device, onPick }: { device: Device; onPick: (disposition: Disposition) => void }) {
+/** 盒子行“更多”：改 WiFi / 拆回（在塘里时）/ 报废，各按各的权限。点外面或按 Esc 收起。 */
+function MoreMenu({ device, onWifi, onRetire }: { device: Device; onWifi?: () => void; onRetire?: (disposition: Disposition) => void }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -41,15 +42,16 @@ function MoreMenu({ device, onPick }: { device: Device; onPick: (disposition: Di
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close) }
   }, [open])
   const menuId = `device-more-${device.device_id}`
-  const pick = (disposition: Disposition) => { setOpen(false); onPick(disposition) }
+  const pick = (disposition: Disposition) => { setOpen(false); onRetire?.(disposition) }
   return (
     <div className="device-more" ref={box}>
       <Button size="sm" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
         aria-label={`更多操作：${deviceTitle(device)}`} onClick={() => setOpen(v => !v)}>更多</Button>
       {open && (
         <div id={menuId} role="menu" className="device-more__menu" aria-label={`更多操作：${deviceTitle(device)}`}>
-          {device.installed && <button type="button" role="menuitem" className="device-more__item" onClick={() => pick('DETACHED')}>拆回</button>}
-          <button type="button" role="menuitem" className="device-more__item device-more__item--danger" onClick={() => pick('SCRAPPED')}>报废</button>
+          {onWifi && <button type="button" role="menuitem" className="device-more__item" onClick={() => { setOpen(false); onWifi() }}>改 WiFi</button>}
+          {onRetire && device.installed && <button type="button" role="menuitem" className="device-more__item" onClick={() => pick('DETACHED')}>拆回</button>}
+          {onRetire && <button type="button" role="menuitem" className="device-more__item device-more__item--danger" onClick={() => pick('SCRAPPED')}>报废</button>}
         </div>
       )}
     </div>
@@ -67,7 +69,7 @@ const STATUS_CARDS: Array<{ key: Exclude<StatusFilter, ''>; label: string; tone:
 const KIND_OPTIONS = [{ value: '', label: '全部' }, { value: 'GATEWAY', label: '盒子' }, { value: 'SENSOR', label: '探头' }]
 const shortId = (id: string) => id.replace(/-/g, '').slice(0, 6)
 
-type Action = { kind: 'report'; device: Device } | { kind: 'move'; device: Device } | { kind: 'sensor-move'; device: Device } | { kind: 'retire'; device: Device; disposition: Disposition } | { kind: 'complete'; order: WorkOrder } | null
+type Action = { kind: 'report'; device: Device } | { kind: 'wifi'; device: Device } | { kind: 'move'; device: Device } | { kind: 'sensor-move'; device: Device } | { kind: 'retire'; device: Device; disposition: Disposition } | { kind: 'complete'; order: WorkOrder } | null
 
 export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { local?: boolean
   /** 登录账号：有它且有相应权限时显示“加盒子”“加探头”。 */
@@ -228,7 +230,7 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
 
   function submitAction(event: FormEvent) {
     event.preventDefault()
-    if (!action || busy || action.kind === 'sensor-move' || action.kind === 'move' || action.kind === 'retire') return
+    if (!action || busy || action.kind === 'wifi' || action.kind === 'sensor-move' || action.kind === 'move' || action.kind === 'retire') return
     if (action.kind === 'report') {
       if (!form.title.trim()) { setFormError('请写一句哪里不对，例如“盒子不亮灯”'); return }
       void run(() => deviceApi.report(client, org, action.device, form.title.trim(), form.detail.trim()), `已报修：${deviceName(action.device)}`)
@@ -274,7 +276,11 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
         {/* 不在塘里的盒子（含已拆回）：同一个对话框，叫“装到塘” */}
         {d.can_move && <Button size="sm" aria-label={`${d.installed ? '换塘' : '装到塘'}：${deviceTitle(d)}`} onClick={() => open({ kind: 'move', device: d })}>{d.installed ? '换塘' : '装到塘'}</Button>}
         {canHandle && d.kind === 'SENSOR' && d.installed && d.expected != null && <Button size="sm" aria-label={`换塘：${deviceTitle(d)}`} onClick={() => open({ kind: 'sensor-move', device: d })}>换塘</Button>}
-        {d.can_retire && d.kind === 'GATEWAY' && d.expected != null && <MoreMenu device={d} onPick={disposition => open({ kind: 'retire', device: d, disposition })} />}
+        {d.kind === 'GATEWAY' && (() => {
+          const wifi = canAddBox && !d.scrapped, retire = d.can_retire && d.expected != null
+          return (wifi || retire) && <MoreMenu device={d} onWifi={wifi ? () => open({ kind: 'wifi', device: d }) : undefined}
+            onRetire={retire ? disposition => open({ kind: 'retire', device: d, disposition }) : undefined} />
+        })()}
       </div>
     </div>
   )
@@ -407,6 +413,11 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
         <BoxMoveDialog client={client} org={org} device={action.device} items={board.items} canSync={canSync}
           units={units.map(u => ({ unit_id: String(u.unit_id), name: String(u.name ?? ''), station_id: u.station_id == null ? null : String(u.station_id), unit_type: u.unit_type == null ? null : String(u.unit_type) }))}
           onClose={() => setAction(null)} onDone={message => { setAction(null); setNotice(message); void load() }} />
+      )}
+      {action?.kind === 'wifi' && (
+        <Suspense fallback={null}>
+          <BoxWifiDialog device={action.device} onClose={() => setAction(null)} onDone={message => { setAction(null); setNotice(message) }} />
+        </Suspense>
       )}
       {action?.kind === 'retire' && board && (
         <BoxRetireDialog client={client} org={org} device={action.device} disposition={action.disposition} items={board.items}

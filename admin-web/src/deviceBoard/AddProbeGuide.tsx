@@ -315,7 +315,7 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
       const failing = channels.find(c => c.runtime && ['TIMEOUT', 'READ_ERROR'].includes(c.runtime.status))
       if (failing) reasons.push(`盒子${readStatusText[failing.runtime!.status] ?? '读不到这只探头'}：检查 485 接线（A/B 不要接反）、探头地址是不是 ${device.modbus_address}、探头有没有通电。`)
       if (channels.some(c => c.runtime?.status === 'DISABLED')) reasons.push('这只探头被停用了，请到“传感器采集配置”里启用。')
-      if (canRuntime && !pack.runtime.reported_at) reasons.push('盒子最近没有报告运行状态：检查盒子供电和 4G 信号。')
+      if (canRuntime && !pack.runtime.reported_at) reasons.push('盒子最近没有报告运行状态：检查盒子供电和网络。')
       if (synced && !failing) reasons.push(`还没到下一次采集（每 ${device.interval_seconds} 秒一次），稍等后点“刷新”。`)
       if (!canSamples) reasons.push('当前账号不能查看读数，请联系管理员确认数据。')
     }

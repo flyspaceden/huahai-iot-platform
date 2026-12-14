@@ -142,13 +142,13 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
         <p>等了约 1.5 分钟，盒子没有接这次检查。请检查：</p>
         <ol aria-label="盒子排查清单">
           <li>电源灯：盒子有没有通电、指示灯亮不亮。</li>
-          <li>网络灯：4G 指示灯是否正常，天线和 SIM 卡是否插好。</li>
+          <li>网络灯：指示灯是否正常。4G 盒子看天线和 SIM 卡有没有插好，WiFi 盒子看 WiFi 有没有改过。</li>
           <li>还是不行：给盒子断电重启一次，等 1–2 分钟联网后再读一次。</li>
         </ol>
         {again}
       </>}
       {outcome.kind === 'empty' && <p role="status">这台盒子还没有任何采集配置，探头不会被读取：请先用“加探头”给这台盒子加上这只探头。</p>}
-      {outcome.kind === 'unsynced' && <><p role="status">盒子还没有应用最新的采集配置，现在不能当场读（新配置要盒子联网后才会生效，一般 1–2 分钟）。一直不同步多半是盒子不在线：检查供电和 4G 信号。</p>{again}</>}
+      {outcome.kind === 'unsynced' && <><p role="status">盒子还没有应用最新的采集配置，现在不能当场读（新配置要盒子联网后才会生效，一般 1–2 分钟）。一直不同步多半是盒子不在线：检查盒子供电和网络。</p>{again}</>}
       {outcome.kind === 'missing' && <p role="status">当前生效的配置里找不到这只探头（可能刚改过配置还没同步到盒子），请到“传感器采集配置”核对。</p>}
       {outcome.kind === 'disabled' && <p role="status">这只探头在采集配置里被停用了，盒子不会读它，所以没有数据：请到“传感器采集配置”里启用后再看。</p>}
       {outcome.kind === 'unsupported' && <p role="status">这只探头的型号一次要读的寄存器太多，不能当场试读；请看下面的可能原因。</p>}
