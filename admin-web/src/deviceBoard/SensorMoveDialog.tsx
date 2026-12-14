@@ -3,7 +3,7 @@
 // 设备清单给了探头现在的地址时预填；目标盒子有两路 485 时接在哪一路要用户选，不预选。
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { FarmClient } from '../api/farm'
-import { busName, soleBus } from '../busName'
+import { busName, NO_CONFIG_TARGET, soleBus } from '../busName'
 import { Button, Dialog, EmptyState, Loading, NumberField, Select, TextField } from '../design'
 import { newCommandId, plainError } from '../pondBoard/api'
 import { deviceName, isUncertain, transferApi, transferErrors, withTarget, type Device, type TransferOptions, type TransferReceipt } from './api'
@@ -61,6 +61,7 @@ export default function SensorMoveDialog({ client, org, device, canSync = true, 
     const n = Number(address)
     if (!unitId) { setError('请选择换到哪口塘'); return }
     if (!target) { setError(boxes.length ? '请选择目标塘里的盒子' : '目标塘还没有盒子，先给它加盒子'); return }
+    if (!target.buses.length) { setError(NO_CONFIG_TARGET); return }
     if (!bus) { setError('请选择接在哪一路'); return }
     if (!/^\d+$/.test(address) || n < 1 || n > 247) { setError('请填写探头地址（1–247，和探头上设的地址一致）'); return }
     if (![options.source.config_revision, target.config_revision].every(v => Number.isSafeInteger(v) && Number(v) > 0)) { setError('盒子的配置版本还没确认，请关闭后重新打开再试。'); return }

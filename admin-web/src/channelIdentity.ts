@@ -1,4 +1,5 @@
 import { busCountFrom, busName } from './busName'
+import type { WaterSnapshot } from './WaterMonitor'
 
 export type ChannelIdentity = {
   gateway_code?: unknown; point_name?: unknown; model_name?: unknown; template_id?: unknown;
@@ -30,6 +31,17 @@ export function metricSourceName(name: string, channel: ChannelIdentity, seen?: 
     ? `${name}（${prefix}地址${address}）` : name
 }
 
-export function channelIdentity(channel: ChannelIdentity): string {
-  return [text(channel.point_name), sensorIdentity(channel) || (!text(channel.point_name) && text(channel.channel_id) ? `通道 ${text(channel.channel_id).slice(0, 8)}` : '')].filter(Boolean).join(' · ')
+const sameGateway = (a: ChannelIdentity, b: ChannelIdentity) => {
+  const ids = [text(a.gateway_id), text(b.gateway_id)]
+  if (ids[0] && ids[1]) return ids[0] === ids[1]
+  return !!text(a.gateway_code) && text(a.gateway_code) === text(b.gateway_code)
 }
+/** rows：页面手里的全部通道；只取同一台盒子的来判断它有几路 485。 */
+export function channelIdentity(channel: ChannelIdentity, rows: readonly ChannelIdentity[] = []): string {
+  const seen = rows.filter(row => sameGateway(row, channel)).map(row => row.bus_id)
+  return [text(channel.point_name), sensorIdentity(channel, seen) || (!text(channel.point_name) && text(channel.channel_id) ? `通道 ${text(channel.channel_id).slice(0, 8)}` : '')].filter(Boolean).join(' · ')
+}
+
+/** 快照里出现过的全部通道，用来判断每台盒子有几路 485 */
+export const waterChannels = (snapshot?: WaterSnapshot | null): ChannelIdentity[] => snapshot
+  ? [...snapshot.candidates ?? [], ...snapshot.readings ?? [], ...snapshot.metrics ?? [], ...snapshot.events ?? [], ...(snapshot.config?.rules ?? []).flatMap(rule => rule.binding ?? [])] : []

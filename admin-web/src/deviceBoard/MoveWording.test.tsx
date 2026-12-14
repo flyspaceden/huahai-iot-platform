@@ -32,7 +32,7 @@ describe('换到有两路 485 的盒子：不预选接在哪一路', () => {
   const options = {
     kind: 'TRANSFER', source_id: 'x1', expected: [], source: { config_revision: 1, current_installation: { gateway_id: 'g1' } },
     units: [{ unit_id: 'p2', station_id: 's1', station_name: '', name: '2 号塘', code: '' }],
-    gateways: [box('g2', 'p1'), box('g3', 'p2'), box('g4', 'p2'), box('g5', 'p2', [{ bus_id: 'rs485' }])],
+    gateways: [box('g2', 'p1'), box('g3', 'p2'), box('g4', 'p2'), box('g5', 'p2', [{ bus_id: 'rs485' }]), box('g6', 'p2', []), box('g7', 'p1', [])],
   }
   const client = () => {
     const request = vi.fn(async (path: string, _method?: string, _body?: unknown): Promise<unknown> => path.includes('/options') ? options : { change_id: 'c', review_status: 'EXEMPT', configuration_plan: null })
@@ -71,6 +71,25 @@ describe('换到有两路 485 的盒子：不预选接在哪一路', () => {
     expect(await screen.findByLabelText(/^接在哪一路/)).toHaveValue('')
     fireEvent.click(screen.getByRole('button', { name: '确认换塘' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('接在哪一路')
+    expect(c.request.mock.calls.filter(call => call[1] === 'POST')).toHaveLength(0)
+  })
+
+  it('目标盒子还没有采集配置：照实说怎么办，不提交', async () => {
+    const c = client()
+    const view = render(<SensorMoveDialog client={c.value} org="org" device={probe} onClose={() => {}} onDone={() => {}} />)
+    fireEvent.change(await screen.findByLabelText(/^换到哪口塘/), { target: { value: 'p2' } })
+    fireEvent.change(screen.getByLabelText(/^接到哪个盒子/), { target: { value: 'g6' } })
+    fireEvent.click(screen.getByRole('button', { name: '确认换塘' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('还没有采集配置')
+    expect(screen.getByRole('alert')).toHaveTextContent('设置总线通信参数')
+    view.unmount()
+    render(<BoxMoveDialog client={c.value} org="org" device={device({})} items={[probe, device({ device_id: 'g7', gateway_id: 'g7', name: '7 号盒子' })]} canSync onClose={() => {}} onDone={() => {}}
+      units={[{ unit_id: 'p1', name: '1 号塘', station_id: 's1' }, { unit_id: 'p2', name: '2 号塘', station_id: 's1' }]} />)
+    fireEvent.change(screen.getByLabelText('搬到哪口塘或哪块地'), { target: { value: 'p2' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /溶氧探头/ }))
+    await waitFor(() => expect(c.request.mock.calls.filter(call => call[0].includes('/options'))).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: '确认换塘' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('还没有采集配置')
     expect(c.request.mock.calls.filter(call => call[1] === 'POST')).toHaveLength(0)
   })
 })

@@ -51,6 +51,8 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
   const [adopted, setAdopted] = useState(false)
   const [adopting, setAdopting] = useState(false)
   const [result, setResult] = useState<Diagnostic | null>(null)
+  // 这份结果实际读的是哪一路，和结果一起存
+  const [readPort, setReadPort] = useState('')
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState<Notice | null>(null)
@@ -111,7 +113,7 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
       if (run.kind === 'stale') return
       if (run.kind === 'waiting') { setStatus('仍未收到结果。请稍后刷新设备状态，再重新发起一次试读。'); return }
       const state = run.state
-      setResult(state)
+      setResult(state); setReadPort(port)
       setStatus(state.status === 'OK' ? '探头有回复，请核对读数。' : state.status === 'EXPIRED' ? '盒子未回报试读结果，请核对在线状态。' : state.error_code === 'SENSOR_RESPONSE_TIMEOUT' ? '探头没有回复，请核对供电、接线和实际地址。' : '试读失败，请检查盒子、探头供电、接线和实际地址。')
       if (state.status === 'OK') {
         try {
@@ -137,6 +139,6 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
     <Button type="button" disabled={!!disabledReason || busy || choosing || !gatewayId || !Number.isInteger(address) || address < 1 || address > 247 || ![3, 4].includes(block.function) || !Number.isInteger(block.start) || !Number.isInteger(block.count) || block.count < 1 || block.count > 16} onClick={() => { void start() }}>{busy ? `等待盒子回复（${elapsed} 秒）` : '检查连接'}</Button>
     {disabledReason && <p role="status">{disabledReason}</p>}
     {!busy && (!gatewayId || !address) && <p className="help">先填写盒子和探头的实际地址。</p>}{!busy && choosing && !status && <p className="help">{connection ? '请先返回选择接在哪一路' : '请选择接在哪一路'}</p>}{notice && <ProbeNotice kind={notice} onStart={onStart} startDisabled={startDisabled} />}{status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
-    {result?.raw_frame_hex && <div>{preview && <div className="onboarding-probe-readings">{Object.entries(preview).map(([channel, value]) => { const output = candidate.outputs.find(item => item.channel_key === channel); const name = metrics.find(item => Number(item.code) === output?.metric_code)?.name ?? output?.channel_key ?? channel; return <article key={channel} aria-label={`${name}：${value} ${output?.unit ?? ''}`}><span>{name}</span><strong>{value} {!['—','-'].includes(output?.unit ?? '') && <small>{output?.unit}</small>}</strong></article> })}</div>}{previewError && <p role="status">{previewError}</p>}<details><summary>查看原始报文与 CRC</summary><code>{result.raw_frame_hex}</code><p>收到时间 {result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p></details>{onFrame && result.status === 'OK' && <Button type="button" disabled={adopting || adopted || !!disabledReason} onClick={async () => { const current = generation.current; setAdopting(true); try { await onFrame({ raw: result.raw_frame_hex!, requestId: result.request_id, observedAtMs: result.observed_at_ms, gatewayId, busId, address }); if (current === generation.current) setAdopted(true) } catch { if (current === generation.current) setError('样例尚未采用，请重试。') } finally { if (current === generation.current) setAdopting(false) } }}>{adopting ? '正在保留样例证据…' : adopted ? '已采用这次读数' : '采用这次读数'}</Button>}</div>}
+    {result?.raw_frame_hex && <div>{preview && <div className="onboarding-probe-readings">{Object.entries(preview).map(([channel, value]) => { const output = candidate.outputs.find(item => item.channel_key === channel); const name = metrics.find(item => Number(item.code) === output?.metric_code)?.name ?? output?.channel_key ?? channel; return <article key={channel} aria-label={`${name}：${value} ${output?.unit ?? ''}`}><span>{name}</span><strong>{value} {!['—','-'].includes(output?.unit ?? '') && <small>{output?.unit}</small>}</strong></article> })}</div>}{previewError && <p role="status">{previewError}</p>}<details><summary>查看原始报文与 CRC</summary><code>{result.raw_frame_hex}</code><p>收到时间 {result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p></details>{onFrame && result.status === 'OK' && <Button type="button" disabled={adopting || adopted || !!disabledReason} onClick={async () => { const current = generation.current; setAdopting(true); try { await onFrame({ raw: result.raw_frame_hex!, requestId: result.request_id, observedAtMs: result.observed_at_ms, gatewayId, busId: readPort, address }); if (current === generation.current) setAdopted(true) } catch { if (current === generation.current) setError('样例尚未采用，请重试。') } finally { if (current === generation.current) setAdopting(false) } }}>{adopting ? '正在保留样例证据…' : adopted ? '已采用这次读数' : '采用这次读数'}</Button>}</div>}
   </div>
 }

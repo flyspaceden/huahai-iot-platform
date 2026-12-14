@@ -1,4 +1,4 @@
-import { busCountFrom, busName, soleBus } from './busName'
+import { busCountFrom, busName, NO_CONFIG_TARGET, soleBus } from './busName'
 import {abbreviateIdentifier} from './identifierText'
 import { timeZoneLabel as zoneLabel } from './timeZoneLabel'
 import { useContext, useEffect, useRef, useState } from 'react'
@@ -233,7 +233,7 @@ export default function FarmCollectionEquipment({ client, company, userId, permi
         const target = options?.gateways.find(gateway => gateway.gateway_id === draft.targetId), candidate = draft.targetMode === 'EXISTING' ? targetCandidates(target, options?.source).find(row => row.technical_asset_id === draft.targetCandidate) : undefined
         if (draft.targetMode === 'EXISTING' && !candidate) throw new Error('请明确选择目标已配置的这支探头')
         const busId = candidate?.bus_id || target && soleBus(target) || draft.busId, addressText = candidate ? String(candidate.modbus_address) : draft.address, address = Number(addressText)
-        if (!target || !target.buses.some(bus => bus.bus_id === busId) || !/^\d+$/.test(addressText) || !Number.isInteger(address) || address < 1 || address > 247) throw new Error(target && target.buses.length > 1 && !busId ? '请选择接在哪一路' : '请选择目标盒并填写1至247的实际地址')
+        if (!target || !target.buses.some(bus => bus.bus_id === busId) || !/^\d+$/.test(addressText) || !Number.isInteger(address) || address < 1 || address > 247) throw new Error(target && !target.buses.length ? NO_CONFIG_TARGET : target && target.buses.length > 1 && !busId ? '请选择接在哪一路' : '请选择目标盒并填写1至247的实际地址')
         Object.assign(body, { target_gateway_id: target.gateway_id, target_bus_id: busId, target_modbus_address: address })
         mergeExpected(expected, [{ kind: 'GATEWAY', id: target.gateway_id, version: target.version }]); mergeExpected(expected, candidate?.expected || []); if (candidate) body.target_technical_asset_id = candidate.technical_asset_id
         { body.source_config_revision = options?.source.config_revision; body.target_config_revision = target.config_revision; if (![body.source_config_revision, body.target_config_revision].every(value => Number.isSafeInteger(value) && Number(value) > 0)) throw new Error('配置版本未确认，请重新读取') }

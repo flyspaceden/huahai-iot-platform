@@ -70,7 +70,7 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
       const age = ageMinutes(item)
       const key = String(item.channel_id ?? item.sensor_id ?? item.metric_code ?? index) + ':' + index
       const ageLabel=age==null?'':age<60?age+' 分钟前':Math.floor(age/60)+' 小时前'
-      const detail=[channelIdentity(item),timeText(item)+'（北京）',ageLabel,qualityText(item),sourceText(item)].filter(Boolean).join(' · ')
+      const detail=[channelIdentity(item,observations),timeText(item)+'（北京）',ageLabel,qualityText(item),sourceText(item)].filter(Boolean).join(' · ')
       return <li key={key}><div><strong>{metric?.name ?? String(item.metric_name ?? item.metric_code ?? '未命名指标')}</strong><span>{String(item.value ?? item.value_text)} {String(item.unit ?? metric?.unit ?? '')}</span></div><small>{detail}</small></li>
     })}</ul> : <p>{unavailableReason ?? (status === 'DISABLED' ? '本基地未启用实时指标栏目。' : dataUnavailable ? '本站观测暂不可用，请稍后重试。' : '当前没有可展示的本站观测，不使用演示值补齐。')}</p>}{selected.readings.length>4&&<small className="screen-capability-more">仅列出最近 4 条；其余请查看本站实时指标。</small>}</details>
     {!remote && remoteJob && <div className="rs-capability-summary rs-capability-pending"><RemoteJobStatus job={remoteJob}/><button type="button" onClick={onOpenRemote}>查看遥感任务</button></div>}
