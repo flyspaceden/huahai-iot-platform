@@ -202,13 +202,16 @@ WHERE id=%s""",
 
 
 class PrivateDelivery:
-    def __init__(self, connect, *, mqtt_directory, control_directory, config_template):
+    def __init__(self, connect, *, mqtt_directory, control_directory, config_templates):
         self.connect, self.mqtt_directory, self.control_directory = (
             connect,
             Path(mqtt_directory),
             control_directory,
         )
-        self.config_template = config_template
+        # 每个安装包登记时记下所用模板的指纹；下发时按指纹取模板，新旧包可以并存。
+        self.config_templates = {
+            hashlib.sha256(text.encode()).hexdigest(): text for text in config_templates
+        }
         info = self.mqtt_directory.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077:
             raise ValueError("MQTT_VAULT_DIRECTORY_INVALID")
@@ -230,11 +233,13 @@ class PrivateDelivery:
                     """SELECT
 s.phase,s.delivery_hash,s.delivery_expires_at,s.expires_at,s.credential_version,
 s.install_nonce,s.control_epoch,s.mqtt_request_id,s.probe,g.node_id,i.username,i.client_id,i.credential_version,
-i.status,i.sync_status,q.approved_expires_at,q.source_policy,b.files,b.manifest,r.version
+i.status,i.sync_status,q.approved_expires_at,q.source_policy,b.files,b.manifest,r.version,
+b.hardware,b.vendor_firmware,m.network_mode
 FROM iot.gateway_onboardings s JOIN iot.gateways g
 USING(gateway_id) JOIN iot.mqtt_identities i USING(gateway_id)
 JOIN iot.mqtt_admin_requests q ON q.id=s.mqtt_request_id JOIN
 iot.gateway_install_bundles b USING(bundle_id) JOIN
+iot.gateway_hardware_models m ON m.hardware=b.hardware JOIN
 iot.sensor_app_releases r ON r.release_id=b.release_id WHERE
 s.id=%s FOR UPDATE OF s""",
                     (sid,),
@@ -251,6 +256,10 @@ s.id=%s FOR UPDATE OF s""",
                     or row[13:15] != ("ACTIVE", "SYNCED")
                 ):
                     raise ValueError("DELIVERY_NOT_ALLOWED")
+                manifest = row[18]
+                config = self.config_templates.get(manifest.get("template_sha256"))
+                if config is None:
+                    raise ValueError("REVIEWED_INSTALL_BUNDLE_MISMATCH")
                 desired = ApprovedIdentity(
                     gateway[0],
                     row[7],
@@ -275,9 +284,9 @@ s.id=%s FOR UPDATE OF s""",
                 values = {
                     "NODE_ID": row[9],
                     "APP_VERSION": row[19],
-                    "HARDWARE": "ED1-V2",
-                    "VENDOR_FIRMWARE": "2.1.6",
-                    "NETWORK_MODE": "LTE",
+                    "HARDWARE": row[20],
+                    "VENDOR_FIRMWARE": row[21],
+                    "NETWORK_MODE": row[22],
                     "WIFI_SSID": "",
                     "WIFI_PASSWORD": "",
                     "MQTT_CLIENT_ID": row[11],
@@ -287,7 +296,6 @@ s.id=%s FOR UPDATE OF s""",
                     "CONTROL_EPOCH": row[6],
                     "UPLOAD_ENABLED": True,
                 }
-                config = self.config_template
                 for name, value in values.items():
                     config, count = re.subn(
                         r"^" + name + r"\s*=.*$",
@@ -310,10 +318,7 @@ s.id=%s FOR UPDATE OF s""",
                 )
                 compile(config, "device_config.py", "exec")
                 files = validate_install_files(row[17])
-                manifest = row[18]
-                if hashlib.sha256(self.config_template.encode()).hexdigest() != manifest.get(
-                    "template_sha256"
-                ) or install_digest(manifest, files) != manifest.get("install_sha256"):
+                if install_digest(manifest, files) != manifest.get("install_sha256"):
                     raise ValueError("REVIEWED_INSTALL_BUNDLE_MISMATCH")
                 conn.execute(
                     """UPDATE iot.gateway_onboardings SET
@@ -389,7 +394,7 @@ class OnboardingProofReceiver:
                         """SELECT
 s.phase,s.expires_at,s.install_nonce,s.control_epoch,s.delivered_at,
 s.credential_version,g.node_id,i.credential_version,i.status,i.sync_status,
-r.version,r.package_sha256,r.release_id FROM
+r.version,r.package_sha256,r.release_id,b.hardware,b.vendor_firmware FROM
 iot.gateway_onboardings s JOIN iot.gateways g USING(gateway_id)
 JOIN iot.mqtt_identities i USING(gateway_id) JOIN
 iot.gateway_install_bundles b USING(bundle_id) JOIN
@@ -436,7 +441,7 @@ JOIN iot.gateway_onboardings s USING(gateway_id) WHERE s.id=%s""",
 gateway_id,station_id,organization_id,node_id,release_id,version,package_sha256,
 hardware,vendor_firmware,config_schema,launcher_version,max_devices,max_channels,
 runtime_capabilities_sha256,credential_version,approval_id,confirmation_sha256,commissioned_by)
-VALUES(%s,%s,%s,%s,%s,%s,%s,'ED1-V2','2.1.6','HH-CONFIG-v1','1.0.0',%s,%s,%s,%s,%s,%s,'ONBOARDING_PROOF')""",
+VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'HH-CONFIG-v1','1.0.0',%s,%s,%s,%s,%s,%s,'ONBOARDING_PROOF')""",
                             (
                                 gateway[0],
                                 context[0],
@@ -445,6 +450,8 @@ VALUES(%s,%s,%s,%s,%s,%s,%s,'ED1-V2','2.1.6','HH-CONFIG-v1','1.0.0',%s,%s,%s,%s,
                                 row[12],
                                 row[10],
                                 row[11],
+                                row[13],
+                                row[14],
                                 min(devices, 16),
                                 min(channels, 64),
                                 hashlib.sha256(json.dumps(caps, sort_keys=True).encode()).hexdigest(),
@@ -462,9 +469,10 @@ WHERE id=%s""",
                     conn.execute(
                         """INSERT INTO iot.sensor_app_gateway_capabilities
 (gateway_id,hardware,vendor_firmware,config_schema,launcher_version)
-VALUES(%s,'ED1-V2','2.1.6','HH-CONFIG-v1','1.0.0') ON
-CONFLICT(gateway_id) DO NOTHING""",
-                        (gateway[0],),
+VALUES(%s,%s,%s,'HH-CONFIG-v1','1.0.0') ON CONFLICT(gateway_id)
+DO UPDATE SET hardware=EXCLUDED.hardware,vendor_firmware=EXCLUDED.vendor_firmware,
+config_schema=EXCLUDED.config_schema,launcher_version=EXCLUDED.launcher_version,updated_at=now()""",
+                        (gateway[0], row[13], row[14]),
                     )
                     conn.execute(
                         """INSERT INTO iot.sensor_app_gateway_state

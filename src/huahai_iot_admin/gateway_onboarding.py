@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import time
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import Request
@@ -41,8 +41,10 @@ class Mutation(BaseModel):
 
 
 class Probe(Mutation):
-    hardware: Literal["ED1-V2"]
-    vendor_firmware: Literal["2.1.6"]
+    # 这里只挡格式；哪些型号和固件能装，由数据库的核对名单决定。
+    hardware: str = Field(pattern=r"^[A-Z0-9][A-Z0-9-]{0,31}$")
+    vendor_firmware: str = Field(max_length=32, pattern=r"^[0-9]+(\.[0-9]+){0,3}$")
+    uname_machine: str | None = Field(default=None, max_length=128, pattern=r"^[\x20-\x7e]+$")
     uid: str = Field(pattern=r"^[0-9a-f]{12,64}$")
     free_bytes: StrictInt = Field(ge=0, le=2**32)
     existing_identity: StrictBool
@@ -251,6 +253,8 @@ def install_onboarding_routes(
         if request.headers.get("If-Match", "").strip('"') != str(body.expected_version):
             raise api_error(409, "VERSION_CONFLICT", "接入版本不一致，请刷新。")
         value = body.model_dump(mode="json", exclude={"expected_version"})
+        if value.get("uname_machine") is None:
+            value.pop("uname_machine", None)  # 旧网页不带这一栏，提交内容保持原样
         arguments = (str(session_id), body.expected_version, operation, value, key, trace)
         return await invoke(repository.mutate, *arguments, True) if request.query_params.get("initial") == "true" else await invoke(repository.mutate, *arguments)
 

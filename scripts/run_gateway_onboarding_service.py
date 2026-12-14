@@ -31,7 +31,9 @@ def main():
     p.add_argument("--socket-group", required=True, help="Existing group shared with the admin service")
     p.add_argument("--mqtt-directory", required=True)
     p.add_argument("--control-directory", required=True)
-    p.add_argument("--config-template", required=True)
+    p.add_argument(
+        "--config-template", action="append", required=True, help="Repeat once per reviewed template"
+    )
     args = p.parse_args()
     path = Path(args.socket)
     if (
@@ -50,7 +52,7 @@ def main():
         connect,
         mqtt_directory=args.mqtt_directory,
         control_directory=args.control_directory,
-        config_template=Path(args.config_template).read_text(),
+        config_templates=[Path(item).read_text() for item in args.config_template],
     )
     if path.exists() or path.is_symlink():
         raise SystemExit("Socket already exists; operator must verify previous service has stopped")

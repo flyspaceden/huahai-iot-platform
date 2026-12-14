@@ -40,6 +40,7 @@ PUBLIC_FILES = (
     "deploy/gateway-onboarding/huahai-gateway-onboarding.service.example",
     "deploy/gateway-onboarding/onboarding.env.example",
     "firmware/ed1_v2/config.example.py",
+    "firmware/ed1_v2/config.v2.example.py",
 )
 NGINX_TARGETS = {
     "edge": {
