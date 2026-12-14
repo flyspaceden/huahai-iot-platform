@@ -9,9 +9,9 @@ export function busName(busId: string, busCount: number): string {
   return busCount === 1 ? '485' : LABELS[PORTS.indexOf(busId)] ?? busId
 }
 
-/** 读数、通道资料里没有“这台盒子有几路”时：按同一台盒子出现过的几路推算，出现第 2 路就至少有两路。 */
+/** 读数、通道资料里没有“这台盒子有几路”时：同一台盒子出现过第 2 路才算两路。旧记录里可能有别的名字，不按名字个数算。 */
 export function busCountFrom(busId: string, seen: unknown[] = []): number {
-  return Math.max(new Set([busId, ...seen].filter(id => typeof id === 'string' && id.trim())).size, PORTS.indexOf(busId) + 1)
+  return Math.max(1, ...[busId, ...seen].map(id => PORTS.indexOf(String(id)) + 1))
 }
 
 /** 盒子还没有配置时的空配置：有几路由服务端给；旧后端不给时按一路。 */

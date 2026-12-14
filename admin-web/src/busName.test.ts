@@ -24,4 +24,6 @@ it('资料里没有几路时按出现过的推算', () => {
   expect(busCountFrom('rs485-1', ['rs485-1', undefined, ''])).toBe(1)
   expect(busCountFrom('rs485-1', ['rs485-2'])).toBe(2)
   expect(busCountFrom('rs485-2')).toBe(2)
+  // 一路的盒子，旧记录里叫过另一个名字，也还是一路
+  expect(busCountFrom('rs485', ['rs485-1'])).toBe(1)
 })
