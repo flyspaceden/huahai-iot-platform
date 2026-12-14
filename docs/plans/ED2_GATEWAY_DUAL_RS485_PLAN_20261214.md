@@ -546,7 +546,7 @@ uv run python scripts/register_gateway_install_bundle.py --bundle-dir <候选目
 | 断电、断 WiFi 10 分钟 | 自己恢复，断网期间的读数补传，没有重复 |
 | 改 WiFi | 接 USB 改一次，探头和身份都还在 |
 | 程序升级 | 升一个版本号，成功并确认；再退回一次 |
-| 连续运行 | 72 小时不掉线，读错为 0 |
+| 连续运行 | 72 小时不掉线，读错为 0。连着跑超过 6.2 天和 12.4 天（毫秒计数转半圈、一圈）由模拟 14 天的用例 `tests/test_box_long_uptime.py` 覆盖；果园第一台装好后，第 7 天和第 13 天再各看一次它还在传读数 |
 
 - [ ] **Step 8: 用第二台 ED2 核对编号不同，才能批量装机。** 记录写进 `docs/operations/deploy-history.md`。
 
