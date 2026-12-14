@@ -6,6 +6,7 @@
 // 明确被拒的步骤（如设备刚被别人改过）重读最新资料、换新编号再做。已完成的步骤不重做。
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { FarmClient } from '../api/farm'
+import { busName, NO_CONFIG_TARGET, soleBus } from '../busName'
 import { Button, Checkbox, Dialog, EmptyState, NumberField, Pill, Select, TextField, type Tone } from '../design'
 import { newCommandId, plainError } from '../pondBoard/api'
 import { nowInputValue, toInstant } from '../pondBoard/time'
@@ -72,7 +73,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
   // 原来所在的单元、这次选的目标单元：次要文字按它们的类型说“塘”或“地块”
   const from = placeWord(units.find(u => u.unit_id === device.unit_id)), to = placeWord(targets.find(u => u.unit_id === unitId))
 
-  // 原塘其他盒子各有哪些总线（多总线时才让选）；读不到时按探头现在的总线
+  // 原塘其他盒子各有哪几路 485（多路时才让选，不预选）；读不到时，做到这一步再核对
   useEffect(() => {
     if (!probes.length || !canStay) return
     let live = true
@@ -87,7 +88,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
     setStays(prev => {
       const next = { ...prev }
       if (along) delete next[probe.device_id]
-      else next[probe.device_id] = { gatewayId: otherBoxes.length === 1 ? otherBoxes[0].gateway_id : '', busId: probe.bus_id ?? '', address: probe.address != null ? String(probe.address) : '' }
+      else next[probe.device_id] = { gatewayId: otherBoxes.length === 1 ? otherBoxes[0].gateway_id : '', busId: '', address: probe.address != null ? String(probe.address) : '' }
       return next
     })
   }
@@ -104,7 +105,8 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
       if (!stay) continue
       const name = deviceTitle(probe), list = buses?.get(stay.gatewayId)
       if (!boxOf(stay.gatewayId)) { setError(`请为“${name}”选择留在原塘接到哪个盒子`); return }
-      if (list && list.length > 1 && !list.includes(stay.busId)) { setError(`请为“${name}”选择接在哪条总线`); return }
+      if (list && !list.length) { setError(`“${name}”要接的${NO_CONFIG_TARGET}`); return }
+      if (list && list.length > 1 && !list.includes(stay.busId)) { setError(`请为“${name}”选择接在哪一路`); return }
       const n = Number(stay.address)
       if (!/^\d+$/.test(stay.address) || n < 1 || n > 247) { setError(`请填写“${name}”的探头地址（1–247，和探头上设的地址一致）`); return }
     }
@@ -132,8 +134,9 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
       const options = await transferApi.options(client, org, probe.device_id, at)
       const target = options.gateways.find(g => g.gateway_id === stay.gatewayId)
       if (!target) throw stop('原塘的这个盒子现在不能接这只探头（可能刚被换走，或没有权限），请关闭后重新打开再试。')
-      const bus = target.buses.find(b => b.bus_id === stay.busId) ?? (target.buses.length === 1 ? target.buses[0] : undefined)
-      if (!bus) throw stop('原塘的这个盒子有多条总线，请关闭后重新打开，选好探头接在哪条总线。')
+      if (!target.buses.length) throw stop(NO_CONFIG_TARGET)
+      const bus = target.buses.find(b => b.bus_id === (soleBus(target) || stay.busId))
+      if (!bus) throw stop('原塘的这个盒子有两路 485，请关闭后重新打开，选好探头接在哪一路。')
       if (![options.source.config_revision, target.config_revision].every(v => Number.isSafeInteger(v) && Number(v) > 0)) throw stop('盒子的配置版本还没确认，请稍后重试。')
       m.commandId = newCommandId()
       m.body = {
@@ -281,11 +284,11 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
                   {stay && (
                     <div className="device-move__stay" role="group" aria-label={`${deviceTitle(probe)} 留在原塘`}>
                       <Select label="留在原塘：接到哪个盒子" value={stay.gatewayId} placeholder="请选择盒子"
-                        onChange={e => edit(probe, { gatewayId: e.target.value, busId: probe.bus_id ?? '' })}
+                        onChange={e => edit(probe, { gatewayId: e.target.value, busId: '' })}
                         options={otherBoxes.map(b => ({ value: b.gateway_id, label: deviceName(b) }))} />
                       {list && list.length > 1 && (
-                        <Select label="接在哪条总线" value={list.includes(stay.busId) ? stay.busId : ''} placeholder="请选择总线"
-                          onChange={e => edit(probe, { busId: e.target.value })} options={list.map(id => ({ value: id, label: id }))} />
+                        <Select label="接在哪一路" value={list.includes(stay.busId) ? stay.busId : ''} placeholder="请选择"
+                          onChange={e => edit(probe, { busId: e.target.value })} options={list.map(id => ({ value: id, label: busName(id, list.length) }))} />
                       )}
                       <NumberField label="探头地址" value={stay.address} onChange={e => edit(probe, { address: e.target.value })}
                         hint={probe.address != null ? '已按探头现在的地址填好；和探头上设的 485 地址一致（1–247）' : '和探头上设的 485 地址一致（1–247）'} />

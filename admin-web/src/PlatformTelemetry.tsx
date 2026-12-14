@@ -39,6 +39,7 @@ export function useReadingClock() {
   return now
 }
 export function buildReadings(observations:Row[],metrics:PlatformMetric[],channels:PlatformChannel[],now = Date.now()) {
+  const busesOf=(gateway:unknown)=>channels.filter(c=>c.gateway_id===gateway).map(c=>c.bus_id)
   return observations.map(row=>{
     const channel=channels.find(c=>c.gateway_id===row.gateway_id&&c.channel_id===row.channel_id)
     const metric=metrics.find(m=>m.code===Number(row.metric_code))
@@ -50,9 +51,10 @@ export function buildReadings(observations:Row[],metrics:PlatformMetric[],channe
     const timing = readingTiming(row.observed_at, now)
     const rawUnit=String(row.unit??channel?.unit??metric?.unit??'')
     const qualityValue=String(row.quality??row.quality_status)
-    const sensor = sensorIdentity({...row, ...channel})
+    const buses = busesOf(row.gateway_id)
+    const sensor = sensorIdentity({...row, ...channel},buses)
     const metricName=channel?.name??metric?.name??String(row.metric_name??row.metric_code??'未命名指标')
-    return {row,key,group,point,timing,sensor,metricName,name:metricSourceName(metricName,{...row,...channel}),unit:['—','-'].includes(rawUnit)?'':rawUnit,attention:timing.uncertainTime||row.invalidated===true||!['GOOD','SUSPECT'].includes(qualityValue)}
+    return {row,key,group,point,timing,sensor,metricName,name:metricSourceName(metricName,{...row,...channel},buses),unit:['—','-'].includes(rawUnit)?'':rawUnit,attention:timing.uncertainTime||row.invalidated===true||!['GOOD','SUSPECT'].includes(qualityValue)}
   }).sort((a,b)=>a.point.localeCompare(b.point,'zh-CN')||a.group.localeCompare(b.group)||Number(a.row.metric_code)-Number(b.row.metric_code)||a.key.localeCompare(b.key))
 }
 export default function PlatformTelemetry(props:Props){return <Telemetry key={`${props.slug??'preview'}:${props.revision??''}:${props.screenPond?.unit_id??''}:${props.screenPond?.frame.scope_fingerprint??''}`} {...props}/>}

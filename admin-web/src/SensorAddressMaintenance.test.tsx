@@ -214,3 +214,44 @@ it('requires old and new read-only evidence before reconciling uncertainty', asy
   fireEvent.click(screen.getByRole('button', { name: '用核对后的地址新增采样配置' }))
   expect(onApplied).toHaveBeenCalledWith(3, 'rs485-1')
 })
+
+it('两路的盒子改地址不替用户选路：上一笔失败的任务也不带出它那一路，没选不能写入', async () => {
+  const two = { ...configuration, buses: [configuration.buses[0], { ...configuration.buses[0], bus_id: 'rs485-2' }] }
+  read.mockResolvedValue({ request_id: 'old', status: 'FAILED', profile_id: 'LD758C_ID_0064_V1', bus_id: 'rs485-1', old_address: 1, new_address: 5 })
+  mutate.mockReturnValue(new Promise(() => {}))
+  render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={two} ready onApplied={vi.fn()} />)
+  await screen.findByText(/写入前失败/)
+  const write = screen.getByRole('button', { name: '执行一次硬件改地址并核验' })
+  expect(screen.getByLabelText('接在哪一路')).toHaveValue('')
+  fireEvent.click(screen.getByLabelText(/我已现场确认/))
+  expect(write).toBeDisabled()
+  expect(screen.getByText('请选择接在哪一路')).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('接在哪一路'), { target: { value: 'rs485-2' } })
+  fireEvent.change(screen.getByLabelText('改地址规则（支持的型号）'), { target: { value: 'SOIL5_ID_07D0_V1' } })
+  expect(screen.getByLabelText('接在哪一路')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('接在哪一路'), { target: { value: 'rs485-2' } })
+  fireEvent.click(screen.getByLabelText(/我已现场确认/))
+  fireEvent.click(write)
+  expect(mutate.mock.calls[0][2]).toMatchObject({ bus_id: 'rs485-2', old_address: 1 })
+})
+
+it('只有一路时不问接在哪一路', async () => {
+  read.mockResolvedValue(null)
+  render(<SensorAddressMaintenance gatewayId="gateway-1" configuration={configuration} ready onApplied={vi.fn()} />)
+  await act(async () => { await Promise.resolve() })
+  expect(screen.queryByLabelText('接在哪一路')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByLabelText(/我已现场确认/))
+  expect(screen.getByRole('button', { name: '执行一次硬件改地址并核验' })).toBeEnabled()
+})
+
+it('换一台盒子后要重新选接在哪一路', async () => {
+  const two = { ...configuration, buses: [configuration.buses[0], { ...configuration.buses[0], bus_id: 'rs485-2' }] }
+  read.mockResolvedValue(null)
+  const props = { configuration: two, ready: true, onApplied: vi.fn() }
+  const view = render(<SensorAddressMaintenance gatewayId="gateway-1" {...props} />)
+  await act(async () => { await Promise.resolve() })
+  fireEvent.change(screen.getByLabelText('接在哪一路'), { target: { value: 'rs485-2' } })
+  view.rerender(<SensorAddressMaintenance gatewayId="gateway-2" {...props} />)
+  await act(async () => { await Promise.resolve() })
+  expect(screen.getByLabelText('接在哪一路')).toHaveValue('')
+})

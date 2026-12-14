@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { busCountFrom, busName } from './busName'
 import { useReadingClock, buildReadings, type PlatformChannel, type PlatformMetric } from './PlatformTelemetry'
 import type { CommandSnapshot } from './CommandScreen'
 import type { WaterSnapshot } from './WaterMonitor'
@@ -91,7 +92,8 @@ export function ScreenSensorOverview({ title = '传感器最近读数', observat
   const probeLabel = (entry: typeof allEntries[number]) => {
     const channel = channels.find(item => item.gateway_id === entry.row.gateway_id && item.channel_id === entry.row.channel_id)
     const source: Record<string, unknown> = {...entry.row, ...channel}
-    return Number.isInteger(source.modbus_address) ? `地址 ${source.modbus_address} · ${source.bus_id || '总线'}` : entry.sensor || entry.point
+    const bus = typeof source.bus_id === 'string' ? source.bus_id : ''
+    return Number.isInteger(source.modbus_address) ? `地址 ${source.modbus_address} · ${bus ? busName(bus, busCountFrom(bus, channels.filter(item => item.gateway_id === source.gateway_id).map(item => item.bus_id))) : '总线'}` : entry.sensor || entry.point
   }
   const rawProbes = [...new Map(allEntries.map(entry => [probeKey(entry), {label: probeLabel(entry), identity: entry.key}])).entries()]
   const probes = rawProbes.map(([key, value]) => [key, rawProbes.filter(([, other]) => other.label === value.label).length > 1 ? `${value.label} · 通道 ${value.identity}` : value.label])

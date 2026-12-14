@@ -101,6 +101,7 @@ export function initialFailureText(error:unknown){
  if(code==='IDEMPOTENCY_CONFLICT')return '本次请求内容需要核对，请保留原内容重试确认'
  if(/VERSION|REVISION/.test(code))return '配置或接入进度已变化，请重新读取后核对'
  if(code==='MODBUS_ADDRESS_CONFLICT')return '该总线地址已被占用，请核对新探头的实际地址'
+ if(code==='CONFIG_BUS_LIST_INVALID')return '这台盒子的 485 路数和配置对不上，请刷新后重试'
  if(code==='SENSOR_INITIAL_CONTEXT_CHANGED')return '本次探头已被调整，请联系有配置权限的人'
  if(code==='SENSOR_INITIAL_CLOSED')return '本次接入已转为只读，请重新读取查看结果'
  if(code==='SENSOR_INITIAL_APPEND_ONLY')return '本次操作只允许新增这只探头'

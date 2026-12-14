@@ -56,3 +56,14 @@ it('回退指向已登记的当前部署，不允许上传代码', async () => {
   expect(mutate.mock.calls[0][2]).toEqual({ expected_version: 2 })
   expect(document.querySelector('input[type=file]')).toBeNull()
 })
+
+it('只列这台盒子型号能用的版本；型号还不知道时照旧全列', async () => {
+  read.mockImplementation((path: string) => Promise.resolve(path === '/gateway-app-releases' ? [{ version: '1.1.0', target_hardware: 'ED1-V2' }, { version: '2.0.0', target_hardware: 'ED2-V1' }] : state))
+  const versions = () => [...(screen.getByLabelText('已登记程序版本') as HTMLSelectElement).options].map(o => o.value).filter(Boolean)
+  state.hardware = 'ED2-V1'
+  await open()
+  expect(versions()).toEqual(['2.0.0'])
+  state.hardware = null
+  fireEvent.click(screen.getByRole('button', { name: '刷新升级状态' }))
+  await waitFor(() => expect(versions()).toEqual(['1.1.0', '2.0.0']))
+})

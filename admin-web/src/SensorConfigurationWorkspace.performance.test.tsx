@@ -86,7 +86,7 @@ it('配置先显示，型号与读数并行；目录就绪才允许编辑，失�
  api.read.mockImplementation((path:string)=>path.includes('/configuration?')?Promise.resolve(snapshot):new Promise((resolve,reject)=>pending.push({path,resolve,reject})))
  render(<Driver/>);choose()
  await screen.findByText('后台目标版本')
- expect(screen.getByText('rs485-1 / 20')).toBeVisible()
+ expect(screen.getByText('485 / 20')).toBeVisible()
  expect(screen.getByRole('button',{name:'编辑此探头'})).toBeDisabled()
  expect(screen.getByText('指标 41206：正在读取当前读数…')).toBeVisible()
  expect(pending).toHaveLength(4)

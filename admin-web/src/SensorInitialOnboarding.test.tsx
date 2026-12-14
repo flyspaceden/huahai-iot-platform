@@ -84,7 +84,7 @@ afterEach(()=>{vi.unstubAllGlobals();window.history.replaceState(null,'','/')})
 function tree(access:FunctionAccess=initialAccess,pond:AdminPondValue=initialPond(),gateways=[initialGateway],accountId='initial-account',station=initialStation){return <PermissionContext.Provider value={access}><AdminPondContext.Provider value={pond}><Workspace accountId={accountId} station={station} gateways={gateways} metrics={[]} roles={['VIEWER']}/></AdminPondContext.Provider></PermissionContext.Provider>}
 async function modelStep(){fireEvent.change(screen.getByLabelText('探头连接的盒子'),{target:{value:initialScope.gateway_id}});await screen.findByRole('option',{name:'合成厂家 · 溶氧水温探头（版本 2）'});fireEvent.change(screen.getByLabelText('探头型号'),{target:{value:initialModelKey(initialModel)}})}
 async function draftStep(){await modelStep();fireEvent.change(screen.getByLabelText('新探头名称'),{target:{value:initialJob.name}});fireEvent.change(screen.getByLabelText('安装测点'),{target:{value:initialPoint.point_id}});await screen.findByLabelText('探头当前实际地址')}
-function fields(){fireEvent.change(screen.getByLabelText('已有总线'),{target:{value:'rs485-1'}});fireEvent.change(screen.getByLabelText('探头当前实际地址'),{target:{value:'5'}});fireEvent.change(screen.getByLabelText(/采样周期/),{target:{value:'30'}})}
+function fields(){fireEvent.change(screen.getByLabelText('探头当前实际地址'),{target:{value:'5'}});fireEvent.change(screen.getByLabelText(/采样周期/),{target:{value:'30'}})}
 async function checked(){fields();await waitFor(()=>expect(screen.getByRole('button',{name:'新增并下发'})).toBeEnabled())}
 
 it('纯新增权限完成本人新任务双CAS，仅传新探头参数且不接触旧配置/总线/读取/预警',async()=>{
@@ -157,7 +157,7 @@ it('保存回执迟到时新塘不能套入旧任务，也不能自动继续读�
 
 it.each([[10,86400,30],[60,86400,60],[10,20,20]])('单盒子总线自动选择，30秒默认遵守服务范围 %i–%i',async(min,max,expected)=>{
  options={...options,limits:{min_interval_seconds:min,max_interval_seconds:max}};render(tree());await screen.findByRole('option',{name:'合成厂家 · 溶氧水温探头（版本 2）'})
- expect(screen.getByLabelText('探头连接的盒子')).toHaveValue(initialGateway.id);expect(screen.getByLabelText('已有总线')).toHaveValue('rs485-1');expect(screen.getByLabelText(/采样周期/)).toHaveValue(expected)
+ expect(screen.getByLabelText('探头连接的盒子')).toHaveValue(initialGateway.id);expect(screen.queryByLabelText('接在哪一路')).not.toBeInTheDocument();expect(screen.getByLabelText(/采样周期/)).toHaveValue(expected)
  fireEvent.change(screen.getByLabelText('探头型号'),{target:{value:initialModelKey(initialModel)}});fireEvent.change(screen.getByLabelText('安装测点'),{target:{value:initialPoint.point_id}});fireEvent.change(screen.getByLabelText('探头当前实际地址'),{target:{value:'5'}})
  expect(screen.getByLabelText('新探头名称')).toHaveValue(initialPoint.name+' · '+initialModel.model_name);expect(screen.getByText('高级设置').closest('details')).not.toHaveAttribute('open');expect(api.mutate).not.toHaveBeenCalled()
  fireEvent.click(screen.getByRole('button',{name:'新增并下发'}));await screen.findByText(/等待设备同步/);const save=api.mutate.mock.calls.find(([path])=>base(path).endsWith('/save'))!;expect(save[2]).toMatchObject({interval_seconds:expected,bus_id:'rs485-1',modbus_address:5,enabled_channel_keys:['oxygen','water']})
@@ -258,8 +258,8 @@ it('同名任务以总线地址区分，刷新完成后列表同步显示真实�
  current=clone(configuredInitialJob);jobs=[current,{...clone(configuredInitialJob),initialization_id:'91000000-0000-4000-8000-000000000088',asset_id:'second-probe',new_device_config:{...configuredInitialJob.new_device_config!,modbus_address:6}}]
  render(tree());fireEvent.change(screen.getByLabelText('探头连接的盒子'),{target:{value:initialScope.gateway_id}})
  await screen.findByText('本人的接入任务');fireEvent.click(screen.getByText('本人的接入任务'))
- expect(screen.getByText('rs485-1 · 地址 5')).toBeInTheDocument();expect(screen.getByText('rs485-1 · 地址 6')).toBeInTheDocument()
- const first=screen.getByText('rs485-1 · 地址 5').closest<HTMLElement>('.onboarding-task-row')!
+ expect(screen.getByText('485 · 地址 5')).toBeInTheDocument();expect(screen.getByText('485 · 地址 6')).toBeInTheDocument()
+ const first=screen.getByText('485 · 地址 5').closest<HTMLElement>('.onboarding-task-row')!
  fireEvent.click(within(first).getByRole('button',{name:'查看本次任务'}));await screen.findByText(/等待设备同步/)
  current={...clone(completeInitialJob),version:current.version+1};fireEvent.click(screen.getByRole('button',{name:'刷新本次同步状态'}))
  await screen.findByText('本次首次接入已完成')
@@ -274,7 +274,7 @@ it('已有任务离开编辑明确为接入另一只，不暗示清空已保存�
 it('本塘历史同名探头展示各自原接入地址',async()=>{
  jobs=[clone(configuredInitialJob),{...clone(configuredInitialJob),initialization_id:'91000000-0000-4000-8000-000000000088',asset_id:'second-probe',new_device_config:{...configuredInitialJob.new_device_config!,modbus_address:6}}]
  render(tree());fireEvent.click(screen.getByRole('tab',{name:'本塘接入记录'}));await screen.findByText('已读取 2 条')
- expect(screen.getByRole('columnheader',{name:'接入地址'})).toBeInTheDocument();expect(screen.getByRole('cell',{name:'rs485-1 · 地址 5'})).toBeInTheDocument();expect(screen.getByRole('cell',{name:'rs485-1 · 地址 6'})).toBeInTheDocument();expect(api.mutate).not.toHaveBeenCalled()
+ expect(screen.getByRole('columnheader',{name:'接入地址'})).toBeInTheDocument();expect(screen.getByRole('cell',{name:'485 · 地址 5'})).toBeInTheDocument();expect(screen.getByRole('cell',{name:'485 · 地址 6'})).toBeInTheDocument();expect(api.mutate).not.toHaveBeenCalled()
 })
 
 vi.mock('./baseSampleTime', async () => ({ ...await vi.importActual<typeof import('./baseSampleTime')>('./baseSampleTime'), useBaseBusinessTimezone: () => 'Asia/Shanghai' }))
@@ -289,4 +289,15 @@ it('保存后自动跟进同一任务直到有效采样，轮询不重发保存�
   await act(async()=>{poll!();await Promise.resolve()})
   expect(await screen.findByText('本次首次接入已完成')).toBeInTheDocument();expect(api.mutate).not.toHaveBeenCalled();expect(clear).toHaveBeenCalledWith(731)
  }finally{timer.mockRestore();clear.mockRestore()}
+})
+
+it('两路的盒子：要选接在哪一路，不预选，没选不能下发；两路可以都有地址 1',async()=>{
+ options={...options,buses:[{...options.buses[0],occupied_addresses:[1]},{...options.buses[0],bus_id:'rs485-2',occupied_addresses:[]}]}
+ render(tree());await draftStep();fireEvent.change(screen.getByLabelText('探头当前实际地址'),{target:{value:'1'}})
+ const port=screen.getByLabelText('接在哪一路') as HTMLSelectElement,submit=screen.getByRole('button',{name:'新增并下发'})
+ expect(port).toHaveValue('');expect(port).toBeVisible();expect([...port.options].slice(1).map(item=>item.textContent)).toEqual(['485 第 1 路（A1/B1）','485 第 2 路（A2/B2）'])
+ expect(screen.getByText('请选择接在哪一路')).toBeInTheDocument();expect(submit).toBeDisabled()
+ fireEvent.change(port,{target:{value:'rs485-1'}});expect(screen.getByText('该地址已被现有探头占用')).toBeInTheDocument();expect(submit).toBeDisabled()
+ fireEvent.change(port,{target:{value:'rs485-2'}});expect(submit).toBeEnabled();fireEvent.click(submit);await screen.findByText(/等待设备同步/)
+ expect(api.mutate.mock.calls.find(([path])=>base(path).endsWith('/save'))![2]).toMatchObject({bus_id:'rs485-2',modbus_address:1})
 })
