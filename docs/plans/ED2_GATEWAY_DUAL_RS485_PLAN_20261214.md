@@ -516,6 +516,9 @@ it('offers only versions for this box model', …)                     // 升级
 | `huahai-config-download` | `farm-20261112-control-runtime-round4` | 程序包上限 |
 
   切之前先列出每个服务现用版本到新版本之间它会用到的文件差异，逐条确认不会带上没打算上线的行为。release 包里没有 `firmware/`：新模板单独传到 `/opt/huahai-iot-platform/firmware/ed1_v2/config.v2.example.py`；装机服务的启动参数保留原来那一个 `--config-template`，再加一个指向新文件。
+
+  两条不能违反的顺序：① 装机和下发配置两个服务**都**换成新代码之前，不登记 ED2 安装包（旧代码会把 ED2 记成 ED1-V2 / 2.1.6，`sensor_app_gateway_baselines` 还改不回来）；② 任何一个要退回旧代码之前，先确认没有 ED2 停在“安装中 / 等待上线”。装机服务启动后看日志：列出的模板指纹应有 `cda07c70…` 和新模板，且没有“安装包缺模板”的提示。
+  以后打新的 ED1 包也要带 `--config-template config.v2.example.py`：仓库默认那份模板线上没有。
 - [ ] **Step 4: 发网页**（`deploy.py web`）。
 - [ ] **Step 5: 确认 ED1 没受影响**：线上 ED1 继续上报；打开一台 ED1 的采集配置，只预览不保存，通过。手头有可试的 ED1 就完整装一次；没有的话，下一台新 ED1 装机时我在场盯着。
 - [ ] **Step 6: 打包并登记 ED2 程序**（先不带 `--apply` 预检，核对输出后再带）
