@@ -244,7 +244,10 @@ RSP = bytes.fromhex("010302000a3843")
 def test_stray_bytes_are_dropped(stray): assert exchange(REQ, stray + RSP) == RSP
 def test_stray_byte_equal_to_address(): assert exchange(REQ, b"\x01" + RSP) == RSP
 def test_exception_reply_passes(): assert exchange(REQ, bytes.fromhex("018302c0f1")) == bytes.fromhex("018302c0f1")
-def test_lone_address_byte_waits_for_second(): ...   # 只到了 01 → any()==0；再到 03 → any()==2
+def test_partial_frame_waits_for_the_rest(): ...      # 分两次到：前半帧 → any()==0；到齐 → any()==整帧长
+@pytest.mark.parametrize("address,function,count", [(3, 3, 1), (4, 4, 2), (1, 3, 5)])
+def test_stray_equal_to_address_and_function(address, function, count): ...  # 杂字节 = 地址，也 = 功能码 → 读到的就是原帧
+def test_bad_crc_is_passed_up(): ...                  # 整帧到齐但校验错 → 原样交给轮询器，不当成没回答
 def test_too_many_stray_bytes_is_silence(): ...      # 连续 17 个对不上 → any() 一直为 0，到下次 write 复位
 def test_init_always_passes_pins(): ...              # 每次 init 都带 tx/rx，否则会回到默认引脚
 def test_refuses_to_start_on_other_board(): ...      # os.uname().machine 不以 "HaaS506-ED2 " 开头 → BOARD_MISMATCH，不动任何引脚
@@ -274,7 +277,7 @@ def test_unknown_bus_is_refused(): ...                # 诊断读 "rs485-3" → 
 
 - [ ] **Step 4: 实现。** 定死的做法：
   - `open_ports`：核对板型 → 40 号脚拉高 → 两个切换脚置 0 → 打开串口。
-  - 滤杂字节：`write` 后记下地址和功能码；丢掉开头的字节，直到连续两字节是“地址 + 功能码”或“地址 + (功能码 | 0x80)”；对上后原样放行；每次 `write` 复位。第一次 `write` 之前不过滤。
+  - 滤杂字节：`write` 时记下地址、功能码和整帧长度（03/04 是 5 + 2×请求里的个数，06/16 是 8；异常回答是 5）。在收到内容的前 17 个位置里找“地址 + 功能码”或“地址 + (功能码 | 0x80)”：某个位置起整帧到齐且 CRC 正确，就丢掉它前面的字节，其余原样放行；还有位置没到齐就继续等（`any()` 为 0）；都到齐却没有一个 CRC 正确，从第一个放行，让轮询器照常报校验错。每次 `write` 复位，第一次 `write` 之前不过滤。（2026-12-14 审查后改：原来只看两个字节，地址 3 或 4 的探头遇到和地址相同的杂字节会错位。）
   - `configure`：先按新配置把每一路的设置、时序、轮询器全部建好，再逐路 `init`；中途失败把已改的串口改回去，旧的轮询器一直没换。重试间隔等参数沿用同一路的旧轮询器。
   - `step` 每次只读一路，下次轮到下一路。
 
