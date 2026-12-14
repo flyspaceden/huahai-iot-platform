@@ -505,9 +505,11 @@ it('offers only versions for this box model', …)                     // 升级
 
 ### Task 9: 上线和实物验收第二段（每一项都先问用户）
 
+具体命令以 `docs/DEPLOYMENT.md` 第 22 章和 `deploy/sensor-config/README.md`“按型号打包和登记”为准。
+
 - [ ] **Step 1: 再跑一次 Task 0 的核对**，并确认此刻没有进行到一半的装机。
-- [ ] **Step 2: 备份数据库 → 执行 130、131。** 可以完整回退，直到装上第一台 ED2；之后数据库不能退，只能往前修。
-- [ ] **Step 3: 发后端**（`deploy.py backend`）。它只切 `huahai-iot-admin` 等单元，下面三个服务**不在它的清单里**，发完后逐个手动切（systemd drop-in 改 `PYTHONPATH` 和工作目录到新 release，旧 drop-in 留备份，一个确认正常再切下一个）：
+- [ ] **Step 2: 备份数据库 → 执行 130、131。** 可以完整回退，直到登记 ED2 安装包或检测第一台 ED2（130 退不回去）、存下第一份两路配置（131 退不回去）；之后只能往前修。
+- [ ] **Step 3: 发后端**（`deploy.py backend`）。它只切 `huahai-iot-admin` 等单元，下面三个服务**不在它的清单里**，发完后逐个手动切（systemd drop-in 改 `PYTHONPATH` 和工作目录到新 release，装机服务的 `ExecStart` 也要改成新 release 里的脚本（只改 `PYTHONPATH` 会起不来），旧 drop-in 留备份，一个确认正常再切下一个）：
 
 | 服务 | 现在跑的代码 | 为什么要切 |
 |---|---|---|
@@ -527,7 +529,7 @@ it('offers only versions for this box model', …)                     // 升级
 ```bash
 uv run python scripts/build_ed1_v2_bundle.py <候选目录> --version 2.2.0-ed2 --target-hardware ED2-V1 --vendor-firmware 0.1.1 --config-template config.v2.example.py
 uv run python scripts/prepare_sensor_app_artifact.py --bundle <候选目录> --review-evidence <审核记录> --output <私有目录>
-uv run python scripts/register_sensor_app_release.py --dsn <无密码DSN> --password-file <文件> --expected-database <库名> --artifact-dir <私有目录> register
+uv run python scripts/register_sensor_app_release.py register --dsn <无密码DSN> --password-file <文件> --expected-database <库名> --artifact-dir <私有目录>
 uv run python scripts/register_gateway_install_bundle.py --bundle-dir <候选目录> --dsn <无密码DSN> --password-file <文件>
 ```
 
