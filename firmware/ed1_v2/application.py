@@ -1854,31 +1854,43 @@ def run(
             config_epoch = current["epoch"]
         except Exception:
             _error("STORED_CONFIGURATION_INVALID")
-    initial_bus = (
-        _snapshot_bus_settings(current_body) if current_body is not None else _private_bus_settings(config)
-    )
-    if uart is None:
-        try:
-            from machine import UART
-
-            uart = UART(2)
-        except Exception:
-            _error("UART_INTERFACE_INVALID")
-    _configure_uart(uart, initial_bus)
-    initial_timing = derive_serial_timing(devices, initial_bus)
-    try:
-        scheduler = SerialScheduler(
-            uart,
-            clock,
-            devices,
-            bus_id=initial_bus["bus_id"],
-            config_revision=max(1, config_revision),
-            config_epoch=config_epoch,
-            timeout_ms=initial_timing[0],
-            inter_frame_delay_ms=initial_timing[1],
+    multi_port = getattr(config, "HARDWARE", "ED1-V1") not in ("ED1-V1", "ED1-V2")
+    if multi_port:
+        # 板级代码自己用 time 计微秒，不传这里的 clock。
+        initial_bus = _private_bus_settings(config)
+        scheduler = _v2_module("multi_bus", "SerialGroup").SerialGroup(
+            clock, _v2_module("board_ed2", "open_ports").open_ports(), SerialScheduler,
+            _bus_settings, derive_serial_timing, initial_bus,
         )
-    except Exception:
-        _error("SCHEDULER_CONFIGURATION_INVALID")
+        scheduler.configure(current_body, config_epoch)
+    else:
+        initial_bus = (
+            _snapshot_bus_settings(current_body)
+            if current_body is not None
+            else _private_bus_settings(config)
+        )
+        if uart is None:
+            try:
+                from machine import UART
+
+                uart = UART(2)
+            except Exception:
+                _error("UART_INTERFACE_INVALID")
+        _configure_uart(uart, initial_bus)
+        initial_timing = derive_serial_timing(devices, initial_bus)
+        try:
+            scheduler = SerialScheduler(
+                uart,
+                clock,
+                devices,
+                bus_id=initial_bus["bus_id"],
+                config_revision=max(1, config_revision),
+                config_epoch=config_epoch,
+                timeout_ms=initial_timing[0],
+                inter_frame_delay_ms=initial_timing[1],
+            )
+        except Exception:
+            _error("SCHEDULER_CONFIGURATION_INVALID")
     scheduler_holder = {"value": scheduler}
     uart_settings_holder = {"value": initial_bus}
     default_bus_settings = dict(initial_bus)
@@ -1888,6 +1900,13 @@ def run(
         return scheduler_holder["value"]
 
     def configure_snapshot(snapshot):
+        if multi_port:
+            app = holder["app"]
+            return scheduler.configure(
+                snapshot,
+                config_epoch if app is None
+                else getattr(app, "_pending_config_epoch", None) or app.control_epoch,
+            )
         new_uart = _snapshot_bus_settings(snapshot)
         new_timing = derive_serial_timing(snapshot["devices"], new_uart)
         old_uart = uart_settings_holder["value"]
@@ -1939,6 +1958,9 @@ def run(
     def restore_snapshot(previous):
         try:
             if previous is None:
+                if multi_port:
+                    configure_snapshot(None)
+                    return
                 body = {
                     "buses": [
                         {

@@ -759,3 +759,51 @@ def test_root_launcher_never_rebootstraps_nonpristine_empty_state(tmp_path, monk
         main_module.run(root=str(tmp_path), runtime=object(), config=config)
         == "RECOVERY_NO_VALID_APPLICATION_SLOT"
     )
+
+
+def test_bundles_have_expected_files_and_size(tmp_path):
+    def build(hardware, vendor_firmware, **options):
+        result = builder.build_bundle(
+            tmp_path / hardware, target_hardware=hardware, vendor_firmware_min=vendor_firmware,
+            vendor_firmware_max=vendor_firmware, **options
+        )
+        manifest = result["manifest"]
+        assert manifest["target_hardware"] == hardware
+        assert manifest["vendor_firmware_min"] == manifest["vendor_firmware_max"] == vendor_firmware
+        return result, manifest["total_size"], {item["path"] for item in manifest["files"]}
+
+    multi = {"board_ed2.py", "multi_bus.py"}
+    ed1, ed1_size, ed1_paths = build("ED1-V2", "2.1.6")
+    ed2, ed2_size, ed2_paths = build("ED2-V1", "0.1.1", config_template="config.v2.example.py")
+    assert ed1_size <= 131072 and ed1_paths == set(builder.PACKAGE_FILES)
+    assert ed2_size <= 262144 and ed2_paths == set(builder.PACKAGE_FILES) | multi
+    firmware = ROOT / "firmware/ed1_v2"
+    old = (firmware / "config.example.py").read_bytes()
+    assert hashlib.sha256(old).hexdigest().startswith("c84b28713b55")
+    assert (ed1["root_dir"] / "config.example.py").read_bytes() == old
+    assert (ed2["root_dir"] / "config.example.py").read_bytes() == (
+        firmware / "config.v2.example.py"
+    ).read_bytes()
+    assert not (ed2["root_dir"] / "config.v2.example.py").exists()
+
+
+def test_unknown_model_is_not_packaged(tmp_path):
+    with pytest.raises(builder.BundleError, match="TARGET_HARDWARE_UNSUPPORTED"):
+        builder.build_bundle(tmp_path / "bundle", target_hardware="ED3-V1")
+    assert not (tmp_path / "bundle").exists()
+
+
+def test_new_model_refuses_old_config_template(tmp_path):
+    with pytest.raises(builder.BundleError, match="CONFIG_TEMPLATE_UNSUPPORTED"):
+        builder.build_bundle(tmp_path / "bundle", target_hardware="ED2-V1")
+    assert not (tmp_path / "bundle").exists()
+
+
+def test_bundle_command_line_selects_model(tmp_path):
+    builder.main([
+        str(tmp_path / "bundle"), "--version", "2.3.0", "--target-hardware", "ED2-V1",
+        "--vendor-firmware", "0.1.1", "--config-template", "config.v2.example.py",
+    ])
+    manifest = json.loads((tmp_path / "bundle/manifest.json").read_bytes())
+    assert (manifest["version"], manifest["target_hardware"]) == ("2.3.0", "ED2-V1")
+    assert manifest["vendor_firmware_min"] == manifest["vendor_firmware_max"] == "0.1.1"

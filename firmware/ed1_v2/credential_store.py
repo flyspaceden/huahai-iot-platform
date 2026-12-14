@@ -58,6 +58,29 @@ def _fail(reason):
     raise CredentialError(reason)
 
 
+def device_uid(hardware, *, machine=None, network=None):
+    """本机编号的原始字节，按型号取。"""
+    if hardware in ("ED1-V1", "ED1-V2"):
+        if machine is None:
+            import machine
+        return machine.unique_id()
+    if hardware != "ED2-V1":
+        _fail("HARDWARE_UNSUPPORTED")
+    # ED2 的 unique_id() 被截断，不同盒子会重复，改用 WiFi 网卡地址。
+    try:
+        if network is None:
+            import network
+        wlan = network.WLAN(network.STA_IF)
+        if not wlan.active():
+            wlan.active(True)
+        uid = bytes(wlan.config("mac"))
+    except Exception:
+        _fail("DEVICE_UID_UNAVAILABLE")
+    if len(uid) != 6 or uid == bytes(6):
+        _fail("DEVICE_UID_UNAVAILABLE")
+    return uid
+
+
 def _strict_json(raw):
     def pairs(items):
         result = {}

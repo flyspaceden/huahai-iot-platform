@@ -446,3 +446,48 @@ def test_package_manager_never_imports_or_runs_candidate_source():
              and isinstance(node.func, ast.Name)]
     assert "eval" not in calls
     assert "exec" not in calls
+
+
+def sized_package(hardware, total):
+    sizes = [65536] * (total // 65536) + [total % 65536]
+    manifest, _ = package()
+    manifest["target_hardware"] = hardware
+    manifest["files"] = [
+        {"path": f"part{index}.py", "size": size, "sha256": "0" * 64} for index, size in enumerate(sizes)
+    ]
+    manifest["total_size"] = total
+    return manifest
+
+
+@pytest.mark.parametrize("hardware,limit", [("ED1-V1", 131072), ("ED1-V2", 131072), ("ED2-V1", 262144),
+                                            ("OTHER", 131072), (["ED2-V1"], 131072)])
+def test_package_limit_by_model(hardware, limit):
+    assert slots.package_limit(hardware) == limit
+    if type(hardware) is not str:
+        return
+    context = {"hardware": hardware, "vendor_firmware": "1.5.0", "launcher_version": "1.0.0"}
+    assert slots.validate_manifest(sized_package(hardware, limit), **context)
+    with pytest.raises(slots.AppSlotsError, match="INVALID_TOTAL_SIZE"):
+        slots.validate_manifest(sized_package(hardware, limit + 1), **context)
+    understated = dict(sized_package(hardware, limit + 1), total_size=1)
+    with pytest.raises(slots.AppSlotsError, match="PACKAGE_TOTAL_TOO_LARGE"):
+        slots.validate_manifest(understated, **context)
+
+
+@pytest.mark.parametrize("hardware,accepted", [("ED1-V1", False), ("ED2-V1", True)])
+def test_slot_cache_limit_by_model(tmp_path, hardware, accepted):
+    manifest, files = package()
+    manifest["target_hardware"] = hardware
+    value = slots.AppSlots(
+        str(tmp_path / "runtime"), Transport(files), hardware=hardware, vendor_firmware="1.5.0",
+        config_schema="HH-CONFIG-v1", launcher_version="1.0.0",
+    )
+    slot = install(value, manifest)["pending_slot"]
+    cache = tmp_path / "runtime/apps" / slot / "__pycache__"
+    cache.mkdir()
+    (cache / "application.pyc").write_bytes(bytes(131073))
+    if accepted:
+        assert value.verify_slot(slot)["slot"] == slot
+    else:
+        with pytest.raises(slots.AppSlotsError, match="SLOT_CACHE_INVALID"):
+            value.verify_slot(slot)
