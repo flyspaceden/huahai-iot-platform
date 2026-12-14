@@ -179,7 +179,7 @@ $$;
   5. `operator_rpc.gateway_install_bundle_register`：三行写死的判断换成 `m->>'vendor_firmware_min' IS DISTINCT FROM m->>'vendor_firmware_max' OR NOT EXISTS(… profiles WHERE hardware=m->>'target_hardware' AND vendor_firmware=m->>'vendor_firmware_min' AND status='ACTIVE')`；另外两处 `'ED1-V2'`、`'2.1.6'` 换成 `m->>'target_hardware'`、`m->>'vendor_firmware_min'`。
   6. `admin_rpc.gateway_install_bundles()`、`gateway_initial_install_bundles(uuid)`：`CREATE OR REPLACE`，保留原权限检查，联两张名单表多取上面 6 列，只取 `ACTIVE`。
 
-- [ ] **Step 4: 写回退脚本**：有 `hardware <> 'ED1-V2'` 的安装包、装机记录（`probe->>'hardware'`）或能力行就 `RAISE` 中止；否则反向替换、恢复两条 CHECK、删外键、函数、两张表。文件头写清“先回代码，再回 131，最后 130”。
+- [ ] **Step 4: 写回退脚本**：有 `hardware <> 'ED1-V2'` 的安装包或装机记录（`probe->>'hardware'`），或者型号不是 `ED1-V1` / `ED1-V2` 的能力行，就 `RAISE` 中止（线上本来就有一台 ED1-V1，不能算）；否则反向替换、恢复两条 CHECK、删外键、函数、两张表。文件头写清“先回代码，再回 131，最后 130”。
 
 - [ ] **Step 5: 写新配置模板** `config.v2.example.py`：复制 `config.example.py`，只改三处——`HARDWARE` 允许 `("ED1-V1","ED1-V2","ED2-V1")`；`HARDWARE == "ED2-V1"` 时 `NETWORK_MODE` 必须是 `"WIFI"`；报错文字里的 “ED1” 改成 “gateway”。
 
