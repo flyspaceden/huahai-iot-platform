@@ -64,6 +64,7 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
 
     def work():
+        delivery.report_templates()  # 放在后台线程：数据库慢或不可用都不耽误服务启动
         while not stop.is_set():
             try:
                 worker.process_once()

@@ -8,6 +8,8 @@
 --   改 5 个已有函数：取当前库的函数体，核对标记恰好出现 1 次后整句替换；对不上就中止，什么都不改。
 --     CREATE OR REPLACE 保留属主、SECURITY DEFINER、search_path 和授权。
 -- 先执行本迁移，再上新代码（新代码的下发查询要读型号名单）。可重复执行。
+-- 装机服务和下发配置服务（跑 handle_hello）都换成新代码之前，不得登记 ED2 安装包：旧 handle_hello 会把 ED2 盒子
+-- 记成 ED1-V2 / 2.1.6。之后要退回其中任何一个的代码，先确认没有 ED2 装机记录处于 INSTALLING 或 WAITING_DEVICE。
 -- 回退：sql/baseline/next/rollback/130_gateway_hardware_models_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';

@@ -39,7 +39,7 @@ PUBLIC_FILES = (
     "scripts/patch_sensor_nginx_routes.py",
     "deploy/gateway-onboarding/huahai-gateway-onboarding.service.example",
     "deploy/gateway-onboarding/onboarding.env.example",
-    "firmware/ed1_v2/config.example.py",
+    # 不带 config.example.py：线上同一路径是已登记 ED1 1.1.0 安装包认的旧版，不能被覆盖。
     "firmware/ed1_v2/config.v2.example.py",
 )
 NGINX_TARGETS = {

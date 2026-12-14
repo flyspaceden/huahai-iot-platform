@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from test_initial_gateway_onboarding_postgres import bundle_fixture
 from test_pond_maps_postgres import isolated_scene, maps_scene
 
-from huahai_iot.gateway_onboarding_service import OnboardingProofReceiver
+from huahai_iot.gateway_onboarding_service import OnboardingProofReceiver, PrivateDelivery
 
 NEXT = Path(__file__).resolve().parents[2] / "sql/baseline/next"
 UP = NEXT / "130_gateway_hardware_models.sql"
@@ -387,6 +387,38 @@ def test_130_hello_overwrites_old_ed1_capability(scene, tmp_path):
         "WHERE gateway_id=%s",
         (state["gateway_id"],),
     ).fetchone() == ("ED2-V1", "0.1.1", "HH-CONFIG-v1", "1.0.0")
+
+
+def test_130_startup_reports_missing_templates_and_never_fails(scene, tmp_path, capsys):
+    s = scene
+    s.bundle("ED2-V1", "0.1.1")
+    version, fingerprint = s.conn.execute(
+        "SELECT r.version,b.manifest->>'template_sha256' FROM iot.gateway_install_bundles b "
+        "JOIN iot.sensor_app_releases r USING(release_id) WHERE b.hardware='ED2-V1'"
+    ).fetchone()
+    vault = tmp_path / "vault"
+    vault.mkdir(mode=0o700)
+
+    def report(connect, template):
+        PrivateDelivery(
+            connect, mqtt_directory=vault, control_directory=vault, config_templates=[template]
+        ).report_templates()
+        return capsys.readouterr().out.splitlines()
+
+    def worker():
+        return SameTransaction(s.conn, "huahai_gateway_onboarding_worker")
+
+    def broken():
+        raise psycopg.OperationalError("synthetic")
+
+    missing = (
+        f"WARNING CONFIG_TEMPLATE_MISSING version={version} hardware=ED2-V1 template_sha256={fingerprint}"
+    )
+    loaded, *rest = report(worker, "# other template")
+    assert loaded.startswith("CONFIG_TEMPLATE_LOADED ") and rest == [missing]
+    template = (NEXT.parents[2] / "firmware/ed1_v2/config.example.py").read_text()
+    assert report(worker, template) == ["CONFIG_TEMPLATE_LOADED " + fingerprint]
+    assert report(broken, template)[-1] == "CONFIG_TEMPLATE_CHECK_SKIPPED"
 
 
 def test_130_attributes_and_grants_are_minimal(scene):

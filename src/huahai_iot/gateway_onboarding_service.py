@@ -216,6 +216,29 @@ class PrivateDelivery:
         if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077:
             raise ValueError("MQTT_VAULT_DIRECTORY_INVALID")
 
+    def report_templates(self):
+        """启动时打印已加载的模板指纹，并提示哪些已登记安装包缺模板；只提示，任何失败都不影响服务。"""
+        try:
+            for fingerprint in self.config_templates:
+                print("CONFIG_TEMPLATE_LOADED", fingerprint, flush=True)
+            with self.connect() as conn:
+                conn.execute("SET LOCAL statement_timeout='5s'")
+                rows = conn.execute(
+                    """SELECT r.version,b.hardware,b.manifest->>'template_sha256'
+FROM iot.gateway_install_bundles b JOIN iot.sensor_app_releases r USING(release_id)
+ORDER BY r.version,b.hardware"""
+                ).fetchall()
+            for version, hardware, fingerprint in rows:
+                if fingerprint not in self.config_templates:
+                    print(
+                        "WARNING CONFIG_TEMPLATE_MISSING",
+                        f"version={version} hardware={hardware} template_sha256={fingerprint}",
+                        flush=True,
+                    )
+        except Exception:
+            with suppress(Exception):
+                print("CONFIG_TEMPLATE_CHECK_SKIPPED", flush=True)
+
     def deliver(self, session_id, token):
         sid = UUID(session_id)
         digest = hashlib.sha256(token.encode()).hexdigest()
