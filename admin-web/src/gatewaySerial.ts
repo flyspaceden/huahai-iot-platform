@@ -110,9 +110,10 @@ const INSTALLED_SESSION = `def _session():
  return ''
 `
 
-// 开着无线时，厂家系统的日志会混进同一个串口：要读的结果单独一行、带固定前缀，只认这一行
-const RESULT = '@@HH@@'
-const say = (value: string) => `print(chr(10)+${q(RESULT)}+${value})`
+// 开着无线时，厂家系统的日志会混进同一个串口：要读的结果单独一行、带固定前缀，只认这一行；
+// 日志还可能抢在换行之前粘在结果后面，所以结果后面再加结束标记，只取两个标记中间
+const RESULT = '@@HH@@', RESULT_END = '@@END@@'
+const say = (value: string) => `print(chr(10)+${q(RESULT)}+${value}+${q(RESULT_END)})`
 /** 去掉整行的厂家日志，例如“W (812) wifi:…”。 */
 const withoutLogs = (s: string) => s.replace(/^(?:\x1b\[[\d;]*m)?[EWIDV] \(\d+\) .*$/gm, '').trim()
 
@@ -214,12 +215,13 @@ export class GatewaySerial {
     if (withoutLogs(error)) throw new Error('设备执行失败，安装尚未确认完成。')
     return withoutLogs(output)
   }
-  /** 执行一段用 say() 报结果的命令；say() 放在最后一句，没有那一行就是没执行完。 */
+  /** 执行一段用 say() 报结果的命令；say() 放在最后一句，没有那一行、或那一行没有结束标记，就是没执行完。 */
   private async ask(code: string, failed = '设备执行失败，安装尚未确认完成。', timeout = 10000) {
     const { output } = await this.run(code, timeout)
     const line = output.split(/[\r\n]+/).filter(l => l.startsWith(RESULT)).pop()
-    if (line === undefined) throw new Error(failed)
-    return line.slice(RESULT.length)
+    const end = line?.indexOf(RESULT_END, RESULT.length) ?? -1
+    if (line === undefined || end < 0) throw new Error(failed)
+    return line.slice(RESULT.length, end)
   }
   /** 只读型号，不写文件、不启动网络。 */
   async identify(): Promise<string> { return this.ask('import os\n' + say('os.uname().machine')) }

@@ -82,6 +82,16 @@ describe('在盒子上', () => {
     await device.set({ log: false })
     expect(await readBack(device)).toEqual(fresh)
   })
+  it('厂家日志粘在结果后面时照样读对；没有结束标记算没执行完', async () => {
+    const { device, serial } = await box()
+    await device.set({ wifi: fresh, glue: true })
+    expect((await serial.probe(ED2)).uid).toBe('0211223344a5')
+    expect(await serial.identify()).toBe(ED2.uname_machine)
+    expect(await serial.tryWifi(fresh)).toBe('OK')
+    expect(await serial.tryWifi({ ...fresh, password: 'wrong-password' })).toBe('REJECTED')
+    await device.set({ glue: false, cut: true })
+    await expect(serial.identify()).rejects.toThrow('设备执行失败')
+  })
   it('改 WiFi 只动两行，文件内容不传回浏览器', async () => {
     const { device, serial } = await box()
     const before = applyWifi(bytes(template), old)

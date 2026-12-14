@@ -53,7 +53,7 @@ function fakePort() {
     writable: new WritableStream<Uint8Array>({ write(data) {
       command += new TextDecoder().decode(data)
       if (command.endsWith('\x01')) { command = ''; emit('raw REPL; CTRL-B to exit\r\n>') }
-      else if (command.endsWith('\x04')) { const code = command; command = ''; emit('OK\r\n@@HH@@' + reply(code) + '\x04\x04>') }
+      else if (command.endsWith('\x04')) { const code = command; command = ''; emit('OK\r\n@@HH@@' + reply(code) + '@@END@@\x04\x04>') }
     } }),
   }
 }
