@@ -1,6 +1,9 @@
 -- 回退 130：5 个函数换回原文、安装包恢复两条写死的 CHECK、删外键、检测函数和两张名单表。
 -- 顺序：先回代码（装机服务、下发配置服务、后台），再回 131，最后回 130。
--- 只要有过 ED1-V2 以外的安装包、装机记录或能力行就拒绝，什么都不改；那之后只能往前修。可重复执行。
+-- 有下面任何一种就拒绝，什么都不改；那之后只能往前修：
+--   · ED1-V2 以外的安装包或装机记录（130 之前不可能有）；
+--   · ED1-V1、ED1-V2 以外的能力行（这两种 130 之前就有，回退不影响它们）。
+-- 可重复执行。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -12,9 +15,10 @@ DECLARE bundles bigint; sessions bigint; capabilities bigint;
 BEGIN
   SELECT count(*) INTO bundles FROM iot.gateway_install_bundles WHERE hardware <> 'ED1-V2';
   SELECT count(*) INTO sessions FROM iot.gateway_onboardings WHERE probe->>'hardware' <> 'ED1-V2';
-  SELECT count(*) INTO capabilities FROM iot.sensor_app_gateway_capabilities WHERE hardware <> 'ED1-V2';
+  SELECT count(*) INTO capabilities FROM iot.sensor_app_gateway_capabilities
+    WHERE hardware NOT IN ('ED1-V1', 'ED1-V2');
   IF bundles + sessions + capabilities > 0 THEN
-    RAISE EXCEPTION '130 回退被拒绝：已有 ED1-V2 以外的安装包 % 个、装机记录 % 条、能力行 % 条',
+    RAISE EXCEPTION '130 回退被拒绝：已有新型号的安装包 % 个、装机记录 % 条、能力行 % 条',
       bundles, sessions, capabilities USING ERRCODE = 'P0001';
   END IF;
 END $$;

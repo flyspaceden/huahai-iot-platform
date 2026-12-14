@@ -415,6 +415,15 @@ def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
     run_file(s, UP)  # 已执行过：再跑一遍什么都不变
     assert functions(s) == applied
 
+    def capability(hardware, vendor_firmware):
+        s.conn.execute(
+            "INSERT INTO iot.sensor_app_gateway_capabilities(gateway_id,hardware,vendor_firmware,"
+            "config_schema,launcher_version) VALUES(%s,%s,%s,'HH-CONFIG-v1','1.0.0')",
+            (begin(s)["gateway_id"], hardware, vendor_firmware),
+        )
+
+    capability("ED1-V1", "1.0.9")  # 130 之前就有的旧盒子，不挡回退
+
     class Undo(Exception):
         pass
 
@@ -445,10 +454,16 @@ def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
         assert functions(s) == applied
         raise Undo
 
-    s.bundle("ED2-V1", "0.1.1")
-    with pytest.raises(psycopg.errors.RaiseException, match="130 回退被拒绝"):
-        run_file(s, DOWN)
-    assert functions(s) == applied
+    # 能力行、安装包各自单独就足以挡住回退，且什么都没改
+    for add_ed2 in (lambda: capability("ED2-V1", "0.1.1"), lambda: s.bundle("ED2-V1", "0.1.1")):
+        with pytest.raises(Undo), s.conn.transaction():
+            add_ed2()
+            with pytest.raises(psycopg.errors.RaiseException, match="130 回退被拒绝：已有新型号"):
+                run_file(s, DOWN)
+            assert functions(s) == applied
+            profiles = "SELECT count(*) FROM iot.gateway_hardware_profiles"
+            assert s.conn.execute(profiles).fetchone()[0] == 2
+            raise Undo
 
 
 def test_130_aborts_when_a_body_is_not_the_reviewed_one(scene):
