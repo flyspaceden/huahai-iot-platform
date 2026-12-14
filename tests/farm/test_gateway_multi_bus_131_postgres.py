@@ -13,7 +13,9 @@ from uuid import uuid4
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
+from test_gateway_hardware_130_postgres import DOWN as DOWN_130
 from test_gateway_hardware_130_postgres import NEXT, as_admin, assert_reason, begin, run_file
+from test_gateway_hardware_130_postgres import functions as hardware_functions
 from test_gateway_hardware_130_postgres import scene as hardware_scene
 from test_pond_maps_postgres import isolated_scene, maps_scene
 
@@ -420,6 +422,17 @@ def test_131_rollback(scene):
     with pytest.raises(psycopg.errors.RaiseException, match="131 回退被拒绝：已有 1 版"):
         run_file(s, DOWN)
     assert functions(s) == applied and bus_ids(s, ed2) == TWO
+
+
+def test_130_rollback_is_refused_while_131_is_applied(scene):
+    s = scene
+    gateway = box(s, "ED1-V2")
+    before = hardware_functions(s), functions(s)
+    with pytest.raises(psycopg.errors.RaiseException, match="130 回退被拒绝：131 还在"):
+        run_file(s, DOWN_130)
+    assert (hardware_functions(s), functions(s)) == before
+    assert s.conn.execute("SELECT count(*) FROM iot.gateway_hardware_profiles").fetchone()[0] == 2
+    assert s.boxes.get(gateway, s.ids["ua"])["bus_ids"] == ONE
 
 
 def test_131_aborts_when_a_body_is_not_the_reviewed_one(scene):

@@ -23,6 +23,7 @@ from huahai_iot.gateway_onboarding_service import OnboardingProofReceiver
 NEXT = Path(__file__).resolve().parents[2] / "sql/baseline/next"
 UP = NEXT / "130_gateway_hardware_models.sql"
 DOWN = NEXT / "rollback/130_gateway_hardware_models_down.sql"
+DOWN_131 = NEXT / "rollback/131_gateway_multi_bus_down.sql"  # 131 还在时 130 不许回退
 ED1 = {"hardware": "ED1-V2", "vendor_firmware": "2.1.6", "free_bytes": 524288}
 ED2 = {"hardware": "ED2-V1", "vendor_firmware": "0.1.1", "free_bytes": 1572864}
 ED1_UNAME = "HaaS506-ED1 module V2.1.6 with ESP32S3"
@@ -411,6 +412,7 @@ def test_130_attributes_and_grants_are_minimal(scene):
 
 def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
     s = scene
+    run_file(s, DOWN_131)
     applied = functions(s)
     run_file(s, UP)  # 已执行过：再跑一遍什么都不变
     assert functions(s) == applied
@@ -468,6 +470,7 @@ def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
 
 def test_130_aborts_when_a_body_is_not_the_reviewed_one(scene):
     s = scene
+    run_file(s, DOWN_131)
     run_file(s, DOWN)
     definition = s.conn.execute("SELECT pg_get_functiondef(to_regprocedure(%s))", (INITIAL_BODY,)).fetchone()[
         0
