@@ -16,9 +16,8 @@ CONFIG_SCHEMA = "HH-CONFIG-v1"
 CONTROL_EPOCH = 1
 CONTROL_KEY_HEX = ""
 
-# One physical UART/RS485 bus is supported in the first ED1 profile.  These
-# values are applied with UART(2).init(); a stored snapshot may replace them
-# only when it still describes exactly one bus.
+# Starting settings of the first RS485 port only (ED1 has one port, ED2 two);
+# the platform's configuration takes over afterwards.
 UART_BUS_ID = "rs485-1"
 UART_BAUDRATE = 9600
 UART_DATA_BITS = 8

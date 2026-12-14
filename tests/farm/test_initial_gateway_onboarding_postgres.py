@@ -34,11 +34,11 @@ def module(name, path):
     return result
 
 
-def bundle_fixture(s, tmp_path):
+def bundle_fixture(s, tmp_path, hardware='ED1-V2', vendor_firmware='2.1.6'):
     # 合成测试证据只用于本地注册校验，绝不代表现场设备/安装/发布证明。
     builder = module('initial_bundle_build', ROOT / 'scripts/build_ed1_v2_bundle.py')
-    built = builder.build_bundle(tmp_path / 'bundle', version='t96-' + uuid4().hex[:12], target_hardware='ED1-V2',
-                                 vendor_firmware_min='2.1.6', vendor_firmware_max='2.1.6')
+    built = builder.build_bundle(tmp_path / 'bundle', version='t96-' + uuid4().hex[:12], target_hardware=hardware,
+                                 vendor_firmware_min=vendor_firmware, vendor_firmware_max=vendor_firmware)
     raw = built['manifest_raw']
     release = ReviewedRelease(version=built['manifest']['version'], manifest=built['manifest'], manifest_raw=raw,
         package_sha256=hashlib.sha256(raw).hexdigest(), test_evidence_sha256=hashlib.sha256(b'synthetic-local-only').hexdigest(),
