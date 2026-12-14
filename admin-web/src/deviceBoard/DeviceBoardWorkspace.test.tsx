@@ -119,6 +119,14 @@ describe('安装新盒子入口（向导）', () => {
     expect(await screen.findByRole('region', { name: '加盒子' })).toBeInTheDocument()
   })
 
+  it('能加盒子的人在盒子“更多”里有“改 WiFi”，没有拆回权限时也能用', async () => {
+    mount([], undefined, <DeviceBoardWorkspace user={installer} />)
+    fireEvent.click(await screen.findByRole('button', { name: '更多操作：盒子 · 1号盒' }))
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['改 WiFi'])
+    fireEvent.click(screen.getByRole('menuitem', { name: '改 WiFi' }))
+    expect(await screen.findByRole('dialog', { name: '改 WiFi · 1号盒' })).toBeInTheDocument()
+  })
+
   it('没有登录账号信息或没有新增盒子权限时不显示入口', async () => {
     mount()
     await screen.findByRole('heading', { name: '设备中心' })

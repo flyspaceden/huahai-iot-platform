@@ -148,7 +148,7 @@ export default function ProbeDiagnosis({ gatewayId, target, sensorName, snapshot
         {again}
       </>}
       {outcome.kind === 'empty' && <p role="status">这台盒子还没有任何采集配置，探头不会被读取：请先用“加探头”给这台盒子加上这只探头。</p>}
-      {outcome.kind === 'unsynced' && <><p role="status">盒子还没有应用最新的采集配置，现在不能当场读（新配置要盒子联网后才会生效，一般 1–2 分钟）。一直不同步多半是盒子不在线：检查供电和 4G 信号。</p>{again}</>}
+      {outcome.kind === 'unsynced' && <><p role="status">盒子还没有应用最新的采集配置，现在不能当场读（新配置要盒子联网后才会生效，一般 1–2 分钟）。一直不同步多半是盒子不在线：检查盒子供电和网络。</p>{again}</>}
       {outcome.kind === 'missing' && <p role="status">当前生效的配置里找不到这只探头（可能刚改过配置还没同步到盒子），请到“传感器采集配置”核对。</p>}
       {outcome.kind === 'disabled' && <p role="status">这只探头在采集配置里被停用了，盒子不会读它，所以没有数据：请到“传感器采集配置”里启用后再看。</p>}
       {outcome.kind === 'unsupported' && <p role="status">这只探头的型号一次要读的寄存器太多，不能当场试读；请看下面的可能原因。</p>}

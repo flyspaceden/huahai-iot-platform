@@ -1,0 +1,37 @@
+// 盒子的 WiFi 名称和密码：只从输入框经串口写进盒子，不进请求、存储、日志和报错文字。
+export type Wifi = { ssid: string; password: string }
+export type WifiResult = 'OK' | 'NOT_FOUND' | 'REJECTED' | 'TIMEOUT'
+export const NO_WIFI: Wifi = { ssid: '', password: '' }
+
+export const wifiFailure: Record<Exclude<WifiResult, 'OK'>, string> = {
+  NOT_FOUND: '没搜到这个 WiFi',
+  REJECTED: 'WiFi 密码不对',
+  TIMEOUT: '没连上这个 WiFi，请检查信号后再试',
+}
+
+/** 盒子试连没成功：改好输入可以再来，不用重新填。 */
+export class WifiRejected extends Error {}
+
+export function wifiProblem({ ssid, password }: Wifi): string | null {
+  const size = new TextEncoder().encode(ssid).length
+  if (!size) return '请填 WiFi 名称'
+  if (size > 32 || /[\p{Cc}\p{Cs}]/u.test(ssid)) return 'WiFi 名称太长或有不能用的字符'
+  if (!/^[\x20-\x7e]{8,63}$/.test(password)) return 'WiFi 密码要 8–63 位，只能是英文、数字和符号'
+  // 盒子配置的自检把这两种开头当成“没填”
+  if ([ssid, password].some(v => v.startsWith('replace-') || v.startsWith('填写'))) return 'WiFi 名称和密码不能以“replace-”或“填写”开头'
+  return null
+}
+
+/** 配置里的两行；JSON 字符串的写法在 Python 里含义相同。 */
+export const wifiLines = (w: Wifi) => ({ WIFI_SSID: `WIFI_SSID = ${JSON.stringify(w.ssid)}`, WIFI_PASSWORD: `WIFI_PASSWORD = ${JSON.stringify(w.password)}` })
+
+/** 把平台留空的两行填上；缺行、重复或不是空值都不写。 */
+export function applyWifi(config: Uint8Array, w: Wifi): Uint8Array {
+  let text = new TextDecoder('utf-8', { fatal: true }).decode(config)
+  for (const [name, line] of Object.entries(wifiLines(w))) {
+    const found = text.match(new RegExp(`^${name}[ \\t]*=.*$`, 'gm')) ?? []
+    if (found.length !== 1 || found[0] !== `${name} = ''`) throw new Error('安装配置不完整，WiFi 没有写入。')
+    text = text.replace(new RegExp(`^${name} = ''$`, 'm'), () => line)
+  }
+  return new TextEncoder().encode(text)
+}

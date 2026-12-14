@@ -10,6 +10,8 @@ import { isPlatformAdmin } from '../companyContext'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import { PermissionContext } from '../PermissionContext'
 import type { AuthenticatedUser } from '../types'
+import { bundleLabel, modelSummary } from '../boxModels'
+import WifiFields from './WifiFields'
 import { announceCompany, dropParams, useCompanyLabels } from './companyScope'
 import { Button, Checkbox, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, TextField, cx } from '../design'
 import { SerialPortHint, SerialPortTroubleshoot } from '../SerialPortHelp'
@@ -50,7 +52,7 @@ function StepBar({ step }: { step: InstallStep }) {
 function Fallback({ stationId, unitId }: { stationId?: string; unitId?: string }) {
   return (
     <p className="install-fallback">
-      遇到向导处理不了的情况（盒子已有其他身份需要维护、应用槽需要恢复、取消或过期后要重开同一台、需要新建基地、非 ED1 V2 型号）：
+      遇到向导处理不了的情况（盒子已有其他身份需要维护、应用槽需要恢复、取消或过期后要重开同一台、需要新建基地）：
       <a href={classicOnboardingHref(stationId, unitId)}>使用技术接入页面</a>
     </p>
   )
@@ -68,7 +70,7 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
   onBoxReady?: (ready: BoxReady) => void
 }) {
   const flow = useGatewayOnboarding({ station: base, roles: user.roles, accountId: user.userId, onReady: () => pond.refresh() })
-  const { session, sessions, probe, busy, loading, error, readError, bundleError, recovery, storageWarning, bundles, bundleId, setBundleId,
+  const { session, sessions, probe, busy, loading, error, readError, bundleError, recovery, storageWarning, model, wifi, wifiError, changeWifi, bundles, bundleId, setBundleId,
     confirmed, setConfirmed, progress, canOperate, enabled, serialSupported, portMissing } = flow
   // 登记字段用 hook 的状态：上次创建结果待确认时，已从恢复记录预填并锁定（与技术接入页面一致），确认时发出与原请求相同的内容
   const { name, setName, position, setPosition, sn, setSn } = flow
@@ -154,7 +156,7 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
         <>
           <p className="install-panel__title">{`连接盒子：${session.name}`}</p>
           <ol className="install-howto">
-            <li>给盒子接上电源，装好 SIM 卡和 4G 天线。</li>
+            <li>给盒子接上电源。</li>
             <li>用 USB 线把盒子接到这台电脑；如果开着 Thonny，先断开它的连接。</li>
             <li>点下面的“连接盒子”，在浏览器弹出的窗口里选中盒子的串口，再点“连接”。</li>
           </ol>
@@ -177,12 +179,13 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
       {messages}
       <p className="install-panel__title">已检测到盒子</p>
       <dl className="install-facts">
-        <div><dt>型号</dt><dd>{probe.hardware === 'ED1-V2' ? 'ED1 V2（4G）' : probe.hardware}</dd></div>
+        <div><dt>型号</dt><dd>{model ? modelSummary(model) : probe.hardware}</dd></div>
         <div><dt>厂商固件</dt><dd>{probe.vendor_firmware}</dd></div>
         <div><dt>盒子编号</dt><dd className="install-mono">{probe.uid}</dd></div>
         <div><dt>剩余存储</dt><dd>{`${Math.floor(probe.free_bytes / 1024)} KiB`}</dd></div>
         <div><dt>探头</dt><dd>盒子上线后，在“添加探头”里自动识别已接好的探头（型号、测点、地址）。</dd></div>
       </dl>
+      {model?.network_mode === 'LTE' && <p className="install-muted">安装前装好 SIM 卡和 4G 天线。</p>}
       {probe.existing_identity && <p className="install-muted" role="status">这台盒子装过程序，安装时会核对是不是同一次安装；不是的话请用技术接入页面维护。</p>}
       <div className="install-actions">
         <Button onClick={flow.stop} disabled={busy}>上一步</Button>
@@ -200,14 +203,15 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
         <div><dt>基地</dt><dd>{base.name}</dd></div>
         <div><dt>塘口</dt><dd>{pond.unit?.name || pond.unit?.code || '—'}</dd></div>
         <div><dt>盒子</dt><dd>{session?.name}{session?.install_position ? `（${session.install_position}）` : ''}</dd></div>
-        {probe && <div><dt>型号与编号</dt><dd><span>ED1 V2 · </span><span className="install-mono">{probe.uid}</span></dd></div>}
+        {probe && <div><dt>型号与编号</dt><dd><span>{model ? modelSummary(model) : probe.hardware} · </span><span className="install-mono">{probe.uid}</span></dd></div>}
       </dl>
+      {probe && model?.network_mode === 'WIFI' && <WifiFields value={wifi} error={wifiError} disabled={busy} onChange={changeWifi} />}
       {phase === 'DETECTED' && (
         <>
           {!bundles.length && !loading && <p className="install-muted" role="status">还没有可用的安装版本，请联系管理员。</p>}
           {bundleError && <p className="install-muted" role="status">{bundleError}</p>}
           <Select label="安装版本" value={bundleId} disabled={busy} placeholder="请选择已核验的版本" onChange={e => setBundleId(e.target.value)}
-            options={bundles.map(b => ({ value: b.bundle_id, label: `${b.version} · ED1 V2 / 4G` }))} />
+            options={bundles.map(b => ({ value: b.bundle_id, label: bundleLabel(b) }))} />
         </>
       )}
       <Checkbox label="我已核对盒子、基地和塘口，同意安装通用程序并绑定" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} />
@@ -224,7 +228,7 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
       {messages}
       <div className="install-result" data-tone={phase === 'READY' ? 'ok' : 'info'} role="status">
         <p className="install-panel__title">{phase === 'READY' ? '盒子已上线，安装完成' : '程序已装好，正在等盒子上线'}</p>
-        <p>{phase === 'READY' ? '平台已确认盒子身份和程序正常。' : '请保持盒子通电和 4G 信号；每 5 秒自动刷新一次，一般几分钟内上线。'}</p>
+        <p>{phase === 'READY' ? '平台已确认盒子身份和程序正常。' : '请保持盒子通电和网络；每 5 秒自动刷新一次，一般几分钟内上线。'}</p>
       </div>
       <dl className="install-facts">
         <div><dt>盒子</dt><dd>{session.name}</dd></div>
