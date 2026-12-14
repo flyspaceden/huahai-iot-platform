@@ -23,6 +23,7 @@ from huahai_iot.gateway_onboarding_service import OnboardingProofReceiver, Priva
 NEXT = Path(__file__).resolve().parents[2] / "sql/baseline/next"
 UP = NEXT / "130_gateway_hardware_models.sql"
 DOWN = NEXT / "rollback/130_gateway_hardware_models_down.sql"
+UP_131 = NEXT / "131_gateway_multi_bus.sql"
 DOWN_131 = NEXT / "rollback/131_gateway_multi_bus_down.sql"  # 131 还在时 130 不许回退
 ED1 = {"hardware": "ED1-V2", "vendor_firmware": "2.1.6", "free_bytes": 524288}
 ED2 = {"hardware": "ED2-V1", "vendor_firmware": "0.1.1", "free_bytes": 1572864}
@@ -417,7 +418,7 @@ def test_130_startup_reports_missing_templates_and_never_fails(scene, tmp_path, 
     )
     loaded, *rest = report(worker, "# other template")
     assert loaded.startswith("CONFIG_TEMPLATE_LOADED ") and rest == [missing]
-    template = (NEXT.parents[2] / "firmware/ed1_v2/config.example.py").read_text()
+    template = (NEXT.parents[2] / "firmware/ed1_v2/config.v2.example.py").read_text()
     assert report(worker, template) == ["CONFIG_TEMPLATE_LOADED " + fingerprint]
     assert report(broken, template)[-1] == "CONFIG_TEMPLATE_CHECK_SKIPPED"
 
@@ -488,8 +489,13 @@ def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
         assert functions(s) == applied
         raise Undo
 
+    def bundle():
+        run_file(s, UP_131)  # ED2 的程序包比旧上限大，要有 131 才登记得进去
+        s.bundle("ED2-V1", "0.1.1")
+        run_file(s, DOWN_131)
+
     # 能力行、安装包各自单独就足以挡住回退，且什么都没改
-    for add_ed2 in (lambda: capability("ED2-V1", "0.1.1"), lambda: s.bundle("ED2-V1", "0.1.1")):
+    for add_ed2 in (lambda: capability("ED2-V1", "0.1.1"), bundle):
         with pytest.raises(Undo), s.conn.transaction():
             add_ed2()
             with pytest.raises(psycopg.errors.RaiseException, match="130 回退被拒绝：已有新型号"):
