@@ -157,6 +157,7 @@ def _clear_slot_module_cache():
         "template_codec",
         "board_ed2",
         "multi_bus",
+        "segment_outbox",
     ):
         sys.modules.pop(name, None)
 

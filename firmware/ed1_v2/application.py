@@ -2066,6 +2066,8 @@ def run(
         command_store.commit(payload, epoch, seq)
         return True
 
+    if multi_port:
+        Outbox = _v2_module("segment_outbox", "SegmentOutbox").SegmentOutbox
     outbox = Outbox(queue_path, node_id)
     if app_slots is None:
         transport = download_transport or getattr(runtime, "download_transport", None)

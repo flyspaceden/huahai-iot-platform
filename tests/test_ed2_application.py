@@ -33,7 +33,7 @@ crc16 = load("template_codec").crc16
 
 KEY = b"0123456789abcdef0123456789abcdef"
 NODE = "node-01"
-MULTI = ("multi_bus", "board_ed2")
+MULTI = ("multi_bus", "board_ed2", "segment_outbox")
 CHIP_ID = b"\x10\x20\x30\x00\x00\x00"
 MAC = b"\x10\x20\x30\x40\x50\x60"
 

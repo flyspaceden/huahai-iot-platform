@@ -128,3 +128,82 @@ def test_endless_write_failure_restarts_the_box(tmp_path, monkeypatch, model):
     faults.count = 0
     box.boot().run_until(30 * MINUTE, 1000)
     assert len(box.server.stored) > len(stored) + 100 and len(box.resets) == 1
+
+
+def outbox(name):
+    spec = importlib.util.spec_from_file_location("storage_test_" + name, FIRMWARE / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def event(number):
+    return {
+        "asset_id": "a", "point_id": "p", "channel_id": f"channel-{number}", "channel_key": "k",
+        "binding_revision": 1, "config_epoch": 1, "config_revision": 1, "metric_code": 41301, "unit": "℃",
+        "value": number / 10, "raw_frame_hex": "01030a" + "000a" * 5 + "ffff",
+    }
+
+
+def fill(box, start, count, batch=5):
+    for number in range(start, start + count):
+        box.enqueue_event(event(number), observed_at_ms=1800000000000 + number)
+        if number % batch == batch - 1:
+            box.flush()
+
+
+def stored(box, message_id):
+    topic = f"huahai/v1/devices/{NODE}/receipts".encode()
+    assert box.receipt(topic, json.dumps({"message_id": message_id, "status": "STORED"}).encode())
+
+
+def files(folder):
+    return sorted(int(path.suffix[1:]) for path in Path(folder).iterdir())
+
+
+def test_segments_hold_1000_and_survive_restart(tmp_path):
+    module = outbox("segment_outbox")
+    path = str(tmp_path / "queue.json")
+    box = module.SegmentOutbox(path, NODE)
+    fill(box, 0, 1000)
+    assert files(tmp_path) == list(range(20))
+    with pytest.raises(ValueError, match="QUEUE_FULL"):
+        box.enqueue_event(event(1000), observed_at_ms=1800000000000)
+    again = module.SegmentOutbox(path, NODE)
+    assert again.items == box.items and again.next_sequence == 1000
+    # 整段都有回执才删文件；没删的那段重启后会多发，平台去重。
+    for item in list(again.items)[:74]:
+        stored(again, item["message_id"])
+    assert files(tmp_path) == list(range(1, 20)) and len(again.items) == 926
+    assert len(module.SegmentOutbox(path, NODE).items) == 950
+    for item in list(again.items):
+        stored(again, item["message_id"])
+    assert files(tmp_path) == [19] and again.items == []
+    last = module.SegmentOutbox(path, NODE)
+    assert last.next_sequence == 1000 and last.stream_id == box.stream_id
+    assert last.enqueue_event(event(1), observed_at_ms=1800000000000).endswith("-1000")
+
+
+@pytest.mark.parametrize("bad,kept", [(0, 70), (2, 100)])
+def test_broken_segment_is_set_aside(tmp_path, bad, kept):
+    module = outbox("segment_outbox")
+    path = str(tmp_path / "queue.json")
+    box = module.SegmentOutbox(path, NODE)
+    fill(box, 0, 120)
+    Path(f"{path}.{bad}").write_bytes(b"{")
+    again = module.SegmentOutbox(path, NODE)
+    assert len(again.items) == kept and Path(path + ".bad").exists()
+    used = {item["message_id"] for item in box.items}
+    fresh = again.enqueue_event(event(1), observed_at_ms=1800000000000)
+    assert fresh not in used
+    # 没来得及写就断电，重启后编号也不会和用过的重。
+    fresh = module.SegmentOutbox(path, NODE).enqueue_event(event(1), observed_at_ms=1800000000000)
+    assert fresh not in used
+
+
+def test_unwritten_readings_are_not_published(tmp_path):
+    module = outbox("segment_outbox")
+    box = module.SegmentOutbox(str(tmp_path / "queue.json"), NODE)
+    box.enqueue_event(event(1), observed_at_ms=1800000000000)
+    with pytest.raises(OSError):
+        box.publish_pending(None)

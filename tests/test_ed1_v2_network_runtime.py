@@ -268,7 +268,7 @@ def test_prepare_keeps_valid_clock_trust_during_lost_wifi_without_claiming_new_n
     clock.tick += 100
 
     # Reconnect is bounded and fails, but the prior verified clock is still
-    # within its one-hour monotonic trust window.  This lets the application
+    # within its 24-hour monotonic trust window.  This lets the application
     # keep durable offline samples while network reachability is reported
     # independently through ``network_connected``.
     assert runtime.prepare() is True
