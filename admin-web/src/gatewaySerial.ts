@@ -210,10 +210,10 @@ export class GatewaySerial {
       return { output, error }
     } finally { this.commands = false }
   }
-  private async execute(code: string) {
-    const { output, error } = await this.run(code, 10000)
+  /** 只执行，不取结果；要从盒子读值一律用 ask()。 */
+  private async execute(code: string): Promise<void> {
+    const { error } = await this.run(code, 10000)
     if (withoutLogs(error)) throw new Error('设备执行失败，安装尚未确认完成。')
-    return withoutLogs(output)
   }
   /** 执行一段用 say() 报结果的命令；say() 放在最后一句，没有那一行、或那一行没有结束标记，就是没执行完。 */
   private async ask(code: string, failed = '设备执行失败，安装尚未确认完成。', timeout = 10000) {
@@ -284,6 +284,8 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     const same = model.uname_machine ? found.uname_machine === model.uname_machine : isLegacyEd1(found.uname_machine)
     return { ...found, hardware: same ? model.hardware : 'UNKNOWN', vendor_firmware: same && model.uname_machine ? model.vendor_firmware : found.vendor_firmware }
   }
+  /** 盒子上这个文件的指纹，没有文件时是 'None'；_hash 由 probe 留在盒子内存里。 */
+  private hashOf(path: string) { return this.ask(say(`str(_hash(${q(path)}))`)) }
   private async write(path: string, bytes: Uint8Array) {
     const parts = path.split('/').slice(1, -1)
     let prefix = ''
@@ -348,39 +350,39 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     let needed = 16384
     if (!probe.slots_initialized) needed += 2 * (payload.manifest.total_size ?? 0) + 2 * 33292 + 16384
     for (const file of files) {
-      if (await this.execute(`print(_hash(${q('/' + file.path)}))`) === file.sha256) installed.add(file.path)
-      else if (await this.execute(`print(_hash(${q(staging + '/' + file.path)}))`) === file.sha256) staged.add(file.path)
+      if (await this.hashOf('/' + file.path) === file.sha256) installed.add(file.path)
+      else if (await this.hashOf(staging + '/' + file.path) === file.sha256) staged.add(file.path)
       else needed += file.bytes.length
     }
     const delivered = decode(payload.device_config_b64)
     // 先填好 WiFi 再算指纹：读回比对的是真正写进盒子的内容
     const config = model.network_mode === 'WIFI' && wifi ? applyWifi(delivered, wifi) : delivered, configHash = await sha256(config)
     if (!installed.has('main.py')) needed += probe.main_size
-    const configInstalled = await this.execute(`print(_hash('/device_config.py'))`) === configHash
-    const configStaged = await this.execute(`print(_hash(${q(staging + '/device_config.py')}))`) === configHash
+    const configInstalled = await this.hashOf('/device_config.py') === configHash
+    const configStaged = await this.hashOf(staging + '/device_config.py') === configHash
     if (!configInstalled && !configStaged) needed += config.length
     if (probe.free_bytes < needed) throw new Error('恢复安装所需空间不足，请保留设备状态。')
     // 标记先写临时文件，校验后一次切换，断线不会截断原标记。
     const marker = new TextEncoder().encode(JSON.stringify({ session_id: payload.session_id, package_sha256: payload.manifest.package_sha256 }))
     const markerTemp = '/ed1/onboarding-' + payload.session_id + '.tmp'
     await this.write(markerTemp, marker)
-    if (await this.execute(`print(_hash(${q(markerTemp)}))`) !== await sha256(marker)) throw new Error('安装标记读回失败。')
+    if (await this.hashOf(markerTemp) !== await sha256(marker)) throw new Error('安装标记读回失败。')
     await this.execute(`import os\nos.rename(${q(markerTemp)},'/ed1/onboarding.json')\nif hasattr(os,'sync'): os.sync()`)
     for (let i = 0; i < files.length; i++) {
       report(`正在安装程序 ${i + 1}/${files.length}`)
       const file = files[i]
       if (installed.has(file.path) || staged.has(file.path)) continue
       await this.write(staging + '/' + file.path, file.bytes)
-      if (await this.execute(`print(_hash(${q(staging + '/' + file.path)}))`) !== file.sha256) throw new Error('设备读回校验失败，请保留本次安装会话重试。')
+      if (await this.hashOf(staging + '/' + file.path) !== file.sha256) throw new Error('设备读回校验失败，请保留本次安装会话重试。')
     }
     report('正在写入设备独立身份')
     if (!configInstalled && !configStaged) {
       await this.write(staging + '/device_config.py', config)
-      if (await this.execute(`print(_hash(${q(staging + '/device_config.py')}))`) !== configHash) throw new Error('设备身份读回校验失败。')
+      if (await this.hashOf(staging + '/device_config.py') !== configHash) throw new Error('设备身份读回校验失败。')
     }
     if (!installed.has('main.py') && probe.main_sha256) {
       const backup = staging + '/original-main.py'
-      if (await this.execute(`print(_hash(${q(backup)}))`) !== probe.main_sha256) {
+      if (await this.hashOf(backup) !== probe.main_sha256) {
         await this.execute(`import os
 with open('/main.py','rb') as original:
  with open(${q(backup)},'wb') as saved:
@@ -389,7 +391,7 @@ with open('/main.py','rb') as original:
    if not chunk: break
    saved.write(chunk)
 if hasattr(os,'sync'): os.sync()`)
-        if (await this.execute(`print(_hash(${q(backup)}))`) !== probe.main_sha256) throw new Error('原启动程序备份校验失败。')
+        if (await this.hashOf(backup) !== probe.main_sha256) throw new Error('原启动程序备份校验失败。')
       }
     }
     // 原 main 保持在原位，所有其他文件完成后仅一次 rename 覆盖启动入口。

@@ -102,7 +102,7 @@ for line in sys.stdin:
         if state['log'] and WLAN.on:err+=LOG+'\r\n';print(LOG,file=out)
         text=out.getvalue()
         # glue：日志抢在换行之前，直接粘在结果后面；cut：结果只出来一部分
-        if state['glue'] and WLAN.on:text=text.rstrip('\n')+LOG+'\r\n'
+        if state['glue']:text=text.rstrip('\n')+LOG+'\r\n'
         if state['cut']:text=text.rstrip()[:-9]
         result={'out':text,'error':err}
     print(json.dumps(result),flush=True)
