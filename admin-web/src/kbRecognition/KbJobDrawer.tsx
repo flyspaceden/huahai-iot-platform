@@ -6,6 +6,7 @@ import { Button, Drawer, ErrorState, Loading } from '../design'
 import { KbPhotos } from './KbPhotos'
 import { KbResultView } from './KbResultView'
 import { KbReviewForm, type KbReviewInput } from './KbReviewForm'
+import { refreshAiQuota } from '../aiMembership/aiQuota'
 import {
   isKbTerminal, kbErrorMessage, reuseCommandId,
   type KbAnswer, type KbApi, type KbCandidate, type KbConfig, type KbJob, type KbReview, type KbReviewBody,
@@ -123,6 +124,7 @@ export function KbJobDrawer({ api, client, company, jobId, config, retryAllowed,
     api.retryJob(job.job_id, id, abort.signal).then(created => {
       if (abort.signal.aborted || activeId.current !== job.job_id) return
       retrySlot.current = null
+      refreshAiQuota() // 顶栏 AI 额度细线重新取
       setBusy(null)
       onRetried(created)
       onClose()

@@ -8,7 +8,7 @@ import AdminSidebar,{adminPageHref} from './AdminSidebar'
 import type { AuthenticatedUser, ProtocolMetric, SourceType, Station } from './types'
 import { Button, Select } from './design'
 import AdminTopbar from './AdminTopbar'
-import { accessibleCompanyIds, isPlatformAdmin, soleCompanyOf, topbarContextName, useCompanyNames } from './companyContext'
+import { accessibleCompanyIds, isPlatformAdmin, soleCompanyOf, topbarCompany, useCompanyNames } from './companyContext'
 import { ScopeBar } from './stationScope'
 
 type Row = Record<string, unknown>
@@ -41,10 +41,11 @@ function SensorPortalContent({ user, onLogout }: { user: AuthenticatedUser; onLo
   }, [refresh, user])
   const station = stations.find(s => s.id === selectedId),access=companyFunctionAccess(user.functionAccess,station?.organizationId)
   const names = useCompanyNames()
-  const context = topbarContextName({ page: 'sensor-templates', platformAdmin: isPlatformAdmin(user.roles), station: station ? { organizationId: station.organizationId } : null, names, soleCompanyId: soleCompanyOf(user.roles, user.functionAccess), allowedCompanyIds: accessibleCompanyIds(user.functionAccess) })
+  const current = topbarCompany({ page: 'sensor-templates', platformAdmin: isPlatformAdmin(user.roles), station: station ? { organizationId: station.organizationId } : null, names, soleCompanyId: soleCompanyOf(user.roles, user.functionAccess), allowedCompanyIds: accessibleCompanyIds(user.functionAccess) })
+  const context = current.name
   const stationSelect = <Select fieldClassName="onboarding-portal-station" label="探头所属基地" value={selectedId} onChange={event => { setSelectedId(event.target.value);setUnitId(''); window.history.replaceState(null, '', '/sensor-onboarding' + (event.target.value ? '?station_id=' + encodeURIComponent(event.target.value) : '')) }} placeholder="请选择基地" options={stations.map(s => ({ value: s.id!, label: s.name }))} />
   return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar userId={user.userId} page="sensor-templates" stationId={station?.id} unitId={unitId} ready={!loading && !error} /><div className="main-wrap">
-    <AdminTopbar user={user} context={context} platformAdmin={isPlatformAdmin(user.roles)} onLogout={onLogout} onPasswordChanged={() => { void onLogout().catch(() => setError('退出未完成，请重试。')) }} onNotice={() => setError('退出未完成，请重试。')} />
+    <AdminTopbar user={user} context={context} companyId={current.id} platformAdmin={isPlatformAdmin(user.roles)} onLogout={onLogout} onPasswordChanged={() => { void onLogout().catch(() => setError('退出未完成，请重试。')) }} onNotice={() => setError('退出未完成，请重试。')} />
     <main id="main" tabIndex={-1} className="sensor-onboarding-portal">
     <p className="onboarding-portal-back"><a href={adminPageHref(operationAllowed(access, '/sensors') ? 'sensors' : 'overview', station?.id, unitId)}>返回管理后台</a></p>
     {error && <p className="form-error" role="alert">{error}<Button onClick={() => setRefresh(v => v + 1)}>重新读取接入资料</Button></p>}

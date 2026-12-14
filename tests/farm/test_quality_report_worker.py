@@ -1,10 +1,16 @@
+import json
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from billing_fakes import Recorder
 
+from huahai_billing import meter
+from huahai_billing.client import CallKey
+from huahai_iot_farm import quality_report_llm
 from huahai_iot_farm import quality_report_worker as worker
+from huahai_iot_farm.billing_meter import farm_usage
 from huahai_iot_farm.repository import FarmError
 
 
@@ -36,7 +42,9 @@ class Store:
 
     def execute(self, sql, params=()):
         self.updates.append((sql, params))
-        if "llm_attempted_at=" in sql:
+        if "llm_attempted_at=NULL" in sql:
+            self.row.update(llm_attempted_at=None, llm_input_sha256=None)
+        elif "llm_attempted_at=" in sql:
             self.row.update(llm_attempted_at=datetime.now(UTC), llm_input_sha256=params[0])
         if "llm_result=" in sql:
             self.row["llm_result"] = params[0].obj
@@ -785,3 +793,80 @@ def test_superseded_successful_job_keeps_original_version_and_success(monkeypatc
     monkeypatch.setattr(reports, 'report_row', lambda *args: {'expected_generation': 2})
     value = reports.job(tx, 'old')
     assert value['status'] == 'SUCCEEDED' and value['version'] == 1 and value['error'] == ''
+
+
+def test_quality_report_metered(tmp_path, monkeypatch):
+    monkeypatch.setattr(quality_report_llm, "protected_model_key", lambda path: "sk-test")
+    replies = []
+
+    def transport(endpoint, token, body, timeout):
+        return json.dumps({
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": json.dumps(replies.pop(0))}}],
+            "usage": {"prompt_tokens": 21, "completion_tokens": 5},
+        }).encode()
+
+    provider = quality_report_llm.BailianReportAnalysis(
+        endpoint="https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+        allowed_origin="https://dashscope.aliyuncs.com", model="qwen3.8-flash",
+        key_file=str(tmp_path / "key"), transport=meter.metered_transport(transport, read_usage=farm_usage),
+    )
+    snapshot = {**evidence(), "scope": {"unit_ids": ["u-1", "u-2"]}}
+    recorder = Recorder()
+    meter.configure(recorder)
+    try:
+        states = []
+        for content in ({"items": []}, {"items": "不合格"}):
+            replies.append(content)
+            tx = Store({"llm_attempted_at": None, "llm_result": None})
+            job = {"job_id": "job-q", "lease_token": "token", "attempts": 3}
+            result = worker._interpret(service_for(tx, provider), "actor", "org", job, snapshot, None)
+            states.append(result["state"])
+    finally:
+        meter.configure(None)
+    assert states == ["READY", "REJECTED"]
+    key = CallKey("IOT", "QUALITY_REPORT_AI", "job-q", 3, 1)
+    assert [(a["key"], a["tenant_id"], a["object_ids"]) for a in recorder.authorize_calls] == [
+        (key, "org", ["u-1", "u-2"])] * 2
+    outcomes = [(r["key"], r["outcome"]) for r in recorder.report_calls]
+    assert outcomes == [(key, "SUCCEEDED"), (key, "REJECTED")]
+    assert recorder.report_calls[0]["usage"] == meter.Usage(input_tokens=21, output_tokens=5)
+
+
+def test_billing_denial_is_not_cached_and_later_allowed_call_interprets():
+    from billing_fakes import Recorder
+
+    from huahai_billing import meter
+
+    tx = Store({"llm_attempted_at": None, "llm_result": None})
+    calls = []
+    provider = SimpleNamespace(analyze=lambda rows: calls.append(rows) or {"items": []})
+    job = {"job_id": "job", "lease_token": "token"}
+    snapshot = evidence() | {"scope": {"unit_ids": ["u1"]}}
+    rec = Recorder(deny="EXPIRED")
+    meter.configure(rec)
+    try:
+        denied = worker._interpret(service_for(tx, provider), "actor", "org", job, snapshot, None)
+        assert denied["state"] == "REJECTED" and denied["stage"] == "BILLING"
+        assert denied["error_code"] == "AI_EXPIRED"
+        assert calls == [] and tx.updates == [] and tx.row["llm_attempted_at"] is None
+        assert [(c["feature"], c["object_ids"]) for c in rec.check_calls] == [("QUALITY_REPORT_AI", ["u1"])]
+        meter.configure(Recorder())
+        allowed = worker._interpret(service_for(tx, provider), "actor", "org", job, snapshot, None)
+    finally:
+        meter.configure(None)
+    assert allowed["state"] == "READY" and len(calls) == 1 and tx.row["llm_result"] == allowed
+
+
+def test_in_call_billing_denial_clears_attempt_marker_and_is_not_cached():
+    from huahai_billing.meter import BillingDenied
+
+    tx = Store({"llm_attempted_at": None, "llm_result": None})
+
+    def analyze(_):
+        raise BillingDenied("QUOTA_EXHAUSTED")
+
+    result = worker._interpret(service_for(tx, SimpleNamespace(analyze=analyze)), "actor", "org",
+                               {"job_id": "job", "lease_token": "token"}, evidence(), None)
+    assert (result["stage"], result["error_code"]) == ("BILLING", "AI_QUOTA_EXHAUSTED")
+    assert tx.row["llm_attempted_at"] is None and tx.row["llm_result"] is None

@@ -22,6 +22,7 @@ from . import (
     koi_alerts,
     koi_fish_photos,
     koi_manual,
+    koi_monthly_worker,
     koi_summary,
     lab_document_worker,
     pond_map_worker,
@@ -255,10 +256,11 @@ def ai_reports_once(service, actor_id, company_id, *, now=None):
 
 
 def koi_routine_once(service, actor, company_id, *, now=None):
-    """锦鲤鱼池例行一轮：先开启新接探头的默认预警，再补当天的每日摘要，最后清作废视频的文件；各步各自事务。
+    """锦鲤鱼池例行一轮：先开启新接探头的默认预警，再补当天的每日摘要，再清作废视频的文件，
+    最后出上个月的月度报告（到点才出，每月一次）；各步各自事务。
 
     摘要的模型客户端由 runtime 装配（三个开关都开才有），没有时出规则文字。
-    清视频文件失败只记日志，不影响预警和摘要（下一轮再清）。"""
+    清视频文件失败只记日志，不影响预警和摘要（下一轮再清）；月度报告出错同样只记日志，不影响前三步的结果。"""
     at = now or datetime.now(UTC)
     with _catalog_scope(service):
         seeded = service.run(actor, company_id, koi_alerts.seed_unit_items)
@@ -278,7 +280,17 @@ def koi_routine_once(service, actor, company_id, *, now=None):
                 break
             attempted.update(handled)
         purged = _purge_koi_videos(service, actor, company_id, at)
-    return {"seeded": seeded, "summaries": summaries, "purged": purged}
+        monthly = _koi_monthly_report(service, actor, company_id, at)
+    return {"seeded": seeded, "summaries": summaries, "purged": purged, "monthly": monthly}
+
+
+def _koi_monthly_report(service, actor, company_id, at):
+    try:
+        return koi_monthly_worker.run_once(service, actor, company_id, now=at)
+    except Exception as error:  # run_once 本身不抛；这里兜底，保证前三步的结果照常返回
+        logging.getLogger(__name__).error(
+            "锦鲤月度报告这一轮出错，下一轮再试：公司 %s（%s）", company_id, type(error).__name__)
+        return "failed"
 
 
 def _purge_koi_videos(service, actor, company_id, at):

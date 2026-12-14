@@ -5,6 +5,7 @@ import type { FarmClient } from '../api/farm'
 import { Button, Select, Textarea } from '../design'
 import FarmFiles from '../FarmFiles'
 import { kbErrorMessage, reuseCommandId, type KbApi, type KbConfig, type KbCreateJobBody, type KbJob } from './kbRecognition.api'
+import { refreshAiQuota } from '../aiMembership/aiQuota'
 
 const NOTE_LIMIT = 200
 
@@ -65,6 +66,7 @@ export function KbStartPanel({ api, client, company, userId, config, units, onCr
       const job = await api.createJob(body, controller.signal)
       if (controller.signal.aborted) return
       slot.current = null
+      refreshAiQuota() // 顶栏 AI 额度细线重新取
       // 成功后清照片与备注，品种和塘保留
       clearPhotos(); setNote('')
       onCreated(job)

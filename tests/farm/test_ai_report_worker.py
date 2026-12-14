@@ -11,10 +11,15 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from billing_fakes import Exploding, Recorder
 
+from huahai_billing import meter
+from huahai_billing.client import CallKey
 from huahai_iot_farm import ai_report_worker as worker
+from huahai_iot_farm import quality_report_llm
 from huahai_iot_farm.ai_report_periods import LOCAL
 from huahai_iot_farm.ai_report_worker import ENGINE_VERSION, content_sha256, run_once, schedule
+from huahai_iot_farm.billing_meter import farm_usage
 from huahai_iot_farm.repository import FarmError
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ai_report_payload.json"
@@ -400,3 +405,49 @@ def test_heartbeat_uses_its_own_writable_transaction(tmp_path):
     run_once(svc, ACTOR, ORG)
     # 取数中途续一次（假取数里断言了此时只读事务仍开着），之后每步之间各续一次
     assert svc.names().count("farm.ai_report_renew") == 4
+
+
+def metered_model(tmp_path, monkeypatch, sent):
+    """真实百炼客户端 + 计量包装的假 transport：挑第一条 summary 候选句。"""
+    monkeypatch.setattr(quality_report_llm, "protected_model_key", lambda path: "sk-test")
+
+    def transport(endpoint, token, body, timeout):
+        user = json.loads(json.loads(body)["messages"][1]["content"])
+        first = next(c for c in user["candidates"] if c["kind"] == "summary")
+        sent.append(first["id"])
+        content = json.dumps({"summary": [first["id"]], "risks": []})
+        return json.dumps({
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": content}}],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 7},
+        }).encode()
+
+    return quality_report_llm.BailianReportAnalysis(
+        endpoint="https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+        allowed_origin="https://dashscope.aliyuncs.com", model="qwen3.8-flash",
+        key_file=str(tmp_path / "key"), transport=meter.metered_transport(transport, read_usage=farm_usage),
+    )
+
+
+@pytest.mark.parametrize("client", [Recorder, Exploding])
+def test_ai_report_metered_with_unit_ids(tmp_path, monkeypatch, client):
+    billing = client()
+    meter.configure(billing)
+    try:
+        sent = []
+        svc = FakeService(job=dict(JOB, attempts=2), facts=PAYLOAD,
+                          provider=metered_model(tmp_path / "k", monkeypatch, sent), root=tmp_path)
+        assert run_once(svc, ACTOR, ORG) is True
+    finally:
+        meter.configure(None)
+    # 计量（含计量故障）不改变报告结果
+    assert len(sent) == 1 and svc.finished["payload"]["ai"]["state"] == "READY"
+    if client is Exploding:
+        return
+    key = CallKey("IOT", "AI_REPORT_INSURER", JOB["job_id"], 2, 1)
+    [authorized] = billing.authorize_calls
+    assert authorized["key"] == key and authorized["tenant_id"] == ORG
+    assert authorized["object_ids"] == [U1, U2]
+    [report] = billing.report_calls
+    assert (report["key"], report["outcome"]) == (key, "SUCCEEDED")
+    assert report["usage"] == meter.Usage(input_tokens=11, output_tokens=7)

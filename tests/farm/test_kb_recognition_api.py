@@ -191,7 +191,7 @@ def test_job_view_fields_and_platform_model():
             "likelihood": "MEDIUM", "reason": "", "thumb": "old-1-thumb.webp"}
     row = job_row(candidates=[job_row()["result"]["candidates"][0], gone])
     company = view(row)
-    assert company["state_label"] == "已完成" and company["message"] == ""
+    assert company["state_label"] == "已完成" and company["message"] == "" and company["error_code"] is None
     assert company["created_at"] == "2026-12-05T08:00:00Z"
     assert company["finished_at"] == "2026-12-05T08:00:07Z"
     first, second = company["result"]["candidates"]

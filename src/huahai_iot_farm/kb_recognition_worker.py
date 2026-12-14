@@ -8,6 +8,7 @@
 - “已开始”之后的任何失败都不用同一模型重发；
   还没开始就失败的（权限变化、照片校验、知识库坏、密钥读不到）不换后备，
   例外只有主模型自身的配置问题（不在白名单 / 没单价）——有后备就直接换。
+- AI 会员被拒（标“已开始”前预查被拒，或调模型时才被拒）：不换后备、不调模型，按原因码结束。
 - 进程在“已开始”之后被杀：由认领函数的清扫按传入的可换后备（同上口径）决定换后备或终态，这里不做特殊处理。
 日志不写照片内容、密钥、模型原文。
 """
@@ -23,7 +24,11 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from huahai_billing import meter
+from huahai_billing.meter import BillingDenied, billing_call
+
 from . import kb_recognition_knowledge as kb
+from .ai_denial import denial_code
 from .kb_recognition_provider import MODELS, KbProviderError, downscale
 from .repository import FarmError, fail
 
@@ -181,6 +186,11 @@ def run_once(service) -> bool:
             fail("KB_RECOGNITION_KNOWLEDGE_UNAVAILABLE", "知识库资料不可用", 503)
         prompt = kb.build_prompt(snap)
         price = settings.prices[model]
+        object_ids = [str(job["unit_id"])] if job.get("unit_id") else []
+        # 标“已开始”之前先问 AI 会员；被拒就按“没有开始”结束，不调后备（收费服务连不上时放行）
+        decision = meter.check("KB_RECOGNITION", tenant_id=str(job["organization_id"]), object_ids=object_ids)
+        if not decision.allowed:
+            return _denied(service, job, decision.reason)
 
         def started():
             if time.monotonic() - claimed_at > LEASE_SECONDS - MIN_LEASE_FOR_CALL:
@@ -201,33 +211,69 @@ def run_once(service) -> bool:
 
             _as_initiator(service, job, commit)
 
-        reply = provider.recognize(model=model, prompt=prompt, images=images, on_attempt_started=started)
-        usage = _usage(reply.usage)
-        try:
-            result = kb.validate(reply.content, snap)
-        except kb.InvalidResult:
-            code = "KB_RECOGNITION_RESULT_INVALID"
-            if can_fallback:
-                _rpc(service, job, "FALLBACK",
-                     {"error_code": code, "usage_outcome": "SUCCEEDED", "usage": usage})
-                _log_fallback(job, code)
-            else:
-                _rpc(service, job, "INVALID_RESULT", {"error_code": code, "usage": usage})
-            return True
-        image_kind = result.get("image_kind")
-        image_clear = result.get("image_clear")
-        _rpc(service, job, "SUCCEEDED", {
-            "result": result,
-            "image_kind": image_kind if image_kind in kb.IMAGE_KINDS else None,
-            "image_clear": image_clear if type(image_clear) is bool else None,
-            "usage": usage,
-        })
+        # 计量：模型回了但结果不合格记 REJECTED；拿到回应后这段里抛异常也记 REJECTED
+        with billing_call(
+            "KB_RECOGNITION",
+            tenant_id=str(job["organization_id"]),
+            source_id=str(job["job_id"]),
+            attempt=job["attempt_no"],
+            object_ids=object_ids,
+        ) as call:
+            reply = provider.recognize(model=model, prompt=prompt, images=images, on_attempt_started=started)
+            usage = _usage(reply.usage)
+            try:
+                result = kb.validate(reply.content, snap)
+            except kb.InvalidResult:
+                call.reject()
+                code = "KB_RECOGNITION_RESULT_INVALID"
+                if can_fallback:
+                    _rpc(service, job, "FALLBACK",
+                         {"error_code": code, "usage_outcome": "SUCCEEDED", "usage": usage})
+                    _log_fallback(job, code)
+                else:
+                    _rpc(service, job, "INVALID_RESULT", {"error_code": code, "usage": usage})
+                return True
+            image_kind = result.get("image_kind")
+            image_clear = result.get("image_clear")
+            _rpc(service, job, "SUCCEEDED", {
+                "result": result,
+                "image_kind": image_kind if image_kind in kb.IMAGE_KINDS else None,
+                "image_clear": image_clear if type(image_clear) is bool else None,
+                "usage": usage,
+            })
         return True
     except _LeaseTooShort:
         log.warning("kb recognition job %s not started: lease too short, left for reclaim", job["job_id"])
         return True
+    except BillingDenied as denied:
+        # 预查放行、调模型时才被拒：模型没调用，同样不换后备
+        return _denied(service, job, denied.reason)
     except Exception as error:
         return _settle(service, job, error, can_fallback)
+
+
+def _denied(service, job, reason) -> bool:
+    """AI 会员被拒的收尾：不换后备、不调模型。
+
+    库里错误码只收 KB_RECOGNITION_ 开头的（092），所以存 KB_RECOGNITION_AI_NOT_ENTITLED 这样的码。
+    还没标“已开始”→ FAILED_BEFORE_ATTEMPT；已标（只有预查后又被拒才会）→ 库里只剩 UNKNOWN 一条路，
+    用量记 FAILED（没有 token、不计费）。"""
+    code = "KB_RECOGNITION_" + denial_code(reason)
+    log.info("kb recognition job %s not run: %s", job["job_id"], code)
+    try:
+        current = _rpc(service, job, "READ")
+    except psycopg.Error as read_error:
+        if _LEASE_CONFLICT in str(read_error):
+            log.warning("kb recognition job %s lease lost; left to the queue", job["job_id"])
+            return True
+        raise
+    if current["state"] != "RUNNING":
+        return True
+    if current["attempt_started_at"] is None:
+        _rpc(service, job, "FAILED_BEFORE_ATTEMPT", {"error_code": code})
+    else:
+        _rpc(service, job, "UNKNOWN", {"error_code": code, "usage_outcome": "FAILED", "usage": _usage(None)})
+    return True
 
 
 def _settle(service, job, error, can_fallback) -> bool:

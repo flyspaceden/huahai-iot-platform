@@ -1,0 +1,42 @@
+/* 平台“AI 用量与成本”页面：筛选条 + 指标 + 汇总表；模型 / 功能两张表和编辑对话框。只用设计令牌。 */
+.billing-page { display: flex; flex-direction: column; gap: var(--sp-16); max-width: 1376px; margin: 0 auto; min-width: 0; }
+.billing-panel { display: flex; flex-direction: column; gap: var(--sp-16); min-width: 0; outline: none; }
+.billing-stack { display: flex; flex-direction: column; gap: var(--sp-16); min-width: 0; }
+.billing-muted { color: var(--muted); font-size: var(--fs-13); margin: 0; }
+.billing-error { color: var(--crit-ink); font-size: var(--fs-13); margin: 0; }
+.billing-warn { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: 0; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-6); background: var(--warn-weak); color: var(--warn-ink); font-size: var(--fs-13); }
+.billing-group-mode { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-12); }
+.billing-model { display: inline-flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.billing-subtitle { margin: 0; font-size: var(--fs-14); font-weight: var(--fw-semibold); color: var(--ink); }
+.billing-unregistered { display: flex; flex-direction: column; gap: var(--sp-8); }
+.billing-list { display: flex; flex-direction: column; gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }
+.billing-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-12); font-size: var(--fs-14); overflow-wrap: anywhere; }
+.billing-form { display: flex; flex-direction: column; gap: var(--sp-12); }
+.billing-tiers { display: flex; flex-direction: column; gap: var(--sp-12); margin: 0; padding: var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-6); min-width: 0; }
+.billing-tiers > legend { padding: 0 var(--sp-4); font-size: var(--fs-13); color: var(--muted); }
+.billing-tier { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 48px; align-items: end; gap: var(--sp-8); }
+.billing-tier > :last-child:not(.ds-field) { justify-self: start; }
+@media (max-width: 560px) { .billing-tier { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.billing-tier__range { margin: 0; align-self: center; font-size: var(--fs-13); color: var(--muted); }
+/* AI 会员：价格与参数、面积核定 */
+.billing-section { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; }
+.billing-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-12); min-width: 0; }
+.billing-kvs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--sp-12); }
+.billing-kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-4) var(--sp-8); padding: var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-6); background: var(--surface); min-width: 0; }
+.billing-kv__label { grid-column: 1; font-size: var(--fs-13); color: var(--muted); }
+.billing-kv__value { grid-column: 1; font-size: var(--fs-14); font-weight: var(--fw-semibold); color: var(--ink); overflow-wrap: anywhere; }
+.billing-kv > .ds-btn { grid-column: 2; grid-row: 1 / span 2; }
+.billing-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: var(--sp-12); }
+@media (max-width: 560px) { .billing-pair { grid-template-columns: minmax(0, 1fr); } }
+.billing-scope { display: flex; flex-direction: column; gap: var(--sp-8); padding: var(--sp-12); border-radius: var(--r-6); background: var(--surface-sunken); }
+.billing-watch { display: flex; flex-direction: column; gap: var(--sp-8); padding: var(--sp-12); border-radius: var(--r-6); background: var(--warn-weak); }
+.billing-grow { flex: 1 1 auto; min-width: 0; }
+.billing-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.billing-faint { color: var(--muted); }
+.billing-picker { max-width: 360px; }
+/* 表格单元格里的输入控件：标签只给读屏用 */
+.billing-cell-field .ds-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.billing-cell-field .ds-field__grid { display: block; }
+/* AI 会员：公司会员、观察清单 */
+.billing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
+.billing-checks { display: flex; flex-wrap: wrap; gap: var(--sp-8) var(--sp-16); }

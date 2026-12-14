@@ -10,10 +10,13 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from billing_fakes import Exploding, Recorder
 from koi_fixtures import koi_clients, koi_company, koi_unit, owner  # noqa: F401
 from test_farm_postgres import ORG_PATH, I, clients, database, unit  # noqa: F401
 
+from huahai_billing import meter
 from huahai_iot_farm import koi_board, koi_summary
+from huahai_iot_farm.billing_meter import farm_usage
 from huahai_iot_farm.koi_summary import (
     PROMPT_VERSION,
     BailianKoiSummary,
@@ -428,6 +431,7 @@ def test_routine_covers_seven_ponds_in_batches(database, koi_run, clients, fake_
     fake_probe.data[ponds[6]] = 5  # 一口数据不足：本轮跳过，不挡住其他塘
     calls = only_these_ponds(monkeypatch, ponds)
     monkeypatch.setattr(runtime_tasks.koi_alerts, "seed_unit_items", lambda tx: 0)
+    monkeypatch.setattr(runtime_tasks.koi_monthly_worker, "run_once", lambda *a, **k: "none")  # 不出真月报
     actor = task_actor(database)
     result = runtime_tasks.koi_routine_once(
         task_service(database, tmp_path), {"user_id": str(actor), "_independent_runtime_task": True},
@@ -466,6 +470,7 @@ def test_koi_routine_end_to_end_with_task_actor(database, koi_run, koi_unit_with
     monkeypatch.setattr(alert_settings, "_latest_readings", lambda tx, unit_ids, codes: {
         (str(unit_id), 41206): [reading]} if 41206 in codes else {})
     only_these_ponds(monkeypatch, [unit_id])
+    monkeypatch.setattr(runtime_tasks.koi_monthly_worker, "run_once", lambda *a, **k: "none")  # 不出真月报
     with owner() as c:
         c.execute("DELETE FROM farm.alert_defaults WHERE organization_id=%s", (I["organization_id"],))
     actor = task_actor(database)
@@ -487,3 +492,67 @@ def test_koi_routine_end_to_end_with_task_actor(database, koi_run, koi_unit_with
             c.execute("DELETE FROM farm.alert_items WHERE organization_id=%s AND unit_id=%s",
                       (I["organization_id"], unit_id))
             c.execute("DELETE FROM farm.alert_defaults WHERE organization_id=%s", (I["organization_id"],))
+
+
+GROUNDED = "凌晨 05:10 溶解氧降到 5.8 mg/L，建议夜间加开增氧。"
+INVENTED = "溶解氧最低降到 3.1 mg/L，建议立即加开增氧并减少投喂，注意观察。"
+
+
+def metered_summary(monkeypatch, texts):
+    monkeypatch.setattr(koi_summary, "protected_model_key", lambda path: "sk-test")
+
+    def transport(endpoint, token, body, timeout):
+        content = json.dumps({"text": texts.pop(0)}, ensure_ascii=False)
+        return json.dumps({**chat(content), "usage": {"prompt_tokens": 30, "completion_tokens": 9}}).encode()
+
+    return BailianKoiSummary(endpoint=ENDPOINT, allowed_origin="https://dashscope.aliyuncs.com",
+                             model="qwen3.8-flash", key_file="/nonexistent/koi.key",
+                             transport=meter.metered_transport(transport, read_usage=farm_usage))
+
+
+def test_koi_summary_metered_and_rejected_text(monkeypatch):
+    tx, pond, day = type("Tx", (), {"org": I["organization_id"]})(), str(uuid4()), date(2026, 12, 8)
+    provider = metered_summary(monkeypatch, [GROUNDED, INVENTED])
+    recorder = Recorder()
+    meter.configure(recorder)
+    try:
+        first = koi_summary._write(tx, provider, FACTS, unit_id=pond, day=day)
+        second = koi_summary._write(tx, provider, FACTS, unit_id=pond, day=day)
+    finally:
+        meter.configure(None)
+    assert first[0] == "AI" and second[0] == "RULE"
+    keys = [a["key"] for a in recorder.authorize_calls]
+    assert [k.feature for k in keys] == ["KOI_DAILY_SUMMARY"] * 2 and [k.attempt for k in keys] == [1, 1]
+    assert all(k.source_id.startswith(f"{pond}:2026-12-08:") for k in keys)
+    assert keys[0].source_id != keys[1].source_id
+    assert {(a["tenant_id"], tuple(a["object_ids"])) for a in recorder.authorize_calls} == {
+        (I["organization_id"], (pond,))}
+    assert [(r["key"], r["outcome"]) for r in recorder.report_calls] == [
+        (keys[0], "SUCCEEDED"), (keys[1], "REJECTED")]
+
+
+def test_koi_summary_billing_failure_keeps_model_text(monkeypatch):
+    tx = type("Tx", (), {"org": I["organization_id"]})()
+    provider = metered_summary(monkeypatch, [GROUNDED])
+    meter.configure(Exploding())
+    try:
+        result = koi_summary._write(tx, provider, FACTS, unit_id=str(uuid4()), day=date(2026, 12, 8))
+    finally:
+        meter.configure(None)
+    assert result == ("AI", GROUNDED, "qwen3.8-flash")
+
+
+def test_koi_summary_denied_uses_rule_text_without_model_fault(monkeypatch, caplog):
+    texts = [GROUNDED]
+    provider = metered_summary(monkeypatch, texts)
+    recorder = Recorder(deny="QUOTA_EXHAUSTED")
+    meter.configure(recorder)
+    try:
+        with caplog.at_level("INFO", logger=koi_summary.log.name):
+            result = koi_summary._write(type("Tx", (), {"org": I["organization_id"]})(), provider, FACTS,
+                                        unit_id=str(uuid4()), day=date(2026, 12, 8))
+    finally:
+        meter.configure(None)
+    assert result == ("RULE", koi_summary.fallback_text(FACTS), None)
+    assert texts == [GROUNDED] and recorder.report_calls == []  # 模型没调、也没报用量
+    assert "model unavailable" not in caplog.text and "AI_QUOTA_EXHAUSTED" in caplog.text

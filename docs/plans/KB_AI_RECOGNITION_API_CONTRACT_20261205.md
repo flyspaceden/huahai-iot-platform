@@ -93,6 +93,7 @@
   "state": "SUCCEEDED",
   "state_label": "已完成",
   "message": "",
+  "error_code": null,
   "created_at": "2026-12-05T08:00:00Z", "finished_at": "2026-12-05T08:00:07Z",
   "created_by": { "name": "张三", "is_me": true },
   "retry_of": null,
@@ -117,6 +118,7 @@
 
 - `origin`：`MINIAPP` | `ADMIN_WEB`。
 - `state` 与 `state_label`：`QUEUED` 排队中、`RUNNING` 识别中、`SUCCEEDED` 已完成、`FAILED_BEFORE_ATTEMPT` 识别失败、`UNKNOWN` 结果未知、`INVALID_RESULT` 识别失败（模型返回的内容不合格）。`QUEUED`/`RUNNING` 之外都是终态。`message` 是给用户看的一句话（失败原因或提示），终态成功时为空串。**排队/识别中也可能有 `message`**：主模型没成功、系统正自动换后备模型时，`state` 会从 `RUNNING` 回到 `QUEUED`，`message`=“第一次识别没有成功，正在换用备用模型再识别一次”；两端在等待状态下有 `message` 就显示它，继续轮询。
+- `error_code`：只在识别进程被 AI 会员拒绝时有值，取 `KB_RECOGNITION_AI_NOT_ENTITLED`（没开通）/ `KB_RECOGNITION_AI_EXPIRED`（已到期）/ `KB_RECOGNITION_AI_QUOTA_EXHAUSTED`（本周额度用完）之一，两端按它判断是否给“去开通 / 续费 / 加量”入口，不要按 `message` 文字判断；其他情况（含普通失败）一律 `null`，库里其他内部错误码不对外。公司、我的、平台各口径都带这个键。
 - `result`：只有 `SUCCEEDED` 才不是 null。
   - `outcome`：`CANDIDATES`（有 1～3 个候选）| `NO_MATCH`（库里没有匹配的，`no_match_reason` 有一句原因）| `UNCLEAR`（照片看不清或不像病害照片，`no_match_reason` 写建议）。
   - `image_kind`：`PHONE_PHOTO` | `MICROSCOPE` | `UNKNOWN`。

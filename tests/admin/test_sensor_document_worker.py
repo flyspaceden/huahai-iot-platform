@@ -10,13 +10,18 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from billing_fakes import Exploding, Recorder
 
+from huahai_billing import meter
+from huahai_billing.client import CallKey, Usage
 from huahai_iot_admin.sensor_document_worker import (
     HttpsJsonTransport,
     NoRedirectHandler,
     SensorDocumentWorkerRepository,
     build_document_worker,
     build_provider_from_environment,
+    metered_vision_transport,
+    vision_usage,
 )
 from huahai_iot_admin.sensor_documents import (
     MAX_PROVIDER_RESPONSE_BYTES,
@@ -334,3 +339,109 @@ def test_processing_profile_mismatch_fails_before_provider_call():
 def test_build_document_worker_requires_provider_configuration():
     with pytest.raises(SensorDocumentError, match="AI_NOT_CONFIGURED"):
         build_document_worker(lambda: None, worker_id="worker-a", environ={})
+
+
+def bailian_provider(tmp_path: Path, transport):
+    key_file = tmp_path / "bailian.key"
+    key_file.write_text("unit-test-token-not-a-real-key", encoding="ascii")
+    key_file.chmod(0o600)
+    return build_provider_from_environment(
+        environ={
+            "HUAI_SENSOR_VISION_API": "bailian",
+            "HUAI_SENSOR_VISION_ENABLED": "true",
+            "HUAI_SENSOR_DOCUMENT_EXTERNAL_PROCESSING_APPROVED": "true",
+            "HUAI_SENSOR_VISION_ENDPOINT": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+            "HUAI_SENSOR_VISION_ALLOWED_ORIGIN": "https://dashscope.aliyuncs.com",
+            "HUAI_SENSOR_VISION_MODEL": "qwen3.8-flash",
+            "HUAI_SENSOR_VISION_KEY_FILE": str(key_file),
+        },
+        transport=meter.metered_transport(transport, read_usage=vision_usage),
+    )
+
+
+def chat_reply(*_):
+    result = {"candidate": None, "unresolved_issues": ["待人工核对"], "excerpts": ["page 1: RS485"]}
+    message = {"role": "assistant", "content": json.dumps(result, ensure_ascii=False)}
+    return json.dumps(
+        {
+            "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+            "usage": {"prompt_tokens": 1200, "completion_tokens": 80},
+        }
+    ).encode()
+
+
+def test_extraction_is_metered(tmp_path: Path):
+    repository = DedicatedFakeRepository(document())
+    repository.job["attempts"] = 2
+    recorder = Recorder()
+    meter.configure(recorder)
+    try:
+        worker = ExtractionWorker(repository, provider=bailian_provider(tmp_path, chat_reply), worker_id="w")
+        result = worker.run_once()
+    finally:
+        meter.configure(None)
+    assert result["status"] == "SUCCEEDED"
+    key = CallKey("IOT", "SENSOR_DOCUMENT", repository.job["job_id"], 2, 1)
+    assert [(c["key"], c["tenant_id"], c["model"]) for c in recorder.authorize_calls] == [
+        (key, str(ORG), "qwen3.8-flash")
+    ]
+    assert [(r["key"], r["outcome"], r["usage"]) for r in recorder.report_calls] == [
+        (key, "SUCCEEDED", Usage(input_tokens=1200, output_tokens=80))
+    ]
+
+
+def test_local_only_document_is_not_metered(tmp_path: Path, monkeypatch):
+    from huahai_iot_admin import local_manual_isolation
+
+    content = b"synthetic-local-manual"
+    item = document().model_copy(
+        update={
+            "media_type": "application/pdf",
+            "size_bytes": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }
+    )
+    repository = DedicatedFakeRepository(item)
+    repository.get_claimed_document = lambda *_: (item.model_dump(mode="json"), content)
+    table = [
+        ["指标", "零基地址", "功能码", "数据类型", "字节序", "倍率", "偏移量", "单位"],
+        ["土壤温度", "0", "3", "int16", "AB", "0.1", "0", "℃"],
+    ]
+    page = {"number": 1, "text": "", "tables": [table]}
+    parsed = {"pages": [page], "unreadable_pages": [], "truncated": False}
+    monkeypatch.setattr(local_manual_isolation, "parse_isolated", lambda *_: parsed)
+    sent = []
+    recorder = Recorder()
+    meter.configure(recorder)
+    try:
+        provider = bailian_provider(tmp_path, lambda *args: sent.append(args) or chat_reply())
+        result = ExtractionWorker(repository, provider=provider, worker_id="w").run_once()
+    finally:
+        meter.configure(None)
+    assert result["status"] == "SUCCEEDED" and sent == []
+    assert recorder.authorize_calls == [] and recorder.report_calls == []
+
+
+def test_billing_failure_does_not_change_extraction(tmp_path: Path):
+    repository = DedicatedFakeRepository(document())
+    meter.configure(Exploding())
+    try:
+        result = ExtractionWorker(
+            repository, provider=bailian_provider(tmp_path, chat_reply), worker_id="w"
+        ).run_once()
+    finally:
+        meter.configure(None)
+    assert result["status"] == "SUCCEEDED" and len(repository.completed) == 1
+
+
+def test_worker_meters_only_approved_vision_apis_and_reads_responses_usage():
+    from huahai_iot import vision_provider
+
+    for api in ("bailian", "RESPONSES"):
+        transport = metered_vision_transport({"HUAI_SENSOR_VISION_API": api})
+        assert transport.__wrapped__ is vision_provider.bounded_https
+    assert metered_vision_transport({}) is None
+    assert metered_vision_transport({"HUAI_SENSOR_VISION_API": "other"}) is None
+    responses = json.dumps({"usage": {"input_tokens": 50, "output_tokens": 7}}).encode()
+    assert vision_usage(responses) == Usage(input_tokens=50, output_tokens=7)
+    assert vision_usage(b"garbage") is None

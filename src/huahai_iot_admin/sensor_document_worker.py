@@ -30,6 +30,8 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from huahai_billing import meter
+from huahai_billing.client import Usage
 from huahai_iot.metric_catalog import MetricCatalogError, load_snapshot
 
 from .metadata_repository import MetadataRepositoryError
@@ -500,14 +502,53 @@ def build_document_worker(
     )
 
 
+def vision_usage(raw: bytes) -> Usage | None:
+    """百炼（OpenAI 兼容）回应读 prompt/completion_tokens；Responses 回应读 input/output_tokens。"""
+    try:
+        usage = meter.openai_usage(raw)
+        if usage is not None and (usage.input_tokens is not None or usage.output_tokens is not None):
+            return usage
+        value = json.loads(raw)
+        fields = value.get("usage") if isinstance(value, dict) else None
+        if not isinstance(fields, dict):
+            return usage
+
+        def count(item):
+            return item if type(item) is int and item >= 0 else None
+
+        return Usage(
+            input_tokens=count(fields.get("input_tokens")),
+            output_tokens=count(fields.get("output_tokens")),
+        )
+    except Exception:  # noqa: BLE001 - 用量读不出只少记 token，不影响识别
+        return None
+
+
+def metered_vision_transport(environ: Mapping[str, str] | None = None):
+    """bailian / responses 接口给真实 bounded_https 包一层计量；其他接口返回 None，保持原 transport。"""
+    env = os.environ if environ is None else environ
+    try:
+        if env.get("HUAI_SENSOR_VISION_API", "").strip().casefold() not in {"bailian", "responses"}:
+            return None
+        from huahai_iot.vision_provider import bounded_https
+
+        return meter.metered_transport(bounded_https, read_usage=vision_usage)
+    except Exception as exc:  # noqa: BLE001 - 计量装配失败按不计量处理
+        logging.getLogger(__name__).error("billing transport unavailable: %s", type(exc).__name__)
+        return None
+
+
 def main():
     from huahai_iot.runtime import postgres_connection_factory
 
     if os.getenv("HUAI_SENSOR_CONFIG_ENABLED") != "true":
         logging.getLogger(__name__).info("Document worker disabled; manual templates remain available")
         return
+    # 计量配置有误只记日志、按不计量处理；没设 HUAI_BILLING_URL 时包过的 transport 原样透传。
+    meter.configure_from_env()
+    transport = metered_vision_transport()
     try:
-        provider = build_provider_from_environment()
+        provider = build_provider_from_environment(transport=transport)
     except SensorDocumentError as error:
         if error.reason_code == "AI_NOT_CONFIGURED":
             logging.getLogger(__name__).warning("Document provider not configured; worker not started")
@@ -517,7 +558,9 @@ def main():
         os.getenv("HUAI_DOCUMENT_POSTGRES_DSN", ""), os.getenv("HUAI_DOCUMENT_POSTGRES_PASSWORD_FILE")
     )
     worker = build_document_worker(
-        factory, worker_id=os.getenv("HUAI_DOCUMENT_WORKER_ID", "document-worker-1"), provider=provider
+        factory,
+        worker_id=os.getenv("HUAI_DOCUMENT_WORKER_ID", "document-worker-1"),
+        provider=provider,
     )
     stopping = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):

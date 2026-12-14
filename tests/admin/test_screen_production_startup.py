@@ -33,6 +33,8 @@ def test_production_factory_loads_complete_screen_and_phone_contract(tmp_path, m
     monkeypatch.setenv("HUAI_SENSOR_CONFIG_ENABLED", "false")
     monkeypatch.delenv("HUAI_ADMIN_READ_PROXY_URL", raising=False)
     monkeypatch.delenv("HUAI_ADMIN_READ_PROXY_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("HUAI_ADMIN_BILLING_URL", raising=False)
+    monkeypatch.delenv("HUAI_ADMIN_BILLING_TOKEN_FILE", raising=False)
     monkeypatch.setenv(
         "HUAHAI_PHONE_CONFIG_FILE",
         secret(

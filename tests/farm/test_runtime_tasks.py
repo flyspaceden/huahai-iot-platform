@@ -168,7 +168,7 @@ def test_ai_reports_factory_only_builds_its_own_model_client(monkeypatch):
     from huahai_iot_farm import ai_report_llm, runtime
 
     client = object()
-    monkeypatch.setattr(ai_report_llm, "build_from_environment", lambda: client)
+    monkeypatch.setattr(ai_report_llm, "build_from_environment", lambda **_kw: client)
     assert runtime.provider_options(task="ai-reports", load_alert_provider_from_environment=False) == {
         "ai_report_provider": client}
     assert "ai_report_provider" not in runtime.provider_options(task="evaluate")

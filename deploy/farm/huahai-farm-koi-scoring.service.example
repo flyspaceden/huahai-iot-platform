@@ -40,8 +40,11 @@ NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-# 本进程不写任何文件（结果只写数据库，日志走 journal），不放开任何可写目录，也不声明 StateDirectory / LogsDirectory。
+# 本进程只写用量留存目录（收费服务连不上时暂存的用量，HUAI_BILLING_SPOOL_DIR 指向 StateDirectory 下的子目录）；
+# 结果只写数据库，日志走 journal，不声明 LogsDirectory。可写目录与其他农事单元一致，只有 StateDirectory。
 # 照片私有目录和 /data/huahai-koi-scoring（评分环境、模型包）在 ProtectSystem=strict 下只读，够用。
+StateDirectory=huahai-iot-admin
+StateDirectoryMode=0700
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true

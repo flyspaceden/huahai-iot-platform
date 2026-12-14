@@ -141,8 +141,10 @@ def _latest(tx, photo_id, length, service):
 # ---------------------------------------------------------------- 发起评分
 
 
-def request(tx, photo_id, body) -> dict:
-    """给一张照片发起品相评分，返回 ScoreView（201）。检查顺序按约定 E 的表。"""
+def request(tx, photo_id, body, ai_gate=None) -> dict:
+    """给一张照片发起品相评分，返回 ScoreView（201）。检查顺序按约定 E 的表。
+
+    ai_gate：AI 会员预查（被拒 402）；不给或收费服务连不上时放行。"""
     require_koi(tx)
     tx.require(MANAGE)
 
@@ -177,6 +179,9 @@ def request(tx, photo_id, body) -> dict:
         )
         if queued["n"] >= QUEUE_LIMIT:
             fail("KOI_SCORE_QUEUE_FULL", "评分排队中的照片太多，请稍后再试", 409)
+        # 校验都过了、真要排一条新评分之前问 AI 会员（已有结果直接回，不算新用量）
+        if ai_gate is not None:
+            ai_gate.require("KOI_SCORING", str(tx.org), [str(fish["unit_id"])] if fish["unit_id"] else [])
         # 鱼和品种取照片所属的鱼、体长取照片此刻的值：不接受请求里带来的任何这几项；
         # 状态不写，取默认 QUEUED（运行账号只有这几列的 INSERT 权限）
         row = tx.one(

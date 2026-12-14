@@ -1,5 +1,5 @@
 [Unit]
-Description=华海农事 锦鲤鱼池例行任务：开启默认预警、生成每日摘要（多公司候选，未启用）
+Description=华海农事 锦鲤鱼池例行任务：开启默认预警、生成每日摘要、清作废视频、出月度养殖报告（多公司候选，未启用）
 Wants=network-online.target
 After=network-online.target
 
@@ -38,7 +38,9 @@ MemoryDenyWriteExecute=true
 # API与任务使用同一服务用户，才能共享0700私有媒体目录；不让Nginx读取原件。
 StateDirectory=huahai-iot-admin
 StateDirectoryMode=0700
-# 私有目录（HUAI_FARM_PRIVATE_STORAGE_ROOT，koi-routine 在这里删作废视频的文件）若迁到 /data（DEPLOYMENT.md 10.23.2），
+# 私有目录（HUAI_FARM_PRIVATE_STORAGE_ROOT，来自 farm-common.env）：koi-routine 在这里删作废视频的文件，
+# 也在这里写月度养殖报告 PDF（DEPLOYMENT.md 第 19 节；没配这个变量时月报直接跳过、不出报告）。
+# 若迁到 /data（DEPLOYMENT.md 10.23.2），
 # ProtectSystem=strict 下必须在 drop-in 里加 ReadWritePaths=/data/huahai-iot-admin/farm-media，否则删不了文件。
 LogsDirectory=huahai-iot-admin
 LogsDirectoryMode=0700

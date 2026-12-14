@@ -2,6 +2,7 @@
 # 先在http{}安装原admin限速/admin白名单、farm白名单及nginx-farm-safe-logging-http.conf。
 # server access_log必须替换为唯一huahai_farm_safe，不能另追加combined/default日志。
 # 旧链接不再提供下载；授权不放在URI或Referer中，原生错误诊断保留，目标环境仍须验收。
+# <中继内网IP>：物联网服务器上内网中继（18081）的内网地址，安装时替换成实际地址。
 # Install this server block only on the approved website/edge ECS.
 # The route map and http-context limits are separate includes in nginx.conf.
 # The static root contains only admin-web/dist/api; the public /screen/ vhost
@@ -55,7 +56,7 @@ server {
         limit_conn huahai_admin_connections 30;
         limit_req_status 429;
         limit_conn_status 429;
-        proxy_pass http://172.17.228.115:18081;
+        proxy_pass http://<中继内网IP>:18081;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;
@@ -80,7 +81,7 @@ server {
             proxy_cache off;
             proxy_buffering off;
             proxy_max_temp_file_size 0;
-            proxy_pass http://172.17.228.115:18081;
+            proxy_pass http://<中继内网IP>:18081;
             proxy_read_timeout 30s;
             proxy_send_timeout 30s;
         }
@@ -88,7 +89,7 @@ server {
         location ~ "^/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/(series|ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(series|snapshot|history-channels))$" {
             if ($huahai_farm_admin_route_allowed = 0) { return 404; }
             limit_except GET { deny all; }
-            proxy_pass http://172.17.228.115:18081;
+            proxy_pass http://<中继内网IP>:18081;
             proxy_read_timeout 40s;
         }
 
@@ -99,7 +100,7 @@ server {
         limit_conn huahai_admin_connections 30;
         limit_req_status 429;
         limit_conn_status 429;
-        proxy_pass http://172.17.228.115:18081;
+        proxy_pass http://<中继内网IP>:18081;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;
@@ -121,7 +122,7 @@ server {
         limit_conn huahai_admin_connections 30;
         limit_req_status 429;
         limit_conn_status 429;
-        proxy_pass http://172.17.228.115:18081;
+        proxy_pass http://<中继内网IP>:18081;
         proxy_http_version 1.1;
         proxy_set_header Host iot-admin.huahainongke.com;
         proxy_set_header X-Forwarded-Proto https;

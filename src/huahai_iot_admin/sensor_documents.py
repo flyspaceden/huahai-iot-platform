@@ -40,6 +40,7 @@ from pydantic import (
     model_validator,
 )
 
+from huahai_billing.meter import billing_call
 from huahai_iot.metric_catalog import MetricCatalogSnapshot, catalog_scope, legacy_snapshot
 from huahai_iot.sensor_configuration import MAX_BIGINT, encoded
 
@@ -990,17 +991,24 @@ class ExtractionWorker:
                 ):
                     raise SensorDocumentError("DOCUMENT_CONTENT_INTEGRITY_FAILED")
             self._mark_provider_context(job)
-            result = self.provider.extract_batch(
-                documents=batch.documents,
-                contents=contents,
-            )
-            if not isinstance(result, ProviderExtractionResult):
-                result = ProviderExtractionResult.model_validate(result)
-            draft = build_reviewable_batch_draft(
-                batch=batch,
-                result=result,
-                requested_by=job.requested_by,
-            )
+            # 计量：模型回了但草稿建不出来记 REJECTED；本地解析不发请求就没有记录。
+            with billing_call(
+                "SENSOR_DOCUMENT",
+                tenant_id=str(job.organization_id),
+                source_id=str(job.job_id),
+                attempt=job.attempts,
+            ):
+                result = self.provider.extract_batch(
+                    documents=batch.documents,
+                    contents=contents,
+                )
+                if not isinstance(result, ProviderExtractionResult):
+                    result = ProviderExtractionResult.model_validate(result)
+                draft = build_reviewable_batch_draft(
+                    batch=batch,
+                    result=result,
+                    requested_by=job.requested_by,
+                )
             return self.repository.complete_claimed_batch(
                 job.job_id,
                 job.attempts,
@@ -1128,10 +1136,19 @@ class ExtractionWorker:
             ):
                 raise SensorDocumentError("EXTRACTION_PROFILE_MISMATCH")
             self._mark_provider_context(job)
-            result = self.provider.extract(document=document, content=content)
-            if not isinstance(result, ProviderExtractionResult):
-                result = ProviderExtractionResult.model_validate(result)
-            draft = build_reviewable_draft(document=document, result=result, requested_by=job.requested_by)
+            # 计量：模型回了但草稿建不出来记 REJECTED；本地解析不发请求就没有记录。
+            with billing_call(
+                "SENSOR_DOCUMENT",
+                tenant_id=str(job.organization_id),
+                source_id=str(job.job_id),
+                attempt=job.attempts,
+            ):
+                result = self.provider.extract(document=document, content=content)
+                if not isinstance(result, ProviderExtractionResult):
+                    result = ProviderExtractionResult.model_validate(result)
+                draft = build_reviewable_draft(
+                    document=document, result=result, requested_by=job.requested_by
+                )
             # A service-RPC worker only persists the durable payload.  A
             # draft sink is retained for the older in-process/admin adapter
             # and test seam, where the caller explicitly owns draft creation.

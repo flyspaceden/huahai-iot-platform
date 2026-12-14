@@ -324,3 +324,16 @@ def test_unclassified_errors_never_expose_exception_text(error, state, code):
     result = interpret(FACTS, SimpleNamespace(analyze=analyze))
     assert result["state"] == state and result["error_code"] == code
     assert "private-exception" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("reason,code", [
+    ("NOT_ENTITLED", "AI_NOT_ENTITLED"), ("EXPIRED", "AI_EXPIRED"), ("QUOTA_EXHAUSTED", "AI_QUOTA_EXHAUSTED"),
+])
+def test_billing_denial_keeps_report_with_specific_reason(reason, code):
+    from huahai_billing.meter import BillingDenied
+
+    def analyze(_):
+        raise BillingDenied(reason)
+    result = interpret(FACTS, SimpleNamespace(analyze=analyze))
+    assert result["state"] == "REJECTED" and result["error_code"] == code and result["items"] == []
+    assert result["stage"] == "BILLING" and result["reason"].endswith("程序分析已保留")

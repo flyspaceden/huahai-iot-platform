@@ -6,6 +6,7 @@ import { KbPhotos } from './KbPhotos'
 import { KbResultView } from './KbResultView'
 import { isKbTerminal, kbErrorMessage, reuseCommandId, type KbApi, type KbCandidate, type KbJob } from './kbRecognition.api'
 import { useKbJobPolling } from './useKbJobPolling'
+import { refreshAiQuota } from '../aiMembership/aiQuota'
 
 export function KbLivePanel({ api, client, company, job, disclaimer, retryAllowed, onJobChanged, onOpenEntry }: {
   api: KbApi
@@ -44,6 +45,7 @@ export function KbLivePanel({ api, client, company, job, disclaimer, retryAllowe
       const next = await api.retryJob(shown.job_id, clientJobId, controller.signal)
       if (controller.signal.aborted) return
       retrySlot.current = null
+      refreshAiQuota() // 顶栏 AI 额度细线重新取
       setRetried({ from, job: next })
       onJobChanged(next)
     } catch (reason) {

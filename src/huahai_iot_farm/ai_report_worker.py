@@ -16,6 +16,8 @@ from uuid import uuid4
 import psycopg
 from psycopg.types.json import Jsonb
 
+from huahai_billing.meter import billing_call
+
 from . import ai_report_facts, ai_report_llm, ai_report_pdf
 from .ai_report_periods import LOCAL, due_months
 from .repository import FarmError, digest, serializable
@@ -184,7 +186,7 @@ def _save_llm(service, actor_id, organization_id, job, input_sha256, result):
     )
 
 
-def _interpret(service, actor_id, organization_id, job, facts):
+def _interpret(service, actor_id, organization_id, job, facts, unit_ids: list[str]):
     """返回快照里的 ai 块。模型最多调一次：先记“已尝试”再调，结果不明的不再调。"""
     provider = getattr(service, "ai_report_provider", None)
     if provider is None:
@@ -209,7 +211,17 @@ def _interpret(service, actor_id, organization_id, job, facts):
         # 上次已发出请求但结果没记下（进程中断等）：不重复调用
         return _ai_failed(facts)
     _save_llm(service, actor_id, organization_id, job, input_sha256, None)
-    result = ai_report_llm.interpret(facts, provider)
+    # 计量：平台出钱的 AI 分析报告；模型回了但没挑出可用结论（state 不是 READY）记 REJECTED
+    with billing_call(
+        "AI_REPORT_INSURER",
+        tenant_id=str(organization_id),
+        source_id=str(job["job_id"]),
+        attempt=job.get("attempts") or 1,
+        object_ids=unit_ids,
+    ) as call:
+        result = ai_report_llm.interpret(facts, provider)
+        if result.get("state") != "READY":
+            call.reject()
     _save_llm(service, actor_id, organization_id, job, input_sha256, result)
     return result
 
@@ -347,7 +359,8 @@ def run_once(service, actor_id, organization_id, *, raise_errors=False) -> bool:
         if not isinstance(context, dict) or not context.get("units"):
             raise FarmError("DEPENDENCY_NOT_READY", "取数没有读到报告上下文", 500)
         heartbeat()
-        ai = _interpret(service, actor_id, organization_id, job, facts)
+        unit_ids = [str(unit["unit_id"]) for unit in context["units"]]
+        ai = _interpret(service, actor_id, organization_id, job, facts, unit_ids)
         heartbeat()
         payload = serializable({**facts, "ai": ai})
         parties = ["INSURER", "COMPANY"] if context.get("company_enabled") is True else ["INSURER"]
@@ -356,7 +369,7 @@ def run_once(service, actor_id, organization_id, *, raise_errors=False) -> bool:
         document = {
             "content_sha256": content_sha256(payload, parties),
             "payload": payload,
-            "unit_ids": [str(unit["unit_id"]) for unit in context["units"]],
+            "unit_ids": unit_ids,
             "insurer_asset_id": files["INSURER"]["asset_id"],
             "company_asset_id": files["COMPANY"]["asset_id"] if "COMPANY" in files else None,
             "insurer_pdf_sha256": files["INSURER"]["sha256"],

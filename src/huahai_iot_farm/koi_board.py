@@ -265,18 +265,21 @@ def _float(text):
         return math.nan
 
 
-def _probe_readings(tx, unit_ids, now) -> dict[str, dict[int, list[dict]]]:
-    """{unit_id: {metric_code: [读数]}}：每路探头的最新读数。"""
+def _probe_readings(tx, unit_ids, now, *, strict: bool = False) -> dict[str, dict[int, list[dict]]]:
+    """{unit_id: {metric_code: [读数]}}：每路探头的最新读数。
+
+    strict=True（月度报告用）：查询出错直接抛出，不当成没有探头；默认照旧出错只当没有数据。
+    """
     if not unit_ids:
         return {}
-    facts = _guarded(
-        tx,
-        "latest",
-        lambda: tx.one(
+
+    def query():
+        return tx.one(
             "SELECT farm.overview_iot(%s::uuid[], '{}'::uuid[], %s::int[]) AS facts",
             ([str(u) for u in unit_ids], PROBE_CODES),
-        )["facts"],
-    )
+        )["facts"]
+
+    facts = query() if strict else _guarded(tx, "latest", query)
     grouped: dict[str, dict[int, list[dict]]] = {}
     for r in (facts or {}).get("readings") or []:
         # 只看设备读数（与提醒设置一致）；没有采样时间的空读数不算数据

@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from . import formulas, production, warehouse
 from . import models as m
+from .ai_gate import AiGate
 from .local_fixture import LOCAL_PROFILES
 from .repository import fail
 
@@ -91,6 +92,8 @@ class FarmService:
         # AI 拍照识别：配置为 None 即开关没开（接口 503，记录仍可看）；provider 只在识别后台进程里装配
         self.kb_recognition_settings = kb_recognition_settings
         self.kb_recognition_provider = kb_recognition_provider
+        # AI 会员预查：默认不接收费服务（放行）；后台装配时换成带客户端的 AiGate
+        self.ai_gate = AiGate(None)
         # AI 分析报告的模型客户端（只在 ai-reports 任务里装配；没有时 AI 小结记“未开启”）
         self.ai_report_provider = ai_report_provider
         self.lab_dispatch_authority = lab_dispatch_authority

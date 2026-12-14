@@ -13,6 +13,10 @@ from pathlib import Path
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from huahai_billing.meter import BillingDenied, billing_call
+
+from . import billing_meter
+from .ai_denial import denial_code
 from .lab_dispatch_queue import pending
 from .lab_document_pages import PageRenderError
 from .lab_document_provider import (
@@ -63,7 +67,7 @@ def _require_writer(connection):
         raise RuntimeError("识别出口身份或数据库保护尚未准备好")
 
 
-def _dispatch(connect_factory, grant, provider, prepared, ready, wire):
+def _dispatch(connect_factory, grant, provider, prepared, ready, wire, denied=()):
     attempt = None
     # 公司锁保留到本次响应处理结束；关闭设置须等在途请求退出，不持有长数据库事务。
     with connect_factory() as connection:
@@ -86,18 +90,27 @@ def _dispatch(connect_factory, grant, provider, prepared, ready, wire):
             ).fetchone()["attempt_id"]
             if attempt is None:
                 return {"processed": False, "state": "WAITING"}
-            try:
-                result = provider.extract(prepared, ready=ready)
-                outcome = "SUCCEEDED"
-            except Exception:
-                result = None
-                outcome = "UNUSABLE" if wire else "UNKNOWN"
+            # 计量只记公司（本期不带塘）；拿到回应但识别不可用记 REJECTED，
+            # 没回应由 transport 当场记 UNKNOWN/FAILED。
+            with billing_call("LAB_DOCUMENT", tenant_id=str(grant["organization_id"]),
+                              source_id=str(attempt)) as call:
+                try:
+                    result = provider.extract(prepared, ready=ready)
+                    outcome = "SUCCEEDED"
+                except Exception:
+                    result = None
+                    # 收费服务拒绝时请求确定没发出：按不可用收尾（之后走现有的本地文字 + 核对原件），
+                    # 不当成结果未知
+                    outcome = "UNUSABLE" if wire or denied else "UNKNOWN"
+                    # 回应超限时 wire 为空但计量已收到回应，同样不被采用。
+                    call.reject()
             response = wire[0] if wire else None
             connection.execute(
                 "SELECT farm.lab_dispatch_finish(%s,%s,%s,%s)",
                 (attempt, outcome, response, Jsonb(result) if result is not None else None),
             )
-            return {"processed": True, "state": outcome, "attempt_id": attempt, "job_id": grant["job_id"]}
+            done = {"processed": True, "state": outcome, "attempt_id": attempt, "job_id": grant["job_id"]}
+            return {**done, "reason_code": denied[0]} if denied else done
         finally:
             try:
                 if attempt is not None:
@@ -120,10 +133,15 @@ def run_once(connect_factory, *, source_socket, publisher_uid,
     for grant in grants:
         if grant.get("guard_state") is not None:
             continue
-        wire = []
+        wire, denied = [], []
 
-        def record_response(endpoint, token, body, timeout, responses=wire):
-            raw = transport(endpoint, token, body, timeout)
+        def record_response(endpoint, token, body, timeout, responses=wire, denials=denied):
+            # 识别提供方会把任何异常包成识别失败，这里先记下“被收费服务拒绝”
+            try:
+                raw = transport(endpoint, token, body, timeout)
+            except BillingDenied as error:
+                denials.append(denial_code(error.reason))
+                raise
             if type(raw) is bytes and 0 < len(raw) <= MAX_RESPONSE_BYTES:
                 responses.append(raw)
             return raw
@@ -157,7 +175,7 @@ def run_once(connect_factory, *, source_socket, publisher_uid,
                 return {"processed": False, "state": "UNAVAILABLE"}
             return {"processed": False, "state": "WAITING"}
         try:
-            result = _dispatch(connect_factory, grant, provider, prepared, ready, wire)
+            result = _dispatch(connect_factory, grant, provider, prepared, ready, wire, denied)
         except Exception:
             # 开始或完成事务的提交结果不确定时，只保留记录供核对；不在本次内重发请求。
             return {"processed": False, "state": "UNAVAILABLE"}
@@ -175,6 +193,8 @@ def main():
         if (os.getenv("HUAI_FARM_LAB_DISPATCH_ENABLED", "false") != "true"
                 or not hasattr(socket, "SO_PEERCRED") or os.geteuid() == 0):
             raise RuntimeError("独立识别出口未启用或运行账号不正确")
+        # 计量配置有误只记日志、按不计量处理，不影响出口启动；未启用的出口不读计量令牌。
+        billing_meter.setup()
         publisher = int(os.environ["HUAI_FARM_LAB_SOURCE_PUBLISHER_UID"])
         source_socket = Path(os.environ["HUAI_FARM_LAB_SOURCE_SOCKET"])
         if publisher <= 0 or publisher == os.geteuid() or not source_socket.is_absolute():
@@ -230,9 +250,11 @@ def main():
         stopped = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stopped.set())
+        transport = billing_meter.farm_transport()
         try:
             while not stopped.is_set():
-                result = run_once(connect, source_socket=source_socket, publisher_uid=publisher)
+                result = run_once(connect, source_socket=source_socket, publisher_uid=publisher,
+                                  transport=transport)
                 if result["state"] == "UNAVAILABLE":
                     print("机构报告识别暂不可用，请检查交接与回执服务", file=sys.stderr)
                 stopped.wait(2)

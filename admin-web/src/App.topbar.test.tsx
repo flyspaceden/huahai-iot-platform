@@ -84,6 +84,24 @@ it('多公司 ORG_ADMIN 在系统审计（平台页面）上显示当前基地�
   expect(seen.some(text => text.includes('平台管理'))).toBe(false)
 })
 
+it('多公司账号：地址栏残留乙公司、当前基地属甲公司时，额度细线和弹窗都是甲；点“查看额度”打开的是甲公司的 AI 会员页', async () => {
+  window.history.replaceState(null, '', `/?workspace=audit&company_id=${orgB}&station_id=${sA}`)
+  vi.mocked(FarmClient.prototype.request).mockImplementation(async (path: string) => path === `/organizations/${orgA}/ai-membership`
+    ? { status: 'ACTIVE', expires_at: null, days_left: null, percent: 47, warn: false, resets_at: null, bonus_notice: false, entitled_count: 1, can_manage: false, unavailable: false } as never
+    : path.endsWith('/ai-membership') ? Promise.reject(new Error('不应读这家公司')) as never
+      : { items: [], has_more: false, next_cursor: null, counts: { active: 0, handling: 0, recovered_today: 0 } } as never)
+  adminApi.restoreSession.mockResolvedValue({ userId: 'u3', displayName: '两家公司管理员', roles: ['ORG_ADMIN'], functionAccess: access([[orgA, []], [orgB, []]]) } satisfies AuthenticatedUser)
+  render(<App />)
+  await waitFor(() => expect(topbar().querySelector('.context')).toHaveTextContent('甲水产公司'))
+  fireEvent.click(await within(topbar()).findByRole('button', { name: /本周 AI 额度已用 47%/ }))
+  const dialog = screen.getByRole('dialog', { name: '本周 AI 额度' })
+  expect(dialog).toHaveTextContent('公司：甲水产公司')
+  fireEvent.click(within(dialog).getByRole('button', { name: '查看额度' }))
+  const query = new URLSearchParams(window.location.search)
+  expect(query.get('workspace')).toBe('ai-membership')
+  expect(query.get('company_id')).toBe(orgA)
+})
+
 it('平台管理员 SPA 内切页：新页面数据还在读时顶栏沿用上一页公司名，不闪出“平台管理”', async () => {
   window.history.replaceState(null, '', `/?workspace=inspections&station_id=${sB}`)
   adminApi.restoreSession.mockResolvedValue({ userId: 'admin', displayName: '超管张工', roles: ['PLATFORM_SUPER_ADMIN'] } satisfies AuthenticatedUser)

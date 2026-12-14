@@ -24,6 +24,7 @@ IDENTITIES = {
     "channel": ("huahai_sensor_channel_login", "huahai_worker"),
     "document": ("huahai_sensor_document_login", "huahai_sensor_document_worker"),
     "release": ("huahai_sensor_release_login", "huahai_release_operator"),
+    "billing": ("huahai_billing_login", "huahai_billing_service"),
 }
 
 

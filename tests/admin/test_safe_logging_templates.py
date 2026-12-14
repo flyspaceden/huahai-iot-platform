@@ -75,6 +75,10 @@ def test_complete_candidate_replaces_server_log_and_preserves_original_boundarie
     include = f"    include /etc/nginx/snippets/huahai-farm-{hop}.locations.conf;\n\n"
     assert include in candidate
     body = candidate[candidate.index(original.splitlines()[0]):].replace(include, "", 1)
+    # 候选里中继地址写成占位符，比对时换回原文件里的地址。
+    upstream = re.search(r"proxy_pass http://([0-9.]+):18081;", original)
+    if upstream:
+        body = body.replace("<中继内网IP>", upstream.group(1))
     if hop == "edge":
         assert "img-src 'self' data: blob:;" in candidate
         assert "script-src 'self';" in candidate and "object-src 'none';" in candidate
