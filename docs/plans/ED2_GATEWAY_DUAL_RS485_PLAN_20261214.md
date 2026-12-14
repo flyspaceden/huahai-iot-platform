@@ -418,7 +418,7 @@ it('installs ED2 and keeps wifi off the wire', …)      // 全流程走完；�
 it('refuses an unlisted box before writing anything', …) // uname 不在名单 → “这台盒子的型号或厂家固件还没有核对过，不能自动安装”；假盒子文件没变化
 it('still installs ED1 exactly as before', …)          // ED1：没有 WiFi 步骤，检测时不碰 network，写入文件与改动前一致
 it('lists only bundles matching the detected box', …)
-it('stops when wifi fails on the box', …)              // NOT_FOUND → “没搜到这个 WiFi”；REJECTED → “WiFi 密码不对”；都不往下写
+it('stops when wifi fails on the box', …)              // NOT_FOUND → “没搜到这个 WiFi（要 2.4G，且不能隐藏名称）”；REJECTED → “WiFi 密码不对，或信号太弱”；都不往下写
 it('sends long commands in chunks', …)                 // 单次写串口 ≤128 字节，两次之间有间隔
 it('writes wifi credentials literally', () => {
   const w = { ssid: '果园"A\\b', password: `p'$&$1\\"中文` }
@@ -437,7 +437,7 @@ it('changes wifi without touching identity', …)        // rewriteWifi：只有
   - `wifiProblem`：名称 1–32 字节（UTF-8），密码 8–63 个可打印 ASCII；没密码的 WiFi 不支持。
   - `applyWifi`：`WIFI_SSID = ''`、`WIFI_PASSWORD = ''` 各恰好匹配一行；值用 `JSON.stringify` 写成 Python 字符串；替换用函数形式，避免 `$&` 被当成特殊写法。先填好再算指纹。
   - `tryWifi`：先扫描有没有这个名称，再连，最多 20 秒；结束后断开。用户输入只放进命令，不进报错文字。
-  - `rewriteWifi`：在盒子上改 `/device_config.py`——确认 `NETWORK_MODE` 是 WIFI → 写临时文件 → 加载并 `validate()` → 改名替换 → 重启。文件内容不传回浏览器。
+  - `rewriteWifi`：在盒子上改 `/device_config.py`——确认 `NETWORK_MODE` 是 WIFI → 写临时文件 → 加载并 `validate()` → 改名替换 → 重启。文件内容不传回浏览器。写之前先核对插着的是不是选中的那台（盒子里的 `ONBOARDING_SESSION_ID` 对平台装机记录的 `gateway_id`）：不是就拒绝，核对不了就不提盒子名字。
   - 密码只放在组件状态里，装完、取消、离开页面就清掉；输入框默认遮住，可以点开看。
   - 文案：型号、联网方式一律取自 `modelSummary`；“装好 SIM 卡和 4G 天线”只在 `LTE` 时出现；“检查盒子供电和 4G 信号”改成“检查盒子供电和网络”。
 
