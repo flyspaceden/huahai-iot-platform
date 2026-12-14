@@ -122,3 +122,5 @@
 - [氨氮、亚硝酸盐 AI 分析（物联网后端 + 大屏）实施计划](plans/AI_WATER_ANALYSIS_PLAN_20261128.md)：纯函数计算模块 `water_analysis_model.py`、常驻进程 `water_analysis.py`、迁移 061 每塘最新分析表，大屏 snapshot / 农事 API / 农贸市场导出各加一处读取；基线 236a15e，本地实现与联调完成，未部署。
 - [氨氮、亚硝酸盐 AI 分析：迁移 061、分析进程的部署与回退](AI_WATER_ANALYSIS_DEPLOYMENT_20261128.md)：迁移 061（`sql/baseline/next/061_pond_water_analysis.sql`，回退在 `rollback/061_pond_water_analysis_down.sql`）、分析进程 `src/huahai_iot_farm/water_analysis.py`、部署样例 `deploy/farm/huahai-farm-water-analysis.service.example` / `farm-water-analysis.env.example`；只为平台公司起一个单元，每一步需用户放行；未部署。
 - [氨氮、亚硝酸盐 AI 分析（小程序）实施计划](plans/AI_WATER_ANALYSIS_MINIAPP_PLAN_20261128.md)：塘口详情页“AI 水质分析”卡片与依据页（小程序仓库 `claude/mini-ai-water`，基于 9d60430）；未实施。
+- [新盒子 ED2 接入 + 两路 485 设计稿](plans/ED2_GATEWAY_DUAL_RS485_DESIGN_20261208.md)：HaaS506-ED2 的型号名单、装机、WiFi、两路 485 和程序包；含实物实测结果；2026-12-14 已批准，未开发。
+- [新盒子 ED2 接入 + 两路 485 开发计划](plans/ED2_GATEWAY_DUAL_RS485_PLAN_20261214.md)：迁移 130–131、盒子程序、网页装机、实物验收和上线步骤；未开始。
