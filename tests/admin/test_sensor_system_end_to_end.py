@@ -30,6 +30,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from test_mqtt_admin_postgres import actor_repo, db  # noqa: F401
+from test_sensor_config_journal import SinglePortJournal
 
 from huahai_iot.channel_read import ChannelReadRepository
 from huahai_iot.config_control_service import EphemeralGrantIssuer, create_download_app
@@ -41,7 +42,6 @@ from huahai_iot.mqtt_v2_storage import ChannelMQTTStore, ChannelTDWriter, proces
 from huahai_iot.mqtt_versioned_store import VersionedMQTTStore
 from huahai_iot.sensor_configuration import CapabilityProfile, GatewayConfiguration
 from huahai_iot_admin.config_dispatch_repository import ConfigDispatchRepository
-from huahai_iot_admin.sensor_config_repository import SensorConfigurationRepository
 
 ROOT = Path(__file__).resolve().parents[2]
 E2E_ENABLED = os.getenv("HUAI_SENSOR_SYSTEM_E2E") == "1"
@@ -338,7 +338,7 @@ def test_sensor_system_e2e_real_tls_mqtt_tdengine_and_public_reads(db, tmp_path)
         station_code = connection.execute(
             "SELECT station_code FROM iot.stations WHERE station_id=%s", (station,)
         ).fetchone()[0]
-    config_repo = SensorConfigurationRepository(mqtt_admin.repository, CapabilityProfile())
+    config_repo = SinglePortJournal(mqtt_admin.repository, CapabilityProfile())
     config_repo.save(gateway, _config(node), 0, "sensor-e2e-config")
 
     broker_spec = importlib.util.spec_from_file_location(

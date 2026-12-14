@@ -76,6 +76,7 @@ def repository_scene():
             desired_revision=previous.revision,
             payload=previous.payload.decode(),
             payload_hash=previous.sha256,
+            bus_ids=["rs485-1"],
         ),
         initial_bus_allowed=False,
     )
@@ -115,6 +116,23 @@ def test_pending_compile_only_uses_sensor_create_and_original_cas_payload_bytes(
     assert values[1].obj == body.model_dump(mode="json") and '"revision":4' in values[2]
     assert values[4] != "one-immutable-command" and len(values[4]) == len(values[5]) == 64
     assert bundle["snapshot"]["desired_revision"] == 3
+
+
+def test_bus_list_comes_from_server_for_first_and_existing_configuration():
+    repo, transport, bundle, body = repository_scene()
+    # 已有配置的路数和盒子对不上（换了型号）：不编译、不保存
+    bundle["snapshot"]["bus_ids"] = ["rs485-1", "rs485-2"]
+    with pytest.raises(ConfigurationError, match="CONFIG_BUS_LIST_INVALID"):
+        repo.save(str(uuid4()), body, "mismatch", str(uuid4()))
+    assert not any("sensor_initial_save(" in call[1] for call in transport.calls)
+    # 还没有配置：按服务器给的两路建，探头放第二路
+    bundle["snapshot"].update(desired_revision=0, payload=None, payload_hash=None)
+    bundle["initial_bus_allowed"] = True
+    first = body.model_copy(update={"expected_revision": 0, "bus_id": "rs485-2"})
+    repo.save(str(uuid4()), first, "first", str(uuid4()))
+    saved = json.loads(transport.calls[-1][2][2])
+    assert [bus["bus_id"] for bus in saved["buses"]] == ["rs485-1", "rs485-2"]
+    assert [device["bus_id"] for device in saved["devices"]] == ["rs485-2"]
 
 
 def test_replay_returns_fresh_completed_job_without_reading_compiling_old_payload_or_changing_key():

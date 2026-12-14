@@ -112,12 +112,12 @@ def test_b_pond_member_sees_moved_box_and_point_without_original_base_rights(
         desired = GatewayConfiguration.model_validate(
             dict(
                 node_id=scene.payloads[gateway]["config"]["node_id"],
-                buses=[dict(bus_id="rs485")],
+                buses=[dict(bus_id="rs485-1")],
                 devices=[
                     dict(
                         asset_id=source["asset_id"],
                         point_id=point,
-                        bus_id="rs485",
+                        bus_id="rs485-1",
                         modbus_address=1,
                         interval_seconds=10,
                         template=dict(

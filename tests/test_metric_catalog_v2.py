@@ -159,6 +159,22 @@ def test_real_v2_parser_decoder_and_fake_inbox_freeze_exact_runtime_version(monk
     assert cursor.frozen["control_eligible"] is False
 
 
+def test_two_port_configuration_and_reading_from_second_port_are_accepted(monkeypatch):
+    body = {**configuration(), "schema": "configuration", "revision": 1}
+    body["buses"] = [{"bus_id": "rs485-1"}, {"bus_id": "rs485-2"}]
+    body["devices"][0]["bus_id"] = "rs485-2"
+
+    class TwoPorts(Cursor):
+        def execute(self, sql, params=()):
+            super().execute(sql, params)
+            if "SELECT canonical_payload,payload_hash,station_id" in sql:
+                self.result = (json.dumps(body), *self.result[1:])
+
+    target, cursor, _ = store(monkeypatch, build_snapshot([row()]), cursor=TwoPorts())
+    assert target.accept_raw(TOPIC, packet())["status"] == "QUEUED"
+    assert cursor.frozen["value"] == 42 and cursor.frozen["asset_id"] == "asset"
+
+
 @pytest.mark.parametrize("status", ["PENDING_CONFIRMATION", "DEPRECATED"])
 def test_unenabled_or_deprecated_metric_never_reaches_the_durable_inbox(monkeypatch, status):
     target, cursor, _ = store(monkeypatch, build_snapshot([row(registry_status=status)]))

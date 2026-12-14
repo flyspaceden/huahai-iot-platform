@@ -604,6 +604,30 @@ def test_revision_counters_and_payload_profile_share_bigint_and_32kib_bounds() -
             CapabilityProfile(max_bytes=value)
 
 
+def test_load_is_summed_across_ports() -> None:
+    """一台盒子一次只问一个探头，两路的通信时间合在一起算。"""
+
+    def probe(asset: str, bus_id: str, registers: int) -> PhysicalSensor:
+        template = soil_template().model_copy(
+            update={
+                "template_id": f"{asset}-model",
+                "blocks": (ReadBlock(block_id="soil-read", function=3, start=0, count=registers),),
+            }
+        )
+        return sensor(asset_id=asset, bus_id=bus_id, interval=1, template=template)
+
+    profile = CapabilityProfile(min_interval_seconds=1)
+    # 2400 波特读 26 个寄存器、每秒一次：单路 0.35
+    buses = (Bus(bus_id="rs485-1", baudrate=2400), Bus(bus_id="rs485-2", baudrate=2400))
+    first, second = probe("soil-a", "rs485-1", 26), probe("soil-b", "rs485-2", 26)
+    compile_configuration(gateway(first, buses=buses), 1, profile)
+    with pytest.raises(ConfigurationError, match="BUS_CAPACITY_EXCEEDED"):
+        compile_configuration(gateway(first, second, buses=buses), 1, profile)
+    # 4800 波特读 119 个寄存器：单路 0.59，仍在 0.6 以内
+    slow = (Bus(bus_id="rs485-1", baudrate=4800), Bus(bus_id="rs485-2"))
+    compile_configuration(gateway(probe("soil-c", "rs485-1", 119), buses=slow), 1, profile)
+
+
 def test_profile_device_channel_interval_and_payload_bounds() -> None:
     profile = CapabilityProfile(max_devices=1, max_channels=2, min_interval_seconds=60)
     spec = gateway(sensor(interval=30))

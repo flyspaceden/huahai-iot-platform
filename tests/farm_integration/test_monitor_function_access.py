@@ -60,6 +60,7 @@ def monitor_environment(http_environment):
         )
         payload = json.dumps(
             {
+                "buses": [{"bus_id": "rs485-1"}],
                 "devices": [
                     {
                         "asset_id": str(uuid4()),
