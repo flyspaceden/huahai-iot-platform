@@ -64,6 +64,21 @@ PUBLISH_BUDGET_MS = 1000
 REPORT_INTERVAL_MS = 30000
 TRIAL_HEALTH_WINDOW_MS = 30000
 MAX_RETRY_DELAY_MS = 60000
+STORAGE_RETRY_MS = 10000
+STORAGE_RESTART_MS = 600000
+# 毫秒计数 12.4 天转一圈，过期超过 6.2 天的时刻会被当成“还没到”。
+# 所以每一圈都把已经到点的时刻拉到当前（见 step）；新加的到点时刻要写进这里。
+_TIMERS = (
+    "prepare_due_ms",
+    "hello_due_ms",
+    "publish_due_ms",
+    "report_due_ms",
+    "retry_due_ms",
+    "upload_pause_until_ms",
+    "credential_retry_due_ms",
+    "storage_retry_due_ms",
+    "storage_restart_due_ms",
+)
 MAX_REPORT_CHANNELS = 64
 MAX_REPORT_CHANNELS_PER_FRAME = 16
 
@@ -396,12 +411,8 @@ class Application:
         self.client = None
         self.clock_trusted = False
         initial_now = self.clock.ticks_ms()
-        self.prepare_due_ms = initial_now
-        self.hello_due_ms = initial_now
-        self.publish_due_ms = initial_now
-        self.report_due_ms = initial_now
-        self.retry_due_ms = initial_now
-        self.upload_pause_until_ms = initial_now
+        for name in _TIMERS:
+            setattr(self, name, initial_now)
         self.retry_delay_ms = 1000
         self.current = self.config_store.load()
         if self.current is not None:
@@ -630,6 +641,8 @@ class Application:
                 return
             if self._diff(now, self._trial_health_started_ms) < TRIAL_HEALTH_WINDOW_MS:
                 return
+            # 下面没确认成的话，重新观察一个窗口。
+            self._trial_health_started_ms = None
             items = getattr(self.outbox, "items", None)
             if type(items) not in (list, tuple) or getattr(self.outbox, "failed", False):
                 self.last_error = "LOCAL_STORAGE_UNAVAILABLE"
@@ -695,8 +708,8 @@ class Application:
         if self._diff(now, self.prepare_due_ms) < 0:
             return
         self.prepare_due_ms = self._deadline(now, self.prepare_interval_ms)
+        self.clock_trusted = False
         if getattr(self.runtime, "tls_verified", False) is not True:
-            self.clock_trusted = False
             self.last_error = "TLS_ADAPTER_UNVERIFIED"
             return
         try:
@@ -704,13 +717,11 @@ class Application:
         except OSError:
             prepared = False
         if not prepared:
-            self.clock_trusted = False
             self.last_error = "NETWORK_OR_CLOCK_UNAVAILABLE"
             return
         try:
             utc_ms(self.clock)
         except ApplicationError:
-            self.clock_trusted = False
             self.last_error = "CLOCK_UNVERIFIED"
             return
         self.clock_trusted = True
@@ -740,9 +751,29 @@ class Application:
             except Exception as error:
                 if getattr(error, "reason_code", None) == "QUEUE_FULL":
                     result.append("QUEUE_FULL_COLLECTION_PAUSED")
+                elif isinstance(error, (OSError, MemoryError)):
+                    # 没写进文件，但读数还在内存里，由 _check_storage 再写。
+                    result.append("OBSERVATION_HELD")
                 else:
                     raise
         return result
+
+    def _check_storage(self, now):
+        """有读数没写进文件时接着写；一直写不进去就重启。"""
+        if not getattr(self.outbox, "failed", False):
+            self.storage_retry_due_ms = now
+            self.storage_restart_due_ms = self._deadline(now, STORAGE_RESTART_MS)
+            return
+        if self._diff(now, self.storage_retry_due_ms) < 0:
+            return
+        self.storage_retry_due_ms = self._deadline(now, STORAGE_RETRY_MS)
+        try:
+            self.outbox.flush()
+        except Exception:
+            self.last_error = "QUEUE_WRITE_FAILED"
+            if self._diff(now, self.storage_restart_due_ms) >= 0:
+                self.storage_restart_due_ms = self._deadline(now, STORAGE_RESTART_MS)
+                self._reboot_requested = True
 
     def _new_session_nonce(self):
         nonce = _random_token(self.nonce_factory, "INVALID_BOOT_NONCE")
@@ -1509,11 +1540,14 @@ class Application:
             failure = getattr(self.runtime, "transport_failure", None)
             if callable(failure):
                 failure(error)
-            self._disconnect()
-            self.retry_due_ms = self._deadline(now, self.retry_delay_ms)
-            self.retry_delay_ms = min(MAX_RETRY_DELAY_MS, self.retry_delay_ms * 2)
             self.last_error = getattr(error, "reason_code", None) or "NETWORK_RETRY"
-            return "NETWORK_RETRY"
+            return self._retry_later(now)
+
+    def _retry_later(self, now):
+        self._disconnect()
+        self.retry_due_ms = self._deadline(now, self.retry_delay_ms)
+        self.retry_delay_ms = min(MAX_RETRY_DELAY_MS, self.retry_delay_ms * 2)
+        return "NETWORK_RETRY"
 
     def _disconnect(self):
         client, self.client = self.client, None
@@ -1530,7 +1564,7 @@ class Application:
             return self._connect(now)
         identity_store = getattr(self.runtime, "credential_store", None)
         if (identity_store is not None and identity_store.use_previous and
-                self._diff(now, getattr(self, "credential_retry_due_ms", now)) >= 0
+                self._diff(now, self.credential_retry_due_ms) >= 0
                 and identity_store.retry_pending()):
             self._disconnect()
             return "NETWORK_RETRY"
@@ -1539,7 +1573,11 @@ class Application:
             self._flush_diagnostic_results()
             if self._diff(now, self.hello_due_ms) >= 0:
                 self._publish_hello(now)
-            if self._diff(now, self.publish_due_ms) >= 0 and not self._upload_paused(now):
+            if (
+                self._diff(now, self.publish_due_ms) >= 0
+                and not self._upload_paused(now)
+                and not getattr(self.outbox, "failed", False)
+            ):
                 self.outbox.publish_pending(
                     self.client,
                     limit=self.publish_limit,
@@ -1554,15 +1592,15 @@ class Application:
             self._publish_reported(now)
             return "CONNECTED"
         except Exception:
-            self._disconnect()
-            self.retry_due_ms = self._deadline(now, self.retry_delay_ms)
-            self.retry_delay_ms = min(MAX_RETRY_DELAY_MS, self.retry_delay_ms * 2)
-            return "NETWORK_RETRY"
+            return self._retry_later(now)
 
     def step(self, now_ms=None):
         """Run one bounded cooperative turn and return diagnostic markers."""
         now = self._now() if now_ms is None else _counter(now_ms, "INVALID_NOW_MS")
         markers = []
+        for name in _TIMERS:
+            if self._diff(now, getattr(self, name)) > 0:
+                setattr(self, name, now)
         # Refresh the bounded board/time prerequisite first.  This call is a
         # separately bounded adapter operation; MQTT reconnect/callback work
         # still happens only after the sensor schedule below.
@@ -1577,6 +1615,7 @@ class Application:
             scheduler_ok = False
             markers.append("SCHEDULER_FAILED")
             self.last_error = getattr(error, "reason_code", None) or type(error).__name__
+        self._check_storage(now)
         self._maybe_mark_local_healthy(
             scheduler_ok and "QUEUE_FULL_COLLECTION_PAUSED" not in markers,
             now,
@@ -1952,9 +1991,6 @@ def run(
             holder["app"].scheduler = candidate
         return True
 
-    def apply_snapshot(snapshot):
-        return configure_snapshot(snapshot)
-
     def restore_snapshot(previous):
         try:
             if previous is None:
@@ -1962,15 +1998,7 @@ def run(
                     configure_snapshot(None)
                     return
                 body = {
-                    "buses": [
-                        {
-                            "bus_id": default_bus_settings["bus_id"],
-                            "baudrate": default_bus_settings["baudrate"],
-                            "data_bits": default_bus_settings["data_bits"],
-                            "parity": default_bus_settings["parity"],
-                            "stop_bits": default_bus_settings["stop_bits"],
-                        }
-                    ],
+                    "buses": [default_bus_settings],
                     "devices": [],
                     "revision": 1,
                 }
@@ -2080,7 +2108,7 @@ def run(
         outbox,
         store,
         control_key,
-        apply_snapshot,
+        configure_snapshot,
         config_restore=restore_snapshot,
         download_transport=download_transport,
         capabilities={"max_devices": 16, "max_channels": 64},

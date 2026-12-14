@@ -113,6 +113,12 @@ def _portable_json(value):
         _error("INVALID_QUEUE_JSON")
 
 
+def _stream_identifier(value):
+    if type(value) is not str or len(value) != 32 or any(char not in "0123456789abcdef" for char in value):
+        _error("INVALID_STREAM_ID")
+    return value
+
+
 def _mode_is_symlink(mode):
     return (mode & 0o170000) == 0o120000
 
@@ -176,12 +182,7 @@ class Outbox:
         _counter(limit, "INVALID_QUEUE_LIMIT", 1, MAX_QUEUE_ITEMS)
         if stream_id is None:
             stream_id = binascii.hexlify(os.urandom(16)).decode()
-        if (
-            type(stream_id) is not str
-            or len(stream_id) != 32
-            or any(char not in "0123456789abcdef" for char in stream_id)
-        ):
-            _error("INVALID_STREAM_ID")
+        _stream_identifier(stream_id)
         self.path = path
         self.node_id = node_id
         self.limit = limit
@@ -189,25 +190,30 @@ class Outbox:
         self.next_sequence = 0
         self.items = []
         self.publish_cursor = 0
+        # True：内存里有还没写进文件的改动。编号没落盘的读数不能发，否则重启后会重号。
         self.failed = False
         self._load()
 
     def _load(self):
+        state = self._read(self.path)
+        if state is not None:
+            self.stream_id = state["stream_id"]
+            self.next_sequence = state["next_sequence"]
+            self.items = state["items"]
+
+    def _read(self, path):
         try:
-            info = os.lstat(self.path) if hasattr(os, "lstat") else os.stat(self.path)
+            info = os.lstat(path) if hasattr(os, "lstat") else os.stat(path)
         except OSError as error:
             if error.args and error.args[0] in (2, "ENOENT", "No such file or directory"):
-                return
+                return None
             raise
         if _mode_is_symlink(info[0]):
             _error("QUEUE_SYMLINK_FORBIDDEN")
         if info[6] > MAX_QUEUE_BYTES:
             _error("QUEUE_TOO_LARGE")
-        try:
-            with open(self.path, "rb") as stream:
-                raw = stream.read(MAX_QUEUE_BYTES + 1)
-        except OSError:
-            raise
+        with open(path, "rb") as stream:
+            raw = stream.read(MAX_QUEUE_BYTES + 1)
         if len(raw) > MAX_QUEUE_BYTES:
             _error("QUEUE_TOO_LARGE")
         state = _json_load(raw)
@@ -215,15 +221,8 @@ class Outbox:
             _error("INVALID_QUEUE_STATE")
         if state["version"] != 2 or state["node_id"] != self.node_id:
             _error("QUEUE_IDENTITY_MISMATCH")
-        stream_id = state["stream_id"]
-        if (
-            type(stream_id) is not str
-            or len(stream_id) != 32
-            or any(char not in "0123456789abcdef" for char in stream_id)
-        ):
-            _error("INVALID_STREAM_ID")
-        self.stream_id = stream_id
-        self.next_sequence = _counter(state["next_sequence"], "INVALID_NEXT_SEQUENCE")
+        _stream_identifier(state["stream_id"])
+        _counter(state["next_sequence"], "INVALID_NEXT_SEQUENCE")
         items = state["items"]
         if type(items) is not list or len(items) > self.limit:
             _error("INVALID_QUEUE_ITEMS")
@@ -233,7 +232,7 @@ class Outbox:
             if item["message_id"] in seen:
                 _error("DUPLICATE_MESSAGE_ID")
             seen.add(item["message_id"])
-        self.items = items
+        return state
 
     def _state_bytes(self, items, next_sequence):
         value = {
@@ -249,20 +248,29 @@ class Outbox:
         return raw
 
     def _commit(self, items, next_sequence=None):
-        if self.failed:
-            raise OSError("queue state uncertain; reload required")
         if type(items) is not list or len(items) > self.limit:
             _error("INVALID_QUEUE_ITEMS")
         if next_sequence is None:
             next_sequence = self.next_sequence
         _counter(next_sequence, "INVALID_NEXT_SEQUENCE")
-        raw = self._state_bytes(items, next_sequence)
-        temporary = self.path + ".tmp"
+        self.items = items
+        self.next_sequence = next_sequence
+        self.flush()
+
+    def flush(self):
+        """以内存为准整份写进文件；没写成时读数留在内存，由调用方再试。"""
+        self.failed = True
+        self._save(self.path, self.items)
+        self.failed = False
+
+    def _save(self, path, items):
+        raw = self._state_bytes(items, self.next_sequence)
+        temporary = path + ".tmp"
         try:
             with open(temporary, "wb") as stream:
                 written = stream.write(raw)
                 if type(written) is int and written != len(raw):
-                    _error("PARTIAL_QUEUE_WRITE")
+                    raise OSError("PARTIAL_QUEUE_WRITE")
                 stream.flush()
                 fileno = getattr(stream, "fileno", None)
                 fsync = getattr(os, "fsync", None)
@@ -270,13 +278,10 @@ class Outbox:
                     fsync(fileno())
             if hasattr(os, "sync"):
                 os.sync()
-            os.rename(temporary, self.path)
+            os.rename(temporary, path)
             if hasattr(os, "sync"):
                 os.sync()
-            self.items = items
-            self.next_sequence = next_sequence
         except Exception:
-            self.failed = True
             try:  # noqa: SIM105 - cleanup must not mask the original queue fault
                 os.remove(temporary)
             except Exception:
@@ -288,8 +293,6 @@ class Outbox:
 
     def enqueue_event(self, event, observed_at_ms=None):
         """Freeze one scheduler event into a v2 envelope and persist it."""
-        if self.failed:
-            raise OSError("queue state uncertain; reload required")
         if type(event) is not dict:
             _error("INVALID_EVENT")
         required = frozenset(
@@ -372,15 +375,6 @@ class Outbox:
         count = min(limit, len(batch))
         published = 0
         for offset in range(count):
-            if offset and started is not None:
-                current = clock.ticks_ms()
-                if type(current) is not int:
-                    _error("INVALID_PUBLISH_CLOCK")
-                elapsed = ticks_diff(current, started) if callable(ticks_diff) else current - started
-                if type(elapsed) is not int:
-                    _error("INVALID_PUBLISH_CLOCK")
-                if elapsed >= time_budget_ms:
-                    break
             item = batch[(start + offset) % len(batch)]
             raw = _portable_json(item).encode("utf-8")
             if len(raw) > MAX_PAYLOAD_BYTES:
