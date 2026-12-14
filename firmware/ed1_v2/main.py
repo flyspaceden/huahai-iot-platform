@@ -23,6 +23,13 @@ CREDENTIAL_RUNTIME_SCHEMA = "HH-CREDENTIAL-ROOT-v1"
 DEFAULT_HARDWARE = "ED1-V1"
 DEFAULT_VENDOR_FIRMWARE = "1.0.0"
 DEFAULT_CONFIG_SCHEMA = "HH-CONFIG-v1"
+RESTART_WAIT_SECONDS = 60
+# 只有这几种停在命令行：人有意关着，或缺的东西只能由人接上 USB 补。其余的都重启再试。
+STOP_STATES = (
+    "RECOVERY_UPLOAD_DISABLED",
+    "RECOVERY_PRIVATE_DEVICE_CONFIG_REQUIRED",
+    "RECOVERY_HARDWARE_UNSUPPORTED",
+)
 
 
 class _NoDownload:
@@ -176,6 +183,16 @@ def _device_reboot(runtime):
     return callback if callable(callback) else None
 
 
+def _wait(seconds):
+    """等着重启。按 Ctrl-C 会停在命令行，不再重启：装机网页和 Thonny 就是这样进来的。"""
+    if seconds:
+        import time
+
+        print("RESTART_IN_SECONDS", seconds)
+        for _ in range(seconds):
+            time.sleep(1)
+
+
 def trial_health(manager, local_healthy, cloud_confirmed):
     """Promote after local health; expose cloud confirmation separately.
 
@@ -194,7 +211,8 @@ def trial_health(manager, local_healthy, cloud_confirmed):
 
 
 def run(
-    root=DEFAULT_APP_ROOT, runtime=None, config=None, clock=None, uart=None, iterations=None, sleep_ms=100
+    root=DEFAULT_APP_ROOT, runtime=None, config=None, clock=None, uart=None, iterations=None, sleep_ms=100,
+    retry_wait=0,
 ):
     """Select a controlled candidate; optional runtime starts known app entrypoint.
 
@@ -305,6 +323,8 @@ def run(
             # must not strand the launcher in a traceback/REPL.  The durable
             # attempt marker is already written; reset to let the bounded
             # trial counter decide whether to retry or roll back.
+            # 隔一会儿再试：几秒内连着三次会因为一时的故障冤枉新版本。
+            _wait(retry_wait)
             reset = _device_reboot(runtime)
             if callable(reset):
                 try:  # noqa: SIM105 - vendor runtime need not provide contextlib
@@ -312,7 +332,11 @@ def run(
                 except Exception:
                     pass
             return "RECOVERY_TRIAL_REBOOT_REQUIRED"
-        if failure_state is not None and failure_state.get("status") == "ROLLED_BACK":
+        if (
+            failure_state is not None
+            and failure_state.get("status") == "ROLLED_BACK"
+            and failure_state.get("active_slot") != selected["slot"]
+        ):
             # Reboot only after the durable rollback record is complete.  A
             # host/test runtime may not expose reset, so reload the known old
             # slot exactly once as a bounded fallback; never bootstrap again.
@@ -342,5 +366,20 @@ def run(
         raise startup_error
 
 
+def supervise():
+    """盒子边上没有人：出错后等一分钟重启，不停在命令行。"""
+    try:
+        result = run(retry_wait=RESTART_WAIT_SECONDS)
+        print(result)
+        if type(result) is not str or not result.startswith("RECOVERY_") or result in STOP_STATES:
+            return
+    except Exception as error:
+        getattr(sys, "print_exception", print)(error)
+    _wait(RESTART_WAIT_SECONDS)
+    import machine
+
+    machine.reset()
+
+
 if __name__ == "__main__":
-    print(run())
+    supervise()

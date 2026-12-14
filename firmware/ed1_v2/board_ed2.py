@@ -35,8 +35,9 @@ def _expected_answer(request):
 class BoardUart:
     """一路 485。发送时切换方向；接收时丢掉回答前面的杂字节。"""
 
-    def __init__(self, uart, direction, clock, tx, rx, baudrate):
-        self._uart = uart
+    def __init__(self, uart, direction, clock, tx, rx, baudrate, reopen=None):
+        self._uart = uart  # None：开机时没打开，init 时用 reopen 再开
+        self._reopen = reopen
         self._direction = direction
         self._clock = clock
         self._tx = tx
@@ -50,6 +51,8 @@ class BoardUart:
         self._buffer = b""
 
     def init(self, baudrate, bits, parity, stop, timeout):
+        if self._uart is None:
+            self._uart = self._reopen()
         # 不带 tx/rx 会回到默认引脚。
         self._uart.init(baudrate=baudrate, bits=bits, parity=parity, stop=stop,
                         tx=self._tx, rx=self._rx, timeout=timeout)
@@ -123,7 +126,10 @@ class BoardUart:
 
 
 def open_ports(machine=None, os_module=None, clock=None):
-    """核对板型，给接口上电，打开两路串口；返回 [(总线名, BoardUart), ...]。"""
+    """核对板型，给接口上电，打开两路串口；返回 [(总线名, BoardUart), ...]。
+
+    一路打不开不拖累另一路：照样返回它，init 时再开一次。
+    """
     if os_module is None:
         import os as os_module
     if not os_module.uname().machine.startswith(_MACHINE_PREFIX):
@@ -137,6 +143,12 @@ def open_ports(machine=None, os_module=None, clock=None):
     directions = [machine.Pin(item[4], output, value=0) for item in PORTS]
     result = []
     for (name, number, tx, rx, _de), direction in zip(PORTS, directions):  # noqa: B905 - MicroPython 没有 strict
-        uart = machine.UART(number, baudrate=9600, bits=8, parity=None, stop=1, tx=tx, rx=rx, timeout=0)
-        result.append((name, BoardUart(uart, direction, clock, tx, rx, 9600)))
+        def reopen(number=number, tx=tx, rx=rx):
+            return machine.UART(number, baudrate=9600, bits=8, parity=None, stop=1, tx=tx, rx=rx, timeout=0)
+
+        try:
+            uart = reopen()
+        except Exception:
+            uart = None
+        result.append((name, BoardUart(uart, direction, clock, tx, rx, 9600, reopen)))
     return result
