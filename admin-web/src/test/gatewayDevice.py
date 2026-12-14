@@ -14,7 +14,7 @@ class PowerCut(BaseException):
     """真断电：盒子上的 except / 清理代码都来不及执行。"""
 # wifi：盒子周围唯一的 WiFi；network：脚本有没有碰过 network 模块
 state={'fault':'','free_bytes':7800000 if MODEL=='ED2' else 1000000,'machine':MACHINES[MODEL],'mac':'0211223344a5',
-       'wifi':{'ssid':'','password':''},'wrong_status':202,'log':False,'events':[],'network':[]}
+       'wifi':{'ssid':'','password':''},'wrong_status':202,'log':False,'glue':False,'cut':False,'events':[],'network':[]}
 LOG='W (812) wifi:state: auth -> init (b0)'
 def mapped(path):
     parts=str(path).lstrip('/').split('/')
@@ -100,5 +100,9 @@ for line in sys.stdin:
         except (Exception,PowerCut):err='device command failed'
         # 开着无线时厂家系统的日志随时混进同一个串口
         if state['log'] and WLAN.on:err+=LOG+'\r\n';print(LOG,file=out)
-        result={'out':out.getvalue(),'error':err}
+        text=out.getvalue()
+        # glue：日志抢在换行之前，直接粘在结果后面；cut：结果只出来一部分
+        if state['glue']:text=text.rstrip('\n')+LOG+'\r\n'
+        if state['cut']:text=text.rstrip()[:-9]
+        result={'out':text,'error':err}
     print(json.dumps(result),flush=True)

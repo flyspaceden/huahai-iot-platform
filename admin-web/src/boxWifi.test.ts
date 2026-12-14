@@ -82,6 +82,31 @@ describe('在盒子上', () => {
     await device.set({ log: false })
     expect(await readBack(device)).toEqual(fresh)
   })
+  it('厂家日志粘在结果后面时照样读对；没有结束标记算没执行完', async () => {
+    const { device, serial } = await box()
+    await device.set({ wifi: fresh, glue: true })
+    expect((await serial.probe(ED2)).uid).toBe('0211223344a5')
+    expect(await serial.identify()).toBe(ED2.uname_machine)
+    expect(await serial.tryWifi(fresh)).toBe('OK')
+    expect(await serial.tryWifi({ ...fresh, password: 'wrong-password' })).toBe('REJECTED')
+    await device.set({ glue: false, cut: true })
+    await expect(serial.identify()).rejects.toThrow('设备执行失败')
+  })
+  it.each(['ED1', 'ED2'] as const)('装 %s：每条结果后面都粘着厂家日志也装得完，写进去的文件和顺序不变', async name => {
+    const { device, serial } = await box(name)
+    const payload = await fakeInstallation({ uid: name === 'ED1' ? 'aabbccddeeff' : '0211223344a5', config: template })
+    await device.set({ wifi: fresh, glue: true })
+    await serial.install(payload, vi.fn(), name === 'ED1' ? { model: ED1 } : { model: ED2, wifi: fresh })
+    const { files, events } = await device.snapshot()
+    const staging = `ed1/install/${payload.session_id}`
+    expect(files).toEqual({
+      ...Object.fromEntries(payload.files.map(f => [f.path, hex(atob(f.body_b64))])),
+      'device_config.py': hex(name === 'ED1' ? bytes(template) : applyWifi(bytes(template), fresh)),
+      'ed1/onboarding.json': hex(JSON.stringify({ session_id: payload.session_id, package_sha256: payload.manifest.package_sha256 })),
+      ...(name === 'ED1' ? { [`${staging}/original-main.py`]: hex('old factory main\n') } : { 'boot.py': hex('# boot\n') }),
+    })
+    expect(events.map(e => e.to)).toEqual(['/ed1/onboarding.json', '/app_slots.py', '/config_store.py', '/isrgrootx1.pem', '/ed1/manifest.json', '/device_config.py', '/main.py'])
+  })
   it('改 WiFi 只动两行，文件内容不传回浏览器', async () => {
     const { device, serial } = await box()
     const before = applyWifi(bytes(template), old)

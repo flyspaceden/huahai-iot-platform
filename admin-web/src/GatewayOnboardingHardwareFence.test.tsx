@@ -18,7 +18,7 @@ function fakePort(){
   let command=''
   const writer={write:vi.fn(async(bytes:Uint8Array)=>{const value=new TextDecoder().decode(bytes);if(value==='\r\x03\x03\x01'){enqueue('raw REPL; CTRL-B to exit\r\n>');return}
     command+=value;if(!command.endsWith('\x04'))return;const whole=command;command=''
-    if(whole.includes('import os, machine'))enqueue('OK\r\n@@HH@@'+JSON.stringify({uname_machine:ED1.uname_machine,vendor_firmware:'2.1.6',uid:'synthetic-uid',free_bytes:1000000,existing_identity:false})+'\x04\x04>');else if(whole.includes('os.uname().machine'))enqueue('OK\r\n@@HH@@'+ED1.uname_machine+'\x04\x04>')}),releaseLock:vi.fn()}
+    if(whole.includes('import os, machine'))enqueue('OK\r\n@@HH@@'+JSON.stringify({uname_machine:ED1.uname_machine,vendor_firmware:'2.1.6',uid:'synthetic-uid',free_bytes:1000000,existing_identity:false})+'@@END@@\x04\x04>');else if(whole.includes('os.uname().machine'))enqueue('OK\r\n@@HH@@'+ED1.uname_machine+'@@END@@\x04\x04>')}),releaseLock:vi.fn()}
   const reader={read:vi.fn(()=>buffer.length?Promise.resolve({done:false,value:buffer.shift()}):ended?Promise.resolve({done:true}):new Promise(resolve=>{receive=resolve})),cancel:vi.fn(async()=>{ended=true;receive?.({done:true});receive=undefined}),releaseLock:vi.fn()}
   return {open:vi.fn().mockResolvedValue(undefined),close:vi.fn().mockResolvedValue(undefined),readable:{getReader:()=>reader},writable:{getWriter:()=>writer},writer}
 }
