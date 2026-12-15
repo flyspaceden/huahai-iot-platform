@@ -59,12 +59,12 @@ def gateway(c, ids, station, author, key, channel, revisions, *, devices=True, e
             "schema": "HH-CONFIG-v1",
             "revision": revision,
             "node_id": "kf-" + gw,
-            "buses": [{"bus_id": "rs485", "kind": "MODBUS_RTU", "port": "UART1", "baudrate": 9600}],
+            "buses": [{"bus_id": "rs485-1", "kind": "MODBUS_RTU", "port": "UART1", "baudrate": 9600}],
             "devices": [
                 {
                     "asset_id": "probe-" + gw,
                     "point_id": point,
-                    "bus_id": "rs485",
+                    "bus_id": "rs485-1",
                     "modbus_address": 3,
                     "enabled": True,
                     "channels": [
@@ -506,7 +506,7 @@ def scene():
             models.SensorTransfer,
             {("SENSOR", str(sensor)), ("GATEWAY", t1gw), ("GATEWAY", t2gw)},
             target_gateway_id=t2gw,
-            target_bus_id="rs485",
+            target_bus_id="rs485-1",
             target_modbus_address=7,
             source_config_revision=1,
             target_config_revision=1,

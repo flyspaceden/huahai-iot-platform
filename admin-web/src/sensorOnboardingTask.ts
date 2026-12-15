@@ -1,7 +1,8 @@
 import { usableConfiguration, type InstallationCheckpoint } from './SensorConfigurationWorkspace'
 import type { DocumentCheckpoint } from './SensorDocumentUploader'
 
-export type Connection = { gatewayId: string; busId: string; address: number }
+/** busCount：这台盒子有几路 485，只用于显示名称 */
+export type Connection = { gatewayId: string; busId: string; address: number; busCount?: number }
 export type OnboardingTask = Connection & {
   step: number; draftId: string; modelKey: string; pointId: string; newPoint: string
   pointRequestKey: string; assetId: string; installation?: InstallationCheckpoint; document?: DocumentCheckpoint

@@ -307,7 +307,8 @@ def compile_configuration(
             )
             bus_load[device.bus_id] += transaction_seconds / device.interval_seconds
             message_rate += sum(channel.enabled for channel in device.channels) / device.interval_seconds
-    if any(load > profile.max_bus_utilization for load in bus_load.values()):
+    # 盒子一次只问一个探头，所以多路的通信时间合在一起算。
+    if sum(bus_load.values()) > profile.max_bus_utilization:
         raise ConfigurationError("BUS_CAPACITY_EXCEEDED")
     if message_rate > profile.max_messages_per_second:
         raise ConfigurationError("MESSAGE_CAPACITY_EXCEEDED")

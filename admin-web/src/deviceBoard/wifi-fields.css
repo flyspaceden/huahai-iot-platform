@@ -1,0 +1,8 @@
+.wifi-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-12) var(--sp-16); min-width: 0; max-width: 40rem; }
+.wifi-fields__secret { display: flex; gap: var(--sp-8); min-width: 0; }
+.wifi-fields__secret > input { flex: 1 1 auto; min-width: 0; }
+.wifi-fields__secret > button { flex: 0 0 auto; }
+.wifi-fields__masked { -webkit-text-security: disc; }
+.wifi-fields__error { grid-column: 1 / -1; margin: 0; color: var(--crit-ink); font-size: var(--fs-13); font-weight: var(--fw-medium); }
+.ds-dialog .wifi-fields { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 640px) { .wifi-fields { grid-template-columns: minmax(0, 1fr); } }

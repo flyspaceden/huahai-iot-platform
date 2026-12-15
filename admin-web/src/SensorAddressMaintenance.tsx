@@ -4,6 +4,7 @@ import { uiError } from './uiError'
 import { usePondApi } from './AdminPondContext'
 import { useEffect, useRef, useState } from 'react'
 import type { CollectionConfig } from './SensorConfigurationWorkspace'
+import { busName, soleBus } from './busName'
 import { Button, Select, TextField } from './design'
 
 type Profile = { id: string; label: string }
@@ -41,7 +42,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
 }) {
   const pondApi=usePondApi()
   const [profile, setProfile] = useState(profiles[0].id)
-  const [bus, setBus] = useState(configuration.buses[0]?.bus_id ?? '')
+  const [bus, setBus] = useState(soleBus(configuration))
   const [oldAddress, setOldAddress] = useState(1)
   const [newAddress, setNewAddress] = useState(2)
   const [isolated, setIsolated] = useState(false)
@@ -57,13 +58,14 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
   useEffect(() => () => { generation.current++ }, [])
   useEffect(() => {
     let active = true
-    setResult(null); setProbes({}); setIsolated(false); setHistoryReady(false); setPowerCycled(false)
+    setResult(null); setBus(soleBus(configuration)); setProbes({}); setIsolated(false); setHistoryReady(false); setPowerCycled(false)
     void pondApi.read<Result | null>(`/gateways/${encodeURIComponent(gatewayId)}/address-changes`)
       .then(value => { if (active) {
         setResult(value); setHistoryReady(true); setError('')
         if (value && profiles.some(item => item.id === value.profile_id)) {
           setProfile(value.profile_id!)
-          if (value.bus_id) setBus(value.bus_id)
+          // 没做成的旧任务只带出型号和地址；多路时这次写哪一路由用户重选
+          if (value.bus_id) setBus(['FAILED', 'EXPIRED'].includes(value.status) ? soleBus(configuration) : value.bus_id)
           if (value.old_address) setOldAddress(value.old_address)
           if (value.new_address) setNewAddress(value.new_address)
         }
@@ -187,12 +189,13 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
     <p>先断开同一 RS485 总线上的其他探头，仅保留目标探头并确认供电；完成后再接回其他探头。</p>
     <p className="address-rules-note">下面是平台支持的改地址规则，不是扫描或自动识别出的传感器列表。采集型号请在“新增传感器”表单中选择。</p>
     <div className="mutation-grid">
-      <Select label="改地址规则（支持的型号）" value={profile} disabled={busy} onChange={event => { setProfile(event.target.value); setIsolated(false); if (event.target.value === 'HK_TH_ID_000A_V1') setNewAddress(4) }} options={profiles.map(item => ({ value: item.id, label: item.label }))} />
-      <Select label="盒子总线" value={bus} disabled={busy} onChange={event => { setBus(event.target.value); setIsolated(false) }} options={configuration.buses.map(item => ({ value: item.bus_id, label: abbreviateIdentifier(String(item.bus_id??'—')) }))} />
+      <Select label="改地址规则（支持的型号）" value={profile} disabled={busy} onChange={event => { setProfile(event.target.value); setBus(soleBus(configuration)); setIsolated(false); if (event.target.value === 'HK_TH_ID_000A_V1') setNewAddress(4) }} options={profiles.map(item => ({ value: item.id, label: item.label }))} />
+      {configuration.buses.length > 1 && <Select label="接在哪一路" value={bus} disabled={busy} placeholder="请选择" onChange={event => { setBus(event.target.value); setIsolated(false) }} options={configuration.buses.map(item => ({ value: item.bus_id, label: abbreviateIdentifier(busName(item.bus_id, configuration.buses.length)) }))} />}
       <TextField label="改前硬件地址" type="number" min={1} max={247} value={oldAddress} disabled={busy} onChange={event => { setOldAddress(Number(event.target.value)); setIsolated(false) }} />
       <TextField label="改后硬件地址" type="number" min={1} max={247} value={newAddress} disabled={busy} onChange={event => { setNewAddress(Number(event.target.value)); setIsolated(false) }} />
     </div>
-    {!supportedBus && <p role="alert">此版本只支持盒子总线与探头均为 9600/8N1。请先核对实际通信参数，不会自动改变波特率。</p>}
+    {!selectedBus && configuration.buses.length > 1 && <p role="alert">请选择接在哪一路</p>}
+    {selectedBus && !supportedBus && <p role="alert">此版本只支持盒子总线与探头均为 9600/8N1。请先核对实际通信参数，不会自动改变波特率。</p>}
     {occupied && <p role="alert">目标地址已被当前采样配置占用，请选择其他地址。</p>}
     {hkSourceActive && <p role="alert">改前地址仍有启用的采集配置。请先临时停用占用此地址的旧探头并等待同步，避免新探头读数误记到旧探头名下。</p>}
     <label className="confirm-line"><input type="checkbox" checked={isolated} disabled={busy} onChange={event => setIsolated(event.target.checked)} />我已现场确认：其他探头已从这条 RS485 总线断开，只有目标探头连接并供电；型号与当前地址已核实。</label>
@@ -206,7 +209,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
       {result.write_echo_hex && <p>写入回显：<code>{result.write_echo_hex}</code></p>}
       {result.after_hex && <p>写后地址读回：<code>{result.after_hex}</code></p>}
       {result.probe_hex && <p>新地址试读：<code>{result.probe_hex}</code></p>}
-      {result.status === 'APPLIED' && <><p>现在可接回其他探头，再使用新地址 {result.new_address} 建立采样配置。改址成功不等于配置已发布或数据已入库。</p><div className="onboarding-actions">{confirmedBus && <Button variant="primary" type="button" onClick={() => result.new_address && onApplied(result.new_address, confirmedBus)}>用新地址新增采样配置</Button>}<Button type="button" onClick={() => { setResult(null); setIsolated(false) }}>开始另一只探头</Button></div></>}
+      {result.status === 'APPLIED' && <><p>现在可接回其他探头，再使用新地址 {result.new_address} 建立采样配置。改址成功不等于配置已发布或数据已入库。</p><div className="onboarding-actions">{confirmedBus && <Button variant="primary" type="button" onClick={() => result.new_address && onApplied(result.new_address, confirmedBus)}>用新地址新增采样配置</Button>}<Button type="button" onClick={() => { setResult(null); setBus(soleBus(configuration)); setIsolated(false) }}>开始另一只探头</Button></div></>}
       {result.status === 'UNCERTAIN' && result.reconciled_address == null && <div>
         {hkPowerCycleRequired ? <><p role="alert"><strong>{result.error_code === 'ADDRESS_POWER_CYCLE_REQUIRED' ? '地址写入已有回显，等待重新上电核对。' : '本次写入结果尚未确认，需重新上电后核对地址。'}</strong> 保持只连接汇控探头。断电后重新上电，再确认旧、新地址；现在不能算改址完成，也不得再次写入。</p><label className="confirm-line"><input type="checkbox" checked={powerCycled} disabled={busy} onChange={event => setPowerCycled(event.target.checked)} />我已给目标汇控探头断电并重新上电，仍只连接这一只探头。</label>{!hkReadbackReady && <p role="status">重新上电后，待原控制任务窗口结束，再只读核对；不会自动重复写地址。</p>}</> : <p role="alert">本次可能已写入硬件。保持只有目标探头接线，用后台分别只读旧、新地址；一边读通、另一边超时才可审计地解除不确定状态。不得直接重试写入。</p>}
         <Button type="button" disabled={!isolated || busy || !hkReadbackReady} onClick={() => { void readAddress('old') }}>只读核对旧地址 {result.old_address}</Button>
@@ -217,7 +220,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
       </div>}
       {result.status === 'UNCERTAIN' && result.reconciled_address != null && <div><p role="status">已用两次只读任务核对：目标探头当前地址为 {result.reconciled_address}。原改址结果仍保留“不确定”历史，不伪装成写入成功。</p>
         {confirmedBus && result.reconciled_address === result.new_address && <Button variant="primary" type="button" onClick={() => result.reconciled_address && onApplied(result.reconciled_address, confirmedBus)}>用核对后的地址新增采样配置</Button>}
-        <Button type="button" onClick={() => { setResult(null); setProbes({}); setIsolated(false) }}>开始另一笔维护任务</Button>
+        <Button type="button" onClick={() => { setResult(null); setProbes({}); setBus(soleBus(configuration)); setIsolated(false) }}>开始另一笔维护任务</Button>
       </div>}
     </div>}
     {error && <p role="alert">{error}</p>}

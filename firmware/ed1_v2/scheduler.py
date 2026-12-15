@@ -227,7 +227,7 @@ class SerialScheduler:
                 "failure_count": 0,
                 "backoff_ms": 0,
                 "last_error": None,
-                "next_due_ms": 0,
+                "next_due_ms": self._now(),
             }
         self.request_builder = request_builder if request_builder is not None else build_read_request
         self.response_decoder = response_decoder if response_decoder is not None else decode_response
@@ -240,6 +240,10 @@ class SerialScheduler:
         if type(value) is not int:
             _error("CLOCK_VALUE_INVALID")
         return value
+
+    def _later(self, now, delay):
+        add = getattr(self.clock, "ticks_add", None)
+        return add(now, delay) if callable(add) else now + delay
 
     def _elapsed(self, current, start):
         value = self.clock.ticks_diff(current, start)
@@ -431,14 +435,11 @@ class SerialScheduler:
                 errors.append(error)
         return events, errors
 
-    def _schedule_success(self, state, now):
+    def _schedule_success(self, state):
         state["healthy"] = True
         state["failure_count"] = 0
         state["backoff_ms"] = 0
         state["last_error"] = None
-        # The interval is read from the immutable primitive device mapping at
-        # scheduling time; no mutable state is written into that mapping.
-        return now
 
     def _error_text(self, error):
         reason = getattr(error, "reason_code", None)
@@ -458,7 +459,7 @@ class SerialScheduler:
         state["backoff_ms"] = delay
         state["last_error"] = self._error_text(error)
         interval_ms = device.get("interval_seconds", 30) * 1000
-        return now + max(interval_ms, delay)
+        return self._later(now, max(interval_ms, delay))
 
     def step(self, now_ms=None):
         """Poll every device due at ``now_ms`` and return channel events."""
@@ -480,8 +481,8 @@ class SerialScheduler:
             if errors:
                 state["next_due_ms"] = self._schedule_failure(state, device, current, errors[-1])
             else:
-                self._schedule_success(state, current)
-                state["next_due_ms"] = current + device.get("interval_seconds", 30) * 1000
+                self._schedule_success(state)
+                state["next_due_ms"] = self._later(current, device.get("interval_seconds", 30) * 1000)
         return events
 
     run_once = step
@@ -532,11 +533,8 @@ class SerialScheduler:
         if asset_id not in self._states:
             _error("UNKNOWN_DEVICE_ASSET")
         state = self._states[asset_id]
-        state["healthy"] = True
-        state["failure_count"] = 0
-        state["backoff_ms"] = 0
-        state["last_error"] = None
-        state["next_due_ms"] = 0
+        self._schedule_success(state)
+        state["next_due_ms"] = self._now()
 
 
 Scheduler = SerialScheduler

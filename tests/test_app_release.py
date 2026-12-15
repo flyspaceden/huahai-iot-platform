@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from huahai_iot import app_release
 from huahai_iot.app_release import (
     AppHelloResult,
     AppReleaseAck,
@@ -367,3 +368,27 @@ def test_app_release_ack_parser_keeps_local_and_cloud_health_separate_and_servic
         AppReleaseAck.from_mapping(ack_message(local_health="UNKNOWN"))
     with pytest.raises(ConfigDispatchError, match="ACK_TOPIC_REQUIRED"):
         service.handle_ack(control_topic(NODE, "hello"), ack_message())
+
+
+@pytest.mark.parametrize("hardware,limit", [("ED1-V1", 131072), ("ED1-V2", 131072), ("ED2-V1", 262144),
+                                            ("OTHER", 131072), (["ED2-V1"], 131072)])
+def test_package_limit_by_model(hardware, limit):
+    assert app_release.package_limit(hardware) == limit
+    if type(hardware) is not str:
+        return
+
+    def sized(total):
+        sizes = [65536] * (total // 65536) + [total % 65536]
+        manifest, _ = package_manifest()
+        manifest["target_hardware"] = hardware
+        manifest["files"] = [
+            {"path": f"part{index}.py", "size": size, "sha256": "0" * 64} for index, size in enumerate(sizes)
+        ]
+        manifest["total_size"] = total
+        return manifest
+
+    assert validate_package_manifest(sized(limit))["total_size"] == limit
+    with pytest.raises(AppReleaseError):
+        validate_package_manifest(sized(limit + 1))
+    with pytest.raises(AppReleaseError, match="PACKAGE_TOTAL_TOO_LARGE"):
+        validate_package_manifest(dict(sized(limit + 1), total_size=1))

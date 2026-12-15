@@ -15,12 +15,9 @@ from huahai_iot.runtime import postgres_connection_factory
 def load_bundle(root):
     root = Path(root).resolve(strict=True)
     manifest = json.loads((root / "manifest.json").read_bytes())
-    if (
-        manifest["target_hardware"] != "ED1-V2"
-        or manifest["vendor_firmware_min"] != "2.1.6"
-        or manifest["vendor_firmware_max"] != "2.1.6"
-    ):
-        raise ValueError("Reviewed V2.1.6 profile required")
+    # 型号和固件是否核对过由数据库名单判断；这里只要求锁定到唯一一版厂家固件。
+    if manifest["vendor_firmware_min"] != manifest["vendor_firmware_max"]:
+        raise ValueError("Exactly one reviewed vendor firmware required")
     entries = []
     for section, prefix in [
         ("root", ""),

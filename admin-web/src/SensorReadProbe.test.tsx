@@ -198,3 +198,37 @@ describe('盒子配置三种状态（现场：新盒子第一次加探头点“�
     expect(screen.queryByRole('status', { name: '还不能检查连接' })).not.toBeInTheDocument()
   })
 })
+
+it('没有带是哪一路、盒子有两路：先让用户选，选好才能检查', async () => {
+  read.mockResolvedValue({ desired_revision: 1, reported_revision: 1, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }] }) })
+  mutate.mockReturnValue(new Promise(() => {}))
+  render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} onFrame={() => {}} />)
+  fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: 'gateway-1' } })
+  const port = await screen.findByLabelText('接在哪一路')
+  expect(port).toHaveValue('')
+  expect(screen.getByRole('button', { name: '检查连接' })).toBeDisabled()
+  fireEvent.change(port, { target: { value: 'rs485-2' } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查连接' })) })
+  expect(mutate.mock.calls[0][2]).toMatchObject({ bus_id: 'rs485-2', address: 1 })
+})
+
+it.each([
+  ['加探头带来的那一路', ['rs485-1', 'rs485-2'], { gatewayId: 'gateway-1', busId: 'rs485-2', address: 1, busCount: 2 }, 'rs485-2'],
+  ['只有一路的盒子', ['rs485'], undefined, 'rs485'],
+  ['两路的盒子里选的那一路', ['rs485-1', 'rs485-2'], undefined, 'rs485-2'],
+])('采用读数时带上实际读的那一路：%s', async (_, buses, connection, expected) => {
+  vi.useFakeTimers()
+  read.mockImplementation((path: string) => Promise.resolve(path.split('?')[0].endsWith('/configuration')
+    ? { desired_revision: 1, reported_revision: 1, payload: JSON.stringify({ buses: buses.map(bus_id => ({ bus_id })) }) }
+    : { request_id: 'req-1', status: 'OK', raw_frame_hex: '05030803e80117006800331ce7', error_code: null, observed_at_ms: 1 }))
+  mutate.mockImplementation((path: string) => Promise.resolve(path.split('?')[0].endsWith('/preview') ? { values: { temperature: 25.8 } } : { request_id: 'req-1', status: 'PENDING' }))
+  const onFrame = vi.fn()
+  render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} onFrame={onFrame} />)
+  if (!connection) await act(async () => { fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: 'gateway-1' } }) })
+  if (!connection && buses.length > 1) fireEvent.change(screen.getByLabelText('接在哪一路'), { target: { value: expected } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查连接' })) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  fireEvent.click(screen.getByRole('button', { name: '采用这次读数' }))
+  expect(mutate.mock.calls[0][2]).toMatchObject({ bus_id: expected })
+  expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ busId: expected }))
+})

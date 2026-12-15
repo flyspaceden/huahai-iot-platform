@@ -7,6 +7,7 @@ import type { ReactNode } from 'react'
 import { adminApi } from './api'
 import { AssetWorkspace } from './AssetWorkspace'
 import { ChannelCalibrationDialog, channelCalibrationStates, type CalibrationTarget } from './ChannelCalibrationDialog'
+import { busName, emptyConfiguration } from './busName'
 import { CollectionEditor, usableConfiguration } from './SensorConfigurationWorkspace'
 import type { CollectionConfig, PhysicalSensor, Point, PublishedModel, Reading, RuntimeStatus, Snapshot } from './SensorConfigurationWorkspace'
 import type { AdminSnapshot, Gateway, Station } from './types'
@@ -69,7 +70,7 @@ function SensorInventoryWorkspaceContent({ station, data, roles, onRefresh, lega
         const configurations = Promise.allSettled(choices.map(async gateway => {
           const snapshot = await pondApi.read<Snapshot>(`/gateways/${encodeURIComponent(gateway.id!)}/configuration`,controller.signal)
           if (!snapshot.binding_current) throw new Error('gateway binding changed')
-          const config = snapshot.payload ? JSON.parse(snapshot.payload) : { node_id: snapshot.node_id, buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [] }
+          const config = snapshot.payload ? JSON.parse(snapshot.payload) : emptyConfiguration(snapshot.node_id, snapshot.bus_ids)
           if (!usableConfiguration(config)) throw new Error('invalid configuration')
           const pack: Pack = { gateway, snapshot, config, readings: [], runtime: null, calibrations: null, monitoringPending: true }
           if (valid()) setPacks(previous => [...previous.filter(item => item.gateway.id !== gateway.id), { ...pack, readings: previous.find(item => item.gateway.id === gateway.id)?.readings ?? [] }])
@@ -128,7 +129,7 @@ function SensorInventoryWorkspaceContent({ station, data, roles, onRefresh, lega
       {errors.map(message => <p role="alert" key={message} className="form-error">{message}</p>)}{notice && <p role="status" className="success-copy">{notice}</p>}
       <Table caption="传感器列表" rows={visible} rowKey={({ pack, device }) => `${pack.gateway.id}:${device.asset_id}`} state={loading && !visible.length ? 'loading' : undefined} emptyText="暂无探头" columns={[
 { key: 'point', title: '测点 / 型号', minWidth: 200, render: ({ device }) => <>{pointName(device.point_id)}<small className="asset-code">{modelName(device)} · 型号版本 {device.template.version}</small></> },
-{ key: 'gw', title: '网关 / 通信地址', minWidth: 200, render: ({ pack, device }) => <>{pack.gateway.name || pack.gateway.code}<small className="asset-code"><Identifier value={String(device.bus_id??'—')}/> · 地址 {device.modbus_address}</small></> },
+{ key: 'gw', title: '网关 / 通信地址', minWidth: 200, render: ({ pack, device }) => <>{pack.gateway.name || pack.gateway.code}<small className="asset-code"><Identifier value={busName(device.bus_id, pack.config.buses.length)}/> · 地址 {device.modbus_address}</small></> },
 { key: 'state', title: '采集状态', minWidth: 200, render: ({ pack, device }) => <>{enabled(device) ? `目标采样周期 ${device.interval_seconds} 秒` : '已停用'}<small className="asset-code">{syncLabels[pack.snapshot.sync_status] ?? '同步状态待核对'} · 目标 {pack.snapshot.desired_revision} / 实际 {pack.snapshot.reported_revision ?? '未回报'}</small></> },
 { key: 'read', title: '指标与最新读数', minWidth: 320, render: ({ pack, device }) => <>{device.channels.filter(c => view === 'inactive' || c.enabled).map(channel => {
           const output = device.template.outputs.find(o => o.channel_key === channel.channel_key)

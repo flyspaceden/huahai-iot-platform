@@ -66,12 +66,12 @@ def _gateway(c, station, author, asset, point, channels):
         "schema": "HH-CONFIG-v1",
         "revision": 1,
         "node_id": "e2e-" + gw,
-        "buses": [{"bus_id": "rs485", "kind": "MODBUS_RTU", "port": "UART1", "baudrate": 9600}],
+        "buses": [{"bus_id": "rs485-1", "kind": "MODBUS_RTU", "port": "UART1", "baudrate": 9600}],
         "devices": [
             {
                 "asset_id": asset + "-" + gw[:8],
                 "point_id": point,
-                "bus_id": "rs485",
+                "bus_id": "rs485-1",
                 "modbus_address": 3,
                 "enabled": True,
                 "channels": [

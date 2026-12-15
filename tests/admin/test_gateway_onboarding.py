@@ -8,11 +8,13 @@ import json
 import secrets
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
+from types import SimpleNamespace
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
+from pydantic import ValidationError
 from test_mqtt_admin_postgres import db as db  # noqa: F401
 from test_mqtt_approval_postgres import actor_repo
 from test_mqtt_provision_worker import FakeBroker
@@ -26,9 +28,10 @@ from huahai_iot.gateway_onboarding_service import (
     control_key,
     install_digest,
 )
+from huahai_iot.mqtt_identity import ApprovedIdentity
 from huahai_iot.mqtt_provision_worker import FileCredentialVault, MQTTProvisionWorker
 from huahai_iot_admin.app_release_repository import AppReleaseRepository
-from huahai_iot_admin.gateway_onboarding import OnboardingRepository
+from huahai_iot_admin.gateway_onboarding import OnboardingRepository, Probe
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,6 +59,9 @@ def setup(db, tmp_path):
                     )
                 )
         conn.execute((ROOT / "sql/postgresql/gateway_onboarding/001_self_service.sql").read_text())
+        # 下发查询要读型号名单；这里只用 130 的建表一节。
+        hardware = (ROOT / "sql/baseline/next/130_gateway_hardware_models.sql").read_text()
+        conn.execute(hardware.split("-- ── 1. ")[1].partition("\n")[2].split("-- ── 2. ")[0])
         conn.execute("UPDATE iot.simple_device_management SET enabled=true,reason='disposable test only'")
     mqtt, station, _ = actor_repo(db)
     repo = OnboardingRepository(mqtt.repository)
@@ -177,7 +183,7 @@ def provisioning(db, setup, tmp_path):
         role_connect(db[0], "huahai_gateway_onboarding_worker"),
         mqtt_directory=mqtt_dir,
         control_directory=control_dir,
-        config_template=(ROOT / "firmware/ed1_v2/config.example.py").read_text(),
+        config_templates=[(ROOT / "firmware/ed1_v2/config.example.py").read_text()],
     )
     return state, delivery, control_dir, broker, mqtt_worker
 
@@ -531,3 +537,250 @@ def test_cancelled_device_first_install_can_retry_only_same_unready_box(db, setu
         assert worker.process_once()["phase"] == "INSTALL_READY"
     else:
         assert len(broker.passwords_applied) == before
+
+
+# ── 按型号下发（不需要数据库） ──────────────────────────────────────────────
+
+OLD_TEMPLATE = (ROOT / "firmware/ed1_v2/config.example.py").read_text()
+NEW_TEMPLATE_PATH = ROOT / "firmware/ed1_v2/config.v2.example.py"
+SESSION, GATEWAY, APPROVAL = (UUID(int=n) for n in (1, 2, 3))
+
+
+class ScriptedConnection:
+    """按语句里的关键字返回预置行，并记下写入语句。"""
+
+    def __init__(self, answers):
+        self.answers, self.writes = answers, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def commit(self):
+        pass
+
+    def transaction(self):
+        return self
+
+    def execute(self, sql, params=()):
+        if not sql.lstrip().startswith("SELECT"):
+            self.writes.append((sql, params))
+        row = next((row for marker, row in self.answers if marker in sql), None)
+        return SimpleNamespace(fetchone=lambda: row)
+
+
+def install_file(path, raw=b"# synthetic\n"):
+    return dict(
+        path=path,
+        size=len(raw),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        body_b64=base64.b64encode(raw).decode(),
+    )
+
+
+def deliver_bytes(tmp_path, *, hardware, vendor_firmware, network_mode, template, loaded):
+    """跑真实的 PrivateDelivery.deliver，只把数据库换成预置行；返回写进盒子的配置原文。"""
+    mqtt, keys = tmp_path / "mqtt", tmp_path / "keys"
+    keys.mkdir(mode=0o700)
+    (keys / "node-1.key").write_text("a" * 64)
+    (keys / "node-1.key").chmod(0o600)
+    expires = datetime(2099, 1, 1, tzinfo=UTC)
+    FileCredentialVault(mqtt).get_or_create(
+        ApprovedIdentity(GATEWAY, APPROVAL, "node-1", "user-1", "client-1", 1, expires)
+    )
+    secret = json.loads((mqtt / f"{APPROVAL}.json").read_text()) | {"credential": "synthetic-password"}
+    (mqtt / f"{APPROVAL}.json").write_text(json.dumps(secret))
+    files = [
+        install_file(p)
+        for p in ("main.py", "app_slots.py", "config_store.py", "isrgrootx1.pem", "ed1/manifest.json")
+    ]
+    manifest = {"package_sha256": "b" * 64, "template_sha256": hashlib.sha256(template.encode()).hexdigest()}
+    manifest["install_sha256"] = install_digest(manifest, files)
+    token = "t" * 64
+    row = (
+        "INSTALLING",
+        hashlib.sha256(token.encode()).hexdigest(),
+        expires,
+        expires,
+        1,
+        "nonce-1",
+        1,
+        APPROVAL,
+        {"uid": "0" * 12},
+        "node-1",
+        "user-1",
+        "client-1",
+        1,
+        "ACTIVE",
+        "SYNCED",
+        expires,
+        "TEST_ONLY",
+        files,
+        manifest,
+        "9.9.9",
+        hardware,
+        vendor_firmware,
+        network_mode,
+    )
+    conn = ScriptedConnection(
+        [("SELECT gateway_id FROM iot.gateway_onboardings", (GATEWAY,)), ("s.delivery_hash", row)]
+    )
+    delivery = PrivateDelivery(
+        lambda: conn, mqtt_directory=mqtt, control_directory=keys, config_templates=loaded
+    )
+    return base64.b64decode(delivery.deliver(str(SESSION), token)["device_config_b64"])
+
+
+def test_delivery_fills_config_from_bundle_model(tmp_path):
+    new = NEW_TEMPLATE_PATH.read_text()
+    cfg = {}
+    exec(
+        deliver_bytes(
+            tmp_path,
+            hardware="ED2-V1",
+            vendor_firmware="0.1.1",
+            network_mode="WIFI",
+            template=new,
+            loaded=[OLD_TEMPLATE, new],
+        ),
+        cfg,
+    )
+    assert (cfg["HARDWARE"], cfg["VENDOR_FIRMWARE"], cfg["NETWORK_MODE"]) == ("ED2-V1", "0.1.1", "WIFI")
+    assert cfg["WIFI_SSID"] == "" and cfg["WIFI_PASSWORD"] == ""
+    with pytest.raises(ValueError):
+        cfg["validate"]()  # 浏览器没填 WiFi 之前盒子不会启动
+    cfg.update(WIFI_SSID="synthetic-ssid", WIFI_PASSWORD="synthetic-only")
+    assert cfg["validate"]() is True
+    cfg["NETWORK_MODE"] = "LTE"
+    with pytest.raises(ValueError):
+        cfg["validate"]()  # ED2 没有 4G
+
+
+def test_delivery_picks_template_by_fingerprint(tmp_path):
+    ed1 = dict(hardware="ED1-V2", vendor_firmware="2.1.6", network_mode="LTE", template=OLD_TEMPLATE)
+    new = NEW_TEMPLATE_PATH.read_text()
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    raw = deliver_bytes(tmp_path / "a", **ed1, loaded=[new, OLD_TEMPLATE])
+    # 同样的输入在改动前的代码上生成的原文指纹
+    assert (
+        hashlib.sha256(raw).hexdigest() == "93b71d03f750171886f0f63e8c29eeafcbe74448134ae94c9452eaed5f9bb0a2"
+    )
+    with pytest.raises(ValueError, match="REVIEWED_INSTALL_BUNDLE_MISMATCH"):
+        deliver_bytes(tmp_path / "b", **ed1, loaded=[new])
+
+
+def test_hello_records_bundle_hardware_and_updates(tmp_path):
+    (tmp_path / "node-1.key").write_text("a" * 64)
+    (tmp_path / "node-1.key").chmod(0o600)
+    tmp_path.chmod(0o700)
+    expires = datetime(2099, 1, 1, tzinfo=UTC)
+    caps = {
+        "max_devices": 16,
+        "max_channels": 64,
+        "app_version": "9.9.9",
+        "app_package_sha256": "b" * 64,
+        "local_health": "HEALTHY",
+    }
+    at = int(datetime.now(UTC).timestamp() * 1000)
+    parts = [
+        "HH-GATEWAY-ONBOARDING-v1",
+        str(SESSION),
+        "nonce-1",
+        "node-1",
+        "1",
+        "boot-1",
+        "boot-nonce",
+        "9.9.9",
+        "b" * 64,
+        "16",
+        "64",
+        str(at),
+        "HEALTHY",
+    ]
+    signature = hmac.new(bytes.fromhex("a" * 64), "\n".join(parts).encode(), hashlib.sha256).hexdigest()
+    caps["onboarding_proof"] = {
+        "session_id": str(SESSION),
+        "install_nonce": "nonce-1",
+        "observed_at_ms": at,
+        "signature": signature,
+    }
+    row = (
+        "WAITING_DEVICE",
+        expires,
+        "nonce-1",
+        1,
+        expires,
+        1,
+        "node-1",
+        1,
+        "ACTIVE",
+        "SYNCED",
+        "9.9.9",
+        "b" * 64,
+        UUID(int=4),
+        "ED2-V1",
+        "0.1.1",
+    )
+    station = UUID(int=5)
+    conn = ScriptedConnection(
+        [
+            ("SELECT gateway_id FROM iot.gateway_onboardings", (GATEWAY,)),
+            ("s.install_nonce", row),
+            ("st.organization_id", (station, UUID(int=6), "DEVICE", APPROVAL, station)),
+        ]
+    )
+    receiver = OnboardingProofReceiver(lambda: conn, control_directory=tmp_path)
+    assert receiver.handle_hello(
+        "huahai/control/v1/devices/node-1/hello",
+        {"node": "node-1", "epoch": 1, "boot_id": "boot-1", "boot_nonce": "boot-nonce", "capabilities": caps},
+    )
+    # 覆盖旧 ED1 能力行的真实写入见 tests/farm/test_gateway_hardware_130_postgres.py
+    for table in ("sensor_app_gateway_baselines", "sensor_app_gateway_capabilities"):
+        sql, params = next(w for w in conn.writes if table in w[0])
+        assert "ED2-V1" in params and "0.1.1" in params and "ED1-V2" not in sql
+
+
+def test_probe_dto_accepts_new_model_and_rejects_junk():
+    base = dict(
+        expected_version=1,
+        hardware="ED2-V1",
+        vendor_firmware="0.1.1",
+        uid="0" * 12,
+        free_bytes=1,
+        existing_identity=False,
+    )
+    uname = "HaaS506-ED2 module V0.1.1 NONE with ESP32S31"
+    assert Probe(**base, uname_machine=uname).uname_machine == uname
+    assert Probe(**base).uname_machine is None
+    for junk in (
+        {"hardware": "ED2 V1"},
+        {"hardware": "ED2-V1\n"},
+        {"vendor_firmware": "0.1.1-beta"},
+        {"uname_machine": "x" * 129},
+        {"uname_machine": "型号"},
+        {"uname_machine": ""},
+    ):
+        with pytest.raises(ValidationError):
+            Probe(**(base | junk))
+
+
+def test_register_script_accepts_ed2_bundle(tmp_path):
+    def script(name):
+        spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / (name + ".py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def load(folder, low, high):
+        script("build_ed1_v2_bundle").build_bundle(
+            tmp_path / folder, target_hardware="ED2-V1", vendor_firmware_min=low, vendor_firmware_max=high,
+            config_template="config.v2.example.py",
+        )
+        return script("register_gateway_install_bundle").load_bundle(tmp_path / folder)[0]
+
+    assert load("ok", "0.1.1", "0.1.1")["target_hardware"] == "ED2-V1"
+    with pytest.raises(ValueError):
+        load("range", "0.1.1", "0.1.2")

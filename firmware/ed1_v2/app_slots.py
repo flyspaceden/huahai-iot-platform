@@ -28,7 +28,8 @@ PACKAGE_SCHEMA = "HH-APP-PACKAGE-v1"
 STATE_SCHEMA = "HH-APP-SLOTS-v1"
 MAX_FILES = 32
 MAX_FILE_BYTES = 64 * 1024
-MAX_TOTAL_BYTES = 128 * 1024
+MAX_TOTAL_BYTES = 128 * 1024  # 没有单独列出的型号都用这个
+PACKAGE_LIMITS = {"ED2-V1": 256 * 1024}
 MAX_MANIFEST_BYTES = 16 * 1024
 MAX_STATE_BYTES = 4096
 MAX_TRIAL_ATTEMPTS = 3
@@ -112,7 +113,7 @@ class AppSlotsError(ValueError):
 
     def __init__(self, reason_code):
         self.reason_code = reason_code
-        ValueError.__init__(self, reason_code)
+        # 盒子上的 MicroPython 没有 ValueError.__init__，调用会变成 AttributeError。
 
 
 SlotError = AppSlotsError
@@ -457,6 +458,11 @@ def _validate_slot_component(value, reason="SLOT_PATH_INVALID"):
     return value
 
 
+def package_limit(hardware):
+    """这个型号的程序包总字节上限。"""
+    return PACKAGE_LIMITS.get(hardware, MAX_TOTAL_BYTES) if type(hardware) is str else MAX_TOTAL_BYTES
+
+
 def validate_manifest(
     manifest, hardware=None, vendor_firmware=None, config_schema="HH-CONFIG-v1", launcher_version=None
 ):
@@ -469,7 +475,8 @@ def validate_manifest(
     if manifest["schema"] != PACKAGE_SCHEMA:
         _error("INVALID_PACKAGE_SCHEMA")
     _token(manifest["version"], "INVALID_PACKAGE_VERSION")
-    total_size = _counter(manifest["total_size"], "INVALID_TOTAL_SIZE", 1, MAX_TOTAL_BYTES)
+    limit = package_limit(manifest["target_hardware"])
+    total_size = _counter(manifest["total_size"], "INVALID_TOTAL_SIZE", 1, limit)
     files = manifest["files"]
     if type(files) is not list or not 1 <= len(files) <= MAX_FILES:
         _error("INVALID_PACKAGE_FILE_COUNT")
@@ -485,7 +492,7 @@ def validate_manifest(
         size = _counter(item["size"], "INVALID_PACKAGE_FILE_SIZE", 0, MAX_FILE_BYTES)
         _digest(item["sha256"], "INVALID_PACKAGE_FILE_SHA256")
         measured_total += size
-        if measured_total > MAX_TOTAL_BYTES:
+        if measured_total > limit:
             _error("PACKAGE_TOTAL_TOO_LARGE")
     if measured_total != total_size:
         _error("PACKAGE_TOTAL_MISMATCH")
@@ -825,7 +832,7 @@ class AppSlots:
                 _error("SLOT_TREE_TOO_LARGE")
         return total
 
-    def _skip_runtime_cache(self, path, depth):
+    def _skip_runtime_cache(self, path, depth, limit):
         """Bound CPython's optional cache without treating it as package code."""
         if depth > MAX_FILES:
             _error("SLOT_TREE_TOO_DEEP")
@@ -836,7 +843,7 @@ class AppSlots:
             if type(name) is not str or not name.endswith(".pyc"):
                 _error("SLOT_CACHE_INVALID")
             info = self._lstat_checked(path + "/" + name)
-            if not _mode_is_regular(info[0]) or info[6] > MAX_TOTAL_BYTES:
+            if not _mode_is_regular(info[0]) or info[6] > limit:
                 _error("SLOT_CACHE_INVALID")
 
     def _verify_slot_metadata(self, slot, expected_version=None, expected_package_sha256=None):
@@ -912,7 +919,7 @@ class AppSlots:
                 if not prefix and name == "__pycache__":
                     if not _mode_is_directory(info[0]):
                         _error("SLOT_CACHE_INVALID")
-                    self._skip_runtime_cache(path, depth + 1)
+                    self._skip_runtime_cache(path, depth + 1, package_limit(manifest["target_hardware"]))
                     continue
                 _validate_slot_component(name)
                 if _mode_is_directory(info[0]):
@@ -1536,6 +1543,7 @@ __all__ = (
     "SlotError",
     "canonical_manifest_bytes",
     "manifest_sha256",
+    "package_limit",
     "validate_manifest",
     "validate_package_path",
     "release_ack_message",

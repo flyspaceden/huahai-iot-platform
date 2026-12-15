@@ -4454,3 +4454,100 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
    再看 `journalctl -u huahai-billing` 没有异常。
 
 每一步都能退回上一档；退回 `METER_ONLY` 等于回到第一期的行为（见 21.8 第一条）。
+
+## 22. 新盒子 ED2 和两路 485（迁移 130、131，未上线）
+
+让“加盒子”向导能装 HaaS506-ED2（走 WiFi、两路 485），ED1 的行为不变。本章只写上线要做的事；原因、实物验收和通过标准见计划
+`docs/plans/ED2_GATEWAY_DUAL_RS485_PLAN_20261214.md`（Task 9），设计见 `docs/plans/ED2_GATEWAY_DUAL_RS485_DESIGN_20261208.md`。
+属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
+
+**顺序：22.1 迁移 130、131 → 22.2 后端 → 22.3 手工切三个服务 → 网页（`deploy.py web`）→ 确认 ED1 正常 → 22.4 登记 ED2 程序包。**
+
+### 22.1 迁移（在代码之前）
+
+| 迁移 | 做什么 | 锁 |
+|---|---|---|
+| 130 `130_gateway_hardware_models.sql` | 建型号表和核对记录表；改装机、登记安装包等 5 个函数；安装包的两条固定值约束换成外键 | `iot.gateway_install_bundles` 短暂独占 |
+| 131 `131_gateway_multi_bus.sql` | 加总线清单函数和存配置时的核对；改配置快照、首次接入、登记程序等 6 个函数 | `iot.sensor_configuration_versions` 短暂不能写，读不受影响 |
+
+- 先确认没有进行到一半的装机，结果应为 0：
+
+  ```sql
+  SELECT count(*) FROM iot.gateway_onboardings WHERE phase NOT IN ('READY', 'CANCELLED', 'EXPIRED');
+  ```
+
+- 备份，并先在恢复出的临时库上试跑（做法同 21.3、21.4），再在生产**先 130、后 131**：
+
+  ```bash
+  ( for f in 130_gateway_hardware_models 131_gateway_multi_bus; do
+      pgdb huahai_iot < "$S/sql/baseline/next/$f.sql" || exit 1
+    done ) && echo 生产执行完成
+  ```
+
+- 两个都在单个事务里，等锁最多 5 秒，可重复执行，不改已有数据。函数体和核对过的不一致会报“被拒绝”并整个撤销，这时停下查原因，不要改脚本硬跑。
+- 核对：
+
+  ```sql
+  SELECT hardware, vendor_firmware, status FROM iot.gateway_hardware_profiles ORDER BY 1;   -- ED1-V2|2.1.6|ACTIVE、ED2-V1|0.1.1|ACTIVE
+  SELECT DISTINCT iot.gateway_bus_ids(gateway_id) FROM iot.gateways;                        -- 每一行都只有一路，名字是 rs485-1 或 rs485
+  ```
+
+### 22.2 后端
+
+照常 `deploy.py backend`（见 `docs/operations/deploy-script.md`）。它**不切**下面三个服务。
+
+### 22.3 手工切三个服务
+
+| 服务 | 为什么必须切 |
+|---|---|
+| `huahai-gateway-onboarding` | 旧代码给每台盒子都按 ED1 填配置，也只认一份配置模板 |
+| `huahai-config-dispatch` | 盒子上线时由它登记型号；旧代码会把 ED2 记成 ED1-V2 / 2.1.6，其中 `iot.sensor_app_gateway_baselines` 那一行改不回来 |
+| `huahai-config-download` | 旧代码的程序包上限是 131072 字节，ED2 的包超过它，下载不了 |
+
+1. 先列出每个服务现用版本到新版本之间它会用到的文件差异，确认没有带上没打算上线的改动。
+2. 放新模板：把仓库的 `firmware/ed1_v2/config.v2.example.py` 单独传到 `/opt/huahai-iot-platform/firmware/ed1_v2/`（release 里没有 `firmware/`）。
+   **同目录的 `config.example.py` 永远不能覆盖**：已登记的 ED1 安装包只认线上那一份，它和仓库里的同名文件内容不同。传之前、之后各核对一次：
+
+   ```bash
+   cd /opt/huahai-iot-platform/firmware/ed1_v2 && sha256sum config.example.py config.v2.example.py
+   # config.example.py 以 cda07c70dfa2 开头；config.v2.example.py 以 0f1764756486 开头
+   ```
+
+   换新服务器时，`config.example.py` 要从旧服务器拷，不能用仓库那份。
+3. 逐个切，一个确认正常再切下一个。每个服务加一份新的 drop-in，旧的留作备份：`WorkingDirectory` 和 `PYTHONPATH` 指向新 release（从 `EnvironmentFile` 里取 `PYTHONPATH` 的，改那个文件）。
+   装机服务还要改 `ExecStart`（先写一行空的 `ExecStart=`）：
+   - 脚本路径也换成新 release 的 `scripts/run_gateway_onboarding_service.py`。**只改 `PYTHONPATH` 会起不来**：旧脚本和新代码的参数对不上。
+   - 保留原来的 `--config-template`，再加一个 `--config-template /opt/huahai-iot-platform/firmware/ed1_v2/config.v2.example.py`。
+4. 看装机服务日志：应有两行 `CONFIG_TEMPLATE_LOADED`（指纹同上），不能有 `CONFIG_TEMPLATE_MISSING`。出现 `CONFIG_TEMPLATE_CHECK_SKIPPED` 说明没查成数据库，要先查清。
+
+**两条不能违反的顺序：**
+
+1. `huahai-gateway-onboarding` 和 `huahai-config-dispatch` **都**换成新代码之前，不登记 ED2 安装包。
+2. 这两个服务任何一个要退回旧代码之前，先确认没有 ED2 停在“安装中 / 等待上线”，结果应为 0：
+
+   ```sql
+   SELECT count(*) FROM iot.gateway_onboardings WHERE probe->>'hardware' = 'ED2-V1' AND phase IN ('INSTALLING', 'WAITING_DEVICE');
+   ```
+
+### 22.4 登记 ED2 程序包
+
+命令见 `deploy/sensor-config/README.md`“按型号打包和登记”。**登记安装包之后，数据库就退不回去了（见 22.5），所以放在最后，先确认 ED1 一切正常。**
+
+登记前，这一版程序必须先在一台真的 ED2 上跑过（检查项见 `docs/plans/ED2_GATEWAY_DUAL_RS485_PLAN_20261214.md` Task 9 Step 5b）。模拟盒子和自动测试通过不能代替这一步。
+
+### 22.5 回退
+
+顺序和上线相反：先退代码（网页、后端、三个服务；先过上面第 2 条），再回退 131，最后 130。脚本在 `sql/baseline/next/rollback/`：
+
+```bash
+( for f in 131_gateway_multi_bus 130_gateway_hardware_models; do
+    pgdb huahai_iot < "$S/sql/baseline/next/rollback/${f}_down.sql" || exit 1
+  done ) && echo 回退执行完成
+```
+
+| 回退 | 拒绝执行的条件（什么都不改） |
+|---|---|
+| 131 | 有任何一版配置带两路以上 485 |
+| 130 | 131 还在；或已有 ED2 的安装包、检测过 ED2 的装机记录（取消了的也算）、ED2 的能力行 |
+
+所以**从登记 ED2 安装包或检测第一台 ED2 起，130 退不回去；从存下第一份两路配置起，131 也退不回去**。之后数据库不回退，只能往前修；代码仍可以单独退，但 ED2 的装机和加探头在修好之前不能用。

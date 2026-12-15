@@ -56,3 +56,8 @@ def test_device_rejects_credentials_backup_and_altered_application(tmp_path):
     (tmp_path / "apps/candidate/application.py").write_text("altered")
     with pytest.raises(ValueError, match="DEVICE_FILE_HASH"):
         release.device_paths(tmp_path)
+
+
+def test_candidate_never_overwrites_the_registered_ed1_template():
+    assert "firmware/ed1_v2/config.example.py" not in release.PUBLIC_FILES
+    assert "firmware/ed1_v2/config.v2.example.py" in release.PUBLIC_FILES

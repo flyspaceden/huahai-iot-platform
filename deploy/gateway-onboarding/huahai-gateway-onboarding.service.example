@@ -15,7 +15,7 @@ Environment=PYTHONPATH=/opt/huahai-iot-platform/src
 EnvironmentFile=/etc/huahai-gateway-onboarding/onboarding.env
 RuntimeDirectory=huahai-gateway-onboarding
 RuntimeDirectoryMode=0750
-ExecStart=/opt/huahai-iot-platform/.venv/bin/python /opt/huahai-iot-platform/scripts/run_gateway_onboarding_service.py --socket /run/huahai-gateway-onboarding/delivery.sock --socket-group huahai-iot-admin --mqtt-directory /var/lib/huahai-mqtt-provisioner/credentials --control-directory /var/lib/huahai-sensor-config/control/keys --config-template /opt/huahai-iot-platform/firmware/ed1_v2/config.example.py
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python /opt/huahai-iot-platform/scripts/run_gateway_onboarding_service.py --socket /run/huahai-gateway-onboarding/delivery.sock --socket-group huahai-iot-admin --mqtt-directory /var/lib/huahai-mqtt-provisioner/credentials --control-directory /var/lib/huahai-sensor-config/control/keys --config-template /opt/huahai-iot-platform/firmware/ed1_v2/config.example.py --config-template /opt/huahai-iot-platform/firmware/ed1_v2/config.v2.example.py
 Restart=on-failure
 RestartSec=15
 TimeoutStopSec=30
