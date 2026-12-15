@@ -4551,3 +4551,11 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 | 130 | 131 还在；或已有 ED2 的安装包、检测过 ED2 的装机记录（取消了的也算）、ED2 的能力行 |
 
 所以**从登记 ED2 安装包或检测第一台 ED2 起，130 退不回去；从存下第一份两路配置起，131 也退不回去**。之后数据库不回退，只能往前修；代码仍可以单独退，但 ED2 的装机和加探头在修好之前不能用。
+
+## 23. 设备中心分清盒子“还没装好”和“已上线，待加探头”（迁移 132，2026-12-15，未上线）
+
+**顺序：备份 → 迁移 132 → 后端 → 网页。** 新后端启动时要求 `farm.device_gateway_link(uuid[])`，缺了启动即报错，所以迁移必须在前。
+
+132 只加一个只读函数，并给它的属主 `huahai_farm_iot_read_owner` 授 `iot.gateway_onboardings`、`iot.sensor_control_state` 共 5 列的只读（列授权 + 只读策略），不改已有数据。建策略要短暂锁这两张表，5 秒拿不到锁就中止、什么都不改，重跑即可。
+
+回退：先把后端切回上一版，再执行 `sql/baseline/next/rollback/132_device_gateway_link_down.sql`；不丢数据，任何时候都能退。网页不用跟着退：旧后端不给新字段时按原来的样子显示。

@@ -34,6 +34,13 @@ STATUS_ORDER = {"OFFLINE": 0, "NO_DATA": 1, "DELAYED": 2, "NOT_INSTALLED": 3, "N
 STATUS_LABELS = {
     "NORMAL": "正常", "DELAYED": "数据延迟", "OFFLINE": "离线", "NO_DATA": "从未收到数据", "NOT_INSTALLED": "未安装",
 }
+# 没有探头、也从没有过读数的盒子：{link_state: (行上的文字, 归到哪个数据状态)}；状态卡、筛选、概况、排序都按后者
+LINK_STATES = {
+    "NOT_SET_UP": ("还没装好", "NOT_INSTALLED"),
+    "ONLINE": ("已上线，待加探头", "NORMAL"),
+    "CONTACT_LOST": ("联系中断", "DELAYED"),
+    "OFFLINE": ("离线", "OFFLINE"),
+}
 RESOLUTION_LABELS = {"FIXED": "修好了", "REPLACED": "换了新设备", "RETIRED": "报废", "NO_FAULT": "检查没问题"}
 
 
@@ -44,6 +51,16 @@ def _data_status(installed, last, now):
         return "NO_DATA"
     age = now - last
     return "NORMAL" if age <= DELAYED_AFTER else "DELAYED" if age <= OFFLINE_AFTER else "OFFLINE"
+
+
+def _link_state(phase, contact, now):
+    """没有探头、也从没有过读数的盒子现在到哪一步。
+    phase 是最近一次接入会话的阶段，contact 是平台最近收到它联系的时间。
+    装好了（或没有接入会话的老盒子）却从没联系过为 None：照旧是“从未收到数据”。"""
+    if contact is None:
+        return "NOT_SET_UP" if phase and phase != "READY" else None
+    age = now - contact
+    return "ONLINE" if age <= DELAYED_AFTER else "CONTACT_LOST" if age <= OFFLINE_AFTER else "OFFLINE"
 
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
@@ -349,6 +366,19 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
         str(r["gateway_id"]): r
         for r in (tx.all("SELECT * FROM farm.device_last_data(%s::uuid[])", (ids,)) if ids else [])
     }
+    with_probes = {
+        str(s["gateway_id"]) for s in all_sensors if s.get("current_installation") and s.get("current_deployment")
+    }
+    # 在塘里、没有探头、也从没有过读数的盒子：另查装到哪一步、最近什么时候联系过平台
+    bare = [
+        str(g["gateway_id"]) for g in gateways
+        if g.get("current_deployment") and str(g["gateway_id"]) not in scrapped | with_probes
+        and not any(last.get(str(g["gateway_id"]), {}).get(k) for k in ("last_observed_at", "last_seen_at"))
+    ]
+    links = {
+        str(r["gateway_id"]): r
+        for r in (tx.all("SELECT * FROM farm.device_gateway_link(%s::uuid[])", (bare,)) if bare else [])
+    }
     # 探头按自己的通道算（盒子上其他探头有数、盒子在线都不算这只探头有数）
     probe_last = _probe_last_data(tx, sensors)
     orders = {
@@ -372,6 +402,9 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
         else:
             last_data = _probe_last(row, probe_last)
         status = _data_status(installed, last_data, now)
+        link = links.get(str(row["gateway_id"]), {}) if row["kind"] == "GATEWAY" else {}
+        link_state = _link_state(link.get("onboarding_phase"), link.get("last_contact_at"), now)
+        link_label, board_status = LINK_STATES.get(link_state, (None, status))
         retired = row.get("retirement") if row["kind"] == "GATEWAY" else None
         items.append({
             "kind": row["kind"],
@@ -388,6 +421,12 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             "last_data_at": last_data,
             "data_status": status,
             "data_status_label": STATUS_LABELS[status],
+            # 没有探头、也从没有过读数的盒子：装到哪一步、最近联系时间；其他设备为空（data_status 照旧给小程序用）
+            "link_state": link_state,
+            "link_state_label": link_label,
+            "last_contact_at": link.get("last_contact_at"),
+            # 归到哪个数据状态（状态卡、筛选、概况、排序）；没有 link_state 时就是 data_status
+            "board_status": board_status,
             "needs_review": (row.get("discrepancy") or {}).get("state") == "NEEDS_REVIEW",
             "open_orders": orders.get(row["equipment_id"], 0),
             "can_move": company_wide and row["kind"] == "GATEWAY"
@@ -408,11 +447,11 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             **_pending_view(row, pending, all_pending, visible_gateways),
         })
     items.sort(key=lambda i: (
-        i["scrapped"], STATUS_ORDER[i["data_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"],
+        i["scrapped"], STATUS_ORDER[i["board_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"],
         i["name"] or "",
     ))
     counted = [i for i in items if not i["scrapped"]]
-    summary = {key: sum(1 for i in counted if i["data_status"] == key) for key in STATUS_LABELS}
+    summary = {key: sum(1 for i in counted if i["board_status"] == key) for key in STATUS_LABELS}
     summary["open_orders"] = sum(i["open_orders"] for i in counted)
     summary["scrapped"] = scrapped_count
     return {

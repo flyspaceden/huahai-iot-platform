@@ -3,11 +3,16 @@ import { companyFunctionAccess, type FunctionAccess } from '../functionPermissio
 import { submit } from '../pondBoard/api'
 
 export type DataStatus = 'NORMAL' | 'DELAYED' | 'OFFLINE' | 'NO_DATA' | 'NOT_INSTALLED'
+export type LinkState = 'NOT_SET_UP' | 'ONLINE' | 'CONTACT_LOST' | 'OFFLINE'
 export interface Device {
   kind: 'GATEWAY' | 'SENSOR'; kind_label: string; device_id: string; gateway_id: string; name: string
   unit_id: string | null; unit_name: string | null; station_id: string | null; installed: boolean
   last_data_at: string | null; data_status: DataStatus; data_status_label: string; needs_review: boolean
   open_orders: number; can_move: boolean; expected: unknown
+  /** 没有探头、也从没有过读数的盒子：装到哪一步、平台最近收到它联系的时间；其他设备为空。旧后端不给时按没有。 */
+  link_state?: LinkState | null; link_state_label?: string | null; last_contact_at?: string | null
+  /** 归到哪个数据状态（状态卡、筛选）；旧后端不给时用 data_status，统一经 boardStatus 取。 */
+  board_status?: DataStatus
   /** 探头当前接在盒子哪条总线、哪个 485 地址（与名称里的“地址N”同源）；盒子、或后端还没给时为空。换塘时预填。 */
   address?: number | null; bus_id?: string | null
   /** 换盒登记后还没导入的采集配置（盒子：涉及它的；探头：它当前安装所依据的那次换盒）。旧后端不给时按没有。 */
@@ -15,6 +20,7 @@ export interface Device {
   /** 盒子：能不能拆回 / 报废（与换塘同一权限）；已拆回 / 已报废的状态；是否已报废（默认不列，打开“显示已报废”才有）。旧后端不给时按没有。 */
   can_retire?: boolean; retirement?: Retirement | null; scrapped?: boolean
 }
+export const boardStatus = (d: Device): DataStatus => d.board_status ?? d.data_status
 export type Disposition = 'DETACHED' | 'SCRAPPED'
 export interface Retirement { disposition: Disposition; label: string; occurred_at: string }
 export interface PendingChange { change_id: string; plan: 'SOURCE' | 'TARGET'; gateway_id: string }

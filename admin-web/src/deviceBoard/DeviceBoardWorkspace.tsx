@@ -5,7 +5,7 @@ import '../board.css'
 import '../pondBoard/pondBoard.css'
 import { shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
-import { canSyncConfig, deviceApi, deviceName, deviceTitle, resolutionLabels, syncPending, type DataStatus, type Device, type DeviceBoard, type Disposition, type Resolution, type WorkOrder } from './api'
+import { boardStatus, canSyncConfig, deviceApi, deviceName, deviceTitle, resolutionLabels, syncPending, type DataStatus, type Device, type DeviceBoard, type Disposition, type Resolution, type WorkOrder } from './api'
 import './deviceBoard.css'
 import { adminPageAllowed } from '../AdminSidebar'
 import { PermissionContext } from '../PermissionContext'
@@ -26,6 +26,7 @@ type View = { kind: 'box' } | { kind: 'probe'; preset?: GuidePreset } | null
 
 // 状态颜色只表达严重程度：离线/从未收到数据=红，延迟=橙，正常=绿，未安装=灰。
 const statusTone: Record<DataStatus, Tone> = { NORMAL: 'ok', DELAYED: 'warn', OFFLINE: 'crit', NO_DATA: 'crit', NOT_INSTALLED: 'neutral' }
+const toneOf = (d: Device): Tone => d.link_state === 'NOT_SET_UP' ? 'warn' : statusTone[boardStatus(d)]
 type Tab = 'devices' | 'orders'
 
 /** 盒子行“更多”：改 WiFi / 拆回（在塘里时）/ 报废，各按各的权限。点外面或按 Esc 收起。 */
@@ -247,12 +248,13 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
   const meta = (d: Device) => [
     !d.installed && d.retirement ? `${d.retirement.label} · ${shortTime(d.retirement.occurred_at)}` : '',
     d.last_data_at ? `最后数据 ${shortTime(d.last_data_at)}` : '',
-    d.kind === 'GATEWAY' && d.installed && !probeCount.get(d.gateway_id) ? '还没有探头' : '',
+    d.last_contact_at ? `最近联系 ${shortTime(d.last_contact_at)}` : '',
+    d.kind === 'GATEWAY' && d.installed && !d.link_state && !probeCount.get(d.gateway_id) ? '还没有探头' : '',
   ].filter(Boolean).join(' · ')
   /** 一行设备（盒子卡的标题行，或卡内的一只探头）：内容与操作沿用原来的设备行。 */
   const renderRow = (d: Device) => (
     <div className="board-row device-row" role="group" aria-label={deviceTitle(d)}
-      data-tone={d.scrapped ? 'neutral' : statusTone[d.data_status]} data-retired={d.retirement ? d.retirement.disposition : undefined}>
+      data-tone={d.scrapped ? 'neutral' : toneOf(d)} data-retired={d.retirement ? d.retirement.disposition : undefined}>
       <div className="board-row__main">
         {/* 设备名是数据内容：换行显示，不省略 */}
         <span className="board-row__title device-row__name">{deviceTitle(d)}</span>
@@ -265,11 +267,11 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
         {d.open_orders > 0 && <Pill tone="info" dot={false}>{`${d.open_orders} 张维修单`}</Pill>}
         {d.retirement
           ? <Pill tone="neutral">{d.retirement.label}</Pill>
-          : <Pill tone={statusTone[d.data_status]}>{d.data_status_label}</Pill>}
+          : <Pill tone={toneOf(d)}>{d.link_state_label ?? d.data_status_label}</Pill>}
       </div>
       <div className="board-row__actions">
-        {/* 行上的快捷入口：盒子加探头；探头从未收到数据时看原因 */}
-        {canAddProbe && d.kind === 'GATEWAY' && d.installed && probePreset(d, 'probes') && <Button size="sm" variant={probeCount.get(d.gateway_id) ? 'secondary' : 'primary'} aria-label={`加探头：${deviceTitle(d)}`} onClick={() => openGuide({ kind: 'probe', preset: probePreset(d, 'probes') })}>加探头</Button>}
+        {/* 行上的快捷入口：盒子加探头（还没装好的不给）；探头从未收到数据时看原因 */}
+        {canAddProbe && d.kind === 'GATEWAY' && d.installed && d.link_state !== 'NOT_SET_UP' && probePreset(d, 'probes') && <Button size="sm" variant={probeCount.get(d.gateway_id) ? 'secondary' : 'primary'} aria-label={`加探头：${deviceTitle(d)}`} onClick={() => openGuide({ kind: 'probe', preset: probePreset(d, 'probes') })}>加探头</Button>}
         {canAddProbe && d.kind === 'SENSOR' && d.data_status === 'NO_DATA' && probePreset(d, 'check') && <Button size="sm" aria-label={`查看为什么没数据：${deviceTitle(d)}`} onClick={() => openGuide({ kind: 'probe', preset: probePreset(d, 'check') })}>查看为什么没数据</Button>}
         {canSync && d.config_pending && Boolean(d.pending_changes?.length) && <Button size="sm" variant="primary" loading={syncing === d.device_id} disabled={Boolean(syncing) && syncing !== d.device_id} aria-label={`同步配置：${deviceTitle(d)}`} onClick={() => void sync(d)}>同步配置</Button>}
         {!d.scrapped && <Button size="sm" onClick={() => open({ kind: 'report', device: d })}>报修</Button>}
