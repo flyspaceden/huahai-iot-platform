@@ -30,7 +30,10 @@ def board(phase, contact_age, gateway_last=()):
         ("DRAFT", None, "NOT_SET_UP", "还没装好", "NOT_INSTALLED"),
         ("CANCELLED", None, "NOT_SET_UP", "还没装好", "NOT_INSTALLED"),
         ("READY", timedelta(seconds=30), "ONLINE", "已上线，待加探头", "NORMAL"),
-        ("WAITING_DEVICE", timedelta(minutes=30), "ONLINE", "已上线，待加探头", "NORMAL"),
+        ("READY", timedelta(minutes=30), "ONLINE", "已上线，待加探头", "NORMAL"),
+        # 联系过平台，但安装没做完：仍是没装好
+        ("WAITING_DEVICE", timedelta(seconds=30), "NOT_SET_UP", "还没装好", "NOT_INSTALLED"),
+        ("CANCELLED", timedelta(hours=8), "NOT_SET_UP", "还没装好", "NOT_INSTALLED"),
         ("READY", timedelta(minutes=31), "CONTACT_LOST", "联系中断", "DELAYED"),
         ("READY", timedelta(hours=7), "OFFLINE", "离线", "OFFLINE"),
         ("READY", None, None, None, "NO_DATA"),
@@ -52,6 +55,10 @@ def test_other_boxes_are_unchanged(scene):  # noqa: F811
     unchanged = {"link_state": None, "link_state_label": None, "last_contact_at": None}
     # 有探头
     box, _, _ = board("DRAFT", timedelta(minutes=1))
+    assert unchanged.items() <= box.items() and box["board_status"] == "NO_DATA"
+    # 有探头，但安装待核实（部署为空）
+    scene["SENSOR"][:] = [{**row, "current_deployment": None} for row in scene["SENSOR"]]
+    box, _, _ = board("READY", timedelta(minutes=1))
     assert unchanged.items() <= box.items() and box["board_status"] == "NO_DATA"
     # 有过读数
     scene["SENSOR"].clear()

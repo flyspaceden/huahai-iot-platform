@@ -56,9 +56,12 @@ def _data_status(installed, last, now):
 def _link_state(phase, contact, now):
     """没有探头、也从没有过读数的盒子现在到哪一步。
     phase 是最近一次接入会话的阶段，contact 是平台最近收到它联系的时间。
+    会话没到 READY 一律算没装好：装机证明没通过的盒子也会留下联系时间，不能当成已上线。
     装好了（或没有接入会话的老盒子）却从没联系过为 None：照旧是“从未收到数据”。"""
+    if phase and phase != "READY":
+        return "NOT_SET_UP"
     if contact is None:
-        return "NOT_SET_UP" if phase and phase != "READY" else None
+        return None
     age = now - contact
     return "ONLINE" if age <= DELAYED_AFTER else "CONTACT_LOST" if age <= OFFLINE_AFTER else "OFFLINE"
 
@@ -367,7 +370,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
         for r in (tx.all("SELECT * FROM farm.device_last_data(%s::uuid[])", (ids,)) if ids else [])
     }
     with_probes = {
-        str(s["gateway_id"]) for s in all_sensors if s.get("current_installation") and s.get("current_deployment")
+        str(s["gateway_id"]) for s in all_sensors if s.get("current_installation")  # 安装待核实的也算有探头
     }
     # 在塘里、没有探头、也从没有过读数的盒子：另查装到哪一步、最近什么时候联系过平台
     bare = [

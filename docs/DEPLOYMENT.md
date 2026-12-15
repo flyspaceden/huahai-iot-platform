@@ -4554,7 +4554,7 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 
 ## 23. 设备中心分清盒子“还没装好”和“已上线，待加探头”（迁移 132，2026-12-15，未上线）
 
-**顺序：备份 → 迁移 132 → 后端 → 网页。** 新后端启动时要求 `farm.device_gateway_link(uuid[])`，缺了启动即报错，所以迁移必须在前。
+**顺序：备份 → 迁移 132 → 后端 → 网页。** 新后端启动时要求 `farm.device_gateway_link(uuid[])`，缺了启动即报错，所以迁移必须在前。发布脚本要带 `--migrations-applied`。
 
 132 只加一个只读函数，并给它的属主 `huahai_farm_iot_read_owner` 授 `iot.gateway_onboardings`、`iot.sensor_control_state` 共 5 列的只读（列授权 + 只读策略），不改已有数据。建策略要短暂锁这两张表，5 秒拿不到锁就中止、什么都不改，重跑即可。
 
