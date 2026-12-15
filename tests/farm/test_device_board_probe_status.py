@@ -35,8 +35,9 @@ def sensor_row(physical, technical, address, gateway=GATEWAY):
 class FakeTx:
     org = "org-1"
 
-    def __init__(self, gateway_last, probe_last):
+    def __init__(self, gateway_last, probe_last, gateway_link=()):
         self.gateway_last, self.probe_last, self.queries = gateway_last, probe_last, []
+        self.gateway_link = gateway_link
 
     def permissions(self):
         return {device_board.COMPANY_VIEW}
@@ -48,6 +49,8 @@ class FakeTx:
             return list(self.probe_last)  # 原样返回：按盒子筛选必须由 _probe_last 自己做
         if "farm.device_last_data" in sql:
             return [r for r in self.gateway_last if r["gateway_id"] in params[0]]
+        if "farm.device_gateway_link" in sql:
+            return [r for r in self.gateway_link if r["gateway_id"] in params[0]]
         if "farm.device_work_orders" in sql:
             return []
         raise AssertionError(sql)

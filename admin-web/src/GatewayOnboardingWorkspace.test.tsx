@@ -8,14 +8,14 @@ import GatewayOnboardingWorkspace, { useGatewayOnboarding } from './GatewayOnboa
 import type { Station } from './types'
 import {gatewayCreateStorageKey} from './gatewayOnboardingRecovery'
 
-const { read, mutate, select, serial } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn(), select: vi.fn(), serial: { activate:vi.fn(),identify: vi.fn(),probe: vi.fn(), install: vi.fn(), close: vi.fn() } }))
+const { read, mutate, select, serial } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn(), select: vi.fn(), serial: { connected: true, activate:vi.fn(),identify: vi.fn(),probe: vi.fn(), install: vi.fn(), close: vi.fn() } }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
 vi.mock('./gatewaySerial', () => ({ GatewaySerial: { supported: () => true, choosePort: select } }))
 const ed1Bundle = { hardware: 'ED1-V2', vendor_firmware: '2.1.6', display_name: 'ED1 V2', network_mode: 'LTE', uid_source: 'UNIQUE_ID', bus_ids: ['rs485-1'], uname_machine: 'HaaS506-ED1 module V2.1.6 with ESP32S3', min_free_bytes: 524288 }
 const station = { id: 'station-1', code: 'S1', name: '甲基地',organizationId:'org-1' } as Station
 const base = {unit_id:testUnit,control_eligible:false,assignment_basis:'REGISTERED_PLAN', id: 'session-1', gateway_id: 'gw-1', station_id: 'station-1', name: '新盒子', install_position: '', phase: 'DRAFT', version: 1, error_code: null, ready_at: null }
 beforeEach(() => {
-  sessionStorage.clear()
+  sessionStorage.clear();serial.connected=true
   vi.clearAllMocks();read.mockReset();mutate.mockReset();select.mockReset();serial.activate.mockReset().mockImplementation(async(assertCurrent?:()=>void)=>{assertCurrent?.();return serial});serial.probe.mockReset();serial.close.mockReset()
   vi.stubGlobal('crypto', webcrypto)
   read.mockImplementation(async (path: string) => path.startsWith('/gateway-install') ? [{ ...ed1Bundle, bundle_id: 'bundle-1', version: '1.1.0' }] : [])
@@ -340,4 +340,104 @@ it('选串口：点之前说明盒子在列表里叫什么；取消或没选到�
   await waitFor(() => expect(select).toHaveBeenCalledTimes(2))
   await waitFor(() => expect(screen.queryByRole('group', { name: '没有选到盒子的串口' })).not.toBeInTheDocument())
   expect(serial.probe).toHaveBeenCalled()
+})
+
+// —— 安装前的网络请求失败：串口保留，直接重试
+function retryPage(){
+ const server={session:{...base,initial_access:true,phase:'DETECTED',version:2},offline:false,lose:'',drop:'',expired:false,deliveryExpired:false}
+ const replies=new Map<string,unknown>()
+ serial.install.mockReset().mockResolvedValue(undefined)
+ read.mockImplementation(async(path:string)=>{
+  if(server.offline)throw {reasonCode:'ADMIN_NETWORK_UNAVAILABLE'}
+  if(path.startsWith('/gateway-install-bundles'))return[{...ed1Bundle,bundle_id:'bundle-1',version:'1.1.0'}]
+  return path.startsWith('/gateway-onboardings/session-1?')?server.session:[server.session]
+ })
+ mutate.mockImplementation(async(path:string,_method:string,body:{expected_version:number},options:{idempotencyKey:string})=>{
+  const step=path.split('/')[3].split('?')[0]
+  if(server.expired)throw {reasonCode:'ONBOARDING_SESSION_CLOSED'}
+  if(server.drop===step){server.drop='';throw {reasonCode:'ADMIN_NETWORK_UNAVAILABLE'}}
+  if(server.deliveryExpired&&step==='delivery'&&replies.has(options.idempotencyKey))throw {reasonCode:'ONBOARDING_DELIVERY_EXPIRED'}
+  if(!replies.has(options.idempotencyKey)){
+   if(body.expected_version!==server.session.version)throw {reasonCode:'VERSION_CONFLICT'}
+   const phase=({prepare:'PROVISIONING',delivery:'INSTALLING','installation-report':'WAITING_DEVICE'} as Record<string,string>)[step]
+   server.session={...server.session,phase,version:server.session.version+1}
+   replies.set(options.idempotencyKey,step==='delivery'?{session:server.session,installation:{}}:server.session)
+  }
+  if(server.lose===step){server.lose='';throw {reasonCode:'ADMIN_NETWORK_UNAVAILABLE'}}
+  return replies.get(options.idempotencyKey)
+ })
+ function Harness(){const flow=useGatewayOnboarding({station,roles:['VIEWER'],accountId:'operator-1',onReady:vi.fn()})
+  return <><p>{`状态：${flow.session?.phase}|${flow.busy?'忙':'闲'}|${flow.action??'无'}|${flow.probe?'已连接':'未连接'}|${flow.confirmed?'已确认':'未确认'}|${flow.bundleId}`}</p><p role="alert">{flow.error}</p>
+   <button onClick={()=>flow.selectSession(flow.sessions[0])}>选择</button><button onClick={flow.connect}>连接</button><button onClick={()=>{flow.setBundleId('bundle-1');flow.setConfirmed(true)}}>填好</button><button onClick={flow.install}>安装</button><button onClick={flow.stop}>停止</button><button onClick={()=>void flow.refresh()}>刷新</button></>}
+ const press=(name:string)=>fireEvent.click(screen.getByRole('button',{name}))
+ const sent=(step:string)=>mutate.mock.calls.filter(([path])=>path.includes('/'+step+'?'))
+ const open=async()=>{
+  render(<PermissionContext.Provider value={createAccess}><Harness/></PermissionContext.Provider>)
+  await waitFor(()=>expect(read).toHaveBeenCalled());await act(async()=>{});press('选择');await act(async()=>{});press('连接')
+  await screen.findByText(/\|闲\|无\|已连接\|/);press('填好')
+ }
+ return {server,press,sent,open}
+}
+it('prepare 已生效但没收到回应、网络也没恢复：串口和已填内容都保留，重试用原版本和原 key，等就绪后装完',async()=>{
+ const {server,press,sent,open}=retryPage();await open()
+ server.lose='prepare';press('安装');server.offline=true
+ expect(await screen.findByText('状态：DETECTED|闲|无|已连接|已确认|bundle-1')).toBeInTheDocument()
+ expect(screen.getByRole('alert')).toHaveTextContent('请检查网络后重试');expect(serial.close).not.toHaveBeenCalled()
+ server.offline=false;server.session={...server.session,phase:'INSTALL_READY',version:4}
+ press('安装');await screen.findByText(/状态：WAITING_DEVICE/,{},{timeout:6000})
+ expect(sent('prepare')).toHaveLength(2);expect(sent('prepare')[1]).toEqual(sent('prepare')[0])
+ expect(sent('delivery')).toHaveLength(1);expect(sent('delivery')[0][2].expected_version).toBe(4)
+ expect(serial.activate).toHaveBeenCalledTimes(1);expect(serial.install).toHaveBeenCalledTimes(1)
+})
+it('重试时会话已是 PROVISIONING：先等到 INSTALL_READY 再要安装包；delivery 丢了回应也用原 token 重试',async()=>{
+ const {server,press,sent,open}=retryPage();await open()
+ server.lose='prepare';press('安装');await screen.findByText('状态：PROVISIONING|闲|无|已连接|已确认|bundle-1')
+ server.lose='delivery';press('安装');await screen.findByText('状态：PROVISIONING|忙|install|已连接|已确认|bundle-1')
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,300))});expect(sent('delivery')).toHaveLength(0)
+ server.session={...server.session,phase:'INSTALL_READY',version:4}
+ await screen.findByText('状态：INSTALLING|闲|无|已连接|已确认|bundle-1',{},{timeout:6000})
+ expect(serial.close).not.toHaveBeenCalled();expect(serial.install).not.toHaveBeenCalled()
+ press('安装');await screen.findByText(/状态：WAITING_DEVICE/,{},{timeout:6000})
+ expect(sent('prepare')).toHaveLength(1);expect(sent('delivery')).toHaveLength(2);expect(sent('delivery')[1]).toEqual(sent('delivery')[0])
+ expect(sent('delivery')[0][2].expected_version).toBe(4)
+})
+it.each(['会话已结束','已停止','已开始写盒子'])('%s：照旧关闭串口，要重新连接',async mode=>{
+ const {server,press,open}=retryPage();await open()
+ if(mode==='会话已结束')server.expired=true
+ if(mode==='已开始写盒子'){server.session={...server.session,phase:'INSTALL_READY',version:4};press('停止');press('连接');await screen.findByText(/INSTALL_READY\|闲\|无\|已连接/);press('填好');serial.close.mockClear();serial.install.mockRejectedValue(new Error('设备执行失败'))}
+ press('安装')
+ if(mode==='已停止'){await waitFor(()=>expect(mutate).toHaveBeenCalled());press('停止')}
+ await screen.findByText(/\|闲\|无\|未连接\|未确认\|/,{},{timeout:6000})
+ expect(serial.close).toHaveBeenCalled()
+})
+it.each(['安装包过期','版本已变'])('delivery 被明确拒绝（%s）：下一次换新 token 和当前版本，不会一直卡住',async mode=>{
+ const {server,press,sent,open}=retryPage();server.session={...server.session,phase:'INSTALL_READY',version:4};await open()
+ if(mode==='安装包过期')server.lose='delivery';else server.drop='delivery'
+ press('安装');await screen.findByText(/服务暂未连接/);await screen.findByText(/\|闲\|无\|已连接\|已确认/)
+ if(mode==='安装包过期')server.deliveryExpired=true;else server.session={...server.session,version:5}
+ press('安装');await screen.findByText(mode==='安装包过期'?'安装包已过期，请再点一次安装。':/接入进度已变化/);await screen.findByText(/\|闲\|无\|已连接\|已确认/)
+ press('安装');await screen.findByText(/状态：WAITING_DEVICE/)
+ const [first,second,third]=sent('delivery').map(call=>call[2]);expect(sent('delivery')).toHaveLength(3)
+ expect(second).toEqual(first);expect(third.delivery_token).not.toBe(first.delivery_token);expect(third.expected_version).toBe(5)
+ expect(serial.install).toHaveBeenCalledTimes(1)
+})
+it('连着盒子时轮询发现会话在别处取消：关闭串口、清掉检测结果和勾选；等待上线时不受影响',async()=>{
+ const {server,press,open}=retryPage();server.session={...server.session,phase:'WAITING_DEVICE',version:6};await open()
+ press('刷新');await act(async()=>{});expect(screen.getByText(/WAITING_DEVICE\|闲\|无\|已连接\|已确认/)).toBeInTheDocument();expect(serial.close).not.toHaveBeenCalled()
+ server.session={...server.session,phase:'CANCEL_PENDING',version:7}
+ await screen.findByText(/CANCEL_PENDING\|闲\|无\|未连接\|未确认/,{},{timeout:7000});expect(serial.close).toHaveBeenCalledTimes(1)
+},10000)
+it('会话在别处取消后点安装，先收到版本冲突：刷新后关闭串口',async()=>{
+ const {server,press,open}=retryPage();await open()
+ server.session={...server.session,phase:'CANCEL_PENDING',version:3};press('安装')
+ await screen.findByText(/CANCEL_PENDING\|闲\|无\|未连接\|未确认/);expect(serial.close).toHaveBeenCalled();expect(serial.install).not.toHaveBeenCalled()
+})
+it.each(['安装前','准备身份时'])('%s串口断了：不请求安装包，提示重新连接',async when=>{
+ const {press,sent,open}=retryPage();await open()
+ if(when==='安装前')serial.connected=false
+ press('安装')
+ if(when==='准备身份时'){await waitFor(()=>expect(sent('prepare')).toHaveLength(1));serial.connected=false;read.mockImplementation(async(path:string)=>path.startsWith('/gateway-install')?[]:path.includes('session-1?')?{...base,initial_access:true,phase:'INSTALL_READY',version:4}:[{...base,initial_access:true,phase:'INSTALL_READY',version:4}])}
+ expect(await screen.findByText('盒子连接已中断，请重新连接盒子。',{},{timeout:4000})).toBeInTheDocument()
+ await screen.findByText(/\|闲\|无\|未连接\|未确认/)
+ expect(sent('prepare')).toHaveLength(when==='安装前'?0:1);expect(sent('delivery')).toHaveLength(0);expect(serial.close).toHaveBeenCalled()
 })
