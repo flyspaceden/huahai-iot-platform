@@ -473,9 +473,10 @@ describe('设备中心“查看为什么没数据”：让盒子对这只探头�
     pondRead.mockImplementation(async (path: string) => path.endsWith('/configuration') ? { desired_revision: 3, reported_revision: 3, sync_status: 'APPLIED', payload: JSON.stringify(twoBuses), node_id: 'n', binding_current: true } : base(path))
     render(<AddProbeGuide user={user} preset={{ ...checkPreset, sensorBus: undefined }} />)
     const region = within(await panel())
-    const port = await region.findByLabelText('接在哪一路')
+    // 核对完盒子配置才有按钮；核对时选择框已经在，但还不能选
+    expect(await region.findByRole('button', { name: '当场读一次' })).toBeDisabled()
+    const port = region.getByLabelText('接在哪一路')
     expect(port).toHaveValue('')
-    expect(region.getByRole('button', { name: '当场读一次' })).toBeDisabled()
     expect(pondMutate).not.toHaveBeenCalled()
     // 列表里同地址的两只也分得清
     expect(screen.getByRole('button', { name: /^当场读一次：.*485 第 1 路（A1\/B1） · 地址 2$/ })).toBeInTheDocument()
