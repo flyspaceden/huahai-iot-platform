@@ -80,14 +80,15 @@ const WEATHER_CODES: Record<string, number> = { air_temp: 41101, humidity: 41102
 /** 地块快照 → 感知能力页的观测：只取有数值的项（后端只给真实设备的合格读数），没有数据的不补。 */
 export function fieldSensing(field: ScreenFieldSnapshot) {
   const shown = (item: { state: string; value_text: string | null }) => (item.state === 'AVAILABLE' || item.state === 'STALE') && !!item.value_text
-  const observation = (code: number, item: { label: string; value_text: string | null; unit: string | null; observed_at: string | null }) =>
-    ({ metric_code: code, metric_name: item.label, value_text: item.value_text, unit: item.unit, observed_at: item.observed_at, source_type: 'DEVICE', quality: 'GOOD' })
+  const observation = (code: number, item: { label: string; value_text: string | null; unit: string | null; observed_at: string | null; incomplete?: boolean }) =>
+    ({ metric_code: code, metric_name: item.label, incomplete: item.incomplete, value_text: item.value_text, unit: item.unit, observed_at: item.observed_at, source_type: 'DEVICE', quality: 'GOOD' })
   return {
     observations: [
       ...field.readings.filter(shown).map(item => observation(item.code, item)),
       ...field.weather.items.filter(item => shown(item) && WEATHER_CODES[item.code]).map(item => observation(WEATHER_CODES[item.code], item)),
     ],
-    module_status: { metrics: field.module_status.readings },
+    // 没配气象站时就是没有数据，不说成“未加入大屏”（口径同 ScreenFieldView 的气象块）
+    module_status: { metrics: field.module_status.readings, weather: field.weather.error ? 'UNAVAILABLE' : field.weather.configured ? field.module_status.weather : 'OK' },
   }
 }
 

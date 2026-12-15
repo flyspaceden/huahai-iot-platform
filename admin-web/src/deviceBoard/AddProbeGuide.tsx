@@ -2,6 +2,7 @@
 // 自动带上选好的盒子与塘，可连续加多只）→ ③ 确认收到数据 → 完成。与“加盒子”互相独立，不是必经流程。
 // 串口、接口、幂等与恢复记录都沿用原流程；这里只串起顺序、带上下文、记住进度（中途离开再进来可以接着做）。
 // 有保存的进度时一律先问“继续上次”还是“加一只新探头”；已收到数据或点“完成”后清掉进度（含嵌入流程自己的进度）。
+import { probeReferenceName } from '../probeReference'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AdminPondScope, parsePondGateways, parsePonds, usePondApi, type AdminPondValue } from '../AdminPondContext'
 import { PermissionContext, usePermissionCheck } from '../PermissionContext'
@@ -300,7 +301,7 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
   const now = checkedAt || Date.now()
   const synced = pack.snapshot.binding_current && pack.snapshot.reported_revision === pack.snapshot.desired_revision && ['APPLIED', 'APPLIED_WITH_WARNINGS'].includes(pack.snapshot.sync_status)
   const devices = pack.config.devices.filter(d => d.enabled)
-  const metricName = (code: number | undefined) => metrics.find(m => m.code === String(code))?.name ?? (code ? `指标 ${code}` : '读数')
+  const metricName = (code: number | undefined) => probeReferenceName(code, 'DEVICE') ?? metrics.find(m => m.code === String(code))?.name ?? (code ? `指标 ${code}` : '读数')
   const rows = devices.map(device => {
     const point = pack.points.find(p => p.point_id === device.point_id)
     const channels = device.channels.filter(c => c.enabled).map(channel => {

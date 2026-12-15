@@ -112,7 +112,7 @@ function LegacyTelemetryExplorer({ stations, telemetry, metrics, currentStationC
   const visiblePage = Math.min(page, pageCount - 1)
   const pageStart = visiblePage * 20
   const tableRows = mode === 'latest'
-    ? latest.slice(pageStart, pageStart + 20).map((item, index) => ({ key: `${item.id}-${index}`, probe: probeLabel(item.pointName, item.busId, busesOf(item.gatewayId), item.modbusAddress, item.sensorCode), metric: item.metric, value: String(item.value), observedAt: item.observedAt, source: item.source }))
+    ? latest.slice(pageStart, pageStart + 20).map((item, index) => ({ key: `${item.id}-${index}`, probe: probeLabel(item.pointName, item.busId, busesOf(item.gatewayId), item.modbusAddress, item.sensorCode), metric: probeReferenceName(item.metricCode, item.source) ?? item.metric, value: String(item.value), observedAt: item.observedAt, source: item.source }))
     : rows.slice(pageStart, pageStart + 20).map((item, index) => { const definition = metrics.find(entry => entry.code === String(item.metric_code)); return { key: `${item.telemetry_id ?? item.observation_event_id ?? ''}-${index}`, probe: probeLabel(item.point_name, item.bus_id, busesOf(item.gateway_id), item.modbus_address, item.sensor_id ?? '未命名测点'), metric: probeReferenceName(item.metric_code, item.original.source_type) ?? definition?.name ?? `指标 ${item.metric_code}`, value: `${item.original.value_text} ${definition?.unit ?? ''}`, observedAt: item.observed_at, source: item.original.source_type } })
   return <section className="workspace-block telemetry-explorer" aria-label="实时与历史遥测">
     <PageHeader title="实时与历史遥测" description="查看基地读数和采样时间。历史视图展示原始读数，不在此修改测量事实。" />

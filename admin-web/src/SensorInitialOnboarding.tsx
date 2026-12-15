@@ -1,3 +1,4 @@
+import { probeReferenceName } from './probeReference'
 import {abbreviateIdentifier} from './identifierText'
 import { baseSampleTime, useBaseBusinessTimezone } from './baseSampleTime'
 import {useEffect,useMemo,useRef,useState} from 'react'
@@ -200,7 +201,7 @@ function InitialResult({job,unavailable=false}:{job:InitialJob;unavailable?:bool
    return <p key={channel.channel_key} role="status">{label}：{stale?'上次回报，当前状态待核对；':''}{status}。<small>回报时间：{time(channel.reported_at)}</small></p>
   })}
   {!unavailable&&!complete&&job.diagnostics&&<details><summary>查看本次排查依据</summary><p>状态核对时间：{time(job.diagnostics.checked_at)}</p>{job.diagnostics.ack_error_code&&<p>设备回执代码：{job.diagnostics.ack_error_code}</p>}{job.diagnostics.channels.filter(channel=>channel.error_code).map(channel=><p key={channel.channel_key}>{job.model.outputs.find(output=>output.channel_key===channel.channel_key)?.metric_name}：{channel.error_code}</p>)}</details>}
-  {complete&&job.first_sample&&<section className="boundary-note" aria-label="首次入库样本"><h3>首次入库样本（固定记录）</h3><p>{job.model.outputs.find(output=>output.channel_key===job.first_sample!.channel_key)?.metric_name}：<strong>{job.first_sample.value.toLocaleString(undefined,{maximumFractionDigits:6})} {job.first_sample.unit}</strong></p><p title={job.first_sample.observed_at}>采样时间：{time(job.first_sample.observed_at)}</p><p>{job.first_sample.quality==='SUSPECT'?'读数需核对；':''}技术接入已完成，测量准确性仍需现场确认。此记录不会随实时数据刷新。</p></section>}
+  {complete&&job.first_sample&&<section className="boundary-note" aria-label="首次入库样本"><h3>首次入库样本（固定记录）</h3><p>{probeReferenceName(job.model.outputs.find(output=>output.channel_key===job.first_sample!.channel_key)?.metric_code,'DEVICE')??job.model.outputs.find(output=>output.channel_key===job.first_sample!.channel_key)?.metric_name}：<strong>{job.first_sample.value.toLocaleString(undefined,{maximumFractionDigits:6})} {job.first_sample.unit}</strong></p><p title={job.first_sample.observed_at}>采样时间：{time(job.first_sample.observed_at)}</p><p>{job.first_sample.quality==='SUSPECT'?'读数需核对；':''}技术接入已完成，测量准确性仍需现场确认。此记录不会随实时数据刷新。</p></section>}
   {complete&&!job.first_sample&&<p role="status">首条有效样本已入库，样本明细暂未读取。</p>}
   {complete&&permission('/screens/'+job.station_id+'/snapshot','GET',false)&&<a className="primary onboarding-screen-link" href={'/screens/base/'+encodeURIComponent(job.station_id)+'?unit_id='+encodeURIComponent(job.unit_id)}>查看本塘数据</a>}
   {job.acceptance.test_only===true&&<p className="boundary-note">本地测试接入记录</p>}

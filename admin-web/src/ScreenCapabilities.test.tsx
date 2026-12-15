@@ -10,13 +10,13 @@ it('lights only categories backed by authorized station observations', () => {
     { metric_code: 41206, value: 0, quality: 'BAD', observed_at: recent },
   ]} metrics={[{ code: 41301, name: '土壤温度', unit: '℃' }, { code: 41302, name: '土壤湿度', unit: '%VWC' }]} />)
   expect(screen.getByRole('group', { name: '十类感知能力' }).querySelectorAll('button')).toHaveLength(10)
-  expect(document.querySelector('.screen-capabilities-intro')).toHaveTextContent('十类感知方向 · 本站 1 类有可展示数据')
+  expect(document.querySelector('.screen-capabilities-intro')).toHaveTextContent('十类感知方向 · 当前 1 类有可展示数据')
   expect(screen.getByRole('button', { name: /土壤/ })).toHaveAttribute('data-active', 'true')
   expect(screen.getByRole('button', { name: /土壤/ })).toHaveTextContent('2 近 1 小时 · 0 较早')
   expect(screen.getByRole('button', { name: /水体/ })).toHaveAttribute('data-active', 'false')
   expect(screen.getByText('28.7 ℃')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: /声纳/ }))
-  expect(screen.getByText('当前没有可展示的本站观测，不使用演示值补齐。')).toBeInTheDocument()
+  expect(screen.getByText('当前没有可展示的观测，不使用演示值补齐。')).toBeInTheDocument()
   expect(screen.queryByText('尾/m³')).not.toBeInTheDocument()
 })
 
@@ -25,9 +25,9 @@ it('氨氮、亚硝酸盐只按真实数据点亮，没有数据时不亮', () =
   const { rerender } = render(<ScreenCapabilities observations={[]} />)
   for (const name of [/^氨氮/, /^亚硝酸盐/]) {
     expect(screen.getByRole('button', { name })).toHaveAttribute('data-active', 'false')
-    expect(screen.getByRole('button', { name })).toHaveTextContent('暂无本站观测')
+    expect(screen.getByRole('button', { name })).toHaveTextContent('暂无观测')
   }
-  expect(document.querySelector('.screen-capabilities-intro')).toHaveTextContent('本站 0 类有可展示数据')
+  expect(document.querySelector('.screen-capabilities-intro')).toHaveTextContent('当前 0 类有可展示数据')
   rerender(<ScreenCapabilities observations={[{ metric_code: 41207, value: 0.12, unit: 'mg/L', observed_at: recent, source_type: 'DEVICE', quality: 'GOOD' }]} metrics={[{ code: 41207, name: '氨氮', unit: 'mg/L' }]} />)
   expect(screen.getByRole('button', { name: /^氨氮/ })).toHaveAttribute('data-active', 'true')
   expect(screen.getByRole('button', { name: /^氨氮/ })).toHaveTextContent('1 近 1 小时 · 0 较早')
@@ -51,6 +51,27 @@ it('还没选塘口或地块时提示先选，不写成读取故障', () => {
   expect(screen.getByRole('button', { name: /^土/ })).toHaveTextContent('请先选择地块')
   expect(screen.getByRole('button', { name: /^氨氮/ })).toHaveTextContent('请先选择地块')
   expect(screen.queryByText('读取暂不可用')).not.toBeInTheDocument()
+  expect(document.querySelector('.screen-capabilities-intro')).not.toHaveTextContent('0 类')
+})
+
+it('没权限、没加入大屏时写明原因，不说成没有数据；气象可以单独不可看', () => {
+  const { rerender } = render(<ScreenCapabilities observations={[]} status="FORBIDDEN" />)
+  expect(screen.getByRole('button', { name: /^土壤/ })).toHaveTextContent('当前无权查看')
+  expect(document.querySelector('.screen-capabilities-intro')).not.toHaveTextContent('0 类')
+  const soil = { metric_code: 41302, value_text: '21.7', unit: '%VWC', observed_at: new Date(Date.now() - 60000).toISOString(), source_type: 'DEVICE', quality: 'GOOD' }
+  rerender(<ScreenCapabilities observations={[soil]} status="OK" weatherStatus="NOT_PUBLISHED" />)
+  expect(screen.getByRole('button', { name: /^土壤/ })).toHaveAttribute('data-active', 'true')
+  for (const name of [/^空气/, /^气象/]) expect(screen.getByRole('button', { name })).toHaveTextContent('未加入大屏')
+  expect(screen.getByRole('button', { name: /^氨氮/ })).toHaveTextContent('暂无观测')
+})
+
+it('气象五项全列出；雨量有中断时不写质量良好', () => {
+  const at = new Date(Date.now() - 60000).toISOString()
+  render(<ScreenCapabilities observations={[41103, 41104, 41105, 41115, 41117].map(metric_code => ({ metric_code, metric_name: '项' + metric_code, value_text: '1', observed_at: at, source_type: 'DEVICE', quality: 'GOOD', incomplete: metric_code === 41117 }))} />)
+  fireEvent.click(screen.getByRole('button', { name: /^气象/ }))
+  expect(document.querySelectorAll('.screen-capability-detail li')).toHaveLength(5)
+  expect(screen.getByText('项41117').closest('li')).toHaveTextContent('数据有中断，实际可能更多')
+  expect(screen.getByText('项41117').closest('li')).not.toHaveTextContent('质量标记良好')
 })
 
 it('shows device-reported salinity and TDS as water ppm without substituting EC or lighting missing values', () => {
@@ -111,7 +132,7 @@ it('does not light weather with missing, invalidated or bad readings', () => {
   const weather = screen.getByRole('button', { name: /气象/ })
   expect(weather).toHaveAttribute('data-active', 'false')
   fireEvent.click(weather)
-  expect(screen.getByText('当前没有可展示的本站观测，不使用演示值补齐。')).toBeInTheDocument()
+  expect(screen.getByText('当前没有可展示的观测，不使用演示值补齐。')).toBeInTheDocument()
 })
 
 it('shows one verification state before sensing is confirmed, including faster remote metadata', () => {
@@ -141,5 +162,5 @@ it('opens the selected capability readings in compact view and can reopen after 
   expect(screen.getByText('28.5 ℃')).toBeVisible()
   expect(screen.queryByText('6.2 mg/L')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button',{name:/^声纳/}))
-  expect(screen.getByText('当前没有可展示的本站观测，不使用演示值补齐。')).toBeVisible()
+  expect(screen.getByText('当前没有可展示的观测，不使用演示值补齐。')).toBeVisible()
 })

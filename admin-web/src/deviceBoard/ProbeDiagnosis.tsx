@@ -2,6 +2,7 @@
 // 用在：设备中心“查看为什么没数据”（进来自动读一次）、加探头第 3 步每只等数据的探头旁的“当场读一次”。
 // 发起、轮询、解码与“检查连接”同一套（sensorDiagnosticRead）。探头按“这台盒子 + 哪一路 + 地址”在当前已生效配置里找
 // （设备中心的探头编号是实物编号，和配置里的技术编号不是同一个），用它的型号第一个能试读的读取块。
+import { probeReferenceName } from '../probeReference'
 import { useEffect, useRef, useState } from 'react'
 import { usePondApi } from '../AdminPondContext'
 import type { CollectionConfig, PhysicalSensor, Snapshot } from '../SensorConfigurationWorkspace'
@@ -89,7 +90,7 @@ export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, 
         if (!live()) return
         const rows = Object.entries(values).map(([channel, value]): [string, string] => {
           const output = found.template.outputs.find(o => o.channel_key === channel)
-          const name = metrics.find(m => Number(m.code) === output?.metric_code)?.name ?? (output ? `指标 ${output.metric_code}` : channel)
+          const name = probeReferenceName(output?.metric_code, 'DEVICE') ?? metrics.find(m => Number(m.code) === output?.metric_code)?.name ?? (output ? `指标 ${output.metric_code}` : channel)
           const unit = output && !['—', '-'].includes(output.unit) ? ` ${output.unit}` : ''
           return [name, `${Number(value.toPrecision(6))}${unit}`]
         })

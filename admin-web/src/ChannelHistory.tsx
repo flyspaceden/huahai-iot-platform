@@ -1,3 +1,4 @@
+import { probeReferenceName } from './probeReference'
 import { baseSampleTime, sampleInstant } from './baseSampleTime'
 import { usePondApi } from './AdminPondContext'
 import { useEffect, useState } from 'react'
@@ -33,15 +34,15 @@ export default function ChannelHistory({ gatewayId, channelId, metrics, pointNam
       .finally(() => { if (active) setBusy(false) })
     return () => { active = false }
   }, [gatewayId, query])
-  const metricName = (code: number) => metrics.find(metric => Number(metric.code) === code)?.name ?? `指标 ${code}`
+  const metricName = (code: number, source: string) => probeReferenceName(code, source) ?? metrics.find(metric => Number(metric.code) === code)?.name ?? `指标 ${code}`
   return <AssetDialog title="通道原始历史" onClose={onClose}>
     <p className="boundary-note">按浏览器本地时区查询；配置改变不会重新解释旧数值。最多显示区间内最新1000条，达到上限请缩小区间或选择单通道。</p>
     <fieldset className="collection-fields" disabled={busy}><label>历史开始时间<input type="datetime-local" value={start} onChange={e => setStart(e.target.value)} /></label><label>历史结束时间<input type="datetime-local" value={end} onChange={e => setEnd(e.target.value)} /></label>
-      <label>历史通道<select value={selected} onChange={e => setSelected(e.target.value)}><option value="">全部通道（含已停用）</option>{channelId && !known[channelId] && <option value={channelId}>当前选中通道</option>}{Object.values(known).map(row => <option key={row.channel_id} value={row.channel_id}>{pointName(row.point_id)} · {metricName(row.metric_code)} · {row.channel_id.slice(-6)}</option>)}</select></label>
+      <label>历史通道<select value={selected} onChange={e => setSelected(e.target.value)}><option value="">全部通道（含已停用）</option>{channelId && !known[channelId] && <option value={channelId}>当前选中通道</option>}{Object.values(known).map(row => <option key={row.channel_id} value={row.channel_id}>{pointName(row.point_id)} · {metricName(row.metric_code, row.source_type)} · {row.channel_id.slice(-6)}</option>)}</select></label>
       <Button onClick={() => setQuery({ start, end, channel: selected, revision: query.revision + 1 })}>查询历史</Button>
     </fieldset>
     {busy && <p role="status">正在读取历史…</p>}{error && <p role="alert" className="form-error">{error}</p>}
     {!busy && !error && <p>本次显示 {rows.length} 条{rows.length === 1000 ? '，已达到展示上限' : ''}。</p>}
-    {!busy && !error && <div className="table-frame"><table><thead><tr><th>采样时间</th><th>采样测点 / 指标</th><th>原始工程值</th><th>配置 / 绑定版本</th><th>来源 / 质量</th></tr></thead><tbody>{rows.map(row => <tr key={row.event_id}><td><time dateTime={sampleInstant(row.observed_at_ms)} title={sampleInstant(row.observed_at_ms)}>{baseSampleTime(row.observed_at_ms, timeZone)}</time></td><td>{pointName(row.point_id)} · {metricName(row.metric_code)}</td><td>{row.value} {row.unit}</td><td>版本{row.config_revision} / 版本{row.binding_revision}</td><td><span title={'原始来源标记：'+row.source_type}>{sourceText[row.source_type]??'来源待核对'}</span> · <span title={'原始质量标记：'+row.quality}>{qualityText[row.quality]??'状态待核对'}</span></td></tr>)}</tbody></table></div>}
+    {!busy && !error && <div className="table-frame"><table><thead><tr><th>采样时间</th><th>采样测点 / 指标</th><th>原始工程值</th><th>配置 / 绑定版本</th><th>来源 / 质量</th></tr></thead><tbody>{rows.map(row => <tr key={row.event_id}><td><time dateTime={sampleInstant(row.observed_at_ms)} title={sampleInstant(row.observed_at_ms)}>{baseSampleTime(row.observed_at_ms, timeZone)}</time></td><td>{pointName(row.point_id)} · {metricName(row.metric_code, row.source_type)}</td><td>{row.value} {row.unit}</td><td>版本{row.config_revision} / 版本{row.binding_revision}</td><td><span title={'原始来源标记：'+row.source_type}>{sourceText[row.source_type]??'来源待核对'}</span> · <span title={'原始质量标记：'+row.quality}>{qualityText[row.quality]??'状态待核对'}</span></td></tr>)}</tbody></table></div>}
   </AssetDialog>
 }
