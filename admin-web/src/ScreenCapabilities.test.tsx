@@ -57,6 +57,7 @@ it('还没选塘口或地块时提示先选，不写成读取故障', () => {
 it('没权限、没加入大屏时写明原因，不说成没有数据；气象可以单独不可看', () => {
   const { rerender } = render(<ScreenCapabilities observations={[]} status="FORBIDDEN" />)
   expect(screen.getByRole('button', { name: /^土壤/ })).toHaveTextContent('当前无权查看')
+  expect(screen.getByRole('button', { name: /^声纳/ })).toHaveTextContent('暂无观测')
   expect(document.querySelector('.screen-capabilities-intro')).not.toHaveTextContent('0 类')
   const soil = { metric_code: 41302, value_text: '21.7', unit: '%VWC', observed_at: new Date(Date.now() - 60000).toISOString(), source_type: 'DEVICE', quality: 'GOOD' }
   rerender(<ScreenCapabilities observations={[soil]} status="OK" weatherStatus="NOT_PUBLISHED" />)

@@ -301,14 +301,14 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
   const now = checkedAt || Date.now()
   const synced = pack.snapshot.binding_current && pack.snapshot.reported_revision === pack.snapshot.desired_revision && ['APPLIED', 'APPLIED_WITH_WARNINGS'].includes(pack.snapshot.sync_status)
   const devices = pack.config.devices.filter(d => d.enabled)
-  const metricName = (code: number | undefined) => probeReferenceName(code, 'DEVICE') ?? metrics.find(m => m.code === String(code))?.name ?? (code ? `指标 ${code}` : '读数')
+  const metricName = (code: number | undefined, source = 'DEVICE') => probeReferenceName(code, source) ?? metrics.find(m => m.code === String(code))?.name ?? (code ? `指标 ${code}` : '读数')
   const rows = devices.map(device => {
     const point = pack.points.find(p => p.point_id === device.point_id)
     const channels = device.channels.filter(c => c.enabled).map(channel => {
       const output = device.template.outputs.find(o => o.channel_key === channel.channel_key)
       const reading = onboardingReading(pack, device, channel, now)
       const runtime = pack.runtime.channels.find(c => c.channel_id === channel.channel_id)
-      return { channel, name: metricName(output?.metric_code), reading, runtime }
+      return { channel, name: metricName(output?.metric_code, reading?.source_type), reading, runtime }
     })
     const ok = channels.length > 0 && channels.every(c => c.reading)
     const reasons: string[] = []

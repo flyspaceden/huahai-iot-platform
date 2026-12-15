@@ -62,8 +62,8 @@ export default function ScreenCapabilities({ observations, metrics = [], status,
   const dataUnavailable = status === 'UNAVAILABLE' || status === 'PARTIAL_UNAVAILABLE' || status === 'DISABLED' || Boolean(unavailableReason)
   const unselected = unavailableReason?.match(/^请选择(.+)查看数据$/)?.[1]
   const emptyStatus = loading ? '读取中' : unselected ? `请先选择${unselected}` : unavailableReason?.includes('尚未发布') ? '大屏未发布' : unavailableReason?.includes('正在读取') ? '读取中' : status === 'DISABLED' ? '观测未启用' : dataUnavailable ? '读取暂不可用' : '暂无观测'
-  // 地块的空气、气象来自基地气象站，可能单独不可看
-  const blocked = (key: string) => loading || unavailableReason ? undefined : BLOCKED[(weatherStatus && (key === 'air' || key === 'climate') ? weatherStatus : status) ?? '']
+  // 地块的空气、气象来自基地气象站，可能单独不可看；声纳、图像、遥感不来自探头读数，不套用读数的状态
+  const blocked = (key: string) => loading || unavailableReason || ['sonar', 'image', 'remote'].includes(key) ? undefined : BLOCKED[(weatherStatus && (key === 'air' || key === 'climate') ? weatherStatus : status) ?? '']
   const counted = !unavailableReason && !(status && status in BLOCKED)
   return <div className="screen-capabilities">
     <p className="screen-capabilities-intro">{loading ? '正在核验本站感知状态，读取完成后按实际数据点亮。' : <>十类感知方向{counted || availableCount > 0 ? <> · 当前 <strong>{availableCount}</strong> 类有可展示数据</> : ''}。类别只说明当前数据覆盖，不代表对应设备已安装或通过标定。</>}</p>
