@@ -1,13 +1,14 @@
 """公司大屏的地块画面（第 5 期 Task 1，“数据约定 B”）：选中地块时的快照。
 
 在同一个大屏只读事务里读完：探头土壤四项（insurer_monitor.reading_rows，入口只靠 can_read_unit，
-只收真实设备的合格读数）、
+只收真实设备的合格读数），探头采集了氮磷钾时再加“参考值”三项、
 最近一次土壤化验（soil_nutrient_reads.latest，按大屏的资料可见范围）、同基地各地块化验一览、
 基地气象站七项（weather_observed.observed，不另过“看天气”权限：本事务已核对能读本基地单元）、
 这块地的预警加本基地进行中的天气预警（结构与塘口快照的预警项相同）。
 不读塘口的通道、历史、设备目录和增氧建议；地块没有曲线和历史。"""
 
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from huahai_iot_farm import (
@@ -28,6 +29,9 @@ from .screen_ponds import ALERT_FIELDS, _actor, _alert_page, _context
 BEIJING = ZoneInfo("Asia/Shanghai")
 # 样稿顺序：土壤温度、土壤湿度、电导率、pH
 READING_CODES = (41301, 41302, 41303, 41304)
+# 探头里的氮磷钾是“暂存值”（按电导率换算或人工写入，不是实测），只在本公司大屏显示，名称必须带“参考值”。
+# 探头采集了哪项才出哪项；保险侧、AI 报告、预警和分级都不用它们。
+REFERENCE_LABELS = {41307: "氮（参考值）", 41308: "磷（参考值）", 41309: "钾（参考值）"}
 FRESH = timedelta(minutes=30)
 STALE = timedelta(hours=6)
 BASE_FIELDS_LIMIT = 12
@@ -73,18 +77,23 @@ def _published(config, code, gateway_id, channel_id) -> bool:
 
 
 def _readings(tx, unit_id, now: datetime, allowed: bool, config) -> list[dict]:
-    """固定四项；同一指标有几路时取最新的一路。30 分钟内 AVAILABLE，6 小时内 STALE，更久或没有 NO_DATA。
+    """固定四项，探头采集了氮磷钾时后面再加参考值；同一指标有几路时取最新的一路。
+    30 分钟内 AVAILABLE，6 小时内 STALE，更久或没有 NO_DATA。
+    参考值为 0 表示电导率太低、探头没有输出，按 NO_DATA。
     不在大屏指标白名单里的项为 NOT_PUBLISHED（指标被排除，或这项的读数通道都不在白名单里）。"""
     metrics = alert_settings._metric_lookup()
     codes = set(config["metric_codes"])
     latest: dict[int, tuple[datetime, str]] = {}
     unpublished: set[int] = {code for code in READING_CODES if codes and code not in codes}
+    references: set[int] = set()
     if allowed:
         for row in insurer_monitor.reading_rows(tx, unit_id):
             code = row.get("metric_code")
             at = _moment(row.get("observed_at"))
-            if code not in READING_CODES or at is None:
+            if code not in READING_CODES and code not in REFERENCE_LABELS or at is None:
                 continue
+            if code in REFERENCE_LABELS:
+                references.add(code)
             gateway_id, _, channel_id = str(row.get("channel_key") or "").partition("~")
             if not _published(config, code, gateway_id, channel_id):
                 unpublished.add(code)
@@ -92,12 +101,12 @@ def _readings(tx, unit_id, now: datetime, allowed: bool, config) -> list[dict]:
             if code not in latest or at > latest[code][0]:
                 latest[code] = (at, row["value_text"])
     items = []
-    for code in READING_CODES:
+    for code in (*READING_CODES, *sorted(references)):
         meta = metrics.get(code, {})
         unit = (meta.get("unit") or "").strip()
         item = {
             "code": code,
-            "label": meta.get("name") or str(code),
+            "label": REFERENCE_LABELS.get(code) or meta.get("name") or str(code),
             "value_text": None,
             "unit": None if not unit or unit in NO_UNIT else unit,
             "observed_at": None,
@@ -106,7 +115,7 @@ def _readings(tx, unit_id, now: datetime, allowed: bool, config) -> list[dict]:
         if code in latest:
             at, text = latest[code]
             age = now - at
-            if age <= STALE:
+            if age <= STALE and not (code in REFERENCE_LABELS and Decimal(text) == 0):
                 item.update(
                     value_text=text,
                     observed_at=_beijing(at),

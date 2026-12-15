@@ -75,6 +75,23 @@ export function parseScreenFieldSnapshot(raw: unknown, catalog: ScreenPondCatalo
   }
 }
 
+// 气象七项的项名 → 指标编码（与后端 weather_observed.ITEMS 一致），感知能力页按编码归类
+const WEATHER_CODES: Record<string, number> = { air_temp: 41101, humidity: 41102, pressure: 41103, wind_speed: 41104, wind_dir: 41115, rain_24h: 41117, light: 41105 }
+/** 地块快照 → 感知能力页的观测：只取有数值的项（后端只给真实设备的合格读数），没有数据的不补。 */
+export function fieldSensing(field: ScreenFieldSnapshot) {
+  const shown = (item: { state: string; value_text: string | null }) => (item.state === 'AVAILABLE' || item.state === 'STALE') && !!item.value_text
+  const observation = (code: number, item: { label: string; value_text: string | null; unit: string | null; observed_at: string | null; incomplete?: boolean }) =>
+    ({ metric_code: code, metric_name: item.label, incomplete: item.incomplete, value_text: item.value_text, unit: item.unit, observed_at: item.observed_at, source_type: 'DEVICE', quality: 'GOOD' })
+  return {
+    observations: [
+      ...field.readings.filter(shown).map(item => observation(item.code, item)),
+      ...field.weather.items.filter(item => shown(item) && WEATHER_CODES[item.code]).map(item => observation(WEATHER_CODES[item.code], item)),
+    ],
+    // 没配气象站时就是没有数据，不说成“未加入大屏”（口径同 ScreenFieldView 的气象块）
+    module_status: { metrics: field.module_status.readings, weather: field.weather.error ? 'UNAVAILABLE' : field.weather.configured ? field.module_status.weather : 'OK' },
+  }
+}
+
 const SHORT: Record<number, string> = { 1: '丰富', 2: '较丰富', 3: '中等', 4: '偏低', 5: '缺乏', 6: '极缺' }
 /** 分级简称：按级别给；级别缺失时去掉 grade_label 的“三级”等前缀。 */
 export function gradeShort(item: Pick<NutrientItem, 'grade' | 'grade_label'>): string {

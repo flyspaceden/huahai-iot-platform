@@ -1,3 +1,4 @@
+import { probeReferenceName } from './probeReference'
 import Identifier from './Identifier'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { screenPondSeriesKey, type ScreenPondFrame } from './screenPondData'
@@ -53,7 +54,7 @@ export function buildReadings(observations:Row[],metrics:PlatformMetric[],channe
     const qualityValue=String(row.quality??row.quality_status)
     const buses = busesOf(row.gateway_id)
     const sensor = sensorIdentity({...row, ...channel},buses)
-    const metricName=channel?.name??metric?.name??String(row.metric_name??row.metric_code??'未命名指标')
+    const metricName=probeReferenceName(row.metric_code,row.source_type)??channel?.name??metric?.name??String(row.metric_name??row.metric_code??'未命名指标')
     return {row,key,group,point,timing,sensor,metricName,name:metricSourceName(metricName,{...row,...channel},buses),unit:['—','-'].includes(rawUnit)?'':rawUnit,attention:timing.uncertainTime||row.invalidated===true||!['GOOD','SUSPECT'].includes(qualityValue)}
   }).sort((a,b)=>a.point.localeCompare(b.point,'zh-CN')||a.group.localeCompare(b.group)||Number(a.row.metric_code)-Number(b.row.metric_code)||a.key.localeCompare(b.key))
 }

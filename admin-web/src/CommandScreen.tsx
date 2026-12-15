@@ -30,6 +30,7 @@ export const pondScreenEnabled = (account?: AuthenticatedUser) => adminApi.mode 
 import { useScreenPond } from './useScreenPond'
 import { ScreenPondAdvice,ScreenPondInspections,ScreenPondLegacyAlerts,ScreenPondLegacyReadings } from './ScreenPondLegacyRecords'
 import { isFieldUnit, pondName } from './screenPondSelection'
+import { fieldSensing } from './screenFieldData'
 import ScreenFieldView, { FieldAlertDetails } from './ScreenFieldView'
 import type { ScreenAlertWords } from './CommandScreenPanels'
 import type { PondAlertPage } from './pondAlertTypes'
@@ -114,7 +115,8 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
   const snapshot = data?.snapshot
   const status = snapshot?.module_status ?? {}
   const observations = snapshot?.observations ?? []
-  const sensing = capabilitySnapshot === undefined ? snapshot : capabilitySnapshot
+  // 选中地块时没有塘口快照，感知能力改用地块快照里的土壤读数和基地气象
+  const sensing = pond?.selectedField ? pond.field ? fieldSensing(pond.field) : null : capabilitySnapshot === undefined ? snapshot : capabilitySnapshot
   const screenScope = JSON.stringify([pond?.catalog?.viewer_id ?? '', pond?.catalog?.scope_fingerprint ?? '', selectedId, JSON.stringify(inheritedAccess), pond?.scope.epoch])
   const explanationScope = detailKey + ':' + screenScope
   const explanationId = detail === 'alerts' && alertExplanation?.context === explanationScope ? alertExplanation.id : ''
@@ -173,7 +175,7 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
       <FieldAlertDetails field={pond.field} others={fieldOthers} message={pond.snapshotError} othersMessage={fieldOthersMessage}/>
     </ScreenDetailDialog>}
     {detail && !(pond && pondEnabled && detail === 'alerts') && !(fieldMode && detail === 'alerts') && <ScreenDetailDialog key={detailKey + detail} title={detailTitles[detail]} contextLabel={(detail === 'inspections' || detail === 'water') && pond ? (fieldMode ? '当前地块：' + (fieldUnit ? pondName(fieldUnit) : '尚未选择') : '当前塘口：' + (pond.catalog?.items.find(item => item.unit_id === pond.selected)?.name || '尚未选择')) : undefined} onClose={() => setDetailState(null)} knowledge={detail === 'knowledge'}>
-      {detail === 'capabilities' && <ScreenCapabilities compact key={selectedId} observations={sensing?.observations ?? []} metrics={data?.metrics} status={sensing?.module_status?.metrics} unavailableReason={sensing ? undefined : unavailable || undefined} loading={capabilityPending} refreshError={capabilityError} remote={remote} remoteJob={remoteJob} remoteStatus={remoteCatalog.status} onOpenRemote={openRemote}/>}
+      {detail === 'capabilities' && <ScreenCapabilities compact key={selectedId} observations={sensing?.observations ?? []} metrics={data?.metrics} status={sensing?.module_status?.metrics} weatherStatus={pond?.selectedField ? sensing?.module_status?.weather : undefined} unavailableReason={sensing ? undefined : unavailable || undefined} loading={capabilityPending} refreshError={capabilityError} remote={remote} remoteJob={remoteJob} remoteStatus={remoteCatalog.status} onOpenRemote={openRemote}/>}
       {detail === 'knowledge' && <><div className="command-detail-tabs" role="group" aria-label="知识库分类"><button aria-pressed={knowledgeTab === 'pathogens'} onClick={() => setKnowledgeTab('pathogens')}>病虫害</button><button aria-pressed={knowledgeTab === 'feed'} onClick={() => setKnowledgeTab('feed')}>水产饲料营养</button></div>{knowledgeTab === 'pathogens' ? <KnowledgeWorkspace stationId={selected?.station_id} stationType={selected?.station_type} stationName={selected?.station_name ?? '未选择基地'} assessment={water?.knowledge_assessment} error={waterMonitor.error} deviceSource={knowledgeDevice} onRefresh={waterMonitor.refresh}/> : <FeedKnowledgeWorkspace stationName={selected?.station_name ?? '未选择基地'}/>}</>}
       {detail === 'advice' && <><div className="command-detail-tabs" role="group" aria-label="建议分类"><button aria-pressed={adviceTab === 'aeration'} onClick={() => setAdviceTab('aeration')}>增氧建议</button><button aria-pressed={adviceTab === 'feeding'} onClick={() => setAdviceTab('feeding')}>投喂建议</button></div>{adviceTab === 'aeration' ? !preview && selected && !pond?.snapshotError && validAerationAdvice(pond ? currentPondAdvice?.value : water?.aeration_advice, selected.station_id) ? <AerationAdviceCard value={pond ? currentPondAdvice?.value : water?.aeration_advice} stationId={selected.station_id} now={now} readError={Boolean(pond ? currentPondAdvice?.error : waterMonitor.error)}/> : <p className="command-empty">{(pond ? currentPondAdvice?.error : waterMonitor.error) ? '增氧数据读取失败，请稍后重试。' : pond ? !currentPondAdvice ? '正在读取增氧建议…' : '本塘暂无匹配的增氧方案。' : '当前基地暂无有效增氧预测。'}</p> : <div className="command-feeding"><h3>投喂建议</h3><p>当前暂无本塘的投喂推荐量。</p>{pond && <ScreenPondAdvice rows={pond.snapshot?.advice??[]} status={pond.snapshot?.module_status.advice}/>}</div>}</>}
       {detail === 'alerts' && pond && <p className="command-empty">{moduleMessage('alerts', '无权查看该塘预警')}</p>}
@@ -203,5 +205,5 @@ function PondCommandScreen(props: Parameters<typeof CommandScreenContent>[0]) {
  const stations=props.stations.map(item=>mapped&&item.station_id===mapped.station_id?mapped:item)
  const snapshot=pond.snapshot
  const data:CommandData|null=catalog&&snapshot?{slug:String(catalog.screen.slug??catalog.station_id),boot:{revision:{revision_id:catalog.revision_id,config:catalog.config}},snapshot:{...snapshot,alerts:snapshot.alerts.map(item=>({...item})),inspections:snapshot.inspections.map(item=>({...item})),advice:snapshot.advice.map(item=>({...item}))},metrics:snapshot.metrics,channels:snapshot.channels}:null
- return <CommandScreenContent {...props} stations={stations} title={props.scope==='base' ? catalog?.config.title || mapped?.station_name || props.title : props.title} config={catalog?.config} data={data} unavailable={screenEnabled?pond.message:props.unavailable} capabilitySnapshot={data?.snapshot ?? null} capabilityPending={!snapshot&&Boolean(pond.selected)&&!pond.snapshotError&&!pond.selectedField} capabilityError={false} pond={screenEnabled?pond:undefined}/>
+ return <CommandScreenContent {...props} stations={stations} title={props.scope==='base' ? catalog?.config.title || mapped?.station_name || props.title : props.title} config={catalog?.config} data={data} unavailable={screenEnabled?pond.message:props.unavailable} capabilitySnapshot={data?.snapshot ?? null} capabilityPending={!snapshot&&Boolean(pond.selected)&&!pond.snapshotError&&!pond.field} capabilityError={false} pond={screenEnabled?pond:undefined}/>
 }

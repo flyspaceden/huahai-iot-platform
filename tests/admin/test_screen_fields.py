@@ -22,7 +22,6 @@ def test_readings_fixed_order_and_freshness(monkeypatch):
         {"metric_code": 41301, "value_text": "21.0", "observed_at": ago(minutes=50)},
         {"metric_code": 41302, "value_text": "31.5", "observed_at": (NOW - timedelta(hours=2)).isoformat()},
         {"metric_code": 41303, "value_text": "0.4", "observed_at": (NOW - timedelta(hours=7)).isoformat()},
-        {"metric_code": 41307, "value_text": "88", "observed_at": NOW.isoformat()},  # 探头换算的氮不出
     ]
     monkeypatch.setattr(f.insurer_monitor, "reading_rows", lambda tx, unit: rows)
     got = f._readings(object(), "u", NOW, True, CONFIG)
@@ -37,6 +36,31 @@ def test_readings_fixed_order_and_freshness(monkeypatch):
 
     monkeypatch.setattr(f.insurer_monitor, "reading_rows", refuse)
     assert all(r["state"] == "NO_DATA" for r in f._readings(object(), "u", NOW, False, CONFIG))
+
+
+def test_probe_npk_shown_only_as_reference(monkeypatch):
+    rows = [
+        {"metric_code": 41301, "value_text": "22.4", "observed_at": ago(minutes=1), "channel_key": "g~c1"},
+        {"metric_code": 41309, "value_text": "25", "observed_at": ago(hours=2), "channel_key": "g~c7"},
+        {"metric_code": 41307, "value_text": "6", "observed_at": ago(minutes=1), "channel_key": "g~c5"},
+        {"metric_code": 41308, "value_text": "0", "observed_at": ago(minutes=1), "channel_key": "g~c6"},
+    ]
+    monkeypatch.setattr(f.insurer_monitor, "reading_rows", lambda tx, unit: rows)
+    got = f._readings(object(), "u", NOW, True, CONFIG)
+    assert [(r["code"], r["label"], r["value_text"], r["unit"], r["state"]) for r in got[4:]] == [
+        (41307, "氮（参考值）", "6", "mg/kg", "AVAILABLE"),
+        (41308, "磷（参考值）", None, "mg/kg", "NO_DATA"),  # 0 = 电导率太低、探头没有输出
+        (41309, "钾（参考值）", "25", "mg/kg", "STALE"),
+    ]
+    # 土壤四项本身为 0 时照常显示 0；探头没采集氮磷钾的地块仍只有四项
+    humidity = {"metric_code": 41302, "value_text": "0", "observed_at": ago(minutes=1), "channel_key": "g~c2"}
+    monkeypatch.setattr(f.insurer_monitor, "reading_rows", lambda tx, unit: [humidity])
+    got = f._readings(object(), "u", NOW, True, CONFIG)
+    assert len(got) == 4 and got[1]["value_text"] == "0" and got[1]["state"] == "AVAILABLE"
+    # 大屏指标白名单没选它：标 NOT_PUBLISHED，不给数值
+    monkeypatch.setattr(f.insurer_monitor, "reading_rows", lambda tx, unit: rows)
+    got = f._readings(object(), "u", NOW, True, WATER_ONLY)
+    assert [(r["state"], r["value_text"]) for r in got[4:]] == [("NOT_PUBLISHED", None)] * 3
 
 
 def test_alerts_merge_field_and_base_weather(monkeypatch):
