@@ -70,7 +70,7 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
   onBoxReady?: (ready: BoxReady) => void
 }) {
   const flow = useGatewayOnboarding({ station: base, roles: user.roles, accountId: user.userId, onReady: () => pond.refresh() })
-  const { session, sessions, probe, busy, loading, error, readError, bundleError, recovery, storageWarning, model, wifi, wifiError, changeWifi, bundles, bundleId, setBundleId,
+  const { session, sessions, probe, busy, action, loading, error, readError, bundleError, recovery, storageWarning, model, wifi, wifiError, changeWifi, bundles, bundleId, setBundleId,
     confirmed, setConfirmed, progress, canOperate, enabled, serialSupported, portMissing } = flow
   // 登记字段用 hook 的状态：上次创建结果待确认时，已从恢复记录预填并锁定（与技术接入页面一致），确认时发出与原请求相同的内容
   const { name, setName, position, setPosition, sn, setSn } = flow
@@ -87,7 +87,7 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
       : ['WAITING_DEVICE', 'READY'].includes(phase) ? 'done'
         : onboardingFinal.has(phase) || phase === 'CANCEL_PENDING' ? 'ended'
           : probe ? (confirmStep ? 'confirm' : 'detect')
-            : busy && ['PROVISIONING', 'INSTALL_READY', 'INSTALLING'].includes(phase) ? 'confirm' : 'connect'
+            : action === 'install' && ['PROVISIONING', 'INSTALL_READY', 'INSTALLING'].includes(phase) ? 'confirm' : 'connect'
   const step: InstallStep = view === 'connect' || view === 'ended' ? 2 : view === 'detect' ? 3 : view === 'confirm' ? 4 : 5
   useEffect(() => { onStep(step) }, [step, onStep])
 
@@ -165,7 +165,7 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
           {['PROVISIONING', 'INSTALL_READY', 'INSTALLING'].includes(phase) && <p className="install-muted" role="status">这台盒子的安装还没做完，重新连接后可以接着装。</p>}
           {progress && <p className="install-muted" role="status">{progress}</p>}
           <div className="install-actions">
-            <Button variant="primary" loading={busy} disabled={!serialSupported || !canOperate} onClick={flow.connect}>连接盒子</Button>
+            <Button variant="primary" loading={busy} disabled={!serialSupported || !canOperate} onClick={flow.connect}>{action === 'connect' ? '正在连接…' : '连接盒子'}</Button>
             <Button variant="text" disabled={busy || !canOperate} onClick={flow.cancel}>取消本次安装</Button>
           </div>
           {portMissing && serialSupported && <SerialPortTroubleshoot onRetry={flow.connect} disabled={busy || !canOperate} />}

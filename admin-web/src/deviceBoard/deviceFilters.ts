@@ -1,7 +1,7 @@
 // 设备中心的筛选与分组：纯函数，不碰界面。
 // 默认排列：探头归到所在盒子下（每个盒子一张卡），卡片按塘口分组；不在塘里的盒子归到所属基地的“未安装”组，没有基地的归“未分配基地”。
 // 同组、同卡沿用后端的排序（有问题的在前）。
-import { deviceTitle, type DataStatus, type Device } from './api'
+import { boardStatus, deviceTitle, type DataStatus, type Device } from './api'
 
 export type KindFilter = '' | 'GATEWAY' | 'SENSOR'
 /** 状态卡筛选：五种数据状态之一，或“待修”（有未完成维修单）。 */
@@ -86,7 +86,7 @@ export function inScope(card: DeviceCard, f: Pick<DeviceFilters, 'station' | 'un
 }
 
 /** “只看有问题的设备”（原有口径）。 */
-export const isProblem = (d: Device) => (d.installed && d.data_status !== 'NORMAL') || d.open_orders > 0 || Boolean(d.config_pending)
+export const isProblem = (d: Device) => (d.installed && boardStatus(d) !== 'NORMAL') || d.open_orders > 0 || Boolean(d.config_pending)
 
 const squash = (s: string) => s.toLowerCase().replace(/\s+/g, '')
 /** 搜索按名称、型号、地址模糊匹配（名称里已含型号与“地址N”）；空格分开的几个词都要命中。 */
@@ -100,7 +100,7 @@ function searchHit(d: Device, tokens: string[]) {
 function statusHit(d: Device, status: StatusFilter) {
   if (!status) return true
   if (d.scrapped) return false // 已报废不计入状态数字，状态筛选也不列
-  return status === 'ORDERS' ? d.open_orders > 0 : d.data_status === status
+  return status === 'ORDERS' ? d.open_orders > 0 : boardStatus(d) === status
 }
 
 /**
@@ -139,7 +139,7 @@ export function countStatus(cards: ReadonlyArray<DeviceCard>): StatusCounts {
   for (const card of cards) {
     for (const d of card.box ? [card.box, ...card.probes] : card.probes) {
       if (d.scrapped) continue
-      counts[d.data_status] += 1
+      counts[boardStatus(d)] += 1
       counts.open_orders += d.open_orders
     }
   }

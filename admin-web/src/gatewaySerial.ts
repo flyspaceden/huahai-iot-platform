@@ -8,6 +8,11 @@ type SerialPort = { open(options: { baudRate: number }): Promise<void>; close():
 type SerialApi = { requestPort(): Promise<SerialPort> }
 // 盒子的串口接收缓冲小，长命令要分段发
 const CHUNK_BYTES = 128, CHUNK_PAUSE_MS = 10
+// 连接时总共等多久、隔多久再发一次；应答后串口要安静这么久才算回完（最多等 REPL_SETTLE_MS）
+const REPL_WAIT_MS = 15000, REPL_RESEND_MS = 1000, REPL_QUIET_MS = 300, REPL_SETTLE_MS = 2000
+const REPL_PROMPT = 'raw REPL; CTRL-B to exit'
+const LOST = '设备响应超时或连接中断，请重新选择盒子后继续。'
+const NO_REPLY = '盒子没有应答，请把盒子的电源和 USB 线都拔掉，等 10 秒再接上，然后重新连接。'
 const q = (s: string) => JSON.stringify(s)
 const decode = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 const sha256 = async (b: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b as BufferSource))).map(x => x.toString(16).padStart(2, '0')).join('')
@@ -132,6 +137,8 @@ export class GatewaySerial {
   /** 串口意外断开（拔线、断电）时通知页面；主动关闭不触发。 */
   onLost: (() => void) | null = null
   private constructor(private port: SerialPort) {}
+  /** 串口开着、没断也没关。 */
+  get connected() { return this.opened && !this.closed && !this.failure }
   static supported() { return window.isSecureContext && 'serial' in navigator }
   static async choosePort() {
     const api = (navigator as Navigator & { serial?: SerialApi }).serial
@@ -161,12 +168,33 @@ export class GatewaySerial {
       void this.receive()
       assertCurrent()
       this.replStarted = true
-      await this.send('\r\x03\x03\x01')
-      await this.until('raw REPL; CTRL-B to exit', 5000)
-      await this.until('>', 5000)
+      await this.enterRepl()
       assertCurrent()
       return this
     } catch (e) { await this.close(); throw e }
+  }
+  /** 盒子可能还在启动：没等到提示就隔一会儿再发一次。 */
+  private async enterRepl() {
+    const end = performance.now() + REPL_WAIT_MS
+    const pause = async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      if (this.closed || this.failure) throw new Error(LOST)
+    }
+    const answered = () => { const i = this.buffer.indexOf(REPL_PROMPT); return i >= 0 && this.buffer.includes('>', i) }
+    while (!answered()) {
+      if (performance.now() >= end) throw new Error(NO_REPLY)
+      await this.send('\r\x03\x03\x01')
+      const resend = Math.min(performance.now() + REPL_RESEND_MS, end)
+      while (!answered() && performance.now() < resend) await pause()
+    }
+    // 发过几次就可能回来几份提示：等串口安静下来一起清掉，不留给后面的命令
+    const settleEnd = performance.now() + REPL_SETTLE_MS
+    let size = this.buffer.length, quietFrom = performance.now()
+    while (performance.now() - quietFrom < REPL_QUIET_MS && performance.now() < settleEnd) {
+      await pause()
+      if (this.buffer.length !== size) { size = this.buffer.length; quietFrom = performance.now() }
+    }
+    this.buffer = ''
   }
   private async receive() {
     try {
@@ -196,7 +224,7 @@ export class GatewaySerial {
       if (i >= 0) { const result = this.buffer.slice(0, i); this.buffer = this.buffer.slice(i + marker.length); return result }
       await new Promise(resolve => setTimeout(resolve, 20))
     }
-    throw new Error('设备响应超时或连接中断，请重新选择盒子后继续。')
+    throw new Error(LOST)
   }
   private async run(code: string, timeout: number) {
     if (this.commands) throw new Error('串口正在执行上一项操作。')

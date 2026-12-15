@@ -3,6 +3,7 @@ import { canSyncConfig, deviceName, deviceTitle, isUncertain } from './api'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient, FarmRequestError } from '../api/farm'
 import DeviceBoardWorkspace from './DeviceBoardWorkspace'
+import { shortTime } from '../pondBoard/time'
 import type { ReactElement } from 'react'
 import { PermissionContext } from '../PermissionContext'
 import type { AuthenticatedUser } from '../types'
@@ -212,6 +213,31 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     fireEvent.click(within(probeRow).getByRole('button', { name: /^查看为什么没数据：/ }))
     expect(await screen.findByText('预设：check·s1·u1·g1')).toBeInTheDocument()
     expect(screen.getByText('看这只探头：rs485-1·地址2·溶氧探头')).toBeInTheDocument()
+  })
+
+  it('没有探头也没有过读数的盒子：分清“还没装好”和“已上线，待加探头”，状态卡按行上的状态归类', async () => {
+    const bare = (id: string, over: Record<string, unknown>) => device({ device_id: 'id-' + id, gateway_id: 'id-' + id, name: id, last_data_at: null, data_status: 'NO_DATA', data_status_label: '从未收到数据', can_retire: true, ...over })
+    mountBoard([
+      bare('空记录', { board_status: 'NOT_INSTALLED', link_state: 'NOT_SET_UP', link_state_label: '还没装好', last_contact_at: null }),
+      bare('新盒', { board_status: 'NORMAL', link_state: 'ONLINE', link_state_label: '已上线，待加探头', last_contact_at: '2026-11-18T03:00:00Z' }),
+      bare('断联', { board_status: 'DELAYED', link_state: 'CONTACT_LOST', link_state_label: '联系中断', last_contact_at: '2026-11-18T03:00:00Z' }),
+      bare('老盒', {}), // 旧后端：没有新字段
+    ])
+    const row = async (name: string) => screen.findByRole('group', { name: `盒子 · ${name}` })
+    const draft = await row('空记录'), online = await row('新盒'), lost = await row('断联'), old = await row('老盒')
+    expect(within(draft).getByText('还没装好').closest('[data-tone]')).toHaveAttribute('data-tone', 'warn')
+    expect(draft).not.toHaveTextContent(/还没有探头|从未收到数据/)
+    expect(within(draft).getAllByRole('button').map(b => b.textContent)).toEqual(['报修', '换塘', '更多'])
+    expect(within(online).getByText('已上线，待加探头').closest('[data-tone]')).toHaveAttribute('data-tone', 'ok')
+    expect(online).toHaveTextContent(`最近联系 ${shortTime('2026-11-18T03:00:00Z')}`)
+    expect(within(online).getByRole('button', { name: /^加探头：/ })).toBeInTheDocument()
+    expect(lost).toHaveTextContent('联系中断')
+    expect(lost).toHaveTextContent('最近联系')
+    expect(old).toHaveTextContent('还没有探头')
+    expect(old).toHaveTextContent('从未收到数据')
+    for (const name of ['离线 0', '从未收到数据 1', '数据延迟 1', '正常 1', '未安装 1']) expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '从未收到数据 1' }))
+    expect(within(screen.getByRole('list', { name: '设备列表' })).getAllByRole('group').map(g => g.getAttribute('aria-label'))).toEqual(['盒子 · 老盒'])
   })
 
   it('探头换塘：只列同一基地的其他塘和目标塘里的盒子，单总线自动选，提交 TRANSFER 后更新两个盒子的采集配置', async () => {

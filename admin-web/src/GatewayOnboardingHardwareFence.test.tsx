@@ -146,3 +146,17 @@ it('填了密码后拔掉 USB 或取消：回到连接这一步，密码不保�
   fill(wifi);fireEvent.click(screen.getByRole('button',{name:'取消本次接入'}))
   await waitFor(()=>expect(screen.queryByLabelText(/^WiFi 密码/)).not.toBeInTheDocument())
 })
+it('准备身份的请求没收到回应：不关串口、不让盒子重启，WiFi 还在，再点一次就装完',async()=>{
+  const {box,body}=await page('ED2');await choose('bundle-ed2');fill(wifi)
+  const answer=api.mutate.getMockImplementation()!
+  api.mutate.mockImplementationOnce(async(path:string)=>{await answer(path);throw {reasonCode:'ADMIN_NETWORK_UNAVAILABLE'}})
+  fireEvent.click(screen.getByRole('button',{name:'安装并接入'}))
+  expect(await screen.findByRole('alert')).toHaveTextContent('请检查网络后重试')
+  expect(box.port.close).not.toHaveBeenCalled();expect(Object.keys((await box.snapshot()).files)).toEqual(['boot.py'])
+  expect(screen.getByLabelText(/^WiFi 名称/)).toHaveValue(wifi.ssid);expect(screen.getByLabelText(/^WiFi 密码/)).toHaveValue(wifi.password)
+  await waitFor(()=>expect(screen.getByRole('button',{name:'安装并接入'})).toBeEnabled())
+  fireEvent.click(screen.getByRole('button',{name:'安装并接入'}))
+  await waitFor(()=>expect(body('installation-report')).toMatchObject({success:true}),{timeout:20000})
+  expect(box.port.open).toHaveBeenCalledOnce()
+  expect(await deviceConfig(box)).toContain('WIFI_SSID = '+JSON.stringify(wifi.ssid))
+},30000)

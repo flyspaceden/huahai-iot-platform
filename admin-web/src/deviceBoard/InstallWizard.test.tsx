@@ -321,3 +321,17 @@ it('ED2：确认这一步填 WiFi，密码默认遮住、可以点开看；不�
   fireEvent.click(await screen.findByRole('button', { name: '下一步：确认绑定' }))
   expect(screen.queryByLabelText(/^WiFi/)).not.toBeInTheDocument()
 })
+
+it('没装完的盒子重新连接：连接时留在第 2 步；真正在安装时留在第 4 步，能停止', async () => {
+  for (const phase of ['PROVISIONING', 'INSTALL_READY', 'INSTALLING']) {
+    cleanupAndRender({ session: session(phase), busy: true, action: 'connect' })
+    await pickPondAgain()
+    expect(stepOf()).toContain('连接盒子')
+    expect(screen.getByRole('button', { name: '正在连接…' })).toBeDisabled()
+    cleanupAndRender({ session: session(phase), busy: true, action: 'install', progress: '正在安装程序 1/5' })
+    await pickPondAgain()
+    expect(stepOf()).toContain('确认绑定')
+    expect(screen.getByText('正在安装程序 1/5')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '停止安装' })).toBeEnabled()
+  }
+})
