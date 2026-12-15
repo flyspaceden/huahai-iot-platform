@@ -30,6 +30,7 @@ export const pondScreenEnabled = (account?: AuthenticatedUser) => adminApi.mode 
 import { useScreenPond } from './useScreenPond'
 import { ScreenPondAdvice,ScreenPondInspections,ScreenPondLegacyAlerts,ScreenPondLegacyReadings } from './ScreenPondLegacyRecords'
 import { isFieldUnit, pondName } from './screenPondSelection'
+import { fieldSensing } from './screenFieldData'
 import ScreenFieldView, { FieldAlertDetails } from './ScreenFieldView'
 import type { ScreenAlertWords } from './CommandScreenPanels'
 import type { PondAlertPage } from './pondAlertTypes'
@@ -114,7 +115,8 @@ function CommandScreenContent({ scope, title, stations, selectedId, onSelect, da
   const snapshot = data?.snapshot
   const status = snapshot?.module_status ?? {}
   const observations = snapshot?.observations ?? []
-  const sensing = capabilitySnapshot === undefined ? snapshot : capabilitySnapshot
+  // 选中地块时没有塘口快照，感知能力改用地块快照里的土壤读数和基地气象
+  const sensing = pond?.selectedField ? pond.field ? fieldSensing(pond.field) : null : capabilitySnapshot === undefined ? snapshot : capabilitySnapshot
   const screenScope = JSON.stringify([pond?.catalog?.viewer_id ?? '', pond?.catalog?.scope_fingerprint ?? '', selectedId, JSON.stringify(inheritedAccess), pond?.scope.epoch])
   const explanationScope = detailKey + ':' + screenScope
   const explanationId = detail === 'alerts' && alertExplanation?.context === explanationScope ? alertExplanation.id : ''
@@ -203,5 +205,5 @@ function PondCommandScreen(props: Parameters<typeof CommandScreenContent>[0]) {
  const stations=props.stations.map(item=>mapped&&item.station_id===mapped.station_id?mapped:item)
  const snapshot=pond.snapshot
  const data:CommandData|null=catalog&&snapshot?{slug:String(catalog.screen.slug??catalog.station_id),boot:{revision:{revision_id:catalog.revision_id,config:catalog.config}},snapshot:{...snapshot,alerts:snapshot.alerts.map(item=>({...item})),inspections:snapshot.inspections.map(item=>({...item})),advice:snapshot.advice.map(item=>({...item}))},metrics:snapshot.metrics,channels:snapshot.channels}:null
- return <CommandScreenContent {...props} stations={stations} title={props.scope==='base' ? catalog?.config.title || mapped?.station_name || props.title : props.title} config={catalog?.config} data={data} unavailable={screenEnabled?pond.message:props.unavailable} capabilitySnapshot={data?.snapshot ?? null} capabilityPending={!snapshot&&Boolean(pond.selected)&&!pond.snapshotError&&!pond.selectedField} capabilityError={false} pond={screenEnabled?pond:undefined}/>
+ return <CommandScreenContent {...props} stations={stations} title={props.scope==='base' ? catalog?.config.title || mapped?.station_name || props.title : props.title} config={catalog?.config} data={data} unavailable={screenEnabled?pond.message:props.unavailable} capabilitySnapshot={data?.snapshot ?? null} capabilityPending={!snapshot&&Boolean(pond.selected)&&!pond.snapshotError&&!pond.field} capabilityError={false} pond={screenEnabled?pond:undefined}/>
 }
