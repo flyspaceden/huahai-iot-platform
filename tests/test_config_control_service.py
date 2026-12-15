@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from huahai_iot import config_control_service
 from huahai_iot.config_control_service import ControlHandler, FileControlKeyVault, create_download_app
 from huahai_iot.config_dispatch import TrustedCompiledTarget
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
@@ -204,3 +205,49 @@ def test_invalid_credential_proof_node_rejects_without_database_or_runner_failur
         )
     )
     assert "Invalid control frame rejected" in caplog.text
+
+
+def _reported(handler):
+    handler.process(
+        SimpleNamespace(
+            topic="huahai/control/v1/devices/node-1/reported", qos=1, retain=False, payload=b"{}"
+        )
+    )
+
+
+def test_reports_are_counted_by_outcome_and_flushed_before_a_database_failure_stops_the_service(caplog):
+    outcomes = [
+        SimpleNamespace(accepted=True, duplicate=False),
+        SimpleNamespace(accepted=True, duplicate=True),
+        MetadataRepositoryError(409, "REPORT_SEQUENCE_REPLAY", "x"),
+        MetadataRepositoryError(503, "DB", "private db detail"),
+    ]
+
+    def handle(*_):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    handler = ControlHandler(SimpleNamespace(), None, SimpleNamespace(handle_reported=handle))
+    assert handler.cooling("huahai/control/v1/devices/node-1/reported") is False
+    for _ in range(3):
+        _reported(handler)
+    with pytest.raises(MetadataRepositoryError):
+        _reported(handler)
+    line = next(r.getMessage() for r in caplog.records if "运行报告链路分钟计数" in r.getMessage())
+    counts = {key: value for key, value in json.loads(line.split(" ", 1)[1]).items() if value}
+    assert counts == {
+        "RECEIVED": 1, "ACCEPTED": 1, "DUPLICATE": 1, "SEQUENCE_REJECTED": 1, "RPC_UNAVAILABLE": 1
+    }
+    assert "private" not in caplog.text
+
+
+def test_invalid_local_settings_exit_78_so_systemd_does_not_restart_in_a_loop(monkeypatch):
+    def broken():
+        raise FileNotFoundError("password file")
+
+    monkeypatch.setattr(config_control_service, "_main", broken)
+    with pytest.raises(SystemExit) as stopped:
+        config_control_service.main()
+    assert stopped.value.code == 78

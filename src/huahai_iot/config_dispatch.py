@@ -781,11 +781,12 @@ class ConfigDispatchService:
                 )
                 if not isinstance(grant, DownloadGrant):
                     raise ConfigDispatchError("INVALID_DOWNLOAD_GRANT")
-                self.repository.store_download_grant(offer.offer_id, grant.token_hash, grant.expires_at)
             except ConfigDispatchError:
                 raise
             except Exception as error:
                 raise ConfigDispatchError("DOWNLOAD_GRANT_UNAVAILABLE") from error
+            # 临时持久化故障保持原错误类型，由同一offer安全重投。
+            self.repository.store_download_grant(offer.offer_id, grant.token_hash, grant.expires_at)
 
         published_payload = _manifest_with_grant(offer.manifest, grant)
         try:
