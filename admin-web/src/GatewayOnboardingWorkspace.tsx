@@ -28,7 +28,11 @@ type Bundle = BoxModel & { bundle_id: string; version: string }
 export const onboardingLabels: Record<string, string> = { DRAFT: '等待连接盒子', DETECTED: '设备检测通过', PROVISIONING: '正在准备设备身份', INSTALL_READY: '可以开始安装', INSTALLING: '安装尚待确认', WAITING_DEVICE: '等待盒子上线', READY: '网关已就绪', CANCEL_PENDING: '正在取消接入', CANCELLED: '已取消', EXPIRED: '接入会话已过期' }
 export const onboardingFinal = new Set(['READY', 'CANCELLED', 'EXPIRED'])
 const labels = onboardingLabels, final = onboardingFinal
-const onboardingErrors: Record<string, string> = { GATEWAY_CREATE_STORAGE_UNAVAILABLE: '恢复记录暂不能保存，本次未提交。请保持页面并重试。', GATEWAY_CREATE_PENDING: '上次创建结果待确认，请继续原请求。', ONBOARDING_NOT_CONFIGURED: '网关自助接入服务尚未配置。', ONBOARDING_DELIVERY_DISABLED: '安装服务尚未配置。', ONBOARDING_EXISTING_GATEWAY: '这台网关已有接入身份，请使用维护流程。', ONBOARDING_HARDWARE_ALREADY_BOUND: '盒子已有绑定，请核对目标设备。', VERSION_CONFLICT: '接入进度已变化，正在刷新，请核对后继续。', ONBOARDING_SESSION_CLOSED: '会话已完成、取消或过期，请刷新查看。' }
+const onboardingErrors: Record<string, string> = { GATEWAY_CREATE_STORAGE_UNAVAILABLE: '恢复记录暂不能保存，本次未提交。请保持页面并重试。', GATEWAY_CREATE_PENDING: '上次创建结果待确认，请继续原请求。', ONBOARDING_NOT_CONFIGURED: '网关自助接入服务尚未配置。', ONBOARDING_DELIVERY_DISABLED: '安装服务尚未配置。', ONBOARDING_DELIVERY_EXPIRED: '安装包已过期，请再点一次安装。', ONBOARDING_EXISTING_GATEWAY: '这台网关已有接入身份，请使用维护流程。', ONBOARDING_HARDWARE_ALREADY_BOUND: '盒子已有绑定，请核对目标设备。', VERSION_CONFLICT: '接入进度已变化，正在刷新，请核对后继续。', ONBOARDING_SESSION_CLOSED: '会话已完成、取消或过期，请刷新查看。' }
+// 这几种是服务端明确没给安装包，旧 token 再发也不会成功；其余结果未知，旧 token 要留着重放
+const deliveryRefused = new Set(['ONBOARDING_DELIVERY_EXPIRED', 'VERSION_CONFLICT', 'ONBOARDING_PHASE_INVALID'])
+const codeOf = (e: unknown) => e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
+const SERIAL_LOST = '盒子连接已中断，请重新连接盒子。'
 const reason = (e: unknown, fallback = '操作结果尚未确认，请保留接入档案并使用原步骤重试。') => {
   const code = e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
   if (code.startsWith('AUTH_SESSION_')) { window.dispatchEvent(new Event('huahai-admin-session-ended')); return '登录已失效，请重新登录后继续。' }
@@ -74,6 +78,13 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   useEffect(() => { if (!probe || closedPhase) { setWifi(NO_WIFI); setWifiError('') } }, [probe, closedPhase])
   const driver = useRef<GatewaySerial | null>(null), alive = useRef(true), running = useRef(false)
   const keys = useRef(new Map<string, string>()), delivery = useRef<{ session: string; token: string; version: number } | null>(null)
+  // 会话已结束或正在取消、又没有操作在跑：不再占着串口（操作进行中由它自己收尾）
+  useEffect(() => {
+    if (!closedPhase || busy || running.current) return
+    const serial = driver.current
+    if (serial) { driver.current = null; void serial.close(); setProgress('') }
+    setProbe(null); setConfirmed(false)
+  }, [closedPhase, busy])
   const permission = usePermissionCheck()
   const legacyWrite=roles.some(r=>['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r))
   const canCreate=permission('/gateway-onboardings','POST',legacyWrite),canRead=permission('/gateway-onboardings','GET',true),canMaintain=permission('/gateways/object','PATCH',legacyWrite)
@@ -230,7 +241,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
           if (!alive.current || driver.current !== serial) return
           setWifi(NO_WIFI)
           if (running.current) return
-          driver.current = null; void serial.close(); setProbe(null); setConfirmed(false); setProgress(''); setError('盒子连接已中断，请重新连接盒子。')
+          driver.current = null; void serial.close(); setProbe(null); setConfirmed(false); setProgress(''); setError(SERIAL_LOST)
         }
       } finally {
         // 未完成激活或已失效的选择不保留任何端口；已连接端口留给后续安装步骤。
@@ -252,6 +263,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         || state.current?.id !== starting.id || state.current.gateway_id !== starting.gateway_id
         || ['CANCEL_PENDING','CANCELLED','EXPIRED'].includes(state.current.phase)) throw new Error('现场操作已停止或接入范围已变化，请核对原会话后继续。')
     }
+    const assertPlugged = () => { if (!serial.connected) throw new Error(SERIAL_LOST) }
     const accept = (next: Session) => {
       assertCurrent()
       if (!validSession(next) || next.id !== starting.id || next.gateway_id !== starting.gateway_id
@@ -264,7 +276,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       accept(next); return next
     }
     try {
-      assertCurrent()
+      assertCurrent(); assertPlugged()
       if (current.phase === 'DETECTED' && !bundlesFor(model, bundles).some(b => b.bundle_id === bundleId)) return
       if (needsWifi) {
         setWifiError(''); setProgress('盒子正在试连 WiFi，最多半分钟。')
@@ -286,10 +298,11 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         assertCurrent()
         if (current.phase !== 'INSTALL_READY') { setProgress('身份仍在准备，自动安装尚未开始。保留本次会话，状态就绪后继续即可。');keepConnection=serial.connected;return }
       }
-      assertCurrent()
+      assertCurrent(); assertPlugged()
       if (!delivery.current || delivery.current.session !== starting.id) delivery.current = {session:starting.id,token:token(),version:current.version}
       const attempt = delivery.current
       const payload = await request<{session:Session;installation:Installation}>(`/gateway-onboardings/${starting.id}/delivery`, {expected_version:attempt.version,delivery_token:attempt.token}, attempt.version, assertCurrent)
+        .catch(error => { if (deliveryRefused.has(codeOf(error))) delivery.current = null; throw error })
       accept(payload.session)
       // 仅确认交付回执后释放本次token；未知结果重试保持原版本、内容和key。
       delivery.current = null
@@ -300,8 +313,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       await changeInstall('installation-report', {success:true})
     } catch (error) {
       if (keepConnection) {
-        const closed = !!error && typeof error === 'object' && 'reasonCode' in error && error.reasonCode === 'ONBOARDING_SESSION_CLOSED'
-        try { assertCurrent(); keepConnection = serial.connected && !closed } catch { keepConnection = false }
+        try { assertCurrent(); keepConnection = serial.connected && codeOf(error) !== 'ONBOARDING_SESSION_CLOSED' } catch { keepConnection = false }
         if (keepConnection) setProgress('')
       }
       throw error
