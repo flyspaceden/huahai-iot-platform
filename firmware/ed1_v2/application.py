@@ -221,7 +221,6 @@ def _report_channels(value):
             if (
                 type(error_code) is not str
                 or not 1 <= len(error_code) <= 64
-                or not error_code.isascii()
                 or not (("A" <= error_code[0] <= "Z") or ("0" <= error_code[0] <= "9"))
             ):
                 _error("INVALID_REPORT_ERROR_CODE")

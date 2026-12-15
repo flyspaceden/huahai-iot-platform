@@ -179,7 +179,7 @@ def test_control_flood_budget_is_bounded_per_node_and_refills(monkeypatch):
 
 @pytest.mark.parametrize("node", [[], {}, 1, None, True])
 def test_invalid_credential_proof_node_rejects_without_database_or_runner_failure(node, caplog):
-    from huahai_iot.credential_migration import CredentialProofHandler, PROOF_FIELDS
+    from huahai_iot.credential_migration import PROOF_FIELDS, CredentialProofHandler
 
     def unavailable():
         raise AssertionError("Invalid frame must not reach database")
