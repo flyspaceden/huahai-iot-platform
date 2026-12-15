@@ -31,7 +31,7 @@ class ConfigStoreError(ValueError):
 
     def __init__(self, reason_code):
         self.reason_code = reason_code
-        ValueError.__init__(self, reason_code)
+        # 盒子上的 MicroPython 没有 ValueError.__init__，调用会变成 AttributeError。
 
 
 StoreError = ConfigStoreError

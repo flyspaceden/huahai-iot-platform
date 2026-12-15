@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,14 @@ NODE = "generic-node-42"
 CONFIG_PATH = f"/api/iot/control/v1/devices/{NODE}/configuration/7/payload"
 APP_MANIFEST_PATH = f"/api/iot/control/v1/devices/{NODE}/app-releases/1.2.0/manifest"
 APP_FILE_PATH = f"/api/iot/control/v1/devices/{NODE}/app-releases/1.2.0/files/drivers/sensor.py"
+
+
+@contextmanager
+def _refused(reason):
+    """盒子程序只看 reason_code；OSError 子类在电脑上没有文字。"""
+    with pytest.raises(network_runtime.NetworkRuntimeError) as caught:
+        yield
+    assert caught.value.reason_code == reason
 
 
 class Clock:
@@ -234,11 +243,11 @@ class FakeMqtt:
 
 def test_upload_gate_is_literal_and_generic_node_is_not_hardcoded():
     runtime, _, wlan, _, sockets, _, _ = make_runtime(upload=False)
-    with pytest.raises(network_runtime.NetworkRuntimeError, match="UPLOAD_DISABLED"):
+    with _refused("UPLOAD_DISABLED"):
         runtime.prepare()
-    with pytest.raises(network_runtime.NetworkRuntimeError, match="UPLOAD_DISABLED"):
+    with _refused("UPLOAD_DISABLED"):
         runtime.mqtt_factory()
-    with pytest.raises(network_runtime.NetworkRuntimeError, match="UPLOAD_DISABLED"):
+    with _refused("UPLOAD_DISABLED"):
         runtime.download_transport.fetch(CONFIG_PATH, "grant-token")
     assert wlan.connect_calls == []
     assert sockets.getaddrinfo_calls == []
@@ -292,9 +301,9 @@ def test_mqtt_and_download_fail_closed_when_wifi_is_disconnected():
         connected=False, connect_succeeds=False
     )
     assert runtime.network_connected is False
-    with pytest.raises(network_runtime.NetworkRuntimeError, match="WIFI_NOT_CONNECTED"):
+    with _refused("WIFI_NOT_CONNECTED"):
         runtime.mqtt_factory()
-    with pytest.raises(network_runtime.NetworkRuntimeError, match="WIFI_NOT_CONNECTED"):
+    with _refused("WIFI_NOT_CONNECTED"):
         runtime.download_transport.fetch(CONFIG_PATH, "grant-token")
     assert wlan.connect_calls == []
     assert sockets.getaddrinfo_calls == []
@@ -351,7 +360,7 @@ def test_mqtt_factory_uses_fixed_endpoint_and_injected_verified_adapter():
     ],
 )
 def test_fixed_download_path_rejects_injection_cross_node_and_protected_files(path, reason):
-    with pytest.raises(network_runtime.NetworkRuntimeError, match=reason):
+    with _refused(reason):
         network_runtime.validate_download_path(path, expected_node=NODE)
 
 
@@ -407,7 +416,7 @@ def test_tls_verification_flags_cannot_be_downgraded_by_an_untrusted_factory():
             self.contexts.append(context)
             return context
 
-    with pytest.raises(network_runtime.NetworkRuntimeError, match="TLS_VERIFY_CONFIGURATION_FAILED"):
+    with _refused("TLS_VERIFY_CONFIGURATION_FAILED"):
         network_runtime.VerifiedContext(
             ssl_module=WeakSSL(TLS(response())), ca_file="isrgrootx1.pem", clock=Clock()
         )
@@ -430,30 +439,30 @@ def test_tls_verification_flags_cannot_be_downgraded_by_an_untrusted_factory():
 )
 def test_http_parser_rejects_malformed_redirect_chunked_duplicate_and_invalid_headers(raw, reason):
     runtime, _, _, _, _, _, _ = make_runtime(response_bytes=raw)
-    with pytest.raises(network_runtime.NetworkRuntimeError, match=reason):
+    with _refused(reason):
         runtime.download_transport.fetch(CONFIG_PATH, "grant-token")
 
 
 def test_http_content_length_and_body_are_bounded_for_each_path():
     oversized_config = b"HTTP/1.1 200 OK\r\nContent-Length: 32769\r\n\r\n"
     runtime, _, _, _, _, _, _ = make_runtime(response_bytes=oversized_config)
-    with pytest.raises(network_runtime.NetworkRuntimeError, match="HTTP_BODY_TOO_LARGE"):
+    with _refused("HTTP_BODY_TOO_LARGE"):
         runtime.download_transport.fetch(CONFIG_PATH, "grant-token")
 
     oversized_manifest = b"HTTP/1.1 200 OK\r\nContent-Length: 16385\r\n\r\n"
     runtime, _, _, _, _, _, _ = make_runtime(response_bytes=oversized_manifest)
-    with pytest.raises(network_runtime.NetworkRuntimeError, match="HTTP_BODY_TOO_LARGE"):
+    with _refused("HTTP_BODY_TOO_LARGE"):
         runtime.download_transport.fetch(APP_MANIFEST_PATH, "grant-token")
 
     oversized_file = b"HTTP/1.1 200 OK\r\nContent-Length: 65537\r\n\r\n"
     runtime, _, _, _, _, _, _ = make_runtime(response_bytes=oversized_file)
-    with pytest.raises(network_runtime.NetworkRuntimeError, match="HTTP_BODY_TOO_LARGE"):
+    with _refused("HTTP_BODY_TOO_LARGE"):
         runtime.download_transport.fetch(APP_FILE_PATH, "grant-token")
 
 
 def test_lost_connection_before_content_length_body_is_fail_closed():
     runtime, _, _, _, _, _, _ = make_runtime(response_bytes=b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nxy")
-    with pytest.raises(network_runtime.NetworkRuntimeError, match="HTTP_CONNECTION_LOST"):
+    with _refused("HTTP_CONNECTION_LOST"):
         runtime.download_transport.fetch(CONFIG_PATH, "grant-token")
 
 
@@ -523,7 +532,7 @@ def test_lte_deadline_has_backoff_and_disables_failed_attempt():
 def test_disabled_lte_upload_never_activates_modem():
     runtime, _, modem, _ = lte_runtime()
     runtime.config.UPLOAD_ENABLED = False
-    with pytest.raises(network_runtime.NetworkRuntimeError, match='UPLOAD_DISABLED'):
+    with _refused('UPLOAD_DISABLED'):
         runtime.prepare()
     assert modem.enabled == []
 

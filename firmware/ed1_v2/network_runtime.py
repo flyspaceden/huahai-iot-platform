@@ -65,7 +65,7 @@ class NetworkRuntimeError(OSError):
 
     def __init__(self, reason_code):
         self.reason_code = reason_code
-        OSError.__init__(self, reason_code)
+        # 盒子上的 MicroPython 没有 OSError.__init__，调用会变成 AttributeError。
 
 
 def _fail(reason):
