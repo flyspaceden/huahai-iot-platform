@@ -96,5 +96,5 @@ class CameraIntakeRepository:
             "camera_intake_complete", node, upload_id, width, height, thumb_sha256, thumb_bytes
         )
 
-    def reject(self, node: str, upload_id: UUID, reason: str) -> None:
-        self._call("camera_intake_reject", node, upload_id, reason)
+    def reject(self, node: str, upload_id: UUID, grant_hash: str, reason: str) -> None:
+        self._call("camera_intake_reject", node, upload_id, grant_hash, reason)

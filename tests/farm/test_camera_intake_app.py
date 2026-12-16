@@ -59,8 +59,8 @@ class FakeRepository:
         self.calls.append(("complete", node, upload_id, width, height, thumb_sha256, thumb_bytes))
         return {"photo_id": str(uuid4())}
 
-    def reject(self, node, upload_id, reason):
-        self.calls.append(("reject", node, upload_id, reason))
+    def reject(self, node, upload_id, grant_hash, reason):
+        self.calls.append(("reject", node, upload_id, grant_hash, reason))
 
 
 @pytest.fixture
@@ -165,8 +165,11 @@ def test_bad_content_leaves_no_file(app, signer, jpeg_bytes):
         return signer().json()["items"][0]["grant"]
 
     changed = jpeg_bytes[:-1] + bytes([jpeg_bytes[-1] ^ 1])
-    assert _refusal(_put(app, grant(), changed)) == (422, "SHA256_MISMATCH")
-    assert app.repository.calls[-1] == ("reject", NODE, app.repository.upload, "SHA256_MISMATCH")
+    first = grant()
+    assert _refusal(_put(app, first, changed)) == (422, "SHA256_MISMATCH")
+    # 带着自己的通行证去作废，不会碰到盒子重新领到的那张
+    voided = ("reject", NODE, app.repository.upload, _sha(first.encode()), "SHA256_MISMATCH")
+    assert app.repository.calls[-1] == voided
     assert _refusal(_put(app, grant(), b"\xff" * 4_000_000)) == (413, "TOO_LARGE")
     assert app.repository.calls[-1][0] == "reject"
     assert list(app.photos.iterdir()) == []
@@ -179,16 +182,17 @@ def test_bad_content_leaves_no_file(app, signer, jpeg_bytes):
     assert list(app.photos.iterdir()) == []
 
 
-def test_failed_registration_leaves_no_file(app, signer, jpeg_bytes):
-    """登记失败：先作废，再确认库里确实没登记，才删文件。"""
-    attempts = []
+def test_failed_registration_can_be_retried(app, signer, jpeg_bytes):
+    """登记失败不作废、不删正式文件；重新领单再传就登记上。"""
+    repository = app.repository
+    complete = repository.complete
 
-    def complete(*args):
-        attempts.append(args)
-        raise IntakeError(503, "UNAVAILABLE") if len(attempts) == 1 else IntakeError(401, "GRANT_INVALID")
+    def unavailable(*args):
+        raise IntakeError(503, "UNAVAILABLE")
 
-    app.repository.complete = complete
-    grant = signer().json()["items"][0]["grant"]
-    assert _refusal(_put(app, grant, jpeg_bytes)) == (503, "UNAVAILABLE")
-    assert app.repository.names()[-1] == "reject"
-    assert list(app.photos.iterdir()) == []
+    repository.complete = unavailable
+    assert _refusal(_put(app, signer().json()["items"][0]["grant"], jpeg_bytes)) == (503, "UNAVAILABLE")
+    assert "reject" not in repository.names()
+    repository.complete = complete
+    assert _put(app, signer().json()["items"][0]["grant"], jpeg_bytes).status_code == 204
+    assert {path.name for path in app.photos.iterdir()} == {str(repository.asset), str(repository.thumb)}

@@ -1,6 +1,7 @@
 """果园摄像头：把盒子传来的照片边收边核对，落到照片目录，并做缩略图。
 
-文件名就是资产编号。先写临时文件，全部核对通过、刷盘后才改成正式名字，不覆盖已有文件。
+文件名就是资产编号。先写临时文件，全部核对通过、刷盘后才改成正式名字；
+已有的同名文件直接换掉（内容由 sha256 保证相同）。正式文件一律不删：可能已经登记，或另一个请求正在用。
 权限显式设成 0640（农事接口在本组里，只读）；UMask 只会减权限，不能指望它。
 """
 
@@ -34,12 +35,22 @@ class ImageRejected(Exception):
         self.code, self.status = code, status
 
 
+def _temporary(root: Path, name: UUID) -> Path:
+    return root / f"{name}.{secrets.token_hex(8)}.tmp"
+
+
 def _sync(path: Path) -> None:
     descriptor = os.open(path, os.O_RDONLY)
     try:
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
+
+
+def _replace(temporary: Path, target: Path) -> None:
+    _sync(temporary)
+    os.replace(temporary, target)
+    _sync(target.parent)
 
 
 def _jpeg_size(path: Path) -> tuple[int, int]:
@@ -58,16 +69,9 @@ def _jpeg_size(path: Path) -> tuple[int, int]:
     return width, height
 
 
-def _publish(temporary: Path, target: Path, sha256: str) -> tuple[int, int]:
+def _publish(temporary: Path, target: Path) -> tuple[int, int]:
     size = _jpeg_size(temporary)
-    _sync(temporary)
-    try:
-        os.link(temporary, target)
-    except FileExistsError:
-        # 上次传完、没登记成的同一张
-        if hashlib.sha256(target.read_bytes()).hexdigest() != sha256:
-            raise ImageRejected("SHA256_MISMATCH", 422) from None
-    _sync(target.parent)
+    _replace(temporary, target)
     return size
 
 
@@ -76,7 +80,7 @@ async def receive_jpeg(
 ) -> tuple[int, int]:
     """收一张照片到 <root>/<asset_id>，返回宽高。出任何错（包括对方中途断开）都不留临时文件。"""
     limit = min(byte_size, MAX_PHOTO_BYTES)
-    temporary = root / f"{asset_id}.{secrets.token_hex(8)}.tmp"
+    temporary = _temporary(root, asset_id)
     digest, size = hashlib.sha256(), 0
     try:
         with temporary.open("xb") as file:
@@ -91,28 +95,22 @@ async def receive_jpeg(
             raise ImageRejected("SIZE_MISMATCH", 422)
         if not hmac.compare_digest(digest.hexdigest(), sha256):
             raise ImageRejected("SHA256_MISMATCH", 422)
-        return await asyncio.to_thread(_publish, temporary, root / str(asset_id), sha256)
+        return await asyncio.to_thread(_publish, temporary, root / str(asset_id))
     finally:
         temporary.unlink(missing_ok=True)
 
 
 def make_camera_thumb(root: Path, asset_id: UUID, thumb_id: UUID) -> dict | None:
     """做缩略图，返回 {sha256, byte_size}；做不成返回 None，照片照常登记。"""
-    target = root / str(thumb_id)
-    thumb = make_thumbnail(root / str(asset_id), target)
-    if thumb is None:
-        return None
+    temporary = _temporary(root, thumb_id)
     try:
-        target.chmod(FILE_MODE)
-        _sync(target)
-        _sync(root)
+        thumb = make_thumbnail(root / str(asset_id), temporary)
+        if thumb is not None:
+            temporary.chmod(FILE_MODE)
+            _replace(temporary, root / str(thumb_id))
+        return thumb
     except OSError as error:
         log.warning("camera thumbnail skipped: %s (%s)", thumb_id, type(error).__name__)
-        target.unlink(missing_ok=True)
         return None
-    return thumb
-
-
-def remove_photo(root: Path, asset_id: UUID, thumb_id: UUID) -> None:
-    for name in (thumb_id, asset_id):
-        (root / str(name)).unlink(missing_ok=True)
+    finally:
+        temporary.unlink(missing_ok=True)

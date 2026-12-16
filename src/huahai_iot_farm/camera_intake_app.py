@@ -25,7 +25,7 @@ from starlette.requests import ClientDisconnect
 
 from huahai_iot.config_control_service import FileControlKeyVault
 
-from .camera_images import ImageRejected, make_camera_thumb, receive_jpeg, remove_photo
+from .camera_images import ImageRejected, make_camera_thumb, receive_jpeg
 from .camera_intake_repository import CameraIntakeRepository, IntakeError
 from .camera_signing import SignatureError, verify
 
@@ -38,7 +38,7 @@ _NODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 _SIGNED_AT = re.compile(r"[0-9]{1,16}")
 _BEARER = re.compile(r"Bearer ([A-Za-z0-9_-]{32,256})")
 _UUID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-_TEMPORARY = re.compile(_UUID.pattern + r"\.[0-9a-f]{16}\.tmp")
+_TEMPORARY = re.compile(_UUID.pattern + r"(\.[0-9a-f]{16}\.tmp)+")
 
 
 class _Photo(BaseModel):
@@ -193,25 +193,6 @@ def create_camera_intake_app(
         thumb = make_camera_thumb(root, asset_id, thumb_id) or {}
         repository.complete(node, upload_id, width, height, thumb.get("sha256"), thumb.get("byte_size"))
 
-    def discard(node: str, upload_id: UUID, asset_id: UUID, thumb_id: UUID, reason: str) -> bool:
-        """作废上传单并删掉文件；其实已经登记成功的返回 True，文件保留。
-
-        登记时断线，分不清库里提交了没有，直接删文件可能让已登记的照片丢原图。所以先作废（已完成的不受影响），
-        再登记一次问结果：作废了的一定回 GRANT_INVALID，这时才删。库连不上就先留着文件：上传单还没作废，
-        盒子再领单会得到同一个编号，重传时接着用。"""
-        try:
-            repository.reject(node, upload_id, reason)
-            if not (root / str(asset_id)).exists():
-                return False
-            repository.complete(node, upload_id, 1, 1, None, None)
-            return True
-        except IntakeError as error:
-            if error.code == "GRANT_INVALID":
-                remove_photo(root, asset_id, thumb_id)
-            else:
-                log.warning("camera upload not settled: upload=%s reason=%s", upload_id, error.code)
-            return False
-
     @app.put(DEVICE_PATH + "/camera-uploads/{upload_id}/content")
     async def content(request: Request, node: str, upload_id: str):
         # 没有钥匙的盒子和没登记的盒子回答一样；撤掉钥匙后，手里的通行证也不能再用
@@ -221,26 +202,30 @@ def create_camera_intake_app(
             raise IntakeError(401, "GRANT_INVALID")
         upload = UUID(upload_id)
         # 这一步不过不能作废：来人没有证明自己有权动这张单
-        target = await asyncio.to_thread(
-            repository.target, node, upload, hashlib.sha256(bearer[1].encode()).hexdigest()
-        )
+        grant_hash = hashlib.sha256(bearer[1].encode()).hexdigest()
+        target = await asyncio.to_thread(repository.target, node, upload, grant_hash)
         asset_id, thumb_id = UUID(target["asset_id"]), UUID(target["thumb_asset_id"])
         try:
             width, height = await receive_jpeg(
                 request.stream(), root, asset_id, byte_size=target["byte_size"], sha256=target["sha256"]
             )
-            await asyncio.to_thread(register, node, upload, asset_id, thumb_id, width, height)
-            return Response(status_code=204)
-        except (ImageRejected, IntakeError) as error:
+        except ImageRejected as error:
             failure = IntakeError(error.status, error.code)
         except ClientDisconnect:
             failure = IntakeError(422, "SIZE_MISMATCH")
-        except Exception as error:  # 磁盘满等
+        except OSError as error:  # 磁盘满等
             log.warning("camera upload failed: upload=%s (%s)", upload, type(error).__name__)
             failure = IntakeError(503, "UNAVAILABLE")
-        if await asyncio.to_thread(discard, node, upload, asset_id, thumb_id, failure.code):
+        else:
+            # 登记失败不作废：原图已经核对落盘，而断线时分不清库里提交了没有。盒子再领单时，
+            # 已登记的得到 DONE，没登记的得到同一个编号，重传会用回同一个文件，不留没人认的原图。
+            await asyncio.to_thread(register, node, upload, asset_id, thumb_id, width, height)
             return Response(status_code=204)
         log.warning("camera upload rejected: upload=%s reason=%s", upload, failure.code)
+        try:
+            await asyncio.to_thread(repository.reject, node, upload, grant_hash, failure.code)
+        except IntakeError as error:  # 没作废成也不要紧：再领单会换发通行证
+            log.warning("camera upload not voided: upload=%s reason=%s", upload, error.code)
         raise failure
 
     return app

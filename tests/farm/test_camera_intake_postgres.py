@@ -86,14 +86,15 @@ def scene(tmp_path):
         )["membership_id"]
         _insert(c, "farm.runtime_task_actors", organization_id=farm.org, actor_id=actor, membership_id=member)
         bullet, ptz = _camera(c, farm), _camera(c, farm, slot_no=4, kind="PTZ")
-        # 拍摄时间早于相机启用时间的照片不收，而用例拍的是昨天
+        # 照片按拍摄时间找当时的相机和视角，用例拍的是昨天，所以都设早一些
         c.execute(
-            "UPDATE farm.cameras SET activated_at=now()-interval '8 days' WHERE gateway_id=%s",
+            "UPDATE farm.cameras SET activated_at=now()-interval '9 days' WHERE gateway_id=%s",
             (farm.gateway,),
         )
-        _view(c, farm, bullet)
+        earlier = datetime.now(BEIJING) - timedelta(days=8)
+        _view(c, farm, bullet, created_at=earlier)
         for preset in (2, 1):
-            _view(c, farm, ptz, preset_no=preset)
+            _view(c, farm, ptz, preset_no=preset, created_at=earlier)
     try:
         keys, photos = tmp_path / "keys", tmp_path / "photos"
         keys.mkdir(mode=0o700)
