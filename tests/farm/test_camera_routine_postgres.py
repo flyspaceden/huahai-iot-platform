@@ -70,7 +70,7 @@ def scene(database, tmp_path):  # noqa: F811
 def test_creates_due_rounds_once(scene):
     org, now = scene.farm.org, TODAY + timedelta(hours=10, minutes=5)
 
-    def run():
+    def run(now=now):
         return task_scopes.execute(
             scene.service, {"organization_id": org, "station_id": None},
             lambda actor, company, station: camera_routine_once(
@@ -88,6 +88,13 @@ def test_creates_due_rounds_once(scene):
     ]
     assert [r["ai_round"] for r in rounds] == [False, False, True, False, True, False, False, False]
     assert len(rounds[-1]["expected_views"]) == 3
+
+    # 10:05 把计划改成多一个 8 点：不补昨天和今天的 8 点，之后的照建
+    with _owner() as c:
+        _insert(c, "farm.camera_schedules", gateway_id=scene.farm.gateway, organization_id=org,
+                capture_hours=[7, 8, 9, 11, 13, 15, 17], updated_by=scene.farm.user, updated_at=now)
+    assert run() == {"rounds_created": 0}
+    assert run(now + timedelta(hours=1)) == {"rounds_created": 1}
 
 
 def test_scope_only_companies_with_cameras(scene):

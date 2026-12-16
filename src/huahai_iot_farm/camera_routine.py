@@ -18,22 +18,28 @@ DEFAULT_CAPTURE_HOURS = (7, 9, 11, 13, 15, 17)  # 没有拍照计划行时用，
 
 # 一台盒子的拍照钟点和 since = 这台盒子最早有视角可拍的时刻（含已拆的相机）：更早的整点建不出轮次，不用去试
 PLAN = """
-SELECT (SELECT s.capture_hours FROM farm.camera_schedules s
-        WHERE s.organization_id=%(org)s AND s.gateway_id=%(gateway)s) AS capture_hours,
+SELECT s.capture_hours, s.updated_at AS plan_changed_at,
        (SELECT min(greatest(c.activated_at, v.created_at)) FROM farm.cameras c
         JOIN farm.camera_views v ON v.organization_id=c.organization_id AND v.camera_id=c.camera_id
         WHERE c.organization_id=%(org)s AND c.gateway_id=%(gateway)s) AS since
+FROM (SELECT 1) one
+LEFT JOIN farm.camera_schedules s ON s.organization_id=%(org)s AND s.gateway_id=%(gateway)s
 """
 
 
 def _due(plan, now):
-    """北京时间昨天和今天、已到点的整点。"""
+    """北京时间昨天和今天、已到点的整点。
+
+    有计划行时只要最近一次改计划之后的：盒子当时没按新计划拍，补出来的旧轮次会被误报“没收到”，
+    而轮次只追加、改不回来。代价是改计划前漏建的轮次不再补。"""
     if plan["since"] is None:  # 还没有视角
         return []
     today = now.astimezone(LOCAL).replace(hour=0, minute=0, second=0, microsecond=0)
     hours = sorted(set(plan["capture_hours"] or DEFAULT_CAPTURE_HOURS))
     slots = [day.replace(hour=hour) for day in (today - timedelta(days=1), today) for hour in hours]
-    return [slot for slot in slots if plan["since"] <= slot <= now]
+    changed = plan["plan_changed_at"]
+    return [slot for slot in slots
+            if plan["since"] <= slot <= now and (changed is None or slot > changed)]
 
 
 def _create_rounds(tx, gateway_id, now):
