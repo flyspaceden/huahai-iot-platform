@@ -1,0 +1,45 @@
+# 果园摄像头收图服务候选（未部署），只听本机 127.0.0.1:8097，由中继 nginx 转进来。步骤见 docs/DEPLOYMENT.md 第 24 章。
+[Unit]
+Description=华海 果园摄像头收图服务（候选，未启用）
+Wants=network-online.target
+After=network-online.target docker.service
+# 照片在数据盘：没挂上就不启动，免得写进系统盘。
+RequiresMountsFor=/data
+
+[Service]
+Type=simple
+User=huahai-camera-intake
+Group=huahai-camera-intake
+WorkingDirectory=/opt/huahai-iot-platform
+EnvironmentFile=/etc/huahai-camera-intake/camera-intake.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/huahai-iot-platform/.venv/bin/uvicorn huahai_iot_farm.camera_intake_app:create_camera_intake_app --factory --host 127.0.0.1 --port 8097 --no-access-log --workers 1
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+# 不用其他单元的0077：照片文件要0640，农事接口（huahai-iot-admin，在本组里）才读得到；0077会把组权限去掉。
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+# 唯一可写目录是照片目录；钥匙目录 /var/lib/huahai-camera-intake/keys 对本进程只读，所以不声明 StateDirectory。
+ReadWritePaths=/data/huahai-camera/photos
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
