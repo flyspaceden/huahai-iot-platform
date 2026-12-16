@@ -4666,6 +4666,19 @@ stat -c '%a %U %n' /etc/huahai-camera-intake/*      # 都是 600 huahai-camera-i
 
 不要 `cat` 口令文件，不要把口令贴进聊天、工单、提交。
 
+以收图账号的身份、用刚装好的环境文件和口令文件连一次库（环境文件交给 systemd 读，口令不出现在命令行里）：
+
+```bash
+systemd-run --wait --pipe --quiet -p User=huahai-camera-intake -p Group=huahai-camera-intake \
+  -p EnvironmentFile=/etc/huahai-camera-intake/camera-intake.env "$VPY" -I -c '
+import os, psycopg
+password = open(os.environ["HUAI_CAMERA_INTAKE_POSTGRES_PASSWORD_FILE"]).read().strip()
+with psycopg.connect(os.environ["HUAI_CAMERA_INTAKE_POSTGRES_DSN"], password=password) as c:
+    print(c.execute("SELECT 1").fetchone()[0])'      # 应输出 1
+```
+
+连不上就停，不要往下做。这里连不上，或以后收图服务返回 503 `UNAVAILABLE`，都先查：口令文件的属主与权限、本节的建账号命令是否加过 `--apply`、PostgreSQL 的 `pg_hba.conf` 是否放行 `huahai_camera_intake_login`。
+
 ### 24.5 给每台装相机的盒子装上传专用钥匙（root）
 
 由设备钥匙派生，收图服务只拿得到派生后的这一把。**必须用生产的完整 Python 环境（`$VPY`）运行，不能用系统自带的 `python3`**：脚本会连带导入平台代码，缺依赖就起不来。
@@ -4683,7 +4696,19 @@ stat -c '%a %U:%G %n' /var/lib/huahai-camera-intake/keys/*.key   # 600 huahai-ca
 
 ### 24.6 发布代码，装两个单元
 
-先照常发布后端和网页（`docs/operations/deploy-script.md`），再装单元：
+先按 `docs/operations/deploy-script.md` 发后端和网页（这时主机上还没有这两个单元，`check` 会打印“可选单元 …：未安装，本次不管它”）：
+
+```bash
+python3 scripts/release/deploy.py check --migrations-applied --nginx-done --deploy-reviewed --l2-approved
+python3 scripts/release/deploy.py backend --name orchard-camera --migrations-applied --nginx-done --deploy-reviewed --l2-approved          # dry-run，看清改动
+python3 scripts/release/deploy.py backend --name orchard-camera --migrations-applied --nginx-done --deploy-reviewed --l2-approved --yes
+```
+
+每个参数都是人工确认，没做到就不能带：`--migrations-applied` = 24.3 已在生产执行；`--deploy-reviewed` = 已核对单元和环境文件示例；`--l2-approved` = 用户已批准。
+**nginx 到 24.8 才改。** 这里核对过两层示例的改动、确认只是新增摄像头的入口和路由，就可以带 `--nginx-done`；在 24.8 做完之前，这些新路径一律返回 404，原有功能不受影响。
+如果这次发布还带着别的 nginx 改动，那些要先改好。
+
+网页照常发布。然后装单元（第一份 drop-in 要人工放，发布脚本靠它认出单元已装）：
 
 ```bash
 R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin); cat "$R/RELEASE-SHA.txt"   # 应是这次发布的提交
@@ -4709,7 +4734,7 @@ journalctl -u huahai-camera-intake -u huahai-farm-camera-routine -n 50 --no-page
 ```
 
 - 收图单元的 `UMask` 是 `0027`，和其他单元的 `0077` 不同，不要改成一样：改了照片就成了 0600，后台看不到图。
-- **发布脚本目前不认这两个单元**（不在 `scripts/release/deploy.py` 的清单里）：以后每次发布或回滚后端，都要把上面复制 drop-in 那一步重做一遍，再 `daemon-reload` 并重启这两个单元，否则它们一直跑旧 release。
+- 两个单元都在发布脚本的可选单元清单里（`OPTIONAL_UNITS`）：放好上面这第一份 drop-in 之后，以后每次发布或回滚后端都由脚本自动切 release、只 `try-restart`，不作为闸门，不用再手工换；回滚目标里没有摄像头代码时脚本会停掉它们。摘要里各有一行状态，不是 active 时自己看日志。
 
 ### 24.7 农事接口读照片
 
@@ -4760,7 +4785,24 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/control
 1. `systemctl disable --now huahai-camera-intake huahai-farm-camera-routine`。
 2. 两层 nginx 撤掉三个 `location`（先边缘、后中继），各自 `nginx -t` 通过后 reload。盒子的照片留在自己卡里。
 3. 需要时把后端和网页退回上一版；去掉 `farm-api.env` 的 `HUAI_FARM_CAMERA_STORAGE_ROOT`，`gpasswd -d huahai-iot-admin huahai-camera-intake`，重启 `huahai-iot-admin`。
-4. 确实要删数据库对象时，代码必须已经退回。先按 24.3 第 1、2 步备份、记下历史契约，再按 **122 → 121 → 120** 执行，完成后契约两列仍要相同：
+4. 确实要删数据库对象时，代码必须已经退回。先按 24.3 第 1、2 步备份、记下历史契约，再确认下面四个数都是 0。有一个不是 0 就停在这里，不做数据库回退（120 一定会被拒绝，那时 122、121 却已经退掉了）：
+
+   ```sql
+   SELECT (SELECT count(*) FROM farm.cameras), (SELECT count(*) FROM farm.sample_trees), (SELECT count(*) FROM farm.camera_schedules),
+          (SELECT count(*) FROM farm.media_assets WHERE upload_purpose IN ('CAMERA_PHOTO', 'CAMERA_THUMB', 'SAMPLE_TREE_PHOTO'));
+   ```
+
+   **先删登录账号 `huahai_camera_intake_login`**：它还在时，121 的回退会报错让人先删它，删了才会接着 `DROP ROLE huahai_camera_intake`。收图服务必须已经停了（第 1 步）：
+
+   ```bash
+   pgdb huahai_iot <<'SQL'
+   REVOKE CONNECT ON DATABASE huahai_iot FROM huahai_camera_intake_login;
+   DROP ROLE huahai_camera_intake_login;
+   SQL
+   ```
+
+   24.3 试跑用的临时库 `huahai_iot_restore_test` 若还在，也要先删掉：角色是整个实例共用的，那个库里还有授给它的权限时删不掉。
+   然后按 **122 → 121 → 120** 执行，完成后契约两列仍要相同：
 
    ```bash
    ( for f in 122_camera_routine_scope 121_orchard_camera_intake 120_orchard_camera_registry; do
@@ -4769,4 +4811,5 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/control
    ```
 
    120 的回退在登记过相机、视角、样本树、拍照计划，或还有摄像头照片时拒绝执行，什么都不删；121、122 的拒绝条件见各自脚本开头。被拒绝就停，不要为了回退去清数据。
+   删了登录账号之后要重新启用，从 24.3 的迁移和 24.4 的建账号重新做。系统账号、`/etc/huahai-camera-intake` 和钥匙目录留着无害，确定不用后再删。
    130 及以后的迁移不用动。
