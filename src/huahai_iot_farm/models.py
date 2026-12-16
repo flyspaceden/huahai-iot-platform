@@ -388,7 +388,7 @@ class UploadTicket(Input):
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     purpose: Literal[
         "PHOTO", "ATTACHMENT", "DOCUMENT", "POND_MAP", "ALERT_RULE_IMPORT", "LAB_REPORT",
-        "REPORT_STANDARD_SOURCE", "KB_RECOGNITION",
+        "REPORT_STANDARD_SOURCE", "KB_RECOGNITION", "SAMPLE_TREE_PHOTO",
     ] = "PHOTO"
 
     @model_validator(mode="after")
@@ -409,6 +409,8 @@ class UploadTicket(Input):
             self.content_type not in {"image/jpeg", "image/png"} or not self.sha256
         ):
             raise ValueError("识别照片仅接受JPEG/PNG，须提供文件摘要用于核对")
+        if self.purpose == "SAMPLE_TREE_PHOTO" and self.content_type not in {"image/jpeg", "image/png"}:
+            raise ValueError("样本树照片仅接受JPEG/PNG")
         return self
 
 

@@ -19,6 +19,7 @@ from .repository import FarmError, effective_photo, fail, serializable
 MAX_BYTES = 20_000_000
 TYPED_UPLOAD_PURPOSES = {
     "POND_MAP", "ALERT_RULE_IMPORT", "LAB_REPORT", "REPORT_STANDARD_SOURCE", "KB_RECOGNITION",
+    "SAMPLE_TREE_PHOTO",
 }
 # AI 拍照识别照片的像素上限（缩图前的原图；后台进程的缩图依赖这里先拦住超大图）
 KB_RECOGNITION_MAX_PIXELS = 64_000_000
@@ -56,7 +57,7 @@ def may_upload(tx):
     return bool(
         tx.permissions() & (UPLOAD_ACTIONS | {
             "pond_maps.upload", "iot.alert_imports.edit", "lab.edit", "report_standards.configure",
-            "kb_recognition.create",
+            "kb_recognition.create", "structure.unit.update",
         })
     )
 
@@ -83,6 +84,12 @@ def require_upload(tx, *, asset=None, purpose=None):
         if getattr(tx, "platform_super_admin", False) is True:
             fail("KB_RECOGNITION_PLATFORM_READONLY", "平台管理员只能查看和判断识别结果，不能发起识别", 403)
         tx.require("kb_recognition.create")
+    elif purpose == "SAMPLE_TREE_PHOTO" or (asset and asset.get("upload_purpose") == "SAMPLE_TREE_PHOTO"):
+        # 样本树位置照片：能改地块的人才能传
+        from .pond_map_service import write_member
+
+        write_member(tx)
+        tx.require("structure.unit.update")
     elif not tx.permissions() & UPLOAD_ACTIONS:
         fail("SCOPE_FORBIDDEN", "没有文件上传对应的业务权限", 403)
 

@@ -1,0 +1,172 @@
+"""果园摄像头第 1 期 Task 5：登记相机、视角、样本树和拍照计划（真 HTTP + 运行账号）。
+前提：本机专用测试库已执行迁移 120。每次新建公司，互不干扰。"""
+
+import hashlib
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from field_scene import make_field
+from people_scene import command, data, error, new_phone, owner
+from people_scene import scene as base_scene  # noqa: F401
+from test_alert_nginx_routes import api_routes, nginx_line
+
+WRITE_ROUTES = (
+    ("POST", "cameras"),
+    ("PUT", "cameras/{camera_id}"),
+    ("POST", "camera-views"),
+    ("POST", "sample-trees"),
+    ("PUT", "sample-trees/{tree_id}"),
+    ("PUT", "camera-boxes/{gateway_id}/schedule"),
+)
+
+
+def make_box(station):
+    """一台在用盒子，返回 gateway_id 字符串。"""
+    tag = uuid4().hex[:12]
+    with owner() as c:
+        gateway = c.execute(
+            "INSERT INTO iot.gateways(station_id,gateway_code,node_id,serial_no,display_name) "
+            "VALUES(%s,%s,%s,%s,'中间杆盒子') RETURNING gateway_id",
+            (station, "test-node-" + tag, "test-node-" + tag, "test-serial-" + tag),
+        ).fetchone()["gateway_id"]
+        c.execute(
+            "INSERT INTO iot.gateway_credentials(gateway_id,version_no,credential_hash,hash_key_version) "
+            "VALUES(%s,1,%s,'test')",
+            (gateway, uuid4().hex * 2),
+        )
+        c.execute("UPDATE iot.gateways SET auth_status='ACTIVE' WHERE gateway_id=%s", (gateway,))
+    return str(gateway)
+
+
+def other_company_box():
+    org, station = uuid4(), uuid4()
+    with owner() as c:
+        c.execute(
+            "INSERT INTO iot.organizations(organization_id,name) VALUES(%s,%s)",
+            (org, "示例果园" + org.hex[:6]),
+        )
+        c.execute("UPDATE iot.organizations SET status='ACTIVE' WHERE organization_id=%s", (org,))
+        c.execute(
+            "INSERT INTO iot.stations(station_id,organization_id,station_code,name,station_type) "
+            "VALUES(%s,%s,%s,'示例基地','CROP')",
+            (station, org, "CAM-" + station.hex[:12]),
+        )
+        c.execute("UPDATE iot.stations SET status='ACTIVE' WHERE station_id=%s", (station,))
+    return make_box(station)
+
+
+@pytest.fixture
+def s(base_scene):  # noqa: F811
+    b = base_scene
+    b.person("东平场长", "MANAGER", phone=new_phone(), scopes=[("station", b.ids.east)])
+    b.person("东平养殖员", "FARMER", phone=new_phone(), scopes=[("station", b.ids.east)])
+    field = make_field(b, name="龙眼园")
+
+    def url(path, unit=field):
+        return b.path(f"/units/{unit}/{path}")
+
+    return SimpleNamespace(
+        s=b, ids=b.ids, url=url, field=field, pond=b.ids.units["east"][0], box=make_box(b.ids.east),
+        manager=b.client("东平场长"), farmer=b.client("东平养殖员"),
+    )
+
+
+def camera(box, **values):
+    return command(**{
+        "gateway_id": box, "slot_no": 1, "kind": "BULLET", "model": "示例型号",
+        "lan_address": "192.168.1.101", **values,
+    })
+
+
+def schedule(**values):
+    return command(**{
+        "expected_version": 0, "capture_hours": [9, 7, 11], "ai_hours": [11],
+        "night_start": "19:00", "night_end": "06:00", **values,
+    })
+
+
+def test_manager_registers_camera_view_tree_and_schedule(s):
+    m = s.manager
+    first = camera(s.box)
+    cam = data(m.post(s.url("cameras"), json=first))
+    assert cam == {
+        "camera_id": cam["camera_id"], "slot_no": 1, "kind": "BULLET", "model": "示例型号",
+        "lan_address": "192.168.1.101", "status": "ACTIVE", "version": 1,
+    }
+    assert data(m.post(s.url("cameras"), json=first)) == cam  # 同一命令重放
+    assert error(m.post(s.url("cameras"), json=camera(s.box)), 409) == "CAMERA_SLOT_TAKEN"
+
+    # 样本树，位置照片走真实上传
+    content = b"\xff\xd8\xff" + uuid4().bytes
+    sha = hashlib.sha256(content).hexdigest()
+    ticket = data(m.post(s.s.path("/media/upload-tickets"), json={
+        "client_asset_id": str(uuid4()), "content_type": "image/jpeg", "byte_size": len(content),
+        "sha256": sha, "purpose": "SAMPLE_TREE_PHOTO"}), 201)
+    asset = ticket["asset_id"]
+    new_tree = {"code": "S01", "name": "一号树", "note": "", "location_asset_id": asset}
+    assert error(m.post(s.url("sample-trees"), json=command(**new_tree)), 422) == "SAMPLE_TREE_PHOTO_INVALID"
+    uploaded = m.put(ticket["upload_url"], content=content, headers=ticket["headers"])
+    assert uploaded.status_code < 300, uploaded.text
+    data(m.post(s.s.path(f"/media/{asset}/complete"), json=command(sha256=sha)))
+    tree = data(m.post(s.url("sample-trees"), json=command(**new_tree)))
+    assert tree == {"tree_id": tree["tree_id"], **new_tree, "status": "ACTIVE", "version": 1}
+    assert error(m.post(s.url("sample-trees"), json=command(**new_tree)), 409) == "SAMPLE_TREE_CODE_TAKEN"
+
+    new_view = {"camera_id": cam["camera_id"], "preset_no": None, "purpose": "TREE",
+                "sample_tree_id": tree["tree_id"], "name": "S01 特写", "active": True}
+    view = data(m.post(s.url("camera-views"), json=command(**new_view)))
+    assert view == {"view_id": view["view_id"], "camera_no": 1, **new_view}
+    bad = command(**{**new_view, "preset_no": 1})  # 枪机没有预置位：触发器拒绝
+    assert error(m.post(s.url("camera-views"), json=bad), 422) == "CAMERA_VIEW_PRESET_INVALID"
+
+    plan = s.url(f"camera-boxes/{s.box}/schedule")
+    assert data(m.put(plan, json=schedule())) == {
+        "capture_hours": [7, 9, 11], "ai_hours": [11], "night_start": "19:00", "night_end": "06:00",
+        "version": 1,
+    }
+    assert error(m.put(plan, json=schedule()), 409) == "VERSION_CONFLICT"
+    assert data(m.put(plan, json=schedule(expected_version=1, ai_hours=[])))["version"] == 2
+
+    tree_url = s.url(f"sample-trees/{tree['tree_id']}")
+    change = {"name": "一号老树", "note": "东边", "location_asset_id": None, "status": "INACTIVE"}
+    assert data(m.put(tree_url, json=command(expected_version=1, **change))) == {
+        "tree_id": tree["tree_id"], "code": "S01", **change, "version": 2}
+    assert error(m.post(s.url("camera-views"), json=command(**new_view)), 422) == "CAMERA_VIEW_TREE_INVALID"
+
+    # 拆除后不能改回在用，编号可以给新相机
+    cam_url = s.url(f"cameras/{cam['camera_id']}")
+    edit = {"model": "示例型号二", "lan_address": "192.168.1.102"}
+    removed = data(m.put(cam_url, json=command(expected_version=1, status="REMOVED", **edit)))
+    assert (removed["status"], removed["model"], removed["version"]) == ("REMOVED", "示例型号二", 2)
+    back = command(expected_version=2, status="ACTIVE", **edit)
+    assert error(m.put(cam_url, json=back), 422) == "CAMERA_REMOVED"
+    assert data(m.post(s.url("cameras"), json=camera(s.box)))["camera_id"] != cam["camera_id"]
+
+
+def test_permissions_and_scope(s):
+    m = s.manager
+    assert s.farmer.post(s.url("cameras"), json=camera(s.box)).status_code == 403
+    assert error(m.post(s.url("cameras"), json=camera(other_company_box())), 404) == "RESOURCE_NOT_FOUND"
+    assert error(m.post(s.url("cameras", s.pond), json=camera(s.box)), 422) == "VALIDATION_FAILED"
+    # 不收相机密码；型号去空格后不能为空
+    for extra in ({"password": "x"}, {"model": "  "}):
+        assert error(m.post(s.url("cameras"), json=camera(s.box, **extra)), 422) == "VALIDATION_FAILED"
+    plan = s.url(f"camera-boxes/{s.box}/schedule")
+    assert error(m.put(plan, json=schedule(ai_hours=[15])), 422) == "VALIDATION_FAILED"
+    # 别的基地的相机改不了
+    s.s.person("超管", "COMPANY_ADMIN", phone=new_phone(), scope_mode="ALL_COMPANY", owner_of=True)
+    boss, west = s.s.client("超管"), make_field(s.s, name="西平地块", station=s.ids.west)
+    cam = data(boss.post(s.url("cameras", west), json=camera(make_box(s.ids.west))))
+    change = command(expected_version=1, model="改", lan_address="192.168.1.9", status="ACTIVE")
+    assert m.put(s.url(f"cameras/{cam['camera_id']}"), json=change).status_code == 404
+
+
+def test_write_routes_are_in_the_farm_route_map_example():
+    example = Path(__file__).resolve().parents[2] / "deploy/farm/nginx-farm-route-map.conf.example"
+    first_map = example.read_text().split("$huahai_farm_route_allowed {", 1)[1].split("\n}", 1)[0]
+    routes = api_routes()
+    for method, tail in WRITE_ROUTES:
+        path = "/organizations/{organization_id}/units/{unit_id}/" + tail
+        assert (method, path) in routes and nginx_line(method, path) in first_map, (method, path)

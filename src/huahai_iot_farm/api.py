@@ -53,6 +53,7 @@ from . import (
     managed_directory,
     company_owners,
     device_board,
+    camera_registry,
     field_profiles,
     overview,
     photo_dates,
@@ -795,6 +796,50 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
         request: Request, organization_id: UUID, unit_id: UUID, body: field_profiles.FieldProfileSave
     ):
         return run(request, organization_id, lambda tx: field_profiles.save(tx, unit_id, body), True)
+
+    @router.post(ORG_PATH + "/units/{unit_id}/cameras")
+    def unit_camera_create(
+        request: Request, organization_id: UUID, unit_id: UUID, body: camera_registry.CameraCreate
+    ):
+        return run(request, organization_id, lambda tx: camera_registry.create_camera(tx, unit_id, body), True)
+
+    @router.put(ORG_PATH + "/units/{unit_id}/cameras/{camera_id}")
+    def unit_camera_update(
+        request: Request, organization_id: UUID, unit_id: UUID, camera_id: UUID,
+        body: camera_registry.CameraUpdate,
+    ):
+        return run(
+            request, organization_id, lambda tx: camera_registry.update_camera(tx, unit_id, camera_id, body), True
+        )
+
+    @router.post(ORG_PATH + "/units/{unit_id}/camera-views")
+    def unit_camera_view_add(
+        request: Request, organization_id: UUID, unit_id: UUID, body: camera_registry.ViewCreate
+    ):
+        return run(request, organization_id, lambda tx: camera_registry.add_view(tx, unit_id, body), True)
+
+    @router.post(ORG_PATH + "/units/{unit_id}/sample-trees")
+    def unit_sample_tree_create(
+        request: Request, organization_id: UUID, unit_id: UUID, body: camera_registry.TreeCreate
+    ):
+        return run(request, organization_id, lambda tx: camera_registry.create_tree(tx, unit_id, body), True)
+
+    @router.put(ORG_PATH + "/units/{unit_id}/sample-trees/{tree_id}")
+    def unit_sample_tree_update(
+        request: Request, organization_id: UUID, unit_id: UUID, tree_id: UUID, body: camera_registry.TreeUpdate
+    ):
+        return run(
+            request, organization_id, lambda tx: camera_registry.update_tree(tx, unit_id, tree_id, body), True
+        )
+
+    @router.put(ORG_PATH + "/units/{unit_id}/camera-boxes/{gateway_id}/schedule")
+    def unit_camera_schedule_save(
+        request: Request, organization_id: UUID, unit_id: UUID, gateway_id: UUID,
+        body: camera_registry.ScheduleSave,
+    ):
+        return run(
+            request, organization_id, lambda tx: camera_registry.save_schedule(tx, unit_id, gateway_id, body), True
+        )
 
     @router.get(ORG_PATH + "/units/{unit_id}/profile-history")
     def unit_profile_history(request: Request, organization_id: UUID, unit_id: UUID):
