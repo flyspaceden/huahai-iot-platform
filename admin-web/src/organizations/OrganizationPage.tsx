@@ -11,6 +11,7 @@ import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import { PermissionContext } from '../PermissionContext'
 import type { AdminSnapshot } from '../types'
 import { useManagedCompanies } from '../useManagedCompanies'
+import { reloadMyCompanies } from '../companySelection'
 import { sourceLabel, uiText } from '../uiText'
 import { statusTone } from '../statusTone'
 import '../org-access.css'
@@ -58,7 +59,7 @@ export default function OrganizationPage({ organizations, roles, onRefresh, onDe
 
   const locatedRows=locateCompany?companyRows.filter(item=>item.id===locateCompany):companyRows
   const shown=management.page?locatedRows:locatedRows.filter(item=>(!status||item.status===status)&&`${item.name} ${item.id}`.includes(query.trim())).sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'zh-CN'):b.name.localeCompare(a.name,'zh-CN'))
-  const refreshCompanies=()=>{management.reload();onRefresh?.()}
+  const refreshCompanies=()=>{management.reload();reloadMyCompanies();onRefresh?.()}
   const openedRow=(result:OpenCompanyResult):CompanyRow=>({id:result.organizationId,name:result.name,status:result.status,version:result.version,source:'ADMIN_MANAGED',businessType:result.businessType})
   // 开通成功：刷新名单并高亮这一行（不改查找框）
   const opened=(result:OpenCompanyResult)=>{setFresh({id:result.organizationId,at:Date.now()});setLastOpened(result.organizationId);refreshCompanies()}

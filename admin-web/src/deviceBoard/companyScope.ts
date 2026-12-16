@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { adminApi } from '../api'
 import { rememberCompanyNames, useCompanyNames } from '../companyContext'
 
-// 事件名与 useFarmCompany 的 FARM_COMPANY_EVENT、companyContext.useCurrentCompanyId 监听的相同
+// 事件名与 useFarmCompany 的 FARM_COMPANY_EVENT、companySelection.useSelectedCompanyId 监听的相同
 const FARM_COMPANY_EVENT = 'huahai-farm-company-changed'
 
 export function announceCompany(organizationId: string) {

@@ -122,7 +122,7 @@ describe('细线的公司 = 顶栏显示的公司', () => {
     // 别家公司不在可访问范围：不认
     expect(topbarCompany({ ...multi, page: 'alerts', companyId: 'org-x', allowedCompanyIds: new Set(['org-a']) })).toEqual({ id: '', name: '' })
     // 平台管理员在平台页面：没有公司
-    expect(topbarCompany({ platformAdmin: true, names, page: 'audit', companyId: 'org-a' })).toEqual({ id: '', name: '平台管理' })
+    expect(topbarCompany({ platformAdmin: true, names, page: 'audit', companyId: 'org-a' })).toEqual({ id: '', name: '全部公司' })
   })
   it('顶栏换了公司，细线跟着换；新公司结果回来前不显示上一家的线', async () => {
     let releaseB: (value: MembershipOverview) => void = () => {}

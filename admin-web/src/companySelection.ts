@@ -1,0 +1,141 @@
+// 顶栏选公司：我的公司列表（每次登录读一次）、当前公司（地址栏 company_id）、切换与“没保存先问”。
+// 选公司的顺序：地址栏 → 本用户上次用的 → 第一家。
+import { createContext, useEffect, useLayoutEffect, useSyncExternalStore } from 'react'
+import { adminApi } from './api'
+import { rememberMyCompanies } from './companyContext'
+
+export type MyCompany = { organization_id: string; name: string }
+type CompanyList = { state: 'idle' | 'loading' | 'ready' | 'failed'; companies: readonly MyCompany[] }
+
+/** 与 useFarmCompany 中的 FARM_COMPANY_EVENT 同名（这里不引用 pondBoard，避免外壳首屏带上页面代码）。 */
+const FARM_COMPANY_EVENT = 'huahai-farm-company-changed'
+/** 属于某一家公司的地址栏参数：换公司时去掉。 */
+const COMPANY_SCOPED_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'people_member_id', 'quality-report', 'device_station', 'device_pond']
+
+/** 分页读全“我的公司”（农事接口按需动态加载，不进外壳首屏）。 */
+async function loadMyCompanies() {
+  const { FarmClient } = await import('./api/farm')
+  const client = new FarmClient()
+  const items: MyCompany[] = []
+  let cursor = ''
+  for (let page = 0; page < 20; page += 1) {
+    const query = new URLSearchParams({ limit: '200' })
+    if (cursor) query.set('cursor', cursor)
+    const result = await client.request<{ items: MyCompany[]; has_more: boolean; next_cursor: string | null }>('/me/companies?' + query)
+    items.push(...(Array.isArray(result?.items) ? result.items : []))
+    if (!result?.has_more || !result.next_cursor) break
+    cursor = result.next_cursor
+  }
+  return items
+}
+
+const idle: CompanyList = { state: 'idle', companies: [] }
+let list: CompanyList = idle
+let ticket = 0
+const listeners = new Set<() => void>()
+const publish = (next: CompanyList) => { list = next; for (const listener of listeners) listener() }
+const subscribeList = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
+
+function load() {
+  const mine = ++ticket
+  // 重新读取时保留已有列表，页面不闪回“读取中”
+  if (list.state !== 'ready') publish({ state: 'loading', companies: [] })
+  void loadMyCompanies().then(companies => {
+    if (mine !== ticket) return
+    rememberMyCompanies(companies)
+    publish({ state: 'ready', companies })
+  }, () => { if (mine === ticket && list.state !== 'ready') publish({ state: 'failed', companies: [] }) })
+}
+
+/** 我的公司（平台人员返回全部公司）。读不到不自动重试，由 reload 重读。 */
+export function useMyCompanies(): { state: 'loading' | 'ready' | 'failed'; companies: readonly MyCompany[]; reload: () => void } {
+  const { state, companies } = useSyncExternalStore(subscribeList, () => list)
+  const online = adminApi.mode === 'api'
+  useEffect(() => { if (online && list.state === 'idle') load() }, [online, state])
+  return { state: !online ? 'ready' : state === 'idle' ? 'loading' : state, companies, reload: reloadMyCompanies }
+}
+/** 公司有增减或改名后重读。 */
+export function reloadMyCompanies() { if (adminApi.mode === 'api') load() }
+
+export function pickCompany(companies: readonly MyCompany[], requested: string, remembered: string | null): string {
+  const mine = (id: string | null) => companies.find(company => company.organization_id === id)?.organization_id
+  return mine(requested) ?? mine(remembered) ?? companies[0]?.organization_id ?? ''
+}
+
+const storageKey = (userId?: string) => `huahai.admin.company.${userId ?? 'anonymous'}`
+function rememberedCompany(userId?: string): string | null {
+  try { return window.localStorage.getItem(storageKey(userId)) } catch { return null }
+}
+function rememberCompany(userId: string | undefined, id: string) {
+  try { window.localStorage.setItem(storageKey(userId), id) } catch { /* 本机存储不可用时只是下次不记住。 */ }
+}
+
+const urlCompany = () => new URLSearchParams(window.location.search).get('company_id') ?? ''
+const subscribeUrl = (listener: () => void) => {
+  window.addEventListener(FARM_COMPANY_EVENT, listener)
+  window.addEventListener('popstate', listener)
+  return () => { window.removeEventListener(FARM_COMPANY_EVENT, listener); window.removeEventListener('popstate', listener) }
+}
+/** 当前公司：地址栏 company_id；顶栏切换、页面自己报出公司、浏览器前进后退时更新。 */
+export function useSelectedCompanyId(): string { return useSyncExternalStore(subscribeUrl, urlCompany) }
+
+function writeCompany(id: string, drop: readonly string[] = []) {
+  const q = new URLSearchParams(window.location.search)
+  for (const key of drop) q.delete(key)
+  q.set('company_id', id)
+  window.history.replaceState(window.history.state, '', window.location.pathname + '?' + q + window.location.hash)
+  // 侧栏红点与顶栏一起切到这家公司
+  window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: id }))
+}
+
+/** 地址栏的 company_id 在别处改过（如清除公司筛选）：通知顶栏重新读取。 */
+export function companyUrlChanged() { window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: '' })) }
+
+const unsaved = new Set<object>()
+/** 页面有没保存的内容时登记，切公司前先问。 */
+export function useUnsavedGuard(dirty: boolean): void {
+  useEffect(() => {
+    if (!dirty) return
+    const token = {}
+    unsaved.add(token)
+    return () => { unsaved.delete(token) }
+  }, [dirty])
+}
+
+/** 切公司：有没保存的先问，取消返回 false。 */
+export function switchCompany(id: string, userId?: string): boolean {
+  if (!id) return false
+  if (id === urlCompany()) return true
+  if (unsaved.size && !window.confirm('还有没保存的内容，确定切换公司吗？')) return false
+  rememberCompany(userId, id)
+  writeCompany(id, COMPANY_SCOPED_KEYS)
+  return true
+}
+
+/**
+ * 外壳用：定下当前公司并写回地址栏。
+ * hold：这个页面现在不自动选（平台页面、等页面自己报出公司、管理数据还没读到）。
+ * stationCompany：地址栏只有基地时，那个基地所属的公司。
+ * pending：公司还没定下来，先不显示按公司取数的内容；listed：读到了公司列表。
+ */
+export function useCompanyChoice({ hold, stationCompany, userId }: { hold: boolean; stationCompany?: string; userId?: string }): { companyId: string; pending: boolean; listed: boolean } {
+  const { state, companies } = useMyCompanies()
+  const url = useSelectedCompanyId()
+  const listed = companies.length > 0
+  const mine = (id?: string) => Boolean(id) && (!listed || companies.some(company => company.organization_id === id))
+  const companyId = mine(url) ? url : mine(stationCompany) ? stationCompany! : hold || !listed ? '' : pickCompany(companies, '', rememberedCompany(userId))
+  const write = listed && !hold && Boolean(companyId) && companyId !== url
+  useLayoutEffect(() => { if (write) writeCompany(companyId) }, [write, companyId])
+  useEffect(() => { if (listed && companyId) rememberCompany(userId, companyId) }, [listed, companyId, userId])
+  return { companyId, listed, pending: !hold && (write || (!companyId && state === 'loading')) }
+}
+
+/** 当前公司编号；没有包在 CompanyScope 里时为空字符串。 */
+export const CompanyIdContext = createContext('')
+
+/** 登出、换账号：丢掉上一个账号的公司列表（还在读的结果也作废）。 */
+export function resetCompanySelection(): void {
+  ticket += 1
+  list = idle
+  unsaved.clear()
+}

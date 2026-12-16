@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import App from './App'
 import { FarmClient } from './api/farm'
 import { resetCompanyNames } from './companyContext'
+import { resetCompanySelection } from './companySelection'
 import type { AdminSnapshot, AuthenticatedUser } from './types'
 
 // 侧栏分组默认收起（只展开当前页所在的组）：点菜单前先展开全部分组（含三级）
@@ -37,7 +38,7 @@ const snapshot = { organizations: [{ id: orgX, name: '甲水产', status: 'ACTIV
   moduleAvailability: { gateways: true, sensors: true, approvals: true, advice: true, feeding: true, audit: true, identity: false, batches: true, inspections: true, telemetry: true, ingress: false, security: true, corrections: true, protocol: true, health: true, recovery: true } } as unknown as AdminSnapshot
 
 beforeEach(() => {
-  resetCompanyNames()
+  resetCompanySelection(); resetCompanyNames(); window.localStorage.clear()
   adminApi.restoreSession.mockResolvedValue(user); adminApi.refreshSession.mockResolvedValue(undefined)
   adminApi.getSnapshot.mockReset().mockResolvedValue(snapshot); adminApi.read.mockResolvedValue({}); adminApi.readPage.mockResolvedValue({ data: [], nextCursor: null })
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
@@ -81,30 +82,30 @@ it('SPA 内进入预警列表：行为与直达一致，选中没有权限的公
   await switchBackAndForth()
 })
 
-async function stationsFilterUsable() {
+async function stationsFollowTopbar() {
   expect(await screen.findByRole('heading', { level: 1, name: '基地' })).toBeInTheDocument()
-  // 乙公司没有基地查看权限：提示在页面里，筛选与“查看全部授权基地”仍可用，侧栏入口还在
+  // 乙公司没有基地查看权限：提示在页面里，侧栏入口还在，从顶栏换回甲公司就能看
   expect(await screen.findByText(/你在“乙渔业”没有查看基地的权限/)).toBeInTheDocument()
   expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
   expect(navButton('基地')).toBeInTheDocument()
   const body = () => document.querySelector('main table tbody')
   expect(body()).not.toHaveTextContent('甲基地')
-  fireEvent.click(screen.getByRole('button', { name: '查看全部授权基地' }))
+  fireEvent.change(screen.getByRole('combobox', { name: '公司' }), { target: { value: orgX } })
   await waitFor(() => expect(body()).toHaveTextContent('甲基地'))
   expect(screen.queryByText(/没有查看基地的权限/)).not.toBeInTheDocument()
-  expect(new URLSearchParams(window.location.search).get('company_id')).toBeNull()
+  expect(new URLSearchParams(window.location.search).get('company_id')).toBe(orgX)
 }
 
-it('直达 基地?company_id=无权限公司：页面内提示，公司筛选可清除', async () => {
+it('直达 基地?company_id=无权限公司：页面内提示，可从顶栏换公司', async () => {
   window.history.replaceState(null, '', `/?workspace=stations&company_id=${orgY}`)
   render(<App />)
-  await stationsFilterUsable()
+  await stationsFollowTopbar()
 })
 
-it('从公司级页面带着 company_id 切到 基地：与直达一致，可清除筛选', async () => {
+it('从公司级页面带着 company_id 切到 基地：与直达一致，可从顶栏换公司', async () => {
   window.history.replaceState(null, '', `/?workspace=alerts&company_id=${orgY}`)
   render(<App />)
   await screen.findByRole('heading', { level: 1, name: '预警列表' })
   fireEvent.click(navButton('基地'))
-  await stationsFilterUsable()
+  await stationsFollowTopbar()
 })

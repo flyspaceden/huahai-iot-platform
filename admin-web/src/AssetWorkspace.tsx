@@ -38,7 +38,7 @@ const readableError = (error: unknown) => {
 
 function StationCode({code,name}:{code:string;name:string}){return <small className="asset-code">编号：<Identifier value={code} label={name+'的基地编号'} copyShort/></small>}
 
-export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefresh, maintenance, historical = false, createAction, organizationId, onCompanyClear, onStructure }: {
+export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefresh, maintenance, historical = false, createAction, organizationId, onCompanyClear, companyFixed = false, onStructure }: {
   kind: Kind; data: AdminSnapshot; currentStationCode?: string; roles: string[]; onRefresh: () => void;
   maintenance?: (key: string) => ReactNode;
   historical?: boolean;
@@ -46,6 +46,8 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   organizationId?:string;
   onStructure?:(company:string,station:string)=>void;
   onCompanyClear?:()=>void;
+  /** 公司由顶栏选定：页面里不再显示公司名和“查看全部授权基地” */
+  companyFixed?:boolean;
 }) {
   const pond=useAdminPond(),managed=!!pond&&['gateways','sensors'].includes(kind)
   const [query, setQuery] = useState('')
@@ -101,9 +103,9 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
   ]
   return <section className="page-section asset-workspace">
     <PageHeader title={historical ? '旧版传感器档案' : labels[kind]} description={historical ? '保留旧版建档记录。档案状态与当前通用采集配置分别记录。' : '选择名称办理业务，内部编号由系统关联。档案启用不代表设备已经在线。'} actions={canCreate && <Button variant="primary" onClick={() => { setNotice(''); if(createAction)createAction();else setEditing('new') }}>新建{labels[kind]}</Button>} />
-    <Toolbar end={<span className="asset-count">当前已加载 {filtered.length} 条</span>}>{(company||companyUnavailable)&&<div className="asset-company"><span title={company?.name??'公司资料未读取'}>{company?.name??'公司资料未读取'}</span><Button variant="text" onClick={()=>{setCompanyFilter(undefined);onCompanyClear?.();setAllStations(true);setPage(0);const url=new URL(window.location.href);url.searchParams.delete('company_id');window.history.replaceState(window.history.state,'',url.pathname+url.search)}}>查看全部授权基地</Button></div>}<TextField label={`搜索${labels[kind]}`} value={query} placeholder={kind === 'stations' ? '基地名称、省市区或详细地址' : '名称、编号或状态'} onChange={e => { setQuery(e.target.value); setPage(0) }} /><Select label="查看范围" disabled={managed||Boolean(company)||companyUnavailable} value={allStations ? 'all' : 'current'} onChange={e => { setAllStations(e.target.value === 'all'); setPage(0) }} options={[{ value: 'current', label: company?'本公司基地':'当前基地' }, { value: 'all', label: '全部授权基地' }]} /></Toolbar>
+    <Toolbar end={<span className="asset-count">当前已加载 {filtered.length} 条</span>}>{!companyFixed&&(company||companyUnavailable)&&<div className="asset-company"><span title={company?.name??'公司资料未读取'}>{company?.name??'公司资料未读取'}</span><Button variant="text" onClick={()=>{setCompanyFilter(undefined);setAllStations(true);setPage(0);const url=new URL(window.location.href);url.searchParams.delete('company_id');window.history.replaceState(window.history.state,'',url.pathname+url.search);onCompanyClear?.()}}>查看全部授权基地</Button></div>}<TextField label={`搜索${labels[kind]}`} value={query} placeholder={kind === 'stations' ? '基地名称、省市区或详细地址' : '名称、编号或状态'} onChange={e => { setQuery(e.target.value); setPage(0) }} /><Select label="查看范围" disabled={managed||Boolean(company)||companyUnavailable} value={allStations ? 'all' : 'current'} onChange={e => { setAllStations(e.target.value === 'all'); setPage(0) }} options={[{ value: 'current', label: company?'本公司基地':'当前基地' }, { value: 'all', label: '全部授权基地' }]} /></Toolbar>
     {companyUnavailable&&<p role="alert">当前公司未加载或访问范围已变化，请重新选择公司。</p>}
-    {companyDenied&&<p role="alert">你在“{company?.name ?? '这家公司'}”没有查看基地的权限。可点“查看全部授权基地”查看其他公司的基地，或联系这家公司的负责人开通。</p>}
+    {companyDenied&&<p role="alert">你在“{company?.name ?? '这家公司'}”没有查看基地的权限。{companyFixed?'':'可点“查看全部授权基地”查看其他公司的基地，或'}联系这家公司的负责人开通。</p>}
     {notice && <p role="status" className="success-copy">{notice}</p>}
     <Table columns={columns} rows={pageRows} rowKey="key" emptyText={`当前范围没有匹配的${labels[kind]}。可以调整筛选；有权限的人员可新建档案。`} />
     <div className="asset-pagination"><Button disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)}>上一页</Button><span>第 {shownPage + 1} / {maxPage + 1} 页</span><Button disabled={shownPage === maxPage} onClick={() => setPage(shownPage + 1)}>下一页</Button></div>

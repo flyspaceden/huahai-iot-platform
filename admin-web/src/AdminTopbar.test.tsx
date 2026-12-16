@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import AdminTopbar, { contextLabel, resetTopbarContext } from './AdminTopbar'
 import { FarmClient } from './api/farm'
 import { farmSidePages } from './AdminSidebar'
-import { PLATFORM_CONTEXT, companyPages, rememberCompanyNames, resetCompanyNames, soleCompanyOf, topbarContextName, useCompanyNames, useCurrentCompanyId } from './companyContext'
+import { PLATFORM_CONTEXT, companyPages, rememberCompanyNames, resetCompanyNames, soleCompanyOf, topbarContextName, useCompanyNames } from './companyContext'
+import { resetCompanySelection, useSelectedCompanyId } from './companySelection'
 import { defaultStation, rememberStation, rememberedStation } from './stationScope'
 import type { Station } from './types'
 
@@ -13,18 +14,18 @@ const names = new Map([['org-a', '甲水产公司'], ['org-b', '乙渔业公司'
 describe('顶栏左侧上下文', () => {
   const admin = { platformAdmin: true, names }
   const member = { platformAdmin: false, names }
-  it('平台管理员：公司级页面显示地址栏公司名，基地级页面显示基地所属公司，平台页面或未选公司显示平台管理', () => {
+  it('平台管理员：公司级页面显示地址栏公司名，基地级页面显示基地所属公司，平台页面显示全部公司，未选公司时为空', () => {
     expect(topbarContextName({ ...admin, page: 'alerts', companyId: 'org-b' })).toBe('乙渔业公司')
-    expect(topbarContextName({ ...admin, page: 'ponds' })).toBe(PLATFORM_CONTEXT)
+    expect(topbarContextName({ ...admin, page: 'ponds' })).toBe('')
     expect(topbarContextName({ ...admin, page: 'gateways', station: { organizationId: 'org-a', organization: '旧名' } })).toBe('甲水产公司')
     expect(topbarContextName({ ...admin, page: 'telemetry', station: { organizationId: 'org-x', organization: '丙公司' } })).toBe('丙公司')
-    expect(topbarContextName({ ...admin, page: 'telemetry', station: null })).toBe(PLATFORM_CONTEXT)
+    expect(topbarContextName({ ...admin, page: 'telemetry', station: null })).toBe('')
+    expect(topbarContextName({ ...admin, page: 'telemetry', companyId: 'org-b', station: null })).toBe('乙渔业公司')
     for (const page of ['organizations', 'health', 'audit', 'recovery', 'approvals'] as const)
       expect(topbarContextName({ ...admin, page, companyId: 'org-a', station: { organizationId: 'org-a' } })).toBe(PLATFORM_CONTEXT)
-    expect(topbarContextName({ ...admin, page: 'stations', companyBases: true, companyId: 'org-b', station: { organizationId: 'org-a' } })).toBe('乙渔业公司')
   })
 
-  it('非平台管理员永不显示“平台管理”：取不到公司名时返回空（顶栏显示中性占位）', () => {
+  it('非平台管理员永不显示“全部公司”：取不到公司名时返回空（顶栏显示中性占位）', () => {
     const multi = { ...member, allowedCompanyIds: new Set(['org-a', 'org-b']) }
     for (const page of ['organizations', 'health', 'audit', 'recovery', 'approvals', 'alerts', 'ponds', 'overview', 'gateways'] as const) {
       expect(topbarContextName({ ...multi, page })).not.toBe(PLATFORM_CONTEXT)
@@ -50,7 +51,7 @@ describe('顶栏左侧上下文', () => {
     const uuid = '6f1c2b7e-1b2c-4d5e-8f90-a1b2c3d4e5f6'
     // 快照里没有公司列表时 station.organization 就是编号
     expect(topbarContextName({ ...member, page: 'ingress', station: { organizationId: uuid, organization: uuid }, names: new Map() })).toBe('')
-    expect(topbarContextName({ ...admin, page: 'ingress', station: { organizationId: uuid, organization: uuid }, names: new Map() })).toBe(PLATFORM_CONTEXT)
+    expect(topbarContextName({ ...admin, page: 'ingress', station: { organizationId: uuid, organization: uuid }, names: new Map() })).toBe('')
     expect(topbarContextName({ ...member, page: 'ingress', soleCompanyId: uuid, station: { organizationId: uuid, organization: uuid }, names: new Map([[uuid, uuid]]) })).toBe('')
     // 地址栏残留别家公司（不在本账号可访问范围）
     expect(topbarContextName({ ...member, page: 'alerts', companyId: 'org-b', allowedCompanyIds: new Set(['org-a']) })).toBe('')
@@ -60,17 +61,17 @@ describe('顶栏左侧上下文', () => {
     // 加盒子 / 加探头也按公司显示（与设备中心一致）
     expect([...companyPages].sort()).toEqual([...farmSidePages, 'add-box', 'add-probe'].sort())
     expect(topbarContextName({ page: 'add-probe', platformAdmin: true, companyId: 'o-1', names: new Map([['o-1', '东海渔业']]) })).toBe('东海渔业')
-    expect(topbarContextName({ page: 'add-box', platformAdmin: true, companyId: '', names: new Map() })).toBe('平台管理')
+    expect(topbarContextName({ page: 'add-box', platformAdmin: true, companyId: '', names: new Map() })).toBe('')
   })
 
   it('页面读到的公司名与切换公司事件会更新顶栏；登出后清空', () => {
     window.history.replaceState(null, '', '/?workspace=alerts&company_id=org-c')
-    const { result } = renderHook(() => ({ names: useCompanyNames(), company: useCurrentCompanyId('alerts') }))
+    const { result } = renderHook(() => ({ names: useCompanyNames(), company: useSelectedCompanyId() }))
     expect(result.current.company).toBe('org-c')
     act(() => rememberCompanyNames([{ organization_id: 'org-c', name: '丙养殖场' }, { organization_id: 'org-z', name: 'org-z' }]))
     expect(result.current.names.get('org-c')).toBe('丙养殖场')
     expect(result.current.names.has('org-z')).toBe(false)
-    act(() => { window.dispatchEvent(new CustomEvent('huahai-farm-company-changed', { detail: 'org-d' })) })
+    act(() => { window.history.replaceState(null, '', '/?workspace=alerts&company_id=org-d'); window.dispatchEvent(new CustomEvent('huahai-farm-company-changed', { detail: 'org-d' })) })
     expect(result.current.company).toBe('org-d')
     act(() => resetCompanyNames())
     expect(result.current.names.get('org-c')).toBeUndefined()
@@ -80,24 +81,24 @@ describe('顶栏左侧上下文', () => {
 
 describe('顶栏占位与读取“我的公司”', () => {
   // 先卸载上一个用例的顶栏，再清空公司名（否则旧顶栏会在清空后立刻重新读取）
-  afterEach(() => { cleanup(); vi.restoreAllMocks(); resetCompanyNames(); resetTopbarContext() })
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); resetCompanySelection(); resetCompanyNames(); resetTopbarContext() })
   function Bar({ platformAdmin, holdPrevious = false, page = 'audit' as const }: { platformAdmin: boolean; holdPrevious?: boolean; page?: 'audit' | 'overview' }) {
     const known = useCompanyNames()
     const context = topbarContextName({ page, platformAdmin, names: known, soleCompanyId: platformAdmin ? undefined : 'org-m' })
     return <AdminTopbar user={{ displayName: '李工' }} context={context} platformAdmin={platformAdmin} holdPrevious={holdPrevious} onLogout={vi.fn()} onPasswordChanged={vi.fn()} />
   }
-  it('公司用户取不到公司名时显示中性占位并只读一次“我的公司”，读到后显示公司名，从不出现平台管理', async () => {
+  it('公司用户取不到公司名时显示中性占位并只读一次“我的公司”，读到后显示公司名，从不出现全部公司', async () => {
     const request = vi.spyOn(FarmClient.prototype, 'request').mockResolvedValue({ items: [{ organization_id: 'org-m', name: '茂名渔业公司' }], has_more: false, next_cursor: null } as never)
     const { rerender } = render(<Bar platformAdmin={false} />)
     const bar = document.querySelector('.topbar')!
-    expect(bar).not.toHaveTextContent('平台管理')
+    expect(bar).not.toHaveTextContent('全部公司')
     expect(within(bar as HTMLElement).getByText('正在读取公司…')).toHaveAttribute('aria-busy', 'true')
     expect(await within(bar as HTMLElement).findByText('公司：茂名渔业公司')).toBeInTheDocument()
     rerender(<Bar platformAdmin={false} />)
     expect(request).toHaveBeenCalledTimes(1)
     expect(request.mock.calls[0][0]).toMatch(/^\/me\/companies\?/)
   })
-  it('读取失败不反复重试，仍不显示平台管理', async () => {
+  it('读取失败不反复重试，仍不显示全部公司', async () => {
     const request = vi.spyOn(FarmClient.prototype, 'request').mockRejectedValue(new Error('HTTP_403'))
     const { rerender } = render(<Bar platformAdmin={false} />)
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
@@ -105,20 +106,20 @@ describe('顶栏占位与读取“我的公司”', () => {
     rerender(<Bar platformAdmin={false} />)
     await act(async () => {})
     expect(request).toHaveBeenCalledTimes(1)
-    expect(document.querySelector('.topbar')).not.toHaveTextContent('平台管理')
+    expect(document.querySelector('.topbar')).not.toHaveTextContent('全部公司')
   })
-  it('平台管理员不读“我的公司”，平台页面显示平台管理', () => {
-    const request = vi.spyOn(FarmClient.prototype, 'request')
+  it('平台页面固定“全部公司”，不能选', () => {
     render(<Bar platformAdmin />)
-    expect(document.querySelector('.topbar')).toHaveTextContent('平台管理')
-    expect(request).not.toHaveBeenCalled()
+    const company = screen.getByRole('combobox', { name: '公司' })
+    expect(company).toHaveDisplayValue('全部公司')
+    expect(company).toBeDisabled()
   })
-  it('切页时管理数据还在读：沿用上一次显示的公司名，不闪出平台管理或占位', () => {
+  it('切页时管理数据还在读：沿用上一次显示的公司名，不闪出全部公司或占位', () => {
     act(() => rememberCompanyNames([{ organization_id: 'org-m', name: '茂名渔业公司' }]))
     const { rerender } = render(<AdminTopbar user={{ displayName: '王' }} context="茂名渔业公司" platformAdmin onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
-    rerender(<AdminTopbar user={{ displayName: '王' }} context={PLATFORM_CONTEXT} platformAdmin holdPrevious onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
+    rerender(<AdminTopbar user={{ displayName: '王' }} context="" platformAdmin holdPrevious onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
     expect(document.querySelector('.topbar')).toHaveTextContent('茂名渔业公司')
-    expect(document.querySelector('.topbar')).not.toHaveTextContent('平台管理')
+    expect(document.querySelector('.topbar')).not.toHaveTextContent('全部公司')
     rerender(<AdminTopbar user={{ displayName: '王' }} context="乙渔业公司" platformAdmin onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
     expect(document.querySelector('.topbar')).toHaveTextContent('乙渔业公司')
   })
@@ -183,15 +184,10 @@ it('顶栏公司名换行显示（最多两行，全文在 title），不再单�
   expect(rule).not.toContain('nowrap')
 })
 
-it('顶栏公司名显示为“公司：名称”（title 同文）；“平台管理”与中性占位不加前缀', () => {
+it('顶栏公司名显示为“公司：名称”（title 同文）；中性占位不加前缀', () => {
   expect(contextLabel('甲水产公司')).toBe('公司：甲水产公司')
-  expect(contextLabel('平台管理')).toBe('平台管理')
   expect(contextLabel('')).toBe('')
-  const view = render(<AdminTopbar user={{ displayName: '王' }} context="平台管理" platformAdmin onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
-  const name = document.querySelector('.topbar .context-name') as HTMLElement
-  expect(name).toHaveTextContent(/^平台管理$/)
-  expect(name).toHaveAttribute('title', '平台管理')
-  view.rerender(<AdminTopbar user={{ displayName: '王' }} context="阳江沿海超长名称水产养殖示范基地合作社" platformAdmin onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
+  render(<AdminTopbar user={{ displayName: '王' }} context="阳江沿海超长名称水产养殖示范基地合作社" platformAdmin onLogout={vi.fn()} onPasswordChanged={vi.fn()} />)
   expect(document.querySelector('.topbar .context-name')).toHaveTextContent(/^公司：阳江沿海超长名称水产养殖示范基地合作社$/)
   expect(document.querySelector('.topbar .context-name')).toHaveAttribute('title', '公司：阳江沿海超长名称水产养殖示范基地合作社')
 })
