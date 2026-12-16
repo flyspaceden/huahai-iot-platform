@@ -18,6 +18,8 @@
 --   参数 p_node 是设备接口路径里的盒子编号 = iot.gateways.node_id（和 service_rpc.sensor_control_require_identity 一致），
 --   不是 gateway_code。
 --   farm.camera_round_ensure(uuid, timestamptz)：没有就建轮次，有就返回原来的。给 huahai_farm_runtime，只能建本公司盒子的。
+--   换相机（拆旧装新、同一编号）后，旧相机没传完的照片不会记到新相机名下：拍摄时间早于现在这台相机的 activated_at
+--   按 UNKNOWN_CAMERA 拒绝；“没拍到”的上报里轮次时间早于 activated_at 的不记。
 --   下划线开头的 5 个是内部函数，不授给任何人。
 --
 --   并发：
@@ -370,7 +372,7 @@ $$;
 -- ── 领上传单 ─────────────────────────────────────────────────────────────────────
 -- 返回的 items 与请求同序：{"state":"UPLOAD","upload_id","expires_at"} / {"state":"DONE","upload_id"} /
 -- {"state":"REJECTED","reason"}；通行证明文由收图服务自己填。
--- failures_recorded = 已记下的条数（含以前报过的）；相机编号对不上、或轮次时间不对的不记、不计数。
+-- failures_recorded = 已记下的条数（含以前报过的）；相机编号对不上、轮次时间不对或早于相机启用的不记、不计数。
 CREATE OR REPLACE FUNCTION farm.camera_intake_begin(
     p_node text, p_nonce text, p_items jsonb, p_failures jsonb, p_grant_hashes text[]) RETURNS jsonb
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
@@ -422,7 +424,7 @@ BEGIN
 
     SELECT c.camera_id INTO item_camera FROM farm.cameras c
     WHERE c.gateway_id = box.gateway_id AND c.organization_id = box.organization_id
-      AND c.slot_no = item.camera_no AND c.status = 'ACTIVE';
+      AND c.slot_no = item.camera_no AND c.status = 'ACTIVE' AND c.activated_at <= item_captured;
     -- 枪机的视角预置位都是空、球机都不是空（120 的触发器保证），按预置位找不到就是 UNKNOWN_VIEW
     SELECT v.view_id INTO item_view FROM farm._camera_current_views(box.gateway_id) v
     WHERE v.camera_id = item_camera AND v.preset_no IS NOT DISTINCT FROM item.preset;
@@ -483,7 +485,7 @@ BEGIN
     END IF;
     SELECT c.camera_id INTO item_camera FROM farm.cameras c
     WHERE c.gateway_id = box.gateway_id AND c.organization_id = box.organization_id
-      AND c.slot_no = item.camera_no AND c.status = 'ACTIVE';
+      AND c.slot_no = item.camera_no AND c.status = 'ACTIVE' AND c.activated_at <= item_round;
     CONTINUE WHEN (item.camera_no IS NOT NULL AND item_camera IS NULL)
       OR date_trunc('hour', item_round AT TIME ZONE 'Asia/Shanghai') <> item_round AT TIME ZONE 'Asia/Shanghai'
       OR item_round NOT BETWEEN now_at - interval '7 days' AND now_at + interval '5 minutes';

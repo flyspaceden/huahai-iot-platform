@@ -105,6 +105,11 @@ def world():
                 membership_id=member,
             )
             bullet, ptz = _camera(c, farm), _camera(c, farm, slot_no=4, kind="PTZ")
+            # 用例里的照片是昨天拍的，相机要在那之前启用
+            c.execute(
+                "UPDATE farm.cameras SET activated_at=%s WHERE gateway_id=%s",
+                (ROUND_AT - timedelta(days=1), farm.gateway),
+            )
             _view(c, farm, bullet)
             for preset in (2, 1):
                 _view(c, farm, ptz, preset_no=preset)
@@ -165,6 +170,8 @@ def test_rejections(world):
     _refused(c, psycopg.Error, "HUAI_REASON:VALIDATION_FAILED", _begin, world, _item(), grants=[])
 
     assert _reason(world, camera_no=4) == "UNKNOWN_VIEW"
+    before_activation = (ROUND_AT - timedelta(days=2)).isoformat()
+    assert _reason(world, round_at=before_activation, captured_at=before_activation) == "UNKNOWN_CAMERA"
     assert _reason(world, byte_size=3_000_001) == "TOO_LARGE"
     assert _reason(world, round_at=(ROUND_AT + timedelta(minutes=30)).isoformat()) == "BAD_ROUND"
     c.execute(
