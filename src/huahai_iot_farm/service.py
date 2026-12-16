@@ -419,7 +419,9 @@ station_id=ANY(%s::uuid[])""",
         }
 
     def _group_for_new_unit(self, tx, station_id):
-        """没选组时定这口塘（地块）归哪个组。按基地加锁，两人同时建也只生成一个“默认分组”。"""
+        """没选组时定这口塘（地块）归哪个组。
+        两人同时建也只生成一个“默认分组”：靠 repository.run 的 SERIALIZABLE 事务和冲突重试保证。
+        按基地加锁只是让后来的人先等着，减少重试。"""
         tx.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended('farm-default-group:'||%s,0))", (str(station_id),)
         )
