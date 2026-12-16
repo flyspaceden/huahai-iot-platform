@@ -1,5 +1,6 @@
 """果园摄像头第 1 期 Task 4：收图服务（假仓库，不连库）。只测主要约定。"""
 
+import asyncio
 import hashlib
 import io
 import json
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from huahai_iot.config_control_service import FileControlKeyVault
+from huahai_iot_farm import camera_images
 from huahai_iot_farm.camera_intake_app import create_camera_intake_app
 from huahai_iot_farm.camera_intake_repository import IntakeError
 from huahai_iot_farm.camera_signing import sign
@@ -196,3 +198,38 @@ def test_failed_registration_can_be_retried(app, signer, jpeg_bytes):
     repository.complete = complete
     assert _put(app, signer().json()["items"][0]["grant"], jpeg_bytes).status_code == 204
     assert {path.name for path in app.photos.iterdir()} == {str(repository.asset), str(repository.thumb)}
+
+
+def test_slow_upload_times_out(app, signer, jpeg_bytes, monkeypatch):
+    """传一点就不动了：到时限作废自己的上传单、删临时文件。"""
+    monkeypatch.setattr(camera_images, "RECEIVE_SECONDS", 0.2)
+    grant = signer().json()["items"][0]["grant"]
+    path = f"{PREFIX}{NODE}/camera-uploads/{app.repository.upload}/content"
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "PUT",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [(b"authorization", f"Bearer {grant}".encode())],
+    }
+    chunks, sent, during = [jpeg_bytes[:100]], [], []
+
+    async def receive():
+        if chunks:
+            return {"type": "http.request", "body": chunks.pop(), "more_body": True}
+        during.extend(path.suffix for path in app.photos.iterdir())
+        await asyncio.Event().wait()
+
+    async def send(message):
+        sent.append(message)
+
+    async def put():
+        await asyncio.wait_for(app.client.app(scope, receive, send), 5)
+
+    asyncio.run(put())
+    assert sent[0]["status"] == 422 and b"SIZE_MISMATCH" in sent[1]["body"]
+    assert during == [".tmp"] and list(app.photos.iterdir()) == []
+    voided = ("reject", NODE, app.repository.upload, _sha(grant.encode()), "SIZE_MISMATCH")
+    assert app.repository.calls[-1] == voided

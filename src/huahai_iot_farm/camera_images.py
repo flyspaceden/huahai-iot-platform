@@ -13,7 +13,8 @@ import hmac
 import logging
 import os
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID
 
@@ -26,7 +27,16 @@ log = logging.getLogger(__name__)
 MAX_PHOTO_BYTES = 3_000_000
 MAX_PIXELS = 40_000_000
 FILE_MODE = 0o640
+RECEIVE_SECONDS = 600  # 收一张照片的总时长上限，和上传通行证的有效期一样长
 _JPEG_HEAD = b"\xff\xd8\xff"
+
+
+# 处理图片专用的两个线程：最多同时处理 2 张，多的排队；不占数据库调用用的默认线程池
+_IMAGE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="camera-image")
+
+
+async def run_image_job(job: Callable, *args):
+    return await asyncio.get_running_loop().run_in_executor(_IMAGE_POOL, job, *args)
 
 
 class ImageRejected(Exception):
@@ -78,24 +88,31 @@ def _publish(temporary: Path, target: Path) -> tuple[int, int]:
 async def receive_jpeg(
     chunks: AsyncIterator[bytes], root: Path, asset_id: UUID, *, byte_size: int, sha256: str
 ) -> tuple[int, int]:
-    """收一张照片到 <root>/<asset_id>，返回宽高。出任何错（包括对方中途断开）都不留临时文件。"""
+    """收一张照片到 <root>/<asset_id>，返回宽高。出任何错（包括对方中途断开、超时）都不留临时文件。"""
     limit = min(byte_size, MAX_PHOTO_BYTES)
     temporary = _temporary(root, asset_id)
     digest, size = hashlib.sha256(), 0
     try:
         with temporary.open("xb") as file:
             os.fchmod(file.fileno(), FILE_MODE)
-            async for chunk in chunks:
-                size += len(chunk)
-                if size > limit:
-                    raise ImageRejected("TOO_LARGE", 413)
-                digest.update(chunk)
-                file.write(chunk)
+            try:
+                async with asyncio.timeout(RECEIVE_SECONDS) as deadline:
+                    async for chunk in chunks:
+                        size += len(chunk)
+                        if size > limit:
+                            raise ImageRejected("TOO_LARGE", 413)
+                        digest.update(chunk)
+                        file.write(chunk)
+            except TimeoutError:
+                # 只认自己的时限；系统调用超时也是 TimeoutError，外面来的取消是 CancelledError，都照原样抛出
+                if not deadline.expired():
+                    raise
+                raise ImageRejected("SIZE_MISMATCH", 422) from None
         if size != byte_size:
             raise ImageRejected("SIZE_MISMATCH", 422)
         if not hmac.compare_digest(digest.hexdigest(), sha256):
             raise ImageRejected("SHA256_MISMATCH", 422)
-        return await asyncio.to_thread(_publish, temporary, root / str(asset_id))
+        return await run_image_job(_publish, temporary, root / str(asset_id))
     finally:
         temporary.unlink(missing_ok=True)
 

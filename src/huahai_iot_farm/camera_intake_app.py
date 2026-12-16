@@ -25,7 +25,7 @@ from starlette.requests import ClientDisconnect
 
 from huahai_iot.config_control_service import FileControlKeyVault
 
-from .camera_images import ImageRejected, make_camera_thumb, receive_jpeg
+from .camera_images import ImageRejected, make_camera_thumb, receive_jpeg, run_image_job
 from .camera_intake_repository import CameraIntakeRepository, IntakeError
 from .camera_signing import SignatureError, verify
 
@@ -189,10 +189,6 @@ def create_camera_intake_app(
         ]
         return JSONResponse({**result, "items": items}, headers={"Cache-Control": "no-store"})
 
-    def register(node: str, upload_id: UUID, asset_id: UUID, thumb_id: UUID, width: int, height: int):
-        thumb = make_camera_thumb(root, asset_id, thumb_id) or {}
-        repository.complete(node, upload_id, width, height, thumb.get("sha256"), thumb.get("byte_size"))
-
     @app.put(DEVICE_PATH + "/camera-uploads/{upload_id}/content")
     async def content(request: Request, node: str, upload_id: str):
         # 没有钥匙的盒子和没登记的盒子回答一样；撤掉钥匙后，手里的通行证也不能再用
@@ -219,7 +215,10 @@ def create_camera_intake_app(
         else:
             # 登记失败不作废：原图已经核对落盘，而断线时分不清库里提交了没有。盒子再领单时，
             # 已登记的得到 DONE，没登记的得到同一个编号，重传会用回同一个文件，不留没人认的原图。
-            await asyncio.to_thread(register, node, upload, asset_id, thumb_id, width, height)
+            thumb = await run_image_job(make_camera_thumb, root, asset_id, thumb_id) or {}
+            await asyncio.to_thread(
+                repository.complete, node, upload, width, height, thumb.get("sha256"), thumb.get("byte_size")
+            )
             return Response(status_code=204)
         log.warning("camera upload rejected: upload=%s reason=%s", upload, failure.code)
         try:
