@@ -99,6 +99,9 @@ def places(ins):  # noqa: F811
         group = c.execute(
             "INSERT INTO farm.management_groups(organization_id,station_id,name) VALUES(%s,%s,'单独一组')"
             " RETURNING group_id", (ins.org, ins.station)).fetchone()[0]
+        empty_group = c.execute(
+            "INSERT INTO farm.management_groups(organization_id,station_id,name) VALUES(%s,%s,'空组')"
+            " RETURNING group_id", (ins.org, ins.station)).fetchone()[0]
         # 换组要走留痕流程，这里直接在新组里建 1 号塘；原来的一口塘停用，不计数
         ins.pond_a = str(c.execute(
             "INSERT INTO farm.production_units(organization_id,station_id,group_id,unit_type,name)"
@@ -120,8 +123,10 @@ def places(ins):  # noqa: F811
     add_box(ins, field, "荔枝盒子")
     add_box(ins, ins.pond_b, "取消的盒子", seen=False, cancelled=True)
     s.person("组员", "FARMER", phone=new_phone(), scopes=[("group", str(group))])
+    s.person("空组组长", "MANAGER", phone=new_phone(), scopes=[("group", str(empty_group))])
     return SimpleNamespace(
         path=s.path, owner=ins.farm, group_member=s.client("组员"),
+        empty_group_member=s.client("空组组长"),
         no_device=member_with(ins, ["production.read"], units=[ins.pond_a]),
         insurer=InsurerStandIn(ins), insurer_person=ins.client,
         station=ins.station, other_station=s.ids.west, foreign_station=str(foreign_station),
@@ -147,8 +152,17 @@ def test_group_member_sees_only_own_ponds(places):
     path = places.path
     detail = data(places.group_member.get(path(f"/bases/{places.station}")))
     assert [u["name"] for u in detail["units"]] == ["1号塘"] and detail["whole_station"] is False
-    assert len(detail["groups"]) == 1
+    assert [(g["name"], g["can_add"]) for g in detail["groups"]] == [("单独一组", True)]
     assert by_id(data(places.group_member.get(path("/bases"))), places.station)["boxes"]["total"] == 1
+
+
+def test_member_of_an_empty_group_can_reach_it(places):
+    path = places.path
+    detail = data(places.empty_group_member.get(path(f"/bases/{places.station}")))
+    assert [(g["name"], g["can_add"]) for g in detail["groups"]] == [("空组", True)] and detail["units"] == []
+    assert [b["station_id"] for b in data(places.empty_group_member.get(path("/bases")))["items"]] == [
+        places.station
+    ]
 
 
 def test_unreachable_bases_are_not_found(places):
@@ -164,4 +178,7 @@ def test_unreachable_bases_are_not_found(places):
 def test_member_without_device_permission_gets_no_box_state(places):
     path = places.path
     assert by_id(data(places.no_device.get(path("/bases"))), places.station)["boxes"] is None
-    assert unit(data(places.no_device.get(path(f"/bases/{places.station}"))), "1号塘")["boxes"] is None
+    detail = data(places.no_device.get(path(f"/bases/{places.station}")))
+    assert unit(detail, "1号塘")["boxes"] is None
+    # 只分到一口塘：看得到塘所在的组，但不能在里面新建
+    assert [(g["name"], g["can_add"]) for g in detail["groups"]] == [("单独一组", False)]

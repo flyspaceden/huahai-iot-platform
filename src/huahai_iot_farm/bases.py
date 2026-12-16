@@ -1,6 +1,6 @@
 """基地列表和基地详情（只读）：基地里有哪些塘和地块、养什么、种什么、盒子好不好。
 
-能看到的基地与 bootstrap 一致：范围内的基地，加上范围内的塘和地块所在的基地；看不到的一律 404。
+能看到的基地：范围内的基地，加上范围内的组（没有塘的也算）、塘和地块所在的基地；看不到的一律 404。
 盒子状态只取一次设备清单（device_board.devices），不逐塘查。"""
 
 from . import device_board, place_boxes
@@ -45,7 +45,24 @@ def _units(tx, station_id=None):
     )
 
 
-def _stations(tx, units, station_id=None):
+def _groups(tx, units, station_id=None):
+    """范围内的组（没有塘的也给），加上看得到的塘所在的组。
+    can_add 表示这个人的范围包含这个组，能在里面建塘和地块；只分到塘的人为 False。"""
+    if "structure.group.read" not in tx.permissions():
+        return []
+    scope, params = tx.scope_sql("group", "g")
+    rows = tx.all(
+        f"""SELECT g.group_id,g.station_id,g.name,g.status,g.version,({scope}) AS can_add
+        FROM farm.management_groups g
+        WHERE g.organization_id=%s AND (%s::uuid IS NULL OR g.station_id=%s)
+        ORDER BY g.sort_order,g.created_at,g.group_id""",
+        (*params, tx.org, station_id, station_id),
+    )
+    through_units = {row["group_id"] for row in units}
+    return [row for row in rows if row["can_add"] or row["group_id"] in through_units]
+
+
+def _stations(tx, units, groups, station_id=None):
     """看得到的基地；whole_station 表示这个人的范围包含整个基地。"""
     scope, params = tx.scope_sql("station", "r")
     rows = tx.all(
@@ -55,8 +72,8 @@ def _stations(tx, units, station_id=None):
         (*params, tx.org, station_id, station_id),
     )
     by_station = "structure.station.read" in tx.permissions()
-    through_units = {row["station_id"] for row in units}
-    return [r for r in rows if (by_station and r["whole_station"]) or r["station_id"] in through_units]
+    reached = {row["station_id"] for row in [*units, *groups]}
+    return [r for r in rows if (by_station and r["whole_station"]) or r["station_id"] in reached]
 
 
 def _device_items(tx):
@@ -115,24 +132,10 @@ def _base(station, units, boxes):
     }
 
 
-def _groups(tx, station, units):
-    if "structure.group.read" not in tx.permissions():
-        return []
-    rows = tx.all(
-        "SELECT group_id,name,status,version FROM farm.management_groups"
-        " WHERE organization_id=%s AND station_id=%s ORDER BY sort_order,created_at,group_id",
-        (tx.org, station["station_id"]),
-    )
-    if station["whole_station"]:
-        return rows
-    mine = {u["group_id"] for u in units}
-    return [row for row in rows if row["group_id"] in mine]
-
-
 def listing(tx) -> dict:
     _member(tx)
     units = _units(tx)
-    stations = _stations(tx, units)
+    stations = _stations(tx, units, _groups(tx, units))
     boxes = _boxes(tx)
     by_station = {}
     for u in units:
@@ -143,7 +146,8 @@ def listing(tx) -> dict:
 def detail(tx, station_id) -> dict:
     _member(tx)
     units = _units(tx, station_id)
-    station = next(iter(_stations(tx, units, station_id)), None)
+    groups = _groups(tx, units, station_id)
+    station = next(iter(_stations(tx, units, groups, station_id)), None)
     if not station:
         fail()
     boxes = _boxes(tx)
@@ -159,7 +163,7 @@ def detail(tx, station_id) -> dict:
         "longitude": None if station["longitude"] is None else float(station["longitude"]),
         "remote_monitoring": station["remote_monitoring"],
         "whole_station": station["whole_station"],
-        "groups": _groups(tx, station, units),
+        "groups": [{key: value for key, value in g.items() if key != "station_id"} for g in groups],
         "units": [
             {
                 **{key: value for key, value in u.items() if key != "station_id"},
