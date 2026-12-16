@@ -41,10 +41,8 @@ from .sensor_documents import DocumentUploadRequest, validate_upload
 
 API_PREFIX = "/api/iot/admin/v1"
 _IF_MATCH = re.compile(r'^(?:W/)?"?([1-9][0-9]*)"?$')
-# 仓库层把数据库异常和并发冲突也包成 409；它们不是业务拒绝，要让客户端用同一个键重试。
-RETRYABLE_WRITE_REASONS = frozenset(
-    {"DATABASE_OPERATION_REJECTED", "SERIALIZATION_CONFLICT", "IDEMPOTENCY_REQUEST_IN_PROGRESS"}
-)
+# 仓库层把并发冲突也包成 409；它们不是业务拒绝，要让客户端用同一个键重试。
+RETRYABLE_WRITE_REASONS = frozenset({"SERIALIZATION_CONFLICT", "IDEMPOTENCY_REQUEST_IN_PROGRESS"})
 
 
 class StrictRequest(BaseModel):
@@ -743,6 +741,11 @@ def install_phase2_routes(
                 target_hint=item.station_code,
             ).value
         except api_error as error:
+            if error.reason_code == "DATABASE_OPERATION_REJECTED":
+                # 基地已经存上了：换成“还没办完”，客户端才不会当成没保存而另建一个
+                raise api_error(
+                    409, "IDEMPOTENCY_REQUEST_IN_PROGRESS", "基地已经建好，还没启用完，请再点一次。"
+                ) from error
             if error.status_code >= 500 or error.reason_code in RETRYABLE_WRITE_REASONS:
                 raise
             return item

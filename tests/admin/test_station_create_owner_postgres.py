@@ -2,10 +2,12 @@
 只连本机任务专用测试库，每个用例在事务内造数、最后回滚；调用方式与线上一致。"""
 
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 from test_company_opening_postgres import (
     DSN_FILE,
@@ -15,6 +17,14 @@ from test_company_opening_postgres import (
     platform_admin,
     tx,
 )
+from test_role_backend_postgres import sms_login
+
+from huahai_iot_admin.api import API_PREFIX, SESSION_COOKIE, AdminSettings, create_admin_app
+from huahai_iot_admin.function_permissions import FunctionPermissionService
+from huahai_iot_admin.postgres_repository import PostgresAdminRepository
+from huahai_iot_admin.security import token_hash
+
+ORIGIN = "https://station-create.test"
 
 pytestmark = pytest.mark.skipif(
     not DSN_FILE.exists(), reason="未起本机专用测试库（scripts/dev/live_test_db.sh up）"
@@ -131,3 +141,124 @@ def test_owner_with_leftover_personal_settings_still_creates(variant):
         org, owner = opened(c, platform)
         leave_personal_setting(c, org, owner)  # 停用成员时留下的：不继承职责权限、没有任何授权
         assert create(c, owner, org, org, variant)["status"] == "INACTIVE"
+
+
+class InTransaction:
+    """把仓库的每次“新连接”接到本事务的一个保存点上：以 huahai_admin_login 身份执行，出错只退这一段。"""
+
+    def __init__(self, c):
+        self.c = c
+
+    def __getattr__(self, name):
+        return getattr(self.c, name)
+
+    def __enter__(self):
+        self.savepoint = self.c.transaction()
+        self.savepoint.__enter__()
+        # 操作授权按（进程, 事务, 动作）记，同一事务里的下一次请求先清掉
+        self.c.execute("SET LOCAL session_replication_role=replica")
+        self.c.execute(
+            "DELETE FROM iam.request_capabilities "
+            "WHERE backend_pid=pg_backend_pid() AND transaction_id=txid_current()"
+        )
+        self.c.execute("SET LOCAL session_replication_role=origin")
+        self.c.execute("SET SESSION AUTHORIZATION huahai_admin_login")
+        return self
+
+    def __exit__(self, *error):
+        if error[0] is None:
+            self.c.execute("RESET SESSION AUTHORIZATION")
+        return self.savepoint.__exit__(*error)
+
+    def execute(self, sql, params=None):
+        if str(sql).startswith("SET TRANSACTION ISOLATION LEVEL"):
+            return None  # 外层事务已经开始，改不了隔离级别
+        return self.c.execute(sql, params)
+
+
+def computer(c, admin_user):
+    """这个账号登录后的电脑后台：真实的应用、仓库和权限判断。"""
+    raw, csrf, session = uuid4().hex, uuid4().hex, uuid4()
+    c.execute(
+        "INSERT INTO iam.admin_sessions(session_id,session_family_id,user_id,user_version,token_hash,"
+        "csrf_hash,issued_at,last_seen_at,idle_expires_at,absolute_expires_at,auth_time,mfa_assurance) "
+        "SELECT %s,%s,user_id,version,%s,%s,now(),now(),now()+interval '1 hour',"
+        "now()+interval '2 hours',now(),'TOTP' FROM iam.admin_users WHERE user_id=%s",
+        (session, uuid4(), token_hash(raw), token_hash(csrf), admin_user),
+    )
+    c.execute(
+        "INSERT INTO iam.admin_session_tokens(token_hash,session_id,csrf_hash,issued_at) "
+        "VALUES(%s,%s,%s,now())",
+        (token_hash(raw), session, token_hash(csrf)),
+    )
+    repo = PostgresAdminRepository(connect_factory=lambda: InTransaction(c))
+
+    def clock():
+        return datetime.now(UTC)
+
+    app = create_admin_app(
+        repository=repo,
+        now=clock,
+        settings=AdminSettings(allowed_origins=frozenset({ORIGIN}), require_login_mfa=False),
+        function_permission_service=FunctionPermissionService(repo, clock=clock, require_mfa=False),
+    )
+    client = TestClient(app, base_url=ORIGIN, headers={"Origin": ORIGIN, "X-CSRF-Token": csrf})
+    client.cookies.set(SESSION_COOKIE, raw)
+    return client
+
+
+def manager(c, org, *, station=None):
+    """有“基地设置”的场长；给了 station 就只管这一个基地，否则是全公司范围。返回后台账号。"""
+    phone, person = new_phone(), uuid4()
+    c.execute(
+        "INSERT INTO farm.business_users(user_id,display_name,phone,status) VALUES(%s,'场长',%s,'ACTIVE')",
+        (person, phone),
+    )
+    membership = c.execute(
+        "INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) "
+        "VALUES(%s,%s,'MANAGER',%s) RETURNING membership_id",
+        (org, person, "SCOPED" if station else "ALL_COMPANY"),
+    ).fetchone()[0]
+    if station:
+        c.execute(
+            "INSERT INTO farm.member_scopes(organization_id,membership_id,station_id,granted_by) "
+            "VALUES(%s,%s,%s,%s)",
+            (org, membership, station, person),
+        )
+    c.execute(
+        "INSERT INTO farm.member_permission_overrides(organization_id,membership_id,permission_code,"
+        "allowed,updated_by) VALUES(%s,%s,'station:update',true,%s)",
+        (org, membership, person),
+    )
+    return sms_login(c, phone)[0]
+
+
+def post_base(c, admin_user, org, name, **position):
+    body = {"organization_id": str(org), "name": name, "station_type": "MIXED", "province": "广东省",
+            "city": "阳江市", "district": "江城区", **position}
+    with computer(c, admin_user) as client:
+        return client.post(f"{API_PREFIX}/stations", json=body, headers={"Idempotency-Key": uuid4().hex})
+
+
+def bases_named(c, org, name):
+    return c.execute(
+        "SELECT count(*) FROM iot.stations WHERE organization_id=%s AND name=%s", (org, name)
+    ).fetchone()[0]
+
+
+@pytest.mark.parametrize("position", [{}, {"latitude": 21.8, "longitude": 111.9}], ids=["无位置", "有位置"])
+def test_only_whole_company_people_create_bases(position):
+    with station_tx() as (c, platform):
+        org, owner = opened(c, platform)
+        first = post_base(c, owner, org, "负责人建的", **position)
+        assert first.status_code == 201, first.text
+        everywhere = post_base(c, manager(c, org), org, "全公司场长建的", **position)
+        assert everywhere.status_code == 201, everywhere.text
+
+        one_base = manager(c, org, station=first.json()["data"]["station_id"])
+        refused = post_base(c, one_base, org, "一个基地的场长建的", **position)
+        assert refused.status_code == 403, refused.text
+        error = refused.json()["error"]
+        assert (error["reason_code"], error["message"]) == (
+            "SCOPE_FORBIDDEN", "你只管部分基地，不能新建基地")
+        assert bases_named(c, org, "一个基地的场长建的") == 0

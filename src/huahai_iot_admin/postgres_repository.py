@@ -371,6 +371,10 @@ _MESSAGE_REASON: tuple[tuple[str, str], ...] = (
 )
 
 
+# 行级安全拒绝写 iot.stations 时数据库的原话（建基地时在 RETURNING 处核对能不能看到新基地）
+_STATION_ROW_REFUSED = 'new row violates row-level security policy for table "stations"'
+
+
 class _PostgresAdminCore:
     """Phase 1/2 PostgreSQL core composed with the Phase 3 RPC mixin below."""
 
@@ -1362,13 +1366,25 @@ class _PostgresAdminCore:
                 self._command(command),
             )
             statement = "SELECT admin_rpc.create_station(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
-        value = self._protected_rpc(
-            "station.create",
-            statement,
-            params,
-            organization_id=organization_id,
-            write=True,
-        )
+        try:
+            value = self._protected_rpc(
+                "station.create",
+                statement,
+                params,
+                organization_id=organization_id,
+                write=True,
+            )
+        except MetadataRepositoryError as error:
+            # 范围只有部分基地的人看不到新基地，建不成；只认这一条，别的数据库错误照旧
+            cause = error.__cause__
+            if (
+                isinstance(cause, psycopg.errors.InsufficientPrivilege)
+                and cause.diag.message_primary == _STATION_ROW_REFUSED
+            ):
+                raise MetadataRepositoryError(
+                    403, "SCOPE_FORBIDDEN", "你只管部分基地，不能新建基地"
+                ) from cause
+            raise
         return self._write_result(value, self._station)
 
     def update_station(

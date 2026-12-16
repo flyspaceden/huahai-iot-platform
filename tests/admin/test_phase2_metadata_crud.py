@@ -474,8 +474,11 @@ def test_created_base_is_returned_when_activation_fails(monkeypatch) -> None:
         made = post_station()
         assert made.status_code == 201 and made.json()["data"]["status"] == "INACTIVE"
         # 数据库异常也被仓库层包成同一种错误，不能当成“没启用”悄悄返回。
+        # 基地已经存上了，所以不能回“数据库拒绝”：网页连着两次收到它就当作没保存、换新编号。
         patch.setattr(repo, "transition_station", raises(409, "DATABASE_OPERATION_REJECTED"))
-        assert post_station().status_code == 409
+        unfinished = post_station()
+        assert unfinished.status_code == 409
+        assert unfinished.json()["error"]["reason_code"] == "IDEMPOTENCY_REQUEST_IN_PROGRESS"
     # 同一个键重试会接着启用，不会多出一个基地。
     retried = post_station()
     assert retried.status_code == 201 and retried.json()["data"]["status"] == "ACTIVE"
