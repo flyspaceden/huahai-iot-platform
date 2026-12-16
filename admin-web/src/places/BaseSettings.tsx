@@ -1,5 +1,5 @@
 // 更多菜单里改基地的两件事：卫星监测范围、停用基地。后端按版本号把关，版本冲突时先重读再决定。
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useUnsavedGuard } from '../companySelection'
 import { Button, Dialog, Drawer } from '../design'
 import { monitoringRequest, validMonitoring, type RemoteMonitoring } from '../remoteMonitoring'
@@ -79,8 +79,11 @@ export function StopBaseDialog({ base, reread, onSaved, onClose }: Props) {
   }
   // 结果不明时要能重发，不能因为重读到盒子就收起按钮
   const blocked = !opening && !problem && hasBoxes(base) && !checking && !busy && !uncertain
+  // 原来有焦点的按钮被换掉时，焦点留在框里
+  const understood = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (blocked && !document.activeElement?.closest('[role="alertdialog"]')) understood.current?.focus() }, [blocked])
   return <Dialog open role="alertdialog" title="停用基地" description={base.name} onClose={onClose} closeDisabled={locked}
-    footer={blocked ? <Button onClick={onClose}>知道了</Button> : <><Button disabled={locked} onClick={onClose}>取消</Button><Button variant="danger" loading={opening || checking || busy} onClick={() => { void stop() }}>停用</Button></>}>
+    footer={blocked ? <Button ref={understood} onClick={onClose}>知道了</Button> : <><Button disabled={locked} onClick={onClose}>取消</Button><Button variant="danger" loading={opening || checking || busy} onClick={() => { void stop() }}>停用</Button></>}>
     <p>{blocked ? HAS_BOXES : '以前的数据都保留，随时可以恢复。'}</p>
     {!blocked && (problem || error) && <p role="alert" className="places-error">{problem || error}</p>}
   </Dialog>

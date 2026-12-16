@@ -452,7 +452,10 @@ it('改位置：还在监测范围里只交坐标；移出去先说明，再按�
   Object.assign(base, { longitude: 111.9995 })
   const outside = await open()
   pick('名称和位置'); await nudge(2)
-  expect(screen.getByText(warning)).toBeInTheDocument()
+  // 放在固定的底栏里，不滚动也看得见
+  const notice = screen.getByText(warning)
+  expect(notice).toHaveAttribute('role', 'status')
+  expect(notice.closest('footer')).toContainElement(screen.getByRole('button', { name: '保存' }))
   click('保存')
   await closed()
   expect(adminApi.mutate.mock.calls[1][2].remote_monitoring).toMatchObject({ enabled: true, ownership_status: 'UNCONFIRMED' })
@@ -463,16 +466,35 @@ it('改位置：还在监测范围里只交坐标；移出去先说明，再按�
   expect(screen.queryByText(warning)).toBeNull()
 })
 
-it('有监测范围的基地换了地区又没有位置：先请人选位置，不发请求', async () => {
+it('有监测范围的基地换了地区、地图又读不出来：不说可以先保存，保存时请人重新读取', async () => {
   await open()
   pick('名称和位置')
   await screen.findByLabelText('点击选择基地位置')
   loadRegionMap.mockRejectedValue(new Error('REGION_UNAVAILABLE'))
   choose('区县', '阳东区')
   await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeEnabled())
+  expect(screen.getByRole('alert')).toHaveTextContent('地图暂时读不出来。')
+  expect(screen.queryByText(/可以先保存/)).toBeNull()
   click('保存')
-  expect(await screen.findByText('请在地图上选一下位置。')).toBeInTheDocument()
+  expect(await screen.findByText('还没有位置，请点“重新读取”。')).toBeInTheDocument()
   expect(adminApi.mutate).not.toHaveBeenCalled()
+  loadRegionMap.mockResolvedValue(region)
+  click('重新读取')
+  await screen.findByLabelText('点击选择基地位置')
+  expect(screen.queryByText('还没有位置，请点“重新读取”。')).toBeNull()
+  click('保存')
+  await closed()
+  expect(adminApi.mutate).toHaveBeenCalledTimes(1)
+})
+
+it('停用基地重读到盒子：按钮换成“知道了”，焦点还在框里', async () => {
+  await open()
+  pick('停用基地')
+  const dialog = screen.getByRole('alertdialog'), stop = await within(dialog).findByRole('button', { name: '停用' })
+  await waitFor(() => expect(stop).toBeEnabled())
+  base.units = [unit(1, { boxes: [{ gateway_id: 'b1', name: null, label: '正常', attention: false }] })]
+  stop.focus(); fireEvent.click(stop)
+  expect(await within(dialog).findByRole('button', { name: '知道了' })).toHaveFocus()
 })
 
 it('建塘时别人刚加了分组：补出分组让人选，填过的还在', async () => {

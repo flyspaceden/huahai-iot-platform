@@ -13,9 +13,10 @@ const positionOf = (point: LonLat): Position => { const [lon, lat] = gcjToWgs(po
 const AUTO_LIMIT_MS = 8_000
 /**
  * autoCenter：地区选全后自动放在地区中心（onChange 的 auto 为 true），区、市、省的图依次试；一共最多等 8 秒；读不出来就不定位，不拦保存。
+ * positionRequired：没有位置就不能保存，读不出来时不说“可以先保存”。
  * onLocating：正在自动定位时为 true。
  */
-export default function StationLocationPicker({ value, onChange, disabled = false, autoCenter = false, onLocating, ...monitoring }: { value: LocationValues; disabled?: boolean; autoCenter?: boolean; onLocating?: (busy: boolean) => void; onChange: (position: Position, auto?: boolean) => void } & MonitoringProps) {
+export default function StationLocationPicker({ value, onChange, disabled = false, autoCenter = false, positionRequired = false, onLocating, ...monitoring }: { value: LocationValues; disabled?: boolean; autoCenter?: boolean; positionRequired?: boolean; onLocating?: (busy: boolean) => void; onChange: (position: Position, auto?: boolean) => void } & MonitoringProps) {
   const code = autoCenter ? regionReady(value) ? regionCodes(value).join() : '' : addressRegionCode(value)
   const [state, setState] = useState<{ code: string; map?: RegionMap; error?: string }>({ code: '' })
   const [retry, setRetry] = useState(0)
@@ -28,7 +29,7 @@ export default function StationLocationPicker({ value, onChange, disabled = fals
     latest.current.onLocating?.(autoCenter && Boolean(code) && empty())
     const giveUp = () => {
       controller.abort()
-      setState({ code, error: autoCenter ? '地图暂时读不出来，可以先保存。' : '区域图暂时无法读取，请重试或重新选择地区。' })
+      setState({ code, error: autoCenter ? '地图暂时读不出来' : '区域图暂时无法读取，请重试或重新选择地区。' })
       latest.current.onLocating?.(false)
     }
     const limit = autoCenter && code ? setTimeout(giveUp, AUTO_LIMIT_MS) : undefined
@@ -52,7 +53,7 @@ export default function StationLocationPicker({ value, onChange, disabled = fals
   const map = state.code === code ? state.map : undefined
   const saved = value.latitude?.trim() && value.longitude?.trim() && validPosition(Number(value.longitude), Number(value.latitude))
   if (autoCenter) return !code ? null : <section className="station-location station-location--auto" aria-label="地图位置"><h3>地图位置</h3>
-    {state.error && state.code === code ? <p role="alert">{state.error}<button type="button" disabled={disabled} onClick={() => setRetry(n => n + 1)}>重新读取</button></p> : !map ? <p role="status">正在读取地图…</p> : <LocationMap key={code} auto map={map} value={value} onChange={onChange} disabled={disabled} {...monitoring} />}
+    {state.error && state.code === code ? <p role="alert">{state.error}{positionRequired ? '。' : '，可以先保存。'}<button type="button" disabled={disabled} onClick={() => setRetry(n => n + 1)}>重新读取</button></p> : !map ? <p role="status">正在读取地图…</p> : <LocationMap key={code} auto map={map} value={value} onChange={onChange} disabled={disabled} {...monitoring} />}
   </section>
   return <section className="station-location" aria-label="基地地图定位"><header><div><h3>地图定位</h3><p>选好省市区后，点击地图确定位置，系统自动记录坐标。</p></div><span className={saved ? 'is-selected' : ''}>{saved ? '已选位置 · 待核验' : '尚未选定位置'}</span></header>
     {!code ? <p role="status">先选择省市区，再定位基地。</p> : state.error ? <p role="alert">{state.error}<button type="button" disabled={disabled} onClick={() => setRetry(n => n + 1)}>重新读取区域图</button></p> : !map ? <p role="status">正在读取地址所在区域…</p> : <LocationMap key={code} map={map} value={value} onChange={onChange} disabled={disabled} {...monitoring} />}

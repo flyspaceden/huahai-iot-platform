@@ -22,6 +22,7 @@ function rebase(mine: Values, before: Values, fresh: Values): Values {
   for (const keys of [['name'], ['address_detail'], PLACE] as const) if (keep(keys)) for (const key of keys) next[key] = mine[key]
   return next
 }
+const NO_POSITION = '还没有位置，请点“重新读取”。'
 const sameRegion = (a: Values, b: Values) => REGION.every(key => a[key] === b[key])
 
 /** 新建时的请求体；修改时只带改过的项。 */
@@ -80,8 +81,7 @@ export default function BaseDrawer({ base: opened, org, reread, onSaved, onClose
     if (!uncertain) {
       if (!values.name.trim()) return setInvalid('请填写基地名称。')
       if (!regionReady(values)) return setInvalid('请选择地区。')
-      // 有监测范围的基地不能没有位置
-      if (base?.remote_monitoring && payload.latitude === null) return setInvalid('请在地图上选一下位置。')
+      if (noPosition) return setInvalid(NO_POSITION)
       if (base && !Object.keys(payload).length) return onClose()
     }
     const result = await run()
@@ -92,8 +92,10 @@ export default function BaseDrawer({ base: opened, org, reread, onSaved, onClose
   const labels = { province: '省份', city: '城市', district: '区县' }
   const parent = { province: true, city: Boolean(values.province), district: Boolean(values.city) }
   const message = invalid || error
+  // 有监测范围的基地不能没有位置
+  const noPosition = Boolean(base?.remote_monitoring) && payload.latitude === null
   return <Drawer open size="sm" title={base ? '名称和位置' : '新建基地'} description={base ? base.name : org.name} onClose={close} closeDisabled={locked} closeOnScrim={false} panelClassName="places-drawer"
-    footer={<><Button disabled={locked} onClick={close}>取消</Button><Button variant="primary" type="submit" form={formId} loading={busy} disabled={locating}>保存</Button></>}>
+    footer={<>{base?.remote_monitoring?.enabled && 'remote_monitoring' in payload && <p role="status" className="places-warning">位置移出了卫星监测范围，保存后范围会重新设，归属要重新确认。</p>}<Button disabled={locked} onClick={close}>取消</Button><Button variant="primary" type="submit" form={formId} loading={busy} disabled={locating}>保存</Button></>}>
     <form id={formId} className="places-form" noValidate onSubmit={event => { void submit(event) }}>
       <TextField label="基地名称" required maxLength={256} disabled={locked} placeholder="例如：东平基地" value={values.name} onChange={event => change({ name: event.target.value })} />
       <FormRow label="地区" required htmlFor={formId + '-province'}>
@@ -104,9 +106,12 @@ export default function BaseDrawer({ base: opened, org, reread, onSaved, onClose
         </select></div>)}</div>
       </FormRow>
       <TextField label="详细地址" maxLength={512} disabled={locked} placeholder="镇、村，可以不填" value={values.address_detail} onChange={event => change({ address_detail: event.target.value })} />
-      <StationLocationPicker autoCenter disabled={locked} value={values} onLocating={setLocating}
-        onChange={(position, auto) => auto ? setValues(current => ({ ...current, ...position })) : change(position)} />
-      {base?.remote_monitoring?.enabled && 'remote_monitoring' in payload && <p role="status" className="places-notice">位置移出了卫星监测范围，保存后范围会重新设，归属要重新确认。</p>}
+      <StationLocationPicker autoCenter positionRequired={noPosition} disabled={locked} value={values} onLocating={setLocating}
+        onChange={(position, auto) => {
+          if (!auto) return change(position)
+          setInvalid(current => current === NO_POSITION ? '' : current)
+          setValues(current => ({ ...current, ...position }))
+        }} />
       {message && <p role="alert" className="places-error">{message}</p>}
     </form>
   </Drawer>

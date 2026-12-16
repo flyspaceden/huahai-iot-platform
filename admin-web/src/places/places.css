@@ -23,6 +23,8 @@
 .places-form { display: grid; gap: var(--sp-16); min-width: 0; }
 .places-region { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-8); }
 .places-error { margin: 0; color: var(--crit-ink); }
+/* 抽屉底栏里的提醒：独占一行，在按钮上面 */
+.places-warning { flex: 1 0 100%; box-sizing: border-box; min-width: 0; margin: 0; padding: var(--sp-8) var(--sp-12); border-left: 3px solid var(--warn); border-radius: var(--r-6); background: var(--warn-weak); color: var(--warn-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
 .places-drawer .station-location { margin: 0; padding: 0; border: 0; background: none; color: var(--ink); }
 .places-drawer .station-location h3 { font-size: var(--fs-13); font-weight: var(--fw-medium); }
 .places-drawer .station-location-toolbar { margin: var(--sp-8) 0; }
