@@ -17,7 +17,7 @@ const permissions = (codes: string[], surface: FunctionAccess['surface_mode'] = 
   { path: '/api/iot/admin/v1/sensors', method: 'GET', permission_code: 'sensor:read', surface: 'BACKEND' },
 ] })
 beforeEach(() => { window.history.replaceState(null, '', '/?workspace=inspections'); api.getSnapshot.mockResolvedValue(data); api.read.mockResolvedValue({}); api.refreshSession.mockResolvedValue(undefined) })
-afterEach(() => vi.clearAllMocks())
+afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks() })
 it('VIEWER获得具体写权限后能操作旧MutationPanel，未授权模块不出现在导航', async () => {
   api.restoreSession.mockResolvedValue({ displayName: '张三', roles: ['VIEWER'], functionAccess: permissions(['inspection:read', 'inspection:create']) })
   render(<App />)
@@ -50,5 +50,4 @@ it.each([
   render(<App />)
   await screen.findByText('还没有基地')
   expect(Boolean(screen.queryByRole('button', { name: '新建基地' }))).toBe(allowed)
-  vi.restoreAllMocks()
 })

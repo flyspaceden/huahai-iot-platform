@@ -8,7 +8,7 @@ export type MyCompany = { organization_id: string; name: string }
 type CompanyList = { state: 'idle' | 'loading' | 'ready' | 'failed'; companies: readonly MyCompany[] }
 
 /** 与 useFarmCompany 中的 FARM_COMPANY_EVENT 同名（这里不引用 pondBoard，避免外壳首屏带上页面代码）。 */
-const FARM_COMPANY_EVENT = 'huahai-farm-company-changed'
+export const FARM_COMPANY_EVENT = 'huahai-farm-company-changed'
 /** 属于某一家公司的地址栏参数：换公司时去掉。 */
 const COMPANY_SCOPED_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'people_member_id', 'quality-report', 'device_station', 'device_pond', 'install']
 

@@ -6,15 +6,15 @@ import { resetCompanyNames } from './companyContext'
 import { resetCompanySelection } from './companySelection'
 import type { AuthenticatedUser } from './types'
 
-const { adminApi, stations } = vi.hoisted(() => ({
-  stations: vi.fn(),
+const { adminApi, stations, stationOptions } = vi.hoisted(() => ({
+  stations: vi.fn(), stationOptions: vi.fn(),
   adminApi: {
     mode: 'api' as const, login: vi.fn(), verifyMfa: vi.fn(), verifyMfaRecovery: vi.fn(), restoreSession: vi.fn(), refreshSession: vi.fn(),
     logout: vi.fn(), changePassword: vi.fn(), getSnapshot: vi.fn(), read: vi.fn(), readPage: vi.fn(), mutate: vi.fn(), clearLocalSession: vi.fn(),
   },
 }))
 vi.mock('./api', () => ({ adminApi }))
-vi.mock('./api/http', async importOriginal => ({ ...await importOriginal<typeof import('./api/http')>(), readOnboardingStations: stations }))
+vi.mock('./api/http', async importOriginal => ({ ...await importOriginal<typeof import('./api/http')>(), readOnboardingStations: stations, readStationOptions: stationOptions }))
 
 const orgA = '20000000-0000-4000-8000-00000000000a', orgB = '20000000-0000-4000-8000-00000000000b'
 const names: Record<string, string> = { [orgA]: '甲水产公司', [orgB]: '乙渔业公司' }
@@ -54,6 +54,7 @@ beforeEach(() => {
   adminApi.restoreSession.mockResolvedValue(admin); adminApi.refreshSession.mockResolvedValue(undefined)
   adminApi.read.mockResolvedValue({ items: [] }); adminApi.readPage.mockResolvedValue({ data: [], nextCursor: null })
   stations.mockReset().mockResolvedValue([baseA, baseB])
+  stationOptions.mockReset().mockResolvedValue([baseA, baseB])
   request.mockReset().mockImplementation(async (path: string) => respond(path))
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(request as never)
@@ -131,7 +132,7 @@ it('加盒子选了不是成员的公司：留在加盒子，顶栏、地址栏�
   expect(param('station_id')).not.toBe(baseA.station_id)
 })
 
-/* 基地页走完整外壳（要读管理数据） */
+/* 基地页和塘总览一样用精简外壳，不读管理数据 */
 const list = (names: string[]) => names.map((name, index) => ({ station_id: `10000000-0000-4000-8000-0000000000${name === '甲一基地' ? 'a' : 'b'}${index + 1}`, station_code: name, name, status: 'ACTIVE', version: 2, province: null, city: null, district: null, address_detail: null, pond_count: 0, field_count: 0, boxes: null }))
 async function stationsApp(company: string, extra = '') {
   const { demoAdapter } = await import('./api/demo')
@@ -170,4 +171,41 @@ it('只带 station_id 的旧链接打开那个基地；点菜单“基地”回�
   expect(await screen.findByRole('heading', { level: 1, name: '基地' })).toBeInTheDocument()
   act(() => window.history.back())
   expect(await screen.findByRole('heading', { level: 1, name: '乙一基地' })).toBeInTheDocument()
+})
+
+it('基地列表和基地之间前进后退：不重读管理数据，顶栏不重新挂载', async () => {
+  adminApi.getSnapshot.mockClear()
+  await stationsApp(orgA)
+  fireEvent.click(await screen.findByRole('button', { name: '甲一基地' }))
+  expect(await screen.findByRole('heading', { level: 1, name: '甲一基地' })).toBeInTheDocument()
+  const topbar = document.querySelector('.topbar')
+  act(() => window.history.back())
+  expect(await screen.findByRole('heading', { level: 1, name: '基地' })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: '甲一基地' })).toBeInTheDocument()
+  expect(document.querySelector('.topbar')).toBe(topbar)
+  expect(adminApi.getSnapshot).not.toHaveBeenCalled()
+})
+
+it('前进后退换了公司：整页重新打开，显示那家公司的基地', async () => {
+  await stationsApp(orgA)
+  expect(await screen.findByRole('button', { name: '甲一基地' })).toBeInTheDocument()
+  const topbar = document.querySelector('.topbar')
+  act(() => {
+    window.history.pushState(null, '', `/?workspace=stations&company_id=${orgB}`)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  expect(await screen.findByRole('button', { name: '乙一基地' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '甲一基地' })).toBeNull()
+  expect(topbarCompany()).toHaveValue(orgB)
+  expect(document.querySelector('.topbar')).not.toBe(topbar)
+})
+
+it('首次建档点“去建基地”进基地列表', async () => {
+  const { demoAdapter } = await import('./api/demo')
+  adminApi.getSnapshot.mockResolvedValue({ ...await demoAdapter.getSnapshot(), stations: [], organizations: [] })
+  adminApi.restoreSession.mockResolvedValue(member)
+  renderApp('overview', orgA)
+  fireEvent.click(await screen.findByRole('button', { name: '去建基地' }))
+  expect(await screen.findByRole('heading', { level: 1, name: '基地' })).toBeInTheDocument()
+  expect([param('workspace'), param('company_id')]).toEqual(['stations', orgA])
 })

@@ -48,14 +48,14 @@ function open(extra = '', create = true) {
   return render(<PermissionContext.Provider value={access(create)}><CompanyScope><PlacesWorkspace roles={['ORG_ADMIN']} /></CompanyScope></PermissionContext.Provider>)
 }
 const row = async (name: string) => (await screen.findByRole('button', { name })).closest('li')!
-async function fillNewBase() {
+async function fillNewBase(located = true) {
   fireEvent.click(await screen.findByRole('button', { name: '新建基地' }))
   const drawer = within(screen.getByRole('dialog', { name: '新建基地' }))
   const choose = (label: string, value: string) => fireEvent.change(drawer.getByRole('combobox', { name: label }), { target: { value } })
   fireEvent.change(drawer.getByRole('textbox', { name: /基地名称/ }), { target: { value: ' 新基地 ' } })
   choose('省份', '广东省'); choose('城市', '阳江市'); choose('区县', '江城区')
   const save = drawer.getByRole('button', { name: '保存' })
-  await waitFor(() => expect(save).toBeEnabled())
+  if (located) await waitFor(() => expect(save).toBeEnabled())
   return save
 }
 
@@ -77,7 +77,7 @@ beforeEach(() => {
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(request as never)
 })
-afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
 
 it('一行一个基地：地址、几口塘几块地、设备情况；点一行进基地页', async () => {
   open()
@@ -133,6 +133,17 @@ it('区域图都读不出来也能建：不带坐标', async () => {
   expect(loadRegionMap).toHaveBeenCalledTimes(3)
 })
 
+it('结果不明时表单锁住，也不能重新读取地图', async () => {
+  loadRegionMap.mockRejectedValue(new Error('REGION_UNAVAILABLE'))
+  adminApi.mutate.mockRejectedValueOnce(Object.assign(new Error('x'), { reasonCode: 'NETWORK_UNAVAILABLE' }))
+  open()
+  const save = await fillNewBase()
+  expect(screen.getByRole('button', { name: '重新读取' })).toBeEnabled()
+  fireEvent.click(save)
+  await screen.findByText('还不确定有没有保存成功，请再点一次。')
+  expect(screen.getByRole('button', { name: '重新读取' })).toBeDisabled()
+})
+
 it('网断后再点保存用同一个编号', async () => {
   adminApi.mutate.mockRejectedValueOnce(Object.assign(new Error('x'), { reasonCode: 'NETWORK_UNAVAILABLE' }))
   open()
@@ -145,6 +156,43 @@ it('网断后再点保存用同一个编号', async () => {
   const [first, second] = adminApi.mutate.mock.calls
   expect(second[3].idempotencyKey).toBe(first[3].idempotencyKey)
   expect(second[2]).toEqual(first[2])
+})
+
+/** 现在刷新页面，浏览器会不会先提醒。 */
+const warnsOnLeave = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+it('保存中和结果不明时刷新页面会提醒；存好后不再提醒', async () => {
+  let fail!: (reason: unknown) => void
+  adminApi.mutate.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+  open()
+  const save = await fillNewBase()
+  expect(warnsOnLeave()).toBe(false)
+  fireEvent.click(save)
+  expect(warnsOnLeave()).toBe(true)
+  await act(async () => { fail(Object.assign(new Error('x'), { reasonCode: 'NETWORK_UNAVAILABLE' })) })
+  expect(warnsOnLeave()).toBe(true)
+  fireEvent.click(save)
+  await waitFor(() => expect(param('base_id')).toBe(created.station_id))
+  expect(warnsOnLeave()).toBe(false)
+})
+
+it('自动定位一共最多等 8 秒：之后能保存，迟到的位置不用', async () => {
+  const pending: Array<{ resolve: (value: unknown) => void; reject: (reason: Error) => void }> = []
+  loadRegionMap.mockImplementation(() => new Promise((resolve, reject) => { pending.push({ resolve, reject }) }))
+  open()
+  await row('东平基地')
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const save = await fillNewBase(false)
+  await act(() => vi.advanceTimersByTimeAsync(5_000))
+  await act(async () => { pending[0].reject(new Error('REGION_UNAVAILABLE')) })
+  expect(pending).toHaveLength(2)
+  expect(save).toBeDisabled()
+  await act(() => vi.advanceTimersByTimeAsync(3_100))
+  expect(save).toBeEnabled()
+  await act(async () => { pending[1].resolve(region) })
+  fireEvent.click(save)
+  await waitFor(() => expect(param('base_id')).toBe(created.station_id))
+  expect(adminApi.mutate.mock.calls[0][2]).not.toHaveProperty('latitude')
+  expect(pending).toHaveLength(2)
 })
 
 it('没有“基地设置”权限的人看不到“新建基地”', async () => {

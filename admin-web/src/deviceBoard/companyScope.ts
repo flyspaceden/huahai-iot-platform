@@ -6,7 +6,7 @@
 //   “我的公司”覆盖不到），缺的按后台公司详情（/organizations/{id}，按访问权限返回）补读，永不显示编号片段。
 import { useEffect, useMemo, useState } from 'react'
 import { adminApi } from '../api'
-import { readOnboardingStations } from '../api/http'
+import { readOnboardingStations, readStationOptions } from '../api/http'
 import { rememberCompanyNames, useCompanyNames } from '../companyContext'
 import { useMyCompanies, type MyCompany } from '../companySelection'
 import type { FunctionAccess } from '../functionPermissions'
@@ -49,6 +49,26 @@ export function useOnboardingCompanies(access: FunctionAccess | undefined, opera
     companies: others.map(id => ({ organization_id: id, name: label(id) })),
     stationCompany: stationId ? owners?.get(stationId) : undefined,
   }
+}
+
+/** 基地页用：地址栏只有 station_id、没有公司时，读出那个基地属于哪家。读不到就按平常的规则选公司。 */
+export function useStationCompany(active: boolean): { pending: boolean; companyId?: string } {
+  const [read, setRead] = useState<{ stationId: string; companyId?: string } | null>(null)
+  const query = new URLSearchParams(window.location.search)
+  const stationId = active && adminApi.mode === 'api' && !query.get('company_id') ? query.get('station_id') ?? '' : ''
+  useEffect(() => {
+    if (!stationId) return
+    const controller = new AbortController()
+    const done = (companyId?: string) => { if (!controller.signal.aborted) setRead({ stationId, companyId }) }
+    // 已停用的基地也要找得到
+    readStationOptions('station:read', controller.signal, true).then(rows => {
+      const owner = rows.find(row => row.station_id === stationId)?.organization_id
+      done(typeof owner === 'string' ? owner : undefined)
+    }, () => done())
+    return () => controller.abort()
+  }, [stationId])
+  const found = stationId && read?.stationId === stationId ? read : null
+  return { pending: Boolean(stationId) && !found, companyId: found?.companyId }
 }
 
 /** 去掉地址栏里与当前范围对不上的参数（如没有有效基地时残留的 unit_id）。 */

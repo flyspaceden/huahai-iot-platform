@@ -99,6 +99,14 @@ export function useCommand<T>(send: (key: string) => Promise<T>) {
   const locked = useRef(false), alive = useRef(true)
   latest.current = send
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  // 编号只在内存里：提交中或结果不明时刷新会丢掉它，再建一次就重复了，所以先提醒
+  const unsettled = busy || uncertain
+  useEffect(() => {
+    if (!unsettled) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [unsettled])
   /** 成功返回结果；失败、页面已离开（换公司、关掉）返回 undefined。 */
   const run = useCallback(async (): Promise<T | undefined> => {
     if (locked.current) return undefined
