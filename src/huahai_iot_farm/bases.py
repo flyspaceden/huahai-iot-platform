@@ -21,11 +21,12 @@ def _member(tx):
 
 
 def _units(tx, station_id=None):
-    """范围内的塘和地块（含已停用的）；给了基地就只取这个基地的。"""
+    """范围内的塘和地块（含已停用的）；给了基地就只取这个基地的。
+    养什么、是不是在养属于养殖记录：没有 production.read 的人两项都是 None。"""
     if "structure.unit.read" not in tx.permissions():
         return []
     scope, params = tx.scope_sql("unit", "u")
-    return tx.all(
+    rows = tx.all(
         f"""SELECT u.unit_id,u.station_id,u.group_id,u.unit_type,u.name,u.code,u.area_value,u.area_unit,
           u.status,u.version,
           (SELECT string_agg(DISTINCT s.name,'、') FROM farm.cycle_batch_links k
@@ -43,6 +44,9 @@ def _units(tx, station_id=None):
         ORDER BY u.created_at,u.unit_id""",
         (tx.org, station_id, station_id, *params),
     )
+    if "production.read" in tx.permissions():
+        return rows
+    return [{**row, "raising": None, "cycle_open": None} for row in rows]
 
 
 def _groups(tx, units, station_id=None):
@@ -140,7 +144,11 @@ def listing(tx) -> dict:
     by_station = {}
     for u in units:
         by_station.setdefault(u["station_id"], []).append(u)
-    return {"items": [_base(s, by_station.get(s["station_id"], []), boxes) for s in stations]}
+    return {
+        "items": [_base(s, by_station.get(s["station_id"], []), boxes) for s in stations],
+        # 负责人、平台人员、全公司范围的成员；只管部分基地的人不能新建基地
+        "whole_company": tx.is_company_permission_owner() or tx.membership()["scope_mode"] == "ALL_COMPANY",
+    }
 
 
 def detail(tx, station_id) -> dict:
@@ -155,7 +163,7 @@ def detail(tx, station_id) -> dict:
         "SELECT cardinality(observed_point_ids) AS n FROM farm.alert_weather_sources"
         " WHERE organization_id=%s AND station_id=%s",
         (tx.org, station_id),
-    )
+    ) if "iot.weather.read" in tx.permissions() else None
     return {
         **_base(station, units, boxes),
         # 坐标和监测范围与后台基地接口同形：坐标是数字，范围原样给
@@ -171,6 +179,6 @@ def detail(tx, station_id) -> dict:
             }
             for u in units
         ],
-        # 已登记成气象来源的测点数（不含天气预报）
+        # 已登记成气象来源的测点数（不含天气预报）；没有 iot.weather.read 时为 0
         "weather_sources": weather["n"] if weather else 0,
     }

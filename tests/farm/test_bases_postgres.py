@@ -123,11 +123,21 @@ def places(ins):  # noqa: F811
     add_box(ins, field, "荔枝盒子")
     add_box(ins, ins.pond_b, "取消的盒子", seen=False, cancelled=True)
     s.person("组员", "FARMER", phone=new_phone(), scopes=[("group", str(group))])
+    with platform() as c:
+        c.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过修订记录外键
+        c.execute(
+            "INSERT INTO farm.alert_weather_sources(organization_id,station_id,version,observed_point_ids,"
+            "location_proof,station_snapshot,record_id,updated_by) "
+            "VALUES(%s,%s,1,%s::uuid[],'{}','{}',gen_random_uuid(),gen_random_uuid())",
+            (ins.org, ins.station, [str(uuid4())]))
+    s.person("全公司场长", "MANAGER", phone=new_phone(), scope_mode="ALL_COMPANY")
     s.person("空组组长", "MANAGER", phone=new_phone(), scopes=[("group", str(empty_group))])
     return SimpleNamespace(
         path=s.path, owner=ins.farm, group_member=s.client("组员"),
-        empty_group_member=s.client("空组组长"),
+        empty_group_member=s.client("空组组长"), whole_company=s.client("全公司场长"),
+        platform=s.client("platform"),
         no_device=member_with(ins, ["production.read"], units=[ins.pond_a]),
+        no_records=member_with(ins, ["iot.telemetry.read"], units=[ins.pond_a]),
         insurer=InsurerStandIn(ins), insurer_person=ins.client,
         station=ins.station, other_station=s.ids.west, foreign_station=str(foreign_station),
     )
@@ -146,6 +156,10 @@ def test_owner_sees_places_and_box_state(places):
     assert unit(detail, "1号塘")["boxes"][0]["label"] == "从未收到数据"
     assert unit(detail, "荔枝一区")["boxes"][0]["label"] == "正常"
     assert unit(detail, "2号塘")["boxes"] == []  # 取消接入的不列
+    assert unit(detail, "1号塘")["cycle_open"] is True and unit(detail, "2号塘")["cycle_open"] is False
+    assert detail["weather_sources"] == 1
+    # 有塘的组和还没有塘的组都列
+    assert {"单独一组", "空组"} <= {g["name"] for g in detail["groups"]}
 
 
 def test_group_member_sees_only_own_ponds(places):
@@ -160,9 +174,21 @@ def test_member_of_an_empty_group_can_reach_it(places):
     path = places.path
     detail = data(places.empty_group_member.get(path(f"/bases/{places.station}")))
     assert [(g["name"], g["can_add"]) for g in detail["groups"]] == [("空组", True)] and detail["units"] == []
-    assert [b["station_id"] for b in data(places.empty_group_member.get(path("/bases")))["items"]] == [
-        places.station
-    ]
+    listed = data(places.empty_group_member.get(path("/bases")))["items"]
+    assert [(b["station_id"], b["pond_count"]) for b in listed] == [(places.station, 0)]
+
+
+def test_only_whole_company_people_are_told_they_can_add_bases(places):
+    told = {name: data(getattr(places, name).get(places.path("/bases")))["whole_company"]
+            for name in ("owner", "whole_company", "platform", "group_member", "empty_group_member")}
+    assert told == {"owner": True, "whole_company": True, "platform": True,
+                    "group_member": False, "empty_group_member": False}
+
+
+def test_stock_and_weather_need_their_own_permissions(places):
+    detail = data(places.no_records.get(places.path(f"/bases/{places.station}")))
+    assert (unit(detail, "1号塘")["raising"], unit(detail, "1号塘")["cycle_open"]) == (None, None)
+    assert detail["weather_sources"] == 0
 
 
 def test_unreachable_bases_are_not_found(places):
