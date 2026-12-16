@@ -19,12 +19,12 @@
 - 单张照片 ≤ 3,000,000 字节；一次领上传单 ≤ 20 张、上报失败 ≤ 20 条；上传通行证 10 分钟有效、只能用一次；签名时间差超过 5 分钟拒绝；缩略图长边 640；相机编号 1–4；同一相机、同一拍摄时间、同一 sha256 重复来领，返回原来那张。
 - 轮次“没收到”：预定时间过 3 小时仍 0 张；相机“掉线”：最近 2 个已过 3 小时的轮次里这台相机都没有照片。两者都在读取时算，不写库。
 - 不改历史契约登记的对象（`farm.can_read_unit`、`farm.company()`、`farm.reject_history_mutation()`、`farm.collection_*` 等，清单见 `farm.history_projection_contract`）。每条迁移执行前后 `SELECT farm._history_contract_ok(), farm._history_contract_hash()` 结果必须相同。
-- 设计稿写“第 0 步（ED2 实物验证）先于一切开发”。本期只做平台，第 0 步的结果（网口和 WiFi 同时用，还是走网线上网）不影响平台收图接口；**开工前要用户确认可以先做平台**。
+- 设计稿写“第 0 步（ED2 实物验证）先于一切开发”。本期只做平台，第 0 步的结果（网口和 WiFi 同时用，还是走网线上网）不影响平台收图接口；用户 2026-12-16 已同意先做平台。
 - 两个仓库是公开的：提交、测试数据、文档里不能有密码、密钥、令牌、真实手机号、真实人名、真实公司名。测试公司名用“示例果园”，盒子编号用 `test-node-01` 这类。
 - 只在本机做：不推送、不部署、不连生产。整件事是 **L2**（迁移、`deploy/`、设备通道、新数据库账号）：推送、合并、执行迁移、建账号、改 nginx、发布各要用户单独同意。
-- 分支：开发接着在 `claude/orchard-camera-design-20261210`（基于 main `c0c6b87`）上做，工作区 `../huahai-iot-platform-orchard-camera-20261210`。
-- 迁移编号 120–122：动手前执行 `git fetch origin && git ls-tree --name-only origin/main sql/baseline/next/ | tail -3`，被占就顺延并全文替换。写法照 101、102、116；回退放 `rollback/NNN_*_down.sql`。改 `media_assets_upload_purpose_check` 时**逐字保留 102 里的九个值**再加三个。
-- 本机测试库：专用容器 `HUAI_TEST_PG_NAME=huahai-orchard-cam-pg16 HUAI_TEST_PG_PORT=55960 scripts/dev/live_test_db.sh up`，脚本会停在 `next/024`，之后按 `docs/plans/AI_BILLING_PHASE1_PLAN_20261208.md`“验证记录 · Task 12”的流程以属主身份手工执行 `next/025 … 116`、克隆审计库、手写 `.local/farm-dev/*-dsn`（目录 700、文件 600，不进 git）。**审计库要在执行 121（建新角色）之前克隆**。绝不使用别的会话的容器和端口（55801、55891、55911–55920、55941、55942）。
+- 分支：开发接着在 `claude/orchard-camera-design-20261210` 上做（2026-12-16 已合入 main `1296a40`），工作区 `../huahai-iot-platform-orchard-camera-20261210`。文中写的旧文件行号以合入后的实际代码为准。“设备管理整理”会话（`claude/device-redesign-20261216`，未合并）同时在改 `FarmFieldRegistry.tsx`、`api.py`、路由表和部署文档：本期对这些文件只做最小改动，摄像头分区做成独立组件，以后挪到它新做的基地页时只换挂载点。
+- 迁移编号 120–122（已为摄像头预留；main 已到 132，设备管理整理占 133。生产上会在 132 之后才执行 120–122，所以三条迁移都不能依赖、也不能破坏 130–133）：动手前执行 `git fetch origin && git ls-tree --name-only origin/main sql/baseline/next/ | tail -3`，被占就顺延并全文替换。写法照 101、102、116；回退放 `rollback/NNN_*_down.sql`。改 `media_assets_upload_purpose_check` 时**逐字保留 102 里的九个值**再加三个。
+- 本机测试库：专用容器 `HUAI_TEST_PG_NAME=huahai-orchard-cam-pg16 HUAI_TEST_PG_PORT=55960 scripts/dev/live_test_db.sh up`，脚本会停在 `next/024`，之后按 `docs/plans/AI_BILLING_PHASE1_PLAN_20261208.md`“验证记录 · Task 12”的流程以属主身份手工执行 `next/025 … 132`（跳过 120–122）、克隆审计库、手写 `.local/farm-dev/*-dsn`（目录 700、文件 600，不进 git）。**审计库要在执行 121（建新角色）之前克隆**。绝不使用别的会话的容器和端口（55801、55891、55911–55920、55941、55942）。
 - **不要过度测试**：每个任务只写证明主流程和权限安全的少量用例，只跑相关文件；`tests/farm` 全量只在 Task 10 跑一次（对照 `scripts/ci/known_failures.txt`）。
 - Python 测试命令：`uv run --frozen pytest <文件> -q`。admin-web：`cd admin-web && npx vitest run <目录> && npm run typecheck`。
 - 禁止 `git stash`、`git add -A`。提交写成 `type(scope): 中文描述`，末尾加 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
@@ -685,7 +685,7 @@ Expected: 后台地块页能看到 13 张最新照片、缺的那轮显示“部
 - [ ] **Step 2: 全量测试**
 
 Run: `uv run --frozen pytest tests/farm -q` 和 `cd admin-web && npx vitest run && npm run typecheck && npm run build:api`
-Expected: 除 `scripts/ci/known_failures.txt` 里已有的以外没有新失败（新失败要在基线 `c0c6b87` 的临时工作区上复现过才能算原有）。
+Expected: 除 `scripts/ci/known_failures.txt` 里已有的以外没有新失败（新失败要在基线 `1296a40` 的临时工作区上复现过才能算原有）。
 
 - [ ] **Step 3: 写验收记录**
 
@@ -712,7 +712,8 @@ git commit -m "test(camera): 盒子模拟器和第 1 期本机验收记录"
 
 ## 需要用户裁定 / 同意
 
-- 开工前：设计稿写“第 0 步先于一切开发”，本期只做平台、不受第 0 步结果影响，是否现在就开工。
+- 开工：用户 2026-12-16 已同意先做平台。
+- 实际买到的设备（2026-12-16 照片）：枪机 DH-IPC-HFW1433M-A-IL2（6mm）、球机 DH-SD4425-ADP-i（不是计划里的 SD4423）、网桥 DH-WBD2-100C、交换机 DH-PS2100C-8GT2GT-120（只接 220V 交流，供电方案待用户定）。对本期平台没有影响。
 - 上线前每一步单独同意：合并到 main、执行迁移 120–122、建系统账号和数据库登录、装两个新单元、改两层 nginx、给盒子装上传专用钥匙、发布。
 
 ## 验证记录
