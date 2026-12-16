@@ -115,3 +115,18 @@ it.each(['add-box', 'add-probe'])('%s 只带基地进来：顶栏跟着基地的
   await waitFor(() => expect(topbarCompany()).toHaveDisplayValue('乙渔业公司'))
   expect(param('company_id')).toBe(orgB)
 })
+
+it('加盒子选了不是成员的公司：留在加盒子，顶栏、地址栏和页面都是这家公司', async () => {
+  members = [orgA]
+  adminApi.read.mockImplementation(async (path: string) => path === `/organizations/${orgB}` ? { organization_id: orgB, name: names[orgB] } : { items: [] })
+  renderApp('add-box', orgA, `&station_id=${baseA.station_id}`)
+  expect(await baseOptions()).toContain('甲一基地')
+  choose(orgB)
+  await waitFor(async () => expect(await baseOptions()).toContain('乙一基地'))
+  expect(await baseOptions()).not.toContain('甲一基地')
+  expect(screen.getByRole('heading', { level: 1, name: '加盒子' })).toBeInTheDocument()
+  expect(topbarCompany()).toHaveValue(orgB)
+  expect(param('workspace')).toBe('add-box')
+  expect(param('company_id')).toBe(orgB)
+  expect(param('station_id')).not.toBe(baseA.station_id)
+})

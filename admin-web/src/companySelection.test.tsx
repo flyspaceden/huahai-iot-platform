@@ -5,7 +5,7 @@ import App from './App'
 import CompanyScope from './CompanyScope'
 import { FarmClient } from './api/farm'
 import { resetCompanyNames } from './companyContext'
-import { pickCompany, resetCompanySelection, switchCompany, useUnsavedGuard } from './companySelection'
+import { pickCompany, resetCompanySelection, switchCompany, useMyCompanies, useUnsavedGuard } from './companySelection'
 import { resetPondProbe } from './stationScope'
 import type { AdminSnapshot, AuthenticatedUser } from './types'
 
@@ -73,6 +73,9 @@ it('一家公司只显示名字，多家是下拉框，平台页面固定“全�
   expect(screen.getByRole('combobox', { name: '公司' })).toHaveDisplayValue('全部公司')
   expect(screen.getByRole('combobox', { name: '公司' })).toBeDisabled()
 })
+
+/** 列出读到的公司。 */
+function Listed() { return <ul>{useMyCompanies().companies.map((company, index) => <li key={index}>{company.name}</li>)}</ul> }
 
 /** 记录挂载次数的页面；dirty 时登记“没保存”。 */
 function Page({ onMount, dirty = false }: { onMount: () => void; dirty?: boolean }) {
@@ -173,4 +176,36 @@ it('地址栏的公司不属于自己：换成自己的公司，并去掉旧公�
   expect(param('base_id')).toBeNull()
   expect(param('people_member_id')).toBeNull()
   await waitFor(() => expect(param('station_id')).toBe(sA))
+})
+
+type CompanyPage = { items: unknown; has_more: boolean; next_cursor: string | null }
+const respondCompanies = (pageAt: (index: number) => CompanyPage) => {
+  let index = 0
+  vi.mocked(FarmClient.prototype.request).mockImplementation(async (path: string) => (path.startsWith('/me/companies') ? pageAt(index++) : { items: [], has_more: false, next_cursor: null }) as never)
+}
+it.each<[string, (index: number) => CompanyPage]>([
+  ['列表不是数组', () => ({ items: null, has_more: false, next_cursor: null })],
+  ['有一条没有名字', () => ({ items: [a, { organization_id: orgB }], has_more: false, next_cursor: null })],
+  ['有一条没有编号', () => ({ items: [a, { name: b.name }], has_more: false, next_cursor: null })],
+  ['还有下一页却没有游标', () => ({ items: [a], has_more: true, next_cursor: null })],
+  ['游标重复', () => ({ items: [a], has_more: true, next_cursor: 'same' })],
+  ['页数超过上限', index => ({ items: [a], has_more: true, next_cursor: `c${index}` })],
+])('公司列表读不全（%s）：显示没有读取成功，不改地址栏的公司', async (_case, pageAt) => {
+  respondCompanies(pageAt)
+  window.history.replaceState(null, '', `/?workspace=company-settings&company_id=${orgB}`)
+  adminApi.restoreSession.mockResolvedValue({ ...admin, roles: ['ORG_ADMIN'] })
+  render(<App />)
+  expect(await screen.findByText('公司没有读取成功')).toBeInTheDocument()
+  expect(param('company_id')).toBe(orgB)
+})
+
+it('公司列表第一次没读到，点重试后读全各页，重复的公司只留一家', async () => {
+  respondCompanies(index => index === 0 ? { items: null, has_more: false, next_cursor: null }
+    : index === 1 ? { items: [a], has_more: true, next_cursor: 'next' } : { items: [a, b], has_more: false, next_cursor: null })
+  window.history.replaceState(null, '', `/?workspace=company-settings&company_id=${orgB}`)
+  render(<><CompanyScope><p>页面内容</p></CompanyScope><Listed /></>)
+  fireEvent.click(await screen.findByRole('button', { name: /重试|重新/ }))
+  expect(await screen.findByText('页面内容')).toBeInTheDocument()
+  expect(screen.getByRole('list').textContent).toBe('甲水产公司乙渔业公司')
+  expect(param('company_id')).toBe(orgB)
 })

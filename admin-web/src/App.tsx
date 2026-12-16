@@ -678,8 +678,8 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onSelectCo
   const chooseCompany = (id: string) => {
     if (id === company || !onSelectCompany(id)) return
     setContentKey(value => value + 1)
-    // 加盒子、加探头选的基地属于原来的公司：回到设备中心
-    if (page === 'add-box' || page === 'add-probe') setPage('devices')
+    // 加盒子、加探头选的基地属于原来的公司：回到设备中心；设备中心只认成员公司，选了别的公司就留在原页重选基地
+    if ((page === 'add-box' || page === 'add-probe') && !onboarding.companies.some(item => item.organization_id === id)) setPage('devices')
     if (!shellPage && error) onRetry()
   }
   // 公司级页面在外壳层按合并权限放行（与完整外壳同一规则），每家公司的权限由页面自己判断

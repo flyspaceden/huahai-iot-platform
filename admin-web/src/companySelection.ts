@@ -12,21 +12,25 @@ const FARM_COMPANY_EVENT = 'huahai-farm-company-changed'
 /** 属于某一家公司的地址栏参数：换公司时去掉。 */
 const COMPANY_SCOPED_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'people_member_id', 'quality-report', 'device_station', 'device_pond', 'install']
 
-/** 分页读全“我的公司”（农事接口按需动态加载，不进外壳首屏）。 */
+/** 分页读全“我的公司”，读不全就报错，不把一部分当成全部（农事接口按需动态加载，不进外壳首屏）。 */
 async function loadMyCompanies() {
   const { FarmClient } = await import('./api/farm')
   const client = new FarmClient()
-  const items: MyCompany[] = []
+  const found = new Map<string, MyCompany>(), cursors = new Set<string>()
   let cursor = ''
-  for (let page = 0; page < 20; page += 1) {
+  for (let page = 0; page < 100; page += 1) {
     const query = new URLSearchParams({ limit: '200' })
     if (cursor) query.set('cursor', cursor)
     const result = await client.request<{ items: MyCompany[]; has_more: boolean; next_cursor: string | null }>('/me/companies?' + query)
-    items.push(...(Array.isArray(result?.items) ? result.items : []))
-    if (!result?.has_more || !result.next_cursor) break
+    if (!Array.isArray(result?.items) || typeof result.has_more !== 'boolean' || result.items.some(item => !item || typeof item.organization_id !== 'string' || !item.organization_id || typeof item.name !== 'string')) throw new Error('公司列表响应不完整')
+    for (const item of result.items) found.set(item.organization_id, item)
+    if (found.size > 10000) throw new Error('公司列表过多')
+    if (!result.has_more) return [...found.values()]
+    if (typeof result.next_cursor !== 'string' || !result.next_cursor || cursors.has(result.next_cursor)) throw new Error('公司列表分页未完成')
     cursor = result.next_cursor
+    cursors.add(cursor)
   }
-  return items
+  throw new Error('公司列表分页过多')
 }
 
 const idle: CompanyList = { state: 'idle', companies: [] }
