@@ -380,6 +380,15 @@ it('塘按名称排，数字按大小；已停用的也一样', async () => {
   expect(screen.getAllByRole('listitem').map(item => item.querySelector('strong')!.textContent)).toEqual(['南1号塘', '南2号塘', '南10号塘', '北1号塘', '北2号塘'])
 })
 
+it('没有看养殖记录的权限：不写“空塘”，停用时不说塘是空的', async () => {
+  base.units = [unit(1, { raising: null, cycle_open: null })]
+  await open()
+  expect(row('1号塘')).not.toHaveTextContent(/空塘|在养/)
+  click('修改1号塘')
+  click('停用')
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent('以前的数据都保留，随时可以恢复。请先确认塘里没有在养。')
+})
+
 it('停用塘前重读：抽屉打开后才开始养的也提醒；重读失败不给确认', async () => {
   base.units = [unit(1)]
   const read = `GET /bases/${station}`

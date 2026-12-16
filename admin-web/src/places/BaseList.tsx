@@ -3,13 +3,13 @@ import type { FarmClient } from '../api/farm'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill } from '../design'
 import { plainError } from '../pondBoard/api'
 import BaseDrawer from './BaseDrawer'
-import { baseAddress, openBase, placesApi, type Base } from './places.api'
+import { baseAddress, openBase, placesApi, type Base, type BaseListing } from './places.api'
 
 const compact = (text: string) => text.replace(/\s/g, '').toLowerCase()
 const forbidden = (reason: unknown) => Boolean(reason && typeof reason === 'object' && 'status' in reason && reason.status === 403)
 
 export default function BaseList({ client, org, canCreate }: { client: FarmClient; org: { id: string; name: string }; canCreate: boolean }) {
-  const [bases, setBases] = useState<Base[] | null>(null)
+  const [listing, setListing] = useState<BaseListing | null>(null)
   const [error, setError] = useState('')
   const [denied, setDenied] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -19,12 +19,12 @@ export default function BaseList({ client, org, canCreate }: { client: FarmClien
   useEffect(() => {
     let live = true
     setError(''); setDenied(false)
-    void placesApi.bases(client, org.id).then(({ items }) => {
+    void placesApi.bases(client, org.id).then(result => {
       if (!live) return
       // 设备中心、旧接入页等带 station_id 过来：是这家公司的就打开它，不是就留在列表
       const linked = new URLSearchParams(window.location.search).get('station_id')
-      if (linked !== null) openBase(items.some(base => base.station_id === linked) ? linked : null, true)
-      setBases(items)
+      if (linked !== null) openBase(result.items.some(base => base.station_id === linked) ? linked : null, true)
+      setListing(result)
     }, reason => {
       if (!live) return
       if (forbidden(reason)) setDenied(true)
@@ -33,13 +33,14 @@ export default function BaseList({ client, org, canCreate }: { client: FarmClien
     return () => { live = false }
   }, [client, org.id, attempt])
 
+  const bases = listing?.items
   const wanted = compact(query)
   const found = (bases ?? []).filter(base => compact(base.name + baseAddress(base)).includes(wanted))
   const active = found.filter(base => base.status === 'ACTIVE'), stopped = found.filter(base => base.status !== 'ACTIVE')
   return <section className="places">
     <PageHeader title="基地" actions={<>
       {bases && bases.length > 0 && <div className="ds-field places-search"><input type="search" className="ds-control ds-input" aria-label="搜索基地" placeholder="搜索基地或地址" value={query} onChange={event => setQuery(event.target.value)} /></div>}
-      {canCreate && <Button variant="primary" onClick={() => setCreating(true)}>新建基地</Button>}
+      {canCreate && listing?.whole_company && <Button variant="primary" onClick={() => setCreating(true)}>新建基地</Button>}
     </>} />
     {denied ? <EmptyState title={`你在“${org.name || '这家公司'}”没有查看基地的权限`} />
       : error ? <ErrorState message={error} onRetry={() => setAttempt(value => value + 1)} />

@@ -151,7 +151,7 @@ function UnitSection({ title, units, row, action }: { title: string; units: Unit
 
 type Link = { href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void }
 function UnitRow({ unit, group, boxLink, addBox, children }: { unit: Unit; group?: string; boxLink: Link; addBox?: Link; children: ReactNode }) {
-  const what = unit.unit_type === 'FIELD' ? unit.crop_name : unit.raising ?? (unit.cycle_open ? '在养' : '空塘')
+  const what = unit.unit_type === 'FIELD' ? unit.crop_name : unit.raising ?? (unit.cycle_open === null ? '' : unit.cycle_open ? '在养' : '空塘')
   const boxes = unit.boxes ?? []
   const state = (box: UnitBox) => <a key={box.gateway_id} className="places-box" {...boxLink} aria-label={[unit.name, box.name, box.label].filter(Boolean).join(' ')}>
     {boxes.length > 1 && <span>{box.name ?? '盒子'}</span>}<Pill tone={box.attention ? 'crit' : 'ok'}>{box.label}</Pill>

@@ -209,7 +209,7 @@ function StopUnitDialog({ client, org, unit: opened, reread, onSaved, onClose }:
   return <Dialog open role="alertdialog" title={`停用${unit.name}`} onClose={() => onClose()} closeDisabled={locked}
     footer={<><Button disabled={locked} onClick={() => onClose()}>取消</Button>
       <Button variant="danger" loading={busy} onClick={() => { void run().then(result => { if (result) onSaved() }) }}>停用</Button></>}>
-    <p>{unit.unit_type === 'POND' && unit.cycle_open ? '这口塘还在养，确定停用吗？' : '以前的数据都保留，随时可以恢复。'}</p>
+    <p>{unit.unit_type === 'POND' && unit.cycle_open ? '这口塘还在养，确定停用吗？' : '以前的数据都保留，随时可以恢复。'}{unit.unit_type === 'POND' && unit.cycle_open === null && '请先确认塘里没有在养。'}</p>
     {error && <p role="alert" className="places-error">{error}</p>}
   </Dialog>
 }

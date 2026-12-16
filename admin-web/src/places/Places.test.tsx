@@ -23,14 +23,14 @@ const base = (n: number, name: string, more: object = {}) => ({
 const created = { station_id: id(9), station_code: 'S9', organization_id: orgA, name: '新基地', status: 'ACTIVE', version: 2 }
 const region = { code: '441702', name: '江城区', center: [111.968909, 21.859182], geometry: { type: 'Polygon', coordinates: [[[111, 21], [113, 21], [113, 23], [111, 23], [111, 21]]] } }
 
-let bases: Record<string, unknown[]>
+let bases: Record<string, unknown[]>, wholeCompany: boolean
 const request = vi.fn()
 const param = (key: string) => new URLSearchParams(window.location.search).get(key)
 async function respond(path: string): Promise<unknown> {
   if (path.startsWith('/me/companies')) return { items: [orgA, orgB].map(org => ({ organization_id: org, name: names[org] })), has_more: false, next_cursor: null }
   const org = path.split('/')[2]
   if (path.endsWith('/bootstrap')) return { organization: { organization_id: org, name: names[org] }, member: { permissions: [] } }
-  if (path.endsWith('/bases')) return { items: bases[org] }
+  if (path.endsWith('/bases')) return { items: bases[org], whole_company: wholeCompany }
   const found = [...bases[org] as Array<{ station_id: string }>, created].find(item => path.endsWith('/bases/' + item.station_id))
   if (!found) throw Object.assign(new Error('没有找到'), { reasonCode: 'RESOURCE_NOT_FOUND', status: 404 })
   return { ...base(9, '新基地'), ...found, units: [], groups: [] }
@@ -61,6 +61,7 @@ async function fillNewBase(located = true) {
 
 beforeEach(() => {
   resetCompanySelection(); resetCompanyNames(); window.localStorage.clear()
+  wholeCompany = true
   bases = {
     [orgA]: [
       base(1, '东平基地', { pond_count: 2, field_count: 1, boxes: { total: 3, attention: 1 }, city: '阳江市', district: '江城区', address_detail: '东平镇' }),
@@ -199,6 +200,43 @@ it('没有“基地设置”权限的人看不到“新建基地”', async () =
   open('', false)
   await row('东平基地')
   expect(screen.queryByRole('button', { name: '新建基地' })).toBeNull()
+})
+
+it('只管部分基地的人看不到“新建基地”，一个基地都没有时也一样', async () => {
+  wholeCompany = false
+  const view = open()
+  await row('东平基地')
+  expect(screen.queryByRole('button', { name: '新建基地' })).toBeNull()
+  view.unmount()
+  bases[orgA] = []
+  open()
+  expect(await screen.findByText('还没有基地')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '新建基地' })).toBeNull()
+})
+
+it('数据库连着两次拒绝同一次提交：说没有保存成功，放开表单，再存换新编号', async () => {
+  const rejected = () => Object.assign(new Error('x'), { reasonCode: 'DATABASE_OPERATION_REJECTED', status: 409 })
+  const offline = Object.assign(new Error('x'), { reasonCode: 'NETWORK_UNAVAILABLE' })
+  adminApi.mutate.mockRejectedValueOnce(rejected()).mockRejectedValueOnce(offline).mockRejectedValueOnce(rejected()).mockRejectedValueOnce(rejected())
+  open()
+  const save = await fillNewBase()
+  const name = screen.getByRole('textbox', { name: /基地名称/ })
+  // 中间断过网就不算连着两次
+  for (const times of [1, 2, 3]) {
+    fireEvent.click(save)
+    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledTimes(times))
+    expect(await screen.findByText('还不确定有没有保存成功，请再点一次。')).toBeInTheDocument()
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(name).toBeDisabled()
+  }
+  fireEvent.click(save)
+  expect(await screen.findByText('没有保存成功，请稍后再试。')).toBeInTheDocument()
+  expect(name).toBeEnabled()
+  fireEvent.click(save)
+  await waitFor(() => expect(param('base_id')).toBe(created.station_id))
+  const keys = adminApi.mutate.mock.calls.map(call => call[3].idempotencyKey)
+  expect(new Set(keys.slice(0, 4)).size).toBe(1)
+  expect(keys[4]).not.toBe(keys[0])
 })
 
 it('别的页面带 station_id 过来：是这家公司的就打开，不是就显示列表', async () => {
