@@ -68,7 +68,8 @@ it.each(['ponds', 'devices', 'alerts', 'alert-settings', 'people', 'company-sett
     renderApp(page, orgA)
     // 外壳登录后会换掉 main，每次重新取
     const inPage = () => within(screen.getByRole('main')).queryByRole('combobox', { name: /公司/ })
-    await waitFor(() => expect(requestedPaths()).toContain(`/organizations/${orgA}/bootstrap`))
+    // 第一次加载“更多农事功能”的代码就要将近 1 秒
+    await waitFor(() => expect(requestedPaths()).toContain(`/organizations/${orgA}/bootstrap`), { timeout: 5000 })
     expect(inPage()).toBeNull()
     expect(requestedPaths().some(path => path.startsWith(`/organizations/${orgB}/`))).toBe(false)
     choose(orgB)
@@ -149,6 +150,27 @@ it('加盒子：公司是自己的就先打开，不等所有公司的基地；�
   expect(screen.getByRole('combobox', { name: '基地' })).toHaveValue(baseA.station_id)
   expect(topbarCompany()).toHaveValue(orgA)
   expect(param('company_id')).toBe(orgA)
+})
+
+it.each([['add-box', 'gateway', '/gateway-onboardings', '加盒子'], ['add-probe', 'sensor', '/sensors', '加探头']])('打开 %s：外壳和页面合起来每个基地请求只发一遍', async (page, kind, path, title) => {
+  const actual = await vi.importActual<typeof import('./api/http')>('./api/http')
+  stations.mockImplementation(actual.readOnboardingStations)
+  const route = (method: string, permission_code: string) => ({ path: '/api/iot/admin/v1' + path, method, permission_code, surface: 'BACKEND' as const })
+  const codes = [kind + ':create', kind + ':read']
+  adminApi.restoreSession.mockResolvedValue({ ...admin, functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...codes], route_permissions: [route('POST', codes[0]), route('GET', codes[1])] } })
+  const asked: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    asked.push(url)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    return new Response(JSON.stringify({ data: { items: [baseA, baseB], has_more: false, next_cursor: null } }))
+  }))
+  try {
+    renderApp(page, orgA)
+    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument()
+    expect(await baseOptions()).toContain('甲一基地')
+    expect(stations.mock.calls.length).toBeGreaterThan(1)
+    expect(asked.map(url => new URLSearchParams(url.split('?')[1]).get('for_permission'))).toEqual(codes)
+  } finally { vi.unstubAllGlobals() }
 })
 
 /* 基地页和塘总览一样用精简外壳，不读管理数据 */

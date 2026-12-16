@@ -206,3 +206,57 @@ it('轻量基地元数据保留既有测试场景，不回退读取整基地数�
  expect(paths.some(path=>path.includes('details=true'))).toBe(true)
  expect(paths.some(path=>/\/stations\?/.test(path)&&!path.includes('/resource-options/'))).toBe(false)
 })
+
+/** 两种动作都有的账号；每次请求等 answer() 才回。 */
+const bothAccess=():FunctionAccess=>{const access=creatorAccess('gateway:create');access.effective_permissions.push('gateway:read');access.route_permissions!.push({path:'/api/iot/admin/v1/gateway-onboardings',method:'GET',permission_code:'gateway:read',surface:'BACKEND'});return access}
+const optionReply=(...items:object[])=>reply({items,has_more:false,next_cursor:null})
+it('同一账号同时读可接入基地只发一遍请求；读完再要就重新读',async()=>{
+  const fetcher=vi.fn(async()=>optionReply(optionStation));vi.stubGlobal('fetch',fetcher)
+  const access=bothAccess()
+  const [a,b]=await Promise.all([readOnboardingStations(access,'gateway:create'),readOnboardingStations(access,'gateway:create')])
+  expect(a).toEqual(b)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  fetcher.mockImplementation(async()=>optionReply(optionStation,{...optionStation,station_id:'station-new',name:'刚建的基地'}))
+  expect((await readOnboardingStations(access,'gateway:create')).map(row=>row.station_id)).toEqual(['station-a','station-new'])
+  expect(fetcher).toHaveBeenCalledTimes(4)
+})
+it('一起读失败了都报错，但不记住，下次重新读',async()=>{
+  const fetcher=vi.fn(async()=>reply({reason_code:'FUNCTION_FORBIDDEN'},403));vi.stubGlobal('fetch',fetcher)
+  const access=creatorAccess('gateway:create')
+  const results=await Promise.allSettled([readOnboardingStations(access,'gateway:create'),readOnboardingStations(access,'gateway:create')])
+  expect(results.map(item=>item.status)).toEqual(['rejected','rejected'])
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  fetcher.mockImplementation(async()=>optionReply(optionStation))
+  expect(await readOnboardingStations(access,'gateway:create')).toHaveLength(1)
+})
+it('换了权限对象、换了动作、重新登录过或中途写过资料，都不共用在途的读取',async()=>{
+  const fetcher=vi.fn<(path:string,init?:RequestInit)=>Promise<Response>>(async()=>optionReply(optionStation));vi.stubGlobal('fetch',fetcher)
+  const access=creatorAccess('gateway:create')
+  access.effective_permissions.push('sensor:create');access.route_permissions!.push(...creatorAccess('sensor:create').route_permissions!)
+  await Promise.all([readOnboardingStations(access,'gateway:create'),readOnboardingStations(creatorAccess('gateway:create'),'gateway:create'),readOnboardingStations(access,'sensor:create')])
+  expect(fetcher).toHaveBeenCalledTimes(3)
+  // 上一次登录还在途的读取：同一个权限对象也不接着用
+  fetcher.mockClear();let finish!:(value:Response)=>void
+  fetcher.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+  const old=readOnboardingStations(access,'gateway:create');old.catch(()=>{})
+  await vi.waitFor(()=>expect(finish).toBeTypeOf('function'))
+  httpAdapter.clearLocalSession()
+  expect(await readOnboardingStations(access,'gateway:create')).toHaveLength(1)
+  finish(optionReply(optionStation));await expect(old).rejects.toThrow()
+  // 建基地之前开始的读取里没有新基地，建好后要重新读
+  fetcher.mockClear();fetcher.mockImplementation(async(_path,init)=>init?.method==='POST'?reply({csrf_token:'csrf',station_id:'station-new'}):optionReply(optionStation,{...optionStation,station_id:'station-new'}))
+  fetcher.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+  const before=readOnboardingStations(access,'gateway:create')
+  await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(1))
+  const write=httpAdapter.mutate('/stations','POST',{});finish(optionReply(optionStation));await write
+  const after=readOnboardingStations(access,'gateway:create')
+  expect(await before).toHaveLength(1);expect(await after).toHaveLength(2)
+})
+it('和不带地址的读取碰在一起时，要地址的仍拿到完整地址',async()=>{
+  const paths:string[]=[],access=creatorAccess('gateway:create',true)
+  vi.stubGlobal('fetch',vi.fn(async(path:string)=>{paths.push(path);return path.includes('/resource-options/')?optionReply(optionStation):reply([{...optionStation,address_detail:'甲地址'}])}))
+  const [plain,full]=await Promise.all([readOnboardingStations(access,'gateway:create'),readOnboardingStations(access,'gateway:create',true)])
+  expect(plain[0]).toMatchObject({selection_only:true});expect(plain[0]).not.toHaveProperty('address_detail')
+  expect(full[0]).toMatchObject({address_detail:'甲地址'})
+  expect(paths.filter(path=>path.includes('/resource-options/'))).toHaveLength(1)
+})
