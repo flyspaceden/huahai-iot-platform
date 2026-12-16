@@ -452,6 +452,7 @@ it('只分到一个塘组的人：没有名称和位置、停用基地、分组�
   - 停用基地前先看基地详情：任何一口塘或一块地（含已停用的）里还有盒子，就直接显示同一句话，不发请求。数据库现在只拦已激活的盒子，刚登记还没上线的不拦，第 4 步再改。看不到设备（`boxes` 为 null）时照常发请求，由服务端决定。`STATION_ACTIVE_SENSORS_PRESENT` 显示：“这个基地还有在用的探头登记，暂时不能停用。”
   - 接口里地块的类型是 `FIELD`；停用基地的请求体是 `{version, target_status}`。
   - 更多菜单加“卫星监测范围”（有坐标、`station:update`、`whole_station`、基地在用时才有）：用现有 `StationLocationPicker` 的 `monitoring`、`onMonitoringChange`、`canConfirm`（只有平台人员能勾“确认归属”），只提交 `remote_monitoring`，保存前用 `validMonitoring` 检查。旧基地页换掉后，平台人员只能从这里确认归属；不确认客户看不到遥感结果。补一条测试：平台人员确认归属时请求体只有 `remote_monitoring` 和版本；公司负责人看不到确认项。
+  - 改基地（名称和位置、卫星监测范围、停用/恢复、“再试一次”启用）的后端接口不是幂等的：第一次其实存上了、回应丢了，再点会得到 `VERSION_CONFLICT`。碰到版本冲突时重读这个基地：要改的内容已经是想要的样子，就当成功；不是，就换成新版本并提示“别人刚改过，请核对后再保存”。不能让抽屉一直拿旧版本重试。补一条测试。
   - 改基地权限的测试补在这里：没有 `station:update` 的人，更多菜单里没有名称和位置、卫星监测范围、停用基地。
 - [ ] **Step 4: 运行测试和** `npm run typecheck` → PASS。
 - [ ] **Step 5: 提交** `feat(admin-web): 基地页`
