@@ -47,7 +47,7 @@ async function selectPond(){await screen.findByRole('option',{name:'塘口 · 34
 /** 基地页按“我的公司”取数：这些公司都能进，都还没有基地。 */
 function farmCompanies(...companies:{organization_id:string;name:string}[]){
   vi.spyOn(FarmClient.prototype,'companyContext').mockResolvedValue({} as never)
-  return vi.spyOn(FarmClient.prototype,'request').mockImplementation(async(path:string)=>(path.startsWith('/me/companies?')?{items:companies,has_more:false,next_cursor:null}:path.endsWith('/bootstrap')?{organization:companies.find(item=>path.includes(item.organization_id)),member:{permissions:[]}}:{items:[],has_more:false,next_cursor:null}) as never)
+  return vi.spyOn(FarmClient.prototype,'request').mockImplementation(async(path:string)=>(path.startsWith('/me/companies?')?{items:companies,has_more:false,next_cursor:null}:path.endsWith('/bootstrap')?{organization:companies.find(item=>path.includes(item.organization_id)),member:{permissions:[]}}:path.endsWith('/bases')?{items:[],whole_company:true}:{items:[],has_more:false,next_cursor:null}) as never)
 }
 async function signIn() {
   fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))

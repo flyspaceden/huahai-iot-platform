@@ -45,7 +45,7 @@ it.each([
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => (
     path.startsWith('/me/companies') ? { items: [{ organization_id: 'company', name: '公司' }], has_more: false, next_cursor: null }
-      : path.endsWith('/bootstrap') ? { organization: { organization_id: 'company', name: '公司' }, member: { permissions: [] } } : { items: [] }) as never)
+      : path.endsWith('/bootstrap') ? { organization: { organization_id: 'company', name: '公司' }, member: { permissions: [] } } : path.endsWith('/bases') ? { items: [], whole_company: true } : { items: [] }) as never)
   api.restoreSession.mockResolvedValue({ displayName: '张三', roles, functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...codes], route_permissions: [{ path: '/api/iot/admin/v1/stations', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' }, { path: '/api/iot/admin/v1/stations', method: 'POST', permission_code: 'station:update', surface: 'BACKEND' }] } })
   render(<App />)
   await screen.findByText('还没有基地')
