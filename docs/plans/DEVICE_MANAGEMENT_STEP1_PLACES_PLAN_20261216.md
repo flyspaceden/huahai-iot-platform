@@ -355,12 +355,14 @@ it.each(['ponds', 'devices', 'alerts', 'alert-settings', 'people', 'company-sett
     fireEvent.change(screen.getByRole('combobox', { name: '公司' }), { target: { value: orgB } })
     await waitFor(() => expect(requestedPaths().some(p => p.startsWith(`/organizations/${orgB}/`))).toBe(true))
   })
+it('换公司时旧公司的在途请求晚回来，不改顶栏、地址栏和页面', ...)
+  // 预警页，甲公司的 bootstrap 挂起 → 顶栏切到乙 → 甲再返回：顶栏、company_id、页面数据都还是乙
 it('加盒子只列顶栏公司的基地；换公司回到设备中心', ...)
   // 基地选项只有“甲一基地”；切到 orgB 后 workspace=devices
 ```
 
 - [ ] **Step 2: 运行，确认失败。** `npx vitest run src/CompanyPages.test.tsx` → FAIL（页面里还有公司下拉框）。
-- [ ] **Step 3: 实现。** 去掉各页的公司下拉框和“请先选择公司”“还没有加入任何公司”（由 `CompanyScope` 统一显示）；公司名改取 `bootstrap.organization.name`。`AlertSettings`、`FarmWorkspace`（`workspaceLocked`）、AI 会员办理面板、加盒子和加探头进行中，接上 `useUnsavedGuard`。保留 `FARM_COMPANY_EVENT`，侧栏红点照旧用它。
+- [ ] **Step 3: 实现。** 去掉各页的公司下拉框和“请先选择公司”“还没有加入任何公司”（由 `CompanyScope` 统一显示）；公司名改取 `bootstrap.organization.name`。`AlertSettings`、`FarmWorkspace`（`workspaceLocked`）、AI 会员办理面板、加盒子和加探头进行中，接上 `useUnsavedGuard`。保留 `FARM_COMPANY_EVENT`，侧栏红点照旧用它。`useFarmCompany` 和 `FarmWorkspace` 卸载或换公司后，过期的结果不得写地址栏、不得派发事件。
 - [ ] **Step 4: 运行** 受影响页面的测试和 `npm run typecheck` → PASS。
 - [ ] **Step 5: 提交** `feat(admin-web): 各页面的公司跟着顶栏`
 
@@ -399,7 +401,7 @@ it('没有“基地设置”权限的人看不到“新建基地”', ...)
 ```
 
 - [ ] **Step 2: 运行，确认失败。** `npx vitest run src/places` → FAIL。
-- [ ] **Step 3: 实现。** 照样稿的基地列表和抽屉。必填只有基地名称和地区；详细地址选填；公司只显示不选；地图上的“使用区域定位（待核验）”在这个抽屉里不再需要点。
+- [ ] **Step 3: 实现。** 照样稿的基地列表和抽屉。公司名取 `useFarmCompany` 的 `bootstrap.organization.name`，不依赖 `data.organizations`（没有公司查看权限的人那里是空的）。保存时 `NETWORK`、5xx、`SERIALIZATION_CONFLICT`、`DATABASE_OPERATION_REJECTED`、`IDEMPOTENCY_REQUEST_IN_PROGRESS` 都算结果不明：锁住内容，用同一个编号重试（照 `GatewayStationCreate.tsx` 的 `uncertainResult`）。必填只有基地名称和地区；详细地址选填；公司只显示不选；地图上的“使用区域定位（待核验）”在这个抽屉里不再需要点。
 - [ ] **Step 4: 运行测试**，再加 `src/App.test.tsx src/App.stationMetadata.test.tsx src/AssetWorkspace.test.tsx` 和 `npm run typecheck` → PASS。`AssetWorkspace` 的基地分支先留着，第 4 步随旧页面一起删。
 - [ ] **Step 5: 提交** `feat(admin-web): 基地列表和新建基地`
 
@@ -444,6 +446,7 @@ it('只分到一个塘组的人：没有名称和位置、停用基地、分组�
   - 地块改作物是第二个请求；前一个成功、后一个失败时抽屉不关，显示“作物还没保存”，再点只发没成功的那个。
   - 有盒子时，状态那句话点了去设备中心并筛到这口塘（`device_pond`）。盒子页在第 2 步。
   - 气象站：已有气象来源时显示“气象站”一段；更多菜单里的“气象站”打开现有的 `StationWeatherSources`。“加气象站”的新流程在第 3 步。
+  - 基地是停用或还没启用时，不显示“新建塘”“新建地块”“加盒子”。
   - 没有坐标时，抬头下显示“还没有地图位置”和“去选”。
   - 停用基地被拒（`STATION_ACTIVE_GATEWAYS_PRESENT`）时显示：“这个基地名下还有盒子，暂时不能停用。”`MAINTENANCE` 按“已停用”显示。
 - [ ] **Step 4: 运行测试和** `npm run typecheck` → PASS。
