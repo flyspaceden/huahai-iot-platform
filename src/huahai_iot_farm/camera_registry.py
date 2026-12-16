@@ -12,7 +12,7 @@ from pydantic import Field, field_validator, model_validator
 
 from . import models as m
 from . import pond_map_service as maps
-from .repository import fail
+from .repository import FarmError, fail
 
 Hour = Annotated[int, Field(strict=True, ge=0, le=23)]
 ClockTime = Annotated[str, Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
@@ -161,6 +161,23 @@ def _camera(tx, unit, camera_id):
     return row
 
 
+def _view_free(tx, unit_id, body):
+    """这个视角现在对着别的地块时，要也看得到那块地才能改派或停用；拒绝时不说是哪块地。"""
+    current = tx.one(
+        """SELECT unit_id FROM farm.camera_views WHERE organization_id=%s AND camera_id=%s
+        AND preset_no IS NOT DISTINCT FROM %s ORDER BY created_at DESC,view_id DESC LIMIT 1""",
+        (tx.org, body.camera_id, body.preset_no),
+    )
+    if not current or str(current["unit_id"]) == str(unit_id):
+        return
+    try:
+        tx.resource("unit", current["unit_id"])
+    except FarmError as error:
+        if error.status not in {403, 404}:
+            raise
+        fail("CAMERA_VIEW_TAKEN", "这个视角已用在你看不到的地块，请联系管理员调整", 409)
+
+
 def _location(tx, asset_id):
     if asset_id is not None and not tx.one(
         "SELECT 1 AS found FROM farm.media_assets WHERE organization_id=%s AND asset_id=%s "
@@ -223,6 +240,7 @@ def add_view(tx, unit_id: UUID, body: ViewCreate) -> dict:
     def apply():
         if camera["status"] != "ACTIVE":
             _reject("CAMERA_VIEW_CAMERA_INVALID")
+        _view_free(tx, unit_id, body)
         # 停用视角时不要求样本树在用，否则先停用了树，盒子还会继续拍它的特写
         if body.sample_tree_id is not None and not tx.one(
             "SELECT 1 AS found FROM farm.sample_trees WHERE organization_id=%s AND unit_id=%s AND tree_id=%s "

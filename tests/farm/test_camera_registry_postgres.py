@@ -170,3 +170,19 @@ def test_write_routes_are_in_the_farm_route_map_example():
     for method, tail in WRITE_ROUTES:
         path = "/organizations/{organization_id}/units/{unit_id}/" + tail
         assert (method, path) in routes and nginx_line(method, path) in first_map, (method, path)
+
+
+def test_view_of_an_unseen_field_cannot_be_taken_over(s):
+    """同基地两块地：只管乙地的人不能把对着甲地的预置位改走或停掉，两块都管的人可以。"""
+    other = make_field(s.s, name="乙地")
+    s.s.person("乙地场长", "MANAGER", phone=new_phone(), scopes=[("unit", other)])
+    cam = data(s.manager.post(s.url("cameras"), json=camera(s.box, slot_no=4, kind="PTZ")))
+    view = {"camera_id": cam["camera_id"], "preset_no": 3, "purpose": "PANORAMA", "name": "全景"}
+    data(s.manager.post(s.url("camera-views"), json=command(**view)))
+    limited = s.s.client("乙地场长")
+    for active in (True, False):
+        refused = limited.post(s.url("camera-views", other), json=command(**view, active=active))
+        assert error(refused, 409) == "CAMERA_VIEW_TAKEN"
+        assert s.field not in refused.text and "龙眼园" not in refused.text
+    data(limited.post(s.url("camera-views", other), json=command(**{**view, "preset_no": 4})))
+    data(s.manager.post(s.url("camera-views", other), json=command(**view)))
