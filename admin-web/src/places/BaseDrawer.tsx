@@ -1,12 +1,12 @@
 // 新建基地与“名称和位置”共用。公司是顶栏那家，只显示；选完地区自动定位，区域图读不出来也能保存。
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useMemo, useState, type FormEvent } from 'react'
 import { useUnsavedGuard } from '../companySelection'
 import { Button, Drawer, FormRow, TextField } from '../design'
 import { defaultMonitoring, monitoringRequest } from '../remoteMonitoring'
 import { cityChoices, districtChoices, provinceChoices } from '../StationAddressFields'
 import { regionReady } from '../stationLocation'
 import StationLocationPicker from '../StationLocationPicker'
-import { placesApi, useCommand, type BaseDetail } from './places.api'
+import { alreadySaved, placesApi, useCommand, type BaseDetail } from './places.api'
 
 const REGION = ['province', 'city', 'district'] as const
 type Values = Record<'name' | 'address_detail' | 'latitude' | 'longitude' | typeof REGION[number], string>
@@ -14,6 +14,14 @@ const valuesOf = (base: BaseDetail | null): Values => ({
   name: base?.name ?? '', province: base?.province ?? '', city: base?.city ?? '', district: base?.district ?? '', address_detail: base?.address_detail ?? '',
   latitude: base?.latitude?.toString() ?? '', longitude: base?.longitude?.toString() ?? '',
 })
+const PLACE = [...REGION, 'latitude', 'longitude'] as const
+/** 别人改过以后：自己动过的留着，没动的换成最新；地区和位置连在一起，动过一个就都留着。 */
+function rebase(mine: Values, before: Values, fresh: Values): Values {
+  const keep = (keys: readonly (keyof Values)[]) => keys.some(key => mine[key] !== before[key])
+  const next = { ...fresh }
+  for (const keys of [['name'], ['address_detail'], PLACE] as const) if (keep(keys)) for (const key of keys) next[key] = mine[key]
+  return next
+}
 const sameRegion = (a: Values, b: Values) => REGION.every(key => a[key] === b[key])
 
 /** 新建时的请求体；修改时只带改过的项。 */
@@ -33,15 +41,22 @@ function payloadOf(values: Values, initial: Values, base: BaseDetail | null, org
   return payload
 }
 
-export default function BaseDrawer({ base, org, onSaved, onClose }: { base: BaseDetail | null; org: { id: string; name: string }; onSaved: (stationId: string) => void; onClose: () => void }) {
+export default function BaseDrawer({ base: opened, org, reread, onSaved, onClose }: { /** null 是新建 */ base: BaseDetail | null; org: { id: string; name: string }; /** 修改时：碰到版本冲突重读这个基地 */ reread?: () => Promise<BaseDetail>; onSaved: (stationId: string) => void; onClose: () => void }) {
   const formId = useId()
-  const [initial] = useState(() => valuesOf(base))
+  const [base, setBase] = useState(opened)
+  const initial = useMemo(() => valuesOf(base), [base])
   const [values, setValues] = useState(initial)
   const [edited, setEdited] = useState(false)
   const [locating, setLocating] = useState(false)
   const [invalid, setInvalid] = useState('')
   const payload = payloadOf(values, initial, base, org.id)
-  const { run, busy, uncertain, error } = useCommand(key => base ? placesApi.patchBase(base.station_code, base.version, payload, key) : placesApi.createBase(payload, key))
+  const { run, busy, uncertain, error } = useCommand<{ station_id: string }>(key => base ? placesApi.patchBase(base.station_code, base.version, payload, key) : placesApi.createBase(payload, key), base && reread ? async () => {
+    const fresh = await reread()
+    if (alreadySaved(fresh, payload)) return fresh
+    setValues(current => rebase(current, initial, valuesOf(fresh)))
+    setBase(fresh)
+    return undefined
+  } : undefined)
   const locked = busy || uncertain
   useUnsavedGuard(edited || locked)
 

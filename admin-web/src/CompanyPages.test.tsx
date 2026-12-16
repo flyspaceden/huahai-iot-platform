@@ -209,3 +209,36 @@ it('首次建档点“去建基地”进基地列表', async () => {
   expect(await screen.findByRole('heading', { level: 1, name: '基地' })).toBeInTheDocument()
   expect([param('workspace'), param('company_id')]).toEqual(['stations', orgA])
 })
+
+it('去建基地后再回运营总览：重新读取管理数据，不显示旧的“去建基地”', async () => {
+  const { demoAdapter } = await import('./api/demo')
+  const demo = await demoAdapter.getSnapshot()
+  adminApi.getSnapshot.mockResolvedValueOnce({ ...demo, stations: [], organizations: [] })
+  adminApi.restoreSession.mockResolvedValue(member)
+  renderApp('overview', orgA)
+  fireEvent.click(await screen.findByRole('button', { name: '去建基地' }))
+  await screen.findByRole('heading', { level: 1, name: '基地' })
+  let finish!: (value: unknown) => void
+  adminApi.getSnapshot.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  const nav = within(screen.getByRole('navigation', { name: '主导航' }))
+  fireEvent.click(nav.getByRole('button', { name: '首页' }))
+  fireEvent.click(nav.getByRole('button', { name: '运营总览' }))
+  expect(screen.queryByRole('button', { name: '去建基地' })).toBeNull()
+  await act(async () => { finish({ ...demo, stations: [{ ...demo.stations[0], id: baseA.station_id, organizationId: orgA, name: '甲一基地' }] }) })
+  expect((await screen.findAllByText(/甲一基地/)).length).toBeGreaterThan(0)
+  expect(screen.queryByRole('button', { name: '去建基地' })).toBeNull()
+})
+
+it('基地页点“加盒子”进安装向导并带上这个基地，后退回到基地', async () => {
+  await stationsApp(orgA)
+  const pond = { unit_id: 'u1', group_id: 'g1', unit_type: 'POND', name: '1号塘', code: '1', area_value: '5', area_unit: '亩', status: 'ACTIVE', version: 1, profile_version: 0, cycle_open: false, boxes: [] }
+  const answer = request.getMockImplementation()!
+  request.mockImplementation(async (path: string) => path.includes('/bases/') ? { ...baseA, version: 2, whole_station: true, groups: [], units: [pond], boxes: null } : answer(path))
+  fireEvent.click(await screen.findByRole('button', { name: '甲一基地' }))
+  fireEvent.click(await screen.findByRole('link', { name: '给1号塘加盒子' }))
+  expect(await screen.findByRole('heading', { level: 1, name: '加盒子' })).toBeInTheDocument()
+  expect([param('workspace'), param('company_id'), param('station_id'), param('unit_id'), param('base_id')]).toEqual(['add-box', orgA, baseA.station_id, 'u1', null])
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '基地' })).toHaveValue(baseA.station_id))
+  act(() => window.history.back())
+  expect(await screen.findByRole('heading', { level: 1, name: '甲一基地' })).toBeInTheDocument()
+})
