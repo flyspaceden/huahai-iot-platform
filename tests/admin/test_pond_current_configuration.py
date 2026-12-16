@@ -37,6 +37,7 @@ def fixture():
                 sync_status="NOT_CONFIGURED",
                 payload=None,
                 payload_hash=None,
+                bus_ids=["rs485"],
                 binding_current=True,
             )
 

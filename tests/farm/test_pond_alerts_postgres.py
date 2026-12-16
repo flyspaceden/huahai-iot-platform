@@ -260,12 +260,13 @@ def legacy_source(ids, samples, *, received_at=None):
             (ids["org"], ids["station"], ids["a"], point, start),
         )
         payload = {
+            "buses": [{"bus_id": "rs485-1"}],
             "devices": [
                 {
                     "asset_id": key,
                     "point_id": str(point),
                     "enabled": True,
-                    "bus_id": "bus",
+                    "bus_id": "rs485-1",
                     "modbus_address": 1,
                     "channels": [
                         {"channel_id": "do", "channel_key": "do", "binding_revision": 1, "enabled": True}

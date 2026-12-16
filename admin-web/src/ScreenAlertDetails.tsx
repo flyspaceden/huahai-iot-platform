@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import type { ScreenRow } from './CommandScreen'
-import { channelIdentity } from './channelIdentity'
+import { channelIdentity, waterChannels } from './channelIdentity'
 import { RealChart, waterStatuses, waterTime, type WaterSnapshot } from './WaterMonitor'
 import './screen-alert-details.css'
 
@@ -17,13 +17,14 @@ export default function ScreenAlertDetails({ stationId, snapshot, error, refresh
   const [selectedEvent, setSelectedEvent] = useState(''), [page, setPage] = useState(0), [allEvents, setAllEvents] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const water = monitoringEnabled && snapshot?.station_id === stationId ? snapshot : null
+  const channels = waterChannels(water)
   const historical = water?.evaluation_mode === 'HISTORICAL_ONLY'
   const readings = historical && !error ? water?.readings ?? [] : []
   const metrics = error ? [] : water?.metrics ?? []
   const selected = metrics.find(metric => metric.key === selectedKey)
   const records = [
     ...alerts.map((row, index) => ({ id: 'alert-' + show(row.alert_id, String(index)), title: show(row.title, show(row.message, '基地告警')), detail: show(row.message, show(row.content, '请核对告警记录')), state: show(row.status), source: '基地告警', open: true, at: show(row.first_seen_at, ''), ended: '', context: show(row.severity, ''), identity: '' })),
-    ...[...(water?.events ?? [])].reverse().map(row => ({ id: 'water-' + row.id, title: row.label, detail: row.detail, state: historical ? (row.status === 'OPEN' ? '原未恢复' : row.status === 'RESOLVED' ? '原已恢复' : '原状态待核对') : eventState(row.status), source: historical ? '环境历史记录' : '环境联调记录', open: !historical && row.status === 'OPEN', at: row.first_seen_at, ended: row.resolved_at ?? '', context: row.context ?? '', identity: channelIdentity(row) })),
+    ...[...(water?.events ?? [])].reverse().map(row => ({ id: 'water-' + row.id, title: row.label, detail: row.detail, state: historical ? (row.status === 'OPEN' ? '原未恢复' : row.status === 'RESOLVED' ? '原已恢复' : '原状态待核对') : eventState(row.status), source: historical ? '环境历史记录' : '环境联调记录', open: !historical && row.status === 'OPEN', at: row.first_seen_at, ended: row.resolved_at ?? '', context: row.context ?? '', identity: channelIdentity(row, channels) })),
   ]
   const filtered = records.filter(row => allEvents || row.open)
   const event = records.find(row => row.id === selectedEvent)
@@ -49,7 +50,7 @@ export default function ScreenAlertDetails({ stationId, snapshot, error, refresh
     {view === 'overview' && <>
       <div className="screen-alert-summary"><button onClick={() => navigate('events')}><strong>{alertsAvailable ? alerts.length : '—'}</strong><span>未恢复预警</span></button><button onClick={() => navigate('events')}><strong>{!error && water ? (historical ? water.events.length : water.events.filter(row => row.status === 'OPEN').length) : '—'}</strong><span>{historical ? '环境历史记录' : '进行中环境记录'}</span></button><div><strong>{error || !water ? '—' : metrics.filter(metric => ['breach', 'pending', 'quality', 'stale', 'recovering'].includes(metric.status)).length}</strong><span>需复核通道</span></div></div>
       <header className="screen-alert-section-heading"><h3>水体监测</h3><small>{historical ? readings.length : metrics.length} 项通道</small></header>
-      <div className="screen-alert-metrics">{shownMetrics.map(metric => <article key={metric.key} data-status={metric.status}><header><h3>{metric.label}</h3><span>{waterStatuses[metric.status] ?? metric.status}</span></header><strong>{metric.value ?? '—'} <small>{unit(metric.unit)}</small></strong><p className="screen-alert-point" title={channelIdentity(metric)}>{metric.point_name ?? '测点待登记'}</p><div><button aria-label={'查看' + channelIdentity(metric) + '的' + metric.label + '通道详情'} onClick={() => openMetric(metric.key, 'channel')}>通道详情</button><button aria-label={'查看' + channelIdentity(metric) + '的' + metric.label + '曲线'} onClick={() => openMetric(metric.key, 'trend')}>查看曲线</button></div></article>)}</div>
+      <div className="screen-alert-metrics">{shownMetrics.map(metric => <article key={metric.key} data-status={metric.status}><header><h3>{metric.label}</h3><span>{waterStatuses[metric.status] ?? metric.status}</span></header><strong>{metric.value ?? '—'} <small>{unit(metric.unit)}</small></strong><p className="screen-alert-point" title={channelIdentity(metric, channels)}>{metric.point_name ?? '测点待登记'}</p><div><button aria-label={'查看' + channelIdentity(metric, channels) + '的' + metric.label + '通道详情'} onClick={() => openMetric(metric.key, 'channel')}>通道详情</button><button aria-label={'查看' + channelIdentity(metric, channels) + '的' + metric.label + '曲线'} onClick={() => openMetric(metric.key, 'trend')}>查看曲线</button></div></article>)}</div>
       {historical && readings.length>0 && <div className="screen-alert-metrics">{readings.slice(0,4).map(reading=><article key={reading.channel_id}><h3>{reading.label}</h3><strong>{reading.value ?? '—'} <small>{unit(reading.unit)}</small></strong><p>{show(reading.point_name, '测点待登记')}</p><small>{waterTime(reading.observed_at)}</small></article>)}</div>}
       {!metrics.length && !readings.length && <p className="command-empty">{error ? '当前无法核对监测读数' : water?.config ? '当前没有可展示的监测通道' : '待接入水体探头或选择监测通道'}</p>}
       {pager}
@@ -64,7 +65,7 @@ export default function ScreenAlertDetails({ stationId, snapshot, error, refresh
 
     {view === 'rules' && <>
       <header className="screen-alert-section-heading"><h3>当前参考规则</h3><small>仅显示后台已有配置</small></header>
-      <div className="screen-alert-metrics">{shownMetrics.map(metric => <article key={metric.key}><h3>{metric.label}</h3><p>{metric.rule.minimum ?? '未设下限'} ～ {metric.rule.maximum ?? '未设上限'} {unit(metric.unit)}</p><p className="screen-alert-point" title={channelIdentity(metric)}>{metric.point_name ?? '测点待登记'}</p><button onClick={() => openMetric(metric.key, 'rule')}>查看完整依据</button></article>)}</div>
+      <div className="screen-alert-metrics">{shownMetrics.map(metric => <article key={metric.key}><h3>{metric.label}</h3><p>{metric.rule.minimum ?? '未设下限'} ～ {metric.rule.maximum ?? '未设上限'} {unit(metric.unit)}</p><p className="screen-alert-point" title={channelIdentity(metric, channels)}>{metric.point_name ?? '测点待登记'}</p><button onClick={() => openMetric(metric.key, 'rule')}>查看完整依据</button></article>)}</div>
       {!metrics.length && <p className="command-empty">当前无可核对的参考规则</p>}{pager}
       <p className="screen-alert-footnote">参考规则不作标准符合性结论；此页面不修改阈值或设备配置。</p>
     </>}
@@ -72,7 +73,7 @@ export default function ScreenAlertDetails({ stationId, snapshot, error, refresh
     {['channel', 'trend', 'rule'].includes(view) && <>
       <button className="screen-alert-back" onClick={() => navigate(view === 'rule' ? 'rules' : 'overview')}>{view === 'rule' ? '返回参考规则' : '返回预警总览'}</button>
       {selected ? <section className="screen-alert-evidence"><header><h3>{selected.label}</h3><p>{selected.point_name}</p><strong>{selected.value ?? '—'} {unit(selected.unit)}</strong></header>
-        {view === 'trend' ? <RealChart metric={selected}/> : <><p>{selected.detail}</p><dl><div><dt>物理来源</dt><dd>{channelIdentity(selected)}</dd></div><div><dt>采集通道</dt><dd>{show(selected.channel_id)}</dd></div><div><dt>采样（北京时间）</dt><dd>{waterTime(selected.observed_at)}</dd></div><div><dt>读数质量</dt><dd>{selected.quality}</dd></div><div><dt>标定</dt><dd>{selected.calibration_state === 'VERIFIED' ? '已核验' : '待核验'}</dd></div>{view === 'rule' && <><div><dt>范围</dt><dd>{selected.rule.minimum ?? '未设下限'} ～ {selected.rule.maximum ?? '未设上限'} {unit(selected.unit)}</dd></div><div><dt>确认条件</dt><dd>持续 {selected.rule.duration_seconds} 秒，至少 {selected.rule.min_samples} 个独立样本</dd></div><div><dt>恢复条件</dt><dd>持续 {selected.rule.recovery_seconds} 秒，恢复余量 {selected.rule.hysteresis}</dd></div><div><dt>新鲜度</dt><dd>{selected.rule.freshness_seconds} 秒，最大采样间隔 {selected.rule.max_gap_seconds} 秒</dd></div><div><dt>配置说明</dt><dd>{water?.config?.note ?? '尚无配置说明'}</dd></div></>}</dl></>}
+        {view === 'trend' ? <RealChart metric={selected} channels={channels}/> : <><p>{selected.detail}</p><dl><div><dt>物理来源</dt><dd>{channelIdentity(selected, channels)}</dd></div><div><dt>采集通道</dt><dd>{show(selected.channel_id)}</dd></div><div><dt>采样（北京时间）</dt><dd>{waterTime(selected.observed_at)}</dd></div><div><dt>读数质量</dt><dd>{selected.quality}</dd></div><div><dt>标定</dt><dd>{selected.calibration_state === 'VERIFIED' ? '已核验' : '待核验'}</dd></div>{view === 'rule' && <><div><dt>范围</dt><dd>{selected.rule.minimum ?? '未设下限'} ～ {selected.rule.maximum ?? '未设上限'} {unit(selected.unit)}</dd></div><div><dt>确认条件</dt><dd>持续 {selected.rule.duration_seconds} 秒，至少 {selected.rule.min_samples} 个独立样本</dd></div><div><dt>恢复条件</dt><dd>持续 {selected.rule.recovery_seconds} 秒，恢复余量 {selected.rule.hysteresis}</dd></div><div><dt>新鲜度</dt><dd>{selected.rule.freshness_seconds} 秒，最大采样间隔 {selected.rule.max_gap_seconds} 秒</dd></div><div><dt>配置说明</dt><dd>{water?.config?.note ?? '尚无配置说明'}</dd></div></>}</dl></>}
       </section> : <p className="command-empty">该通道当前不可用，请返回总览核对。</p>}
     </>}
 

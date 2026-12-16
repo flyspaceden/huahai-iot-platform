@@ -2,6 +2,7 @@
 // 自动带上选好的盒子与塘，可连续加多只）→ ③ 确认收到数据 → 完成。与“加盒子”互相独立，不是必经流程。
 // 串口、接口、幂等与恢复记录都沿用原流程；这里只串起顺序、带上下文、记住进度（中途离开再进来可以接着做）。
 // 有保存的进度时一律先问“继续上次”还是“加一只新探头”；已收到数据或点“完成”后清掉进度（含嵌入流程自己的进度）。
+import { probeReferenceName } from '../probeReference'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AdminPondScope, parsePondGateways, parsePonds, usePondApi, type AdminPondValue } from '../AdminPondContext'
 import { PermissionContext, usePermissionCheck } from '../PermissionContext'
@@ -17,6 +18,7 @@ import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, cx }
 import type { InstallBase } from './InstallWizard'
 import { GUIDE_QUERY_KEYS, readProbeProgress, writeProbeProgress } from './addProbeProgress'
 import { announceCompany, dropParams, useCompanyLabels } from './companyScope'
+import { busName } from '../busName'
 import ProbeDiagnosis, { findConfigured, type ProbeTarget } from './ProbeDiagnosis'
 import { BOX_BUSY_HINT } from '../sensorDiagnosticRead'
 import './install-wizard.css'
@@ -299,14 +301,14 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
   const now = checkedAt || Date.now()
   const synced = pack.snapshot.binding_current && pack.snapshot.reported_revision === pack.snapshot.desired_revision && ['APPLIED', 'APPLIED_WITH_WARNINGS'].includes(pack.snapshot.sync_status)
   const devices = pack.config.devices.filter(d => d.enabled)
-  const metricName = (code: number | undefined) => metrics.find(m => m.code === String(code))?.name ?? (code ? `指标 ${code}` : '读数')
+  const metricName = (code: number | undefined, source = 'DEVICE') => probeReferenceName(code, source) ?? metrics.find(m => m.code === String(code))?.name ?? (code ? `指标 ${code}` : '读数')
   const rows = devices.map(device => {
     const point = pack.points.find(p => p.point_id === device.point_id)
     const channels = device.channels.filter(c => c.enabled).map(channel => {
       const output = device.template.outputs.find(o => o.channel_key === channel.channel_key)
       const reading = onboardingReading(pack, device, channel, now)
       const runtime = pack.runtime.channels.find(c => c.channel_id === channel.channel_id)
-      return { channel, name: metricName(output?.metric_code), reading, runtime }
+      return { channel, name: metricName(output?.metric_code, reading?.source_type), reading, runtime }
     })
     const ok = channels.length > 0 && channels.every(c => c.reading)
     const reasons: string[] = []
@@ -315,11 +317,11 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
       const failing = channels.find(c => c.runtime && ['TIMEOUT', 'READ_ERROR'].includes(c.runtime.status))
       if (failing) reasons.push(`盒子${readStatusText[failing.runtime!.status] ?? '读不到这只探头'}：检查 485 接线（A/B 不要接反）、探头地址是不是 ${device.modbus_address}、探头有没有通电。`)
       if (channels.some(c => c.runtime?.status === 'DISABLED')) reasons.push('这只探头被停用了，请到“传感器采集配置”里启用。')
-      if (canRuntime && !pack.runtime.reported_at) reasons.push('盒子最近没有报告运行状态：检查盒子供电和 4G 信号。')
+      if (canRuntime && !pack.runtime.reported_at) reasons.push('盒子最近没有报告运行状态：检查盒子供电和网络。')
       if (synced && !failing) reasons.push(`还没到下一次采集（每 ${device.interval_seconds} 秒一次），稍等后点“刷新”。`)
       if (!canSamples) reasons.push('当前账号不能查看读数，请联系管理员确认数据。')
     }
-    return { device, title: `${point?.name ?? '测点'} · 地址 ${device.modbus_address}`, channels, ok, reasons }
+    return { device, title: `${point?.name ?? '测点'}${pack.config.buses.length > 1 ? ` · ${busName(device.bus_id, pack.config.buses.length)}` : ''} · 地址 ${device.modbus_address}`, channels, ok, reasons }
   })
   const okCount = rows.filter(r => r.ok).length
   // 地址栏带来的探头没有名称时，用它的测点名称说是哪只

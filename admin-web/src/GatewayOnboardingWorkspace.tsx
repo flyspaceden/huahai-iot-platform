@@ -5,6 +5,9 @@ import { adminApi } from './api'
 import type { Station } from './types'
 import { GatewaySerial } from './gatewaySerial'
 import type { DeviceProbe, Installation } from './gatewaySerial'
+import { UNREVIEWED_BOX, bundleLabel, bundlesFor, legacyEd1, matchModel, modelSummary, type BoxModel } from './boxModels'
+import { NO_WIFI, wifiFailure, wifiProblem, type Wifi } from './boxWifi'
+import WifiFields from './deviceBoard/WifiFields'
 import { uiError } from './uiError'
 import { SerialPortHint, SerialPortTroubleshoot, noPortChosen } from './SerialPortHelp'
 import {gatewayCreateStorageKey,parseGatewayCreateRecovery,readGatewayCreateRecovery,type GatewayCreateRecovery,type GatewayCreateScope} from './gatewayOnboardingRecovery'
@@ -21,11 +24,15 @@ async function readWithDeadline<T>(read:(signal:AbortSignal)=>Promise<T>):Promis
 
 export type OnboardingSession = Session
 type Session = {initial_access?:boolean;unit_id:string;control_eligible:false;assignment_basis:string; id: string; gateway_id: string; station_id: string; phase: string; version: number; name: string; install_position: string; error_code: string | null; ready_at: string | null }
-type Bundle = { bundle_id: string; hardware: string; vendor_firmware: string; version: string }
+type Bundle = BoxModel & { bundle_id: string; version: string }
 export const onboardingLabels: Record<string, string> = { DRAFT: '等待连接盒子', DETECTED: '设备检测通过', PROVISIONING: '正在准备设备身份', INSTALL_READY: '可以开始安装', INSTALLING: '安装尚待确认', WAITING_DEVICE: '等待盒子上线', READY: '网关已就绪', CANCEL_PENDING: '正在取消接入', CANCELLED: '已取消', EXPIRED: '接入会话已过期' }
 export const onboardingFinal = new Set(['READY', 'CANCELLED', 'EXPIRED'])
 const labels = onboardingLabels, final = onboardingFinal
-const onboardingErrors: Record<string, string> = { GATEWAY_CREATE_STORAGE_UNAVAILABLE: '恢复记录暂不能保存，本次未提交。请保持页面并重试。', GATEWAY_CREATE_PENDING: '上次创建结果待确认，请继续原请求。', ONBOARDING_NOT_CONFIGURED: '网关自助接入服务尚未配置。', ONBOARDING_DELIVERY_DISABLED: '安装服务尚未配置。', ONBOARDING_EXISTING_GATEWAY: '这台网关已有接入身份，请使用维护流程。', ONBOARDING_HARDWARE_ALREADY_BOUND: '盒子已有绑定，请核对目标设备。', VERSION_CONFLICT: '接入进度已变化，正在刷新，请核对后继续。', ONBOARDING_SESSION_CLOSED: '会话已完成、取消或过期，请刷新查看。' }
+const onboardingErrors: Record<string, string> = { GATEWAY_CREATE_STORAGE_UNAVAILABLE: '恢复记录暂不能保存，本次未提交。请保持页面并重试。', GATEWAY_CREATE_PENDING: '上次创建结果待确认，请继续原请求。', ONBOARDING_NOT_CONFIGURED: '网关自助接入服务尚未配置。', ONBOARDING_DELIVERY_DISABLED: '安装服务尚未配置。', ONBOARDING_DELIVERY_EXPIRED: '安装包已过期，请再点一次安装。', ONBOARDING_EXISTING_GATEWAY: '这台网关已有接入身份，请使用维护流程。', ONBOARDING_HARDWARE_ALREADY_BOUND: '盒子已有绑定，请核对目标设备。', VERSION_CONFLICT: '接入进度已变化，正在刷新，请核对后继续。', ONBOARDING_SESSION_CLOSED: '会话已完成、取消或过期，请刷新查看。' }
+// 这几种是服务端明确没给安装包，旧 token 再发也不会成功；其余结果未知，旧 token 要留着重放
+const deliveryRefused = new Set(['ONBOARDING_DELIVERY_EXPIRED', 'VERSION_CONFLICT', 'ONBOARDING_PHASE_INVALID'])
+const codeOf = (e: unknown) => e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
+const SERIAL_LOST = '盒子连接已中断，请重新连接盒子。'
 const reason = (e: unknown, fallback = '操作结果尚未确认，请保留接入档案并使用原步骤重试。') => {
   const code = e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
   if (code.startsWith('AUTH_SESSION_')) { window.dispatchEvent(new Event('huahai-admin-session-ended')); return '登录已失效，请重新登录后继续。' }
@@ -55,14 +62,29 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   const [bundles, setBundles] = useState<Bundle[]>([]), [bundleId, setBundleId] = useState('')
   const [name, setName] = useState(recovery.pending?.body.name??''), [position, setPosition] = useState(recovery.pending?.body.install_position??''), [sn, setSn] = useState(recovery.pending?.body.serial_no??'')
   const [probe, setProbe] = useState<DeviceProbe | null>(null), [busy, setBusy] = useState(false)
+  // 正在跑的是连接还是安装；界面据此停在对应的步骤
+  const [action, setAction] = useState<'connect' | 'install' | null>(null)
   const [error, setError] = useState(''), [progress, setProgress] = useState(''), [loading, setLoading] = useState(true)
   // 串口选择窗口被取消 / 没选到串口：界面给排查清单与“重新选择”（不改串口行为）
   const [portMissing, setPortMissing] = useState(false)
   const [readError, setReadError] = useState('')
   const [bundleError,setBundleError]=useState('')
   const [confirmed, setConfirmed] = useState(false)
+  const [detected, setDetected] = useState<BoxModel | null>(null), model = probe ? detected : null
+  // WiFi 名称和密码只在这里和串口之间走；盒子断开、停止、取消、装完都清掉
+  const [wifi, setWifi] = useState<Wifi>(NO_WIFI), [wifiError, setWifiError] = useState('')
+  const changeWifi = (value: Wifi) => { setWifi(value); setWifiError('') }
+  const closedPhase = !session || final.has(session.phase) || session.phase === 'CANCEL_PENDING'
+  useEffect(() => { if (!probe || closedPhase) { setWifi(NO_WIFI); setWifiError('') } }, [probe, closedPhase])
   const driver = useRef<GatewaySerial | null>(null), alive = useRef(true), running = useRef(false)
   const keys = useRef(new Map<string, string>()), delivery = useRef<{ session: string; token: string; version: number } | null>(null)
+  // 会话已结束或正在取消、又没有操作在跑：不再占着串口（操作进行中由它自己收尾）
+  useEffect(() => {
+    if (!closedPhase || busy || running.current) return
+    const serial = driver.current
+    if (serial) { driver.current = null; void serial.close(); setProgress('') }
+    setProbe(null); setConfirmed(false)
+  }, [closedPhase, busy])
   const permission = usePermissionCheck()
   const legacyWrite=roles.some(r=>['PLATFORM_SUPER_ADMIN','ORG_ADMIN','STATION_OPERATOR'].includes(r))
   const canCreate=permission('/gateway-onboardings','POST',legacyWrite),canRead=permission('/gateway-onboardings','GET',true),canMaintain=permission('/gateways/object','PATCH',legacyWrite)
@@ -112,6 +134,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       throw error
     }
   }
+  const readBundles=(selected:Session,read:<T>(path:string,scoped?:boolean)=>Promise<T>)=>isInitial(selected)?read<Bundle[]>(initialPath('/gateway-install-bundles?session_id='+encodeURIComponent(selected.id))):read<Bundle[]>('/gateway-install-bundles',false)
   const refresh = async (afterWrite=false):Promise<void> => {
     const pending=readInFlight.current
     if(pending){await pending;if(afterWrite&&alive.current)await refresh();return}
@@ -140,7 +163,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       if(state.current?.id===currentId){
         const selected=state.current
         if(!selected||final.has(selected.phase)){setBundles([]);setBundleError('')}
-        else try{const releases=isInitial(selected)?await read<Bundle[]>(initialPath('/gateway-install-bundles?session_id='+encodeURIComponent(selected.id))):await read<Bundle[]>('/gateway-install-bundles',false);if(alive.current&&ticket===loads.current&&state.current?.id===selected.id&&!final.has(state.current.phase)){setBundles(releases);setBundleError('')}}catch{if(alive.current&&ticket===loads.current)setBundleError('安装版本暂未读取，接入进度仍可核对。请刷新后再准备安装。')}
+        else try{const releases=await readBundles(selected,read);if(alive.current&&ticket===loads.current&&state.current?.id===selected.id&&!final.has(state.current.phase)){setBundles(releases);setBundleError('')}}catch{if(alive.current&&ticket===loads.current)setBundleError('安装版本暂未读取，接入进度仍可核对。请刷新后再准备安装。')}
       }
     } catch (e) { if (alive.current&&ticket===loads.current) setReadError(reason(e, '接入进度读取失败，请刷新进度。')) }
     finally { window.clearTimeout(deadline); if (alive.current&&ticket===loads.current) setLoading(false) }
@@ -153,13 +176,13 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
     const timer = setInterval(() => { if (!running.current) void refresh() }, 5000)
     return () => { alive.current = false; activations.current++; clearInterval(timer); void driver.current?.close(); driver.current = null; delivery.current = null; keys.current.clear();ownCreated.current.clear();loads.current++;readInFlight.current=null }
   }, [])
-  const act = async (work: () => Promise<void>,maintenance=false) => {
+  const act = async (work: () => Promise<void>,maintenance=false,kind:'connect'|'install'|null=null) => {
     const current=state.current,allowed=maintenance?canMaintain:current?(isInitial(current)?canCreate:canMaintain):canCreate
     if (running.current || adminApi.mode!=='api'||!pondApi.context?.canWrite||!allowed||(!maintenance&&current&&(final.has(current.phase)||current.phase==='CANCEL_PENDING'))) return
     // 开始任何一步现场操作都先收起“没选到串口”的清单：之后的报错照常显示（连接盒子时没选到会再打开）
-    running.current = true; setBusy(true); setError(''); setPortMissing(false)
+    running.current = true; setBusy(true); setAction(kind); setError(''); setPortMissing(false)
     try { await work() } catch (e) { if (alive.current) setError(reason(e)) }
-    finally { running.current = false; if (alive.current) { setBusy(false); await refresh(true) } }
+    finally { running.current = false; if (alive.current) { setBusy(false); setAction(null); await refresh(true) } }
   }
   const change = async (kind: string, body: Record<string, unknown> = {}) => {
     const current = state.current
@@ -190,28 +213,48 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         if (!validSession(fresh) || fresh.id !== selectedSession.id || fresh.gateway_id !== selectedSession.gateway_id || fresh.version < (state.current?.version ?? selectedSession.version) || isInitial(selectedSession) && fresh.initial_access !== true) throw new Error('接入状态尚未核实，请刷新后继续')
         setSession(fresh); state.current = fresh
         if (final.has(fresh.phase) || fresh.phase === 'CANCEL_PENDING') { setProgress('接入状态已更新，请查看当前进度'); return }
+        // 型号名单随安装包列表带回；页面上还没读到就现在读一次
+        let known = bundles, unread = false
+        if (!known.length) try { known = await readWithDeadline(signal => readBundles(fresh, (path, scoped = true) => scoped ? pondApi.read(path, signal) : adminApi.read(path, signal))) } catch { unread = true }
         assertCurrent()
         driver.current = serial
         await serial.activate(assertCurrent)
         assertCurrent()
-        const value = await serial.probe()
+        const machine = await serial.identify()
         assertCurrent()
+        const found = matchModel(machine, known) ?? legacyEd1(machine)
+        if (!found) throw new Error(unread ? '盒子型号名单暂未读取，请刷新进度后重试。' : UNREVIEWED_BOX)
+        const value = await serial.probe(found)
+        assertCurrent()
+        if (state.current?.phase === 'DRAFT' && value.free_bytes < found.min_free_bytes) throw new Error('盒子剩余存储不够，不能安装。')
+        setDetected(found)
+        if (!bundlesFor(found, known).some(b => b.bundle_id === bundleId)) setBundleId('')
         setProbe(value)
         if (value.slot_recovery_required) throw new Error('盒子应用槽需要维护恢复，普通接入已暂停。')
-        if (value.hardware !== 'ED1-V2' || value.vendor_firmware !== '2.1.6') throw new Error('当前首版仅支持已核验的 ED1 V2、固件 2.1.6。')
+        if (value.hardware !== found.hardware || value.vendor_firmware !== found.vendor_firmware) throw new Error(UNREVIEWED_BOX)
         if (state.current?.phase === 'DRAFT') {
-          await change('probe', { hardware: value.hardware, vendor_firmware: value.vendor_firmware, uid: value.uid, free_bytes: value.free_bytes, existing_identity: value.existing_identity, previous_session_id: value.identity_session ?? value.marker ?? null })
+          await change('probe', { hardware: value.hardware, vendor_firmware: value.vendor_firmware, uid: value.uid, free_bytes: value.free_bytes, existing_identity: value.existing_identity, previous_session_id: value.identity_session ?? value.marker ?? null, ...(found.uname_machine ? { uname_machine: found.uname_machine } : {}) })
         }
         setProgress('盒子已连接，请核对型号和所属基地。'); connected = true
+        // 要填 WiFi 的盒子中途断开：回到连接这一步，不留密码（安装进行中的断开由安装流程自己收尾）
+        if (found.network_mode === 'WIFI') serial.onLost = () => {
+          if (!alive.current || driver.current !== serial) return
+          setWifi(NO_WIFI)
+          if (running.current) return
+          driver.current = null; void serial.close(); setProbe(null); setConfirmed(false); setProgress(''); setError(SERIAL_LOST)
+        }
       } finally {
         // 未完成激活或已失效的选择不保留任何端口；已连接端口留给后续安装步骤。
         if (!connected || driver.current !== serial || !alive.current || activations.current !== ticket) { await serial.close(); if (driver.current === serial) driver.current = null }
       }
-    })
+    }, false, 'connect')
   }
   const install = () => void act(async () => {
     const starting = state.current, serial = driver.current
-    if (!starting || !serial || !confirmed) return
+    if (!starting || !serial || !confirmed || !model) return
+    const needsWifi = model.network_mode === 'WIFI', problem = needsWifi ? wifiProblem(wifi) : null
+    if (problem) { setWifiError(problem); return }
+    let keepConnection = false
     const ticket = activations.current, initial = isInitial(starting)
     let current = starting
     const assertCurrent = () => {
@@ -220,6 +263,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         || state.current?.id !== starting.id || state.current.gateway_id !== starting.gateway_id
         || ['CANCEL_PENDING','CANCELLED','EXPIRED'].includes(state.current.phase)) throw new Error('现场操作已停止或接入范围已变化，请核对原会话后继续。')
     }
+    const assertPlugged = () => { if (!serial.connected) throw new Error(SERIAL_LOST) }
     const accept = (next: Session) => {
       assertCurrent()
       if (!validSession(next) || next.id !== starting.id || next.gateway_id !== starting.gateway_id
@@ -232,10 +276,19 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       accept(next); return next
     }
     try {
-      assertCurrent()
-      if (current.phase === 'DETECTED') {
-        if (!bundleId) return
-        current = await changeInstall('prepare', {bundle_id:bundleId})
+      assertCurrent(); assertPlugged()
+      if (current.phase === 'DETECTED' && !bundlesFor(model, bundles).some(b => b.bundle_id === bundleId)) return
+      if (needsWifi) {
+        setWifiError(''); setProgress('盒子正在试连 WiFi，最多半分钟。')
+        const result = await serial.tryWifi(wifi)
+        assertCurrent(); setProgress('')
+        // 连不上就停在这一步：盒子里什么都还没写，连接保留，改好就能接着装
+        if (result !== 'OK') { keepConnection = true; setWifiError(wifiFailure[result]); return }
+      }
+      // 从这里到开始写盒子之前只有网络请求：失败就留着串口和已填的内容，直接重试
+      keepConnection = true
+      if (current.phase === 'DETECTED' || current.phase === 'PROVISIONING') {
+        if (current.phase === 'DETECTED') current = await changeInstall('prepare', {bundle_id:bundleId})
         for (let attempt=0;current.phase==='PROVISIONING'&&attempt<15;attempt++) {
           setProgress('正在准备独立设备身份，完成后将继续安装。')
           await new Promise(resolve=>window.setTimeout(resolve,2000)); assertCurrent()
@@ -243,39 +296,49 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
           accept(next); current = next
         }
         assertCurrent()
-        if (current.phase !== 'INSTALL_READY') { setProgress('身份仍在准备，自动安装尚未开始。保留本次会话，状态就绪后继续即可。');return }
+        if (current.phase !== 'INSTALL_READY') { setProgress('身份仍在准备，自动安装尚未开始。保留本次会话，状态就绪后继续即可。');keepConnection=serial.connected;return }
       }
-      assertCurrent()
+      assertCurrent(); assertPlugged()
       if (!delivery.current || delivery.current.session !== starting.id) delivery.current = {session:starting.id,token:token(),version:current.version}
       const attempt = delivery.current
       const payload = await request<{session:Session;installation:Installation}>(`/gateway-onboardings/${starting.id}/delivery`, {expected_version:attempt.version,delivery_token:attempt.token}, attempt.version, assertCurrent)
+        .catch(error => { if (deliveryRefused.has(codeOf(error))) delivery.current = null; throw error })
       accept(payload.session)
       // 仅确认交付回执后释放本次token；未知结果重试保持原版本、内容和key。
       delivery.current = null
-      await serial.install(payload.installation, text=>{if(alive.current&&activations.current===ticket&&driver.current===serial)setProgress(text)})
+      keepConnection = false
+      await serial.install(payload.installation, text=>{if(alive.current&&activations.current===ticket&&driver.current===serial)setProgress(text)}, {model,wifi:needsWifi?wifi:undefined})
       assertCurrent()
       await serial.close(); assertCurrent()
       await changeInstall('installation-report', {success:true})
+    } catch (error) {
+      if (keepConnection) {
+        try { assertCurrent(); keepConnection = serial.connected && codeOf(error) !== 'ONBOARDING_SESSION_CLOSED' } catch { keepConnection = false }
+        if (keepConnection) setProgress('')
+      }
+      throw error
     } finally {
-      await serial.close().catch(()=>{})
-      if(driver.current===serial)driver.current=null
-      if(alive.current&&activations.current===ticket){setProbe(null);setConfirmed(false)}
+      if (!keepConnection) {
+        await serial.close().catch(()=>{})
+        if(driver.current===serial)driver.current=null
+        if(alive.current&&activations.current===ticket){setProbe(null);setConfirmed(false)}
+      }
     }
-  })
+  }, false, 'install')
   // 向导与旧页面共用的高层动作（行为与旧页面里的内联写法一致）
   const createSession = (fields: { name: string; position: string; serial: string }) => void act(async () => {
     const s = await request<Session>('/gateway-onboardings', { station_id: station!.id!, name: fields.name.trim(), install_position: fields.position.trim(), serial_no: fields.serial.trim() || null })
     if (alive.current) { ownCreated.current.add(s.id); setBundles([]); setSession(s); state.current = s }
   })
   const stop = () => { activations.current++; const serial = driver.current; driver.current = null; void serial?.close(); setProbe(null); setConfirmed(false); setProgress('现场操作正在停止；保留本次会话后可继续。') }
-  const cancel = () => void act(async () => { await driver.current?.close(); driver.current = null; await change('cancel') })
+  const cancel = () => void act(async () => { await driver.current?.close(); driver.current = null; setProbe(null); await change('cancel') })
   const selectSession = (s: Session | null) => { activations.current++; void driver.current?.close(); driver.current = null; setProbe(null); setProgress(''); setConfirmed(false); setBundles([]); setBundleId(''); setSession(s); state.current = s; if (s) void refresh() }
   const serialSupported = GatewaySerial.supported()
-  return { station, accountId, busy, loading, refresh, enabled, canOperate, error, readError, bundleError, session, recovery, storageWarning, act, request, name, setName, position, setPosition, sn, setSn, alive, ownCreated, setBundles, setSession, state, pondApi, activations, driver, setProbe, setConfirmed, setProgress, connect, probe, bundles, bundleId, setBundleId, confirmed, install, progress, change, canAddSensors, sensorHref, canMaintain, canCreate, sessions, createSession, stop, cancel, selectSession, serialSupported, portMissing }
+  return { station, accountId, busy, action, loading, refresh, enabled, canOperate, error, readError, bundleError, session, recovery, storageWarning, act, request, name, setName, position, setPosition, sn, setSn, alive, ownCreated, setBundles, setSession, state, pondApi, activations, driver, setProbe, setConfirmed, setProgress, connect, probe, model, wifi, wifiError, changeWifi, bundles: model ? bundlesFor(model, bundles) : bundles, bundleId, setBundleId, confirmed, install, progress, change, canAddSensors, sensorHref, canMaintain, canCreate, sessions, createSession, stop, cancel, selectSession, serialSupported, portMissing }
 }
 
 function Onboarding(props: GatewayOnboardingProps) {
-  const { station, accountId, busy, loading, refresh, enabled, canOperate, error, readError, bundleError, session, recovery, storageWarning, act, request, name, setName, position, setPosition, sn, setSn, alive, ownCreated, setBundles, setSession, state, pondApi, activations, driver, setProbe, setConfirmed, setProgress, connect, probe, bundles, bundleId, setBundleId, confirmed, install, progress, change, canAddSensors, sensorHref, canMaintain, sessions, portMissing } = useGatewayOnboarding(props)
+  const { station, accountId, busy, loading, refresh, enabled, canOperate, error, readError, bundleError, session, recovery, storageWarning, act, request, name, setName, position, setPosition, sn, setSn, alive, ownCreated, setBundles, setSession, state, pondApi, activations, driver, setProbe, setConfirmed, setProgress, connect, probe, model, wifi, wifiError, changeWifi, bundles, bundleId, setBundleId, confirmed, install, progress, cancel, canAddSensors, sensorHref, canMaintain, sessions, portMissing } = useGatewayOnboarding(props)
   return <section className="page-section gateway-onboarding">
     <PageHeader title="新增网关接入" description={`${station?.name ?? '请先选择基地'}：连接一次 USB，后台引导安装；完成一次初始化后，新增探头配置可通过网络下发。`} actions={<Button disabled={busy || loading} onClick={() => void refresh()}>刷新进度</Button>} />
     {!enabled&&!canOperate&&<p className="boundary-note">当前仅可查看接入记录</p>}
@@ -293,18 +356,19 @@ function Onboarding(props: GatewayOnboardingProps) {
       {session.error_code && <p role="alert">上一步尚未完成，请保留本次会话继续处理。</p>}{session.phase === 'WAITING_DEVICE' && <div className="boundary-note" role="status"><strong>安装已提交，正在自动核对盒子上线</strong><p>请保持盒子供电和网络。每5秒读取一次进度；未收到平台确认前，不会显示已就绪，也不会自动重复安装。</p></div>}
       {busy && <Button onClick={() => { activations.current++; const serial=driver.current;driver.current=null;void serial?.close();setProbe(null);setConfirmed(false); setProgress('现场操作正在停止；保留本次会话后可继续。') }}>停止现场操作</Button>}
       {!final.has(session.phase) && session.phase !== 'CANCEL_PENDING' && <><details open={session.phase !== 'WAITING_DEVICE'}><summary>{session.phase === 'WAITING_DEVICE' ? '长时间未上线？检查连接或继续原安装' : '首次初始化操作'}</summary>
-        <p>为新盒子准备供电、SIM 和 4G 天线。选择串口前关闭 Thonny 的设备连接；检测会短暂停止盒子当前程序。</p>
+        <p>给盒子接上电源。选择串口前关闭 Thonny 的设备连接；检测会短暂停止盒子当前程序。</p>
         {GatewaySerial.supported() && !probe && <SerialPortHint />}
         <Button disabled={busy || !canOperate || !GatewaySerial.supported()} onClick={connect}>连接并检测盒子</Button>
         {GatewaySerial.supported() && !probe && ['DRAFT', 'DETECTED'].includes(session.phase) && <p>点击后，请在 Chrome 的设备选择窗口中选中盒子串口，再点击“连接”。没有看到窗口时可退出浏览器全屏检查；此时无需重新创建档案。</p>}
         {portMissing && <SerialPortTroubleshoot onRetry={connect} disabled={busy || !canOperate} />}
         {!GatewaySerial.supported() && <p>当前浏览器不支持设备串口，请使用桌面 Chrome 打开后台。</p>}
-        {probe && <p>已检测：ED1 V2，厂商固件 {probe.vendor_firmware}；剩余存储 {Math.floor(probe.free_bytes / 1024)} KiB。</p>}
+        {probe && model && <p>已检测：{modelSummary(model)}，厂商固件 {probe.vendor_firmware}；剩余存储 {Math.floor(probe.free_bytes / 1024)} KiB。{model.network_mode === 'LTE' && '请装好 SIM 卡和 4G 天线。'}</p>}
+        {probe && model?.network_mode === 'WIFI' && <WifiFields value={wifi} error={wifiError} disabled={busy} onChange={changeWifi} />}
         {session.phase==='DETECTED'&&!bundles.length&&!loading&&<p>暂无已核验的安装版本，请联系管理员</p>}
-        {session.phase === 'DETECTED' && <div className="onboarding-fields"><Select label="安装版本" value={bundleId} disabled={busy} onChange={e => setBundleId(e.target.value)} placeholder="请选择已核验版本" options={bundles.map(b => ({ value: b.bundle_id, label: `${b.version} · ED1 V2 / 4G` }))} /></div>}
+        {session.phase === 'DETECTED' && <div className="onboarding-fields"><Select label="安装版本" value={bundleId} disabled={busy} onChange={e => setBundleId(e.target.value)} placeholder="请选择已核验版本" options={bundles.map(b => ({ value: b.bundle_id, label: bundleLabel(b) }))} /></div>}
         {['DETECTED', 'INSTALL_READY', 'INSTALLING', 'WAITING_DEVICE'].includes(session.phase) && <><label className="onboarding-confirm"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)} />已核对目标盒子及所属基地、塘口，同意安装通用程序。</label><Button variant="primary" disabled={busy || !probe || !confirmed || session.phase === 'DETECTED' && !bundleId} onClick={install}>安装并接入</Button></>}
         {progress && <p role="status">{progress}</p>}
-        <Button variant="text" disabled={busy || !canOperate} onClick={() => void act(async () => { await driver.current?.close(); driver.current = null; await change('cancel') })}>取消本次接入</Button></details>
+        <Button variant="text" disabled={busy || !canOperate} onClick={cancel}>取消本次接入</Button></details>
       </>}
       {session.phase === 'READY' && <><p>平台已确认网关身份及程序健康。本塘归属以有效采样入库为准，尚无传感器时不会生成读数。</p>{canAddSensors&&sensorHref&&<a className="ds-btn ds-btn--primary" href={sensorHref}><span className="ds-btn__label">添加传感器</span></a>}</>}
       {final.has(session.phase) && <><Button onClick={() => { setSession(null); state.current = null }}>返回接入列表</Button>{canMaintain&&['CANCELLED','EXPIRED'].includes(session.phase) && <Button variant="primary" disabled={busy || !canMaintain} onClick={() => void act(async () => { const s = await request<Session>('/gateway-onboardings', { gateway_id: session.gateway_id, name: session.name, install_position: session.install_position }); if (alive.current) { setSession(s); state.current = s } },true)}>重新开始本台接入</Button>}</>}

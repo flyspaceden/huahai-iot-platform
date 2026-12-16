@@ -1,3 +1,5 @@
+import { probeReferenceName } from './probeReference'
+import { busCountFrom, busName } from './busName'
 import {abbreviateIdentifier} from './identifierText'
 import { timeZoneLabel } from './timeZoneLabel'
 import {useAdminPond,usePondApi} from './AdminPondContext'
@@ -36,7 +38,7 @@ const localInput = (date: Date) => {
 }
 const timestamp = (value: string) => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : value
 const sourceLabel = (source: string) => ({ DEVICE: '设备采集', TEST_GENERATOR: '测试生成数据', MANUAL: '人工录入', LAB: '检测机构', AI_DERIVED: 'AI推导', LEGACY_IMPORT: '历史导入', ADMIN_MANAGED: '管理建档' }[source] ?? '来源待核验')
-const probeLabel = (point: string | undefined, bus: string | undefined, address: number | undefined, fallback: string) => [point, bus && address !== undefined ? `${bus} / 地址 ${address}` : undefined].filter(Boolean).join(' · ') || fallback
+const probeLabel = (point: string | undefined, bus: string | undefined, seen: unknown[], address: number | undefined, fallback: string) => [point, bus && address !== undefined ? `${busName(bus, busCountFrom(bus, seen))} / 地址 ${address}` : undefined].filter(Boolean).join(' · ') || fallback
 const errorCode = (reason: unknown) => typeof reason === 'object' && reason !== null && 'reasonCode' in reason ? String(reason.reasonCode) : reason instanceof Error ? reason.message : ''
 const errorText = (code: string) => ({
   TELEMETRY_RESULT_TOO_LARGE: '数据量超过查询上限，请缩短时间范围或选择一个指标后重试。',
@@ -102,6 +104,7 @@ function LegacyTelemetryExplorer({ stations, telemetry, metrics, currentStationC
       if (requestId === serial.current) setError(errorText(code))
     } finally { if (requestId === serial.current) setBusy(false) }
   }
+  const busesOf = (gatewayId?: string) => [...telemetry.filter(item => item.gatewayId === gatewayId).map(item => item.busId), ...rows.filter(row => row.gateway_id === gatewayId).map(row => row.bus_id)]
   const channelOptions = telemetry.filter(item => item.stationCode === stationCode && item.gatewayId && item.channelId)
   const latest = telemetry.filter(item => item.stationCode === stationCode && (!metric || String(item.metricCode) === metric || item.metric === metric || item.metric.startsWith(`${metric} ·`)) && (!channel || `${item.gatewayId}|${item.channelId}` === channel))
   const count = mode === 'latest' ? latest.length : rows.length
@@ -109,8 +112,8 @@ function LegacyTelemetryExplorer({ stations, telemetry, metrics, currentStationC
   const visiblePage = Math.min(page, pageCount - 1)
   const pageStart = visiblePage * 20
   const tableRows = mode === 'latest'
-    ? latest.slice(pageStart, pageStart + 20).map((item, index) => ({ key: `${item.id}-${index}`, probe: probeLabel(item.pointName, item.busId, item.modbusAddress, item.sensorCode), metric: item.metric, value: String(item.value), observedAt: item.observedAt, source: item.source }))
-    : rows.slice(pageStart, pageStart + 20).map((item, index) => { const definition = metrics.find(entry => entry.code === String(item.metric_code)); return { key: `${item.telemetry_id ?? item.observation_event_id ?? ''}-${index}`, probe: probeLabel(item.point_name, item.bus_id, item.modbus_address, item.sensor_id ?? '未命名测点'), metric: definition?.name ?? `指标 ${item.metric_code}`, value: `${item.original.value_text} ${definition?.unit ?? ''}`, observedAt: item.observed_at, source: item.original.source_type } })
+    ? latest.slice(pageStart, pageStart + 20).map((item, index) => ({ key: `${item.id}-${index}`, probe: probeLabel(item.pointName, item.busId, busesOf(item.gatewayId), item.modbusAddress, item.sensorCode), metric: probeReferenceName(item.metricCode, item.source) ?? item.metric, value: String(item.value), observedAt: item.observedAt, source: item.source }))
+    : rows.slice(pageStart, pageStart + 20).map((item, index) => { const definition = metrics.find(entry => entry.code === String(item.metric_code)); return { key: `${item.telemetry_id ?? item.observation_event_id ?? ''}-${index}`, probe: probeLabel(item.point_name, item.bus_id, busesOf(item.gateway_id), item.modbus_address, item.sensor_id ?? '未命名测点'), metric: probeReferenceName(item.metric_code, item.original.source_type) ?? definition?.name ?? `指标 ${item.metric_code}`, value: `${item.original.value_text} ${definition?.unit ?? ''}`, observedAt: item.observed_at, source: item.original.source_type } })
   return <section className="workspace-block telemetry-explorer" aria-label="实时与历史遥测">
     <PageHeader title="实时与历史遥测" description="查看基地读数和采样时间。历史视图展示原始读数，不在此修改测量事实。" />
     {mode === 'latest' && adminApi.mode === 'api' && <p className="gov-note">页面每30秒自动刷新；采样时间来自设备，刷新不会生成新读数。</p>}
@@ -121,7 +124,7 @@ function LegacyTelemetryExplorer({ stations, telemetry, metrics, currentStationC
     <form onSubmit={query} className="telemetry-filters">
       <Select label="查询基地" value={stationCode} options={stations.map(item => ({ value: item.code, label: item.name }))} onChange={event => { setStationCode(event.target.value); setChannel(''); clearQuery() }} />
       <Select label="查询指标" value={metric} placeholder="全部指标" options={metrics.map(item => ({ value: item.code, label: `${item.name}（${abbreviateIdentifier(String(item.code ?? '—'))}）${item.unit}` }))} onChange={event => { setMetric(event.target.value); clearQuery() }} />
-      {channelOptions.length > 0 && <Select label="测点与通道" value={channel} placeholder="全部测点与通道" options={channelOptions.map(item => ({ value: `${item.gatewayId}|${item.channelId}`, label: `${probeLabel(item.pointName, item.busId, item.modbusAddress, item.sensorCode)} · ${item.metric}` }))} onChange={event => { setChannel(event.target.value); clearQuery() }} />}
+      {channelOptions.length > 0 && <Select label="测点与通道" value={channel} placeholder="全部测点与通道" options={channelOptions.map(item => ({ value: `${item.gatewayId}|${item.channelId}`, label: `${probeLabel(item.pointName, item.busId, busesOf(item.gatewayId), item.modbusAddress, item.sensorCode)} · ${item.metric}` }))} onChange={event => { setChannel(event.target.value); clearQuery() }} />}
       {mode === 'history' && <><TextField label="开始时间" required type="datetime-local" value={from} onChange={event => { setFrom(event.target.value); clearQuery() }} /><TextField label="结束时间" required type="datetime-local" value={to} onChange={event => { setTo(event.target.value); clearQuery() }} /><div className="telemetry-submit"><Button type="submit" variant="primary" disabled={busy || !station?.id || adminApi.mode !== 'api'}>{busy ? '正在查询…' : '查询历史数据'}</Button></div></>}
     </form>
     <p className="help">时间按当前浏览器时区显示：{timeZoneLabel(zone)}。{mode === 'history' && '查询包含开始时间，不包含结束时间；最长31天，单次展示最多200条。'}</p>

@@ -49,7 +49,8 @@ ARTIFACT_EVIDENCE_NAME: Final = "test-evidence.sha256"
 ARTIFACT_FILES_NAME: Final = "files"
 MAX_FILES: Final = 32
 MAX_FILE_BYTES: Final = 64 * 1024
-MAX_TOTAL_BYTES: Final = 128 * 1024
+MAX_TOTAL_BYTES: Final = 128 * 1024  # 没有单独列出的型号都用这个
+PACKAGE_LIMITS: Final = {"ED2-V1": 256 * 1024}
 MAX_PACKAGE_MANIFEST_BYTES: Final = 16 * 1024
 MAX_OFFER_MANIFEST_BYTES: Final = 4 * 1024
 MAX_TEST_EVIDENCE_BYTES: Final = 256
@@ -241,6 +242,12 @@ def _numeric_version(value: object, field: str) -> tuple[int, int, int, int]:
     return tuple(numbers[:4])  # type: ignore[return-value]
 
 
+def package_limit(hardware: object) -> int:
+    """这个型号的程序包总字节上限，和盒子上的 app_slots.py 一致。"""
+
+    return PACKAGE_LIMITS.get(hardware, MAX_TOTAL_BYTES) if type(hardware) is str else MAX_TOTAL_BYTES
+
+
 def validate_package_manifest(manifest: object) -> dict[str, object]:
     """Validate structure, paths, bounds, and compatibility ranges offline."""
 
@@ -252,7 +259,8 @@ def validate_package_manifest(manifest: object) -> dict[str, object]:
     files = manifest["files"]
     if type(files) is not list or not 1 <= len(files) <= MAX_FILES:
         _error("INVALID_PACKAGE_FILE_COUNT")
-    total_size = _counter(manifest["total_size"], field="total_size", minimum=1, maximum=MAX_TOTAL_BYTES)
+    limit = package_limit(manifest["target_hardware"])
+    total_size = _counter(manifest["total_size"], field="total_size", minimum=1, maximum=limit)
     measured = 0
     seen: set[str] = set()
     copied_files: list[dict[str, object]] = []
@@ -266,7 +274,7 @@ def validate_package_manifest(manifest: object) -> dict[str, object]:
         size = _counter(item["size"], field="package_file_size", minimum=0, maximum=MAX_FILE_BYTES)
         digest = _digest(item["sha256"], field="package_file_sha256")
         measured += size
-        if measured > MAX_TOTAL_BYTES:
+        if measured > limit:
             _error("PACKAGE_TOTAL_TOO_LARGE")
         copied_files.append({"path": path, "size": size, "sha256": digest})
     if measured != total_size:
@@ -1126,6 +1134,7 @@ __all__ = [
     "fixed_release_file_path",
     "fixed_release_manifest_path",
     "load_reviewed_release",
+    "package_limit",
     "release_offer_with_grant",
     "validate_package_manifest",
     "validate_package_path",

@@ -1,3 +1,4 @@
+import { probeReferenceName } from './probeReference'
 import { uiError } from './uiError'
 import { channelIdentity } from './channelIdentity'
 import { useEffect,useRef,useState } from 'react'
@@ -12,6 +13,8 @@ function cancellablePondRead(path:string,signal:AbortSignal):Promise<unknown>{re
 import type { PlatformChannel as Channel, PlatformMetric as Metric } from './PlatformTelemetry'
 const display=(value:unknown)=>value==null?'未提供':typeof value==='object'?JSON.stringify(value):String(value)
 const message=(e:unknown)=>e instanceof Error?e.message:'读取失败，请重试'
+// 只在历史里有的通道没有 source_type，后端给的是 source_types 数组
+const trendSource=(o:Record<string,unknown>)=>o.source_type??(Array.isArray(o.source_types)&&o.source_types.length>0&&o.source_types.every(v=>v==='DEVICE')?'DEVICE':undefined)
 const sourceText=(v:unknown)=>({TEST_GENERATOR:'演练数据',DEVICE:'现场设备',MANUAL:'人工录入',LAB:'实验室',AI_DERIVED:'AI分析',ADMIN_MANAGED:'管理建档',LEGACY_IMPORT:'历史导入',UNAVAILABLE:'暂不可用',UNKNOWN:'来源待核验',TEST_ONLY:'仅测试数据',FIELD_UNVERIFIED:'现场来源待核验',FIELD_VERIFIED:'现场来源已核验'} as Record<string,string>)[String(v)]||display(v)
 const qualityText=(v:unknown)=>String(v)==='SUSPECT'?'':({GOOD:'质量标记良好',BAD:'质量异常',MISSING:'观测缺失',UNKNOWN:'质量未知'} as Record<string,string>)[String(v)]||'质量待核验'
 const shortIdentifier=(value:unknown)=>{const id=display(value);return /^[0-9a-f]{8}-[0-9a-f-]{20,}$/i.test(id)?`${id.slice(0,8)}…${id.slice(-4)}`:id}
@@ -71,6 +74,7 @@ export default function Trend({screenPond,demoStationId,slug,hours,observations,
   channelOptions.forEach(([id,row])=>remember(id,row))
   if(!scopeInvalid)observations.forEach(row=>remember(key(row),row))
   const options=[...optionMap.entries()]
+  const allChannels=options.map(([,row])=>row)
   const optionSignature=options.map(([id])=>id).join('|')
   const selectedValid=options.some(([id])=>id===selection)
   const confirmedSource=(id:string)=>!screenPond||!needsHistory||[...channels,...observations].some(value=>key({...value})===id)||Boolean(loadedHistory?.status==='OK'&&loadedHistory.items.some(value=>key({...value})===id))
@@ -147,7 +151,7 @@ export default function Trend({screenPond,demoStationId,slug,hours,observations,
       {loadedHistory&&loadedHistory.status!=='OK'&&<span role="status">{({UPDATING:'正在整理历史来源…',NO_DATA:'所选时段暂无历史来源',FORBIDDEN:'无权查看本塘历史来源',DISABLED:'本塘历史趋势栏目未启用',NOT_PUBLISHED:'历史来源尚未加入大屏配置'} as Record<string,string>)[loadedHistory.status]??'历史来源状态待核对'}</span>}
     </div>}
     <div className="trend-toolbar">
-      <label>本站通道<select value={selection} onChange={e=>{generation.current+=1;requestAbort.current?.abort();pendingDirectoryWindow.current=null;pendingSeriesWindow.current=null;setBusy(false);setRows([]);setQueriedWindow(null);setSeriesStatus('');setSelection(e.target.value);onSelectionChange?.(e.target.value);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{screenPond ? String(o.point_name??'测点待命名')+' · '+String(metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_code)+' · '+(o.physical_asset_id?'探头 '+shortIdentifier(o.physical_asset_id):o.asset_id?'探头 '+shortIdentifier(o.asset_id):'来源待核对')+(o.physical_asset_id?'':'（未登记实物）')+' · '+(typeof o.unit==='string'&&o.unit?o.unit:'单位未标') : o.channel_id&&channelIdentity(o)?`${channelIdentity(o)} · `:''}{!screenPond&&<>{display(metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_name??o.metric_code)} · {o.channel_id?'通道':'传感器'} {shortIdentifier(o.channel_id??o.sensor_id)}</>}</option>)}</select></label>
+      <label>本站通道<select value={selection} onChange={e=>{generation.current+=1;requestAbort.current?.abort();pendingDirectoryWindow.current=null;pendingSeriesWindow.current=null;setBusy(false);setRows([]);setQueriedWindow(null);setSeriesStatus('');setSelection(e.target.value);onSelectionChange?.(e.target.value);setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setPage(1);setHoveredIndex(null)}}><option value="">选择通道</option>{options.map(([id,o])=><option key={id} value={id}>{screenPond ? String(o.point_name??'测点待命名')+' · '+String(probeReferenceName(o.metric_code,trendSource(o))??metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_code)+' · '+(o.physical_asset_id?'探头 '+shortIdentifier(o.physical_asset_id):o.asset_id?'探头 '+shortIdentifier(o.asset_id):'来源待核对')+(o.physical_asset_id?'':'（未登记实物）')+' · '+(typeof o.unit==='string'&&o.unit?o.unit:'单位未标') : o.channel_id&&channelIdentity(o,allChannels)?`${channelIdentity(o,allChannels)} · `:''}{!screenPond&&<>{display(probeReferenceName(o.metric_code,trendSource(o))??metrics.find(m=>m.code===Number(o.metric_code))?.name??o.name??o.metric_name??o.metric_code)} · {o.channel_id?'通道':'传感器'} {shortIdentifier(o.channel_id??o.sensor_id)}</>}</option>)}</select></label>
       <label>趋势时间范围<select value={windowHours} onChange={e=>{generation.current+=1;requestAbort.current?.abort();pendingDirectoryWindow.current=null;pendingSeriesWindow.current=null;setBusy(false);setRows([]);setQueriedWindow(null);setSeriesStatus('');setError('');setTooLarge(false);setAggregated(false);setSampleCount(0);setWindowHours(Number(e.target.value));setPage(1);setHoveredIndex(null)}}>{[1,6,24,168].map(value=><option key={value} value={value} disabled={value===168&&!screenPond&&!selected?.channel_id&&!demoStationId}>{value===168?'最近1周':`最近 ${value} 小时`}</option>)}</select></label>
       <button disabled={busy||!selectedValid||!sourceConfirmed||scopeInvalid} onClick={()=>{void load()}}>{busy && windowHours===168 ? '正在读取1周…' : '查询历史'}</button>
     </div>

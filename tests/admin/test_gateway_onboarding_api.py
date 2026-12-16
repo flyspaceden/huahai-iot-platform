@@ -91,3 +91,19 @@ def test_browser_cannot_submit_ready_or_control_secrets_as_probe():
         c.post(path, json={"expected_version": 1, "success": True, "phase": "READY"}, headers=h).status_code
         == 422
     )
+
+
+def test_probe_without_uname_submits_the_same_body_as_before():
+    c, calls = client()
+    path = f"/api/iot/admin/v1/gateway-onboardings/{uuid4()}/probe"
+    h = {"X-CSRF-Token": "valid", "Idempotency-Key": "probe", "If-Match": '"1"'}
+    body = dict(
+        hardware="ED1-V2", vendor_firmware="2.1.6", uid="0" * 12, free_bytes=1, existing_identity=False
+    )
+    assert c.post(path, json=body | {"expected_version": 1}, headers=h).status_code == 200
+    assert calls[-1][1][3] == body | {"previous_session_id": None}
+    assert (
+        c.post(path, json=body | {"expected_version": 1, "uname_machine": "box"}, headers=h).status_code
+        == 200
+    )
+    assert calls[-1][1][3]["uname_machine"] == "box"

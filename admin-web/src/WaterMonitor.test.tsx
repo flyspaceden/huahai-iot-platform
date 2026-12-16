@@ -100,3 +100,15 @@ it('后台和大屏保留原有只读URL，不进行配置或状态写入', asyn
   expect(adminApi.read).toHaveBeenLastCalledWith('/screen-overview/water-monitor?station_id=' + station)
   expect(adminApi.mutate).not.toHaveBeenCalled()
 })
+
+it('两路都有地址 1 时写全是哪一路；旁边只有一路的盒子仍是 485', () => {
+  const data = fixture()
+  const row = (gateway_id: string, bus_id: string, index: number) => ({ ...data.readings[0], channel_id: 'c' + index, point_name: '测点' + index, gateway_id, bus_id, modbus_address: 1 })
+  data.readings = [row('two', 'rs485-1', 1), row('two', 'rs485-2', 2), row('one', 'rs485-1', 3)]
+  data.events = [{ ...data.events[0], point_name: '旧记录', gateway_id: 'two', bus_id: 'rs485-1', modbus_address: 1 }]
+  render(<WaterMonitorWorkbench stationId={station} snapshot={data} error="" refresh={() => {}} />)
+  expect(screen.getByText('测点1 · two · 485 第 1 路（A1/B1） 地址 01')).toBeInTheDocument()
+  expect(screen.getByText('测点2 · two · 485 第 2 路（A2/B2） 地址 01')).toBeInTheDocument()
+  expect(screen.getByText('测点3 · one · 485 地址 01')).toBeInTheDocument()
+  expect(screen.getByText('旧记录 · two · 485 第 1 路（A1/B1） 地址 01')).toBeInTheDocument()
+})

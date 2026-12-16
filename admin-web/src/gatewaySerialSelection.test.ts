@@ -55,3 +55,50 @@ it('停止、离页与finally并发关闭仅发送一次恢复字节且仅关闭
   finish();await Promise.all([first,second,third]);await connected.close()
   expect(resets()).toHaveLength(1);expect(port.close).toHaveBeenCalledOnce();expect(reader.cancel).toHaveBeenCalledOnce();expect(writer.releaseLock).toHaveBeenCalledOnce()
 })
+
+const HANDSHAKE='\r\x03\x03\x01',PROMPT='raw REPL; CTRL-B to exit\r\n>'
+/** 第 answerAt 次握手才应答的盒子；answerAt 为 0 时一直不应答。 */
+function slowBox(answerAt:number,prompts=1){
+  let out!:ReadableStreamDefaultController<Uint8Array>
+  const emit=(s:string)=>out.enqueue(new TextEncoder().encode(s)),sent:string[]=[]
+  const handshakes=()=>sent.filter(s=>s===HANDSHAKE).length
+  const port={open:vi.fn().mockResolvedValue(undefined),close:vi.fn().mockResolvedValue(undefined),
+    readable:new ReadableStream<Uint8Array>({start(c){out=c}}),
+    writable:new WritableStream<Uint8Array>({write(bytes){
+      const value=new TextDecoder().decode(bytes);sent.push(value)
+      if(value===HANDSHAKE&&handshakes()===answerAt){emit('boot noise\r\n>>> '+PROMPT);for(let i=1;i<prompts;i++)setTimeout(()=>emit('\r\n'+PROMPT),i*100)}
+      else if(value.endsWith('\x04')&&value!=='\x02\x04')emit('OK\r\n@@HH@@ED2@@END@@\x04\x04>')
+    }})}
+  vi.stubGlobal('navigator',{serial:{requestPort:vi.fn().mockResolvedValue(port)}});vi.stubGlobal('isSecureContext',true)
+  return {port,sent,handshakes,unplug:()=>out.error(new Error('gone'))}
+}
+it('盒子正在启动时隔一会儿再发一次；一次回来多份提示也不影响后面的命令',async()=>{
+  const box=slowBox(3,3),serial=await GatewaySerial.select()
+  expect(box.handshakes()).toBe(3);expect(serial.connected).toBe(true)
+  expect(await serial.identify()).toBe('ED2');expect(await serial.identify()).toBe('ED2')
+  box.unplug();await vi.waitFor(()=>expect(serial.connected).toBe(false))
+  await serial.close()
+})
+it('约 15 秒都没有应答才放弃，并提示断电重接',async()=>{
+  vi.useFakeTimers()
+  try{
+    const box=slowBox(0),result=GatewaySerial.select().catch((e:Error)=>e.message)
+    await vi.advanceTimersByTimeAsync(14000);expect(box.port.close).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await result).toBe('盒子没有应答，请把盒子的电源和 USB 线都拔掉，等 10 秒再接上，然后重新连接。')
+    expect(box.handshakes()).toBe(15);expect(box.port.close).toHaveBeenCalledOnce()
+  }finally{vi.useRealTimers()}
+})
+it.each(['范围失效','关闭','断线'])('等待应答时%s，立即停止，不再发送',async mode=>{
+  vi.useFakeTimers()
+  try{
+    let allowed=true
+    const box=slowBox(0),serial=await GatewaySerial.choosePort()
+    const result=serial.activate(()=>{if(!allowed)throw new Error('scope')}).catch((e:Error)=>e.message)
+    await vi.advanceTimersByTimeAsync(1500);expect(box.handshakes()).toBe(2)
+    if(mode==='范围失效')allowed=false;else if(mode==='关闭')void serial.close();else box.unplug()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await result).toBe(mode==='范围失效'?'scope':'设备响应超时或连接中断，请重新选择盒子后继续。')
+    expect(box.handshakes()).toBe(2);expect(box.port.close).toHaveBeenCalledOnce()
+  }finally{vi.useRealTimers()}
+})

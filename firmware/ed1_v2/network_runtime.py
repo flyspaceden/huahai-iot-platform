@@ -39,6 +39,7 @@ HTTP_TIMEOUT_MS = 10000
 WIFI_TIMEOUT_MS = 20000
 NTP_TIMEOUT_SECONDS = 5
 CLOCK_SYNC_INTERVAL_MS = 60 * 60 * 1000
+CLOCK_TRUST_MS = 24 * CLOCK_SYNC_INTERVAL_MS
 MIN_VALID_YEAR = 2026
 MAX_VALID_YEAR = 2035
 MAX_CONFIG_BYTES = 32 * 1024
@@ -64,7 +65,7 @@ class NetworkRuntimeError(OSError):
 
     def __init__(self, reason_code):
         self.reason_code = reason_code
-        OSError.__init__(self, reason_code)
+        # 盒子上的 MicroPython 没有 OSError.__init__，调用会变成 AttributeError。
 
 
 def _fail(reason):
@@ -609,7 +610,15 @@ class Runtime:
             import machine
             from credential_store import CredentialStore
 
-            uid = binascii.hexlify(machine.unique_id()).decode()
+            model = getattr(config, "HARDWARE", "ED1-V1")
+            if model in ("ED1-V1", "ED1-V2"):
+                # 现场 ED1 的 credential_store.py 没有 device_uid，不能依赖它。
+                uid = machine.unique_id()
+            else:
+                from credential_store import device_uid
+
+                uid = device_uid(model, network=network_module)
+            uid = binascii.hexlify(uid).decode()
             hardware = binascii.hexlify(hashlib.sha256(uid.encode()).digest()).decode()
             self.credential_store = CredentialStore(
                 config, getattr(config, "APP_ROOT", "/ed1").rstrip("/") + "/state/identity", hardware
@@ -650,6 +659,7 @@ class Runtime:
         except Exception as error:
             raise NetworkRuntimeError("NETWORK_ADAPTER_UNAVAILABLE") from error
         self.last_sync_ms = None
+        self.sync_due_ms = None
         self.ca_file = getattr(self.config, "CA_FILE", DEFAULT_CA_FILE)
         self.download_transport = FixedHTTPSDownloadTransport(
             self,
@@ -815,7 +825,7 @@ class Runtime:
         return ntptime
 
     def prepare(self):
-        """Connect Wi-Fi and trust UTC only after bounded hourly NTP sync."""
+        """Connect the network; sync UTC hourly and trust the last sync for a day."""
 
         self._require_upload_enabled()
         try:
@@ -849,21 +859,25 @@ class Runtime:
             # timestamping even when the reconnect attempt itself fails.
 
     def _prepare_clock(self):
+        now = _ticks_ms(self.clock)
         trusted = (
             self.last_sync_ms is not None
-            and 0
-            <= _ticks_diff(self.clock, _ticks_ms(self.clock), self.last_sync_ms)
-            < CLOCK_SYNC_INTERVAL_MS
+            and 0 <= _ticks_diff(self.clock, now, self.last_sync_ms) < CLOCK_TRUST_MS
             and self._clock_year_valid()
         )
-        if self.network_connected and not trusted:
+        if not trusted:
+            # 不留旧时刻：毫秒计数转过一圈后它会重新显得很新。
+            self.last_sync_ms = None
+        synced = False
+        if self.network_connected and (
+            not trusted or _ticks_diff(self.clock, now, self.sync_due_ms) >= 0
+        ):
+            self.sync_due_ms = self._lte_deadline(now, CLOCK_SYNC_INTERVAL_MS)
             ntptime = self._ntptime()
-            if ntptime is None:
-                return False
-            try:
+            try:  # 没有 ntptime 时是 None，也走到这里的 except
                 ntptime.timeout = NTP_TIMEOUT_SECONDS
             except Exception:
-                return False
+                return trusted
             network_error = None
             for host in NTP_HOSTS:
                 try:
@@ -872,14 +886,14 @@ class Runtime:
                     if not self._clock_year_valid():
                         raise OSError("clock out of range")
                     self.last_sync_ms = _ticks_ms(self.clock)
-                    trusted = True
+                    trusted = synced = True
                     self.transport_success()
                     break
                 except Exception as error:
                     code = error.args[0] if getattr(error, "args", None) else None
                     if code in (101, 104, 110, 113, 116):
                         network_error = error
-            if not trusted and network_error is not None:
+            if not synced and network_error is not None:
                 self.transport_failure(network_error)
         return trusted
 

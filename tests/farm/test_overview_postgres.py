@@ -158,7 +158,7 @@ def test_set_read_keeps_each_probe_and_preserves_legacy_alerts_outside_current_c
                     "asset_id": key + str(index),
                     "point_id": str(point),
                     "enabled": True,
-                    "bus_id": "bus",
+                    "bus_id": "rs485-1",
                     "modbus_address": index,
                     "channels": [
                         {
@@ -177,7 +177,14 @@ def test_set_read_keeps_each_probe_and_preserves_legacy_alerts_outside_current_c
         )
         c.execute(
             "INSERT INTO iot.sensor_configuration_versions(gateway_id,revision,node_id,station_id,canonical_payload,payload_hash,created_by) VALUES(%s,1,%s,%s,%s,%s,%s)",
-            (gateway, key, ids["a"], json.dumps({"devices": devices}), "1" * 64, operator),
+            (
+                gateway,
+                key,
+                ids["a"],
+                json.dumps({"buses": [{"bus_id": "rs485-1"}], "devices": devices}),
+                "1" * 64,
+                operator,
+            ),
         )
         c.execute(
             "INSERT INTO iot.sensor_configuration_state(gateway_id,desired_revision,reported_revision,reported_hash,sync_status) VALUES(%s,1,1,%s,'APPLIED')",

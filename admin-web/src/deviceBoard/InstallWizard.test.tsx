@@ -7,11 +7,12 @@ import InstallWizard, { classicOnboardingHref } from './InstallWizard'
 import { adminApi } from '../api'
 import { resetCompanyNames, topbarContextName, useCompanyNames, useCurrentCompanyId } from '../companyContext'
 import type { AuthenticatedUser } from '../types'
+import { ED1, ED2 } from '../test/boxModelFixtures'
 
 const { stations, flowState, flowActions } = vi.hoisted(() => ({
   stations: vi.fn(),
   flowState: { current: {} as Record<string, unknown> },
-  flowActions: { createSession: vi.fn(), connect: vi.fn(), install: vi.fn(), stop: vi.fn(), cancel: vi.fn(), selectSession: vi.fn(), refresh: vi.fn(), setBundleId: vi.fn(), setConfirmed: vi.fn(), setName: vi.fn(), setPosition: vi.fn(), setSn: vi.fn() },
+  flowActions: { createSession: vi.fn(), connect: vi.fn(), install: vi.fn(), stop: vi.fn(), cancel: vi.fn(), selectSession: vi.fn(), refresh: vi.fn(), setBundleId: vi.fn(), setConfirmed: vi.fn(), setName: vi.fn(), setPosition: vi.fn(), setSn: vi.fn(), changeWifi: vi.fn() },
 }))
 vi.mock('../api', () => ({ adminApi: { mode: 'api', read: vi.fn(), mutate: vi.fn() } }))
 vi.mock('../api/http', () => ({ readOnboardingStations: stations }))
@@ -36,7 +37,8 @@ const user = { userId: 'u-1', displayName: '安装员', roles: ['STATION_OPERATO
 const baseFlow = {
   session: null, sessions: [], probe: null, busy: false, loading: false, error: '', readError: '', bundleError: '', recovery: { pending: null, error: '' }, storageWarning: '',
   name: '', position: '', sn: '',
-  bundles: [{ bundle_id: 'b1', version: '1.2.0' }], bundleId: '', confirmed: false, progress: '', canOperate: true, enabled: true, serialSupported: true, canAddSensors: true, sensorHref: '/sensor-onboarding?x=1',
+  model: ED1, wifi: { ssid: '', password: '' }, wifiError: '',
+  bundles: [{ ...ED1, bundle_id: 'b1', version: '1.2.0' }], bundleId: '', confirmed: false, progress: '', canOperate: true, enabled: true, serialSupported: true, canAddSensors: true, sensorHref: '/sensor-onboarding?x=1',
 }
 const session = (phase: string) => ({ id: 's1', gateway_id: 'gw-1', name: '1号塘设备柜', install_position: '塘边', phase, version: 2, error_code: null })
 const probe = { hardware: 'ED1-V2', vendor_firmware: '2.1.6', uid: 'abcdef123456', free_bytes: 204800, existing_identity: false }
@@ -110,7 +112,7 @@ it('第 3 步检测结果 → 第 4 步确认绑定：要选版本并勾选确�
   await pickPond()
   fireEvent.click(screen.getByRole('button', { name: '下一步：连接盒子' }))
   await waitFor(() => expect(stepOf()).toContain('自动检测'))
-  expect(screen.getByText('ED1 V2（4G）')).toBeInTheDocument()
+  expect(screen.getByText('ED1 V2（4G，485 × 1）')).toBeInTheDocument()
   expect(screen.getByText('abcdef123456')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '下一步：确认绑定' }))
   await waitFor(() => expect(stepOf()).toContain('确认绑定'))
@@ -296,4 +298,40 @@ it('第 2 步选串口：点“连接盒子”之前说明盒子在列表里叫�
   expect(flowActions.connect).toHaveBeenCalledTimes(1)
   // 不点名具体芯片
   expect(document.body.textContent).not.toMatch(/CH340|CP210/)
+})
+
+it('ED2：确认这一步填 WiFi，密码默认遮住、可以点开看；不提 SIM 卡。ED1 没有这两个框', async () => {
+  const two = { model: ED2, probe: { ...probe, hardware: 'ED2-V1', vendor_firmware: '0.1.1' }, bundles: [{ ...ED2, bundle_id: 'b2', version: '2.0.0' }], session: session('DETECTED') }
+  flow({ ...two, wifi: { ssid: '果园', password: 'synthetic-only' }, wifiError: 'WiFi 密码不对' })
+  await pickPondAgain()
+  expect(screen.getByText('ED2 V1（WiFi，485 × 2）')).toBeInTheDocument()
+  fireEvent.click(await screen.findByRole('button', { name: '下一步：确认绑定' }))
+  const password = screen.getByLabelText(/^WiFi 密码/)
+  expect(password).toHaveClass('wifi-fields__masked')
+  fireEvent.click(screen.getByRole('button', { name: '显示密码' }))
+  expect(password).not.toHaveClass('wifi-fields__masked')
+  fireEvent.change(password, { target: { value: 'another-one' } })
+  expect(flowActions.changeWifi).toHaveBeenCalledWith({ ssid: '果园', password: 'another-one' })
+  expect(screen.getByRole('alert')).toHaveTextContent('WiFi 密码不对')
+  expect(screen.getByRole('option', { name: '2.0.0 · ED2 V1（WiFi，485 × 2）' })).toBeInTheDocument()
+  expect(document.body.textContent).not.toMatch(/SIM|天线/)
+  cleanupAndRender({ session: session('DETECTED'), probe })
+  await pickPondAgain()
+  expect(screen.getByText(/SIM 卡和 4G 天线/)).toBeInTheDocument()
+  fireEvent.click(await screen.findByRole('button', { name: '下一步：确认绑定' }))
+  expect(screen.queryByLabelText(/^WiFi/)).not.toBeInTheDocument()
+})
+
+it('没装完的盒子重新连接：连接时留在第 2 步；真正在安装时留在第 4 步，能停止', async () => {
+  for (const phase of ['PROVISIONING', 'INSTALL_READY', 'INSTALLING']) {
+    cleanupAndRender({ session: session(phase), busy: true, action: 'connect' })
+    await pickPondAgain()
+    expect(stepOf()).toContain('连接盒子')
+    expect(screen.getByRole('button', { name: '正在连接…' })).toBeDisabled()
+    cleanupAndRender({ session: session(phase), busy: true, action: 'install', progress: '正在安装程序 1/5' })
+    await pickPondAgain()
+    expect(stepOf()).toContain('确认绑定')
+    expect(screen.getByText('正在安装程序 1/5')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '停止安装' })).toBeEnabled()
+  }
 })

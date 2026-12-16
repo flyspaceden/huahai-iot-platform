@@ -5,7 +5,7 @@ import '../board.css'
 import '../pondBoard/pondBoard.css'
 import { shortTime } from '../pondBoard/time'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
-import { canSyncConfig, deviceApi, deviceName, deviceTitle, resolutionLabels, syncPending, type DataStatus, type Device, type DeviceBoard, type Disposition, type Resolution, type WorkOrder } from './api'
+import { boardStatus, canSyncConfig, deviceApi, deviceName, deviceTitle, resolutionLabels, syncPending, type DataStatus, type Device, type DeviceBoard, type Disposition, type Resolution, type WorkOrder } from './api'
 import './deviceBoard.css'
 import { adminPageAllowed } from '../AdminSidebar'
 import { PermissionContext } from '../PermissionContext'
@@ -21,14 +21,16 @@ import { buildCards, countStatus, filterCard, groupCards, inScope, NO_FILTERS, N
 // 加盒子向导、加探头引导只在点开时下载（含串口与接入逻辑）
 const InstallWizard = lazy(() => import('./InstallWizard'))
 const AddProbeGuide = lazy(() => import('./AddProbeGuide'))
+const BoxWifiDialog = lazy(() => import('./BoxWifiDialog'))
 type View = { kind: 'box' } | { kind: 'probe'; preset?: GuidePreset } | null
 
 // 状态颜色只表达严重程度：离线/从未收到数据=红，延迟=橙，正常=绿，未安装=灰。
 const statusTone: Record<DataStatus, Tone> = { NORMAL: 'ok', DELAYED: 'warn', OFFLINE: 'crit', NO_DATA: 'crit', NOT_INSTALLED: 'neutral' }
+const toneOf = (d: Device): Tone => d.link_state === 'NOT_SET_UP' ? 'warn' : statusTone[boardStatus(d)]
 type Tab = 'devices' | 'orders'
 
-/** 盒子行“更多”：拆回（在塘里时）/ 报废。点外面或按 Esc 收起。 */
-function MoreMenu({ device, onPick }: { device: Device; onPick: (disposition: Disposition) => void }) {
+/** 盒子行“更多”：改 WiFi / 拆回（在塘里时）/ 报废，各按各的权限。点外面或按 Esc 收起。 */
+function MoreMenu({ device, onWifi, onRetire }: { device: Device; onWifi?: () => void; onRetire?: (disposition: Disposition) => void }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -41,15 +43,16 @@ function MoreMenu({ device, onPick }: { device: Device; onPick: (disposition: Di
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close) }
   }, [open])
   const menuId = `device-more-${device.device_id}`
-  const pick = (disposition: Disposition) => { setOpen(false); onPick(disposition) }
+  const pick = (disposition: Disposition) => { setOpen(false); onRetire?.(disposition) }
   return (
     <div className="device-more" ref={box}>
       <Button size="sm" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
         aria-label={`更多操作：${deviceTitle(device)}`} onClick={() => setOpen(v => !v)}>更多</Button>
       {open && (
         <div id={menuId} role="menu" className="device-more__menu" aria-label={`更多操作：${deviceTitle(device)}`}>
-          {device.installed && <button type="button" role="menuitem" className="device-more__item" onClick={() => pick('DETACHED')}>拆回</button>}
-          <button type="button" role="menuitem" className="device-more__item device-more__item--danger" onClick={() => pick('SCRAPPED')}>报废</button>
+          {onWifi && <button type="button" role="menuitem" className="device-more__item" onClick={() => { setOpen(false); onWifi() }}>改 WiFi</button>}
+          {onRetire && device.installed && <button type="button" role="menuitem" className="device-more__item" onClick={() => pick('DETACHED')}>拆回</button>}
+          {onRetire && <button type="button" role="menuitem" className="device-more__item device-more__item--danger" onClick={() => pick('SCRAPPED')}>报废</button>}
         </div>
       )}
     </div>
@@ -67,7 +70,7 @@ const STATUS_CARDS: Array<{ key: Exclude<StatusFilter, ''>; label: string; tone:
 const KIND_OPTIONS = [{ value: '', label: '全部' }, { value: 'GATEWAY', label: '盒子' }, { value: 'SENSOR', label: '探头' }]
 const shortId = (id: string) => id.replace(/-/g, '').slice(0, 6)
 
-type Action = { kind: 'report'; device: Device } | { kind: 'move'; device: Device } | { kind: 'sensor-move'; device: Device } | { kind: 'retire'; device: Device; disposition: Disposition } | { kind: 'complete'; order: WorkOrder } | null
+type Action = { kind: 'report'; device: Device } | { kind: 'wifi'; device: Device } | { kind: 'move'; device: Device } | { kind: 'sensor-move'; device: Device } | { kind: 'retire'; device: Device; disposition: Disposition } | { kind: 'complete'; order: WorkOrder } | null
 
 export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { local?: boolean
   /** 登录账号：有它且有相应权限时显示“加盒子”“加探头”。 */
@@ -228,7 +231,7 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
 
   function submitAction(event: FormEvent) {
     event.preventDefault()
-    if (!action || busy || action.kind === 'sensor-move' || action.kind === 'move' || action.kind === 'retire') return
+    if (!action || busy || action.kind === 'wifi' || action.kind === 'sensor-move' || action.kind === 'move' || action.kind === 'retire') return
     if (action.kind === 'report') {
       if (!form.title.trim()) { setFormError('请写一句哪里不对，例如“盒子不亮灯”'); return }
       void run(() => deviceApi.report(client, org, action.device, form.title.trim(), form.detail.trim()), `已报修：${deviceName(action.device)}`)
@@ -245,12 +248,13 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
   const meta = (d: Device) => [
     !d.installed && d.retirement ? `${d.retirement.label} · ${shortTime(d.retirement.occurred_at)}` : '',
     d.last_data_at ? `最后数据 ${shortTime(d.last_data_at)}` : '',
-    d.kind === 'GATEWAY' && d.installed && !probeCount.get(d.gateway_id) ? '还没有探头' : '',
+    d.last_contact_at ? `最近联系 ${shortTime(d.last_contact_at)}` : '',
+    d.kind === 'GATEWAY' && d.installed && !d.link_state && !probeCount.get(d.gateway_id) ? '还没有探头' : '',
   ].filter(Boolean).join(' · ')
   /** 一行设备（盒子卡的标题行，或卡内的一只探头）：内容与操作沿用原来的设备行。 */
   const renderRow = (d: Device) => (
     <div className="board-row device-row" role="group" aria-label={deviceTitle(d)}
-      data-tone={d.scrapped ? 'neutral' : statusTone[d.data_status]} data-retired={d.retirement ? d.retirement.disposition : undefined}>
+      data-tone={d.scrapped ? 'neutral' : toneOf(d)} data-retired={d.retirement ? d.retirement.disposition : undefined}>
       <div className="board-row__main">
         {/* 设备名是数据内容：换行显示，不省略 */}
         <span className="board-row__title device-row__name">{deviceTitle(d)}</span>
@@ -263,18 +267,22 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
         {d.open_orders > 0 && <Pill tone="info" dot={false}>{`${d.open_orders} 张维修单`}</Pill>}
         {d.retirement
           ? <Pill tone="neutral">{d.retirement.label}</Pill>
-          : <Pill tone={statusTone[d.data_status]}>{d.data_status_label}</Pill>}
+          : <Pill tone={toneOf(d)}>{d.link_state_label ?? d.data_status_label}</Pill>}
       </div>
       <div className="board-row__actions">
-        {/* 行上的快捷入口：盒子加探头；探头从未收到数据时看原因 */}
-        {canAddProbe && d.kind === 'GATEWAY' && d.installed && probePreset(d, 'probes') && <Button size="sm" variant={probeCount.get(d.gateway_id) ? 'secondary' : 'primary'} aria-label={`加探头：${deviceTitle(d)}`} onClick={() => openGuide({ kind: 'probe', preset: probePreset(d, 'probes') })}>加探头</Button>}
+        {/* 行上的快捷入口：盒子加探头（还没装好的不给）；探头从未收到数据时看原因 */}
+        {canAddProbe && d.kind === 'GATEWAY' && d.installed && d.link_state !== 'NOT_SET_UP' && probePreset(d, 'probes') && <Button size="sm" variant={probeCount.get(d.gateway_id) ? 'secondary' : 'primary'} aria-label={`加探头：${deviceTitle(d)}`} onClick={() => openGuide({ kind: 'probe', preset: probePreset(d, 'probes') })}>加探头</Button>}
         {canAddProbe && d.kind === 'SENSOR' && d.data_status === 'NO_DATA' && probePreset(d, 'check') && <Button size="sm" aria-label={`查看为什么没数据：${deviceTitle(d)}`} onClick={() => openGuide({ kind: 'probe', preset: probePreset(d, 'check') })}>查看为什么没数据</Button>}
         {canSync && d.config_pending && Boolean(d.pending_changes?.length) && <Button size="sm" variant="primary" loading={syncing === d.device_id} disabled={Boolean(syncing) && syncing !== d.device_id} aria-label={`同步配置：${deviceTitle(d)}`} onClick={() => void sync(d)}>同步配置</Button>}
         {!d.scrapped && <Button size="sm" onClick={() => open({ kind: 'report', device: d })}>报修</Button>}
         {/* 不在塘里的盒子（含已拆回）：同一个对话框，叫“装到塘” */}
         {d.can_move && <Button size="sm" aria-label={`${d.installed ? '换塘' : '装到塘'}：${deviceTitle(d)}`} onClick={() => open({ kind: 'move', device: d })}>{d.installed ? '换塘' : '装到塘'}</Button>}
         {canHandle && d.kind === 'SENSOR' && d.installed && d.expected != null && <Button size="sm" aria-label={`换塘：${deviceTitle(d)}`} onClick={() => open({ kind: 'sensor-move', device: d })}>换塘</Button>}
-        {d.can_retire && d.kind === 'GATEWAY' && d.expected != null && <MoreMenu device={d} onPick={disposition => open({ kind: 'retire', device: d, disposition })} />}
+        {d.kind === 'GATEWAY' && (() => {
+          const wifi = canAddBox && !d.scrapped, retire = d.can_retire && d.expected != null
+          return (wifi || retire) && <MoreMenu device={d} onWifi={wifi ? () => open({ kind: 'wifi', device: d }) : undefined}
+            onRetire={retire ? disposition => open({ kind: 'retire', device: d, disposition }) : undefined} />
+        })()}
       </div>
     </div>
   )
@@ -407,6 +415,11 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
         <BoxMoveDialog client={client} org={org} device={action.device} items={board.items} canSync={canSync}
           units={units.map(u => ({ unit_id: String(u.unit_id), name: String(u.name ?? ''), station_id: u.station_id == null ? null : String(u.station_id), unit_type: u.unit_type == null ? null : String(u.unit_type) }))}
           onClose={() => setAction(null)} onDone={message => { setAction(null); setNotice(message); void load() }} />
+      )}
+      {action?.kind === 'wifi' && (
+        <Suspense fallback={null}>
+          <BoxWifiDialog device={action.device} onClose={() => setAction(null)} onDone={message => { setAction(null); setNotice(message) }} />
+        </Suspense>
       )}
       {action?.kind === 'retire' && board && (
         <BoxRetireDialog client={client} org={org} device={action.device} disposition={action.disposition} items={board.items}

@@ -3,6 +3,7 @@ import { canSyncConfig, deviceName, deviceTitle, isUncertain } from './api'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient, FarmRequestError } from '../api/farm'
 import DeviceBoardWorkspace from './DeviceBoardWorkspace'
+import { shortTime } from '../pondBoard/time'
 import type { ReactElement } from 'react'
 import { PermissionContext } from '../PermissionContext'
 import type { AuthenticatedUser } from '../types'
@@ -119,6 +120,14 @@ describe('安装新盒子入口（向导）', () => {
     expect(await screen.findByRole('region', { name: '加盒子' })).toBeInTheDocument()
   })
 
+  it('能加盒子的人在盒子“更多”里有“改 WiFi”，没有拆回权限时也能用', async () => {
+    mount([], undefined, <DeviceBoardWorkspace user={installer} />)
+    fireEvent.click(await screen.findByRole('button', { name: '更多操作：盒子 · 1号盒' }))
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['改 WiFi'])
+    fireEvent.click(screen.getByRole('menuitem', { name: '改 WiFi' }))
+    expect(await screen.findByRole('dialog', { name: '改 WiFi · 1号盒' })).toBeInTheDocument()
+  })
+
   it('没有登录账号信息或没有新增盒子权限时不显示入口', async () => {
     mount()
     await screen.findByRole('heading', { name: '设备中心' })
@@ -206,6 +215,31 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     expect(screen.getByText('看这只探头：rs485-1·地址2·溶氧探头')).toBeInTheDocument()
   })
 
+  it('没有探头也没有过读数的盒子：分清“还没装好”和“已上线，待加探头”，状态卡按行上的状态归类', async () => {
+    const bare = (id: string, over: Record<string, unknown>) => device({ device_id: 'id-' + id, gateway_id: 'id-' + id, name: id, last_data_at: null, data_status: 'NO_DATA', data_status_label: '从未收到数据', can_retire: true, ...over })
+    mountBoard([
+      bare('空记录', { board_status: 'NOT_INSTALLED', link_state: 'NOT_SET_UP', link_state_label: '还没装好', last_contact_at: null }),
+      bare('新盒', { board_status: 'NORMAL', link_state: 'ONLINE', link_state_label: '已上线，待加探头', last_contact_at: '2026-11-18T03:00:00Z' }),
+      bare('断联', { board_status: 'DELAYED', link_state: 'CONTACT_LOST', link_state_label: '联系中断', last_contact_at: '2026-11-18T03:00:00Z' }),
+      bare('老盒', {}), // 旧后端：没有新字段
+    ])
+    const row = async (name: string) => screen.findByRole('group', { name: `盒子 · ${name}` })
+    const draft = await row('空记录'), online = await row('新盒'), lost = await row('断联'), old = await row('老盒')
+    expect(within(draft).getByText('还没装好').closest('[data-tone]')).toHaveAttribute('data-tone', 'warn')
+    expect(draft).not.toHaveTextContent(/还没有探头|从未收到数据/)
+    expect(within(draft).getAllByRole('button').map(b => b.textContent)).toEqual(['报修', '换塘', '更多'])
+    expect(within(online).getByText('已上线，待加探头').closest('[data-tone]')).toHaveAttribute('data-tone', 'ok')
+    expect(online).toHaveTextContent(`最近联系 ${shortTime('2026-11-18T03:00:00Z')}`)
+    expect(within(online).getByRole('button', { name: /^加探头：/ })).toBeInTheDocument()
+    expect(lost).toHaveTextContent('联系中断')
+    expect(lost).toHaveTextContent('最近联系')
+    expect(old).toHaveTextContent('还没有探头')
+    expect(old).toHaveTextContent('从未收到数据')
+    for (const name of ['离线 0', '从未收到数据 1', '数据延迟 1', '正常 1', '未安装 1']) expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '从未收到数据 1' }))
+    expect(within(screen.getByRole('list', { name: '设备列表' })).getAllByRole('group').map(g => g.getAttribute('aria-label'))).toEqual(['盒子 · 老盒'])
+  })
+
   it('探头换塘：只列同一基地的其他塘和目标塘里的盒子，单总线自动选，提交 TRANSFER 后更新两个盒子的采集配置', async () => {
     const options = {
       kind: 'TRANSFER', source_id: 's1', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }, { kind: 'GATEWAY', id: 'g1', version: 5 }],
@@ -230,7 +264,7 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
     expect(within(unitSelect).queryByRole('option', { name: '1号塘' })).not.toBeInTheDocument()
     fireEvent.change(unitSelect, { target: { value: 'u2' } })
     expect(within(dialog).getByLabelText(/^接到哪个盒子/)).toHaveValue('g3')
-    expect(within(dialog).queryByLabelText(/^接在哪条总线/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText(/^接在哪一路/)).not.toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('请填写探头地址')
     fireEvent.change(within(dialog).getByLabelText(/^探头地址/), { target: { value: '3' } })
@@ -338,7 +372,7 @@ describe('盒子换塘：探头跟着盒子走；不跟着走的先留在原塘�
     expect(check).toBeDisabled()
   })
 
-  it('取消勾选的探头先留在原塘（预填现在的总线与地址），登记成功并更新采集配置后才换盒子，盒子用最新版本', async () => {
+  it('取消勾选的探头先留在原塘（预填现在的地址，接在哪一路要选），登记成功并更新采集配置后才换盒子，盒子用最新版本', async () => {
     let moved = false
     const calls = mountMove(() => [moved ? device({ expected: [{ kind: 'GATEWAY', id: 'g1', version: 3 }] }) : g1, g2, s1, s2], (path, method) => {
       if (method === 'POST' && path.endsWith('/transfers')) { moved = true; return undefined }
@@ -350,7 +384,8 @@ describe('盒子换塘：探头跟着盒子走；不跟着走的先留在原塘�
     const stay = within(dialog).getByRole('group', { name: '探头 · 溶氧探头 留在原塘' })
     expect(within(stay).getByLabelText(/^留在原塘：接到哪个盒子/)).toHaveValue('g2')
     expect(within(stay).getByLabelText(/^探头地址/)).toHaveValue('3')
-    expect(await within(stay).findByLabelText(/^接在哪条总线/)).toHaveValue('rs485-2')
+    expect(await within(stay).findByLabelText(/^接在哪一路/)).toHaveValue('')
+    fireEvent.change(within(stay).getByLabelText(/^接在哪一路/), { target: { value: 'rs485-2' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已换塘：1号盒 → 2号塘，1 只探头跟着一起换过去；1 只探头留在原塘'))
     const sent = posts(calls)
@@ -372,7 +407,7 @@ describe('盒子换塘：探头跟着盒子走；不跟着走的先留在原塘�
     const dialog = await openBoxMove()
     fireEvent.change(within(dialog).getByLabelText(/^搬到哪口塘/), { target: { value: 'u2' } })
     fireEvent.click(within(dialog).getByRole('checkbox', { name: '探头 · 溶氧探头' }))
-    await within(dialog).findByRole('option', { name: 'rs485-2' })
+    fireEvent.change(await within(dialog).findByLabelText(/^接在哪一路/), { target: { value: 'rs485-2' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
     const progress = await within(dialog).findByRole('list', { name: '换塘进度' })
     await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent('第 1 步没成功，后面的步骤还没做'))
@@ -398,7 +433,7 @@ describe('盒子换塘：探头跟着盒子走；不跟着走的先留在原塘�
     const dialog = await openBoxMove()
     fireEvent.change(within(dialog).getByLabelText(/^搬到哪口塘/), { target: { value: 'u2' } })
     fireEvent.click(within(dialog).getByRole('checkbox', { name: '探头 · 溶氧探头' }))
-    await within(dialog).findByRole('option', { name: 'rs485-2' })
+    fireEvent.change(await within(dialog).findByLabelText(/^接在哪一路/), { target: { value: 'rs485-2' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
     await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent('第 3 步没成功'))
     const items = within(within(dialog).getByRole('list', { name: '换塘进度' })).getAllByRole('listitem')
@@ -430,7 +465,7 @@ describe('盒子换塘：探头跟着盒子走；不跟着走的先留在原塘�
     expect(check).toBeEnabled()
     fireEvent.click(check)
     expect(within(dialog).getByText(/你没有采集配置权限：留下的探头的采集配置要由有权限的人在设备中心点“同步配置”/)).toBeInTheDocument()
-    await within(dialog).findByRole('option', { name: 'rs485-2' })
+    fireEvent.change(await within(dialog).findByLabelText(/^接在哪一路/), { target: { value: 'rs485-2' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1 只探头留在原塘（采集配置待同步'))
     expect(posts(calls).map(([kind]) => kind)).toEqual(['transfers', 'deployment-moves'])
@@ -441,7 +476,7 @@ describe('盒子换塘：探头跟着盒子走；不跟着走的先留在原塘�
     const dialog = await openBoxMove()
     fireEvent.change(within(dialog).getByLabelText(/^搬到哪口塘/), { target: { value: 'u2' } })
     fireEvent.click(within(dialog).getByRole('checkbox', { name: '探头 · 溶氧探头' }))
-    await within(dialog).findByRole('option', { name: 'rs485-2' })
+    fireEvent.change(await within(dialog).findByLabelText(/^接在哪一路/), { target: { value: 'rs485-2' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '确认换塘' }))
     await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent('第 2 步没成功'))
     fireEvent.click(within(dialog.querySelector('.ds-overlay__foot') as HTMLElement).getByRole('button', { name: '关闭' }))
@@ -506,7 +541,7 @@ describe('盒子换塘：探头跟着盒子走；不跟着走的先留在原塘�
 
 })
 
-it('探头换塘：设备清单给了现在的总线与地址时预填', async () => {
+it('探头换塘：设备清单给了现在的地址时预填，接在哪一路不预填', async () => {
   const options = { kind: 'TRANSFER', source_id: 's1', expected: [{ kind: 'SENSOR', id: 's1', version: 2 }], source: { config_revision: 7, current_installation: { gateway_id: 'g1' } },
     units: [{ unit_id: 'u2', station_id: 's1', station_name: '示例基地', name: '2号塘', code: '2' }],
     gateways: [{ gateway_id: 'g3', name: '2号塘盒子', version: 3, config_revision: 4, buses: [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }], current_deployment: { unit_id: 'u2' } }] }
@@ -523,7 +558,7 @@ it('探头换塘：设备清单给了现在的总线与地址时预填', async (
   fireEvent.click(await screen.findByRole('button', { name: '换塘：探头 · 溶氧探头' }))
   const dialog = await screen.findByRole('dialog', { name: /换塘/ })
   fireEvent.change(await within(dialog).findByLabelText(/^换到哪口塘/), { target: { value: 'u2' } })
-  expect(within(dialog).getByLabelText(/^接在哪条总线/)).toHaveValue('rs485-2')
+  expect(within(dialog).getByLabelText(/^接在哪一路/)).toHaveValue('')
   expect(within(dialog).getByLabelText(/^探头地址/)).toHaveValue('7')
   expect(within(dialog).getByText(/已按探头现在的地址填好/)).toBeInTheDocument()
 })

@@ -17,7 +17,7 @@ const model = { organization_id: 'qa-org', manufacturer: draft.manufacturer, mod
 let config: CollectionConfig = { node_id: 'qa-node', buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices: [] }
 let revision = 0, applied = false, postSaveReads = 0
 const points = [{ point_id: 'qa-point', name: '一号棚东侧' }]
-Object.assign(adminApi, { mode: 'api', read: async (path: string) => {
+const mockSensorApi = () => Object.assign(adminApi, { mode: 'api', read: async (path: string) => {
   if (path.includes('/drafts/')) return draft
   if (path.includes('sensor-model-templates')) return { published: [model], drafts: draft.status === 'DRAFT' ? [draft] : [] }
   if (path.endsWith('/configuration')) { if (revision && ++postSaveReads > 1) applied = true; return { desired_revision: revision, reported_revision: applied ? revision : null, sync_status: applied ? 'APPLIED' : revision ? 'WAITING_DEVICE' : 'NOT_CONFIGURED', node_id: config.node_id, binding_current: true, payload: JSON.stringify(config) } }
@@ -34,4 +34,10 @@ Object.assign(adminApi, { mode: 'api', read: async (path: string) => {
   if (path.includes('/drafts/')) { draft = { ...draft, ...body, revision: draft.revision + 1 } as Draft; return draft }
   throw new Error('LOCAL_QA_MUTATION_NOT_IMPLEMENTED')
 } })
-createRoot(document.getElementById('root')!).render(<main style={{ maxWidth: 1120, margin: '24px auto', padding: '0 16px' }}><p className="boundary-note">本地界面验收 · 全部为模拟资料，不连接云端、模型服务或真实盒子。</p><SensorOnboardingWorkspace station={station} gateways={[gateway]} metrics={metrics} roles={['PLATFORM_SUPER_ADMIN']} /></main>)
+const root = createRoot(document.getElementById('root')!)
+// ?box=ED1 / ?box=ED2 看加盒子向导；接口仍走 adminApi 原来的实现，由样张自己的假 fetch 回答
+if (new URLSearchParams(location.search).has('box')) { const { default: BoxInstallPreview } = await import('./box-install-preview'); root.render(<BoxInstallPreview />) }
+else {
+  mockSensorApi()
+  root.render(<main style={{ maxWidth: 1120, margin: '24px auto', padding: '0 16px' }}><p className="boundary-note">本地界面验收 · 全部为模拟资料，不连接云端、模型服务或真实盒子。</p><SensorOnboardingWorkspace station={station} gateways={[gateway]} metrics={metrics} roles={['PLATFORM_SUPER_ADMIN']} /></main>)
+}

@@ -1,5 +1,6 @@
 import {renderPond as render} from './test/pondScope'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { emptyConfiguration } from './busName'
 import SensorConfigurationWorkspace, { CollectionEditor, type SensorTemplate, usableConfiguration } from './SensorConfigurationWorkspace'
 import type { Gateway, Station } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
@@ -163,4 +164,16 @@ vi.mock('./baseSampleTime', async () => ({ ...await vi.importActual<typeof impor
 
 it('长总线编号只缩略标签，真实DOM选择与预览保存均使用原bus_id',async()=>{
  const longBus='rs485-field-20261114-000002',config={node_id:'node-1',buses:[{bus_id:'rs485-1',baudrate:9600,data_bits:8,parity:'N',stop_bits:1},{bus_id:longBus,baudrate:9600,data_bits:8,parity:'N',stop_bits:1}],devices:[]};const original=read.getMockImplementation()!;read.mockImplementation(path=>path.split('?')[0].endsWith('/configuration')?Promise.resolve({...state,desired_revision:13,reported_revision:13,sync_status:'APPLIED',payload:JSON.stringify(config)}):original(path));render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={['PLATFORM_SUPER_ADMIN']}/>);fireEvent.change(screen.getByLabelText('采集盒子'),{target:{value:gateway.id}});fireEvent.click(await screen.findByRole('button',{name:'设置总线通信参数'}));const select=screen.getByLabelText('选择总线') as HTMLSelectElement,option=Array.from(select.options).find(o=>o.textContent?.includes('…'))!;expect(option).toBeDefined();expect(option.value).toBe(longBus);fireEvent.change(select,{target:{value:option.value}});expect(select.value).toBe(longBus);fireEvent.change(screen.getByLabelText('波特率'),{target:{value:'19200'}});fireEvent.click(screen.getByLabelText('已核对这条总线上所有探头的实际参数。'));fireEvent.click(screen.getByRole('button',{name:'保存总线配置'}));await screen.findByText(/总线目标参数已保存/);const calls=mutate.mock.calls.filter(([path])=>String(path).includes('/configuration'));expect(calls).toHaveLength(2);for(const call of calls){expect(call[2].desired.buses).toEqual([{...config.buses[0]},{...config.buses[1],baudrate:19200}]);expect(call[2].expected_revision).toBe(13)}
+})
+
+it('两路的盒子：设参数和新增探头都不预选哪一路，没选不能保存',async()=>{
+ const original=read.getMockImplementation()!;read.mockImplementation(path=>path.split('?')[0].endsWith('/configuration')?Promise.resolve({...state,bus_ids:['rs485-1','rs485-2']}):original(path))
+ const view=render(<SensorConfigurationWorkspace station={station} gateways={[gateway]} roles={['PLATFORM_SUPER_ADMIN']}/>);fireEvent.change(screen.getByLabelText('采集盒子'),{target:{value:gateway.id}});fireEvent.click(await screen.findByRole('button',{name:'设置总线通信参数'}))
+ expect(screen.getByLabelText('选择总线')).toHaveValue('');expect(screen.queryByLabelText('波特率')).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'保存总线配置'})).toBeDisabled()
+ fireEvent.change(screen.getByLabelText('选择总线'),{target:{value:'rs485-2'}});expect(screen.getByLabelText('波特率')).toHaveValue('9600')
+ view.unmount()
+ render(<CollectionEditor edit={{configuration:emptyConfiguration('node-1',['rs485-1','rs485-2']),revision:0}} gatewayId={gateway.id!} stationId={station.id!} models={[{organization_id:'org-1',model_name:'土壤温湿度探头',template}]} points={points} metrics={[]} preferredTemplateKey="" onClose={()=>{}} onSaved={()=>{}}/>)
+ fireEvent.change(screen.getByLabelText('已发布型号'),{target:{value:'soil:1'}});fireEvent.change(screen.getByLabelText('安装测点'),{target:{value:'point-1'}})
+ expect(screen.getByLabelText('接在哪一路')).toHaveValue('');expect(screen.getByText('请选择接在哪一路。')).toBeInTheDocument();expect(screen.getByRole('button',{name:'检查变更'})).toBeDisabled()
+ fireEvent.change(screen.getByLabelText('接在哪一路'),{target:{value:'rs485-2'}});expect(screen.getByRole('button',{name:'检查变更'})).toBeEnabled()
 })

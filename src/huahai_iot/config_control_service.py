@@ -15,6 +15,7 @@ import stat
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Lock
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -200,17 +201,46 @@ class ControlHandler:
         self.onboarding_service = onboarding_service
         self.credential_proof_handler = credential_proof_handler
         self._budgets = {}
+        self._report_lock = Lock()
+        self._report_window_at = time.monotonic()
+        self._report_counts = dict.fromkeys((
+            "RECEIVED", "TOPIC_DROPPED", "BUDGET_DROPPED", "FRAME_INVALID",
+            "INPUT_REJECTED", "IDENTITY_REJECTED", "SESSION_REJECTED",
+            "SEQUENCE_REJECTED", "CONFIG_REJECTED", "BUSINESS_REJECTED",
+            "RPC_UNAVAILABLE", "ACCEPTED", "DUPLICATE", "OTHER_RESULT",
+        ), 0)
+
+    def _count_report(self, reason):
+        with self._report_lock:
+            self._report_counts[reason] += 1
+
+    def flush_report_counts(self, force=False):
+        now = time.monotonic()
+        with self._report_lock:
+            if not force and now - self._report_window_at < 60:
+                return
+            counts = self._report_counts.copy()
+            self._report_counts = dict.fromkeys(counts, 0)
+            self._report_window_at = now
+        logging.getLogger(__name__).warning(
+            "运行报告链路分钟计数 %s", json.dumps(counts, sort_keys=True, separators=(",", ":"))
+        )
 
     def cooling(self, topic):
         # Network-thread admission only: bounded per-node control traffic.
         # Dropping a repeated hello is not an APPLIED/STORED business ACK;
         # desired state stays durable and the device periodically asks again.
+        is_report = topic.endswith("/reported")
+        if is_report:
+            self._count_report("RECEIVED")
         try:
             proof_topic = re.fullmatch(
                 r"huahai/identity/v1/devices/([A-Za-z0-9_-]{1,128})/[1-9][0-9]{0,9}/proof", topic
             )
             node = proof_topic[1] if proof_topic else parse_control_topic(topic).node
         except (ValueError, ConfigDispatchError):
+            if is_report:
+                self._count_report("TOPIC_DROPPED")
             return True
         now = time.monotonic()
         previous = self._budgets.get(node)
@@ -218,15 +248,20 @@ class ControlHandler:
             if len(self._budgets) >= 1024:
                 self._budgets = {key: value for key, value in self._budgets.items() if now - value[1] < 60}
                 if len(self._budgets) >= 1024:
+                    if is_report:
+                        self._count_report("BUDGET_DROPPED")
                     return True
             tokens = 16.0
         else:
             tokens = min(16.0, previous[0] + max(0.0, now - previous[1]) * 2.0)
         permitted = tokens >= 1.0
         self._budgets[node] = (tokens - 1.0 if permitted else tokens, now)
+        if is_report and not permitted:
+            self._count_report("BUDGET_DROPPED")
         return not permitted
 
     def process(self, message):
+        is_report = message.topic.endswith("/reported")
         try:
             if (
                 message.qos != 1
@@ -264,7 +299,11 @@ class ControlHandler:
                 else:
                     self.service.handle_ack(message.topic, body)
             elif message.topic.endswith("/reported") and self.report_repository is not None:
-                self.report_repository.handle_reported(message.topic, message.payload)
+                result = self.report_repository.handle_reported(message.topic, message.payload)
+                self._count_report(
+                    ("DUPLICATE" if result.duplicate else "ACCEPTED")
+                    if getattr(result, "accepted", None) is True else "OTHER_RESULT"
+                )
             elif message.topic.endswith("/diagnostic"):
                 if body.get("schema") == "HH-ADDRESS-RESULT-v1" and self.address_service is not None:
                     self.address_service.handle_result(message.topic, message.payload)
@@ -275,9 +314,32 @@ class ControlHandler:
             else:
                 raise ConfigDispatchError("UNSUPPORTED_CONTROL_FRAME")
         except (ConfigDispatchError, ValueError, UnicodeError, RecursionError):
+            if is_report:
+                self._count_report("FRAME_INVALID")
             # Never echo the manifest/grant or raw document/device data.
             logging.getLogger(__name__).warning("Invalid control frame rejected")
         except MetadataRepositoryError as error:
+            if is_report:
+                reason = (
+                    "RPC_UNAVAILABLE" if error.status_code >= 500 else
+                    "INPUT_REJECTED" if error.status_code == 422 else
+                    "IDENTITY_REJECTED" if error.reason_code == "DEVICE_NOT_ADMITTED" else
+                    "SESSION_REJECTED" if error.reason_code in {
+                        "REPORT_SESSION_MISMATCH", "REPORT_EPOCH_MISMATCH",
+                        "REPORT_BOOT_MISMATCH", "REPORT_NONCE_MISMATCH",
+                    } else
+                    "SEQUENCE_REJECTED" if error.reason_code in {
+                        "REPORT_SEQUENCE_REPLAY", "REPORT_ID_CONFLICT",
+                    } else
+                    "CONFIG_REJECTED" if error.reason_code in {
+                        "REPORT_CONFIG_NOT_FOUND", "REPORT_CHANNEL_NOT_CONFIGURED",
+                        "REPORT_CHANNEL_DUPLICATE", "REPORT_CHANNEL_LIMIT",
+                    } else "BUSINESS_REJECTED"
+                )
+                self._count_report(reason)
+                if error.status_code >= 500:
+                    # 服务即将退出，先保存本窗口计数；不输出数据库异常或设备标识。
+                    self.flush_report_counts(force=True)
             if error.status_code >= 500:
                 raise
             logging.getLogger(__name__).warning("Unauthorized control frame rejected")
@@ -324,6 +386,7 @@ class ControlRunner(MQTTIngestRunner):
             self.failed.set()
 
     def flush_receipts(self):
+        self.handler.flush_report_counts()
         if self.handler.diagnostic_service is None and self.handler.address_service is None:
             return None
         now = time.monotonic()
@@ -335,7 +398,7 @@ class ControlRunner(MQTTIngestRunner):
                 self.handler.address_service.dispatch_one()
 
 
-def main():
+def _main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
     parser.add_argument("--port", type=int, default=8883)
@@ -403,6 +466,14 @@ def main():
     except Exception:
         logging.getLogger(__name__).error("Control service stopped; pending targets remain durable")
         raise SystemExit(1) from None
+
+
+def main():
+    try:
+        _main()
+    except (ValueError, RuntimeError, FileNotFoundError, PermissionError):
+        logging.getLogger(__name__).error("控制服务配置无效，请检查本机配置；未发送设备指令")
+        raise SystemExit(78) from None
 
 
 if __name__ == "__main__":

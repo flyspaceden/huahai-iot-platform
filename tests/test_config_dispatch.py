@@ -227,6 +227,20 @@ def test_fixed_download_path_has_no_scheme_or_caller_supplied_url():
     assert "http" not in path and "?" not in path and "#" not in path
 
 
+def test_temporary_failure_saving_the_grant_keeps_its_type_so_the_same_offer_is_sent_again():
+    class Down(Exception):
+        pass
+
+    class Repository(FakeDispatchRepository):
+        def store_download_grant(self, *_):
+            raise Down
+
+    service_value, _, publisher, _, _ = service(Repository())
+    with pytest.raises(Down):
+        service_value.handle_hello(control_topic(NODE, "hello"), hello_message())
+    assert publisher.calls == []
+
+
 def test_hello_loads_latest_target_signs_bounded_manifest_and_publishes_after_persistence():
     service_value, repository, publisher, grant_issuer, key_vault = service()
     result = service_value.handle_hello(control_topic(NODE, "hello"), hello_message())

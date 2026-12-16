@@ -44,12 +44,15 @@ function GatewayApplicationWorkspaceContent({ station, gateways, roles }: { stat
     return () => { active = false; clearInterval(timer) }
   }, [gatewayId, refresh])
   useEffect(() => { setConfirmed(false); nonce.current = crypto.randomUUID() }, [state?.deployment_version])
+  // 只给这台盒子型号的版本；盒子型号还没核验时照旧全列
+  const offered = state?.hardware ? releases.filter(release => release.target_hardware === state.hardware) : releases
+  const chosen = offered.some(release => release.version === selected) ? selected : ''
   const submit = async (rollback = false) => {
     if (!state || !canEdit || !confirmed || locked.current) return
     locked.current = true; setBusy(true); setError(''); const scope = generation.current
     try {
       if (rollback) await pondApi.mutate(`/gateway-app-deployments/${state.deployment_id}/rollback`, 'POST', { expected_version: state.deployment_version }, { idempotencyKey: nonce.current + '-rollback' })
-      else await pondApi.mutate('/gateway-app-deployments', 'POST', { gateway_id: gatewayId, release_version: selected, expected_version: state.deployment_version }, { idempotencyKey: nonce.current })
+      else await pondApi.mutate('/gateway-app-deployments', 'POST', { gateway_id: gatewayId, release_version: chosen, expected_version: state.deployment_version }, { idempotencyKey: nonce.current })
       if (scope === generation.current) { setConfirmed(false); setNotice('升级目标已登记，等待设备执行；这不代表程序已升级成功。'); setRefresh(v => v + 1) }
     } catch (reason) {
       const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
@@ -63,10 +66,10 @@ function GatewayApplicationWorkspaceContent({ station, gateways, roles }: { stat
       <p>云端连接确认：{state.cloud_confirmation === true ? '设备已回报确认' : '尚未确认'}。本地健康与云端确认分开记录。</p>
       {!state.capability_ready && <p className="boundary-note">尚未登记这台盒子的升级兼容性。需先完成通用启动器首次安装、固件与存储核验；不能直接给旧程序下发升级包。</p>}
       <p>硬件：{state.hardware ?? '待核验'}；厂商固件：{state.vendor_firmware ?? '待核验'}；启动器：{state.launcher_version ?? '待核验'}。</p>
-      <Select label="已登记程序版本" disabled={busy || !canEdit || !state.capability_ready} value={selected} onChange={e => { setSelected(e.target.value); setConfirmed(false); nonce.current = crypto.randomUUID() }} placeholder="请选择版本" options={releases.map(release => ({ value: release.version, label: `${release.version} · ${release.target_hardware}` }))} />
-      {!releases.length && <p>还没有通过发布端登记的程序包。当前不会自动升级。</p>}
+      <Select label="已登记程序版本" disabled={busy || !canEdit || !state.capability_ready} value={chosen} onChange={e => { setSelected(e.target.value); setConfirmed(false); nonce.current = crypto.randomUUID() }} placeholder="请选择版本" options={offered.map(release => ({ value: release.version, label: `${release.version} · ${release.target_hardware}` }))} />
+      {!offered.length && <p>{releases.length ? '还没有适合这台盒子型号的程序包。' : '还没有通过发布端登记的程序包。当前不会自动升级。'}</p>}
       <label className="confirm-line"><input type="checkbox" checked={confirmed} disabled={busy || !canEdit || !state.capability_ready || !terminal.has(state.status)} onChange={e => setConfirmed(e.target.checked)} />已核对目标盒子，理解切换应用会短暂中断采集，但不删除队列和历史。</label>
-      <div className="mutation-footer"><Button variant="primary" disabled={busy || !canEdit || !confirmed || !selected || !state.capability_ready || !terminal.has(state.status)} onClick={() => { void submit() }}>升级采集程序</Button><Button disabled={busy || !canEdit || !confirmed || !state.previous_version || !state.deployment_id || !terminal.has(state.status)} onClick={() => { void submit(true) }}>回退上一健康版本</Button></div>
+      <div className="mutation-footer"><Button variant="primary" disabled={busy || !canEdit || !confirmed || !chosen || !state.capability_ready || !terminal.has(state.status)} onClick={() => { void submit() }}>升级采集程序</Button><Button disabled={busy || !canEdit || !confirmed || !state.previous_version || !state.deployment_id || !terminal.has(state.status)} onClick={() => { void submit(true) }}>回退上一健康版本</Button></div>
       <p className="help">上一健康版本：{state.previous_version ?? '尚未建立回退记录'}。物理断电、底层固件或存储损坏仍可能需要现场恢复。</p>
     </>}
   </section>

@@ -27,13 +27,16 @@ PACKAGE_FILES = (
     "scheduler.py",
     "template_codec.py",
 )
+ED1_MODELS = ("ED1-V1", "ED1-V2")
+MODEL_FILES = {"ED2-V1": ("board_ed2.py", "multi_bus.py", "segment_outbox.py")}  # 只打进这个型号的文件
 ROOT_FILES = ("main.py", "app_slots.py", "config_store.py", "config.example.py")
 V1_SUPPORT_FILES = ("hh_mqtt_base.py", "wifi_runtime.py", "telemetry_clock.py", "UMQTT_LICENSE")
 V2_SUPPORT_FILES = ("credential_store.py",)  # controlled identity-maintenance install, outside OTA
 PUBLIC_CA_FILE = "isrgrootx1.pem"
 PACKAGE_SCHEMA = "HH-APP-PACKAGE-v1"
 MAX_FILE_BYTES = 64 * 1024
-MAX_PACKAGE_BYTES = 128 * 1024
+MAX_PACKAGE_BYTES = 128 * 1024  # 没有单独列出的型号都用这个
+PACKAGE_LIMITS = {"ED2-V1": 256 * 1024}
 
 
 class BundleError(ValueError):
@@ -364,6 +367,7 @@ def build_bundle(
     vendor_firmware_max="1.0.9",
     config_schema="HH-CONFIG-v1",
     min_launcher_version="1.0.0",
+    config_template="config.example.py",
 ):
     """Create a bundle directory and return its manifest/paths.
 
@@ -371,6 +375,11 @@ def build_bundle(
     content is rejected so the script cannot silently overwrite a prior
     release or a user's credentials.
     """
+    if target_hardware not in ED1_MODELS and target_hardware not in MODEL_FILES:
+        raise BundleError("TARGET_HARDWARE_UNSUPPORTED")
+    if target_hardware in MODEL_FILES and config_template == "config.example.py":
+        # 旧模板的 validate 只认 ED1，打进去要到盒子上才发现。
+        raise BundleError("CONFIG_TEMPLATE_UNSUPPORTED")
     output_dir = Path(output_dir)
     source_root = Path(source_root)
     if output_dir.exists():
@@ -383,7 +392,7 @@ def build_bundle(
     support_dir = output_dir / "support"
     app_entries = []
     source_map = {}
-    for name in PACKAGE_FILES:
+    for name in PACKAGE_FILES + MODEL_FILES.get(target_hardware, ()):
         source = source_root / "firmware" / "ed1_v2" / name
         target = app_dir / name
         if not source.is_file() or source.is_symlink():
@@ -401,7 +410,9 @@ def build_bundle(
         }
         app_entries.append({"path": name, "size": len(data), "sha256": _sha256(data)})
     app_entries.sort(key=lambda item: item["path"])
-    if sum(item["size"] for item in app_entries) > MAX_PACKAGE_BYTES:
+    if sum(item["size"] for item in app_entries) > PACKAGE_LIMITS.get(
+        target_hardware, MAX_PACKAGE_BYTES
+    ):
         raise BundleError("APPLICATION_PACKAGE_EXCEEDS_DEVICE_LIMIT")
     manifest = {
         "schema": PACKAGE_SCHEMA,
@@ -420,7 +431,9 @@ def build_bundle(
     (output_dir / "manifest.sha256").write_text(_sha256(manifest_raw) + "\n")
     (output_dir / "source-map.json").write_text(json.dumps(source_map, sort_keys=True), encoding="utf-8")
     for name in ROOT_FILES:
-        _copy(source_root / "firmware" / "ed1_v2" / name, root_dir / name)
+        # 模板不管用哪一份，包里都叫 config.example.py。
+        source_name = config_template if name == "config.example.py" else name
+        _copy(source_root / "firmware" / "ed1_v2" / source_name, root_dir / name)
     for name in V2_SUPPORT_FILES:
         _copy(source_root / "firmware" / "ed1_v2" / name, support_dir / name)
     _copy(source_root / "firmware/ed1_v2/capability_probe.py", output_dir / "preflight/capability_probe.py")
@@ -430,16 +443,23 @@ def build_bundle(
     # V1's verified MQTT context resolves this certificate from device root.
     # Keep an explicit root copy instead of relying on cwd/import search paths.
     _copy(source_root / "firmware" / "ed1_v1" / PUBLIC_CA_FILE, root_dir / PUBLIC_CA_FILE)
-    (output_dir / "INSTALL.txt").write_text(
+
+    def labelled(text):
+        # 说明里的型号跟着包走；ED1 的说明一个字不变。
+        if target_hardware in ED1_MODELS:
+            return text
+        return text.replace("ED1 V2", "ED2 V1").replace("ED1", "ED2")
+
+    (output_dir / "INSTALL.txt").write_text(labelled(
         "ED1 V2 manual bundle. Back up the existing root launcher, V1 config, and queues first.\n"
         "Install the stable root files once, then place only manifest-listed files "
         "in the inactive app slot.\n"
         "Fill a private device_config.py from config.example.py; this bundle "
         "contains no device credentials.\n"
-        "Do not flash vendor firmware and do not upload main.py as an application package.\n",
+        "Do not flash vendor firmware and do not upload main.py as an application package.\n"),
         encoding="utf-8",
     )
-    (output_dir / "安装说明.md").write_text(
+    (output_dir / "安装说明.md").write_text(labelled(
         "# ED1 V2 候选安装包（尚需实机验收）\n\n"
         "此包不含设备密码或控制密钥；不得刷写厂商底层固件。保留原系统运行，先备份再安装。\n\n"
         "0. 先单独运行preflight/capability_probe.py，不要命名为main.py。"
@@ -457,7 +477,7 @@ def build_bundle(
         "关闭Thonny、拔掉电脑USB，用独立电源冷启动再验收。\n\n"
         "应用文件经过仅删除文档字符串/注释/可省空白的确定性压缩，构建器核对可执行AST一致。"
         "source-map.json对应源代码和部署版hash及行号；容量上限没有扩大。\n"
-        "固件兼容、掉电恢复、看门狗和容量仍需在实际ED1上验证，电脑测试不能代替。\n",
+        "固件兼容、掉电恢复、看门狗和容量仍需在实际ED1上验证，电脑测试不能代替。\n"),
         encoding="utf-8",
     )
     return {
@@ -474,10 +494,22 @@ def build_bundle(
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Build the ED1 V2 manual-install bundle")
     parser.add_argument("output", nargs="?", default=str(DEFAULT_OUTPUT))
+    parser.add_argument("--version", default="1.0.0")
+    parser.add_argument("--target-hardware", default="ED1-V1")
+    parser.add_argument("--vendor-firmware", default="1.0.9", help="只认这一个厂家固件版本")
+    parser.add_argument("--config-template", default="config.example.py")
     args = parser.parse_args(argv)
-    result = build_bundle(Path(args.output))
+    result = build_bundle(
+        Path(args.output),
+        version=args.version,
+        target_hardware=args.target_hardware,
+        vendor_firmware_min=args.vendor_firmware,
+        vendor_firmware_max=args.vendor_firmware,
+        config_template=args.config_template,
+    )
     print("ED1_V2_BUNDLE_READY", result["output_dir"])
     print("MANIFEST_SHA256", result["manifest_sha256"])
+    print("TARGET", args.target_hardware, "TOTAL_SIZE", result["manifest"]["total_size"])
     print("NO_DEVICE_FLASH_NO_SECRETS")
     return 0
 
