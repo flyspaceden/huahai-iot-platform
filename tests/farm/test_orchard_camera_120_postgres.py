@@ -224,6 +224,16 @@ def test_schedule_checks_and_purposes(world):
         capture_hours=[7, 9],
         ai_hours=[8],
     )
+    # 别家盒子：主键只有 gateway_id，写进去会占住那家的位置
+    _refused(
+        c,
+        psycopg.errors.CheckViolation,
+        "CAMERA_GATEWAY_INVALID",
+        _insert,
+        c,
+        "farm.camera_schedules",
+        **{**base, "gateway_id": world.other.gateway},
+    )
     row = _insert(c, "farm.camera_schedules", **base)
     assert (row["capture_hours"], row["ai_hours"]) == ([7, 9, 11, 13, 15, 17], [11, 15])
     assert (row["night_start"], row["night_end"], row["version"]) == (time(19), time(6), 1)

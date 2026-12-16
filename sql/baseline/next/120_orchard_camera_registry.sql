@@ -14,11 +14,13 @@
 --                                    触发器 camera_views_guard：单元是 FIELD 且和相机同基地；枪机没有预置位、球机必须有；
 --                                    样本树属于同一单元。运行账号：SELECT、INSERT。
 --   farm.camera_schedules            拍照计划，一台盒子一行；AI 轮次只能从拍照轮次里选。
+--                                    触发器 camera_schedules_guard：盒子所在基地必须属于本公司（主键只有 gateway_id，
+--                                    写错公司会占住别家盒子的位置）。
 --                                    运行账号：SELECT、INSERT，UPDATE 除 gateway_id、organization_id 外各列。
 --
 --   新函数：
 --   farm.camera_station_gateways(uuid)  只返回 farm.company() 名下这个基地的盒子；EXECUTE 只给 huahai_farm_runtime。
---   三个触发器函数 SECURITY DEFINER（运行账号读不了 iot.gateways），不授给任何人；它们绕过行级安全，
+--   四个触发器函数 SECURITY DEFINER（运行账号读不了 iot.gateways），不授给任何人；它们绕过行级安全，
 --   所以各自显式核对公司。
 --
 --   改约束：farm.media_assets.upload_purpose 的 CHECK 在 102 的九个值之上加
@@ -254,6 +256,27 @@ CREATE TABLE IF NOT EXISTS farm.camera_schedules (
     CONSTRAINT camera_schedules_ai_hours_check CHECK (ai_hours <@ capture_hours),
     CONSTRAINT camera_schedules_version_check CHECK (version >= 1)
 );
+
+CREATE OR REPLACE FUNCTION farm.camera_schedules_guard() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM iot.gateways g JOIN iot.stations s ON s.station_id = g.station_id
+    WHERE g.gateway_id = NEW.gateway_id AND s.organization_id = NEW.organization_id
+  ) THEN
+    RAISE EXCEPTION 'HUAI_REASON:CAMERA_GATEWAY_INVALID' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END
+$$;
+ALTER FUNCTION farm.camera_schedules_guard() OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION farm.camera_schedules_guard() FROM PUBLIC;
+DROP TRIGGER IF EXISTS camera_schedules_guard ON farm.camera_schedules;
+CREATE TRIGGER camera_schedules_guard
+    BEFORE INSERT OR UPDATE OF organization_id, gateway_id ON farm.camera_schedules
+    FOR EACH ROW EXECUTE FUNCTION farm.camera_schedules_guard();
 
 -- ── 属主、行级安全、授权 ──────────────────────────────────────────────────────────
 DO $$

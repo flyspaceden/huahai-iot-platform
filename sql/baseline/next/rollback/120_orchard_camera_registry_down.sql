@@ -1,5 +1,5 @@
 -- 回退 120_orchard_camera_registry：删除相机、视角、样本树、拍照计划四张表（连同其上的策略、索引、触发器）、
--- 三个触发器函数和 farm.camera_station_gateways(uuid)，farm.media_assets.upload_purpose 的 CHECK 改回 102 的九个值。
+-- 四个触发器函数和 farm.camera_station_gateways(uuid)，farm.media_assets.upload_purpose 的 CHECK 改回 102 的九个值。
 -- 拒绝执行的情形：
 --   · 执行角色不能绕过行级安全（既不是超级用户、也没有 BYPASSRLS）：这些表强制行级安全，看不全会把有数据读成 0 条；
 --   · 四张表里还有数据：回退会把它们一并删掉，不设跳过开关；确认不要时先导出备份、清空表，再重新执行本脚本；
@@ -47,6 +47,7 @@ DROP TABLE IF EXISTS farm.camera_schedules;
 DROP TABLE IF EXISTS farm.camera_views;
 DROP TABLE IF EXISTS farm.sample_trees;
 DROP TABLE IF EXISTS farm.cameras;
+DROP FUNCTION IF EXISTS farm.camera_schedules_guard();
 DROP FUNCTION IF EXISTS farm.camera_views_guard();
 DROP FUNCTION IF EXISTS farm.sample_trees_guard();
 DROP FUNCTION IF EXISTS farm.cameras_guard();
