@@ -4564,3 +4564,47 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 132 只加一个只读函数，并给它的属主 `huahai_farm_iot_read_owner` 授 `iot.gateway_onboardings`、`iot.sensor_control_state` 共 5 列的只读（列授权 + 只读策略），不改已有数据。建策略要短暂锁这两张表，5 秒拿不到锁就中止、什么都不改，重跑即可。
 
 回退：先把后端切回上一版，再执行 `sql/baseline/next/rollback/132_device_gateway_link_down.sql`；不丢数据，任何时候都能退。网页不用跟着退：旧后端不给新字段时按原来的样子显示。
+
+## 24. 基地与设备重做 第 1 步“打通地方”（迁移 133，2026-12-16，未上线）
+
+公司负责人能新建自己公司的基地；顶栏选公司；基地列表和基地页。属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
+计划见 `docs/plans/DEVICE_MANAGEMENT_STEP1_PLACES_PLAN_20261216.md`，验收记录见 `docs/plans/DEVICE_MANAGEMENT_STEP1_ACCEPTANCE_20261216.md`。
+
+**顺序：备份 → 迁移 133 → 后端 → nginx 两层各加 2 条路由 → 网页。** 先发网页会读不到基地。发布脚本要带 `--migrations-applied`。
+
+### 24.1 迁移 133
+
+`sql/baseline/next/133_company_owner_create_station.sql` 只换 `admin_rpc.create_station` 三个函数（11、12、13 个参数）开头的权限判断，不改表和数据，在单个事务里，可重复执行。
+
+它会整段覆盖函数，所以执行前先核对线上现在的函数就是写迁移时看到的那一版：
+
+```sql
+SELECT pronargs, md5(prosrc) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE nspname = 'admin_rpc' AND proname = 'create_station' ORDER BY 1;
+```
+
+| 参数 | 执行前 | 执行后 |
+|---|---|---|
+| 11 | `5200434abb56b00f2120b6eebe9e85d0` | `8f39ad8ac5b8af283eb07276972a2b6e` |
+| 12 | `a79c62214a4670c1e2d4d6750286d312` | `63639d179a63914182292cb5b8fdee3e` |
+| 13 | `ec71331ebd5150918b3e749af5e1200b` | `2fa743732f984e0db8c1645982a3cf16` |
+
+**执行前有任何一个对不上就停下**：说明线上改过这个函数，直接执行会把那次改动盖掉。先查清差别，再重写迁移。
+
+### 24.2 nginx 两层各加 2 条路由
+
+照 15.2 的做法：`deploy/farm/nginx-farm-route-map.conf.example` 里“基地列表、基地详情”下面两条 GET，照原样加进**边缘与 IoT 两台**的 `$huahai_farm_route_allowed`。两层各自 `nginx -t` 通过后再 reload。
+
+不登录直接访问应返回 401，**返回 404 说明漏了一层**：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/farm/v1/organizations/00000000-0000-4000-8000-000000000000/bases"
+```
+
+### 24.3 上线前要先查的（只读）
+
+新的基地页按公司成员身份打开。只有后台授权、不是公司成员的账号进不去，要先列出有没有这样的在用账号，有就先把人加进公司，再发网页。平台超级管理员不受影响。
+
+### 24.4 回退
+
+`scripts/release/deploy.py rollback` 退网页和后端；再执行 `sql/baseline/next/rollback/133_company_owner_create_station_down.sql`。只换回三个函数，不动数据：新建的基地、塘、地块和“默认分组”都照常能用。nginx 多出的两条 GET 可以留着。
