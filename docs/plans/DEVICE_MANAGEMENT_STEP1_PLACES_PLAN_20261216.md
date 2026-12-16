@@ -238,13 +238,13 @@ GET /organizations/{id}/bases → {"items": [Base]}，含已停用的
 Base = {station_id, station_code, name, status, version, province, city, district, address_detail,
         pond_count, field_count, boxes: {total, attention} | null}
 GET /organizations/{id}/bases/{station_id} → Base + {latitude, longitude, remote_monitoring, whole_station,
-        groups: [{group_id, name, status, version}], units: [Unit], weather_sources: int}
+        groups: [{group_id, name, status, version, can_add}], units: [Unit], weather_sources: int}
 Unit = {unit_id, group_id, unit_type, name, code, area_value, area_unit, status, version,
         raising: str | null, crop_code, crop_name, soil_texture, field_capacity_pct, profile_version,
         cycle_open: bool, boxes: [{gateway_id, name, label, attention}] | null}
 ```
 
-- 口径：`pond_count`、`field_count` 只数在用的 `POND`、`FIELD`；`boxes.total` 是装在塘和地块里的盒子数；一台盒子自己或它任一探头的 `board_status` 不是 `NORMAL`，就算要处理；`label` 取 `link_state_label`，没有就取 `data_status_label`，盒子正常但探头有问题时取最严重那只探头的（顺序照 `device_board.STATUS_ORDER`）；`cancelled` 的盒子不列。没有看设备权限的人，`boxes` 是 `null`。`whole_station` 表示这个人的范围包含整个基地；不包含的人 `groups` 只给看得到的塘所在的组。
+- 口径：`pond_count`、`field_count` 只数在用的 `POND`、`FIELD`；`boxes.total` 是装在塘和地块里的盒子数；一台盒子自己或它任一探头的 `board_status` 不是 `NORMAL`，就算要处理；`label` 取 `link_state_label`，没有就取 `data_status_label`，盒子正常但探头有问题时取最严重那只探头的（顺序照 `device_board.STATUS_ORDER`）；`cancelled` 的盒子不列。没有看设备权限的人，`boxes` 是 `null`。`whole_station` 表示这个人的范围包含整个基地；不包含的人 `groups` 只给自己范围里的组（没有塘的也给）和看得到的塘所在的组。`can_add` 表示这个人的范围包含这个组，能在里面建塘和地块。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -263,6 +263,10 @@ def test_group_member_sees_only_own_ponds(scene):
     assert len(detail["groups"]) == 1
     assert by_id(data(scene.group_member.get(path("/bases"))), scene.station)["boxes"]["total"] == 1
 
+def test_member_of_an_empty_group_can_reach_it(scene):
+    detail = data(scene.empty_group_member.get(path(f"/bases/{scene.station}")))
+    assert [(g["name"], g["can_add"]) for g in detail["groups"]] == [("空组", True)] and detail["units"] == []
+
 def test_unreachable_bases_are_not_found(scene):
     assert scene.group_member.get(path(f"/bases/{scene.other_station}")).status_code == 404
     assert scene.owner.get(path(f"/bases/{scene.foreign_station}")).status_code == 404
@@ -273,7 +277,7 @@ def test_member_without_device_permission_gets_no_box_state(scene):
 ```
 
 - [ ] **Step 2: 运行，确认失败。** `uv run pytest tests/farm/test_bases_postgres.py tests/farm/test_alert_nginx_routes.py -q` → FAIL（404、缺路由）。
-- [ ] **Step 3: 实现** `bases.listing(tx) -> dict` 和 `bases.detail(tx, station_id) -> dict`。要有 `structure.station.read` 或 `structure.unit.read` 之一。能看到的基地 = `scope_sql("station")` 的基地加上 `scope_sql("unit")` 的单元所在的基地，与 `service.bootstrap` 一致。养什么用 `pond_board.py:78-80` 的子查询，只看 `unit_cycles.state='OPEN'`。`device_board.devices(tx)` 每个请求只调一次，有 `collection.read` 或 `iot.telemetry.read` 才调。
+- [ ] **Step 3: 实现** `bases.listing(tx) -> dict` 和 `bases.detail(tx, station_id) -> dict`。要有 `structure.station.read` 或 `structure.unit.read` 之一。能看到的基地 = `scope_sql("station")` 的基地、`scope_sql("group")` 的组所在的基地（有 `structure.group.read` 时）、`scope_sql("unit")` 的单元所在的基地。养什么用 `pond_board.py:78-80` 的子查询，只看 `unit_cycles.state='OPEN'`。`device_board.devices(tx)` 每个请求只调一次，有 `collection.read` 或 `iot.telemetry.read` 才调。
 - [ ] **Step 4: 运行测试** → PASS。
 - [ ] **Step 5: 提交** `feat(farm): 基地列表和基地详情接口`
 
@@ -429,7 +433,8 @@ it('停用：在养的塘先提醒；装着盒子时显示服务端的话；停�
 it('刚建好但没启用：显示“还没启用”，“再试一次”只启用不重建', ...)
   // 点后只发 POST /stations/{code}/transition，没有再发 POST /stations
 it('只分到一个塘组的人：没有名称和位置、停用基地、分组；新建塘带自己的 group_id', ...)
-  // whole_station=false：更多菜单里没有这三项；新建塘请求体 group_id=自己的组，没有 station_id
+  // whole_station=false：更多菜单里没有这三项；新建塘请求体 group_id=自己的组，没有 station_id；
+  // 没有 can_add 的组（只分到一口塘的人）不显示“新建塘”
 ```
 
 - [ ] **Step 2: 运行，确认失败。** `npx vitest run src/places` → FAIL。
