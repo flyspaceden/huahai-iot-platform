@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from './App'
+import { FarmClient } from './api/farm'
 import type { AdminSnapshot } from './types'
 import type { FunctionAccess } from './functionPermissions'
 
@@ -36,18 +37,18 @@ it('仅大屏人员即使拥有后台角色也不能进入后台或触发广域�
   await waitFor(() => expect(api.getSnapshot).not.toHaveBeenCalled())
   expect(screen.queryByRole('navigation', { name: '主导航' })).not.toBeInTheDocument()
 })
-it('VIEWER单独获得基地修改权后可打开原基地编辑器', async () => {
-  window.history.replaceState(null, '', '/?workspace=stations')
-  api.getSnapshot.mockResolvedValue({ ...data, stations: [{ ...data.stations[0], version: 1 }] })
-  api.restoreSession.mockResolvedValue({ displayName: '张三', roles: ['VIEWER'], functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'station:read', 'station:update'], route_permissions: [{ path: '/api/iot/admin/v1/stations', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' }, { path: '/api/iot/admin/v1/stations/{station_code}', method: 'PATCH', permission_code: 'station:update', surface: 'BACKEND' }] } })
+it.each([
+  ['VIEWER单独获得基地设置权后能新建基地', ['VIEWER'], ['station:read', 'station:update'], true],
+  ['基地设置明确禁止覆盖原管理员角色，没有新建基地', ['ORG_ADMIN'], ['station:read'], false],
+])('%s', async (_, roles, codes, allowed) => {
+  window.history.replaceState(null, '', '/?workspace=stations&company_id=company')
+  vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => (
+    path.startsWith('/me/companies') ? { items: [{ organization_id: 'company', name: '公司' }], has_more: false, next_cursor: null }
+      : path.endsWith('/bootstrap') ? { organization: { organization_id: 'company', name: '公司' }, member: { permissions: [] } } : { items: [] }) as never)
+  api.restoreSession.mockResolvedValue({ displayName: '张三', roles, functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...codes], route_permissions: [{ path: '/api/iot/admin/v1/stations', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' }, { path: '/api/iot/admin/v1/stations', method: 'POST', permission_code: 'station:update', surface: 'BACKEND' }] } })
   render(<App />)
-  await screen.findByRole('button', { name: '编辑' })
-  expect(screen.getByRole('button', { name: '编辑' })).toBeEnabled()
-})
-it('基地明确禁止覆盖原管理员角色，原编辑按钮保持禁用', async () => {
-  window.history.replaceState(null, '', '/?workspace=stations')
-  api.getSnapshot.mockResolvedValue({ ...data, stations: [{ ...data.stations[0], version: 1 }] })
-  api.restoreSession.mockResolvedValue({ displayName: '负责人', roles: ['ORG_ADMIN'], functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'station:read'], route_permissions: [{ path: '/api/iot/admin/v1/stations', method: 'GET', permission_code: 'station:read', surface: 'BACKEND' }, { path: '/api/iot/admin/v1/stations/{station_code}', method: 'PATCH', permission_code: 'station:update', surface: 'BACKEND' }] } })
-  render(<App />)
-  expect(await screen.findByRole('button', { name: '编辑' })).toBeDisabled()
+  await screen.findByText('还没有基地')
+  expect(Boolean(screen.queryByRole('button', { name: '新建基地' }))).toBe(allowed)
+  vi.restoreAllMocks()
 })

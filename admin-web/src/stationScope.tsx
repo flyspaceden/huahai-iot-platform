@@ -8,7 +8,7 @@ import './station-scope.css'
 
 /** 需要选基地的旧页面（实际使用当前基地的页面）。 */
 export const stationScopedPages: readonly AdminPage[] = [
-  'overview', 'stations', 'gateways', 'gateway-onboarding', 'mqtt', 'sensors', 'sensor-config', 'sensor-templates', 'gateway-apps',
+  'overview', 'gateways', 'gateway-onboarding', 'mqtt', 'sensors', 'sensor-config', 'sensor-templates', 'gateway-apps',
   'inspections', 'telemetry', 'ingress', 'corrections', 'protocol', 'security', 'advice',
 ]
 

@@ -44,6 +44,11 @@ const createOnlyUser: AuthenticatedUser = {
 function pondReads(sensors:Record<string,unknown>[]=[],latest:Record<string,unknown>[]=[]){adminApi.read.mockImplementation((path:string)=>Promise.resolve(path.startsWith('/ponds?')?{station_id:'10000000-0000-4000-8000-000000000001',items:[{unit_id:pondUnit,station_id:'10000000-0000-4000-8000-000000000001',organization_id:'20000000-0000-4000-8000-000000000001',code:'34',name:'34号塘',status:'ACTIVE'}],read_only:true,has_more:false}:path.startsWith('/ponds/')?{items:[],unit_id:pondUnit,has_more:false,read_only:true,operation:'sensor.read',minimal_relation:true}:path.startsWith('/sensors?')?sensors:path.startsWith('/telemetry/latest?')?latest:path.startsWith('/sensor-model-templates')?{published:[]}:[]))}
 async function selectPond(){await screen.findByRole('option',{name:'塘口 · 34号塘'});fireEvent.change(screen.getByLabelText('当前塘口或地块'),{target:{value:pondUnit}})}
 
+/** 基地页按“我的公司”取数：这些公司都能进，都还没有基地。 */
+function farmCompanies(...companies:{organization_id:string;name:string}[]){
+  vi.spyOn(FarmClient.prototype,'companyContext').mockResolvedValue({} as never)
+  return vi.spyOn(FarmClient.prototype,'request').mockImplementation(async(path:string)=>(path.startsWith('/me/companies?')?{items:companies,has_more:false,next_cursor:null}:path.endsWith('/bootstrap')?{organization:companies.find(item=>path.includes(item.organization_id)),member:{permissions:[]}}:{items:[],has_more:false,next_cursor:null}) as never)
+}
 async function signIn() {
   fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
   await waitFor(() => expect(screen.getByLabelText('账号或手机号')).toBeInTheDocument())
@@ -258,6 +263,7 @@ describe('API 快照刷新', () => {
     expect(within(link.closest('tr')!).getByText('示例负责人')).toBeVisible()
   })
   it('完成卡片“进入这家公司”打开公司详情，可直达本公司基地',async()=>{
+    const farm=farmCompanies({organization_id:'new-company',name:'海丰水产'})
     const drawer=await openCompanyFromPage()
     fireEvent.click(drawer.getByRole('button',{name:'进入这家公司'}))
     const detail=within(await screen.findByRole('dialog',{name:'海丰水产'}))
@@ -265,17 +271,14 @@ describe('API 快照刷新', () => {
     await screen.findByRole('heading',{name:'基地'})
     expect(new URLSearchParams(window.location.search).get('company_id')).toBe('new-company')
     expect(adminApi.mutate).toHaveBeenCalledTimes(1)
-  })
-
-  it('基地塘口入口直达同公司同基地的原结构页，不另选公司也不自动写业务',async()=>{
-    const data=snapshot('甲基地');data.organizations=[{id:'org-a',name:'甲公司',status:'ACTIVE',version:1,source:'ADMIN_MANAGED'},{id:'org-b',name:'乙公司',status:'ACTIVE',version:1,source:'ADMIN_MANAGED'}];data.stations=[{...data.stations[0],id:'base-a',code:'BASE-A',name:'甲基地',organizationId:'org-a'},{...data.stations[0],id:'base-b',code:'BASE-B',name:'乙基地',organizationId:'org-b'}];adminApi.getSnapshot.mockResolvedValue(data);adminApi.verifyMfa.mockResolvedValue({userId:'actor',displayName:'平台管理员',roles:['PLATFORM_SUPER_ADMIN']});const farm=vi.spyOn(FarmClient.prototype,'request').mockImplementation(async(path:string)=>path.startsWith('/me/companies?')?{items:[{organization_id:'org-b',name:'乙公司'}],has_more:false,next_cursor:null}:path.endsWith('/bootstrap')?{organization:{organization_id:'org-b',name:'乙公司'},member:{user_id:'business-actor',role_code:'FARMER',permissions:['structure.unit.read','structure.group.read','structure.station.read']},stations:[{station_id:'base-b',name:'乙基地'}],groups:[],units:[],species:[],warehouses:[],feed_products:[],feed_lots:[],capabilities:{},business_timezones:{}}:path.endsWith('/pond-maps/options')?{stations:[{station_id:'base-b',name:'乙基地'}],groups:[]}:{items:[],has_more:false,next_cursor:null})
-    render(<App/>);await signIn();fireEvent.click(screen.getByRole('button',{name:'基地'}));await screen.findByRole('heading',{name:'基地'});fireEvent.change(screen.getByLabelText('查看范围'),{target:{value:'all'}});const row=within(screen.getByText('乙基地',{selector:'td'}).closest('tr')!);const link=row.getByRole('link',{name:'塘口/地块'});expect(link).toHaveAttribute('href','/?workspace=farm&company_id=org-b&station_id=base-b&farm-section=structure');fireEvent.click(link);await screen.findByRole('region',{name:'塘档案管理'},{timeout:5000});expect(document.querySelector('.topbar')).toHaveTextContent('乙公司');expect(new URLSearchParams(window.location.search).get('company_id')).toBe('org-b');expect(new URLSearchParams(window.location.search).get('station_id')).toBe('base-b');expect(screen.getByLabelText('生产管理功能')).toHaveValue('structure');expect(farm.mock.calls.some(call=>call[0]==='/organizations/org-b/bootstrap')).toBe(true);expect(farm.mock.calls.some(call=>call[0].includes('/organizations/org-a/'))).toBe(false);expect(adminApi.mutate).not.toHaveBeenCalled();farm.mockRestore()
+    farm.mockRestore()
   })
 
   it('公司详情聚焦概况并直达本公司基地；权限变化立即收回旧抽屉',async()=>{
+    const farm=farmCompanies({organization_id:'org-a',name:'公司甲'})
     const data=snapshot('公司基地');data.organizations=[{id:'org-a',name:'公司甲',status:'ACTIVE',version:1,source:'ADMIN_MANAGED'}];data.stations[0].organizationId='org-a';data.stations[0].organization='公司甲'
     adminApi.getSnapshot.mockResolvedValue(data);adminApi.verifyMfa.mockResolvedValue({userId:'actor',displayName:'平台管理员',roles:['PLATFORM_SUPER_ADMIN']});adminApi.read.mockResolvedValue({items:[{organization_id:'org-a',name:'公司甲',status:'ACTIVE',version:1,management_summary:{permission_owners:[{user_id:'owner',display_name:'负责人甲'}],active_member_count:2,station_count:1,public_join_enabled:true}}],has_more:false,next_cursor:null})
-    render(<App/>);await signIn();openTools(); fireEvent.click(screen.getByRole('button',{name:'公司'}));await screen.findByText('负责人甲');fireEvent.click(screen.getByRole('button',{name:'公司甲'}));let drawer=within(screen.getByRole('dialog'));expect(drawer.getByText('负责人甲')).toBeVisible();expect(drawer.getByText('资料来源')).toBeVisible();expect(drawer.queryByText(/编号/)).toBeNull();act(()=>window.dispatchEvent(new Event('huahai-permissions-changed')));expect(screen.queryByRole('dialog')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'公司甲'}));drawer=within(screen.getByRole('dialog'));fireEvent.click(drawer.getByRole('button',{name:'管理基地'}));await screen.findByRole('heading',{name:'基地'});expect(new URLSearchParams(window.location.search).get('company_id')).toBe('org-a');expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    render(<App/>);await signIn();openTools(); fireEvent.click(screen.getByRole('button',{name:'公司'}));await screen.findByText('负责人甲');fireEvent.click(screen.getByRole('button',{name:'公司甲'}));let drawer=within(screen.getByRole('dialog'));expect(drawer.getByText('负责人甲')).toBeVisible();expect(drawer.getByText('资料来源')).toBeVisible();expect(drawer.queryByText(/编号/)).toBeNull();act(()=>window.dispatchEvent(new Event('huahai-permissions-changed')));expect(screen.queryByRole('dialog')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'公司甲'}));drawer=within(screen.getByRole('dialog'));fireEvent.click(drawer.getByRole('button',{name:'管理基地'}));await screen.findByRole('heading',{name:'基地'});expect(new URLSearchParams(window.location.search).get('company_id')).toBe('org-a');expect(screen.queryByRole('dialog')).not.toBeInTheDocument();farm.mockRestore()
   })
 
   it('同页保存刷新不增加导航记录或改动基地塘口参数', async () => {
@@ -819,6 +822,7 @@ describe('API 快照刷新', () => {
   })
 
   it('新权限模式尚无基地时仍能看公司并进入首次基地建档', async () => {
+    const farm = farmCompanies({ organization_id: 'new-company', name: '新公司' })
     const empty = snapshot('基地一'); empty.stations = []
     empty.organizations = [{ id: 'new-company', name: '新公司', status: 'ACTIVE', version: 2, source: 'ADMIN_MANAGED' }]
     const functionAccess = { surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: ['surface.backend.access', 'organization:read', 'station:read', 'station:create'], route_permissions: [
@@ -835,7 +839,8 @@ describe('API 快照刷新', () => {
     expect(await screen.findByRole('button', { name: '新公司' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: '基地' }))
     fireEvent.click(await screen.findByRole('button', { name: '新建基地' }))
-    expect(await screen.findByRole('option', { name: '新公司' })).toBeInTheDocument()
+    expect(within(await screen.findByRole('dialog', { name: '新建基地' })).getByText('新公司')).toBeInTheDocument()
+    farm.mockRestore()
   })
 
   it('登录页没有恢复码入口；服务端仍要求验证码时错误文案不泄露服务端原因码', async () => {
@@ -1130,8 +1135,8 @@ it.each(['/gateway-onboarding', '/sensor-onboarding'])('已有只读会话刷新
 
 
 
-it('公司基地上下文按所选公司授权，不被其他只读基地缩权；清除后恢复基地上下文',async()=>{
+it('公司基地上下文按所选公司授权，不被其他只读基地缩权；换到只读公司后不能新建',async()=>{
  const value=snapshot('甲公司只读基地');value.stations[0].organizationId='org-a';value.organizations=[{id:'org-a',name:'甲公司',status:'ACTIVE',source:'ADMIN_MANAGED'},{id:'org-b',name:'乙公司',status:'ACTIVE',source:'ADMIN_MANAGED'}]
  const access={surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','station:read','station:create'],organization_permissions:[{organization_id:'org-a',surface_mode:'BACKEND_AND_SCREEN' as const,is_company_permission_owner:false,version:1,effective_permissions:['surface.backend.access','station:read']},{organization_id:'org-b',surface_mode:'BACKEND_AND_SCREEN' as const,is_company_permission_owner:true,version:1,effective_permissions:['surface.backend.access','station:read','station:create']}],route_permissions:[{path:'/api/iot/admin/v1/stations',method:'GET',permission_code:'station:read',surface:'BACKEND'},{path:'/api/iot/admin/v1/stations',method:'POST',permission_code:'station:create',surface:'BACKEND'}]}
- window.history.replaceState({},'', '/?workspace=stations&company_id=org-b');adminApi.restoreSession.mockResolvedValue({userId:'actor',displayName:'乙公司负责人',roles:['ORG_ADMIN'],functionAccess:access});adminApi.getSnapshot.mockResolvedValue(value);render(<App/>);expect(await screen.findByRole('button',{name:'新建基地'})).toBeEnabled();expect(screen.queryByLabelText('当前基地')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'查看全部授权基地'}));expect(screen.getByLabelText('当前基地')).toBeVisible();expect(screen.queryByRole('button',{name:'新建基地'})).not.toBeInTheDocument()
+ window.history.replaceState({},'', '/?workspace=stations&company_id=org-b');adminApi.restoreSession.mockResolvedValue({userId:'actor',displayName:'乙公司负责人',roles:['ORG_ADMIN'],functionAccess:access});adminApi.getSnapshot.mockResolvedValue(value);const farm=farmCompanies({organization_id:'org-a',name:'甲公司'},{organization_id:'org-b',name:'乙公司'});render(<App/>);await screen.findByText('还没有基地');expect(screen.getByRole('button',{name:'新建基地'})).toBeEnabled();expect(screen.queryByLabelText('当前基地')).not.toBeInTheDocument();fireEvent.change(screen.getByRole('combobox',{name:'公司'}),{target:{value:'org-a'}});await waitFor(()=>expect(screen.queryByRole('button',{name:'新建基地'})).not.toBeInTheDocument());await screen.findByText('还没有基地');expect(screen.queryByRole('button',{name:'新建基地'})).not.toBeInTheDocument();farm.mockRestore()
 })

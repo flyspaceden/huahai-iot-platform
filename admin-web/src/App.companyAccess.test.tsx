@@ -44,7 +44,11 @@ beforeEach(() => {
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
     if (path.startsWith('/me/companies')) return { items: [{ organization_id: orgX, name: '甲水产' }, { organization_id: orgY, name: '乙渔业' }], has_more: false, next_cursor: null } as never
-    if (path.endsWith('/bootstrap')) return { organization: { organization_id: path.includes(orgX) ? orgX : orgY, name: '' }, member: { permissions: path.includes(orgX) ? ['iot.alerts.read'] : [] }, units: [], stations: [] } as never
+    if (path.endsWith('/bootstrap')) return { organization: { organization_id: path.includes(orgX) ? orgX : orgY, name: path.includes(orgX) ? '甲水产' : '乙渔业' }, member: { permissions: path.includes(orgX) ? ['iot.alerts.read'] : [] }, units: [], stations: [] } as never
+    if (path.endsWith('/bases')) {
+      if (path.includes(orgY)) throw Object.assign(new Error('没有查看基地的权限'), { reasonCode: 'SCOPE_FORBIDDEN', status: 403 })
+      return { items: [{ station_id: sX, station_code: 'SX', name: '甲基地', status: 'ACTIVE', version: 2, province: null, city: null, district: null, address_detail: null, pond_count: 1, field_count: 0, boxes: null }] } as never
+    }
     if (path.includes('/alerts?')) return { items: [], counts: { active: 0, handling: 0, recovered_today: 0 }, next_cursor: null } as never
     return { items: [], has_more: false, next_cursor: null } as never
   })
@@ -88,10 +92,9 @@ async function stationsFollowTopbar() {
   expect(await screen.findByText(/你在“乙渔业”没有查看基地的权限/)).toBeInTheDocument()
   expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
   expect(navButton('基地')).toBeInTheDocument()
-  const body = () => document.querySelector('main table tbody')
-  expect(body()).not.toHaveTextContent('甲基地')
+  expect(screen.queryByRole('button', { name: '甲基地' })).not.toBeInTheDocument()
   fireEvent.change(screen.getByRole('combobox', { name: '公司' }), { target: { value: orgX } })
-  await waitFor(() => expect(body()).toHaveTextContent('甲基地'))
+  expect(await screen.findByRole('button', { name: '甲基地' })).toBeInTheDocument()
   expect(screen.queryByText(/没有查看基地的权限/)).not.toBeInTheDocument()
   expect(new URLSearchParams(window.location.search).get('company_id')).toBe(orgX)
 }

@@ -100,9 +100,6 @@ function writeCompany(id: string, drop: readonly string[] = []) {
   window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: id }))
 }
 
-/** 地址栏的 company_id 在别处改过（如清除公司筛选）：通知顶栏重新读取。 */
-export function companyUrlChanged() { window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: '' })) }
-
 const unsaved = new Set<object>()
 /** 页面有没保存的内容时登记，切公司前先问。 */
 export function useUnsavedGuard(dirty: boolean): void {

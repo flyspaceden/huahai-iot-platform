@@ -1,0 +1,40 @@
+/* 基地列表和新建基地。只用设计令牌。 */
+.places { display: flex; flex-direction: column; max-width: 1376px; min-width: 0; margin: 0 auto; }
+.places-muted { color: var(--muted); }
+.places-back { align-self: flex-start; margin-bottom: var(--sp-4); }
+.places-search { width: 220px; }
+
+.places-rows { margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); list-style: none; }
+.places-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 160px minmax(0, 200px) 16px; align-items: center; gap: var(--sp-8) var(--sp-20); min-height: 68px; padding: var(--sp-12) var(--sp-20); border-top: 1px solid var(--line); }
+.places-row:first-child { border-top: 0; }
+.places-row:hover { background: var(--row-hover); }
+.places-row__name { display: grid; gap: var(--sp-4); min-width: 0; }
+.places-row__name span { color: var(--muted); overflow-wrap: anywhere; }
+/* 整行都能点：按钮的点击区铺满这一行 */
+.admin-app .places-row__name button { width: auto; min-height: 0; padding: 0; justify-self: start; border: 0; background: none; color: var(--ink); font: inherit; font-weight: var(--fw-semibold); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.places-row__name button::after { position: absolute; inset: 0; content: ""; }
+.places-row__name button:focus-visible { outline: none; }
+.places-row__name button:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.places-row__count { white-space: nowrap; }
+.places-row > svg { width: 16px; height: 16px; fill: none; stroke: var(--line-strong); stroke-width: 2; }
+.places-stopped { display: grid; justify-items: start; gap: var(--sp-8); margin-top: var(--sp-24); }
+.places-stopped .places-rows { width: 100%; }
+
+.places-form { display: grid; gap: var(--sp-16); min-width: 0; }
+.places-region { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-8); }
+.places-error { margin: 0; color: var(--crit-ink); }
+.places-drawer .station-location { margin: 0; padding: 0; border: 0; background: none; color: var(--ink); }
+.places-drawer .station-location h3 { font-size: var(--fs-13); font-weight: var(--fw-medium); }
+.places-drawer .station-location-toolbar { margin: var(--sp-8) 0; }
+.places-drawer .station-location p { color: var(--muted); font-size: var(--fs-13); }
+
+.places-drawer .station-location button { min-height: var(--control-sm); border: 1px solid var(--line-strong); border-radius: var(--r-6); background: var(--surface); color: var(--ink); cursor: pointer; }
+
+@media (max-width: 640px) {
+  .places-search { flex: 1 1 100%; width: 100%; }
+  .places-row { grid-template-columns: auto minmax(0, 1fr); padding: var(--sp-12) var(--sp-16); }
+  .places-row__name { grid-column: 1 / -1; }
+  .places-row > svg { display: none; }
+  .places-region { grid-template-columns: minmax(0, 1fr); }
+  .places-drawer .station-location button { min-width: var(--control-touch); min-height: var(--control-touch); }
+}

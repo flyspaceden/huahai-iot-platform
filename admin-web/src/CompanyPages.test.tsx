@@ -130,3 +130,44 @@ it('加盒子选了不是成员的公司：留在加盒子，顶栏、地址栏�
   expect(param('company_id')).toBe(orgB)
   expect(param('station_id')).not.toBe(baseA.station_id)
 })
+
+/* 基地页走完整外壳（要读管理数据） */
+const list = (names: string[]) => names.map((name, index) => ({ station_id: `10000000-0000-4000-8000-0000000000${name === '甲一基地' ? 'a' : 'b'}${index + 1}`, station_code: name, name, status: 'ACTIVE', version: 2, province: null, city: null, district: null, address_detail: null, pond_count: 0, field_count: 0, boxes: null }))
+async function stationsApp(company: string, extra = '') {
+  const { demoAdapter } = await import('./api/demo')
+  const demo = await demoAdapter.getSnapshot()
+  adminApi.getSnapshot.mockResolvedValue({ ...demo, stations: [baseA, baseB].map(item => ({ ...demo.stations[0], id: item.station_id, organizationId: item.organization_id, code: item.station_code, name: item.name, organization: names[item.organization_id] })) })
+  request.mockImplementation(async (path: string) => {
+    const org = path.split('/')[2], items = org === orgA ? list(['甲一基地']) : list(['乙一基地'])
+    if (path.endsWith('/bases')) return { items }
+    if (path.includes('/bases/')) return { ...items[0], units: [], groups: [] }
+    return respond(path)
+  })
+  renderApp('stations', company, extra)
+}
+
+it('基地只给成员公司：地址栏是别家公司时换成自己的公司', async () => {
+  members = [orgA]
+  await stationsApp(orgB, `&base_id=${baseB.station_id}`)
+  expect(await screen.findByRole('button', { name: '甲一基地' })).toBeInTheDocument()
+  expect([param('company_id'), param('base_id')]).toEqual([orgA, null])
+  expect(requestedPaths().some(path => path.startsWith(`/organizations/${orgB}/bases`))).toBe(false)
+  expect(within(document.querySelector<HTMLElement>('.topbar')!).queryByRole('option', { name: '乙渔业公司' })).toBeNull()
+})
+
+it('一家公司都没加入：基地页说明，不一直显示读取中', async () => {
+  members = []
+  await stationsApp(orgB)
+  expect(await screen.findByText('还没有加入任何公司')).toBeInTheDocument()
+  expect(screen.queryByText('正在读取公司…')).toBeNull()
+})
+
+it('只带 station_id 的旧链接打开那个基地；点菜单“基地”回列表，后退又回到基地', async () => {
+  await stationsApp('', `&station_id=${baseB.station_id}`)
+  expect(await screen.findByRole('heading', { level: 1, name: '乙一基地' })).toBeInTheDocument()
+  expect([param('company_id'), param('base_id'), param('station_id')]).toEqual([orgB, baseB.station_id, null])
+  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '基地' }))
+  expect(await screen.findByRole('heading', { level: 1, name: '基地' })).toBeInTheDocument()
+  act(() => window.history.back())
+  expect(await screen.findByRole('heading', { level: 1, name: '乙一基地' })).toBeInTheDocument()
+})
