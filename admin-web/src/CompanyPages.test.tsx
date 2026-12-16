@@ -133,6 +133,24 @@ it('加盒子选了不是成员的公司：留在加盒子，顶栏、地址栏�
   expect(param('station_id')).not.toBe(baseA.station_id)
 })
 
+it('加盒子：公司是自己的就先打开，不等所有公司的基地；迟到的清单不换公司、不重新挂载', async () => {
+  members = [orgA]
+  adminApi.read.mockImplementation(async (path: string) => path === `/organizations/${orgB}` ? { organization_id: orgB, name: names[orgB] } : { items: [] })
+  // 第一次是外壳读的，页面自己的那次先回来
+  let finish!: (rows: unknown) => void
+  stations.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  renderApp('add-box', orgA)
+  const heading = await screen.findByRole('heading', { level: 1, name: '加盒子' })
+  expect(await baseOptions()).toContain('甲一基地')
+  fireEvent.change(screen.getByRole('combobox', { name: '基地' }), { target: { value: baseA.station_id } })
+  await act(async () => { finish([baseA, baseB]) })
+  await waitFor(() => expect(within(topbarCompany()).getAllByRole('option')).toHaveLength(2))
+  expect(screen.getByRole('heading', { level: 1, name: '加盒子' })).toBe(heading)
+  expect(screen.getByRole('combobox', { name: '基地' })).toHaveValue(baseA.station_id)
+  expect(topbarCompany()).toHaveValue(orgA)
+  expect(param('company_id')).toBe(orgA)
+})
+
 /* 基地页和塘总览一样用精简外壳，不读管理数据 */
 const list = (names: string[]) => names.map((name, index) => ({ station_id: `10000000-0000-4000-8000-0000000000${name === '甲一基地' ? 'a' : 'b'}${index + 1}`, station_code: name, name, status: 'ACTIVE', version: 2, province: null, city: null, district: null, address_detail: null, pond_count: 0, field_count: 0, boxes: null }))
 async function stationsApp(company: string, extra = '') {
@@ -141,7 +159,7 @@ async function stationsApp(company: string, extra = '') {
   adminApi.getSnapshot.mockResolvedValue({ ...demo, stations: [baseA, baseB].map(item => ({ ...demo.stations[0], id: item.station_id, organizationId: item.organization_id, code: item.station_code, name: item.name, organization: names[item.organization_id] })) })
   request.mockImplementation(async (path: string) => {
     const org = path.split('/')[2], items = org === orgA ? list(['甲一基地']) : list(['乙一基地'])
-    if (path.endsWith('/bases')) return { items }
+    if (path.endsWith('/bases')) return { items, whole_company: true }
     if (path.includes('/bases/')) return { ...items[0], units: [], groups: [] }
     return respond(path)
   })

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { adminApi } from '../api'
 import { readOnboardingStations, readStationOptions } from '../api/http'
 import { rememberCompanyNames, useCompanyNames } from '../companyContext'
-import { useMyCompanies, type MyCompany } from '../companySelection'
+import { useMyCompanies, useSelectedCompanyId, type MyCompany } from '../companySelection'
 import type { FunctionAccess } from '../functionPermissions'
 
 // 事件名与 useFarmCompany 的 FARM_COMPANY_EVENT、companySelection.useSelectedCompanyId 监听的相同
@@ -26,7 +26,7 @@ export function announceCompany(organizationId: string) {
 const NONE: readonly string[] = []
 /**
  * 外壳用：能加盒子（或加探头）的基地属于哪些公司、地址栏的基地属于哪家，让顶栏和页面认同一家。
- * 只有后台范围、不是成员的公司也在里面。operation 为空时不读；读不到时只按“我的公司”选。
+ * 只有后台范围、不是成员的公司也在里面。地址栏已经是自己的公司时不等基地读完，读到后只补上其余公司。operation 为空时不读；读不到时只按“我的公司”选。
  */
 export function useOnboardingCompanies(access: FunctionAccess | undefined, operation: 'gateway:create' | 'sensor:create' | null): { pending: boolean; companies: readonly MyCompany[]; stationCompany?: string } {
   const [read, setRead] = useState<{ operation: string; owners: ReadonlyMap<string, string> } | null>(null)
@@ -39,13 +39,14 @@ export function useOnboardingCompanies(access: FunctionAccess | undefined, opera
     return () => { live = false }
   }, [access, operation])
   const { state, companies: mine } = useMyCompanies()
+  const urlCompany = useSelectedCompanyId()
   const owners = operation && read?.operation === operation ? read.owners : undefined
   // 成员公司的名字已经有了，只补读其余的
   const others = useMemo(() => state === 'ready' && owners ? [...new Set(owners.values())].filter(id => !mine.some(company => company.organization_id === id)) : NONE, [state, owners, mine])
   const label = useCompanyLabels(others)
   const stationId = new URLSearchParams(window.location.search).get('station_id')
   return {
-    pending: Boolean(operation) && adminApi.mode === 'api' && (!owners || state === 'loading'),
+    pending: Boolean(operation) && adminApi.mode === 'api' && (state === 'loading' || !owners && !mine.some(company => company.organization_id === urlCompany)),
     companies: others.map(id => ({ organization_id: id, name: label(id) })),
     stationCompany: stationId ? owners?.get(stationId) : undefined,
   }
