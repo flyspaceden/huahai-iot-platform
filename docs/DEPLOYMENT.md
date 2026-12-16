@@ -4595,15 +4595,37 @@ SELECT pronargs, md5(prosrc) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pro
 
 照 15.2 的做法：`deploy/farm/nginx-farm-route-map.conf.example` 里“基地列表、基地详情”下面两条 GET，照原样加进**边缘与 IoT 两台**的 `$huahai_farm_route_allowed`。两层各自 `nginx -t` 通过后再 reload。
 
-不登录直接访问应返回 401，**返回 404 说明漏了一层**：
+不登录直接访问，两条都应返回 401，**返回 404 说明漏了一层**：
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/farm/v1/organizations/00000000-0000-4000-8000-000000000000/bases"
+curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/farm/v1/organizations/00000000-0000-4000-8000-000000000000/bases/00000000-0000-4000-8000-000000000000"
 ```
 
 ### 24.3 上线前要先查的（只读）
 
-新的基地页按公司成员身份打开。只有后台授权、不是公司成员的账号进不去，要先列出有没有这样的在用账号，有就先把人加进公司，再发网页。平台超级管理员不受影响。
+新的基地页按公司成员身份打开。只有后台授权、不是公司成员的账号进不去，要先列出有没有这样的在用账号，有就先把人加进公司，再发网页。平台超级管理员不受影响，大屏幕账号本来就不进后台，都不列。
+
+```sql
+SELECT a.user_id AS account_id, s.organization_id AS company_id, string_agg(DISTINCT s.kind, ',') AS scope_kind
+  FROM iam.admin_users a
+  JOIN (SELECT user_id, organization_id, 'COMPANY' AS kind FROM iam.user_organization_scopes
+         WHERE valid_from <= now() AND (valid_until IS NULL OR valid_until > now())
+        UNION ALL
+        SELECT x.user_id, t.organization_id, 'STATION' FROM iam.user_station_scopes x JOIN iot.stations t USING (station_id)
+         WHERE x.valid_from <= now() AND (x.valid_until IS NULL OR x.valid_until > now())) s USING (user_id)
+ WHERE a.status = 'ACTIVE'
+   AND NOT EXISTS (SELECT 1 FROM iam.user_roles ur JOIN iam.roles r USING (role_id)
+                    WHERE ur.user_id = a.user_id AND r.role_code = 'PLATFORM_SUPER_ADMIN' AND r.status = 'ACTIVE'
+                      AND ur.valid_from <= now() AND (ur.valid_until IS NULL OR ur.valid_until > now()))
+   AND NOT EXISTS (SELECT 1 FROM iam.screen_accounts d WHERE d.admin_user_id = a.user_id)
+   AND NOT EXISTS (SELECT 1 FROM farm.business_users b JOIN farm.company_memberships m ON m.user_id = b.user_id
+                    WHERE b.linked_admin_user_id = a.user_id AND b.status = 'ACTIVE'
+                      AND m.organization_id = s.organization_id AND m.status = 'ACTIVE')
+ GROUP BY 1, 2 ORDER BY 2, 1;
+```
+
+`scope_kind`：`COMPANY` 是授权到公司，`STATION` 是授权到基地。没有结果才能直接往下走。
 
 ### 24.4 回退
 
