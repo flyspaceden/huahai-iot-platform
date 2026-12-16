@@ -38,7 +38,7 @@ beforeEach(() => {
   companies = [a, b]
   resetCompanySelection(); resetCompanyNames(); resetPondProbe(); window.localStorage.clear()
   adminApi.restoreSession.mockResolvedValue(admin); adminApi.refreshSession.mockResolvedValue(undefined)
-  adminApi.getSnapshot.mockResolvedValue(snapshot); adminApi.read.mockResolvedValue({}); adminApi.readPage.mockResolvedValue({ data: [], nextCursor: null })
+  adminApi.getSnapshot.mockReset().mockResolvedValue(snapshot); adminApi.read.mockResolvedValue({}); adminApi.readPage.mockResolvedValue({ data: [], nextCursor: null })
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => ({ items: path.startsWith('/me/companies') ? companies : [], has_more: false, next_cursor: null }) as never)
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.localStorage.clear(); window.history.replaceState(null, '', '/') })
@@ -52,6 +52,7 @@ it('地址栏的公司优先，其次上次用的，再次第一家；不属于�
 
 it('一家公司只显示名字，多家是下拉框，平台页面固定“全部公司”', async () => {
   companies = [a]
+  adminApi.getSnapshot.mockResolvedValue({ ...snapshot, stations: [snapshot.stations[0]] })
   window.history.replaceState(null, '', '/?workspace=inspections')
   const one = render(<App />)
   expect(await screen.findByText('公司：甲水产公司')).toBeInTheDocument()
@@ -59,6 +60,7 @@ it('一家公司只显示名字，多家是下拉框，平台页面固定“全�
   one.unmount()
 
   companies = [a, b]
+  adminApi.getSnapshot.mockResolvedValue(snapshot)
   const many = render(<App />)
   const company = await screen.findByRole('combobox', { name: '公司' })
   expect(company).toBeEnabled()
@@ -122,4 +124,53 @@ it('基地下拉框只列顶栏公司的基地', async () => {
   await waitFor(() => expect(param('station_id')).toBe(sB))
   expect(await bases()).toEqual(['乙一基地'])
   expect(param('company_id')).toBe(orgB)
+})
+
+it('能看基地但不是成员的公司：基地页面能选它，旧链接不被改写；农事页面落回成员公司', async () => {
+  companies = [a]
+  adminApi.restoreSession.mockResolvedValue({ ...admin, roles: ['ORG_ADMIN'] })
+  window.history.replaceState(null, '', `/?workspace=telemetry&station_id=${sB}`)
+  const page = render(<App />)
+  const company = await screen.findByRole('combobox', { name: '公司' })
+  const bases = () => within(screen.getByLabelText('当前基地')).getAllByRole('option').map(option => option.textContent)
+  expect(company).toHaveValue(orgB)
+  expect(within(company).getAllByRole('option').map(option => option.textContent)).toEqual(['甲水产公司', '乙渔业公司'])
+  await waitFor(() => expect(bases()).toEqual(['乙一基地']))
+  expect(param('station_id')).toBe(sB)
+  fireEvent.change(company, { target: { value: orgA } })
+  await waitFor(() => expect(bases()).toEqual(['甲一基地']))
+  fireEvent.change(screen.getByRole('combobox', { name: '公司' }), { target: { value: orgB } })
+  await waitFor(() => expect(bases()).toEqual(['乙一基地']))
+  expect(window.localStorage.getItem(storageKey)).toBe(orgA)
+  page.unmount()
+
+  window.history.replaceState(null, '', `/?workspace=ponds&company_id=${orgB}&station_id=${sB}`)
+  render(<App />)
+  await waitFor(() => expect(param('company_id')).toBe(orgA))
+  expect(param('station_id')).toBeNull()
+  expect(window.localStorage.getItem(storageKey)).toBe(orgA)
+})
+
+it('公司列表比基地资料慢：读完前不显示也不写入别家公司的基地', async () => {
+  let finish!: () => void
+  const slow = new Promise<void>(resolve => { finish = resolve })
+  vi.mocked(FarmClient.prototype.request).mockImplementation(async (path: string) => { if (path.startsWith('/me/companies')) await slow; return { items: companies, has_more: false, next_cursor: null } as never })
+  window.localStorage.setItem('huahai.admin.station.u1', sA)
+  window.history.replaceState(null, '', `/?workspace=inspections&company_id=${orgB}`)
+  render(<App />)
+  await waitFor(() => expect(adminApi.getSnapshot).toHaveBeenCalled())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+  expect(param('station_id')).toBeNull()
+  expect(screen.queryByText('甲一基地')).toBeNull()
+  await act(async () => finish())
+  await waitFor(() => expect(param('station_id')).toBe(sB))
+})
+
+it('地址栏的公司不属于自己：换成自己的公司，并去掉旧公司的参数', async () => {
+  window.history.replaceState(null, '', `/?workspace=inspections&company_id=other&base_id=${sB}&people_member_id=m1&station_id=${sB}`)
+  render(<App />)
+  await waitFor(() => expect(param('company_id')).toBe(orgA))
+  expect(param('base_id')).toBeNull()
+  expect(param('people_member_id')).toBeNull()
+  await waitFor(() => expect(param('station_id')).toBe(sA))
 })

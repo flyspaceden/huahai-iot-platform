@@ -12,7 +12,7 @@ import { readPasswordSettable } from './organizations/companyOpening.api'
 import { uiError } from './uiError'
 import type { AuthenticatedUser } from './types'
 import { PLATFORM_CONTEXT, useCompanyNames } from './companyContext'
-import { useMyCompanies } from './companySelection'
+import { useMyCompanies, type MyCompany } from './companySelection'
 import { PermissionContext } from './PermissionContext'
 import { adminPageAllowed } from './AdminSidebar'
 import { resetAiQuota } from './aiMembership/aiQuota'
@@ -69,13 +69,15 @@ export function resetTopbarContext() { lastContext = ''; lastCompanyId = ''; pas
 /** 只有一家公司时顶栏左侧的文字：“公司：名称”。 */
 export const contextLabel = (context: string) => (context ? `公司：${context}` : '')
 
-export default function AdminTopbar({ user, context, companyId = '', platformAdmin, selectedCompanyId = '', onSelectCompany, holdPrevious = false, onLogout, onPasswordChanged, onNotice, onOpenAiMembership }: {
+export default function AdminTopbar({ user, context, companyId = '', platformAdmin, selectedCompanyId = '', companies = [], onSelectCompany, holdPrevious = false, onLogout, onPasswordChanged, onNotice, onOpenAiMembership }: {
   user: Pick<AuthenticatedUser, 'displayName'>
   /** 左侧上下文：公司名；平台管理员在平台页面为“全部公司”；取不到公司名时为空字符串（显示中性占位）。 */
   context: string
   platformAdmin: boolean
   /** 当前公司；还没定下来时为空字符串。 */
   selectedCompanyId?: string
+  /** 可选的公司（useCompanyChoice 的 options）。 */
+  companies?: readonly MyCompany[]
   /** 选了另一家公司。不传时（独立接入页）只显示公司名。 */
   onSelectCompany?: (companyId: string) => void
   /** 管理数据还在读（切页中）：先沿用上一次显示的上下文。 */
@@ -110,7 +112,7 @@ export default function AdminTopbar({ user, context, companyId = '', platformAdm
     return () => { active = false }
   }, [online])
   useCompanyNames() // 公司名读到时重新渲染
-  const { state, companies } = useMyCompanies()
+  const { state } = useMyCompanies()
   const platformPage = context === PLATFORM_CONTEXT
   const held = holdPrevious && !context && Boolean(lastContext)
   const shown = held ? lastContext : context

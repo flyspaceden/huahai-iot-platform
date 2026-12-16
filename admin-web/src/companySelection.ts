@@ -1,6 +1,6 @@
 // 顶栏选公司：我的公司列表（每次登录读一次）、当前公司（地址栏 company_id）、切换与“没保存先问”。
 // 选公司的顺序：地址栏 → 本用户上次用的 → 第一家。
-import { createContext, useEffect, useLayoutEffect, useSyncExternalStore } from 'react'
+import { createContext, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
 import { adminApi } from './api'
 import { rememberMyCompanies } from './companyContext'
 
@@ -107,7 +107,8 @@ export function switchCompany(id: string, userId?: string): boolean {
   if (!id) return false
   if (id === urlCompany()) return true
   if (unsaved.size && !window.confirm('还有没保存的内容，确定切换公司吗？')) return false
-  rememberCompany(userId, id)
+  // 只记成员公司：下次打开农事页面时要能用
+  if (list.state !== 'ready' || list.companies.some(company => company.organization_id === id)) rememberCompany(userId, id)
   writeCompany(id, COMPANY_SCOPED_KEYS)
   return true
 }
@@ -115,19 +116,23 @@ export function switchCompany(id: string, userId?: string): boolean {
 /**
  * 外壳用：定下当前公司并写回地址栏。
  * hold：这个页面现在不自动选（平台页面、等页面自己报出公司、管理数据还没读到）。
- * stationCompany：地址栏只有基地时，那个基地所属的公司。
- * pending：公司还没定下来，先不显示按公司取数的内容；listed：读到了公司列表。
+ * stationCompany：地址栏只有基地、没有公司时，那个基地所属的公司。
+ * stationCompanies：按基地取数的页面传入有基地可看的公司；不是成员的也能选，但不记成“上次用的”。
+ * pending：公司还没定下来（含公司列表还在读），先不显示按公司取数的内容；options：顶栏可选的公司，读不到时为空。
  */
-export function useCompanyChoice({ hold, stationCompany, userId }: { hold: boolean; stationCompany?: string; userId?: string }): { companyId: string; pending: boolean; listed: boolean } {
+export function useCompanyChoice({ hold, stationCompany, stationCompanies, userId }: { hold: boolean; stationCompany?: string; stationCompanies?: readonly MyCompany[]; userId?: string }): { companyId: string; pending: boolean; options: readonly MyCompany[] } {
   const { state, companies } = useMyCompanies()
   const url = useSelectedCompanyId()
-  const listed = companies.length > 0
-  const mine = (id?: string) => Boolean(id) && (!listed || companies.some(company => company.organization_id === id))
-  const companyId = mine(url) ? url : mine(stationCompany) ? stationCompany! : hold || !listed ? '' : pickCompany(companies, '', rememberedCompany(userId))
+  const options = useMemo(() => state !== 'ready' ? [] : [...companies, ...(stationCompanies ?? []).filter(extra => !companies.some(company => company.organization_id === extra.organization_id))], [state, companies, stationCompanies])
+  const listed = options.length > 0
+  const mine = (id?: string) => Boolean(id) && (!listed || options.some(company => company.organization_id === id))
+  const companyId = mine(url) ? url : !url && mine(stationCompany) ? stationCompany! : hold || !listed ? '' : pickCompany(options, '', rememberedCompany(userId))
   const write = listed && !hold && Boolean(companyId) && companyId !== url
-  useLayoutEffect(() => { if (write) writeCompany(companyId) }, [write, companyId])
-  useEffect(() => { if (listed && companyId) rememberCompany(userId, companyId) }, [listed, companyId, userId])
-  return { companyId, listed, pending: !hold && (write || (!companyId && state === 'loading')) }
+  // 换掉不能用的公司时，属于它的参数一并去掉
+  useLayoutEffect(() => { if (write) writeCompany(companyId, url ? COMPANY_SCOPED_KEYS : []) }, [write, companyId, url])
+  const member = companies.some(company => company.organization_id === companyId)
+  useEffect(() => { if (member) rememberCompany(userId, companyId) }, [member, companyId, userId])
+  return { companyId, options, pending: !hold && (write || state === 'loading') }
 }
 
 /** 当前公司编号；没有包在 CompanyScope 里时为空字符串。 */
