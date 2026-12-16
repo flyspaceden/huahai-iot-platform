@@ -40,7 +40,7 @@ it.each(['immediate', 'delayed', 'reload_failure', 'unknown_receipt'] as const)(
   }))
   render(<FarmWorkspace />)
   openCompany(company)
-  fireEvent.click(await screen.findByRole('button', { name: '基地与生产单元' }))
+  fireEvent.click(await screen.findByRole('button', { name: '高级：分组与采样位置' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '新增塘' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: '新增塘' }))
   for (const [label, value] of [['塘号', '004'], ['塘名称', '新建四号塘'], ['塘面积', '12'], ['塘面积单位', '亩'], ['塘所属管理组', group.group_id]]) fireEvent.change(screen.getByLabelText(label), { target: { value } })

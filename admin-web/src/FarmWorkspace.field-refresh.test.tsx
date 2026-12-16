@@ -32,7 +32,7 @@ it('新建地块后刷新 bootstrap.units：下方单元列表出现新地块，
   }))
   render(<FarmWorkspace />)
   openCompany(company)
-  fireEvent.click(await screen.findByRole('button', { name: '基地与生产单元' }))
+  fireEvent.click(await screen.findByRole('button', { name: '高级：分组与采样位置' }))
   const panel = await screen.findByRole('region', { name: '地块' })
   fireEvent.click(within(panel).getByRole('button', { name: '新建地块' }))
   fireEvent.change(within(panel).getByLabelText('地块名称'), { target: { value: '荔枝一区' } })

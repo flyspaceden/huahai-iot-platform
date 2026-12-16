@@ -33,7 +33,7 @@ it('应用回执含preview_id也退出预览，等待重新读取目录后使用
   }))
   render(<FarmWorkspace />)
   openCompany(company)
-  fireEvent.click(await screen.findByRole('button', { name: '基地与生产单元' }))
+  fireEvent.click(await screen.findByRole('button', { name: '高级：分组与采样位置' }))
   fireEvent.click(screen.getByRole('button', { name: '预览批量新增管理组' }))
   const draft = within(screen.getByRole('dialog', { name: '预览批量新增管理组' }))
   fireEvent.change(draft.getByLabelText('所属基地'), { target: { value: station.station_id } })
