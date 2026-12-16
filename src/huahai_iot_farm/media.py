@@ -160,6 +160,10 @@ upload_state='VERIFIED'""",
         from .kb_recognition_service import authorize_asset as authorize_kb_asset
 
         return authorize_kb_asset(tx, row)
+    if row.get("upload_purpose") in {"CAMERA_PHOTO", "CAMERA_THUMB", "SAMPLE_TREE_PHOTO"}:
+        from .camera_section import authorize_asset as authorize_camera
+
+        return authorize_camera(tx, row)
     photo_state = tx.one(
         """SELECT r.operation FROM farm.photo_records p JOIN farm.business_records b USING(record_id)
 JOIN farm.record_revisions r ON r.revision_id=b.current_revision_id WHERE

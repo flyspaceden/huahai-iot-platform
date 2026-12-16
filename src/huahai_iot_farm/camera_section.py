@@ -1,0 +1,244 @@
+"""果园摄像头读取：一块地的摄像头分区、一个视角的历史照片；轮次状态和掉线在读取时算，不写库。
+
+照片只按照片行自己的 unit_id 给：视角改对着别的地块后，旧地块的照片不跟过去。"""
+
+from datetime import UTC, datetime, timedelta, timezone
+from uuid import UUID
+
+from . import pond_map_service as maps
+from .repository import fail
+
+BEIJING = timezone(timedelta(hours=8))
+DUE = timedelta(hours=3)
+
+
+def current_time() -> datetime:
+    return datetime.now(UTC)
+
+
+def round_state(expected: int, received: int, scheduled_at: datetime, now: datetime) -> str:
+    if received >= expected:
+        return "COMPLETE"
+    if now - scheduled_at < DUE:
+        return "WAITING"
+    return "PARTIAL" if received else "NOT_RECEIVED"
+
+
+def camera_offline(rounds: list[dict], camera_id: UUID, now: datetime) -> bool:
+    """应到里有这台相机、且已过 3 小时的轮次里，最近 2 个都没有它的照片；不足 2 个不算掉线（刚登记的相机）。
+    rounds 每项：scheduled_at、expected_cameras、photo_cameras（相机编号的集合）。"""
+    camera = str(camera_id)
+    due = [r for r in rounds if camera in r["expected_cameras"] and now - r["scheduled_at"] >= DUE]
+    due = sorted(due, key=lambda r: r["scheduled_at"])[-2:]
+    return len(due) == 2 and all(camera not in r["photo_cameras"] for r in due)
+
+
+def _field(tx, unit_id):
+    maps.member(tx)
+    tx.require("structure.unit.read")
+    unit = tx.resource("unit", unit_id)
+    if unit["unit_type"] != "FIELD":
+        fail("VALIDATION_FAILED", "只有地块才有摄像头", 422)
+    return unit
+
+
+def _rounds(tx, gateways, now):
+    """每台盒子最近的轮次，按时间升序。一天最多 24 个整点，24 行既够今天全部，也够判断掉线。"""
+    rounds = tx.all(
+        """SELECT r.* FROM unnest(%s::uuid[]) g(gateway_id) CROSS JOIN LATERAL (
+            SELECT round_id,gateway_id,scheduled_at,ai_round,expected_views FROM farm.camera_rounds
+            WHERE organization_id=%s AND gateway_id=g.gateway_id AND scheduled_at<=%s
+            ORDER BY scheduled_at DESC LIMIT 24) r ORDER BY r.scheduled_at""",
+        (gateways, tx.org, now),
+    )
+    ids = [r["round_id"] for r in rounds]
+    # 按相机和预置位对，不按视角版本对：轮次记的是整点那一刻的版本，照片记的是拍摄那一刻的版本
+    photos = tx.all(
+        """SELECT DISTINCT p.round_id,p.camera_id,v.preset_no FROM farm.camera_photos p
+        JOIN farm.camera_views v ON v.view_id=p.view_id WHERE p.organization_id=%s AND p.round_id=ANY(%s)""",
+        (tx.org, ids),
+    )
+    failures = tx.all(
+        """SELECT round_id,camera_id,preset_no,reason FROM farm.camera_round_failures
+        WHERE organization_id=%s AND round_id=ANY(%s) ORDER BY reported_at,failure_id""",
+        (tx.org, ids),
+    )
+    got = {(p["round_id"], str(p["camera_id"]), p["preset_no"]) for p in photos}
+    # 盒子可以只报“整台相机”或“整台盒子”没拍到；同一视角报过几次取最后一次
+    reasons = {
+        (f["round_id"], str(f["camera_id"]) if f["camera_id"] else None, f["preset_no"]): f["reason"]
+        for f in failures
+    }
+    for r in rounds:
+        rid = r["round_id"]
+        views = [(v["camera_id"], v["preset_no"]) for v in r["expected_views"]]
+        r["expected"] = len(views)
+        r["missing"] = [
+            (camera, preset, reasons.get((rid, camera, preset)) or reasons.get((rid, camera, None))
+             or reasons.get((rid, None, None)))
+            for camera, preset in views if (rid, camera, preset) not in got
+        ]
+        r["expected_cameras"] = {camera for camera, _ in views}
+        r["photo_cameras"] = {camera for round_id, camera, _ in got if round_id == rid}
+    return rounds
+
+
+def _round_today(r, numbers, now):
+    received = r["expected"] - len(r["missing"])
+    return {
+        "scheduled_at": r["scheduled_at"].astimezone(BEIJING),
+        "ai_round": r["ai_round"],
+        "expected": r["expected"],
+        "received": received,
+        "state": round_state(r["expected"], received, r["scheduled_at"], now),
+        "missing": [
+            {"camera_no": numbers.get(camera), "preset_no": preset, "reason": reason}
+            for camera, preset, reason in r["missing"]
+        ],
+    }
+
+
+def _views(tx, unit_id, cameras, numbers):
+    """现行版本对着这块地的视角，各带这块地的最新一张照片。"""
+    rows = tx.all(
+        """SELECT v.view_id,v.camera_id,v.preset_no,v.purpose,v.sample_tree_id,v.name,v.active,
+            p.photo_id,p.captured_at,p.asset_id,p.thumb_asset_id
+        FROM (SELECT DISTINCT ON (camera_id,preset_no) * FROM farm.camera_views
+            WHERE organization_id=%s AND camera_id=ANY(%s)
+            ORDER BY camera_id,preset_no,created_at DESC,view_id DESC) v
+        LEFT JOIN LATERAL (
+            SELECT p.photo_id,p.captured_at,p.asset_id,p.thumb_asset_id FROM farm.camera_photos p
+            JOIN farm.camera_views w ON w.view_id=p.view_id
+            WHERE p.organization_id=v.organization_id AND p.camera_id=v.camera_id AND p.unit_id=v.unit_id
+            AND w.preset_no IS NOT DISTINCT FROM v.preset_no
+            ORDER BY p.captured_at DESC,p.photo_id DESC LIMIT 1) p ON true
+        WHERE v.unit_id=%s""",
+        (tx.org, [c["camera_id"] for c in cameras], unit_id),
+    )
+    latest = ("photo_id", "captured_at", "asset_id", "thumb_asset_id")
+    rows.sort(key=lambda v: (numbers[str(v["camera_id"])], v["preset_no"] or 0, str(v["camera_id"])))
+    return [
+        {
+            "view_id": v["view_id"],
+            "camera_id": v["camera_id"],
+            "camera_no": numbers[str(v["camera_id"])],
+            **{key: v[key] for key in ("preset_no", "purpose", "sample_tree_id", "name", "active")},
+            "latest": {key: v[key] for key in latest} if v["photo_id"] else None,
+        }
+        for v in rows
+    ]
+
+
+def section(tx, unit_id: UUID, *, now: datetime) -> dict:
+    unit = _field(tx, unit_id)
+    station = unit["station_id"]
+    boxes = tx.all(
+        "SELECT gateway_id,coalesce(nullif(display_name,''),gateway_code) AS name,auth_status "
+        "FROM farm.camera_station_gateways(%s)",
+        (station,),
+    )
+    gateways = [box["gateway_id"] for box in boxes]
+    schedules = {
+        row.pop("gateway_id"): row
+        for row in tx.all(
+            """SELECT gateway_id,capture_hours,ai_hours,to_char(night_start,'HH24:MI') AS night_start,
+            to_char(night_end,'HH24:MI') AS night_end,version FROM farm.camera_schedules
+            WHERE organization_id=%s AND gateway_id=ANY(%s)""",
+            (tx.org, gateways),
+        )
+    }
+    cameras = tx.all(
+        """SELECT c.gateway_id,c.camera_id,c.slot_no,c.kind,c.model,host(c.lan_address) AS lan_address,
+            c.status,c.version,(SELECT max(p.captured_at) FROM farm.camera_photos p
+            WHERE p.organization_id=c.organization_id AND p.camera_id=c.camera_id) AS last_photo_at
+        FROM farm.cameras c WHERE c.organization_id=%s AND c.station_id=%s
+        ORDER BY c.slot_no,c.created_at,c.camera_id""",
+        (tx.org, station),
+    )
+    numbers = {str(c["camera_id"]): c["slot_no"] for c in cameras}
+    rounds = _rounds(tx, gateways, now)
+    today = now.astimezone(BEIJING).date()
+    for box in boxes:
+        own = [r for r in rounds if r["gateway_id"] == box["gateway_id"]]
+        box["schedule"] = schedules.get(box["gateway_id"])
+        box["cameras"] = [
+            {key: value for key, value in c.items() if key != "gateway_id"}
+            | {"offline": c["status"] == "ACTIVE" and camera_offline(own, c["camera_id"], now)}
+            for c in cameras if c["gateway_id"] == box["gateway_id"]
+        ]
+        box["rounds_today"] = [
+            _round_today(r, numbers, now) for r in own
+            if r["expected"] and r["scheduled_at"].astimezone(BEIJING).date() == today
+        ]
+    return {
+        "unit": {"unit_id": unit["unit_id"], "name": unit["name"], "station_id": station},
+        "can_edit": "structure.unit.update" in tx.permissions() and maps.can_write(tx, station),
+        "boxes": boxes,
+        "views": _views(tx, unit_id, cameras, numbers),
+        "sample_trees": tx.all(
+            "SELECT tree_id,code,name,note,location_asset_id,status,version FROM farm.sample_trees "
+            "WHERE organization_id=%s AND unit_id=%s ORDER BY code",
+            (tx.org, unit_id),
+        ),
+    }
+
+
+def _cursor(value):
+    """游标 = 上一页最后一张的“拍摄时间|照片编号”；只有时间的话，同一时刻的几张会漏。"""
+    try:
+        captured_at, photo_id = value.split("|")
+        captured_at = datetime.fromisoformat(captured_at)
+        if captured_at.tzinfo is None:
+            raise ValueError
+        return captured_at, UUID(photo_id)
+    except ValueError:
+        fail("VALIDATION_FAILED", "翻页位置无效，请重新读取", 422)
+
+
+def photos(
+    tx, unit_id: UUID, camera_id: UUID, preset_no: int | None, *, before: str | None, limit: int
+) -> dict:
+    """一个视角在这块地的历史照片，新的在前；before 原样传回上一页的 next_before。"""
+    _field(tx, unit_id)
+    captured_at, photo_id = _cursor(before) if before else (None, None)
+    rows = tx.all(
+        """SELECT p.photo_id,p.captured_at,p.received_at,p.kind,p.asset_id,p.thumb_asset_id,p.width,p.height
+        FROM farm.camera_photos p JOIN farm.camera_views v ON v.view_id=p.view_id
+        WHERE p.organization_id=%s AND p.unit_id=%s AND p.camera_id=%s
+        AND v.preset_no IS NOT DISTINCT FROM %s::smallint
+        AND (%s::timestamptz IS NULL OR (p.captured_at,p.photo_id)<(%s::timestamptz,%s::uuid))
+        ORDER BY p.captured_at DESC,p.photo_id DESC LIMIT %s""",
+        (tx.org, unit_id, camera_id, preset_no, captured_at, captured_at, photo_id, limit + 1),
+    )
+    items, last = rows[:limit], rows[limit - 1] if len(rows) > limit else None
+    return {
+        "items": items,
+        "next_before": f"{last['captured_at'].isoformat()}|{last['photo_id']}" if last else None,
+    }
+
+
+def authorize_asset(tx, asset):
+    """media._asset_access 的摄像头分支：照片和缩略图按照片行的地块；样本树照片按样本树的地块，
+    还没挂到树上的只有上传者能看。看不到一律 404。"""
+    if asset["upload_purpose"] == "SAMPLE_TREE_PHOTO":
+        rows = tx.all(
+            "SELECT DISTINCT unit_id FROM farm.sample_trees WHERE organization_id=%s AND location_asset_id=%s",
+            (tx.org, asset["asset_id"]),
+        )
+        if not rows and str(asset["uploaded_by"]) == str(tx.actor):
+            tx.membership()
+            return asset
+    else:
+        rows = tx.all(
+            "SELECT unit_id FROM farm.camera_photos WHERE organization_id=%s "
+            "AND (asset_id=%s OR thumb_asset_id=%s)",
+            (tx.org, asset["asset_id"], asset["asset_id"]),
+        )
+    scope, params = tx.scope_sql("unit", "u")
+    if not tx.one(
+        f"SELECT 1 AS found FROM farm.production_units u WHERE u.organization_id=%s "
+        f"AND u.unit_id=ANY(%s) AND ({scope}) LIMIT 1",
+        (tx.org, [row["unit_id"] for row in rows], *params),
+    ):
+        fail()
+    return asset

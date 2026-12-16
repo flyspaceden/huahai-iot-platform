@@ -12,7 +12,9 @@ from people_scene import command, data, error, new_phone, owner
 from people_scene import scene as base_scene  # noqa: F401
 from test_alert_nginx_routes import api_routes, nginx_line
 
-WRITE_ROUTES = (
+CAMERA_ROUTES = (
+    ("GET", "cameras"),
+    ("GET", "camera-photos"),
     ("POST", "cameras"),
     ("PUT", "cameras/{camera_id}"),
     ("POST", "camera-views"),
@@ -163,11 +165,11 @@ def test_permissions_and_scope(s):
     assert m.put(s.url(f"cameras/{cam['camera_id']}"), json=change).status_code == 404
 
 
-def test_write_routes_are_in_the_farm_route_map_example():
+def test_camera_routes_are_in_the_farm_route_map_example():
     example = Path(__file__).resolve().parents[2] / "deploy/farm/nginx-farm-route-map.conf.example"
     first_map = example.read_text().split("$huahai_farm_route_allowed {", 1)[1].split("\n}", 1)[0]
     routes = api_routes()
-    for method, tail in WRITE_ROUTES:
+    for method, tail in CAMERA_ROUTES:
         path = "/organizations/{organization_id}/units/{unit_id}/" + tail
         assert (method, path) in routes and nginx_line(method, path) in first_map, (method, path)
 

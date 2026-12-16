@@ -187,6 +187,27 @@ def protected_file(environment_name: str, *, maximum_bytes: int = 65_536) -> byt
 
 
 
+def camera_storage_root():
+    """摄像头照片目录（收图服务写、这里只读），可以不设；属主是收图账号，所以不要求归本进程所有。"""
+    raw = os.getenv("HUAI_FARM_CAMERA_STORAGE_ROOT", "")
+    if not raw:
+        return None
+    root = Path(raw)
+    if not root.is_absolute():
+        raise RuntimeError("HUAI_FARM_CAMERA_STORAGE_ROOT must be an absolute directory")
+    try:
+        metadata = root.lstat()
+        valid = (stat.S_ISDIR(metadata.st_mode) and not stat.S_IMODE(metadata.st_mode) & 0o007
+                 and root.resolve() == root and os.access(root, os.R_OK | os.X_OK))
+    except OSError:
+        valid = False
+    if not valid:
+        raise RuntimeError(
+            "HUAI_FARM_CAMERA_STORAGE_ROOT must be a readable, non-symlink directory closed to other users"
+        )
+    return root
+
+
 def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_environment=True, task=None):
     """显式启用同库农事；业务连接与后台会话RPC连接保持独立。"""
     enabled = os.getenv("HUAI_FARM_ENABLED", "false")
@@ -528,7 +549,7 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             require_contract(connection)
     return FarmService(
         PostgresFarmRepository(connect, metric_catalog_loader=load_farm_metric_catalog),
-        private_storage_root=storage, iot_reader=FarmIotReader(connect),
+        private_storage_root=storage, camera_storage_root=camera_storage_root(), iot_reader=FarmIotReader(connect),
         load_alert_provider_from_environment=False,
         # 预警的服务号/短信通道只在 API 与通知任务里启用；其他任务不读这些私密文件。
         load_alert_channels_from_environment=task in {None, "notifications"},

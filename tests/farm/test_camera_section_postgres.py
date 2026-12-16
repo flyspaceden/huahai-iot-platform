@@ -1,0 +1,184 @@
+"""果园摄像头第 1 期 Task 6：摄像头分区读取、历史照片和看图权限（真 HTTP + 运行账号）。
+前提：本机专用测试库已执行迁移 120、121。照片、轮次用属主账号直接插（产品里只有收图函数能写）。"""
+
+from datetime import datetime, time
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from field_scene import make_field
+from people_scene import PREFIX, command, data, error, new_phone, owner
+from people_scene import scene as base_scene  # noqa: F401
+from psycopg.types.json import Jsonb
+from test_camera_registry_postgres import camera, make_box
+
+from huahai_iot_farm import camera_section
+from huahai_iot_farm.camera_section import BEIJING
+
+NOON = datetime.combine(datetime.now(BEIJING).date(), time(12, 30), BEIJING)
+
+
+def at(hour, second=0):
+    return NOON.replace(hour=hour, minute=0, second=second)
+
+
+def insert(table, key, **values):
+    with owner() as c:
+        return str(c.execute(
+            f"INSERT INTO farm.{table}({','.join(values)}) VALUES({','.join(['%s'] * len(values))}) "
+            f"RETURNING {key}", list(values.values()),
+        ).fetchone()[key])
+
+
+@pytest.fixture
+def s(base_scene, tmp_path, monkeypatch):  # noqa: F811
+    b = base_scene
+    b.person("东平场长", "MANAGER", phone=new_phone(), scopes=[("station", b.ids.east)])
+    monkeypatch.setattr(camera_section, "current_time", lambda: NOON)
+    b.app.state.farm_service.camera_storage_root = tmp_path / "camera"
+    (tmp_path / "camera").mkdir()
+    field, box, manager = make_field(b, name="龙眼园"), make_box(b.ids.east), b.client("东平场长")
+
+    def url(path, unit=field):
+        return b.path(f"/units/{unit}/{path}")
+
+    def add(slot, kind="BULLET"):
+        return data(manager.post(url("cameras"), json=camera(box, slot_no=slot, kind=kind)))["camera_id"]
+
+    def view(camera_id, name, preset=None, unit=field, **extra):
+        return data(manager.post(url("camera-views", unit), json=command(**{
+            "camera_id": camera_id, "preset_no": preset, "purpose": "PANORAMA", "name": name, **extra})))
+
+    def rounds(scheduled_at, views):
+        return insert("camera_rounds", "round_id", organization_id=b.ids.org, gateway_id=box,
+                      scheduled_at=scheduled_at, ai_round=scheduled_at.hour in (11, 15),
+                      expected_views=Jsonb([{"camera_id": v["camera_id"], "preset_no": v["preset_no"],
+                                             "view_id": v["view_id"], "unit_id": field} for v in views]))
+
+    def photo(view_row, captured_at, round_id=None, unit=field):
+        """一张照片和缩略图（资产行、照片行、文件），返回 {photo_id, asset_id, thumb_asset_id}。"""
+        assets = [insert("media_assets", "asset_id", organization_id=b.ids.org,
+                         uploaded_by=b.ids.people["东平场长"], client_asset_id=uuid4(),
+                         content_type="image/jpeg", byte_size=10, upload_state="VERIFIED",
+                         upload_purpose=purpose) for purpose in ("CAMERA_PHOTO", "CAMERA_THUMB")]
+        for asset in assets:
+            (tmp_path / "camera" / asset).write_bytes(b"\xff\xd8\xff" + asset.encode())
+        photo_id = insert("camera_photos", "photo_id", organization_id=b.ids.org, gateway_id=box,
+                          camera_id=view_row["camera_id"], view_id=view_row["view_id"], unit_id=unit,
+                          round_id=round_id, kind="DAY_ROUND" if round_id else "INTRUSION",
+                          captured_at=captured_at, asset_id=assets[0], thumb_asset_id=assets[1],
+                          sha256="a" * 64, width=640, height=360)
+        return {"photo_id": photo_id, "asset_id": assets[0], "thumb_asset_id": assets[1]}
+
+    return SimpleNamespace(s=b, ids=b.ids, url=url, field=field, box=box, manager=manager, add=add,
+                           view=view, rounds=rounds, photo=photo)
+
+
+def test_section_shows_views_rounds_and_offline(s):
+    one, two, fresh, ptz = s.add(1), s.add(2), s.add(3), s.add(4, "PTZ")
+    old = s.view(one, "旧名")
+    a, b, c = s.view(one, "北全景"), s.view(two, "南全景"), s.view(ptz, "球机三号位", 3)
+    seven = s.rounds(at(7), [old, b, c])  # 建轮次之后改过名，照片仍算收到
+    s.rounds(at(9), [a, b, c])
+    s.rounds(at(11), [a, b, c])
+    s.rounds(at(8), [])  # 应到为 0 的轮次不显示
+    s.photo(a, at(7, 20), seven)
+    s.photo(a, at(7, 30), seven)  # 同一视角两张只算一张
+    s.photo(c, at(7, 50), seven)
+    newest = s.photo(a, at(8))
+    insert("camera_round_failures", "failure_id", organization_id=s.ids.org, round_id=seven, camera_id=two,
+           reason="TIMEOUT")
+
+    got = data(s.manager.get(s.url("cameras")))
+    assert got["unit"] == {"unit_id": s.field, "name": "龙眼园", "station_id": s.ids.east}
+    assert got["can_edit"] is True and got["sample_trees"] == []
+    (box,) = got["boxes"]
+    assert (box["gateway_id"], box["name"], box["auth_status"]) == (s.box, "中间杆盒子", "ACTIVE")
+    assert box["schedule"] is None
+    # 三号相机刚登记，轮次里没有它，不算掉线
+    assert {x["camera_id"]: x["offline"] for x in box["cameras"]} == {
+        one: False, two: True, fresh: False, ptz: False}
+    assert datetime.fromisoformat(box["cameras"][0]["last_photo_at"]) == at(8)
+    miss = {"camera_no": 2, "preset_no": None, "reason": "TIMEOUT"}
+    first, second, third = box["rounds_today"]
+    assert first == {"scheduled_at": at(7).isoformat(), "ai_round": False, "expected": 3, "received": 2,
+                     "state": "PARTIAL", "missing": [miss]}
+    assert (second["state"], second["received"], len(second["missing"])) == ("NOT_RECEIVED", 0, 3)
+    assert (third["state"], third["ai_round"]) == ("WAITING", True)
+    views = {v["name"]: v for v in got["views"]}
+    assert set(views) == {"北全景", "南全景", "球机三号位"}
+    latest = views["北全景"]["latest"]
+    assert datetime.fromisoformat(latest.pop("captured_at")) == at(8) and latest == newest
+    assert views["南全景"]["latest"] is None
+    assert (views["球机三号位"]["camera_no"], views["球机三号位"]["preset_no"]) == (4, 3)
+
+
+def test_history_pages_without_gaps_and_stays_with_its_field(s):
+    ptz = s.add(4, "PTZ")
+    view = s.view(ptz, "三号位", 3)
+    # 同一时刻 3 张，一页 2 张；别的预置位不混进来
+    expected = {s.photo(view, at(3))["photo_id"] for _ in range(3)} | {s.photo(view, at(2))["photo_id"]}
+    s.photo(s.view(ptz, "四号位", 4), at(3))
+    query, seen = {"camera_id": ptz, "preset_no": 3, "limit": 2}, []
+    while True:
+        page = data(s.manager.get(s.url("camera-photos"), params=query))
+        seen += [item["photo_id"] for item in page["items"]]
+        if not page["next_before"]:
+            break
+        query["before"] = page["next_before"]
+    assert len(seen) == 4 and set(seen) == expected
+    bad = s.manager.get(s.url("camera-photos"), params={**query, "before": "x"})
+    assert error(bad, 422) == "VALIDATION_FAILED"
+    # 视角改对着乙地：甲地的旧照片不给乙地看
+    other = make_field(s.s, name="乙地")
+    s.view(ptz, "三号位", 3, unit=other)
+    (moved,) = data(s.manager.get(s.url("cameras", other)))["views"]
+    assert moved["latest"] is None
+    assert data(s.manager.get(s.url("camera-photos", other), params={"camera_id": ptz, "preset_no": 3})) == {
+        "items": [], "next_before": None}
+
+
+def test_photo_download_only_for_people_who_can_see_the_unit(s):
+    b = s.s
+    photo = s.photo(s.view(s.add(1), "全景"), at(8))
+    b.person("只管塘的人", "MANAGER", phone=new_phone(), scopes=[("unit", s.ids.units["east"][0])])
+    outsider = b.client("只管塘的人")
+    tree = insert("media_assets", "asset_id", organization_id=s.ids.org, content_type="image/jpeg",
+                  uploaded_by=s.ids.people["只管塘的人"], client_asset_id=uuid4(), byte_size=10,
+                  upload_state="VERIFIED", upload_purpose="SAMPLE_TREE_PHOTO")
+
+    def access(client, asset):
+        return client.post(b.path(f"/media/{asset}/access-url"), json={"purpose": "VIEW"})
+
+    for asset in (photo["asset_id"], photo["thumb_asset_id"]):
+        grant = data(access(s.manager, asset))
+        assert s.manager.get(grant["url"], headers=grant["headers"]).content == (
+            b"\xff\xd8\xff" + asset.encode())
+        assert error(access(outsider, asset), 404) == "RESOURCE_NOT_FOUND"
+    assert outsider.get(s.url("cameras")).status_code == 404
+    assert outsider.get(s.url("camera-photos"), params={"camera_id": str(uuid4())}).status_code == 404
+
+    # 样本树照片：没挂到树上只有上传者能看；挂上后按树所在地块
+    assert access(outsider, tree).status_code == 200 and access(s.manager, tree).status_code == 404
+    data(s.manager.post(s.url("sample-trees"), json=command(
+        code="S01", name="一号树", location_asset_id=tree)))
+    assert access(outsider, tree).status_code == 404 and access(s.manager, tree).status_code == 200
+
+    # 没配照片目录：明确报错，不是 500
+    b.app.state.farm_service.camera_storage_root = None
+    grant = data(access(s.manager, photo["asset_id"]))
+    refused = s.manager.get(grant["url"], headers=grant["headers"])
+    assert error(refused, 503) == "CAMERA_STORAGE_UNAVAILABLE"
+
+    # 别家公司的人：从自己公司、从这家公司都拿不到
+    org = uuid4()
+    with owner() as c:
+        c.execute("INSERT INTO iot.organizations(organization_id,name) VALUES(%s,'示例果园二')", (org,))
+        c.execute("UPDATE iot.organizations SET status='ACTIVE' WHERE organization_id=%s", (org,))
+    mine, s.ids.org = s.ids.org, org
+    b.person("别家负责人", "COMPANY_ADMIN", phone=new_phone(), scope_mode="ALL_COMPANY", owner_of=True)
+    stranger = b.client("别家负责人")
+    s.ids.org = mine
+    foreign = f"{PREFIX}/organizations/{org}/media/{photo['asset_id']}/access-url"
+    assert error(stranger.post(foreign, json={"purpose": "VIEW"}), 404) == "RESOURCE_NOT_FOUND"
+    assert access(stranger, photo["asset_id"]).status_code in (403, 404)
