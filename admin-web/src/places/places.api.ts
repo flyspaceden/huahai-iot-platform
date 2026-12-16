@@ -67,7 +67,10 @@ const unitPath = (unitId: string) => '/units/' + encodeURIComponent(unitId)
 export const placesApi = {
   bases: (client: FarmClient, org: string) => client.request<BaseListing>(client.organizationPath(org, '/bases')),
   base: (client: FarmClient, org: string, stationId: string) => client.request<BaseDetail>(client.organizationPath(org, '/bases/' + encodeURIComponent(stationId))),
-  createBase: (payload: Record<string, unknown>, key: string) => saved(adminApi.mutate<SavedBase>('/stations', 'POST', payload, { idempotencyKey: key })),
+  // 服务端的原话到不了这里，按原因码换成建基地专用的说法
+  createBase: (payload: Record<string, unknown>, key: string) => saved(adminApi.mutate<SavedBase>('/stations', 'POST', payload, { idempotencyKey: key })).catch(reason => {
+    throw reasonOf(reason) === 'SCOPE_FORBIDDEN' ? Object.assign(new Error('你只管部分基地，不能新建基地。'), { reasonCode: 'SCOPE_FORBIDDEN', status: 403 }) : reason
+  }),
   patchBase: (code: string, version: number, payload: Record<string, unknown>, key: string) =>
     saved(adminApi.mutate<SavedBase>(stationPath(code), 'PATCH', { ...payload, version }, { version, idempotencyKey: key })),
   setBaseStatus: (code: string, version: number, target: 'ACTIVE' | 'INACTIVE', key: string) =>

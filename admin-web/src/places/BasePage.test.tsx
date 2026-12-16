@@ -416,6 +416,14 @@ it('停用塘碰到版本冲突：请再试一次，在养提醒跟着最新情�
   expect(confirm).toHaveTextContent('这口塘还在养')
 })
 
+it('改基地被说不在范围内：不说不能新建基地', async () => {
+  adminApi.mutate.mockRejectedValueOnce(failure('SCOPE_FORBIDDEN', 403, 'SCOPE_FORBIDDEN'))
+  base.status = 'INACTIVE'
+  await open()
+  click('恢复')
+  expect(await screen.findByText('当前账号没有此项权限，请联系公司负责人。')).toBeInTheDocument()
+})
+
 it('恢复塘、启用基地碰到版本冲突也说“请再试一次”', async () => {
   base.units = [unit(1, { status: 'INACTIVE' })]
   const patch = 'PATCH /units/u1'

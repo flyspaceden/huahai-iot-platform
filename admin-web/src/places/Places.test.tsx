@@ -239,6 +239,25 @@ it('数据库连着两次拒绝同一次提交：说没有保存成功，放开�
   expect(keys[4]).not.toBe(keys[0])
 })
 
+it('新建基地被说不在范围内：告诉他只管部分基地', async () => {
+  adminApi.mutate.mockRejectedValueOnce(Object.assign(new Error('SCOPE_FORBIDDEN'), { reasonCode: 'SCOPE_FORBIDDEN', status: 403 }))
+  open()
+  const save = await fillNewBase()
+  fireEvent.click(save)
+  expect(await screen.findByText('你只管部分基地，不能新建基地。')).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: /基地名称/ })).toBeEnabled()
+})
+
+it('建好了但没启用：照样打开这个基地，能再试一次', async () => {
+  adminApi.mutate.mockResolvedValueOnce({ ...created, status: 'INACTIVE', version: 1 })
+  bases[orgA].push(base(9, '新基地', { status: 'INACTIVE', version: 1 }))
+  open()
+  fireEvent.click(await fillNewBase())
+  expect(await screen.findByRole('heading', { level: 1, name: '新基地' })).toBeInTheDocument()
+  expect(param('base_id')).toBe(created.station_id)
+  expect(screen.getByText('还没启用')).toBeInTheDocument()
+})
+
 it('别的页面带 station_id 过来：是这家公司的就打开，不是就显示列表', async () => {
   const view = open(`&station_id=${id(1)}`)
   expect(await screen.findByRole('heading', { level: 1, name: '东平基地' })).toBeInTheDocument()
