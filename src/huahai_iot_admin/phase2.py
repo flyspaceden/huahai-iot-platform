@@ -714,7 +714,7 @@ def install_phase2_routes(
         return resource_response(request, _organization_json(item), status_code=200, version=item.version)
 
     def activate_created_station(request: Request, principal: Any, item: StationRecord) -> StationRecord:
-        """接着启用刚建的基地；业务规则不让启用时，基地已经建好，原样返回。"""
+        """接着启用刚建的基地；业务规则不让启用或数据库拒绝时，基地已经建好，原样返回。"""
         try:
             return run_write(
                 request,
@@ -741,11 +741,6 @@ def install_phase2_routes(
                 target_hint=item.station_code,
             ).value
         except api_error as error:
-            if error.reason_code == "DATABASE_OPERATION_REJECTED":
-                # 基地已经存上了：换成“还没办完”，客户端才不会当成没保存而另建一个
-                raise api_error(
-                    409, "IDEMPOTENCY_REQUEST_IN_PROGRESS", "基地已经建好，还没启用完，请再点一次。"
-                ) from error
             if error.status_code >= 500 or error.reason_code in RETRYABLE_WRITE_REASONS:
                 raise
             return item
