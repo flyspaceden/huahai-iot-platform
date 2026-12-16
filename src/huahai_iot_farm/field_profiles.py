@@ -3,11 +3,8 @@
 只有 unit_type='FIELD' 的单元有档案；作物名一律从 farm.crops 连表取，改名后页面显示新名字。
 每次保存写一条 field_profile_events，前后值里同时记 crop_code 和当时的 crop_name，改名后历史仍可读。"""
 
-from decimal import Decimal
-from typing import Annotated, Literal
-
 from psycopg.types.json import Jsonb
-from pydantic import BeforeValidator, Field
+from pydantic import Field
 
 from . import models as m
 from . import pond_map_service as maps
@@ -16,23 +13,11 @@ from .repository import fail, serializable
 TEXTURES = {"SAND": "砂土", "LOAM": "壤土", "CLAY": "黏土"}
 
 
-def _no_float(value):
-    # 与其它数量字段一致：不接受浮点 JSON，按文本（如 "32.5"）提交
-    if isinstance(value, float):
-        raise ValueError("田间持水量请按文本提交")
-    return value
-
-
-CapacityPct = Annotated[
-    Decimal, BeforeValidator(_no_float), Field(gt=0, le=100, max_digits=5, decimal_places=2)
-]
-
-
 class FieldProfileSave(m.Command):
     expected_version: int = Field(strict=True, ge=0)
     crop_code: str = Field(min_length=1, max_length=40)
-    soil_texture: Literal["SAND", "LOAM", "CLAY"] | None = None
-    field_capacity_pct: CapacityPct | None = None
+    soil_texture: m.SoilTexture | None = None
+    field_capacity_pct: m.CapacityPct | None = None
 
 
 EMPTY = {"crop_code": None, "crop_name": None, "crop_status": None, "soil_texture": None,
@@ -91,6 +76,46 @@ def _snapshot(value):
     return {key: value[key] for key in ("crop_code", "crop_name", "soil_texture", "field_capacity_pct")}
 
 
+def apply_profile(tx, unit_id, *, expected_version, crop_code, soil_texture, field_capacity_pct) -> dict:
+    """写一版地块档案和修改记录。权限和范围由调用方先查，且须在调用方的命令里执行。"""
+    _field(tx, unit_id, True)
+    before = _current(tx, unit_id, True)
+    if before["version"] != expected_version:
+        fail("VERSION_CONFLICT", "地块档案已有新版本，请重新读取后核对", 409)
+    crop = tx.one("SELECT name,status FROM farm.crops WHERE crop_code=%s", (crop_code,))
+    if not crop:
+        fail("VALIDATION_FAILED", "没有这个作物", 422)
+    if crop["status"] != "ACTIVE" and crop_code != before["crop_code"]:
+        fail("VALIDATION_FAILED", "这个作物已停用", 422)
+    values = (crop_code, soil_texture, field_capacity_pct, tx.actor)
+    if before["version"] == 0:
+        tx.execute(
+            """INSERT INTO farm.field_profiles(organization_id,unit_id,crop_code,soil_texture,
+            field_capacity_pct,updated_by) VALUES(%s,%s,%s,%s,%s,%s)""",
+            (tx.org, unit_id, *values),
+        )
+    else:
+        tx.execute(
+            """UPDATE farm.field_profiles SET crop_code=%s,soil_texture=%s,field_capacity_pct=%s,
+            updated_by=%s,updated_at=clock_timestamp(),version=version+1
+            WHERE organization_id=%s AND unit_id=%s""",
+            (*values, tx.org, unit_id),
+        )
+    after = _current(tx, unit_id)
+    tx.insert(
+        "field_profile_events",
+        {
+            "organization_id": tx.org,
+            "unit_id": unit_id,
+            "version": after["version"],
+            "before_value": Jsonb(serializable(_snapshot(before))) if before["version"] else None,
+            "after_value": Jsonb(serializable(_snapshot(after))),
+            "actor": tx.actor,
+        },
+    )
+    return after
+
+
 def save(tx, unit_id, body: FieldProfileSave):
     maps.write_member(tx)
     tx.require("structure.unit.update")
@@ -99,42 +124,14 @@ def save(tx, unit_id, body: FieldProfileSave):
     maps.station(tx, unit["station_id"], write=True)
 
     def apply():
-        _field(tx, unit_id, True)
-        before = _current(tx, unit_id, True)
-        if before["version"] != body.expected_version:
-            fail("VERSION_CONFLICT", "地块档案已有新版本，请重新读取后核对", 409)
-        crop = tx.one("SELECT name,status FROM farm.crops WHERE crop_code=%s", (body.crop_code,))
-        if not crop:
-            fail("VALIDATION_FAILED", "没有这个作物", 422)
-        if crop["status"] != "ACTIVE" and body.crop_code != before["crop_code"]:
-            fail("VALIDATION_FAILED", "这个作物已停用", 422)
-        values = (body.crop_code, body.soil_texture, body.field_capacity_pct, tx.actor)
-        if before["version"] == 0:
-            tx.execute(
-                """INSERT INTO farm.field_profiles(organization_id,unit_id,crop_code,soil_texture,
-                field_capacity_pct,updated_by) VALUES(%s,%s,%s,%s,%s,%s)""",
-                (tx.org, unit_id, *values),
-            )
-        else:
-            tx.execute(
-                """UPDATE farm.field_profiles SET crop_code=%s,soil_texture=%s,field_capacity_pct=%s,
-                updated_by=%s,updated_at=clock_timestamp(),version=version+1
-                WHERE organization_id=%s AND unit_id=%s""",
-                (*values, tx.org, unit_id),
-            )
-        after = _current(tx, unit_id)
-        tx.insert(
-            "field_profile_events",
-            {
-                "organization_id": tx.org,
-                "unit_id": unit_id,
-                "version": after["version"],
-                "before_value": Jsonb(serializable(_snapshot(before))) if before["version"] else None,
-                "after_value": Jsonb(serializable(_snapshot(after))),
-                "actor": tx.actor,
-            },
+        return apply_profile(
+            tx,
+            unit_id,
+            expected_version=body.expected_version,
+            crop_code=body.crop_code,
+            soil_texture=body.soil_texture,
+            field_capacity_pct=body.field_capacity_pct,
         )
-        return after
 
     response = tx.command(f"field-profile:{unit_id}", body, apply)
     return {key: response[key] for key in ("unit_id", *EMPTY)}
