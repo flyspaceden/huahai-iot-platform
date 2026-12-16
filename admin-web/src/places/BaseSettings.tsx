@@ -1,11 +1,11 @@
 // 更多菜单里改基地的两件事：卫星监测范围、停用基地。后端按版本号把关，版本冲突时先重读再决定。
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useUnsavedGuard } from '../companySelection'
 import { Button, Dialog, Drawer } from '../design'
 import { monitoringRequest, validMonitoring, type RemoteMonitoring } from '../remoteMonitoring'
 import { regionReady } from '../stationLocation'
 import StationLocationPicker from '../StationLocationPicker'
-import { CHANGED_BY_OTHERS, placesApi, sameMonitoring, useCommand, type BaseDetail } from './places.api'
+import { placesApi, sameMonitoring, TRY_AGAIN, useCommand, type BaseDetail } from './places.api'
 
 type Props = { base: BaseDetail; reread: () => Promise<BaseDetail>; onSaved: () => void; onClose: () => void }
 
@@ -47,22 +47,28 @@ export function RangeDrawer({ base: opened, canConfirm, reread, onSaved, onClose
   </Drawer>
 }
 
-const HAS_BOXES = '这个基地名下还有盒子，暂时不能停用。'
+const HAS_BOXES = '这个基地名下还有盒子，暂时不能停用。', UNREAD = '最新情况没有读出来，请再点一次。'
 /** 已停用的塘和地块里的盒子也算；看不到设备（null）时由服务端决定。 */
 const hasBoxes = (base: BaseDetail) => base.units.some(unit => unit.boxes?.length)
 
 export function StopBaseDialog({ base, reread, onSaved, onClose }: Props) {
-  const [checking, setChecking] = useState(false), [problem, setProblem] = useState('')
-  const { run, busy, uncertain, error } = useCommand<object>()
+  const [opening, setOpening] = useState(true), [checking, setChecking] = useState(false), [problem, setProblem] = useState('')
+  const { run, busy, uncertain, error } = useCommand<object>(undefined, undefined, TRY_AGAIN)
+  // 打开时先重读：盒子可能刚被别人拆走或装上。重读的结果由页面从 base 传回来
+  useEffect(() => {
+    let live = true
+    void reread().catch(() => { if (live) setProblem(UNREAD) }).finally(() => { if (live) setOpening(false) })
+    return () => { live = false }
+  }, [reread])
   const locked = checking || busy || uncertain
   const stop = async () => {
-    if (checking || busy) return
+    if (opening || checking || busy) return
     let current = base
     if (!uncertain) {
       // 服务端不拦只登记、还没上线的盒子，所以先看最新的基地详情
       setChecking(true); setProblem('')
-      try { current = await reread() } catch { setProblem('最新情况没有读出来，请再点一次。'); return } finally { setChecking(false) }
-      if (hasBoxes(current)) return setProblem(HAS_BOXES)
+      try { current = await reread() } catch { setProblem(UNREAD); return } finally { setChecking(false) }
+      if (hasBoxes(current)) return
       if (current.status === 'INACTIVE') return onSaved()
     }
     const result = await run<object>(key => placesApi.setBaseStatus(current.station_code, current.version, 'INACTIVE', key), async () => {
@@ -72,10 +78,10 @@ export function StopBaseDialog({ base, reread, onSaved, onClose }: Props) {
     if (result) onSaved()
   }
   // 结果不明时要能重发，不能因为重读到盒子就收起按钮
-  const blocked = hasBoxes(base) && !busy && !uncertain
+  const blocked = !opening && !problem && hasBoxes(base) && !checking && !busy && !uncertain
   return <Dialog open role="alertdialog" title="停用基地" description={base.name} onClose={onClose} closeDisabled={locked}
-    footer={blocked ? <Button onClick={onClose}>知道了</Button> : <><Button disabled={locked} onClick={onClose}>取消</Button><Button variant="danger" loading={checking || busy} onClick={() => { void stop() }}>停用</Button></>}>
+    footer={blocked ? <Button onClick={onClose}>知道了</Button> : <><Button disabled={locked} onClick={onClose}>取消</Button><Button variant="danger" loading={opening || checking || busy} onClick={() => { void stop() }}>停用</Button></>}>
     <p>{blocked ? HAS_BOXES : '以前的数据都保留，随时可以恢复。'}</p>
-    {!blocked && (problem || error) && <p role="alert" className="places-error">{problem || (error === CHANGED_BY_OTHERS ? '别人刚改过这个基地，请核对后再停用。' : error)}</p>}
+    {!blocked && (problem || error) && <p role="alert" className="places-error">{problem || error}</p>}
   </Dialog>
 }

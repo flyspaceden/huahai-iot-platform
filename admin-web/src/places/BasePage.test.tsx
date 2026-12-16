@@ -216,7 +216,7 @@ it('停用：在养的塘先提醒；装着盒子时显示服务端的话；停�
   override[patch] = () => { delete override[patch]; throw failure('UNIT_BOX_INSTALLED', 409, '这里还装着盒子，请先拆回或换到别的地方 · trace_id=t1') }
   await open()
   click('修改1号塘'); click('停用')
-  const confirm = screen.getByRole('alertdialog')
+  const confirm = await screen.findByRole('alertdialog')
   expect(confirm).toHaveTextContent('这口塘还在养')
   fireEvent.click(within(confirm).getByRole('button', { name: '停用' }))
   expect(await within(confirm).findByText('这里还装着盒子，请先拆回或换到别的地方')).toBeInTheDocument()
@@ -244,14 +244,16 @@ it('停用基地：已停用的塘里还有盒子也不发请求；看不到盒�
   base.units = [unit(1, { status: 'INACTIVE', boxes: [{ gateway_id: 'b1', name: null, label: '还没装好', attention: true }] })]
   const view = await open()
   pick('停用基地')
-  expect(screen.getByText(sentence)).toBeInTheDocument()
+  expect(await screen.findByText(sentence)).toBeInTheDocument()
   expect(within(screen.getByRole('alertdialog')).queryByRole('button', { name: '停用' })).toBeNull()
   expect(adminApi.mutate).not.toHaveBeenCalled()
   view.unmount()
   base.units[0].boxes = null
   adminApi.mutate.mockRejectedValueOnce(failure('STATION_ACTIVE_GATEWAYS_PRESENT', 409))
   await open()
-  pick('停用基地'); click('停用')
+  pick('停用基地')
+  await waitFor(() => expect(screen.getByRole('button', { name: '停用' })).toBeEnabled())
+  click('停用')
   expect(await screen.findByText(sentence)).toBeInTheDocument()
   click('停用')
   expect(await screen.findByRole('button', { name: '恢复' })).toBeInTheDocument()
@@ -368,4 +370,120 @@ it('基地不存在或看不到：一句话加回列表', async () => {
   expect(await screen.findByText('没有找到这个基地')).toBeInTheDocument()
   click('回到基地列表')
   expect(await screen.findByRole('heading', { level: 1, name: '基地' })).toBeInTheDocument()
+})
+
+/* —— 审查与浏览器走查后的修正 —— */
+it('塘按名称排，数字按大小；已停用的也一样', async () => {
+  base.units = [unit(1, { name: '南10号塘' }), unit(2, { name: '南2号塘' }), unit(3, { name: '南1号塘' }), unit(4, { name: '北2号塘', status: 'INACTIVE' }), unit(5, { name: '北1号塘', status: 'INACTIVE' })]
+  await open()
+  click('看已停用的（2）')
+  expect(screen.getAllByRole('listitem').map(item => item.querySelector('strong')!.textContent)).toEqual(['南1号塘', '南2号塘', '南10号塘', '北1号塘', '北2号塘'])
+})
+
+it('停用塘前重读：抽屉打开后才开始养的也提醒；重读失败不给确认', async () => {
+  base.units = [unit(1)]
+  const read = `GET /bases/${station}`
+  await open()
+  click('修改1号塘')
+  override[read] = () => { delete override[read]; throw offline() }
+  click('停用')
+  expect(await screen.findByText('最新情况没有读出来，请再点一次。')).toBeInTheDocument()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  base.units[0].cycle_open = true
+  click('停用')
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent('这口塘还在养')
+})
+
+it('停用塘碰到版本冲突：请再试一次，在养提醒跟着最新情况', async () => {
+  base.units = [unit(1)]
+  const patch = 'PATCH /units/u1'
+  override[patch] = () => { delete override[patch]; Object.assign(base.units[0], { version: 8, cycle_open: true }); throw failure('VERSION_CONFLICT', 409) }
+  await open()
+  click('修改1号塘'); click('停用')
+  const confirm = await screen.findByRole('alertdialog')
+  expect(confirm).not.toHaveTextContent('还在养')
+  fireEvent.click(within(confirm).getByRole('button', { name: '停用' }))
+  expect(await within(confirm).findByText('别人刚改过，请再试一次。')).toBeInTheDocument()
+  expect(confirm).toHaveTextContent('这口塘还在养')
+})
+
+it('恢复塘、启用基地碰到版本冲突也说“请再试一次”', async () => {
+  base.units = [unit(1, { status: 'INACTIVE' })]
+  const patch = 'PATCH /units/u1'
+  override[patch] = () => { base.units[0].version += 1; throw failure('VERSION_CONFLICT', 409) }
+  const view = await open()
+  click('看已停用的（1）'); click('恢复1号塘')
+  expect(await screen.findByText('别人刚改过，请再试一次。')).toBeInTheDocument()
+  view.unmount()
+  base.status = 'INACTIVE'
+  adminApi.mutate.mockImplementationOnce(async () => { base.version += 1; throw failure('VERSION_CONFLICT', 409) })
+  await open()
+  click('恢复')
+  expect(await screen.findByText('别人刚改过，请再试一次。')).toBeInTheDocument()
+})
+
+it('停用基地：打开时重读，盒子已被别人拆走就能停用', async () => {
+  base.units = [unit(1, { boxes: [{ gateway_id: 'b1', name: null, label: '正常', attention: false }] })]
+  await open()
+  base.units[0].boxes = []
+  pick('停用基地')
+  const stop = await within(screen.getByRole('alertdialog')).findByRole('button', { name: '停用' })
+  await waitFor(() => expect(stop).toBeEnabled())
+  expect(screen.queryByText('这个基地名下还有盒子，暂时不能停用。')).toBeNull()
+  fireEvent.click(stop)
+  expect(await screen.findByText('已停用')).toBeInTheDocument()
+})
+
+/** 地图按一下方向键移动约 100 米。 */
+async function nudge(times = 1) {
+  const map = await screen.findByLabelText('点击选择基地位置')
+  for (let n = 0; n < times; n += 1) fireEvent.keyDown(map, { key: 'ArrowRight' })
+}
+const warning = '位置移出了卫星监测范围，保存后范围会重新设，归属要重新确认。'
+it('改位置：还在监测范围里只交坐标；移出去先说明，再按默认范围重设', async () => {
+  base.remote_monitoring = { ...monitoring, ownership_status: 'CONFIRMED' }
+  const view = await open()
+  pick('名称和位置'); await nudge()
+  expect(screen.queryByText(warning)).toBeNull()
+  click('保存')
+  await closed()
+  expect(Object.keys(adminApi.mutate.mock.calls[0][2]).sort()).toEqual(['latitude', 'longitude', 'version'])
+  view.unmount()
+  Object.assign(base, { longitude: 111.9995 })
+  const outside = await open()
+  pick('名称和位置'); await nudge(2)
+  expect(screen.getByText(warning)).toBeInTheDocument()
+  click('保存')
+  await closed()
+  expect(adminApi.mutate.mock.calls[1][2].remote_monitoring).toMatchObject({ enabled: true, ownership_status: 'UNCONFIRMED' })
+  outside.unmount()
+  Object.assign(base, { longitude: 111.9995, remote_monitoring: { ...monitoring, enabled: false } })
+  await open()
+  pick('名称和位置'); await nudge(2)
+  expect(screen.queryByText(warning)).toBeNull()
+})
+
+it('有监测范围的基地换了地区又没有位置：先请人选位置，不发请求', async () => {
+  await open()
+  pick('名称和位置')
+  await screen.findByLabelText('点击选择基地位置')
+  loadRegionMap.mockRejectedValue(new Error('REGION_UNAVAILABLE'))
+  choose('区县', '阳东区')
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeEnabled())
+  click('保存')
+  expect(await screen.findByText('请在地图上选一下位置。')).toBeInTheDocument()
+  expect(adminApi.mutate).not.toHaveBeenCalled()
+})
+
+it('建塘时别人刚加了分组：补出分组让人选，填过的还在', async () => {
+  override['POST /units'] = () => { delete override['POST /units']; base.groups.push(group(2, '东区')); throw failure('GROUP_REQUIRED', 422, '这个基地有几个分组，请选一个') }
+  await open()
+  click('塘'); fill(/塘号/, '1'); fill(/面积/, '5'); click('保存')
+  expect(await screen.findByText('这个基地有几个分组，请选一个')).toBeInTheDocument()
+  expect(screen.getByRole('combobox', { name: '分组' })).toHaveValue('g1')
+  expect(screen.getByRole('textbox', { name: /塘号/ })).toHaveValue('1')
+  click('保存')
+  await closed()
+  expect(writes()[1].body).toMatchObject({ group_id: 'g1', code: '1', area_value: '5' })
+  expect(writes()[1].body).not.toHaveProperty('station_id')
 })

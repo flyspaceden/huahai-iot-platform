@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import type { FarmClient } from '../api/farm'
 import { useUnsavedGuard } from '../companySelection'
 import { Button, Dialog, Drawer, FormRow, NumberField, Select, TextField } from '../design'
-import { placesApi, useCommand, type BaseDetail, type Unit } from './places.api'
+import { NOT_REREAD, placesApi, reasonOf, TRY_AGAIN, useCommand, type BaseDetail, type Unit } from './places.api'
 
 type Values = Record<'name' | 'code' | 'area' | 'areaUnit' | 'group' | 'crop' | 'soil' | 'capacity', string>
 /** 服务端现在的样子：内容和两个版本号（作物和土壤资料另有版本号）。 */
@@ -41,7 +41,9 @@ export default function UnitDrawer({ client, org, base, kind, unit, canUpdate, c
   // 名字不是按塘号起的老塘才显示名称
   const [ownName] = useState(() => !field && Boolean(unit) && unit!.name !== pondName(unit!.code ?? ''))
   const [soilOpen] = useState(Boolean(start.values.soil || start.values.capacity))
-  const [invalid, setInvalid] = useState(''), [failed, setFailed] = useState(''), [confirming, setConfirming] = useState(false)
+  const [invalid, setInvalid] = useState(''), [failed, setFailed] = useState('')
+  /** 停用前重读到的这口塘或这块地；有值时确认框开着。 */
+  const [stopping, setStopping] = useState<Unit | null>(null), [checking, setChecking] = useState(false)
   const [crops, setCrops] = useState<Array<{ code: string; name: string }> | null>(null), [cropError, setCropError] = useState(false), [cropAttempt, setCropAttempt] = useState(0)
   const { run, busy, uncertain, error } = useCommand<object>()
   useEffect(() => {
@@ -53,18 +55,26 @@ export default function UnitDrawer({ client, org, base, kind, unit, canUpdate, c
   }, [client, org, field, cropAttempt])
 
   /** 版本冲突：重读，换成新版本；done 判断要改的是不是已经是想要的样子。 */
-  const settle = (done: (fresh: Facts, wanted: Values, found: Unit) => boolean) => async () => {
+  const settle = (done: (fresh: Facts, wanted: Values) => boolean) => async () => {
     const found = (await reread()).units.find(item => item.unit_id === unit!.unit_id)
     if (!found) return undefined
     const fresh = factsOf(found), wanted = rebase(work.current.values, work.current.facts.values, fresh.values)
     put({ facts: fresh, values: wanted })
-    return done(fresh, wanted, found) ? { version: fresh.version } : undefined
+    return done(fresh, wanted) ? { version: fresh.version } : undefined
   }
-  const stop = useCommand<object>(key => placesApi.patchUnit(client, org, unit!.unit_id, work.current.facts.version, { status: 'INACTIVE' }, key),
-    settle((_fresh, _wanted, found) => found.status === 'INACTIVE'))
-  const locked = busy || uncertain || stop.busy || stop.uncertain
+  const askStop = async () => {
+    setInvalid(''); setChecking(true)
+    try {
+      const found = (await reread()).units.find(item => item.unit_id === unit!.unit_id)
+      if (!found) throw new Error('UNIT_NOT_FOUND')
+      if (found.status === 'INACTIVE') return onSaved()
+      const fresh = factsOf(found)
+      put({ facts: fresh, values: fresh.values }); setStopping(found)
+    } catch { setInvalid('最新情况没有读出来，请再点一次。') } finally { setChecking(false) }
+  }
+  const locked = busy || uncertain || checking || stopping !== null
   const dirty = differs(values, facts.values, Object.keys(values) as Array<keyof Values>)
-  useUnsavedGuard(dirty || locked)
+  useUnsavedGuard(dirty || busy || uncertain)
   const change = (next: Partial<Values>) => { setInvalid(''); put({ values: { ...work.current.values, ...next } }) }
   const close = () => { if (!locked && (!dirty || window.confirm('还有没保存的内容，确定关闭吗？'))) onClose() }
 
@@ -95,7 +105,16 @@ export default function UnitDrawer({ client, org, base, kind, unit, canUpdate, c
       ...(field ? { name: values.name.trim(), crop_code: values.crop } : { name: pondName(code), code }),
       ...(area ? { area_value: area, area_unit: values.areaUnit } : {}),
       ...(field && values.soil ? { soil_texture: values.soil } : {}), ...(field && capacity ? { field_capacity_pct: capacity } : {}),
-    }, key)
+    }, key).catch(async reason => {
+      // 抽屉打开后别人加了第二个分组：重读出分组，先选上第一个，填过的都留着
+      if (reasonOf(reason) === 'GROUP_REQUIRED') {
+        let fresh: BaseDetail
+        try { fresh = await reread() } catch { throw Object.assign(new Error('分组没有读出来，请再点一次。'), { reasonCode: 'GROUP_REQUIRED', status: 422 }) }
+        const first = fresh.groups.find(group => group.status === 'ACTIVE' && group.can_add)
+        if (first) put({ values: { ...work.current.values, group: first.group_id } })
+      }
+      throw reason
+    })
   }
   /** 依次发改过的部分；哪个没成功就停在哪个，返回 false。 */
   const update = async (unitId: string): Promise<boolean> => {
@@ -131,7 +150,7 @@ export default function UnitDrawer({ client, org, base, kind, unit, canUpdate, c
   }
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (busy || stop.busy || stop.uncertain) return
+    if (busy || checking || stopping) return
     if (!uncertain) {
       const message = problem()
       setInvalid(message)
@@ -149,7 +168,7 @@ export default function UnitDrawer({ client, org, base, kind, unit, canUpdate, c
   const message = invalid || (error && !uncertain ? failed + error : error)
   return <>
     <Drawer open size="sm" title={unit ? unit.name : field ? '新建地块' : '新建塘'} description={base.name} onClose={close} closeDisabled={locked} closeOnScrim={false} panelClassName="places-drawer"
-      footer={<>{unit && canUpdate && <Button variant="text" className="places-stop" disabled={locked || dirty} onClick={() => setConfirming(true)}>停用</Button>}
+      footer={<>{unit && canUpdate && <Button variant="text" className="places-stop" loading={checking} disabled={locked || dirty} onClick={() => { void askStop() }}>停用</Button>}
         <Button disabled={locked} onClick={close}>取消</Button><Button variant="primary" type="submit" form={formId} loading={busy}>保存</Button></>}>
       <form id={formId} className="places-form" noValidate onSubmit={event => { void submit(event) }}>
         {field ? <TextField label="地块名称" required maxLength={200} disabled={readOnly} placeholder="例如：一号地" value={values.name} onChange={event => change({ name: event.target.value })} />
@@ -172,11 +191,25 @@ export default function UnitDrawer({ client, org, base, kind, unit, canUpdate, c
         {message && <p role="alert" className="places-error">{message}</p>}
       </form>
     </Drawer>
-    {confirming && unit && <Dialog open role="alertdialog" title={`停用${unit.name}`} onClose={() => setConfirming(false)} closeDisabled={stop.busy || stop.uncertain}
-      footer={<><Button disabled={stop.busy || stop.uncertain} onClick={() => setConfirming(false)}>取消</Button>
-        <Button variant="danger" loading={stop.busy} onClick={() => { void stop.run().then(result => { if (result) onSaved() }) }}>停用</Button></>}>
-      <p>{!field && unit.cycle_open ? '这口塘还在养，确定停用吗？' : '以前的数据都保留，随时可以恢复。'}</p>
-      {stop.error && <p role="alert" className="places-error">{stop.error}</p>}
-    </Dialog>}
+    {stopping && <StopUnitDialog client={client} org={org} unit={stopping} reread={reread} onSaved={onSaved} onClose={problem => { setStopping(null); setInvalid(problem ?? '') }} />}
   </>
+}
+
+/** 停用确认。提醒按最新情况写；碰到版本冲突又读不出最新情况，就关掉，话留在抽屉里说。 */
+function StopUnitDialog({ client, org, unit: opened, reread, onSaved, onClose }: { client: FarmClient; org: string; unit: Unit; reread: () => Promise<BaseDetail>; onSaved: () => void; onClose: (problem?: string) => void }) {
+  const [unit, setUnit] = useState(opened)
+  const { run, busy, uncertain, error } = useCommand<object>(key => placesApi.patchUnit(client, org, unit.unit_id, unit.version, { status: 'INACTIVE' }, key), async () => {
+    const found = await reread().then(base => base.units.find(item => item.unit_id === unit.unit_id), () => undefined)
+    if (!found) { onClose(NOT_REREAD); return undefined }
+    setUnit(found)
+    return found.status === 'INACTIVE' ? found : undefined
+  }, TRY_AGAIN)
+  const locked = busy || uncertain
+  useUnsavedGuard(locked)
+  return <Dialog open role="alertdialog" title={`停用${unit.name}`} onClose={() => onClose()} closeDisabled={locked}
+    footer={<><Button disabled={locked} onClick={() => onClose()}>取消</Button>
+      <Button variant="danger" loading={busy} onClick={() => { void run().then(result => { if (result) onSaved() }) }}>停用</Button></>}>
+    <p>{unit.unit_type === 'POND' && unit.cycle_open ? '这口塘还在养，确定停用吗？' : '以前的数据都保留，随时可以恢复。'}</p>
+    {error && <p role="alert" className="places-error">{error}</p>}
+  </Dialog>
 }

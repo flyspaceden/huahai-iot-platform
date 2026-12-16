@@ -41,6 +41,7 @@ function respond(path: string): unknown {
   const org = path.split('/')[2]
   if (path.endsWith('/bootstrap')) return bootstrap(org)
   if (path.includes('/alerts?')) return { items: [{ alert_id: 'alert-' + org, unit_name: alertsName[org], station_name: '', kind: 'WATER', metric_name: '溶氧', severity: 'WARN', condition: 'ACTIVE', duration_minutes: 1 }], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: null }
+  if (path.includes('/device-board')) return { items: [], summary: { NORMAL: 0, DELAYED: 0, OFFLINE: 0, NO_DATA: 0, NOT_INSTALLED: 0, open_orders: 0, scrapped: 0 }, status_labels: {} }
   return { items: [], units: [], has_more: false, next_cursor: null }
 }
 function renderApp(page: string, company = '', extra = '') {

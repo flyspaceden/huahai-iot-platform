@@ -10,10 +10,11 @@ import StationWeatherSources from '../StationWeatherSources'
 import BaseDrawer from './BaseDrawer'
 import { RangeDrawer, StopBaseDialog } from './BaseSettings'
 import GroupsDrawer from './GroupsDrawer'
-import { baseAddress, notFound, openBase, placesApi, useCommand, type BaseDetail, type Unit, type UnitBox } from './places.api'
+import { baseAddress, notFound, openBase, placesApi, TRY_AGAIN, useCommand, type BaseDetail, type Unit, type UnitBox } from './places.api'
 import UnitDrawer, { areaText } from './UnitDrawer'
 
 type Kind = 'POND' | 'FIELD'
+const byName = (a: Unit, b: Unit) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) || (a.unit_id < b.unit_id ? -1 : 1)
 type Panel = 'location' | 'range' | 'weather' | 'groups' | 'stop' | { create: Kind } | { edit: Unit }
 const KINDS: Record<Kind, { title: string; create: string }> = { POND: { title: '塘', create: '新建塘' }, FIELD: { title: '地块', create: '新建地块' } }
 
@@ -61,7 +62,8 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   const canEditUnit = permissions.has('structure.unit.update') || permissions.has('structure.unit.move_group') && groups.length > 1
   const canAddBox = active && adminPageAllowed('add-box', mine, platform) && operationAllowed(mine, '/gateway-onboardings', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(role)))
   const canSeeWeather = isOwner || permissions.has('iot.weather.read') || permissions.has('iot.weather.configure')
-  const units = { POND: base.units.filter(unit => unit.unit_type === 'POND'), FIELD: base.units.filter(unit => unit.unit_type === 'FIELD') }
+  const unitsOf = (kind: Kind) => base.units.filter(unit => unit.unit_type === kind).sort(byName)
+  const units = { POND: unitsOf('POND'), FIELD: unitsOf('FIELD') }
   const kinds = (['POND', 'FIELD'] as const).filter(kind => units[kind].length)
   const located = base.latitude != null && base.longitude != null
 
@@ -131,7 +133,7 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
 function WeatherSources({ client, company, station, name, permissions, isOwner }: { client: FarmClient; company: string; station: string; name: string; permissions: ReadonlySet<string>; isOwner: boolean }) {
   const [stations] = useState(() => [{ station_id: station, name }])
   const [codes] = useState(() => [...permissions])
-  return <StationWeatherSources client={client} company={company} stations={stations} permissions={codes} isOwner={isOwner} />
+  return <StationWeatherSources fixedStation client={client} company={company} stations={stations} permissions={codes} isOwner={isOwner} />
 }
 
 function UnitSection({ title, units, row, action }: { title: string; units: Unit[]; row: (unit: Unit) => ReactNode; action: ReactNode }) {
@@ -168,7 +170,7 @@ function UnitRow({ unit, group, boxLink, addBox, children }: { unit: Unit; group
 
 function RestoreUnit({ client, org, unit, read, onSaved }: { client: FarmClient; org: string; unit: Unit; read: () => Promise<BaseDetail>; onSaved: () => void }) {
   const { run, busy, error } = useCommand<object>(key => placesApi.patchUnit(client, org, unit.unit_id, unit.version, { status: 'ACTIVE' }, key),
-    async () => (await read()).units.find(item => item.unit_id === unit.unit_id && item.status === 'ACTIVE'))
+    async () => (await read()).units.find(item => item.unit_id === unit.unit_id && item.status === 'ACTIVE'), TRY_AGAIN)
   return <>
     <Button variant="text" size="sm" aria-label={`恢复${unit.name}`} loading={busy} onClick={() => { void run().then(result => { if (result) onSaved() }) }}>恢复</Button>
     {error && <p role="alert" className="places-error">{error}</p>}
@@ -177,7 +179,7 @@ function RestoreUnit({ client, org, unit, read, onSaved }: { client: FarmClient;
 
 function EnableBase({ base, label, read, onSaved }: { base: BaseDetail; label: string; read: () => Promise<BaseDetail>; onSaved: () => void }) {
   const { run, busy, error } = useCommand<object>(key => placesApi.setBaseStatus(base.station_code, base.version, 'ACTIVE', key),
-    async () => { const fresh = await read(); return fresh.status === 'ACTIVE' ? fresh : undefined })
+    async () => { const fresh = await read(); return fresh.status === 'ACTIVE' ? fresh : undefined }, TRY_AGAIN)
   return <div className="places-enable">
     <Button variant="primary" loading={busy} onClick={() => { void run().then(result => { if (result) onSaved() }) }}>{label}</Button>
     {error && <p role="alert" className="places-error">{error}</p>}

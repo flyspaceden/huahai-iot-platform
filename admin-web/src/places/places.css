@@ -89,8 +89,6 @@
 .places-groups form { display: grid; flex: 1; gap: var(--sp-8); min-width: 0; }
 .places-groups form > div:last-child { display: flex; justify-content: flex-end; gap: var(--sp-8); }
 .places-add-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--sp-8); }
-/* 抽屉标题已经写了 */
-.places-drawer .station-weather-sources > header { display: none; }
 
 @media (max-width: 640px) {
   .places-unit { grid-template-columns: auto minmax(0, 1fr) auto; padding: var(--sp-12) var(--sp-16); }

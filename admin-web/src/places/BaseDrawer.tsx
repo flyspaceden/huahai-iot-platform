@@ -35,8 +35,12 @@ function payloadOf(values: Values, initial: Values, base: BaseDetail | null, org
   if (!values.latitude) return { ...payload, latitude: null, longitude: null }
   const latitude = Number(values.latitude), longitude = Number(values.longitude)
   Object.assign(payload, { latitude, longitude })
-  // 监测范围跟着位置走；原来有位置、没设监测范围的基地不自动加
+  // 还在原来的监测范围里：只交坐标，服务端保留范围和归属；移出去才按默认范围重设。原来有位置、没设监测范围的基地不自动加
   const before = base?.remote_monitoring
+  if (before) {
+    const [west, south, east, north] = before.bbox_wgs84
+    if (west <= longitude && longitude <= east && south <= latitude && latitude <= north) return payload
+  }
   if (before || !initial.latitude) payload.remote_monitoring = monitoringRequest({ ...defaultMonitoring(longitude, latitude), enabled: before?.enabled ?? true })
   return payload
 }
@@ -76,7 +80,8 @@ export default function BaseDrawer({ base: opened, org, reread, onSaved, onClose
     if (!uncertain) {
       if (!values.name.trim()) return setInvalid('请填写基地名称。')
       if (!regionReady(values)) return setInvalid('请选择地区。')
-      if (base?.remote_monitoring && !values.latitude) return setInvalid('地图暂时读不出来，请稍后再改地区。')
+      // 有监测范围的基地不能没有位置
+      if (base?.remote_monitoring && payload.latitude === null) return setInvalid('请在地图上选一下位置。')
       if (base && !Object.keys(payload).length) return onClose()
     }
     const result = await run()
@@ -101,6 +106,7 @@ export default function BaseDrawer({ base: opened, org, reread, onSaved, onClose
       <TextField label="详细地址" maxLength={512} disabled={locked} placeholder="镇、村，可以不填" value={values.address_detail} onChange={event => change({ address_detail: event.target.value })} />
       <StationLocationPicker autoCenter disabled={locked} value={values} onLocating={setLocating}
         onChange={(position, auto) => auto ? setValues(current => ({ ...current, ...position })) : change(position)} />
+      {base?.remote_monitoring?.enabled && 'remote_monitoring' in payload && <p role="status" className="places-notice">位置移出了卫星监测范围，保存后范围会重新设，归属要重新确认。</p>}
       {message && <p role="alert" className="places-error">{message}</p>}
     </form>
   </Drawer>
