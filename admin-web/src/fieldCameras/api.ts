@@ -14,7 +14,8 @@ export type SampleTree = { tree_id: string; code: string; name: string; note: st
 export type CameraSection = { unit: { unit_id: string; name: string; station_id: string }; can_edit: boolean; boxes: CameraBox[]; views: CameraView[]; sample_trees: SampleTree[] }
 export type CameraPhoto = { photo_id: string; captured_at: string; kind: 'DAY_ROUND' | 'INTRUSION'; asset_id: string; thumb_asset_id: string | null }
 
-/** 一块地的摄像头请求；写入统一带 client_command_id。 */
+export type CameraWrite = { method: 'POST' | 'PUT'; path: string; body: Record<string, unknown> }
+/** 一块地的摄像头请求；写入的操作编号由调用方给，重试时才能沿用。 */
 export type CameraApi = ReturnType<typeof cameraApi>
 export function cameraApi(client: FarmClient, company: string, unitId: string) {
   const path = (value: string) => client.organizationPath(company, `/units/${encodeURIComponent(unitId)}${value}`)
@@ -27,7 +28,7 @@ export function cameraApi(client: FarmClient, company: string, unitId: string) {
       if (before) query.set('before', before)
       return client.request<{ items: CameraPhoto[]; next_before: string | null }>(path('/camera-photos?' + query), 'GET', undefined, signal)
     },
-    write: (method: 'POST' | 'PUT', value: string, body: Record<string, unknown>) => client.request<unknown>(path(value), method, { client_command_id: crypto.randomUUID(), ...body }),
+    write: ({ method, path: value, body }: CameraWrite, commandId: string) => client.request<unknown>(path(value), method, { client_command_id: commandId, ...body }),
   }
 }
 
@@ -45,6 +46,13 @@ export async function uploadTreePhoto({ client, company }: CameraApi, { file, cl
 
 export function cameraError(reason: unknown) {
   return reason && typeof reason === 'object' && 'reasonCode' in reason && reason.reasonCode === 'VERSION_CONFLICT' ? '已被别人改过，请刷新。' : farmError(reason)
+}
+
+/** 服务器明确拒绝（有原因码的 4xx）；断网、超时、5xx、网关错误都不算，可能已经存好。 */
+export function isRejected(reason: unknown) {
+  if (!reason || typeof reason !== 'object' || !('status' in reason) || !('reasonCode' in reason)) return false
+  const status = Number(reason.status)
+  return status >= 400 && status < 500 && ![408, 429].includes(status) && !/HTTP_\d/.test(String(reason.reasonCode))
 }
 
 export type MediaState = { status: 'loading' } | { status: 'ready'; url: string } | { status: 'error' }

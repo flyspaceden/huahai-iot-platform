@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FieldCameras } from './FieldCameras'
-import type { FarmClient } from '../api/farm'
+import { FarmRequestError, type FarmClient } from '../api/farm'
 
 const SECTION = {
   unit: { unit_id: 'u1', name: '龙眼园', station_id: 's1' }, can_edit: true,
@@ -26,7 +26,7 @@ function mockClient(routes: Record<string, unknown>) {
   const request = vi.fn(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
     const key = method + ' ' + path.replace('/organizations/org', '')
     calls.push({ key, body })
-    if (key in routes) return routes[key]
+    if (key in routes) { const value = routes[key]; return typeof value === 'function' ? value() : value }
     throw new Error('unexpected ' + key)
   })
   const mediaUrl = vi.fn(async (_company: string, asset: string) => 'blob:' + asset)
@@ -53,4 +53,19 @@ it('改拍照计划带上版本号', async () => {
   const put = m.calls.find(call => call.key === 'PUT /units/u1/camera-boxes/g1/schedule')!
   expect(put.body).toMatchObject({ expected_version: 1, capture_hours: [5, 7, 9, 11, 13, 15, 17], ai_hours: [11, 15], night_start: '19:00', night_end: '06:00' })
   expect(put.body!.client_command_id).toEqual(expect.any(String))
+})
+
+it('保存时断网，再点保存沿用同一个操作编号', async () => {
+  let tries = 0
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'POST /units/u1/camera-views': () => { if (!tries++) throw new FarmRequestError('NETWORK_UNAVAILABLE', '网络连接失败'); return SECTION.views[0] } })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" permissions={['structure.unit.read', 'structure.unit.update']} />)
+  fireEvent.click(await screen.findByRole('tab', { name: '视角' }))
+  fireEvent.click(screen.getByRole('button', { name: '修改' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('网络连接失败')
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  expect(await screen.findByText('已保存。')).toBeInTheDocument()
+  const ids = m.calls.filter(call => call.key.startsWith('POST ')).map(call => call.body!.client_command_id)
+  expect(ids).toHaveLength(2)
+  expect(ids[1]).toBe(ids[0])
 })

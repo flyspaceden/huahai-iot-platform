@@ -1,33 +1,43 @@
 // 摄像头的登记和设置：相机、视角、样本树、拍照计划。
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Dialog, NumberField, Pill, Segmented, Select, Switch, Tabs, tabPanelProps, TextField } from '../design'
-import { activeCameras, cameraError, KIND_LABEL, uploadTreePhoto, useMedia, type Camera, type CameraApi, type CameraBox, type CameraKind, type CameraSection, type CameraView, type PickedPhoto, type SampleTree, type Schedule } from './api'
+import { activeCameras, cameraError, isRejected, KIND_LABEL, uploadTreePhoto, useMedia, type Camera, type CameraApi, type CameraBox, type CameraKind, type CameraSection, type CameraView, type CameraWrite, type PickedPhoto, type SampleTree, type Schedule } from './api'
 
 type Shared = { api: CameraApi; section: CameraSection; onSaved: () => void }
 const SLOTS = [1, 2, 3, 4]
 const DEFAULT_SCHEDULE: Schedule = { capture_hours: [7, 9, 11, 13, 15, 17], ai_hours: [11, 15], night_start: '19:00', night_end: '06:00', version: 0 }
 const isIpv4 = (value: string) => /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?!$)|$)){4}$/.test(value)
 
-/** 提交一次写入：防重复点、显示出错原因；返回文字表示填写不合格。 */
-function useSubmit(onDone: () => void) {
+/**
+ * 提交一次写入：防重复点、显示出错原因。prepare 返回文字表示填写不合格。
+ * 结果不明（断网、5xx）时内容没变就沿用原操作编号，服务器会回原来的回执；内容变了、存好了或被明确拒绝才换新编号。
+ */
+function useSubmit(api: CameraApi, onDone: () => void) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
-  async function submit(run: () => string | Promise<unknown>) {
-    if (busy) return
+  const lock = useRef(false), command = useRef<{ content: string; id: string } | null>(null)
+  async function submit(prepare: () => string | CameraWrite | Promise<CameraWrite>) {
+    if (lock.current) return
     setError('')
-    const result = run()
-    if (typeof result === 'string') { setError(result); return }
-    setBusy(true)
-    try { await result; onDone() } catch (reason) { setError(cameraError(reason)) } finally { setBusy(false) }
+    const prepared = prepare()
+    if (typeof prepared === 'string') { setError(prepared); return }
+    lock.current = true; setBusy(true)
+    try {
+      const write = await prepared, content = JSON.stringify(write)
+      if (command.current?.content !== content) command.current = { content, id: crypto.randomUUID() }
+      try { await api.write(write, command.current.id) } catch (reason) { if (isRejected(reason)) command.current = null; throw reason }
+      command.current = null
+      onDone()
+    } catch (reason) { setError(cameraError(reason)) } finally { lock.current = false; setBusy(false) }
   }
   return { busy, error, submit }
 }
 
-function FormDialog({ title, busy, error, saveLabel = '保存', onClose, onSubmit, children }: { title: string; busy: boolean; error: string; saveLabel?: string; onClose: () => void; onSubmit: () => void; children: ReactNode }) {
+function FormDialog({ title, busy, error, blocked = false, onClose, onSubmit, children }: { title: string; busy: boolean; error: string; blocked?: boolean; onClose: () => void; onSubmit: () => void; children: ReactNode }) {
   return <Dialog open onClose={onClose} title={title} closeDisabled={busy} closeOnScrim={false}>
     <form className="field-cameras-form" noValidate onSubmit={(event: FormEvent) => { event.preventDefault(); onSubmit() }}>
       {children}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="field-cameras-actions"><Button variant="primary" type="submit" loading={busy}>{saveLabel}</Button><Button disabled={busy} onClick={onClose}>取消</Button></div>
+      <div className="field-cameras-actions"><Button variant="primary" type="submit" loading={busy} disabled={blocked}>保存</Button><Button disabled={busy} onClick={onClose}>取消</Button></div>
     </form>
   </Dialog>
 }
@@ -37,7 +47,7 @@ function CameraForm({ api, section, camera, onClose, onSaved }: Shared & { camer
   const onlyBox = section.boxes.length === 1 ? section.boxes[0].gateway_id : ''
   const [gateway, setGateway] = useState(onlyBox), [slot, setSlot] = useState(String(freeSlot(onlyBox) ?? ''))
   const [kind, setKind] = useState<CameraKind>('BULLET'), [model, setModel] = useState(camera?.model ?? ''), [address, setAddress] = useState(camera?.lan_address ?? '')
-  const { busy, error, submit } = useSubmit(() => { onSaved(); onClose() })
+  const { busy, error, submit } = useSubmit(api, () => { onSaved(); onClose() })
   const box = section.boxes.find(row => row.gateway_id === gateway)
   const save = () => submit(() => {
     if (!camera && !gateway) return '请选择盒子。'
@@ -45,8 +55,8 @@ function CameraForm({ api, section, camera, onClose, onSaved }: Shared & { camer
     if (!model.trim()) return '请填写型号。'
     if (!isIpv4(address.trim())) return '地址要写成 192.168.50.101 这样。'
     const body = { model: model.trim(), lan_address: address.trim() }
-    return camera ? api.write('PUT', `/cameras/${encodeURIComponent(camera.camera_id)}`, { expected_version: camera.version, ...body, status: camera.status })
-      : api.write('POST', '/cameras', { gateway_id: gateway, slot_no: Number(slot), kind, ...body })
+    return camera ? { method: 'PUT', path: `/cameras/${encodeURIComponent(camera.camera_id)}`, body: { expected_version: camera.version, ...body, status: camera.status } }
+      : { method: 'POST', path: '/cameras', body: { gateway_id: gateway, slot_no: Number(slot), kind, ...body } }
   })
   return <FormDialog title={camera ? `修改${camera.slot_no}号相机` : '登记相机'} busy={busy} error={error} onClose={onClose} onSubmit={() => { void save() }}>
     {!camera && <>
@@ -60,8 +70,8 @@ function CameraForm({ api, section, camera, onClose, onSaved }: Shared & { camer
 }
 
 function RemoveCamera({ api, camera, onClose, onSaved }: { api: CameraApi; camera: Camera; onClose: () => void; onSaved: () => void }) {
-  const { busy, error, submit } = useSubmit(() => { onSaved(); onClose() })
-  return <Dialog open role="alertdialog" title={`拆除${camera.slot_no}号相机？`} closeDisabled={busy} onClose={onClose} footer={<><Button disabled={busy} onClick={onClose}>取消</Button><Button variant="danger" loading={busy} onClick={() => { void submit(() => api.write('PUT', `/cameras/${encodeURIComponent(camera.camera_id)}`, { expected_version: camera.version, model: camera.model, lan_address: camera.lan_address, status: 'REMOVED' })) }}>拆除</Button></>}>
+  const { busy, error, submit } = useSubmit(api, () => { onSaved(); onClose() })
+  return <Dialog open role="alertdialog" title={`拆除${camera.slot_no}号相机？`} closeDisabled={busy} onClose={onClose} footer={<><Button disabled={busy} onClick={onClose}>取消</Button><Button variant="danger" loading={busy} onClick={() => { void submit(() => ({ method: 'PUT', path: `/cameras/${encodeURIComponent(camera.camera_id)}`, body: { expected_version: camera.version, model: camera.model, lan_address: camera.lan_address, status: 'REMOVED' } })) }}>拆除</Button></>}>
     <p>拆除后不能恢复，要用须重新登记。以前的照片会保留。</p>{error && <p className="form-error" role="alert">{error}</p>}
   </Dialog>
 }
@@ -70,24 +80,25 @@ function ViewForm({ api, section, view, onClose, onSaved }: Shared & { view?: Ca
   const cameras = section.boxes.flatMap(box => activeCameras(box).map(camera => ({ camera, label: `${section.boxes.length > 1 ? box.name + ' ' : ''}${camera.slot_no}号 ${KIND_LABEL[camera.kind]}` })))
   const [cameraId, setCameraId] = useState(view?.camera_id ?? (cameras.length === 1 ? cameras[0].camera.camera_id : '')), [preset, setPreset] = useState(view?.preset_no == null ? '' : String(view.preset_no))
   const [purpose, setPurpose] = useState(view?.purpose ?? 'PANORAMA'), [tree, setTree] = useState(view?.sample_tree_id ?? ''), [name, setName] = useState(view?.name ?? ''), [active, setActive] = useState(view?.active ?? true)
-  const { busy, error, submit } = useSubmit(() => { onSaved(); onClose() })
+  const { busy, error, submit } = useSubmit(api, () => { onSaved(); onClose() })
   const camera = cameras.find(row => row.camera.camera_id === cameraId)?.camera
-  const trees = section.sample_trees.filter(row => row.status === 'ACTIVE')
+  // 这个视角原来的样本树就算停用了也留在下拉里；停用视角时不要求样本树在用。
+  const trees = section.sample_trees.filter(row => row.status === 'ACTIVE' || row.tree_id === view?.sample_tree_id)
   const save = () => submit(() => {
     if (!camera) return '请选择相机。'
     const presetNo = camera.kind === 'PTZ' ? Number(preset) : null
     if (presetNo !== null && (!/^\d{1,3}$/.test(preset.trim()) || presetNo < 1 || presetNo > 300)) return '预置位要填 1–300 的整数。'
     const same = !view && section.views.find(row => row.camera_id === cameraId && row.preset_no === presetNo)
     if (same) return `这个位置已经是“${same.name}”，请在列表里修改它。`
-    if (purpose === 'TREE' && !trees.some(row => row.tree_id === tree)) return '请选择在用的样本树。'
+    if (purpose === 'TREE' && !trees.some(row => row.tree_id === tree && (!active || row.status === 'ACTIVE'))) return '请选择在用的样本树。'
     if (!name.trim()) return '请填写名称。'
-    return api.write('POST', '/camera-views', { camera_id: cameraId, preset_no: presetNo, purpose, sample_tree_id: purpose === 'TREE' ? tree : null, name: name.trim(), active })
+    return { method: 'POST', path: '/camera-views', body: { camera_id: cameraId, preset_no: presetNo, purpose, sample_tree_id: purpose === 'TREE' ? tree : null, name: name.trim(), active } }
   })
   return <FormDialog title={view ? `修改“${view.name}”` : '添加视角'} busy={busy} error={error} onClose={onClose} onSubmit={() => { void save() }}>
     {!view && <Select label="相机" value={cameraId} placeholder="请选择" options={cameras.map(row => ({ value: row.camera.camera_id, label: row.label }))} onChange={event => setCameraId(event.target.value)} />}
     {!view && camera?.kind === 'PTZ' && <NumberField label="预置位" value={preset} placeholder="1–300" inputMode="numeric" onChange={event => setPreset(event.target.value)} />}
     <Segmented label="拍什么" value={purpose} options={[{ value: 'PANORAMA', label: '全景' }, { value: 'TREE', label: '样本树特写' }]} onChange={value => setPurpose(value as CameraView['purpose'])} />
-    {purpose === 'TREE' && <Select label="样本树" value={tree} placeholder={trees.length ? '请选择' : '请先添加样本树'} options={trees.map(row => ({ value: row.tree_id, label: `${row.code} ${row.name}` }))} onChange={event => { setTree(event.target.value); const next = trees.find(row => row.tree_id === event.target.value); if (next && !name) setName(`${next.code} 特写`) }} />}
+    {purpose === 'TREE' && <Select label="样本树" value={tree} placeholder={trees.length ? '请选择' : '请先添加样本树'} options={trees.map(row => ({ value: row.tree_id, label: `${row.code} ${row.name}${row.status === 'INACTIVE' ? '（已停用）' : ''}` }))} onChange={event => { setTree(event.target.value); const next = trees.find(row => row.tree_id === event.target.value); if (next && !name) setName(`${next.code} 特写`) }} />}
     <TextField label="名称" value={name} maxLength={40} placeholder={purpose === 'TREE' ? 'S03 特写' : '北面全景'} onChange={event => setName(event.target.value)} />
     {view && <Switch label="启用" checked={active} onChange={setActive} />}
   </FormDialog>
@@ -102,17 +113,17 @@ function TreeForm({ api, section, tree, onClose, onSaved }: Shared & { tree?: Sa
   const nextCode = 'S' + String(Math.max(0, ...section.sample_trees.map(row => Number(row.code.slice(1)) || 0)) + 1).padStart(2, '0')
   const [code, setCode] = useState(tree?.code ?? nextCode), [name, setName] = useState(tree?.name ?? ''), [note, setNote] = useState(tree?.note ?? ''), [active, setActive] = useState(tree?.status !== 'INACTIVE')
   const [picked, setPicked] = useState<PickedPhoto | null>(null), [fileError, setFileError] = useState('')
-  const { busy, error, submit } = useSubmit(() => { onSaved(); onClose() })
+  const { busy, error, submit } = useSubmit(api, () => { onSaved(); onClose() })
   const save = () => submit(() => {
     if (!/^S\d{2,3}$/.test(code.trim())) return '编号要写成 S01 这样。'
     if (!name.trim()) return '请填写名称。'
-    return (async () => {
+    return (async (): Promise<CameraWrite> => {
       const body = { name: name.trim(), note: note.trim(), location_asset_id: picked ? await uploadTreePhoto(api, picked) : tree?.location_asset_id ?? null }
-      await (tree ? api.write('PUT', `/sample-trees/${encodeURIComponent(tree.tree_id)}`, { expected_version: tree.version, ...body, status: active ? 'ACTIVE' : 'INACTIVE' })
-        : api.write('POST', '/sample-trees', { code: code.trim(), ...body }))
+      return tree ? { method: 'PUT', path: `/sample-trees/${encodeURIComponent(tree.tree_id)}`, body: { expected_version: tree.version, ...body, status: active ? 'ACTIVE' : 'INACTIVE' } }
+        : { method: 'POST', path: '/sample-trees', body: { code: code.trim(), ...body } }
     })()
   })
-  return <FormDialog title={tree ? `修改 ${tree.code}` : '添加样本树'} busy={busy} error={fileError || error} onClose={onClose} onSubmit={() => { void save() }}>
+  return <FormDialog title={tree ? `修改 ${tree.code}` : '添加样本树'} busy={busy} error={fileError || error} blocked={!!fileError} onClose={onClose} onSubmit={() => { void save() }}>
     {!tree && <TextField label="编号" value={code} maxLength={4} onChange={event => setCode(event.target.value.toUpperCase())} />}
     <TextField label="名称" value={name} maxLength={40} placeholder="路边第三棵" onChange={event => setName(event.target.value)} />
     <TextField label="备注" value={note} maxLength={200} onChange={event => setNote(event.target.value)} />
@@ -124,6 +135,7 @@ function TreeForm({ api, section, tree, onClose, onSaved }: Shared & { tree?: Sa
       setPicked(file && !bad ? { file, client_asset_id: crypto.randomUUID(), complete_command_id: crypto.randomUUID() } : null)
       if (bad) event.target.value = ''
     }} />
+    {fileError && <div className="field-cameras-actions"><Button size="sm" onClick={() => setFileError('')}>先不传照片</Button></div>}
     {tree && <Switch label="启用" checked={active} onChange={setActive} />}
   </FormDialog>
 }
@@ -135,13 +147,13 @@ function Hours({ label, hours, value, onChange }: { label: string; hours: number
 
 function ScheduleForm({ api, box, onSaved }: { api: CameraApi; box: CameraBox; onSaved: () => void }) {
   const [draft, setDraft] = useState<Schedule>(box.schedule ?? DEFAULT_SCHEDULE)
-  const { busy, error, submit } = useSubmit(onSaved)
+  const { busy, error, submit } = useSubmit(api, onSaved)
   const save = () => submit(() => {
     if (!draft.capture_hours.length || draft.capture_hours.length > 12) return '每天拍 1–12 次。'
     if (!draft.night_start || !draft.night_end) return '请填写夜间时段。'
     const { version, ...plan } = draft
     const sorted = (hours: number[]) => [...hours].sort((a, b) => a - b)
-    return api.write('PUT', `/camera-boxes/${encodeURIComponent(box.gateway_id)}/schedule`, { expected_version: version, ...plan, capture_hours: sorted(plan.capture_hours), ai_hours: sorted(plan.ai_hours) })
+    return { method: 'PUT', path: `/camera-boxes/${encodeURIComponent(box.gateway_id)}/schedule`, body: { expected_version: version, ...plan, capture_hours: sorted(plan.capture_hours), ai_hours: sorted(plan.ai_hours) } }
   })
   return <form className="field-cameras-form" aria-label={`${box.name}拍照计划`} onSubmit={event => { event.preventDefault(); void save() }}>
     <h4>{box.name}</h4>
