@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
+import { openCompany } from './test/farmCompany'
 
 const company = '10000000-0000-4000-8000-000000000093'
 const station = { station_id: 'base', name: '目录同步基地' }
@@ -48,11 +49,10 @@ function fixture() {
 }
 
 beforeEach(() => sessionStorage.clear())
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 async function openWorkspace() {
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '目录同步公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   await screen.findByRole('navigation', { name: '生产管理分区' })
 }
 function openProduction(transfer = false) {

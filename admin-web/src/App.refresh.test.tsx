@@ -269,7 +269,7 @@ describe('API 快照刷新', () => {
 
   it('基地塘口入口直达同公司同基地的原结构页，不另选公司也不自动写业务',async()=>{
     const data=snapshot('甲基地');data.organizations=[{id:'org-a',name:'甲公司',status:'ACTIVE',version:1,source:'ADMIN_MANAGED'},{id:'org-b',name:'乙公司',status:'ACTIVE',version:1,source:'ADMIN_MANAGED'}];data.stations=[{...data.stations[0],id:'base-a',code:'BASE-A',name:'甲基地',organizationId:'org-a'},{...data.stations[0],id:'base-b',code:'BASE-B',name:'乙基地',organizationId:'org-b'}];adminApi.getSnapshot.mockResolvedValue(data);adminApi.verifyMfa.mockResolvedValue({userId:'actor',displayName:'平台管理员',roles:['PLATFORM_SUPER_ADMIN']});const farm=vi.spyOn(FarmClient.prototype,'request').mockImplementation(async(path:string)=>path.startsWith('/me/companies?')?{items:[{organization_id:'org-b',name:'乙公司'}],has_more:false,next_cursor:null}:path.endsWith('/bootstrap')?{organization:{organization_id:'org-b',name:'乙公司'},member:{user_id:'business-actor',role_code:'FARMER',permissions:['structure.unit.read','structure.group.read','structure.station.read']},stations:[{station_id:'base-b',name:'乙基地'}],groups:[],units:[],species:[],warehouses:[],feed_products:[],feed_lots:[],capabilities:{},business_timezones:{}}:path.endsWith('/pond-maps/options')?{stations:[{station_id:'base-b',name:'乙基地'}],groups:[]}:{items:[],has_more:false,next_cursor:null})
-    render(<App/>);await signIn();fireEvent.click(screen.getByRole('button',{name:'基地'}));await screen.findByRole('heading',{name:'基地'});fireEvent.change(screen.getByLabelText('查看范围'),{target:{value:'all'}});const row=within(screen.getByText('乙基地',{selector:'td'}).closest('tr')!);const link=row.getByRole('link',{name:'塘口/地块'});expect(link).toHaveAttribute('href','/?workspace=farm&company_id=org-b&station_id=base-b&farm-section=structure');fireEvent.click(link);await screen.findByRole('region',{name:'塘档案管理'},{timeout:5000});expect(screen.getByLabelText('当前公司')).toHaveValue('org-b');expect(new URLSearchParams(window.location.search).get('station_id')).toBe('base-b');expect(screen.getByLabelText('生产管理功能')).toHaveValue('structure');expect(farm.mock.calls.some(call=>call[0]==='/organizations/org-b/bootstrap')).toBe(true);expect(farm.mock.calls.some(call=>call[0].includes('/organizations/org-a/'))).toBe(false);expect(adminApi.mutate).not.toHaveBeenCalled();farm.mockRestore()
+    render(<App/>);await signIn();fireEvent.click(screen.getByRole('button',{name:'基地'}));await screen.findByRole('heading',{name:'基地'});fireEvent.change(screen.getByLabelText('查看范围'),{target:{value:'all'}});const row=within(screen.getByText('乙基地',{selector:'td'}).closest('tr')!);const link=row.getByRole('link',{name:'塘口/地块'});expect(link).toHaveAttribute('href','/?workspace=farm&company_id=org-b&station_id=base-b&farm-section=structure');fireEvent.click(link);await screen.findByRole('region',{name:'塘档案管理'},{timeout:5000});expect(document.querySelector('.topbar')).toHaveTextContent('乙公司');expect(new URLSearchParams(window.location.search).get('company_id')).toBe('org-b');expect(new URLSearchParams(window.location.search).get('station_id')).toBe('base-b');expect(screen.getByLabelText('生产管理功能')).toHaveValue('structure');expect(farm.mock.calls.some(call=>call[0]==='/organizations/org-b/bootstrap')).toBe(true);expect(farm.mock.calls.some(call=>call[0].includes('/organizations/org-a/'))).toBe(false);expect(adminApi.mutate).not.toHaveBeenCalled();farm.mockRestore()
   })
 
   it('公司详情聚焦概况并直达本公司基地；权限变化立即收回旧抽屉',async()=>{
@@ -367,9 +367,9 @@ describe('API 快照刷新', () => {
     try {
       render(<App />)
       expect(await screen.findByText('没有可以加探头的基地')).toBeInTheDocument()
-      await waitFor(() => expect(options).toHaveBeenCalledTimes(1))
+      const reads = options.mock.calls.length
       fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: '加探头' }))
-      await waitFor(() => expect(options).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(options.mock.calls.length).toBeGreaterThan(reads))
       expect(await screen.findByText('没有可以加探头的基地')).toBeInTheDocument()
     } finally { options.mockRestore() }
   })
@@ -410,7 +410,7 @@ describe('API 快照刷新', () => {
   it('农事登录保留原章节和公司上下文，不触发全局快照', async () => {
     const path = '/?workspace=farm&farm-section=reports&company_id=linked-company'
     window.history.replaceState(null, '', path)
-    const farmRead = vi.spyOn(http, 'requestFarm').mockResolvedValue({})
+    const farmRead = vi.spyOn(http, 'requestFarm').mockImplementation(async (path: string) => path.startsWith('/me/companies') ? { items: [{ organization_id: 'linked-company', name: '甲水产公司' }], has_more: false, next_cursor: null } : {})
     adminApi.login.mockResolvedValue({ mfaRequired: false, user: { displayName: '农事深链账号', roles: ['ORG_ADMIN'] } })
     try {
       render(<App />)

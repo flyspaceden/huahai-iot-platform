@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
+import { openCompany, openedCompany } from './test/farmCompany'
 
 const company = '10000000-0000-4000-8000-000000000093'
 const station = { station_id: 'station-preview', name: '预览验收基地' }
 const response = (data: unknown) => new Response(JSON.stringify({ data }), { headers: { 'Content-Type': 'application/json' } })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 
 it('应用回执含preview_id也退出预览，等待重新读取目录后使用新增管理组', async () => {
   const group = { group_id: 'group-preview', station_id: station.station_id, name: '预览新增甲组', status: 'ACTIVE', version: 1 }
@@ -31,8 +32,7 @@ it('应用回执含preview_id也退出预览，等待重新读取目录后使用
     return response({ items: [], has_more: false })
   }))
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '预览验收公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   fireEvent.click(await screen.findByRole('button', { name: '基地与生产单元' }))
   fireEvent.click(screen.getByRole('button', { name: '预览批量新增管理组' }))
   const draft = within(screen.getByRole('dialog', { name: '预览批量新增管理组' }))
@@ -50,7 +50,7 @@ it('应用回执含preview_id也退出预览，等待重新读取目录后使用
   await waitFor(() => expect(releaseBootstrap).toBeTypeOf('function'))
   expect(screen.queryByRole('button', { name: '应用以上新增结构' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '预览批量新增生产单元' })).not.toBeInTheDocument()
-  expect(screen.getByLabelText('当前公司')).toHaveValue(company)
+  expect(openedCompany()).toBe(company)
   expect(writes[1].body).toMatchObject({ preview_id: 'preview-new', expected_version: 1 })
   await act(async () => releaseBootstrap!())
   fireEvent.click(await screen.findByRole('button', { name: '预览批量新增生产单元' }))

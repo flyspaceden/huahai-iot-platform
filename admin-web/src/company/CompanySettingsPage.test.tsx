@@ -2,6 +2,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient, FarmRequestError } from '../api/farm'
 import CompanySettingsPage from './CompanySettingsPage'
+import { openCompany } from '../test/farmCompany'
 
 const admin = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('../api', () => ({ adminApi: { mode: 'api', read: admin.read, mutate: admin.mutate } }))
@@ -26,7 +27,8 @@ function mount(options: { kind?: string; handler?: Handler } = {}) {
   render(<CompanySettingsPage />)
   return calls
 }
-afterEach(() => { vi.restoreAllMocks(); admin.read.mockReset(); admin.mutate.mockReset() })
+beforeEach(() => openCompany('o'))
+afterEach(() => { vi.restoreAllMocks(); admin.read.mockReset(); admin.mutate.mockReset(); window.history.replaceState(null, '', '/') })
 
 it('超管：公司名称只读；关掉公开申请开关时带版本保存', async () => {
   const calls = mount()

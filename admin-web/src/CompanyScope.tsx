@@ -11,5 +11,6 @@ export default function CompanyScope({ children }: { children: ReactNode }) {
   if (!companies.length) return <EmptyState title="还没有加入任何公司" />
   // 不属于自己的公司不认；外壳随后会换成可用的公司
   const id = companies.some(company => company.organization_id === selected) ? selected : ''
+  if (!id) return <Loading label="正在读取公司…" />
   return <CompanyIdContext.Provider value={id}><Fragment key={id}>{children}</Fragment></CompanyIdContext.Provider>
 }

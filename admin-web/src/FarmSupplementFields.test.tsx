@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import FarmSupplementFields from './FarmSupplementFields'
 import FarmWorkspace from './FarmWorkspace'
 import type { FarmClient } from './api/farm'
+import { openCompany } from './test/farmCompany'
 
 const company = '10000000-0000-4000-8000-000000000001'
 const unitA = { unit_id: 'pond-a', station_id: 'base', station_name: '海湾基地', group_id: 'group-a', group_name: '一组', name: '一号塘', unit_type: 'POND', status: 'ACTIVE', business_timezone: 'Asia/Shanghai' }
@@ -20,7 +21,7 @@ function Fields({ client, onChange = vi.fn(), initial = { unit_id: unitA.unit_id
   return <FarmSupplementFields client={client} company={company} allowed disabled={false} unitId={values.unit_id} cycleId={values.cycle_id} batchId={values.batch_id} onChange={patch => { onChange(patch); setValues(previous => ({ ...previous, ...patch })) }} />
 }
 beforeEach(() => sessionStorage.clear())
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 
 it('必要目录完整翻页后显示已结束原批次，选择实际轮次可明确清空旧cycle且不改原批次', async () => {
   const changes = vi.fn(), request = vi.fn(async (path: string) => path.includes('supplement-unit-options') ? page([unitA, unitB]) : path.includes('cursor=next') ? { ...context([batchB]), ...page([batchB]) } : { ...context(), ...page([batchA], true, 'next') })
@@ -91,8 +92,7 @@ function installFetch(extra: (path: string, init: RequestInit) => Response | Pro
 }
 async function selectCompany() {
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '试用公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   await screen.findByRole('navigation', { name: '生产管理分区' })
 }
 

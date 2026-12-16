@@ -21,8 +21,9 @@ import QrLogin from './QrLogin'
 import { httpQrClient, createDemoQrClient } from './api/qrLogin'
 import PasswordInput from './PasswordInput'
 import AdminTopbar from './AdminTopbar'
+import CompanyScope from './CompanyScope'
 import { accessibleCompanyIds, companyPages, isPlatformAdmin, platformPages, rememberCompanyNames, resetCompanyNames, soleCompanyOf, topbarCompany, useCompanyNames } from './companyContext'
-import { companyUrlChanged, resetCompanySelection, switchCompany, useCompanyChoice, type MyCompany } from './companySelection'
+import { CompanyIdContext, companyUrlChanged, resetCompanySelection, switchCompany, useCompanyChoice, type MyCompany } from './companySelection'
 import { resetTopbarContext } from './AdminTopbar'
 import { ScopeBar, StationSelect, defaultStation, rememberStation, rememberedStation, resetPondProbe, stationScopedPages, stationWithPonds, type PondProbeOperation } from './stationScope'
 import { GUIDE_QUERY_KEYS, clearProbeProgress } from './deviceBoard/addProbeProgress'
@@ -31,6 +32,7 @@ import DemoCapabilities from './DemoCapabilities'
 import AdminSidebar, { adminNavGroups, adminPageHref, adminPageAllowed, farmSidePages, initialAdminPage, retiredAdminPage, type AdminPage } from './AdminSidebar'
 import RetiredFeature from './RetiredFeature'
 import type { BoxReady } from './deviceBoard/InstallWizard'
+import { useOnboardingCompanies } from './deviceBoard/companyScope'
 import { useAlertBadge } from './alerts/useAlertBadge'
 import { useMemberAuthority } from './peopleBoard/useMemberAuthority'
 import './shell.css'
@@ -427,8 +429,8 @@ function PondDeviceContent({page,station,data,user,pond,onPage,onRefresh}:{page:
 
 /**
  * 公司级页面（塘总览/设备中心/人员/预警/提醒设置/更多农事功能/人员高级设置）在外壳与侧栏层按合并权限放行；
- * 每家公司的权限由页面自己判断（页面有公司选择框，无权限只显示在选择框下方，用户可以切回别的公司）。
- * 不能按地址栏 company_id 收窄：选中一家没有权限的公司后，整页（连同公司选择框）会被换成“无权限”，用户切不回来。
+ * 每家公司的权限由页面自己判断（无权限只显示在页面里，用户可以从顶栏切回别的公司）。
+ * 不能按地址栏 company_id 收窄：选中一家没有权限的公司后，侧栏入口和整页都会被换成“无权限”。
  */
 const companyLevelPage = (page: Page) => companyPages.includes(page)
 /** 不需要管理数据的页面：直接用精简外壳，不读管理快照。 */
@@ -479,7 +481,7 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
   useEffect(() => rememberCompanyNames(data.organizations), [data.organizations])
   // 选定的公司直接用列表里的名字，顶栏、额度细线和下拉框是同一家
   const chosen = allCompanies ? undefined : companies.find(item => item.organization_id === company)
-  const topbarCurrent = chosen ? { id: chosen.organization_id, name: chosen.name } : topbarCompany({ page, platformAdmin, companyId: company, station: selectedStation, names: companyNames, soleCompanyId: soleCompanyOf(user.roles, inheritedAccess, data.organizations), allowedCompanyIds: accessibleCompanyIds(inheritedAccess, data.organizations) })
+  const topbarCurrent = chosen ? { id: chosen.organization_id, name: chosen.name } : topbarCompany({ page, platformAdmin, companyId: company, station: companyPending ? null : selectedStation, names: companyNames, soleCompanyId: soleCompanyOf(user.roles, inheritedAccess, data.organizations), allowedCompanyIds: accessibleCompanyIds(inheritedAccess, data.organizations) })
   const topbarContext = topbarCurrent.name
   // 换公司后重新挂载页面内容（填到一半的表单属于原来的公司）
   const [contentKey, setContentKey] = useState(0)
@@ -587,24 +589,24 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
   ) : page === 'billing' ? (
     <BillingPage companyNames={companyNames} />
   ) : page === 'people' ? (
-    adminApi.mode === 'api' ? <PeopleWorkspace platformAdmin={platformAdmin} /> : <section className="page-section"><h1>人员</h1><p>请使用在线管理模式。</p></section>
+    adminApi.mode === 'api' ? <CompanyScope><PeopleWorkspace platformAdmin={platformAdmin} /></CompanyScope> : <section className="page-section"><h1>人员</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'company-settings' ? (
-    adminApi.mode === 'api' ? <CompanySettingsPage platformAdmin={platformAdmin} /> : <section className="page-section"><h1>公司设置</h1><p>请使用在线管理模式。</p></section>
+    adminApi.mode === 'api' ? <CompanyScope><CompanySettingsPage platformAdmin={platformAdmin} /></CompanyScope> : <section className="page-section"><h1>公司设置</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'ai-membership' ? (
-    adminApi.mode === 'api' ? <AiMembershipPage /> : <section className="page-section"><h1>AI 会员</h1><p>请使用在线管理模式。</p></section>
+    adminApi.mode === 'api' ? <CompanyScope><AiMembershipPage /></CompanyScope> : <section className="page-section"><h1>AI 会员</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'devices' ? (
-    adminApi.mode === 'api' ? <DeviceBoardWorkspace user={user} onOpen={setPage} /> : <section className="page-section"><h1>设备中心</h1><p>请使用在线管理模式。</p></section>
+    adminApi.mode === 'api' ? <CompanyScope><DeviceBoardWorkspace user={user} onOpen={setPage} /></CompanyScope> : <section className="page-section"><h1>设备中心</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'add-box' || page === 'add-probe' ? (
     adminApi.mode !== 'api' ? <section className="page-section"><h1>{page === 'add-box' ? '加盒子' : '加探头'}</h1><p>请使用在线管理模式（需要真实接口与浏览器串口）。</p></section>
       : page === 'add-box' ? <InstallWizard user={user} onExit={() => setPage('devices')} onBoxReady={ready => continueToProbes(ready, setPage)} /> : <AddProbeGuide user={user} onExit={() => setPage('devices')} onAddBox={() => setPage('add-box')} />
   ) : page === 'ponds' ? (
-    adminApi.mode === 'api' ? <PondBoardWorkspace /> : <section className="page-section"><h1>塘总览</h1><p>请使用在线管理模式。</p></section>
+    adminApi.mode === 'api' ? <CompanyScope><PondBoardWorkspace /></CompanyScope> : <section className="page-section"><h1>塘总览</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'alerts' ? (
-    adminApi.mode === 'api' ? <AlertList /> : <section className="page-section"><h1>预警列表</h1><p>请使用在线管理模式。</p></section>
+    adminApi.mode === 'api' ? <CompanyScope><AlertList /></CompanyScope> : <section className="page-section"><h1>预警列表</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'alert-settings' ? (
-    adminApi.mode === 'api' ? <AlertSettings /> : <section className="page-section"><h1>提醒设置</h1><p>请使用在线管理模式。</p></section>
+    adminApi.mode === 'api' ? <CompanyScope><AlertSettings /></CompanyScope> : <section className="page-section"><h1>提醒设置</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'farm' ? (
-    adminApi.mode === 'api' ? <FarmWorkspace platformAdmin={platformAdmin} /> : <section className="page-section"><h1>更多农事功能</h1><p>请使用在线管理模式，或显式启用的本地演练入口。</p></section>
+    adminApi.mode === 'api' ? <CompanyScope><FarmWorkspace platformAdmin={platformAdmin} /></CompanyScope> : <section className="page-section"><h1>更多农事功能</h1><p>请使用在线管理模式，或显式启用的本地演练入口。</p></section>
   ) : page === 'organizations' ? (
     <OrganizationPage actorId={user.userId} organizations={scopedData.organizations} roles={user.roles} onRefresh={onRefresh} onDetail={setDetail} renderTransition={organizationTransition} onPeople={id=>{const url=new URL(window.location.href);url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');window.history.replaceState(window.history.state,'',url.pathname+url.search);setPage('people')}} onStations={id=>{const url=new URL(window.location.href);url.searchParams.set('company_id',id);url.searchParams.delete('people_member_id');url.searchParams.delete('unit_id');window.history.replaceState(window.history.state,'',url.pathname+url.search);setPage('stations')}} />
   ) : page === 'stations' ? (
@@ -663,23 +665,32 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onSelectCo
   const [notice, setNotice] = useState('')
   const companyNames = useCompanyNames()
   const platformAdmin = isPlatformAdmin(user.roles)
-  // 按基地取数的页面等管理数据读到后由完整外壳选；加盒子、加探头带着基地或公司进来时由页面自己报出公司，不改写它报的
+  // 按基地取数的页面等管理数据读到后由完整外壳选；加盒子、加探头要先知道地址栏的基地属于哪家公司
   const shellPage = companyShellPages.includes(page)
-  const query = new URLSearchParams(window.location.search)
-  const selfReported = ['add-box', 'add-probe'].includes(page) && (query.has('station_id') || query.has('company_id'))
-  const { companyId: company, pending: companyPending, options: companies } = useCompanyChoice({ hold: !shellPage || platformPages.includes(page) || selfReported, userId: user.userId })
+  const onboarding = useOnboardingCompanies(inheritedAccess, !adminPageAllowed(page, inheritedAccess, platformAdmin) ? null : page === 'add-box' ? 'gateway:create' : page === 'add-probe' ? 'sensor:create' : null)
+  const companyHeld = !shellPage || platformPages.includes(page) || onboarding.pending
+  const { companyId: company, pending, options: companies } = useCompanyChoice({ hold: companyHeld, stationCompany: onboarding.stationCompany, stationCompanies: onboarding.companies, userId: user.userId })
+  const companyPending = pending || onboarding.pending
+  // 顶栏没有公司可选时（一家都没读到），加盒子、加探头自己选公司
+  const scopedCompany = companies.length ? company : ''
   // 换公司后重新挂载页面，页面按地址栏的公司重新读取
   const [contentKey, setContentKey] = useState(0)
   const chooseCompany = (id: string) => {
     if (id === company || !onSelectCompany(id)) return
     setContentKey(value => value + 1)
+    // 加盒子、加探头选的基地属于原来的公司：回到设备中心
+    if (page === 'add-box' || page === 'add-probe') setPage('devices')
     if (!shellPage && error) onRetry()
   }
   // 公司级页面在外壳层按合并权限放行（与完整外壳同一规则），每家公司的权限由页面自己判断
   const access = inheritedAccess
   const alertBadge = useAlertBadge(adminApi.mode === 'api' && adminPageAllowed('alerts', access))
   const memberAuthority = useMemberAuthority(adminApi.mode === 'api' && adminPageAllowed('people', inheritedAccess, platformAdmin))
-  const topbarCurrent = topbarCompany({ page, platformAdmin, companyId: company, names: companyNames, soleCompanyId: soleCompanyOf(user.roles, inheritedAccess), allowedCompanyIds: accessibleCompanyIds(inheritedAccess) })
+  // 定下来的公司直接用列表里的名字；加盒子、加探头只显示页面用的那一家，还没定下来时不猜
+  const chosen = companyHeld ? undefined : companies.find(item => item.organization_id === company)
+  const onboardingName = companyNames.get(company) ?? ''
+  const topbarCurrent = chosen ? { id: chosen.organization_id, name: chosen.name } : page === 'add-box' || page === 'add-probe' ? { id: onboardingName && company, name: onboardingName }
+    : topbarCompany({ page, platformAdmin, companyId: company, names: companyNames, soleCompanyId: soleCompanyOf(user.roles, inheritedAccess), allowedCompanyIds: accessibleCompanyIds(inheritedAccess) })
   const topbarContext = topbarCurrent.name
   const stationId = new URLSearchParams(window.location.search).get('station_id') ?? undefined
   // 已在“加探头”时再点菜单里的“加探头”：重新进入（有上次的进度就先问继续还是加一只新探头），不是原地不动
@@ -707,7 +718,7 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onSelectCo
       <main id="main" tabIndex={-1} className={shellPage ? '' : 'empty-state'} aria-busy={!shellPage && !error}>
         {/* 退出失败等提示在所有页面都显示（包括农事/预警页面） */}
         {notice && <div className="toast" role="status">{notice}<button type="button" onClick={() => setNotice('')}>关闭</button></div>}
-        {!adminPageAllowed(page, access, platformAdmin) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : companyPending ? <p className="loading" role="status">正在读取公司…</p> : page === 'roles' ? <RouteContent key={`${page}-${contentKey}`}><RoleSettingsPage /></RouteContent> : page === 'platform-settings' ? <RouteContent key={`${page}-${contentKey}`}><PlatformSettingsPage /></RouteContent> : page === 'insurers' ? <RouteContent key={`${page}-${contentKey}`}><InsurersPage /></RouteContent> : page === 'crops' ? <RouteContent key={`${page}-${contentKey}`}><CropsPage /></RouteContent> : page === 'billing' ? <RouteContent key={`${page}-${contentKey}`}><BillingPage companyNames={companyNames} /></RouteContent> : page === 'people' ? <RouteContent key={`${page}-${contentKey}`}><PeopleWorkspace platformAdmin={platformAdmin} /></RouteContent> : page === 'company-settings' ? <RouteContent key={`${page}-${contentKey}`}><CompanySettingsPage platformAdmin={platformAdmin} /></RouteContent> : page === 'ai-membership' ? <RouteContent key={`${page}-${contentKey}`}><AiMembershipPage /></RouteContent> : page === 'devices' ? <RouteContent key={`${page}-${contentKey}`}><DeviceBoardWorkspace user={user} onOpen={setPage} /></RouteContent> : page === 'add-box' ? <RouteContent key={`${page}-${contentKey}`}><InstallWizard user={user} onExit={() => setPage('devices')} onBoxReady={ready => continueToProbes(ready, setPage)} /></RouteContent> : page === 'add-probe' ? <RouteContent key={`${page}-${contentKey}`}><AddProbeGuide key={probeEntry} user={user} onExit={() => setPage('devices')} onAddBox={() => setPage('add-box')} /></RouteContent> : page === 'ponds' ? <RouteContent key={`${page}-${contentKey}`}><PondBoardWorkspace /></RouteContent> : page === 'alerts' ? <RouteContent key={`${page}-${contentKey}`}><AlertList /></RouteContent> : page === 'alert-settings' ? <RouteContent key={`${page}-${contentKey}`}><AlertSettings /></RouteContent> : page === 'farm' ? <RouteContent key={`${page}-${contentKey}`}><FarmWorkspace /></RouteContent> : <>
+        {!adminPageAllowed(page, access, platformAdmin) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : companyPending ? <p className="loading" role="status">正在读取公司…</p> : page === 'roles' ? <RouteContent key={`${page}-${contentKey}`}><RoleSettingsPage /></RouteContent> : page === 'platform-settings' ? <RouteContent key={`${page}-${contentKey}`}><PlatformSettingsPage /></RouteContent> : page === 'insurers' ? <RouteContent key={`${page}-${contentKey}`}><InsurersPage /></RouteContent> : page === 'crops' ? <RouteContent key={`${page}-${contentKey}`}><CropsPage /></RouteContent> : page === 'billing' ? <RouteContent key={`${page}-${contentKey}`}><BillingPage companyNames={companyNames} /></RouteContent> : page === 'people' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><PeopleWorkspace platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : page === 'company-settings' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><CompanySettingsPage platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : page === 'ai-membership' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><AiMembershipPage /></CompanyScope></RouteContent> : page === 'devices' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><DeviceBoardWorkspace user={user} onOpen={setPage} /></CompanyScope></RouteContent> : page === 'add-box' ? <RouteContent key={`${page}-${contentKey}`}><CompanyIdContext.Provider key={scopedCompany} value={scopedCompany}><InstallWizard user={user} onExit={() => setPage('devices')} onBoxReady={ready => continueToProbes(ready, setPage)} /></CompanyIdContext.Provider></RouteContent> : page === 'add-probe' ? <RouteContent key={`${page}-${contentKey}`}><CompanyIdContext.Provider key={scopedCompany} value={scopedCompany}><AddProbeGuide key={probeEntry} user={user} onExit={() => setPage('devices')} onAddBox={() => setPage('add-box')} /></CompanyIdContext.Provider></RouteContent> : page === 'ponds' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><PondBoardWorkspace /></CompanyScope></RouteContent> : page === 'alerts' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><AlertList /></CompanyScope></RouteContent> : page === 'alert-settings' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><AlertSettings /></CompanyScope></RouteContent> : page === 'farm' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><FarmWorkspace /></CompanyScope></RouteContent> : <>
         <h1>{error ? '管理数据暂不可用' : '已登录，正在更新管理数据'}</h1>
         <p role={error ? 'alert' : 'status'}>{error ? `登录已完成，数据读取失败：${error}` : '正在读取你有权限查看的资料。完成后自动显示，不需要重新登录。'}</p>
         {error && <Button variant="primary" onClick={onRetry}>重新加载数据</Button>}</>}

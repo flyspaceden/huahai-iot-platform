@@ -1,5 +1,5 @@
 // 公司级页面：外壳与侧栏按合并权限放行，每家公司的权限由页面自己判断。
-// 选中一家没有该页面权限的公司后，公司选择框仍在，“无权限”只出现在选择框下方，用户可以切回原来的公司。
+// 从顶栏选中一家没有该页面权限的公司后，“无权限”只出现在页面里，用户可以从顶栏切回原来的公司。
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
 import { FarmClient } from './api/farm'
@@ -52,19 +52,19 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
 
 async function switchBackAndForth() {
-  const page = await screen.findByRole('heading', { level: 1, name: '预警列表' })
-  const section = page.closest('section')!
-  await within(section).findByText('没有进行中的预警')
-  fireEvent.change(within(section).getByLabelText('公司'), { target: { value: orgY } })
-  // 乙公司没有预警权限：只在选择框下方提示，页面与选择框都还在，侧栏入口也还在
-  expect(await within(section).findByText('没有查看预警的权限')).toBeInTheDocument()
-  expect(within(section).getByLabelText('公司')).toHaveValue(orgY)
+  const topbar = () => screen.getByRole('combobox', { name: '公司' })
+  await screen.findByRole('heading', { level: 1, name: '预警列表' })
+  await screen.findByText('没有进行中的预警')
+  fireEvent.change(topbar(), { target: { value: orgY } })
+  // 乙公司没有预警权限：只在页面里提示，侧栏入口也还在
+  expect(await screen.findByText('没有查看预警的权限')).toBeInTheDocument()
+  expect(topbar()).toHaveValue(orgY)
   expect(screen.queryByText('当前账号没有此功能的查看权限，请从导航选择已授权功能。')).not.toBeInTheDocument()
   expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
   expect(navButton('预警列表')).toBeInTheDocument()
   // 切回甲公司
-  fireEvent.change(within(section).getByLabelText('公司'), { target: { value: orgX } })
-  expect(await within(section).findByText('没有进行中的预警')).toBeInTheDocument()
+  fireEvent.change(topbar(), { target: { value: orgX } })
+  expect(await screen.findByText('没有进行中的预警')).toBeInTheDocument()
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('company_id')).toBe(orgX))
 }
 

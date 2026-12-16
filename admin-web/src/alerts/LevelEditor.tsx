@@ -15,6 +15,11 @@ export function rowsFrom(items: AlertItem[]): LevelRow[] {
   return items.map(item => ({ item, draft: toDraft(item) }))
 }
 
+/** 页面上的提醒项和已保存的不一样（改过、添加或移除过）。 */
+export function rowsChanged(rows: LevelRow[], items: AlertItem[]): boolean {
+  return JSON.stringify(rows.map(row => row.draft)) !== JSON.stringify(items.map(toDraft))
+}
+
 /**
  * 塘提醒项保存时要提交的行：已设置过的（configured 不是 false）、新添加的、以及用户开启或改过的预填项。
  * 后端整塘保存“提交了什么就是什么”，没提交的指标仍按公司默认值以“未开启”预填显示。

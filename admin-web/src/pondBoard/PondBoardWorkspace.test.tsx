@@ -3,11 +3,13 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { FarmClient } from '../api/farm'
 import { notifyAlertsChanged } from '../alerts/api'
 import PondBoardWorkspace, { POND_ALERT_POLL_MS, summarizePondAlerts } from './PondBoardWorkspace'
+import { openCompany } from '../test/farmCompany'
 
 const alertRow = (id: string, unit: string, severity: 'WARNING' | 'CRITICAL' = 'WARNING') => ({ alert_id: id, unit_id: unit, severity })
 const counts = { active: 0, handling: 0, recovered_today: 0 }
 
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+beforeEach(() => openCompany('o'))
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); window.history.replaceState(null, '', '/') })
 
 it('summarizePondAlerts 按游标读完每种状态的全部页，同一条预警只算一次', async () => {
   const client = new FarmClient()

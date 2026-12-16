@@ -4,9 +4,10 @@ import { FarmRequestError } from './api/farm'
 import FarmWorkspace from './FarmWorkspace'
 import type { FarmClient } from './api/farm'
 import { reportDetail, reportOptions } from './qualityReportTestFixtures'
+import { openCompany } from './test/farmCompany'
 
 beforeEach(() => { window.history.replaceState({}, '', '/'); localStorage.clear() })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 it('权限刷新后用户明确继续同命令；实际422归档并恢复所选塘日期原稿', async () => {
   sessionStorage.clear(); let writes = 0
   const request = vi.fn(async (path: string, method = 'GET', _body?: unknown) => {
@@ -80,7 +81,7 @@ it('生产管理首次报告账号直接落到报告中心，三类权限各自�
     if (path.endsWith('/quality-report-options')) return data(reportOptions)
     return data({ items: [], next_cursor: null, has_more: false })
   }))
-  render(<FarmWorkspace />); await screen.findByRole('option', { name: '报告公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  render(<FarmWorkspace />);openCompany(company)
   expect(await screen.findByRole('heading', { name: '报告中心' })).toBeVisible(); expect(screen.getByRole('button', { name: '报告中心' })).toHaveAttribute('aria-current', 'page'); expect(screen.getByRole('button', { name: '检测资料' })).toBeVisible(); expect(screen.queryByRole('button', { name: '标准依据' })).not.toBeInTheDocument()
   expect(calls.some(path => /production\/events|overview-settings|photo-assignment-units/.test(path))).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: '检测资料' })); await screen.findByRole('heading', { name: '检测资料' }); expect(new URLSearchParams(window.location.search).get('farm-section')).toBe('labDocuments')

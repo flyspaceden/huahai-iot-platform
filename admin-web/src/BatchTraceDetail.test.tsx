@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import BatchTraceDetail from './BatchTraceDetail'
 import FarmWorkspace from './FarmWorkspace'
 import simulatedResponse from './test/fixtures/batch-trace-simulated.json'
+import { openCompany } from './test/farmCompany'
 
 const names = new Map([['pond-a', '甲塘'], ['pond-b', '乙塘'], ['fish', '鲈鱼']])
 const fixture = () => ({
@@ -19,7 +20,7 @@ const fixture = () => ({
   ],
   source_precision: 'UNIT_CYCLE_ONLY',
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); window.history.replaceState(null, '', '/') })
 
 it('国内时间去掉时区后缀并保留秒，日期不补时间、未知时区明确回退且不猜缺失偏移', () => {
   const value = { ...fixture(), batch: { ...fixture().batch, station_id: 'base' } }
@@ -160,8 +161,7 @@ it('FarmWorkspace 批次入口使用专用详情且只读一次相同追溯响�
     return data({ items: [], has_more: false, next_cursor: null })
   }))
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '模拟公司' })
-  fireEvent.change(await screen.findByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   fireEvent.click(await screen.findByRole('button', { name: '批次与作业' }))
   const list = await screen.findByRole('region', { name: '批次追溯' })
   fireEvent.click(await within(list).findByRole('button', { name: '查看详情' }))

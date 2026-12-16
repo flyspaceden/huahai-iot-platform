@@ -2,7 +2,7 @@
 // 选公司的顺序：地址栏 → 本用户上次用的 → 第一家。
 import { createContext, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
 import { adminApi } from './api'
-import { rememberMyCompanies } from './companyContext'
+import { rememberCompanyNames, rememberMyCompanies } from './companyContext'
 
 export type MyCompany = { organization_id: string; name: string }
 type CompanyList = { state: 'idle' | 'loading' | 'ready' | 'failed'; companies: readonly MyCompany[] }
@@ -10,7 +10,7 @@ type CompanyList = { state: 'idle' | 'loading' | 'ready' | 'failed'; companies: 
 /** 与 useFarmCompany 中的 FARM_COMPANY_EVENT 同名（这里不引用 pondBoard，避免外壳首屏带上页面代码）。 */
 const FARM_COMPANY_EVENT = 'huahai-farm-company-changed'
 /** 属于某一家公司的地址栏参数：换公司时去掉。 */
-const COMPANY_SCOPED_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'people_member_id', 'quality-report', 'device_station', 'device_pond']
+const COMPANY_SCOPED_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'people_member_id', 'quality-report', 'device_station', 'device_pond', 'install']
 
 /** 分页读全“我的公司”（农事接口按需动态加载，不进外壳首屏）。 */
 async function loadMyCompanies() {
@@ -56,6 +56,14 @@ export function useMyCompanies(): { state: 'loading' | 'ready' | 'failed'; compa
 }
 /** 公司有增减或改名后重读。 */
 export function reloadMyCompanies() { if (adminApi.mode === 'api') load() }
+
+/** 页面读到的公司名比列表新（如刚改过名）：顶栏跟着换。 */
+export function noteCompanyName(id: string, name: string) {
+  if (!name) return
+  rememberCompanyNames([{ organization_id: id, name }])
+  if (list.companies.some(company => company.organization_id === id && company.name !== name))
+    publish({ ...list, companies: list.companies.map(company => company.organization_id === id ? { ...company, name } : company) })
+}
 
 export function pickCompany(companies: readonly MyCompany[], requested: string, remembered: string | null): string {
   const mine = (id: string | null) => companies.find(company => company.organization_id === id)?.organization_id

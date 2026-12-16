@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
+import { companySwitchAsks, openCompany } from './test/farmCompany'
 
 const company = 'catalog-company'
 const response = (data: unknown) => new Response(JSON.stringify({ data }), { headers: { 'Content-Type': 'application/json' } })
@@ -31,10 +32,10 @@ beforeEach(() => {
     return response({ items: [], has_more: false })
   }))
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 async function open() {
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '档案验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+openCompany(company)
   fireEvent.click(await screen.findByRole('button', { name: '饲料与仓库' }))
   const summary = screen.queryByText('仓库与饲料档案'); if (summary) fireEvent.click(summary)
 }
@@ -66,7 +67,7 @@ it.each(['warehouse_id', 'organization_id', 'version', 'name'])('错误%s回执�
   await open(); fireEvent.click(row('原仓库').getByRole('button', { name: '修改仓库名称' }))
   const form = within(screen.getByRole('dialog')); fireEvent.change(form.getByLabelText('仓库名称'), { target: { value: '新仓库' } }); malformed = key
   fireEvent.click(form.getByRole('button', { name: '修改仓库名称' })); await form.findByRole('button', { name: '用原操作重试' })
-  expect(screen.getByLabelText('当前公司')).toBeDisabled(); expect(form.getByRole('button', { name: '关闭编辑' })).toBeDisabled(); expect(form.getByLabelText('仓库名称')).toHaveValue('新仓库')
+  expect(companySwitchAsks()).toBe(true); expect(form.getByRole('button', { name: '关闭编辑' })).toBeDisabled(); expect(form.getByLabelText('仓库名称')).toHaveValue('新仓库')
   fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(writes[0]).toEqual(writes[1]); expect(warehouse.version).toBe(2)
 })

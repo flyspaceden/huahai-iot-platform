@@ -12,6 +12,7 @@ import { readStatusText, usableConfiguration, type CollectionConfig, type Point,
 import { readAuthorizedCollection, readOnboardingStations } from '../api/http'
 import { adminApi } from '../api'
 import { isPlatformAdmin, soleCompanyOf } from '../companyContext'
+import { CompanyIdContext, useUnsavedGuard } from '../companySelection'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import type { AuthenticatedUser, ProtocolMetric, Station } from '../types'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, cx } from '../design'
@@ -147,11 +148,13 @@ function Progress({ stage }: { stage: GuideStage }) {
 // ———————————————————————————————— 第 1 步：选塘和盒子
 
 function PickBox({ user, initial, onPicked, onAddBox, onCompany, companyId }: { user: AuthenticatedUser; initial?: { stationId?: string; gatewayId?: string }; onPicked: (ctx: Context) => void; onAddBox?: () => void
-  /** 当前公司（设备中心选的或地址栏 company_id），用来预填“公司”；平台管理员仍可改 */
+  /** 没有顶栏可选公司的地方预填的公司；平台管理员仍可改 */
   companyId?: string
   /** 公司定下来（自动或手选）时告诉引导：只接续这家公司的进度 */
   onCompany?: (organizationId: string) => void }) {
   const access = useContext(PermissionContext)
+  // 后台里公司由顶栏定，只列这家公司的基地
+  const fixed = useContext(CompanyIdContext)
   const [bases, setBases] = useState<InstallBase[] | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -164,23 +167,25 @@ function PickBox({ user, initial, onPicked, onAddBox, onCompany, companyId }: { 
     if (adminApi.mode !== 'api') { setBases([]); return }
     readOnboardingStations(access, 'sensor:create').then(rows => {
       if (!live) return
-      const list = parseBases(rows as Row[])
+      const list = parseBases(rows as Row[]).filter(b => !fixed || b.organizationId === fixed)
       setBases(list)
       const requested = list.find(b => b.id === (initial?.stationId ?? new URLSearchParams(window.location.search).get('station_id')))
       const companies = [...new Set(list.map(b => b.organizationId))]
-      const wanted = companyId || new URLSearchParams(window.location.search).get('company_id') || ''
+      const wanted = fixed || companyId || new URLSearchParams(window.location.search).get('company_id') || ''
       setCompany(requested?.organizationId ?? (companies.includes(wanted) ? wanted : companies.length === 1 ? companies[0] : ''))
       setBaseId(requested?.id ?? (list.length === 1 ? list[0].id : ''))
       // 地址栏没有基地、只残留塘口 / 盒子参数时，对不上，去掉（带基地的由预设核对或塘口范围自己核对）
       if (!initial?.stationId && !new URLSearchParams(window.location.search).get('station_id')) dropParams(['unit_id', 'gateway_id', 'check'])
+      // 地址栏的基地不是顶栏这家公司的：去掉
+      else if (fixed && !requested) dropParams(['station_id', 'unit_id', 'gateway_id', 'check'])
     }).catch(() => { if (live) setError('授权基地暂时没有读取成功，请稍后重试。') })
     return () => { live = false }
-  }, [access, attempt, initial?.stationId, companyId])
+  }, [access, attempt, initial?.stationId, companyId, fixed])
   const companies = useMemo(() => [...new Set((bases ?? []).map(b => b.organizationId))], [bases])
   const companyLabel = useCompanyLabels(companies)
   useEffect(() => { if (company) onCompany?.(company) }, [company, onCompany])
   // 先按权限定范围：平台管理员先选公司 → 基地 → 塘；公司账号（只有自己公司）直接选基地 → 塘
-  const chooseCompany = isPlatformAdmin(user.roles) || companies.length > 1
+  const chooseCompany = !fixed && (isPlatformAdmin(user.roles) || companies.length > 1)
   const inCompany = (bases ?? []).filter(b => (company ? b.organizationId === company : !chooseCompany))
   const base = inCompany.find(b => b.id === baseId)
   const baseAccess = base ? companyFunctionAccess(access, base.organizationId) : access
@@ -367,19 +372,20 @@ export function DataCheck({ gatewayId, stationId, metrics, onAllReceived, focus,
 // ———————————————————————————————— 引导本体
 
 export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备中心', preset, onAddBox, companyId }: { user: AuthenticatedUser; onExit?: () => void; exitLabel?: string
-  /** 当前公司（设备中心选的公司）；不传时读地址栏 company_id */
+  /** 没有顶栏可选公司的地方（本地样张）的当前公司；不传时读地址栏 company_id */
   companyId?: string
   /** 带进来的盒子；不传时从地址栏读（“加盒子”完成后跳过来）。 */
   preset?: GuidePreset
   /** 选的塘没有盒子时“先加盒子”。 */
   onAddBox?: () => void }) {
   const access = useContext(PermissionContext)
+  const fixed = useContext(CompanyIdContext)
   const uid = user.userId ?? 'anonymous'
   const start = useMemo(() => preset ?? presetFromLocation(window.location.search), [preset])
   // “查看为什么没数据”只是看一眼，不算一次加探头：不问继续、不写进度、不动已有进度（转去“加探头”后才算）
   const [checking, setChecking] = useState(start?.mode === 'check')
   // 只接续同一家公司的进度：公司由地址栏、公司账号自己的公司，或第 1 步里定下的公司决定（平台管理员选了公司才问）
-  const [scopeCompany, setScopeCompany] = useState(() => companyId || new URLSearchParams(window.location.search).get('company_id') || soleCompanyOf(user.roles, user.functionAccess) || '')
+  const [scopeCompany, setScopeCompany] = useState(() => fixed || companyId || new URLSearchParams(window.location.search).get('company_id') || soleCompanyOf(user.roles, user.functionAccess) || '')
   const [dismissed, setDismissed] = useState(start?.mode === 'check')
   const [stage, setStage] = useState<GuideStage>('pick')
   const [ctx, setCtx] = useState<Context | null>(null)
@@ -394,6 +400,8 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
   const [focus, setFocus] = useState(() => (start?.mode === 'check' && start.sensorAddress ? { target: { busId: start.sensorBus, address: start.sensorAddress }, sensorName: start.sensorName } : undefined))
   // 这台盒子上刚加的探头已经收到数据：之后去“确认收到数据”不再记进度（不会被当成没做完）
   const [doneBox, setDoneBox] = useState<string | null>(null)
+  // 正在给盒子加探头（这只还没收到数据）时，换公司先问
+  useUnsavedGuard(stage === 'probes' && ctx?.gatewayId !== doneBox)
   const resume = useMemo(() => {
     if (dismissed || !scopeCompany || stage !== 'pick' || presetLoading) return null
     const saved = readSaved(uid, scopeCompany)
@@ -446,7 +454,7 @@ export default function AddProbeGuide({ user, onExit, exitLabel = '返回设备�
     readOnboardingStations(access, 'sensor:create').then(async rows => {
       if (!live) return
       const base = parseBases(rows as Row[]).find(b => b.id === start.stationId)
-      const company = companyId || new URLSearchParams(window.location.search).get('company_id')
+      const company = fixed || companyId || new URLSearchParams(window.location.search).get('company_id')
       if (!base || (company && base.organizationId !== company)) { ignore('找不到这个盒子所在的基地，或你没有给它加探头的权限。请在下面重新选择。'); return }
       setPickInitial({ stationId: base.id })
       if (start.mode !== 'check') setScopeCompany(current => current || base.organizationId)

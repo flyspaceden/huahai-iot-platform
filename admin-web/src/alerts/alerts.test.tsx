@@ -8,6 +8,7 @@ import { AdminRequestError } from '../api/http'
 import { alertError, alertTitle, groupTimeline, measureOptions, measureOptionsFor, metricName, myOaState, recipientOaState, waveSummary, type AlertDetail, type AlertLog, type AlertRow, type UnitAlertSettings } from './api'
 import { BADGE_FIRST_MS, useAlertBadge } from './useAlertBadge'
 import { FARM_COMPANY_EVENT } from '../pondBoard/useFarmCompany'
+import { openCompany } from '../test/farmCompany'
 
 const row = (over: Partial<AlertRow>): AlertRow => ({
   alert_id: 'a1', unit_id: 'u1', unit_name: '1号塘', unit_code: null, station_name: '示例基地', kind: 'WATER', metric_code: 41206,
@@ -36,6 +37,7 @@ function mockFarm(handler: Handler, permissions = ['iot.alerts.read', 'iot.alert
   return calls
 }
 
+beforeEach(() => openCompany('o'))
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); window.history.replaceState(null, '', '/') })
 
 it('renders counts and critical first', async () => {

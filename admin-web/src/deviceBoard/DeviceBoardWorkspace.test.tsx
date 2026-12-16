@@ -8,6 +8,7 @@ import type { ReactElement } from 'react'
 import { PermissionContext } from '../PermissionContext'
 import type { AuthenticatedUser } from '../types'
 import type { FunctionAccess } from '../functionPermissions'
+import { openCompany } from '../test/farmCompany'
 
 // 加探头引导（另有完整测试）：这里只看设备中心带进去的盒子与模式
 vi.mock('./AddProbeGuide', () => ({ default: ({ preset, onExit }: { preset?: { mode: string; gatewayId: string; unitId: string; stationId: string; sensorBus?: string; sensorAddress?: number; sensorName?: string }; onExit?: () => void }) => (
@@ -45,7 +46,8 @@ function mount(orders: unknown[] = [], permissions = ['collection.read', 'collec
   return calls
 }
 
-afterEach(() => vi.restoreAllMocks())
+beforeEach(() => openCompany('o'))
+afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
 
 it('有问题的设备排在前面，并显示概况', async () => {
   mount()
@@ -115,7 +117,7 @@ describe('安装新盒子入口（向导）', () => {
   })
 
   it('地址带 install=1（旧“新增网关接入”入口）时直接打开向导', async () => {
-    window.history.replaceState(null, '', '/?workspace=devices&install=1')
+    window.history.replaceState(null, '', '/?workspace=devices&company_id=o&install=1')
     mount([], undefined, <DeviceBoardWorkspace user={installer} />)
     expect(await screen.findByRole('region', { name: '加盒子' })).toBeInTheDocument()
   })
@@ -170,7 +172,7 @@ describe('加盒子 / 加探头 与行上的快捷入口、探头换塘', () => 
       return { items: [] }
     })
     vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
-    window.history.replaceState(null, '', '/?workspace=devices')
+    window.history.replaceState(null, '', '/?workspace=devices&company_id=o')
     const onOpen = vi.fn((page: string) => { calls.push(page + '?' + new URLSearchParams(window.location.search).toString()) })
     render(<DeviceBoardWorkspace user={installer} onOpen={onOpen} />)
     const header = (await screen.findByRole('heading', { name: '设备中心' })).closest('header') as HTMLElement
@@ -704,7 +706,7 @@ describe('筛选与按盒子归组', () => {
     device({ device_id: 'g5', gateway_id: 'g5', name: '旧盒', station_id: null, installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装' }),
   ]
   function mountFilters(search = '') {
-    window.history.replaceState(null, '', '/?workspace=devices' + search)
+    window.history.replaceState(null, '', '/?workspace=devices&company_id=o' + search)
     vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
       if (path.startsWith('/me/companies')) return { items: [{ organization_id: 'o', name: '华海' }], has_more: false, next_cursor: null }
       if (path.endsWith('/bootstrap')) return { member: { permissions: ['collection.read', 'collection.deploy'] }, units: [], stations: [{ station_id: 's1', name: '示例基地' }, { station_id: 's2', name: '河口' }] }

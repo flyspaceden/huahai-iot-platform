@@ -1,0 +1,117 @@
+// 各页面的公司跟着顶栏：页面里没有公司下拉框，换公司后读新公司；旧公司迟到的结果作废；加盒子只列顶栏公司的基地。
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import App from './App'
+import { FarmClient } from './api/farm'
+import { resetCompanyNames } from './companyContext'
+import { resetCompanySelection } from './companySelection'
+import type { AuthenticatedUser } from './types'
+
+const { adminApi, stations } = vi.hoisted(() => ({
+  stations: vi.fn(),
+  adminApi: {
+    mode: 'api' as const, login: vi.fn(), verifyMfa: vi.fn(), verifyMfaRecovery: vi.fn(), restoreSession: vi.fn(), refreshSession: vi.fn(),
+    logout: vi.fn(), changePassword: vi.fn(), getSnapshot: vi.fn(), read: vi.fn(), readPage: vi.fn(), mutate: vi.fn(), clearLocalSession: vi.fn(),
+  },
+}))
+vi.mock('./api', () => ({ adminApi }))
+vi.mock('./api/http', async importOriginal => ({ ...await importOriginal<typeof import('./api/http')>(), readOnboardingStations: stations }))
+
+const orgA = '20000000-0000-4000-8000-00000000000a', orgB = '20000000-0000-4000-8000-00000000000b'
+const names: Record<string, string> = { [orgA]: '甲水产公司', [orgB]: '乙渔业公司' }
+const baseA = { station_id: '10000000-0000-4000-8000-0000000000a1', station_code: 'A1', name: '甲一基地', organization_id: orgA, status: 'ACTIVE' }
+const baseB = { station_id: '10000000-0000-4000-8000-0000000000b1', station_code: 'B1', name: '乙一基地', organization_id: orgB, status: 'ACTIVE' }
+const admin: AuthenticatedUser = { userId: 'u1', displayName: '平台人员', roles: ['PLATFORM_SUPER_ADMIN'] }
+
+// AI 会员只给公司成员看，平台人员没有这个页面
+const member: AuthenticatedUser = { userId: 'u2', displayName: '两家公司成员', roles: ['ORG_ADMIN'] }
+
+let members: string[], alertsName: Record<string, string>
+const request = vi.fn()
+const requestedPaths = () => request.mock.calls.map(([path]) => String(path))
+const param = (key: string) => new URLSearchParams(window.location.search).get(key)
+const topbarCompany = () => within(document.querySelector<HTMLElement>('.topbar')!).getByRole('combobox', { name: '公司' })
+const choose = (id: string) => fireEvent.change(topbarCompany(), { target: { value: id } })
+const bootstrap = (org: string) => ({
+  organization: { organization_id: org, name: names[org] },
+  member: { user_id: 'u1', role_code: 'COMPANY_ADMIN', is_reviewer: false, is_company_permission_owner: true, permissions: ['iot.alerts.read'] },
+  stations: [], groups: [], units: [], species: [], warehouses: [], feed_products: [], feed_lots: [], business_timezones: {}, capabilities: {},
+})
+function respond(path: string): unknown {
+  if (path.startsWith('/me/companies')) return { items: members.map(id => ({ organization_id: id, name: names[id] })), has_more: false, next_cursor: null }
+  const org = path.split('/')[2]
+  if (path.endsWith('/bootstrap')) return bootstrap(org)
+  if (path.includes('/alerts?')) return { items: [{ alert_id: 'alert-' + org, unit_name: alertsName[org], station_name: '', kind: 'WATER', metric_name: '溶氧', severity: 'WARN', condition: 'ACTIVE', duration_minutes: 1 }], counts: { active: 1, handling: 0, recovered_today: 0 }, next_cursor: null }
+  return { items: [], units: [], has_more: false, next_cursor: null }
+}
+function renderApp(page: string, company = '', extra = '') {
+  window.history.replaceState(null, '', `/?workspace=${page}${company && `&company_id=${company}`}${extra}`)
+  return render(<App />)
+}
+
+beforeEach(() => {
+  resetCompanySelection(); resetCompanyNames(); window.localStorage.clear()
+  members = [orgA, orgB]; alertsName = { [orgA]: '甲公司一号塘', [orgB]: '乙公司一号塘' }
+  adminApi.restoreSession.mockResolvedValue(admin); adminApi.refreshSession.mockResolvedValue(undefined)
+  adminApi.read.mockResolvedValue({ items: [] }); adminApi.readPage.mockResolvedValue({ data: [], nextCursor: null })
+  stations.mockReset().mockResolvedValue([baseA, baseB])
+  request.mockReset().mockImplementation(async (path: string) => respond(path))
+  vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(request as never)
+})
+afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
+
+it.each(['ponds', 'devices', 'alerts', 'alert-settings', 'people', 'company-settings', 'ai-membership', 'farm'])(
+  '%s：页面里没有公司下拉框，换公司后读新公司的数据', async page => {
+    if (page === 'ai-membership') adminApi.restoreSession.mockResolvedValue(member)
+    renderApp(page, orgA)
+    // 外壳登录后会换掉 main，每次重新取
+    const inPage = () => within(screen.getByRole('main')).queryByRole('combobox', { name: /公司/ })
+    await waitFor(() => expect(requestedPaths()).toContain(`/organizations/${orgA}/bootstrap`))
+    expect(inPage()).toBeNull()
+    expect(requestedPaths().some(path => path.startsWith(`/organizations/${orgB}/`))).toBe(false)
+    choose(orgB)
+    await waitFor(() => expect(requestedPaths()).toContain(`/organizations/${orgB}/bootstrap`))
+    expect(inPage()).toBeNull()
+  })
+
+it('换公司时旧公司的在途请求晚回来，不改顶栏、地址栏和页面', async () => {
+  let finish!: (value: unknown) => void
+  request.mockImplementation((path: string) => path === `/organizations/${orgA}/bootstrap` ? new Promise(resolve => { finish = resolve }) : Promise.resolve(respond(path)))
+  renderApp('alerts', orgA)
+  await waitFor(() => expect(finish).toBeTypeOf('function'))
+  choose(orgB)
+  expect(await screen.findByText(/乙公司一号塘/)).toBeInTheDocument()
+  const announced = vi.fn()
+  window.addEventListener('huahai-farm-company-changed', announced)
+  await act(async () => { finish(bootstrap(orgA)) })
+  window.removeEventListener('huahai-farm-company-changed', announced)
+  expect(announced).not.toHaveBeenCalled()
+  expect(topbarCompany()).toHaveValue(orgB)
+  expect(param('company_id')).toBe(orgB)
+  expect(screen.getByText(/乙公司一号塘/)).toBeInTheDocument()
+  expect(screen.queryByText(/甲公司一号塘/)).toBeNull()
+})
+
+const baseOptions = async () => within(await screen.findByRole('combobox', { name: '基地' })).getAllByRole('option').map(option => option.textContent)
+
+it('加盒子只列顶栏公司的基地；换公司回到设备中心', async () => {
+  renderApp('add-box', orgA)
+  expect(await baseOptions()).toEqual(expect.arrayContaining(['甲一基地']))
+  expect(await baseOptions()).not.toContain('乙一基地')
+  expect(within(screen.getByRole('main')).queryByRole('combobox', { name: '公司' })).toBeNull()
+  choose(orgB)
+  await screen.findByRole('heading', { level: 1, name: '设备中心' })
+  expect(param('workspace')).toBe('devices')
+  expect(param('company_id')).toBe(orgB)
+})
+
+it.each(['add-box', 'add-probe'])('%s 只带基地进来：顶栏跟着基地的公司，不是成员的公司也一样', async page => {
+  members = [orgA]
+  adminApi.read.mockImplementation(async (path: string) => path === `/organizations/${orgB}` ? { organization_id: orgB, name: names[orgB] } : { items: [] })
+  renderApp(page, '', `&station_id=${baseB.station_id}`)
+  expect(await baseOptions()).toContain('乙一基地')
+  expect(await baseOptions()).not.toContain('甲一基地')
+  expect(topbarCompany()).toHaveValue(orgB)
+  await waitFor(() => expect(topbarCompany()).toHaveDisplayValue('乙渔业公司'))
+  expect(param('company_id')).toBe(orgB)
+})

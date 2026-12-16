@@ -59,7 +59,7 @@ function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: 
 }
 
 function AlertListPage({ local }: { local: boolean }) {
-  const { client, companies, org, bootstrap, error, choose, permissions } = useFarmCompany(local)
+  const { client, org, bootstrap, error, permissions } = useFarmCompany(local)
   const [status, setStatus] = useState<AlertStatus>('active')
   const [unitId, setUnitId] = useState('')
   const [kind, setKind] = useState<AlertKind | ''>('')
@@ -180,27 +180,19 @@ function AlertListPage({ local }: { local: boolean }) {
     <section className="board alerts-page">
       <PageHeader title="预警列表" description="水质、土壤越线，基地出现灾害性天气，或设备离线时会在这里出现；点“我来处理”认领，处理完填写措施。"
         actions={org && canRead ? <Button onClick={() => setRefresh(n => n + 1)}>刷新</Button> : undefined} />
-      {companies && (companies.length > 1 || (org && canRead)) && (
+      {org && canRead && (
         <Toolbar label="筛选">
-          {companies.length > 1 && (
-            <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)}
-              options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
-          )}
-          {org && canRead && units.length > 1 && (
+          {units.length > 1 && (
             <Select label="塘口/地块" value={unitId} onChange={e => setUnitId(e.target.value)}
               options={[{ value: '', label: '全部' }, ...units.map(u => ({ value: String(u.unit_id), label: String(u.name) }))]} />
           )}
-          {org && canRead && (
-            <Select label="类型" value={kind} onChange={e => setKind(e.target.value as AlertKind | '')}
-              options={[{ value: '', label: '全部' }, { value: 'WATER', label: '水质/土壤' }, { value: 'WEATHER', label: '天气' }, { value: 'DEVICE', label: '设备离线' }]} />
-          )}
+          <Select label="类型" value={kind} onChange={e => setKind(e.target.value as AlertKind | '')}
+            options={[{ value: '', label: '全部' }, { value: 'WATER', label: '水质/土壤' }, { value: 'WEATHER', label: '天气' }, { value: 'DEVICE', label: '设备离线' }]} />
         </Toolbar>
       )}
 
       {error && <ErrorState title="没有读取成功" message={error} compact />}
-      {!companies && !error && <Loading label="正在读取公司…" />}
-      {companies && !companies.length && <EmptyState title="还没有加入任何公司" description="请在小程序里申请加入，或请公司负责人把你加进来。" />}
-      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" description="在上方“公司”里选一家公司后显示它的预警。" compact />}
+      {!org && !error && <Loading label="正在读取公司…" />}
       {org && !canRead && <EmptyState title="没有查看预警的权限" description="请联系公司负责人开通“预警”权限。" />}
 
       {org && canRead && (

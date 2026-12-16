@@ -1,12 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
+import { openCompany, openedCompany } from './test/farmCompany'
 
 const company = '10000000-0000-4000-8000-000000000091'
 const station = { station_id: 'station-sync', name: '同步验收基地' }
 const group = { group_id: 'group-sync', station_id: station.station_id, name: '同步验收组', status: 'ACTIVE', version: 1 }
 const pond = (n: number) => ({ unit_id: `pond-${n}`, station_id: station.station_id, group_id: group.group_id, unit_type: 'POND', code: `00${n}`, name: `${n}号塘`, area_value: '10', area_unit: '亩', status: 'ACTIVE', version: 1 })
 const response = (data: unknown, status = 200) => new Response(JSON.stringify({ data }), { status, headers: { 'Content-Type': 'application/json' } })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 
 it.each(['immediate', 'delayed', 'reload_failure', 'unknown_receipt'] as const)('确认保存后只用重新鉴权目录，场景=%s', async scenario => {
   let units = [pond(1), pond(2), pond(3)], bootstrapReads = 0
@@ -38,8 +39,7 @@ it.each(['immediate', 'delayed', 'reload_failure', 'unknown_receipt'] as const)(
     return response({ items: [], has_more: false })
   }))
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '同步验收公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   fireEvent.click(await screen.findByRole('button', { name: '基地与生产单元' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '新增塘' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: '新增塘' }))
@@ -53,7 +53,7 @@ it.each(['immediate', 'delayed', 'reload_failure', 'unknown_receipt'] as const)(
     expect(screen.getByLabelText('塘号')).toHaveValue('004')
     expect(screen.getByLabelText('塘名称')).toHaveValue('新建四号塘')
     expect(screen.getByLabelText('塘面积')).toHaveValue('12')
-    expect(screen.getByLabelText('当前公司')).toHaveValue(company)
+    expect(openedCompany()).toBe(company)
     expect(screen.getByRole('button', { name: '批次与作业' })).toBeDisabled()
     expect(screen.queryByText(/正在更新资料/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '继续确认原请求' }))
@@ -62,14 +62,14 @@ it.each(['immediate', 'delayed', 'reload_failure', 'unknown_receipt'] as const)(
   }
   if (scenario === 'delayed') {
     await waitFor(() => expect(releaseBootstrap).toBeTypeOf('function'))
-    expect(screen.getByLabelText('当前公司')).toHaveValue(company)
+    expect(openedCompany()).toBe(company)
     expect(screen.queryByRole('button', { name: '批次与作业' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '记录生产作业' })).not.toBeInTheDocument()
     await act(async () => releaseBootstrap!())
   }
   if (scenario === 'reload_failure') {
     expect(await screen.findByRole('alert')).toBeVisible()
-    expect(screen.getByLabelText('当前公司')).toHaveValue(company)
+    expect(openedCompany()).toBe(company)
     expect(screen.queryByRole('button', { name: '批次与作业' })).not.toBeInTheDocument()
     await waitFor(() => expect(screen.getByRole('button', { name: '刷新工作台' })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: '刷新工作台' }))
