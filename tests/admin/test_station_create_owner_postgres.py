@@ -53,6 +53,19 @@ def opened(c, platform):
     return org, owner
 
 
+def leave_personal_setting(c, org, user):
+    """停用成员时 farm.reset_linked_member_access 留下的个人设置：不继承职责权限，没有任何授权。"""
+    c.execute(
+        "INSERT INTO iam.function_permission_sets"
+        "(organization_id,user_id,updated_by,inherit_role_permissions) VALUES(%s,%s,%s,false) "
+        "ON CONFLICT (organization_id,user_id) DO UPDATE SET inherit_role_permissions=false,grants='[]'",
+        (org, user, user),
+    )
+    assert (
+        c.execute("SELECT iam.function_override(%s,%s,'station:update')", (user, org)).fetchone()[0] is False
+    )
+
+
 def command(org, route, reason, station=None):
     return Jsonb(
         {
@@ -110,3 +123,11 @@ def test_company_owner_cannot_create_base_for_other_company(variant):
         other, _ = opened(c, platform)
         with pytest.raises(psycopg.Error, match="ROLE_FORBIDDEN"):
             create(c, owner, org, other, variant)  # 拿的是自己公司的授权，建到别家
+
+
+@pytest.mark.parametrize("variant", ["plain", "address", "monitoring"])
+def test_owner_with_leftover_personal_settings_still_creates(variant):
+    with station_tx() as (c, platform):
+        org, owner = opened(c, platform)
+        leave_personal_setting(c, org, owner)  # 停用成员时留下的：不继承职责权限、没有任何授权
+        assert create(c, owner, org, org, variant)["status"] == "INACTIVE"

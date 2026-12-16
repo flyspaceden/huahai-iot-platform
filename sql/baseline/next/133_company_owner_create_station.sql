@@ -1,7 +1,8 @@
 -- 133：公司负责人能新建基地。
 --   （计划 docs/plans/DEVICE_MANAGEMENT_STEP1_PLACES_PLAN_20261216.md Task 1）
 --   三个 admin_rpc.create_station（11、12、13 个参数）原来只认平台超管 / 组织管理员，11 个参数的另认个人授权；
---   现在统一成同一段判断：单独关掉 station:update 的拒绝；单独授权、公司负责人（只限自己公司）或原来两种角色放行。
+--   现在统一成同一段判断：公司负责人（只限自己公司）和已绑定二次验证的平台超管优先放行，
+--   停用成员时留下的个人设置不挡他们；其余的人，单独关掉 station:update 的拒绝，单独授权或原来两种角色放行。
 --   只换函数开头的权限判断，其余是原文；签名、返回、属主、SECURITY DEFINER、search_path 和授权不变。
 -- 不改表和数据，可重复执行。
 -- 回退：sql/baseline/next/rollback/133_company_owner_create_station_down.sql
@@ -19,7 +20,8 @@ AS $function$
 DECLARE actor UUID; DECLARE item iot.stations%ROWTYPE; DECLARE cached JSONB; DECLARE result JSONB;
 BEGIN
   actor := iam.require_capability('station.create');
-  IF iam.function_override(actor,organization_id_value,'station:update') IS FALSE OR NOT (
+  IF (iam.function_override(actor,organization_id_value,'station:update') IS FALSE
+      AND NOT iam.company_full_access_active(actor,organization_id_value)) OR NOT (
     iam.function_override(actor,organization_id_value,'station:update') IS TRUE
     OR iam.company_full_access_active(actor,organization_id_value)
     OR EXISTS (SELECT 1 FROM iam.user_roles AS binding JOIN iam.roles AS role ON role.role_id = binding.role_id
@@ -62,7 +64,8 @@ AS $function$
 DECLARE actor UUID; DECLARE item iot.stations%ROWTYPE; DECLARE cached JSONB; DECLARE result JSONB;
 BEGIN
   actor := iam.require_capability('station.create');
-  IF iam.function_override(actor,organization_id_value,'station:update') IS FALSE OR NOT (
+  IF (iam.function_override(actor,organization_id_value,'station:update') IS FALSE
+      AND NOT iam.company_full_access_active(actor,organization_id_value)) OR NOT (
     iam.function_override(actor,organization_id_value,'station:update') IS TRUE
     OR iam.company_full_access_active(actor,organization_id_value)
     OR EXISTS (SELECT 1 FROM iam.user_roles AS binding JOIN iam.roles AS role ON role.role_id = binding.role_id
@@ -105,7 +108,8 @@ AS $function$
 DECLARE actor UUID; DECLARE item iot.stations%ROWTYPE; DECLARE cached JSONB; DECLARE result JSONB;
 BEGIN
   actor := iam.require_capability('station.create');
-  IF iam.function_override(actor,organization_id_value,'station:update') IS FALSE OR NOT (
+  IF (iam.function_override(actor,organization_id_value,'station:update') IS FALSE
+      AND NOT iam.company_full_access_active(actor,organization_id_value)) OR NOT (
     iam.function_override(actor,organization_id_value,'station:update') IS TRUE
     OR iam.company_full_access_active(actor,organization_id_value)
     OR EXISTS (SELECT 1 FROM iam.user_roles AS binding JOIN iam.roles AS role ON role.role_id = binding.role_id
