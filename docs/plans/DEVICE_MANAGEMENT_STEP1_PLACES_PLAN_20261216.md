@@ -78,13 +78,21 @@ def test_company_owner_cannot_create_base_for_other_company(variant):
         other, _ = opened(c, platform)
         with pytest.raises(psycopg.Error, match="ROLE_FORBIDDEN"):
             create(c, owner, org, other, variant)  # 拿的是自己公司的授权，建到别家
+
+@pytest.mark.parametrize("variant", ["plain", "address", "monitoring"])
+def test_owner_with_leftover_personal_settings_still_creates(variant):
+    with station_tx() as (c, platform):
+        org, owner = opened(c, platform)
+        leave_personal_setting(c, org, owner)  # 停用成员时留下的：不继承职责权限、没有任何授权
+        assert create(c, owner, org, org, variant)["status"] == "INACTIVE"
 ```
 
 - [ ] **Step 2: 运行，确认失败。** `uv run pytest tests/admin/test_station_create_owner_postgres.py -q` → 第一个测试三个参数都 FAIL，`ROLE_FORBIDDEN`。
 - [ ] **Step 3: 写迁移。** 三个函数从当前库 `pg_get_functiondef` 原文复制，只把开头的权限判断换成下面这段；属主和授权不变；`BEGIN`/`COMMIT`，`lock_timeout` 5 秒，可重复执行。回退脚本原样恢复三个旧函数。
 
 ```sql
-IF iam.function_override(actor,organization_id_value,'station:update') IS FALSE OR NOT (
+IF (iam.function_override(actor,organization_id_value,'station:update') IS FALSE
+    AND NOT iam.company_full_access_active(actor,organization_id_value)) OR NOT (
   iam.function_override(actor,organization_id_value,'station:update') IS TRUE
   OR iam.company_full_access_active(actor,organization_id_value)
   OR EXISTS (SELECT 1 FROM iam.user_roles AS binding JOIN iam.roles AS role ON role.role_id = binding.role_id
