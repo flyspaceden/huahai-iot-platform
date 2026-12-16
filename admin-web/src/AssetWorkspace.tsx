@@ -204,7 +204,7 @@ function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved, c
       const result = await (managed?pondApi:adminApi).mutate<Record<string, unknown>>(creating ? `/${kind}` : `/${kind}/${encodeURIComponent(item.key)}`, creating ? 'POST' : 'PATCH', payload, { version: creating ? undefined : item.version, idempotencyKey: retry.current.key })
       if (!alive.current) return
       const generated = result.station_code ?? result.gateway_code ?? result.sensor_code ?? result.batch_code
-      onSaved(creating ? kind === 'stations' ? `基地“${String(payload.name)}”已创建，可在列表启用后接入设备。` : `${labels[kind]}档案已创建${generated ? `（${String(generated)}）` : ''}。${kind === 'gateways' ? '待配置与激活，尚不代表设备在线。' : '请核对后续状态和设备关联。'}` : '修改已保存')
+      onSaved(creating ? kind === 'stations' ? `基地“${String(payload.name)}”已创建，${result.status === 'ACTIVE' ? '可以接入设备' : '还没启用'}。` : `${labels[kind]}档案已创建${generated ? `（${String(generated)}）` : ''}。${kind === 'gateways' ? '待配置与激活，尚不代表设备在线。' : '请核对后续状态和设备关联。'}` : '修改已保存')
     } catch (reason) { if (alive.current) { setError(readableError(reason)); const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''; setUncertain(/NETWORK|HTTP_5|RESPONSE_INVALID/.test(code)) } }
     finally { locked.current = false; if (alive.current) setBusy(false) }
   }

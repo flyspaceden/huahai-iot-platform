@@ -21,6 +21,7 @@ from huahai_iot_admin import (
 )
 from huahai_iot_admin.api import API_PREFIX, SESSION_COOKIE
 from huahai_iot_admin.generated_codes import generated_code
+from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 from huahai_iot_admin.models import AdminSession
 from huahai_iot_admin.security import canonical_json_hash, token_hash
 
@@ -224,7 +225,7 @@ def test_station_address_preserves_old_request_hash_and_conflicts_on_changed_add
     addressed = {**body, "station_code": "ADDRESSED", "address_detail": "一号塘路9号"}
     first = client.post(f"{API_PREFIX}/stations", json=addressed, headers=_post_headers(headers, "address-key"))
     assert first.status_code == 201 and first.json()["data"]["address_detail"] == addressed["address_detail"]
-    assert first.json()["data"]["status"] == "INACTIVE"
+    assert first.json()["data"]["status"] == "ACTIVE"
     # Creation and reads use separate serializers; both must retain persisted addresses.
     station_id = first.json()["data"]["station_id"]
     listed = client.get(f"{API_PREFIX}/stations").json()["data"]
@@ -263,7 +264,7 @@ def test_generated_business_codes_replay_and_preserve_creation_guards() -> None:
         "station_code",
         "HH-ST-",
     )
-    assert station["status"] == "INACTIVE"
+    assert station["status"] == "ACTIVE"
     gateway = create_twice(
         "gateways",
         {
@@ -390,7 +391,7 @@ def test_defaults_idempotency_same_result_and_different_digest_conflict() -> Non
     assert any(event.reason_code == "IDEMPOTENCY_KEY_REUSED" for event in repository.list_audit_events())
 
 
-def test_platform_created_organization_and_station_start_inactive_then_use_state_machine() -> None:
+def test_platform_created_organization_starts_inactive_and_station_starts_active() -> None:
     repository = _repository()
     app = _app(repository)
     client, headers = _client(app, repository, "platform")
@@ -424,8 +425,8 @@ def test_platform_created_organization_and_station_start_inactive_then_use_state
         },
     )
     assert created_station.status_code == 201
-    assert created_station.json()["data"]["status"] == "INACTIVE"
-    assert created_station.json()["data"]["version"] == 1
+    assert created_station.json()["data"]["status"] == "ACTIVE"
+    assert created_station.json()["data"]["version"] == 2
 
     invalid_repeat = client.post(
         f"{API_PREFIX}/organizations/{organization_id}/transition",
@@ -434,6 +435,52 @@ def test_platform_created_organization_and_station_start_inactive_then_use_state
     )
     assert invalid_repeat.status_code == 409
     assert invalid_repeat.json()["error"]["reason_code"] == "STATE_TRANSITION_INVALID"
+
+
+def test_created_base_is_active_and_retry_keeps_one() -> None:
+    repo = _repository()
+    client, headers = _client(_app(repo), repo, "org-admin-a")
+    body = {"organization_id": "org-a", "name": "东平基地", "station_type": "MIXED"}
+
+    def post_station():
+        return client.post(f"{API_PREFIX}/stations", json=body, headers=_post_headers(headers, "same-key"))
+
+    first, again = post_station(), post_station()
+    assert first.status_code == again.status_code == 201
+    assert first.json()["data"]["status"] == again.json()["data"]["status"] == "ACTIVE"
+    assert first.json()["data"]["station_id"] == again.json()["data"]["station_id"]
+    assert first.json()["data"]["version"] == again.json()["data"]["version"] == 2
+    assert first.headers["ETag"] == again.headers["ETag"] == '"2"'
+    listed = client.get(f"{API_PREFIX}/stations").json()["data"]
+    assert [s["status"] for s in listed if s["name"] == body["name"]] == ["ACTIVE"]
+
+
+def test_created_base_is_returned_when_activation_fails(monkeypatch) -> None:
+    repo = _repository()
+    client, headers = _client(_app(repo), repo, "org-admin-a")
+    body = {"organization_id": "org-a", "name": "东平基地", "station_type": "MIXED"}
+
+    def post_station():
+        return client.post(f"{API_PREFIX}/stations", json=body, headers=_post_headers(headers, "k"))
+
+    def raises(status, reason):
+        def fail(*_args, **_kwargs):
+            raise MetadataRepositoryError(status, reason, "rejected")
+
+        return fail
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repo, "transition_station", raises(409, "STATION_ACTIVE_ORGANIZATION_REQUIRED"))
+        made = post_station()
+        assert made.status_code == 201 and made.json()["data"]["status"] == "INACTIVE"
+        # 数据库异常也被仓库层包成同一种错误，不能当成“没启用”悄悄返回。
+        patch.setattr(repo, "transition_station", raises(409, "DATABASE_OPERATION_REJECTED"))
+        assert post_station().status_code == 409
+    # 同一个键重试会接着启用，不会多出一个基地。
+    retried = post_station()
+    assert retried.status_code == 201 and retried.json()["data"]["status"] == "ACTIVE"
+    assert retried.json()["data"]["station_id"] == made.json()["data"]["station_id"]
+    assert len([s for s in repo.list_stations() if s.name == body["name"]]) == 1
 
 
 def test_fixed_rbac_and_cross_organization_scope_are_enforced_on_writes() -> None:

@@ -152,6 +152,7 @@ it('复制被拒绝时提供完整编号手动复制，不显示已复制', asyn
 })
 
 it('新建基地通过地址与地图记录坐标，未选点不能保存', async () => {
+  mutate.mockResolvedValue({ station_code: 'NEW', status: 'ACTIVE' })
   vi.stubGlobal('fetch',vi.fn(async (url:string) => ({ok:true,text:async()=>JSON.stringify({features:[{properties:{adcode:Number(url.split('/').at(-1)?.replace('.json','')),name:'江城区',center:[111.968909,21.859182]},geometry:{type:'Polygon',coordinates:[[[111,21],[113,21],[113,23],[111,23],[111,21]]]}}]})})))
   render(<AssetWorkspace kind="stations" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()} />)
   fireEvent.change(screen.getByLabelText('搜索基地'), { target: { value: '甲' } })
@@ -173,7 +174,7 @@ it('新建基地通过地址与地图记录坐标，未选点不能保存', asyn
   expect(screen.getByLabelText('查看范围')).toHaveValue('all')
   expect(screen.getByLabelText('搜索基地')).toHaveValue('')
   expect(screen.getByText('乙基地')).toBeVisible()
-  expect(screen.getByText('基地“新基地”已创建，可在列表启用后接入设备。')).toHaveAttribute('role', 'status')
+  expect(screen.getByText('基地“新基地”已创建，可以接入设备。')).toHaveAttribute('role', 'status')
 })
 
 it('地址改回原值后恢复已保存定位，改名称不清空原坐标', async () => {
