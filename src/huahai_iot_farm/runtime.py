@@ -18,10 +18,10 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
     """各能力独立配置；私密文件有效也不代表调用或发送已发生。"""
     if task not in {
         None, "evaluate", "notifications", "weather", "pond-map", "quality-reports", "lab-documents",
-        "koi-routine", "kb-recognition", "ai-reports",
+        "koi-routine", "kb-recognition", "ai-reports", "camera-routine",
     }:
         raise ValueError("运行任务类型无效")
-    if task == "evaluate":
+    if task in {"evaluate", "camera-routine"}:  # 只读写本库，不装配外部服务
         return {}
     from .billing_meter import farm_transport
     from .pond_map_provider import build_pond_map_provider_from_env

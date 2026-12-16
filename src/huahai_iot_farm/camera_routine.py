@@ -1,0 +1,75 @@
+"""果园摄像头例行任务 camera-routine：按每台盒子的拍照计划生成拍照轮次（迁移 122）。
+
+轮次由库函数 farm.camera_round_ensure（迁移 121）建；这里只决定该建哪些整点。盒子整天没上线时，
+也要靠这里把轮次建出来，页面才能显示“没收到”。
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+log = logging.getLogger(__name__)
+
+LOCAL = ZoneInfo("Asia/Shanghai")
+DEFAULT_CAPTURE_HOURS = (7, 9, 11, 13, 15, 17)  # 没有拍照计划行时用，和 farm.camera_schedules 的列默认值一致
+
+# 一台盒子的拍照钟点和 since = 这台盒子最早有视角可拍的时刻（含已拆的相机）：更早的整点建不出轮次，不用去试
+PLAN = """
+SELECT (SELECT s.capture_hours FROM farm.camera_schedules s
+        WHERE s.organization_id=%(org)s AND s.gateway_id=%(gateway)s) AS capture_hours,
+       (SELECT min(greatest(c.activated_at, v.created_at)) FROM farm.cameras c
+        JOIN farm.camera_views v ON v.organization_id=c.organization_id AND v.camera_id=c.camera_id
+        WHERE c.organization_id=%(org)s AND c.gateway_id=%(gateway)s) AS since
+"""
+
+
+def _due(plan, now):
+    """北京时间昨天和今天、已到点的整点。"""
+    if plan["since"] is None:  # 还没有视角
+        return []
+    today = now.astimezone(LOCAL).replace(hour=0, minute=0, second=0, microsecond=0)
+    hours = sorted(set(plan["capture_hours"] or DEFAULT_CAPTURE_HOURS))
+    slots = [day.replace(hour=hour) for day in (today - timedelta(days=1), today) for hour in hours]
+    return [slot for slot in slots if plan["since"] <= slot <= now]
+
+
+def _create_rounds(tx, gateway_id, now):
+    """只对还没有的整点建轮次；返回这次新建的个数（那一刻一个视角都没有时库函数返回空，不算）。"""
+    slots = _due(tx.one(PLAN, {"org": tx.org, "gateway": gateway_id}), now)
+    if not slots:
+        return 0
+    existing = {row["scheduled_at"] for row in tx.all(
+        "SELECT scheduled_at FROM farm.camera_rounds "
+        "WHERE organization_id=%s AND gateway_id=%s AND scheduled_at=ANY(%s)",
+        (tx.org, gateway_id, slots))}
+    ensure = "SELECT farm.camera_round_ensure(%s,%s) AS round_id"
+    return sum(tx.one(ensure, (gateway_id, slot))["round_id"] is not None
+               for slot in slots if slot not in existing)
+
+
+def camera_routine_once(service, actor: dict, company_id: UUID, *, now: datetime | None = None) -> dict:
+    """一家公司一轮。每台有在用相机的盒子一个事务，一台出错不影响其他盒子。从不抛异常。
+
+    返回 {"rounds_created": 新建的轮次数}；盒子清单读不出来时返回 {"state": "failed"}，
+    有盒子出错时两个键都有。"""
+    at = now or datetime.now(UTC)
+    try:
+        boxes = service.run(actor, company_id, lambda tx: [str(row["gateway_id"]) for row in tx.all(
+            "SELECT DISTINCT gateway_id FROM farm.cameras WHERE organization_id=%s AND status='ACTIVE'",
+            (tx.org,))])
+    except Exception as error:
+        log.error("拍照轮次这一轮没做成，下一轮再试：公司 %s（%s）", company_id, type(error).__name__)
+        return {"state": "failed"}
+    created, failed = 0, False
+    for gateway_id in boxes:
+        try:
+            created += service.run(
+                actor, company_id, lambda tx, gateway_id=gateway_id: _create_rounds(tx, gateway_id, at))
+        except Exception as error:
+            failed = True
+            log.error("盒子的拍照轮次没建成，下一轮再试：公司 %s 盒子 %s（%s）",
+                      company_id, gateway_id, type(error).__name__)
+    return {"rounds_created": created, **({"state": "failed"} if failed else {})}
