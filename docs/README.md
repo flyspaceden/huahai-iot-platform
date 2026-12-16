@@ -124,3 +124,4 @@
 - [氨氮、亚硝酸盐 AI 分析（小程序）实施计划](plans/AI_WATER_ANALYSIS_MINIAPP_PLAN_20261128.md)：塘口详情页“AI 水质分析”卡片与依据页（小程序仓库 `claude/mini-ai-water`，基于 9d60430）；未实施。
 - [新盒子 ED2 接入 + 两路 485 设计稿](plans/ED2_GATEWAY_DUAL_RS485_DESIGN_20261208.md)：HaaS506-ED2 的型号名单、装机、WiFi、两路 485 和程序包；含实物实测结果；2026-12-14 已批准，本地开发中，未上线。
 - [新盒子 ED2 接入 + 两路 485 开发计划](plans/ED2_GATEWAY_DUAL_RS485_PLAN_20261214.md)：迁移 130–131、盒子程序、网页装机、实物验收和上线步骤；本地开发中，未上线。上线操作见 `DEPLOYMENT.md` 第 22 章，打包命令见 `deploy/sensor-config/README.md`。
+- [基地与设备管理重做设计稿](plans/DEVICE_MANAGEMENT_REDESIGN_DESIGN_20261216.md)：顶栏只选一次公司，按“地方”和“设备”重排页面，统一设备状态，分四步做；样稿在 `plans/mockups/device-management-20261216.html`；批准后代替设备中心设计、设备简化说明里关于页面和菜单的部分；待批准，未开发。

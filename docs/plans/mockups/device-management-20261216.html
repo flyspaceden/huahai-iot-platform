@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>基地与设备优化样稿</title>
+<meta name="claude:search" content="物联网后台“基地与设备”第二版可点击样稿：顶上选公司、基地页、盒子页、设备列表、维修单、加盒子三步、加探头三步、平台运维。浅色后台界面，数据都是示例。也可以叫后台改版原型、设备管理改版。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light;--bg:#F5F7F8;--surface:#fff;--line:#E2E7EA;--line2:#A9B4BB;--ink:#0F1B23;--muted:#5A6A75;--accent:#0E8586;--aw:#EAF4F4;--as:#0B6E6F;--ad:#085556;--sunken:#F0F3F5;--hover:#F3F8F8;--crit:#B01E15;--critw:#FCECEB;--warn:#8F5600;--warnw:#FBF1E3;--ok:#0E6B4C;--okw:#E7F4EE;--neu:#EEF1F3;--sh:0 16px 40px -12px rgba(15,27,35,.22)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Inter","Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
+h1{font-size:24px;line-height:1.25;font-weight:700}h2{font-size:16px;font-weight:600}h3{font-size:14px;font-weight:600}
+svg{flex:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)}.critt{color:var(--crit)}
+
+.top{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;background:var(--surface);border-bottom:1px solid var(--line)}
+.brand{font-weight:700;font-size:15px;width:200px}
+.top .sp,.bar .sp{flex:1}
+.top select.in{min-height:36px;width:auto;font-weight:600}
+.top .who{border-color:transparent;font-weight:400}
+.cname{font-weight:600}
+
+.app{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:calc(100vh - 56px)}
+.side{background:var(--surface);border-right:1px solid var(--line);padding:16px 12px;display:flex;flex-direction:column;gap:2px;position:sticky;top:56px;height:calc(100vh - 56px);overflow:auto}
+.side button{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:0 12px;border:0;border-radius:6px;background:none;text-align:left}
+.side button:hover{background:var(--hover)}
+.side .grp{font-weight:600;color:var(--muted)}
+.side .sub{padding-left:40px}
+.side .on{background:var(--aw);color:var(--as);font-weight:600}
+.side .chev{margin-left:auto}
+.side .note{margin-top:auto;padding:12px 8px 0;font-size:13px;color:var(--muted)}
+main{padding:24px 32px 64px;max-width:1240px;width:100%}
+
+.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.crumb{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:var(--as);font-weight:600;padding:0;min-height:32px;margin-bottom:4px}
+.addr{color:var(--muted);margin-top:4px}
+.sec{margin-top:28px}.sec>.bar{margin-bottom:12px}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 16px;border:1px solid var(--line2);border-radius:6px;background:var(--surface);color:var(--ink);font-weight:600;white-space:nowrap;transition:background-color .15s}
+.btn:hover{background:var(--sunken)}
+.btn.p{background:var(--as);border-color:var(--as);color:#fff}.btn.p:hover{background:var(--ad)}
+.btn.t{border-color:transparent;background:none;color:var(--as);padding:0 8px}.btn.t:hover{background:var(--aw)}
+.btn.s{min-height:32px;padding:0 12px;font-size:13px}.btn.t.s{padding:0 8px}
+.btn.d{color:var(--crit)}.btn.dp{background:var(--crit);border-color:var(--crit);color:#fff}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.x{width:36px;height:36px;border:0;background:none;border-radius:6px;display:grid;place-items:center}.x:hover{background:var(--sunken)}
+
+.in{width:100%;min-height:40px;padding:0 12px;border:1px solid var(--line2);border-radius:6px;background:var(--surface)}
+textarea.in{padding:10px 12px;min-height:96px;resize:vertical}
+select.in{appearance:none;padding-right:32px;background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%235A6A75' stroke-width='1.6'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E") no-repeat right 12px center}
+.search{width:220px}
+label.f,.f{display:grid;gap:6px;font-weight:600;font-size:13px}
+.f .in{font-weight:400;font-size:14px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:8px}
+.seg{display:inline-flex;background:var(--sunken);border-radius:8px;padding:3px}
+.seg button{border:0;background:none;min-height:34px;padding:0 16px;border-radius:6px;font-weight:600;color:var(--muted);display:inline-flex;align-items:center;gap:6px}
+.seg [aria-pressed=true]{background:var(--surface);color:var(--as);box-shadow:0 1px 2px rgba(15,27,35,.12)}
+
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{display:grid;align-items:center;gap:8px 20px;padding:12px 20px;border-top:1px solid var(--line);position:relative;min-height:60px}
+.row:first-child{border-top:0}
+.row.go:hover{background:var(--hover)}
+.row .open{border:0;background:none;padding:0;text-align:left;font-weight:600}
+.row.go .open::after{content:"";position:absolute;inset:0}
+.row .btn{position:relative;z-index:1}
+.row .last{display:flex;justify-content:flex-end;align-items:center;gap:8px;color:var(--line2)}
+.bases .row{grid-template-columns:minmax(0,1fr) 72px 72px minmax(0,260px) 16px;min-height:68px}
+.zero{color:var(--line2)}
+.units .row{grid-template-columns:minmax(0,1fr) minmax(0,110px) 84px minmax(0,1.6fr) 120px}
+.boxes .row{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) 150px}
+.orders .row{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 90px 110px}
+.right{text-align:right}
+.multi{display:grid;gap:10px}.multi>span{display:grid;gap:4px}.lnk{border:0;background:none;padding:0;color:var(--as);font-weight:600;text-align:left;justify-self:start}
+
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:600;background:var(--neu);color:var(--muted);white-space:nowrap}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.ok{background:var(--okw);color:var(--ok)}.pill.crit{background:var(--critw);color:var(--crit)}.pill.warn{background:var(--warnw);color:var(--warn)}.pill.acc{background:var(--aw);color:var(--as)}
+.st{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+
+.empty{padding:48px 24px;text-align:center;display:grid;gap:20px;justify-items:center}
+.pick{display:flex;gap:16px;flex-wrap:wrap;justify-content:center}
+.pick button{width:200px;padding:24px 16px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);display:grid;gap:10px;justify-items:center;font-weight:600;font-size:16px}
+.pick button:hover{border-color:var(--accent);background:var(--aw)}.pick svg{color:var(--accent)}
+
+.say{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 20px;border-radius:10px;margin-bottom:20px;font-weight:600;background:var(--aw)}
+.say.crit{background:var(--critw)}.say.warn{background:var(--warnw)}.say>span{flex:1}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+.stack{display:grid;gap:20px}
+.ch{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}.ch h2{flex:1}
+.probe{border-top:1px solid var(--line)}.probe:first-of-type{border-top:0}
+.ph{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr) auto 18px;align-items:center;gap:8px 16px;width:100%;padding:14px 20px;border:0;background:none;text-align:left;min-height:64px}
+.ph:hover{background:var(--hover)}.ph b{font-weight:600}.ph svg{color:var(--line2);transition:transform .15s}.ph[aria-expanded=true] svg{transform:rotate(90deg)}
+.vals{display:flex;flex-wrap:wrap;gap:4px 18px}.vals span span{color:var(--muted);margin-right:6px;font-size:13px}
+.pd{padding:4px 20px 18px;display:grid;gap:14px;background:var(--hover)}
+.pd .acts,.acts{display:flex;gap:8px;flex-wrap:wrap}
+.lines>div{display:flex;align-items:center;gap:12px;padding:6px 20px;min-height:48px;border-top:1px solid var(--line)}
+.lines>div:first-child{border-top:0}.lines dt,.lines .k{width:64px;color:var(--muted);flex:none}.lines .v{flex:1;overflow-wrap:anywhere}
+.pd .lines{background:var(--surface);border:1px solid var(--line);border-radius:8px}.pd .lines>div{padding:4px 14px;min-height:44px}.pd .lines .k{width:72px}
+.pd .in{width:130px;min-height:34px}
+.cb{padding:12px 20px 16px;border-top:1px solid var(--line)}
+.log li{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;padding:8px 20px}.log li:first-child{padding-top:14px}.log li:last-child{padding-bottom:14px}.log span{color:var(--muted)}
+details.card summary{padding:14px 20px;font-weight:600;cursor:pointer;min-height:48px}
+details.card[open] summary{border-bottom:1px solid var(--line)}
+.read{border-radius:8px;padding:12px 14px;background:var(--surface);border:1px solid var(--line);display:grid;gap:8px}
+.read.bad{border-color:#E7B4B0}
+figure svg{display:block;margin:auto;max-width:500px}.onm{display:none}
+.chk{list-style:decimal;padding-left:20px;display:grid;gap:8px}
+
+.veil{position:fixed;inset:0;background:rgba(15,27,35,.36);z-index:10}
+.draw{position:fixed;inset:0 0 0 auto;width:min(460px,100vw);background:var(--surface);z-index:11;box-shadow:var(--sh);display:flex;flex-direction:column}
+.draw header{display:flex;align-items:flex-start;gap:12px;padding:20px 24px 16px;border-bottom:1px solid var(--line)}.draw header>div{flex:1}
+.draw .body{padding:20px 24px;overflow:auto;flex:1;display:grid;gap:18px;align-content:start}
+.draw footer{padding:14px 24px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.menu{position:relative}
+.menu>div{position:absolute;right:0;top:40px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--sh);padding:6px;min-width:160px;z-index:5}
+.menu>div button{display:block;width:100%;min-height:40px;padding:0 12px;border:0;background:none;text-align:left;border-radius:6px}.menu>div button:hover{background:var(--hover)}
+
+.flow{max-width:700px}.flow>.card{padding:24px;display:grid;gap:20px;overflow:visible}
+.steps{display:flex;gap:8px;margin:20px 0 24px}
+.steps li{flex:1;padding-top:10px;border-top:3px solid var(--line);color:var(--muted);font-weight:600}
+.steps .done{border-color:#8CC6C6;color:var(--ink)}.steps .now{border-color:var(--as);color:var(--as)}
+.act{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.target{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--aw);border-radius:8px}.target b{flex:1}
+.how{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.how>div{border:1px solid var(--line);border-radius:10px;padding:20px 16px;display:grid;gap:10px;justify-items:center;text-align:center;font-weight:600}.how svg{color:var(--accent)}
+.opts{display:grid;gap:8px}
+.opt{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:10px 16px;border:1px solid var(--line);border-radius:8px;background:var(--surface);text-align:left}
+.opt:hover{border-color:var(--line2);background:var(--hover)}.opt[aria-pressed=true],.opt:has(input:checked){border-color:var(--as);background:var(--aw)}
+.opt>span:first-of-type{flex:1}.opt input{accent-color:var(--as);width:18px;height:18px;margin:0}.opt:disabled{opacity:.55;cursor:not-allowed}
+.gt{font-weight:600;font-size:13px;color:var(--muted);margin-top:8px}.gt:first-child{margin-top:0}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.kv{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px 16px}.kv dt{color:var(--muted)}
+.tick{display:flex;align-items:center;gap:10px;min-height:32px;font-weight:600;color:var(--muted)}.tick.y{color:var(--ink)}.tick.y svg{color:var(--ok)}.tick.n{color:var(--crit)}
+.spin{width:20px;height:20px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--as);animation:sp .9s linear infinite;flex:none}
+.dot{width:20px;height:20px;display:grid;place-items:center;flex:none}.dot::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--line2)}
+@keyframes sp{to{transform:rotate(1turn)}}
+.reads{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}.reads>div{border:1px solid var(--line);border-radius:10px;padding:14px 16px}.big{font-size:26px;font-weight:700;line-height:1.2}.big small{font-size:14px;font-weight:400;color:var(--muted);margin-left:4px}
+.warnbox{border-radius:8px;background:var(--warnw);padding:14px 16px;display:grid;gap:12px}
+.map{position:relative;height:200px;border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:crosshair;background:#E9F0EA}
+.map svg.bg{position:absolute;inset:0;width:100%;height:100%}.map .pin{position:absolute;color:var(--crit);transform:translate(-50%,-92%)}
+.tb{overflow-x:auto}.tb table{border-collapse:collapse;width:100%;min-width:560px}.tb th,.tb td{text-align:left;padding:12px 20px;border-top:1px solid var(--line)}.tb th{background:var(--sunken);font-weight:400;font-size:13px;color:var(--muted);border-top:0}
+.toast{position:fixed;left:50%;bottom:32px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 20px;border-radius:8px;z-index:20;font-weight:600;box-shadow:var(--sh);max-width:calc(100vw - 32px);width:max-content}
+
+@media(max-width:1100px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){
+.top{padding:0 16px;gap:8px}.brand{display:none}
+.app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
+.side{position:static;height:auto;flex-direction:row;padding:8px 12px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto}
+.side .grp,.side .note{display:none}.side .sub{width:auto;padding:0 14px;white-space:nowrap;flex:none}
+main{padding:20px 16px 64px}
+.btn,.in,.x,.btn.s,.top select.in,.pd .in{min-height:44px}.seg button{min-height:40px}
+}
+@media(max-width:640px){
+.onm{display:block}
+.search,.filt select{width:100%!important}
+.bar .sp{display:none}.bar>.ttl{flex:1 1 100%}.bar.in1 .sp{display:none}.bar.in1>.ttl{flex:1}
+.bases .row{grid-template-columns:auto auto minmax(0,1fr)}.bases .row>:first-child{grid-column:1/-1}.bases .row>:nth-child(4){grid-column:1/-1}.bases .row>svg{display:none}.bases .right{text-align:left}
+.units .row{grid-template-columns:auto minmax(0,1fr) auto}.units .row>:nth-child(1){grid-column:1/3}.units .row>:nth-child(2),.units .row>:nth-child(3){grid-row:2;color:var(--muted)}.units .row>:nth-child(4){grid-column:1/3;grid-row:3}.units .row>:nth-child(5){grid-column:3;grid-row:1/4}
+.boxes .row{grid-template-columns:minmax(0,1fr) auto}.boxes .row>:nth-child(2){grid-column:1/-1;grid-row:2}
+.orders .row{grid-template-columns:minmax(0,1fr) auto}.orders .row>:nth-child(1){grid-column:1/-1}.orders .row>:nth-child(4){grid-column:1/-1}
+.ph{grid-template-columns:minmax(0,1fr) auto 18px}.ph .vals{grid-column:1/-1;grid-row:2}
+.how,.grid2{grid-template-columns:minmax(0,1fr)}.flow>.card{padding:18px 16px}.steps li{font-size:13px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}.spin{animation-duration:3s}}
+</style>
+</head>
+<body>
+<header class="top" id="top"></header>
+<div class="app"><nav class="side" aria-label="主导航" id="side"></nav><main id="main"></main></div>
+<div id="layer"></div><div id="toast" role="status"></div>
+<script>
+{
+const P={home:'M4 11 12 4l8 7v9h-5v-6H9v6H4z',farm:'M4 9c3-3 5 0 8-2s5-1 8 0M4 14c3-3 5 0 8-2s5-1 8 0M4 19c3-3 5 0 8-2s5-1 8 0',bell:'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',pin:'M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21zM12 12a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z',people:'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 4.500a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3.200 2.700 3.500 5.500',gear:'M12 15.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M18.400 5.600l-2.100 2.100M7.700 16.300l-2.100 2.100',right:'m9 6 6 6-6 6',left:'m15 6-6 6 6 6',plus:'M12 5v14M5 12h14',x:'m6 6 12 12M18 6 6 18',more:'M6 12h.01M12 12h.01M18 12h.01',tick:'m5 12 5 5 9-10',water:'M3 9c3-3 6 3 9 0s6 3 9 0M3 15c3-3 6 3 9 0s6 3 9 0',plot:'M3 8l9-4 9 4-9 4zM3 8v8l9 4 9-4V8M12 12v8',power:'M9 3v6M15 3v6M6 9h12v3a6 6 0 0 1-12 0zM12 18v3',usb:'M12 3v14M9 6l3-3 3 3M7 10v3l5 3M17 9v3l-5 3M12 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4',tool:'M14.500 6.500a4 4 0 0 0-5.300 5.300L4 17v3h3l5.200-5.200a4 4 0 0 0 5.300-5.300L15 12l-3-3z'};
+const ic=(n,s=20)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${n=='more'?3:1.700}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* —— 示例数据 —— */
+const cos=[{id:'c1',name:'示例公司'},{id:'c2',name:'示例养殖合作社'}];
+const bases=[
+{id:'longyan',c:'c1',name:'示例果园基地',area:'广东省 茂名市 高州市',addr:'',groups:['默认']},
+{id:'pinggang',c:'c1',name:'示例鱼塘基地',area:'广东省 阳江市 江城区',addr:'示例镇',groups:['默认']},
+{id:'shatian',c:'c1',name:'示例空基地',area:'广东省 茂名市 高州市',addr:'示例镇',groups:['默认']},
+{id:'old',c:'c1',name:'示例停用基地',area:'广东省 惠州市 惠城区',addr:'',groups:['默认'],off:1},
+{id:'coop',c:'c2',name:'合作社一号基地',area:'广东省 阳江市 阳东区',addr:'',groups:['默认']}];
+const units=[
+{id:'u1',b:'longyan',t:'F',name:'一号地',what:'龙眼',area:'6 亩'},{id:'u2',b:'longyan',t:'F',name:'二号地',what:'龙眼',area:'4 亩'},
+{id:'u3',b:'pinggang',t:'P',name:'1 号塘',what:'草鱼',area:'17 亩'},{id:'u4',b:'pinggang',t:'P',name:'2 号塘',what:'鲈鱼',area:'8.5 亩'},{id:'u5',b:'pinggang',t:'P',name:'3 号塘',what:'空塘',area:'6 亩'},{id:'u6',b:'pinggang',t:'P',name:'4 号塘',what:'草鱼',area:'5 亩'},
+{id:'u7',b:'coop',t:'P',name:'一号塘',what:'罗非鱼',area:'10 亩'}];
+const models=[
+{id:'do',use:'水质',name:'溶解氧',code:'',adr:1,v:[['溶解氧','6.8','mg/L'],['水温','25.3','℃']]},
+{id:'ph',use:'水质',name:'水质五要素',code:'RS-PHEC5-N01-3',adr:1,v:[['pH','7.6',''],['水温','25.3','℃'],['电导率','820','μS/cm'],['盐度','0.4','‰'],['TDS','410','mg/L']]},
+{id:'nh',use:'水质',name:'氨氮',code:'RS-NHN-N01-3-100',adr:1,v:[['氨氮','0.18','mg/L']]},
+{id:'no',use:'水质',name:'亚硝酸盐',code:'RS-LNO2-N01-3-100',adr:1,v:[['亚硝酸盐','0.03','mg/L']]},
+{id:'ba',use:'水质',name:'蓝绿藻',code:'RS-BA-N01-2',adr:1,v:[['蓝绿藻','1260','个/mL']]},
+{id:'s7',use:'土壤',name:'土壤七合一',code:'',adr:1,v:[['水分','23.4','%'],['温度','26.1','℃'],['电导率','312','μS/cm'],['pH','5.9',''],['氮（参考值）','48',''],['磷（参考值）','21',''],['钾（参考值）','96','']]},
+{id:'th',use:'土壤',name:'土壤水分温度',code:'',adr:1,v:[['水分','22.8','%'],['温度','25.7','℃']]},
+{id:'ws',use:'气象',name:'气象站',code:'',adr:1,v:[['气温','27.4','℃'],['湿度','71','%'],['风速','2.1','m/s'],['雨量','0','mm']]}];
+const M=id=>models.find(m=>m.id==id);
+const pr=(m,bus,adr,o={})=>({id:'p'+(++seq),m,n:M(m).name,bus,adr,iv:'5 分钟',...o});let seq=0;
+const boxes=[
+{id:'b3',u:'u4',name:'2 号塘盒子',model:'ED1',sn:'ED1-0147',ver:'1.1.0',off:'6 小时',last:'今天 08:40 ',probes:[pr('do',1,1)],log:[['11-02','装到 2 号塘']]},
+{id:'b2',u:'u3',name:'1 号塘盒子',model:'ED1',sn:'ED1-0132',ver:'1.1.0',last:'刚刚',probes:[pr('do',1,1,{cal:'11-20'}),pr('ph',1,2,{cal:'11-20'}),pr('nh',1,3,{bad:1})],log:[['12-12','加探头 氨氮'],['11-20','校准 溶解氧、水质五要素'],['10-18','装到 1 号塘']]},
+{id:'b4',u:'u5',name:'3 号塘盒子',model:'ED2',sn:'ED2-0009',ver:'',inst:'写入程序',probes:[],log:[['12-15','开始安装']]},
+{id:'b1',u:'u1',name:'一号地盒子',model:'ED2',sn:'ED2-0003',ver:'2.1.0',up:'2.2.0',wifi:'果园-AP1',last:'1 分钟前',probes:[pr('s7',1,1)],log:[['12-15','加探头 土壤七合一'],['12-15','装到一号地']]},
+{id:'b5',b:'longyan',name:'果园气象站',model:'ED2',sn:'ED2-0005',ver:'2.2.0',wifi:'果园-AP1',last:'刚刚',probes:[pr('ws',2,1)],log:[['12-14','装到示例果园基地']]},
+{id:'b9',home:'pinggang',name:'拆下的盒子',model:'ED1',sn:'ED1-0118',ver:'1.1.0',probes:[],log:[['12-01','从 4 号塘拆回'],['09-06','装到 4 号塘']]},
+{id:'b7',u:'u7',name:'一号塘盒子',model:'ED1',sn:'ED1-0160',ver:'1.1.0',last:'刚刚',probes:[pr('do',1,1)],log:[['11-25','装到一号塘']]}];
+const orders=[{id:'o1',x:'b3',text:'指示灯不亮，像是没电',day:'今天'},{id:'o2',x:'b2',p:'氨氮',text:'装好以后一直没有读数',day:'昨天'}];
+
+/* —— 查找与状态 —— */
+let co='c1',role='plat',q='',fb='',showOff=false,open='',rd={},flow={},tk=0,toastT,back=null;
+const base=id=>bases.find(b=>b.id==id),unit=id=>units.find(u=>u.id==id),box=id=>boxes.find(b=>b.id==id),boxOf=u=>boxes.find(b=>b.u==u);
+const baseOf=x=>base(x.u?unit(x.u).b:x.b||x.home),spot=x=>x.u?unit(x.u).name:x.b?'气象站':'';
+const sp=n=>(/^\w/.test(n)?' ':'')+n;
+const full=x=>esc([baseOf(x).name,spot(x)].filter(Boolean).join(' / '));
+const addr=b=>esc((b.area+' '+b.addr).replace(/ /g,''));
+const myB=()=>bases.filter(b=>b.c==co),myX=()=>boxes.filter(x=>baseOf(x).c==co);
+function st(x){
+  if(x.gone)return{s:'已报废',t:''};
+  if(x.inst)return{s:'安装中',t:'acc',say:`上次做到“${x.inst}”`,a:['接着装','resume'],need:1};
+  if(!x.u&&!x.b)return{s:'没装',t:'',a:['装到塘或地块','move'],idle:1};
+  if(x.off)return{s:'离线',t:'crit',say:`${x.off}没有数据，先看电源和网络`,a:['查原因','why'],need:1};
+  const bad=x.probes.filter(p=>p.bad&&!p.stop);
+  if(bad.length)return{s:'探头没数据',t:'crit',say:bad.length>1?`${bad[0].n}等 ${bad.length} 只没有读数`:`${bad[0].n}没有读数`,a:['当场读一次','readbad'],need:1};
+  if(!x.probes.length)return{s:'待加探头',t:'acc',say:'盒子已上线，还没有探头',a:['加探头','addprobe'],need:1};
+  return{s:'正常',t:'ok'};
+}
+const pill=(s,t='')=>`<span class="pill ${t}">${s}</span>`;
+const un=v=>v[1]+(/^[℃%]?$/.test(v[2])?'':' ')+v[2],val=p=>M(p.m).v.slice(0,2).map(v=>v[0]+' '+un(v)).join('　');
+const stCell=x=>{const s=st(x);return `<span class="st">${pill(s.s,s.t)}${s.say?`<span class="${s.t=='crit'?'critt':''}">${esc(s.say)}</span>`:s.s=='正常'?`<span class="muted num">${esc(val(x.probes.find(p=>!p.stop)||x.probes[0]))}</span>`:''}</span>`};
+const actB=(x,c='s')=>{const a=st(x).a;return a?`<button class="btn ${c}" type="button" data-do="${a[1]}" data-x="${x.id}">${a[0]}</button>`:''};
+const today=()=>{const d=new Date(2026,11,16);return `${d.getMonth()+1}-${d.getDate()}`};
+const note=(x,t)=>x.log.unshift([today(),t]);
+
+/* —— 通用 —— */
+const go=h=>{shut();if(location.hash=='#'+h)render();else location.hash=h};
+const toast=t=>{$('#toast').innerHTML=`<div class="toast">${esc(t)}</div>`;clearTimeout(toastT);toastT=setTimeout(()=>$('#toast').innerHTML='',2800)};
+let onSave=null;
+const shut=()=>{if(!$('#layer').innerHTML)return;$('#layer').innerHTML='';onSave=null;if(back&&back.isConnected)back.focus();back=null};
+function sheet(title,sub,body,foot,save){
+  if(!$('#layer').innerHTML)back=document.activeElement;onSave=save;
+  $('#layer').innerHTML=`<div class="veil" data-close></div><form class="draw" role="dialog" aria-modal="true" aria-label="${title}"><header><div><h2>${title}</h2>${sub?`<span class="muted">${sub}</span>`:''}</div><button class="x" type="button" data-close aria-label="关闭">${ic('x')}</button></header><div class="body">${body}</div><footer>${foot??`<button class="btn" type="button" data-close>取消</button><button class="btn p" type="submit">保存</button>`}</footer></form>`;
+  ($('#layer .body input:not([type=radio]),#layer .body textarea')||$('#layer .x')).focus();
+}
+const ok2=(t,d)=>`<button class="btn" type="button" data-close>取消</button><button class="btn ${d?'dp':'p'}" type="submit">${t}</button>`;
+const radio=(n,v,t,r='',c='',dis='')=>`<label class="opt"><input type="radio" name="${n}" value="${v}" ${c} ${dis} required><span>${t}</span>${r}</label>`;
+
+/* —— 顶栏和菜单 —— */
+function frame(r){
+  const ops=r.startsWith('ops');
+  $('#top').innerHTML=`<div class="brand">华海AI农业物联网</div>${ops?'<span class="cname">全部公司</span>':role=='plat'?`<select class="in" id="co" aria-label="公司">${cos.map(c=>`<option value="${c.id}" ${c.id==co?'selected':''}>${c.name}</option>`).join('')}</select>`:`<span class="cname">${cos.find(c=>c.id==co).name}</span>`}<span class="sp"></span><select class="in who" id="role" aria-label="换个身份看"><option value="plat" ${role=='plat'?'selected':''}>平台管理员</option><option value="own" ${role=='own'?'selected':''}>公司负责人</option></select>`;
+  const at=r.startsWith('base')?'bases':ops?r:String(flow.from||'').startsWith('base')&&r.startsWith('add')?'bases':'devices';
+  const g=(i,t)=>`<button class="grp" type="button" data-no>${ic(i,18)}${t}<span class="chev">${ic('right',14)}</span></button>`,s=(k,t)=>`<button class="sub ${at==k?'on':''}" type="button" data-go="${k}" ${at==k?'aria-current="page"':''}>${t}</button>`;
+  $('#side').innerHTML=`${g('home','首页')}${g('farm','养殖生产')}${g('bell','预警')}<button class="grp" type="button" data-go="bases">${ic('pin',18)}基地与设备</button>${s('bases','基地')}${s('devices','设备')}${role=='plat'?`<button class="grp" type="button" data-go="ops-models">${ic('tool',18)}平台运维</button>${s('ops-models','探头型号')}${s('ops-versions','程序版本')}${s('ops-check','接入排查')}`:''}${g('people','人员与公司')}${g('gear','系统')}<div class="note">样稿，示例数据</div>`;
+}
+
+/* —— 基地 —— */
+function cellOf(list){
+  if(!list.length)return '<span class="muted">没有设备</span>';
+  const n=list.filter(x=>st(x).need).length;return n?`<span class="st">${pill(n+' 台要处理','crit')}</span>`:pill('正常','ok');
+}
+function pBases(){
+  const cnt=(us,k,w)=>{const n=us.filter(u=>u.t==k).length;return `<span class="num right ${n?'':'zero'}">${n} ${w}</span>`};
+  const row=b=>{const us=units.filter(u=>u.b==b.id);return `<div class="row go"><span><button class="open" type="button" data-go="base-${b.id}">${esc(b.name)}</button><br><span class="muted">${addr(b)}</span></span>${cnt(us,'P','口塘')}${cnt(us,'F','块地')}<span>${b.off?pill('已停用'):cellOf(boxes.filter(x=>(x.u||x.b)&&baseOf(x)==b))}</span>${ic('right',16)}</div>`};
+  const hit=b=>(b.name+b.area+b.addr).includes(q.trim()),on=myB().filter(b=>!b.off&&hit(b)),off=myB().filter(b=>b.off&&hit(b));
+  $('#main').innerHTML=`<div class="bar"><h1 class="ttl">基地</h1><span class="sp"></span><input class="in search" id="q" type="search" aria-label="搜索基地" placeholder="搜索基地或地址" value="${esc(q)}"><button class="btn p" type="button" data-do="newbase">新建基地</button></div>
+  <div class="card bases">${on.map(row).join('')||'<div class="empty muted">没有找到这个基地</div>'}</div>
+  ${off.length?`<div class="sec"><button class="btn t" type="button" data-do="off" aria-expanded="${showOff}">${showOff?'收起':'看'}已停用的基地（${off.length}）</button>${showOff?`<div class="card bases" style="margin-top:8px">${off.map(row).join('')}</div>`:''}</div>`:''}`;
+}
+function pBase(id){
+  const b=base(id);if(!b||b.c!=co)return go('bases');
+  const us=units.filter(u=>u.b==id),ws=boxes.filter(x=>x.b==id),g2=b.groups.length>1;
+  const row=u=>{const l=boxes.filter(x=>x.u==u.id);if(l.length>1)return `<div class="row"><span><b>${esc(u.name)}</b></span><span>${esc(u.what)}</span><span class="num">${esc(u.area)}</span><span class="multi">${l.map(x=>`<span><button class="lnk" type="button" data-go="box-${x.id}">${esc(x.name)}</button>${stCell(x)}</span>`).join('')}</span><span class="last"><button class="btn t s" type="button" data-do="unit" data-u="${u.id}" aria-label="修改${esc(u.name)}">修改</button></span></div>`;const x=l[0];return `<div class="row ${x?'go':''}"><span>${x?`<button class="open" type="button" data-go="box-${x.id}">${esc(u.name)}</button>`:`<b>${esc(u.name)}</b>`}${g2?`<br><span class="muted">${esc(u.g||b.groups[0])}</span>`:''}</span><span>${esc(u.what)}</span><span class="num">${esc(u.area)}</span>${x?stCell(x):'<span class="muted">没有设备</span>'}<span class="last">${x?(st(x).need?actB(x):ic('right',16)):`<button class="btn s" type="button" data-do="addbox" data-u="${u.id}">加盒子</button>`}<button class="btn t s" type="button" data-do="unit" data-u="${u.id}" aria-label="修改${esc(u.name)}">修改</button></span></div>`};
+  const sec=(t,l,k)=>`<section class="sec"><div class="bar in1"><h2 class="ttl">${t}</h2><span class="sp"></span><button class="btn" type="button" data-do="new" data-k="${k}">${ic('plus',16)}${k=='P'?'新建塘':'新建地块'}</button></div><div class="card units">${l.map(row).join('')}</div></section>`;
+  const p=us.filter(u=>u.t=='P'),f=us.filter(u=>u.t=='F');
+  $('#main').innerHTML=`<button class="crumb" type="button" data-go="bases">${ic('left',16)}基地</button>
+  <div class="bar in1"><div class="ttl"><h1>${esc(b.name)}</h1><p class="addr">${addr(b)}</p></div><span class="sp"></span>${b.off?`<button class="btn p" type="button" data-do="baseon">恢复使用</button>`:`<div class="menu"><button class="btn" type="button" data-menu aria-label="更多" aria-expanded="false">${ic('more',18)}</button><div hidden><button type="button" data-do="editbase">名称和位置</button>${!us.length||p.length?'':`<button type="button" data-do="new" data-k="P">新建塘</button>`}${!us.length||f.length?'':`<button type="button" data-do="new" data-k="F">新建地块</button>`}${ws.length?'':'<button type="button" data-do="addws">加气象站</button>'}<button type="button" data-do="groups">分组</button><button type="button" class="critt" data-do="baseoff">停用基地</button></div></div>`}</div>
+  ${us.length?(p.length?sec('塘',p,'P'):'')+(f.length?sec('地块',f,'F'):''):b.off?'':`<div class="card empty"><h2>这个基地先建什么？</h2><div class="pick"><button type="button" data-do="new" data-k="P">${ic('water',36)}塘</button><button type="button" data-do="new" data-k="F">${ic('plot',36)}地块</button></div></div>`}
+  ${ws.length?`<section class="sec"><div class="bar in1"><h2 class="ttl">气象站</h2></div><div class="card boxes">${ws.map(x=>`<div class="row go"><button class="open" type="button" data-go="box-${x.id}">${esc(x.name)}</button>${stCell(x)}<span class="last">${actB(x)||ic('right',16)}</span></div>`).join('')}</div></section>`:''}`;
+}
+const regions=['广东省 茂名市 高州市','广东省 茂名市 电白区','广东省 阳江市 江城区','广东省 阳江市 阳东区','广东省 惠州市 惠城区','广西壮族自治区 桂林市 临桂区','贵州省 贵阳市 花溪区'];
+function baseForm(b){
+  sheet(b?'名称和位置':'新建基地',b?esc(b.name):cos.find(c=>c.id==co).name,`<label class="f">基地名称<input class="in" name="name" required value="${b?esc(b.name):''}" placeholder="例如：示例果园基地"></label>
+  <label class="f">地区<select class="in" name="area" id="area">${regions.map(r=>`<option ${b&&b.area==r?'selected':''}>${r}</option>`).join('')}</select></label>
+  <label class="f">详细地址<input class="in" name="addr" value="${b?esc(b.addr):''}" placeholder="镇、村，可以不填"></label>
+  <div class="f">地图位置<div class="map" id="map" role="img" aria-label="地图，点一下可以改位置"><svg class="bg" viewBox="0 0 400 200" preserveAspectRatio="xMidYMid slice"><path d="M0 150c60-30 90 10 150-18s120-70 250-40v108H0z" fill="#D3E6EC"/><path d="M-10 60 130 84l90-50 190 30M120 210l22-126M260 210 220 34" fill="none" stroke="#fff" stroke-width="7"/><path d="M30 20h60v26H30zM270 80h70v34h-70z" fill="#DCE8D8"/></svg><span class="pin" style="left:50%;top:50%">${ic('pin',34)}</span></div><span class="muted" style="font-weight:400" id="mapt">${b?'':'已按地区定好，点地图可以改'}</span></div>`,null,d=>{
+    const v={name:d.get('name').trim(),area:d.get('area'),addr:d.get('addr').trim()};
+    if(b){Object.assign(b,v);shut();render();toast('已保存')}else{const id='n'+bases.length;bases.push({id,c:co,groups:['默认'],...v});go('base-'+id)}});
+}
+function unitForm(k,bid,u){
+  const f=k=='F',b=base(bid),[n,un]=u&&u.area.includes(' ')?u.area.split(' '):['','亩'];
+  sheet(u?esc(u.name):f?'新建地块':'新建塘',esc(b.name),`<label class="f">${f?'地块名称':'塘号'}<input class="in" name="name" required value="${u?esc(u.name):''}" placeholder="${f?'例如：一号地':'例如：1 号塘'}"></label>
+  ${f?`<label class="f">作物<select class="in" name="what">${['龙眼','荔枝','百香果','水稻'].map(c=>`<option ${u&&u.what==c?'selected':''}>${c}</option>`).join('')}</select></label>`:''}
+  <label class="f">面积<span class="pair"><input class="in" name="area" inputmode="decimal" value="${n}"><select class="in" name="un" aria-label="面积单位">${['亩','公顷','平方米'].map(c=>`<option ${c==un?'selected':''}>${c}</option>`).join('')}</select></span></label>
+  ${b.groups.length>1?`<label class="f">分组<select class="in" name="g">${b.groups.map(g=>`<option ${u&&u.g==g?'selected':''}>${esc(g)}</option>`).join('')}</select></label>`:''}
+  ${f?`<details><summary style="cursor:pointer;color:var(--as);font-weight:600">土壤资料</summary><div style="display:grid;gap:18px;padding-top:12px"><label class="f">土壤质地<select class="in"><option>不填</option><option>砂土</option><option>壤土</option><option>黏土</option></select></label><label class="f">田间持水量（%）<input class="in" inputmode="decimal"></label></div></details>`:''}`,u?`<button class="btn d" type="button" data-do="unitoff" data-u="${u.id}">停用</button><span style="flex:1"></span><button class="btn" type="button" data-close>取消</button><button class="btn p" type="submit">保存</button>`:null,d=>{
+    const v={name:d.get('name').trim(),what:f?d.get('what'):u?u.what:'空塘',area:d.get('area')?d.get('area')+' '+d.get('un'):'',g:d.get('g')||u?.g};
+    if(u)Object.assign(u,v);else units.push({id:'x'+units.length,b:bid,t:k,...v});shut();render();toast(u?'已保存':`${v.name}已建好`)});
+}
+
+/* —— 设备列表、维修单 —— */
+const tabs=r=>{const n=orders.filter(o=>!o.done&&baseOf(box(o.x)).c==co).length;return `<div class="seg" role="group" aria-label="设备或维修单"><button type="button" data-go="devices" aria-pressed="${r=='devices'}">设备</button><button type="button" data-go="orders" aria-pressed="${r=='orders'}">维修单${n?` <span class="num">${n}</span>`:''}</button></div>`};
+function pDevices(){
+  const all=myX().filter(x=>!x.gone),L=all.filter(x=>(!fb||baseOf(x).id==fb)&&(x.name+x.sn+baseOf(x).name+spot(x)+x.probes.map(p=>p.n).join()).includes(q.trim()));
+  const row=x=>`<div class="row go"><span><button class="open" type="button" data-go="box-${x.id}">${esc(x.name)}</button><br><span class="muted">${full(x)}</span></span>${stCell(x)}<span class="last">${actB(x)||ic('right',16)}</span></div>`;
+  const sec=(t,l)=>l.length?`<section class="sec"><div class="bar in1"><h2 class="ttl">${t} <span class="muted num">${l.length}</span></h2></div><div class="card boxes">${l.map(row).join('')}</div></section>`:'';
+  const need=L.filter(x=>st(x).need),idle=L.filter(x=>st(x).idle),good=L.filter(x=>!st(x).need&&!st(x).idle);
+  $('#main').innerHTML=`<div class="bar"><h1 class="ttl">设备</h1>${tabs('devices')}<span class="sp"></span><button class="btn p" type="button" data-do="addbox" data-u="">加盒子</button></div>
+  <div class="bar filt" style="margin-bottom:0"><select class="in search" id="fb" aria-label="基地"><option value="">全部基地</option>${myB().filter(b=>!b.off).map(b=>`<option value="${b.id}" ${fb==b.id?'selected':''}>${esc(b.name)}</option>`).join('')}</select><input class="in search" id="q" type="search" aria-label="搜索设备" placeholder="搜索盒子、探头、塘" value="${esc(q)}"></div>
+  ${sec('要处理',need)+sec('正常',good)+sec('没装',idle)||'<div class="card empty muted sec">没有这样的设备</div>'}`;
+}
+function pOrders(){
+  const l=orders.filter(o=>baseOf(box(o.x)).c==co),a=l.filter(o=>!o.done),z=l.filter(o=>o.done);
+  const row=o=>{const x=box(o.x);return `<div class="row"><span><b>${esc(o.text)}</b></span><span><button class="btn t s" style="padding:0" type="button" data-go="box-${x.id}">${esc(x.name)}${o.p?' / '+esc(o.p):''}</button></span><span class="muted">${o.day}</span><span class="last">${o.done?pill(o.done):`<button class="btn s" type="button" data-do="finish" data-o="${o.id}">处理完了</button>`}</span></div>`};
+  $('#main').innerHTML=`<div class="bar"><h1 class="ttl">设备</h1>${tabs('orders')}</div><div class="card orders">${a.map(row).join('')||'<div class="empty muted">没有待修的设备</div>'}</div>${z.length?`<section class="sec"><div class="bar in1"><h2 class="ttl">处理过的</h2></div><div class="card orders">${z.map(row).join('')}</div></section>`:''}`;
+}
+
+/* —— 盒子页 —— */
+const bus=(x,p)=>x.model=='ED2'?`第 ${p.bus} 路，地址 ${p.adr}`:`地址 ${p.adr}`;
+function pBox(id){
+  const x=box(id);if(!x||baseOf(x).c!=co)return go('devices');
+  const s=st(x),b=baseOf(x),line=(k,v,a='')=>`<div><span class="k">${k}</span><span class="v">${v}</span>${a}</div>`,t=(d,n)=>`<button class="btn t s" type="button" data-do="${d}" data-x="${id}">${n}</button>`;
+  const probe=p=>{const o=open==p.id,r=rd[p.id];return `<div class="probe"><button class="ph" type="button" data-do="open" data-p="${p.id}" data-fk="${p.id}" aria-expanded="${o}"><b>${esc(p.n)}</b><span class="vals num">${p.bad||p.stop||x.off?'':M(p.m).v.map(v=>`<span><span>${v[0]}</span>${un(v)}</span>`).join('')}</span>${p.stop?pill('已停用'):p.bad?pill('没数据','crit'):x.off?pill('没数据','crit'):'<span></span>'}${ic('right',18)}</button>${o?`<div class="pd">
+    ${r?readBox(r,p,x):''}
+    <div class="lines"><div><span class="k">多久读一次</span><span class="v"><select class="in" data-iv="${p.id}" aria-label="多久读一次">${['1 分钟','5 分钟','10 分钟','30 分钟'].map(i=>`<option ${i==p.iv?'selected':''}>${i}</option>`).join('')}</select></span></div><div><span class="k">上次校准</span><span class="v">${p.cal||'还没校准过'}</span><button class="btn t s" type="button" data-do="cal" data-p="${p.id}">校准</button></div><div><span class="k">接在</span><span class="v">${bus(x,p)}</span></div></div>
+    <div class="acts"><button class="btn s" type="button" data-do="read" data-p="${p.id}" ${r=='run'||x.off||p.stop?'disabled':''}>当场读一次</button><button class="btn s" type="button" data-do="pmove" data-p="${p.id}">换到别的盒子</button><button class="btn s" type="button" data-do="pstop" data-p="${p.id}">${p.stop?'恢复使用':'停用'}</button><button class="btn s d" type="button" data-do="pout" data-p="${p.id}">取下</button></div></div>`:''}</div>`};
+  $('#main').innerHTML=`<button class="crumb" type="button" data-go="base-${b.id}">${ic('left',16)}${esc(b.name)}</button>
+  <div class="bar in1"><div class="ttl"><h1>${esc(x.name)}</h1><div class="st" style="margin-top:8px">${pill(s.s,s.t)}${x.last&&!x.gone?`<span class="muted">最近联系 ${x.last}</span>`:''}</div></div><span class="sp"></span>${x.gone?'':`<button class="btn" type="button" data-do="fix" data-x="${id}">报修</button>`}</div>
+  ${s.say?`<div class="say ${s.t=='crit'?'crit':''}"><span>${esc(s.say)}</span>${actB(x,'p')}</div>`:''}
+  <div class="two"><div class="stack"><div class="card"><div class="ch"><h2>探头</h2>${x.inst||x.gone||s.idle||!x.probes.length?'':`<button class="btn" type="button" data-do="addprobe" data-x="${id}">${ic('plus',16)}加探头</button>`}</div>${x.probes.map(probe).join('')||`<div class="empty muted">${x.inst?'装好盒子以后再接探头':'还没有探头'}</div>`}</div>
+  <div class="card"><div class="ch"><h2>记录</h2></div><ul class="log">${x.log.map(l=>`<li><span class="num">${l[0]}</span>${esc(l[1])}</li>`).join('')}</ul></div></div>
+  <div class="stack"><div class="card"><div class="ch"><h2>位置</h2></div><div class="lines">${line('装在',s.idle?'没装':esc(spot(x)),x.gone?'':x.b?'':t('move',s.idle?'装上':'换地方'))}</div>${x.gone||x.inst?'':`<div class="cb acts">${s.idle?'':t('swap','换一台新盒子')}<button class="btn t s d" type="button" data-do="retire" data-x="${id}">${s.idle?'报废':'拆回或报废'}</button></div>`}</div>
+  <div class="card"><div class="ch"><h2>设置</h2></div><div class="lines">${line('名称',esc(x.name),t('rename','改'))}${x.wifi?line('WiFi',esc(x.wifi),t('wifi','改')):line('网络',x.model=='ED1'?'4G':'还没设')}${line('程序',x.ver||'还没装',x.up?t('up','升级到 '+x.up):'')}${line('型号',x.model)}</div></div>
+  <details class="card"><summary>技术详情</summary><div class="lines">${line('机身编号',x.sn)}${line('通信参数',x.model=='ED2'?'第 1 路 4800<br>第 2 路 9600':'4800',t('tech','改'))}${line('接入凭据',x.inst?'还没发':'有效')}${line('配置版本',x.probes.length?`第 ${x.probes.length+3} 版，已同步`:'无')}</div></details></div></div>`;
+}
+const spin=t=>`<div class="tick y"><span class="spin"></span>${t}</div>`;
+const chk=(p,x)=>`<ol class="chk"><li>探头单独接了 10–30V 电源</li><li>A 接 A、B 接 B，读不到就对调再试</li><li>探头电源的负极和盒子的地接在一起</li><li>探头标签上的地址是 ${p.adr}</li></ol>`;
+const readBox=(r,p,x)=>r=='run'?`<div class="read">${spin('正在让盒子读一次')}</div>`:r=='ok'?`<div class="read"><b>读到了</b><div class="vals num">${M(p.m).v.map(v=>`<span><span>${v[0]}</span>${un(v)}</span>`).join('')}</div></div>`:`<div class="read bad"><b class="critt">探头没有回应，按顺序看</b>${chk(p,x)}</div>`;
+
+const findP=id=>{for(const x of boxes){const p=x.probes.find(p=>p.id==id);if(p)return[x,p]}return[]};
+const sib=x=>boxes.filter(y=>y!=x&&!y.gone&&!y.inst&&(y.u||y.b)&&baseOf(y)==baseOf(x));
+const freeAdr=(x,b,skip)=>{let a=1;while(x.probes.some(p=>p!=skip&&p.bus==b&&p.adr==a))a++;return a};
+const A={
+  off(){showOff=!showOff;render()},
+  newbase(){baseForm()},editbase(){baseForm(base(here().slice(5)))},
+  baseoff(){const b=base(here().slice(5)),n=boxes.filter(x=>(x.u||x.b)&&baseOf(x)==b).length;sheet('停用基地',esc(b.name),n?`<p>这个基地还有 ${n} 台盒子在用。先把它们拆回，再停用基地。</p>`:'<p>停用以后不再显示在基地列表里，以前的数据都保留，随时可以恢复。</p>',n?`<button class="btn" type="button" data-close>知道了</button>`:ok2('停用',1),()=>{b.off=1;showOff=true;go('bases');toast('已停用')})},
+  baseon(){base(here().slice(5)).off=0;render();toast('已恢复')},
+  new(d){unitForm(d.k,here().slice(5))},unit(d){const u=unit(d.u);unitForm(u.t,u.b,u)},
+  unitoff(d){const u=unit(d.u);if(boxOf(u.id)){toast('这里还装着盒子，先拆回或换到别处');return}units.splice(units.indexOf(u),1);shut();render();toast(`${u.name}已停用，以前的数据都保留`)},
+  groups(){const b=base(here().slice(5));sheet('分组',esc(b.name),`${b.groups.length>1?`<div class="opts">${b.groups.map(g=>`<div class="opt"><span>${esc(g)}</span><span class="muted num">${units.filter(u=>u.b==b.id&&(u.g||b.groups[0])==g).length} 个</span></div>`).join('')}</div>`:'<p>现在没有分组。塘和地块多了，想分给不同的人管时再分。</p>'}<label class="f">新分组<input class="in" name="g" required placeholder="例如：东区"></label>`,ok2('加上'),d=>{b.groups.push(d.get('g').trim());shut();render();toast('分组已加上，修改塘或地块时可以选')})},
+  addws(){flow={ws:here().slice(5),from:here()};go('add-box')},
+  addbox(d){flow={u:d.u,from:here()};go('add-box')},
+  resume(d){const x=box(d.x);flow={u:x.u,from:here(),res:x.id};go('add-box')},
+  addprobe(d){flow={box:d.x,from:here()};go('add-probe')},
+  why(d){const x=box(d.x),w=x.model=='ED2';sheet('查原因',esc(x.name),`<ol class="chk"><li><b>看电源灯。</b>不亮就查电源和插头。</li><li><b>看网络灯。</b>${w?'灯不对，多半是 WiFi 换了名字或密码。':'灯不对，看天线和 SIM 卡有没有插好。'}</li><li><b>断电重启一次。</b>等 1–2 分钟，联网后数据会自己补上来。</li></ol>`,`<button class="btn" type="button" data-do="fix" data-x="${x.id}">修不好，报修</button><button class="btn p" type="submit">重启好了，再看看</button>`,()=>{shut();x.off='';x.last='刚刚';note(x,'恢复在线');render();toast('盒子回来了')})},
+  readbad(d){const x=box(d.x),p=x.probes.find(p=>p.bad);open=p.id;go('box-'+x.id);A.read({p:p.id})},
+  open(d){open=open==d.p?'':d.p;render()},
+  read(d){const[x,p]=findP(d.p),k=++tk;rd[p.id]='run';render();setTimeout(()=>{if(k!=tk)return;rd[p.id]=p.bad?'bad':'ok';render()},1800)},
+  cal(d){const[x,p]=findP(d.p),v=M(p.m).v[0];sheet('校准',esc(p.n),`<label class="f">校准什么<select class="in">${M(p.m).v.map(v=>`<option>${v[0]}</option>`).join('')}</select></label><label class="f">标准值<input class="in num" inputmode="decimal" required></label><label class="f">探头读数<input class="in num" value="${v[1]}" inputmode="decimal"></label>`,ok2('存下校准'),()=>{p.cal=today();note(x,`校准 ${p.n}`);shut();render();toast('校准已存下')})},
+  pstop(d){const[x,p]=findP(d.p);p.stop=!p.stop;rd[p.id]='';note(x,`${p.stop?'停用':'恢复'} ${p.n}`);render();toast(p.stop?'已停用，不再读这只探头':'已恢复')},
+  pout(d){const[x,p]=findP(d.p);sheet('取下探头',`${esc(x.name)} / ${esc(p.n)}`,`<div class="opts">${radio('w','坏了','坏了')}${radio('w','不用了','不用了')}</div><p class="muted">以前的数据都保留。</p>`,ok2('取下',1),f=>{x.probes=x.probes.filter(y=>y!=p);note(x,`取下 ${p.n}（${f.get('w')}）`);shut();render();toast('已取下')})},
+  pmove(d){const[x,p]=findP(d.p),l=sib(x);sheet('换到别的盒子',`${esc(x.name)} / ${esc(p.n)}`,l.length?`<div class="opts">${l.map((y,i)=>radio('y',y.id,`<b>${esc(y.name)}</b><br><span class="muted">${esc(spot(y))}</span>`,pill(st(y).s,st(y).t),l.length>1?'':'checked')).join('')}</div><p class="muted">从现在起，读数算到新盒子所在的地方；以前的留在${esc(sp(spot(x)))}。</p>`:'<p>这个基地没有别的盒子。</p>',l.length?ok2('换过去'):`<button class="btn" type="button" data-close>知道了</button>`,f=>{const y=box(f.get('y')),a=freeAdr(y,1);x.probes=x.probes.filter(z=>z!=p);p.bus=1;p.adr=a;y.probes.push(p);note(x,`${p.n} 换到 ${y.name}`);note(y,`接入 ${p.n}（从 ${x.name} 换来）`);go('box-'+y.id);toast('换好了，设置会自动发到两台盒子')})},
+  move(d){const x=box(d.x),b=baseOf(x),l=units.filter(u=>u.b==b.id&&u.id!=x.u);sheet(x.u?'换地方':'装到塘或地块',esc(x.name),`<div class="opts">${l.map((u,i)=>radio('u',u.id,`<b>${esc(u.name)}</b>`,boxOf(u.id)?'<span class="muted">已有盒子</span>':'',l.length>1?'':'checked')).join('')}</div>${x.u?`<p class="muted">探头跟着一起走。以前的数据留在${esc(sp(spot(x)))}。</p>`:''}`,ok2(x.u?'换过去':'装上'),f=>{const u=unit(f.get('u'));note(x,x.u?`从${sp(spot(x))}换到${sp(u.name)}`:`装到${sp(u.name)}`);x.u=u.id;if(!x.last)x.last='刚刚';shut();render();toast(`现在装在${sp(u.name)}`)})},
+  swap(d){const x=box(d.x),l=boxes.filter(y=>!y.gone&&!y.u&&!y.b&&!y.inst&&baseOf(y)==baseOf(x));sheet('换一台新盒子',`${esc(x.name)}，${esc(spot(x))}`,`<div class="opts">${l.map(y=>radio('y',y.id,`<b>${esc(y.name)}</b><br><span class="muted">${y.model}，${y.sn}</span>`,pill('没装'),'checked')).join('')}${radio('y','new','<b>接一台全新的</b><br><span class="muted">用 USB 接到这台电脑</span>','',l.length?'':'checked')}</div><p class="muted">探头和设置照搬到新盒子。</p>`,ok2('下一步'),f=>{const y=f.get('y');if(y=='new'){flow={u:x.u,ws:x.b,from:here(),swap:x.id};return go('add-box')}swapTo(x,box(y));go('box-'+y);toast('换好了，旧盒子放在“没装”里')})},
+  retire(d){const x=box(d.x);sheet(x.u||x.b?'拆回或报废':'报废',esc(x.name),`<div class="opts">${x.u||x.b?radio('r','back','<b>拆回</b><br><span class="muted">以后还能装到别处</span>','',d.gone?'':'checked'):''}${radio('r','gone','<b>报废</b><br><span class="muted">不再使用</span>','',!d.gone&&(x.u||x.b)?'':'checked')}</div>${x.probes.length?`<p class="muted">${x.probes.length} 只探头会一起停止读数。以前的数据都保留。</p>`:'<p class="muted">以前的数据都保留。</p>'}`,ok2('确定',1),f=>{const r=f.get('r');note(x,r=='back'?`从${sp(spot(x))}拆回`:'报废');x.home=baseOf(x).id;x.u=x.b=null;x.off='';x.inst='';x.last='';if(r=='gone')x.gone=1;shut();if(r=='gone')go('devices');else render();toast(r=='back'?'已拆回，放在“没装”里':'已报废')})},
+  rename(d){const x=box(d.x);sheet('改名称',x.sn,`<label class="f">盒子名称<input class="in" name="n" required value="${esc(x.name)}"></label>`,null,f=>{x.name=f.get('n').trim();shut();render();toast('已保存')})},
+  wifi(d){const x=box(d.x);sheet('改 WiFi',esc(x.name),`<div class="how" style="grid-template-columns:1fr"><div>${ic('usb',40)}用 USB 把盒子接到这台电脑</div></div><label class="f">WiFi 名称<input class="in" name="w" required value="${esc(x.wifi)}"></label><label class="f">WiFi 密码<input class="in" type="password" autocomplete="off"></label>`,ok2('写入盒子'),f=>{x.wifi=f.get('w');note(x,'改 WiFi');shut();render();toast('WiFi 已写入')})},
+  up(d){const x=box(d.x);sheet('升级程序',esc(x.name),`<p class="num" style="font-size:20px;font-weight:700">${x.ver} → ${x.up}</p><p>升级时会短暂停止读数，完成后自动恢复。不成功会自动退回 ${x.ver}。</p>`,ok2('开始升级'),()=>{x.ver=x.up;x.up='';note(x,`程序升级到 ${x.ver}`);shut();render();toast('升级完成')})},
+  tech(d){const x=box(d.x);sheet('改通信参数',esc(x.name),`${(x.model=='ED2'?['第 1 路','第 2 路']:['波特率']).map((t,i)=>`<label class="f">${t}<select class="in"><option ${i?'':'selected'}>4800</option><option ${i?'selected':''}>9600</option><option>19200</option></select></label>`).join('')}<p class="muted">要和探头说明书上写的一致，改错了整路探头都读不到。</p>`,null,()=>{shut();toast('已保存，盒子联网后生效')})},
+  fix(d){const x=box(d.x);sheet('报修',esc(x.name),`${x.probes.length?`<label class="f">哪里坏了<select class="in" name="p"><option value="">盒子</option>${x.probes.map(p=>`<option ${p.bad?'selected':''}>${esc(p.n)}</option>`).join('')}</select></label>`:''}<label class="f">什么情况<textarea class="in" name="t" required placeholder="例如：指示灯不亮"></textarea></label>`,ok2('报修'),f=>{orders.unshift({id:'o'+orders.length+1,x:x.id,p:f.get('p'),text:f.get('t'),day:'刚刚'});note(x,'报修');shut();render();toast('已报修，在“维修单”里看进度')})},
+  finish(d){const o=orders.find(o=>o.id==d.o),x=box(o.x);sheet('处理完了',`${esc(x.name)}${o.p?' / '+esc(o.p):''}`,`<div class="opts">${radio('r','修好了','修好了','','checked')}${radio('r','没问题','检查没问题')}${radio('r','换了新的','换了新的')}${radio('r','报废','报废')}</div>`,ok2('确定'),f=>{const r=f.get('r');o.done=r;shut();render();const p=o.p&&x.probes.find(p=>p.n==o.p);if(r=='修好了'){if(p)p.bad=0;else if(x.off){x.off='';x.last='刚刚'}note(x,`修好了${o.p?' '+o.p:''}`);render();toast('已记下')}else if(r=='没问题')toast('已记下');else if(p){if(r=='报废')A.pout({p:p.id});else{x.probes=x.probes.filter(y=>y!=p);note(x,`取下 ${p.n}（换新的）`);flow={box:x.id,from:'orders',m:p.m};go('add-probe')}}else A[r=='报废'?'retire':'swap']({x:x.id,gone:1})})}
+};
+function swapTo(x,y){const nm=x.name;x.name=nm+'（旧）';y.name=nm;y.u=x.u;y.b=x.b;y.probes=x.probes;y.last='刚刚';y.inst='';note(y,`装上，接替旧盒子（${x.sn}）`);note(x,`换下，由新盒子接替（${y.sn}）`);x.home=baseOf(x).id;x.probes=[];x.u=x.b=null;x.off='';x.last=''}
+
+/* —— 加盒子 —— */
+const steps=(n,a)=>`<ol class="steps">${a.map((t,i)=>`<li class="${i<n?'done':i==n?'now':''}" ${i==n?'aria-current="step"':''}>${t}</li>`).join('')}</ol>`;
+const tgt=(t,k)=>`<div class="target"><b>${t}</b>${k?`<button class="btn t s" type="button" data-back="${k}">换</button>`:''}</div>`;
+const tl=(a,n,bad)=>a.map((t,i)=>i<n?`<div class="tick y">${ic('tick')}${t}</div>`:i==n?(bad?`<div class="tick n">${ic('x')}${bad}</div>`:spin(t)):`<div class="tick"><span class="dot"></span>${t}</div>`).join('');
+const run=(n,f)=>{const k=++tk;let i=0;const s=()=>{if(k!=tk)return;i++;f(i);render();if(i<n)setTimeout(s,1100)};setTimeout(s,1100)};
+function pAddBox(){
+  const f=flow,u=unit(f.u),b=base(f.ws),r=box(f.res),sw=box(f.swap),set=u||b,here_=u?esc(base(u.b).name+' / '+u.name):b?esc(b.name+' / 气象站'):'';let n=0,h;
+  if(!set){const l=myB().filter(b=>!b.off&&units.some(u=>u.b==b.id));h=`<div class="opts">${l.map(b=>`<div class="gt">${esc(b.name)}</div>${units.filter(u=>u.b==b.id).map(u=>`<button class="opt" type="button" data-pick="${u.id}"><span><b>${esc(u.name)}</b></span>${boxOf(u.id)?'<span class="muted">已有盒子</span>':''}${ic('right',16)}</button>`).join('')}`).join('')||'<p>还没有塘或地块。</p><button class="btn p" type="button" data-go="bases">去建塘或地块</button>'}</div>`}
+  else if(f.run!=null){n=2;h=`${tgt(here_)}<div>${tl(['写入程序','连上网络','平台收到盒子'],f.run)}</div>${f.run>=3?`<div class="act"><button class="btn" type="button" data-go="box-${f.new}">先不加探头</button><button class="btn p" type="button" data-do="addprobe" data-x="${f.new}">加探头</button></div>`:'<p class="muted">别拔 USB。断了也没关系，重新接上会从断的地方接着装。</p>'}`;
+    if(sw&&f.run>=3)h=`${tgt(here_)}<div>${tl(['写入程序','连上网络','平台收到盒子','探头和设置已搬到新盒子'],4)}</div><div class="act"><button class="btn p" type="button" data-go="box-${f.new}">看新盒子</button></div>`}
+  else if(f.found==2){n=2;h=`${tgt(here_,r||sw?'':'u')}<dl class="kv"><dt>型号</dt><dd>ED2</dd><dt>机身编号</dt><dd>${r?r.sn:'ED2-0011'}</dd></dl><form id="inst" class="stack"><label class="f">盒子名称<input class="in" name="n" required value="${esc(r?r.name:sw?sw.name:u?u.name+'盒子':'气象站')}"></label><div class="grid2"><label class="f">现场 WiFi 名称<input class="in" name="w" required value="${r?'':'果园-AP1'}" placeholder="2.4G 的 WiFi"></label><label class="f">WiFi 密码<input class="in" type="password" autocomplete="off"></label></div><div class="act"><button class="btn p" type="submit">${r?'接着装':'安装'}</button></div></form>`}
+  else{n=1;h=`${tgt(here_,r||sw?'':'u')}${r?`<div class="warnbox"><b>上次做到“${r.inst}”，接上原来那台盒子就能接着装。</b></div>`:''}<div class="how"><div>${ic('power',40)}接上电源</div><div>${ic('usb',40)}USB 接到这台电脑</div></div><p class="muted onm">正式使用时，装盒子要在电脑的 Chrome 或 Edge 里做。</p><div class="act">${f.found==1?`<button class="btn p" type="button" disabled><span class="spin" style="width:16px;height:16px"></span>正在连接</button>`:'<button class="btn p" type="button" data-found>连接盒子</button>'}</div>`}
+  $('#main').innerHTML=`<button class="crumb" type="button" data-go="${f.from||'devices'}">${ic('left',16)}返回</button><div class="flow"><h1>${sw?'换一台新盒子':b?'加气象站':'加盒子'}</h1>${steps(f.run>=3?3:n,['放在哪','连接盒子','安装'])}<div class="card">${h}</div></div>`;
+}
+function install(d){
+  const f=flow,w=d.get('w'),nm=d.get('n').trim();f.run=0;render();
+  run(3,i=>{f.run=i;if(i<3)return;let x=box(f.res);
+    if(x){x.inst='';Object.assign(x,{name:nm,wifi:w,ver:'2.2.0',last:'刚刚'});note(x,`装到${sp(spot(x))}`)}
+    else{x={id:'n'+boxes.length,u:f.swap?null:f.u,b:f.swap?null:f.ws,name:nm,model:'ED2',sn:'ED2-0011',ver:'2.2.0',wifi:w,last:'刚刚',probes:[],log:[]};const o=box(f.swap);if(o){x.home=baseOf(o).id;boxes.push(x);swapTo(o,x);x.name=nm}else{boxes.push(x);note(x,`装到${sp(spot(x))}`)}}
+    f.new=x.id});
+}
+
+/* —— 加探头 —— */
+function pAddProbe(){
+  const f=flow,x=box(f.box);if(!x)return go('devices');
+  const m=M(f.m),land=x.b?'气象':x.u&&unit(x.u).t=='F'?'土壤':'水质';let n=0,h;
+  if(!m){const us=[land,...['水质','土壤','气象'].filter(u=>u!=land)];h=`${tgt(full(x)+' / '+esc(x.name))}${us.map((u,i)=>{const l=models.filter(m=>m.use==u),g=`<div class="grid2">${l.map(m=>`<button class="opt" type="button" data-model="${m.id}"><span><b>${m.name}</b>${m.code?`<br><span class="muted">${m.code}</span>`:''}</span></button>`).join('')}</div>`;return i?'':`<div class="opts"><div class="gt">${u}</div>${g}</div>`}).join('')}<details><summary style="cursor:pointer;color:var(--as);font-weight:600">别的探头</summary><div class="opts" style="padding-top:8px">${us.slice(1).map(u=>`<div class="gt">${u}</div><div class="grid2">${models.filter(m=>m.use==u).map(m=>`<button class="opt" type="button" data-model="${m.id}"><span><b>${m.name}</b>${m.code?`<br><span class="muted">${m.code}</span>`:''}</span></button>`).join('')}</div>`).join('')}<div class="gt">找不到型号</div><button class="opt" type="button" data-say="${role=='plat'?'去“平台运维 / 探头型号”新增':'型号和说明书会发给平台，加好后通知你'}"><span><b>${role=='plat'?'新增探头型号':'请平台加上这个型号'}</b></span>${ic('right',16)}</button></div></details>`}
+  else if(f.run!=null){n=2;const bad=f.run==2&&f.bad,done=f.run>=3;h=`${tgt(esc(x.name+' / '+m.name))}<div>${tl(['设置已存好','盒子收到设置','读到数值'],f.run,bad?'探头没有回应':'')}</div>${done?`<div class="reads num">${m.v.map(v=>`<div><span class="muted">${v[0]}</span><div class="big">${v[1]}<small>${v[2]}</small></div></div>`).join('')}</div><div class="act"><button class="btn" type="button" data-again>再加一只</button><button class="btn p" type="button" data-go="box-${x.id}">完成</button></div>`:bad?`<div class="read bad">${chk(f,x)}</div><div class="act"><button class="btn" type="button" data-go="box-${x.id}">先这样，以后再查</button><button class="btn p" type="button" data-reread>弄好了，再读一次</button></div>`:''}`}
+  else{n=1;const two=x.model=='ED2',c=x.probes.find(p=>p.bus==f.bus&&p.adr==f.adr),fr=freeAdr(x,f.bus);h=`${tgt(esc(m.name),'m')}
+    <figure><svg viewBox="0 0 400 190" width="100%" role="img" aria-label="接线：探头的 A 接盒子的 A，B 接 B，探头单独接 10 到 30 伏电源，负极和盒子的地接在一起" font-family="inherit" font-size="14" fill="currentColor"><g fill="#fff" stroke="#A9B4BB" stroke-width="1.5"><rect x="8" y="44" width="96" height="112" rx="10"/><rect x="296" y="44" width="96" height="112" rx="10"/><rect x="146" y="138" width="108" height="44" rx="10"/></g><g font-weight="600" text-anchor="middle"><text x="56" y="32">探头</text><text x="344" y="32">盒子${two?`　第 ${f.bus} 路`:''}</text><text x="200" y="165">电源 10–30V</text></g><g fill="none" stroke-width="3" stroke-linecap="round"><path d="M94 68H306" stroke="#0E8586"/><path d="M94 94H306" stroke="#0F1B23"/><path d="M94 120H128V150H146" stroke="#B01E15"/><path d="M94 142H116V172H146M254 160H274V130H306" stroke="#5A6A75"/></g><g text-anchor="end"><text x="84" y="73">A</text><text x="84" y="99">B</text><text x="84" y="125">正极</text><text x="84" y="147">负极</text></g><text x="316" y="73">A</text><text x="316" y="99">B</text><text x="316" y="135">地</text></svg></figure>
+    <div class="grid2">${two?`<div class="f">接在哪一路<div class="seg" role="group" aria-label="接在哪一路">${[1,2].map(i=>`<button type="button" data-bus="${i}" data-fk="bus${i}" aria-pressed="${f.bus==i}" style="flex:1;justify-content:center">第 ${i} 路</button>`).join('')}</div></div>`:''}<label class="f">探头标签上的地址<input class="in num" id="adr" inputmode="numeric" value="${f.adr||''}"></label></div>
+    ${c?`<div class="warnbox"><b>${two?`第 ${f.bus} 路上`:''}地址 ${f.adr} 已经被“${esc(c.n)}”用了。</b><div class="acts">${two?`<button class="btn s" type="button" data-bus="${3-f.bus}">接到第 ${3-f.bus} 路</button>`:''}<button class="btn s" type="button" data-fixadr="${fr}">把新探头改成地址 ${fr}</button></div></div>`:f.chg?`<div class="warnbox"><b>先拔下“${esc(f.chg)}”的线，只留新探头。读到以后再接回去。</b></div>`:''}
+    <div class="act"><button class="btn p" type="button" data-wired ${c||!f.adr?'disabled':''}>接好了，读一次</button></div>`}
+  $('#main').innerHTML=`<button class="crumb" type="button" data-go="${f.from&&!f.from.startsWith('add')?f.from:'box-'+x.id}">${ic('left',16)}返回</button><div class="flow"><h1>加探头</h1>${steps(f.run>=3?3:n,['哪种探头','接到盒子','看到数据'])}<div class="card">${h}</div></div>`;
+}
+function wired(again){
+  const f=flow,x=box(f.box),m=M(f.m);if(!again){f.bad=f.m=='no';f.p=pr(f.m,f.bus,f.adr,{bad:1});x.probes.push(f.p);note(x,`加探头 ${m.name}`);f.run=0}else{f.bad=0;f.run=2}
+  render();run(again?1:f.bad?2:3,i=>{f.run=again?3:i;if(f.run>=3){f.p.bad=0;x.last='刚刚'}});
+}
+
+/* —— 平台运维 —— */
+const tbl=(h,r)=>`<div class="card tb"><table><thead><tr>${h.map(t=>`<th>${t}</th>`).join('')}</tr></thead><tbody>${r.map(c=>`<tr>${c.map(t=>`<td class="num">${t}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+function pOps(r){
+  if(role!='plat')return go('bases');const live=boxes.filter(x=>!x.gone);
+  if(r=='ops-models')$('#main').innerHTML=`<div class="bar in1"><h1 class="ttl">探头型号</h1><span class="sp"></span><button class="btn p" type="button" data-say="填型号、上传说明书，存好后各公司加探头时就能选">新增型号</button></div>${tbl(['名称','型号','用在','能测','在用'],models.map(m=>[`<b>${m.name}</b>`,m.code||'<span class="muted">未填</span>',m.use,m.v.map(v=>v[0].replace('（参考值）','')).join('、'),live.flatMap(x=>x.probes).filter(p=>p.m==m.id).length+' 只']))}`;
+  else if(r=='ops-versions')$('#main').innerHTML=`<div class="bar"><h1>程序版本</h1></div>${tbl(['盒子型号','最新版本','已是最新','还没升级'],['ED1','ED2'].map(k=>{const l=live.filter(x=>x.model==k&&x.ver),o=l.filter(x=>x.up);return[`<b>${k}</b>`,k=='ED1'?'1.1.0':'2.2.0',l.length-o.length+' 台',o.length?o.map(x=>`<button class="btn t s" style="padding:0" type="button" data-jump="${x.id}">${esc(x.name)}（${x.ver}）</button>`).join('<br>'):'无']}))}`;
+  else{const l=live.filter(x=>x.inst||x.off),s=q.trim().toLowerCase(),c=s?live.filter(x=>(x.sn+x.name).toLowerCase().includes(s)):l;
+    $('#main').innerHTML=`<div class="bar"><h1 class="ttl">接入排查</h1><span class="sp"></span><input class="in search" id="q" type="search" aria-label="按编号查盒子" placeholder="机身编号或盒子名称" value="${esc(q)}"></div><div class="stack">${c.map(x=>`<div class="card"><div class="ch"><h2>${esc(x.name)}　<span class="muted num" style="font-weight:400">${x.sn}</span></h2><button class="btn s" type="button" data-jump="${x.id}">看盒子</button></div><div style="padding:12px 20px 16px">${tl(['写入程序','连上网络','平台收到数据'],x.inst?0:x.off?1:x.probes.length||x.last?3:2,x.inst?'写入程序时断了':x.off?`${x.off}没联网`:'没装，没有数据')}${x.inst?'':`<div class="acts" style="margin-top:10px"><button class="btn s" type="button" data-say="已重新发凭据，盒子下次联网时生效">重新发接入凭据</button></div>`}</div></div>`).join('')||'<div class="card empty muted">没有找到这台盒子</div>'}</div>`}
+}
+
+/* —— 路由和事件 —— */
+const here=()=>location.hash.slice(1)||'bases';
+function render(){
+  const r=here(),k=document.activeElement?.dataset?.fk;if(r.startsWith('ops')&&role!='plat'){location.hash='bases';return}frame(r);
+  if(r.startsWith('base-'))pBase(r.slice(5));else if(r.startsWith('box-'))pBox(r.slice(4));else if(r=='devices')pDevices();else if(r=='orders')pOrders();else if(r=='add-box')pAddBox();else if(r=='add-probe')pAddProbe();else if(r.startsWith('ops'))pOps(r);else pBases();
+  if(k)$(`[data-fk="${k}"]`)?.focus();
+}
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button,[data-close],#map'),m=$('.menu>div');
+  if(m&&!e.target.closest('[data-menu]'))m.hidden=true;
+  if(!t)return;const d=t.dataset;
+  if(t.id=='map'){const r=t.getBoundingClientRect(),p=t.querySelector('.pin');p.style.left=(e.clientX-r.left)/r.width*100+'%';p.style.top=(e.clientY-r.top)/r.height*100+'%';$('#mapt').textContent='位置已改'}
+  else if('close' in d)shut();
+  else if(d.go){q='';if(!d.go.startsWith('box-')){open='';rd={}}go(d.go)}
+  else if(d.jump){co=baseOf(box(d.jump)).c;q='';go('box-'+d.jump)}
+  else if('menu' in d){m.hidden=!m.hidden;t.setAttribute('aria-expanded',!m.hidden)}
+  else if(d.do)A[d.do](d);
+  else if(d.pick){flow.u=d.pick;render()}
+  else if(d.back){flow.found=0;flow[d.back]='';if(d.back=='u')flow.ws='';render()}
+  else if('found' in d){flow.found=1;render();const k=++tk;setTimeout(()=>{if(k==tk&&here()=='add-box'){flow.found=2;render()}},1300)}
+  else if(d.model){const x=box(flow.box);Object.assign(flow,{m:d.model,bus:d.model=='ws'?2:1,adr:M(d.model).adr,chg:''});render()}
+  else if(d.bus){flow.bus=+d.bus;flow.chg='';render()}
+  else if(d.fixadr){const c=box(flow.box).probes.find(p=>p.bus==flow.bus&&p.adr==flow.adr);flow.chg=c.n;flow.adr=+d.fixadr;render()}
+  else if('wired' in d)wired();
+  else if('reread' in d)wired(1);
+  else if('again' in d){flow={box:flow.box,from:flow.from};render()}
+  else if(d.say)toast(d.say);
+  else if('no' in d)toast('这一项不在这次样稿里');
+});
+document.addEventListener('submit',e=>{e.preventDefault();const d=new FormData(e.target);if(e.target.id=='inst')install(d);else if(onSave)onSave(d)});
+document.addEventListener('input',e=>{const t=e.target;if(t.id=='q'||t.id=='adr'){const p=t.selectionStart;if(t.id=='q')q=t.value;else{flow.adr=+t.value.replace(/\D/g,'')||0;flow.chg=''}render();const n=$('#'+t.id);n.focus();try{n.setSelectionRange(p,p)}catch{}}});
+document.addEventListener('change',e=>{const t=e.target;
+  if(t.id=='fb'){fb=t.value;render()}
+  else if(t.id=='co'){co=t.value;fb=q='';go(here().startsWith('base')?'bases':'devices')}
+  else if(t.id=='role'){role=t.value;if(role=='own'&&here().startsWith('ops'))go('bases');else render()}
+  else if(t.id=='area'&&$('#mapt')){$('#mapt').textContent='已按地区定好，点地图可以改';const p=$('.pin');p.style.left=p.style.top='50%'}
+  else if(t.dataset.iv){const[x,p]=findP(t.dataset.iv);p.iv=t.value;toast('已保存，盒子联网后生效')}});
+document.addEventListener('keydown',e=>{if(e.key=='Escape')shut();
+  if(e.key=='Tab'&&$('.draw')){const l=[...$('.draw').querySelectorAll('button,input,select,textarea,summary')].filter(n=>n.offsetParent&&!n.disabled),a=document.activeElement;if(e.shiftKey&&a==l[0]){e.preventDefault();l.at(-1).focus()}else if(!e.shiftKey&&a==l.at(-1)){e.preventDefault();l[0].focus()}}});
+addEventListener('hashchange',()=>{if(!here().startsWith('add')&&!here().startsWith('box'))tk++;render();scrollTo(0,0)});
+render();
+}
+</script>
+</body>
+</html>
