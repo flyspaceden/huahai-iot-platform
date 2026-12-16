@@ -44,8 +44,19 @@ export async function uploadTreePhoto({ client, company }: CameraApi, { file, cl
   return ticket.asset_id
 }
 
+const ERROR_TEXT = new Map([
+  ['VERSION_CONFLICT', '已被别人改过，请刷新。'],
+  ['CAMERA_SLOT_TAKEN', '这台盒子上已经有这个编号的相机。'],
+  ['SAMPLE_TREE_CODE_TAKEN', '这个编号已经用过，请换一个。'],
+  ['CAMERA_VIEW_TAKEN', '这个预置位在拍别的地块，你没有那块地的权限。'],
+  ['CAMERA_REMOVED', '这台相机已经拆除，请刷新。'],
+  ['CAMERA_VIEW_PRESET_INVALID', '枪机不填预置位，球机要填。'],
+  ['CAMERA_VIEW_TREE_INVALID', '请选择这块地在用的样本树。'],
+  ['SAMPLE_TREE_PHOTO_INVALID', '照片没有传好，请重新选择。'],
+])
 export function cameraError(reason: unknown) {
-  return reason && typeof reason === 'object' && 'reasonCode' in reason && reason.reasonCode === 'VERSION_CONFLICT' ? '已被别人改过，请刷新。' : farmError(reason)
+  const code = reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
+  return ERROR_TEXT.get(code) ?? farmError(reason)
 }
 
 /** 服务器明确拒绝（有原因码的 4xx）；断网、超时、5xx、网关错误都不算，可能已经存好。 */
