@@ -105,15 +105,25 @@ def world():
                 membership_id=member,
             )
             bullet, ptz = _camera(c, farm), _camera(c, farm, slot_no=4, kind="PTZ")
-            # 用例里的照片是昨天拍的，相机要在那之前启用
+            # 用例里的照片是昨天拍的，相机和视角要在那之前就有
+            since = ROUND_AT - timedelta(days=1)
             c.execute(
                 "UPDATE farm.cameras SET activated_at=%s WHERE gateway_id=%s",
-                (ROUND_AT - timedelta(days=1), farm.gateway),
+                (since, farm.gateway),
             )
-            _view(c, farm, bullet)
+            first_view = _view(c, farm, bullet, created_at=since)["view_id"]
             for preset in (2, 1):
-                _view(c, farm, ptz, preset_no=preset)
-            yield SimpleNamespace(c=c, farm=farm, other=other, node=node, actor=actor, bullet=bullet, ptz=ptz)
+                _view(c, farm, ptz, preset_no=preset, created_at=since)
+            yield SimpleNamespace(
+                c=c,
+                farm=farm,
+                other=other,
+                node=node,
+                actor=actor,
+                bullet=bullet,
+                ptz=ptz,
+                first_view=first_view,
+            )
         finally:
             c.rollback()
 
@@ -144,6 +154,11 @@ def test_begin_upload_complete_once(world):
     }
     (again,) = _begin(world, _item())["items"]
     assert again == {"state": "DONE", "upload_id": upload}
+    # 视角刚改过，补传的旧照片仍记拍摄当时的版本
+    _view(c, world.farm, world.bullet, name="改过的全景")
+    (late,) = _begin(world, _item(sha256=_sha("补传")))["items"]
+    views = {str(u["upload_id"]): u["view_id"] for u in _rows(world, "camera_uploads")}
+    assert views[late["upload_id"]] == world.first_view
 
     plan = _as(c, INTAKE, "camera_intake_plan", node, uuid4().hex)
     assert [(x["slot_no"], x["kind"], x["presets"]) for x in plan["cameras"]] == [
@@ -185,16 +200,27 @@ def test_rejections(world):
 
 def test_failures_and_reject_and_privileges(world):
     c, farm = world.c, world.farm
+    # 14:00 才启用的相机，不算进 9:00 那一轮
+    later = _camera(c, farm, slot_no=2)["camera_id"]
+    c.execute(
+        "UPDATE farm.cameras SET activated_at=%s WHERE camera_id=%s", (ROUND_AT + timedelta(hours=5), later)
+    )
+    _view(c, farm, {"camera_id": later}, created_at=ROUND_AT - timedelta(days=1))
     failure = {"camera_no": 1, "preset": None, "round_at": ROUND_AT.isoformat(), "reason": "TIMEOUT"}
     for _ in range(2):
         assert _begin(world, failures=[failure])["failures_recorded"] == 1
+    (round_,) = _rows(world, "camera_rounds")
+    expected = {v["camera_id"] for v in round_["expected_views"]}
+    assert expected == {str(world.bullet["camera_id"]), str(world.ptz["camera_id"])}
     (row,) = _rows(world, "camera_round_failures")
     assert (row["camera_id"], row["reason"]) == (world.bullet["camera_id"], "TIMEOUT")
 
-    first = _begin(world, _item())["items"][0]["upload_id"]
-    # 还没传完又来领：换通行证，上传编号不变
-    assert _begin(world, _item())["items"][0]["upload_id"] == first
-    _as(c, INTAKE, "camera_intake_reject", world.node, first, "SHA256_MISMATCH")
+    first = _begin(world, _item(), grants=[_sha("旧")])["items"][0]["upload_id"]
+    # 还没传完又来领：换通行证，上传编号不变；旧通行证作废不了它
+    assert _begin(world, _item(), grants=[_sha("新")])["items"][0]["upload_id"] == first
+    _as(c, INTAKE, "camera_intake_reject", world.node, first, _sha("旧"), "TIMEOUT")
+    assert [u["state"] for u in _rows(world, "camera_uploads")] == ["PENDING"]
+    _as(c, INTAKE, "camera_intake_reject", world.node, first, _sha("新"), "SHA256_MISMATCH")
     (item,) = _begin(world, _item())["items"]
     assert item["state"] == "UPLOAD" and item["upload_id"] != first
 

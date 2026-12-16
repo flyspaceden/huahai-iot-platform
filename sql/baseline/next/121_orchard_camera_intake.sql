@@ -2,8 +2,8 @@
 --   （设计稿 docs/plans/ORCHARD_CAMERA_DESIGN_20261210.md §5.3、§5.9；第 1 期计划 Task 2 与“约定 A”的 121 部分、“约定 C”）。
 --
 --   新表（farm 模式，属主 huahai_owner，REVOKE PUBLIC，开启并强制行级安全）：
---   farm.camera_rounds          一台盒子一个整点一轮，UNIQUE(gateway_id, scheduled_at)；expected_views 是建轮次那一刻
---                               应到的视角；只追加。运行账号只有 SELECT。
+--   farm.camera_rounds          一台盒子一个整点一轮，UNIQUE(gateway_id, scheduled_at)；expected_views 是 scheduled_at 那一刻
+--                               应到的视角，和谁先建、什么时候建无关；只追加。运行账号只有 SELECT。
 --   farm.camera_round_failures  盒子上报的“没拍到”；同一轮、同一相机、同一预置位、同一原因只记一行；只追加。运行账号只有 SELECT。
 --   farm.camera_photos          一张照片一行，只追加。运行账号只有 SELECT。
 --   farm.camera_uploads         上传单；通行证只存 sha256；同一 (相机, 拍摄时间, sha256) 只有一张没作废的。不授给任何角色。
@@ -17,7 +17,9 @@
 --     camera_intake_plan / camera_intake_begin / camera_intake_target / camera_intake_complete / camera_intake_reject。
 --   参数 p_node 是设备接口路径里的盒子编号 = iot.gateways.node_id（和 service_rpc.sensor_control_require_identity 一致），
 --   不是 gateway_code。
---   farm.camera_round_ensure(uuid, timestamptz)：没有就建轮次，有就返回原来的。给 huahai_farm_runtime，只能建本公司盒子的。
+--   farm.camera_round_ensure(uuid, timestamptz)：没有就建轮次，有就返回原来的，那一刻一个视角都没有时不建、返回空。
+--   给 huahai_farm_runtime，只能建本公司盒子的。
+--   视角按时间取：清单用现在的版本，轮次用 scheduled_at 的版本，照片用拍摄那一刻的版本（那时还没有版本就用最早的一版）。
 --   换相机（拆旧装新、同一编号）后，旧相机没传完的照片不会记到新相机名下：拍摄时间早于现在这台相机的 activated_at
 --   按 UNKNOWN_CAMERA 拒绝；“没拍到”的上报里轮次时间早于 activated_at 的不记。
 --   下划线开头的 5 个是内部函数，不授给任何人。
@@ -27,6 +29,7 @@
 --       唯一约束再兜一层。
 --     · 通行证用一条带条件的 UPDATE 核销，两个 PUT 同时到只有一个成功。
 --     · 登记完成、作废先锁上传行；已完成的再次登记返回原照片，再作废不起作用。
+--     · 作废要带通行证：旧的 PUT 超时后来作废，不会误伤盒子重新领的单。
 --
 -- 依赖 120。不依赖也不改动 130–132（生产上会在它们之后执行）。不改现有表结构和函数；不在历史投影函数指纹契约内。
 -- 可重复执行。
@@ -211,7 +214,7 @@ END $$;
 -- 盒子在用才返回：盒子、基地、公司都 ACTIVE，且至少有 1 台在用相机
 CREATE OR REPLACE FUNCTION farm._camera_intake_gateway(p_node text, OUT gateway_id uuid, OUT organization_id uuid)
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 BEGIN
   SELECT g.gateway_id, s.organization_id INTO gateway_id, organization_id
@@ -229,7 +232,7 @@ $$;
 CREATE OR REPLACE FUNCTION farm._camera_intake_enter(p_node text, p_nonce text,
                                                     OUT gateway_id uuid, OUT organization_id uuid)
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 #variable_conflict use_column
 DECLARE
@@ -247,17 +250,20 @@ BEGIN
 END
 $$;
 
--- 这台盒子在用相机的现行且启用的视角（现行 = 同一相机、同一预置位里 created_at 最新的一行，同时间按 view_id）
-CREATE OR REPLACE FUNCTION farm._camera_current_views(p_gateway uuid)
+-- 某一刻这台盒子应有的视角：当时在用的相机，每个预置位取当时最新的一版（同时间按 view_id），且那一版是启用的
+CREATE OR REPLACE FUNCTION farm._camera_views_at(p_gateway uuid, p_organization uuid, p_at timestamptz)
 RETURNS TABLE(camera_id uuid, slot_no smallint, preset_no smallint, view_id uuid, unit_id uuid)
     LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
   SELECT v.camera_id, v.slot_no, v.preset_no, v.view_id, v.unit_id
   FROM (
     SELECT DISTINCT ON (w.camera_id, w.preset_no) w.camera_id, c.slot_no, w.preset_no, w.view_id, w.unit_id, w.active
-    FROM farm.cameras c JOIN farm.camera_views w ON w.camera_id = c.camera_id
-    WHERE c.gateway_id = p_gateway AND c.status = 'ACTIVE'
+    FROM farm.cameras c
+    JOIN farm.camera_views w ON w.camera_id = c.camera_id AND w.organization_id = c.organization_id
+    WHERE c.gateway_id = p_gateway AND c.organization_id = p_organization
+      AND c.activated_at <= p_at AND (c.removed_at IS NULL OR c.removed_at > p_at)
+      AND w.created_at <= p_at
     ORDER BY w.camera_id, w.preset_no, w.created_at DESC, w.view_id DESC
   ) v
   WHERE v.active
@@ -266,7 +272,7 @@ $$;
 -- 请求里的时间：必须带时区偏移；空值原样返回
 CREATE OR REPLACE FUNCTION farm._camera_intake_time(p_value text) RETURNS timestamptz
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 BEGIN
   IF p_value !~ '^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d{1,6})?)?(Z|[+-]\d\d:?\d\d)$' THEN
@@ -276,14 +282,16 @@ BEGIN
 END
 $$;
 
--- 没有就建轮次；不核对公司，只给收图函数和 camera_round_ensure 用
-CREATE OR REPLACE FUNCTION farm._camera_round_create(p_gateway uuid, p_scheduled_at timestamptz) RETURNS uuid
+-- 没有就建轮次；不核对公司，只给收图函数和 camera_round_ensure 用。
+-- 返回空的两种情形：p_allow_empty 为假且那一刻一个视角都没有；这台盒子这一轮已记在别的公司名下（盒子刚换过公司）
+CREATE OR REPLACE FUNCTION farm._camera_round_create(
+    p_gateway uuid, p_organization uuid, p_scheduled_at timestamptz, p_allow_empty boolean) RETURNS uuid
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 DECLARE
   result uuid;
-  company uuid;
+  expected jsonb;
   round_hour smallint;
 BEGIN
   IF p_scheduled_at IS NULL OR NOT isfinite(p_scheduled_at)
@@ -291,36 +299,38 @@ BEGIN
     RAISE EXCEPTION 'HUAI_REASON:BAD_ROUND';
   END IF;
   SELECT r.round_id INTO result FROM farm.camera_rounds r
-  WHERE r.gateway_id = p_gateway AND r.scheduled_at = p_scheduled_at;
+  WHERE r.gateway_id = p_gateway AND r.organization_id = p_organization AND r.scheduled_at = p_scheduled_at;
   IF result IS NOT NULL THEN RETURN result; END IF;
 
+  SELECT jsonb_agg(jsonb_build_object('camera_id', v.camera_id, 'preset_no', v.preset_no,
+                                      'view_id', v.view_id, 'unit_id', v.unit_id) ORDER BY v.slot_no, v.preset_no)
+  INTO expected FROM farm._camera_views_at(p_gateway, p_organization, p_scheduled_at) v;
+  IF expected IS NULL AND NOT p_allow_empty THEN RETURN NULL; END IF;
+
   PERFORM pg_advisory_xact_lock(hashtextextended('camera-intake:' || p_gateway::text, 0));
-  SELECT s.organization_id INTO STRICT company
-  FROM iot.gateways g JOIN iot.stations s ON s.station_id = g.station_id WHERE g.gateway_id = p_gateway;
   round_hour := extract(hour FROM p_scheduled_at AT TIME ZONE 'Asia/Shanghai');
   INSERT INTO farm.camera_rounds(organization_id, gateway_id, scheduled_at, ai_round, expected_views)
   VALUES (
-    company, p_gateway, p_scheduled_at,
-    round_hour = ANY (coalesce((SELECT c.ai_hours FROM farm.camera_schedules c WHERE c.gateway_id = p_gateway),
+    p_organization, p_gateway, p_scheduled_at,
+    round_hour = ANY (coalesce((SELECT c.ai_hours FROM farm.camera_schedules c
+                                WHERE c.gateway_id = p_gateway AND c.organization_id = p_organization),
                                '{11,15}'::smallint[])),
-    coalesce((SELECT jsonb_agg(jsonb_build_object('camera_id', v.camera_id, 'preset_no', v.preset_no,
-                                                  'view_id', v.view_id, 'unit_id', v.unit_id)
-                               ORDER BY v.slot_no, v.preset_no)
-              FROM farm._camera_current_views(p_gateway) v), '[]'::jsonb))
+    coalesce(expected, '[]'::jsonb))
   ON CONFLICT (gateway_id, scheduled_at) DO NOTHING
   RETURNING round_id INTO result;
   IF result IS NULL THEN
-    SELECT r.round_id INTO STRICT result FROM farm.camera_rounds r
-    WHERE r.gateway_id = p_gateway AND r.scheduled_at = p_scheduled_at;
+    SELECT r.round_id INTO result FROM farm.camera_rounds r
+    WHERE r.gateway_id = p_gateway AND r.organization_id = p_organization AND r.scheduled_at = p_scheduled_at;
   END IF;
   RETURN result;
 END
 $$;
 
 -- ── 给例行任务：本公司盒子的轮次 ────────────────────────────────────────────────────
+-- 那一刻一个视角都没有时不建，返回空
 CREATE OR REPLACE FUNCTION farm.camera_round_ensure(p_gateway uuid, p_scheduled_at timestamptz) RETURNS uuid
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 BEGIN
   IF NOT EXISTS (
@@ -329,14 +339,14 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'HUAI_REASON:CAMERA_GATEWAY_INVALID' USING ERRCODE = '23514';
   END IF;
-  RETURN farm._camera_round_create(p_gateway, p_scheduled_at);
+  RETURN farm._camera_round_create(p_gateway, farm.company(), p_scheduled_at, false);
 END
 $$;
 
 -- ── 取相机清单 ───────────────────────────────────────────────────────────────────
 CREATE OR REPLACE FUNCTION farm.camera_intake_plan(p_node text, p_nonce text) RETURNS jsonb
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 DECLARE
   box record;
@@ -351,14 +361,15 @@ BEGIN
   INTO cameras
   FROM farm.cameras c
   LEFT JOIN (SELECT w.camera_id, string_agg(w.preset_no::text, ',' ORDER BY w.preset_no) AS presets
-             FROM farm._camera_current_views(box.gateway_id) w GROUP BY w.camera_id) v ON v.camera_id = c.camera_id
-  WHERE c.gateway_id = box.gateway_id AND c.status = 'ACTIVE';
+             FROM farm._camera_views_at(box.gateway_id, box.organization_id, clock_timestamp()) w GROUP BY w.camera_id) v ON v.camera_id = c.camera_id
+  WHERE c.gateway_id = box.gateway_id AND c.organization_id = box.organization_id AND c.status = 'ACTIVE';
 
   SELECT format('{"ai_hours":[%s],"capture_hours":[%s],"night_end":"%s","night_start":"%s"}',
                 array_to_string(s.ai_hours, ','), array_to_string(s.capture_hours, ','),
                 to_char(s.night_end, 'HH24:MI'), to_char(s.night_start, 'HH24:MI'))
   INTO schedule
-  FROM farm.camera_schedules s WHERE s.gateway_id = box.gateway_id;
+  FROM farm.camera_schedules s
+  WHERE s.gateway_id = box.gateway_id AND s.organization_id = box.organization_id;
   -- 没设过就用 120 里的默认值
   schedule := coalesce(schedule,
     '{"ai_hours":[11,15],"capture_hours":[7,9,11,13,15,17],"night_end":"06:00","night_start":"19:00"}');
@@ -372,11 +383,12 @@ $$;
 -- ── 领上传单 ─────────────────────────────────────────────────────────────────────
 -- 返回的 items 与请求同序：{"state":"UPLOAD","upload_id","expires_at"} / {"state":"DONE","upload_id"} /
 -- {"state":"REJECTED","reason"}；通行证明文由收图服务自己填。
--- failures_recorded = 已记下的条数（含以前报过的）；相机编号对不上、轮次时间不对或早于相机启用的不记、不计数。
+-- failures_recorded = 已记下的条数（含以前报过的）；相机编号对不上、轮次时间不对或早于相机启用、
+-- 那一刻一个视角都没有的不记、不计数。
 CREATE OR REPLACE FUNCTION farm.camera_intake_begin(
     p_node text, p_nonce text, p_items jsonb, p_failures jsonb, p_grant_hashes text[]) RETURNS jsonb
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 DECLARE
   box record;
@@ -425,9 +437,16 @@ BEGIN
     SELECT c.camera_id INTO item_camera FROM farm.cameras c
     WHERE c.gateway_id = box.gateway_id AND c.organization_id = box.organization_id
       AND c.slot_no = item.camera_no AND c.status = 'ACTIVE' AND c.activated_at <= item_captured;
-    -- 枪机的视角预置位都是空、球机都不是空（120 的触发器保证），按预置位找不到就是 UNKNOWN_VIEW
-    SELECT v.view_id INTO item_view FROM farm._camera_current_views(box.gateway_id) v
-    WHERE v.camera_id = item_camera AND v.preset_no IS NOT DISTINCT FROM item.preset;
+    -- 视角记拍摄那一刻的版本；那时还没有任何版本就用最早的一版。选中的那一版停用了就是 UNKNOWN_VIEW。
+    -- 枪机的视角预置位都是空、球机都不是空（120 的触发器保证），按预置位找不到也是 UNKNOWN_VIEW
+    SELECT CASE WHEN v.active THEN v.view_id END INTO item_view FROM farm.camera_views v
+    WHERE v.camera_id = item_camera AND v.organization_id = box.organization_id
+      AND v.preset_no IS NOT DISTINCT FROM item.preset
+    ORDER BY v.created_at <= item_captured DESC,
+             CASE WHEN v.created_at <= item_captured THEN v.created_at END DESC,
+             CASE WHEN v.created_at <= item_captured THEN v.view_id END DESC,
+             v.created_at, v.view_id
+    LIMIT 1;
     refusal := CASE
       WHEN item_camera IS NULL THEN 'UNKNOWN_CAMERA'
       WHEN item_view IS NULL THEN 'UNKNOWN_VIEW'
@@ -459,8 +478,14 @@ BEGIN
       new_upload := existing.upload_id;
     ELSE
       IF uploader IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:NOT_READY'; END IF;
-      new_round := CASE WHEN item.kind = 'DAY_ROUND'
-                        THEN farm._camera_round_create(box.gateway_id, item_round) END;
+      new_round := NULL;
+      IF item.kind = 'DAY_ROUND' THEN
+        new_round := farm._camera_round_create(box.gateway_id, box.organization_id, item_round, true);
+        IF new_round IS NULL THEN
+          results := results || jsonb_build_object('state', 'REJECTED', 'reason', 'BAD_ROUND');
+          CONTINUE;
+        END IF;
+      END IF;
       INSERT INTO farm.media_assets(organization_id, uploaded_by, client_asset_id, content_type, byte_size,
                                     upload_state, upload_expires_at, upload_purpose)
       VALUES (box.organization_id, uploader, gen_random_uuid(), 'image/jpeg', item.byte_size,
@@ -489,9 +514,10 @@ BEGIN
     CONTINUE WHEN (item.camera_no IS NOT NULL AND item_camera IS NULL)
       OR date_trunc('hour', item_round AT TIME ZONE 'Asia/Shanghai') <> item_round AT TIME ZONE 'Asia/Shanghai'
       OR item_round NOT BETWEEN now_at - interval '7 days' AND now_at + interval '5 minutes';
+    new_round := farm._camera_round_create(box.gateway_id, box.organization_id, item_round, false);
+    CONTINUE WHEN new_round IS NULL;
     INSERT INTO farm.camera_round_failures(organization_id, round_id, camera_id, preset_no, reason)
-    VALUES (box.organization_id, farm._camera_round_create(box.gateway_id, item_round), item_camera,
-            item.preset, item.reason)
+    VALUES (box.organization_id, new_round, item_camera, item.preset, item.reason)
     ON CONFLICT DO NOTHING;
     recorded := recorded + 1;
   END LOOP;
@@ -506,7 +532,7 @@ $$;
 -- ── 核销通行证 ───────────────────────────────────────────────────────────────────
 CREATE OR REPLACE FUNCTION farm.camera_intake_target(p_node text, p_upload_id uuid, p_grant_hash text) RETURNS jsonb
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 DECLARE
   box record;
@@ -529,7 +555,7 @@ CREATE OR REPLACE FUNCTION farm.camera_intake_complete(
     p_node text, p_upload_id uuid, p_width int, p_height int, p_thumb_sha256 text, p_thumb_bytes bigint)
 RETURNS jsonb
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 DECLARE
   upload farm.camera_uploads%ROWTYPE;
@@ -571,17 +597,19 @@ END
 $$;
 
 -- ── 作废 ─────────────────────────────────────────────────────────────────────────
--- 只作废还没传完的；已完成或已作废的不动，也不报错
-CREATE OR REPLACE FUNCTION farm.camera_intake_reject(p_node text, p_upload_id uuid, p_reason text) RETURNS void
+-- 只作废还没传完、且通行证还是这一张的；已完成、已作废、或盒子已重新领单换了通行证的不动，也不报错
+CREATE OR REPLACE FUNCTION farm.camera_intake_reject(p_node text, p_upload_id uuid, p_grant_hash text, p_reason text)
+RETURNS void
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
-    SET search_path TO 'pg_catalog'
+    SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
 DECLARE
   asset uuid;
 BEGIN
   UPDATE farm.camera_uploads u SET state = 'FAILED', reject_reason = left(p_reason, 64)
   FROM iot.gateways g
-  WHERE u.upload_id = p_upload_id AND u.state = 'PENDING' AND g.gateway_id = u.gateway_id AND g.node_id = p_node
+  WHERE u.upload_id = p_upload_id AND u.state = 'PENDING' AND u.grant_hash = p_grant_hash
+    AND g.gateway_id = u.gateway_id AND g.node_id = p_node
   RETURNING u.asset_id INTO asset;
   UPDATE farm.media_assets a SET upload_state = 'FAILED' WHERE a.asset_id = asset;
 END
@@ -593,11 +621,11 @@ DECLARE
   f text;
 BEGIN
   FOREACH f IN ARRAY ARRAY[
-    '_camera_intake_gateway(text)', '_camera_intake_enter(text,text)', '_camera_current_views(uuid)',
-    '_camera_intake_time(text)', '_camera_round_create(uuid,timestamptz)', 'camera_round_ensure(uuid,timestamptz)',
+    '_camera_intake_gateway(text)', '_camera_intake_enter(text,text)', '_camera_views_at(uuid,uuid,timestamptz)',
+    '_camera_intake_time(text)', '_camera_round_create(uuid,uuid,timestamptz,boolean)', 'camera_round_ensure(uuid,timestamptz)',
     'camera_intake_plan(text,text)', 'camera_intake_begin(text,text,jsonb,jsonb,text[])',
     'camera_intake_target(text,uuid,text)', 'camera_intake_complete(text,uuid,integer,integer,text,bigint)',
-    'camera_intake_reject(text,uuid,text)'] LOOP
+    'camera_intake_reject(text,uuid,text,text)'] LOOP
     EXECUTE format('ALTER FUNCTION farm.%s OWNER TO huahai_owner', f);
     EXECUTE format('REVOKE ALL ON FUNCTION farm.%s FROM PUBLIC', f);
     IF f LIKE 'camera\_intake\_%' THEN
