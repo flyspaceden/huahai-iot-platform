@@ -3,6 +3,7 @@
 只在显式指定的本机审计库运行（与 test_collection_postgres 同夹具）。"""
 # ruff: noqa: F401,F811
 
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -10,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 from insurer_scene import ins, platform
 from insurer_scene import scene as insurer_base
+from psycopg.types.json import Jsonb
 from test_bases_postgres import InsurerStandIn, places
 from test_collection_postgres import AT, collection_scene
 from test_device_board_postgres import _scope_peer_to
@@ -338,8 +340,8 @@ def test_company_wide_means_the_members_scope(collection_scene):
     c.run(lambda tx: collection.detach(tx, gateway, back), ids["peer"], iam_stations=[ids["a"]])
 
 
-def test_address_profile_stays_after_the_model_is_hidden(collection_scene):
-    """平台收起型号以后，在用的探头照样知道用哪种方式改地址；只看塘的人不给。"""
+def test_platform_model_needs_the_same_content(collection_scene):
+    """编号、版本、内容都对上才算平台型号；平台收起以后，在用的探头照样知道用哪种方式改地址。"""
     c = collection_scene
     gateway, ids = c.gateways[0], c.s.ids
     c.deploy(gateway, ids["ua"])
@@ -354,19 +356,29 @@ def test_address_profile_stays_after_the_model_is_hidden(collection_scene):
             owner.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过草稿和发布人外键
             owner.execute(sql, params)
 
+    [template] = [
+        device["template"] for device in json.loads(c.sql(
+            "SELECT canonical_payload FROM iot.sensor_configuration_versions WHERE gateway_id=%s", (gateway,)
+        )[0]["canonical_payload"])["devices"]]
+    other = {**template, "outputs": template["outputs"][:1]}  # 公司自己的型号，编号版本恰好相同
+
     assert profiles() == ("COMPANY", {(None, None)})  # 不在平台名单里
     model("INSERT INTO iot.sensor_template_platform(template_id,version,source_organization_id,manufacturer,"
           "model_name,protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
           "source_draft_id,published_by,published_at,display_name,use_kind,address_profile,status,updated_by)"
-          " VALUES('synthetic-collection',1,%s,'合成厂家','合成型号','MODBUS_RTU','{}',%s,'[]','[]',"
+          " VALUES('synthetic-collection',1,%s,'合成厂家','合成型号','MODBUS_RTU',%s,%s,'[]','[]',"
           "gen_random_uuid(),gen_random_uuid(),now(),'合成探头','SOIL','SOIL5_ID_07D0_V1','LISTED',gen_random_uuid())",
-          ids["org"], "a" * 64)
+          ids["org"], Jsonb(template), "a" * 64)
     try:
         assert profiles() == ("COMPANY", {("SOIL5_ID_07D0_V1", "SOIL")})
         model("UPDATE iot.sensor_template_platform SET status='HIDDEN' WHERE template_id='synthetic-collection'")
         assert profiles() == ("COMPANY", {("SOIL5_ID_07D0_V1", "SOIL")})
         _scope_peer_to(c, ids["ua"])
         assert profiles(ids["peer"]) == ("PONDS", {(None, "SOIL")})
+        for status in ("HIDDEN", "LISTED"):
+            model("UPDATE iot.sensor_template_platform SET canonical_template=%s,status=%s"
+                  " WHERE template_id='synthetic-collection'", Jsonb(other), status)
+            assert profiles() == ("COMPANY", {(None, None)})
     finally:
         model("DELETE FROM iot.sensor_template_platform WHERE template_id='synthetic-collection'")
 

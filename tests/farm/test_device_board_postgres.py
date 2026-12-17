@@ -566,9 +566,12 @@ def test_probe_use_kind_follows_the_platform_model_list(collection_scene):
                 "INSERT INTO iot.sensor_template_platform(template_id,version,source_organization_id,manufacturer,"
                 "model_name,protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
                 "source_draft_id,published_by,published_at,display_name,use_kind,status,updated_by)"
-                " VALUES('synthetic-collection',%s,%s,'合成厂家','合成型号','MODBUS_RTU','{}',%s,'[]','[]',"
+                " VALUES('synthetic-collection',%s,%s,'合成厂家','合成型号','MODBUS_RTU',"
+                "(SELECT d.value->'template' FROM iot.sensor_configuration_versions v,"
+                " jsonb_array_elements(v.canonical_payload::jsonb->'devices') d WHERE v.gateway_id=%s LIMIT 1),"
+                "%s,'[]','[]',"
                 "gen_random_uuid(),gen_random_uuid(),now(),'合成探头',%s,'HIDDEN',gen_random_uuid())",
-                (version, c.s.ids["org"], "a" * 64, kind),
+                (version, c.s.ids["org"], c.gateways[0], "a" * 64, kind),
             )
 
     listed(2, "SOIL")

@@ -232,18 +232,22 @@ def _probe_address(installation):
 
 
 def _platform_models(tx, probes):
-    """{探头编号: 平台型号（use_kind、address_profile）}，型号编号和版本都要对上；不在平台型号名单里的不给。
+    """{探头编号: 平台型号（use_kind、address_profile）}，编号、版本、内容都要对上；不在平台型号名单里的不给。
+    公司自己的型号可能编号版本相同、内容不同，按平台的方式改地址会写坏探头。
     名单里已不列出的型号也算：在用的探头还要认。"""
     if not probes:
         return {}
     models = {
         (row["template_id"], row["version"]): row
-        for row in tx.all("SELECT template_id,version,use_kind,address_profile FROM farm.sensor_platform_models()")
+        for row in tx.all(
+            "SELECT template_id,version,use_kind,address_profile,canonical_template"
+            " FROM farm.sensor_platform_models()")
     }
     found = {}
     for probe in probes:
         template = (probe.device or {}).get("template") or {}
-        found[probe.device_id] = models.get((template.get("template_id"), template.get("version"))) or {}
+        model = models.get((template.get("template_id"), template.get("version")))
+        found[probe.device_id] = model if model and model["canonical_template"] == template else {}
     return found
 
 
