@@ -3,13 +3,34 @@ import { adminApi } from '../api'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button, Dialog } from '../design'
 import { NO_WIFI, wifiProblem, WifiRejected, type Wifi } from '../boxWifi'
+import { legacyEd1, matchModel } from '../boxModels'
+import { devicesApi, lookupQuery } from '../devices/devices.api'
 import { GatewaySerial } from '../gatewaySerial'
 import { SerialPortHint, SerialPortTroubleshoot, noPortChosen } from '../SerialPortHelp'
 import { uiError } from '../uiError'
+import { reasonOf } from '../useCommand'
 import { deviceName, type Device } from './api'
 import WifiFields from './WifiFields'
 import '../pondBoard/pondBoard.css'
 import './box-move.css'
+
+const OTHER_BOX = '插着的不是这台盒子，请换成这台，或到它自己的页面里改。'
+/** 没查成：网络断了、太频繁。登录失效和没权限照原来的说法。 */
+const asked = <T,>(request: Promise<T>): Promise<T> => Promise.race([request, new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('timeout')), 12000) })]).catch((reason: unknown) => {
+  const code = reasonOf(reason)
+  if (/^AUTH_|FORBIDDEN/.test(code)) throw reason
+  throw new Error(code === 'RATE_LIMITED' ? '查得太频繁了，请过几分钟再试。' : '没有查到插着的是哪台盒子，WiFi 没有改。请检查网络后再点一次。')
+})
+
+/** 这口塘的接入记录里对不上时，像加盒子那样按机身编号再认一次；不是这台、认不出都停下。 */
+async function recognize(serial: GatewaySerial, device: Device): Promise<void> {
+  const known = await asked(devicesApi.installBundles()), machine = await serial.identify()
+  const model = matchModel(machine, known) ?? legacyEd1(machine)
+  const lookup = model && await asked(devicesApi.lookupBox(device.unit_id!, lookupQuery(model, await serial.probe(model)), crypto.randomUUID()))
+  if (lookup && 'gateway_id' in lookup && lookup.gateway_id === device.gateway_id) return
+  if (lookup && ['INSTALLED', 'NEW', 'SCRAPPED', 'DETACHED_SAME_BASE', 'DETACHED_OTHER_BASE'].includes(lookup.state)) throw new Error(OTHER_BOX)
+  throw new Error('认不出插着的是哪台盒子，WiFi 没有改，请联系平台。')
+}
 
 /** 插着的是不是点开的这台：按盒子里的接入会话编号查接入记录；查不到或读不了就是 null。 */
 async function isSameBox(session: string | null, device: Device): Promise<boolean | null> {
@@ -30,12 +51,12 @@ export default function BoxWifiDialog({ device, onClose, onDone }: { device: Dev
   const [busy, setBusy] = useState(false)
   const alive = useRef(true), serial = useRef<GatewaySerial | null>(null)
   useEffect(() => { alive.current = true; return () => { alive.current = false; void serial.current?.close() } }, [])
-  const supported = GatewaySerial.supported()
+  const blocked = !GatewaySerial.supported() ? '请在电脑上用 Chrome 或 Edge 打开后台，再连接盒子。' : !device.unit_id ? '这台盒子没装，先装到塘或地块再改 WiFi。' : ''
   const formId = 'box-wifi-form'
 
   async function submit(event?: FormEvent) {
     event?.preventDefault()
-    if (busy) return
+    if (busy || blocked) return
     const problem = wifiProblem(wifi)
     if (problem) { setWifiError(problem); return }
     setBusy(true); setError(''); setWifiError(''); setPortMissing(false)
@@ -44,9 +65,10 @@ export default function BoxWifiDialog({ device, onClose, onDone }: { device: Dev
       serial.current = await GatewaySerial.choosePort()
       await serial.current.activate(() => { if (!alive.current) throw new Error('已取消。') })
       const same = await isSameBox(await serial.current.installedSession(), device)
-      if (same === false) throw new Error('插着的不是这台盒子，请换成这台，或到它自己的页面里改。')
+      if (same === false) throw new Error(OTHER_BOX)
+      if (same === null) await recognize(serial.current, device)
       await serial.current.rewriteWifi(wifi)
-      if (alive.current) onDone(same ? `WiFi 已改好：${deviceName(device)}。盒子正在重启。` : '插着的这台盒子 WiFi 已改好，正在重启。')
+      if (alive.current) onDone(`WiFi 已改好：${deviceName(device)}。盒子正在重启。`)
     } catch (reason) {
       if (!alive.current) return
       if (reason instanceof WifiRejected) setWifiError(reason.message)
@@ -62,10 +84,10 @@ export default function BoxWifiDialog({ device, onClose, onDone }: { device: Dev
     <Dialog open onClose={onClose} title={`改 WiFi · ${deviceName(device)}`} closeOnScrim={false}
       footer={<>
         <Button onClick={onClose}>取消</Button>
-        <Button variant="primary" type="submit" form={formId} loading={busy} disabled={!supported}>{busy ? '正在修改…' : '连接盒子并修改'}</Button>
+        <Button variant="primary" type="submit" form={formId} loading={busy} disabled={!!blocked}>{busy ? '正在修改…' : '连接盒子并修改'}</Button>
       </>}>
       <form id={formId} className="device-move" onSubmit={e => void submit(e)} noValidate>
-        {supported ? <SerialPortHint /> : <p className="board-error" role="alert">请在电脑上用 Chrome 或 Edge 打开后台，再连接盒子。</p>}
+        {blocked ? <p className="board-error" role="alert">{blocked}</p> : <SerialPortHint />}
         <WifiFields value={wifi} error={wifiError} disabled={busy} onChange={value => { setWifi(value); setWifiError('') }} />
         {portMissing && <SerialPortTroubleshoot onRetry={() => void submit()} disabled={busy} />}
         {error && <p className="board-error" role="alert">{error}</p>}

@@ -7,7 +7,7 @@ import { GatewaySerial } from './gatewaySerial'
 import type { DeviceProbe, Installation } from './gatewaySerial'
 import { UNREVIEWED_BOX, bundlesFor, legacyEd1, matchModel, type BoxModel } from './boxModels'
 import { NO_WIFI, wifiFailure, wifiProblem, type Wifi } from './boxWifi'
-import { devicesApi, type BoxLookup } from './devices/devices.api'
+import { devicesApi, lookupQuery, type BoxLookup } from './devices/devices.api'
 import { uiError } from './uiError'
 import { noPortChosen } from './SerialPortHelp'
 import {gatewayCreateStorageKey,parseGatewayCreateRecovery,readGatewayCreateRecovery,type GatewayCreateRecovery,type GatewayCreateScope} from './gatewayOnboardingRecovery'
@@ -38,7 +38,6 @@ const deliveryRefused = new Set(['ONBOARDING_DELIVERY_EXPIRED', 'VERSION_CONFLIC
 const codeOf = (e: unknown) => e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
 const SERIAL_LOST = '盒子连接已中断，请重新连接盒子。'
 const NO_PROGRAM = '这个型号还没有安装程序，请联系平台。'
-const isUuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 const reason = (e: unknown, fallback = '操作结果尚未确认，请保留接入档案并使用原步骤重试。') => {
   const code = e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
   if (code.startsWith('AUTH_SESSION_')) { window.dispatchEvent(new Event('huahai-admin-session-ended')); return '登录已失效，请重新登录后继续。' }
@@ -225,9 +224,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         const value = await serial.probe(found)
         assertCurrent()
         if (value.hardware !== found.hardware || value.vendor_firmware !== found.vendor_firmware) throw new Error(UNREVIEWED_BOX)
-        const marker = [value.identity_session, value.marker].find(isUuid)
-        // 有旧身份却读不出会话编号也要说明，否则后台会答“新的”
-        const lookup = await devicesApi.lookupBox(unitId, { uid: value.uid, model: found.hardware, ...(marker ? { session_id: marker } : {}), ...(value.existing_identity ? { existing_identity: true } : {}) }, crypto.randomUUID())
+        const lookup = await devicesApi.lookupBox(unitId, lookupQuery(found, value), crypto.randomUUID())
         assertCurrent()
         const own = state.current
         const isWanted = (gatewayId: string | undefined, sessionId?: string) => !wanted || gatewayId === wanted.gateway_id || !!sessionId && sessionId === wanted.session_id
