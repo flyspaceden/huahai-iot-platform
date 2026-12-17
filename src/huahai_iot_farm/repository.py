@@ -557,7 +557,9 @@ AS is_reviewer
         return result
 
     def _hide_base_units(self):
-        self.execute("SELECT set_config('farm.base_units','',true)")
+        # 事务已经中止（数据库报错后改抛 FarmError 的）：再发一句会盖掉原来的错误；这个设置退回时自己失效
+        if self.connection.info.transaction_status is not psycopg.pq.TransactionStatus.INERROR:
+            self.execute("SELECT set_config('farm.base_units','',true)")
         self.base_units = False
 
     def scope_sql(self, kind, alias):
