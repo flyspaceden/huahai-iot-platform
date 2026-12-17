@@ -1,0 +1,86 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { FieldCameras } from './FieldCameras'
+import { FarmRequestError, type FarmClient } from '../api/farm'
+
+const SECTION = {
+  unit: { unit_id: 'u1', name: '龙眼园', station_id: 's1' }, can_edit: true,
+  boxes: [{
+    gateway_id: 'g1', name: '中间杆盒子', auth_status: 'ACTIVE',
+    schedule: { capture_hours: [7, 9, 11, 13, 15, 17], ai_hours: [11, 15], night_start: '19:00', night_end: '06:00', version: 1 },
+    cameras: [
+      { camera_id: 'c1', slot_no: 1, kind: 'BULLET', model: '示例枪机', lan_address: '192.168.50.101', status: 'ACTIVE', version: 1, last_photo_at: '2026-12-11T07:00:41+08:00', offline: false },
+      { camera_id: 'c2', slot_no: 2, kind: 'BULLET', model: '示例枪机', lan_address: '192.168.50.102', status: 'ACTIVE', version: 1, last_photo_at: null, offline: true },
+      { camera_id: 'c4', slot_no: 4, kind: 'PTZ', model: '示例球机', lan_address: '192.168.50.105', status: 'ACTIVE', version: 1, last_photo_at: '2026-12-11T07:02:00+08:00', offline: false },
+    ],
+    rounds_today: [
+      { scheduled_at: '2026-12-11T07:00:00+08:00', ai_round: false, expected: 3, received: 2, state: 'PARTIAL', missing: [{ camera_no: 2, preset_no: null, reason: 'TIMEOUT' }] },
+      { scheduled_at: '2026-12-11T09:00:00+08:00', ai_round: false, expected: 3, received: 0, state: 'NOT_RECEIVED', missing: [{ camera_no: 2, preset_no: null, reason: null }] },
+    ],
+  }],
+  views: [{ view_id: 'v3', camera_id: 'c4', camera_no: 4, preset_no: 3, purpose: 'TREE', sample_tree_id: 't3', name: 'S03 特写', active: true, latest: { photo_id: 'p1', captured_at: '2026-12-11T07:02:00+08:00', asset_id: 'a1', thumb_asset_id: 'h1' } }],
+  sample_trees: [{ tree_id: 't3', code: 'S03', name: '路边大树', note: '', location_asset_id: null, status: 'ACTIVE', version: 1 }],
+}
+type Call = { key: string; body?: Record<string, unknown> }
+function mockClient(routes: Record<string, unknown>) {
+  const calls: Call[] = []
+  const request = vi.fn(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
+    const key = method + ' ' + path.replace('/organizations/org', '')
+    calls.push({ key, body })
+    if (key in routes) { const value = routes[key]; return typeof value === 'function' ? value() : value }
+    throw new Error('unexpected ' + key)
+  })
+  const mediaUrl = vi.fn(async (_company: string, asset: string) => 'blob:' + asset)
+  return { calls, mediaUrl, client: { request, mediaUrl, organizationPath: (company: string, path: string) => '/organizations/' + company + path } as unknown as FarmClient }
+}
+
+it('显示轮次状态和照片墙，没有编辑权限时不显示登记', async () => {
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)
+  expect(await screen.findByRole('button', { name: /09:00 没收到/ })).toBeInTheDocument()
+  expect(within(screen.getByRole('row', { name: /2号/ })).getByText('掉线')).toBeInTheDocument()
+  expect(await screen.findByRole('img', { name: 'S03 特写' })).toHaveAttribute('src', 'blob:h1')
+  expect(m.mediaUrl.mock.calls.map(call => call[1])).toEqual(['h1'])
+  expect(screen.queryByRole('button', { name: '登记相机' })).not.toBeInTheDocument()
+})
+
+it('改拍照计划带上版本号', async () => {
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'PUT /units/u1/camera-boxes/g1/schedule': { ...SECTION.boxes[0].schedule, version: 2 } })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
+  fireEvent.click(await screen.findByRole('tab', { name: '拍照计划' }))
+  fireEvent.click(within(screen.getByRole('group', { name: '几点拍' })).getByRole('button', { name: '5点' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
+  await waitFor(() => expect(m.calls.some(call => call.key.startsWith('PUT '))).toBe(true))
+  const put = m.calls.find(call => call.key === 'PUT /units/u1/camera-boxes/g1/schedule')!
+  expect(put.body).toMatchObject({ expected_version: 1, capture_hours: [5, 7, 9, 11, 13, 15, 17], ai_hours: [11, 15], night_start: '19:00', night_end: '06:00' })
+  expect(put.body!.client_command_id).toEqual(expect.any(String))
+})
+
+it('保存时断网，再点保存沿用同一个操作编号', async () => {
+  let tries = 0
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'POST /units/u1/camera-views': () => { if (!tries++) throw new FarmRequestError('NETWORK_UNAVAILABLE', '网络连接失败'); return SECTION.views[0] } })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
+  fireEvent.click(await screen.findByRole('tab', { name: '视角' }))
+  fireEvent.click(screen.getByRole('button', { name: '修改' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('网络连接失败')
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  expect(await screen.findByText('已保存。')).toBeInTheDocument()
+  const ids = m.calls.filter(call => call.key.startsWith('POST ')).map(call => call.body!.client_command_id)
+  expect(ids).toHaveLength(2)
+  expect(ids[1]).toBe(ids[0])
+})
+
+it('照片墙 13 张图同时在取的不超过 4 张，最后都取到', async () => {
+  const views = Array.from({ length: 13 }, (_, index) => ({ ...SECTION.views[0], view_id: 'w' + index, preset_no: index + 1, name: '视角' + index, latest: { ...SECTION.views[0].latest, asset_id: 'a' + index, thumb_asset_id: 'h' + index } }))
+  const m = mockClient({ 'GET /units/u1/cameras': { ...SECTION, views } })
+  let active = 0, most = 0
+  m.mediaUrl.mockImplementation(async (_company: string, asset: string) => {
+    most = Math.max(most, ++active)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    active--
+    return 'blob:' + asset
+  })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)
+  await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(13))
+  expect(most).toBe(4)
+})

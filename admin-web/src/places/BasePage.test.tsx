@@ -19,7 +19,7 @@ const ALL = ['structure.unit.create', 'structure.unit.update', 'structure.unit.m
 const group = (n: number, name: string, can_add = true) => ({ group_id: 'g' + n, name, status: 'ACTIVE' as const, version: 1, can_add })
 const unit = (n: number, more: Partial<Unit> = {}): Unit => ({
   unit_id: 'u' + n, group_id: 'g1', unit_type: 'POND', name: `${n}号塘`, code: String(n), area_value: '5.000', area_unit: '亩', status: 'ACTIVE', version: 3,
-  raising: null, crop_code: null, crop_name: null, soil_texture: null, field_capacity_pct: null, profile_version: 0, cycle_open: false, boxes: [], ...more,
+  raising: null, crop_code: null, crop_name: null, soil_texture: null, field_capacity_pct: null, profile_version: 0, cycle_open: false, boxes: [], has_cameras: false, ...more,
 })
 const plot = (more: Partial<Unit> = {}) => unit(9, { unit_type: 'FIELD', name: '一号地', code: null, crop_code: 'LONGAN', crop_name: '龙眼', profile_version: 2, ...more })
 const monitoring = { enabled: true, bbox_wgs84: [111.9, 21.8, 112, 21.9] as [number, number, number, number], ownership_status: 'UNCONFIRMED' as const, revision: 1, updated_at: '2026-12-01T00:00:00Z' }
@@ -91,7 +91,7 @@ beforeEach(() => {
   base = {
     station_id: station, station_code: 'S1', name: '东平基地', status: 'ACTIVE', version: 4, province: '广东省', city: '阳江市', district: '江城区', address_detail: '东平镇',
     pond_count: 0, field_count: 0, boxes: { total: 0, attention: 0 }, latitude: 21.85, longitude: 111.95, remote_monitoring: monitoring, whole_station: true,
-    groups: [group(1, '默认分组')], units: [], weather_sources: 0,
+    groups: [group(1, '默认分组')], units: [], weather_sources: 0, cameras: 0,
   }
   request.mockReset().mockImplementation(respond)
   adminApi.mutate.mockReset().mockImplementation(async (_path, _method, { version: _version, target_status, ...changes }) => {
@@ -525,4 +525,65 @@ it('建塘时别人刚加了分组：补出分组让人选，填过的还在', a
   await closed()
   expect(writes()[1].body).toMatchObject({ group_id: 'g1', code: '1', area_value: '5' })
   expect(writes()[1].body).not.toHaveProperty('station_id')
+})
+
+const camerasOf = (unitId: string) => `GET /units/${unitId}/cameras`
+/** 一块地的摄像头资料：一个视角，用名字分清是哪块地的。 */
+const cameraSection = (name: string) => ({
+  unit: {}, can_edit: true, boxes: [], sample_trees: [],
+  views: [{ view_id: 'v' + name, camera_id: 'c1', camera_no: 1, preset_no: null, purpose: 'PANORAMA', sample_tree_id: null, name, active: true, latest: null }],
+})
+const cameraReads = () => request.mock.calls.map(([path]) => String(path)).filter(path => path.endsWith('/cameras'))
+
+it('没有相机：不显示摄像头、不请求；有编辑权限时能从“更多”打开，焦点到标题', async () => {
+  base.units = [unit(1), plot()]
+  override[camerasOf('u9')] = () => ({ ...cameraSection('x'), views: [] })
+  const view = await open()
+  expect(screen.queryByRole('region', { name: '摄像头' })).toBeNull()
+  expect(cameraReads()).toEqual([])
+  pick('摄像头')
+  expect(await screen.findByText('这块地还没有登记摄像头')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '摄像头' })).toHaveFocus()
+  expect(screen.queryByRole('combobox', { name: '地块' })).toBeNull()
+  view.unmount()
+  permissions = ALL.filter(code => code !== 'structure.unit.update')
+  await open()
+  expect(menu()).not.toContain('摄像头')
+})
+
+it('有相机：默认选有视角的地块；换地块后读新的，不留上一块的', async () => {
+  base.cameras = 1
+  base.units = [plot({ unit_id: 'f1', name: '1号地' }), plot({ unit_id: 'f2', name: '2号地', has_cameras: true }), plot({ unit_id: 'f3', name: '3号地', status: 'INACTIVE' })]
+  let answer = (_: unknown) => {}
+  override[camerasOf('f2')] = () => cameraSection('二号全景')
+  override[camerasOf('f1')] = () => new Promise(resolve => { answer = resolve })
+  await open()
+  const section = within(await screen.findByRole('region', { name: '摄像头' }))
+  expect((await section.findAllByText('二号全景')).length).toBeGreaterThan(0)
+  expect(section.getByRole('combobox', { name: '地块' })).toHaveValue('f2')
+  expect(section.getAllByRole('option').map(option => option.textContent)).toEqual(['1号地', '2号地'])
+  choose('地块', 'f1')
+  expect(section.queryByText('二号全景')).toBeNull()
+  await waitFor(() => expect(cameraReads()).toHaveLength(2))
+  await act(async () => answer(cameraSection('一号全景')))
+  expect((await section.findAllByText('一号全景')).length).toBeGreaterThan(0)
+})
+
+it('摄像头这一段出错：只在段里报错，地块照常', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  base.cameras = 1; base.units = [plot({ has_cameras: true })]
+  override[camerasOf('u9')] = () => ({ ...cameraSection('x'), views: [null] })
+  await open()
+  expect(await screen.findByRole('alert')).toHaveTextContent('摄像头没有打开')
+  const section = within(screen.getByRole('region', { name: '摄像头' }))
+  expect(section.getByRole('button', { name: '重新加载页面' })).toBeInTheDocument()
+  expect(row('一号地')).toBeInTheDocument()
+})
+
+it('平台还没有摄像头功能（cameras 为 null）：不显示，“更多”里也没有', async () => {
+  base.cameras = null; base.units = [plot()]
+  await open()
+  expect(screen.queryByRole('region', { name: '摄像头' })).toBeNull()
+  expect(menu()).not.toContain('摄像头')
+  expect(cameraReads()).toEqual([])
 })

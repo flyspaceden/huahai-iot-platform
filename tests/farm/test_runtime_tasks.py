@@ -46,7 +46,7 @@ def test_import_and_default_check_do_not_run_any_task(monkeypatch, capsys):
         (tasks.quality_report_worker, "run_once"), (tasks.lab_document_worker, "run_once"),
         (tasks.koi_alerts, "seed_unit_items"), (tasks.koi_summary, "run_once"),
         (tasks.ai_report_worker, "schedule"), (tasks.ai_report_worker, "run_once"),
-        (tasks.kb_recognition_worker, "run_once"),
+        (tasks.kb_recognition_worker, "run_once"), (tasks.camera_routine, "camera_routine_once"),
     ]:
         monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("未允许执行不能处理任务"))
     importlib.reload(tasks)
@@ -106,6 +106,9 @@ def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
         tasks.kb_recognition_worker, "run_once", lambda *a, **k: calls.append("kb-recognition") or False
     )
     monkeypatch.setattr(tasks, "ai_reports_once", lambda *a, **k: calls.append("ai-reports") or {})
+    monkeypatch.setattr(
+        tasks.camera_routine, "camera_routine_once", lambda *a, **k: calls.append("camera-routine") or {}
+    )
     assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
     assert calls == [task]
 
