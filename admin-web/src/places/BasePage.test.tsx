@@ -125,6 +125,13 @@ it('空基地先问建什么；建第一口塘不出现分组', async () => {
   expect(within(row('1号塘')).getByRole('link', { name: '给1号塘加盒子' })).toBeInTheDocument()
 })
 
+it('塘号里已经写了“塘”，名字不再多加“号塘”', async () => {
+  await open()
+  click('塘'); fill(/塘号/, '9号塘'); click('保存')
+  await closed()
+  expect(writes()[0]!.body).toMatchObject({ name: '9号塘' })
+})
+
 it('新建地块一次请求带作物和土壤', async () => {
   await open()
   click('地块')

@@ -8,6 +8,7 @@ import { plainError } from '../../pondBoard/api'
 import { probeReferenceName } from '../../probeReference'
 import { notFound, reasonOf, useCommand } from '../../useCommand'
 import { canDo, type BoxDetail, type DeviceAccess, type DeviceAction, type Expected, type ProbeDetail } from '../devices.api'
+import { unitText } from '../../insurerScreen/model'
 import { checkApi, type Candidate, type Change, type CheckAction, type Options, type PendingReading } from './checkInstall.api'
 import { busCount, busLabel, when } from './Line'
 
@@ -134,7 +135,7 @@ function PendingReadings({ client, org, probe }: Pick<Props, 'client' | 'org'> &
   const name = (row: PendingReading) => probeReferenceName(row.metric_code, row.source_type) ?? row.metric_name ?? probe.channels.find(channel => channel.metric_code === row.metric_code)?.label ?? `指标 ${row.metric_code}`
   return <section aria-label={`${probe.name}待核对的读数`}>
     <header><h3>{probe.name}待核对的读数</h3></header>
-    {rows ? rows.length ? <ul className="box-log">{rows.map(row => <li key={`${row.event_id}:${row.gateway_id}:${row.channel_id}`}><time className="ds-num devices-muted" dateTime={row.observed_at}>{when(row.observed_at)}</time><span>{name(row)}</span><b className="ds-num">{row.value_text === null ? '—' : `${row.value_text} ${row.unit ?? ''}`.trim()}</b></li>)}</ul> : <p className="box-empty">最近 31 天没有</p> : !error && <Loading />}
+    {rows ? rows.length ? <ul className="box-log">{rows.map(row => <li key={`${row.event_id}:${row.gateway_id}:${row.channel_id}`}><time className="ds-num devices-muted" dateTime={row.observed_at}>{when(row.observed_at)}</time><span>{name(row)}</span><b className="ds-num">{row.value_text === null ? '—' : `${row.value_text} ${unitText(row.unit)}`.trim()}</b></li>)}</ul> : <p className="box-empty">最近 31 天没有</p> : !error && <Loading />}
     {error && <p role="alert" className="box-error">{error}<Button size="sm" onClick={() => { void load(rows ? cursor : '') }}>重新读取</Button></p>}
     {cursor && !error && <Button variant="text" loading={busy} onClick={() => { void load(cursor) }}>看更多</Button>}
   </section>

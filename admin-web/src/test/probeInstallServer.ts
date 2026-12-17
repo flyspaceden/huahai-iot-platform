@@ -21,10 +21,10 @@ export function probeServer(detail: BoxDetail = boxDetail(), buses = ['rs485-1']
   const state = {
     detail, scope, revision: 4, reported: 4, sync: 'APPLIED', points: ['塘边东侧'], devices: installed as Body[], job: null as Body | null,
     calls: [] as Call[], /** 某一步下一次怎么出错；after 为 true 时先存上再断。 */ fail: {} as Record<string, { error: unknown; after?: boolean } | undefined>,
-    values: false, /** 读到了，但数值不合格。 */ poor: false, timeoutAt: null as string | null,
+    values: false, /** 读到了，但数值不合格。 */ poor: false, unit: '℃', timeoutAt: null as string | null,
   }
   const asset = () => String(state.job?.asset_id ?? state.devices.at(-1)!.asset_id)
-  const answers = (): BoxDetail => ({ ...state.detail, probes: [...state.detail.probes, ...(state.values ? [probeDetail({ device_id: ids.otherProbe, asset_id: asset(), address: 9, readings: [reading({ value: state.poor ? null : 25.1 })] })] : [])] })
+  const answers = (): BoxDetail => ({ ...state.detail, probes: [...state.detail.probes, ...(state.values ? [probeDetail({ device_id: ids.otherProbe, asset_id: asset(), address: 9, readings: [reading({ value: state.poor ? null : 25.1, unit: state.unit })] })] : [])] })
   const read = vi.fn(async (full: string): Promise<unknown> => {
     const path = full.split('?')[0]
     if (path.endsWith('/runtime-status')) return { channels: state.timeoutAt ? (state.devices.at(-1)!.channels as Array<{ channel_id: string }>).map(item => ({ channel_id: item.channel_id, status: 'TIMEOUT', reported_at: state.timeoutAt })) : [] }
