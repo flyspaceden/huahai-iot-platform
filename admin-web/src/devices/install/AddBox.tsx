@@ -15,6 +15,7 @@ import type { AuthenticatedUser } from '../../types'
 import { uiError } from '../../uiError'
 import { useCommand } from '../../useCommand'
 import { canDo, devicesApi, isPlatformStaff, openDevice, openInstall, useDeviceAccess, type BoxDetail, type DetachedBox, type DeviceAccess, type Disposition, type Replacement } from '../devices.api'
+import { useAutoRefresh } from '../useAutoRefresh'
 import { InstallIcon as Icon, InstallShell, Ticks } from './InstallShell'
 import { basePlace, findPlace, ON_BASE, onBase, PickPlace, placeName, type InstallPlace } from './PickPlace'
 
@@ -380,14 +381,11 @@ function Replace({ client, org, old, boxId }: { client: FarmClient; org: string;
     if (next) setResult(next)
   }
   useEffect(() => { if (!started.current) { started.current = true; void run() } }, [])
-  // 换好了就等新盒子收到设置，收到后那句话自己消失
-  const waiting = result?.state === 'DONE' && result.pending_reason ? result.replacement_id : ''
-  useEffect(() => {
-    if (!waiting) return
-    let live = true
-    const timer = window.setInterval(() => { devicesApi.replacement(client, org, waiting).then(value => { if (live) setResult(value) }, () => {}) }, POLL_MS)
-    return () => { live = false; window.clearInterval(timer) }
-  }, [client, org, waiting])
+  // 换好了就等新盒子收到设置，收到后那句话自己消失；新盒子又被拆走、报废的等不到
+  const waiting = result?.state === 'DONE' && result.pending_reason && result.new_place !== null ? result.replacement_id : ''
+  const live = useRef(true)
+  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  useAutoRefresh(!!waiting, POLL_MS, () => { devicesApi.replacement(client, org, waiting).then(value => { if (live.current) setResult(value) }, () => {}) })
   // 一进来就自动提交，还没发出去的那一下也算在做
   const busy = command.busy || !result && !command.error
   const done = result?.state === 'DONE'

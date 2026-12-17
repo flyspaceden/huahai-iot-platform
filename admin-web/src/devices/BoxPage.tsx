@@ -28,6 +28,7 @@ import { ReportDialog } from './dialogs/Report'
 import { RetireBoxDialog } from './dialogs/RetireBox'
 import { UpgradeDialog } from './dialogs/Upgrade'
 import { stateTone } from './stateTone'
+import { useAutoRefresh } from './useAutoRefresh'
 
 export type BoxPageProps = { client: FarmClient; org: string; deviceId: string; access: DeviceAccess }
 
@@ -53,7 +54,7 @@ function dropLink() {
 export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
   const [detail, setDetail] = useState<BoxDetail | null>(null)
   const [problem, setProblem] = useState<'' | 'missing' | 'stale' | { message: string }>('')
-  const [panel, setPanel] = useState<Panel | null>(null), [message, setMessage] = useState<{ text: string; pending?: boolean; /** 换探头：旧的取下了，还要加新的 */ replaced?: ProbeDetail } | null>(null)
+  const [panel, setPanel] = useState<Panel | null>(null), [message, setMessage] = useState<{ text: string; pending?: boolean; /** 换探头：旧的取下了，还要加新的 */ replaced?: ProbeDetail; /** 开始升级那句，做完就收起 */ upgrade?: boolean } | null>(null)
   const [opened, setOpened] = useState<string | null>(null)
   /** 从基地页点“查原因”这类按钮进来要接着做的事。 */
   const [wanted, setWanted] = useState('')
@@ -76,15 +77,11 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     }
   }, [reread])
   useEffect(() => { void load(false); return () => { ticket.current += 1 } }, [load])
-  // 升级是盒子自己做的：做完前隔一会儿看一次，开着弹窗时先不看
-  const upgrading = !!detail?.settings.app && !APP_SETTLED.includes(detail.settings.app.status) && !panel
-  useEffect(() => {
-    if (!upgrading) return
-    const timer = window.setInterval(() => {
-      reread().then(fresh => { if (fresh.settings.app && APP_SETTLED.includes(fresh.settings.app.status)) setMessage(null) }, () => {})
-    }, 10_000)
-    return () => window.clearInterval(timer)
-  }, [upgrading, reread])
+  // 升级是盒子自己做的：做完前隔一会儿看一次，开着弹窗时先不看；没装、已报废的等不到，不看
+  const upgrading = !!detail?.settings.app && !APP_SETTLED.includes(detail.settings.app.status) && detail.box.installed && detail.box.state !== 'SCRAPPED' && !panel
+  useAutoRefresh(upgrading, 10_000, () => {
+    reread().then(fresh => { if (fresh.settings.app && APP_SETTLED.includes(fresh.settings.app.status)) setMessage(old => old?.upgrade ? null : old) }, () => {})
+  })
   const allowUpgrade = !!detail?.unit && canDo(access, org, 'UPGRADE')
 
   const fromOrders = new URLSearchParams(window.location.search).get('device_view') === 'orders'
@@ -103,7 +100,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     const replaced = typeof panel === 'object' && panel?.dialog === 'removeProbe' && panel.order?.resolution === 'REPLACED' && placed && can('ADD_PROBE') ? panel.probe : undefined
     // 换探头：旧的取下了，接着加新的；盒子还没收到新设置时先让人看到那句话
     if (replaced && !result?.pending) return openNewProbe(box.device_id, replaced)
-    setPanel(null); setMessage({ text, pending: result?.pending, replaced }); void load(true)
+    setPanel(null); setMessage({ text, pending: result?.pending, replaced, upgrade: typeof panel === 'object' && panel?.dialog === 'upgrade' }); void load(true)
   }
   const open = (dialog: BoxDialog | ProbeDialog, probe?: ProbeDetail, order?: WorkOrder) => { setMessage(null); setPanel({ dialog, probe, order }) }
   const readNow = (probe: string) => { setOpened(probe); setRead(old => ({ probe, serial: (old?.serial ?? 0) + 1 })) }

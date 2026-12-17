@@ -320,6 +320,54 @@ it('升级时自己更新：盒子做完就显示新程序，开始时那句话�
   } finally { vi.useRealTimers() }
 })
 
+/** 盒子停在“等待升级”，走 ms 毫秒，看重读了几次。 */
+const PENDING = (one: BoxDetail): BoxDetail => ({ ...one, settings: { ...one.settings, app: { ...boxDetail().settings.app!, status: 'PENDING_RELEASE' } } })
+const readsIn = async (ms: number) => { const before = request.mock.calls.length; await act(async () => { await vi.advanceTimersByTimeAsync(ms) }); return request.mock.calls.length - before }
+
+it('升级做完只收起升级那句：取下旧探头后的“加新探头”还在', async () => {
+  const one = boxDetail()
+  detail = PENDING(boxDetail({ notices: [{ code: 'ORDER_FOLLOW_UP', text: '探头写了换新，旧的还没取下', action: 'REMOVE_PROBE', device_id: ids.probe, order_id: ids.order }], orders: [workOrder({ device_kind: 'SENSOR', device_id: ids.probe, resolution: 'REPLACED' })] }))
+  await open()
+  vi.useFakeTimers()
+  try {
+    fireEvent.click(button('取下探头')!); fireEvent.click(button('做完但没收到')!)
+    expect(button('加新探头')).toBeVisible()
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    detail = { ...one, settings: { ...one.settings, app: { ...one.settings.app!, status: 'HEALTHY', active_version: '2.2.0' } } }
+    expect(await readsIn(10_000)).toBeGreaterThan(0)
+    expect(within(screen.getByRole('region', { name: '设置' })).getByText('2.2.0')).toBeVisible()
+    expect(button('加新探头')).toBeVisible()
+  } finally { vi.useRealTimers() }
+})
+
+it.each([['没装', () => missing()], ['已报废', () => boxDetail({ box: boxInfo('SCRAPPED'), unit: null, probes: [] })]])('%s的盒子停在等待升级：不自己刷', async (_name, make) => {
+  detail = PENDING(make())
+  vi.useFakeTimers()
+  try {
+    render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={ownerAccess()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByRole('heading', { level: 1 })).toBeVisible()
+    expect(await readsIn(60_000)).toBe(0)
+  } finally { vi.useRealTimers() }
+})
+
+it('页面在后台时不刷，回到前台马上读一次', async () => {
+  detail = PENDING(boxDetail())
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  vi.useFakeTimers()
+  try {
+    render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={ownerAccess()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(await readsIn(10_000)).toBe(1)
+    hidden.mockReturnValue(true); fireEvent(document, new Event('visibilitychange'))
+    expect(await readsIn(60_000)).toBe(0)
+    const before = request.mock.calls.length
+    hidden.mockReturnValue(false); fireEvent(document, new Event('visibilitychange'))
+    expect(request.mock.calls.length - before).toBe(1)
+    expect(await readsIn(10_000)).toBe(1)
+  } finally { vi.useRealTimers(); hidden.mockRestore() }
+})
+
 it('没装的盒子：能装上和报废，没有当场读、改地址、校准、升级', async () => {
   detail = { ...missing(), probes: [probeDetail()] }
   await open()

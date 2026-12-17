@@ -410,8 +410,29 @@ it('换新并报废旧盒子：接回来的先问一次再换，写明不能恢�
   fireEvent.click(go)
   expect(await screen.findByText('新盒子还没收到设置')).toBeVisible()
   expect(request).toHaveBeenCalledWith('/device-replacements', 'POST', expect.objectContaining({ new_gateway_id: ids.otherBox, old_disposition: 'SCRAPPED' }))
+  // 页面在后台时不读，回到前台马上读
+  const reads = () => request.mock.calls.filter(([path, method]) => path.startsWith('/device-replacements/') && method !== 'POST').length
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  fireEvent(document, new Event('visibilitychange'))
+  const before5 = reads()
+  await act(() => new Promise(resolve => setTimeout(resolve, 5500)))
+  expect(reads()).toBe(before5)
   received = true
-  await waitFor(() => expect(screen.queryByText('新盒子还没收到设置')).not.toBeInTheDocument(), { timeout: 7000 })
+  hidden.mockReturnValue(false); fireEvent(document, new Event('visibilitychange'))
+  await waitFor(() => expect(screen.queryByText('新盒子还没收到设置')).not.toBeInTheDocument(), { timeout: 1000 })
+  hidden.mockRestore()
+}, 20000)
+it('换好后新盒子又没装了：不再一直读', async () => {
+  server = session({ gateway_id: ids.otherBox, name: '新盒子', phase: 'WAITING_DEVICE', version: 6 })
+  const before = request.getMockImplementation()!
+  request.mockImplementation(async (path: string, ...rest) => path.startsWith('/device-replacements') ? { replacement_id: 'r', state: 'DONE', steps: [], blocked: null, pending_reason: '新盒子还没收到设置', new_place: null } : before(path, ...rest))
+  open(`&replace=${ids.box}&old_disposition=SCRAPPED`)
+  await waitFor(() => expect(screen.getByText('连上网络')).toHaveAttribute('data-state', 'current'))
+  move('READY')
+  fireEvent.click(await screen.findByRole('button', { name: '用这台换' }, { timeout: 7000 }))
+  expect(await screen.findByText('新盒子还没收到设置')).toBeVisible()
+  await act(() => new Promise(resolve => setTimeout(resolve, 5500)))
+  expect(request.mock.calls.filter(([path]) => path.startsWith('/device-replacements/'))).toHaveLength(0)
 }, 20000)
 it('甲在等上线时再装一台：重新选塘，乙登记成新的，甲的没被动；换新没有这个按钮', async () => {
   const first = session({ id: 'session-a', name: '甲盒子', phase: 'WAITING_DEVICE', version: 6 })
