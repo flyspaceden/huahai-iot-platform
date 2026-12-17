@@ -64,7 +64,7 @@ it('找不到型号：平台人员去新增，别人请平台加', async () => {
   press('发给平台'); expect(screen.getByText('请填型号')).toBeInTheDocument()
   fireEvent.change(screen.getByLabelText(/探头上写的型号/), { target: { value: 'ABC-1' } })
   press('发给平台'); await screen.findByText('已经发给平台')
-  expect([...request.mock.calls, ...api.mutate.mock.calls].some(call => JSON.stringify(call).includes('"model_name":"ABC-1"'))).toBe(true)
+  expect(api.mutate).toHaveBeenCalledExactlyOnceWith('/sensor-model-requests', 'POST', { organization_id: ids.org, model_name: 'ABC-1' }, { idempotencyKey: expect.any(String) })
 })
 
 it.each([['有设置权限', ownerAccess], ['只能加探头', equipmentAccess]])('%s：接好了先存再看数，页面一样', async (_, access) => {
@@ -79,7 +79,7 @@ it.each([['有设置权限', ownerAccess], ['只能加探头', equipmentAccess]]
   expect(screen.getByText('盒子收到设置').closest('li')).toHaveAttribute('aria-current', 'step')
   server.apply(); server.state.timeoutAt = '2026-12-16T02:01:00Z'
   await act(() => vi.advanceTimersByTimeAsync(5000))
-  expect(screen.getAllByRole('listitem').slice(-4).map(item => item.textContent)).toEqual(['探头单独接了 10–30V 电源', 'A 接 A、B 接 B，读不到就对调再试', '探头电源的负极和盒子的地接在一起', '探头标签上的地址是 5'])
+  expect(screen.getAllByRole('listitem').slice(-4).map(item => item.textContent)).toEqual(['探头单独接了 10–30V 电源', 'A 接 A、B 接 B，读不到就对调再试', '探头电源的负极和盒子的地接在一起', '探头标签上的地址是 5。地址填错了，到盒子页取下，再加一次'])
   // 再读一次：同一条旧的失败不算
   press('弄好了，再读一次'); await act(() => vi.advanceTimersByTimeAsync(5000))
   expect(screen.queryByText('探头没有回应，按顺序看')).not.toBeInTheDocument()
@@ -96,6 +96,25 @@ it('一直没读到，可以先这样离开', async () => {
   expect(screen.queryByRole('button', { name: '先这样，以后再查' })).not.toBeInTheDocument()
   await act(() => vi.advanceTimersByTimeAsync(90_000))
   press('先这样，以后再查')
+  expect([param('workspace'), param('device_id')]).toEqual(['device', ids.box])
+})
+
+it('读到了但数值不合格：算读到，数值写“—”', async () => {
+  open(); await pick(/水质四合一/)
+  vi.useFakeTimers(); press('接好了'); await act(() => vi.advanceTimersByTimeAsync(0))
+  server.apply(); server.state.values = server.state.poor = true
+  await act(() => vi.advanceTimersByTimeAsync(100_000))
+  expect(screen.queryByText('探头没有回应，按顺序看')).not.toBeInTheDocument()
+  expect(screen.getByText('读到数值').closest('li')).toHaveAttribute('data-state', 'done')
+  expect(screen.getByText('—')).toBeInTheDocument()
+})
+
+it('没读到时，地址填错了能直接去盒子页', async () => {
+  open(); await pick(/水质四合一/)
+  vi.useFakeTimers(); press('接好了'); await act(() => vi.advanceTimersByTimeAsync(0))
+  server.apply(); server.state.timeoutAt = '2026-12-16T02:01:00Z'
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  press('到盒子页')
   expect([param('workspace'), param('device_id')]).toEqual(['device', ids.box])
 })
 
@@ -124,6 +143,16 @@ it('能改地址的型号给空地址；盒子还没收到设置时不给', asyn
   expect(screen.queryByRole('button', { name: /改成地址/ })).not.toBeInTheDocument()
 })
 
+it('汇控的原地址还在用、这一路不是 9600，都不给改地址', async () => {
+  open(); await pick(/温湿度/)
+  expect(screen.getByRole('alert')).toHaveTextContent('地址 1 已经被“水质探头”用了。')
+  expect(screen.queryByRole('button', { name: /改成地址/ })).not.toBeInTheDocument()
+  cleanup(); use(probeServer(boxDetail(), ['rs485-1'], 4800))
+  open(); await pick(/pH 电极/)
+  expect(screen.getByRole('alert')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /改成地址/ })).not.toBeInTheDocument()
+})
+
 it('上一只的设置还没收到就等着，收到了自动能点', async () => {
   server.state.sync = 'WAITING_DEVICE'; server.state.reported = 3
   open(); await pick(/水质四合一/)
@@ -134,7 +163,7 @@ it('上一只的设置还没收到就等着，收到了自动能点', async () =
 }, 10_000)
 
 it('不确定存上没有：不能改也不能走，再点一次原样重发', async () => {
-  server.state.fail.save = { error: { reasonCode: 'ADMIN_NETWORK_UNAVAILABLE' }, after: true }
+  server.state.fail.save = { error: { reasonCode: 'ADMIN_NETWORK_UNAVAILABLE' } }
   open(); await pick(/水质四合一/); press('接好了')
   await screen.findByText('还不确定有没有保存成功，请再点一次。')
   expect(address()).toBeDisabled()
@@ -142,6 +171,18 @@ it('不确定存上没有：不能改也不能走，再点一次原样重发', a
   press('接好了'); await screen.findByText('设置已存好')
   const saves = server.state.calls.filter(call => call.step === 'save')
   expect(saves).toHaveLength(2); expect(saves[1]).toEqual(saves[0])
+})
+
+it('存上后断网两次：认得出是刚加的这只，接着往下走', async () => {
+  server.state.fail.save = { error: { reasonCode: 'ADMIN_NETWORK_UNAVAILABLE' }, after: true }
+  open(); await pick(/水质四合一/); press('接好了')
+  await screen.findByText('还不确定有没有保存成功，请再点一次。')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  api.read.mockRejectedValueOnce({ reasonCode: 'ADMIN_NETWORK_UNAVAILABLE' })
+  press('接好了')
+  expect(await screen.findByText('设置已存好')).toBeInTheDocument()
+  expect(screen.queryByText(/另一只探头/)).not.toBeInTheDocument()
+  expect(server.state.devices).toHaveLength(2)
 })
 
 it('换了盒子，旧盒子迟到的资料和回应都不算', async () => {

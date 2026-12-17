@@ -60,8 +60,10 @@ function Steps({ client, org, access, detail, onRestart }: { client: FarmClient;
   const [template] = useState(() => new URLSearchParams(window.location.search).get('template') ?? '')
   const [options, setOptions] = useState<ProbeOptions | null>(null), [problem, setProblem] = useState('')
   // undefined：还没挑过，用带来的型号
-  const [picked, setPicked] = useState<ProbeModel | null | undefined>(undefined), [added, setAdded] = useState<ProbeDraft | null>(null), [busy, setBusy] = useState(false)
+  const [picked, setPicked] = useState<ProbeModel | null | undefined>(undefined), [saved, setSaved] = useState<ProbeDraft | null>(null), [busy, setBusy] = useState(false)
   const ticket = useRef(0)
+  // 结果不明时先等重发的结果，不明的了结以后才认重读到的
+  const added = saved ?? (busy ? null : options?.added)
   const load = useCallback(async () => {
     const mine = ++ticket.current
     try {
@@ -92,7 +94,7 @@ function Steps({ client, org, access, detail, onRestart }: { client: FarmClient;
   if (!model) return shell(0, whereIs(detail), <PickModel org={org} models={options.models} staff={isPlatformStaff(access)} onPick={setPicked}
     first={template === WEATHER ? 'WEATHER' : detail.unit!.unit_type === 'FIELD' ? 'SOIL' : 'WATER'} />)
   return shell(1, <><span>{detail.box.name} / {model.display_name}</span>{!busy && <Button variant="text" size="sm" onClick={() => setPicked(null)}>换</Button>}</>,
-    <Connect key={modelKey(model)} gatewayId={detail.box.gateway_id} installer={installer} model={model} options={options} onBusy={setBusy} onReload={load} onAdded={setAdded} onLeave={leave} />)
+    <Connect key={modelKey(model)} gatewayId={detail.box.gateway_id} installer={installer} model={model} options={options} onBusy={setBusy} onReload={load} onAdded={setSaved} onLeave={leave} />)
 }
 
 function PickModel({ org, models, first, staff, onPick }: { org: string; models: ProbeModel[]; first: UseKind; staff: boolean; onPick: (model: ProbeModel) => void }) {
@@ -147,7 +149,7 @@ function Connect({ gatewayId, installer, model, options, onBusy, onReload, onAdd
   const { ports, readiness, configuration } = options
   const [chosen, setChosen] = useState(''), [typed, setTyped] = useState(String(model.factory_address ?? ''))
   const [changing, setChanging] = useState<{ busId: string; from: number; to: number } | null>(null), [changed, setChanged] = useState('')
-  const command = useCommand<true>(), locked = command.busy || command.uncertain
+  const command = useCommand<ProbeDraft>(), locked = command.busy || command.uncertain
   useEffect(() => { onBusy(locked); return () => onBusy(false) }, [locked, onBusy])
   useUnsavedGuard(locked || !!changing)
 
@@ -164,7 +166,7 @@ function Connect({ gatewayId, installer, model, options, onBusy, onReload, onAdd
     if (!command.uncertain && (!port || !address || taken || readiness !== 'READY')) return
     const draft = { model, busId: port!.bus_id, address }
     const saved = await command.run(key => installer.submit(draft, key), installer.recheck)
-    if (saved) onAdded(draft)
+    if (saved) onAdded(saved)
     else void onReload()
   }
   return <>
@@ -211,7 +213,7 @@ function SeeData({ installer, draft, detail, onAgain, onLeave }: { installer: Pr
   const [seen, setSeen] = useState<ProbeProgress | null>(null), [late, setLate] = useState(false)
   /** ignore：点“再读一次”时盒子已经报过的那次失败，不算新的。 */
   const [round, setRound] = useState<{ n: number; ignore: string | null }>({ n: 0, ignore: null })
-  const applied = !!seen?.applied, got = !!seen?.readings.some(item => item.value !== null), all = got && seen!.readings.every(item => item.value !== null)
+  const applied = !!seen?.applied, got = !!seen?.readings.some(item => item.observed_at !== null), all = got && seen!.readings.every(item => item.value !== null)
   useEffect(() => {
     if (all) return
     let live = true, timer = 0
@@ -239,7 +241,7 @@ function SeeData({ installer, draft, detail, onAgain, onLeave }: { installer: Pr
     {got && <dl className="add-probe-readings">{seen!.readings.map(item => <div key={item.channel_id}><dt>{item.label}{item.reference && !item.label.includes('参考值') && '（参考值）'}</dt>
       <dd className="ds-num">{item.value === null ? '—' : Number(item.value.toFixed(2))}{item.value !== null && item.unit && <small>{item.unit}</small>}</dd></div>)}</dl>}
     {silent && <div className="add-probe-silent" role="status"><strong>探头没有回应，按顺序看</strong><ol>
-      <li>探头单独接了 10–30V 电源</li><li>A 接 A、B 接 B，读不到就对调再试</li><li>探头电源的负极和盒子的地接在一起</li><li>探头标签上的地址是 {draft.address}</li>
+      <li>探头单独接了 10–30V 电源</li><li>A 接 A、B 接 B，读不到就对调再试</li><li>探头电源的负极和盒子的地接在一起</li><li>探头标签上的地址是 {draft.address}。地址填错了，<Button variant="text" size="sm" onClick={onLeave}>到盒子页</Button>取下，再加一次</li>
     </ol></div>}
     {stuck && <p role="status" className="add-box-note">{seen?.rejected ? '盒子没有接受设置，请到盒子页再发一次。' : '盒子还没收到设置，先看盒子的电源和网络。'}</p>}
     {(got || silent || stuck) && <div className="add-box-actions">

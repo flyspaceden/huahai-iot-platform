@@ -59,7 +59,8 @@ it.each(ROUTES)('%s：存上以后看盒子收到没有、读到数没有', asyn
 
 it.each(ROUTES.flatMap(([name, access]) => (name === '首次配置' ? ['point', 'create', 'preview', 'save'] : ['point', 'preview', 'save']).map(step => [name, step, access] as const)))('%s：%s 结果不明时，原编号原内容只重发那一步', async (_, step, access) => {
   const installer = start(access), wanted = await draft(installer)
-  server.state.fail[step] = { error: OFFLINE, after: true }
+  // 存整份设置时已经存上的另有一条：会先报版本冲突
+  server.state.fail[step] = { error: OFFLINE, after: !(step === 'save' && access === ownerAccess) }
   await expect(installer.submit(wanted, 'k')).rejects.toMatchObject(OFFLINE)
   await installer.submit(wanted, 'k')
   const sent = server.state.calls.filter(call => call.step === step)
@@ -87,7 +88,37 @@ it.each(ROUTES)('%s：别人刚改过要重读；其实已经存上的算成功'
   expect(await installer.recheck()).toBeUndefined()
   server.state.fail.save = { error: { reasonCode: code, status: 409 }, after: true }
   await expect(installer.submit(wanted, 'k2')).rejects.toMatchObject({ reasonCode: 'VERSION_CONFLICT' })
-  expect(await installer.recheck()).toBe(true)
+  expect(await installer.recheck()).toEqual(wanted)
+})
+
+it('存整份设置：原有探头一字不差放回，版本号就是读到的那一版', async () => {
+  Object.assign(server.state.devices[0], { interval_seconds: 77, enabled: false, channels: [{ channel_id: 'old-channel', channel_key: 'oxygen', binding_revision: 3, enabled: false }] })
+  server.state.revision = server.state.reported = 9
+  const before = structuredClone(server.state.devices), installer = start(ownerAccess)
+  await installer.submit(await draft(installer), 'k')
+  const saved = server.state.calls.find(call => call.step === 'save')!.body
+  expect(saved.expected_revision).toBe(9)
+  expect((saved.desired as { devices: unknown[] }).devices.slice(0, -1)).toEqual(before)
+  expect(server.state.devices).toHaveLength(2)
+})
+
+it('存整份设置：存上了但回应丢了，认得出已经加上的这只', async () => {
+  const installer = start(ownerAccess), wanted = await draft(installer)
+  server.state.fail.save = { error: OFFLINE, after: true }
+  await expect(installer.submit(wanted, 'k')).rejects.toMatchObject(OFFLINE)
+  await expect(installer.submit(wanted, 'k')).rejects.toMatchObject({ reasonCode: 'VERSION_CONFLICT' })
+  expect((await installer.options()).added).toEqual(wanted)
+  // 换了编号再试也不会加第二只
+  expect(await installer.submit({ ...wanted, address: 6 }, 'k2')).toEqual(wanted)
+  expect(server.state.devices).toHaveLength(2)
+})
+
+it.each(ROUTES)('%s：盒子接满了说得让现场能懂', async (_, access) => {
+  const installer = start(access), wanted = await draft(installer)
+  for (const reasonCode of ['DEVICE_CAPACITY_EXCEEDED', 'CHANNEL_CAPACITY_EXCEEDED', 'CONFIG_SIZE_EXCEEDED']) {
+    server.state.fail.preview = { error: { reasonCode, status: 422 } }
+    await expect(installer.submit(wanted, reasonCode)).rejects.toMatchObject({ message: expect.stringContaining('接到另一台盒子') })
+  }
 })
 
 it('首次配置的回应对不上时不当成功，按原编号再问', async () => {
@@ -100,7 +131,7 @@ it('首次配置的回应对不上时不当成功，按原编号再问', async (
     return { ...(value as object), submission: {} }
   })
   await expect(installer.submit(wanted, 'k')).rejects.toBeDefined()
-  expect(await installer.submit(wanted, 'k')).toBe(true)
+  expect(await installer.submit(wanted, 'k')).toEqual(wanted)
   const saves = server.state.calls.filter(call => call.step === 'save')
   expect(saves[1]).toEqual(saves[0])
 })

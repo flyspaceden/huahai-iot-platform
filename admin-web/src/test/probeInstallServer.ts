@@ -10,10 +10,10 @@ const model = (template_id: string, display_name: string, use_kind: UseKind | nu
   ...initialModel, template_id, version: 1, manufacturer: '测试厂家', model_name: template_id.toUpperCase(),
   display_name, use_kind, factory_address: 5, address_profile: null as string | null, platform: true, ...over,
 })
-export const serverModels = [model('water-a', '水质四合一', 'WATER'), model('ph-b', 'pH 电极', 'WATER', { address_profile: 'LD758C_ID_0064_V1', factory_address: 1 }), model('soil-c', '土壤五合一', 'SOIL'), model('weather-d', '气象站', 'WEATHER')]
-const bus = (bus_id: string) => ({ bus_id, baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 })
+export const serverModels = [model('water-a', '水质四合一', 'WATER'), model('ph-b', 'pH 电极', 'WATER', { address_profile: 'LD758C_ID_0064_V1', factory_address: 1 }), model('soil-c', '土壤五合一', 'SOIL'), model('weather-d', '气象站', 'WEATHER'), model('hk-e', '温湿度', 'WEATHER', { address_profile: 'HK_TH_ID_000A_V1', factory_address: 1 })]
+const bus = (bus_id: string, baudrate: number) => ({ bus_id, baudrate, data_bits: 8, parity: 'N', stop_bits: 1 })
 
-export function probeServer(detail: BoxDetail = boxDetail(), buses = ['rs485-1']) {
+export function probeServer(detail: BoxDetail = boxDetail(), buses = ['rs485-1'], baudrate = 9600) {
   const scope = { organization_id: ids.org, station_id: ids.station, unit_id: ids.unit, gateway_id: detail.box.gateway_id }
   const template = (item: typeof serverModels[number]) => ({ template_id: item.template_id, version: item.version, source_ref: 'test', blocks: [{ block_id: 'b', function: 3, start: 0, count: 2 }],
     outputs: item.outputs.map(({ channel_key, metric_code, unit }) => ({ channel_key, metric_code, unit, block_id: 'b', register_offset: 0, data_type: 'uint16', byte_order: 'AB', scale: 1, offset: 0, reject_negative: false })) })
@@ -21,20 +21,20 @@ export function probeServer(detail: BoxDetail = boxDetail(), buses = ['rs485-1']
   const state = {
     detail, scope, revision: 4, reported: 4, sync: 'APPLIED', points: ['塘边东侧'], devices: installed as Body[], job: null as Body | null,
     calls: [] as Call[], /** 某一步下一次怎么出错；after 为 true 时先存上再断。 */ fail: {} as Record<string, { error: unknown; after?: boolean } | undefined>,
-    values: false, timeoutAt: null as string | null,
+    values: false, /** 读到了，但数值不合格。 */ poor: false, timeoutAt: null as string | null,
   }
   const asset = () => String(state.job?.asset_id ?? state.devices.at(-1)!.asset_id)
-  const answers = (): BoxDetail => ({ ...state.detail, probes: [...state.detail.probes, ...(state.values ? [probeDetail({ device_id: ids.otherProbe, asset_id: asset(), address: 9, readings: [reading({ value: 25.1 })] })] : [])] })
+  const answers = (): BoxDetail => ({ ...state.detail, probes: [...state.detail.probes, ...(state.values ? [probeDetail({ device_id: ids.otherProbe, asset_id: asset(), address: 9, readings: [reading({ value: state.poor ? null : 25.1 })] })] : [])] })
   const read = vi.fn(async (full: string): Promise<unknown> => {
     const path = full.split('?')[0]
     if (path.endsWith('/runtime-status')) return { channels: state.timeoutAt ? (state.devices.at(-1)!.channels as Array<{ channel_id: string }>).map(item => ({ channel_id: item.channel_id, status: 'TIMEOUT', reported_at: state.timeoutAt })) : [] }
-    if (path.endsWith('/configuration')) return { desired_revision: state.revision, reported_revision: state.reported, sync_status: state.sync, binding_current: true, node_id: 'n', bus_ids: buses, payload: JSON.stringify({ schema: 1, revision: state.revision, node_id: 'n', buses: buses.map(bus), devices: state.devices }) }
+    if (path.endsWith('/configuration')) return { desired_revision: state.revision, reported_revision: state.reported, sync_status: state.sync, binding_current: true, node_id: 'n', bus_ids: buses, payload: JSON.stringify({ schema: 1, revision: state.revision, node_id: 'n', buses: buses.map(id => bus(id, baudrate)), devices: state.devices }) }
     if (path === '/sensor-model-templates') return { published: serverModels.map(item => ({ ...item, organization_id: ids.org, template: template(item) })) }
     if (path === '/measurement-points') return state.points.map((name, index) => ({ point_id: `p${index}`, name }))
     if (path === '/sensor-initialization-options') {
       const ready = state.sync === 'APPLIED'
       return { ...initialOptions, ...scope, can_create: ready, readiness: { state: ready ? 'READY' : 'BLOCKED', reason_code: ready ? null : 'SENSOR_INITIAL_BASE_NOT_READY' }, configuration: { revision: state.revision, reported_revision: state.reported, sync_status: state.sync },
-        buses: buses.map(id => ({ ...bus(id), read_only: true, occupied_addresses: state.devices.filter(item => item.bus_id === id).map(item => item.modbus_address) })), points: state.points.map((name, index) => ({ point_id: `93000000-0000-4000-8000-00000000000${index}`, name })), models: serverModels }
+        buses: buses.map(id => ({ ...bus(id, baudrate), read_only: true, occupied_addresses: state.devices.filter(item => item.bus_id === id).map(item => item.modbus_address) })), points: state.points.map((name, index) => ({ point_id: `93000000-0000-4000-8000-00000000000${index}`, name })), models: serverModels }
     }
     if (path.startsWith('/sensor-initializations/')) return { ...state.job, ...(state.timeoutAt ? { diagnostics: { checked_at: state.timeoutAt, ack_status: 'APPLIED', ack_error_code: null, channels: [{ channel_key: 'oxygen', status: 'TIMEOUT', error_code: null, reported_at: state.timeoutAt }] } } : {}) }
     throw new Error('没准备 ' + full)
@@ -64,7 +64,13 @@ export function probeServer(detail: BoxDetail = boxDetail(), buses = ['rs485-1']
     const failure = state.fail[step]
     state.fail[step] = undefined
     if (failure && !failure.after) throw failure.error
-    if (!done.has(key)) done.set(key, save(step, body))
+    // 和真后台一样：存过的按编号回原来的结果，没存过的先比版本号；整份设置的检查不记编号
+    if (!done.has(key)) {
+      if ('expected_revision' in body && body.expected_revision !== state.revision) throw { reasonCode: body.desired ? 'CONFIG_VERSION_CONFLICT' : 'SENSOR_INITIAL_VERSION_CONFLICT', status: 409 }
+      const result = save(step, body)
+      if (step === 'preview' && body.desired) { if (failure) throw failure.error; return result }
+      done.set(key, result)
+    }
     if (failure) throw failure.error
     return done.get(key)
   })

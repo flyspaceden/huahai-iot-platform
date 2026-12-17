@@ -78,3 +78,5 @@
 @media (max-width: 640px) {
   .add-probe-models, .add-probe-fields { grid-template-columns: minmax(0, 1fr); }
 }
+/* 一句话中间的按钮，和文字一样高 */
+.admin-app .add-probe-silent li .ds-btn { height: auto; min-height: 0; padding: 0; font-size: inherit; vertical-align: baseline; }

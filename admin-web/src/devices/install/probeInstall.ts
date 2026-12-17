@@ -21,6 +21,8 @@ export type ProbeOptions = {
   applied: boolean
   /** 改地址要看的：哪几路、哪些地址在用。 */
   configuration: CollectionConfig
+  /** 回应丢了、其实已经存上的这一只。 */
+  added: ProbeDraft | null
 }
 export type ProbeDraft = { model: ProbeModel; busId: string; address: number }
 export type ProbeProgress = {
@@ -31,10 +33,10 @@ export type ProbeProgress = {
 }
 export type ProbeInstaller = {
   options: () => Promise<ProbeOptions>
-  /** 同一个 key 再调：已经有结果的步骤跳过，没结果的那一步按原内容、原编号重发。 */
-  submit: (draft: ProbeDraft, key: string) => Promise<true>
-  /** 别人刚改过设置：重读；这只其实已经存上时返回 true。 */
-  recheck: () => Promise<true | undefined>
+  /** 同一个 key 再调：已经有结果的步骤跳过，没结果的那一步按原内容、原编号重发。回的是存上的那份：前一次其实已经存上时，以那次为准。 */
+  submit: (draft: ProbeDraft, key: string) => Promise<ProbeDraft>
+  /** 别人刚改过设置：重读；这只其实已经存上时返回它。 */
+  recheck: () => Promise<ProbeDraft | undefined>
   progress: () => Promise<ProbeProgress>
 }
 type Deps = { client: FarmClient; org: string; api: ReturnType<typeof usePondApi> }
@@ -80,6 +82,9 @@ const TEXT: Record<string, string> = {
   MODBUS_ADDRESS_CONFLICT: '这个地址刚被别的探头用了，请换一个。',
   BUS_CAPACITY_EXCEEDED: '这一路接不下更多探头了，请接到另一路或另一台盒子。',
   MESSAGE_CAPACITY_EXCEEDED: '这台盒子接不下更多探头了，请接到另一台盒子。',
+  DEVICE_CAPACITY_EXCEEDED: '这台盒子接不下更多探头了，请接到另一台盒子。',
+  CHANNEL_CAPACITY_EXCEEDED: '这台盒子接不下更多探头了，请接到另一台盒子。',
+  CONFIG_SIZE_EXCEEDED: '这台盒子接不下更多探头了，请接到另一台盒子。',
   BUS_COUNT_UNSUPPORTED: '盒子的设置和型号对不上，请联系平台。',
   CONFIG_BUS_LIST_INVALID: '盒子的设置和型号对不上，请联系平台。',
   CONFIGURATION_INVALID: '盒子不接受这只探头的设置，请联系平台。',
@@ -134,8 +139,9 @@ function wholeConfiguration(detail: BoxDetail, { client, org, api }: Deps): Prob
   const makePoint = pointMaker(detail, api,
     async () => (await api.read<Point[]>('/measurement-points?station_id=' + encodeURIComponent(station))).map(point => point.name),
     (value, name) => parseCreatedInitialPoint(value, { organization_id: org, station_id: station, unit_id: detail.unit!.unit_id, gateway_id: gateway }, name))
-  let attempt: { key: string; saved: BoxConfiguration; target: CollectionConfig } | null = null
+  let attempt: { key: string; draft: ProbeDraft; saved: BoxConfiguration; target: CollectionConfig } | null = null
   const mine = (saved: BoxConfiguration) => saved.configuration.devices.find(device => device.asset_id === assetId)
+  const added = (saved: BoxConfiguration) => mine(saved) ? attempt!.draft : undefined
   return {
     async options() {
       const [saved, catalog, fresh] = await Promise.all([
@@ -147,18 +153,21 @@ function wholeConfiguration(detail: BoxDetail, { client, org, api }: Deps): Prob
       return {
         models: catalog.published.map(model => ({ template_id: model.template.template_id, version: model.template.version, manufacturer: model.manufacturer ?? '', model_name: model.model_name, template: model.template, ...withExtras(model, model.model_name) })),
         ports: portsOf(configuration.buses, fresh, busId => configuration.devices.filter(device => device.enabled && device.bus_id === busId).map(device => device.modbus_address)),
-        readiness: saved.empty || saved.applied ? 'READY' : rejectedBy(fresh) ? 'REJECTED' : 'WAITING', applied: saved.applied, configuration,
+        readiness: saved.empty || saved.applied ? 'READY' : rejectedBy(fresh) ? 'REJECTED' : 'WAITING', applied: saved.applied, configuration, added: added(saved) ?? null,
       }
     },
-    submit: ({ model, busId, address }, key) => told((async () => {
+    submit: (draft, key) => told((async () => {
       if (attempt?.key !== key) {
-        const point = await makePoint(model.display_name, key), saved = await readBoxConfiguration(api, gateway)
+        const { model, busId, address } = draft, point = await makePoint(model.display_name, key), saved = await readBoxConfiguration(api, gateway)
+        const already = added(saved)
+        if (already) return already
         const device = buildProbeDevice({ asset_id: assetId, point_id: point.point_id, bus_id: busId, modbus_address: address, interval_seconds: INTERVAL, enabled: true, template: model.template! })
-        attempt = { key, saved, target: { ...saved.configuration, devices: [...saved.configuration.devices, device] } }
+        attempt = { key, draft, saved, target: { ...saved.configuration, devices: [...saved.configuration.devices, device] } }
       }
-      return await saveBoxConfiguration(api, gateway, attempt.target, attempt.saved.revision, key)
+      await saveBoxConfiguration(api, gateway, attempt.target, attempt.saved.revision, key)
+      return attempt.draft
     })()),
-    recheck: async () => mine(await readBoxConfiguration(api, gateway)) ? true : undefined,
+    recheck: async () => added(await readBoxConfiguration(api, gateway)),
     async progress() {
       const [saved, fresh, runtime] = await Promise.all([
         readBoxConfiguration(api, gateway), devicesApi.box(client, org, gateway),
@@ -180,13 +189,15 @@ function firstSetup(detail: BoxDetail, { client, org, api }: Deps): ProbeInstall
   }
   const makePoint = pointMaker(detail, api, async () => (await readOptions()).parsed.points.map(point => point.name), (value, name) => parseCreatedInitialPoint(value, scope, name))
   const taskPath = (task: InitialJob) => '/sensor-initializations/' + encodeURIComponent(task.initialization_id)
-  /** 建好的任务；没存上时换了编号再试也接着用它。 */
-  let job: InitialJob | null = null
+  /** 建好的任务和它的型号；没存上时换了编号再试也接着用它。 */
+  let job: InitialJob | null = null, jobModel: ProbeModel | null = null
   let attempt: { key: string; request?: InitialRequest; preview?: InitialPreview } | null = null
+  const reread = async () => { if (job) job = parseInitialJob(await api.read<unknown>(taskPath(job)), scope) }
+  const added = (): ProbeDraft | undefined => job && job.phase !== 'DRAFT' ? { model: jobModel!, busId: job.new_device_config!.bus_id, address: job.new_device_config!.modbus_address } : undefined
   const fits = (task: InitialJob, model: ProbeModel, point: InitialPoint) => task.model.template_id === model.template_id && task.model.version === model.version && task.point.point_id === point.point_id
   return {
     async options() {
-      const [{ raw, parsed }, fresh] = await Promise.all([readOptions(), devicesApi.box(client, org, gateway)])
+      const [{ raw, parsed }, fresh] = await Promise.all([readOptions(), devicesApi.box(client, org, gateway), reread()])
       const { revision, reported_revision, sync_status } = parsed.configuration, { state, reason_code } = parsed.readiness
       const extras = (raw as { models: Array<{ template_id: string; version: number } & Partial<ModelExtras>> }).models
       return {
@@ -195,6 +206,7 @@ function firstSetup(detail: BoxDetail, { client, org, api }: Deps): ProbeInstall
         readiness: state === 'READY' && parsed.can_create ? 'READY' : reason_code === 'EXISTING_SOURCE_UNPROVEN' ? 'UNPROVEN'
           : reason_code === 'SENSOR_INITIAL_BASE_NOT_READY' ? rejectedBy(fresh) ? 'REJECTED' : 'WAITING' : 'BLOCKED',
         applied: revision > 0 && sync_status === 'APPLIED' && reported_revision === revision,
+        added: added() ?? null,
         // 这条路拿不到整份设置，只补改地址要看的几项
         configuration: {
           node_id: '', buses: parsed.buses.map(({ bus_id, baudrate, data_bits, parity, stop_bits }) => ({ bus_id, baudrate, data_bits, parity, stop_bits })),
@@ -206,15 +218,18 @@ function firstSetup(detail: BoxDetail, { client, org, api }: Deps): ProbeInstall
       }
     },
     submit: ({ model, busId, address }, key) => told((async () => {
-      if (attempt?.key !== key) attempt = { key }
+      if (attempt?.key !== key) {
+        const already = added()
+        if (already) return already
+        attempt = { key }
+      }
       const mine = attempt, point = await makePoint(model.display_name, key)
       if (!job || !fits(job, model, point)) {
         const created = parseInitialJob(await api.mutate<unknown>('/sensor-initializations', 'POST',
           { unit_id: unitId, gateway_id: gateway, point_id: point.point_id, name: point.name, template_id: model.template_id, template_version: model.version }, { idempotencyKey: key + '-create' }), scope)
         if (!fits(created, model, point)) throw { reasonCode: 'SENSOR_INITIAL_RESPONSE_INVALID' }
-        job = created
+        job = created; jobModel = model
       }
-      if (job.phase !== 'DRAFT' && !mine.preview) return true as const
       if (!mine.request) {
         const { parsed } = await readOptions(), { min_interval_seconds: min, max_interval_seconds: max } = parsed.limits
         mine.request = {
@@ -225,11 +240,11 @@ function firstSetup(detail: BoxDetail, { client, org, api }: Deps): ProbeInstall
       const { request } = mine
       mine.preview ??= parseInitialPreview(await api.mutate<unknown>(taskPath(job) + '/preview', 'POST', request, { idempotencyKey: key + '-preview' }), scope, job, request)
       job = parseInitialSaved(await api.mutate<unknown>(taskPath(job) + '/save', 'POST', request, { idempotencyKey: key + '-save' }), scope, job, request, mine.preview)
-      return true as const
+      return added()!
     })()),
     async recheck() {
-      if (job) job = parseInitialJob(await api.read<unknown>(taskPath(job)), scope)
-      return job && job.phase !== 'DRAFT' ? true : undefined
+      await reread()
+      return added()
     },
     async progress() {
       const [next, fresh] = await Promise.all([api.read<unknown>(taskPath(job!)).then(value => parseInitialJob(value, scope)), devicesApi.box(client, org, gateway)])
@@ -242,8 +257,8 @@ function progressOf(detail: BoxDetail, assetId: string, applied: boolean, report
   const probe = detail.probes.find(item => item.asset_id === assetId), readings = probe?.readings ?? []
   const failed = reports.length > 0 && reports.every(report => ['TIMEOUT', 'READ_ERROR'].includes(report.status))
   return {
-    // 读到数了就是收到设置了
-    applied: applied || readings.some(item => item.value !== null), rejected: rejectedBy(detail),
+    // 读到了就是收到设置了；只看时间，数值不合格也算读到
+    applied: applied || readings.some(item => item.observed_at !== null), rejected: rejectedBy(detail),
     failedAt: failed ? reports.map(report => report.reported_at ?? '').sort().at(-1)! : null, readings,
   }
 }
