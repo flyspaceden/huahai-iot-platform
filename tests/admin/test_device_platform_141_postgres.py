@@ -84,7 +84,7 @@ def clean(s):
 
 
 def box(s, name, *, phase="READY", ready=True, hello=None, reading=None, plan=True, auth="ACTIVE",
-        credential=None, station=None, org=None):  # fmt: skip
+        credential=None, station=None, org=None, error=None):  # fmt: skip
     """放一台盒子；hello、reading 是“多久以前”，None 就是从来没有。"""
     gateway, node, uid = str(uuid4()), "p141-" + uuid4().hex, uuid4().hex[:24]
     station, org = station or s.ids["base"], org or s.org
@@ -107,9 +107,9 @@ def box(s, name, *, phase="READY", ready=True, hello=None, reading=None, plan=Tr
             session = str(
                 c.execute(
                     "INSERT INTO iot.gateway_onboardings(gateway_id,station_id,actor_id,phase,key_hash,hardware_hash,"
-                    "credential_version,ready_at) VALUES(%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s THEN now() END) RETURNING id",
+                    "credential_version,error_code,ready_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s THEN now() END) RETURNING id",
                     (gateway, station, s.ids["actor"], phase, secrets.token_hex(32),
-                     hashlib.sha256(uid.encode()).hexdigest(), 1 if credential else None, ready),
+                     hashlib.sha256(uid.encode()).hexdigest(), 1 if credential else None, error, ready),
                 ).fetchone()[0]
             )  # fmt: skip
         if plan:
@@ -238,6 +238,42 @@ def test_three_stages_point_at_the_broken_one(scene):
             stopped_at,
             stages[stopped_at],
         )
+
+
+def test_interrupted_write_is_not_written(scene):
+    s = scene
+    for phase in ("WAITING_DEVICE", "INSTALLING", "CANCELLED"):
+        b = box(s, "写断了" + phase, phase=phase, ready=False, error="LOCAL_INSTALL_INTERRUPTED")
+        with s.owner() as c:
+            c.execute(
+                "INSERT INTO iot.gateway_onboarding_events(session_id,source,previous_phase,phase,reason_code) "
+                "VALUES(%s,'ADMIN','INSTALLING','WAITING_DEVICE','LOCAL_INSTALL_INTERRUPTED')",
+                (b.session,),
+            )
+        item = row(s, b)
+        assert (item["stopped_at"], item["stages"]["written"]) == ("WRITTEN", False), phase
+
+
+def test_revoked_box_leaves_the_default_list(scene):
+    s = scene
+    b = box(s, "已撤销", hello=SILENT, credential="REVOKED")
+    half = box(s, "取消了没装成", phase="CANCELLED", ready=False, credential="REVOKED")
+    item = row(s, b)
+    assert (item["auth_status"], item["problem"]) == ("REVOKED", None)
+    assert not {"QUARANTINE", "RELEASE", "REISSUE", "REVOKE"} & set(item["actions"])
+    assert [i["gateway_id"] for i in find(s, s.mark, problem=True)] == [half.id]
+    # 没装成的凭据由收尾自动停掉，还能重新装，仍算没装完
+    assert row(s, half)["auth_status"] == "ACTIVE"
+
+
+def test_unfinished_box_cannot_be_quarantined(scene):
+    s = scene
+    for phase in ("DRAFT", "WAITING_DEVICE", "CANCELLED"):
+        b = box(s, "装到一半" + phase, phase=phase, ready=False)
+        before = row(s, b)["actions"]
+        assert "QUARANTINE" not in before
+        assert reason(act(s, b, "QUARANTINE"), 409) == "STATE_TRANSITION_INVALID"
+        assert auth_status(s, b) == "ACTIVE" and row(s, b)["actions"] == before and audits(s, b) == []
 
 
 def test_default_list_is_unfinished_and_offline_with_paging(scene):
@@ -408,6 +444,9 @@ def test_versions_by_model(scene):
     with s.owner() as c:
         c.execute("SET LOCAL session_replication_role=replica")
         releases = version_rows(c, s, [old.id, gone.id], [new.id], "9." + s.mark + ".1", latest)
+        odd = box(s, "没有安装包", hello=NOW)
+        insert(c, "iot.sensor_app_gateway_state", gateway_id=odd.id, active_release_id=releases[0])
+        insert(c, "iot.sensor_app_gateway_capabilities", gateway_id=odd.id, hardware="P141-X")
     groups = {g["hardware"]: g for g in data(s.platform.get(VERSIONS))}
     box_group = groups["ED2-V1"]
     with s.owner() as c:
@@ -421,6 +460,10 @@ def test_versions_by_model(scene):
         old.id, s.org, old.name, "9." + s.mark + ".1",
     )  # fmt: skip
     assert unknown.id in {x["gateway_id"] for x in groups[None]["unknown"]}
+    assert groups["P141-X"]["latest_version"] is None and groups["P141-X"]["up_to_date"] == 0
+    assert [(x["gateway_id"], x["version"]) for x in groups["P141-X"]["unknown"]] == [
+        (odd.id, "9." + s.mark + ".1")
+    ]
 
 
 def version_rows(c, s, behind, current, old_version, new_version):
@@ -486,5 +529,9 @@ def test_up_down_up(scene):
         for path, expected in ((DOWN, 0), (DOWN, 0), (UP, 6), (UP, 6)):
             c.execute(path.read_text(encoding="utf-8"))
             assert c.execute(count).fetchone()[0] == expected
+            assert c.execute(
+                "SELECT has_column_privilege('huahai_farm_iot_read_owner','iot.mqtt_identities','status','SELECT'),"
+                "EXISTS(SELECT 1 FROM pg_policies WHERE policyname='farm_platform_ops_read')"
+            ).fetchone() == (expected == 6,) * 2
         assert c.execute(contract).fetchone() == before
     assert find(s, s.mark) == []

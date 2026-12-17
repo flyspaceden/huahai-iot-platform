@@ -1,5 +1,5 @@
 -- 141：平台运维的“程序版本”和“接入排查”（设计稿 docs/plans/DEVICE_MANAGEMENT_REDESIGN_DESIGN_20261216.md 第 8.8 节）。
---   只加新函数，不改已有函数、不动数据。全部先判平台超管；跨公司，不用先选塘。
+--   只加新函数，另给只读角色补 iot.mqtt_identities 两列的读取；不改已有函数、不动数据。全部先判平台超管；跨公司，不用先选塘。
 --   admin_rpc.platform_gateway_versions   每种型号：最新安装包的版本、几台已是最新、哪几台没升级、哪几台还不知道
 --   admin_rpc.platform_gateway_search     查盒子；默认只列没装完的和离线的；一次最多 100 台，按登记时间倒着翻页
 --   admin_rpc.platform_gateway_action     八种操作，逐个调用现有函数（重新开始装、换凭据、撤销、审批、取消、隔离、
@@ -14,6 +14,12 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
 -- ── 1. 只读帮手 ─────────────────────────────────────────────────────────
+-- 判断凭据是不是已撤销。该表强制行级安全，有授权没策略会静默返回空。
+GRANT SELECT (gateway_id, status) ON iot.mqtt_identities TO huahai_farm_iot_read_owner;
+DROP POLICY IF EXISTS farm_platform_ops_read ON iot.mqtt_identities;
+CREATE POLICY farm_platform_ops_read ON iot.mqtt_identities
+  FOR SELECT TO huahai_farm_iot_read_owner USING (true);
+
 CREATE OR REPLACE FUNCTION farm.platform_person_name(target uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
   SELECT u.display_name FROM iam.admin_users u WHERE u.user_id = target
@@ -31,12 +37,16 @@ RETURNS TABLE(gateway_id uuid, gateway_version bigint, gateway_code text, name t
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
   WITH base AS MATERIALIZED (
     SELECT g.gateway_id, g.version, g.gateway_code, coalesce(g.display_name, s.display_name, g.gateway_code) AS name,
-      g.serial_no, g.auth_status, g.created_at, g.station_id, s.id AS session_id, s.phase, s.actor_id, s.expires_at,
-      EXISTS (SELECT 1 FROM iot.gateway_onboardings r WHERE r.gateway_id = g.gateway_id AND r.ready_at IS NOT NULL) AS ready,
+      -- 接入凭据撤销了就接不进来，按已撤销显示；没装成的由收尾自动停掉凭据，还能重新装，不算
+      g.serial_no, CASE WHEN i.status = 'REVOKED' AND (o.ready OR s.id IS NULL) THEN 'REVOKED' ELSE g.auth_status END AS auth_status,
+      g.created_at, g.station_id, s.id AS session_id, s.phase, s.error_code, s.actor_id, s.expires_at, o.ready,
       c.last_hello_at, d.last_data_at, greatest(c.last_hello_at, g.last_seen_at, d.last_data_at) AS last_contact_at
     FROM iot.gateways g
+    CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM iot.gateway_onboardings r
+      WHERE r.gateway_id = g.gateway_id AND r.ready_at IS NOT NULL) AS ready) o
+    LEFT JOIN iot.mqtt_identities i ON i.gateway_id = g.gateway_id
     LEFT JOIN iot.sensor_control_state c ON c.gateway_id = g.gateway_id
-    LEFT JOIN LATERAL (SELECT o.id, o.phase, o.actor_id, o.expires_at, o.display_name FROM iot.gateway_onboardings o
+    LEFT JOIN LATERAL (SELECT o.id, o.phase, o.error_code, o.actor_id, o.expires_at, o.display_name FROM iot.gateway_onboardings o
       WHERE o.gateway_id = g.gateway_id ORDER BY o.created_at DESC LIMIT 1) s ON true
     LEFT JOIN LATERAL (SELECT to_timestamp(max(l.observed_at_ms) / 1000.0) AS last_data_at
       FROM iot.channel_public_latest l WHERE l.gateway_id = g.gateway_id) d ON true
@@ -78,9 +88,11 @@ RETURNS TABLE(gateway_id uuid, gateway_version bigint, gateway_code text, name t
       ORDER BY e.event_id DESC LIMIT 1) ELSE p.phase END,
     p.actor_id, farm.platform_person_name(p.actor_id), p.expires_at,
     -- 没有接入会话的是老办法装的：联系过就说明程序在里面
-    p.ready OR p.phase = 'WAITING_DEVICE' OR p.session_id IS NULL AND p.last_contact_at IS NOT NULL
-      OR EXISTS (SELECT 1 FROM iot.gateway_onboarding_events e
-        WHERE e.session_id = p.session_id AND e.phase = 'WAITING_DEVICE'),
+    p.ready OR p.session_id IS NULL AND p.last_contact_at IS NOT NULL
+      -- 写到一半中断也会走到 WAITING_DEVICE，只多这个错误码；重新写成功才清掉
+      OR p.error_code IS DISTINCT FROM 'LOCAL_INSTALL_INTERRUPTED' AND (p.phase = 'WAITING_DEVICE'
+        OR EXISTS (SELECT 1 FROM iot.gateway_onboarding_events e
+          WHERE e.session_id = p.session_id AND e.phase = 'WAITING_DEVICE')),
     p.last_hello_at, p.last_contact_at, p.last_data_at, p.problem
   FROM page p
   JOIN iot.stations home ON home.station_id = p.station_id
@@ -120,7 +132,7 @@ CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_items(actor uuid, p_q text
       CASE WHEN req.approve THEN 'APPROVE' END,
       CASE WHEN req.cancel THEN 'CANCEL_REQUEST' END,
       CASE WHEN old.items <> '[]' THEN 'RETIRE_LEGACY' END,
-      CASE WHEN f.auth_status IN ('PENDING', 'ACTIVE') AND old.items = '[]' THEN 'QUARANTINE' END,
+      CASE WHEN f.auth_status IN ('PENDING', 'ACTIVE') AND old.items = '[]' AND can.installed THEN 'QUARANTINE' END,
       CASE WHEN can.release THEN 'RELEASE' END,
       CASE WHEN can.revoke THEN 'REVOKE' END], NULL)))
     ORDER BY f.created_at DESC, f.gateway_id DESC), '[]')
@@ -166,7 +178,8 @@ CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_items(actor uuid, p_q text
     coalesce(credential.ok, false) AND f.ever_ready AND f.auth_status = 'ACTIVE'
       AND f.retirement IS DISTINCT FROM 'SCRAPPED' AS reissue,
     coalesce(f.last_hello_at >= now() - p_quiet, false) AS reachable,
-    -- 正在装的要取消那次接入，由收尾停掉凭据；在这里撤销，以后就接不上了
+    -- 没装成的要取消那次接入，由收尾停掉凭据；在这里隔离或撤销，以后就不能重新装了
+    f.ever_ready OR f.session_id IS NULL AS installed,
     coalesce(credential.ok, false) AND (f.ever_ready OR f.session_id IS NULL) AS revoke,
     f.auth_status = 'QUARANTINED' AND f.retirement IS DISTINCT FROM 'SCRAPPED' AND NOT req.release_open
       AND EXISTS (SELECT 1 FROM iot.gateway_credentials k WHERE k.gateway_id = f.gateway_id AND k.revoked_at IS NULL
@@ -235,7 +248,8 @@ BEGIN
         coalesce(jsonb_agg(row_value ORDER BY b.organization_name, b.name, b.gateway_id)
           FILTER (WHERE b.registered_at < l.registered_at), '[]') AS behind,
         coalesce(jsonb_agg(row_value ORDER BY b.organization_name, b.name, b.gateway_id)
-          FILTER (WHERE b.version IS NULL), '[]') AS unknown
+          -- 没报过版本，或这个型号没有安装包、没得比
+          FILTER (WHERE b.version IS NULL OR l.version IS NULL), '[]') AS unknown
       FROM boxes b CROSS JOIN LATERAL (SELECT jsonb_build_object('gateway_id', b.gateway_id,
         'organization_id', b.organization_id, 'organization_name', b.organization_name, 'name', b.name,
         'version', b.version) AS row_value) v
