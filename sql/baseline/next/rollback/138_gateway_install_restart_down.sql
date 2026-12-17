@@ -1,5 +1,5 @@
--- 回退 138：8 个函数换回原文，删掉新加的 7 个函数，收回补的列授权。不动任何数据，可重复执行。
--- 先把后台切回不调用新函数的版本，再执行本文件；要回 132、130 的先回 138。
+-- 回退 138：8 个函数换回原文，删掉新加的 8 个函数，收回补的列授权（134 还在时留下它也要用的四列）。不动任何数据，可重复执行。
+-- 先把后台切回不调用新函数的版本，再执行本文件；要回 134、132、130 的先回 138。
 -- 已经由别人重开、还没装完的会话留着，但续不下去：只能等它到期或取消。回退前最好先确认没有这种会话。
 -- 已经装好的不受影响。
 BEGIN;
@@ -131,9 +131,15 @@ DROP FUNCTION IF EXISTS admin_rpc.gateway_initial_onboarding_others(uuid,uuid);
 DROP FUNCTION IF EXISTS admin_rpc.gateway_onboarding_restart(uuid,uuid,text,text,text,uuid);
 DROP FUNCTION IF EXISTS admin_rpc.gateway_restart_prior(uuid);
 DROP FUNCTION IF EXISTS farm.gateway_hardware_facts(text,uuid,uuid);
+DROP FUNCTION IF EXISTS farm.gateway_unfinished_unit(uuid);
 DROP FUNCTION IF EXISTS farm.gateway_retirement(uuid);
 DROP FUNCTION IF EXISTS farm.onboarding_actor_name(uuid);
-REVOKE SELECT (id, station_id, actor_id, hardware_hash, display_name, control_epoch, expires_at, ready_at)
+REVOKE SELECT (station_id, hardware_hash, display_name, control_epoch)
   ON iot.gateway_onboardings FROM huahai_farm_iot_read_owner;
+DO $$ BEGIN
+ IF to_regprocedure('farm.device_box_facts(uuid[])') IS NULL THEN  -- 134 的函数
+  REVOKE SELECT (id, actor_id, expires_at, ready_at) ON iot.gateway_onboardings FROM huahai_farm_iot_read_owner;
+ END IF;
+END $$;
 
 COMMIT;

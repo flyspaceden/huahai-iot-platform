@@ -39,7 +39,7 @@ from huahai_iot_admin.gateway_onboarding import Probe
 from huahai_iot_farm import collection_models as m
 from huahai_iot_farm import collection_repository
 from huahai_iot_farm import collection_service as service
-from huahai_iot_farm.repository import PostgresFarmRepository
+from huahai_iot_farm.repository import FarmError, PostgresFarmRepository
 
 UP = NEXT / "138_gateway_install_restart.sql"
 DOWN = NEXT / "rollback/138_gateway_install_restart_down.sql"
@@ -484,12 +484,19 @@ def test_lookup_detached_and_scrapped(scene):
 
 def farm(s, action):
     repository = PostgresFarmRepository(lambda: FarmTransaction(s.conn))
-    return repository.run(UUID(s.ids["user"]), UUID(s.ids["org"]), action)
+    with s.conn.transaction():  # 被拒时连同角色一起退回，和线上整笔回滚一样
+        return repository.run(UUID(s.ids["user"]), UUID(s.ids["org"]), action)
 
 
 def test_unfinished_box_is_detached_put_back_and_restarted(scene, maps_scene, monkeypatch):
     s = scene
-    for code in ("collection.read", "collection.deploy"):
+    second_pond = str(uuid4())  # 同一个基地的另一口塘
+    s.conn.execute(
+        "INSERT INTO farm.production_units(unit_id,organization_id,station_id,group_id,unit_type,name) "
+        "VALUES(%s,%s,%s,%s,'POND','同基地另一口塘')",
+        (second_pond, s.ids["org"], s.ids["a"], s.ids["ga"]),
+    )
+    for code in ("collection.read", "collection.deploy", "collection.correct"):
         maps_scene.grant(s.ids["user"], code, True)
     bundle, (old, _) = half_installed(s, monkeypatch)
     gateway = old["gateway_id"]
@@ -506,7 +513,21 @@ def test_unfinished_box_is_detached_put_back_and_restarted(scene, maps_scene, mo
             **values,
         )
 
+    def move(unit):
+        return farm(
+            s,
+            lambda tx: service.deploy(tx, gateway, command(tx, m.DeploymentMove, target_unit_id=UUID(unit))),
+        )
+
+    def refused_elsewhere():
+        with pytest.raises(FarmError) as error:
+            move(second_pond)
+        assert (error.value.status, error.value.code) == (409, "COLLECTION_GATEWAY_UNFINISHED_ELSEWHERE")
+        assert str(error.value) == f"这台盒子还没装完，只能装在{place(s).split(' · ')[1]}。装完以后再换地方。"
+
+    refused_elsewhere()  # 还在原塘时换地方
     farm(s, lambda tx: service.detach(tx, gateway, command(tx, m.GatewayRetirement)))
+    refused_elsewhere()  # 拆回以后装到别处
     found = lookup(s, s.manager)
     assert (found["state"], found["unfinished"], found["unit_id"]) == (
         "DETACHED_SAME_BASE",
@@ -514,19 +535,23 @@ def test_unfinished_box_is_detached_put_back_and_restarted(scene, maps_scene, mo
         s.ids["ua"],
     )
     assert_reason(s, lambda: restart(s, s.manager, old), "RESOURCE_NOT_FOUND")  # 还没装回去
-    farm(
-        s,
-        lambda tx: service.deploy(
-            tx, gateway, command(tx, m.DeploymentMove, target_unit_id=UUID(found["unit_id"]))
-        ),
-    )
+    moved = move(found["unit_id"])
     found = lookup(s, s.second)
     assert (found["state"], found["session_id"]) == ("RESTARTABLE", old["id"])
     state = install(
         s, detect(s, restart(s, s.second, {"id": found["session_id"]}), previous=old["id"]), bundle
     )
     state, box = deliver(s, state, "box-second")
+
+    def correct_elsewhere(tx):
+        body = command(tx, m.ChangeCorrection, target_unit_id=UUID(second_pond))
+        return service.correct(tx, moved["change_id"], body)
+
+    with pytest.raises(FarmError) as error:  # 更正换塘也绕不过去
+        farm(s, correct_elsewhere)
+    assert error.value.code == "COLLECTION_GATEWAY_UNFINISHED_ELSEWHERE"
     assert online(s, state, box) == (True, "READY")
+    move(second_pond)  # 装完以后照常换地方
 
 
 def interrupt(s, monkeypatch, broken, migration):
@@ -651,7 +676,7 @@ def test_retirement_matches_the_farm_service(collection_scene):
     same(None)
     _retire(c, gateway, AT + timedelta(days=2))
     same("DETACHED")
-    moved = c.deploy(gateway, c.s.ids["ub"], AT + timedelta(days=4))
+    moved = c.deploy(gateway, c.s.ids["ua2"], AT + timedelta(days=4))
     same(None)
     c.run(
         lambda tx: service.correct(
@@ -667,7 +692,7 @@ def test_retirement_matches_the_farm_service(collection_scene):
     )[0]["change_id"]
     c.run(lambda tx: service.void(tx, latest, c.command(m.ChangeVoid, [("GATEWAY", gateway)])))
     same("DETACHED")  # 撤掉后来那次装塘，又回到拆回
-    c.deploy(gateway, c.s.ids["ub"], AT + timedelta(days=6))
+    c.deploy(gateway, c.s.ids["ua2"], AT + timedelta(days=6))
     _retire(c, gateway, AT + timedelta(days=7), service.scrap)
     same("SCRAPPED")
 
@@ -675,6 +700,7 @@ def test_retirement_matches_the_farm_service(collection_scene):
 NEW_FUNCTIONS = {
     "farm.onboarding_actor_name(uuid)": ["huahai_admin_data_rpc_owner"],
     "farm.gateway_retirement(uuid)": [],
+    "farm.gateway_unfinished_unit(uuid)": ["huahai_farm_runtime"],
     "farm.gateway_hardware_facts(text,uuid,uuid)": ["huahai_admin_data_rpc_owner"],
     "admin_rpc.gateway_restart_prior(uuid)": [],
     "admin_rpc.gateway_onboarding_restart(uuid,uuid,text,text,text,uuid)": ["huahai_admin_login"],

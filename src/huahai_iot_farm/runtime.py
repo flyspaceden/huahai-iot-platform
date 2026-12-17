@@ -376,6 +376,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.device_gateway_link(uuid[])",
             # 迁移 next/134：设备资料一次取齐
             "farm.device_box_facts(uuid[])", "farm.device_probe_readings(uuid[])",
+            # 迁移 next/138：没装完的盒子只能装回登记时那口塘
+            "farm.gateway_unfinished_unit(uuid)",
             # 迁移 next/025：探头型号可读名
             "farm.sensor_template_model_names(text[])",
             # 迁移 next/026：盒子报废时隔离网关认证

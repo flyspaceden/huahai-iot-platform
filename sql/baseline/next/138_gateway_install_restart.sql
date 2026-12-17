@@ -9,8 +9,11 @@
 --   admin_rpc.gateway_initial_onboarding_others  这口塘里别人装到一半的：姓名、盒子名、阶段、到期、能否重开
 --   admin_rpc.gateway_restart_prior、farm.gateway_retirement、farm.gateway_hardware_facts、
 --   farm.onboarding_actor_name                   只给上面几个用，不授给登录角色
+--   farm.gateway_unfinished_unit                 没装完的盒子登记在哪口塘；换塘时用来拦住装到别处
 --   farm.gateway_retirement 和 Python collection_service.retirement() 是同一条规则，改一边要改另一边。
--- 依赖 130、132。不改已有数据，可重复执行。先执行本迁移，再上新代码；旧代码不受影响。
+-- 依赖 130、132。和 134 都给 huahai_farm_iot_read_owner 授了 id、actor_id、expires_at、ready_at 四列：
+-- 回退 138 时 134 还在就留着这四列；回退 134 会收走它们，所以要先回 138。
+-- 不改已有数据，可重复执行。先执行本迁移，再上新代码；旧代码不受影响。
 -- 回退：sql/baseline/next/rollback/138_gateway_install_restart_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -160,6 +163,15 @@ CREATE OR REPLACE FUNCTION farm.gateway_retirement(target uuid) RETURNS text
       AND c.payload->>'gateway_id' = target::text
       AND NOT EXISTS (SELECT 1 FROM farm.collection_changes n WHERE n.supersedes_change_id = c.change_id)
     ORDER BY c.occurred_at DESC, c.change_id DESC LIMIT 1) last
+$$;
+
+-- 装过、但一次都没上线的盒子，返回登记时那口塘；上线过的、没有接入会话的、没有登记塘的、别家公司的都返回空。
+CREATE OR REPLACE FUNCTION farm.gateway_unfinished_unit(target uuid) RETURNS uuid
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+  SELECT p.unit_id FROM farm.gateway_pond_targets p
+  WHERE p.gateway_id = target AND p.basis = 'REGISTERED_PLAN' AND p.organization_id = farm.company()
+    AND EXISTS (SELECT 1 FROM iot.gateway_onboardings s WHERE s.gateway_id = target)
+    AND NOT EXISTS (SELECT 1 FROM iot.gateway_onboardings s WHERE s.gateway_id = target AND s.ready_at IS NOT NULL)
 $$;
 
 -- 别家公司的盒子只回 {"registered": true}，连编号都不往外带。
@@ -333,18 +345,21 @@ END $$;
 -- ── 4. 属主和授权 ───────────────────────────────────────────────────────
 ALTER FUNCTION farm.onboarding_actor_name(uuid) OWNER TO huahai_farm_iot_read_owner;
 ALTER FUNCTION farm.gateway_retirement(uuid) OWNER TO huahai_farm_iot_read_owner;
+ALTER FUNCTION farm.gateway_unfinished_unit(uuid) OWNER TO huahai_farm_iot_read_owner;
 ALTER FUNCTION farm.gateway_hardware_facts(text,uuid,uuid) OWNER TO huahai_farm_iot_read_owner;
 ALTER FUNCTION admin_rpc.gateway_restart_prior(uuid) OWNER TO huahai_admin_data_rpc_owner;
 ALTER FUNCTION admin_rpc.gateway_onboarding_restart(uuid,uuid,text,text,text,uuid) OWNER TO huahai_admin_data_rpc_owner;
 ALTER FUNCTION admin_rpc.gateway_initial_onboarding_others(uuid,uuid) OWNER TO huahai_admin_data_rpc_owner;
 ALTER FUNCTION admin_rpc.gateway_hardware_lookup(uuid,text,uuid,boolean,uuid) OWNER TO huahai_admin_data_rpc_owner;
 REVOKE ALL ON FUNCTION farm.onboarding_actor_name(uuid), farm.gateway_retirement(uuid),
+  farm.gateway_unfinished_unit(uuid),
   farm.gateway_hardware_facts(text,uuid,uuid), admin_rpc.gateway_restart_prior(uuid),
   admin_rpc.gateway_onboarding_restart(uuid,uuid,text,text,text,uuid),
   admin_rpc.gateway_initial_onboarding_others(uuid,uuid),
   admin_rpc.gateway_hardware_lookup(uuid,text,uuid,boolean,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.onboarding_actor_name(uuid), farm.gateway_hardware_facts(text,uuid,uuid)
   TO huahai_admin_data_rpc_owner;
+GRANT EXECUTE ON FUNCTION farm.gateway_unfinished_unit(uuid) TO huahai_farm_runtime;
 GRANT EXECUTE ON FUNCTION admin_rpc.gateway_onboarding_restart(uuid,uuid,text,text,text,uuid),
   admin_rpc.gateway_initial_onboarding_others(uuid,uuid),
   admin_rpc.gateway_hardware_lookup(uuid,text,uuid,boolean,uuid) TO huahai_admin_login;
