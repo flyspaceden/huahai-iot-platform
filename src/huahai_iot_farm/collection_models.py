@@ -1,12 +1,13 @@
 """采集归属登记固定契约；不接受设备凭据、独立探头塘或前端授权结论。"""
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
 
 from . import models as m
+from .repository import fail
 
 MAX_VERSION = (1 << 63) - 1
 
@@ -37,6 +38,9 @@ class Timed(CollectionCommand):
     def aware(cls, value):
         if value.tzinfo is None:
             raise ValueError("实际时间必须含时区")
+        # 直接抛业务错误：抛 ValueError 会被统一包成“请求字段不符合契约”，页面分不出原因
+        if value > datetime.now(UTC) + timedelta(minutes=5):
+            fail("COLLECTION_FUTURE_TIME", "实际时间不能晚于现在", 422)
         return value
 
 

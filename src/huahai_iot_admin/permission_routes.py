@@ -72,6 +72,8 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
             return RoutePermission("gateway:activate")
         if "revoke" in parts:
             return RoutePermission("gateway:revoke")
+        if "diagnostic-reads" in parts or "address-changes" in parts:
+            return RoutePermission("sensor:create")
         return RoutePermission("gateway:update")
     if head in {"sensor-initializations", "sensor-initialization-options"}:
         return RoutePermission("sensor:create")

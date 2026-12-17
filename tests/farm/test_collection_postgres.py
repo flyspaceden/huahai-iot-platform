@@ -48,8 +48,18 @@ def activate_synthetic_gateway(connection, gateway, actor):
 def collection_scene(request):
     guarded_connections()  # 必须先于旧scene任何日常库fallback。
     s = request.getfixturevalue("maps_scene")
+    monkeypatch = request.getfixturevalue("monkeypatch")
     admin, gateways, payloads = str(uuid4()), [str(uuid4()), str(uuid4())], {}
+    actions = ("read", "register", "deploy", "transfer", "correct", "void", "review")
+    for action in (*actions, "control_pause", "control_reconfirm"):
+        s.grant(s.ids["user"], "collection." + action, True)  # 默认角色不再自带设备登记权限
+    s.ids["ua2"] = str(uuid4())  # a 基地的第二口塘：盒子只能在同一个基地里换
     with s.owner() as c:
+        c.execute(
+            "INSERT INTO farm.production_units(unit_id,organization_id,station_id,group_id,unit_type,name) "
+            "VALUES(%s,%s,%s,%s,'POND','日期测试塘a2')",
+            (s.ids["ua2"], s.ids["org"], s.ids["a"], s.ids["ga"]),
+        )
         c.execute(
             "INSERT INTO "
             "iam.admin_users(user_id,login_name,display_name,password_hash,status,mfa_status)"
@@ -149,9 +159,14 @@ def collection_scene(request):
             cursor = c.execute(query, params)
             return cursor.fetchall() if cursor.description is not None else []
 
+    def allow_cross_base():
+        """只给考“以前的跨基地历史怎么读”的用例造数据用。"""
+        monkeypatch.setattr(service, "_require_same_base", lambda *_: None)
+
     return SimpleNamespace(
         s=s,
         run=run,
+        allow_cross_base=allow_cross_base,
         expected=expected,
         command=command,
         deploy=deploy,
@@ -184,6 +199,7 @@ def resolve(c, when, *, channel=0, gateway=None):
 
 def test_deployment_registration_cross_base_late_boundary_and_raw_identity_unchanged(collection_scene):
     c = collection_scene
+    c.allow_cross_base()
     assert resolve(c, AT)["managed"] is False
     c.deploy(c.gateways[0])
     assert resolve(c, AT)["resolution_state"] == "UNPROVEN"
@@ -221,14 +237,14 @@ def test_backdated_correction_void_replay_preserve_current_and_append_history(co
     first = c.deploy(c.gateways[0])
     c.register()
     later = c.deploy(c.gateways[0], c.s.ids["ua"], AT + timedelta(days=10))
-    mid = c.deploy(c.gateways[0], c.s.ids["ub"], AT + timedelta(days=5))
+    mid = c.deploy(c.gateways[0], c.s.ids["ua2"], AT + timedelta(days=5))
     body = c.command(m.ChangeCorrection, [("GATEWAY", c.gateways[0])], occurred_at=AT + timedelta(days=6))
     corrected = c.run(lambda tx: service.correct(tx, mid["change_id"], body))
     replay = c.run(lambda tx: service.correct(tx, mid["change_id"], body))
     assert replay == {**corrected, "replayed": True}
     assert c.run(lambda tx: repo.current(tx, "GATEWAY", c.gateways[0]))["unit_id"] == c.s.ids["ua"]
     periods = c.run(lambda tx: repo.periods(tx, "GATEWAY", c.gateways[0]))
-    assert [p["unit_id"] for p in periods] == [c.s.ids["ua"], c.s.ids["ub"], c.s.ids["ua"]]
+    assert [p["unit_id"] for p in periods] == [c.s.ids["ua"], c.s.ids["ua2"], c.s.ids["ua"]]
     revoked = c.run(
         lambda tx: service.void(
             tx, corrected["change_id"], c.command(m.ChangeVoid, [("GATEWAY", c.gateways[0])])
@@ -305,7 +321,7 @@ def test_concurrent_same_snapshot_only_one_move_and_no_partial_receipt(collectio
             client_command_id=uuid4(),
             reason="并发现场登记",
             expected=values,
-            target_unit_id=c.s.ids["ub"],
+            target_unit_id=c.s.ids["ua2"],
             occurred_at=AT + timedelta(days=i + 1),
         )
         for i in range(2)
@@ -377,7 +393,7 @@ def test_reviewer_submission_exempt_other_submission_review_and_author_only_corr
         )
     )
     assert reviewed["review_status"] == "VERIFIED"
-    exempt = c.deploy(c.gateways[0], s.ids["ub"], AT + timedelta(days=2))
+    exempt = c.deploy(c.gateways[0], s.ids["ua2"], AT + timedelta(days=2))
     assert exempt["review_status"] == "EXEMPT"
     s.grant(s.ids["peer"], "collection.correct", True)
     with s.owner() as connection:
@@ -407,7 +423,7 @@ def test_control_confirmation_is_exact_fresh_relation_not_device_qualification(c
     )
     confirmed = c.run(lambda tx: service.reconfirm(tx, c.gateways[0], body))
     assert confirmed["control"][c.gateways[0]]["state"] == "RECONFIRMED"
-    c.deploy(c.gateways[0], c.s.ids["ub"], AT + timedelta(days=2))
+    c.deploy(c.gateways[0], c.s.ids["ua2"], AT + timedelta(days=2))
     fresh = c.run(lambda tx: repo.control_context(tx, c.gateways[0]))
     assert fresh["control_paused"] is True and fresh["control_generation"] > body.generation
     with pytest.raises(FarmError):
@@ -508,7 +524,7 @@ def test_transfer_correction_retargets_with_original_source_and_keeps_prior_chan
             "INSERT INTO iot.sensor_configuration_state(gateway_id,desired_revision) VALUES(%s,1)",
             (new_gateway,),
         )
-    c.deploy(new_gateway, c.s.ids["ub"])
+    c.deploy(new_gateway, c.s.ids["ua2"])
     original = c.sql(
         "SELECT * FROM farm.sensor_channel_instances WHERE physical_asset_id=%s ORDER BY channel_instance_id",
         (sensor,),
@@ -919,6 +935,8 @@ def strict_configuration_scene(request):
         )
         return model(client_command_id=uuid4(), reason="一次性strict配置验收", expected=expected, **values)
 
+    # 两台盒子分在两个基地：考的是以前的跨基地换盒 / 换塘怎么读、怎么同步配置
+    request.getfixturevalue("monkeypatch").setattr(service, "_require_same_base", lambda *_: None)
     for gateway, key in zip(gateways, ["a", "b"], strict=True):
         body = command(
             m.DeploymentMove, [("GATEWAY", gateway)], target_unit_id=s.ids["u" + key], occurred_at=AT
@@ -1169,7 +1187,7 @@ def test_late_transfer_uses_original_archive_after_source_configuration_unloaded
 def test_transfer_options_for_earlier_time_do_not_take_sensors_present_target_as_source(collection_scene):
     c = collection_scene
     c.deploy(c.gateways[0], c.s.ids["ua"])
-    c.deploy(c.gateways[1], c.s.ids["ub"])
+    c.deploy(c.gateways[1], c.s.ids["ua2"])
     sensor = c.register()["physical_asset_id"]
     later = c.command(
         m.SensorTransfer,
@@ -1593,7 +1611,7 @@ def test_late_a_to_c_conflicts_with_recorded_a_to_b_then_reviewer_correction_res
     c = collection_scene
     source, target = c.gateways
     c.deploy(source)
-    c.deploy(target, c.s.ids["ub"])
+    c.deploy(target, c.s.ids["ua2"])
     sensor = c.register()["physical_asset_id"]
     later_body = c.command(
         m.SensorTransfer,
@@ -1733,7 +1751,7 @@ def test_late_a_to_c_conflicts_with_recorded_a_to_b_then_reviewer_correction_res
             "INSERT INTO farm.company_reviewers(organization_id,user_id,assigned_by) VALUES(%s,%s,%s)",
             (c.s.ids["org"], c.s.ids["user"], c.s.ids["user"]),
         )
-    c.deploy(third, c.s.ids["ub"])
+    c.deploy(third, c.s.ids["ua2"])
     late_body = c.command(
         m.SensorTransfer,
         [("SENSOR", sensor), ("GATEWAY", source), ("GATEWAY", third)],
@@ -1789,7 +1807,7 @@ def test_late_a_to_c_conflicts_with_recorded_a_to_b_then_reviewer_correction_res
             "INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,granted_by) "
             "SELECT %s,membership_id,%s,%s FROM farm.company_memberships "
             "WHERE organization_id=%s AND user_id=%s",
-            (c.s.ids["org"], c.s.ids["ub"], c.s.ids["user"], c.s.ids["org"], c.s.ids["peer"]),
+            (c.s.ids["org"], c.s.ids["ua2"], c.s.ids["user"], c.s.ids["org"], c.s.ids["peer"]),
         )
     with pytest.raises(FarmError) as denied:
         pending_values(user=c.s.ids["peer"])
@@ -1797,7 +1815,7 @@ def test_late_a_to_c_conflicts_with_recorded_a_to_b_then_reviewer_correction_res
     resources = [("SENSOR", sensor), ("GATEWAY", source), ("GATEWAY", third)]
     fixed = c.command(m.ChangeVoid, resources)
     c.run(lambda tx: service.void(tx, late["change_id"], fixed))
-    assert sample()["resolution_state"] == "RESOLVED" and sample()["unit_id"] == c.s.ids["ub"]
+    assert sample()["resolution_state"] == "RESOLVED" and sample()["unit_id"] == c.s.ids["ua2"]
     assert pending_values()["items"] == []
     with pytest.raises(FarmError) as stale:
         pending_values(pending_page["next_cursor"])

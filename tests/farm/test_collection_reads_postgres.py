@@ -124,7 +124,7 @@ def plan(scene):
 def test_a_to_b_to_a_history_and_current_share_exact_period_resolver(reads_scene):
     scene, now = reads_scene, datetime.now(UTC)
     register(scene, now - timedelta(days=6))
-    scene.deploy(scene.gateways[0], scene.s.ids["ub"], now - timedelta(days=4))
+    scene.deploy(scene.gateways[0], scene.s.ids["ua2"], now - timedelta(days=4))
     scene.deploy(scene.gateways[0], scene.s.ids["ua"], now - timedelta(days=2))
     for days, value in [(5, 5.1), (3, 6.2), (1, 7.3)]:
         store(scene, now - timedelta(days=days), value)
@@ -133,13 +133,13 @@ def test_a_to_b_to_a_history_and_current_share_exact_period_resolver(reads_scene
     assert current[0]["collection_provenance"]["is_current"] is True
     assert current[0]["original"]["quality"] == "SUSPECT"
     assert current[0]["original"]["control_eligible"] is False
-    assert telemetry(scene, "ub", latest=True) == []
+    assert telemetry(scene, "ua2", latest=True) == []
     start, end = int((now - timedelta(days=7)).timestamp() * 1000), int(now.timestamp() * 1000)
     assert [
         r["original"]["value_text"] for r in telemetry(scene, "ua", latest=False, start=start, end=end)
     ] == ["5.1", "7.3"]
     assert [
-        r["original"]["value_text"] for r in telemetry(scene, "ub", latest=False, start=start, end=end)
+        r["original"]["value_text"] for r in telemetry(scene, "ua2", latest=False, start=start, end=end)
     ] == ["6.2"]
     technical = scene.sql("SELECT station_id FROM iot.gateways WHERE gateway_id=%s", (scene.gateways[0],))[0]
     assert str(technical["station_id"]) == scene.s.ids["a"]
@@ -149,7 +149,7 @@ def test_return_to_a_without_new_sample_is_waiting_not_old_a_latest(reads_scene)
     scene, now = reads_scene, datetime.now(UTC)
     register(scene, now - timedelta(days=6))
     store(scene, now - timedelta(days=5), 5.1)
-    scene.deploy(scene.gateways[0], scene.s.ids["ub"], now - timedelta(days=4))
+    scene.deploy(scene.gateways[0], scene.s.ids["ua2"], now - timedelta(days=4))
     scene.deploy(scene.gateways[0], scene.s.ids["ua"], now - timedelta(days=2))
     assert telemetry(scene, "ua", latest=True) == []
     result = scene.run(
@@ -232,6 +232,7 @@ def test_public_projection_uses_current_business_station_and_keeps_quality(reads
     legacy = public_read(scene.s.ids["a"])
     assert node in legacy["active_v2_nodes"]  # 009旧latest无node_id，仍从其准确配置归档保留节点。
     register(scene, now - timedelta(days=3))
+    scene.allow_cross_base()
     scene.deploy(scene.gateways[0], scene.s.ids["ub"], now - timedelta(days=2))
     store(scene, now - timedelta(minutes=30), 6.2)
     a, b = (public_read(scene.s.ids[key]) for key in ("a", "b"))
@@ -513,7 +514,7 @@ def test_actual_insert_and_same_dispatch_trigger_function_reject_stale_temp_prob
     # 此TEST_ONLY夹具没有独立审核/六类GOOD证据/有效投饵标定，原门不准造PENDING。
     # 临时表只提供TG_OP UPDATE输入，不是iot命令，也不声称合格命令派发闭环。
     confirm(scene)
-    scene.deploy(scene.gateways[0], scene.s.ids["ub"], now - timedelta(days=1))
+    scene.deploy(scene.gateways[0], scene.s.ids["ua2"], now - timedelta(days=1))
     confirm(scene)
     with scene.s.owner() as connection:
         connection.execute(
@@ -1125,6 +1126,7 @@ def test_saved_monitor_event_reprojects_from_source_a_to_business_b_without_sour
 
     assert len(read("ua")["items"]) == 1  # 补登记前，旧本地point证据的原读口保持。
     when = observed - timedelta(seconds=1)
+    scene.allow_cross_base()
     scene.deploy(gateway, scene.s.ids["ub"], when)
     sensor = scene.register(when=when)["physical_asset_id"]
     with scene.s.owner() as connection:
