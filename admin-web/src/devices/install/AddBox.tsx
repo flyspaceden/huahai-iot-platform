@@ -65,6 +65,8 @@ function AddBoxPage({ user, onRetry }: { user: AuthenticatedUser; onRetry: () =>
     return () => { live = false }
   }, [allowed, client, org, query, replaceId])
 
+  // 点过“再装一台”：等上线的那些让它们自己等，不接回。只记在页面里，刷新就照常接回
+  const [another, setAnother] = useState(false), [near, setNear] = useState<string | null>(null)
   /** 不再找列表里点的那台；change 顺带改地址栏别的参数。 */
   const forget = (change?: (params: URLSearchParams) => void) => {
     const params = new URLSearchParams(window.location.search)
@@ -79,6 +81,13 @@ function AddBoxPage({ user, onRetry }: { user: AuthenticatedUser; onRetry: () =>
     })
     setCurrent(1); setFixed(false); setBusy(false); setNote(''); setPlace(next)
   }
+  const addAnother = () => {
+    const stationId = place!.station.id!
+    go(null); setAnother(true); setNear(stationId)
+    const params = new URLSearchParams(window.location.search)
+    params.set('station_id', stationId)
+    window.history.replaceState(null, '', window.location.pathname + '?' + params + window.location.hash)
+  }
   const open = place && place.unit.status === 'ACTIVE' && place.station.status === 'ACTIVE'
   const shell = (step: number, children: ReactNode) => <InstallShell title={replaceId ? '换一台新盒子' : '加盒子'} steps={STEPS} current={step} onBack={busy ? undefined : goBack}
     place={place ? <><span>{place.station.name} / {placeName(place)}</span>{!replaceId && !fixed && !busy && <Button variant="text" size="sm" onClick={() => go(null)}>换</Button>}</> : null}>{children}</InstallShell>
@@ -86,11 +95,11 @@ function AddBoxPage({ user, onRetry }: { user: AuthenticatedUser; onRetry: () =>
   if (company.error || problem) return shell(0, <ErrorState message={company.error || problem} onRetry={onRetry} compact />)
   if (org && !allowed) return shell(0, <p role="alert">当前账号不能{replaceId ? '换新盒子' : '加盒子'}，请联系公司负责人。</p>)
   if (!org || place === undefined) return shell(0, <Loading compact />)
-  if (!place) return shell(0, <PickPlace client={client} org={org} onPick={go} />)
+  if (!place) return shell(0, <PickPlace client={client} org={org} stationId={near} onPick={go} />)
   if (!open) return shell(0, <p role="alert">{place.station.status === 'ACTIVE' ? placeName(place) : place.station.name}停用了，不能装盒子。</p>)
   return shell(current, <PermissionContext.Provider value={mine}>
     <PlaceScope key={place.unit.unit_id} place={place} onRetry={onRetry}>
-      <InstallBox client={client} org={org} user={user} access={access} place={place} old={old} wanted={wanted} onForget={forget} note={note} onNote={setNote}
+      <InstallBox client={client} org={org} user={user} access={access} place={place} old={old} wanted={wanted} onForget={forget} another={another} onAnother={addAnother} note={note} onNote={setNote}
         onStep={setCurrent} onFixed={setFixed} onBusy={setBusy}
         onMove={async unitId => { const found = await findPlace(client, org, unitId, place.station.id); if (found) go(found); return !!found }} />
     </PlaceScope>
@@ -127,10 +136,12 @@ const installing = (name: string | null) => `${name || '别人'}正在装`
 const usable = (supported: boolean) => supported && !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
 const beforeWaiting = ['DRAFT', 'DETECTED', 'PROVISIONING', 'INSTALL_READY', 'INSTALLING']
 
-function InstallBox({ client, org, user, access, place, old, wanted, onForget, note, onNote, onStep, onFixed, onBusy, onMove }: {
+function InstallBox({ client, org, user, access, place, old, wanted, onForget, another, onAnother, note, onNote, onStep, onFixed, onBusy, onMove }: {
   client: FarmClient; org: string; user: AuthenticatedUser; access: DeviceAccess; place: InstallPlace; old: Old | null
   /** 从列表点“接着装”带来的那台。 */
   wanted: WantedBox | null; onForget: () => void
+  /** 点过“再装一台”。 */
+  another: boolean; onAnother: () => void
   note: string; onNote: (note: string) => void
   onStep: (step: number) => void; onFixed: (fixed: boolean) => void; onBusy: (busy: boolean) => void
   /** 换到另一口塘接着装；找不到那口塘返回 false。 */
@@ -153,7 +164,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, n
   const [anew, setAnew] = useState(!!note), [resumed, setResumed] = useState<string | null>(null)
   const resume = session || busy || box || anew || recovery.pending || recovery.error ? undefined
     : wanted ? unfinished.find(item => item.gateway_id === wanted.gateway_id)
-      : unfinished.find(item => item.phase === 'WAITING_DEVICE') ?? unfinished[0]
+      : (!another && unfinished.find(item => item.phase === 'WAITING_DEVICE')) || unfinished.find(item => item.phase !== 'WAITING_DEVICE')
   useEffect(() => { if (resume) { setResumed(resume.id); flow.selectSession(resume) } }, [resume?.id])
   const detect = () => flow.detect(wanted)
   function installThis() { setAnew(true); setTyped(null); onForget(); flow.selectSession(null); flow.detect() }
@@ -282,7 +293,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, n
     <Ticks done={1} />
     {portMissing && <SerialPortTroubleshoot onRetry={detect} disabled={busy} />}
     {late && <p role="status">盒子没连上？{box?.model.network_mode === 'WIFI' ? '先看 WiFi 有没有信号。' : box?.model.network_mode === 'LTE' ? '先看 SIM 卡和 4G 天线。' : ''}</p>}
-    {actions(<>{cancel}{late && supported && connect('重新连接')}</>)}
+    {actions(<>{cancel}{!old && supported && <Button disabled={busy} onClick={onAnother}>再装一台</Button>}{late && supported && connect('重新连接')}</>)}
   </>
 
   if (flow.loading) return <Loading compact />

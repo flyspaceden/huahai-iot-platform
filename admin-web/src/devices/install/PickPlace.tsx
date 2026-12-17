@@ -32,7 +32,8 @@ export async function findPlace(client: FarmClient, org: string, unitId: string,
   return null
 }
 
-export function PickPlace({ client, org, onPick }: { client: FarmClient; org: string; onPick: (place: InstallPlace) => void }) {
+/** stationId：先展开这个基地。 */
+export function PickPlace({ client, org, stationId, onPick }: { client: FarmClient; org: string; stationId?: string | null; onPick: (place: InstallPlace) => void }) {
   const [bases, setBases] = useState<Base[] | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
@@ -46,11 +47,11 @@ export function PickPlace({ client, org, onPick }: { client: FarmClient; org: st
   if (failed) return <ErrorState title="基地没有读出来" compact onRetry={() => setAttempt(value => value + 1)} />
   if (!bases) return <Loading compact />
   if (!bases.length) return <EmptyState title="还没有塘或地块" compact action={<a className="ds-btn ds-btn--primary" href={'/?' + new URLSearchParams({ workspace: 'stations', company_id: org })}><span className="ds-btn__label">去建塘或地块</span></a>} />
-  return <div className="add-box-bases">{bases.map(base => <BaseUnits key={base.station_id} client={client} org={org} base={base} only={bases.length === 1} onPick={onPick} />)}</div>
+  return <div className="add-box-bases">{bases.map(base => <BaseUnits key={base.station_id} client={client} org={org} base={base} only={bases.length === 1} near={base.station_id === stationId} onPick={onPick} />)}</div>
 }
 
-function BaseUnits({ client, org, base, only, onPick }: { client: FarmClient; org: string; base: Base; only: boolean; onPick: (place: InstallPlace) => void }) {
-  const [open, setOpen] = useState(only), [detail, setDetail] = useState<BaseDetail | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0)
+function BaseUnits({ client, org, base, only, near, onPick }: { client: FarmClient; org: string; base: Base; only: boolean; near: boolean; onPick: (place: InstallPlace) => void }) {
+  const [open, setOpen] = useState(only || near), [detail, setDetail] = useState<BaseDetail | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!open) return
     let live = true
