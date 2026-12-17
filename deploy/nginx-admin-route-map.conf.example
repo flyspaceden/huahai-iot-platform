@@ -291,4 +291,8 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^PATCH:/api/iot/admin/v1/device-platform/sensor-models/[A-Za-z0-9_.:-]{1,128}/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^GET:/api/iot/admin/v1/device-platform/sensor-model-requests$" 1;
     "~^PATCH:/api/iot/admin/v1/device-platform/sensor-model-requests/[A-Za-z0-9_.:-]{1,128}$" 1;
+    # 平台运维：程序版本、接入排查（迁移 141）
+    "~^GET:/api/iot/admin/v1/device-platform/gateway-versions$" 1;
+    "~^GET:/api/iot/admin/v1/device-platform/gateways$" 1;
+    "~^POST:/api/iot/admin/v1/device-platform/gateways/[A-Za-z0-9_.:-]{1,128}/actions$" 1;
 }

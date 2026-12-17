@@ -15,15 +15,16 @@ import type { AuthenticatedUser } from '../../types'
 import { uiError } from '../../uiError'
 import { useCommand } from '../../useCommand'
 import { canDo, devicesApi, isPlatformStaff, openDevice, openInstall, useDeviceAccess, type BoxDetail, type DetachedBox, type DeviceAccess, type Disposition, type Replacement } from '../devices.api'
-import { InstallShell } from './InstallShell'
+import { InstallIcon as Icon, InstallShell, Ticks } from './InstallShell'
 import { findPlace, PickPlace, placeName, type InstallPlace } from './PickPlace'
 
 const STEPS = ['放在哪', '连接盒子', '安装'] as const
+const DOING = ['写入程序', '连上网络', '平台收到盒子'] as const
 /** 装完一直没上线，多久以后给“重新连接”。 */
 const LATE_MS = 3 * 60_000
 const goBack = () => window.history.length > 1 ? window.history.back() : openDevice(null)
 
-/** 装在哪、哪台盒子从地址栏读：station_id、unit_id、device_id（接着装的那台）、replace（要换掉的旧盒子）、order_id（换新时一起做完的维修单）、old_disposition（旧盒子拆回还是报废）。 */
+/** 装在哪、哪台盒子从地址栏读：station_id、unit_id、device_id（接着装的那台）、replace（要换掉的旧盒子）、order_id（换新时一起做完的维修单）、old_disposition（旧盒子拆回还是报废）。template 原样带去加探头。 */
 export function AddBox({ user }: { user: AuthenticatedUser }) {
   const [attempt, setAttempt] = useState(0)
   return <AddBoxPage key={attempt} user={user} onRetry={() => setAttempt(value => value + 1)} />
@@ -223,15 +224,15 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
   </>
   if (ready) return old ? <Replace client={client} org={org} old={old} boxId={ready} />
     : <>
-      <Ticks done={3} />
+      <Ticks steps={DOING} done={3} />
       {actions(<>
         <Button onClick={() => openDevice(ready)}>先不加探头</Button>
-        {canDo(access, org, 'ADD_PROBE') && <Button variant="primary" onClick={() => openInstall('add-probe', { station_id: place.station.id, unit_id: place.unit.unit_id, device_id: ready })}>加探头</Button>}
+        {canDo(access, org, 'ADD_PROBE') && <Button variant="primary" onClick={() => openInstall('add-probe', { station_id: place.station.id, unit_id: place.unit.unit_id, device_id: ready, template: new URLSearchParams(window.location.search).get('template') ?? undefined })}>加探头</Button>}
       </>)}
     </>
 
   if (running) return <>
-    <Ticks done={waiting ? 1 : 0} />
+    <Ticks steps={DOING} done={waiting ? 1 : 0} />
     {progress && <p role="status">{progress}</p>}
     <p>别拔 USB。断了也没关系，重新接上会从断的地方接着装。</p>
   </>
@@ -289,7 +290,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
 
   if (waiting && action !== 'connect') return <>
     {messages}
-    <Ticks done={1} />
+    <Ticks steps={DOING} done={1} />
     {portMissing && <SerialPortTroubleshoot onRetry={detect} disabled={busy} />}
     {late && <p role="status">盒子没连上？{box?.model.network_mode === 'WIFI' ? '先看 WiFi 有没有信号。' : box?.model.network_mode === 'LTE' ? '先看 SIM 卡和 4G 天线。' : ''}</p>}
     {actions(<>{cancel}{!old && supported && <Button disabled={busy} onClick={onAnother}>再装一台</Button>}{late && supported && connect('重新连接')}</>)}
@@ -321,18 +322,6 @@ const expired = (item: { expires_at: string }) => Date.parse(item.expires_at) <=
 /** 那个人取消了或过期了，后台还在收尾：认盒子时只说“别人在装”，阶段要对着列表看。 */
 const ending = (item: { actor_name: string | null; expires_at: string }, others: OtherInstall[]) =>
   expired(item) || others.some(other => other.phase === 'CANCEL_PENDING' && other.actor_name === item.actor_name && Date.parse(other.expires_at) === Date.parse(item.expires_at))
-
-const Icon = ({ path, size = 40 }: { path: string; size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
-
-/** 进度：done 之前的都做完了，第 done 个正在做。 */
-function Ticks({ done, extra = [], idle = false }: { done: number; extra?: string[]; /** 停下来了，不转圈 */ idle?: boolean }) {
-  return <ol className="add-box-ticks">{['写入程序', '连上网络', '平台收到盒子', ...extra].map((text, index) => {
-    const state = index < done ? 'done' : index === done && !idle ? 'current' : 'todo'
-    return <li key={text} data-state={state} aria-current={state === 'current' ? 'step' : undefined}>
-      {state === 'done' ? <Icon path="m5 12 5 5 9-10" size={20} /> : state === 'current' ? <span className="ds-spinner" aria-hidden="true" /> : <span className="add-box-dot" aria-hidden="true" />}{text}
-    </li>
-  })}</ol>
-}
 
 /** 拆回的盒子装回同一个基地：只登记换地方，不重写程序。换新时由换新单去装。 */
 function PutBack({ client, org, access, place, box, replacing, onDone, onReturned, again }: {
@@ -383,7 +372,7 @@ function Replace({ client, org, old, boxId }: { client: FarmClient; org: string;
   const busy = command.busy || !result && !command.error
   const done = result?.state === 'DONE'
   return <>
-    <Ticks done={done ? 4 : 3} extra={['探头和设置已搬到新盒子']} idle={!busy} />
+    <Ticks steps={[...DOING, '探头和设置已搬到新盒子']} done={done ? 4 : 3} idle={!busy} />
     {command.error && <p className="add-box-error" role="alert">{command.error}</p>}
     {result?.state === 'OPEN' && result.blocked && <p className="add-box-error" role="alert">{result.blocked.text}</p>}
     {result?.pending_reason && <p role="status">{result.pending_reason}</p>}

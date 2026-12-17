@@ -80,7 +80,7 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
    * 不传时（本地样张）在设备中心里原地打开。
    */
   onOpen?: (page: 'add-box' | 'add-probe') => void }) {
-  const { client, org, bootstrap, error, setError, permissions } = useFarmCompany(local)
+  const { client, org, bootstrap, error, setError, permissions, reload } = useFarmCompany(local)
   const access = useContext(PermissionContext)
   // 加盒子、加探头是两件独立的事，各按自己的权限显示
   const canAddBox = Boolean(user) && adminPageAllowed('add-box', access)
@@ -301,7 +301,7 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
           {canAddBox && <Button variant="primary" onClick={() => openGuide({ kind: 'box' })}>加盒子</Button>}
           {canAddProbe && <Button variant="primary" onClick={() => openGuide({ kind: 'probe' })}>加探头</Button>}
         </> : undefined} />
-      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {error && <ErrorState title="没有读取成功" message={error} onRetry={reload} compact />}
       {!org && !error && <Loading label="正在读取公司…" />}
       {org && board && (
         <>

@@ -17,7 +17,7 @@ interface Directory { organization_id: string; public_join_enabled: boolean; pub
 type Load<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; value: T }
 
 export default function CompanySettingsPage({ local = false, platformAdmin = false }: { local?: boolean; platformAdmin?: boolean }) {
-  const { client, org, bootstrap, error } = useFarmCompany(local)
+  const { client, org, bootstrap, error, reload } = useFarmCompany(local)
   const [allowed, setAllowed] = useState<boolean | null>(null)
   const [directory, setDirectory] = useState<Load<Directory>>({ status: 'loading' })
   const [admins, setAdmins] = useState<Load<SuperAdmin[]>>({ status: 'loading' })
@@ -78,7 +78,7 @@ export default function CompanySettingsPage({ local = false, platformAdmin = fal
   return (
     <section className="board company-settings">
       <PageHeader title="公司设置" />
-      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {error && <ErrorState title="没有读取成功" message={error} onRetry={reload} compact />}
       {!org && !error && <Loading label="正在读取公司…" />}
       {org && allowed === null && <Loading label="正在读取…" />}
       {org && allowed === false && <EmptyState title="公司设置只有公司超级管理员可以修改" compact />}

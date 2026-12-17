@@ -1,4 +1,4 @@
-// 加盒子、加探头共用的外框：标题、步骤条、装在哪，下面是这一步的内容。
+// 加盒子、加探头共用的：外框（标题、步骤条、装在哪）和一步步的进度。
 import type { ReactNode } from 'react'
 import { Button } from '../../design'
 import './install.css'
@@ -26,4 +26,16 @@ export function InstallShell({ title, place, steps, current, children, onBack }:
       {children}
     </div>
   </section>
+}
+
+export const InstallIcon = ({ path, size = 40 }: { path: string; size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
+
+/** 进度：done 之前的都做完了，第 done 个正在做。 */
+export function Ticks({ steps, done, idle = false }: { steps: readonly string[]; done: number; /** 停下来了，不转圈 */ idle?: boolean }) {
+  return <ol className="add-box-ticks">{steps.map((text, index) => {
+    const state = index < done ? 'done' : index === done && !idle ? 'current' : 'todo'
+    return <li key={text} data-state={state} aria-current={state === 'current' ? 'step' : undefined}>
+      {state === 'done' ? <InstallIcon path="m5 12 5 5 9-10" size={20} /> : state === 'current' ? <span className="ds-spinner" aria-hidden="true" /> : <span className="add-box-dot" aria-hidden="true" />}{text}
+    </li>
+  })}</ol>
 }
