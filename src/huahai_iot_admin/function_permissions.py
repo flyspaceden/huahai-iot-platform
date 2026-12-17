@@ -376,6 +376,14 @@ PERMISSION_CATALOG = [
         "platform_only": False,
     },
     {
+        "code": "sensor:move",
+        "label": "传感器 · 换盒",
+        "group": "sensor",
+        "risk_level": "SENSITIVE",
+        "maker_checker_required": False,
+        "platform_only": False,
+    },
+    {
         "code": "sensor:read",
         "label": "传感器 · 查看",
         "group": "sensor",
@@ -704,7 +712,9 @@ ROLE_DEFAULTS = {
     ],
 }
 PERMISSION_CODES = frozenset(item["code"] for item in PERMISSION_CATALOG)
-CREATE_COMPATIBILITY = {"gateway:create": "gateway:update", "sensor:create": "sensor:update"}
+CREATE_COMPATIBILITY = {
+    "gateway:create": "gateway:update", "sensor:create": "sensor:update", "sensor:move": "gateway:update",
+}
 SURFACE_MODES = frozenset({"BACKEND_AND_SCREEN", "SCREEN_ONLY"})
 NON_DELEGABLE = frozenset(p["code"] for p in PERMISSION_CATALOG if not p.get("delegable", True))
 PLATFORM_ONLY = frozenset(p["code"] for p in PERMISSION_CATALOG if p.get("platform_only"))

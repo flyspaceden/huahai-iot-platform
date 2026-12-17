@@ -3085,7 +3085,7 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     install_kb_recognition(router, service, result)
     from .collection_api import install as install_collection
 
-    install_collection(router, run, service)
+    install_collection(router, run, service, result)
     from .quality_report_api import install as install_quality_reports
 
     install_quality_reports(router, run, service)
