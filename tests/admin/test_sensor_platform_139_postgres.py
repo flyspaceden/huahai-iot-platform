@@ -258,6 +258,23 @@ def reason(response, status):
     return response.json()["error"]["reason_code"]
 
 
+def test_model_without_manufacturer_is_not_listed(scene):
+    s = scene
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        changed = c.execute(
+            "UPDATE iot.sensor_template_versions SET manufacturer='待人工确认' "
+            "WHERE organization_id=%s AND template_id=%s",
+            (s.source, s.template.template_id),
+        ).rowcount
+        assert changed == 1
+        c.execute("SET LOCAL session_replication_role=origin")
+    response = publish(s)
+    assert reason(response, 422) == "MANUFACTURER_REQUIRED"
+    assert response.json()["error"]["message"] == "请填厂家，没有标注就写未标注厂家"
+    assert data(s.platform.get("/device-platform/sensor-models"))["items"] == []
+
+
 def test_device_officer_adds_probe_by_first_setup_task(scene):
     s = scene
     assert options(s) == []

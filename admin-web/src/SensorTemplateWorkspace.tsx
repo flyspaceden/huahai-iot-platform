@@ -35,8 +35,13 @@ export function reviewFields(value: unknown): ReviewField[] {
 }
 const id = () => crypto.randomUUID()
 const hashText = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))).map(n => n.toString(16).padStart(2, '0')).join('')
+/** 没识别出厂家时后端存的字；页面上当成没填。 */
+const UNKNOWN_MAKER = '待人工确认'
+export const knownMaker = (value?: string | null) => value?.trim() === UNKNOWN_MAKER ? '' : value?.trim() ?? ''
+export const MAKER_REQUIRED = '请填厂家，没有标注就写未标注厂家'
 const describeError = (error: unknown) => {
   const code = error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
+  if (code === 'DRAFT_MANUFACTURER_REQUIRED') return MAKER_REQUIRED
   if (/DRAFT_SAMPLE_REQUIRED|DRAFT_SAMPLE_BLOCK_MISSING/.test(code)) return '每个读取块都需要样例。请只读试采、采用样例并保存草稿后再发布。'
   if (/SAMPLE_FRAME|TEMPLATE_INVALID/.test(code)) return '样例或候选规则未通过校验。请核对原始报文 CRC、读取块、字节顺序与倍率，再试采并保存。'
   return /CONFLICT|VERSION/.test(code) ? '版本已变化，请刷新核对。未覆盖已发布模板。' : uiError(error, '操作未完成，请核对来源、指标定义及样例报文。')
@@ -70,7 +75,7 @@ function InlineReview({ children, title, onClose }: { children: ReactNode; title
 export function TemplateEditor({ organizationId, metrics, gateways, published, draft, onClose, onDone, onPublished, inline = false, backLabel = '返回说明书与型号选择', publishLabel = '确认读数并继续接入', connection, probeWith, onSavedDraft }: { organizationId: string; metrics: ProtocolMetric[]; gateways: Gateway[]; published?: Published; draft?: Draft; onClose: () => void; onDone: () => void; onPublished: (templateKey: string) => void; inline?: boolean; /** 只用于 inline */ backLabel?: string; publishLabel?: string; connection?: Connection; /** 放在试读上面：选用哪台盒子 */ probeWith?: ReactNode; onSavedDraft?: (draft: Draft) => void }) {
   const base = usableTemplate(draft?.candidate) ?? published?.template
   const templateId = useRef(base?.template_id ?? draft?.template_id ?? id())
-  const [manufacturer, setManufacturer] = useState(draft?.manufacturer ?? published?.manufacturer ?? '')
+  const [manufacturer, setManufacturer] = useState(knownMaker(draft?.manufacturer ?? published?.manufacturer))
   const [modelName, setModelName] = useState(draft?.model_name ?? published?.model_name ?? '')
   const [source, setSource] = useState(draft?.source_ref ?? base?.source_ref ?? '')
   // 手填的出处放在折叠区外面，公开前看得到；上传说明书的是自动编号，留在协议字段里
@@ -154,7 +159,7 @@ export function TemplateEditor({ organizationId, metrics, gateways, published, d
       // operator reviews as well as uploaded source evidence when adding the
       // next review note; removing a prior note rejects the whole edit.
       const retained = saved?.evidence ?? draft?.evidence ?? []
-      const payload = { organization_id: organizationId, template_id: templateId.current, manufacturer, model_name: modelName, source_ref: source,
+      const payload = { organization_id: organizationId, template_id: templateId.current, manufacturer: knownMaker(manufacturer) || UNKNOWN_MAKER, model_name: modelName, source_ref: source,
         candidate: { template_id: templateId.current, version, source_ref: source, blocks, outputs, ...(pendingRanges.length ? { range_options: ranges } : {}) },
         evidence: [...retained, ...probeEvidence, { evidence_id: evidenceId.current, kind: 'MANUAL', source_ref: source, sha256: await hashText(evidence), locator: '操作人核对记录', excerpt: evidence }],
         unresolved_issues: [...new Set([...activeIssues, ...pendingRanges.map(range => range.issue)])],
@@ -169,7 +174,7 @@ export function TemplateEditor({ organizationId, metrics, gateways, published, d
     } catch (reason) { setError(describeError(reason)) } finally { locked.current = false; setBusy(false) }
   }
   const publish = async () => {
-    if (locked.current || pendingRanges.length || activeIssues.length || (!inline && (dirty || !confirmed))) return
+    if (locked.current || pendingRanges.length || activeIssues.length || !knownMaker(manufacturer) || (!inline && (dirty || !confirmed))) return
     const scope = currentScope.current
     const current = inline && dirty ? await saveDraft() : saved
     if (!current || !editorAlive.current || currentScope.current !== scope) return
@@ -215,10 +220,10 @@ export function TemplateEditor({ organizationId, metrics, gateways, published, d
     return `指标 ${output.metric_code}`
   }
   const samplesReady = !!saved && blocks.every(block => saved.sample_frames.some(frame => frame.block_id === block.block_id && saved.sample_preview?.some(preview => preview.sample_id === frame.sample_id && preview.status === 'DECODED')))
-  const canFinishInline = !pendingRanges.length && !activeIssues.length && blocks.every(block => samples[block.block_id]?.trim())
-    && (dirty ? !!manufacturer.trim() && !!modelName.trim() && !!source.trim() && !!evidence.trim() : samplesReady)
+  const canFinishInline = !!knownMaker(manufacturer) && !pendingRanges.length && !activeIssues.length && blocks.every(block => samples[block.block_id]?.trim())
+    && (dirty ? !!modelName.trim() && !!source.trim() && !!evidence.trim() : samplesReady)
   const hardIssues = activeIssues.filter(issue => issue && !reviewReminders.has(issue) && !ranges.some(range => range.issue === issue))
-  const publishBlocker = busy ? '正在处理，请等待结果。' : inline && canFinishInline ? '' : pendingRanges.length ? '先确认实物量程；不知道时请保存草稿并向厂家核实，不会猜测倍率。' : activeIssues.length ? '仍有待解决问题；请完成上面的人工核对，实际协议错误需在协议字段中修正。' : dirty && (!manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()) ? '补齐厂家、型号、来源和操作人核对依据，再保存草稿。' : dirty ? '先保存修改，再核对样例解码结果。' : !saved ? '先保存草稿。' : !samplesReady ? '尚无通过校验的完整样例。请为每个读取块只读试采、采用样例并保存草稿。' : !confirmed ? '确认已核对协议、倍率和样例后才可发布。' : ''
+  const publishBlocker = busy ? '正在处理，请等待结果。' : inline && canFinishInline ? '' : pendingRanges.length ? '先确认实物量程；不知道时请保存草稿并向厂家核实，不会猜测倍率。' : activeIssues.length ? '仍有待解决问题；请完成上面的人工核对，实际协议错误需在协议字段中修正。' : !knownMaker(manufacturer) ? MAKER_REQUIRED : dirty && (!modelName.trim() || !source.trim() || !evidence.trim()) ? '补齐型号、来源和操作人核对依据，再保存草稿。' : dirty ? '先保存修改，再核对样例解码结果。' : !saved ? '先保存草稿。' : !samplesReady ? '尚无通过校验的完整样例。请为每个读取块只读试采、采用样例并保存草稿。' : !confirmed ? '确认已核对协议、倍率和样例后才可发布。' : ''
   return <Wrapper title={inline ? backLabel : '核对传感器读取模板'} onClose={() => { if (!busy && (!inline || !dirty || window.confirm('有未保存的核对修改。返回会放弃这些修改，已保存的草稿和原文仍保留。确定返回？'))) onClose() }}>
     {inline ? <section className="onboarding-result" aria-label="当前识别结果"><h2>{modelName || '型号待确认'}</h2><p>{outputs.length ? `${outputs.length} 个测量指标` : '没有整理出测量指标，请对照说明书补齐。'}</p>{outputs.length > 0 && <ul>{outputs.map(output => <li key={output.channel_key}>{outputLabel(output)}{output.unit && `（${output.unit}）`}</li>)}</ul>}{hardIssues.length > 0 && <div role="alert"><strong>需修正 {hardIssues.length} 项协议问题</strong><ul>{hardIssues.map((issue, index) => <li key={index}>{issue}</li>)}</ul><Button onClick={showProtocol}>查看需修正字段</Button></div>}</section> : <p className="boundary-note">报文地址从 0 开始，不是说明书的 40001 编号。新版本不会重新解释旧采样。</p>}
     {ranges.length > 0 && <section className="onboarding-review-checks" aria-label="实物量程核对"><h2>按铭牌选这只探头的量程</h2>{ranges.map(range => {
@@ -267,6 +272,6 @@ export function TemplateEditor({ organizationId, metrics, gateways, published, d
     </div>
     {saved && !dirty && <><p role="status">草稿已保存，尚未发布。版本 {saved.revision}。</p>{saved.sample_preview && <section className="boundary-note"><strong>样例报文解码预览（不是实时采样）</strong>{saved.sample_preview.map((sample, index) => <p key={sample.sample_id ?? index}>{sample.status === 'DECODED' ? Object.entries(sample.values ?? {}).map(([channel, value]) => { const output = outputs.find(item => item.channel_key === channel); return `${probeReferenceName(output?.metric_code, 'DEVICE') ?? metrics.find(metric => Number(metric.code) === output?.metric_code)?.name ?? channel}：${value} ${output?.unit ?? ''}` }).join('；') : sample.status === 'INVALID' ? '原始回复和填的寄存器对不上，请核对' : '资料补齐后显示读数'}</p>)}</section>}</>}{error && <p role="alert" className="form-error">{error}</p>}
     {!inline && <label className="confirm-line"><input type="checkbox" disabled={busy || dirty || !saved || !samplesReady || pendingRanges.length > 0 || !!activeIssues.length} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />我已核对原文、地址、单位、倍率和样例；知道发布不代表完成现场标定。</label>}
-    <div className="mutation-footer">{publishBlocker && <p className="help" role="status">下一步：{publishBlocker}</p>}<Button disabled={busy || !dirty || !manufacturer.trim() || !modelName.trim() || !source.trim() || !evidence.trim()} onClick={() => { void saveDraft() }}>{busy ? '正在处理…' : '保存草稿'}</Button><Button variant="primary" disabled={busy || (inline ? !canFinishInline : dirty || !saved || !samplesReady || !confirmed || pendingRanges.length > 0 || !!activeIssues.length)} onClick={() => { void publish() }}>{inline ? publishLabel : '确认并发布模板'}</Button></div>
+    <div className="mutation-footer">{publishBlocker && <p className="help" role="status">下一步：{publishBlocker}</p>}<Button disabled={busy || !dirty || !modelName.trim() || !source.trim() || !evidence.trim()} onClick={() => { void saveDraft() }}>{busy ? '正在处理…' : '保存草稿'}</Button><Button variant="primary" disabled={busy || (inline ? !canFinishInline : dirty || !saved || !knownMaker(manufacturer) || !samplesReady || !confirmed || pendingRanges.length > 0 || !!activeIssues.length)} onClick={() => { void publish() }}>{inline ? publishLabel : '确认并发布模板'}</Button></div>
   </Wrapper>
 }

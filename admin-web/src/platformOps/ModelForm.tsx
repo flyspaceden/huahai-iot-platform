@@ -4,7 +4,7 @@ import { Button, Checkbox, Select, TextField } from '../design'
 import { useUnsavedGuard } from '../companySelection'
 import { DialogForm, validAddress } from '../devices/dialogs/shared'
 import { devicesApi, type AddressProfile, type ModelRequest, type PlatformModel, type PlatformModelChanges, type UseKind } from '../devices/devices.api'
-import { isAutoSource, SOURCE_WARNING } from '../SensorTemplateWorkspace'
+import { isAutoSource, MAKER_REQUIRED, SOURCE_WARNING } from '../SensorTemplateWorkspace'
 import { useCommand } from '../useCommand'
 import { ADDRESS_PROFILES, modelKey, modelText, USE_KINDS } from './ops.api'
 
@@ -47,8 +47,8 @@ async function rereadModel(model: PlatformModel, changes: PlatformModelChanges, 
   return undefined
 }
 /** 加到平台名单；接着收起同一型号的旧版，从登记过来的再把登记处理掉。inline：放在新增型号的最后一步里，不开抽屉。 */
-export function AddToList({ source, name, models, initial = {}, request, inline = false, onEditSource, onClose, onDone }: {
-  source: ListedSource; name: string; /** 平台名单 */ models: PlatformModel[]; /** 出处要改 */ onEditSource?: () => void; initial?: ModelDefaults; request?: ModelRequest; inline?: boolean
+export function AddToList({ source, name, models, initial = {}, request, inline = false, maker, onEditSource, onClose, onDone }: {
+  source: ListedSource; /** 空的：发布时没填厂家，已发布的改不了，要去建新版本 */ maker?: string; name: string; /** 平台名单 */ models: PlatformModel[]; /** 出处要改 */ onEditSource?: () => void; initial?: ModelDefaults; request?: ModelRequest; inline?: boolean
   /** added：已经加到名单了，后面的没做完；failed：被拒绝过，名单可能已经变了。 */
   onClose: (added: boolean, failed: boolean) => void; onDone: () => void
 }) {
@@ -75,6 +75,7 @@ export function AddToList({ source, name, models, initial = {}, request, inline 
     onDone()
   }
   const locked = busy || uncertain, after = added && <p role="status">型号已经加到名单，后面的还没做完。</p>
+  if (maker === '' && onEditSource) return <DialogForm title="加到平台名单" description={name} submitLabel="建新版本" onSubmit={onEditSource} onClose={() => onClose(false, false)}><p>{MAKER_REQUIRED}</p></DialogForm>
   if (!inline) return <DialogForm title="加到平台名单" description={name} submitLabel="加上" busy={busy} uncertain={uncertain} error={error} onSubmit={() => { void submit() }} onClose={() => onClose(added, !!error)}>{added ? after : <><SourceRef value={source.source_ref} onEdit={onEditSource} />{fields}</>}</DialogForm>
   return <form className="ops-form" noValidate onSubmit={event => { event.preventDefault(); if (!busy) void submit() }}>
     {added ? after : <fieldset className="device-dialog-fields" disabled={locked}><SourceRef value={source.source_ref} />{fields}</fieldset>}

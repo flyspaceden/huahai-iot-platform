@@ -108,6 +108,18 @@ it('资料出处要改：已发布的改不了，建新版本改', async () => {
   expect(screen.getByRole('heading', { name: '建新版本' })).toBeInTheDocument()
 })
 
+it('厂家还是“待人工确认”的旧型号：不能直接加到名单，去建新版本填厂家', async () => {
+  const normal = api.read.getMockImplementation()!
+  api.read.mockImplementation(async (path: string) => path.startsWith('/sensor-model-templates?') ? { published: [{ ...own, manufacturer: '待人工确认' }], drafts: [] } : normal(path))
+  render(<ProbeModels />)
+  fireEvent.click(await screen.findByRole('button', { name: /加到平台名单：EC-9/ }))
+  expect(screen.getByText('请填厂家，没有标注就写未标注厂家')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '加上' })).toBeNull()
+  press('建新版本')
+  expect(await screen.findByRole('heading', { name: '建新版本' })).toBeInTheDocument()
+  expect(screen.getByLabelText('厂家')).toHaveValue('')
+})
+
 it('加上新版本后，旧版不再给公司选', async () => {
   models = [platformModel({ template_id: 'ec-own' })]
   const published = { ...own, template: { ...own.template, version: 2 } }, normal = api.read.getMockImplementation()!

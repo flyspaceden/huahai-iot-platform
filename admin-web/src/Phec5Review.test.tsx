@@ -35,6 +35,31 @@ it.each([['INCOMPLETE', '资料补齐后显示读数'], ['INVALID', '原始回�
   expect(screen.queryByText(/TEMPLATE_OR_SAMPLE/)).toBeNull()
 })
 
+it('没识别出厂家：那一格留空，能先存草稿，填了厂家才能发布', async () => {
+  const source = phec5Draft()
+  const ready = {
+    ...source, manufacturer: '待人工确认', unresolved_issues: [],
+    candidate: { template_id: source.template_id, version: 1, source_ref: source.source_ref, blocks: source.candidate!.blocks, outputs: source.candidate!.outputs.map(output => ({ ...output, scale: output.metric_code === 41204 ? 1 : output.scale })) },
+    sample_frames: [{ sample_id: 'sample-read-1', block_id: 'read-1', raw_hex: '14030a0287074600f703a30400914e' }],
+    sample_preview: [{ sample_id: 'sample-read-1', status: 'DECODED', values: { water_41202_3_0: 6.47 } }],
+  } as Draft
+  render(<TemplateEditor inline organizationId="test-org" draft={ready} gateways={[]} metrics={phec5Metrics} onClose={() => {}} onDone={() => {}} onPublished={() => {}} />)
+  const maker = screen.getByLabelText('厂家'), publish = screen.getByRole('button', { name: '确认读数并继续接入' })
+  expect(maker).toHaveValue('')
+  expect(publish).toBeDisabled()
+  expect(screen.getByText(/请填厂家，没有标注就写未标注厂家/)).toBeVisible()
+  fireEvent.change(maker, { target: { value: '待人工确认' } })
+  expect(publish).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('原文摘录与核对依据'), { target: { value: '铭牌' } })
+  fireEvent.change(maker, { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
+  await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1))
+  expect(mutate.mock.calls[0][2].manufacturer).toBe('待人工确认')
+  fireEvent.change(maker, { target: { value: '未标注厂家' } })
+  expect(publish).toBeEnabled()
+  expect(screen.queryByText(/请填厂家/)).toBeNull()
+})
+
 it('继续接入先保存已采用读数，保存失败用原操作重试，成功后才发布', async () => {
   const source = phec5Draft()
   const candidate = {

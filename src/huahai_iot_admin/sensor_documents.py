@@ -46,6 +46,7 @@ from huahai_iot.sensor_configuration import MAX_BIGINT, encoded
 
 from .metadata_repository import MetadataRepositoryError
 from .sensor_catalog import (
+    UNKNOWN_MANUFACTURER,
     TemplateCatalogError,
     TemplateDraftInput,
     TemplateEvidence,
@@ -841,7 +842,7 @@ def build_reviewable_draft(
         return TemplateDraftInput.from_extraction(
             organization_id=document.organization_id,
             template_id=document.template_id,
-            manufacturer="待人工确认",
+            manufacturer=UNKNOWN_MANUFACTURER,
             model_name=document.template_id,
             hardware_revision=document.hardware_revision,
             protocol="MODBUS_RTU",
@@ -896,7 +897,7 @@ def build_reviewable_batch_draft(
         return TemplateDraftInput.from_extraction(
             organization_id=batch.organization_id,
             template_id=batch.template_id,
-            manufacturer="待人工确认",
+            manufacturer=UNKNOWN_MANUFACTURER,
             model_name=batch.template_id,
             hardware_revision=batch.hardware_revision,
             protocol="MODBUS_RTU",
