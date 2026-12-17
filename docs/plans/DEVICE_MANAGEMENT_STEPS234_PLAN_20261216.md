@@ -117,7 +117,7 @@ type Reading = { channel_id: string; metric_code: number; label: string; referen
 6. 取下不能撤销；同一只探头装回来算新探头，曲线另起。取下后关掉它引起的进行中水质预警。
 7. 换盒时目标盒子每一路的通信参数都对不上 → 不让换，说明原因。
 8. 重新开始装只能在原来那口塘；取消后要等后台收尾。
-9. 离线且上线过的盒子不能在平台上重新发凭据：按钮灰掉，写“盒子离线，要到现场插电脑处理”。现场重写凭据另立一项。
+9. 不做“重新发凭据”（2026-12-17 改：对真实盒子必失败，对测试来源的盒子会当场断线），换成“延长一年”，见 Task 28、29。密码已经对不上的盒子仍要到现场处理，另立一项。
 10. 探头型号的草稿和说明书要归一家公司：默认上次选的公司，处理登记时用提出登记的那家。
 11. 自动登记气象来源只认型号名单里“用在哪”是气象的探头；以前装的探头不动；人手动去掉的不再加回。
 12. 改名另开专用接口；机身编号那条路不动。
@@ -134,7 +134,8 @@ type Reading = { channel_id: string; metric_code: number; label: string; referen
 | 4 | Task 12（用 4、11）、17–23（用 16，数据先按“接口约定”造假数据） |
 | 5 | Task 13（用 5、12）、24（用 17–23） |
 | 6 | Task 25（用 13、24） |
-| 7 | Task 26 → 27 |
+| 7 | Task 28（用 9，随时可做）→ 29（用 4、22、28） |
+| 8 | Task 26 → 27 |
 
 ---
 
@@ -419,6 +420,28 @@ type Reading = { channel_id: string; metric_code: number; label: string; referen
 
 **Files:** Modify `docs/DEPLOYMENT.md`（第 25 章；第 24 章改“已上线”）、`docs/README.md`、设计稿状态和第 13 节所列旧文档；Create `docs/plans/DEVICE_MANAGEMENT_STEPS234_ACCEPTANCE_20261216.md`
 
-- [ ] **Step 1: 第 25 章写清**：上线前的生产只读检查（跨过基地的盒子；拆回但探头还开着的；设置里有但没装的；换盒后一直没同步的；单独调过“探头换盒”的人；近期关的报废单）；134–145 的顺序和每个的前后核对；nginx 两层的新增行；后端、网页；上线后平台人员在“探头型号”补名单，**没补之前新公司加不了探头**；逐项回退和哪些不能退（有 REMOVE 行、有基地级盒子）；退代码期间不要更正或撤销登记。
+- [ ] **Step 1: 第 25 章写清**：上线前的生产只读检查（跨过基地的盒子；拆回但探头还开着的；设置里有但没装的；换盒后一直没同步的；单独调过“探头换盒”的人；近期关的报废单）；134–146 的顺序和每个的前后核对；到期服务 `huahai-mqtt-expiry`、换密码服务 `huahai-mqtt-provision` 要一起换成新版；nginx 两层的新增行；后端、网页；上线后平台人员在“探头型号”补名单，**没补之前新公司加不了探头**；逐项回退和哪些不能退（有 REMOVE 行、有基地级盒子）；退代码期间不要更正或撤销登记。
 - [ ] **Step 2: 本机按设计稿第 16 节 13 条走一遍**，五种账号各登录一次，手机宽度看一遍，记录写进验收文件。真盒子的部分列成清单：ED1、ED2 各装一台、各加一只探头、中间拔一次 USB；各发一次没有探头的设置；换一次新盒子；当场读、改地址；ED2 第 2 路。**没有真盒子的结果就写“没验”。**
 - [ ] **Step 3: 提交** `docs(device): 第 2–4 步上线步骤和验收记录`
+
+### Task 28: 接入凭据一年有效、自动续（迁移 146）
+
+依据：设计稿 8.9；查证和实测见工作目录 `cred-expiry-report.md`，已在线上用过的一次性脚本见 `cred-extend/extend.sql`（核对条件、锁的顺序、三处同改都照它）。
+
+**Files:** Create `sql/baseline/next/146_mqtt_credential_renewal.sql` + down、`tests/admin/test_mqtt_credential_renewal_146_postgres.py`；Modify `sql/baseline/next/141_device_platform_ops.sql`（未上线，直接改：去掉 REISSUE、加 EXTEND）+ down、`src/huahai_iot/mqtt_identity.py`、`src/huahai_iot/mqtt_provision_worker.py`（密码文件核对）、`src/huahai_iot_admin/device_platform_api.py`、启动核对；`tests/admin/test_device_platform_141_postgres.py`
+
+**Interfaces:**
+- Produces: 数据库函数 `iot.mqtt_extend_identity`（到期服务和平台接口共用；参数自定）；`POST` 平台动作 `EXTEND`（权限 `gateway.update`，平台人员），接入排查每台多给 `credential_expires_at`、`credential_state`（`OK` / `EXPIRING` 剩不到 30 天 / `EXPIRED` 自然到期 / `REVOKED` / `NONE` 还没有凭据），`actions` 里在 `EXPIRING`、`EXPIRED` 时给 `EXTEND`；去掉 `REISSUE` 和 `reissue_blocked`。农事侧读到期时间的函数 `farm.gateway_credential_expiry()`（每台盒子：到期时间、状态），给 Task 29 的盒子页用。
+
+- [ ] **Step 1: 写失败的测试：** 新审批的三条路（首次安装、单人直接批、双人批）都给一年；自动续的条件逐条（剩 31 天不动、剩 29 天且 24 小时内联系过就续一年、离线不续、隔离/停用/撤销/有未完成申请/测试来源不续）；三处时间同时变、有审计和续期记录；不走这个函数直接改这三列仍被触发器拒绝；到期后 EXTEND 恢复并重新启用 MQTT 账号，撤销过的拒绝；审批人账号停用后盒子照收数据，但未处理的申请仍不能由停用的账号生效；续期后密码文件核对不再报不一致；两个人同时点、到期服务同时在跑不出错；REISSUE 被拒。
+- [ ] **Step 2: 实现。** 到期服务每轮先续、再处理到期；已恢复但 MQTT 账号还停着的，由到期服务补启用，顺序是先提交数据库再启用。
+- [ ] **Step 3: 146 执行、重复、回退、再执行；`farm._history_contract_ok()` 登记的对象不动。到期服务接真 MQTT 服务器走一遍续期和恢复。**
+- [ ] **Step 4: 提交** `feat(mqtt): 接入凭据一年有效，在线盒子自动续`
+
+### Task 29: 网页：凭据到期提醒和延长
+
+**Files:** Modify `admin-web/src/platformOps/AccessCheck.tsx`、`admin-web/src/devices/devices.api.ts`、盒子页提醒和技术详情、`src/huahai_iot_farm/device_board.py`（盒子页给到期时间和提醒）及测试
+
+- [ ] **Step 1: 写失败的测试：** 剩不到 30 天时盒子页顶上提醒“接入凭据 X 月 X 日到期”，已到期写“接入凭据已到期，平台不收数据”；只看塘的人看不到；技术详情写到期日；接入排查有“延长一年”，点后显示新到期日；没有“重新发接入凭据”。
+- [ ] **Step 2: 实现；删掉 REISSUE 的按钮、文字和类型。**
+- [ ] **Step 3: 相关测试和 `npx tsc -b` → PASS；提交** `feat(admin-web): 接入凭据到期提醒和延长`
