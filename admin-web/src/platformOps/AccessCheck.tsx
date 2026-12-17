@@ -38,6 +38,12 @@ const expiryText = (row: PlatformGateway) => `接入凭据 ${fullDay(row.credent
 
 type Opened = { gatewayId: string; show: 'REQUESTS' } | { gatewayId: string; show: Action; requestId?: string }
 
+/** 撤销接入没做成、凭据也没再换过：盒子还能接入。申请记录新的在前，后端最多给 10 条。 */
+const revokeFailed = (row: PlatformGateway) => {
+  const last = row.requests.find(item => item.kind === 'CREDENTIAL' && (item.status === 'APPLIED' || item.action === 'REVOKE' && item.status === 'FAILED'))
+  return last?.status === 'FAILED' && row.credential_state !== 'REVOKED'
+}
+
 export function AccessCheck() {
   const [text, setText] = useState(() => param('q')), [asked, setAsked] = useState(text)
   const [items, setItems] = useState<PlatformGateway[] | null>(null), [next, setNext] = useState<string | null>(null)
@@ -156,6 +162,7 @@ function ActionDialog({ row, action, requestId, reread, onClose, onDone }: {
   const request = row.requests.find(item => item.request_id === requestId)
   // 批准才让撤销、解除生效，所以和直接做一样要确认
   const { warning, danger } = action === 'APPROVE' && (request?.action === 'REVOKE' || request?.action === 'RELEASE') ? ACTIONS[request.action] : ACTIONS[action]
+  const releasing = action === 'RELEASE' || action === 'APPROVE' && request?.action === 'RELEASE'
   const allowed = row.actions.includes(action) && (!requestId || !!(action === 'APPROVE' ? request?.can_approve : request?.can_cancel))
   const submit = async () => {
     if (warning && !confirming) return setConfirming(true)
@@ -173,7 +180,7 @@ function ActionDialog({ row, action, requestId, reread, onClose, onDone }: {
   // 结果不明时要能原样再发，不看 allowed
   const blocked = !uncertain && (!allowed || !reason.trim())
   if (confirming) return <DialogForm {...frame} submitLabel={`确认${label}`} danger={danger} disabled={blocked || !understood}>
-    <p>{warning}</p><Checkbox label="我知道了" checked={understood} onChange={event => setUnderstood(event.target.checked)} />
+    <p>{warning}</p>{releasing && revokeFailed(row) && <p><strong>这台盒子上次撤销接入没做成，解除后又能接入平台。确实要停用就先取消，再点“撤销接入”。</strong></p>}<Checkbox label="我知道了" checked={understood} onChange={event => setUnderstood(event.target.checked)} />
   </DialogForm>
   return <DialogForm {...frame} submitLabel={warning ? '下一步' : submitLabel} disabled={blocked}>
     {action === 'RETIRE_LEGACY' && <ul className="ops-legacy">{row.legacy_sensors.map(item => <li key={item.sensor_id}><strong>{item.metric_name ?? `指标 ${item.metric_code}`}</strong><span className="devices-muted">{[item.sensor_code, item.modbus_address !== null && `地址 ${item.modbus_address}`].filter(Boolean).join('，')}</span></li>)}</ul>}
