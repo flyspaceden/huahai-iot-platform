@@ -77,6 +77,14 @@ class SensorRemoval(CollectionCommand):
     reason_code: Literal["BROKEN", "UNUSED"]
 
 
+class SensorRelocation(CollectionCommand):
+    """换到另一台盒子，一步做完：时间用服务器当前时间；不给哪一路、哪个地址就保持原地址，挑一路空着的。"""
+
+    target_gateway_id: UUID
+    target_bus_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+    target_modbus_address: int | None = Field(default=None, strict=True, ge=1, le=247)
+
+
 class ChangeCorrection(Timed):
     target_technical_asset_id: str | None = Field(
         default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"

@@ -66,6 +66,15 @@ REASONS = {
     ),
 }
 
+# 登记换盒之前试算不过：还没有换，文字不能说“再发”
+CANNOT_MOVE = {
+    "SAMPLING_INTERVAL_BELOW_PROFILE": "那台盒子的探头读得太勤，请先把间隔调长再换。",
+    "BUS_CAPACITY_EXCEEDED": "那台盒子的探头读得太勤，请先把间隔调长再换。",
+    "MESSAGE_CAPACITY_EXCEEDED": "那台盒子上传的读数太多，请先把间隔调长再换。",
+    "DEVICE_PROFILE_NOT_VERIFIED": "那台盒子还没上过线，上线后再换。",
+    **{code: text for code, text in REASONS.items() if text in {TOO_MANY, MODEL, NO_RIGHT, PORTS}},
+}
+
 
 @dataclass(frozen=True)
 class BaseSettings:
@@ -89,6 +98,21 @@ class BoxChanges:
     def resend(self, actor, org, gateway_id):
         """“再发一次”：差额里的全部；没有差额而盒子没有接受最新设置时，原样另存一版再发。"""
         return self._sync(actor, org, gateway_id, None, None)
+
+    def check(self, actor, org, gateway_id, devices: list[dict]):
+        """登记换盒之前试算：这台盒子再加上这些探头装不装得下。不写东西，不行就抛 FarmError。"""
+        if not actor.get("admin_user_id"):
+            fail("SCOPE_FORBIDDEN", "请登录电脑后台再换探头。", 403)
+        try:
+            self.configurations.preview(org, gateway_id, devices)
+        except (MetadataRepositoryError, ConfigurationError) as error:
+            code = error.reason_code
+            if code not in CANNOT_MOVE:
+                logger.warning("换盒试算没通过 %s：%s", gateway_id, code, exc_info=True)
+            text = CANNOT_MOVE.get(code, "现在换不了，请稍后再试；一直不行请联系平台。")
+            fail(code, text, 403 if text == NO_RIGHT else 409)
+        except ValidationError:
+            fail("CONFIG_BUS_LIST_INVALID", PORTS, 409)
 
     def _sync(self, actor, org, gateway_id, change_ids, base):
         again = change_ids is None

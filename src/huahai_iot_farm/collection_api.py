@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request
 
-from . import collection_configuration, collection_pending
+from . import collection_configuration, collection_pending, device_operations
 from . import collection_models as m
 from . import collection_service as collection
 from .collection_configuration import ConfigurationImport
@@ -32,6 +32,16 @@ def install(router: APIRouter, run, service=None, result=None):
         if not callable(factory):
             fail("COLLECTION_CONFIGURATION_UNAVAILABLE", "当前后台尚未接入设备配置导入", 503)
         return factory(request)
+
+    def operator(request, organization_id):
+        # 存设置在另一个连接上，不能包在农事事务里，所以不走 run；登录账号核对照做
+        if getattr(service, "box_changes", None) is None:
+            fail("COLLECTION_CONFIGURATION_UNAVAILABLE", "当前后台尚未接入设备配置", 503)
+        actor = service.context(request, organization_id, True)
+        expected_actor = request.headers.get("x-farm-expected-actor")
+        if expected_actor is not None and expected_actor != str(actor["user_id"]):
+            fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
+        return actor
 
     @router.get(ORG + "/equipment")
     def equipment(request: Request, organization_id: UUID, kind: Literal["GATEWAY", "SENSOR"] = "GATEWAY"):
@@ -117,16 +127,13 @@ def install(router: APIRouter, run, service=None, result=None):
 
     @router.post(ORG + "/gateways/{gateway_id}/configuration-syncs", status_code=201)
     def configuration_sync(request: Request, organization_id: UUID, gateway_id: UUID, body: Command):
-        changes = getattr(service, "box_changes", None)
-        if changes is None:
-            fail("COLLECTION_CONFIGURATION_UNAVAILABLE", "当前后台尚未接入设备配置", 503)
-        # 存设置在另一个连接上，不能包在农事事务里，所以不走 run；登录账号核对照做
-        actor = service.context(request, organization_id, True)
-        expected_actor = request.headers.get("x-farm-expected-actor")
-        if expected_actor is not None and expected_actor != str(actor["user_id"]):
-            fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
-        saved = changes.resend(actor, organization_id, gateway_id)
-        box = {"gateway_id": str(gateway_id), "saved": saved["saved"], "pending_reason": saved["pending_reason"]}
+        actor = operator(request, organization_id)
+        saved = service.box_changes.resend(actor, organization_id, gateway_id)
+        box = {
+            "gateway_id": str(gateway_id),
+            "saved": saved["saved"],
+            "pending_reason": saved["pending_reason"],
+        }
         return result(request, {"change_id": None, "boxes": [box]}, 201)
 
     @router.post(ORG + "/gateways/{gateway_id}/detachments", status_code=201)
@@ -144,6 +151,25 @@ def install(router: APIRouter, run, service=None, result=None):
     @router.post(ORG + "/sensor-assets/{asset_id}/transfers", status_code=201)
     def transfer(request: Request, organization_id: UUID, asset_id: UUID, body: m.SensorTransfer):
         return run(request, organization_id, lambda tx: collection.transfer(tx, asset_id, body), True, 201)
+
+    @router.post(ORG + "/sensor-assets/{asset_id}/removals", status_code=201)
+    def remove(request: Request, organization_id: UUID, asset_id: UUID, body: m.SensorRemoval):
+        actor = operator(request, organization_id)
+        return result(request, device_operations.remove(service, actor, organization_id, asset_id, body), 201)
+
+    @router.post(ORG + "/sensor-assets/{asset_id}/relocations", status_code=201)
+    def relocate(request: Request, organization_id: UUID, asset_id: UUID, body: m.SensorRelocation):
+        actor = operator(request, organization_id)
+        done = device_operations.relocate(
+            service,
+            actor,
+            organization_id,
+            body.target_gateway_id,
+            [device_operations.Move(asset_id, body.target_bus_id, body.target_modbus_address)],
+            reason=body.reason,
+            command=body,
+        )
+        return result(request, {"change_id": done["change_ids"][str(asset_id)], "boxes": done["boxes"]}, 201)
 
     @router.post(ORG + "/changes/{change_id}/corrections", status_code=201)
     def correct(request: Request, organization_id: UUID, change_id: UUID, body: m.ChangeCorrection):

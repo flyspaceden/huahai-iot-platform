@@ -12,6 +12,7 @@ from . import collection_models as m
 from . import collection_repository as repo
 from . import collection_timeline as timeline
 from . import pond_map_service as identity
+from . import weather_points
 from .repository import FarmError, fail, items, serializable
 
 ACTIONS = {
@@ -42,6 +43,7 @@ def authorize_receipt(tx, response, route_key):
         "pause": "control_pause",
         "retire": "deploy",
         "remove": "transfer",
+        "relocate": "transfer",
     }.get(action, action)
     if action not in ACTIONS:
         fail("SCOPE_FORBIDDEN", "未知采集命令动作", 403)
@@ -1039,16 +1041,16 @@ def _retire(tx, identifier, body, disposition):
     payload = {"gateway_id": str(identifier), "disposition": disposition, "closed_plan": closed_plan}
 
     def apply():
+        probes = _probes_on(tx, identifier)
         result = _write(tx, body, "RETIRE", payload, resources)
-        closed = _close_device_alerts(tx, identifier, result["change_id"], disposition)
+        what = "盒子已" + ("报废" if disposition == "SCRAPPED" else "拆回")
+        # 先水质、再设备离线、最后气象，和预警引擎一轮的次序一致：反了会和它互相等
         closed_water = _close_water_alerts(
-            tx,
-            position,
-            _metrics(tx, identifier),
-            "DEVICE_RETIRED",
-            "盒子已" + ("报废" if disposition == "SCRAPPED" else "拆回"),
-            result["change_id"],
+            tx, position, _metrics(tx, identifier), "DEVICE_RETIRED", what, result["change_id"]
         )
+        closed = _close_device_alerts(tx, identifier, "DEVICE_RETIRED", what, result["change_id"])
+        for sensor_id in probes:
+            weather_points.probe_gone(tx, identifier, sensor_id)
         quarantined = False
         if disposition == "SCRAPPED" and repo.evidence(tx, identifier)["auth_status"] == "ACTIVE":
             quarantined = _quarantine(tx, identifier, result["change_id"])
@@ -1064,23 +1066,36 @@ def _retire(tx, identifier, body, disposition):
     return _command(tx, f"collection:retire:{identifier}:{disposition.lower()}", body, apply)
 
 
-def _close_device_alerts(tx, gateway_id, change_id, disposition):
-    """盒子离开塘后不会再有新数据：它正在进行的“设备离线”预警随之关闭（预警引擎不会再评价它）。"""
+def _probes_on(tx, gateway_id):
+    """现在接在这台盒子上的探头，待核对的也算。"""
+    rows = tx.all(
+        "SELECT physical_asset_id FROM farm.physical_sensor_assets WHERE organization_id=%s"
+        " AND origin_gateway_id=%s UNION SELECT physical_asset_id FROM farm.sensor_channel_instances"
+        " WHERE organization_id=%s AND gateway_id=%s ORDER BY 1",
+        (tx.org, gateway_id, tx.org, gateway_id),
+    )
+    found = [(row["physical_asset_id"], repo.current(tx, "SENSOR", row["physical_asset_id"])) for row in rows]
+    return [sensor_id for sensor_id, place in found if place and str(place["gateway_id"]) == str(gateway_id)]
+
+
+def _close_device_alerts(tx, gateway_id, closed_reason, what, change_id):
+    """盒子离开塘、或一只探头都不剩以后不会再有新数据：它正在进行的“设备离线”预警随之关闭
+    （预警引擎不会再评价它）。"""
     tx.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-device:{tx.org}:{gateway_id}",)
     )
     rows = tx.all(
-        """UPDATE farm.alerts SET condition='CLOSED',closed_reason='DEVICE_RETIRED',revision=revision+1
+        """UPDATE farm.alerts SET condition='CLOSED',closed_reason=%s,revision=revision+1
         WHERE organization_id=%s AND kind='DEVICE' AND condition='ACTIVE' AND gateway_id=%s
         RETURNING alert_id""",
-        (tx.org, gateway_id),
+        (closed_reason, tx.org, gateway_id),
     )
-    note = "盒子已" + ("报废" if disposition == "SCRAPPED" else "拆回") + "，离线预警自动关闭"
+    note = what + "，离线预警自动关闭"
     for row in rows:
         tx.execute(
             "INSERT INTO farm.alert_logs(organization_id,alert_id,at,kind,note,payload) "
             "VALUES(%s,%s,clock_timestamp(),'CLOSED',%s,%s)",
-            (tx.org, row["alert_id"], note, _json({"reason": "DEVICE_RETIRED", "change_id": change_id})),
+            (tx.org, row["alert_id"], note, _json({"reason": closed_reason, "change_id": change_id})),
         )
     return len(rows)
 
@@ -1096,6 +1111,25 @@ def _metrics(tx, gateway_id, sensor_id=None, asset_ref=None):
     return {row["metric_code"] for row in rows}
 
 
+def _measuring(tx, gateway_id, asset_refs):
+    """这台盒子上这几只探头现在还在测的指标：按最新设置看，探头或通道停用的不算；
+    刚换过来、还没存进设置的，按要存的那份看。"""
+    gap = configuration_gap(tx, gateway_id)
+    devices = (repo.evidence(tx, gateway_id, gap["expected_revision"]).get("config") or {}).get("devices", [])
+    found = set()
+    for device in [*devices, *(item["target_device"] for item in gap["add"])]:
+        if device["asset_id"] not in asset_refs or device.get("enabled") is False:
+            continue
+        outputs = {output["channel_key"]: output["metric_code"] for output in device["template"]["outputs"]}
+        found |= {outputs[c["channel_key"]] for c in device["channels"] if c.get("enabled", True)}
+    return found
+
+
+def configuration_gap(tx, gateway_id):
+    """盒子最新设置和现在的登记差什么（迁移 143）。"""
+    return tx.one("SELECT farm.collection_box_configuration_gap(%s) AS value", (gateway_id,))["value"]
+
+
 def _close_water_alerts(tx, position, metrics, closed_reason, what, change_id):
     """探头或盒子离开一口塘后，没有别的探头再测的指标不会有新读数，预警引擎也不会关它：这里关掉。"""
     if not position or not metrics:
@@ -1109,7 +1143,7 @@ def _close_water_alerts(tx, position, metrics, closed_reason, what, change_id):
     )
     if not active:
         return 0
-    measured = set()
+    others = {}
     for row in tx.all(
         "SELECT DISTINCT physical_asset_id FROM farm.sensor_channel_instances"
         " WHERE organization_id=%s AND metric_code=ANY(%s::int[])",
@@ -1120,9 +1154,8 @@ def _close_water_alerts(tx, position, metrics, closed_reason, what, change_id):
             continue
         box = repo.current(tx, "GATEWAY", installed["gateway_id"])
         if box and str(box["unit_id"]) == unit_id:
-            measured |= _metrics(
-                tx, installed["gateway_id"], row["physical_asset_id"], installed["technical_asset_id"]
-            )
+            others.setdefault(str(installed["gateway_id"]), set()).add(installed["technical_asset_id"])
+    measured = set().union(*(_measuring(tx, gateway_id, refs) for gateway_id, refs in others.items()))
     closing = [str(alert["alert_id"]) for alert in active if alert["metric_code"] not in measured]
     for alert_id in closing:
         tx.execute(
@@ -1405,13 +1438,40 @@ def _require_same_box_base(tx, source_gateway_id, target_gateway_id):
     _require_same_base(tx, source_gateway_id, position["station_id"])
 
 
+def _after_leaving(tx, left, what):
+    """探头离开一台盒子以后的收尾。left：[(探头, 原来那段安装, 原盒子的位置, 登记编号)]。
+    先全部水质、再设备离线、最后气象，和预警引擎一轮的次序一致：反了会和它互相等。"""
+    closed = 0
+    for sensor_id, installed, position, change_id in sorted(
+        left, key=lambda item: str((item[2] or {}).get("unit_id"))
+    ):
+        metrics = _metrics(tx, installed["gateway_id"], sensor_id, installed["technical_asset_id"])
+        closed += _close_water_alerts(tx, position, metrics, "PROBE_REMOVED", what, change_id)
+    for gateway_id, change_id in sorted({str(item[1]["gateway_id"]): item[3] for item in left}.items()):
+        if not _probes_on(tx, gateway_id):
+            _close_device_alerts(tx, gateway_id, "PROBE_REMOVED", what, change_id)
+    for sensor_id, installed, _, _ in left:
+        weather_points.probe_gone(tx, installed["gateway_id"], sensor_id)
+    return closed
+
+
 def transfer(tx, sensor_id, body: m.SensorTransfer):
     repo.authorize(tx, "transfer", write=True)
     repo.sensor_scope(tx, sensor_id, write=True)
     repo.gateway_scope(tx, body.target_gateway_id, write=True)
     _reject_retired(tx, body.target_gateway_id)
+    return _command(
+        tx,
+        f"collection:transfer:{sensor_id}",
+        body,
+        lambda: register_transfers(tx, [(sensor_id, body)])[0],
+    )
 
-    def apply():
+
+def register_transfers(tx, moves):
+    """登记一批换盒，同一个事务。moves：[(探头, SensorTransfer)]。权限和操作编号由调用方管。"""
+    results, left = [], []
+    for sensor_id, body in moves:
         source, target, device, previous = _transfer_payload(tx, sensor_id, body)
         resources = _resources(
             ("SENSOR", sensor_id), ("GATEWAY", source["gateway_id"]), ("GATEWAY", body.target_gateway_id)
@@ -1443,9 +1503,22 @@ def transfer(tx, sensor_id, body: m.SensorTransfer):
                 "requires_configuration_permission": True,
             },
         }
-        return _write(tx, body, "TRANSFER", payload, resources)
+        position = repo.current(tx, "GATEWAY", source["gateway_id"])
+        result = _write(tx, body, "TRANSFER", payload, resources)
+        results.append(result)
+        left.append((sensor_id, source, position, result["change_id"]))
+    _after_leaving(tx, left, "探头已换到别的盒子")
+    return results
 
-    return _command(tx, f"collection:transfer:{sensor_id}", body, apply)
+
+def reject_just_registered(tx, sensor_id, when, what):
+    """登记允许比现在晚几分钟（手机时间不准）：那一刻还没到，再记一条就排不出先后。"""
+    if any(
+        row["change_kind"] in {"REGISTER", "TRANSFER", "REMOVE"}
+        and timeline.instant(row["occurred_at"]) >= when
+        for row in timeline.active_revisions(repo.events(tx, {("SENSOR", str(sensor_id))}))
+    ):
+        fail("COLLECTION_PERIOD_CONFLICT", f"这只探头刚登记过，请过几分钟再{what}", 409)
 
 
 def _closed_plan(tx, sensor_id, installed):
@@ -1479,13 +1552,7 @@ def remove(tx, sensor_id, body: m.SensorRemoval):
         resources = _resources(("SENSOR", sensor_id), ("GATEWAY", gateway_id))
         repo.lock_and_compare(tx, body.expected, resources)
         when = datetime.now(UTC)
-        if any(
-            row["change_kind"] in {"REGISTER", "TRANSFER", "REMOVE"}
-            and timeline.instant(row["occurred_at"]) >= when
-            for row in timeline.active_revisions(repo.events(tx, {("SENSOR", str(sensor_id))}))
-        ):
-            # 登记允许比现在晚几分钟（手机时间不准）
-            fail("COLLECTION_PERIOD_CONFLICT", "这只探头刚登记过，请过几分钟再取下", 409)
+        reject_just_registered(tx, sensor_id, when, "取下")
         position = repo.current(tx, "GATEWAY", gateway_id, when)
         payload = {
             "physical_asset_id": str(sensor_id),
@@ -1497,14 +1564,7 @@ def remove(tx, sensor_id, body: m.SensorRemoval):
             else _closed_plan(tx, sensor_id, installed),
         }
         result = _write(tx, body, "REMOVE", payload, resources, occurred_at=when)
-        closed = _close_water_alerts(
-            tx,
-            position,
-            _metrics(tx, gateway_id, sensor_id, installed["technical_asset_id"]),
-            "PROBE_REMOVED",
-            "探头已取下",
-            result["change_id"],
-        )
+        closed = _after_leaving(tx, [(sensor_id, installed, position, result["change_id"])], "探头已取下")
         return {**result, "closed_water_alerts": closed}
 
     return _command(tx, f"collection:remove:{sensor_id}", body, apply)

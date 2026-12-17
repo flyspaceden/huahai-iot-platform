@@ -120,6 +120,23 @@ class BoxChangeRepository:
             write=True,
         )
 
+    def preview(self, organization_id, gateway_id, devices):
+        """登记换盒之前试算：现在的设置、换过来还没存的，再加上这些探头，装不装得下。只算，不存；不行就抛。"""
+        bundle = self._call(
+            "probe.move", "box_change_context", "%s::uuid", (str(gateway_id),), organization_id
+        )
+        snapshot, gap = bundle["snapshot"], bundle["gap"]
+        previous = self.archive._previous(snapshot)
+        if previous is None:
+            raise MetadataRepositoryError(409, "BOX_CHANGE_STALE", "盒子还没有设置。")
+        gone = {item["asset_id"] for item in gap["remove"]}
+        kept = [d for d in canonical_spec(previous.spec)["devices"] if d["asset_id"] not in gone]
+        waiting = [item["target_device"] for item in gap["add"]]
+        buses = previous.spec.buses
+        desired = self._configuration(bundle["node_id"], buses, [*kept, *waiting, *devices])
+        profile = profile_for_buses(self.verified._profile(bundle), snapshot, buses)
+        plan_configuration(previous, desired, previous.revision, profile)
+
     def apply_address(self, gateway_id, unit_id, request_id, physical_asset_id, confirmed, trace_id=None):
         """改地址已经写进探头：只把这一只的地址换成新的。重复调用返回同一版。"""
         where = (str(gateway_id), str(unit_id), str(request_id), str(physical_asset_id), confirmed)
