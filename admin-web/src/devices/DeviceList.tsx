@@ -4,7 +4,7 @@ import type { FarmClient } from '../api/farm'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented } from '../design'
 import { plainError } from '../pondBoard/api'
 import type { useFarmCompany } from '../pondBoard/useFarmCompany'
-import { actionLabel, canDo, devicesApi, isBox, openDevice, openInstall, useDeviceAccess, type BoxRow, type DeviceAccess, type DeviceBoard, type Reading } from './devices.api'
+import { actionLabel, canDo, devicesApi, isBox, openDevice, openInstall, useDeviceAccess, type BoxRow, type DeviceAccess, type DeviceBoard, type DeviceRow, type Reading } from './devices.api'
 import { MoveBoxDialog } from './dialogs/MoveBox'
 import { stateTone } from './stateTone'
 import { BoxDialog, WorkOrders } from './WorkOrders'
@@ -34,7 +34,7 @@ export function DeviceList({ client, org, company }: DeviceListProps) {
   const [revision, setRevision] = useState(0)
   const [station, setStation] = useState(() => param('device_station'))
   const [query, setQuery] = useState('')
-  const [scrapped, setScrapped] = useState<BoxRow[] | 'failed' | null>(null)
+  const [scrapped, setScrapped] = useState<DeviceRow[] | 'failed' | null>(null)
   const [installing, setInstalling] = useState<BoxRow | null>(null)
   const [notice, setNotice] = useState('')
   const counted = useRef(false)
@@ -59,13 +59,14 @@ export function DeviceList({ client, org, company }: DeviceListProps) {
   useEffect(() => {
     if (!searching || scrapped !== null) return
     let live = true
-    devicesApi.board(client, org, true).then(value => { if (live) setScrapped(value.items.filter(isBox).filter(row => row.scrapped)) }, () => { if (live) setScrapped('failed') })
+    devicesApi.board(client, org, true).then(value => { if (live) setScrapped(value.items.filter(row => row.scrapped)) }, () => { if (live) setScrapped('failed') })
     return () => { live = false }
   }, [client, org, searching, scrapped])
 
-  const boxes = [...(board?.items ?? []).filter(isBox).filter(row => !row.scrapped), ...(searching && Array.isArray(scrapped) ? scrapped : [])]
+  const rows = [...(board?.items ?? []).filter(item => !item.scrapped), ...(searching && Array.isArray(scrapped) ? scrapped : [])]
+  const boxes = rows.filter(isBox)
   const probeNames = new Map<string, string[]>()
-  for (const row of board?.items ?? []) if (!isBox(row)) probeNames.set(row.gateway_id, [...probeNames.get(row.gateway_id) ?? [], row.name])
+  for (const row of rows) if (!isBox(row) && row.attached) probeNames.set(row.gateway_id, [...probeNames.get(row.gateway_id) ?? [], row.name])
   const stations = [...new Map((board?.items ?? []).flatMap(row => row.station_id ? [[row.station_id, row.station_name ?? '基地'] as const] : []))]
     .map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, 'zh-CN', { numeric: true }))
   // 这里没有设备的基地、别家公司的基地：当作没筛
@@ -84,7 +85,7 @@ export function DeviceList({ client, org, company }: DeviceListProps) {
   return <section className="devices">
     <PageHeader className="device-list-head" title="设备" actions={<>
       <Segmented label="设备或维修单" value={view} options={[{ value: 'devices', label: '设备' }, { value: 'orders', label: '维修单', count: openOrders || undefined }]}
-        onChange={value => { setView(value); setNotice(''); writeParam('device_view', value === 'orders' ? value : '') }} />
+        onChange={value => { setView(value); setNotice(''); setScrapped(null); writeParam('device_view', value === 'orders' ? value : '') }} />
       {onDevices && canDo(access, org, 'ADD_BOX') && <Button variant="primary" className="device-list-add" onClick={() => openInstall('add-box', chosen ? { station_id: chosen } : {})}>加盒子</Button>}
     </>} />
     {!onDevices ? <WorkOrders client={client} org={org} access={access} onActiveCount={value => { counted.current = true; setOpenOrders(value) }} /> : <>

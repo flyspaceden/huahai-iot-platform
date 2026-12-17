@@ -13,6 +13,8 @@ import { RetireBoxDialog } from './dialogs/RetireBox'
 const DONE_LIMIT = 50
 const NEXT = { REPLACE_BOX: { title: '换一台新盒子', Dialog: ReplaceBoxDialog }, RETIRE_BOX: { title: '拆回或报废', Dialog: RetireBoxDialog }, REMOVE_PROBE: { title: '取下探头', Dialog: RemoveProbeDialog } }
 type Next = { kind: keyof typeof NEXT; gatewayId: string; order: WorkOrder }
+/** 取下探头弹窗在设置也存到盒子时说的话；说了别的（盒子离线等）就要留给人看。 */
+const REMOVED = '已经取下'
 type Lists = { active: WorkOrder[]; done: WorkOrder[]; devices: DeviceRow[] }
 
 function dayText(iso: string) {
@@ -27,6 +29,8 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
   const [lists, setLists] = useState<Lists | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  /** 旧探头取下了、话还没看完：往这台盒子加新探头。 */
+  const [addTo, setAddTo] = useState('')
   const [finishing, setFinishing] = useState<WorkOrder | null>(null)
   const [next, setNext] = useState<Next | null>(null)
   const ticket = useRef(0), count = useRef(onActiveCount)
@@ -49,7 +53,9 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
   useEffect(() => { void load(); return () => { ticket.current += 1 } }, [load])
 
   const deviceOf = (order: WorkOrder) => lists?.devices.find(row => row.kind === order.device_kind && row.device_id === order.device_id)
-  const boxOf = (order: WorkOrder) => order.device_kind === 'GATEWAY' ? order.device_id : deviceOf(order)?.gateway_id
+  const boxOf = (order: WorkOrder) => order.device_kind === 'GATEWAY' ? order.device_id : attachedProbe(order)?.gateway_id
+  // 已经取下的探头不算在哪台盒子上
+  const attachedProbe = (order: WorkOrder) => { const row = deviceOf(order); return row?.kind === 'SENSOR' && row.attached ? row : undefined }
   const deviceName = (order: WorkOrder) => {
     const box = order.device_kind === 'SENSOR' && lists?.devices.find(row => row.kind === 'GATEWAY' && row.device_id === boxOf(order))
     return (box ? box.name + ' / ' : '') + order.device_name
@@ -58,11 +64,20 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
     const gatewayId = boxOf(order), device = deviceOf(order)
     if (!gatewayId || !device || device.scrapped || order.resolution !== 'REPLACED' && order.resolution !== 'RETIRED') return null
     const kind = order.device_kind === 'SENSOR' ? 'REMOVE_PROBE' : order.resolution === 'REPLACED' ? 'REPLACE_BOX' : 'RETIRE_BOX'
-    const possible = kind === 'REPLACE_BOX' ? device.installed : kind === 'RETIRE_BOX' ? device.can_retire : true
+    const possible = kind === 'REPLACE_BOX' ? device.installed : kind === 'RETIRE_BOX' ? device.can_retire : Boolean(device.expected)
     return possible && canDo(access, org, kind) ? { kind, gatewayId, order } : null
   }
+  const canAdd = canDo(access, org, 'ADD_PROBE')
+  /** 探头早就取下了：新探头装在报修的那口塘。那里有几台盒子、对不出是哪台时不猜。 */
+  const boxForNew = (order: WorkOrder) => {
+    const probe = deviceOf(order)
+    if (!canAdd || order.resolution !== 'REPLACED' || probe?.kind !== 'SENSOR' || probe.attached || !order.unit_id) return undefined
+    const here = lists!.devices.filter(row => row.kind === 'GATEWAY' && !row.scrapped && row.unit_id === order.unit_id)
+    return (here.find(row => row.device_id === probe.gateway_id) ?? (here.length === 1 ? here[0] : undefined))?.device_id
+  }
   const finished = (order: WorkOrder) => {
-    const then = nextOf(order)
+    const then = nextOf(order), box = boxForNew(order)
+    if (box) { setFinishing(null); openInstall('add-probe', { device_id: box }); return }
     setFinishing(null); setNext(then); setNotice(then ? '' : '已记下')
     void load()
   }
@@ -70,8 +85,11 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
     const done = next!
     setNext(null); setNotice(message)
     // 换探头：旧的取下了，接着装新的
-    if (done.kind === 'REMOVE_PROBE' && done.order.resolution === 'REPLACED' && canDo(access, org, 'ADD_PROBE')) openInstall('add-probe', { device_id: done.gatewayId })
-    else void load()
+    if (done.kind === 'REMOVE_PROBE' && done.order.resolution === 'REPLACED' && canAdd) {
+      if (message === REMOVED) { openInstall('add-probe', { device_id: done.gatewayId }); return }
+      setAddTo(done.gatewayId)
+    }
+    void load()
   }
 
   const row = (order: WorkOrder) => {
@@ -81,11 +99,11 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
       {gatewayId ? <Button variant="text" size="sm" className="device-list-order__device" onClick={() => openDevice(gatewayId)}>{deviceName(order)}</Button> : <span>{deviceName(order)}</span>}
       <span className="devices-muted ds-num">{dayText(order.closed_at ?? order.created_at)}</span>
       <span className="device-list-order__end">{order.status === 'DONE' ? <Pill>{order.resolution ? resolutionLabels[order.resolution] : order.status_label}</Pill>
-        : order.version !== undefined && canDo(access, org, 'FINISH_ORDER') && <Button size="sm" aria-label={`处理完了：${order.title}`} onClick={() => { setNotice(''); setFinishing(order) }}>处理完了</Button>}</span>
+        : order.version !== undefined && canDo(access, org, 'FINISH_ORDER') && <Button size="sm" aria-label={`处理完了：${order.title}`} onClick={() => { setNotice(''); setAddTo(''); setFinishing(order) }}>处理完了</Button>}</span>
     </li>
   }
   return <>
-    {notice && <p role="status" className="device-list-notice">{notice}</p>}
+    {notice && <div className="device-list-notice"><p role="status">{notice}</p>{addTo && <Button onClick={() => openInstall('add-probe', { device_id: addTo })}>加新探头</Button>}</div>}
     {error && <ErrorState message={error} onRetry={() => { setError(''); void load() }} />}
     {!lists ? !error && <Loading /> : <>
       {lists.active.length ? <ul className="devices-card">{lists.active.map(row)}</ul> : <EmptyState title="没有待修的设备" />}

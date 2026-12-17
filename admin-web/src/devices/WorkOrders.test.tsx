@@ -3,17 +3,17 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { FarmClient } from '../api/farm'
 import { boxDetail, boxRow, deviceAccess, deviceBoard, equipmentAccess, ids, probeRow, workOrder } from '../test/devicesMock'
 import type { BoxDialogProps } from './dialogs/dialogProps'
-import type { DeviceAccess, Resolution, WorkOrder } from './devices.api'
+import type { DeviceAccess, ProbeRow, Resolution, WorkOrder } from './devices.api'
 import { WorkOrders } from './WorkOrders'
 
 const { dialog } = vi.hoisted(() => ({ dialog: (name: string) => ({ order, probe, detail, onDone }: BoxDialogProps) =>
-  <div role="dialog" aria-label={name}><p>{[detail.box.name, probe?.name, order?.resolution].filter(Boolean).join(' ')}</p><button onClick={() => onDone('做好了')}>做完</button></div> }))
+  <div role="dialog" aria-label={name}><p>{[detail.box.name, probe?.name, order?.resolution].filter(Boolean).join(' ')}</p><button onClick={() => onDone('已经取下')}>做完</button><button onClick={() => onDone('已经取下，盒子上线后会收到新设置')}>做完但盒子离线</button></div> }))
 vi.mock('./dialogs/RemoveProbe', () => ({ RemoveProbeDialog: dialog('取下探头') }))
 vi.mock('./dialogs/ReplaceBox', () => ({ ReplaceBoxDialog: dialog('换一台新盒子') }))
 vi.mock('./dialogs/RetireBox', () => ({ RetireBoxDialog: dialog('拆回或报废') }))
 
 const boxOrder = workOrder(), probeOrder = workOrder({ device_kind: 'SENSOR', device_id: ids.probe, device_name: '水质探头' })
-let orders: WorkOrder[]
+let orders: WorkOrder[], probe: ProbeRow
 const request = vi.fn()
 const param = (key: string) => new URLSearchParams(window.location.search).get(key)
 async function finish(order: WorkOrder, label: string, access: DeviceAccess = equipmentAccess()) {
@@ -29,13 +29,14 @@ async function finish(order: WorkOrder, label: string, access: DeviceAccess = eq
 const sent = () => request.mock.calls.filter(([, method]) => method === 'POST')
 
 beforeEach(() => {
+  probe = probeRow()
   request.mockReset().mockImplementation(async (path: string, method = 'GET', body?: { resolution: Resolution }) => {
     if (method === 'POST') {
       orders = orders.map(order => ({ ...order, status: 'DONE', resolution: body!.resolution, closed_at: '2026-12-16T03:00:00Z', version: 2 }))
       return orders[0]
     }
     if (path.includes('/device-work-orders')) return { items: orders.filter(order => (order.status === 'DONE') === path.includes('status=DONE')), scope: 'COMPANY' }
-    return /\/device-board\/[^?]/.test(path) ? boxDetail() : deviceBoard([boxRow('NORMAL'), probeRow()])
+    return /\/device-board\/[^?]/.test(path) ? boxDetail() : deviceBoard([boxRow('NORMAL'), probe])
   })
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(request as never)
 })
@@ -60,7 +61,7 @@ it('探头报废：打开“取下探头”，做完留在维修单', async () =
   const done = await screen.findByRole('button', { name: '做完' })
   expect(screen.getByRole('dialog', { name: '取下探头' })).toHaveTextContent('水质探头 RETIRED')
   fireEvent.click(done)
-  expect(await screen.findByRole('status')).toHaveTextContent('做好了')
+  expect(await screen.findByRole('status')).toHaveTextContent('已经取下')
   expect(param('workspace')).toBe('devices')
 })
 
@@ -68,6 +69,23 @@ it('探头换了新的：先取下旧的，接着进加探头', async () => {
   await finish(probeOrder, '换了新的')
   fireEvent.click(await screen.findByRole('button', { name: '做完' }))
   expect([param('workspace'), param('device_id')]).toEqual(['add-probe', ids.box])
+})
+
+it('取下的设置还没存到盒子：先显示那句话，点“加新探头”才走', async () => {
+  await finish(probeOrder, '换了新的')
+  fireEvent.click(await screen.findByRole('button', { name: '做完但盒子离线' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('盒子上线后会收到新设置')
+  expect(param('workspace')).toBe('devices')
+  fireEvent.click(screen.getByRole('button', { name: '加新探头' }))
+  expect([param('workspace'), param('device_id')]).toEqual(['add-probe', ids.box])
+})
+
+it.each([['报废', 'devices', null], ['换了新的', 'add-probe', ids.box]])('探头早就取下了，选“%s”：不再打开取下', async (label, workspace, device) => {
+  probe = probeRow({ attached: false, installed: false, bus_id: null })
+  await finish(probeOrder, label)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect([param('workspace'), param('device_id')]).toEqual([workspace, device])
+  expect(screen.queryByText(/正常的盒子/)).toBeNull()
 })
 
 it('没有后续权限的只关单', async () => {

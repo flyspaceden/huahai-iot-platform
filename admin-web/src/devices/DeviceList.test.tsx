@@ -23,7 +23,7 @@ const shown = () => screen.queryAllByRole('listitem').map(item => item.querySele
 beforeEach(() => {
   board = deviceBoard()
   request.mockReset().mockImplementation(async (path: string) => path.includes('/device-work-orders') ? { items: [], scope: board.scope }
-    : path.includes('include_scrapped=true') ? { ...board, items: [...board.items, boxRow('SCRAPPED')] } : board)
+    : path.includes('include_scrapped=true') ? { ...board, items: [...board.items, boxRow('SCRAPPED'), probeRow({ device_id: ids.otherProbe, gateway_id: boxRow('SCRAPPED').device_id, name: '旧盒子上的探头', scrapped: true })] } : board)
   vi.spyOn(FarmClient.prototype, 'request').mockImplementation(request as never)
 })
 afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
@@ -39,13 +39,15 @@ it('分三段：要处理、正常、没装；点一行进盒子页', async () =
 })
 
 it('能搜盒子名、机身编号、探头名、塘名；已报废的只在搜索时出现', async () => {
-  board = deviceBoard([boxRow('NORMAL'), boxRow('OFFLINE', { unit_name: '东边塘' }), probeRow({ name: '溶氧探头' })])
+  board = deviceBoard([boxRow('NORMAL'), boxRow('OFFLINE', { unit_name: '东边塘' }), probeRow({ name: '溶氧探头' }), probeRow({ device_id: ids.twoBusBox, name: '取下的探头', attached: false })])
   open()
   await screen.findByRole('region', { name: '正常' })
   expect(shown()).not.toContain('已报废的盒子')
   search('离线的'); expect(shown()).toEqual(['离线的盒子'])
   search('sn-test-1'); await waitFor(() => expect(shown()).toEqual(['正常的盒子', '已报废的盒子']))
   search('溶氧'); expect(shown()).toEqual(['正常的盒子'])
+  search('取下的'); expect(shown()).toEqual([])
+  search('旧盒子上'); expect(shown()).toEqual(['已报废的盒子'])
   search('东边塘'); expect(shown()).toEqual(['离线的盒子'])
   search('报废'); expect(shown()).toEqual(['已报废的盒子'])
   search(''); expect(shown()).not.toContain('已报废的盒子')
