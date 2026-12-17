@@ -56,6 +56,17 @@ it('塘先列水质，地块先列土壤，加气象站先列气象；带了型�
   // 旧探头的型号出了新版本：用新版本
   cleanup(); open(ownerAccess(), '&template=soil-c@0')
   expect(await screen.findByLabelText('探头标签上的地址')).toHaveValue('5')
+  // 同一型号留着几个版本：取最大的
+  cleanup()
+  const { read } = server
+  use({ ...server, read: vi.fn(async (path: string) => {
+    const value = await read(path) as { published: Array<{ template_id: string; template: object }> }
+    const version = (item: typeof value.published[number], number: number, display_name: string) => ({ ...item, display_name, version: number, template: { ...item.template, version: number } })
+    if (path.startsWith('/sensor-model-templates')) value.published.push(...value.published.filter(item => item.template_id === 'soil-c').flatMap(item => [version(item, 10, '新版土壤'), version(item, 9, '土壤五合一')]))
+    return value
+  }) })
+  open(ownerAccess(), '&template=soil-c@0')
+  expect(await screen.findByText(/新版土壤/)).toBeVisible()
 })
 
 it('找不到型号：平台人员去新增，别人请平台加', async () => {

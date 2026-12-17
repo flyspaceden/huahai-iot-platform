@@ -4,7 +4,7 @@ import type { FarmClient } from '../api/farm'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented } from '../design'
 import { plainError } from '../pondBoard/api'
 import type { useFarmCompany } from '../pondBoard/useFarmCompany'
-import { actionLabel, canDo, devicesApi, isBox, openDevice, openInstall, useDeviceAccess, type BoxRow, type DeviceAccess, type DeviceBoard, type DeviceRow, type Reading } from './devices.api'
+import { actionLabel, canDo, openAccessCheck, devicesApi, isBox, openDevice, openInstall, useDeviceAccess, type BoxRow, type DeviceAccess, type DeviceBoard, type DeviceRow, type Reading } from './devices.api'
 import { MoveBoxDialog } from './dialogs/MoveBox'
 import { stateTone } from './stateTone'
 import { BoxDialog, WorkOrders } from './WorkOrders'
@@ -16,13 +16,6 @@ function writeParam(key: string, value: string) {
   if (value) query.set(key, value); else query.delete(key)
   window.history.replaceState(window.history.state, '', window.location.pathname + '?' + query + window.location.hash)
 }
-/** 接入排查在外壳里是另一页，外壳按 popstate 换页。 */
-function openAccessCheck(serialNo: string | null) {
-  const company = param('company_id')
-  window.history.pushState(null, '', '/?' + new URLSearchParams({ workspace: 'access-check', ...(company ? { company_id: company } : {}), ...(serialNo ? { q: serialNo } : {}) }))
-  window.dispatchEvent(new PopStateEvent('popstate'))
-}
-
 export type DeviceListProps = { client: FarmClient; org: string; company: ReturnType<typeof useFarmCompany> }
 export function DeviceList({ client, org, company }: DeviceListProps) {
   const access = useDeviceAccess(company.permissions)
@@ -148,7 +141,7 @@ function Action({ box, access, org, onInstall }: { box: BoxRow; access: DeviceAc
     INSTALL: onInstall, DIAGNOSE: inBox, REVIEW: inBox, READ_NOW: inBox,
     ADD_PROBE: () => openInstall('add-probe', { device_id: box.device_id }),
     RESUME_INSTALL: () => openInstall('add-box', { station_id: box.station_id ?? undefined, unit_id: box.unit_id ?? undefined, device_id: box.device_id }),
-    TROUBLESHOOT: () => openAccessCheck(box.serial_no),
+    TROUBLESHOOT: () => openAccessCheck({ gateway_id: box.device_id, serial_no: box.serial_no }),
   }[action]
   return <Button size="sm" className="devices-row__action" aria-label={`${actionLabel[action]}：${box.name}`} onClick={go}>{actionLabel[action]}</Button>
 }

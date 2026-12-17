@@ -140,6 +140,13 @@ it('换页去掉只属于上一页的参数', async () => {
   expect(window.location.search).toBe(`?workspace=devices&company_id=${orgA}`)
 })
 
+it('别人转来的盒子链接，自己不在那家公司：留在盒子页说没有，不落到列表', async () => {
+  members = [orgA]
+  renderApp('device', orgB, '&device_id=g1')
+  await heading('盒子页')
+  await waitFor(() => expect(window.location.search).toBe(`?workspace=device&company_id=${orgA}&device_id=g1`))
+})
+
 it('旧地址只带基地：查出是哪家公司，打开那家的设备页', async () => {
   window.history.replaceState(null, '', `/?workspace=gateways&station_id=${baseB.station_id}`)
   render(<App />)

@@ -80,8 +80,9 @@ function Steps({ client, org, access, detail, onRestart }: { client: FarmClient;
   }, [waiting, load])
 
   const deviceId = detail.box.device_id, leave = () => openDevice(deviceId)
-  // 换探头带来的是旧探头的版本，名单里可能只剩新版本
-  const model = picked === undefined ? options?.models.find(item => modelKey(item) === template) ?? options?.models.find(item => template.startsWith(item.template_id + '@')) ?? null : picked
+  // 换探头带来的是旧探头的版本，名单里可能只剩新版本：取最大的
+  const newest = options?.models.filter(item => template.startsWith(item.template_id + '@')).sort((a, b) => b.version - a.version)[0]
+  const model = picked === undefined ? options?.models.find(item => modelKey(item) === template) ?? newest ?? null : picked
   const again = () => {
     const query = new URLSearchParams(window.location.search)
     query.delete('template')

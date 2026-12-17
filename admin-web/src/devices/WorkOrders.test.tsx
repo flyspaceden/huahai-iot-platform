@@ -4,6 +4,7 @@ import { FarmClient } from '../api/farm'
 import { boxDetail, boxRow, deviceAccess, deviceBoard, equipmentAccess, ids, probeRow, workOrder } from '../test/devicesMock'
 import type { BoxDialogProps } from './dialogs/dialogProps'
 import type { DeviceAccess, ProbeRow, Resolution, WorkOrder } from './devices.api'
+import { openDevice } from './devices.api'
 import { WorkOrders } from './WorkOrders'
 
 const { dialog } = vi.hoisted(() => ({ dialog: (name: string) => ({ order, probe, detail, onDone }: BoxDialogProps) =>
@@ -92,4 +93,12 @@ it('没有后续权限的只关单', async () => {
   await finish(probeOrder, '报废', deviceAccess([], ['collection.read', 'collection.deploy']))
   expect(await screen.findByRole('region', { name: '处理过的' })).toHaveTextContent('报废')
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('从维修单打开盒子：记着是从维修单来的', async () => {
+  window.history.replaceState(null, '', '/?workspace=devices&device_view=orders')
+  openDevice(ids.box)
+  expect([param('workspace'), param('device_id'), param('device_view')]).toEqual(['device', ids.box, 'orders'])
+  openDevice(null)
+  expect([param('workspace'), param('device_view')]).toEqual(['devices', 'orders'])
 })

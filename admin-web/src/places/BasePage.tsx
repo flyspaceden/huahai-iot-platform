@@ -4,7 +4,7 @@ import type { AdminPage } from '../AdminSidebar'
 import type { FarmClient } from '../api/farm'
 import { Button, Drawer, EmptyState, ErrorState, Loading, PageHeader, Pill } from '../design'
 import { readingText } from '../devices/box/Line'
-import { actionLabel, canDo, openDevice, openInstall, useDeviceAccess, type DeviceAction } from '../devices/devices.api'
+import { actionLabel, canDo, openAccessCheck, openDevice, openInstall, useDeviceAccess, type DeviceAction } from '../devices/devices.api'
 import { stateTone } from '../devices/stateTone'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import MoreMenu from '../MoreMenu'
@@ -106,7 +106,7 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   const boxPage = (gatewayId: string) => link('device', { device_id: gatewayId })
   const weather = base.weather_stations
   const unitRow = (unit: Unit) => <UnitRow key={unit.unit_id} unit={unit} group={groups.length > 1 ? base.groups.find(group => group.group_id === unit.group_id)?.name : undefined}
-    box={box => <BoxLine key={box.gateway_id} unit={unit} box={box} named={unit.boxes!.length > 1} page={boxPage(box.gateway_id)} stationId={stationId} can={action => unit.status === 'ACTIVE' && can(action)} onTroubleshoot={() => onOpen?.('access-check')} />}
+    box={box => <BoxLine key={box.gateway_id} unit={unit} box={box} named={unit.boxes!.length > 1} page={boxPage(box.gateway_id)} stationId={stationId} can={action => unit.status === 'ACTIVE' && can(action)} onTroubleshoot={() => openAccessCheck(box)} />}
     addBox={can('ADD_BOX') && unit.status === 'ACTIVE' ? link('add-box', { station_id: stationId, unit_id: unit.unit_id }) : undefined}>
     {unit.status !== 'ACTIVE' ? permissions.has('structure.unit.update') && <RestoreUnit client={client} org={org.id} unit={unit} read={read} onSaved={changed} />
       : canEditUnit && <Button variant="text" size="sm" aria-label={`修改${unit.name}`} onClick={() => setPanel({ edit: unit })}>修改</Button>}

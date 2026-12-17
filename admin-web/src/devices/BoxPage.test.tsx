@@ -96,6 +96,9 @@ it('只能看的人没有按钮；平台人员能去接入排查', async () => {
   detail = withState('ACCESS_STOPPED')
   await open(deviceAccess([], [], true))
   expect(button('去接入排查')).toBeVisible()
+  fireEvent.click(button('去接入排查')!)
+  const asked = new URLSearchParams(window.location.search)
+  expect([asked.get('workspace'), asked.get('q')]).toEqual(['access-check', detail.box.serial_no])
 })
 const expandAll = () => screen.getAllByRole('button', { expanded: false }).forEach(item => fireEvent.click(item))
 
@@ -259,10 +262,17 @@ it('已报废的只能看', async () => {
   expect(screen.getAllByRole('button').map(item => item.textContent)).toEqual(['‹ 设备'])
 })
 
-it('没有这台设备', async () => {
+it('没有这台设备，或者看不到', async () => {
   request.mockRejectedValue(failure('RESOURCE_NOT_FOUND', 404))
   render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={ownerAccess()} />)
-  expect(await screen.findByText('没有这台设备')).toBeVisible()
+  expect(await screen.findByText('没有这台设备，或者你看不到它')).toBeVisible()
+})
+
+it('从维修单进来的，点“‹ 维修单”回维修单', async () => {
+  window.history.replaceState(null, '', `/?workspace=device&device_id=${ids.box}&device_view=orders`)
+  await open()
+  fireEvent.click(button('返回维修单')!)
+  expect(window.location.search).toBe('?workspace=devices&device_view=orders')
 })
 
 it('按塘成员没有技术详情', async () => {

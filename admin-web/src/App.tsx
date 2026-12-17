@@ -24,7 +24,7 @@ import AdminTopbar from './AdminTopbar'
 import CompanyScope from './CompanyScope'
 import { accessibleCompanyIds, companyPages, isPlatformAdmin, platformPages, rememberCompanyNames, resetCompanyNames, soleCompanyOf, topbarCompany, useCompanyNames } from './companyContext'
 import { openBase } from './places/places.api'
-import { FARM_COMPANY_EVENT, resetCompanySelection, switchCompany, useCompanyChoice, type MyCompany } from './companySelection'
+import { FARM_COMPANY_EVENT, confirmLeave, holdBack, resetCompanySelection, switchCompany, useCompanyChoice, type MyCompany } from './companySelection'
 import { resetTopbarContext } from './AdminTopbar'
 import { ScopeBar, StationSelect, defaultStation, rememberStation, rememberedStation, resetPondProbe, stationScopedPages, stationWithPonds, type PondProbeOperation } from './stationScope'
 import { clearProbeProgress } from './deviceBoard/addProbeProgress'
@@ -170,6 +170,7 @@ function pinAiMembershipCompany(company: string) {
 /** 菜单“基地”总是回到列表：去掉打开着的基地和别的页面带来的 station_id。切页被拦下时不改地址栏。 */
 function openBaseList(page: Page, navigate: (page: Page) => void) {
   if (page !== 'stations') navigate('stations')
+  else if (!confirmLeave()) return
   if (new URLSearchParams(window.location.search).get('workspace') === 'stations') openBase(null, page !== 'stations')
 }
 
@@ -422,7 +423,7 @@ function companiesOfStations(data: AdminSnapshot): MyCompany[] {
 /** 只有在线模式能用的页面，演示模式只显示名称。 */
 const onlinePages: Partial<Record<Page, string>> = Object.fromEntries([...adminNavGroups.filter(({ icon }) => icon === 'device' || icon === 'tool').flatMap(({ entries }) => entries), ...hiddenPages])
 
-function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, onPasswordChanged, refreshError, onDismissRefreshError, onRefresh, stationDirectoryComplete = false }: { /** 这次快照读的是管理目录（含停用/维护中基地）：目录里没有的基地就是当前账号无权访问 */ stationDirectoryComplete?: boolean; data: AdminSnapshot; user: AuthenticatedUser; page: Page; onPage: (page: Page) => void; /** 切公司；没切成返回 false */ onSelectCompany: (id: string) => boolean; onLogout: () => Promise<void>; onPasswordChanged: () => void; refreshError: string; onDismissRefreshError: () => void; onRefresh: () => void }) {
+function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, onPasswordChanged, refreshError, onDismissRefreshError, onRefresh, stationDirectoryComplete = false }: { /** 这次快照读的是管理目录（含停用/维护中基地）：目录里没有的基地就是当前账号无权访问 */ stationDirectoryComplete?: boolean; data: AdminSnapshot; user: AuthenticatedUser; page: Page; onPage: (page: Page, replace?: boolean) => boolean; /** 切公司；没切成返回 false */ onSelectCompany: (id: string) => boolean; onLogout: () => Promise<void>; onPasswordChanged: () => void; refreshError: string; onDismissRefreshError: () => void; onRefresh: () => void }) {
   const inheritedAccess = useContext(PermissionContext)
   // 旧版功能（已下线）的旧地址：进入后正文先显示“该功能已下线”；离开运营总览后不再显示
   const [retiredFeature, setRetiredFeature] = useState(() => retiredAdminPage(window.location.search))
@@ -615,7 +616,7 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
   return <PermissionContext.Provider value={access}><div className="app-shell admin-app"><a className="skip-link" href="#main">跳到主内容</a><AdminSidebar userId={user.userId} platformAdmin={platformAdmin} page={page} stationId={selectedStation?.id} unitId={pondId} companyAccess={inheritedAccess} memberAuthority={memberAuthority} badges={{ alerts: alertBadge, people: memberAuthority?.pending_count ?? null }} onSelect={key => { setRetiredFeature(null); if (key === 'stations') openBaseList(page, setPage); else setPage(key) }} footer={<><span>{adminApi.mode === 'demo' ? '隔离演示环境' : '在线管理模式'}</span></>} /><div className="main-wrap"><AdminTopbar user={user} context={topbarContext} companyId={topbarCurrent.id} selectedCompanyId={company} companies={companies} onSelectCompany={chooseCompany} platformAdmin={platformAdmin} onLogout={onLogout} onPasswordChanged={onPasswordChanged} onNotice={setNotice} onOpenAiMembership={company => { setRetiredFeature(null); setPage('ai-membership'); pinAiMembershipCompany(company) }} />{showStationScope && <div className="status-band"><span title={activity.detail}><Status>{activity.label}</Status>{selectedStation?.freshness && !pondSelectionRequired(data, 'telemetry') && <span>{selectedStation.freshness}</span>}<SourceTag source={selectedStation ? selectedStation.source : 'UNAVAILABLE'} /></span></div>}<main id="main" tabIndex={-1}>{refreshError && <div className="toast" role="status">数据刷新失败，当前仍保留上一次数据：{refreshError}<button onClick={onDismissRefreshError}>关闭</button></div>}{notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}<RouteContent key={`${page}-${contentKey}`}>{companyPending ? <p className="loading" role="status">正在读取公司…</p> : content}</RouteContent></main></div><Drawer detail={detail} onClose={closeDetail} /></div></PermissionContext.Provider>
 }
 
-function AuthenticatedDataShell({ user, error, page, linkedStation, onPage: setPage, onSelectCompany, onRetry, onLogout, onPasswordChanged, loading = false }: { page: Page; /** 旧地址只带了这个基地、没带公司 */ linkedStation: string; onPage: (page: Page, replace?: boolean) => void; onSelectCompany: (id: string) => boolean; user: AuthenticatedUser; error: string; onRetry: () => void; onLogout: () => Promise<void>; onPasswordChanged: () => void; /** 切页时管理数据还在读：顶栏沿用上一次的上下文 */ loading?: boolean }) {
+function AuthenticatedDataShell({ user, error, page, linkedStation, onPage: setPage, onSelectCompany, onRetry, onLogout, onPasswordChanged, loading = false }: { page: Page; /** 旧地址只带了这个基地、没带公司 */ linkedStation: string; /** 没走成返回 false */ onPage: (page: Page, replace?: boolean) => boolean; onSelectCompany: (id: string) => boolean; user: AuthenticatedUser; error: string; onRetry: () => void; onLogout: () => Promise<void>; onPasswordChanged: () => void; /** 切页时管理数据还在读：顶栏沿用上一次的上下文 */ loading?: boolean }) {
   const inheritedAccess = useContext(PermissionContext)
   const [notice, setNotice] = useState('')
   const companyNames = useCompanyNames()
@@ -649,7 +650,7 @@ function AuthenticatedDataShell({ user, error, page, linkedStation, onPage: setP
   const topbarContext = topbarCurrent.name
   const selectPage = (next: AdminPage) => {
     if (next === 'stations') openBaseList(page, setPage)
-    else setPage(next)
+    else if (!setPage(next)) return
     // 已经在设备页（可能正看维修单）再点“设备”：重新打开列表
     if (next === 'devices' && page === 'devices') setContentKey(value => value + 1)
   }
@@ -716,7 +717,9 @@ export default function App() {
     for (const load of loaders) void load().catch(() => { /* 挂载时由路由边界显示下载失败。 */ })
   }, [page, screenRoute])
   const selectPage = useCallback((next: Page, replace = false) => {
-    if(personnelPendingUrl.current){setNavigationNotice('请先保存、放弃修改或核对本次操作，再切换页面。');return}
+    if(personnelPendingUrl.current){setNavigationNotice('请先保存、放弃修改或核对本次操作，再切换页面。');return false}
+    // 换公司后跟着换页的（replace）已经问过
+    if (!replace && !confirmLeave()) return false
     const params = new URLSearchParams(window.location.search)
     params.set('workspace', next)
     if (next !== 'stations') params.delete('base_id')
@@ -731,6 +734,7 @@ export default function App() {
     // 在基地页会建、改、停用基地：之前读的管理数据不再用，离开时重读
     if (next === 'stations') setSnapshot(null)
     setPage(next); setLoadError(''); setRefreshError('')
+    return true
   }, [])
   const selectCompany = useCallback((id: string) => {
     if(personnelPendingUrl.current){setNavigationNotice('请先保存、放弃修改或核对本次操作，再切换公司。');return false}
@@ -776,9 +780,11 @@ export default function App() {
       setLoadAttempt(value => value + 1)
     }
     const openDevicePage = () => { shownPlace.current = currentPlace(); setPage(initialAdminPage(window.location.search)) }
+    const hold = (event: PopStateEvent) => { if (!personnelPendingUrl.current) holdBack(event) }
+    window.addEventListener('popstate', hold, true)
     window.addEventListener('popstate', synchronizePage)
     window.addEventListener(DEVICE_EVENT, openDevicePage)
-    return () => { window.removeEventListener('popstate', synchronizePage); window.removeEventListener(DEVICE_EVENT, openDevicePage) }
+    return () => { window.removeEventListener('popstate', hold, true); window.removeEventListener('popstate', synchronizePage); window.removeEventListener(DEVICE_EVENT, openDevicePage) }
   }, [openAddress])
   useEffect(() => {
     const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('huahai-session-state') : null
@@ -894,6 +900,7 @@ export default function App() {
   if (!user) return <Login onDone={acceptNewUser} />
   if (forbiddenEntry) return <main className="loading">正在打开当前账号有权限的页面…</main>
   const logout = async () => {
+    if (!confirmLeave('退出登录')) return
     try { await adminApi.logout() } finally { clearSessionState(); if (typeof BroadcastChannel !== 'undefined') { const channel = new BroadcastChannel('huahai-session-state'); channel.postMessage('logout'); channel.close() } }
   }
   const protectedView = (content: React.ReactNode) => <PermissionContext.Provider value={user.functionAccess}>{navigationNotice && <div className="toast" role="status">{navigationNotice}</div>}{content}</PermissionContext.Provider>

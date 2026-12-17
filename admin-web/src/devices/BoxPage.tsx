@@ -13,7 +13,7 @@ import { when } from './box/Line'
 import ProbeRows, { type ProbeDialog } from './box/ProbeRows'
 import { pendingText } from './box/settingsText'
 import WhyDrawer from './box/WhyDrawer'
-import { actionLabel, canDo, devicesApi, isPlatformStaff, noticeActionLabel, openDevice, openInstall, openNewProbe, type BoxChange, type BoxDetail, type DeviceAccess, type DeviceAction, type NextAction, type Notice, type ProbeDetail, type WorkOrder } from './devices.api'
+import { actionLabel, canDo, devicesApi, isPlatformStaff, noticeActionLabel, openAccessCheck, openDevice, openInstall, openNewProbe, type BoxChange, type BoxDetail, type DeviceAccess, type DeviceAction, type NextAction, type Notice, type ProbeDetail, type WorkOrder } from './devices.api'
 import { BoxWifiDialog } from './dialogs/BoxWifi'
 import { BusParamsDialog } from './dialogs/BusParams'
 import { CalibrateDialog } from './dialogs/Calibrate'
@@ -78,8 +78,9 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
   useEffect(() => { void load(false); return () => { ticket.current += 1 } }, [load])
   const allowUpgrade = !!detail?.unit && canDo(access, org, 'UPGRADE')
 
-  const back = <Button variant="text" className="devices-back" aria-label="返回设备列表" onClick={() => openDevice(null)}>‹ 设备</Button>
-  if (problem === 'missing') return <section className="devices"><EmptyState title="没有这台设备" action={<Button onClick={() => openDevice(null)}>回到设备列表</Button>} /></section>
+  const fromOrders = new URLSearchParams(window.location.search).get('device_view') === 'orders'
+  const back = <Button variant="text" className="devices-back" aria-label={fromOrders ? '返回维修单' : '返回设备列表'} onClick={() => openDevice(null)}>‹ {fromOrders ? '维修单' : '设备'}</Button>
+  if (problem === 'missing') return <section className="devices"><EmptyState title="没有这台设备，或者你看不到它" action={<Button onClick={() => openDevice(null)}>回到设备列表</Button>} /></section>
   if (!detail) return <section className="devices">{back}{typeof problem === 'object' ? <ErrorState message={problem.message} onRetry={() => { setProblem(''); void load(false) }} /> : <Loading />}</section>
 
   const { box, unit, station } = detail, scrapped = box.state === 'SCRAPPED'
@@ -102,7 +103,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     RESUME_INSTALL: () => openInstall('add-box', { station_id: station.station_id, unit_id: unit?.unit_id, device_id: box.device_id }),
     ADD_PROBE: addProbe, DIAGNOSE: () => setPanel('why'), REVIEW: () => { setMessage(null); setPanel('check') },
     READ_NOW: () => { if (box.next_device_id) readNow(box.next_device_id) },
-    TROUBLESHOOT: () => { window.history.pushState(null, '', '/?workspace=access-check'); window.dispatchEvent(new PopStateEvent('popstate')) },
+    TROUBLESHOOT: () => openAccessCheck({ gateway_id: box.device_id, serial_no: box.serial_no }),
   }
   const next = box.next_action
   // 没装的盒子，“装到塘或地块”在位置那张卡片里

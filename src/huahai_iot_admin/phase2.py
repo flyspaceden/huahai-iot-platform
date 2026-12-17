@@ -1294,7 +1294,7 @@ def install_phase2_routes(
     @app.post(f"{API_PREFIX}/sensors")
     async def create_sensor(request: Request, payload: SensorCreate, principal=write_dependency):
         if require_pond_context:
-            raise api_error(409, "POND_ONBOARDING_REQUIRED", "请先选塘，再使用传感器采集配置流程。")
+            raise api_error(409, "POND_ONBOARDING_REQUIRED", "请先打开塘或地块上的盒子，再加探头。")
         gateway, station = gateway_and_station(payload.gateway_id)
         require_roles(
             request,
@@ -1364,7 +1364,7 @@ def install_phase2_routes(
         principal=write_dependency,
     ):
         if require_pond_context:
-            raise api_error(409, "POND_SENSOR_CONFIGURATION_REQUIRED", "请在当前塘的采集配置中编辑探头。")
+            raise api_error(409, "POND_SENSOR_CONFIGURATION_REQUIRED", "请到盒子页改这只探头。")
         sensor, _gateway, station = sensor_gateway_station(sensor_code)
         require_roles(
             request,

@@ -327,9 +327,12 @@ const subscribeDevice = (listener: () => void) => {
 /** 别的页面带来的参数，换页时去掉，免得落到错的塘或盒子上。 */
 const PAGE_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'replace', 'order_id', 'old_disposition', 'device_station', 'device_pond', 'install', 'act', 'template', 'check', 'sensor_bus', 'sensor_address', 'device_view', 'q']
 function visit(workspace: string, params: Record<string, string | undefined>, replace: boolean) {
-  const query = new URLSearchParams(window.location.search), samePage = query.get('workspace') === workspace
+  const query = new URLSearchParams(window.location.search), from = query.get('workspace'), samePage = from === workspace
+  // 维修单和盒子页之间来回，记着是从维修单来的
+  const view = [from, workspace].every(page => page === 'devices' || page === 'device') ? query.get('device_view') : null
   for (const key of PAGE_KEYS) query.delete(key)
   query.set('workspace', workspace)
+  if (view) query.set('device_view', view)
   for (const [key, value] of Object.entries(params)) if (value) query.set(key, value)
   const target = '/?' + query + window.location.hash
   if (target !== window.location.pathname + window.location.search + window.location.hash) window.history[replace ? 'replaceState' : 'pushState'](null, '', target)
@@ -340,6 +343,8 @@ function visit(workspace: string, params: Record<string, string | undefined>, re
 export const openDevice = (deviceId: string | null, replace = false, act?: NextAction) => visit(deviceId ? 'device' : 'devices', { device_id: deviceId ?? undefined, act }, replace)
 /** 去加盒子、加探头、加气象站。replace 参数是要被换掉的旧盒子，old_disposition 是换完后旧盒子拆回还是报废，order_id 是换新时要一起做完的维修单。template：换探头时先选好旧的型号（型号编号@版本）；加气象站时是 WEATHER，只先列气象类。 */
 export const openInstall = (page: 'add-box' | 'add-probe' | 'add-weather', params: { station_id?: string; unit_id?: string; device_id?: string; replace?: string; old_disposition?: Disposition; order_id?: string; template?: string } = {}) => visit(page, params, false)
+/** 去接入排查（平台人员），直接查出这台。 */
+export const openAccessCheck = (box: { gateway_id: string; serial_no?: string | null }) => visit('access-check', { q: box.serial_no || box.gateway_id }, false)
 /** 换探头：去加新的，先选好旧探头的型号。 */
 export const openNewProbe = (gatewayId: string, old?: Pick<ProbeDetail, 'template_id' | 'template_version'>) =>
   openInstall('add-probe', { device_id: gatewayId, template: old?.template_id ? `${old.template_id}@${old.template_version}` : undefined })
