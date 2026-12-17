@@ -84,7 +84,8 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
   if (!detail) return <section className="devices">{back}{typeof problem === 'object' ? <ErrorState message={problem.message} onRetry={() => { setProblem(''); void load(false) }} /> : <Loading />}</section>
 
   const { box, unit, station } = detail, scrapped = box.state === 'SCRAPPED'
-  const can = (action: DeviceAction) => !scrapped && canDo(access, org, action)
+  // 报废的盒子上还有探头时要能取下来，别的都不能做
+  const can = (action: DeviceAction) => (!scrapped || action === 'REMOVE_PROBE') && canDo(access, org, action)
   // 当场读、改地址、校准、升级、改设置都要塘的范围；没装的没有，停用的只能看
   const placed = box.installed && unit?.status === 'ACTIVE' && station.status !== 'INACTIVE'
   const close = () => setPanel(null)

@@ -95,7 +95,7 @@ def resume(service, actor, org, replacement_id) -> dict:
 
 
 def cancel(service, actor, org, replacement_id) -> dict:
-    """只在探头开始搬之前，或者单子已经接不下去。已经装上的新盒子、取下和搬过的探头都不动。"""
+    """探头开始搬之前，或者当下接不下去的时候才行。已经装上的新盒子、取下和搬过的探头都不动。"""
 
     def stop(tx):
         _authorize(tx, write=True)
@@ -189,7 +189,6 @@ def _plan(tx, body):
             "new_gateway_id": new,
             "old_disposition": body.old_disposition,
             "order_id": body.order_id,
-            "sensor_ids": [sensor for sensor, _, _ in movable],
             "cleared_sensor_ids": cleared,
             "buses": buses,
             "ports": ports,
@@ -463,8 +462,9 @@ def _look(tx, row):
     seen.steps = done
     if row["state"] == "OPEN":
         seen.stuck = _stuck(tx, row, seen)
-    started = moved or retired or done["RENAME"]
-    seen.can_cancel = row["state"] == "OPEN" and (bool(seen.stuck) or not started)
+    # 搬了一半的，能接着做就接着做；对不上的、上次没做下去的，都能取消
+    started = moved or done["RENAME"]
+    seen.can_cancel = row["state"] == "OPEN" and (bool(seen.stuck) or row["blocked"] or not started)
     return seen
 
 
@@ -494,8 +494,6 @@ def _stuck(tx, row, seen):
         return f"旧盒子已经装到{_place_name(tx, seen.old_place)}，{ends}{back}"
     if not seen.moved and seen.on_new - (set() if seen.new_place else seen.cleared):
         return f"新盒子上有别的探头在用，{ends}先把它们取下或换走再接着做，或者取消这次换新。"
-    if {str(value) for value in row["sensor_ids"]} - seen.on_old - seen.on_new:
-        return f"要搬的探头里有的已经换到别的盒子或取下了，{ends}请取消后重新换。"
     if not seen.on_old:
         return None
     names = _probe_names(tx, row)
@@ -526,7 +524,9 @@ def _route(row, seen, names):
         same = [bus_id for bus_id in serial if planned in (None, bus_id) and serial[bus_id] == own]
         if not same:
             whose = _listed([sensor], names)
-            return f"{whose}的通信参数和开始换新时的不一样，这次换新接不下去。请取消后重新换。"
+            # 搬过几只以后，取消了也不能重新换到这台，只能先处理这一只
+            way = "先在旧盒子那里取下它再接着做，或者取消这次换新。" if seen.moved else "请取消后重新换。"
+            return f"{whose}的通信参数和开始换新时的不一样，这次换新接不下去。{way}"
         free = [bus_id for bus_id in same if (bus_id, device["modbus_address"]) not in used]
         if not free:
             return (
@@ -568,7 +568,6 @@ def _same_ports(row, config):
 def _view(tx, row, seen, blocked=None):
     labels = {**STEPS, "RETIRE_OLD": "旧盒子报废" if row["old_disposition"] == "SCRAPPED" else "旧盒子拆回"}
     names = _probe_names(tx, row) if row["state"] != "DONE" else {}
-    ours = seen.arrived | {str(value) for value in row["sensor_ids"]}
 
     def named(sensors):
         return sorted(names.get(UUID(sensor)) or "探头" for sensor in sensors)
@@ -593,7 +592,7 @@ def _view(tx, row, seen, blocked=None):
         "pending_reason": pending,
         "can_cancel": row["state"] == "OPEN" and seen.can_cancel,
         # 取消之前要说清：哪几只已经在新盒子上，哪几只还在旧盒子上
-        "probes": {"new": named(ours & seen.on_new), "old": named(seen.on_old)}
+        "probes": {"new": named(seen.arrived & seen.on_new), "old": named(seen.on_old)}
         if row["state"] != "DONE"
         else {"new": [], "old": []},
         "new_place": place,
@@ -620,8 +619,19 @@ def _advance(service, actor, org, replacement_id):
         def run(tx):
             _authorize(tx, write=True)
             row = _row(tx, replacement_id, lock=True)
+            if row["state"] == "OPEN" and row["blocked"] != bool(blocked):
+                tx.execute(
+                    "UPDATE farm.device_replacements SET blocked=%s"
+                    " WHERE organization_id=%s AND replacement_id=%s",
+                    (bool(blocked), tx.org, replacement_id),
+                )
+                row = {**row, "blocked": bool(blocked)}
             seen = _look(tx, row)
-            return row, seen, _view(tx, row, seen, blocked)
+            why = blocked
+            if blocked and seen.on_old and (left := collection.retirement(tx, row["old_gateway_id"])):
+                gone = "报废" if left["disposition"] == "SCRAPPED" else "拆回"
+                why = {**blocked, "text": f"旧盒子已经{gone}，探头还没换到新盒子。{blocked['text']}"}
+            return row, seen, _view(tx, row, seen, why)
 
         return device_operations._step(service, actor, org, run)
 

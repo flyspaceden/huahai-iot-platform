@@ -286,6 +286,16 @@ it('已报废的只能看', async () => {
   expect(screen.getAllByRole('button').map(item => item.textContent)).toEqual(['‹ 设备'])
 })
 
+it('已报废的盒子上还有探头：只能取下', async () => {
+  detail = boxDetail({ box: boxInfo('SCRAPPED'), unit: null, probes: [probeDetail()] })
+  await open()
+  const before = screen.getAllByRole('button').length
+  expand()
+  expect(screen.getAllByRole('button')).toHaveLength(before + 1)
+  fireEvent.click(button('取下')!)
+  expect(screen.getByRole('dialog', { name: '取下探头' })).toBeVisible()
+})
+
 it('没有这台设备，或者看不到', async () => {
   request.mockRejectedValue(failure('RESOURCE_NOT_FOUND', 404))
   render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={ownerAccess()} />)

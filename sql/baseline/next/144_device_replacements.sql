@@ -1,6 +1,6 @@
 -- 144：换一台新盒子（计划 docs/plans/DEVICE_MANAGEMENT_STEPS234_PLAN_20261216.md Task 13）。
 --   farm.device_replacements  一张换新单：哪台换成哪台、装到哪口塘、新盒子上原有的哪几只探头要先取下、
---     每一路的通信参数、换完以后两台各叫什么。只记要做什么；做到哪一步由探头、盒子、设置的实际状态算，不另存。
+--     每一路的通信参数、换完以后两台各叫什么。只记要做什么和上次有没有卡住；做到哪一步由探头、盒子、设置的实际状态算，不另存。
 --   farm.device_replacement_allowed()   当前电脑后台账号有没有“加盒子”（gateway:create）。另两样权限在农事侧核。
 --   farm.device_replacement_rename(uuid) 按换新单把两台盒子改名，内部用 136 的 iot.set_gateway_display_name。
 -- 不改已有数据和别的函数，不动 farm.history_projection_contract 登记的对象。可重复执行。
@@ -18,7 +18,6 @@ CREATE TABLE IF NOT EXISTS farm.device_replacements (
     new_gateway_id uuid NOT NULL,
     old_disposition text NOT NULL CHECK (old_disposition IN ('DETACHED', 'SCRAPPED')),
     order_id uuid,
-    sensor_ids uuid[] NOT NULL,
     cleared_sensor_ids uuid[] NOT NULL DEFAULT '{}',
     buses jsonb NOT NULL CHECK (jsonb_typeof(buses) = 'array'),
     ports jsonb NOT NULL CHECK (jsonb_typeof(ports) = 'object'),
@@ -29,6 +28,7 @@ CREATE TABLE IF NOT EXISTS farm.device_replacements (
     CHECK (new_name <> old_name),
     since_revision bigint NOT NULL,
     state text NOT NULL DEFAULT 'OPEN' CHECK (state IN ('OPEN', 'DONE', 'CANCELLED')),
+    blocked boolean NOT NULL DEFAULT false,
     created_by uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_by uuid NOT NULL,
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS farm.device_replacements (
     CHECK ((state = 'OPEN') = (closed_at IS NULL))
 );
 COMMENT ON TABLE farm.device_replacements IS '换一台新盒子：只记要做什么，做到哪由实际状态算';
-COMMENT ON COLUMN farm.device_replacements.sensor_ids IS '建单时旧盒子上要搬的探头';
+COMMENT ON COLUMN farm.device_replacements.blocked IS '上次接着做没做下去：这时搬了一半也能取消';
 COMMENT ON COLUMN farm.device_replacements.old_was IS '建单时旧盒子的名字：中途有人改过就不再改它；new_was 同理';
 COMMENT ON COLUMN farm.device_replacements.cleared_sensor_ids IS '建单时还记在新盒子名下、要先取下的探头';
 COMMENT ON COLUMN farm.device_replacements.ports IS '旧盒子的每一路接到新盒子的哪一路';
@@ -53,7 +53,7 @@ CREATE POLICY company_boundary ON farm.device_replacements
 CREATE UNIQUE INDEX IF NOT EXISTS device_replacements_open_old_idx ON farm.device_replacements(old_gateway_id) WHERE state = 'OPEN';
 CREATE UNIQUE INDEX IF NOT EXISTS device_replacements_open_new_idx ON farm.device_replacements(new_gateway_id) WHERE state = 'OPEN';
 REVOKE ALL ON farm.device_replacements FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE (state, updated_by, updated_at, closed_at) ON farm.device_replacements TO huahai_farm_runtime;
+GRANT SELECT, INSERT, UPDATE (state, blocked, updated_by, updated_at, closed_at) ON farm.device_replacements TO huahai_farm_runtime;
 GRANT SELECT ON farm.device_replacements TO huahai_farm_iot_read_owner;
 
 CREATE OR REPLACE FUNCTION farm.device_replacement_allowed() RETURNS boolean

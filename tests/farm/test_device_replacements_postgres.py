@@ -588,6 +588,104 @@ def test_names_do_not_pile_up_and_a_new_name_is_kept(b):
     assert name(b, old) == "人手改的新名" and name(b, new) == "三号"
 
 
+def half_moved(b, monkeypatch):
+    """探头登记到新盒子了，设置还没存就断了。返回 (旧盒子, 探头, 新盒子, 单子)。"""
+    old, sensors = b.filled(1, 2)
+    new = fresh(b)
+    crash_once(b, monkeypatch, 2)
+    with pytest.raises(Crash):
+        start(b, old, new)
+    assert {where(b, sensor)[0] for sensor in sensors} == {new}
+    return old, sensors, new, opened(b, old)
+
+
+def take_off(b, sensor):
+    return data(send(b, sensor, request(b, sensor)), 201)
+
+
+def leave(b, gateway, how="DETACHED"):
+    body = b.command(m.GatewayRetirement, [("GATEWAY", gateway)], occurred_at=datetime.now(UTC))
+    b.run(lambda tx: (service.detach if how == "DETACHED" else service.scrap)(tx, gateway, body))
+
+
+@pytest.mark.parametrize("when", ["BEFORE_MOVE", "BEFORE_SAVE", "BEFORE_RETIRE"])
+def test_taking_one_probe_off_does_not_stop_the_rest(b, monkeypatch, when):
+    from huahai_iot_farm import collection_service
+
+    if when == "BEFORE_MOVE":
+        old, [first, second], new, half = waiting(b)
+        online(b, new)
+    elif when == "BEFORE_SAVE":
+        old, [first, second], new, half = half_moved(b, monkeypatch)
+    else:
+        old, [first, second] = b.filled(1, 2)
+        new = fresh(b)
+
+        def early(*_):
+            raise FarmError("COLLECTION_RETIRE_TOO_EARLY", "太早", 409)
+
+        with monkeypatch.context() as held:
+            held.setattr(collection_service, "detach", early)
+            blocked = data(start(b, old, new), 201)
+        assert "旧盒子刚登记过" in blocked["blocked"]["text"]
+        assert [s["code"] for s in blocked["steps"] if not s["done"]] == ["RETIRE_OLD"]
+        half = blocked["replacement_id"]
+    take_off(b, first)
+    finished(carry_on(b, half))
+    assert where(b, second)[0] == new and len(b.assets(new)) == 1 and b.assets(old) == set()
+    assert retired(b, old)
+
+
+def test_taking_off_the_probe_whose_address_is_taken_lets_it_go_on(b, monkeypatch):
+    old, [first, second], new, half = half_moved(b, monkeypatch)
+    data(b.save(new, [b.probe(b.ua, 1)]))
+    text = carry_on(b, half)["blocked"]["text"]
+    assert "地址 1" in text and "取下" in text
+    take_off(b, first)
+    finished(carry_on(b, half))
+    assert where(b, second)[0] == new and len(b.assets(new)) == 2
+
+
+@pytest.mark.parametrize("how", ["DETACHED", "SCRAPPED"])
+def test_old_box_gone_while_the_new_one_is_offline_can_be_cancelled(b, how):
+    old, sensors, new, half = waiting(b)
+    leave(b, old, how)
+    stopped_at = carry_on(b, half)
+    text = stopped_at["blocked"]["text"]
+    assert "旧盒子已经" + ("拆回" if how == "DETACHED" else "报废") in text and "不在线" in text
+    assert stopped_at["can_cancel"] and data(read(b, half))["can_cancel"]
+    assert data(post(b, f"/{half}/cancel"))["state"] == "CANCELLED"
+    assert {where(b, sensor)[0] for sensor in sensors} == {old}
+
+
+def test_whatever_cannot_go_on_right_now_can_be_cancelled(b, monkeypatch):
+    """探头搬过去了，可是指标停用、设置存不上：当下接不下去，就能取消；能接着做了又不能。"""
+    old, sensors, new, half = half_moved(b, monkeypatch)
+    assert data(read(b, half))["can_cancel"] is False
+    with disabled(b):
+        blocked = carry_on(b, half)
+        assert blocked["state"] == "OPEN" and blocked["blocked"]["text"] and blocked["can_cancel"]
+        assert data(read(b, half))["can_cancel"]  # 关掉再打开也一样
+        assert data(post(b, f"/{half}/cancel"))["state"] == "CANCELLED"
+    assert {where(b, sensor)[0] for sensor in sensors} == {new} and pond(b, old) == b.ua
+    data(post_sync(b, new), 201)  # 到新盒子再发一次，两台都存好
+    assert len(b.assets(new)) == 2 and b.assets(old) == set()
+
+
+def test_probes_on_a_scrapped_box_can_be_taken_off_and_added_elsewhere(b, monkeypatch):
+    """盒子页靠这两样放开“取下”：报废的盒子照样列出探头，带着取下要用的版本。"""
+    old, sensors, new, half = half_moved(b, monkeypatch)
+    leave(b, new, "SCRAPPED")
+    page = data(b.boss.http.get(f"{FARM}{b.org}/device-board/{new}"))
+    assert page["box"]["state"] == "SCRAPPED" and all(p["expected"] for p in page["probes"])
+    assert len(page["probes"]) == 2
+    for sensor in sensors:
+        take_off(b, sensor)
+    third = fresh(b)
+    data(b.save(third, [b.probe(b.ua, 1), b.probe(b.ua, 2)]))
+    assert len(b.assets(third)) == 2
+
+
 # ── 同时做 ───────────────────────────────────────────────────────────────────
 
 
@@ -608,21 +706,15 @@ def test_moving_one_probe_away_at_the_same_time_leaves_nothing_half_done(b):
     done = data(swap, 201)
     if done["state"] == "OPEN":
         done = data(post(b, f"/{done['replacement_id']}/continue"))
-    if done["state"] == "OPEN":  # 单子上的一只被换走了：不照旧单子做，取消再来
-        stopped(done, "换到别的盒子")
-        moved = where(b, second)[0] == new
-        data(post(b, f"/{done['replacement_id']}/cancel"))
-        done = None if moved else data(start(b, old, new), 201)
-    if done:
-        finished(done)
-        assert where(b, second)[0] == new
+    finished(done)  # 一只被换走了，另一只照搬
+    assert where(b, second)[0] == new
     assert where(b, first)[0] == (aside if single.status_code == 201 else new)
     for box in (new, aside):
         assert b.sides(box) == ([], [])
 
 
-def test_a_probe_taken_elsewhere_in_between_stops_the_rest(b, monkeypatch):
-    """算好要搬哪几只以后，别人先把其中一只换走了：不抢回来，停下说明，取消再来。"""
+def test_a_probe_taken_elsewhere_in_between_only_leaves_itself_out(b, monkeypatch):
+    """算好要搬哪几只以后，别人先把其中一只换走了：不抢回来，其余照搬。"""
     old, [first, second] = b.filled(1, 2)
     new, aside = fresh(b), b.filled(9)[0]
     online(b, aside)
@@ -634,9 +726,6 @@ def test_a_probe_taken_elsewhere_in_between_stops_the_rest(b, monkeypatch):
         return real(service, actor, org, target, moves, **values)
 
     monkeypatch.setattr(device_operations, "relocate", relocate)
-    half = stopped(data(start(b, old, new), 201), "换到别的盒子")
-    assert where(b, first)[0] == aside and where(b, second)[0] == old
-    data(post(b, f"/{half['replacement_id']}/cancel"))
     finished(data(start(b, old, new), 201))
     assert where(b, first)[0] == aside and where(b, second)[0] == new
 
