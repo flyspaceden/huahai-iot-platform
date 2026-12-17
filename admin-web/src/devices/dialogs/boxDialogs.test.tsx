@@ -132,7 +132,7 @@ describe('改探头地址', () => {
 
   it('上次结果不确定：打开就是核对，不能再写', async () => {
     open('LD758C_ID_0064_V1', { ...task, status: 'UNCERTAIN', reconciled_address: null })
-    expect(await screen.findByRole('button', { name: '只读核对旧地址 1' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '读旧地址 1' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('checkbox'))
     expect(screen.getByRole('button', { name: '改地址' })).toBeDisabled()
   })
@@ -150,7 +150,7 @@ describe('改探头地址', () => {
     // 挑了同一个新地址，也要真的写一次
     click('下一步')
     await waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled())
-    expect(screen.queryByText(/写入及读回均已验证/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/地址已经改好/)).not.toBeInTheDocument()
     expect(api.mutate).not.toHaveBeenCalled()
   })
 
@@ -197,10 +197,10 @@ describe('改探头地址', () => {
   it('写到一半关掉再打开：刷新读到写成了，自动存设置', async () => {
     const state = { ...task, status: 'SENT' }
     open('LD758C_ID_0064_V1', state)
-    expect(await screen.findByText(/等待盒子回报/)).toBeInTheDocument()
+    expect(await screen.findByText('等盒子回报')).toBeInTheDocument()
     state.status = 'APPLIED'
     api.mutate.mockResolvedValue({ revision: 5 })
-    click('刷新上一笔任务')
+    click('重新读取')
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('地址已改成 5，要重新校准'))
     expect(paths()).toEqual([`/gateways/${ids.box}/address-changes/r/apply`])
   })
