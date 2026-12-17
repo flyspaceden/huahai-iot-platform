@@ -1,0 +1,19 @@
+// 盒子页各张卡片共用的一行“名目 内容 按钮”，和几个写法。
+import type { ReactNode } from 'react'
+import { busCountFrom } from '../../busName'
+import { shortDateTime } from '../../timeText'
+import type { BoxDetail, Reading } from '../devices.api'
+
+export function Line({ name, children, action }: { name: string; children: ReactNode; action?: ReactNode }) {
+  return <div className="box-line"><span className="devices-muted">{name}</span><div className="box-line__value">{children}</div>{action}</div>
+}
+
+/** “12-16 10:00”，不带秒。 */
+export const when = (value: string | null) => shortDateTime(value).replace(/:\d\d$/, '')
+export const day = (value: string) => shortDateTime(value).split(' ')[0]
+export const readingText = (item: Reading) => item.value === null ? '—' : `${Number(item.value.toPrecision(6))}${item.unit && !['—', '-'].includes(item.unit) ? ` ${item.unit}` : ''}`
+
+/** 这台盒子有几路：按塘成员看不到通信参数，用探头接过的路数。 */
+export const busCount = (detail: BoxDetail) => detail.technical?.buses.length || busCountFrom('', detail.probes.map(probe => probe.bus_id))
+/** “第 1 路”；只有一路的盒子返回空。 */
+export const busLabel = (busId: string, count: number) => count > 1 ? `第 ${/(\d+)$/.exec(busId)?.[1] ?? busId} 路` : ''
