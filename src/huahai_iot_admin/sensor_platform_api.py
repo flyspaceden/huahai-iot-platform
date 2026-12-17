@@ -66,6 +66,8 @@ class PlatformModelPut(_Body):
     use_kind: UseKind
     factory_address: FactoryAddress | None = None
     address_profile: AddressProfile | None = None
+    # 这版发布时没填厂家的才用得上
+    manufacturer: str = Field(default="", max_length=128)
 
 
 class PlatformModelEdit(_Body):
@@ -150,20 +152,23 @@ def install_sensor_platform_routes(
     ):
         target = f"{body.template_id}:{body.version}"
         command = command_value(request, principal, "sensor.model.platform.put", target)
-        # 已发布的改不了厂家，没填的要先发新版
+        # 在用的旧版厂家没填：当场填进名单，公司已发布的那版不动
         source = await rpc(
             "sensor.read",
             "SELECT admin_rpc.sensor_template_version_get(%s::uuid,%s::text,%s::bigint)",
             (str(body.organization_id), body.template_id, body.version),
             organization_id=str(body.organization_id),
         )
-        if manufacturer_missing(source["manufacturer"]):
+        if manufacturer_missing(source["manufacturer"]) and manufacturer_missing(body.manufacturer):
             raise api_error(422, "MANUFACTURER_REQUIRED", MANUFACTURER_REQUIRED_TEXT)
         meta = body.model_dump(include={"display_name", "use_kind", "factory_address", "address_profile"})
         value = await rpc(
             PLATFORM_ACTION,
-            "SELECT admin_rpc.sensor_template_platform_put(%s::uuid,%s,%s::bigint,%s::jsonb,%s::jsonb)",
-            (str(body.organization_id), body.template_id, body.version, Jsonb(meta), Jsonb(command)),
+            "SELECT admin_rpc.sensor_template_platform_put(%s::uuid,%s,%s::bigint,%s,%s::jsonb,%s::jsonb)",
+            (
+                str(body.organization_id), body.template_id, body.version, body.manufacturer,
+                Jsonb(meta), Jsonb(command),
+            ),
             write=True,
         )
         return success(request, value, status_code=201)

@@ -175,7 +175,7 @@ export type PlatformModel = ModelSettings & {
   status: 'LISTED' | 'HIDDEN'; version_lock: number; source_organization: { id: string; name: string }; in_use: number
   published_at: string; updated_at: string
 }
-export type NewPlatformModel = ModelSettings & { organization_id: string; template_id: string; version: number }
+export type NewPlatformModel = ModelSettings & { organization_id: string; template_id: string; version: number; /** 这一版发布时没填厂家的才带 */ manufacturer?: string }
 export type PlatformModelChanges = Partial<ModelSettings & { status: PlatformModel['status'] }>
 export type ModelRequest = {
   request_id: string; organization: { id: string; name: string }; requested_by_name: string

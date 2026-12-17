@@ -147,6 +147,7 @@ DROP FUNCTION IF EXISTS admin_rpc.sensor_model_request_list(text);
 DROP FUNCTION IF EXISTS admin_rpc.sensor_model_request_list_company(uuid);
 DROP FUNCTION IF EXISTS admin_rpc.sensor_model_request_create(uuid, text, text, text, jsonb);
 DROP FUNCTION IF EXISTS admin_rpc.sensor_template_platform_edit(text, bigint, jsonb, bigint, jsonb);
+DROP FUNCTION IF EXISTS admin_rpc.sensor_template_platform_put(uuid, text, bigint, text, jsonb, jsonb);
 DROP FUNCTION IF EXISTS admin_rpc.sensor_template_platform_put(uuid, text, bigint, jsonb, jsonb);
 DROP FUNCTION IF EXISTS admin_rpc.sensor_template_platform_list();
 DROP FUNCTION IF EXISTS admin_rpc.sensor_template_platform_items(text, bigint);

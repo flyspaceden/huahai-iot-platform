@@ -179,7 +179,11 @@ RETURNS TABLE(template_id text, version bigint, manufacturer text, model_name te
   display_name text, use_kind text, factory_address integer, address_profile text, platform boolean)
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
   -- 平台已不列出、又是从平台复制来的：不再让选。公司自己发布的同内容型号照列。已存的设置和已建的任务不查这里，照常能用
-  WITH own AS (SELECT * FROM iot.sensor_template_versions v WHERE v.organization_id = org AND NOT EXISTS (
+  -- 厂家用名单里的：公司那份发布时可能没填，加到名单时才填上
+  WITH own AS (SELECT v.template_id, v.version, v.model_name, v.canonical_template, v.template_hash, coalesce(
+      (SELECT p.manufacturer FROM iot.sensor_template_platform p WHERE p.template_id = v.template_id
+        AND p.version = v.version AND p.canonical_template = v.canonical_template), v.manufacturer) AS manufacturer
+    FROM iot.sensor_template_versions v WHERE v.organization_id = org AND NOT EXISTS (
     SELECT 1 FROM iot.sensor_template_platform p
     WHERE p.template_id = v.template_id AND p.version = v.version AND p.status = 'HIDDEN'
       AND p.source_draft_id = v.source_draft_id AND p.source_organization_id <> org)),
@@ -250,8 +254,10 @@ ALTER FUNCTION admin_rpc.sensor_template_platform_list() OWNER TO huahai_admin_r
 REVOKE ALL ON FUNCTION admin_rpc.sensor_template_platform_list() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION admin_rpc.sensor_template_platform_list() TO huahai_admin_login;
 
+-- p_manufacturer：这版发布时没填厂家的，加进来时当场填；填过的用原来的
+DROP FUNCTION IF EXISTS admin_rpc.sensor_template_platform_put(uuid, text, bigint, jsonb, jsonb);  -- 本文件旧稿的写法
 CREATE OR REPLACE FUNCTION admin_rpc.sensor_template_platform_put(p_organization uuid, p_template text,
-    p_version bigint, p_meta jsonb, command_value jsonb) RETURNS jsonb
+    p_version bigint, p_manufacturer text, p_meta jsonb, command_value jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
 DECLARE
   route constant text := 'sensor.model.platform.put';
@@ -261,11 +267,15 @@ BEGIN
   actor := admin_rpc.role_settings_actor();
   key_hash := admin_rpc.insurer_command_key(route, command_value);
   cached := admin_rpc.begin_idempotent_write(actor, route, key_hash, encode(public.digest(jsonb_build_object(
-    'organization', p_organization, 'template', p_template, 'version', p_version, 'meta', p_meta)::text,
+    'organization', p_organization, 'template', p_template, 'version', p_version,
+    'manufacturer', p_manufacturer, 'meta', p_meta)::text,
     'sha256'), 'hex'));
   IF cached IS NOT NULL THEN RETURN cached; END IF;
   SELECT * INTO source FROM farm.sensor_template_source(p_organization, p_template, p_version);
   IF source.template_id IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
+  IF btrim(source.manufacturer) IN ('', '待人工确认') THEN source.manufacturer := btrim(p_manufacturer); END IF;
+  IF coalesce(source.manufacturer, '') IN ('', '待人工确认') THEN
+    RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
   INSERT INTO iot.sensor_template_platform (template_id, version, source_organization_id, manufacturer, model_name,
     hardware_revision, protocol_type, canonical_template, template_hash, evidence_snapshot, sample_frames_snapshot,
     source_draft_id, published_by, published_at, display_name, use_kind, factory_address, address_profile, updated_by)
@@ -289,9 +299,9 @@ BEGIN
   PERFORM admin_rpc.finish_idempotent_write(actor, route, key_hash, result);
   RETURN result;
 END $$;
-ALTER FUNCTION admin_rpc.sensor_template_platform_put(uuid, text, bigint, jsonb, jsonb) OWNER TO huahai_admin_rpc_owner;
-REVOKE ALL ON FUNCTION admin_rpc.sensor_template_platform_put(uuid, text, bigint, jsonb, jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION admin_rpc.sensor_template_platform_put(uuid, text, bigint, jsonb, jsonb) TO huahai_admin_login;
+ALTER FUNCTION admin_rpc.sensor_template_platform_put(uuid, text, bigint, text, jsonb, jsonb) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.sensor_template_platform_put(uuid, text, bigint, text, jsonb, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.sensor_template_platform_put(uuid, text, bigint, text, jsonb, jsonb) TO huahai_admin_login;
 
 -- p_patch 只带要改的项；带 null 就是清空（出厂地址、改地址型号）
 CREATE OR REPLACE FUNCTION admin_rpc.sensor_template_platform_edit(p_template text, p_version bigint,
