@@ -1,5 +1,5 @@
 // 让盒子对一只探头当场读一次（只读一次寄存器，不改配置、不开始采集），结果用大白话说。
-// 用在：设备中心“查看为什么没数据”（进来自动读一次）、加探头第 3 步每只等数据的探头旁的“当场读一次”。
+// 用在：盒子页每只探头的“当场读一次”、加探头等数据时的“当场读一次”。
 // 发起、轮询、解码与“检查连接”同一套（sensorDiagnosticRead）。探头按“这台盒子 + 哪一路 + 地址”在当前已生效配置里找
 // （设备中心的探头编号是实物编号，和配置里的技术编号不是同一个），用它的型号第一个能试读的读取块。
 import { probeReferenceName } from '../probeReference'
@@ -10,6 +10,7 @@ import type { ProtocolMetric } from '../types'
 import { busName, soleBus } from '../busName'
 import { Button, Select } from '../design'
 import { BOX_BUSY_HINT, DIAGNOSTIC_POLL_UNTIL_EXPIRED, configReadiness, diagnosticBlock, diagnosticRequestError, previewDiagnostic, runDiagnosticRead, type DiagnosticState } from '../sensorDiagnosticRead'
+import { reasonOf } from '../useCommand'
 import '../probe-notice.css'
 
 // 不按“运行状态多久没报告”判断盒子不在线：现场盒子程序（1.1.0）只在开机 / 改配置时报告运行状态，有时连这也没有，
@@ -42,13 +43,19 @@ function badFrameText(code: string | null) {
   return '盒子读这只探头时出错：请检查探头供电、接线和地址后再读一次。'
 }
 
-export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, snapshot, config, metrics, compact = false, blocked = false, onRunning }: { gatewayId: string; target: ProbeTarget; sensorName?: string
+export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, snapshot, config, metrics, compact = false, blocked = false, network, hasData = false, onRunning, onAgain }: { gatewayId: string; target: ProbeTarget; sensorName?: string
   /** 同一台盒子上另一只探头正在试读（服务端一台盒子同一时间只接一个）：“再读一次”先不能点 */
   blocked?: boolean
   /** 告诉页面这里是否正在试读，好让同一台盒子的其他“当场读一次”先等一等 */
   onRunning?: (running: boolean) => void
   /** 盒子的配置（确认收到数据页读到的）；试读只用已生效的那份 */
-  snapshot: Snapshot; config: CollectionConfig; metrics: ProtocolMetric[]
+  snapshot: Snapshot; config: CollectionConfig; metrics: Array<Pick<ProtocolMetric, 'code' | 'name'>>
+  /** 盒子怎么上网：知道型号时只说该看的那一样 */
+  network?: 'LTE' | 'WIFI'
+  /** 平台上有这只探头的数据：读到了就不用再提断电重启 */
+  hasData?: boolean
+  /** “再读一次”改由页面重读盒子配置后重来；不给时用手上这份配置再读 */
+  onAgain?: () => void
   /** 放在探头行里时不再重复标题 */
   compact?: boolean }) {
   const api = usePondApi()
@@ -98,6 +105,8 @@ export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, 
       } catch { /* 解不出数值不影响“探头有回应”的结论；原始报文仍可看 */ }
     } catch (reason) {
       if (!live()) return
+      // 盒子现在用的设置里没有这一路：和找不到探头一样处理
+      if (reasonOf(reason) === 'DIAGNOSTIC_BUS_INVALID') { setOutcome({ kind: 'missing' }); return }
       const refused = diagnosticRequestError(reason)
       setOutcome(refused.kind === 'unsynced' ? { kind: 'unsynced' } : refused.kind === 'busy' ? { kind: 'busy' } : { kind: 'error', text: refused.text })
     }
@@ -120,7 +129,7 @@ export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, 
   }, [running])
 
   const name = sensorName || '这只探头'
-  const again = <div className="probe-notice__actions"><Button disabled={blocked} onClick={() => void run()}>再读一次</Button>{blocked && <span className="probe-notice__hint">{BOX_BUSY_HINT}</span>}</div>
+  const again = <div className="probe-notice__actions"><Button disabled={blocked} onClick={() => onAgain ? onAgain() : void run()}>再读一次</Button>{blocked && <span className="probe-notice__hint">{BOX_BUSY_HINT}</span>}</div>
   const raw = (state: DiagnosticState) => state.raw_frame_hex && <details><summary>查看原始报文</summary><code>{state.raw_frame_hex}</code></details>
   const tone = outcome.kind === 'ok' ? 'ok' : outcome.kind === 'running' ? undefined : ['silent', 'bad', 'offline', 'waiting'].includes(outcome.kind) ? 'crit' : 'warn'
   return (
@@ -133,7 +142,7 @@ export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, 
       {outcome.kind === 'ok' && <>
         <p role="status"><strong>探头有回应</strong></p>
         {outcome.values && !!outcome.values.length && <ul aria-label="这次读到的数值">{outcome.values.map(([label, value]) => <li key={label}>{`${label}：${value}`}</li>)}</ul>}
-        <p>探头能读到，若后台仍没有数据，可能是盒子采集还没按新配置启动，可先给盒子断电重启一次。</p>
+        {!hasData && <p>探头能读到，若后台仍没有数据，可能是盒子采集还没按新配置启动，可先给盒子断电重启一次。</p>}
         {raw(outcome.state)}
       </>}
       {outcome.kind === 'silent' && <>
@@ -144,7 +153,7 @@ export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, 
           <li>A/B 线：探头的 A 接盒子的 A、B 接 B；接反了读不到，可以把两根线对调再试。</li>
           <li>共地：探头电源的负极（GND）要和盒子的地接在一起。</li>
           <li>{`地址：探头标签上的地址要和这里配置的地址 ${device?.modbus_address ?? target.address} 一致。`}</li>
-          <li>{`波特率：探头的波特率要和盒子这条总线一致${baudrate ? `（这里是 ${baudrate}）` : ''}。`}</li>
+          {baudrate && <li>{`波特率：探头的波特率要和盒子这一路一致（这里是 ${baudrate}）。`}</li>}
         </ol>
         {again}
       </>}
@@ -154,15 +163,15 @@ export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, 
         <p>等了约 1.5 分钟，盒子没有接这次检查。请检查：</p>
         <ol aria-label="盒子排查清单">
           <li>电源灯：盒子有没有通电、指示灯亮不亮。</li>
-          <li>网络灯：指示灯是否正常。4G 盒子看天线和 SIM 卡有没有插好，WiFi 盒子看 WiFi 有没有改过。</li>
+          <li>{`网络灯：指示灯是否正常。${network === 'WIFI' ? '看 WiFi 有没有改过。' : network === 'LTE' ? '看天线和 SIM 卡有没有插好。' : '4G 盒子看天线和 SIM 卡有没有插好，WiFi 盒子看 WiFi 有没有改过。'}`}</li>
           <li>还是不行：给盒子断电重启一次，等 1–2 分钟联网后再读一次。</li>
         </ol>
         {again}
       </>}
       {outcome.kind === 'empty' && <p role="status">这台盒子还没有任何采集配置，探头不会被读取：请先用“加探头”给这台盒子加上这只探头。</p>}
       {outcome.kind === 'unsynced' && <><p role="status">盒子还没有应用最新的采集配置，现在不能当场读（新配置要盒子联网后才会生效，一般 1–2 分钟）。一直不同步多半是盒子不在线：检查盒子供电和网络。</p>{again}</>}
-      {outcome.kind === 'missing' && <p role="status">当前生效的配置里找不到这只探头（可能刚改过配置还没同步到盒子），请到“传感器采集配置”核对。</p>}
-      {outcome.kind === 'disabled' && <p role="status">这只探头在采集配置里被停用了，盒子不会读它，所以没有数据：请到“传感器采集配置”里启用后再看。</p>}
+      {outcome.kind === 'missing' && <><p role="status">盒子现在用的设置里没有这只探头，可能刚改过，等盒子收到新设置再读一次。</p>{again}</>}
+      {outcome.kind === 'disabled' && <p role="status">这只探头被停用了，盒子不会读它，恢复使用后再看。</p>}
       {outcome.kind === 'unsupported' && <p role="status">这只探头的型号一次要读的寄存器太多，不能当场试读；请看下面的可能原因。</p>}
       {outcome.kind === 'busy' && <><p role="status">{BOX_BUSY_HINT}</p>{again}</>}
       {outcome.kind === 'error' && <><p role="status">{outcome.text}</p>{again}</>}
