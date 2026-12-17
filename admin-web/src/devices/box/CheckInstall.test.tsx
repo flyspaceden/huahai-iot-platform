@@ -59,6 +59,17 @@ it('对不上的排在最前，别的盒子的不列；待核对读数列出来'
   expect(Date.parse(query.get('time_to')!) - Date.parse(query.get('time_from')!)).toBe(31 * 86400_000)
 })
 
+it('探头的资料看不到：照样列出安装记录，说有看不到的', async () => {
+  const respond = request.getMockImplementation()!
+  request.mockImplementation(async (path, method, body) => {
+    if (/\/equipment\/sensors\/[^/]+$/.test(path)) throw Object.assign(new Error('x'), { status: 404, reasonCode: 'RESOURCE_NOT_FOUND' })
+    return respond(path, method, body)
+  })
+  open()
+  expect(await screen.findByText('换地方')).toBeVisible()
+  expect(screen.getByText('有对不上的记录你看不到，请联系公司负责人。')).toBeVisible()
+})
+
 it('登记：带设置版本和选中的探头；不确定存上没有时原样重发', async () => {
   candidates = [candidate]
   open()

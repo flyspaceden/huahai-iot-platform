@@ -85,7 +85,7 @@ export function diagnosticRequestError(reason: unknown): { kind: 'unsynced' } | 
   const code = reasonCode(reason)
   if (code === 'DIAGNOSTIC_DEVICE_NOT_READY') return { kind: 'unsynced' }
   if (code === 'DIAGNOSTIC_ALREADY_PENDING') return { kind: 'busy', text: BOX_BUSY_HINT }
-  if (code === 'DIAGNOSTIC_BUS_INVALID') return { kind: 'message', text: '盒子当前生效的配置里没有这条 485 总线，请到“传感器采集配置”核对。' }
+  if (code === 'DIAGNOSTIC_BUS_INVALID') return { kind: 'message', text: '盒子现在的设置里没有这一路，请到盒子页的“技术详情”核对。' }
   if (/^DIAGNOSTIC_CONTROL_/.test(code)) return { kind: 'message', text: '服务器上的试读服务暂时不可用，请稍后再试或联系管理员。' }
   return { kind: 'message', text: uiError(reason, '试读请求未完成，请核对盒子状态。') }
 }

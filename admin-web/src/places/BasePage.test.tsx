@@ -68,7 +68,7 @@ function access(): FunctionAccess {
   const company = (organization_id: string, codes: string[]) => ({ organization_id, surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: ['surface.backend.access', ...codes], version: 1, is_company_permission_owner: false })
   const every = ['station:update', 'gateway:read', 'gateway:create']
   return {
-    surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...every],
+    surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...every, ...adminCodes.filter(code => code === 'admin_job:create')],
     // 别家公司什么都能做，不能算到这家头上
     organization_permissions: [company(org, adminCodes), company(otherOrg, every)],
     route_permissions: [route('/stations/{station_code}', 'PATCH', 'station:update'), route('/gateway-onboardings', 'GET', 'gateway:read'), route('/gateway-onboardings', 'POST', 'gateway:create')],
@@ -159,9 +159,10 @@ it.each<[string, Partial<UnitBox>, Record<string, string>]>([
   ['查原因', { state: 'OFFLINE', next_action: 'DIAGNOSE' }, { workspace: 'device', device_id: 'b1', act: 'DIAGNOSE' }],
   ['当场读一次', { state: 'PROBE_NO_DATA', next_action: 'READ_NOW', next_device_id: 'p1' }, { workspace: 'device', device_id: 'b1', act: 'READ_NOW' }],
   ['加探头', { state: 'NO_PROBE', next_action: 'ADD_PROBE' }, { workspace: 'add-probe', device_id: 'b1' }],
+  ['去接入排查', { state: 'ACCESS_STOPPED', next_action: 'TROUBLESHOOT' }, { workspace: 'access-check', q: 'b1' }],
   ['接着装', { state: 'INSTALLING', next_action: 'RESUME_INSTALL', onboarding: { session_id: 's', step: null, mine: true, actor_name: null, expires_at: '', restartable: false } }, { workspace: 'add-box', station_id: station, unit_id: 'u1', device_id: 'b1' }],
 ])('状态后面的按钮直接打开那件事：%s', async (label, box, target) => {
-  adminCodes = ['gateway:create', 'sensor:create']
+  adminCodes = ['gateway:create', 'sensor:create', ...(label === '去接入排查' ? ['admin_job:create'] : [])]
   base.units = [unit(1, { boxes: [boxOn(1, { label: '要处理', state_text: '这里有件事', attention: true, ...box })] })]
   await open()
   expect(row('1号塘')).toHaveTextContent('这里有件事')

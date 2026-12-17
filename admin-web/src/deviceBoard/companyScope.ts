@@ -52,11 +52,10 @@ export function useOnboardingCompanies(access: FunctionAccess | undefined, opera
   }
 }
 
-/** 基地页用：地址栏只有 station_id、没有公司时，读出那个基地属于哪家。读不到就按平常的规则选公司。 */
-export function useStationCompany(active: boolean): { pending: boolean; companyId?: string } {
+/** 外壳用：地址里只有基地、没有公司时，读出那个基地属于哪家；基地编号为空时不读。读不到就按平常的规则选公司。 */
+export function useStationCompany(requested: string): { pending: boolean; companyId?: string } {
   const [read, setRead] = useState<{ stationId: string; companyId?: string } | null>(null)
-  const query = new URLSearchParams(window.location.search)
-  const stationId = active && adminApi.mode === 'api' && !query.get('company_id') ? query.get('station_id') ?? '' : ''
+  const stationId = adminApi.mode === 'api' ? requested : ''
   useEffect(() => {
     if (!stationId) return
     const controller = new AbortController()

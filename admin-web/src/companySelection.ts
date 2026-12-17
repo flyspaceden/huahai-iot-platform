@@ -10,7 +10,7 @@ type CompanyList = { state: 'idle' | 'loading' | 'ready' | 'failed'; companies: 
 /** 与 useFarmCompany 中的 FARM_COMPANY_EVENT 同名（这里不引用 pondBoard，避免外壳首屏带上页面代码）。 */
 export const FARM_COMPANY_EVENT = 'huahai-farm-company-changed'
 /** 属于某一家公司的地址栏参数：换公司时去掉。 */
-const COMPANY_SCOPED_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'people_member_id', 'quality-report', 'device_station', 'device_pond', 'install']
+const COMPANY_SCOPED_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'people_member_id', 'quality-report', 'device_station', 'device_pond', 'install', 'replace', 'order_id', 'old_disposition', 'sensor_bus', 'sensor_address', 'check', 'act', 'template', 'device_view', 'q']
 
 /** 分页读全“我的公司”，读不全就报错，不把一部分当成全部（农事接口按需动态加载，不进外壳首屏）。 */
 async function loadMyCompanies() {
@@ -101,21 +101,39 @@ function writeCompany(id: string, drop: readonly string[] = []) {
 }
 
 const unsaved = new Set<object>()
-/** 页面有没保存的内容时登记，切公司前先问。 */
+/** 有没保存内容的那一页的地址：浏览器后退时地址已经变了，选“留下”要换回来。 */
+let keptAddress = ''
+/** 页面有没保存的内容时登记：切公司、点菜单、浏览器后退、退出登录、关标签页前先问。 */
 export function useUnsavedGuard(dirty: boolean): void {
   useEffect(() => {
     if (!dirty) return
-    const token = {}
+    const token = {}, warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
     unsaved.add(token)
-    return () => { unsaved.delete(token) }
+    window.addEventListener('beforeunload', warn)
+    return () => { unsaved.delete(token); window.removeEventListener('beforeunload', warn) }
   }, [dirty])
+  useEffect(() => { if (dirty) keptAddress = window.location.pathname + window.location.search + window.location.hash })
+}
+
+/** 有没保存的内容先问；action：要做的事。 */
+export const confirmLeave = (action = '离开'): boolean => !unsaved.size || window.confirm(`还有没保存的内容，确定${action}吗？`)
+
+/**
+ * 浏览器前进后退：先问，选“留下”就把地址换回来，别的监听都收不到这次变化。要登记在捕获阶段，抢在页面自己的监听前面。
+ * 页面自己换页也发 popstate，那种不是浏览器发的（isTrusted 为 false），不问。
+ */
+export function holdBack(event: PopStateEvent): void {
+  if (!event.isTrusted || confirmLeave()) return
+  event.stopImmediatePropagation()
+  // 后退后再补一条，正好和后退前一样
+  window.history.pushState(null, '', keptAddress)
 }
 
 /** 切公司：有没保存的先问，取消返回 false。 */
 export function switchCompany(id: string, userId?: string): boolean {
   if (!id) return false
   if (id === urlCompany()) return true
-  if (unsaved.size && !window.confirm('还有没保存的内容，确定切换公司吗？')) return false
+  if (!confirmLeave('切换公司')) return false
   // 只记成员公司：下次打开农事页面时要能用
   if (list.state !== 'ready' || list.companies.some(company => company.organization_id === id)) rememberCompany(userId, id)
   writeCompany(id, COMPANY_SCOPED_KEYS)
@@ -137,8 +155,12 @@ export function useCompanyChoice({ hold, stationCompany, stationCompanies, userI
   const mine = (id?: string) => Boolean(id) && (!listed || options.some(company => company.organization_id === id))
   const companyId = mine(url) ? url : !url && mine(stationCompany) ? stationCompany! : hold || !listed ? '' : pickCompany(options, '', rememberedCompany(userId))
   const write = listed && !hold && Boolean(companyId) && companyId !== url
-  // 换掉不能用的公司时，属于它的参数一并去掉
-  useLayoutEffect(() => { if (write) writeCompany(companyId, url ? COMPANY_SCOPED_KEYS : []) }, [write, companyId, url])
+  // 换掉不能用的公司时，属于它的参数一并去掉；别人转来的盒子链接留着盒子编号，由盒子页说明看不到，不悄悄落到列表
+  useLayoutEffect(() => {
+    if (!write) return
+    const boxPage = new URLSearchParams(window.location.search).get('workspace') === 'device'
+    writeCompany(companyId, !url ? [] : boxPage ? COMPANY_SCOPED_KEYS.filter(key => key !== 'device_id') : COMPANY_SCOPED_KEYS)
+  }, [write, companyId, url])
   const member = companies.some(company => company.organization_id === companyId)
   useEffect(() => { if (member) rememberCompany(userId, companyId) }, [member, companyId, userId])
   return { companyId, options, pending: !hold && (write || state === 'loading') }

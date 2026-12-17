@@ -90,7 +90,7 @@ export const BUILTIN_CATALOG: PermissionCatalog = {
     ['pond_edit', 8, '建和改塘', 'd'], ['group_edit', 8, '建和改管理组', 'd'], ['pond_move_group', 8, '调整塘所属的组', 'd'], ['station_settings', 8, '基地设置', 'd'],
     ['pond_maps', 8, '上传和核对塘图', 'd'], ['pond_code_correct', 8, '更正塘号', 'd'], ['pond_geometry', 8, '维护塘的地理范围', 'a'], ['point_binding', 8, '绑定测点', 'a'],
     ['species', 9, '物种', 'd'], ['templates', 9, '模板', 'd'], ['formulas', 9, '参考公式', 'a'], ['overview_metrics', 9, '首页重点指标', 'a'],
-    ['repair', 10, '报修', 'd'], ['add_box', 10, '加盒子', 'd'], ['add_probe', 10, '加探头与接入新传感器', 'd'], ['box_move', 10, '盒子换塘与处理报修单', 'd'],
+    ['repair', 10, '报修', 'd'], ['add_box', 10, '加盒子', 'd'], ['add_probe', 10, '加探头', 'd'], ['box_move', 10, '盒子换塘与处理报修单', 'd'],
     ['probe_move', 10, '探头换盒', 'd'], ['probe_confirm', 10, '确认实物探头', 'd'], ['device_correct', 10, '更正或撤销设备登记', 'd'],
     ['gateway_config', 11, '网关与采集配置', 'o'], ['gateway_activate', 11, '网关启用和撤销', 'o'], ['gateway_credentials', 11, '轮换网关凭据', 'o'], ['sensor_calibrate', 11, '传感器标定', 'o'],
     ['control_relation', 11, '暂停或重新确认控制关系', 'a'], ['smart_feeding', 11, '智能饲喂', 'a'],
