@@ -258,7 +258,7 @@ def test_managed_return_without_new_sample_and_history_are_unchanged(reads_scene
     scene, now = reads_scene, datetime.now(UTC)
     register(scene, now - timedelta(days=7))
     store(scene, now - timedelta(days=6), 3.2)
-    scene.deploy(scene.gateways[0], scene.s.ids["ub"], now - timedelta(days=4))
+    scene.deploy(scene.gateways[0], scene.s.ids["ua2"], now - timedelta(days=4))
     scene.deploy(scene.gateways[0], scene.s.ids["ua"], now - timedelta(days=2))
     with scene.s.owner() as c:
         context(c, scene)
@@ -426,7 +426,7 @@ def test_legacy_current_is_unique_and_does_not_revive_after_a_b_a_without_new_sa
         current = rows(c, scene, **options)
         assert [item["event_id"] for item in current] == [new_event]
         assert current[0]["frozen"]["control_eligible"] is False
-    scene.deploy(scene.gateways[0], scene.s.ids["ub"], datetime.now(UTC))
+    scene.deploy(scene.gateways[0], scene.s.ids["ua2"], datetime.now(UTC))
     scene.deploy(scene.gateways[0], root["unit_id"], datetime.now(UTC))
     with scene.s.owner() as c:
         context(c, scene)

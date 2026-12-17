@@ -199,3 +199,13 @@ def test_new_routes_use_explicit_create_not_read_update_gateway_or_protocol_righ
     pond = parse_pond_request(request, str(uuid4()))
     assert pond.unit_id == unit and pond.resource_kind == "UNIT" and pond.resource_id == unit
     assert pond.created_operation_kind is None
+
+
+def test_probe_trial_read_and_address_change_need_create_permission_and_reads_stay_gateway_read():
+    base = "/api/iot/admin/v1/gateways/{gateway_id}/"
+    for kind in ("diagnostic-reads", "address-changes"):
+        for path in (base + kind, base + kind + "/{request_id}/reconcile"):
+            assert route_permission(path, "POST").code == "sensor:create"
+        for path in (base + kind, base + kind + "/{request_id}"):
+            assert route_permission(path, "GET").code == "gateway:read"
+    assert route_permission(base + "configuration", "PUT").code == "gateway:update"

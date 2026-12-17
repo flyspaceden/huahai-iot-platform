@@ -56,7 +56,7 @@ def test_unit_with_box_cannot_be_deactivated_until_box_leaves(collection_scene):
         deactivate(c, c.s.ids["ua"])
     assert refused.value.code == "UNIT_BOX_INSTALLED" and refused.value.status == 409
     assert status(c, "ua") == "ACTIVE"
-    c.deploy(c.gateways[0], c.s.ids["ub"], AT + timedelta(days=1))
+    c.deploy(c.gateways[0], c.s.ids["ua2"], AT + timedelta(days=1))
     assert deactivate(c, c.s.ids["ua"])["status"] == "INACTIVE"
 
 

@@ -143,7 +143,7 @@ def report(c, gateway, user=None, **kw):
 def test_pond_member_sees_and_reports_only_devices_in_own_ponds(collection_scene):
     """小程序按塘报修：普通成员（无 collection.read）只看 / 只报修装在自己可见塘里的设备，只看这些塘的报修单。"""
     c = collection_scene
-    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    ua, ub = c.s.ids["ua"], c.s.ids["ua2"]
     mine, other = c.gateways[0], c.gateways[1]
     c.deploy(mine, ua)
     c.deploy(other, ub)
@@ -247,7 +247,7 @@ def test_pond_member_with_deploy_permission_gets_version_and_only_updates_own_po
     """M8 后续：只有 collection.deploy（没有 collection.read）的按塘用户拿得到 version 才能开始 / 完成维修，
     而且只能处理自己可见塘里的报修单；响应仍是成员白名单。"""
     c = collection_scene
-    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    ua, ub = c.s.ids["ua"], c.s.ids["ua2"]
     c.deploy(c.gateways[0], ua)
     c.deploy(c.gateways[1], ub)
     peer = _scope_peer_to(c, ua)
@@ -344,7 +344,7 @@ def test_pending_changes_use_constant_queries_and_hide_invisible_ponds_for_membe
     from huahai_iot_farm import collection_service as service
 
     c = collection_scene
-    ua, ub = c.s.ids["ua"], c.s.ids["ub"]
+    ua, ub = c.s.ids["ua"], c.s.ids["ua2"]
     source, target = (str(g) for g in c.gateways[:2])
     c.deploy(source, ub)  # 源盒子在成员看不见的塘
     c.deploy(target, ua)
