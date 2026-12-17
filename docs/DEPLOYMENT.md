@@ -4928,18 +4928,19 @@ S=/data/import/device2-<日期>; install -d -m 0700 "$S" && tar -xf device2-<日
 
 ```bash
 B=/data/backups/huahai-device2-$(date +%Y%m%d); install -d -m 0700 "$B"
-pgdb huahai_iot < "$S/scripts/release/checks/device_redesign_preflight.sql" | tee "$B/check-before.txt"
+set -o pipefail
+pgdb huahai_iot < "$S/scripts/release/checks/device_redesign_preflight.sql" | tee "$B/check-before.txt" && echo "跑完了"
 ```
 
-一共 17 项，每项上面写着什么算正常、看到什么要停。输出带公司和盒子编号，只留在服务器上。
+**看到第 17 项和“跑完了”才算跑完**，中途报错后面的项就没查。一共 17 项，每项上面写着什么算正常、看到什么要停。输出带公司和盒子编号，只留在服务器上。
 
 | 停下，先查清 | 处理完再往下走 | 记下来，不挡上线 |
 |---|---|---|
 | 1 历史合同不是 `t`、账号绕不过行级安全 | 3 有长事务 | 6 停在 PENDING 的旧登记 |
 | 2 迁移停的位置不对 | 4 有装到一半的盒子、没处理完的凭据申请 | 7 装在别的基地的盒子 |
 | 5 有盒子三处到期时间不一致 | 5 有失败的撤销 | 8、9、10、14、15 |
-| 11 型号缺这一版，或各公司内容不同 | 12 出处里有公司名、盒子编号：另建干净的一版 | 17 没归到塘的读数 |
-| | 13 要做安装、却不是公司成员的账号 | 16 现在会跳过，试跑之后再看 |
+| 11 型号缺这一版，或各公司内容不同（停用的探头也算） | 12 出处里有公司名、盒子编号：另建干净的一版 | 17 没归到塘的读数 |
+| | 13 要做安装、却不是公司成员的账号，含平台超管 | 16 现在会跳过，试跑之后再看 |
 
 发布前再核对：线上 `RELEASE-SHA.txt` 是 `origin/main` 的祖先；`farm-20261215-ed2/platform/RELEASE-SHA.txt` 以 `2c96f62` 开头（26.5 的兼容结论是拿它比出来的）。
 
@@ -4953,12 +4954,21 @@ pgdump > "$B/huahai_iot-before-134.dump" \
 
 把备份完整路径记进部署记录。恢复到临时库 `huahai_iot_restore_test`，**不要照第 12 节加 `--no-owner --no-acl`**：去掉属主和授权后历史合同一定是 `f`，试跑就没有意义（本机试过：不加是 `t`，加了是 `f`）。
 
+先看临时库在不在，第 12、25 章用的也是这个名字。已经在就再看有没有人连着，两边都核对没人用了才删：
+
+```bash
+pgdb huahai_iot -Atc "SELECT datname, (SELECT count(*) FROM pg_stat_activity a WHERE a.datname = d.datname) AS 连着几个 FROM pg_database d WHERE datname = 'huahai_iot_restore_test'"      # 没有输出：不存在，直接建
+droptest() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" dropdb -U huahai_owner huahai_iot_restore_test'; }      # 还有人连着会报错，不会删
+```
+
 ```bash
 docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb -U huahai_owner huahai_iot_restore_test'
 docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' < "$B/huahai_iot-before-134.dump"
 ```
 
 把 26.3 的命令里 `DB=huahai_iot` 换成 `DB=huahai_iot_restore_test` 跑一遍，记下每条用了几秒，再跑一次检查脚本：第 2 项全是 `t`（122、145 不在表里）；第 16 项有结果的盒子逐台和现场核对，对不上就停。
+
+试跑完执行 `droptest` 删掉临时库：里面是整份线上数据。
 
 ### 26.3 迁移（在代码之前）
 
@@ -4990,12 +5000,15 @@ step 134_device_read_facts
 | 10 | `143_box_configuration_gap` | 131、139 | **盒子、基地、测点、设置几张表都独占，收数停到它提交** | `EXISTS (SELECT 1 FROM iam.permissions WHERE permission_code = 'sensor:move')` |
 | 11 | `144_device_replacements` | 136 | 公司表短暂不能写 | `to_regclass('farm.device_replacements') IS NOT NULL` |
 | 12 | 145 | | | **等 Task 25 合入补** |
-| 13 | `146_mqtt_credential_renewal` | 138、141 | 没有 | `to_regprocedure('iot.mqtt_extend_identity_auto(uuid)') IS NOT NULL` |
+| 13 | `146_mqtt_credential_renewal` | 138、141 | 盒子表、凭据申请表短暂不能写，收数会等一下 | `to_regprocedure('iot.mqtt_extend_identity_auto(uuid)') IS NOT NULL` |
 
 - 锁是本机逐条量的。空库上每条不到 0.3 秒；**线上要多久没有量过**，以 26.2 试跑的时间为准。143 超过 5 秒就挑没人装设备的时候做；执行前再跑一次检查脚本第 3 项。盒子断着时数据留在盒子里，连回来会补传。
 - 每条都是单个事务，等锁最多 5 秒。等不到会报 `lock timeout`，什么都没改，过一会儿重跑即可。
 - 137、138、139、143、146 会核对线上函数的原文，不一致就报“被拒绝”并整个撤销。**停下查原因，不要改脚本硬跑。**
-- **134–146 都要在新代码之前**：新的农事代码启动时核对它们，缺一个就起不来。旧代码在新迁移上照常跑，只有一处变化：139 之后，旧页面里发布型号只剩平台人员能做。
+- **134–146 都要在新代码之前**：新的农事代码启动时核对它们，缺一个就起不来。旧代码在新迁移上照常跑，只有三处变化：
+  - 137 之后，停用基地按新规则拦。盒子装在别的基地时报 `STATION_GATEWAYS_INSTALLED_ELSEWHERE`，旧后端不认识这个原因，旧页面说不清为什么停不了。
+  - 139 之后，旧页面里发布型号只剩平台人员能做。
+  - 146 之后，新批准的凭据就是一年，不再是 30 天。
 - 已经执行过的 090、094、102 不要重跑：会把文件用途改回旧清单，去掉摄像头那三种。
 
 ### 26.4 nginx 两层
@@ -5065,7 +5078,8 @@ for u in huahai-mqtt-provision huahai-mqtt-expiry; do systemctl cat $u.service; 
 grep -n PYTHONPATH /etc/huahai-mqtt/provisioner.env /etc/huahai-mqtt/approval-provisioner.env      # 应无输出
 grep -c '^HUAI_GATEWAY_ONBOARDING_ENABLED=true' /etc/huahai-mqtt/approval-provisioner.env          # 1
 R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin); cat "$R/RELEASE-SHA.txt"          # 这次的提交
-runuser -u huahai-mqtt-provisioner -- test -r "$R/src/huahai_iot/mqtt_identity_expiry.py" && echo 可读
+runuser -u huahai-mqtt-provisioner -- env PYTHONPATH="$R/src" /opt/huahai-iot-platform/.venv/bin/python -B \
+  -c 'import huahai_iot.mqtt_provision_worker, huahai_iot.mqtt_identity_expiry; print("能导入")'      # 用旧的运行环境跑新代码，报错就停
 for u in huahai-mqtt-provision huahai-mqtt-expiry; do
   install -d -m 0755 /etc/systemd/system/$u.service.d
   printf '[Service]\nWorkingDirectory=%s\nEnvironment=PYTHONPATH=%s/src\n' "$R" "$R" > /etc/systemd/system/$u.service.d/zz-device2.conf
@@ -5090,14 +5104,35 @@ for u in huahai-mqtt-provision huahai-mqtt-expiry; do systemctl show -p WorkingD
 python3 scripts/release/deploy.py web --name device2 $F          # 同样先 dry-run，再加 --yes
 ```
 
-**三个盒子服务不动**：`huahai-gateway-onboarding`、`huahai-config-dispatch`、`huahai-config-download` 留在 `farm-20261215-ed2`，**那个目录不能删**。和新迁移兼容，依据（读代码、查本机数据库权限；没有拿旧代码连新库实跑）：
+**哪些服务换，哪些不换**（2026-12-17 从线上列出来的；发布前用下面的命令再列一次，多出来的先查清）：
+
+```bash
+systemctl list-unit-files 'huahai-*.service' --no-legend | awk '{print $1}' | grep -v '@' \
+  | while read -r u; do echo "$u $(systemctl show -p WorkingDirectory --value "$u")"; done
+```
+
+| 怎么处理 | 服务 | 在哪个目录 |
+|---|---|---|
+| `deploy.py` 换 | `huahai-iot-admin`，`huahai-farm-` 开头的 evaluate、notifications、quality-reports、weather、lab-documents、pond-map、koi-routine、market-export、water-analysis、koi-scoring、kb-recognition、ai-reports、camera-routine，`huahai-billing`、`huahai-camera-intake` | 这次的目录；运行环境仍是 `farm-20261107/.venv` |
+| 手工换（上面） | `huahai-mqtt-provision`、`huahai-mqtt-expiry` | 这次的目录；运行环境仍是 `/opt/huahai-iot-platform/.venv` |
+| 不换 | `huahai-gateway-onboarding`、`huahai-config-dispatch`、`huahai-config-download` | `farm-20261215-ed2` |
+| 不换 | `huahai-mqtt-ingest`、`huahai-channel-worker`、`huahai-farm-source`、`huahai-lab-egress` | `farm-20261107` |
+| 不换 | `huahai-history-indexer` | `/opt/huahai-history-indexer-20261108` |
+| 不换 | `huahai-iot`、`huahai-document-worker`、`huahai-iot-read-proxy`、`huahai-screen-auto-publication`、`huahai-tcp-pilot` | `/opt/huahai-iot-platform` |
+| 不用管 | 检查类和一次性任务，平时不在跑 | |
+
+**`farm-20261107`、`farm-20261215-ed2`、`/opt/huahai-iot-platform` 都不能删。** 不换是因为这次没有改它们的功能，和新迁移也兼容。依据是读代码、查本机数据库权限；**没有拿旧代码连新库实跑**，`/opt/huahai-iot-platform` 里的确切版本也没核对，是按现在的源码看的：
 
 | 服务 | 依据 |
 |---|---|
 | `huahai-gateway-onboarding` | 它会用到的文件里，新旧只差 `gateway_onboarding_service.py` 的收尾函数（只有凭据服务调用）和 `mqtt_identity.py` 新增的函数。读写的表没有改列、没有删列。它改凭据申请时会触发 146 改过的触发器，要调用的新函数已授权给它 |
 | `huahai-config-dispatch`、`huahai-config-download` | 直接用到的程序发布、配置下发、改地址几个文件新旧一样。146 的触发器新函数没有授权给它们，但它们对凭据两张表只有加行锁用的权限，不修改，触发器不会跑；本机用它们的数据库角色加行锁成功 |
+| `huahai-mqtt-ingest` | 对凭据两张表只有加行锁用的权限，代码里也不改它们，146 的触发器不会跑 |
+| `huahai-history-indexer` | 只调 `farm.history_process_batch`，靠历史合同核对，合同每条迁移前后都查 |
+| `huahai-document-worker` | 139 改的是上传、排队、型号草稿那几个函数，它调用的 `service_rpc.sensor_document_extraction_*` 没有改 |
+| 其余几个 | 没有直接调用 134–146 改过的函数；用到的表没有删列、改列 |
 
-上线后用一台在用的盒子发一次设置，作为实际核对。
+上线后用一台在用的盒子发一次设置，上传一份说明书识别一次，作为实际核对。
 
 ### 26.6 上线后马上做：加平台名单
 
@@ -5112,7 +5147,7 @@ python3 scripts/release/deploy.py web --name device2 $F          # 同样先 dry
 **要告诉用户的：**
 
 - 旧的更正、撤销留下的差额，现在会显示成“设置没发”，核对后点同步。
-- 停在 PENDING 的旧登记：要用就重新走“加盒子”，不用就在“接入排查”里停用。
+- 停在 PENDING 的旧登记，看第 6 项的“有装机记录”：没有的，要用就重新走“加盒子”，不用就在“接入排查”里隔离；有的，“接入排查”里没有隔离按钮，去盒子页接着装或报废。
 - 不是公司成员的平台账号，用不了“加盒子”“加探头”。只有盒子维护权限的人，不能再试读和改地址。
 - 只管部分塘的设备员，只看得到自己范围内的维修单。待核对的读数只列最近 31 天。
 - 写型号的“资料出处”时不要写公司名和盒子编号，别的公司看得到。
@@ -5131,6 +5166,7 @@ python3 scripts/release/deploy.py web --name device2 $F          # 同样先 dry
 - [ ] 拆回再装回同一个基地，不重写程序也能自己上线
 - [ ] 手动输机身编号；更正机身编号；控制暂停和重新确认
 - [ ] 凭据到期 → 延长 → 盒子连回来；换过密码后旧密码连不上
+- [ ] （第 2 步补）两条后台存设置的路各走一次；两个抽屉在浏览器里看一遍
 - [ ] 保险账号看一遍；手机宽度看一遍设备页、盒子页、加盒子、加探头、基地页的“更多”
 
 日志连续看 30 分钟，当天晚上和第二天各再看一次：
@@ -5150,14 +5186,43 @@ pgdb huahai_iot -Atc "SELECT now() - to_timestamp(max(observed_at_ms) / 1000.0) 
 
 **先退代码，迁移尽量留着。** 旧代码在 134–146 上能跑，多数情况退到第 3 步就够了。
 
+**退之前先做：把换到一半、装到一半的收掉。** 换新单的页面和接口只有新版有，退了以后接不下去也取消不了；重新开始过的装机，旧页面也接不下去。
+
+```bash
+pgdb huahai_iot <<'SQL'
+SELECT (SELECT count(*) FROM farm.device_replacements WHERE state = 'OPEN') AS "没换完的换新单",
+  (SELECT count(*) FROM iot.gateway_onboardings WHERE phase NOT IN ('READY', 'CANCELLED', 'EXPIRED')) AS "没收尾的装机",
+  (SELECT count(*) FROM iot.mqtt_credential_renewals r JOIN iot.mqtt_identities i ON i.approval_id = r.approval_id AND i.expires_at = r.new_expires_at
+    WHERE i.status = 'ACTIVE' AND r.broker_enable_needed AND r.broker_enabled_at IS NULL AND i.expires_at > clock_timestamp()) AS "延长后还没启用的账号";
+SELECT r.replacement_id AS "换新单", r.organization_id AS "公司编号", o.gateway_code AS "旧盒子", n.gateway_code AS "新盒子", o.auth_status AS "旧盒子状态", n.auth_status AS "新盒子状态"
+FROM farm.device_replacements r JOIN iot.gateways o ON o.gateway_id = r.old_gateway_id JOIN iot.gateways n ON n.gateway_id = r.new_gateway_id WHERE r.state = 'OPEN';
+SELECT g.gateway_code AS "盒子", s.phase AS "停在", s.actor_id AS "谁装的", s.expires_at AS "什么时候过期"
+FROM iot.gateway_onboardings s JOIN iot.gateways g USING (gateway_id) WHERE s.phase NOT IN ('READY', 'CANCELLED', 'EXPIRED');
+SQL
+```
+
+第一张表三个数**都是 0 才开始退**。不是 0：
+
+- 换新单：打开旧盒子的盒子页接着换完，或点“不换了”。已经开始搬探头的只能做完，接不下去时才会给取消。两台都报废了、页面上没有取消的，用有换盒权限的公司账号登录后台，在浏览器控制台跑（没有实跑过，按前端的写法写的）：
+
+  ```js
+  const t = (await (await fetch('/api/iot/admin/v1/auth/session/bootstrap', { method: 'POST', credentials: 'include' })).json()).data.csrf_token
+  await (await fetch('/api/iot/farm/v1/organizations/<公司编号>/device-replacements/<换新单>/cancel', { method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': t }, body: JSON.stringify({ client_command_id: crypto.randomUUID() }) })).json()
+  ```
+
+- 装机：让装的人打开“加盒子”接着装完，或点“取消安装”。只有本人能取消，找不到人就等它过期（开始后 24 小时）。取消或过期后先停在 `CANCEL_PENDING`，凭据服务收完尾才归零，一般几秒；一直不归零就看 `huahai-mqtt-provision` 的日志。
+- 延长后还没启用的账号：等到期服务跑一轮（30 秒）。
+
 1. 网页：`deploy.py rollback web --name device2 --date <上线日期>`。
-2. 到期服务先用新代码跑完一轮（146 的回退要求），再退两个 MQTT 服务：`rm /etc/systemd/system/huahai-mqtt-{provision,expiry}.service.d/zz-device2.conf && systemctl daemon-reload`。
+2. 再跑一次上面的查询，还都是 0，才退两个 MQTT 服务：`rm /etc/systemd/system/huahai-mqtt-{provision,expiry}.service.d/zz-device2.conf && systemctl daemon-reload`。
 3. 后端：`deploy.py rollback backend --name device2 --date <上线日期>`，回到 `farm-20261217-weather-co2`。nginx 多出的行可以留着。
 
 只退了代码的时候：
 
 - **取下过探头的，不要更正、撤销或倒填探头登记，也不要换盒**：旧代码不认“取下”，探头会“回到”盒子上。
-- 没做完的换新单、别人接手装到一半的盒子，旧页面接不下去。退之前先做完或取消。
+- **过期后续上的盒子换不了密码**：旧的凭据服务拿新的到期时间去核对密码文件，对不上。盒子本身照常连。要换密码就先把这两个服务切回新版。
+- 凭据不再自动续，到期前要人工延长。
 
 确实要退迁移时，先按 26.2 备份，再按 **146 →（145）→ 144 → 143 → 142 → 141 → 140 → 139 → 138 → 137 → 136 → 135 → 134** 一条条退，每条前后照样核对合同：
 
@@ -5165,11 +5230,13 @@ pgdb huahai_iot -Atc "SELECT now() - to_timestamp(max(observed_at_ms) / 1000.0) 
 pgdb huahai_iot < "$S/sql/baseline/next/rollback/146_mqtt_credential_renewal_down.sql"      # 其余同样写法：<文件名>_down.sql
 ```
 
+回退也锁表，挑没人装设备的时候做：**143、140 锁盒子、基地、设置，收数停到它提交**；141 锁凭据两张表，收数等一下；139 锁账号和公司、144 锁公司，登录和收数都等一下；142、135、134 锁设备登记、校准和程序发布、接入事件。
+
 | 迁移 | 什么时候拒绝 | 退了会怎样 |
 |---|---|---|
-| 146 | 有盒子刚延长、还等着重新启用账号：先让新的到期服务跑一轮 | 已续的盒子不断线；新审批恢复 30 天，不再自动续。延长后没启用、又有失败撤销的，先再撤销一次再退 |
+| 146 | 有盒子刚延长、还等着重新启用账号：先让新的到期服务跑一轮 | 已续的盒子不断线；新审批恢复 30 天，不再自动续。延长后没启用、又有失败撤销的，先再撤销一次再退。提示 `WARNING …审批人账号已停用，保留…` 是正常的：为了不让那几台断线，留了一处新写法 |
 | 145 | 已有装在基地上的盒子 | 等 Task 25 合入补 |
-| 144 | 有没换完的换新单：先做完，或取消。两台都报废的单子页面上没有取消，用接口 `POST …/device-replacements/{id}/cancel` | 丢换新单的记录；换好的不变 |
+| 144 | 有没换完的换新单。新后端已经退了就收不掉，要先切回来：见本节“退之前先做” | 丢换新单的记录；换好的不变 |
 | 143 | 不拒绝 | 丢掉全部“探头移动”权限，包括单独给个人的；它修好的两个老问题会回来（换盒后同盒探头读数不归塘、换来的探头重复建档） |
 | 142 | **取下过任何一只探头就拒绝，只能退代码、往前修** | 没取下过时不丢数据 |
 | 141 | 不拒绝，但要先退 146 | 不丢数据；做过的操作照样有效 |

@@ -65,9 +65,12 @@ LEFT JOIN iot.mqtt_device_admissions a ON a.request_id = i.approval_id AND a.gat
 WHERE g.auth_status = 'ACTIVE' AND i.source_policy = 'DEVICE' ORDER BY i.expires_at;
 
 \echo
-\echo '== 6. 停在 PENDING 的旧登记。不挡上线。记下：要用的重新走“加盒子”，不用的在“接入排查”里停用。'
+\echo '== 6. 停在 PENDING 的旧登记。不挡上线，记下来。'
+\echo '   没有装机记录：要用就重新走“加盒子”，不用就在“接入排查”里隔离。'
+\echo '   有装机记录：去盒子页接着装，或报废。取消过又从没连上过的，设备页不显示，不用管。'
 SELECT g.gateway_code AS "盒子", g.created_at AS "登记时间", s.name AS "登记基地",
-  EXISTS (SELECT 1 FROM iot.gateway_onboardings o WHERE o.gateway_id = g.gateway_id) AS "有装机记录"
+  EXISTS (SELECT 1 FROM iot.gateway_onboardings o WHERE o.gateway_id = g.gateway_id) AS "有装机记录",
+  (SELECT o.phase FROM iot.gateway_onboardings o WHERE o.gateway_id = g.gateway_id ORDER BY o.created_at DESC, o.id DESC LIMIT 1) AS "最近一次停在"
 FROM iot.gateways g JOIN iot.stations s USING (station_id) WHERE g.auth_status = 'PENDING' ORDER BY g.created_at;
 
 \echo
@@ -82,10 +85,16 @@ WHERE x.at->>'resolution_state' = 'RESOLVED' AND (h.station_id IS DISTINCT FROM 
 \echo
 \echo '== 8. 盒子已拆回或报废，探头却还登记装在上面。正常：没有结果。'
 \echo '   有：不挡上线，上线后这些探头要人工取下或装到别的盒子。'
-WITH open_probe AS (
-  SELECT p.organization_id, p.gateway_id, p.physical_asset_id, p.valid_from FROM farm.sensor_installation_periods p
+WITH period AS (
+  SELECT p.* FROM farm.sensor_installation_periods p
   JOIN farm.collection_resources r ON r.kind = 'SENSOR' AND r.id = p.physical_asset_id AND r.timeline_version = p.version
-  WHERE p.valid_until IS NULL
+), open_probe AS (
+  SELECT organization_id, gateway_id, physical_asset_id, valid_from FROM period WHERE valid_until IS NULL
+  UNION ALL
+  -- 页面上正常加的探头只有登记计划，没有安装时间段：看最新一条计划
+  SELECT * FROM (SELECT DISTINCT ON (t.physical_asset_id) t.organization_id, t.gateway_id, t.physical_asset_id, t.recorded_at
+    FROM farm.sensor_config_pond_targets t ORDER BY t.physical_asset_id, t.config_revision DESC) plan
+  WHERE NOT EXISTS (SELECT 1 FROM period p WHERE p.physical_asset_id = plan.physical_asset_id)
 ), last AS (
   SELECT DISTINCT ON (c.organization_id, c.payload->>'gateway_id') c.organization_id, c.payload->>'gateway_id' AS gateway_id, c.change_kind, c.payload->>'disposition' AS disposition
   FROM farm.collection_changes c
@@ -120,18 +129,19 @@ SELECT change_kind AS "登记", operation AS "操作", count(*) AS "条数", max
 FROM farm.collection_changes WHERE change_kind IN ('TRANSFER', 'RETIRE', 'REMOVE') GROUP BY 1, 2 ORDER BY 1, 2;
 
 \echo
-\echo '== 11. 在用的探头型号：平台名单要按这张表加，一个都不能漏。'
-\echo '   “公司里有这一版”或“各公司内容相同”是 f：停，先查清，不然存设置会报型号冲突。'
+\echo '== 11. 盒子设置里的探头型号：平台名单要按这张表加，一个都不能漏。'
+\echo '   “公司里有这一版”或“各公司内容相同”是 f：停，先查清，不然存设置会报型号冲突。停用的探头也会核对。'
 WITH used AS (
-  SELECT s.organization_id, d.value->'template' AS body, d.value#>>'{template,template_id}' AS id, d.value#>>'{template,version}' AS version
+  SELECT s.organization_id, d.value->'template' AS body, d.value#>>'{template,template_id}' AS id, d.value#>>'{template,version}' AS version,
+    d.value->'enabled' IS NOT DISTINCT FROM 'false'::jsonb AS off
   FROM iot.gateways g JOIN iot.stations s USING (station_id) JOIN iot.sensor_configuration_state st USING (gateway_id)
   JOIN iot.sensor_configuration_versions v ON v.gateway_id = g.gateway_id AND v.revision = st.desired_revision
   CROSS JOIN LATERAL jsonb_array_elements(v.canonical_payload::jsonb->'devices') d
-  WHERE g.auth_status <> 'REVOKED' AND d.value->'enabled' IS DISTINCT FROM 'false'::jsonb
+  WHERE g.auth_status <> 'REVOKED'
 )
 SELECT u.id AS "型号编号", u.version AS "版本", min(t.manufacturer || ' ' || t.model_name) AS "型号",
   (SELECT string_agg(o->>'channel_key', ',') FROM jsonb_array_elements((array_agg(u.body))[1]->'outputs') o) AS "测什么",
-  count(*) AS "在用几只", count(DISTINCT u.organization_id) AS "几家公司",
+  count(*) FILTER (WHERE NOT u.off) AS "在用几只", count(*) FILTER (WHERE u.off) AS "停用几只", count(DISTINCT u.organization_id) AS "几家公司",
   bool_and(coalesce(t.canonical_template = u.body, false)) AS "公司里有这一版",
   (SELECT count(DISTINCT x.canonical_template) <= 1 FROM iot.sensor_template_versions x
     WHERE x.template_id = u.id AND x.version::text = u.version) AS "各公司内容相同"
@@ -149,8 +159,8 @@ WHERE EXISTS (SELECT 1 FROM iot.organizations o WHERE length(o.name) > 1 AND str
 ORDER BY 1, 2;
 
 \echo
-\echo '== 13. 有后台授权、但不是公司成员的在用账号（平台超管也列）。以后这些账号用不了“加盒子、加探头”。'
-\echo '   正常：没有结果，或只有不做安装的平台账号。要继续做安装的：先加进公司。'
+\echo '== 13. 不是公司成员、以后用不了“加盒子、加探头”的在用账号。第一张：有公司或基地授权的。第二张：全部平台超管。'
+\echo '   正常：只有不做安装的平台账号。超管只能在“是哪些公司的成员”里列出的公司加盒子、加探头。要继续做安装的：先加进公司。'
 SELECT a.user_id AS "账号编号", s.organization_id AS "公司编号", string_agg(DISTINCT s.kind, ',') AS "授权范围"
 FROM iam.admin_users a
 JOIN (SELECT user_id, organization_id, '公司' AS kind FROM iam.user_organization_scopes
@@ -162,6 +172,13 @@ WHERE a.status = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM iam.screen_accounts d WH
   AND NOT EXISTS (SELECT 1 FROM farm.business_users b JOIN farm.company_memberships m ON m.user_id = b.user_id
     WHERE b.linked_admin_user_id = a.user_id AND b.status = 'ACTIVE' AND m.organization_id = s.organization_id AND m.status = 'ACTIVE')
 GROUP BY 1, 2 ORDER BY 2, 1;
+SELECT a.user_id AS "平台超管", (SELECT string_agg(m.organization_id::text, ',' ORDER BY m.organization_id)
+    FROM farm.business_users b JOIN farm.company_memberships m ON m.user_id = b.user_id
+    WHERE b.linked_admin_user_id = a.user_id AND b.status = 'ACTIVE' AND m.status = 'ACTIVE') AS "是哪些公司的成员（空：一家都不是）"
+FROM iam.admin_users a WHERE a.status = 'ACTIVE' AND EXISTS (SELECT 1 FROM iam.user_roles ur JOIN iam.roles r USING (role_id)
+  WHERE ur.user_id = a.user_id AND r.role_code = 'PLATFORM_SUPER_ADMIN' AND r.status = 'ACTIVE'
+    AND ur.valid_from <= now() AND (ur.valid_until IS NULL OR ur.valid_until > now()))
+ORDER BY 1;
 
 \echo
 \echo '== 14. 单独调过权限的人。正常：没有结果。'
@@ -172,6 +189,14 @@ UNION ALL
 SELECT '只能管盒子', f.user_id, f.organization_id, true FROM iam.function_permission_sets f
 WHERE f.grants @> '[{"permission_code": "gateway:update", "allowed": true}]'
   AND NOT f.grants @> '[{"permission_code": "sensor:create", "allowed": true}]'
+UNION ALL
+-- 公司成员单独开了“网关与采集配置”，按职责和个人调整算下来又没有“加探头”
+SELECT '只能管盒子', o.membership_id, o.organization_id, true FROM farm.member_permission_overrides o
+JOIN farm.company_memberships m ON m.organization_id = o.organization_id AND m.membership_id = o.membership_id
+WHERE m.status = 'ACTIVE' AND o.permission_code = 'gateway:update' AND o.allowed
+  AND NOT coalesce((SELECT c.allowed FROM farm.member_permission_overrides c WHERE c.organization_id = o.organization_id
+    AND c.membership_id = o.membership_id AND c.permission_code = 'sensor:create'),
+    farm.role_allows_backend(m.role_code, 'sensor:create'))
 ORDER BY 1, 3, 2;
 
 \echo
