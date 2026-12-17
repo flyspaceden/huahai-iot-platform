@@ -1,0 +1,48 @@
+/* 地块“摄像头”分区：只用 tokens.css 变量；放在哪个页面都不依赖外层样式。 */
+.field-cameras { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-20); min-width: 0; margin-top: var(--sp-24); padding-top: var(--sp-20); border-top: 1px solid var(--line); color: var(--ink); }
+.field-cameras > header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); }
+.field-cameras h3, .field-cameras h4 { margin: 0; }
+.field-cameras h3 { font-size: var(--fs-16); }
+.field-cameras h4 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); font-size: var(--fs-14); }
+.field-cameras-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); }
+
+.field-cameras-rounds { display: flex; flex-wrap: wrap; gap: var(--sp-8); }
+.field-cameras-round { display: grid; gap: var(--sp-4); min-width: 80px; padding: var(--sp-8) var(--sp-12); border: 1px solid transparent; border-radius: var(--r-6); background: var(--neutral-weak); color: var(--muted); font: inherit; font-size: var(--fs-13); text-align: left; cursor: pointer; }
+.field-cameras-round:disabled { cursor: default; opacity: 1; }
+.field-cameras-round strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.field-cameras-round[aria-expanded="true"] { border-color: currentColor; }
+.field-cameras-round[data-state="COMPLETE"] { background: var(--ok-weak); color: var(--ok-ink); }
+.field-cameras-round[data-state="PARTIAL"] { background: var(--warn-weak); color: var(--warn-ink); }
+.field-cameras-round[data-state="NOT_RECEIVED"] { background: var(--crit-weak); color: var(--crit-ink); }
+.field-cameras-missing { flex-basis: 100%; margin: 0; padding: 0; list-style: none; font-size: var(--fs-13); line-height: var(--lh-body); }
+
+.field-cameras-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--sp-16) var(--sp-12); }
+.field-cameras-tile { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-4); min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: var(--fs-13); text-align: left; cursor: zoom-in; overflow-wrap: anywhere; }
+.field-cameras-tile:disabled { cursor: default; opacity: 1; }
+.field-cameras-thumb { display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-6); background: var(--surface-sunken); color: var(--muted); font-size: var(--fs-12); }
+.field-cameras-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.field-cameras-tile[aria-pressed="true"] .field-cameras-thumb { outline: 2px solid var(--accent); outline-offset: 1px; }
+.field-cameras-time { color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+:is(.field-cameras-tile, .field-cameras-round, .field-cameras-hours button):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+.field-cameras-history { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); justify-items: start; }
+.field-cameras-history figure { display: grid; gap: var(--sp-4); width: 100%; margin: 0; font-size: var(--fs-13); }
+.field-cameras-full { display: flex; align-items: center; justify-content: center; min-height: 200px; border-radius: var(--r-6); background: var(--surface-sunken); color: var(--muted); }
+.field-cameras-full img { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; }
+.field-cameras-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: var(--sp-12) var(--sp-8); width: 100%; }
+
+.field-cameras-settings { min-width: 0; }
+.field-cameras-settings [role="tabpanel"] { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--sp-12); padding-top: var(--sp-16); }
+.field-cameras-settings p { margin: 0; }
+.field-cameras-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); width: 100%; padding-bottom: var(--sp-12); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.field-cameras-row > span:not(.ds-pill) { display: inline-flex; flex: 1; align-items: center; gap: var(--sp-8); min-width: 0; color: var(--muted); font-size: var(--fs-13); }
+.field-cameras-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); width: 100%; min-width: 0; }
+.field-cameras-form p { margin: 0; }
+.field-cameras-form .field-cameras-file.ds-control { height: auto; padding: var(--sp-4) var(--sp-8); }
+.field-cameras-actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); }
+.field-cameras-tree-photo { display: block; max-width: 100%; max-height: 160px; border-radius: var(--r-6); }
+.field-cameras-hours { display: grid; gap: var(--sp-8); font-size: var(--fs-13); }
+.field-cameras-hours > div { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.field-cameras-hours button { min-width: 52px; min-height: var(--control-sm); padding: 0 var(--sp-8); border: 1px solid var(--line-strong); border-radius: var(--r-6); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
+.field-cameras-hours button[aria-pressed="true"] { border-color: var(--accent-strong); background: var(--accent-strong); color: var(--on-accent); }
+.field-cameras-night { display: flex; flex-wrap: wrap; gap: var(--sp-12); }
