@@ -52,7 +52,8 @@ class FakeTx:
         return "TRUE", []
 
     def all(self, sql, params=()):
-        assert "farm.device_work_orders" in sql or "farm.sensor_platform_models" in sql, sql
+        known = ("farm.device_work_orders", "farm.sensor_platform_models", "farm.collection_box_configuration_gap")
+        assert any(name in sql for name in known), sql
         return []
 
 

@@ -84,3 +84,13 @@ def test_kb_recognition_items_and_defaults():
     has = {r for r, items in pi.ROLE_DEFAULT_ITEMS.items() if "kb_recognition_review" in items}
     assert has == {"COMPANY_ADMIN", "MANAGER", "TECHNICIAN"}
     assert route_permission("/api/iot/farm/v1/organizations/x/kb-recognition-jobs", "POST") is None
+
+
+def test_adding_and_moving_probes_can_read_and_save_the_box_settings():
+    from huahai_iot_farm.permission_items import expand
+
+    assert expand(["add_probe"])[1] >= {"sensor:create", "gateway:read", "sensor:read"}
+    assert expand(["probe_move"]) == (
+        frozenset({"collection.transfer", "collection.read"}),
+        frozenset({"sensor:move", "gateway:read", "sensor:read"})
+    )
