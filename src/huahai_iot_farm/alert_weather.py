@@ -68,9 +68,54 @@ def _position(station):
     }
 
 
-def save(tx, station_id, body, proof):
+def lock_source(tx, station_id):
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-weather:{tx.org}:{station_id}",)
+    )
+
+
+def write_source(tx, station_id, before, body, *, provider, proof, snapshot):
+    """写一版来源：审计、当前行、历史。调用方已拿 lock_source；body 用 SourceSave 或 AutoSave。"""
     from .alert_rule_center import _audit
 
+    if (before["version"] if before else 0) != body.expected_version:
+        fail("VERSION_CONFLICT", "天气来源已有新版本，请重新读取", 409)
+    record_id, revision, receipt = _audit(tx, "ALERT_WEATHER_SOURCE", before, body)
+    row = tx.one(
+        "INSERT INTO farm.alert_weather_sources(organization_id,station_id,version,provider,"
+        "location_proof,station_snapshot,record_id,updated_by,observed_point_ids) "
+        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+        "ON CONFLICT(organization_id,station_id) DO UPDATE SET version=excluded.version,"
+        "provider=excluded.provider,"
+        "location_proof=excluded.location_proof,station_snapshot=excluded.station_snapshot,"
+        "updated_by=excluded.updated_by,"
+        "observed_point_ids=excluded.observed_point_ids,updated_at=now() RETURNING *",
+        (
+            tx.org,
+            station_id,
+            body.expected_version + 1,
+            provider,
+            Jsonb(serializable(proof)),
+            Jsonb(snapshot),
+            record_id,
+            tx.actor,
+            body.observed_point_ids,
+        ),
+    )
+    tx.insert(
+        "alert_weather_source_versions",
+        {
+            key: Jsonb(serializable(value))
+            if key in {"location_proof", "station_snapshot"} and value is not None
+            else value
+            for key, value in row.items()
+        }
+        | {"revision_id": revision["revision_id"], "reason": body.reason},
+    )
+    return {**row, **receipt}
+
+
+def save(tx, station_id, body, proof):
     station = configuration_target(tx, station_id)
     proof = proof if isinstance(proof, dict) else {}
     try:
@@ -109,45 +154,16 @@ def save(tx, station_id, body, proof):
         options = tx.one("SELECT farm.environment_source_point_options(%s) AS items", (station_id,))["items"]
         if not set(map(str, body.observed_point_ids)) <= {str(row["point_id"]) for row in options}:
             fail("VALIDATION_FAILED", "请选择本基地已接通的环境测点", 422)
-        tx.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (f"alert-weather:{tx.org}:{station_id}",)
+        lock_source(tx, station_id)
+        return write_source(
+            tx,
+            station_id,
+            _source(tx, station_id, True),
+            body,
+            provider=body.provider,
+            proof=safe_proof,
+            snapshot=_position(station),
         )
-        before = _source(tx, station_id, True)
-        if (before["version"] if before else 0) != body.expected_version:
-            fail("VERSION_CONFLICT", "天气来源已有新版本，请重新读取", 409)
-        record_id, revision, receipt = _audit(tx, "ALERT_WEATHER_SOURCE", before, body)
-        row = tx.one(
-            "INSERT INTO farm.alert_weather_sources(organization_id,station_id,version,provider,"
-            "location_proof,station_snapshot,record_id,updated_by,observed_point_ids) "
-            "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) "
-            "ON CONFLICT(organization_id,station_id) DO UPDATE SET version=excluded.version,"
-            "provider=excluded.provider,"
-            "location_proof=excluded.location_proof,station_snapshot=excluded.station_snapshot,"
-            "updated_by=excluded.updated_by,"
-            "observed_point_ids=excluded.observed_point_ids,updated_at=now() RETURNING *",
-            (
-                tx.org,
-                station_id,
-                body.expected_version + 1,
-                body.provider,
-                Jsonb(serializable(safe_proof)),
-                Jsonb(_position(station)),
-                record_id,
-                tx.actor,
-                body.observed_point_ids,
-            ),
-        )
-        tx.insert(
-            "alert_weather_source_versions",
-            {
-                key: Jsonb(serializable(value))
-                if key in {"location_proof", "station_snapshot"} and value is not None
-                else value
-                for key, value in row.items()
-            }
-            | {"revision_id": revision["revision_id"], "reason": body.reason},
-        )
-        return {**row, **receipt}
 
     return tx.command(f"alert-weather-source:{station_id}", body, apply)
 
@@ -180,7 +196,12 @@ def sources(tx, station_id):
     can_read = "iot.weather.read" in tx.permissions()
     station = weather.target(tx, station_id) if can_read else configuration_target(tx, station_id)
     row = _source(tx, station_id)
-    valid = bool(row and row["station_snapshot"] == _position(station))
+    # 自动登记的测点全取下后，会留下既没有预报也没有测点的一行：算没配置
+    valid = bool(
+        row
+        and (row["provider"] or row["observed_point_ids"])
+        and row["station_snapshot"] == _position(station)
+    )
     return {
         "station_id": station_id,
         "station_name": station["name"],
