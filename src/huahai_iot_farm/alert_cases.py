@@ -67,6 +67,7 @@ WEATHER_SUGGESTIONS = {
 CLOSE_REASONS = {
     "RULE_CHANGED": "因修改提醒设置关闭",
     "DEVICE_RETIRED": "盒子已拆回或报废",
+    "PROBE_REMOVED": "探头已取下",
     "CROP_LINE_ENDED": "作物低温线已不适用",
     "WEATHER_SOURCE_REMOVED": "基地气象站已取消",
     "STATION_INACTIVE": "基地已停用",

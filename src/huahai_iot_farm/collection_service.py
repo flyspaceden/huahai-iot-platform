@@ -36,10 +36,13 @@ def _json(value):
 
 def authorize_receipt(tx, response, route_key):
     action = str(route_key).split(":")[1] if str(route_key).startswith("collection:") else ""
-    # 拆回 / 报废沿用换塘的权限（collection.deploy），不另设权限名
-    action = {"reconfirm": "control_reconfirm", "pause": "control_pause", "retire": "deploy"}.get(
-        action, action
-    )
+    # 拆回 / 报废沿用换塘的权限（collection.deploy），取下探头沿用换盒的（collection.transfer），不另设权限名
+    action = {
+        "reconfirm": "control_reconfirm",
+        "pause": "control_pause",
+        "retire": "deploy",
+        "remove": "transfer",
+    }.get(action, action)
     if action not in ACTIONS:
         fail("SCOPE_FORBIDDEN", "未知采集命令动作", 403)
     repo.authorize(tx, action, write=True)
@@ -101,6 +104,7 @@ def _source_options(tx, kind, when):
                                 "RETIRE": "盒子拆回 / 报废",
                                 "REGISTER": "探头登记",
                                 "TRANSFER": "探头换盒",
+                                "REMOVE": "取下探头",
                             }.get(row["change_kind"], "采集变更"),
                         }
                     )
@@ -144,7 +148,7 @@ def _source_options(tx, kind, when):
 def _source_id(row):
     return (
         row["payload"].get("physical_asset_id")
-        if row["change_kind"] == "TRANSFER"
+        if row["change_kind"] in {"TRANSFER", "REMOVE"}
         else row["payload"].get("gateway_id")
     )
 
@@ -259,7 +263,7 @@ def _equipment_row(tx, kind, identifier, *, history=False):
     else:
         asset = repo.sensor_scope(tx, identifier)
         installation = repo.current(tx, kind, identifier)
-        gateway = str(installation["gateway_id"] if installation else asset["origin_gateway_id"])
+        gateway = str(repo.sensor_gateway(tx, asset, installation))
         proof = repo.evidence(tx, gateway)
         name = asset["name"]
         deployment = repo.current(tx, "GATEWAY", gateway)
@@ -432,11 +436,11 @@ def _registered_base_active(tx, gateway_id):
 
 
 def _require_registered_base_active(tx, gateway_id):
-    """设备认证和收数只认登记基地，换塘不会改它：登记基地停用了，装到哪口塘都收不到数据。"""
+    """设备认证和收数只认登记基地，换塘不会改它：登记基地没有启用，装到哪口塘都收不到数据。"""
     if not _registered_base_active(tx, gateway_id):
         fail(
             "COLLECTION_REGISTERED_BASE_INACTIVE",
-            "这个盒子当初接入的基地已经停用，装上也收不到数据，请联系平台",
+            "这个盒子当初接入的基地现在没有启用，装上也收不到数据，请联系平台",
             409,
         )
 
@@ -487,7 +491,7 @@ def options(tx, kind, source_id=None, occurred_at=None, change_id=None):
         if str(_source_id(original)) != str(source_id):
             fail()
         lookup_kind = original["change_kind"]
-    device_kind = "SENSOR" if lookup_kind == "TRANSFER" else "GATEWAY"
+    device_kind = "SENSOR" if lookup_kind in {"TRANSFER", "REMOVE"} else "GATEWAY"
     row = _equipment_row(tx, device_kind, source_id)
     gateway_id = row["gateway_id"]
     proof = repo.gateway_scope(tx, gateway_id, write=True, when=when)
@@ -758,12 +762,16 @@ def _write(
     operation="CREATE",
     generated=(),
     keep_control=False,
+    occurred_at=None,
 ):
     if old:
         repo.change(tx, old["change_id"])
     states = repo.lock_and_compare(tx, body.expected, resources, generated=generated)
     before = _snapshot(tx, resources)
-    when = getattr(body, "occurred_at", old["occurred_at"] if old else datetime.now(UTC))
+    when = occurred_at or getattr(body, "occurred_at", old["occurred_at"] if old else datetime.now(UTC))
+    recorded = repo.events(tx, resources)
+    if change_kind in {"REGISTER", "TRANSFER"}:
+        _reject_before_removal(recorded, payload["physical_asset_id"], when, old)
     scoped_units = set(payload.get("scope_unit_ids", []))
     scoped_stations = set(payload.get("scope_station_ids", []))
     for kind, identifier in resources:
@@ -795,7 +803,7 @@ def _write(
         "supersedes_change_id": old["change_id"] if old else None,
         "operation": operation,
         "change_kind": change_kind,
-        "occurred_at": getattr(body, "occurred_at", old["occurred_at"] if old else datetime.now(UTC)),
+        "occurred_at": when,
         "submitted_by": tx.actor,
         "original_author_id": old["original_author_id"] if old else tx.actor,
         "reason": body.reason,
@@ -803,7 +811,7 @@ def _write(
         "resources": [{"kind": k, "id": str(i)} for k, i in sorted(resources)],
         "review_requirement": "EXEMPT" if tx.membership()["is_reviewer"] else "REQUIRED",
     }
-    history = repo.events(tx, resources) + [row]
+    history = recorded + [row]
     built = (
         {key: timeline.periods(history, *key) for key in resources}
         if change_kind not in {"CONTROL_PAUSE", "CONTROL_RECONFIRM"}
@@ -815,7 +823,8 @@ def _write(
         if kind == "SENSOR"
         for p in values
     ]
-    if new_installations:
+    # 取下只会腾出地址，不用查占用
+    if new_installations and change_kind != "REMOVE":
         gateways = {str(p["gateway_id"]) for p in new_installations}
         existing = [
             p
@@ -963,6 +972,18 @@ def _reject_deploy_before_retire(tx, old):
         fail("COLLECTION_RETIRED_AFTER", "这个盒子在这次换塘之后已拆回或报废，不能再更正或作废这次换塘", 409)
 
 
+def _reject_before_removal(recorded, sensor_id, when, old=None):
+    """探头取下之前的登记不能再补、更正或撤销：重算会让探头回到盒子上，或改掉以前读数的归属。"""
+    earliest = min(timeline.instant(value) for value in (when, old["occurred_at"] if old else when))
+    if any(
+        row["change_kind"] == "REMOVE"
+        and str(row["payload"]["physical_asset_id"]) == str(sensor_id)
+        and timeline.instant(row["occurred_at"]) >= earliest
+        for row in timeline.active_revisions(recorded)
+    ):
+        fail("COLLECTION_PROBE_REMOVED", "这只探头后来已经取下，取下之前的登记不能再改", 409)
+
+
 def _reject_retired(tx, identifier):
     """探头不能登记 / 换到已拆回或已报废的盒子上（盒子不在任何塘，探头接上去也不会出数据）。"""
     if retirement(tx, identifier):
@@ -992,7 +1013,7 @@ def _retire(tx, identifier, body, disposition):
     _reject_scrapped(tx, identifier)
     recorded = [
         timeline.instant(row["occurred_at"])
-        for row in _live_gateway_events(tx, identifier, {"DEPLOY", "REGISTER", "TRANSFER"})
+        for row in _live_gateway_events(tx, identifier, {"DEPLOY", "REGISTER", "TRANSFER", "REMOVE"})
     ]
     if recorded and when <= max(recorded):
         # 早于最后一次登记的拆回会被之后的登记“盖过去”：报废了却仍显示在塘里，拆回提示成功却没离开
@@ -1020,10 +1041,24 @@ def _retire(tx, identifier, body, disposition):
     def apply():
         result = _write(tx, body, "RETIRE", payload, resources)
         closed = _close_device_alerts(tx, identifier, result["change_id"], disposition)
+        closed_water = _close_water_alerts(
+            tx,
+            position,
+            _metrics(tx, identifier),
+            "DEVICE_RETIRED",
+            "盒子已" + ("报废" if disposition == "SCRAPPED" else "拆回"),
+            result["change_id"],
+        )
         quarantined = False
         if disposition == "SCRAPPED" and repo.evidence(tx, identifier)["auth_status"] == "ACTIVE":
             quarantined = _quarantine(tx, identifier, result["change_id"])
-        return {**result, "disposition": disposition, "closed_alerts": closed, "quarantined": quarantined}
+        return {
+            **result,
+            "disposition": disposition,
+            "closed_alerts": closed,
+            "closed_water_alerts": closed_water,
+            "quarantined": quarantined,
+        }
 
     # 拆回与报废请求体相同：路由键带上去向，同一操作编号先拆回再报废不会被当成重放
     return _command(tx, f"collection:retire:{identifier}:{disposition.lower()}", body, apply)
@@ -1048,6 +1083,64 @@ def _close_device_alerts(tx, gateway_id, change_id, disposition):
             (tx.org, row["alert_id"], note, _json({"reason": "DEVICE_RETIRED", "change_id": change_id})),
         )
     return len(rows)
+
+
+def _metrics(tx, gateway_id, sensor_id=None, asset_ref=None):
+    """这台盒子（或其中一只探头）登记过的指标。"""
+    rows = tx.all(
+        "SELECT DISTINCT metric_code FROM farm.sensor_channel_instances"
+        " WHERE organization_id=%s AND gateway_id=%s"
+        + (" AND physical_asset_id=%s AND technical_asset_id=%s" if sensor_id else ""),
+        (tx.org, gateway_id, *((sensor_id, asset_ref) if sensor_id else ())),
+    )
+    return {row["metric_code"] for row in rows}
+
+
+def _close_water_alerts(tx, position, metrics, closed_reason, what, change_id):
+    """探头或盒子离开一口塘后，没有别的探头再测的指标不会有新读数，预警引擎也不会关它：这里关掉。"""
+    if not position or not metrics:
+        return 0
+    unit_id = str(position["unit_id"])
+    active = tx.all(
+        "SELECT alert_id,metric_code FROM farm.alerts WHERE organization_id=%s AND unit_id=%s"
+        " AND kind='WATER' AND condition='ACTIVE' AND metric_code=ANY(%s::int[]) ORDER BY alert_id"
+        " FOR UPDATE",
+        (tx.org, unit_id, sorted(metrics)),
+    )
+    if not active:
+        return 0
+    measured = set()
+    for row in tx.all(
+        "SELECT DISTINCT physical_asset_id FROM farm.sensor_channel_instances"
+        " WHERE organization_id=%s AND metric_code=ANY(%s::int[])",
+        (tx.org, [alert["metric_code"] for alert in active]),
+    ):
+        installed = repo.current(tx, "SENSOR", row["physical_asset_id"])
+        if not installed or installed.get("resolution_state") == "UNPROVEN":
+            continue
+        box = repo.current(tx, "GATEWAY", installed["gateway_id"])
+        if box and str(box["unit_id"]) == unit_id:
+            measured |= _metrics(
+                tx, installed["gateway_id"], row["physical_asset_id"], installed["technical_asset_id"]
+            )
+    closing = [str(alert["alert_id"]) for alert in active if alert["metric_code"] not in measured]
+    for alert_id in closing:
+        tx.execute(
+            "UPDATE farm.alerts SET condition='CLOSED',closed_reason=%s,revision=revision+1"
+            " WHERE organization_id=%s AND alert_id=%s",
+            (closed_reason, tx.org, alert_id),
+        )
+        tx.execute(
+            "INSERT INTO farm.alert_logs(organization_id,alert_id,at,kind,note,payload) "
+            "VALUES(%s,%s,clock_timestamp(),'CLOSED',%s,%s)",
+            (
+                tx.org,
+                alert_id,
+                what + "，水质预警自动关闭",
+                _json({"reason": closed_reason, "change_id": change_id}),
+            ),
+        )
+    return len(closing)
 
 
 def _quarantine(tx, gateway_id, change_id):
@@ -1355,6 +1448,83 @@ def transfer(tx, sensor_id, body: m.SensorTransfer):
     return _command(tx, f"collection:transfer:{sensor_id}", body, apply)
 
 
+def _closed_plan(tx, sensor_id, installed):
+    """只有登记计划的探头：取下前那段写成封口安装期。起点取最早一次计划、通道取全部，
+    标定前后、离线补传的读数归属才都不变（当前归属只给最后一版设置的）。"""
+    span = repo.probe_plan_span(tx, sensor_id)
+    if not span or str(span["gateway_id"]) != str(installed["gateway_id"]):
+        fail("COLLECTION_INSTALLATION_UNPROVEN", "这只探头没有可核对的安装登记", 409)
+    return {
+        **{
+            key: installed[key]
+            for key in ("gateway_id", "technical_asset_id", "point_id", "bus_id", "modbus_address")
+        },
+        "channel_instance_ids": span["channel_instance_ids"],
+        "valid_from": span["valid_from"],
+    }
+
+
+def remove(tx, sensor_id, body: m.SensorRemoval):
+    """取下探头：只登记，历史保留，不动盒子设置。不能更正或撤销；装回去按新登记算。"""
+    repo.authorize(tx, "transfer", write=True)
+    repo.sensor_scope(tx, sensor_id, write=True)
+
+    def apply():
+        installed = repo.current(tx, "SENSOR", sensor_id)
+        if not installed:
+            fail("COLLECTION_PROBE_REMOVED", "这只探头已经不在盒子上", 409)
+        if installed.get("resolution_state") == "UNPROVEN":
+            fail("COLLECTION_INSTALLATION_UNPROVEN", "这只探头的安装记录待核对，请先核对再取下", 409)
+        gateway_id = str(installed["gateway_id"])
+        resources = _resources(("SENSOR", sensor_id), ("GATEWAY", gateway_id))
+        repo.lock_and_compare(tx, body.expected, resources)
+        when = datetime.now(UTC)
+        if any(
+            row["change_kind"] in {"REGISTER", "TRANSFER", "REMOVE"}
+            and timeline.instant(row["occurred_at"]) >= when
+            for row in timeline.active_revisions(repo.events(tx, {("SENSOR", str(sensor_id))}))
+        ):
+            # 登记允许比现在晚几分钟（手机时间不准）
+            fail("COLLECTION_PERIOD_CONFLICT", "这只探头刚登记过，请过几分钟再取下", 409)
+        position = repo.current(tx, "GATEWAY", gateway_id, when)
+        payload = {
+            "physical_asset_id": str(sensor_id),
+            "gateway_id": gateway_id,
+            "installation": serializable(installed),
+            "reason_code": body.reason_code,
+            "closed_plan": None
+            if installed.get("basis_change_id")
+            else _closed_plan(tx, sensor_id, installed),
+        }
+        result = _write(tx, body, "REMOVE", payload, resources, occurred_at=when)
+        closed = _close_water_alerts(
+            tx,
+            position,
+            _metrics(tx, gateway_id, sensor_id, installed["technical_asset_id"]),
+            "PROBE_REMOVED",
+            "探头已取下",
+            result["change_id"],
+        )
+        return {**result, "closed_water_alerts": closed}
+
+    return _command(tx, f"collection:remove:{sensor_id}", body, apply)
+
+
+def _rewrite(tx, body, old, payload, operation):
+    """更正 / 撤销换塘：写完再看盒子落到哪口塘，是已停用的就整笔撤销，免得把时间线推算再写一遍。"""
+    gateway_id = payload["gateway_id"]
+    before = repo.current(tx, "GATEWAY", gateway_id)
+    result = _write(tx, body, "DEPLOY", payload, repo.change_resources(old), old=old, operation=operation)
+    after = repo.current(tx, "GATEWAY", gateway_id)
+    if (
+        after
+        and str(after["unit_id"]) != str((before or {}).get("unit_id"))
+        and tx.resource("unit", after["unit_id"])["status"] != "ACTIVE"
+    ):
+        fail("COLLECTION_TARGET_UNIT_INACTIVE", "这样改后盒子会落到已停用的塘，请直接换到别的塘", 409)
+    return result
+
+
 def correct(tx, identifier, body: m.ChangeCorrection):
     repo.authorize(tx, "correct", write=True)
     old = repo.change(tx, identifier, latest=False)
@@ -1392,7 +1562,7 @@ def correct(tx, identifier, body: m.ChangeCorrection):
             if str(target["unit_id"]) != str(old["payload"]["target_unit_id"]):
                 _require_registered_base_active(tx, payload["gateway_id"])
                 _require_unfinished_at_home(tx, payload["gateway_id"], target["unit_id"])
-            return _write(tx, body, "DEPLOY", payload, resources, old=old, operation="CORRECT")
+            return _rewrite(tx, body, old, payload, "CORRECT")
 
         return _command(tx, f"collection:correct:{identifier}", body, apply_move_correction)
     elif old["change_kind"] == "REGISTER":
@@ -1544,11 +1714,11 @@ def void(tx, identifier, body: m.ChangeVoid):
     if old["operation"] == "VOID" or old["change_kind"] not in {"DEPLOY", "REGISTER", "TRANSFER"}:
         fail("VALIDATION_FAILED", "这项登记不能撤销", 422)
     _reject_deploy_before_retire(tx, old)
-    gateway_id = old["payload"]["gateway_id"] if old["change_kind"] == "DEPLOY" else None
 
     def apply():
-        before = repo.current(tx, "GATEWAY", gateway_id) if gateway_id else None
-        result = _write(
+        if old["change_kind"] == "DEPLOY":
+            return _rewrite(tx, body, old, old["payload"], "VOID")
+        return _write(
             tx,
             body,
             old["change_kind"],
@@ -1557,15 +1727,6 @@ def void(tx, identifier, body: m.ChangeVoid):
             old=old,
             operation="VOID",
         )
-        # 写完再看退回到哪口塘（不行就整笔撤销），免得把时间线推算再写一遍
-        after = repo.current(tx, "GATEWAY", gateway_id) if gateway_id else None
-        if (
-            after
-            and str(after["unit_id"]) != str((before or {}).get("unit_id"))
-            and tx.resource("unit", after["unit_id"])["status"] != "ACTIVE"
-        ):
-            fail("COLLECTION_TARGET_UNIT_INACTIVE", "撤销后盒子会回到已停用的塘，请直接换到别的塘", 409)
-        return result
 
     return _command(tx, f"collection:void:{identifier}", body, apply)
 
