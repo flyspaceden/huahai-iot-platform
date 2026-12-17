@@ -48,7 +48,7 @@ it('有启用网关的基地保留启用状态，明确说明不能停用', asyn
   mutate.mockRejectedValue({ reasonCode: 'STATION_ACTIVE_GATEWAYS_PRESENT' })
   render(<StationStatusToggle code="BASE" name="基地" status="ACTIVE" version={2} allowed onRefresh={vi.fn()} />)
   fireEvent.click(screen.getByRole('switch'))
-  await screen.findByText(/仍有已启用网关/)
+  await screen.findByText(/名下还有盒子/)
   expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
   expect(screen.queryByText(/原请求重试/)).not.toBeInTheDocument()
 })

@@ -1,0 +1,95 @@
+"""停用基地只看还装着的盒子（迁移 137）。只连本机任务专用测试库，每个用例最后回滚。"""
+
+from uuid import uuid4
+
+import psycopg
+import pytest
+from test_company_opening_postgres import DSN_FILE, call_as
+from test_gateway_rename_postgres import new_base, new_box, new_pond, scene
+from test_station_create_owner_postgres import TRANSITION, command
+
+pytestmark = pytest.mark.skipif(
+    not DSN_FILE.exists(), reason="未起本机专用测试库（scripts/dev/live_test_db.sh up）"
+)
+
+
+@pytest.fixture
+def s():
+    with scene() as value:
+        value.base = new_base(value.c, value.org, value.owner)["station_id"]
+        value.pond = new_pond(value.c, value.org, value.base)
+        yield value
+
+
+def stop(s):
+    """返回停用后的状态；被拒时返回原因。"""
+    version = s.c.execute("SELECT version FROM iot.stations WHERE station_id=%s", (s.base,)).fetchone()[0]
+    change = command(s.org, "station.transition", "STATION_STATUS_CHANGED", s.base)
+    try:
+        with s.c.transaction():
+            params = (s.base, version, "INACTIVE", change)
+            return call_as(s.c, s.owner, "station.transition", s.org, TRANSITION, params)["value"]["status"]
+    except psycopg.errors.RaiseException as error:
+        return error.diag.message_primary.removeprefix("HUAI_REASON:")
+
+
+def edit(s, sql, params):
+    """直接摆出历史状态：跳过触发器和外键。"""
+    s.c.execute("SET LOCAL session_replication_role=replica")
+    s.c.execute(sql, params)
+    s.c.execute("SET LOCAL session_replication_role=origin")
+
+
+def onboarding(s, box, phase):
+    edit(
+        s,
+        "INSERT INTO iot.gateway_onboardings(gateway_id,station_id,actor_id,key_hash,phase) "
+        "VALUES(%s,%s,%s,%s,%s)",
+        (box, s.base, s.owner, uuid4().hex * 2, phase),
+    )
+
+
+def test_removed_box_does_not_block(s):
+    box = new_box(s.c, s.org, s.base, s.owner, s.pond)
+    edit(s, "UPDATE iot.gateways SET auth_status='ACTIVE' WHERE gateway_id=%s", (box,))
+    assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"
+    edit(
+        s,
+        "INSERT INTO farm.collection_resources(organization_id,kind,id,version,timeline_version) "
+        "VALUES(%s,'GATEWAY',%s,1,1)",
+        (s.org, box),
+    )
+    edit(
+        s,
+        "INSERT INTO farm.gateway_deployment_periods(organization_id,gateway_id,version,station_id,unit_id,"
+        "valid_from,valid_until,basis_change_id) "
+        "VALUES(%s,%s,1,%s,%s,now()-interval '2 days',now()-interval '1 day',%s)",
+        (s.org, box, s.base, s.pond, uuid4()),
+    )
+    # 旧版探头登记还在，但盒子已经拆回，也不挡
+    edit(
+        s,
+        "INSERT INTO iot.sensors(gateway_id,sensor_code,metric_code,status) VALUES(%s,%s,41206,'ACTIVE')",
+        (box, "OLD-" + uuid4().hex),
+    )
+    assert stop(s) == "INACTIVE"
+
+
+def test_registered_box_that_never_came_online_blocks(s):
+    onboarding(s, new_box(s.c, s.org, s.base, s.owner, s.pond), "WAITING_DEVICE")
+    assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"
+
+
+def test_cancelled_box_blocks_only_if_it_ever_reported(s):
+    box = new_box(s.c, s.org, s.base, s.owner, s.pond)
+    onboarding(s, box, "CANCELLED")
+    edit(s, "UPDATE iot.gateways SET last_seen_at=now() WHERE gateway_id=%s", (box,))
+    assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"
+    edit(s, "UPDATE iot.gateways SET last_seen_at=NULL WHERE gateway_id=%s", (box,))
+    assert stop(s) == "INACTIVE"
+
+
+def test_box_in_a_stopped_pond_still_blocks(s):
+    new_box(s.c, s.org, s.base, s.owner, s.pond)
+    edit(s, "UPDATE farm.production_units SET status='INACTIVE' WHERE unit_id=%s", (s.pond,))
+    assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"

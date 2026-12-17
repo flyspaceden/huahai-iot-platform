@@ -35,7 +35,7 @@ export default function StationStatusToggle({ code, name, status, version, allow
         setUncertain(false); setMessage('基地状态已有更新，请核对当前开关。'); onRefresh(); return
       }
       const reason = error && typeof error === 'object' && 'reasonCode' in error ? String(error.reasonCode) : ''
-      const business = reason === 'STATION_ACTIVE_GATEWAYS_PRESENT' ? '该基地仍有已启用网关，请先处理网关状态后再停用。' : reason === 'STATION_ACTIVE_ORGANIZATION_REQUIRED' ? '请先启用所属经营主体，再启用基地。' : ''
+      const business = reason === 'STATION_ACTIVE_GATEWAYS_PRESENT' ? '这个基地名下还有盒子，暂时不能停用。' : reason === 'STATION_ACTIVE_ORGANIZATION_REQUIRED' ? '请先启用所属经营主体，再启用基地。' : ''
       const denied = Boolean(business) || !/RESPONSE_INVALID/.test(reason) && /VERSION|CONFLICT|IF_MATCH|FORBIDDEN|INVALID|REQUIRED|NOT_FOUND|AUTH_SESSION_/.test(reason)
       if (reason.startsWith('AUTH_SESSION_')) window.dispatchEvent(new Event('huahai-admin-session-ended'))
       if (denied) { attempt.current = null; setUncertain(false); setMessage(business || (/FORBIDDEN/.test(reason) ? '没有修改该基地状态的权限。' : '状态未切换，请刷新后核对当前状态。')) }
