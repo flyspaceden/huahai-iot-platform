@@ -81,3 +81,13 @@ it('地址栏带的基地当筛选', async () => {
   expect(shown()).toEqual(['离线的盒子', '正常的盒子'])
   expect(param('device_station')).toBeNull()
 })
+
+it('查原因、核对、当场读一次：打开盒子页接着做那件事', async () => {
+  for (const [name, act] of [[/^查原因：离线/, 'DIAGNOSE'], [/^核对/, 'REVIEW'], [/^当场读一次/, 'READ_NOW']] as const) {
+    window.history.replaceState(null, '', '/?workspace=devices')
+    const view = open()
+    fireEvent.click(await screen.findByRole('button', { name }))
+    expect([param('workspace'), param('act')]).toEqual(['device', act])
+    view.unmount()
+  }
+})

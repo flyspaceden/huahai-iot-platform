@@ -13,7 +13,7 @@ import { when } from './box/Line'
 import ProbeRows, { type ProbeDialog } from './box/ProbeRows'
 import { pendingText } from './box/settingsText'
 import WhyDrawer from './box/WhyDrawer'
-import { actionLabel, canDo, devicesApi, isPlatformStaff, noticeActionLabel, openDevice, openInstall, type BoxChange, type BoxDetail, type DeviceAccess, type DeviceAction, type NextAction, type Notice, type ProbeDetail, type WorkOrder } from './devices.api'
+import { actionLabel, canDo, devicesApi, isPlatformStaff, noticeActionLabel, openAccessCheck, openDevice, openInstall, openNewProbe, type BoxChange, type BoxDetail, type DeviceAccess, type DeviceAction, type NextAction, type Notice, type ProbeDetail, type WorkOrder } from './devices.api'
 import { BoxWifiDialog } from './dialogs/BoxWifi'
 import { BusParamsDialog } from './dialogs/BusParams'
 import { CalibrateDialog } from './dialogs/Calibrate'
@@ -53,7 +53,7 @@ function dropLink() {
 export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
   const [detail, setDetail] = useState<BoxDetail | null>(null)
   const [problem, setProblem] = useState<'' | 'missing' | 'stale' | { message: string }>('')
-  const [panel, setPanel] = useState<Panel | null>(null), [message, setMessage] = useState<{ text: string; pending?: boolean } | null>(null)
+  const [panel, setPanel] = useState<Panel | null>(null), [message, setMessage] = useState<{ text: string; pending?: boolean; /** 换探头：旧的取下了，还要加新的 */ replaced?: ProbeDetail } | null>(null)
   const [opened, setOpened] = useState<string | null>(null)
   /** 从基地页点“查原因”这类按钮进来要接着做的事。 */
   const [wanted, setWanted] = useState('')
@@ -78,8 +78,9 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
   useEffect(() => { void load(false); return () => { ticket.current += 1 } }, [load])
   const allowUpgrade = !!detail?.unit && canDo(access, org, 'UPGRADE')
 
-  const back = <Button variant="text" className="devices-back" aria-label="返回设备列表" onClick={() => openDevice(null)}>‹ 设备</Button>
-  if (problem === 'missing') return <section className="devices"><EmptyState title="没有这台设备" action={<Button onClick={() => openDevice(null)}>回到设备列表</Button>} /></section>
+  const fromOrders = new URLSearchParams(window.location.search).get('device_view') === 'orders'
+  const back = <Button variant="text" className="devices-back" aria-label={fromOrders ? '返回维修单' : '返回设备列表'} onClick={() => openDevice(null)}>‹ {fromOrders ? '维修单' : '设备'}</Button>
+  if (problem === 'missing') return <section className="devices"><EmptyState title="没有这台设备，或者你看不到它" action={<Button onClick={() => openDevice(null)}>回到设备列表</Button>} /></section>
   if (!detail) return <section className="devices">{back}{typeof problem === 'object' ? <ErrorState message={problem.message} onRetry={() => { setProblem(''); void load(false) }} /> : <Loading />}</section>
 
   const { box, unit, station } = detail, scrapped = box.state === 'SCRAPPED'
@@ -88,7 +89,12 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
   const placed = box.installed && unit?.status === 'ACTIVE' && station.status !== 'INACTIVE'
   const close = () => setPanel(null)
   /** pending：登记好了，盒子还没收到新设置。 */
-  const saved = (text: string, result?: { pending: boolean }) => { setPanel(null); setMessage({ text, pending: result?.pending }); void load(true) }
+  const saved = (text: string, result?: { pending: boolean }) => {
+    const replaced = typeof panel === 'object' && panel?.dialog === 'removeProbe' && panel.order?.resolution === 'REPLACED' && placed && can('ADD_PROBE') ? panel.probe : undefined
+    // 换探头：旧的取下了，接着加新的；盒子还没收到新设置时先让人看到那句话
+    if (replaced && !result?.pending) return openNewProbe(box.device_id, replaced)
+    setPanel(null); setMessage({ text, pending: result?.pending, replaced }); void load(true)
+  }
   const open = (dialog: BoxDialog | ProbeDialog, probe?: ProbeDetail, order?: WorkOrder) => { setMessage(null); setPanel({ dialog, probe, order }) }
   const readNow = (probe: string) => { setOpened(probe); setRead(old => ({ probe, serial: (old?.serial ?? 0) + 1 })) }
   const addProbe = () => openInstall('add-probe', { device_id: box.device_id })
@@ -97,7 +103,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     RESUME_INSTALL: () => openInstall('add-box', { station_id: station.station_id, unit_id: unit?.unit_id, device_id: box.device_id }),
     ADD_PROBE: addProbe, DIAGNOSE: () => setPanel('why'), REVIEW: () => { setMessage(null); setPanel('check') },
     READ_NOW: () => { if (box.next_device_id) readNow(box.next_device_id) },
-    TROUBLESHOOT: () => { window.history.pushState(null, '', '/?workspace=access-check'); window.dispatchEvent(new PopStateEvent('popstate')) },
+    TROUBLESHOOT: () => openAccessCheck({ gateway_id: box.device_id, serial_no: box.serial_no }),
   }
   const next = box.next_action
   // 没装的盒子，“装到塘或地块”在位置那张卡片里
@@ -114,7 +120,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     <PageHeader className="box-head" title={box.name} description={<><Pill tone={stateTone(box.state)}>{box.state_label}</Pill>{box.last_contact_at && !scrapped && <span>最近联系 {when(box.last_contact_at)}</span>}</>}
       actions={canReport && <Button onClick={() => open('report')}>报修</Button>} />
     <Stopped onReload={() => { void load(true) }} />
-    {message && <p role="status" className="box-notice" data-tone={message.pending ? 'warn' : undefined}>{message.text}</p>}
+    {message && <p role="status" className="box-notice" data-tone={message.pending ? 'warn' : undefined}>{message.text}{message.replaced && <Button size="sm" onClick={() => openNewProbe(box.device_id, message.replaced)}>加新探头</Button>}</p>}
     {problem === 'stale' && <p role="status" className="box-notice">最新内容没有读出来。<Button variant="text" size="sm" onClick={() => { void load(true) }}>重新读取</Button></p>}
     {(box.state_text || offered) && <div className="devices-say" data-tone={stateTone(box.state)}>
       <span>{[box.state_text, box.state === 'ACCESS_STOPPED' && !offered && '请联系平台'].filter(Boolean).join('，')}</span>

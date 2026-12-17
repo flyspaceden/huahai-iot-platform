@@ -4,7 +4,7 @@ import type { FarmClient } from '../api/farm'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented } from '../design'
 import { plainError } from '../pondBoard/api'
 import type { useFarmCompany } from '../pondBoard/useFarmCompany'
-import { actionLabel, canDo, devicesApi, isBox, openDevice, openInstall, useDeviceAccess, type BoxRow, type DeviceAccess, type DeviceBoard, type DeviceRow, type Reading } from './devices.api'
+import { actionLabel, canDo, openAccessCheck, devicesApi, isBox, openDevice, openInstall, useDeviceAccess, type BoxRow, type DeviceAccess, type DeviceBoard, type DeviceRow, type Reading } from './devices.api'
 import { MoveBoxDialog } from './dialogs/MoveBox'
 import { stateTone } from './stateTone'
 import { BoxDialog, WorkOrders } from './WorkOrders'
@@ -16,17 +16,10 @@ function writeParam(key: string, value: string) {
   if (value) query.set(key, value); else query.delete(key)
   window.history.replaceState(window.history.state, '', window.location.pathname + '?' + query + window.location.hash)
 }
-/** 接入排查在外壳里是另一页，外壳按 popstate 换页。 */
-function openAccessCheck(serialNo: string | null) {
-  const company = param('company_id')
-  window.history.pushState(null, '', '/?' + new URLSearchParams({ workspace: 'access-check', ...(company ? { company_id: company } : {}), ...(serialNo ? { q: serialNo } : {}) }))
-  window.dispatchEvent(new PopStateEvent('popstate'))
-}
-
 export type DeviceListProps = { client: FarmClient; org: string; company: ReturnType<typeof useFarmCompany> }
 export function DeviceList({ client, org, company }: DeviceListProps) {
   const access = useDeviceAccess(company.permissions)
-  // 记在地址栏：从维修单点进盒子页，返回时还在维修单
+  // 记在地址栏：从维修单点进盒子页，后退时还在维修单
   const [view, setView] = useState(() => param('device_view') === 'orders' ? 'orders' : 'devices')
   const [openOrders, setOpenOrders] = useState<number>()
   const [board, setBoard] = useState<DeviceBoard | null>(null)
@@ -129,25 +122,26 @@ function Row({ box, access, org, onInstall }: { box: BoxRow; access: DeviceAcces
       {say && <span>{say}</span>}
       {box.state === 'NORMAL' && !say && box.readings.map(item => <span key={item.channel_id} className="devices-muted ds-num">{readingText(item)}</span>)}
     </div>}
-    <div className="device-list-end">{box.scrapped ? <Pill>{box.state_label}</Pill> : <Action box={box} access={access} org={org} open={open} onInstall={onInstall} />}</div>
+    <div className="device-list-end">{box.scrapped ? <Pill>{box.state_label}</Pill> : <Action box={box} access={access} org={org} onInstall={onInstall} />}</div>
   </li>
 }
 const readingText = ({ label, reference, value, unit }: Reading) =>
   `${label}${reference && !label.includes('参考值') ? '（参考值）' : ''} ${value === null ? '—' : [Number(value.toFixed(2)), unit].filter(part => part !== null).join(' ')}`
 
-function Action({ box, access, org, open, onInstall }: { box: BoxRow; access: DeviceAccess; org: string; open: () => void; onInstall: () => void }) {
+function Action({ box, access, org, onInstall }: { box: BoxRow; access: DeviceAccess; org: string; onInstall: () => void }) {
   const action = box.next_action
   if (action === 'TROUBLESHOOT' && !canDo(access, org, action)) return <span className="devices-muted">请联系平台</span>
   const can = action && canDo(access, org, action)
     && (action !== 'INSTALL' || box.can_move)
     && (action !== 'RESUME_INSTALL' || Boolean(box.onboarding?.mine || box.onboarding?.restartable))
   if (!can) return <svg className="device-list-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-  // 查原因、核对、当场读一次都在盒子页里做
+  // 查原因、核对、当场读一次都在盒子页里做：打开后接着做那件事
+  const inBox = () => openDevice(box.device_id, false, action)
   const go = {
-    INSTALL: onInstall, DIAGNOSE: open, REVIEW: open, READ_NOW: open,
+    INSTALL: onInstall, DIAGNOSE: inBox, REVIEW: inBox, READ_NOW: inBox,
     ADD_PROBE: () => openInstall('add-probe', { device_id: box.device_id }),
     RESUME_INSTALL: () => openInstall('add-box', { station_id: box.station_id ?? undefined, unit_id: box.unit_id ?? undefined, device_id: box.device_id }),
-    TROUBLESHOOT: () => openAccessCheck(box.serial_no),
+    TROUBLESHOOT: () => openAccessCheck({ gateway_id: box.device_id, serial_no: box.serial_no }),
   }[action]
   return <Button size="sm" className="devices-row__action" aria-label={`${actionLabel[action]}：${box.name}`} onClick={go}>{actionLabel[action]}</Button>
 }

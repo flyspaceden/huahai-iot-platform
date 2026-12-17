@@ -235,6 +235,101 @@ class MqttIdentityLifecycle:
                 )
                 connection.commit()
 
+    def renew(self):
+        """到期前自动续一年（迁移 146）。能不能续全由数据库函数判断，这里只挑出快到期的逐台去问。
+
+        不用连 MQTT 服务器：密码、账号、权限都不变。
+        """
+        with self.connect() as connection:
+            if not connection.execute(
+                "SELECT to_regprocedure('iot.mqtt_extend_identity_auto(uuid)') IS NOT NULL"
+            ).fetchone()[0]:
+                return [], []  # 代码先发、迁移还没执行，或者迁移已经回退
+            rows = connection.execute("""SELECT gateway_id FROM iot.mqtt_identities
+                WHERE source_policy='DEVICE' AND status='ACTIVE' AND sync_status='SYNCED'
+                AND expires_at>now() AND expires_at<now()+interval '30 days'
+                ORDER BY expires_at""").fetchall()
+        renewed, failed = [], []
+        for (gateway_id,) in rows:
+            try:
+                with self.connect() as connection:
+                    outcome = connection.execute(
+                        "SELECT iot.mqtt_extend_identity_auto(%s)", (gateway_id,)
+                    ).fetchone()[0]
+                if outcome == "EXTENDED":
+                    renewed.append(str(gateway_id))
+            except Exception:  # 一台出错不能耽误别的盒子
+                failed.append(str(gateway_id))
+        return renewed, failed
+
+    # 续好以后账号还停着、而且现在仍然有效的；换过凭据、撤销（提交了还没做成也算）、隔离的都对不上，不会被启用
+    _RECOVERED = """SELECT r.renewal_id,i.gateway_id,i.username,i.client_id,i.credential_version
+        FROM iot.mqtt_credential_renewals r
+        JOIN iot.mqtt_identities i ON i.gateway_id=r.gateway_id AND i.approval_id=r.approval_id
+          AND i.expires_at=r.new_expires_at
+        JOIN iot.gateways g ON g.gateway_id=i.gateway_id
+        JOIN iot.stations s ON s.station_id=g.station_id
+        JOIN iot.organizations o ON o.organization_id=s.organization_id
+        WHERE r.broker_enable_needed AND r.broker_enabled_at IS NULL
+          AND i.status='ACTIVE' AND i.sync_status='SYNCED' AND i.source_policy='DEVICE'
+          AND i.expires_at>clock_timestamp()
+          AND g.auth_status='ACTIVE' AND s.status='ACTIVE' AND o.status='ACTIVE'
+          AND NOT iot.mqtt_revoke_requested(i.gateway_id)"""
+
+    def enable_recovered(self):
+        """到期后又延长的盒子：数据库已经提交，这里把停掉的 MQTT 账号重新启用，失败下一轮再来。"""
+        with self.connect() as connection:
+            if not connection.execute(
+                "SELECT to_regclass('iot.mqtt_credential_renewals') IS NOT NULL "
+                "AND to_regprocedure('iot.mqtt_revoke_requested(uuid)') IS NOT NULL"
+            ).fetchone()[0]:
+                return []
+            rows = connection.execute(self._RECOVERED).fetchall()
+        failed = []
+        for renewal_id, gateway_id, *_ in rows:
+            try:
+                self._enable_recovered(renewal_id, gateway_id)
+            except Exception:
+                failed.append(str(gateway_id))
+        return failed
+
+    def _enable_recovered(self, renewal_id, gateway_id):
+        with self.connect() as connection:
+            # 和撤销、换密码、到期处理用同一把锁：核对完到启用之间不会有人撤销
+            connection.execute("SELECT pg_advisory_lock(hashtextextended(%s, 73211))", (str(gateway_id),))
+            try:
+                row = connection.execute(
+                    self._RECOVERED + " AND r.renewal_id=%s", (renewal_id,)
+                ).fetchone()
+                connection.commit()
+                if row:
+                    self._enable_owned(*row[1:])
+                    connection.execute(
+                        "UPDATE iot.mqtt_credential_renewals SET broker_enabled_at=clock_timestamp() "
+                        "WHERE renewal_id=%s",
+                        (renewal_id,),
+                    )
+                    connection.commit()
+            finally:
+                connection.rollback()
+                connection.execute(
+                    "SELECT pg_advisory_unlock(hashtextextended(%s, 73211))", (str(gateway_id),)
+                )
+                connection.commit()
+
+    def _enable_owned(self, gateway_id, username, client_id, credential_version):
+        info = self.broker.request("getClient", username=username)["data"]["client"]
+        role = "hh-device-" + gateway_id.hex + "-v" + str(credential_version)
+        if (
+            info.get("clientid") != client_id
+            or info.get("groups", [])
+            or [r["rolename"] for r in info.get("roles", [])] != [role]
+        ):
+            raise IdentitySyncError("Existing broker identity is not owned by this gateway")
+        self.broker.request("enableClient", username=username)
+        if self.broker.request("getClient", username=username)["data"]["client"].get("disabled", False):
+            raise IdentitySyncError("Enable not verified")
+
     def expire(self):
         """Reconcile expired rows without issuing new approval or extending validity.
 

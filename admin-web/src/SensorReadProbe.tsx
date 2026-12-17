@@ -4,14 +4,12 @@ import { abbreviateIdentifier } from './identifierText'
 import Identifier from './Identifier'
 import { uiError } from './uiError'
 import { useInstallationApi } from './AdminPondContext'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Gateway, ProtocolMetric } from './types'
 import type { SensorTemplate } from './collectionConfig'
 import type { Connection } from './sensorOnboardingTask'
 import { Button, TextField } from './design'
 import { configReadiness, diagnosticRequestError, previewDiagnostic, readDiagnosticConfig, runDiagnosticRead, type DiagnosticBlock, type DiagnosticState } from './sensorDiagnosticRead'
-import { PermissionContext } from './PermissionContext'
-import { adminPageAllowed, adminPageHref } from './AdminSidebar'
 import './probe-notice.css'
 
 type Block = DiagnosticBlock
@@ -22,19 +20,14 @@ type Notice = 'empty' | 'unsynced'
 export const NO_CONFIG_NOTICE = '这台盒子还没有任何采集配置，暂时不能单独检查连接。第一次接探头请直接点“开始接入”，保存后盒子会按新配置读取，并在下一步显示是否收到数据。'
 export const UNSYNCED_NOTICE = '盒子还没有应用当前的采集配置，暂时不能检查连接。盒子联网后会自动同步，一般 1–2 分钟，之后再点“检查连接”。'
 
-/** 不能试读时的提示：没有配置时把“开始接入”作为下一步（只在用户点击时提交）；没同步时给“传感器采集配置”入口。 */
+/** 不能试读时的提示：没有配置时把“开始接入”作为下一步（只在用户点击时提交）。 */
 export function ProbeNotice({ kind, onStart, startDisabled }: { kind: Notice; onStart?: () => void; startDisabled?: boolean }) {
-  const access = useContext(PermissionContext)
   if (kind === 'empty') return <div className="probe-notice" role="status" aria-label="还不能检查连接">
     <p>{NO_CONFIG_NOTICE}</p>
     {onStart && <div className="probe-notice__actions"><Button variant="primary" disabled={startDisabled} onClick={onStart}>开始接入</Button></div>}
   </div>
-  const q = new URLSearchParams(window.location.search)
-  // 新标签页打开：不打断当前的加探头进度。只在确知有这个页面权限时给链接（不知道权限时只给文字）
-  const href = access?.route_permissions && adminPageAllowed('sensor-config', access) ? adminPageHref('sensor-config', q.get('station_id') ?? undefined, q.get('unit_id') ?? undefined) : ''
   return <div className="probe-notice" data-tone="warn" role="status" aria-label="还不能检查连接">
     <p>{UNSYNCED_NOTICE}</p>
-    {href ? <a href={href} target="_blank" rel="noreferrer">到“传感器采集配置”查看同步状态</a> : <p>可请有采集配置权限的同事到“传感器采集配置”查看同步状态。</p>}
   </div>
 }
 

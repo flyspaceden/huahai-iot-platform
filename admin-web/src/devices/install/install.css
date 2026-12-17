@@ -7,6 +7,8 @@
 .setup-steps > [data-state="done"] { border-color: var(--accent); color: var(--ink); }
 .setup-steps > [data-state="current"] { border-color: var(--accent-strong); color: var(--accent-strong); }
 .setup-card { display: grid; gap: var(--sp-20); min-width: 0; padding: var(--sp-24); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); }
+/* 没有步骤条的页面（加气象站） */
+.setup > h1 + .setup-card { margin-top: var(--sp-20); }
 .setup-card > * { min-width: 0; }
 .setup-place { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-12); padding: var(--sp-12) var(--sp-16); border-radius: var(--r-6); background: var(--accent-weak); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
 

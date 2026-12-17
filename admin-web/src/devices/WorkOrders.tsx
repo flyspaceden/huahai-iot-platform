@@ -5,7 +5,7 @@ import { Button, Dialog, Drawer, EmptyState, ErrorState, Loading, Pill } from '.
 import { plainError } from '../pondBoard/api'
 import { todayLocal } from '../pondBoard/time'
 import { useCommand } from '../useCommand'
-import { canDo, devicesApi, openDevice, openInstall, resolutionLabels, type BoxDetail, type DeviceAccess, type DeviceRow, type ProbeDetail, type Resolution, type WorkOrder } from './devices.api'
+import { canDo, devicesApi, openDevice, openNewProbe, resolutionLabels, type BoxDetail, type DeviceAccess, type DeviceRow, type ProbeDetail, type Resolution, type WorkOrder } from './devices.api'
 import { RemoveProbeDialog } from './dialogs/RemoveProbe'
 import { ReplaceBoxDialog } from './dialogs/ReplaceBox'
 import { RetireBoxDialog } from './dialogs/RetireBox'
@@ -28,7 +28,9 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   /** 旧探头取下了、话还没看完：往这台盒子加新探头。 */
-  const [addTo, setAddTo] = useState('')
+  const [addTo, setAddTo] = useState<{ gatewayId: string; probe?: ProbeDetail } | null>(null)
+  /** 正在取下的那只：取下以后资料里就没有它了，先记着型号。 */
+  const removing = useRef<ProbeDetail>(undefined)
   const [finishing, setFinishing] = useState<WorkOrder | null>(null)
   const [next, setNext] = useState<Next | null>(null)
   const ticket = useRef(0), count = useRef(onActiveCount)
@@ -75,7 +77,8 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
   }
   const finished = (order: WorkOrder) => {
     const then = nextOf(order), box = boxForNew(order)
-    if (box) { setFinishing(null); openInstall('add-probe', { device_id: box }); return }
+    // 早就取下的探头查不到型号
+    if (box) { setFinishing(null); openNewProbe(box); return }
     setFinishing(null); setNext(then); setNotice(then ? '' : '已记下')
     void load()
   }
@@ -85,8 +88,8 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
     // 换探头：旧的取下了，接着装新的
     if (done.kind === 'REMOVE_PROBE' && done.order.resolution === 'REPLACED' && canAdd) {
       // 盒子还没收到新设置：先让人看到那句话
-      if (!result?.pending) { openInstall('add-probe', { device_id: done.gatewayId }); return }
-      setAddTo(done.gatewayId)
+      if (!result?.pending) { openNewProbe(done.gatewayId, removing.current); return }
+      setAddTo({ gatewayId: done.gatewayId, probe: removing.current })
     }
     void load()
   }
@@ -98,11 +101,11 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
       {gatewayId ? <Button variant="text" size="sm" className="device-list-order__device" onClick={() => openDevice(gatewayId)}>{deviceName(order)}</Button> : <span>{deviceName(order)}</span>}
       <span className="devices-muted ds-num">{dayText(order.closed_at ?? order.created_at)}</span>
       <span className="device-list-order__end">{order.status === 'DONE' ? <Pill>{order.resolution ? resolutionLabels[order.resolution] : order.status_label}</Pill>
-        : order.version !== undefined && canDo(access, org, 'FINISH_ORDER') && <Button size="sm" aria-label={`处理完了：${order.title}`} onClick={() => { setNotice(''); setAddTo(''); setFinishing(order) }}>处理完了</Button>}</span>
+        : order.version !== undefined && canDo(access, org, 'FINISH_ORDER') && <Button size="sm" aria-label={`处理完了：${order.title}`} onClick={() => { setNotice(''); setAddTo(null); setFinishing(order) }}>处理完了</Button>}</span>
     </li>
   }
   return <>
-    {notice && <div className="device-list-notice"><p role="status">{notice}</p>{addTo && <Button onClick={() => openInstall('add-probe', { device_id: addTo })}>加新探头</Button>}</div>}
+    {notice && <div className="device-list-notice"><p role="status">{notice}</p>{addTo && <Button onClick={() => openNewProbe(addTo.gatewayId, addTo.probe)}>加新探头</Button>}</div>}
     {error && <ErrorState message={error} onRetry={() => { setError(''); void load() }} />}
     {!lists ? !error && <Loading /> : <>
       {lists.active.length ? <ul className="devices-card">{lists.active.map(row)}</ul> : <EmptyState title="没有待修的设备" />}
@@ -118,7 +121,7 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
         if (!current) setNotice('别人已经处理完了')
       }} />}
     {next && <BoxDialog client={client} org={org} gatewayId={next.gatewayId} probeId={next.kind === 'REMOVE_PROBE' ? next.order.device_id : undefined} title={NEXT[next.kind].title} onClose={() => setNext(null)}>
-      {(detail, probe) => { const Step = NEXT[next.kind].Dialog; return <Step client={client} org={org} detail={detail} probe={probe} order={next.order} onClose={() => { setNext(null); void load() }} onDone={nextDone} /> }}
+      {(detail, probe) => { removing.current = probe; const Step = NEXT[next.kind].Dialog; return <Step client={client} org={org} detail={detail} probe={probe} order={next.order} onClose={() => { setNext(null); void load() }} onDone={nextDone} /> }}
     </BoxDialog>}
   </>
 }

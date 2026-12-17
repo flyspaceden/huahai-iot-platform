@@ -3,7 +3,6 @@ import { FarmClient } from './api/farm'
 import { resetCompanyNames } from './companyContext'
 import { resetCompanySelection } from './companySelection'
 import Portal from './SensorOnboardingPortal'
-import App from './App'
 const { collection, appApi, onboardingStations } = vi.hoisted(() => ({ collection: vi.fn(), onboardingStations:vi.fn(), appApi: { mode: 'api', read:vi.fn(), restoreSession: vi.fn(), getSnapshot: vi.fn(), clearLocalSession: vi.fn(), refreshSession: vi.fn() } }))
 vi.mock('./api', () => ({ adminApi: appApi }))
 vi.mock('./api/http', () => ({ readAuthorizedCollection: collection,readOnboardingStations:onboardingStations }))
@@ -20,21 +19,12 @@ beforeEach(() => {
 })
 afterEach(() => window.history.replaceState(null, '', '/'))
 
-it('已登录操作员直达接入入口，不执行全管理快照且不误跳大屏', async () => {
-  render(<App />)
-  expect(await screen.findByRole('region', { name: '接入流程' })).toHaveTextContent('STATION_OPERATOR')
-  expect(appApi.getSnapshot).not.toHaveBeenCalled()
-  expect(collection.mock.calls.map(call => call[0])).toEqual(['/stations', '/metrics'])
-})
-
 it('独立入口只读取基地和型号指标目录，不预载全量读数或审计模块', async () => {
   render(<Portal user={user} onLogout={vi.fn()} />)
   expect(await screen.findByRole('region', { name: '接入流程' })).toHaveTextContent('基地一 / s1 / STATION_OPERATOR')
   expect(collection.mock.calls.map(call => call[0])).toEqual(['/stations', '/metrics'])
   expect(screen.getByRole('combobox', { name: '探头所属基地' })).toHaveValue('s1')
   expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: '接入新传感器' })).toHaveAttribute('aria-current', 'page')
-  expect(screen.getByRole('link', { name: '传感器采集配置' })).toHaveAttribute('href', '/?station_id=s1&workspace=sensor-config')
 })
 
 it('未授权的URL基地不自动选择其他基地，也不泄露其信息', async () => {

@@ -8,8 +8,7 @@ import './station-scope.css'
 
 /** 需要选基地的旧页面（实际使用当前基地的页面）。 */
 export const stationScopedPages: readonly AdminPage[] = [
-  'overview', 'gateways', 'gateway-onboarding', 'mqtt', 'sensors', 'sensor-config', 'sensor-templates', 'gateway-apps',
-  'inspections', 'telemetry', 'ingress', 'corrections', 'protocol', 'security', 'advice',
+  'overview', 'inspections', 'telemetry', 'ingress', 'corrections', 'protocol', 'security', 'advice',
 ]
 
 const storageKey = (userId?: string) => `huahai.admin.station.${userId ?? 'anonymous'}`

@@ -1,8 +1,6 @@
 import {renderPond as render,testPondQuery} from './test/pondScope'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import SensorReadProbe from './SensorReadProbe'
-import { PermissionContext } from './PermissionContext'
-import type { FunctionAccess } from './functionPermissions'
 import type { Gateway } from './types'
 import type { SensorTemplate } from './collectionConfig'
 
@@ -137,33 +135,16 @@ describe('盒子配置三种状态（现场：新盒子第一次加探头点“�
     expect(screen.getByRole('button', { name: '检查连接' })).toBeEnabled()
   })
 
-  it('已有配置但还没同步：可读提示（不是报错）+“传感器采集配置”入口（新标签页，带基地与塘）', async () => {
-    window.history.replaceState(null, '', '/?workspace=add-probe&station_id=st-1&unit_id=u-1')
+  it('已有配置但还没同步：可读提示，不是报错', async () => {
     read.mockImplementation(configOf({ desired_revision: 4, reported_revision: 3, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) }))
-    // 有“传感器采集配置”页面权限才给链接
-    const access = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'gateway:read'], route_permissions: [
-      { path: '/api/iot/admin/v1/gateways/{gateway_id}/configuration', method: 'GET', permission_code: 'gateway:read', surface: 'BACKEND' }] } as unknown as FunctionAccess
-    render(<PermissionContext.Provider value={access}><SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} onStart={vi.fn()} /></PermissionContext.Provider>)
+    render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} onStart={vi.fn()} />)
     await check()
     const notice = screen.getByRole('status', { name: '还不能检查连接' })
     expect(notice).toHaveTextContent('盒子还没有应用当前的采集配置')
     expect(within(notice).queryByRole('button', { name: '开始接入' })).not.toBeInTheDocument()
-    const link = within(notice).getByRole('link', { name: '到“传感器采集配置”查看同步状态' })
-    expect(link).toHaveAttribute('target', '_blank')
-    const href = new URL(link.getAttribute('href')!, 'http://x')
-    expect([href.searchParams.get('workspace'), href.searchParams.get('station_id'), href.searchParams.get('unit_id')]).toEqual(['sensor-config', 'st-1', 'u-1'])
+    expect(within(notice).queryByRole('link')).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(mutate).not.toHaveBeenCalled()
-    window.history.replaceState(null, '', '/')
-  })
-
-  it('不知道有没有“传感器采集配置”页面权限时只给文字，不给链接', async () => {
-    read.mockImplementation(configOf({ desired_revision: 4, reported_revision: 3, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) }))
-    render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} />)
-    await check()
-    const notice = screen.getByRole('status', { name: '还不能检查连接' })
-    expect(within(notice).queryByRole('link')).not.toBeInTheDocument()
-    expect(notice).toHaveTextContent('有采集配置权限的同事')
   })
 
   it('服务端认为配置还没应用（DIAGNOSTIC_DEVICE_NOT_READY）时同样给同步提示，不显示原始报错', async () => {

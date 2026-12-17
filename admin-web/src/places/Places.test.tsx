@@ -161,12 +161,13 @@ it('网断后再点保存用同一个编号', async () => {
 
 /** 现在刷新页面，浏览器会不会先提醒。 */
 const warnsOnLeave = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
-it('保存中和结果不明时刷新页面会提醒；存好后不再提醒', async () => {
+it('填了没存、保存中、结果不明时刷新页面会提醒；存好后不再提醒', async () => {
   let fail!: (reason: unknown) => void
   adminApi.mutate.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
   open()
-  const save = await fillNewBase()
   expect(warnsOnLeave()).toBe(false)
+  const save = await fillNewBase()
+  expect(warnsOnLeave()).toBe(true)
   fireEvent.click(save)
   expect(warnsOnLeave()).toBe(true)
   await act(async () => { fail(Object.assign(new Error('x'), { reasonCode: 'NETWORK_UNAVAILABLE' })) })
