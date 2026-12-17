@@ -178,11 +178,11 @@ CREATE OR REPLACE FUNCTION admin_rpc.sensor_template_choices(org uuid)
 RETURNS TABLE(template_id text, version bigint, manufacturer text, model_name text, canonical_template jsonb,
   display_name text, use_kind text, factory_address integer, address_profile text, platform boolean)
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
-  -- 平台已不列出、又不是本公司发布的：不再让选。已存的设置和已建的任务不查这里，照常能用
+  -- 平台已不列出、又是从平台复制来的：不再让选。公司自己发布的同内容型号照列。已存的设置和已建的任务不查这里，照常能用
   WITH own AS (SELECT * FROM iot.sensor_template_versions v WHERE v.organization_id = org AND NOT EXISTS (
     SELECT 1 FROM iot.sensor_template_platform p
     WHERE p.template_id = v.template_id AND p.version = v.version AND p.status = 'HIDDEN'
-      AND p.canonical_template = v.canonical_template AND p.source_organization_id <> org)),
+      AND p.source_draft_id = v.source_draft_id AND p.source_organization_id <> org)),
   -- 编号版本相同、内容不同的平台型号选了必报错，所以藏起来，列公司自己的
   shared AS (SELECT * FROM iot.sensor_template_platform p WHERE p.status = 'LISTED' AND NOT EXISTS (
     SELECT 1 FROM own o WHERE o.template_id = p.template_id AND o.version = p.version
@@ -375,7 +375,8 @@ BEGIN
       AND lower(r.manufacturer) = lower(v_manufacturer) AND lower(r.model_name) = lower(v_model)
       AND r.status = 'OPEN';
   END IF;
-  result := admin_rpc.sensor_model_request_json(item);
+  -- 不给提登记人的姓名：给回的可能是别人提的，公司里只管几口塘的人也能提、能看
+  result := admin_rpc.sensor_model_request_json(item) - 'requested_by_name';
   PERFORM admin_rpc.write_success_audit(actor, jsonb_build_object('route_key', route,
     'idempotency_key_hash', key_hash, 'audit_event', command_value -> 'audit_event'
       || jsonb_build_object('organization_id', p_organization)),
@@ -395,7 +396,7 @@ BEGIN
   IF p_organization IS NULL OR NOT iam.capability_allows(p_organization, NULL) THEN
     RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
   RETURN jsonb_build_object('items', coalesce((
-    SELECT jsonb_agg(admin_rpc.sensor_model_request_json(r) ORDER BY r.created_at DESC, r.request_id)
+    SELECT jsonb_agg(admin_rpc.sensor_model_request_json(r) - 'requested_by_name' ORDER BY r.created_at DESC, r.request_id)
     FROM iot.sensor_model_requests r WHERE r.organization_id = p_organization), '[]'::jsonb));
 END $$;
 ALTER FUNCTION admin_rpc.sensor_model_request_list_company(uuid) OWNER TO huahai_admin_rpc_owner;

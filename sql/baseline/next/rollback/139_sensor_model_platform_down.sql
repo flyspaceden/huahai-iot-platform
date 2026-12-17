@@ -1,11 +1,24 @@
 -- 回退 139：已有函数换回原文，删平台名单、登记和它们的函数。各公司名下已复制的型号留着，在用的探头不受影响。
 -- 先把后台和农事接口切回不依赖 139 的版本。回退后设备员又能发布型号；
 --   公司查复制来的型号又会带出来源公司的证据和样例，回退前先想好。
--- 拒绝执行的情形：执行角色看不全数据；名单或登记里还有记录（回退会一并删掉。确认不要时先导出备份，
+-- 拒绝执行的情形：145、143、141、140 还在；执行角色看不全数据；名单或登记里还有记录（回退会一并删掉。确认不要时先导出备份，
 --   再停掉名单表的触发器、清空两张表，然后执行本文件）。可重复执行。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
+
+-- 后面的迁移还要用平台型号名单和这里的函数：它们还在就先退它们，不然它们的功能会跟着坏
+DO $later$
+DECLARE still text;
+BEGIN
+  SELECT string_agg(number, '、' ORDER BY number DESC) INTO still FROM (VALUES
+    ('145', to_regprocedure('farm.base_box_refuses(uuid,jsonb)') IS NOT NULL),
+    ('143', to_regprocedure('farm.collection_box_configuration_gap(uuid)') IS NOT NULL),
+    ('141', to_regprocedure('admin_rpc.platform_gateway_versions()') IS NOT NULL),
+    ('140', to_regclass('farm.alert_weather_auto_points') IS NOT NULL)) AS later(number, there) WHERE there;
+  IF still IS NOT NULL THEN
+    RAISE EXCEPTION '139 回退被拒绝：% 还在，按编号从大到小先退。145 退不了，139 就不能退', still USING ERRCODE = '55000'; END IF;
+END $later$;
 
 DO $$
 DECLARE models bigint := 0; requests bigint := 0;

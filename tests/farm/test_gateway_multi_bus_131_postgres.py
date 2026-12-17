@@ -14,7 +14,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 from test_gateway_hardware_130_postgres import DOWN as DOWN_130
-from test_gateway_hardware_130_postgres import NEXT, as_admin, assert_reason, begin, run_file
+from test_gateway_hardware_130_postgres import NEXT, as_admin, assert_reason, begin, roll_back_to, run_file
 from test_gateway_hardware_130_postgres import functions as hardware_functions
 from test_gateway_hardware_130_postgres import scene as hardware_scene
 from test_pond_maps_postgres import isolated_scene, maps_scene
@@ -35,7 +35,6 @@ from huahai_iot_admin.sensor_initial_repository import SensorInitializationRepos
 UP = NEXT / "131_gateway_multi_bus.sql"
 DOWN = NEXT / "rollback/131_gateway_multi_bus_down.sql"
 UP_139 = NEXT / "139_sensor_model_platform.sql"  # 139 也改了首次接入的选项函数，核对 131 原文前先退掉
-DOWN_139 = NEXT / "rollback/139_sensor_model_platform_down.sql"
 ONE, TWO = ["rs485-1"], ["rs485-1", "rs485-2"]
 DATA_OWNER = "huahai_admin_data_rpc_owner"
 ADMIN = ["huahai_admin_login"]
@@ -415,7 +414,7 @@ def test_131_rollback(scene):
     old_version(s, box(s, "ED1-V1"), ONE)
     ed2 = box(s, "ED2-V1")
     with pytest.raises(Undo), s.conn.transaction():
-        run_file(s, DOWN_139)
+        roll_back_to(s, 133)
         run_file(s, DOWN)
         assert functions(s) == {name: row[0] for name, row in FUNCTIONS.items()}
         assert s.conn.execute(

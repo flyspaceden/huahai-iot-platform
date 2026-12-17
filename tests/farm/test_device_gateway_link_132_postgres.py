@@ -7,12 +7,11 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from test_gateway_hardware_130_postgres import NEXT, begin, run_file, scene
+from test_gateway_hardware_130_postgres import NEXT, begin, roll_back_to, run_file, scene
 from test_pond_maps_postgres import isolated_scene, maps_scene
 
 UP = NEXT / "132_device_gateway_link.sql"
 DOWN = NEXT / "rollback/132_device_gateway_link_down.sql"
-DOWN_138 = NEXT / "rollback/138_gateway_install_restart_down.sql"  # 138 给同一个角色补过列，要先退
 FUNCTION = "farm.device_gateway_link(uuid[])"
 OWNER, RUNTIME = "huahai_farm_iot_read_owner", "huahai_farm_runtime"
 
@@ -90,7 +89,7 @@ def test_reads_latest_phase_and_contact_for_own_company_only(scene):
 
 def test_least_privilege_reapply_rollback_and_upgrade_again(scene):
     s = scene
-    run_file(s, DOWN_138)
+    roll_back_to(s, 133)  # 138 给同一个角色补过列，要先退
     installed = (
         (OWNER, True, "s", ["search_path=pg_catalog"], True, False),
         [

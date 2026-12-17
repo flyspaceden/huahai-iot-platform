@@ -148,7 +148,14 @@ def box_state(box, probes, now, *, names=None, shown_notices=None) -> dict:
     }
 
 
-def probe_state(probe, now) -> dict:
+def probe_state(probe, now, box=None) -> dict:
+    """box：它接在哪台盒子上。盒子没装着，探头就跟盒子说“没装”“已报废”，不说正常。"""
+    if box and probe.installation and not (probe.deployment or probe.needs_review or probe.disabled):
+        code = "SCRAPPED" if (box.retirement or {}).get("disposition") == "SCRAPPED" else "NOT_INSTALLED"
+        return {
+            "state": code, "state_label": BOX_STATES[code][0], "state_text": None, "next_action": None,
+            "next_device_id": None, "attention": False,
+        }
     code = "DISABLED" if probe.disabled else "NO_DATA" if _no_data(probe, now) else "NORMAL"
     text = action = None
     if probe.needs_review:

@@ -774,7 +774,7 @@ def test_saving_before_a_removal_was_sent_says_what_to_do(b):
     for device in devices:
         device["interval_seconds"] = 60
     refused = b.save(gateway, devices, unit=b.ua2)
-    assert refused.status_code == 422 and "再发一次设置" in refused.json()["error"]["message"]
+    assert refused.status_code == 422 and "再发一次" in refused.json()["error"]["message"]
     data(b.resend(gateway), 201)
     devices = b.config(gateway)["devices"]
     devices[0]["interval_seconds"] = 60

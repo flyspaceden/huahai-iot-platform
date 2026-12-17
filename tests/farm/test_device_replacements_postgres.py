@@ -15,10 +15,12 @@ from test_device_operations_postgres import (
     DO,
     Crash,
     alert,
+    OLD_SENSORS,
     busy_box,
     by_address,
     closed,
     crash_once,
+    old_sensor,
     online,
     request,
     send,
@@ -796,3 +798,21 @@ def test_migration_refuses_to_go_back_while_one_is_open(b, monkeypatch):
     with b.owner() as c, pytest.raises(psycopg.errors.RaiseException, match="144 rollback blocked"):
         c.execute(down)
     data(post(b, f"/{half}/cancel"))
+
+
+def test_scrapping_the_old_box_with_old_sensors_says_why(b):
+    """最后一步报废不了：要说原因，单子留着；平台处理完再点一次就做完。"""
+    old, [sensor] = b.filled(1)
+    new = fresh(b)
+    old_sensor(b, old)
+    half = data(start(b, old, new, "SCRAPPED"), 201)
+    for _ in range(2):
+        assert half["blocked"] == {"code": "GATEWAY_ACTIVE_SENSORS_PRESENT", "text": OLD_SENSORS}
+        assert (half["state"], half["steps"][-1]["done"]) == ("OPEN", False)
+        half = carry_on(b, half["replacement_id"])
+    assert where(b, sensor)[0] == new and retired(b, old) is None
+    with b.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("UPDATE iot.sensors SET status='INACTIVE' WHERE gateway_id=%s", (old,))
+    finished(carry_on(b, half["replacement_id"]))
+    assert retired(b, old) == "SCRAPPED"

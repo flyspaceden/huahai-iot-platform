@@ -3,6 +3,16 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
+
+-- 后面的迁移还要用改名函数：它们还在就先退它们，不然它们的功能会跟着坏
+DO $later$
+DECLARE still text;
+BEGIN
+  SELECT string_agg(number, '、' ORDER BY number DESC) INTO still FROM (VALUES
+    ('144', to_regprocedure('farm.device_replacement_rename(uuid)') IS NOT NULL)) AS later(number, there) WHERE there;
+  IF still IS NOT NULL THEN
+    RAISE EXCEPTION '136 回退被拒绝：% 还在，按编号从大到小先退', still USING ERRCODE = '55000'; END IF;
+END $later$;
 DROP FUNCTION IF EXISTS admin_rpc.rename_gateway(uuid, uuid, bigint, text, jsonb);
 DROP FUNCTION IF EXISTS iot.set_gateway_display_name(uuid, text);
 REVOKE UPDATE (display_name) ON iot.gateways FROM huahai_admin_rpc_owner;

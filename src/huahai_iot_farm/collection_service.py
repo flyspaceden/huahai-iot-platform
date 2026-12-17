@@ -1013,9 +1013,25 @@ def deploy(tx, identifier, body: m.DeploymentMove):
         _require_same_base(tx, identifier, target["station_id"])
         _require_registered_base_active(tx, identifier)
         _require_unfinished_at_home(tx, identifier, unit_id)
-        return _write(tx, body, "DEPLOY", payload, resources)
+        before = repo.current(tx, "GATEWAY", identifier)
+        result = _write(tx, body, "DEPLOY", payload, resources)
+        _after_move(tx, identifier, before, repo.current(tx, "GATEWAY", identifier), result["change_id"])
+        return result
 
     return _command(tx, f"collection:deploy:{identifier}", body, apply)
+
+
+def _after_move(tx, gateway_id, before, after, change_id):
+    """盒子换了塘：原塘没有别的探头再测的水质预警关掉。装回（原来不在塘里）的，气象来源加回来；
+    装回又撤销的，再去掉。先水质后气象，和预警引擎一轮的次序一致。"""
+    if before and str((after or {}).get("unit_id")) != str(before["unit_id"]):
+        why = ("DEVICE_MOVED", "盒子已换到别的塘") if after else ("DEVICE_RETIRED", "盒子已不在塘里")
+        _close_water_alerts(tx, before, _metrics(tx, gateway_id), *why, change_id)
+    if after and not before:
+        weather_points.probes_back(tx, gateway_id, _installed_on(tx, gateway_id).values())
+    elif before and not after:
+        for sensor_id in _installed_on(tx, gateway_id):
+            weather_points.probe_gone(tx, gateway_id, sensor_id)
 
 
 def _live_gateway_events(tx, gateway_id, kinds):
@@ -1135,6 +1151,11 @@ def _retire(tx, identifier, body, disposition):
 
 def _probes_on(tx, gateway_id):
     """现在接在这台盒子上的探头，待核对的也算。"""
+    return list(_installed_on(tx, gateway_id))
+
+
+def _installed_on(tx, gateway_id):
+    """{现在接在这台盒子上的探头: 设置里的设备号}。"""
     rows = tx.all(
         "SELECT physical_asset_id FROM farm.physical_sensor_assets WHERE organization_id=%s"
         " AND origin_gateway_id=%s UNION SELECT physical_asset_id FROM farm.sensor_channel_instances"
@@ -1142,7 +1163,11 @@ def _probes_on(tx, gateway_id):
         (tx.org, gateway_id, tx.org, gateway_id),
     )
     found = [(row["physical_asset_id"], repo.current(tx, "SENSOR", row["physical_asset_id"])) for row in rows]
-    return [sensor_id for sensor_id, place in found if place and str(place["gateway_id"]) == str(gateway_id)]
+    return {
+        sensor_id: place.get("technical_asset_id")
+        for sensor_id, place in found
+        if place and str(place["gateway_id"]) == str(gateway_id)
+    }
 
 
 def _close_device_alerts(tx, gateway_id, closed_reason, what, change_id):
@@ -1649,6 +1674,7 @@ def _rewrite(tx, body, old, payload, operation):
         and tx.resource("unit", after["unit_id"])["status"] != "ACTIVE"
     ):
         fail("COLLECTION_TARGET_UNIT_INACTIVE", "这样改后盒子会落到已停用的塘，请直接换到别的塘", 409)
+    _after_move(tx, gateway_id, before, after, result["change_id"])
     return result
 
 
@@ -1845,7 +1871,7 @@ def void(tx, identifier, body: m.ChangeVoid):
     def apply():
         if old["change_kind"] == "DEPLOY":
             return _rewrite(tx, body, old, old["payload"], "VOID")
-        return _write(
+        result = _write(
             tx,
             body,
             old["change_kind"],
@@ -1854,6 +1880,11 @@ def void(tx, identifier, body: m.ChangeVoid):
             old=old,
             operation="VOID",
         )
+        if old["change_kind"] == "TRANSFER":
+            back = repo.current(tx, "SENSOR", old["payload"]["physical_asset_id"])
+            if back and str(back["gateway_id"]) == str(old["payload"]["source_gateway_id"]):
+                weather_points.probes_back(tx, back["gateway_id"], [back["technical_asset_id"]])
+        return result
 
     return _command(tx, f"collection:void:{identifier}", body, apply)
 

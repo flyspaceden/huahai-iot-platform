@@ -474,7 +474,7 @@ def save(tx, unit_id, body):
         )
         if body.operation != "VOID" and (not point or point.get("attribution_state") != "RESOLVED"):
             fail(
-                "DEPENDENCY_NOT_READY", "该时点测点归属未核实，请先在设备换塘中更正，不能用水层档案换塘", 409
+                "DEPENDENCY_NOT_READY", "这个时间的读数还说不准归哪口塘，请先到盒子页“核对”", 409
             )
         if body.operation == "CREATE" and body.position_action == "INITIAL":
             active = tx.one(

@@ -1,5 +1,6 @@
 """一台设备一个状态：盒子十种、探头三种，加盒子上的提示（不连数据库）。"""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -146,6 +147,25 @@ def test_credential_notice(facts, text):
 def test_probe_state(made, state, text, attention):
     found = device_state.probe_state(made, NOW)
     assert (found["state"], found["state_text"], found["attention"]) == (state, text, attention)
+
+
+@pytest.mark.parametrize(
+    ("facts", "made", "state", "label"),
+    [
+        ({"deployment": None}, probe(), "NOT_INSTALLED", "没装"),
+        ({"deployment": None, "retirement": {"disposition": "SCRAPPED"}}, probe(), "SCRAPPED", "已报废"),
+        ({"deployment": None}, probe(enabled=False), "DISABLED", "已停用"),
+        ({"deployment": None}, probe(review=True), "NORMAL", "正常"),
+        ({}, probe(), "NORMAL", "正常"),
+    ],
+)
+def test_probe_follows_a_box_that_is_not_installed(facts, made, state, label):
+    if "deployment" in facts:
+        made = replace(made, deployment=None)
+    found = device_state.probe_state(made, NOW, box(**facts))
+    assert (found["state"], found["state_label"]) == (state, label)
+    if not made.needs_review:
+        assert (found["state_text"], found["next_action"], found["attention"]) == (None, None, False)
 
 
 WAITING = {"desired_revision": 2, "sync_status": "WAITING_DEVICE", "desired_created_at": NOW - 11 * MINUTE}
