@@ -12,6 +12,7 @@ from uuid import UUID
 from . import collection_service as collection
 from . import collection_timeline as timeline
 from . import pond_map_service as identity
+from .effective_permissions import is_company_wide
 from .repository import fail
 
 COMPANY_VIEW = "collection.read"
@@ -20,14 +21,28 @@ DEFAULT_INTERVAL = 30  # 与 sensor_configuration 的默认采集间隔一致
 
 
 def company_wide(tx) -> bool:
-    """True = 设备负责人（全公司）；False = 按塘范围的普通成员；两者都不是 → 403。
-    保险查看替身不能走养殖公司的设备接口 → 404。"""
+    """给不给内部资料（技术资料、人名、维修方的记录）。True = 设备负责人；False = 按塘范围的成员；
+    两者都不是 → 403。保险查看替身不能走养殖公司的设备接口 → 404。
+
+    设备负责人：有 collection.read，并且授权范围是全公司，或至少有一个有效的整基地。只有塘或分组范围的人，
+    个人调整多给了设备动作也会连带得到 collection.read，不算。
+    看成员的授权范围，不看网页登录带来的基地清单：全公司的人那份清单是全部基地，不是空。
+    看得到哪些设备、有没有按钮不看这个，见 sees_range。"""
     if tx.membership().get("role_code") == "INSURER_VIEWER":
         fail()
-    if COMPANY_VIEW in tx.permissions():
-        return True
-    tx.require(POND_VIEW)
-    return False
+    if not sees_range(tx):
+        tx.require(POND_VIEW)
+        return False
+    return is_company_wide(tx) or bool(tx.one(
+        "SELECT 1 AS found FROM farm.member_scopes s WHERE s.organization_id=%s AND s.membership_id=%s"
+        " AND s.station_id IS NOT NULL AND s.valid_from<=now() AND (s.valid_until IS NULL OR s.valid_until>now())"
+        " LIMIT 1", (tx.org, tx.membership()["membership_id"]),
+    ))
+
+
+def sees_range(tx) -> bool:
+    """True = 看得到授权范围内的全部设备，包括范围内基地里没装的；False = 只看得到装在自己塘里的。"""
+    return COMPANY_VIEW in tx.permissions()
 
 
 @dataclass
@@ -75,7 +90,7 @@ class Box:
     # 这两项按盒子上现在的全部安装算：待核对的探头按塘成员看不到，不会出现在 Facts.probes 里
     has_probe: bool
     needs_review: bool
-    expected: list[dict] | None  # 换塘时原样带回；只给设备负责人
+    expected: list[dict] | None  # 换塘时原样带回；只给有 collection.read 的
 
     @property
     def last_contact_at(self) -> datetime | None:
@@ -99,7 +114,7 @@ class Probe:
     readings: list[dict] = field(default_factory=list)
     # 小程序旧字段 data_status 用的口径：只算 installed_at 以后的；新状态用 last_reading_at
     last_data_at: datetime | None = None
-    expected: list[dict] | None = None  # 只给设备负责人
+    expected: list[dict] | None = None  # 只给有 collection.read 的
     registered_at: datetime | None = None  # 第一次登记的时间；现在接的不是当初那台盒子时为 None
 
     @property
@@ -113,9 +128,10 @@ class Probe:
     @property
     def attached_at(self) -> datetime | None:
         """什么时候接到这台盒子上的。按塘登记的探头每存一版设置就重记一次登记时间，
-        installed_at 会跟着变，所以用第一次登记的。"""
-        planned = (self.installation or {}).get("assignment_basis") == "REGISTERED_PLAN"
-        return (self.registered_at if planned else None) or self.installed_at
+        installed_at 会跟着变，所以看第一次登记的；补登记的老探头反过来，计划的时间更早。取较早的。"""
+        if self.registered_at and (self.installation or {}).get("assignment_basis") == "REGISTERED_PLAN":
+            return min(at for at in (self.registered_at, self.installed_at) if at is not None)
+        return self.installed_at
 
     @property
     def last_reading_at(self) -> datetime | None:
@@ -213,6 +229,33 @@ def _positions(tx, kind, pairs) -> list[dict | None]:
     return found
 
 
+def sensor_gateways(tx, sensor_ids) -> dict[str, str | None]:
+    """{实物探头编号: 现在接在哪台盒子上 | None}。不按操作人的范围过滤。"""
+    now = datetime.now(UTC)
+    ids = [str(value) for value in sensor_ids]
+    found = _positions(tx, "SENSOR", [(value, now) for value in ids])
+    return {key: str(row["gateway_id"]) if row else None for key, row in zip(ids, found, strict=True)}
+
+
+def never_taken_off(tx, kind, pairs) -> set[str]:
+    """[(设备编号, 时刻)] → 当时就装着，之后也没取下、拆回、报废过的。换塘、换盒不算取下。"""
+    if not pairs:
+        return set()
+    ids, times = [str(identifier) for identifier, _ in pairs], [at for _, at in pairs]
+    change, key = ("RETIRE", "gateway_id") if kind == "GATEWAY" else ("REMOVE", "physical_asset_id")
+    taken = {
+        row["id"] for row in tx.all(
+            "SELECT DISTINCT x.id::text AS id FROM unnest(%s::uuid[],%s::timestamptz[]) AS x(id,at)"
+            " JOIN farm.collection_changes c ON c.organization_id=%s AND c.change_kind=%s"
+            f" AND c.payload->>'{key}'=x.id::text AND c.occurred_at>=x.at AND c.operation<>'VOID'"
+            " AND NOT EXISTS(SELECT 1 FROM farm.collection_changes n WHERE n.supersedes_change_id=c.change_id)",
+            (ids, times, tx.org, change),
+        )
+    }
+    placed = _positions(tx, kind, pairs)
+    return {key for key, row in zip(ids, placed, strict=True) if row and key not in taken}
+
+
 def deployments(tx, gateway_ids) -> dict[str, dict | None]:
     """{盒子编号: 现在的位置 | None}。只看归属，不按操作人的范围过滤；盒子须属于本公司。"""
     now = datetime.now(UTC)
@@ -276,23 +319,15 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
     """本人看得到的盒子和探头。给了 gateway_ids 就只取这些盒子，以及现在接在它们上面
     （没装的：当初登记在它们上面）的探头。已取下的探头不返回。
 
-    设备负责人看范围内的全部设备；按塘成员只看装在自己可见塘里的。都没有权限 → 403。"""
-    wide = company_wide(tx)
+    有 collection.read 的看授权范围内的全部设备；其他人只看装在自己可见塘里的。都没有权限 → 403。"""
+    wide, whole_range = company_wide(tx), sees_range(tx)
     identity.member(tx)
     now = datetime.now(UTC)
     wanted = None if gateway_ids is None else {str(UUID(str(value))) for value in gateway_ids}
-    catalog = {
-        row["value"]["gateway_id"]: row["value"]
-        for row in tx.all(
-            "SELECT CASE WHEN %s::text[] IS NULL OR e.value->>'gateway_id'=ANY(%s::text[]) THEN e.value"
-            " ELSE e.value-'config' END AS value"
-            " FROM farm.collection_gateway_catalog() e(value) ORDER BY e.value->>'gateway_id'",
-            (None if wanted is None else list(wanted),) * 2,
-        )
-    }
+    # 只要几台时不走 collection_gateway_catalog()：它会把全公司每台盒子的设置都读出来
+    catalog = _catalog(tx, wanted)
     units, stations = _places(tx)
-    selected = [key for key in catalog if wanted is None or key in wanted]
-    placed = deployments(tx, selected)
+    placed = deployments(tx, catalog)
 
     def in_scope(gateway_id, deployment):
         if deployment:
@@ -301,15 +336,19 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
         return bool(station and station["visible"])
 
     visible = [
-        key for key in selected if in_scope(key, placed[key]) and (wide or placed[key])
+        key for key in catalog if in_scope(key, placed[key]) and (whole_range or placed[key])
     ]
 
     sensors = tx.all(
         "SELECT a.*,EXISTS(SELECT 1 FROM farm.collection_changes c WHERE c.organization_id=a.organization_id"
         " AND c.change_kind='REMOVE' AND c.resources @> jsonb_build_array(jsonb_build_object("
         "'kind','SENSOR','id',a.physical_asset_id::text))) AS removed"
-        " FROM farm.physical_sensor_assets a WHERE a.organization_id=%s ORDER BY a.physical_asset_id",
-        (tx.org,),
+        " FROM farm.physical_sensor_assets a WHERE a.organization_id=%s"
+        " AND (%s::uuid[] IS NULL OR a.origin_gateway_id=ANY(%s::uuid[])"
+        "  OR EXISTS(SELECT 1 FROM farm.sensor_installation_periods p WHERE p.organization_id=a.organization_id"
+        "   AND p.physical_asset_id=a.physical_asset_id AND p.gateway_id=ANY(%s::uuid[])))"
+        " ORDER BY a.physical_asset_id",
+        (tx.org, *(None if wanted is None else sorted(wanted),) * 3),
     )
     installed = _positions(tx, "SENSOR", [(row["physical_asset_id"], now) for row in sensors])
     with_probe, unproven_on = set(), set()
@@ -323,7 +362,7 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
             with_probe.add(gateway)
         if review:
             unproven_on.add(gateway)
-        if gateway in visible and (wide or not review):
+        if gateway in visible and (whole_range or not review):
             attached.append((sensor, installation, gateway, review))
             if review:
                 unproven[str(sensor["physical_asset_id"])] = [
@@ -340,7 +379,7 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
     }
 
     def expected(*resources):
-        if not wide:
+        if not whole_range:  # 有设备动作的人都要它，不然有按钮也提交不了
             return None
         return [
             {"kind": kind, "id": identifier, "version": versions.get((kind, identifier), 0)}
@@ -429,6 +468,18 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
     return Facts(wide, boxes, probes)
 
 
+def _catalog(tx, wanted=None) -> dict[str, dict]:
+    """{盒子编号: 归档资料}，只有本公司的；wanted 为 None 时是全部。"""
+    rows = tx.all(
+        "SELECT e.value FROM farm.collection_gateway_catalog() e(value) ORDER BY e.value->>'gateway_id'"
+    ) if wanted is None else tx.all(
+        "SELECT e.value FROM unnest(%s::uuid[]) x(id)"
+        " CROSS JOIN LATERAL farm.collection_gateway_evidence(x.id) e(value) WHERE e.value IS NOT NULL",
+        (sorted(wanted),),
+    )
+    return {row["value"]["gateway_id"]: row["value"] for row in rows}
+
+
 def _station(stations, station_id):
     row = stations.get(str(station_id))
     return {key: row[key] for key in ("station_id", "code", "name", "status")} if row else None
@@ -447,6 +498,11 @@ def _out_of_scope(tx, unproven, catalog, in_scope) -> set[str]:
             (tx.org, sorted({change for related in unproven.values() for change in related})),
         )
     }
+    involved = {
+        str(value["id"]) for change in changes.values() for value in change["resources"] if value["kind"] == "GATEWAY"
+    }
+    if involved - catalog.keys():  # 只取了几台时，登记里牵涉的别的盒子还没读
+        catalog.update(_catalog(tx, involved - catalog.keys()))
     pairs, hidden = [], set()
     for sensor, related in unproven.items():
         for change in related:

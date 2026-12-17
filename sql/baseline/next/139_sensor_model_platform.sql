@@ -3,7 +3,8 @@
 --   iot.sensor_model_requests         公司“请平台加上”的登记；同公司同型号只留一条待处理的
 --   admin_rpc.sensor_template_adopt   公司第一次用到平台型号时，把这一版原样复制到公司名下；不授给登录角色
 --   admin_rpc.sensor_template_choices 一家公司加探头时能选的型号（平台 + 自己的，去重）；不授给登录角色
---   farm.sensor_platform_models()     农事侧读型号的显示名、用在哪、改地址型号（含已不列出的：在用的探头还要认）
+--   farm.sensor_platform_models()     农事侧读型号的显示名、用在哪、改地址型号、内容
+--                                     （含已不列出的：在用的探头还要认）
 --   改 16 个已有函数：取当前库的函数体，核对标记恰好出现 1 次后替换；对不上就中止，什么都不改。
 --     发布型号、上传和识别说明书只剩平台超管能做；各公司已有的型号、已存的配置不动。
 -- 不塞数据：平台人员要先在“探头型号”里把型号加进名单，新公司才有得选。先执行本迁移，再上新代码。可重复执行。
@@ -99,10 +100,13 @@ CREATE TRIGGER sensor_template_platform_guard BEFORE UPDATE OR DELETE ON iot.sen
   FOR EACH ROW EXECUTE FUNCTION iot.sensor_template_platform_guard();
 
 -- ── 2. 农事侧和跨公司的只读函数 ───────────────────────────────────────────────────
-CREATE OR REPLACE FUNCTION farm.sensor_platform_models()
-RETURNS TABLE(template_id text, version bigint, display_name text, use_kind text, address_profile text)
+-- 带上内容：公司可能有编号、版本都相同但内容不同的型号，只比编号会把改地址的方式给错
+DROP FUNCTION IF EXISTS farm.sensor_platform_models();  -- 返回的列变过，装过本文件旧稿的库不能直接替换
+CREATE FUNCTION farm.sensor_platform_models()
+RETURNS TABLE(template_id text, version bigint, display_name text, use_kind text, address_profile text,
+  canonical_template jsonb)
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
-  SELECT p.template_id, p.version, p.display_name, p.use_kind, p.address_profile
+  SELECT p.template_id, p.version, p.display_name, p.use_kind, p.address_profile, p.canonical_template
   FROM iot.sensor_template_platform p
 $$;
 ALTER FUNCTION farm.sensor_platform_models() OWNER TO huahai_farm_iot_read_owner;

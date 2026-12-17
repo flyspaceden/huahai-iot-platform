@@ -505,7 +505,9 @@ def test_farm_reads_platform_models(scene):
         rows = c.execute(
             "SELECT * FROM farm.sensor_platform_models() WHERE template_id=%s", (s.template.template_id,)
         ).fetchall()
-    assert rows == [(s.template.template_id, 1, "溶解氧探头", "WEATHER", "HK_TH_ID_000A_V1")]
+    # 带上内容：公司可能有同编号同版本、内容不同的型号，农事侧要比得出来
+    assert rows == [(
+        s.template.template_id, 1, "溶解氧探头", "WEATHER", "HK_TH_ID_000A_V1", canonical_template(s.template))]
 
 
 def run_file(c, path):

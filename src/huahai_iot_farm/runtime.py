@@ -390,7 +390,9 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.device_gateway_link(uuid[])",
             # 迁移 next/134：设备资料一次取齐
             "farm.device_box_facts(uuid[])", "farm.device_probe_readings(uuid[])",
-            # 迁移 next/139：平台型号名单（设备清单里探头“用在哪”）
+            # 迁移 next/135：盒子页的型号、程序、设置版本、校准
+            "farm.device_box_records(uuid)",
+            # 迁移 next/139：平台型号名单（设备清单里探头“用在哪”、改地址方式）
             "farm.sensor_platform_models()",
             # 迁移 next/138：没装完的盒子只能装回登记时那口塘
             "farm.gateway_unfinished_unit(uuid)",
@@ -425,8 +427,11 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "FROM unnest(%s::text[]) AS required(name)", (functions,),
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_IOT_READ_CONTRACT_REQUIRED")
+        # 139 的旧稿不返回型号内容，名字参数一样，上面查不出来
         if connection.execute(
-            "SELECT to_regprocedure('iot.runtime_metric_reference(jsonb)') IS NOT NULL"
+            "SELECT to_regprocedure('iot.runtime_metric_reference(jsonb)') IS NOT NULL "
+            "AND EXISTS(SELECT 1 FROM pg_proc WHERE oid=to_regprocedure('farm.sensor_platform_models()') "
+            "AND 'canonical_template'=ANY(proargnames))"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_IOT_READ_CONTRACT_REQUIRED")
         if connection.execute(

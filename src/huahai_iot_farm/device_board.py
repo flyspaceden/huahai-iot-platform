@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 from . import collection_repository as collection_repo
 from . import collection_service as collection
@@ -21,12 +21,12 @@ from . import pond_map_service as collection_identity
 from .device_facts import COMPANY_VIEW, POND_VIEW  # noqa: F401  别处按 device_board.* 取
 from .device_facts import company_wide as _company_wide
 from .device_state import DELAYED_AFTER, OFFLINE_AFTER
+from .effective_permissions import is_company_wide
 from .repository import FarmError, fail
 
 REPORT = "repairs.report"  # 报修
 DEVICE_NOT_FOUND = "设备不存在或已不在本公司"
-DEVICE_NOT_INSTALLED = "设备还没有装到塘里，请联系设备负责人报修"
-POND_ONLY = "只能给自己可见的塘里的设备报修"
+FOLLOW_UP_SINCE = datetime(2026, 12, 17, tzinfo=timezone(timedelta(hours=8)))  # 以前关的单不翻出来提示
 
 STATUS_ORDER = {"OFFLINE": 0, "NO_DATA": 1, "DELAYED": 2, "NOT_INSTALLED": 3, "NORMAL": 4}
 STATUS_LABELS = {
@@ -231,27 +231,96 @@ def _probe_address(installation):
     }
 
 
-def _use_kinds(tx, probes):
-    """{探头编号: WATER|SOIL|WEATHER}，型号编号和版本都要对上；不在平台型号名单里的不给。
+def _platform_models(tx, probes):
+    """{探头编号: 平台型号（use_kind、address_profile）}，编号、版本、内容都要对上；不在平台型号名单里的不给。
+    公司自己的型号可能编号版本相同、内容不同，按平台的方式改地址会写坏探头。
     名单里已不列出的型号也算：在用的探头还要认。"""
     if not probes:
         return {}
-    kinds = {
-        (row["template_id"], row["version"]): row["use_kind"]
-        for row in tx.all("SELECT template_id,version,use_kind FROM farm.sensor_platform_models()")
+    models = {
+        (row["template_id"], row["version"]): row
+        for row in tx.all(
+            "SELECT template_id,version,use_kind,address_profile,canonical_template"
+            " FROM farm.sensor_platform_models()")
     }
     found = {}
     for probe in probes:
         template = (probe.device or {}).get("template") or {}
-        found[probe.device_id] = kinds.get((template.get("template_id"), template.get("version")))
+        model = models.get((template.get("template_id"), template.get("version")))
+        found[probe.device_id] = model if model and model["canonical_template"] == template else {}
     return found
 
 
-def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
-    facts = device_facts.load(tx)
+def order_follow_ups(orders, boxes, probes, since, *, kept, names=None) -> list[dict]:
+    """维修单写了报废或换新，设备上还没有对应的动作。每台设备只看最近关的一张：后来又修好了的不提示。
+    boxes、probes 是 Facts 里的两个字典；不在里面的（看不到、已取下）不提示。
+    kept：关单时就装着、之后没取下或拆回过的设备编号。names：{探头编号: 名称}。"""
+    latest = {}
+    for order in sorted((o for o in orders if o["status"] == "DONE"), key=lambda o: o["closed_at"]):
+        latest[order["device_id"]] = order
+    found = []
+    for device_id, order in latest.items():
+        resolution, closed = order["resolution"], order["closed_at"]
+        if resolution not in {"RETIRED", "REPLACED"} or closed < since:
+            continue
+        wrote = "维修单写了报废，" if resolution == "RETIRED" else "维修单写了换新的，"
+        notice = {"code": "ORDER_FOLLOW_UP", "order_id": str(order["order_id"])}
+        if order["device_kind"] == "GATEWAY":
+            box = boxes.get(device_id)
+            if box is None:
+                continue
+            if resolution == "RETIRED":
+                if (box.retirement or {}).get("disposition") != "SCRAPPED":
+                    found.append({**notice, "text": wrote + "这台盒子还没报废", "action": "RETIRE_BOX"})
+            elif box.deployment and str(device_id) in kept:
+                found.append({**notice, "text": wrote + "这台盒子还没换", "action": "REPLACE_BOX"})
+            continue
+        probe = probes.get(device_id)
+        if probe is None or not probe.installation or str(device_id) not in kept:
+            continue
+        name = (names or {}).get(device_id)
+        found.append({
+            **notice, "text": wrote + (f"“{name}”还没取下" if name else "这只探头还没取下"),
+            "action": "REMOVE_PROBE", "device_id": str(device_id),
+        })
+    return found
+
+
+def _follow_ups(tx, facts, names):
+    """{盒子编号: [提示]}；探头的提示挂在它现在接的盒子上。"""
+    scope, params = _order_scope(tx, checked=True)
+    closed = tx.all(
+        "SELECT DISTINCT ON (o.device_id) o.order_id,o.device_kind,o.device_id,o.status,o.resolution,o.closed_at"
+        f" FROM {ORDERS_FROM} WHERE o.organization_id=%s AND o.status='DONE' AND o.closed_at>=%s AND ({scope})"
+        " ORDER BY o.device_id,o.closed_at DESC",
+        (tx.org, FOLLOW_UP_SINCE, *params),
+    )
+    box_of = {str(order["order_id"]): order["device_id"] for order in closed}
+    found = {}
+    # 只看手上有的设备：已经不在本公司的盒子，库里查它的位置会直接报错
+    undone = [order for order in closed if order["resolution"] in {"RETIRED", "REPLACED"}
+              and (order["device_id"] in facts.boxes or order["device_id"] in facts.probes)]
+    kept = set()
+    for kind in ("GATEWAY", "SENSOR"):
+        kept |= device_facts.never_taken_off(
+            tx, kind, [(o["device_id"], o["closed_at"]) for o in undone if o["device_kind"] == kind])
+    for notice in order_follow_ups(
+        closed, facts.boxes, facts.probes, FOLLOW_UP_SINCE, kept=kept, names=names
+    ):
+        device_id = box_of[notice["order_id"]]
+        probe = facts.probes.get(device_id)
+        found.setdefault(probe.gateway_id if probe else device_id, []).append(notice)
+    return found
+
+
+def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
+    """facts：盒子页只取了几台时带进来，算法和整张清单一样。"""
+    facts = facts or device_facts.load(tx)
     company_wide = facts.company_wide
     permissions = tx.permissions()
-    can_report, can_deploy = REPORT in permissions, company_wide and "collection.deploy" in permissions
+    # 按钮跟着权限和范围走，不看是不是设备负责人：接口只核对 collection.deploy 和盒子、目标塘在不在范围里
+    can_report, can_deploy = REPORT in permissions, "collection.deploy" in permissions
+    whole_range = COMPANY_VIEW in permissions
     now = now or datetime.now(UTC)
     if unit_id is not None:
         tx.resource("unit", unit_id)
@@ -278,7 +347,8 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
     if unit_id is not None:
         boxes = [b for b in boxes if str((b.deployment or {}).get("unit_id")) == str(unit_id)]
         probes = [p for p in probes if str((p.deployment or {}).get("unit_id")) == str(unit_id)]
-    use_kinds = _use_kinds(tx, probes)
+    models = _platform_models(tx, probes)
+    follow_ups = _follow_ups(tx, facts, names)
     orders = {
         str(r["device_id"]): r["n"]
         for r in tx.all(
@@ -314,6 +384,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             "attached": None,
             "interval_seconds": None,
             "use_kind": None,
+            "address_profile": None,
             "onboarding": None,
             "notices": [],
             # 归到哪个数据状态（状态卡、筛选、概况、排序）；没有 link_state 时就是 data_status
@@ -326,7 +397,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             "scrapped": source.gateway_id in scrapped,
             # 换塘时原样带回，服务端据此拒绝基于过期信息的操作（按塘范围的成员不能换塘，不给）。
             "expected": source.expected,
-            "can_report": can_report and (company_wide or installed),
+            "can_report": can_report and (whole_range or installed),
             # 探头当前接在盒子哪条总线、哪个 485 地址（与显示名里的“地址N”同源），换塘时预填；盒子为空
             "address": None,
             "bus_id": None,
@@ -340,6 +411,8 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
         waiting = [i for i in all_pending if i["gateway_id"] == str(box.gateway_id)]
         attached = on_box.get(box.gateway_id, [])
         notices = device_state.notices(box, attached, now, unsaved=bool(waiting))
+        if box.gateway_id not in scrapped:  # 报废了的盒子上什么都不用再做
+            notices += follow_ups.get(box.gateway_id, [])
         own = {
             "name": box.name,
             **device_state.box_state(box, attached, now, names=names, shown_notices=notices),
@@ -378,7 +451,9 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             **device_state.probe_state(probe, now),
             readings=device_state.probe_readings(probe),
             interval_seconds=probe.interval_seconds,
-            use_kind=use_kinds.get(probe.device_id),
+            use_kind=models[probe.device_id].get("use_kind"),
+            # 能用哪种方式改地址，属于技术资料；平台收起了型号，在用的探头照样能改
+            address_profile=models[probe.device_id].get("address_profile") if company_wide else None,
             **_probe_address(installation),
             # 采集配置待同步：探头看自己当前依据的换盒登记
             **_pending_view(list(pending.get(basis, [])), visible_gateways),
@@ -401,9 +476,105 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
 
 # 按塘成员看报修单只给这些字段（M8）：维修方的内部记录（处理说明、指派人、改动人等）不给。
 POND_ORDER_FIELDS = (
-    "order_id", "device_kind", "device_id", "unit_id", "title", "detail", "photo_ids",
+    "order_id", "device_kind", "device_id", "device_name", "device_state", "gateway_id",
+    "unit_id", "title", "detail", "photo_ids",
     "status", "status_label", "resolution", "resolution_label", "created_at", "closed_at",
 )
+
+ORDERS_FROM = (
+    "farm.device_work_orders o LEFT JOIN farm.production_units u"
+    " ON u.organization_id=o.organization_id AND u.unit_id=o.unit_id"
+)
+
+
+def _order_scope(tx, *, checked=False):
+    """(本人看得到哪些维修单, 参数)，配 ORDERS_FROM 用。只管过滤，给不给内部字段看 _company_wide。
+    checked：已经取过设备资料的，身份不用再核一遍。"""
+    if not checked:
+        _company_wide(tx)
+        collection_identity.member(tx)  # 后台账号可看的基地在这里取好，scope_sql 才算得进去
+    units, params = tx.scope_sql("unit", "u")
+    if not device_facts.sees_range(tx):
+        return f"u.unit_id IS NOT NULL AND ({units})", params
+    if units == "TRUE":
+        return "TRUE", []
+    # 范围内的基地里还没装的也看得到（探头按当初登记它的那台盒子算）；
+    # 设备已经不在本公司的旧单说不清是哪个基地的，只给全公司范围的人
+    stations, more = tx.scope_sql("station", "s")
+    return (
+        f"(u.unit_id IS NOT NULL AND ({units})) OR (o.unit_id IS NULL AND EXISTS(SELECT 1 FROM"
+        " (SELECT farm.collection_gateway_evidence(coalesce((SELECT a.origin_gateway_id"
+        " FROM farm.physical_sensor_assets a WHERE a.organization_id=o.organization_id"
+        " AND a.physical_asset_id=o.device_id),o.device_id))->>'station_id' AS station_id) d"
+        " LEFT JOIN iot.stations s ON s.organization_id=o.organization_id AND s.station_id::text=d.station_id"
+        f" WHERE (%s AND d.station_id IS NULL) OR ({stations})))",
+        [*params, is_company_wide(tx), *more],
+    )
+
+
+def order_rows(tx, where="TRUE", params=(), *, limit=200):
+    """本人看得到的维修单原始行：没处理完的在前，处理过的按关单时间倒序。"""
+    scope, scope_params = _order_scope(tx)
+    return tx.all(
+        f"SELECT o.* FROM {ORDERS_FROM} WHERE o.organization_id=%s AND ({scope}) AND ({where})"
+        " ORDER BY (o.status='DONE'),coalesce(o.closed_at,o.created_at) DESC,o.order_id LIMIT %s",
+        (tx.org, *scope_params, *params, limit),
+    )
+
+
+def _order_devices(tx, rows, facts=None):
+    """{设备编号: device_name, device_state, gateway_id}：设备现在叫什么、什么状态、在哪台盒子上。
+    已取下的探头、本人看不到的设备只给登记的名称。"""
+    probes_wanted = {str(r["device_id"]) for r in rows if r["device_kind"] == "SENSOR"}
+    boxes_wanted = {str(r["device_id"]) for r in rows} - probes_wanted
+    if facts is None or not {r["device_id"] for r in rows} <= facts.boxes.keys() | facts.probes.keys():
+        on = device_facts.sensor_gateways(tx, sorted(probes_wanted))
+        facts = device_facts.load(tx, sorted(boxes_wanted | {g for g in on.values() if g}))
+    now = datetime.now(UTC)
+    attached = [p for p in facts.probes.values() if p.installation]
+    names, found = _probe_names(tx, attached), {}
+    for probe in attached:
+        found[str(probe.device_id)] = {
+            "device_name": names[probe.device_id], "device_state": device_state.probe_state(probe, now)["state"],
+            "gateway_id": str(probe.gateway_id),
+        }
+    for box in facts.boxes.values():
+        own = [p for p in attached if p.gateway_id == box.gateway_id]
+        found[str(box.gateway_id)] = {
+            "device_name": box.name, "device_state": device_state.box_state(box, own, now)["state"],
+            "gateway_id": str(box.gateway_id),
+        }
+    if missing := sorted(probes_wanted - found.keys()):
+        for row in tx.all(
+            "SELECT physical_asset_id,name,origin_technical_asset_id FROM farm.physical_sensor_assets"
+            " WHERE organization_id=%s AND physical_asset_id=ANY(%s::uuid[])", (tx.org, missing),
+        ):
+            found[str(row["physical_asset_id"])] = {"device_name": sensor_display_name(
+                row["name"], technical_id=row["origin_technical_asset_id"], physical_id=row["physical_asset_id"])}
+    if missing := sorted(boxes_wanted - found.keys()):
+        for row in tx.all(
+            "SELECT x.id::text AS id,farm.collection_gateway_evidence(x.id)->>'name' AS name"
+            " FROM unnest(%s::uuid[]) x(id)", (missing,),
+        ):
+            found[row["id"]] = {"device_name": row["name"]}
+    return found
+
+
+def order_views(tx, rows, facts=None):
+    """给网页和小程序看的维修单；范围不是全公司的按塘成员白名单裁。"""
+    if not rows:
+        return []
+    whole = _company_wide(tx)
+    can_update = "collection.deploy" in tx.permissions()
+    known = _order_devices(tx, rows, facts)
+    blank = {"device_name": "盒子", "device_state": None, "gateway_id": None}
+    return [
+        _order_view(
+            {**row, **blank, **known.get(str(row["device_id"]), {})},
+            company_wide=whole, actor=tx.actor, can_update=can_update,
+        )
+        for row in rows
+    ]
 
 
 def _order_view(row, *, company_wide=True, actor=None, can_update=False):
@@ -437,23 +608,23 @@ def _ensure_exists(tx, kind, device_id):
         fail("DEVICE_NOT_FOUND", DEVICE_NOT_FOUND, 404)
 
 
-def _device_unit(tx, kind, device_id, *, company_wide=True):
+def _device_unit(tx, kind, device_id):
     """报修时确认设备属于本公司且当前账号可见，并带出所在塘。
-    按塘范围的成员：设备必须当前装在他可见的塘里。"""
+    看不到的（按塘范围的成员：没装在他可见的塘里的）和不存在的一样回 404，不让人试出来有没有这台。"""
     _ensure_exists(tx, kind, device_id)
-    if company_wide:
+    collection_identity.member(tx)
+    scope = collection_repo.gateway_scope if kind == "GATEWAY" else collection_repo.sensor_scope
+    if not collection_repo.can_scope(lambda: scope(tx, device_id)):
+        fail("DEVICE_NOT_FOUND", DEVICE_NOT_FOUND, 404)
+    if device_facts.sees_range(tx):
         row = (
             collection.gateway_detail(tx, device_id) if kind == "GATEWAY" else collection.sensor_detail(tx, device_id)
         )
         return (row.get("current_deployment") or {}).get("unit_id")
-    collection_identity.member(tx)
-    scope = collection_repo.gateway_scope if kind == "GATEWAY" else collection_repo.sensor_scope
-    if not collection_repo.can_scope(lambda: scope(tx, device_id)):
-        fail("SCOPE_FORBIDDEN", POND_ONLY, 403)
     row = collection._equipment_row(tx, kind, device_id)
     unit_id = (row.get("current_deployment") or {}).get("unit_id")
     if not unit_id:
-        fail("DEVICE_NOT_INSTALLED", DEVICE_NOT_INSTALLED, 409)
+        fail("DEVICE_NOT_FOUND", DEVICE_NOT_FOUND, 404)
     tx.resource("unit", unit_id)
     return unit_id
 
@@ -479,15 +650,8 @@ def photos_for_unit(tx, photo_ids, unit_id, purpose):
     return seen
 
 
-def list_orders(tx, *, status=None, device_id=None, unit_id=None):
-    company_wide = _company_wide(tx)
-    can_update = "collection.deploy" in tx.permissions()
-    clauses, params = ["o.organization_id=%s"], [tx.org]
-    if not company_wide:
-        # 按塘范围：只看自己可见塘里的报修单
-        scope, scope_params = tx.scope_sql("unit", "u")
-        clauses.append(f"u.unit_id IS NOT NULL AND ({scope})")
-        params += scope_params
+def list_orders(tx, *, status=None, device_id=None, unit_id=None, limit=200):
+    clauses, params = [], []
     if status == "ACTIVE":
         clauses.append("o.status<>'DONE'")
     elif status:
@@ -496,37 +660,28 @@ def list_orders(tx, *, status=None, device_id=None, unit_id=None):
     if device_id:
         clauses.append("o.device_id=%s")
         params.append(device_id)
+    whole = _company_wide(tx)
     if unit_id:
         tx.resource("unit", unit_id)
         clauses.append("o.unit_id=%s")
         params.append(unit_id)
-    rows = tx.all(
-        "SELECT o.* FROM farm.device_work_orders o LEFT JOIN farm.production_units u"
-        " ON u.organization_id=o.organization_id AND u.unit_id=o.unit_id WHERE " + " AND ".join(clauses)
-        + " ORDER BY (o.status='DONE'),o.created_at DESC LIMIT 200",
-        params,
-    )
-    return {
-        "items": [_order_view(r, company_wide=company_wide, actor=tx.actor, can_update=can_update) for r in rows],
-        "scope": "COMPANY" if company_wide else "PONDS",
-    }
+    rows = order_rows(tx, " AND ".join(clauses) or "TRUE", params, limit=limit)
+    return {"items": order_views(tx, rows), "scope": "COMPANY" if whole else "PONDS"}
 
 
 def create_order_row(tx, device_kind, device_id, title, detail, photo_ids=()):
     """建报修单（不含幂等包装），供报修接口与“预警处理时同时报修”共用。
     设备负责人可给全公司设备报修；普通成员只能给装在自己可见塘里的设备报修。"""
+    _company_wide(tx)  # 保险查看在这里就是 404，排在“没有报修权限”前面
     tx.require(REPORT)
-    company_wide = _company_wide(tx)
-    unit_id = _device_unit(tx, device_kind, device_id, company_wide=company_wide)
+    unit_id = _device_unit(tx, device_kind, device_id)
     photos = photos_for_unit(tx, photo_ids, unit_id, "报修照片") if photo_ids else []
     row = tx.insert("device_work_orders", {
         "organization_id": tx.org, "device_kind": device_kind, "device_id": device_id,
         "unit_id": unit_id, "title": title, "detail": detail, "photo_ids": photos or None,
         "created_by": tx.actor, "updated_by": tx.actor,
     })
-    return _order_view(
-        row, company_wide=company_wide, actor=tx.actor, can_update="collection.deploy" in tx.permissions()
-    )
+    return order_views(tx, [row])[0]
 
 
 def create_order(tx, body):
@@ -540,19 +695,15 @@ def create_order(tx, body):
 
 def update_order(tx, order_id, body):
     def apply():
+        scope, params = _order_scope(tx)
         tx.require("collection.deploy")
         row = tx.one(
-            "SELECT * FROM farm.device_work_orders WHERE organization_id=%s AND order_id=%s FOR UPDATE",
-            (tx.org, order_id),
+            f"SELECT o.* FROM {ORDERS_FROM} WHERE o.organization_id=%s AND o.order_id=%s AND ({scope})"
+            " FOR UPDATE OF o",
+            (tx.org, order_id, *params),
         )
         if not row:
             fail()
-        company_wide = COMPANY_VIEW in tx.permissions()
-        if not company_wide:
-            # 没有全公司设备查看权（只有 collection.deploy）的人：只能处理自己可见塘里的报修单
-            if row["unit_id"] is None:
-                fail()
-            tx.resource("unit", row["unit_id"])
         if row["version"] != body.expected_version:
             fail("VERSION_CONFLICT", "这张报修单刚被别人处理过，已为你刷新", 409)
         if row["status"] == "DONE":
@@ -572,6 +723,6 @@ def update_order(tx, order_id, body):
         )
         if not updated:
             fail("VERSION_CONFLICT", "这张报修单刚被别人处理过，已为你刷新", 409)
-        return _order_view(updated, company_wide=company_wide, actor=tx.actor, can_update=True)
+        return order_views(tx, [updated])[0]
 
     return tx.command(f"device-work-order:{order_id}", body, apply)

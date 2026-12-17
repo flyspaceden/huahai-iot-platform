@@ -177,9 +177,12 @@ def weather_model(places):
             "INSERT INTO iot.sensor_template_platform(template_id,version,source_organization_id,"
             "manufacturer,model_name,protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
             "source_draft_id,published_by,published_at,display_name,use_kind,status,updated_by)"
-            " VALUES('synthetic-collection',1,%s,'合成厂家','合成型号','MODBUS_RTU','{}',%s,'[]','[]',"
+            " VALUES('synthetic-collection',1,%s,'合成厂家','合成型号','MODBUS_RTU',"
+            "(SELECT d.value->'template' FROM iot.sensor_configuration_versions v"
+            " JOIN iot.stations s ON s.station_id=v.station_id AND s.organization_id=%s,"
+            " jsonb_array_elements(v.canonical_payload::jsonb->'devices') d LIMIT 1),%s,'[]','[]',"
             "gen_random_uuid(),gen_random_uuid(),now(),'合成气象站','WEATHER','LISTED',gen_random_uuid())",
-            (places.scene.ids.org, "a" * 64))
+            (places.scene.ids.org, places.scene.ids.org, "a" * 64))
     yield
     with platform() as c:
         c.execute("SET LOCAL session_replication_role=replica")

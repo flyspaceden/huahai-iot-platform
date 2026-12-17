@@ -485,6 +485,10 @@ AS is_reviewer
         self.membership()
 
     def _member_scope_sql(self, kind, alias):
+        # 子查询用专门的别名：和调用方的撞了，条件会变成自己等于自己，有一个整基地范围的人就能看到所有基地
+        own = "granted_scope_"
+        if alias == own:
+            raise ValueError("范围条件的表别名不能是 " + own)
         if getattr(self, "insurer_units", None) is not None:
             # 保险查看替身：只有本次允许的单元（及其所在基地 / 塘组），不含仓库
             units = list(self.insurer_units)
@@ -508,14 +512,15 @@ AS is_reviewer
         if self.is_company_permission_owner() or self.membership()["scope_mode"] == "ALL_COMPANY":
             return "TRUE", []
         # 每个范围必须尚有效；下级授权不会反向获得整个基地。
-        options = [f"s.{kind}_id={alias}.{kind}_id"]
+        options = [f"{own}.{kind}_id={alias}.{kind}_id"]
         if kind in {"unit", "group", "warehouse"}:
-            options.append(f"s.station_id={alias}.station_id")
+            options.append(f"{own}.station_id={alias}.station_id")
         if kind == "unit":
-            options.append(f"s.group_id={alias}.group_id")
+            options.append(f"{own}.group_id={alias}.group_id")
         return (
-            "EXISTS(SELECT 1 FROM farm.member_scopes s WHERE s.organization_id=%s AND s.membership_id=%s "
-            "AND s.valid_from<=now() AND (s.valid_until IS NULL OR s.valid_until>now()) AND ("
+            f"EXISTS(SELECT 1 FROM farm.member_scopes {own} WHERE {own}.organization_id=%s"
+            f" AND {own}.membership_id=%s AND {own}.valid_from<=now()"
+            f" AND ({own}.valid_until IS NULL OR {own}.valid_until>now()) AND ("
             + " OR ".join(options)
             + "))",
             [self.org, self.membership()["membership_id"]],
