@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development。执行方式按仓库 `CLAUDE.md`“按计划执行多任务开发的固定方式”：写代码 Opus medium、每个任务审查 Opus high、互不冲突的任务同时做、全部完成后最终审查 Opus xhigh。步骤用 `- [ ]` 打勾。
 
-**Goal:** 平台这边能接住盒子传来的摄像头照片：登记相机、视角、样本树和拍照计划；盒子用签名领上传单、传照片、取相机清单；照片按“基地 → 地块 → 相机 → 视角 → 时间”入库并生成缩略图；平台按拍照计划生成轮次、显示缺图；电脑后台地块页能看照片墙和登记。
+**Goal:** 平台这边能接住盒子传来的摄像头照片：登记相机、视角、样本树和拍照计划；盒子用签名领上传单、传照片、取相机清单；照片按“基地 → 地块 → 相机 → 视角 → 时间”入库并生成缩略图；平台按拍照计划生成轮次、显示缺图；电脑后台基地页能看照片墙和登记。
 
 **Architecture:** 新开独立小服务“摄像头收图”（FastAPI，独立系统账号、独立数据库账号、只读一个“上传专用钥匙”目录、只写摄像头照片目录），数据库账号只能调 5 个 SECURITY DEFINER 收图函数。登记和看图走现有农事接口（`huahai_iot_farm/api.py`），按地块判权限。轮次由新例行任务 `camera-routine` 生成；“缺图、相机掉线”都在读取时算出来，不另存状态。盒子程序本期不做（见末尾“后续几期”）。
 
@@ -638,7 +638,7 @@ git commit -m "chore(deploy): 摄像头收图服务、例行任务和两层 ngin
 
 **Interfaces:**
 - Consumes: 约定 D 的接口和返回形状；`FarmClient.request` / `organizationPath` / `mediaUrl` / `releaseFarmMediaUrl`（`admin-web/src/api/farm.ts`）。
-- Produces: `export function FieldCameras(props: {client: FarmClient; company: string; unitId: string; permissions: string[]}): JSX.Element`。
+- Produces: `FieldCameras.tsx` 的 `export function FieldCameras(props: {client: FarmClient; company: string; unitId: string; canEdit: boolean; picker?: ReactNode; focus?: number})`；`BaseCameras.tsx` 默认导出，选地块后显示它。
 
 **界面（中文，沿用现有农业科技主题和 `KbPhotos.tsx` 的缩略图 + 点开大图写法）：**
 - 上方：每台盒子一行，相机列表（编号、类型、地址、状态、最近照片时间、“掉线”标记），今天各轮次一排小格（收齐 / 部分 / 没收到 / 等待中，悬停看缺哪几张和原因）。
@@ -673,7 +673,7 @@ Expected: PASS
 - [ ] **Step 5: 提交**
 
 ```bash
-git add admin-web/src/fieldCameras admin-web/src/FarmFieldRegistry.tsx
+git add admin-web/src/fieldCameras admin-web/src/places
 git commit -m "feat(admin-web): 地块摄像头分区（照片墙、轮次、登记）"
 ```
 
@@ -692,7 +692,7 @@ git commit -m "feat(admin-web): 地块摄像头分区（照片墙、轮次、登
 
 在测试库上：登记示例果园的盒子、3 台枪机 + 1 台球机 10 个预置位视角；本机起收图服务（`uvicorn … --port 8097`，照片目录和钥匙目录用 `.local/` 下的临时目录）和农事接口；跑一次 `camera-routine --once`；跑模拟器：一轮 13 张全到、一轮缺 1 台（TIMEOUT）、一次补传 3 轮。
 
-Expected: 后台地块页能看到 13 张最新照片、缺的那轮显示“部分”和原因、补传的几轮按拍摄时间归到各自轮次；同一轮再跑一次模拟器不多出照片。截图存 `.local/acceptance/`（不进 git）。
+Expected: 后台基地页能看到 13 张最新照片、缺的那轮显示“部分”和原因、补传的几轮按拍摄时间归到各自轮次；同一轮再跑一次模拟器不多出照片。截图存 `.local/acceptance/`（不进 git）。
 
 - [ ] **Step 2: 全量测试**
 

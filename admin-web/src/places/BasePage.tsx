@@ -1,5 +1,5 @@
 // 基地页：抬头和更多菜单，塘、地块、气象站、摄像头四段。每次改完重读这个基地。
-import { lazy, Suspense, useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { adminPageAllowed, type AdminPage } from '../AdminSidebar'
 import type { FarmClient } from '../api/farm'
 import { Button, Drawer, EmptyState, ErrorState, IconButton, Loading, PageHeader, Pill } from '../design'
@@ -124,9 +124,9 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
       <header><h2>气象站</h2></header>
       <div className="places-rows places-weather"><Pill>已设置</Pill>{canSeeWeather && <Button variant="text" size="sm" aria-label="查看气象站" onClick={() => setPanel('weather')}>查看</Button>}</div>
     </section>}
-    {cameraFields.length > 0 && (base.cameras > 0 || canOpenCameras && cameraFocus > 0) && <Suspense fallback={<section className="places-section" aria-label="摄像头"><header><h2>摄像头</h2></header><Loading compact /></section>}>
+    {cameraFields.length > 0 && ((base.cameras ?? 0) > 0 || canOpenCameras && cameraFocus > 0) && <CamerasBoundary><Suspense fallback={<CamerasShell><Loading compact /></CamerasShell>}>
       <BaseCameras client={client} company={org.id} units={cameraFields} canEdit={active && permissions.has('structure.unit.update')} focus={cameraFocus} />
-    </Suspense>}
+    </Suspense></CamerasBoundary>}
 
     {panel === 'location' && <BaseDrawer base={base} org={org} reread={read} onSaved={saved} onClose={close} />}
     {panel === 'range' && <RangeDrawer base={base} canConfirm={platform} reread={read} onSaved={saved} onClose={close} />}
@@ -138,6 +138,17 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
     {typeof panel === 'object' && panel && <UnitDrawer client={client} org={org.id} base={base} kind={'create' in panel ? panel.create : panel.edit.unit_type} unit={'edit' in panel ? panel.edit : null}
       canUpdate={permissions.has('structure.unit.update')} canMove={permissions.has('structure.unit.move_group')} reread={read} onChanged={changed} onSaved={saved} onClose={close} />}
   </section>
+}
+
+const CamerasShell = ({ children }: { children: ReactNode }) => <section className="places-section" aria-label="摄像头"><header><h2>摄像头</h2></header>{children}</section>
+
+/** 摄像头没下载下来或显示出错时只影响这一段。lazy 会记住下载失败，所以只能重新加载页面。 */
+class CamerasBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    return this.state.failed ? <CamerasShell><ErrorState compact title="摄像头没有打开" onRetry={() => window.location.reload()} retryLabel="重新加载页面" /></CamerasShell> : this.props.children
+  }
 }
 
 /** 现有的气象站设置按数组引用判断要不要重读，这里保持引用不变。 */

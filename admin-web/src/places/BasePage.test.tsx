@@ -568,3 +568,22 @@ it('有相机：默认选有视角的地块；换地块后读新的，不留上�
   await act(async () => answer(cameraSection('一号全景')))
   expect((await section.findAllByText('一号全景')).length).toBeGreaterThan(0)
 })
+
+it('摄像头这一段出错：只在段里报错，地块照常', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  base.cameras = 1; base.units = [plot({ has_cameras: true })]
+  override[camerasOf('u9')] = () => ({ ...cameraSection('x'), views: [null] })
+  await open()
+  expect(await screen.findByRole('alert')).toHaveTextContent('摄像头没有打开')
+  const section = within(screen.getByRole('region', { name: '摄像头' }))
+  expect(section.getByRole('button', { name: '重新加载页面' })).toBeInTheDocument()
+  expect(row('一号地')).toBeInTheDocument()
+})
+
+it('平台还没有摄像头功能（cameras 为 null）：不显示，“更多”里也没有', async () => {
+  base.cameras = null; base.units = [plot()]
+  await open()
+  expect(screen.queryByRole('region', { name: '摄像头' })).toBeNull()
+  expect(menu()).not.toContain('摄像头')
+  expect(cameraReads()).toEqual([])
+})

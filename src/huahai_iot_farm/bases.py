@@ -122,11 +122,11 @@ def _boxes(tx):
 
 def _cameras(tx, station_id, units):
     """(登记过的相机数, 有视角对着的地块)。相机含已拆除的：拆完还要能看旧照片。
-    看不到任何地块的人没有摄像头。建相机表的迁移 120 还没执行时当作没有相机，不能让基地页报错。"""
+    看不到任何地块的人没有摄像头。建相机表的迁移 120 还没执行时相机数为 None，不能让基地页报错。"""
     if not any(u["unit_type"] == "FIELD" for u in units):
         return 0, set()
     if not tx.one("SELECT to_regclass('farm.cameras') IS NOT NULL AS ready")["ready"]:
-        return 0, set()
+        return None, set()
     total = tx.one("SELECT count(*) AS n FROM farm.cameras WHERE organization_id=%s AND station_id=%s",
                    (tx.org, station_id))["n"]
     if not total:

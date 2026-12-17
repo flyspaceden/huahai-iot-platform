@@ -4635,7 +4635,7 @@ SELECT a.user_id AS account_id, s.organization_id AS company_id, string_agg(DIST
 
 ## 25. 果园摄像头收图（第 1 期，迁移 120–122，未部署）
 
-盒子把照片传到一个只听本机的收图服务（单元 `huahai-camera-intake`，端口 **8097**），照片存数据盘；例行任务 `camera-routine` 按拍照计划生成轮次；电脑后台在地块下面看照片。
+盒子把照片传到一个只听本机的收图服务（单元 `huahai-camera-intake`，端口 **8097**），照片存数据盘；例行任务 `camera-routine` 按拍照计划生成轮次；电脑后台在基地页看照片。
 设计 `docs/plans/ORCHARD_CAMERA_DESIGN_20261210.md`，计划 `docs/plans/ORCHARD_CAMERA_PHASE1_PLAN_20261210.md`。
 
 **本章全部未部署。属 L2：每一步执行前都要用户当次同意，只由运维在主机上执行。** 数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
