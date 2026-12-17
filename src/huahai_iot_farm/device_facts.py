@@ -12,6 +12,7 @@ from uuid import UUID
 from . import collection_service as collection
 from . import collection_timeline as timeline
 from . import pond_map_service as identity
+from .repository import fail
 
 COMPANY_VIEW = "collection.read"
 POND_VIEW = "iot.telemetry.read"  # 能看这口塘数据的人，就能看塘里的设备
@@ -19,7 +20,10 @@ DEFAULT_INTERVAL = 30  # 与 sensor_configuration 的默认采集间隔一致
 
 
 def company_wide(tx) -> bool:
-    """True = 设备负责人（全公司）；False = 按塘范围的普通成员；两者都不是 → 403。"""
+    """True = 设备负责人（全公司）；False = 按塘范围的普通成员；两者都不是 → 403。
+    保险查看替身不能走养殖公司的设备接口 → 404。"""
+    if tx.membership().get("role_code") == "INSURER_VIEWER":
+        fail()
     if COMPANY_VIEW in tx.permissions():
         return True
     tx.require(POND_VIEW)

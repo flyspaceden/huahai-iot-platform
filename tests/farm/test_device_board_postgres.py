@@ -467,3 +467,44 @@ def test_probe_status_uses_its_own_channels_not_the_box(collection_scene):
     peer = _scope_peer_to(c, c.s.ids["ua"])
     shown = c.run(lambda tx: device_board.devices(tx, now=now), peer)
     assert row(shown, sensor)["data_status"] == "NORMAL"
+
+
+def test_pond_member_gets_states_without_serial_installer_or_loose_boxes(collection_scene):
+    c = collection_scene
+    ours, loose = c.gateways
+    c.deploy(ours, c.s.ids["ua"])
+    actor = c.sql("SELECT created_by FROM iot.gateway_credentials WHERE gateway_id=%s", (ours,))[0]["created_by"]
+    c.sql(
+        "INSERT INTO iot.gateway_onboardings(gateway_id,station_id,actor_id,key_hash,phase) "
+        "VALUES(%s,%s,%s,%s,'INSTALLING')",
+        (ours, c.s.ids["a"], actor, uuid4().hex * 2),
+    )
+    full, mine = board(c), c.run(lambda tx: device_board.devices(tx), _scope_peer_to(c, c.s.ids["ua"]))
+    box = row(full, ours)
+    assert (box["state"], box["state_text"]) == ("INSTALLING", "隔离设备配置作者正在装")
+    assert box["serial_no"] and box["onboarding"]["step"] == "INSTALLING" and box["place"] == "UNIT"
+    assert box["station_name"] and (row(full, loose)["state"], row(full, loose)["place"]) == ("NOT_INSTALLED", None)
+    assert [i["device_id"] for i in mine["items"]] == [ours]
+    box = row(mine, ours)
+    assert (box["state"], box["state_text"], box["serial_no"]) == ("INSTALLING", "有人正在装", None)
+    assert box["onboarding"]["actor_name"] is None
+
+
+def test_readings_and_settings_notice_reach_the_board(collection_scene):
+    c = collection_scene
+    gateway, now = c.gateways[0], datetime.now(UTC)
+    c.deploy(gateway)
+    sensor = str(c.register()["physical_asset_id"])
+    device = c.payloads[gateway]["config"]["devices"][0]
+    _stored(c, gateway, device["channels"][0]["channel_id"], device["asset_id"], now - timedelta(minutes=1))
+    result = board(c, now=now)
+    probe, box = row(result, sensor), row(result, gateway)
+    assert (probe["state"], probe["interval_seconds"], box["state"]) == ("NORMAL", 30, "NORMAL")
+    # 测试数据质量是 SUSPECT：状态只看时间，数值显示“—”
+    assert [(r["metric_code"], r["value"], bool(r["observed_at"])) for r in probe["readings"]] == [
+        (41206, None, True), (41201, None, False)]
+    assert box["readings"] == [] and box["attention"] is False
+    c.sql("UPDATE iot.sensor_configuration_state SET sync_status='FAILED',reported_revision=NULL"
+          " WHERE gateway_id=%s", (gateway,))
+    box = row(board(c, now=now), gateway)
+    assert [n["code"] for n in box["notices"]] == ["SETTINGS_REJECTED"] and box["attention"] is True
