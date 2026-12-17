@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import stat
 import time
 from collections.abc import Callable
@@ -34,6 +35,7 @@ log = logging.getLogger(__name__)
 DEVICE_PATH = "/api/iot/control/v1/devices/{node}"
 MAX_BEGIN_BYTES = 64 * 1024
 MAX_BATCH = 20
+MIN_FREE_BYTES = 10 * 1024**3  # 照片和数据库在同一块盘，存满会让数据库停写
 _NODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 _SIGNED_AT = re.compile(r"[0-9]{1,16}")
 _BEARER = re.compile(r"Bearer ([A-Za-z0-9_-]{32,256})")
@@ -153,6 +155,17 @@ def create_camera_intake_app(
             raise IntakeError(401, error.code) from None
         return nonce
 
+    def require_free_space() -> None:
+        try:
+            free = shutil.disk_usage(root).free
+        except OSError as error:
+            log.error("camera storage unreadable: root=%s (%s)", root, type(error).__name__)
+        else:
+            if free >= MIN_FREE_BYTES:
+                return
+            log.error("camera storage nearly full: root=%s free_bytes=%d", root, free)
+        raise IntakeError(503, "UNAVAILABLE")
+
     @app.get(DEVICE_PATH + "/camera-plan")
     async def plan(request: Request, node: str):
         nonce = authenticate(request, node, b"")
@@ -170,6 +183,7 @@ def create_camera_intake_app(
         except ClientDisconnect:
             return Response(status_code=400)  # 对方已断开，收不到
         nonce = authenticate(request, node, bytes(body))
+        require_free_space()  # 只在领单时查：领到的一批最多 60 MB，传图不用再查
         try:
             payload = _Begin.model_validate_json(bytes(body))
         except ValidationError:

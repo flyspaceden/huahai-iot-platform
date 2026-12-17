@@ -36,7 +36,9 @@ BEIJING = timezone(timedelta(hours=8))
 BATCH = 20
 CONTENT_RETRIES = 3  # 内容类错误同一张最多再传 3 次
 BACKOFF = (1, 2, 4)  # 秒；真盒子要长得多，而且不放弃
-RETRY_LATER = {0, 403, 502, 503, 504}
+RETRY_LATER = {0, 403, 408, 429}  # 另加所有 5xx
+# 401 里这几种不是照片的问题：留着照片，换随机数、重新签名再来
+RESIGN_LATER = {"BAD_SIGNATURE", "BAD_NONCE", "NONCE_REPLAYED"}
 REASONS = ("UNREACHABLE", "AUTH_FAILED", "TIMEOUT", "CARD_FULL")
 COLORS = {1: (46, 110, 64), 2: (58, 92, 130), 3: (128, 96, 48), 4: (92, 70, 120)}
 
@@ -47,6 +49,7 @@ class Refused(Exception):
     def __init__(self, status: int, reason: str):
         super().__init__(f"{status} {reason}")
         self.status, self.reason = status, reason
+        self.retry_later = status in RETRY_LATER or status >= 500 or reason in RESIGN_LATER
 
 
 class Box:
@@ -89,7 +92,7 @@ class Box:
         }))
 
     def signed(self, method: str, name: str, payload: dict | None = None) -> dict:
-        """每次（含重试）都换随机数和签名时间；过期就对时再发，403 / 503 / 连不上按退避再来。"""
+        """每次（含重试）都换随机数和签名时间；过期就对时再发，其余能再试的按退避再来。"""
         body = b"" if payload is None else json.dumps(payload).encode()
         waits, synced = list(BACKOFF), False
         while True:
@@ -99,7 +102,7 @@ class Box:
                 if error.reason == "SIGNATURE_EXPIRED" and not synced:
                     synced = True
                     continue
-                if error.status not in RETRY_LATER or not waits:
+                if not error.retry_later or not waits:
                     raise
                 print(f"{name}：{error}，{waits[0]} 秒后再来")
                 time.sleep(waits.pop(0))
@@ -167,7 +170,7 @@ def deliver(box: Box, photos: list[tuple[bytes, dict]], failures: list[dict], *,
                             print(f"{place}：{error}，重试 {tries} 次仍不行，丢弃")
                             continue
                         tries += 1
-                    elif error.status in RETRY_LATER:
+                    elif error.retry_later:
                         unreachable = True
                     elif error.reason != "GRANT_INVALID":
                         raise
