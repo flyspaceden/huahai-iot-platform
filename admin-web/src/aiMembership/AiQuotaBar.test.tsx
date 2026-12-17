@@ -114,7 +114,7 @@ describe('细线的公司 = 顶栏显示的公司', () => {
   const multi = { platformAdmin: false, names, allowedCompanyIds: new Set(['org-a', 'org-b']) }
   it('topbarCompany 的编号总是对应顶栏显示的公司名', () => {
     // 基地级页面：用所选基地的公司，不用地址栏残留的公司
-    expect(topbarCompany({ ...multi, page: 'gateways', companyId: 'org-b', station: { organizationId: 'org-a' } })).toEqual({ id: 'org-a', name: '甲水产公司' })
+    expect(topbarCompany({ ...multi, page: 'telemetry', companyId: 'org-b', station: { organizationId: 'org-a' } })).toEqual({ id: 'org-a', name: '甲水产公司' })
     // 公司级页面：用地址栏的公司
     expect(topbarCompany({ ...multi, page: 'ai-membership', companyId: 'org-b', station: { organizationId: 'org-a' } })).toEqual({ id: 'org-b', name: '乙渔业公司' })
     // 只属一家公司：地址栏残留别家公司也按自己这家

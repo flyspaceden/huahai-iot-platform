@@ -11,11 +11,7 @@ export type Point = { point_id: string; name: string; unit_id?:string }
 export type PublishedModel = { organization_id: string; model_name: string; template: SensorTemplate }
 export type Reading = { source_type?: string; channel_id: string; point_id: string; asset_id: string; value: number; unit: string; observed_at_ms: number; quality: string; calibration_state: string; config_revision: number; binding_revision: number }
 export type RuntimeStatus = { app_version: string | null; queue_pending: number | null; clock_valid: boolean | null; reported_at: string | null; channels: Array<{ channel_id: string; status: string; error_code?: string; reported_at?: string }> }
-export type InstallationPreview = { target: CollectionConfig; added: string[]; changed: string[]; removed: string[] }
-export type InstallationCheckpoint = { assetId: string; requestKey: string; revision: number; pointId: string; newPoint: string; busId: string; address: number; interval: number; enabled: boolean; selected: string[]; preview: InstallationPreview | null }
 export const templateKey = (template: SensorTemplate) => `${template.template_id}:${template.version}`
-export const readStatusText: Record<string, string> = { OK: '最近读取正常', TIMEOUT: '读取超时', READ_ERROR: '读取异常', DISABLED: '设备已停用' }
-export const calibrationStatusText: Record<string, string> = { AUTO_CHECKED: '自动检查通过', UNVERIFIED: '未登记人工校准', VERIFIED: '已核验', VALID: '有效', EXPIRED: '已过期', REJECTED: '未通过', UNKNOWN: '待核对' }
 export function usableConfiguration(value: unknown): value is CollectionConfig {
   if (!value || typeof value !== 'object') return false
   const config = value as CollectionConfig

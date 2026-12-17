@@ -23,14 +23,6 @@ export function legacyEd1(unameMachine: string): BoxModel | null {
     : null
 }
 
-/** 例如“ED2 V1（WiFi，485 × 2）”。 */
-export function modelSummary(m: BoxModel): string {
-  return `${m.display_name}（${m.network_mode === 'WIFI' ? 'WiFi' : '4G'}，485 × ${m.bus_ids.length}）`
-}
-
-/** 安装版本下拉框里的一项；接口还没带型号信息时只显示版本号。 */
-export const bundleLabel = (b: BoxModel & { version: string }) => b.bus_ids ? `${b.version} · ${modelSummary(b)}` : b.version
-
 /** 只留和这台盒子同型号、同厂家固件的安装包。 */
 export function bundlesFor<T extends Pick<BoxModel, 'hardware' | 'vendor_firmware'>>(model: BoxModel, bundles: T[]): T[] {
   return bundles.filter(b => b.hardware === model.hardware && b.vendor_firmware === model.vendor_firmware)

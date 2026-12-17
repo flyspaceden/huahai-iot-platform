@@ -152,3 +152,59 @@ it('撤销和复核', async () => {
     { path: '/collection/changes/change-3/reviews', body: { decision: 'NEEDS_CORRECTION', expected: [gateway] } },
   ])
 })
+
+it('别人先改过：原因留着，重读后用最新的版本再存', async () => {
+  candidates = [candidate]
+  open()
+  await click('登记')
+  await waitFor(() => expect(screen.getByLabelText('探头')).toHaveDisplayValue('土壤探头，地址 9'))
+  reason()
+  const respond = request.getMockImplementation()!, newer = { ...gateway, version: 4 }
+  request.mockImplementation(async (path, method, body) => {
+    const value = await respond(path, method, body)
+    if (method === 'POST' && writes.length === 1) throw Object.assign(new Error('x'), { reasonCode: 'VERSION_CONFLICT', status: 409 })
+    return writes.length && path.includes('/options') ? { ...value, expected: [newer], source: { ...value.source, config_revision: 5 } } : value
+  })
+  save()
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(onChanged).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('原因')).toHaveValue('核对过了')
+  await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeEnabled())
+  save()
+  await screen.findByText('探头已登记')
+  expect(writes[1].body).toMatchObject({ expected: [newer], config_revision: 5, reason: '核对过了' })
+  expect(writes[1].body.client_command_id).not.toBe(writes[0].body.client_command_id)
+})
+
+it('登记撤销过的探头：用原来那只实物的编号，两边的版本都带上', async () => {
+  const old = { ...sensor, id: 'old-probe', version: 6 }
+  candidates = [{ ...candidate, registration_state: 'RESTORABLE', physical_asset_id: 'old-probe', expected: [gateway, old] }]
+  open()
+  await click('登记')
+  await waitFor(() => expect(screen.getByLabelText('探头')).toHaveDisplayValue('土壤探头，地址 9'))
+  reason(); save()
+  await screen.findByText('探头已登记')
+  expect(writes[0].body).toMatchObject({ technical_asset_id: 'tech-9', physical_asset_id: 'old-probe', expected: [gateway, old] })
+})
+
+it('更正换盒：那个地址已经是别的探头就不存；是同一只就接上它', async () => {
+  const respond = request.getMockImplementation()!
+  const there = (address: number, physical: string) => ({ ...candidate, technical_asset_id: 'tech-' + address, modbus_address: address, physical_asset_id: physical, registration_state: 'ASSIGNED', expected: [other] })
+  request.mockImplementation(async (path, method, body) => {
+    const value = await respond(path, method, body)
+    if (path.includes('/options')) value.gateways[1].registration_candidates = [there(5, 'someone-else'), there(6, ids.probe)]
+    return value
+  })
+  open()
+  await click(/^更正探头换盒子/)
+  fireEvent.change(await screen.findByLabelText('换到'), { target: { value: ids.otherBox } })
+  fireEvent.change(screen.getByLabelText('接在'), { target: { value: 'rs485-1' } })
+  fireEvent.change(screen.getByLabelText('地址'), { target: { value: '5' } })
+  reason(); save()
+  expect(await screen.findByRole('alert')).toHaveTextContent('已经有别的探头')
+  expect(writes).toHaveLength(0)
+  fireEvent.change(screen.getByLabelText('地址'), { target: { value: '6' } })
+  save()
+  await screen.findByText('记录已更正')
+  expect(writes[0].body).toMatchObject({ target_gateway_id: ids.otherBox, target_modbus_address: 6, target_technical_asset_id: 'tech-6' })
+})

@@ -1,4 +1,4 @@
-import { buildProbeDevice, editProbeDevice, type CollectionConfig, type PhysicalSensor, type SensorTemplate } from './collectionConfig'
+import { buildProbeDevice, changeBus, editProbeDevice, usableConfiguration, type CollectionConfig, type PhysicalSensor, type SensorTemplate } from './collectionConfig'
 
 const template = (version = 1, metrics = [41301, 41302, 41303]): SensorTemplate => ({
   template_id: 'soil', version, source_ref: 'manual', blocks: [{ block_id: 'all', function: 3, start: 0, count: 3 }],
@@ -56,4 +56,18 @@ it('停用再恢复：只动探头级的开关，通道选择不变', () => {
   const stopped = edited({ enabled: false })
   expect(stopped.devices[0]).toEqual({ ...probe, enabled: false })
   expect(edited({ enabled: true }, stopped)).toEqual(config)
+})
+
+it('收到的设置不完整就不能拿来改：空的、没有一路、探头缺字段都不行', () => {
+  expect(usableConfiguration(config)).toBe(true)
+  for (const value of [null, {}, { ...config, buses: [] }, { ...config, devices: [{ asset_id: 'probe-a' }] }]) expect(usableConfiguration(value)).toBe(false)
+})
+
+it('改一路的通信参数：没变就原样返回；变了只给这一路上的探头换新版本', () => {
+  const two = { ...config, devices: [probe, { ...other, bus_id: 'rs485-2' }] }
+  expect(changeBus(two, 'rs485-1', 9600, 'N', 1)).toBe(two)
+  const next = changeBus(two, 'rs485-1', 4800, 'E', 1)
+  expect(next.buses).toEqual([{ ...bus('rs485-1'), baudrate: 4800, parity: 'E' }, bus('rs485-2')])
+  expect(revisions(next.devices[0])).toEqual([5, 6, 7])
+  expect(next.devices[1]).toBe(two.devices[1])
 })

@@ -1,7 +1,7 @@
 // 让盒子对一只探头当场读一次（只读一次寄存器，不改配置、不开始采集），结果用大白话说。
 // 用在：盒子页每只探头的“当场读一次”、加探头等数据时的“当场读一次”。
 // 发起、轮询、解码与“检查连接”同一套（sensorDiagnosticRead）。探头按“这台盒子 + 哪一路 + 地址”在当前已生效配置里找
-// （设备中心的探头编号是实物编号，和配置里的技术编号不是同一个），用它的型号第一个能试读的读取块。
+// （设备列表里的探头编号是实物编号，和配置里的技术编号不是同一个），用它的型号第一个能试读的读取块。
 import { probeReferenceName } from '../probeReference'
 import { useEffect, useRef, useState } from 'react'
 import { usePondApi } from '../AdminPondContext'

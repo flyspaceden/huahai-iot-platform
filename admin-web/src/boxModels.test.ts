@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { bundlesFor, legacyEd1, matchModel, modelSummary } from './boxModels'
+import { bundlesFor, legacyEd1, matchModel } from './boxModels'
 import { ED1, ED2 } from './test/boxModelFixtures'
 
 
@@ -15,8 +15,6 @@ it('只有 ED1 V2 能在名单外按原来的判断继续，且不带自报字�
   expect(legacyEd1(ED2.uname_machine)).toBeNull()
   expect(legacyEd1('HaaS506-ED1 module V1.0 with ESP32S3')).toBeNull()
 })
-it('型号说明取自名单；安装包只留同型号同厂家固件的', () => {
-  expect(modelSummary(ED1)).toBe('ED1 V2（4G，485 × 1）')
-  expect(modelSummary(ED2)).toBe('ED2 V1（WiFi，485 × 2）')
+it('安装包只留同型号同厂家固件的', () => {
   expect(bundlesFor(ED2, [ED1, ED2, { ...ED2, vendor_firmware: '0.1.2' }])).toEqual([ED2])
 })

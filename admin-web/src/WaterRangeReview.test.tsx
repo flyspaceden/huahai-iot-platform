@@ -32,7 +32,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('makes physical range explicit and blocks read/auto publication before selection', () => {
   render(<TemplateEditor {...props} />)
-  expect(screen.getByRole('region', { name: '实物量程核对' })).toHaveTextContent('不会修改探头硬件量程、地址或标定')
+  expect(screen.getByRole('region', { name: '实物量程核对' })).toHaveTextContent('按铭牌选这只探头的量程')
   expect(screen.getByLabelText('氨氮实物量程')).toHaveValue('')
   fireEvent.change(screen.getByLabelText('采集盒子'), { target: { value: 'gateway' } })
   expect(screen.getByRole('button', { name: '检查连接' })).toBeDisabled()

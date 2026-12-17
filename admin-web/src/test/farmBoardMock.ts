@@ -1,5 +1,5 @@
-// 仅本机开发样张使用（pond-local.html / device-local.html / people-local.html 加 ?mock=1）：
-// 不连真实业务服务，用超长中文名称的假数据渲染塘总览、设备中心与人员页，供人工检查和 scripts/dev/layout_audit.js 版面审计。
+// 仅本机开发样张使用（pond-local.html / people-local.html 加 ?mock=1）：
+// 不连真实业务服务，用超长中文名称的假数据渲染塘总览与人员页，供人工检查和 scripts/dev/layout_audit.js 版面审计。
 // 不进入生产构建（这两个本地入口本身也不在构建入口里）。
 
 import { alertRoute } from './alertsMock'
@@ -57,43 +57,6 @@ const feedSources = [
   { source_kind: 'ISSUE', source_id: 's-1', issue_line_id: 'il-1', source_binding_revision_id: 'b-1', allocation_id: null, allocation_revision_id: null, lot_id: 'l-1', feed_name: '南美白对虾膨化配合饲料 3 号（40% 蛋白）', brand: '示例饲料', lot_number: 'HD-2026-1108-0032-A', source_quantity_kg: '2000', occurred_at: iso(60 * 30) },
 ]
 
-const device = (over: Record<string, unknown>) => ({
-  kind: 'GATEWAY', kind_label: '盒子', device_id: 'g-1', gateway_id: 'g-1', name: '1 号盒', unit_id: 'u-1', unit_name: LONG_POND,
-  station_id: 'st-1', installed: true, last_data_at: iso(2), data_status: 'NORMAL', data_status_label: '正常',
-  needs_review: false, open_orders: 0, can_move: true, expected: [], ...over,
-})
-const deviceBoard = {
-  items: [
-    device({ device_id: 'g-2', gateway_id: 'g-2', name: '东区三号塘岸边配电箱旁的采集盒（2026 年 3 月更换的新主板）', data_status: 'OFFLINE', data_status_label: '离线', last_data_at: iso(60 * 9), open_orders: 2, needs_review: true, can_retire: true }),
-    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-9', name: '溶解氧探头（底层，含温度补偿）', data_status: 'DELAYED', data_status_label: '数据延迟', last_data_at: iso(45), can_move: false, address: 3, bus_id: 'rs485-2' }),
-    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-11', name: '水温探头（表层）', can_move: false, address: 5, bus_id: 'rs485-1' }),
-    // 上次换盒后采集配置还没同步的探头（设备中心标“配置待同步”，盒子换塘时明确列出）
-    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-12', gateway_id: 'g-3', name: '氨氮探头（从 1 号盒换下来，配置还没同步）', can_move: false, address: 6, bus_id: 'rs485-1', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null,
-      config_pending: true, pending_changes: [{ change_id: 'ch-old', plan: 'SOURCE', gateway_id: 'g-1' }, { change_id: 'ch-old', plan: 'TARGET', gateway_id: 'g-3' }] }),
-    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-10', gateway_id: 'g-3', name: 'pH 探头（东区三号塘岸边配电箱旁，2026 年 3 月新装）', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null, can_move: false, address: 4, bus_id: 'rs485-1', expected: [{ kind: 'SENSOR', id: 's-10', version: 1 }, { kind: 'GATEWAY', id: 'g-3', version: 2 }] }),
-    device({ device_id: 'g-3', gateway_id: 'g-3', name: '3 号盒', data_status: 'NO_DATA', data_status_label: '从未收到数据', last_data_at: null }),
-    device({ config_pending: true, pending_changes: [{ change_id: 'ch-old', plan: 'SOURCE', gateway_id: 'g-1' }], can_retire: true }),
-    // 设备中心筛选与分组：别的塘、别的基地、没有基地的未安装盒子
-    device({ device_id: 'g-8', gateway_id: 'g-8', name: '2 号塘进水口采集盒', unit_id: 'u-2', unit_name: '2 号塘' }),
-    device({ kind: 'SENSOR', kind_label: '探头', device_id: 's-20', gateway_id: 'g-8', name: '气象站（风速风向、雨量、光照一体式） · 地址6', unit_id: 'u-2', unit_name: '2 号塘', can_move: false, address: 6, bus_id: 'rs485-1' }),
-    device({ device_id: 'g-9', gateway_id: 'g-9', name: '育苗车间 A-07 循环水池旁的采集盒（备用电源已接）', station_id: 'st-2', unit_id: 'u-3', unit_name: '育苗车间 A-07 循环水池' }),
-    // 已拆回（送修）的盒子：灰显、“装到塘”、更多里只有报废
-    device({ device_id: 'g-6', gateway_id: 'g-6', name: '西区二号塘增氧机旁的采集盒（送修中，等厂家换主板）', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: iso(60 * 50),
-      can_retire: true, retirement: { disposition: 'DETACHED', label: '已拆回', occurred_at: iso(60 * 48) }, expected: [{ kind: 'GATEWAY', id: 'g-6', version: 3 }] }),
-    device({ device_id: 'g-10', gateway_id: 'g-10', name: '仓库里新到的盒子（还没分配基地）', station_id: null, installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: null, can_move: false }),
-    device({ device_id: 'g-5', gateway_id: 'g-5', name: '备用盒', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: null, can_move: false }),
-  ],
-  summary: { NORMAL: 1, DELAYED: 1, OFFLINE: 1, NO_DATA: 1, NOT_INSTALLED: 2, open_orders: 2, scrapped: 1 },
-  status_labels: {},
-}
-// 打开“显示已报废”：多一台已报废的盒子（排最后、灰显、没有操作按钮）
-const scrappedBox = device({ device_id: 'g-7', gateway_id: 'g-7', name: '示例ED1-V2-0001（烧毁，已换 2 号盒子）', installed: false, unit_id: null, unit_name: null, data_status: 'NOT_INSTALLED', data_status_label: '未安装', last_data_at: iso(60 * 24 * 10),
-  can_move: false, can_retire: false, scrapped: true, retirement: { disposition: 'SCRAPPED', label: '已报废', occurred_at: iso(60 * 24 * 3) } })
-const workOrders = [
-  { order_id: 'o-1', device_kind: 'GATEWAY', device_id: 'g-2', unit_id: 'u-1', title: '盒子不亮灯，溶氧读数一直是 0，重启配电箱后仍然没有恢复', detail: '夜班巡塘时发现，已拍照上传到小程序，请维修班带备用主板过来。', status: 'OPEN', status_label: '待处理', resolution: null, resolution_label: null, resolution_note: null, created_at: iso(60 * 8), closed_at: null, version: 1 },
-  { order_id: 'o-2', device_kind: 'GATEWAY', device_id: 'g-2', unit_id: 'u-1', title: '天线松动', detail: null, status: 'IN_PROGRESS', status_label: '维修中', resolution: null, resolution_label: null, resolution_note: null, created_at: iso(60 * 30), closed_at: null, version: 2 },
-]
-
 const permissions = ['iot.alerts.read', 'iot.alerts.configure', 'production.feed', 'production.mortality', 'production.harvest', 'production.stock', 'records.review', 'records.correct', 'inventory.read', 'collection.read', 'collection.deploy', 'members.permission_manage', 'members.join_review', 'members.update']
 
 // 人员页（people-local.html）：超长姓名、备注，含停用成员、公司负责人与“可能是同一个人”提示
@@ -112,7 +75,6 @@ const joinRequests = [
   { request_id: 'jr-2', user_id: 'user-22', display_name: '王师傅', applicant_name: null, contact_phone: null, note: null, status: 'PENDING', version: 1, created_at: iso(60 * 26) },
 ]
 
-let boxMoves = 0
 function route(method: string, path: string): unknown {
   if (path === '/auth/local-session' || path === '/auth/company-context') return { access_token: 'mock-token', expires_in: 3600 }
   if (path.startsWith('/me/companies')) return { items: [{ organization_id: ORG, name: LONG_COMPANY }, { organization_id: 'org-mock-2', name: '河口试验站' }], has_more: false, next_cursor: null }
@@ -125,27 +87,6 @@ function route(method: string, path: string): unknown {
   if (rest.startsWith('/pond-board/unreconciled-feeds')) return { items: unreconciled }
   if (rest.startsWith('/pond-board')) return { date: '2026-11-18', items: cards }
   if (rest.startsWith('/production/feed-sources')) return { items: feedSources }
-  if (rest === '/device-board') return deviceBoard
-  if (rest === '/device-board?include_scrapped=true') return { ...deviceBoard, items: [...deviceBoard.items, scrappedBox] }
-  if (method === 'POST' && /\/collection\/gateways\/[^/]+\/(scraps|detachments)$/.test(rest)) return { change_id: 'ch-retire', closed_alerts: 1, quarantined: rest.endsWith('/scraps') }
-  // 探头换塘 / 盒子换塘时留在原塘：同一基地的塘与各塘的盒子（超长名称）
-  if (rest.startsWith('/collection/options')) {
-    const source = new URLSearchParams(rest.split('?')[1]).get('source_id') ?? 's-10'
-    const from = (deviceBoard.items.find(d => d.device_id === source)?.gateway_id as string | undefined) ?? 'g-3'
-    return {
-      kind: 'TRANSFER', source_id: source, expected: [{ kind: 'SENSOR', id: source, version: 1 }, { kind: 'GATEWAY', id: from, version: 2 }],
-      source: { config_revision: 3, current_installation: { gateway_id: from } },
-      units: units.map(u => ({ unit_id: u.unit_id, station_id: u.station_id, station_name: LONG_STATION, name: u.name, code: '' })),
-      gateways: [
-        { gateway_id: 'g-7', name: '育苗车间 A-07 循环水池旁的采集盒（备用电源已接）', version: 1, config_revision: 2, buses: [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }], current_deployment: { unit_id: 'u-2' } },
-        ...['g-1', 'g-2', 'g-3'].map((id, i) => ({ gateway_id: id, name: id, version: 2, config_revision: 3, buses: i === 1 ? [{ bus_id: 'rs485-1' }, { bus_id: 'rs485-2' }] : [{ bus_id: 'rs485-1' }], current_deployment: { unit_id: 'u-1' } })),
-      ],
-    }
-  }
-  if (method === 'POST' && rest.endsWith('/transfers')) return { change_id: 'ch-mock', review_status: 'EXEMPT', configuration_plan: null }
-  if (method === 'GET' && rest.endsWith('/configuration-plan')) return { change_id: 'ch-mock', source: { gateway_id: 'g-1', expected_config_revision: 3, plan_hash: 'a'.repeat(64), requires_point_creation: false }, target: { gateway_id: 'g-2', expected_config_revision: 3, plan_hash: 'b'.repeat(64), requires_point_creation: false } }
-  // 盒子换塘：第一次登记被拒（版本冲突），用来看“做了一部分”的进度；重试成功
-  if (method === 'POST' && rest.endsWith('/deployment-moves')) return (boxMoves += 1) === 1 ? { __error: { reason_code: 'VERSION_CONFLICT', message: '设备刚被改过', status: 409 } } : { change_id: 'ch-move' }
   if (rest === '/members' || rest.startsWith('/members?')) return { items: members, has_more: false, next_cursor: null }
   // 大屏幕账号（人员页第二个标签）：一条超长名称、一条已停用
   if (rest === '/screen-accounts') return method === 'GET'
@@ -163,7 +104,6 @@ function route(method: string, path: string): unknown {
     return { role_code: 'FARMER', version: 1, items: BUILTIN_CATALOG.items.map(item => ({ key: item.key, by_role: byRole.has(item.key), on: extra[item.key] ?? byRole.has(item.key), adjusted: item.key in extra })) }
   }
   if (rest.startsWith('/join-requests')) return method === 'GET' ? { items: joinRequests } : { ok: true }
-  if (rest.startsWith('/device-work-orders')) return method === 'GET' ? { items: workOrders } : workOrders[0]
   // 塘卡片预警红点与塘详情“提醒”页签：借用预警样张数据
   const alert = alertRoute(method, rest)
   if (alert !== undefined) return alert

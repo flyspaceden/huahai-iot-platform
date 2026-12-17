@@ -8,6 +8,8 @@ import { SerialPortHint, SerialPortTroubleshoot, noPortChosen } from '../SerialP
 import { uiError } from '../uiError'
 import { deviceName, type Device } from './api'
 import WifiFields from './WifiFields'
+import '../pondBoard/pondBoard.css'
+import './box-move.css'
 
 /** 插着的是不是点开的这台：按盒子里的接入会话编号查接入记录；查不到或读不了就是 null。 */
 async function isSameBox(session: string | null, device: Device): Promise<boolean | null> {
