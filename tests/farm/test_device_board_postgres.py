@@ -508,3 +508,43 @@ def test_readings_and_settings_notice_reach_the_board(collection_scene):
           " WHERE gateway_id=%s", (gateway,))
     box = row(board(c, now=now), gateway)
     assert [n["code"] for n in box["notices"]] == ["SETTINGS_REJECTED"] and box["attention"] is True
+
+
+def test_moved_or_detached_probe_no_longer_affects_the_old_box(collection_scene):
+    from test_collection_postgres import AT
+
+    from huahai_iot_farm import collection_models as cm
+    from huahai_iot_farm import collection_service as service
+
+    c = collection_scene
+    source, target = (str(g) for g in c.gateways[:2])
+    for gateway in (source, target):
+        c.deploy(gateway, c.s.ids["ua"])
+        c.sql("UPDATE iot.gateways SET last_seen_at=now() WHERE gateway_id=%s", (gateway,))
+    registered = c.register()
+    sensor = str(registered["physical_asset_id"])
+
+    def shown():
+        result = board(c)
+        probe = row(result, sensor)
+        return probe["attached"], probe["gateway_id"], row(result, source)["state"], row(result, target)["state"]
+
+    def void(change, *gateways):
+        resources = [("SENSOR", sensor), *(("GATEWAY", gateway) for gateway in gateways)]
+        c.run(lambda tx: service.void(tx, change, c.command(cm.ChangeVoid, resources)))
+
+    assert shown() == (True, source, "PROBE_NO_DATA", "NO_PROBE")
+    body = c.command(
+        cm.SensorTransfer,
+        [("SENSOR", sensor), ("GATEWAY", source), ("GATEWAY", target)],
+        target_gateway_id=target, target_bus_id="rs485-1", target_modbus_address=7,
+        source_config_revision=1, target_config_revision=1, occurred_at=AT + timedelta(days=1),
+    )
+    moved = c.run(lambda tx: service.transfer(tx, sensor, body))
+    assert shown() == (True, target, "NO_PROBE", "PROBE_NO_DATA")
+    # 换盒和登记都撤销：探头只剩历史，不再接在任何盒子上
+    void(moved["change_id"], source, target)
+    void(registered["change_id"], source)
+    assert shown() == (False, source, "NO_PROBE", "NO_PROBE")
+    probe = row(board(c), sensor)
+    assert (probe["state"], probe["attention"], probe["next_action"]) == ("NO_DATA", False, None)

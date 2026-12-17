@@ -301,6 +301,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             "link_state_label": None,
             "last_contact_at": None,  # 只有盒子有：读数、心跳、上线三个时间取最新
             "serial_no": None,
+            "attached": None,
             "interval_seconds": None,
             "use_kind": None,
             "onboarding": None,
@@ -362,6 +363,8 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             "SENSOR", probe.device_id, probe, probe.installed, probe.last_data_at,
             name=names[probe.device_id],
             needs_review=probe.needs_review,
+            # 现在还接在盒子上（盒子拆回了也算）；只剩历史的为 False，不参与盒子的状态和提示
+            attached=probe.installation is not None,
             **device_state.probe_state(probe, now),
             readings=device_state.probe_readings(probe),
             interval_seconds=probe.interval_seconds,
