@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import io
 import json
+import shutil
 import stat
 from types import SimpleNamespace
 from uuid import uuid4
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from huahai_iot.config_control_service import FileControlKeyVault
-from huahai_iot_farm import camera_images
+from huahai_iot_farm import camera_images, camera_intake_app
 from huahai_iot_farm.camera_intake_app import create_camera_intake_app
 from huahai_iot_farm.camera_intake_repository import IntakeError
 from huahai_iot_farm.camera_signing import sign
@@ -73,7 +74,10 @@ def jpeg_bytes():
 
 
 @pytest.fixture
-def app(tmp_path, jpeg_bytes):
+def app(tmp_path, jpeg_bytes, monkeypatch):
+    # 固定剩余空间，结果不受本机磁盘影响
+    enough = SimpleNamespace(free=camera_intake_app.MIN_FREE_BYTES)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: enough)
     keys, photos = tmp_path / "keys", tmp_path / "photos"
     keys.mkdir()
     keys.chmod(0o700)
@@ -201,7 +205,7 @@ def test_failed_registration_can_be_retried(app, signer, jpeg_bytes):
 
 
 def test_slow_upload_times_out(app, signer, jpeg_bytes, monkeypatch):
-    """传一点就不动了：到时限作废自己的上传单、删临时文件。"""
+    """传一点就不动了：到时限作废自己的上传单、删临时文件；回 503，盒子不会当成照片坏了。"""
     monkeypatch.setattr(camera_images, "RECEIVE_SECONDS", 0.2)
     grant = signer().json()["items"][0]["grant"]
     path = f"{PREFIX}{NODE}/camera-uploads/{app.repository.upload}/content"
@@ -229,7 +233,24 @@ def test_slow_upload_times_out(app, signer, jpeg_bytes, monkeypatch):
         await asyncio.wait_for(app.client.app(scope, receive, send), 5)
 
     asyncio.run(put())
-    assert sent[0]["status"] == 422 and b"SIZE_MISMATCH" in sent[1]["body"]
+    assert sent[0]["status"] == 503 and b"UNAVAILABLE" in sent[1]["body"]
     assert during == [".tmp"] and list(app.photos.iterdir()) == []
-    voided = ("reject", NODE, app.repository.upload, _sha(grant.encode()), "SIZE_MISMATCH")
+    voided = ("reject", NODE, app.repository.upload, _sha(grant.encode()), "UNAVAILABLE")
     assert app.repository.calls[-1] == voided
+
+
+def test_low_disk_refuses_begin_only(app, signer, monkeypatch):
+    """照片和数据库在同一块盘：剩余空间不够就不领单，取清单照常。"""
+    short = SimpleNamespace(free=camera_intake_app.MIN_FREE_BYTES - 1)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: short)
+    assert _refusal(signer()) == (503, "UNAVAILABLE")
+    assert app.repository.calls == []
+
+    app.repository.plan = lambda node, nonce: {"cameras": []}
+    path, nonce = f"{PREFIX}{NODE}/camera-plan", uuid4().hex
+    headers = {
+        "X-HH-Signed-At": str(NOW * 1000),
+        "X-HH-Nonce": nonce,
+        "X-HH-Signature": sign(KEY, "GET", path, NODE, NOW * 1000, nonce, b""),
+    }
+    assert app.client.get(path, headers=headers).status_code == 200

@@ -7,6 +7,7 @@
 import hashlib
 import io
 import json
+import shutil
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -21,7 +22,7 @@ from psycopg.rows import dict_row
 from test_orchard_camera_120_postgres import OWNER_DSN, _camera, _company, _insert, _view
 
 from huahai_iot.config_control_service import FileControlKeyVault
-from huahai_iot_farm.camera_intake_app import create_camera_intake_app
+from huahai_iot_farm.camera_intake_app import MIN_FREE_BYTES, create_camera_intake_app
 from huahai_iot_farm.camera_intake_repository import CameraIntakeRepository
 from huahai_iot_farm.camera_signing import sign
 
@@ -65,9 +66,11 @@ def _clean(farm, users):
 
 
 @pytest.fixture
-def scene(tmp_path):
+def scene(tmp_path, monkeypatch):
     if not OWNER_DSN.exists():
         pytest.skip("未起本机专用测试库")
+    # 固定剩余空间，结果不受本机磁盘影响
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=MIN_FREE_BYTES))
     with _owner() as c:
         assert c.info.host == "127.0.0.1" and c.info.dbname == "huahai_farm_local_20261015"
         user = _insert(c, "farm.business_users", user_id=uuid4(), display_name="摄像头用例")["user_id"]

@@ -107,7 +107,8 @@ async def receive_jpeg(
                 # 只认自己的时限；系统调用超时也是 TimeoutError，外面来的取消是 CancelledError，都照原样抛出
                 if not deadline.expired():
                     raise
-                raise ImageRejected("SIZE_MISMATCH", 422) from None
+                # 是网络慢，不是照片坏了：不能回 422，盒子对 422 重试几次就丢照片
+                raise ImageRejected("UNAVAILABLE", 503) from None
         if size != byte_size:
             raise ImageRejected("SIZE_MISMATCH", 422)
         if not hmac.compare_digest(digest.hexdigest(), sha256):
