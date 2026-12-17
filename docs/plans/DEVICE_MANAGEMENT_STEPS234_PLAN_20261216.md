@@ -418,9 +418,9 @@ type Reading = { channel_id: string; metric_code: number; label: string; referen
 
 ### Task 27: 文档、上线步骤、整套验收
 
-**Files:** Modify `docs/DEPLOYMENT.md`（第 25 章；第 24 章改“已上线”）、`docs/README.md`、设计稿状态和第 13 节所列旧文档；Create `docs/plans/DEVICE_MANAGEMENT_STEPS234_ACCEPTANCE_20261216.md`
+**Files:** Modify `docs/DEPLOYMENT.md`（第 26 章，第 25 章已给摄像头；第 24 章改“已上线”）、`docs/README.md`、设计稿状态和第 13 节所列旧文档；Create `docs/plans/DEVICE_MANAGEMENT_STEPS234_ACCEPTANCE_20261216.md`
 
-- [ ] **Step 1: 第 25 章写清**：上线前的生产只读检查（跨过基地的盒子；拆回但探头还开着的；设置里有但没装的；换盒后一直没同步的；单独调过“探头换盒”的人；近期关的报废单）；134–146 的顺序和每个的前后核对；到期服务 `huahai-mqtt-expiry`、换密码服务 `huahai-mqtt-provision` 要一起换成新版；nginx 两层的新增行；后端、网页；上线后平台人员在“探头型号”补名单，**没补之前新公司加不了探头**；逐项回退和哪些不能退（有 REMOVE 行、有基地级盒子）；退代码期间不要更正或撤销登记。
+- [ ] **Step 1: 第 26 章写清**：上线前的生产只读检查（跨过基地的盒子；拆回但探头还开着的；设置里有但没装的；换盒后一直没同步的；单独调过“探头换盒”的人；近期关的报废单）；134–146 的顺序和每个的前后核对；到期服务 `huahai-mqtt-expiry`、换密码服务 `huahai-mqtt-provision` 要一起换成新版；nginx 两层的新增行；后端、网页；上线后平台人员在“探头型号”补名单，**没补之前新公司加不了探头**；逐项回退和哪些不能退（有 REMOVE 行、有基地级盒子）；退代码期间不要更正或撤销登记。
 - [ ] **Step 2: 本机按设计稿第 16 节 13 条走一遍**，五种账号各登录一次，手机宽度看一遍，记录写进验收文件。真盒子的部分列成清单：ED1、ED2 各装一台、各加一只探头、中间拔一次 USB；各发一次没有探头的设置；换一次新盒子；当场读、改地址；ED2 第 2 路。**没有真盒子的结果就写“没验”。**
 - [ ] **Step 3: 提交** `docs(device): 第 2–4 步上线步骤和验收记录`
 

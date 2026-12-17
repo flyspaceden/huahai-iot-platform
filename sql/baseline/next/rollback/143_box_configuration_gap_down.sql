@@ -93,7 +93,7 @@ DROP FUNCTION IF EXISTS farm.collection_box_configuration_gap(uuid);
 DROP FUNCTION IF EXISTS farm.collection_probe_place(uuid);
 REVOKE EXECUTE ON FUNCTION iot.gateway_bus_ids(uuid) FROM huahai_farm_iot_read_owner;
 
-UPDATE farm.permission_items SET backend_implied = ARRAY['sensor:read'] WHERE item_key = 'add_probe';
+UPDATE farm.permission_items SET label = '加探头与接入新传感器', backend_implied = ARRAY['sensor:read'] WHERE item_key = 'add_probe';
 UPDATE farm.permission_items SET backend_codes = '{}', backend_implied = '{}' WHERE item_key = 'probe_move';
 -- sensor:move 总是和 collection.transfer 一起开关，重新执行 143 会按它再补
 DO $overrides$

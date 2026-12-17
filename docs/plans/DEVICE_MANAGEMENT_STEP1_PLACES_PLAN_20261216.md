@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**状态：** 用户 2026-12-16 已同意开发；本机开发和验收完成，未合并、未上线。
+**状态：** 用户 2026-12-16 已同意开发；本机开发和验收完成，当天已上线。
 
 **Goal:** 公司只在顶栏选一次；在一个基地页里建基地、建塘、建地块、停用、恢复，中途不出现管理组和启用，也不跳到别的页面。
 

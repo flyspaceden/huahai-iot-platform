@@ -1092,7 +1092,7 @@ FROM pg_constraint WHERE conname = 'person_claim_events_outcome_check';     -- �
 - `GET /api/iot/farm/v1/companies/{uuid}/join-stations`（申请加入时选基地；未入公司的小程序会话也要能访问）
 
 管理后台侧本期没有新路由（电脑上本人换号用的 `POST /api/iot/admin/v1/auth/phone/change` 早已在 `deploy/nginx-admin-route-map.conf.example`，部署前确认现网 map 里有）。
-10.7.3 提到的 `GET /me/phone`、`POST /me/phone/codes`、`POST /me/phone` 仍不在仓库示例里，部署时一并确认现网已放行。
+10.7.3 提到的 `GET /me/phone`、`POST /me/phone/codes`、`POST /me/phone` 现网已放行，仓库示例 2026-12-17 已补上。
 
 ### 10.10.4 回退
 
@@ -4460,7 +4460,7 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 
 每一步都能退回上一档；退回 `METER_ONLY` 等于回到第一期的行为（见 21.8 第一条）。
 
-## 22. 新盒子 ED2 和两路 485（迁移 130、131，未上线）
+## 22. 新盒子 ED2 和两路 485（迁移 130、131，2026-12-15 已上线）
 
 让“加盒子”向导能装 HaaS506-ED2（走 WiFi、两路 485），ED1 的行为不变。本章只写上线要做的事；原因、实物验收和通过标准见计划
 `docs/plans/ED2_GATEWAY_DUAL_RS485_PLAN_20261214.md`（Task 9），设计见 `docs/plans/ED2_GATEWAY_DUAL_RS485_DESIGN_20261208.md`。
@@ -4557,7 +4557,7 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 
 所以**从登记 ED2 安装包或检测第一台 ED2 起，130 退不回去；从存下第一份两路配置起，131 也退不回去**。之后数据库不回退，只能往前修；代码仍可以单独退，但 ED2 的装机和加探头在修好之前不能用。
 
-## 23. 设备中心分清盒子“还没装好”和“已上线，待加探头”（迁移 132，2026-12-15，未上线）
+## 23. 设备中心分清盒子“还没装好”和“已上线，待加探头”（迁移 132，2026-12-15 已上线）
 
 **顺序：备份 → 迁移 132 → 后端 → 网页。** 新后端启动时要求 `farm.device_gateway_link(uuid[])`，缺了启动即报错，所以迁移必须在前。发布脚本要带 `--migrations-applied`。
 
@@ -4565,7 +4565,7 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 
 回退：先把后端切回上一版，再执行 `sql/baseline/next/rollback/132_device_gateway_link_down.sql`；不丢数据，任何时候都能退。网页不用跟着退：旧后端不给新字段时按原来的样子显示。
 
-## 24. 基地与设备重做 第 1 步“打通地方”（迁移 133，2026-12-16，未上线）
+## 24. 基地与设备重做 第 1 步“打通地方”（迁移 133，2026-12-16 已上线）
 
 公司负责人能新建自己公司的基地；顶栏选公司；基地列表和基地页。属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
 计划见 `docs/plans/DEVICE_MANAGEMENT_STEP1_PLACES_PLAN_20261216.md`，验收记录见 `docs/plans/DEVICE_MANAGEMENT_STEP1_ACCEPTANCE_20261216.md`。
@@ -4633,12 +4633,12 @@ SELECT a.user_id AS account_id, s.organization_id AS company_id, string_agg(DIST
 
 `scripts/release/deploy.py rollback` 退网页和后端；再执行 `sql/baseline/next/rollback/133_company_owner_create_station_down.sql`。只换回三个函数，不动数据：新建的基地、塘、地块和“默认分组”都照常能用。nginx 多出的两条 GET 可以留着。
 
-## 25. 果园摄像头收图（第 1 期，迁移 120–122，未部署）
+## 25. 果园摄像头收图（第 1 期，迁移 120–122，2026-12-17 已上线）
 
 盒子把照片传到一个只听本机的收图服务（单元 `huahai-camera-intake`，端口 **8097**），照片存数据盘；例行任务 `camera-routine` 按拍照计划生成轮次；电脑后台在基地页看照片。
 设计 `docs/plans/ORCHARD_CAMERA_DESIGN_20261210.md`，计划 `docs/plans/ORCHARD_CAMERA_PHASE1_PLAN_20261210.md`。
 
-**本章全部未部署。属 L2：每一步执行前都要用户当次同意，只由运维在主机上执行。** 数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
+**属 L2：每一步执行前都要用户当次同意，只由运维在主机上执行。** 数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
 
 上线前先核对三件事，有一件不对就停：
 
@@ -4907,3 +4907,346 @@ f=$(ls /data/huahai-camera/photos | head -1); runuser -u huahai-iot-admin -- hea
    三个脚本拒绝执行时什么都不删：122 只要求执行账号能改 `huahai_owner` 的对象；121 在还有照片或上传单（含作废的）、或 `huahai_camera_intake` 还有登录账号时拒绝，只剩轮次和“没拍到”的上报时不拒绝、会一并删掉；120 在相机、视角、样本树、拍照计划四张表有数据，或还有三种摄像头用途的文件时拒绝。120、121 还要求执行账号能绕过行级安全。被拒绝就停，不要为了回退去清数据。
    删了登录账号之后要重新启用，从 25.3 的迁移和 25.4 的建账号重新做。系统账号、`/etc/huahai-camera-intake` 和钥匙目录留着无害，确定不用后再删。
    130 及以后的迁移不用动。
+
+## 26. 基地与设备重做 第 2–4 步（迁移 134–146，未上线）
+
+设备页、盒子页、新的加盒子和加探头、取下、换盒、换新盒子、平台运维三页、盒子凭据自动续一年。属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
+计划见 `docs/plans/DEVICE_MANAGEMENT_STEPS234_PLAN_20261216.md`，设计见 `docs/plans/DEVICE_MANAGEMENT_REDESIGN_DESIGN_20261216.md`。
+
+**顺序：26.1 检查 → 26.2 备份、临时库试跑 → 26.3 迁移 → 26.4 nginx 两层 → 26.5 后端，马上切两个 MQTT 服务，再发网页 → 26.6 加平台名单 → 26.7 验收。** 线上的上一版是 `farm-20261217-weather-co2`。
+
+取文件（同 25.3，从发布提交打包，解开的目录记作 `$S`）：
+
+```bash
+# 本机仓库
+git archive --format=tar <发布提交> sql/baseline/next scripts deploy src > device2-<日期>.tar
+# 传到物联网主机后（root）
+S=/data/import/device2-<日期>; install -d -m 0700 "$S" && tar -xf device2-<日期>.tar -C "$S"
+```
+
+### 26.1 上线前检查（只读）
+
+```bash
+B=/data/backups/huahai-device2-$(date +%Y%m%d); install -d -m 0700 "$B"
+set -o pipefail
+pgdb huahai_iot < "$S/scripts/release/checks/device_redesign_preflight.sql" | tee "$B/check-before.txt" && echo "跑完了"
+```
+
+**看到第 17 项和“跑完了”才算跑完**，中途报错后面的项就没查。一共 17 项，每项上面写着什么算正常、看到什么要停。输出带公司和盒子编号，只留在服务器上。
+
+| 停下，先查清 | 处理完再往下走 | 记下来，不挡上线 |
+|---|---|---|
+| 1 历史合同不是 `t`、账号绕不过行级安全 | 3 有长事务 | 6 停在 PENDING 的旧登记 |
+| 2 迁移停的位置不对 | 4 有装到一半的盒子、没处理完的凭据申请 | 7 装在别的基地的盒子 |
+| 5 有盒子三处到期时间不一致 | 5 有失败的撤销 | 8、9、10、14、15 |
+| 11 型号缺这一版，或各公司内容不同（停用的探头也算） | 12 出处里有公司名、盒子编号：另建干净的一版 | 17 没归到塘的读数 |
+| | 13 有后台授权、不是公司成员、也不是平台超管的账号里，还要做安装的（超管不受影响） | 16 现在会跳过，试跑之后再看 |
+
+发布前再核对：线上 `RELEASE-SHA.txt` 是 `origin/main` 的祖先；`farm-20261215-ed2/platform/RELEASE-SHA.txt` 以 `2c96f62` 开头（26.5 的兼容结论是拿它比出来的）。
+
+### 26.2 备份，临时库试跑
+
+```bash
+pgdump > "$B/huahai_iot-before-134.dump" \
+  && pgtoc < "$B/huahai_iot-before-134.dump" > "$B/huahai_iot-before-134.toc" \
+  && echo "备份可读：$(wc -l < "$B/huahai_iot-before-134.toc") 行目录"
+```
+
+把备份完整路径记进部署记录。恢复到临时库 `huahai_iot_restore_test`，**不要照第 12 节加 `--no-owner --no-acl`**：去掉属主和授权后历史合同一定是 `f`，试跑就没有意义（本机试过：不加是 `t`，加了是 `f`）。
+
+先看临时库在不在，第 12、25 章用的也是这个名字。已经在就再看有没有人连着，两边都核对没人用了才删：
+
+```bash
+pgdb huahai_iot -Atc "SELECT datname, (SELECT count(*) FROM pg_stat_activity a WHERE a.datname = d.datname) AS 连着几个 FROM pg_database d WHERE datname = 'huahai_iot_restore_test'"      # 没有输出：不存在，直接建
+droptest() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" dropdb -U huahai_owner huahai_iot_restore_test'; }      # 还有人连着会报错，不会删
+```
+
+```bash
+docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb -U huahai_owner huahai_iot_restore_test'
+docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' < "$B/huahai_iot-before-134.dump"
+```
+
+把 26.3 的命令里 `DB=huahai_iot` 换成 `DB=huahai_iot_restore_test` 跑一遍，记下每条用了几秒，再跑一次检查脚本：第 2 项全是 `t`（122、145 不在表里）；第 16 项有结果的盒子逐台和现场核对，对不上就停。
+
+试跑完执行 `droptest` 删掉临时库：里面是整份线上数据。
+
+### 26.3 迁移（在代码之前）
+
+一条一条执行，**每条前后合同都要是 `t`，指纹都和 26.1 记下的一样**：
+
+```bash
+DB=huahai_iot
+step() {
+  local before after; before=$(pgdb "$DB" -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()") || return 1
+  case "$before" in t\|*) ;; *) echo "执行前合同不对，停：$before"; return 1;; esac
+  time pgdb "$DB" < "$S/sql/baseline/next/$1.sql" || { echo "$1 没有执行成功，停"; return 1; }
+  after=$(pgdb "$DB" -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()")
+  [ "$before" = "$after" ] && echo "$1 完成，合同没变" || { echo "$1 执行后合同变了，停：$after"; return 1; }
+}
+step 134_device_read_facts
+```
+
+| 顺序 | 迁移 | 要先有 | 锁住什么 | 执行后看（都应是 `t`） |
+|---|---|---|---|---|
+| 1 | `134_device_read_facts` | 132 | 接入事件表，不碰收数 | `to_regprocedure('farm.device_box_facts(uuid[])') IS NOT NULL` |
+| 2 | `135_device_box_records` | 130 | 校准、程序发布几张表，不碰收数 | `to_regprocedure('farm.device_box_records(uuid)') IS NOT NULL` |
+| 3 | `136_rename_gateway` | | 没有 | `to_regprocedure('iot.set_gateway_display_name(uuid,text)') IS NOT NULL` |
+| 4 | `137_station_stop_installed_boxes` | | 没有 | `to_regprocedure('farm.station_gateways(uuid)') IS NOT NULL` |
+| 5 | `138_gateway_install_restart` | 130、132；没有装到一半的盒子 | 没有 | `to_regprocedure('farm.gateway_unfinished_unit(uuid)') IS NOT NULL` |
+| 6 | `139_sensor_model_platform` | | 账号、公司、型号草稿短暂不能写 | `(SELECT count(*) = 0 FROM iot.sensor_template_platform)` |
+| 7 | `140_weather_auto_points` | 139 | 盒子、基地、设置版本短暂不能写 | `to_regclass('farm.alert_weather_auto_points') IS NOT NULL` |
+| 8 | `141_device_platform_ops` | 134、138、139 | 凭据两张表短暂独占，收数会等一下 | `to_regprocedure('farm.gateway_credential_states()') IS NOT NULL` |
+| 9 | `142_collection_probe_removal` | | 设备登记表短暂独占，并扫一遍 | `to_regprocedure('farm.collection_probe_plan_span(uuid)') IS NOT NULL` |
+| 10 | `143_box_configuration_gap` | 131、139 | **盒子、基地、测点、设置几张表都独占，收数停到它提交** | `EXISTS (SELECT 1 FROM iam.permissions WHERE permission_code = 'sensor:move')` |
+| 11 | `144_device_replacements` | 136 | 公司表短暂不能写 | `to_regclass('farm.device_replacements') IS NOT NULL` |
+| 12 | 145 | | | **等 Task 25 合入补** |
+| 13 | `146_mqtt_credential_renewal` | 138、141 | 盒子表、凭据申请表短暂不能写，收数会等一下 | `to_regprocedure('iot.mqtt_extend_identity_auto(uuid)') IS NOT NULL` |
+
+- 锁是本机逐条量的。空库上每条不到 0.3 秒；**线上要多久没有量过**，以 26.2 试跑的时间为准。143 超过 5 秒就挑没人装设备的时候做；执行前再跑一次检查脚本第 3 项。盒子断着时数据留在盒子里，连回来会补传。
+- 每条都是单个事务，等锁最多 5 秒。等不到会报 `lock timeout`，什么都没改，过一会儿重跑即可。
+- 137、138、139、143、146 会核对线上函数的原文，不一致就报“被拒绝”并整个撤销。**停下查原因，不要改脚本硬跑。**
+- **134–146 都要在新代码之前**：新的农事代码启动时核对它们，缺一个就起不来。旧代码在新迁移上照常跑，只有三处变化：
+  - 137 之后，停用基地按新规则拦。盒子装在别的基地时报 `STATION_GATEWAYS_INSTALLED_ELSEWHERE`，旧后端不认识这个原因，旧页面说不清为什么停不了。
+  - 139 之后，旧页面里发布型号只剩平台人员能做。
+  - 146 之后，新批准的凭据就是一年，不再是 30 天。
+- 已经执行过的 090、094、102 不要重跑：会把文件用途改回旧清单，去掉摄像头那三种。
+
+### 26.4 nginx 两层
+
+**线上只加下面列出的 22 行，不要拿示例整份覆盖线上的文件。** 边缘、中继都要加，各自备份原文件，`nginx -t` 通过再 reload。旧代码遇到新路径只回 404，先加没有影响。`scripts/patch_sensor_nginx_routes.py` 不会带上这些行。
+
+加进 `$huahai_farm_route_allowed`（8 行）：
+
+```nginx
+    "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/device-board/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
+    "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/device-replacements$" 1;
+    "~^GET:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/device-replacements/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
+    "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/device-replacements/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/continue$" 1;
+    "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/device-replacements/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cancel$" 1;
+    "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/collection/gateways/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/configuration-syncs$" 1;
+    "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/collection/sensor-assets/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/relocations$" 1;
+    "~^POST:/api/iot/farm/v1/organizations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/collection/sensor-assets/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/removals$" 1;
+```
+
+加进 `$huahai_farm_admin_route_allowed`（2 行）：
+
+```nginx
+    "~^POST:/api/iot/admin/v1/gateway-onboardings/lookup$" 1;
+    "~^POST:/api/iot/admin/v1/gateway-onboardings/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/restart$" 1;
+```
+
+加进 `$huahai_admin_route_allowed`（12 行）：
+
+```nginx
+    "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/address-changes/[A-Za-z0-9_.:-]{1,128}/apply$" 1;
+    "~^PATCH:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/name$" 1;
+    "~^GET:/api/iot/admin/v1/sensor-model-requests$" 1;
+    "~^POST:/api/iot/admin/v1/sensor-model-requests$" 1;
+    "~^GET:/api/iot/admin/v1/device-platform/sensor-models$" 1;
+    "~^POST:/api/iot/admin/v1/device-platform/sensor-models$" 1;
+    "~^PATCH:/api/iot/admin/v1/device-platform/sensor-models/[A-Za-z0-9_.:-]{1,128}/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/device-platform/sensor-model-requests$" 1;
+    "~^PATCH:/api/iot/admin/v1/device-platform/sensor-model-requests/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/device-platform/gateway-versions$" 1;
+    "~^GET:/api/iot/admin/v1/device-platform/gateways$" 1;
+    "~^POST:/api/iot/admin/v1/device-platform/gateways/[A-Za-z0-9_.:-]{1,128}/actions$" 1;
+```
+
+发完后端再核对，不登录访问三个 map 各一条，都应是 401，**404 说明漏了一层**：
+
+```bash
+U=00000000-0000-4000-8000-000000000000
+for p in farm/v1/organizations/$U/device-board/$U admin/v1/device-platform/gateways; do
+  curl -s -o /dev/null -w "%{http_code} $p\n" "https://<后台域名>/api/iot/$p"; done
+curl -s -o /dev/null -w '%{http_code} lookup\n' -X POST "https://<后台域名>/api/iot/admin/v1/gateway-onboardings/lookup"
+```
+
+POST 那条返回 403 也算通。
+
+### 26.5 换代码：后端 → 两个 MQTT 服务 → 网页
+
+```bash
+F="--migrations-applied --nginx-done --deploy-reviewed --l2-approved"
+python3 scripts/release/deploy.py check $F          # zsh 里写 ${=F}
+python3 scripts/release/deploy.py backend --name device2 $F          # dry-run，看清改动；加 --yes 才执行
+```
+
+**发布脚本不切 `huahai-mqtt-provision` 和 `huahai-mqtt-expiry`**，它们还在 `/opt/huahai-iot-platform` 的旧版上。后端一好就切，切完再发网页：
+
+```bash
+for u in huahai-mqtt-provision huahai-mqtt-expiry; do systemctl cat $u.service; done      # 先看线上实际写法
+grep -n PYTHONPATH /etc/huahai-mqtt/provisioner.env /etc/huahai-mqtt/approval-provisioner.env      # 应无输出
+grep -c '^HUAI_GATEWAY_ONBOARDING_ENABLED=true' /etc/huahai-mqtt/approval-provisioner.env          # 1
+R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin); cat "$R/RELEASE-SHA.txt"          # 这次的提交
+runuser -u huahai-mqtt-provisioner -- env PYTHONPATH="$R/src" /opt/huahai-iot-platform/.venv/bin/python -B \
+  -c 'import huahai_iot.mqtt_provision_worker, huahai_iot.mqtt_identity_expiry; print("能导入")'      # 用旧的运行环境跑新代码，报错就停
+for u in huahai-mqtt-provision huahai-mqtt-expiry; do
+  install -d -m 0755 /etc/systemd/system/$u.service.d
+  printf '[Service]\nWorkingDirectory=%s\nEnvironment=PYTHONPATH=%s/src\n' "$R" "$R" > /etc/systemd/system/$u.service.d/zz-device2.conf
+done
+systemctl daemon-reload
+for u in huahai-mqtt-provision huahai-mqtt-expiry; do systemctl show -p WorkingDirectory -p Environment -p DropInPaths $u.service; done
+```
+
+- 环境文件里有 `PYTHONPATH` 时，它会盖过 drop-in，要改那个文件。目录里已有排在 `zz-device2.conf` 后面的文件时，换一个更靠后的名字。`ExecStart` 若写了旧版脚本的完整路径，也要一起换。
+- `HUAI_GATEWAY_ONBOARDING_ENABLED` 不是 `true` 时，取消或过期的装机没有人收尾，要先加上。
+- 两个都由定时器拉起（5 秒、30 秒一次），不用重启，下一次就是新代码。等一分钟看日志：
+
+  ```bash
+  journalctl -u huahai-mqtt-provision -u huahai-mqtt-expiry --since '-2 min' --no-pager
+  ```
+
+  到期服务应有 `"operation":"mqtt_expiry"`，带 `renewed_count`，`failed_count` 是 0。没有 `renewed_count` 说明还是旧代码。
+- 不切的后果：凭据不会自动续；过期后人工延长的盒子连不回来；重新开始装到一半又取消时，旧的凭据服务可能每 5 秒报一次错，挡住所有盒子开通凭据。
+- **以后的发布也不会带它们**，它们一直用这次的 release 目录，这个目录不能删。
+
+```bash
+python3 scripts/release/deploy.py web --name device2 $F          # 同样先 dry-run，再加 --yes
+```
+
+**哪些服务换，哪些不换**（2026-12-17 从线上列出来的；发布前用下面的命令再列一次，多出来的先查清）：
+
+```bash
+systemctl list-unit-files 'huahai-*.service' --no-legend | awk '{print $1}' | grep -v '@' \
+  | while read -r u; do echo "$u $(systemctl show -p WorkingDirectory --value "$u")"; done
+```
+
+| 怎么处理 | 服务 | 在哪个目录 |
+|---|---|---|
+| `deploy.py` 换 | `huahai-iot-admin`，`huahai-farm-` 开头的 evaluate、notifications、quality-reports、weather、lab-documents、pond-map、koi-routine、market-export、water-analysis、koi-scoring、kb-recognition、ai-reports、camera-routine，`huahai-billing`、`huahai-camera-intake` | 这次的目录；运行环境仍是 `farm-20261107/.venv` |
+| 手工换（上面） | `huahai-mqtt-provision`、`huahai-mqtt-expiry` | 这次的目录；运行环境仍是 `/opt/huahai-iot-platform/.venv` |
+| 不换 | `huahai-gateway-onboarding`、`huahai-config-dispatch`、`huahai-config-download` | `farm-20261215-ed2` |
+| 不换 | `huahai-mqtt-ingest`、`huahai-channel-worker`、`huahai-farm-source`、`huahai-lab-egress` | `farm-20261107` |
+| 不换 | `huahai-history-indexer` | `/opt/huahai-history-indexer-20261108` |
+| 不换 | `huahai-iot`、`huahai-document-worker`、`huahai-iot-read-proxy`、`huahai-screen-auto-publication`、`huahai-tcp-pilot` | `/opt/huahai-iot-platform` |
+| 不用管 | 检查类和一次性任务，平时不在跑 | |
+
+**`farm-20261107`、`farm-20261215-ed2`、`/opt/huahai-iot-platform` 都不能删。** 不换是因为这次没有改它们的功能，和新迁移也兼容。依据是读代码、查本机数据库权限；**没有拿旧代码连新库实跑**，`/opt/huahai-iot-platform` 里的确切版本也没核对，是按现在的源码看的：
+
+| 服务 | 依据 |
+|---|---|
+| `huahai-gateway-onboarding` | 它会用到的文件里，新旧只差 `gateway_onboarding_service.py` 的收尾函数（只有凭据服务调用）和 `mqtt_identity.py` 新增的函数。读写的表没有改列、没有删列。它改凭据申请时会触发 146 改过的触发器，要调用的新函数已授权给它 |
+| `huahai-config-dispatch`、`huahai-config-download` | 直接用到的程序发布、配置下发、改地址几个文件新旧一样。146 的触发器新函数没有授权给它们，但它们对凭据两张表只有加行锁用的权限，不修改，触发器不会跑；本机用它们的数据库角色加行锁成功 |
+| `huahai-mqtt-ingest` | 对凭据两张表只有加行锁用的权限，代码里也不改它们，146 的触发器不会跑 |
+| `huahai-history-indexer` | 只调 `farm.history_process_batch`，靠历史合同核对，合同每条迁移前后都查 |
+| `huahai-document-worker` | 139 改的是上传、排队、型号草稿那几个函数，它调用的 `service_rpc.sensor_document_extraction_*` 没有改 |
+| `huahai-iot-read-proxy` | 只读时序库，不连这个数据库，134–146 碰不到它 |
+| `huahai-lab-egress`、`huahai-farm-source` | 只用化验资料的表和 `farm.lab_dispatch_*` 函数，都没改过；`huahai-farm-source` 另外读公司表，139、144 只是让新表引用它，没有改它的列 |
+| 其余几个 | 没有直接调用 134–146 改过的函数；用到的表没有删列、改列 |
+
+上线后用一台在用的盒子发一次设置，上传一份说明书识别一次，作为实际核对。
+
+### 26.6 上线后马上做：加平台名单
+
+迁移不带任何型号。**名单没加之前，没用过某个型号的公司选不到它；气象型号没加，新装的气象探头不会自动算作基地气象。**
+
+1. 平台人员打开“平台运维 → 探头型号”，按 26.1 第 11 项的表，把在用的型号一个不漏地“加到平台名单”。
+2. 气象型号的“用在哪”要选气象。**2026-12-17 新发布的带二氧化碳的 `RS-FSXCS-N01-3HP` 也要加**，它还没有盒子在用时第 11 项里看不到。
+3. 第 12 项列出来的版本不要加。给型号建新版后，旧版要手动关掉。
+4. 用一家没用过的公司打开“加探头”，能选到这些型号。
+5. 再跑一次检查脚本，存成 `$B/check-after.txt`。和前一份比：第 5 项没有新的不一致；第 15 项原有的测点一个不少，没有重复的来源；第 16 项逐台处理。
+
+**要告诉用户的：**
+
+- 旧的更正、撤销留下的差额，现在会显示成“设置没发”，核对后点同步。
+- 停在 PENDING 的旧登记，看第 6 项的“有装机记录”：没有的，要用就重新走“加盒子”，不用就在“接入排查”里隔离；有的，“接入排查”里没有隔离按钮，去盒子页接着装或报废。
+- 有后台授权、不是公司成员、也不是平台超管的账号，用不了“加盒子”“加探头”。平台超管不受影响，不用加进公司。只有盒子维护权限的人，不能再试读和改地址。
+- 权限“加探头与接入新传感器”改名叫“加探头”，143 里一起改；谁有、谁没有不变。
+- 只管部分塘的设备员，只看得到自己范围内的维修单。待核对的读数只列最近 31 天。
+- 写型号的“资料出处”时不要写公司名和盒子编号，别的公司看得到。
+
+### 26.7 验收和看日志
+
+真盒子逐条做，**没做的写“没验”**：
+
+- [ ] ED1、ED2 各装一台，各加一只探头，中间拔一次 USB；ED2 第 2 路也加一只
+- [ ] ED1、ED2 各发一次没有探头的设置
+- [ ] 当场读一次；改一次地址（要先停用探头的型号，按页面提示做）
+- [ ] 在用的盒子认到一半拔掉 USB、不断电，看它会不会自己恢复上报
+- [ ] 从列表点“接着装”，故意插另一台，应被拦住
+- [ ] 没装完就拆回；取消后重新开始装
+- [ ] 换一台新盒子；取下一只探头；探头换到另一台盒子
+- [ ] 拆回再装回同一个基地，不重写程序也能自己上线
+- [ ] 手动输机身编号；更正机身编号；控制暂停和重新确认
+- [ ] 凭据到期 → 延长 → 盒子连回来；换过密码后旧密码连不上
+- [ ] （第 2 步补）两条后台存设置的路各走一次；两个抽屉在浏览器里看一遍
+- [ ] 保险账号看一遍；手机宽度看一遍设备页、盒子页、加盒子、加探头、基地页的“更多”
+
+日志连续看 30 分钟，当天晚上和第二天各再看一次：
+
+```bash
+journalctl --since '-30 min' --no-pager -u huahai-iot-admin -u huahai-farm-evaluate -u huahai-history-indexer \
+  -u huahai-mqtt-ingest -u huahai-mqtt-provision -u huahai-mqtt-expiry \
+  -u huahai-gateway-onboarding -u huahai-config-dispatch -u huahai-config-download \
+  | grep -E 'CONTRACT_REQUIRED|MIGRATION_REQUIRED|Traceback|MQTT_REQUEST_FAILED|permission denied'      # 应无输出
+systemctl is-active huahai-history-indexer huahai-mqtt-ingest huahai-gateway-onboarding huahai-config-dispatch huahai-config-download
+pgdb huahai_iot -Atc "SELECT now() - to_timestamp(max(observed_at_ms) / 1000.0) FROM iot.channel_public_latest"      # 几分钟以内
+```
+
+`huahai-history-indexer` 遇到合同不对会自己停下，不是 active 就查合同。再看 `huahai-farm-evaluate` 每轮的用时有没有明显变长：气象探头还没有读数时，每轮会多查一次。
+
+### 26.8 回退
+
+**先退代码，迁移尽量留着。** 旧代码在 134–146 上能跑，多数情况退到第 3 步就够了。
+
+**退之前先做：把换到一半、装到一半的收掉。** 换新单的页面和接口只有新版有，退了以后接不下去也取消不了；重新开始过的装机，旧页面也接不下去。
+
+```bash
+pgdb huahai_iot <<'SQL'
+SELECT (SELECT count(*) FROM farm.device_replacements WHERE state = 'OPEN') AS "没换完的换新单",
+  (SELECT count(*) FROM iot.gateway_onboardings WHERE phase NOT IN ('READY', 'CANCELLED', 'EXPIRED')) AS "没收尾的装机",
+  (SELECT count(*) FROM iot.mqtt_credential_renewals r JOIN iot.mqtt_identities i ON i.approval_id = r.approval_id AND i.expires_at = r.new_expires_at
+    WHERE i.status = 'ACTIVE' AND r.broker_enable_needed AND r.broker_enabled_at IS NULL AND i.expires_at > clock_timestamp()) AS "延长后还没启用的账号";
+SELECT r.replacement_id AS "换新单", r.organization_id AS "公司编号", o.gateway_code AS "旧盒子", n.gateway_code AS "新盒子", o.auth_status AS "旧盒子状态", n.auth_status AS "新盒子状态"
+FROM farm.device_replacements r JOIN iot.gateways o ON o.gateway_id = r.old_gateway_id JOIN iot.gateways n ON n.gateway_id = r.new_gateway_id WHERE r.state = 'OPEN';
+SELECT g.gateway_code AS "盒子", s.phase AS "停在", s.actor_id AS "谁装的", s.expires_at AS "什么时候过期"
+FROM iot.gateway_onboardings s JOIN iot.gateways g USING (gateway_id) WHERE s.phase NOT IN ('READY', 'CANCELLED', 'EXPIRED');
+SQL
+```
+
+第一张表三个数**都是 0 才开始退**。不是 0：
+
+- 换新单：打开旧盒子的盒子页接着换完，或点“不换了”。已经开始搬探头的只能做完，接不下去时才会给取消。两台都报废了、页面上没有取消的，用有换盒权限的公司账号登录后台，在浏览器控制台跑（没有实跑过，按前端的写法写的）：
+
+  ```js
+  const t = (await (await fetch('/api/iot/admin/v1/auth/session/bootstrap', { method: 'POST', credentials: 'include' })).json()).data.csrf_token
+  await (await fetch('/api/iot/farm/v1/organizations/<公司编号>/device-replacements/<换新单>/cancel', { method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': t }, body: JSON.stringify({ client_command_id: crypto.randomUUID() }) })).json()
+  ```
+
+- 装机：让装的人打开“加盒子”接着装完，或点“取消安装”。只有本人能取消，找不到人就等它过期（开始后 24 小时）。取消或过期后先停在 `CANCEL_PENDING`，凭据服务收完尾才归零，一般几秒；一直不归零就看 `huahai-mqtt-provision` 的日志。
+- 延长后还没启用的账号：等到期服务跑一轮（30 秒）。
+
+1. 网页：`deploy.py rollback web --name device2 --date <上线日期>`。
+2. 再跑一次上面的查询，还都是 0，才退两个 MQTT 服务：`rm /etc/systemd/system/huahai-mqtt-{provision,expiry}.service.d/zz-device2.conf && systemctl daemon-reload`。
+3. 后端：`deploy.py rollback backend --name device2 --date <上线日期>`，回到 `farm-20261217-weather-co2`。nginx 多出的行可以留着。
+
+只退了代码的时候：
+
+- **取下过探头的，不要更正、撤销或倒填探头登记，也不要换盒**：旧代码不认“取下”，探头会“回到”盒子上。
+- **过期后续上的盒子换不了密码**：旧的凭据服务拿新的到期时间去核对密码文件，对不上。盒子本身照常连。要换密码就先把这两个服务切回新版。
+- 凭据不再自动续，到期前要人工延长。
+
+确实要退迁移时，先按 26.2 备份，再按 **146 →（145）→ 144 → 143 → 142 → 141 → 140 → 139 → 138 → 137 → 136 → 135 → 134** 一条条退，每条前后照样核对合同：
+
+```bash
+pgdb huahai_iot < "$S/sql/baseline/next/rollback/146_mqtt_credential_renewal_down.sql"      # 其余同样写法：<文件名>_down.sql
+```
+
+回退也锁表，挑没人装设备的时候做：**143、140 锁盒子、基地、设置，收数停到它提交**；141 锁凭据两张表，收数等一下；139 锁账号和公司、144 锁公司，登录和收数都等一下；142、135、134 锁设备登记、校准和程序发布、接入事件。
+
+| 迁移 | 什么时候拒绝 | 退了会怎样 |
+|---|---|---|
+| 146 | 有盒子刚延长、还等着重新启用账号：先让新的到期服务跑一轮 | 已续的盒子不断线；新审批恢复 30 天，不再自动续。延长后没启用、又有失败撤销的，先再撤销一次再退。提示 `WARNING …审批人账号已停用，保留…` 是正常的：为了不让那几台断线，留了一处新写法 |
+| 145 | 已有装在基地上的盒子 | 等 Task 25 合入补 |
+| 144 | 有没换完的换新单。新后端已经退了就收不掉，要先切回来：见本节“退之前先做” | 丢换新单的记录；换好的不变 |
+| 143 | 不拒绝 | 丢掉全部“探头移动”权限，包括单独给个人的；“加探头”的名字改回原来的；它修好的两个老问题会回来（换盒后同盒探头读数不归塘、换来的探头重复建档） |
+| 142 | **取下过任何一只探头就拒绝，只能退代码、往前修** | 没取下过时不丢数据 |
+| 141 | 不拒绝，但要先退 146 | 不丢数据；做过的操作照样有效 |
+| 140 | 不拒绝 | 丢自动登记的记录；已经加进来源的测点留着，由人改 |
+| 139 | **平台名单或公司登记里有记录就拒绝，26.6 做过以后就是这样** | 各公司用过的型号留着；设备员又能发布型号，公司又能看到复制来的型号的证据 |
+| 138 | 不拒绝，但先确认没有别人接手、还没装完的盒子 | 不丢数据；那种盒子只能等过期或取消 |
+| 137、136、135、134 | 不拒绝 | 不丢数据；改过的盒子名留着 |
+
+139 硬要退：先 `pgdump -t iot.sensor_template_platform -t iot.sensor_model_requests` 导出，经用户同意后停掉触发器 `sensor_template_platform_guard`、清空两张表，再退。130、131 已经退不回去（22.5）。
+**26.6 做过、或取下过探头之后，按“数据库不退，往前修”处理。**
