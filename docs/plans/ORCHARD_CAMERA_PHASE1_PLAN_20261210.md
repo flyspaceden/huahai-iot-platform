@@ -121,7 +121,7 @@
 |---|---|---|
 | 签名缺失、不对、过期、随机数重复 | 401 | `BAD_SIGNATURE` / `SIGNATURE_EXPIRED` / `BAD_NONCE` / `NONCE_REPLAYED` |
 | 没有这台盒子的钥匙文件、盒子不在用 | 403 | `GATEWAY_NOT_IN_SERVICE` |
-| 公司还没有系统任务身份、数据库连不上 | 503 | `NOT_READY` / `UNAVAILABLE` |
+| 公司还没有系统任务身份 / 数据库连不上、照片盘剩余不到 10 GB、收一张图超过 10 分钟 | 503 | `NOT_READY` / `UNAVAILABLE` |
 | 请求体格式不对、超过 20 条 | 422 | `VALIDATION_FAILED` |
 | 通行证无效、过期、用过 | 401 | `GRANT_INVALID` |
 | 内容超长 / 和声明大小或 sha256 不符 / 不是 JPEG / PIL 打不开 / 超过 4000 万像素 | 413 / 422 | `TOO_LARGE` / `SIZE_MISMATCH` / `SHA256_MISMATCH` / `NOT_JPEG` |
@@ -133,7 +133,9 @@
 - 领单返回 `REJECTED`：记日志后丢弃这张，不再重试。
 - 传图返回内容类 422（`SIZE_MISMATCH` / `SHA256_MISMATCH` / `NOT_JPEG`）或 413：同一张最多重试 3 次，之后丢弃，不能挡住后面的照片。
 - 整批 422 `VALIDATION_FAILED`：拆成单条逐条发，仍 422 的那条丢弃。
-- 401 `GRANT_INVALID`：重新领单；401 `SIGNATURE_EXPIRED`：对时后重发；403 / 503 / 网络错误：留着，按退避间隔再来。
+- 401 `GRANT_INVALID`：重新领单；401 `SIGNATURE_EXPIRED`：对时后重发；401 `BAD_NONCE` / `NONCE_REPLAYED`：换随机数重发。
+- 401 `BAD_SIGNATURE`、403、408、429、所有 5xx、网络错误，以及没有 `reason_code` 的其他回答（nginx 自己回的）：照片留着，按退避间隔再来，不能当成拒绝丢掉。
+- 清单里 `cameras` 是 `[]`：什么都不拍。
 - 盒子没对上网络时间就不拍、不上报（时间错了会写进改不回来的表）。
 - 抓图后先核对 JPEG 结尾完整，不完整当场重抓。
 

@@ -4755,7 +4755,7 @@ with psycopg.connect(os.environ["HUAI_CAMERA_INTAKE_POSTGRES_DSN"], password=pas
     print(c.execute("SELECT 1").fetchone()[0])'      # 应输出 1
 ```
 
-连不上就停，不要往下做。这里连不上，或以后收图服务返回 503 `UNAVAILABLE`，都先查：口令文件的属主与权限、本节的建账号命令是否加过 `--apply`、PostgreSQL 的 `pg_hba.conf` 是否放行 `huahai_camera_intake_login`。
+连不上就停，不要往下做。以后收图服务返回 503 `UNAVAILABLE` 时，先看它的日志和 `df -h /data`（磁盘不足、收图超时也回这个码）。这里连不上，或日志显示数据库连不上，再查：口令文件的属主与权限、本节的建账号命令是否加过 `--apply`、PostgreSQL 的 `pg_hba.conf` 是否放行 `huahai_camera_intake_login`。
 
 ### 25.5 给每台装相机的盒子装上传专用钥匙（root）
 
@@ -4825,13 +4825,13 @@ journalctl -u huahai-camera-intake -u huahai-farm-camera-routine -n 50 --no-page
 ### 25.7 农事接口读照片
 
 1. `/etc/huahai-iot-admin/farm-api.env` 加一行（改前留 `.bak`）：`HUAI_FARM_CAMERA_STORAGE_ROOT=/data/huahai-camera/photos`。
-2. 农事的 drop-in 不用改。不加 `RequiresMountsFor=/data`：照片目录有问题只影响看照片（回 503，日志有一条警告），后台照常启动，目录恢复后不用重启。也不加 `ReadWritePaths`：后台只读照片。
+2. 农事的 drop-in 不用改。不加 `RequiresMountsFor=/data`：照片目录单独出问题时只影响看照片（回 503，日志有一条警告），后台照常启动，目录恢复后不用重启。**整个 `/data` 没挂上时后台仍然起不来**：各次发布的 `api.env` 和数据库数据都在 `/data`，这一点和摄像头无关。也不加 `ReadWritePaths`：后台只读照片。
 3. 加组并重启（不重启不生效）：
 
    ```bash
    usermod -aG huahai-camera-intake huahai-iot-admin
    systemctl daemon-reload && systemctl restart huahai-iot-admin
-   curl -s -o /dev/null -w '%{http_code}\n' 127.0.0.1:8081/healthz                                  # 200，不是就恢复 .bak 和 drop-in 再重启
+   curl -s -o /dev/null -w '%{http_code}\n' 127.0.0.1:8081/healthz                                  # 200，不是就恢复 .bak 再重启
    runuser -u huahai-iot-admin -- test -r /data/huahai-camera/photos && echo 可读
    runuser -u huahai-iot-admin -- test -r /var/lib/huahai-camera-intake/keys || echo 读不到钥匙目录   # 应打印这一句
    ```
@@ -4867,6 +4867,8 @@ f=$(ls /data/huahai-camera/photos | head -1); runuser -u huahai-iot-admin -- hea
 **停用一台装了相机的盒子时，先在后台把它的相机拆除**，否则地块页会一直显示“没收到”和“掉线”。
 **停用地块时，先停用对着它的视角**：盒子装在别的地块上时，系统不会拦，照片会继续入库。
 执行过 120 之后，不要再单独重跑 090、094、102：它们会把文件用途改回旧的清单，去掉摄像头那三种。
+
+**磁盘空间。** 照片和数据库在同一块盘（`/data`），照片存满会让数据库停写。剩余不到 10 GB 时收图服务先不收（领单回 503 `UNAVAILABLE`，日志有一条 error），照片留在盒子里，等清出空间再传。**要在 7 天内清出来**：拍摄超过 7 天的照片会被拒收，盒子会丢掉。一片果园第一年约 11–17 GB；每接一片前先看 `df -h /data`，不够就先扩盘或清旧备份（`/data/backups`）。
 
 照片文件不在数据库备份里，要单独备份。
 
