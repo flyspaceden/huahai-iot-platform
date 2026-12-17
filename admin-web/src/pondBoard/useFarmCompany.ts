@@ -1,71 +1,64 @@
-// 新版页面共用：读取我能进入的公司、切换公司上下文、读取公司基础资料。
-import { useCallback, useEffect, useMemo, useState } from 'react'
+// 新版页面共用：按当前公司切换上下文、读取公司基础资料。公司由顶栏选（CompanyIdContext，没有时取地址栏）；
+// 本地演练没有顶栏，自己读公司列表，用地址栏的公司或第一家。
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { FarmClient } from '../api/farm'
 import type { FarmBootstrap, FarmOrganization, FarmPage } from '../farmTypes'
+import { CompanyIdContext, noteCompanyName, useSelectedCompanyId } from '../companySelection'
 import { plainError } from './api'
-import { rememberCompanyNames } from '../companyContext'
 
-async function loadCompanies(client: FarmClient) {
-  const companies: FarmOrganization[] = []
-  let cursor = ''
-  for (let page = 0; page < 20; page += 1) {
-    const query = new URLSearchParams({ limit: '200' })
-    if (cursor) query.set('cursor', cursor)
-    const result = await client.request<FarmPage<FarmOrganization>>('/me/companies?' + query)
-    companies.push(...result.items)
-    if (!result.has_more || !result.next_cursor) break
-    cursor = result.next_cursor
-  }
-  return companies
-}
-
-/** 农事页面选定公司后派发（detail = organization_id），侧栏红点据此立即切到这家公司。 */
+/** 农事页面进入公司后派发（detail = organization_id），侧栏红点据此立即切到这家公司。 */
 export const FARM_COMPANY_EVENT = 'huahai-farm-company-changed'
+const announce = (id: string) => window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: id }))
+
+async function localCompany(client: FarmClient) {
+  const query = new URLSearchParams(window.location.search)
+  const profile = query.get('profile')
+  await client.localSession(profile === 'farmer' || profile === 'reviewer' ? profile : 'admin')
+  const { items } = await client.request<FarmPage<FarmOrganization>>('/me/companies?limit=200')
+  const id = (items.find(item => item.organization_id === query.get('company_id')) ?? items[0])?.organization_id
+  if (!id) throw new Error('还没有加入任何公司')
+  return id
+}
 
 export function useFarmCompany(local = false) {
   const client = useMemo(() => new FarmClient(local), [local])
-  const [companies, setCompanies] = useState<FarmOrganization[] | null>(null)
-  const [org, setOrg] = useState('')
-  const [bootstrap, setBootstrap] = useState<FarmBootstrap | null>(null)
+  const scoped = useContext(CompanyIdContext)
+  const selected = useSelectedCompanyId()
+  const companyId = local ? '' : scoped || selected
+  const [loaded, setLoaded] = useState<{ org: string; bootstrap: FarmBootstrap } | null>(null)
   const [error, setError] = useState('')
 
-  const choose = useCallback(async (id: string) => {
-    setOrg('')
-    setBootstrap(null)
-    setError('')
-    if (!id) return
-    try {
-      await client.companyContext(id)
-      const data = await client.request<FarmBootstrap>(client.organizationPath(id, '/bootstrap'))
-      setBootstrap(data)
-      setOrg(id)
-      const url = new URL(window.location.href)
-      url.searchParams.set('company_id', id)
-      window.history.replaceState(window.history.state, '', url.pathname + url.search)
-      window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: id }))
-    } catch (reason) {
-      setError(plainError(reason, '这家公司的资料没有读取成功。'))
-      // 没进成这家公司：通知顶栏与侧栏红点不再显示上一家公司
-      window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: '' }))
-    }
-  }, [client])
-
   useEffect(() => {
-    const profile = new URLSearchParams(window.location.search).get('profile')
-    const session = local
-      ? client.localSession(profile === 'farmer' || profile === 'reviewer' ? profile : 'admin')
-      : Promise.resolve(null)
-    session.then(() => loadCompanies(client))
-      .then(list => {
-        setCompanies(list)
-        rememberCompanyNames(list) // 顶栏显示当前公司名
-        const requested = new URLSearchParams(window.location.search).get('company_id')
-        const initial = list.find(c => c.organization_id === requested) ?? (list.length === 1 ? list[0] : undefined)
-        if (initial) void choose(initial.organization_id)
-      })
-      .catch(reason => setError(plainError(reason, '公司列表没有读取成功，请刷新页面。')))
-  }, [client, local, choose])
+    // 卸载或换公司后，上一家迟到的结果作废：不写页面、不派发事件
+    let live = true
+    setLoaded(null)
+    setError('')
+    if (!local && !companyId) return
+    void (async () => {
+      try {
+        const id = local ? await localCompany(client) : companyId
+        if (!live) return
+        await client.companyContext(id)
+        if (!live) return
+        const bootstrap = await client.request<FarmBootstrap>(client.organizationPath(id, '/bootstrap'))
+        if (!live) return
+        setLoaded({ org: id, bootstrap })
+        noteCompanyName(id, bootstrap.organization?.name ?? '')
+        announce(id)
+      } catch (reason) {
+        if (!live) return
+        setError(plainError(reason, '这家公司的资料没有读取成功。'))
+        // 没进成这家公司：通知侧栏红点不再显示上一家公司
+        announce('')
+      }
+    })()
+    return () => { live = false }
+  }, [client, local, companyId])
 
+  // 刚换公司的那一次渲染里，不把上一家的资料当成这家的
+  const current = loaded && (local || loaded.org === companyId) ? loaded : null
+  const org = current?.org ?? ''
+  const bootstrap = current?.bootstrap ?? null
   const permissions = useMemo(() => new Set(bootstrap?.member.permissions ?? []), [bootstrap])
-  return { client, companies, org, bootstrap, error, setError, choose, permissions }
+  return { client, org, bootstrap, error, setError, permissions }
 }

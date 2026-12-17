@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
+import { openCompany } from './test/farmCompany'
 
 const company = '10000000-0000-4000-8000-000000000094'
 const station = { station_id: 'base', name: '示例基地' }
@@ -8,7 +9,7 @@ const unit = (id: string, name: string, type = 'POND') => ({ unit_id: id, statio
 const response = (data: unknown, status = 200) => new Response(JSON.stringify(status < 400 ? { data } : { error: data }), { status, headers: { 'Content-Type': 'application/json' } })
 const page = (items: unknown[] = []) => response({ items, has_more: false })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 beforeEach(() => sessionStorage.clear())
 
 it('新建地块后刷新 bootstrap.units：下方单元列表出现新地块，地块面板不重挂、提示还在', async () => {
@@ -30,9 +31,8 @@ it('新建地块后刷新 bootstrap.units：下方单元列表出现新地块，
     return page()
   }))
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '示例公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
-  fireEvent.click(await screen.findByRole('button', { name: '基地与生产单元' }))
+  openCompany(company)
+  fireEvent.click(await screen.findByRole('button', { name: '高级：分组与采样位置' }))
   const panel = await screen.findByRole('region', { name: '地块' })
   fireEvent.click(within(panel).getByRole('button', { name: '新建地块' }))
   fireEvent.change(within(panel).getByLabelText('地块名称'), { target: { value: '荔枝一区' } })

@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, field_validator, model_validator
 
 from . import models as m
+from . import place_boxes
 from . import pond_map_service as maps
 from .repository import PageRows, fail, items, serializable
 
@@ -137,6 +138,12 @@ def patch(tx, unit_id, body: UnitPatch):
             changes["code"] = maps.recognition_code(changes["code"])
             if not changes["code"]:
                 fail("VALIDATION_FAILED", "请填写有效塘号，#仅表示号", 422)
+        if (
+            before["status"] == "ACTIVE"
+            and changes.get("status") == "INACTIVE"
+            and place_boxes.in_unit(tx, unit_id)
+        ):
+            fail("UNIT_BOX_INSTALLED", "这里还装着盒子，请先拆回或换到别的地方", 409)
         assignments = [key + "=%s" for key in changes]
         assignments.extend(["version=version+1", "updated_at=now()"])
         updated = tx.one(

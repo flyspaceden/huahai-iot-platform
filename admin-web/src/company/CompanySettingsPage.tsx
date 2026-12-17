@@ -2,7 +2,7 @@
 //   GET/PATCH ORG/directory-settings（农事，带 expected_version；被别人改过时显示最新值）
 //   GET/POST /organizations/{org}/super-admins（后台，添加带 Idempotency-Key，见 SuperAdminsDrawer）
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Card, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Switch, Toolbar } from '../design'
+import { Button, Card, EmptyState, ErrorState, Loading, PageHeader, Pill, Switch } from '../design'
 import { uiError } from '../uiError'
 import '../board.css'
 import '../organizations/organizations.css'
@@ -17,7 +17,7 @@ interface Directory { organization_id: string; public_join_enabled: boolean; pub
 type Load<T> = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; value: T }
 
 export default function CompanySettingsPage({ local = false, platformAdmin = false }: { local?: boolean; platformAdmin?: boolean }) {
-  const { client, companies, org, bootstrap, error, choose } = useFarmCompany(local)
+  const { client, org, bootstrap, error } = useFarmCompany(local)
   const [allowed, setAllowed] = useState<boolean | null>(null)
   const [directory, setDirectory] = useState<Load<Directory>>({ status: 'loading' })
   const [admins, setAdmins] = useState<Load<SuperAdmin[]>>({ status: 'loading' })
@@ -25,7 +25,7 @@ export default function CompanySettingsPage({ local = false, platformAdmin = fal
   const [directoryError, setDirectoryError] = useState('')
   const [notice, setNotice] = useState('')
   const [adding, setAdding] = useState(false)
-  const companyName = bootstrap?.organization?.name ?? companies?.find(c => c.organization_id === org)?.name ?? ''
+  const companyName = bootstrap?.organization?.name ?? ''
 
   // 只有公司超级管理员（含进入公司的平台超级管理员）能看到；服务端仍会校验
   useEffect(() => {
@@ -78,13 +78,8 @@ export default function CompanySettingsPage({ local = false, platformAdmin = fal
   return (
     <section className="board company-settings">
       <PageHeader title="公司设置" />
-      {companies && companies.length > 1 && (
-        <Toolbar label="公司">
-          <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)} options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
-        </Toolbar>
-      )}
       {error && <ErrorState title="没有读取成功" message={error} compact />}
-      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" compact />}
+      {!org && !error && <Loading label="正在读取公司…" />}
       {org && allowed === null && <Loading label="正在读取…" />}
       {org && allowed === false && <EmptyState title="公司设置只有公司超级管理员可以修改" compact />}
       {org && allowed && <>

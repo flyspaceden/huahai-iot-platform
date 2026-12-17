@@ -1,6 +1,7 @@
 import { act,fireEvent,render,screen,waitFor,within } from '@testing-library/react'
 import { beforeEach,expect,it,vi } from 'vitest'
 import { AdminPondContext,AdminPondScope,parsePondGateways,parsePonds,pondQuery,usePondApi,type AdminPondValue } from './AdminPondContext'
+import { PermissionContext } from './PermissionContext'
 import type { Station } from './types'
 const api=vi.hoisted(()=>({mode:'api',read:vi.fn(),mutate:vi.fn()}));vi.mock('./api',()=>({adminApi:api}))
 const ids={base:'10000000-0000-4000-8000-000000000001',baseB:'10000000-0000-4000-8000-000000000002',org:'20000000-0000-4000-8000-000000000001',a:'30000000-0000-4000-8000-000000000001',b:'30000000-0000-4000-8000-000000000002',gateway:'40000000-0000-4000-8000-000000000001'}
@@ -71,6 +72,20 @@ it('基地里没有塘口也没有地块时如实说明',async()=>{
  render(<AdminPondScope station={station} operation="gateway_create" account={owner}>{()=> <ScopeView/>}</AdminPondScope>)
  expect(await screen.findByText('这个基地还没有塘口或地块')).toBeInTheDocument()
  expect(screen.getByRole('button',{name:'重新读取'})).toBeEnabled()
+})
+it('空基地给出“去建”；不在用的基地、看不了基地页的人不给',async()=>{
+ api.read.mockResolvedValue({...directory,items:[]})
+ const access=(codes:string[])=>({surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access','station:read'],route_permissions:[{path:'/api/iot/admin/v1/stations',method:'GET',permission_code:'station:read',surface:'BACKEND'}],organization_permissions:[{organization_id:ids.org,surface_mode:'BACKEND_AND_SCREEN' as const,effective_permissions:['surface.backend.access',...codes],version:1,is_company_permission_owner:false}]})
+ const show=(codes:string[],change:Partial<Station>={})=>render(<PermissionContext.Provider value={access(codes)}><AdminPondScope station={{...station,...change}} operation="gateway_create" account={owner}>{()=> <ScopeView/>}</AdminPondScope></PermissionContext.Provider>)
+ const allowed=show(['station:read'])
+ expect(await screen.findByRole('link',{name:'去建'})).toHaveAttribute('href','/?workspace=stations&company_id='+ids.org+'&base_id='+ids.base)
+ allowed.unmount()
+ for(const [codes,change] of [[[],{}],[['station:read'],{status:'INACTIVE'}],[['station:read'],{status:'MAINTENANCE'}]] as Array<[string[],Partial<Station>]>){
+  const view=show(codes,change)
+  await screen.findByText('这个基地还没有塘口或地块')
+  expect(screen.queryByRole('link',{name:'去建'})).toBeNull()
+  view.unmount()
+ }
 })
 it('一口塘加地块时仍自动选中这口塘；只有地块时不自动选，要手选',async()=>{
  const field={...units[0],unit_id:'30000000-0000-4000-8000-000000000003',unit_type:'FIELD',code:null,name:'荔枝一区'}

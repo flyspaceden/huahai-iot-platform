@@ -87,7 +87,7 @@ export default function GatewayStationCreate({ preferredOrganization, onCreated,
   }
   const input = (name: string, label: string, maxLength: number) => <TextField label={label} maxLength={maxLength} value={values[name] ?? ''} onChange={e => setValues(v => ({ ...v, [name]: e.target.value }))} />
   return <AssetDialog title="新建基地" onClose={close}>
-    <p>先创建基地档案，再将网关归到这个基地。基地编号由系统生成；创建和启用是两个步骤。</p>
+    <p>先创建基地档案，再将网关归到这个基地。基地编号由系统生成。</p>
     {loading && <p role="status">正在读取可选经营主体…</p>}
     {!loading && !organizations.length && !error && <p role="alert">没有可用的经营主体，请先核对主体状态和账号权限。</p>}
     {!loading && !organizations.length && error && <Button onClick={() => { setLoading(true); setError(''); setLoadAttempt(n => n + 1) }}>重新读取经营主体</Button>}

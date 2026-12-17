@@ -5,6 +5,7 @@ import AiMembershipPage from './AiMembershipPage'
 import { aiDenialText } from '../aiDenial'
 import { endDateText, type MembershipOrder, type MembershipOverview } from './aiMembership.api'
 import { AI_QUOTA_CHANGED_EVENT } from './aiQuota'
+import { openCompany } from '../test/farmCompany'
 
 type Handler = (path: string, method: string, body: Record<string, unknown> | undefined) => unknown
 const overview = (patch: Partial<MembershipOverview> = {}): MembershipOverview => ({
@@ -40,7 +41,8 @@ function mount(handler: Handler) {
   render(<AiMembershipPage />)
   return calls
 }
-afterEach(() => { vi.restoreAllMocks() })
+beforeEach(() => openCompany('o'))
+afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
 
 it('普通成员：只看总览和一句说明，没有任何办理按钮', async () => {
   mount(path => path.endsWith('/ai-membership') ? overview({ can_manage: false }) : undefined)

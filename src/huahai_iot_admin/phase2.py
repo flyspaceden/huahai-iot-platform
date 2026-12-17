@@ -41,6 +41,8 @@ from .sensor_documents import DocumentUploadRequest, validate_upload
 
 API_PREFIX = "/api/iot/admin/v1"
 _IF_MATCH = re.compile(r'^(?:W/)?"?([1-9][0-9]*)"?$')
+# 仓库层把并发冲突也包成 409；它们不是业务拒绝，要让客户端用同一个键重试。
+RETRYABLE_WRITE_REASONS = frozenset({"SERIALIZATION_CONFLICT", "IDEMPOTENCY_REQUEST_IN_PROGRESS"})
 
 
 class StrictRequest(BaseModel):
@@ -711,6 +713,38 @@ def install_phase2_routes(
         item = result.value
         return resource_response(request, _organization_json(item), status_code=200, version=item.version)
 
+    def activate_created_station(request: Request, principal: Any, item: StationRecord) -> StationRecord:
+        """接着启用刚建的基地；业务规则不让启用或数据库拒绝时，基地已经建好，原样返回。"""
+        try:
+            return run_write(
+                request,
+                principal,
+                "station.transition",
+                lambda: repo.transition_station(
+                    item.station_id,
+                    expected_version=item.version,
+                    target_status=StationStatus.ACTIVE,
+                    command=command(
+                        request,
+                        principal,
+                        route_key="station.transition",
+                        body={"version": item.version, "target_status": StationStatus.ACTIVE.value},
+                        success_reason="STATION_TRANSITIONED",
+                        organization_id=item.organization_id,
+                        station_id=item.station_id,
+                        target_hint=item.station_code,
+                        idempotent=True,
+                    ),
+                ),
+                organization_id=item.organization_id,
+                station_id=item.station_id,
+                target_hint=item.station_code,
+            ).value
+        except api_error as error:
+            if error.status_code >= 500 or error.reason_code in RETRYABLE_WRITE_REASONS:
+                raise
+            return item
+
     @app.post(f"{API_PREFIX}/stations")
     async def create_station(request: Request, payload: StationCreate, principal=write_dependency):
         require_roles(
@@ -770,6 +804,8 @@ def install_phase2_routes(
             target_hint=code,
         )
         item = result.value
+        if item.status == StationStatus.INACTIVE:
+            item = activate_created_station(request, principal, item)
         return resource_response(request, _station_json(item), status_code=201, version=item.version)
 
     @app.patch(f"{API_PREFIX}/stations/{{station_code}}")

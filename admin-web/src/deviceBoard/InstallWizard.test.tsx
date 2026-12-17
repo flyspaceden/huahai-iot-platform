@@ -5,7 +5,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { ReactNode } from 'react'
 import InstallWizard, { classicOnboardingHref } from './InstallWizard'
 import { adminApi } from '../api'
-import { resetCompanyNames, topbarContextName, useCompanyNames, useCurrentCompanyId } from '../companyContext'
+import { resetCompanyNames, topbarContextName, useCompanyNames } from '../companyContext'
+import { useSelectedCompanyId } from '../companySelection'
 import type { AuthenticatedUser } from '../types'
 import { ED1, ED2 } from '../test/boxModelFixtures'
 
@@ -254,7 +255,7 @@ it('公司按当前上下文预填（地址栏 company_id / 设备中心的公�
 
 function DirectTopbar({ page }: { page: 'add-box' | 'add-probe' }) {
   const names = useCompanyNames()
-  const company = useCurrentCompanyId(page)
+  const company = useSelectedCompanyId()
   return <output aria-label="顶栏公司">{topbarContextName({ page, platformAdmin: true, companyId: company, names })}</output>
 }
 

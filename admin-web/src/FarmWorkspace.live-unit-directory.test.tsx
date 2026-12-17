@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
+import { openCompany } from './test/farmCompany'
 
 const company = '10000000-0000-4000-8000-000000000093'
 const station = { station_id: 'base', name: '目录同步基地' }
@@ -48,11 +49,10 @@ function fixture() {
 }
 
 beforeEach(() => sessionStorage.clear())
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 async function openWorkspace() {
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '目录同步公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   await screen.findByRole('navigation', { name: '生产管理分区' })
 }
 function openProduction(transfer = false) {
@@ -136,7 +136,7 @@ it('目录撤销所选生产塘授权后不能提交旧选择，其余草稿保�
 
 it('管理组更名保存后直接新增塘，选项使用新名称且不需手动刷新', async () => {
   const f = fixture(); await openWorkspace()
-  fireEvent.click(screen.getByRole('button', { name: '基地与生产单元' }))
+  fireEvent.click(screen.getByRole('button', { name: '高级：分组与采样位置' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '新增塘' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: '编辑管理组' }))
   const dialog = within(screen.getByRole('dialog', { name: '编辑管理组' }))

@@ -3048,7 +3048,7 @@ psql -X -d huahai_iot -Atc "SELECT x.code, e->>'unit' AS catalog_unit, x.unit AS
 
 #### 16.11.3 上线后平台管理员要做的事
 
-1. **建地块、填作物**：后台“基地与生产单元” → 地块 → 新建地块，选作物；要判干旱的再填土壤质地和田间持水量（按体积含水率）。
+1. **建地块、填作物**：后台“基地” → 打开这个基地 → 新建地块（基地只有塘时在右上角“…”里），选作物；要判干旱的再填土壤质地和田间持水量（按体积含水率）。
    作物清单不够用时，先在“人员与公司 → 作物管理”里新增（新加的作物没有低温判断）。
 2. **装好设备后登记**：盒子和土壤探头照常走安装向导 / 设备登记，选这块地块（只有地块、没有塘的基地也能选）。
    只显示真实设备上报的合格读数。探头里的氮磷钾（41307–41309）是“暂存值”，不是实测：首页、保险侧、AI 分析报告和预警都不用；
@@ -3057,7 +3057,7 @@ psql -X -d huahai_iot -Atc "SELECT x.code, e->>'unit' AS catalog_unit, x.unit AS
    大屏设过指标或通道白名单的，要把这三项加进去才显示数值。
    “基地感知能力”十类全部按真实数据点亮：氨氮、亚硝酸盐没有数据时不亮；选中地块时用这块地的探头读数和基地气象站。
    五插针探头的寄存器：功能码 03，0004H–0006H 依次为氮、磷、钾，u16，倍率 1，mg/kg（厂家说明书第 13 页）。
-3. **到“基地气象站”里勾测点**：气象站的盒子登记到这个基地任意一个塘或地块后，在“基地与生产单元 → 基地气象站”选基地、勾它的测点、写原因保存。
+3. **到“基地气象站”里勾测点**：气象站的盒子登记到这个基地任意一个塘或地块后，在“基地” → 打开这个基地 → 右上角“…” → 气象站，勾上它，保存。
    不勾，页面写“这个基地还没有气象站”。
 4. **在保险授权里勾上地块和种类**：保险公司页 → 授权 → 指定单元里勾地块（或整个基地），数据种类按需开“读数和曲线”“设备”“天气”
    （“报告和检测资料”见 16.12）。地块还没有预警（第 4 期才有）：保险侧地块的“预警”这一类返回“不可用”，保险首页地块不会显示“预警中”。
@@ -4564,3 +4564,71 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 132 只加一个只读函数，并给它的属主 `huahai_farm_iot_read_owner` 授 `iot.gateway_onboardings`、`iot.sensor_control_state` 共 5 列的只读（列授权 + 只读策略），不改已有数据。建策略要短暂锁这两张表，5 秒拿不到锁就中止、什么都不改，重跑即可。
 
 回退：先把后端切回上一版，再执行 `sql/baseline/next/rollback/132_device_gateway_link_down.sql`；不丢数据，任何时候都能退。网页不用跟着退：旧后端不给新字段时按原来的样子显示。
+
+## 24. 基地与设备重做 第 1 步“打通地方”（迁移 133，2026-12-16，未上线）
+
+公司负责人能新建自己公司的基地；顶栏选公司；基地列表和基地页。属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
+计划见 `docs/plans/DEVICE_MANAGEMENT_STEP1_PLACES_PLAN_20261216.md`，验收记录见 `docs/plans/DEVICE_MANAGEMENT_STEP1_ACCEPTANCE_20261216.md`。
+
+**顺序：备份 → 迁移 133 → 后端 → nginx 两层各加 2 条路由 → 网页。** 先发网页会读不到基地。发布脚本要带 `--migrations-applied`。
+
+### 24.1 迁移 133
+
+`sql/baseline/next/133_company_owner_create_station.sql` 只换 `admin_rpc.create_station` 三个函数（11、12、13 个参数）开头的权限判断，不改表和数据，在单个事务里，可重复执行。
+
+它会整段覆盖函数，所以执行前先核对线上现在的函数就是写迁移时看到的那一版：
+
+```sql
+SELECT pronargs, md5(prosrc) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE nspname = 'admin_rpc' AND proname = 'create_station' ORDER BY 1;
+```
+
+| 参数 | 执行前 | 执行后 |
+|---|---|---|
+| 11 | `5200434abb56b00f2120b6eebe9e85d0` | `8f39ad8ac5b8af283eb07276972a2b6e` |
+| 12 | `a79c62214a4670c1e2d4d6750286d312` | `63639d179a63914182292cb5b8fdee3e` |
+| 13 | `ec71331ebd5150918b3e749af5e1200b` | `2fa743732f984e0db8c1645982a3cf16` |
+
+**执行前有任何一个对不上就停下**：说明线上改过这个函数，直接执行会把那次改动盖掉。先查清差别，再重写迁移。
+
+### 24.2 nginx 两层各加 2 条路由
+
+照 15.2 的做法：`deploy/farm/nginx-farm-route-map.conf.example` 里“基地列表、基地详情”下面两条 GET，照原样加进**边缘与 IoT 两台**的 `$huahai_farm_route_allowed`。两层各自 `nginx -t` 通过后再 reload。
+
+不登录直接访问，两条都应返回 401，**返回 404 说明漏了一层**：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/farm/v1/organizations/00000000-0000-4000-8000-000000000000/bases"
+curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/farm/v1/organizations/00000000-0000-4000-8000-000000000000/bases/00000000-0000-4000-8000-000000000000"
+```
+
+### 24.3 上线前要先查的（只读）
+
+数据库的报错要是英文：`SHOW lc_messages;` 应为 `en_US.utf8`、`C` 这类。不是英文时，只管部分基地的人新建基地只会看到笼统的报错，看不到“你只管部分基地，不能新建基地”。
+
+新的基地页按公司成员身份打开。只有后台授权、不是公司成员的账号进不去，要先列出有没有这样的在用账号，有就先把人加进公司，再发网页。平台超级管理员不受影响，大屏幕账号本来就不进后台，都不列。
+
+```sql
+SELECT a.user_id AS account_id, s.organization_id AS company_id, string_agg(DISTINCT s.kind, ',') AS scope_kind
+  FROM iam.admin_users a
+  JOIN (SELECT user_id, organization_id, 'COMPANY' AS kind FROM iam.user_organization_scopes
+         WHERE valid_from <= now() AND (valid_until IS NULL OR valid_until > now())
+        UNION ALL
+        SELECT x.user_id, t.organization_id, 'STATION' FROM iam.user_station_scopes x JOIN iot.stations t USING (station_id)
+         WHERE x.valid_from <= now() AND (x.valid_until IS NULL OR x.valid_until > now())) s USING (user_id)
+ WHERE a.status = 'ACTIVE'
+   AND NOT EXISTS (SELECT 1 FROM iam.user_roles ur JOIN iam.roles r USING (role_id)
+                    WHERE ur.user_id = a.user_id AND r.role_code = 'PLATFORM_SUPER_ADMIN' AND r.status = 'ACTIVE'
+                      AND ur.valid_from <= now() AND (ur.valid_until IS NULL OR ur.valid_until > now()))
+   AND NOT EXISTS (SELECT 1 FROM iam.screen_accounts d WHERE d.admin_user_id = a.user_id)
+   AND NOT EXISTS (SELECT 1 FROM farm.business_users b JOIN farm.company_memberships m ON m.user_id = b.user_id
+                    WHERE b.linked_admin_user_id = a.user_id AND b.status = 'ACTIVE'
+                      AND m.organization_id = s.organization_id AND m.status = 'ACTIVE')
+ GROUP BY 1, 2 ORDER BY 2, 1;
+```
+
+`scope_kind`：`COMPANY` 是授权到公司，`STATION` 是授权到基地。没有结果才能直接往下走。
+
+### 24.4 回退
+
+`scripts/release/deploy.py rollback` 退网页和后端；再执行 `sql/baseline/next/rollback/133_company_owner_create_station_down.sql`。只换回三个函数，不动数据：新建的基地、塘、地块和“默认分组”都照常能用。nginx 多出的两条 GET 可以留着。

@@ -127,6 +127,20 @@ def test_device_routes_are_in_the_farm_route_map_example():
         assert nginx_line(method, path) in first_map, (method, path)
 
 
+def test_base_routes_are_in_the_farm_route_map_example():
+    """基地列表、基地详情两条路由要在农事路由表示例的第一个 map 里。"""
+    example = Path(__file__).resolve().parents[2] / "deploy/farm/nginx-farm-route-map.conf.example"
+    first_map = example.read_text().split('map "$request_method:$uri" $huahai_farm_route_allowed {', 1)[1]
+    first_map = first_map.split("\n}", 1)[0]
+    routes = api_routes()
+    for method, path in (
+        ("GET", "/organizations/{organization_id}/bases"),
+        ("GET", "/organizations/{organization_id}/bases/{station_id}"),
+    ):
+        assert (method, path) in routes, (method, path)
+        assert nginx_line(method, path) in first_map, (method, path)
+
+
 def test_insurer_routes_are_in_the_farm_route_map_example():
     """保险查看的每一条 /insurer/ 路由都要在农事路由表示例的第一个 map 里；
     第 4 期本人的提醒通道 / 订阅 / 服务号绑定（含 alert 或 DELETE）写在两份预警增量文件里，在那里也算。

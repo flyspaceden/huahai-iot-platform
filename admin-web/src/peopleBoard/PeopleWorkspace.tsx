@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Button, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Table, Tabs, TextField, Toolbar, Truncate, type TableColumn } from '../design'
+import { Button, Dialog, ErrorState, Loading, PageHeader, Pill, Select, Table, Tabs, TextField, Toolbar, Truncate, type TableColumn } from '../design'
 import PermissionAdjustDrawer, { type AdjustTarget } from '../roles/PermissionAdjustDrawer'
 import { ROLE_LABELS, ROLE_ORDER, SELECTABLE_ROLES, useRoleCatalog, type RoleCode } from '../roles/roles.api'
 import '../roles/roles.css'
@@ -49,7 +49,7 @@ function stationsOf(m: MemberItem, units: ScopeUnit[]): Set<string> | 'ALL' {
 
 /** platformAdmin：平台超级管理员（进入公司后同公司超级管理员一样可做“个人调整”）。 */
 export default function PeopleWorkspace({ local = false, platformAdmin = false }: { local?: boolean; platformAdmin?: boolean }) {
-  const { client, companies, org, bootstrap, error, choose } = useFarmCompany(local)
+  const { client, org, bootstrap, error } = useFarmCompany(local)
   // 平台超管才读平台职责定义；公司超管 / 场长直接读农事侧（平台接口只会 403、拖慢名单）
   const roleCatalog = useRoleCatalog(client, { platform: platformAdmin })
   const [authority, setAuthority] = useState<MemberAuthority | null>(null)
@@ -165,13 +165,8 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
   return (
     <section className="board people-board">
       <PageHeader title="人员" actions={org && canManage && view === 'people' ? <Button variant="primary" onClick={() => setAdding({ kind: 'add' })}>添加人员</Button> : undefined} />
-      {companies && companies.length > 1 && (
-        <Toolbar label="公司">
-          <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)} options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
-        </Toolbar>
-      )}
       {error && <ErrorState title="没有读取成功" message={error} compact />}
-      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" compact />}
+      {!org && !error && <Loading label="正在读取公司…" />}
       {notice && <p className="board-notice" role="status">{notice}</p>}
       {org && canManage && <Tabs className="people-tabs" label="人员页分类" value={view} onChange={next => setTab(next as 'people' | 'screens')} items={[{ key: 'people', label: '人员' }, { key: 'screens', label: '大屏幕' }]} />}
       {org && canManage && view === 'screens' && <ScreenAccounts key={org} client={client} org={org} limited={auth.kind === 'STATION_MANAGER'} stations={stations} onNotice={showNotice} />}

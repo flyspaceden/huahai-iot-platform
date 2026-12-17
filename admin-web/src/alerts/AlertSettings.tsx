@@ -2,12 +2,13 @@
 // AlertPondSettings 也被塘详情抽屉的“提醒”页签单独使用（单塘模式）。
 import { useCallback, useEffect, useState } from 'react'
 import type { FarmClient } from '../api/farm'
-import { Button, Card, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Toolbar, cx } from '../design'
+import { Button, Card, Dialog, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, cx } from '../design'
 import type { Member } from '../peopleBoard/api'
 import { peopleApi } from '../peopleBoard/people.api'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
+import { useUnsavedGuard } from '../companySelection'
 import AlertDefaultsDialog from './AlertDefaultsDialog'
-import LevelEditor, { rowsFrom, rowsToSubmit, validateRows, type LevelRow } from './LevelEditor'
+import LevelEditor, { rowsChanged, rowsFrom, rowsToSubmit, validateRows, type LevelRow } from './LevelEditor'
 import {
   alertError, alertsApi, channelLabels, errorCode, myOaState, oaStateText, recipientOaState, type MyChannels, type Recipient, type SettingsUnit, type TestSendResult, type TestStatus, type UnitAlertSettings,
 } from './api'
@@ -247,6 +248,7 @@ export function AlertPondSettings({ client, org, unitId, canConfigure, onSaved }
   const [overwrite, setOverwrite] = useState(false)
   const [saving, setSaving] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  useUnsavedGuard(saving || Boolean(settings && rowsChanged(rows, settings.items)))
 
   const apply = useCallback((next: UnitAlertSettings) => {
     setSettings(next)
@@ -373,7 +375,7 @@ function PondList({ units, selected, onSelect }: { units: SettingsUnit[]; select
 }
 
 export default function AlertSettings({ local = false }: { local?: boolean }) {
-  const { client, companies, org, error, choose, permissions } = useFarmCompany(local)
+  const { client, org, error, permissions } = useFarmCompany(local)
   // 塘列表连同它所属的公司一起保存：切换公司的那一次渲染里不会用旧公司的塘去读新公司（M15）
   const [loaded, setLoaded] = useState<{ org: string; units: SettingsUnit[] } | null>(null)
   const [listError, setListError] = useState('')
@@ -402,16 +404,8 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
     <section className="board alerts-page">
       <PageHeader title="提醒设置" description="每口塘、每块地设置哪些指标要提醒、提醒线多少、提醒谁；新塘开启提醒时按公司默认值预填，地块没自设时按国家标准判断。"
         actions={org && canConfigure ? <Button onClick={() => setDefaultsOpen(true)}>公司默认值</Button> : undefined} />
-      {companies && companies.length > 1 && (
-        <Toolbar label="筛选">
-          <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)}
-            options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
-        </Toolbar>
-      )}
       {error && <ErrorState title="没有读取成功" message={error} compact />}
-      {!companies && !error && <Loading label="正在读取公司…" />}
-      {companies && !companies.length && <EmptyState title="还没有加入任何公司" description="请在小程序里申请加入，或请公司负责人把你加进来。" />}
-      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" description="在上方“公司”里选一家公司。" compact />}
+      {!org && !error && <Loading label="正在读取公司…" />}
       {org && !canRead && <EmptyState title="没有查看预警的权限" description="请联系公司负责人开通“预警”权限。" />}
       {org && canRead && (
         listError ? <ErrorState title="没有读取成功" message={listError} onRetry={() => setRefresh(n => n + 1)} />

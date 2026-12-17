@@ -591,6 +591,11 @@ AS is_reviewer
             for field in ("media_kind", "duration_s"):
                 if field not in payload.model_fields_set:
                     binding["payload"].pop(field, None)
+        if route == "create:units":
+            # 建塘、建地块加了基地和地块资料：没带时保持原hash，旧命令照常重放。
+            for field in ("station_id", "crop_code", "soil_texture", "field_capacity_pct"):
+                if field not in payload.model_fields_set:
+                    binding["payload"].pop(field, None)
         if route.startswith("member-configuration:"):
             # 本轮早期候选将未提交的分工参数null计入hash；退役API字段后仍保留原命令回放。
             binding["payload"]["responsibility_unit_ids"] = None

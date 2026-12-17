@@ -1,17 +1,18 @@
-// 后台顶栏（完整外壳、精简外壳、独立接入页共用）：左侧当前上下文（公司名；只有平台管理员会看到“平台管理”），
+// 后台顶栏（完整外壳、精简外壳、独立接入页共用）：左侧选公司（只有一家公司时只显示公司名；平台管理员在平台页面固定“全部公司”），
 // 右侧在所有页面一致：用户名、更换手机号、修改密码（短信开通的账号为“设置登录密码”）、退出（手机号与密码只在在线管理模式）。
 // 顶栏下边缘挂“AI 额度细线”（只在线管理模式、公司身份；与“AI 会员”页同一判断：平台管理员、保险查看账号不显示）。
 import { useContext, useEffect, useId, useState } from 'react'
 import type React from 'react'
 import { adminApi } from './api'
 import PasswordInput from './PasswordInput'
-import { Button, Dialog, FormRow, ToastProvider } from './design'
+import { Button, Dialog, FormRow, Select, ToastProvider } from './design'
 import MyAccount from './account/MyAccount'
 import SetPasswordDialog from './account/SetPasswordDialog'
 import { readPasswordSettable } from './organizations/companyOpening.api'
 import { uiError } from './uiError'
 import type { AuthenticatedUser } from './types'
-import { PLATFORM_CONTEXT, ensureMyCompanyNames, myCompanyNamesLoading, useCompanyNames } from './companyContext'
+import { PLATFORM_CONTEXT, useCompanyNames } from './companyContext'
+import { useMyCompanies, type MyCompany } from './companySelection'
 import { PermissionContext } from './PermissionContext'
 import { adminPageAllowed } from './AdminSidebar'
 import { resetAiQuota } from './aiMembership/aiQuota'
@@ -56,7 +57,7 @@ export function PasswordChangeDialog({ open, onClose, onChanged }: { open: boole
   </Dialog>
 }
 
-/** 本会话最近一次显示的上下文：切页时管理数据还在读，先沿用它，不闪出“平台管理”或占位。 */
+/** 本会话最近一次显示的上下文：切页时管理数据还在读，先沿用它，不闪出占位。 */
 let lastContext = ''
 /** 与 lastContext 对应的公司编号（AI 额度细线跟着顶栏显示的公司走）。 */
 let lastCompanyId = ''
@@ -65,32 +66,20 @@ let passwordSettable: boolean | undefined
 /** 登出 / 换账号时清掉（App 在清理会话时调用）。 */
 export function resetTopbarContext() { lastContext = ''; lastCompanyId = ''; passwordSettable = undefined; resetAiQuota() }
 
-/** 分页读全“我的公司”（只给顶栏用公司名；农事接口按需动态加载，不进外壳首屏）。 */
-async function loadMyCompanies() {
-  const { FarmClient } = await import('./api/farm')
-  const client = new FarmClient()
-  const items: Array<{ organization_id: string; name: string }> = []
-  let cursor = ''
-  for (let page = 0; page < 20; page += 1) {
-    const query = new URLSearchParams({ limit: '200' })
-    if (cursor) query.set('cursor', cursor)
-    const result = await client.request<{ items: Array<{ organization_id: string; name: string }>; has_more: boolean; next_cursor: string | null }>('/me/companies?' + query)
-    items.push(...(Array.isArray(result?.items) ? result.items : []))
-    if (!result?.has_more || !result.next_cursor) break
-    cursor = result.next_cursor
-  }
-  return items
-}
+/** 只有一家公司时顶栏左侧的文字：“公司：名称”。 */
+export const contextLabel = (context: string) => (context ? `公司：${context}` : '')
 
-/** 顶栏左侧显示文字：公司名显示为“公司：名称”，“平台管理”原样。 */
-export const contextLabel = (context: string) => (context && context !== PLATFORM_CONTEXT ? `公司：${context}` : context)
-
-export default function AdminTopbar({ user, context, companyId = '', platformAdmin, holdPrevious = false, onLogout, onPasswordChanged, onNotice, onOpenAiMembership }: {
+export default function AdminTopbar({ user, context, companyId = '', platformAdmin, selectedCompanyId = '', companies = [], onSelectCompany, holdPrevious = false, onLogout, onPasswordChanged, onNotice, onOpenAiMembership }: {
   user: Pick<AuthenticatedUser, 'displayName'>
-  /** 左侧上下文：公司名；平台管理员在平台页面为“平台管理”；取不到公司名时为空字符串（显示中性占位）。 */
+  /** 左侧上下文：公司名；平台管理员在平台页面为“全部公司”；取不到公司名时为空字符串（显示中性占位）。 */
   context: string
-  /** 平台管理员不读“我的公司”；其他账号取不到公司名时本会话读一次。 */
   platformAdmin: boolean
+  /** 当前公司；还没定下来时为空字符串。 */
+  selectedCompanyId?: string
+  /** 可选的公司（useCompanyChoice 的 options）。 */
+  companies?: readonly MyCompany[]
+  /** 选了另一家公司。不传时（独立接入页）只显示公司名。 */
+  onSelectCompany?: (companyId: string) => void
   /** 管理数据还在读（切页中）：先沿用上一次显示的上下文。 */
   holdPrevious?: boolean
   onLogout: () => Promise<void>
@@ -122,20 +111,27 @@ export default function AdminTopbar({ user, context, companyId = '', platformAdm
     })()
     return () => { active = false }
   }, [online])
-  useCompanyNames() // 公司名读到或读取状态变化时重新渲染
-  const held = holdPrevious && Boolean(lastContext)
+  useCompanyNames() // 公司名读到时重新渲染
+  const { state } = useMyCompanies()
+  const platformPage = context === PLATFORM_CONTEXT
+  const held = holdPrevious && !context && Boolean(lastContext)
   const shown = held ? lastContext : context
   const shownCompany = held ? lastCompanyId : companyId
-  if (context && !holdPrevious) { lastContext = context; lastCompanyId = companyId }
-  // 公司用户取不到公司名：本会话读一次“我的公司”，读到后自动显示；平台管理员不读
-  useEffect(() => { if (online && !platformAdmin && !context) void ensureMyCompanyNames(loadMyCompanies) }, [online, platformAdmin, context])
-  const loading = !shown && myCompanyNamesLoading()
+  if (context && !platformPage && !holdPrevious) { lastContext = context; lastCompanyId = companyId }
+  const selected = companies.some(company => company.organization_id === selectedCompanyId) ? selectedCompanyId : ''
+  const choosing = Boolean(onSelectCompany) && companies.length > 1 && (Boolean(selected) || !holdPrevious)
+  const loading = !shown && online && state === 'loading'
   return <>
     <header className="topbar">
-      <div className="context">{shown
-        // 公司名前加“公司：”，一眼看出这是当前所在公司；“平台管理”与中性占位不加前缀
-        ? <strong className="context-name" title={contextLabel(shown)}>{contextLabel(shown)}</strong>
-        : <span className="context-name context-name--pending" aria-busy={loading || undefined}>{loading ? '正在读取公司…' : ''}</span>}</div>
+      <div className="context">{platformPage
+        ? <Select label="公司" fieldClassName="topbar-company" value={PLATFORM_CONTEXT} options={[{ value: PLATFORM_CONTEXT, label: PLATFORM_CONTEXT }]} disabled />
+        : choosing
+          ? <Select label="公司" fieldClassName="topbar-company" value={selected} placeholder={selected ? undefined : '请选择公司'}
+              options={companies.map(company => ({ value: company.organization_id, label: company.name }))} onChange={event => onSelectCompany!(event.target.value)} />
+          : shown
+            // 公司名前加“公司：”，一眼看出这是当前所在公司；中性占位不加前缀
+            ? <strong className="context-name" title={contextLabel(shown)}>{contextLabel(shown)}</strong>
+            : <span className="context-name context-name--pending" aria-busy={loading || undefined}>{loading ? '正在读取公司…' : ''}</span>}</div>
       <div className="user-menu">
         <span className="user-name" title={user.displayName}>{user.displayName}</span>
         {online && <Button variant="text" type="button" onClick={() => setAccountOpen(true)}>我的账号</Button>}

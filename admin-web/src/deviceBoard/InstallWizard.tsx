@@ -7,6 +7,7 @@ import { useGatewayOnboarding, onboardingFinal, onboardingLabels, type Onboardin
 import { readOnboardingStations } from '../api/http'
 import { adminApi } from '../api'
 import { isPlatformAdmin } from '../companyContext'
+import { CompanyIdContext, useUnsavedGuard } from '../companySelection'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
 import { PermissionContext } from '../PermissionContext'
 import type { AuthenticatedUser } from '../types'
@@ -259,12 +260,14 @@ function InstallFlow({ user, base, companyName, pond, onStep, onBack, onDone, on
 }
 
 export default function InstallWizard({ user, onExit, exitLabel = '返回设备中心', embedded = false, onBoxReady, companyId }: { user: AuthenticatedUser; onExit?: () => void; exitLabel?: string
-  /** 当前公司（设备中心选的公司）；不传时读地址栏 company_id。平台管理员仍可改。 */
+  /** 没有顶栏可选公司的地方（本地样张）预填的公司；不传时读地址栏 company_id。平台管理员仍可改。 */
   companyId?: string
   /** 嵌在设备中心里：不显示自己的页头。 */
   embedded?: boolean
   onBoxReady?: (ready: BoxReady) => void }) {
   const access = useContext(PermissionContext)
+  // 后台里公司由顶栏定，只列这家公司的基地
+  const fixed = useContext(CompanyIdContext)
   const [bases, setBases] = useState<Base[] | null>(null)
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -272,6 +275,7 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
   const [baseId, setBaseId] = useState(() => new URLSearchParams(window.location.search).get('station_id') ?? '')
   const [picked, setPicked] = useState(false)
   const [step, setStep] = useState<InstallStep>(1)
+  useUnsavedGuard(picked && step < 5)
 
   useEffect(() => {
     let live = true
@@ -283,27 +287,29 @@ export default function InstallWizard({ user, onExit, exitLabel = '返回设备�
         const list = (rows as Row[]).filter(r => text(r.station_id) && text(r.organization_id)).map(r => ({
           id: text(r.station_id), code: text(r.station_code), name: text(r.name) || text(r.station_code), organizationId: text(r.organization_id),
           status: (r.status === 'ACTIVE' ? 'ACTIVE' : r.status === 'MAINTENANCE' ? 'MAINTENANCE' : 'INACTIVE') as Base['status'],
-        }))
+        })).filter(b => !fixed || b.organizationId === fixed)
         setBases(list)
         const requested = list.find(b => b.id === new URLSearchParams(window.location.search).get('station_id'))
         const companies = [...new Set(list.map(b => b.organizationId))]
         // 公司按当前上下文预填：所选基地的公司 → 设备中心 / 地址栏的公司 → 只有一家时就是它
-        const wanted = companyId || new URLSearchParams(window.location.search).get('company_id') || ''
+        const wanted = fixed || companyId || new URLSearchParams(window.location.search).get('company_id') || ''
         setCompany(requested?.organizationId ?? (companies.includes(wanted) ? wanted : companies.length === 1 ? companies[0] : ''))
         setBaseId(requested?.id ?? (list.length === 1 ? list[0].id : ''))
         // 地址栏没有基地、只残留塘口参数时，对不上，去掉（带基地的由塘口范围自己核对）
         if (!new URLSearchParams(window.location.search).get('station_id')) dropParams(['unit_id'])
+        // 地址栏的基地不是顶栏这家公司的：去掉
+        else if (fixed && !requested) dropParams(['station_id', 'unit_id'])
       })
       .catch(() => { if (live) setLoadError('授权基地暂时没有读取成功，请稍后重试。') })
     return () => { live = false }
-  }, [access, attempt, companyId])
+  }, [access, attempt, companyId, fixed])
 
   const companies = useMemo(() => [...new Set((bases ?? []).map(b => b.organizationId))], [bases])
   // 公司定下来（预填或改选）时同步到地址栏并通知顶栏
   useEffect(() => { if (company) announceCompany(company) }, [company])
   const companyLabel = useCompanyLabels(companies)
   // 先按权限定范围：平台管理员先选公司 → 基地 → 塘；公司账号（只有自己公司）直接选基地 → 塘
-  const chooseCompany = isPlatformAdmin(user.roles) || companies.length > 1
+  const chooseCompany = !fixed && (isPlatformAdmin(user.roles) || companies.length > 1)
   const inCompany = (bases ?? []).filter(b => (company ? b.organizationId === company : !chooseCompany))
   const base = inCompany.find(b => b.id === baseId)
   // 按所选基地所属公司收窄权限（与旧技术页面一致）
