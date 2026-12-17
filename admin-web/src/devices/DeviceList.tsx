@@ -4,6 +4,7 @@ import type { FarmClient } from '../api/farm'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented } from '../design'
 import { plainError } from '../pondBoard/api'
 import type { useFarmCompany } from '../pondBoard/useFarmCompany'
+import { unitText } from '../insurerScreen/model'
 import { actionLabel, canDo, openAccessCheck, devicesApi, isBox, openDevice, openInstall, useDeviceAccess, type BoxRow, type DeviceAccess, type DeviceBoard, type DeviceRow, type Reading } from './devices.api'
 import { MoveBoxDialog } from './dialogs/MoveBox'
 import { stateTone } from './stateTone'
@@ -126,7 +127,7 @@ function Row({ box, access, org, onInstall }: { box: BoxRow; access: DeviceAcces
   </li>
 }
 const readingText = ({ label, reference, value, unit }: Reading) =>
-  `${label}${reference && !label.includes('参考值') ? '（参考值）' : ''} ${value === null ? '—' : [Number(value.toFixed(2)), unit].filter(part => part !== null).join(' ')}`
+  `${label}${reference && !label.includes('参考值') ? '（参考值）' : ''} ${value === null ? '—' : [Number(value.toFixed(2)), unitText(unit)].filter(part => part !== '').join(' ')}`
 
 function Action({ box, access, org, onInstall }: { box: BoxRow; access: DeviceAccess; org: string; onInstall: () => void }) {
   const action = box.next_action

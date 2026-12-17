@@ -128,3 +128,4 @@
 - [基地与设备重做 第 1 步开发计划](plans/DEVICE_MANAGEMENT_STEP1_PLACES_PLAN_20261216.md)：顶栏选公司、基地列表、基地页、建塘自动归组、公司负责人能建基地（迁移 133）；2026-12-16 已上线
 - [基地与设备重做 第 2–4 步合并开发计划](plans/DEVICE_MANAGEMENT_STEPS234_PLAN_20261216.md)：设备页、盒子页、统一状态、新的加盒子和加探头、平台运维三页、取下、换盒、换新盒子、基地级气象盒子、盒子凭据自动续（迁移 134–146）；用户 2026-12-16 定一次上线，本机开发中。上线和回退见 `DEPLOYMENT.md` 第 26 章，上线前后的只读检查是 `scripts/release/checks/device_redesign_preflight.sql`
 - [基地与设备重做 第 1 步验收记录](plans/DEVICE_MANAGEMENT_STEP1_ACCEPTANCE_20261216.md)：2026-12-16 本机验收做了什么、结果和没做的项
+- [基地与设备重做 第 2–4 步验收记录](plans/DEVICE_MANAGEMENT_STEPS234_ACCEPTANCE_20261216.md)：2026-12-17 本机用真后台、真数据库、真网页和假盒子逐条走第 16 节，写明过没过、要定的问题和真盒子没验的清单

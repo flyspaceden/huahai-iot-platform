@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { FarmClient } from '../api/farm'
 import { PermissionContext } from '../PermissionContext'
 import type { useFarmCompany } from '../pondBoard/useFarmCompany'
-import { allBoxes, boxRow, deviceBoard, equipmentAccess, ids, probeRow, viewerAccess } from '../test/devicesMock'
+import { allBoxes, boxRow, deviceBoard, equipmentAccess, ids, probeRow, reading, viewerAccess } from '../test/devicesMock'
 import { DeviceList } from './DeviceList'
 import type { DeviceAccess, DeviceBoard } from './devices.api'
 
@@ -36,6 +36,12 @@ it('分三段：要处理、正常、没装；点一行进盒子页', async () =
   expect(names('没装')).toEqual(['没装的盒子'])
   fireEvent.click(screen.getByRole('button', { name: '正常的盒子' }))
   expect([param('workspace'), param('device_id')]).toEqual(['device', ids.box])
+})
+
+it('没有单位的指标不显示占位的“—”', async () => {
+  board = deviceBoard([boxRow('NORMAL', { readings: [reading({ label: 'pH', value: 7.82, unit: '—' })] })])
+  open()
+  expect(await screen.findByText(/^pH/)).toHaveTextContent(/^pH 7\.82$/)
 })
 
 it('能搜盒子名、机身编号、探头名、塘名；已报废的只在搜索时出现', async () => {

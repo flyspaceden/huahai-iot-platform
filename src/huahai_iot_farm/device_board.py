@@ -64,7 +64,8 @@ def _link_state(phase, contact, now):
     return "ONLINE" if age <= DELAYED_AFTER else "CONTACT_LOST" if age <= OFFLINE_AFTER else "OFFLINE"
 
 
-_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+# 登记时自动起的技术编号：UUID，或首次配置任务的 probe-加 32 位（没有横线）
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|^probe-[0-9a-f]{32}$", re.I)
 
 
 def sensor_display_name(name, *, technical_id=None, model=None, address=None, physical_id=None):

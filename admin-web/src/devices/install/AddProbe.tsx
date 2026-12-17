@@ -12,6 +12,7 @@ import { useCommand } from '../../useCommand'
 import BoxPondProvider, { useBoxPondStopped } from '../BoxPondProvider'
 import { canDo, devicesApi, isPlatformStaff, openDevice, useDeviceAccess, useOpenDeviceId, type BoxDetail, type DeviceAccess, type ModelRequest, type UseKind } from '../devices.api'
 import { DialogForm, freeAddress, portName, validAddress } from '../dialogs/shared'
+import { unitText } from '../../insurerScreen/model'
 import { WEATHER } from './AddWeather'
 import { InstallShell, Ticks } from './InstallShell'
 import { currentModels, modelKey, probeInstaller, type ProbeDraft, type ProbeInstaller, type ProbeModel, type ProbeOptions, type ProbeProgress } from './probeInstall'
@@ -242,7 +243,7 @@ function SeeData({ installer, draft, detail, onAgain, onLeave }: { installer: Pr
   return <InstallShell title="加探头" steps={STEPS} current={got ? 3 : 2} place={`${detail.box.name} / ${draft.model.display_name}`} onBack={onLeave}>
     <Ticks steps={['设置已存好', '盒子收到设置', '读到数值']} done={got ? 3 : applied ? 2 : 1} idle={silent || stuck} />
     {got && <dl className="add-probe-readings">{seen!.readings.map(item => <div key={item.channel_id}><dt>{item.label}{item.reference && !item.label.includes('参考值') && '（参考值）'}</dt>
-      <dd className="ds-num">{item.value === null ? '—' : Number(item.value.toFixed(2))}{item.value !== null && item.unit && <small>{item.unit}</small>}</dd></div>)}</dl>}
+      <dd className="ds-num">{item.value === null ? '—' : Number(item.value.toFixed(2))}{item.value !== null && unitText(item.unit) && <small>{unitText(item.unit)}</small>}</dd></div>)}</dl>}
     {silent && <div className="add-probe-silent" role="status"><strong>探头没有回应，按顺序看</strong><ol>
       <li>探头单独接了 10–30V 电源</li><li>A 接 A、B 接 B，读不到就对调再试</li><li>探头电源的负极和盒子的地接在一起</li><li>探头标签上的地址是 {draft.address}。地址填错了，<Button variant="text" size="sm" onClick={onLeave}>到盒子页</Button>取下，再加一次</li>
     </ol></div>}

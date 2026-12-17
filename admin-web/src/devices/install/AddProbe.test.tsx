@@ -113,6 +113,14 @@ it('一直没读到，可以先这样离开', async () => {
   expect([param('workspace'), param('device_id')]).toEqual(['device', ids.box])
 })
 
+it('没有单位的指标只写数值', async () => {
+  open(); await pick(/水质四合一/)
+  vi.useFakeTimers(); press('接好了'); await act(() => vi.advanceTimersByTimeAsync(0))
+  server.apply(); server.state.values = true; server.state.unit = '—'
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  expect(screen.getByText('25.1')).toHaveTextContent(/^25\.1$/)
+})
+
 it('读到了但数值不合格：算读到，数值写“—”', async () => {
   open(); await pick(/水质四合一/)
   vi.useFakeTimers(); press('接好了'); await act(() => vi.advanceTimersByTimeAsync(0))

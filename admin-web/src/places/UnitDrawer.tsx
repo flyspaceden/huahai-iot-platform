@@ -12,7 +12,10 @@ type Facts = { version: number; profileVersion: number; values: Values }
 /** 服务端的数值带补零（"5.000"），显示和比较时去掉。 */
 const plain = (value: string | null) => !value ? '' : value.includes('.') ? value.replace(/\.?0+$/, '') : value
 export const areaText = (unit: Pick<Unit, 'area_value' | 'area_unit'>) => unit.area_value ? `${plain(unit.area_value)} ${unit.area_unit ?? ''}`.trim() : ''
-const pondName = (code: string) => `${code.trim().replace(/[#＃]$/, '').trim()}号塘`
+const pondName = (code: string) => {
+  const text = code.trim().replace(/[#＃]$/, '').trim()
+  return text.endsWith('塘') ? text : `${text}号塘`
+}
 const factsOf = (unit: Unit): Facts => ({
   version: unit.version, profileVersion: unit.profile_version,
   values: { name: unit.name, code: unit.code ?? '', area: plain(unit.area_value), areaUnit: unit.area_unit ?? '亩', group: unit.group_id, crop: unit.crop_code ?? '', soil: unit.soil_texture ?? '', capacity: plain(unit.field_capacity_pct) },
