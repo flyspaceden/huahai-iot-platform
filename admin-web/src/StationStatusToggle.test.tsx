@@ -44,11 +44,14 @@ it('刷新已经确认启用后，迟到网络失败不再提示旧请求重试'
   expect(screen.getByText(/状态已有更新/)).toBeInTheDocument()
   expect(mutate).toHaveBeenCalledTimes(1)
 })
-it('有启用网关的基地保留启用状态，明确说明不能停用', async () => {
-  mutate.mockRejectedValue({ reasonCode: 'STATION_ACTIVE_GATEWAYS_PRESENT' })
+it.each([
+  ['STATION_ACTIVE_GATEWAYS_PRESENT', /名下还有盒子/],
+  ['STATION_GATEWAYS_INSTALLED_ELSEWHERE', /现在装在别的基地/],
+])('还有盒子的基地保留启用状态，明确说明不能停用：%s', async (reasonCode, sentence) => {
+  mutate.mockRejectedValue({ reasonCode })
   render(<StationStatusToggle code="BASE" name="基地" status="ACTIVE" version={2} allowed onRefresh={vi.fn()} />)
   fireEvent.click(screen.getByRole('switch'))
-  await screen.findByText(/仍有已启用网关/)
+  await screen.findByText(sentence)
   expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
   expect(screen.queryByText(/原请求重试/)).not.toBeInTheDocument()
 })

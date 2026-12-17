@@ -33,7 +33,10 @@ def parse_pond_request(request, user_id):
     gateway = params.get('gateway_id') or params.get('gateway_code')
     kind = identifier = created = operation_id = result_kind = None
     related = ()
-    if head == 'gateways' and gateway:
+    if head == 'gateways' and len(path) == 3 and path[2] == 'name':
+        # 没装的盒子没有塘，可以不带；装着却没带的由改名函数拒绝。
+        kind = 'UNIT' if 'unit_id' in query else None
+    elif head == 'gateways' and gateway:
         # 这些RPC独立核验盒子的当前归属，无需先查原技术基地目录。
         if ('channel-calibrations' in path or len(path) == 2 and request.method == 'PATCH'
             or len(path) == 3 and path[2] in {'configuration', 'channel-telemetry', 'runtime-status'}

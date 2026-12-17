@@ -107,6 +107,7 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/gateways$" 1;
     "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^PATCH:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^PATCH:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/name$" 1;
     "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/activate$" 1;
     "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/credential-versions$" 1;
     "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/credential-versions$" 1;

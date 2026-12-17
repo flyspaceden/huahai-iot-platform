@@ -127,6 +127,10 @@ class GatewayPatch(VersionedRequest):
     firmware_version: str | None = Field(default=None, max_length=64)
 
 
+class GatewayRename(VersionedRequest):
+    display_name: str = Field(min_length=1, max_length=120)
+
+
 class GatewayQuarantine(VersionedRequest):
     reason: str = Field(min_length=1, max_length=1024)
 
@@ -1099,6 +1103,57 @@ def install_phase2_routes(
             organization_id=station.organization_id,
             station_id=station.station_id,
             target_hint=gateway.gateway_code,
+        )
+        item = result.value
+        return resource_response(request, _gateway_json(item), status_code=200, version=item.version)
+
+    @app.patch(f"{API_PREFIX}/gateways/{{gateway_id}}/name")
+    async def rename_gateway(
+        gateway_id: str,
+        request: Request,
+        payload: GatewayRename,
+        principal=write_dependency,
+    ):
+        pond = getattr(request.state, "pond_request_context", None)
+        organization_id = station_id = None
+        if not require_pond_context:
+            _, station = gateway_and_station(gateway_id)
+            organization_id, station_id = station.organization_id, station.station_id
+            require_roles(
+                request,
+                principal,
+                {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN, SystemRole.STATION_OPERATOR},
+                action="gateway.update",
+                organization_id=organization_id,
+                station_id=station_id,
+            )
+            require_station_scope(request, principal, station)
+        version = expected_version(request, payload.version)
+        # 按塘时公司、基地由数据库函数查出来核对并写进审计：没装的盒子在后台目录里查不到
+        result = run_write(
+            request,
+            principal,
+            "gateway.update",
+            lambda: repo.rename_gateway(
+                gateway_id,
+                expected_version=version,
+                display_name=payload.display_name,
+                unit_id=pond.unit_id if pond else None,
+                command=command(
+                    request,
+                    principal,
+                    route_key="gateway.rename",
+                    body={"version": version, "display_name": payload.display_name},
+                    success_reason="GATEWAY_RENAMED",
+                    organization_id=organization_id,
+                    station_id=station_id,
+                    target_hint=gateway_id,
+                    idempotent=False,
+                ),
+            ),
+            organization_id=organization_id,
+            station_id=station_id,
+            target_hint=gateway_id,
         )
         item = result.value
         return resource_response(request, _gateway_json(item), status_code=200, version=item.version)
