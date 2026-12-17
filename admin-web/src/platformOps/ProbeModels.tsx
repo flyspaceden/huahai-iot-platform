@@ -1,6 +1,6 @@
 // 探头型号：公司提的在最上面，中间是平台名单，下面是各公司自己加的和没核对完的草稿。
 import { useEffect, useRef, useState } from 'react'
-import { pickCompany, rememberedCompany, switchCompany, useMyCompanies, useSelectedCompanyId } from '../companySelection'
+import { pickCompany, rememberedCompany, switchCompany, useMyCompanies, useSelectedCompanyId, useUnsavedGuard } from '../companySelection'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Table } from '../design'
 import { day } from '../devices/box/Line'
 import { DialogForm } from '../devices/dialogs/shared'
@@ -34,6 +34,8 @@ export function ProbeModels({ userId }: { userId?: string }) {
   }, [revision])
   const reload = () => setRevision(value => value + 1)
   const done = (message = '') => { setOpened(null); setStarting(null); setNotice(message); reload() }
+  // 被拒绝过的多半是名单已经变了
+  const close = (failed?: boolean) => { setOpened(null); if (failed) reload() }
   const begin = (start: NewModelStart) => { setOpened(null); setNotice(''); setStarting(start) }
   const open = (value: Opened) => { setNotice(''); setOpened(value) }
 
@@ -59,11 +61,11 @@ export function ProbeModels({ userId }: { userId?: string }) {
       ]} />
       <CompanyModels org={org} userId={userId} mine={mine} revision={revision} data={data} onAdd={model => open({ kind: 'ADD', model })} onDraft={draftId => begin({ org, draftId })} />
     </>}
-    {opened?.kind === 'REQUEST' && data && <HandleRequest request={opened.request} models={data.models} onNew={() => begin({ org: opened.request.organization.id, request: opened.request })} onClose={() => setOpened(null)} onDone={done} />}
-    {opened?.kind === 'EDIT' && <EditModel key={modelKey(opened.model)} model={opened.model} onClose={() => setOpened(null)} onDone={done}
-      actions={<Button variant="text" onClick={() => begin({ org: opened.model.source_organization.id, previous: opened.model })}>建新版本</Button>} />}
-    {opened?.kind === 'ADD' && <AddToList source={{ organization_id: org, template_id: opened.model.template.template_id, version: opened.model.template.version }} name={[opened.model.manufacturer, opened.model.model_name].filter(Boolean).join(' ')}
-      onClose={() => setOpened(null)} onDone={() => done('已加到平台名单，公司加探头时能选到')} />}
+    {opened?.kind === 'REQUEST' && data && <HandleRequest request={opened.request} models={data.models} onNew={() => begin({ org: opened.request.organization.id, request: opened.request })} onClose={close} onDone={done} />}
+    {opened?.kind === 'EDIT' && <EditModel key={modelKey(opened.model)} model={opened.model} onClose={close} onDone={done}
+      actions={<Button variant="text" onClick={() => begin({ org: opened.model.source_organization.id, previous: { organization_id: opened.model.source_organization.id, manufacturer: opened.model.manufacturer, model_name: opened.model.model_name, template: opened.model.template as unknown as CompanyModel['template'] } })}>建新版本</Button>} />}
+    {opened?.kind === 'ADD' && data && <AddToList models={data.models} onEditSource={() => begin({ org, previous: opened.model })} source={{ organization_id: org, template_id: opened.model.template.template_id, version: opened.model.template.version, source_ref: opened.model.template.source_ref }} name={[opened.model.manufacturer, opened.model.model_name].filter(Boolean).join(' ')}
+      onClose={(added, failed) => close(added || failed)} onDone={() => done('已加到平台名单，公司加探头时能选到')} />}
   </section>
 }
 
@@ -79,7 +81,9 @@ function CompanyModels({ org, userId, mine, revision, data, onAdd, onDraft }: {
     return () => { live = false }
   }, [org, revision, attempt])
   const catalog = loaded?.org === org ? loaded.catalog : null, listed = new Set(data.models.map(modelKey))
-  const own = catalog?.published.filter(item => !item.platform && !listed.has(modelKey(item.template))) ?? [], drafts = catalog?.drafts.filter(item => item.status === 'DRAFT') ?? []
+  // 有更新的一版时，旧版不再列出
+  const versions = [...catalog?.published.map(item => item.template) ?? [], ...data.models], old = (item: CompanyModel) => versions.some(other => other.template_id === item.template.template_id && other.version > item.template.version)
+  const own = catalog?.published.filter(item => !item.platform && !listed.has(modelKey(item.template)) && !old(item)) ?? [], drafts = catalog?.drafts.filter(item => item.status === 'DRAFT') ?? []
   return <section className="devices-section" aria-label="公司自己加的型号">
     <div className="ops-section-head"><h2>公司自己加的型号</h2>
       {mine.companies.length > 0 && <Select label="公司" value={org} onChange={event => { switchCompany(event.target.value, userId) }} options={mine.companies.map(item => ({ value: item.organization_id, label: item.name }))} />}</div>
@@ -96,15 +100,16 @@ function CompanyModels({ org, userId, mine, revision, data, onAdd, onDraft }: {
   </section>
 }
 
-function HandleRequest({ request, models, onNew, onClose, onDone }: { request: ModelRequest; models: PlatformModel[]; onNew: () => void; onClose: () => void; onDone: (message: string) => void }) {
+function HandleRequest({ request, models, onNew, onClose, onDone }: { request: ModelRequest; models: PlatformModel[]; onNew: () => void; onClose: (failed?: boolean) => void; onDone: (message: string) => void }) {
   const [picked, setPicked] = useState(''), [refusing, setRefusing] = useState(false)
   const { run, busy, uncertain, error } = useCommand<ModelRequest>()
+  useUnsavedGuard(busy || uncertain)
   const listed = models.filter(item => item.status === 'LISTED'), model = listed.find(item => modelKey(item) === picked), locked = busy || uncertain
   const settle = async () => {
     const body = refusing ? { status: 'REJECTED' as const } : { status: 'DONE' as const, template_id: model!.template_id, template_version: model!.version }
     if (await run(key => devicesApi.settleModelRequest(request.request_id, body, key))) onDone(refusing ? '这条登记不加' : '已处理，公司加探头时能选到')
   }
-  const frame = { description: [request.organization.name, request.manufacturer, request.model_name].filter(Boolean).join(' / '), busy, uncertain, error, onSubmit: () => { void settle() }, onClose }
+  const frame = { description: [request.organization.name, request.manufacturer, request.model_name].filter(Boolean).join(' / '), busy, uncertain, error, onSubmit: () => { void settle() }, onClose: () => onClose(!!error) }
   if (refusing) return <DialogForm {...frame} title="不加这个型号" submitLabel="确认不加" danger actions={<Button disabled={locked} onClick={() => setRefusing(false)}>返回</Button>}>
     {request.note && <p>{request.note}</p>}
   </DialogForm>

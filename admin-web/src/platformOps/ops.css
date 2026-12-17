@@ -2,6 +2,9 @@
 .ops { gap: var(--sp-16); }
 .ops .devices-section { margin-top: var(--sp-8); }
 .ops-notice { margin: 0; padding: var(--sp-12) var(--sp-20); border-radius: var(--r-10); background: var(--ok-weak); overflow-wrap: anywhere; }
+.ops-gateway > .ops-notice { border-radius: 0 0 var(--r-10) var(--r-10); }
+.ops-source { display: grid; gap: var(--sp-4); justify-items: start; overflow-wrap: anywhere; }
+.ops-source > p { margin: 0; }
 .ops-search { display: flex; gap: var(--sp-8); }
 .ops-search > input { width: 240px; min-width: 0; }
 .ops-more { align-self: center; }

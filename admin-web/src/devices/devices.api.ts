@@ -207,6 +207,7 @@ const send = <T,>(client: FarmClient, org: string, path: string, key: string, bo
   client.request<T>(client.organizationPath(org, path), 'POST', { client_command_id: key, ...body })
 const change = (request: Promise<BoxChange>) => checked(request, value => Array.isArray(value.boxes))
 const replacement = (request: Promise<Replacement>) => checked(request, value => typeof value.replacement_id === 'string' && Array.isArray(value.steps))
+const platformModel = (request: Promise<PlatformModel>) => checked(request, value => typeof value.template_id === 'string' && typeof value.version_lock === 'number')
 const withUnit = (path: string, unitId: string | null) => unitId ? path + (path.includes('?') ? '&' : '?') + 'unit_id=' + id(unitId) : path
 const modelPath = (templateId: string, version: number) => `/device-platform/sensor-models/${id(templateId)}/${version}`
 
@@ -261,12 +262,12 @@ export const devicesApi = {
 
   // 平台运维：跨公司，只给平台人员
   platformModels: () => adminApi.read<{ items: PlatformModel[] }>('/device-platform/sensor-models'),
-  addPlatformModel: (body: NewPlatformModel, key: string) => adminApi.mutate<PlatformModel>('/device-platform/sensor-models', 'POST', body, { idempotencyKey: key }),
+  addPlatformModel: (body: NewPlatformModel, key: string) => platformModel(adminApi.mutate('/device-platform/sensor-models', 'POST', body, { idempotencyKey: key })),
   patchPlatformModel: (model: Pick<PlatformModel, 'template_id' | 'version' | 'version_lock'>, changes: PlatformModelChanges, key: string) =>
-    adminApi.mutate<PlatformModel>(modelPath(model.template_id, model.version), 'PATCH', { ...changes, version_lock: model.version_lock }, { version: model.version_lock, idempotencyKey: key }),
+    platformModel(adminApi.mutate(modelPath(model.template_id, model.version), 'PATCH', { ...changes, version_lock: model.version_lock }, { version: model.version_lock, idempotencyKey: key })),
   modelRequests: (status?: ModelRequest['status']) => adminApi.read<{ items: ModelRequest[] }>('/device-platform/sensor-model-requests' + (status ? '?status=' + status : '')),
   settleModelRequest: (requestId: string, body: ModelRequestSettlement, key: string) =>
-    adminApi.mutate<ModelRequest>('/device-platform/sensor-model-requests/' + id(requestId), 'PATCH', body, { idempotencyKey: key }),
+    checked(adminApi.mutate<ModelRequest>('/device-platform/sensor-model-requests/' + id(requestId), 'PATCH', body, { idempotencyKey: key }), value => typeof value.request_id === 'string'),
   gatewayVersions: () => adminApi.read<GatewayVersions[]>('/device-platform/gateway-versions'),
   platformGateways: ({ q, problem, cursor }: { q?: string; /** 只看没装完的和离线的 */ problem?: boolean; cursor?: string } = {}) => {
     const query = new URLSearchParams({ ...(q ? { q } : {}), ...(problem ? { problem: 'true' } : {}), ...(cursor ? { cursor } : {}) })

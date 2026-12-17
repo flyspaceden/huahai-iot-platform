@@ -30,7 +30,11 @@ it('三段标出断在哪；离线的写要到现场插电脑处理，没有重�
   expect(stages[1]).toHaveTextContent('断在这里')
   expect(offline.getByText('要到现场插电脑处理')).toBeInTheDocument()
   expect(offline.queryByRole('button', { name: /重新发接入凭据/ })).not.toBeInTheDocument()
-  expect((await card('装到一半的盒子')).getAllByRole('listitem')[0].dataset.state).toBe('stopped')
+  const half = await card('装到一半的盒子')
+  expect(half.getAllByRole('listitem')[0].dataset.state).toBe('stopped')
+  // 后端给了 RESTART_INSTALL，这里不显示：点了会把安装记到平台人员名下
+  expect(half.getAllByRole('button').map(item => item.textContent)).toEqual(['看盒子'])
+  expect((await card('正常的盒子')).getByText('停用旧版登记后才能隔离')).toBeInTheDocument()
 })
 
 it('按钮只看 actions', async () => {
@@ -81,7 +85,10 @@ it.each([['隔离', 'QUARANTINE', '隔离后盒子连不上平台，解除后恢
   render(<AccessCheck />)
   await more('3 号塘的盒子', label)
   expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled()
+  const place = '另一家公司 / 示例基地 / 3 号塘的盒子 / 机身编号 SN-TEST-3'
+  expect(screen.getByText(place)).toBeInTheDocument()
   reason(); press('下一步')
+  expect(screen.getByText(place)).toBeInTheDocument()
   expect(screen.getByText(new RegExp(warning))).toBeInTheDocument()
   expect(api.mutate).not.toHaveBeenCalled()
   expect(screen.getByRole('button', { name: '确认' + label })).toBeDisabled()
@@ -99,7 +106,34 @@ it('批准带申请编号和那条申请的版本；做完换成新的一行', a
   await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(1))
   expect(api.mutate.mock.calls[0][2]).toEqual({ action: 'APPROVE', version: 2, reason: '已核对', request_id: requestId })
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect((await card('正常的盒子')).getByRole('status')).toHaveTextContent('已批准')
   expect(await menu('正常的盒子')).toEqual(['申请记录'])
+})
+
+it('批准撤销申请：和撤销一样写明后果，再确认一次', async () => {
+  items = [platformGateway({ name: '甲', requests: [platformRequest({ action: 'REVOKE' })], actions: ['APPROVE'] })]
+  render(<AccessCheck />)
+  await more('甲', '申请记录')
+  press('批准'); reason('已核对'); press('下一步')
+  expect(screen.getByText(/撤销后这台盒子不能再接入平台/)).toBeInTheDocument()
+  expect(api.mutate).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('checkbox')); press('确认批准申请')
+  await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(1))
+  expect(api.mutate.mock.calls[0][2]).toMatchObject({ action: 'APPROVE', version: 2, request_id: requestId })
+})
+
+it('关掉出错的弹窗后晚到的重读，不盖掉后来做成的', async () => {
+  api.mutate.mockRejectedValueOnce(failure('DEVICE_OFFLINE', 409))
+  render(<AccessCheck />)
+  const reissue = async () => { fireEvent.click((await card('正常的盒子')).getByRole('button', { name: /重新发接入凭据/ })); reason(); press('重新发') }
+  await reissue(); await screen.findByRole('alert')
+  let late: (value: unknown) => void = () => {}
+  api.read.mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+  press('取消')
+  api.mutate.mockResolvedValueOnce({ action: 'REISSUE', request_id: null, session_id: null, gateway: { ...platformGateways()[2], version: 8, actions: [] } })
+  await reissue(); await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await act(async () => late({ items: [platformGateways()[2]], next_cursor: null }))
+  expect((await card('正常的盒子')).queryByRole('button', { name: /重新发接入凭据/ })).not.toBeInTheDocument()
 })
 
 it('结果不明：锁住内容，用同一个编号原样重发', async () => {

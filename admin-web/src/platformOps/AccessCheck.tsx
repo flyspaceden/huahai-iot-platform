@@ -7,12 +7,14 @@ import { devicesApi, type PlatformAction, type PlatformActionResult, type Platfo
 import MoreMenu from '../MoreMenu'
 import { plainError } from '../pondBoard/api'
 import { TRY_AGAIN, useCommand } from '../useCommand'
+import { useUnsavedGuard } from '../companySelection'
 import { openCompanyBox, param, writeParam } from './ops.api'
 import './ops.css'
 
+/** 后端也给 RESTART_INSTALL，这里不做：点了会把安装记到平台人员名下，现场的人 24 小时内反而装不了。 */
+type Action = Exclude<PlatformAction, 'RESTART_INSTALL'>
 /** warning：要再确认一次的，确认时说清后果。 */
-const ACTIONS: Record<PlatformAction, { label: string; submit: string; done: string; warning?: string; danger?: boolean }> = {
-  RESTART_INSTALL: { label: '重新开始安装', submit: '重新开始', done: '已经重新开始，可以到现场插电脑接着装' },
+const ACTIONS: Record<Action, { label: string; submit: string; done: string; warning?: string; danger?: boolean }> = {
   REISSUE: { label: '重新发接入凭据', submit: '重新发', done: '已经重新发，盒子收到后生效' },
   RETIRE_LEGACY: { label: '停用旧版登记', submit: '停用', done: '旧版登记已停用' },
   QUARANTINE: { label: '隔离', submit: '隔离', done: '已隔离', warning: '隔离后盒子连不上平台，解除后恢复。', danger: true },
@@ -21,7 +23,7 @@ const ACTIONS: Record<PlatformAction, { label: string; submit: string; done: str
   APPROVE: { label: '批准申请', submit: '批准', done: '已批准' },
   CANCEL_REQUEST: { label: '取消申请', submit: '取消申请', done: '申请已取消' },
 }
-const ON_CARD: PlatformAction[] = ['RESTART_INSTALL', 'REISSUE'], IN_MENU: PlatformAction[] = ['RETIRE_LEGACY', 'QUARANTINE', 'RELEASE', 'REVOKE']
+const IN_MENU: Action[] = ['RETIRE_LEGACY', 'QUARANTINE', 'RELEASE', 'REVOKE']
 const REQUESTS: Record<PlatformRequest['action'], string> = { ENROLL: '接入', ROTATE: '重新发接入凭据', REVOKE: '撤销接入', RELEASE: '解除隔离' }
 const REQUEST_STATUS: Record<string, string> = { PENDING_REVIEW: '等批准', APPROVED: '已批准，等处理', APPLYING: '正在处理', APPLIED: '已完成', REJECTED: '没批准', CANCELLED: '已取消', FAILED: '没成功', EXPIRED: '已过期' }
 const PILLS: Record<string, [string, Tone]> = {
@@ -29,14 +31,18 @@ const PILLS: Record<string, [string, Tone]> = {
 }
 const STAGES = [['WRITTEN', 'written', '写入程序'], ['ONLINE', 'online', '连上网络'], ['DATA', 'data', '平台收到数据']] as const
 
-type Opened = { gatewayId: string; show: 'REQUESTS' } | { gatewayId: string; show: PlatformAction; requestId?: string }
+/** 哪家公司、哪个基地、哪台盒子：各公司的盒子常常重名，操作时都带上。 */
+const placeOf = (row: PlatformGateway) => [row.organization_name, row.station_name, row.name, row.serial_no ? `机身编号 ${row.serial_no}` : `盒子编号 ${row.gateway_code}`].filter(Boolean).join(' / ')
+
+type Opened = { gatewayId: string; show: 'REQUESTS' } | { gatewayId: string; show: Action; requestId?: string }
 
 export function AccessCheck() {
   const [text, setText] = useState(() => param('q')), [asked, setAsked] = useState(text)
   const [items, setItems] = useState<PlatformGateway[] | null>(null), [next, setNext] = useState<string | null>(null)
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [notice, setNotice] = useState('')
+  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [notice, setNotice] = useState<{ gatewayId: string; text: string } | null>(null)
   const [opened, setOpened] = useState<Opened | null>(null)
-  const ticket = useRef(0)
+  // changes：名单内容每换一次加一，晚到的重读据此作废
+  const ticket = useRef(0), changes = useRef(0)
 
   const load = async (q: string, cursor?: string) => {
     const mine = ++ticket.current
@@ -45,6 +51,7 @@ export function AccessCheck() {
     try {
       const page = await devicesApi.platformGateways({ q, cursor })
       if (mine !== ticket.current) return
+      if (!cursor) changes.current++
       setItems(current => cursor ? [...current ?? [], ...page.items.filter(item => !current?.some(old => old.gateway_id === item.gateway_id))] : page.items)
       setNext(page.next_cursor)
     } catch (reason) {
@@ -52,14 +59,15 @@ export function AccessCheck() {
     } finally { if (mine === ticket.current) setBusy(false) }
   }
   useEffect(() => { void load(asked); return () => { ticket.current++ } }, [])
-  const search = (value: string) => { const q = value.trim(); setAsked(q); setNotice(''); writeParam('q', q); void load(q) }
+  const search = (value: string) => { const q = value.trim(); setAsked(q); setNotice(null); writeParam('q', q); void load(q) }
   const submit = (event: FormEvent) => { event.preventDefault(); search(text) }
 
-  const put = (row: PlatformGateway) => setItems(current => current?.map(item => item.gateway_id === row.gateway_id ? row : item) ?? null)
+  const put = (row: PlatformGateway) => { changes.current++; setItems(current => current?.map(item => item.gateway_id === row.gateway_id ? row : item) ?? null) }
   const reread = async (gatewayId: string) => {
+    const mine = ++changes.current
     const row = (await devicesApi.platformGateways({ q: gatewayId })).items.find(item => item.gateway_id === gatewayId)
     if (!row) throw new Error('missing')
-    put(row)
+    if (mine === changes.current) put(row)
     return row
   }
   const row = opened && items?.find(item => item.gateway_id === opened.gatewayId)
@@ -70,29 +78,30 @@ export function AccessCheck() {
       <input type="search" className="ds-control ds-input" aria-label="查盒子" placeholder="机身编号或盒子名称" maxLength={128} value={text} onChange={event => { setText(event.target.value); if (!event.target.value && asked) search('') }} />
       <Button type="submit">查</Button>
     </form>} />
-    {notice && <p role="status" className="ops-notice">{notice}</p>}
-    {items?.map(item => <GatewayCard key={item.gateway_id} row={item} onOpen={value => { setNotice(''); setOpened(value) }} />)}
+    {items?.map(item => <GatewayCard key={item.gateway_id} row={item} notice={notice?.gatewayId === item.gateway_id ? notice.text : ''} onOpen={value => { setNotice(null); setOpened(value) }} />)}
     {error ? <ErrorState message={error} onRetry={() => { void load(asked, items && next ? next : undefined) }} />
       : !items ? <Loading /> : !items.length ? <EmptyState title={asked ? '没有找到这台盒子' : '没有装到一半或离线的盒子'} />
         : next && <Button className="ops-more" loading={busy} onClick={() => { void load(asked, next) }}>再看一些</Button>}
     {row && opened && (opened.show === 'REQUESTS'
       ? <Requests row={row} onClose={close} onAct={(show, requestId) => setOpened({ gatewayId: row.gateway_id, show, requestId })} />
       : <ActionDialog key={opened.show + opened.requestId} row={row} action={opened.show} requestId={opened.requestId} reread={() => reread(row.gateway_id)} onClose={close}
-        onDone={(message, value) => { put(value); setNotice(`${value.name}：${message}`); close() }} />)}
+        onDone={(message, value) => { put(value); setNotice({ gatewayId: value.gateway_id, text: message }); close() }} />)}
   </section>
 }
 
-function GatewayCard({ row, onOpen }: { row: PlatformGateway; onOpen: (opened: Opened) => void }) {
-  const { gateway_id: gatewayId, name, actions } = row, open = (show: PlatformAction) => onOpen({ gatewayId, show })
+function GatewayCard({ row, notice, onOpen }: { row: PlatformGateway; notice: string; onOpen: (opened: Opened) => void }) {
+  const { gateway_id: gatewayId, name, actions } = row, open = (show: Action) => onOpen({ gatewayId, show })
   const menu = [
     ...(row.requests.length ? [{ label: '申请记录', onSelect: () => onOpen({ gatewayId, show: 'REQUESTS' }) }] : []),
     ...IN_MENU.filter(action => actions.includes(action)).map(action => ({ label: ACTIONS[action].label, danger: ACTIONS[action].danger, onSelect: () => open(action) })),
   ]
   const pills = [row.problem, row.auth_status, row.retirement].flatMap(code => code && PILLS[code] ? [PILLS[code]] : [])
+  // 还有旧登记时后端不给隔离
+  const retireFirst = row.legacy_sensors.length > 0 && !actions.includes('QUARANTINE') && ['ACTIVE', 'PENDING'].includes(row.auth_status) && row.problem !== 'INSTALLING'
   return <section className="box-card ops-gateway" aria-label={name}>
     <header>
       <div className="ops-gateway__name"><h2>{name}</h2>{pills.map(([label, tone]) => <Pill key={label} tone={tone}>{label}</Pill>)}
-        <span className="devices-muted">{[row.serial_no, row.organization_name, row.station_name].filter(Boolean).join(' / ')}</span></div>
+        <span className="devices-muted">{[row.serial_no ?? row.gateway_code, row.organization_name, row.station_name].filter(Boolean).join(' / ')}</span></div>
       {menu.length > 0 && <MoreMenu label={`更多：${name}`} items={menu} />}
     </header>
     <ol className="ops-stages">{STAGES.map(([code, key, label]) => {
@@ -102,15 +111,17 @@ function GatewayCard({ row, onOpen }: { row: PlatformGateway; onOpen: (opened: O
     })}</ol>
     <div className="ops-gateway__foot">
       <Button size="sm" aria-label={`看盒子：${name}`} onClick={() => openCompanyBox(row.organization_id, gatewayId)}>看盒子</Button>
-      {ON_CARD.filter(action => actions.includes(action)).map(action => <Button key={action} size="sm" aria-label={`${ACTIONS[action].label}：${name}`} onClick={() => open(action)}>{ACTIONS[action].label}</Button>)}
+      {actions.includes('REISSUE') && <Button size="sm" aria-label={`${ACTIONS.REISSUE.label}：${name}`} onClick={() => open('REISSUE')}>{ACTIONS.REISSUE.label}</Button>}
       {row.reissue_blocked === 'OFFLINE' && <span>要到现场插电脑处理</span>}
+      {retireFirst && <span className="devices-muted">停用旧版登记后才能隔离</span>}
       {row.onboarding?.actor_name && <span className="devices-muted">安装的人：{row.onboarding.actor_name}</span>}
     </div>
+    {notice && <p role="status" className="ops-notice">{notice}</p>}
   </section>
 }
 
-function Requests({ row, onAct, onClose }: { row: PlatformGateway; onAct: (action: PlatformAction, requestId: string) => void; onClose: () => void }) {
-  return <Drawer open size="sm" title="申请记录" description={row.name} onClose={onClose}>
+function Requests({ row, onAct, onClose }: { row: PlatformGateway; onAct: (action: Action, requestId: string) => void; onClose: () => void }) {
+  return <Drawer open size="sm" title="申请记录" description={placeOf(row)} onClose={onClose}>
     <ul className="box-changes">{row.requests.map(item => <li key={item.request_id}>
       <div><strong>{REQUESTS[item.action] ?? '接入申请'}</strong><span>{item.maintenance_required ? '要到现场处理' : REQUEST_STATUS[item.status] ?? '状态不明'}</span></div>
       {item.reason && <p>{item.reason}</p>}
@@ -124,13 +135,16 @@ function Requests({ row, onAct, onClose }: { row: PlatformGateway; onAct: (actio
 }
 
 function ActionDialog({ row, action, requestId, reread, onClose, onDone }: {
-  row: PlatformGateway; action: PlatformAction; requestId?: string; reread: () => Promise<PlatformGateway>
+  row: PlatformGateway; action: Action; requestId?: string; reread: () => Promise<PlatformGateway>
   onClose: () => void; onDone: (message: string, row: PlatformGateway) => void
 }) {
-  const { label, submit: submitLabel, done, warning, danger } = ACTIONS[action]
+  const { label, submit: submitLabel, done } = ACTIONS[action]
   const [reason, setReason] = useState(''), [confirming, setConfirming] = useState(false), [understood, setUnderstood] = useState(false)
   const { run, busy, uncertain, error } = useCommand<PlatformActionResult>(undefined, undefined, TRY_AGAIN)
+  useUnsavedGuard(busy || uncertain)
   const request = row.requests.find(item => item.request_id === requestId)
+  // 批准才让撤销、解除生效，所以和直接做一样要确认
+  const { warning, danger } = action === 'APPROVE' && (request?.action === 'REVOKE' || request?.action === 'RELEASE') ? ACTIONS[request.action] : ACTIONS[action]
   const allowed = row.actions.includes(action) && (!requestId || !!(action === 'APPROVE' ? request?.can_approve : request?.can_cancel))
   const submit = async () => {
     if (warning && !confirming) return setConfirming(true)
@@ -142,7 +156,7 @@ function ActionDialog({ row, action, requestId, reread, onClose, onDone }: {
   }
   // 没做成的多半是盒子的情况变了：关掉时重读这一台
   const leave = () => { if (error) void reread().catch(() => {}); onClose() }
-  const frame = { title: confirming ? `确认${label}` : label, description: row.name, busy, uncertain, error: error || (allowed || busy || uncertain ? '' : '这台盒子现在不能做这一步了。'), onSubmit: () => { void submit() }, onClose: leave }
+  const frame = { title: confirming ? `确认${label}` : label, description: placeOf(row), busy, uncertain, error: error || (allowed || busy || uncertain ? '' : '这台盒子现在不能做这一步了。'), onSubmit: () => { void submit() }, onClose: leave }
   // 结果不明时要能原样再发，不看 allowed
   const blocked = !uncertain && (!allowed || !reason.trim())
   if (confirming) return <DialogForm {...frame} submitLabel={`确认${label}`} danger={danger} disabled={blocked || !understood}>

@@ -260,3 +260,7 @@ it('和不带地址的读取碰在一起时，要地址的仍拿到完整地址'
   expect(full[0]).toMatchObject({address_detail:'甲地址'})
   expect(paths.filter(path=>path.includes('/resource-options/'))).toHaveLength(1)
 })
+it('平台运维接口的中文原因带到页面上', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path.endsWith('/auth/session/bootstrap') ? reply({ csrf_token: 'csrf' }) : reply({ reason_code: 'DEVICE_OFFLINE', message: '盒子离线，要到现场插电脑处理。' }, 409)))
+  await expect(httpAdapter.mutate('/device-platform/gateways/g/actions', 'POST', {})).rejects.toMatchObject({ reasonCode: 'DEVICE_OFFLINE', status: 409, message: '盒子离线，要到现场插电脑处理。' })
+})

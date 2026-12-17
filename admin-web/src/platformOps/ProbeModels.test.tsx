@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { ModelRequest, PlatformModel } from '../devices/devices.api'
 import { boxDetail, boxRow, deviceBoard, ids, probeRow, twoBusDetail } from '../test/devicesMock'
 import { companies, metrics, modelRequest, modelTemplate, platformModel, requestId } from '../test/platformOpsMock'
+import { switchCompany } from '../companySelection'
 import { ProbeModels } from './ProbeModels'
 
 const { api, request } = vi.hoisted(() => ({ api: { mode: 'api', read: vi.fn(), mutate: vi.fn() }, request: vi.fn() }))
@@ -87,6 +88,7 @@ it('公司自己加的型号：补上资料加到平台名单；默认上次选�
   render(<ProbeModels />)
   fireEvent.click(await screen.findByRole('button', { name: /加到平台名单：EC-9/ }))
   expect(screen.queryByRole('button', { name: /加到平台名单：DO-100/ })).not.toBeInTheDocument()
+  expect(screen.getByText('说明书第 2 页')).toBeInTheDocument(); expect(screen.getByText(/别写公司名和盒子编号/)).toBeInTheDocument()
   press('加上'); expect(api.mutate).not.toHaveBeenCalled()
   type(/显示的名字/, '电导率探头'); type(/用在哪/, 'SOIL'); type(/出厂地址/, '300'); press('加上')
   expect(screen.getByText('填 1 到 247 的数，不知道就空着')).toBeInTheDocument(); expect(api.mutate).not.toHaveBeenCalled()
@@ -96,6 +98,38 @@ it('公司自己加的型号：补上资料加到平台名单；默认上次选�
   type('公司', ids.otherOrg)
   await screen.findByText('这家公司没有自己加的型号')
   expect(new URLSearchParams(window.location.search).get('company_id')).toBe(ids.otherOrg)
+})
+
+it('资料出处要改：已发布的改不了，建新版本改', async () => {
+  render(<ProbeModels />)
+  fireEvent.click(await screen.findByRole('button', { name: /加到平台名单：EC-9/ }))
+  press('改出处')
+  expect(await screen.findByLabelText('资料出处')).toHaveValue('说明书第 2 页')
+  expect(screen.getByRole('heading', { name: '建新版本' })).toBeInTheDocument()
+})
+
+it('加上新版本后，旧版不再给公司选', async () => {
+  models = [platformModel({ template_id: 'ec-own' })]
+  const published = { ...own, template: { ...own.template, version: 2 } }, normal = api.read.getMockImplementation()!
+  api.read.mockImplementation(async (path: string) => path.startsWith('/sensor-model-templates?') ? { published: [own, published], drafts: [] } : normal(path))
+  render(<ProbeModels />)
+  fireEvent.click(await screen.findByRole('button', { name: /加到平台名单：EC-9/ }))
+  type(/显示的名字/, '电导率探头'); type(/用在哪/, 'SOIL'); press('加上')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(calls().map(([path, method, body]) => [path, method, method === 'PATCH' ? body : body.version])).toEqual([['/device-platform/sensor-models', 'POST', 2], ['/device-platform/sensor-models/ec-own/1', 'PATCH', { status: 'HIDDEN', version_lock: 4 }]])
+})
+
+it('登记已被别人处理：关掉后重读；返回不完整按结果不明，期间换公司先问', async () => {
+  api.mutate.mockResolvedValueOnce(null).mockRejectedValueOnce(failure('STATE_TRANSITION_INVALID', 409))
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  render(<ProbeModels />)
+  fireEvent.click((await asked()).getByRole('button', { name: /处理/ }))
+  type('平台已有的型号', 'do-a@1'); press('就是这个')
+  await screen.findByText('还不确定有没有保存成功，请再点一次。')
+  expect(switchCompany(ids.otherOrg)).toBe(false); expect(ask).toHaveBeenCalled(); ask.mockRestore()
+  press('就是这个'); await waitFor(() => expect(screen.getByRole('button', { name: '取消' })).toBeEnabled())
+  requests = []; press('取消')
+  await waitFor(() => expect(screen.queryByRole('region', { name: '公司提的型号' })).not.toBeInTheDocument())
 })
 
 it('改名单资料：只交改过的；别人刚改过时重读，再点用新版本', async () => {
@@ -112,7 +146,9 @@ it('改名单资料：只交改过的；别人刚改过时重读，再点用新�
 it('试读先选一台盒子：两路的再选第几路，读的是选中的那台；填的内容不丢；来源旁边有提醒', async () => {
   render(<ProbeModels />)
   fireEvent.click(await screen.findByRole('button', { name: /接着核对：没核对完的/ }))
-  expect(await screen.findByLabelText('说明书来源与页码')).toHaveAccessibleDescription(/别写公司名和盒子编号/)
+  const source = await screen.findByLabelText('资料出处')
+  expect(source).toHaveAccessibleDescription(/别写公司名和盒子编号/)
+  expect(source.closest('details')).toBeNull()
   fireEvent.change(screen.getByLabelText('型号'), { target: { value: 'PH-200B' } })
   const box = screen.getByLabelText('试读用哪台盒子')
   expect(within(box).queryByText('没装的盒子')).not.toBeInTheDocument()
