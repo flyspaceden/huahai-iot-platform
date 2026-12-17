@@ -9,6 +9,7 @@ import { reasonOf, TRY_AGAIN, useCommand } from '../../useCommand'
 import type { BoxDetail, DeviceAction, ProbeDetail } from '../devices.api'
 import { stateTone } from '../stateTone'
 import { busCount, busLabel, day, Line, readingText } from './Line'
+import { settingsReason } from './settingsText'
 import ReadNow, { configurationPath, parseConfiguration } from './ReadNow'
 
 export type ProbeDialog = 'calibrate' | 'address' | 'moveProbe' | 'removeProbe'
@@ -77,14 +78,17 @@ function ProbeBody({ detail, can, placed, read, reading, onRead, onReading, onDi
     message.current = done
     finish(await run(key => latest.current.mutate(configurationPath(box.gateway_id), 'POST', body, { idempotencyKey: key }).then(() => true as const, reason => {
       // 每次保存前都重读，再点一次就是最新的
-      throw reasonOf(reason) === 'CONFIG_VERSION_CONFLICT' ? Object.assign(new Error(TRY_AGAIN), { reasonCode: 'CONFIG_VERSION_CONFLICT', status: 409 }) : reason
+      const code = reasonOf(reason), text = code === 'CONFIG_VERSION_CONFLICT' ? TRY_AGAIN : settingsReason(code)
+      throw text ? Object.assign(new Error(text), { reasonCode: code, status: 409 }) : reason
     })))
   }
 
   const canConfigure = placed && can('CONFIGURE'), disabled = probe.state === 'DISABLED'
   const interval = (locked || saved ? wanted : null) ?? probe.interval_seconds
   const options = [...new Set([...INTERVALS, ...(probe.interval_seconds ? [probe.interval_seconds] : [])])].sort((a, b) => a - b)
-  const calibrated = [...probe.calibrations].sort((a, b) => Date.parse(b.performed_at) - Date.parse(a.performed_at))[0]
+  const newest = [...probe.calibrations].sort((a, b) => Date.parse(b.performed_at) - Date.parse(a.performed_at)), calibrated = newest[0]
+  // 一只探头有几项，各看各的最近一次
+  const failed = probe.channels.filter(channel => newest.find(item => item.channel_id === channel.channel_id)?.outcome === 'FAIL').map(channel => channel.label)
   const route = busLabel(probe.bus_id, busCount(detail))
   return <>
     {read?.probe === probe.device_id && <ReadNow key={read.serial} detail={detail} probe={probe} onRunning={onReading} />}
@@ -93,7 +97,7 @@ function ProbeBody({ detail, can, placed, read, reading, onRead, onReading, onDi
         ? <Select label="多久读一次" fieldClassName="box-interval" disabled={locked} placeholder={interval ? undefined : '请选择'} value={interval ? String(interval) : ''} options={options.map(value => ({ value: String(value), label: intervalText(value) }))}
           onChange={event => { const seconds = Number(event.target.value); void configure({ interval_seconds: seconds }, `${probe.name}改成每 ${intervalText(seconds)}读一次`) }} />
         : interval ? intervalText(interval) : '—'}</Line>
-      <Line name="上次校准" action={placed && can('CALIBRATE') && <Button variant="text" size="sm" onClick={() => onDialog('calibrate', probe)}>校准</Button>}>{calibrated ? day(calibrated.performed_at) : '还没校准过'}</Line>
+      <Line name="上次校准" action={placed && can('CALIBRATE') && <Button variant="text" size="sm" onClick={() => onDialog('calibrate', probe)}>校准</Button>}>{calibrated ? <>{day(calibrated.performed_at)}{failed.length > 0 && <span className="box-error">{failed.join('、')}不合格</span>}</> : '还没校准过'}</Line>
       <Line name="接在" action={placed && can('CHANGE_ADDRESS') && <Button variant="text" size="sm" onClick={() => onDialog('address', probe)}>改地址</Button>}>{route && `${route}，`}地址 {probe.address}</Line>
     </div>
     <div className="box-actions">

@@ -11,6 +11,7 @@ import BoxTechnical from './box/BoxTechnical'
 import CheckInstall from './box/CheckInstall'
 import { when } from './box/Line'
 import ProbeRows, { type ProbeDialog } from './box/ProbeRows'
+import { pendingText } from './box/settingsText'
 import WhyDrawer from './box/WhyDrawer'
 import { actionLabel, canDo, devicesApi, isPlatformStaff, noticeActionLabel, openDevice, openInstall, type BoxChange, type BoxDetail, type DeviceAccess, type DeviceAction, type NextAction, type Notice, type ProbeDetail, type WorkOrder } from './devices.api'
 import { BoxWifiDialog } from './dialogs/BoxWifi'
@@ -52,7 +53,7 @@ function dropLink() {
 export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
   const [detail, setDetail] = useState<BoxDetail | null>(null)
   const [problem, setProblem] = useState<'' | 'missing' | 'stale' | { message: string }>('')
-  const [panel, setPanel] = useState<Panel | null>(null), [message, setMessage] = useState('')
+  const [panel, setPanel] = useState<Panel | null>(null), [message, setMessage] = useState<{ text: string; pending?: boolean } | null>(null)
   const [opened, setOpened] = useState<string | null>(null)
   const [reading, setReading] = useState(false), [read, setRead] = useState<{ probe: string; serial: number } | null>(null)
   const ticket = useRef(0), linked = useRef(false)
@@ -84,14 +85,15 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
   // 当场读、改地址、校准、升级、改设置都要塘的范围；没装的没有，停用的只能看
   const placed = box.installed && unit?.status === 'ACTIVE' && station.status !== 'INACTIVE'
   const close = () => setPanel(null)
-  const saved = (text: string) => { setPanel(null); setMessage(text); void load(true) }
-  const open = (dialog: BoxDialog | ProbeDialog, probe?: ProbeDetail, order?: WorkOrder) => { setMessage(''); setPanel({ dialog, probe, order }) }
+  /** pending：登记好了，盒子还没收到新设置。 */
+  const saved = (text: string, result?: { pending: boolean }) => { setPanel(null); setMessage({ text, pending: result?.pending }); void load(true) }
+  const open = (dialog: BoxDialog | ProbeDialog, probe?: ProbeDetail, order?: WorkOrder) => { setMessage(null); setPanel({ dialog, probe, order }) }
   const readNow = (probe: string) => { setOpened(probe); setRead(old => ({ probe, serial: (old?.serial ?? 0) + 1 })) }
   const addProbe = () => openInstall('add-probe', { device_id: box.device_id })
 
   const act: Record<Exclude<NextAction, 'INSTALL'>, () => void> = {
     RESUME_INSTALL: () => openInstall('add-box', { station_id: station.station_id, unit_id: unit?.unit_id, device_id: box.device_id }),
-    ADD_PROBE: addProbe, DIAGNOSE: () => setPanel('why'), REVIEW: () => { setMessage(''); setPanel('check') },
+    ADD_PROBE: addProbe, DIAGNOSE: () => setPanel('why'), REVIEW: () => { setMessage(null); setPanel('check') },
     READ_NOW: () => { if (box.next_device_id) readNow(box.next_device_id) },
     TROUBLESHOOT: () => { window.history.pushState(null, '', '/?workspace=access-check'); window.dispatchEvent(new PopStateEvent('popstate')) },
   }
@@ -108,7 +110,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     <PageHeader className="box-head" title={box.name} description={<><Pill tone={stateTone(box.state)}>{box.state_label}</Pill>{box.last_contact_at && !scrapped && <span>最近联系 {when(box.last_contact_at)}</span>}</>}
       actions={canReport && <Button onClick={() => open('report')}>报修</Button>} />
     <Stopped onReload={() => { void load(true) }} />
-    {message && <p role="status" className="box-notice">{message}</p>}
+    {message && <p role="status" className="box-notice" data-tone={message.pending ? 'warn' : undefined}>{message.text}</p>}
     {problem === 'stale' && <p role="status" className="box-notice">最新内容没有读出来。<Button variant="text" size="sm" onClick={() => { void load(true) }}>重新读取</Button></p>}
     {(box.state_text || offered) && <div className="devices-say" data-tone={stateTone(box.state)}>
       <span>{[box.state_text, box.state === 'ACCESS_STOPPED' && !offered && '请联系平台'].filter(Boolean).join('，')}</span>
@@ -129,7 +131,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
       <div><Side client={client} org={org} detail={detail} can={can} placed={placed} staff={isPlatformStaff(access)} allowUpgrade={allowUpgrade && placed} reread={reread} onDialog={open} onSaved={saved} /></div>
     </div>
 
-    {panel === 'why' && <WhyDrawer detail={detail} reread={reread} onClose={close} onBack={() => { close(); setMessage('盒子联系上了') }} onReport={canReport ? () => open('report') : undefined} />}
+    {panel === 'why' && <WhyDrawer detail={detail} reread={reread} onClose={close} onBack={() => { close(); setMessage({ text: '盒子联系上了' }) }} onReport={canReport ? () => open('report') : undefined} />}
     {panel === 'check' && <CheckInstall client={client} org={org} detail={detail} access={access} onClose={close} onChanged={() => { void load(true) }} />}
     {Dialog && typeof panel === 'object' && panel && <Dialog client={client} org={org} detail={detail} order={panel.order} onClose={close} onDone={saved}
       probe={panel.probe && (detail.probes.find(probe => probe.device_id === panel.probe!.device_id) ?? panel.probe)} />}
@@ -155,7 +157,7 @@ function NoticeLine({ client, org, gatewayId, notice, ready, can, onOpen, onSave
   client: FarmClient; org: string; gatewayId: string; notice: Notice
   /** 要取下的探头还在这台盒子上。 */
   ready: boolean
-  can: (action: DeviceAction) => boolean; onOpen: (dialog: BoxDialog | ProbeDialog) => void; onSaved: (message: string) => void
+  can: (action: DeviceAction) => boolean; onOpen: (dialog: BoxDialog | ProbeDialog) => void; onSaved: (message: string, result?: { pending: boolean }) => void
 }) {
   const { run, busy, uncertain, error } = useCommand<BoxChange>(key => devicesApi.resendSettings(client, org, gatewayId, key))
   const { action } = notice
@@ -163,7 +165,11 @@ function NoticeLine({ client, org, gatewayId, notice, ready, can, onOpen, onSave
   const click = async () => {
     if (action !== 'RESEND') return onOpen(NOTICE_DIALOGS[action!])
     const result = await run()
-    if (result) onSaved(result.boxes.every(item => item.saved) ? '设置已存好，盒子联网后会收到' : '设置还没存上，请稍后再发一次')
+    if (!result) return
+    const left = result.boxes.filter(item => !item.saved)
+    if (!left.length) return onSaved('设置已存好，盒子联网后会收到')
+    const why = left.map(item => pendingText(item.pending_reason)).find(Boolean)
+    onSaved(why ? `设置还没存上：${why}` : '设置还没存上，请稍后再发一次', { pending: true })
   }
   return <div className="devices-say" data-tone="warn"><span>{notice.text}{error && <span role="alert" className="box-error">{error}</span>}</span>
     {action && ready && can(action) && <Button loading={busy} onClick={() => { void click() }}>{noticeActionLabel[action]}</Button>}</div>

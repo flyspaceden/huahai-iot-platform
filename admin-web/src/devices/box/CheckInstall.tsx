@@ -6,7 +6,7 @@ import { useUnsavedGuard } from '../../companySelection'
 import { Button, Drawer, ErrorState, Loading, NumberField, Pill, Select, Textarea, TextField } from '../../design'
 import { plainError } from '../../pondBoard/api'
 import { probeReferenceName } from '../../probeReference'
-import { useCommand } from '../../useCommand'
+import { notFound, reasonOf, useCommand } from '../../useCommand'
 import { canDo, type BoxDetail, type DeviceAccess, type DeviceAction, type Expected, type ProbeDetail } from '../devices.api'
 import { checkApi, type Candidate, type Change, type CheckAction, type Options, type PendingReading } from './checkInstall.api'
 import { busCount, busLabel, when } from './Line'
@@ -36,22 +36,25 @@ export default function CheckInstall({ client, org, detail, access, onClose, onC
   </Drawer>
 }
 
-const registrable = (options: Options) => options.source.registration_candidates.filter(item => item.registration_state !== 'ASSIGNED')
+/** 换过来的探头后端认不出，也答“没登记”：已经在这台盒子上的要去掉。 */
+const registrable = (options: Options, detail: BoxDetail) => options.source.registration_candidates.filter(item =>
+  item.registration_state !== 'ASSIGNED' && !detail.probes.some(probe => probe.asset_id === item.technical_asset_id))
 
 /** 盒子设置里有、还没登记成实物的探头。都登记了就什么也不显示。 */
 function Unregistered({ client, org, detail, onRegister }: Pick<Props, 'client' | 'org' | 'detail'> & { onRegister: () => void }) {
-  const [state, setState] = useState<Candidate[] | 'failed'>([]), [attempt, setAttempt] = useState(0)
+  const [state, setState] = useState<Options | 'failed' | null>(null), [attempt, setAttempt] = useState(0)
   const gatewayId = detail.box.gateway_id
   useEffect(() => {
     let live = true
-    checkApi.options(client, org, 'REGISTER', gatewayId).then(options => { if (live) setState(registrable(options)) }).catch(() => { if (live) setState('failed') })
+    checkApi.options(client, org, 'REGISTER', gatewayId).then(options => { if (live) setState(options) }).catch(() => { if (live) setState('failed') })
     return () => { live = false }
   }, [client, org, gatewayId, attempt])
   if (state === 'failed') return <p role="alert" className="box-error">有没有没登记的探头没有读出来。<Button size="sm" onClick={() => setAttempt(value => value + 1)}>重新读取</Button></p>
-  if (!state.length) return null
+  const free = state ? registrable(state, detail) : []
+  if (!free.length) return null
   return <section aria-label="没登记的探头">
     <header><h3>没登记的探头</h3><Button size="sm" onClick={onRegister}>登记</Button></header>
-    <ul className="box-changes">{state.map(item => <li key={item.technical_asset_id}>{candidateText(item, busCount(detail))}</li>)}</ul>
+    <ul className="box-changes">{free.map(item => <li key={item.technical_asset_id}>{candidateText(item, busCount(detail))}</li>)}</ul>
   </section>
 }
 const candidateText = (item: Candidate, count: number) => [item.name, busLabel(item.bus_id, count), `地址 ${item.modbus_address}`].filter(Boolean).join('，')
@@ -61,7 +64,7 @@ function Changes({ client, org, detail, doubtful, allowed, onOpen }: Pick<Props,
   allowed: (change: Change, action: CheckAction, need: DeviceAction) => boolean
   onOpen: (action: Exclude<CheckAction, 'REGISTER'>, change: Change) => void
 }) {
-  const [rows, setRows] = useState<Change[] | null>(null), [conflicts, setConflicts] = useState<string[]>([])
+  const [rows, setRows] = useState<Change[] | null>(null), [conflicts, setConflicts] = useState<string[]>([]), [hidden, setHidden] = useState(false)
   const [cursor, setCursor] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const gatewayId = detail.box.gateway_id, probes = doubtful.map(probe => probe.device_id).join()
   const ticket = useRef(0)
@@ -72,13 +75,18 @@ function Changes({ client, org, detail, doubtful, allowed, onOpen }: Pick<Props,
     try {
       const [page, ids] = await Promise.all([checkApi.changes(client, org, from), from ? Promise.resolve<string[]>([]) : Promise.all(probes.split(',').filter(Boolean).map(probe => checkApi.conflicts(client, org, probe))).then(all => [...new Set(all.flat())])])
       // 对不上的那几条可能很早，直接按编号读
-      const extra = await Promise.all(ids.filter(id => !page.items.some(item => item.change_id === id)).map(id => checkApi.change(client, org, id)))
+      const found = await Promise.all(ids.filter(id => !page.items.some(item => item.change_id === id)).map(id => checkApi.change(client, org, id).catch(reason => {
+        // 牵涉看不到的塘：只少这一条
+        if (notFound(reason)) return null
+        throw reason
+      })))
+      const extra = found.filter(item => item !== null)
       if (mine !== ticket.current) return
       const fresh = [...extra, ...page.items.filter(item => ids.includes(item.change_id) || item.expected.some(value => value.kind === 'GATEWAY' && value.id === gatewayId))]
       setRows(old => [...from && old || [], ...fresh.filter(item => !from || !old?.some(value => value.change_id === item.change_id))])
-      if (!from) setConflicts(ids)
+      if (!from) { setConflicts(ids); setHidden(extra.length < found.length) }
       setCursor(page.has_more ? page.next_cursor ?? '' : '')
-    } catch (reason) { if (mine === ticket.current) setError(plainError(reason, '安装记录没有读出来。')) } finally { if (mine === ticket.current) setBusy(false) }
+    } catch (reason) { if (mine !== ticket.current) return; if (from && reasonOf(reason) === 'CURSOR_INVALID') void load(); else setError(plainError(reason, '安装记录没有读出来。')) } finally { if (mine === ticket.current) setBusy(false) }
   }, [client, org, gatewayId, probes])
   useEffect(() => { void load(); return () => { ticket.current += 1 } }, [load])
   if (!rows) return error ? <ErrorState message={error} onRetry={() => { void load() }} /> : <Loading />
@@ -86,6 +94,7 @@ function Changes({ client, org, detail, doubtful, allowed, onOpen }: Pick<Props,
   const sorted = [...rows].sort((a, b) => Number(doubt(b)) - Number(doubt(a)))
   return <section aria-label="安装记录">
     <header><h3>安装记录</h3></header>
+    {hidden && <p className="box-error">有对不上的记录你看不到，请联系公司负责人。</p>}
     {sorted.length > 0 && <ul className="box-changes">{sorted.map(change => {
       const voided = change.operation === 'VOID', review = REVIEWS[change.review_status]
       return <li key={change.change_id}>
@@ -95,7 +104,7 @@ function Changes({ client, org, detail, doubtful, allowed, onOpen }: Pick<Props,
         <div className="box-changes__actions">{ACTIONS.filter(([action, , need]) => allowed(change, action, need)).map(([action, label]) => <Button key={action} size="sm" aria-label={`${label}${kindText(change)} ${when(change.occurred_at)}`} onClick={() => onOpen(action, change)}>{label}</Button>)}</div>
       </li>
     })}</ul>}
-    {!sorted.length && !cursor && <p className="box-empty">还没有安装记录</p>}
+    {!sorted.length && !cursor && !hidden && <p className="box-empty">还没有安装记录</p>}
     {error && <p role="alert" className="box-error">{error}</p>}
     {cursor && <Button variant="text" loading={busy} onClick={() => { void load(cursor) }}>看更早的</Button>}
   </section>
@@ -113,7 +122,7 @@ function PendingReadings({ client, org, probe }: Pick<Props, 'client' | 'org'> &
       const page = await checkApi.pending(client, org, probe.device_id, range, from)
       if (mine !== ticket.current) return
       setRows(old => [...from && old || [], ...page.items]); setCursor(page.has_more ? page.next_cursor ?? '' : '')
-    } catch (reason) { if (mine === ticket.current) setError(plainError(reason, '待核对的读数没有读出来。')) } finally { if (mine === ticket.current) setBusy(false) }
+    } catch (reason) { if (mine !== ticket.current) return; if (from && reasonOf(reason) === 'CURSOR_INVALID') void load(); else setError(plainError(reason, '待核对的读数没有读出来。')) } finally { if (mine === ticket.current) setBusy(false) }
   }, [client, org, probe.device_id, range])
   useEffect(() => { void load(); return () => { ticket.current += 1 } }, [load])
   const name = (row: PendingReading) => probeReferenceName(row.metric_code, row.source_type) ?? row.metric_name ?? probe.channels.find(channel => channel.metric_code === row.metric_code)?.label ?? `指标 ${row.metric_code}`
@@ -141,7 +150,8 @@ function ChangeForm({ client, org, detail, action, change: opened, onLocked, onC
   const [reason, setReason] = useState(''), [invalid, setInvalid] = useState('')
   const [candidate, setCandidate] = useState(''), [unit, setUnit] = useState(''), [decision, setDecision] = useState('VERIFIED')
   const [target, setTarget] = useState({ gateway: '', bus: '', address: '' })
-  const ticket = useRef(0), filled = useRef(false)
+  const ticket = useRef(0), filled = useRef(false), box = useRef(detail)
+  box.current = detail
 
   const loadOptions = useCallback(async () => {
     if (!timed) return
@@ -154,7 +164,7 @@ function ChangeForm({ client, org, detail, action, change: opened, onLocked, onC
       // 只在第一次填上原来登记的，重读时不盖掉正在改的
       if (!filled.current) {
         filled.current = true
-        const free = registrable(value)
+        const free = registrable(value, box.current)
         if (free.length === 1) setCandidate(free[0].technical_asset_id)
         if (value.change) { setUnit(value.change.target_unit_id ?? ''); setTarget({ gateway: value.change.target_gateway_id ?? '', bus: value.change.target_bus_id ?? '', address: String(value.change.target_modbus_address ?? '') }) }
       }
@@ -181,7 +191,7 @@ function ChangeForm({ client, org, detail, action, change: opened, onLocked, onC
     if (!text) throw new Error('请填写原因。')
     const base = { reason: text, expected: timed ? options!.expected : change!.expected, ...(timed ? { occurred_at: occurredAt } : {}) }
     if (action === 'REGISTER') {
-      const probe = registrable(options!).find(item => item.technical_asset_id === candidate)
+      const probe = registrable(options!, detail).find(item => item.technical_asset_id === candidate)
       if (!probe) throw new Error('请选择探头。')
       return { path: '/sensor-assets/registrations', body: { ...base, gateway_id: gatewayId, config_revision: options!.source.config_revision, technical_asset_id: candidate,
         ...(probe.registration_state === 'RESTORABLE' ? { expected: merged(base.expected, probe.expected), physical_asset_id: probe.physical_asset_id } : {}) } }
@@ -224,7 +234,7 @@ function ChangeForm({ client, org, detail, action, change: opened, onLocked, onC
   const units = options?.units.filter(item => item.station_id === detail.station.station_id) ?? []
   return <form className="box-form" noValidate onSubmit={event => { void submit(event) }}>
     {change && <p><strong>{kindText(change)}</strong> <span className="devices-muted ds-num">{when(change.occurred_at)}</span></p>}
-    {action === 'REGISTER' && options && <Select label="探头" disabled={locked || loading} placeholder="请选择" value={candidate} options={registrable(options).map(item => ({ value: item.technical_asset_id, label: candidateText(item, busCount(detail)) }))} onChange={event => setCandidate(event.target.value)} />}
+    {action === 'REGISTER' && options && <Select label="探头" disabled={locked || loading} placeholder="请选择" value={candidate} options={registrable(options, detail).map(item => ({ value: item.technical_asset_id, label: candidateText(item, busCount(detail)) }))} onChange={event => setCandidate(event.target.value)} />}
     {action === 'CORRECT' && options && kind === 'DEPLOY' && <Select label="装在" disabled={locked || loading} placeholder="请选择" value={unit} options={units.map(item => ({ value: item.unit_id, label: item.name }))} onChange={event => setUnit(event.target.value)} />}
     {action === 'CORRECT' && options && kind === 'TRANSFER' && <>
       <Select label="换到" disabled={locked || loading} placeholder="请选择" value={target.gateway} options={gateways.map(item => ({ value: item.gateway_id, label: item.name }))} onChange={event => setTarget({ ...target, gateway: event.target.value, bus: '' })} />

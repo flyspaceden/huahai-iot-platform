@@ -172,7 +172,7 @@ export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, 
       {outcome.kind === 'unsynced' && <><p role="status">盒子还没有应用最新的采集配置，现在不能当场读（新配置要盒子联网后才会生效，一般 1–2 分钟）。一直不同步多半是盒子不在线：检查盒子供电和网络。</p>{again}</>}
       {outcome.kind === 'missing' && <><p role="status">盒子现在用的设置里没有这只探头，可能刚改过，等盒子收到新设置再读一次。</p>{again}</>}
       {outcome.kind === 'disabled' && <p role="status">这只探头被停用了，盒子不会读它，恢复使用后再看。</p>}
-      {outcome.kind === 'unsupported' && <p role="status">这只探头的型号一次要读的寄存器太多，不能当场试读；请看下面的可能原因。</p>}
+      {outcome.kind === 'unsupported' && <p role="status">这只探头的型号一次要读的寄存器太多，不能当场试读。</p>}
       {outcome.kind === 'busy' && <><p role="status">{BOX_BUSY_HINT}</p>{again}</>}
       {outcome.kind === 'error' && <><p role="status">{outcome.text}</p>{again}</>}
     </section>

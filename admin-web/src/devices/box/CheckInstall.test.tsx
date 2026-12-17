@@ -77,6 +77,34 @@ it('登记：带设置版本和选中的探头；不确定存上没有时原样�
   expect(onChanged).toHaveBeenCalledTimes(1)
 })
 
+it('换过来的探头已经在这台盒子上：不算没登记的，也不会被自动选中', async () => {
+  candidates = [{ ...candidate, technical_asset_id: 'probe-water-1', name: '水质探头', modbus_address: 1 }, candidate]
+  open()
+  const region = await screen.findByRole('region', { name: '没登记的探头' })
+  expect(within(region).getAllByRole('listitem').map(item => item.textContent)).toEqual(['土壤探头，地址 9'])
+  await click('登记')
+  await waitFor(() => expect(screen.getByLabelText('探头')).toHaveDisplayValue('土壤探头，地址 9'))
+  expect(within(screen.getByLabelText('探头')).queryByText(/水质探头/)).toBeNull()
+})
+
+it('有一条对不上的看不到：别的照常显示；翻页时登记变了就从头读', async () => {
+  const respond = request.getMockImplementation()!
+  let pages = 0
+  request.mockImplementation(async (path, method, body) => {
+    if (path === '/collection/changes/change-1') throw Object.assign(new Error('x'), { status: 404, reasonCode: 'RESOURCE_NOT_FOUND' })
+    const value = await respond(path, method, body)
+    if (!path.includes('pending-readings')) return value
+    if (path.includes('cursor=')) throw Object.assign(new Error('x'), { status: 400, reasonCode: 'CURSOR_INVALID' })
+    return ++pages === 1 ? { ...value, has_more: true, next_cursor: 'old' } : { ...value, items: [{ ...value.items[0], value_text: '7.2' }] }
+  })
+  open()
+  expect(await screen.findByText(/有对不上的记录你看不到/)).toBeVisible()
+  expect(screen.getByText('换地方')).toBeVisible()
+  await click('看更多')
+  expect(await screen.findByText('7.2 mg/L')).toBeVisible()
+  expect(screen.queryByText('6.1 mg/L')).toBeNull()
+})
+
 it('更正换盒：只列同一个基地的盒子；去向没改只更正时间，改了就带两边的设置版本', async () => {
   open()
   await click(/^更正探头换盒子/)

@@ -9,7 +9,7 @@ import { BoxPage } from './BoxPage'
 const api = vi.hoisted(() => ({ mode: 'api', read: vi.fn(), mutate: vi.fn() }))
 vi.mock('../api', () => ({ adminApi: api }))
 // 弹窗内容另有测试，这里只看打开的是哪个、带了什么
-const stub = vi.hoisted(() => (title: string) => ({ probe, order, onDone }: BoxDialogProps) => <div role="dialog" aria-label={title}>{[probe?.name, order?.title].filter(Boolean).join()}<button onClick={() => onDone('弹窗做完了')}>做完</button></div>)
+const stub = vi.hoisted(() => (title: string) => ({ probe, order, onDone }: BoxDialogProps) => <div role="dialog" aria-label={title}>{[probe?.name, order?.title].filter(Boolean).join()}<button onClick={() => onDone('弹窗做完了')}>做完</button><button onClick={() => onDone('盒子上线后会收到', { pending: true })}>做完但没收到</button></div>)
 vi.mock('./dialogs/RemoveProbe', () => ({ RemoveProbeDialog: stub('取下探头') }))
 vi.mock('./dialogs/ReplaceBox', () => ({ ReplaceBoxDialog: stub('换一台新盒子') }))
 vi.mock('./dialogs/Report', () => ({ ReportDialog: stub('报修') }))
@@ -95,6 +95,29 @@ it('提示条：再发一次直接发；取下带着探头，换新盒子带着�
   fireEvent.click(button('再发一次')!)
   expect(await screen.findByText('设置已存好，盒子联网后会收到')).toBeVisible()
   expect(request.mock.calls.some(([path, method]) => method === 'POST' && path.endsWith(`/gateways/${ids.box}/configuration-syncs`))).toBe(true)
+})
+
+it('再发一次没存上、弹窗做完但盒子还没收到：都用提醒样式，原因说大白话', async () => {
+  detail = boxDetail({ notices: [{ code: 'SETTINGS_REJECTED', text: '盒子没有接受最新设置', action: 'RESEND' }] })
+  const respond = request.getMockImplementation()!
+  request.mockImplementation(async (path, method) => path.endsWith('/configuration-syncs') ? { change_id: null, boxes: [{ gateway_id: ids.box, saved: false, pending_reason: 'MODBUS_ADDRESS_CONFLICT' }] } : respond(path, method))
+  await open()
+  fireEvent.click(button('再发一次')!)
+  expect(await screen.findByText('设置还没存上：同一路上已经有探头用了这个地址，请先给其中一只改地址。')).toHaveAttribute('data-tone', 'warn')
+  fireEvent.click(button('报修')!)
+  fireEvent.click(button('做完但没收到')!)
+  expect(await screen.findByText('盒子上线后会收到')).toHaveAttribute('data-tone', 'warn')
+})
+
+it('读得太勤存不上：说大白话；最近一次校准不合格写出来', async () => {
+  const probe = probeDetail()
+  detail = boxDetail({ probes: [{ ...probe, calibrations: [{ ...probe.calibrations[0], outcome: 'FAIL' }] }] })
+  await open()
+  expand()
+  expect(screen.getByText('溶解氧不合格')).toBeVisible()
+  api.mutate.mockRejectedValueOnce(Object.assign(new Error('采样计划超过总线通信预算，请延长周期或拆分到另一盒子。'), { reasonCode: 'BUS_CAPACITY_EXCEEDED', status: 409 }))
+  fireEvent.change(screen.getByLabelText('多久读一次'), { target: { value: '30' } })
+  expect(await screen.findByRole('alert')).toHaveTextContent('读得太勤，盒子忙不过来')
 })
 
 it('探头展开：读数、间隔、校准、接在哪；只有一路的不写第几路', async () => {
