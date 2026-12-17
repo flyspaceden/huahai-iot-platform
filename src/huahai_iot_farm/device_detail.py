@@ -45,6 +45,8 @@ def detail(tx, gateway_id) -> dict:
     ]
     _fill_models(tx, probes, facts)
     orders = _orders(tx, gateway_id, probes, row["notices"])
+    expiry = device_state.credential_notice(
+        box, [facts.probes[UUID(probe["device_id"])] for probe in probes], now)
     app, unit = more["app"], None
     if box.unit:
         unit = {**{key: box.unit[key] for key in UNIT_FIELDS}, "organization_id": tx.org}
@@ -60,7 +62,7 @@ def detail(tx, gateway_id) -> dict:
         },
         "unit": unit,
         "station": box.station,
-        "notices": row["notices"],
+        "notices": [*row["notices"], *([expiry] if expiry else [])],
         "probes": probes,
         "orders": device_board.order_views(tx, orders, facts),
         "records": _records(tx, facts, box, events, probes, orders, more["app_history"], now),
@@ -73,6 +75,8 @@ def detail(tx, gateway_id) -> dict:
             "serial_no": box.serial_no,
             "gateway_code": more["gateway_code"],
             "auth_status": box.auth_status,
+            "credential_state": box.credential_state,
+            "credential_expires_at": box.credential_expires_at,
             "buses": (box.config or {}).get("buses") or [],
             "desired_revision": box.desired_revision or None,
             "reported_revision": box.reported_revision,

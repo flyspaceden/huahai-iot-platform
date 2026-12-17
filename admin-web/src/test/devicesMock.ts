@@ -22,7 +22,7 @@ const common = {
 const STATES: Record<BoxState, [number, string, string | null, NextAction | null]> = {
   NORMAL: [1, '正常', null, null],
   OFFLINE: [2, '离线', '2 天没有联系，先看电源和网络', 'DIAGNOSE'],
-  DELAYED: [3, '数据晚了', '45 分钟没有联系，恢复后数据会自己补上', 'DIAGNOSE'],
+  DELAYED: [3, '数据晚了', '45 分钟没有联系', 'DIAGNOSE'],
   PROBE_NO_DATA: [4, '探头没数据', '水质探头没有读数', 'READ_NOW'],
   NO_PROBE: [5, '待加探头', '盒子已上线，还没有探头', 'ADD_PROBE'],
   NEEDS_REVIEW: [6, '记录待核对', '安装记录对不上', 'REVIEW'],
@@ -89,7 +89,7 @@ export function boxDetail(over: Partial<BoxDetail> = {}): BoxDetail {
       { at: '2026-12-01T02:00:00Z', kind: 'INSTALLED', text: '装到 1 号塘', actor_name: '安装员' },
     ],
     settings: { hardware: { code: 'ED1-V2', display_name: 'ED1 V2', network_mode: 'LTE' }, app: { active_version: '2.1.0', status: 'HEALTHY', desired_version: null } },
-    technical: { serial_no: 'SN-TEST-1', gateway_code: 'GW-TEST-1', auth_status: 'ACTIVE', buses: [bus('rs485-1', 9600)], desired_revision: 4, reported_revision: 4 },
+    technical: { serial_no: 'SN-TEST-1', gateway_code: 'GW-TEST-1', auth_status: 'ACTIVE', credential_state: 'OK', credential_expires_at: '2027-12-01T02:00:00Z', buses: [bus('rs485-1', 9600)], desired_revision: 4, reported_revision: 4 },
     ...over,
   }
 }

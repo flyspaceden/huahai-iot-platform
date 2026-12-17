@@ -119,7 +119,7 @@ export function useUnsavedGuard(dirty: boolean): void {
 export const confirmLeave = (action = '离开'): boolean => !unsaved.size || window.confirm(`还有没保存的内容，确定${action}吗？`)
 
 /**
- * 浏览器前进后退：先问，选“留下”就把地址换回来，别的监听都收不到这次变化。要登记在捕获阶段，抢在页面自己的监听前面。
+ * 浏览器前进后退：先问，选“留下”就把地址换回来，别的监听都收不到这次变化。必须最先登记：浏览器按登记的先后执行，捕获阶段抢不了先。
  * 页面自己换页也发 popstate，那种不是浏览器发的（isTrusted 为 false），不问。
  */
 export function holdBack(event: PopStateEvent): void {

@@ -5,6 +5,7 @@ import AiMembershipPage from './AiMembershipPage'
 import { aiDenialText } from '../aiDenial'
 import { endDateText, type MembershipOrder, type MembershipOverview } from './aiMembership.api'
 import { AI_QUOTA_CHANGED_EVENT } from './aiQuota'
+import { confirmLeave } from '../companySelection'
 import { openCompany } from '../test/farmCompany'
 
 type Handler = (path: string, method: string, body: Record<string, unknown> | undefined) => unknown
@@ -150,4 +151,17 @@ it('离开 AI 会员页（可能办了加量或开通）：通知顶栏 AI 额�
   cleanup()
   await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
   window.removeEventListener(AI_QUOTA_CHANGED_EVENT, changed)
+})
+
+it('只点开续费、加量没填东西，离开不问；改了选择才问', async () => {
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  mount(path => path.endsWith('/ai-membership') ? overview() : path.endsWith('/objects') ? { items: objects.map((item, index) => ({ ...item, entitled: index === 0 })) } : undefined)
+  fireEvent.click(await screen.findByRole('button', { name: '加量' }))
+  expect(confirmLeave()).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: '续费' }))
+  const first = await screen.findByRole('checkbox', { name: /1 号塘/ })
+  expect(first).toBeChecked()
+  expect(confirmLeave()).toBe(true); expect(ask).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('checkbox', { name: /2 号塘/ }))
+  expect(confirmLeave()).toBe(false)
 })

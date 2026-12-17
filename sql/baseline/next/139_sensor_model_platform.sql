@@ -539,6 +539,14 @@ $new$        'organization_id', target_organization,
         'address_profile', address_profile, 'platform', platform
       ) ORDER BY template_id, version DESC)
       FROM admin_rpc.sensor_template_choices(target_organization)
+$new$],
+  -- 同一份说明书常有好几份没核对完的草稿，要靠时间挑
+  ['admin_rpc.sensor_template_catalog_summary(uuid)',
+$old$        'status', status
+      ) ORDER BY created_at DESC, draft_id)
+$old$,
+$new$        'status', status, 'created_at', created_at
+      ) ORDER BY created_at DESC, draft_id)
 $new$]];
  edit text[]; target regprocedure; definition text; old_count int; new_count int;
 BEGIN

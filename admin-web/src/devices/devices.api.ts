@@ -16,9 +16,10 @@ export type BoxState = 'SCRAPPED' | 'INSTALLING' | 'ACCESS_STOPPED' | 'NOT_INSTA
 export type ProbeState = 'NORMAL' | 'NO_DATA' | 'DISABLED'
 /** 只说该做什么，不表示有权限；给不给按钮看 canDo。 */
 export type NextAction = 'RESUME_INSTALL' | 'TROUBLESHOOT' | 'INSTALL' | 'DIAGNOSE' | 'ADD_PROBE' | 'REVIEW' | 'READ_NOW'
-export type NoticeAction = 'RESEND' | 'REMOVE_PROBE' | 'REPLACE_BOX' | 'RETIRE_BOX' | 'CONTINUE_REPLACEMENT'
+/** TROUBLESHOOT：只有平台人员有按钮。 */
+export type NoticeAction = 'TROUBLESHOOT' | 'RESEND' | 'REMOVE_PROBE' | 'REPLACE_BOX' | 'RETIRE_BOX' | 'CONTINUE_REPLACEMENT'
 export type Notice = {
-  code: 'SETTINGS_PENDING' | 'SETTINGS_REJECTED' | 'SETTINGS_UNSAVED' | 'ORDER_FOLLOW_UP' | 'REPLACEMENT_OPEN'
+  code: 'SETTINGS_PENDING' | 'SETTINGS_REJECTED' | 'SETTINGS_UNSAVED' | 'ORDER_FOLLOW_UP' | 'REPLACEMENT_OPEN' | 'CREDENTIAL_EXPIRY'
   text: string; action: NoticeAction | null
   device_id?: string; order_id?: string; replacement_id?: string
 }
@@ -26,8 +27,11 @@ export const actionLabel: Record<NextAction, string> = {
   RESUME_INSTALL: '接着装', INSTALL: '装到塘或地块', DIAGNOSE: '查原因', ADD_PROBE: '加探头', REVIEW: '核对', READ_NOW: '当场读一次', TROUBLESHOOT: '去接入排查',
 }
 export const noticeActionLabel: Record<NoticeAction, string> = {
-  RESEND: '再发一次', REMOVE_PROBE: '取下探头', REPLACE_BOX: '换一台新盒子', RETIRE_BOX: '拆回或报废', CONTINUE_REPLACEMENT: '接着做',
+  TROUBLESHOOT: actionLabel.TROUBLESHOOT, RESEND: '再发一次', REMOVE_PROBE: '取下探头', REPLACE_BOX: '换一台新盒子', RETIRE_BOX: '拆回或报废', CONTINUE_REPLACEMENT: '接着做',
 }
+
+/** EXPIRING：剩不到 30 天。后两种没有到期时间。 */
+export type CredentialState = 'OK' | 'EXPIRING' | 'EXPIRED' | 'REVOKED' | 'NONE'
 
 /* —— 设备列表 —— */
 export type Reading = { channel_id: string; metric_code: number; label: string; /** 标“参考值” */ reference: boolean; /** 质量差时为 null，显示“—” */ value: number | null; unit: string | null; observed_at: string | null }
@@ -95,7 +99,7 @@ export type BoxDetail = {
   records: DeviceRecord[]
   settings: { hardware: { code: string; display_name: string; network_mode: 'LTE' | 'WIFI' } | null; app: { active_version: string | null; status: string; desired_version: string | null } | null }
   /** 按塘成员为 null。 */
-  technical: { serial_no: string | null; gateway_code: string; auth_status: string; buses: CollectionConfig['buses']; desired_revision: number | null; reported_revision: number | null } | null
+  technical: { serial_no: string | null; gateway_code: string; auth_status: string; credential_state: CredentialState; credential_expires_at: string | null; buses: CollectionConfig['buses']; desired_revision: number | null; reported_revision: number | null } | null
 }
 
 /* —— 维修单 —— */
@@ -172,7 +176,7 @@ export type ModelRequestSettlement = { status: 'DONE'; template_id: string; temp
 export type VersionGateway = { gateway_id: string; organization_id: string; organization_name: string; name: string; version: string | null }
 /** hardware 为 null：不知道型号的盒子。unknown 里带 version 的：这个型号没有安装包，没得比。 */
 export type GatewayVersions = { hardware: string | null; display_name: string | null; latest_version: string | null; up_to_date: number; behind: VersionGateway[]; unknown: VersionGateway[] }
-export type PlatformAction = 'RESTART_INSTALL' | 'REISSUE' | 'QUARANTINE' | 'RELEASE' | 'REVOKE' | 'APPROVE' | 'CANCEL_REQUEST' | 'RETIRE_LEGACY'
+export type PlatformAction = 'RESTART_INSTALL' | 'EXTEND' | 'QUARANTINE' | 'RELEASE' | 'REVOKE' | 'APPROVE' | 'CANCEL_REQUEST' | 'RETIRE_LEGACY'
 export type PlatformRequest = {
   kind: 'CREDENTIAL' | 'RELEASE'; request_id: string; action: 'ENROLL' | 'ROTATE' | 'REVOKE' | 'RELEASE'; status: string
   /** 批准、取消这条申请时带它，不用盒子那一行的。 */
@@ -189,8 +193,7 @@ export type PlatformGateway = {
   requests: PlatformRequest[]
   /** 还在用的旧登记。 */
   legacy_sensors: Array<{ sensor_id: string; sensor_code: string; metric_code: number; metric_name: string | null; modbus_address: number | null }>
-  /** 本来能重发凭据，但盒子离线，平台发不下去。 */
-  reissue_blocked: 'OFFLINE' | null
+  credential_state: CredentialState; credential_expires_at: string | null
   actions: PlatformAction[]
 }
 export type PlatformActionBody = { action: PlatformAction; version: number; reason: string; request_id?: string }

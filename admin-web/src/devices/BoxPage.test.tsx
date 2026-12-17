@@ -65,6 +65,19 @@ it.each<[BoxState, string, string | null]>([
   else expect(button('去接入排查')).toBeNull()
 })
 
+it('接入凭据快到期：顶上提醒，平台人员能去接入排查；技术详情写到期日', async () => {
+  const one = boxDetail()
+  detail = { ...one, notices: [{ code: 'CREDENTIAL_EXPIRY', text: '接入凭据 1 月 8 日到期', action: 'TROUBLESHOOT' }], technical: { ...one.technical!, credential_state: 'EXPIRING', credential_expires_at: '2027-01-08T02:00:00Z' } }
+  const view = await open()
+  expect(screen.getByText('接入凭据 1 月 8 日到期')).toBeVisible()
+  expect(screen.getByText('有效，2027 年 1 月 8 日到期')).toBeInTheDocument()
+  expect(button('去接入排查')).toBeNull()
+  view.unmount()
+  await open(deviceAccess([], [], true))
+  fireEvent.click(button('去接入排查')!)
+  expect(new URLSearchParams(window.location.search).get('workspace')).toBe('access-check')
+})
+
 it('从基地页点按钮进来：直接打开那件事，只开一次；状态已经变了就不开', async () => {
   const link = () => window.history.replaceState(null, '', `/?workspace=device&device_id=${ids.box}&act=DIAGNOSE`)
   detail = withState('OFFLINE'); link()
@@ -232,6 +245,7 @@ it('查原因：按型号说 WiFi 或天线；再看看只是重读，没恢复�
   const drawer = screen.getByRole('dialog', { name: '查原因' })
   expect(drawer).toHaveTextContent('天线和 SIM 卡')
   expect(drawer).not.toHaveTextContent('WiFi')
+  expect(drawer).toHaveTextContent('等两分钟，看有没有连回来')
   fireEvent.click(within(drawer).getByRole('button', { name: '重启好了，再看看' }))
   expect(await screen.findByText('盒子还没有联系上。')).toBeVisible()
   detail = boxDetail()

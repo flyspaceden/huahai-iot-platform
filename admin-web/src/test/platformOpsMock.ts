@@ -9,18 +9,18 @@ export const companies = [{ organization_id: ids.org, name: '示例养殖公司'
 export const platformGateway = (over: Partial<PlatformGateway> = {}): PlatformGateway => ({
   gateway_id: ids.box, organization_id: ids.otherOrg, organization_name: '另一家公司', station_name: '示例基地', unit_id: ids.unit, name: '3 号塘的盒子', serial_no: 'SN-TEST-3', gateway_code: 'GW-TEST-3',
   version: 7, auth_status: 'ACTIVE', retirement: null, problem: 'OFFLINE', last_contact_at: '2026-12-14T02:00:00Z', last_data_at: '2026-12-14T02:00:00Z',
-  stages: { written: true, online: false, data: false }, stopped_at: 'ONLINE', onboarding: null, requests: [], legacy_sensors: [], reissue_blocked: 'OFFLINE', actions: ['QUARANTINE', 'REVOKE'], ...over,
+  stages: { written: true, online: false, data: false }, stopped_at: 'ONLINE', onboarding: null, requests: [], legacy_sensors: [], credential_expires_at: '2027-12-01T02:00:00Z', credential_state: 'OK', actions: ['QUARANTINE', 'REVOKE'], ...over,
 })
 export const platformRequest = (over: Partial<PlatformRequest> = {}): PlatformRequest => ({
-  kind: 'CREDENTIAL', request_id: requestId, action: 'ROTATE', status: 'PENDING_REVIEW', version: 2, reason: '凭据快到期', actor_name: '平台同事', created_at: AT, maintenance_required: false, can_approve: true, can_cancel: false, ...over,
+  kind: 'CREDENTIAL', request_id: requestId, action: 'ROTATE', status: 'PENDING_REVIEW', version: 2, reason: '换了主板', actor_name: '平台同事', created_at: AT, maintenance_required: false, can_approve: true, can_cancel: false, ...over,
 })
 /** 装到一半的、离线的、正常有申请和旧登记的各一台。 */
 export const platformGateways = () => [
-  platformGateway({ gateway_id: ids.otherBox, name: '装到一半的盒子', serial_no: null, problem: 'INSTALLING', last_contact_at: null, last_data_at: null, stages: { written: false, online: false, data: false }, stopped_at: 'WRITTEN', reissue_blocked: null, actions: ['RESTART_INSTALL'],
+  platformGateway({ gateway_id: ids.otherBox, name: '装到一半的盒子', serial_no: null, problem: 'INSTALLING', last_contact_at: null, last_data_at: null, stages: { written: false, online: false, data: false }, stopped_at: 'WRITTEN', credential_expires_at: null, credential_state: 'NONE', actions: ['RESTART_INSTALL'],
     onboarding: { session_id: ids.session, phase: 'EXPIRED', step: 'PREPARED', mine: false, actor_name: '安装员', expires_at: '2026-12-15T02:00:00Z', restartable: true } }),
   platformGateway(),
-  platformGateway({ gateway_id: ids.twoBusBox, name: '正常的盒子', serial_no: 'SN-TEST-20', problem: null, last_contact_at: AT, last_data_at: AT, stages: { written: true, online: true, data: true }, stopped_at: null, reissue_blocked: null,
-    requests: [platformRequest()], legacy_sensors: [{ sensor_id: 's1', sensor_code: 'OLD-1', metric_code: 1, metric_name: '水温', modbus_address: 1 }], actions: ['REISSUE', 'APPROVE', 'RETIRE_LEGACY', 'REVOKE'] }),
+  platformGateway({ gateway_id: ids.twoBusBox, name: '正常的盒子', serial_no: 'SN-TEST-20', problem: null, last_contact_at: AT, last_data_at: AT, stages: { written: true, online: true, data: true }, stopped_at: null, credential_expires_at: '2027-01-08T02:00:00Z', credential_state: 'EXPIRING',
+    requests: [platformRequest()], legacy_sensors: [{ sensor_id: 's1', sensor_code: 'OLD-1', metric_code: 1, metric_name: '水温', modbus_address: 1 }], actions: ['EXTEND', 'APPROVE', 'RETIRE_LEGACY', 'REVOKE'] }),
 ]
 
 const box = (n: number, name: string, version: string | null) => ({ gateway_id: `40000000-0000-4000-8000-00000000010${n}`, organization_id: ids.otherOrg, organization_name: '另一家公司', name, version })

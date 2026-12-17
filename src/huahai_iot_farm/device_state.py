@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 DELAYED_AFTER = timedelta(minutes=30)
 OFFLINE_AFTER = timedelta(hours=6)
+CHINA = timezone(timedelta(hours=8))
 SETTINGS_WAIT = timedelta(minutes=10)  # 盒子在线时会自己来取设置，超过这么久还没确认才提示
 
 # {state: (state_label, next_action)}
@@ -32,6 +33,7 @@ INSTALL_STEPS = {
     "DRAFT": "连接盒子", "DETECTED": "连接盒子", "PROVISIONING": "连接盒子", "INSTALL_READY": "连接盒子",
     "INSTALLING": "写入程序", "WAITING_DEVICE": "连上网络",
 }
+CREDENTIAL_EXPIRED = "接入凭据已到期，平台不收数据"
 CLOSED_PHASES = {"CANCEL_PENDING", "CANCELLED", "EXPIRED"}
 # 探头里的氮磷钾是换算的暂存值，名称与 huahai_iot_admin/screen_fields.REFERENCE_LABELS 一致
 REFERENCE_LABELS = {41307: "氮（参考值）", 41308: "磷（参考值）", 41309: "钾（参考值）"}
@@ -87,6 +89,8 @@ def _box_code(box, probes, now) -> str:
         return "ACCESS_STOPPED"
     if not box.deployment:
         return "NOT_INSTALLED"
+    if box.credential_state == "EXPIRED":  # 盒子没坏，不叫人去看电源
+        return "ACCESS_STOPPED"
     contact = box.last_contact_at
     if contact is None or now - contact > OFFLINE_AFTER:
         return "OFFLINE"
@@ -118,11 +122,13 @@ def box_state(box, probes, now, *, names=None, shown_notices=None) -> dict:
         text = _install_text(box.session, now)
     elif code == "ACCESS_STOPPED":
         text = "平台停了这台盒子的接入，数据进不来"
+        if box.auth_status not in {"QUARANTINED", "REVOKED"}:
+            text = CREDENTIAL_EXPIRED if box.credential_expires_at else "平台现在收不到这台盒子的数据"
     elif code == "OFFLINE":
         contact = box.last_contact_at
         text = ("从来没有联系过" if contact is None else f"{_ago(now - contact)}没有联系") + "，先看电源和网络"
     elif code == "DELAYED":
-        text = f"{_ago(now - box.last_contact_at)}没有联系，恢复后数据会自己补上"
+        text = f"{_ago(now - box.last_contact_at)}没有联系"
     elif code == "NO_PROBE":
         text = "盒子已上线，还没有探头"
     elif code == "NEEDS_REVIEW":
@@ -174,6 +180,21 @@ def notices(box, probes, now, *, unsaved=False) -> list[dict]:
         elif box.desired_created_at and now - box.desired_created_at > SETTINGS_WAIT:
             found.append({"code": "SETTINGS_PENDING", "text": "有设置还没发到盒子", "action": None})
     return found
+
+
+def credential_notice(box, probes, now) -> dict | None:
+    """盒子页的到期提醒，设备列表不给：在线的会自动续，没装的也不用急着处理。
+    按塘成员没有到期时间，不提醒。"""
+    if not box.credential_expires_at or _box_code(box, probes, now) in {"SCRAPPED", "INSTALLING", "ACCESS_STOPPED"}:
+        return None
+    if box.credential_state == "EXPIRED":
+        text = CREDENTIAL_EXPIRED
+    elif box.credential_state == "EXPIRING":
+        day = box.credential_expires_at.astimezone(CHINA)
+        text = f"接入凭据 {day.month} 月 {day.day} 日到期"
+    else:
+        return None
+    return {"code": "CREDENTIAL_EXPIRY", "text": text, "action": "TROUBLESHOOT"}
 
 
 def onboarding(box, now) -> dict | None:

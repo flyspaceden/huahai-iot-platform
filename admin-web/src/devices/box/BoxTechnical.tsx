@@ -7,9 +7,14 @@ import { useCommand } from '../../useCommand'
 import type { BoxDetail, DeviceAction } from '../devices.api'
 import type { BoxDialog } from './BoxCards'
 import { checkApi, type Options } from './checkInstall.api'
-import { busLabel, Line } from './Line'
+import { busLabel, fullDay, Line } from './Line'
 
 const AUTH: Record<string, string> = { ACTIVE: '有效', PENDING: '还没生效', QUARANTINED: '平台停了接入', REVOKED: '已撤销' }
+function credentialText({ auth_status: auth, credential_state: state, credential_expires_at: at }: NonNullable<BoxDetail['technical']>) {
+  if (auth === 'ACTIVE' && state === 'EXPIRED' && at) return `${fullDay(at)}已到期`
+  const text = AUTH[auth === 'ACTIVE' && state === 'REVOKED' ? state : auth] ?? auth
+  return auth === 'ACTIVE' && at ? `${text}，${fullDay(at)}到期` : text
+}
 const PARITY: Record<string, string> = { N: '无校验', E: '偶校验', O: '奇校验' }
 
 export default function BoxTechnical({ client, org, detail, can, placed, staff, upgrade, reread, onDialog, onSaved }: {
@@ -30,7 +35,7 @@ export default function BoxTechnical({ client, org, detail, can, placed, staff, 
       <Line name="机身编号" action={staff && placed && <Button variant="text" size="sm" onClick={() => setFixing(true)}>更正</Button>}>{technical.serial_no ?? '—'}</Line>
       <Line name="通信参数" action={placed && technical.buses.length > 0 && can('CONFIGURE') && <Button variant="text" size="sm" aria-label="改通信参数" onClick={() => onDialog('busParams')}>改</Button>}>
         {technical.buses.length ? technical.buses.map(bus => <div key={bus.bus_id}>{[busLabel(bus.bus_id, technical.buses.length), bus.baudrate, PARITY[bus.parity] ?? bus.parity, `停止位 ${bus.stop_bits}`].filter(Boolean).join(' ')}</div>) : '—'}</Line>
-      <Line name="接入凭据">{AUTH[technical.auth_status] ?? technical.auth_status}</Line>
+      <Line name="接入凭据">{credentialText(technical)}</Line>
       <Line name="设置版本">{desired ? `第 ${desired} 版，${reported === desired ? '盒子已收到' : reported ? `盒子还在用第 ${reported} 版` : '盒子还没收到'}` : '—'}</Line>
       {placed && can('UPGRADE') && settings.app?.active_version && !upgrade && <Line name="程序" action={<Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>退回上一版</Button>}>{settings.app.active_version}</Line>}
       {opened && box.installed && (can('CONTROL_PAUSE') || can('CONTROL_RECONFIRM')) && <ControlLine client={client} org={org} gatewayId={box.gateway_id} canPause={can('CONTROL_PAUSE')} canConfirm={can('CONTROL_RECONFIRM')} onSaved={onSaved} />}

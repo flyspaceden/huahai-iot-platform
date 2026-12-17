@@ -26,7 +26,6 @@ export default function AiMembershipPage({ local = false }: { local?: boolean })
   const [overview, setOverview] = useState<Load<MembershipOverview>>({ status: 'loading' })
   const [orders, setOrders] = useState<Load<MembershipOrder[]>>({ status: 'loading' })
   const [panel, setPanel] = useState<OrderKind | null>(null)
-  useUnsavedGuard(Boolean(panel))
   const [notice, setNotice] = useState('')
   const [cancelling, setCancelling] = useState('')
   const [ordersError, setOrdersError] = useState('')
@@ -176,6 +175,7 @@ function useQuote(client: ApiClient, org: string, request: QuoteRequest | null, 
 function PickPanel({ kind, client, org, onClose, onSubmitted }: { kind: Exclude<OrderKind, 'ADDON'>; client: ApiClient; org: string; onClose: () => void; onSubmitted: () => void }) {
   const [objects, setObjects] = useState<Load<MembershipObject[]>>({ status: 'loading' })
   const [picked, setPicked] = useState<string[]>([])
+  const [initial, setInitial] = useState<string[]>([])
   const [cycle, setCycle] = useState<OrderCycle>('MONTH')
   const load = useCallback(async () => {
     setObjects({ status: 'loading' })
@@ -183,7 +183,8 @@ function PickPanel({ kind, client, org, onClose, onSubmitted }: { kind: Exclude<
       const items = await aiMembershipApi.objects(client, org)
       setObjects({ status: 'ready', value: items })
       // 续费默认勾上已开通的；开通、加塘从空开始
-      setPicked(kind === 'RENEW' ? items.filter(item => item.verified && item.entitled).map(item => item.unit_id) : [])
+      const chosen = kind === 'RENEW' ? items.filter(item => item.verified && item.entitled).map(item => item.unit_id) : []
+      setPicked(chosen); setInitial(chosen)
     } catch (reason) { setObjects({ status: 'error', message: plainError(reason, '塘和地块没有读到，请稍后再试。') }) }
   }, [client, org, kind])
   useEffect(() => { void load() }, [load])
@@ -191,6 +192,8 @@ function PickPanel({ kind, client, org, onClose, onSubmitted }: { kind: Exclude<
   const ordered = objects.status === 'ready' ? objects.value.filter(item => picked.includes(item.unit_id)).map(item => item.unit_id) : []
   const request: QuoteRequest | null = ordered.length ? { kind, ...(kind === 'ADD_OBJECT' ? {} : { cycle }), object_ids: ordered } : null
   const { quote, busy, failure, price, send } = useQuote(client, org, request, onSubmitted)
+  // 和刚打开时一样就不算填过
+  useUnsavedGuard(busy === 'submit' || cycle !== 'MONTH' || picked.length !== initial.length || picked.some(id => !initial.includes(id)))
   const toggle = (id: string, on: boolean) => setPicked(prior => on ? [...prior.filter(value => value !== id), id] : prior.filter(value => value !== id))
   const selected = objects.status === 'ready' ? objects.value.filter(item => ordered.includes(item.unit_id)) : []
   const units = selected.reduce((sum, item) => sum + (item.units ?? 0), 0)
@@ -227,6 +230,7 @@ function PickPanel({ kind, client, org, onClose, onSubmitted }: { kind: Exclude<
 function AddonPanel({ client, org, onClose, onSubmitted }: { client: ApiClient; org: string; onClose: () => void; onSubmitted: () => void }) {
   const [ratio, setRatio] = useState<number>(ADDON_TIERS[0])
   const { quote, busy, failure, price, send } = useQuote(client, org, { kind: 'ADDON', addon_ratio: ratio }, onSubmitted)
+  useUnsavedGuard(busy === 'submit' || ratio !== ADDON_TIERS[0])
   return (
     <Card title={panelTitle.ADDON} actions={<Button size="sm" variant="text" onClick={onClose}>收起</Button>} className="ai-membership__panel">
       <p className="ai-membership__muted">加量只在本周有效，周一 0 点随额度一起重置。</p>

@@ -1,8 +1,8 @@
-// 探头型号：公司提的在最上面，中间是平台名单，下面是各公司自己加的和没核对完的草稿。
+// 探头型号：公司提的在最上面，中间是平台名单，下面是各公司自己加的，没核对完的草稿收在最后。
 import { useEffect, useRef, useState } from 'react'
 import { pickCompany, rememberedCompany, switchCompany, useMyCompanies, useSelectedCompanyId, useUnsavedGuard } from '../companySelection'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Table } from '../design'
-import { day } from '../devices/box/Line'
+import { day, when } from '../devices/box/Line'
 import { DialogForm } from '../devices/dialogs/shared'
 import { devicesApi, type ModelRequest, type PlatformModel } from '../devices/devices.api'
 import { plainError } from '../pondBoard/api'
@@ -10,7 +10,7 @@ import type { ProtocolMetric } from '../types'
 import { useCommand } from '../useCommand'
 import { AddToList, EditModel } from './ModelForm'
 import { NewModel, type NewModelStart } from './NewModel'
-import { measures, modelKey, modelText, readCatalog, readMetrics, USE_KINDS, type CompanyCatalog, type CompanyModel } from './ops.api'
+import { draftGroups, measures, modelKey, modelText, readCatalog, readMetrics, USE_KINDS, type CompanyCatalog, type CompanyModel } from './ops.api'
 import './ops.css'
 
 type Loaded = { models: PlatformModel[]; requests: ModelRequest[]; metrics: ProtocolMetric[] }
@@ -89,15 +89,30 @@ function CompanyModels({ org, userId, mine, revision, data, onAdd, onDraft }: {
       {mine.companies.length > 0 && <Select label="公司" value={org} onChange={event => { switchCompany(event.target.value, userId) }} options={mine.companies.map(item => ({ value: item.organization_id, label: item.name }))} />}</div>
     {mine.state === 'failed' ? <ErrorState compact message="公司没有读取成功。" onRetry={mine.reload} /> : failed ? <ErrorState compact message="这家公司的型号没有读取成功。" onRetry={() => setAttempt(value => value + 1)} />
       : mine.state === 'ready' && !org ? <EmptyState compact title="还没有公司" /> : !catalog ? <Loading compact /> : !own.length && !drafts.length ? <EmptyState compact title="这家公司没有自己加的型号" />
-        : <ul className="devices-card">
-          {drafts.map(item => <li key={item.draft_id} className="devices-row">
-            <div className="ops-model"><strong>{item.model_name}</strong><span className="devices-muted">{item.manufacturer}</span></div><span><Pill tone="info">没核对完</Pill></span>
-            <Button size="sm" className="devices-row__action" aria-label={`接着核对：${item.model_name}`} onClick={() => onDraft(item.draft_id)}>接着核对</Button></li>)}
+        : <>{own.length > 0 && <ul className="devices-card">
           {own.map(item => <li key={modelKey(item.template)} className="devices-row">
             <div className="ops-model"><strong>{modelText({ model_name: item.model_name, version: item.template.version })}</strong><span className="devices-muted">{item.manufacturer}</span></div><span>{measures(item.template, data.metrics)}</span>
             <Button size="sm" className="devices-row__action" aria-label={`加到平台名单：${item.model_name}`} onClick={() => onAdd(item)}>加到平台名单</Button></li>)}
         </ul>}
+          {drafts.length > 0 && <Drafts drafts={drafts} onDraft={onDraft} />}</>}
   </section>
+}
+
+function Drafts({ drafts, onDraft }: { drafts: CompanyCatalog['drafts']; onDraft: (draftId: string) => void }) {
+  const open = (item: CompanyCatalog['drafts'][number], time: string) =>
+    <Button size="sm" className="devices-row__action" aria-label={['接着核对：' + item.model_name, time].filter(Boolean).join('，')} onClick={() => onDraft(item.draft_id)}>接着核对</Button>
+  return <details className="ops-drafts"><summary>没核对完 {drafts.length} 份</summary>
+    <ul className="devices-card">{draftGroups(drafts).map(group => {
+      const [latest] = group, time = latest.created_at ? when(latest.created_at) : ''
+      if (group.length === 1) return <li key={latest.draft_id} className="devices-row">
+        <div className="ops-model"><strong>{latest.model_name}</strong><span className="devices-muted">{latest.manufacturer}</span></div><span className="devices-muted ds-num">{time}</span>{open(latest, '')}</li>
+      return <li key={latest.draft_id}><details className="ops-draft-group">
+        <summary><strong>{latest.model_name}</strong><span className="devices-muted ds-num">{group.length} 份{time && `，最近 ${time}`}</span></summary>
+        <ul>{group.map(item => <li key={item.draft_id} className="devices-row">
+          <span className="ds-num">{item.created_at ? when(item.created_at) : item.draft_id.slice(-8)}</span><span className="devices-muted">{item.manufacturer}</span>{open(item, item.created_at ? when(item.created_at) : item.draft_id.slice(-8))}</li>)}</ul>
+      </details></li>
+    })}</ul>
+  </details>
 }
 
 function HandleRequest({ request, models, onNew, onClose, onDone }: { request: ModelRequest; models: PlatformModel[]; onNew: () => void; onClose: (failed?: boolean) => void; onDone: (message: string) => void }) {

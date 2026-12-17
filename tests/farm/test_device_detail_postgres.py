@@ -154,6 +154,42 @@ def test_pond_member_opens_only_own_boxes_and_never_sees_other_ponds(collection_
         assert hidden.value.status == 404
 
 
+def test_credential_expiry_is_only_for_those_who_see_technical_data(collection_scene):
+    c = collection_scene
+    gateway = c.gateways[0]
+    c.deploy(gateway, c.s.ids["ua"])
+    peer = _scope_peer_to(c, c.s.ids["ua"])
+    now = datetime.now(UTC)
+    with c.s.owner() as owner:
+        owner.execute("SET LOCAL session_replication_role=replica")  # 只为造数：不走凭据申请
+        owner.execute("INSERT INTO iot.mqtt_identities(gateway_id,node_id,username,client_id,credential_version,"
+                      "status,sync_status,source_policy,expires_at)"
+                      " VALUES(%s,%s,%s,%s,1,'ACTIVE','SYNCED','DEVICE',%s)",
+                      (gateway, *["t29-" + gateway] * 3, now + timedelta(days=20)))
+
+    def expire(at):
+        with c.s.owner() as owner:
+            owner.execute("SET LOCAL session_replication_role=replica")
+            owner.execute("UPDATE iot.mqtt_identities SET expires_at=%s WHERE gateway_id=%s", (at, gateway))
+
+    def texts(page):
+        return [n["text"] for n in page["notices"] if n["code"] == "CREDENTIAL_EXPIRY"]
+
+    page = detail(c, gateway)
+    assert len(texts(page)) == 1 and page["technical"]["credential_state"] == "EXPIRING"
+    assert page["technical"]["credential_expires_at"] == (now + timedelta(days=20)).isoformat()
+    expire(now - timedelta(days=1))
+    page = detail(c, gateway)
+    assert (page["box"]["state"], page["box"]["state_text"]) == ("ACCESS_STOPPED", "接入凭据已到期，平台不收数据")
+    assert texts(page) == []  # 状态那句已经说了
+    for at in (now + timedelta(days=20), now - timedelta(days=1)):
+        expire(at)
+        page = detail(c, gateway, peer)
+        assert page["technical"] is None and "凭据" not in json.dumps(page, default=str, ensure_ascii=False)
+    expire(now + timedelta(days=300))
+    assert texts(detail(c, gateway)) == []
+
+
 def test_other_company_and_insurer_get_404(places, ins):
     foreign = str(uuid4())
     with platform() as owner:

@@ -38,3 +38,12 @@ export const measures = (template: unknown, metrics: ProtocolMetric[]) =>
 export const modelKey = (item: Pick<PlatformModel, 'template_id' | 'version'>) => `${item.template_id}@${item.version}`
 /** 型号写法；改过版的带上第几版，免得两行一样。 */
 export const modelText = (item: { model_name: string; version: number }) => item.model_name + (item.version > 1 ? `（第 ${item.version} 版）` : '')
+/** 没核对完的草稿：同名的放一组，新的在前。 */
+export function draftGroups(drafts: CompanyCatalog['drafts']): Array<CompanyCatalog['drafts']> {
+  const groups = new Map<string, CompanyCatalog['drafts']>()
+  for (const item of [...drafts].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))) {
+    const name = item.model_name.replace(/\s/g, '').toLowerCase()
+    groups.set(name, [...groups.get(name) ?? [], item])
+  }
+  return [...groups.values()]
+}
