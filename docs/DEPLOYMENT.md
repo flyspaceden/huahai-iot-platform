@@ -4780,7 +4780,7 @@ stat -c '%a %U:%G %n' /var/lib/huahai-camera-intake/keys/*.key   # 600 huahai-ca
 
 ### 25.6 放行农事路由，发布代码，装两个单元
 
-**先放行电脑后台要用的 8 条农事路由，再发代码。** 按 `deploy/farm/nginx-farm-route-map.conf.example` 里带 `camera` 和 `sample-trees` 的各行，加进边缘和中继两层 map 的 `$huahai_farm_route_allowed`；每层改前备份，`nginx -t` 通过再 `nginx -s reload`。旧代码遇到新路径只回 404，先加没有影响；反过来先发网页，客户选中地块时会看到“摄像头资料没有读取成功”。和第 24 章的 2 条路由同批上线时可以一次加完。
+**先放行电脑后台要用的 8 条农事路由，再发代码。** 按 `deploy/farm/nginx-farm-route-map.conf.example` 里带 `camera` 和 `sample-trees` 的各行，加进边缘和中继两层 map 的 `$huahai_farm_route_allowed`；每层改前备份，`nginx -t` 通过再 `nginx -s reload`。旧代码遇到新路径只回 404，先加没有影响；反过来先发网页，有权登记的人在基地页从“更多”打开“摄像头”时，会看到“摄像头资料没有读取成功”；已经登记过相机的基地，一打开基地页就会看到。和第 24 章的 2 条路由同批上线时可以一次加完。
 
 然后按 `docs/operations/deploy-script.md` 发后端和网页（这时主机上还没有这两个单元，`check` 会打印“可选单元 …：未安装，本次不管它”）：
 
@@ -4864,7 +4864,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/control
 f=$(ls /data/huahai-camera/photos | head -1); runuser -u huahai-iot-admin -- head -c 3 "/data/huahai-camera/photos/$f" | od -An -tx1      # ff d8 ff
 ```
 
-**停用一台装了相机的盒子时，先在后台把它的相机拆除**，否则地块页会一直显示“没收到”和“掉线”。
+**停用一台装了相机的盒子时，先在后台把它的相机拆除**，否则基地页会一直显示“没收到”和“掉线”。
 **停用地块时，先停用对着它的视角**：盒子装在别的地块上时，系统不会拦，照片会继续入库。
 执行过 120 之后，不要再单独重跑 090、094、102：它们会把文件用途改回旧的清单，去掉摄像头那三种。
 

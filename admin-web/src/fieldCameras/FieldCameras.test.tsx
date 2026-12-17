@@ -35,7 +35,7 @@ function mockClient(routes: Record<string, unknown>) {
 
 it('显示轮次状态和照片墙，没有编辑权限时不显示登记', async () => {
   const m = mockClient({ 'GET /units/u1/cameras': SECTION })
-  render(<FieldCameras client={m.client} company="org" unitId="u1" permissions={['structure.unit.read']} />)
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)
   expect(await screen.findByRole('button', { name: /09:00 没收到/ })).toBeInTheDocument()
   expect(within(screen.getByRole('row', { name: /2号/ })).getByText('掉线')).toBeInTheDocument()
   expect(await screen.findByRole('img', { name: 'S03 特写' })).toHaveAttribute('src', 'blob:h1')
@@ -45,7 +45,7 @@ it('显示轮次状态和照片墙，没有编辑权限时不显示登记', asyn
 
 it('改拍照计划带上版本号', async () => {
   const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'PUT /units/u1/camera-boxes/g1/schedule': { ...SECTION.boxes[0].schedule, version: 2 } })
-  render(<FieldCameras client={m.client} company="org" unitId="u1" permissions={['structure.unit.read', 'structure.unit.update']} />)
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
   fireEvent.click(await screen.findByRole('tab', { name: '拍照计划' }))
   fireEvent.click(within(screen.getByRole('group', { name: '几点拍' })).getByRole('button', { name: '5点' }))
   fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
@@ -58,7 +58,7 @@ it('改拍照计划带上版本号', async () => {
 it('保存时断网，再点保存沿用同一个操作编号', async () => {
   let tries = 0
   const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'POST /units/u1/camera-views': () => { if (!tries++) throw new FarmRequestError('NETWORK_UNAVAILABLE', '网络连接失败'); return SECTION.views[0] } })
-  render(<FieldCameras client={m.client} company="org" unitId="u1" permissions={['structure.unit.read', 'structure.unit.update']} />)
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
   fireEvent.click(await screen.findByRole('tab', { name: '视角' }))
   fireEvent.click(screen.getByRole('button', { name: '修改' }))
   fireEvent.click(screen.getByRole('button', { name: '保存' }))
@@ -80,7 +80,7 @@ it('照片墙 13 张图同时在取的不超过 4 张，最后都取到', async 
     active--
     return 'blob:' + asset
   })
-  render(<FieldCameras client={m.client} company="org" unitId="u1" permissions={['structure.unit.read']} />)
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)
   await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(13))
   expect(most).toBe(4)
 })

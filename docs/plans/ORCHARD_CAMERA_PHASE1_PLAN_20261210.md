@@ -210,7 +210,7 @@
 - `scripts/provision_sensor_database_login.py`（加 `camera-intake` 一项）
 - `deploy/farm/nginx-admin-edge-farm-vhost.conf.example`、`deploy/farm/nginx-admin-relay-farm-vhost.conf.example`、`deploy/farm/nginx-farm-route-map.conf.example`、`deploy/farm/farm-api.env.example`、`deploy/farm/huahai-iot-admin-farm.conf.example`
 - `docs/DEPLOYMENT.md`（新加一节，标“未部署”）
-- `admin-web/src/FarmFieldRegistry.tsx`（选中地块下面挂摄像头分区）
+- `admin-web/src/places/BasePage.tsx`（基地页最后一段“摄像头”，用 `fieldCameras/BaseCameras.tsx` 选地块；原定挂在 `FarmFieldRegistry.tsx`，2026-12-16 用户决定改到基地页）、`src/huahai_iot_farm/bases.py`（基地加 `cameras`，地块加 `has_cameras`）
 
 **可同时做的任务：** Task 1、3、9 互不依赖。Task 2 等 1；Task 4 等 2、3；Task 5 等 1；Task 6 等 2、5（同改 `api.py`、路由表）；Task 7 等 2、6（同改 `runtime.py`）；Task 8 等 3（只改部署文件和文档，名字按约定 E）；Task 10 最后。
 
@@ -634,7 +634,7 @@ git commit -m "chore(deploy): 摄像头收图服务、例行任务和两层 ngin
 
 **Files:**
 - Create: `admin-web/src/fieldCameras/api.ts`、`FieldCameras.tsx`、`CameraForms.tsx`、`fieldCameras.css`、`FieldCameras.test.tsx`
-- Modify: `admin-web/src/FarmFieldRegistry.tsx`（选中地块的编辑区下面挂 `<FieldCameras client company unitId permissions/>`）
+- Modify: `admin-web/src/places/BasePage.tsx`（气象站之后懒加载 `<BaseCameras client company units canEdit focus/>`；原定挂在 `FarmFieldRegistry.tsx`，2026-12-16 改到基地页）
 
 **Interfaces:**
 - Consumes: 约定 D 的接口和返回形状；`FarmClient.request` / `organizationPath` / `mediaUrl` / `releaseFarmMediaUrl`（`admin-web/src/api/farm.ts`）。

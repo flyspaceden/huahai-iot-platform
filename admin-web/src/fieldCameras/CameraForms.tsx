@@ -156,7 +156,7 @@ function ScheduleForm({ api, box, onSaved }: { api: CameraApi; box: CameraBox; o
     return { method: 'PUT', path: `/camera-boxes/${encodeURIComponent(box.gateway_id)}/schedule`, body: { expected_version: version, ...plan, capture_hours: sorted(plan.capture_hours), ai_hours: sorted(plan.ai_hours) } }
   })
   return <form className="field-cameras-form" aria-label={`${box.name}拍照计划`} onSubmit={event => { event.preventDefault(); void save() }}>
-    <h4>{box.name}</h4>
+    <h3>{box.name}</h3>
     <Hours label="几点拍" hours={Array.from({ length: 24 }, (_, hour) => hour)} value={draft.capture_hours} onChange={capture_hours => setDraft({ ...draft, capture_hours, ai_hours: draft.ai_hours.filter(hour => capture_hours.includes(hour)) })} />
     <Hours label="交给 AI 的轮次" hours={draft.capture_hours} value={draft.ai_hours} onChange={ai_hours => setDraft({ ...draft, ai_hours })} />
     <div className="field-cameras-night">

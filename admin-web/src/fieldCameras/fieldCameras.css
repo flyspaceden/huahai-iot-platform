@@ -1,9 +1,12 @@
-/* 地块“摄像头”分区：只用 tokens.css 变量；放在哪个页面都不依赖外层样式。 */
-.field-cameras { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-20); min-width: 0; margin-top: var(--sp-24); padding-top: var(--sp-20); border-top: 1px solid var(--line); color: var(--ink); }
-.field-cameras > header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); }
-.field-cameras h3, .field-cameras h4 { margin: 0; }
-.field-cameras h3 { font-size: var(--fs-16); }
-.field-cameras h4 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); font-size: var(--fs-14); }
+/* 基地页“摄像头”：只用 tokens.css 变量；段头的样子来自 places.css 的 .places-section。 */
+.field-cameras-section h2 { flex: 0 0 auto; scroll-margin-top: var(--sp-24); }
+.field-cameras-section h2:focus { outline: none; }
+.field-cameras-section > header > .ds-btn { flex: 0 0 auto; margin-left: auto; }
+/* 标题已经说明选的是什么，标签只留给读屏 */
+.field-cameras-picker { flex: 0 1 240px; }
+.field-cameras-picker .ds-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.field-cameras { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-20); min-width: 0; color: var(--ink); }
+.field-cameras h3 { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); font-size: var(--fs-14); }
 .field-cameras-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); }
 
 .field-cameras-rounds { display: flex; flex-wrap: wrap; gap: var(--sp-8); }

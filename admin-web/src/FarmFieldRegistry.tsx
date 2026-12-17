@@ -4,7 +4,6 @@ import type { FarmPage } from './farmTypes'
 import './farm-unit-registry.css'
 import './farm-field-registry.css'
 import { Button, NumberField, Select, TextField } from './design'
-import { FieldCameras } from './fieldCameras/FieldCameras'
 
 /** 地块：生产单元里 unit_type=FIELD 的那一类；作物和土壤放在单独的地块档案里。 */
 type Field = { unit_id: string; station_id: string; group_id: string; unit_type: string; name: string; area_value: string | null; area_unit: string | null; status: string; version: number }
@@ -204,5 +203,5 @@ export default function FarmFieldRegistry({ client, company, permissions, onSave
           <Button variant="text" size="sm" disabled={busy} onClick={() => { setCreating(false); setSelected(null); setDraft(blank()); setError('') }}>{creating ? '取消' : '收起'}</Button>
         </div>
       </form>}
-    </div>{selected && canRead && <FieldCameras client={client} company={company} unitId={selected.unit_id} permissions={permissions} />}</section>
+    </div></section>
 }
