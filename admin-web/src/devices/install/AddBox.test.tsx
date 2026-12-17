@@ -396,10 +396,11 @@ it('上次登记结果不明，换成另一台可重新开始的盒子：用它�
   fireEvent.click(await button('接着装'))
   await waitFor(() => expect(mutate.mock.calls.find(([path]) => path.includes('/restart'))?.[2]).toMatchObject({ display_name: '乙盒子' }))
 })
-it('换新并报废旧盒子：接回来的先问一次再换，写明不能恢复，显示还没存上的原因', async () => {
+it('换新并报废旧盒子：接回来的先问一次再换，写明不能恢复，显示还没收到设置，收到后那句话自己消失', async () => {
   server = session({ gateway_id: ids.otherBox, name: '新盒子', phase: 'WAITING_DEVICE', version: 6 })
   const before = request.getMockImplementation()!
-  request.mockImplementation(async (path: string, ...rest) => path === '/device-replacements' ? { replacement_id: 'r', state: 'DONE', steps: [], blocked: null, pending_reason: '新盒子还没收到设置' } : before(path, ...rest))
+  let received = false
+  request.mockImplementation(async (path: string, ...rest) => path.startsWith('/device-replacements') ? { replacement_id: 'r', state: 'DONE', steps: [], blocked: null, pending_reason: received ? null : '新盒子还没收到设置' } : before(path, ...rest))
   open(`&replace=${ids.box}&old_disposition=SCRAPPED`)
   await waitFor(() => expect(screen.getByText('连上网络')).toHaveAttribute('data-state', 'current'))
   move('READY')
@@ -409,7 +410,9 @@ it('换新并报废旧盒子：接回来的先问一次再换，写明不能恢�
   fireEvent.click(go)
   expect(await screen.findByText('新盒子还没收到设置')).toBeVisible()
   expect(request).toHaveBeenCalledWith('/device-replacements', 'POST', expect.objectContaining({ new_gateway_id: ids.otherBox, old_disposition: 'SCRAPPED' }))
-}, 12000)
+  received = true
+  await waitFor(() => expect(screen.queryByText('新盒子还没收到设置')).not.toBeInTheDocument(), { timeout: 7000 })
+}, 20000)
 it('甲在等上线时再装一台：重新选塘，乙登记成新的，甲的没被动；换新没有这个按钮', async () => {
   const first = session({ id: 'session-a', name: '甲盒子', phase: 'WAITING_DEVICE', version: 6 })
   const before = read.getMockImplementation()!

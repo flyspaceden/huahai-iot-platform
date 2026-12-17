@@ -81,6 +81,7 @@ function ControlLine({ client, org, gatewayId, canPause, canConfirm, onSaved }: 
   useEffect(() => { void load(); return () => { ticket.current += 1 } }, [load])
   const { run, busy, uncertain, error } = useCommand<object>(undefined, async () => { await load(); return undefined })
   const control = options?.source.control, paused = control?.state === 'PAUSED', snapshot = control?.confirmation_snapshot
+  // 装好以后没换过地方的盒子没有可确认的内容：不是谁暂停的，也点不了重新确认
   const verb = paused ? '重新确认' : '暂停'
   const locked = busy || uncertain
   const submit = async (event: FormEvent) => {
@@ -94,7 +95,7 @@ function ControlLine({ client, org, gatewayId, canPause, canConfirm, onSaved }: 
   return <>
     <Line name="控制" action={failed ? <Button variant="text" size="sm" onClick={() => { void load() }}>重新读取</Button>
       : control && (paused ? canConfirm && snapshot : canPause) && <Button variant="text" size="sm" onClick={() => setAsking(true)}>{verb}控制</Button>}>
-      {failed ? '没有读出来' : !control ? '正在读取…' : paused ? '已暂停' : '已确认'}</Line>
+      {failed ? '没有读出来' : !control ? '正在读取…' : !paused ? '已确认' : snapshot ? '已暂停' : '还不能远程控制'}</Line>
     {asking && <Dialog open title={`${verb}控制`} onClose={() => setAsking(false)} closeDisabled={locked} closeOnScrim={false}
       footer={<><Button disabled={locked} onClick={() => setAsking(false)}>取消</Button><Button variant="primary" type="submit" form="box-control" loading={busy} disabled={!reason.trim()}>{verb}</Button></>}>
       <form id="box-control" className="box-form" onSubmit={event => { void submit(event) }}>

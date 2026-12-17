@@ -8,7 +8,7 @@ import { useFarmCompany } from '../../pondBoard/useFarmCompany'
 import SensorAddressMaintenance from '../../SensorAddressMaintenance'
 import type { AuthenticatedUser } from '../../types'
 import { uiError } from '../../uiError'
-import { useCommand } from '../../useCommand'
+import { notFound, useCommand } from '../../useCommand'
 import BoxPondProvider, { useBoxPondStopped } from '../BoxPondProvider'
 import { canDo, devicesApi, isPlatformStaff, openDevice, useDeviceAccess, useOpenDeviceId, type BoxDetail, type DeviceAccess, type ModelRequest, type UseKind } from '../devices.api'
 import { DialogForm, freeAddress, portName, validAddress } from '../dialogs/shared'
@@ -32,17 +32,17 @@ export function AddProbe(_: { user: AuthenticatedUser }) {
 
 function AddProbePage({ deviceId, onRestart }: { deviceId: string; onRestart: () => void }) {
   const { client, org, error, permissions } = useFarmCompany(), access = useDeviceAccess(permissions)
-  const [detail, setDetail] = useState<BoxDetail | null>(null), [problem, setProblem] = useState('')
+  const [detail, setDetail] = useState<BoxDetail | null>(null), [problem, setProblem] = useState(''), [missing, setMissing] = useState(false)
   const allowed = !!org && canDo(access, org, 'ADD_PROBE')
   useEffect(() => {
     if (!allowed || !deviceId) return
     let live = true
-    devicesApi.box(client, org, deviceId).then(value => { if (live) setDetail(value) }, reason => { if (live) setProblem(uiError(reason, '这台盒子没有读出来，请重试。')) })
+    devicesApi.box(client, org, deviceId).then(value => { if (live) setDetail(value) }, reason => { if (live) { if (notFound(reason)) setMissing(true); else setProblem(uiError(reason, '这台盒子没有读出来，请重试。')) } })
     return () => { live = false }
   }, [allowed, client, org, deviceId])
 
   const shell = (children: ReactNode) => <InstallShell title="加探头" place={detail && whereIs(detail)} steps={STEPS} current={0} onBack={() => openDevice(deviceId || null)}>{children}</InstallShell>
-  if (!deviceId) return shell(<EmptyState title="先选一台盒子" compact action={<Button variant="primary" onClick={() => openDevice(null)}>去选盒子</Button>} />)
+  if (!deviceId || missing) return shell(<EmptyState title={missing ? '没有这台盒子' : '先选一台盒子'} compact action={<Button variant="primary" onClick={() => openDevice(null)}>去选盒子</Button>} />)
   if (error || problem) return shell(<ErrorState message={error || problem} onRetry={onRestart} compact />)
   if (org && !allowed) return shell(<p role="alert">当前账号不能加探头，请联系公司负责人。</p>)
   if (!detail) return shell(<Loading compact />)
