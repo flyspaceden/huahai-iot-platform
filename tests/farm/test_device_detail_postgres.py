@@ -338,6 +338,38 @@ def test_company_wide_means_the_members_scope(collection_scene):
     c.run(lambda tx: collection.detach(tx, gateway, back), ids["peer"], iam_stations=[ids["a"]])
 
 
+def test_address_profile_stays_after_the_model_is_hidden(collection_scene):
+    """平台收起型号以后，在用的探头照样知道用哪种方式改地址；只看塘的人不给。"""
+    c = collection_scene
+    gateway, ids = c.gateways[0], c.s.ids
+    c.deploy(gateway, ids["ua"])
+    c.register()
+
+    def profiles(user=None):
+        page = c.run(lambda tx: device_detail.detail(tx, gateway), *([user] if user else []))
+        return page["scope"], {(p["address_profile"], p["use_kind"]) for p in page["probes"]}
+
+    def model(sql, *params):
+        with c.s.owner() as owner:
+            owner.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过草稿和发布人外键
+            owner.execute(sql, params)
+
+    assert profiles() == ("COMPANY", {(None, None)})  # 不在平台名单里
+    model("INSERT INTO iot.sensor_template_platform(template_id,version,source_organization_id,manufacturer,"
+          "model_name,protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
+          "source_draft_id,published_by,published_at,display_name,use_kind,address_profile,status,updated_by)"
+          " VALUES('synthetic-collection',1,%s,'合成厂家','合成型号','MODBUS_RTU','{}',%s,'[]','[]',"
+          "gen_random_uuid(),gen_random_uuid(),now(),'合成探头','SOIL','SOIL5_ID_07D0_V1','LISTED',gen_random_uuid())",
+          ids["org"], "a" * 64)
+    try:
+        assert profiles() == ("COMPANY", {("SOIL5_ID_07D0_V1", "SOIL")})
+        model("UPDATE iot.sensor_template_platform SET status='HIDDEN' WHERE template_id='synthetic-collection'")
+        assert profiles() == ("COMPANY", {("SOIL5_ID_07D0_V1", "SOIL")})
+        _scope_peer_to(c, ids["ua"])
+        assert profiles(ids["peer"]) == ("PONDS", {(None, "SOIL")})
+    finally:
+        model("DELETE FROM iot.sensor_template_platform WHERE template_id='synthetic-collection'")
+
 def test_keeper_of_one_base_works_as_before(collection_scene):
     """只管一个基地的设备员，网页登录带着他那份基地清单：自己基地里没装的看得到、能动，别的基地的看不到。"""
     c = collection_scene
@@ -381,6 +413,60 @@ def test_keeper_of_one_base_works_as_before(collection_scene):
             client_command_id=uuid4(), expected_version=1, action="START")))
     assert elsewhere.value.status == 404
 
+
+@pytest.mark.parametrize("listed", [None, ("a", "b")])
+def test_keeper_of_one_base_and_one_pond_elsewhere(collection_scene, listed):
+    """A 整基地 + B 一口塘：B 没装的盒子，维修单也看不到、改不了。小程序不带基地清单，网页带 A+B。"""
+    c = collection_scene
+    ids, loose = c.s.ids, c.gateways[0]
+    foreign = add_box(c, {1: (AT, 1)})["gateway"]
+    with c.s.owner() as owner:
+        owner.execute("SET LOCAL session_replication_role=replica")  # 只为造数：把这台放到另一个基地
+        for table in ("iot.gateways", "iot.sensor_configuration_versions"):
+            owner.execute(f"UPDATE {table} SET station_id=%s WHERE gateway_id=%s", (ids["b"], foreign))
+    for column, value in (("station_id", ids["a"]), ("unit_id", ids["ub"])):
+        c.sql(
+            f"INSERT INTO farm.member_scopes(organization_id,membership_id,{column},granted_by)"
+            " SELECT %s,membership_id,%s,%s FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s",
+            (ids["org"], value, ids["user"], ids["org"], ids["peer"]))
+    for code in ("read", "deploy"):
+        c.s.grant(ids["peer"], "collection." + code, True)
+    mine, other = report(c, "GATEWAY", loose), report(c, "GATEWAY", foreign)
+    stations = [ids[key] for key in listed] if listed else None
+
+    def read(call):
+        return c.run(call, ids["peer"], iam_stations=stations)
+
+    def complete(order):
+        return read(lambda tx: device_board.update_order(tx, order["order_id"], m.WorkOrderUpdate(
+            client_command_id=uuid4(), expected_version=1, action="COMPLETE", resolution="FIXED")))
+
+    assert [o["order_id"] for o in read(device_board.list_orders)["items"]] == [mine["order_id"]]
+    with pytest.raises(FarmError) as hidden:
+        complete(other)
+    assert hidden.value.status == 404
+    assert complete(mine)["status"] == "DONE"
+
+
+def test_order_of_a_box_that_left_the_company_does_not_break_the_pages(collection_scene, monkeypatch):
+    c = collection_scene
+    kept, gone = c.gateways
+    c.deploy(kept)
+    finish(c, report(c, "GATEWAY", kept), "REPLACED")
+    finish(c, report(c, "GATEWAY", gone), "REPLACED")
+    monkeypatch.setattr(device_board, "FOLLOW_UP_SINCE", AT)
+    organization = str(uuid4())
+    with c.s.owner() as owner:
+        owner.execute("SET LOCAL session_replication_role=replica")  # 只为造数：把这台放到别家公司的基地
+        owner.execute("INSERT INTO iot.organizations(organization_id,name) VALUES(%s,%s)",
+                      (organization, "别家公司" + organization[:6]))
+        station = str(uuid4())
+        owner.execute(
+            "INSERT INTO iot.stations(station_id,organization_id,station_code,name,station_type)"
+            " VALUES(%s,%s,%s,'别家基地','AQUACULTURE')", (station, organization, "T4-" + station[:12]))
+        owner.execute("UPDATE iot.gateways SET station_id=%s WHERE gateway_id=%s", (station, gone))
+    assert [i["device_id"] for i in c.run(lambda tx: device_board.devices(tx))["items"]] == [kept]
+    assert [n["action"] for n in detail(c, kept)["notices"]] == ["REPLACE_BOX"]
 
 def test_follow_up_rules_for_boxes():
     closed = datetime(2026, 12, 20, tzinfo=UTC)

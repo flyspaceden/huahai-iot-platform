@@ -231,19 +231,19 @@ def _probe_address(installation):
     }
 
 
-def _use_kinds(tx, probes):
-    """{探头编号: WATER|SOIL|WEATHER}，型号编号和版本都要对上；不在平台型号名单里的不给。
+def _platform_models(tx, probes):
+    """{探头编号: 平台型号（use_kind、address_profile）}，型号编号和版本都要对上；不在平台型号名单里的不给。
     名单里已不列出的型号也算：在用的探头还要认。"""
     if not probes:
         return {}
-    kinds = {
-        (row["template_id"], row["version"]): row["use_kind"]
-        for row in tx.all("SELECT template_id,version,use_kind FROM farm.sensor_platform_models()")
+    models = {
+        (row["template_id"], row["version"]): row
+        for row in tx.all("SELECT template_id,version,use_kind,address_profile FROM farm.sensor_platform_models()")
     }
     found = {}
     for probe in probes:
         template = (probe.device or {}).get("template") or {}
-        found[probe.device_id] = kinds.get((template.get("template_id"), template.get("version")))
+        found[probe.device_id] = models.get((template.get("template_id"), template.get("version"))) or {}
     return found
 
 
@@ -293,7 +293,9 @@ def _follow_ups(tx, facts, names):
     )
     box_of = {str(order["order_id"]): order["device_id"] for order in closed}
     found = {}
-    undone = [order for order in closed if order["resolution"] in {"RETIRED", "REPLACED"}]
+    # 只看手上有的设备：已经不在本公司的盒子，库里查它的位置会直接报错
+    undone = [order for order in closed if order["resolution"] in {"RETIRED", "REPLACED"}
+              and (order["device_id"] in facts.boxes or order["device_id"] in facts.probes)]
     kept = set()
     for kind in ("GATEWAY", "SENSOR"):
         kept |= device_facts.never_taken_off(
@@ -341,7 +343,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
     if unit_id is not None:
         boxes = [b for b in boxes if str((b.deployment or {}).get("unit_id")) == str(unit_id)]
         probes = [p for p in probes if str((p.deployment or {}).get("unit_id")) == str(unit_id)]
-    use_kinds = _use_kinds(tx, probes)
+    models = _platform_models(tx, probes)
     follow_ups = _follow_ups(tx, facts, names)
     orders = {
         str(r["device_id"]): r["n"]
@@ -378,6 +380,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
             "attached": None,
             "interval_seconds": None,
             "use_kind": None,
+            "address_profile": None,
             "onboarding": None,
             "notices": [],
             # 归到哪个数据状态（状态卡、筛选、概况、排序）；没有 link_state 时就是 data_status
@@ -444,7 +447,9 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
             **device_state.probe_state(probe, now),
             readings=device_state.probe_readings(probe),
             interval_seconds=probe.interval_seconds,
-            use_kind=use_kinds.get(probe.device_id),
+            use_kind=models[probe.device_id].get("use_kind"),
+            # 能用哪种方式改地址，属于技术资料；平台收起了型号，在用的探头照样能改
+            address_profile=models[probe.device_id].get("address_profile") if company_wide else None,
             **_probe_address(installation),
             # 采集配置待同步：探头看自己当前依据的换盒登记
             **_pending_view(list(pending.get(basis, [])), visible_gateways),

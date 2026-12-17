@@ -1,7 +1,7 @@
 """盒子页一次取齐：一台盒子的状态和提示、探头、维修单、发生过的事、程序和型号（只读）。
 
 看得到谁、状态怎么算都与设备清单同一份（device_facts.load、device_board.devices）；看不到的一律 404。
-按塘成员不给：技术资料（technical）、expected、机身编号、人名、升级记录；记录只留发生在他可见的塘里的。
+按塘成员不给：技术资料（technical）、探头的 address_profile、expected、机身编号、人名、升级记录；记录只留发生在他可见的塘里的。
 gateway_code、gateway_version、desired_revision 照给：网页换塘、改地址要用。"""
 
 from __future__ import annotations
