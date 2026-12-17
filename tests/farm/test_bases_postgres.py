@@ -53,8 +53,8 @@ def add_box(ins, unit_id, name, *, seen=True, cancelled=False):  # noqa: F811
             )
         c.execute(
             "INSERT INTO farm.gateway_pond_targets(organization_id,station_id,unit_id,gateway_id,recorded_by,"
-            "onboarding_id) VALUES(%s,%s,%s,%s,%s,%s)",
-            (ins.org, ins.station, unit_id, box, ins.admin, session),
+            "onboarding_id,recorded_at) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+            (ins.org, ins.station, unit_id, box, ins.admin, session, now - timedelta(hours=3)),
         )
     return box, configs[1]["config"]
 
@@ -66,7 +66,7 @@ def register_probe(ins, box, config):  # noqa: F811
             client_command_id=uuid4(), reason="测试登记",
             expected=collection_repo.expected(tx, {("GATEWAY", box)}),
             gateway_id=box, config_revision=1, technical_asset_id=config["devices"][0]["asset_id"],
-            occurred_at=datetime.now(UTC), name="溶氧探头"))
+            occurred_at=datetime.now(UTC) - timedelta(hours=2), name="溶氧探头"))
 
     ins.repository().run(UUID(ins.s.ids.people["超管"]), UUID(ins.org), apply)
 

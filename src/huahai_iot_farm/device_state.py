@@ -48,11 +48,19 @@ def _ago(delta) -> str:
 def _no_data(probe, now) -> bool:
     """只看时间，不看质量：质量差但还在上报的探头，问题不在接线。"""
     limit = max(DELAYED_AFTER, timedelta(seconds=3 * (probe.interval_seconds or 0)))
-    return probe.last_data_at is None or now - probe.last_data_at > limit
+    # 刚装上、刚换塘的还没到第一次读数，从那时算起
+    times = (probe.last_data_at, probe.installed_at, probe.deployed_at)
+    since = max((at for at in times if at is not None), default=None)
+    return since is None or now - since > limit
 
 
 def _silent(probes, now) -> list:
     return [p for p in probes if p.installed and not p.disabled and _no_data(p, now)]
+
+
+def _in_progress(session, now) -> bool:
+    # 到点后后台先进 CANCEL_PENDING 再写 EXPIRED，所以按到期时间判断，不等阶段变
+    return session.phase not in CLOSED_PHASES and session.expires_at > now
 
 
 def _box_code(box, probes, now) -> str:
@@ -62,7 +70,9 @@ def _box_code(box, probes, now) -> str:
     # 只给从没装成过的盒子：装成过、有过探头或读数的，后来取消或过期的接入不算“安装中”
     unfinished = box.session and box.session.phase != "READY" and not box.ever_ready
     if unfinished and not box.has_probe and box.last_observed_at is None:
-        return "INSTALLING"
+        # 没装完就拆回、接入也结束了的，往下算“没装”；只能在原来那口塘重新开始，装回去才接得上
+        if box.deployment or _in_progress(box.session, now):
+            return "INSTALLING"
     if box.auth_status in {"QUARANTINED", "REVOKED"}:
         return "ACCESS_STOPPED"
     if not box.deployment:
@@ -80,9 +90,7 @@ def _box_code(box, probes, now) -> str:
 
 
 def _install_text(session, now):
-    # 到点后后台先进 CANCEL_PENDING 再写 EXPIRED，所以按到期时间判断，不等阶段变
-    open_now = session.phase not in CLOSED_PHASES and session.expires_at > now
-    if open_now and not session.mine:
+    if _in_progress(session, now) and not session.mine:
         return f"{session.actor_name or '有人'}正在装"
     step = INSTALL_STEPS.get(session.step)
     return f"上次做到“{step}”" if step else None

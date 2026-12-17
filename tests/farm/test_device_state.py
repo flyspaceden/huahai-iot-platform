@@ -31,10 +31,11 @@ def box(**changed):
     return device_facts.Box(**{**values, **changed})
 
 
-def probe(age=MINUTE, *, name="溶氧探头", interval=30, enabled=True, channels=(True,), review=False):
+def probe(age=MINUTE, *, name="溶氧探头", interval=30, enabled=True, channels=(True,), review=False,
+          since=timedelta(days=9)):
     return device_facts.Probe(
         device_id=uuid4(), asset_id="probe-1", name=name, gateway_id=uuid4(),
-        installation={"valid_from": NOW - timedelta(days=9)}, deployment=None if review else PLACE, unit=None,
+        installation={"valid_from": NOW - since}, deployment=None if review else PLACE, unit=None,
         needs_review=review, last_data_at=None if age is None else NOW - age,
         device={"interval_seconds": interval, "enabled": enabled,
                 "channels": [{"channel_id": str(n), "enabled": on} for n, on in enumerate(channels)]},
@@ -65,6 +66,10 @@ OLD_SESSION = session("EXPIRED", left=-HOUR)
         ({**BARE, "session": OLD_SESSION}, [], "NO_PROBE", "盒子已上线，还没有探头"),
         ({**BARE, "session": session("CANCELLED"), "last_hello_at": NOW - 7 * HOUR}, [], "OFFLINE",
          "7 小时没有联系，先看电源和网络"),
+        # 没装完就拆回：接入已经结束的算没装，还在进行的仍是安装中；装回塘里又变回安装中
+        ({**NEW, "deployment": None, "session": OLD_SESSION}, [], "NOT_INSTALLED", None),
+        ({**NEW, "deployment": None, "session": session()}, [], "INSTALLING", "装机员正在装"),
+        ({**NEW, "session": OLD_SESSION}, [], "INSTALLING", None),
         (BARE, [], "NO_PROBE", "盒子已上线，还没有探头"),
         # 待核对的探头按塘成员拿不到，只有盒子上的标记
         ({"needs_review": True}, [], "NEEDS_REVIEW", "安装记录对不上"),
@@ -76,6 +81,9 @@ OLD_SESSION = session("EXPIRED", left=-HOUR)
         ({"last_observed_at": NOW, "session": OLD_SESSION}, [probe()], "NORMAL", None),
         # 30 分钟读一次的探头，80 分钟没读数还在门槛内
         ({}, [probe(80 * MINUTE, interval=1800)], "NORMAL", None),
+        # 刚装上、还没到第一次读数：从装上那时算起，过了门槛才算没数据
+        ({}, [probe(None, since=MINUTE)], "NORMAL", None),
+        ({}, [probe(None, since=31 * MINUTE)], "PROBE_NO_DATA", "溶氧探头没有读数"),
         # 停用的探头不算没数据：探头级关了，或通道全关
         ({}, [probe(None, enabled=False), probe(None, channels=(False, False))], "NORMAL", None),
     ],

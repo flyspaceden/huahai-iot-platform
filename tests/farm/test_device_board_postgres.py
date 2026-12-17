@@ -576,3 +576,32 @@ def test_probe_use_kind_follows_the_platform_model_list(collection_scene):
     listed(1, "WATER")  # 已不列出的型号，在用的探头仍认
     assert row(board(c), sensor)["use_kind"] == "WATER"
     listed(None, None)
+
+
+def test_unfinished_box_taken_back_can_be_installed_again(collection_scene):
+    """没装完就拆回 → 没装，能装到塘；装回原塘 → 安装中，能重新开始。"""
+    from test_collection_postgres import AT
+
+    from huahai_iot_farm import collection_models as cm
+    from huahai_iot_farm import collection_service as service
+
+    c = collection_scene
+    gateway = c.gateways[0]
+    c.deploy(gateway)
+    actor = c.sql("SELECT created_by FROM iot.gateway_credentials WHERE gateway_id=%s", (gateway,))[0]["created_by"]
+    c.sql(
+        "INSERT INTO iot.gateway_onboardings(gateway_id,station_id,actor_id,key_hash,phase) "
+        "VALUES(%s,%s,%s,%s,'EXPIRED')",
+        (gateway, c.s.ids["a"], actor, uuid4().hex * 2),
+    )
+
+    def shown():
+        box = row(board(c), gateway)
+        return box["state"], box["next_action"], (box["onboarding"] or {}).get("restartable")
+
+    assert shown() == ("INSTALLING", "RESUME_INSTALL", True)
+    body = c.command(cm.GatewayRetirement, [("GATEWAY", gateway)], occurred_at=AT + timedelta(days=1))
+    c.run(lambda tx: service.detach(tx, gateway, body))
+    assert shown() == ("NOT_INSTALLED", "INSTALL", None)
+    c.deploy(gateway, when=AT + timedelta(days=2))
+    assert shown() == ("INSTALLING", "RESUME_INSTALL", True)
