@@ -14,6 +14,8 @@ const { adminApi, stations, stationOptions } = vi.hoisted(() => ({
   },
 }))
 vi.mock('./api', () => ({ adminApi }))
+// 这里只考外壳切页，盒子页自己的内容在 devices/ 里考
+vi.mock('./devices/DevicesWorkspace', () => ({ DevicesWorkspace: () => <h1>设备</h1> }))
 vi.mock('./api/http', async importOriginal => ({ ...await importOriginal<typeof import('./api/http')>(), readOnboardingStations: stations, readStationOptions: stationOptions }))
 
 const orgA = '20000000-0000-4000-8000-00000000000a', orgB = '20000000-0000-4000-8000-00000000000b'
