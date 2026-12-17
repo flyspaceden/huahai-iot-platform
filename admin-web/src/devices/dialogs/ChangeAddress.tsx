@@ -21,7 +21,13 @@ type Task = {
 type Written = { address: number; changeId: string; confirmed?: boolean }
 const UNSAVED = '探头地址已经改好，盒子设置还没存，现在读不到数'
 const MAYBE = '探头地址可能已经改了，盒子设置还没存，请再点“改地址”核对'
-const TEXT = { MODBUS_ADDRESS_CONFLICT: '这一路上已经有这个地址的探头。', SCOPE_FORBIDDEN: '没有权限存盒子设置，请联系公司负责人。', ROLE_FORBIDDEN: '没有权限存盒子设置，请联系公司负责人。' }
+const AGAIN = '请关掉后重新点“改地址”。'
+const TEXT = {
+  // 这四种再存多少次都不行
+  ADDRESS_CHANGE_NOT_VERIFIED: `还没核对出探头改好没有，${AGAIN}`, ADDRESS_DEVICE_CHANGED: `盒子的设置后来变过，${AGAIN}`,
+  ADDRESS_CHANGE_SUPERSEDED: `这两个地址后来又改过，${AGAIN}`, ADDRESS_CONFIRM_REQUIRED: `盒子的设置刚变过，${AGAIN}`,
+  MODBUS_ADDRESS_CONFLICT: '这一路上已经有这个地址的探头。', SCOPE_FORBIDDEN: '没有权限存盒子设置，请联系公司负责人。', ROLE_FORBIDDEN: '没有权限存盒子设置，请联系公司负责人。',
+}
 
 function ChangeAddress({ detail: { box, unit }, probe, onClose, onDone }: BoxDialogProps) {
   const api = usePondApi(), gateway = box.gateway_id, path = `/gateways/${encodeURIComponent(gateway)}/address-changes`

@@ -2,6 +2,7 @@
 import type { usePondApi } from '../../AdminPondContext'
 import { emptyConfiguration } from '../../busName'
 import { usableConfiguration, type CollectionConfig, type Snapshot } from '../../collectionConfig'
+import { REASONS } from '../box/settingsText'
 import { explained } from './shared'
 
 type PondApi = ReturnType<typeof usePondApi>
@@ -25,6 +26,7 @@ export async function readBoxConfiguration(api: PondApi, gatewayId: string): Pro
 }
 
 const TEXT: Record<string, string> = {
+  ...REASONS,
   MODBUS_ADDRESS_CONFLICT: '这一路上已经有这个地址的探头。',
   DEVICE_PROFILE_NOT_VERIFIED: '这台盒子还没上线过，上线后再改。',
 }

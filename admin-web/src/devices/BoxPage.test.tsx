@@ -210,6 +210,14 @@ it('改间隔：只改这一只的这一项；不确定存上没有时，用原�
   expect(sent[0].body.desired.devices).toEqual([device({ interval_seconds: 300 })])
 })
 
+it('有设置没发到盒子时改不了间隔：说先点“再发一次”', async () => {
+  await open()
+  expand()
+  api.mutate.mockRejectedValueOnce(failure('PUBLISHED_TEMPLATE_UNTRUSTED', 422))
+  fireEvent.change(screen.getByLabelText('多久读一次'), { target: { value: '300' } })
+  expect(await screen.findByRole('alert')).toHaveTextContent('点“再发一次”')
+})
+
 it('停用只关探头这一级；以前按通道停用的，恢复时把通道打开', async () => {
   const view = await open()
   expand()
@@ -262,6 +270,27 @@ it('查原因：按型号说 WiFi 或天线；再看看只是重读，没恢复�
   fireEvent.click(within(drawer).getByRole('button', { name: '重启好了，再看看' }))
   expect(await screen.findByText('盒子联系上了')).toBeVisible()
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it.each([['ACCESS_STOPPED', /平台停了这台盒子的接入/], ['NOT_INSTALLED', /盒子现在是“没装”/]] as const)('再看看：状态变成 %s 不算联系上', async (state, text) => {
+  detail = withState('OFFLINE')
+  await open()
+  fireEvent.click(button('查原因')!)
+  const drawer = screen.getByRole('dialog', { name: '查原因' })
+  detail = withState(state)
+  fireEvent.click(within(drawer).getByRole('button', { name: '重启好了，再看看' }))
+  expect(await within(drawer).findByText(text)).toBeVisible()
+  expect(screen.queryByText('盒子联系上了')).toBeNull()
+})
+
+it('WiFi 盒子：没有改 WiFi 权限的人不显示空的一行', async () => {
+  detail = twoBusDetail()
+  const view = await open(viewerAccess())
+  expect(screen.getByText('型号')).toBeVisible()
+  expect(screen.queryByText('WiFi')).toBeNull()
+  view.unmount()
+  await open()
+  expect(screen.getByText('WiFi')).toBeVisible()
 })
 
 it('有新程序才提示升级', async () => {

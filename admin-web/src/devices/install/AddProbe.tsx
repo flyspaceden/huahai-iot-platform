@@ -141,7 +141,7 @@ function AskPlatform({ org, onBack }: { org: string; onBack: () => void }) {
 
 /** 还不能存时为什么：盒子收到上一份设置以后才能接着加。 */
 const NOT_READY: Record<Exclude<ProbeOptions['readiness'], 'READY'>, string> = {
-  WAITING: '等盒子收到上一只的设置', REJECTED: '盒子没有接受最新设置，请先到盒子页再发一次。',
+  WAITING: '等盒子收到上一只的设置', REJECTED: '盒子没有接受最新设置，请先到盒子页点“再发一次”。',
   UNPROVEN: '这台盒子的安装记录要先核对，请联系公司负责人。', BLOCKED: '这台盒子现在不能加探头，请联系平台。',
 }
 
@@ -246,7 +246,7 @@ function SeeData({ installer, draft, detail, onAgain, onLeave }: { installer: Pr
     {silent && <div className="add-probe-silent" role="status"><strong>探头没有回应，按顺序看</strong><ol>
       <li>探头单独接了 10–30V 电源</li><li>A 接 A、B 接 B，读不到就对调再试</li><li>探头电源的负极和盒子的地接在一起</li><li>探头标签上的地址是 {draft.address}。地址填错了，<Button variant="text" size="sm" onClick={onLeave}>到盒子页</Button>取下，再加一次</li>
     </ol></div>}
-    {stuck && <p role="status" className="add-box-note">{seen?.rejected ? '盒子没有接受设置，请到盒子页再发一次。' : '盒子还没收到设置，先看盒子的电源和网络。'}</p>}
+    {stuck && <p role="status" className="add-box-note">{seen?.rejected ? '盒子没有接受设置，请到盒子页点“再发一次”。' : '盒子还没收到设置，先看盒子的电源和网络。'}</p>}
     {(got || silent || stuck) && <div className="add-box-actions">
       {got ? <><Button onClick={onAgain}>再加一只</Button><Button variant="primary" onClick={onLeave}>完成</Button></>
         : <><Button onClick={onLeave}>先这样，以后再查</Button>{silent && <Button variant="primary" onClick={() => setRound({ n: round.n + 1, ignore: seen!.failedAt })}>弄好了，再读一次</Button>}</>}

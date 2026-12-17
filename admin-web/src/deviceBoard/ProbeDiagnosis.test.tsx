@@ -77,7 +77,7 @@ it('开发环境重复挂载也只发一次', async () => {
   expect(reads()).toHaveLength(1)
 })
 
-it.each([['盒子还没收到新设置', one, { ...applied, desired_revision: 4, sync_status: 'WAITING_DEVICE' }, /还没有应用最新/], ['探头停用了', { ...one, devices: [device('a2', 2, 'rs485-1', false)] }, applied, /停用了/], ['设置里没有这只', { ...one, devices: [device('a1', 1)] }, applied, /没有这只探头/]])('%s：说明原因，不去读', async (_, config, snapshot, text) => {
+it.each([['盒子还没收到新设置', one, { ...applied, desired_revision: 4, sync_status: 'WAITING_DEVICE' }, /还没收到最新设置/], ['探头停用了', { ...one, devices: [device('a2', 2, 'rs485-1', false)] }, applied, /停用了/], ['设置里没有这只', { ...one, devices: [device('a1', 1)] }, applied, /没有这只探头/]])('%s：说明原因，不去读', async (_, config, snapshot, text) => {
   render(ui(config, undefined, {}, snapshot))
   expect(await region().findByText(text)).toBeInTheDocument()
   expect(api.mutate).not.toHaveBeenCalled()

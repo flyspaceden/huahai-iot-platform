@@ -38,6 +38,8 @@ it('没有可选测点时说明原因，只读账号不能保存', async () => {
   const { client } = mockClient({ 'GET /stations/s1/weather-sources': { ...SOURCES, point_options: [], permissions: { can_configure: false, can_read_weather: true } } })
   render(<StationWeatherSources {...props(client)} permissions={['iot.weather.read']} />)
   expect(await screen.findByText('这个基地还没有报过气象读数的测点。')).toBeInTheDocument()
+  // 气象站直接装在基地上、自动登记：不再教人选地块
+  expect(screen.queryByText(/设备登记|安装向导/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '保存' })).not.toBeInTheDocument()
 })
 

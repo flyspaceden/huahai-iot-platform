@@ -35,7 +35,7 @@ describe('升级程序', () => {
   // 2.11.0 只登记来试用，后端没标成最新
   const bundles = [{ version: '2.10.0', hardware: 'ED1-V2', latest: true }, { version: '2.11.0', hardware: 'ED1-V2', latest: false }, { version: '3.0.0', hardware: 'ED2-V1', latest: true }]
 
-  it.each([['ROLLED_BACK', '已回退'], ['RECOVERY_REQUIRED', '需要现场恢复']])('%s 照原样显示；升到后端标的最新版本，也能退回上一版', async (status, text) => {
+  it.each([['ROLLED_BACK', '升级没成功，已自动退回'], ['RECOVERY_REQUIRED', '要到现场恢复']])('%s 和盒子页说法一样；升到后端标的最新版本，也能退回上一版', async (status, text) => {
     answer({ '/application-state': { ...state, status }, '/gateway-app-releases': releases, '/gateway-install-bundles': bundles })
     const view = render(<UpgradeDialog {...props} />)
     expect(await screen.findByText(text)).toBeInTheDocument()
@@ -54,7 +54,7 @@ describe('升级程序', () => {
   it('正在升级时不能再点', async () => {
     answer({ '/application-state': { ...state, status: 'DOWNLOADING', desired_version: '2.10.0' }, '/gateway-app-releases': releases, '/gateway-install-bundles': bundles })
     render(<UpgradeDialog {...props} />)
-    expect(await screen.findByText(/正在下载/)).toBeInTheDocument()
+    expect(await screen.findByText('正在升级（2.10.0）')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /开始升级|退回/ })).not.toBeInTheDocument()
   })
 
@@ -77,6 +77,15 @@ it('改通信参数：先检查再存，这一路的探头位置版本加一', a
   expect(body.expected_revision).toBe(4)
   expect(body.desired.buses[0].baudrate).toBe(4800)
   expect(body.desired.devices[0].channels[0].binding_revision).toBe(2)
+})
+
+it.each([['PUBLISHED_TEMPLATE_UNTRUSTED', 422, '点“再发一次”'], ['SAMPLING_INTERVAL_BELOW_PROFILE', 422, '读得太勤'], ['TEMPLATE_PLATFORM_CONFLICT', 409, '联系平台']])('改通信参数存不上时说清下一步：%s', async (reasonCode, status, text) => {
+  answer({ '/configuration': snapshot })
+  api.mutate.mockRejectedValue(Object.assign(new Error('x'), { reasonCode, status }))
+  render(<BusParamsDialog {...props} />)
+  fireEvent.change(await screen.findByLabelText('波特率'), { target: { value: '4800' } })
+  click('保存')
+  expect(await screen.findByRole('alert')).toHaveTextContent(text)
 })
 
 describe('改探头地址', () => {
@@ -123,7 +132,7 @@ describe('改探头地址', () => {
 
   it('上次结果不确定：打开就是核对，不能再写', async () => {
     open('LD758C_ID_0064_V1', { ...task, status: 'UNCERTAIN', reconciled_address: null })
-    expect(await screen.findByRole('button', { name: '只读核对旧地址 1' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '读旧地址 1' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('checkbox'))
     expect(screen.getByRole('button', { name: '改地址' })).toBeDisabled()
   })
@@ -141,7 +150,7 @@ describe('改探头地址', () => {
     // 挑了同一个新地址，也要真的写一次
     click('下一步')
     await waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled())
-    expect(screen.queryByText(/写入及读回均已验证/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/地址已经改好/)).not.toBeInTheDocument()
     expect(api.mutate).not.toHaveBeenCalled()
   })
 
@@ -178,13 +187,20 @@ describe('改探头地址', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it.each(['ADDRESS_CHANGE_NOT_VERIFIED', 'ADDRESS_DEVICE_CHANGED', 'ADDRESS_CHANGE_SUPERSEDED', 'ADDRESS_CONFIRM_REQUIRED'])('再存也没用的（%s）：叫人关掉重新改', async reasonCode => {
+    open('LD758C_ID_0064_V1', { ...task, status: 'APPLIED' })
+    api.mutate.mockRejectedValue(Object.assign(new Error('x'), { reasonCode, status: 409 }))
+    fireEvent.click(await screen.findByRole('button', { name: '再存一次' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('请关掉后重新点“改地址”')
+  })
+
   it('写到一半关掉再打开：刷新读到写成了，自动存设置', async () => {
     const state = { ...task, status: 'SENT' }
     open('LD758C_ID_0064_V1', state)
-    expect(await screen.findByText(/等待盒子回报/)).toBeInTheDocument()
+    expect(await screen.findByText('等盒子回报')).toBeInTheDocument()
     state.status = 'APPLIED'
     api.mutate.mockResolvedValue({ revision: 5 })
-    click('刷新上一笔任务')
+    click('重新读取')
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('地址已改成 5，要重新校准'))
     expect(paths()).toEqual([`/gateways/${ids.box}/address-changes/r/apply`])
   })

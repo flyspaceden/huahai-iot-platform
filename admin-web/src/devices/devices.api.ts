@@ -6,6 +6,7 @@ import { adminApi } from '../api'
 import type { FarmClient } from '../api/farm'
 import type { BoxModel } from '../boxModels'
 import type { CollectionConfig } from '../collectionConfig'
+import type { DeviceProbe } from '../gatewaySerial'
 import type { FunctionAccess } from '../functionPermissions'
 import { companyFunctionAccess } from '../functionPermissions'
 import type { OnboardingSession } from '../GatewayOnboardingWorkspace'
@@ -153,6 +154,13 @@ export type BoxLookup =
   | { state: 'INSTALLED'; gateway_id: string; name: string; place: string }
   | ({ state: 'DETACHED_SAME_BASE' } & DetachedBox)
   | { state: 'DETACHED_OTHER_BASE'; name: string; station_name: string }
+
+const isUuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+/** 查登记时说明盒子是谁：有旧身份却读不出会话编号也要说明，否则后台会答“新的”。 */
+export const lookupQuery = (model: BoxModel, found: DeviceProbe) => {
+  const session = [found.identity_session, found.marker].find(isUuid)
+  return { uid: found.uid, model: model.hardware, ...(session ? { session_id: session } : {}), ...(found.existing_identity ? { existing_identity: true } : {}) }
+}
 
 /* —— 探头型号、平台运维 —— */
 export type AddressProfile = 'LD758C_ID_0064_V1' | 'LD764C_ID_0064_V2' | 'SOIL5_ID_07D0_V1' | 'HK_TH_ID_000A_V1'

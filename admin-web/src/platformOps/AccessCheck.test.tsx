@@ -117,6 +117,27 @@ it.each([['隔离', 'QUARANTINE', '隔离后盒子连不上平台，解除后恢
   expect(api.mutate).toHaveBeenCalledExactlyOnceWith(`/device-platform/gateways/${ids.box}/actions`, 'POST', { action, version: 7, reason: '现场换了板子' }, { version: 7, idempotencyKey: expect.any(String) })
 })
 
+const revoke = (over = {}) => platformRequest({ action: 'REVOKE', status: 'FAILED', can_approve: false, ...over })
+const applied = { status: 'APPLIED', can_approve: false } as const
+it.each([
+  ['撤销没做成', [revoke()], true], ['没做成以后又换过凭据', [platformRequest(applied), revoke()], false], ['后来撤销做成了', [revoke(applied), revoke()], false], ['撤销申请取消了', [revoke({ status: 'CANCELLED' })], false], ['换凭据没做成', [revoke({ action: 'ROTATE' })], false],
+])('解除隔离（%s）', async (_, requests, warned) => {
+  items = [platformGateway({ name: '甲', auth_status: 'QUARANTINED', requests, actions: ['RELEASE', 'REVOKE'] })]
+  render(<AccessCheck />)
+  await more('甲', '解除隔离')
+  reason(); press('下一步')
+  expect(screen.getByText(/解除后盒子可以重新连上平台/)).toBeInTheDocument()
+  expect(screen.queryByText(/上次撤销接入没做成/) !== null).toBe(warned)
+})
+
+it('批准别人提的解除隔离：撤销没做成时一样提醒', async () => {
+  items = [platformGateway({ name: '甲', auth_status: 'QUARANTINED', requests: [platformRequest({ kind: 'RELEASE', action: 'RELEASE' }), revoke()], actions: ['APPROVE'] })]
+  render(<AccessCheck />)
+  await more('甲', '申请记录')
+  press('批准'); reason('已核对'); press('下一步')
+  expect(screen.getByText(/上次撤销接入没做成/)).toBeInTheDocument()
+})
+
 it('批准带申请编号和那条申请的版本；做完换成新的一行', async () => {
   const last = platformGateways()[2], done = platformGateway({ ...last, requests: [platformRequest({ status: 'APPLIED', can_approve: false })], actions: ['EXTEND'] })
   api.mutate.mockResolvedValue({ action: 'APPROVE', request_id: requestId, session_id: null, gateway: done })

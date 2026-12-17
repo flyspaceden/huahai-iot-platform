@@ -7,7 +7,7 @@ import { GatewaySerial } from './gatewaySerial'
 import type { DeviceProbe, Installation } from './gatewaySerial'
 import { UNREVIEWED_BOX, bundlesFor, legacyEd1, matchModel, type BoxModel } from './boxModels'
 import { NO_WIFI, wifiFailure, wifiProblem, type Wifi } from './boxWifi'
-import { devicesApi, type BoxLookup } from './devices/devices.api'
+import { devicesApi, lookupQuery, type BoxLookup } from './devices/devices.api'
 import { uiError } from './uiError'
 import { noPortChosen } from './SerialPortHelp'
 import {gatewayCreateStorageKey,parseGatewayCreateRecovery,readGatewayCreateRecovery,type GatewayCreateRecovery,type GatewayCreateScope} from './gatewayOnboardingRecovery'
@@ -32,19 +32,18 @@ export type DetectedBox = { uid: string; model: BoxModel; lookup: BoxLookup; ver
 const phases = new Set(['DRAFT', 'DETECTED', 'PROVISIONING', 'INSTALL_READY', 'INSTALLING', 'WAITING_DEVICE', 'READY', 'CANCEL_PENDING', 'CANCELLED', 'EXPIRED'])
 export const onboardingFinal = new Set(['READY', 'CANCELLED', 'EXPIRED'])
 const final = onboardingFinal
-const onboardingErrors: Record<string, string> = { GATEWAY_CREATE_STORAGE_UNAVAILABLE: '恢复记录暂不能保存，本次未提交。请保持页面并重试。', GATEWAY_CREATE_PENDING: '上次创建结果待确认，请继续原请求。', ONBOARDING_NOT_CONFIGURED: '网关自助接入服务尚未配置。', ONBOARDING_DELIVERY_DISABLED: '安装服务尚未配置。', ONBOARDING_DELIVERY_EXPIRED: '安装包已过期，请再点一次安装。', ONBOARDING_EXISTING_GATEWAY: '这台网关已有接入身份，请使用维护流程。', ONBOARDING_HARDWARE_ALREADY_BOUND: '盒子已有绑定，请核对目标设备。', ONBOARDING_ALREADY_STARTED: '这台盒子有人正在装，或上一次还在收尾，请过一会儿重新连接。', ONBOARDING_DEVICE_NOT_COMPATIBLE: '接上的和登记的不是同一台盒子，请换回原来那台。', RATE_LIMITED: '查得太频繁了，请过几分钟再试。', VERSION_CONFLICT: '接入进度已变化，正在刷新，请核对后继续。', ONBOARDING_SESSION_CLOSED: '会话已完成、取消或过期，请刷新查看。' }
+const onboardingErrors: Record<string, string> = { GATEWAY_CREATE_STORAGE_UNAVAILABLE: '浏览器存不了记录，还没有登记。先别关页面，再点一次。', GATEWAY_CREATE_PENDING: '上一台还不确定登记上没有，请先接着装那一台。', ONBOARDING_NOT_CONFIGURED: '平台还没开通装盒子，请联系平台。', ONBOARDING_DELIVERY_DISABLED: '平台还没开通装盒子，请联系平台。', ONBOARDING_DELIVERY_EXPIRED: '安装包已过期，请再点一次安装。', ONBOARDING_EXISTING_GATEWAY: '这台盒子已经登记过，不能当新盒子装，请联系平台。', ONBOARDING_HARDWARE_ALREADY_BOUND: '这台盒子已经登记在别处，请联系平台。', ONBOARDING_ALREADY_STARTED: '这台盒子有人正在装，或上一次还在收尾，请过一会儿重新连接。', ONBOARDING_DEVICE_NOT_COMPATIBLE: '接上的和登记的不是同一台盒子，请换回原来那台。', RATE_LIMITED: '查得太频繁了，请过几分钟再试。', VERSION_CONFLICT: '安装进度刚变过，看一下现在到哪一步，再接着装。', ONBOARDING_SESSION_CLOSED: '这次安装已经结束，请刷新页面看结果。' }
 // 这几种是服务端明确没给安装包，旧 token 再发也不会成功；其余结果未知，旧 token 要留着重放
 const deliveryRefused = new Set(['ONBOARDING_DELIVERY_EXPIRED', 'VERSION_CONFLICT', 'ONBOARDING_PHASE_INVALID'])
 const codeOf = (e: unknown) => e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
 const SERIAL_LOST = '盒子连接已中断，请重新连接盒子。'
 const NO_PROGRAM = '这个型号还没有安装程序，请联系平台。'
-const isUuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
-const reason = (e: unknown, fallback = '操作结果尚未确认，请保留接入档案并使用原步骤重试。') => {
+const reason = (e: unknown, fallback = '还不确定做成没有，请再点一次。') => {
   const code = e && typeof e === 'object' && 'reasonCode' in e ? String(e.reasonCode) : ''
   if (code.startsWith('AUTH_SESSION_')) { window.dispatchEvent(new Event('huahai-admin-session-ended')); return '登录已失效，请重新登录后继续。' }
   const name = e && typeof e === 'object' && 'name' in e ? String(e.name) : ''
-  if (['SecurityError', 'NotAllowedError'].includes(name)) return '浏览器未允许访问盒子串口，请检查浏览器权限后重试。'
-  if (['NetworkError', 'NotReadableError', 'InvalidStateError'].includes(name)) return '盒子连接已中断或暂时不可用，请检查连接与供电后使用原步骤重试。'
+  if (['SecurityError', 'NotAllowedError'].includes(name)) return '浏览器不让连盒子，请在浏览器里允许使用串口，再点一次。'
+  if (['NetworkError', 'NotReadableError', 'InvalidStateError'].includes(name)) return '连不上盒子，请检查 USB 线和电源，再重新连接。'
   return Object.prototype.hasOwnProperty.call(onboardingErrors, code) ? onboardingErrors[code] : uiError(e, fallback)
 }
 const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(48)))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
@@ -120,9 +119,9 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
     try{
       beforeWrite?.()
       const value=await pondApi.mutate<unknown>(target, 'POST', body, { version, idempotencyKey: record?.key??keys.current.get(identity) });const result=value&&typeof value==='object'&&'session'in value?(value as {session:unknown}).session:value
-      if(!validSession(result))throw new Error('接入回执尚未核实，请保留原步骤重试')
+      if(!validSession(result))throw new Error('平台的回应不对，还不确定做成没有，请再点一次。')
       // 登记成功后这个编号就用完了：同一口塘再装一台同名的盒子要用新编号，否则会拿回上一台
-      if(record){if(result.name!==record.body.name||result.install_position!==record.body.install_position)throw new Error('接入回执尚未核实，请保留原步骤重试');clearCreate(record);keys.current.delete(identity)}
+      if(record){if(result.name!==record.body.name||result.install_position!==record.body.install_position)throw new Error('平台的回应不对，还不确定做成没有，请再点一次。');clearCreate(record);keys.current.delete(identity)}
       return value as T
     }catch(error){
       const code=error&&typeof error==='object'&&'reasonCode'in error?String(error.reasonCode):''
@@ -150,12 +149,12 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         canCreate?read<Session[]>(initialPath(path)):Promise.resolve([]),
       ])
       if (!alive.current||ticket!==loads.current) return
-      if(!Array.isArray(normal)||!Array.isArray(initial)||[...normal,...initial].some(row=>!validSession(row))||initial.some(row=>row.initial_access!==true))throw new Error('接入会话归属核验未通过，请重新读取')
+      if(!Array.isArray(normal)||!Array.isArray(initial)||[...normal,...initial].some(row=>!validSession(row))||initial.some(row=>row.initial_access!==true))throw new Error('安装记录没有读对，请刷新页面。')
       const list=[...new Map([...normal,...initial].map(row=>[row.id,row])).values()]
       setReadError('')
       setSessions(list)
       if(state.current){const fresh=list.find(s=>s.id===state.current?.id);if(fresh&&fresh.version>=state.current.version){setSession(fresh);state.current=fresh}}
-    } catch (e) { if (alive.current&&ticket===loads.current) setReadError(reason(e, '接入进度读取失败，请刷新进度。')) }
+    } catch (e) { if (alive.current&&ticket===loads.current) setReadError(reason(e, '安装记录没有读出来，请刷新页面。')) }
     finally { window.clearTimeout(deadline); if (alive.current&&ticket===loads.current) setLoading(false) }
     })()
     readInFlight.current=task
@@ -176,7 +175,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   }
   const change = async (kind: string, body: Record<string, unknown> = {}) => {
     const current = state.current
-    if (!current) throw new Error('请先选择接入会话。')
+    if (!current) throw new Error('还没有选要装的盒子，请重新连接盒子。')
     const next = await request<Session>(`/gateway-onboardings/${current.id}/${kind}`, { expected_version: current.version, ...body }, current.version)
     if (alive.current) { setSession(next); state.current = next }
     return next
@@ -201,7 +200,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
     const ticket = ++activations.current, unitId = pondApi.context!.unit!.unit_id
     const assertCurrent = () => {
       pondApi.assert(true)
-      if (!alive.current || activations.current !== ticket || state.current && (final.has(state.current.phase) || state.current.phase === 'CANCEL_PENDING')) throw new Error('接入状态已变化，请重新连接盒子。')
+      if (!alive.current || activations.current !== ticket || state.current && (final.has(state.current.phase) || state.current.phase === 'CANCEL_PENDING')) throw new Error('安装进度变过了，请重新连接盒子。')
     }
     setPortMissing(false)
     const selected = GatewaySerial.choosePort()
@@ -225,9 +224,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         const value = await serial.probe(found)
         assertCurrent()
         if (value.hardware !== found.hardware || value.vendor_firmware !== found.vendor_firmware) throw new Error(UNREVIEWED_BOX)
-        const marker = [value.identity_session, value.marker].find(isUuid)
-        // 有旧身份却读不出会话编号也要说明，否则后台会答“新的”
-        const lookup = await devicesApi.lookupBox(unitId, { uid: value.uid, model: found.hardware, ...(marker ? { session_id: marker } : {}), ...(value.existing_identity ? { existing_identity: true } : {}) }, crypto.randomUUID())
+        const lookup = await devicesApi.lookupBox(unitId, lookupQuery(found, value), crypto.randomUUID())
         assertCurrent()
         const own = state.current
         const isWanted = (gatewayId: string | undefined, sessionId?: string) => !wanted || gatewayId === wanted.gateway_id || !!sessionId && sessionId === wanted.session_id
@@ -239,7 +236,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         else if (lookup.state === 'IN_PROGRESS_MINE' && lookup.unit_id === unitId) {
           const fresh = await pondApi.read<Session>(initialPath('/gateway-onboardings/' + encodeURIComponent(lookup.session_id)))
           assertCurrent()
-          if (!validSession(fresh) || fresh.id !== lookup.session_id || fresh.initial_access !== true) throw new Error('接入状态尚未核实，请重新连接盒子。')
+          if (!validSession(fresh) || fresh.id !== lookup.session_id || fresh.initial_access !== true) throw new Error('平台的回应不对，请重新连接盒子。')
           setSession(fresh); state.current = fresh
           // 已经在收尾或已完成：照会话显示，不再占着盒子
           if (final.has(fresh.phase) || fresh.phase === 'CANCEL_PENDING') return
@@ -276,7 +273,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
     const lookup = box.lookup
     const assertCurrent = () => {
       pondApi.assert(true)
-      if (!alive.current || activations.current !== ticket || driver.current !== serial) throw new Error('现场操作已停止或接入范围已变化，请重新连接盒子。')
+      if (!alive.current || activations.current !== ticket || driver.current !== serial) throw new Error('安装已经停下，请重新连接盒子。')
     }
     const registerThis = (next: Session) => { registeredFor.current.set(next.id, box.uid); adopt(next) }
     const adopt = (next: Session) => { assertCurrent(); ownCreated.current.add(next.id); setSession(next); state.current = next }
@@ -335,13 +332,13 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       pondApi.assert(true)
       if (!alive.current || activations.current !== ticket || driver.current !== serial
         || state.current?.id !== starting.id || state.current.gateway_id !== starting.gateway_id
-        || ['CANCEL_PENDING','CANCELLED','EXPIRED'].includes(state.current.phase)) throw new Error('现场操作已停止或接入范围已变化，请核对原会话后继续。')
+        || ['CANCEL_PENDING','CANCELLED','EXPIRED'].includes(state.current.phase)) throw new Error('安装已经停下，请重新连接盒子，再接着装。')
     }
     const assertPlugged = () => { if (!serial.connected) throw new Error(SERIAL_LOST) }
     const accept = (next: Session) => {
       assertCurrent()
       if (!validSession(next) || next.id !== starting.id || next.gateway_id !== starting.gateway_id
-        || next.version < current.version || initial && next.initial_access !== true) throw new Error('设备身份进度未核实，请保留本次接入')
+        || next.version < current.version || initial && next.initial_access !== true) throw new Error('平台的回应不对，请重新连接盒子，再接着装。')
       current = next; state.current = next; setSession(next)
     }
     const changeInstall = async (kind: string, body: Record<string,unknown>) => {
@@ -364,13 +361,13 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       if (current.phase === 'DETECTED' || current.phase === 'PROVISIONING') {
         if (current.phase === 'DETECTED') current = await changeInstall('prepare', {bundle_id:chosen})
         for (let attempt=0;current.phase==='PROVISIONING'&&attempt<15;attempt++) {
-          setProgress('正在准备独立设备身份，完成后将继续安装。')
+          setProgress('正在给盒子办登记，好了会接着装。')
           await new Promise(resolve=>window.setTimeout(resolve,2000)); assertCurrent()
           const next = await readWithDeadline(signal=>pondApi.read<Session>(initial?initialPath('/gateway-onboardings/'+encodeURIComponent(starting.id)):'/gateway-onboardings/'+encodeURIComponent(starting.id),signal))
           accept(next); current = next
         }
         assertCurrent()
-        if (current.phase !== 'INSTALL_READY') { setProgress('身份仍在准备，自动安装尚未开始。保留本次会话，状态就绪后继续即可。');keepConnection=serial.connected;return }
+        if (current.phase !== 'INSTALL_READY') { setProgress('登记还没办好，程序还没开始装。过一会儿再点“接着装”。');keepConnection=serial.connected;return }
       }
       assertCurrent(); assertPlugged()
       if (!delivery.current || delivery.current.session !== starting.id) delivery.current = {session:starting.id,token:token(),version:current.version}

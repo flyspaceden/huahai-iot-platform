@@ -91,7 +91,7 @@ it('登记成功但回应丢了、又刷新了页面：只按原内容原编号�
 it('恢复记录存不下就不登记；记录坏了不清掉、也不另外登记', async () => {
   const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
   const first = page(); await connected(); press('安装')
-  expect(await screen.findByRole('alert')).toHaveTextContent('恢复记录暂不能保存，本次未提交')
+  expect(await screen.findByRole('alert')).toHaveTextContent('浏览器存不了记录，还没有登记')
   expect(sent('gateway-onboardings')).toHaveLength(0); first.unmount(); set.mockRestore()
   sessionStorage.setItem(recordKey, '{')
   page(); await connected(); press('安装'); await at('未登记|闲|已连接')
@@ -101,7 +101,7 @@ it('恢复记录存不下就不登记；记录坏了不清掉、也不另外登�
 it('登记的回执核对不上：不往下检测和写盒子，再点仍用原编号', async () => {
   page(); await connected()
   mutate.mockResolvedValueOnce({ ...base, version: 0 }); press('安装')
-  expect(await screen.findByRole('alert')).toHaveTextContent('接入回执尚未核实'); await at('未登记|闲|已连接')
+  expect(await screen.findByRole('alert')).toHaveTextContent('平台的回应不对'); await at('未登记|闲|已连接')
   expect(sent('probe')).toHaveLength(0)
   press('安装'); await at('WAITING_DEVICE|闲|未连接')
   expect(sent('gateway-onboardings')[1]).toEqual(sent('gateway-onboardings')[0])
@@ -123,7 +123,7 @@ it('两份名单里的同一条只算一次；本人名单里没有证明是本�
   server.session = base
   const first = page(['gateway:create', 'gateway:read']); expect(await screen.findByText('记录：DRAFT')).toBeInTheDocument(); first.unmount()
   server.session = { ...base, initial_access: undefined as never }
-  page(); expect(await screen.findByRole('alert')).toHaveTextContent('接入会话归属核验未通过')
+  page(); expect(await screen.findByRole('alert')).toHaveTextContent('安装记录没有读对')
   expect(screen.getByText('记录：没有')).toBeInTheDocument()
 })
 
@@ -132,10 +132,10 @@ it('读取失败后读到了就清掉读取错误；没解决的串口错误还�
   vi.useFakeTimers({ shouldAdvanceTime: true })
   const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(5000) })
   select.mockRejectedValueOnce(new DOMException('TEST_ONLY_SERIAL_DENIED', 'SecurityError'))
-  page(); await loaded(); press('连接'); await screen.findByText(/浏览器未允许访问盒子串口/)
+  page(); await loaded(); press('连接'); await screen.findByText(/浏览器不让连盒子/)
   server.offline = true; await poll(); expect(await screen.findByText(/网络后重试/)).toBeInTheDocument()
   server.offline = false; await poll(); await waitFor(() => expect(screen.queryByText(/网络后重试/)).not.toBeInTheDocument())
-  expect(screen.getByText(/浏览器未允许访问盒子串口/)).toBeInTheDocument()
+  expect(screen.getByText(/浏览器不让连盒子/)).toBeInTheDocument()
 })
 it('上一次还没读完就不叠加读取；中间写过东西，读完再读一次新的', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -162,11 +162,11 @@ it('开发环境重复挂载：前一次的读取晚回来，不影响这一次�
 
 // —— 串口
 it.each([
-  ['choose', 'SecurityError', 'Blocked by permissions policy', '浏览器未允许访问盒子串口', ''],
-  ['activate', 'NetworkError', 'Device disappeared', '盒子连接已中断', ''],
-  ['activate', 'InvalidStateError', 'Failed to open serial port', '盒子连接已中断', ''],
-  ['choose', 'Error', 'Unexpected native failure', '操作结果尚未确认', ''],
-  ['choose', 'Error', 'Unexpected underlying failure', '操作结果尚未确认', 'constructor'],
+  ['choose', 'SecurityError', 'Blocked by permissions policy', '浏览器不让连盒子', ''],
+  ['activate', 'NetworkError', 'Device disappeared', '连不上盒子', ''],
+  ['activate', 'InvalidStateError', 'Failed to open serial port', '连不上盒子', ''],
+  ['choose', 'Error', 'Unexpected native failure', '还不确定做成没有', ''],
+  ['choose', 'Error', 'Unexpected underlying failure', '还不确定做成没有', 'constructor'],
 ])('串口 %s 报 %s：页面说中文，不露原文', async (step, name, message, expected, code) => {
   const original = Object.assign(new Error(message), { name, ...(code ? { reasonCode: code } : {}) })
   ;(step === 'choose' ? select : serial.activate).mockRejectedValueOnce(original)
@@ -253,7 +253,7 @@ it.each(['安装包过期', '版本已变'])('要安装包被明确拒绝（%s�
   if (mode === '安装包过期') server.lose = 'delivery'; else server.drop = 'delivery'
   press('安装'); await screen.findByText(/网络后重试/); await screen.findByText(/\|闲\|已连接/)
   if (mode === '安装包过期') server.deliveryExpired = true; else server.session = { ...server.session!, version: 5 }
-  press('安装'); await screen.findByText(mode === '安装包过期' ? '安装包已过期，请再点一次安装。' : /接入进度已变化/); await screen.findByText(/\|闲\|已连接/)
+  press('安装'); await screen.findByText(mode === '安装包过期' ? '安装包已过期，请再点一次安装。' : /安装进度刚变过/); await screen.findByText(/\|闲\|已连接/)
   press('安装'); await at('WAITING_DEVICE|闲|未连接')
   const [first, second, third] = sent('delivery').map(call => call[2]); expect(sent('delivery')).toHaveLength(3)
   expect(second).toEqual(first); expect(third.delivery_token).not.toBe(first.delivery_token); expect(third.expected_version).toBe(5)

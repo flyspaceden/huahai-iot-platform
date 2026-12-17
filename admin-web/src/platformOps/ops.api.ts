@@ -22,7 +22,7 @@ export function openCompanyBox(organizationId: string, gatewayId: string) {
 export const USE_KINDS: Record<UseKind, string> = { WATER: '水质', SOIL: '土壤', WEATHER: '气象' }
 /** 能在平台上改地址的只有这四种，写错会往探头里写错地方，所以由人对着型号选。 */
 export const ADDRESS_PROFILES: Record<AddressProfile, string> = {
-  LD758C_ID_0064_V1: 'LD758C pH 电极', LD764C_ID_0064_V2: 'LD764C 溶解氧', SOIL5_ID_07D0_V1: '五插针土壤探头', HK_TH_ID_000A_V1: '汇控温湿度探头',
+  LD758C_ID_0064_V1: 'LD758C pH 电极', LD764C_ID_0064_V2: 'LD764C 电导率', SOIL5_ID_07D0_V1: '五插针土壤探头', HK_TH_ID_000A_V1: '汇控温湿度探头',
 }
 export type CompanyModel = Published & Partial<ModelExtras>
 export type CompanyCatalog = { published: CompanyModel[]; drafts: Catalog['drafts'] }

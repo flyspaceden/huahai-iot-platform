@@ -1,7 +1,7 @@
 // 查原因：盒子离线或数据晚了时照着看的三步。“再看看”只是重新读状态。
 import { useState } from 'react'
 import { Button, Drawer } from '../../design'
-import type { BoxDetail } from '../devices.api'
+import type { BoxDetail, BoxState } from '../devices.api'
 
 const NETWORK = { WIFI: '灯不对，多半是 WiFi 换了名字或密码。', LTE: '灯不对，看天线和 SIM 卡有没有插好。' }
 const ICONS = {
@@ -9,6 +9,9 @@ const ICONS = {
   network: 'M4 10a12 12 0 0 1 16 0M7.5 14a7 7 0 0 1 9 0M12 18.5v.01',
   restart: 'M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5',
 }
+
+/** 盒子连着平台时才会有的状态；接入已停、没装、报废都不算联系上。 */
+const CONNECTED: BoxState[] = ['NORMAL', 'NO_PROBE', 'NEEDS_REVIEW', 'PROBE_NO_DATA']
 
 export default function WhyDrawer({ detail, reread, onBack, onReport, onClose }: {
   detail: BoxDetail; reread: () => Promise<BoxDetail>
@@ -22,8 +25,8 @@ export default function WhyDrawer({ detail, reread, onBack, onReport, onClose }:
     setBusy(true); setResult('')
     try {
       const { box } = await reread()
-      if (box.state !== 'OFFLINE' && box.state !== 'DELAYED') return onBack()
-      setResult('盒子还没有联系上。')
+      if (CONNECTED.includes(box.state)) return onBack()
+      setResult(box.state === 'OFFLINE' || box.state === 'DELAYED' ? '盒子还没有联系上。' : box.state === 'ACCESS_STOPPED' ? '平台停了这台盒子的接入，重启没有用，请联系平台。' : `盒子现在是“${box.state_label}”。`)
     } catch { setResult('最新状态没有读出来，请再点一次。') } finally { setBusy(false) }
   }
   const steps: Array<[keyof typeof ICONS, string, string]> = [

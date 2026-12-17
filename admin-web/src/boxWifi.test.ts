@@ -35,7 +35,7 @@ it('模板里缺一行、重复一行或不是空值都不写', () => {
   for (const broken of [
     template.replace("WIFI_SSID = ''\n", ''), template.replace("WIFI_PASSWORD = ''\n", ''),
     template + "WIFI_SSID = ''\n", template + "WIFI_PASSWORD = 'x'\n", template.replace("WIFI_SSID = ''", "WIFI_SSID = 'x'"),
-  ]) expect(() => applyWifi(bytes(broken), fresh)).toThrow('安装配置不完整')
+  ]) expect(() => applyWifi(bytes(broken), fresh)).toThrow('没有 WiFi 这一项')
 })
 it('名称 1–32 字节，密码 8–63 个英文字符；不支持没密码的 WiFi', () => {
   const ok = { ssid: 'a'.repeat(32), password: 'x'.repeat(63) }
@@ -90,7 +90,7 @@ describe('在盒子上', () => {
     expect(await serial.tryWifi(fresh)).toBe('OK')
     expect(await serial.tryWifi({ ...fresh, password: 'wrong-password' })).toBe('REJECTED')
     await device.set({ glue: false, cut: true })
-    await expect(serial.identify()).rejects.toThrow('设备执行失败')
+    await expect(serial.identify()).rejects.toThrow('盒子没有做成这一步')
   })
   it.each(['ED1', 'ED2'] as const)('装 %s：每条结果后面都粘着厂家日志也装得完，写进去的文件和顺序不变', async name => {
     const { device, serial } = await box(name)
@@ -158,7 +158,7 @@ describe('在盒子上', () => {
     const payload = await fakeInstallation({ uid: '0211223344a5', config: template })
     const before = (await device.snapshot()).files
     await expect(serial.install(payload, vi.fn(), { model: ED2 })).rejects.toThrow('WiFi')
-    await expect(serial.install({ ...payload, manifest: { ...payload.manifest, target_hardware: 'ED1-V2' } }, vi.fn(), { model: ED2, wifi: fresh })).rejects.toThrow('不一致')
+    await expect(serial.install({ ...payload, manifest: { ...payload.manifest, target_hardware: 'ED1-V2' } }, vi.fn(), { model: ED2, wifi: fresh })).rejects.toThrow('插着的不是要装的这台')
     expect((await device.snapshot()).files).toEqual(before)
     await serial.install(payload, vi.fn(), { model: ED2, wifi: fresh })
     expect(await readBack(device)).toEqual(fresh)

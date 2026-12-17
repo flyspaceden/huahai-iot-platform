@@ -5,7 +5,6 @@
 .collection-fields .confirm-line { margin: 0; }
 .address-maintenance-body { padding: 0 var(--sp-20) var(--sp-20); border-top: 1px solid var(--warn); }
 .address-maintenance-purpose { color: var(--warn-ink); }
-.address-rules-note { color: var(--muted); font-size:var(--fs-14); }
 .sensor-documents { border-bottom: 1px solid var(--line); padding: var(--sp-24) 0; }
 .sensor-documents > p { max-width: 70ch; color: var(--muted); line-height:var(--lh-body); }
 .collection-document-upload, .sensor-document-row { display: flex; flex-wrap: wrap; gap: var(--sp-12); align-items: center; padding: var(--sp-12) 0; }
