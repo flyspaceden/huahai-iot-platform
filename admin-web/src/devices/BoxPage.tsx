@@ -46,7 +46,7 @@ function linkedProbe(detail: BoxDetail): string | null {
 }
 function dropLink() {
   const query = new URLSearchParams(window.location.search), before = query.size
-  for (const key of ['check', 'sensor_bus', 'sensor_address']) query.delete(key)
+  for (const key of ['act', 'check', 'sensor_bus', 'sensor_address']) query.delete(key)
   if (query.size !== before) window.history.replaceState(null, '', `${window.location.pathname}?${query}${window.location.hash}`)
 }
 
@@ -55,6 +55,8 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
   const [problem, setProblem] = useState<'' | 'missing' | 'stale' | { message: string }>('')
   const [panel, setPanel] = useState<Panel | null>(null), [message, setMessage] = useState<{ text: string; pending?: boolean } | null>(null)
   const [opened, setOpened] = useState<string | null>(null)
+  /** 从基地页点“查原因”这类按钮进来要接着做的事。 */
+  const [wanted, setWanted] = useState('')
   const [reading, setReading] = useState(false), [read, setRead] = useState<{ probe: string; serial: number } | null>(null)
   const ticket = useRef(0), linked = useRef(false)
   /** 重读这台盒子；只有最后一次读的结果写到页面上。 */
@@ -62,7 +64,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     const mine = ++ticket.current
     const fresh = await devicesApi.box(client, org, deviceId)
     if (mine !== ticket.current) return fresh
-    if (!linked.current) { linked.current = true; setOpened(linkedProbe(fresh)); dropLink() }
+    if (!linked.current) { linked.current = true; setOpened(linkedProbe(fresh)); setWanted(new URLSearchParams(window.location.search).get('act') ?? ''); dropLink() }
     setDetail(fresh); setProblem('')
     return fresh
   }, [client, org, deviceId])
@@ -107,6 +109,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
 
   return <BoxPondProvider detail={detail} onRefresh={() => { void load(true) }}><section className="devices">
     {back}
+    {offered && wanted === next && <Once run={() => { setWanted(''); act[next as keyof typeof act]() }} />}
     <PageHeader className="box-head" title={box.name} description={<><Pill tone={stateTone(box.state)}>{box.state_label}</Pill>{box.last_contact_at && !scrapped && <span>最近联系 {when(box.last_contact_at)}</span>}</>}
       actions={canReport && <Button onClick={() => open('report')}>报修</Button>} />
     <Stopped onReload={() => { void load(true) }} />
@@ -136,6 +139,12 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     {Dialog && typeof panel === 'object' && panel && <Dialog client={client} org={org} detail={detail} order={panel.order} onClose={close} onDone={saved}
       probe={panel.probe && (detail.probes.find(probe => probe.device_id === panel.probe!.device_id) ?? panel.probe)} />}
   </section></BoxPondProvider>
+}
+
+function Once({ run }: { run: () => void }) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(run, [])
+  return null
 }
 
 function Side({ client, org, detail, can, placed, staff, allowUpgrade, reread, onDialog, onSaved }: {

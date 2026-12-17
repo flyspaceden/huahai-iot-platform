@@ -40,7 +40,7 @@ export async function summarizePondAlerts(client: FarmClient, org: string): Prom
 }
 
 export default function PondBoardWorkspace({ local = false }: { local?: boolean }) {
-  const { client, org, bootstrap, error, setError, permissions } = useFarmCompany(local)
+  const { client, org, bootstrap, error, setError, permissions, reload } = useFarmCompany(local)
   const [stationId, setStationId] = useState('')
   const [mine, setMine] = useState(false)
   const [tab, setTab] = useState<Tab>('ponds')
@@ -126,7 +126,7 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
         </Toolbar>
       )}
 
-      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {error && <ErrorState title="没有读取成功" message={error} onRetry={reload} compact />}
       {!org && !error && <Loading label="正在读取公司…" />}
 
       {org && (

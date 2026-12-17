@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react'
 import { adminApi } from '../api'
 import type { FarmClient } from '../api/farm'
+import type { BoxRow, ProbeRow } from '../devices/devices.api'
 import type { RemoteMonitoring } from '../remoteMonitoring'
 import { reasonOf } from '../useCommand'
 
@@ -20,7 +21,10 @@ export type Base = {
 }
 /** whole_company：这个人管整个公司；只管部分基地的人不能新建基地。 */
 export type BaseListing = { items: Base[]; whole_company: boolean }
-export type UnitBox = { gateway_id: string; name: string | null; label: string; attention: boolean }
+/** label 就是 state_label。 */
+export type UnitBox = Pick<BoxRow, 'gateway_id' | 'state' | 'state_text' | 'next_action' | 'next_device_id' | 'attention' | 'notices' | 'onboarding'> & { name: string | null; label: string }
+/** 还接在盒子上的气象探头。 */
+export type WeatherStation = Pick<ProbeRow, 'device_id' | 'name' | 'gateway_id' | 'unit_id' | 'unit_name' | 'state' | 'state_label' | 'attention' | 'readings'> & { gateway_name: string | null }
 export type Unit = {
   unit_id: string; group_id: string; unit_type: 'POND' | 'FIELD'; name: string; code: string | null
   /** 数值按字符串返回，如 "30.00"。 */
@@ -44,6 +48,10 @@ export type BaseDetail = Base & {
   /** 这个人的范围是否包含整个基地。 */
   whole_station: boolean
   groups: BaseGroup[]; units: Unit[]; weather_sources: number
+  /** 没有看设备权限时为 null。 */
+  weather_stations: WeatherStation[] | null
+  /** 气象来源满了，有气象站没算进来；现在后端一律给 false。 */
+  weather_full: boolean
   /** 登记过的相机数，含已拆除的；看不到地块的人为 0，平台还没有摄像头功能时为 null。 */
   cameras: number | null
 }

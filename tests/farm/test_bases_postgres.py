@@ -166,6 +166,49 @@ def test_owner_sees_places_and_box_state(places):
     assert {"单独一组", "空组"} <= {g["name"] for g in detail["groups"]}
 
 
+@pytest.fixture
+def weather_model(places):
+    """把夹具里探头用的型号列进平台名单，用在气象。"""
+    with platform() as c:
+        c.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过草稿和发布人外键
+        c.execute("DELETE FROM iot.sensor_template_platform WHERE template_id='synthetic-collection'")
+        c.execute(
+            "INSERT INTO iot.sensor_template_platform(template_id,version,source_organization_id,"
+            "manufacturer,model_name,protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
+            "source_draft_id,published_by,published_at,display_name,use_kind,status,updated_by)"
+            " VALUES('synthetic-collection',1,%s,'合成厂家','合成型号','MODBUS_RTU','{}',%s,'[]','[]',"
+            "gen_random_uuid(),gen_random_uuid(),now(),'合成气象站','WEATHER','LISTED',gen_random_uuid())",
+            (places.scene.ids.org, "a" * 64))
+    yield
+    with platform() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("DELETE FROM iot.sensor_template_platform WHERE template_id='synthetic-collection'")
+
+
+def test_weather_probes_are_listed_with_their_box(places, weather_model):
+    path = places.path
+    url = path(f"/bases/{places.station}")
+    detail = data(places.owner.get(url))
+    box = unit(detail, "1号塘")["boxes"][0]
+    station = detail["weather_stations"][0]
+    assert len(detail["weather_stations"]) == 1  # 别的盒子没有登记探头
+    assert (station["name"], station["state"], station["state_label"], station["attention"]) == (
+        "溶氧探头", "NO_DATA", "没数据", True)
+    assert (station["gateway_id"], station["gateway_name"]) == (box["gateway_id"], box["name"])
+    assert (station["unit_id"], station["unit_name"]) == (unit(detail, "1号塘")["unit_id"], "1号塘")
+    assert station["readings"][0]["value"] is None
+    assert detail["weather_full"] is False
+    # 在自己塘里的看得到；别的基地没有；没有看设备权限的是 null
+    assert len(data(places.group_member.get(url))["weather_stations"]) == 1
+    assert data(places.owner.get(path(f"/bases/{places.other_station}")))["weather_stations"] == []
+    assert data(places.empty_group_member.get(url))["weather_stations"] == []
+    assert data(places.no_device.get(url))["weather_stations"] is None
+
+
+def test_probes_for_other_uses_are_not_weather_stations(places):
+    assert data(places.owner.get(places.path(f"/bases/{places.station}")))["weather_stations"] == []
+
+
 def test_device_board_agrees_with_the_base_list_and_page(places):
     path = places.path
     for person in (places.owner, places.group_member):
