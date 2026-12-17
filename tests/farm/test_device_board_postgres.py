@@ -89,6 +89,8 @@ def test_sensor_display_name_prefers_name_then_model_address_then_short_id():
     assert f(uid, technical_id="probe-1", model="DO-100", address=3, physical_id=uid) == "DO-100 · 地址3"
     assert f("probe-1", technical_id="probe-1", address=3, physical_id=uid) == "探头 · 地址3"
     assert f("probe-" + uid, physical_id=uid) == "探头 #6f1c2b"
+    # 首次配置任务登记的名字没有横线；换盒后技术编号变了也不能把它当名字
+    assert f("probe-" + uid.replace("-", ""), technical_id="new", model="DO-100", address=5) == "DO-100 · 地址5"
     assert uid not in f(uid, physical_id=uid)
 
 
