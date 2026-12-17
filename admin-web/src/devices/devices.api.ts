@@ -308,7 +308,7 @@ const subscribeDevice = (listener: () => void) => {
   return () => { window.removeEventListener(DEVICE_EVENT, listener); window.removeEventListener('popstate', listener) }
 }
 /** 别的页面带来的参数，换页时去掉，免得落到错的塘或盒子上。 */
-const PAGE_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'replace', 'order_id', 'old_disposition', 'device_station', 'device_pond', 'install']
+const PAGE_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'replace', 'order_id', 'old_disposition', 'device_station', 'device_pond', 'install', 'template']
 function visit(workspace: string, params: Record<string, string | undefined>, replace: boolean) {
   const query = new URLSearchParams(window.location.search), samePage = query.get('workspace') === workspace
   for (const key of PAGE_KEYS) query.delete(key)
@@ -321,6 +321,6 @@ function visit(workspace: string, params: Record<string, string | undefined>, re
 }
 /** 打开一台盒子；null 回到设备列表。replace：不留下历史记录。 */
 export const openDevice = (deviceId: string | null, replace = false) => visit(deviceId ? 'device' : 'devices', { device_id: deviceId ?? undefined }, replace)
-/** 去加盒子、加探头、加气象站。replace 参数是要被换掉的旧盒子，old_disposition 是换完后旧盒子拆回还是报废，order_id 是换新时要一起做完的维修单。 */
-export const openInstall = (page: 'add-box' | 'add-probe' | 'add-weather', params: { station_id?: string; unit_id?: string; device_id?: string; replace?: string; old_disposition?: Disposition; order_id?: string } = {}) => visit(page, params, false)
+/** 去加盒子、加探头、加气象站。replace 参数是要被换掉的旧盒子，old_disposition 是换完后旧盒子拆回还是报废，order_id 是换新时要一起做完的维修单。template：换探头时先选好旧的型号（型号编号@版本）；加气象站时是 WEATHER，只先列气象类。 */
+export const openInstall = (page: 'add-box' | 'add-probe' | 'add-weather', params: { station_id?: string; unit_id?: string; device_id?: string; replace?: string; old_disposition?: Disposition; order_id?: string; template?: string } = {}) => visit(page, params, false)
 export const useOpenDeviceId = () => useSyncExternalStore(subscribeDevice, () => new URLSearchParams(window.location.search).get('device_id') ?? '')

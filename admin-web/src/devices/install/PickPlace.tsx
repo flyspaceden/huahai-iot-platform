@@ -32,18 +32,18 @@ export async function findPlace(client: FarmClient, org: string, unitId: string,
   return null
 }
 
-/** stationId：先展开这个基地。 */
-export function PickPlace({ client, org, stationId, onPick }: { client: FarmClient; org: string; stationId?: string | null; onPick: (place: InstallPlace) => void }) {
+/** stationId：先展开这个基地；within：只列这个基地。 */
+export function PickPlace({ client, org, stationId, within = false, onPick }: { client: FarmClient; org: string; stationId?: string | null; within?: boolean; onPick: (place: InstallPlace) => void }) {
   const [bases, setBases] = useState<Base[] | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
     setFailed(false)
     placesApi.bases(client, org).then(
-      result => { if (live) setBases(result.items.filter(base => base.status === 'ACTIVE' && base.pond_count + base.field_count > 0)) },
+      result => { if (live) setBases(result.items.filter(base => base.status === 'ACTIVE' && base.pond_count + base.field_count > 0 && (!within || base.station_id === stationId))) },
       () => { if (live) setFailed(true) },
     )
     return () => { live = false }
-  }, [client, org, attempt])
+  }, [client, org, stationId, within, attempt])
   if (failed) return <ErrorState title="基地没有读出来" compact onRetry={() => setAttempt(value => value + 1)} />
   if (!bases) return <Loading compact />
   if (!bases.length) return <EmptyState title="还没有塘或地块" compact action={<a className="ds-btn ds-btn--primary" href={'/?' + new URLSearchParams({ workspace: 'stations', company_id: org })}><span className="ds-btn__label">去建塘或地块</span></a>} />
