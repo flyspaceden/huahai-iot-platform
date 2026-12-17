@@ -12,6 +12,15 @@ from huahai_iot_farm import models as m
 from huahai_iot_farm.repository import FarmError
 
 
+@pytest.fixture(autouse=True)
+def _device_permissions(request):
+    """夹具账号不默认带设备权限：本组用例显式给“设备负责人”同等权限。"""
+    if "collection_scene" in request.fixturenames:
+        s = request.getfixturevalue("collection_scene").s
+        for code in ("read", "register", "deploy", "transfer", "correct", "void"):
+            s.grant(s.ids["user"], "collection." + code, True)
+
+
 def board(c, **kw):
     return c.run(lambda tx: device_board.devices(tx, **kw))
 
