@@ -118,6 +118,7 @@ def test_new_physical_asset_same_channel_cannot_reuse_old_probe(current_scene):
 
 def test_move_preserves_technical_identity_and_denies_old_or_foreign_pond(current_scene):
  s=current_scene;store(s,s.now-timedelta(minutes=2),7.7)
+ s.scene.allow_cross_base()
  s.scene.deploy(s.scene.gateways[0],s.scene.s.ids['ub'],s.now-timedelta(minutes=1))
  assert read(s,unit='ub')==[]
  new_event=store(s,s.now-timedelta(seconds=20),2.5)

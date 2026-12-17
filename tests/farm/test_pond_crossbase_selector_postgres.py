@@ -50,6 +50,7 @@ def test_b_pond_member_sees_moved_box_and_point_without_original_base_rights(
     )
     scene.deploy(gateway, scene.s.ids["ua"], now - timedelta(days=3))
     scene.register(now - timedelta(days=3))
+    scene.allow_cross_base()
     scene.deploy(gateway, scene.s.ids["ub"], now - timedelta(days=1))
     assert (
         str(scene.sql("SELECT station_id FROM iot.gateways WHERE gateway_id=%s", (gateway,))[0]["station_id"])

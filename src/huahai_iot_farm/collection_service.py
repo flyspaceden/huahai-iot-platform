@@ -120,6 +120,8 @@ def _source_options(tx, kind, when):
         _bounded_options(rows)
         for row in rows:
             identifier = row["value"]["gateway_id"]
+            if kind == "DEPLOY" and row["value"]["station_status"] != "ACTIVE":
+                continue
             if repo.can_scope(lambda identifier=identifier: repo.gateway_scope(tx, identifier, write=True)):
                 view = _equipment_row(tx, "GATEWAY", identifier)
                 sources.append({**view, "source_id": view["equipment_id"]})
@@ -408,6 +410,51 @@ def _registration_candidates(tx, proof):
     return result
 
 
+def _box_stations(tx, gateway_id):
+    """盒子算在哪个基地：在塘里只看那口塘；不在塘里，最后一口塘的基地和登记的基地都算（以前有跨过基地的盒子）。"""
+    position = repo.current(tx, "GATEWAY", gateway_id)
+    if position:
+        return {str(position["station_id"])}
+    stations = {str(repo.evidence(tx, gateway_id)["station_id"])}
+    periods = repo.periods(tx, "GATEWAY", gateway_id)
+    if periods:
+        stations.add(str(periods[-1]["station_id"]))
+    return stations
+
+
+def _require_same_base(tx, gateway_id, target_station_id):
+    if str(target_station_id) not in _box_stations(tx, gateway_id):
+        fail("COLLECTION_OTHER_BASE", "盒子只能在同一个基地里换地方", 409)
+
+
+def _registered_base_active(tx, gateway_id):
+    return repo.evidence(tx, gateway_id)["station_status"] == "ACTIVE"
+
+
+def _require_registered_base_active(tx, gateway_id):
+    """设备认证和收数只认登记基地，换塘不会改它：登记基地停用了，装到哪口塘都收不到数据。"""
+    if not _registered_base_active(tx, gateway_id):
+        fail(
+            "COLLECTION_REGISTERED_BASE_INACTIVE",
+            "这个盒子当初接入的基地已经停用，装上也收不到数据，请联系平台",
+            409,
+        )
+
+
+def _move_stations(tx, old):
+    """更正一条换塘时另外放行的基地：原来登记的目标、搬之前所在的基地（以前的跨基地记录要能改对）。"""
+    before = repo.current(
+        tx,
+        "GATEWAY",
+        old["payload"]["gateway_id"],
+        timeline.instant(old["occurred_at"]) - timedelta(microseconds=1),
+    )
+    stations = {str(old["payload"]["deployment"]["station_id"])}
+    if before:
+        stations.add(str(before["station_id"]))
+    return stations
+
+
 def options(tx, kind, source_id=None, occurred_at=None, change_id=None):
     action = next((a for a, label in ACTIONS.items() if label == kind), None)
     if not action:
@@ -478,7 +525,19 @@ def options(tx, kind, source_id=None, occurred_at=None, change_id=None):
         (tx.org, *params),
     )
     _bounded_options(units)
-    units = [u for u in units if identity.can_write(tx, u["station_id"])]
+    stations = _box_stations(tx, gateway_id)
+    unit_stations = stations | (
+        _move_stations(tx, original) if original and original["change_kind"] == "DEPLOY" else set()
+    )
+    units = [
+        u
+        for u in units
+        if str(u["station_id"]) in unit_stations and identity.can_write(tx, u["station_id"])
+    ]
+    if not _registered_base_active(tx, gateway_id):
+        # 不能装到别的塘；更正时只留原来那口，还能改时间
+        kept = str(original["payload"].get("target_unit_id")) if original else None
+        units = [u for u in units if str(u["unit_id"]) == kept]
     gateways = []
     candidates = tx.all("SELECT value FROM farm.collection_gateway_catalog() value LIMIT 1001")
     _bounded_options(candidates)
@@ -486,6 +545,10 @@ def options(tx, kind, source_id=None, occurred_at=None, change_id=None):
         value = candidate["value"]
         if repo.can_scope(
             lambda value=value: repo.gateway_scope(tx, value["gateway_id"], write=True, when=when)
+        ) and (
+            stations & _box_stations(tx, value["gateway_id"])
+            # 以前的跨基地换盒：更正时原目标仍要在清单里，才能只改时间
+            or original and str(original["payload"].get("target_gateway_id")) == str(value["gateway_id"])
         ):
             gateways.append(
                 {
@@ -851,9 +914,13 @@ def deploy(tx, identifier, body: m.DeploymentMove):
         "target_unit_id": str(body.target_unit_id),
         "deployment": {"station_id": str(target["station_id"]), "unit_id": str(body.target_unit_id)},
     }
-    return _command(
-        tx, f"collection:deploy:{identifier}", body, lambda: _write(tx, body, "DEPLOY", payload, resources)
-    )
+
+    def apply():
+        _require_same_base(tx, identifier, target["station_id"])
+        _require_registered_base_active(tx, identifier)
+        return _write(tx, body, "DEPLOY", payload, resources)
+
+    return _command(tx, f"collection:deploy:{identifier}", body, apply)
 
 
 def _live_gateway_events(tx, gateway_id, kinds):
@@ -905,8 +972,6 @@ def _retire(tx, identifier, body, disposition):
     repo.gateway_scope(tx, identifier, write=True)
     repo.gateway_scope(tx, identifier, write=True, when=body.occurred_at)
     when = timeline.instant(body.occurred_at)
-    if when > datetime.now(UTC) + timedelta(minutes=5):
-        fail("VALIDATION_FAILED", "实际时间不能晚于现在", 422)
     _reject_scrapped(tx, identifier)
     recorded = [
         timeline.instant(row["occurred_at"])
@@ -977,7 +1042,7 @@ def _quarantine(tx, gateway_id, change_id):
         if "GATEWAY_ACTIVE_SENSORS_PRESENT" in str(error):
             fail(
                 "GATEWAY_ACTIVE_SENSORS_PRESENT",
-                "这个盒子在旧版传感器登记里还有在用的传感器，请先在网关页停用后再报废",
+                "这个盒子在旧版传感器登记里还有在用的传感器，请联系平台处理后再报废",
                 409,
             )
         raise
@@ -1224,6 +1289,12 @@ def _canonical_plan_device(device):
     return result
 
 
+def _require_same_box_base(tx, source_gateway_id, target_gateway_id):
+    """探头换盒：两台盒子现在要在同一个基地。"""
+    position = repo.current(tx, "GATEWAY", target_gateway_id) or repo.evidence(tx, target_gateway_id)
+    _require_same_base(tx, source_gateway_id, position["station_id"])
+
+
 def transfer(tx, sensor_id, body: m.SensorTransfer):
     repo.authorize(tx, "transfer", write=True)
     repo.sensor_scope(tx, sensor_id, write=True)
@@ -1236,6 +1307,7 @@ def transfer(tx, sensor_id, body: m.SensorTransfer):
             ("SENSOR", sensor_id), ("GATEWAY", source["gateway_id"]), ("GATEWAY", body.target_gateway_id)
         )
         repo.lock_and_compare(tx, body.expected, resources)
+        _require_same_box_base(tx, source["gateway_id"], body.target_gateway_id)
         channels = _channels(
             tx, sensor_id, target, device, new=body.target_technical_asset_id is None, previous=previous
         )
@@ -1296,6 +1368,15 @@ def correct(tx, identifier, body: m.ChangeCorrection):
             target_unit_id=str(target["unit_id"]),
             deployment={"station_id": str(target["station_id"]), "unit_id": str(target["unit_id"])},
         )
+
+        def apply_move_correction():
+            if str(target["station_id"]) not in _move_stations(tx, old):
+                _require_same_base(tx, payload["gateway_id"], target["station_id"])
+            if str(target["unit_id"]) != str(old["payload"]["target_unit_id"]):
+                _require_registered_base_active(tx, payload["gateway_id"])
+            return _write(tx, body, "DEPLOY", payload, resources, old=old, operation="CORRECT")
+
+        return _command(tx, f"collection:correct:{identifier}", body, apply_move_correction)
     elif old["change_kind"] == "REGISTER":
         if any(
             getattr(body, key) is not None
@@ -1377,6 +1458,8 @@ def correct(tx, identifier, body: m.ChangeCorrection):
 
         def apply_transfer_correction():
             repo.lock_and_compare(tx, body.expected, resources)
+            if not same_target:
+                _require_same_box_base(tx, original_source["gateway_id"], new_gateway)
             if body.target_technical_asset_id is not None:
                 device = _existing_target(
                     tx,
@@ -1443,11 +1526,11 @@ def void(tx, identifier, body: m.ChangeVoid):
     if old["operation"] == "VOID" or old["change_kind"] not in {"DEPLOY", "REGISTER", "TRANSFER"}:
         fail("VALIDATION_FAILED", "这项登记不能撤销", 422)
     _reject_deploy_before_retire(tx, old)
-    return _command(
-        tx,
-        f"collection:void:{identifier}",
-        body,
-        lambda: _write(
+    gateway_id = old["payload"]["gateway_id"] if old["change_kind"] == "DEPLOY" else None
+
+    def apply():
+        before = repo.current(tx, "GATEWAY", gateway_id) if gateway_id else None
+        result = _write(
             tx,
             body,
             old["change_kind"],
@@ -1455,8 +1538,18 @@ def void(tx, identifier, body: m.ChangeVoid):
             repo.change_resources(old),
             old=old,
             operation="VOID",
-        ),
-    )
+        )
+        # 写完再看退回到哪口塘（不行就整笔撤销），免得把时间线推算再写一遍
+        after = repo.current(tx, "GATEWAY", gateway_id) if gateway_id else None
+        if (
+            after
+            and str(after["unit_id"]) != str((before or {}).get("unit_id"))
+            and tx.resource("unit", after["unit_id"])["status"] != "ACTIVE"
+        ):
+            fail("COLLECTION_TARGET_UNIT_INACTIVE", "撤销后盒子会回到已停用的塘，请直接换到别的塘", 409)
+        return result
+
+    return _command(tx, f"collection:void:{identifier}", body, apply)
 
 
 def review(tx, identifier, body: m.ChangeReview):
