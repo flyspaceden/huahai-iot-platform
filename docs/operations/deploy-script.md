@@ -27,7 +27,7 @@
 |---|---|
 | release | 物联网 `/opt/huahai-iot-releases/farm-<tag>/platform`（含 `RELEASE-SHA.txt`） |
 | 安装包与 api.env | 物联网 `/data/import/farm-20261107/release-<tag>/`。`api.env` 只有一行 `PYTHONPATH=<release>/src` |
-| drop-in | 11 个目录各一份（10 个单元 + 模板 `huahai-farm-quality-reports@`），可选单元装了时再多一份（见“可选单元”）。文件名 = 目录里排序最后那个文件的前导 z 串再多一个 z，后接 `-<短名>-<日期>.conf` |
+| drop-in | 11 个目录各一份（10 个单元 + 模板 `huahai-farm-quality-reports@`），可选单元每装一个再多一份（见“可选单元”）。文件名 = 目录里排序最后那个文件的前导 z 串再多一个 z，后接 `-<短名>-<日期>.conf` |
 | 备份 | 两台服务器各一个 `/var/backups/huahai-release-<tag>/`（目录 700、文件 600） |
 | 运行记录 | 备份目录里的 `<步骤>-<时间>.sh/.log/.pid/.done`（`.done` 里是退出码） |
 
@@ -87,7 +87,7 @@ python3 scripts/release/deploy.py backend --name <短名> --yes    # 真正执�
    - 写新 api.env。线上 api.env 里除 PYTHONPATH 外还有别的键就停。
    - 用共用 venv 加 `-B` 做导入预检。
    - 备份：drop-in 清单、`/etc/systemd/system/huahai-*` 打包、单元状态、NRestarts、契约、当前已失败单元的基线、`release-before.txt`。
-   - 写 11 个新 drop-in（可选单元装了时 12 个），每个都**先把路径记进 `dropins-<短名>.txt`，再写文件**。每个都必须是所在目录里排序最后的。
+   - 写 11 个新 drop-in（可选单元每装一个多一个），每个都**先把路径记进 `dropins-<短名>.txt`，再写文件**。每个都必须是所在目录里排序最后的。
    - `daemon-reload`，核对 10 个单元的 `DropInPaths` 最后一项是新文件、`WorkingDirectory` 是新目录。
    - 重启 10 个单元（模板 `@` 不重启），可选单元只 `try-restart --no-block`，然后做下面的检查（可选单元不在检查里，状态只写进摘要）。
 4. 切换后检查（取自 runbook B3.3 / B7）：
@@ -189,6 +189,10 @@ systemctl restart huahai-farm-evaluate huahai-farm-notifications huahai-farm-qua
                   huahai-farm-lab-documents huahai-farm-pond-map huahai-farm-koi-routine huahai-farm-market-export huahai-farm-water-analysis
 systemctl try-restart --no-block huahai-farm-koi-scoring   # 可选单元；旧 release 没有 src/huahai_iot_farm/koi_score_worker.py 时改为 systemctl stop
 systemctl try-restart --no-block huahai-farm-kb-recognition   # 可选单元；旧 release 没有 src/huahai_iot_farm/kb_recognition_worker.py 时改为 systemctl stop
+systemctl try-restart --no-block huahai-farm-ai-reports   # 可选单元；旧 release 没有 src/huahai_iot_farm/ai_report_worker.py 时改为 systemctl stop
+systemctl try-restart --no-block huahai-billing   # 可选单元；旧 release 没有 src/huahai_billing/app.py 时改为 systemctl stop
+systemctl try-restart --no-block huahai-camera-intake   # 可选单元；旧 release 没有 src/huahai_iot_farm/camera_intake_app.py 时改为 systemctl stop
+systemctl try-restart --no-block huahai-farm-camera-routine   # 可选单元；旧 release 没有 src/huahai_iot_farm/camera_routine.py 时改为 systemctl stop
 cat "$V/units-before.txt"   # 对照：cwd 应回到这里的旧目录
 ```
 
@@ -216,7 +220,7 @@ chown root:root /var/www/huahai-iot-admin/dist/api/index.html; chmod 644 /var/ww
 
 ## 可选单元（`OPTIONAL_UNITS`）
 
-`deploy.py` 里除了 10 个必选单元（`UNITS`），还有可选单元，目前有 `huahai-farm-koi-scoring`（锦鲤品相评分，`docs/DEPLOYMENT.md` 第 17 节）、`huahai-farm-kb-recognition`（知识库拍照 AI 识别，`docs/DEPLOYMENT.md` 对应章节）和 `huahai-farm-ai-reports`（承保基地 AI 分析报告，`docs/DEPLOYMENT.md` 16.10）。可选单元**从不作为发布或回滚的闸门**：
+`deploy.py` 里除了 10 个必选单元（`UNITS`），还有可选单元，目前有 `huahai-farm-koi-scoring`（锦鲤品相评分，`docs/DEPLOYMENT.md` 第 17 节）、`huahai-farm-kb-recognition`（知识库拍照 AI 识别，`docs/DEPLOYMENT.md` 对应章节）、`huahai-farm-ai-reports`（承保基地 AI 分析报告，`docs/DEPLOYMENT.md` 16.10）、`huahai-billing`（AI 用量计量，第 20 章）、`huahai-camera-intake` 和 `huahai-farm-camera-routine`（果园摄像头收图和例行任务，第 25 章，未部署）。可选单元**从不作为发布或回滚的闸门**：
 
 - 探测时用 `systemctl cat` 看它装没装。没装，或 drop-in 目录里还没有发布类 drop-in：当它不存在，照常发布，`check` 照常通过。
 - 装了且有 drop-in：和别的单元一样写新 drop-in、记进清单、回滚时一起删（drop-in 个数按实际清单算）。

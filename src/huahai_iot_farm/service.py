@@ -62,6 +62,7 @@ class FarmService:
         alert_cursor_key=None,
         kb_recognition_settings=None,
         kb_recognition_provider=None,
+        camera_storage_root: Path | None = None,
     ):
         self.repository = repository
         self.private_storage_root = Path(private_storage_root).resolve()
@@ -70,6 +71,8 @@ class FarmService:
         # 已受保护的原件可只读挂载给资料任务；不重复修改文件系统权限。
         if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o700:
             self.private_storage_root.chmod(0o700)
+        # 摄像头照片目录由收图服务写，这里只读；没配时看照片回 503
+        self.camera_storage_root = camera_storage_root
         self.local_test_mode = local_test_mode
         self.local_profiles = local_profiles or LOCAL_PROFILES
         self.iam_authenticator = iam_authenticator
