@@ -136,6 +136,7 @@ export function uncertainResult(error: unknown): boolean {
 
 const MESSAGES: Record<string, string> = {
   STATION_ACTIVE_GATEWAYS_PRESENT: '这个基地名下还有盒子，暂时不能停用。',
+  STATION_GATEWAYS_INSTALLED_ELSEWHERE: '有盒子是在这个基地接入的，现在装在别的基地，停用会让它停止上报，请联系平台。',
   STATION_ACTIVE_SENSORS_PRESENT: '这个基地还有旧版探头登记，请联系平台处理。',
   STATION_ACTIVE_ORGANIZATION_REQUIRED: '公司还没启用，请先启用公司。',
 }

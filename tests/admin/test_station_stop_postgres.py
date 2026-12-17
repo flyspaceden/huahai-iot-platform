@@ -49,23 +49,29 @@ def onboarding(s, box, phase):
     )
 
 
-def test_removed_box_does_not_block(s):
-    box = new_box(s.c, s.org, s.base, s.owner, s.pond)
-    edit(s, "UPDATE iot.gateways SET auth_status='ACTIVE' WHERE gateway_id=%s", (box,))
-    assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"
+def deployed(s, box, station, pond, *, ended=False):
+    """换一段部署记录：装在这口塘，ended 表示已经拆回。"""
+    edit(s, "DELETE FROM farm.gateway_deployment_periods WHERE gateway_id=%s", (box,))
     edit(
         s,
         "INSERT INTO farm.collection_resources(organization_id,kind,id,version,timeline_version) "
-        "VALUES(%s,'GATEWAY',%s,1,1)",
+        "VALUES(%s,'GATEWAY',%s,1,1) ON CONFLICT DO NOTHING",
         (s.org, box),
     )
     edit(
         s,
         "INSERT INTO farm.gateway_deployment_periods(organization_id,gateway_id,version,station_id,unit_id,"
-        "valid_from,valid_until,basis_change_id) "
-        "VALUES(%s,%s,1,%s,%s,now()-interval '2 days',now()-interval '1 day',%s)",
-        (s.org, box, s.base, s.pond, uuid4()),
+        "valid_from,valid_until,basis_change_id) VALUES(%s,%s,1,%s,%s,now()-interval '2 days',"
+        "CASE WHEN %s THEN now()-interval '1 day' END,%s)",
+        (s.org, box, station, pond, ended, uuid4()),
     )
+
+
+def test_removed_box_does_not_block(s):
+    box = new_box(s.c, s.org, s.base, s.owner, s.pond)
+    edit(s, "UPDATE iot.gateways SET auth_status='ACTIVE' WHERE gateway_id=%s", (box,))
+    assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"
+    deployed(s, box, s.base, s.pond, ended=True)
     # 旧版探头登记还在，但盒子已经拆回，也不挡
     edit(
         s,
@@ -93,3 +99,13 @@ def test_box_in_a_stopped_pond_still_blocks(s):
     new_box(s.c, s.org, s.base, s.owner, s.pond)
     edit(s, "UPDATE farm.production_units SET status='INACTIVE' WHERE unit_id=%s", (s.pond,))
     assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"
+
+
+def test_box_registered_here_but_installed_in_another_base_blocks_until_removed(s):
+    box = new_box(s.c, s.org, s.base, s.owner, s.pond)
+    other = new_base(s.c, s.org, s.owner)["station_id"]
+    pond = new_pond(s.c, s.org, other)
+    deployed(s, box, other, pond)
+    assert stop(s) == "STATION_GATEWAYS_INSTALLED_ELSEWHERE"
+    deployed(s, box, other, pond, ended=True)
+    assert stop(s) == "INACTIVE"
