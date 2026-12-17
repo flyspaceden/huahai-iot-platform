@@ -60,7 +60,7 @@ export function probeRow(over: Partial<ProbeRow> = {}): ProbeRow {
 }
 export function probeDetail(over: Partial<ProbeDetail> = {}): ProbeDetail {
   return {
-    ...probeRow(), bus_id: 'rs485-1', address: 1, asset_id: 'probe-water-1', model: '测试水质探头 A', template_id: 'test-water-a', template_version: 1,
+    ...probeRow(), bus_id: 'rs485-1', address: 1, asset_id: 'probe-water-1', model: '测试水质探头 A', template_id: 'test-water-a', template_version: 1, address_profile: null,
     channels: readings.map(item => ({ channel_id: item.channel_id, metric_code: item.metric_code, label: item.label, enabled: true })),
     calibrations: [{ channel_id: readings[1].channel_id, performed_at: '2026-11-20T02:00:00Z', due_at: '2027-02-20T02:00:00Z', outcome: 'PASS' }], ...over,
   }

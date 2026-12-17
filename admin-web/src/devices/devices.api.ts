@@ -76,6 +76,8 @@ export type ProbeDetail = ProbeRow & {
   /** 采集配置里的技术编号；device_id 是实物编号，取下、换盒用 device_id。 */
   asset_id: string
   bus_id: string; address: number; model: string; template_id: string; template_version: number
+  /** 怎么改地址；型号已经收起、公司选不到了也给。为空的不能在这里改。 */
+  address_profile: AddressProfile | null
   channels: Array<{ channel_id: string; metric_code: number; label: string; enabled: boolean }>
   calibrations: Array<{ channel_id: string; performed_at: string; due_at: string | null; outcome: string }>
 }
@@ -166,19 +168,33 @@ export type ModelRequest = {
 }
 /** 处理完必须带对应的型号，拒绝时不带。 */
 export type ModelRequestSettlement = { status: 'DONE'; template_id: string; template_version: number } | { status: 'REJECTED' }
-type VersionGateway = { gateway_id: string; organization_id: string; name: string; version: string | null }
-export type GatewayVersions = { hardware: string; display_name: string; latest_version: string | null; up_to_date: number; behind: VersionGateway[]; unknown: VersionGateway[] }
+/** version 为 null：没报过版本。 */
+export type VersionGateway = { gateway_id: string; organization_id: string; organization_name: string; name: string; version: string | null }
+/** hardware 为 null：不知道型号的盒子。unknown 里带 version 的：这个型号没有安装包，没得比。 */
+export type GatewayVersions = { hardware: string | null; display_name: string | null; latest_version: string | null; up_to_date: number; behind: VersionGateway[]; unknown: VersionGateway[] }
 export type PlatformAction = 'RESTART_INSTALL' | 'REISSUE' | 'QUARANTINE' | 'RELEASE' | 'REVOKE' | 'APPROVE' | 'CANCEL_REQUEST' | 'RETIRE_LEGACY'
+export type PlatformRequest = {
+  kind: 'CREDENTIAL' | 'RELEASE'; request_id: string; action: 'ENROLL' | 'ROTATE' | 'REVOKE' | 'RELEASE'; status: string
+  /** 批准、取消这条申请时带它，不用盒子那一行的。 */
+  version: number
+  reason: string | null; actor_name: string | null; created_at: string; maintenance_required: boolean; can_approve: boolean; can_cancel: boolean
+}
 export type PlatformGateway = {
   gateway_id: string; organization_id: string; organization_name: string; station_name: string | null; unit_id: string | null
-  name: string; serial_no: string | null; auth_status: string; version: number
-  stages: { written: boolean; online: boolean; data: boolean }; stopped_at: 'written' | 'online' | 'data' | null
-  onboarding: InstallProgress | null
-  requests: Array<{ request_id: string; status: string; version: number; [key: string]: unknown }>
-  legacy_sensors: Array<{ sensor_id: string; name: string; version: number; [key: string]: unknown }>
+  name: string; serial_no: string | null; gateway_code: string; version: number
+  auth_status: 'PENDING' | 'ACTIVE' | 'QUARANTINED' | 'REVOKED'; retirement: Disposition | null; problem: 'INSTALLING' | 'OFFLINE' | null
+  last_contact_at: string | null; last_data_at: string | null
+  stages: { written: boolean; online: boolean; data: boolean }; /** 第一个没做到的 */ stopped_at: 'WRITTEN' | 'ONLINE' | 'DATA' | null
+  onboarding: (InstallProgress & { phase: string }) | null
+  requests: PlatformRequest[]
+  /** 还在用的旧登记。 */
+  legacy_sensors: Array<{ sensor_id: string; sensor_code: string; metric_code: number; metric_name: string | null; modbus_address: number | null }>
+  /** 本来能重发凭据，但盒子离线，平台发不下去。 */
+  reissue_blocked: 'OFFLINE' | null
   actions: PlatformAction[]
 }
-export type PlatformActionBody = { action: PlatformAction; version: number; request_id?: string; reason?: string }
+export type PlatformActionBody = { action: PlatformAction; version: number; reason: string; request_id?: string }
+export type PlatformActionResult = { action: PlatformAction; request_id: string | null; session_id: string | null; /** 做完后的整行 */ gateway: PlatformGateway }
 
 /* —— 请求 —— */
 const id = encodeURIComponent
@@ -193,6 +209,7 @@ const send = <T,>(client: FarmClient, org: string, path: string, key: string, bo
   client.request<T>(client.organizationPath(org, path), 'POST', { client_command_id: key, ...body })
 const change = (request: Promise<BoxChange>) => checked(request, value => Array.isArray(value.boxes))
 const replacement = (request: Promise<Replacement>) => checked(request, value => typeof value.replacement_id === 'string' && Array.isArray(value.steps))
+const platformModel = (request: Promise<PlatformModel>) => checked(request, value => typeof value.template_id === 'string' && typeof value.version_lock === 'number')
 const withUnit = (path: string, unitId: string | null) => unitId ? path + (path.includes('?') ? '&' : '?') + 'unit_id=' + id(unitId) : path
 const modelPath = (templateId: string, version: number) => `/device-platform/sensor-models/${id(templateId)}/${version}`
 
@@ -247,19 +264,19 @@ export const devicesApi = {
 
   // 平台运维：跨公司，只给平台人员
   platformModels: () => adminApi.read<{ items: PlatformModel[] }>('/device-platform/sensor-models'),
-  addPlatformModel: (body: NewPlatformModel, key: string) => adminApi.mutate<PlatformModel>('/device-platform/sensor-models', 'POST', body, { idempotencyKey: key }),
+  addPlatformModel: (body: NewPlatformModel, key: string) => platformModel(adminApi.mutate('/device-platform/sensor-models', 'POST', body, { idempotencyKey: key })),
   patchPlatformModel: (model: Pick<PlatformModel, 'template_id' | 'version' | 'version_lock'>, changes: PlatformModelChanges, key: string) =>
-    adminApi.mutate<PlatformModel>(modelPath(model.template_id, model.version), 'PATCH', { ...changes, version_lock: model.version_lock }, { version: model.version_lock, idempotencyKey: key }),
+    platformModel(adminApi.mutate(modelPath(model.template_id, model.version), 'PATCH', { ...changes, version_lock: model.version_lock }, { version: model.version_lock, idempotencyKey: key })),
   modelRequests: (status?: ModelRequest['status']) => adminApi.read<{ items: ModelRequest[] }>('/device-platform/sensor-model-requests' + (status ? '?status=' + status : '')),
   settleModelRequest: (requestId: string, body: ModelRequestSettlement, key: string) =>
-    adminApi.mutate<ModelRequest>('/device-platform/sensor-model-requests/' + id(requestId), 'PATCH', body, { idempotencyKey: key }),
+    checked(adminApi.mutate<ModelRequest>('/device-platform/sensor-model-requests/' + id(requestId), 'PATCH', body, { idempotencyKey: key }), value => typeof value.request_id === 'string'),
   gatewayVersions: () => adminApi.read<GatewayVersions[]>('/device-platform/gateway-versions'),
   platformGateways: ({ q, problem, cursor }: { q?: string; /** 只看没装完的和离线的 */ problem?: boolean; cursor?: string } = {}) => {
     const query = new URLSearchParams({ ...(q ? { q } : {}), ...(problem ? { problem: 'true' } : {}), ...(cursor ? { cursor } : {}) })
     return adminApi.read<{ items: PlatformGateway[]; next_cursor: string | null }>('/device-platform/gateways' + (query.size ? '?' + query : ''))
   },
   platformAction: (gatewayId: string, body: PlatformActionBody, key: string) =>
-    adminApi.mutate<unknown>(`/device-platform/gateways/${id(gatewayId)}/actions`, 'POST', body, { version: body.version, idempotencyKey: key }),
+    checked(adminApi.mutate<PlatformActionResult>(`/device-platform/gateways/${id(gatewayId)}/actions`, 'POST', body, { version: body.version, idempotencyKey: key }), value => Array.isArray(value.gateway?.actions)),
 }
 
 /* —— 能做什么（设计稿第 11 节）：只决定显不显示按钮，后端另外判断 —— */

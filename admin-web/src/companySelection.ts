@@ -75,7 +75,7 @@ export function pickCompany(companies: readonly MyCompany[], requested: string, 
 }
 
 const storageKey = (userId?: string) => `huahai.admin.company.${userId ?? 'anonymous'}`
-function rememberedCompany(userId?: string): string | null {
+export function rememberedCompany(userId?: string): string | null {
   try { return window.localStorage.getItem(storageKey(userId)) } catch { return null }
 }
 function rememberCompany(userId: string | undefined, id: string) {

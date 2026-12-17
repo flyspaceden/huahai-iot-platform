@@ -60,6 +60,7 @@ describe('路由代码按需读取',()=>{
   expect(screen.getByRole('button',{name:'重新加载页面'})).toBeVisible()
  })
  it.each([['probe-models','探头型号'],['app-versions','程序版本'],['access-check','接入排查']])('平台运维页 %s：按地址打开，顶栏“全部公司”，不读管理数据',async(page,title)=>{
+  api.read.mockReturnValue(new Promise(()=>{})) // 三页一打开就读自己的数据，这里只看外壳
   window.history.replaceState(null,'','/?workspace='+page);await mount();await signedIn()
   expect(await screen.findByRole('heading',{level:1,name:title})).toBeVisible()
   expect(screen.getByText('全部公司')).toBeVisible();expect(api.getSnapshot).not.toHaveBeenCalled()
