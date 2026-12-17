@@ -605,3 +605,86 @@ def test_unfinished_box_taken_back_can_be_installed_again(collection_scene):
     assert shown() == ("NOT_INSTALLED", "INSTALL", None)
     c.deploy(gateway, when=AT + timedelta(days=2))
     assert shown() == ("INSTALLING", "RESUME_INSTALL", True)
+
+
+def test_saving_settings_again_does_not_reset_planned_probes(collection_scene):
+    """按塘登记的探头，每存一版设置就多一条登记：坏着的仍是没数据，好着的仍是正常。"""
+    import json
+
+    c = collection_scene
+    gateway, now = c.gateways[0], datetime.now(UTC)
+    c.deploy(gateway, when=now - timedelta(days=3))
+    c.sql("UPDATE iot.gateways SET last_seen_at=%s WHERE gateway_id=%s", (now, gateway))
+    config = json.loads(c.payloads[gateway]["raw"])
+    broken, good = str(uuid4()), str(uuid4())
+    config["devices"].append({
+        **config["devices"][0], "asset_id": "second-" + gateway, "modbus_address": 2,
+        "channels": [{**ch, "channel_id": "second-" + ch["channel_id"]} for ch in config["devices"][0]["channels"]],
+    })
+
+    def save(revision, at):
+        raw = json.dumps({**config, "revision": revision})
+        with c.s.owner() as owner:
+            owner.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过登记流程的核对
+            owner.execute(
+                "INSERT INTO iot.sensor_configuration_versions(gateway_id,revision,node_id,station_id,"
+                "canonical_payload,payload_hash,created_by) SELECT gateway_id,%s,node_id,station_id,%s,%s,created_by"
+                " FROM iot.sensor_configuration_versions WHERE gateway_id=%s AND revision=1",
+                (revision, raw, str(revision) * 64, gateway),
+            )
+            owner.execute(
+                "UPDATE iot.sensor_configuration_state SET desired_revision=%s,reported_revision=%s,reported_hash=%s"
+                " WHERE gateway_id=%s", (revision, revision, str(revision) * 64, gateway))
+            for sensor, device in zip((broken, good), config["devices"], strict=True):
+                owner.execute(
+                    "INSERT INTO farm.physical_sensor_assets(physical_asset_id,organization_id,name,origin_gateway_id,"
+                    "origin_config_revision,origin_technical_asset_id,registered_at,registration_basis,"
+                    "technical_registered_by) SELECT %s,%s,'探头',%s,2,%s,%s,'TARGET_PLAN',created_by"
+                    " FROM iot.sensor_configuration_versions WHERE gateway_id=%s AND revision=1"
+                    " ON CONFLICT DO NOTHING",
+                    (sensor, c.s.ids["org"], gateway, device["asset_id"], at, gateway))
+                owner.execute(
+                    "INSERT INTO farm.sensor_config_pond_targets(target_id,organization_id,gateway_id,"
+                    "technical_asset_id,physical_asset_id,config_revision,config_hash,point_id,channel_instance_ids,"
+                    "recorded_at) VALUES(gen_random_uuid(),%s,%s,%s,%s,%s,%s,%s,'[]',%s)",
+                    (c.s.ids["org"], gateway, device["asset_id"], sensor, revision, str(revision) * 64,
+                     device["point_id"], at))
+
+    def shown():
+        result = board(c, now=now)
+        return [(i["state"], i["attention"]) for i in (row(result, broken), row(result, good), row(result, gateway))]
+
+    expected = [("NO_DATA", True), ("NORMAL", False), ("PROBE_NO_DATA", True)]
+    save(2, now - timedelta(days=2))
+    device = config["devices"][1]
+    _stored(c, gateway, device["channels"][0]["channel_id"], device["asset_id"], now - timedelta(minutes=5))
+    assert shown() == expected
+    save(3, now - timedelta(minutes=1))
+    assert shown() == expected
+    # 小程序的旧字段照旧按最近一版登记的时间算
+    assert row(board(c, now=now), good)["data_status"] == "NO_DATA"
+
+
+def test_moved_box_or_probe_waits_for_the_first_reading_again(collection_scene):
+    from huahai_iot_farm import collection_models as cm
+    from huahai_iot_farm import collection_service as service
+
+    c = collection_scene
+    now = datetime.now(UTC)
+    source, target = (str(g) for g in c.gateways[:2])
+    for gateway in (source, target):
+        c.deploy(gateway, when=now - timedelta(days=3))
+    sensor = str(c.register(when=now - timedelta(days=2))["physical_asset_id"])
+    assert row(board(c, now=now), sensor)["state"] == "NO_DATA"
+    body = c.command(
+        cm.SensorTransfer, [("SENSOR", sensor), ("GATEWAY", source), ("GATEWAY", target)],
+        target_gateway_id=target, target_bus_id="rs485-1", target_modbus_address=7,
+        source_config_revision=1, target_config_revision=1, occurred_at=now - timedelta(hours=1),
+    )
+    c.run(lambda tx: service.transfer(tx, sensor, body))
+    soon = now - timedelta(minutes=40)  # 换盒后 20 分钟
+    probe = row(board(c, now=soon), sensor)
+    assert (probe["state"], probe["state_text"]) == ("NORMAL", "还没有读数")
+    assert row(board(c, now=now), sensor)["state"] == "NO_DATA"
+    c.deploy(target, c.s.ids["ua2"], when=now - timedelta(minutes=10))  # 整台换塘
+    assert row(board(c, now=now), sensor)["state"] == "NORMAL"

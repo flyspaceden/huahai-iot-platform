@@ -49,13 +49,23 @@ def _no_data(probe, now) -> bool:
     """只看时间，不看质量：质量差但还在上报的探头，问题不在接线。"""
     limit = max(DELAYED_AFTER, timedelta(seconds=3 * (probe.interval_seconds or 0)))
     # 刚装上、刚换塘的还没到第一次读数，从那时算起
-    times = (probe.last_data_at, probe.installed_at, probe.deployed_at)
+    times = (probe.last_reading_at, probe.attached_at, probe.deployed_at)
     since = max((at for at in times if at is not None), default=None)
     return since is None or now - since > limit
 
 
 def _silent(probes, now) -> list:
     return [p for p in probes if p.installed and not p.disabled and _no_data(p, now)]
+
+
+def _waiting(probes) -> list:
+    """在用、但一条读数都还没有的。"""
+    return [p for p in probes if p.installed and not p.disabled and p.last_reading_at is None]
+
+
+def _which(probes, names) -> str:
+    name = (names or {}).get(probes[0].device_id) or probes[0].name or "探头"
+    return name if len(probes) == 1 else f"{name}等 {len(probes)} 只"
 
 
 def _in_progress(session, now) -> bool:
@@ -121,8 +131,9 @@ def box_state(box, probes, now, *, names=None, shown_notices=None) -> dict:
     elif code == "PROBE_NO_DATA":
         silent = _silent(probes, now)
         target = silent[0]
-        name = (names or {}).get(target.device_id) or target.name or "探头"
-        text = f"{name}没有读数" if len(silent) == 1 else f"{name}等 {len(silent)} 只没有读数"
+        text = f"{_which(silent, names)}没有读数"
+    elif code == "NORMAL" and (waiting := _waiting(probes)):
+        text = f"{_which(waiting, names)}还没有读数"  # 刚装上，还没到门槛
     label, action = BOX_STATES[code]
     return {
         "state": code, "state_label": label, "state_text": text, "next_action": action,
@@ -136,10 +147,14 @@ def probe_state(probe, now) -> dict:
     text = action = None
     if probe.needs_review:
         text, action = "安装记录对不上", "REVIEW"
-    elif code == "NO_DATA" and probe.installed:
-        last = probe.last_data_at
-        text = "还没有读数" if last is None else f"{_ago(now - last)}没有读数"
-        action = "READ_NOW"
+    elif probe.installed and code != "DISABLED":
+        last = probe.last_reading_at
+        if code == "NO_DATA":
+            action = "READ_NOW"
+        if last is None:
+            text = "还没有读数"
+        elif code == "NO_DATA":
+            text = f"{_ago(now - last)}没有读数"
     return {
         "state": code, "state_label": PROBE_STATES[code], "state_text": text, "next_action": action,
         "next_device_id": str(probe.device_id) if action else None, "attention": action is not None,

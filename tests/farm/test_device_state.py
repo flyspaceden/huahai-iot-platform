@@ -33,10 +33,12 @@ def box(**changed):
 
 def probe(age=MINUTE, *, name="溶氧探头", interval=30, enabled=True, channels=(True,), review=False,
           since=timedelta(days=9)):
+    read = {"channel_id": "0", "metric_code": 41206, "unit": None, "value_text": "1", "quality": "GOOD",
+            "source_type": "DEVICE"}
     return device_facts.Probe(
         device_id=uuid4(), asset_id="probe-1", name=name, gateway_id=uuid4(),
         installation={"valid_from": NOW - since}, deployment=None if review else PLACE, unit=None,
-        needs_review=review, last_data_at=None if age is None else NOW - age,
+        needs_review=review, readings=[] if age is None else [{**read, "observed_at": NOW - age}],
         device={"interval_seconds": interval, "enabled": enabled,
                 "channels": [{"channel_id": str(n), "enabled": on} for n, on in enumerate(channels)]},
     )
@@ -82,7 +84,7 @@ OLD_SESSION = session("EXPIRED", left=-HOUR)
         # 30 分钟读一次的探头，80 分钟没读数还在门槛内
         ({}, [probe(80 * MINUTE, interval=1800)], "NORMAL", None),
         # 刚装上、还没到第一次读数：从装上那时算起，过了门槛才算没数据
-        ({}, [probe(None, since=MINUTE)], "NORMAL", None),
+        ({}, [probe(None, since=MINUTE)], "NORMAL", "溶氧探头还没有读数"),
         ({}, [probe(None, since=31 * MINUTE)], "PROBE_NO_DATA", "溶氧探头没有读数"),
         # 停用的探头不算没数据：探头级关了，或通道全关
         ({}, [probe(None, enabled=False), probe(None, channels=(False, False))], "NORMAL", None),
@@ -98,18 +100,19 @@ def test_box_state(facts, probes, state, text):
 
 
 @pytest.mark.parametrize(
-    ("made", "state", "attention"),
+    ("made", "state", "text", "attention"),
     [
-        (probe(), "NORMAL", False),
-        (probe(31 * MINUTE), "NO_DATA", True),
-        (probe(80 * MINUTE, interval=1800), "NORMAL", False),
-        (probe(None, enabled=False), "DISABLED", False),
-        (probe(review=True), "NORMAL", True),
+        (probe(), "NORMAL", None, False),
+        (probe(31 * MINUTE), "NO_DATA", "31 分钟没有读数", True),
+        (probe(None, since=MINUTE), "NORMAL", "还没有读数", False),
+        (probe(80 * MINUTE, interval=1800), "NORMAL", None, False),
+        (probe(None, enabled=False), "DISABLED", None, False),
+        (probe(review=True), "NORMAL", "安装记录对不上", True),
     ],
 )
-def test_probe_state(made, state, attention):
+def test_probe_state(made, state, text, attention):
     found = device_state.probe_state(made, NOW)
-    assert (found["state"], found["attention"]) == (state, attention)
+    assert (found["state"], found["state_text"], found["attention"]) == (state, text, attention)
 
 
 WAITING = {"desired_revision": 2, "sync_status": "WAITING_DEVICE", "desired_created_at": NOW - 11 * MINUTE}
