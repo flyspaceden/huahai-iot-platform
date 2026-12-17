@@ -90,6 +90,13 @@ $old$   AND s.phase='PROVISIONING' AND s.actor_id=q.actor_id
 $old$,
 $new$   AND s.phase='PROVISIONING' AND s.actor_id=q.actor_id AND prior.actor_id=s.actor_id
 $new$],
+  ['iot.mqtt_initial_retry_authorized(uuid)',
+$old$   AND original.action IN ('ENROLL','ROTATE')
+   -- 换到一半中断又取消的申请停在 FAILED；上一条会话已收尾，说明那一版也确认停用了。上线过的仍由最后一条挡住。
+   AND (original.status='APPLIED' OR original.status='FAILED' AND original.id=prior.mqtt_request_id)
+$old$,
+$new$   AND original.action IN ('ENROLL','ROTATE') AND original.status='APPLIED'
+$new$],
   ['admin_rpc.gateway_install_bundles()',
 $old$'min_free_bytes',p.min_free_bytes,
   'latest',NOT EXISTS(SELECT 1 FROM iot.gateway_install_bundles newer JOIN iot.sensor_app_releases nr USING(release_id)

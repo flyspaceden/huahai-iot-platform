@@ -9,9 +9,10 @@ import hashlib
 import json
 import secrets
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Jsonb
 from test_collection_postgres import AT, collection_scene
 from test_ed2_onboarding_postgres import (
@@ -33,9 +34,12 @@ from huahai_iot.gateway_onboarding_service import (
     OnboardingWorker,
     cleanup_onboarding,
 )
+from huahai_iot.credential_migration import CredentialMigration
 from huahai_iot_admin.gateway_onboarding import Probe
 from huahai_iot_farm import collection_models as m
+from huahai_iot_farm import collection_repository
 from huahai_iot_farm import collection_service as service
+from huahai_iot_farm.repository import PostgresFarmRepository
 
 UP = NEXT / "138_gateway_install_restart.sql"
 DOWN = NEXT / "rollback/138_gateway_install_restart_down.sql"
@@ -44,16 +48,41 @@ MODEL = "ED1-V2"
 
 
 class RotatingBroker(Broker):
-    """换凭据时真服务器先删旧账号再建新的。"""
+    """换凭据时真服务器先删旧账号再建新的；broken 是哪一步断线。"""
+
+    broken = None
 
     def request(self, command, *, username=None, **args):
+        if command == self.broken:
+            raise ConnectionError("synthetic")
         if command == "deleteClient":
             return self.clients.pop(username) and {}
         return super().request(command, username=username, **args)
 
 
-def member(s, name, unit, *codes):
-    """只管一口塘、只有列出来的功能权限的同公司账号。"""
+class FarmTransaction(SameTransaction):
+    """让农事服务的真实拆回、装到塘跑在本用例的事务里。"""
+
+    def __init__(self, conn):
+        super().__init__(conn, "huahai_farm_runtime")
+
+    def __enter__(self):
+        super().__enter__()
+        self.conn.row_factory = dict_row
+        return self
+
+    def __exit__(self, *error):
+        self.conn.row_factory = tuple_row
+        super().__exit__(*error)
+        self.conn.execute("SELECT set_config('farm.organization_id','',true)")
+
+    def execute(self, sql, *params):
+        if "SET TRANSACTION" not in str(sql):
+            return self.conn.execute(sql, *params)
+
+
+def member(s, name, unit, *codes, whole=None):
+    """只管一口塘（whole 给了就管那一整个基地）、只有列出来的功能权限的同公司账号。"""
     actor, business = str(uuid4()), str(uuid4())
     c = s.conn
     c.execute(
@@ -75,8 +104,9 @@ def member(s, name, unit, *codes):
         (s.ids["org"], business),
     ).fetchone()[0]
     c.execute(
-        "INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,granted_by) VALUES(%s,%s,%s,%s)",
-        (s.ids["org"], membership, unit, s.ids["user"]),
+        "INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,station_id,granted_by) "
+        "VALUES(%s,%s,%s,%s,%s)",
+        (s.ids["org"], membership, None if whole else unit, whole, s.ids["user"]),
     )
     grants = [
         {"permission_code": code, "allowed": code in codes}
@@ -98,6 +128,7 @@ def scene(onboarding_scene):
     s.second = member(s, "乙", s.ids["ua"], "gateway:create")
     s.outsider = member(s, "丙", s.ids["ub"], "gateway:create")
     s.reader = member(s, "丁", s.ids["ua"], "gateway:read")
+    s.manager = member(s, "戊", None, "gateway:create", whole=s.ids["a"])  # 管整个 a 基地
     s.uid = uuid4().hex[:12]
 
     def acting(user):
@@ -423,21 +454,166 @@ def test_lookup_detached_and_scrapped(scene):
     s = scene
     state = detect(s, start(s, s.first))
     gateway = state["gateway_id"]
+    unit_name = place(s).split(" · ")[1]
+    base = s.conn.execute("SELECT name FROM iot.stations WHERE station_id=%s", (s.ids["a"],)).fetchone()[0]
+    same = {"state": "DETACHED_SAME_BASE", "gateway_id": gateway, "name": "东边盒子"}
+    other = {"state": "DETACHED_OTHER_BASE", "name": "东边盒子", "station_name": base}
+
+    def hidden():
+        """只管一口塘的人，原来那口塘的也好、别的塘的也好，都看不到已拆回的。"""
+        assert lookup(s, s.first) == lookup(s, s.second) == REGISTERED
+        assert lookup(s, s.outsider, unit="ub") == REGISTERED
+
     retire_row(s, gateway, "DETACHED")
-    assert lookup(s, s.first) == REGISTERED  # 没上线过的拆回盒子里没有能用的程序
+    unfinished = {**same, "unfinished": True, "unit_id": s.ids["ua"], "unit_name": unit_name}
+    assert lookup(s, s.manager) == lookup(s, s.actor) == unfinished
+    assert lookup(s, s.actor, unit="ub") == other
+    hidden()
     s.conn.execute("SET LOCAL session_replication_role=replica")
     s.conn.execute(
         "UPDATE iot.gateway_onboardings SET phase='READY',ready_at=now() WHERE id=%s", (state["id"],)
     )
     s.conn.execute("SET LOCAL session_replication_role=origin")
-    assert lookup(s, s.first) == {"state": "DETACHED_SAME_BASE", "gateway_id": gateway, "name": "东边盒子"}
-    other = lookup(s, s.actor, unit="ub")
-    base = s.conn.execute("SELECT name FROM iot.stations WHERE station_id=%s", (s.ids["a"],)).fetchone()[0]
-    assert other == {"state": "DETACHED_OTHER_BASE", "name": "东边盒子", "station_name": base}
-    assert lookup(s, s.outsider, unit="ub") == REGISTERED  # 管不到原基地
+    assert lookup(s, s.manager) == lookup(s, s.actor) == {**same, "unfinished": False}
+    assert lookup(s, s.actor, unit="ub") == other
+    hidden()
     retire_row(s, gateway, "SCRAPPED")
-    assert lookup(s, s.first) == {"state": "SCRAPPED"}
-    assert lookup(s, s.outsider, unit="ub") == REGISTERED
+    assert lookup(s, s.manager) == lookup(s, s.actor, unit="ub") == {"state": "SCRAPPED"}
+    hidden()
+
+
+def farm(s, action):
+    repository = PostgresFarmRepository(lambda: FarmTransaction(s.conn))
+    return repository.run(UUID(s.ids["user"]), UUID(s.ids["org"]), action)
+
+
+def test_unfinished_box_is_detached_put_back_and_restarted(scene, maps_scene, monkeypatch):
+    s = scene
+    for code in ("collection.read", "collection.deploy"):
+        maps_scene.grant(s.ids["user"], code, True)
+    bundle, (old, _) = half_installed(s, monkeypatch)
+    gateway = old["gateway_id"]
+    step(s, old, "cancel")
+    cleanup(s)
+
+    def command(tx, model, **values):
+        expected = collection_repository.expected(tx, {("GATEWAY", gateway)})
+        return model(
+            client_command_id=uuid4(),
+            reason="本地合成",
+            expected=expected,
+            occurred_at=datetime.now(UTC),
+            **values,
+        )
+
+    farm(s, lambda tx: service.detach(tx, gateway, command(tx, m.GatewayRetirement)))
+    found = lookup(s, s.manager)
+    assert (found["state"], found["unfinished"], found["unit_id"]) == (
+        "DETACHED_SAME_BASE",
+        True,
+        s.ids["ua"],
+    )
+    assert_reason(s, lambda: restart(s, s.manager, old), "RESOURCE_NOT_FOUND")  # 还没装回去
+    farm(
+        s,
+        lambda tx: service.deploy(
+            tx, gateway, command(tx, m.DeploymentMove, target_unit_id=UUID(found["unit_id"]))
+        ),
+    )
+    found = lookup(s, s.second)
+    assert (found["state"], found["session_id"]) == ("RESTARTABLE", old["id"])
+    state = install(
+        s, detect(s, restart(s, s.second, {"id": found["session_id"]}), previous=old["id"]), bundle
+    )
+    state, box = deliver(s, state, "box-second")
+    assert online(s, state, box) == (True, "READY")
+
+
+def interrupt(s, monkeypatch, broken, migration):
+    """乙重开后换凭据，MQTT 服务器断在 broken 这一步，乙取消。"""
+    if migration:
+        s.provisioner.migration_service = CredentialMigration(
+            s.provisioner.connect, s.provisioner.broker, s.provisioner.vault
+        )
+    bundle, (old, old_box) = half_installed(s, monkeypatch)
+    step(s, old, "cancel")
+    cleanup(s)
+    state = detect(s, restart(s, s.second, old), previous=old["id"])
+    state = step(s, state, "prepare", bundle_id=bundle)
+    s.provisioner.broker.broken = broken
+    assert s.provisioner.process_once()["status"] == "RETRY"
+    s.provisioner.broker.broken = None
+    s.conn.execute(  # 事务里的 now() 不走，免去 30 秒等待
+        "UPDATE iot.mqtt_admin_requests SET next_attempt_at=now() WHERE status='APPLYING' AND gateway_id=%s",
+        (old["gateway_id"],),
+    )
+    return bundle, step(s, state, "cancel"), old_box
+
+
+def request_error(s, gateway):
+    return s.conn.execute(
+        "SELECT status,last_error FROM iot.mqtt_admin_requests WHERE gateway_id=%s AND action='ROTATE'",
+        (gateway,),
+    ).fetchall()
+
+
+@pytest.mark.parametrize("migration", [False, True])
+@pytest.mark.parametrize("broken", ["deleteClient", "createClient", "setClientPassword"])
+def test_interrupted_rotation_can_be_cancelled_and_restarted(scene, monkeypatch, broken, migration):
+    s = scene
+    bundle, cancelled, old_box = interrupt(s, monkeypatch, broken, migration)
+    gateway, broker = cancelled["gateway_id"], s.provisioner.broker
+    assert cleanup(s) is None  # 换了一半的申请没了结之前不收尾
+    assert s.provisioner.process_once()["status"] == "FAILED"
+    assert request_error(s, gateway) == [("FAILED", "ONBOARDING_CANCELLED")]
+    assert_reason(s, lambda: restart(s, s.first, cancelled), "ONBOARDING_ALREADY_STARTED")
+    before = {name: client["password"] for name, client in broker.clients.items()}
+    assert cleanup(s)["phase"] == "CLOSED"
+    assert all(client["disabled"] for client in broker.clients.values())
+    assert identity(s, gateway) == (2, "REVOKED", "SYNCED")
+
+    assert lookup(s, s.first)["state"] == "RESTARTABLE"
+    state = install(s, detect(s, restart(s, s.first, cancelled), previous=cancelled["id"]), bundle)
+    assert identity(s, gateway) == (3, "ACTIVE", "SYNCED")
+    (client,) = broker.clients.values()  # 一台盒子始终只有一个账号
+    assert client["disabled"] is False and client["password"] not in before.values()
+    state, box = deliver(s, state, "box-third")
+    assert online(s, state, old_box) == (False, "WAITING_DEVICE")
+    assert online(s, state, box) == (True, "READY")
+    assert not any(
+        row[0]
+        for row in s.conn.execute(
+            "SELECT iot.mqtt_initial_retry_authorized(id) FROM iot.mqtt_admin_requests WHERE gateway_id=%s",
+            (gateway,),
+        )
+    )
+
+
+def test_interrupted_rotation_is_not_released_once_the_box_has_been_online(scene, monkeypatch):
+    s = scene
+    _, cancelled, _ = interrupt(s, monkeypatch, "deleteClient", False)
+    s.conn.execute("SET LOCAL session_replication_role=replica")
+    s.conn.execute(
+        "UPDATE iot.gateway_onboardings SET ready_at=now() WHERE gateway_id=%s AND id<>%s",
+        (cancelled["gateway_id"], cancelled["id"]),
+    )
+    s.conn.execute("SET LOCAL session_replication_role=origin")
+    assert s.provisioner.process_once()["status"] == "FAILED"
+    assert request_error(s, cancelled["gateway_id"]) == [("FAILED", "DEVICE_MIGRATION_REQUIRED")]
+
+
+def test_cleanup_does_not_treat_an_incomplete_answer_as_a_missing_account(scene, monkeypatch):
+    s = scene
+    _, (old, _) = half_installed(s, monkeypatch)
+    step(s, old, "cancel")
+    broker = s.provisioner.broker
+    answer = broker.request
+    monkeypatch.setattr(
+        broker, "request", lambda command, **args: {} if command == "listClients" else answer(command, **args)
+    )
+    with pytest.raises(KeyError), s.conn.transaction():
+        cleanup(s)
+    assert identity(s, old["gateway_id"])[1] == "ACTIVE"
 
 
 def test_latest_marks_exactly_one_bundle_per_model(scene):

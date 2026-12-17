@@ -2,7 +2,7 @@
 --   （docs/plans/DEVICE_MANAGEMENT_STEPS234_PLAN_20261216.md Task 6）
 -- 能被别人接手的只有：从没上线过、以前的会话都已收尾、没被平台停用、还在原来那口塘、在接手人范围内的同一台盒子。
 -- 旧凭据在收尾时已停用，重开后准备安装时换成新的一版，旧的连不上。
---   改 8 个已有函数：取当前库的函数体，核对标记恰好出现 1 次后替换；对不上就中止，什么都不改。
+--   改 8 个已有函数（6 个接入函数，2 个安装包列表）：取当前库的函数体，核对标记恰好出现 1 次后替换；对不上就中止，什么都不改。
 --     CREATE OR REPLACE 保留属主、SECURITY DEFINER、search_path 和授权。
 --   admin_rpc.gateway_onboarding_restart         重新开始装，只要“加盒子”
 --   admin_rpc.gateway_hardware_lookup            按硬件摘要认盒子；别家的、没权限看的只说“登记过”
@@ -100,6 +100,13 @@ $new$],
 $old$   AND s.phase='PROVISIONING' AND s.actor_id=q.actor_id AND prior.actor_id=s.actor_id
 $old$,
 $new$   AND s.phase='PROVISIONING' AND s.actor_id=q.actor_id
+$new$],
+  ['iot.mqtt_initial_retry_authorized(uuid)',
+$old$   AND original.action IN ('ENROLL','ROTATE') AND original.status='APPLIED'
+$old$,
+$new$   AND original.action IN ('ENROLL','ROTATE')
+   -- 换到一半中断又取消的申请停在 FAILED；上一条会话已收尾，说明那一版也确认停用了。上线过的仍由最后一条挡住。
+   AND (original.status='APPLIED' OR original.status='FAILED' AND original.id=prior.mqtt_request_id)
 $new$],
   ['admin_rpc.gateway_install_bundles()',
 $old$'min_free_bytes',p.min_free_bytes)),'[]')$old$,
@@ -242,8 +249,10 @@ BEGIN
  END IF;
  RETURN iot.gateway_onboarding_json(s)||jsonb_build_object('unit_id',selected_unit,'assignment_basis',plan.basis,
   'target_registered_at',plan.recorded_at,'control_eligible',false,'initial_access',true);
--- 两个人同时点：后到的那个等到锁时看的还是旧快照，由“一台盒子一条没收尾的会话”的唯一索引挡住。
-EXCEPTION WHEN unique_violation THEN RAISE EXCEPTION 'HUAI_REASON:ONBOARDING_ALREADY_STARTED';
+-- 同时点时，后到的等到锁后看的还是旧快照，由唯一索引挡住。按“可重试”报出去，后台用新快照重来：
+-- 同一请求编号会拿到原结果，别人的会得到 ONBOARDING_ALREADY_STARTED。
+EXCEPTION WHEN unique_violation THEN
+ RAISE EXCEPTION 'HUAI_REASON:SERIALIZATION_CONFLICT' USING ERRCODE='serialization_failure';
 END $$;
 
 CREATE OR REPLACE FUNCTION admin_rpc.gateway_initial_onboarding_others(station uuid, selected_unit uuid) RETURNS jsonb
@@ -266,7 +275,7 @@ END $$;
 CREATE OR REPLACE FUNCTION admin_rpc.gateway_hardware_lookup(selected_unit uuid, uid_hash text, marker_session uuid,
     has_identity boolean, trace uuid) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'admin_rpc', 'farm', 'iam', 'iot' AS $$
-DECLARE actor uuid; item jsonb; f jsonb; seen jsonb; place text; sees_base boolean;
+DECLARE actor uuid; item jsonb; f jsonb; seen jsonb; place text;
  result jsonb:='{"state":"REGISTERED"}';
 BEGIN
  IF uid_hash IS NULL OR uid_hash !~ '^[0-9a-f]{64}$' THEN RAISE EXCEPTION 'HUAI_REASON:REQUEST_INVALID'; END IF;
@@ -276,12 +285,22 @@ BEGIN
   IF marker_session IS NULL AND has_identity IS NOT TRUE THEN result:='{"state":"NEW"}'; END IF;
  ELSIF f->>'gateway_id' IS NOT NULL THEN
   IF f->>'retirement' IS NOT NULL THEN
-   sees_base:=iam.capability_allows_station((f->>'base_station_id')::uuid);
-   IF sees_base AND f->>'retirement'='SCRAPPED' THEN result:='{"state":"SCRAPPED"}';
-   ELSIF sees_base AND (f->>'ready')::boolean THEN  -- 没上线过的拆回盒子里没有能用的程序，不能说“直接装”
-    result:=CASE WHEN f->>'base_station_id'=item->>'station_id'
-     THEN jsonb_build_object('state','DETACHED_SAME_BASE','gateway_id',f->'gateway_id','name',f->'name')
-     ELSE jsonb_build_object('state','DETACHED_OTHER_BASE','name',f->'name','station_name',f->'base_station_name') END;
+   -- 拆回的盒子不在任何塘，要管整个基地才看得到，和设备列表一致。
+   IF iam.capability_allows_whole_station((f->>'base_station_id')::uuid) THEN
+    IF f->>'retirement'='SCRAPPED' THEN result:='{"state":"SCRAPPED"}';
+    ELSIF f->>'base_station_id'<>item->>'station_id' THEN
+     result:=jsonb_build_object('state','DETACHED_OTHER_BASE','name',f->'name','station_name',f->'base_station_name');
+    ELSIF (f->>'ready')::boolean THEN
+     result:=jsonb_build_object('state','DETACHED_SAME_BASE','gateway_id',f->'gateway_id','name',f->'name','unfinished',false);
+    ELSE
+     -- 没上线过：盒子里没有能用的程序，只能先装回登记时那口塘，再接着装。
+     SELECT farm.pond_admin_unit(p.unit_id,actor) INTO seen FROM farm.gateway_pond_targets p
+      WHERE p.gateway_id=(f->>'gateway_id')::uuid AND p.basis='REGISTERED_PLAN' AND p.station_id=(f->>'base_station_id')::uuid;
+     IF seen IS NOT NULL THEN
+      result:=jsonb_build_object('state','DETACHED_SAME_BASE','gateway_id',f->'gateway_id','name',f->'name','unfinished',true,
+       'unit_id',seen->'unit_id','unit_name',seen->'name');
+     END IF;
+    END IF;
    END IF;
   ELSE
    seen:=farm.pond_admin_unit((f->>'unit_id')::uuid,actor);

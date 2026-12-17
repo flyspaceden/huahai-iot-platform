@@ -407,7 +407,9 @@ def test_130_startup_reports_missing_templates_and_never_fails(scene, tmp_path, 
         PrivateDelivery(
             connect, mqtt_directory=vault, control_directory=vault, config_templates=[template]
         ).report_templates()
-        return capsys.readouterr().out.splitlines()
+        lines = capsys.readouterr().out.splitlines()
+        # 走真登录的用例会在同一个库里留下别的安装包，只看本用例登记的
+        return [line for line in lines if "version=" not in line or f"version={version} " in line]
 
     def worker():
         return SameTransaction(s.conn, "huahai_gateway_onboarding_worker")

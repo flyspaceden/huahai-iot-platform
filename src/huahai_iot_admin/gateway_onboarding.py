@@ -88,14 +88,14 @@ class OnboardingRepository:
         self.repo = repository
 
     def call(self, action, function, params=(), *, write=False):
-        for attempt in range(3):
+        for attempt in range(5):
             try:
                 return self.repo._protected_rpc(action, "SELECT admin_rpc." + function, params, write=write)
             except MetadataRepositoryError as error:
                 state = getattr(error.__cause__, "sqlstate", None)
                 # These errors guarantee rollback. Replay the same version/body/key
                 # in a fresh transaction; never retry business rejection or network IO.
-                if write and state in {"40001", "40P01"} and attempt < 2:
+                if write and state in {"40001", "40P01"} and attempt < 4:
                     time.sleep(0.01 * (2 ** attempt))
                     continue
                 if state in {"42883", "42P01"}:
