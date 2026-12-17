@@ -26,7 +26,7 @@ from test_pond_maps_postgres import isolated_scene, maps_scene  # noqa: E402
 from test_sensor_initialization_postgres import data, setup_sensor_initial_scene  # noqa: E402
 
 from huahai_iot_admin.security import token_hash  # noqa: E402
-from huahai_iot_farm.device_state import DELAYED_AFTER, OFFLINE_AFTER  # noqa: E402
+from huahai_iot_farm.device_state import OFFLINE_AFTER  # noqa: E402
 
 NEXT = Path(__file__).resolve().parents[2] / "sql/baseline/next"
 UP = NEXT / "141_device_platform_ops.sql"
@@ -291,7 +291,7 @@ def test_revoked_box_leaves_the_default_list_but_expired_one_stays(scene):
     for b in (revoked, late):
         item = row(s, b)
         assert (item["auth_status"], item["problem"]) == ("REVOKED", None)
-        assert not {"QUARANTINE", "RELEASE", "REISSUE", "REVOKE"} & set(item["actions"])
+        assert not {"QUARANTINE", "RELEASE", "EXTEND", "REVOKE"} & set(item["actions"])
     item = row(s, expired)
     assert (item["auth_status"], item["problem"]) == (before["auth_status"], before["problem"]) == (
         "ACTIVE", "OFFLINE",
@@ -334,29 +334,23 @@ def test_default_list_is_unfinished_and_offline_with_paging(scene):
     assert {i["gateway_id"] for i in find(s, s.mark, problem=True)} == {unfinished.id, offline.id}
 
 
-def test_offline_box_cannot_get_new_credentials(scene):
-    s = scene
-    quiet = DELAYED_AFTER + timedelta(minutes=5)
-    for b in (box(s, "离线换", hello=SILENT, credential="ACTIVE"), box(s, "半天没动", hello=quiet, credential="ACTIVE")):
-        item = row(s, b)
-        assert "REISSUE" not in item["actions"] and item["reissue_blocked"] == "OFFLINE"
-        assert reason(act(s, b, "REISSUE"), 409) == "DEVICE_OFFLINE"
-    never = box(s, "没上线过", phase="WAITING_DEVICE", ready=False, hello=NOW, credential="ACTIVE")
-    assert "REISSUE" not in row(s, never)["actions"]
-    assert reason(act(s, never, "REISSUE"), 409) == "STATE_TRANSITION_INVALID"
-    with s.owner() as c:
-        assert c.execute(
-            "SELECT count(*) FROM iot.mqtt_admin_requests WHERE gateway_id=%s", (never.id,)
-        ).fetchone() == (0,)
-
-
-def test_reissue_needs_a_second_person_and_can_be_cancelled(scene):
+def test_credentials_cannot_be_reissued(scene):
     s = scene
     b = box(s, "换凭据", hello=NOW, credential="ACTIVE")
-    done = data(act(s, b, "REISSUE"))
+    item = row(s, b)
+    assert "REISSUE" not in item["actions"] and "reissue_blocked" not in item
+    assert item["credential_state"] == "EXPIRING" and item["credential_expires_at"]
+    assert act(s, b, "REISSUE").status_code == 422
+    assert row(s, box(s, "没有凭据", hello=NOW))["credential_state"] == "NONE"
+
+
+def test_revoke_needs_a_second_person_and_can_be_cancelled(scene):
+    s = scene
+    b = box(s, "两个人撤销", hello=NOW, credential="ACTIVE")
+    done = data(act(s, b, "REVOKE"))
     [ask] = done["gateway"]["requests"]
     assert (ask["action"], ask["status"], ask["can_approve"], ask["can_cancel"]) == (
-        "ROTATE", "PENDING_REVIEW", False, True,
+        "REVOKE", "PENDING_REVIEW", False, True,
     )  # fmt: skip
     mine = {"request_id": ask["request_id"], "version": ask["version"]}
     assert reason(act(s, b, "APPROVE", **mine), 409) == "STATE_TRANSITION_INVALID"
@@ -367,7 +361,7 @@ def test_reissue_needs_a_second_person_and_can_be_cancelled(scene):
     done = data(act(s, b, "CANCEL_REQUEST", request_id=ask["request_id"], version=ask["version"]))
     assert done["gateway"]["requests"][0]["status"] == "CANCELLED"
     assert [a[0] for a in audits(s, b)] == [
-        "DEVICE_PLATFORM_REISSUE", "DEVICE_PLATFORM_APPROVE", "DEVICE_PLATFORM_CANCEL_REQUEST",
+        "DEVICE_PLATFORM_REVOKE", "DEVICE_PLATFORM_APPROVE", "DEVICE_PLATFORM_CANCEL_REQUEST",
     ]  # fmt: skip
 
 
@@ -513,8 +507,8 @@ def test_release_is_only_for_platform_people(scene):
         models_139.grants(c, s.ids["actor"], s.org, CODES)
     officer, version = models_139.Person(s, s.ids["login"], s.password), row(s, b)["version"]
     call = (
-        "SELECT admin_rpc.platform_gateway_action(%s::uuid,'RELEASE',NULL,'越权',%s,%s,%s,%s)",
-        (b.id, version, OFFLINE_AFTER, DELAYED_AFTER, Jsonb({"command_id": str(uuid4()), "audit_event": {}})),
+        "SELECT admin_rpc.platform_gateway_action(%s::uuid,'RELEASE',NULL,'越权',%s,%s,%s)",
+        (b.id, version, OFFLINE_AFTER, Jsonb({"command_id": str(uuid4()), "audit_event": {}})),
     )
     with simple_mode(s):
         for person in (s.boss, officer, insurer_screen(s)):
@@ -670,20 +664,21 @@ FILL = {
 
 GRANTED = [
     "mqtt_admin_requests.action", "mqtt_admin_requests.id",
-    "mqtt_identities.approval_id", "mqtt_identities.gateway_id", "mqtt_identities.status",
+    "mqtt_identities.approval_id", "mqtt_identities.expires_at", "mqtt_identities.gateway_id", "mqtt_identities.status",
 ]  # fmt: skip
 
 
 def test_up_down_up(scene):
     s = scene
     count = (
-        "SELECT count(*) FROM pg_proc WHERE proname LIKE 'platform\\_gateway\\_%' OR proname='platform_person_name'"
+        "SELECT count(*) FROM pg_proc WHERE proname LIKE 'platform\\_gateway\\_%' "
+        "OR proname IN ('platform_person_name','gateway_credential_states','mqtt_revoke_requested')"
     )
     with s.owner() as c:
         c.autocommit = True
         contract = "SELECT farm._history_contract_ok(),farm._history_contract_hash()"
         before = c.execute(contract).fetchone()
-        for path, expected in ((DOWN, 0), (DOWN, 0), (UP, 6), (UP, 6)):
+        for path, expected in ((DOWN, 0), (DOWN, 0), (UP, 8), (UP, 8)):
             c.execute(path.read_text(encoding="utf-8"))
             assert c.execute(count).fetchone()[0] == expected
             assert c.execute(
