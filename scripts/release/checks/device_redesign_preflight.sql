@@ -38,6 +38,7 @@ SELECT n AS "迁移", done AS "已执行" FROM (VALUES
   (142, to_regprocedure('farm.collection_probe_plan_span(uuid)') IS NOT NULL),
   (143, to_regprocedure('farm.collection_box_configuration_gap(uuid)') IS NOT NULL),
   (144, to_regclass('farm.device_replacements') IS NOT NULL),
+  (145, to_regprocedure('farm.ensure_station_unit(uuid)') IS NOT NULL),
   (146, to_regprocedure('iot.mqtt_extend_identity_auto(uuid)') IS NOT NULL)) v(n, done) ORDER BY n;
 
 \echo
@@ -302,7 +303,7 @@ SELECT
   c.readings AS "没归塘的读数条数",
   to_timestamp(c.first_ms / 1000.0) AS "第一条没归塘的读数",
   to_timestamp(c.last_ms / 1000.0) AS "最后一条没归塘的读数",
-  u.name AS "盒子现在归哪口塘",
+  u.name AS "盒子现在在哪",
   EXISTS (SELECT 1 FROM farm.collection_changes t
           WHERE t.change_kind = 'TRANSFER' AND t.received_at <= c.started_at
             AND t.resources @> jsonb_build_array(jsonb_build_object('kind', 'GATEWAY', 'id', c.gateway_id::text))
