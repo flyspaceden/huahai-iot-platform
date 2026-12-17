@@ -65,6 +65,28 @@ it.each<[BoxState, string, string | null]>([
   else expect(button('去接入排查')).toBeNull()
 })
 
+it('从基地页点按钮进来：直接打开那件事，只开一次；状态已经变了就不开', async () => {
+  const link = () => window.history.replaceState(null, '', `/?workspace=device&device_id=${ids.box}&act=DIAGNOSE`)
+  detail = withState('OFFLINE'); link()
+  const view = await open()
+  expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  expect(window.location.search).not.toContain('act=')
+  view.unmount()
+  detail = withState('NEEDS_REVIEW'); link()
+  await open()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('点“查原因”进来时盒子已恢复：之后重读又离线了，也不自己弹', async () => {
+  window.history.replaceState(null, '', `/?workspace=device&device_id=${ids.box}&act=DIAGNOSE`)
+  await open()
+  fireEvent.click(button('报修')!)
+  detail = withState('OFFLINE')
+  fireEvent.click(screen.getByRole('button', { name: '做完' }))
+  expect(await screen.findByRole('button', { name: '查原因' })).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
 it('只能看的人没有按钮；平台人员能去接入排查', async () => {
   detail = withState('NEEDS_REVIEW')
   const view = await open(viewerAccess())

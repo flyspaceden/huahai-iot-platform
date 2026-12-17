@@ -1,7 +1,8 @@
 // 塘卡片预警角标：按游标读完全部页（不止前 200 条），并且定时 / 回到前台 / 预警变化后刷新。
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { FarmClient } from '../api/farm'
 import { notifyAlertsChanged } from '../alerts/api'
+import { pondApi } from './api'
 import PondBoardWorkspace, { POND_ALERT_POLL_MS, summarizePondAlerts } from './PondBoardWorkspace'
 import { openCompany } from '../test/farmCompany'
 
@@ -72,4 +73,28 @@ it('塘总览的预警角标定时刷新、预警变化后立即刷新、标签�
   active = 5
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
   await waitFor(() => expect(screen.getByText('5 条预警')).toBeInTheDocument())
+})
+
+it('塘的情况没读到时点“重试”：只重读本页，饲料核销里选好没提交的批号还在', async () => {
+  let cardsDown = false, bootstraps = 0
+  vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)
+  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => {
+    if (path.endsWith('/bootstrap')) { bootstraps += 1; return { member: { permissions: ['records.correct', 'inventory.read'] }, units: [], stations: [] } }
+    if (path.includes('/pond-board') && cardsDown) throw Object.assign(new Error('x'), { reasonCode: 'NETWORK_UNAVAILABLE', status: 0 })
+    return { items: [] }
+  })
+  vi.spyOn(pondApi, 'unreconciled').mockResolvedValue({ items: [{ record_id: 'r1', unit_id: 'u1', unit_name: '1号塘', occurred_at: '2026-12-16T02:00:00Z', feed_name: '草鱼料', quantity_kg: '5' }] } as never)
+  vi.spyOn(pondApi, 'feedSources').mockResolvedValue({ items: [{ source_id: 's1', feed_name: '草鱼料', lot_number: 'L1', occurred_at: '2026-12-15T02:00:00Z', source_quantity_kg: '50' }] } as never)
+  render(<PondBoardWorkspace />)
+  fireEvent.click(await screen.findByRole('tab', { name: '饲料核销' }))
+  await screen.findByRole('option', { name: /L1/ })
+  fireEvent.change(screen.getByRole('combobox', { name: '用的是哪批饲料' }), { target: { value: 's1' } })
+  cardsDown = true
+  fireEvent.click(screen.getByRole('checkbox', { name: '只看我负责的塘' }))
+  const retry = await screen.findByRole('button', { name: '重试' })
+  cardsDown = false
+  fireEvent.click(retry)
+  await waitFor(() => expect(screen.queryByText('没有读取成功')).toBeNull())
+  expect(await screen.findByRole('combobox', { name: '用的是哪批饲料' })).toHaveValue('s1')
+  expect(bootstraps).toBe(1)
 })

@@ -1,6 +1,6 @@
 // 新版页面共用：按当前公司切换上下文、读取公司基础资料。公司由顶栏选（CompanyIdContext，没有时取地址栏）；
 // 本地演练没有顶栏，自己读公司列表，用地址栏的公司或第一家。
-import { useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { FarmClient } from '../api/farm'
 import type { FarmBootstrap, FarmOrganization, FarmPage } from '../farmTypes'
 import { CompanyIdContext, noteCompanyName, useSelectedCompanyId } from '../companySelection'
@@ -27,6 +27,9 @@ export function useFarmCompany(local = false) {
   const companyId = local ? '' : scoped || selected
   const [loaded, setLoaded] = useState<{ org: string; bootstrap: FarmBootstrap } | null>(null)
   const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  /** 没读到时的“重试”：公司资料从头再读，页面跟着重读自己的内容。 */
+  const reload = useCallback(() => setAttempt(value => value + 1), [])
 
   useEffect(() => {
     // 卸载或换公司后，上一家迟到的结果作废：不写页面、不派发事件
@@ -53,12 +56,12 @@ export function useFarmCompany(local = false) {
       }
     })()
     return () => { live = false }
-  }, [client, local, companyId])
+  }, [client, local, companyId, attempt])
 
   // 刚换公司的那一次渲染里，不把上一家的资料当成这家的
   const current = loaded && (local || loaded.org === companyId) ? loaded : null
   const org = current?.org ?? ''
   const bootstrap = current?.bootstrap ?? null
   const permissions = useMemo(() => new Set(bootstrap?.member.permissions ?? []), [bootstrap])
-  return { client, org, bootstrap, error, setError, permissions }
+  return { client, org, bootstrap, error, setError, reload, permissions }
 }
