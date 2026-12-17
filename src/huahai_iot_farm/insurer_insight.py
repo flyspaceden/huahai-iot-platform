@@ -89,8 +89,8 @@ def _forecast(tx, station_id):
 
 
 def _observed(tx, station_id):
-    """基地气象站实测（weather_observed.read，同公司侧）。在保存点里读，出错回滚保存点、返回 OBSERVED_ERROR，
-    不污染本事务；串行化失败和死锁照常抛出交给重试。"""
+    """基地气象站实测固定七项（weather_observed.read，不带公司侧多出的二氧化碳）。
+    在保存点里读，出错回滚保存点、返回 OBSERVED_ERROR，不污染本事务；串行化失败和死锁照常抛出交给重试。"""
     try:
         with tx.connection.transaction():
             return weather_observed.read(tx, station_id)

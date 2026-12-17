@@ -12,7 +12,7 @@ from huahai_iot_farm.weather_observed import ROW_CAP, direction_text, observed, 
 LOCAL = ZoneInfo("Asia/Shanghai")
 NOW = datetime(2026, 12, 5, 15, 0, tzinfo=LOCAL)
 UNITS = {41101: "℃", 41102: "%", 41103: "hPa", 41104: "m/s", 41105: "lux", 41115: "°", 41117: "mm"}
-UNITS[41107] = "ppm"  # 二氧化碳：只有公司大屏用
+UNITS[41107] = "ppm"  # 二氧化碳：只给公司自己看
 
 
 def weather_row(code, value, at, *, quality="GOOD", source_type="DEVICE"):
@@ -166,8 +166,8 @@ def test_read_needs_weather_permission():
         read(FakeTx(points=["p1"], rows=[], permissions=()), "s1", now=NOW)
 
 
-def test_co2_only_for_the_company_screen_and_only_when_reported():
-    """二氧化碳只给公司大屏（extras=True）：气象站带这一路才多出一格；公司侧、保险侧仍是固定七项。"""
+def test_co2_only_for_the_company_and_only_when_reported():
+    """二氧化碳只给公司自己看（extras=True）：气象站带这一路才多出一格；保险侧仍是固定七项。"""
 
     def screen(rows):
         tx = FakeTx(points=["p1"], rows=rows)
@@ -189,7 +189,8 @@ def test_co2_only_for_the_company_screen_and_only_when_reported():
     # 没有这一路、太久没读数或读数不合格：不留“无数据”的空格子
     for rows in ([air], [air, row(41107, "757", 400)], [air, weather_row(41107, "757", NOW, quality="BAD")]):
         assert [i["code"] for i in screen(rows)[0]] == [i["code"] for i in summarize([air], now=NOW)]
-    # 公司侧、保险侧走 read：不取也不给
+    # 保险侧的 read 不传 extras：不取也不给；公司侧传了才有
     tx = FakeTx(points=["p1"], rows=[air, row(41107, "757", 1)])
     assert len(read(tx, "s1", now=NOW)["items"]) == 7
     assert all(41107 not in call[3] for call in tx.calls)
+    assert len(read(tx, "s1", now=NOW, extras=True)["items"]) == 8

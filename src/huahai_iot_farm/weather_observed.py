@@ -5,8 +5,8 @@
 白名单全部指标按 30 秒一条 24 小时就会超，雨量会被截得只剩最近几小时。函数不按来源和质量筛，这里用一期的
 ai_report_stats.accept_weather 只收真实设备上报的合格读数；雨量差值用一期的 ai_report_rain.RainCounter。
 测点只看基地气象站的当前配置，改过配置后历史跟着变，这是预期行为。
-公司大屏另要二氧化碳（observed 的 extras）：有的气象站才带这一路，近 6 小时有合格读数才多出一项，
-没有时不占格子；公司侧和保险侧（read）仍是固定七项。
+公司自己的大屏和小程序另要二氧化碳（extras）：有的气象站才带这一路，近 6 小时有合格读数才多出一项，
+没有时不占格子；保险侧不取，仍是固定七项。
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ ITEMS = (
     ("rain_24h", 41117),
     ("light", 41105),
 )
-# 有的气象站才带的项，只给公司大屏；排在七项后面
+# 有的气象站才带的项，只给公司自己看；排在七项后面
 EXTRA_ITEMS = (("co2", 41107),)
 RAIN_LABEL = "近 24 小时雨量"
 RAIN_CODE = 41117
@@ -257,19 +257,21 @@ def station_rows(tx, station_id, now: datetime, window: timedelta, codes: list[i
     )
 
 
-def read(tx, station_id, *, now: datetime | None = None) -> dict:
-    """公司侧“气象实测”：基地没配气象站测点时 configured=false、items 为空。
+def read(tx, station_id, *, now: datetime | None = None, extras: bool = False) -> dict:
+    """“气象实测”：基地没配气象站测点时 configured=false、items 为空。公司侧传 extras=True，保险侧不传。
 
     可见性同基地天气（weather.target）：要“看天气”，能看这个基地或其中任一单元即可。
     """
     station = target(tx, station_id)
-    return observed(tx, station_id, now=now or datetime.now(UTC), station_name=station.get("name"))
+    return observed(
+        tx, station_id, now=now or datetime.now(UTC), station_name=station.get("name"), extras=extras
+    )
 
 
 def observed(tx, station_id, *, now: datetime, station_name: str | None, extras: bool = False) -> dict:
     """“气象实测结构”本身，不查“看天气”权限：调用方须已核对能读这个基地
     （公司侧 read 先过 weather.target；公司大屏在已核对本基地单元的大屏事务里直接调）。
-    extras：连同 EXTRA_ITEMS 一起取，只有公司大屏用。"""
+    extras：连同 EXTRA_ITEMS 一起取，只有公司自己看时用。"""
     source = tx.one(
         "SELECT observed_point_ids FROM farm.alert_weather_sources "
         "WHERE organization_id=%s AND station_id=%s",

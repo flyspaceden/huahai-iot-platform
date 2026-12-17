@@ -313,7 +313,7 @@ def test_mixed_base_pond_screen_other_critical_excludes_fields(scene, admin_app)
 
 
 def test_screen_weather_adds_co2_only_when_the_station_reports_it(scene, admin_app, weather_metrics):  # noqa: F811
-    """公司大屏：气象站有二氧化碳读数时多一项；公司侧“气象实测”仍是固定七项。"""
+    """气象站有二氧化碳读数时，公司大屏和公司侧“气象实测”（小程序用）都多一项。"""
     s = scene
     standard_people(s)
     publish_revision(s.ids.east)
@@ -329,4 +329,4 @@ def test_screen_weather_adds_co2_only_when_the_station_reports_it(scene, admin_a
     co2 = {key: items[-1][key] for key in ("label", "value_text", "unit", "state")}
     assert co2 == {"label": "二氧化碳", "value_text": "757", "unit": "ppm", "state": "AVAILABLE"}
     company = data(s.client("超管").get(s.path(f"/stations/{s.ids.east}/weather-observed")))
-    assert [i["code"] for i in company["items"]] == seven
+    assert [i["code"] for i in company["items"]] == [*seven, "co2"]

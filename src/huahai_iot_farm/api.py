@@ -271,8 +271,8 @@ def install_farm_routes(app: FastAPI, *, service: FarmService):
 
     @router.get(ORG_PATH + "/stations/{station_id}/weather-observed")
     def station_weather_observed(request: Request, organization_id: UUID, station_id: UUID):
-        # 基地气象站实测七项和近 24 小时雨量（二期 Task 4）
-        return run(request, organization_id, lambda tx: weather_observed.read(tx, station_id))
+        # 基地气象站实测七项和近 24 小时雨量（二期 Task 4）；气象站带二氧化碳时多一项
+        return run(request, organization_id, lambda tx: weather_observed.read(tx, station_id, extras=True))
 
     @router.get(ORG_PATH + "/overview")
     def overview_get(
