@@ -17,7 +17,7 @@ import pytest
 from psycopg.types.json import Jsonb
 from test_gateway_hardware_130_postgres import ED1_UNAME, ED2_UNAME, SameTransaction
 from test_gateway_hardware_130_postgres import scene as hardware_scene
-from test_gateway_multi_bus_131_postgres import ONE, TWO, AdminSession, bus_ids
+from test_gateway_multi_bus_131_postgres import ONE, TWO, AdminSession, bus_ids, publish_template
 from test_gateway_multi_bus_131_postgres import scene as multi_bus_scene
 from test_initial_gateway_onboarding_postgres import module
 from test_pond_maps_postgres import isolated_scene, maps_scene
@@ -307,6 +307,7 @@ def test_ed2_and_ed1_go_from_registration_to_online(scene, monkeypatch):
     ed1, ed1_node = onboard(s, "ED1-V2", *bundles["ED1-V2"])
     assert (bus_ids(s, ed2), bus_ids(s, ed1)) == (TWO, ONE)
 
+    publish_template(s, first_configuration(s, ed2_node, ONE).devices[0].template)
     for gateway, node, ports in [(ed2, ed2_node, TWO), (ed1, ed1_node, ONE)]:
         desired = first_configuration(s, node, ports)
         saved = s.boxes.save(gateway, desired, 0, "first-" + gateway, unit_id=s.ids["ua"])
