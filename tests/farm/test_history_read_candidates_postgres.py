@@ -263,7 +263,7 @@ def stat(c):
 def test_dense_a_b_a_without_new_samples_does_not_resolve_all_old_rows(reads_scene):
     scene, now = reads_scene, datetime.now(UTC)
     register(scene, now - timedelta(days=7))
-    scene.deploy(scene.gateways[0], scene.s.ids["ub"], now - timedelta(days=4))
+    scene.deploy(scene.gateways[0], scene.s.ids["ua2"], now - timedelta(days=4))
     scene.deploy(scene.gateways[0], scene.s.ids["ua"], now - timedelta(days=2))
     with scene.s.owner() as c:
         context(c, scene)

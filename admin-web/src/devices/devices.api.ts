@@ -64,7 +64,8 @@ type RowCommon = {
 }
 export type BoxRow = RowCommon & { kind: 'GATEWAY'; state: BoxState; next_action: NextAction | null; onboarding: InstallProgress | null; interval_seconds: null; use_kind: null }
 /** use_kind 为 null：型号不在平台名单里。 */
-export type ProbeRow = RowCommon & { kind: 'SENSOR'; state: ProbeState; next_action: NextAction | null; onboarding: null; interval_seconds: number | null; use_kind: UseKind | null }
+/** attached：还接在某台盒子上；false 是已经取下、只剩历史的，这时 gateway_id 不能当它的盒子。 */
+export type ProbeRow = RowCommon & { kind: 'SENSOR'; attached: boolean; state: ProbeState; next_action: NextAction | null; onboarding: null; interval_seconds: number | null; use_kind: UseKind | null }
 export type DeviceRow = BoxRow | ProbeRow
 export type DeviceBoard = { items: DeviceRow[]; summary: Record<string, number>; status_labels: Record<string, string>; scope: 'COMPANY' | 'PONDS' }
 export const isBox = (row: DeviceRow): row is BoxRow => row.kind === 'GATEWAY'

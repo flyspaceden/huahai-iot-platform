@@ -53,7 +53,7 @@ export const allBoxes = () => boxStates.map(state => boxRow(state))
 
 export function probeRow(over: Partial<ProbeRow> = {}): ProbeRow {
   return {
-    ...common, kind: 'SENSOR', kind_label: '探头', device_id: ids.probe, gateway_id: ids.box, name: '水质探头', can_move: false, can_retire: false,
+    ...common, kind: 'SENSOR', attached: true, kind_label: '探头', device_id: ids.probe, gateway_id: ids.box, name: '水质探头', can_move: false, can_retire: false,
     expected: [{ kind: 'SENSOR', id: ids.probe, version: 2 }, { kind: 'GATEWAY', id: ids.box, version: 3 }], bus_id: 'rs485-1', address: 1,
     state: 'NORMAL', state_label: '正常', readings, onboarding: null, interval_seconds: 60, use_kind: 'WATER', ...over,
   }
