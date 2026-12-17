@@ -4572,6 +4572,16 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 
 **本章全部未部署。属 L2：每一步执行前都要用户当次同意，只由运维在主机上执行。** 数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
 
+上线前先核对三件事，有一件不对就停：
+
+```bash
+systemctl --version | head -1      # ≥ 236，24.4 的 systemd-run --pipe 要用
+pgdb huahai_iot -Atc "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname='huahai_owner'"      # t：收图函数以它的身份执行，要能绕过行级安全
+pgdb huahai_iot -Atc "SELECT bool_and(has_table_privilege('huahai_owner', t, 'SELECT')) FROM unnest(ARRAY['iot.gateways','iot.stations','iot.organizations']) t"      # t
+```
+
+第三件在 24.7：`huahai-iot-admin` 能读收图账号写的照片文件。
+
 **顺序：24.1 账号 → 24.2 目录 → 24.3 备份和迁移 → 24.4 数据库登录 → 24.5 上传专用钥匙 → 24.6 发布代码、装两个单元 → 24.7 农事接口读照片 → 24.8 两层 nginx → 24.9 核对。**
 
 | 东西 | 值 |
@@ -4681,6 +4691,12 @@ with psycopg.connect(os.environ["HUAI_CAMERA_INTAKE_POSTGRES_DSN"], password=pas
 
 ### 24.5 给每台装相机的盒子装上传专用钥匙（root）
 
+`<盒子编号>` 是 `iot.gateways.node_id`，不是 `gateway_code`（两者可以不同）；钥匙文件名就是 `<node_id>.key`。查法：
+
+```bash
+pgdb huahai_iot -c "SELECT display_name, node_id, gateway_code, auth_status FROM iot.gateways ORDER BY display_name"
+```
+
 由设备钥匙派生，收图服务只拿得到派生后的这一把。**必须用生产的完整 Python 环境（`$VPY`）运行，不能用系统自带的 `python3`**：脚本会连带导入平台代码，缺依赖就起不来。
 
 ```bash
@@ -4774,7 +4790,13 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/control
 ```
 
 在电脑后台登记相机后，等 `camera-routine` 跑过一轮再让盒子传图：公司还没有系统任务身份时，收图服务返回 503 `NOT_READY`。
-收到第一张后核对：`ls -l /data/huahai-camera/photos` 里文件是 `-rw-r-----`、属主收图账号；后台能打开这张照片；原来盒子的配置下载和数据上报照常。
+收到第一张后核对：`ls -l /data/huahai-camera/photos` 里文件是 `-rw-r-----`、属主收图账号；后台能打开这张照片；原来盒子的配置下载和数据上报照常。再核对后台账号读得到收图账号写的文件：
+
+```bash
+f=$(ls /data/huahai-camera/photos | head -1); runuser -u huahai-iot-admin -- head -c 3 "/data/huahai-camera/photos/$f" | od -An -tx1      # ff d8 ff
+```
+
+**停用一台装了相机的盒子时，先在后台把它的相机拆除**，否则地块页会一直显示“没收到”和“掉线”。
 
 照片文件不在数据库备份里，要单独备份。
 
@@ -4785,10 +4807,10 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/control
 1. `systemctl disable --now huahai-camera-intake huahai-farm-camera-routine`。
 2. 两层 nginx 撤掉三个 `location`（先边缘、后中继），各自 `nginx -t` 通过后 reload。盒子的照片留在自己卡里。
 3. 需要时把后端和网页退回上一版；去掉 `farm-api.env` 的 `HUAI_FARM_CAMERA_STORAGE_ROOT`，`gpasswd -d huahai-iot-admin huahai-camera-intake`，重启 `huahai-iot-admin`。
-4. 确实要删数据库对象时，代码必须已经退回。先按 24.3 第 1、2 步备份、记下历史契约，再确认下面四个数都是 0。有一个不是 0 就停在这里，不做数据库回退（120 一定会被拒绝，那时 122、121 却已经退掉了）：
+4. 确实要删数据库对象时，代码必须已经退回。先按 24.3 第 1、2 步备份、记下历史契约，再确认下面五个数都是 0。有一个不是 0 就停在这里，不做数据库回退（120 一定会被拒绝，那时 122、121 却已经退掉了）：
 
    ```sql
-   SELECT (SELECT count(*) FROM farm.cameras), (SELECT count(*) FROM farm.sample_trees), (SELECT count(*) FROM farm.camera_schedules),
+   SELECT (SELECT count(*) FROM farm.cameras), (SELECT count(*) FROM farm.sample_trees), (SELECT count(*) FROM farm.camera_schedules), (SELECT count(*) FROM farm.camera_uploads),
           (SELECT count(*) FROM farm.media_assets WHERE upload_purpose IN ('CAMERA_PHOTO', 'CAMERA_THUMB', 'SAMPLE_TREE_PHOTO'));
    ```
 
@@ -4810,6 +4832,6 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/control
      done ) && echo 回退执行完成
    ```
 
-   120 的回退在登记过相机、视角、样本树、拍照计划，或还有摄像头照片时拒绝执行，什么都不删；121、122 的拒绝条件见各自脚本开头。被拒绝就停，不要为了回退去清数据。
+   三个脚本拒绝执行时什么都不删：122 只要求执行账号能改 `huahai_owner` 的对象；121 在还有照片或上传单（含作废的）、或 `huahai_camera_intake` 还有登录账号时拒绝，只剩轮次和“没拍到”的上报时不拒绝、会一并删掉；120 在相机、视角、样本树、拍照计划四张表有数据，或还有三种摄像头用途的文件时拒绝。120、121 还要求执行账号能绕过行级安全。被拒绝就停，不要为了回退去清数据。
    删了登录账号之后要重新启用，从 24.3 的迁移和 24.4 的建账号重新做。系统账号、`/etc/huahai-camera-intake` 和钥匙目录留着无害，确定不用后再删。
    130 及以后的迁移不用动。

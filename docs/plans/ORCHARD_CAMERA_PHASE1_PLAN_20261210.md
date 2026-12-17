@@ -76,12 +76,13 @@
 | `farm.camera_intake_begin(p_node text, p_nonce text, p_items jsonb, p_failures jsonb, p_grant_hashes text[]) RETURNS jsonb` | 记随机数；逐张核对、建 `media_assets`（`PENDING`，用途 `CAMERA_PHOTO`，上传人 = 该公司 `farm.runtime_task_actors` 里的系统任务身份，没有就报 `NOT_READY`）和 `camera_uploads`；记失败；返回每张的状态 |
 | `farm.camera_intake_target(p_node text, p_upload_id uuid, p_grant_hash text) RETURNS jsonb` | 通行证有效（`PENDING`、哈希相同、未过期、`used_at` 为空）就写 `used_at` 并返回 `{"asset_id","thumb_asset_id","byte_size","sha256"}`，否则 `GRANT_INVALID` |
 | `farm.camera_intake_complete(p_node text, p_upload_id uuid, p_width int, p_height int, p_thumb_sha256 text, p_thumb_bytes bigint) RETURNS jsonb` | 原图 `VERIFIED`；有缩略图就建 `CAMERA_THUMB` 资产行；写 `camera_photos`；上传 `DONE`；返回 `{"photo_id"}` |
-| `farm.camera_intake_reject(p_node text, p_upload_id uuid, p_reason text) RETURNS void` | 上传和资产都改 `FAILED` |
+| `farm.camera_intake_reject(p_node text, p_upload_id uuid, p_grant_hash text, p_reason text) RETURNS void` | 通行证哈希相同才作废；上传和资产都改 `FAILED` |
 
-- 内部函数 `farm.camera_round_ensure(p_gateway uuid, p_scheduled_at timestamptz) RETURNS uuid`：没有就建轮次（`ai_round` = 那个小时在 `ai_hours` 里；`expected_views` = 那一刻这台盒子“在用相机的现行且启用的视角”），有就返回原来的。收图函数内部调用；EXECUTE 另授给 `huahai_farm_runtime`，此时要求 `farm.company()` 等于盒子所属公司。
+- 内部函数 `farm.camera_round_ensure(p_gateway uuid, p_scheduled_at timestamptz) RETURNS uuid`：没有就建轮次（`ai_round` = 那个小时在 `ai_hours` 里；`expected_views` = 轮次整点 `scheduled_at` 那一刻在用的相机、那一刻生效且启用的视角），有就返回原来的；那一刻一个视角都没有时不建、返回 NULL（收图函数有照片时仍建）。收图函数内部调用；EXECUTE 另授给 `huahai_farm_runtime`，此时要求 `farm.company()` 等于盒子所属公司。
+- `p_node` = `iot.gateways.node_id`（不是 `gateway_code`，两者可以不同）；照片 `view_id` = 拍摄那一刻的视角版本；收到 / 缺少按 (`camera_id`, `preset_no`) 对，不按 `view_id`；121 的函数 search_path 为 `pg_catalog, pg_temp`。
 - “盒子在用”：`iot.gateways.auth_status='ACTIVE'`、基地和公司都 `ACTIVE`、这台盒子至少有 1 台 `ACTIVE` 相机。否则 `GATEWAY_NOT_IN_SERVICE`。
 - 随机数：`^[A-Za-z0-9_-]{16,64}$`，同一盒子用过就 `NONCE_REPLAYED`；每次写入时顺手删 1 小时前的行。
-- 单张核对（不过就在返回里标 `REJECTED` + 原因，其余照常）：相机编号对应这台盒子的 `ACTIVE` 相机（否则 `UNKNOWN_CAMERA`）；球机必须有预置位、枪机必须没有，且现行视角启用（否则 `UNKNOWN_VIEW`）；`byte_size` 1–3,000,000（否则 `TOO_LARGE`）；`sha256` 64 位小写十六进制；`captured_at` 在 [现在−7 天, 现在+5 分钟]（否则 `BAD_TIME`）；`DAY_ROUND` 要 `round_at` 是北京时间整点、`captured_at` 在 [`round_at`−5 分钟, `round_at`+1 小时]（否则 `BAD_ROUND`）；`INTRUSION` 的 `round_at` 必须为空。
+- 单张核对（不过就在返回里标 `REJECTED` + 原因，其余照常）：相机编号对应这台盒子的 `ACTIVE` 相机（否则 `UNKNOWN_CAMERA`）；球机必须有预置位、枪机必须没有，且拍摄那一刻生效的视角版本启用（那一刻还没有版本就取最早一版；否则 `UNKNOWN_VIEW`）；`captured_at` 早于相机 `activated_at` → `UNKNOWN_CAMERA`；`byte_size` 1–3,000,000（否则 `TOO_LARGE`）；`sha256` 64 位小写十六进制；`captured_at` 在 [现在−7 天, 现在+5 分钟]（否则 `BAD_TIME`）；`DAY_ROUND` 要 `round_at` 是北京时间整点、`captured_at` 在 [`round_at`−5 分钟, `round_at`+1 小时]（否则 `BAD_ROUND`）；`INTRUSION` 的 `round_at` 必须为空。
 - 重复：同 `(camera_id, captured_at, sha256)` 已有 `DONE` → 返回 `DONE`；已有 `PENDING` → 换新通行证（更新 `grant_hash`、`grant_expires_at`，清 `used_at`）返回 `UPLOAD`、同一 `upload_id`；只有 `FAILED` → 新建。
 
 ### B. 签名（盒子 → 收图服务）
@@ -102,7 +103,7 @@
              {"slot_no": 4, "kind": "PTZ", "lan_address": "192.168.1.105", "presets": [1,2,3,4,5,6,7,8,9,10]}]}
 ```
 
-`presets` = 这台相机现行且启用的视角的预置位，升序。`plan_version` = 上面除它以外内容的规范 JSON（键排序、无空格）的 sha256。
+没有启用视角的相机不进清单（都没有时 `cameras` 是空数组）。`presets` = 这台相机现行且启用的视角的预置位，升序。`plan_version` = 上面除它以外内容的规范 JSON（键排序、无空格）的 sha256。
 
 `POST …/camera-uploads`（签名，请求体 ≤ 64KB）：
 
@@ -127,12 +128,21 @@
 
 错误体 `{"error": {"reason_code": "…"}}`，不回显请求内容、钥匙、通行证。
 
+盒子的重试规则（`scripts/camera_box_simulator.py` 照做）：
+- 每次请求（含重试）都用新的随机数和新的签名时间。
+- 领单返回 `REJECTED`：记日志后丢弃这张，不再重试。
+- 传图返回内容类 422（`SIZE_MISMATCH` / `SHA256_MISMATCH` / `NOT_JPEG`）或 413：同一张最多重试 3 次，之后丢弃，不能挡住后面的照片。
+- 整批 422 `VALIDATION_FAILED`：拆成单条逐条发，仍 422 的那条丢弃。
+- 401 `GRANT_INVALID`：重新领单；401 `SIGNATURE_EXPIRED`：对时后重发；403 / 503 / 网络错误：留着，按退避间隔再来。
+- 盒子没对上网络时间就不拍、不上报（时间错了会写进改不回来的表）。
+- 抓图后先核对 JPEG 结尾完整，不完整当场重抓。
+
 ### D. 农事接口（前缀 `/api/iot/farm/v1/organizations/{organization_id}`，`unit_id` 必须是本人能看到的 FIELD 单元，否则 404 / 422）
 
 | 方法 路径 | 权限 | 说明 |
 |---|---|---|
 | `GET /units/{unit_id}/cameras` | `structure.unit.read` | 摄像头分区（下） |
-| `GET /units/{unit_id}/camera-photos?camera_id=&preset_no=&before=&limit=` | `structure.unit.read` | 一个视角的历史照片，按 `captured_at` 倒序，`limit` ≤ 60，`before` 是游标 |
+| `GET /units/{unit_id}/camera-photos?camera_id=&preset_no=&before=&limit=` | `structure.unit.read` | 一个视角的历史照片，按 `captured_at` 倒序，`limit` ≤ 60，`before` 是上一页返回的 `next_before`，字符串“拍摄时间\|照片编号”，原样传回 |
 | `POST /units/{unit_id}/cameras` | `structure.unit.update` | 登记相机 `{client_command_id, gateway_id, slot_no, kind, model, lan_address}` |
 | `PUT /units/{unit_id}/cameras/{camera_id}` | `structure.unit.update` | 改 `{client_command_id, expected_version, model, lan_address, status}`；`status='REMOVED'` = 拆除 |
 | `POST /units/{unit_id}/camera-views` | `structure.unit.update` | 加一个版本 `{client_command_id, camera_id, preset_no, purpose, sample_tree_id, name, active}`，`unit_id` 取路径里的 |
@@ -158,7 +168,7 @@
 ```
 
 - `boxes` = 这块地所在基地的全部盒子（登记要选盒子）；`views` 只列现行版本对着这块地的。
-- 轮次 `state`：`WAITING`（没过 3 小时且没收齐）、`COMPLETE`（收齐）、`PARTIAL`（过 3 小时、收到一部分）、`NOT_RECEIVED`（过 3 小时、0 张）。`missing` = 应到视角里没照片的，原因取盒子上报的失败，没有上报就是 `null`。`rounds_today` 只给北京时间今天已到点的。
+- 轮次 `state`：`WAITING`（没过 3 小时且没收齐）、`COMPLETE`（收齐）、`PARTIAL`（过 3 小时、收到一部分）、`NOT_RECEIVED`（过 3 小时、0 张）。`missing` = 应到视角里没照片的，原因取盒子上报的失败，没有上报就是 `null`。`rounds_today` 只给北京时间今天已到点的，应到 0 的轮次跳过。
 - 看图：照片和缩略图走现有 `POST /media/{asset_id}/access-url` + `GET /media/{asset_id}/download`。`CAMERA_PHOTO` / `CAMERA_THUMB` 的看图权限 = 能看照片所属单元（`tx.resource("unit", unit_id)`）；文件从 `HUAI_FARM_CAMERA_STORAGE_ROOT` 读。`SAMPLE_TREE_PHOTO` 上传要 `structure.unit.update`，看图 = 能看样本树所属单元。
 
 ### E. 账号、目录、端口、环境变量
@@ -369,13 +379,13 @@ git commit -m "feat(camera): 上传签名和装机派生上传专用钥匙"
 - Consumes: Task 2 的 5 个函数；Task 3 的 `verify`、`SignatureError`；`huahai_iot.config_control_service.FileControlKeyVault`（读钥匙目录，格式相同）；`huahai_iot.runtime.postgres_connection_factory`；`koi_fish_photos.make_thumbnail`（只导入，不改）。
 - Produces:
   - `camera_images.py`：`MAX_PHOTO_BYTES = 3_000_000`、`MAX_PIXELS = 40_000_000`；`class ImageRejected(Exception)`（`code`、`status`）；`async def receive_jpeg(chunks: AsyncIterator[bytes], root: Path, asset_id: UUID, *, byte_size: int, sha256: str) -> tuple[int, int]` 返回宽高；`def make_camera_thumb(root: Path, asset_id: UUID, thumb_id: UUID) -> dict | None`（调 `make_thumbnail` 后把文件改成 0640）。
-  - `camera_intake_repository.py`：`class IntakeError(Exception)`（`status`、`code`）；`class CameraIntakeRepository(connect: Callable[[], psycopg.Connection])`（每次调用开一个连接、一个事务；测试传入“属主 DSN 连上后 `SET ROLE huahai_camera_intake`”的工厂），方法 `plan(node, nonce) -> dict`、`begin(node, nonce, items, failures, grant_hashes) -> dict`、`target(node, upload_id, grant_hash) -> dict`、`complete(node, upload_id, width, height, thumb_sha256, thumb_bytes) -> dict`、`reject(node, upload_id, reason) -> None`；`@classmethod from_environment(cls)`。`HUAI_REASON:<码>` 按约定 C 的表换成 `IntakeError`；连不上库 → 503 `UNAVAILABLE`。
+  - `camera_intake_repository.py`：`class IntakeError(Exception)`（`status`、`code`）；`class CameraIntakeRepository(connect: Callable[[], psycopg.Connection])`（每次调用开一个连接、一个事务；测试传入“属主 DSN 连上后 `SET ROLE huahai_camera_intake`”的工厂），方法 `plan(node, nonce) -> dict`、`begin(node, nonce, items, failures, grant_hashes) -> dict`、`target(node, upload_id, grant_hash) -> dict`、`complete(node, upload_id, width, height, thumb_sha256, thumb_bytes) -> dict`、`reject(node, upload_id, grant_hash, reason) -> None`；`@classmethod from_environment(cls)`。`HUAI_REASON:<码>` 按约定 C 的表换成 `IntakeError`；连不上库 → 503 `UNAVAILABLE`。
   - `camera_intake_app.py`：`create_camera_intake_app(repository=None, *, key_vault=None, storage_root: Path | None = None, clock=time.time) -> FastAPI`，三条路由见约定 C；`FastAPI(docs_url=None, redoc_url=None, openapi_url=None)`；启动时核对照片目录属主是本进程、权限不含其他人的位；uvicorn 工厂入口 `huahai_iot_farm.camera_intake_app:create_camera_intake_app`。
 
 **做法要点：**
 - 先读原始请求体（POST ≤ 64KB，超了 413），再验签；没有钥匙文件 → 403 `GATEWAY_NOT_IN_SERVICE`。
 - `begin` 前为每张生成通行证 `secrets.token_urlsafe(32)`，只把 sha256 传给数据库；返回 `UPLOAD` 的那几张把明文通行证填进响应。
-- PUT：`target` → `receive_jpeg`（临时文件 `xb` 打开、0640、边收边算 sha256、超过 `byte_size` 立刻停；收完核对大小、sha256、`\xff\xd8\xff` 开头、`PIL.Image.open().verify()` 和像素上限；`os.link` 到 `<root>/<asset_id>`，不覆盖，已存在且 sha256 相同算成功）→ `make_camera_thumb` → `complete`。任何一步失败：删临时文件、调 `reject`、按 `ImageRejected` 回码。
+- PUT：`target` → `receive_jpeg`（临时文件 `xb` 打开、0640、边收边算 sha256、超过 `byte_size` 立刻停；收完核对大小、sha256、`\xff\xd8\xff` 开头、`PIL.Image.open().verify()` 和像素上限；`os.replace` 成 `<root>/<asset_id>`）→ `make_camera_thumb` → `complete`。收图或核对失败：删临时文件、带本次通行证的哈希调 `reject`、按 `ImageRejected` 回码。`complete` 失败不调 `reject`：盒子再领单得到 `DONE` 或同一编号，重传用回同一个文件。最多同时处理 2 张图，收一张总时长上限 600 秒。
 - 日志只记 node、原因码、upload_id，不记通行证、签名、请求体。
 
 - [ ] **Step 1: 写失败的测试**
@@ -480,14 +490,14 @@ git commit -m "feat(camera): 后台登记相机、视角、样本树和拍照计
 
 **Files:**
 - Create: `src/huahai_iot_farm/camera_section.py`
-- Modify: `src/huahai_iot_farm/api.py`（2 条读路由；`GET …/media/{asset_id}/download` 约 2750 行：用途是 `CAMERA_PHOTO`/`CAMERA_THUMB` 时从 `service.camera_storage_root` 读）、`src/huahai_iot_farm/media.py`（`_asset_access` 在通用分支之前加：`CAMERA_PHOTO`/`CAMERA_THUMB` 按 `camera_photos` 的 `unit_id` 做 `tx.resource("unit", …)`；`SAMPLE_TREE_PHOTO` 按样本树的 `unit_id`）、`src/huahai_iot_farm/service.py`（`FarmService(…, camera_storage_root: Path | None = None)`）、`src/huahai_iot_farm/runtime.py`（读 `HUAI_FARM_CAMERA_STORAGE_ROOT`：可不设；设了就要绝对路径、真实目录、不是链接、其他人没有任何权限位、本进程可读）、`deploy/farm/nginx-farm-route-map.conf.example`（加 2 行）、`deploy/farm/farm-api.env.example`（加变量和说明）
+- Modify: `src/huahai_iot_farm/api.py`（2 条读路由；`GET …/media/{asset_id}/download` 约 2750 行：用途是 `CAMERA_PHOTO`/`CAMERA_THUMB` 时从 `service.camera_storage_root` 读）、`src/huahai_iot_farm/media.py`（`_asset_access` 在通用分支之前加：`CAMERA_PHOTO`/`CAMERA_THUMB` 按 `camera_photos` 的 `unit_id` 做 `tx.resource("unit", …)`；`SAMPLE_TREE_PHOTO` 按样本树的 `unit_id`）、`src/huahai_iot_farm/service.py`（`FarmService(…, camera_storage_root: Path | None = None)`）、`src/huahai_iot_farm/runtime.py`（读 `HUAI_FARM_CAMERA_STORAGE_ROOT`：可不设；设了就要绝对路径、真实目录、不是链接、其他人没有任何权限位、本进程可读；不合格不拦后台启动，只是看照片时回 503）、`deploy/farm/nginx-farm-route-map.conf.example`（加 2 行）、`deploy/farm/farm-api.env.example`（加变量和说明）
 - Test: `tests/farm/test_camera_section_postgres.py`
 
 **Interfaces:**
 - Consumes: Task 1、2 的表；Task 5 的路由注册位置。
 - Produces:
   - `section(tx, unit_id: UUID, *, now: datetime) -> dict`（约定 D 的形状）
-  - `photos(tx, unit_id: UUID, camera_id: UUID, preset_no: int | None, *, before: datetime | None, limit: int) -> dict`，返回 `{"items": [{photo_id, captured_at, received_at, kind, asset_id, thumb_asset_id, width, height}], "next_before": … | None}`
+  - `photos(tx, unit_id: UUID, camera_id: UUID, preset_no: int | None, *, before: str | None, limit: int) -> dict`，返回 `{"items": [{photo_id, captured_at, received_at, kind, asset_id, thumb_asset_id, width, height}], "next_before": … | None}`
   - `round_state(expected: int, received: int, scheduled_at: datetime, now: datetime) -> str`、`camera_offline(rounds: list[dict], camera_id: UUID, now: datetime) -> bool`（纯函数，口径见 Global Constraints）
 
 - [ ] **Step 1: 写失败的测试**（真库 + 真 HTTP；照片行用属主账号直接插，带文件放 `tmp_path` 当照片目录）
@@ -537,7 +547,7 @@ git commit -m "feat(camera): 地块摄像头分区读取、历史照片和看图
 
 **口径：**
 - 迁移 122：照 `100_field_weather_alerts.sql:258-328` 逐字复制 `farm.runtime_task_scopes` 现行定义，允许的任务列表加 `'camera-routine'`，选“有 `ACTIVE` 相机的公司（基地）”。回退恢复成 100 的定义。执行前后核对历史契约。
-- 每轮：对本公司每台有 `ACTIVE` 相机的盒子，按它的拍照计划（没有行就用默认值），把北京时间昨天和今天、已到点的每个整点都 `camera_round_ensure` 一次（重复调用无害）。
+- 每轮：对本公司每台有 `ACTIVE` 相机的盒子，按它的拍照计划（没有行就用默认值），把北京时间昨天和今天、已到点的每个整点都 `camera_round_ensure` 一次（重复调用无害；返回 NULL 的不计数）。有拍照计划行时只建它 `updated_at` 之后的整点：盒子当时没按新计划拍，补出来会误报“没收到”，而轮次删不掉。
 
 - [ ] **Step 1: 写失败的测试**（照 `tests/farm/test_koi_monthly_worker_postgres.py` 的 `task_actor` / `task_service` 写法）
 

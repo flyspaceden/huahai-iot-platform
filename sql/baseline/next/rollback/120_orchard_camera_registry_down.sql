@@ -2,7 +2,9 @@
 -- 四个触发器函数和 farm.camera_station_gateways(uuid)，farm.media_assets.upload_purpose 的 CHECK 改回 102 的九个值。
 -- 拒绝执行的情形：
 --   · 执行角色不能绕过行级安全（既不是超级用户、也没有 BYPASSRLS）：这些表强制行级安全，看不全会把有数据读成 0 条；
---   · 四张表里还有数据：回退会把它们一并删掉，不设跳过开关；确认不要时先导出备份、清空表，再重新执行本脚本；
+--   · 四张表里还有数据：回退会把它们一并删掉，不设跳过开关；确认不要时先导出备份，再用一条语句清空，然后重新执行本脚本：
+--       TRUNCATE farm.cameras, farm.camera_views, farm.sample_trees, farm.camera_schedules;
+--     （camera_views 只追加，DELETE 会被触发器拦住；四张表互相引用，要写在同一条 TRUNCATE 里；121 要先回退掉）
 --   · 还有 upload_purpose 为 CAMERA_PHOTO / CAMERA_THUMB / SAMPLE_TREE_PHOTO 的文件：先处理这些文件。
 -- 回退顺序：先回代码，再依次回退 122、121，最后执行本脚本（121 的表引用本迁移的表，没回退时删表会失败并整体回滚）。
 -- 不涉及历史投影函数指纹契约。可重复执行（120 未执行时只把 CHECK 重写为 102 的同样九个值）。
@@ -30,7 +32,7 @@ BEGIN
     IF to_regclass('farm.' || t) IS NOT NULL THEN
       EXECUTE format('SELECT count(*) FROM farm.%I', t) INTO n;
       IF n > 0 THEN
-        RAISE EXCEPTION '120 回退被拒绝：farm.% 还有 % 条数据；回退会把它们一并删掉。确认不要时先导出备份、清空表，然后重新回退', t, n
+        RAISE EXCEPTION '120 回退被拒绝：farm.% 还有 % 条数据；回退会把它们一并删掉。确认不要时先导出备份，再执行 TRUNCATE farm.cameras, farm.camera_views, farm.sample_trees, farm.camera_schedules; 然后重新回退', t, n
           USING ERRCODE = '55000';
       END IF;
     END IF;

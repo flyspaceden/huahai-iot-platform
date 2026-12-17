@@ -1,7 +1,9 @@
 -- 回退 121_orchard_camera_intake：删除 6 个对外函数、5 个内部函数、五张收图表和角色 huahai_camera_intake。
 -- 拒绝执行的情形：
 --   · 执行角色不能绕过行级安全（既不是超级用户、也没有 BYPASSRLS）：会把有数据读成 0 条；
---   · 还有照片或上传单（含作废的）：不设跳过开关；确认不要时先导出备份、清空，再重新执行本脚本；
+--   · 还有照片或上传单（含作废的）：不设跳过开关；确认不要时先导出备份，再执行
+--       TRUNCATE farm.camera_photos, farm.camera_uploads;
+--     （camera_photos 只追加，DELETE 会被触发器拦住），然后重新执行本脚本；
 --   · huahai_camera_intake 还有可登录的成员（如 huahai_camera_intake_login）：先停收图服务、删掉登录账号。
 -- 只剩轮次和“没拍到”的上报时不拒绝，会一并删掉，并打 NOTICE 说明条数。
 -- 回退顺序：先停收图服务和例行任务 camera-routine，回退 122，再执行本脚本，最后才是 120。
@@ -33,7 +35,7 @@ BEGIN
       EXECUTE format('LOCK TABLE farm.%I IN ACCESS EXCLUSIVE MODE', t);
       EXECUTE format('SELECT count(*) FROM farm.%I', t) INTO n;
       IF n > 0 AND t IN ('camera_photos', 'camera_uploads') THEN
-        RAISE EXCEPTION '121 回退被拒绝：farm.% 还有 % 条数据；回退会把它们一并删掉。确认不要时先导出备份、清空表，然后重新回退', t, n
+        RAISE EXCEPTION '121 回退被拒绝：farm.% 还有 % 条数据；回退会把它们一并删掉。确认不要时先导出备份，再执行 TRUNCATE farm.camera_photos, farm.camera_uploads; 然后重新回退', t, n
           USING ERRCODE = '55000';
       ELSIF n > 0 THEN
         RAISE NOTICE '121 回退：farm.% 的 % 条数据一并删除', t, n;

@@ -67,7 +67,8 @@ def camera_routine_once(service, actor: dict, company_id: UUID, *, now: datetime
             "SELECT DISTINCT gateway_id FROM farm.cameras WHERE organization_id=%s AND status='ACTIVE'",
             (tx.org,))])
     except Exception as error:
-        log.error("拍照轮次这一轮没做成，下一轮再试：公司 %s（%s）", company_id, type(error).__name__)
+        log.error("拍照轮次这一轮没做成，下一轮再试：公司 %s（%s）",
+                  company_id, getattr(error, "code", type(error).__name__))
         return {"state": "failed"}
     created, failed = 0, False
     for gateway_id in boxes:
@@ -77,5 +78,5 @@ def camera_routine_once(service, actor: dict, company_id: UUID, *, now: datetime
         except Exception as error:
             failed = True
             log.error("盒子的拍照轮次没建成，下一轮再试：公司 %s 盒子 %s（%s）",
-                      company_id, gateway_id, type(error).__name__)
+                      company_id, gateway_id, getattr(error, "code", type(error).__name__))
     return {"rounds_created": created, **({"state": "failed"} if failed else {})}
