@@ -1,4 +1,4 @@
-// 公司资料没读到时，用到它的七个页面都能点“重试”接着读。
+// 公司资料没读到时，用到它的六个页面都能点“重试”接着读。
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentType } from 'react'
 import AiMembershipPage from '../aiMembership/AiMembershipPage'
@@ -6,7 +6,6 @@ import AlertList from '../alerts/AlertList'
 import AlertSettings from '../alerts/AlertSettings'
 import { FarmClient } from '../api/farm'
 import CompanySettingsPage from '../company/CompanySettingsPage'
-import DeviceBoardWorkspace from '../deviceBoard/DeviceBoardWorkspace'
 import PeopleWorkspace from '../peopleBoard/PeopleWorkspace'
 import { openCompany } from '../test/farmCompany'
 import PondBoardWorkspace from './PondBoardWorkspace'
@@ -15,7 +14,7 @@ beforeEach(() => openCompany('o'))
 afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
 
 it.each<[string, ComponentType]>([
-  ['人员', PeopleWorkspace], ['预警', AlertList], ['AI 会员', AiMembershipPage], ['提醒设置', AlertSettings], ['设备中心', DeviceBoardWorkspace], ['塘总览', PondBoardWorkspace], ['公司设置', CompanySettingsPage],
+  ['人员', PeopleWorkspace], ['预警', AlertList], ['AI 会员', AiMembershipPage], ['提醒设置', AlertSettings], ['塘总览', PondBoardWorkspace], ['公司设置', CompanySettingsPage],
 ])('%s：公司资料没读到时有“重试”，再读到就不报错', async (_name, Page) => {
   let down = true
   vi.spyOn(FarmClient.prototype, 'companyContext').mockResolvedValue({} as never)

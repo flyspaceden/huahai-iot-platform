@@ -1,17 +1,14 @@
 import { probeReferenceName } from './probeReference'
 import { uiError } from './uiError'
-import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { adminApi } from './api'
 import { AssetDialog } from './AssetDialog'
-import type { Gateway, ProtocolMetric, Station } from './types'
+import type { Gateway, ProtocolMetric } from './types'
 import type { SensorOutput, SensorTemplate } from './collectionConfig'
-import SensorDocumentUploader from './SensorDocumentUploader'
-import SensorReadProbe, { type ProbeSelection } from './SensorReadProbe'
-import type { Connection } from './sensorOnboardingTask'
+import SensorReadProbe, { type Connection, type ProbeSelection } from './SensorReadProbe'
 import './sensor-configuration.css'
-import { Button, PageHeader, Select, Table, Textarea, TextField } from './design'
+import { Button, Select, Textarea, TextField } from './design'
 
 type Evidence = { evidence_id: string; kind: string; source_ref: string; sha256: string; locator: string; excerpt: string }
 type Draft = { draft_id: string; revision: number; status: string; template_id: string; organization_id: string; manufacturer: string; model_name: string; source_ref: string; description: string; candidate: SensorTemplate | null; unresolved_issues: string[]; evidence: Evidence[]; sample_frames: Array<{ sample_id: string; block_id: string; raw_hex: string; source_evidence_id?: string | null }>; sample_preview?: Array<{ sample_id?: string; status: string; values?: Record<string, number>; reason_code?: string }> }
@@ -58,47 +55,6 @@ export function usableTemplate(value: unknown): SensorTemplate | undefined {
   if (!item.blocks.every(b => b && typeof b.block_id === 'string' && [b.function, b.start, b.count].every(Number.isInteger))) return undefined
   if (!item.outputs.every(o => o && ['channel_key','unit','block_id','data_type','byte_order'].every(k => typeof o[k as keyof SensorOutput] === 'string') && [o.metric_code,o.register_offset,o.scale,o.offset].every(v => typeof v === 'number' && Number.isFinite(v)) && typeof o.reject_negative === 'boolean')) return undefined
   return item
-}
-
-export default function SensorTemplateWorkspace({ station, metrics, roles, gateways = [], onConfigure }: { station?: Station; metrics: ProtocolMetric[]; roles: string[]; gateways?: Gateway[]; onConfigure?: (templateKey: string) => void }) {
-  const [catalog, setCatalog] = useState<Catalog | null>(null)
-  const [error, setError] = useState('')
-  const [refresh, setRefresh] = useState(0)
-  const [editor, setEditor] = useState<{ published?: Published; draft?: Draft } | null>(null)
-  const scopeGeneration = useRef(0)
-  const editorRequest = useRef(0)
-  const permission = usePermissionCheck()
-  const canEdit = adminApi.mode === 'api' && permission('/sensor-model-templates/drafts', 'POST', roles.some(r => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(r)))
-  useEffect(() => {
-    let active = true; setError('')
-    if (!station?.organizationId || adminApi.mode !== 'api') return
-    adminApi.read<Catalog>(`/sensor-model-templates?organization_id=${encodeURIComponent(station.organizationId)}&summary=true`).then(value => { if (active) setCatalog(value) }).catch(reason => { if (active) setError(describeError(reason)) })
-    return () => { active = false }
-  }, [station?.organizationId, refresh])
-  useEffect(() => { scopeGeneration.current++; editorRequest.current++; setCatalog(null); setEditor(null) }, [station?.organizationId])
-  const published = catalog?.published.filter(p => p.organization_id === station?.organizationId) ?? []
-  const drafts = catalog?.drafts.filter(d => d.organization_id === station?.organizationId && d.status === 'DRAFT') ?? []
-  const openDraft = async (draftId: string) => {
-    const generation = scopeGeneration.current; const request = ++editorRequest.current
-    try { const value = await adminApi.read<Draft>(`/sensor-model-templates/drafts/${draftId}`); if (generation === scopeGeneration.current && request === editorRequest.current && value.organization_id === station?.organizationId) setEditor({ draft: value }) }
-    catch (reason) { if (generation === scopeGeneration.current && request === editorRequest.current) setError(describeError(reason)) }
-  }
-  const editGeneration = scopeGeneration.current
-  return <section className="page-section collection-workspace">
-    <PageHeader title="传感器型号模板" description="上传说明书 → 核对候选和原文 → 现场只读试采 → 发布型号 → 选择盒子与测点 → 核对回执和入库。发布模板不等于完成现场标定。" actions={<Button onClick={() => setRefresh(v => v + 1)}>刷新模板</Button>} />
-    {error && <p role="alert" className="form-error">{error}</p>}
-    {station?.organizationId && <SensorDocumentUploader key={station.organizationId} organizationId={station.organizationId} canEdit={canEdit} onParsed={() => setRefresh(v => v + 1)} onDraft={draftId => { void openDraft(draftId) }} />}
-    <div className="collection-heading"><h2>已发布型号</h2><Button variant="primary" disabled={!canEdit || !catalog || !station?.organizationId} onClick={() => { editorRequest.current++; setEditor({}) }}>手工建立模板</Button></div>
-    <Table caption="已发布型号" rows={published} rowKey={item => `${item.template.template_id}:${item.template.version}`} emptyText="暂无已发布型号" columns={[
-{ key: 'c0', title: '厂家 / 型号', minWidth: 200, render: item => <>{item.manufacturer} / {item.model_name}</> },
-{ key: 'c1', title: '版本', minWidth: 100, render: item => <>{item.template.version}</> },
-{ key: 'c2', title: '采集指标', minWidth: 240, render: item => <>{item.template.outputs.map(o => `${metrics.find(m => Number(m.code) === o.metric_code)?.name ?? o.channel_key} (${o.unit})`).join('、')}</> },
-{ key: 'c3', title: '操作', minWidth: 240, render: item => <><Button disabled={!canEdit} onClick={() => { editorRequest.current++; setEditor({ published: item }) }}>建立新版本</Button> {onConfigure && <Button disabled={!canEdit} onClick={() => onConfigure(`${item.template.template_id}:${item.template.version}`)}>配置到盒子</Button>}</> }
-]} />
-    <h2 className="collection-heading">待核对草稿</h2>{drafts.map(draft => <div className="mutation-panel" key={draft.draft_id}><strong>{draft.manufacturer} / {draft.model_name}</strong><p>{draft.unresolved_issues.length ? `有 ${draft.unresolved_issues.length} 项待解决问题` : '等待来源与样例确认'}</p><Button disabled={!canEdit} onClick={() => { void openDraft(draft.draft_id) }}>核对草稿</Button></div>)}
-    {catalog && !published.length && !drafts.length && <p>暂无模板。可先根据说明书填写寄存器表，再用一条实际回复验证。</p>}
-    {editor && station?.organizationId && <TemplateEditor key={editor.draft?.draft_id ?? `${editor.published?.template.template_id ?? 'new'}:${editor.published?.template.version ?? 0}`} organizationId={station.organizationId} metrics={metrics} gateways={gateways.filter(g => g.id && g.stationCode === station.code)} draft={editor.draft} published={editor.published} onClose={() => { editorRequest.current++; setEditor(null) }} onDone={() => { if (scopeGeneration.current !== editGeneration) return; editorRequest.current++; setEditor(null); setRefresh(v => v + 1) }} onPublished={value => { if (scopeGeneration.current !== editGeneration) return; editorRequest.current++; setEditor(null); setRefresh(v => v + 1); onConfigure?.(value) }} />}
-  </section>
 }
 
 function issueLines(value: string) { return value.split(/\r?\n/).map(line => line.trim()).filter(line => line && line !== '无') }

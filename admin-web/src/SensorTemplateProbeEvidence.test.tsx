@@ -1,7 +1,7 @@
 import { webcrypto } from 'node:crypto'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import SensorTemplateWorkspace from './SensorTemplateWorkspace'
-import type { Gateway, Station } from './types'
+import { TemplateEditor } from './SensorTemplateWorkspace'
+import type { Gateway } from './types'
 
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
@@ -15,7 +15,6 @@ vi.mock('./SensorReadProbe', () => ({
     })}>注入已核对试读</button>,
 }))
 
-const station: Station = { id: 'station-1', organizationId: 'org-1', code: 'YJ', name: '阳江', organization: '华海', status: 'ACTIVE', source: 'DEVICE', freshness: '', gatewayCount: 1, sensorCount: 1 }
 const gateway: Gateway = { id: 'gateway-1', code: 'ED1', name: '阳江盒子', stationCode: 'YJ', serialNo: '', status: '正常', firmware: '', lastSeen: '', source: 'DEVICE' }
 const template = {
   template_id: 'soil5', version: 2, source_ref: 'sensor-document:64712c90-0c1c-469d-9384-ea85c46363b5',
@@ -26,15 +25,13 @@ const template = {
 
 beforeEach(() => {
   Object.defineProperty(globalThis, 'crypto', { configurable: true, value: webcrypto })
-  read.mockReset().mockImplementation((path: string) => Promise.resolve(path.includes('sensor-document')
-    ? [] : { published: [{ organization_id: 'org-1', manufacturer: '厂家', model_name: '五插针', template }], drafts: [] }))
+  read.mockReset().mockResolvedValue([])
   mutate.mockReset().mockImplementation((_path: string, _method: string, body: object) =>
     Promise.resolve({ ...body, draft_id: 'new-draft', revision: 1, status: 'DRAFT' }))
 })
 
 it('保存现场试读时将任务来源作为 RAW_FRAME 证据关联到样例', async () => {
-  render(<SensorTemplateWorkspace station={station} metrics={[]} roles={['PLATFORM_SUPER_ADMIN']} gateways={[gateway]} />)
-  fireEvent.click(await screen.findByRole('button', { name: '建立新版本' }))
+  render(<TemplateEditor organizationId="org-1" metrics={[]} gateways={[gateway]} published={{ organization_id: 'org-1', manufacturer: '厂家', model_name: '五插针', template }} onClose={() => {}} onDone={() => {}} onPublished={() => {}} />)
   fireEvent.click(screen.getByRole('button', { name: '注入已核对试读' }))
   await waitFor(() => expect(screen.getByLabelText('完整原始回复（含地址与CRC）')).toHaveValue('05030803e80102008e00317112'))
   fireEvent.change(screen.getByLabelText('原文摘录与核对依据'), { target: { value: '已核对说明书及现场探头身份' } })

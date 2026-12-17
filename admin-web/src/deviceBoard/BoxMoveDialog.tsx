@@ -12,6 +12,8 @@ import { Button, Checkbox, Dialog, EmptyState, NumberField, Pill, Select, type T
 import { newCommandId, plainError } from '../pondBoard/api'
 import { deviceApi, deviceName, deviceTitle, syncPending, transferApi, transferErrors, uniquePending, withTarget, type Device, type PendingChange } from './api'
 import { uncertainResult } from '../useCommand'
+import '../pondBoard/pondBoard.css'
+import './box-move.css'
 
 export type MoveUnit = { unit_id: string; name: string; station_id?: string | null; unit_type?: string | null }
 type Stay = { gatewayId: string; busId: string; address: string }

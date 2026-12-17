@@ -11,7 +11,7 @@ import { devicesApi, isBox, type BoxDetail, type ModelRequest, type PlatformMode
 import { InstallShell } from '../devices/install/InstallShell'
 import { plainError } from '../pondBoard/api'
 import SensorDocumentUploader from '../SensorDocumentUploader'
-import type { Connection } from '../sensorOnboardingTask'
+import type { Connection } from '../SensorReadProbe'
 import { TemplateEditor, type Draft, type Published } from '../SensorTemplateWorkspace'
 import type { Gateway, ProtocolMetric } from '../types'
 import { AddToList, type ListedSource, type ModelDefaults } from './ModelForm'

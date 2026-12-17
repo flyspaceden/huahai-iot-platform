@@ -5,10 +5,10 @@ import postcss from 'postcss'
 
 const adminCss = [
   'styles.css', 'admin-responsive.css', 'AdminSidebar.css', 'shell.css', 'admin-pond.css', 'board.css',
-  'asset-workspace.css', 'station-location.css', 'station-scope.css', 'sensor-configuration.css', 'sensor-onboarding.css', 'sensor-inventory.css', 'gateway-onboarding.css',
+  'asset-workspace.css', 'station-location.css', 'station-scope.css', 'sensor-configuration.css',
   'governance.css', 'TelemetryExplorer.css', 'quality-reports.css', 'batch-trace-detail.css',
   'people-management.css', 'org-access.css', 'identifier.css', 'demo-capabilities.css',
-  'farm-workspace.css', 'farm-files.css', 'kb-recognition.css', 'mutation-panel.css', 'pondBoard/pondBoard.css', 'alerts/alerts.css', 'roles/roles.css',
+  'farm-workspace.css', 'farm-files.css', 'kb-recognition.css', 'mutation-panel.css', 'pondBoard/pondBoard.css', 'deviceBoard/box-move.css', 'alerts/alerts.css', 'roles/roles.css',
 ]
 
 function offScale(css: string) {

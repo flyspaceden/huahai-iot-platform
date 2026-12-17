@@ -5,7 +5,7 @@ import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
-export type AdminPage = 'roles' | 'platform-settings' | 'insurers' | 'crops' | 'billing' | 'people' | 'company-settings' | 'ai-membership' | 'ponds' | 'devices' | 'device' | 'add-box' | 'add-probe' | 'add-weather' | 'probe-models' | 'app-versions' | 'access-check' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
+export type AdminPage = 'roles' | 'platform-settings' | 'insurers' | 'crops' | 'billing' | 'people' | 'company-settings' | 'ai-membership' | 'ponds' | 'devices' | 'device' | 'add-box' | 'add-probe' | 'add-weather' | 'probe-models' | 'app-versions' | 'access-check' | 'farm' | 'alerts' | 'alert-settings' | 'overview' | 'organizations' | 'stations' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
 
 export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'tool' | 'review' | 'data' | 'people' | 'system'
 export type AdminNavGroup = { group: string; icon: NavIcon; entries: Array<[AdminPage, string]> }
@@ -24,9 +24,7 @@ export const adminNavGroups: AdminNavGroup[] = [
 export const hiddenPages: Array<[AdminPage, string]> = [['device', '设备'], ['add-box', '加盒子'], ['add-probe', '加探头'], ['add-weather', '加气象站']]
 
 const pageReadPaths: Partial<Record<AdminPage, string>> = {
-  overview: '/overview', organizations: '/organizations', stations: '/stations', gateways: '/gateways',
-  'gateway-onboarding': '/gateway-onboardings', mqtt: '/mqtt/stations/{station_id}', 'sensor-config': '/gateways/{gateway_id}/configuration',
-  'sensor-templates': '/sensor-model-templates', 'gateway-apps': '/gateway-app-releases', sensors: '/sensors', inspections: '/inspections',
+  overview: '/overview', organizations: '/organizations', stations: '/stations', inspections: '/inspections',
   telemetry: '/telemetry/latest', ingress: '/ingest/messages', security: '/alerts', corrections: '/telemetry-corrections', protocol: '/metrics',
   health: '/system/health', recovery: '/system/jobs', approvals: '/change-requests', advice: '/decision-advice', audit: '/audit-logs',
 }
@@ -44,8 +42,6 @@ export function adminPageAllowed(page: AdminPage, access?: FunctionAccess, platf
   // AI 会员只给公司成员：平台超级管理员用平台的“AI 用量与成本”，保险查看账号一律不显示（后端也回 404）
   if (page === 'ai-membership' && (platformAdmin || access?.surface_mode === 'INSURER_SCREEN')) return false
   if (!access?.route_permissions) return true
-  if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
-  if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')
   // 只能看接入记录、型号的人不能加
   if (page === 'add-box') return operationAllowed(access, '/gateway-onboardings', 'POST')
   if (page === 'add-probe' || page === 'add-weather') return operationAllowed(access, '/sensors', 'POST') || operationAllowed(access, '/sensor-initializations', 'POST')
@@ -66,14 +62,12 @@ export function initialAdminPage(search: string): AdminPage {
   return [...adminNavGroups.flatMap(group => group.entries), ...hiddenPages].find(([key]) => key === requested)?.[0] ?? 'overview'
 }
 
-export function adminPageHref(page: AdminPage, stationId?: string, unitId?: string, gatewayId?: string): string {
+export function adminPageHref(page: AdminPage, stationId?: string, unitId?: string): string {
   const params = new URLSearchParams()
   if (stationId) params.set('station_id', stationId)
   if (stationId && unitId) params.set('unit_id',unitId)
-  if (page === 'sensor-templates' && gatewayId) params.set('gateway_id', gatewayId)
-  const path = page === 'sensor-templates' ? '/sensor-onboarding' : page === 'gateway-onboarding' ? '/gateway-onboarding' : '/'
-  if (path === '/') params.set('workspace', page)
-  return path + (params.size ? '?' + params.toString() : '')
+  params.set('workspace', page)
+  return '/?' + params.toString()
 }
 
 const pinnedKey = 'huahai.admin.navigation.pinned'

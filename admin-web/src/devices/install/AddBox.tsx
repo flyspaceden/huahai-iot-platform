@@ -146,7 +146,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
   /** 换到另一口塘接着装；找不到那口塘返回 false。 */
   onMove: (unitId: string) => Promise<boolean>
 }) {
-  const flow = useGatewayOnboarding({ station: place.station, roles: user.roles, accountId: user.userId, onReady: () => {} })
+  const flow = useGatewayOnboarding({ station: place.station, roles: user.roles, accountId: user.userId })
   const { session, sessions, box, probe, model, action, busy, error, progress, recovery, portMissing } = flow
   const pondApi = usePondApi()
   const phase = session?.phase ?? '', lookup = box?.lookup

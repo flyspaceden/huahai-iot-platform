@@ -130,16 +130,25 @@ it('批准带申请编号和那条申请的版本；做完换成新的一行', a
   expect(await menu('正常的盒子')).toEqual(['申请记录'])
 })
 
-it('批准撤销申请：和撤销一样写明后果，再确认一次', async () => {
-  items = [platformGateway({ name: '甲', requests: [platformRequest({ action: 'REVOKE' })], actions: ['APPROVE'] })]
+it.each([['REVOKE', /撤销后这台盒子不能再接入平台/], ['RELEASE', /解除后盒子可以重新连上平台/]] as const)('批准一条 %s 申请：和直接做一样写明后果，再确认一次', async (action, warning) => {
+  items = [platformGateway({ name: '甲', requests: [platformRequest({ action })], actions: ['APPROVE'] })]
   render(<AccessCheck />)
   await more('甲', '申请记录')
   press('批准'); reason('已核对'); press('下一步')
-  expect(screen.getByText(/撤销后这台盒子不能再接入平台/)).toBeInTheDocument()
+  expect(screen.getByText(warning)).toBeInTheDocument()
   expect(api.mutate).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('checkbox')); press('确认批准申请')
   await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(1))
   expect(api.mutate.mock.calls[0][2]).toMatchObject({ action: 'APPROVE', version: 2, request_id: requestId })
+})
+
+it('取消申请带那条申请的编号和版本', async () => {
+  items = [platformGateway({ name: '甲', requests: [platformRequest({ can_cancel: true })], actions: ['CANCEL_REQUEST'] })]
+  render(<AccessCheck />)
+  await more('甲', '申请记录')
+  press('取消申请'); reason('不用了'); press('取消申请')
+  await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(1))
+  expect(api.mutate.mock.calls[0][2]).toEqual({ action: 'CANCEL_REQUEST', version: 2, reason: '不用了', request_id: requestId })
 })
 
 it('关掉出错的弹窗后晚到的重读，不盖掉后来做成的', async () => {

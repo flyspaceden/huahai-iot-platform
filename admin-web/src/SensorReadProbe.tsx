@@ -7,33 +7,18 @@ import { useInstallationApi } from './AdminPondContext'
 import { useEffect, useRef, useState } from 'react'
 import type { Gateway, ProtocolMetric } from './types'
 import type { SensorTemplate } from './collectionConfig'
-import type { Connection } from './sensorOnboardingTask'
 import { Button, TextField } from './design'
 import { configReadiness, diagnosticRequestError, previewDiagnostic, readDiagnosticConfig, runDiagnosticRead, type DiagnosticBlock, type DiagnosticState } from './sensorDiagnosticRead'
-import './probe-notice.css'
 
+/** busCount：这台盒子有几路 485，只用于显示名称 */
+export type Connection = { gatewayId: string; busId: string; address: number; busCount?: number }
 type Block = DiagnosticBlock
 type Diagnostic = DiagnosticState
 export type ProbeSelection = { raw: string; requestId: string; observedAtMs: number | null; gatewayId: string; busId: string; address: number }
 /** 不能试读时给的中性提示（不是错误）：盒子还没有任何采集配置 / 配置还没同步到盒子。 */
 type Notice = 'empty' | 'unsynced'
-export const NO_CONFIG_NOTICE = '这台盒子还没有任何采集配置，暂时不能单独检查连接。第一次接探头请直接点“开始接入”，保存后盒子会按新配置读取，并在下一步显示是否收到数据。'
-export const UNSYNCED_NOTICE = '盒子还没有应用当前的采集配置，暂时不能检查连接。盒子联网后会自动同步，一般 1–2 分钟，之后再点“检查连接”。'
 
-/** 不能试读时的提示：没有配置时把“开始接入”作为下一步（只在用户点击时提交）。 */
-export function ProbeNotice({ kind, onStart, startDisabled }: { kind: Notice; onStart?: () => void; startDisabled?: boolean }) {
-  if (kind === 'empty') return <div className="probe-notice" role="status" aria-label="还不能检查连接">
-    <p>{NO_CONFIG_NOTICE}</p>
-    {onStart && <div className="probe-notice__actions"><Button variant="primary" disabled={startDisabled} onClick={onStart}>开始接入</Button></div>}
-  </div>
-  return <div className="probe-notice" data-tone="warn" role="status" aria-label="还不能检查连接">
-    <p>{UNSYNCED_NOTICE}</p>
-  </div>
-}
-
-export default function SensorReadProbe({ block, gateways, candidate, metrics = [], disabledReason, onFrame, connection, onStart, startDisabled }: { block: Block; gateways: Gateway[]; candidate: SensorTemplate; metrics?: ProtocolMetric[]; disabledReason?: string; onFrame?: (probe: ProbeSelection) => void | Promise<void>; connection?: Connection
-  /** 加探头里：盒子还没有任何采集配置时，提示里的“开始接入”（与页面底部按钮同一动作，用户点了才提交）。 */
-  onStart?: () => void; startDisabled?: boolean }) {
+export default function SensorReadProbe({ block, gateways, candidate, metrics = [], disabledReason, onFrame, connection }: { block: Block; gateways: Gateway[]; candidate: SensorTemplate; metrics?: ProtocolMetric[]; disabledReason?: string; onFrame?: (probe: ProbeSelection) => void | Promise<void>; connection?: Connection }) {
   const pondApi=useInstallationApi()
   const [localGatewayId, setGatewayId] = useState('')
   const [busId, setBusId] = useState('')
@@ -132,7 +117,7 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
       <TextField label="探头实际地址" type="number" min={1} max={247} value={address} disabled={busy} onChange={e => setAddress(Number(e.target.value))} /></div>}
     <Button type="button" disabled={!!disabledReason || busy || choosing || !gatewayId || !Number.isInteger(address) || address < 1 || address > 247 || ![3, 4].includes(block.function) || !Number.isInteger(block.start) || !Number.isInteger(block.count) || block.count < 1 || block.count > 16} onClick={() => { void start() }}>{busy ? `等待盒子回复（${elapsed} 秒）` : '检查连接'}</Button>
     {disabledReason && <p role="status">{disabledReason}</p>}
-    {!busy && (!gatewayId || !address) && <p className="help">先填写盒子和探头的实际地址。</p>}{!busy && choosing && !status && <p className="help">{connection ? '请先返回选择接在哪一路' : '请选择接在哪一路'}</p>}{notice && (onFrame ? <p role="status">{notice === 'empty' ? '这台盒子还没有接过探头，请换一台试读。' : '盒子还没有收到最新设置，过一两分钟再试。'}</p> : <ProbeNotice kind={notice} onStart={onStart} startDisabled={startDisabled} />)}{status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
+    {!busy && (!gatewayId || !address) && <p className="help">先填写盒子和探头的实际地址。</p>}{!busy && choosing && !status && <p className="help">{connection ? '请先返回选择接在哪一路' : '请选择接在哪一路'}</p>}{notice && <p role="status">{notice === 'empty' ? '这台盒子还没有接过探头，请换一台试读。' : '盒子还没有收到最新设置，过一两分钟再试。'}</p>}{status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
     {result?.raw_frame_hex && <div>{preview && <div className="onboarding-probe-readings">{Object.entries(preview).map(([channel, value]) => { const output = candidate.outputs.find(item => item.channel_key === channel); const name = probeReferenceName(output?.metric_code, 'DEVICE') ?? metrics.find(item => Number(item.code) === output?.metric_code)?.name ?? output?.channel_key ?? channel; return <article key={channel} aria-label={`${name}：${value} ${output?.unit ?? ''}`}><span>{name}</span><strong>{value} {!['—','-'].includes(output?.unit ?? '') && <small>{output?.unit}</small>}</strong></article> })}</div>}{previewError && <p role="status">{previewError}</p>}<details><summary>查看原始报文与 CRC</summary><code>{result.raw_frame_hex}</code><p>收到时间 {result.observed_at_ms ? new Date(result.observed_at_ms).toLocaleString() : '待核对'}</p></details>{onFrame && result.status === 'OK' && <Button type="button" disabled={adopting || adopted || !!disabledReason} onClick={async () => { const current = generation.current; setAdopting(true); try { await onFrame({ raw: result.raw_frame_hex!, requestId: result.request_id, observedAtMs: result.observed_at_ms, gatewayId, busId: readPort, address }); if (current === generation.current) setAdopted(true) } catch { if (current === generation.current) setError('样例尚未采用，请重试。') } finally { if (current === generation.current) setAdopting(false) } }}>{adopting ? '正在保留样例证据…' : adopted ? '已采用这次读数' : '采用这次读数'}</Button>}</div>}
   </div>
 }
