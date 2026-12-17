@@ -28,6 +28,13 @@ it('shows five values but requires physical EC range and temperature-source revi
   expect(screen.getByRole('button', { name: '确认读数并继续接入' })).toBeDisabled()
 })
 
+it.each([['INCOMPLETE', '资料补齐后显示读数'], ['INVALID', '原始回复和填的寄存器对不上，请核对']])('样例读不出数时说人话，不露代码：%s', (status, text) => {
+  const source = { ...phec5Draft(), sample_preview: [{ status, reason_code: 'TEMPLATE_OR_SAMPLE_INCOMPLETE' }] } as Draft
+  render(<TemplateEditor inline organizationId="test-org" draft={source} gateways={[]} metrics={phec5Metrics} onClose={() => {}} onDone={() => {}} onPublished={() => {}} />)
+  expect(screen.getByText(text)).toBeVisible()
+  expect(screen.queryByText(/TEMPLATE_OR_SAMPLE/)).toBeNull()
+})
+
 it('继续接入先保存已采用读数，保存失败用原操作重试，成功后才发布', async () => {
   const source = phec5Draft()
   const candidate = {
