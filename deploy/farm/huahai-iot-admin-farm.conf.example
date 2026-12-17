@@ -1,9 +1,5 @@
 # 候选drop-in：审批后才可装入原huahai-iot-admin.service.d；本文件不安装或重启服务。
 # 只追加农事环境，不替换原ExecStart、用户、沙箱或管理连接配置。
-[Unit]
-# 摄像头照片在数据盘（HUAI_FARM_CAMERA_STORAGE_ROOT）：/data 没挂上时不启动。
-RequiresMountsFor=/data
-
 [Service]
 EnvironmentFile=/etc/huahai-iot-admin/farm-api.env
 # 私有目录（farm-api.env 的 HUAI_FARM_PRIVATE_STORAGE_ROOT）若迁到 /data（DEPLOYMENT.md 10.23.2），原服务是 ProtectSystem=strict，

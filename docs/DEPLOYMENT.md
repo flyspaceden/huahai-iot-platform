@@ -4755,7 +4755,7 @@ journalctl -u huahai-camera-intake -u huahai-farm-camera-routine -n 50 --no-page
 ### 24.7 农事接口读照片
 
 1. `/etc/huahai-iot-admin/farm-api.env` 加一行（改前留 `.bak`）：`HUAI_FARM_CAMERA_STORAGE_ROOT=/data/huahai-camera/photos`。
-2. 农事的 drop-in 按 `deploy/farm/huahai-iot-admin-farm.conf.example` 加上 `[Unit]` 的 `RequiresMountsFor=/data`。不用加 `ReadWritePaths`：后台只读照片。
+2. 农事的 drop-in 不用改。不加 `RequiresMountsFor=/data`：照片目录有问题只影响看照片（回 503，日志有一条警告），后台照常启动，目录恢复后不用重启。也不加 `ReadWritePaths`：后台只读照片。
 3. 加组并重启（不重启不生效）：
 
    ```bash

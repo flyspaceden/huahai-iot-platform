@@ -173,6 +173,14 @@ def test_begin_upload_complete_once(world):
     }
     version = plan.pop("plan_version")
     assert version == _sha(json.dumps(plan, sort_keys=True, separators=(",", ":")))
+    # 没有启用视角的相机不进清单，盒子不会白拍
+    _view(c, world.farm, world.bullet, active=False)
+    plan = _as(c, INTAKE, "camera_intake_plan", node, uuid4().hex)
+    assert [x["slot_no"] for x in plan["cameras"]] == [4]
+    for preset in (1, 2):
+        _view(c, world.farm, world.ptz, preset_no=preset, active=False)
+    plan = _as(c, INTAKE, "camera_intake_plan", node, uuid4().hex)
+    assert plan["cameras"] == [] and len(plan["plan_version"]) == 64
 
 
 def test_rejections(world):

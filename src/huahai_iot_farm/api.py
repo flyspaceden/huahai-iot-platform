@@ -2811,9 +2811,7 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
             asset = service.run(actor, organization_id, read)
             path = service.private_storage_root / str(asset_id)
             if asset.get("upload_purpose") in {"CAMERA_PHOTO", "CAMERA_THUMB"}:
-                if service.camera_storage_root is None:
-                    fail("CAMERA_STORAGE_UNAVAILABLE", "摄像头照片目录尚未配置，请联系管理员", 503)
-                path = service.camera_storage_root / str(asset_id)
+                path = camera_section.photo_path(service.camera_storage_root, asset_id)
             if asset.get("upload_purpose") == "REPORT_STANDARD_SOURCE":
                 from .quality_standard_source import original_bytes
 
