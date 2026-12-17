@@ -52,6 +52,8 @@ function Choose({ client, org, detail, order, onClose, onStarted }: BoxDialogPro
   </DialogForm>
 }
 
+const cancelledText = ({ new_place }: Replacement) => new_place ? `已取消。新盒子留在${new_place}` : '已取消，没有换'
+
 function Progress({ client, org, detail, value, touched, onChange, onClose, onDone }: BoxDialogProps & { value: Replacement; touched: boolean; onChange: (value: Replacement) => void }) {
   const { run, busy, uncertain, error } = useCommand<Replacement>(undefined, undefined, TRY_AGAIN)
   const { replacement_id, state, steps, blocked, old_disposition } = value, done = state === 'DONE', pending = Boolean(value.pending_reason)
@@ -64,18 +66,24 @@ function Progress({ client, org, detail, value, touched, onChange, onClose, onDo
       keep(await devicesApi.replacement(client, org, replacement_id))
       return undefined
     })
-    if (next?.state === 'CANCELLED') onDone('已取消，没有换', { pending: false })
+    if (next?.state === 'CANCELLED') onDone(cancelledText(next), { pending: false })
     else if (next) keep(next)
   }
-  const close = () => done ? onDone(message, { pending }) : state === 'CANCELLED' ? onDone('已取消，没有换', { pending: false }) : touched ? onDone('还没换完，可以接着做', { pending: true }) : onClose()
-  // 探头一开始搬就不能取消，由后端把关；这里先不给按钮
-  const cancellable = state === 'OPEN' && !steps.some(step => step.done && ['MOVE_PROBES', 'SAVE_NEW'].includes(step.code))
+  const close = () => done ? onDone(message, { pending }) : state === 'CANCELLED' ? onDone(cancelledText(value), { pending: false }) : touched ? onDone('还没换完，可以接着做', { pending: true }) : onClose()
+  // 能不能取消由后端定：探头开始搬以后，只有接不下去的才能取消
+  const cancellable = state === 'OPEN' && value.can_cancel, [asking, setAsking] = useState(false)
+  const why = blocked?.text ?? value.pending_reason
   return <DialogForm title={title} description={detail.box.name} closeLabel="关闭" submitLabel={done ? '看新盒子' : state === 'OPEN' ? '接着做' : undefined} busy={busy} uncertain={uncertain} error={error}
-    actions={cancellable && !busy && !uncertain && <Button variant="text" onClick={() => { void act(devicesApi.cancelReplacement) }}>不换了</Button>}
-    onSubmit={() => { if (done) { onDone(message, { pending }); openDevice(value.new_gateway_id) } else void act(devicesApi.continueReplacement) }} onClose={close}>
+    actions={cancellable && !busy && !uncertain && <Button variant="text" onClick={() => { if (!asking) return setAsking(true); setAsking(false); void act(devicesApi.cancelReplacement) }}>{asking ? '确定不换' : '不换了'}</Button>}
+    onSubmit={() => { if (done) { onDone(message, { pending }); openDevice(value.new_gateway_id) } else { setAsking(false); void act(devicesApi.continueReplacement) } }} onClose={close}>
     {state === 'OPEN' && (target.data || old_disposition) && <p>{target.data && `换成 ${target.data}。`}{old_disposition && OLD_BOX[old_disposition]}</p>}
     <ol className="device-dialog-steps" aria-label="换盒进度">{steps.map(step => <li key={step.code} data-done={step.done}><span>{step.label}</span><Pill tone={step.done ? 'ok' : 'neutral'}>{step.done ? '做完了' : '还没做'}</Pill></li>)}</ol>
-    {state === 'CANCELLED' && <p>已取消，没有换。</p>}
-    {blocked && !done && <p role="note">{blocked.text}</p>}
+    {state === 'CANCELLED' && <p>{cancelledText(value)}</p>}
+    {why && state === 'OPEN' && <p role="note">{why}</p>}
+    {asking && cancellable && <div role="alertdialog" aria-label="确定不换">
+      {Boolean(value.probes?.new.length) && <p>已经在新盒子上：{value.probes!.new.join('、')}</p>}
+      {Boolean(value.probes?.old.length) && <p>还在旧盒子上：{value.probes!.old.join('、')}</p>}
+      <p>取消后探头都留在现在的盒子上。</p>
+    </div>}
   </DialogForm>
 }

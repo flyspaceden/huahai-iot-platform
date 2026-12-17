@@ -180,6 +180,20 @@ describe('换一台新盒子', () => {
     expect(screen.queryByRole('button', { name: '不换了' })).not.toBeInTheDocument()
   })
 
+  it('接不下去的：说清原因；取消之前列出探头各在哪台，取消以后说新盒子留在哪', async () => {
+    const stuck = { ...progress('OPEN', true), pending_reason: '新盒子已经拆回，这次换新接不下去。', can_cancel: true, probes: { new: ['溶解氧探头'], old: ['水温探头'] }, new_place: '二号塘' }
+    const view = setup((path, method) => path === '/device-board' ? deviceBoard([boxRow(), spare]) : method === 'GET' ? stuck : { ...stuck, state: 'CANCELLED', pending_reason: null })
+    render(<ReplaceBoxDialog {...view.props} detail={boxDetail({ box: { ...boxDetail().box, replacement_id: 'r1' } })} />)
+    expect(await screen.findByRole('note')).toHaveTextContent('这次换新接不下去')
+    click('不换了')
+    expect(view.posts()).toHaveLength(0)
+    const asked = screen.getByRole('alertdialog')
+    expect(asked).toHaveTextContent('已经在新盒子上：溶解氧探头')
+    expect(asked).toHaveTextContent('还在旧盒子上：水温探头')
+    click('确定不换')
+    await waitFor(() => expect(view.onDone).toHaveBeenCalledWith('已取消。新盒子留在二号塘', { pending: false }))
+  })
+
   it('接一台全新的：带上旧盒子和维修单去加盒子', async () => {
     const view = setup(() => deviceBoard([boxRow()]))
     render(<ReplaceBoxDialog {...view.props} detail={boxDetail()} order={workOrder({ resolution: 'RETIRED' })} />)

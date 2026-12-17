@@ -12,6 +12,7 @@ import psycopg
 import pytest
 from test_box_configuration_gap_143_postgres import FARM, NEXT, Person, b
 from test_device_operations_postgres import (
+    DO,
     Crash,
     alert,
     busy_box,
@@ -76,6 +77,77 @@ def finished(done):
     assert done["state"] == "DONE" and done["blocked"] is None, done
     assert [step["code"] for step in done["steps"]] == STEPS and all(step["done"] for step in done["steps"])
     return done
+
+
+def stopped(half, *words):
+    """接不下去：单子还开着，说清原因，可以取消。"""
+    assert half["state"] == "OPEN" and half["can_cancel"] is True, half
+    assert all(word in half["pending_reason"] for word in words), half["pending_reason"]
+    assert "总线" not in half["pending_reason"]
+    return half
+
+
+def offline(b, gateway):
+    with b.owner() as c:  # 联系过，但现在不在线
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "UPDATE iot.gateways SET last_seen_at=now()-interval '2 days' WHERE gateway_id=%s", (gateway,)
+        )
+
+
+def waiting(b, old=None):
+    """新盒子不在线，停在搬探头之前。返回 (旧盒子, 探头, 新盒子, 单子)。"""
+    old, sensors = (old, []) if old else b.filled(1, 2)
+    new = fresh(b)
+    offline(b, new)
+    half = data(start(b, old, new), 201)
+    assert half["state"] == "OPEN" and half["can_cancel"] and "不在线" in half["blocked"]["text"]
+    return old, sensors, new, half["replacement_id"]
+
+
+def put(b, gateway, unit):
+    body = b.command(
+        m.DeploymentMove, [("GATEWAY", gateway)], occurred_at=datetime.now(UTC), target_unit_id=unit
+    )
+    b.run(lambda tx: service.deploy(tx, gateway, body))
+
+
+def unit_name(b, unit):
+    return b.sql("SELECT name FROM farm.production_units WHERE unit_id=%s", (unit,))[0]["name"]
+
+
+def post_sync(b, gateway):
+    """盒子页“再发一次”。"""
+    path = f"{FARM}{b.org}/collection/gateways/{gateway}/configuration-syncs"
+    return b.boss.send("POST", path, {"client_command_id": str(uuid4())})
+
+
+def carry_on(b, replacement, person=None):
+    return data(post(b, f"/{replacement}/continue", None, person))
+
+
+def opened(b, old):
+    return b.sql(
+        "SELECT replacement_id::text AS id FROM farm.device_replacements WHERE old_gateway_id=%s", (old,)
+    )[0]["id"]
+
+
+class disabled:
+    """测的指标在平台上停用。"""
+
+    def __init__(self, b):
+        self.b = b
+
+    def _set(self, status):
+        with self.b.owner() as c:
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute("UPDATE iot.metric_definitions SET registry_status=%s WHERE code=%s", (status, DO))
+
+    def __enter__(self):
+        self._set("DEPRECATED")
+
+    def __exit__(self, *_):
+        self._set("ACTIVE")
 
 
 def name(b, gateway):
@@ -349,6 +421,173 @@ def test_one_open_replacement_per_box(b, monkeypatch):
     assert finished(data(start(b, old, new), 201))["replacement_id"] == half["replacement_id"]
 
 
+def test_settings_that_cannot_be_saved_are_refused_before_anything_is_touched(b, monkeypatch):
+    """指标停用、读得太勤：拆回的盒子还没装到塘里也先试，它原来的探头一只都不取下。"""
+    old, [first] = b.filled(1)
+    spare, [was_there] = b.filled(7, unit=b.ua2)
+    online(b, spare)
+    take_back(b, spare)
+    before = where(b, was_there)
+    with disabled(b):
+        response = start(b, old, spare)
+        assert "停用" in refused(response, "CONFIG_METRIC_UNAVAILABLE")
+    profiles = b.s.service.box_changes.configurations.verified
+    with monkeypatch.context() as tight:
+        tight.setattr(
+            profiles, "profile", profiles.profile.model_copy(update={"max_bus_utilization": 0.0001})
+        )
+        assert "太勤" in refused(start(b, old, spare), "BUS_CAPACITY_EXCEEDED")
+    assert b.sql("SELECT 1 FROM farm.device_replacements WHERE old_gateway_id=%s", (old,)) == []
+    assert where(b, was_there) == before and pond(b, spare) is None and where(b, first)[0] == old
+    assert b.config(spare)["revision"] == 1
+    finished(data(start(b, old, spare), 201))
+
+
+# ── 停着的时候别人动过 ───────────────────────────────────────────────────────
+
+
+def test_new_box_put_to_use_in_another_pond_is_left_alone(b):
+    old, sensors, new, half = waiting(b)
+    put(b, new, b.ua2)
+    online(b, new)
+    data(b.save(new, [b.probe(b.ua2, 9)], unit=b.ua2))
+    [asset] = b.assets(new)
+    other = b.physical(new, asset)
+    stopped(carry_on(b, half), "新盒子已经装到", unit_name(b, b.ua2), "接不下去")
+    # 只看得到这口塘的人：照样知道为什么停，但不给别的塘名
+    codes = ["collection.read", "collection.transfer", "sensor:move", "collection.deploy", "gateway:create"]
+    near = Person(b, unit=b.ua, codes=codes, shadow=True)
+    text = stopped(carry_on(b, half, near), "别的塘")["pending_reason"]
+    assert unit_name(b, b.ua2) not in text
+    assert pond(b, new) == b.ua2 and where(b, other)[0] == new and b.owners(new)[asset] == b.ua2
+    assert {where(b, sensor)[0] for sensor in sensors} == {old} and pond(b, old) == b.ua
+    assert set(b.owners(old).values()) == {b.ua}
+    # 装回来、那只探头取下以后，接着做得完
+    b.remove(other, new)
+    put(b, new, b.ua)
+    finished(carry_on(b, half))
+
+
+def test_old_box_moved_to_another_pond_keeps_its_probes(b):
+    old, sensors, new, half = waiting(b)
+    put(b, old, b.ua2)
+    online(b, new)
+    stopped(carry_on(b, half), "旧盒子已经装到", "接不下去")
+    assert pond(b, old) == b.ua2 and {where(b, sensor)[0] for sensor in sensors} == {old}
+    assert set(b.owners(old).values()) == {b.ua2}
+    put(b, old, b.ua)
+    finished(carry_on(b, half))
+
+
+def test_spare_box_put_back_to_work_keeps_its_probes(b, monkeypatch):
+    from huahai_iot_farm import device_replacements
+
+    old, [first] = b.filled(1)
+    spare, [was_there] = b.filled(7, unit=b.ua2)
+    online(b, spare)
+    take_back(b, spare)
+    with monkeypatch.context() as broken:
+        broken.setattr(device_replacements, "_do", lambda *_: (_ for _ in ()).throw(Crash))
+        with pytest.raises(Crash):
+            start(b, old, spare)
+    put(b, spare, b.ua2)
+    half = opened(b, old)
+    stopped(carry_on(b, half), "新盒子已经装到")
+    assert where(b, was_there)[0] == spare and pond(b, spare) == b.ua2
+    assert set(b.owners(spare).values()) == {b.ua2} and where(b, first)[0] == old
+    # 装到这口塘接着用也一样：它的探头有人在用，不取下
+    put(b, spare, b.ua)
+    stopped(carry_on(b, half), "新盒子上有别的探头")
+    assert where(b, was_there)[0] == spare
+
+
+@pytest.mark.parametrize("how", ["DETACHED", "SCRAPPED"])
+def test_new_box_gone_after_the_probes_were_registered_on_it(b, monkeypatch, how):
+    """探头登记过去了、设置没存，新盒子又拆回或报废：不算换好，旧盒子不动，有出路。"""
+    old, sensors = b.filled(1, 2)
+    new = fresh(b)
+    crash_once(b, monkeypatch, 2)
+    with pytest.raises(Crash):
+        start(b, old, new)
+    body = b.command(m.GatewayRetirement, [("GATEWAY", new)], occurred_at=datetime.now(UTC))
+    b.run(lambda tx: (service.detach if how == "DETACHED" else service.scrap)(tx, new, body))
+    half = stopped(carry_on(b, opened(b, old)), "新盒子已经" + ("拆回" if how == "DETACHED" else "报废"))
+    assert not {s["code"] for s in half["steps"] if s["done"]} & {"SAVE_NEW", "SAVE_OLD", "RETIRE_OLD"}
+    assert len(half["probes"]["new"]) == 2 and half["probes"]["old"] == []
+    assert len(b.assets(old)) == 2 and pond(b, old) == b.ua
+    if how == "DETACHED":
+        put(b, new, b.ua)
+        finished(carry_on(b, half["replacement_id"]))
+        return
+    assert data(post(b, f"/{half['replacement_id']}/cancel"))["state"] == "CANCELLED"
+    assert {where(b, sensor)[0] for sensor in sensors} == {new}  # 取消不动探头
+    for sensor in sensors:  # 报废的盒子上照样能取下，旧盒子的设置一起清掉
+        done = data(send(b, sensor, request(b, sensor)), 201)
+        assert all(box["saved"] for box in done["boxes"])
+    assert b.assets(old) == set()
+
+
+def test_a_probe_brought_to_the_old_box_meanwhile_is_not_left_behind(b, monkeypatch):
+    old, sensors, new, half = waiting(b)
+    source, [late] = b.filled(8)
+    online(b, old)
+    free = busy_box(b, monkeypatch, old)
+    data(send(b, late, request(b, late, old)), 201)
+    free()
+    online(b, new)
+    stopped(carry_on(b, half), "再发一次")
+    assert pond(b, old) == b.ua and where(b, late)[0] == old
+    data(post_sync(b, old), 201)
+    finished(carry_on(b, half))
+    assert {where(b, sensor)[0] for sensor in [*sensors, late]} == {new} and len(b.assets(new)) == 3
+
+
+def test_a_probe_added_on_the_unused_port_goes_along_or_says_why(b):
+    old, _, new, half = waiting(b, old=two_ports(b, (1, 1)))
+    data(b.save(old, [*b.config(old)["devices"], b.probe(b.ua, 1, bus_id="rs485-2")]))
+    online(b, new)
+    stopped(carry_on(b, half), "地址 1")
+    late = next(d["asset_id"] for d in b.config(old)["devices"] if d["bus_id"] == "rs485-2")
+    b.remove(b.physical(old, late), old)
+    data(post_sync(b, old), 201)
+    data(b.save(old, [*b.config(old)["devices"], b.probe(b.ua, 2, bus_id="rs485-2")]))
+    finished(carry_on(b, half))
+    assert [d["modbus_address"] for d in by_address(b, new)] == [1, 2]
+
+
+def test_old_settings_changed_meanwhile_says_cancel_and_start_again(b):
+    old, _, new, half = waiting(b)
+    devices = b.config(old)["devices"]
+    for device in devices:
+        for channel in device["channels"]:
+            channel["binding_revision"] += 1
+    data(b.save(old, devices, buses=[{"bus_id": "rs485-1", "baudrate": 4800}]))
+    online(b, new)
+    stopped(carry_on(b, half), "通信参数", "取消")
+    cancelled = data(post(b, f"/{half}/cancel"))
+    assert cancelled["pending_reason"] is None
+    assert cancelled["new_place"] == unit_name(b, b.ua)  # 新盒子留在这口塘
+    finished(data(start(b, old, new), 201))
+
+
+def test_names_do_not_pile_up_and_a_new_name_is_kept(b):
+    for before, after in (("一号（旧）", "一号"), ("长" * 117 + "（旧）", "长" * 117)):
+        old, _ = b.filled(1)
+        titled(b, old, before)
+        new = fresh(b)
+        finished(data(start(b, old, new), 201))
+        assert (name(b, new), name(b, old)) == (after, after + "（旧）")
+    old, _ = b.filled(1)
+    titled(b, old, "三号")
+    new = fresh(b)
+    offline(b, new)
+    half = data(start(b, old, new), 201)["replacement_id"]
+    titled(b, old, "人手改的新名")
+    online(b, new)
+    finished(carry_on(b, half))
+    assert name(b, old) == "人手改的新名" and name(b, new) == "三号"
+
+
 # ── 同时做 ───────────────────────────────────────────────────────────────────
 
 
@@ -363,19 +602,27 @@ def test_moving_one_probe_away_at_the_same_time_leaves_nothing_half_done(b):
         single = pool.submit(send, b, first, body, other)
         swap, single = swap.result(60), single.result(60)
     assert single.status_code in {201, 409}, single.text
+    assert swap.status_code in {201, 409}, swap.text
+    if swap.status_code == 409:
+        swap = start(b, old, new)
     done = data(swap, 201)
     if done["state"] == "OPEN":
         done = data(post(b, f"/{done['replacement_id']}/continue"))
-    finished(done)
+    if done["state"] == "OPEN":  # 单子上的一只被换走了：不照旧单子做，取消再来
+        stopped(done, "换到别的盒子")
+        moved = where(b, second)[0] == new
+        data(post(b, f"/{done['replacement_id']}/cancel"))
+        done = None if moved else data(start(b, old, new), 201)
+    if done:
+        finished(done)
+        assert where(b, second)[0] == new
     assert where(b, first)[0] == (aside if single.status_code == 201 else new)
-    assert where(b, second)[0] == new
     for box in (new, aside):
         assert b.sides(box) == ([], [])
-    assert len(b.assets(new)) + len(b.assets(aside)) == 3
 
 
-def test_a_probe_taken_elsewhere_in_between_is_not_pulled_back(b, monkeypatch):
-    """算好要搬哪几只以后，别人先把其中一只换走了：不抢回来。"""
+def test_a_probe_taken_elsewhere_in_between_stops_the_rest(b, monkeypatch):
+    """算好要搬哪几只以后，别人先把其中一只换走了：不抢回来，停下说明，取消再来。"""
     old, [first, second] = b.filled(1, 2)
     new, aside = fresh(b), b.filled(9)[0]
     online(b, aside)
@@ -387,6 +634,9 @@ def test_a_probe_taken_elsewhere_in_between_is_not_pulled_back(b, monkeypatch):
         return real(service, actor, org, target, moves, **values)
 
     monkeypatch.setattr(device_operations, "relocate", relocate)
+    half = stopped(data(start(b, old, new), 201), "换到别的盒子")
+    assert where(b, first)[0] == aside and where(b, second)[0] == old
+    data(post(b, f"/{half['replacement_id']}/cancel"))
     finished(data(start(b, old, new), 201))
     assert where(b, first)[0] == aside and where(b, second)[0] == new
 

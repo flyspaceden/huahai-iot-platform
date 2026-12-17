@@ -18,11 +18,15 @@ CREATE TABLE IF NOT EXISTS farm.device_replacements (
     new_gateway_id uuid NOT NULL,
     old_disposition text NOT NULL CHECK (old_disposition IN ('DETACHED', 'SCRAPPED')),
     order_id uuid,
+    sensor_ids uuid[] NOT NULL,
     cleared_sensor_ids uuid[] NOT NULL DEFAULT '{}',
     buses jsonb NOT NULL CHECK (jsonb_typeof(buses) = 'array'),
     ports jsonb NOT NULL CHECK (jsonb_typeof(ports) = 'object'),
     new_name text NOT NULL CHECK (length(new_name) BETWEEN 1 AND 120),
     old_name text NOT NULL CHECK (length(old_name) BETWEEN 1 AND 120),
+    new_was text NOT NULL,
+    old_was text NOT NULL,
+    CHECK (new_name <> old_name),
     since_revision bigint NOT NULL,
     state text NOT NULL DEFAULT 'OPEN' CHECK (state IN ('OPEN', 'DONE', 'CANCELLED')),
     created_by uuid NOT NULL,
@@ -34,6 +38,8 @@ CREATE TABLE IF NOT EXISTS farm.device_replacements (
     CHECK ((state = 'OPEN') = (closed_at IS NULL))
 );
 COMMENT ON TABLE farm.device_replacements IS '换一台新盒子：只记要做什么，做到哪由实际状态算';
+COMMENT ON COLUMN farm.device_replacements.sensor_ids IS '建单时旧盒子上要搬的探头';
+COMMENT ON COLUMN farm.device_replacements.old_was IS '建单时旧盒子的名字：中途有人改过就不再改它；new_was 同理';
 COMMENT ON COLUMN farm.device_replacements.cleared_sensor_ids IS '建单时还记在新盒子名下、要先取下的探头';
 COMMENT ON COLUMN farm.device_replacements.ports IS '旧盒子的每一路接到新盒子的哪一路';
 COMMENT ON COLUMN farm.device_replacements.since_revision IS '建单时最后一条采集变更的序号：之后的换盒才算这次搬的';
@@ -62,15 +68,20 @@ GRANT EXECUTE ON FUNCTION farm.device_replacement_allowed() TO huahai_farm_runti
 GRANT EXECUTE ON FUNCTION iot.set_gateway_display_name(uuid, text) TO huahai_farm_iot_read_owner;
 CREATE OR REPLACE FUNCTION farm.device_replacement_rename(target uuid) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
-DECLARE job farm.device_replacements%ROWTYPE;
+DECLARE job farm.device_replacements%ROWTYPE; old_now text; new_now text;
 BEGIN
   SELECT * INTO job FROM farm.device_replacements r
   WHERE r.replacement_id = target AND r.organization_id = farm.company() AND r.state = 'OPEN';
   IF job.replacement_id IS NULL OR (SELECT count(*) FROM iot.gateways g JOIN iot.stations s USING (station_id)
       WHERE g.gateway_id IN (job.old_gateway_id, job.new_gateway_id) AND s.organization_id = job.organization_id) <> 2 THEN
     RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
-  PERFORM iot.set_gateway_display_name(job.old_gateway_id, job.old_name);
-  PERFORM iot.set_gateway_display_name(job.new_gateway_id, job.new_name);
+  SELECT coalesce(display_name, gateway_code) INTO old_now FROM iot.gateways WHERE gateway_id = job.old_gateway_id;
+  SELECT coalesce(display_name, gateway_code) INTO new_now FROM iot.gateways WHERE gateway_id = job.new_gateway_id;
+  -- 中途有人改过名字的不动；两台也不能叫一样的
+  IF old_now = job.old_was AND old_now <> job.old_name THEN
+   PERFORM iot.set_gateway_display_name(job.old_gateway_id, job.old_name); old_now := job.old_name; END IF;
+  IF new_now = job.new_was AND new_now <> job.new_name AND old_now <> job.new_name THEN
+   PERFORM iot.set_gateway_display_name(job.new_gateway_id, job.new_name); END IF;
 END $$;
 ALTER FUNCTION farm.device_replacement_rename(uuid) OWNER TO huahai_farm_iot_read_owner;
 REVOKE ALL ON FUNCTION farm.device_replacement_rename(uuid) FROM PUBLIC;

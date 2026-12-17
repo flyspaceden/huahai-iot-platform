@@ -226,16 +226,48 @@ BEGIN
  RETURN item;
 END $function$;
 
+-- 试存（huai.box_change_trial = 盒子:塘，只有 box_change_trial_* 会设）：还没装的盒子当作已经装在那口塘来核，
+-- 换一台新盒子要在动手之前知道存不存得上。真正保存的 box_change_save 一进来就清掉它。
+CREATE OR REPLACE FUNCTION farm.box_change_trial_identity(target uuid, selected_unit uuid)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'farm', 'iot'
+AS $function$
+BEGIN
+ IF farm.collection_pond_assignment(target, clock_timestamp())->>'resolution_state' = 'RESOLVED' THEN RETURN NULL; END IF;
+ RETURN (SELECT jsonb_build_object('gateway_id', g.gateway_id, 'node_id', g.node_id, 'technical_station_id', g.station_id,
+   'station_id', u.station_id, 'organization_id', s.organization_id, 'source_type', s.source_type, 'data_truth', s.data_truth,
+   'unit_id', u.unit_id)
+  FROM iot.gateways g JOIN iot.stations s USING (station_id)
+  JOIN farm.production_units u ON u.unit_id = selected_unit AND u.organization_id = s.organization_id
+  WHERE g.gateway_id = target AND g.auth_status <> 'REVOKED');
+END $function$;
+ALTER FUNCTION farm.box_change_trial_identity(uuid,uuid) OWNER TO huahai_farm_iot_read_owner;
+REVOKE ALL ON FUNCTION farm.box_change_trial_identity(uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.box_change_trial_identity(uuid,uuid) TO huahai_admin_data_rpc_owner;
+
+CREATE OR REPLACE FUNCTION admin_rpc.box_change_identity(target uuid, selected_unit uuid)
+RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path TO 'pg_catalog'
+AS $function$
+ SELECT CASE WHEN current_setting('huai.box_change_trial', true) = target::text || ':' || selected_unit::text
+   AND farm.pond_configuration_identity(target, selected_unit) IS NULL
+  THEN farm.box_change_trial_identity(target, selected_unit) ELSE farm.pond_configuration_identity(target, selected_unit) END
+$function$;
+
 CREATE OR REPLACE FUNCTION admin_rpc.box_change_begin(target uuid, action_value text, selected_unit uuid, writing boolean)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path TO 'pg_catalog', 'admin_rpc', 'farm', 'iam'
 AS $function$
-DECLARE actor uuid; assigned jsonb; item jsonb; unit uuid; identity jsonb;
+DECLARE actor uuid; assigned jsonb; item jsonb; unit uuid; identity jsonb; trial text := current_setting('huai.box_change_trial', true);
 BEGIN
  IF target IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
  actor := iam.require_capability(action_value);
  assigned := farm.collection_pond_assignment(target, clock_timestamp());
+ IF assigned->>'resolution_state' IS DISTINCT FROM 'RESOLVED' AND split_part(trial, ':', 1) = target::text THEN
+  assigned := jsonb_build_object('resolution_state', 'RESOLVED', 'unit_id', split_part(trial, ':', 2)); END IF;
  IF assigned->>'resolution_state' IS DISTINCT FROM 'RESOLVED'
   OR selected_unit IS NOT NULL AND assigned->>'unit_id' IS DISTINCT FROM selected_unit::text THEN
   RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
@@ -245,7 +277,7 @@ BEGIN
   IF item->>'status' <> 'ACTIVE' THEN RAISE EXCEPTION 'HUAI_REASON:COLLECTION_TARGET_INACTIVE'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('farm-collection:' || (item->>'organization_id'), 0));
  END IF;
- identity := farm.pond_configuration_identity(target, unit);
+ identity := admin_rpc.box_change_identity(target, unit);
  IF identity IS NULL OR identity->>'organization_id' IS DISTINCT FROM item->>'organization_id'
   OR identity->>'station_id' IS DISTINCT FROM item->>'station_id' THEN
   RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
@@ -270,7 +302,7 @@ BEGIN
  actor := iam.require_capability(action_value);
  IF actor::text IS DISTINCT FROM current_setting('huai.box_change_actor', true)
   OR writing AND item->>'status' <> 'ACTIVE' THEN RETURN false; END IF;
- identity := farm.pond_configuration_identity(target, unit);
+ identity := admin_rpc.box_change_identity(target, unit);
  RETURN identity IS NOT NULL AND identity->>'organization_id' = item->>'organization_id';
 EXCEPTION WHEN raise_exception OR invalid_text_representation THEN RETURN false;
 END $function$;
@@ -285,7 +317,7 @@ DECLARE gateway uuid; identity jsonb;
 BEGIN
  gateway := nullif(current_setting('huai.box_change_gateway', true), '')::uuid;
  IF gateway IS NULL OR NOT admin_rpc.box_change_allowed(gateway, false) THEN RETURN false; END IF;
- identity := farm.pond_configuration_identity(gateway, current_setting('huai.box_change_unit', true)::uuid);
+ identity := admin_rpc.box_change_identity(gateway, current_setting('huai.box_change_unit', true)::uuid);
  RETURN target::text IN (identity->>'technical_station_id', identity->>'station_id');
 EXCEPTION WHEN invalid_text_representation THEN RETURN false;
 END $function$;
@@ -294,7 +326,7 @@ DO $owners$
 DECLARE signature text;
 BEGIN
  FOREACH signature IN ARRAY ARRAY['box_change_pond(uuid,text)', 'box_change_begin(uuid,text,uuid,boolean)',
-  'box_change_allowed(uuid,boolean)', 'box_change_station(uuid)'] LOOP
+  'box_change_allowed(uuid,boolean)', 'box_change_station(uuid)', 'box_change_identity(uuid,uuid)'] LOOP
   EXECUTE 'ALTER FUNCTION admin_rpc.' || signature || ' OWNER TO huahai_admin_data_rpc_owner';
   EXECUTE 'REVOKE ALL ON FUNCTION admin_rpc.' || signature || ' FROM PUBLIC';
  END LOOP;
@@ -345,6 +377,7 @@ DECLARE
    '''gateway.update''', 1, action_now, 'admin_rpc.pond_configuration_allowed(', 1, 'admin_rpc.box_change_allowed(',
    'admin_rpc.sensor_configuration_replay_pond_core_097(', 1, 'admin_rpc.box_change_replay_core(',
    'iot.sensor_configuration_metric_check_pond_core_097(', 1, 'iot.box_change_metric_core(',
+   'farm.pond_configuration_identity(', 1, 'admin_rpc.box_change_identity(',
    '''huai.pond_config_unit''', 1, '''huai.box_change_unit''', 'admin_rpc.sensor_template_adopt(', 1, 'admin_rpc.sensor_template_adopt('));
  plan jsonb; body text; i integer; old_text text; found integer;
 BEGIN
@@ -472,6 +505,7 @@ AS $function$
 DECLARE identity jsonb; pond uuid; org uuid; station uuid; actor uuid; cached jsonb; previous jsonb; proposed jsonb;
 DECLARE gap jsonb; wanted jsonb; remaining jsonb; item jsonb; channel jsonb; point uuid;
 BEGIN
+ PERFORM set_config('huai.box_change_trial', '', true);
  identity := admin_rpc.box_change_begin(target, 'probe.move', NULL, true);
  actor := iam.require_capability('probe.move');
  pond := (identity->>'unit_id')::uuid; org := (identity->>'organization_id')::uuid; station := (identity->>'station_id')::uuid;
@@ -566,6 +600,28 @@ BEGIN
   IF SQLERRM <> 'HUAI_PREVIEW:OK' THEN RAISE; END IF;
  END;
  RETURN '{}';
+END $function$;
+
+-- 换一台新盒子，动手之前试存：盒子还没装时当作已经装在这口塘。什么都不留下。
+CREATE OR REPLACE FUNCTION admin_rpc.box_change_trial_context(target uuid, selected_unit uuid)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'admin_rpc'
+AS $function$
+BEGIN
+ PERFORM set_config('huai.box_change_trial', target::text || ':' || selected_unit::text, true);
+ RETURN admin_rpc.box_change_context(target);
+END $function$;
+
+CREATE OR REPLACE FUNCTION admin_rpc.box_change_trial_preview(target uuid, selected_unit uuid, expected bigint, raw text,
+  payload_digest text, trace uuid)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'admin_rpc'
+AS $function$
+BEGIN
+ PERFORM set_config('huai.box_change_trial', target::text || ':' || selected_unit::text, true);
+ RETURN admin_rpc.box_change_preview(target, expected, raw, payload_digest, trace);
 END $function$;
 
 -- ── 7. 改地址写成以后存进设置 ───────────────────────────────────────────────────
@@ -666,7 +722,9 @@ DO $grants$
 DECLARE signature text;
 BEGIN
  FOREACH signature IN ARRAY ARRAY['pond_declare_saved_configuration(uuid,uuid,uuid,jsonb)', 'box_change_snapshot(uuid)',
-  'box_change_context(uuid)', 'box_change_preview(uuid,bigint,text,text,uuid)', 'box_change_save(uuid,uuid[],bigint,text,text,text,text,uuid)',
+  'box_change_context(uuid)', 'box_change_preview(uuid,bigint,text,text,uuid)',
+  'box_change_trial_context(uuid,uuid)', 'box_change_trial_preview(uuid,uuid,bigint,text,text,uuid)',
+  'box_change_save(uuid,uuid[],bigint,text,text,text,text,uuid)',
   'sensor_address_apply_check(uuid,uuid,uuid,boolean)', 'sensor_address_apply_context(uuid,uuid,uuid,uuid,boolean)',
   'sensor_address_apply(uuid,uuid,uuid,uuid,boolean,bigint,text,text,text,text,uuid)'] LOOP
   EXECUTE 'ALTER FUNCTION admin_rpc.' || signature || ' OWNER TO huahai_admin_data_rpc_owner';
@@ -675,6 +733,8 @@ BEGIN
 END $grants$;
 GRANT EXECUTE ON FUNCTION admin_rpc.box_change_context(uuid),
   admin_rpc.box_change_preview(uuid,bigint,text,text,uuid),
+  admin_rpc.box_change_trial_context(uuid,uuid),
+  admin_rpc.box_change_trial_preview(uuid,uuid,bigint,text,text,uuid),
   admin_rpc.box_change_save(uuid,uuid[],bigint,text,text,text,text,uuid),
   admin_rpc.sensor_address_apply_context(uuid,uuid,uuid,uuid,boolean),
   admin_rpc.sensor_address_apply(uuid,uuid,uuid,uuid,boolean,bigint,text,text,text,text,uuid) TO huahai_admin_login;

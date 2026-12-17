@@ -252,21 +252,26 @@ def _plan(tx, target_id, moves, command, base, prepared):
     for move, source_id, proof, device in sources:
         bus_id, address = _pick(move, device, _serial(proof, device["bus_id"]), config["buses"], used)
         used.add((bus_id, address))
-        moved = {
-            **deepcopy(device),
-            "asset_id": "asset-" + uuid4().hex,
-            "point_id": str(uuid4()),
-            "bus_id": bus_id,
-            "modbus_address": address,
-            "channels": [
-                {**channel, "channel_id": "ch-" + uuid4().hex, "binding_revision": 1}
-                for channel in device["channels"]
-            ],
-        }
+        moved = as_moved(device, bus_id, address)
         choices.append(
             _Choice(str(move.sensor_id), source_id, proof["config_revision"], bus_id, address, moved)
         )
     return _Plan(revision=revision, choices=tuple(choices))
+
+
+def as_moved(device, bus_id, address):
+    """换到另一台盒子以后的样子，只用来试算。"""
+    return {
+        **deepcopy(device),
+        "asset_id": "asset-" + uuid4().hex,
+        "point_id": str(uuid4()),
+        "bus_id": bus_id,
+        "modbus_address": address,
+        "channels": [
+            {**channel, "channel_id": "ch-" + uuid4().hex, "binding_revision": 1}
+            for channel in device["channels"]
+        ],
+    }
 
 
 def _compare(tx, supplied, resources):

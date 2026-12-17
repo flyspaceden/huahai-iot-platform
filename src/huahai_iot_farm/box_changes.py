@@ -111,12 +111,17 @@ class BoxChanges:
         """“再发一次”：差额里的全部；没有差额而盒子没有接受最新设置时，原样另存一版再发。"""
         return self._sync(actor, org, gateway_id, None, None)
 
-    def check(self, actor, org, gateway_id, devices: list[dict]):
-        """登记换盒之前试存：这台盒子再加上这些探头存不存得上。什么都不留下，不行就抛 FarmError。"""
+    def check(self, actor, org, gateway_id, devices: list[dict], *, unit_id=None, base=None):
+        """登记换盒之前试存：这台盒子再加上这些探头存不存得上。什么都不留下，不行就抛 FarmError。
+        给了 unit_id：当作盒子装在那口塘、每一路按 base、只接这些探头来试（换一台新盒子，盒子可以还没装）。"""
         if not actor.get("admin_user_id"):
             fail("SCOPE_FORBIDDEN", "请登录电脑后台再换探头。", 403)
         try:
-            metric = self.configurations.preview(org, gateway_id, devices)
+            metric = (
+                self.configurations.rehearse(org, gateway_id, unit_id, base.buses, devices)
+                if unit_id
+                else self.configurations.preview(org, gateway_id, devices)
+            )
         except (MetadataRepositoryError, ConfigurationError) as error:
             code = error.reason_code
             if code in RETRY:
