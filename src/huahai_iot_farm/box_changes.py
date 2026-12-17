@@ -76,6 +76,7 @@ CANNOT_MOVE = {
     "MESSAGE_CAPACITY_EXCEEDED": "那台盒子上传的读数太多，请先把间隔调长再换。",
     "DEVICE_PROFILE_NOT_VERIFIED": "那台盒子还没上过线，上线后再换。",
     "BASE_BOX_WEATHER_ONLY": BASE_BOX_WEATHER_ONLY,
+    "RESOURCE_NOT_FOUND": "那台盒子刚被拆回或改过，请刷新再看。",
     **{code: text for code, text in REASONS.items() if text in {TOO_MANY, MODEL, NO_RIGHT, PORTS}},
 }
 

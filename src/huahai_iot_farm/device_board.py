@@ -160,7 +160,8 @@ def _probe_names(tx, probes, places):
 
 
 def _pending_changes(tx, gateway_ids, probe_ids):
-    """盒子设置和实际接线的差额（farm.collection_box_configuration_gap），一条查询取齐：
+    """盒子设置和实际接线的差额（farm.collection_box_configuration_gap），一条查询取齐；
+    差额只会来自换盒、取下和它们的更正撤销，没有这种登记的盒子不算（一台要二十多毫秒）：
     [{change_id, plan: SOURCE|TARGET, gateway_id, device_id}]。探头换走的那台盒子不在 gateway_ids 里也一并看。
 
     change_id 只在旧网页的“同步配置”还能用那次换盒时才有；更正、撤销、取下的为空。"""
@@ -168,8 +169,10 @@ def _pending_changes(tx, gateway_ids, probe_ids):
         """SELECT x.gateway_id::text AS gateway_id, CASE WHEN farm.collection_gateway_evidence(x.gateway_id) IS NOT NULL
  THEN farm.collection_box_configuration_gap(x.gateway_id) END AS gap
  FROM (SELECT unnest(%s::uuid[]) AS gateway_id UNION SELECT c.gateway_id FROM farm.sensor_channel_instances c
-  WHERE c.organization_id=%s AND c.physical_asset_id=ANY(%s::uuid[])) x ORDER BY 1""",
-        ([str(g) for g in gateway_ids], tx.org, [str(p) for p in probe_ids]),
+  WHERE c.organization_id=%s AND c.physical_asset_id=ANY(%s::uuid[])) x
+ WHERE x.gateway_id::text IN (SELECT r->>'id'
+  FROM farm.collection_changes c, jsonb_array_elements(c.resources) r WHERE c.organization_id=%s AND c.change_kind IN ('TRANSFER','REMOVE') AND r->>'kind'='GATEWAY') ORDER BY 1""",
+        ([str(g) for g in gateway_ids], tx.org, [str(p) for p in probe_ids], tx.org),
     )
     return [
         {"change_id": item["plan_change_id"], "plan": side, "gateway_id": row["gateway_id"],
@@ -439,7 +442,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
             needs_review=probe.needs_review,
             # 现在还接在盒子上（盒子拆回了也算）；只剩历史的为 False，不参与盒子的状态和提示
             attached=probe.installation is not None,
-            **device_state.probe_state(probe, now),
+            **device_state.probe_state(probe, now, facts.boxes[probe.gateway_id]),
             readings=device_state.probe_readings(probe),
             interval_seconds=probe.interval_seconds,
             use_kind=models[probe.device_id].get("use_kind"),
@@ -529,7 +532,8 @@ def _order_devices(tx, rows, facts=None):
     names, found = _probe_names(tx, attached, {p.device_id: _probe_address(p, saved) for p in attached}), {}
     for probe in attached:
         found[str(probe.device_id)] = {
-            "device_name": names[probe.device_id], "device_state": device_state.probe_state(probe, now)["state"],
+            "device_name": names[probe.device_id],
+            "device_state": device_state.probe_state(probe, now, facts.boxes.get(probe.gateway_id))["state"],
             "gateway_id": str(probe.gateway_id),
         }
     for box in facts.boxes.values():
