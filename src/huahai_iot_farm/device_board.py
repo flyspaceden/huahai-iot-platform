@@ -256,6 +256,21 @@ def order_follow_ups(orders, boxes, probes, since, *, kept, names=None) -> list[
     return found
 
 
+def _open_replacements(tx):
+    """{盒子编号: 提示}：还没换完的，新旧两台都提示。"""
+    found = {}
+    for row in tx.all(
+        "SELECT replacement_id,old_gateway_id,new_gateway_id FROM farm.device_replacements"
+        " WHERE organization_id=%s AND state='OPEN'",
+        (tx.org,),
+    ):
+        notice = {"code": "REPLACEMENT_OPEN", "action": "CONTINUE_REPLACEMENT",
+                  "replacement_id": str(row["replacement_id"])}
+        found[str(row["old_gateway_id"])] = {**notice, "text": "这台盒子正在换新，还没换完"}
+        found[str(row["new_gateway_id"])] = {**notice, "text": "这台盒子正在换上，还没换完"}
+    return found
+
+
 def _follow_ups(tx, facts, names):
     """{盒子编号: [提示]}；探头的提示挂在它现在接的盒子上。"""
     scope, params = _order_scope(tx, checked=True)
@@ -320,6 +335,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
         probes = [p for p in probes if str((p.deployment or {}).get("unit_id")) == str(unit_id)]
     models = _platform_models(tx, probes)
     follow_ups = _follow_ups(tx, facts, names)
+    replacing = _open_replacements(tx)
     orders = {
         str(r["device_id"]): r["n"]
         for r in tx.all(
@@ -383,7 +399,11 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
         attached = on_box.get(box.gateway_id, [])
         notices = device_state.notices(box, attached, now, unsaved=bool(waiting))
         if box.gateway_id not in scrapped:  # 报废了的盒子上什么都不用再做
-            notices += follow_ups.get(box.gateway_id, [])
+            if replacement := replacing.get(str(box.gateway_id)):  # 正在换新：单子上要做的就是这件事，不另催
+                notices += [replacement, *(n for n in follow_ups.get(box.gateway_id, [])
+                                           if n["action"] not in {"REPLACE_BOX", "RETIRE_BOX"})]
+            else:
+                notices += follow_ups.get(box.gateway_id, [])
         own = {
             "name": box.name,
             **device_state.box_state(box, attached, now, names=names, shown_notices=notices),

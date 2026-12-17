@@ -149,11 +149,44 @@ class BoxChangeRepository:
         kept = self._kept(previous, gap)
         together = [*kept, *waiting, *devices]
         config = self._compiled(bundle, previous, previous.spec.buses, together, True)
+        return self._tried(
+            "box_change_preview",
+            "%s::uuid",
+            (str(gateway_id),),
+            organization_id,
+            previous.revision,
+            config,
+            together,
+            devices,
+        )
+
+    def rehearse(self, organization_id, gateway_id, unit_id, base, devices):
+        """换一台新盒子，动手之前试存：这台装在那口塘、每一路按 base、只接这些探头。盒子还没装、
+        还留着以前的设置都行。返回同 preview，什么都不留下。"""
+        place = (str(gateway_id), str(unit_id))
+        bundle = self._call(
+            "probe.move", "box_change_trial_context", "%s::uuid,%s::uuid", place, organization_id
+        )
+        previous = self.archive._previous(bundle["snapshot"])
+        buses = self._buses(bundle["snapshot"]["bus_ids"], base)
+        config = self._compiled(bundle, previous, buses, devices, True)
+        return self._tried(
+            "box_change_trial_preview",
+            "%s::uuid,%s::uuid",
+            place,
+            organization_id,
+            bundle["snapshot"]["desired_revision"],
+            config,
+            devices,
+            devices,
+        )
+
+    def _tried(self, name, signature, place, organization_id, revision, config, together, devices):
         found = self._call(
             "probe.move",
-            "box_change_preview",
-            "%s::uuid,%s,%s,%s,%s::uuid",
-            (str(gateway_id), previous.revision, config.payload.decode(), config.sha256, str(uuid4())),
+            name,
+            signature + ",%s,%s,%s,%s::uuid",
+            (*place, revision, config.payload.decode(), config.sha256, str(uuid4())),
             organization_id,
             write=True,
         )

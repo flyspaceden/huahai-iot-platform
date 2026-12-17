@@ -157,6 +157,16 @@ it('再发一次没存上、弹窗做完但盒子还没收到：都用提醒样�
   expect(await screen.findByText('盒子上线后会收到')).toHaveAttribute('data-tone', 'warn')
 })
 
+it('再发一次：这台存好了、只有探头原来的盒子没存上，不说这台没存上', async () => {
+  detail = boxDetail({ notices: [{ code: 'SETTINGS_REJECTED', text: '盒子没有接受最新设置', action: 'RESEND' }] })
+  const respond = request.getMockImplementation()!
+  request.mockImplementation(async (path, method) => path.endsWith('/configuration-syncs') ? { change_id: null, boxes: [{ gateway_id: ids.box, saved: true, pending_reason: null }, { gateway_id: ids.order, saved: false, pending_reason: '盒子正忙，请稍后再发一次。' }] } : respond(path, method))
+  await open()
+  fireEvent.click(button('再发一次')!)
+  expect(await screen.findByText('这台的设置已存好，探头原来的盒子还没存上：盒子正忙，请稍后再发一次。')).toHaveAttribute('data-tone', 'warn')
+  expect(screen.queryByText(/^设置还没存上/)).toBeNull()
+})
+
 it('读得太勤存不上：说大白话；最近一次校准不合格写出来', async () => {
   const probe = probeDetail()
   detail = boxDetail({ probes: [{ ...probe, calibrations: [{ ...probe.calibrations[0], outcome: 'FAIL' }] }] })
@@ -274,6 +284,16 @@ it('已报废的只能看', async () => {
   detail = boxDetail({ box: boxInfo('SCRAPPED'), unit: null, probes: [] })
   await open()
   expect(screen.getAllByRole('button').map(item => item.textContent)).toEqual(['‹ 设备'])
+})
+
+it('已报废的盒子上还有探头：只能取下', async () => {
+  detail = boxDetail({ box: boxInfo('SCRAPPED'), unit: null, probes: [probeDetail()] })
+  await open()
+  const before = screen.getAllByRole('button').length
+  expand()
+  expect(screen.getAllByRole('button')).toHaveLength(before + 1)
+  fireEvent.click(button('取下')!)
+  expect(screen.getByRole('dialog', { name: '取下探头' })).toBeVisible()
 })
 
 it('没有这台设备，或者看不到', async () => {

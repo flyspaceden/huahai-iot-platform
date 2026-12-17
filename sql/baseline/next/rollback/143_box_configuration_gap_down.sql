@@ -73,6 +73,8 @@ DROP FUNCTION IF EXISTS admin_rpc.sensor_address_apply(uuid,uuid,uuid,uuid,boole
 DROP FUNCTION IF EXISTS admin_rpc.sensor_address_apply_context(uuid,uuid,uuid,uuid,boolean);
 DROP FUNCTION IF EXISTS admin_rpc.sensor_address_apply_check(uuid,uuid,uuid,boolean);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_save(uuid,uuid[],bigint,text,text,text,text,uuid);
+DROP FUNCTION IF EXISTS admin_rpc.box_change_trial_preview(uuid,uuid,bigint,text,text,uuid);
+DROP FUNCTION IF EXISTS admin_rpc.box_change_trial_context(uuid,uuid);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_preview(uuid,bigint,text,text,uuid);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_context(uuid);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_snapshot(uuid);
@@ -84,6 +86,8 @@ DROP FUNCTION IF EXISTS admin_rpc.box_change_replay_core(uuid,text,text);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_station(uuid);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_allowed(uuid,boolean);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_begin(uuid,text,uuid,boolean);
+DROP FUNCTION IF EXISTS admin_rpc.box_change_identity(uuid,uuid);
+DROP FUNCTION IF EXISTS farm.box_change_trial_identity(uuid,uuid);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_pond(uuid,text);
 DROP FUNCTION IF EXISTS farm.collection_box_configuration_gap(uuid);
 DROP FUNCTION IF EXISTS farm.collection_probe_place(uuid);

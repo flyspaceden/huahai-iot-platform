@@ -123,8 +123,13 @@ export type ReplacementStep = 'CLEAR_OLD_PROBES' | 'PLACE' | 'BASE_SETTINGS' | '
 export type Replacement = {
   replacement_id: string; state: 'OPEN' | 'DONE' | 'CANCELLED'; old_gateway_id: string; new_gateway_id: string
   steps: Array<{ code: ReplacementStep; label: string; done: boolean }>; blocked: { code: string; text: string } | null
-  /** 换完了，但有盒子还没收到新设置。 */
+  /** 换完了：新盒子还没收到新设置。没换完：盒子被人动过，接不下去的原因。 */
   pending_reason: string | null
+  can_cancel?: boolean
+  /** 探头名称：已经在新盒子上的、还在旧盒子上的。 */
+  probes?: { new: string[]; old: string[] }
+  /** 新盒子现在装在哪；没装或看不到时为空。 */
+  new_place?: string | null
   /** 后端还没带这一项时，接着做的人看不到旧盒子怎么处理。 */
   old_disposition?: Disposition
 }

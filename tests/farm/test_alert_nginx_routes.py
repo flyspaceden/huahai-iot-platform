@@ -123,6 +123,10 @@ def test_device_routes_are_in_the_farm_route_map_example():
         ("GET", "/organizations/{organization_id}/device-work-orders"),
         ("POST", "/organizations/{organization_id}/device-work-orders"),
         ("POST", "/organizations/{organization_id}/device-work-orders/{order_id}/updates"),
+        ("POST", "/organizations/{organization_id}/device-replacements"),
+        ("GET", "/organizations/{organization_id}/device-replacements/{replacement_id}"),
+        ("POST", "/organizations/{organization_id}/device-replacements/{replacement_id}/continue"),
+        ("POST", "/organizations/{organization_id}/device-replacements/{replacement_id}/cancel"),
     ):
         assert (method, path) in routes, (method, path)
         assert nginx_line(method, path) in first_map, (method, path)

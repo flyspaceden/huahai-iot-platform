@@ -27,11 +27,13 @@ SERIAL = {"baudrate": 9600, "data_bits": 8, "parity": "N", "stop_bits": 1}
 
 @dataclass(frozen=True)
 class Move:
-    """一只要换过去的探头。不给哪一路、哪个地址：保持原地址，挑通信参数一样又空着的一路。"""
+    """一只要换过去的探头。不给哪一路、哪个地址：保持原地址，挑通信参数一样又空着的一路。
+    给了 source_id：探头已经不在那台盒子上（被别人换到了别处）就不换，重新看过再说。"""
 
     sensor_id: UUID
     bus_id: str | None = None
     address: int | None = None
+    source_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -60,7 +62,21 @@ def remove(service, actor, org, sensor_id, body: m.SensorRemoval) -> dict:
     """取下一只探头。同一个操作编号再来一次，会接着把设置存完。"""
     done = _step(service, actor, org, lambda tx: collection.remove(tx, sensor_id, body))
     gateway_id = next(item["id"] for item in done["resources"] if item["kind"] == "GATEWAY")
-    return {"change_id": str(done["change_id"]), "boxes": [_save(service, actor, org, gateway_id, [])]}
+
+    def left_behind(tx):
+        # 上次换盒没存上，原来那台的设置里还留着它：取下以后没人会再去那台点，这里一起去掉
+        payload = repo.change(tx, done["change_id"], latest=False)["payload"]
+        basis = payload["installation"].get("basis_change_id")
+        came = repo.change(tx, basis, latest=False) if basis else None
+        if not came or came["change_kind"] != "TRANSFER":
+            return []
+        source_id = str(came["payload"]["source_gateway_id"])
+        gone = {item["physical_asset_id"] for item in collection.configuration_gap(tx, source_id)["remove"]}
+        return [source_id] if str(sensor_id) in gone else []
+
+    boxes = [gateway_id, *_step(service, actor, org, left_behind)]
+    saved = [_save(service, actor, org, box, []) for box in boxes]
+    return {"change_id": str(done["change_id"]), "boxes": saved}
 
 
 def relocate(
@@ -73,6 +89,7 @@ def relocate(
     reason: str,
     command: m.SensorRelocation | None = None,
     base: BaseSettings | None = None,
+    guard=None,
 ) -> dict:
     """把几只探头换到同一台盒子。返回 {change_ids: {探头: 登记编号 | None}, boxes: [目标盒子, 原来的盒子…]}。
 
@@ -81,6 +98,7 @@ def relocate(
     command：人点的那一次（moves 只有一只）。核对他看到的版本；同一个操作编号再来，接着做完。
     base：目标盒子没有设置、或设置里一只探头都不剩时，先按它存通信参数。不给时，没有设置的盒子照第一只探头
     原来那台盒子的，有设置的不动。
+    guard：和登记在同一个事务里先做的核对，不行就抛。
     """
     prepared = None  # 先存的那一版：None 还没存，空串存好了，其余是没存上的原因
     for _ in range(4):
@@ -105,7 +123,7 @@ def relocate(
                 service,
                 actor,
                 org,
-                lambda tx, found=found: _register(tx, target_id, moves, command, reason, found),
+                lambda tx, found=found: _register(tx, target_id, moves, command, reason, found, guard),
             )
             break
         except _Changed:
@@ -189,6 +207,8 @@ def _plan(tx, target_id, moves, command, base, prepared):
         if installed.get("resolution_state") == "UNPROVEN":
             fail("COLLECTION_INSTALLATION_UNPROVEN", "这只探头的安装记录待核对，请先核对再换", 409)
         source_id = str(installed["gateway_id"])
+        if move.source_id and source_id not in {move.source_id, target_id}:
+            fail("VERSION_CONFLICT", "这只探头刚被换到别的盒子，请刷新后再看", 409)
         if command:
             boxes = [("GATEWAY", source_id), ("GATEWAY", target_id)]
             _compare(tx, command.expected, [("SENSOR", move.sensor_id), *boxes])
@@ -232,21 +252,26 @@ def _plan(tx, target_id, moves, command, base, prepared):
     for move, source_id, proof, device in sources:
         bus_id, address = _pick(move, device, _serial(proof, device["bus_id"]), config["buses"], used)
         used.add((bus_id, address))
-        moved = {
-            **deepcopy(device),
-            "asset_id": "asset-" + uuid4().hex,
-            "point_id": str(uuid4()),
-            "bus_id": bus_id,
-            "modbus_address": address,
-            "channels": [
-                {**channel, "channel_id": "ch-" + uuid4().hex, "binding_revision": 1}
-                for channel in device["channels"]
-            ],
-        }
+        moved = as_moved(device, bus_id, address)
         choices.append(
             _Choice(str(move.sensor_id), source_id, proof["config_revision"], bus_id, address, moved)
         )
     return _Plan(revision=revision, choices=tuple(choices))
+
+
+def as_moved(device, bus_id, address):
+    """换到另一台盒子以后的样子，只用来试算。"""
+    return {
+        **deepcopy(device),
+        "asset_id": "asset-" + uuid4().hex,
+        "point_id": str(uuid4()),
+        "bus_id": bus_id,
+        "modbus_address": address,
+        "channels": [
+            {**channel, "channel_id": "ch-" + uuid4().hex, "binding_revision": 1}
+            for channel in device["channels"]
+        ],
+    }
 
 
 def _compare(tx, supplied, resources):
@@ -319,7 +344,10 @@ def _pick(move, device, serial, buses, used):
     return (device["bus_id"] if device["bus_id"] in free else free[0]), address
 
 
-def _register(tx, target_id, moves, command, reason, seen):
+def _register(tx, target_id, moves, command, reason, seen, guard=None):
+    if guard:
+        guard(tx)
+
     def bodies():
         # 一只登记完，盒子的版本就变了，所以轮到哪只再读哪只的
         for choice in seen.choices:

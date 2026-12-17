@@ -84,7 +84,8 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
   if (!detail) return <section className="devices">{back}{typeof problem === 'object' ? <ErrorState message={problem.message} onRetry={() => { setProblem(''); void load(false) }} /> : <Loading />}</section>
 
   const { box, unit, station } = detail, scrapped = box.state === 'SCRAPPED'
-  const can = (action: DeviceAction) => !scrapped && canDo(access, org, action)
+  // 报废的盒子上还有探头时要能取下来，别的都不能做
+  const can = (action: DeviceAction) => (!scrapped || action === 'REMOVE_PROBE') && canDo(access, org, action)
   // 当场读、改地址、校准、升级、改设置都要塘的范围；没装的没有，停用的只能看
   const placed = box.installed && unit?.status === 'ACTIVE' && station.status !== 'INACTIVE'
   const close = () => setPanel(null)
@@ -186,6 +187,8 @@ function NoticeLine({ client, org, gatewayId, notice, ready, can, onTroubleshoot
     const left = result.boxes.filter(item => !item.saved)
     if (!left.length) return onSaved('设置已存好，盒子联网后会收到')
     const why = left.map(item => pendingText(item.pending_reason)).find(Boolean)
+    // 回来的还有探头原来那台：只说没存上的那一台
+    if (left.every(item => item.gateway_id !== gatewayId)) return onSaved(why ? `这台的设置已存好，探头原来的盒子还没存上：${why}` : '这台的设置已存好，探头原来的盒子还没存上，请到那台再发一次', { pending: true })
     onSaved(why ? `设置还没存上：${why}` : '设置还没存上，请稍后再发一次', { pending: true })
   }
   return <div className="devices-say" data-tone="warn"><span>{notice.text}{error && <span role="alert" className="box-error">{error}</span>}</span>
