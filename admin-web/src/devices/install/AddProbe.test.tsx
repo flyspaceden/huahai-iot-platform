@@ -69,6 +69,13 @@ it('塘先列水质，地块先列土壤，加气象站先列气象；带了型�
   expect(await screen.findByText(/新版土壤/)).toBeVisible()
 })
 
+it('别家公司的盒子：说没有这台盒子，不给追踪号', async () => {
+  request.mockRejectedValue(Object.assign(new Error('资源不存在或不可访问 · trace_id=abc123'), { reasonCode: 'RESOURCE_NOT_FOUND', status: 404 }))
+  open()
+  expect(await screen.findByText('没有这台盒子')).toBeVisible()
+  expect(screen.queryByText(/trace_id|没有读出来|加载失败/)).not.toBeInTheDocument()
+  press('去选盒子'); expect(param('workspace')).toBe('devices')
+})
 it('找不到型号：平台人员去新增，别人请平台加', async () => {
   open(deviceAccess(['sensor:create'], FARM_DEVICE_CODES, true))
   await pick(/新增探头型号/)

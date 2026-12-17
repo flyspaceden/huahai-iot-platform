@@ -465,6 +465,61 @@ def test_box_with_other_probes_cannot_go_to_the_base(b, weather):
     assert unit_of(b, empty) == unit_of(b, sun) == hidden
 
 
+def platform_staff(b):
+    person = Person(b)
+    with b.owner() as c:
+        c.execute("INSERT INTO iam.permissions(permission_code,resource,action) VALUES('surface.backend.access',"
+                  "'surface.backend','access') ON CONFLICT DO NOTHING")
+        c.execute("INSERT INTO iam.roles(role_code,name) VALUES('PLATFORM_SUPER_ADMIN','平台超级管理员')"
+                  " ON CONFLICT DO NOTHING")
+        c.execute("INSERT INTO iam.role_permissions(role_id,permission_id) SELECT r.role_id,p.permission_id"
+                  " FROM iam.roles r,iam.permissions p WHERE r.role_code='PLATFORM_SUPER_ADMIN'"
+                  " AND p.permission_code IN ('surface.backend.access','sensor:read') ON CONFLICT DO NOTHING")
+        c.execute("INSERT INTO iam.user_roles(user_id,role_id) SELECT %s,role_id FROM iam.roles"
+                  " WHERE role_code='PLATFORM_SUPER_ADMIN'", (person.user,))
+    return person
+
+
+def test_old_version_without_maker_counts_as_weather_once_listed(b):
+    """在用的旧版气象探头，厂家没填：加到名单时当场填好，探头不用换版就认成气象站，盒子能装到基地。"""
+    from huahai_iot_admin.sensor_catalog import canonical_template, template_sha256
+
+    model = b.template.model_copy(update={"template_id": "weather-145-" + uuid4().hex[:8]})
+    template = canonical_template(model)
+    with b.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过外键
+        c.execute("INSERT INTO iot.sensor_template_versions(organization_id,template_id,version,manufacturer,model_name,"
+                  "protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
+                  "source_draft_id,published_by) SELECT organization_id,%s,%s,'待人工确认','合成气象',protocol_type,%s,%s,"
+                  "evidence_snapshot,sample_frames_snapshot,source_draft_id,published_by"
+                  " FROM iot.sensor_template_versions WHERE organization_id=%s AND template_id=%s",
+                  (template["template_id"], template["version"], Jsonb(template), template_sha256(model),
+                   b.org, b.template.template_id))
+    box = b.add()
+    device = b.probe(b.ua, 1, template=template)
+    data(b.save(box, [device]))
+    sensor = b.physical(box, device["asset_id"])
+
+    def kind():
+        return next(i for i in data(b.boss.send("GET", f"{FARM}{b.org}/device-board"))["items"]
+                    if i["device_id"] == str(sensor))["use_kind"]
+
+    station = str(b.s.ids["a"])
+    assert kind() is None
+    turned_down(deploy(b, box, target_station_id=station))
+    staff = platform_staff(b)
+    data(staff.send("POST", "/api/iot/admin/v1/device-platform/sensor-models", {
+        "organization_id": b.org, "template_id": template["template_id"], "version": template["version"],
+        "display_name": "气象站", "use_kind": "WEATHER", "manufacturer": "填好的厂家"}), 201)
+    try:
+        assert kind() == "WEATHER"
+        data(deploy(b, box, target_station_id=station), 201)
+        with b.owner() as c:
+            assert unit_of(b, box) == ensure(station, c)
+    finally:
+        forget(b, template)
+
+
 def test_undoing_a_move_cannot_bring_other_probes_to_the_base(b, weather):
     hidden, box, _ = on_base(b, weather)
     moved = data(deploy(b, box, target_unit_id=b.ua2), 201)

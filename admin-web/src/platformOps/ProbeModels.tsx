@@ -11,6 +11,7 @@ import { useCommand } from '../useCommand'
 import { AddToList, EditModel } from './ModelForm'
 import { NewModel, type NewModelStart } from './NewModel'
 import { draftGroups, draftName, measures, modelKey, modelText, readCatalog, readMetrics, USE_KINDS, type CompanyCatalog, type CompanyModel } from './ops.api'
+import { knownMaker } from '../SensorTemplateWorkspace'
 import './ops.css'
 
 type Loaded = { models: PlatformModel[]; requests: ModelRequest[]; metrics: ProtocolMetric[] }
@@ -64,7 +65,7 @@ export function ProbeModels({ userId }: { userId?: string }) {
     {opened?.kind === 'REQUEST' && data && <HandleRequest request={opened.request} models={data.models} onNew={() => begin({ org: opened.request.organization.id, request: opened.request })} onClose={close} onDone={done} />}
     {opened?.kind === 'EDIT' && <EditModel key={modelKey(opened.model)} model={opened.model} onClose={close} onDone={done}
       actions={<Button variant="text" onClick={() => begin({ org: opened.model.source_organization.id, previous: { organization_id: opened.model.source_organization.id, manufacturer: opened.model.manufacturer, model_name: opened.model.model_name, template: opened.model.template as unknown as CompanyModel['template'] } })}>建新版本</Button>} />}
-    {opened?.kind === 'ADD' && data && <AddToList models={data.models} onEditSource={() => begin({ org, previous: opened.model })} source={{ organization_id: org, template_id: opened.model.template.template_id, version: opened.model.template.version, source_ref: opened.model.template.source_ref }} name={[opened.model.manufacturer, opened.model.model_name].filter(Boolean).join(' ')}
+    {opened?.kind === 'ADD' && data && <AddToList models={data.models} onEditSource={() => begin({ org, previous: opened.model })} source={{ organization_id: org, template_id: opened.model.template.template_id, version: opened.model.template.version, source_ref: opened.model.template.source_ref }} maker={knownMaker(opened.model.manufacturer)} name={[knownMaker(opened.model.manufacturer), opened.model.model_name].filter(Boolean).join(' ')}
       onClose={(added, failed) => close(added || failed)} onDone={() => done('已加到平台名单，公司加探头时能选到')} />}
   </section>
 }
@@ -118,11 +119,11 @@ function Drafts({ org, drafts, view, onDraft }: { org: string; drafts: CompanyCa
     <ul className="devices-card">{draftGroups(drafts).map(group => {
       const [latest] = group, time = latest.created_at ? when(latest.created_at) : ''
       if (group.length === 1) return <li key={latest.draft_id} className="devices-row">
-        <div className="ops-model"><strong>{latest.model_name}</strong><span className="devices-muted">{latest.manufacturer}</span></div><span className="devices-muted ds-num">{time}</span>{open(latest, '')}</li>
+        <div className="ops-model"><strong>{latest.model_name}</strong><span className="devices-muted">{knownMaker(latest.manufacturer)}</span></div><span className="devices-muted ds-num">{time}</span>{open(latest, '')}</li>
       return <li key={latest.draft_id}><details className="ops-draft-group" {...fold(draftName(latest))}>
         <summary data-group={draftName(latest)}><strong>{latest.model_name}</strong><span className="devices-muted ds-num">{group.length} 份{time && `，最近 ${time}`}</span></summary>
         <ul>{group.map(item => <li key={item.draft_id} className="devices-row">
-          <span className="ds-num">{item.created_at ? when(item.created_at) : item.draft_id.slice(-8)}</span><span className="devices-muted">{[item.model_name !== latest.model_name && item.model_name, item.manufacturer].filter(Boolean).join(' / ')}</span>{open(item, item.created_at ? when(item.created_at) : item.draft_id.slice(-8))}</li>)}</ul>
+          <span className="ds-num">{item.created_at ? when(item.created_at) : item.draft_id.slice(-8)}</span><span className="devices-muted">{[item.model_name !== latest.model_name && item.model_name, knownMaker(item.manufacturer)].filter(Boolean).join(' / ')}</span>{open(item, item.created_at ? when(item.created_at) : item.draft_id.slice(-8))}</li>)}</ul>
       </details></li>
     })}</ul>
   </details>

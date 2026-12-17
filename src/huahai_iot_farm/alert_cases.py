@@ -30,7 +30,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import alert_settings, device_board
+from . import alert_settings, device_board, probe_history
 from .models import MEASURE_LABELS
 from .repository import FarmError, digest, fail
 
@@ -393,15 +393,22 @@ def list_alerts(tx, *, status="active", unit_id=None, kind=None, limit=50, curso
 
 def _telemetry_rows(tx, unit_id, metric_code, since_ms, until_ms):
     """近两小时读数，用现有的读数函数（与旧塘口趋势同源）；出错时返回空，详情页照常打开。"""
+    window = (unit_id, metric_code, since_ms, until_ms)
     try:
         with tx.connection.transaction():
-            return (
-                tx.one(
-                    "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,false,NULL::uuid,NULL::text,%s) AS rows",
-                    (unit_id, metric_code, since_ms, until_ms, SERIES_BUCKETS),
-                )["rows"]
-                or []
-            )
+            try:
+                with tx.connection.transaction():
+                    return (
+                        tx.one(
+                            "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,false,NULL::uuid,NULL::text,%s) AS rows",
+                            (*window, SERIES_BUCKETS),
+                        )["rows"]
+                        or []
+                    )
+            except psycopg.errors.RaiseException as error:
+                if not probe_history.is_identity_conflict(error):
+                    raise
+                return probe_history.only_probe_rows(tx, *window, SERIES_BUCKETS)
     except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
         raise
     except psycopg.Error as error:

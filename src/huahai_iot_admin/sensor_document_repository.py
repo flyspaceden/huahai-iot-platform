@@ -181,7 +181,7 @@ class SensorDocumentRepository:
         from .local_manual_fields import extract_local_fields
         from .local_manual_isolation import parse_isolated
         from .local_template_mapper import map_local_template
-        from .sensor_catalog import TemplateDraftInput, TemplateEvidence
+        from .sensor_catalog import UNKNOWN_MANUFACTURER, TemplateDraftInput, TemplateEvidence
         from .sensor_catalog_repository import SensorTemplateCatalogRepository
 
         identifier = self._uuid(document_id, reason_code="DOCUMENT_ID_INVALID")
@@ -290,7 +290,7 @@ class SensorDocumentRepository:
         draft = TemplateDraftInput(
             organization_id=metadata["organization_id"],
             template_id=metadata["template_id"],
-            manufacturer="待人工确认",
+            manufacturer=UNKNOWN_MANUFACTURER,
             model_name=model_name,
             source_ref=ref,
             candidate=mapping["candidate"]

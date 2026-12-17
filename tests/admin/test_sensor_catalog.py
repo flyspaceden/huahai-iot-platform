@@ -132,6 +132,13 @@ def test_publish_validation_requires_evidence_samples_and_no_unresolved_issues()
         validate_draft_for_publish(draft(sample_frames=()))
 
 
+@pytest.mark.parametrize("maker", ["待人工确认", " 待人工确认 ", "  "])
+def test_publish_validation_requires_a_real_manufacturer(maker) -> None:
+    with pytest.raises(TemplateCatalogError, match="DRAFT_MANUFACTURER_REQUIRED"):
+        validate_draft_for_publish(draft(manufacturer=maker))
+    validate_draft_for_publish(draft(manufacturer="未标注厂家"))
+
+
 def test_publish_validation_requires_valid_server_template_and_matching_metadata() -> None:
     with pytest.raises(TemplateCatalogError, match="DRAFT_TEMPLATE_MISSING"):
         validate_draft_for_publish(draft(candidate=None))

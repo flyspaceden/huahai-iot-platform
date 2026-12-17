@@ -8,10 +8,10 @@ const expected = [{ kind: 'GATEWAY', id: ids.box, version: 3 }]
 const snapshot = { generation: 3, deployment_version: 2, unit_id: ids.unit, equipment_set_hash: 'a'.repeat(64) }
 const path = (tail: string) => `/collection/gateways/${ids.box}/${tail}`
 
-function setup(state: 'PAUSED' | 'RECONFIRMED', allowed = ['CONTROL_PAUSE', 'CONTROL_RECONFIRM']) {
+function setup(state: 'PAUSED' | 'RECONFIRMED', allowed = ['CONTROL_PAUSE', 'CONTROL_RECONFIRM'], confirmable = true) {
   const server = { state, lost: false }
   const request = vi.fn(async (url: string, method = 'GET', _body?: Record<string, unknown>) => {
-    if (method === 'GET') return { expected, source: { control: { state: server.state, confirmation_snapshot: server.state === 'PAUSED' ? snapshot : null } }, gateways: [], units: [], change: null }
+    if (method === 'GET') return { expected, source: { control: { state: server.state, confirmation_snapshot: server.state === 'PAUSED' && confirmable ? snapshot : null } }, gateways: [], units: [], change: null }
     if (server.lost) { server.lost = false; throw Object.assign(new Error('x'), { reasonCode: 'NETWORK_UNAVAILABLE', status: 0 }) }
     server.state = url.endsWith('/control-pauses') ? 'PAUSED' : 'RECONFIRMED'
     return { change_id: 'c' }
@@ -53,5 +53,11 @@ it('重新确认：交回刚读到的那份核对结果', async () => {
 it('只能暂停的人，暂停以后没有重新确认', async () => {
   setup('PAUSED', ['CONTROL_PAUSE'])
   expect(await screen.findByText('已暂停')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /控制$/ })).not.toBeInTheDocument()
+})
+
+it('装好以后没换过地方的盒子没有可确认的内容：不说“已暂停”', async () => {
+  setup('PAUSED', undefined, false)
+  expect(await screen.findByText('还不能远程控制')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /控制$/ })).not.toBeInTheDocument()
 })

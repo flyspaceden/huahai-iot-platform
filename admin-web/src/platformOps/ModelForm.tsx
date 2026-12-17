@@ -4,7 +4,7 @@ import { Button, Checkbox, Select, TextField } from '../design'
 import { useUnsavedGuard } from '../companySelection'
 import { DialogForm, validAddress } from '../devices/dialogs/shared'
 import { devicesApi, type AddressProfile, type ModelRequest, type PlatformModel, type PlatformModelChanges, type UseKind } from '../devices/devices.api'
-import { isAutoSource, SOURCE_WARNING } from '../SensorTemplateWorkspace'
+import { isAutoSource, knownMaker, MAKER_REQUIRED, SOURCE_WARNING } from '../SensorTemplateWorkspace'
 import { useCommand } from '../useCommand'
 import { ADDRESS_PROFILES, modelKey, modelText, USE_KINDS } from './ops.api'
 
@@ -12,18 +12,21 @@ type Values = Pick<PlatformModel, 'display_name' | 'factory_address' | 'address_
 export type ModelDefaults = Partial<Values>
 const options = (names: Record<string, string>) => Object.entries(names).map(([value, label]) => ({ value, label }))
 
-function useModelFields(initial: ModelDefaults) {
+/** askMaker：这一版发布时没填厂家，加到名单时当场填。 */
+function useModelFields(initial: ModelDefaults, askMaker = false) {
   const [name, setName] = useState(initial.display_name ?? ''), [kind, setKind] = useState<string>(initial.use_kind ?? '')
   const [address, setAddress] = useState(String(initial.factory_address ?? '')), [profile, setProfile] = useState<string>(initial.address_profile ?? '')
+  const [maker, setMaker] = useState(''), noMaker = askMaker && !knownMaker(maker)
   const [checked, setChecked] = useState(false)
   const badAddress = address.trim() !== '' && !validAddress(address)
   /** 填得不对返回 null，并标出是哪一项。 */
-  const read = (): Values | null => {
+  const read = (): (Values & { manufacturer?: string }) | null => {
     setChecked(true)
-    if (!name.trim() || !kind || badAddress) return null
-    return { display_name: name.trim(), use_kind: kind as UseKind, factory_address: address.trim() ? Number(address) : null, address_profile: (profile || null) as AddressProfile | null }
+    if (!name.trim() || !kind || badAddress || noMaker) return null
+    return { ...(askMaker ? { manufacturer: knownMaker(maker) } : {}), display_name: name.trim(), use_kind: kind as UseKind, factory_address: address.trim() ? Number(address) : null, address_profile: (profile || null) as AddressProfile | null }
   }
   const fields = <>
+    {askMaker && <TextField label="厂家" required maxLength={128} error={checked && noMaker && MAKER_REQUIRED} value={maker} onChange={event => setMaker(event.target.value)} />}
     <TextField label="显示的名字" required maxLength={64} placeholder="例如：溶解氧探头" error={checked && !name.trim() && '请填名字'} value={name} onChange={event => setName(event.target.value)} />
     <Select label="用在哪" required placeholder="请选择" options={options(USE_KINDS)} error={checked && !kind && '请选用在哪'} value={kind} onChange={event => setKind(event.target.value)} />
     <TextField label="出厂地址" inputMode="numeric" maxLength={3} error={checked && badAddress && '填 1 到 247 的数，不知道就空着'} value={address} onChange={event => setAddress(event.target.value)} />
@@ -47,12 +50,12 @@ async function rereadModel(model: PlatformModel, changes: PlatformModelChanges, 
   return undefined
 }
 /** 加到平台名单；接着收起同一型号的旧版，从登记过来的再把登记处理掉。inline：放在新增型号的最后一步里，不开抽屉。 */
-export function AddToList({ source, name, models, initial = {}, request, inline = false, onEditSource, onClose, onDone }: {
-  source: ListedSource; name: string; /** 平台名单 */ models: PlatformModel[]; /** 出处要改 */ onEditSource?: () => void; initial?: ModelDefaults; request?: ModelRequest; inline?: boolean
+export function AddToList({ source, name, models, initial = {}, request, inline = false, maker, onEditSource, onClose, onDone }: {
+  source: ListedSource; /** 空的：发布时没填厂家，当场填 */ maker?: string; name: string; /** 平台名单 */ models: PlatformModel[]; /** 出处要改 */ onEditSource?: () => void; initial?: ModelDefaults; request?: ModelRequest; inline?: boolean
   /** added：已经加到名单了，后面的没做完；failed：被拒绝过，名单可能已经变了。 */
   onClose: (added: boolean, failed: boolean) => void; onDone: () => void
 }) {
-  const { fields, read } = useModelFields(initial)
+  const { fields, read } = useModelFields(initial, maker === '')
   const [added, setAdded] = useState(false)
   const { run, busy, uncertain, error } = useCommand()
   useUnsavedGuard(busy || uncertain)

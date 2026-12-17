@@ -1,5 +1,5 @@
--- 回退 144：去掉换新单和两个函数。还有没换完的单时拒绝：先做完或取消。可重复执行。
--- 先退回不依赖 144 的代码（新代码启动时要核对这张表和这两个函数）；要退 136 的，先退本文件。
+-- 回退 144：去掉换新单和三个函数。还有没换完的单时拒绝：先做完或取消。可重复执行。
+-- 先退回不依赖 144 的代码（新代码启动时要核对这张表和这三个函数）；要退 136 的，先退本文件。
 -- 已经换好的盒子、探头、名字都不动，只是没有换新单的记录了。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -19,6 +19,7 @@ BEGIN
 END $guard$;
 DROP FUNCTION IF EXISTS farm.device_replacement_rename(uuid);
 DROP FUNCTION IF EXISTS farm.device_replacement_allowed();
+DROP FUNCTION IF EXISTS farm.screen_followed_channels(uuid, jsonb);
 DO $revoke$ BEGIN
   IF to_regprocedure('iot.set_gateway_display_name(uuid,text)') IS NOT NULL THEN
     REVOKE EXECUTE ON FUNCTION iot.set_gateway_display_name(uuid, text) FROM huahai_farm_iot_read_owner;

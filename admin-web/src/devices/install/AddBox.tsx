@@ -15,6 +15,7 @@ import type { AuthenticatedUser } from '../../types'
 import { uiError } from '../../uiError'
 import { useCommand } from '../../useCommand'
 import { canDo, devicesApi, isPlatformStaff, openDevice, openInstall, useDeviceAccess, type BoxDetail, type DetachedBox, type DeviceAccess, type Disposition, type Replacement } from '../devices.api'
+import { useAutoRefresh } from '../useAutoRefresh'
 import { InstallIcon as Icon, InstallShell, Ticks } from './InstallShell'
 import { basePlace, findPlace, ON_BASE, onBase, PickPlace, placeName, type InstallPlace } from './PickPlace'
 
@@ -22,6 +23,7 @@ const STEPS = ['放在哪', '连接盒子', '安装'] as const
 const DOING = ['写入程序', '连上网络', '平台收到盒子'] as const
 /** 装完一直没上线，多久以后给“重新连接”。 */
 const LATE_MS = 3 * 60_000
+const POLL_MS = 5000
 const goBack = () => window.history.length > 1 ? window.history.back() : openDevice(null)
 
 /** 装在哪、哪台盒子从地址栏读：station_id、unit_id、place（STATION：直接装在基地上）、device_id（接着装的那台）、replace（要换掉的旧盒子）、order_id（换新时一起做完的维修单）、old_disposition（旧盒子拆回还是报废）。template 原样带去加探头。 */
@@ -379,6 +381,11 @@ function Replace({ client, org, old, boxId }: { client: FarmClient; org: string;
     if (next) setResult(next)
   }
   useEffect(() => { if (!started.current) { started.current = true; void run() } }, [])
+  // 换好了就等新盒子收到设置，收到后那句话自己消失；新盒子又被拆走、报废的等不到
+  const waiting = result?.state === 'DONE' && result.pending_reason && result.new_place !== null ? result.replacement_id : ''
+  const live = useRef(true)
+  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  useAutoRefresh(!!waiting, POLL_MS, () => { devicesApi.replacement(client, org, waiting).then(value => { if (live.current) setResult(value) }, () => {}) })
   // 一进来就自动提交，还没发出去的那一下也算在做
   const busy = command.busy || !result && !command.error
   const done = result?.state === 'DONE'

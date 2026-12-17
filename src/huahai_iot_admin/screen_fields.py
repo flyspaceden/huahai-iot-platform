@@ -24,7 +24,7 @@ from huahai_iot_farm import (
 from huahai_iot_farm.alert_engine import NO_UNIT
 from huahai_iot_farm.repository import FarmError, fail
 
-from .screen_ponds import ALERT_FIELDS, _actor, _alert_page, _context
+from .screen_ponds import ALERT_FIELDS, _actor, _alert_page, _context, published_refs
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 # 样稿顺序：土壤温度、土壤湿度、电导率、pH
@@ -68,11 +68,10 @@ def _beijing(value: datetime) -> str:
     return value.astimezone(BEIJING).isoformat()
 
 
-def _published(config, code, gateway_id, channel_id) -> bool:
+def _published(config, refs, code, gateway_id, channel_id) -> bool:
     """大屏指标白名单，口径同塘口（screen_ponds._channels）：metric_codes 非空只认里面的指标，
-    channel_refs 非空时 (盒子, 通道) 必须在里面。"""
+    refs 非空时 (盒子, 通道) 必须在里面。"""
     codes = set(config["metric_codes"])
-    refs = {(str(row["gateway_id"]), row["channel_id"]) for row in config["channel_refs"]}
     return (not codes or code in codes) and (not refs or (str(gateway_id), channel_id) in refs)
 
 
@@ -86,6 +85,7 @@ def _readings(tx, unit_id, now: datetime, allowed: bool, config) -> list[dict]:
     latest: dict[int, tuple[datetime, str]] = {}
     unpublished: set[int] = {code for code in READING_CODES if codes and code not in codes}
     references: set[int] = set()
+    refs = published_refs(tx, unit_id, config) if allowed else set()
     if allowed:
         for row in insurer_monitor.reading_rows(tx, unit_id):
             code = row.get("metric_code")
@@ -95,7 +95,7 @@ def _readings(tx, unit_id, now: datetime, allowed: bool, config) -> list[dict]:
             if code in REFERENCE_LABELS:
                 references.add(code)
             gateway_id, _, channel_id = str(row.get("channel_key") or "").partition("~")
-            if not _published(config, code, gateway_id, channel_id):
+            if not _published(config, refs, code, gateway_id, channel_id):
                 unpublished.add(code)
                 continue
             if code not in latest or at > latest[code][0]:

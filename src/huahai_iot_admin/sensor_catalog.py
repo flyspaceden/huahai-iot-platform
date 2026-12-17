@@ -151,6 +151,15 @@ class SampleFrame(CatalogModel):
         return raw.hex()
 
 
+# 库里厂家不能是空的，没识别出来先存这几个字；页面显示成空，发布和加到平台名单都不收
+UNKNOWN_MANUFACTURER = "待人工确认"
+MANUFACTURER_REQUIRED_TEXT = "请填厂家，没有标注就写未标注厂家"
+
+
+def manufacturer_missing(value: object) -> bool:
+    return str(value or "").strip() in {"", UNKNOWN_MANUFACTURER}
+
+
 class TemplateDraftInput(CatalogModel):
     """Person/import supplied draft payload; it may remain incomplete."""
 
@@ -338,6 +347,8 @@ def validate_draft_for_publish(draft: TemplateDraft | TemplateDraftInput) -> Tem
         raise TemplateCatalogError("TEMPLATE_DRAFT_NOT_PUBLISHABLE")
     if draft.unresolved_issues:
         raise TemplateCatalogError("DRAFT_UNRESOLVED_ISSUES")
+    if manufacturer_missing(draft.manufacturer):
+        raise TemplateCatalogError("DRAFT_MANUFACTURER_REQUIRED")
     if not draft.evidence:
         raise TemplateCatalogError("DRAFT_EVIDENCE_REQUIRED")
     if draft.candidate is None:
@@ -383,6 +394,8 @@ def draft_payload(draft: TemplateDraftInput) -> dict[str, object]:
 
 
 __all__ = [
+    "MANUFACTURER_REQUIRED_TEXT",
+    "UNKNOWN_MANUFACTURER",
     "CatalogIdentifier",
     "PublishedTemplate",
     "SampleFrame",
@@ -395,6 +408,7 @@ __all__ = [
     "canonical_template",
     "canonical_template_bytes",
     "draft_payload",
+    "manufacturer_missing",
     "modbus_crc16",
     "template_sha256",
     "validate_draft_for_publish",

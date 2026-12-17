@@ -14,7 +14,8 @@ import { PermissionContext } from '../PermissionContext'
 
 /* —— 状态 —— */
 export type BoxState = 'SCRAPPED' | 'INSTALLING' | 'ACCESS_STOPPED' | 'NOT_INSTALLED' | 'OFFLINE' | 'DELAYED' | 'NO_PROBE' | 'NEEDS_REVIEW' | 'PROBE_NO_DATA' | 'NORMAL'
-export type ProbeState = 'NORMAL' | 'NO_DATA' | 'DISABLED'
+/** 盒子没装、报废了，探头跟着盒子说。 */
+export type ProbeState = 'NORMAL' | 'NO_DATA' | 'DISABLED' | 'NOT_INSTALLED' | 'SCRAPPED'
 /** 只说该做什么，不表示有权限；给不给按钮看 canDo。 */
 export type NextAction = 'RESUME_INSTALL' | 'TROUBLESHOOT' | 'INSTALL' | 'DIAGNOSE' | 'ADD_PROBE' | 'REVIEW' | 'READ_NOW'
 /** TROUBLESHOOT：只有平台人员有按钮。 */
@@ -174,7 +175,7 @@ export type PlatformModel = ModelSettings & {
   status: 'LISTED' | 'HIDDEN'; version_lock: number; source_organization: { id: string; name: string }; in_use: number
   published_at: string; updated_at: string
 }
-export type NewPlatformModel = ModelSettings & { organization_id: string; template_id: string; version: number }
+export type NewPlatformModel = ModelSettings & { organization_id: string; template_id: string; version: number; /** 这一版发布时没填厂家的才带 */ manufacturer?: string }
 export type PlatformModelChanges = Partial<ModelSettings & { status: PlatformModel['status'] }>
 export type ModelRequest = {
   request_id: string; organization: { id: string; name: string }; requested_by_name: string

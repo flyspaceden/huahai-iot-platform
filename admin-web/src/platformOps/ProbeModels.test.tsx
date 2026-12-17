@@ -108,6 +108,32 @@ it('资料出处要改：已发布的改不了，建新版本改', async () => {
   expect(screen.getByRole('heading', { name: '建新版本' })).toBeInTheDocument()
 })
 
+it('厂家还是“待人工确认”的旧型号：加到名单时当场填，不用建新版本', async () => {
+  const normal = api.read.getMockImplementation()!
+  api.read.mockImplementation(async (path: string) => path.startsWith('/sensor-model-templates?') ? { published: [{ ...own, manufacturer: '待人工确认' }], drafts: [] } : normal(path))
+  render(<ProbeModels />)
+  fireEvent.click(await screen.findByRole('button', { name: /加到平台名单：EC-9/ }))
+  type(/显示的名字/, '电导率探头'); type(/用在哪/, 'SOIL')
+  expect(screen.getByLabelText(/厂家/)).toHaveValue('')
+  for (const value of ['', ' ', '待人工确认']) {
+    type(/厂家/, value); press('加上')
+    expect(screen.getByText('请填厂家，没有标注就写未标注厂家')).toBeVisible()
+  }
+  expect(api.mutate).not.toHaveBeenCalled()
+  type(/厂家/, ' 填好的厂家 '); press('加上')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(calls()).toEqual([['/device-platform/sensor-models', 'POST', expect.objectContaining({ version: 1, manufacturer: '填好的厂家' })]])
+})
+
+it('厂家填过的型号：加到名单时不再问', async () => {
+  render(<ProbeModels />)
+  fireEvent.click(await screen.findByRole('button', { name: /加到平台名单：EC-9/ }))
+  expect(screen.queryByLabelText(/厂家/)).toBeNull()
+  type(/显示的名字/, '电导率探头'); type(/用在哪/, 'SOIL'); press('加上')
+  await waitFor(() => expect(api.mutate).toHaveBeenCalled())
+  expect(calls()[0][2]).not.toHaveProperty('manufacturer')
+})
+
 it('加上新版本后，旧版不再给公司选', async () => {
   models = [platformModel({ template_id: 'ec-own' })]
   const published = { ...own, template: { ...own.template, version: 2 } }, normal = api.read.getMockImplementation()!

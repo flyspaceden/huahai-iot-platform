@@ -16,6 +16,7 @@ from huahai_iot.sensor_configuration import Template
 
 from .metadata_repository import MetadataRepositoryError
 from .sensor_catalog import (
+    MANUFACTURER_REQUIRED_TEXT,
     SampleFrame,
     TemplateCatalogError,
     TemplateDraftInput,
@@ -70,6 +71,7 @@ def _safe_message(reason_code: str) -> str:
         "DRAFT_INVALID": "模板草稿内容无效。",
         "DRAFT_STORED_INVALID": "模板草稿存储内容无效。",
         "DRAFT_UNRESOLVED_ISSUES": "模板仍有未解决问题，不能发布。",
+        "DRAFT_MANUFACTURER_REQUIRED": MANUFACTURER_REQUIRED_TEXT,
         "DRAFT_EVIDENCE_REQUIRED": "模板发布必须保留来源证据。",
         "DRAFT_SAMPLE_REQUIRED": "模板发布必须提供原始Modbus样例帧。",
         "DRAFT_SAMPLE_BLOCK_MISSING": "每个读取块都必须有可验证的样例帧。",

@@ -258,6 +258,77 @@ def reason(response, status):
     return response.json()["error"]["reason_code"]
 
 
+def unknown_maker(s, org):
+    """这版发布时没填厂家。"""
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "UPDATE iot.sensor_template_versions SET manufacturer='待人工确认' "
+            "WHERE organization_id=%s AND template_id=%s",
+            (org, s.template.template_id),
+        )
+        c.execute("SET LOCAL session_replication_role=origin")
+    with s.owner() as c:
+        return c.execute(
+            "SELECT count(*) FROM iot.sensor_template_versions WHERE manufacturer='待人工确认' "
+            "AND organization_id=%s AND template_id=%s",
+            (org, s.template.template_id),
+        ).fetchone()[0]
+
+
+def test_unknown_manufacturer_is_filled_in_when_listing(scene):
+    s = scene
+    assert unknown_maker(s, s.source) == 1
+    for given in ({}, {"manufacturer": " "}, {"manufacturer": "待人工确认"}):
+        response = publish(s, **given)
+        assert reason(response, 422) == "MANUFACTURER_REQUIRED"
+        assert response.json()["error"]["message"] == "请填厂家，没有标注就写未标注厂家"
+    assert data(s.platform.get("/device-platform/sensor-models"))["items"] == []
+
+    item = data(publish(s, manufacturer=" 填好的厂家 "), 201)
+    assert (item["manufacturer"], item["version"]) == ("填好的厂家", 1)
+    assert [m["manufacturer"] for m in options(s)] == ["填好的厂家"]
+    # 公司第一次用：复制过去的厂家是填好的，编号、版本、内容和名单一样
+    data(first_task(s), 201)
+    assert_copied(s)
+    assert company_rows(s, "manufacturer") == [("填好的厂家",)]
+    with s.owner() as c:  # 来源公司已发布的那版不动
+        assert c.execute(
+            "SELECT manufacturer FROM iot.sensor_template_versions WHERE organization_id=%s AND template_id=%s",
+            (s.source, s.template.template_id),
+        ).fetchall() == [("待人工确认",)]
+
+
+def test_known_manufacturer_is_not_replaced(scene):
+    item = data(publish(scene, manufacturer="别的厂家"), 201)
+    assert item["manufacturer"] != "别的厂家"
+
+
+def test_company_with_the_unknown_version_sees_the_filled_manufacturer(scene):
+    """本公司自己就有这一版，厂家没填：名单填好后，加探头和型号列表都用填好的，只列一条。"""
+    s = scene
+    company_template(s)
+    for org in (s.source, s.org):
+        assert unknown_maker(s, org) == 1
+    data(publish(s, manufacturer="填好的厂家"), 201)
+    path = f"/device-platform/sensor-models/{s.template.template_id}/1"
+
+    def makers():
+        listed = data(s.boss.get("/sensor-model-templates", organization_id=s.org, summary="true"))["published"]
+        return [m["manufacturer"] for m in options(s)], [m["manufacturer"] for m in listed]
+
+    assert makers() == (["填好的厂家"], ["填好的厂家"])
+    # 出了新版、旧版收起来：公司自己那条还在，厂家也用填好的
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "UPDATE iot.sensor_template_versions SET source_draft_id=gen_random_uuid() WHERE organization_id=%s",
+            (s.org,),
+        )
+    data(s.platform.send("PATCH", path, {"status": "HIDDEN", "version_lock": 1}))
+    assert makers() == (["填好的厂家"], ["填好的厂家"])
+
+
 def test_device_officer_adds_probe_by_first_setup_task(scene):
     s = scene
     assert options(s) == []
