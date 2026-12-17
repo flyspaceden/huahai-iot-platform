@@ -3,18 +3,21 @@
 只在显式指定的本机审计库运行；接口、登录、存设置都是真的，夹具见 test_box_configuration_gap_143_postgres。"""
 # ruff: noqa: F401,F811
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 from fastapi import Request
 from test_box_configuration_gap_143_postgres import FARM, Person, b
 from test_pond_maps_postgres import isolated_scene, maps_scene
 from test_sensor_initialization_postgres import data
 
-from huahai_iot_farm import box_changes, device_operations
+from huahai_iot_farm import box_changes, device_board, device_operations, weather_points
 from huahai_iot_farm import collection_models as m
 from huahai_iot_farm import collection_repository as repo
 from huahai_iot_farm import collection_service as service
@@ -530,3 +533,255 @@ def test_taking_off_a_probe_whose_move_was_never_saved_also_clears_the_old_box(b
     assert [box["gateway_id"] for box in done["boxes"]] == [target, source] == seen[:2]
     assert all(box["saved"] for box in done["boxes"])
     assert b.sides(source) == b.sides(target) == ([], []) and b.assets(source) == set()
+
+
+# ── 终审修改（2026-12-17）─────────────────────────────────────────────────────
+
+
+def old_sensor(b, gateway):
+    """旧版传感器登记里还有一只在用的。"""
+    with b.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "INSERT INTO iot.sensors(gateway_id,sensor_code,metric_code,status) VALUES(%s,%s,%s,'ACTIVE')",
+            (gateway, "OLD-" + uuid4().hex[:8], DO),
+        )
+        c.execute("UPDATE iot.gateways SET auth_status='ACTIVE' WHERE gateway_id=%s", (gateway,))
+
+
+OLD_SENSORS = "这个盒子在旧版传感器登记里还有在用的传感器，请联系平台处理后再报废"
+
+
+def test_scrapping_a_box_with_old_sensors_says_why(b):
+    gateway, _ = b.filled(1)
+    old_sensor(b, gateway)
+    expected = b.run(lambda tx: repo.expected(tx, {("GATEWAY", gateway)}))
+    answer = b.boss.send("POST", f"{FARM}{b.org}/collection/gateways/{gateway}/scraps", {
+        "client_command_id": str(uuid4()), "reason": "坏了", "expected": expected,
+        "occurred_at": datetime.now(UTC).isoformat()})
+    assert refused(answer, "GATEWAY_ACTIVE_SENSORS_PRESENT") == OLD_SENSORS
+    assert b.run(lambda tx: service.retirement(tx, gateway)) is None
+
+
+def deploy(b, gateway, unit, when=None):
+    body = b.command(m.DeploymentMove, [("GATEWAY", gateway)], target_unit_id=unit,
+                     occurred_at=when or datetime.now(UTC))
+    return b.run(lambda tx: service.deploy(tx, gateway, body))["change_id"]
+
+
+def test_moving_a_box_closes_water_alerts_left_behind(b):
+    """换塘：原塘没有别的探头在测就关；塘里还有在测的不关；倒填、没挪动的不关。"""
+    gateway, _ = b.filled(1)
+    other, [left] = b.filled(5)
+    water, offline = alert(b, gateway, "WATER"), alert(b, gateway, "DEVICE")
+    deploy(b, gateway, b.ua2)
+    assert closed(b, water) is None  # 塘里还有一只在测
+    data(send(b, left, request(b, left)), 201)
+    assert closed(b, water) == "PROBE_REMOVED"
+
+    deploy(b, gateway, b.ua)
+    water = alert(b, gateway, "WATER")
+    deploy(b, gateway, b.ua)  # 还在原塘
+    assert closed(b, water) is None
+    deploy(b, gateway, b.ua2)
+    assert (closed(b, water), closed(b, offline)) == ("DEVICE_MOVED", None)
+    note = b.sql("SELECT note FROM farm.alert_logs WHERE alert_id=%s AND kind='CLOSED'", (water,))
+    assert [row["note"] for row in note] == ["盒子已换到别的塘，水质预警自动关闭"]
+
+
+@pytest.mark.parametrize("operation", ["void", "correct"])
+def test_undoing_or_correcting_a_move_closes_water_alerts_left_behind(b, operation):
+    gateway, _ = b.filled(1)
+    moved = deploy(b, gateway, b.ua2)
+    water = b.sql(
+        "INSERT INTO farm.alerts(organization_id,unit_id,station_id,kind,severity,metric_code,gateway_id)"
+        " VALUES(%s,%s,%s,'WATER','WARNING',%s,%s) RETURNING alert_id",
+        (b.org, b.ua2, b.s.ids["a"], DO, gateway),
+    )[0]["alert_id"]
+    values = {} if operation == "void" else {"occurred_at": datetime.now(UTC), "target_unit_id": b.ua}
+    if operation == "correct":
+        same = b.change("correct", moved, ("GATEWAY", gateway), occurred_at=datetime.now(UTC))
+        assert closed(b, water) is None  # 只改了时间，盒子没动
+        moved = same
+    b.change(operation, moved, ("GATEWAY", gateway), **values)
+    assert str(b.run(lambda tx: repo.current(tx, "GATEWAY", gateway))["unit_id"]) == b.ua
+    assert closed(b, water) == "DEVICE_MOVED"
+
+
+# 拆回再装回、撤销换盒：气象来源跟着回来
+
+
+def weather(b, gateway, *states):
+    """这台盒子上的探头都当成气象探头，已经登记过。states 同设置里的次序；在来源里的是 ADDED。"""
+    devices = by_address(b, gateway)
+    chosen = [d["point_id"] for d, state in zip(devices, states, strict=True) if state == "ADDED"]
+    with b.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        for device, state in zip(devices, states, strict=True):
+            c.execute(
+                "INSERT INTO farm.alert_weather_auto_points(organization_id,station_id,point_id,gateway_id,asset_id,"
+                "state,reason) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+                (b.org, b.s.ids["a"], device["point_id"], gateway, device["asset_id"], state,
+                 "REMOVED_BY_PERSON" if state == "DISMISSED" else None),
+            )
+        c.execute(
+            "INSERT INTO farm.alert_weather_sources(organization_id,station_id,observed_point_ids,version,"
+            "updated_by,location_proof,station_snapshot,record_id) VALUES(%s,%s,%s::uuid[],1,%s,'{}','{}',"
+            "gen_random_uuid())",
+            (b.org, b.s.ids["a"], chosen, b.boss.business),
+        )
+
+
+def choose(b, *points):
+    """人在“基地气象站”里改勾选（或评价任务写来源）。"""
+    with b.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("UPDATE farm.alert_weather_sources SET observed_point_ids=%s::uuid[] WHERE station_id=%s",
+                  (list(points), b.s.ids["a"]))
+
+
+def auto(b, gateway):
+    return [
+        b.sql("SELECT state FROM farm.alert_weather_auto_points WHERE gateway_id=%s AND asset_id=%s",
+              (gateway, device["asset_id"]))[0]["state"]
+        for device in by_address(b, gateway)
+    ]
+
+
+def task(b, monkeypatch, *ready):
+    """评价任务里处理气象来源的那一步。ready：此刻有读数、选得了的测点。"""
+    monkeypatch.setattr(weather_points, "_ready", lambda tx, station: set(ready))
+    # 来源是直接写进去的，没有审计记录：读写都绕开核对（整条真路见 test_base_without_ponds_reads_its_weather）
+    monkeypatch.setattr(weather_points.alert_weather, "_source", lambda tx, station: tx.one(
+        "SELECT * FROM farm.alert_weather_sources WHERE station_id=%s", (station,)))
+    monkeypatch.setattr(weather_points.alert_weather, "write_source", lambda tx, station, source, body, **_: choose(
+        b, *body.observed_point_ids))
+    with b.owner() as c:
+        c.execute(
+            "INSERT INTO farm.site_settings(organization_id,station_id,business_timezone,farm_enabled_at) "
+            "VALUES(%s,%s,'Asia/Shanghai',now()) ON CONFLICT(station_id) "
+            "DO UPDATE SET farm_enabled_at=now()", (b.org, b.s.ids["a"]))
+    with psycopg.connect(Path(os.environ["HUAI_FARM_REHEARSAL_RUNTIME_DSN_FILE"]).read_text()) as c:
+        actor = c.execute("SELECT farm.ensure_runtime_task_actor(%s)", (b.org,)).fetchone()[0]
+    assert actor is not None
+    b.s.service.repository.run(actor, UUID(b.org), lambda tx: weather_points.apply(tx, b.s.ids["a"]))
+    return {str(p) for p in b.sql("SELECT observed_point_ids AS p FROM farm.alert_weather_sources WHERE station_id=%s",
+                                  (b.s.ids["a"],))[0]["p"]}
+
+
+def take_back(b, gateway):
+    body = b.command(m.GatewayRetirement, [("GATEWAY", gateway)], occurred_at=datetime.now(UTC))
+    b.run(lambda tx: service.detach(tx, gateway, body))
+
+
+@pytest.mark.parametrize("ran", [True, False])
+def test_box_put_back_gets_its_weather_points_back(b, monkeypatch, ran):
+    gateway, _ = b.filled(1, 2)
+    kept, refused_point = [d["point_id"] for d in by_address(b, gateway)]
+    weather(b, gateway, "ADDED", "DISMISSED")
+    take_back(b, gateway)
+    if ran:
+        assert task(b, monkeypatch) == set()
+    assert auto(b, gateway) == ["ENDED" if ran else "ENDING", "DISMISSED"]
+    put_back = deploy(b, gateway, b.ua2)
+    assert auto(b, gateway) == ["PENDING" if ran else "ADDED", "DISMISSED"]
+    assert task(b, monkeypatch, kept, refused_point) == {kept}
+    assert auto(b, gateway) == ["ADDED", "DISMISSED"]
+    # 装回又撤销：盒子又不在塘里了，来源也跟着去掉
+    b.change("void", put_back, ("GATEWAY", gateway))
+    assert auto(b, gateway) == ["ENDING", "DISMISSED"]
+
+
+def test_point_unticked_just_before_the_box_leaves_stays_out(b, monkeypatch):
+    """人刚去掉、任务还没记下来就拆回：装回以后也不能再加。装回后还没处理时去掉的也一样。"""
+    gateway, _ = b.filled(1, 2)
+    first, second = points = [d["point_id"] for d in by_address(b, gateway)]
+    weather(b, gateway, "ADDED", "ADDED")
+    choose(b, second)
+    take_back(b, gateway)
+    deploy(b, gateway, b.ua)
+    choose(b)
+    assert task(b, monkeypatch, *points) == set()
+    assert auto(b, gateway) == ["DISMISSED", "DISMISSED"]
+
+
+@pytest.mark.parametrize("ran", [True, False])
+def test_undone_probe_move_gets_its_weather_point_back(b, monkeypatch, ran):
+    source, [first, second] = b.filled(1, 2)
+    target, _ = b.filled(5)
+    kept, refused_point = [d["point_id"] for d in by_address(b, source)]
+    weather(b, source, "ADDED", "DISMISSED")
+    moves = [(sensor, b.move(sensor, target, address)) for sensor, address in ((first, 1), (second, 2))]
+    if ran:
+        assert task(b, monkeypatch) == set()
+    assert auto(b, source) == ["ENDED" if ran else "ENDING", "DISMISSED"]
+    for sensor, change in moves:
+        b.change("void", change, ("SENSOR", sensor), ("GATEWAY", source), ("GATEWAY", target))
+    assert task(b, monkeypatch, kept, refused_point) == {kept}
+    assert auto(b, source) == ["ADDED", "DISMISSED"]
+
+
+def arrived(b, gateway, sensor):
+    """换过来的探头存进新盒子的设置以后，触发器给它登记的那一行。返回测点。"""
+    device = next(d for d in b.config(gateway)["devices"] if d["asset_id"] == b.run(
+        lambda tx: repo.current(tx, "SENSOR", sensor))["technical_asset_id"])
+    b.sql(
+        "INSERT INTO farm.alert_weather_auto_points(organization_id,station_id,point_id,gateway_id,asset_id)"
+        " VALUES(%s,%s,%s,%s,%s) RETURNING 1",
+        (b.org, b.s.ids["a"], device["point_id"], gateway, device["asset_id"]),
+    )
+    return device["point_id"]
+
+
+def test_point_a_person_took_out_stays_out_on_another_box(b, monkeypatch):
+    source, [first, second] = b.filled(1, 2)
+    target, _ = b.filled(5)
+    weather(b, source, "ADDED", "DISMISSED")
+    ok = [b.move(sensor, target, address) for sensor, address in ((first, 1), (second, 2))]
+    assert b.sync(target, ok)["saved"]
+    kept, refused_point = arrived(b, target, first), arrived(b, target, second)
+    assert task(b, monkeypatch, kept, refused_point) == {kept}
+    # 在新盒子上去掉，再撤销换盒：回到原盒子也不加
+    choose(b)
+    b.change("void", ok[0], ("SENSOR", first), ("GATEWAY", source), ("GATEWAY", target))
+    assert task(b, monkeypatch, *[d["point_id"] for d in by_address(b, source)]) == set()
+
+
+def test_gap_is_worked_out_only_for_boxes_with_probe_moves(b):
+    """每台盒子算一次差额要二十多毫秒：没换过、没取下过探头的盒子不用算。"""
+    still, _ = b.filled(1)
+    source, [first] = b.filled(2)
+    target, _ = b.filled(5)
+    b.move(first, target)
+    asked = []
+
+    def look(tx):
+        with_gap = "farm.collection_box_configuration_gap(x.gateway_id)"
+
+        def everything(sql, params):
+            assert with_gap in sql
+            rows = tx.all(sql, params)
+            asked.extend(row["gateway_id"] for row in rows)
+            return rows
+
+        return device_board._pending_changes(SimpleNamespace(all=everything, org=tx.org), [still, source, target], [first])
+
+    found = b.run(look)
+    assert {(i["gateway_id"], i["plan"]) for i in found} == {(source, "SOURCE"), (target, "TARGET")}
+    assert set(asked) == {source, target}
+
+
+def test_target_taken_back_at_the_same_moment_says_so(b, monkeypatch):
+    source, [first] = b.filled(1)
+    target, _ = b.filled(5)
+    online(b, target)
+    body = request(b, first, target)
+    boxes = b.s.service.box_changes
+    real = boxes.check
+
+    def check(*args, **values):
+        take_back(b, target)  # 换的人已经过了前面的检查，另一个人这时把它拆回
+        return real(*args, **values)
+
+    monkeypatch.setattr(boxes, "check", check)
+    assert refused(send(b, first, body), "RESOURCE_NOT_FOUND") == "那台盒子刚被拆回或改过，请刷新再看。"

@@ -4,6 +4,7 @@
 前提：本机专用测试库（已执行到 next/145）；后台接入和换新走审计库的真实 HTTP。"""
 # ruff: noqa: F401,F811
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -23,11 +24,12 @@ from test_device_operations_postgres import changes, online, refused, request, s
 from test_device_replacements_postgres import finished, fresh, start, take_back
 from test_koi_fast_series_045_postgres import store
 from test_pond_maps_postgres import isolated_scene, maps_scene
-from test_weather_auto_points_140_postgres import Box, evaluate, models, points, read, state
+from test_weather_auto_points_140_postgres import LAG, Box, evaluate, models, points, read, state
 from weather_scene import weather_metrics
 
 from huahai_iot_admin.api import AdminSettings
 from huahai_iot_admin.billing_units import list_company_units
+from huahai_iot_farm import collection_models as cm
 from huahai_iot_farm import collection_repository as repo
 from huahai_iot_farm import collection_service as collection
 
@@ -227,6 +229,27 @@ def test_base_without_ponds_reads_its_weather(ins, models, weather_metrics):
     with platform() as c:
         assert c.execute("SELECT name FROM farm.management_groups WHERE station_id=%s",
                          (station,)).fetchall() == [("默认分组",)]
+
+    # 拆回时去掉，装回来、有了读数又算；全程真的登记、读数和评价任务
+    actor, org = UUID(ins.s.ids.people["超管"]), UUID(ins.org)
+
+    def go(action, model, **values):
+        def apply(tx):
+            return action(tx, UUID(box.id), model(
+                client_command_id=uuid4(), reason="拿去修", expected=repo.expected(tx, {("GATEWAY", box.id)}),
+                occurred_at=datetime.now(UTC), **values))
+
+        ins.repository().run(actor, org, lambda tx: tx.with_base_units(apply))
+
+    go(collection.detach, cm.GatewayRetirement)
+    evaluate(ins)
+    assert (state(probe), points(ins, str(station))) == ("ENDED", [])
+    go(collection.deploy, cm.DeploymentMove, target_station_id=station)
+    assert state(probe) == "PENDING"
+    time.sleep(LAG.total_seconds() + 1)  # read() 给的读数时间往前推了几秒，要落在装回以后
+    read(probe)
+    evaluate(ins)
+    assert (state(probe), points(ins, str(station))) == ("ADDED", [probe.point])
 
 
 # ---- 建 ----
