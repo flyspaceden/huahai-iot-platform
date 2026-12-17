@@ -12,6 +12,7 @@ from uuid import UUID
 from . import collection_service as collection
 from . import collection_timeline as timeline
 from . import pond_map_service as identity
+from .effective_permissions import is_company_wide
 from .repository import fail
 
 COMPANY_VIEW = "collection.read"
@@ -20,12 +21,14 @@ DEFAULT_INTERVAL = 30  # 与 sensor_configuration 的默认采集间隔一致
 
 
 def company_wide(tx) -> bool:
-    """True = 设备负责人（全公司）；False = 按塘范围的普通成员；两者都不是 → 403。
+    """True = 设备负责人（全公司）；False = 按塘范围的成员；两者都不是 → 403。
+    光有 collection.read 不算：个人调整多给了设备动作的人会连带得到它，授权范围仍可能只有一口塘。
+    看成员的授权范围，不看网页登录带来的基地清单：全公司的人那份清单是全部基地，不是空。
     保险查看替身不能走养殖公司的设备接口 → 404。"""
     if tx.membership().get("role_code") == "INSURER_VIEWER":
         fail()
     if COMPANY_VIEW in tx.permissions():
-        return True
+        return is_company_wide(tx)
     tx.require(POND_VIEW)
     return False
 
@@ -220,6 +223,25 @@ def sensor_gateways(tx, sensor_ids) -> dict[str, str | None]:
     ids = [str(value) for value in sensor_ids]
     found = _positions(tx, "SENSOR", [(value, now) for value in ids])
     return {key: str(row["gateway_id"]) if row else None for key, row in zip(ids, found, strict=True)}
+
+
+def never_taken_off(tx, kind, pairs) -> set[str]:
+    """[(设备编号, 时刻)] → 当时就装着，之后也没取下、拆回、报废过的。换塘、换盒不算取下。"""
+    if not pairs:
+        return set()
+    ids, times = [str(identifier) for identifier, _ in pairs], [at for _, at in pairs]
+    change, key = ("RETIRE", "gateway_id") if kind == "GATEWAY" else ("REMOVE", "physical_asset_id")
+    taken = {
+        row["id"] for row in tx.all(
+            "SELECT DISTINCT x.id::text AS id FROM unnest(%s::uuid[],%s::timestamptz[]) AS x(id,at)"
+            " JOIN farm.collection_changes c ON c.organization_id=%s AND c.change_kind=%s"
+            f" AND c.payload->>'{key}'=x.id::text AND c.occurred_at>=x.at AND c.operation<>'VOID'"
+            " AND NOT EXISTS(SELECT 1 FROM farm.collection_changes n WHERE n.supersedes_change_id=c.change_id)",
+            (ids, times, tx.org, change),
+        )
+    }
+    placed = _positions(tx, kind, pairs)
+    return {key for key, row in zip(ids, placed, strict=True) if row and key not in taken}
 
 
 def deployments(tx, gateway_ids) -> dict[str, dict | None]:

@@ -246,9 +246,10 @@ def _use_kinds(tx, probes):
     return found
 
 
-def order_follow_ups(orders, boxes, probes, since, *, names=None) -> list[dict]:
+def order_follow_ups(orders, boxes, probes, since, *, kept, names=None) -> list[dict]:
     """维修单写了报废或换新，设备上还没有对应的动作。每台设备只看最近关的一张：后来又修好了的不提示。
-    boxes、probes 是 Facts 里的两个字典；不在里面的（看不到、已取下）不提示。names：{探头编号: 名称}。"""
+    boxes、probes 是 Facts 里的两个字典；不在里面的（看不到、已取下）不提示。
+    kept：关单时就装着、之后没取下或拆回过的设备编号。names：{探头编号: 名称}。"""
     latest = {}
     for order in sorted((o for o in orders if o["status"] == "DONE"), key=lambda o: o["closed_at"]):
         latest[order["device_id"]] = order
@@ -266,12 +267,11 @@ def order_follow_ups(orders, boxes, probes, since, *, names=None) -> list[dict]:
             if resolution == "RETIRED":
                 if (box.retirement or {}).get("disposition") != "SCRAPPED":
                     found.append({**notice, "text": wrote + "这台盒子还没报废", "action": "RETIRE_BOX"})
-            elif box.deployment and device_facts.when(box.deployment["valid_from"]) < closed:
+            elif box.deployment and str(device_id) in kept:
                 found.append({**notice, "text": wrote + "这台盒子还没换", "action": "REPLACE_BOX"})
             continue
         probe = probes.get(device_id)
-        # 按塘登记的探头每存一版设置 installed_at 就变一次，所以看 attached_at
-        if probe is None or not probe.installation or probe.attached_at is None or probe.attached_at >= closed:
+        if probe is None or not probe.installation or str(device_id) not in kept:
             continue
         name = (names or {}).get(device_id)
         found.append({
@@ -292,7 +292,14 @@ def _follow_ups(tx, facts, names):
     )
     box_of = {str(order["order_id"]): order["device_id"] for order in closed}
     found = {}
-    for notice in order_follow_ups(closed, facts.boxes, facts.probes, FOLLOW_UP_SINCE, names=names):
+    undone = [order for order in closed if order["resolution"] in {"RETIRED", "REPLACED"}]
+    kept = set()
+    for kind in ("GATEWAY", "SENSOR"):
+        kept |= device_facts.never_taken_off(
+            tx, kind, [(o["device_id"], o["closed_at"]) for o in undone if o["device_kind"] == kind])
+    for notice in order_follow_ups(
+        closed, facts.boxes, facts.probes, FOLLOW_UP_SINCE, kept=kept, names=names
+    ):
         device_id = box_of[notice["order_id"]]
         probe = facts.probes.get(device_id)
         found.setdefault(probe.gateway_id if probe else device_id, []).append(notice)
@@ -469,9 +476,7 @@ ORDERS_FROM = (
 
 
 def _order_scope(tx, wide=None):
-    """(本人看得到哪些维修单, 参数)，配 ORDERS_FROM 用；看得到全公司的为 ("TRUE", [])。
-
-    光有 collection.read 不等于看全公司：个人调整多给了设备动作的人会连带得到它，范围仍可能只有一口塘。
+    """(本人看得到哪些维修单, 参数)，配 ORDERS_FROM 用。只管过滤，是不是全公司看 _company_wide。
     wide：已经取过设备资料的直接给 Facts.company_wide，身份不用再核一遍。"""
     if wide is None:
         wide = _company_wide(tx)
@@ -481,14 +486,16 @@ def _order_scope(tx, wide=None):
         return f"u.unit_id IS NOT NULL AND ({units})", params
     if units == "TRUE":
         return "TRUE", []
-    # 设备负责人也看得到范围内的基地里还没装的；探头按当初登记它的那台盒子算
+    # 后台账号限了基地：设备负责人也看得到这些基地里还没装的（探头按当初登记它的那台盒子算），
+    # 以及设备已经不在本公司的旧单
     stations, more = tx.scope_sql("station", "s")
     return (
-        f"(u.unit_id IS NOT NULL AND ({units})) OR (o.unit_id IS NULL AND EXISTS(SELECT 1 FROM iot.stations s"
-        " WHERE s.organization_id=o.organization_id AND s.station_id::text=farm.collection_gateway_evidence("
-        "coalesce((SELECT a.origin_gateway_id FROM farm.physical_sensor_assets a"
-        " WHERE a.organization_id=o.organization_id AND a.physical_asset_id=o.device_id),o.device_id))"
-        f"->>'station_id' AND ({stations})))",
+        f"(u.unit_id IS NOT NULL AND ({units})) OR (o.unit_id IS NULL AND EXISTS(SELECT 1 FROM"
+        " (SELECT farm.collection_gateway_evidence(coalesce((SELECT a.origin_gateway_id"
+        " FROM farm.physical_sensor_assets a WHERE a.organization_id=o.organization_id"
+        " AND a.physical_asset_id=o.device_id),o.device_id))->>'station_id' AS station_id) d"
+        " LEFT JOIN iot.stations s ON s.organization_id=o.organization_id AND s.station_id::text=d.station_id"
+        f" WHERE d.station_id IS NULL OR ({stations})))",
         [*params, *more],
     )
 
@@ -545,7 +552,7 @@ def order_views(tx, rows, facts=None):
     """给网页和小程序看的维修单；范围不是全公司的按塘成员白名单裁。"""
     if not rows:
         return []
-    whole = _order_scope(tx)[0] == "TRUE"
+    whole = _company_wide(tx)
     can_update = "collection.deploy" in tx.permissions()
     known = _order_devices(tx, rows, facts)
     blank = {"device_name": "盒子", "device_state": None, "gateway_id": None}
@@ -641,7 +648,7 @@ def list_orders(tx, *, status=None, device_id=None, unit_id=None, limit=200):
     if device_id:
         clauses.append("o.device_id=%s")
         params.append(device_id)
-    whole = _order_scope(tx)[0] == "TRUE"
+    whole = _company_wide(tx)
     if unit_id:
         tx.resource("unit", unit_id)
         clauses.append("o.unit_id=%s")

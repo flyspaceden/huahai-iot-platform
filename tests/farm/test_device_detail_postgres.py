@@ -255,22 +255,97 @@ def test_closed_order_without_the_matching_action_is_reminded(collection_scene):
     assert {(o["device_name"], o["device_state"], o["gateway_id"]) for o in listed} == {("多参数实物探头", None, None)}
 
 
+def test_moving_is_not_taking_off(collection_scene, monkeypatch):
+    """写了换新或报废，之后盒子只是换塘、探头只是换盒，照样提示；真的拆回再装上才算做过。"""
+    c = collection_scene
+    source, target = c.gateways
+    start = datetime.now(UTC) - timedelta(days=2)
+    closed = start + timedelta(days=1)
+    c.deploy(source)
+    c.deploy(target)
+    sensor = str(c.register()["physical_asset_id"])
+    wizard = add_box(c, {1: (start, 1)})  # 装机向导装的：只有计划，第一次换塘、换盒才有登记
+    planned = str(plan(c, wizard, start, {1: start + timedelta(hours=1)}))
+    finish(c, report(c, "GATEWAY", source), "REPLACED")
+    finish(c, report(c, "SENSOR", sensor), "RETIRED")
+    finish(c, report(c, "GATEWAY", wizard["gateway"]), "REPLACED")
+    finish(c, report(c, "SENSOR", planned), "REPLACED")
+    c.sql("UPDATE farm.device_work_orders SET closed_at=%s WHERE organization_id=%s", (closed, c.s.ids["org"]))
+
+    def reminded(gateway):
+        return sorted((n["action"], n.get("device_id")) for n in detail(c, gateway)["notices"]
+                      if n["code"] == "ORDER_FOLLOW_UP")
+
+    monkeypatch.setattr(device_board, "FOLLOW_UP_SINCE", start)
+    assert reminded(source) == [("REMOVE_PROBE", sensor), ("REPLACE_BOX", None)]
+    assert reminded(wizard["gateway"]) == [("REMOVE_PROBE", planned), ("REPLACE_BOX", None)]
+    when = closed + timedelta(hours=1)
+    c.deploy(source, c.s.ids["ua2"], when)
+    c.deploy(wizard["gateway"], c.s.ids["ua2"], when)
+    move_probe(c, sensor, source, target, when)
+    move_probe(c, planned, wizard["gateway"], target, when, address=8)
+    assert reminded(source) == reminded(wizard["gateway"]) == [("REPLACE_BOX", None)]
+    assert reminded(target) == sorted([("REMOVE_PROBE", sensor), ("REMOVE_PROBE", planned)])
+    body = c.command(cm.GatewayRetirement, [("GATEWAY", source)], occurred_at=when + timedelta(hours=1))
+    c.run(lambda tx: collection.detach(tx, source, body))
+    c.deploy(source, when=when + timedelta(hours=2))
+    assert reminded(source) == []
+
+
+def test_company_wide_means_the_members_scope(collection_scene):
+    """网页登录带着全部基地的清单，全公司的设备员仍是全公司；只管一口塘、多给了设备动作的人按塘给。"""
+    c = collection_scene
+    gateway, ids = c.gateways[0], c.s.ids
+    c.deploy(gateway, ids["ua"])
+    finish(c, report(c, "GATEWAY", gateway), "FIXED")
+    stations = [str(r["station_id"]) for r in c.sql(
+        "SELECT station_id FROM iot.stations WHERE organization_id=%s", (ids["org"],))]
+
+    def pages(user, listed=None):
+        def read(tx):
+            if listed is not None:
+                tx.iam_stations = listed
+            return (device_board.devices(tx), device_detail.detail(tx, gateway), device_board.list_orders(tx))
+        return c.run(read, user)
+
+    c.sql("UPDATE farm.company_memberships SET scope_mode='ALL_COMPANY' WHERE organization_id=%s AND user_id=%s",
+          (ids["org"], ids["peer"]))
+    for code in ("read", "deploy"):
+        c.s.grant(ids["peer"], "collection." + code, True)
+    assert not c.run(lambda tx: tx.is_company_permission_owner(), ids["peer"])
+    for listed in (None, stations):
+        board, page, orders = pages(ids["peer"], listed)
+        assert [board["scope"], page["scope"], orders["scope"]] == ["COMPANY"] * 3
+        assert page["technical"] and {"resolution_note", "assignee_id"} <= set(orders["items"][0])
+        assert {"resolution_note", "assignee_id"} <= set(page["orders"][0])
+
+    c.sql("UPDATE farm.company_memberships SET scope_mode='SCOPED' WHERE organization_id=%s AND user_id=%s",
+          (ids["org"], ids["peer"]))
+    _scope_peer_to(c, ids["ua"])
+    board, page, orders = pages(ids["peer"], [ids["a"]])
+    assert [board["scope"], page["scope"], orders["scope"]] == ["PONDS"] * 3
+    assert page["technical"] is None and page["box"]["serial_no"] is None
+    assert all(r["actor_name"] is None for r in page["records"])
+    assert "resolution_note" not in orders["items"][0] and orders["items"][0]["version"]
+
+
 def test_follow_up_rules_for_boxes():
     closed = datetime(2026, 12, 20, tzinfo=UTC)
     box_id = uuid4()
 
-    def follow(resolution, *, retirement=None, since=closed - timedelta(days=9)):
+    def follow(resolution, *, retirement=None, kept=True):
         order = {"order_id": uuid4(), "device_kind": "GATEWAY", "device_id": box_id, "status": "DONE",
                  "resolution": resolution, "closed_at": closed}
         box = SimpleNamespace(gateway_id=box_id, retirement=retirement,
-                              deployment=None if retirement else {"valid_from": since})
-        return [n["action"] for n in device_board.order_follow_ups([order], {box_id: box}, {}, AT)]
+                              deployment=None if retirement else {"valid_from": AT})
+        return [n["action"] for n in device_board.order_follow_ups(
+            [order], {box_id: box}, {}, AT, kept={str(box_id)} if kept else set())]
 
     assert follow("RETIRED") == ["RETIRE_BOX"]
     assert follow("RETIRED", retirement={"disposition": "DETACHED"}) == ["RETIRE_BOX"]  # 只拆回不算报废
     assert follow("RETIRED", retirement={"disposition": "SCRAPPED"}) == []
     assert follow("REPLACED") == ["REPLACE_BOX"]
-    assert follow("REPLACED", since=closed + timedelta(days=1)) == []  # 关单以后才装上的
+    assert follow("REPLACED", kept=False) == []  # 拆回过，或关单以后才装上的
     assert follow("REPLACED", retirement={"disposition": "DETACHED"}) == []
 
 
