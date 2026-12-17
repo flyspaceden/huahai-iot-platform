@@ -220,10 +220,10 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
     <p>先拔下这一路上的其他探头，只留要改地址的这只，并确认供电；改完再接回去。</p>
     {!preset && <p className="address-rules-note">下面是平台支持的改地址规则，不是扫描或自动识别出的传感器列表。采集型号请在“新增传感器”表单中选择。</p>}
     <div className="mutation-grid">
-      <Select label="改地址规则（支持的型号）" value={profile} disabled={busy || !!preset} onChange={event => { setProfile(event.target.value); setBus(soleBus(configuration)); setIsolated(false); if (event.target.value === 'HK_TH_ID_000A_V1') setNewAddress(4) }} options={profiles.map(item => ({ value: item.id, label: item.label }))} />
-      {configuration.buses.length > 1 && <Select label="接在哪一路" value={bus} disabled={busy || !!preset} placeholder="请选择" onChange={event => { setBus(event.target.value); setIsolated(false) }} options={configuration.buses.map(item => ({ value: item.bus_id, label: abbreviateIdentifier(busName(item.bus_id, configuration.buses.length)) }))} />}
-      <TextField label="改前硬件地址" type="number" min={1} max={247} value={oldAddress} disabled={busy || !!preset} onChange={event => { setOldAddress(Number(event.target.value)); setIsolated(false) }} />
-      <TextField label="改后硬件地址" type="number" min={1} max={247} value={newAddress} disabled={busy || !!preset} onChange={event => { setNewAddress(Number(event.target.value)); setIsolated(false) }} />
+      {!preset && <Select label="改地址规则（支持的型号）" value={profile} disabled={busy} onChange={event => { setProfile(event.target.value); setBus(soleBus(configuration)); setIsolated(false); if (event.target.value === 'HK_TH_ID_000A_V1') setNewAddress(4) }} options={profiles.map(item => ({ value: item.id, label: item.label }))} />}
+      {configuration.buses.length > 1 && <Select label="接在哪一路" value={bus} disabled={busy || !!preset} placeholder="请选择" onChange={event => { setBus(event.target.value); setIsolated(false) }} options={configuration.buses.map((item, index) => ({ value: item.bus_id, label: preset ? `第 ${index + 1} 路` : abbreviateIdentifier(busName(item.bus_id, configuration.buses.length)) }))} />}
+      <TextField label={preset ? '原来的地址' : '改前硬件地址'} type="number" min={1} max={247} value={oldAddress} disabled={busy || !!preset} onChange={event => { setOldAddress(Number(event.target.value)); setIsolated(false) }} />
+      <TextField label={preset ? '新地址' : '改后硬件地址'} type="number" min={1} max={247} value={newAddress} disabled={busy || !!preset} onChange={event => { setNewAddress(Number(event.target.value)); setIsolated(false) }} />
     </div>
     {!selectedBus && configuration.buses.length > 1 && <p role="alert">请选择接在哪一路</p>}
     {selectedBus && !supportedBus && <p role="alert">这一路的通信参数不是 9600、无校验、1 个停止位，不能在这里改地址。</p>}
@@ -232,7 +232,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
     <label className="confirm-line"><input type="checkbox" checked={isolated} disabled={busy} onChange={event => setIsolated(event.target.checked)} />我已现场确认：其他探头已从这一路断开，只有要改的探头连接并供电；型号与当前地址已核实。</label>
     {profile === 'HK_TH_ID_000A_V1' && <p className="address-maintenance-purpose">厂家规定：地址写入000A后，重新上电才生效。这里只写一次，不会修改000B波特率；随后必须核对旧、新地址。</p>}
     <div className="onboarding-actions">
-    <Button type="button" disabled={!valid || busy} onClick={() => { void start() }}>{profile === 'HK_TH_ID_000A_V1' ? '写入一次地址，随后重新上电核对' : '执行一次硬件改地址并核验'}</Button>
+    <Button type="button" disabled={!valid || busy} onClick={() => { void start() }}>{profile === 'HK_TH_ID_000A_V1' ? '写入一次地址，随后重新上电核对' : preset ? '改地址' : '执行一次硬件改地址并核验'}</Button>
     <Button type="button" disabled={busy} onClick={() => { setError(''); setLatestRefresh(value => value + 1) }}>刷新上一笔任务</Button>
     </div>
     {result && <div role="status"><p>请求编号：<code><Identifier value={String(result.request_id??'—')}/></code>；状态：{result.status === 'APPLIED' ? '写入及读回均已验证' : result.status === 'UNCERTAIN' ? '写入可能已发生，结果不确定，禁止直接重试' : result.status === 'FAILED' ? '写入前失败，请先排查接线和型号' : result.status === 'EXPIRED' ? '未执行或未收到可靠回报，请核对设备' : '等待盒子回报'}</p>

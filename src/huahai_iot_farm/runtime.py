@@ -350,6 +350,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.koi_fish", "farm.koi_fish_events", "farm.koi_fish_shows", "farm.koi_fish_photos",
             # 迁移 next/102：锦鲤月度养殖报告（列表接口、文件权限、koi-routine 生成任务都读这张表）
             "farm.koi_monthly_reports",
+            # 迁移 next/140：自动算作基地气象的探头（预警评价任务每轮读写）
+            "farm.alert_weather_auto_points",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
@@ -394,6 +396,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.sensor_platform_models()",
             # 迁移 next/138：没装完的盒子只能装回登记时那口塘
             "farm.gateway_unfinished_unit(uuid)",
+            # 迁移 next/140：去掉气象测点前，看别的探头还在不在写它
+            "farm.weather_point_in_use(uuid,uuid,text)",
             # 迁移 next/025：探头型号可读名
             "farm.sensor_template_model_names(text[])",
             # 迁移 next/026：盒子报废时隔离网关认证
