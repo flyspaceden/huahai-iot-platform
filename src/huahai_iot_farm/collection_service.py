@@ -493,10 +493,12 @@ def require_base_weather(tx, unit_id, devices):
         fail("BASE_BOX_WEATHER_ONLY", m.BASE_BOX_WEATHER_ONLY, 409)
 
 
-def _require_base_box(tx, gateway_id, when):
-    """登记写完以后看结果：盒子那时或现在在基地上的，设置里的、换过来还没存的都得是气象站。"""
-    places = [repo.current(tx, "GATEWAY", gateway_id, when), repo.current(tx, "GATEWAY", gateway_id)]
-    unit_id = next((p["unit_id"] for p in places if p and p["unit_id"] and _on_base(tx, p["unit_id"])), None)
+def _require_base_box(tx, gateway_id, chosen=None):
+    """登记写完以后看结果：盒子现在在基地上的，设置里的、换过来还没存的都得是气象站。
+    以前在基地上、现在不在的不看：现在的设置说明不了那时接着什么。chosen 是这次新选的地方，选基地的也要看。"""
+    place = repo.current(tx, "GATEWAY", gateway_id)
+    units = [(place or {}).get("unit_id"), chosen]
+    unit_id = next((unit for unit in units if unit and _on_base(tx, unit)), None)
     if unit_id is None:
         return
     gap = configuration_gap(tx, gateway_id)
@@ -949,10 +951,14 @@ def _write(
                     "related_change_ids": _json(value["related_change_ids"]),
                 }
             tx.insert(table, value)
-    if change_kind in {"DEPLOY", "REGISTER"}:
-        _require_base_box(tx, payload["gateway_id"], when)
+    if change_kind == "DEPLOY":
+        target = payload["target_unit_id"]
+        same = operation == "VOID" or old and str(old["payload"]["target_unit_id"]) == str(target)
+        _require_base_box(tx, payload["gateway_id"], None if same else target)
+    elif change_kind == "REGISTER":
+        _require_base_box(tx, payload["gateway_id"])
     elif change_kind == "TRANSFER":
-        _require_base_box(tx, payload["source_gateway_id" if operation == "VOID" else "target_gateway_id"], when)
+        _require_base_box(tx, payload["source_gateway_id" if operation == "VOID" else "target_gateway_id"])
     gateways = sorted(identifier for kind, identifier in resources if kind == "GATEWAY")
     return {
         "change_id": change_id,

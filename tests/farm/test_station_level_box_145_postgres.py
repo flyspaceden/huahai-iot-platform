@@ -452,6 +452,69 @@ def test_undoing_a_move_cannot_bring_other_probes_to_the_base(b, weather):
     assert unit_of(b, box) == b.ua2
 
 
+def change(b, operation, change_id, resources, **values):
+    expected = b.run(lambda tx: tx.with_base_units(lambda tx: repo.expected(tx, set(resources))))
+    return b.boss.send("POST", f"{FARM}{b.org}/collection/changes/{change_id}/{operation}", {
+        "client_command_id": str(uuid4()), "reason": "改以前的登记", "expected": expected, **values})
+
+
+def hours_ago(hours):
+    return datetime.now(UTC) - timedelta(hours=hours)
+
+
+def add_water(b, box, unit):
+    data(b.save(box, [*b.config(box)["devices"], b.probe(unit, 7)], unit))
+
+
+def sun_box_on_base(b, weather):
+    """三小时前从塘里挪到基地的气象盒子。返回 (盒子, 那条登记)。"""
+    box = b.add()
+    data(b.save(box, [b.probe(b.ua, 1, template=weather)]))
+    return box, data(deploy(b, box, hours_ago(3), target_station_id=str(b.s.ids["a"])), 201)["change_id"]
+
+
+def test_time_of_an_old_stay_on_the_base_can_be_corrected(b, weather):
+    box, stay = sun_box_on_base(b, weather)
+    data(deploy(b, box, hours_ago(2), target_unit_id=b.ua2), 201)
+    add_water(b, box, b.ua2)
+    data(change(b, "corrections", stay, [("GATEWAY", box)], occurred_at=hours_ago(2.5).isoformat()), 201)
+    assert unit_of(b, box) == b.ua2
+
+
+def test_move_between_the_base_and_now_can_be_undone(b, weather):
+    box, _ = sun_box_on_base(b, weather)
+    middle = data(deploy(b, box, hours_ago(2), target_unit_id=b.ua2), 201)["change_id"]
+    data(deploy(b, box, hours_ago(1), target_unit_id=b.ua), 201)
+    add_water(b, box, b.ua)
+    data(change(b, "voids", middle, [("GATEWAY", box)]), 201)
+    assert unit_of(b, box) == b.ua
+
+
+def test_time_of_an_old_probe_move_to_the_base_can_be_corrected(b, weather):
+    _, target, _ = on_base(b, weather)
+    source = b.add()
+    device = b.probe(b.ua, 3, template=weather)
+    data(b.save(source, [device]))
+    online(b, source, target)
+    sensor, before = b.physical(source, device["asset_id"]), datetime.now(UTC)
+    done = data(send(b, sensor, request(b, sensor, target)), 201)
+    data(deploy(b, target, target_unit_id=b.ua2), 201)
+    other, [water] = b.filled(7)
+    online(b, other, target)
+    data(send(b, water, request(b, water, target)), 201)
+    data(change(b, "corrections", done["change_id"],
+                [("SENSOR", sensor), ("GATEWAY", source), ("GATEWAY", target)], occurred_at=before.isoformat()), 201)
+
+
+def test_old_stay_in_a_pond_cannot_be_corrected_to_the_base(b, weather):
+    hidden, _, _ = on_base(b, weather)
+    box, _ = b.filled(1)
+    stay = data(deploy(b, box, hours_ago(3), target_unit_id=b.ua2), 201)["change_id"]
+    data(deploy(b, box, hours_ago(2), target_unit_id=b.ua), 201)
+    turned_down(change(b, "corrections", stay, [("GATEWAY", box)], occurred_at=hours_ago(3).isoformat(),
+                       target_unit_id=hidden))
+
+
 def test_only_weather_probes_move_to_the_box_on_the_base(b, weather):
     _, target, _ = on_base(b, weather)
     source, [water] = b.filled(2)
