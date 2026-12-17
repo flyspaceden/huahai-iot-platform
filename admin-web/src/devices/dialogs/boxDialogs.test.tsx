@@ -30,10 +30,12 @@ const snapshot = { desired_revision: 4, reported_revision: 4, sync_status: 'APPL
 
 describe('升级程序', () => {
   const state = { deployment_version: 2, deployment_id: 'd1', status: 'HEALTHY', active_version: '2.1.0', previous_version: '2.0.0', desired_version: null, capability_ready: true, hardware: 'ED1-V2' }
-  const releases = ['2.9.0', '2.10.0'].map(version => ({ version, target_hardware: 'ED1-V2' })).concat({ version: '3.0.0', target_hardware: 'ED2-V1' })
+  const releases = ['2.9.0', '2.10.0', '2.11.0'].map(version => ({ version, target_hardware: 'ED1-V2' })).concat({ version: '3.0.0', target_hardware: 'ED2-V1' })
+  // 2.11.0 只登记来试用，后端没标成最新
+  const bundles = [{ version: '2.10.0', hardware: 'ED1-V2', latest: true }, { version: '2.11.0', hardware: 'ED1-V2', latest: false }, { version: '3.0.0', hardware: 'ED2-V1', latest: true }]
 
-  it.each([['ROLLED_BACK', '已回退'], ['RECOVERY_REQUIRED', '需要现场恢复']])('%s 照原样显示；能升到这种盒子最新的版本，也能退回上一版', async (status, text) => {
-    answer({ '/application-state': { ...state, status }, '/gateway-app-releases': releases })
+  it.each([['ROLLED_BACK', '已回退'], ['RECOVERY_REQUIRED', '需要现场恢复']])('%s 照原样显示；升到后端标的最新版本，也能退回上一版', async (status, text) => {
+    answer({ '/application-state': { ...state, status }, '/gateway-app-releases': releases, '/gateway-install-bundles': bundles })
     const view = render(<UpgradeDialog {...props} />)
     expect(await screen.findByText(text)).toBeInTheDocument()
     expect(screen.getByText('2.1.0 → 2.10.0')).toBeInTheDocument()
@@ -42,17 +44,24 @@ describe('升级程序', () => {
     expect(api.mutate.mock.calls[0][2]).toEqual({ gateway_id: ids.box, release_version: '2.10.0', expected_version: 2 })
     view.unmount()
     render(<UpgradeDialog {...props} />)
-    fireEvent.click(await screen.findByRole('button', { name: '退回上一版' }))
+    fireEvent.click(await screen.findByRole('button', { name: '退回到 2.0.0' }))
     expect(screen.getByText('2.1.0 → 2.0.0')).toBeInTheDocument()
-    click('退回')
+    click('退回到 2.0.0')
     await waitFor(() => expect(paths()[1]).toBe('/gateway-app-deployments/d1/rollback'))
   })
 
   it('正在升级时不能再点', async () => {
-    answer({ '/application-state': { ...state, status: 'DOWNLOADING', desired_version: '2.10.0' }, '/gateway-app-releases': releases })
+    answer({ '/application-state': { ...state, status: 'DOWNLOADING', desired_version: '2.10.0' }, '/gateway-app-releases': releases, '/gateway-install-bundles': bundles })
     render(<UpgradeDialog {...props} />)
     expect(await screen.findByText(/正在下载/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /开始升级|退回/ })).not.toBeInTheDocument()
+  })
+
+  it('退回过以后，上一版比现在的新：写“升到”', async () => {
+    answer({ '/application-state': { ...state, active_version: '2.0.0', previous_version: '2.1.0' }, '/gateway-app-releases': releases, '/gateway-install-bundles': bundles })
+    render(<UpgradeDialog {...props} />)
+    expect(await screen.findByRole('button', { name: '升到 2.1.0' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /退回/ })).not.toBeInTheDocument()
   })
 })
 
@@ -71,11 +80,11 @@ it('改通信参数：先检查再存，这一路的探头位置版本加一', a
 
 describe('改探头地址', () => {
   const models = (address_profile: string | null) => ({ published: [{ organization_id: ids.org, model_name: 'A', template: { template_id: 'test-water-a', version: 1 }, address_profile }] })
-  const open = (profile: string | null, task: unknown = null) => {
-    answer({ '/configuration': snapshot, '/address-changes': task, '/sensor-model-templates': models(profile) })
+  const open = (profile: string | null, task: unknown = null, devices = configuration.devices) => {
+    answer({ '/configuration': { ...snapshot, payload: JSON.stringify({ schema: 1, revision: 4, ...configuration, devices }) }, '/address-changes': task, '/sensor-model-templates': models(profile) })
     render(<ChangeAddressDialog {...props} probe={probeDetail()} />)
   }
-  const task = { request_id: 'r', profile_id: 'LD758C_ID_0064_V1', bus_id: 'rs485-1', old_address: 1, new_address: 5 }
+  const task = { request_id: 'r', profile_id: 'LD758C_ID_0064_V1', bus_id: 'rs485-1', old_address: 1, new_address: 5, config_revision: 4 }
 
   it('型号不支持：直接说不能在这里改', async () => {
     open(null)
@@ -102,11 +111,60 @@ describe('改探头地址', () => {
     expect(screen.getByRole('button', { name: '执行一次硬件改地址并核验' })).toBeDisabled()
   })
 
-  it('探头写好了、盒子的设置还没存：接着存新地址', async () => {
+  it('别的探头的改址记录不当成这只的：新地址有别的探头在用', async () => {
+    open('LD758C_ID_0064_V1', { ...task, new_address: 2, status: 'APPLIED' })
+    expect(await screen.findByLabelText('改成')).toHaveValue('3')
+  })
+
+  it('别的探头的改址记录不当成这只的：那只已经取下，盒子设置比记录新', async () => {
+    open('LD758C_ID_0064_V1', { ...task, new_address: 2, status: 'APPLIED', config_revision: 3 }, [device('probe-water-1', 1)])
+    expect(await screen.findByLabelText('改成')).toHaveValue('2')
+    // 挑了同一个新地址，也要真的写一次
+    click('下一步')
+    await waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled())
+    expect(screen.queryByText(/写入及读回均已验证/)).not.toBeInTheDocument()
+    expect(api.mutate).not.toHaveBeenCalled()
+  })
+
+  it('上次探头写好了、设置还没存：接着存；不是这只的可以重新选', async () => {
     open('LD758C_ID_0064_V1', { ...task, status: 'APPLIED' })
-    fireEvent.click(await screen.findByRole('button', { name: '用新地址 5 继续' }))
-    await waitFor(() => expect(onDone).toHaveBeenCalledWith('地址已改成 5'))
-    const body = api.mutate.mock.calls[1][2] as { desired: CollectionConfig }
-    expect(body.desired.devices.map(item => item.modbus_address)).toEqual([5, 2])
+    expect(await screen.findByText(/盒子设置还没存/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重新选地址' })).toBeInTheDocument()
+    api.mutate.mockResolvedValue({ revision: 5 })
+    click('再存一次')
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('地址已改成 5，要重新校准'))
+    expect(paths()).toEqual([`/gateways/${ids.box}/address-changes/r/apply`])
+  })
+
+  it('写完自动存设置；存不上时说清楚，能再存，关掉前再确认', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      open('LD758C_ID_0064_V1')
+      fireEvent.click(await screen.findByRole('button', { name: '下一步' }))
+      await waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled())
+      const reads = api.read.getMockImplementation()!
+      api.read.mockImplementation(async (path: string) => path.includes('/address-changes/new') ? { ...task, request_id: 'new', new_address: 3, status: 'APPLIED' } : reads(path))
+      let saved = false
+      api.mutate.mockImplementation(async (path: string) => {
+        if (!path.includes('/apply')) return { request_id: 'new', status: 'PENDING' }
+        if (!saved) throw Object.assign(new Error('x'), { reasonCode: 'SCOPE_FORBIDDEN', status: 403 })
+        return { revision: 5 }
+      })
+      fireEvent.click(screen.getByRole('checkbox'))
+      await waitFor(() => expect(screen.getByRole('button', { name: '执行一次硬件改地址并核验' })).toBeEnabled())
+      click('执行一次硬件改地址并核验')
+      await vi.advanceTimersByTimeAsync(2100)
+      expect(await screen.findByRole('button', { name: '再存一次' })).toBeEnabled()
+      expect(screen.getByText(/盒子设置还没存，现在读不到数/)).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('没有权限')
+      fireEvent.click(screen.getAllByRole('button', { name: '关闭' }).at(-1)!)
+      expect(onDone).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: '仍然关掉' })).toBeInTheDocument()
+      click('先不关')
+      saved = true
+      click('再存一次')
+      await waitFor(() => expect(onDone).toHaveBeenCalledWith('地址已改成 3，要重新校准'))
+      expect(paths().at(-1)).toBe(`/gateways/${ids.box}/address-changes/new/apply`)
+    } finally { vi.useRealTimers() }
   })
 })

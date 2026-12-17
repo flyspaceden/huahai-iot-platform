@@ -73,7 +73,9 @@ describe('拆回或报废', () => {
     await pick(/^报废/)
     click('报废')
     expect(view.posts()).toHaveLength(0)
-    expect(screen.getByText(/不能恢复/)).toBeInTheDocument()
+    // 同一个位置连点两下也不能报废
+    expect(screen.getByRole('button', { name: '确认报废' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: '我知道报废后不能恢复' }))
     click('确认报废')
     await waitFor(() => expect(view.onDone).toHaveBeenCalledWith('已报废'))
     expect(view.posts()[0][0]).toBe(`/collection/gateways/${ids.box}/scraps`)
@@ -96,6 +98,7 @@ it('取下探头：二选一原因，不问时间', async () => {
   render(<RemoveProbeDialog {...view.props} detail={boxDetail()} probe={probe} />)
   expect(screen.getByRole('button', { name: '取下' })).toBeDisabled()
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(screen.getByText(/取下后不能撤销/)).toBeInTheDocument()
   await pick(/^坏了/)
   click('取下')
   await waitFor(() => expect(view.onDone).toHaveBeenCalledWith('已经取下', { pending: false }))
@@ -136,11 +139,11 @@ describe('换到别的盒子', () => {
 })
 
 describe('换一台新盒子', () => {
+  const spare = boxRow('NOT_INSTALLED', { name: '备用盒子' })
   const step = (code: Replacement['steps'][number]['code'], label: string, done: boolean) => ({ code, label, done })
   const progress = (state: Replacement['state'], moved: boolean, blocked: Replacement['blocked'] = null): Replacement => ({
-    replacement_id: 'r1', state, old_gateway_id: ids.box, new_gateway_id: ids.otherBox, blocked, steps: [step('PLACE', '装到原来的地方', true), step('MOVE_PROBES', '搬探头', moved)],
+    replacement_id: 'r1', state, old_gateway_id: ids.box, new_gateway_id: spare.gateway_id, blocked, pending_reason: state === 'DONE' ? '盒子离线' : null, steps: [step('PLACE', '装到原来的地方', true), step('MOVE_PROBES', '搬探头', moved)],
   })
-  const spare = boxRow('NOT_INSTALLED', { name: '备用盒子' })
 
   it('列同基地没装的和全新的；显示步骤，接着做到完；维修单选了报废的旧盒子直接报废', async () => {
     const view = setup((path, method) => method === 'GET' ? deviceBoard([boxRow(), otherBox(), spare, boxRow('NOT_INSTALLED', { device_id: 'far', gateway_id: 'far', station_id: ids.otherStation })])
@@ -151,17 +154,18 @@ describe('换一台新盒子', () => {
     expect(screen.getByRole('radio', { name: /接一台全新的/ })).toBeInTheDocument()
     expect(screen.getByText('旧盒子会报废，不能恢复。')).toBeInTheDocument()
     click('换上')
+    expect(await screen.findByText('换成 备用盒子。旧盒子会报废，不能恢复。')).toBeInTheDocument()
     expect(await screen.findByRole('list', { name: '换盒进度' })).toHaveTextContent('搬探头还没做')
     expect(screen.getByRole('note')).toHaveTextContent('新盒子还没收到设置')
     expect(view.posts()[0][2]).toMatchObject({ old_gateway_id: ids.box, new_gateway_id: spare.gateway_id, old_disposition: 'SCRAPPED', order_id: ids.order })
     click('接着做')
     fireEvent.click(await screen.findByRole('button', { name: '看新盒子' }))
-    expect(view.onDone).toHaveBeenCalledWith('换好了，探头和设置已搬到新盒子', { pending: false })
-    expect(new URLSearchParams(window.location.search).get('device_id')).toBe(ids.otherBox)
+    expect(view.onDone).toHaveBeenCalledWith('换好了，探头和设置已搬到新盒子，盒子上线后会收到新设置', { pending: true })
+    expect(new URLSearchParams(window.location.search).get('device_id')).toBe(spare.gateway_id)
   })
 
   it('上次没换完：打开就是进度，能接着做', async () => {
-    const view = setup(() => progress('OPEN', true))
+    const view = setup(path => path === '/device-board' ? deviceBoard([boxRow(), spare]) : progress('OPEN', true))
     render(<ReplaceBoxDialog {...view.props} detail={boxDetail({ box: { ...boxDetail().box, replacement_id: 'r1' } })} />)
     expect(await screen.findByRole('button', { name: '接着做' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '不换了' })).not.toBeInTheDocument()
@@ -169,10 +173,10 @@ describe('换一台新盒子', () => {
 
   it('接一台全新的：带上旧盒子和维修单去加盒子', async () => {
     const view = setup(() => deviceBoard([boxRow()]))
-    render(<ReplaceBoxDialog {...view.props} detail={boxDetail()} order={workOrder()} />)
+    render(<ReplaceBoxDialog {...view.props} detail={boxDetail()} order={workOrder({ resolution: 'RETIRED' })} />)
     await waitFor(() => expect(screen.getByRole('radio', { name: /接一台全新的/ })).toBeChecked())
     click('下一步')
-    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({ workspace: 'add-box', station_id: ids.station, unit_id: ids.unit, replace: ids.box, order_id: ids.order })
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toEqual({ workspace: 'add-box', station_id: ids.station, unit_id: ids.unit, replace: ids.box, old_disposition: 'SCRAPPED', order_id: ids.order })
     expect(view.posts()).toHaveLength(0)
   })
 })

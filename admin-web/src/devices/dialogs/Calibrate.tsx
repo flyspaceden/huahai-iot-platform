@@ -13,6 +13,7 @@ function Calibrate({ org, detail, probe, onClose, onDone }: BoxDialogProps) {
   const channels = probe?.channels.filter(channel => channel.enabled) ?? []
   const [chosen, setChosen] = useState(''), [channelId, setChannelId] = useState(channels.length === 1 ? channels[0].channel_id : ''), [saved, setSaved] = useState(false)
   if (!probe) return null
+  if (probe.state === 'DISABLED') return <DialogForm title="校准" description={probe.name} onClose={onClose}><p>这只探头已停用，先恢复再校准。</p></DialogForm>
   const channel = channels.find(item => item.channel_id === channelId)
   if (channel) return <ChannelCalibrationDialog target={{ gatewayId: detail.box.gateway_id, channelId, title: `${probe.name} ${channel.label}` }} onSaved={() => setSaved(true)} onClose={() => saved ? onDone('校准已存下') : onClose()}
     canWrite={pond?.canWrite === true && canDo({ functions, farm: new Set() }, org, 'CALIBRATE')} />

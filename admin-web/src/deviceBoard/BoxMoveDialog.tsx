@@ -42,7 +42,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
   units: MoveUnit[]
   onClose: () => void
   /** 有改动（全部完成或做了一部分）后关闭：给页面一句提示并刷新 */
-  onDone: (message: string) => void
+  onDone: (message: string, result?: { pending: boolean }) => void
 }) {
   // 打开时定下来：这个盒子上的探头、原处的其他盒子、同一基地里的其他地方
   const [probes] = useState(() => items.filter(d => d.kind === 'SENSOR' && d.installed && d.gateway_id === device.gateway_id))
@@ -212,7 +212,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
     const p = plan.current!
     const carried = probes.length - Object.keys(p.stays).length, stayed = Object.keys(p.stays).length
     const unsynced = !canSync && stayed ? '（设置还没发到盒子，发到以前没有读数，请到盒子页点“再发一次”）' : ''
-    onDone(`${install ? '已装上' : '已换地方'}：${deviceName(device)} → ${p.unit.name}${carried ? `，${carried} 只探头跟着一起换过去` : ''}${stayed ? `；${stayed} 只探头留在原处${unsynced}` : ''}。`)
+    onDone(`${install ? '已装上' : '已换地方'}：${deviceName(device)} → ${p.unit.name}${carried ? `，${carried} 只探头跟着一起换过去` : ''}${stayed ? `；${stayed} 只探头留在原处${unsynced}` : ''}。`, { pending: Boolean(unsynced) })
   }
 
   /** 中途关闭：照实说做到哪、哪些探头已接到原处的盒子但设置还没发到（盒子页会一直标出来）。 */
@@ -224,7 +224,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
     const waiting = list.filter(s => s.kind === 'transfer' && s.state === 'done' && !synced(s.probe)).map(s => deviceTitle(s.probe!))
     onDone(`还没换完：盒子还在原处（已完成 ${done} 步）。${waiting.length
       ? `${waiting.join('、')} 已接到原处的盒子，但设置还没发到，发到以前没有读数。${canSync ? '可以再点“换地方”接着做。' : '请到盒子页点“再发一次”。'}`
-      : '可以再点“换地方”接着做。'}`)
+      : '可以再点“换地方”接着做。'}`, { pending: waiting.length > 0 })
   }
 
   const title = `${verb} · ${deviceName(device)}`

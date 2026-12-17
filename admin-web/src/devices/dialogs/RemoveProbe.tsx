@@ -21,6 +21,6 @@ export function RemoveProbeDialog({ client, org, detail, probe, onClose, onDone 
   }
   return <DialogForm title="取下探头" description={`${detail.box.name} / ${probe.name}`} submitLabel="取下" danger disabled={!code} busy={busy} uncertain={uncertain} error={error} onSubmit={() => { void submit() }} onClose={onClose}>
     <div className="devices-options" role="radiogroup" aria-label="为什么取下">{REASONS.map(([value, label]) => <Option key={value} name="remove-reason" value={value} title={label} checked={code === value} onSelect={setCode} />)}</div>
-    <p className="devices-muted">以前的数据都保留。</p>
+    <p>取下后不能撤销。同一只装回来会当成新探头，曲线重新开始。以前的数据都保留。</p>
   </DialogForm>
 }

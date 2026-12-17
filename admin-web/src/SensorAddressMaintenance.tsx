@@ -35,15 +35,15 @@ const probeStatus = (probe: ReadProbe) => probe.status === 'OK' ? '已收到有�
   : probe.status === 'FAILED' && probe.error_code === 'SENSOR_RESPONSE_TIMEOUT' ? '未收到探头回复'
   : ({ PENDING: '等待处理', RESERVED: '等待执行', SENT: '等待盒子回报', FAILED: '读取失败，请核对回执', EXPIRED: '任务已过期' } as Record<string, string>)[probe.status] ?? '状态待核对'
 
-/** 写成了，或已经核对出现在的地址：不用再处理。 */
-const settled = (value: Result) => value.status === 'APPLIED' || value.reconciled_address != null
+/** 写成了、没做成，或已经核对出现在的地址：不用再处理。 */
+const settled = (value: Result) => ['APPLIED', 'FAILED', 'EXPIRED'].includes(value.status) || value.reconciled_address != null
 
-/** preset：改哪只、改成几已经定好，这四项锁住不让改。 */
+/** preset：改哪只、改成几已经定好，这四项锁住不让改；探头改好后自动调 onApplied，不用再点。 */
 export default function SensorAddressMaintenance({ gatewayId, configuration, ready, onApplied, preset }: {
   gatewayId: string
   configuration: CollectionConfig
   ready: boolean
-  onApplied: (address: number, busId: string) => void
+  onApplied: (address: number, busId: string, changeId: string) => void
   preset?: { profile: string; busId: string; oldAddress: number; newAddress: number }
 }) {
   const pondApi=usePondApi()
@@ -62,16 +62,19 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
   const [powerCycled, setPowerCycled] = useState(false)
   const [nowMs, setNowMs] = useState(Date.now())
   const generation = useRef(0)
+  /** 在这个窗口里写的或核对的那一条。 */
+  const handled = useRef('')
+  const isPreset = (value: Result) => !!preset && value.profile_id === profile && value.bus_id === bus && value.old_address === oldAddress && value.new_address === newAddress
   useEffect(() => () => { generation.current++ }, [])
   useEffect(() => {
     let active = true
     setResult(null); setBus(soleBus(configuration)); setProbes({}); setIsolated(false); setHistoryReady(false); setPowerCycled(false)
     void pondApi.read<Result | null>(`/gateways/${encodeURIComponent(gatewayId)}/address-changes`)
       .then(latest => { if (active) {
-        // 已经了结的别的任务和这次无关；没了结的不管是哪只探头的都要先核对
-        const same = preset && latest?.profile_id === profile && latest.bus_id === bus && latest.old_address === oldAddress && latest.new_address === newAddress
-        const value = preset && latest && settled(latest) && !same ? null : latest
+        // 记录里没有探头编号，四项相同也可能是别的探头的：已经了结的只认这个窗口里做的。没了结的不管是哪只的都要先核对
+        const value = preset && latest && settled(latest) && !(latest.request_id === handled.current && isPreset(latest)) ? null : latest
         setResult(value); setHistoryReady(true); setError('')
+        if (preset && value?.reconciled_address === newAddress) return onApplied(newAddress, bus, value.request_id)
         if (value && profiles.some(item => item.id === value.profile_id)) {
           setProfile(value.profile_id!)
           // 没做成的旧任务只带出型号和地址；多路时这次写哪一路由用户重选
@@ -119,6 +122,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
         request_id: crypto.randomUUID(), bus_id: bus, profile_id: profile,
         old_address: oldAddress, new_address: newAddress, isolation_confirmed: true,
       })
+      handled.current = submitted.request_id
       setResult({ ...submitted, profile_id: profile })
       for (let attempt = 0; attempt < 50; attempt++) {
         await new Promise(resolve => window.setTimeout(resolve, 2000))
@@ -126,6 +130,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
         const state = await pondApi.read<Result>(`${base}/${encodeURIComponent(submitted.request_id)}`)
         if (generation.current !== current) return
         setResult(state)
+        if (preset && state.status === 'APPLIED') return onApplied(newAddress, bus, submitted.request_id)
         if (['APPLIED', 'FAILED', 'UNCERTAIN', 'EXPIRED'].includes(state.status)) return
       }
       setError('本次任务尚无可靠回报。请勿重复点击；先按请求编号查看后台状态和探头实际地址。')
@@ -181,6 +186,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
         'POST', { old_probe_id: probes.old.request_id, new_probe_id: probes.next.request_id,
           isolation_confirmed: true },
       )
+      handled.current = result.request_id
       setLatestRefresh(value => value + 1)
     } catch (reason) {
       setError(uiError(reason, '核对证据不足，未解除不确定状态。'))
@@ -219,7 +225,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
       {result.write_echo_hex && <p>写入回显：<code>{result.write_echo_hex}</code></p>}
       {result.after_hex && <p>写后地址读回：<code>{result.after_hex}</code></p>}
       {result.probe_hex && <p>新地址试读：<code>{result.probe_hex}</code></p>}
-      {result.status === 'APPLIED' && <><p>现在可接回其他探头，{preset ? `这只探头现在是地址 ${result.new_address}。` : `再使用新地址 ${result.new_address} 建立采样配置。改址成功不等于配置已发布或数据已入库。`}</p><div className="onboarding-actions">{confirmedBus && <Button variant="primary" type="button" onClick={() => result.new_address && onApplied(result.new_address, confirmedBus)}>{preset ? `用新地址 ${result.new_address} 继续` : '用新地址新增采样配置'}</Button>}<Button type="button" onClick={() => { setResult(null); setBus(soleBus(configuration)); setIsolated(false) }}>{preset ? '重新改一次' : '开始另一只探头'}</Button></div></>}
+      {result.status === 'APPLIED' && <><p>现在可接回其他探头，{preset ? `这只探头现在是地址 ${result.new_address}。` : `再使用新地址 ${result.new_address} 建立采样配置。改址成功不等于配置已发布或数据已入库。`}</p><div className="onboarding-actions">{confirmedBus && <Button variant="primary" type="button" onClick={() => result.new_address && onApplied(result.new_address, confirmedBus, result.request_id)}>{preset ? `用新地址 ${result.new_address} 继续` : '用新地址新增采样配置'}</Button>}<Button type="button" onClick={() => { setResult(null); setBus(soleBus(configuration)); setIsolated(false) }}>{preset ? '重新改一次' : '开始另一只探头'}</Button></div></>}
       {result.status === 'UNCERTAIN' && result.reconciled_address == null && <div>
         {hkPowerCycleRequired ? <><p role="alert"><strong>{result.error_code === 'ADDRESS_POWER_CYCLE_REQUIRED' ? '地址写入已有回显，等待重新上电核对。' : '本次写入结果尚未确认，需重新上电后核对地址。'}</strong> 保持只连接汇控探头。断电后重新上电，再确认旧、新地址；现在不能算改址完成，也不得再次写入。</p><label className="confirm-line"><input type="checkbox" checked={powerCycled} disabled={busy} onChange={event => setPowerCycled(event.target.checked)} />我已给目标汇控探头断电并重新上电，仍只连接这一只探头。</label>{!hkReadbackReady && <p role="status">重新上电后，待原控制任务窗口结束，再只读核对；不会自动重复写地址。</p>}</> : <p role="alert">本次可能已写入硬件。保持只有目标探头接线，用后台分别只读旧、新地址；一边读通、另一边超时才可审计地解除不确定状态。不得直接重试写入。</p>}
         <Button type="button" disabled={!isolated || busy || !hkReadbackReady} onClick={() => { void readAddress('old') }}>只读核对旧地址 {result.old_address}</Button>
@@ -229,7 +235,7 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
         <Button type="button" disabled={!complementary || !isolated || busy || !hkReadbackReady} onClick={() => { void reconcile() }}>提交只读证据并解除不确定状态</Button>
       </div>}
       {result.status === 'UNCERTAIN' && result.reconciled_address != null && <div><p role="status">已用两次只读任务核对：目标探头当前地址为 {result.reconciled_address}。原改址结果仍保留“不确定”历史，不伪装成写入成功。</p>
-        {confirmedBus && result.reconciled_address === result.new_address && <Button variant="primary" type="button" onClick={() => result.reconciled_address && onApplied(result.reconciled_address, confirmedBus)}>{preset ? `用新地址 ${result.reconciled_address} 继续` : '用核对后的地址新增采样配置'}</Button>}
+        {confirmedBus && result.reconciled_address === result.new_address && <Button variant="primary" type="button" onClick={() => result.reconciled_address && onApplied(result.reconciled_address, confirmedBus, result.request_id)}>{preset ? `用新地址 ${result.reconciled_address} 继续` : '用核对后的地址新增采样配置'}</Button>}
         <Button type="button" onClick={() => { setResult(null); setProbes({}); setBus(soleBus(configuration)); setIsolated(false) }}>{preset ? '重新改一次' : '开始另一笔维护任务'}</Button>
       </div>}
     </div>}
