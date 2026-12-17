@@ -98,6 +98,28 @@ def _boxes(tx):
     return result
 
 
+def _cameras(tx, station_id, units):
+    """(登记过的相机数, 有视角对着的地块)。相机含已拆除的：拆完还要能看旧照片。
+    看不到任何地块的人没有摄像头。建相机表的迁移 120 还没执行时相机数为 None，不能让基地页报错。"""
+    if not any(u["unit_type"] == "FIELD" for u in units):
+        return 0, set()
+    if not tx.one("SELECT to_regclass('farm.cameras') IS NOT NULL AS ready")["ready"]:
+        return None, set()
+    total = tx.one("SELECT count(*) AS n FROM farm.cameras WHERE organization_id=%s AND station_id=%s",
+                   (tx.org, station_id))["n"]
+    if not total:
+        return 0, set()
+    rows = tx.all(
+        """SELECT DISTINCT unit_id FROM (
+            SELECT DISTINCT ON (v.camera_id,v.preset_no) v.unit_id FROM farm.camera_views v
+            JOIN farm.cameras c ON c.camera_id=v.camera_id
+            WHERE v.organization_id=%s AND c.organization_id=%s AND c.station_id=%s
+            ORDER BY v.camera_id,v.preset_no,v.created_at DESC,v.view_id DESC) latest""",
+        (tx.org, tx.org, station_id),
+    )
+    return total, {row["unit_id"] for row in rows}
+
+
 def _base(station, units, boxes):
     """units 是这个基地里看得到的塘和地块。"""
     active = [u["unit_type"] for u in units if u["status"] == "ACTIVE"]
@@ -142,6 +164,7 @@ def detail(tx, station_id) -> dict:
         " WHERE organization_id=%s AND station_id=%s",
         (tx.org, station_id),
     ) if "iot.weather.read" in tx.permissions() else None
+    cameras, watched = _cameras(tx, station_id, units)
     return {
         **_base(station, units, boxes),
         # 坐标和监测范围与后台基地接口同形：坐标是数字，范围原样给
@@ -154,9 +177,12 @@ def detail(tx, station_id) -> dict:
             {
                 **{key: value for key, value in u.items() if key != "station_id"},
                 "boxes": None if boxes is None else boxes.get(str(u["unit_id"]), []),
+                # 有没有摄像头视角（每个相机位置的最新版本）对着这块地
+                "has_cameras": u["unit_type"] == "FIELD" and u["unit_id"] in watched,
             }
             for u in units
         ],
         # 已登记成气象来源的测点数（不含天气预报）；没有 iot.weather.read 时为 0
         "weather_sources": weather["n"] if weather else 0,
+        "cameras": cameras,
     }

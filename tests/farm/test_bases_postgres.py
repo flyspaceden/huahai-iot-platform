@@ -10,7 +10,8 @@ from uuid import UUID, uuid4
 import pytest
 from field_scene import make_field, member_with
 from insurer_scene import grant, ins, platform, scene  # noqa: F401
-from people_scene import data, new_phone
+from people_scene import command, data, new_phone
+from test_camera_registry_postgres import camera, make_box
 from test_insurer_records_postgres import _stock
 from test_koi_fast_series_045_postgres import gateway
 
@@ -135,7 +136,7 @@ def places(ins):  # noqa: F811
     s.person("全公司场长", "MANAGER", phone=new_phone(), scope_mode="ALL_COMPANY")
     s.person("空组组长", "MANAGER", phone=new_phone(), scopes=[("group", str(empty_group))])
     return SimpleNamespace(
-        path=s.path, owner=ins.farm, group_member=s.client("组员"),
+        scene=s, path=s.path, owner=ins.farm, group_member=s.client("组员"),
         empty_group_member=s.client("空组组长"), whole_company=s.client("全公司场长"),
         platform=s.client("platform"),
         no_device=member_with(ins, ["production.read"], units=[ins.pond_a]),
@@ -229,3 +230,35 @@ def test_member_without_device_permission_gets_no_box_state(places):
     assert unit(detail, "1号塘")["boxes"] is None
     # 只分到一口塘：看得到塘所在的组，但不能在里面新建
     assert [(g["name"], g["can_add"]) for g in detail["groups"]] == [("单独一组", False)]
+
+
+def test_cameras_are_counted_and_point_at_their_field(places):
+    path, url = places.path, places.path(f"/bases/{places.station}")
+    before = data(places.owner.get(url))
+    assert before["cameras"] == 0 and not any(u["has_cameras"] for u in before["units"])
+    field = unit(before, "荔枝一区")["unit_id"]
+    cameras = path(f"/units/{field}/cameras")
+    one = data(places.owner.post(cameras, json=camera(make_box(places.station))))
+    assert data(places.owner.post(path(f"/units/{field}/camera-views"), json=command(
+        camera_id=one["camera_id"], preset_no=None, purpose="PANORAMA", name="北全景")))["active"] is True
+    # 拆掉的也算：以前的照片还要能看
+    data(places.owner.put(f"{cameras}/{one['camera_id']}", json=command(
+        expected_version=1, model=one["model"], lan_address=one["lan_address"], status="REMOVED")))
+    after = data(places.owner.get(url))
+    assert after["cameras"] == 1
+    assert [u["name"] for u in after["units"] if u["has_cameras"]] == ["荔枝一区"]
+    assert data(places.owner.get(path(f"/bases/{places.other_station}")))["cameras"] == 0
+    # 只管一口塘的人看不到地块，也就没有摄像头
+    only_pond = data(places.group_member.get(url))
+    assert only_pond["cameras"] == 0 and [u["has_cameras"] for u in only_pond["units"]] == [False]
+    # 别家公司的负责人看不到这个基地
+    s, org = places.scene, uuid4()
+    with platform() as c:
+        c.execute("INSERT INTO iot.organizations(organization_id,name) VALUES(%s,'示例果园二')", (org,))
+        c.execute("UPDATE iot.organizations SET status='ACTIVE' WHERE organization_id=%s", (org,))
+    mine, s.ids.org = s.ids.org, org
+    s.person("别家负责人", "COMPANY_ADMIN", phone=new_phone(), scope_mode="ALL_COMPANY", owner_of=True)
+    stranger = s.client("别家负责人")
+    assert stranger.get(s.path(f"/bases/{places.station}")).status_code == 404
+    s.ids.org = mine
+    assert stranger.get(url).status_code in (403, 404)
