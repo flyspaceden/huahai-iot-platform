@@ -483,6 +483,7 @@ def test_public_sync_cannot_disclose_private_drill_receipt_even_to_original_acto
     response = {"run_id": str(tx.run_id), "unit_id": str(tx.unit), "phase": {"label": "PRIVATE_DRILL"}}
     receipt = {"receipt_id": uuid4(), "route_key": f"alert-drill-step:{tx.run_id}", "response": response}
     tx.one = lambda *args: receipt
+    tx.with_base_units = lambda callback: callback(tx)
     app = create_farm_app(
         lambda: pytest.fail("不连接数据库"),
         private_storage_root=tmp_path,
