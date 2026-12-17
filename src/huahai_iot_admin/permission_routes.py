@@ -58,6 +58,8 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
         if query and query.get("initial") == "true" and (head == "gateway-install-bundles" and read or
                 head == "gateway-onboardings" and (read or relative != "/gateway-onboardings")):
             return RoutePermission("gateway:create")
+        if method == "POST" and relative == "/gateway-onboardings/lookup":
+            return RoutePermission("gateway:create")
         if method == "POST" and relative == "/gateway-onboardings":
             return RoutePermission("gateway:update" if body and body.get("gateway_id") is not None else "gateway:create")
         if method == "POST" and relative == "/gateways":

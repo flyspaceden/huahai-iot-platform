@@ -25,6 +25,7 @@ UP = NEXT / "130_gateway_hardware_models.sql"
 DOWN = NEXT / "rollback/130_gateway_hardware_models_down.sql"
 UP_131 = NEXT / "131_gateway_multi_bus.sql"
 DOWN_131 = NEXT / "rollback/131_gateway_multi_bus_down.sql"  # 131 还在时 130 不许回退
+DOWN_138 = NEXT / "rollback/138_gateway_install_restart_down.sql"  # 138 改过 130 的函数体，要先退
 ED1 = {"hardware": "ED1-V2", "vendor_firmware": "2.1.6", "free_bytes": 524288}
 ED2 = {"hardware": "ED2-V1", "vendor_firmware": "0.1.1", "free_bytes": 1572864}
 ED1_UNAME = "HaaS506-ED1 module V2.1.6 with ESP32S3"
@@ -249,6 +250,7 @@ def test_130_retired_profile_is_refused_and_lists_carry_model_fields(scene):
             "bus_ids": ["rs485-1", "rs485-2"],
             "uname_machine": ED2_UNAME,
             "min_free_bytes": 1572864,
+            "latest": True,
         }
     s.conn.execute("UPDATE iot.gateway_hardware_profiles SET status='RETIRED' WHERE hardware='ED2-V1'")
     for rows in lists():
@@ -445,6 +447,7 @@ def test_130_attributes_and_grants_are_minimal(scene):
 
 def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
     s = scene
+    run_file(s, DOWN_138)
     run_file(s, DOWN_131)
     applied = functions(s)
     run_file(s, UP)  # 已执行过：再跑一遍什么都不变
@@ -508,6 +511,7 @@ def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
 
 def test_130_aborts_when_a_body_is_not_the_reviewed_one(scene):
     s = scene
+    run_file(s, DOWN_138)
     run_file(s, DOWN_131)
     run_file(s, DOWN)
     definition = s.conn.execute("SELECT pg_get_functiondef(to_regprocedure(%s))", (INITIAL_BODY,)).fetchone()[
