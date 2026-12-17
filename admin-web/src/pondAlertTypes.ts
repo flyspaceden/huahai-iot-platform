@@ -4,7 +4,8 @@ export interface PondAlert {
   unit_id: string
   station_id: string
   base_name: string
-  pond_code: string
+  /** 塘口编号；地块可以没有编号，这时是 null，位置按名称写 */
+  pond_code: string | null
   pond_name: string
   alert_type: string
   type_label: string

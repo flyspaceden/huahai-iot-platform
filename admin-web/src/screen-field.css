@@ -27,10 +27,12 @@
 .screens-shell .sf-tiles--four{grid-template-columns:repeat(4,minmax(0,1fr))}
 .screens-shell .sf-tiles--three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .screens-shell .sf-tiles--weather{grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--sp-4)}
-/* 气象七项排成一行、标题栏压紧（左栏放三块读数和化验，尽量少占高度） */
+.screens-shell .sf-tiles--weather-more{grid-template-columns:repeat(8,minmax(0,1fr))}
+/* 气象七项（站上带二氧化碳时八项）排成一行、标题栏压紧（左栏放三块读数和化验，尽量少占高度） */
 .screens-shell .sf-weather .sf-body{padding:var(--sp-4) var(--sp-8) var(--sp-8)}
 .screens-shell .platform-command .sf-weather>header{min-height:32px;padding:var(--sp-4) var(--sp-16)}
 .screens-shell .sf-tiles--weather .sf-tile{padding:2px 6px;gap:0}
+.screens-shell .sf-tiles--weather-more .sf-tile{padding:2px var(--sp-4)}
 .screens-shell .sf-tiles--weather .sf-value b{font-size:var(--fs-16)}
 .screens-shell .sf-tiles--weather .sf-value{flex-wrap:wrap;column-gap:2px}
 .screens-shell .sf-tiles--weather .sf-tile>small{line-height:1.3}

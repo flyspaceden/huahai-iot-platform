@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { nutrientConclusion, parseScreenFieldSnapshot, type NutrientItem } from './screenFieldData'
+import { fieldSensing, nutrientConclusion, parseScreenFieldSnapshot, type NutrientItem } from './screenFieldData'
 import { catalogWith, fieldIds, fieldSnapshotFixture } from './screenField.fixtures'
 
 const GRADES: Record<string, number> = { 丰富: 1, 较丰富: 2, 中等: 3, 偏低: 4, 缺乏: 5, 极缺: 6 }
@@ -29,4 +29,11 @@ it('地块快照核对单元和授权范围', () => {
   // 后端修完后的新状态：读数被白名单排除、气象未发布
   const gated = { ...fieldSnapshotFixture(), readings: fieldSnapshotFixture().readings.map(item => ({ ...item, value_text: null, observed_at: null, state: 'NOT_PUBLISHED' })), weather: { configured: true, items: [] }, module_status: { readings: 'OK', weather: 'NOT_PUBLISHED', nutrients: 'OK', alerts: 'OK' } }
   expect(parseScreenFieldSnapshot(gated, catalog, fieldIds.a).module_status.weather).toBe('NOT_PUBLISHED')
+})
+
+it('感知能力页的观测带上气象站的二氧化碳', () => {
+  const full = fieldSnapshotFixture()
+  const co2 = { code: 'co2', label: '二氧化碳', value_text: '757', unit: 'ppm', observed_at: new Date().toISOString(), state: 'AVAILABLE' as const }
+  const field = parseScreenFieldSnapshot({ ...full, weather: { ...full.weather, items: [...full.weather.items, co2] } }, catalogWith(['POND', 'FIELD']), fieldIds.a)
+  expect(fieldSensing(field).observations.find(item => item.metric_code === 41107)).toMatchObject({ metric_name: '二氧化碳', value_text: '757', unit: 'ppm' })
 })

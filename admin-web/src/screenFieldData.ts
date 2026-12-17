@@ -75,8 +75,8 @@ export function parseScreenFieldSnapshot(raw: unknown, catalog: ScreenPondCatalo
   }
 }
 
-// 气象七项的项名 → 指标编码（与后端 weather_observed.ITEMS 一致），感知能力页按编码归类
-const WEATHER_CODES: Record<string, number> = { air_temp: 41101, humidity: 41102, pressure: 41103, wind_speed: 41104, wind_dir: 41115, rain_24h: 41117, light: 41105 }
+// 气象各项的项名 → 指标编码（与后端 weather_observed.ITEMS、EXTRA_ITEMS 一致），感知能力页按编码归类
+const WEATHER_CODES: Record<string, number> = { air_temp: 41101, humidity: 41102, pressure: 41103, wind_speed: 41104, wind_dir: 41115, rain_24h: 41117, light: 41105, co2: 41107 }
 /** 地块快照 → 感知能力页的观测：只取有数值的项（后端只给真实设备的合格读数），没有数据的不补。 */
 export function fieldSensing(field: ScreenFieldSnapshot) {
   const shown = (item: { state: string; value_text: string | null }) => (item.state === 'AVAILABLE' || item.state === 'STALE') && !!item.value_text

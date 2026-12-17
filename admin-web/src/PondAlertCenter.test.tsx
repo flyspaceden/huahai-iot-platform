@@ -185,3 +185,10 @@ it('旧接口缺少覆盖字段时显示尚未核实，不补成0塘', async () 
   expect(screen.queryByText('基础预警未配置 0 塘')).not.toBeInTheDocument()
   expect(screen.queryByText('探头接入尚未核实 0 塘')).not.toBeInTheDocument()
 })
+
+it('地块没有塘口编号时按名称显示，整页预警不因此读取失败', async () => {
+  const request = vi.fn().mockResolvedValue({ ...sample, items: [{ ...sample.items[0], pond_code: null, pond_name: '龙眼一区', type_label: '土壤湿度偏低' }] })
+  render(<PondAlertCenter client={clientFor(request)} company="company-a" allowed />)
+  expect(await screen.findByText('龙眼一区')).toBeVisible()
+  expect(screen.queryByText(/预警数据未完整读取/)).toBeNull()
+})

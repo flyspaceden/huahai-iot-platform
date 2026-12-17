@@ -111,3 +111,47 @@ it('无权看化验和预警时，一览表和预警摘要都写清楚', async (
   expect(screen.queryByText('未化验')).toBeNull()
   expect(within(screen.getByRole('region', { name: '本地块预警摘要' })).getByText('当前无权查看本地块预警')).toBeInTheDocument()
 })
+
+it('地块没有塘口编号时，本基地其他紧急预警照常读出来，不写“读取失败”', async () => {
+  // 线上真实情况：地块的 pond_code 是 null；本地块自己的严重预警也在这份里，要去掉
+  const critical = (unit: string, name: string, alert: string) => ({ ...pondCritical().items[0], alert_id: alert, unit_id: unit, pond_code: null, pond_name: name, type_label: '重旱' })
+  const own = critical(fieldIds.a, '荔枝一区', fieldIds.alert)
+  let items = [own, critical(fieldIds.b, '荔枝二区', fieldIds.weatherAlert)]
+  const base = api.request.getMockImplementation()!
+  api.request.mockImplementation((path: string) => path.includes('pond-critical-alerts') ? Promise.resolve({ ...pondCritical(), items }) : base(path))
+  const open = async () => {
+    const view = renderCommand()
+    await screen.findByRole('option', { name: '荔枝一区' })
+    fireEvent.change(screen.getByLabelText('选择塘口或地块'), { target: { value: fieldIds.a } })
+    return view
+  }
+  const first = await open()
+  const other = await screen.findByRole('region', { name: '本基地其他位置紧急摘要' })
+  await waitFor(() => expect(within(other).getByText(/荔枝二区/)).toBeInTheDocument())
+  expect(within(other).queryByText(/荔枝一区/)).toBeNull()
+  expect(screen.queryByText('本基地其他紧急预警读取失败')).toBeNull()
+  first.unmount()
+  window.localStorage.clear()
+  items = [own]
+  await open()
+  expect(await screen.findByText('本基地其他位置暂无紧急预警')).toBeInTheDocument()
+})
+
+it('气象站带二氧化碳时多一格，没带的仍是七格', async () => {
+  const full = fieldSnapshotFixture()
+  const co2 = { code: 'co2', label: '二氧化碳', value_text: '757', unit: 'ppm', observed_at: new Date().toISOString(), state: 'AVAILABLE' as const }
+  fieldSnapshot = { ...full, weather: { ...full.weather, items: [...full.weather.items, co2] } }
+  const first = renderCommand()
+  await screen.findByRole('option', { name: '荔枝一区' })
+  fireEvent.change(screen.getByLabelText('选择塘口或地块'), { target: { value: fieldIds.a } })
+  const tile = (await screen.findByText('二氧化碳')).closest('.sf-tile')!
+  expect(tile).toHaveTextContent('757ppm')
+  expect(tile.parentElement!.children).toHaveLength(8)
+  expect(tile.parentElement).toHaveClass('sf-tiles--weather-more')
+  first.unmount()
+  fieldSnapshot = full
+  renderCommand()
+  const light = (await screen.findByText('光照强度')).closest('.sf-tile')!
+  expect(light.parentElement!.children).toHaveLength(7)
+  expect(light.parentElement).not.toHaveClass('sf-tiles--weather-more')
+})
