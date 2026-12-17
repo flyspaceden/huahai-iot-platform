@@ -376,3 +376,17 @@ def test_published_template_change_requires_explicit_fresh_channel_binding_not_c
     assert valid.configuration.revision == 3
     assert {channel.binding_revision for channel in valid.configuration.spec.devices[0].channels} == {2}
     assert {channel.binding_revision for channel in previous.spec.devices[0].channels} == {1}
+
+
+def test_platform_model_conflict_on_gateway_swap_says_so():
+    from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+    from huahai_iot_farm.collection_configuration import TEMPLATE_CONFLICT_MESSAGE, _call
+
+    def refuse():
+        raise MetadataRepositoryError(409, "TEMPLATE_PLATFORM_CONFLICT", "database")
+
+    with pytest.raises(FarmError) as caught:
+        _call(refuse)
+    assert (caught.value.status, caught.value.code, caught.value.message) == (
+        409, "TEMPLATE_PLATFORM_CONFLICT", TEMPLATE_CONFLICT_MESSAGE,
+    )
