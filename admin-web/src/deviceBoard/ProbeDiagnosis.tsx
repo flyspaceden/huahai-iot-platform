@@ -5,7 +5,7 @@
 import { probeReferenceName } from '../probeReference'
 import { useEffect, useRef, useState } from 'react'
 import { usePondApi } from '../AdminPondContext'
-import type { CollectionConfig, PhysicalSensor, Snapshot } from '../SensorConfigurationWorkspace'
+import type { CollectionConfig, PhysicalSensor, Snapshot } from '../collectionConfig'
 import type { ProtocolMetric } from '../types'
 import { busName, soleBus } from '../busName'
 import { Button, Select } from '../design'

@@ -3,7 +3,7 @@
 import { createRoot } from 'react-dom/client'
 import { adminApi } from '../api'
 import SensorOnboardingWorkspace from '../SensorOnboardingWorkspace'
-import type { CollectionConfig, Reading } from '../SensorConfigurationWorkspace'
+import type { CollectionConfig, Reading } from '../collectionConfig'
 import type { Draft } from '../SensorTemplateWorkspace'
 import type { Station, Gateway, ProtocolMetric } from '../types'
 import '../styles.css'

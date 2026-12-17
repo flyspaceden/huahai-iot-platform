@@ -1,6 +1,6 @@
 import Identifier from './Identifier'
 import type { ReactNode } from 'react'
-import { collectionTime } from './FarmCollectionEquipment'
+import { collectionTime } from './collectionTime'
 import './batch-trace-detail.css'
 
 type Row = Record<string, unknown>

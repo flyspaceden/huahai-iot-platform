@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { canSyncConfig, deviceName, deviceTitle, isUncertain } from './api'
+import { canSyncConfig, deviceName, deviceTitle } from './api'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient, FarmRequestError } from '../api/farm'
 import DeviceBoardWorkspace from './DeviceBoardWorkspace'
@@ -621,14 +621,6 @@ it('“同步配置”权限与导入接口一致：gateway:update、sensor:upda
       { organization_id: 'p', surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['sensor:update'], version: 1, is_company_permission_owner: false }] } as unknown as FunctionAccess
   expect(canSyncConfig(multi, 'o')).toBe(true)
   expect(canSyncConfig(multi, 'p')).toBe(false)
-})
-
-it('结果不明的判断：网络断开、5xx、响应读不出、请求被中止', () => {
-  expect(isUncertain(new FarmRequestError('NETWORK_UNAVAILABLE', 'x'))).toBe(true)
-  expect(isUncertain(new FarmRequestError('ADMIN_HTTP_503', 'x', 503))).toBe(true)
-  expect(isUncertain(new FarmRequestError('ADMIN_RESPONSE_INVALID', 'x', 200))).toBe(true)
-  expect(isUncertain(Object.assign(new Error('aborted'), { name: 'AbortError' }))).toBe(true)
-  expect(isUncertain(new FarmRequestError('VERSION_CONFLICT', 'x', 409))).toBe(false)
 })
 
 it('回到设备中心时去掉只给加盒子 / 加探头用的参数（replaceState），保留公司', async () => {

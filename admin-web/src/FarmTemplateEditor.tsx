@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AssetDialog } from './AssetWorkspace'
+import { AssetDialog } from './AssetDialog'
 import { FarmRequestError, farmError, type FarmClient } from './api/farm'
 import { formulaTemplateVersions } from './FormulaWorkspace'
 import type { FarmBootstrap } from './farmTypes'

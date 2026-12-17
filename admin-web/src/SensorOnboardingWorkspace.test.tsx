@@ -3,7 +3,7 @@ import {renderPond as render} from './test/pondScope'
 import { webcrypto } from 'node:crypto'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import SensorOnboardingWorkspace, { onboardingReading } from './SensorOnboardingWorkspace'
-import type { CollectionConfig, PhysicalSensor, Reading, Snapshot } from './SensorConfigurationWorkspace'
+import type { CollectionConfig, PhysicalSensor, Reading, Snapshot } from './collectionConfig'
 import type { Station, Gateway } from './types'
 
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))

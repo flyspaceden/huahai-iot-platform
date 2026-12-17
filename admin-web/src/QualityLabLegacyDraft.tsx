@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import { AssetDialog } from './AssetWorkspace'
+import { AssetDialog } from './AssetDialog'
 import QualityFile from './QualityFile'
 import { farmError, type FarmClient } from './api/farm'
 import { QualityReadStatus, useQualityRead } from './qualityReportRead'

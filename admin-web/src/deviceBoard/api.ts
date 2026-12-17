@@ -120,16 +120,6 @@ export const transferErrors: Record<string, string> = {
   GATEWAY_ACTIVE_SENSORS_PRESENT: '这个盒子在旧版传感器登记里还有在用的传感器，请先在“网关”页停用后再报废。',
 }
 
-const codeOf = (reason: unknown) => (reason && typeof reason === 'object' && 'reasonCode' in reason ? String((reason as { reasonCode: unknown }).reasonCode) : '')
-/**
- * 结果不明：服务端可能已经做了（网络断开、网关 5xx、2xx 但响应读不出、切换公司时请求被中止），
- * 只能用原操作编号、原内容重试；其余错误是明确被拒，可以重读资料换新编号再做。
- */
-export function isUncertain(reason: unknown): boolean {
-  if (reason && typeof reason === 'object' && 'name' in reason && (reason as { name: unknown }).name === 'AbortError') return true
-  return /^(?:ADMIN_)?(?:NETWORK_UNAVAILABLE|RETRYABLE_UNAVAILABLE|HTTP_5\d\d|RESPONSE_INVALID)$/.test(codeOf(reason))
-}
-
 /**
  * 能不能导入换盒配置（“同步配置”），与后台导入接口实际核对的一致：
  * 两侧盒子都要 gateway:update（读计划、导入任一侧都先核两侧盒子），导入目标侧还要 sensor:update

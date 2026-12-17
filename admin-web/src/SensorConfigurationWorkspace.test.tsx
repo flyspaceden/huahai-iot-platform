@@ -1,7 +1,8 @@
 import {renderPond as render} from './test/pondScope'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { emptyConfiguration } from './busName'
-import SensorConfigurationWorkspace, { CollectionEditor, type SensorTemplate, usableConfiguration } from './SensorConfigurationWorkspace'
+import SensorConfigurationWorkspace, { CollectionEditor } from './SensorConfigurationWorkspace'
+import { type SensorTemplate, usableConfiguration } from './collectionConfig'
 import type { Gateway, Station } from './types'
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
