@@ -109,10 +109,9 @@ export default function SensorReadProbe({ block, gateways, candidate, metrics = 
     }
   }
 
-  return <div className={onFrame ? 'boundary-note' : 'onboarding-probe'} aria-label={`读取块 ${block.block_id} 现场试读`}>
-    {onFrame && <><strong>检测这只探头的连接与读数</strong>
-      <details className="onboarding-protocol-summary"><summary>通信参数</summary><p>功能码 {String(block.function).padStart(2, '0')} · 寄存器起始位置 {block.start} · {block.count} 个寄存器</p><p>同一路上有地址重复的探头时，才需要把这只单独接。</p></details></>}
-    {connection ? onFrame && <p>{gateways.find(g => g.id === gatewayId)?.name ?? gatewayId} · {connection.busId && <><Identifier value={busName(connection.busId, connection.busCount ?? busCountFrom(connection.busId))}/> · </>}地址 {address || '待填'}</p> : <div className="mutation-grid"><label>采集盒子<select value={gatewayId} disabled={busy} onChange={e => setGatewayId(e.target.value)}><option value="">请选择盒子</option>{gateways.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
+  return <div className="onboarding-probe" aria-label={`读取块 ${block.block_id} 现场试读`}>
+    {onFrame && <details><summary>通信参数</summary><p>功能码 {String(block.function).padStart(2, '0')} · 寄存器起始位置 {block.start} · {block.count} 个寄存器</p><p>同一路上有地址重复的探头时，才需要把这只单独接。</p></details>}
+    {connection ? onFrame && gatewayId && <p>{gateways.find(g => g.id === gatewayId)?.name ?? gatewayId} · {connection.busId && <><Identifier value={busName(connection.busId, connection.busCount ?? busCountFrom(connection.busId))}/> · </>}地址 {address || '待填'}</p> : <div className="mutation-grid"><label>采集盒子<select value={gatewayId} disabled={busy} onChange={e => setGatewayId(e.target.value)}><option value="">请选择盒子</option>{gateways.map(g => <option key={g.id} value={g.id}>{g.name || g.code}</option>)}</select></label>
       {ports.length > 1 && <label>接在哪一路<select value={busId} disabled={busy} onChange={e => setBusId(e.target.value)}><option value="">请选择</option>{ports.map(id => <option key={id} value={id}>{abbreviateIdentifier(busName(id, ports.length))}</option>)}</select></label>}
       <TextField label="探头实际地址" type="number" min={1} max={247} value={address} disabled={busy} onChange={e => setAddress(Number(e.target.value))} /></div>}
     <Button type="button" disabled={!!disabledReason || busy || choosing || !gatewayId || !Number.isInteger(address) || address < 1 || address > 247 || ![3, 4].includes(block.function) || !Number.isInteger(block.start) || !Number.isInteger(block.count) || block.count < 1 || block.count > 16} onClick={() => { void start() }}>{busy ? `等待盒子回复（${elapsed} 秒）` : '检查连接'}</Button>

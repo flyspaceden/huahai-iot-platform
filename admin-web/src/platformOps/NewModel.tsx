@@ -55,7 +55,7 @@ export function NewModel({ start, companies, metrics, models, onCompany, onClose
     const initial: ModelDefaults = same ? { display_name: same.display_name, use_kind: same.use_kind, factory_address: same.factory_address, address_profile: same.address_profile } : {}
     return shell(2, <AddToList inline models={models} source={checked} name={name.current} initial={initial} request={request} onClose={added => onClose(added ? '型号已加到平台名单' : undefined)} onDone={() => onClose('已发布，公司加探头时能选到')} />, [company, name.current].filter(Boolean).join(' / '))
   }
-  if (editing) return shell(1, <TryRead org={org}>{(gateways, connection) => <TemplateEditor inline organizationId={org} metrics={metrics} gateways={gateways} connection={connection} draft={editing.draft} published={editing.published}
+  if (editing) return shell(1, <TryRead org={org}>{(gateways, connection, picker) => <TemplateEditor inline probeWith={picker} organizationId={org} metrics={metrics} gateways={gateways} connection={connection} draft={editing.draft} published={editing.published}
     backLabel="‹ 返回" publishLabel="核对好了" onSavedDraft={draft => { name.current = draft.model_name; sourceRef.current = draft.source_ref }} onClose={() => previous || draftId ? onClose() : setEditing(null)} onDone={() => onClose('草稿已作废')}
     onPublished={key => {
       const at = key.lastIndexOf(':')
@@ -78,7 +78,7 @@ export function NewModel({ start, companies, metrics, models, onCompany, onClose
 const NO_BOX = { box: { gateway_id: '' }, unit: null, station: { station_id: '' } } as unknown as BoxDetail
 const CANNOT_READ = ['OFFLINE', 'INSTALLING', 'ACCESS_STOPPED']
 
-function TryRead({ org, children }: { org: string; children: (gateways: Gateway[], connection: Connection) => ReactNode }) {
+function TryRead({ org, children }: { org: string; children: (gateways: Gateway[], connection: Connection, picker: ReactNode) => ReactNode }) {
   const client = useMemo(() => new FarmClient(), [])
   const [gatewayId, setGatewayId] = useState(''), [chosen, setChosen] = useState(''), [address, setAddress] = useState('')
   const boxes = useLoaded(async () => {
@@ -89,18 +89,16 @@ function TryRead({ org, children }: { org: string; children: (gateways: Gateway[
   const current = detail.data?.box.gateway_id === gatewayId ? detail.data : null
   const buses = current?.technical?.buses ?? [], busId = buses.length === 1 ? buses[0].bus_id : buses.some(bus => bus.bus_id === chosen) ? chosen : ''
   const connection: Connection = { gatewayId: current ? gatewayId : '', busId, address: validAddress(address) ? Number(address) : 0, busCount: buses.length || undefined }
-  return <>
-    <div className="ops-try">
-      {boxes.data ? <Select label="试读用哪台盒子" placeholder={boxes.data.length ? '请选择' : '这家公司还没有装好的盒子'} value={gatewayId} onChange={event => { setGatewayId(event.target.value); setChosen('') }}
-        options={boxes.data.map(row => ({ value: row.gateway_id, label: CANNOT_READ.includes(row.state) ? `${row.name}（${row.state_label}）` : row.name, disabled: CANNOT_READ.includes(row.state) }))} /> : <Reading failed={boxes.failed} retry={boxes.retry} />}
-      {buses.length > 1 && <Select label="接在哪一路" placeholder="请选择" value={busId} onChange={event => setChosen(event.target.value)} options={buses.map(bus => ({ value: bus.bus_id, label: portName(bus.bus_id, buses) }))} />}
-      {current && <TextField label="探头地址" inputMode="numeric" maxLength={3} error={address && !validAddress(address) && '填 1 到 247 的数'} value={address} onChange={event => setAddress(event.target.value)} />}
-      {gatewayId && !current && <Reading failed={detail.failed} retry={detail.retry} />}
-    </div>
-    <BoxPondProvider detail={current ?? NO_BOX}><InBox onRetry={detail.retry}>{gateways => children(gateways, connection)}</InBox></BoxPondProvider>
-  </>
+  const picker = <div className="ops-try">
+    {boxes.data ? <Select label="试读用哪台盒子" placeholder={boxes.data.length ? '请选择' : '这家公司还没有装好的盒子'} value={gatewayId} onChange={event => { setGatewayId(event.target.value); setChosen('') }}
+      options={boxes.data.map(row => ({ value: row.gateway_id, label: CANNOT_READ.includes(row.state) ? `${row.name}（${row.state_label}）` : row.name, disabled: CANNOT_READ.includes(row.state) }))} /> : <Reading failed={boxes.failed} retry={boxes.retry} />}
+    {buses.length > 1 && <Select label="接在哪一路" placeholder="请选择" value={busId} onChange={event => setChosen(event.target.value)} options={buses.map(bus => ({ value: bus.bus_id, label: portName(bus.bus_id, buses) }))} />}
+    {current && <TextField label="探头地址" inputMode="numeric" maxLength={3} error={address && !validAddress(address) && '填 1 到 247 的数'} value={address} onChange={event => setAddress(event.target.value)} />}
+    {gatewayId && !current && <Reading failed={detail.failed} retry={detail.retry} />}
+  </div>
+  return <BoxPondProvider detail={current ?? NO_BOX}><InBox onRetry={detail.retry}>{(gateways, problem) => children(gateways, connection, <>{picker}{problem}</>)}</InBox></BoxPondProvider>
 }
-function InBox({ children, onRetry }: { children: (gateways: Gateway[]) => ReactNode; onRetry: () => void }) {
+function InBox({ children, onRetry }: { children: (gateways: Gateway[], problem: ReactNode) => ReactNode; onRetry: () => void }) {
   const pond = useAdminPond(), stopped = useBoxPondStopped()
-  return <>{stopped && pond && <Reading failed retry={onRetry} />}{children(pond?.gateways ?? [])}</>
+  return <>{children(pond?.gateways ?? [], stopped && pond && <Reading failed retry={onRetry} />)}</>
 }

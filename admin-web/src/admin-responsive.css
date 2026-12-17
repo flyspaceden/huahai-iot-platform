@@ -53,7 +53,7 @@
   min-inline-size: 0;
   max-inline-size: 100%;
 }
-.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.fact-strip, .farm-overview-counts, .quality-facts, .onboarding-probe-readings) {
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.fact-strip, .farm-overview-counts, .quality-facts) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
 }
 /* 固定表格压缩操作列会把中文按钮挤成竖排；由表格自身决定列宽并在外框内滚动。 */

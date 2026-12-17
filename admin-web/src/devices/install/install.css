@@ -1,5 +1,7 @@
 /* 加盒子、加探头的外框。只用设计令牌；各步自己的样式另开文件。 */
-.setup { display: flex; flex-direction: column; max-width: 700px; min-width: 0; }
+.setup { display: flex; flex-direction: column; min-width: 0; }
+/* 选择器写长：admin-responsive.css 给所有 section 定了 100% */
+.app-shell .main-wrap main .setup { max-width: 700px; }
 .setup-back { align-self: flex-start; margin-bottom: var(--sp-4); }
 .setup > h1 { margin: 0; font-size: var(--fs-20); font-weight: var(--fw-bold); line-height: var(--lh-tight); }
 .setup-steps { display: flex; gap: var(--sp-8); margin: var(--sp-20) 0 var(--sp-24); padding: 0; list-style: none; }
