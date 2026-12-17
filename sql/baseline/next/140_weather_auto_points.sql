@@ -117,6 +117,7 @@ BEGIN
     FROM jsonb_array_elements(devices) d
     JOIN iot.sensor_template_platform p ON p.use_kind = 'WEATHER'
       AND p.template_id = d.value #>> '{template,template_id}' AND p.version::text = d.value #>> '{template,version}'
+      AND p.canonical_template = d.value -> 'template'
     JOIN iot.measurement_points m ON m.point_id::text = d.value ->> 'point_id'
     WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(previous) o
       WHERE o.value ->> 'asset_id' = d.value ->> 'asset_id')

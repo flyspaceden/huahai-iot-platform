@@ -28,6 +28,17 @@ AIR = (41101, 41104)
 LAG = timedelta(seconds=5)
 
 
+def template(template_id):
+    return {
+        "template_id": template_id,
+        "version": 1,
+        "outputs": [
+            {"channel_key": f"k{n}", "metric_code": code, "unit": METRIC_REGISTRY[code].unit}
+            for n, code in enumerate(AIR)
+        ],
+    }
+
+
 @pytest.fixture
 def models():
     """平台名单里气象、土壤、水质各一个型号，另有一个不在名单里的气象型号。"""
@@ -39,9 +50,9 @@ def models():
                 "INSERT INTO iot.sensor_template_platform(template_id,version,source_organization_id,"
                 "manufacturer,model_name,protocol_type,canonical_template,template_hash,evidence_snapshot,"
                 "sample_frames_snapshot,source_draft_id,published_by,published_at,display_name,use_kind,"
-                "updated_by) VALUES(%s,1,gen_random_uuid(),'合成','合成','MODBUS_RTU','{}',%s,'{}','[]',"
+                "updated_by) VALUES(%s,1,gen_random_uuid(),'合成','合成','MODBUS_RTU',%s,%s,'{}','[]',"
                 "gen_random_uuid(),gen_random_uuid(),now(),'合成型号',%s,gen_random_uuid())",
-                (value[use], "a" * 64, use),
+                (value[use], json.dumps(template(value[use])), "a" * 64, use),
             )
     yield value
     with owner() as c:
@@ -64,7 +75,7 @@ class Box:
             )
             activate_synthetic_gateway(c, self.id, ins.admin)
 
-    def probe(self, use="WEATHER", metrics=AIR):
+    def probe(self, use="WEATHER", **changed):
         asset, point = "probe-" + uuid4().hex[:12], str(uuid4())
         with platform() as c:
             c.execute(
@@ -79,16 +90,9 @@ class Box:
             "enabled": True,
             "channels": [
                 {"channel_id": f"{asset}-{n}", "channel_key": f"k{n}", "binding_revision": 1, "enabled": True}
-                for n in range(len(metrics))
+                for n in range(len(AIR))
             ],
-            "template": {
-                "template_id": self.models[use],
-                "version": 1,
-                "outputs": [
-                    {"channel_key": f"k{n}", "metric_code": code, "unit": METRIC_REGISTRY[code].unit}
-                    for n, code in enumerate(metrics)
-                ],
-            },
+            "template": template(self.models[use]) | changed,
         }
         return SimpleNamespace(box=self, asset=asset, point=point)
 
@@ -206,8 +210,11 @@ def test_first_reading_adds_point_and_keeps_manual_choice(ins, models, weather_m
         )
     new = old.probe()
     soil, water, own = old.probe("SOIL"), old.probe("WATER"), old.probe("OWN")
+    other = old.probe(poll_seconds=7)  # 编号版本和平台的一样，内容是公司自己的
     old.save()
-    assert (state(new), state(untouched), state(soil), state(water), state(own)) == ("PENDING", *[None] * 4)
+    assert (state(new), state(untouched), state(soil), state(water), state(own), state(other)) == (
+        "PENDING", *[None] * 5,
+    )
     evaluate(ins)
     assert points(ins) == [manual.point] and source(ins)["version"] == 1  # 还没来读数
 
