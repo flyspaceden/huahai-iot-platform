@@ -3,7 +3,7 @@
 在同一个大屏只读事务里读完：探头土壤四项（insurer_monitor.reading_rows，入口只靠 can_read_unit，
 只收真实设备的合格读数），探头采集了氮磷钾时再加“参考值”三项、
 最近一次土壤化验（soil_nutrient_reads.latest，按大屏的资料可见范围）、同基地各地块化验一览、
-基地气象站七项（weather_observed.observed，不另过“看天气”权限：本事务已核对能读本基地单元）、
+基地气象站七项，站上带二氧化碳时再加一项（weather_observed.observed，不另过“看天气”权限：本事务已核对能读本基地单元）、
 这块地的预警加本基地进行中的天气预警（结构与塘口快照的预警项相同）。
 不读塘口的通道、历史、设备目录和增氧建议；地块没有曲线和历史。"""
 
@@ -128,7 +128,7 @@ def _readings(tx, unit_id, now: datetime, allowed: bool, config) -> list[dict]:
 
 
 def _weather(tx, station_id, now: datetime, station_name, config, allowed: bool):
-    """气象七项，与土壤读数同一闸门（metrics 模块 + 读数权限）。白名单：metric_codes 非空只出里面的指标；
+    """气象各项，与土壤读数同一闸门（metrics 模块 + 读数权限）。白名单：metric_codes 非空只出里面的指标；
     channel_refs 非空时整块不出（保守口径，气象站通道不在塘口通道白名单的口径里）。返回 (结构, 状态)。"""
     if not allowed or config["channel_refs"]:
         source = tx.one(
@@ -145,10 +145,10 @@ def _weather(tx, station_id, now: datetime, station_name, config, allowed: bool)
             else "NOT_PUBLISHED"
         )
         return {"configured": configured, "station_name": station_name, "items": []}, status
-    weather = weather_observed.observed(tx, station_id, now=now, station_name=station_name)
+    weather = weather_observed.observed(tx, station_id, now=now, station_name=station_name, extras=True)
     codes = set(config["metric_codes"])
     if codes and weather["configured"]:
-        names = {name: code for name, code in weather_observed.ITEMS}
+        names = dict((*weather_observed.ITEMS, *weather_observed.EXTRA_ITEMS))
         weather = {**weather, "items": [i for i in weather["items"] if names.get(i["code"]) in codes]}
         if not weather["items"]:
             return weather, "NOT_PUBLISHED"

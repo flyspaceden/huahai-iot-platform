@@ -1,11 +1,12 @@
 """基地气象站测试帮手（四期“数据约定 E”，Task 3 建，Task 4、6、10 复用）。
 
 - weather_station(scene_or_ins, *, station=None)：在基地（默认东平基地）建一个合成气象盒子（气温 41101、
-  风速 41104、雨量 41117 各一路），把它的测点配成这个基地的气象站（写 farm.alert_weather_sources）。
+  风速 41104、雨量 41117、二氧化碳 41107 各一路），
+  把它的测点配成这个基地的气象站（写 farm.alert_weather_sources）。
 - weather_rows(scene_or_ins, code, values, *, station=None)：按 [(几分钟前, 值文本)]
   给这个基地的气象盒子灌读数，灌法照二期 test_station_weather_098_postgres /
   test_field_base_end_to_end_postgres（直接写 iot.channel_ingest）。
-- weather_metrics：pytest 夹具，气象三项要在平台指标目录里登记过才收（本机测试库可能是空表），
+- weather_metrics：pytest 夹具，这几项要在平台指标目录里登记过才收（本机测试库可能是空表），
   缺哪个补哪个，用例结束删掉自己补的（照 test_field_base_end_to_end_postgres.weather_metrics）。
 scene_or_ins 可以是 insurer_scene 的 ins，也可以是 people_scene 的 scene（取 .s 或本身）。
 数据提交进本机测试库（每次一家新公司），名称都是随机假值。"""
@@ -20,8 +21,8 @@ from test_koi_fast_series_045_postgres import gateway, store
 
 from huahai_iot.metrics import METRIC_REGISTRY
 
-# 气象站三项：气温、风速、雨量（累计值）
-CODES = (41101, 41104, 41117)
+# 气象站几项：气温、风速、雨量（累计值）、二氧化碳
+CODES = (41101, 41104, 41117, 41107)
 
 
 def _scene(scene_or_ins):

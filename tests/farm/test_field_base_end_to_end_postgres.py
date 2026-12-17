@@ -24,8 +24,9 @@ from test_koi_fast_series_045_postgres import gateway, store
 from huahai_iot.metrics import METRIC_REGISTRY
 from huahai_iot_admin.function_permissions import PERMISSION_CATALOG
 
-# 气象七项：(项, 指标, 最新值)；雨量另造累计值
+# 气象七项加二氧化碳：(项, 指标, 最新值)；雨量另造累计值
 WEATHER = {41101: "23.4", 41102: "81", 41103: "1006.2", 41104: "2.4", 41105: "12000", 41115: "135"}
+WEATHER[41107] = "757"
 RAIN = 41117
 SOIL = {41302: "24.6", 41301: "21.3", 41303: "0.42", 41304: "6.3"}
 DEVICE_ACTIONS = ("gateway.read", "gateway.create", "sensor.read", "sensor.create", "telemetry.read")
@@ -136,7 +137,7 @@ def drop_permissions(c, added):
 
 
 def weather_station(ins, station):  # noqa: F811
-    """合成气象盒子：六项各一条 2 分钟前的读数；雨量近 24 小时每 30 分钟一条累计值（共 3.0 mm），
+    """合成气象盒子：除雨量外各一条 2 分钟前的读数；雨量近 24 小时每 30 分钟一条累计值（共 3.0 mm），
     再把这个测点配成基地气象站。"""
     now = datetime.now(UTC).replace(microsecond=0)
     point = str(uuid4())
@@ -280,7 +281,7 @@ def test_field_only_station_from_field_to_insurer(ins):  # noqa: F811
     soil_probe(SimpleNamespace(station=station, admin=ins.admin, org=ins.org), field, {**SOIL, 41307: "88"})
     weather_station(ins, station)
 
-    # 4) 只管这块地的成员：首页概览里地块是土壤四项，没有预警；气象实测七项都有值
+    # 4) 只管这块地的成员：首页概览里地块是土壤四项，没有预警；气象实测七项和二氧化碳都有值
     ins.s.person("南岭种植员", "FARMER", phone=new_phone(), scopes=[("unit", field)])
     member = ins.s.client("南岭种植员")
     card = overview_unit(member, ins.org, field)
@@ -290,10 +291,11 @@ def test_field_only_station_from_field_to_insurer(ins):  # noqa: F811
     observed = data(member.get(f"{PREFIX}/organizations/{ins.org}/stations/{station}/weather-observed"))
     assert observed["configured"] is True and observed["station_name"] == "南岭基地"
     items = {i["code"]: i for i in observed["items"]}
-    assert len(items) == 7 and all(i["value_text"] is not None for i in items.values()), items
+    assert len(items) == 8 and all(i["value_text"] is not None for i in items.values()), items
     assert (items["air_temp"]["value_text"], items["air_temp"]["state"]) == ("23.4", "AVAILABLE")
     assert (items["rain_24h"]["label"], items["rain_24h"]["value_text"]) == ("近 24 小时雨量", "3.0")
     assert items["wind_dir"]["value_text"] == "东南"
+    assert (items["co2"]["value_text"], items["co2"]["unit"]) == ("757", "ppm")
 
     # 5) 保险人员：没授权时拿不到；授权后读数、设备、作物、气象实测都在；首页地块没有预警、离线是真假值
     base = f"{PREFIX}/insurer/units/{field}"
@@ -308,8 +310,9 @@ def test_field_only_station_from_field_to_insurer(ins):  # noqa: F811
     assert len(probes) == 4 and all(p["metric_name"] != "速效氮" for p in probes)
     weather = data(ins.client.get(base + "/weather"))["observed"]
     assert weather["configured"] is True
+    # 保险侧仍是固定七项，没有公司侧多出的二氧化碳
     assert [(i["code"], i["value_text"]) for i in weather["items"]] == [
-        (i["code"], i["value_text"]) for i in observed["items"]
+        (i["code"], i["value_text"]) for i in observed["items"] if i["code"] != "co2"
     ]
     home = data(ins.client.get(f"{PREFIX}/insurer/home"))
     unit = next(u for g in home["groups"] for u in g["units"] if str(u["unit_id"]) == field)
