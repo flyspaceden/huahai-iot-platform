@@ -21,16 +21,28 @@ DEFAULT_INTERVAL = 30  # 与 sensor_configuration 的默认采集间隔一致
 
 
 def company_wide(tx) -> bool:
-    """True = 设备负责人（全公司）；False = 按塘范围的成员；两者都不是 → 403。
-    光有 collection.read 不算：个人调整多给了设备动作的人会连带得到它，授权范围仍可能只有一口塘。
+    """给不给内部资料（技术资料、人名、维修方的记录）。True = 设备负责人；False = 按塘范围的成员；
+    两者都不是 → 403。保险查看替身不能走养殖公司的设备接口 → 404。
+
+    设备负责人：有 collection.read，并且授权范围是全公司，或至少有一个有效的整基地。只有塘或分组范围的人，
+    个人调整多给了设备动作也会连带得到 collection.read，不算。
     看成员的授权范围，不看网页登录带来的基地清单：全公司的人那份清单是全部基地，不是空。
-    保险查看替身不能走养殖公司的设备接口 → 404。"""
+    看得到哪些设备、有没有按钮不看这个，见 sees_range。"""
     if tx.membership().get("role_code") == "INSURER_VIEWER":
         fail()
-    if COMPANY_VIEW in tx.permissions():
-        return is_company_wide(tx)
-    tx.require(POND_VIEW)
-    return False
+    if not sees_range(tx):
+        tx.require(POND_VIEW)
+        return False
+    return is_company_wide(tx) or bool(tx.one(
+        "SELECT 1 AS found FROM farm.member_scopes s WHERE s.organization_id=%s AND s.membership_id=%s"
+        " AND s.station_id IS NOT NULL AND s.valid_from<=now() AND (s.valid_until IS NULL OR s.valid_until>now())"
+        " LIMIT 1", (tx.org, tx.membership()["membership_id"]),
+    ))
+
+
+def sees_range(tx) -> bool:
+    """True = 看得到授权范围内的全部设备，包括范围内基地里没装的；False = 只看得到装在自己塘里的。"""
+    return COMPANY_VIEW in tx.permissions()
 
 
 @dataclass
@@ -78,7 +90,7 @@ class Box:
     # 这两项按盒子上现在的全部安装算：待核对的探头按塘成员看不到，不会出现在 Facts.probes 里
     has_probe: bool
     needs_review: bool
-    expected: list[dict] | None  # 换塘时原样带回；只给设备负责人
+    expected: list[dict] | None  # 换塘时原样带回；只给有 collection.read 的
 
     @property
     def last_contact_at(self) -> datetime | None:
@@ -102,7 +114,7 @@ class Probe:
     readings: list[dict] = field(default_factory=list)
     # 小程序旧字段 data_status 用的口径：只算 installed_at 以后的；新状态用 last_reading_at
     last_data_at: datetime | None = None
-    expected: list[dict] | None = None  # 只给设备负责人
+    expected: list[dict] | None = None  # 只给有 collection.read 的
     registered_at: datetime | None = None  # 第一次登记的时间；现在接的不是当初那台盒子时为 None
 
     @property
@@ -307,8 +319,8 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
     """本人看得到的盒子和探头。给了 gateway_ids 就只取这些盒子，以及现在接在它们上面
     （没装的：当初登记在它们上面）的探头。已取下的探头不返回。
 
-    设备负责人看范围内的全部设备；按塘成员只看装在自己可见塘里的。都没有权限 → 403。"""
-    wide = company_wide(tx)
+    有 collection.read 的看授权范围内的全部设备；其他人只看装在自己可见塘里的。都没有权限 → 403。"""
+    wide, whole_range = company_wide(tx), sees_range(tx)
     identity.member(tx)
     now = datetime.now(UTC)
     wanted = None if gateway_ids is None else {str(UUID(str(value))) for value in gateway_ids}
@@ -324,7 +336,7 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
         return bool(station and station["visible"])
 
     visible = [
-        key for key in catalog if in_scope(key, placed[key]) and (wide or placed[key])
+        key for key in catalog if in_scope(key, placed[key]) and (whole_range or placed[key])
     ]
 
     sensors = tx.all(
@@ -350,7 +362,7 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
             with_probe.add(gateway)
         if review:
             unproven_on.add(gateway)
-        if gateway in visible and (wide or not review):
+        if gateway in visible and (whole_range or not review):
             attached.append((sensor, installation, gateway, review))
             if review:
                 unproven[str(sensor["physical_asset_id"])] = [
@@ -367,7 +379,7 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
     }
 
     def expected(*resources):
-        if not wide:
+        if not whole_range:  # 有设备动作的人都要它，不然有按钮也提交不了
             return None
         return [
             {"kind": kind, "id": identifier, "version": versions.get((kind, identifier), 0)}

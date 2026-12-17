@@ -21,6 +21,7 @@ from . import pond_map_service as collection_identity
 from .device_facts import COMPANY_VIEW, POND_VIEW  # noqa: F401  别处按 device_board.* 取
 from .device_facts import company_wide as _company_wide
 from .device_state import DELAYED_AFTER, OFFLINE_AFTER
+from .effective_permissions import is_company_wide
 from .repository import FarmError, fail
 
 REPORT = "repairs.report"  # 报修
@@ -283,7 +284,7 @@ def order_follow_ups(orders, boxes, probes, since, *, kept, names=None) -> list[
 
 def _follow_ups(tx, facts, names):
     """{盒子编号: [提示]}；探头的提示挂在它现在接的盒子上。"""
-    scope, params = _order_scope(tx, facts.company_wide)
+    scope, params = _order_scope(tx, checked=True)
     closed = tx.all(
         "SELECT DISTINCT ON (o.device_id) o.order_id,o.device_kind,o.device_id,o.status,o.resolution,o.closed_at"
         f" FROM {ORDERS_FROM} WHERE o.organization_id=%s AND o.status='DONE' AND o.closed_at>=%s AND ({scope})"
@@ -311,7 +312,9 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
     facts = facts or device_facts.load(tx)
     company_wide = facts.company_wide
     permissions = tx.permissions()
-    can_report, can_deploy = REPORT in permissions, company_wide and "collection.deploy" in permissions
+    # 按钮跟着权限和范围走，不看是不是设备负责人：接口只核对 collection.deploy 和盒子、目标塘在不在范围里
+    can_report, can_deploy = REPORT in permissions, "collection.deploy" in permissions
+    whole_range = COMPANY_VIEW in permissions
     now = now or datetime.now(UTC)
     if unit_id is not None:
         tx.resource("unit", unit_id)
@@ -387,7 +390,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
             "scrapped": source.gateway_id in scrapped,
             # 换塘时原样带回，服务端据此拒绝基于过期信息的操作（按塘范围的成员不能换塘，不给）。
             "expected": source.expected,
-            "can_report": can_report and (company_wide or installed),
+            "can_report": can_report and (whole_range or installed),
             # 探头当前接在盒子哪条总线、哪个 485 地址（与显示名里的“地址N”同源），换塘时预填；盒子为空
             "address": None,
             "bus_id": None,
@@ -475,19 +478,19 @@ ORDERS_FROM = (
 )
 
 
-def _order_scope(tx, wide=None):
-    """(本人看得到哪些维修单, 参数)，配 ORDERS_FROM 用。只管过滤，是不是全公司看 _company_wide。
-    wide：已经取过设备资料的直接给 Facts.company_wide，身份不用再核一遍。"""
-    if wide is None:
-        wide = _company_wide(tx)
+def _order_scope(tx, *, checked=False):
+    """(本人看得到哪些维修单, 参数)，配 ORDERS_FROM 用。只管过滤，给不给内部字段看 _company_wide。
+    checked：已经取过设备资料的，身份不用再核一遍。"""
+    if not checked:
+        _company_wide(tx)
         collection_identity.member(tx)  # 后台账号可看的基地在这里取好，scope_sql 才算得进去
     units, params = tx.scope_sql("unit", "u")
-    if not wide:
+    if not device_facts.sees_range(tx):
         return f"u.unit_id IS NOT NULL AND ({units})", params
     if units == "TRUE":
         return "TRUE", []
-    # 后台账号限了基地：设备负责人也看得到这些基地里还没装的（探头按当初登记它的那台盒子算），
-    # 以及设备已经不在本公司的旧单
+    # 范围内的基地里还没装的也看得到（探头按当初登记它的那台盒子算）；
+    # 设备已经不在本公司的旧单说不清是哪个基地的，只给全公司范围的人
     stations, more = tx.scope_sql("station", "s")
     return (
         f"(u.unit_id IS NOT NULL AND ({units})) OR (o.unit_id IS NULL AND EXISTS(SELECT 1 FROM"
@@ -495,8 +498,8 @@ def _order_scope(tx, wide=None):
         " FROM farm.physical_sensor_assets a WHERE a.organization_id=o.organization_id"
         " AND a.physical_asset_id=o.device_id),o.device_id))->>'station_id' AS station_id) d"
         " LEFT JOIN iot.stations s ON s.organization_id=o.organization_id AND s.station_id::text=d.station_id"
-        f" WHERE d.station_id IS NULL OR ({stations})))",
-        [*params, *more],
+        f" WHERE (%s AND d.station_id IS NULL) OR ({stations})))",
+        [*params, is_company_wide(tx), *more],
     )
 
 
@@ -596,7 +599,7 @@ def _ensure_exists(tx, kind, device_id):
         fail("DEVICE_NOT_FOUND", DEVICE_NOT_FOUND, 404)
 
 
-def _device_unit(tx, kind, device_id, *, company_wide=True):
+def _device_unit(tx, kind, device_id):
     """报修时确认设备属于本公司且当前账号可见，并带出所在塘。
     看不到的（按塘范围的成员：没装在他可见的塘里的）和不存在的一样回 404，不让人试出来有没有这台。"""
     _ensure_exists(tx, kind, device_id)
@@ -604,7 +607,7 @@ def _device_unit(tx, kind, device_id, *, company_wide=True):
     scope = collection_repo.gateway_scope if kind == "GATEWAY" else collection_repo.sensor_scope
     if not collection_repo.can_scope(lambda: scope(tx, device_id)):
         fail("DEVICE_NOT_FOUND", DEVICE_NOT_FOUND, 404)
-    if company_wide:
+    if device_facts.sees_range(tx):
         row = (
             collection.gateway_detail(tx, device_id) if kind == "GATEWAY" else collection.sensor_detail(tx, device_id)
         )
@@ -660,9 +663,9 @@ def list_orders(tx, *, status=None, device_id=None, unit_id=None, limit=200):
 def create_order_row(tx, device_kind, device_id, title, detail, photo_ids=()):
     """建报修单（不含幂等包装），供报修接口与“预警处理时同时报修”共用。
     设备负责人可给全公司设备报修；普通成员只能给装在自己可见塘里的设备报修。"""
-    company_wide = _company_wide(tx)  # 保险查看在这里就是 404，排在“没有报修权限”前面
+    _company_wide(tx)  # 保险查看在这里就是 404，排在“没有报修权限”前面
     tx.require(REPORT)
-    unit_id = _device_unit(tx, device_kind, device_id, company_wide=company_wide)
+    unit_id = _device_unit(tx, device_kind, device_id)
     photos = photos_for_unit(tx, photo_ids, unit_id, "报修照片") if photo_ids else []
     row = tx.insert("device_work_orders", {
         "organization_id": tx.org, "device_kind": device_kind, "device_id": device_id,

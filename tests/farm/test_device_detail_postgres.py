@@ -303,10 +303,8 @@ def test_company_wide_means_the_members_scope(collection_scene):
 
     def pages(user, listed=None):
         def read(tx):
-            if listed is not None:
-                tx.iam_stations = listed
             return (device_board.devices(tx), device_detail.detail(tx, gateway), device_board.list_orders(tx))
-        return c.run(read, user)
+        return c.run(read, user, iam_stations=listed)
 
     c.sql("UPDATE farm.company_memberships SET scope_mode='ALL_COMPANY' WHERE organization_id=%s AND user_id=%s",
           (ids["org"], ids["peer"]))
@@ -322,11 +320,66 @@ def test_company_wide_means_the_members_scope(collection_scene):
     c.sql("UPDATE farm.company_memberships SET scope_mode='SCOPED' WHERE organization_id=%s AND user_id=%s",
           (ids["org"], ids["peer"]))
     _scope_peer_to(c, ids["ua"])
+    _scope_peer_to(c, ids["ua2"])
     board, page, orders = pages(ids["peer"], [ids["a"]])
     assert [board["scope"], page["scope"], orders["scope"]] == ["PONDS"] * 3
     assert page["technical"] is None and page["box"]["serial_no"] is None
     assert all(r["actor_name"] is None for r in page["records"])
     assert "resolution_note" not in orders["items"][0] and orders["items"][0]["version"]
+    assert {i["device_id"] for i in board["items"]} == {gateway}  # 没装的那台不在他的塘里
+    # 按钮和接口一致：在自己的塘之间换塘、拆回都准
+    assert page["box"]["can_move"] and page["box"]["can_retire"]
+    move = cm.DeploymentMove(client_command_id=uuid4(), reason="换塘", expected=page["box"]["expected"],
+                             target_unit_id=ids["ua2"], occurred_at=AT + timedelta(days=1))
+    c.run(lambda tx: collection.deploy(tx, gateway, move), ids["peer"], iam_stations=[ids["a"]])
+    _, page, _ = pages(ids["peer"], [ids["a"]])
+    back = cm.GatewayRetirement(client_command_id=uuid4(), reason="拆回", expected=page["box"]["expected"],
+                                occurred_at=AT + timedelta(days=2))
+    c.run(lambda tx: collection.detach(tx, gateway, back), ids["peer"], iam_stations=[ids["a"]])
+
+
+def test_keeper_of_one_base_works_as_before(collection_scene):
+    """只管一个基地的设备员，网页登录带着他那份基地清单：自己基地里没装的看得到、能动，别的基地的看不到。"""
+    c = collection_scene
+    installed, loose = c.gateways
+    ids = c.s.ids
+    c.deploy(installed)
+    foreign = add_box(c, {1: (AT, 1)})["gateway"]
+    with c.s.owner() as owner:
+        owner.execute("SET LOCAL session_replication_role=replica")  # 只为造数：把这台放到另一个基地
+        for table in ("iot.gateways", "iot.sensor_configuration_versions"):
+            owner.execute(f"UPDATE {table} SET station_id=%s WHERE gateway_id=%s", (ids["b"], foreign))
+    orders = [finish(c, report(c, "GATEWAY", gateway), "NO_FAULT") for gateway in (installed, loose, foreign)]
+    c.sql(
+        "INSERT INTO farm.member_scopes(organization_id,membership_id,station_id,granted_by)"
+        " SELECT %s,membership_id,%s,%s FROM farm.company_memberships WHERE organization_id=%s AND user_id=%s",
+        (ids["org"], ids["a"], ids["user"], ids["org"], ids["peer"]))
+    for code in ("read", "deploy"):
+        c.s.grant(ids["peer"], "collection." + code, True)
+
+    def read(call):
+        return c.run(call, ids["peer"], iam_stations=[ids["a"]])
+
+    board = read(lambda tx: device_board.devices(tx))
+    boxes = {i["device_id"]: i for i in board["items"]}
+    assert board["scope"] == "COMPANY" and set(boxes) == {installed, loose}
+    assert all(i["can_move"] and i["can_retire"] and i["expected"] and i["serial_no"] for i in boxes.values())
+    page = read(lambda tx: device_detail.detail(tx, loose))
+    assert page["scope"] == "COMPANY" and page["technical"]
+    assert all(r["actor_name"] for r in page["records"])
+    listed = read(device_board.list_orders)
+    assert listed["scope"] == "COMPANY"
+    assert {o["order_id"] for o in listed["items"]} == {o["order_id"] for o in orders[:2]}
+    assert all({"resolution_note", "assignee_id", "version"} <= set(o) for o in listed["items"])
+    with pytest.raises(FarmError) as hidden:
+        read(lambda tx: device_detail.detail(tx, foreign))
+    assert hidden.value.status == 404
+    other = c.run(lambda tx: device_board.create_order(tx, m.WorkOrderCreate(
+        client_command_id=uuid4(), device_kind="GATEWAY", device_id=foreign, title="别处的")))
+    with pytest.raises(FarmError) as elsewhere:
+        read(lambda tx: device_board.update_order(tx, other["order_id"], m.WorkOrderUpdate(
+            client_command_id=uuid4(), expected_version=1, action="START")))
+    assert elsewhere.value.status == 404
 
 
 def test_follow_up_rules_for_boxes():
