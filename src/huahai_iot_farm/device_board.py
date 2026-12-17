@@ -517,6 +517,27 @@ def order_rows(tx, where="TRUE", params=(), *, limit=200):
     )
 
 
+def _taken_off_names(tx, probe_ids):
+    """{探头编号: 名称}：已取下的，没起过名的用它最后一次接线时的型号和地址，和取下前看到的一样。"""
+    rows = tx.all(
+        "SELECT a.physical_asset_id,a.name,a.origin_technical_asset_id,c.semantic->>'address' AS address,"
+        " coalesce((SELECT d->'template' FROM jsonb_array_elements(farm.collection_gateway_evidence("
+        "c.gateway_id,c.config_revision)#>'{config,devices}') d WHERE d->>'asset_id'=c.technical_asset_id LIMIT 1),"
+        " jsonb_build_object('template_id',c.semantic->'template_id')) AS template"
+        " FROM farm.physical_sensor_assets a LEFT JOIN LATERAL (SELECT i.* FROM farm.sensor_channel_instances i"
+        " WHERE i.organization_id=a.organization_id AND i.physical_asset_id=a.physical_asset_id"
+        " ORDER BY i.created_at DESC,i.config_revision DESC LIMIT 1) c ON true"
+        " WHERE a.organization_id=%s AND a.physical_asset_id=ANY(%s::uuid[])", (tx.org, probe_ids))
+    models = template_model_names(
+        tx, [r["template"].get("template_id") for r in rows if not r["template"].get("model_name")], {})
+    return {
+        str(r["physical_asset_id"]): sensor_display_name(
+            r["name"], technical_id=r["origin_technical_asset_id"], model=resolve_model(r["template"], models),
+            address=r["address"], physical_id=r["physical_asset_id"])
+        for r in rows
+    }
+
+
 def _order_devices(tx, rows, facts=None):
     """{设备编号: device_name, device_state, gateway_id}：设备现在叫什么、什么状态、在哪台盒子上。
     已取下的探头、本人看不到的设备只给登记的名称。"""
@@ -544,12 +565,7 @@ def _order_devices(tx, rows, facts=None):
             "gateway_id": str(box.gateway_id),
         }
     if missing := sorted(probes_wanted - found.keys()):
-        for row in tx.all(
-            "SELECT physical_asset_id,name,origin_technical_asset_id FROM farm.physical_sensor_assets"
-            " WHERE organization_id=%s AND physical_asset_id=ANY(%s::uuid[])", (tx.org, missing),
-        ):
-            found[str(row["physical_asset_id"])] = {"device_name": sensor_display_name(
-                row["name"], technical_id=row["origin_technical_asset_id"], physical_id=row["physical_asset_id"])}
+        found |= {key: {"device_name": name} for key, name in _taken_off_names(tx, missing).items()}
     if missing := sorted(boxes_wanted - found.keys()):
         for row in tx.all(
             "SELECT x.id::text AS id,farm.collection_gateway_evidence(x.id)->>'name' AS name"
