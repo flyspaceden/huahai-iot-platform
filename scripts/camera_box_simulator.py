@@ -36,7 +36,7 @@ BEIJING = timezone(timedelta(hours=8))
 BATCH = 20
 CONTENT_RETRIES = 3  # 内容类错误同一张最多再传 3 次
 BACKOFF = (1, 2, 4)  # 秒；真盒子要长得多，而且不放弃
-RETRY_LATER = {0, 403, 408, 429, 502, 503, 504}
+RETRY_LATER = {0, 403, 408, 429}  # 另加所有 5xx
 # 401 里这几种不是照片的问题：留着照片，换随机数、重新签名再来
 RESIGN_LATER = {"BAD_SIGNATURE", "BAD_NONCE", "NONCE_REPLAYED"}
 REASONS = ("UNREACHABLE", "AUTH_FAILED", "TIMEOUT", "CARD_FULL")
@@ -49,7 +49,7 @@ class Refused(Exception):
     def __init__(self, status: int, reason: str):
         super().__init__(f"{status} {reason}")
         self.status, self.reason = status, reason
-        self.retry_later = status in RETRY_LATER or reason in RESIGN_LATER
+        self.retry_later = status in RETRY_LATER or status >= 500 or reason in RESIGN_LATER
 
 
 class Box:
