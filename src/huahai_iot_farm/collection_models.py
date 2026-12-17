@@ -71,6 +71,12 @@ class SensorTransfer(Timed):
     target_config_revision: int = Field(strict=True, ge=1, le=MAX_VERSION)
 
 
+class SensorRemoval(CollectionCommand):
+    """取下探头：时间用服务器当前时间，不收实际时间，免得倒填改动已有读数的归属。"""
+
+    reason_code: Literal["BROKEN", "UNUSED"]
+
+
 class ChangeCorrection(Timed):
     target_technical_asset_id: str | None = Field(
         default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
