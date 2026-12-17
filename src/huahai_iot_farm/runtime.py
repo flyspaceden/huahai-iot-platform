@@ -392,6 +392,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.device_box_facts(uuid[])", "farm.device_probe_readings(uuid[])",
             # 迁移 next/139：平台型号名单（设备清单里探头“用在哪”）
             "farm.sensor_platform_models()",
+            # 迁移 next/140：去掉气象测点前，看别的探头还在不在写它
+            "farm.weather_point_in_use(uuid,uuid,text)",
             # 迁移 next/025：探头型号可读名
             "farm.sensor_template_model_names(text[])",
             # 迁移 next/026：盒子报废时隔离网关认证

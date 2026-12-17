@@ -7,7 +7,7 @@
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -24,6 +24,8 @@ from huahai_iot_farm import alert_engine, alert_weather, weather_points
 
 SQL = Path(__file__).resolve().parents[2] / "sql/baseline/next"
 AIR = (41101, 41104)
+# 容器里的时钟可能比本机慢一点，读数不能落在数据库的“将来”
+LAG = timedelta(seconds=5)
 
 
 @pytest.fixture
@@ -124,7 +126,7 @@ def read(*probes):
     with platform() as c:
         for p in probes:
             config = {"node_id": p.box.node, "devices": [p.box.devices[p.asset]]}
-            store(c, p.box.id, p.box.station, config, p.box.revision, datetime.now(UTC), "21.5")
+            store(c, p.box.id, p.box.station, config, p.box.revision, datetime.now(UTC) - LAG, "21.5")
 
 
 def run(ins, operation):
@@ -278,18 +280,78 @@ def test_removed_or_moved_probe_leaves_and_new_point_joins(ins, models, weather_
     read(removed, moved)
     evaluate(ins)
     assert points(ins)[0] == manual.point and len(points(ins)) == 3
-    assert state(manual) == "DISMISSED"  # 人自己选的，取下时也不动
 
     version = source(ins)["version"]
-    for probe in (removed, moved, manual):
+    for probe in (removed, moved):
         gone(ins, probe)
-    assert (state(moved), state(manual)) == ("ENDING", "DISMISSED")
+    assert state(moved) == "ENDING"
     assert source(ins)["version"] == version
     other, (arrived,) = install(ins, models)
     read(arrived)
     evaluate(ins)
     assert points(ins) == [manual.point, arrived.point] and source(ins)["version"] == version + 1
     assert (state(removed), state(moved), state(arrived)) == ("ENDED", "ENDED", "ADDED")
+
+
+def test_save_while_probe_is_not_selectable_does_not_dismiss_it(ins, models, weather_metrics):
+    """页面只能带上可选的测点：刚收到新设置还没读数、离线超过 7 天的，保存时会掉出去。"""
+    box, (waiting,) = install(ins, models)
+    offline_box, (offline,) = install(ins, models)
+    _, (other,) = install(ins, models)
+    read(waiting, offline, other)
+    evaluate(ins)
+    assert len(points(ins)) == 3
+    box.save()  # 新设置，还没按它来读数
+    with platform() as c:  # 离线 8 天
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "UPDATE iot.channel_ingest SET observed_at_ms=observed_at_ms-8*86400000::bigint "
+            "WHERE gateway_id=%s",
+            (offline_box.id,),
+        )
+    choose(ins, [other.point])
+    evaluate(ins)
+    assert (state(waiting), state(offline)) == ("PENDING", "PENDING") and points(ins) == [other.point]
+    read(waiting, offline)
+    evaluate(ins)
+    assert set(points(ins)) == {waiting.point, offline.point, other.point}
+
+
+def test_probe_deleted_from_settings_leaves_unless_point_still_used(ins, models, weather_metrics):
+    box, (deleted, moved, kept, back) = install(ins, models, 4)
+    read(deleted, moved, kept, back)
+    evaluate(ins)
+    assert len(points(ins)) == 4
+    target = Box(ins, models)  # 换盒：新盒子先存，旧盒子后存，测点没变
+    target.devices[moved.asset] = box.devices[moved.asset]
+    target.save()
+    returning = box.devices.pop(back.asset)
+    del box.devices[deleted.asset], box.devices[moved.asset]
+    box.save()
+    assert state(deleted) == "ENDING"
+    box.devices[back.asset] = returning  # 还没处理就又装回来
+    box.save()
+    evaluate(ins)
+    assert set(points(ins)) == {moved.point, kept.point, back.point}
+    arrived = SimpleNamespace(box=target, asset=moved.asset)
+    assert (state(deleted), state(arrived), state(back)) == ("ENDED", "ADDED", "ADDED")
+
+
+def test_gone_probe_leaves_even_if_chosen_by_person(ins, models, weather_metrics):
+    box = Box(ins, models)
+    taken, deleted, stays = box.probe("OWN"), box.probe("OWN"), box.probe("OWN")
+    box.save(before_140=True)
+    read(taken, deleted, stays)
+    choose(ins, [taken.point, deleted.point, stays.point])
+    evaluate(ins)
+    assert source(ins)["version"] == 1
+    gone(ins, taken)
+    evaluate(ins)
+    assert points(ins) == [deleted.point, stays.point]
+    del box.devices[deleted.asset]
+    box.save()
+    evaluate(ins)
+    assert points(ins) == [stays.point]
 
 
 def test_all_probes_removed_reads_as_not_configured(ins, models, weather_metrics):
