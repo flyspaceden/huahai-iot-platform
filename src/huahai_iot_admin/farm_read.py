@@ -13,7 +13,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from huahai_iot_farm import history_projection
+from huahai_iot_farm import history_projection, probe_history
 from huahai_iot_farm.iot_history import read_history
 from huahai_iot_farm.repository import FarmError, PostgresFarmRepository, Tx
 
@@ -87,6 +87,32 @@ class FarmIotReader:
         return PostgresFarmRepository(self.connect_factory).run(
             actor["user_id"], organization_id, drug_detail_switch.enabled, read_only=True
         )
+
+    @staticmethod
+    def _joined(tx, unit_id, since, until, buckets, asked, one):
+        if "physical_asset_id" in asked and asked["physical_asset_id"] is None:
+            return one(asked)  # 指明要查没登记实物的来源，不接别的
+        return probe_history.read(tx, unit_id, since, until, buckets, asked, one)
+
+    @staticmethod
+    def _series(connection, unit_id, source, gateway, channel, since, until, buckets):
+        def one(asked):
+            if source is None:
+                return tx.one(
+                    "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,%s,%s,%s,%s) AS rows",
+                    (unit_id, None, since, until, False, asked["gateway_id"], asked["channel_id"], buckets),
+                )["rows"]
+            return tx.one(
+                "SELECT farm.iot_unit_source_telemetry(%s,%s,%s,%s,%s) AS rows",
+                (unit_id, Jsonb(asked), since, until, buckets),
+            )["rows"]
+
+        with connection.cursor(row_factory=dict_row) as cursor:
+            tx = Tx(cursor)
+            return FarmIotReader._joined(
+                tx, unit_id, since, until, buckets,
+                source or {"gateway_id": gateway, "channel_id": channel}, one,
+            )
 
     def __call__(self, actor: dict, organization_id: str, unit: dict | None,
                  kind: str, params: dict) -> dict:
@@ -169,7 +195,12 @@ class FarmIotReader:
                             indexed = (
                                 history_projection.read_catalog(tx, unit["unit_id"], since, until)
                                 if kind == "history_channels" else
-                                history_projection.read_exact_series(tx, unit["unit_id"], source, since, until, buckets)
+                                self._joined(
+                                    tx, unit["unit_id"], since, until, buckets, source,
+                                    lambda asked: history_projection.read_exact_series(
+                                        tx, unit["unit_id"], asked, since, until, buckets
+                                    ),
+                                )
                             )
                     except psycopg.errors.RaiseException as error:
                         if kind != "history_channels" or gateway is None or error.diag.message_primary != "HUAI_REASON:SCREEN_POND_CHANNEL_LIMIT":
@@ -195,23 +226,23 @@ class FarmIotReader:
                             (unit["unit_id"], since, until, gateway, channel),
                         ).fetchone()[0]
                     maximum = 1000
-                elif source is not None:
-                    rows = connection.execute(
-                        "SELECT farm.iot_unit_source_telemetry(%s,%s,%s,%s,%s)",
-                        (unit["unit_id"], Jsonb(source), since, until, buckets),
-                    ).fetchone()[0]
+                elif kind == "series":
+                    rows = self._series(connection, unit["unit_id"], source, gateway, channel, since, until, buckets)
                     maximum = 1000
-                elif kind in {"snapshot", "series"}:
+                elif kind == "snapshot":
                     rows = connection.execute(
                         "SELECT farm.iot_unit_telemetry(%s,%s,%s,%s,%s,%s,%s,%s)",
-                        (unit["unit_id"], None, since, until, kind == "snapshot", gateway, channel, buckets),
+                        (unit["unit_id"], None, since, until, True, gateway, channel, buckets),
                     ).fetchone()[0]
-                    maximum = 10000 if kind == "snapshot" else 1000
-                    if kind == "snapshot" and rows:
+                    maximum = 10000
+                    if rows:
                         definitions = connection.execute("SELECT iot.runtime_metric_catalog()").fetchone()[0]
                         metric_names = {metric["code"]: metric["name"] for metric in definitions}
                 else:
                     raise FarmError("DEPENDENCY_NOT_READY", "该物联网读取接口尚未配置", 503)
+                if kind == "history_channels" and gateway is None:  # 单查一个通道的照旧按通道给
+                    with connection.cursor(row_factory=dict_row) as cursor:
+                        rows = probe_history.merge_catalog(Tx(cursor), rows)
             except psycopg.errors.RaiseException as error:
                 reason = error.diag.message_primary
                 errors = {

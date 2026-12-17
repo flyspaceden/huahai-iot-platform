@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg
 
-from huahai_iot_farm import history_projection
+from huahai_iot_farm import history_projection, probe_history
 from huahai_iot_farm.repository import fail
 
 
@@ -70,7 +70,21 @@ def read(
             if synthetic or (row.get("original") or {}).get("source_type") != "TEST_GENERATOR"
         ]
 
+    asked = {
+        "gateway_id": gateway, "channel_id": channel, "point_id": point, "asset_id": asset,
+        "metric_code": metric, "physical_asset_id": physical, "unit": output_unit,
+    }
+
     def query(tx):
+        if latest or unregistered_source:
+            return one(tx, asked)
+        return probe_history.read(
+            tx, unit_id, since_ms, until_ms, 500, asked, lambda source: one(tx, source),
+        )
+
+    def one(tx, source):
+        gateway, channel = source["gateway_id"], source["channel_id"]
+        point, asset = source["point_id"], source["asset_id"]
         if not latest and str(unit_id) == history_projection.TRIAL_UNIT_ID:
             pagination = {"page": (after, limit, synthetic)} if limit is not None else {}
             result = history_projection.read_series(
@@ -99,7 +113,7 @@ def read(
             ),
         )["items"]
         if not latest:
-            return {"state": "READY", "items": values}
+            return {"state": "READY", "items": visible_rows(values)}
         return visible_rows(values)
 
     result = _run(service, user, station, unit_id, query)
@@ -115,10 +129,9 @@ def channels(service, user, station, unit_id, *, since, until):
         if str(unit_id) == history_projection.TRIAL_UNIT_ID:
             result = history_projection.read_catalog(tx, *params)
             if result.get("reason_code") != "HISTORY_INDEX_NOT_INSTALLED":
-                return result
-        return {"state": "READY", "items": tx.one(
-            "SELECT farm.screen_pond_history_channels(%s,%s,%s) AS items", params,
-        )["items"]}
+                return {**result, "items": probe_history.merge_catalog(tx, result["items"])}
+        items = tx.one("SELECT farm.screen_pond_history_channels(%s,%s,%s) AS items", params)["items"]
+        return {"state": "READY", "items": probe_history.merge_catalog(tx, items)}
 
     # 先提交可能排入的派生任务，再将未就绪状态反馈给页面。
     values = history_projection.complete_items(_run(service, user, station, unit_id, query))

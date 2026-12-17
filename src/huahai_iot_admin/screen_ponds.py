@@ -5,7 +5,14 @@ from uuid import UUID
 
 import psycopg
 
-from huahai_iot_farm import alert_presentation, alert_settings, alert_view, history_projection, point_profiles
+from huahai_iot_farm import (
+    alert_presentation,
+    alert_settings,
+    alert_view,
+    history_projection,
+    point_profiles,
+    probe_history,
+)
 from huahai_iot_farm import water_analysis
 from huahai_iot_farm.models import measure_labels
 from huahai_iot_farm.repository import FarmError, digest, fail
@@ -640,7 +647,7 @@ def _history_channels(tx, unit, config, now, *, allow_synthetic, start=None, end
             "unit": row.get("unit") or "",
             "point_name": None,
         }
-        for row in chosen
+        for row in probe_history.merge_catalog(tx, chosen)
     ], bool(eligible) and not chosen
 
 
@@ -1163,10 +1170,22 @@ def series(
         ):
             state = "NOT_PUBLISHED"
         try:
-            rows = [] if state else _telemetry(
-                tx, unit, start=start, end=end, gateway=gateway, channel=channel, metric=metric,
-                point=point, physical=physical, asset=asset, output_unit=output_unit,
-                unregistered_source=unregistered_source, buckets=buckets,
+            def one(source):
+                return _telemetry(
+                    tx, unit, start=start, end=end, gateway=source["gateway_id"],
+                    channel=source["channel_id"], metric=metric, point=source["point_id"],
+                    physical=physical, asset=source["asset_id"], output_unit=output_unit,
+                    unregistered_source=unregistered_source, buckets=buckets,
+                )
+
+            asked = {
+                "gateway_id": gateway, "channel_id": channel, "point_id": point, "asset_id": asset,
+                "metric_code": metric, "physical_asset_id": physical, "unit": output_unit,
+            }
+            # 只发布了其中几个通道的大屏，没发布的那段不接上
+            rows = [] if state else one(asked) if unregistered_source else probe_history.read(
+                tx, unit["unit_id"], _milliseconds(start), _milliseconds(end), buckets, asked, one,
+                lambda source: not refs or (str(source["gateway_id"]), source["channel_id"]) in refs,
             )
         except FarmError as error:
             if error.code != "HISTORY_INDEX_UPDATING":
