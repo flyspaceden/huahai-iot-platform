@@ -299,6 +299,27 @@ it('有新程序才提示升级', async () => {
   expect(screen.getByRole('dialog', { name: '升级程序' })).toBeVisible()
 })
 
+it('升级时自己更新：盒子做完就显示新程序，开始时那句话收起来', async () => {
+  const one = boxDetail()
+  await open()
+  fireEvent.click(await screen.findByRole('button', { name: '升级到 2.2.0' }))
+  vi.useFakeTimers()
+  try {
+    detail = { ...one, settings: { ...one.settings, app: { ...one.settings.app!, status: 'PENDING_RELEASE' } } }
+    fireEvent.click(screen.getByRole('button', { name: '做完' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('，等盒子联网后升级')).toBeVisible()
+    expect(screen.getByText('弹窗做完了')).toBeVisible()
+    detail = { ...one, settings: { ...one.settings, app: { ...one.settings.app!, status: 'HEALTHY', active_version: '2.2.0' } } }
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    expect(within(screen.getByRole('region', { name: '设置' })).getByText('2.2.0')).toBeVisible()
+    expect(screen.queryByText('弹窗做完了')).toBeNull()
+    const reads = request.mock.calls.length
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(request.mock.calls).toHaveLength(reads)
+  } finally { vi.useRealTimers() }
+})
+
 it('没装的盒子：能装上和报废，没有当场读、改地址、校准、升级', async () => {
   detail = { ...missing(), probes: [probeDetail()] }
   await open()

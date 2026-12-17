@@ -6,7 +6,7 @@ import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill } from '../de
 import { plainError } from '../pondBoard/api'
 import { notFound, useCommand } from '../useCommand'
 import BoxPondProvider, { useBoxPondStopped } from './BoxPondProvider'
-import { BoxPlace, BoxRecords, BoxSettings, useUpgrade, type BoxDialog } from './box/BoxCards'
+import { APP_SETTLED, BoxPlace, BoxRecords, BoxSettings, useUpgrade, type BoxDialog } from './box/BoxCards'
 import BoxTechnical from './box/BoxTechnical'
 import CheckInstall from './box/CheckInstall'
 import { when } from './box/Line'
@@ -76,6 +76,15 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     }
   }, [reread])
   useEffect(() => { void load(false); return () => { ticket.current += 1 } }, [load])
+  // 升级是盒子自己做的：做完前隔一会儿看一次，开着弹窗时先不看
+  const upgrading = !!detail?.settings.app && !APP_SETTLED.includes(detail.settings.app.status) && !panel
+  useEffect(() => {
+    if (!upgrading) return
+    const timer = window.setInterval(() => {
+      reread().then(fresh => { if (fresh.settings.app && APP_SETTLED.includes(fresh.settings.app.status)) setMessage(null) }, () => {})
+    }, 10_000)
+    return () => window.clearInterval(timer)
+  }, [upgrading, reread])
   const allowUpgrade = !!detail?.unit && canDo(access, org, 'UPGRADE')
 
   const fromOrders = new URLSearchParams(window.location.search).get('device_view') === 'orders'

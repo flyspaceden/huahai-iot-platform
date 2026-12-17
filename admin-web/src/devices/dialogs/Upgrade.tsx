@@ -4,7 +4,7 @@ import { adminApi } from '../../api'
 import { usePondApi } from '../../AdminPondContext'
 import { Button } from '../../design'
 import { TRY_AGAIN, useCommand } from '../../useCommand'
-import { APP_STATUS, newer } from '../box/BoxCards'
+import { APP_SETTLED, APP_STATUS, newer } from '../box/BoxCards'
 import { devicesApi } from '../devices.api'
 import type { BoxDialogProps } from './dialogProps'
 import { DialogForm, explained, InBoxPond, Reading, useLoaded } from './shared'
@@ -13,8 +13,6 @@ export const UpgradeDialog = (props: BoxDialogProps) => <InBoxPond detail={props
 
 type Release = { version: string; target_hardware: string }
 type AppState = { deployment_version: number; deployment_id: string | null; status: string; active_version: string | null; previous_version: string | null; desired_version: string | null; capability_ready: boolean; hardware: string | null }
-/** 停在这些状态才能再发：别的都是正在做。 */
-const SETTLED = ['EMPTY', 'HEALTHY', 'DOWNLOAD_FAILED', 'VERIFY_FAILED', 'BOOT_FAILED', 'ROLLED_BACK', 'RECOVERY_REQUIRED']
 const TEXT: Record<string, string> = {
   APP_RELEASE_NOT_COMPATIBLE: '这个版本不适合这台盒子。', APP_RELEASE_DEPLOYMENT_CONFLICT: '盒子正在升级，请稍后再看。', NO_PREVIOUS_HEALTHY_RELEASE: '没有能退回的上一版。',
 }
@@ -39,7 +37,7 @@ function Upgrade({ detail: { box }, onClose, onDone }: BoxDialogProps) {
   }, [ready, busy, uncertain, path])
 
   if (!state) return <DialogForm title="升级程序" description={box.name} onClose={onClose}><Reading {...loaded} /></DialogForm>
-  const working = !SETTLED.includes(state.status), able = state.capability_ready && !working
+  const working = !APP_SETTLED.includes(state.status), able = state.capability_ready && !working
   const target = goBack ? state.previous_version : able && latest && (!state.active_version || newer(latest, state.active_version)) ? latest : null
   const back = state.previous_version ? direction(state.previous_version, state.active_version) : ''
   const submit = async () => {

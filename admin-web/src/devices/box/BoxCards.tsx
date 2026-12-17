@@ -33,6 +33,8 @@ export const APP_STATUS: Record<string, string> = {
   PENDING_RELEASE: '等盒子联网后升级', OFFERED: '正在升级', RECEIVED: '正在升级', DOWNLOADING: '正在升级', VERIFIED: '正在升级', REBOOT_PENDING: '正在升级', TRIAL_BOOT: '正在升级',
   DOWNLOAD_FAILED: '升级没成功', VERIFY_FAILED: '升级没成功', BOOT_FAILED: '升级没成功', ROLLED_BACK: '升级没成功，已自动退回', RECOVERY_REQUIRED: '要到现场恢复',
 }
+/** 停在这些状态才算做完，也才能再发；别的都是正在做。 */
+export const APP_SETTLED = ['EMPTY', 'HEALTHY', 'DOWNLOAD_FAILED', 'VERIFY_FAILED', 'BOOT_FAILED', 'ROLLED_BACK', 'RECOVERY_REQUIRED']
 const numbers = (version: string) => (version.match(/\d+/g) ?? []).slice(0, 3).map(Number)
 /** 只提示升到更新的：现场试用的版本可能比安装包新。 */
 export function newer(latest: string, active: string | null): boolean {
