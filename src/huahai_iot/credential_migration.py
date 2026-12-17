@@ -13,7 +13,7 @@ import json
 import re
 import secrets
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -95,6 +95,21 @@ def _identity(data):
         datetime.fromisoformat(data["expires_at"]),
         source_policy=data["source_policy"],
     )
+
+
+def _as_first_approved(c, identity):
+    """密码文件按批准时的到期时间核对。续期只改到期时间（迁移 146），核对时换回最初那个，其余照核。"""
+    if not c.execute("SELECT to_regclass('iot.mqtt_credential_renewals') IS NOT NULL").fetchone()[0]:
+        return identity
+    first = c.execute(
+        "SELECT old_expires_at FROM iot.mqtt_credential_renewals WHERE approval_id=%s AND gateway_id=%s "
+        "ORDER BY created_at LIMIT 1",
+        (identity.approval_id, identity.gateway_id),
+    ).fetchone()
+    if first is None:
+        return identity
+    # 核对用的是时间的文字写法，时区写法要和原来一致
+    return replace(identity, expires_at=first[0].astimezone(identity.expires_at.tzinfo))
 
 
 class CredentialMigration:
@@ -283,7 +298,7 @@ class CredentialMigration:
             if not self.lifecycle._eligible(c, _identity(target)):
                 raise MigrationError("DELIVERY_BINDING_CHANGED")
             credential = self.vault.get_or_create(_identity(target))
-            previous = self.vault.get_or_create(_identity(old))
+            previous = self.vault.get_or_create(_as_first_approved(c, _identity(old)))
             body = dict(
                 schema=SCHEMA,
                 request_id=str(request),

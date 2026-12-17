@@ -1,14 +1,15 @@
 -- 141：平台运维的“程序版本”和“接入排查”（设计稿 docs/plans/DEVICE_MANAGEMENT_REDESIGN_DESIGN_20261216.md 第 8.8 节）。
---   只加新函数，另给只读角色补 iot.mqtt_identities 三列、
+--   只加新函数，另给只读角色补 iot.mqtt_identities 四列、
 --   iot.mqtt_admin_requests 两列（只限撤销申请）的读取；不改已有函数、不动数据。全部先判平台超管；跨公司，不用先选塘。
 --   admin_rpc.platform_gateway_versions   每种型号：最新安装包的版本、几台已是最新、哪几台没升级、哪几台还不知道
 --   admin_rpc.platform_gateway_search     查盒子；默认只列没装完的和离线的；一次最多 100 台，按登记时间倒着翻页
---   admin_rpc.platform_gateway_action     八种操作，逐个调用现有函数（重新开始装、换凭据、撤销、审批、取消、隔离、
---     激活变更、停用旧登记），另记一条带原因的审计。解除隔离：简化管理模式开着时一个平台人员直接解除，
+--   admin_rpc.platform_gateway_action     八种操作，逐个调用现有函数（重新开始装、延长凭据、撤销、审批、取消、隔离、
+--     激活变更、停用旧登记），另记一条带原因的审计。延长凭据要有迁移 146，没有时不给这个操作。解除隔离：简化管理模式开着时一个平台人员直接解除，
 --     并取消还挂着的旧申请；关着时走现有的“激活网关”变更申请，要另一个人批准。
 --   admin_rpc.platform_gateway_items、farm.platform_gateway_facts、farm.platform_person_name
 --                                         只给上面几个用，不授给登录角色
---   离线、没联系的时长由后台传进来（huahai_iot_farm/device_state.py 的常量），这里不另写一份。
+--   farm.gateway_credential_states         每台盒子的凭据到期时间和状态，146 的农事侧函数也用它
+--   离线的时长由后台传进来（huahai_iot_farm/device_state.py 的常量），这里不另写一份。
 -- 依赖 134、138、139。可重复执行。先执行本迁移，再上新代码。
 -- 回退：sql/baseline/next/rollback/141_device_platform_ops_down.sql
 BEGIN;
@@ -18,7 +19,7 @@ SET LOCAL statement_timeout = '30s';
 -- ── 1. 只读帮手 ─────────────────────────────────────────────────────────
 -- 判断凭据是不是人撤销的。iot.mqtt_identities 没有开行级安全，策略现在不起作用，留着以后开了也读得到；
 -- iot.mqtt_admin_requests 强制行级安全，有授权没策略会静默返回空，这里只放行撤销申请。
-GRANT SELECT (gateway_id, status, approval_id) ON iot.mqtt_identities TO huahai_farm_iot_read_owner;
+GRANT SELECT (gateway_id, status, approval_id, expires_at) ON iot.mqtt_identities TO huahai_farm_iot_read_owner;
 DROP POLICY IF EXISTS farm_platform_ops_read ON iot.mqtt_identities;
 CREATE POLICY farm_platform_ops_read ON iot.mqtt_identities
   FOR SELECT TO huahai_farm_iot_read_owner USING (true);
@@ -26,6 +27,24 @@ GRANT SELECT (id, action) ON iot.mqtt_admin_requests TO huahai_farm_iot_read_own
 DROP POLICY IF EXISTS farm_platform_ops_read ON iot.mqtt_admin_requests;
 CREATE POLICY farm_platform_ops_read ON iot.mqtt_admin_requests
   FOR SELECT TO huahai_farm_iot_read_owner USING (action = 'REVOKE');
+
+-- OK 正常；EXPIRING 剩不到 30 天；EXPIRED 自然到期；REVOKED 人撤销的；NONE 还没有能用的凭据（含没装成被收尾停掉的）
+CREATE OR REPLACE FUNCTION farm.gateway_credential_states()
+RETURNS TABLE(gateway_id uuid, credential_expires_at timestamptz, credential_state text)
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+  SELECT j.gateway_id, CASE WHEN j.state IN ('OK', 'EXPIRING', 'EXPIRED') THEN j.expires_at END, j.state
+  FROM (SELECT g.gateway_id, i.expires_at, CASE
+      WHEN i.gateway_id IS NULL OR i.status = 'PENDING' OR i.status = 'REVOKED' AND NOT n.installed THEN 'NONE'
+      WHEN q.id IS NOT NULL OR i.status = 'REVOKED' AND i.expires_at > now() THEN 'REVOKED'
+      WHEN i.expires_at <= now() THEN 'EXPIRED'
+      WHEN i.expires_at < now() + interval '30 days' THEN 'EXPIRING' ELSE 'OK' END AS state
+    FROM iot.gateways g
+    LEFT JOIN iot.mqtt_identities i ON i.gateway_id = g.gateway_id
+    LEFT JOIN iot.mqtt_admin_requests q ON q.id = i.approval_id AND q.action = 'REVOKE'
+    CROSS JOIN LATERAL (SELECT NOT EXISTS (SELECT 1 FROM iot.gateway_onboardings o WHERE o.gateway_id = g.gateway_id)
+      OR EXISTS (SELECT 1 FROM iot.gateway_onboardings o WHERE o.gateway_id = g.gateway_id AND o.ready_at IS NOT NULL)
+      AS installed) n) j
+$$;
 
 CREATE OR REPLACE FUNCTION farm.platform_person_name(target uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
@@ -117,9 +136,8 @@ RETURNS TABLE(gateway_id uuid, gateway_version bigint, gateway_code text, name t
 $$;
 
 -- 一页盒子的完整内容。actions 是操作人现在能做的；真正执行时用同一份再判一次。
--- p_quiet：超过这么久没联系，就不给“重新发接入凭据”（新凭据只能联网下发）。
 CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_items(actor uuid, p_q text, p_uid_hash text, p_problem boolean,
-    p_offline interval, p_quiet interval, p_after uuid, p_limit integer, p_only uuid) RETURNS jsonb
+    p_offline interval, p_after uuid, p_limit integer, p_only uuid) RETURNS jsonb
     LANGUAGE sql SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
   SELECT coalesce(jsonb_agg(jsonb_build_object(
     'gateway_id', f.gateway_id,
@@ -135,10 +153,10 @@ CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_items(actor uuid, p_q text
       'session_id', f.session_id, 'phase', f.session_phase, 'step', f.session_step, 'mine', f.session_actor_id = actor,
       'actor_name', f.session_actor_name, 'expires_at', f.session_expires_at, 'restartable', can.restart) END,
     'requests', req.items, 'legacy_sensors', old.items,
-    'reissue_blocked', CASE WHEN can.reissue AND NOT can.reachable THEN 'OFFLINE' END,
+    'credential_expires_at', cred.credential_expires_at, 'credential_state', cred.credential_state,
     'actions', to_jsonb(array_remove(ARRAY[
       CASE WHEN can.restart THEN 'RESTART_INSTALL' END,
-      CASE WHEN can.reissue AND can.reachable THEN 'REISSUE' END,
+      CASE WHEN can.extend THEN 'EXTEND' END,
       CASE WHEN req.approve THEN 'APPROVE' END,
       CASE WHEN req.cancel THEN 'CANCEL_REQUEST' END,
       CASE WHEN old.items <> '[]' THEN 'RETIRE_LEGACY' END,
@@ -148,6 +166,7 @@ CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_items(actor uuid, p_q text
     ORDER BY f.created_at DESC, f.gateway_id DESC), '[]')
   FROM farm.platform_gateway_facts(p_q, p_uid_hash, p_problem, p_offline, p_after, p_limit, p_only) f
   LEFT JOIN iot.mqtt_identities i ON i.gateway_id = f.gateway_id
+  JOIN farm.gateway_credential_states() cred ON cred.gateway_id = f.gateway_id
   CROSS JOIN LATERAL (SELECT f.written AND coalesce(f.last_contact_at >= now() - p_offline, false) AS online,
     f.written AND coalesce(f.last_data_at >= now() - p_offline, false) AS data) st
   CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object('sensor_id', s.sensor_id,
@@ -184,10 +203,13 @@ CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_items(actor uuid, p_q text
       AND EXISTS (SELECT 1 FROM farm.gateway_pond_targets p
         WHERE p.gateway_id = f.gateway_id AND p.basis = 'REGISTERED_PLAN' AND p.unit_id = f.unit_id)
       AND (admin_rpc.gateway_restart_prior(f.gateway_id)).id IS NOT NULL AS restart,
-    -- 从没上线过的要重新开始装，不是换凭据
-    coalesce(credential.ok, false) AND f.ever_ready AND f.auth_status = 'ACTIVE'
-      AND f.retirement IS DISTINCT FROM 'SCRAPPED' AS reissue,
-    coalesce(f.last_hello_at >= now() - p_quiet, false) AS reachable,
+    -- 真正能不能续由 146 的函数再核对；试点审批有自己的上限，测试来源没有准入记录，都不能续
+    cred.credential_state IN ('EXPIRING', 'EXPIRED') AND NOT req.credential_open AND f.auth_status = 'ACTIVE'
+      AND (f.ever_ready OR f.session_id IS NULL) AND f.retirement IS DISTINCT FROM 'SCRAPPED'
+      AND i.source_policy = 'DEVICE' AND iot.mqtt_station_source_policy(f.home_station_id) = 'DEVICE'
+      AND EXISTS (SELECT 1 FROM iot.mqtt_admin_requests q WHERE q.id = i.approval_id AND q.status = 'APPLIED'
+        AND q.review_policy <> 'PILOT_ADMIN')
+      AND to_regprocedure('iot.mqtt_extend_identity(uuid,uuid,text,uuid)') IS NOT NULL AS extend,
     -- 没装成的要取消那次接入，由收尾停掉凭据；在这里隔离或撤销，以后就不能重新装了
     f.ever_ready OR f.session_id IS NULL AS installed,
     coalesce(credential.ok, false) AND (f.ever_ready OR f.session_id IS NULL) AS revoke,
@@ -204,18 +226,18 @@ $$;
 
 -- ── 2. 给后台用的三个函数 ───────────────────────────────────────────────────
 CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_search(p_q text, p_uid_hash text, p_problem boolean,
-    p_offline interval, p_quiet interval, p_after uuid, p_limit integer) RETURNS jsonb
+    p_offline interval, p_after uuid, p_limit integer) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
 DECLARE actor uuid; items jsonb;
 BEGIN
   actor := iam.require_capability('gateway.read');
   PERFORM admin_rpc.require_platform_admin(actor);
-  IF p_problem IS NULL OR p_offline IS NULL OR p_quiet IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100 THEN
+  IF p_problem IS NULL OR p_offline IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100 THEN
     RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
   IF p_after IS NOT NULL AND NOT EXISTS (SELECT 1 FROM iot.gateways g WHERE g.gateway_id = p_after) THEN
     RAISE EXCEPTION 'HUAI_REASON:CURSOR_INVALID'; END IF;
   -- 多取一台，看还有没有下一页
-  items := admin_rpc.platform_gateway_items(actor, p_q, p_uid_hash, p_problem, p_offline, p_quiet, p_after, p_limit + 1, NULL);
+  items := admin_rpc.platform_gateway_items(actor, p_q, p_uid_hash, p_problem, p_offline, p_after, p_limit + 1, NULL);
   IF jsonb_array_length(items) <= p_limit THEN
     RETURN jsonb_build_object('items', items, 'next_cursor', NULL); END IF;
   RETURN jsonb_build_object('items', items - p_limit, 'next_cursor', items -> (p_limit - 1) ->> 'gateway_id');
@@ -274,20 +296,20 @@ END $$;
 
 -- p_version：APPROVE、CANCEL_REQUEST 用那条申请的版本，其余用盒子那一行的 version。
 CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_action(target uuid, p_action text, p_request uuid, p_reason text,
-    p_version bigint, p_offline interval, p_quiet interval, command_value jsonb) RETURNS jsonb
+    p_version bigint, p_offline interval, command_value jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
 DECLARE
   route constant text := 'device.platform.action';
   actor uuid; key_hash character(64); cached jsonb; item jsonb; ask jsonb; box iot.gateways%ROWTYPE; step jsonb;
   credential integer; done jsonb; change jsonb; sensor record; trace uuid; result jsonb; made_request uuid; made_session uuid;
-  cancelled jsonb;
+  cancelled jsonb; outcome text;
 BEGIN
   actor := iam.require_capability(CASE p_action WHEN 'RESTART_INSTALL' THEN 'gateway.create' WHEN 'QUARANTINE' THEN 'gateway.quarantine'
     WHEN 'RELEASE' THEN 'gateway.activate' WHEN 'APPROVE' THEN 'gateway.activate' WHEN 'RETIRE_LEGACY' THEN 'sensor.transition'
     ELSE 'gateway.update' END);
   PERFORM admin_rpc.require_platform_admin(actor);
-  IF p_action IS NULL OR p_action NOT IN ('RESTART_INSTALL', 'REISSUE', 'QUARANTINE', 'RELEASE', 'REVOKE', 'APPROVE',
-      'CANCEL_REQUEST', 'RETIRE_LEGACY') OR p_version IS NULL OR p_offline IS NULL OR p_quiet IS NULL
+  IF p_action IS NULL OR p_action NOT IN ('RESTART_INSTALL', 'EXTEND', 'QUARANTINE', 'RELEASE', 'REVOKE', 'APPROVE',
+      'CANCEL_REQUEST', 'RETIRE_LEGACY') OR p_version IS NULL OR p_offline IS NULL
     OR char_length(btrim(coalesce(p_reason, ''))) NOT BETWEEN 1 AND 500
     OR (p_request IS NOT NULL) <> (p_action IN ('APPROVE', 'CANCEL_REQUEST')) THEN
     RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
@@ -306,18 +328,18 @@ BEGIN
       AND c.status IN ('DRAFT', 'PENDING_REVIEW', 'APPROVED') ORDER BY c.request_id FOR UPDATE;
     PERFORM 1 FROM iot.gateways g WHERE g.gateway_id = target FOR UPDATE;
   END IF;
-  item := admin_rpc.platform_gateway_items(actor, NULL, NULL, false, p_offline, p_quiet, NULL, 1, target) -> 0;
+  item := admin_rpc.platform_gateway_items(actor, NULL, NULL, false, p_offline, NULL, 1, target) -> 0;
   IF item IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
   IF p_request IS NOT NULL THEN
     SELECT r.value INTO ask FROM jsonb_array_elements(item -> 'requests') r WHERE r.value ->> 'request_id' = p_request::text;
     IF ask IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
   END IF;
   IF (coalesce(ask, item) ->> 'version')::bigint <> p_version THEN RAISE EXCEPTION 'HUAI_REASON:VERSION_CONFLICT'; END IF;
-  IF p_action = 'REISSUE' AND item ->> 'reissue_blocked' = 'OFFLINE' THEN
-    RAISE EXCEPTION 'HUAI_REASON:DEVICE_OFFLINE'; END IF;
   IF p_action = 'QUARANTINE' AND item -> 'legacy_sensors' <> '[]' THEN
     RAISE EXCEPTION 'HUAI_REASON:GATEWAY_ACTIVE_SENSORS_PRESENT'; END IF;
-  IF NOT item -> 'actions' ? p_action OR ask IS NOT NULL
+  -- 两个人同时点延长，后一个看到的已经是正常：交给 146 的函数认，刚续过就算成功
+  IF NOT item -> 'actions' ? p_action AND NOT (p_action = 'EXTEND' AND item ->> 'credential_state' = 'OK'
+      AND to_regprocedure('iot.mqtt_extend_identity(uuid,uuid,text,uuid)') IS NOT NULL) OR ask IS NOT NULL
       AND NOT (ask ->> CASE p_action WHEN 'APPROVE' THEN 'can_approve' ELSE 'can_cancel' END)::boolean THEN
     RAISE EXCEPTION 'HUAI_REASON:STATE_TRANSITION_INVALID'; END IF;
 
@@ -330,11 +352,14 @@ BEGIN
     done := admin_rpc.gateway_onboarding_restart((item #>> '{onboarding,session_id}')::uuid, (item ->> 'unit_id')::uuid,
       item ->> 'name', coalesce(box.install_position, ''), key_hash, trace);
     made_session := (done ->> 'id')::uuid;
-  ELSIF p_action IN ('REISSUE', 'REVOKE') THEN
+  ELSIF p_action = 'EXTEND' THEN
+    outcome := iot.mqtt_extend_identity(target, actor, btrim(p_reason), trace);
+    IF outcome = 'BUSY' THEN RAISE EXCEPTION 'HUAI_REASON:SERIALIZATION_CONFLICT'; END IF;
+    IF outcome NOT IN ('EXTENDED', 'ALREADY') THEN RAISE EXCEPTION 'HUAI_REASON:STATE_TRANSITION_INVALID'; END IF;
+  ELSIF p_action = 'REVOKE' THEN
     SELECT i.credential_version INTO credential FROM iot.mqtt_identities i WHERE i.gateway_id = target;
     done := admin_rpc.mqtt_submit(jsonb_build_object('station_id', box.station_id, 'gateway_id', target,
-      'action', CASE p_action WHEN 'REISSUE' THEN 'ROTATE' ELSE 'REVOKE' END,
-      'expected_version', credential, 'reason', btrim(p_reason)), key_hash, trace);
+      'action', 'REVOKE', 'expected_version', credential, 'reason', btrim(p_reason)), key_hash, trace);
     made_request := (done ->> 'id')::uuid;
   ELSIF p_action = 'CANCEL_REQUEST' THEN
     PERFORM admin_rpc.mqtt_cancel(p_request, p_version::integer, key_hash, trace);
@@ -373,7 +398,7 @@ BEGIN
 
   result := jsonb_build_object('action', p_action, 'request_id', coalesce(made_request, p_request),
     'session_id', made_session,
-    'gateway', admin_rpc.platform_gateway_items(actor, NULL, NULL, false, p_offline, p_quiet, NULL, 1, target) -> 0);
+    'gateway', admin_rpc.platform_gateway_items(actor, NULL, NULL, false, p_offline, NULL, 1, target) -> 0);
   -- 现有函数的审计不记原因，这里补一条带原因的
   INSERT INTO iot.audit_logs (trace_id, actor_type, actor_id, action, object_type, object_id, before_hash, after_hash,
     context, occurred_at)
@@ -389,25 +414,26 @@ BEGIN
 END $$;
 
 -- ── 3. 属主和授权 ───────────────────────────────────────────────────────
+ALTER FUNCTION farm.gateway_credential_states() OWNER TO huahai_farm_iot_read_owner;
 ALTER FUNCTION farm.platform_person_name(uuid) OWNER TO huahai_farm_iot_read_owner;
 ALTER FUNCTION farm.platform_gateway_facts(text,text,boolean,interval,uuid,integer,uuid) OWNER TO huahai_farm_iot_read_owner;
-ALTER FUNCTION admin_rpc.platform_gateway_items(uuid,text,text,boolean,interval,interval,uuid,integer,uuid)
+ALTER FUNCTION admin_rpc.platform_gateway_items(uuid,text,text,boolean,interval,uuid,integer,uuid)
   OWNER TO huahai_admin_data_rpc_owner;
-ALTER FUNCTION admin_rpc.platform_gateway_search(text,text,boolean,interval,interval,uuid,integer)
+ALTER FUNCTION admin_rpc.platform_gateway_search(text,text,boolean,interval,uuid,integer)
   OWNER TO huahai_admin_data_rpc_owner;
 ALTER FUNCTION admin_rpc.platform_gateway_versions() OWNER TO huahai_admin_data_rpc_owner;
-ALTER FUNCTION admin_rpc.platform_gateway_action(uuid,text,uuid,text,bigint,interval,interval,jsonb)
+ALTER FUNCTION admin_rpc.platform_gateway_action(uuid,text,uuid,text,bigint,interval,jsonb)
   OWNER TO huahai_admin_data_rpc_owner;
-REVOKE ALL ON FUNCTION farm.platform_person_name(uuid),
+REVOKE ALL ON FUNCTION farm.gateway_credential_states(), farm.platform_person_name(uuid),
   farm.platform_gateway_facts(text,text,boolean,interval,uuid,integer,uuid),
-  admin_rpc.platform_gateway_items(uuid,text,text,boolean,interval,interval,uuid,integer,uuid),
-  admin_rpc.platform_gateway_search(text,text,boolean,interval,interval,uuid,integer),
+  admin_rpc.platform_gateway_items(uuid,text,text,boolean,interval,uuid,integer,uuid),
+  admin_rpc.platform_gateway_search(text,text,boolean,interval,uuid,integer),
   admin_rpc.platform_gateway_versions(),
-  admin_rpc.platform_gateway_action(uuid,text,uuid,text,bigint,interval,interval,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION farm.platform_person_name(uuid),
+  admin_rpc.platform_gateway_action(uuid,text,uuid,text,bigint,interval,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.gateway_credential_states(), farm.platform_person_name(uuid),
   farm.platform_gateway_facts(text,text,boolean,interval,uuid,integer,uuid) TO huahai_admin_data_rpc_owner;
-GRANT EXECUTE ON FUNCTION admin_rpc.platform_gateway_search(text,text,boolean,interval,interval,uuid,integer),
+GRANT EXECUTE ON FUNCTION admin_rpc.platform_gateway_search(text,text,boolean,interval,uuid,integer),
   admin_rpc.platform_gateway_versions(),
-  admin_rpc.platform_gateway_action(uuid,text,uuid,text,bigint,interval,interval,jsonb) TO huahai_admin_login;
+  admin_rpc.platform_gateway_action(uuid,text,uuid,text,bigint,interval,jsonb) TO huahai_admin_login;
 
 COMMIT;

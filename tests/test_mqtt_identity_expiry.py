@@ -27,7 +27,9 @@ def test_expiry_cli_uses_separate_credentials_and_closes(monkeypatch, capsys):
     connect = Mock(return_value=object())
     broker = Mock()
     lifecycle = Mock()
+    lifecycle.renew.return_value = ([], [])
     lifecycle.expire.return_value = []
+    lifecycle.enable_recovered.return_value = []
     monkeypatch.setattr(cli, "postgres_connection_factory", connect)
     monkeypatch.setattr(cli, "read_secret_file", lambda *a, **k: "private-value")
     monkeypatch.setattr(cli, "DynamicSecurityBroker", lambda *a, **k: broker)

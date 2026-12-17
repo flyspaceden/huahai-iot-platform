@@ -1,4 +1,4 @@
-"""平台运维的“程序版本”和“接入排查”（迁移 141）。
+"""平台运维的“程序版本”和“接入排查”（迁移 141；延长接入凭据用 146）。
 
 - GET  /device-platform/gateway-versions                     每种型号谁没升级
 - GET  /device-platform/gateways?q=&problem=&cursor=         查盒子；不填 q 时只列没装完的和离线的
@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from huahai_iot.sensor_configuration import MAX_BIGINT
-from huahai_iot_farm.device_state import DELAYED_AFTER, OFFLINE_AFTER
+from huahai_iot_farm.device_state import OFFLINE_AFTER
 
 from .insurer_admin import platform_write_helpers
 from .metadata_repository import MetadataRepositoryError
@@ -33,7 +33,7 @@ HARDWARE_UID = re.compile(r"[0-9a-f]{12,64}")
 # 每种操作用哪个已有权限；数据库函数按同一张表再判
 CAPABILITIES = {
     "RESTART_INSTALL": "gateway.create",
-    "REISSUE": "gateway.update",
+    "EXTEND": "gateway.update",
     "REVOKE": "gateway.update",
     "CANCEL_REQUEST": "gateway.update",
     "QUARANTINE": "gateway.quarantine",
@@ -48,7 +48,6 @@ _MESSAGES = {
     "CURSOR_INVALID": "名单已变化，请从第一页重新看。",
     "RESOURCE_NOT_FOUND": "没有找到，或当前无权查看。",
     "VERSION_CONFLICT": "内容已被别人修改，请刷新后再试。",
-    "DEVICE_OFFLINE": "盒子离线，要到现场插电脑处理。",
     "STATE_TRANSITION_INVALID": "这台盒子现在不能做这个操作，请刷新。",
     "GATEWAY_ACTIVE_SENSORS_PRESENT": "请先停用旧登记，再停用这台盒子。",
     "ONBOARDING_ALREADY_STARTED": "这台盒子正在安装，或上一次还没收尾，请稍后再试。",
@@ -65,7 +64,7 @@ class GatewayAction(BaseModel):
 
     action: Literal[
         "RESTART_INSTALL",
-        "REISSUE",
+        "EXTEND",
         "QUARANTINE",
         "RELEASE",
         "REVOKE",
@@ -139,13 +138,12 @@ def install_device_platform_routes(
         digest = hashlib.sha256(uid.encode()).hexdigest() if HARDWARE_UID.fullmatch(uid) else None
         value = await rpc(
             "gateway.read",
-            "SELECT admin_rpc.platform_gateway_search(%s,%s,%s,%s,%s,%s::uuid,%s)",
+            "SELECT admin_rpc.platform_gateway_search(%s,%s,%s,%s,%s::uuid,%s)",
             (
                 q or None,
                 digest,
                 not q if problem is None else problem,
                 OFFLINE_AFTER,
-                DELAYED_AFTER,
                 cursor and str(cursor),
                 limit,
             ),
@@ -159,7 +157,7 @@ def install_device_platform_routes(
         require_platform(request, principal, ROUTE_KEY)
         value = await rpc(
             CAPABILITIES[body.action],
-            "SELECT admin_rpc.platform_gateway_action(%s::uuid,%s,%s::uuid,%s,%s,%s,%s,%s)",
+            "SELECT admin_rpc.platform_gateway_action(%s::uuid,%s,%s::uuid,%s,%s,%s,%s)",
             (
                 str(gateway_id),
                 body.action,
@@ -167,7 +165,6 @@ def install_device_platform_routes(
                 body.reason,
                 body.version,
                 OFFLINE_AFTER,
-                DELAYED_AFTER,
                 Jsonb(command_value(request, principal, ROUTE_KEY, str(gateway_id))),
             ),
             write=True,
