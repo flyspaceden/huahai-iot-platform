@@ -306,6 +306,68 @@ def test_two_people_first_use_leaves_one_row(scene):
     assert_copied(s)
 
 
+def test_copied_model_hides_source_evidence_from_company(scene):
+    s = scene
+    secret = "来源盒子-" + uuid4().hex
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "UPDATE iot.sensor_template_versions SET evidence_snapshot=%s,sample_frames_snapshot=%s "
+            "WHERE organization_id=%s AND template_id=%s",
+            (Jsonb([{"locator": secret}]), Jsonb([{"raw_hex": secret}]), s.source, s.template.template_id),
+        )
+        c.execute("SET LOCAL session_replication_role=origin")
+        grants(c, s.ids["actor"], s.org, ["sensor:create", "sensor:read"])
+        login = account(c, s.source)
+    source_owner = Person(s, *login)
+    data(publish(s), 201)
+    data(first_task(s), 201)
+    assert_copied(s)
+    one, private = (
+        f"/sensor-model-templates/{s.template.template_id}/versions/1",
+        {"evidence", "sample_frames", "source_draft_id", "published_by"},
+    )
+
+    def rows(person, org):
+        listed = data(person.get("/sensor-model-templates", organization_id=org))["published"]
+        return [
+            data(person.get(one, organization_id=org)),
+            *(row for row in listed if row["template_id"] == s.template.template_id),
+        ]
+
+    for person in (s.officer, s.boss):
+        found = rows(person, s.org)
+        assert len(found) == 2 and all(not private & set(row) for row in found)
+        assert secret not in str(found) and found[0]["template"] == canonical_template(s.template)
+    for person, org in ((s.platform, s.org), (source_owner, s.source)):
+        found = rows(person, org)
+        assert len(found) == 2 and all(row["evidence"] == [{"locator": secret}] for row in found)
+
+
+def test_hidden_model_is_not_offered_but_probes_in_use_keep_working(scene):
+    s = scene
+    with s.owner() as c:
+        grants(c, s.ids["actor"], s.org, ["sensor:create", "sensor:read", "gateway:read", "gateway:update"])
+    data(publish(s), 201)
+    save, body = f"/gateways/{s.ids['gateway']}/configuration", configuration(s)
+    data(s.officer.send("POST", save, body))
+    listing = "/device-platform/sensor-models"
+    assert data(s.platform.get(listing))["items"][0]["in_use"] == 1
+    path = f"{listing}/{s.template.template_id}/1"
+    data(s.platform.send("PATCH", path, {"status": "HIDDEN", "version_lock": 1}))
+    assert options(s) == []
+    summary = data(s.officer.get("/sensor-model-templates", organization_id=s.org, summary=True))
+    assert summary["published"] == []
+    assert first_task(s).status_code in {404, 409}
+    body["expected_revision"], device = 1, body["desired"]["devices"][0]
+    device["interval_seconds"] = 60
+    assert data(s.officer.send("POST", save, body))["revision"] == 2
+    # 通道全关也算停用
+    body["expected_revision"], device["channels"][0]["enabled"] = 2, False
+    assert data(s.officer.send("POST", save, body))["revision"] == 3
+    assert data(s.platform.get(listing))["items"][0]["in_use"] == 0
+
+
 def test_same_version_with_other_content_is_refused_and_company_copy_is_listed(scene):
     s = scene
     own = company_template(s, {"source_ref": "本公司自己的资料"})

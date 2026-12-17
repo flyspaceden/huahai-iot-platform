@@ -1,5 +1,6 @@
 -- 回退 139：已有函数换回原文，删平台名单、登记和它们的函数。各公司名下已复制的型号留着，在用的探头不受影响。
--- 先把后台和农事接口切回不依赖 139 的版本。回退后设备员又能发布型号。
+-- 先把后台和农事接口切回不依赖 139 的版本。回退后设备员又能发布型号；
+--   公司查复制来的型号又会带出来源公司的证据和样例，回退前先想好。
 -- 拒绝执行的情形：执行角色看不全数据；名单或登记里还有记录（回退会一并删掉。确认不要时先导出备份，
 --   再停掉名单表的触发器、清空两张表，然后执行本文件）。可重复执行。
 BEGIN;
@@ -75,6 +76,19 @@ $new$'manufacturer',v.manufacturer,'display_name',v.display_name,
   ['admin_rpc.sensor_initial_bundle(uuid,uuid,uuid)',
 $old$FROM iot.sensor_template_versions WHERE organization_id=(identity->>'organization_id')::uuid ORDER BY$old$,
 $new$FROM admin_rpc.sensor_template_choices((identity->>'organization_id')::uuid) ORDER BY$new$],
+  -- 从别家复制来的型号：证据和样例里有对方的盒子编号、现场原始帧，只给平台人员看
+  ['admin_rpc.sensor_template_version_json(uuid,text,bigint)',
+$old$    'published_at', version_row.published_at
+  )
+$old$,
+$new$    'published_at', version_row.published_at
+  ) - CASE WHEN EXISTS (SELECT 1 FROM iot.sensor_template_platform p
+      WHERE p.template_id = version_row.template_id AND p.version = version_row.version
+        AND p.source_draft_id = version_row.source_draft_id
+        AND p.source_organization_id <> version_row.organization_id)
+    AND NOT admin_rpc.is_platform_admin(iam.require_capability('sensor.read'))
+    THEN ARRAY['evidence', 'sample_frames', 'source_draft_id', 'published_by'] ELSE ARRAY[]::text[] END
+$new$],
   ['admin_rpc.sensor_template_catalog_summary(uuid)',
 $old$        'organization_id', organization_id,
         'manufacturer', manufacturer,
@@ -117,6 +131,7 @@ DROP FUNCTION IF EXISTS admin_rpc.sensor_template_platform_put(uuid, text, bigin
 DROP FUNCTION IF EXISTS admin_rpc.sensor_template_platform_list();
 DROP FUNCTION IF EXISTS admin_rpc.sensor_template_platform_items(text, bigint);
 DROP FUNCTION IF EXISTS admin_rpc.require_platform_admin(uuid);
+DROP FUNCTION IF EXISTS admin_rpc.is_platform_admin(uuid);
 DROP FUNCTION IF EXISTS admin_rpc.sensor_template_choices(uuid);
 DROP FUNCTION IF EXISTS admin_rpc.sensor_template_adopt(uuid, jsonb);
 DROP FUNCTION IF EXISTS farm.sensor_template_usage();

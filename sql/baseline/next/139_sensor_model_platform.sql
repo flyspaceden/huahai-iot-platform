@@ -4,7 +4,7 @@
 --   admin_rpc.sensor_template_adopt   公司第一次用到平台型号时，把这一版原样复制到公司名下；不授给登录角色
 --   admin_rpc.sensor_template_choices 一家公司加探头时能选的型号（平台 + 自己的，去重）；不授给登录角色
 --   farm.sensor_platform_models()     农事侧读型号的显示名、用在哪、改地址型号（含已不列出的：在用的探头还要认）
---   改 15 个已有函数：取当前库的函数体，核对标记恰好出现 1 次后替换；对不上就中止，什么都不改。
+--   改 16 个已有函数：取当前库的函数体，核对标记恰好出现 1 次后替换；对不上就中止，什么都不改。
 --     发布型号、上传和识别说明书只剩平台超管能做；各公司已有的型号、已存的配置不动。
 -- 不塞数据：平台人员要先在“探头型号”里把型号加进名单，新公司才有得选。先执行本迁移，再上新代码。可重复执行。
 -- 回退：sql/baseline/next/rollback/139_sensor_model_platform_down.sql
@@ -128,7 +128,9 @@ RETURNS TABLE(template_id text, version bigint, in_use bigint)
   JOIN iot.gateways g ON g.gateway_id = s.gateway_id AND g.auth_status <> 'REVOKED'
   JOIN iot.sensor_configuration_versions c ON c.gateway_id = s.gateway_id AND c.revision = s.desired_revision
   CROSS JOIN LATERAL jsonb_array_elements(c.canonical_payload::jsonb -> 'devices') d
-  WHERE d.value -> 'enabled' IS DISTINCT FROM 'false'::jsonb
+  WHERE d.value -> 'enabled' IS DISTINCT FROM 'false'::jsonb AND EXISTS (  -- 通道全关也算停用
+    SELECT 1 FROM jsonb_array_elements(d.value -> 'channels') c
+    WHERE c.value -> 'enabled' IS DISTINCT FROM 'false'::jsonb)
   GROUP BY 1, 2
 $$;
 ALTER FUNCTION farm.sensor_template_usage() OWNER TO huahai_farm_iot_read_owner;
@@ -172,7 +174,11 @@ CREATE OR REPLACE FUNCTION admin_rpc.sensor_template_choices(org uuid)
 RETURNS TABLE(template_id text, version bigint, manufacturer text, model_name text, canonical_template jsonb,
   display_name text, use_kind text, factory_address integer, address_profile text, platform boolean)
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
-  WITH own AS (SELECT * FROM iot.sensor_template_versions v WHERE v.organization_id = org),
+  -- 平台已不列出、又不是本公司发布的：不再让选。已存的设置和已建的任务不查这里，照常能用
+  WITH own AS (SELECT * FROM iot.sensor_template_versions v WHERE v.organization_id = org AND NOT EXISTS (
+    SELECT 1 FROM iot.sensor_template_platform p
+    WHERE p.template_id = v.template_id AND p.version = v.version AND p.status = 'HIDDEN'
+      AND p.canonical_template = v.canonical_template AND p.source_organization_id <> org)),
   -- 编号版本相同、内容不同的平台型号选了必报错，所以藏起来，列公司自己的
   shared AS (SELECT * FROM iot.sensor_template_platform p WHERE p.status = 'LISTED' AND NOT EXISTS (
     SELECT 1 FROM own o WHERE o.template_id = p.template_id AND o.version = p.version
@@ -191,14 +197,21 @@ $$;
 ALTER FUNCTION admin_rpc.sensor_template_choices(uuid) OWNER TO huahai_admin_data_rpc_owner;
 REVOKE ALL ON FUNCTION admin_rpc.sensor_template_choices(uuid) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION admin_rpc.is_platform_admin(actor uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM iam.user_roles ur JOIN iam.roles r ON r.role_id = ur.role_id
+    WHERE ur.user_id = actor AND r.role_code = 'PLATFORM_SUPER_ADMIN' AND r.status = 'ACTIVE'
+      AND ur.valid_from <= now() AND (ur.valid_until IS NULL OR ur.valid_until > now()))
+$$;
+ALTER FUNCTION admin_rpc.is_platform_admin(uuid) OWNER TO huahai_admin_rpc_owner;
+REVOKE ALL ON FUNCTION admin_rpc.is_platform_admin(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_rpc.is_platform_admin(uuid) TO huahai_admin_data_rpc_owner;
+
 CREATE OR REPLACE FUNCTION admin_rpc.require_platform_admin(actor uuid) RETURNS void
     LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
 BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM iam.user_roles ur JOIN iam.roles r ON r.role_id = ur.role_id
-    WHERE ur.user_id = actor AND r.role_code = 'PLATFORM_SUPER_ADMIN' AND r.status = 'ACTIVE'
-      AND ur.valid_from <= now() AND (ur.valid_until IS NULL OR ur.valid_until > now())) THEN
-    RAISE EXCEPTION 'HUAI_REASON:ROLE_FORBIDDEN'; END IF;
+  IF NOT admin_rpc.is_platform_admin(actor) THEN RAISE EXCEPTION 'HUAI_REASON:ROLE_FORBIDDEN'; END IF;
 END $$;
 ALTER FUNCTION admin_rpc.require_platform_admin(uuid) OWNER TO huahai_admin_rpc_owner;
 REVOKE ALL ON FUNCTION admin_rpc.require_platform_admin(uuid) FROM PUBLIC;
@@ -492,6 +505,19 @@ $new$'manufacturer',v.manufacturer,'display_name',v.display_name,
   ['admin_rpc.sensor_initial_bundle(uuid,uuid,uuid)',
 $old$FROM iot.sensor_template_versions WHERE organization_id=(identity->>'organization_id')::uuid ORDER BY$old$,
 $new$FROM admin_rpc.sensor_template_choices((identity->>'organization_id')::uuid) ORDER BY$new$],
+  -- 从别家复制来的型号：证据和样例里有对方的盒子编号、现场原始帧，只给平台人员看
+  ['admin_rpc.sensor_template_version_json(uuid,text,bigint)',
+$old$    'published_at', version_row.published_at
+  )
+$old$,
+$new$    'published_at', version_row.published_at
+  ) - CASE WHEN EXISTS (SELECT 1 FROM iot.sensor_template_platform p
+      WHERE p.template_id = version_row.template_id AND p.version = version_row.version
+        AND p.source_draft_id = version_row.source_draft_id
+        AND p.source_organization_id <> version_row.organization_id)
+    AND NOT admin_rpc.is_platform_admin(iam.require_capability('sensor.read'))
+    THEN ARRAY['evidence', 'sample_frames', 'source_draft_id', 'published_by'] ELSE ARRAY[]::text[] END
+$new$],
   ['admin_rpc.sensor_template_catalog_summary(uuid)',
 $old$        'organization_id', organization_id,
         'manufacturer', manufacturer,
