@@ -389,6 +389,9 @@ def route_permission(path, method):
     if resource == "device-board":
         # 设备清单、盒子页（只读）：全公司设备或看塘任一即可、看不到的和保险查看一律 404，都在 device_facts.load 里判
         return None
+    if resource == "device-replacements":
+        # 换一台新盒子：探头换盒、装盒子、加盒子三样都要，在 device_replacements._authorize 里判
+        return None
     if resource == "stations":
         if p[-1] == "weather-sources":
             return None

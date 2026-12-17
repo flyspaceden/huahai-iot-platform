@@ -27,11 +27,13 @@ SERIAL = {"baudrate": 9600, "data_bits": 8, "parity": "N", "stop_bits": 1}
 
 @dataclass(frozen=True)
 class Move:
-    """一只要换过去的探头。不给哪一路、哪个地址：保持原地址，挑通信参数一样又空着的一路。"""
+    """一只要换过去的探头。不给哪一路、哪个地址：保持原地址，挑通信参数一样又空着的一路。
+    给了 source_id：探头已经不在那台盒子上（被别人换到了别处）就不换，重新看过再说。"""
 
     sensor_id: UUID
     bus_id: str | None = None
     address: int | None = None
+    source_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,7 @@ def relocate(
     reason: str,
     command: m.SensorRelocation | None = None,
     base: BaseSettings | None = None,
+    guard=None,
 ) -> dict:
     """把几只探头换到同一台盒子。返回 {change_ids: {探头: 登记编号 | None}, boxes: [目标盒子, 原来的盒子…]}。
 
@@ -95,6 +98,7 @@ def relocate(
     command：人点的那一次（moves 只有一只）。核对他看到的版本；同一个操作编号再来，接着做完。
     base：目标盒子没有设置、或设置里一只探头都不剩时，先按它存通信参数。不给时，没有设置的盒子照第一只探头
     原来那台盒子的，有设置的不动。
+    guard：和登记在同一个事务里先做的核对，不行就抛。
     """
     prepared = None  # 先存的那一版：None 还没存，空串存好了，其余是没存上的原因
     for _ in range(4):
@@ -119,7 +123,7 @@ def relocate(
                 service,
                 actor,
                 org,
-                lambda tx, found=found: _register(tx, target_id, moves, command, reason, found),
+                lambda tx, found=found: _register(tx, target_id, moves, command, reason, found, guard),
             )
             break
         except _Changed:
@@ -203,6 +207,8 @@ def _plan(tx, target_id, moves, command, base, prepared):
         if installed.get("resolution_state") == "UNPROVEN":
             fail("COLLECTION_INSTALLATION_UNPROVEN", "这只探头的安装记录待核对，请先核对再换", 409)
         source_id = str(installed["gateway_id"])
+        if move.source_id and source_id not in {move.source_id, target_id}:
+            fail("VERSION_CONFLICT", "这只探头刚被换到别的盒子，请刷新后再看", 409)
         if command:
             boxes = [("GATEWAY", source_id), ("GATEWAY", target_id)]
             _compare(tx, command.expected, [("SENSOR", move.sensor_id), *boxes])
@@ -333,7 +339,10 @@ def _pick(move, device, serial, buses, used):
     return (device["bus_id"] if device["bus_id"] in free else free[0]), address
 
 
-def _register(tx, target_id, moves, command, reason, seen):
+def _register(tx, target_id, moves, command, reason, seen, guard=None):
+    if guard:
+        guard(tx)
+
     def bodies():
         # 一只登记完，盒子的版本就变了，所以轮到哪只再读哪只的
         for choice in seen.choices:

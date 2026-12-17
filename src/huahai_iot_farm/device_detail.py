@@ -58,7 +58,8 @@ def detail(tx, gateway_id) -> dict:
             "gateway_code": more["gateway_code"],
             "gateway_version": box.version,
             "desired_revision": box.desired_revision or None,
-            "replacement_id": None,
+            "replacement_id": next(
+                (notice["replacement_id"] for notice in row["notices"] if notice["code"] == "REPLACEMENT_OPEN"), None),
         },
         "unit": unit,
         "station": box.station,
