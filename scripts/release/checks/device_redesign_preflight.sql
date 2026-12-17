@@ -159,8 +159,8 @@ WHERE EXISTS (SELECT 1 FROM iot.organizations o WHERE length(o.name) > 1 AND str
 ORDER BY 1, 2;
 
 \echo
-\echo '== 13. 不是公司成员、以后用不了“加盒子、加探头”的在用账号。第一张：有公司或基地授权的。第二张：全部平台超管。'
-\echo '   正常：只有不做安装的平台账号。超管只能在“是哪些公司的成员”里列出的公司加盒子、加探头。要继续做安装的：先加进公司。'
+\echo '== 13. 有后台授权、不是公司成员、也不是平台超管的账号。以后这些账号用不了“加盒子、加探头”。'
+\echo '   正常：没有结果，或只有不做安装的账号。要继续做安装的：先加进公司。平台超管不受影响，不在表里。'
 SELECT a.user_id AS "账号编号", s.organization_id AS "公司编号", string_agg(DISTINCT s.kind, ',') AS "授权范围"
 FROM iam.admin_users a
 JOIN (SELECT user_id, organization_id, '公司' AS kind FROM iam.user_organization_scopes
@@ -171,14 +171,10 @@ JOIN (SELECT user_id, organization_id, '公司' AS kind FROM iam.user_organizati
 WHERE a.status = 'ACTIVE' AND NOT EXISTS (SELECT 1 FROM iam.screen_accounts d WHERE d.admin_user_id = a.user_id)
   AND NOT EXISTS (SELECT 1 FROM farm.business_users b JOIN farm.company_memberships m ON m.user_id = b.user_id
     WHERE b.linked_admin_user_id = a.user_id AND b.status = 'ACTIVE' AND m.organization_id = s.organization_id AND m.status = 'ACTIVE')
+  AND NOT EXISTS (SELECT 1 FROM iam.user_roles ur JOIN iam.roles r USING (role_id)
+    WHERE ur.user_id = a.user_id AND r.role_code = 'PLATFORM_SUPER_ADMIN' AND r.status = 'ACTIVE'
+      AND ur.valid_from <= now() AND (ur.valid_until IS NULL OR ur.valid_until > now()))
 GROUP BY 1, 2 ORDER BY 2, 1;
-SELECT a.user_id AS "平台超管", (SELECT string_agg(m.organization_id::text, ',' ORDER BY m.organization_id)
-    FROM farm.business_users b JOIN farm.company_memberships m ON m.user_id = b.user_id
-    WHERE b.linked_admin_user_id = a.user_id AND b.status = 'ACTIVE' AND m.status = 'ACTIVE') AS "是哪些公司的成员（空：一家都不是）"
-FROM iam.admin_users a WHERE a.status = 'ACTIVE' AND EXISTS (SELECT 1 FROM iam.user_roles ur JOIN iam.roles r USING (role_id)
-  WHERE ur.user_id = a.user_id AND r.role_code = 'PLATFORM_SUPER_ADMIN' AND r.status = 'ACTIVE'
-    AND ur.valid_from <= now() AND (ur.valid_until IS NULL OR ur.valid_until > now()))
-ORDER BY 1;
 
 \echo
 \echo '== 14. 单独调过权限的人。正常：没有结果。'
@@ -190,13 +186,16 @@ SELECT '只能管盒子', f.user_id, f.organization_id, true FROM iam.function_p
 WHERE f.grants @> '[{"permission_code": "gateway:update", "allowed": true}]'
   AND NOT f.grants @> '[{"permission_code": "sensor:create", "allowed": true}]'
 UNION ALL
--- 公司成员单独开了“网关与采集配置”，按职责和个人调整算下来又没有“加探头”
+-- 公司成员单独开了“网关与采集配置”，按职责和个人调整算下来又没有“加探头”。口径同 iam.farm_member_permission：
+-- 任命着的公司超管什么都能做，不列；没有任命的 COMPANY_ADMIN 按场长算
 SELECT '只能管盒子', o.membership_id, o.organization_id, true FROM farm.member_permission_overrides o
 JOIN farm.company_memberships m ON m.organization_id = o.organization_id AND m.membership_id = o.membership_id
 WHERE m.status = 'ACTIVE' AND o.permission_code = 'gateway:update' AND o.allowed
   AND NOT coalesce((SELECT c.allowed FROM farm.member_permission_overrides c WHERE c.organization_id = o.organization_id
     AND c.membership_id = o.membership_id AND c.permission_code = 'sensor:create'),
-    farm.role_allows_backend(m.role_code, 'sensor:create'))
+    farm.role_allows_backend(CASE WHEN m.role_code = 'COMPANY_ADMIN' THEN 'MANAGER' ELSE m.role_code END, 'sensor:create'))
+  AND NOT EXISTS (SELECT 1 FROM farm.business_users b JOIN iam.company_permission_owners w ON w.user_id = b.linked_admin_user_id
+    WHERE b.user_id = m.user_id AND w.organization_id = m.organization_id AND w.state = 'ACTIVE')
 ORDER BY 1, 3, 2;
 
 \echo
