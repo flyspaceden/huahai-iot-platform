@@ -644,7 +644,7 @@ def test_claimed_probe_that_really_left_is_taken_out(b):
 
 @pytest.mark.parametrize("late", [0, 3])
 def test_second_move_can_be_sent_to_both_boxes_at_once(b, late):
-    """手机时间快几分钟：第二次换盒的那一刻还没到，也按刚换过处理。"""
+    """手机时间快几分钟也一样。"""
     source, [first] = b.filled(1)
     middle, _ = b.filled(5)
     target, _ = b.filled(6)

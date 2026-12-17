@@ -802,6 +802,10 @@ def _snapshot(tx, resources):
     }
 
 
+def _not_future(when):
+    return min(timeline.instant(when), datetime.now(UTC))
+
+
 def _write(
     tx,
     body,
@@ -820,6 +824,8 @@ def _write(
     states = repo.lock_and_compare(tx, body.expected, resources, generated=generated)
     before = _snapshot(tx, resources)
     when = occurred_at or getattr(body, "occurred_at", old["occurred_at"] if old else datetime.now(UTC))
+    # 操作人的电脑可能快几分钟：登记在“将来”，写完再看设备还在老地方，收尾就漏了。请求内容不改，重发还对得上
+    when = _not_future(when)
     recorded = repo.events(tx, resources)
     if change_kind in {"REGISTER", "TRANSFER"}:
         _reject_before_removal(recorded, payload["physical_asset_id"], when, old)
@@ -1027,6 +1033,8 @@ def _after_move(tx, gateway_id, before, after, change_id):
     if before and str((after or {}).get("unit_id")) != str(before["unit_id"]):
         why = ("DEVICE_MOVED", "盒子已换到别的塘") if after else ("DEVICE_RETIRED", "盒子已不在塘里")
         _close_water_alerts(tx, before, _metrics(tx, gateway_id), *why, change_id)
+        if not after:
+            _close_device_alerts(tx, gateway_id, *why, change_id)
     if after and not before:
         weather_points.probes_back(tx, gateway_id, _installed_on(tx, gateway_id).values())
     elif before and not after:
@@ -1094,38 +1102,40 @@ def _retire(tx, identifier, body, disposition):
     repo.authorize(tx, "deploy", write=True)
     repo.gateway_scope(tx, identifier, write=True)
     repo.gateway_scope(tx, identifier, write=True, when=body.occurred_at)
-    when = timeline.instant(body.occurred_at)
-    _reject_scrapped(tx, identifier)
-    recorded = [
-        timeline.instant(row["occurred_at"])
-        for row in _live_gateway_events(tx, identifier, {"DEPLOY", "REGISTER", "TRANSFER", "REMOVE"})
-    ]
-    if recorded and when <= max(recorded):
-        # 早于最后一次登记的拆回会被之后的登记“盖过去”：报废了却仍显示在塘里，拆回提示成功却没离开
-        last = max(recorded).astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M")
-        fail(
-            "COLLECTION_RETIRE_TOO_EARLY", f"时间要晚于这个盒子最后一次登记（{last}），请改成之后的时间", 409
-        )
-    position = repo.current(tx, "GATEWAY", identifier, when)
-    if position is None and disposition == "DETACHED":
-        fail("COLLECTION_GATEWAY_NOT_INSTALLED", "这个盒子在该时刻不在任何塘，不需要拆回", 409)
-    closed_plan = None
-    if position and not position.get("basis_change_id"):
-        # 只有登记计划、从没换过塘的盒子：把计划在拆回前的那段写成封口部署期，计划从此不再生效
-        if not position.get("valid_from") or timeline.instant(position["valid_from"]) >= when:
-            fail("COLLECTION_DEPLOYMENT_UNPROVEN", "实际时间早于这个盒子登记到塘的时间", 409)
-        closed_plan = {
-            "station_id": str(position["station_id"]),
-            "unit_id": str(position["unit_id"]),
-            "valid_from": timeline.instant(position["valid_from"]).isoformat(),
-            "assignment_basis": position.get("assignment_basis"),
-        }
-    resources = _resources(("GATEWAY", identifier))
-    payload = {"gateway_id": str(identifier), "disposition": disposition, "closed_plan": closed_plan}
 
     def apply():
+        when = _not_future(body.occurred_at)
+        _reject_scrapped(tx, identifier)
+        recorded = [
+            timeline.instant(row["occurred_at"])
+            for row in _live_gateway_events(tx, identifier, {"DEPLOY", "REGISTER", "TRANSFER", "REMOVE"})
+        ]
+        if recorded and when <= max(recorded):
+            # 早于最后一次登记的拆回会被之后的登记“盖过去”：报废了却仍显示在塘里，拆回提示成功却没离开
+            last = max(recorded).astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M")
+            fail(
+                "COLLECTION_RETIRE_TOO_EARLY",
+                f"时间要晚于这个盒子最后一次登记（{last}），请改成之后的时间",
+                409,
+            )
+        position = repo.current(tx, "GATEWAY", identifier, when)
+        if position is None and disposition == "DETACHED":
+            fail("COLLECTION_GATEWAY_NOT_INSTALLED", "这个盒子在该时刻不在任何塘，不需要拆回", 409)
+        closed_plan = None
+        if position and not position.get("basis_change_id"):
+            # 只有登记计划、从没换过塘的盒子：把计划在拆回前的那段写成封口部署期，计划从此不再生效
+            if not position.get("valid_from") or timeline.instant(position["valid_from"]) >= when:
+                fail("COLLECTION_DEPLOYMENT_UNPROVEN", "实际时间早于这个盒子登记到塘的时间", 409)
+            closed_plan = {
+                "station_id": str(position["station_id"]),
+                "unit_id": str(position["unit_id"]),
+                "valid_from": timeline.instant(position["valid_from"]).isoformat(),
+                "assignment_basis": position.get("assignment_basis"),
+            }
+        resources = _resources(("GATEWAY", identifier))
+        payload = {"gateway_id": str(identifier), "disposition": disposition, "closed_plan": closed_plan}
         probes = _probes_on(tx, identifier)
-        result = _write(tx, body, "RETIRE", payload, resources)
+        result = _write(tx, body, "RETIRE", payload, resources, occurred_at=when)
         what = "盒子已" + ("报废" if disposition == "SCRAPPED" else "拆回")
         # 先水质、再设备离线、最后气象，和预警引擎一轮的次序一致：反了会和它互相等
         closed_water = _close_water_alerts(
@@ -1145,6 +1155,7 @@ def _retire(tx, identifier, body, disposition):
             "quarantined": quarantined,
         }
 
+    # 检查都在 apply 里：重发同一请求时盒子已经不在塘里，先查就拿不到原结果。
     # 拆回与报废请求体相同：路由键带上去向，同一操作编号先拆回再报废不会被当成重放
     return _command(tx, f"collection:retire:{identifier}:{disposition.lower()}", body, apply)
 
@@ -1604,7 +1615,7 @@ def register_transfers(tx, moves):
 
 
 def reject_just_registered(tx, sensor_id, when, what):
-    """登记允许比现在晚几分钟（手机时间不准）：那一刻还没到，再记一条就排不出先后。"""
+    """以前存下的登记可能比现在晚几分钟（手机时间不准）：那一刻还没到，再记一条就排不出先后。"""
     if any(
         row["change_kind"] in {"REGISTER", "TRANSFER", "REMOVE"}
         and timeline.instant(row["occurred_at"]) >= when

@@ -5,7 +5,7 @@
 
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -785,3 +785,75 @@ def test_target_taken_back_at_the_same_moment_says_so(b, monkeypatch):
 
     monkeypatch.setattr(boxes, "check", check)
     assert refused(send(b, first, body), "RESOURCE_NOT_FOUND") == "那台盒子刚被拆回或改过，请刷新再看。"
+
+
+# 操作人的电脑比服务器快几秒：登记时间按服务器的算，写完马上生效，该关的预警、该回来的气象来源都不漏
+
+
+def fast():
+    return datetime.now(UTC) + timedelta(seconds=3)
+
+
+def leave(b, gateway, how, when):
+    body = b.command(m.GatewayRetirement, [("GATEWAY", gateway)], occurred_at=when)
+    return b.run(lambda tx: getattr(service, how)(tx, gateway, body))
+
+
+def place(b, gateway):
+    return str((b.run(lambda tx: repo.current(tx, "GATEWAY", gateway)) or {}).get("unit_id"))
+
+
+@pytest.mark.parametrize("how", ["move", "detach", "scrap", "correct", "transfer"])
+def test_fast_clock_still_closes_water_alerts(b, how):
+    gateway, [probe] = b.filled(1)
+    if how == "transfer":
+        target, _ = b.filled(5)
+        deploy(b, target, b.ua2)
+    water = alert(b, gateway, "WATER")
+    if how == "move":
+        deploy(b, gateway, b.ua2, fast())
+    elif how == "correct":
+        moved = deploy(b, gateway, b.ua)
+        b.change("correct", moved, ("GATEWAY", gateway), occurred_at=fast(), target_unit_id=b.ua2)
+    elif how == "transfer":
+        b.move(probe, target, late=0.05)
+    else:
+        leave(b, gateway, how, fast())
+    if how != "transfer":
+        assert place(b, gateway) == ("None" if how in {"detach", "scrap"} else b.ua2)
+    reason = {"move": "DEVICE_MOVED", "correct": "DEVICE_MOVED", "transfer": "PROBE_REMOVED"}
+    assert closed(b, water) == reason.get(how, "DEVICE_RETIRED")
+
+
+def test_fast_clock_still_brings_weather_points_back(b):
+    gateway, _ = b.filled(1)
+    weather(b, gateway, "ADDED")
+    leave(b, gateway, "detach", fast())
+    assert auto(b, gateway) == ["ENDING"]
+    deploy(b, gateway, b.ua, fast())
+    assert auto(b, gateway) == ["ADDED"]
+
+
+@pytest.mark.parametrize("how", ["move", "detach", "scrap"])
+def test_fast_clock_same_request_again_gets_the_first_answer(b, how):
+    gateway, _ = b.filled(1)
+    expected = b.run(lambda tx: repo.expected(tx, {("GATEWAY", gateway)}))
+    body = {"client_command_id": str(uuid4()), "reason": "电脑快几秒", "expected": expected,
+            "occurred_at": fast().isoformat(), **({"target_unit_id": b.ua2} if how == "move" else {})}
+    kind = {"move": "deployment-moves", "detach": "detachments", "scrap": "scraps"}[how]
+    path = f"{FARM}{b.org}/collection/gateways/{gateway}/{kind}"
+    first = data(b.boss.send("POST", path, body), 201)
+    again = data(b.boss.send("POST", path, body), 201)
+    assert again["change_id"] == first["change_id"]
+    rows = b.sql("SELECT occurred_at<=received_at AS past FROM farm.collection_changes WHERE change_id=%s",
+                 (first["change_id"],))
+    assert [row["past"] for row in rows] == [True]
+
+
+def test_undoing_a_return_to_the_pond_closes_the_offline_alert(b):
+    gateway, _ = b.filled(1)
+    take_back(b, gateway)
+    back = deploy(b, gateway, b.ua)
+    offline = alert(b, gateway, "DEVICE")
+    b.change("void", back, ("GATEWAY", gateway))
+    assert (place(b, gateway), closed(b, offline)) == ("None", "DEVICE_RETIRED")
