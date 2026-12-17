@@ -323,4 +323,16 @@ LEFT JOIN farm.production_units u
   ON box.value->>'resolution_state' = 'RESOLVED' AND u.unit_id::text = box.value->>'unit_id'
 ORDER BY (c.ended_at IS NULL) DESC, c.started_at DESC, g.gateway_code, a.name, c.channel_key;
 
+\echo
+\echo '== 18. 取消后重装、平台还没认新轮次的盒子。正常：没有结果。'
+\echo '   执行 147 之前有：停。没通电的先别通电；“最近联系”还在更新的先查清，147 之后它会被拒绝。'
+\echo '   回退 147 之前有：回退脚本会拒绝。等它装完，或取消安装并等收尾做完。'
+-- 和 rollback/147_box_reinstall_control_down.sql 里的是同一条查询，要一起改
+SELECT g.gateway_code AS "盒子", o.phase AS "装到哪一步", o.control_epoch AS "登记轮次", s.control_epoch AS "平台现在认的轮次",
+  s.last_hello_at AS "最近联系"
+FROM iot.gateway_onboardings o JOIN iot.gateways g USING (gateway_id)
+LEFT JOIN iot.sensor_control_state s USING (gateway_id)
+WHERE o.phase NOT IN ('CANCELLED', 'EXPIRED') AND o.control_epoch > coalesce(s.control_epoch, 1)
+ORDER BY 1;
+
 ROLLBACK;

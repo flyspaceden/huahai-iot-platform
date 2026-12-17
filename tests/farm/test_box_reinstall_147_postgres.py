@@ -1,4 +1,4 @@
-"""147：取消后重装的盒子收得到设置、单台盒子出错不连累下发服务、命令序号空一个、机身编号、执行和回退。
+"""147：取消后重装的盒子收得到设置、单台盒子出错不连累下发服务、丢掉的消息有日志、命令序号空一个、机身编号、执行和回退。
 
 只在显式指定的本机审计库运行；全程一个不提交的事务，MQTT 服务器是假的。下发这一段用线上同一份服务代码。
 """
@@ -9,6 +9,7 @@ import time
 from types import SimpleNamespace
 from uuid import uuid4
 
+import psycopg
 import pytest
 from test_collection_postgres import collection_scene
 from test_ed2_onboarding_postgres import hardware_scene, multi_bus_scene, python, register
@@ -43,8 +44,11 @@ from huahai_iot_admin.sensor_diagnostic_repository import ControlDiagnosticRepos
 
 UP = NEXT / "147_box_reinstall_control.sql"
 DOWN = NEXT / "rollback/147_box_reinstall_control_down.sql"
+PREFLIGHT = NEXT.parents[2] / "scripts/release/checks/device_redesign_preflight.sql"
 DISPATCH_OWNER, READ_OWNER = "huahai_config_dispatch_owner", "huahai_farm_iot_read_owner"
 HASH = "a" * 64
+# 程序放行、数据库嫌长的能力登记：1e300 在库里展开成三百位数字
+OVERSIZED = {f"k{number}": 1e300 for number in range(20)}
 
 
 class Connection(SameTransaction):
@@ -236,7 +240,7 @@ def test_one_bad_box_never_stops_the_dispatch_service(control, monkeypatch):
     gateway, node = old["gateway_id"], node_of(s, old["gateway_id"])
     base = f"huahai/control/v1/devices/{node}/"
     hello(s, node, 7)  # 轮次不对
-    hello(s, node, 1, diagnostic_read_v1=True, blob="x" * 3500 + "水" * 200)  # 内容超长
+    hello(s, node, 1, diagnostic_read_v1=True, **OVERSIZED)  # 内容超长
     hello(s, node, 1, diagnostic_read_v1=True)
     assert state(s, gateway)[0] == 1
     send(s, base + "ack", {  # 错误码带小写：程序放行，数据库不认
@@ -271,6 +275,130 @@ def test_one_bad_box_never_stops_the_dispatch_service(control, monkeypatch):
             "SELECT service_rpc.sensor_app_record_ack(%s,1,1,1,'n','b','2.2.0',%s,'A','RECEIVED','UNKNOWN',NULL,NULL)",
             (node, HASH))
     assert caught.value.status_code == 409
+
+
+def test_every_dropped_message_is_logged_with_reason_and_box(control, monkeypatch):
+    s = control
+    bundle, (old, _) = half_installed(s, monkeypatch)
+    gateway, node = old["gateway_id"], node_of(s, old["gateway_id"])
+    base = f"huahai/control/v1/devices/{node}/"
+    logs = []
+    s.conn.add_notice_handler(lambda note: logs.append((note.severity_nonlocalized, note.message_primary)))
+    s.conn.execute("SET LOCAL client_min_messages=log")
+
+    def logged(box=gateway):
+        lines = [text for severity, text in logs if severity == "LOG" and text.startswith("HUAI_CONTROL_DROP")]
+        logs.clear()
+        for text in lines:
+            assert text.endswith(f" gateway_id={box}")
+            assert not any(secret in text for secret in (node, s.uid, "nonce", "boot-", HASH))
+        return [text.split()[1].removeprefix("reason=") for text in lines]
+
+    def ack(**changes):
+        send(s, base + "ack", {
+            "node": node, "epoch": 1, "seq": 1, "ack_seq": 1, "nonce": "nonce-1", "boot_id": "boot-1",
+            "revision": 1, "payload_sha256": HASH, "status": "RECEIVED", "error_code": None, **changes})
+
+    def asked():
+        request = ask_read(s, gateway)
+        assert s.diagnostics.dispatch_one() is True
+        return request, s.sent[-1][1]["envelope"]
+
+    def result(request, envelope, **changes):
+        send(s, base + "diagnostic", read_result(s, request, envelope, **changes))
+
+    def change_address():
+        """一条发出去的改地址，直接写成已发送。"""
+        request = str(uuid4())
+        s.conn.execute("SET LOCAL session_replication_role=replica")
+        s.conn.execute(
+            "INSERT INTO iot.sensor_address_changes(request_id,gateway_id,node_id,requested_by,bus_id,profile_id,"
+            "old_address,new_address,isolation_confirmed,config_revision,expires_at,status,control_epoch,"
+            "control_nonce,boot_id,control_seq,payload_hash) VALUES(%s,%s,%s,%s,'rs485-1','LD758C_ID_0064_V1',1,3,"
+            "true,1,clock_timestamp()+interval '60 seconds','SENT',1,'nonce-1','boot-1',50,%s)",
+            (request, gateway, node, s.actor, HASH))
+        s.conn.execute("SET LOCAL session_replication_role=origin")
+        return request
+
+    def address_result(request, observed, seq=50):
+        with s.connect() as conn:
+            assert conn.execute(
+                "SELECT service_rpc.sensor_address_change_record(%s,%s,1,'nonce-1','boot-1',%s,%s,'FAILED',"
+                "NULL,NULL,NULL,NULL,false,'X',%s)", (request, node, seq, HASH, observed)).fetchone() == (False,)
+
+    # 正常的招呼、回执和结果一句都不记
+    hello(s, node, 1, diagnostic_read_v1=True)
+    ack()
+    request, envelope = asked()
+    result(request, envelope)
+    assert answered(s, request) == "OK" and logged() == []
+
+    result(request, envelope)  # 又送来一次
+    assert logged() == ["RESULT_NOT_WAITING"]
+    hello(s, node, 7)
+    assert logged() == ["CONTROL_EPOCH_MISMATCH"]
+    hello(s, node, 1, diagnostic_read_v1=True, **OVERSIZED)
+    assert logged() == ["HELLO_INVALID"]
+    ack(status="REJECTED", error_code="bad_config")
+    assert logged() == ["ACK_INVALID"]
+
+    now = int(time.time() * 1000)
+    request, envelope = asked()
+    result(request, envelope, observed_at_ms=now - 20_000)
+    assert logged() == ["BOX_CLOCK_WRONG"]
+    with s.connect() as conn:  # 序号对不上
+        conn.execute(
+            "SELECT service_rpc.sensor_diagnostic_record(%s,%s,1,'nonce-1','boot-1',999,%s,'OK','',NULL,%s)",
+            (request, node, envelope["payload_sha256"], now))
+    assert logged() == ["RESULT_INVALID"]
+    change = change_address()
+    address_result(change, now - 20_000)
+    address_result(change, now, seq=999)
+    assert logged() == ["BOX_CLOCK_WRONG", "RESULT_INVALID"]
+    hello(s, node, 1, "nonce-2", "boot-2", diagnostic_read_v1=True)
+    result(request, envelope)
+    address_result(change, now)
+    assert logged() == ["BOX_RESTARTED", "BOX_RESTARTED"]
+    s.conn.execute("SET LOCAL session_replication_role=replica")
+    for table in ("sensor_diagnostic_reads", "sensor_address_changes"):
+        s.conn.execute(
+            f"UPDATE iot.{table} SET created_at=created_at-interval '3 minutes',"
+            "expires_at=expires_at-interval '3 minutes' WHERE gateway_id=%s", (gateway,))
+    result(request, envelope, observed_at_ms=now - 150_000)  # 读得及时，送到晚了
+    address_result(change, now)
+    assert logged() == ["RESULT_LATE", "RESULT_LATE"]
+    with s.connect() as conn:
+        conn.execute("SELECT service_rpc.sensor_address_change_for_result(%s,%s)", (str(uuid4()), node))
+    assert logged() == ["RESULT_NOT_WAITING"]
+
+    s.conn.execute("UPDATE iot.sensor_control_state SET node_id='other' WHERE gateway_id=%s", (gateway,))
+    hello(s, node, 1)
+    assert logged() == ["CONTROL_NODE_MISMATCH"]
+
+    # 凭据失效以后还在发
+    s.conn.execute(
+        "UPDATE iot.mqtt_identities SET expires_at=now()-interval '1 minute' WHERE gateway_id=%s", (gateway,))
+    hello(s, node, 1)
+    ack()
+    result(request, envelope)
+    with s.connect() as conn:
+        conn.execute("SELECT service_rpc.sensor_address_change_for_result(%s,%s)", (str(uuid4()), node))
+    with s.connect() as conn:
+        conn.execute(
+            "SELECT service_rpc.sensor_diagnostic_record(%s,%s,1,'n','b',1,%s,'OK','',NULL,1)", (request, node, HASH))
+    address_result(change, now)
+    releases = AppReleaseRepository(None, connect_factory=s.connect)
+    with pytest.raises(MetadataRepositoryError):
+        releases._service_rpc(
+            "SELECT service_rpc.sensor_app_record_ack(%s,1,1,1,'n','b','2.2.0',%s,'A','RECEIVED','UNKNOWN',NULL,NULL)",
+            (node, HASH))
+    assert logged() == ["IDENTITY_NOT_ACTIVE"] * 7
+    # 平台没登记过的
+    with pytest.raises(MetadataRepositoryError):
+        s.dispatch.register_hello(GatewayHello.from_mapping({
+            "node": "hw147-nobody", "epoch": 1, "boot_nonce": "n", "boot_id": "b",
+            "reported_revision": None, "reported_hash": None, "capabilities": {}}))
+    assert logged("unknown") == ["IDENTITY_NOT_ACTIVE"]
 
 
 def test_database_failure_still_stops_the_service(control, monkeypatch):
@@ -359,7 +487,7 @@ def attributes(s):
     return s.conn.execute(
         "SELECT (SELECT array_agg(ARRAY[p.oid::regprocedure::text,p.proowner::regrole::text,p.prosecdef::text,"
         "  p.proconfig::text,p.proacl::text] ORDER BY p.oid::regprocedure::text) FROM pg_proc p "
-        "  JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='service_rpc' "
+        "  JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='service_rpc' AND p.proname<>'log_control_drop' "
         "  OR p.proname IN('device_box_facts','platform_gateway_facts')),"
         " (SELECT md5(string_agg(p.prosrc,'' ORDER BY p.oid::regprocedure::text)) FROM pg_proc p "
         "  JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='service_rpc' "
@@ -377,6 +505,50 @@ def redo(s, path):
     run_file(s, path)
 
 
+def test_rollback_waits_for_reinstalled_boxes(control, monkeypatch):
+    """退了 147，这种盒子一联系下发服务就会退出，所以要等它联系上或收完尾。"""
+    s = control
+    bundle, (old, _) = half_installed(s, monkeypatch)
+    gateway = old["gateway_id"]
+    code = s.conn.execute("SELECT gateway_code FROM iot.gateways WHERE gateway_id=%s", (gateway,)).fetchone()[0]
+
+    def rollback():
+        try:
+            with s.conn.transaction(force_rollback=True):
+                redo(s, DOWN)
+        except psycopg.Error as error:
+            return error.diag
+        return None
+
+    def listed():
+        text = PREFLIGHT.read_text(encoding="utf-8").split("'== 18.", 1)[1].split("\nSELECT ", 1)[1]
+        return [row[0] for row in s.conn.execute("SELECT " + text.split(";", 1)[0]).fetchall()]
+
+    hello(s, node_of(s, gateway), 1)
+    assert rollback() is None and code not in listed()  # 第一次装到一半的不受影响
+    new, box = reinstalled(s, bundle, old)
+    s.conn.execute("SET LOCAL session_replication_role=replica")
+    for phase in (None, "READY", "CANCEL_PENDING"):  # CANCEL_PENDING 时凭据还没停，盒子还连得上
+        with s.conn.transaction(force_rollback=True):
+            if phase:
+                s.conn.execute("UPDATE iot.gateway_onboardings SET phase=%s WHERE id=%s", (phase, new["id"]))
+            blocked = rollback()
+            assert blocked.sqlstate == "55000" and code in listed()
+            assert "147 回退被拒绝" in blocked.message_primary
+            assert f"{code}（登记第 2 轮，平台现在认第 1 轮" in blocked.message_primary
+            assert "装完再退" in blocked.message_hint and "取消安装" in blocked.message_hint
+    with s.conn.transaction(force_rollback=True):
+        s.conn.execute("DELETE FROM iot.sensor_control_state WHERE gateway_id=%s", (gateway,))
+        assert f"{code}（登记第 2 轮，平台还没认过它" in rollback().message_primary
+    for phase in ("CANCELLED", "EXPIRED"):
+        with s.conn.transaction(force_rollback=True):
+            s.conn.execute("UPDATE iot.gateway_onboardings SET phase=%s WHERE id=%s", (phase, new["id"]))
+            assert rollback() is None and code not in listed()
+    s.conn.execute("SET LOCAL session_replication_role=origin")
+    power_on(s, box)
+    assert rollback() is None and code not in listed()
+
+
 def test_apply_reapply_and_rollback(control):
     s = control
     applied = attributes(s)
@@ -392,7 +564,12 @@ def test_apply_reapply_and_rollback(control):
         "SELECT p.proowner::regrole::text,p.proconfig,p.proacl::text FROM pg_proc p WHERE p.proname='gateway_shown_serial'"
     ).fetchone() == (READ_OWNER, ["search_path=pg_catalog"], f"{{{READ_OWNER}=X/{READ_OWNER}}}")
 
+    assert s.conn.execute(
+        "SELECT p.proowner::regrole::text,p.prosecdef,p.proacl::text FROM pg_proc p WHERE p.proname='log_control_drop'"
+    ).fetchone() == (DISPATCH_OWNER, False, f"{{{DISPATCH_OWNER}=X/{DISPATCH_OWNER}}}")
+
     redo(s, DOWN)
+    assert s.conn.execute("SELECT count(*) FROM pg_proc WHERE proname='log_control_drop'").fetchone() == (0,)
     bare = attributes(s)
     assert bare[0] == applied[0] and bare[1] != applied[1] and bare[4] == applied[4]  # 属主、授权、search_path 不变
     assert not [p for p in bare[3] if "dispatch" in p] and not [c for c in bare[2] if "onboardings" in c and "dispatch" in c]

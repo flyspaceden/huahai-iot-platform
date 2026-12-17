@@ -4932,7 +4932,7 @@ set -o pipefail
 pgdb huahai_iot < "$S/scripts/release/checks/device_redesign_preflight.sql" | tee "$B/check-before.txt" && echo "跑完了"
 ```
 
-**看到第 17 项和“跑完了”才算跑完**，中途报错后面的项就没查。一共 17 项，每项上面写着什么算正常、看到什么要停。输出带公司和盒子编号，只留在服务器上。
+**看到第 18 项和“跑完了”才算跑完**，中途报错后面的项就没查。一共 18 项，每项上面写着什么算正常、看到什么要停。输出带公司和盒子编号，只留在服务器上。
 
 | 停下，先查清 | 处理完再往下走 | 记下来，不挡上线 |
 |---|---|---|
@@ -4940,7 +4940,7 @@ pgdb huahai_iot < "$S/scripts/release/checks/device_redesign_preflight.sql" | te
 | 2 迁移停的位置不对 | 4 有装到一半的盒子、没处理完的凭据申请 | 7 装在别的基地的盒子 |
 | 5 有盒子三处到期时间不一致 | 5 有失败的撤销 | 8、9、10、14、15 |
 | 11 型号缺这一版，或各公司内容不同（停用的探头也算） | 12 出处里有公司名、盒子编号：另建干净的一版 | 17 没归到塘的读数 |
-| | 13 有后台授权、不是公司成员、也不是平台超管的账号里，还要做安装的（超管不受影响） | 16 现在会跳过，试跑之后再看 |
+| 18 取消后重装、平台还没认新轮次的盒子：没通电的先别通电，还在联系的先查清 | 13 有后台授权、不是公司成员、也不是平台超管的账号里，还要做安装的（超管不受影响） | 16 现在会跳过，试跑之后再看 |
 
 发布前再核对：线上 `RELEASE-SHA.txt` 是 `origin/main` 的祖先；`farm-20261215-ed2/platform/RELEASE-SHA.txt` 以 `2c96f62` 开头（26.5 的兼容结论是拿它比出来的）。
 
@@ -4966,7 +4966,7 @@ docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb
 docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' < "$B/huahai_iot-before-134.dump"
 ```
 
-把 26.3 的命令里 `DB=huahai_iot` 换成 `DB=huahai_iot_restore_test` 跑一遍，记下每条用了几秒，再跑一次检查脚本：第 2 项全是 `t`（122 不在表里）；第 16 项有结果的盒子逐台和现场核对，对不上就停。
+把 26.3 的命令里 `DB=huahai_iot` 换成 `DB=huahai_iot_restore_test` 跑一遍，记下每条用了几秒，再跑一次检查脚本：第 2 项全是 `t`（122 不在表里）；第 16 项有结果的盒子逐台和现场核对，对不上就停；第 18 项要没有结果（2026-12-17 线上查过是 0 行），有就停下查清：147 之后平台只认这种盒子的新轮次，还在用旧轮次联系的会被拒绝。
 
 试跑完执行 `droptest` 删掉临时库：里面是整份线上数据。
 
@@ -5023,7 +5023,7 @@ step 134_device_read_facts
   | 执行后发出去的第一条 | 序号空一个。盒子只要求比上一条大，新旧盒子程序都认；保存设置、升级程序接着往下用，不受空号影响 |
   | 等锁超过 5 秒 | 报 `lock timeout`，什么都没改，重跑即可 |
 
-- **线上有取消后重装、还没收到设置的盒子时，先执行 147 再让它通电**：147 之前，这种盒子一联系，下发服务就会退出，所有盒子都收不到设置。
+- **线上有取消后重装、还没收到设置的盒子时，先执行 147 再让它通电**：147 之前，这种盒子一联系，下发服务就会退出，所有盒子都收不到设置。检查脚本第 18 项列的就是这种盒子，正式执行 147 之前再看一次。
 - 已经执行过的 090、094、102 不要重跑：会把文件用途改回旧清单，去掉摄像头那三种。
 
 ### 26.4 nginx 两层
@@ -5200,6 +5200,21 @@ systemctl is-active huahai-history-indexer huahai-mqtt-ingest huahai-gateway-onb
 pgdb huahai_iot -Atc "SELECT now() - to_timestamp(max(observed_at_ms) / 1000.0) FROM iot.channel_public_latest"      # 几分钟以内
 ```
 
+盒子的消息被丢掉或被拒绝时（147 之后），数据库日志里有一句，正常消息不写：
+
+```bash
+docker logs --since 30m "$PGC" 2>&1 | grep -oE 'HUAI_CONTROL_DROP reason=.*' | sort | uniq -c
+pgdb huahai_iot -Atc "SELECT gateway_code FROM iot.gateways WHERE gateway_id = '<上面的 gateway_id>'"
+```
+
+| reason | 意思 |
+|---|---|
+| `CONTROL_EPOCH_MISMATCH` | 盒子报的安装轮次不是平台现在认的：重装没写进去，或者装到一半取消过 |
+| `IDENTITY_NOT_ACTIVE` | 凭据到期、停用，或基地、公司停用了。`gateway_id=unknown` 是平台没登记过 |
+| `BOX_CLOCK_WRONG` | 盒子时钟不准（慢 10 秒就会这样），当场读和改地址的结果被丢，页面只说没有回应 |
+| `BOX_RESTARTED`、`RESULT_LATE`、`RESULT_NOT_WAITING` | 盒子中途重启；结果来晚了；这一条已经收过或已经到点。偶尔有不用管 |
+| `HELLO_INVALID`、`ACK_INVALID`、`RESULT_INVALID`、`CONTROL_NODE_MISMATCH` | 内容不合规矩，查盒子程序 |
+
 `huahai-history-indexer` 遇到合同不对会自己停下，不是 active 就查合同。再看 `huahai-farm-evaluate` 每轮的用时有没有明显变长：气象探头还没有读数时，每轮会多查一次。
 
 ### 26.8 回退
@@ -5257,7 +5272,7 @@ pgdb huahai_iot < "$S/sql/baseline/next/rollback/147_box_reinstall_control_down.
 
 | 迁移 | 什么时候拒绝 | 退了会怎样 |
 |---|---|---|
-| 147 | 不拒绝。**先确认没有取消后重装、还没装完的盒子**：退了以后它一联系，下发服务就会退出 | 不丢数据；已经升到新轮次的盒子照常收设置；连着“当场读一次”又会隔次失败，机身编号又变回平台内部编号 |
+| 147 | **有取消后重装、平台还没认新轮次的盒子就拒绝**，并写明是哪一台：退了以后它一联系，下发服务就会退出。让它通电联网、装完再退；或者取消安装，等状态变成 `CANCELLED` 或 `EXPIRED`。检查脚本第 18 项是同一条查询 | 不丢数据；**退了就先不要用“重新开始”装盒子**；已经升到新轮次的盒子照常收设置；连着“当场读一次”又会隔次失败，机身编号又变回平台内部编号 |
 | 146 | 有盒子刚延长、还等着重新启用账号：先让新的到期服务跑一轮 | 已续的盒子不断线；新审批恢复 30 天，不再自动续。延长后没启用、又有失败撤销的，先再撤销一次再退。提示 `WARNING …审批人账号已停用，保留…` 是正常的：为了不让那几台断线，留了一处新写法 |
 | 145 | **有任何“基地气象站”单元就拒绝**，只能往前修。只要有人在“加盒子”里选过“基地气象站”就算有，没装完、后来挪走了也算；先跑下面的查询 | 没有这种单元时不丢数据；退了以后气象站盒子只能装在塘或地块 |
 | 144 | 有没换完的换新单。新后端已经退了就收不掉，要先切回来：见本节“退之前先做” | 丢换新单的记录；换好的不变 |
