@@ -316,6 +316,32 @@ def test_replacing_the_box_keeps_the_line(b):
     assert values(got) == ["6.1", "6.2"]
 
 
+@pytest.mark.parametrize("state", ["BUILDING", "STALE", "UNAVAILABLE"])
+def test_index_rebuilding_draws_only_the_box_asked(swapped, monkeypatch, state):
+    """索引重算时，保险公司和大屏账号只画所查那台盒子的一段，不去扫整个基地的原始读数。"""
+    s, b = swapped, swapped.b
+    monkeypatch.setattr(
+        history_projection,
+        "read_catalog",
+        lambda *args: {"state": state, "items": [], "reason_code": "HISTORY_INDEX_" + state},
+    )
+    asked, one = [], Tx.one
+
+    def watched(tx, sql, params=()):
+        asked.append(sql)
+        return {"member": False} if "pond_map_member" in sql else one(tx, sql, params)
+
+    channel = device(b, s.target, s.sensor)["devices"][0]["channels"][0]["channel_id"]
+    since, until = koi_board.to_ms(s.base), koi_board.to_ms(s.base + 60 * MINUTE)
+
+    def draw(tx):
+        monkeypatch.setattr(Tx, "one", watched)
+        return probe_history.unit_rows(tx, s.unit, DO, since, until, s.target, channel, 60)
+
+    assert values(b.run(draw)) == ["6.3", "6.4"]
+    assert not any("screen_pond_history_channels" in sql for sql in asked)
+
+
 @pytest.mark.parametrize("member", [True, False], ids=["公司成员", "大屏幕账号"])
 def test_screen_draws_one_line_but_never_an_unpublished_box(swapped, monkeypatch, member):
     s, b = swapped, swapped.b

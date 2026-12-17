@@ -10,7 +10,7 @@ import psycopg
 
 from . import history_projection
 
-DAY_MS = 24 * 3600 * 1000  # 历史索引没准备好时，直接查目录最多查一天（同大屏）
+DAY_MS = 24 * 3600 * 1000  # 没装历史索引时，直接查目录最多查一天（同大屏）
 IDENTITY = ("gateway_id", "channel_id", "point_id", "asset_id")
 
 # 没换过盒子的探头没有安装时段；换过的，第一段时段之前在登记时的那台盒子上。
@@ -127,7 +127,8 @@ def _segments(tx, unit_id, since_ms, until_ms, asked) -> list[dict]:
     else:  # 大屏幕账号、保险公司读不到登记，从本塘的历史目录里认
         catalog = history_projection.read_catalog(tx, unit_id, since_ms, until_ms)
         rows = catalog["items"]
-        if catalog["state"] != "READY" and until_ms - since_ms <= DAY_MS:
+        # 只有没装索引才直接查原始读数；索引在重算就先只画所查那台盒子的，大基地直接查要几十秒
+        if catalog.get("reason_code") == "HISTORY_INDEX_NOT_INSTALLED" and until_ms - since_ms <= DAY_MS:
             rows = tx.one(
                 "SELECT farm.screen_pond_history_channels(%s,%s,%s) AS items", (unit_id, since_ms, until_ms)
             )["items"]
