@@ -63,7 +63,20 @@ OLD_SESSION = session("EXPIRED", left=-HOUR)
         ({"last_hello_at": NOW - 7 * HOUR}, [probe(8 * HOUR)], "OFFLINE", "7 小时没有联系，先看电源和网络"),
         (NEVER, [probe(None)], "OFFLINE", "从来没有联系过，先看电源和网络"),
         ({"last_hello_at": NOW - 3 * HOUR}, [probe(8 * HOUR)], "DELAYED",
-         "3 小时没有联系，恢复后数据会自己补上"),
+         "3 小时没有联系"),
+        # 凭据到期：不叫人去看电源；按塘成员拿不到到期时间，也不说是凭据
+        ({"last_hello_at": NOW - 7 * HOUR, "credential_state": "EXPIRED", "credential_expires_at": NOW - 8 * HOUR},
+         [probe(8 * HOUR)], "ACCESS_STOPPED", "接入凭据已到期，平台不收数据"),
+        ({"last_hello_at": NOW - 7 * HOUR, "credential_state": "EXPIRED"}, [probe(8 * HOUR)], "ACCESS_STOPPED",
+         "平台现在收不到这台盒子的数据"),
+        # 平台撤销了接入：盒子再断电重启也连不回来，不说离线
+        ({"last_hello_at": NOW - 7 * HOUR, "credential_state": "REVOKED"}, [probe(8 * HOUR)], "ACCESS_STOPPED",
+         "平台停了这台盒子的接入，数据进不来"),
+        # 没装完、从来没有凭据的照旧
+        ({**NEW, "session": session(), "credential_state": "NONE"}, [], "INSTALLING", "装机员正在装"),
+        ({"last_hello_at": NOW - 7 * HOUR, "credential_state": "NONE"}, [probe(8 * HOUR)], "OFFLINE",
+         "7 小时没有联系，先看电源和网络"),
+        ({"deployment": None, "credential_state": "REVOKED"}, [], "NOT_INSTALLED", None),
         # 装成过的盒子，后来又取消或过期一次：按联系时间说，不再是“安装中”
         ({**BARE, "session": OLD_SESSION}, [], "NO_PROBE", "盒子已上线，还没有探头"),
         ({**BARE, "session": session("CANCELLED"), "last_hello_at": NOW - 7 * HOUR}, [], "OFFLINE",
@@ -97,6 +110,26 @@ def test_box_state(facts, probes, state, text):
     assert (found["state_label"], found["next_action"]) == (label, action)
     assert found["attention"] is (state not in {"SCRAPPED", "NOT_INSTALLED", "NORMAL"})
     assert found["next_device_id"] == (str(probes[0].device_id) if state == "PROBE_NO_DATA" else None)
+
+
+@pytest.mark.parametrize(
+    ("facts", "text"),
+    [
+        # 按东八区写日期
+        ({"credential_state": "EXPIRING", "credential_expires_at": datetime(2026, 12, 31, 18, tzinfo=UTC)},
+         "接入凭据 1 月 1 日到期"),
+        ({"credential_state": "EXPIRING"}, None),  # 按塘成员没有到期时间
+        ({"credential_state": "OK", "credential_expires_at": NOW + timedelta(days=300)}, None),
+        ({"credential_state": "REVOKED", "auth_status": "REVOKED"}, None),
+        # 拆回没装的，状态那句不说，在这里提醒；装着的由状态说
+        ({"credential_state": "EXPIRED", "credential_expires_at": NOW - HOUR, "deployment": None},
+         "接入凭据已到期，平台不收数据"),
+        ({"credential_state": "EXPIRED", "credential_expires_at": NOW - HOUR}, None),
+    ],
+)
+def test_credential_notice(facts, text):
+    found = device_state.credential_notice(box(**facts), [probe()], NOW)
+    assert (found and found["text"]) == text
 
 
 @pytest.mark.parametrize(

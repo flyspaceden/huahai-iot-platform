@@ -126,7 +126,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
       <span>{[box.state_text, box.state === 'ACCESS_STOPPED' && !offered && '请联系平台'].filter(Boolean).join('，')}</span>
       {offered && <Button variant="primary" disabled={next === 'READ_NOW' && reading} onClick={act[next as keyof typeof act]}>{actionLabel[next]}</Button>}
     </div>}
-    {!scrapped && detail.notices.map((notice, index) => <NoticeLine key={`${notice.code}:${notice.device_id ?? notice.order_id ?? index}`} client={client} org={org} gatewayId={box.gateway_id} notice={notice} can={can} onSaved={saved} onOpen={dialog => open(dialog,
+    {!scrapped && detail.notices.map((notice, index) => <NoticeLine key={`${notice.code}:${notice.device_id ?? notice.order_id ?? index}`} client={client} org={org} gatewayId={box.gateway_id} notice={notice} can={can} onSaved={saved} onTroubleshoot={act.TROUBLESHOOT} onOpen={dialog => open(dialog,
       detail.probes.find(probe => probe.device_id === notice.device_id), detail.orders.find(order => order.order_id === notice.order_id))}
       ready={notice.action !== 'REMOVE_PROBE' || detail.probes.some(probe => probe.device_id === notice.device_id)} />)}
     <div className="box-columns">
@@ -169,16 +169,17 @@ function Stopped({ onReload }: { onReload: () => void }) {
 }
 
 const NOTICE_DIALOGS = { REMOVE_PROBE: 'removeProbe', REPLACE_BOX: 'replace', RETIRE_BOX: 'retire', CONTINUE_REPLACEMENT: 'replace' } as const
-function NoticeLine({ client, org, gatewayId, notice, ready, can, onOpen, onSaved }: {
+function NoticeLine({ client, org, gatewayId, notice, ready, can, onTroubleshoot, onOpen, onSaved }: {
   client: FarmClient; org: string; gatewayId: string; notice: Notice
   /** 要取下的探头还在这台盒子上。 */
   ready: boolean
-  can: (action: DeviceAction) => boolean; onOpen: (dialog: BoxDialog | ProbeDialog) => void; onSaved: (message: string, result?: { pending: boolean }) => void
+  can: (action: DeviceAction) => boolean; onTroubleshoot: () => void; onOpen: (dialog: BoxDialog | ProbeDialog) => void; onSaved: (message: string, result?: { pending: boolean }) => void
 }) {
   const { run, busy, uncertain, error } = useCommand<BoxChange>(key => devicesApi.resendSettings(client, org, gatewayId, key))
   const { action } = notice
   useUnsavedGuard(busy || uncertain)
   const click = async () => {
+    if (action === 'TROUBLESHOOT') return onTroubleshoot()
     if (action !== 'RESEND') return onOpen(NOTICE_DIALOGS[action!])
     const result = await run()
     if (!result) return

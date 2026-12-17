@@ -29,7 +29,7 @@ export default function WhyDrawer({ detail, reread, onBack, onReport, onClose }:
   const steps: Array<[keyof typeof ICONS, string, string]> = [
     ['power', '看电源灯', '不亮就查电源和插头。'],
     ['network', '看网络灯', mode ? NETWORK[mode] : '灯不对，WiFi 盒子看 WiFi 有没有改过，4G 盒子看天线和 SIM 卡。'],
-    ['restart', '断电重启', '等两分钟，联网后数据会自己补上来。'],
+    ['restart', '断电重启', '等两分钟，看有没有连回来。'],
   ]
   return <Drawer open title="查原因" description={detail.box.name} onClose={onClose}
     footer={<>{onReport && <Button onClick={onReport}>修不好，报修</Button>}<Button variant="primary" loading={busy} onClick={() => { void look() }}>重启好了，再看看</Button></>}>

@@ -1,6 +1,6 @@
 // 探头型号：公司提的在最上面，处理完公司能选到；补名单资料；新增走 上传 → 核对 → 发布，试读先选盒子。
 import { webcrypto } from 'node:crypto'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ModelRequest, PlatformModel } from '../devices/devices.api'
 import { boxDetail, boxRow, deviceBoard, ids, probeRow, twoBusDetail } from '../test/devicesMock'
 import { companies, metrics, modelRequest, modelTemplate, platformModel, requestId } from '../test/platformOpsMock'
@@ -18,18 +18,18 @@ const draft = (organization_id: string) => ({
   draft_id: 'd1', revision: 1, status: 'DRAFT', template_id: 'ph-new', organization_id, manufacturer: '某厂', model_name: 'PH-200', source_ref: '说明书第 2 页', description: '', candidate: modelTemplate('ph-new', 3, '—'), unresolved_issues: [], evidence: [],
   sample_frames: [{ sample_id: 's', block_id: 'read-1', raw_hex: '0103' }], sample_preview: [{ sample_id: 's', status: 'DECODED', values: { value: 7 } }],
 })
-let models: PlatformModel[], requests: ModelRequest[]
+let models: PlatformModel[], requests: ModelRequest[], drafts: object[]
 const failure = (reasonCode: string, status: number) => Object.assign(new Error('x'), { reasonCode, status })
 const own = { organization_id: ids.org, manufacturer: '某厂', model_name: 'EC-9', template: modelTemplate('ec-own', 1, '℃'), display_name: 'EC-9', use_kind: null, factory_address: null, address_profile: null, platform: false }
 
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto); window.localStorage.clear()
   window.history.replaceState(null, '', '/?workspace=probe-models&company_id=' + ids.org)
-  models = [platformModel()]; requests = [modelRequest()]
+  models = [platformModel()]; requests = [modelRequest()]; drafts = []
   api.read.mockReset().mockImplementation(async (path: string) => {
     if (path.startsWith('/device-platform/sensor-models')) return { items: structuredClone(models) }
     if (path.startsWith('/device-platform/sensor-model-requests')) return { items: requests.filter(item => item.status === 'OPEN') }
-    if (path.startsWith('/sensor-model-templates?')) return { published: path.includes(ids.org) ? [own, { ...own, platform: true, model_name: 'DO-100' }] : [], drafts: path.includes(ids.org) ? [{ ...draft(ids.org), draft_id: 'd2', model_name: '没核对完的' }] : [] }
+    if (path.startsWith('/sensor-model-templates?')) return { published: path.includes(ids.org) ? [own, { ...own, platform: true, model_name: 'DO-100' }] : [], drafts: path.includes(ids.org) ? [{ ...draft(ids.org), draft_id: 'd2', model_name: '没核对完的', created_at: '2026-12-01T02:00:00Z' }, ...drafts] : [] }
     if (path.includes('/drafts/d2')) return { ...draft(ids.org), draft_id: 'd2', sample_frames: [], sample_preview: [] }
     if (path.includes('/drafts/')) return draft(ids.otherOrg)
     if (path.includes('/configuration')) return { desired_revision: 4, reported_revision: 4, sync_status: 'APPLIED', node_id: 'n', binding_current: true, payload: JSON.stringify({ schema: 'x', revision: 4, node_id: 'n', buses: [1, 2].map(n => ({ bus_id: 'rs485-' + n, baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 })), devices: [] }) }
@@ -145,7 +145,7 @@ it('改名单资料：只交改过的；别人刚改过时重读，再点用新�
 
 it('试读先选一台盒子：两路的再选第几路，读的是选中的那台；填的内容不丢；来源旁边有提醒', async () => {
   render(<ProbeModels />)
-  fireEvent.click(await screen.findByRole('button', { name: /接着核对：没核对完的/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /接着核对：没核对完的/, hidden: true }))
   const source = await screen.findByLabelText('资料出处')
   expect(source).toHaveAccessibleDescription(/别写公司名和盒子编号/)
   expect(source.closest('details')).toBeNull()
@@ -162,4 +162,38 @@ it('试读先选一台盒子：两路的再选第几路，读的是选中的那�
   const [path, , body] = api.mutate.mock.calls[0]
   expect(path).toBe(`/gateways/${ids.twoBusBox}/diagnostic-reads?unit_id=${ids.unit}`)
   expect(body).toMatchObject({ bus_id: 'rs485-2', address: 9 })
+})
+
+it('没核对完的排在能用的后面、默认收起；同名的并成一行，点开再选是哪一份', async () => {
+  drafts = [['a1', '2026-12-10T02:00:00Z'], ['a2', '2026-12-12T02:00:00Z'], ['a3', '2026-12-11T02:00:00Z']].map(([draft_id, created_at]) => ({ ...draft(ids.org), draft_id, model_name: '同一份说明书', created_at }))
+  render(<ProbeModels />)
+  const more = (await screen.findByText('没核对完 4 份')).closest('details')!
+  expect(more.open).toBe(false)
+  expect(screen.getByRole('button', { name: /加到平台名单：EC-9/ }).compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const same = within(more).getByText('同一份说明书').closest('details')!
+  expect(within(more).getAllByText('同一份说明书')).toHaveLength(1)
+  expect(same.open).toBe(false)
+  expect(same.querySelector('summary')).toHaveTextContent(/3 份.*最近 12-12/)
+  const own = within(same).getAllByRole('button', { hidden: true })
+  expect(own.map(item => item.getAttribute('aria-label'))).toEqual(['12-12 10:00', '12-11 10:00', '12-10 10:00'].map(time => `接着核对：同一份说明书，${time}`))
+  fireEvent.click(own[1])
+  await waitFor(() => expect(api.read).toHaveBeenCalledWith('/sensor-model-templates/drafts/a3'))
+})
+
+it('并成一行的各写自己原来的型号写法；看完一份返回，原来展开的还展开着', async () => {
+  drafts = [['a1', 'PH 200', '2026-12-12T02:00:00Z'], ['a2', 'ph200', '2026-12-11T02:00:00Z'], ['a3', 'PH 200', '2026-12-10T02:00:00Z']].map(([draft_id, model_name, created_at]) => ({ ...draft(ids.org), draft_id, model_name, created_at }))
+  render(<ProbeModels />)
+  fireEvent.click(await screen.findByText('没核对完 4 份'))
+  const group = () => screen.getByText('PH 200').closest('details')!
+  fireEvent.click(screen.getByText('PH 200'))
+  expect(within(group()).getAllByRole('listitem').map(item => item.textContent)).toEqual([expect.not.stringMatching(/ph ?200/i), expect.stringContaining('ph200'), expect.not.stringMatching(/ph ?200/i)])
+  await waitFor(() => expect(group().open).toBe(true))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve)) })
+  press('接着核对：ph200，12-11 10:00')
+  await screen.findByLabelText('资料出处')
+  press('‹ 返回')
+  const back = await screen.findByRole('button', { name: '接着核对：ph200，12-11 10:00' })
+  expect(group().open).toBe(true)
+  expect(screen.getByText('没核对完 4 份').closest('details')!.open).toBe(true)
+  await waitFor(() => expect(back).toHaveFocus())
 })

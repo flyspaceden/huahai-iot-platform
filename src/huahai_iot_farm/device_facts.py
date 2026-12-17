@@ -91,6 +91,9 @@ class Box:
     has_probe: bool
     needs_review: bool
     expected: list[dict] | None  # 换塘时原样带回；只给有 collection.read 的
+    # 接入凭据：OK、EXPIRING（剩不到 30 天）、EXPIRED、REVOKED（人撤销的）、NONE
+    credential_state: str = "NONE"
+    credential_expires_at: datetime | None = None  # 只给设备负责人；已撤销、没有凭据的也没有
 
     @property
     def last_contact_at(self) -> datetime | None:
@@ -395,6 +398,11 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
         str(row["gateway_id"]): row
         for row in (tx.all("SELECT * FROM farm.device_box_facts(%s::uuid[])", (visible,)) if visible else [])
     }
+    credentials = {
+        str(row["gateway_id"]): row
+        for row in (tx.all("SELECT * FROM farm.gateway_credential_expiry() WHERE gateway_id=ANY(%s::uuid[])",
+                           (visible,)) if visible else [])
+    }
     boxes = {}
     for key in visible:
         proof, deployment, more = catalog[key], placed[key], extra[key]
@@ -435,6 +443,8 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
             has_probe=key in with_probe,
             needs_review=key in unproven_on,
             expected=expected(("GATEWAY", key)),
+            credential_state=credentials.get(key, {}).get("credential_state", "NONE"),
+            credential_expires_at=credentials.get(key, {}).get("credential_expires_at") if wide else None,
         )
 
     readings = _readings(tx, {gateway for _, installation, gateway, _ in attached if installation})

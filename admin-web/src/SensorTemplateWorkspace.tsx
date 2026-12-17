@@ -16,7 +16,7 @@ import { Button, PageHeader, Select, Table, Textarea, TextField } from './design
 type Evidence = { evidence_id: string; kind: string; source_ref: string; sha256: string; locator: string; excerpt: string }
 type Draft = { draft_id: string; revision: number; status: string; template_id: string; organization_id: string; manufacturer: string; model_name: string; source_ref: string; description: string; candidate: SensorTemplate | null; unresolved_issues: string[]; evidence: Evidence[]; sample_frames: Array<{ sample_id: string; block_id: string; raw_hex: string; source_evidence_id?: string | null }>; sample_preview?: Array<{ sample_id?: string; status: string; values?: Record<string, number>; reason_code?: string }> }
 type Published = { organization_id: string; model_name: string; manufacturer: string; template: SensorTemplate }
-type DraftSummary = Pick<Draft, 'draft_id' | 'organization_id' | 'manufacturer' | 'model_name' | 'status' | 'unresolved_issues'>
+type DraftSummary = Pick<Draft, 'draft_id' | 'organization_id' | 'manufacturer' | 'model_name' | 'status' | 'unresolved_issues'> & { created_at?: string }
 type Catalog = { published: Published[]; drafts: DraftSummary[] }
 export type { Draft, Published, Catalog }
 type Block = SensorTemplate['blocks'][number]

@@ -780,6 +780,7 @@ export default function App() {
       setLoadAttempt(value => value + 1)
     }
     const openDevicePage = () => { shownPlace.current = currentPlace(); setPage(initialAdminPage(window.location.search)) }
+    // 必须最先登记：监听按登记的先后执行，捕获阶段抢不了先
     const hold = (event: PopStateEvent) => { if (!personnelPendingUrl.current) holdBack(event) }
     window.addEventListener('popstate', hold, true)
     window.addEventListener('popstate', synchronizePage)
