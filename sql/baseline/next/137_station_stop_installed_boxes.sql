@@ -23,9 +23,14 @@ RETURNS TABLE(gateway_id uuid, elsewhere boolean, cancelled boolean)
   WITH boxes AS MATERIALIZED (
     SELECT g.gateway_id, g.auth_status, g.last_seen_at, g.station_id = target AS registered_here,
       farm.collection_pond_assignment(g.gateway_id, clock_timestamp()) AS place,
-      EXISTS (SELECT 1 FROM farm.gateway_deployment_periods d JOIN farm.collection_resources r
-        ON r.kind = 'GATEWAY' AND r.id = d.gateway_id AND r.timeline_version = d.version
-        WHERE d.gateway_id = g.gateway_id AND d.valid_from <= clock_timestamp()) AS deployed_before,
+      -- 和 collection_service.retirement 同口径：去掉作废的，更正过的看最新一版，再看最后一条是不是拆回或报废
+      coalesce((SELECT c.change_kind = 'RETIRE' FROM farm.collection_changes c
+        WHERE c.organization_id = s.organization_id AND c.change_kind IN ('DEPLOY', 'RETIRE')
+          AND c.resources @> jsonb_build_array(jsonb_build_object('kind', 'GATEWAY', 'id', g.gateway_id::text))
+          AND c.payload->>'gateway_id' = g.gateway_id::text AND c.operation <> 'VOID'
+          AND NOT EXISTS (SELECT 1 FROM farm.collection_changes n
+            WHERE n.record_id = c.record_id AND n.revision > c.revision)
+        ORDER BY c.occurred_at DESC, c.change_id DESC LIMIT 1), false) AS retired,
       EXISTS (SELECT 1 FROM farm.gateway_deployment_periods d JOIN farm.collection_resources r
         ON r.kind = 'GATEWAY' AND r.id = d.gateway_id AND r.timeline_version = d.version
         WHERE d.gateway_id = g.gateway_id AND d.station_id = target AND d.valid_from <= clock_timestamp()
@@ -44,8 +49,8 @@ RETURNS TABLE(gateway_id uuid, elsewhere boolean, cancelled boolean)
       AND NOT EXISTS (SELECT 1 FROM iot.channel_public_latest l WHERE l.gateway_id = b.gateway_id)
   FROM boxes b
   WHERE b.place->>'station_id' = target::text OR b.deployed_here
-    -- 归属为空：有过部署记录的是拆回或报废，没有的是从没装过
-    OR b.registered_here AND (b.place IS NOT NULL OR NOT b.deployed_before AND b.auth_status <> 'REVOKED')
+    -- 归属为空时不能看部署记录：从没装过的盒子报废，只有一条登记，没有部署记录
+    OR b.registered_here AND (b.place IS NOT NULL OR NOT b.retired AND b.auth_status <> 'REVOKED')
 $$;
 ALTER FUNCTION farm.station_gateways(uuid) OWNER TO huahai_farm_iot_read_owner;
 REVOKE ALL ON FUNCTION farm.station_gateways(uuid) FROM PUBLIC;

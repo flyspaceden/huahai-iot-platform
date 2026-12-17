@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 from test_company_opening_postgres import DSN_FILE, call_as
 from test_gateway_rename_postgres import new_base, new_box, new_pond, scene
 from test_station_create_owner_postgres import TRANSITION, command
@@ -49,6 +50,24 @@ def onboarding(s, box, phase):
     )
 
 
+def retire(s, box, *, record=None, revision=1, operation="CREATE"):
+    """拆回或报废的登记，内容同 collection_service._retire 写的；返回登记编号。"""
+    record = record or uuid4()
+    edit(
+        s,
+        "INSERT INTO farm.collection_changes(organization_id,record_id,revision,operation,change_kind,"
+        "occurred_at,submitted_by,original_author_id,reason,payload,resources,before_value,after_value,"
+        "review_requirement) VALUES(%s,%s,%s,%s,'RETIRE',now()-interval '1 day',%s,%s,'测试',%s,%s,"
+        "'{}','{}','EXEMPT')",
+        (
+            s.org, record, revision, operation, uuid4(), uuid4(),
+            Jsonb({"gateway_id": str(box), "disposition": "SCRAPPED", "closed_plan": None}),
+            Jsonb([{"kind": "GATEWAY", "id": str(box)}]),
+        ),
+    )
+    return record
+
+
 def deployed(s, box, station, pond, *, ended=False):
     """换一段部署记录：装在这口塘，ended 表示已经拆回。"""
     edit(s, "DELETE FROM farm.gateway_deployment_periods WHERE gateway_id=%s", (box,))
@@ -65,6 +84,8 @@ def deployed(s, box, station, pond, *, ended=False):
         "CASE WHEN %s THEN now()-interval '1 day' END,%s)",
         (s.org, box, station, pond, ended, uuid4()),
     )
+    if ended:
+        retire(s, box)
 
 
 def test_removed_box_does_not_block(s):
@@ -108,4 +129,14 @@ def test_box_registered_here_but_installed_in_another_base_blocks_until_removed(
     deployed(s, box, other, pond)
     assert stop(s) == "STATION_GATEWAYS_INSTALLED_ELSEWHERE"
     deployed(s, box, other, pond, ended=True)
+    assert stop(s) == "INACTIVE"
+
+
+def test_box_never_installed_blocks_until_scrapped(s):
+    box = new_box(s.c, s.org, s.base, s.owner)
+    assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"
+    voided = retire(s, box)
+    retire(s, box, record=voided, revision=2, operation="VOID")  # 作废了的报废不算
+    assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"
+    retire(s, box)  # 没装过就没有部署记录，认证状态也还是 PENDING
     assert stop(s) == "INACTIVE"
