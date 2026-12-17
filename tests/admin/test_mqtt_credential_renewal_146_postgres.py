@@ -123,12 +123,13 @@ PLACES = (
 
 
 def left_days(s, b):
-    """三处各还剩几天；不一致时集合里不止一个数。"""
+    """三处各还剩几天；不一致时集合里不止一个数。申请只看凭据现在用的那张，盒子名下可能还有撤销申请。"""
     with s.owner() as c:
-        found = {
-            c.execute(f"SELECT {column} FROM {table} WHERE {key}=%s", (b.id,)).fetchone()[0]
-            for table, column, key in PLACES
-        }
+        found = set(c.execute(
+            "SELECT i.expires_at,a.expires_at,q.approved_expires_at FROM iot.mqtt_identities i "
+            "JOIN iot.mqtt_device_admissions a ON a.request_id=i.approval_id "
+            "JOIN iot.mqtt_admin_requests q ON q.id=i.approval_id WHERE i.gateway_id=%s", (b.id,),
+        ).fetchone())
     assert len(found) == 1
     return (found.pop() - datetime.now(UTC)) / DAY
 

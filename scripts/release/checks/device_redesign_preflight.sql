@@ -1,6 +1,6 @@
--- 设备管理改版（迁移 134–146）上线前后的只读检查。说明见 docs/DEPLOYMENT.md 第 26 章。
+-- 设备管理改版（迁移 134–147）上线前后的只读检查。说明见 docs/DEPLOYMENT.md 第 26 章。
 -- 用 huahai_owner（能绕过行级安全）跑：  pgdb <库名> -P pager=off < device_redesign_preflight.sql
--- 整个脚本在只读事务里，最后 ROLLBACK，不写任何东西。执行前（133）和执行后（146）都能跑。
+-- 整个脚本在只读事务里，最后 ROLLBACK，不写任何东西。执行前（133）和执行后（147）都能跑。
 -- 输出带公司、盒子编号和账号编号，只在服务器上看，不要贴进提交或公开的地方。
 \set ON_ERROR_STOP on
 \set QUIET on
@@ -39,7 +39,8 @@ SELECT n AS "迁移", done AS "已执行" FROM (VALUES
   (143, to_regprocedure('farm.collection_box_configuration_gap(uuid)') IS NOT NULL),
   (144, to_regclass('farm.device_replacements') IS NOT NULL),
   (145, to_regprocedure('farm.ensure_station_unit(uuid)') IS NOT NULL),
-  (146, to_regprocedure('iot.mqtt_extend_identity_auto(uuid)') IS NOT NULL)) v(n, done) ORDER BY n;
+  (146, to_regprocedure('iot.mqtt_extend_identity_auto(uuid)') IS NOT NULL),
+  (147, to_regprocedure('farm.gateway_shown_serial(uuid,text)') IS NOT NULL)) v(n, done) ORDER BY n;
 
 \echo
 \echo '== 3. 超过 1 分钟的事务。正常：没有结果。有：等它结束再执行迁移，不要强行断开。'
@@ -321,5 +322,17 @@ LEFT JOIN LATERAL (SELECT farm.collection_pond_assignment(c.gateway_id, now()) A
 LEFT JOIN farm.production_units u
   ON box.value->>'resolution_state' = 'RESOLVED' AND u.unit_id::text = box.value->>'unit_id'
 ORDER BY (c.ended_at IS NULL) DESC, c.started_at DESC, g.gateway_code, a.name, c.channel_key;
+
+\echo
+\echo '== 18. 取消后重装、平台还没认新轮次的盒子。正常：没有结果。'
+\echo '   执行 147 之前有：停。没通电的先别通电；“最近联系”还在更新的先查清，147 之后它会被拒绝。'
+\echo '   回退 147 之前有：回退脚本会拒绝。等它装完，或取消安装并等收尾做完。'
+-- 和 rollback/147_box_reinstall_control_down.sql 里的是同一条查询，要一起改
+SELECT g.gateway_code AS "盒子", o.phase AS "装到哪一步", o.control_epoch AS "登记轮次", s.control_epoch AS "平台现在认的轮次",
+  s.last_hello_at AS "最近联系"
+FROM iot.gateway_onboardings o JOIN iot.gateways g USING (gateway_id)
+LEFT JOIN iot.sensor_control_state s USING (gateway_id)
+WHERE o.phase NOT IN ('CANCELLED', 'EXPIRED') AND o.control_epoch > coalesce(s.control_epoch, 1)
+ORDER BY 1;
 
 ROLLBACK;

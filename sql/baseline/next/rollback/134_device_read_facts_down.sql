@@ -9,6 +9,7 @@ DO $later$
 DECLARE still text;
 BEGIN
   SELECT string_agg(number, '、' ORDER BY number DESC) INTO still FROM (VALUES
+    ('147', to_regprocedure('farm.gateway_shown_serial(uuid,text)') IS NOT NULL),
     ('141', to_regprocedure('admin_rpc.platform_gateway_versions()') IS NOT NULL),
     ('138', to_regprocedure('farm.gateway_retirement(uuid)') IS NOT NULL)) AS later(number, there) WHERE there;
   IF still IS NOT NULL THEN

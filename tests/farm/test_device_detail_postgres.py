@@ -14,9 +14,10 @@ from insurer_scene import scene as insurer_base
 from psycopg.types.json import Jsonb
 from test_bases_postgres import InsurerStandIn, places
 from test_collection_postgres import AT, collection_scene
-from test_device_board_postgres import _scope_peer_to
+from test_device_board_postgres import _scope_peer_to, _stored
 from test_gateway_hardware_130_postgres import NEXT, run_file
 from test_gateway_hardware_130_postgres import scene as hardware_scene
+from test_gateway_retire_postgres import _retire
 from test_pond_maps_postgres import data, iam_client, isolated_scene, maps_scene
 from test_probe_removal_142_postgres import add_box, plan
 
@@ -323,6 +324,45 @@ def test_closed_order_without_the_matching_action_is_reminded(collection_scene):
     assert reminded() == []
     listed = c.run(lambda tx: device_board.list_orders(tx, status="DONE"))["items"]
     assert {(o["device_name"], o["device_state"], o["gateway_id"]) for o in listed} == {("多参数实物探头", None, None)}
+
+
+def test_taken_off_probe_keeps_the_name_people_knew(collection_scene, monkeypatch):
+    """没起过名的探头：取下以后维修单上仍是“型号 · 地址”，不变成编号。"""
+    c = collection_scene
+    gateway = c.gateways[0]
+    c.deploy(gateway)
+    sensor = str(c.register(name=None)["physical_asset_id"])
+    monkeypatch.setattr(device_board, "template_model_names",
+                        lambda tx, ids, cache: {**cache, **dict.fromkeys(filter(None, ids), "溶氧探头甲型")})
+    report(c, "SENSOR", sensor)
+
+    def listed():
+        [order] = c.run(lambda tx: device_board.list_orders(tx))["items"]
+        return order["device_name"], order["gateway_id"]
+
+    assert listed() == ("溶氧探头甲型 · 地址1", gateway)
+    remove_probe(c, sensor, gateway)
+    assert listed() == ("溶氧探头甲型 · 地址1", None)
+
+
+def test_probe_on_a_scrapped_box_is_not_normal(collection_scene):
+    """盒子报废以后，探头的维修单马上不再写“正常”，不用等读数变旧。"""
+    c = collection_scene
+    gateway = c.gateways[0]
+    c.deploy(gateway)
+    sensor = str(c.register()["physical_asset_id"])
+    probe, now = c.payloads[gateway]["config"]["devices"][0], datetime.now(UTC)
+    for channel in probe["channels"]:
+        _stored(c, gateway, channel["channel_id"], probe["asset_id"], now)
+    report(c, "SENSOR", sensor)
+
+    def shown():
+        [order] = c.run(lambda tx: device_board.list_orders(tx))["items"]
+        return order["device_state"]
+
+    assert shown() == "NORMAL"
+    _retire(c, gateway, datetime.now(UTC), collection.scrap)
+    assert shown() == "SCRAPPED"
 
 
 def test_moving_is_not_taking_off(collection_scene, monkeypatch):

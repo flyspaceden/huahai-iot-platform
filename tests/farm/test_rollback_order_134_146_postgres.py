@@ -1,4 +1,4 @@
-"""迁移 134–146 的回退次序：后面的还要用前面的表、函数、授权时，前面的不许先退。
+"""迁移 134–147 的回退次序：后面的还要用前面的表、函数、授权时，前面的不许先退。
 
 只在显式指定的本机审计库运行；全部在用例自己的事务里，最后撤销。"""
 # ruff: noqa: F401,F811
@@ -10,12 +10,12 @@ from test_pond_maps_postgres import isolated_scene, maps_scene
 
 # {迁移: 还在用它的}
 LATER = {
-    132: "141、138、134",
-    134: "141、138",
+    132: "147、141、138、134",
+    134: "147、141、138",
     136: "144",
     138: "146、141",
     139: "145、143、141、140",
-    141: "146",
+    141: "147、146",
 }
 
 
@@ -29,7 +29,7 @@ def everything(s):
     return s.conn.execute(
         "SELECT (SELECT md5(string_agg(pg_get_functiondef(p.oid)||p.proowner::regrole||coalesce(p.proacl::text,''),'' "
         "  ORDER BY p.oid::regprocedure::text)) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
-        "  WHERE n.nspname IN('farm','iot','iam','admin_rpc') AND p.prokind='f'),"
+        "  WHERE n.nspname IN('farm','iot','iam','admin_rpc','service_rpc') AND p.prokind='f'),"
         " (SELECT md5(string_agg(c.relname||a.attname||a.atttypid::regtype||coalesce(a.attacl::text,''),'' "
         "  ORDER BY c.oid::regclass::text,a.attname)) FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid "
         "  JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN('farm','iot','iam') AND a.attnum>0 "
@@ -69,7 +69,7 @@ def test_all_the_way_down_and_up_again(scene):
     roll_back_to(s, 133)
     bare = everything(s)
     assert bare != before and bare[-2:] == before[-2:]
-    for number in range(146, 133, -1):  # 再退一遍什么都不变
+    for number in range(147, 133, -1):  # 再退一遍什么都不变
         s.conn.execute(f"DROP TABLE IF EXISTS _m{number}_contract")
         run_file(s, down(number))
     assert everything(s) == bare

@@ -10,6 +10,7 @@ DO $later$
 DECLARE still text;
 BEGIN
   SELECT string_agg(number, '、' ORDER BY number DESC) INTO still FROM (VALUES
+    ('147', to_regprocedure('farm.gateway_shown_serial(uuid,text)') IS NOT NULL),
     ('146', to_regprocedure('iot.mqtt_extend_identity_auto(uuid)') IS NOT NULL)) AS later(number, there) WHERE there;
   IF still IS NOT NULL THEN
     RAISE EXCEPTION '141 回退被拒绝：% 还在，按编号从大到小先退', still USING ERRCODE = '55000'; END IF;
