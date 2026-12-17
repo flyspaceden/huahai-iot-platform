@@ -105,7 +105,7 @@ function ViewForm({ api, section, view, onClose, onSaved }: Shared & { view?: Ca
 }
 
 function TreePhoto({ api, assetId, alt }: { api: CameraApi; assetId: string; alt: string }) {
-  const media = useMedia(api, assetId)
+  const media = useMedia(api, assetId, true)
   return media.status === 'ready' ? <a href={media.url} target="_blank" rel="noreferrer"><img className="field-cameras-tree-photo" src={media.url} alt={alt} /></a> : <span className="field-cameras-time">{media.status === 'error' ? '照片暂时无法查看' : '读取中…'}</span>
 }
 

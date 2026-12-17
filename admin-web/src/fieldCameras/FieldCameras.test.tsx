@@ -69,3 +69,18 @@ it('保存时断网，再点保存沿用同一个操作编号', async () => {
   expect(ids).toHaveLength(2)
   expect(ids[1]).toBe(ids[0])
 })
+
+it('照片墙 13 张图同时在取的不超过 4 张，最后都取到', async () => {
+  const views = Array.from({ length: 13 }, (_, index) => ({ ...SECTION.views[0], view_id: 'w' + index, preset_no: index + 1, name: '视角' + index, latest: { ...SECTION.views[0].latest, asset_id: 'a' + index, thumb_asset_id: 'h' + index } }))
+  const m = mockClient({ 'GET /units/u1/cameras': { ...SECTION, views } })
+  let active = 0, most = 0
+  m.mediaUrl.mockImplementation(async (_company: string, asset: string) => {
+    most = Math.max(most, ++active)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    active--
+    return 'blob:' + asset
+  })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" permissions={['structure.unit.read']} />)
+  await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(13))
+  expect(most).toBe(4)
+})

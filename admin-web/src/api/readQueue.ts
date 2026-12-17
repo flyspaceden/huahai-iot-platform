@@ -3,7 +3,8 @@ export class ReadQueue {
   private active = 0
   private waiting: Array<() => void> = []
   constructor(private readonly limit = 4) { if (!Number.isInteger(limit) || limit < 1) throw new Error('Invalid read concurrency') }
-  async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  /** first：排到等候队伍最前面。 */
+  async run<T>(task: () => Promise<T>, signal?: AbortSignal, first = false): Promise<T> {
     signal?.throwIfAborted()
     await new Promise<void>((resolve, reject) => {
       const start = () => { signal?.removeEventListener('abort', cancel); resolve() }
@@ -15,7 +16,7 @@ export class ReadQueue {
         reject(signal?.reason)
       }
       signal?.addEventListener('abort', cancel, { once: true })
-      this.waiting.push(start)
+      if (first) this.waiting.unshift(start); else this.waiting.push(start)
       this.drain()
     })
     try { signal?.throwIfAborted(); return await task() }

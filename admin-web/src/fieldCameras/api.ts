@@ -1,6 +1,7 @@
 // 地块摄像头分区：接口形状、读写请求和照片地址的取用与释放。
 import { useEffect, useState } from 'react'
 import { farmError, farmPrefix, releaseFarmMediaUrl, type FarmClient } from '../api/farm'
+import { ReadQueue } from '../api/readQueue'
 import { shortDateTime } from '../timeText'
 
 export type CameraKind = 'BULLET' | 'PTZ'
@@ -67,20 +68,39 @@ export function isRejected(reason: unknown) {
 }
 
 export type MediaState = { status: 'loading' } | { status: 'ready'; url: string } | { status: 'error' }
-/** 取一张私有照片的临时地址；换照片或卸载时中止请求并释放地址。 */
-export function useMedia({ client, company }: CameraApi, assetId: string): MediaState {
+/** 中继按来源限速且所有客户共用额度：全页面同时最多取 4 张。 */
+const mediaQueue = new ReadQueue(4)
+const RETRY_WAITS = [1000, 3000]
+const wait = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+  const cancel = () => { clearTimeout(timer); reject(signal.reason) }
+  const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, ms)
+  signal.addEventListener('abort', cancel, { once: true })
+})
+/** 取图；被限速（429）时占着名额等一会儿再试，别的图也跟着慢下来。 */
+async function fetchMedia({ client, company }: CameraApi, assetId: string, signal: AbortSignal): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await client.mediaUrl(company, assetId, 'VIEW', signal) } catch (reason) {
+      const limited = !!reason && typeof reason === 'object' && 'status' in reason && reason.status === 429
+      if (signal.aborted || !limited || attempt >= RETRY_WAITS.length) throw reason
+      await wait(RETRY_WAITS[attempt], signal)
+    }
+  }
+}
+/** 排队取一张私有照片的临时地址；换照片或卸载时离开队伍、中止请求并释放地址。first：大图插到最前；ready=false：先不取。 */
+export function useMedia(api: CameraApi, assetId: string, first = false, ready = true): MediaState {
   const [state, setState] = useState<MediaState>({ status: 'loading' })
   useEffect(() => {
+    if (!ready) return
     const abort = new AbortController()
     let owned = ''
     setState({ status: 'loading' })
-    client.mediaUrl(company, assetId, 'VIEW', abort.signal).then(url => {
+    mediaQueue.run(() => fetchMedia(api, assetId, abort.signal), abort.signal, first).then(url => {
       if (abort.signal.aborted) { releaseFarmMediaUrl(url); return }
       owned = url
       setState({ status: 'ready', url })
     }, () => { if (!abort.signal.aborted) setState({ status: 'error' }) })
     return () => { abort.abort(); releaseFarmMediaUrl(owned) }
-  }, [client, company, assetId])
+  }, [api, assetId, first, ready])
   return state
 }
 
