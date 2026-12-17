@@ -3,6 +3,8 @@
 --     每一路的通信参数、换完以后两台各叫什么。只记要做什么和上次有没有卡住；做到哪一步由探头、盒子、设置的实际状态算，不另存。
 --   farm.device_replacement_allowed()   当前电脑后台账号有没有“加盒子”（gateway:create）。另两样权限在农事侧核。
 --   farm.device_replacement_rename(uuid) 按换新单把两台盒子改名，内部用 136 的 iot.set_gateway_display_name。
+--   farm.screen_followed_channels(uuid,jsonb) 大屏只发布了几条通道时，探头换了盒子接着显示：
+--     按同一只探头、同一路输出、同一指标和单位，找它现在的通道；换盒前后都在这口塘才算。发布的配置不改。
 -- 不改已有数据和别的函数，不动 farm.history_projection_contract 登记的对象。可重复执行。
 -- 回退：sql/baseline/next/rollback/144_device_replacements_down.sql（还有没换完的单时拒绝）
 BEGIN;
@@ -86,6 +88,32 @@ END $$;
 ALTER FUNCTION farm.device_replacement_rename(uuid) OWNER TO huahai_farm_iot_read_owner;
 REVOKE ALL ON FUNCTION farm.device_replacement_rename(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION farm.device_replacement_rename(uuid) TO huahai_farm_runtime;
+
+CREATE OR REPLACE FUNCTION farm.screen_followed_channels(target uuid, refs jsonb)
+RETURNS TABLE(gateway_id uuid, channel_id text)
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+  SELECT DISTINCT new.gateway_id, new.channel_id
+  FROM jsonb_to_recordset(refs) r(gateway_id uuid, channel_id text)
+  JOIN farm.sensor_channel_instances old ON old.organization_id = farm.company()
+    AND old.gateway_id = r.gateway_id AND old.channel_id = r.channel_id
+  JOIN farm.collection_resources h ON h.kind = 'SENSOR' AND h.id = old.physical_asset_id
+  JOIN farm.sensor_installation_periods p ON p.physical_asset_id = h.id AND p.version = h.timeline_version
+    AND p.valid_from <= now() AND (p.valid_until IS NULL OR p.valid_until > now())
+  JOIN farm.sensor_channel_instances new ON new.organization_id = old.organization_id
+    AND new.physical_asset_id = old.physical_asset_id AND new.gateway_id = p.gateway_id
+    AND new.technical_asset_id = p.technical_asset_id AND new.channel_key = old.channel_key
+    AND new.metric_code = old.metric_code AND new.unit IS NOT DISTINCT FROM old.unit
+  -- 离开原来那台盒子的时刻；登记时的那一段没有时段，到第一个时段开始为止
+  CROSS JOIN LATERAL (SELECT coalesce(max(q.valid_until) FILTER (WHERE q.gateway_id = old.gateway_id
+      AND q.technical_asset_id = old.technical_asset_id), min(q.valid_from)) AS at
+    FROM farm.sensor_installation_periods q WHERE q.physical_asset_id = h.id AND q.version = h.timeline_version) gone
+  WHERE farm.can_read_unit(target) AND new.gateway_id <> old.gateway_id
+    AND farm.collection_pond_assignment(new.gateway_id, now()) ->> 'unit_id' = target::text
+    AND farm.collection_pond_assignment(old.gateway_id, gone.at - interval '1 millisecond') ->> 'unit_id' = target::text
+$$;
+ALTER FUNCTION farm.screen_followed_channels(uuid, jsonb) OWNER TO huahai_farm_iot_read_owner;
+REVOKE ALL ON FUNCTION farm.screen_followed_channels(uuid, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.screen_followed_channels(uuid, jsonb) TO huahai_farm_runtime;
 
 DO $post$ BEGIN
   IF (SELECT ok_before FROM _m144_contract) IS DISTINCT FROM farm._history_contract_ok() THEN

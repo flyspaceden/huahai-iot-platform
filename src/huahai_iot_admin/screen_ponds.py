@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from huahai_iot_farm import (
     alert_presentation,
@@ -103,6 +104,17 @@ def _actor(service, user, station):
         # 大屏读取事务：只看大屏的人在这里能看读数、预警、设备（其他职责不受影响）
         "screen_surface": True,
     }
+
+
+def published_refs(tx, unit_id, config) -> set[tuple[str, str]]:
+    """大屏发布了哪几条通道；空的就是全部。探头在这口塘里换了盒子的，连它现在的通道一起算。"""
+    refs = config["channel_refs"]
+    if not refs:
+        return set()
+    followed = tx.all(
+        "SELECT gateway_id,channel_id FROM farm.screen_followed_channels(%s,%s)", (unit_id, Jsonb(refs))
+    )
+    return {(str(row["gateway_id"]), row["channel_id"]) for row in [*refs, *followed]}
 
 
 def _context(tx, user, station, revision_id, unit_id=None, unit_types: tuple[str, ...] = ("POND",)):
@@ -424,7 +436,7 @@ def _channels(tx, unit, raw_channels, config, *, canonical=False):
                     else "LEGACY_POINT_BINDING",
                 }
             )
-    refs = {(str(row["gateway_id"]), row["channel_id"]) for row in config["channel_refs"]}
+    refs = published_refs(tx, unit["unit_id"], config)
     codes = set(config["metric_codes"])
     selected = [
         row
@@ -630,7 +642,7 @@ def _history_channels(tx, unit, config, now, *, allow_synthetic, start=None, end
         rows = _bounded_history(tx, "SELECT farm.screen_pond_history_channels(%s,%s,%s) AS items", params)
     if not isinstance(rows, list) or len(rows) > MAX_HISTORY_CHANNELS:
         fail("SCREEN_HISTORY_CHANNEL_LIMIT_EXCEEDED", "历史测点目录不完整，请缩小时间范围", 503)
-    refs = {(str(row["gateway_id"]), row["channel_id"]) for row in config["channel_refs"]}
+    refs = published_refs(tx, unit["unit_id"], config)
     codes = set(config["metric_codes"])
     eligible = [row for row in rows if allow_synthetic or "DEVICE" in row.get("source_types", [])]
     chosen = [
@@ -652,7 +664,7 @@ def _history_channels(tx, unit, config, now, *, allow_synthetic, start=None, end
 
 
 def _devices(tx, unit, selected, config):
-    gateways = sorted({str(row["gateway_id"]) for row in config["channel_refs"]})
+    gateways = sorted({gateway for gateway, _ in published_refs(tx, unit["unit_id"], config)})
     rows = tx.all(
         """WITH deployed AS MATERIALIZED (
  SELECT d.* FROM farm.gateway_deployment_periods d
@@ -1163,7 +1175,7 @@ def series(
             if "iot.telemetry.read" not in permissions
             else None
         )
-        refs = {(str(row["gateway_id"]), row["channel_id"]) for row in config["channel_refs"]}
+        refs = published_refs(tx, unit["unit_id"], config)
         if state is None and (
             (refs and (str(gateway), channel) not in refs)
             or (config["metric_codes"] and metric not in config["metric_codes"])

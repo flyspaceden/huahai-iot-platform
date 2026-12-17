@@ -406,6 +406,7 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.collection_scrap_gateway(uuid,uuid)",
             # 迁移 next/144：换一台新盒子
             "farm.device_replacement_allowed()", "farm.device_replacement_rename(uuid)",
+            "farm.screen_followed_channels(uuid,jsonb)",
             # 迁移 next/143：盒子设置和实际接线差什么
             "farm.collection_box_configuration_gap(uuid)",
             # 迁移 next/142：取下只有登记计划的探头时，取它的计划起点和全部通道

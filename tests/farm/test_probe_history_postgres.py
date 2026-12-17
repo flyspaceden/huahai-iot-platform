@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import test_box_configuration_gap_143_postgres as boxes
+from psycopg.types.json import Jsonb
 from test_box_configuration_gap_143_postgres import FARM, Person
 from test_box_configuration_gap_143_postgres import b as plain_boxes
 from test_device_operations_postgres import DO, online, request, send, two_ports
@@ -391,3 +392,98 @@ def test_screen_draws_one_line_but_never_an_unpublished_box(swapped, monkeypatch
     assert row["gateway_id"] == s.target and drawn == ["6.1", "6.2", "6.3", "6.4"]
     row, drawn = draw([{"gateway_id": s.target, "channel_id": row["channel_id"]}])
     assert row["gateway_id"] == s.target and drawn == ["6.3", "6.4"]
+
+
+def screen(b, unit, refs):
+    """只发布了 refs 这几条通道的大屏：(塘口快照里的读数, 历史来源, 设备所在的盒子)。"""
+    with b.owner() as c:  # 盒子都在线、设置都收到了
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("UPDATE iot.gateways SET auth_status='ACTIVE' WHERE station_id=%s", (b.s.ids["a"],))
+        c.execute(
+            "UPDATE iot.sensor_configuration_state s SET sync_status='APPLIED',reported_revision=v.revision,"
+            "reported_hash=v.payload_hash FROM iot.sensor_configuration_versions v "
+            "WHERE v.gateway_id=s.gateway_id AND v.revision=s.desired_revision"
+        )
+    station = SimpleNamespace(
+        station_id=b.s.ids["a"], organization_id=b.org, data_truth="FIELD_UNVERIFIED", source_type="DEVICE"
+    )
+    who = (b.s.service, SimpleNamespace(user_id=b.boss.user), station, "published")
+    config = {"modules": ["metrics", "trends", "devices"], "metric_codes": [], "channel_refs": refs}
+    got = screen_ponds.snapshot(*who, config, unit)
+    return (
+        {(row["gateway_id"], row["value"]) for row in got["observations"]},
+        {row["gateway_id"] for row in got["history_channels"]},
+        {row["gateway_id"] for row in got["devices"]},
+    )
+
+
+def ref(b, gateway, sensor):
+    [one] = device(b, gateway, sensor)["devices"]
+    return {"gateway_id": gateway, "channel_id": one["channels"][0]["channel_id"]}
+
+
+@pytest.fixture
+def no_index(monkeypatch):
+    missing = {"state": "UNAVAILABLE", "items": [], "reason_code": "HISTORY_INDEX_NOT_INSTALLED"}
+    for name in ("read_catalog", "read_series"):
+        monkeypatch.setattr(history_projection, name, lambda *args, **kwargs: missing)
+
+
+def test_published_channel_follows_the_probe_to_its_new_box(b, no_index):
+    """大屏只发布了这一条：换盒后不用重新选，新读数照样显示；同盒子上没发布的仍不显示。"""
+    old, [sensor, hidden] = b.filled(1, 2)
+    new = fresh(b)
+    online(b, new)
+    refs = [ref(b, old, sensor)]
+    data(start(b, old, new), 201)
+    put(b, new, datetime.now(UTC), "6.2", sensor)
+    put(b, new, datetime.now(UTC), "9.9", hidden)
+    assert screen(b, b.ua, refs) == ({(new, "6.2")}, {new}, {new})
+    assert refs == [{"gateway_id": old, "channel_id": refs[0]["channel_id"]}]  # 发布的配置不动
+
+
+def test_published_channel_does_not_follow_to_another_pond(b, no_index):
+    base = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=2)
+    source, [sensor] = b.filled(1)
+    target, _ = b.filled(5, unit=b.ua2)
+    for gateway in (source, target):
+        saved_at(b, gateway, base - MINUTE)
+    refs = [ref(b, source, sensor)]
+    move(b, sensor, target, base + 30 * MINUTE)
+    put(b, target, datetime.now(UTC), "6.3", sensor)
+    assert screen(b, b.ua2, [])[0] == {(target, "6.3")}  # 全部通道都显示的大屏看得到
+    for unit in (b.ua, b.ua2):
+        readings, _, devices = screen(b, unit, refs)
+        assert readings == set() and target not in devices
+
+
+def test_published_channel_does_not_follow_to_a_different_probe(swapped, no_index):
+    s, b = swapped, swapped.b
+    refs = [ref(b, s.target, s.sensor)]
+    data(send(b, s.sensor, request(b, s.sensor)), 201)  # 坏了取下，换上一只新的
+    devices = b.config(s.target)["devices"]
+    data(b.save(s.target, [*devices, b.probe(b.ua, 9)]))
+    newer = b.config(s.target)["devices"][-1]
+    put(b, s.target, datetime.now(UTC), "7.7", b.physical(s.target, newer["asset_id"]))
+    assert "7.7" in {value for _, value in screen(b, b.ua, [])[0]}
+    assert "7.7" not in {value for _, value in screen(b, b.ua, refs)[0]}
+
+
+def test_following_needs_the_right_to_see_the_pond(swapped):
+    s, b = swapped, swapped.b
+    old = [{"gateway_id": s.source, "channel_id": ref_of(b, s.source, s.sensor)}]
+    sql = "SELECT gateway_id::text AS g FROM farm.screen_followed_channels(%s,%s)"
+    keeper = Person(b, "FARMER", unit=b.ua2)
+
+    def ask(person=None):
+        return [row["g"] for row in b.run(lambda tx: tx.all(sql, (b.ua, Jsonb(old))), person)]
+
+    assert ask() == [s.target]
+    assert ask(keeper) == []
+
+
+def ref_of(b, gateway, sensor):
+    return b.sql(
+        "SELECT channel_id FROM farm.sensor_channel_instances WHERE gateway_id=%s AND physical_asset_id=%s",
+        (gateway, sensor),
+    )[0]["channel_id"]

@@ -133,6 +133,8 @@ class Tx:
             return self.device_rows
         if "farm.sensor_channel_instances" in sql:
             return []  # 探头没换过盒子
+        if "farm.screen_followed_channels" in sql:
+            return []
         assert "farm_scope_is_current" in sql and "u.station_id=%s" in sql
         assert "u.status='ACTIVE'" not in sql, "停用塘不得永久失去历史入口"
         return [row for row in self.units if row["station_id"] == str(params[1])]
