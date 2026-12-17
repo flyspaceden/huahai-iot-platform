@@ -10,6 +10,7 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import wraps
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -171,6 +172,16 @@ def can_review_records(tx):
     return "records.review" in tx.permissions()
 
 
+def base_units(operation):
+    """设备和基地页的读写：整个操作都能看到基地自身单元，见 Tx.with_base_units。"""
+
+    @wraps(operation)
+    def opened(tx, *args, **kwargs):
+        return tx.with_base_units(lambda tx: operation(tx, *args, **kwargs))
+
+    return opened
+
+
 class Tx:
     def __init__(self, connection, actor=None, organization_id=None):
         self.connection, self.actor, self.org = connection, actor, organization_id
@@ -183,6 +194,7 @@ class Tx:
         # 不是 None 时成员关系、负责人、权限、范围全部按替身算，不读任何成员关系行
         self.insurer_units: list[str] | None = None
         self.insurer_codes: frozenset[str] = frozenset()
+        self.base_units = False  # 见 with_base_units
 
     def one(self, sql, params=()):
         return self.connection.execute(sql, params).fetchone()
@@ -516,7 +528,9 @@ AS is_reviewer
         if kind in {"unit", "group", "warehouse"}:
             options.append(f"{own}.station_id={alias}.station_id")
         if kind == "unit":
-            options.append(f"{own}.group_id={alias}.group_id")
+            # 基地自身单元只给全公司和整个基地的人；它挂在一个分组里，但不归组长管
+            options.append(f"{own}.group_id={alias}.group_id" + (
+                f" AND {alias}.unit_type<>'STATION'" if self.base_units else ""))
         return (
             f"EXISTS(SELECT 1 FROM farm.member_scopes {own} WHERE {own}.organization_id=%s"
             f" AND {own}.membership_id=%s AND {own}.valid_from<=now()"
@@ -525,6 +539,26 @@ AS is_reviewer
             + "))",
             [self.org, self.membership()["membership_id"]],
         )
+
+    def with_base_units(self, callback):
+        """callback(tx) 里能读到装盒子用的“基地自身”单元（迁移 145 的 STATION）。
+        它不是塘也不是地块，别处默认读不到；只有设备和基地页这几条路打开。"""
+        if self.base_units:
+            return callback(self)
+        self.execute("SELECT set_config('farm.base_units','on',true)")
+        self.base_units = True
+        try:
+            result = callback(self)
+        except FarmError:
+            self._hide_base_units()
+            raise
+        # 不写 finally：数据库报错后再发一句会盖掉原来的错误，run 的冲突重试就不生效了
+        self._hide_base_units()
+        return result
+
+    def _hide_base_units(self):
+        self.execute("SELECT set_config('farm.base_units','',true)")
+        self.base_units = False
 
     def scope_sql(self, kind, alias):
         business, params = self._member_scope_sql(kind, alias)
@@ -601,6 +635,9 @@ AS is_reviewer
             for field in ("station_id", "crop_code", "soil_texture", "field_capacity_pct"):
                 if field not in payload.model_fields_set:
                     binding["payload"].pop(field, None)
+        if route.startswith("collection:deploy:") and "target_station_id" not in payload.model_fields_set:
+            # 换地方加了“装在基地上”：没带时保持原hash，旧命令照常重放。
+            binding["payload"].pop("target_station_id", None)
         if route.startswith("member-configuration:"):
             # 本轮早期候选将未提交的分工参数null计入hash；退役API字段后仍保留原命令回放。
             binding["payload"]["responsibility_unit_ids"] = None

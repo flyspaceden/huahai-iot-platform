@@ -13,7 +13,7 @@ from . import collection_repository as collection_repo
 from . import collection_timeline as timeline
 from . import device_board, device_facts, device_state
 from .device_facts import when
-from .repository import fail
+from .repository import base_units, fail
 
 ELSEWHERE = "别处"
 MAX_RECORDS = 100
@@ -23,6 +23,7 @@ UNIT_FIELDS = ("unit_id", "station_id", "code", "name", "status", "unit_type")
 RECORD_ORDER = {"INSTALLED": 0, "PROBE_ADDED": 1}
 
 
+@base_units
 def detail(tx, gateway_id) -> dict:
     gateway_id, now = UUID(str(gateway_id)), datetime.now(UTC)
     device_facts.company_wide(tx)

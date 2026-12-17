@@ -43,7 +43,7 @@ export function deviceTitle(device: Pick<Device, 'name' | 'device_id' | 'kind_la
 export type Expected = { kind: 'GATEWAY' | 'SENSOR'; id: string; version: number }
 export interface TransferGateway { gateway_id: string; name: string; version: number; config_revision: number; buses: Array<{ bus_id: string }>; current_deployment?: { unit_id?: string | null } | null }
 export interface TransferUnit { unit_id: string; station_id: string; station_name: string; name: string; code: string; /** 现在的换塘选项不带；以后带了优先用它 */ unit_type?: string | null }
-export interface TransferOptions { kind: string; source_id: string; expected: Expected[]; source: { config_revision?: number; current_installation?: { gateway_id: string } | null }; gateways: TransferGateway[]; units: TransferUnit[] }
+export interface TransferOptions { kind: string; source_id: string; expected: Expected[]; source: { config_revision?: number; current_installation?: { gateway_id: string } | null }; gateways: TransferGateway[]; units: TransferUnit[]; base_target?: { station_id: string; station_name: string } | null }
 export interface TransferReceipt { change_id: string; review_status: string; configuration_plan: { already_configured: boolean; target_gateway_id: string } | null }
 export interface PlanSide { gateway_id: string; expected_config_revision: number; plan_hash: string; requires_point_creation: boolean; already_configured?: boolean }
 export interface ConfigurationPlan { change_id: string; source: PlanSide; target: PlanSide }

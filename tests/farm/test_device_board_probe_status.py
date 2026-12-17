@@ -38,6 +38,9 @@ class FakeTx:
 
     org = "org-1"
 
+    def with_base_units(self, callback):
+        return callback(self)
+
     def __init__(self, gateway_last, probe_last, gateway_link=()):
         self.gateway_last = {r["gateway_id"]: r for r in gateway_last}
         self.gateway_link = {r["gateway_id"]: r for r in gateway_link}

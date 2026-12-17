@@ -56,6 +56,21 @@ describe('换地方', () => {
     expect(second[2]).toEqual(first[2])
   })
 
+  it('只带气象站的盒子可以直接装在基地上；带水质探头的没有这一项', async () => {
+    const base_target = { station_id: ids.station, station_name: '示例基地' }
+    const view = setup((path, method, body) => path.startsWith('/collection/options') ? { units, base_target } : reads([])(path, method, body))
+    const first = render(<MoveBoxDialog {...view.props} detail={boxDetail({ probes: [probeDetail({ use_kind: 'WEATHER' })] })} />)
+    await pick(/^基地气象站/)
+    click('换过去')
+    await waitFor(() => expect(view.onDone).toHaveBeenCalledWith('现在装在基地气象站'))
+    expect(view.posts()[0][2]).toMatchObject({ target_station_id: ids.station })
+    expect(view.posts()[0][2]).not.toHaveProperty('target_unit_id')
+    first.unmount()
+    render(<MoveBoxDialog {...view.props} detail={boxDetail()} />)
+    await screen.findByRole('radio', { name: '2 号塘' })
+    expect(screen.queryByRole('radio', { name: /基地气象站/ })).toBeNull()
+  })
+
   it('原处还有别的盒子时，可以让探头留在原处', async () => {
     const view = setup(reads([boxRow(), otherBox(), probe]))
     render(<MoveBoxDialog {...view.props} detail={boxDetail()} />)
@@ -122,6 +137,16 @@ describe('换到别的盒子', () => {
     expect(body).toMatchObject({ target_gateway_id: ids.otherBox })
     expect(body).not.toHaveProperty('target_modbus_address')
     expect(body!.expected).toContainEqual({ kind: 'GATEWAY', id: ids.otherBox, version: 8 })
+  })
+
+  it('装在基地上的盒子只给气象站换', async () => {
+    const answer = reads(there([]))
+    const view = setup((path, method, body) => path === '/device-board' ? deviceBoard([boxRow(), otherBox({ place: 'STATION', unit_id: null, unit_name: '基地气象站' })]) : answer(path, method, body))
+    const first = render(<MoveProbeDialog {...view.props} detail={boxDetail()} probe={probe} />)
+    expect(await screen.findByText('这个基地没有别的在线盒子。')).toBeVisible()
+    first.unmount()
+    render(<MoveProbeDialog {...view.props} detail={boxDetail()} probe={probeDetail({ use_kind: 'WEATHER' })} />)
+    expect(await screen.findByRole('radio', { name: /二号盒子/ })).toBeChecked()
   })
 
   it.each([['没有权限存盒子设置，请联系公司负责人。', '没有权限存盒子设置'], ['', '还没有收到过设置']])('那台盒子还没有设置：有服务端的原因就用原因（%s）', async (message, shown) => {

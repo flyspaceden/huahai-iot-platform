@@ -180,6 +180,7 @@ def _plan(tx, body):
     movable = _movable(tx, old, config)
     if left := _left_out(tx, old, gap, movable, names):
         _refuse(left)
+    collection.require_base_weather(tx, place["unit_id"], [device for *_, device in movable])
     ports, buses = _ports(tx, new, config, [(sensor, device) for sensor, _, device in movable], names)
     name = _plain(old_box.name)
     return SimpleNamespace(

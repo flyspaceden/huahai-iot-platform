@@ -16,7 +16,7 @@ import { uiError } from '../../uiError'
 import { useCommand } from '../../useCommand'
 import { canDo, devicesApi, isPlatformStaff, openDevice, openInstall, useDeviceAccess, type BoxDetail, type DetachedBox, type DeviceAccess, type Disposition, type Replacement } from '../devices.api'
 import { InstallIcon as Icon, InstallShell, Ticks } from './InstallShell'
-import { findPlace, PickPlace, placeName, type InstallPlace } from './PickPlace'
+import { basePlace, findPlace, ON_BASE, onBase, PickPlace, placeName, type InstallPlace } from './PickPlace'
 
 const STEPS = ['放在哪', '连接盒子', '安装'] as const
 const DOING = ['写入程序', '连上网络', '平台收到盒子'] as const
@@ -24,7 +24,7 @@ const DOING = ['写入程序', '连上网络', '平台收到盒子'] as const
 const LATE_MS = 3 * 60_000
 const goBack = () => window.history.length > 1 ? window.history.back() : openDevice(null)
 
-/** 装在哪、哪台盒子从地址栏读：station_id、unit_id、device_id（接着装的那台）、replace（要换掉的旧盒子）、order_id（换新时一起做完的维修单）、old_disposition（旧盒子拆回还是报废）。template 原样带去加探头。 */
+/** 装在哪、哪台盒子从地址栏读：station_id、unit_id、place（STATION：直接装在基地上）、device_id（接着装的那台）、replace（要换掉的旧盒子）、order_id（换新时一起做完的维修单）、old_disposition（旧盒子拆回还是报废）。template 原样带去加探头。 */
 export function AddBox({ user }: { user: AuthenticatedUser }) {
   const [attempt, setAttempt] = useState(0)
   return <AddBoxPage key={attempt} user={user} onRetry={() => setAttempt(value => value + 1)} />
@@ -54,7 +54,8 @@ function AddBoxPage({ user, onRetry }: { user: AuthenticatedUser; onRetry: () =>
       const box: BoxDetail | null = from ? await devicesApi.box(client, org, from) : null
       if (replaceId && box && !box.unit) throw new Error('旧盒子没有装在塘或地块上，不能从这里换新。')
       const unitId = box?.unit?.unit_id ?? query.get('unit_id')
-      const found = unitId ? await findPlace(client, org, unitId, box?.unit?.station_id ?? query.get('station_id')) : null
+      const base = box?.unit ? box.unit.unit_type === 'STATION' && box.unit.station_id : query.get('place') === 'STATION' && query.get('station_id')
+      const found = base ? await basePlace(client, org, base) : unitId ? await findPlace(client, org, unitId, box?.unit?.station_id ?? query.get('station_id')) : null
       if (replaceId && !found) throw new Error('没有找到旧盒子所在的塘或地块。')
       if (!live) return
       if (replaceId && box) setOld({ id: replaceId, name: box.box.name, orderId: query.get('order_id'), disposition: query.get('old_disposition') === 'SCRAPPED' ? 'SCRAPPED' : 'DETACHED' })
@@ -77,6 +78,8 @@ function AddBoxPage({ user, onRetry }: { user: AuthenticatedUser; onRetry: () =>
     forget(params => {
       if (next) { params.set('station_id', next.station.id!); params.set('unit_id', next.unit.unit_id) }
       else { params.delete('station_id'); params.delete('unit_id') }
+      params.delete('place')
+      if (next && onBase(next)) { params.delete('unit_id'); params.set('place', 'STATION') }
     })
     setCurrent(1); setFixed(false); setBusy(false); setNote(''); setPlace(next)
   }
@@ -94,13 +97,19 @@ function AddBoxPage({ user, onRetry }: { user: AuthenticatedUser; onRetry: () =>
   if (company.error || problem) return shell(0, <ErrorState message={company.error || problem} onRetry={onRetry} compact />)
   if (org && !allowed) return shell(0, <p role="alert">当前账号不能{replaceId ? '换新盒子' : '加盒子'}，请联系公司负责人。</p>)
   if (!org || place === undefined) return shell(0, <Loading compact />)
-  if (!place) return shell(0, <PickPlace client={client} org={org} stationId={near} onPick={go} />)
+  if (!place) return shell(0, <PickPlace client={client} org={org} stationId={near} onPick={go} onBase={id => { setPlace(undefined); basePlace(client, org, id).then(go, error => setProblem(uiError(error, '资料没有读出来，请重试。'))) }} />)
   if (!open) return shell(0, <p role="alert">{place.station.status === 'ACTIVE' ? placeName(place) : place.station.name}停用了，不能装盒子。</p>)
   return shell(current, <PermissionContext.Provider value={mine}>
     <PlaceScope key={place.unit.unit_id} place={place} onRetry={onRetry}>
       <InstallBox client={client} org={org} user={user} access={access} place={place} old={old} wanted={wanted} onForget={forget} another={another} onAnother={addAnother} note={note} onNote={setNote}
         onStep={setCurrent} onFixed={setFixed} onBusy={setBusy}
-        onMove={async unitId => { const found = await findPlace(client, org, unitId, place.station.id); if (found) go(found); return !!found }} />
+        onMove={async (unitId, unitName) => {
+          let found = await findPlace(client, org, unitId, place.station.id)
+          // 装在基地上的不在塘的名单里
+          if (!found && unitName === ON_BASE) { const base = await basePlace(client, org, place.station.id!); if (base.unit.unit_id === unitId) found = base }
+          if (found) go(found)
+          return !!found
+        }} />
     </PlaceScope>
   </PermissionContext.Provider>)
 }
@@ -144,7 +153,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
   note: string; onNote: (note: string) => void
   onStep: (step: number) => void; onFixed: (fixed: boolean) => void; onBusy: (busy: boolean) => void
   /** 换到另一口塘接着装；找不到那口塘返回 false。 */
-  onMove: (unitId: string) => Promise<boolean>
+  onMove: (unitId: string, unitName: string) => Promise<boolean>
 }) {
   const flow = useGatewayOnboarding({ station: place.station, roles: user.roles, accountId: user.userId })
   const { session, sessions, box, probe, model, action, busy, error, progress, recovery, portMissing } = flow
@@ -228,7 +237,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
       <Ticks steps={DOING} done={3} />
       {actions(<>
         <Button onClick={() => openDevice(ready)}>先不加探头</Button>
-        {canDo(access, org, 'ADD_PROBE') && <Button variant="primary" onClick={() => openInstall('add-probe', { station_id: place.station.id, unit_id: place.unit.unit_id, device_id: ready, template: new URLSearchParams(window.location.search).get('template') ?? undefined })}>加探头</Button>}
+        {canDo(access, org, 'ADD_PROBE') && <Button variant="primary" onClick={() => openInstall('add-probe', { station_id: place.station.id, unit_id: onBase(place) ? undefined : place.unit.unit_id, device_id: ready, template: new URLSearchParams(window.location.search).get('template') ?? undefined })}>加探头</Button>}
       </>)}
     </>
 
@@ -275,7 +284,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
           // 选串口要人点一下，所以装回以后请人再连一次；再认就是“重新开始”
           const again = `已经装回“${unitName}”，再点一次“连接盒子”接着装。`
           if (unitId === place.unit.unit_id) { setAnew(true); onForget(); flow.selectSession(null); onNote(again) }
-          else if (await onMove(unitId)) onNote(again)
+          else if (await onMove(unitId, unitName)) onNote(again)
           else throw new Error(`已经装回“${unitName}”，请到那里点“加盒子”接着装。`)
         }} /></>
       : <>{canSwap && scrap}{actions(<>
@@ -285,7 +294,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
           ? <Button variant="primary" disabled={busy} onClick={() => setPlaced(lookup.gateway_id)}>接着换</Button>
           : <Button variant="primary" disabled={busy} onClick={() => openDevice(lookup.gateway_id)}>打开这台盒子</Button>)}
         {box.verdict === 'BLOCKED' && !old && (lookup.state === 'IN_PROGRESS_MINE' || lookup.state === 'RESTARTABLE')
-          && <Button variant="primary" disabled={busy || lost} onClick={() => void onMove(lookup.unit_id).then(found => setLost(!found), () => setLost(true))}>去{lookup.unit_name}接着装</Button>}
+          && <Button variant="primary" disabled={busy || lost} onClick={() => void onMove(lookup.unit_id, lookup.unit_name).then(found => setLost(!found), () => setLost(true))}>去{lookup.unit_name}接着装</Button>}
       </>)}</>}
   </>
 
@@ -338,9 +347,10 @@ function PutBack({ client, org, access, place, box, replacing, onDone, onReturne
     if (replacing && !back) { onDone(box.gateway_id); return }
     setReading(true); setProblem('')
     try {
-      const { expected } = (await devicesApi.box(client, org, box.gateway_id)).box
+      const { box: { expected }, probes } = await devicesApi.box(client, org, box.gateway_id), target = back?.id ?? place.unit.unit_id
+      if (onBase(place) && target === place.unit.unit_id && probes.some(probe => probe.use_kind !== 'WEATHER')) throw new Error('水质和土壤探头要装在塘或地块的盒子上')
       if (!expected) throw new Error('这台盒子要由能换地方的人装回')
-      const body = { target_unit_id: back?.id ?? place.unit.unit_id, occurred_at: new Date().toISOString(), reason: '在加盒子页装回', expected }
+      const body = { target_unit_id: target, occurred_at: new Date().toISOString(), reason: '在加盒子页装回', expected }
       if (await command.run(key => devicesApi.moveBox(client, org, box.gateway_id, body, key))) {
         if (back) await onReturned(back.id, back.name)
         else onDone(box.gateway_id)

@@ -99,7 +99,7 @@ beforeEach(() => {
   base = {
     station_id: station, station_code: 'S1', name: '东平基地', status: 'ACTIVE', version: 4, province: '广东省', city: '阳江市', district: '江城区', address_detail: '东平镇',
     pond_count: 0, field_count: 0, boxes: { total: 0, attention: 0 }, latitude: 21.85, longitude: 111.95, remote_monitoring: monitoring, whole_station: true,
-    groups: [group(1, '默认分组')], units: [], weather_sources: 0, weather_stations: [], weather_full: false, cameras: 0,
+    groups: [group(1, '默认分组')], units: [], weather_sources: 0, weather_stations: [], station_boxes: [], weather_full: false, cameras: 0,
   }
   request.mockReset().mockImplementation(respond)
   adminApi.mutate.mockReset().mockImplementation(async (_path, _method, { version: _version, target_status, ...changes }) => {
@@ -203,6 +203,24 @@ it('气象站一段：列出探头、在哪台盒子、读数，点开是盒子�
   base.weather_stations = null
   await open()
   expect(screen.queryByRole('region', { name: '气象站' })).toBeNull()
+})
+
+it('单独装在基地上的盒子列在气象站一段；还没装好的能接着装；有它就不能停用基地', async () => {
+  adminCodes = ['station:update', 'gateway:create', 'sensor:create']
+  base.station_boxes = [{ ...boxOn(1), name: '气象盒子', state: 'NO_PROBE', label: '没探头', attention: true, next_action: 'ADD_PROBE' }]
+  const view = await open()
+  const section = within(screen.getByRole('region', { name: '气象站' }))
+  expect(section.getByText('气象盒子')).toBeInTheDocument()
+  pick('停用基地')
+  expect(await screen.findByText('这个基地名下还有盒子，暂时不能停用。')).toBeInTheDocument()
+  view.unmount()
+  // 气象站已经列出来、又没事要做：不再单列盒子
+  base.station_boxes = [boxOn(1)]
+  base.weather_stations = [probeOn({ gateway_name: '气象盒子', unit_id: null, unit_name: '基地气象站' })]
+  await open()
+  const rows = within(screen.getByRole('region', { name: '气象站' })).getAllByRole('listitem')
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toHaveTextContent('气象盒子')
 })
 
 it('气象来源满了：写明没算进去，能去设置；没满不写；没有气象权限的人没有入口', async () => {

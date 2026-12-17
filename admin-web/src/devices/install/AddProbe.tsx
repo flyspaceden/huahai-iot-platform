@@ -94,12 +94,13 @@ function Steps({ client, org, access, detail, onRestart }: { client: FarmClient;
   if (added) return <SeeData installer={installer} draft={added} detail={detail} onAgain={again} onLeave={leave} />
   if (!options) return shell(0, whereIs(detail), problem ? <ErrorState message={problem} onRetry={() => { setProblem(''); void load() }} compact /> : <Loading compact />)
   if (!model) return shell(0, whereIs(detail), <PickModel org={org} models={options.models} staff={isPlatformStaff(access)} onPick={setPicked}
-    first={template === WEATHER ? 'WEATHER' : detail.unit!.unit_type === 'FIELD' ? 'SOIL' : 'WATER'} />)
+    only={detail.unit!.unit_type === 'STATION'} first={template === WEATHER || detail.unit!.unit_type === 'STATION' ? 'WEATHER' : detail.unit!.unit_type === 'FIELD' ? 'SOIL' : 'WATER'} />)
   return shell(1, <><span>{detail.box.name} / {model.display_name}</span>{!busy && <Button variant="text" size="sm" onClick={() => setPicked(null)}>换</Button>}</>,
     <Connect key={modelKey(model)} gatewayId={detail.box.gateway_id} installer={installer} model={model} options={options} onBusy={setBusy} onReload={load} onAdded={setSaved} onLeave={leave} />)
 }
 
-function PickModel({ org, models, first, staff, onPick }: { org: string; models: ProbeModel[]; first: UseKind; staff: boolean; onPick: (model: ProbeModel) => void }) {
+/** only：装在基地上的盒子只接气象类。 */
+function PickModel({ org, models, first, only, staff, onPick }: { org: string; models: ProbeModel[]; first: UseKind; only: boolean; staff: boolean; onPick: (model: ProbeModel) => void }) {
   const [asking, setAsking] = useState(false)
   const listed = currentModels(models), of = (kind: UseKind | null) => listed.filter(model => model.use_kind === kind)
   const group = (kind: UseKind | null, title: string) => of(kind).length > 0 && <section key={title} className="add-probe-kind" aria-label={title}><h2 className="add-probe-title">{title}</h2>
@@ -111,8 +112,8 @@ function PickModel({ org, models, first, staff, onPick }: { org: string; models:
   return <>
     {group(first, KINDS.find(([kind]) => kind === first)![1])}
     <details className="add-probe-more" open={!of(first).length || undefined}><summary>别的探头</summary>
-      {KINDS.filter(([kind]) => kind !== first).map(([kind, title]) => group(kind, title))}
-      {group(null, '其他')}
+      {!only && KINDS.filter(([kind]) => kind !== first).map(([kind, title]) => group(kind, title))}
+      {!only && group(null, '其他')}
       <section className="add-probe-kind"><h2 className="add-probe-title">找不到型号</h2>
         <div><Button onClick={staff ? toModels : () => setAsking(true)}>{staff ? '新增探头型号' : '请平台加上这个型号'}</Button></div></section>
     </details>

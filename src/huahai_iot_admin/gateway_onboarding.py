@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import time
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import Request
@@ -25,6 +25,7 @@ class Begin(BaseModel):
     gateway_id: UUID | None = None
     station_id: UUID | None = None
     unit_id: UUID | None = None
+    place: Literal["UNIT", "STATION"] = "UNIT"  # STATION：直接装在基地上，不选塘和地块
     serial_no: str | None = Field(default=None, max_length=128)
     name: str = Field(min_length=1, max_length=120)
     install_position: str = Field(default="", max_length=200)
@@ -33,7 +34,14 @@ class Begin(BaseModel):
     def target(self):
         if (self.gateway_id is None) == (self.station_id is None):
             raise ValueError("Choose exactly one target")
+        if self.place == "STATION" and (self.station_id is None or self.unit_id is not None):
+            raise ValueError("A box on the base takes station_id only")
         return self
+
+
+class StationPlace(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    station_id: UUID
 
 
 class Mutation(BaseModel):
@@ -126,6 +134,16 @@ class OnboardingRepository:
             "gateway.create",
             "gateway_onboarding_create_for_pond(%s::uuid,%s::uuid,%s,%s,%s,%s,%s::uuid)",
             (station, unit, name, position, serial, key, trace), write=True,
+        )
+
+    def place_station(self, station):
+        return self.call("gateway.create", "gateway_onboarding_place_station(%s::uuid)", (station,), write=True)
+
+    def create_for_station(self, station, name, position, serial, key, trace):
+        return self.call(
+            "gateway.create",
+            "gateway_onboarding_create_for_station(%s::uuid,%s,%s,%s,%s,%s::uuid)",
+            (station, name, position, serial, key, trace), write=True,
         )
 
     def begin_for_pond(self, gateway, unit, name, position, key, trace):
@@ -277,6 +295,10 @@ def install_onboarding_routes(
     @app.post(prefix + "/gateway-onboardings")
     async def begin(body: Begin, request: Request, principal=write_dependency):
         key, trace = context(request, principal)
+        if body.place == "STATION":
+            state = await invoke(repository.create_for_station, str(body.station_id), body.name,
+                                 body.install_position, body.serial_no, key, trace)
+            return success(request, state, status_code=201)
         if require_pond_context and body.unit_id is None:
             raise api_error(422, "POND_REQUIRED", "请先选择塘口。")
         if body.unit_id is not None:
@@ -302,6 +324,12 @@ def install_onboarding_routes(
                 repository.begin, str(body.gateway_id), body.name, body.install_position, key, trace
             )
         return success(request, state, status_code=201)
+
+    @app.post(prefix + "/gateway-onboardings/station-place")
+    async def station_place(body: StationPlace, request: Request, principal=write_dependency):
+        """要把盒子直接装在这个基地上：返回装盒子用的单元编号，之后和装在塘里走同样的接口。重复调用是同一个。"""
+        context(request, principal)
+        return success(request, await invoke(repository.place_station, str(body.station_id)))
 
     @app.post(prefix + "/gateway-onboardings/lookup")
     async def lookup(body: Lookup, request: Request, unit_id: UUID, principal=write_dependency):

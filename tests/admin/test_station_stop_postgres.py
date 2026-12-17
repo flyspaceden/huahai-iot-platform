@@ -122,6 +122,14 @@ def test_box_in_a_stopped_pond_still_blocks(s):
     assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"
 
 
+def test_box_installed_on_the_base_itself_blocks(s):
+    unit = s.c.execute("SELECT farm.ensure_station_unit(%s)", (s.base,)).fetchone()[0]
+    assert stop(s) == "INACTIVE"  # 只有一个空的基地单元不挡
+    edit(s, "UPDATE iot.stations SET status='ACTIVE' WHERE station_id=%s", (s.base,))
+    new_box(s.c, s.org, s.base, s.owner, unit)
+    assert stop(s) == "STATION_ACTIVE_GATEWAYS_PRESENT"
+
+
 def test_box_registered_here_but_installed_in_another_base_blocks_until_removed(s):
     box = new_box(s.c, s.org, s.base, s.owner, s.pond)
     other = new_base(s.c, s.org, s.owner)["station_id"]

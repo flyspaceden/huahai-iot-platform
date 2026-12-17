@@ -29,6 +29,12 @@ Action = Literal[
 
 
 def install(router: APIRouter, run, service=None, result=None):
+    outer = run
+
+    def run(request, organization_id, callback, *args, **kwargs):
+        # 盒子可能直接装在基地上（见 Tx.with_base_units）
+        return outer(request, organization_id, lambda tx: tx.with_base_units(callback), *args, **kwargs)
+
     def adapter(request):
         factory = getattr(service, "collection_configuration_factory", None)
         if not callable(factory):

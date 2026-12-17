@@ -7,8 +7,8 @@ import { isPlatformAdmin } from './companyContext'
 import { companyFunctionAccess,operationAllowed } from './functionPermissions'
 import type { AuthenticatedUser,Gateway,SourceType,Station } from './types'
 import './admin-pond.css'
-/** unit_type：POND 塘口、FIELD 地块；旧目录不带该字段时按塘口处理。 */
-export type AdminPond={unit_id:string;station_id:string;organization_id:string;code:string|null;name:string;status:'ACTIVE'|'INACTIVE';unit_type?:'POND'|'FIELD'}
+/** unit_type：POND 塘口、FIELD 地块、STATION 直接装在基地上（只有盒子页和加盒子会给）；旧目录不带该字段时按塘口处理。 */
+export type AdminPond={unit_id:string;station_id:string;organization_id:string;code:string|null;name:string;status:'ACTIVE'|'INACTIVE';unit_type?:'POND'|'FIELD'|'STATION'}
 /** 是不是塘口：旧后台的目录不带 unit_type，一律按塘口。自动选中只数塘口，地块要手选。 */
 export const isPond=(item:Pick<AdminPond,'unit_type'>)=>item.unit_type===undefined||item.unit_type==='POND'
 /** 下拉里每一项前面标出类型：“塘口 · 1 号塘”“地块 · 荔枝一区”。 */

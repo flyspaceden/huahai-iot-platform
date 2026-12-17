@@ -168,7 +168,7 @@ def _step(service, actor, org, callback):
         if tx.membership().get("role_code") == "INSURER_VIEWER":
             fail()
         repo.authorize(tx, "transfer", write=True)
-        return callback(tx)
+        return tx.with_base_units(callback)
 
     return service.run(actor, org, run)
 
@@ -228,6 +228,8 @@ def _plan(tx, target_id, moves, command, base, prepared):
         proof = repo.asset_evidence(tx, move.sensor_id, now)
         device = collection._device(proof, installed["technical_asset_id"])
         sources.append((move, source_id, proof, device))
+    place = repo.current(tx, "GATEWAY", target_id, now)
+    collection.require_base_weather(tx, place["unit_id"], [device for *_, device in sources])
 
     gap = collection.configuration_gap(tx, target_id)
     revision = gap["expected_revision"]
