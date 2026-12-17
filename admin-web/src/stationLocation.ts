@@ -10,6 +10,10 @@ export function addressRegionCode(address: Address) {
   const code = district?.code || city?.code || provinceKey(address.province)
   return /^\d{2,6}$/.test(code) ? code.padEnd(6, '0') : ''
 }
+/** 地区选全了：选到区县，或这个城市下面没有区县可选。 */
+export const regionReady = (address: Address) => Boolean(address.district?.trim() || address.city?.trim() && !districtChoices(address.province ?? '', address.city).length)
+/** 依次可试的区域图：区县、市、省。 */
+export const regionCodes = (address: Address) => [...new Set([address, { province: address.province, city: address.city }, { province: address.province }].map(addressRegionCode).filter(Boolean))]
 export function geometryRings(geometry: RegionGeometry): LonLat[][] {
   return geometry.type === 'Polygon' ? geometry.coordinates : geometry.coordinates.flat()
 }

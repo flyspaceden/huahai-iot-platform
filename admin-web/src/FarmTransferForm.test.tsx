@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
 import { readFileSync } from 'node:fs'
+import { openCompany } from './test/farmCompany'
 
 const company = 'transfer-company'
 const units = [
@@ -35,11 +36,10 @@ beforeEach(() => {
     return page([])
   }))
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 async function openTransfer() {
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '转塘测试公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   await screen.findByRole('navigation', { name: '生产管理分区' })
   fireEvent.click(screen.getByRole('button', { name: '批次与作业' }))
   fireEvent.click(screen.getByRole('button', { name: '记录分塘／转塘' }))
@@ -105,8 +105,7 @@ async function openTransferCorrection(original: Record<string, unknown> = origin
     return undefined
   }
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '转塘测试公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   fireEvent.click(await screen.findByRole('button', { name: '批次与作业' }))
   fireEvent.click(await within(screen.getByRole('region', { name: '逐次作业' })).findByRole('button', { name: '查看详情' }))
   fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' }))
@@ -340,7 +339,7 @@ it('换源塘丢弃旧塘迟到周期，旧目标与周期不沿用，换公司�
   await act(async () => { release!(page([cycle('pond-a')])) })
   expect(screen.getByLabelText('来源塘期')).toHaveValue('pond-b-current')
   expect(dialog.queryByRole('option', { name: /pond-a-current/ })).not.toBeInTheDocument()
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: 'company-b' } })
+  openCompany('company-b')
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument()); expect(posted).toHaveLength(0)
 })
 
@@ -381,7 +380,7 @@ it('未知结果冻结源目标模板与同一命令，重试不重复创建或�
 
 it('无转塘权限不显示转塘入口', async () => {
   permissions = ['production.read']
-  render(<FarmWorkspace />); await screen.findByRole('option', { name: '转塘测试公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' }))
+  render(<FarmWorkspace />);openCompany(company); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' }))
   expect(screen.queryByRole('button', { name: '记录分塘／转塘' })).not.toBeInTheDocument()
 })
 

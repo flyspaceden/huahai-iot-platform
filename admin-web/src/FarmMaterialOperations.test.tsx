@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
+import { companySwitchAsks, openCompany } from './test/farmCompany'
 
 const company = 'material-company'
 const direct = { line_id: 'issue-direct', revision_id: 'issue-v1', recipient_unit_id: 'pond-a', recipient_group_id: null, lot_id: 'lot', quantity_kg: '100', from_warehouse_id: 'warehouse' }
@@ -38,12 +39,12 @@ beforeEach(() => {
     return page([])
   }))
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 function feedPage(rows: Array<Record<string, unknown>>, unitId = 'pond-a', next: string | null = null) { return response({ unit_id: unitId, items: rows.map(row => ({ issue_line_id: row.source_issue_line_id ?? row.line_id, source_binding_revision_id: row.source_binding_revision_id ?? row.revision_id, allocation_id: row.allocation_id ?? null, allocation_revision_id: row.allocation_id ? row.revision_id : null, lot_id: row.lot_id, feed_name: '配合饲料', brand: '品牌甲', lot_number: '六月饲料', source_quantity_kg: row.quantity_kg, occurred_at: '2026-10-23T10:00:00Z' })), has_more: Boolean(next), next_cursor: next }) }
 function save(path: string, init: RequestInit) { const body = JSON.parse(String(init.body)); posts.push({ path, body }); const record = path.match(/\/records\/([^/]+)\/corrections$/); return response(record ? { record_id: record[1], revision: body.expected_version + 1, revision_id: 'saved-revision', effect_status: 'POSTED', review_status: 'PENDING' } : path.endsWith('/material-allocations') ? { records: body.allocations.map((_: unknown, index: number) => ({ record_id: index ? 'saved-' + index : 'saved', revision_id: 'saved-v1-' + index, revision: 1, effect_status: 'POSTED', review_status: 'PENDING' })) } : { record_id: 'saved', revision: 1, effect_status: 'POSTED', review_status: 'PENDING' }) }
 async function open(tab: string, action: string) {
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+openCompany(company)
   await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: tab })); fireEvent.click(screen.getByRole('button', { name: action }))
   return within(screen.getByRole('dialog', { name: action }))
 }
@@ -120,7 +121,7 @@ it('网络结果未知时锁定来源与数量，用原body和命令重试', asy
   const sent: unknown[] = []
   handle = (path, init) => path.endsWith('/production/events') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), sent.length === 1 ? response({ reason_code: 'HTTP_503', message: '暂时不可用' }, 503) : save(path, init)) : undefined
   const form = await feed(); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } }); fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '8' } }); fireEvent.click(form.getByRole('button', { name: '记录实际投喂' })); await form.findByRole('button', { name: '用原操作重试' }); expect(form.getByLabelText('领料来源')).toBeDisabled(); expect(form.getByLabelText('实际投喂（公斤）')).toBeDisabled()
-  expect(screen.getByLabelText('当前公司')).toBeDisabled(); expect(screen.getByRole('button', { name: '刷新工作台' })).toBeDisabled(); expect(screen.getByRole('button', { name: '饲料与仓库' })).toBeDisabled(); expect(form.getByRole('button', { name: /^关闭$/ })).toBeDisabled(); expect(form.getByRole('button', { name: '关闭编辑' })).toBeDisabled(); const unload = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true); fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(sent[1]).toEqual(sent[0]); await waitFor(() => expect(screen.getByLabelText('当前公司')).toBeEnabled())
+  expect(companySwitchAsks()).toBe(true); expect(screen.getByRole('button', { name: '刷新工作台' })).toBeDisabled(); expect(screen.getByRole('button', { name: '饲料与仓库' })).toBeDisabled(); expect(form.getByRole('button', { name: /^关闭$/ })).toBeDisabled(); expect(form.getByRole('button', { name: '关闭编辑' })).toBeDisabled(); const unload = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true); fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(sent[1]).toEqual(sent[0]); await waitFor(() => expect(companySwitchAsks()).toBe(false))
 })
 
 it('更正投喂保留原历史来源；切回原来源不覆盖刚修改的数量', async () => {
@@ -131,7 +132,7 @@ it('更正投喂保留原历史来源；切回原来源不覆盖刚修改的数�
     if (path.endsWith('/records/existing/corrections')) return save(path, init)
     return undefined
   }
-  render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' }))
+  render(<FarmWorkspace />);openCompany(company); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' }))
   const form = within(await screen.findByRole('dialog', { name: '提交完整记录更正' }))
   expect(form.getByLabelText('领料来源')).toHaveValue('original'); expect(form.queryByLabelText('第1行 领料行编号')).not.toBeInTheDocument()
   fireEvent.change(form.getByLabelText('第1行 公斤'), { target: { value: '15' } }); await waitFor(() => expect(form.getByRole('option', { name: /领料 100/ })).toBeVisible()); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } }); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'original' } }); expect(form.getByLabelText('第1行 公斤')).toHaveValue('15')
@@ -147,7 +148,7 @@ it('退料历史来源不能核实原仓时明确提示，保留人工核对入�
 it('成功状态却缺少保存回执时仍锁定原操作，不把可能已生效的记录当成未提交', async () => {
   const sent: unknown[] = []
   handle = (path, init) => path.endsWith('/production/events') && init.method === 'POST' ? (sent.push(JSON.parse(String(init.body))), sent.length === 1 ? response(null) : save(path, init)) : undefined
-  const form = await feed(); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } }); fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '8' } }); fireEvent.click(form.getByRole('button', { name: '记录实际投喂' })); await form.findByText('保存回执尚未确认，请用原操作重试。'); expect(form.getByLabelText('领料来源')).toBeDisabled(); expect(screen.getByLabelText('当前公司')).toBeDisabled(); fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(sent[1]).toEqual(sent[0])
+  const form = await feed(); fireEvent.change(form.getByLabelText('领料来源'), { target: { value: 'issue:issue-direct' } }); fireEvent.change(form.getByLabelText('实际投喂（公斤）'), { target: { value: '8' } }); fireEvent.click(form.getByRole('button', { name: '记录实际投喂' })); await form.findByText('保存回执尚未确认，请用原操作重试。'); expect(form.getByLabelText('领料来源')).toBeDisabled(); expect(companySwitchAsks()).toBe(true); fireEvent.click(form.getByRole('button', { name: '用原操作重试' })); await waitFor(() => expect(posts).toHaveLength(1)); expect(sent[1]).toEqual(sent[0])
 })
 
 
@@ -164,7 +165,7 @@ it('专用来源接口回错塘时拒绝使用，不把其他塘的来源拿来�
 
 it('库存只读人员保留查看列表，不显示没有可选类型的仓库写入口', async () => {
   handle = path => path.endsWith('/bootstrap') && path.includes('/organizations/') ? response({ ...bootstrap, member: { ...bootstrap.member, permissions: ['inventory.read'] } }) : undefined
-  render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' }))
+  render(<FarmWorkspace />);openCompany(company); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' }))
   expect(screen.queryByRole('button', { name: '记录仓库单据' })).not.toBeInTheDocument(); expect(screen.queryByRole('dialog', { name: '记录仓库单据' })).not.toBeInTheDocument(); await waitFor(() => expect(paths.some(path => path.split('?')[0].endsWith('/inventory/balances'))).toBe(true)); expect(posts).toHaveLength(0)
 })
 
@@ -242,7 +243,7 @@ it('混合操作收到另一动作的窄目录时拒绝使用，不以同名候�
 
 it('仓库资料按分类就地切换，余额与历史各自保留且不增加写入', async () => {
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+openCompany(company)
   await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '饲料与仓库' }))
   const nav = await screen.findByRole('navigation', { name: '仓库资料分类' })
   const balances = within(nav).getByRole('button', { name: '库存余额' }), documents = within(nav).getByRole('button', { name: '仓库单据' })
@@ -285,7 +286,7 @@ function allocationCorrectionFixture(reply?: (attempt: number) => Response, unav
   return { payload, sent }
 }
 async function openAllocationCorrection() {
-  render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' })); return within(await screen.findByRole('dialog', { name: '提交完整记录更正' }))
+  render(<FarmWorkspace />);openCompany(company); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' })); return within(await screen.findByRole('dialog', { name: '提交完整记录更正' }))
 }
 it('未来采购保留仓库数量输入，不形成库存请求', async () => {
   pureInventory(['inventory.purchase']); const form = await open('饲料与仓库', '记录仓库单据')
@@ -340,7 +341,7 @@ it('切换后选回原来源恢复冻结版本，未修改的空备注保持为�
 
 it('多行历史载荷不进入单笔更正，也不发送请求', async () => {
   const { sent } = allocationCorrectionFixture(undefined, false, '原备注', true)
-  render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' })); await screen.findByText('分料原记录不完整，请重新读取。'); expect(screen.queryByRole('dialog', { name: '提交完整记录更正' })).not.toBeInTheDocument(); expect(sent).toHaveLength(0)
+  render(<FarmWorkspace />);openCompany(company); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' })); await screen.findByText('分料原记录不完整，请重新读取。'); expect(screen.queryByRole('dialog', { name: '提交完整记录更正' })).not.toBeInTheDocument(); expect(sent).toHaveLength(0)
 })
 
 it.each([
@@ -376,7 +377,7 @@ function receiptCorrectionFixture(kind: 'production' | 'inventory' | 'attachment
   return { sent, lookups }
 }
 async function openReceiptCorrection() {
-  render(<FarmWorkspace />); await screen.findByRole('option', { name: '操作验收公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } }); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' })); return within(await screen.findByRole('dialog', { name: '提交完整记录更正' }))
+  render(<FarmWorkspace />);openCompany(company); await screen.findByRole('navigation', { name: '生产管理分区' }); fireEvent.click(screen.getByRole('button', { name: '批次与作业' })); fireEvent.click(await screen.findByRole('button', { name: '查看详情' })); fireEvent.click(await screen.findByRole('button', { name: '更正作业内容' })); return within(await screen.findByRole('dialog', { name: '提交完整记录更正' }))
 }
 for (const kind of ['production', 'inventory', 'attachment'] as const) it.each(malformedCorrectionReceipts)('%s回执异常保留原操作（'+kind+'）', async (_label, bad) => {
   const { sent, lookups } = receiptCorrectionFixture(kind, bad), form = await openReceiptCorrection(); fireEvent.change(form.getByLabelText('更正／撤销原因'), { target: { value: '保留原输入' } }); fireEvent.click(form.getByRole('button', { name: '提交完整记录更正' })); const retry = await form.findByRole('button', { name: '用原操作重试' }); expect(form.getByLabelText('更正／撤销原因')).toBeDisabled(); expect(form.getByRole('button', { name: '关闭编辑' })).toBeDisabled(); expect(sent).toHaveLength(1)
@@ -457,8 +458,7 @@ it('强制重挂工作台后从原回执恢复普通作业，不重复提交', a
   expect(original?.event_type).toBe('FEED')
   cleanup()
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '操作验收公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   expect(receiptPaths).toEqual([])
   fireEvent.click(await screen.findByRole('button', { name: '核对原操作回执' }))
   await screen.findByText(/已记录，正式生效/)

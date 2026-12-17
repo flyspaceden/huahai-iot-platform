@@ -7,6 +7,7 @@ import { FarmClient } from '../api/farm'
 import PeopleWorkspace from '../peopleBoard/PeopleWorkspace'
 import RoleSettingsPage from './RoleSettingsPage'
 import { BUILTIN_CATALOG, BUILTIN_ROLES, FACTORY_ROLE_ITEMS, adminRolesTransport, setRolesTransport } from './roles.api'
+import { openCompany } from '../test/farmCompany'
 
 const roles = () => BUILTIN_ROLES.map(role => ({ ...role, item_keys: [...role.item_keys], people_count: role.role_code === 'FARMER' ? 42 : 5, company_count: 3 }))
 
@@ -23,7 +24,8 @@ function mockAdmin(fresh?: () => ReturnType<typeof roles> | undefined) {
   }) as never)
 }
 
-afterEach(() => { vi.restoreAllMocks(); setRolesTransport(null) })
+beforeEach(() => openCompany('o'))
+afterEach(() => { vi.restoreAllMocks(); setRolesTransport(null); window.history.replaceState(null, '', '/') })
 
 const changes = () => screen.getByRole('region', { name: '改动摘要' })
 

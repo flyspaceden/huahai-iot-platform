@@ -39,6 +39,7 @@ from . import (
     alert_notifications,
     alert_rule_center,
     alert_weather,
+    bases,
     formulas,
     inventory_options,
     media,
@@ -1743,6 +1744,14 @@ RETURNING *""",
             if oa_cookie(state):
                 response.delete_cookie(oa_cookie(state), path="/", secure=True, httponly=True, samesite="lax")
         return response
+
+    @router.get(ORG_PATH + "/bases")
+    def base_list(request: Request, organization_id: UUID):
+        return run(request, organization_id, bases.listing)
+
+    @router.get(ORG_PATH + "/bases/{station_id}")
+    def base_detail(request: Request, organization_id: UUID, station_id: UUID):
+        return run(request, organization_id, lambda tx: bases.detail(tx, station_id))
 
     @router.get(ORG_PATH + "/device-board")
     def device_board_list(request: Request, organization_id: UUID, unit_id: UUID | None = None,

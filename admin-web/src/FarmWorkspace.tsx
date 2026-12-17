@@ -1,9 +1,9 @@
 import {isOpaqueIdentifier} from './identifierText'
-import { rememberCompanyNames } from './companyContext'
+import { CompanyIdContext, noteCompanyName, useSelectedCompanyId, useUnsavedGuard } from './companySelection'
 import { FARM_COMPANY_EVENT } from './pondBoard/useFarmCompany'
 import Identifier from './Identifier'
 import { joinApplicantName, joinRequestTime } from './joinRequestDisplay'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AssetDialog } from './AssetWorkspace'
 import { FarmClient, FarmRequestError, farmError, releaseFarmMediaUrl } from './api/farm'
 import { AdminRequestError } from './api/http'
@@ -47,7 +47,7 @@ type Option = { value: string; label: string }
 type Field = { key: string; label: string; options?: Option[]; type?: string; required?: boolean; hint?: string; initial?: string }
 export type Action = { registryGroup?: { company: string; actorId: string; stationId: string; onDenied: () => void; onReauthorized: (value: FarmBootstrap) => void }; validateReceipt?: (result: Row, body: Row) => void; summary?: ReactNode; inventoryOperation?: InventoryOperation; title: string; path: string; method?: string; fields: Field[]; payload?: (values: Record<string, string>) => Record<string, unknown>; hint?: string; initial?: Record<string, string>; job?: boolean; production?: boolean; units?: Row[]; businessTimezones?: Record<string, string>; templates?: Row[]; eventType?: string; calculationCorrections?: CalculationCorrection[]; sourceReadAllowed?: boolean; supplementAllowed?: boolean; groups?: Row[]; materialCorrections?: Array<{ index: number; mode: MaterialMode; original: Record<string, string> }>; allocationCorrection?: { original: Record<string, string>; unit_id: string; quantity_kg: string; record_id: string; revision: number }; transferCorrection?: { original: Row; targets: Array<{ unit_id: string; original: Row }> } }
 type TransferTarget = { key: string; unit_id: string; count: string; weight_kg?: string; measurement_basis?: string; originalUnitId?: string; original?: Row; needsUnitSelection?: boolean }
-const tabs: Array<[Tab, string]> = [['overview', '生产概览'], ['reports', '报告中心'], ['labDocuments', '检测资料'], ['reportStandards', '标准依据'], ['structure', '基地与生产单元'], ['pondMaps', '基地分布图'], ['production', '批次与作业'], ['inventory', '饲料与仓库'], ['photos', '照片管理'], ['reviews', '复核与差异'], ['templates', '物种与模板'], ['formulas', '公司公式设置'], ['iot', '物联网与预警'], ['tasks', '资料与点数'], ['kbRecognition', 'AI 识别']]
+const tabs: Array<[Tab, string]> = [['overview', '生产概览'], ['reports', '报告中心'], ['labDocuments', '检测资料'], ['reportStandards', '标准依据'], ['structure', '高级：分组与采样位置'], ['pondMaps', '基地分布图'], ['production', '批次与作业'], ['inventory', '饲料与仓库'], ['photos', '照片管理'], ['reviews', '复核与差异'], ['templates', '物种与模板'], ['formulas', '公司公式设置'], ['iot', '物联网与预警'], ['tasks', '资料与点数'], ['kbRecognition', 'AI 识别']]
 const onlyPhotoPermissions = (permissions: string[]) => permissions.length > 0 && permissions.every(code => code.startsWith('photos.'))
 const terms: Record<string, string> = { POSTED: '已生效', VOIDED: '已撤销', PENDING: '待复核', EXEMPT: '免复核', VERIFIED: '复核无误', NEEDS_CORRECTION: '需更正', ACTIVE: '进行中', CLOSED: '已结束', COMPLETED: '已结束', CLOSURE_CONFLICT: '关闭依据冲突', UNASSIGNED: '未归档', UNIT_ONLY: '已归档到塘', UNIT_CYCLE: '已归档', RETRACTED: '已撤销', ASSIGNED: '已归档', AUTO: '自动归档', MANUAL: '人工更正', STOCK: '放养／进场', SUPPLEMENT: '补苗', TRANSFER: '分塘／转塘', WAREHOUSE_TRANSFER: '调拨', HARVEST: '捕捞／出栏／采收', MORTALITY: '死亡', FEED: '实际投喂', CLOSE_CYCLE: '结束本轮', OBSERVATION: '观察', PURCHASE: '采购入库', ISSUE: '领料', RETURN: '退料', QUEUED: '排队中', RUNNING: '处理中', SUCCEEDED: '已完成', FAILED: '失败', UNAVAILABLE: '服务不可用', REPORTED: '报数', ESTIMATED: '估数', MEASURED: '实测', ORG_ADMIN: '公司管理员', COMPANY_ADMIN: '业务管理人员', TECHNICIAN: '技术员', WAREHOUSE: '仓管员', EQUIPMENT: '设备员', OBSERVER: '只看', PERMISSION_OWNER: '公司超级管理员', MANAGER: '生产管理员', PHOTO_MANAGER: '照片管理人员', FARMER: '成员', MEMBER: '成员', ALL_COMPANY: '公司全部范围', ALL: '公司全部范围', SCOPED: '按授权范围', NORMAL: '普通', ABNORMAL: '异常', OTHER: '其他', CAMERA: '相机拍摄', ALBUM: '相册选择', UNKNOWN: '未获取', DEVICE: '设备时间', EXIF: '原图时间', USER_REPORTED: '人工填写' }
 const labels: Record<string, string> = { is_company_permission_owner: '公司超级管理员', business_timezone: '基地业务时区', job_id: '任务编号', organization_id: '公司', client_job_id: '本机任务编号', result_asset_id: '结果文件编号', batch_code: '批次号', scopes: '资源范围', unit_id: '生产单元', unit_name: '归属单元', group_id: '管理组', station_id: '基地', batch_id: '批次编号', species_id: '物种', warehouse_id: '仓库', lot_id: '饲料批号', line_id: '领料行编号', issue_line_id: '领料行编号', revision_id: '交接版本编号', current_version: '当前版本', current_revision: '当前版本资料', record: '记录资料', record_kind: '记录类型', production_lines: '生产明细', inventory_lines: '仓库明细', media: '附件', reviews: '复核历史', items: '明细', next_cursor: '后续页', has_more: '还有更多记录', to_unit_id: '接收单元', public_join_enabled: '公开可申请', public_summary: '公开简介', assignment_state: '归档状态', error_code: '失败原因', review_requirement: '复核要求', template_id: '模板', fields: '字段', required_attachments: '最少附件数量', name: '名称', status: '状态', code: '编号', record_id: '记录', revision: '内容版本', version: '档案版本', assignment_version: '归属版本', effect_status: '生效状态', review_status: '复核状态', occurred_at: '发生时间', received_at: '接收时间', created_at: '创建时间', event_type: '作业类型', document_type: '单据类型', note: '备注', reason: '原因', quantity_kg: '公斤', count: '数量', weight_kg: '人工重量（公斤）', quantity_unit: '数量单位', measurement_basis: '数量依据', supplier_name: '来源／供应商', source_reference: '来源凭据', category_code: '业务类别', capture_kind: '取图方式', capture_at: '拍摄时间', time_source: '时间依据', latitude: '纬度', longitude: '经度', accuracy_m: '精度（米）', coordinate_system: '坐标系', assignment_status: '归档状态', unassigned_reason: '未归档原因', role_code: '公司职责', scope_mode: '授权方式', is_reviewer: '公司复核负责人', display_name: '姓名', brand: '品牌', lot_number: '批号', warehouse_type: '仓库类型', balance_kg: '账面余量（公斤）', issued_kg: '已领', allocated_kg: '已分', used_kg: '已投', returned_kg: '已退', unused_kg: '尚未使用', unallocated_kg: '组未分配', discrepancies: '账实差异', payload: '业务内容', destinations: '去向', sources: '来源', lines: '明细', feeds: '投喂明细', histories: '历史', allowed_actions: '允许操作', business_payload: '业务内容', closure_basis: '结束依据', state: '状态', message: '说明', decision: '复核结论', asset_ids: '文件', model_version: '模型版本', result_count: '图像识别数量', error: '失败原因', is_public: '公开可搜索', accepts_applications: '接受加入申请', public_description: '公开简介' }
@@ -620,8 +620,9 @@ export function ActionForm({ action, client, names, inventoryChoices, liveUnits,
 
 export default function FarmWorkspace({ local = false, externalRefresh = 0, platformAdmin = false, onPendingChange }: { local?: boolean; externalRefresh?: number; platformAdmin?: boolean; onPendingChange?: (pending: boolean) => void }) {
   const [client] = useState(() => new FarmClient(local)), [profile, setProfile] = useState<'admin' | 'reviewer' | 'farmer'>('admin')
-  const [organizations, setOrganizations] = useState<FarmOrganization[]>([]), [company, setCompany] = useState(''), [bootstrap, setBootstrap] = useState<FarmBootstrap | null>(null), [sessionName, setSessionName] = useState('')
-  const [pendingCompany, setPendingCompany] = useState('')
+  const [company, setCompany] = useState(''), [bootstrap, setBootstrap] = useState<FarmBootstrap | null>(null), [sessionName, setSessionName] = useState('')
+  // 公司由顶栏选；本地演练没有顶栏，登录后用第一家
+  const scopedCompany = useContext(CompanyIdContext), selectedCompany = useSelectedCompanyId(), requestedCompany = local ? '' : scopedCompany || selectedCompany
   const [inventoryView, setInventoryView] = useState<'balances' | 'documents' | 'issues' | 'allocations' | 'destinations'>('balances')
   const [uploadedFiles, setUploadedFiles] = useState<FarmUploadedFile[]>([]), [photoFilter, setPhotoFilter] = useState(''), [photoDate, setPhotoDate] = useState(''), [tab, setTab] = useState<Tab>(tabs.find(([key]) => ['production', 'structure', 'reports', 'labDocuments', 'reportStandards'].includes(key) && key === new URLSearchParams(window.location.search).get('farm-section'))?.[0] ?? 'overview'), [refresh, setRefresh] = useState(0), [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false)
   useEffect(() => { setRefresh(value => value + 1) }, [externalRefresh])
@@ -640,6 +641,7 @@ export default function FarmWorkspace({ local = false, externalRefresh = 0, plat
   const [operationRecoveryBusy, setOperationRecoveryBusy] = useState(false)
   const otherWorkspaceLocked = operationRecoveryBusy || groupMovePending || qualityPending || actionPending || templatePending || photoPending || reviewPending || mapPending || kbPending
   const workspaceLocked=unitRegistryPending||otherWorkspaceLocked
+  useUnsavedGuard(workspaceLocked)
   const pendingCallback = useRef(onPendingChange); pendingCallback.current = onPendingChange
   useEffect(() => { pendingCallback.current?.(workspaceLocked) }, [workspaceLocked])
   useEffect(() => () => { pendingCallback.current?.(false) }, [])
@@ -684,40 +686,27 @@ export default function FarmWorkspace({ local = false, externalRefresh = 0, plat
   const contextOptions = (rows: Row[], key: string) => rows.map(row => ({ value: str(row[key]), label: [names.get(str(row.station_id)), key === 'unit_id' ? names.get(str(row.group_id)) : '', str(row.name)].filter(Boolean).join(' / ') }));
   const unitOptions = contextOptions(bootstrap?.units ?? [], 'unit_id'), groupOptions = contextOptions(bootstrap?.groups ?? [], 'group_id'), stationOptions = options(bootstrap?.stations ?? [], 'station_id'), warehouseOptions = options(bootstrap?.warehouses ?? [], 'warehouse_id'), lotOptions = options(bootstrap?.feed_lots ?? [], 'lot_id')
   const showAction = (next: Action) => { if (workspaceLocked) return; detailAbort.current?.abort(); detailSequence.current += 1; setDetail(null); setAction(next) }
-  const loadCompanies = useCallback(async (selectedProfile?: 'admin' | 'reviewer' | 'farmer') => {
-    const ticket = ++sequence.current; detailAbort.current?.abort(); setBusy(true); setError(''); setBootstrap(null); setTemplateEditor(null); setCompany(''); setPendingCompany(''); setPhotoDate(''); setAction(null); setDetail(null); setOrganizations([])
-    try {
-      if (local && selectedProfile) { const session = await client.localSession(selectedProfile); setSessionName(session.user.display_name) }
-      const companies = new Map<string, FarmOrganization>(), cursors = new Set<string>(); let cursor = ''
-      for (let page = 0; page < 100; page += 1) {
-        const query = new URLSearchParams({ limit: '200' }); if (cursor) query.set('cursor', cursor)
-        const result = await client.request<FarmPage<FarmOrganization>>('/me/companies?' + query)
-        if (ticket !== sequence.current) return
-        if (!Array.isArray(result?.items) || typeof result.has_more !== 'boolean' || result.items.some(item => !item || typeof item.organization_id !== 'string' || !item.organization_id || typeof item.name !== 'string')) throw new Error('公司目录响应不完整，请刷新页面重试。')
-        for (const item of result.items) companies.set(item.organization_id, item)
-        if (companies.size > 10000) throw new Error('公司目录过多，无法完整载入，请联系平台管理员。')
-        if (!result.has_more) { setOrganizations([...companies.values()]); rememberCompanyNames([...companies.values()]); return }
-        if (typeof result.next_cursor !== 'string' || !result.next_cursor || cursors.has(result.next_cursor)) throw new Error('公司目录分页未完成，请刷新页面重试。')
-        cursors.add(result.next_cursor); cursor = result.next_cursor
-      }
-      throw new Error('公司目录分页过多，无法完整载入，请联系平台管理员。')
-    } catch (reason) { if (ticket === sequence.current) setError((reason instanceof FarmRequestError || reason instanceof AdminRequestError) && reason.status === 403 ? '当前身份暂不能读取公司目录，请联系公司负责人或平台管理员核对。' : farmError(reason)) }
-    finally { if (ticket === sequence.current) setBusy(false) }
-  }, [client, local])
-  useEffect(() => { if (!local) void loadCompanies(); return () => { detailAbort.current?.abort(); sequence.current += 1 } }, [loadCompanies, local])
-  async function switchCompany(id: string) {
-    if (workspaceLocked) return
-    // 与其他公司级页面一致：选中的公司写进地址栏 company_id（刷新或分享链接时仍是这家公司，顶栏也据此显示公司名）
-    { const url = new URL(window.location.href); if(id) url.searchParams.set('company_id',id); else url.searchParams.delete('company_id'); window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash) }
-    setPendingCompany(id)
-    if (company && company !== id) { const url = new URL(window.location.href); url.searchParams.delete('quality-report');url.searchParams.delete('people_member_id'); window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash) }
-    const ticket = ++sequence.current; detailAbort.current?.abort(); setCompany(''); setPhotoDate(''); setBootstrap(null); setTemplateEditor(null); setUploadedFiles([]); setDetail(null); setAction(null); setNotice(''); setError(''); setBusy(true)
-    try { if (id) { await client.companyContext(id); if (ticket === sequence.current) { setCompany(id); window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: id })) } } }
+  /** 进入一家公司；换公司或卸载后，上一家迟到的结果作废。 */
+  const openCompany = useCallback(async (id: string) => {
+    const ticket = ++sequence.current; detailAbort.current?.abort(); setCompany(''); setPhotoDate(''); setBootstrap(null); setTemplateEditor(null); setUploadedFiles([]); setDetail(null); setAction(null); setNotice(''); setError(''); setBusy(Boolean(id))
+    if (!id) return
+    try { await client.companyContext(id); if (ticket === sequence.current) { setCompany(id); window.dispatchEvent(new CustomEvent(FARM_COMPANY_EVENT, { detail: id })) } }
     catch (reason) { if (ticket === sequence.current) setError(farmError(reason)) }
-    finally { if (ticket === sequence.current) { setPendingCompany(''); setBusy(false) } }
+    finally { if (ticket === sequence.current) setBusy(false) }
+  }, [client])
+  useEffect(() => { if (!local) void openCompany(requestedCompany); return () => { detailAbort.current?.abort(); sequence.current += 1 } }, [openCompany, requestedCompany, local])
+  /** 本地演练：登录测试身份后进入第一家公司。 */
+  const localLogin = async (selectedProfile: 'admin' | 'reviewer' | 'farmer') => {
+    await openCompany('')
+    const ticket = ++sequence.current; setBusy(true)
+    try {
+      const session = await client.localSession(selectedProfile); setSessionName(session.user.display_name)
+      const { items } = await client.request<FarmPage<FarmOrganization>>('/me/companies?limit=200')
+      if (ticket !== sequence.current) return
+      if (!items[0]) throw new Error('当前没有可选公司；请由公司管理员确认成员关系和资源范围。')
+      await openCompany(items[0].organization_id)
+    } catch (reason) { if (ticket === sequence.current) { setError(farmError(reason)); setBusy(false) } }
   }
-  // 地址栏带 company_id 时预选这家公司（与塘总览、预警等公司级页面一致）
-  useEffect(() => { const requested = new URLSearchParams(window.location.search).get('company_id'); if (requested && !company && !busy && !pendingCompany && organizations.some(item => item.organization_id === requested)) void switchCompany(requested) }, [organizations])
   useEffect(() => {
     if (!company) return
     const controller = new AbortController()
@@ -734,6 +723,7 @@ export default function FarmWorkspace({ local = false, externalRefresh = 0, plat
       if (!permissions.includes('production.read') && qualityPermissions.some(code => permissions.includes(code))) setTab(current => current === 'overview' ? (['reports', 'labDocuments', 'reportStandards'] as const).find(view => qualityViewAllowed(view, permissions)) ?? current : current)
       setTab(current => ['reports', 'labDocuments', 'reportStandards'].includes(current) && !qualityViewAllowed(current as QualityView, permissions) ? permissions.includes('production.read') ? 'overview' : (['reports', 'labDocuments', 'reportStandards'] as const).find(view => qualityViewAllowed(view, permissions)) ?? (permissions.includes('photos.read') || permissions.includes('photos.submit') ? 'photos' : 'overview') : current)
       setBootstrap(result)
+      noteCompanyName(company, result.organization?.name ?? '')
     }).catch(reason => {
       if (controller.signal.aborted) return
       if ((reason instanceof FarmRequestError || reason instanceof AdminRequestError) && [401, 403, 404].includes(reason.status)) {
@@ -921,10 +911,10 @@ export default function FarmWorkspace({ local = false, externalRefresh = 0, plat
   const visibleTabs = bootstrap ? tabs.filter(([key]) => (!purePhotos || key === 'photos') && (key !== 'pondMaps' || bootstrap.capabilities.pond_maps === true) && (key !== 'photos' || can('photos.read') || can('photos.submit')) && (key !== 'inventory' || ['inventory.read', 'inventory.purchase', 'inventory.transfer', 'inventory.issue', 'inventory.return', 'allocations.create'].some(can)) && (key !== 'formulas' || can('templates.read')) && (key !== 'iot' || can('iot.alerts.read')) && (key !== 'kbRecognition' || platformAdmin || can('kb_recognition.create') || can('kb_recognition.review')) && (!['reports', 'labDocuments', 'reportStandards'].includes(key) || qualityViewAllowed(key as QualityView, bootstrap.member.permissions ?? []))) : []
   const navigate = (key: Tab) => { if (workspaceLocked) return; if (key !== tab) setNotice(''); setTab(key); const url = new URL(window.location.href); if (['structure', 'reports', 'labDocuments', 'reportStandards'].includes(key)) { url.searchParams.set('farm-section', key); window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash) } else if (['structure', 'reports', 'labDocuments', 'reportStandards'].includes(url.searchParams.get('farm-section') || '')) { url.searchParams.delete('farm-section'); window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash) } detailAbort.current?.abort(); detailSequence.current += 1; setDetail(null); setAction(null) }
   const tabGroups: Array<[string, Tab[]]> = [['生产', ['overview','structure','production','inventory','reviews']], ['物联网', ['iot']], ['资料与报告', ['reports','labDocuments','reportStandards','photos','pondMaps','tasks','kbRecognition']], ['公司设置', ['templates','formulas']]]
-  return <section className="farm-workspace page-section">{(!bootstrap || !['reports', 'labDocuments', 'reportStandards'].includes(tab)) && (() => { const refreshButton = <Button disabled={busy || workspaceLocked} onClick={() => { if (workspaceLocked) return; setError(''); if (!company) void loadCompanies(); else setRefresh(previous => previous + 1) }}>刷新工作台</Button>; return <PageHeader title={tab === 'overview' ? '更多农事功能' : tabs.find(([key]) => key === tab)?.[1] ?? '更多农事功能'} actions={refreshButton} /> })()}
-    {local && <div className="farm-local"><div className="farm-local-copy"><strong>隔离本地演练</strong><span>仅连接本机服务</span>{sessionName && <span className="farm-local-session">当前：{sessionName}</span>}</div><Toolbar className="farm-local-actions"><Select label="测试身份" value={profile} disabled={busy || workspaceLocked} onChange={event => setProfile(event.target.value as typeof profile)} options={[{ value: 'admin', label: '公司管理员' }, { value: 'reviewer', label: '公司复核负责人' }, { value: 'farmer', label: '普通成员' }]} /><Button disabled={busy || workspaceLocked} onClick={() => { if (!workspaceLocked) void loadCompanies(profile) }}>切换身份</Button></Toolbar></div>}
-    <Toolbar className="farm-company" end={bootstrap ? <p className="farm-role-note">{bootstrap.member.is_company_permission_owner ? '可管理本公司' : terms[bootstrap.member.role_code] ?? bootstrap.member.role_code}{bootstrap.member.is_reviewer ? ' · 复核负责人' : ''}</p> : undefined}><Select label="当前公司" placeholder="请选择公司" value={pendingCompany || company} disabled={busy || workspaceLocked || !organizations.length} onChange={event => { void switchCompany(event.target.value) }} options={organizations.map(organization => ({ value: organization.organization_id, label: organization.name }))} /></Toolbar>
-    {error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status" className="farm-notice">{notice}</p>}{busy && <p role="status">正在切换身份或公司…</p>}{!busy && !error && !company && <p className="farm-empty-selection">{organizations.length ? '请先选择公司。' : local ? '使用本地测试身份登录后选择公司。' : '当前没有可选公司；请由公司管理员确认成员关系和资源范围。'}</p>}
+  return <section className="farm-workspace page-section">{(!bootstrap || !['reports', 'labDocuments', 'reportStandards'].includes(tab)) && (() => { const refreshButton = <Button disabled={busy || workspaceLocked} onClick={() => { if (workspaceLocked) return; setError(''); if (!company && !local) void openCompany(requestedCompany); else setRefresh(previous => previous + 1) }}>刷新工作台</Button>; return <PageHeader title={tab === 'overview' ? '更多农事功能' : tabs.find(([key]) => key === tab)?.[1] ?? '更多农事功能'} actions={refreshButton} /> })()}
+    {local && <div className="farm-local"><div className="farm-local-copy"><strong>隔离本地演练</strong><span>仅连接本机服务</span>{sessionName && <span className="farm-local-session">当前：{sessionName}</span>}</div><Toolbar className="farm-local-actions"><Select label="测试身份" value={profile} disabled={busy || workspaceLocked} onChange={event => setProfile(event.target.value as typeof profile)} options={[{ value: 'admin', label: '公司管理员' }, { value: 'reviewer', label: '公司复核负责人' }, { value: 'farmer', label: '普通成员' }]} /><Button disabled={busy || workspaceLocked} onClick={() => { if (!workspaceLocked) void localLogin(profile) }}>切换身份</Button></Toolbar></div>}
+    {bootstrap && <p className="farm-role-note">{bootstrap.member.is_company_permission_owner ? '可管理本公司' : terms[bootstrap.member.role_code] ?? bootstrap.member.role_code}{bootstrap.member.is_reviewer ? ' · 复核负责人' : ''}</p>}
+    {error && <p role="alert" className="form-error">{error}</p>}{notice && <p role="status" className="farm-notice">{notice}</p>}{busy && <p role="status">正在切换身份或公司…</p>}{local && !busy && !error && !company && <p className="farm-empty-selection">使用本地测试身份登录。</p>}
     {!local && <FarmSharedTemplates client={client} />}
     {bootstrap && <>{<><label className="farm-section-switch">当前功能<select aria-label="生产管理功能" value={tab} disabled={workspaceLocked} onChange={event => { const key = event.target.value as Tab; if (visibleTabs.some(([value]) => value === key)) navigate(key) }}>{tabGroups.map(([label, keys]) => { const items = visibleTabs.filter(([key]) => keys.includes(key)); return items.length ? <optgroup key={label} label={label}>{items.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</optgroup> : null })}</select></label><nav className="farm-tabs" aria-label="生产管理分区">{visibleTabs.map(([key, label]) => <Button key={key} size="sm" variant={tab === key ? 'primary' : 'secondary'} disabled={workspaceLocked} aria-current={tab === key ? 'page' : undefined} className={tab === key ? 'active' : ''} onClick={() => navigate(key)}>{label}</Button>)}</nav></>}
     {(['reports', 'labDocuments', 'reportStandards'] as string[]).includes(tab) && <QualityReportWorkspace key={company + ':' + bootstrap.member.user_id + ':' + refresh} client={client} company={company} userId={bootstrap.member.user_id} permissions={bootstrap.member.permissions ?? []} view={tab as QualityView} onPendingChange={setQualityPending} onSource={(path, label) => { const record = path.startsWith('/records/'), photo = path.startsWith('/photos/'); void readDetail(record ? '报告引用记录' : label, path, photo ? path + '/assignment-history' : undefined, record ? 'recordVersion' : photo ? 'photo' : undefined) }} />}

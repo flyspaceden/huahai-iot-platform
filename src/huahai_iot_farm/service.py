@@ -410,6 +410,36 @@ station_id=ANY(%s::uuid[])""",
             fail("DIRECTORY_TOO_LARGE", "授权目录超过快照上限，请使用分页目录缩小范围", 422)
         return rows
 
+    @staticmethod
+    def _group_values(tx, station_id, name, code=None):
+        """新组的写入内容；手工建组和自动建的“默认分组”共用。"""
+        return {
+            "organization_id": tx.org,
+            "station_id": station_id,
+            "name": name,
+            "code": code,
+            "created_by": tx.actor,
+        }
+
+    def _group_for_new_unit(self, tx, station_id):
+        """没选组时定这口塘（地块）归哪个组。
+        两人同时建也只生成一个“默认分组”：靠 repository.run 的 SERIALIZABLE 事务和冲突重试保证。
+        按基地加锁只是让后来的人先等着，减少重试。"""
+        tx.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended('farm-default-group:'||%s,0))", (str(station_id),)
+        )
+        rows = tx.all(
+            "SELECT group_id FROM farm.management_groups WHERE organization_id=%s AND station_id=%s "
+            "AND status='ACTIVE' LIMIT 2",
+            (tx.org, station_id),
+        )
+        if len(rows) > 1:
+            fail("GROUP_REQUIRED", "这个基地有几个分组，请选一个", 422)
+        group = rows[0] if rows else tx.insert(
+            "management_groups", self._group_values(tx, station_id, "默认分组")
+        )
+        return group["group_id"]
+
     def create_catalog(self, tx, kind, body):
         if kind == "units":
             from .pond_map_service import write_member
@@ -430,10 +460,18 @@ station_id=ANY(%s::uuid[])""",
         values["organization_id"] = tx.org
         if kind == "groups":
             tx.resource("station", body.station_id)
-            values["created_by"] = tx.actor
+            values = self._group_values(tx, body.station_id, body.name, body.code)
         elif kind == "units":
-            group = tx.resource("group", body.group_id)
-            values["station_id"] = group["station_id"]
+            for field in ("crop_code", "soil_texture", "field_capacity_pct"):
+                values.pop(field)  # 存在地块档案里，不是单元的列
+            if body.group_id:
+                # 只管一个组或一口塘的人看不到基地，这里只按组核对
+                group = tx.resource("group", body.group_id)
+                if body.station_id and group["station_id"] != body.station_id:
+                    fail("VALIDATION_FAILED", "分组不属于这个基地", 422)
+                values["station_id"] = group["station_id"]
+            else:
+                tx.resource("station", body.station_id)
             values["created_by"] = tx.actor
         elif kind == "warehouses" and body.station_id:
             tx.resource("station", body.station_id)
@@ -463,6 +501,7 @@ station_id=ANY(%s::uuid[])""",
             "feed_lots": "feed_lots",
             "templates": "form_templates",
         }[kind]
+
         def apply():
             if kind == "units" and body.unit_type == "POND" and body.code is not None:
                 from .pond_map_service import recognition_code
@@ -470,7 +509,24 @@ station_id=ANY(%s::uuid[])""",
                 values["code"] = recognition_code(body.code)
                 if not values["code"]:
                     fail("VALIDATION_FAILED", "请填写有效塘号，#仅表示号", 422)
-            return tx.insert(table, values)
+            if kind != "units":
+                return tx.insert(table, values)
+            if not body.group_id:
+                values["group_id"] = self._group_for_new_unit(tx, body.station_id)
+            unit = tx.insert(table, values)
+            if body.crop_code is None:
+                return unit
+            from .field_profiles import apply_profile
+
+            profile = apply_profile(
+                tx,
+                unit["unit_id"],
+                expected_version=0,
+                crop_code=body.crop_code,
+                soil_texture=body.soil_texture,
+                field_capacity_pct=body.field_capacity_pct,
+            )
+            return {**unit, "field_profile": profile}
 
         return tx.command(f"create:{kind}", body, apply)
 

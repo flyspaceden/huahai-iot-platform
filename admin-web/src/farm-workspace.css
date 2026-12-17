@@ -5,9 +5,8 @@
 .farm-workspace h3 { font-size: var(--fs-14); }
 .farm-workspace .ds-page-header { margin-bottom: var(--sp-16); }
 
-/* 公司选择条 */
-.farm-company { padding: var(--sp-12) var(--sp-16); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-14); margin: var(--sp-12) 0; }
-.farm-role-note { margin: 0; padding: var(--sp-4) var(--sp-8); border-radius: var(--r-6); background: var(--accent-weak); color: var(--accent-strong); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
+/* 我在这家公司的职责 */
+.farm-role-note { width: fit-content; max-width: 100%; margin: var(--sp-12) 0; padding: var(--sp-4) var(--sp-8); border-radius: var(--r-6); background: var(--accent-weak); color: var(--accent-strong); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
 
 /* 功能导航：单行横向滚动，按钮用设计底子的 Button */
 .farm-tabs { display: flex; flex-wrap: nowrap; gap: var(--sp-8); margin: var(--sp-12) 0 var(--sp-16); padding: var(--sp-8); background: var(--surface-sunken); border-radius: var(--r-14); overflow-x: auto; }
@@ -118,7 +117,7 @@
 }
 @media (max-width: 640px) {
   .farm-section { padding: var(--sp-12); }
-  .farm-company, .farm-local { padding: var(--sp-12); }
+  .farm-local { padding: var(--sp-12); }
   .farm-pagination { justify-content: flex-start; }
   .farm-facts > div { grid-template-columns: minmax(86px, 1fr) minmax(0, 2fr); gap: var(--sp-8); }
   .farm-facts .farm-facts > div { grid-template-columns: 1fr; gap: var(--sp-4); }

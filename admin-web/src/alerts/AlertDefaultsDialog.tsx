@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react'
 import type { FarmClient } from '../api/farm'
 import { Button, Dialog, ErrorState, Loading } from '../design'
-import LevelEditor, { rowsFrom, validateRows, type LevelRow } from './LevelEditor'
+import { useUnsavedGuard } from '../companySelection'
+import LevelEditor, { rowsChanged, rowsFrom, validateRows, type LevelRow } from './LevelEditor'
 import { alertError, alertsApi, errorCode, type AlertDefaults } from './api'
 
 interface Props { client: FarmClient; org: string; onClose: () => void; onSaved?: () => void }
@@ -17,6 +18,7 @@ export default function AlertDefaultsDialog({ client, org, onClose, onSaved }: P
   const [attempt, setAttempt] = useState(0)
   // 版本冲突：保留草稿，记下最新默认值，由用户决定载入最新还是用自己的修改覆盖
   const [conflict, setConflict] = useState<{ message: string; latest: AlertDefaults } | null>(null)
+  useUnsavedGuard(saving || Boolean(data && rowsChanged(rows, data.items)))
 
   useEffect(() => {
     let alive = true

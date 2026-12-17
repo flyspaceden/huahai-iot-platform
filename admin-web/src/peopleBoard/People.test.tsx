@@ -5,6 +5,7 @@ import { rolesApi } from '../roles/roles.api'
 import { possibleDuplicates, type Member } from './api'
 import PeopleWorkspace from './PeopleWorkspace'
 import type { MemberAuthority, MemberItem } from './people.api'
+import { openCompany } from '../test/farmCompany'
 
 const SUPER: MemberAuthority = { kind: 'SUPER_ADMIN', station_ids: [], all_company: true, can_adjust: true, assignable_roles: ['COMPANY_ADMIN', 'MANAGER', 'TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER'], pending_count: 1 }
 const MANAGER: MemberAuthority = { kind: 'STATION_MANAGER', station_ids: ['s1'], all_company: false, can_adjust: false, assignable_roles: ['TECHNICIAN', 'FARMER', 'WAREHOUSE', 'EQUIPMENT', 'OBSERVER', 'SCREEN_VIEWER'], pending_count: 1 }
@@ -42,7 +43,8 @@ function mount(options: { authority?: MemberAuthority; members?: MemberItem[]; h
 }
 const find = (calls: Array<[string, string, Record<string, unknown> | undefined]>, end: string, method?: string) => calls.find(([path, m]) => path.endsWith(end) && (!method || m === method))
 
-afterEach(() => vi.restoreAllMocks())
+beforeEach(() => openCompany('o'))
+afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
 
 async function fillAdd(name = '示例成员甲', phone = '13600000003') {
   fireEvent.click(await screen.findByRole('button', { name: '添加人员' }))

@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
 import simulatedResponse from './test/fixtures/material-destination-simulated.json'
+import { openCompany } from './test/farmCompany'
 
 const company = 'destination-company', sample = simulatedResponse.data.items[0]
 const response = (data: unknown) => new Response(JSON.stringify({ data }), { headers: { 'Content-Type': 'application/json' } })
 const page = (items: unknown[]) => response({ items, has_more: false, next_cursor: null })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); window.history.replaceState(null, '', '/') })
 
 async function showDestinations(items: Record<string, unknown>[]) {
   sessionStorage.clear()
@@ -21,8 +22,7 @@ async function showDestinations(items: Record<string, unknown>[]) {
     return page([])
   }))
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '模拟公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   fireEvent.click(await screen.findByRole('button', { name: '饲料与仓库' }))
   fireEvent.click(screen.getByRole('button', { name: '领用去向' }))
   const table = await screen.findByRole('table', { name: '领用去向' })

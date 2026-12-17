@@ -1,4 +1,4 @@
-# 果园摄像头收图服务候选（未部署），只听本机 127.0.0.1:8097，由中继 nginx 转进来。步骤见 docs/DEPLOYMENT.md 第 24 章。
+# 果园摄像头收图服务候选（未部署），只听本机 127.0.0.1:8097，由中继 nginx 转进来。步骤见 docs/DEPLOYMENT.md 第 25 章。
 [Unit]
 Description=华海 果园摄像头收图服务（候选，未启用）
 Wants=network-online.target

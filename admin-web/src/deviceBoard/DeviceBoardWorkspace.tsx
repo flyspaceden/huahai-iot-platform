@@ -80,7 +80,7 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
    * 不传时（本地样张）在设备中心里原地打开。
    */
   onOpen?: (page: 'add-box' | 'add-probe') => void }) {
-  const { client, companies, org, bootstrap, error, setError, choose, permissions } = useFarmCompany(local)
+  const { client, org, bootstrap, error, setError, permissions } = useFarmCompany(local)
   const access = useContext(PermissionContext)
   // 加盒子、加探头是两件独立的事，各按自己的权限显示
   const canAddBox = Boolean(user) && adminPageAllowed('add-box', access)
@@ -301,14 +301,8 @@ export default function DeviceBoardWorkspace({ local = false, user, onOpen }: { 
           {canAddBox && <Button variant="primary" onClick={() => openGuide({ kind: 'box' })}>加盒子</Button>}
           {canAddProbe && <Button variant="primary" onClick={() => openGuide({ kind: 'probe' })}>加探头</Button>}
         </> : undefined} />
-      {companies && companies.length > 1 && (
-        <Toolbar label="筛选">
-          <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)}
-            options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
-        </Toolbar>
-      )}
       {error && <ErrorState title="没有读取成功" message={error} compact />}
-      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" description="在上方“公司”里选一家公司后显示它的设备。" compact />}
+      {!org && !error && <Loading label="正在读取公司…" />}
       {org && board && (
         <>
           {/* 状态卡：数字随基地 / 塘口变化；点一下只看这个状态，再点取消 */}

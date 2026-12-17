@@ -5,7 +5,8 @@ import AddProbeGuide, { guideHint, presetFromLocation } from './AddProbeGuide'
 import { PermissionContext } from '../PermissionContext'
 import type { FunctionAccess } from '../functionPermissions'
 import { clearProbeProgress, readProbeProgress, writeProbeProgress } from './addProbeProgress'
-import { resetCompanyNames, topbarContextName, useCompanyNames, useCurrentCompanyId } from '../companyContext'
+import { resetCompanyNames, topbarContextName, useCompanyNames } from '../companyContext'
+import { useSelectedCompanyId } from '../companySelection'
 import type { AuthenticatedUser } from '../types'
 
 const { stations, pondRead, pondMutate, pond, adminRead } = vi.hoisted(() => ({
@@ -351,7 +352,7 @@ it('选定公司时同步到地址栏并通知顶栏', async () => {
 
 function DirectTopbar({ page }: { page: 'add-box' | 'add-probe' }) {
   const names = useCompanyNames()
-  const company = useCurrentCompanyId(page)
+  const company = useSelectedCompanyId()
   return <output aria-label="顶栏公司">{topbarContextName({ page, platformAdmin: true, companyId: company, names })}</output>
 }
 

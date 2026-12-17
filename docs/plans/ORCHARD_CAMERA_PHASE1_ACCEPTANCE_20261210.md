@@ -90,7 +90,7 @@
 - 120 回退提示：`DELETE` 视角被触发器拦住、一条 `TRUNCATE` 列全四张表可以清空，在本机库的事务里试过并回滚；121 的 `TRUNCATE` 同样试过。
 - `uv run --frozen pytest tests/farm/test_camera_routine_postgres.py -q`：2 passed。
 - `uv run --frozen pytest tests/admin/test_farm_deployment_assets.py -q`：34 passed，2 failed，都登记在 `scripts/ci/known_failures.txt`。
-- 删登录账号用的就是部署文档 24.10 第 4 步的两条 SQL，执行成功。
+- 删登录账号用的就是部署文档 25.10 第 4 步的两条 SQL，执行成功。
 
 ## 6. 全量测试
 

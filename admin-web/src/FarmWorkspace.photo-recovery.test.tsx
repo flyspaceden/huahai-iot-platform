@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
 import { readPhotoCorrection } from './photoCorrectionDraft'
+import { openCompany } from './test/farmCompany'
 
 const company = '10000000-0000-4000-8000-000000000094'
 const scope = { company, actorId: 'author', photoId: 'photo', local: false }
@@ -34,10 +35,10 @@ function fixture(mode: 'conflict' | 'lost-saved' | 'lost-before') {
   return { writes, photo, newer() { version = 2; note = '别人已保存的备注'; capture = '2026-11-08T16:00:00Z' } }
 }
 beforeEach(() => { sessionStorage.clear(); window.history.replaceState(null, '', '/') })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 async function openWorkspace() {
   const view = render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '照片恢复公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+openCompany(company)
   fireEvent.click(await screen.findByRole('button', { name: '照片管理' })); return view
 }
 async function edit() {

@@ -4,6 +4,7 @@ import QualityReportWorkspace from './QualityReportWorkspace'
 import FarmWorkspace from './FarmWorkspace'
 import { FarmRequestError, type FarmClient } from './api/farm'
 import { reportOptions } from './qualityReportTestFixtures'
+import { openCompany } from './test/farmCompany'
 
 const initial = { enabled: false, version: 0, can_configure: true, availability: 'UNAVAILABLE' as const }
 const workspace = { company: 'A', userId: 'u', permissions: ['lab.external_configure'], view: 'labDocuments' as const, onPendingChange: vi.fn(), onSource: vi.fn() }
@@ -12,7 +13,7 @@ const pending = { body: { client_command_id: id, expected_version: 0, enabled: t
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
 const makeClient = (request: ReturnType<typeof vi.fn>) => ({ request, organizationPath: (company: string, path: string) => '/organizations/' + company + path }) as unknown as FarmClient
 beforeEach(() => { sessionStorage.clear(); window.history.replaceState({}, '', '/') })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, '', '/') })
 
 it('仅配置权限可查看默认关闭，但受控链未接通时不能修改或请求资料目录', async () => {
   const request = vi.fn(async (_path: string, _method = 'GET') => initial)
@@ -36,7 +37,7 @@ it('生产管理中仅设置权限也能进入设置，不读取报告或塘口�
     if (path.endsWith('/lab-external-settings')) return data(initial)
     return data({ items: [], next_cursor: null, has_more: false })
   }))
-  render(<FarmWorkspace />); await screen.findByRole('option', { name: '测试公司' }); fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  render(<FarmWorkspace />);openCompany(company)
   expect(await screen.findByLabelText('图片识别设置')).toBeVisible(); expect(screen.getByRole('button', { name: '检测资料' })).toHaveAttribute('aria-current', 'page')
   expect(calls.some(path => /quality-report-options|\/lab-documents|\/units/.test(path))).toBe(false)
 })

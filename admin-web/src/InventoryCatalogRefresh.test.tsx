@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import FarmWorkspace from './FarmWorkspace'
+import { openCompany, openedCompany } from './test/farmCompany'
 
 const company = 'catalog-company-a', otherCompany = 'catalog-company-b'
 const lot = { lot_id: 'new-lot', lot_number: '饲料001', product_id: 'product' }
@@ -13,7 +14,7 @@ const bootstrap = {
 const updated = { ...bootstrap, feed_lots: [lot], warehouses: [...bootstrap.warehouses, { warehouse_id: 'new-store', name: '新仓库', warehouse_type: 'BASE', station_id: 'base' }], groups: [{ group_id: 'group', station_id: 'base', name: '新组' }], units: [{ unit_id: 'pond', station_id: 'base', group_id: 'group', name: '新塘' }] }
 const response = (data: unknown, status = 200) => new Response(JSON.stringify(status < 400 ? { data } : { error: data }), { status, headers: { 'Content-Type': 'application/json' } })
 const page = (items: unknown[]) => response({ items, has_more: false, next_cursor: null })
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); window.history.replaceState(null, '', '/') })
 
 async function createLotAndImmediatelyOpenDocument(failFirstSave = false) {
   sessionStorage.clear()
@@ -43,8 +44,7 @@ async function createLotAndImmediatelyOpenDocument(failFirstSave = false) {
     return page([])
   }))
   render(<FarmWorkspace />)
-  await screen.findByRole('option', { name: '甲公司' })
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: company } })
+  openCompany(company)
   fireEvent.click(await screen.findByRole('button', { name: '新增批号' }))
   const createForm = within(screen.getByRole('dialog', { name: '新增批号' }))
   await createForm.findByRole('option', { name: '品牌甲 / 配合饲料' })
@@ -110,7 +110,7 @@ it('新批号采购保存结果未知后，原输入和命令完整保留以原�
 
 it('切换公司期间，旧公司迟到目录不会填入新公司的仓库单据', async () => {
   const { release } = await createLotAndImmediatelyOpenDocument()
-  fireEvent.change(screen.getByLabelText('当前公司'), { target: { value: otherCompany } })
+  openCompany(otherCompany)
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '记录仓库单据' })).not.toBeInTheDocument())
   await release()
   fireEvent.click(await screen.findByRole('button', { name: '记录仓库单据' }))
@@ -119,5 +119,5 @@ it('切换公司期间，旧公司迟到目录不会填入新公司的仓库单�
   fireEvent.change(form.getByLabelText('批号'), { target: { value: 'other-lot' } })
   expect(form.getByLabelText('批号')).toHaveValue('other-lot')
   expect(form.queryByRole('option', { name: '饲料001' })).not.toBeInTheDocument()
-  expect(screen.getByLabelText('当前公司')).toHaveValue(otherCompany)
+  expect(openedCompany()).toBe(otherCompany)
 })

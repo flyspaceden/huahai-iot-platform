@@ -378,6 +378,9 @@ def route_permission(path, method):
         if len(p) > 2 and p[2] == "scopes":
             return "members.scope_manage"
         return "members." + ("update" if write else "read")
+    if resource == "bases":
+        # 基地列表和详情（只读）：看基地或看塘任一即可、保险查看一律 404，都在 bases._member 里判
+        return None
     if resource == "stations":
         if p[-1] == "weather-sources":
             return None

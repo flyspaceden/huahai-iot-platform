@@ -4,6 +4,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import Portal from './GatewayOnboardingPortal'
 import { FarmClient } from './api/farm'
 import { resetCompanyNames } from './companyContext'
+import { resetCompanySelection } from './companySelection'
 import { gcjToWgs } from './stationLocation'
 import { cityChoices, provinceKey } from './StationAddressFields'
 
@@ -230,14 +231,14 @@ it('跨公司在甲公司可新增、乙公司只维护时，按所选公司切�
 
 
 
-it('新增网关接入独立页（整页加载）顶栏显示本账号公司名，不显示平台管理', async () => {
-  resetCompanyNames()
+it('新增网关接入独立页（整页加载）顶栏显示本账号公司名，不显示全部公司', async () => {
+  resetCompanySelection(); resetCompanyNames()
   const request = vi.spyOn(FarmClient.prototype, 'request').mockResolvedValue({ items: [{ organization_id: 'org', name: '华海水产公司' }], has_more: false, next_cursor: null } as never)
   render(<Portal user={{ displayName: '接入员', roles: ['STATION_OPERATOR'] }} onLogout={vi.fn()} />)
   const bar = document.querySelector<HTMLElement>('.topbar')!
-  expect(bar).not.toHaveTextContent('平台管理')
+  expect(bar).not.toHaveTextContent('全部公司')
   expect(await within(bar).findByText('公司：华海水产公司')).toBeInTheDocument()
-  expect(bar).not.toHaveTextContent('平台管理')
+  expect(bar).not.toHaveTextContent('全部公司')
   request.mockRestore(); resetCompanyNames()
 })
 

@@ -28,7 +28,7 @@ const disabledMark = (profile: FieldProfile) => profile.crop_status === 'DISABLE
 /** 列表里的作物：读档案失败写“未读取”，没填过写“未填写”。 */
 export const cropLabel = (profile: FieldProfile | undefined, failed = false) => failed ? '未读取' : profile?.crop_code ? (profile.crop_name || profile.crop_code) + disabledMark(profile) : '未填写'
 
-/** 后台“基地与生产单元”里的地块：新建地块、选作物、填土壤质地和田间持水量。 */
+/** 后台“高级：分组与采样位置”里的地块：新建地块、选作物、填土壤质地和田间持水量。 */
 export default function FarmFieldRegistry({ client, company, permissions, onSaved }: { client: FarmClient; company: string; permissions: string[]; onSaved?: () => void }) {
   const [rows, setRows] = useState<Field[]>([]), [profiles, setProfiles] = useState<Record<string, FieldProfile>>({}), [unread, setUnread] = useState<Record<string, true>>({}), [crops, setCrops] = useState<CropOption[] | null>(null), [cropError, setCropError] = useState(''), [parents, setParents] = useState<Parents>({ stations: [], groups: [] })
   const [cursor, setCursor] = useState<string | null>(null), [selected, setSelected] = useState<Field | null>(null), [creating, setCreating] = useState(false), [draft, setDraft] = useState<Draft>(blank)

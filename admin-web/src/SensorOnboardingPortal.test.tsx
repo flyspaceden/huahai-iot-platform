@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FarmClient } from './api/farm'
 import { resetCompanyNames } from './companyContext'
+import { resetCompanySelection } from './companySelection'
 import Portal from './SensorOnboardingPortal'
 import App from './App'
 const { collection, appApi, onboardingStations } = vi.hoisted(() => ({ collection: vi.fn(), onboardingStations:vi.fn(), appApi: { mode: 'api', read:vi.fn(), restoreSession: vi.fn(), getSnapshot: vi.fn(), clearLocalSession: vi.fn(), refreshSession: vi.fn() } }))
@@ -82,14 +83,14 @@ it('带公司/基地/塘/盒子的首次链接须重验公司匹配，不能从�
  await screen.findByRole('option',{name:'基地一'});expect(screen.getByLabelText('探头所属基地')).toHaveValue('');expect(appApi.read).not.toHaveBeenCalled();expect(screen.queryByRole('region',{name:'接入流程'})).not.toBeInTheDocument()
 })
 
-it('接入新传感器独立页（整页加载）顶栏显示本账号公司名，不显示平台管理', async () => {
-  resetCompanyNames()
+it('接入新传感器独立页（整页加载）顶栏显示本账号公司名，不显示全部公司', async () => {
+  resetCompanySelection(); resetCompanyNames()
   const request = vi.spyOn(FarmClient.prototype, 'request').mockResolvedValue({ items: [{ organization_id: 'org1', name: '示例养殖合作社' }], has_more: false, next_cursor: null } as never)
   render(<Portal user={user} onLogout={vi.fn()} />)
   const bar = document.querySelector<HTMLElement>('.topbar')!
-  expect(bar).not.toHaveTextContent('平台管理')
+  expect(bar).not.toHaveTextContent('全部公司')
   expect(await within(bar).findByText('公司：示例养殖合作社')).toBeInTheDocument()
-  expect(bar).not.toHaveTextContent('平台管理')
+  expect(bar).not.toHaveTextContent('全部公司')
   expect(request.mock.calls.filter(([path]) => String(path).startsWith('/me/companies'))).toHaveLength(1)
   request.mockRestore(); resetCompanyNames()
 })

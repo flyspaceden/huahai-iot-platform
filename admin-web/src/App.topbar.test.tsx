@@ -1,8 +1,9 @@
-// 顶栏上下文与默认基地在整个 App 里的行为：公司用户永不显示“平台管理”，切页不闪，公司级页面按所选公司判断权限，默认基地写回地址栏。
+// 顶栏上下文与默认基地在整个 App 里的行为：公司用户永不显示“全部公司”，切页不闪，公司级页面按所选公司判断权限，默认基地写回地址栏。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
 import { FarmClient } from './api/farm'
 import { resetCompanyNames } from './companyContext'
+import { resetCompanySelection } from './companySelection'
 import { resetPondProbe } from './stationScope'
 import type { AdminSnapshot, AuthenticatedUser } from './types'
 
@@ -37,62 +38,63 @@ const access = (companies: Array<[string, string[]]>) => ({
   surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: ['surface.backend.access', ...routes.map(r => r.permission_code)], route_permissions: routes,
   organization_permissions: companies.map(([organization_id, extra]) => ({ organization_id, surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: ['surface.backend.access', ...extra], version: 1, is_company_permission_owner: false })),
 })
+const mockCompanies = (...items: Array<{ organization_id: string; name: string }>) => vi.mocked(FarmClient.prototype.request).mockImplementation(async (path: string) => path.startsWith('/me/companies')
+  ? { items, has_more: false, next_cursor: null } as never
+  : { items: [], has_more: false, next_cursor: null, counts: { active: 0, handling: 0, recovered_today: 0 } } as never)
 const topbar = () => document.querySelector<HTMLElement>('.topbar')!
 let seen: string[] = []
 const watch = () => new MutationObserver(() => { const context = document.querySelector('.topbar .context'); if (context) seen.push(context.textContent ?? '') }).observe(document.body, { subtree: true, childList: true, characterData: true })
 
 beforeEach(() => {
-  resetCompanyNames(); resetPondProbe(); seen = []
+  resetCompanySelection(); resetCompanyNames(); resetPondProbe(); window.localStorage.clear(); seen = []
   window.history.replaceState(null, '', '/')
   adminApi.refreshSession.mockResolvedValue(undefined); adminApi.logout.mockResolvedValue(undefined)
   adminApi.read.mockResolvedValue({}); adminApi.readPage.mockResolvedValue({ data: [], nextCursor: null })
   adminApi.getSnapshot.mockReset().mockResolvedValue(snapshot())
-  vi.spyOn(FarmClient.prototype, 'request').mockImplementation(async (path: string) => path.startsWith('/me/companies')
-    ? { items: [{ organization_id: orgA, name: '甲水产公司' }], has_more: false, next_cursor: null } as never
-    : { items: [], has_more: false, next_cursor: null, counts: { active: 0, handling: 0, recovered_today: 0 } } as never)
+  vi.spyOn(FarmClient.prototype, 'request')
+  mockCompanies({ organization_id: orgA, name: '甲水产公司' }, { organization_id: orgB, name: '乙渔业公司' })
 })
 afterEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, '', '/') })
 
-it('单公司非超管直达 人员?company_id=：顶栏读到并显示公司名，全程不出现“平台管理”', async () => {
+it('单公司非超管直达 人员?company_id=：顶栏读到并显示公司名，全程不出现“全部公司”', async () => {
+  mockCompanies({ organization_id: orgA, name: '甲水产公司' })
   window.history.replaceState(null, '', `/?workspace=people&company_id=${orgA}`)
   watch()
   adminApi.restoreSession.mockResolvedValue({ userId: 'u1', displayName: '甲公司负责人', roles: ['ORG_ADMIN'], functionAccess: access([[orgA, []]]) } satisfies AuthenticatedUser)
   render(<App />)
   await waitFor(() => expect(topbar()).toHaveTextContent('甲水产公司'))
-  expect(seen.some(text => text.includes('平台管理'))).toBe(false)
+  expect(seen.some(text => text.includes('全部公司'))).toBe(false)
 })
 
-it('直达预警列表?company_id=（多公司账号）：显示该公司名，从不出现“平台管理”', async () => {
+it('直达预警列表?company_id=（多公司账号）：显示该公司名，从不出现“全部公司”', async () => {
   window.history.replaceState(null, '', `/?workspace=alerts&company_id=${orgA}`)
   watch()
-  vi.mocked(FarmClient.prototype.request).mockImplementation(async (path: string) => path.startsWith('/me/companies')
-    ? { items: [{ organization_id: orgA, name: '甲水产公司' }, { organization_id: orgB, name: '乙渔业公司' }], has_more: false, next_cursor: null } as never
-    : { items: [], has_more: false, next_cursor: null, counts: { active: 0, handling: 0, recovered_today: 0 } } as never)
   adminApi.restoreSession.mockResolvedValue({ userId: 'u2', displayName: '两家公司管理员', roles: ['ORG_ADMIN'], functionAccess: access([[orgA, []], [orgB, []]]) } satisfies AuthenticatedUser)
   render(<App />)
   await waitFor(() => expect(topbar()).toHaveTextContent('甲水产公司'))
-  expect(seen.some(text => text.includes('平台管理'))).toBe(false)
+  expect(seen.some(text => text.includes('全部公司'))).toBe(false)
 })
 
-it('多公司 ORG_ADMIN 在系统审计（平台页面）上显示当前基地所属公司，加载中与加载后都不出现“平台管理”', async () => {
+it('多公司 ORG_ADMIN 在系统审计（平台页面）上显示当前基地所属公司，加载中与加载后都不出现“全部公司”', async () => {
   window.history.replaceState(null, '', '/?workspace=audit')
   watch()
   adminApi.restoreSession.mockResolvedValue({ userId: 'u3', displayName: '两家公司管理员', roles: ['ORG_ADMIN'], functionAccess: access([[orgA, []], [orgB, []]]) } satisfies AuthenticatedUser)
   render(<App />)
   await screen.findByRole('heading', { name: '系统审计' })
   await waitFor(() => expect(topbar()).toHaveTextContent(/甲水产公司|乙渔业公司/))
-  expect(seen.some(text => text.includes('平台管理'))).toBe(false)
+  expect(seen.some(text => text.includes('全部公司'))).toBe(false)
 })
 
-it('多公司账号：地址栏残留乙公司、当前基地属甲公司时，额度细线和弹窗都是甲；点“查看额度”打开的是甲公司的 AI 会员页', async () => {
-  window.history.replaceState(null, '', `/?workspace=audit&company_id=${orgB}&station_id=${sA}`)
+it('多公司账号：地址栏是甲公司、残留的基地属乙公司时，按甲公司显示；额度细线、弹窗和“查看额度”打开的都是甲公司', async () => {
+  window.history.replaceState(null, '', `/?workspace=audit&company_id=${orgA}&station_id=${sB}`)
   vi.mocked(FarmClient.prototype.request).mockImplementation(async (path: string) => path === `/organizations/${orgA}/ai-membership`
     ? { status: 'ACTIVE', expires_at: null, days_left: null, percent: 47, warn: false, resets_at: null, bonus_notice: false, entitled_count: 1, can_manage: false, unavailable: false } as never
     : path.endsWith('/ai-membership') ? Promise.reject(new Error('不应读这家公司')) as never
-      : { items: [], has_more: false, next_cursor: null, counts: { active: 0, handling: 0, recovered_today: 0 } } as never)
+      : { items: path.startsWith('/me/companies') ? [{ organization_id: orgA, name: '甲水产公司' }, { organization_id: orgB, name: '乙渔业公司' }] : [], has_more: false, next_cursor: null, counts: { active: 0, handling: 0, recovered_today: 0 } } as never)
   adminApi.restoreSession.mockResolvedValue({ userId: 'u3', displayName: '两家公司管理员', roles: ['ORG_ADMIN'], functionAccess: access([[orgA, []], [orgB, []]]) } satisfies AuthenticatedUser)
   render(<App />)
   await waitFor(() => expect(topbar().querySelector('.context')).toHaveTextContent('甲水产公司'))
+  expect(screen.getByRole('combobox', { name: '公司' })).toHaveValue(orgA)
   fireEvent.click(await within(topbar()).findByRole('button', { name: /本周 AI 额度已用 47%/ }))
   const dialog = screen.getByRole('dialog', { name: '本周 AI 额度' })
   expect(dialog).toHaveTextContent('公司：甲水产公司')
@@ -102,29 +104,29 @@ it('多公司账号：地址栏残留乙公司、当前基地属甲公司时，�
   expect(query.get('company_id')).toBe(orgA)
 })
 
-it('平台管理员 SPA 内切页：新页面数据还在读时顶栏沿用上一页公司名，不闪出“平台管理”', async () => {
+it('平台管理员 SPA 内切页：新页面数据还在读时顶栏沿用上一页公司名，不闪出“全部公司”', async () => {
   window.history.replaceState(null, '', `/?workspace=inspections&station_id=${sB}`)
   adminApi.restoreSession.mockResolvedValue({ userId: 'admin', displayName: '超管张工', roles: ['PLATFORM_SUPER_ADMIN'] } satisfies AuthenticatedUser)
   render(<App />)
   await screen.findByRole('heading', { name: '检测档案' })
-  expect(topbar()).toHaveTextContent('乙渔业公司')
+  expect(screen.getByRole('combobox', { name: '公司' })).toHaveValue(orgB)
   let finish!: (value: AdminSnapshot) => void
   adminApi.getSnapshot.mockImplementation(() => new Promise(resolve => { finish = resolve }))
   seen = []; watch()
   fireEvent.click(navButton('运营总览'))
   await screen.findByRole('heading', { name: '已登录，正在更新管理数据' })
-  expect(topbar()).toHaveTextContent('乙渔业公司')
+  expect(screen.getByRole('combobox', { name: '公司' })).toHaveValue(orgB)
   await act(async () => finish(snapshot()))
   await screen.findByRole('heading', { name: '运营总览' })
-  expect(topbar()).toHaveTextContent('乙渔业公司')
-  expect(seen.some(text => text.includes('平台管理'))).toBe(false)
+  expect(screen.getByRole('combobox', { name: '公司' })).toHaveValue(orgB)
+  expect(seen.some(text => text.includes('全部公司'))).toBe(false)
 })
 
 it('公司级页面在外壳层按合并权限放行：当前基地所属公司只开大屏时，侧栏预警入口仍在，SPA 内能进入预警列表', async () => {
   const limited = access([[orgA, []], [orgB, []]])
   // 甲公司只看大屏；合并权限可进后台。公司级入口按合并权限显示，每家公司的权限由页面自己判断
   limited.organization_permissions[0].surface_mode = 'SCREEN_ONLY' as never
-  window.history.replaceState(null, '', `/?workspace=inspections&station_id=${sA}&company_id=${orgB}`)
+  window.history.replaceState(null, '', `/?workspace=inspections&station_id=${sA}`)
   adminApi.restoreSession.mockResolvedValue({ userId: 'u4', displayName: '两家公司管理员', roles: ['ORG_ADMIN'], functionAccess: limited } satisfies AuthenticatedUser)
   render(<App />)
   // 当前基地属于甲公司（只看大屏）：基地级页面无权限，但预警入口按合并权限显示
@@ -134,7 +136,8 @@ it('公司级页面在外壳层按合并权限放行：当前基地所属公司�
   expect(screen.queryByText('当前账号无权查看此模块。')).not.toBeInTheDocument()
 })
 
-it('默认基地算一次并写回地址栏：落地总览选“第一个有设备的基地”，切到其他页面不换基地', async () => {
+it('默认基地算一次并写回地址栏：落地总览选这家公司“第一个有设备的基地”，切到其他页面不换基地', async () => {
+  adminApi.getSnapshot.mockResolvedValue(snapshot([station(sA, orgA, '甲一基地', 0), station(sB, orgA, '甲二基地', 2)]))
   adminApi.restoreSession.mockResolvedValue({ userId: 'admin', displayName: '超管张工', roles: ['PLATFORM_SUPER_ADMIN'] } satisfies AuthenticatedUser)
   render(<App />)
   await screen.findByRole('heading', { name: '运营总览' })
@@ -177,7 +180,7 @@ describe('默认基地与地址栏 station_id（N2）', () => {
   it('落地总览：默认基地优先在用基地（停用基地即使有设备也不选），写回地址栏；30 秒摘要刷新不换基地', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
-      const active = station(sB, orgB, '乙一基地', 2)
+      const active = station(sB, orgA, '甲二基地', 2)
       adminApi.getSnapshot.mockImplementation(byDirectory([inactive, station(sA, orgA, '甲一基地', 0), active], [station(sA, orgA, '甲一基地', undefined), { ...active, gatewayCount: undefined, sensorCount: undefined }]))
       adminApi.restoreSession.mockResolvedValue(admin)
       render(<App />)
@@ -214,6 +217,7 @@ describe('无权访问的地址栏基地与“有可访问塘”的默认基地'
 
   it('管理目录确认地址栏基地无权访问：换成实际显示的基地，并去掉不属于它的塘', async () => {
     const foreign = '10000000-0000-4000-8000-0000000000ff'
+    adminApi.getSnapshot.mockResolvedValue(snapshot([station(sA, orgA, '甲一基地', 0), station(sB, orgA, '甲二基地', 2)]))
     window.history.replaceState(null, '', `/?workspace=inspections&station_id=${foreign}&unit_id=30000000-0000-4000-8000-0000000000ff`)
     adminApi.restoreSession.mockResolvedValue(admin)
     render(<App />)
@@ -235,7 +239,7 @@ describe('无权访问的地址栏基地与“有可访问塘”的默认基地'
   })
 
   it('落地默认基地：优先在用且当前账号有可访问塘的基地（有设备但没有可访问塘的基地排后）；本会话只探测一次', async () => {
-    adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sP, orgB, '有塘基地', 0)]))
+    adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sP, orgA, '有塘基地', 0)]))
     adminApi.read.mockImplementation(async (path: string) => path.startsWith('/ponds?')
       ? { station_id: new URLSearchParams(path.split('?')[1]).get('station_id'), items: new URLSearchParams(path.split('?')[1]).get('station_id') === sP ? [pond(sP)] : [], has_more: false, read_only: true }
       : {})
@@ -254,7 +258,7 @@ describe('无权访问的地址栏基地与“有可访问塘”的默认基地'
 
   it('某个候选读不到（403）只跳过它，继续探测下一个', async () => {
     const sQ = '10000000-0000-4000-8000-0000000000c9'
-    adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sQ, orgA, '无权读塘基地', 2), station(sP, orgB, '有塘基地', 0)]))
+    adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sQ, orgA, '无权读塘基地', 2), station(sP, orgA, '有塘基地', 0)]))
     adminApi.read.mockImplementation(async (path: string) => {
       if (!path.startsWith('/ponds?')) return {}
       const id = new URLSearchParams(path.split('?')[1]).get('station_id')
@@ -310,7 +314,7 @@ describe('无权访问的地址栏基地与“有可访问塘”的默认基地'
   })
 
   it('所有候选都读不到（无权限）时退回原规则，不阻塞页面', async () => {
-    adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sP, orgB, '有塘基地', 0)]))
+    adminApi.getSnapshot.mockResolvedValue(snapshot([station(sW, orgA, '武汉水产养殖基地', 3), station(sP, orgA, '有塘基地', 0)]))
     adminApi.read.mockImplementation(async (path: string) => { if (path.startsWith('/ponds?')) throw Object.assign(new Error('FORBIDDEN'), { status: 403 }); return {} })
     adminApi.restoreSession.mockResolvedValue(admin)
     render(<App />)

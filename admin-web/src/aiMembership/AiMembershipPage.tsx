@@ -3,9 +3,10 @@
 //   办理（只有 can_manage = 公司最高权限）：开通 / 续费 / 加塘（勾塘和地块 → 看价格 → 提交）、加量（两档）、我的申请（可撤回）。
 //   提交后等平台确认到账才生效；普通成员只看到一句“由公司管理员办理”。服务端仍逐条校验权限。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, Card, Checkbox, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented, Select, Toolbar, type Tone } from '../design'
+import { Button, Card, Checkbox, EmptyState, ErrorState, Loading, PageHeader, Pill, Segmented, type Tone } from '../design'
 import { plainError } from '../pondBoard/api'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
+import { useUnsavedGuard } from '../companySelection'
 import {
   ADDON_TIERS, addonText, aiMembershipApi, areaText, cycleText, dateText, endDateText, fenText, kindText, orderStatusText, statusText, unitTypeText,
   type MembershipObject, type MembershipOrder, type MembershipOverview, type MembershipQuote, type MembershipStatus, type OrderCycle, type OrderKind, type QuoteRequest,
@@ -21,14 +22,15 @@ const panelTitle: Record<OrderKind, string> = { OPEN: '开通 AI 会员', RENEW:
 const paidStatuses: readonly (MembershipStatus | null)[] = ['ACTIVE', 'EXPIRING']
 
 export default function AiMembershipPage({ local = false }: { local?: boolean }) {
-  const { client, companies, org, bootstrap, error, choose } = useFarmCompany(local)
+  const { client, org, bootstrap, error } = useFarmCompany(local)
   const [overview, setOverview] = useState<Load<MembershipOverview>>({ status: 'loading' })
   const [orders, setOrders] = useState<Load<MembershipOrder[]>>({ status: 'loading' })
   const [panel, setPanel] = useState<OrderKind | null>(null)
+  useUnsavedGuard(Boolean(panel))
   const [notice, setNotice] = useState('')
   const [cancelling, setCancelling] = useState('')
   const [ordersError, setOrdersError] = useState('')
-  const companyName = bootstrap?.organization?.name ?? companies?.find(c => c.organization_id === org)?.name ?? ''
+  const companyName = bootstrap?.organization?.name ?? ''
   const canManage = overview.status === 'ready' && overview.value.can_manage
 
   // 换公司后上一家迟到的应答不再写进页面
@@ -74,13 +76,8 @@ export default function AiMembershipPage({ local = false }: { local?: boolean })
   return (
     <section className="board ai-membership">
       <PageHeader title="AI 会员" description="开通后可以使用拍照识别、报告 AI 解读等功能。监测数据和普通预警不受影响，始终可以看。" />
-      {companies && companies.length > 1 && (
-        <Toolbar label="公司">
-          <Select label="公司" value={org} placeholder="请选择公司" onChange={e => void choose(e.target.value)} options={companies.map(c => ({ value: c.organization_id, label: c.name }))} />
-        </Toolbar>
-      )}
       {error && <ErrorState title="没有读取成功" message={error} compact />}
-      {companies && companies.length > 1 && !org && !error && <EmptyState title="请先选择公司" compact />}
+      {!org && !error && <Loading label="正在读取公司…" />}
       {org && overview.status === 'loading' && <Loading label="正在读取…" />}
       {org && overview.status === 'error' && <ErrorState compact message={overview.message} onRetry={() => void loadOverview()} />}
       {org && overview.status === 'ready' && <>

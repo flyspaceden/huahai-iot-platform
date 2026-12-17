@@ -103,7 +103,7 @@ server {
         proxy_set_header Accept-Encoding "";
     }
 
-    # 摄像头收图（第24章）：签名和上传通行证都在请求头里，由收图服务核对；不写访问日志。
+    # 摄像头收图（第25章）：签名和上传通行证都在请求头里，由收图服务核对；不写访问日志。
     location ~ "^/api/iot/control/v1/devices/[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}/camera-plan$" {
         limit_except GET { deny all; }
         access_log off;

@@ -5,7 +5,16 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError
 
 ACTUAL_TIME_MESSAGE = "实际发生时间不能晚于当前时间，请核对后再提交"
@@ -300,13 +309,41 @@ class GroupCreate(Command):
     code: str | None = Field(default=None, max_length=64)
 
 
+def _no_float(value):
+    # 与其它数量字段一致：不接受浮点 JSON，按文本（如 "32.5"）提交
+    if isinstance(value, float):
+        raise ValueError("田间持水量请按文本提交")
+    return value
+
+
+SoilTexture = Literal["SAND", "LOAM", "CLAY"]
+CapacityPct = Annotated[
+    Decimal, BeforeValidator(_no_float), Field(gt=0, le=100, max_digits=5, decimal_places=2)
+]
+
+
 class UnitCreate(Command):
-    group_id: UUID
+    group_id: UUID | None = None
+    station_id: UUID | None = None
     name: str = Field(min_length=1, max_length=200)
     unit_type: Literal["POND", "COOP", "FIELD", "OTHER"] = "POND"
     code: str | None = Field(default=None, max_length=64)
     area_value: Quantity | None = None
     area_unit: str | None = Field(default=None, max_length=20)
+    crop_code: str | None = Field(default=None, min_length=1, max_length=40)
+    soil_texture: SoilTexture | None = None
+    field_capacity_pct: CapacityPct | None = None
+
+    @model_validator(mode="after")
+    def place_and_profile(self):
+        if self.group_id is None and self.station_id is None:
+            raise ValueError("请选择基地或分组")
+        soil = self.soil_texture is not None or self.field_capacity_pct is not None
+        if self.unit_type != "FIELD" and (self.crop_code is not None or soil):
+            raise ValueError("只有地块才能填作物和土壤资料")
+        if soil and self.crop_code is None:
+            raise ValueError("填土壤资料须先选作物")
+        return self
 
 
 class MetadataPatch(Command):

@@ -49,3 +49,31 @@ it('只改测点被“基地位置未核实”拒收时，说清楚要先核实�
   fireEvent.click(screen.getByRole('button', { name: '保存' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('基地位置需要先重新核实，才能保存气象站测点')
 })
+
+it('在一个基地里用：不选基地、不问原因、不出现“测点”，原因由系统写', async () => {
+  const sources = { ...SOURCES, point_options: [{ point_id: 'p1', name: '楼顶气象站' }], observed: { state: 'CONFIGURED', point_ids: ['gone'], items: [] } }
+  let refuse = true
+  const { calls, client } = mockClient({ 'GET /stations/s1/weather-sources': sources, 'PUT /stations/s1/weather-sources': () => { if (refuse) { refuse = false; throw new FarmRequestError('VALIDATION_FAILED', '测点不属于该基地', 422) } return SAVED } })
+  const { container } = render(<StationWeatherSources {...props(client)} fixedStation />)
+  fireEvent.click(await screen.findByLabelText('楼顶气象站'))
+  expect(screen.getByRole('group', { name: '气象站读数来自' })).toBeInTheDocument()
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.queryByRole('heading')).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.getByText('原来选的有 1 个最近 7 天没有气象读数，保存后会去掉。')).toBeInTheDocument()
+  expect(container.querySelectorAll('p')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  expect(await screen.findByRole('alert')).not.toHaveTextContent('测点')
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  expect(await screen.findByText('基地气象站已保存。')).toBeInTheDocument()
+  expect(calls.at(-1)!.body).toMatchObject({ observed_point_ids: ['p1'], reason: '在基地页修改' })
+  expect(container).not.toHaveTextContent('测点')
+})
+
+it('在一个基地里用：没有可选的、以前也没选过，只显示一行', async () => {
+  const { client } = mockClient({ 'GET /stations/s1/weather-sources': { ...SOURCES, point_options: [] } })
+  const { container } = render(<StationWeatherSources {...props(client)} fixedStation />)
+  expect(await screen.findByText('这个基地最近 7 天没有气象读数。')).toBeInTheDocument()
+  expect(container).toHaveTextContent(/^这个基地最近 7 天没有气象读数。$/)
+  expect(screen.queryByRole('button')).toBeNull()
+})

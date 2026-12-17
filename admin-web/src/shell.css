@@ -10,7 +10,7 @@
 .app-shell > .main-wrap > main { padding: var(--sp-24) var(--sp-24) var(--sp-40); }
 .app-shell > .main-wrap > main:focus { outline: none; }
 
-/* —— 顶栏：白底细线，左侧当前上下文（公司名或“平台管理”），右侧账号操作；放不下时换行，不挤压文字 —— */
+/* —— 顶栏：白底细线，左侧选公司或公司名，右侧账号操作；放不下时换行，不挤压文字 —— */
 .app-shell > .main-wrap > .topbar {
   position: sticky; top: 0; z-index: 12;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-16);
@@ -22,6 +22,9 @@
 /* 公司名是数据内容：换行显示，最多两行（全文在 title 里），不再单行省略 */
 .app-shell .topbar > .context > .context-name { display: -webkit-box; min-width: 0; overflow: hidden; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); line-height: var(--lh-tight); white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .app-shell .topbar > .context > .context-name--pending { color: var(--muted); font-weight: var(--fw-regular); }
+/* 选公司：标签和下拉同一行，下拉最宽 20rem，放不下时收窄 */
+.app-shell .topbar > .context > .topbar-company { flex: 0 1 24rem; min-width: 0; }
+.app-shell .topbar .topbar-company > .ds-field__grid { grid-template-columns: auto minmax(0, 20rem); align-items: center; gap: var(--sp-8); }
 .app-shell .topbar > .user-menu { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-4); min-width: 0; font-size: var(--fs-13); }
 .app-shell .topbar > .user-menu > .user-name { flex: 0 1 auto; max-width: 12rem; min-width: 0; margin-right: var(--sp-8); overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal; }
 .app-shell .topbar > .user-menu > .text-button {
@@ -115,6 +118,8 @@
   /* 左侧留出“菜单”按钮的位置 */
   .app-shell > .main-wrap > .topbar { min-height: 60px; padding: var(--sp-8) var(--sp-12) var(--sp-8) 60px; }
   .app-shell .topbar > .context { flex-basis: 100%; }
+  .app-shell .topbar > .context > .topbar-company { flex-basis: 100%; }
+  .app-shell .topbar .topbar-company > .ds-field__grid { grid-template-columns: auto minmax(0, 1fr); }
   .app-shell .topbar > .user-menu { flex-basis: 100%; justify-content: flex-start; }
   .app-shell .topbar > .user-menu > .text-button { height: var(--control-touch); min-height: var(--control-touch); }
   .app-shell > .main-wrap > .status-band { padding: var(--sp-4) var(--sp-16); }
