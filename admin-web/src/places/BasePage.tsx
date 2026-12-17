@@ -1,5 +1,5 @@
-// 基地页：抬头和更多菜单，塘、地块、气象站三段。每次改完重读这个基地。
-import { useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+// 基地页：抬头和更多菜单，塘、地块、气象站、摄像头四段。每次改完重读这个基地。
+import { Component, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { adminPageAllowed, type AdminPage } from '../AdminSidebar'
 import type { FarmClient } from '../api/farm'
 import { Button, Drawer, EmptyState, ErrorState, Loading, PageHeader, Pill } from '../design'
@@ -13,6 +13,8 @@ import { RangeDrawer, StopBaseDialog } from './BaseSettings'
 import GroupsDrawer from './GroupsDrawer'
 import { baseAddress, notFound, openBase, placesApi, TRY_AGAIN, useCommand, type BaseDetail, type Unit, type UnitBox } from './places.api'
 import UnitDrawer, { areaText } from './UnitDrawer'
+
+const BaseCameras = lazy(() => import('../fieldCameras/BaseCameras'))
 
 type Kind = 'POND' | 'FIELD'
 const byName = (a: Unit, b: Unit) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) || (a.unit_id < b.unit_id ? -1 : 1)
@@ -32,6 +34,8 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   const [base, setBase] = useState<BaseDetail | null>(null)
   const [problem, setProblem] = useState<'' | 'missing' | 'stale' | { message: string }>('')
   const [panel, setPanel] = useState<Panel | null>(null)
+  /** 从“更多”打开摄像头的次数：还没有相机时也显示这一段，每点一次滚过去一次。 */
+  const [cameraFocus, setCameraFocus] = useState(0)
   const ticket = useRef(0)
   /** 重读这个基地；只有最后一次读的结果写到页面上，早先迟到的不盖掉新的。 */
   const read = useCallback(async () => {
@@ -66,12 +70,16 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   const unitsOf = (kind: Kind) => base.units.filter(unit => unit.unit_type === kind).sort(byName)
   const units = { POND: unitsOf('POND'), FIELD: unitsOf('FIELD') }
   const kinds = (['POND', 'FIELD'] as const).filter(kind => units[kind].length)
+  // 可以看摄像头的地块：在用的，加上已停用但还有视角对着的
+  const cameraFields = units.FIELD.filter(unit => unit.status === 'ACTIVE' || unit.has_cameras)
+  const canOpenCameras = active && base.cameras === 0 && base.whole_station && permissions.has('structure.unit.update') && units.FIELD.some(unit => unit.status === 'ACTIVE')
   const located = base.latitude != null && base.longitude != null
 
-  const items: Array<{ label: string; panel: Panel; danger?: boolean }> = !active ? [] : [
+  const items: Array<{ label: string; panel: Panel | 'cameras'; danger?: boolean }> = !active ? [] : [
     ...(canEditBase ? [{ label: '名称和位置', panel: 'location' as const }] : []),
     ...(canCreate && kinds.length === 1 ? (['POND', 'FIELD'] as const).filter(kind => kind !== kinds[0]).map(kind => ({ label: KINDS[kind].create, panel: { create: kind } })) : []),
     ...(canSeeWeather ? [{ label: '气象站', panel: 'weather' as const }] : []),
+    ...(canOpenCameras ? [{ label: '摄像头', panel: 'cameras' as const }] : []),
     ...(canEditBase && located ? [{ label: '卫星监测范围', panel: 'range' as const }] : []),
     ...(base.whole_station && (permissions.has('structure.group.create') || permissions.has('structure.group.update')) ? [{ label: '分组', panel: 'groups' as const }] : []),
     ...(canEditBase ? [{ label: '停用基地', panel: 'stop' as const, danger: true }] : []),
@@ -104,7 +112,7 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
       {address && <span>{address}</span>}
       {!located && <span className="places-head-line">还没有地图位置{active && canEditBase && <Button variant="text" size="sm" onClick={() => setPanel('location')}>去选</Button>}</span>}
       {!active && <span className="places-head-line"><Pill>{neverEnabled ? '还没启用' : '已停用'}</Pill></span>}
-    </>} actions={active ? items.length > 0 && <MoreMenu items={items.map(item => ({ ...item, onSelect: () => setPanel(item.panel) }))} />
+    </>} actions={active ? items.length > 0 && <MoreMenu items={items.map(item => ({ ...item, onSelect: () => { if (item.panel === 'cameras') setCameraFocus(value => value + 1); else setPanel(item.panel) } }))} />
       : canEditBase && <EnableBase base={base} label={neverEnabled ? '再试一次' : '恢复'} read={read} onSaved={changed} />} />
     {problem === 'stale' && <p role="status" className="places-notice">已保存，最新内容没有读出来。<Button variant="text" size="sm" onClick={changed}>重新读取</Button></p>}
     {!kinds.length && (canCreate ? <div className="places-first">
@@ -117,6 +125,9 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
       <header><h2>气象站</h2></header>
       <div className="places-rows places-weather"><Pill>已设置</Pill>{canSeeWeather && <Button variant="text" size="sm" aria-label="查看气象站" onClick={() => setPanel('weather')}>查看</Button>}</div>
     </section>}
+    {cameraFields.length > 0 && ((base.cameras ?? 0) > 0 || canOpenCameras && cameraFocus > 0) && <CamerasBoundary><Suspense fallback={<CamerasShell><Loading compact /></CamerasShell>}>
+      <BaseCameras client={client} company={org.id} units={cameraFields} canEdit={active && permissions.has('structure.unit.update')} focus={cameraFocus} />
+    </Suspense></CamerasBoundary>}
 
     {panel === 'location' && <BaseDrawer base={base} org={org} reread={read} onSaved={saved} onClose={close} />}
     {panel === 'range' && <RangeDrawer base={base} canConfirm={platform} reread={read} onSaved={saved} onClose={close} />}
@@ -128,6 +139,17 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
     {typeof panel === 'object' && panel && <UnitDrawer client={client} org={org.id} base={base} kind={'create' in panel ? panel.create : panel.edit.unit_type} unit={'edit' in panel ? panel.edit : null}
       canUpdate={permissions.has('structure.unit.update')} canMove={permissions.has('structure.unit.move_group')} reread={read} onChanged={changed} onSaved={saved} onClose={close} />}
   </section>
+}
+
+const CamerasShell = ({ children }: { children: ReactNode }) => <section className="places-section" aria-label="摄像头"><header><h2>摄像头</h2></header>{children}</section>
+
+/** 摄像头没下载下来或显示出错时只影响这一段。lazy 会记住下载失败，所以只能重新加载页面。 */
+class CamerasBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    return this.state.failed ? <CamerasShell><ErrorState compact title="摄像头没有打开" onRetry={() => window.location.reload()} retryLabel="重新加载页面" /></CamerasShell> : this.props.children
+  }
 }
 
 /** 现有的气象站设置按数组引用判断要不要重读，这里保持引用不变。 */

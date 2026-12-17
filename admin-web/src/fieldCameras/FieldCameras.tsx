@@ -1,0 +1,141 @@
+// 基地页“摄像头”里一块地的内容：相机状态、今天各轮次、照片墙；有编辑权限时下方显示登记和设置。
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { type FarmClient } from '../api/farm'
+import { Button, Dialog, EmptyState, ErrorState, Loading, Pill, Table, type TableColumn } from '../design'
+import { activeCameras, cameraApi, cameraError, KIND_LABEL, minuteText, useMedia, type Camera, type CameraApi, type CameraBox, type CameraPhoto, type CameraSection, type CameraView, type Round, type RoundState } from './api'
+import { CameraSettings } from './CameraForms'
+import './fieldCameras.css'
+
+const ROUND_LABEL: Record<RoundState, string> = { COMPLETE: '收齐', PARTIAL: '部分', NOT_RECEIVED: '没收到', WAITING: '等待中' }
+const REASON_LABEL: Record<string, string> = { UNREACHABLE: '连不上相机', AUTH_FAILED: '相机密码不对', TIMEOUT: '相机没响应', CARD_FULL: '存储卡满了' }
+const cameraColumns: TableColumn<Camera>[] = [
+  { key: 'slot_no', title: '编号', width: 72, render: camera => `${camera.slot_no}号` },
+  { key: 'kind', title: '类型', minWidth: 140, truncate: true, render: camera => [KIND_LABEL[camera.kind], camera.model].filter(Boolean).join(' ') },
+  { key: 'lan_address', title: '地址', width: 150 },
+  { key: 'status', title: '状态', width: 100, render: camera => camera.offline ? <Pill tone="crit">掉线</Pill> : <Pill tone="ok">在用</Pill> },
+  { key: 'last_photo_at', title: '最近照片', width: 140, render: camera => camera.last_photo_at ? minuteText(camera.last_photo_at) : '还没有' },
+]
+
+const missingText = (round: Round) => round.missing.map(item => `${item.camera_no ?? '?'}号相机${item.preset_no == null ? '' : ` 预置位${item.preset_no}`}：${(item.reason && REASON_LABEL[item.reason]) || (round.state === 'WAITING' ? '还没到' : '原因不明')}`)
+
+/** 今天各轮次：悬停看缺哪几张；点一下把缺的列在下面（触屏、键盘也能看）。 */
+function Rounds({ box }: { box: CameraBox }) {
+  const [open, setOpen] = useState('')
+  const shown = box.rounds_today.find(round => round.scheduled_at === open)
+  if (!box.rounds_today.length) return null
+  return <div className="field-cameras-rounds" role="group" aria-label={`${box.name}今天各轮次`}>
+    {box.rounds_today.map(round => <button key={round.scheduled_at} type="button" className="field-cameras-round" data-state={round.state} title={missingText(round).join('\n') || undefined} aria-expanded={round.missing.length ? open === round.scheduled_at : undefined} disabled={!round.missing.length} onClick={() => setOpen(open === round.scheduled_at ? '' : round.scheduled_at)}>
+      <strong>{minuteText(round.scheduled_at).slice(-5)}</strong>{' '}<span>{ROUND_LABEL[round.state]}{round.state === 'PARTIAL' && ` ${round.received}/${round.expected}`}</span>
+    </button>)}
+    {shown && <ul className="field-cameras-missing">{missingText(shown).map((text, index) => <li key={index}>{text}</li>)}</ul>}
+  </div>
+}
+
+/** first：大图，马上取并排在最前；其余的快滚动到时才取。 */
+function Photo({ api, assetId, alt, first = false }: { api: CameraApi; assetId: string; alt: string; first?: boolean }) {
+  const [near, setNear] = useState(first || typeof IntersectionObserver === 'undefined'), holder = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (near || !holder.current) return
+    const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) setNear(true) }, { rootMargin: '200px' })
+    observer.observe(holder.current)
+    return () => observer.disconnect()
+  }, [near])
+  const media = useMedia(api, assetId, first, near)
+  return media.status === 'ready' ? <img src={media.url} alt={alt} /> : <span ref={holder}>{media.status === 'error' ? '照片暂时无法查看' : '读取中…'}</span>
+}
+
+/** 一个视角的大图和历史照片。 */
+function ViewHistory({ api, view }: { api: CameraApi; view: CameraView }) {
+  const [photos, setPhotos] = useState<CameraPhoto[]>([]), [before, setBefore] = useState<string | null>(null), [next, setNext] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true), [error, setError] = useState(''), [attempt, setAttempt] = useState(0)
+  const [current, setCurrent] = useState<{ asset_id: string; captured_at: string } | null>(view.latest)
+  useEffect(() => {
+    const abort = new AbortController()
+    setLoading(true); setError('')
+    api.photos(view, before, abort.signal).then(page => {
+      if (abort.signal.aborted) return
+      setPhotos(previous => [...previous, ...page.items.filter(item => !previous.some(old => old.photo_id === item.photo_id))])
+      setNext(page.next_before); setLoading(false)
+    }, reason => { if (!abort.signal.aborted) { setError(cameraError(reason)); setLoading(false) } })
+    return () => abort.abort()
+  }, [api, view, before, attempt])
+  return <div className="field-cameras-history">
+    {current && <figure><div className="field-cameras-full"><Photo first key={current.asset_id} api={api} assetId={current.asset_id} alt={`${view.name} ${minuteText(current.captured_at)}`} /></div><figcaption>{minuteText(current.captured_at)}</figcaption></figure>}
+    <div className="field-cameras-strip">
+      {photos.map(photo => <button key={photo.photo_id} type="button" className="field-cameras-tile" aria-pressed={photo.asset_id === current?.asset_id} onClick={() => setCurrent(photo)}>
+        <span className="field-cameras-thumb"><Photo api={api} assetId={photo.thumb_asset_id ?? photo.asset_id} alt="" /></span>
+        <span className="field-cameras-time">{minuteText(photo.captured_at)}{photo.kind === 'INTRUSION' && ' 夜间'}</span>
+      </button>)}
+    </div>
+    {loading && <Loading compact label="正在读取照片…" />}
+    {error && <ErrorState compact title="照片没有读取成功" message={error} onRetry={() => setAttempt(value => value + 1)} />}
+    {!loading && !error && next && <Button onClick={() => setBefore(next)}>更早</Button>}
+  </div>
+}
+
+function PhotoWall({ api, views }: { api: CameraApi; views: CameraView[] }) {
+  const [open, setOpen] = useState<CameraView | null>(null)
+  if (!views.length) return null
+  return <>
+    <div className="field-cameras-wall">
+      {views.map(view => <button key={view.view_id} type="button" className="field-cameras-tile" disabled={!view.latest} onClick={() => setOpen(view)}>
+        <span className="field-cameras-thumb">{view.latest ? <Photo api={api} assetId={view.latest.thumb_asset_id ?? view.latest.asset_id} alt={view.name} /> : <span>还没有照片</span>}</span>
+        <strong>{view.name}{!view.active && '（已停用）'}</strong>
+        {view.latest && <span className="field-cameras-time">{minuteText(view.latest.captured_at)}</span>}
+      </button>)}
+    </div>
+    <Dialog open={!!open} onClose={() => setOpen(null)} title={open?.name ?? ''} size="md">{open && <ViewHistory api={api} view={open} />}</Dialog>
+  </>
+}
+
+export interface FieldCamerasProps {
+  client: FarmClient; company: string; unitId: string; canEdit: boolean
+  /** 标题旁边的控件（选地块）。 */
+  picker?: ReactNode
+  /** 每次变大都滚到这一段、焦点移到标题；0 不移。 */
+  focus?: number
+}
+export function FieldCameras({ client, company, unitId, canEdit, picker, focus = 0 }: FieldCamerasProps) {
+  const api = useMemo(() => cameraApi(client, company, unitId), [client, company, unitId])
+  const [loaded, setLoaded] = useState<{ api: CameraApi; section: CameraSection } | null>(null), [failed, setFailed] = useState<{ api: CameraApi; message: string } | null>(null), [loading, setLoading] = useState(true), [round, setRound] = useState(0)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const refresh = useCallback(() => setRound(value => value + 1), [])
+  useEffect(() => {
+    const abort = new AbortController()
+    setLoading(true); setFailed(null)
+    api.section(abort.signal).then(value => {
+      if (abort.signal.aborted) return
+      if (!Array.isArray(value?.boxes) || !Array.isArray(value.views) || !Array.isArray(value.sample_trees)) setFailed({ api, message: '摄像头资料没有读全，请重试。' })
+      else setLoaded({ api, section: value })
+      setLoading(false)
+    }, reason => { if (!abort.signal.aborted) { setFailed({ api, message: cameraError(reason) }); setLoading(false) } })
+    return () => abort.abort()
+  }, [api, round])
+  useEffect(() => {
+    if (!focus) return
+    heading.current?.scrollIntoView?.({ block: 'start' })
+    heading.current?.focus({ preventScroll: true })
+  }, [focus])
+  // 换了地块或公司，上一块的资料和报错都不再显示。
+  const section = loaded?.api === api ? loaded.section : null, error = failed?.api === api ? failed.message : ''
+  const boxes = section?.boxes.filter(box => activeCameras(box).length) ?? []
+  const views = section?.views.filter(view => view.active || view.latest) ?? []
+  return <section className="places-section field-cameras-section" aria-label="摄像头">
+    <header><h2 ref={heading} tabIndex={-1}>摄像头</h2>{picker}<Button loading={loading} onClick={refresh}>刷新</Button></header>
+    {/* 按地块重新挂载：打开的弹窗、填了一半的计划不带到另一块地 */}
+    <div className="field-cameras" key={unitId}>
+      {error && <ErrorState compact title="摄像头资料没有读取成功" message={error} onRetry={refresh} />}
+      {!section && !error && <Loading compact label="正在读取摄像头…" />}
+      {section && <>
+        {!boxes.length && !views.length && <EmptyState compact title="这块地还没有登记摄像头" />}
+        {boxes.map(box => <div className="field-cameras-box" key={box.gateway_id}>
+          <h3>{box.name}{box.auth_status !== 'ACTIVE' && <Pill tone="warn">盒子未启用</Pill>}</h3>
+          <Table label={`${box.name}的相机`} columns={cameraColumns} rows={activeCameras(box)} rowKey="camera_id" />
+          <Rounds box={box} />
+        </div>)}
+        <PhotoWall api={api} views={views} />
+        {canEdit && section.can_edit && <CameraSettings api={api} section={section} onSaved={refresh} />}
+      </>}
+    </div>
+  </section>
+}

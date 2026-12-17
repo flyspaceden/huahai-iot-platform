@@ -1,0 +1,259 @@
+// 盒子页：抬头和按钮跟状态走，提示条，探头展开后能看能改，没装、已报废、按塘成员各少了什么。
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { FarmClient } from '../api/farm'
+import { boxDetail, boxInfo, deviceAccess, equipmentAccess, ids, ownerAccess, probeDetail, twoBusDetail, viewerAccess, workOrder } from '../test/devicesMock'
+import type { BoxDetail, BoxState, DeviceAccess } from './devices.api'
+import type { BoxDialogProps } from './dialogs/dialogProps'
+import { BoxPage } from './BoxPage'
+
+const api = vi.hoisted(() => ({ mode: 'api', read: vi.fn(), mutate: vi.fn() }))
+vi.mock('../api', () => ({ adminApi: api }))
+// 弹窗内容另有测试，这里只看打开的是哪个、带了什么
+const stub = vi.hoisted(() => (title: string) => ({ probe, order, onDone }: BoxDialogProps) => <div role="dialog" aria-label={title}>{[probe?.name, order?.title].filter(Boolean).join()}<button onClick={() => onDone('弹窗做完了')}>做完</button><button onClick={() => onDone('盒子上线后会收到', { pending: true })}>做完但没收到</button></div>)
+vi.mock('./dialogs/RemoveProbe', () => ({ RemoveProbeDialog: stub('取下探头') }))
+vi.mock('./dialogs/ReplaceBox', () => ({ ReplaceBoxDialog: stub('换一台新盒子') }))
+vi.mock('./dialogs/Report', () => ({ ReportDialog: stub('报修') }))
+vi.mock('./dialogs/Upgrade', () => ({ UpgradeDialog: stub('升级程序') }))
+
+const request = vi.fn()
+const client = { request, organizationPath: (org: string, path: string) => `/organizations/${org}${path}` } as unknown as FarmClient
+let detail: BoxDetail, configuration: ReturnType<typeof config>, sent: Array<{ path: string; body: Record<string, any>; key: string }>
+
+const template = { template_id: 'test-water-a', version: 1, source_ref: 'x', blocks: [{ block_id: 'b', function: 3, start: 0, count: 2 }], outputs: [{ channel_key: 'temp', metric_code: 1, unit: '℃', block_id: 'b', register_offset: 0, data_type: 'f', byte_order: 'ABCD', scale: 1, offset: 0, reject_negative: false }, { channel_key: 'do', metric_code: 2, unit: 'mg/L', block_id: 'b', register_offset: 1, data_type: 'f', byte_order: 'ABCD', scale: 1, offset: 0, reject_negative: false }] }
+const device = (over = {}) => ({ asset_id: 'probe-water-1', point_id: 'p', bus_id: 'rs485-1', modbus_address: 1, interval_seconds: 60, enabled: true, template, channels: [{ channel_id: 'c1', channel_key: 'temp', binding_revision: 1, enabled: true }, { channel_id: 'c2', channel_key: 'do', binding_revision: 1, enabled: false }], ...over })
+const config = (devices = [device()]) => ({ desired_revision: 4, reported_revision: 4, sync_status: 'APPLIED', node_id: 'n', binding_current: true, payload: JSON.stringify({ schema: 'x', revision: 4, node_id: 'n', buses: [{ bus_id: 'rs485-1', baudrate: 9600, data_bits: 8, parity: 'N', stop_bits: 1 }], devices }) })
+const failure = (reasonCode: string, status: number) => Object.assign(new Error('x'), { reasonCode, status })
+const withState = (state: BoxState, over: Partial<BoxDetail> = {}) => boxDetail({ box: boxInfo(state), ...over })
+const missing = () => boxDetail({ box: boxInfo('NOT_INSTALLED'), unit: null, probes: [] })
+
+beforeEach(() => {
+  detail = boxDetail(); configuration = config(); sent = []
+  window.history.replaceState(null, '', '/?workspace=device&device_id=' + ids.box)
+  request.mockReset().mockImplementation(async (path: string, method = 'GET') => {
+    if (method === 'GET' && path.includes('/device-board/')) return structuredClone(detail)
+    if (path.endsWith('/configuration-syncs')) return { change_id: null, boxes: [{ gateway_id: ids.box, saved: true, pending_reason: null }] }
+    throw failure('RESOURCE_NOT_FOUND', 404)
+  })
+  api.read.mockReset().mockImplementation(async (path: string) => {
+    if (path.includes('/configuration')) return configuration
+    if (path.includes('/gateway-install-bundles')) return [{ bundle_id: 'b', version: '2.2.0', latest: true, hardware: 'ED1-V2' }, { bundle_id: 'a', version: '2.1.0', latest: false, hardware: 'ED1-V2' }]
+    if (path.includes('/diagnostic-reads/')) return { request_id: 'r', status: 'FAILED', error_code: 'SENSOR_RESPONSE_TIMEOUT', raw_frame_hex: null, observed_at_ms: null }
+    throw failure('RESOURCE_NOT_FOUND', 404)
+  })
+  api.mutate.mockReset().mockImplementation(async (path: string, _method: string, body: Record<string, unknown>, options?: { idempotencyKey: string }) => {
+    sent.push({ path, body, key: options?.idempotencyKey ?? '' })
+    return path.includes('/diagnostic-reads') ? { request_id: 'r', status: 'SENT' } : {}
+  })
+})
+
+async function open(access: DeviceAccess = ownerAccess()) {
+  const view = render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={access} />)
+  await screen.findByRole('heading', { level: 1 })
+  return view
+}
+const button = (name: string | RegExp) => screen.queryByRole('button', { name })
+const expand = (name = /^水质探头/) => fireEvent.click(screen.getByRole('button', { name }))
+
+it.each<[BoxState, string, string | null]>([
+  ['OFFLINE', '2 天没有联系，先看电源和网络', '查原因'], ['NO_PROBE', '盒子已上线，还没有探头', '加探头'], ['NEEDS_REVIEW', '安装记录对不上', '核对'],
+  ['INSTALLING', '上次做到“连上网络”', '接着装'], ['ACCESS_STOPPED', '平台停了这台盒子的接入，数据进不来，请联系平台', null],
+])('抬头跟状态走：%s', async (state, text, action) => {
+  detail = withState(state)
+  await open()
+  expect(screen.getByText(text)).toBeVisible()
+  if (action) expect(within(screen.getByText(text).parentElement!).getByRole('button')).toHaveTextContent(action)
+  else expect(button('去接入排查')).toBeNull()
+})
+
+it('只能看的人没有按钮；平台人员能去接入排查', async () => {
+  detail = withState('NEEDS_REVIEW')
+  const view = await open(viewerAccess())
+  expandAll()
+  for (const name of ['核对', '报修', '加探头', '校准', '改地址', '停用', '取下', '当场读一次', '换地方', '拆回或报废', '改名称']) expect(button(name)).toBeNull()
+  view.unmount()
+  detail = withState('ACCESS_STOPPED')
+  await open(deviceAccess([], [], true))
+  expect(button('去接入排查')).toBeVisible()
+})
+const expandAll = () => screen.getAllByRole('button', { expanded: false }).forEach(item => fireEvent.click(item))
+
+it('提示条：再发一次直接发；取下带着探头，换新盒子带着维修单', async () => {
+  detail = boxDetail({ notices: [
+    { code: 'SETTINGS_REJECTED', text: '盒子没有接受最新设置', action: 'RESEND' },
+    { code: 'ORDER_FOLLOW_UP', text: '探头写了报废，还没取下', action: 'REMOVE_PROBE', device_id: ids.probe, order_id: ids.order },
+    { code: 'ORDER_FOLLOW_UP', text: '盒子写了换新', action: 'REPLACE_BOX', order_id: ids.order },
+  ], orders: [workOrder()] })
+  await open()
+  fireEvent.click(button('取下探头')!)
+  expect(screen.getByRole('dialog', { name: '取下探头' })).toHaveTextContent('水质探头,指示灯不亮')
+  fireEvent.click(button('做完')!)
+  expect(await screen.findByText('弹窗做完了')).toBeVisible()
+  const notice = screen.getByText('盒子写了换新').parentElement!
+  fireEvent.click(within(notice).getByRole('button', { name: '换一台新盒子' }))
+  expect(screen.getByRole('dialog', { name: '换一台新盒子' })).toHaveTextContent('指示灯不亮')
+  fireEvent.click(button('做完')!)
+  fireEvent.click(button('再发一次')!)
+  expect(await screen.findByText('设置已存好，盒子联网后会收到')).toBeVisible()
+  expect(request.mock.calls.some(([path, method]) => method === 'POST' && path.endsWith(`/gateways/${ids.box}/configuration-syncs`))).toBe(true)
+})
+
+it('再发一次没存上、弹窗做完但盒子还没收到：都用提醒样式，原因说大白话', async () => {
+  detail = boxDetail({ notices: [{ code: 'SETTINGS_REJECTED', text: '盒子没有接受最新设置', action: 'RESEND' }] })
+  const respond = request.getMockImplementation()!
+  request.mockImplementation(async (path, method) => path.endsWith('/configuration-syncs') ? { change_id: null, boxes: [{ gateway_id: ids.box, saved: false, pending_reason: 'MODBUS_ADDRESS_CONFLICT' }] } : respond(path, method))
+  await open()
+  fireEvent.click(button('再发一次')!)
+  expect(await screen.findByText('设置还没存上：同一路上已经有探头用了这个地址，请先给其中一只改地址。')).toHaveAttribute('data-tone', 'warn')
+  fireEvent.click(button('报修')!)
+  fireEvent.click(button('做完但没收到')!)
+  expect(await screen.findByText('盒子上线后会收到')).toHaveAttribute('data-tone', 'warn')
+})
+
+it('读得太勤存不上：说大白话；最近一次校准不合格写出来', async () => {
+  const probe = probeDetail()
+  detail = boxDetail({ probes: [{ ...probe, calibrations: [{ ...probe.calibrations[0], outcome: 'FAIL' }] }] })
+  await open()
+  expand()
+  expect(screen.getByText('溶解氧不合格')).toBeVisible()
+  api.mutate.mockRejectedValueOnce(Object.assign(new Error('采样计划超过总线通信预算，请延长周期或拆分到另一盒子。'), { reasonCode: 'BUS_CAPACITY_EXCEEDED', status: 409 }))
+  fireEvent.change(screen.getByLabelText('多久读一次'), { target: { value: '30' } })
+  expect(await screen.findByRole('alert')).toHaveTextContent('读得太勤，盒子忙不过来')
+})
+
+it('探头展开：读数、间隔、校准、接在哪；只有一路的不写第几路', async () => {
+  const view = await open()
+  expect(button('当场读一次')).toBeNull()
+  expand()
+  expect(screen.getByText('24.6 ℃')).toBeVisible()
+  expect(screen.getByLabelText('多久读一次')).toHaveDisplayValue('1 分钟')
+  expect(screen.getByText(/11-20$/)).toBeVisible()
+  expect(screen.getByText('地址 1')).toBeVisible()
+  expect(screen.queryByText(/第 1 路/)).toBeNull()
+  view.unmount()
+  detail = twoBusDetail()
+  await open()
+  expand(/^土壤探头/)
+  expect(screen.getByText('第 2 路，地址 1')).toBeVisible()
+})
+
+it('改间隔：只改这一只的这一项；不确定存上没有时，用原编号、原内容再发', async () => {
+  detail = boxDetail({ probes: [probeDetail({ interval_seconds: 45 })] })
+  await open()
+  expand()
+  const select = screen.getByLabelText('多久读一次')
+  expect(select).toHaveDisplayValue('45 秒')
+  api.mutate.mockImplementationOnce(async (path, _method, body, options) => { sent.push({ path, body, key: options.idempotencyKey }); throw failure('NETWORK_UNAVAILABLE', 0) })
+  fireEvent.change(select, { target: { value: '300' } })
+  fireEvent.click(await screen.findByRole('button', { name: '再试一次' }))
+  expect(await screen.findByText('水质探头改成每 5 分钟读一次')).toBeVisible()
+  expect(sent).toHaveLength(2)
+  expect(sent[1]).toEqual(sent[0])
+  expect(sent[0].body).toMatchObject({ expected_revision: 4, unit_id: ids.unit })
+  expect(sent[0].body.desired.devices).toEqual([device({ interval_seconds: 300 })])
+})
+
+it('停用只关探头这一级；以前按通道停用的，恢复时把通道打开', async () => {
+  const view = await open()
+  expand()
+  fireEvent.click(button('停用')!)
+  await screen.findByText('水质探头已停用，不再读')
+  expect(sent[0].body.desired.devices).toEqual([device({ enabled: false })])
+  view.unmount()
+  const off = device().channels.map(channel => ({ ...channel, enabled: false }))
+  configuration = config([device({ channels: off })])
+  detail = boxDetail({ probes: [probeDetail({ state: 'DISABLED', state_label: '已停用' })] })
+  await open()
+  expand()
+  expect(button('当场读一次')).toBeDisabled()
+  fireEvent.click(button('恢复使用')!)
+  await screen.findByText('水质探头已恢复使用')
+  expect(sent[1].body.desired.devices[0].channels.map((channel: { enabled: boolean }) => channel.enabled)).toEqual([true, true])
+})
+
+it('探头没数据：当场读一次展开那只，没读到按顺序列出要看的；离线时不能读', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    detail = withState('PROBE_NO_DATA')
+    const view = await open()
+    fireEvent.click(button('当场读一次')!)
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0].body).toMatchObject({ bus_id: 'rs485-1', address: 1 })
+    expect(screen.getAllByRole('button', { name: '当场读一次' }).every(item => (item as HTMLButtonElement).disabled)).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+    const list = await screen.findByRole('list', { name: '排查清单' })
+    expect(within(list).getAllByRole('listitem').map(item => item.textContent!.split('：')[0])).toEqual(['供电', 'A/B 线', '共地', '地址', '波特率'])
+    view.unmount()
+    detail = withState('OFFLINE')
+    await open()
+    expand()
+    expect(button('当场读一次')).toBeDisabled()
+  } finally { vi.useRealTimers() }
+})
+
+it('查原因：按型号说 WiFi 或天线；再看看只是重读，没恢复就还是离线', async () => {
+  detail = withState('OFFLINE')
+  await open()
+  fireEvent.click(button('查原因')!)
+  const drawer = screen.getByRole('dialog', { name: '查原因' })
+  expect(drawer).toHaveTextContent('天线和 SIM 卡')
+  expect(drawer).not.toHaveTextContent('WiFi')
+  fireEvent.click(within(drawer).getByRole('button', { name: '重启好了，再看看' }))
+  expect(await screen.findByText('盒子还没有联系上。')).toBeVisible()
+  detail = boxDetail()
+  fireEvent.click(within(drawer).getByRole('button', { name: '重启好了，再看看' }))
+  expect(await screen.findByText('盒子联系上了')).toBeVisible()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('有新程序才提示升级', async () => {
+  await open()
+  fireEvent.click(await screen.findByRole('button', { name: '升级到 2.2.0' }))
+  expect(screen.getByRole('dialog', { name: '升级程序' })).toBeVisible()
+})
+
+it('没装的盒子：能装上和报废，没有当场读、改地址、校准、升级', async () => {
+  detail = { ...missing(), probes: [probeDetail()] }
+  await open()
+  expand()
+  expect(button('装到塘或地块')).toBeVisible()
+  expect(button('报废')).toBeVisible()
+  for (const name of ['当场读一次', '改地址', '校准', '停用', /^升级到/, '换一台新盒子', '改通信参数']) expect(button(name)).toBeNull()
+  expect(api.read).not.toHaveBeenCalled()
+})
+
+it('已报废的只能看', async () => {
+  detail = boxDetail({ box: boxInfo('SCRAPPED'), unit: null, probes: [] })
+  await open()
+  expect(screen.getAllByRole('button').map(item => item.textContent)).toEqual(['‹ 设备'])
+})
+
+it('没有这台设备', async () => {
+  request.mockRejectedValue(failure('RESOURCE_NOT_FOUND', 404))
+  render(<BoxPage client={client} org={ids.org} deviceId={ids.box} access={ownerAccess()} />)
+  expect(await screen.findByText('没有这台设备')).toBeVisible()
+})
+
+it('按塘成员没有技术详情', async () => {
+  const view = await open()
+  expect(screen.getByText('技术详情')).toBeVisible()
+  view.unmount()
+  detail = boxDetail({ scope: 'PONDS', technical: null })
+  await open(equipmentAccess())
+  expect(screen.queryByText('技术详情')).toBeNull()
+})
+
+it('旧地址指着一只探头：展开那只，用过的参数从地址栏去掉', async () => {
+  detail = twoBusDetail()
+  window.history.replaceState(null, '', `/?workspace=device&device_id=${ids.box}&check=1&sensor_bus=rs485-2&sensor_address=1`)
+  await open()
+  expect(screen.getByRole('button', { name: /^土壤探头/ })).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('button', { name: /^水质探头/ })).toHaveAttribute('aria-expanded', 'false')
+  expect(window.location.search).toBe(`?workspace=device&device_id=${ids.box}`)
+})
+
+it('权限变了：提示重新读取，读过以后恢复', async () => {
+  await open()
+  act(() => { window.dispatchEvent(new Event('huahai-permissions-changed')) })
+  fireEvent.click(button('重新读取')!)
+  await waitFor(() => expect(button('重新读取')).toBeNull())
+})

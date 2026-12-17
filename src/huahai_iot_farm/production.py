@@ -749,8 +749,9 @@ upload_state='VERIFIED'""",
     )
     if not asset or asset.get("upload_purpose") in {
         "AI_REPORT_INSURER", "AI_REPORT_COMPANY", "KOI_MONTHLY_REPORT",
+        "CAMERA_PHOTO", "CAMERA_THUMB", "SAMPLE_TREE_PHOTO",
     }:
-        # 承保基地 AI 报告、锦鲤月度报告文件不能挂到记录上（免得经记录附件列出文件编号）；
+        # 承保基地 AI 报告、锦鲤月度报告、摄像头和样本树照片不能挂到记录上（免得经记录附件列出文件编号）；
         # 与文件不存在同样回答
         fail("DEPENDENCY_NOT_READY", "附件尚未完成校验", 409)
     # 别人的文件只有最高负责人能引用（保持原限制，不按更正权限放开，免得跨范围引用他人私有文件）

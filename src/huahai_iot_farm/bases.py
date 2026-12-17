@@ -3,7 +3,7 @@
 能看到的基地：范围内的基地，加上范围内的组（没有塘的也算）、塘和地块所在的基地；看不到的一律 404。
 盒子状态只取一次设备清单（device_board.devices），不逐塘查。"""
 
-from . import device_board, place_boxes
+from . import device_board
 from . import pond_map_service as maps
 from .repository import fail
 
@@ -80,44 +80,44 @@ def _stations(tx, units, groups, station_id=None):
     return [r for r in rows if (by_station and r["whole_station"]) or r["station_id"] in reached]
 
 
-def _device_items(tx):
-    """整张设备清单。清单里的目录查询会按请求的分页参数截断（默认 50 条），这里要全部，先摘掉分页。"""
-    pagination, tx.pagination = getattr(tx, "pagination", None), None
-    try:
-        return device_board.devices(tx)["items"]
-    finally:
-        tx.pagination = pagination
-
-
 def _boxes(tx):
-    """{unit_id: [盒子]}；没有看设备权限的人是 None。"""
+    """{unit_id: [盒子]}；没有看设备权限的人是 None。状态和“要处理”直接用设备清单算好的。"""
     if not tx.permissions() & {device_board.COMPANY_VIEW, device_board.POND_VIEW}:
         return None
-    devices = _device_items(tx)
-    probes = {}
-    for item in devices:
-        # 拆下来的探头不算；归属待核对的还记在盒子上，要算
-        if item["kind"] == "SENSOR" and (item["installed"] or item["needs_review"]):
-            probes.setdefault(str(item["gateway_id"]), []).append(item)
-    placed = [item for item in devices if item["kind"] == "GATEWAY" and item["unit_id"]]
-    skipped = place_boxes.cancelled(tx, [item["gateway_id"] for item in placed])
     result = {}
-    for box in placed:
-        gateway_id = str(box["gateway_id"])
-        if gateway_id in skipped:
-            continue
-        # 盒子自己有问题就说盒子的；盒子正常就说最严重的那只探头的
-        worst = box
-        if box["board_status"] == "NORMAL":
-            worst = min([box, *probes.get(gateway_id, [])],
-                        key=lambda item: device_board.STATUS_ORDER[item["board_status"]])
-        result.setdefault(str(box["unit_id"]), []).append({
-            "gateway_id": gateway_id,
-            "name": box["name"],
-            "label": worst["link_state_label"] or worst["data_status_label"],
-            "attention": worst["board_status"] != "NORMAL",
-        })
+    for item in device_board.devices(tx)["items"]:
+        if item["kind"] == "GATEWAY" and item["unit_id"]:
+            result.setdefault(str(item["unit_id"]), []).append({
+                "gateway_id": item["gateway_id"],
+                "name": item["name"],
+                "label": item["state_label"],
+                **{key: item[key] for key in (
+                    "state", "state_text", "next_action", "next_device_id", "attention",
+                )},
+            })
     return result
+
+
+def _cameras(tx, station_id, units):
+    """(登记过的相机数, 有视角对着的地块)。相机含已拆除的：拆完还要能看旧照片。
+    看不到任何地块的人没有摄像头。建相机表的迁移 120 还没执行时相机数为 None，不能让基地页报错。"""
+    if not any(u["unit_type"] == "FIELD" for u in units):
+        return 0, set()
+    if not tx.one("SELECT to_regclass('farm.cameras') IS NOT NULL AS ready")["ready"]:
+        return None, set()
+    total = tx.one("SELECT count(*) AS n FROM farm.cameras WHERE organization_id=%s AND station_id=%s",
+                   (tx.org, station_id))["n"]
+    if not total:
+        return 0, set()
+    rows = tx.all(
+        """SELECT DISTINCT unit_id FROM (
+            SELECT DISTINCT ON (v.camera_id,v.preset_no) v.unit_id FROM farm.camera_views v
+            JOIN farm.cameras c ON c.camera_id=v.camera_id
+            WHERE v.organization_id=%s AND c.organization_id=%s AND c.station_id=%s
+            ORDER BY v.camera_id,v.preset_no,v.created_at DESC,v.view_id DESC) latest""",
+        (tx.org, tx.org, station_id),
+    )
+    return total, {row["unit_id"] for row in rows}
 
 
 def _base(station, units, boxes):
@@ -164,6 +164,7 @@ def detail(tx, station_id) -> dict:
         " WHERE organization_id=%s AND station_id=%s",
         (tx.org, station_id),
     ) if "iot.weather.read" in tx.permissions() else None
+    cameras, watched = _cameras(tx, station_id, units)
     return {
         **_base(station, units, boxes),
         # 坐标和监测范围与后台基地接口同形：坐标是数字，范围原样给
@@ -176,9 +177,12 @@ def detail(tx, station_id) -> dict:
             {
                 **{key: value for key, value in u.items() if key != "station_id"},
                 "boxes": None if boxes is None else boxes.get(str(u["unit_id"]), []),
+                # 有没有摄像头视角（每个相机位置的最新版本）对着这块地
+                "has_cameras": u["unit_type"] == "FIELD" and u["unit_id"] in watched,
             }
             for u in units
         ],
         # 已登记成气象来源的测点数（不含天气预报）；没有 iot.weather.read 时为 0
         "weather_sources": weather["n"] if weather else 0,
+        "cameras": cameras,
     }

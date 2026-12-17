@@ -35,6 +35,8 @@ export type Unit = {
   cycle_open: boolean | null
   /** 没有看设备权限时为 null，没有盒子时为空数组。 */
   boxes: UnitBox[] | null
+  /** 有没有摄像头视角对着这块地；塘恒为 false。 */
+  has_cameras: boolean
 }
 export type BaseGroup = { group_id: string; name: string; status: 'ACTIVE' | 'INACTIVE'; version: number; can_add: boolean }
 export type BaseDetail = Base & {
@@ -42,6 +44,8 @@ export type BaseDetail = Base & {
   /** 这个人的范围是否包含整个基地。 */
   whole_station: boolean
   groups: BaseGroup[]; units: Unit[]; weather_sources: number
+  /** 登记过的相机数，含已拆除的；看不到地块的人为 0，平台还没有摄像头功能时为 null。 */
+  cameras: number | null
 }
 /** 建基地返回的资料；启用没成功时 status 是 INACTIVE。 */
 export type SavedBase = { station_id: string; station_code: string; organization_id: string; name: string; status: Base['status']; version: number }

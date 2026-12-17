@@ -17,6 +17,7 @@ from . import (
     alert_delivery,
     alert_engine,
     alert_weather,
+    camera_routine,
     insurer_notify,
     kb_recognition_worker,
     koi_alerts,
@@ -41,6 +42,7 @@ TASKS = {
     "koi-routine": "锦鲤鱼池例行任务（开启默认预警、生成每日摘要、清除作废视频文件）",
     "kb-recognition": "病虫害拍照识别",
     "ai-reports": "AI 分析报告生成",
+    "camera-routine": "果园摄像头例行任务（生成拍照轮次）",
 }
 
 
@@ -114,6 +116,10 @@ def check_task_scope(service, task, *, actor_id, company_id, station_id=None, al
             koi_manual.require_koi(tx)
             tx.require("iot.telemetry.read")
             tx.require("iot.alerts.configure")
+        elif task == "camera-routine":
+            if not tx.one("SELECT 1 FROM farm.cameras WHERE organization_id=%s AND status='ACTIVE' LIMIT 1",
+                          (tx.org,)):
+                raise RuntimeError("这家公司没有在用的相机")
 
     service.run({"user_id": actor_id, "_independent_runtime_task": True}, company_id, read)
 
@@ -356,6 +362,10 @@ def run_once(service, task, *, interval_seconds, actor_id=None, company_id=None,
         return notify_once(service, actor, company_id, now=now)
     if task == "koi-routine":
         return koi_routine_once(service, actor, company_id, now=now)
+    if task == "camera-routine":
+        result = camera_routine.camera_routine_once(service, actor, company_id, now=now)
+        # 补上公司轮转认的失败标记，有盒子出错时这一轮不会报成“已结束”
+        return {**result, "status": "FAILED"} if result.get("state") == "failed" else result
     return refresh_weather_once(
         service, actor, company_id, station_id, interval_seconds=interval_seconds, now=now
     )

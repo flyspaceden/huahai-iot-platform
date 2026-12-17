@@ -28,7 +28,6 @@ def board(phase, contact_age, gateway_last=()):
     ("phase", "age", "state", "label", "counted"),
     [
         ("DRAFT", None, "NOT_SET_UP", "还没装好", "NOT_INSTALLED"),
-        ("CANCELLED", None, "NOT_SET_UP", "还没装好", "NOT_INSTALLED"),
         ("READY", timedelta(seconds=30), "ONLINE", "已上线，待加探头", "NORMAL"),
         ("READY", timedelta(minutes=30), "ONLINE", "已上线，待加探头", "NORMAL"),
         # 联系过平台，但安装没做完：仍是没装好
@@ -51,11 +50,18 @@ def test_box_without_probe_or_readings(scene, phase, age, state, label, counted)
     assert box["last_data_at"] is None
 
 
+def test_cancelled_box_that_never_arrived_is_not_listed(scene):  # noqa: F811
+    scene["SENSOR"].clear()
+    link = [{"gateway_id": GATEWAY, "onboarding_phase": "CANCELLED", "last_contact_at": None}]
+    assert device_board.devices(FakeTx([], [], link), now=NOW)["items"] == []
+
+
 def test_other_boxes_are_unchanged(scene):  # noqa: F811
-    unchanged = {"link_state": None, "link_state_label": None, "last_contact_at": None}
+    unchanged = {"link_state": None, "link_state_label": None}
     # 有探头
     box, _, _ = board("DRAFT", timedelta(minutes=1))
     assert unchanged.items() <= box.items() and box["board_status"] == "NO_DATA"
+    assert box["last_contact_at"] == NOW - timedelta(minutes=1)  # 最近联系时间每台盒子都给
     # 有探头，但安装待核实（部署为空）
     scene["SENSOR"][:] = [{**row, "current_deployment": None} for row in scene["SENSOR"]]
     box, _, _ = board("READY", timedelta(minutes=1))

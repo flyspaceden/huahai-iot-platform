@@ -12,6 +12,7 @@ from uuid import UUID
 from . import collection_service as collection
 from . import collection_timeline as timeline
 from . import pond_map_service as identity
+from .repository import fail
 
 COMPANY_VIEW = "collection.read"
 POND_VIEW = "iot.telemetry.read"  # 能看这口塘数据的人，就能看塘里的设备
@@ -19,7 +20,10 @@ DEFAULT_INTERVAL = 30  # 与 sensor_configuration 的默认采集间隔一致
 
 
 def company_wide(tx) -> bool:
-    """True = 设备负责人（全公司）；False = 按塘范围的普通成员；两者都不是 → 403。"""
+    """True = 设备负责人（全公司）；False = 按塘范围的普通成员；两者都不是 → 403。
+    保险查看替身不能走养殖公司的设备接口 → 404。"""
+    if tx.membership().get("role_code") == "INSURER_VIEWER":
+        fail()
     if COMPANY_VIEW in tx.permissions():
         return True
     tx.require(POND_VIEW)
@@ -93,8 +97,10 @@ class Probe:
     device: dict | None
     # 这只探头在现在这个位置上、每个通道最近一条读数（不看质量、不看通道现在停没停用）
     readings: list[dict] = field(default_factory=list)
+    # 小程序旧字段 data_status 用的口径：只算 installed_at 以后的；新状态用 last_reading_at
     last_data_at: datetime | None = None
     expected: list[dict] | None = None  # 只给设备负责人
+    registered_at: datetime | None = None  # 第一次登记的时间；现在接的不是当初那台盒子时为 None
 
     @property
     def installed(self) -> bool:
@@ -103,6 +109,17 @@ class Probe:
     @property
     def installed_at(self) -> datetime | None:
         return when((self.installation or {}).get("valid_from"))
+
+    @property
+    def attached_at(self) -> datetime | None:
+        """什么时候接到这台盒子上的。按塘登记的探头每存一版设置就重记一次登记时间，
+        installed_at 会跟着变，所以用第一次登记的。"""
+        planned = (self.installation or {}).get("assignment_basis") == "REGISTERED_PLAN"
+        return (self.registered_at if planned else None) or self.installed_at
+
+    @property
+    def last_reading_at(self) -> datetime | None:
+        return max((row["observed_at"] for row in self.readings), default=None)
 
     @property
     def deployed_at(self) -> datetime | None:
@@ -235,7 +252,7 @@ def _own_readings(probe, readings):
     没有就是没有，不拿盒子的心跳或别的探头的数据顶替。"""
     if not probe.installation or not probe.asset_id:
         return []
-    since = max((at for at in (probe.installed_at, probe.deployed_at) if at is not None), default=None)
+    since = max((at for at in (probe.attached_at, probe.deployed_at) if at is not None), default=None)
     latest = {}
     for row in readings.get((str(probe.gateway_id), probe.asset_id), []):
         owner, at = row["physical_asset_id"], when(row["observed_at"])
@@ -395,10 +412,14 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
             unit=units[str(deployment["unit_id"])] if deployment else None,
             needs_review=review,
             device=devices[gateway].get(technical),
+            registered_at=when(sensor["registered_at"]) if gateway == str(sensor["origin_gateway_id"]) else None,
             expected=expected(("SENSOR", str(sensor["physical_asset_id"])), ("GATEWAY", gateway)),
         )
         probe.readings = _own_readings(probe, readings)
-        probe.last_data_at = max((row["observed_at"] for row in probe.readings), default=None)
+        probe.last_data_at = max((
+            row["observed_at"] for row in probe.readings
+            if probe.installed_at is None or row["observed_at"] >= probe.installed_at
+        ), default=None)
         probes[probe.device_id] = probe
     return Facts(wide, boxes, probes)
 

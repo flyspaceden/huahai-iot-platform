@@ -97,6 +97,8 @@ def test_complete_candidate_replaces_server_log_and_preserves_original_boundarie
         start = body.index('        location ~ "^/api/iot/admin/v1/' + segment)
         end = body.index("\n        }\n", start) + len("\n        }\n")
         body = body[:start] + body[end:]
+    start = body.index("    # 摄像头收图")
+    body = body[:start] + body[body.index("    location /api/iot/control/ {", start):]
     body = body.replace("$huahai_farm_admin_route_allowed", "$huahai_admin_route_allowed")
     body = body.replace("limit_except GET POST PATCH PUT", "limit_except GET POST PATCH")
     body = body.replace("\n\n\n        if", "\n        if")

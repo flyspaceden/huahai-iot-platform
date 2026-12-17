@@ -316,6 +316,44 @@ def test_explicit_task_units_are_separate_nonroot_candidates(task):
         assert f"farm-{task}.env" in text and "%i" not in text
 
 
+def test_camera_intake_routes_in_both_layers():
+    prefix = r"location ~ \"\^/api/iot/control/v1/devices/\[A-Za-z0-9\]\[A-Za-z0-9_.:-\]\{0,63\}"
+    for hop, upstream in [("edge", "http://<中继内网IP>:18081"), ("relay", "http://127.0.0.1:8097")]:
+        text = (ASSETS / f"nginx-admin-{hop}-farm-vhost.conf.example").read_text()
+        fallback = text.index("location /api/iot/control/ { return 404; }")
+        for suffix, method, size in [
+            ("/camera-plan$", "GET", "1k"),
+            ("/camera-uploads$", "POST", "64k"),
+            (f"/camera-uploads/{UUID_PATTERN}/content$", "PUT", "4m"),
+        ]:
+            found = re.findall(prefix + re.escape(suffix) + r'" \{\n.*?\n    \}', text, re.S)
+            assert len(found) == 1 and text.index(found[0]) < fallback
+            block = found[0]
+            for line in [f"limit_except {method} {{ deny all; }}", f"client_max_body_size {size};",
+                         f"proxy_pass {upstream};", "access_log off;",
+                         "limit_req zone=huahai_admin_requests burst=40 nodelay;"]:
+                assert line in block
+            if method == "PUT":
+                for line in ["proxy_request_buffering off;", "proxy_read_timeout 120s;",
+                             "proxy_send_timeout 120s;"]:
+                    assert line in block
+
+
+def test_camera_units_are_hardened():
+    intake = (ASSETS / "huahai-camera-intake.service.example").read_text()
+    routine = (ASSETS / "huahai-farm-camera-routine.service.example").read_text()
+    for text in (intake, routine):
+        assert {"NoNewPrivileges=true", "ProtectSystem=strict"} <= set(text.splitlines())
+    for line in ["User=huahai-camera-intake", "Group=huahai-camera-intake", "RequiresMountsFor=/data",
+                 "ReadWritePaths=/data/huahai-camera/photos",
+                 # 照片文件要 0640（后台经组权限读）；0077 会把组权限去掉
+                 "UMask=0027"]:
+        assert line in intake.splitlines()
+    assert ("huahai_iot_farm.camera_intake_app:create_camera_intake_app --factory "
+            "--host 127.0.0.1 --port 8097 --no-access-log") in intake
+    assert "--task camera-routine " in routine and "--all-companies --execute" in routine
+
+
 def test_environment_examples_contain_only_paths_switches_and_required_empty_parameters():
     common = (ASSETS / "farm-common.env.example").read_text()
     assert "HUAI_FARM_PRIVATE_STORAGE_ROOT=/var/lib/huahai-iot-admin/farm-media" in common

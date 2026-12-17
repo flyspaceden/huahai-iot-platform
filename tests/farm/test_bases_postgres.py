@@ -10,11 +10,12 @@ from uuid import UUID, uuid4
 import pytest
 from field_scene import make_field, member_with
 from insurer_scene import grant, ins, platform, scene  # noqa: F401
-from people_scene import data, new_phone
+from people_scene import command, data, new_phone
+from test_camera_registry_postgres import camera, make_box
 from test_insurer_records_postgres import _stock
 from test_koi_fast_series_045_postgres import gateway
 
-from huahai_iot_farm import bases
+from huahai_iot_farm import bases, device_board
 from huahai_iot_farm import collection_models as cm
 from huahai_iot_farm import collection_repository as collection_repo
 from huahai_iot_farm import collection_service as collection
@@ -53,8 +54,8 @@ def add_box(ins, unit_id, name, *, seen=True, cancelled=False):  # noqa: F811
             )
         c.execute(
             "INSERT INTO farm.gateway_pond_targets(organization_id,station_id,unit_id,gateway_id,recorded_by,"
-            "onboarding_id) VALUES(%s,%s,%s,%s,%s,%s)",
-            (ins.org, ins.station, unit_id, box, ins.admin, session),
+            "onboarding_id,recorded_at) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+            (ins.org, ins.station, unit_id, box, ins.admin, session, now - timedelta(hours=3)),
         )
     return box, configs[1]["config"]
 
@@ -66,7 +67,7 @@ def register_probe(ins, box, config):  # noqa: F811
             client_command_id=uuid4(), reason="测试登记",
             expected=collection_repo.expected(tx, {("GATEWAY", box)}),
             gateway_id=box, config_revision=1, technical_asset_id=config["devices"][0]["asset_id"],
-            occurred_at=datetime.now(UTC), name="溶氧探头"))
+            occurred_at=datetime.now(UTC) - timedelta(hours=2), name="溶氧探头"))
 
     ins.repository().run(UUID(ins.s.ids.people["超管"]), UUID(ins.org), apply)
 
@@ -81,12 +82,14 @@ class InsurerStandIn:
     def get(self, url):
         ins = self.ins  # noqa: F811
         codes = CATEGORY_PERMISSIONS["PROFILE"] | CATEGORY_PERMISSIONS["DEVICES"]
-        tail = url.split("/bases", 1)[1].strip("/")
+        if url.endswith("/device-board"):
+            read = device_board.devices
+        else:
+            tail = url.split("/bases", 1)[1].strip("/")
+            read = (lambda tx: bases.detail(tx, tail)) if tail else bases.listing
         view = InsurerView(ins.insurer["insurer_id"], (ins.pond_a,), codes)
         try:
-            ins.repository().run(ins.person, ins.org,
-                                 lambda tx: bases.detail(tx, tail) if tail else bases.listing(tx),
-                                 insurer_view=view, read_only=True)
+            ins.repository().run(ins.person, ins.org, read, insurer_view=view, read_only=True)
         except FarmError as error:
             return SimpleNamespace(status_code=error.status)
         return SimpleNamespace(status_code=200)
@@ -133,7 +136,7 @@ def places(ins):  # noqa: F811
     s.person("全公司场长", "MANAGER", phone=new_phone(), scope_mode="ALL_COMPANY")
     s.person("空组组长", "MANAGER", phone=new_phone(), scopes=[("group", str(empty_group))])
     return SimpleNamespace(
-        path=s.path, owner=ins.farm, group_member=s.client("组员"),
+        scene=s, path=s.path, owner=ins.farm, group_member=s.client("组员"),
         empty_group_member=s.client("空组组长"), whole_company=s.client("全公司场长"),
         platform=s.client("platform"),
         no_device=member_with(ins, ["production.read"], units=[ins.pond_a]),
@@ -147,19 +150,37 @@ def test_owner_sees_places_and_box_state(places):
     path = places.path
     base = by_id(data(places.owner.get(path("/bases"))), places.station)
     assert (base["pond_count"], base["field_count"]) == (2, 1)
-    assert base["boxes"] == {"total": 2, "attention": 1}
+    assert base["boxes"] == {"total": 2, "attention": 2}
     detail = data(places.owner.get(path(f"/bases/{places.station}")))
     assert unit(detail, "荔枝一区")["crop_name"] == "荔枝"
     assert unit(detail, "1号塘")["raising"] == "南美白对虾"
     assert unit(detail, "1号塘")["boxes"][0]["attention"] is True and detail["whole_station"] is True
     # 盒子自己正常、探头没数据：说的是探头的状态
-    assert unit(detail, "1号塘")["boxes"][0]["label"] == "从未收到数据"
-    assert unit(detail, "荔枝一区")["boxes"][0]["label"] == "正常"
+    assert unit(detail, "1号塘")["boxes"][0]["label"] == "探头没数据"
+    assert unit(detail, "1号塘")["boxes"][0]["state_text"] == "溶氧探头没有读数"
+    assert unit(detail, "荔枝一区")["boxes"][0]["label"] == "待加探头"
     assert unit(detail, "2号塘")["boxes"] == []  # 取消接入的不列
     assert unit(detail, "1号塘")["cycle_open"] is True and unit(detail, "2号塘")["cycle_open"] is False
     assert detail["weather_sources"] == 1
     # 有塘的组和还没有塘的组都列
     assert {"单独一组", "空组"} <= {g["name"] for g in detail["groups"]}
+
+
+def test_device_board_agrees_with_the_base_list_and_page(places):
+    path = places.path
+    for person in (places.owner, places.group_member):
+        board = {item["gateway_id"]: item for item in data(person.get(path("/device-board")))["items"]
+                 if item["kind"] == "GATEWAY"}
+        detail = data(person.get(path(f"/bases/{places.station}")))
+        shown = {box["gateway_id"]: box for u in detail["units"] for box in u["boxes"]}
+        placed = {key: item for key, item in board.items() if item["unit_id"]}
+        assert shown and shown.keys() == placed.keys()  # 取消接入的盒子两边都没有
+        for key, box in shown.items():
+            assert (box["state"], box["label"], box["attention"]) == tuple(
+                placed[key][field] for field in ("state", "state_label", "attention"))
+        counted = {"total": len(placed), "attention": sum(item["attention"] for item in placed.values())}
+        assert detail["boxes"] == counted
+        assert by_id(data(person.get(path("/bases"))), places.station)["boxes"] == counted
 
 
 def test_group_member_sees_only_own_ponds(places):
@@ -196,6 +217,7 @@ def test_unreachable_bases_are_not_found(places):
     assert places.group_member.get(path(f"/bases/{places.other_station}")).status_code == 404
     assert places.owner.get(path(f"/bases/{places.foreign_station}")).status_code == 404
     assert places.insurer.get(path("/bases")).status_code == 404
+    assert places.insurer.get(path("/device-board")).status_code == 404
     assert places.insurer.get(path(f"/bases/{places.station}")).status_code == 404
     # 保险人员本人没有公司会话：所有公司路由统一在进门处 403
     assert places.insurer_person.get(path("/bases")).status_code == 403
@@ -208,3 +230,35 @@ def test_member_without_device_permission_gets_no_box_state(places):
     assert unit(detail, "1号塘")["boxes"] is None
     # 只分到一口塘：看得到塘所在的组，但不能在里面新建
     assert [(g["name"], g["can_add"]) for g in detail["groups"]] == [("单独一组", False)]
+
+
+def test_cameras_are_counted_and_point_at_their_field(places):
+    path, url = places.path, places.path(f"/bases/{places.station}")
+    before = data(places.owner.get(url))
+    assert before["cameras"] == 0 and not any(u["has_cameras"] for u in before["units"])
+    field = unit(before, "荔枝一区")["unit_id"]
+    cameras = path(f"/units/{field}/cameras")
+    one = data(places.owner.post(cameras, json=camera(make_box(places.station))))
+    assert data(places.owner.post(path(f"/units/{field}/camera-views"), json=command(
+        camera_id=one["camera_id"], preset_no=None, purpose="PANORAMA", name="北全景")))["active"] is True
+    # 拆掉的也算：以前的照片还要能看
+    data(places.owner.put(f"{cameras}/{one['camera_id']}", json=command(
+        expected_version=1, model=one["model"], lan_address=one["lan_address"], status="REMOVED")))
+    after = data(places.owner.get(url))
+    assert after["cameras"] == 1
+    assert [u["name"] for u in after["units"] if u["has_cameras"]] == ["荔枝一区"]
+    assert data(places.owner.get(path(f"/bases/{places.other_station}")))["cameras"] == 0
+    # 只管一口塘的人看不到地块，也就没有摄像头
+    only_pond = data(places.group_member.get(url))
+    assert only_pond["cameras"] == 0 and [u["has_cameras"] for u in only_pond["units"]] == [False]
+    # 别家公司的负责人看不到这个基地
+    s, org = places.scene, uuid4()
+    with platform() as c:
+        c.execute("INSERT INTO iot.organizations(organization_id,name) VALUES(%s,'示例果园二')", (org,))
+        c.execute("UPDATE iot.organizations SET status='ACTIVE' WHERE organization_id=%s", (org,))
+    mine, s.ids.org = s.ids.org, org
+    s.person("别家负责人", "COMPANY_ADMIN", phone=new_phone(), scope_mode="ALL_COMPANY", owner_of=True)
+    stranger = s.client("别家负责人")
+    assert stranger.get(s.path(f"/bases/{places.station}")).status_code == 404
+    s.ids.org = mine
+    assert stranger.get(url).status_code in (403, 404)

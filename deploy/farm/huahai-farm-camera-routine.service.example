@@ -1,0 +1,46 @@
+[Unit]
+Description=华海农事 果园摄像头例行任务：按拍照计划生成轮次（多公司候选，未启用）
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=huahai-iot-admin
+Group=huahai-iot-admin
+WorkingDirectory=/opt/huahai-iot-platform
+EnvironmentFile=/etc/huahai-iot-admin/farm-common.env
+EnvironmentFile=/etc/huahai-iot-admin/farm-camera-routine.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_farm.runtime_tasks --task camera-routine --interval-seconds ${HUAI_FARM_TASK_INTERVAL_SECONDS} --all-companies --execute
+Restart=on-failure
+RestartSec=5s
+# 本任务不外呼，只写数据库；停止等待时间与其他任务统一取660秒。
+TimeoutStopSec=660s
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+# 与其他农事任务同一服务用户和状态目录；本任务不读写照片文件。
+StateDirectory=huahai-iot-admin
+StateDirectoryMode=0700
+LogsDirectory=huahai-iot-admin
+LogsDirectoryMode=0700
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target
