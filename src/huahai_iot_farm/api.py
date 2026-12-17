@@ -13,7 +13,7 @@ from typing import Literal
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, FastAPI, Request
+from fastapi import APIRouter, BackgroundTasks, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 import psycopg
@@ -53,6 +53,8 @@ from . import (
     managed_directory,
     company_owners,
     device_board,
+    camera_registry,
+    camera_section,
     field_profiles,
     overview,
     photo_dates,
@@ -795,6 +797,65 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
         request: Request, organization_id: UUID, unit_id: UUID, body: field_profiles.FieldProfileSave
     ):
         return run(request, organization_id, lambda tx: field_profiles.save(tx, unit_id, body), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/cameras")
+    def unit_camera_section(request: Request, organization_id: UUID, unit_id: UUID):
+        now = camera_section.current_time()
+        return run(request, organization_id, lambda tx: camera_section.section(tx, unit_id, now=now))
+
+    @router.get(ORG_PATH + "/units/{unit_id}/camera-photos")
+    def unit_camera_photos(
+        request: Request, organization_id: UUID, unit_id: UUID, camera_id: UUID,
+        preset_no: int | None = Query(default=None, ge=1, le=300),
+        before: str | None = Query(default=None, max_length=100),
+        limit: int = Query(default=30, ge=1, le=60),
+    ):
+        return run(request, organization_id, lambda tx: camera_section.photos(
+            tx, unit_id, camera_id, preset_no, before=before, limit=limit))
+
+    @router.post(ORG_PATH + "/units/{unit_id}/cameras")
+    def unit_camera_create(
+        request: Request, organization_id: UUID, unit_id: UUID, body: camera_registry.CameraCreate
+    ):
+        return run(request, organization_id, lambda tx: camera_registry.create_camera(tx, unit_id, body), True)
+
+    @router.put(ORG_PATH + "/units/{unit_id}/cameras/{camera_id}")
+    def unit_camera_update(
+        request: Request, organization_id: UUID, unit_id: UUID, camera_id: UUID,
+        body: camera_registry.CameraUpdate,
+    ):
+        return run(
+            request, organization_id, lambda tx: camera_registry.update_camera(tx, unit_id, camera_id, body), True
+        )
+
+    @router.post(ORG_PATH + "/units/{unit_id}/camera-views")
+    def unit_camera_view_add(
+        request: Request, organization_id: UUID, unit_id: UUID, body: camera_registry.ViewCreate
+    ):
+        return run(request, organization_id, lambda tx: camera_registry.add_view(tx, unit_id, body), True)
+
+    @router.post(ORG_PATH + "/units/{unit_id}/sample-trees")
+    def unit_sample_tree_create(
+        request: Request, organization_id: UUID, unit_id: UUID, body: camera_registry.TreeCreate
+    ):
+        return run(request, organization_id, lambda tx: camera_registry.create_tree(tx, unit_id, body), True)
+
+    @router.put(ORG_PATH + "/units/{unit_id}/sample-trees/{tree_id}")
+    def unit_sample_tree_update(
+        request: Request, organization_id: UUID, unit_id: UUID, tree_id: UUID, body: camera_registry.TreeUpdate
+    ):
+        return run(
+            request, organization_id, lambda tx: camera_registry.update_tree(tx, unit_id, tree_id, body), True
+        )
+
+    @router.put(ORG_PATH + "/units/{unit_id}/camera-boxes/{gateway_id}/schedule")
+    def unit_camera_schedule_save(
+        request: Request, organization_id: UUID, unit_id: UUID, gateway_id: UUID,
+        body: camera_registry.ScheduleSave,
+    ):
+        return run(
+            request, organization_id, lambda tx: camera_registry.save_schedule(tx, unit_id, gateway_id, body), True
+        )
 
     @router.get(ORG_PATH + "/units/{unit_id}/profile-history")
     def unit_profile_history(request: Request, organization_id: UUID, unit_id: UUID):
@@ -2749,6 +2810,10 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
 
             asset = service.run(actor, organization_id, read)
             path = service.private_storage_root / str(asset_id)
+            if asset.get("upload_purpose") in {"CAMERA_PHOTO", "CAMERA_THUMB"}:
+                if service.camera_storage_root is None:
+                    fail("CAMERA_STORAGE_UNAVAILABLE", "摄像头照片目录尚未配置，请联系管理员", 503)
+                path = service.camera_storage_root / str(asset_id)
             if asset.get("upload_purpose") == "REPORT_STANDARD_SOURCE":
                 from .quality_standard_source import original_bytes
 
