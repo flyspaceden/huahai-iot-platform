@@ -1,0 +1,41 @@
+/* 平台运维三页。骨架用 devices.css，这里只放这三页自己的。 */
+.ops { gap: var(--sp-16); }
+.ops .devices-section { margin-top: var(--sp-8); }
+.ops-notice { margin: 0; padding: var(--sp-12) var(--sp-20); border-radius: var(--r-10); background: var(--ok-weak); overflow-wrap: anywhere; }
+.ops-search { display: flex; gap: var(--sp-8); }
+.ops-search > input { width: 240px; min-width: 0; }
+.ops-more { align-self: center; }
+
+.ops-boxes { display: grid; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; }
+.ops-boxes > li { display: grid; justify-items: start; min-width: 0; overflow-wrap: anywhere; }
+.ops-boxes button { height: auto; padding-inline: 0; text-align: left; white-space: normal; }
+
+.ops-gateway__name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); min-width: 0; }
+.ops-gateway__name > h2 { overflow-wrap: anywhere; }
+.ops-gateway__name > .devices-muted { flex: 1 0 100%; overflow-wrap: anywhere; }
+/* 更多菜单要伸出卡片 */
+.ops-gateway.box-card { overflow: visible; }
+.ops-stages { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-8); margin: 0; padding: var(--sp-8) var(--sp-20) var(--sp-16); list-style: none; }
+.ops-stages > li { display: grid; align-content: start; gap: var(--sp-4); padding-top: var(--sp-8); border-top: 3px solid var(--line); overflow-wrap: anywhere; }
+.ops-stages > [data-state="done"] { border-color: var(--accent); }
+.ops-stages > [data-state="todo"] > strong { color: var(--muted); }
+.ops-stages > [data-state="stopped"] { border-color: var(--crit); color: var(--crit-ink); }
+.ops-gateway__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-12) var(--sp-20); border-top: 1px solid var(--line); }
+.ops-legacy { display: grid; gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }
+.ops-legacy > li { display: grid; overflow-wrap: anywhere; }
+
+.ops-model { display: grid; }
+.ops-section-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--sp-8) var(--sp-16); margin-bottom: var(--sp-12); }
+.ops-section-head > h2 { margin: 0; font-size: var(--fs-16); font-weight: var(--fw-semibold); }
+.ops-section-head > .ds-field { width: 260px; max-width: 100%; }
+.ops-form { display: grid; gap: var(--sp-16); min-width: 0; }
+.ops-place { flex: 1 1 100%; min-width: 0; }
+.ops-try { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--sp-12); min-width: 0; }
+.ops-try > * { min-width: 0; }
+
+@media (max-width: 640px) {
+  .ops .ds-page-header__actions:has(.ops-search), .ops-search { flex: 1 1 100%; width: 100%; }
+  .ops-search > input { flex: 1; width: auto; }
+  .ops-stages, .ops-gateway__foot { padding-inline: var(--sp-16); }
+  .ops-section-head > .ds-field { width: 100%; }
+}

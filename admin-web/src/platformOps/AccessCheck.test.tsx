@@ -1,0 +1,135 @@
+// 接入排查：断在哪一段、按钮跟 actions 走、要确认的再确认、结果不明原样重发。
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { PlatformGateway } from '../devices/devices.api'
+import { ids } from '../test/devicesMock'
+import { platformGateway, platformGateways, platformRequest, requestId } from '../test/platformOpsMock'
+import { AccessCheck } from './AccessCheck'
+
+const api = vi.hoisted(() => ({ mode: 'api', read: vi.fn(), mutate: vi.fn() }))
+vi.mock('../api', () => ({ adminApi: api }))
+let items: PlatformGateway[], next: string | null
+const failure = (reasonCode: string, status: number) => Object.assign(new Error('服务端的话'), { reasonCode, status })
+beforeEach(() => {
+  items = platformGateways(); next = null
+  window.history.replaceState(null, '', '/?workspace=access-check')
+  api.read.mockReset().mockImplementation(async () => ({ items, next_cursor: next }))
+  api.mutate.mockReset().mockImplementation(async (_path, _method, body) => ({ action: body.action, request_id: null, session_id: null, gateway: items.find(item => _path.includes(item.gateway_id)) }))
+})
+const card = async (name: string) => within(await screen.findByRole('region', { name }))
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+const more = async (name: string, item: string) => { fireEvent.click((await card(name)).getByRole('button', { name: '更多：' + name })); fireEvent.click(screen.getByRole('menuitem', { name: item })) }
+const menu = async (name: string) => { const own = await card(name); fireEvent.click(own.getByRole('button', { name: '更多：' + name })); return own.getAllByRole('menuitem').map(item => item.textContent) }
+const reason = (value = '现场换了板子') => fireEvent.change(screen.getByLabelText(/原因/), { target: { value } })
+const search = (value: string) => { fireEvent.change(screen.getByRole('searchbox'), { target: { value } }); fireEvent.submit(screen.getByRole('search')) }
+
+it('三段标出断在哪；离线的写要到现场插电脑处理，没有重发按钮', async () => {
+  render(<AccessCheck />)
+  const offline = await card('3 号塘的盒子')
+  const stages = offline.getAllByRole('listitem')
+  expect(stages.map(item => item.dataset.state)).toEqual(['done', 'stopped', 'todo'])
+  expect(stages[1]).toHaveTextContent('断在这里')
+  expect(offline.getByText('要到现场插电脑处理')).toBeInTheDocument()
+  expect(offline.queryByRole('button', { name: /重新发接入凭据/ })).not.toBeInTheDocument()
+  expect((await card('装到一半的盒子')).getAllByRole('listitem')[0].dataset.state).toBe('stopped')
+})
+
+it('按钮只看 actions', async () => {
+  items = [platformGateway({ name: '甲', auth_status: 'QUARANTINED', reissue_blocked: null, actions: ['RELEASE'] }), platformGateway({ gateway_id: ids.otherBox, name: '乙', auth_status: 'REVOKED', reissue_blocked: null, actions: [] }), platformGateways()[2]]
+  render(<AccessCheck />)
+  expect(await menu('甲')).toEqual(['解除隔离'])
+  const gone = await card('乙')
+  expect(gone.getByText('接入已撤销')).toBeInTheDocument()
+  expect(gone.getAllByRole('button').map(item => item.textContent)).toEqual(['看盒子'])
+  expect((await card('正常的盒子')).getByRole('button', { name: /重新发接入凭据/ })).toBeInTheDocument()
+  expect(await menu('正常的盒子')).toEqual(['申请记录', '停用旧版登记', '撤销接入'])
+})
+
+it('查任意公司的盒子：记在地址栏，从地址栏带来的直接查，翻页接着列', async () => {
+  window.history.replaceState(null, '', '/?workspace=access-check&q=SN-TEST-3'); next = ids.box
+  render(<AccessCheck />)
+  expect(screen.getByRole('searchbox')).toHaveValue('SN-TEST-3')
+  await card('3 号塘的盒子')
+  expect(api.read).toHaveBeenLastCalledWith('/device-platform/gateways?q=SN-TEST-3')
+  items = [platformGateway({ gateway_id: ids.station, name: '下一页的盒子' })]; next = null
+  press('再看一些')
+  await card('下一页的盒子'); await card('3 号塘的盒子')
+  expect(api.read).toHaveBeenLastCalledWith('/device-platform/gateways?q=SN-TEST-3&cursor=' + ids.box)
+  search(' 甲塘 ')
+  await waitFor(() => expect(api.read).toHaveBeenLastCalledWith('/device-platform/gateways?q=' + encodeURIComponent('甲塘')))
+  expect(new URLSearchParams(window.location.search).get('q')).toBe('甲塘')
+})
+
+it('先发出的查询晚回来，不盖掉后一次的', async () => {
+  render(<AccessCheck />); await card('3 号塘的盒子')
+  let late: (value: unknown) => void = () => {}
+  api.read.mockImplementationOnce(() => new Promise(resolve => { late = resolve })).mockImplementationOnce(async () => ({ items: [platformGateway({ name: '后查的' })], next_cursor: null }))
+  search('先查'); search('后查')
+  await card('后查的')
+  await act(async () => late({ items: [platformGateway({ name: '先查的' })], next_cursor: null }))
+  expect(screen.queryByRole('region', { name: '先查的' })).not.toBeInTheDocument()
+})
+
+it('看盒子：换到那家公司', async () => {
+  render(<AccessCheck />)
+  fireEvent.click((await card('3 号塘的盒子')).getByRole('button', { name: /看盒子/ }))
+  const query = new URLSearchParams(window.location.search)
+  expect([query.get('workspace'), query.get('company_id'), query.get('device_id')]).toEqual(['device', ids.otherOrg, ids.box])
+})
+
+it.each([['隔离', 'QUARANTINE', '隔离后盒子连不上平台，解除后恢复'], ['解除隔离', 'RELEASE', '解除后盒子可以重新连上平台'], ['撤销接入', 'REVOKE', '撤销后这台盒子不能再接入平台']])('%s：先填原因，再确认一次才提交', async (label, action, warning) => {
+  items = [platformGateway({ actions: ['QUARANTINE', 'RELEASE', 'REVOKE'] })]
+  render(<AccessCheck />)
+  await more('3 号塘的盒子', label)
+  expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled()
+  reason(); press('下一步')
+  expect(screen.getByText(new RegExp(warning))).toBeInTheDocument()
+  expect(api.mutate).not.toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: '确认' + label })).toBeDisabled()
+  fireEvent.click(screen.getByRole('checkbox')); press('确认' + label)
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(api.mutate).toHaveBeenCalledExactlyOnceWith(`/device-platform/gateways/${ids.box}/actions`, 'POST', { action, version: 7, reason: '现场换了板子' }, { version: 7, idempotencyKey: expect.any(String) })
+})
+
+it('批准带申请编号和那条申请的版本；做完换成新的一行', async () => {
+  const last = platformGateways()[2], done = platformGateway({ ...last, requests: [platformRequest({ status: 'APPLIED', can_approve: false })], actions: ['REISSUE'] })
+  api.mutate.mockResolvedValue({ action: 'APPROVE', request_id: requestId, session_id: null, gateway: done })
+  render(<AccessCheck />)
+  await more('正常的盒子', '申请记录')
+  press('批准'); reason('已核对'); press('批准')
+  await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(1))
+  expect(api.mutate.mock.calls[0][2]).toEqual({ action: 'APPROVE', version: 2, reason: '已核对', request_id: requestId })
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(await menu('正常的盒子')).toEqual(['申请记录'])
+})
+
+it('结果不明：锁住内容，用同一个编号原样重发', async () => {
+  api.mutate.mockRejectedValueOnce(failure('NETWORK_UNAVAILABLE', 0))
+  render(<AccessCheck />)
+  fireEvent.click((await card('正常的盒子')).getByRole('button', { name: /重新发接入凭据/ }))
+  reason(); press('重新发')
+  await screen.findByRole('alert')
+  expect(screen.getByLabelText(/原因/)).toBeDisabled()
+  press('重新发')
+  await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(2))
+  expect(api.mutate.mock.calls[1]).toEqual(api.mutate.mock.calls[0])
+})
+
+it('版本冲突：重读这一台，再点用新版本；已经不能做的不让再点', async () => {
+  api.mutate.mockRejectedValueOnce(failure('VERSION_CONFLICT', 409))
+  render(<AccessCheck />)
+  fireEvent.click((await card('正常的盒子')).getByRole('button', { name: /重新发接入凭据/ }))
+  api.read.mockImplementation(async () => ({ items: [{ ...platformGateways()[2], version: 9 }], next_cursor: null }))
+  reason(); press('重新发')
+  await screen.findByText('别人刚改过，请再试一次。')
+  expect(api.read).toHaveBeenLastCalledWith('/device-platform/gateways?q=' + ids.twoBusBox)
+  press('重新发')
+  await waitFor(() => expect(api.mutate).toHaveBeenCalledTimes(2))
+  expect(api.mutate.mock.calls[1][2].version).toBe(9)
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  fireEvent.click((await card('正常的盒子')).getByRole('button', { name: /重新发接入凭据/ }))
+  api.mutate.mockRejectedValueOnce(failure('VERSION_CONFLICT', 409))
+  api.read.mockImplementation(async () => ({ items: [{ ...platformGateways()[2], actions: [] }], next_cursor: null }))
+  reason(); press('重新发')
+  await screen.findByText('别人刚改过，请再试一次。')
+  expect(screen.getByRole('button', { name: '重新发' })).toBeDisabled()
+})
