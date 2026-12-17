@@ -100,6 +100,11 @@ BEGIN
   END LOOP;
   PERFORM set_config('farm.organization_id', coalesce(original, ''), true);
 END $overrides$;
+-- 后台账号的单独授权也一样；留着的话，以后保存这个账号的权限会被拒
+UPDATE iam.function_permission_sets SET version = version + 1, updated_at = now(),
+  grants = (SELECT coalesce(jsonb_agg(g ORDER BY n), '[]') FROM jsonb_array_elements(grants) WITH ORDINALITY e(g, n)
+   WHERE g->>'permission_code' <> 'sensor:move')
+WHERE grants @> '[{"permission_code": "sensor:move"}]';
 DELETE FROM iam.role_permissions WHERE permission_id IN (SELECT permission_id FROM iam.permissions WHERE permission_code = 'sensor:move');
 DELETE FROM iam.function_permission_catalog WHERE permission_code = 'sensor:move';
 DELETE FROM iam.permissions WHERE permission_code = 'sensor:move';

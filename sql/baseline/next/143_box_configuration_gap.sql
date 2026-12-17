@@ -1,7 +1,9 @@
 -- 143：盒子设置按差额保存（2026-12-16，设计 docs/plans/DEVICE_MANAGEMENT_REDESIGN_DESIGN_20261216.md 第 9-11 节）。
 --   farm.collection_probe_place(uuid)            一只探头现在在哪台盒子、设备号是什么；只有登记计划的也认
---   farm.collection_box_configuration_gap(uuid)  盒子最新设置和实际接线差什么：remove 已经不在这台上的，add 换过来还没进设置的
---   admin_rpc.box_change_context / box_change_save        读当前设置和差额 / 只许存“旧设置 - 全部 remove + 指定换盒”
+--   farm.collection_box_configuration_gap(uuid)  盒子最新设置和实际接线差什么：remove 有登记证明已经不在这台上的，
+--                                                add 换过来还没进设置的；拿不准的都不动，unproven 表示有待核对的
+--   admin_rpc.box_change_context / box_change_save        读当前设置和差额 / 只许存“旧设置 - 全部 remove + 指定换盒”；
+--                                                        盒子没有接受最新一版时，另许原样再存一版
 --   admin_rpc.sensor_address_apply_context / sensor_address_apply  改地址写成后，只把那一只探头的地址存进设置
 --   这条路自带一套“开始 / 允许 / 保存 / 沿袭”和行级策略，做法同 sensor_initial_*；保存核心从库里当前的
 --     sensor_configuration_save_pond_core_097 生成（含 139 的型号复制），标记数对不上就中止。
@@ -60,15 +62,16 @@ AS $function$
       ON r.kind = 'SENSOR' AND r.id = p.physical_asset_id AND r.timeline_version = p.version
     WHERE p.physical_asset_id = asset
   ), opened AS (
-    -- 手机时间不准，登记可能比现在晚几分钟：还没开始的也算装着
-    SELECT * FROM periods WHERE valid_until IS NULL OR valid_until > clock_timestamp()
+    -- 手机时间不准，登记可能比现在晚几分钟：还没开始的也算装着，前后两段都没到头时以最后那段为准
+    SELECT * FROM periods p WHERE valid_until IS NULL OR valid_until > clock_timestamp()
+      AND NOT EXISTS (SELECT 1 FROM periods l WHERE l.valid_until IS NULL)
   ), planned AS (
     SELECT t.gateway_id, t.technical_asset_id FROM farm.sensor_config_pond_targets t
     WHERE t.physical_asset_id = asset ORDER BY t.config_revision DESC LIMIT 1
   )
   SELECT CASE
     WHEN (SELECT count(*) > 1 OR bool_or(resolution_state <> 'RESOLVED') FROM opened)
-      THEN jsonb_build_object('state', 'UNPROVEN')
+      THEN jsonb_build_object('state', 'UNPROVEN', 'gateway_ids', (SELECT jsonb_agg(gateway_id) FROM opened))
     WHEN EXISTS (SELECT 1 FROM opened) THEN (SELECT jsonb_build_object('state', 'PLACED', 'gateway_id', gateway_id,
       'technical_asset_id', technical_asset_id, 'basis_change_id', basis_change_id) FROM opened)
     WHEN EXISTS (SELECT 1 FROM periods) THEN jsonb_build_object('state', 'OFF')
@@ -87,10 +90,11 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path TO 'pg_catalog', 'farm', 'iot'
 AS $function$
 DECLARE org uuid; config jsonb; desired bigint; result jsonb; removed jsonb := '[]'; added jsonb := '[]';
-DECLARE entry record; spot jsonb; arrival farm.collection_changes%ROWTYPE; head farm.collection_changes%ROWTYPE;
+DECLARE sync text; unproven boolean := false; entry record; spot jsonb; arrival farm.collection_changes%ROWTYPE; head farm.collection_changes%ROWTYPE;
 DECLARE device jsonb; last_away bigint;
 BEGIN
- SELECT s.organization_id, coalesce(cs.desired_revision, 0), v.canonical_payload::jsonb INTO org, desired, config
+ SELECT s.organization_id, coalesce(cs.desired_revision, 0), v.canonical_payload::jsonb, coalesce(cs.sync_status, 'NOT_CONFIGURED')
+  INTO org, desired, config, sync
  FROM iot.gateways g JOIN iot.stations s USING (station_id)
  LEFT JOIN iot.sensor_configuration_state cs ON cs.gateway_id = g.gateway_id
  LEFT JOIN iot.sensor_configuration_versions v ON v.gateway_id = g.gateway_id AND v.revision = cs.desired_revision
@@ -99,7 +103,7 @@ BEGIN
    OR current_setting('role', true) = 'huahai_farm_runtime') AND org IS DISTINCT FROM farm.company() THEN
   RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
  result := jsonb_build_object('gateway_id', target, 'expected_revision', desired,
-  'bus_ids', iot.gateway_bus_ids(target), 'remove', removed, 'add', added);
+  'bus_ids', iot.gateway_bus_ids(target), 'sync_status', sync, 'unproven', unproven, 'remove', removed, 'add', added);
  -- 拆回、报废、从没装过的盒子存不了设置，也就没有要同步的
  IF farm.collection_pond_assignment(target, clock_timestamp())->>'resolution_state' IS DISTINCT FROM 'RESOLVED' THEN
   RETURN result; END IF;
@@ -121,11 +125,23 @@ BEGIN
    -- 同一个设备号只要有一只还在这台上、或说不准，就不动
    bool_or(p.place->>'state' IN ('UNPROVEN', 'UNKNOWN') OR (p.place->>'state' = 'PLACED'
     AND p.place->>'gateway_id' = target::text AND p.place->>'technical_asset_id' = p.technical_asset_id))
-    OVER (PARTITION BY p.technical_asset_id) AS keep
+    OVER (PARTITION BY p.technical_asset_id) AS keep,
+   -- 有登记证明这个设备号跟着它离开了：有效的换走或取下，或设备号就是为它换过来才生成的。
+   -- 把设置里原有的探头认成它、后来撤销或更正走的不算：那只还在这台上用着
+   EXISTS (SELECT 1 FROM farm.collection_changes c
+    CROSS JOIN LATERAL (SELECT CASE WHEN c.change_kind = 'REMOVE' THEN c.payload->'installation'
+     ELSE c.payload->'source_installation' END AS was, c.payload->'configuration_plan'->'already_configured' AS claimed) f
+    WHERE c.organization_id = org AND c.change_kind IN ('TRANSFER', 'REMOVE')
+     AND c.resources @> jsonb_build_array(jsonb_build_object('kind', 'SENSOR', 'id', p.physical_asset_id))
+     AND (c.operation <> 'VOID' AND NOT EXISTS (SELECT 1 FROM farm.collection_changes n WHERE n.supersedes_change_id = c.change_id)
+       AND f.was->>'gateway_id' = target::text AND f.was->>'technical_asset_id' = p.technical_asset_id
+      OR c.change_kind = 'TRANSFER' AND f.claimed IS DISTINCT FROM 'true'::jsonb AND c.payload->>'target_gateway_id' = target::text
+       AND c.payload#>>'{installation,technical_asset_id}' = p.technical_asset_id)) AS proven
   FROM placed p ORDER BY p.technical_asset_id, p.physical_asset_id
  LOOP
+  IF entry.place->>'state' = 'UNPROVEN' AND (entry.configured OR entry.place->'gateway_ids' ? target::text) THEN unproven := true; END IF;
   IF entry.configured THEN
-   IF entry.keep OR removed @> jsonb_build_array(jsonb_build_object('asset_id', entry.technical_asset_id)) THEN CONTINUE; END IF;
+   IF entry.keep OR NOT entry.proven OR removed @> jsonb_build_array(jsonb_build_object('asset_id', entry.technical_asset_id)) THEN CONTINUE; END IF;
    SELECT * INTO head FROM farm.collection_changes c WHERE c.organization_id = org
     AND c.change_kind IN ('TRANSFER', 'REMOVE')
     AND c.resources @> jsonb_build_array(jsonb_build_object('kind', 'SENSOR', 'id', entry.physical_asset_id))
@@ -182,7 +198,7 @@ BEGIN
    'plan_change_id', CASE WHEN head.operation <> 'VOID' AND head.change_id::text = entry.place->>'basis_change_id' THEN head.change_id END,
    'target_device', device));
  END LOOP;
- RETURN result || jsonb_build_object('remove', removed, 'add', added);
+ RETURN result || jsonb_build_object('unproven', unproven, 'remove', removed, 'add', added);
 END $function$;
 ALTER FUNCTION farm.collection_box_configuration_gap(uuid) OWNER TO huahai_farm_iot_read_owner;
 REVOKE ALL ON FUNCTION farm.collection_box_configuration_gap(uuid) FROM PUBLIC;
@@ -481,7 +497,10 @@ BEGIN
    SELECT d FROM jsonb_array_elements(remaining) d UNION ALL
    SELECT w->'target_device' FROM jsonb_array_elements(wanted) w) both_sides(d))
   -- 每一路的通信参数，只有上面一只探头都不剩时才能换
-  OR jsonb_array_length(remaining) > 0 AND proposed->'buses' IS DISTINCT FROM previous->'buses' THEN
+  OR jsonb_array_length(remaining) > 0 AND proposed->'buses' IS DISTINCT FROM previous->'buses'
+  -- 内容没变：只有盒子没有接受最新一版时才许原样另存一版
+  OR gap->>'sync_status' <> 'FAILED' AND wanted = '[]' AND proposed->'buses' = previous->'buses'
+   AND jsonb_array_length(remaining) = jsonb_array_length(previous->'devices') THEN
   RAISE EXCEPTION 'HUAI_REASON:BOX_CHANGE_MISMATCH'; END IF;
 
  FOR item IN SELECT w FROM jsonb_array_elements(wanted) w LOOP

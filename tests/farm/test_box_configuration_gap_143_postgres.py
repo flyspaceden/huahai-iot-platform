@@ -288,7 +288,7 @@ class Boxes:
             **values,
         )
 
-    def move(self, sensor, target, address=1, person=None, **values):
+    def move(self, sensor, target, address=1, person=None, late=0, **values):
         source = str(self.run(lambda tx: repo.current(tx, "SENSOR", sensor))["gateway_id"])
         body = self.command(
             m.SensorTransfer,
@@ -298,7 +298,7 @@ class Boxes:
             target_modbus_address=address,
             source_config_revision=self.config(source)["revision"],
             target_config_revision=self.config(target)["revision"],
-            occurred_at=datetime.now(UTC),
+            occurred_at=datetime.now(UTC) + timedelta(minutes=late),
             **values,
         )
         return self.run(lambda tx: service.transfer(tx, sensor, body), person)["change_id"]
@@ -336,6 +336,33 @@ class Boxes:
             f"{FARM}{self.org}/collection/gateways/{gateway}/configuration-syncs",
             {"client_command_id": str(uuid4())},
         )
+
+    def unregistered(self, address):
+        """一台老盒子：设置里有一只探头，平台上没有登记过实物。返回 (盒子, 设备号)。"""
+        gateway, [sensor] = self.filled(address)
+        [asset] = self.assets(gateway)
+        with self.owner() as c:
+            c.execute("SET LOCAL session_replication_role=replica")
+            for table in ("sensor_config_pond_targets", "sensor_channel_instances", "collection_resources"):
+                column = "id" if table == "collection_resources" else "physical_asset_id"
+                c.execute(f"DELETE FROM farm.{table} WHERE {column}=%s", (sensor,))
+            c.execute("DELETE FROM farm.physical_sensor_assets WHERE physical_asset_id=%s", (sensor,))
+        return gateway, asset
+
+    def answered(self, gateway, status, reported=None):
+        """盒子回话：收下了（APPLIED）或没有接受（FAILED）最新一版。"""
+        with self.owner() as c:
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute(
+                "UPDATE iot.sensor_configuration_state s SET sync_status=%s,reported_revision=v.revision,"
+                "reported_hash=v.payload_hash FROM iot.sensor_configuration_versions v WHERE s.gateway_id=%s "
+                "AND v.gateway_id=s.gateway_id AND v.revision=%s",
+                (status, gateway, reported or self.config(gateway)["revision"]),
+            )
+
+    def board(self, device, person=None):
+        items = self.run(lambda tx: device_board.devices(tx), person)["items"]
+        return next(i for i in items if str(i["device_id"]) == device)
 
     def owners(self, gateway):
         """盒子最新设置里每只探头现在的读数归哪口塘：{设备号: 塘 | None}。"""
@@ -570,6 +597,186 @@ def test_corrected_move_follows_the_last_version(b):
     assert len(b.owners(right)) == 2 and set(b.owners(right).values()) == {b.ua}
 
 
+@pytest.mark.parametrize("undo", ["void", "correct"])
+def test_unregistered_probe_stays_after_a_mistaken_claim(b, undo):
+    """老盒子上没登记的探头被认成换过来的那只，后来撤销或更正走：它还在那台上用着，不能去掉。"""
+    source, [first] = b.filled(1)
+    old, asset = b.unregistered(5)
+    right, _ = b.filled(6)
+    change = b.move(first, old, 5, target_technical_asset_id=asset)
+    assert b.sides(old) == ([], [])
+    where = [("SENSOR", first), ("GATEWAY", source), ("GATEWAY", old)]
+    if undo == "void":
+        b.change("void", change, *where)
+    else:
+        b.change(
+            "correct",
+            change,
+            *where,
+            ("GATEWAY", right),
+            target_gateway_id=right,
+            target_bus_id="rs485-1",
+            target_modbus_address=1,
+            source_config_revision=1,
+            target_config_revision=1,
+            occurred_at=datetime.now(UTC),
+        )
+    assert b.sides(old) == ([], [])
+    data(b.resend(old), 201)
+    assert b.assets(old) == {asset} and b.config(old)["revision"] == 1
+
+
+def test_claimed_probe_that_really_left_is_taken_out(b):
+    """认对了，后来又从那台换走：有登记证明已经不在，照常去掉。"""
+    source, [first] = b.filled(1)
+    old, asset = b.unregistered(5)
+    target, _ = b.filled(6)
+    b.move(first, old, 5, target_technical_asset_id=asset)
+    b.move(first, target)
+    assert b.sides(old) == ([first], [])
+    ok(b.sync(old))
+    assert b.assets(old) == set()
+
+
+@pytest.mark.parametrize("late", [0, 3])
+def test_second_move_can_be_sent_to_both_boxes_at_once(b, late):
+    """手机时间快几分钟：第二次换盒的那一刻还没到，也按刚换过处理。"""
+    source, [first] = b.filled(1)
+    middle, _ = b.filled(5)
+    target, _ = b.filled(6)
+    ok(b.sync(middle, [b.move(first, middle)]))
+    change = b.move(first, target, late=late)
+    assert b.sides(middle) == ([first], []) and b.sides(target) == ([], [first])
+    assert ok(b.sync(middle)) == 3 and ok(b.sync(target, [change])) == 2
+    assert len(b.assets(middle)) == 1 and len(b.assets(target)) == 2
+
+
+def test_unproven_probe_is_reported_instead_of_success(b):
+    source, [first, second] = b.filled(1, 2)
+    target, _ = b.filled(5)
+    change = b.move(first, target)
+    with b.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "UPDATE farm.sensor_installation_periods SET resolution_state='UNPROVEN',"
+            "discrepancy_codes='[\"COLLECTION_SOURCE_TIMELINE_CONFLICT\"]',related_change_ids=jsonb_build_array(%s::text) "
+            "WHERE physical_asset_id=%s",
+            (change, first),
+        )
+    for box in (source, target):
+        assert b.sides(box) == ([], [])
+        assert b.sync(box) == {"saved": False, "revision": 1, "pending_reason": box_changes.UNPROVEN}
+        assert data(b.resend(box), 201)["boxes"][0]["pending_reason"] == box_changes.UNPROVEN
+
+
+def test_rejected_settings_are_sent_again_as_a_new_version(b):
+    gateway, _ = b.filled(1, 2)
+
+    def resend():
+        [box] = data(b.resend(gateway), 201)["boxes"]
+        assert (box["saved"], box["pending_reason"]) == (True, None)
+        return b.config(gateway)["revision"]
+
+    b.answered(gateway, "APPLIED")
+    assert resend() == 1  # 盒子收下了，没有什么要再发的
+    before = b.config(gateway)
+    with b.owner() as c:
+        c.execute(
+            "UPDATE iot.sensor_configuration_state SET sync_status='FAILED',reported_revision=NULL,"
+            "reported_hash=NULL WHERE gateway_id=%s",
+            (gateway,),
+        )
+    assert resend() == 2
+    assert {**b.config(gateway), "revision": 1} == before
+    state = "SELECT sync_status FROM iot.sensor_configuration_state WHERE gateway_id=%s"
+    assert b.sql(state, (gateway,)) == [{"sync_status": "WAITING_DEVICE"}]
+    assert set(b.owners(gateway).values()) == {b.ua}
+    assert resend() == 2  # 还在等盒子取，不多存
+    with b.owner() as c:
+        c.execute(
+            "UPDATE iot.sensor_configuration_state SET sync_status='FAILED' WHERE gateway_id=%s", (gateway,)
+        )
+    assert resend() == 3
+
+
+def test_database_refuses_the_same_content_unless_rejected(b, monkeypatch):
+    gateway, _ = b.filled(1)
+    changes = b.s.service.box_changes.configurations
+    real = changes._call
+
+    def pretend(action, name, *args, **kwargs):
+        value = real(action, name, *args, **kwargs)
+        if name == "box_change_context":
+            value["gap"]["sync_status"] = "FAILED"
+        return value
+
+    monkeypatch.setattr(changes, "_call", pretend)
+    from huahai_iot_admin.metadata_repository import MetadataRepositoryError
+
+    with b.owner() as c:
+        c.execute(
+            "UPDATE iot.sensor_configuration_state SET sync_status='FAILED' WHERE gateway_id=%s", (gateway,)
+        )
+    real_save = changes.save
+
+    def settled(*args, **kwargs):  # 读完以后盒子又收下了
+        with b.owner() as c:
+            c.execute(
+                "UPDATE iot.sensor_configuration_state SET sync_status='APPLIED' WHERE gateway_id=%s",
+                (gateway,),
+            )
+        with pytest.raises(MetadataRepositoryError) as error:
+            real_save(*args, **kwargs)
+        assert error.value.reason_code == "BOX_CHANGE_MISMATCH"
+        raise error.value
+
+    monkeypatch.setattr(changes, "save", settled)
+    assert data(b.resend(gateway), 201)["boxes"][0]["saved"] is True
+    assert b.config(gateway)["revision"] == 1
+
+
+def test_move_voided_while_sending_is_not_called_saved(b, monkeypatch):
+    source, [first] = b.filled(1)
+    target, _ = b.filled(5)
+    change = b.move(first, target)
+    changes = b.s.service.box_changes.configurations
+    real = changes.save
+    calls = []
+
+    def voided_first(*args, **kwargs):
+        if not calls:
+            b.change("void", change, ("SENSOR", first), ("GATEWAY", source), ("GATEWAY", target))
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(changes, "save", voided_first)
+    assert b.sync(target, [change]) == {
+        "saved": False,
+        "revision": 1,
+        "pending_reason": box_changes.CHANGED,
+    }
+    assert b.config(target)["revision"] == 1
+
+
+def test_saving_before_a_removal_was_sent_says_what_to_do(b):
+    """取下没发、盒子又换了塘：普通保存存不了，要说清楚先再发一次。"""
+    gateway, [first, second] = b.filled(1, 2)
+    b.remove(first, gateway)
+    body = b.command(
+        m.DeploymentMove, [("GATEWAY", gateway)], target_unit_id=b.ua2, occurred_at=datetime.now(UTC)
+    )
+    b.run(lambda tx: service.deploy(tx, gateway, body))
+    devices = b.config(gateway)["devices"]
+    for device in devices:
+        device["interval_seconds"] = 60
+    refused = b.save(gateway, devices, unit=b.ua2)
+    assert refused.status_code == 422 and "再发一次设置" in refused.json()["error"]["message"]
+    data(b.resend(gateway), 201)
+    devices = b.config(gateway)["devices"]
+    devices[0]["interval_seconds"] = 60
+    data(b.save(gateway, devices, unit=b.ua2))
+
+
 def test_box_out_of_the_pond_has_nothing_to_send(b):
     source, [first] = b.filled(1)
     target, _ = b.filled(5)
@@ -767,12 +974,24 @@ def test_migration_follows_personal_switches_and_rolls_back(scene):
 
     migrate(UP)
     migrate(UP)
+    # 后台账号的单独授权里也会存这个码：留着的话，回退后再保存这个账号会被拒
+    keep = {"permission_code": "gateway:read", "allowed": True}
+    admin = s.conn.execute("SELECT user_id FROM iam.admin_users LIMIT 1").fetchone()[0]
+    s.conn.execute(
+        "INSERT INTO iam.function_permission_sets(user_id,organization_id,grants,updated_by) VALUES(%s,%s,%s,%s) "
+        "ON CONFLICT(user_id,organization_id) DO UPDATE SET grants=excluded.grants",
+        (admin, s.ids["org"], Jsonb([keep, {"permission_code": "sensor:move", "allowed": True}]), admin),
+    )
     assert members and switches("sensor:move") == switches("collection.transfer") != []
     assert (
         s.conn.execute("SELECT iam.permission_for_admin_action('probe.move')").fetchone()[0] == "sensor:move"
     )
     migrate(DOWN)
     assert switches("sensor:move") == []
+    assert s.conn.execute(
+        "SELECT grants FROM iam.function_permission_sets WHERE user_id=%s AND organization_id=%s",
+        (admin, s.ids["org"]),
+    ).fetchone()[0] == [keep]
     migrate(UP)
     assert switches("sensor:move") == switches("collection.transfer")
 
@@ -938,6 +1157,27 @@ def test_moved_probe_shows_its_new_address_afterwards(b):
     [shown] = [i for i in b.run(device_board.devices)["items"] if str(i["device_id"]) == first]
     assert (shown["address"], shown["config_pending"]) == (9, True)  # 原来那台还没发
     assert set(b.owners(a.box).values()) == {b.ua} and b.sides(a.box) == ([], [])
+
+
+def test_new_address_shows_before_the_box_takes_the_settings(b):
+    """盒子离线时一直停在旧的那一版：列表给的是平台最新保存的地址，名字里的地址也一样。"""
+    source, [moved] = b.filled(3)
+    a = Address(b, (1, 5))
+    ok(b.sync(a.box, [b.move(moved, a.box, 2)]))
+    b.answered(a.box, "APPLIED")
+    reported = b.config(a.box)["revision"]
+    data(a.send(a.job()))
+    with b.owner() as c:  # 没起过名的，名字里带地址
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "UPDATE farm.physical_sensor_assets SET name=%s WHERE physical_asset_id=%s",
+            ("asset-" + str(uuid4()), moved),
+        )
+    data(a.send(a.job(old=2, new=8), probe=moved))
+    b.answered(a.box, "WAITING_DEVICE", reported)
+    for probe, address in ((a.probes[0], 9), (moved, 8), (a.probes[1], 5)):
+        shown = b.board(probe)
+        assert shown["address"] == address and f"地址{address}" in shown["name"].replace(" ", ""), shown
 
 
 def test_database_refuses_any_other_change_with_the_address(b, monkeypatch):

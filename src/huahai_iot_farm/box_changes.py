@@ -27,6 +27,7 @@ TOO_MANY = "这台盒子接的探头太多，装不下了。"
 MODEL = "这只探头的型号对不上，请联系平台处理。"
 PLACE = "盒子现在不在塘或地块上，装好后再发。"
 PORTS = "盒子的接口和设置对不上，请联系平台处理。"
+UNPROVEN = "有探头的安装记录待核对，请先核对再发。"
 CHANGED = "换盒记录已经变了，请刷新后再看。"
 FAILED = "设置没存上，请稍后再发；一直不行请联系平台。"
 RETRY = {"CONFIG_VERSION_CONFLICT", "SERIALIZATION_CONFLICT", "BOX_CHANGE_MISMATCH", "BOX_CHANGE_STALE"}
@@ -81,43 +82,46 @@ class BoxChanges:
 
     def sync(self, actor, org, gateway_id, change_ids: list[UUID], base: BaseSettings | None = None):
         """去掉已经不在这台盒子上的，加上 change_ids 指定换过来的，存成一版。
-        返回 {saved, revision, pending_reason}；没有要存的也算 saved。没登记权限、看不到盒子才抛 FarmError。"""
+        返回 {saved, revision, pending_reason}；没有要存的也算 saved，有待核对的探头时除外。
+        没登记权限、看不到盒子才抛 FarmError。"""
         return self._sync(actor, org, gateway_id, [str(value) for value in change_ids], base)
 
     def resend(self, actor, org, gateway_id):
-        """“再发一次”：差额里的全部。"""
+        """“再发一次”：差额里的全部；没有差额而盒子没有接受最新设置时，原样另存一版再发。"""
         return self._sync(actor, org, gateway_id, None, None)
 
     def _sync(self, actor, org, gateway_id, change_ids, base):
+        again = change_ids is None
+
         def read(tx):
             tx.iam_organizations = actor.get("iam_organizations")
             repo.authorize(tx, "transfer", write=True)
             repo.gateway_scope(tx, gateway_id, write=True)
             gap = tx.one("SELECT farm.collection_box_configuration_gap(%s) AS value", (gateway_id,))["value"]
             added = {change for item in gap["add"] for change in item["change_ids"]}
-            if change_ids is None:
+            if again:
                 return gap, sorted(added), None
             missing = [change for change in change_ids if change not in added]
-            return gap, change_ids, _unsettled(tx, gateway_id, gap, missing)
+            return gap, [c for c in change_ids if c in added], _unsettled(tx, gateway_id, gap, missing)
 
-        gap, wanted, reason = self.service.run(actor, org, read)
-        revision = gap["expected_revision"]
-        if reason:
-            return _pending(revision, reason)
-        if (
-            not gap["remove"]
-            and not any(set(wanted) & set(item["change_ids"]) for item in gap["add"])
-            and base is None
-        ):
-            return {"saved": True, "revision": revision, "pending_reason": None}
-        if not actor.get("admin_user_id"):
-            return _pending(revision, "请登录电脑后台再发设置。")
         for last in (False, False, True):
+            # 每次都重新读：上次没存上，可能是换盒刚被撤销，也可能别人已经存好了
+            gap, wanted, reason = self.service.run(actor, org, read)
+            revision = gap["expected_revision"]
+            if reason:
+                return _pending(revision, reason)
+            rejected = again and gap["sync_status"] == "FAILED"
+            if not (gap["remove"] or wanted or rejected) and base is None:
+                # 有待核对的探头时说不准该不该动它，不能说已经存好
+                unproven = gap["unproven"] and not change_ids
+                return _pending(revision, UNPROVEN) if unproven else _saved(revision)
+            if not actor.get("admin_user_id"):
+                return _pending(revision, "请登录电脑后台再发设置。")
             try:
                 saved = self.configurations.save(
-                    org, gateway_id, wanted, None if base is None else base.buses
+                    org, gateway_id, wanted, None if base is None else base.buses, again=again
                 )
-                return {"saved": True, "revision": saved["revision"], "pending_reason": None}
+                return _saved(saved["revision"])
             except (MetadataRepositoryError, ConfigurationError) as error:
                 if last or error.reason_code not in RETRY:
                     if error.reason_code not in REASONS:
@@ -125,6 +129,10 @@ class BoxChanges:
                     return _pending(revision, REASONS.get(error.reason_code, FAILED))
             except ValidationError:
                 return _pending(revision, PORTS)
+
+
+def _saved(revision):
+    return {"saved": True, "revision": revision, "pending_reason": None}
 
 
 def _pending(revision, reason):

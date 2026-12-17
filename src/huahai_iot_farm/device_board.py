@@ -118,7 +118,23 @@ def resolve_model(template, cache):
     return cache.get(str(tid)) if tid else None
 
 
-def _probe_names(tx, probes):
+def _saved_devices(tx, boxes):
+    """{(盒子, 设备号): 平台最新保存的设置里的那只}。只取盒子还没跟上最新一版的；其余的 Probe.device 就是最新。"""
+    behind = [b.gateway_id for b in boxes if b.desired_revision and b.config_revision != b.desired_revision]
+    if not behind:
+        return {}
+    rows = tx.all(
+        "SELECT x.id AS gateway_id,farm.collection_gateway_evidence(x.id,x.revision)->'config' AS config"
+        " FROM unnest(%s::uuid[],%s::bigint[]) AS x(id,revision)",
+        (behind, [b.desired_revision for b in boxes if b.gateway_id in behind]),
+    )
+    return {
+        (row["gateway_id"], device["asset_id"]): device
+        for row in rows for device in (row["config"] or {}).get("devices", [])
+    }
+
+
+def _probe_names(tx, probes, places):
     """{探头编号: 给人看的名称}；型号名目录最多查一次。"""
     templates = {p.device_id: (p.device or {}).get("template") or {} for p in probes}
     unnamed = [
@@ -136,7 +152,7 @@ def _probe_names(tx, probes):
             p.name,
             technical_id=p.asset_id,
             model=resolve_model(templates[p.device_id], models),
-            address=(p.installation or {}).get("modbus_address"),
+            address=places[p.device_id]["address"],
             physical_id=p.device_id,
         )
         for p in probes
@@ -174,9 +190,10 @@ def _pending_view(items, visible_gateways=None):
     return {"config_pending": bool(items), "pending_changes": shown}
 
 
-def _probe_address(probe):
-    # 安装记录里是登记那时的地址；后来改过地址的以盒子现在用的设置为准
-    now = {**(probe.installation or {}), **{k: v for k, v in (probe.device or {}).items() if v not in (None, "")}}
+def _probe_address(probe, saved):
+    # 安装记录里是登记那时的地址；后来改过地址的以平台最新保存的设置为准，不等盒子来取
+    device = saved.get((probe.gateway_id, probe.asset_id)) or probe.device or {}
+    now = {**(probe.installation or {}), **{k: v for k, v in device.items() if v not in (None, "")}}
     address, bus = now.get("modbus_address"), now.get("bus_id")
     return {
         "address": int(address) if isinstance(address, int | str) and str(address).isdigit() else None,
@@ -222,7 +239,9 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
     # 按单塘筛选之前取：盒子的待同步项可能来自已经换到别的塘的探头
     pending = _pending_changes(tx, [b.gateway_id for b in boxes], [p.device_id for p in probes])
     with_probes = {p.gateway_id for p in probes if p.installation}  # 安装待核实的也算有探头
-    names = _probe_names(tx, probes)
+    saved = _saved_devices(tx, boxes)
+    places = {p.device_id: _probe_address(p, saved) for p in probes}
+    names = _probe_names(tx, probes, places)
     # 盒子的状态要看它上面的全部探头（待核对的没有塘），所以在按塘筛选之前分好
     on_box = {}
     for probe in sorted((p for p in probes if p.installation), key=lambda p: names[p.device_id]):
@@ -329,7 +348,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             readings=device_state.probe_readings(probe),
             interval_seconds=probe.interval_seconds,
             use_kind=use_kinds.get(probe.device_id),
-            **_probe_address(probe),
+            **places[probe.device_id],
             # 采集配置待同步：探头看自己涉及的两侧
             **_pending_view([i for i in pending if i["device_id"] == str(probe.device_id)], visible_gateways),
         ))

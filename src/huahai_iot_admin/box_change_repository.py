@@ -10,6 +10,7 @@ from huahai_iot.sensor_configuration import (
     CapabilityProfile,
     GatewayConfiguration,
     canonical_spec,
+    compile_configuration,
     encoded,
     plan_configuration,
 )
@@ -61,14 +62,17 @@ class BoxChangeRepository:
             for index, name in enumerate(names)
         )
 
-    def save(self, organization_id, gateway_id, change_ids, base=None, trace_id=None):
-        """旧设置 - 已经不在这台上的 + change_ids 指定换过来的；没有可存的返回当前版本。"""
+    def save(self, organization_id, gateway_id, change_ids, base=None, trace_id=None, *, again=False):
+        """旧设置 - 已经不在这台上的 + change_ids 指定换过来的；没有可存的返回当前版本。
+        again：没有可存的、而盒子没有接受最新一版时，原样另存一版。"""
         gateway_id = str(UUID(str(gateway_id)))
         wanted = {str(UUID(str(value))) for value in change_ids}
         bundle = self._call("probe.move", "box_change_context", "%s::uuid", (gateway_id,), organization_id)
         snapshot, gap = bundle["snapshot"], bundle["gap"]
         previous = self.archive._previous(snapshot)
         added = [item for item in gap["add"] if wanted & set(item["change_ids"])]
+        if wanted - {change for item in added for change in item["change_ids"]}:
+            raise MetadataRepositoryError(409, "BOX_CHANGE_STALE", "换盒记录已经变了。")
         gone = {item["asset_id"] for item in gap["remove"]}
         kept = [
             device
@@ -80,15 +84,19 @@ class BoxChangeRepository:
         else:
             buses = self._buses(snapshot["bus_ids"], base)
         revision = snapshot["desired_revision"]
-        if not added and not gone and (base is None if previous is None else buses == previous.spec.buses):
+        same = not added and not gone and (base is None if previous is None else buses == previous.spec.buses)
+        if same and not (again and previous and gap["sync_status"] == "FAILED"):
             return {"revision": revision}
         desired = self._configuration(
             bundle["node_id"], buses, kept + [item["target_device"] for item in added]
         )
         # 只去掉探头、或存没有探头的设置，不会超出盒子的能力，不要求它上线过
         profile = self.verified._profile(bundle) if added else self.profile
-        plan = plan_configuration(previous, desired, revision, profile_for_buses(profile, snapshot, buses))
-        config = plan.configuration
+        profile = profile_for_buses(profile, snapshot, buses)
+        if same:
+            config = compile_configuration(desired, revision + 1, profile)
+        else:
+            config = plan_configuration(previous, desired, revision, profile).configuration
         # 键由盒子、旧版本和内容定：断线后再发一次拿回同一版
         key, request = (
             _digest(gateway_id, revision, config.sha256),
