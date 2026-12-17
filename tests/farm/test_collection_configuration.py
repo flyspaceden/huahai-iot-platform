@@ -319,12 +319,36 @@ def test_transfer_freezes_normal_canonical_target_without_reordering_parameter_l
         monkeypatch.setattr(service.repo, name, lambda *a, **k: None)
     monkeypatch.setattr(service, "_reject_retired", lambda *a: None)  # 目标盒子是否已拆回 / 报废要查库，这里替身
     monkeypatch.setattr(service, "_command", lambda tx, route, body, callback: callback())
-    monkeypatch.setattr(service, "_write", lambda tx, body, kind, payload, resources: payload)
+    written = []
+
+    def write(tx, body, kind, payload, resources):
+        written.append(kind)
+        return {**payload, "change_id": str(uuid4())}
+
+    monkeypatch.setattr(service, "_write", write)
     # 新channel UUID恰好与原参数顺序相反，必经normal canonical排序而非依赖随机运气。
     generated = iter([UUID(int=1), UUID(int=(1 << 128) - 1), UUID(int=2), UUID(int=3)])
     monkeypatch.setattr(service, "uuid4", lambda: next(generated))
     inserted = []
-    tx = SimpleNamespace(org=uuid4(), actor=uuid4(), insert=lambda table, row: inserted.append(row) or row)
+    # 两台盒子各在哪个基地：换盒前的“同基地”核对真的按这两行判断
+    stations = {gateway_a: str(uuid4())}
+
+    def rows(query, params):
+        if "farm.gateway_deployment_periods" in query:
+            return [{
+                "gateway_id": params[1], "station_id": stations[str(params[1])], "unit_id": str(uuid4()),
+                "valid_from": "2026-10-01T00:00:00Z", "valid_until": None,
+            }]
+        # 换完以后的收尾：这两台盒子上没有登记过的通道和别的探头，也没有预警要关
+        assert any(name in query for name in (
+            "farm.sensor_channel_instances", "farm.physical_sensor_assets", "UPDATE farm.alerts",
+        )), query
+        return []
+
+    tx = SimpleNamespace(
+        org=uuid4(), actor=uuid4(), insert=lambda table, row: inserted.append(row) or row,
+        all=rows, execute=lambda query, params: None,
+    )
     body = models.SensorTransfer(
         client_command_id=uuid4(),
         reason="核对全部输出的规范顺序",
@@ -336,6 +360,11 @@ def test_transfer_freezes_normal_canonical_target_without_reordering_parameter_l
         source_config_revision=1,
         target_config_revision=1,
     )
+    stations[gateway_b] = str(uuid4())
+    with pytest.raises(FarmError) as error:
+        service.transfer(tx, sensor, body)
+    assert error.value.code == "COLLECTION_OTHER_BASE" and not inserted and not written
+    stations[gateway_b] = stations[gateway_a]
     payload = service.transfer(tx, sensor, body)
     frozen = payload["configuration_plan"]["target_device"]
     desired = configuration.desired_for_side(target, payload, "TARGET")

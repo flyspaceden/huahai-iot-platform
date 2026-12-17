@@ -398,9 +398,13 @@ def b(maps_scene, monkeypatch):
     initial.functions = FunctionPermissionService(initial.repo, PostgresFunctionPermissionStore(initial.repo))
     boxes = Boxes(maps_scene, initial)
     yield boxes
-    with boxes.owner() as c:  # 留着会挡别的用例：上架的型号挡同名型号，两路的设置挡 131 回退
+    with boxes.owner() as c:  # 留着会挡别的用例：上架的型号挡同名型号，两路的设置和型号挡 131、130 回退
         c.execute("SET LOCAL session_replication_role=replica")
         c.execute("DELETE FROM iot.sensor_template_platform WHERE source_organization_id=%s", (boxes.org,))
+        c.execute(
+            "DELETE FROM iot.sensor_app_gateway_capabilities WHERE gateway_id IN "
+            "(SELECT gateway_id FROM iot.gateways WHERE node_id LIKE 'g143-%%')"
+        )
         for table in ("state", "versions"):
             c.execute(
                 f"DELETE FROM iot.sensor_configuration_{table} WHERE gateway_id IN (SELECT gateway_id FROM "
@@ -946,8 +950,17 @@ def test_migration_follows_personal_switches_and_rolls_back(scene):
         s.conn.execute("DROP TABLE IF EXISTS _m143_contract")  # 正式执行时随提交消失
         run_file(s, path)
 
+    def contract():
+        return s.conn.execute("SELECT farm._history_contract_ok(),farm._history_contract_hash()").fetchone()
+
+    def probe_label():
+        query = "SELECT label FROM farm.permission_items WHERE item_key='add_probe'"
+        return s.conn.execute(query).fetchone()[0]
+
+    before = contract()
     migrate(DOWN)
     migrate(DOWN)
+    assert (probe_label(), contract()) == ("加探头与接入新传感器", before)
     members = [
         r[0]
         for r in s.conn.execute(
@@ -977,6 +990,7 @@ def test_migration_follows_personal_switches_and_rolls_back(scene):
 
     migrate(UP)
     migrate(UP)
+    assert (probe_label(), contract()) == ("加探头", before)
     # 后台账号的单独授权里也会存这个码：留着的话，回退后再保存这个账号会被拒
     keep = {"permission_code": "gateway:read", "allowed": True}
     admin = s.conn.execute("SELECT user_id FROM iam.admin_users LIMIT 1").fetchone()[0]
@@ -995,8 +1009,10 @@ def test_migration_follows_personal_switches_and_rolls_back(scene):
         "SELECT grants FROM iam.function_permission_sets WHERE user_id=%s AND organization_id=%s",
         (admin, s.ids["org"]),
     ).fetchone()[0] == [keep]
+    assert probe_label() == "加探头与接入新传感器"
     migrate(UP)
     assert switches("sensor:move") == switches("collection.transfer")
+    assert (probe_label(), contract()) == ("加探头", before)
 
 
 # ── 改地址存进设置 ───────────────────────────────────────────────────────────────

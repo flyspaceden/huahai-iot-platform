@@ -31,7 +31,7 @@ JOIN iam.permissions n ON n.permission_code = 'sensor:move'
 ON CONFLICT DO NOTHING;
 
 -- 与 src/huahai_iot_farm/permission_items.py 一致（013 的清单也同步改了，单独重跑 013 不倒退）
-UPDATE farm.permission_items SET backend_implied = ARRAY['gateway:read', 'sensor:read'] WHERE item_key = 'add_probe';
+UPDATE farm.permission_items SET label = '加探头', backend_implied = ARRAY['gateway:read', 'sensor:read'] WHERE item_key = 'add_probe';
 UPDATE farm.permission_items SET backend_codes = ARRAY['sensor:move'],
   backend_implied = ARRAY['gateway:read', 'sensor:read'] WHERE item_key = 'probe_move';
 
