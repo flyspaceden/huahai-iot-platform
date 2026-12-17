@@ -272,7 +272,7 @@ def test_pond_member_with_deploy_permission_gets_version_and_only_updates_own_po
     assert elsewhere.value.status == 404
 
 
-def test_config_pending_follows_probe_transfer_plan_imports(collection_scene, monkeypatch):
+def test_config_pending_follows_probe_transfer_plan_imports(collection_scene):
     """U3：探头换盒登记后，两侧采集配置计划没导入前，设备清单标“配置待同步”并列出待导入的一侧；
     一侧导入后只剩另一侧，两侧都导入后清空；按塘成员视图同样给。没有换盒的设备为空列表。"""
     from datetime import timedelta
@@ -309,31 +309,38 @@ def test_config_pending_follows_probe_transfer_plan_imports(collection_scene, mo
     peer = _scope_peer_to(c, c.s.ids["ua"])  # 按塘成员视图同样给（只给编号与方向）
     shown = {str(i["device_id"]): i for i in c.run(lambda tx: device_board.devices(tx), peer)["items"]}
     assert plans(shown[sensor]) == plans(items[sensor])
-    # 模拟导入：源盒子配置里去掉这只探头 → 只剩 TARGET；目标盒子配置加上计划里的探头 → 清空
+    # 源盒子存了去掉这只探头的新一版 → 只剩 TARGET；目标盒子存了加上计划里的探头的 → 清空
     planned = c.run(lambda tx: service.change_detail(tx, change))["payload"]["configuration_plan"]["target_device"]
-    real = device_board._desired_assets
-    imported = set()
-    ref = c.payloads[source]["config"]["devices"][0]["asset_id"]
-
-    def desired(tx, gateway_ids):
-        result = real(tx, gateway_ids)
-        if "SOURCE" in imported and result.get(source) is not None:
-            result[source] = result[source] - {ref}
-        if "TARGET" in imported and result.get(target) is not None:
-            result[target] = result[target] | {planned["asset_id"]}
-        return result
-
-    monkeypatch.setattr(device_board, "_desired_assets", desired)
-    imported.add("SOURCE")
+    _save_devices(c, source, [])
     items = {str(i["device_id"]): i for i in board(c)["items"]}
     assert plans(items[sensor]) == [("TARGET", target, change)] and items[source]["config_pending"] is False
-    imported.add("TARGET")
+    _save_devices(c, target, [planned])
     items = {str(i["device_id"]): i for i in board(c)["items"]}
     assert all(i["pending_changes"] == [] and i["config_pending"] is False for i in items.values())
 
 
+def _save_devices(c, gateway, devices):
+    """直接放一版新设置（不经后台保存）。"""
+    import hashlib
+    import json
+
+    config = {**c.payloads[gateway]["config"], "revision": 2, "devices": devices}
+    raw = json.dumps(config, separators=(",", ":"))
+    with c.s.owner() as connection:
+        connection.execute("SET LOCAL session_replication_role=replica")
+        connection.execute(
+            "INSERT INTO iot.sensor_configuration_versions(gateway_id,revision,node_id,station_id,canonical_payload,"
+            "payload_hash,created_by) SELECT gateway_id,2,node_id,station_id,%s,%s,created_by "
+            "FROM iot.sensor_configuration_versions WHERE gateway_id=%s AND revision=1",
+            (raw, hashlib.sha256(raw.encode()).hexdigest(), gateway),
+        )
+        connection.execute(
+            "UPDATE iot.sensor_configuration_state SET desired_revision=2 WHERE gateway_id=%s", (gateway,)
+        )
+
+
 def test_pending_changes_use_constant_queries_and_hide_invisible_ponds_for_members(collection_scene):
-    """F5-M1：待同步判定的查询次数与探头数无关（换盒登记 1 次 + 盒子配置 1 次）。
+    """F5-M1：待同步判定只查一次，与盒子、探头数无关。
     F5-M3：按塘成员视图里，看不见的塘里的盒子不出现在 pending_changes，但标记照常为 true；设备负责人视图完整。"""
     from datetime import timedelta
     from uuid import uuid4 as fresh
@@ -355,9 +362,9 @@ def test_pending_changes_use_constant_queries_and_hide_invisible_ponds_for_membe
         target_gateway_id=target, target_bus_id="rs485-1", target_modbus_address=7,
         source_config_revision=1, target_config_revision=1, occurred_at=AT + timedelta(days=1),
     )
-    change = str(c.run(lambda tx: service.transfer(tx, sensor, body))["change_id"])
+    c.run(lambda tx: service.transfer(tx, sensor, body))
 
-    def counted(rows):
+    def counted(gateways, probes):
         def fn(tx):
             calls = {"n": 0}
             for name in ("one", "all"):
@@ -368,19 +375,16 @@ def test_pending_changes_use_constant_queries_and_hide_invisible_ponds_for_membe
                     return _original(*args, **kw)
 
                 setattr(tx, name, wrapper)
-            result = device_board._pending_changes(tx, rows)
+            result = device_board._pending_changes(tx, gateways, probes)
             return calls["n"], result
 
         return c.run(fn)
 
-    def fake(basis):
-        return {"current_installation": {"basis_change_id": basis, "resolution_state": "RESOLVED"}}
-
-    one, _ = counted([fake(str(fresh()))])
-    many, _ = counted([fake(str(fresh())) for _ in range(12)])
-    assert one == many == 1  # 不是换盒的依据：只查一次登记
-    real, result = counted([fake(change), *[fake(str(fresh())) for _ in range(12)]])
-    assert real == 2 and sorted(i["plan"] for i in result[change]) == ["SOURCE", "TARGET"]
+    one, _ = counted([target], [])
+    many, _ = counted([source, target], [sensor, *[str(fresh()) for _ in range(12)]])
+    assert one == many == 1
+    # 只给探头也能找到它换走的那台盒子
+    assert sorted(i["plan"] for i in counted([], [sensor])[1]) == ["SOURCE", "TARGET"]
 
     full = {str(i["device_id"]): i for i in board(c)["items"]}
     assert sorted(p["plan"] for p in full[sensor]["pending_changes"]) == ["SOURCE", "TARGET"]

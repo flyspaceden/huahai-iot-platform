@@ -2137,6 +2137,11 @@ def create_admin_app(
                 )
 
             farm_service.collection_configuration_factory = collection_configuration_factory
+            from huahai_iot_farm.box_changes import BoxChanges
+
+            from .box_change_repository import BoxChangeRepository
+
+            farm_service.box_changes = BoxChanges(farm_service, BoxChangeRepository(repo))
         install_sensor_workspace_routes(app, repository=workspace,
                                         require_pond_context=farm_service is not None, **common)
         if farm_service is not None:

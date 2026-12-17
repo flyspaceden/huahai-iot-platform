@@ -10,6 +10,7 @@ from . import collection_configuration, collection_pending
 from . import collection_models as m
 from . import collection_service as collection
 from .collection_configuration import ConfigurationImport
+from .models import Command
 from .repository import fail
 
 ORG = "/organizations/{organization_id}/collection"
@@ -25,7 +26,7 @@ Action = Literal[
 ]
 
 
-def install(router: APIRouter, run, service=None):
+def install(router: APIRouter, run, service=None, result=None):
     def adapter(request):
         factory = getattr(service, "collection_configuration_factory", None)
         if not callable(factory):
@@ -113,6 +114,20 @@ def install(router: APIRouter, run, service=None):
     @router.post(ORG + "/gateways/{gateway_id}/deployment-moves", status_code=201)
     def deploy(request: Request, organization_id: UUID, gateway_id: UUID, body: m.DeploymentMove):
         return run(request, organization_id, lambda tx: collection.deploy(tx, gateway_id, body), True, 201)
+
+    @router.post(ORG + "/gateways/{gateway_id}/configuration-syncs", status_code=201)
+    def configuration_sync(request: Request, organization_id: UUID, gateway_id: UUID, body: Command):
+        changes = getattr(service, "box_changes", None)
+        if changes is None:
+            fail("COLLECTION_CONFIGURATION_UNAVAILABLE", "当前后台尚未接入设备配置", 503)
+        # 存设置在另一个连接上，不能包在农事事务里，所以不走 run；登录账号核对照做
+        actor = service.context(request, organization_id, True)
+        expected_actor = request.headers.get("x-farm-expected-actor")
+        if expected_actor is not None and expected_actor != str(actor["user_id"]):
+            fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
+        saved = changes.resend(actor, organization_id, gateway_id)
+        box = {"gateway_id": str(gateway_id), "saved": saved["saved"], "pending_reason": saved["pending_reason"]}
+        return result(request, {"change_id": None, "boxes": [box]}, 201)
 
     @router.post(ORG + "/gateways/{gateway_id}/detachments", status_code=201)
     def detach(request: Request, organization_id: UUID, gateway_id: UUID, body: m.GatewayRetirement):

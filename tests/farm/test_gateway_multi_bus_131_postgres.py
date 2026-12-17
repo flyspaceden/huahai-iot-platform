@@ -403,9 +403,9 @@ def test_131_rollback(scene):
     assert functions(s) == applied
     assert s.conn.execute(
         "SELECT proowner::regrole::text,prosecdef,provolatile,"
-        " ARRAY(SELECT grantee::regrole::text FROM aclexplode(proacl) WHERE grantee<>proowner)"
+        " ARRAY(SELECT grantee::regrole::text FROM aclexplode(proacl) WHERE grantee<>proowner ORDER BY 1)"
         " FROM pg_proc WHERE oid=to_regprocedure('iot.gateway_bus_ids(uuid)')"
-    ).fetchone() == ("huahai_owner", True, "s", [DATA_OWNER])
+    ).fetchone() == ("huahai_owner", True, "s", [DATA_OWNER, "huahai_farm_iot_read_owner"])  # 后一个是 143 授的
 
     class Undo(Exception):
         pass

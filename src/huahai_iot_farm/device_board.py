@@ -143,88 +143,41 @@ def _probe_names(tx, probes):
     }
 
 
-def _desired_assets(tx, gateway_ids):
-    """{gateway_id: {asset_id,...} | None}：各盒子当前待下发配置（desired_revision）里的设备编号，一条查询取齐。
-    读不到（已不在本公司等）为 None：无法判断，不报待同步。只取 asset_id，不取整份配置。"""
-    ids = sorted({str(g) for g in gateway_ids if g})
-    if not ids:
-        return {}
+def _pending_changes(tx, gateway_ids, probe_ids):
+    """盒子设置和实际接线的差额（farm.collection_box_configuration_gap），一条查询取齐：
+    [{change_id, plan: SOURCE|TARGET, gateway_id, device_id}]。探头换走的那台盒子不在 gateway_ids 里也一并看。
+
+    change_id 只在旧网页的“同步配置”还能用那次换盒时才有；更正、撤销、取下的为空。"""
     rows = tx.all(
-        """SELECT x.gateway_id::text AS gateway_id, (d.proof IS NOT NULL) AS found,
- coalesce((SELECT jsonb_agg(dev->>'asset_id') FROM jsonb_array_elements(d.proof->'config'->'devices') dev),
-          '[]'::jsonb) AS assets
- FROM unnest(%s::uuid[]) AS x(gateway_id)
- CROSS JOIN LATERAL (SELECT farm.collection_gateway_evidence(x.gateway_id) AS e) cur
- CROSS JOIN LATERAL (SELECT CASE
-   WHEN cur.e IS NULL THEN NULL
-   WHEN coalesce((cur.e->>'desired_revision')::bigint,0) > 0
-        AND (cur.e->>'desired_revision') IS DISTINCT FROM (cur.e->>'config_revision')
-     THEN farm.collection_gateway_evidence(x.gateway_id,(cur.e->>'desired_revision')::bigint)
-   ELSE cur.e END AS proof) d""",
-        (ids,),
+        """SELECT x.gateway_id::text AS gateway_id, CASE WHEN farm.collection_gateway_evidence(x.gateway_id) IS NOT NULL
+ THEN farm.collection_box_configuration_gap(x.gateway_id) END AS gap
+ FROM (SELECT unnest(%s::uuid[]) AS gateway_id UNION SELECT c.gateway_id FROM farm.sensor_channel_instances c
+  WHERE c.organization_id=%s AND c.physical_asset_id=ANY(%s::uuid[])) x ORDER BY 1""",
+        ([str(g) for g in gateway_ids], tx.org, [str(p) for p in probe_ids]),
     )
-    return {r["gateway_id"]: (set(r["assets"] or []) if r["found"] else None) for r in rows}
-
-
-def _pending_changes(tx, sensors):
-    """探头换盒（TRANSFER）登记后、采集配置计划还没导入的那一侧：
-    {change_id: [{change_id, plan: SOURCE|TARGET, gateway_id}]}。
-
-    只看各探头“当前安装所依据的那次换盒”（计划仍有效：是该登记的最新版本、未作废、安装已核实），
-    按盒子当前待下发的配置判断：SOURCE = 源盒子配置里还有这只探头；TARGET = 目标盒子配置里还没有计划里的探头。
-    只返回编号与方向，不返回配置内容。查询次数固定（换盒登记 1 次 + 涉及的盒子配置 1 次），与探头数无关。"""
-    bases = []
-    for row in sensors:
-        installation = row.get("current_installation") or {}
-        change_id = installation.get("basis_change_id")
-        if change_id and installation.get("resolution_state", "RESOLVED") == "RESOLVED":
-            bases.append(str(change_id))
-    bases = sorted(set(bases))
-    pending = {change_id: [] for change_id in bases}
-    if not bases:
-        return pending
-    changes = tx.all(
-        """SELECT c.change_id::text AS change_id,c.payload FROM farm.collection_changes c
- WHERE c.organization_id=%s AND c.change_id=ANY(%s::uuid[]) AND c.change_kind='TRANSFER' AND c.operation<>'VOID'
- AND c.revision=(SELECT max(h.revision) FROM farm.collection_changes h
-                 WHERE h.organization_id=c.organization_id AND h.record_id=c.record_id)""",
-        (tx.org, bases),
-    )
-    plans = []
-    for change in changes:
-        payload = change["payload"] or {}
-        plans.append((
-            change["change_id"],
-            payload.get("source_gateway_id"),
-            payload.get("target_gateway_id"),
-            (payload.get("source_installation") or {}).get("technical_asset_id"),
-            ((payload.get("configuration_plan") or {}).get("target_device") or {}).get("asset_id"),
-        ))
-    assets = _desired_assets(tx, [g for plan in plans for g in plan[1:3]])
-    for change_id, source_gateway, target_gateway, source_ref, planned in plans:
-        target_devices = assets.get(str(target_gateway)) if target_gateway else None
-        source_devices = assets.get(str(source_gateway)) if source_gateway else None
-        target_done = target_devices is not None and planned in target_devices
-        items = []
-        if source_devices is not None and source_ref in source_devices and not (
-            str(source_gateway) == str(target_gateway) and source_ref == planned and target_done
-        ):
-            items.append({"change_id": change_id, "plan": "SOURCE", "gateway_id": str(source_gateway)})
-        if target_devices is not None and not target_done:
-            items.append({"change_id": change_id, "plan": "TARGET", "gateway_id": str(target_gateway)})
-        pending[change_id] = items
-    return pending
+    return [
+        {"change_id": item["plan_change_id"], "plan": side, "gateway_id": row["gateway_id"],
+         "device_id": item["physical_asset_id"]}
+        for row in rows if row["gap"]
+        for side, key in (("SOURCE", "remove"), ("TARGET", "add"))
+        for item in row["gap"][key]
+    ]
 
 
 def _pending_view(items, visible_gateways=None):
     """visible_gateways：按塘成员视图里本人看得见的盒子；看不见的塘里的盒子不在 pending_changes 里出现（F5-M3），
     但 config_pending 仍按全部待同步项给 true（标记照常显示）。设备负责人视图为 None，不过滤。"""
-    shown = items if visible_gateways is None else [i for i in items if i["gateway_id"] in visible_gateways]
+    shown = [
+        {key: i[key] for key in ("change_id", "plan", "gateway_id")} for i in items
+        if i["change_id"] and (visible_gateways is None or i["gateway_id"] in visible_gateways)
+    ]
     return {"config_pending": bool(items), "pending_changes": shown}
 
 
-def _probe_address(installation):
-    address, bus = installation.get("modbus_address"), installation.get("bus_id")
+def _probe_address(probe):
+    # 安装记录里是登记那时的地址；后来改过地址的以盒子现在用的设置为准
+    now = {**(probe.installation or {}), **{k: v for k, v in (probe.device or {}).items() if v not in (None, "")}}
+    address, bus = now.get("modbus_address"), now.get("bus_id")
     return {
         "address": int(address) if isinstance(address, int | str) and str(address).isdigit() else None,
         "bus_id": str(bus) if bus not in (None, "") else None,
@@ -266,9 +219,8 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
         probes = [p for p in probes if p.gateway_id not in scrapped]
     # 按塘成员看得见的全部盒子（在按单塘筛选之前取）：待同步项只列这些盒子
     visible_gateways = None if company_wide else {str(b.gateway_id) for b in boxes}
-    # 盒子的待同步项可能来自别的塘里的探头：按全部可见探头算
-    pending = _pending_changes(tx, [{"current_installation": p.installation} for p in probes])
-    all_pending = [item for items in pending.values() for item in items]
+    # 按单塘筛选之前取：盒子的待同步项可能来自已经换到别的塘的探头
+    pending = _pending_changes(tx, [b.gateway_id for b in boxes], [p.device_id for p in probes])
     with_probes = {p.gateway_id for p in probes if p.installation}  # 安装待核实的也算有探头
     names = _probe_names(tx, probes)
     # 盒子的状态要看它上面的全部探头（待核对的没有塘），所以在按塘筛选之前分好
@@ -337,7 +289,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
     for box in boxes:
         # 已报废的盒子不再有换塘、拆回、报废这些动作
         can_change = can_deploy and box.gateway_id not in scrapped
-        waiting = [i for i in all_pending if i["gateway_id"] == str(box.gateway_id)]
+        waiting = [i for i in pending if i["gateway_id"] == str(box.gateway_id)]
         attached = on_box.get(box.gateway_id, [])
         notices = device_state.notices(box, attached, now, unsaved=bool(waiting))
         own = {
@@ -367,8 +319,6 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
                 own["link_state_label"], own["board_status"] = LINK_STATES[link_state]
         items.append(item("GATEWAY", box.gateway_id, box, bool(box.deployment), last_data, **own))
     for probe in probes:
-        installation = probe.installation or {}
-        basis = str(installation.get("basis_change_id"))
         items.append(item(
             "SENSOR", probe.device_id, probe, probe.installed, probe.last_data_at,
             name=names[probe.device_id],
@@ -379,9 +329,9 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             readings=device_state.probe_readings(probe),
             interval_seconds=probe.interval_seconds,
             use_kind=use_kinds.get(probe.device_id),
-            **_probe_address(installation),
-            # 采集配置待同步：探头看自己当前依据的换盒登记
-            **_pending_view(list(pending.get(basis, [])), visible_gateways),
+            **_probe_address(probe),
+            # 采集配置待同步：探头看自己涉及的两侧
+            **_pending_view([i for i in pending if i["device_id"] == str(probe.device_id)], visible_gateways),
         ))
     items.sort(key=lambda i: (
         i["scrapped"], STATUS_ORDER[i["board_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"],

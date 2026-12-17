@@ -322,6 +322,8 @@ def route_permission(path, method):
             "detachments": "deploy",
             "scraps": "deploy",
             "transfers": "transfer",
+            # 换过、取下探头以后把设置发到盒子：同“探头换盒”
+            "configuration-syncs": "transfer",
             "corrections": "correct",
             "voids": "void",
             "reviews": "review",
