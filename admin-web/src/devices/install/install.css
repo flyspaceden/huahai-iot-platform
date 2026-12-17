@@ -14,3 +14,34 @@
   .setup-card { padding: var(--sp-16); }
   .setup-steps > li { font-size: var(--fs-13); }
 }
+
+/* 加盒子 */
+.add-box-bases { display: grid; gap: var(--sp-12); }
+.add-box-base { margin: 0; color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-semibold); }
+.add-box-none { margin: 0; color: var(--muted); }
+.add-box-units { display: grid; gap: var(--sp-8); margin: var(--sp-8) 0 0; padding: 0; list-style: none; }
+.admin-app .add-box-unit { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); width: 100%; min-height: 56px; padding: var(--sp-8) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-6); background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.admin-app .add-box-unit:hover { border-color: var(--line-strong); background: var(--row-hover); }
+.add-box-unit > * { min-width: 0; overflow-wrap: anywhere; }
+.add-box-unit > span { flex: none; color: var(--muted); }
+.setup-card > p, .add-box-form > p { margin: 0; overflow-wrap: anywhere; }
+.add-box-note { padding: var(--sp-12) var(--sp-16); border-radius: var(--r-6); background: var(--warn-weak); font-weight: var(--fw-semibold); }
+.add-box-error { color: var(--crit-ink); }
+.add-box-how { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-16); }
+.add-box-how > div { display: grid; justify-items: center; gap: var(--sp-12); padding: var(--sp-20) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); font-weight: var(--fw-semibold); text-align: center; }
+.add-box-how svg { color: var(--accent); }
+.add-box-form { display: grid; gap: var(--sp-20); min-width: 0; }
+.add-box-facts { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--sp-8) var(--sp-16); margin: 0; }
+.add-box-facts > dt { color: var(--muted); }
+.add-box-facts > dd { margin: 0; overflow-wrap: anywhere; }
+.add-box-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-8); }
+.add-box-ticks { display: grid; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; }
+.add-box-ticks > li { display: flex; align-items: center; gap: var(--sp-12); min-height: 32px; color: var(--muted); font-weight: var(--fw-semibold); }
+.add-box-ticks > [data-state="done"] { color: var(--ink); }
+.add-box-ticks > [data-state="done"] svg { color: var(--ok); }
+.add-box-ticks .ds-spinner { width: 20px; height: 20px; color: var(--accent); }
+.add-box-dot { width: 8px; height: 8px; margin: 0 calc((20px - 8px) / 2); border-radius: 50%; background: var(--line-strong); }
+
+@media (max-width: 640px) {
+  .add-box-how { grid-template-columns: minmax(0, 1fr); }
+}

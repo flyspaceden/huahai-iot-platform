@@ -5,8 +5,10 @@ import importlib.util
 import os
 import secrets
 import stat
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Barrier
 from uuid import UUID, uuid4
 
 import psycopg
@@ -64,6 +66,39 @@ def bundle_fixture(s, tmp_path, hardware='ED1-V2', vendor_firmware='2.1.6'):
                          (Jsonb(manifest), Jsonb(files))).fetchone()[0]['bundle_id']
 
 
+def concurrent_restarts(s, client, query, headers):
+    """同一请求编号同时发几次，都拿到同一条新会话；不同编号的只有一个成。"""
+    def post(path, body, key, **extra):
+        return client.post(PREFIX + '/gateway-onboardings' + path, params=query if path else None, json=body,
+                           headers={**headers, 'Idempotency-Key': key, **extra})
+
+    for same_key in (True, False):
+        for _ in range(3):
+            made = post('', {'station_id': s.ids['a'], 'unit_id': s.ids['ua'], 'name': '同时重开'}, uuid4().hex)
+            assert made.status_code == 201, made.text
+            old = made.json()['data']
+            version = {'expected_version': old['version']}
+            assert post('/' + old['id'] + '/cancel', version, uuid4().hex, **{'If-Match': str(old['version'])}).status_code == 200
+            with s.owner() as c:  # 没发过凭据的会话，收尾只是改状态，不碰 MQTT
+                c.execute("UPDATE iot.gateway_onboardings SET phase='CANCELLED' WHERE id=%s", (old['id'],))
+            key, gate = uuid4().hex, Barrier(4)
+
+            def restart(_, old=old, key=key, gate=gate):
+                gate.wait()
+                return post('/' + old['id'] + '/restart', {'display_name': '同时重开'}, key if same_key else uuid4().hex)
+
+            with ThreadPoolExecutor(4) as pool:
+                answers = list(pool.map(restart, range(4)))
+            codes = sorted(answer.status_code for answer in answers)
+            if same_key:
+                assert codes == [201] * 4, [answer.text for answer in answers]
+                assert len({answer.json()['data']['id'] for answer in answers}) == 1
+            else:
+                assert codes == [201, 409, 409, 409], [answer.text for answer in answers]
+                assert {answer.json()['error']['reason_code'] for answer in answers if answer.status_code == 409} == {
+                    'ONBOARDING_ALREADY_STARTED'}
+
+
 def test_create_only_initial_session_uses_normal_auth_and_cannot_reinitialize_existing_boxes(maps_scene, tmp_path):
     guarded_connections()
     path = os.environ.get('HUAI_FARM_REHEARSAL_ADMIN_DSN_FILE')
@@ -73,9 +108,12 @@ def test_create_only_initial_session_uses_normal_auth_and_cannot_reinitialize_ex
     assert stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
     dsn = Path(path).read_text().strip()
     target = conninfo_to_dict(dsn)
-    assert target.get('host') == '127.0.0.1' and target.get('port') == '55461'
-    assert target.get('dbname', '').startswith('huahai_farm_audit_pond_context_') and target.get('user') == 'huahai_admin_login'
     s = maps_scene
+    with s.owner() as c:  # 必须和另外两个连接文件指向同一个本机审计库
+        assert (target.get('host'), target.get('port'), target.get('dbname')) == ('127.0.0.1', str(c.info.port), c.info.dbname)
+    assert target.get('dbname', '').startswith('huahai_farm_audit_') and target.get('user') == 'huahai_admin_login'
+    for code in ('collection.read', 'collection.deploy'):
+        s.grant(s.ids['user'], code, True)
     actor, business, login = map(str, (uuid4(), uuid4(), uuid4()))
     password = secrets.token_urlsafe(32)
     with s.owner() as c:
@@ -87,7 +125,7 @@ def test_create_only_initial_session_uses_normal_auth_and_cannot_reinitialize_ex
         member = c.execute("INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) VALUES(%s,%s,'FARMER','SCOPED') RETURNING membership_id", (s.ids['org'], business)).fetchone()[0]
         c.execute('INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,granted_by) VALUES(%s,%s,%s,%s)', (s.ids['org'], member, s.ids['ua'], s.ids['user']))
         grants = [{'permission_code': code, 'allowed': allowed} for code, allowed in
-                  [('gateway:read', False), ('gateway:update', False), ('gateway:create', True), ('sensor:create', False), ('station:read', False)]]
+                  [('surface.backend.access', True), ('gateway:read', False), ('gateway:update', False), ('gateway:create', True), ('sensor:create', False), ('station:read', False)]]
         c.execute('INSERT INTO iam.function_permission_sets(user_id,organization_id,grants,updated_by) VALUES(%s,%s,%s,%s)', (actor, s.ids['org'], Jsonb(grants), actor))
     other_actor, other_session, other_gateway, old_session, old_gateway = [str(uuid4()) for _ in range(5)]
     with s.owner() as c:
@@ -174,9 +212,10 @@ def test_create_only_initial_session_uses_normal_auth_and_cannot_reinitialize_ex
         for inaccessible in [other_session, old_session, str(uuid4())]:
             assert client.get(PREFIX + '/gateway-onboardings/' + inaccessible, params=query).status_code == 404
             assert client.get(PREFIX + '/gateway-install-bundles', params={**query, 'session_id': inaccessible}).status_code == 404
+        concurrent_restarts(s, client, query, headers)
         with s.owner() as c:
             sensor_only = [{'permission_code': code, 'allowed': allowed} for code, allowed in
-                           [('gateway:read', False), ('gateway:update', False), ('gateway:create', False),
+                           [('surface.backend.access', True), ('gateway:read', False), ('gateway:update', False), ('gateway:create', False),
                             ('sensor:create', True), ('station:read', False)]]
             c.execute('UPDATE iam.function_permission_sets SET grants=%s WHERE user_id=%s AND organization_id=%s',
                       (Jsonb(sensor_only), actor, s.ids['org']))

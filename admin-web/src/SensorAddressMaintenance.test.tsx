@@ -66,7 +66,7 @@ it('HK requires power cycling before old/new readback and never treats the echo 
     { old_probe_id: 'old-hk-probe', new_probe_id: 'new-hk-probe', isolation_confirmed: true })
   expect(screen.getByText(/目标探头当前地址为 4/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '用核对后的地址新增采样配置' }))
-  expect(onApplied).toHaveBeenCalledWith(4, 'rs485-1')
+  expect(onApplied).toHaveBeenCalledWith(4, 'rs485-1', expect.any(String))
 })
 
 it('HK readback remains disabled until the original command window has ended', async () => {
@@ -121,7 +121,7 @@ it('only sends a reviewed address change after explicit single-probe confirmatio
   expect(screen.getByText('fa06006400039d9f')).toBeInTheDocument()
   expect(onApplied).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: '用新地址新增采样配置' }))
-  expect(onApplied).toHaveBeenCalledWith(3, 'rs485-1')
+  expect(onApplied).toHaveBeenCalledWith(3, 'rs485-1', expect.any(String))
 })
 
 it('disables a target address already occupied by an enabled device', async () => {
@@ -212,7 +212,7 @@ it('requires old and new read-only evidence before reconciling uncertainty', asy
   )
   expect(screen.getByText(/目标探头当前地址为 3/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: '用核对后的地址新增采样配置' }))
-  expect(onApplied).toHaveBeenCalledWith(3, 'rs485-1')
+  expect(onApplied).toHaveBeenCalledWith(3, 'rs485-1', expect.any(String))
 })
 
 it('两路的盒子改地址不替用户选路：上一笔失败的任务也不带出它那一路，没选不能写入', async () => {

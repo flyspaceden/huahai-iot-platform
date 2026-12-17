@@ -77,6 +77,12 @@ def device_acls(node, *, control_enabled=False):
     return result
 
 
+def broker_has_client(broker, username):
+    """账号在不在；回包不完整就报错，不能把“没问到”当成“没有”。"""
+    clients = broker.request("listClients", count=-1)["data"]["clients"]
+    return any((c if isinstance(c, str) else c["username"]) == username for c in clients)
+
+
 class MqttIdentityLifecycle:
     _ELIGIBLE = """SELECT 1 FROM iot.gateways g
         JOIN iot.stations s ON s.station_id=g.station_id

@@ -232,6 +232,32 @@ def test_bus_settings_saved_before_first_probe(scene):
     assert options["can_create"] is True
 
 
+def publish_template(s, template):
+    """把合成型号登记成公司已发布的一版：迁移 139 起，存设置时型号必须发布过。"""
+    org = s.ids["org"]
+    draft = s.conn.execute(
+        "INSERT INTO iot.sensor_template_drafts(organization_id,template_id,manufacturer,model_name,"
+        "protocol_type,source_ref,created_by) "
+        "VALUES(%s,%s,'本地合成','合成溶氧','MODBUS_RTU','仅本地合成协议',%s) RETURNING draft_id",
+        (org, template.template_id, s.actor),
+    ).fetchone()[0]
+    s.conn.execute(
+        "INSERT INTO "
+        "iot.sensor_template_versions(organization_id,template_id,version,manufacturer,model_name,"
+        "protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
+        "source_draft_id,published_by) "
+        "VALUES(%s,%s,1,'本地合成','合成溶氧','MODBUS_RTU',%s,%s,'[]','[]',%s,%s)",
+        (
+            org,
+            template.template_id,
+            Jsonb(canonical_template(template)),
+            template_sha256(template),
+            draft,
+            s.actor,
+        ),
+    )
+
+
 def probe_task(s, gateway):
     """登记一个合成型号和测点，走真实函数建首次接入任务。"""
     template = Template.model_validate(
@@ -270,27 +296,7 @@ def probe_task(s, gateway):
         "INSERT INTO farm.pond_measurement_points(point_id,organization_id,unit_id) VALUES(%s,%s,%s)",
         (point, org, s.ids["ua"]),
     )
-    draft = s.conn.execute(
-        "INSERT INTO iot.sensor_template_drafts(organization_id,template_id,manufacturer,model_name,"
-        "protocol_type,source_ref,created_by) "
-        "VALUES(%s,%s,'本地合成','合成溶氧','MODBUS_RTU','仅本地合成协议',%s) RETURNING draft_id",
-        (org, template.template_id, s.actor),
-    ).fetchone()[0]
-    s.conn.execute(
-        "INSERT INTO "
-        "iot.sensor_template_versions(organization_id,template_id,version,manufacturer,model_name,"
-        "protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
-        "source_draft_id,published_by) "
-        "VALUES(%s,%s,1,'本地合成','合成溶氧','MODBUS_RTU',%s,%s,'[]','[]',%s,%s)",
-        (
-            org,
-            template.template_id,
-            Jsonb(canonical_template(template)),
-            template_sha256(template),
-            draft,
-            s.actor,
-        ),
-    )
+    publish_template(s, template)
     body = {
         "unit_id": s.ids["ua"],
         "gateway_id": gateway,

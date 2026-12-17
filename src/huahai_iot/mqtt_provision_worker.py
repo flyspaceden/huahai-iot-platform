@@ -13,7 +13,13 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .mqtt_identity import ApprovedIdentity, Credential, DynamicSecurityBroker, MqttIdentityLifecycle
+from .mqtt_identity import (
+    ApprovedIdentity,
+    Credential,
+    DynamicSecurityBroker,
+    MqttIdentityLifecycle,
+    broker_has_client,
+)
 from .runtime import postgres_connection_factory, read_secret_file
 
 
@@ -159,10 +165,26 @@ class MQTTProvisionWorker:
                         "iot.mqtt_identities WHERE gateway_id=%s",
                         (gateway_id,),
                     ).fetchone()
-                    if old[2] == row[5]:
+                    # 换到一半断在“删旧建新”之间时，旧账号已经不在了，等同停用。
+                    if old[2] == row[5] and broker_has_client(self.broker, old[0]):
                         client = self.broker.request("getClient", username=old[0])["data"]["client"]
                         if client.get("disabled") is not True or client.get("clientid") != old[1]:
                             raise ValueError("First install retry requires disabled old identity")
+                elif registered and connection.execute(
+                    """SELECT 1 FROM iot.gateway_onboardings s WHERE s.mqtt_request_id=%s
+                    AND s.gateway_id=%s AND s.phase='CANCEL_PENDING' AND NOT EXISTS(
+                      SELECT 1 FROM iot.gateway_onboardings r
+                      WHERE r.gateway_id=s.gateway_id AND r.ready_at IS NOT NULL)""",
+                    (request_id, gateway_id),
+                ).fetchone():
+                    # 从没上线过的盒子，换凭据中断后又取消：到此为止，交给收尾去停用。
+                    connection.execute(
+                        "UPDATE iot.mqtt_admin_requests SET status='FAILED',version=version+1,"
+                        "last_error='ONBOARDING_CANCELLED',next_attempt_at=NULL WHERE id=%s",
+                        (request_id,),
+                    )
+                    connection.commit()
+                    return {"request_id": str(request_id), "status": "FAILED"}
             if row[4] == "ROTATE" and row[8] == "DEVICE" and not initial_retry:
                 # A direct Broker password replacement strands a working box.
                 # Fail before touching its identity, vault, or Broker. DEVICE

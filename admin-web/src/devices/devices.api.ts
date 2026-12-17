@@ -117,6 +117,10 @@ export type ReplacementStep = 'CLEAR_OLD_PROBES' | 'PLACE' | 'BASE_SETTINGS' | '
 export type Replacement = {
   replacement_id: string; state: 'OPEN' | 'DONE' | 'CANCELLED'; old_gateway_id: string; new_gateway_id: string
   steps: Array<{ code: ReplacementStep; label: string; done: boolean }>; blocked: { code: string; text: string } | null
+  /** 换完了，但有盒子还没收到新设置。 */
+  pending_reason: string | null
+  /** 后端还没带这一项时，接着做的人看不到旧盒子怎么处理。 */
+  old_disposition?: Disposition
 }
 export type MoveBody = { target_unit_id: string; occurred_at: string; reason: string; expected: Expected[] }
 export type RetireBody = { occurred_at: string; reason: string; expected: Expected[] }
@@ -127,6 +131,8 @@ export type ReplacementBody = { old_gateway_id: string; new_gateway_id: string; 
 
 /* —— 装盒子 —— */
 export type InstallBundle = BoxModel & { bundle_id: string; version: string; /** 同型号最新的一条 */ latest: boolean }
+/** 拆回来的盒子：unfinished 表示上次没装完就拆回了，要先装回原来那口塘（unit_id）才能接着装。 */
+export type DetachedBox = { gateway_id: string; name: string; unfinished?: boolean; unit_id?: string; unit_name?: string }
 /** 插上来的盒子登记过没有。REGISTERED：别家的或没权限看的，别的什么都不给。 */
 export type BoxLookup =
   | { state: 'NEW' | 'SCRAPPED' | 'REGISTERED' }
@@ -134,7 +140,7 @@ export type BoxLookup =
   | { state: 'IN_PROGRESS_OTHER'; actor_name: string | null; expires_at: string }
   | { state: 'RESTARTABLE'; session_id: string; name: string; unit_id: string; unit_name: string }
   | { state: 'INSTALLED'; gateway_id: string; name: string; place: string }
-  | { state: 'DETACHED_SAME_BASE'; gateway_id: string; name: string }
+  | ({ state: 'DETACHED_SAME_BASE' } & DetachedBox)
   | { state: 'DETACHED_OTHER_BASE'; name: string; station_name: string }
 
 /* —— 探头型号、平台运维 —— */
@@ -302,7 +308,7 @@ const subscribeDevice = (listener: () => void) => {
   return () => { window.removeEventListener(DEVICE_EVENT, listener); window.removeEventListener('popstate', listener) }
 }
 /** 别的页面带来的参数，换页时去掉，免得落到错的塘或盒子上。 */
-const PAGE_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'replace', 'order_id', 'device_station', 'device_pond', 'install', 'act']
+const PAGE_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'replace', 'order_id', 'old_disposition', 'device_station', 'device_pond', 'install', 'act']
 function visit(workspace: string, params: Record<string, string | undefined>, replace: boolean) {
   const query = new URLSearchParams(window.location.search), samePage = query.get('workspace') === workspace
   for (const key of PAGE_KEYS) query.delete(key)
@@ -315,6 +321,6 @@ function visit(workspace: string, params: Record<string, string | undefined>, re
 }
 /** 打开一台盒子；null 回到设备列表。replace：不留下历史记录。act：打开后接着做这件事，状态已经变了就只打开。 */
 export const openDevice = (deviceId: string | null, replace = false, act?: NextAction) => visit(deviceId ? 'device' : 'devices', { device_id: deviceId ?? undefined, act }, replace)
-/** 去加盒子、加探头、加气象站。replace 参数是要被换掉的旧盒子，order_id 是换新时要一起做完的维修单。 */
-export const openInstall = (page: 'add-box' | 'add-probe' | 'add-weather', params: { station_id?: string; unit_id?: string; device_id?: string; replace?: string; order_id?: string } = {}) => visit(page, params, false)
+/** 去加盒子、加探头、加气象站。replace 参数是要被换掉的旧盒子，old_disposition 是换完后旧盒子拆回还是报废，order_id 是换新时要一起做完的维修单。 */
+export const openInstall = (page: 'add-box' | 'add-probe' | 'add-weather', params: { station_id?: string; unit_id?: string; device_id?: string; replace?: string; old_disposition?: Disposition; order_id?: string } = {}) => visit(page, params, false)
 export const useOpenDeviceId = () => useSyncExternalStore(subscribeDevice, () => new URLSearchParams(window.location.search).get('device_id') ?? '')

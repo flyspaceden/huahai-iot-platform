@@ -10,7 +10,7 @@ const device = (over: Partial<Device>): Device => ({
   last_data_at: null, data_status: 'ONLINE' as Device['data_status'], data_status_label: '在线', needs_review: false, open_orders: 0, can_move: true, expected: null, ...over,
 })
 
-it('塘口/地块错误文字和挪盒子的次要文字按单元类型说“塘”或“地块”', () => {
+it('塘口/地块错误文字按单元类型说；换地方的弹窗只说“原处”', () => {
   const denied = { reasonCode: 'SCOPE_FORBIDDEN' }
   expect(pondContextError(denied)).toBe('当前塘口或设备已无权访问，请重新选择')
   expect(pondContextError(denied, 'FIELD')).toBe('当前地块或设备已无权访问，请重新选择')
@@ -19,10 +19,7 @@ it('塘口/地块错误文字和挪盒子的次要文字按单元类型说“塘
   const probe = device({ kind: 'SENSOR', kind_label: '探头', device_id: 'x1', name: '溶氧探头' })
   render(<BoxMoveDialog client={{} as FarmClient} org="org" device={device({})} items={[probe]} canSync onClose={() => {}} onDone={() => {}}
     units={[{ unit_id: 'p1', name: '1 号塘', station_id: 's1', unit_type: 'POND' }, { unit_id: 'f1', name: '荔枝一区', station_id: 's1', unit_type: 'FIELD' }]} />)
-  expect(screen.getByText('原塘没有别的盒子，探头只能跟着盒子走')).toBeInTheDocument()
-  fireEvent.change(screen.getByLabelText('搬到哪口塘或哪块地'), { target: { value: 'f1' } })
-  expect(screen.getByText('这些探头会跟着盒子一起换到新地块')).toBeInTheDocument()
-  expect(screen.getByText('这里只登记盒子已经搬到新地块，不会远程改设备配置。')).toBeInTheDocument()
+  expect(screen.getByText('原处没有别的盒子，探头只能跟着盒子走')).toBeInTheDocument()
 })
 
 describe('换到有两路 485 的盒子：不预选接在哪一路', () => {
@@ -66,10 +63,10 @@ describe('换到有两路 485 的盒子：不预选接在哪一路', () => {
     const c = client()
     render(<BoxMoveDialog client={c.value} org="org" device={device({})} items={[probe, device({ device_id: 'g2', gateway_id: 'g2', name: '2 号盒子' })]} canSync onClose={() => {}} onDone={() => {}}
       units={[{ unit_id: 'p1', name: '1 号塘', station_id: 's1' }, { unit_id: 'p2', name: '2 号塘', station_id: 's1' }]} />)
-    fireEvent.change(screen.getByLabelText('搬到哪口塘或哪块地'), { target: { value: 'p2' } })
+    fireEvent.change(screen.getByLabelText('换到哪里'), { target: { value: 'p2' } })
     fireEvent.click(screen.getByRole('checkbox', { name: /溶氧探头/ }))
     expect(await screen.findByLabelText(/^接在哪一路/)).toHaveValue('')
-    fireEvent.click(screen.getByRole('button', { name: '确认换塘' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认换地方' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('接在哪一路')
     expect(c.request.mock.calls.filter(call => call[1] === 'POST')).toHaveLength(0)
   })
@@ -85,11 +82,11 @@ describe('换到有两路 485 的盒子：不预选接在哪一路', () => {
     view.unmount()
     render(<BoxMoveDialog client={c.value} org="org" device={device({})} items={[probe, device({ device_id: 'g7', gateway_id: 'g7', name: '7 号盒子' })]} canSync onClose={() => {}} onDone={() => {}}
       units={[{ unit_id: 'p1', name: '1 号塘', station_id: 's1' }, { unit_id: 'p2', name: '2 号塘', station_id: 's1' }]} />)
-    fireEvent.change(screen.getByLabelText('搬到哪口塘或哪块地'), { target: { value: 'p2' } })
+    fireEvent.change(screen.getByLabelText('换到哪里'), { target: { value: 'p2' } })
     fireEvent.click(screen.getByRole('checkbox', { name: /溶氧探头/ }))
     await waitFor(() => expect(c.request.mock.calls.filter(call => call[0].includes('/options'))).toHaveLength(2))
-    fireEvent.click(screen.getByRole('button', { name: '确认换塘' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('还没有采集配置')
+    fireEvent.click(screen.getByRole('button', { name: '确认换地方' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('还没有设置')
     expect(c.request.mock.calls.filter(call => call[1] === 'POST')).toHaveLength(0)
   })
 })

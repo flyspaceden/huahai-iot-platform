@@ -390,10 +390,14 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.device_box_facts(uuid[])", "farm.device_probe_readings(uuid[])",
             # 迁移 next/139：平台型号名单（设备清单里探头“用在哪”）
             "farm.sensor_platform_models()",
+            # 迁移 next/138：没装完的盒子只能装回登记时那口塘
+            "farm.gateway_unfinished_unit(uuid)",
             # 迁移 next/025：探头型号可读名
             "farm.sensor_template_model_names(text[])",
             # 迁移 next/026：盒子报废时隔离网关认证
             "farm.collection_scrap_gateway(uuid,uuid)",
+            # 迁移 next/142：取下只有登记计划的探头时，取它的计划起点和全部通道
+            "farm.collection_probe_plan_span(uuid)",
             # 迁移 next/045：锦鲤曲线快速读取（结果同 farm.iot_unit_telemetry 历史分段）
             "farm.koi_unit_telemetry(uuid,integer,bigint,bigint,uuid,text,integer)",
             # 迁移 next/047：全平台“详细用药”开关读取（缺了启动即报错，不静默当关）
