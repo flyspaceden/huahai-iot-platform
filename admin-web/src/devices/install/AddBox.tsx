@@ -7,14 +7,14 @@ import { useUnsavedGuard } from '../../companySelection'
 import WifiFields from '../../deviceBoard/WifiFields'
 import { Button, ErrorState, Loading, TextField } from '../../design'
 import { companyFunctionAccess } from '../../functionPermissions'
-import { onboardingFinal, useGatewayOnboarding } from '../../GatewayOnboardingWorkspace'
+import { onboardingFinal, useGatewayOnboarding, type WantedBox } from '../../GatewayOnboardingWorkspace'
 import { PermissionContext } from '../../PermissionContext'
 import { useFarmCompany } from '../../pondBoard/useFarmCompany'
 import { SerialPortHint, SerialPortTroubleshoot } from '../../SerialPortHelp'
 import type { AuthenticatedUser } from '../../types'
 import { uiError } from '../../uiError'
 import { useCommand } from '../../useCommand'
-import { canDo, devicesApi, isPlatformStaff, openDevice, openInstall, useDeviceAccess, type BoxDetail, type DeviceAccess, type Replacement } from '../devices.api'
+import { canDo, devicesApi, isPlatformStaff, openDevice, openInstall, useDeviceAccess, type BoxDetail, type DeviceAccess, type Disposition, type Replacement } from '../devices.api'
 import { InstallShell } from './InstallShell'
 import { findPlace, PickPlace, placeName, type InstallPlace } from './PickPlace'
 
@@ -25,13 +25,13 @@ const LATE_MS = 3 * 60_000
 type DetachedBox = { gateway_id: string; name: string; unfinished?: boolean; unit_id?: string; unit_name?: string }
 const goBack = () => window.history.length > 1 ? window.history.back() : openDevice(null)
 
-/** 装在哪、哪台盒子从地址栏读：station_id、unit_id、device_id、replace（要换掉的旧盒子）、order_id（换新时一起做完的维修单）。 */
+/** 装在哪、哪台盒子从地址栏读：station_id、unit_id、device_id（接着装的那台）、replace（要换掉的旧盒子）、order_id（换新时一起做完的维修单）、old_disposition（旧盒子拆回还是报废）。 */
 export function AddBox({ user }: { user: AuthenticatedUser }) {
   const [attempt, setAttempt] = useState(0)
   return <AddBoxPage key={attempt} user={user} onRetry={() => setAttempt(value => value + 1)} />
 }
 
-type Old = { id: string; name: string; orderId: string | null }
+type Old = { id: string; name: string; orderId: string | null; disposition: Disposition }
 function AddBoxPage({ user, onRetry }: { user: AuthenticatedUser; onRetry: () => void }) {
   const company = useFarmCompany(), access = useDeviceAccess(company.permissions)
   const { client, org } = company
@@ -39,6 +39,7 @@ function AddBoxPage({ user, onRetry }: { user: AuthenticatedUser; onRetry: () =>
   const replaceId = query.get('replace')
   // undefined：还在读；null：要自己选
   const [place, setPlace] = useState<InstallPlace | null | undefined>(undefined), [old, setOld] = useState<Old | null>(null), [problem, setProblem] = useState('')
+  const [wanted, setWanted] = useState<WantedBox | null>(null)
   // 登记以后不能换地方；busy 时也不让走
   const [current, setCurrent] = useState(1), [fixed, setFixed] = useState(false), [busy, setBusy] = useState(false)
   // 刚装回原来那口塘：换到那里以后还要提示再连一次
@@ -50,25 +51,32 @@ function AddBoxPage({ user, onRetry }: { user: AuthenticatedUser; onRetry: () =>
     if (!allowed) return
     let live = true
     void (async () => {
-      const from = replaceId ?? (query.get('unit_id') ? null : query.get('device_id'))
+      const deviceId = replaceId ? null : query.get('device_id'), from = replaceId ?? deviceId
       const box: BoxDetail | null = from ? await devicesApi.box(client, org, from) : null
       if (replaceId && box && !box.unit) throw new Error('旧盒子没有装在塘或地块上，不能从这里换新。')
       const unitId = box?.unit?.unit_id ?? query.get('unit_id')
       const found = unitId ? await findPlace(client, org, unitId, box?.unit?.station_id ?? query.get('station_id')) : null
       if (replaceId && !found) throw new Error('没有找到旧盒子所在的塘或地块。')
       if (!live) return
-      if (replaceId && box) setOld({ id: replaceId, name: box.box.name, orderId: query.get('order_id') })
+      if (replaceId && box) setOld({ id: replaceId, name: box.box.name, orderId: query.get('order_id'), disposition: query.get('old_disposition') === 'SCRAPPED' ? 'SCRAPPED' : 'DETACHED' })
+      if (deviceId && box) setWanted({ gateway_id: deviceId, session_id: box.box.onboarding?.session_id ?? null, name: box.box.name })
       setPlace(found)
     })().catch(error => { if (live) setProblem(uiError(error, '资料没有读出来，请重试。')) })
     return () => { live = false }
   }, [allowed, client, org, query, replaceId])
 
-  const go = (next: InstallPlace | null) => {
+  /** 不再找列表里点的那台；change 顺带改地址栏别的参数。 */
+  const forget = (change?: (params: URLSearchParams) => void) => {
     const params = new URLSearchParams(window.location.search)
-    params.delete('device_id')
-    if (next) { params.set('station_id', next.station.id!); params.set('unit_id', next.unit.unit_id) }
-    else { params.delete('station_id'); params.delete('unit_id') }
+    params.delete('device_id'); change?.(params)
     window.history.replaceState(null, '', window.location.pathname + '?' + params + window.location.hash)
+    setWanted(null)
+  }
+  const go = (next: InstallPlace | null) => {
+    forget(params => {
+      if (next) { params.set('station_id', next.station.id!); params.set('unit_id', next.unit.unit_id) }
+      else { params.delete('station_id'); params.delete('unit_id') }
+    })
     setCurrent(1); setFixed(false); setBusy(false); setNote(''); setPlace(next)
   }
   const open = place && place.unit.status === 'ACTIVE' && place.station.status === 'ACTIVE'
@@ -82,7 +90,7 @@ function AddBoxPage({ user, onRetry }: { user: AuthenticatedUser; onRetry: () =>
   if (!open) return shell(0, <p role="alert">{place.station.status === 'ACTIVE' ? placeName(place) : place.station.name}停用了，不能装盒子。</p>)
   return shell(current, <PermissionContext.Provider value={mine}>
     <PlaceScope key={place.unit.unit_id} place={place} onRetry={onRetry}>
-      <InstallBox client={client} org={org} user={user} access={access} place={place} old={old} deviceId={query.get('device_id')} note={note} onNote={setNote}
+      <InstallBox client={client} org={org} user={user} access={access} place={place} old={old} wanted={wanted} onForget={forget} note={note} onNote={setNote}
         onStep={setCurrent} onFixed={setFixed} onBusy={setBusy}
         onMove={async unitId => { const found = await findPlace(client, org, unitId, place.station.id); if (found) go(found); return !!found }} />
     </PlaceScope>
@@ -119,10 +127,10 @@ const installing = (name: string | null) => `${name || '别人'}正在装`
 const usable = (supported: boolean) => supported && !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
 const beforeWaiting = ['DRAFT', 'DETECTED', 'PROVISIONING', 'INSTALL_READY', 'INSTALLING']
 
-function InstallBox({ client, org, user, access, place, old, deviceId, note, onNote, onStep, onFixed, onBusy, onMove }: {
+function InstallBox({ client, org, user, access, place, old, wanted, onForget, note, onNote, onStep, onFixed, onBusy, onMove }: {
   client: FarmClient; org: string; user: AuthenticatedUser; access: DeviceAccess; place: InstallPlace; old: Old | null
   /** 从列表点“接着装”带来的那台。 */
-  deviceId: string | null
+  wanted: WantedBox | null; onForget: () => void
   note: string; onNote: (note: string) => void
   onStep: (step: number) => void; onFixed: (fixed: boolean) => void; onBusy: (busy: boolean) => void
   /** 换到另一口塘接着装；找不到那口塘返回 false。 */
@@ -132,19 +140,27 @@ function InstallBox({ client, org, user, access, place, old, deviceId, note, onN
   const { session, sessions, box, probe, model, action, busy, error, progress, recovery, portMissing } = flow
   const pondApi = usePondApi()
   const phase = session?.phase ?? '', lookup = box?.lookup
-  const [typed, setTyped] = useState<string | null>(null), [nameError, setNameError] = useState(''), [lost, setLost] = useState(false)
+  const [typed, setTyped] = useState<{ uid?: string; text: string } | null>(null), [nameError, setNameError] = useState(''), [lost, setLost] = useState(false)
   // 不用写程序就有了着落的盒子：拆回的装回来，或直接顶替旧盒子
   const [placed, setPlaced] = useState<string | null>(null)
   const [others, setOthers] = useState<OtherInstall[]>([])
   const ready = placed ?? (phase === 'READY' ? session!.gateway_id : null)
 
-  const unfinished = sessions.filter(item => !onboardingFinal.has(item.phase) && item.phase !== 'CANCEL_PENDING')
-  const draft = unfinished.find(item => item.phase === 'DRAFT')
-  // 已经登记的、上次结果不明的用原来的名称，不能改；别的情况断开再连也留着填过的
-  const registered = session?.name ?? recovery.pending?.body.name
-  const name = registered ?? typed ?? (lookup?.state === 'RESTARTABLE' ? lookup.name : draft?.name ?? old?.name ?? placeName(place).slice(0, 118) + '盒子')
-  const uid = useRef(box?.uid)
-  useEffect(() => { if (box && box.uid !== uid.current) { if (uid.current) setTyped(null); uid.current = box.uid }; if (box) onNote('') }, [box, onNote])
+  // 有“查看盒子”的人名单里还有别人的，只认本人的
+  const own = sessions.filter(item => item.initial_access === true)
+  const unfinished = own.filter(item => !onboardingFinal.has(item.phase) && item.phase !== 'CANCEL_PENDING')
+  // 离开过页面：接回没结束的那条，等上线的先接。anew：说过要装新的这台，就不再接回
+  const [anew, setAnew] = useState(!!note), [resumed, setResumed] = useState<string | null>(null)
+  const resume = session || busy || box || anew || recovery.pending || recovery.error ? undefined
+    : wanted ? unfinished.find(item => item.gateway_id === wanted.gateway_id)
+      : unfinished.find(item => item.phase === 'WAITING_DEVICE') ?? unfinished[0]
+  useEffect(() => { if (resume) { setResumed(resume.id); flow.selectSession(resume) } }, [resume?.id])
+  const detect = () => flow.detect(wanted)
+  function installThis() { setAnew(true); setTyped(null); onForget(); flow.selectSession(null); flow.detect() }
+  // 已经登记的、上次结果不明的用原来的名称，不能改；别的情况同一台断开再连也留着填过的
+  const registered = session?.name ?? (lookup?.state === 'RESTARTABLE' ? undefined : recovery.pending?.body.name)
+  const name = registered ?? (typed && typed.uid === (box?.uid ?? typed.uid) ? typed.text : null) ?? (lookup?.state === 'RESTARTABLE' ? lookup.name : old?.name ?? placeName(place).slice(0, 118) + '盒子')
+  useEffect(() => { if (box) onNote('') }, [box, onNote])
 
   useEffect(() => {
     let live = true
@@ -167,20 +183,20 @@ function InstallBox({ client, org, user, access, place, old, deviceId, note, onN
   const [late, setLate] = useState(false)
   useEffect(() => {
     setLate(false)
-    if (!waiting || busy) return
+    if (!waiting) return
     const timer = window.setTimeout(() => setLate(true), LATE_MS)
     return () => window.clearTimeout(timer)
-  }, [waiting, busy])
+  }, [waiting, session?.id])
 
   function submit(event: FormEvent) {
     event.preventDefault()
     if (!name.trim()) { setNameError('请填盒子名称'); return }
-    setNameError('')
+    setNameError(''); setResumed(null)
     flow.start(name)
   }
   const supported = usable(flow.serialSupported)
-  const connect = (label: string, primary = true) => <Button variant={primary ? 'primary' : 'secondary'} loading={action === 'connect'} disabled={busy || !flow.canDetect} onClick={flow.detect}>{action === 'connect' ? '正在连接' : label}</Button>
-  const cancel = session && !closed && !busy && <Button variant="text" disabled={!flow.canOperate} onClick={flow.cancel}>取消安装</Button>
+  const connect = (label: string, primary = true) => <Button variant={primary ? 'primary' : 'secondary'} loading={action === 'connect'} disabled={busy || !flow.canDetect} onClick={detect}>{action === 'connect' ? '正在连接' : label}</Button>
+  const cancel = session && !closed && !busy && <Button variant="text" disabled={!flow.canDetect} onClick={flow.cancel}>取消安装</Button>
   const messages = <>
     {error && !portMissing && <p className="add-box-error" role="alert">{error}</p>}
     {flow.readError && <p className="add-box-error" role="alert">{flow.readError}</p>}
@@ -188,6 +204,13 @@ function InstallBox({ client, org, user, access, place, old, deviceId, note, onN
   </>
   const actions = (children: ReactNode) => <div className="add-box-actions">{children}</div>
 
+  const scrap = old?.disposition === 'SCRAPPED' && <p className="add-box-error">旧盒子会报废，不能恢复</p>
+  // 接回来的那台不一定是为换新装的，问过再换
+  if (old && !placed && ready && resumed === session?.id) return <>
+    <p role="status">“{session.name}”装好了</p>
+    {scrap}
+    {actions(<Button variant="primary" onClick={() => setPlaced(ready)}>用这台换</Button>)}
+  </>
   if (ready) return old ? <Replace client={client} org={org} old={old} boxId={ready} />
     : <>
       <Ticks done={3} />
@@ -206,9 +229,10 @@ function InstallBox({ client, org, user, access, place, old, deviceId, note, onN
   if (form) return <form className="add-box-form" onSubmit={submit} noValidate>
     {messages}
     <dl className="add-box-facts"><dt>型号</dt><dd>{box.model.display_name}</dd><dt>机身编号</dt><dd>{box.uid}</dd></dl>
-    <TextField label="盒子名称" required maxLength={120} value={name} error={nameError} disabled={busy || registered !== undefined} onChange={event => setTyped(event.target.value)} />
+    <TextField label="盒子名称" required maxLength={120} value={name} error={nameError} disabled={busy || registered !== undefined} onChange={event => setTyped({ uid: box.uid, text: event.target.value })} />
     {model?.network_mode === 'WIFI' && <WifiFields value={flow.wifi} error={flow.wifiError} disabled={busy} onChange={flow.changeWifi} />}
     {progress && <p role="status">{progress}</p>}
+    {scrap}
     {actions(<>{cancel}<Button type="submit" variant="primary" disabled={busy}>{session || lookup?.state === 'RESTARTABLE' ? '接着装' : '安装'}</Button></>)}
   </form>
 
@@ -220,11 +244,12 @@ function InstallBox({ client, org, user, access, place, old, deviceId, note, onN
     </>}
   </>
 
+  const canSwap = !!old && lookup?.state === 'INSTALLED' && old.id !== lookup.gateway_id && own.some(item => item.gateway_id === lookup.gateway_id && item.phase === 'READY')
   if (box && lookup && box.verdict !== 'INSTALL' && action !== 'connect') return <>
     {messages}
-    {portMissing && <SerialPortTroubleshoot onRetry={flow.detect} disabled={busy} />}
+    {portMissing && <SerialPortTroubleshoot onRetry={detect} disabled={busy} />}
     {box.verdict === 'NO_PROGRAM' ? <p role="alert">这个型号还没有安装程序，请联系平台。</p>
-      : box.verdict === 'OTHER_BOX' ? <p role="alert">这不是刚才那台盒子，请接上“{session?.name}”。</p>
+      : box.verdict === 'OTHER_BOX' ? <p role="alert">插的不是“{session?.name ?? wanted?.name}”</p>
         : lookup.state === 'INSTALLED' ? <p role="status">这台是“{lookup.name}”，在{lookup.place}</p>
           : lookup.state === 'SCRAPPED' ? <p role="alert">这台盒子已报废，不能再装。</p>
             : lookup.state === 'DETACHED_OTHER_BASE' ? <p role="alert">“{lookup.name}”属于{lookup.station_name}，不能装到这里。</p>
@@ -232,40 +257,38 @@ function InstallBox({ client, org, user, access, place, old, deviceId, note, onN
                 : lookup.state === 'IN_PROGRESS_MINE' || lookup.state === 'RESTARTABLE' ? <p role="status">这台盒子上次是给{lookup.unit_name}装的{lost && '，没有找到那里'}</p>
                   : lookup.state === 'DETACHED_SAME_BASE' ? null
                     : <p role="alert">这台盒子已经登记过，请联系平台。</p>}
-    {lookup.state === 'DETACHED_SAME_BASE'
-      ? <PutBack client={client} org={org} access={access} place={place} box={lookup} replacing={!!old} onDone={setPlaced} again={connect('重新连接', false)}
+    {box.verdict === 'OTHER_BOX' ? actions(<><Button disabled={busy || !flow.canDetect} onClick={installThis}>改装这一台</Button>{connect('换一台插上')}</>)
+      : lookup.state === 'DETACHED_SAME_BASE' ? <>{scrap}<PutBack client={client} org={org} access={access} place={place} box={lookup} replacing={!!old} onDone={setPlaced} again={connect('重新连接', false)}
         onReturned={async (unitId, unitName) => {
           // 选串口要人点一下，所以装回以后请人再连一次；再认就是“重新开始”
           const again = `已经装回“${unitName}”，再点一次“连接盒子”接着装。`
-          if (unitId === place.unit.unit_id) { flow.selectSession(null); onNote(again) }
+          if (unitId === place.unit.unit_id) { setAnew(true); onForget(); flow.selectSession(null); onNote(again) }
           else if (await onMove(unitId)) onNote(again)
           else throw new Error(`已经装回“${unitName}”，请到那里点“加盒子”接着装。`)
-        }} />
-      : actions(<>
+        }} /></>
+      : <>{canSwap && scrap}{actions(<>
         {connect('重新连接', false)}
-        {lookup.state === 'INSTALLED' && (old && old.id !== lookup.gateway_id && sessions.some(item => item.gateway_id === lookup.gateway_id && item.phase === 'READY')
+        {lookup.state === 'INSTALLED' && (canSwap
           // 上次装好了新盒子、还没换完就离开了：不用重装，接着换
           ? <Button variant="primary" disabled={busy} onClick={() => setPlaced(lookup.gateway_id)}>接着换</Button>
           : <Button variant="primary" disabled={busy} onClick={() => openDevice(lookup.gateway_id)}>打开这台盒子</Button>)}
         {box.verdict === 'BLOCKED' && !old && (lookup.state === 'IN_PROGRESS_MINE' || lookup.state === 'RESTARTABLE')
           && <Button variant="primary" disabled={busy || lost} onClick={() => void onMove(lookup.unit_id).then(found => setLost(!found), () => setLost(true))}>去{lookup.unit_name}接着装</Button>}
-      </>)}
+      </>)}</>}
   </>
 
   if (waiting && action !== 'connect') return <>
     {messages}
     <Ticks done={1} />
-    {portMissing && <SerialPortTroubleshoot onRetry={flow.detect} disabled={busy} />}
-    {late && <>
-      <p role="status">盒子没连上？{box?.model.network_mode === 'WIFI' ? '先看 WiFi 有没有信号。' : box?.model.network_mode === 'LTE' ? '先看 SIM 卡和 4G 天线。' : ''}</p>
-      {supported && actions(<>{cancel}{connect('重新连接')}</>)}
-    </>}
+    {portMissing && <SerialPortTroubleshoot onRetry={detect} disabled={busy} />}
+    {late && <p role="status">盒子没连上？{box?.model.network_mode === 'WIFI' ? '先看 WiFi 有没有信号。' : box?.model.network_mode === 'LTE' ? '先看 SIM 卡和 4G 天线。' : ''}</p>}
+    {actions(<>{cancel}{late && supported && connect('重新连接')}</>)}
   </>
 
-  const wanted = unfinished.filter(item => item.gateway_id === deviceId), mine = session ? [session] : wanted.length ? wanted : unfinished
+  if (flow.loading) return <Loading compact />
   return <>
     {messages}
-    {note ? <p className="add-box-note" role="status">{note}</p> : mine.map(item => <p key={item.id} className="add-box-note" role="status">“{item.name}”上次做到“{beforeWaiting.includes(item.phase) ? '写入程序' : '连上网络'}”，接上原来那台盒子就能接着装。</p>)}
+    {note ? <p className="add-box-note" role="status">{note}</p> : session && <p className="add-box-note" role="status">“{session.name}”要装到{placeName(place)}，上次做到“{beforeWaiting.includes(session.phase) ? '写入程序' : '连上网络'}”，接上原来那台盒子就能接着装。</p>}
     {!note && !session && others.map((item, index) => {
       const text = item.restartable ? `“${item.display_name}”没装完，接上它就能重新开始。`
         : item.phase === 'CANCEL_PENDING' || expired(item) && !onboardingFinal.has(item.phase) ? `“${item.display_name}”正在收尾`
@@ -278,9 +301,9 @@ function InstallBox({ client, org, user, access, place, old, deviceId, note, onN
     </div>
     {supported ? <>
       <SerialPortHint />
-      {portMissing && <SerialPortTroubleshoot onRetry={flow.detect} disabled={busy} />}
+      {portMissing && <SerialPortTroubleshoot onRetry={detect} disabled={busy} />}
       {actions(<>{cancel}{!portMissing && connect('连接盒子')}</>)}
-    </> : <p role="alert">装盒子要在电脑的 Chrome 或 Edge 里做</p>}
+    </> : <><p role="alert">装盒子要在电脑的 Chrome 或 Edge 里做</p>{cancel && actions(cancel)}</>}
   </>
 }
 
@@ -334,25 +357,30 @@ function PutBack({ client, org, access, place, box, replacing, onDone, onReturne
   </>
 }
 
-/** 新盒子有了：建换新单，把探头和设置搬过去。旧盒子先算拆回，要报废在它自己的页面做。 */
+/** pending_reason：换好了，盒子的设置还没存上的原因。 */
+type Swap = Replacement & { pending_reason?: string | null }
+/** 新盒子有了：建换新单，把探头和设置搬过去。旧盒子拆回还是报废照进来时选的。 */
 function Replace({ client, org, old, boxId }: { client: FarmClient; org: string; old: Old; boxId: string }) {
-  const command = useCommand<Replacement>(), started = useRef(false), [result, setResult] = useState<Replacement | null>(null)
+  const command = useCommand<Swap>(), started = useRef(false), [result, setResult] = useState<Swap | null>(null)
   async function run() {
     const open = result
     const next = await command.run(key => open ? devicesApi.continueReplacement(client, org, open.replacement_id, key)
-      : devicesApi.replaceBox(client, org, { old_gateway_id: old.id, new_gateway_id: boxId, old_disposition: 'DETACHED', ...(old.orderId ? { order_id: old.orderId } : {}) }, key))
+      : devicesApi.replaceBox(client, org, { old_gateway_id: old.id, new_gateway_id: boxId, old_disposition: old.disposition, ...(old.orderId ? { order_id: old.orderId } : {}) }, key))
     if (next) setResult(next)
   }
   useEffect(() => { if (!started.current) { started.current = true; void run() } }, [])
+  // 一进来就自动提交，还没发出去的那一下也算在做
+  const busy = command.busy || !result && !command.error
   const done = result?.state === 'DONE'
   return <>
-    <Ticks done={done ? 4 : 3} extra={['探头和设置已搬到新盒子']} idle={!command.busy} />
+    <Ticks done={done ? 4 : 3} extra={['探头和设置已搬到新盒子']} idle={!busy} />
     {command.error && <p className="add-box-error" role="alert">{command.error}</p>}
     {result?.state === 'OPEN' && result.blocked && <p className="add-box-error" role="alert">{result.blocked.text}</p>}
+    {result?.pending_reason && <p role="status">{result.pending_reason}</p>}
     {result?.state === 'CANCELLED' && <p className="add-box-error" role="alert">这次换新取消了</p>}
     <div className="add-box-actions">
-      {!done && result?.state !== 'CANCELLED' && <Button variant="primary" loading={command.busy} onClick={() => void run()}>{result ? '接着做' : '再试一次'}</Button>}
-      {!command.busy && !command.uncertain && <Button variant={done ? 'primary' : 'secondary'} onClick={() => openDevice(boxId)}>看新盒子</Button>}
+      {!done && result?.state !== 'CANCELLED' && <Button variant="primary" loading={busy} onClick={() => void run()}>{result ? '接着做' : '再试一次'}</Button>}
+      {!busy && !command.uncertain && <Button variant={done ? 'primary' : 'secondary'} onClick={() => openDevice(boxId)}>看新盒子</Button>}
     </div>
   </>
 }

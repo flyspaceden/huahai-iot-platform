@@ -197,7 +197,7 @@ it('等太久给“重新连接”；接上的不是那台就不写', async () =
   await act(() => vi.advanceTimersByTimeAsync(181_000))
   serial = makeSerial(); lookup = { state: 'NEW' }; calls = []
   await connect('重新连接')
-  expect(await screen.findByText('这不是刚才那台盒子，请接上“1 号塘盒子”。')).toBeVisible()
+  expect(await screen.findByText('插的不是“1 号塘盒子”')).toBeVisible()
   expect(calls).toEqual([])
 })
 it('取消后写“正在收尾”，收完给“重新开始”', async () => {
@@ -253,4 +253,109 @@ it('换新：装在旧盒子那口塘，上线后建换新单并带上维修单'
   move('READY')
   expect(await screen.findByRole('button', { name: '看新盒子' }, { timeout: 7000 })).toBeVisible()
   expect(request).toHaveBeenCalledWith('/device-replacements', 'POST', expect.objectContaining({ old_gateway_id: ids.box, new_gateway_id: ids.otherBox, old_disposition: 'DETACHED', order_id: ids.order }))
+}, 12000)
+/** 两份名单分开给：普通那份有这口塘所有人的，initial 那份只有本人的。 */
+const lists = (all: object[], mine: object[]) => {
+  const before = read.getMockImplementation()!
+  read.mockImplementation(async (path: string) => path.startsWith('/gateway-onboardings?') && !path.includes('others=true') ? path.includes('initial=true') ? mine : all : before(path))
+}
+it('别人正在装的不当成自己的：不给默认名称，不说能接着装，也不能拿来接着换', async () => {
+  const { initial_access: _, ...foreign } = session({ name: '甲的盒子' })
+  lists([foreign, { ...foreign, id: 'ready', gateway_id: ids.otherBox, phase: 'READY' }], [])
+  others = [{ actor_name: '安装员甲', display_name: '甲的盒子', phase: 'DRAFT', expires_at: '2099-01-01T00:00:00Z', restartable: false }]
+  const first = open()
+  expect(await screen.findByText('安装员甲正在装“甲的盒子”')).toBeVisible()
+  expect(screen.queryByText(/就能接着装/)).not.toBeInTheDocument()
+  await connect()
+  expect(await screen.findByLabelText(/盒子名称/)).toHaveValue('1 号塘盒子')
+  first.unmount(); serial = makeSerial(); lookup = { state: 'INSTALLED', gateway_id: ids.otherBox, name: '甲的盒子', place: '甲基地 · 1 号塘' }
+  open(`&replace=${ids.box}`); await connect()
+  expect(await button('打开这台盒子')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '接着换' })).not.toBeInTheDocument()
+})
+it('从列表接着装甲却插了乙：先停下，点“改装这一台”才按新盒子装', async () => {
+  server = session({ name: '甲盒子', phase: 'INSTALLING', version: 5 })
+  open(inPond + `&device_id=${gateway}`)
+  expect(await screen.findByText(/“甲盒子”要装到1 号塘，上次做到“写入程序”/)).toBeVisible()
+  await connect()
+  expect(await screen.findByText('插的不是“甲盒子”')).toBeVisible()
+  expect(await button('换一台插上')).toBeEnabled()
+  expect(serial.close).toHaveBeenCalled()
+  expect(calls).toEqual([])
+  serial = makeSerial()
+  fireEvent.click(await button('改装这一台'))
+  expect(await screen.findByLabelText(/盒子名称/)).toHaveValue('1 号塘盒子')
+  expect(params().get('device_id')).toBeNull()
+  expect(calls).toEqual([])
+  fireEvent.click(await button('安装'))
+  await waitFor(() => expect(calls).toEqual(['gateway-onboardings', 'probe', 'prepare', 'delivery', 'write', 'installation-report']))
+})
+it('从列表接着装别人没装完的甲：插的是它就能重新开始，插了另一台可重新开始的就停下', async () => {
+  request.mockImplementation(async (path: string) => path === '/bases' ? { items: bases() } : path.startsWith('/bases/') ? bases()[0]
+    : boxDetail({ box: boxInfo('INSTALLING', { name: '甲盒子', gateway_id: gateway, device_id: gateway }) }))
+  lookup = { state: 'RESTARTABLE', session_id: 'other', name: '乙盒子', unit_id: ids.unit, unit_name: '1 号塘' }
+  open(inPond + `&device_id=${gateway}`); await connect()
+  expect(await screen.findByText('插的不是“甲盒子”')).toBeVisible()
+  serial = makeSerial(); lookup = { ...lookup, session_id: ids.session, name: '甲盒子' }
+  await connect('换一台插上')
+  expect(await screen.findByLabelText(/盒子名称/)).toHaveValue('甲盒子')
+})
+it('等上线时重新连接失败，“重新连接”和“取消安装”还在', async () => {
+  open(); await connect()
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  fireEvent.click(await button('安装'))
+  await waitFor(() => expect(calls.at(-1)).toBe('installation-report'))
+  await waitFor(() => expect(screen.getByText('连上网络')).toHaveAttribute('data-state', 'current'))
+  await act(() => vi.advanceTimersByTimeAsync(181_000))
+  serial = makeSerial(); (serial.activate as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('盒子没有应答'))
+  await connect('重新连接')
+  expect(await screen.findByText('盒子没有应答')).toBeVisible()
+  expect(await button('重新连接')).toBeEnabled()
+  expect(await button('取消安装')).toBeEnabled()
+})
+it('刷新以后接回等上线那一步；没写完的写明是哪台，不插盒子也能取消', async () => {
+  server = session({ name: '甲盒子', phase: 'WAITING_DEVICE', version: 6 })
+  const first = open()
+  await waitFor(() => expect(screen.getByText('连上网络')).toHaveAttribute('data-state', 'current'))
+  expect(current()).toBe('安装')
+  expect(screen.queryByRole('button', { name: '连接盒子' })).not.toBeInTheDocument()
+  expect(await button('取消安装')).toBeEnabled()
+  move('READY')
+  expect(await screen.findByRole('button', { name: '加探头' }, { timeout: 7000 })).toBeVisible()
+  first.unmount(); server = session({ name: '甲盒子', phase: 'DRAFT' }); support.serial = false
+  open()
+  expect(await screen.findByText(/“甲盒子”要装到1 号塘/)).toBeVisible()
+  fireEvent.click(await button('取消安装'))
+  expect(await screen.findByText('正在收尾')).toBeVisible()
+  expect(calls).toEqual(['cancel'])
+  expect(choosePort).not.toHaveBeenCalled()
+}, 12000)
+it('上次登记结果不明，换成另一台可重新开始的盒子：用它自己的名称', async () => {
+  open(); await connect()
+  fireEvent.change(await screen.findByLabelText(/盒子名称/), { target: { value: '甲盒子' } })
+  override['gateway-onboardings'] = () => { throw new Error('网络断了') }
+  fireEvent.click(await button('安装'))
+  await waitFor(() => expect(calls).toEqual(['gateway-onboardings']))
+  act(() => { serial.connected = false; serial.onLost!() })
+  serial = makeSerial(); const found = await (serial.probe as () => Promise<object>)()
+  ;(serial.probe as ReturnType<typeof vi.fn>).mockResolvedValue({ ...found, uid: 'fedcba654321' })
+  lookup = { state: 'RESTARTABLE', session_id: ids.session, name: '乙盒子', unit_id: ids.unit, unit_name: '1 号塘' }
+  await connect()
+  expect(await screen.findByLabelText(/盒子名称/)).toHaveValue('乙盒子')
+  fireEvent.click(await button('接着装'))
+  await waitFor(() => expect(mutate.mock.calls.find(([path]) => path.includes('/restart'))?.[2]).toMatchObject({ display_name: '乙盒子' }))
+})
+it('换新并报废旧盒子：接回来的先问一次再换，写明不能恢复，显示还没存上的原因', async () => {
+  server = session({ gateway_id: ids.otherBox, name: '新盒子', phase: 'WAITING_DEVICE', version: 6 })
+  const before = request.getMockImplementation()!
+  request.mockImplementation(async (path: string, ...rest) => path === '/device-replacements' ? { replacement_id: 'r', state: 'DONE', steps: [], blocked: null, pending_reason: '新盒子还没收到设置' } : before(path, ...rest))
+  open(`&replace=${ids.box}&old_disposition=SCRAPPED`)
+  await waitFor(() => expect(screen.getByText('连上网络')).toHaveAttribute('data-state', 'current'))
+  move('READY')
+  const go = await screen.findByRole('button', { name: '用这台换' }, { timeout: 7000 })
+  expect(screen.getByText('旧盒子会报废，不能恢复')).toBeVisible()
+  expect(request.mock.calls.some(([path]) => path === '/device-replacements')).toBe(false)
+  fireEvent.click(go)
+  expect(await screen.findByText('新盒子还没收到设置')).toBeVisible()
+  expect(request).toHaveBeenCalledWith('/device-replacements', 'POST', expect.objectContaining({ new_gateway_id: ids.otherBox, old_disposition: 'SCRAPPED' }))
 }, 12000)

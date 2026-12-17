@@ -30,6 +30,8 @@ type Bundle = BoxModel & { bundle_id: string; version: string; latest?: boolean 
  * 先认盒子（detect）认出来的一台。verdict：INSTALL 可以装或接着装；NO_PROGRAM 这个型号没有安装程序；
  * OTHER_BOX 接上的不是正在装的那台；BLOCKED 已经登记过等，看 lookup。只有 INSTALL 时串口还开着。
  */
+/** 从列表点“接着装”的那台；session_id 是它最近一次安装。 */
+export type WantedBox = { gateway_id: string; session_id: string | null; name: string }
 export type DetectedBox = { uid: string; model: BoxModel; lookup: BoxLookup; verdict: 'INSTALL' | 'NO_PROGRAM' | 'OTHER_BOX' | 'BLOCKED' }
 export const onboardingLabels: Record<string, string> = { DRAFT: '等待连接盒子', DETECTED: '设备检测通过', PROVISIONING: '正在准备设备身份', INSTALL_READY: '可以开始安装', INSTALLING: '安装尚待确认', WAITING_DEVICE: '等待盒子上线', READY: '网关已就绪', CANCEL_PENDING: '正在取消接入', CANCELLED: '已取消', EXPIRED: '接入会话已过期' }
 export const onboardingFinal = new Set(['READY', 'CANCELLED', 'EXPIRED'])
@@ -266,10 +268,10 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   }
   /**
    * 连接并认盒子：不登记、不写盒子。认出来以后问后台登记过没有；能装就留着串口等“安装”，不能装就放开。
-   * 手里已经有会话时（等待中重新连接），接上的必须是同一台。
+   * 手里已经有会话时（等待中重新连接），接上的必须是同一台；wanted：从列表点名要装的那台，接上别的也先停下。
    */
   const canDetect = adminApi.mode === 'api' && pondApi.context?.canWrite === true && !!station?.id && canCreate
-  const detect = () => {
+  const detect = (wanted: WantedBox | null = null) => {
     if (!canDetect || busy || running.current) return
     const ticket = ++activations.current, unitId = pondApi.context!.unit!.unit_id
     const assertCurrent = () => {
@@ -303,8 +305,13 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         const lookup = await devicesApi.lookupBox(unitId, { uid: value.uid, model: found.hardware, ...(marker ? { session_id: marker } : {}), ...(value.existing_identity ? { existing_identity: true } : {}) }, crypto.randomUUID())
         assertCurrent()
         const own = state.current
+        const isWanted = (gatewayId: string | undefined, sessionId?: string) => !wanted || gatewayId === wanted.gateway_id || !!sessionId && sessionId === wanted.session_id
+        const other = lookup.state === 'NEW' ? !!wanted && !own
+          : lookup.state === 'IN_PROGRESS_MINE' || lookup.state === 'RESTARTABLE' ? !isWanted([...(own ? [own] : []), ...sessions].find(item => item.id === lookup.session_id)?.gateway_id, lookup.session_id)
+            : lookup.state === 'DETACHED_SAME_BASE' && !isWanted(lookup.gateway_id)
         let verdict: DetectedBox['verdict'] = 'BLOCKED'
-        if (lookup.state === 'IN_PROGRESS_MINE' && lookup.unit_id === unitId) {
+        if (other) verdict = 'OTHER_BOX'
+        else if (lookup.state === 'IN_PROGRESS_MINE' && lookup.unit_id === unitId) {
           const fresh = await pondApi.read<Session>(initialPath('/gateway-onboardings/' + encodeURIComponent(lookup.session_id)))
           assertCurrent()
           if (!validSession(fresh) || fresh.id !== lookup.session_id || fresh.initial_access !== true) throw new Error('接入状态尚未核实，请重新连接盒子。')
@@ -314,7 +321,7 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
           verdict = 'INSTALL'
         } else if (lookup.state === 'NEW' || lookup.state === 'RESTARTABLE' && lookup.unit_id === unitId) {
           // 登记了还没检测的会话没绑硬件，新盒子可以接着用；重开另走原来那条
-          if (own && own.phase !== 'DRAFT') verdict = 'OTHER_BOX'
+          if (own && own.phase !== 'DRAFT' && !(lookup.state === 'RESTARTABLE' && lookup.session_id === own.id)) verdict = 'OTHER_BOX'
           else { verdict = 'INSTALL'; if (own && lookup.state === 'RESTARTABLE') { setSession(null); state.current = null } }
         } else if (lookup.state === 'INSTALLED' && own?.gateway_id === lookup.gateway_id) return
         const before = !state.current || ['DRAFT', 'DETECTED'].includes(state.current.phase)
@@ -373,6 +380,13 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       assertCurrent()
     } catch (error) {
       setProgress('')
+      // 登记的那条绑着另一台：什么都还没写，放开这台，由人决定换一台还是改装这一台
+      if (codeOf(error) === 'ONBOARDING_DEVICE_NOT_COMPATIBLE') {
+        if (driver.current === serial) driver.current = null
+        await serial.close().catch(() => {})
+        if (alive.current && activations.current === ticket) { setProbe(null); setHeld(false); setBox({ ...box, verdict: 'OTHER_BOX' }) }
+        return
+      }
       // 这一段只有网络请求：串口还在就留着，直接再点；拔了就收尾
       if (!serial.connected && driver.current === serial) { driver.current = null; await serial.close().catch(() => {}); if (alive.current) { setProbe(null); setHeld(false) } }
       throw error
