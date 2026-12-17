@@ -1,6 +1,6 @@
 // 加盒子三步：放在哪 → 连接盒子 → 安装。串口和登记在 useGatewayOnboarding，这里定流程和界面。
 // 连接盒子和安装在同一个组件里：组件一卸载就会关掉串口。
-import { useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AdminPondContext, usePondApi, type AdminPondValue } from '../../AdminPondContext'
 import type { FarmClient } from '../../api/farm'
 import { useUnsavedGuard } from '../../companySelection'
@@ -165,7 +165,8 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
   const resume = session || busy || box || anew || recovery.pending || recovery.error ? undefined
     : wanted ? unfinished.find(item => item.gateway_id === wanted.gateway_id)
       : (!another && unfinished.find(item => item.phase === 'WAITING_DEVICE')) || unfinished.find(item => item.phase !== 'WAITING_DEVICE')
-  useEffect(() => { if (resume) { setAgreed(false); flow.selectSession(resume) } }, [resume?.id])
+  // 接回和通知外框都赶在画面出来之前，免得先闪一下上一步的样子
+  useLayoutEffect(() => { if (resume) { setAgreed(false); flow.selectSession(resume) } }, [resume?.id])
   const detect = () => { setAgreed(false); flow.detect(wanted) }
   function installThis() { setAnew(true); setAgreed(false); setTyped(null); onForget(); flow.selectSession(null); flow.detect() }
   // 已经登记的、上次结果不明的用原来的名称，不能改；别的情况同一台断开再连也留着填过的
@@ -186,9 +187,9 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
   const waiting = phase === 'WAITING_DEVICE'
   const closed = phase === 'CANCEL_PENDING' || phase === 'CANCELLED' || phase === 'EXPIRED'
   const step = ready ? 3 : running || form || waiting && action !== 'connect' ? 2 : 1
-  useEffect(() => { onStep(step) }, [step, onStep])
-  useEffect(() => { onFixed(!!session || !!recovery.pending || !!ready) }, [session, recovery.pending, ready, onFixed])
-  useEffect(() => { onBusy(busy) }, [busy, onBusy])
+  useLayoutEffect(() => { onStep(step) }, [step, onStep])
+  useLayoutEffect(() => { onFixed(!!session || !!recovery.pending || !!ready) }, [session, recovery.pending, ready, onFixed])
+  useLayoutEffect(() => { onBusy(busy) }, [busy, onBusy])
   useUnsavedGuard(!ready && (busy || !!probe || waiting))
 
   const [late, setLate] = useState(false)

@@ -315,8 +315,16 @@ it('等上线时重新连接失败，“重新连接”和“取消安装”还�
 })
 it('刷新以后接回等上线那一步；没写完的写明是哪台，不插盒子也能取消', async () => {
   server = session({ name: '甲盒子', phase: 'WAITING_DEVICE', version: 6 })
+  // 每次画面变动都看一眼：步骤条和内容要一起换，不先闪一下“连接盒子”
+  const flashed: string[] = [], watch = new MutationObserver(() => {
+    if (screen.queryByText('接上电源')) flashed.push('连接盒子的画面')
+    if (screen.queryByText('连上网络') && current() !== '安装') flashed.push('步骤条还在' + current())
+  })
+  watch.observe(document.body, { childList: true, subtree: true, attributes: true })
   const first = open()
   await waitFor(() => expect(screen.getByText('连上网络')).toHaveAttribute('data-state', 'current'))
+  watch.disconnect()
+  expect(flashed).toEqual([])
   expect(current()).toBe('安装')
   expect(screen.queryByRole('button', { name: '连接盒子' })).not.toBeInTheDocument()
   expect(await button('取消安装')).toBeEnabled()

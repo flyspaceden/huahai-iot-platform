@@ -312,7 +312,8 @@ describe('API 快照刷新', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
     fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
-    await screen.findByRole('link', { name: '爱买买（新标签打开）' })
+    // 首次转换大屏模块偶尔超过 1 秒；本例验证地址和读取，不测转换耗时。
+    await screen.findByRole('link', { name: '爱买买（新标签打开）' }, { timeout: 5000 })
     expect(window.location.pathname + window.location.search).toBe(path)
     expect(adminApi.read).toHaveBeenCalledWith('/screens/linked-base/bootstrap', expect.any(AbortSignal))
     expect(adminApi.getSnapshot).not.toHaveBeenCalled()
@@ -637,10 +638,10 @@ describe('API 快照刷新', () => {
     expect(document.querySelector('.status-band')).not.toHaveTextContent('尚无观测记录')
     expect(adminApi.read.mock.calls.every(([path])=>!/^\/(?:gateways|sensors|telemetry)(?:[/?]|$)/.test(String(path)))).toBe(true)
     fireEvent.click(screen.getByRole('button',{name:'选择塘口查看采样'}))
-    expect(await screen.findByLabelText('当前塘口或地块')).toHaveValue('')
-    expect(adminApi.read.mock.calls.every(([path])=>!String(path).startsWith('/telemetry/latest'))).toBe(true)
+    // 只有一口塘时读完目录会自动选中，所以不断言选之前是空的，只看没有不带塘的读取
     await selectPond()
     await waitFor(()=>expect(adminApi.read.mock.calls.some(([path])=>String(path).startsWith('/telemetry/latest?')&&String(path).includes('unit_id='+pondUnit))).toBe(true))
+    expect(adminApi.read.mock.calls.every(([path])=>!String(path).startsWith('/telemetry/latest')||String(path).includes('unit_id='+pondUnit))).toBe(true)
     expect(screen.getByText('按塘查看',{selector:'.status-band .status'})).toBeVisible()
     expect(adminApi.mutate).not.toHaveBeenCalled()
   })
