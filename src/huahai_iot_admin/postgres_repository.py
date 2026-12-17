@@ -17,6 +17,7 @@ from dataclasses import asdict
 from datetime import datetime
 from enum import Enum
 from typing import Any, Protocol
+from uuid import UUID
 
 import psycopg
 from psycopg import Connection
@@ -189,6 +190,7 @@ _STATUS_BY_REASON: dict[str, int] = {
     "GATEWAY_NODE_ID_CONFLICT": 409,
     "GATEWAY_SERIAL_CONFLICT": 409,
     "GATEWAY_REVOKED_IMMUTABLE": 409,
+    "POND_REQUIRED": 422,
     "GATEWAY_ACTIVE_SENSORS_PRESENT": 409,
     "GATEWAY_CREDENTIAL_CURRENT_EXISTS": 409,
     "GATEWAY_CREDENTIAL_VALIDITY_INVALID": 422,
@@ -1468,6 +1470,29 @@ class _PostgresAdminCore:
             "gateway.update",
             statement,
             params,
+            organization_id=command.audit_event.organization_id,
+            station_id=command.audit_event.station_id,
+            write=True,
+        )
+        return self._write_result(value, self._gateway)
+
+    def rename_gateway(
+        self,
+        gateway_id: str,
+        *,
+        expected_version: int,
+        display_name: str,
+        command: WriteCommand,
+        unit_id: str | None = None,
+    ) -> WriteResult:
+        try:
+            target = str(UUID(gateway_id))
+        except ValueError:
+            raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "The resource was not found.") from None
+        value = self._protected_rpc(
+            "gateway.update",
+            "SELECT admin_rpc.rename_gateway(%s::uuid,%s::uuid,%s,%s,%s)",
+            (target, unit_id, expected_version, display_name, self._command(command)),
             organization_id=command.audit_event.organization_id,
             station_id=command.audit_event.station_id,
             write=True,
