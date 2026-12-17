@@ -90,6 +90,8 @@ export const explained = <T,>(request: Promise<T>, texts: Record<string, string>
   const code = reasonOf(error)
   // 版本冲突由 useCommand 重读
   if (code === 'VERSION_CONFLICT' || !texts[code]) throw error
+  // 为什么没收到过设置，服务端说得更准
+  if (code === 'COLLECTION_BUS_UNPROVEN' && error instanceof Error && error.message) throw error
   throw Object.assign(new Error(texts[code]), { reasonCode: code, status: error && typeof error === 'object' && 'status' in error ? error.status : 0 })
 })
 

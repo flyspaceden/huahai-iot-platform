@@ -128,13 +128,7 @@ def install(router: APIRouter, run, service=None, result=None):
     @router.post(ORG + "/gateways/{gateway_id}/configuration-syncs", status_code=201)
     def configuration_sync(request: Request, organization_id: UUID, gateway_id: UUID, body: Command):
         actor = operator(request, organization_id)
-        saved = service.box_changes.resend(actor, organization_id, gateway_id)
-        box = {
-            "gateway_id": str(gateway_id),
-            "saved": saved["saved"],
-            "pending_reason": saved["pending_reason"],
-        }
-        return result(request, {"change_id": None, "boxes": [box]}, 201)
+        return result(request, device_operations.resend(service, actor, organization_id, gateway_id), 201)
 
     @router.post(ORG + "/gateways/{gateway_id}/detachments", status_code=201)
     def detach(request: Request, organization_id: UUID, gateway_id: UUID, body: m.GatewayRetirement):

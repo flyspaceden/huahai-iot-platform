@@ -1,8 +1,9 @@
 """取下探头、把探头换到另一台盒子，一步做完：登记 + 两台盒子的设置。
 
 登记和存设置在两个数据库连接上，做不成一个事务，所以分几段，每段重新读；断在哪里，再做一次就从那里接着做。
-登记之前把能查的都查掉（在线、同基地、接口、地址、容量），不行就不留下登记；登记以后设置没存上不回滚，
-只说明原因，之后可以“再发一次”。
+登记之前把能查的都查掉（在线、同基地、接口、地址、容量、指标），不行就不留下登记；登记以后设置没存上
+不回滚，只说明原因，之后可以“再发一次”。目标盒子存好以前不动原来那台：登记以后原来那台的读数已经不归塘，
+留着不会重复；撤销换盒时它还能原样接着读。
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from .box_changes import BaseSettings
 from .repository import FarmError, fail
 
 ONLINE = {"NORMAL", "PROBE_NO_DATA", "NO_PROBE", "NEEDS_REVIEW"}  # 和网页列出来能换过去的盒子一致
+HELD = "另一台盒子的设置还没存好，存好以后这台再去掉这只探头。"
 SERIAL = {"baudrate": 9600, "data_bits": 8, "parity": "N", "stop_bits": 1}
 
 
@@ -112,12 +114,32 @@ def relocate(
         fail("VERSION_CONFLICT", "这台盒子刚被改过，请刷新后再试", 409)
 
     arrived = _step(service, actor, org, lambda tx: _arrived(tx, target_id, moves, command))
-    # 先存目标盒子，新读数早点出来；原来那台多半离线
-    boxes = [_save(service, actor, org, target_id, [change_id for change_id, _ in arrived.values()])]
-    sources = sorted({source_id for _, source_id in arrived.values()})
-    boxes += [_save(service, actor, org, source_id, []) for source_id in sources]
+    saved = _save(service, actor, org, target_id, [change_id for change_id, _ in arrived.values()])
+    boxes = [saved, *_release(service, actor, org, {source for _, source in arrived.values()}, saved)]
     change_ids = {str(move.sensor_id): arrived.get(str(move.sensor_id), (None, None))[0] for move in moves}
     return {"change_ids": change_ids, "boxes": boxes}
+
+
+def resend(service, actor, org, gateway_id) -> dict:
+    """“再发一次”：这台盒子差的全部存上；里面有换过来没做完的，原来那台一起做完。"""
+
+    def waiting(tx):
+        repo.gateway_scope(tx, gateway_id, write=True)
+        changes = [item["change_id"] for item in collection.configuration_gap(tx, gateway_id)["add"]]
+        payloads = [repo.change(tx, change_id, latest=False)["payload"] for change_id in changes]
+        return {payload.get("source_gateway_id") for payload in payloads} - {None, str(gateway_id)}
+
+    sources = _step(service, actor, org, waiting)
+    done = service.box_changes.resend(actor, org, gateway_id)
+    saved = {"gateway_id": str(gateway_id), "saved": done["saved"], "pending_reason": done["pending_reason"]}
+    return {"change_id": None, "boxes": [saved, *_release(service, actor, org, sources, saved)]}
+
+
+def _release(service, actor, org, source_ids, target):
+    """目标盒子存好了才从原来的盒子上去掉。"""
+    if target["saved"]:
+        return [_save(service, actor, org, source_id, []) for source_id in sorted(source_ids)]
+    return [{"gateway_id": box, "saved": False, "pending_reason": HELD} for box in sorted(source_ids)]
 
 
 def _step(service, actor, org, callback):
@@ -170,6 +192,8 @@ def _plan(tx, target_id, moves, command, base, prepared):
         if command:
             boxes = [("GATEWAY", source_id), ("GATEWAY", target_id)]
             _compare(tx, command.expected, [("SENSOR", move.sensor_id), *boxes])
+        if command or source_id != target_id:
+            _require_finished(tx, move.sensor_id, source_id)
         if source_id != target_id:
             waiting.append((move, installed, source_id))
         elif command:
@@ -195,8 +219,12 @@ def _plan(tx, target_id, moves, command, base, prepared):
         if not revision and base is None:
             base = _like(sources[0][2], sources[0][3], len(gap["bus_ids"]))
         return _Plan(revision=revision, prepare=True, base=base)
+    if prepared and (gone or not revision):
+        if prepared == box_changes.BUSY:
+            fail("COLLECTION_TARGET_BUSY", box_changes.TARGET_BUSY, 409)
+        fail("COLLECTION_BUS_UNPROVEN", prepared, 409)
     if not revision:
-        fail("COLLECTION_BUS_UNPROVEN", prepared or "那台盒子还没有设置，请稍后再试", 409)
+        fail("COLLECTION_BUS_UNPROVEN", "那台盒子还没有收到过设置，请稍后再试。", 409)
 
     used = {(device["bus_id"], device["modbus_address"]) for device in config["devices"]}
     used |= {(i["target_device"]["bus_id"], i["target_device"]["modbus_address"]) for i in gap["add"]}
@@ -227,6 +255,17 @@ def _compare(tx, supplied, resources):
         fail("VERSION_CONFLICT", "设备归属已有新版本，请重新读取后核对", 409)
     if {(item.kind, str(item.id)) for item in supplied} != {(kind, str(value)) for kind, value in resources}:
         fail("COLLECTION_EXPECTED_RESOURCES_REQUIRED", "请重新读取全部源、目标设备版本", 409)
+
+
+def _require_finished(tx, sensor_id, gateway_id):
+    """上一次换盒只登记了、设置没存上：探头还没有能照搬的设置，要先把那次做完。"""
+    waiting = {item["physical_asset_id"] for item in collection.configuration_gap(tx, gateway_id)["add"]}
+    if str(sensor_id) not in waiting:
+        return
+    # 看不到那台盒子的人也看不到这只探头，到不了这里
+    box = device_facts.load(tx, [UUID(gateway_id)]).boxes.get(UUID(gateway_id)) or fail()
+    text = f"上次换到“{box.name}”还没做完，先到那台盒子点“再发一次”。"
+    fail("COLLECTION_MOVE_UNFINISHED", text, 409)
 
 
 def _require_ready(tx, target_id, source_ids):

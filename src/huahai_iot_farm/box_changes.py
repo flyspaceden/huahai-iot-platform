@@ -66,7 +66,8 @@ REASONS = {
     ),
 }
 
-# 登记换盒之前试算不过：还没有换，文字不能说“再发”
+TARGET_BUSY = "那台盒子正忙，请过一会儿再试。"
+# 登记换盒之前试存不过：还没有换，文字不能说“再发”
 CANNOT_MOVE = {
     "SAMPLING_INTERVAL_BELOW_PROFILE": "那台盒子的探头读得太勤，请先把间隔调长再换。",
     "BUS_CAPACITY_EXCEEDED": "那台盒子的探头读得太勤，请先把间隔调长再换。",
@@ -74,6 +75,17 @@ CANNOT_MOVE = {
     "DEVICE_PROFILE_NOT_VERIFIED": "那台盒子还没上过线，上线后再换。",
     **{code: text for code, text in REASONS.items() if text in {TOO_MANY, MODEL, NO_RIGHT, PORTS}},
 }
+
+
+def address_taken(address):
+    """换过来的探头还没存进设置，地址就被别的探头占了：再发多少次都不行，要先处理其中一只。"""
+    return f"地址 {address} 已经有别的探头，先改那只的地址，或者取下这只。"
+
+
+def _reason(error):
+    if error.reason_code == "MODBUS_ADDRESS_CONFLICT" and getattr(error, "address", None):
+        return address_taken(error.address)
+    return REASONS.get(error.reason_code, FAILED)
 
 
 @dataclass(frozen=True)
@@ -100,19 +112,39 @@ class BoxChanges:
         return self._sync(actor, org, gateway_id, None, None)
 
     def check(self, actor, org, gateway_id, devices: list[dict]):
-        """登记换盒之前试算：这台盒子再加上这些探头装不装得下。不写东西，不行就抛 FarmError。"""
+        """登记换盒之前试存：这台盒子再加上这些探头存不存得上。什么都不留下，不行就抛 FarmError。"""
         if not actor.get("admin_user_id"):
             fail("SCOPE_FORBIDDEN", "请登录电脑后台再换探头。", 403)
         try:
-            self.configurations.preview(org, gateway_id, devices)
+            metric = self.configurations.preview(org, gateway_id, devices)
         except (MetadataRepositoryError, ConfigurationError) as error:
             code = error.reason_code
+            if code in RETRY:
+                fail("COLLECTION_TARGET_BUSY", TARGET_BUSY, 409)
+            if code == "MODBUS_ADDRESS_CONFLICT":
+                # 有一只早先换过去、还没存进设置
+                fail(
+                    code,
+                    f"那台盒子上地址 {error.address} 有两只探头，先改一只的地址或者取下一只，再换。",
+                    409,
+                )
             if code not in CANNOT_MOVE:
-                logger.warning("换盒试算没通过 %s：%s", gateway_id, code, exc_info=True)
+                logger.warning("换盒试存没通过 %s：%s", gateway_id, code, exc_info=True)
             text = CANNOT_MOVE.get(code, "现在换不了，请稍后再试；一直不行请联系平台。")
             fail(code, text, 403 if text == NO_RIGHT else 409)
         except ValidationError:
             fail("CONFIG_BUS_LIST_INVALID", PORTS, 409)
+        if metric:
+            whose = f"地址 {metric['address']} 的探头"
+            if not metric["moving"]:
+                whose = "那台盒子上" + whose
+            elif len(devices) == 1:
+                whose = "这只探头"
+            wrong = (
+                "已经停用" if metric["reason_code"] == "CONFIG_METRIC_UNAVAILABLE" else "的单位和平台的对不上"
+            )
+            name = metric["metric_name"] or metric["metric_code"]
+            fail(metric["reason_code"], f"{whose}测的“{name}”{wrong}，换过去存不上，请联系平台处理。", 409)
 
     def _sync(self, actor, org, gateway_id, change_ids, base):
         again = change_ids is None
@@ -150,7 +182,7 @@ class BoxChanges:
                 if last or error.reason_code not in RETRY:
                     if error.reason_code not in REASONS:
                         logger.warning("盒子设置没存上 %s：%s", gateway_id, error.reason_code, exc_info=True)
-                    return _pending(revision, REASONS.get(error.reason_code, FAILED))
+                    return _pending(revision, _reason(error))
             except ValidationError:
                 return _pending(revision, PORTS)
 

@@ -27,7 +27,7 @@ from test_sensor_initialization_postgres import PREFIX, data, setup_sensor_initi
 from huahai_iot_admin import hash_admin_password
 from huahai_iot_admin.api import AdminSettings, create_admin_app
 from huahai_iot_admin.sensor_catalog import canonical_template
-from huahai_iot_farm import box_changes, device_board
+from huahai_iot_farm import box_changes, device_board, device_operations
 from huahai_iot_farm import collection_models as m
 from huahai_iot_farm import collection_repository as repo
 from huahai_iot_farm import collection_service as service
@@ -810,11 +810,14 @@ def test_address_taken_and_reading_too_often_are_explained(b):
     data(b.save(target, [*b.config(target)["devices"], b.probe(b.ua, 6)]))
     result = b.sync(target, [change])
     assert (result["saved"], result["revision"]) == (False, 2)
-    assert result["pending_reason"] == box_changes.REASONS["MODBUS_ADDRESS_CONFLICT"]
+    assert result["pending_reason"] == box_changes.address_taken(6)
     sent = data(b.resend(target), 201)
     assert sent == {
         "change_id": None,
-        "boxes": [{"gateway_id": target, "saved": False, "pending_reason": result["pending_reason"]}],
+        "boxes": [
+            {"gateway_id": target, "saved": False, "pending_reason": result["pending_reason"]},
+            {"gateway_id": source, "saved": False, "pending_reason": device_operations.HELD},
+        ],
     }
     assert all("总线" not in text for text in [*box_changes.REASONS.values(), box_changes.FAILED])
     for code in ("BUS_CAPACITY_EXCEEDED", "MESSAGE_CAPACITY_EXCEEDED", "SERIALIZATION_CONFLICT"):

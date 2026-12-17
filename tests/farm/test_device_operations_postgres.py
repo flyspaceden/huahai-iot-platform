@@ -140,22 +140,142 @@ def test_interrupted_move_is_finished_by_clicking_again(b, monkeypatch, nth):
     assert changes(b, first) == 1 and b.config(target)["revision"] == b.config(source)["revision"] == 2
 
 
-def test_settings_that_cannot_be_saved_do_not_undo_the_move(b, monkeypatch):
-    source, [first] = b.filled(1)
-    target, _ = b.filled(5)
-    online(b, target)
+def busy_box(b, monkeypatch, gateway):
+    """这台盒子的设置一直存不上；放开以后恢复正常。"""
     boxes = b.s.service.box_changes
     real = boxes.sync
 
-    def busy(actor, org, gateway_id, *args):
-        if str(gateway_id) == target:
+    def sync(actor, org, gateway_id, *args):
+        if str(gateway_id) == gateway:
             return {"saved": False, "revision": 1, "pending_reason": box_changes.BUSY}
         return real(actor, org, gateway_id, *args)
 
-    monkeypatch.setattr(boxes, "sync", busy)
-    done = data(send(b, first, request(b, first, target)), 201)
-    assert [box["pending_reason"] for box in done["boxes"]] == [box_changes.BUSY, None]
-    assert b.sides(target) == ([], [first]) and b.sides(source) == ([], [])
+    monkeypatch.setattr(boxes, "sync", sync)
+    return lambda: monkeypatch.setattr(boxes, "sync", real)
+
+
+def test_the_old_box_keeps_the_probe_until_the_new_one_has_it(b, monkeypatch):
+    """目标盒子存不上：登记不撤销，原盒子的设置先不动，撤销换盒就能原样接着读。"""
+    source, [first] = b.filled(1)
+    target, [other] = b.filled(5)
+    online(b, target)
+    free = busy_box(b, monkeypatch, target)
+    body = request(b, first, target)
+    done = data(send(b, first, body), 201)
+    assert [box["saved"] for box in done["boxes"]] == [False, False]
+    assert [box["pending_reason"] for box in done["boxes"]] == [box_changes.BUSY, device_operations.HELD]
+    assert b.sides(target) == ([], [first]) and b.sides(source) == ([first], [])
+    assert b.config(source)["revision"] == 1
+    assert set(b.owners(source).values()) == {None}  # 原盒子还在读，但已经不归塘：不会算成两份
+    free()
+    # 去目标盒子点“再发一次”：两台一起做完
+    sent = data(b.resend(target), 201)
+    assert sent["boxes"] == [
+        {"gateway_id": box, "saved": True, "pending_reason": None} for box in (target, source)
+    ]
+    assert b.sides(source) == b.sides(target) == ([], []) and b.assets(source) == set()
+    assert set(b.owners(target).values()) == {b.ua}
+
+    free = busy_box(b, monkeypatch, target)
+    back, [third] = b.filled(3)
+    change = data(send(b, third, request(b, third, target)), 201)["change_id"]
+    b.change("void", change, ("SENSOR", third), ("GATEWAY", back), ("GATEWAY", target))
+    assert b.sides(back) == ([], []) and set(b.owners(back).values()) == {b.ua}
+
+
+def test_unfinished_move_says_where_to_finish_it(b, monkeypatch):
+    source, [first] = b.filled(1)
+    target, _ = b.filled(5)
+    third, _ = b.filled(6)
+    online(b, source, target, third)
+    busy_box(b, monkeypatch, target)
+    data(send(b, first, request(b, first, target)), 201)
+    name = b.sql("SELECT gateway_code FROM iot.gateways WHERE gateway_id=%s", (target,))[0]["gateway_code"]
+    for box in (third, source, target):
+        text = refused(send(b, first, request(b, first, box)), "COLLECTION_MOVE_UNFINISHED")
+        assert name in text and "再发一次" in text
+    # 那台盒子在他看不到的塘：不给盒子名
+    outsider = Person(b, unit=b.ua2, codes=["collection.read", "collection.transfer"], shadow=True)
+    response = send(b, first, request(b, first, third), outsider)
+    assert response.status_code == 404 and name not in response.text
+
+
+def test_address_taken_while_waiting_is_explained_everywhere(b, monkeypatch):
+    source, [first, second] = b.filled(1, 2)
+    target, _ = b.filled(5)
+    online(b, target)
+    free = busy_box(b, monkeypatch, target)
+    data(send(b, first, request(b, first, target)), 201)
+    free()
+    data(b.save(target, [*b.config(target)["devices"], b.probe(b.ua, 1)]))
+    text = box_changes.address_taken(1)
+    assert "地址 1 " in text
+    box = data(b.resend(target), 201)["boxes"][0]
+    assert (box["saved"], box["pending_reason"]) == (False, text)
+    assert "地址 1 " in refused(send(b, second, request(b, second, target)), "MODBUS_ADDRESS_CONFLICT")
+    # 照着做：取下这只，就都好了
+    data(send(b, first, request(b, first)), 201)
+    data(send(b, second, request(b, second, target)), 201)
+    assert b.sides(target) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "broken,code,words",
+    [
+        ("registry_status='DEPRECATED'", "CONFIG_METRIC_UNAVAILABLE", "已经停用"),
+        ("unit='g/L'", "CONFIG_METRIC_UNIT_MISMATCH", "单位"),
+    ],
+)
+def test_metric_the_platform_no_longer_takes_is_refused_before_registering(b, broken, code, words):
+    source, [first] = b.filled(1)
+    resting = b.add()
+    data(b.save(resting, [b.probe(b.ua, 2, enabled=False)]))
+    idle = b.physical(resting, b.config(resting)["devices"][0]["asset_id"])
+    target, _ = b.filled(5)
+    online(b, target)
+    [before] = b.sql("SELECT registry_status,unit FROM iot.metric_definitions WHERE code=%s", (DO,))
+
+    def metric(values):
+        with b.owner() as c:
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute(f"UPDATE iot.metric_definitions SET {values} WHERE code={DO}")
+
+    metric(broken)
+    try:
+        text = refused(send(b, first, request(b, first, target)), code)
+        assert "这只探头" in text and "溶解氧" in text and words in text
+        assert changes(b, first) == 0
+        assert b.config(source)["revision"] == b.config(target)["revision"] == 1
+        # 换过去的这只停用着，有问题的是目标盒子上原有的那只
+        text = refused(send(b, idle, request(b, idle, target)), code)
+        assert "那台盒子上地址 5 的探头" in text and changes(b, idle) == 0
+    finally:
+        metric(f"registry_status='{before['registry_status']}',unit='{before['unit']}'")
+
+
+def test_target_that_is_too_busy_reading_is_refused_before_registering(b, monkeypatch):
+    source, [first] = b.filled(1)
+    target, _ = b.filled(5)
+    online(b, target)
+    verified = b.s.service.box_changes.configurations.verified
+    tight = verified.profile.model_copy(update={"max_bus_utilization": 0.004})
+    monkeypatch.setattr(verified, "profile", tight)
+    refused(send(b, first, request(b, first, target)), "BUS_CAPACITY_EXCEEDED")
+    assert changes(b, first) == 0
+
+
+def test_busy_box_says_busy(b, monkeypatch):
+    """目标盒子上地址 1 的探头已经取下、设置还没发，这时盒子正忙：不能说成地址被占。"""
+    source, [first] = b.filled(1)
+    target, [old, _] = b.filled(1, 5)
+    online(b, target)
+    b.remove(old, target)
+    free = busy_box(b, monkeypatch, target)
+    text = refused(send(b, first, request(b, first, target)), "COLLECTION_TARGET_BUSY")
+    assert "正忙" in text and "过一会儿再试" in text
+    assert changes(b, first) == 0
+    free()
+    data(send(b, first, request(b, first, target)), 201)
 
 
 def test_impossible_moves_are_refused_before_anything_is_registered(b):
