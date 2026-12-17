@@ -88,7 +88,7 @@ def _safe_message(reason_code: str) -> str:
         "TEMPLATE_PLATFORM_CONFLICT": "本公司已有编号相同、内容不同的探头型号，请刷新后重新选择。",
         "TEMPLATE_NOT_PUBLISHED": "这个探头型号还没有发布，请刷新后重新选择。",
         "PUBLISHED_TEMPLATE_UNTRUSTED": (
-            "设置里有探头和现在的登记对不上。换过或取下过探头的，请先点“再发一次设置”，再来保存。"
+            "设置里有探头和现在的登记对不上。换过或取下过探头的，请先点“再发一次”，再来保存。"
         ),
         "IDEMPOTENCY_KEY_INVALID": "幂等请求编号格式无效。",
         "IDEMPOTENCY_CONFLICT": "幂等请求与已有请求不一致。",
