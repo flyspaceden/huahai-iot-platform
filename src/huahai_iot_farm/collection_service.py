@@ -12,7 +12,7 @@ from . import collection_models as m
 from . import collection_repository as repo
 from . import collection_timeline as timeline
 from . import pond_map_service as identity
-from .repository import fail, items, serializable
+from .repository import FarmError, fail, items, serializable
 
 ACTIONS = {
     "register": "REGISTER",
@@ -439,6 +439,22 @@ def _require_registered_base_active(tx, gateway_id):
             "这个盒子当初接入的基地已经停用，装上也收不到数据，请联系平台",
             409,
         )
+
+
+def _require_unfinished_at_home(tx, gateway_id, target_unit_id):
+    """没装完的盒子只能在登记时那口塘接着装：装到别处就再也接不上了。"""
+    home = tx.one("SELECT farm.gateway_unfinished_unit(%s) AS unit_id", (gateway_id,))["unit_id"]
+    if home is None or str(home) == str(target_unit_id):
+        return
+    try:
+        name = tx.resource("unit", home)["name"]
+    except FarmError:
+        name = "原来的塘或地块"  # 这个人看不到那口塘，不说名字
+    fail(
+        "COLLECTION_GATEWAY_UNFINISHED_ELSEWHERE",
+        f"这台盒子还没装完，只能装在{name}。装完以后再换地方。",
+        409,
+    )
 
 
 def _move_stations(tx, old):
@@ -918,6 +934,7 @@ def deploy(tx, identifier, body: m.DeploymentMove):
     def apply():
         _require_same_base(tx, identifier, target["station_id"])
         _require_registered_base_active(tx, identifier)
+        _require_unfinished_at_home(tx, identifier, body.target_unit_id)
         return _write(tx, body, "DEPLOY", payload, resources)
 
     return _command(tx, f"collection:deploy:{identifier}", body, apply)
@@ -1374,6 +1391,7 @@ def correct(tx, identifier, body: m.ChangeCorrection):
                 _require_same_base(tx, payload["gateway_id"], target["station_id"])
             if str(target["unit_id"]) != str(old["payload"]["target_unit_id"]):
                 _require_registered_base_active(tx, payload["gateway_id"])
+                _require_unfinished_at_home(tx, payload["gateway_id"], target["unit_id"])
             return _write(tx, body, "DEPLOY", payload, resources, old=old, operation="CORRECT")
 
         return _command(tx, f"collection:correct:{identifier}", body, apply_move_correction)

@@ -131,6 +131,8 @@ export type ReplacementBody = { old_gateway_id: string; new_gateway_id: string; 
 
 /* —— 装盒子 —— */
 export type InstallBundle = BoxModel & { bundle_id: string; version: string; /** 同型号最新的一条 */ latest: boolean }
+/** 拆回来的盒子：unfinished 表示上次没装完就拆回了，要先装回原来那口塘（unit_id）才能接着装。 */
+export type DetachedBox = { gateway_id: string; name: string; unfinished?: boolean; unit_id?: string; unit_name?: string }
 /** 插上来的盒子登记过没有。REGISTERED：别家的或没权限看的，别的什么都不给。 */
 export type BoxLookup =
   | { state: 'NEW' | 'SCRAPPED' | 'REGISTERED' }
@@ -138,7 +140,7 @@ export type BoxLookup =
   | { state: 'IN_PROGRESS_OTHER'; actor_name: string | null; expires_at: string }
   | { state: 'RESTARTABLE'; session_id: string; name: string; unit_id: string; unit_name: string }
   | { state: 'INSTALLED'; gateway_id: string; name: string; place: string }
-  | { state: 'DETACHED_SAME_BASE'; gateway_id: string; name: string }
+  | ({ state: 'DETACHED_SAME_BASE' } & DetachedBox)
   | { state: 'DETACHED_OTHER_BASE'; name: string; station_name: string }
 
 /* —— 探头型号、平台运维 —— */

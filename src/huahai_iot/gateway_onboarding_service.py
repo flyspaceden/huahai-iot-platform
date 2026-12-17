@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from .mqtt_identity import ApprovedIdentity
+from .mqtt_identity import ApprovedIdentity, broker_has_client
 
 NODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 
@@ -562,10 +562,12 @@ error_code='CLEANUP_IDENTITY_CHANGED' WHERE id=%s""",
                         (sid,),
                     )
                     continue
-                broker.request("disableClient", username=row[4])
-                client = broker.request("getClient", username=row[4])["data"]["client"]
-                if client.get("disabled") is not True:
-                    raise ValueError("CLEANUP_NOT_CONFIRMED")
+                # 换凭据断在“删旧建新”之间时账号已经不在，不用再停。
+                if broker_has_client(broker, row[4]):
+                    broker.request("disableClient", username=row[4])
+                    client = broker.request("getClient", username=row[4])["data"]["client"]
+                    if client.get("disabled") is not True:
+                        raise ValueError("CLEANUP_NOT_CONFIRMED")
                 conn.execute(
                     """UPDATE iot.mqtt_identities SET
 status='REVOKED',sync_status='SYNCED',synced_at=now() WHERE

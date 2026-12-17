@@ -14,15 +14,13 @@ import { SerialPortHint, SerialPortTroubleshoot } from '../../SerialPortHelp'
 import type { AuthenticatedUser } from '../../types'
 import { uiError } from '../../uiError'
 import { useCommand } from '../../useCommand'
-import { canDo, devicesApi, isPlatformStaff, openDevice, openInstall, useDeviceAccess, type BoxDetail, type DeviceAccess, type Disposition, type Replacement } from '../devices.api'
+import { canDo, devicesApi, isPlatformStaff, openDevice, openInstall, useDeviceAccess, type BoxDetail, type DetachedBox, type DeviceAccess, type Disposition, type Replacement } from '../devices.api'
 import { InstallShell } from './InstallShell'
 import { findPlace, PickPlace, placeName, type InstallPlace } from './PickPlace'
 
 const STEPS = ['放在哪', '连接盒子', '安装'] as const
 /** 装完一直没上线，多久以后给“重新连接”。 */
 const LATE_MS = 3 * 60_000
-/** 拆回来的盒子：unfinished 表示上次没装完就拆回了，要先装回原来那口塘（unit_id）才能接着装。 */
-type DetachedBox = { gateway_id: string; name: string; unfinished?: boolean; unit_id?: string; unit_name?: string }
 const goBack = () => window.history.length > 1 ? window.history.back() : openDevice(null)
 
 /** 装在哪、哪台盒子从地址栏读：station_id、unit_id、device_id（接着装的那台）、replace（要换掉的旧盒子）、order_id（换新时一起做完的维修单）、old_disposition（旧盒子拆回还是报废）。 */
