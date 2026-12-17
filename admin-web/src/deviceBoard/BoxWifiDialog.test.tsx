@@ -53,7 +53,7 @@ it('接上的是 4G 盒子：说明原因，文件不变，密码清掉', async 
 it('插着的是另一台盒子：写之前就拒绝，也不试连', async () => {
   const { box, config, submit, file } = await open('ED2', [{ id: 'other', gateway_id: 'g1' }, { id: INSTALLED, gateway_id: 'g2' }])
   submit('synthetic-new')
-  expect(await screen.findByText('插着的不是这台盒子，请换一台或从它自己的菜单里改。')).toBeInTheDocument()
+  expect(await screen.findByText('插着的不是这台盒子，请换成这台，或到它自己的页面里改。')).toBeInTheDocument()
   expect(await file()).toBe(config)
   expect((await box.snapshot()).network).toEqual([])
 })

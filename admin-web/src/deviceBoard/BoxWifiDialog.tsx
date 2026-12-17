@@ -42,7 +42,7 @@ export default function BoxWifiDialog({ device, onClose, onDone }: { device: Dev
       serial.current = await GatewaySerial.choosePort()
       await serial.current.activate(() => { if (!alive.current) throw new Error('已取消。') })
       const same = await isSameBox(await serial.current.installedSession(), device)
-      if (same === false) throw new Error('插着的不是这台盒子，请换一台或从它自己的菜单里改。')
+      if (same === false) throw new Error('插着的不是这台盒子，请换成这台，或到它自己的页面里改。')
       await serial.current.rewriteWifi(wifi)
       if (alive.current) onDone(same ? `WiFi 已改好：${deviceName(device)}。盒子正在重启。` : '插着的这台盒子 WiFi 已改好，正在重启。')
     } catch (reason) {
