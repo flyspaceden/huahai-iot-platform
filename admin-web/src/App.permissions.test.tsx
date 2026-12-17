@@ -22,7 +22,7 @@ it('VIEWER获得具体写权限后能操作旧MutationPanel，未授权模块不
   api.restoreSession.mockResolvedValue({ displayName: '张三', roles: ['VIEWER'], functionAccess: permissions(['inspection:read', 'inspection:create']) })
   render(<App />)
   await screen.findByText('新建检测档案')
-  openTools(); expect(screen.queryByRole('button', { name: '传感器' })).not.toBeInTheDocument()
+  openTools(); expect(screen.queryByRole('button', { name: '待审批' })).not.toBeInTheDocument()
 })
 it('显式禁止覆盖ORG_ADMIN旧角色，MutationPanel不显示可写入口', async () => {
   api.restoreSession.mockResolvedValue({ displayName: '负责人', roles: ['ORG_ADMIN'], functionAccess: permissions(['inspection:read']) })

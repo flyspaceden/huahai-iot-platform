@@ -165,7 +165,7 @@ _ROWS: tuple[tuple[str, int, str, Tier, tuple[str, ...], tuple[str, ...]], ...] 
     # 10 设备
     ("repair", 10, "报修", "d", ("repairs.report",), ()),
     ("add_box", 10, "加盒子", "d", (), ("gateway:create",)),
-    ("add_probe", 10, "加探头与接入新传感器", "d", (), ("sensor:create", "sensor:update")),
+    ("add_probe", 10, "加探头", "d", (), ("sensor:create", "sensor:update")),
     ("box_move", 10, "盒子换塘与处理报修单", "d", ("collection.deploy",), ()),
     ("probe_move", 10, "探头换盒", "d", ("collection.transfer",), ()),
     ("probe_confirm", 10, "确认实物探头", "d", ("collection.register",), ()),

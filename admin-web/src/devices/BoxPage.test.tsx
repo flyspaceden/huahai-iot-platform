@@ -119,6 +119,16 @@ it('提示条：再发一次直接发；取下带着探头，换新盒子带着�
   expect(request.mock.calls.some(([path, method]) => method === 'POST' && path.endsWith(`/gateways/${ids.box}/configuration-syncs`))).toBe(true)
 })
 
+it('探头写了换新、旧的还没取下：取下后接着加新的，先选好旧的型号；盒子还没收到就先看提示', async () => {
+  detail = boxDetail({ notices: [{ code: 'ORDER_FOLLOW_UP', text: '探头写了换新，旧的还没取下', action: 'REMOVE_PROBE', device_id: ids.probe, order_id: ids.order }], orders: [workOrder({ device_kind: 'SENSOR', device_id: ids.probe, resolution: 'REPLACED' })] })
+  await open()
+  fireEvent.click(button('取下探头')!)
+  fireEvent.click(button('做完但没收到')!)
+  fireEvent.click(await screen.findByRole('button', { name: '加新探头' }))
+  const query = new URLSearchParams(window.location.search)
+  expect([query.get('workspace'), query.get('device_id'), query.get('template')]).toEqual(['add-probe', ids.box, 'test-water-a@1'])
+})
+
 it('再发一次没存上、弹窗做完但盒子还没收到：都用提醒样式，原因说大白话', async () => {
   detail = boxDetail({ notices: [{ code: 'SETTINGS_REJECTED', text: '盒子没有接受最新设置', action: 'RESEND' }] })
   const respond = request.getMockImplementation()!

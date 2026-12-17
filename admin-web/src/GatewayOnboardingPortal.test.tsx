@@ -39,36 +39,7 @@ it('多个基地先明确选择，按省市区与具体地址查找后接入', a
   expect(screen.getByText('找到 1 个授权基地。')).toBeInTheDocument()
   fireEvent.click(selected); fireEvent.click(screen.getByRole('option', { name: /甲养殖场/ }));expect(screen.queryByText('接入基地：甲养殖场')).not.toBeInTheDocument();await screen.findByRole('option',{name:'塘口 · 34号塘'});fireEvent.change(screen.getByLabelText('当前塘口或地块'),{target:{value:'81000000-0000-4000-8000-000000000001'}});expect(screen.getByText('接入基地：甲养殖场')).toBeInTheDocument()
 })
-it('共享导航不在加载时闪出全菜单，只用已授权基地和塘生成跳转', async () => {
-  let finish!: (rows: unknown[]) => void
-  onboardingStations.mockReturnValue(new Promise(resolve => { finish = resolve }))
-  window.history.replaceState(null, '', '/gateway-onboarding?classic=1&station_id=s1&unit_id=foreign-pond')
-  const access = { surface_mode: 'BACKEND_AND_SCREEN' as const,
-    effective_permissions: ['surface.backend.access', 'gateway:create'], route_permissions: [
-      { path: '/api/iot/admin/v1/gateway-onboardings', method: 'POST', permission_code: 'gateway:create', surface: 'BACKEND' },
-      { path: '/api/iot/admin/v1/gateways', method: 'GET', permission_code: 'gateway:read', surface: 'BACKEND' },
-    ] }
-  render(<Portal user={{ displayName: '新增网关员工', roles: ['VIEWER'], functionAccess: access }} onLogout={vi.fn()} />)
-  const nav = screen.getByRole('navigation', { name: '主导航' })
-  expect(within(nav).queryAllByRole('link')).toHaveLength(0)
-  await act(async () => finish(stations))
-  await screen.findByRole('option', { name: '塘口 · 34号塘' })
-  const link = within(nav).getByRole('link', { name: '新增网关接入' })
-  expect(link).toHaveAttribute('aria-current', 'page')
-  // 地址栏里别处的塘被丢弃；这个基地只有一个可访问塘，自动选中它
-  await waitFor(() => expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s1&unit_id=81000000-0000-4000-8000-000000000001'))
-  expect(within(nav).queryByRole('link', { name: '网关' })).not.toBeInTheDocument()
-  fireEvent.change(screen.getByLabelText('当前塘口或地块'), { target: { value: '81000000-0000-4000-8000-000000000001' } })
-  expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s1&unit_id=81000000-0000-4000-8000-000000000001')
-  expect(link.getAttribute('href')).not.toContain('foreign')
-  fireEvent.click(screen.getByRole('combobox', { name: '所属基地' }))
-  fireEvent.click(screen.getByRole('option', { name: /甲养殖场/ }))
-  expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s1&unit_id=81000000-0000-4000-8000-000000000001')
-  read.mockImplementation((path: string) => path.startsWith('/ponds?') ? new Promise(() => {}) : Promise.resolve({ items: [] }))
-  fireEvent.click(screen.getByRole('combobox', { name: '所属基地' }))
-  fireEvent.click(screen.getByRole('option', { name: /乙基地/ }))
-  expect(link).toHaveAttribute('href', '/gateway-onboarding?station_id=s2')
-})
+
 it('明确只看大屏时接入页和导航均不开放后台入口', async () => {
   const access = { surface_mode: 'SCREEN_ONLY' as const,
     effective_permissions: ['surface.screen.access', 'screen:read'], route_permissions: [

@@ -112,3 +112,15 @@ it('从公司级页面带着 company_id 切到 基地：与直达一致，可从
   fireEvent.click(navButton('基地'))
   await stationsFollowTopbar()
 })
+
+it.each([
+  [`/gateway-onboarding?company_id=${orgX}&station_id=${sX}&unit_id=u1`, '设备'],
+  [`/?workspace=devices&company_id=${orgX}&station_id=${sX}&install=1`, '设备'],
+  [`/?workspace=add-box&company_id=${orgX}&station_id=${sX}`, '设备'],
+])('只能看的账号打开加盒子的地址 %s：到设备页', async (from, name) => {
+  window.history.replaceState(null, '', from)
+  render(<App />)
+  expect(await screen.findByRole('heading', { level: 1, name })).toBeInTheDocument()
+  expect(window.location.pathname + window.location.search).toBe(`/?workspace=devices&company_id=${orgX}&device_station=${sX}`)
+  expect(navButton('设备')).toHaveAttribute('aria-current', 'page')
+})

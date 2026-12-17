@@ -10,7 +10,7 @@ type CompanyList = { state: 'idle' | 'loading' | 'ready' | 'failed'; companies: 
 /** 与 useFarmCompany 中的 FARM_COMPANY_EVENT 同名（这里不引用 pondBoard，避免外壳首屏带上页面代码）。 */
 export const FARM_COMPANY_EVENT = 'huahai-farm-company-changed'
 /** 属于某一家公司的地址栏参数：换公司时去掉。 */
-const COMPANY_SCOPED_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'people_member_id', 'quality-report', 'device_station', 'device_pond', 'install']
+const COMPANY_SCOPED_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'people_member_id', 'quality-report', 'device_station', 'device_pond', 'install', 'replace', 'order_id', 'old_disposition', 'sensor_bus', 'sensor_address', 'check', 'act', 'template', 'device_view', 'q']
 
 /** 分页读全“我的公司”，读不全就报错，不把一部分当成全部（农事接口按需动态加载，不进外壳首屏）。 */
 async function loadMyCompanies() {

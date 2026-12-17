@@ -72,8 +72,14 @@ function Changes({ client, org, detail, doubtful, allowed, onOpen }: Pick<Props,
   const load = useCallback(async (from = '') => {
     const mine = ++ticket.current
     setBusy(true); setError('')
+    let unseen = false
     try {
-      const [page, ids] = await Promise.all([checkApi.changes(client, org, from), from ? Promise.resolve<string[]>([]) : Promise.all(probes.split(',').filter(Boolean).map(probe => checkApi.conflicts(client, org, probe))).then(all => [...new Set(all.flat())])])
+      const [page, ids] = await Promise.all([checkApi.changes(client, org, from), from ? Promise.resolve<string[]>([]) : Promise.all(probes.split(',').filter(Boolean).map(probe => checkApi.conflicts(client, org, probe).catch((reason): string[] => {
+        // 只管一个基地的人看不到别的基地来的探头：少标几条，记录照样列
+        if (!notFound(reason)) throw reason
+        unseen = true
+        return []
+      }))).then(all => [...new Set(all.flat())])])
       // 对不上的那几条可能很早，直接按编号读
       const found = await Promise.all(ids.filter(id => !page.items.some(item => item.change_id === id)).map(id => checkApi.change(client, org, id).catch(reason => {
         // 牵涉看不到的塘：只少这一条
@@ -84,7 +90,7 @@ function Changes({ client, org, detail, doubtful, allowed, onOpen }: Pick<Props,
       if (mine !== ticket.current) return
       const fresh = [...extra, ...page.items.filter(item => ids.includes(item.change_id) || item.expected.some(value => value.kind === 'GATEWAY' && value.id === gatewayId))]
       setRows(old => [...from && old || [], ...fresh.filter(item => !from || !old?.some(value => value.change_id === item.change_id))])
-      if (!from) { setConflicts(ids); setHidden(extra.length < found.length) }
+      if (!from) { setConflicts(ids); setHidden(unseen || extra.length < found.length) }
       setCursor(page.has_more ? page.next_cursor ?? '' : '')
     } catch (reason) { if (mine !== ticket.current) return; if (from && reasonOf(reason) === 'CURSOR_INVALID') void load(); else setError(plainError(reason, '安装记录没有读出来。')) } finally { if (mine === ticket.current) setBusy(false) }
   }, [client, org, gatewayId, probes])

@@ -68,7 +68,7 @@ it('探头报废：打开“取下探头”，做完留在维修单', async () =
 it('探头换了新的：先取下旧的，接着进加探头', async () => {
   await finish(probeOrder, '换了新的')
   fireEvent.click(await screen.findByRole('button', { name: '做完' }))
-  expect([param('workspace'), param('device_id')]).toEqual(['add-probe', ids.box])
+  expect([param('workspace'), param('device_id'), param('template')]).toEqual(['add-probe', ids.box, 'test-water-a@1'])
 })
 
 it('取下的设置还没存到盒子：先显示那句话，点“加新探头”才走', async () => {
@@ -77,7 +77,7 @@ it('取下的设置还没存到盒子：先显示那句话，点“加新探头�
   expect(await screen.findByRole('status')).toHaveTextContent('盒子上线后会收到新设置')
   expect(param('workspace')).toBe('devices')
   fireEvent.click(screen.getByRole('button', { name: '加新探头' }))
-  expect([param('workspace'), param('device_id')]).toEqual(['add-probe', ids.box])
+  expect([param('workspace'), param('device_id'), param('template')]).toEqual(['add-probe', ids.box, 'test-water-a@1'])
 })
 
 it.each([['报废', 'devices', null], ['换了新的', 'add-probe', ids.box]])('探头早就取下了，选“%s”：不再打开取下', async (label, workspace, device) => {

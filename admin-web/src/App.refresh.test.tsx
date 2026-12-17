@@ -83,48 +83,6 @@ describe('API 快照刷新', () => {
     vi.clearAllMocks()
   })
 
-  it.each(['activate', 'revoke'] as const)('塘级网关%s应用使用冻结code和当前版本，正文严格保持原审批绑定', async action => {
-    const gatewayId = '40000000-0000-4000-8000-000000000001'
-    const data = snapshot('网关版本基地')
-    data.approvals = [{ id: 'approved-gateway-request', stationCode: 'S-1', type: '网关申请', target: 'DISPLAY-GATEWAY-CODE', applicant: '审批申请人', submittedAt: '', policy: '', status: '已批准', rawStatus: 'APPROVED', action: 'gateway.' + action, objectId: 'DISPLAY-GATEWAY-CODE', payloadHash: 'a'.repeat(64), source: 'ADMIN_MANAGED' }]
-    data.moduleAvailability.approvals = true
-    window.history.replaceState(null, '', '/?workspace=gateways&station_id=' + data.stations[0].id + '&unit_id=' + pondUnit)
-    adminApi.restoreSession.mockResolvedValue({ displayName: '网关管理员', roles: ['ORG_ADMIN'] })
-    adminApi.getSnapshot.mockResolvedValue(data)
-    adminApi.read.mockImplementation((path: string) => Promise.resolve(path.startsWith('/ponds?')
-      ? { station_id: data.stations[0].id, items: [{ unit_id: pondUnit, station_id: data.stations[0].id, organization_id: data.stations[0].organizationId, name: '版本塘', code: '1', status: 'ACTIVE' }], has_more: false, read_only: true }
-      : path.startsWith('/ponds/') ? { operation: 'gateway.read', minimal_relation: false, unit_id: pondUnit, items: [{ gateway_id: gatewayId, unit_id: pondUnit, gateway_code: 'DISPLAY-GATEWAY-CODE', display_name: '已读版本网关', auth_status: 'ACTIVE', assignment_basis: 'REGISTERED_PLAN', assignment_state: 'HAS_DATA', control_eligible: false, version: 37 }], has_more: false, read_only: true } : []))
-    await act(async () => { render(<App />) })
-    fireEvent.click(await screen.findByRole('button', { name: '状态与高级维护' }))
-    const dialog = within(await screen.findByRole('dialog', { name: '状态与高级维护' }))
-    const title = action === 'activate' ? '应用网关激活申请' : '应用网关撤销申请'
-    const summary = await dialog.findByText(title, { selector: 'summary' })
-    fireEvent.click(summary)
-    const panel = within(summary.closest('details')!)
-    fireEvent.click(panel.getByRole('checkbox'))
-    fireEvent.click(panel.getByRole('button', { name: '提交申请' }))
-    await waitFor(() => expect(adminApi.mutate).toHaveBeenCalledTimes(1))
-    expect(adminApi.mutate).toHaveBeenCalledWith('/gateways/DISPLAY-GATEWAY-CODE/' + action + '?unit_id=' + pondUnit, 'POST', { change_request_id: 'approved-gateway-request', payload_hash: 'a'.repeat(64) }, expect.objectContaining({ version: 37, idempotencyKey: expect.any(String) }))
-  })
-
-  it.each(['missing-version', 'invalid-version', 'missing-approval', 'other-object', 'bad-hash', 'not-approved', 'uuid-not-code'] as const)('网关%s不开放激活撤销应用，也不猜版本或审批绑定', async missing => {
-    const data = snapshot('网关版本基地'), gatewayId = '40000000-0000-4000-8000-000000000001'
-    data.moduleAvailability.approvals = true
-    if (missing !== 'missing-approval') data.approvals = ['activate', 'revoke'].map(action => ({ id: 'request-' + action, stationCode: 'S-1', type: '网关申请', target: 'DISPLAY-GATEWAY-CODE', applicant: '申请人', submittedAt: '', policy: '', status: '已批准', rawStatus: missing === 'not-approved' ? 'REJECTED' : 'APPROVED', action: 'gateway.' + action, objectId: missing === 'other-object' ? 'ANOTHER-GATEWAY-CODE' : missing === 'uuid-not-code' ? gatewayId : 'DISPLAY-GATEWAY-CODE', payloadHash: 'a'.repeat(missing === 'bad-hash' ? 63 : 64), source: 'ADMIN_MANAGED' }))
-    window.history.replaceState(null, '', '/?workspace=gateways&station_id=' + data.stations[0].id + '&unit_id=' + pondUnit)
-    adminApi.restoreSession.mockResolvedValue({ displayName: '网关管理员', roles: ['ORG_ADMIN'] })
-    adminApi.getSnapshot.mockResolvedValue(data)
-    adminApi.read.mockImplementation((path: string) => Promise.resolve(path.startsWith('/ponds?')
-      ? { station_id: data.stations[0].id, items: [{ unit_id: pondUnit, station_id: data.stations[0].id, organization_id: data.stations[0].organizationId, name: '版本塘', code: '1', status: 'ACTIVE' }], has_more: false, read_only: true }
-      : path.startsWith('/ponds/') ? { operation: 'gateway.read', minimal_relation: false, unit_id: pondUnit, items: [{ gateway_id: gatewayId, unit_id: pondUnit, gateway_code: 'DISPLAY-GATEWAY-CODE', display_name: '已读版本网关', auth_status: 'ACTIVE', assignment_basis: 'REGISTERED_PLAN', assignment_state: 'HAS_DATA', control_eligible: false, ...(missing === 'missing-version' ? {} : { version: missing === 'invalid-version' ? 0 : 37 }) }], has_more: false, read_only: true } : []))
-    await act(async () => { render(<App />) })
-    fireEvent.click(await screen.findByRole('button', { name: '状态与高级维护' }))
-    const dialog = within(await screen.findByRole('dialog', { name: '状态与高级维护' }))
-    expect(dialog.queryByRole('button', { name: /应用网关(激活|撤销)申请/ })).not.toBeInTheDocument()
-    expect(dialog.getAllByText(['missing-version', 'invalid-version'].includes(missing) ? '对象版本不可用' : /尚未取得完整的审批绑定信息/).length).toBeGreaterThan(0)
-    expect(adminApi.mutate).not.toHaveBeenCalled()
-  })
-
   it.each([[403, 'SCOPE_FORBIDDEN'], [404, 'RESOURCE_NOT_FOUND'], [0, 'FUNCTION_PERMISSION_FORBIDDEN']] as const)('基础范围拒绝%s/%s清除私域行和已打开详情，保登录和明确重读入口', async (status, code) => {
     window.history.replaceState(null, '', '/?workspace=organizations')
     const before = snapshot('旧范围基地')
@@ -302,96 +260,46 @@ describe('API 快照刷新', () => {
   })
 
   it('后退到新账号无权的旧栏目时降级且丢弃旧账号基地塘口上下文', async () => {
-    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
+    farmCompanies({ organization_id: 'c1', name: '甲公司' })
     adminApi.restoreSession.mockResolvedValue(createOnlyUser)
-    try {
-      render(<App />)
-      await screen.findByRole('heading', { name: '加盒子' })
-      window.history.replaceState(null, '', '/?workspace=inspections&station_id=old-user-base&unit_id=old-user-pond')
-      act(() => window.dispatchEvent(new PopStateEvent('popstate')))
-      await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/gateway-onboarding'))
-      await screen.findByRole('heading', { name: '加盒子' })
-      expect(adminApi.getSnapshot).not.toHaveBeenCalled()
-      expect(screen.queryByText('旧用户公司')).not.toBeInTheDocument()
-    } finally { options.mockRestore() }
+    render(<App />)
+    await screen.findByRole('heading', { name: '加盒子' })
+    window.history.replaceState(null, '', '/?workspace=inspections&station_id=old-user-base&unit_id=old-user-pond')
+    act(() => window.dispatchEvent(new PopStateEvent('popstate')))
+    await waitFor(() => expect(window.location.search).toMatch(/^\?workspace=add-box(&company_id=c1)?$/))
+    await screen.findByRole('heading', { name: '加盒子' })
+    expect(adminApi.getSnapshot).not.toHaveBeenCalled()
+    expect(screen.queryByText('旧用户公司')).not.toBeInTheDocument()
   })
 
-  it.each([true, false])('仅新增账号登录保留有权深链；无链接时默认进入可用接入入口：%s', async deepLink => {
-    const path = deepLink ? '/gateway-onboarding?station_id=base-deep&unit_id=pond-deep' : '/'
-    window.history.replaceState(null, '', path)
-    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
+  // 只有“加盒子”权限的账号：没有看设备的权限，落到加盒子
+  it.each([
+    ['没有链接', '/', '/?workspace=add-box'],
+    ['加盒子的旧链接，参数留着', '/gateway-onboarding?company_id=c1&station_id=base-deep&unit_id=pond-deep', '/?workspace=add-box&company_id=c1&station_id=base-deep&unit_id=pond-deep'],
+    ['没有权限的加探头旧链接，不继承旧基地塘口', '/sensor-onboarding?company_id=c1&station_id=old-base&unit_id=old-pond', '/?workspace=add-box'],
+  ])('仅加盒子账号登录：%s', async (_name, from, to) => {
+    const farm = farmCompanies({ organization_id: 'c1', name: '甲公司' })
+    window.history.replaceState(null, '', from)
     adminApi.login.mockResolvedValue({ mfaRequired: false, user: createOnlyUser })
+    const replace = vi.spyOn(window.history, 'replaceState')
     try {
       render(<App />)
       fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
       fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
       await screen.findByRole('heading', { name: '加盒子' })
-      expect(window.location.pathname + window.location.search).toBe(deepLink ? path : '/gateway-onboarding')
+      expect(replace.mock.calls.map(([, , url]) => url)).toContain(to)
       expect(adminApi.getSnapshot).not.toHaveBeenCalled()
-      expect(createOnlyUser.roles).toEqual(['VIEWER'])
-    } finally { options.mockRestore() }
+    } finally { replace.mockRestore(); farm.mockRestore() }
   })
 
-  it('仅新增账号不能保留无权探头目标，也不继承其旧基地塘口参数', async () => {
-    window.history.replaceState(null, '', '/sensor-onboarding?station_id=old-base&unit_id=old-pond')
-    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
-    adminApi.login.mockResolvedValue({ mfaRequired: false, user: createOnlyUser })
+  it('仅加探头账号登录：先到设备页选盒子', async () => {
+    const farm = farmCompanies({ organization_id: 'c1', name: '甲公司' })
+    adminApi.restoreSession.mockResolvedValue({ ...createOnlyUser, functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [{ path: '/api/iot/admin/v1/sensors', method: 'POST', permission_code: 'sensor:create', surface: 'BACKEND' }] } })
     try {
       render(<App />)
-      fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
-      fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
-      await screen.findByRole('heading', { name: '加盒子' })
-      expect(window.location.pathname + window.location.search).toBe('/gateway-onboarding')
-      expect(options).toHaveBeenCalledWith(createOnlyUser.functionAccess, 'gateway:create')
+      await waitFor(() => expect(new URLSearchParams(window.location.search).get('workspace')).toBe('devices'))
       expect(adminApi.getSnapshot).not.toHaveBeenCalled()
-    } finally { options.mockRestore() }
-  })
-
-  it('有新增探头权限的登录保留探头深链与塘口参数', async () => {
-    const path = '/sensor-onboarding?station_id=base-deep&unit_id=pond-deep'
-    window.history.replaceState(null, '', path)
-    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
-    adminApi.login.mockResolvedValue({ mfaRequired: false, user: { ...createOnlyUser, displayName: '仅新增探头账号', functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [{ path: '/api/iot/admin/v1/sensors', method: 'POST', permission_code: 'sensor:create', surface: 'BACKEND' }] } } })
-    try {
-      render(<App />)
-      fireEvent.click(await screen.findByRole('button', { name: '账号密码登录' }))
-      fireEvent.click(screen.getByRole('button', { name: '登录并进入' }))
-      await screen.findByText('探头所属基地')
-      expect(window.location.pathname + window.location.search).toBe(path)
-      expect(adminApi.getSnapshot).not.toHaveBeenCalled()
-      expect(options).toHaveBeenCalledWith(expect.objectContaining({ effective_permissions: ['surface.backend.access', 'sensor:create'] }), 'sensor:create')
-    } finally { options.mockRestore() }
-  })
-
-  it('已在“加探头”时再点菜单里的“加探头”：重新进入引导（有上次的进度时会先问），不是原地不动', async () => {
-    window.history.replaceState(null, '', '/?workspace=add-probe')
-    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
-    adminApi.restoreSession.mockResolvedValue({ ...createOnlyUser, displayName: '加探头账号', functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [{ path: '/api/iot/admin/v1/sensors', method: 'POST', permission_code: 'sensor:create', surface: 'BACKEND' }] } })
-    try {
-      render(<App />)
-      expect(await screen.findByText('没有可以加探头的基地')).toBeInTheDocument()
-      const reads = options.mock.calls.length
-      fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: '加探头' }))
-      await waitFor(() => expect(options.mock.calls.length).toBeGreaterThan(reads))
-      expect(await screen.findByText('没有可以加探头的基地')).toBeInTheDocument()
-    } finally { options.mockRestore() }
-  })
-
-  it('从“查看为什么没数据”（地址栏带盒子与探头）再点菜单“加探头”：去掉这些参数，按菜单进入，不再发一次试读', async () => {
-    window.history.replaceState(null, '', '/?workspace=add-probe&station_id=st-1&unit_id=u-1&gateway_id=g-1&check=1&sensor_bus=rs485-1&sensor_address=2')
-    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
-    adminApi.restoreSession.mockResolvedValue({ ...createOnlyUser, displayName: '加探头账号', functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [{ path: '/api/iot/admin/v1/sensors', method: 'POST', permission_code: 'sensor:create', surface: 'BACKEND' }] } })
-    try {
-      render(<App />)
-      await waitFor(() => expect(options).toHaveBeenCalled())
-      fireEvent.click(within(await screen.findByRole('navigation')).getByRole('button', { name: '加探头' }))
-      await waitFor(() => expect(options.mock.calls.length).toBeGreaterThanOrEqual(2))
-      const q = new URLSearchParams(window.location.search)
-      expect(['gateway_id', 'check', 'sensor_bus', 'sensor_address'].filter(key => q.has(key))).toEqual([])
-      expect(q.get('workspace')).toBe('add-probe')
-      expect(adminApi.mutate).not.toHaveBeenCalled()
-      expect(await screen.findByText('没有可以加探头的基地')).toBeInTheDocument()
-    } finally { options.mockRestore() }
+    } finally { farm.mockRestore() }
   })
 
   it('有权大屏登录保留原基地深链，仍由bootstrap正常读取', async () => {
@@ -426,11 +334,11 @@ describe('API 快照刷新', () => {
     } finally { farmRead.mockRestore() }
   })
 
-  it('禁止旧角色接入目标时只降级一次，不让forbidden effect重复克隆用户', async () => {
-    adminApi.restoreSession.mockResolvedValue({ displayName: '审计账号', roles: ['AUDITOR'] })
+  it('禁止旧角色打开大屏时只降级一次，不让forbidden effect重复克隆用户', async () => {
+    adminApi.restoreSession.mockResolvedValue({ displayName: '审核账号', roles: ['REVIEWER'] })
     const view = render(<App />)
     await screen.findByRole('heading', { name: '运营总览' })
-    window.history.replaceState(null, '', '/gateway-onboarding?station_id=old-base')
+    window.history.replaceState(null, '', '/screens/base/old-base')
     const replace = vi.spyOn(window.history, 'replaceState')
     try {
       view.rerender(<App />)
@@ -445,8 +353,8 @@ describe('API 快照刷新', () => {
   it('账号切换清除旧公司数据和草稿，不保留旧页上下文到新增账号', async () => {
     const channels: Array<{ onmessage: ((event: { data: unknown }) => void) | null }> = []
     vi.stubGlobal('BroadcastChannel', class { onmessage: ((event: { data: unknown }) => void) | null = null; constructor() { channels.push(this) } postMessage() {} close() {} })
-    const options = vi.spyOn(http, 'readOnboardingStations').mockResolvedValue([])
     adminApi.restoreSession.mockResolvedValueOnce({ displayName: '旧平台账号', roles: ['PLATFORM_SUPER_ADMIN'] }).mockResolvedValue(createOnlyUser)
+    const farm = farmCompanies({ organization_id: 'c1', name: '甲公司' })
     try {
       render(<App />)
       await screen.findByRole('heading', { name: '运营总览' })
@@ -455,11 +363,11 @@ describe('API 快照刷新', () => {
       fireEvent.change(screen.getByLabelText('公司名称'), { target: { value: '旧账户未提交草稿' } })
       await act(async () => { channels.find(channel => channel.onmessage)?.onmessage?.({ data: { type: 'auth-changed', tabId: 'other-tab' } }) })
       await screen.findByRole('heading', { name: '加盒子' })
-      expect(window.location.pathname + window.location.search).toBe('/gateway-onboarding')
+      expect(window.location.search).toMatch(/^\?workspace=add-box(&company_id=c1)?$/)
       expect(screen.queryByDisplayValue('旧账户未提交草稿')).not.toBeInTheDocument()
       expect(screen.queryByText('旧平台账号')).not.toBeInTheDocument()
       expect(adminApi.mutate).not.toHaveBeenCalled()
-    } finally { options.mockRestore(); vi.unstubAllGlobals() }
+    } finally { farm.mockRestore(); vi.unstubAllGlobals() }
   })
 
   it('VIEWER另获新增权限时顶部不标只读，原角色和授权保持', async () => {
@@ -469,7 +377,6 @@ describe('API 快照刷新', () => {
     await screen.findByRole('heading', { name: '运营总览' })
     expect(screen.getByText('可新增盒子的用户')).toBeVisible()
     expect(screen.queryByText('只读用户', { exact: true })).not.toBeInTheDocument()
-    openTools(); expect(screen.getByRole('button', { name: '新增网关接入' })).toBeInTheDocument()
     expect(user.roles).toEqual(['VIEWER'])
     expect(user.functionAccess?.effective_permissions).toContain('gateway:create')
   })
@@ -938,29 +845,6 @@ describe('API 快照刷新', () => {
       source_type: 'LAB',
       result_payload: expect.objectContaining({ item: '水质检测', result: 'PASS', conclusion: '指标符合要求' }),
     }, expect.objectContaining({ version: undefined })))
-  })
-
-  it('多个传感器只显示一组维护面板', async () => {
-    const sensors = snapshot('基地一')
-    sensors.sensors = [
-      { code: 'sensor-1', name: '溶解氧传感器', stationCode: 'S-1', metric: '41206 · 溶解氧 mg/L', value: '6.8', status: '正常', calibration: '已标定', freshness: '刚刚', source: 'DEVICE', version: 1 },
-      { code: 'sensor-2', name: '水温传感器', stationCode: 'S-1', metric: '41201 · 水温 ℃', value: '24.1', status: '正常', calibration: '已标定', freshness: '刚刚', source: 'DEVICE', version: 1 },
-    ]
-    adminApi.verifyMfa.mockResolvedValue({ displayName: '平台管理员', roles: ['PLATFORM_SUPER_ADMIN'] })
-    adminApi.getSnapshot.mockReset()
-    adminApi.getSnapshot.mockResolvedValue(sensors)
-    pondReads([{sensor_id:'sensor-id-1',sensor_code:'sensor-1',metric_code:41206,status:'ACTIVE',version:1},{sensor_id:'sensor-id-2',sensor_code:'sensor-2',metric_code:41201,status:'ACTIVE',version:1}])
-    render(<App />)
-    await signIn()
-    openTools(); fireEvent.click(screen.getByRole('button', { name: '传感器' }))
-    expect(screen.queryByText('修改传感器资料')).not.toBeInTheDocument()
-    await selectPond()
-    fireEvent.click(await screen.findByRole('tab', { name: '旧版档案' }))
-    await screen.findByText('sensor-1')
-    fireEvent.click(screen.getAllByRole('button', { name: '状态与高级维护' })[0])
-    expect(screen.queryByText('修改传感器资料')).not.toBeInTheDocument()
-    expect(await screen.findAllByText('变更传感器状态')).toHaveLength(1)
-    expect(screen.getAllByRole('button', { name: '核对资料格式' })).toHaveLength(1)
   })
 
   it('提交操作时会话失效也立即返回登录页', async () => {

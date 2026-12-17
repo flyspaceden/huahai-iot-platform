@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { legacyTarget } from './legacyRoutes'
 
-const go = (path: string, platform = false) => {
+const go = (path: string, platform = false, canAddBox = true, canAddProbe = true) => {
   const url = new URL(path, 'https://admin.test')
-  const target = legacyTarget(url.pathname, url.search, { platform })
+  const target = legacyTarget(url.pathname, url.search, { platform, canAddBox, canAddProbe })
   return target && { ...target, search: Object.fromEntries(new URLSearchParams(target.search)) }
 }
 const co = 'company_id=o1'
@@ -30,6 +30,17 @@ describe('旧地址去哪', () => {
   it('平台人员的 mqtt、classic=1 → 接入排查', () => {
     expect(go('/?workspace=mqtt&station_id=s1&unit_id=u1', true)).toEqual({ search: { workspace: 'access-check' } })
     expect(go('/gateway-onboarding?classic=1&station_id=s1', true)).toEqual({ search: { workspace: 'access-check' } })
+  })
+
+  it('不能加盒子的人 → 设备页', () => {
+    const devices = { search: { workspace: 'devices', company_id: 'o1', device_station: 's1' } }
+    for (const path of [`/gateway-onboarding?${co}&station_id=s1&unit_id=u1`, `/?workspace=devices&${co}&station_id=s1&install=1`, `/?workspace=add-box&${co}&station_id=s1`]) expect(go(path, false, false)).toEqual(devices)
+    expect(go('/gateway-onboarding?station_id=s1', false, false)).toEqual({ stationId: 's1', search: { workspace: 'devices', device_station: 's1' } })
+  })
+
+  it('不能加探头的人 → 那台盒子，没有盒子就到设备页', () => {
+    expect(go(`/?workspace=add-probe&${co}&device_id=g1`, false, true, false)).toEqual({ search: { workspace: 'device', company_id: 'o1', device_id: 'g1' } })
+    expect(go(`/?workspace=add-weather&${co}`, false, true, false)).toEqual({ search: { workspace: 'devices', company_id: 'o1' } })
   })
 
   it('只有基地、没有公司 → 交回基地编号，由外壳查公司', () => {

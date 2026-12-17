@@ -53,6 +53,9 @@ it('塘先列水质，地块先列土壤，加气象站先列气象；带了型�
   cleanup(); open(ownerAccess(), '&template=soil-c@1')
   expect(await screen.findByLabelText('探头标签上的地址')).toHaveValue('5')
   press('换'); expect(await first()).toHaveAccessibleName('土壤')
+  // 旧探头的型号出了新版本：用新版本
+  cleanup(); open(ownerAccess(), '&template=soil-c@0')
+  expect(await screen.findByLabelText('探头标签上的地址')).toHaveValue('5')
 })
 
 it('找不到型号：平台人员去新增，别人请平台加', async () => {
