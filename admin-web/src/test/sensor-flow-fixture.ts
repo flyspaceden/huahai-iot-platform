@@ -1,6 +1,6 @@
 // In-memory test fixture. Never imported by the production entrypoint.
 import type { Draft, Published } from '../SensorTemplateWorkspace'
-import type { CollectionConfig, Reading } from '../SensorConfigurationWorkspace'
+import type { CollectionConfig, Reading } from '../collectionConfig'
 import type { Gateway, ProtocolMetric, Station } from '../types'
 
 export const reminders = [

@@ -3,7 +3,7 @@ import Identifier from './Identifier'
 import { uiError } from './uiError'
 import { usePondApi } from './AdminPondContext'
 import { useEffect, useRef, useState } from 'react'
-import type { CollectionConfig } from './SensorConfigurationWorkspace'
+import type { CollectionConfig } from './collectionConfig'
 import { busName, soleBus } from './busName'
 import { Button, Select, TextField } from './design'
 

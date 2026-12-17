@@ -1,4 +1,4 @@
-import {AssetDialog} from './AssetWorkspace'
+import { AssetDialog } from './AssetDialog'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import Identifier from './Identifier'
 const value = '12345678-1234-4321-9876-123456789abc'

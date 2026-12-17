@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { usePondApi } from './AdminPondContext'
-import { AssetDialog } from './AssetWorkspace'
+import { AssetDialog } from './AssetDialog'
 import { fileBase64 } from './SensorDocumentUploader'
 import { timeZoneLabel } from './timeZoneLabel'
 import { Button } from './design'

@@ -1,4 +1,4 @@
-import { usableConfiguration, type InstallationCheckpoint } from './SensorConfigurationWorkspace'
+import { usableConfiguration, type InstallationCheckpoint } from './collectionConfig'
 import type { DocumentCheckpoint } from './SensorDocumentUploader'
 
 /** busCount：这台盒子有几路 485，只用于显示名称 */

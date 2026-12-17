@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import FarmFiles, { type FarmUploadedFile } from './FarmFiles'
 import { FarmRequestError, farmError, type FarmClient } from './api/farm'
-import { collectionInstant } from './FarmCollectionEquipment'
+import { collectionInstant } from './collectionTime'
 import type { FarmBootstrap } from './farmTypes'
 import { Button } from './design'
 

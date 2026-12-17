@@ -6,7 +6,8 @@ import type { FarmClient } from '../api/farm'
 import { busName, NO_CONFIG_TARGET, soleBus } from '../busName'
 import { Button, Dialog, EmptyState, Loading, NumberField, Select, TextField } from '../design'
 import { newCommandId, plainError } from '../pondBoard/api'
-import { deviceName, isUncertain, transferApi, transferErrors, withTarget, type Device, type TransferOptions, type TransferReceipt } from './api'
+import { deviceName, transferApi, transferErrors, withTarget, type Device, type TransferOptions, type TransferReceipt } from './api'
+import { uncertainResult } from '../useCommand'
 
 const codeOf = (reason: unknown) => (reason && typeof reason === 'object' && 'reasonCode' in reason ? String((reason as { reasonCode: unknown }).reasonCode) : '')
 const explain = (reason: unknown, fallback: string) => transferErrors[codeOf(reason)] ?? plainError(reason, fallback)
@@ -86,7 +87,7 @@ export default function SensorMoveDialog({ client, org, device, canSync = true, 
       setLocked(false)
       setReceipt(value)
     } catch (reason) {
-      const unknown = isUncertain(reason)
+      const unknown = uncertainResult(reason)
       if (command.current) command.current.uncertain = unknown
       setLocked(unknown)
       setError(`${explain(reason, '换塘没有成功，请稍后再试。')}${unknown ? ' 结果还不确定：已锁住填写的内容，只能点“按原内容重试”核对，不会换两次。' : ''}`)

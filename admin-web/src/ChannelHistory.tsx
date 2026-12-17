@@ -2,7 +2,7 @@ import { probeReferenceName } from './probeReference'
 import { baseSampleTime, sampleInstant } from './baseSampleTime'
 import { usePondApi } from './AdminPondContext'
 import { useEffect, useState } from 'react'
-import { AssetDialog } from './AssetWorkspace'
+import { AssetDialog } from './AssetDialog'
 import type { ProtocolMetric } from './types'
 import { Button } from './design'
 
