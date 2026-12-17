@@ -84,6 +84,8 @@ def _safe_message(reason_code: str) -> str:
         "CONFIG_METRIC_VALIDATION_UNAVAILABLE": "指标入库校验不可用，暂不能发布配置。",
         "MODBUS_ADDRESS_CONFLICT": "总线地址存在冲突。",
         "TEMPLATE_VERSION_MUTATED": "已发布模板版本不可修改。",
+        "TEMPLATE_PLATFORM_CONFLICT": "本公司已有编号相同、内容不同的探头型号，请刷新后重新选择。",
+        "TEMPLATE_NOT_PUBLISHED": "这个探头型号还没有发布，请刷新后重新选择。",
         "PUBLISHED_TEMPLATE_UNTRUSTED": "配置必须引用已发布的不可变模板版本。",
         "IDEMPOTENCY_KEY_INVALID": "幂等请求编号格式无效。",
         "IDEMPOTENCY_CONFLICT": "幂等请求与已有请求不一致。",

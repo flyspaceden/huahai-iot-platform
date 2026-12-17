@@ -281,4 +281,12 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/telemetry/channels$" 1;
     "~^GET:/api/iot/admin/v1/water-monitor$" 1;
     "~^POST:/api/iot/admin/v1/water-monitor/[A-Za-z0-9_.:-]{1,128}/configure$" 1;
+    # 探头型号平台名单与登记（迁移 139）
+    "~^GET:/api/iot/admin/v1/sensor-model-requests$" 1;
+    "~^POST:/api/iot/admin/v1/sensor-model-requests$" 1;
+    "~^GET:/api/iot/admin/v1/device-platform/sensor-models$" 1;
+    "~^POST:/api/iot/admin/v1/device-platform/sensor-models$" 1;
+    "~^PATCH:/api/iot/admin/v1/device-platform/sensor-models/[A-Za-z0-9_.:-]{1,128}/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/device-platform/sensor-model-requests$" 1;
+    "~^PATCH:/api/iot/admin/v1/device-platform/sensor-model-requests/[A-Za-z0-9_.:-]{1,128}$" 1;
 }

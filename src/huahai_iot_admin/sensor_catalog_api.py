@@ -96,6 +96,7 @@ def _safe_message(reason_code: str) -> str:
         "IDEMPOTENCY_KEY_REQUIRED": "请提供幂等请求编号。",
         "IDEMPOTENCY_KEY_INVALID": "幂等请求编号格式无效。",
         "IDEMPOTENCY_CONFLICT": "幂等请求与已有请求不一致。",
+        "ROLE_FORBIDDEN": "探头型号由平台统一发布，请联系平台。",
         "RESOURCE_NOT_FOUND": "资源不存在。",
         "SCOPE_FORBIDDEN": "资源不在当前权限范围内。",
         "ORGANIZATION_ID_INVALID": "组织编号无效。",
