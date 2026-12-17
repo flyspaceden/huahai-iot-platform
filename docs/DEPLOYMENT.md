@@ -4564,3 +4564,252 @@ python3 scripts/release/deploy.py backend --name ai-membership --yes
 132 只加一个只读函数，并给它的属主 `huahai_farm_iot_read_owner` 授 `iot.gateway_onboardings`、`iot.sensor_control_state` 共 5 列的只读（列授权 + 只读策略），不改已有数据。建策略要短暂锁这两张表，5 秒拿不到锁就中止、什么都不改，重跑即可。
 
 回退：先把后端切回上一版，再执行 `sql/baseline/next/rollback/132_device_gateway_link_down.sql`；不丢数据，任何时候都能退。网页不用跟着退：旧后端不给新字段时按原来的样子显示。
+
+## 24. 果园摄像头收图（第 1 期，迁移 120–122，未部署）
+
+盒子把照片传到一个只听本机的收图服务（单元 `huahai-camera-intake`，端口 **8097**），照片存数据盘；例行任务 `camera-routine` 按拍照计划生成轮次；电脑后台在地块下面看照片。
+设计 `docs/plans/ORCHARD_CAMERA_DESIGN_20261210.md`，计划 `docs/plans/ORCHARD_CAMERA_PHASE1_PLAN_20261210.md`。
+
+**本章全部未部署。属 L2：每一步执行前都要用户当次同意，只由运维在主机上执行。** 数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
+
+**顺序：24.1 账号 → 24.2 目录 → 24.3 备份和迁移 → 24.4 数据库登录 → 24.5 上传专用钥匙 → 24.6 发布代码、装两个单元 → 24.7 农事接口读照片 → 24.8 两层 nginx → 24.9 核对。**
+
+| 东西 | 值 |
+|---|---|
+| 系统账号和组 | `huahai-camera-intake`（`huahai-iot-admin` 加入这个组，只为读照片） |
+| 照片目录 | `/data/huahai-camera/photos`，属主收图账号，目录 0750、文件 0640 |
+| 上传专用钥匙目录 | `/var/lib/huahai-camera-intake/keys`，属主收图账号，目录 0700、文件 0600 |
+| 配置目录 | `/etc/huahai-camera-intake`（0700）：`camera-intake.env`、`postgres.password` |
+| 数据库 | 角色 `huahai_camera_intake`（迁移 121 建，不能登录），登录账号 `huahai_camera_intake_login` |
+| 示例 | `deploy/farm/` 下 `huahai-camera-intake.service.example`、`camera-intake.env.example`、`huahai-farm-camera-routine.service.example`、`farm-camera-routine.env.example` |
+
+24.1–24.5 时线上还是旧 release，要用的文件都取自发布提交（同 20.4），解开的目录记作 `$S`：
+
+```bash
+# 本机仓库
+git archive --format=tar <发布提交> sql/baseline/next scripts deploy/farm src > camera-<日期>.tar
+# 传到物联网主机后（root）
+S=/data/import/camera-<日期>; install -d -m 0700 "$S" && tar -xf camera-<日期>.tar -C "$S"
+VPY=/opt/huahai-iot-platform/.venv/bin/python   # 和线上平台环境不同时，换成 huahai-iot-admin 单元 ExecStart 里那个环境的 python
+```
+
+### 24.1 系统账号和组
+
+```bash
+useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /sbin/nologin huahai-camera-intake
+ss -ltnp | grep ':8097 '      # 应无输出
+```
+
+### 24.2 目录
+
+```bash
+findmnt /data                 # 必须有输出：照片只放数据盘
+O="-o huahai-camera-intake -g huahai-camera-intake"
+install -d $O -m 0750 /data/huahai-camera /data/huahai-camera/photos
+install -d $O -m 0700 /var/lib/huahai-camera-intake /var/lib/huahai-camera-intake/keys /etc/huahai-camera-intake
+runuser -u huahai-camera-intake -- test -w /data/huahai-camera/photos && echo 可写
+```
+
+钥匙目录的属主必须是收图账号，否则 24.5 的脚本报 `CAMERA_DIRECTORY_OWNER_INVALID`，收图服务也不肯启动。
+
+### 24.3 备份和迁移：120 → 121 → 122（在代码之前）
+
+| 迁移 | 做什么 |
+|---|---|
+| 120 `120_orchard_camera_registry.sql` | 相机、视角、样本树、拍照计划四张表；文件用途加三种 |
+| 121 `121_orchard_camera_intake.sql` | 轮次、上传、照片等表，收图函数，角色 `huahai_camera_intake` |
+| 122 `122_camera_routine_scope.sql` | 例行任务的公司范围加 `camera-routine` |
+
+**编号小，但在后面执行**：生产上已经先执行过（或会先执行）130–132，以及可能的 133。这是预留编号的结果，不用为编号顺序去回退它们；三个迁移不依赖、也不改 130–133。
+22.5 的限制照旧：登记 ED2 安装包或检测第一台 ED2 之后，数据库退不回 130 以前。120–122 的执行和回退都不影响这一条，也不能绕过它。
+
+1. 整库备份，**把完整路径记进部署记录**：
+
+   ```bash
+   B=/data/backups/huahai-camera-$(date +%Y%m%d)
+   install -d -m 0700 "$B" \
+     && pgdump > "$B/huahai_iot-before-120.dump" \
+     && pgtoc < "$B/huahai_iot-before-120.dump" > "$B/huahai_iot-before-120.toc" \
+     && echo "备份可读：$(wc -l < "$B/huahai_iot-before-120.toc") 行目录"
+   ```
+
+2. 记下历史契约。第一列必须是 `t`，否则停：
+
+   ```bash
+   pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"
+   ```
+
+3. 先在备份恢复出的临时库 `huahai_iot_restore_test` 上试跑（同第 12 节），通过并经用户同意后，把库名换成 `huahai_iot` 在生产执行：
+
+   ```bash
+   ( for f in 120_orchard_camera_registry 121_orchard_camera_intake 122_camera_routine_scope; do
+       pgdb huahai_iot_restore_test < "$S/sql/baseline/next/$f.sql" || exit 1
+     done ) && echo 执行完成
+   ```
+
+   没有打印“执行完成”就停，查原因，不要往下做。
+4. 再查一次历史契约，两列必须和第 2 步完全相同。
+5. `SELECT rolcanlogin, rolbypassrls FROM pg_roles WHERE rolname = 'huahai_camera_intake';` 应为 `f | f`。
+
+### 24.4 数据库登录
+
+```bash
+( umask 077; openssl rand -hex 32 | tr -d '\n' > /etc/huahai-camera-intake/postgres.password )
+cd "$S" && PYTHONPATH="$S/src" "$VPY" scripts/provision_sensor_database_login.py --service camera-intake \
+  --dsn 'host=127.0.0.1 port=5432 dbname=huahai_iot user=huahai_owner' --password-file <huahai_owner 口令文件> \
+  --expected-database huahai_iot --service-password-file /etc/huahai-camera-intake/postgres.password
+# 应输出 READY_NOT_APPLIED；用户同意后，同一条命令末尾加 --apply 再跑一次，应输出 CONFIGURED_NOT_STARTED
+install -m 0600 $O "$S/deploy/farm/camera-intake.env.example" /etc/huahai-camera-intake/camera-intake.env
+chown huahai-camera-intake:huahai-camera-intake /etc/huahai-camera-intake/postgres.password
+stat -c '%a %U %n' /etc/huahai-camera-intake/*      # 都是 600 huahai-camera-intake
+```
+
+不要 `cat` 口令文件，不要把口令贴进聊天、工单、提交。
+
+以收图账号的身份、用刚装好的环境文件和口令文件连一次库（环境文件交给 systemd 读，口令不出现在命令行里）：
+
+```bash
+systemd-run --wait --pipe --quiet -p User=huahai-camera-intake -p Group=huahai-camera-intake \
+  -p EnvironmentFile=/etc/huahai-camera-intake/camera-intake.env "$VPY" -I -c '
+import os, psycopg
+password = open(os.environ["HUAI_CAMERA_INTAKE_POSTGRES_PASSWORD_FILE"]).read().strip()
+with psycopg.connect(os.environ["HUAI_CAMERA_INTAKE_POSTGRES_DSN"], password=password) as c:
+    print(c.execute("SELECT 1").fetchone()[0])'      # 应输出 1
+```
+
+连不上就停，不要往下做。这里连不上，或以后收图服务返回 503 `UNAVAILABLE`，都先查：口令文件的属主与权限、本节的建账号命令是否加过 `--apply`、PostgreSQL 的 `pg_hba.conf` 是否放行 `huahai_camera_intake_login`。
+
+### 24.5 给每台装相机的盒子装上传专用钥匙（root）
+
+由设备钥匙派生，收图服务只拿得到派生后的这一把。**必须用生产的完整 Python 环境（`$VPY`）运行，不能用系统自带的 `python3`**：脚本会连带导入平台代码，缺依赖就起不来。
+
+```bash
+cd "$S" && PYTHONPATH="$S/src" "$VPY" scripts/camera_upload_key.py \
+  --control-dir /var/lib/huahai-sensor-config/control/keys --camera-dir /var/lib/huahai-camera-intake/keys \
+  --owner huahai-camera-intake <盒子编号>
+stat -c '%a %U:%G %n' /var/lib/huahai-camera-intake/keys/*.key   # 600 huahai-camera-intake:huahai-camera-intake
+```
+
+- 成功只打印文件路径；重复执行无害。**装完第一台就核对上面的属主和 0600**（以 root 改属主这一步没有在本机跑过），不对就停，不要继续装别的盒子。
+- `UPLOAD_KEY_CONFLICT`：已有内容不同的钥匙，脚本不覆盖。先查清设备钥匙是不是换过，再决定。
+- 以后每加一台装相机的盒子，都要做一次这一步，不用重启收图服务。
+
+### 24.6 发布代码，装两个单元
+
+先按 `docs/operations/deploy-script.md` 发后端和网页（这时主机上还没有这两个单元，`check` 会打印“可选单元 …：未安装，本次不管它”）：
+
+```bash
+python3 scripts/release/deploy.py check --migrations-applied --nginx-done --deploy-reviewed --l2-approved
+python3 scripts/release/deploy.py backend --name orchard-camera --migrations-applied --nginx-done --deploy-reviewed --l2-approved          # dry-run，看清改动
+python3 scripts/release/deploy.py backend --name orchard-camera --migrations-applied --nginx-done --deploy-reviewed --l2-approved --yes
+```
+
+每个参数都是人工确认，没做到就不能带：`--migrations-applied` = 24.3 已在生产执行；`--deploy-reviewed` = 已核对单元和环境文件示例；`--l2-approved` = 用户已批准。
+**nginx 到 24.8 才改。** 这里核对过两层示例的改动、确认只是新增摄像头的入口和路由，就可以带 `--nginx-done`；在 24.8 做完之前，这些新路径一律返回 404，原有功能不受影响。
+如果这次发布还带着别的 nginx 改动，那些要先改好。
+
+网页照常发布。然后装单元（第一份 drop-in 要人工放，发布脚本靠它认出单元已装）：
+
+```bash
+R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin); cat "$R/RELEASE-SHA.txt"   # 应是这次发布的提交
+test -f "$R/src/huahai_iot_farm/camera_intake_app.py" || echo "线上 release 没有收图代码，停"
+last=$(ls -1 /etc/systemd/system/huahai-iot-admin.service.d | grep '\.conf$' | LC_ALL=C sort | tail -n1)
+for u in huahai-camera-intake huahai-farm-camera-routine; do
+  install -m 0644 "$R/deploy/farm/$u.service.example" "/etc/systemd/system/$u.service"
+  install -d -m 0755 "/etc/systemd/system/$u.service.d"
+  install -m 0644 "/etc/systemd/system/huahai-iot-admin.service.d/$last" "/etc/systemd/system/$u.service.d/$last"
+done
+cat "/etc/systemd/system/huahai-iot-admin.service.d/$last"   # 只有 [Service]、WorkingDirectory=、EnvironmentFile= 三行，不含别的服务的口令
+install -m 0600 -o huahai-iot-admin -g huahai-iot-admin "$R/deploy/farm/farm-camera-routine.env.example" /etc/huahai-iot-admin/farm-camera-routine.env
+sed -i 's/^HUAI_FARM_TASK_INTERVAL_SECONDS=$/HUAI_FARM_TASK_INTERVAL_SECONDS=300/' /etc/huahai-iot-admin/farm-camera-routine.env
+```
+
+两个单元 `ExecStart` 的路径若和线上平台环境不同，先换掉，再启动：
+
+```bash
+systemctl daemon-reload
+systemctl enable --now huahai-camera-intake huahai-farm-camera-routine
+systemctl is-active huahai-camera-intake huahai-farm-camera-routine     # 都是 active
+journalctl -u huahai-camera-intake -u huahai-farm-camera-routine -n 50 --no-pager      # 没有 Traceback
+```
+
+- 收图单元的 `UMask` 是 `0027`，和其他单元的 `0077` 不同，不要改成一样：改了照片就成了 0600，后台看不到图。
+- 两个单元都在发布脚本的可选单元清单里（`OPTIONAL_UNITS`）：放好上面这第一份 drop-in 之后，以后每次发布或回滚后端都由脚本自动切 release、只 `try-restart`，不作为闸门，不用再手工换；回滚目标里没有摄像头代码时脚本会停掉它们。摘要里各有一行状态，不是 active 时自己看日志。
+
+### 24.7 农事接口读照片
+
+1. `/etc/huahai-iot-admin/farm-api.env` 加一行（改前留 `.bak`）：`HUAI_FARM_CAMERA_STORAGE_ROOT=/data/huahai-camera/photos`。
+2. 农事的 drop-in 按 `deploy/farm/huahai-iot-admin-farm.conf.example` 加上 `[Unit]` 的 `RequiresMountsFor=/data`。不用加 `ReadWritePaths`：后台只读照片。
+3. 加组并重启（不重启不生效）：
+
+   ```bash
+   usermod -aG huahai-camera-intake huahai-iot-admin
+   systemctl daemon-reload && systemctl restart huahai-iot-admin
+   curl -s -o /dev/null -w '%{http_code}\n' 127.0.0.1:8081/healthz                                  # 200，不是就恢复 .bak 和 drop-in 再重启
+   runuser -u huahai-iot-admin -- test -r /data/huahai-camera/photos && echo 可读
+   runuser -u huahai-iot-admin -- test -r /var/lib/huahai-camera-intake/keys || echo 读不到钥匙目录   # 应打印这一句
+   ```
+
+### 24.8 两层 nginx
+
+先中继、后边缘。**只把示例里“摄像头收图（第24章）”下面的三个 `location` 加进现网 vhost，不整份替换**；位置在已有的设备下载 `location` 之后、`location /api/iot/control/ { return 404; }` 之前。
+
+| 层 | 示例 | 转到 |
+|---|---|---|
+| 中继 | `deploy/farm/nginx-admin-relay-farm-vhost.conf.example` | `127.0.0.1:8097` |
+| 边缘 | `deploy/farm/nginx-admin-edge-farm-vhost.conf.example`（`<中继内网IP>` 换成现网值） | 中继 `18081` |
+
+电脑后台用的农事路由，另按 `deploy/farm/nginx-farm-route-map.conf.example` 里带 `camera` 和 `sample-trees` 的各行，加进两层 map 的 `$huahai_farm_route_allowed`。
+
+每层改前备份原文件，改后 `nginx -t` 通过再 `nginx -s reload`。
+加了之后 `scripts/patch_sensor_nginx_routes.py` 不能再对这两份 vhost 使用：它只认一个设备 `location`，会报 `CONTROL_LOCATION_DUPLICATE` 并停下，不会改文件。
+
+### 24.9 核对
+
+```bash
+P=/api/iot/control/v1/devices/test-node-01/camera-plan
+curl -s -w ' %{http_code}\n' "http://127.0.0.1:8097$P"           # 401 或 403，带 reason_code
+curl -s -w ' %{http_code}\n' "https://<后台域名>$P"               # 同上；返回 404 说明漏了一层
+curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/control/v1/devices/test-node-01/other"   # 404
+```
+
+在电脑后台登记相机后，等 `camera-routine` 跑过一轮再让盒子传图：公司还没有系统任务身份时，收图服务返回 503 `NOT_READY`。
+收到第一张后核对：`ls -l /data/huahai-camera/photos` 里文件是 `-rw-r-----`、属主收图账号；后台能打开这张照片；原来盒子的配置下载和数据上报照常。
+
+照片文件不在数据库备份里，要单独备份。
+
+### 24.10 回退
+
+先停收图、再撤入口，照片和数据都留着，**通常做到第 3 步就够了**：
+
+1. `systemctl disable --now huahai-camera-intake huahai-farm-camera-routine`。
+2. 两层 nginx 撤掉三个 `location`（先边缘、后中继），各自 `nginx -t` 通过后 reload。盒子的照片留在自己卡里。
+3. 需要时把后端和网页退回上一版；去掉 `farm-api.env` 的 `HUAI_FARM_CAMERA_STORAGE_ROOT`，`gpasswd -d huahai-iot-admin huahai-camera-intake`，重启 `huahai-iot-admin`。
+4. 确实要删数据库对象时，代码必须已经退回。先按 24.3 第 1、2 步备份、记下历史契约，再确认下面四个数都是 0。有一个不是 0 就停在这里，不做数据库回退（120 一定会被拒绝，那时 122、121 却已经退掉了）：
+
+   ```sql
+   SELECT (SELECT count(*) FROM farm.cameras), (SELECT count(*) FROM farm.sample_trees), (SELECT count(*) FROM farm.camera_schedules),
+          (SELECT count(*) FROM farm.media_assets WHERE upload_purpose IN ('CAMERA_PHOTO', 'CAMERA_THUMB', 'SAMPLE_TREE_PHOTO'));
+   ```
+
+   **先删登录账号 `huahai_camera_intake_login`**：它还在时，121 的回退会报错让人先删它，删了才会接着 `DROP ROLE huahai_camera_intake`。收图服务必须已经停了（第 1 步）：
+
+   ```bash
+   pgdb huahai_iot <<'SQL'
+   REVOKE CONNECT ON DATABASE huahai_iot FROM huahai_camera_intake_login;
+   DROP ROLE huahai_camera_intake_login;
+   SQL
+   ```
+
+   24.3 试跑用的临时库 `huahai_iot_restore_test` 若还在，也要先删掉：角色是整个实例共用的，那个库里还有授给它的权限时删不掉。
+   然后按 **122 → 121 → 120** 执行，完成后契约两列仍要相同：
+
+   ```bash
+   ( for f in 122_camera_routine_scope 121_orchard_camera_intake 120_orchard_camera_registry; do
+       pgdb huahai_iot < "$S/sql/baseline/next/rollback/${f}_down.sql" || exit 1
+     done ) && echo 回退执行完成
+   ```
+
+   120 的回退在登记过相机、视角、样本树、拍照计划，或还有摄像头照片时拒绝执行，什么都不删；121、122 的拒绝条件见各自脚本开头。被拒绝就停，不要为了回退去清数据。
+   删了登录账号之后要重新启用，从 24.3 的迁移和 24.4 的建账号重新做。系统账号、`/etc/huahai-camera-intake` 和钥匙目录留着无害，确定不用后再删。
+   130 及以后的迁移不用动。
