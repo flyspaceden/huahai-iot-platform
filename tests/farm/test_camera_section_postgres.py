@@ -37,7 +37,7 @@ def s(base_scene, tmp_path, monkeypatch):  # noqa: F811
     b.person("东平场长", "MANAGER", phone=new_phone(), scopes=[("station", b.ids.east)])
     monkeypatch.setattr(camera_section, "current_time", lambda: NOON)
     b.app.state.farm_service.camera_storage_root = tmp_path / "camera"
-    (tmp_path / "camera").mkdir()
+    (tmp_path / "camera").mkdir(mode=0o750)
     field, box, manager = make_field(b, name="龙眼园"), make_box(b.ids.east), b.client("东平场长")
 
     def url(path, unit=field):
@@ -180,11 +180,15 @@ def test_photo_download_only_for_people_who_can_see_the_unit(s):
                                    lambda tx, asset=asset: production.assert_asset(tx, asset))
         assert caught.value.code == "DEPENDENCY_NOT_READY"
 
-    # 没配照片目录：明确报错，不是 500
-    b.app.state.farm_service.camera_storage_root = None
+    # 照片目录没配或不存在：明确报错，不是 500；恢复后不用重启就能看
+    root = service.camera_storage_root
     grant = data(access(s.manager, photo["asset_id"]))
-    refused = s.manager.get(grant["url"], headers=grant["headers"])
-    assert error(refused, 503) == "CAMERA_STORAGE_UNAVAILABLE"
+    for missing in (None, root / "missing"):
+        service.camera_storage_root = missing
+        refused = s.manager.get(grant["url"], headers=grant["headers"])
+        assert error(refused, 503) == "CAMERA_STORAGE_UNAVAILABLE"
+    service.camera_storage_root = root
+    assert s.manager.get(grant["url"], headers=grant["headers"]).status_code == 200
 
     # 别家公司的人：从自己公司、从这家公司都拿不到
     org = uuid4()

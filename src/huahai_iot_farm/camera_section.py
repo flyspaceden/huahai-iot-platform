@@ -2,12 +2,17 @@
 
 照片只按照片行自己的 unit_id 给：视角改对着别的地块后，旧地块的照片不跟过去。"""
 
+import logging
+import os
+import stat
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from uuid import UUID
 
 from . import pond_map_service as maps
 from .repository import fail
 
+log = logging.getLogger(__name__)
 BEIJING = timezone(timedelta(hours=8))
 DUE = timedelta(hours=3)
 
@@ -243,3 +248,20 @@ def authorize_asset(tx, asset):
     ):
         fail()
     return asset
+
+
+def photo_path(root: Path | None, asset_id: UUID) -> Path:
+    """照片文件的位置。每次都核对目录（真实目录、路径里没有链接、其他人没有权限、本进程可读），
+    不合格回 503；目录恢复后不用重启。"""
+    if root is None:
+        fail("CAMERA_STORAGE_UNAVAILABLE", "摄像头照片目录尚未配置，请联系管理员", 503)
+    try:
+        mode = root.lstat().st_mode
+        valid = (stat.S_ISDIR(mode) and not stat.S_IMODE(mode) & 0o007
+                 and root.resolve() == root and os.access(root, os.R_OK | os.X_OK))
+    except (OSError, RuntimeError):
+        valid = False
+    if not valid:
+        log.warning("摄像头照片目录不可用：%s（须为可读的真实目录，且其他人没有权限）", root)
+        fail("CAMERA_STORAGE_UNAVAILABLE", "摄像头照片暂时无法读取，请联系管理员", 503)
+    return root / str(asset_id)

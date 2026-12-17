@@ -188,23 +188,14 @@ def protected_file(environment_name: str, *, maximum_bytes: int = 65_536) -> byt
 
 
 def camera_storage_root():
-    """摄像头照片目录（收图服务写、这里只读），可以不设；属主是收图账号，所以不要求归本进程所有。"""
+    """摄像头照片目录（收图服务写、这里只读），可以不设。启动时只核对是绝对路径：目录在数据盘上，
+    数据盘出事不能让整个后台起不来；目录本身在每次看照片时核对（camera_section.photo_path）。"""
     raw = os.getenv("HUAI_FARM_CAMERA_STORAGE_ROOT", "")
     if not raw:
         return None
     root = Path(raw)
     if not root.is_absolute():
         raise RuntimeError("HUAI_FARM_CAMERA_STORAGE_ROOT must be an absolute directory")
-    try:
-        metadata = root.lstat()
-        valid = (stat.S_ISDIR(metadata.st_mode) and not stat.S_IMODE(metadata.st_mode) & 0o007
-                 and root.resolve() == root and os.access(root, os.R_OK | os.X_OK))
-    except OSError:
-        valid = False
-    if not valid:
-        raise RuntimeError(
-            "HUAI_FARM_CAMERA_STORAGE_ROOT must be a readable, non-symlink directory closed to other users"
-        )
     return root
 
 
