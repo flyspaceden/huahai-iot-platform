@@ -1338,7 +1338,7 @@ def test_diagnostic_desired_reads_once_preserves_config_and_rejects_replay(tmp_p
         return {"raw_frame_hex": "05030803e80117006800331ce7", "error_code": None}
 
     def accept(epoch, seq, kind, digest, version=None):
-        floor[0] = seq
+        floor[0] = seq + 1  # 和真程序的下限一样：上一条的序号加一
         return True
 
     scheduler.diagnostic_read = read
@@ -1396,7 +1396,7 @@ def test_signed_address_change_is_one_shot_and_emits_proof(tmp_path):
                 bytes.fromhex("fa030200031d91"), bytes.fromhex("030302011e0b2c"), True, None)
 
     def accept(epoch, seq, kind, digest, version=None):
-        floor[0] = seq
+        floor[0] = seq + 1  # 和真程序的下限一样：上一条的序号加一
         return True
 
     scheduler.address_change = change
@@ -1418,6 +1418,84 @@ def test_signed_address_change_is_one_shot_and_emits_proof(tmp_path):
     client.messages.append((b"huahai/control/v1/devices/node-01/desired", raw))
     app.step(0)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("gap", [0, 1])
+def test_back_to_back_commands_succeed_with_the_real_sequence_floor(tmp_path, gap):
+    """连读三次、改设置后读、读后改地址，用程序自己算的序号下限，每条只发一次都要成。
+    gap=1 是平台迁移 147 之后的发法（读数和改地址多跳一个，已装的旧程序也认），gap=0 是挨着发。"""
+    class UART:
+        def any(self):
+            return 0
+
+        def read(self, _size):
+            return None
+
+        def write(self, value):
+            return len(value)
+
+    class Download:
+        def fetch(self, path, grant=None):
+            return configuration(int(path.split("/")[-2]))
+
+    def configuration(revision):
+        body = json.loads(valid_snapshot_payload())
+        return json.dumps({**body, "revision": revision}, sort_keys=True, separators=(",", ":")).encode()
+
+    client = Client()
+    runtime = Runtime(client)
+    app = application.run(
+        runtime=runtime, config=private_config(tmp_path), root=str(tmp_path), clock=Clock(), uart=UART(),
+        download_transport=Download(), iterations=1,
+    )["application"]
+    frame = {"raw_frame_hex": "05030803e80117006800331ce7", "error_code": None}
+    changed = ("APPLIED", bytes.fromhex("fa030200019c50"), bytes.fromhex("fa06006400039d9f"),
+               bytes.fromhex("fa030200031d91"), bytes.fromhex("030302011e0b2c"), True, None)
+    following = [1]
+    topic = b"huahai/control/v1/devices/node-01/desired"
+
+    def answers():
+        return [body for sent_to, body, *_ in client.published if sent_to.endswith((b"/ack", b"/diagnostic"))]
+
+    def deliver(raw):
+        app.scheduler.diagnostic_read = lambda *_: frame
+        app.scheduler.address_change = lambda *_: changed
+        client.messages.append((topic, raw))
+        app.step(0)
+        return answers()[-1]["status"]
+
+    def configure(revision):
+        manifest = build_config_manifest(
+            control_key=KEY, node=NODE, control_epoch=1, nonce=app.boot_nonce, seq=following[0],
+            revision=revision, payload_sha256=hashlib.sha256(configuration(revision)).hexdigest())
+        following[0] += 1
+        return deliver(json.dumps({"manifest": json.loads(manifest.raw), "download_grant": "grant"}).encode())
+
+    def command(sign, request):
+        raw = sign(request=request, node=NODE, epoch=1, nonce=app.boot_nonce, seq=following[0] + gap, key=KEY)
+        following[0] += 1 + gap
+        status = deliver(raw)
+        sent = len(answers())
+        client.messages.append((topic, raw))  # 重放同一条：不再执行，也不再回结果
+        app.step(0)
+        assert len(answers()) == sent and app.last_error == "DIAGNOSTIC_SEQUENCE_REPLAY"
+        return status
+
+    def read():
+        return command(signed_message, ReadRequest(
+            request_id="12478ebc-b614-49ed-af1f-b200534c5502", bus_id="rs485-1",
+            address=5, function=3, start=0, count=4, expires_at_ms=1800000030000))
+
+    def readdress():
+        return command(signed_address_message, AddressChangeRequest(
+            request_id="12478ebc-b614-49ed-af1f-b200534c5502", bus_id="rs485-1",
+            profile_id="LD758C_ID_0064_V1", old_address=1, new_address=3,
+            expires_at_ms=1800000030000, isolation_confirmed=True))
+
+    assert configure(1) == "APPLIED"
+    assert [read(), read(), read()] == ["OK"] * 3
+    assert configure(2) == "APPLIED"
+    assert [read(), readdress(), read()] == ["OK", "APPLIED", "OK"]
 
 
 def test_config_ack_sequence_is_independent_from_command_and_recovery_gets_new_seq(tmp_path):
