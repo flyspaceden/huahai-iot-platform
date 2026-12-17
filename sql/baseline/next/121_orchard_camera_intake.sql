@@ -20,6 +20,7 @@
 --   farm.camera_round_ensure(uuid, timestamptz)：没有就建轮次，有就返回原来的，那一刻一个视角都没有时不建、返回空。
 --   给 huahai_farm_runtime，只能建本公司盒子的。
 --   视角按时间取：清单用现在的版本，轮次用 scheduled_at 的版本，照片用拍摄那一刻的版本（那时还没有版本就用最早的一版）。
+--   清单只列有启用视角的相机（还没建视角、视角已停用的不列），免得盒子照拍、每张都被拒；一台都没有时 cameras 是空数组。
 --   换相机（拆旧装新、同一编号）后，旧相机没传完的照片不会记到新相机名下：拍摄时间早于现在这台相机的 activated_at
 --   按 UNKNOWN_CAMERA 拒绝；“没拍到”的上报里轮次时间早于 activated_at 的不记。
 --   下划线开头的 5 个是内部函数，不授给任何人。
@@ -355,13 +356,15 @@ DECLARE
   canonical text;
 BEGIN
   SELECT * INTO box FROM farm._camera_intake_enter(p_node, p_nonce);
+  -- 没有启用视角的相机不进清单；枪机没有预置位，presets 是空数组
   -- 直接拼成规范 JSON（键按字母排、无空格；值只有枚举、数字、地址和时刻，没有要转义的字符），plan_version 就是它的 sha256
   SELECT string_agg(format('{"kind":"%s","lan_address":"%s","presets":[%s],"slot_no":%s}',
                            c.kind, host(c.lan_address), coalesce(v.presets, ''), c.slot_no), ',' ORDER BY c.slot_no)
   INTO cameras
   FROM farm.cameras c
-  LEFT JOIN (SELECT w.camera_id, string_agg(w.preset_no::text, ',' ORDER BY w.preset_no) AS presets
-             FROM farm._camera_views_at(box.gateway_id, box.organization_id, clock_timestamp()) w GROUP BY w.camera_id) v ON v.camera_id = c.camera_id
+  JOIN (SELECT w.camera_id, string_agg(w.preset_no::text, ',' ORDER BY w.preset_no) AS presets
+        FROM farm._camera_views_at(box.gateway_id, box.organization_id, clock_timestamp()) w
+        GROUP BY w.camera_id) v ON v.camera_id = c.camera_id
   WHERE c.gateway_id = box.gateway_id AND c.organization_id = box.organization_id AND c.status = 'ACTIVE';
 
   SELECT format('{"ai_hours":[%s],"capture_hours":[%s],"night_end":"%s","night_start":"%s"}',
@@ -374,7 +377,7 @@ BEGIN
   schedule := coalesce(schedule,
     '{"ai_hours":[11,15],"capture_hours":[7,9,11,13,15,17],"night_end":"06:00","night_start":"19:00"}');
 
-  canonical := format('{"cameras":[%s],"schedule":%s,"timezone":"Asia/Shanghai"}', cameras, schedule);
+  canonical := format('{"cameras":[%s],"schedule":%s,"timezone":"Asia/Shanghai"}', coalesce(cameras, ''), schedule);
   RETURN canonical::jsonb
     || jsonb_build_object('plan_version', encode(sha256(convert_to(canonical, 'UTF8')), 'hex'));
 END
