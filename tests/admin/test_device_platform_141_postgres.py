@@ -21,7 +21,7 @@ from psycopg.types.json import Jsonb
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "farm"))
 import test_sensor_platform_139_postgres as models_139  # noqa: E402
-from test_gateway_hardware_130_postgres import run_file  # noqa: E402
+from test_gateway_hardware_130_postgres import roll_back_to, run_file  # noqa: E402
 from test_pond_maps_postgres import isolated_scene, maps_scene  # noqa: E402
 from test_sensor_initialization_postgres import data, setup_sensor_initial_scene  # noqa: E402
 
@@ -675,11 +675,12 @@ def test_up_down_up(scene):
         "OR proname IN ('platform_person_name','gateway_credential_states','mqtt_revoke_requested')"
     )
     with s.owner() as c:
-        c.autocommit = True
+        own = SimpleNamespace(conn=c)  # 全在一个事务里，最后撤销
+        roll_back_to(own, 141)
         contract = "SELECT farm._history_contract_ok(),farm._history_contract_hash()"
         before = c.execute(contract).fetchone()
         for path, expected in ((DOWN, 0), (DOWN, 0), (UP, 8), (UP, 8)):
-            c.execute(path.read_text(encoding="utf-8"))
+            run_file(own, path)
             assert c.execute(count).fetchone()[0] == expected
             assert c.execute(
                 "SELECT (SELECT array_agg(table_name||'.'||column_name ORDER BY table_name,column_name) FROM information_schema.column_privileges "
@@ -687,4 +688,5 @@ def test_up_down_up(scene):
                 "(SELECT count(*) FROM pg_policies WHERE policyname='farm_platform_ops_read')"
             ).fetchone() == ((GRANTED, 2) if expected else (None, 0))
         assert c.execute(contract).fetchone() == before
+        c.rollback()
     assert find(s, s.mark) == []

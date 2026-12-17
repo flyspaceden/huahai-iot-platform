@@ -25,7 +25,6 @@ UP = NEXT / "130_gateway_hardware_models.sql"
 DOWN = NEXT / "rollback/130_gateway_hardware_models_down.sql"
 UP_131 = NEXT / "131_gateway_multi_bus.sql"
 DOWN_131 = NEXT / "rollback/131_gateway_multi_bus_down.sql"  # 131 还在时 130 不许回退
-DOWN_138 = NEXT / "rollback/138_gateway_install_restart_down.sql"  # 138 改过 130 的函数体，要先退
 ED1 = {"hardware": "ED1-V2", "vendor_firmware": "2.1.6", "free_bytes": 524288}
 ED2 = {"hardware": "ED2-V1", "vendor_firmware": "0.1.1", "free_bytes": 1572864}
 ED1_UNAME = "HaaS506-ED1 module V2.1.6 with ESP32S3"
@@ -188,6 +187,25 @@ def run_file(s, path):
     lines = [line for line in path.read_text().splitlines() if line not in ("BEGIN;", "COMMIT;")]
     with s.conn.transaction():
         s.conn.execute("\n".join(lines))
+
+
+def roll_back_to(s, number):
+    """在本用例事务里把 number 之后的迁移（到 134 为止）从新到旧退掉。先清掉会挡住回退的数据。"""
+    s.conn.execute("SET LOCAL session_replication_role=replica")
+    for statement in (
+        "DELETE FROM farm.production_units WHERE unit_type='STATION'",
+        "DELETE FROM farm.collection_changes WHERE change_kind='REMOVE'",
+        "DELETE FROM farm.device_replacements WHERE state='OPEN'",
+        "DELETE FROM iot.sensor_model_requests",
+        "DELETE FROM iot.sensor_template_platform",
+        "UPDATE iot.mqtt_credential_renewals SET broker_enabled_at=now() WHERE broker_enabled_at IS NULL",
+    ):
+        s.conn.execute(statement)
+    s.conn.execute("SET LOCAL session_replication_role=origin")
+    for path in sorted((NEXT / "rollback").glob("1[34][0-9]_*_down.sql"), reverse=True):
+        if int(path.name[:3]) > max(number, 133):
+            s.conn.execute(f"DROP TABLE IF EXISTS _m{path.name[:3]}_contract")  # 正式执行时随提交消失
+            run_file(s, path)
 
 
 def functions(s):
@@ -449,7 +467,7 @@ def test_130_attributes_and_grants_are_minimal(scene):
 
 def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
     s = scene
-    run_file(s, DOWN_138)
+    roll_back_to(s, 133)  # 后面的改过 130 的函数体，要先退
     run_file(s, DOWN_131)
     applied = functions(s)
     run_file(s, UP)  # 已执行过：再跑一遍什么都不变
@@ -513,7 +531,7 @@ def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
 
 def test_130_aborts_when_a_body_is_not_the_reviewed_one(scene):
     s = scene
-    run_file(s, DOWN_138)
+    roll_back_to(s, 133)  # 后面的改过 130 的函数体，要先退
     run_file(s, DOWN_131)
     run_file(s, DOWN)
     definition = s.conn.execute("SELECT pg_get_functiondef(to_regprocedure(%s))", (INITIAL_BODY,)).fetchone()[

@@ -10,14 +10,13 @@ from uuid import UUID, uuid4
 import pytest
 from psycopg.types.json import Jsonb
 from test_collection_postgres import collection_scene
-from test_gateway_hardware_130_postgres import NEXT, begin, run_file, scene
+from test_gateway_hardware_130_postgres import NEXT, begin, roll_back_to, run_file, scene
 from test_pond_maps_postgres import data, iam_client, isolated_scene, maps_scene
 
 from huahai_iot_farm import device_board, device_facts
 
 UP = NEXT / "134_device_read_facts.sql"
 DOWN = NEXT / "rollback/134_device_read_facts_down.sql"
-DOWN_138 = NEXT / "rollback/138_gateway_install_restart_down.sql"
 FUNCTIONS = ["farm.device_box_facts(uuid[])", "farm.device_probe_readings(uuid[])"]
 OWNER, RUNTIME = "huahai_farm_iot_read_owner", "huahai_farm_runtime"
 
@@ -123,7 +122,7 @@ def test_least_privilege_reapply_rollback_and_upgrade_again(scene):
         },
         1,
     )
-    run_file(s, DOWN_138)  # 138 和 134 授了同样的几列：回退 138 不能把 134 要用的收走
+    roll_back_to(s, 134)  # 138 和 134 授了同样的几列：回退 138 不能把 134 要用的收走
     assert access(s) == installed
     run_file(s, UP)
     run_file(s, UP)

@@ -25,7 +25,7 @@ from test_ed2_onboarding_postgres import (
     register,
 )
 from test_ed2_onboarding_postgres import scene as onboarding_scene
-from test_gateway_hardware_130_postgres import NEXT, SameTransaction, as_admin, assert_reason, run_file
+from test_gateway_hardware_130_postgres import NEXT, SameTransaction, as_admin, assert_reason, roll_back_to, run_file
 from test_gateway_retire_postgres import _retire
 from test_pond_maps_postgres import isolated_scene, maps_scene
 
@@ -731,6 +731,7 @@ def test_138_grants_rollback_and_rerun(scene):
         == ("huahai_farm_iot_read_owner" if row[0].startswith("farm.") else "huahai_admin_data_rpc_owner")
         for row in rows
     )
+    roll_back_to(s, 138)
     applied = everything(s)
     run_file(s, UP)
     assert everything(s) == applied
@@ -746,7 +747,7 @@ def test_138_grants_rollback_and_rerun(scene):
 
 def test_138_aborts_when_a_body_is_not_the_reviewed_one(scene):
     s = scene
-    run_file(s, DOWN)
+    roll_back_to(s, 137)
     name = "admin_rpc.gateway_initial_mqtt_guard(jsonb)"
     definition = s.conn.execute("SELECT pg_get_functiondef(%s::regprocedure)", (name,)).fetchone()[0]
     s.conn.execute(definition.replace("'expected_version',0", "'expected_version',9"))

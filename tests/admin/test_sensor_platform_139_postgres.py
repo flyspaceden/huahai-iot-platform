@@ -9,6 +9,7 @@ import secrets
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import psycopg
@@ -18,6 +19,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "farm"))
+from test_gateway_hardware_130_postgres import roll_back_to  # noqa: E402
 from test_pond_maps_postgres import isolated_scene, maps_scene  # noqa: E402
 from test_sensor_catalog import evidence, sample, template  # noqa: E402
 from test_sensor_initialization_postgres import PREFIX, data, setup_sensor_initial_scene  # noqa: E402
@@ -368,6 +370,22 @@ def test_hidden_model_is_not_offered_but_probes_in_use_keep_working(scene):
     assert data(s.platform.get(listing))["items"][0]["in_use"] == 0
 
 
+def test_model_the_company_published_itself_stays_when_the_platform_hides_the_same(scene):
+    """平台收起来以后：复制来的不列，公司自己早发布的同内容型号照列。"""
+    s = scene
+    company_template(s)
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "UPDATE iot.sensor_template_versions SET source_draft_id=gen_random_uuid() WHERE organization_id=%s",
+            (s.org,),
+        )
+    data(publish(s), 201)
+    path = f"/device-platform/sensor-models/{s.template.template_id}/1"
+    data(s.platform.send("PATCH", path, {"status": "HIDDEN", "version_lock": 1}))
+    assert [(m["platform"], m["template_id"]) for m in options(s)] == [(False, s.template.template_id)]
+
+
 def test_same_version_with_other_content_is_refused_and_company_copy_is_listed(scene):
     s = scene
     own = company_template(s, {"source_ref": "本公司自己的资料"})
@@ -482,6 +500,8 @@ def test_company_sees_only_its_requests_and_no_source_or_usage(scene):
     for person, org, expected in ((s.officer, s.org, mine), (other, s.source, theirs)):
         rows = data(person.get("/sensor-model-requests", organization_id=org))["items"]
         assert [row["request_id"] for row in rows] == [expected["request_id"]]
+        # 只管几口塘的人也能看这份清单：不给是谁提的，重复提给回的那条也一样
+        assert all("requested_by_name" not in row for row in (*rows, mine, again, theirs))
     assert other.get("/sensor-model-requests", organization_id=s.org).status_code in {403, 404}
     seen = (
         options(s)
@@ -492,6 +512,7 @@ def test_company_sees_only_its_requests_and_no_source_or_usage(scene):
 
     waiting = data(s.platform.get("/device-platform/sensor-model-requests", status="OPEN"))["items"]
     assert {mine["request_id"], theirs["request_id"]} <= {row["request_id"] for row in waiting}
+    assert all(row["requested_by_name"] for row in waiting if row["request_id"] == mine["request_id"])
     path = "/device-platform/sensor-model-requests/" + mine["request_id"]
     done = {"status": "DONE", "template_id": s.template.template_id, "template_version": 1}
     assert data(s.platform.send("PATCH", path, done))["status"] == "DONE"
@@ -521,6 +542,7 @@ def test_up_down_up(scene):
         "p.proname ~ '^sensor_' ORDER BY 1"
     )
     with scene.owner() as c:
+        roll_back_to(SimpleNamespace(conn=c), 139)
         after = c.execute(bodies).fetchall()
         run_file(c, UP)
         assert c.execute(bodies).fetchall() == after
