@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { IconButton } from './design'
 import './MoreMenu.css'
 
-/** 更多菜单：打开后焦点进菜单，上下键移动，Esc 关掉并把焦点还给按钮。 */
-export default function MoreMenu({ items }: { items: Array<{ label: string; danger?: boolean; onSelect: () => void }> }) {
+/** 更多菜单：打开后焦点进菜单，上下键移动，Esc 关掉并把焦点还给按钮。label 是读屏名字，一页有几个时要分得清是谁的。 */
+export default function MoreMenu({ items, label = '更多' }: { label?: string; items: Array<{ label: string; danger?: boolean; onSelect: () => void }> }) {
   const [open, setOpen] = useState(false)
   const id = useId(), root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null)
   const options = () => [...root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []]
@@ -25,9 +25,9 @@ export default function MoreMenu({ items }: { items: Array<{ label: string; dang
     all[(next + all.length) % all.length]?.focus()
   }
   return <div className="more-menu" ref={root} onKeyDown={onKeyDown}>
-    <IconButton ref={trigger} variant="secondary" label="更多" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(value => !value)}
+    <IconButton ref={trigger} variant="secondary" label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(value => !value)}
       icon={<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>} />
-    {open && <div role="menu" id={id} aria-label="更多">{items.map(item => <button type="button" role="menuitem" tabIndex={-1} key={item.label} className={item.danger ? 'is-danger' : undefined}
+    {open && <div role="menu" id={id} aria-label={label}>{items.map(item => <button type="button" role="menuitem" tabIndex={-1} key={item.label} className={item.danger ? 'is-danger' : undefined}
       onClick={() => { setOpen(false); trigger.current?.focus(); item.onSelect() }}>{item.label}</button>)}</div>}
   </div>
 }

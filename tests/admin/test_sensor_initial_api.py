@@ -11,6 +11,9 @@ from fastapi.testclient import TestClient
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 from huahai_iot_admin.sensor_initial_api import install_sensor_initial_routes
 
+# 选型号时多给的几项（迁移 139）；已建的任务里没有
+CHOICE = dict(display_name="溶氧", use_kind="WATER", factory_address=1, address_profile=None, platform=True)
+
 
 def complete_with_sample(repo):
     repo.job.update(phase="COMPLETE", can_edit=False, read_only=True)
@@ -190,7 +193,7 @@ def scene():
                     )
                 ],
                 points=[job["point"]],
-                models=[model],
+                models=[{**model, **CHOICE}],
                 limits=dict(min_interval_seconds=10, max_interval_seconds=86400),
             )
 
@@ -293,6 +296,7 @@ def test_options_need_auth_and_return_only_new_probe_minimum_metadata(scene):
     assert response.status_code == 200 and response.json()["data"]["buses"][0]["read_only"] is True
     assert repo.calls == [("options", ids["unit"], ids["gateway"])]
     assert "payload" not in response.text and "node_id" not in response.text
+    assert CHOICE.items() <= response.json()["data"]["models"][0].items()
 
 
 def test_post_requires_csrf_and_original_key_before_repository(scene):

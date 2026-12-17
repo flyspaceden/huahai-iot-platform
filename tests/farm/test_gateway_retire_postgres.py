@@ -58,8 +58,8 @@ def test_detach_closes_the_deployment_keeps_history_and_reinstall_uses_deploy(co
     with pytest.raises(FarmError) as error:  # 拆回的盒子不能加探头，先装到塘
         c.register(AT + timedelta(days=3))
     assert error.value.code == "COLLECTION_GATEWAY_RETIRED"
-    c.deploy(gateway, c.s.ids["ub"], AT + timedelta(days=4))  # 装到塘 = 现有换塘
-    assert _position(c, gateway, AT + timedelta(days=5))["unit_id"] == c.s.ids["ub"]
+    c.deploy(gateway, c.s.ids["ua2"], AT + timedelta(days=4))  # 装到塘 = 现有换塘
+    assert _position(c, gateway, AT + timedelta(days=5))["unit_id"] == c.s.ids["ua2"]
     assert c.run(lambda tx: service._equipment_row(tx, "GATEWAY", gateway))["retirement"] is None
 
 
@@ -103,7 +103,7 @@ def test_scrap_of_a_plan_only_box_closes_plan_alert_and_quarantines(collection_s
         row["allowed_actions"]
     )
     for attempt in (
-        lambda: c.deploy(gateway, s.ids["ub"], datetime.now(UTC)),
+        lambda: c.deploy(gateway, s.ids["ua2"], datetime.now(UTC)),
         lambda: _retire(c, gateway, datetime.now(UTC), service.scrap),
     ):
         with pytest.raises(FarmError) as error:

@@ -897,6 +897,15 @@ def create_admin_app(
 
     write_dependency = Depends(authenticated_write)
 
+    async def platform_write(principal: Principal = write_dependency) -> Principal:
+        from .iam_management import effective_user
+
+        if SystemRole.PLATFORM_SUPER_ADMIN not in effective_user(principal.user, clock()).roles:
+            raise AdminApiError(403, "ROLE_FORBIDDEN", "探头型号由平台统一发布，请联系平台。")
+        return principal
+
+    platform_write_dependency = Depends(platform_write)
+
     def require_global_auditor(request: Request, principal: Principal) -> None:
         if not principal.user.roles & {
             SystemRole.PLATFORM_SUPER_ADMIN,
@@ -2057,6 +2066,7 @@ def create_admin_app(
         from .sensor_diagnostic_repository import AdminDiagnosticRepository
         from .sensor_document_api import install_sensor_document_routes
         from .sensor_document_repository import SensorDocumentRepository
+        from .sensor_platform_api import install_sensor_platform_routes
         from .sensor_workspace_api import SensorWorkspaceRepository, install_sensor_workspace_routes
 
         if not callable(getattr(repo, "_protected_rpc", None)):
@@ -2091,7 +2101,13 @@ def create_admin_app(
             api_error=AdminApiError,
             success=_success,
         )
-        install_sensor_catalog_routes(app, repository=catalog, **common)
+        # 发布型号、上传和识别说明书只平台超管能做（数据库函数再判一次）
+        platform_common = {**common, "write_dependency": platform_write_dependency}
+        install_sensor_catalog_routes(app, repository=catalog, **platform_common)
+        install_sensor_platform_routes(
+            app, repository=repo, clock=clock, record_event=record_event,
+            platform_write_dependency=platform_write_dependency, **common,
+        )
         install_app_release_routes(app, repository=AppReleaseRepository(repo), **common)
         configurations = SensorConfigurationRepository(
             repo, CapabilityProfile(max_buses=1), require_device_profile=True,
@@ -2136,7 +2152,7 @@ def create_admin_app(
             app,
             repository=SensorDocumentRepository(repo),
             extraction_provider=sensor_extraction_provider,
-            **common,
+            **platform_common,
         )
     from .phone_api import install_phone_routes
 
