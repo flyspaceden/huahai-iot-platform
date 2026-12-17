@@ -1,6 +1,7 @@
 import {abbreviateIdentifier} from './identifierText'
 import Identifier from './Identifier'
 import { uiError } from './uiError'
+import { uncertainResult } from './useCommand'
 import { usePondApi } from './AdminPondContext'
 import { useEffect, useRef, useState } from 'react'
 import type { CollectionConfig } from './collectionConfig'
@@ -39,12 +40,16 @@ const probeStatus = (probe: ReadProbe) => probe.status === 'OK' ? '已收到有�
 const settled = (value: Result) => ['APPLIED', 'FAILED', 'EXPIRED'].includes(value.status) || value.reconciled_address != null
 
 /** preset：改哪只、改成几已经定好，这四项锁住不让改；探头改好后自动调 onApplied，不用再点。 */
-export default function SensorAddressMaintenance({ gatewayId, configuration, ready, onApplied, preset }: {
+export default function SensorAddressMaintenance({ gatewayId, configuration, ready, onApplied, preset, resume = '', onSent }: {
   gatewayId: string
   configuration: CollectionConfig
   ready: boolean
   onApplied: (address: number, busId: string, changeId: string) => void
   preset?: { profile: string; busId: string; oldAddress: number; newAddress: number }
+  /** 上次没做完、已认定是这只的那条记录。 */
+  resume?: string
+  /** 写入已经发出、还没有结果时为 true，这时关掉要提醒。 */
+  onSent?: (sent: boolean) => void
 }) {
   const pondApi=usePondApi()
   const [chosenProfile, setProfile] = useState(profiles[0].id)
@@ -62,8 +67,10 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
   const [powerCycled, setPowerCycled] = useState(false)
   const [nowMs, setNowMs] = useState(Date.now())
   const generation = useRef(0)
-  /** 在这个窗口里写的或核对的那一条。 */
-  const handled = useRef('')
+  /** 在这个窗口里写的、核对的，或接着上次做的那一条。 */
+  const handled = useRef(resume)
+  const [sent, setSent] = useState(!!resume)
+  useEffect(() => { onSent?.(sent); return () => onSent?.(false) }, [sent])
   const isPreset = (value: Result) => !!preset && value.profile_id === profile && value.bus_id === bus && value.old_address === oldAddress && value.new_address === newAddress
   useEffect(() => () => { generation.current++ }, [])
   useEffect(() => {
@@ -74,7 +81,8 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
         // 记录里没有探头编号，四项相同也可能是别的探头的：已经了结的只认这个窗口里做的。没了结的不管是哪只的都要先核对
         const value = preset && latest && settled(latest) && !(latest.request_id === handled.current && isPreset(latest)) ? null : latest
         setResult(value); setHistoryReady(true); setError('')
-        if (preset && value?.reconciled_address === newAddress) return onApplied(newAddress, bus, value.request_id)
+        setSent(!!value && value.request_id === handled.current && !settled(value))
+        if (preset && value && (value.status === 'APPLIED' || value.reconciled_address === newAddress)) return onApplied(newAddress, bus, value.request_id)
         if (value && profiles.some(item => item.id === value.profile_id)) {
           setProfile(value.profile_id!)
           // 没做成的旧任务只带出型号和地址；多路时这次写哪一路由用户重选
@@ -115,13 +123,18 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
   async function start() {
     if (!valid || busy) return
     const current = ++generation.current
-    setBusy(true); setError(''); setResult(null)
+    // 编号先记下：回应丢了，刷新时也认得出是这一条
+    const requestId = crypto.randomUUID()
+    let submittedOk = false
+    handled.current = requestId
+    setBusy(true); setError(''); setResult(null); setSent(true)
     try {
       const base = `/gateways/${encodeURIComponent(gatewayId)}/address-changes`
       const submitted = await pondApi.mutate<Result>(base, 'POST', {
-        request_id: crypto.randomUUID(), bus_id: bus, profile_id: profile,
+        request_id: requestId, bus_id: bus, profile_id: profile,
         old_address: oldAddress, new_address: newAddress, isolation_confirmed: true,
       })
+      submittedOk = true
       handled.current = submitted.request_id
       setResult({ ...submitted, profile_id: profile })
       for (let attempt = 0; attempt < 50; attempt++) {
@@ -131,10 +144,12 @@ export default function SensorAddressMaintenance({ gatewayId, configuration, rea
         if (generation.current !== current) return
         setResult(state)
         if (preset && state.status === 'APPLIED') return onApplied(newAddress, bus, submitted.request_id)
+        if (settled(state)) setSent(false)
         if (['APPLIED', 'FAILED', 'UNCERTAIN', 'EXPIRED'].includes(state.status)) return
       }
       setError('本次任务尚无可靠回报。请勿重复点击；先按请求编号查看后台状态和探头实际地址。')
     } catch (reason) {
+      if (!submittedOk && !uncertainResult(reason)) setSent(false)
       if (generation.current === current) setError(reason && typeof reason === 'object'
         && 'reasonCode' in reason && reason.reasonCode === 'ADDRESS_PROFILE_DEVICE_UPGRADE_REQUIRED'
         ? '盒子尚未确认支持汇控改址规则。请先完成受控程序升级；本次未创建改址任务。'

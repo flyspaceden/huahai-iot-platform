@@ -118,6 +118,8 @@ describe('改探头地址', () => {
 
   it('别的探头的改址记录不当成这只的：那只已经取下，盒子设置比记录新', async () => {
     open('LD758C_ID_0064_V1', { ...task, new_address: 2, status: 'APPLIED', config_revision: 3 }, [device('probe-water-1', 1)])
+    expect(await screen.findByText(/是这只吗/)).toBeInTheDocument()
+    click('不是')
     expect(await screen.findByLabelText('改成')).toHaveValue('2')
     // 挑了同一个新地址，也要真的写一次
     click('下一步')
@@ -134,6 +136,66 @@ describe('改探头地址', () => {
     click('再存一次')
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('地址已改成 5，要重新校准'))
     expect(paths()).toEqual([`/gateways/${ids.box}/address-changes/r/apply`])
+    expect(api.mutate.mock.calls[0][2]).toEqual({ physical_asset_id: ids.probe, confirmed: false })
+  })
+
+  it.each([['OK', true], ['FAILED', false]])('写完以后别人又存过设置：认了是这只，新地址试读 %s', async (status, reads) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      open('LD758C_ID_0064_V1', { ...task, status: 'APPLIED', config_revision: 3 })
+      const before = api.read.getMockImplementation()!
+      api.read.mockImplementation(async (path: string) => path.includes('/diagnostic-reads/') ? { request_id: 'trial', status } : before(path))
+      api.mutate.mockImplementation(async (path: string) => path.includes('/apply') ? { revision: 5 } : { request_id: 'trial', status: 'PENDING' })
+      expect(await screen.findByText('上次把地址从 1 改成 5 已经写进探头，但没存上。是这只吗？')).toBeInTheDocument()
+      click('是这只')
+      await vi.advanceTimersByTimeAsync(2100)
+      expect(api.mutate.mock.calls[0][2]).toMatchObject({ bus_id: 'rs485-1', address: 5 })
+      if (reads) {
+        await waitFor(() => expect(onDone).toHaveBeenCalledWith('地址已改成 5，要重新校准'))
+        expect(api.mutate.mock.calls[1][2]).toEqual({ physical_asset_id: ids.probe, confirmed: true })
+      } else {
+        expect(await screen.findByRole('alert')).toHaveTextContent('地址 5 读不到，不是这只或没接好')
+        expect(paths()).toHaveLength(1)
+        expect(screen.getByRole('button', { name: '不是' })).toBeInTheDocument()
+      }
+    } finally { vi.useRealTimers() }
+  })
+
+  it('写到一半关掉再打开：刷新读到写成了，自动存设置', async () => {
+    const state = { ...task, status: 'SENT' }
+    open('LD758C_ID_0064_V1', state)
+    expect(await screen.findByText(/等待盒子回报/)).toBeInTheDocument()
+    state.status = 'APPLIED'
+    api.mutate.mockResolvedValue({ revision: 5 })
+    click('刷新上一笔任务')
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('地址已改成 5，要重新校准'))
+    expect(paths()).toEqual([`/gateways/${ids.box}/address-changes/r/apply`])
+  })
+
+  it('写入已发出时关窗要确认；先不关时接着等结果', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      open('LD758C_ID_0064_V1')
+      fireEvent.click(await screen.findByRole('button', { name: '下一步' }))
+      await waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled())
+      const state = { ...task, request_id: 'new', new_address: 3, status: 'SENT' }, before = api.read.getMockImplementation()!
+      api.read.mockImplementation(async (path: string) => path.includes('/address-changes/new') ? { ...state } : before(path))
+      api.mutate.mockImplementation(async (path: string) => path.includes('/apply') ? { revision: 5 } : { request_id: 'new', status: 'PENDING' })
+      fireEvent.click(screen.getByRole('checkbox'))
+      await waitFor(() => expect(screen.getByRole('button', { name: '执行一次硬件改地址并核验' })).toBeEnabled())
+      click('执行一次硬件改地址并核验')
+      const close = () => fireEvent.click(screen.getAllByRole('button', { name: '关闭' }).at(-1)!)
+      close()
+      expect(onClose).not.toHaveBeenCalled()
+      expect(screen.getByText(/探头地址可能已经改了/)).toBeInTheDocument()
+      click('先不关')
+      close()
+      click('仍然关掉')
+      expect(onDone).toHaveBeenLastCalledWith(expect.stringContaining('探头地址可能已经改了'), { pending: true })
+      state.status = 'APPLIED'
+      await vi.advanceTimersByTimeAsync(2100)
+      await waitFor(() => expect(onDone).toHaveBeenLastCalledWith('地址已改成 3，要重新校准'))
+    } finally { vi.useRealTimers() }
   })
 
   it('写完自动存设置；存不上时说清楚，能再存，关掉前再确认', async () => {
