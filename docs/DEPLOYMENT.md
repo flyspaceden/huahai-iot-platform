@@ -1092,7 +1092,7 @@ FROM pg_constraint WHERE conname = 'person_claim_events_outcome_check';     -- �
 - `GET /api/iot/farm/v1/companies/{uuid}/join-stations`（申请加入时选基地；未入公司的小程序会话也要能访问）
 
 管理后台侧本期没有新路由（电脑上本人换号用的 `POST /api/iot/admin/v1/auth/phone/change` 早已在 `deploy/nginx-admin-route-map.conf.example`，部署前确认现网 map 里有）。
-10.7.3 提到的 `GET /me/phone`、`POST /me/phone/codes`、`POST /me/phone` 仍不在仓库示例里，部署时一并确认现网已放行。
+10.7.3 提到的 `GET /me/phone`、`POST /me/phone/codes`、`POST /me/phone` 现网已放行，仓库示例 2026-12-17 已补上。
 
 ### 10.10.4 回退
 
@@ -5000,7 +5000,7 @@ step 134_device_read_facts
 
 ### 26.4 nginx 两层
 
-**边缘、中继都要加同样的 22 行**，各自备份原文件，`nginx -t` 通过再 reload。旧代码遇到新路径只回 404，先加没有影响。`scripts/patch_sensor_nginx_routes.py` 不会带上这些行。
+**线上只加下面列出的 22 行，不要拿示例整份覆盖线上的文件。** 边缘、中继都要加，各自备份原文件，`nginx -t` 通过再 reload。旧代码遇到新路径只回 404，先加没有影响。`scripts/patch_sensor_nginx_routes.py` 不会带上这些行。
 
 加进 `$huahai_farm_route_allowed`（8 行）：
 

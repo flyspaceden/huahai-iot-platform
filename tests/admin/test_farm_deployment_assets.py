@@ -40,58 +40,6 @@ def allowed(method, path):
     return any(re.fullmatch(line.split('"')[1][2:-1], method + ":" + path) for line in map_entries())
 
 
-def short(entry):
-    return entry[3:-5].replace(UUID_PATTERN, "{id}")
-
-
-# 代码里早就有、示例一直没补的路由。线上是否放行以部署记录为准，补进示例时从这里删掉。
-# 新路由不往这里加：要同时写进示例。
-FARM_NOT_IN_EXAMPLE = {
-    "DELETE:/api/iot/farm/v1/insurer/me/alert-channels/wechat-oa",
-    "DELETE:/api/iot/farm/v1/organizations/{id}/alert-recipients/{id}/wechat-oa",
-    "DELETE:/api/iot/farm/v1/organizations/{id}/me/alert-channels/wechat-oa",
-    "GET:/api/iot/farm/v1/insurer/me/alert-channels",
-    "GET:/api/iot/farm/v1/me/managed-join-requests",
-    "GET:/api/iot/farm/v1/me/managed-members",
-    "GET:/api/iot/farm/v1/me/phone",
-    "GET:/api/iot/farm/v1/oa/bind",
-    "GET:/api/iot/farm/v1/oa/callback",
-    "GET:/api/iot/farm/v1/organizations/{id}/alert-defaults",
-    "GET:/api/iot/farm/v1/organizations/{id}/alert-settings",
-    "GET:/api/iot/farm/v1/organizations/{id}/alerts",
-    "GET:/api/iot/farm/v1/organizations/{id}/alerts/{id}",
-    "GET:/api/iot/farm/v1/organizations/{id}/me/alert-channels",
-    "GET:/api/iot/farm/v1/organizations/{id}/pond-board",
-    "GET:/api/iot/farm/v1/organizations/{id}/pond-board/review-days",
-    "GET:/api/iot/farm/v1/organizations/{id}/pond-board/units/{id}",
-    "GET:/api/iot/farm/v1/organizations/{id}/pond-board/unreconciled-feeds",
-    "GET:/api/iot/farm/v1/organizations/{id}/units/{id}/alert-items",
-    "GET:/api/iot/farm/v1/organizations/{id}/units/{id}/alert-recipients",
-    "PATCH:/api/iot/farm/v1/me/join-requests/{id}",
-    "PATCH:/api/iot/farm/v1/organizations/{id}/members/{id}/profile",
-    "POST:/api/iot/farm/v1/insurer/me/alert-channels/wechat-oa/bind-token",
-    "POST:/api/iot/farm/v1/insurer/me/alert-subscriptions",
-    "POST:/api/iot/farm/v1/me/phone",
-    "POST:/api/iot/farm/v1/me/phone/codes",
-    "POST:/api/iot/farm/v1/organizations/{id}/alert-test",
-    "POST:/api/iot/farm/v1/organizations/{id}/alerts/{id}/claim",
-    "POST:/api/iot/farm/v1/organizations/{id}/alerts/{id}/handle",
-    "POST:/api/iot/farm/v1/organizations/{id}/alerts/{id}/notes",
-    "POST:/api/iot/farm/v1/organizations/{id}/me/alert-channels/wechat-oa/bind-token",
-    "POST:/api/iot/farm/v1/organizations/{id}/members/configuration-preview",
-    "POST:/api/iot/farm/v1/organizations/{id}/members/{id}/configuration",
-    "POST:/api/iot/farm/v1/organizations/{id}/pond-board/units/{id}/days/[0-9]{4}-[0-9]{2}-[0-9]{2}/confirm",
-    "PUT:/api/iot/farm/v1/organizations/{id}/alert-defaults",
-    "PUT:/api/iot/farm/v1/organizations/{id}/units/{id}/alert-items",
-    "PUT:/api/iot/farm/v1/organizations/{id}/units/{id}/alert-recipients",
-}
-SCREEN_NOT_IN_EXAMPLE = {
-    "GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/{id}/alerts/{id}/explanation",
-    "GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/{id}/documents",
-    "GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/{id}/documents/{id}/versions/[1-9][0-9]{0,9}/original",
-}
-
-
 def test_farm_map_covers_only_current_formal_method_paths(schema):
     expected = set()
     for path, operations in schema["paths"].items():
@@ -132,14 +80,13 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
             pattern = pattern.replace("{version}", "[1-9][0-9]{0,9}")
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
     assert len(expected) == 399
-    entries = set(map_entries())
-    assert entries <= expected
-    assert {short(entry) for entry in expected - entries} == FARM_NOT_IN_EXAMPLE
+    assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text
     assert "default 0;" in text
     assert "$request_uri" not in text
-    assert not any(entry.startswith('"~^DELETE:') for entry in map_entries())
+    # 只有解绑服务号用 DELETE
+    assert all("/wechat-oa$" in entry for entry in map_entries() if entry.startswith('"~^DELETE:'))
 
 
 def test_farm_admin_proxy_adds_only_integrated_routes_and_preserves_legacy_map():
@@ -172,9 +119,7 @@ def test_farm_admin_proxy_adds_only_integrated_routes_and_preserves_legacy_map()
                     pattern = pattern.replace("{" + name + "}", segment)
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
     assert len(expected) == 29
-    entries = set(map_entries("huahai_farm_admin_route_allowed"))
-    assert entries <= expected
-    assert {short(entry) for entry in expected - entries} == SCREEN_NOT_IN_EXAMPLE
+    assert set(map_entries("huahai_farm_admin_route_allowed")) == expected
     assert "default $huahai_admin_route_allowed;" in (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     for hop in ("edge", "relay"):
         vhost = (ASSETS / f"nginx-admin-{hop}-farm-vhost.conf.example").read_text()
