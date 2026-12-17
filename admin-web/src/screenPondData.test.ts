@@ -37,3 +37,9 @@ it('8954真实目录允许空塘编号，仍核对身份与必需字段', async 
  expect(()=>parseScreenPondCatalog({...raw,station_id:'20000000-0000-4000-8000-000000000002'},raw.station_id)).toThrow()
  expect(()=>parseScreenPondCatalog({...raw,items:[raw.items[0],raw.items[0]],total:2},raw.station_id)).toThrow()
 })
+
+it('地块没有塘口编号（pond_code 为 null）的紧急预警有效；编号是别的类型或缺失仍不接受',()=>{
+ const c=pondCatalog(),s=pondCritical(),item={...s.items[0],pond_code:null},ok={...s,items:[item]}
+ expect(parseScreenPondCritical(ok,c,'')).toBe(ok)
+ for(const pond_code of [undefined,35])expect(()=>parseScreenPondCritical({...s,items:[{...item,pond_code}]},c,'')).toThrow()
+})

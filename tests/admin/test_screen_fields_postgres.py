@@ -27,7 +27,7 @@ from test_screen_accounts_postgres import (  # noqa: E402,F401
     publish_revision,
     sms_computer,
 )
-from weather_scene import weather_station  # noqa: E402
+from weather_scene import weather_metrics, weather_rows, weather_station  # noqa: E402,F401
 
 # 改动前的塘口快照顶层键（选塘口时结构一个字不变）
 POND_SNAPSHOT_KEYS = {
@@ -275,6 +275,8 @@ def test_field_only_station_lists_other_critical(scene, admin_app):  # noqa: F81
         assert value["module_status"] == "OK" and value["excluded_unit_id"] is None
         assert [(i["alert_id"], i["unit_id"]) for i in value["items"]] == [(alert, b)]
         assert "塘" not in value["items"][0]["location_label"]
+        # 地块没有塘口编号：网页端按 null 收（admin-web screenPondData.alerts）
+        assert value["items"][0]["pond_code"] is None
         # 带排除参数时仍只认塘口：地块编号 404
         assert pc.get(base, params={"exclude_unit_id": a}).status_code == 404
 
@@ -308,3 +310,23 @@ def test_mixed_base_pond_screen_other_critical_excludes_fields(scene, admin_app)
         assert pond_alert in ids and field_alert not in ids
         everything = [i["alert_id"] for i in data(pc.get(base))["items"]]
         assert {pond_alert, field_alert} <= set(everything)
+
+
+def test_screen_weather_adds_co2_only_when_the_station_reports_it(scene, admin_app, weather_metrics):  # noqa: F811
+    """公司大屏：气象站有二氧化碳读数时多一项；公司侧“气象实测”仍是固定七项。"""
+    s = scene
+    standard_people(s)
+    publish_revision(s.ids.east)
+    field = make_field(s, name="龙眼一区")
+    weather_station(s)
+    weather_rows(s, 41101, [(2, "23.4")])
+    with screen_pc(s, admin_app) as pc:
+        seven = [i["code"] for i in data(snap(pc, s, field))["weather"]["items"]]
+        assert len(seven) == 7 and "co2" not in seven
+        weather_rows(s, 41107, [(2, "757")])
+        items = data(snap(pc, s, field))["weather"]["items"]
+    assert [i["code"] for i in items] == [*seven, "co2"]
+    co2 = {key: items[-1][key] for key in ("label", "value_text", "unit", "state")}
+    assert co2 == {"label": "二氧化碳", "value_text": "757", "unit": "ppm", "state": "AVAILABLE"}
+    company = data(s.client("超管").get(s.path(f"/stations/{s.ids.east}/weather-observed")))
+    assert [i["code"] for i in company["items"]] == seven

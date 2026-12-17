@@ -125,6 +125,23 @@ def test_weather_items_follow_metric_whitelist(monkeypatch):
     assert f._weather(WeatherTx(), "s1", NOW, "东平", WATER_ONLY, True)[1] == "NOT_PUBLISHED"
 
 
+def test_weather_co2_is_asked_for_and_follows_the_whitelist(monkeypatch):
+    asked = []
+
+    def observed(*args, **kwargs):
+        asked.append(kwargs.get("extras"))
+        return {"configured": True, "station_name": "东平", "items": [{"code": "air_temp"}, {"code": "co2"}]}
+
+    monkeypatch.setattr(f.weather_observed, "observed", observed)
+
+    def codes(metric_codes):
+        config = {"modules": ["metrics"], "metric_codes": metric_codes, "channel_refs": []}
+        return [i["code"] for i in f._weather(WeatherTx(), "s1", NOW, "东平", config, True)[0]["items"]]
+
+    assert codes([]) == ["air_temp", "co2"] and asked == [True]
+    assert codes([41107]) == ["co2"] and codes([41101]) == ["air_temp"]
+
+
 def test_location_label_field_has_no_pond_word():
     from huahai_iot_farm.alert_presentation import location_label
 

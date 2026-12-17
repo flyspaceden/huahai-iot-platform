@@ -1,5 +1,5 @@
 // 公司大屏选中地块时的画面（样稿 ②）：顶部地块名、种植基地、测试数据角标、数据时间；
-// 左栏：土壤实时读数（探头）四格 → 气象站实时读数七项 → 土壤养分（氮磷钾）化验值卡片 → 同基地各地块一览；
+// 左栏：土壤实时读数（探头）四格 → 气象站实时读数（七项，站上带二氧化碳时八项）→ 土壤养分（氮磷钾）化验值卡片 → 同基地各地块一览；
 // 右栏：基地地图（沿用塘口大屏的地图面板）→ 预警与处置（沿用塘口大屏的预警块）。
 // 用户 12-08 定：气象挪到左栏，1440×900 下右栏地图有足够高度、本地块预警不点开也能看到（塘口画面不动）。
 // 只读；没有曲线、历史和施肥建议。数据缺失写“无数据”“还没有化验数据”“本基地没有配气象站”，不显示 0。
@@ -126,7 +126,7 @@ function Weather({ field, pending }: { field: ScreenFieldSnapshot | null; pendin
       : weather.error ? <p className="command-empty">气象站读数暂时读不到，稍后自动重试</p>
       : !weather.configured ? <p className="command-empty">本基地没有配气象站</p>
       : !weather.items.length ? <p className="command-empty">气象站还没有读数</p>
-      : <div className="sf-tiles sf-tiles--weather">{weather.items.map(item => {
+      : <div className={'sf-tiles sf-tiles--weather' + (weather.items.length > 7 ? ' sf-tiles--weather-more' : '')}>{weather.items.map(item => {
         const tile = observedTile(item, now)
         return <div key={item.code} className={tile.empty ? 'sf-tile is-empty' : 'sf-tile'}>
           <small title={weatherLabel(item)}>{weatherLabel(item)}</small>

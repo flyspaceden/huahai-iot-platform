@@ -5,6 +5,8 @@
 白名单全部指标按 30 秒一条 24 小时就会超，雨量会被截得只剩最近几小时。函数不按来源和质量筛，这里用一期的
 ai_report_stats.accept_weather 只收真实设备上报的合格读数；雨量差值用一期的 ai_report_rain.RainCounter。
 测点只看基地气象站的当前配置，改过配置后历史跟着变，这是预期行为。
+公司大屏另要二氧化碳（observed 的 extras）：有的气象站才带这一路，近 6 小时有合格读数才多出一项，
+没有时不占格子；公司侧和保险侧（read）仍是固定七项。
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ ITEMS = (
     ("rain_24h", 41117),
     ("light", 41105),
 )
+# 有的气象站才带的项，只给公司大屏；排在七项后面
+EXTRA_ITEMS = (("co2", 41107),)
 RAIN_LABEL = "近 24 小时雨量"
 RAIN_CODE = 41117
 WINDOW = timedelta(hours=24)
@@ -56,7 +60,7 @@ DIRECTIONS = (
 )
 _SECTOR = Decimal("22.5")
 _ONE_DECIMAL = Decimal("0.1")
-_CODES = {code: name for name, code in ITEMS}
+_CODES = {code: name for name, code in (*ITEMS, *EXTRA_ITEMS)}
 # 指标编码 → 项名（天气预警按编码取读数，四期 Task 4）
 CODE_NAMES = dict(_CODES)
 
@@ -86,7 +90,7 @@ def _state(age: timedelta) -> str:
 
 
 def _item(name: str, code: int) -> dict:
-    metric = METRIC_REGISTRY[code]  # 七项都在平台指标登记里，标签和单位以登记为准
+    metric = METRIC_REGISTRY[code]  # 各项都在平台指标登记里，标签和单位以登记为准
     unit = None if name == "wind_dir" else metric.unit
     label = RAIN_LABEL if name == "rain_24h" else metric.name
     item = {
@@ -103,7 +107,7 @@ def _item(name: str, code: int) -> dict:
 
 
 def _accepted(rows: list[dict], start: datetime, now: datetime):
-    """逐行筛出七项里的合格读数：(项, 测点, 时刻, 数值)。"""
+    """逐行筛出这里登记的各项合格读数：(项, 测点, 时刻, 数值)。"""
     for row in rows:
         frozen = row.get("frozen") or {}
         try:
@@ -204,6 +208,7 @@ def rain_total(
 
 def summarize(rows: Iterable[dict], *, now: datetime, rain_truncated: bool | None = None) -> list[dict]:
     """七项按固定顺序；最新合格读数 30 分钟内 AVAILABLE，6 小时内 STALE，否则 NO_DATA。
+    rows 里有 EXTRA_ITEMS 的读数且还没到 NO_DATA 时，接在七项后面。
 
     rain_truncated：雨量那次取数是否可能被截断；不给时按 rows 总行数是否到了 ROW_CAP 判。
     """
@@ -231,6 +236,14 @@ def summarize(rows: Iterable[dict], *, now: datetime, rain_truncated: bool | Non
                 text = direction_text(value) if name == "wind_dir" else _num(value)
                 item.update(value_text=text, observed_at=_iso(at), state=state)
         items.append(item)
+    for name, code in EXTRA_ITEMS:
+        if name in latest:
+            at, value = latest[name]
+            state = _state(now - at)
+            if state != "NO_DATA":
+                items.append(
+                    {**_item(name, code), "value_text": _num(value), "observed_at": _iso(at), "state": state}
+                )
     return items
 
 
@@ -253,9 +266,10 @@ def read(tx, station_id, *, now: datetime | None = None) -> dict:
     return observed(tx, station_id, now=now or datetime.now(UTC), station_name=station.get("name"))
 
 
-def observed(tx, station_id, *, now: datetime, station_name: str | None) -> dict:
+def observed(tx, station_id, *, now: datetime, station_name: str | None, extras: bool = False) -> dict:
     """“气象实测结构”本身，不查“看天气”权限：调用方须已核对能读这个基地
-    （公司侧 read 先过 weather.target；公司大屏在已核对本基地单元的大屏事务里直接调）。"""
+    （公司侧 read 先过 weather.target；公司大屏在已核对本基地单元的大屏事务里直接调）。
+    extras：连同 EXTRA_ITEMS 一起取，只有公司大屏用。"""
     source = tx.one(
         "SELECT observed_point_ids FROM farm.alert_weather_sources "
         "WHERE organization_id=%s AND station_id=%s",
@@ -264,7 +278,8 @@ def observed(tx, station_id, *, now: datetime, station_name: str | None) -> dict
     if not source or not source.get("observed_point_ids"):
         return {"configured": False, "station_name": station_name, "items": []}
     rain = station_rows(tx, station_id, now, WINDOW, [RAIN_CODE])
-    codes = [code for _, code in ITEMS if code != RAIN_CODE]
+    wanted = (*ITEMS, *EXTRA_ITEMS) if extras else ITEMS
+    codes = [code for _, code in wanted if code != RAIN_CODE]
     others = station_rows(tx, station_id, now, OFFLINE_AFTER, codes)
     items = summarize([*rain, *others], now=now, rain_truncated=len(rain) >= ROW_CAP)
     return {"configured": True, "station_name": station_name, "items": items}
