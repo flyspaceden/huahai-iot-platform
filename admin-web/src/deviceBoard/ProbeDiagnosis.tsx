@@ -39,7 +39,7 @@ export function findConfigured(config: CollectionConfig, target: ProbeTarget): P
 /** 盒子回的错误码 → 大白话（探头有回应但数据不对） */
 function badFrameText(code: string | null) {
   if (code && /CRC/.test(code)) return '收到的数据校验不通过：常见原因是线路受干扰或接触不良，或者同一条线上有两只探头用了同一个地址。'
-  if (code && /^MODBUS_EXCEPTION_/.test(code)) return '探头回复“不支持这个读取”：配置的探头型号或寄存器可能和实物不一致，请核对探头型号。'
+  if (code && /^MODBUS_EXCEPTION_/.test(code)) return '探头回复“不支持这个读取”：设置里的探头型号可能和实物不一致，请核对探头型号。'
   return '盒子读这只探头时出错：请检查探头供电、接线和地址后再读一次。'
 }
 
@@ -138,21 +138,21 @@ export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, 
       {asking && <Select label="接在哪一路" value={port} disabled={running} placeholder="请选择" options={config.buses.map(b => ({ value: b.bus_id, label: busName(b.bus_id, config.buses.length) }))}
         onChange={e => { generation.current++; setPort(e.target.value); setOutcome({ kind: 'choose' }) }} />}
       {outcome.kind === 'choose' && <div className="probe-notice__actions"><Button disabled={blocked || !port} onClick={() => void run()}>当场读一次</Button>{blocked && <span className="probe-notice__hint">{BOX_BUSY_HINT}</span>}</div>}
-      {outcome.kind === 'running' && <p role="status">{`${outcome.submitted ? '已发给盒子，正在等回复' : '正在核对盒子配置'}…（${elapsed} 秒，一般 10–30 秒；盒子没回应时最多等约 1.5 分钟）`}</p>}
+      {outcome.kind === 'running' && <p role="status">{`${outcome.submitted ? '已发给盒子，正在等回复' : '正在核对盒子的设置'}…（${elapsed} 秒，一般 10–30 秒；盒子没回应时最多等约 1.5 分钟）`}</p>}
       {outcome.kind === 'ok' && <>
         <p role="status"><strong>探头有回应</strong></p>
         {outcome.values && !!outcome.values.length && <ul aria-label="这次读到的数值">{outcome.values.map(([label, value]) => <li key={label}>{`${label}：${value}`}</li>)}</ul>}
-        {!hasData && <p>探头能读到，若后台仍没有数据，可能是盒子采集还没按新配置启动，可先给盒子断电重启一次。</p>}
+        {!hasData && <p>探头能读到，若后台仍没有数据，可能是盒子还没用上新设置，先给盒子断电重启一次。</p>}
         {raw(outcome.state)}
       </>}
       {outcome.kind === 'silent' && <>
         <p role="status"><strong>探头没有回应</strong></p>
-        <p>盒子按配置去读了，探头没有回话。请按顺序检查：</p>
+        <p>盒子按设置去读了，探头没有回话。请按顺序检查：</p>
         <ol aria-label="排查清单">
           <li>供电：探头要单独接 10–30V 直流电（以探头说明书为准），可用万用表量一下探头电源两端。</li>
           <li>A/B 线：探头的 A 接盒子的 A、B 接 B；接反了读不到，可以把两根线对调再试。</li>
           <li>共地：探头电源的负极（GND）要和盒子的地接在一起。</li>
-          <li>{`地址：探头标签上的地址要和这里配置的地址 ${device?.modbus_address ?? target.address} 一致。`}</li>
+          <li>{`地址：探头标签上的地址要和这里设置的地址 ${device?.modbus_address ?? target.address} 一致。`}</li>
           {baudrate && <li>{`波特率：探头的波特率要和盒子这一路一致（这里是 ${baudrate}）。`}</li>}
         </ol>
         {again}
@@ -168,8 +168,8 @@ export default function ProbeDiagnosis({ gatewayId, target: opened, sensorName, 
         </ol>
         {again}
       </>}
-      {outcome.kind === 'empty' && <p role="status">这台盒子还没有任何采集配置，探头不会被读取：请先用“加探头”给这台盒子加上这只探头。</p>}
-      {outcome.kind === 'unsynced' && <><p role="status">盒子还没有应用最新的采集配置，现在不能当场读（新配置要盒子联网后才会生效，一般 1–2 分钟）。一直不同步多半是盒子不在线：检查盒子供电和网络。</p>{again}</>}
+      {outcome.kind === 'empty' && <p role="status">这台盒子还没有设置，请先点“加探头”加上这只探头。</p>}
+      {outcome.kind === 'unsynced' && <><p role="status">盒子还没收到最新设置，收到后再读。一直收不到就看盒子的电源和网络。</p>{again}</>}
       {outcome.kind === 'missing' && <><p role="status">盒子现在用的设置里没有这只探头，可能刚改过，等盒子收到新设置再读一次。</p>{again}</>}
       {outcome.kind === 'disabled' && <p role="status">这只探头被停用了，盒子不会读它，恢复使用后再看。</p>}
       {outcome.kind === 'unsupported' && <p role="status">这只探头的型号一次要读的寄存器太多，不能当场试读。</p>}

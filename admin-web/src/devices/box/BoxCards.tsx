@@ -28,8 +28,8 @@ export function BoxPlace({ detail, can, onDialog }: Props) {
   </section>
 }
 
-/** 照实说升级到哪一步；正常时不说。 */
-const APP_STATUS: Record<string, string> = {
+/** 照实说升级到哪一步；正常时不说。升级弹窗也用这张。 */
+export const APP_STATUS: Record<string, string> = {
   PENDING_RELEASE: '等盒子联网后升级', OFFERED: '正在升级', RECEIVED: '正在升级', DOWNLOADING: '正在升级', VERIFIED: '正在升级', REBOOT_PENDING: '正在升级', TRIAL_BOOT: '正在升级',
   DOWNLOAD_FAILED: '升级没成功', VERIFY_FAILED: '升级没成功', BOOT_FAILED: '升级没成功', ROLLED_BACK: '升级没成功，已自动退回', RECOVERY_REQUIRED: '要到现场恢复',
 }
@@ -63,7 +63,8 @@ export function BoxSettings({ detail, can, upgrade, onDialog }: Props & { upgrad
     <h2>设置</h2>
     <div className="box-lines">
       <Line name="名称" action={can('RENAME') && edit('rename', '名称')}>{box.name}</Line>
-      {hardware && <Line name={hardware.network_mode === 'WIFI' ? 'WiFi' : '网络'} action={hardware.network_mode === 'WIFI' && can('CHANGE_WIFI') && edit('wifi', ' WiFi')}>{hardware.network_mode === 'WIFI' ? '' : '4G'}</Line>}
+      {hardware?.network_mode === 'LTE' && <Line name="网络">4G</Line>}
+      {hardware?.network_mode === 'WIFI' && can('CHANGE_WIFI') && <Line name="WiFi" action={edit('wifi', ' WiFi')}>{''}</Line>}
       <Line name="程序" action={upgrade && <Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>升级到 {upgrade}</Button>}>{app?.active_version ?? '—'}{status && <span className="devices-muted">，{status}</span>}</Line>
       <Line name="型号">{hardware?.display_name ?? '—'}</Line>
     </div>

@@ -272,6 +272,27 @@ it('查原因：按型号说 WiFi 或天线；再看看只是重读，没恢复�
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
+it.each([['ACCESS_STOPPED', /平台停了这台盒子的接入/], ['NOT_INSTALLED', /盒子现在是“没装”/]] as const)('再看看：状态变成 %s 不算联系上', async (state, text) => {
+  detail = withState('OFFLINE')
+  await open()
+  fireEvent.click(button('查原因')!)
+  const drawer = screen.getByRole('dialog', { name: '查原因' })
+  detail = withState(state)
+  fireEvent.click(within(drawer).getByRole('button', { name: '重启好了，再看看' }))
+  expect(await within(drawer).findByText(text)).toBeVisible()
+  expect(screen.queryByText('盒子联系上了')).toBeNull()
+})
+
+it('WiFi 盒子：没有改 WiFi 权限的人不显示空的一行', async () => {
+  detail = twoBusDetail()
+  const view = await open(viewerAccess())
+  expect(screen.getByText('型号')).toBeVisible()
+  expect(screen.queryByText('WiFi')).toBeNull()
+  view.unmount()
+  await open()
+  expect(screen.getByText('WiFi')).toBeVisible()
+})
+
 it('有新程序才提示升级', async () => {
   await open()
   fireEvent.click(await screen.findByRole('button', { name: '升级到 2.2.0' }))

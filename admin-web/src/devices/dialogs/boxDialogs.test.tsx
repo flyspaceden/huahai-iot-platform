@@ -35,7 +35,7 @@ describe('升级程序', () => {
   // 2.11.0 只登记来试用，后端没标成最新
   const bundles = [{ version: '2.10.0', hardware: 'ED1-V2', latest: true }, { version: '2.11.0', hardware: 'ED1-V2', latest: false }, { version: '3.0.0', hardware: 'ED2-V1', latest: true }]
 
-  it.each([['ROLLED_BACK', '已回退'], ['RECOVERY_REQUIRED', '需要现场恢复']])('%s 照原样显示；升到后端标的最新版本，也能退回上一版', async (status, text) => {
+  it.each([['ROLLED_BACK', '升级没成功，已自动退回'], ['RECOVERY_REQUIRED', '要到现场恢复']])('%s 和盒子页说法一样；升到后端标的最新版本，也能退回上一版', async (status, text) => {
     answer({ '/application-state': { ...state, status }, '/gateway-app-releases': releases, '/gateway-install-bundles': bundles })
     const view = render(<UpgradeDialog {...props} />)
     expect(await screen.findByText(text)).toBeInTheDocument()
@@ -54,7 +54,7 @@ describe('升级程序', () => {
   it('正在升级时不能再点', async () => {
     answer({ '/application-state': { ...state, status: 'DOWNLOADING', desired_version: '2.10.0' }, '/gateway-app-releases': releases, '/gateway-install-bundles': bundles })
     render(<UpgradeDialog {...props} />)
-    expect(await screen.findByText(/正在下载/)).toBeInTheDocument()
+    expect(await screen.findByText('正在升级（2.10.0）')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /开始升级|退回/ })).not.toBeInTheDocument()
   })
 

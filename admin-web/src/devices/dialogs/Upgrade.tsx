@@ -4,7 +4,7 @@ import { adminApi } from '../../api'
 import { usePondApi } from '../../AdminPondContext'
 import { Button } from '../../design'
 import { TRY_AGAIN, useCommand } from '../../useCommand'
-import { newer } from '../box/BoxCards'
+import { APP_STATUS, newer } from '../box/BoxCards'
 import { devicesApi } from '../devices.api'
 import type { BoxDialogProps } from './dialogProps'
 import { DialogForm, explained, InBoxPond, Reading, useLoaded } from './shared'
@@ -13,10 +13,6 @@ export const UpgradeDialog = (props: BoxDialogProps) => <InBoxPond detail={props
 
 type Release = { version: string; target_hardware: string }
 type AppState = { deployment_version: number; deployment_id: string | null; status: string; active_version: string | null; previous_version: string | null; desired_version: string | null; capability_ready: boolean; hardware: string | null }
-const STATUS: Record<string, string> = {
-  PENDING_RELEASE: '等待设备联网', OFFERED: '已下发升级目标', RECEIVED: '设备已接收', DOWNLOADING: '正在下载', VERIFIED: '程序包校验通过', REBOOT_PENDING: '等待重启试运行', TRIAL_BOOT: '正在试运行',
-  HEALTHY: '设备报告本地运行健康', DOWNLOAD_FAILED: '下载失败', VERIFY_FAILED: '校验失败', BOOT_FAILED: '启动失败', ROLLED_BACK: '已回退', RECOVERY_REQUIRED: '需要现场恢复',
-}
 /** 停在这些状态才能再发：别的都是正在做。 */
 const SETTLED = ['EMPTY', 'HEALTHY', 'DOWNLOAD_FAILED', 'VERIFY_FAILED', 'BOOT_FAILED', 'ROLLED_BACK', 'RECOVERY_REQUIRED']
 const TEXT: Record<string, string> = {
@@ -57,7 +53,7 @@ function Upgrade({ detail: { box }, onClose, onDone }: BoxDialogProps) {
     actions={!goBack && able && back && state.previous_version !== target && state.deployment_id && <Button variant="text" disabled={busy || uncertain} onClick={() => setGoBack(true)}>{back}</Button>}
     onSubmit={() => { void submit() }} onClose={onClose}>
     <p className="device-dialog-version">{state.active_version ?? '版本未知'}{target && ` → ${target}`}</p>
-    {STATUS[state.status] && state.status !== 'HEALTHY' && <p role="status">{STATUS[state.status]}{working && state.desired_version && `（${state.desired_version}）`}</p>}
+    {APP_STATUS[state.status] && <p role="status">{APP_STATUS[state.status]}{working && state.desired_version && `（${state.desired_version}）`}</p>}
     {target ? <p>会短暂停止读数，完成后自动恢复。{!goBack && state.active_version && `不成功会自动退回 ${state.active_version}。`}</p>
       : !working && (!state.capability_ready ? <p>这台盒子还不能远程升级，请联系平台。</p> : latest ? <p>已经是最新版本。</p> : <p>这种盒子还没有新程序。</p>)}
   </DialogForm>
