@@ -294,7 +294,7 @@ def test_postgres_view_devices_stays_in_own_ponds(monkeypatch):
         assert str(order["unit_id"]) == LOCAL_IDS["unit_a_id"]
         with pytest.raises(FarmError) as not_mine:
             device_board.create_order_row(tx, "GATEWAY", other, "盒子不亮灯", None)
-        assert not_mine.value.status == 403 and not_mine.value.message == device_board.POND_ONLY
+        assert not_mine.value.status == 404
         board = device_board.devices(as_member(c, equipment))
         assert board["scope"] == "COMPANY" and gateways(board) == {mine, other}
 

@@ -169,8 +169,7 @@ def test_pond_member_sees_and_reports_only_devices_in_own_ponds(collection_scene
     assert set(created) - {"receipt_id", "replayed"} == member_fields and created["created_by_me"] is True
     with pytest.raises(FarmError) as not_mine:
         report(c, other, peer)
-    assert (not_mine.value.status, not_mine.value.code) == (403, "SCOPE_FORBIDDEN")
-    assert not_mine.value.message == "只能给自己可见的塘里的设备报修"
+    assert (not_mine.value.status, not_mine.value.code) == (404, "DEVICE_NOT_FOUND")  # 看不到的和不存在的一样
     with pytest.raises(FarmError) as ghost:
         report(c, uuid4(), peer)
     assert (ghost.value.status, ghost.value.code) == (404, "DEVICE_NOT_FOUND")
@@ -211,7 +210,7 @@ def test_pond_member_without_telemetry_permission_cannot_see_devices(collection_
 
 
 def test_device_not_installed_is_reported_as_such(collection_scene):
-    """盒子存在但没装到塘：给设备负责人照常报修；按塘范围的成员看不到它，报修时得到权限说明而不是“不存在”。"""
+    """盒子存在但没装到塘：给设备负责人照常报修；按塘范围的成员看不到它，和不存在的一样回 404。"""
     c = collection_scene
     loose = c.gateways[0]
     created = report(c, loose)
@@ -219,7 +218,7 @@ def test_device_not_installed_is_reported_as_such(collection_scene):
     peer = _scope_peer_to(c, c.s.ids["ua"])
     with pytest.raises(FarmError) as hidden:
         report(c, loose, peer)
-    assert hidden.value.code in {"SCOPE_FORBIDDEN", "DEVICE_NOT_INSTALLED"}
+    assert (hidden.value.status, hidden.value.code) == (404, "DEVICE_NOT_FOUND")
 
 
 def test_work_order_photos_must_belong_to_the_device_pond(collection_scene, monkeypatch):
@@ -262,6 +261,7 @@ def test_pond_member_with_deploy_permission_gets_version_and_only_updates_own_po
     assert mine["version"] == 1
     listed = c.run(lambda tx: device_board.list_orders(tx, status="ACTIVE"), peer)["items"]
     assert [o["version"] for o in listed if o["order_id"] == mine["order_id"]] == [1]
+    assert other["order_id"] not in {o["order_id"] for o in listed}  # 连带得到 collection.read 也只看自己的塘
     started = c.run(lambda tx: device_board.update_order(tx, mine["order_id"], m.WorkOrderUpdate(
         client_command_id=uuid4(), expected_version=1, action="START")), peer)
     assert started["status"] == "IN_PROGRESS" and started["version"] == 2

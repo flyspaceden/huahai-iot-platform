@@ -623,10 +623,9 @@ def _check_measures(row, measures):
 
 
 NO_WORK_ORDER = {"created": False, "reason": "无权限创建报修单，请联系设备负责人"}
-# 报修失败的原因按真实情况说：设备不存在 / 没装到塘里，不能一律说“无权限”。
+# 报修失败的原因按真实情况说：设备不存在、已解绑（含本人看不到），不能一律说“无权限”。
 WORK_ORDER_SKIPPED = {
     "DEVICE_NOT_FOUND": "设备不存在或已解绑，未生成报修单",
-    "DEVICE_NOT_INSTALLED": "设备未绑定到塘，未生成报修单，请联系设备负责人",
 }
 
 
