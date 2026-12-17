@@ -86,6 +86,8 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
   const changeWifi = (value: Wifi) => { setWifi(value); setWifiError('') }
   // 先认盒子、后登记：认出来到点“安装”之间还没有会话，串口要留着
   const [box, setBox] = useState<DetectedBox | null>(null), [pick, setPick] = useState<string | null>(null), [held, setHeld] = useState(false)
+  /** 这个页面里登记（或重新开始）的会话 → 当时接着的盒子。 */
+  const registeredFor = useRef(new Map<string, string>())
   const closedPhase = session ? final.has(session.phase) || session.phase === 'CANCEL_PENDING' : !held
   useEffect(() => { if (!probe || closedPhase) { setWifi(NO_WIFI); setWifiError('') } }, [probe, closedPhase])
   const driver = useRef<GatewaySerial | null>(null), alive = useRef(true), running = useRef(false)
@@ -330,7 +332,8 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
         if (verdict === 'INSTALL') {
           if (before && !chosen) verdict = 'NO_PROGRAM'
           else if (value.slot_recovery_required) throw new Error('这台盒子里的程序坏了，请联系平台处理。')
-          else if ((!state.current || state.current.phase === 'DRAFT') && value.free_bytes < found.min_free_bytes) throw new Error('盒子剩余存储不够，不能安装。')
+          // 名单外的旧 ED1 自己不带存储要求，用同型号安装包的
+          else if ((!state.current || state.current.phase === 'DRAFT') && value.free_bytes < Math.max(found.min_free_bytes, ...usable.map(item => item.min_free_bytes))) throw new Error('盒子剩余存储不够，不能安装。')
         }
         setBox({ uid: value.uid, model: found, lookup, verdict })
         if (verdict !== 'INSTALL') return
@@ -352,13 +355,14 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       pondApi.assert(true)
       if (!alive.current || activations.current !== ticket || driver.current !== serial) throw new Error('现场操作已停止或接入范围已变化，请重新连接盒子。')
     }
+    const registerThis = (next: Session) => { registeredFor.current.set(next.id, box.uid); adopt(next) }
     const adopt = (next: Session) => { assertCurrent(); ownCreated.current.add(next.id); setSession(next); state.current = next }
     const register = async () => {
-      if (lookup.state === 'RESTARTABLE') return adopt(await request<Session>(initialPath(`/gateway-onboardings/${lookup.session_id}/restart`), { display_name: title, install_position: '' }))
+      if (lookup.state === 'RESTARTABLE') return registerThis(await request<Session>(initialPath(`/gateway-onboardings/${lookup.session_id}/restart`), { display_name: title, install_position: '' }))
       if (recovery.error) throw new Error(recovery.error)
       // 上次登记结果不明：原样重发当时那份，不会多出一台
       const pending = pendingCreate.current?.body
-      adopt(await request<Session>('/gateway-onboardings', pending ? { ...pending } : { station_id: station!.id!, name: title, install_position: '', serial_no: null }))
+      registerThis(await request<Session>('/gateway-onboardings', pending ? { ...pending } : { station_id: station!.id!, name: title, install_position: '', serial_no: null }))
     }
     try {
       assertCurrent()
@@ -380,6 +384,8 @@ export function useGatewayOnboarding({ station, roles, accountId }: GatewayOnboa
       assertCurrent()
     } catch (error) {
       setProgress('')
+      // 后台对“不是同一台”和“型号、存储没通过”报同一个代码；就是给这台登记的，只能是后一种
+      if (codeOf(error) === 'ONBOARDING_DEVICE_NOT_COMPATIBLE' && state.current && registeredFor.current.get(state.current.id) === box.uid) throw new Error('盒子的型号或剩余存储没有通过核对，不能安装，请联系平台。')
       // 登记的那条绑着另一台：什么都还没写，放开这台，由人决定换一台还是改装这一台
       if (codeOf(error) === 'ONBOARDING_DEVICE_NOT_COMPATIBLE') {
         if (driver.current === serial) driver.current = null

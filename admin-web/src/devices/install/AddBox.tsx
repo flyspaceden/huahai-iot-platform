@@ -161,13 +161,14 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
   const own = sessions.filter(item => item.initial_access === true)
   const unfinished = own.filter(item => !onboardingFinal.has(item.phase) && item.phase !== 'CANCEL_PENDING')
   // 离开过页面：接回没结束的那条，等上线的先接。anew：说过要装新的这台，就不再接回
-  const [anew, setAnew] = useState(!!note), [resumed, setResumed] = useState<string | null>(null)
+  const [anew, setAnew] = useState(!!note), [agreed, setAgreed] = useState(false)
+  // agreed：换新前那次确认（点了“安装”）；重新连接就作废，要再点一次
   const resume = session || busy || box || anew || recovery.pending || recovery.error ? undefined
     : wanted ? unfinished.find(item => item.gateway_id === wanted.gateway_id)
       : (!another && unfinished.find(item => item.phase === 'WAITING_DEVICE')) || unfinished.find(item => item.phase !== 'WAITING_DEVICE')
-  useEffect(() => { if (resume) { setResumed(resume.id); flow.selectSession(resume) } }, [resume?.id])
-  const detect = () => flow.detect(wanted)
-  function installThis() { setAnew(true); setTyped(null); onForget(); flow.selectSession(null); flow.detect() }
+  useEffect(() => { if (resume) { setAgreed(false); flow.selectSession(resume) } }, [resume?.id])
+  const detect = () => { setAgreed(false); flow.detect(wanted) }
+  function installThis() { setAnew(true); setAgreed(false); setTyped(null); onForget(); flow.selectSession(null); flow.detect() }
   // 已经登记的、上次结果不明的用原来的名称，不能改；别的情况同一台断开再连也留着填过的
   const registered = session?.name ?? (lookup?.state === 'RESTARTABLE' ? undefined : recovery.pending?.body.name)
   const name = registered ?? (typed && typed.uid === (box?.uid ?? typed.uid) ? typed.text : null) ?? (lookup?.state === 'RESTARTABLE' ? lookup.name : old?.name ?? placeName(place).slice(0, 118) + '盒子')
@@ -202,7 +203,7 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
   function submit(event: FormEvent) {
     event.preventDefault()
     if (!name.trim()) { setNameError('请填盒子名称'); return }
-    setNameError(''); setResumed(null)
+    setNameError(''); setAgreed(true)
     flow.start(name)
   }
   const supported = usable(flow.serialSupported)
@@ -216,9 +217,9 @@ function InstallBox({ client, org, user, access, place, old, wanted, onForget, a
   const actions = (children: ReactNode) => <div className="add-box-actions">{children}</div>
 
   const scrap = old?.disposition === 'SCRAPPED' && <p className="add-box-error">旧盒子会报废，不能恢复</p>
-  // 接回来的那台不一定是为换新装的，问过再换
-  if (old && !placed && ready && resumed === session?.id) return <>
-    <p role="status">“{session.name}”装好了</p>
+  // 没点过就自己上线的（接回来的、刚插上的），不一定是为换新装的，问过再换
+  if (old && !placed && ready && !agreed) return <>
+    <p role="status">“{session?.name}”装好了</p>
     {scrap}
     {actions(<Button variant="primary" onClick={() => setPlaced(ready)}>用这台换</Button>)}
   </>

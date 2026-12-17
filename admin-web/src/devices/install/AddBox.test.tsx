@@ -381,3 +381,34 @@ it('甲在等上线时再装一台：重新选塘，乙登记成新的，甲的�
   expect(sent.filter(path => path.includes('/session-b/'))).toHaveLength(4)
   expect(sent.some(path => path.includes('/session-a'))).toBe(false)
 })
+it('名单没读到、插上正在等上线的盒子，它自己上线了：没点过按钮就不换', async () => {
+  server = session({ gateway_id: ids.otherBox, name: '新盒子', phase: 'WAITING_DEVICE', version: 6 })
+  lookup = { state: 'IN_PROGRESS_MINE', session_id: ids.session, unit_id: ids.unit, unit_name: '1 号塘' }
+  const before = read.getMockImplementation()!
+  let offline = true
+  read.mockImplementation(async (path: string) => { if (offline && path.startsWith('/gateway-onboardings?')) throw new Error('断网'); return before(path) })
+  open(`&replace=${ids.box}&old_disposition=SCRAPPED`); await connect()
+  expect(await button('接着装')).toBeVisible()
+  move('READY'); offline = false
+  const go = await screen.findByRole('button', { name: '用这台换' }, { timeout: 7000 })
+  expect(screen.getByText('旧盒子会报废，不能恢复')).toBeVisible()
+  expect(request.mock.calls.some(([path]) => path === '/device-replacements')).toBe(false)
+  fireEvent.click(go)
+  await waitFor(() => expect(request).toHaveBeenCalledWith('/device-replacements', 'POST', expect.objectContaining({ old_disposition: 'SCRAPPED' })))
+}, 12000)
+it('名单外的旧 ED1：存储不够在登记前就说；后台没核对通过也不说成插错，不多登记', async () => {
+  serial = makeSerial('HaaS506-ED1 module V2.9.9 with ESP32S3')
+  const probe = serial.probe as ReturnType<typeof vi.fn>, found = await probe()
+  probe.mockResolvedValue({ ...found, free_bytes: 1000 })
+  const first = open(); await connect()
+  expect(await screen.findByText('盒子剩余存储不够，不能安装。')).toBeVisible()
+  expect(calls).toEqual([])
+  first.unmount(); serial = makeSerial('HaaS506-ED1 module V2.9.9 with ESP32S3')
+  override.probe = () => { throw Object.assign(new Error(), { reasonCode: 'ONBOARDING_DEVICE_NOT_COMPATIBLE' }) }
+  open(); await connect(); fireEvent.click(await button('安装'))
+  expect(await screen.findByText('盒子的型号或剩余存储没有通过核对，不能安装，请联系平台。')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '改装这一台' })).not.toBeInTheDocument()
+  fireEvent.click(await button('接着装'))
+  await waitFor(() => expect(calls).toEqual(['gateway-onboardings', 'probe', 'probe']))
+  expect(await screen.findByText(/没有通过核对/)).toBeVisible()
+})
