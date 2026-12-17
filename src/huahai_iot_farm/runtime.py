@@ -18,10 +18,10 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
     """各能力独立配置；私密文件有效也不代表调用或发送已发生。"""
     if task not in {
         None, "evaluate", "notifications", "weather", "pond-map", "quality-reports", "lab-documents",
-        "koi-routine", "kb-recognition", "ai-reports",
+        "koi-routine", "kb-recognition", "ai-reports", "camera-routine",
     }:
         raise ValueError("运行任务类型无效")
-    if task == "evaluate":
+    if task in {"evaluate", "camera-routine"}:  # 只读写本库，不装配外部服务
         return {}
     from .billing_meter import farm_transport
     from .pond_map_provider import build_pond_map_provider_from_env
@@ -185,6 +185,18 @@ def protected_file(environment_name: str, *, maximum_bytes: int = 65_536) -> byt
         raise RuntimeError(f"{environment_name} content is invalid")
     return value
 
+
+
+def camera_storage_root():
+    """摄像头照片目录（收图服务写、这里只读），可以不设。启动时只核对是绝对路径：目录在数据盘上，
+    数据盘出事不能让整个后台起不来；目录本身在每次看照片时核对（camera_section.photo_path）。"""
+    raw = os.getenv("HUAI_FARM_CAMERA_STORAGE_ROOT", "")
+    if not raw:
+        return None
+    root = Path(raw)
+    if not root.is_absolute():
+        raise RuntimeError("HUAI_FARM_CAMERA_STORAGE_ROOT must be an absolute directory")
+    return root
 
 
 def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_environment=True, task=None):
@@ -530,7 +542,7 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             require_contract(connection)
     return FarmService(
         PostgresFarmRepository(connect, metric_catalog_loader=load_farm_metric_catalog),
-        private_storage_root=storage, iot_reader=FarmIotReader(connect),
+        private_storage_root=storage, camera_storage_root=camera_storage_root(), iot_reader=FarmIotReader(connect),
         load_alert_provider_from_environment=False,
         # 预警的服务号/短信通道只在 API 与通知任务里启用；其他任务不读这些私密文件。
         load_alert_channels_from_environment=task in {None, "notifications"},
