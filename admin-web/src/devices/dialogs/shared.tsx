@@ -94,8 +94,10 @@ export const explained = <T,>(request: Promise<T>, texts: Record<string, string>
 })
 
 /** 设置没能马上存到盒子时的说法：登记已经好了，不用重做。 */
-export const changeText = (change: BoxChange | true, done: string) =>
-  change !== true && change.boxes.some(box => box.pending_reason) ? done + '，盒子上线后会收到新设置' : done
+export function changeDone(change: BoxChange | true, done: string): [string, { pending: boolean }] {
+  const pending = change !== true && change.boxes.some(box => box.pending_reason)
+  return [pending ? done + '，盒子上线后会收到新设置' : done, { pending }]
+}
 
 /** 几份版本合在一起，同一台设备只带一次。 */
 export const mergeExpected = (...parts: Array<Expected[] | null | undefined>): Expected[] =>

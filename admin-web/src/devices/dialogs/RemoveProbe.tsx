@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { TRY_AGAIN, useCommand } from '../../useCommand'
 import { devicesApi, type BoxChange, type RemovalBody } from '../devices.api'
 import type { BoxDialogProps } from './dialogProps'
-import { changeText, DialogForm, explained, Option, useFreshDetail } from './shared'
+import { changeDone, DialogForm, explained, Option, useFreshDetail } from './shared'
 
 const REASONS: Array<[RemovalBody['reason_code'], string]> = [['BROKEN', '坏了'], ['UNUSED', '不用了']]
 
@@ -17,7 +17,7 @@ export function RemoveProbeDialog({ client, org, detail, probe, onClose, onDone 
     const body: RemovalBody = { reason_code, reason, expected: latest.expected ?? [] }
     const result = await run<BoxChange | true>(key => explained(devicesApi.removeProbe(client, org, probe.device_id, body, key)),
       async () => (await reread()).probes.some(item => item.device_id === probe.device_id) ? undefined : true)
-    if (result) onDone(changeText(result, '已经取下'))
+    if (result) onDone(...changeDone(result, '已经取下'))
   }
   return <DialogForm title="取下探头" description={`${detail.box.name} / ${probe.name}`} submitLabel="取下" danger disabled={!code} busy={busy} uncertain={uncertain} error={error} onSubmit={() => { void submit() }} onClose={onClose}>
     <div className="devices-options" role="radiogroup" aria-label="为什么取下">{REASONS.map(([value, label]) => <Option key={value} name="remove-reason" value={value} title={label} checked={code === value} onSelect={setCode} />)}</div>

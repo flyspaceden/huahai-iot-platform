@@ -60,15 +60,15 @@ function Progress({ client, org, detail, value, touched, onChange, onClose, onDo
       onChange(await devicesApi.replacement(client, org, replacement_id))
       return undefined
     })
-    if (next?.state === 'CANCELLED') onDone('已取消，没有换')
+    if (next?.state === 'CANCELLED') onDone('已取消，没有换', { pending: false })
     else if (next) onChange(next)
   }
-  const close = () => done ? onDone(message) : state === 'CANCELLED' ? onDone('已取消，没有换') : touched ? onDone('还没换完，可以接着做') : onClose()
+  const close = () => done ? onDone(message, { pending: false }) : state === 'CANCELLED' ? onDone('已取消，没有换', { pending: false }) : touched ? onDone('还没换完，可以接着做', { pending: true }) : onClose()
   // 探头一开始搬就不能取消，由后端把关；这里先不给按钮
   const cancellable = state === 'OPEN' && !steps.some(step => step.done && ['MOVE_PROBES', 'SAVE_NEW'].includes(step.code))
   return <DialogForm title={title} description={detail.box.name} closeLabel="关闭" submitLabel={done ? '看新盒子' : state === 'OPEN' ? '接着做' : undefined} busy={busy} uncertain={uncertain} error={error}
     actions={cancellable && !busy && !uncertain && <Button variant="text" onClick={() => { void act(devicesApi.cancelReplacement) }}>不换了</Button>}
-    onSubmit={() => { if (done) { onDone(message); openDevice(value.new_gateway_id) } else void act(devicesApi.continueReplacement) }} onClose={close}>
+    onSubmit={() => { if (done) { onDone(message, { pending: false }); openDevice(value.new_gateway_id) } else void act(devicesApi.continueReplacement) }} onClose={close}>
     <ol className="device-dialog-steps" aria-label="换盒进度">{steps.map(step => <li key={step.code} data-done={step.done}><span>{step.label}</span><Pill tone={step.done ? 'ok' : 'neutral'}>{step.done ? '做完了' : '还没做'}</Pill></li>)}</ol>
     {state === 'CANCELLED' && <p>已取消，没有换。</p>}
     {blocked && !done && <p role="note">{blocked.text}</p>}

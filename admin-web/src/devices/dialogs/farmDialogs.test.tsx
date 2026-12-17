@@ -98,7 +98,7 @@ it('取下探头：二选一原因，不问时间', async () => {
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   await pick(/^坏了/)
   click('取下')
-  await waitFor(() => expect(view.onDone).toHaveBeenCalledWith('已经取下'))
+  await waitFor(() => expect(view.onDone).toHaveBeenCalledWith('已经取下', { pending: false }))
   expect(view.posts()[0]).toEqual([`/collection/sensor-assets/${ids.probe}/removals`, 'POST', { client_command_id: expect.any(String), reason_code: 'BROKEN', reason: '坏了', expected: probe.expected }])
 })
 
@@ -114,7 +114,7 @@ describe('换到别的盒子', () => {
     expect(screen.getAllByRole('radio')).toHaveLength(1)
     await waitFor(() => expect(screen.getByRole('button', { name: '换过去' })).toBeEnabled())
     click('换过去')
-    await waitFor(() => expect(view.onDone).toHaveBeenCalledWith('已经换好，盒子上线后会收到新设置'))
+    await waitFor(() => expect(view.onDone).toHaveBeenCalledWith('已经换好，盒子上线后会收到新设置', { pending: true }))
     const body = view.posts()[0][2]
     expect(body).toMatchObject({ target_gateway_id: ids.otherBox })
     expect(body).not.toHaveProperty('target_modbus_address')
@@ -156,7 +156,7 @@ describe('换一台新盒子', () => {
     expect(view.posts()[0][2]).toMatchObject({ old_gateway_id: ids.box, new_gateway_id: spare.gateway_id, old_disposition: 'SCRAPPED', order_id: ids.order })
     click('接着做')
     fireEvent.click(await screen.findByRole('button', { name: '看新盒子' }))
-    expect(view.onDone).toHaveBeenCalledWith('换好了，探头和设置已搬到新盒子')
+    expect(view.onDone).toHaveBeenCalledWith('换好了，探头和设置已搬到新盒子', { pending: false })
     expect(new URLSearchParams(window.location.search).get('device_id')).toBe(ids.otherBox)
   })
 

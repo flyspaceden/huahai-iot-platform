@@ -5,7 +5,7 @@ import { TRY_AGAIN, useCommand } from '../../useCommand'
 import { devicesApi, isBox, type BoxChange, type BoxRow, type BoxState, type RelocationBody } from '../devices.api'
 import { stateTone } from '../stateTone'
 import type { BoxDialogProps } from './dialogProps'
-import { changeText, DialogForm, explained, freeAddress, mergeExpected, Option, Reading, useFreshDetail, useLoaded, validAddress } from './shared'
+import { changeDone, DialogForm, explained, freeAddress, mergeExpected, Option, Reading, useFreshDetail, useLoaded, validAddress } from './shared'
 
 const ONLINE: BoxState[] = ['NORMAL', 'PROBE_NO_DATA', 'NO_PROBE', 'NEEDS_REVIEW']
 
@@ -41,7 +41,7 @@ export function MoveProbeDialog({ client, org, detail, probe, onClose, onDone }:
       board.retry(); there.retry()
       return (await reread()).probes.some(item => item.device_id === probe.device_id) ? undefined : true
     })
-    if (result) onDone(changeText(result, '已经换好'))
+    if (result) onDone(...changeDone(result, '已经换好'))
     // 没换成可能是那台盒子刚加了探头，重新看哪个地址空着
     else there.retry()
   }
