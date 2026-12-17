@@ -26,7 +26,7 @@ export function MoveProbeDialog({ client, org, detail, probe, onClose, onDone }:
   // 只看通信参数相同的那几路：别的路后端也不会放
   const here = fresh.technical?.buses.find(bus => bus.bus_id === latest.bus_id)
   const ports = here ? (there.data?.technical?.buses ?? []).filter(bus => (['baudrate', 'data_bits', 'parity', 'stop_bits'] as const).every(key => bus[key] === here[key])) : []
-  const usedOn = (busId: string) => (there.data?.probes ?? []).filter(item => item.bus_id === busId).map(item => item.address)
+  const usedOn = (busId: string) => (there.data?.probes ?? []).filter(item => item.bus_id === busId && item.device_id !== probe.device_id).map(item => item.address)
   const taken = ports.length > 0 && ports.every(port => usedOn(port.bus_id).includes(latest.address))
   const room = taken ? ports.map(port => ({ busId: port.bus_id, address: freeAddress(usedOn(port.bus_id)) })).find(item => item.address !== undefined) : undefined
   const address = typed ?? String(room?.address ?? '')
