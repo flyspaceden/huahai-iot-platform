@@ -43,6 +43,7 @@ def probe(age=MINUTE, *, name="溶氧探头", interval=30, enabled=True, channel
 
 NEVER = {"last_observed_at": None, "last_hello_at": None}
 BARE = {"has_probe": False, "last_observed_at": None}
+NEW = {**BARE, "ever_ready": False}
 OLD_SESSION = session("EXPIRED", left=-HOUR)
 
 
@@ -50,16 +51,20 @@ OLD_SESSION = session("EXPIRED", left=-HOUR)
     ("facts", "probes", "state", "text"),
     [
         ({"deployment": None, "retirement": {"disposition": "SCRAPPED"}}, [], "SCRAPPED", None),
-        ({**BARE, "session": session()}, [], "INSTALLING", "装机员正在装"),
-        ({**BARE, "session": session("INSTALLING", mine=True)}, [], "INSTALLING", "上次做到“写入程序”"),
+        ({**NEW, "session": session()}, [], "INSTALLING", "装机员正在装"),
+        ({**NEW, "session": session("INSTALLING", mine=True)}, [], "INSTALLING", "上次做到“写入程序”"),
         # 到点了、后台还没收尾：按过期，不再说有人正在装
-        ({**BARE, "session": session(left=-MINUTE)}, [], "INSTALLING", "上次做到“连上网络”"),
+        ({**NEW, "session": session(left=-MINUTE)}, [], "INSTALLING", "上次做到“连上网络”"),
         ({"auth_status": "QUARANTINED"}, [probe()], "ACCESS_STOPPED", "平台停了这台盒子的接入，数据进不来"),
         ({"deployment": None}, [], "NOT_INSTALLED", None),
         ({"last_hello_at": NOW - 7 * HOUR}, [probe(8 * HOUR)], "OFFLINE", "7 小时没有联系，先看电源和网络"),
         (NEVER, [probe(None)], "OFFLINE", "从来没有联系过，先看电源和网络"),
         ({"last_hello_at": NOW - 3 * HOUR}, [probe(8 * HOUR)], "DELAYED",
          "3 小时没有联系，恢复后数据会自己补上"),
+        # 装成过的盒子，后来又取消或过期一次：按联系时间说，不再是“安装中”
+        ({**BARE, "session": OLD_SESSION}, [], "NO_PROBE", "盒子已上线，还没有探头"),
+        ({**BARE, "session": session("CANCELLED"), "last_hello_at": NOW - 7 * HOUR}, [], "OFFLINE",
+         "7 小时没有联系，先看电源和网络"),
         (BARE, [], "NO_PROBE", "盒子已上线，还没有探头"),
         # 待核对的探头按塘成员拿不到，只有盒子上的标记
         ({"needs_review": True}, [], "NEEDS_REVIEW", "安装记录对不上"),

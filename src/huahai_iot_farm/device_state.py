@@ -59,8 +59,9 @@ def _box_code(box, probes, now) -> str:
     """从上往下判断，先满足哪条算哪条。"""
     if (box.retirement or {}).get("disposition") == "SCRAPPED":
         return "SCRAPPED"
-    # 有过探头或读数的盒子，旧的取消、过期会话不算“安装中”
-    if box.session and box.session.phase != "READY" and not box.has_probe and box.last_observed_at is None:
+    # 只给从没装成过的盒子：装成过、有过探头或读数的，后来取消或过期的接入不算“安装中”
+    unfinished = box.session and box.session.phase != "READY" and not box.ever_ready
+    if unfinished and not box.has_probe and box.last_observed_at is None:
         return "INSTALLING"
     if box.auth_status in {"QUARANTINED", "REVOKED"}:
         return "ACCESS_STOPPED"
@@ -160,7 +161,7 @@ def onboarding(box, now) -> dict | None:
     return {
         "session_id": str(session.session_id), "step": session.step, "mine": session.mine,
         "actor_name": session.actor_name, "expires_at": session.expires_at,
-        "restartable": session.phase in {"CANCELLED", "EXPIRED"} and not box.ever_ready
+        "restartable": session.phase in {"CANCELLED", "EXPIRED"}
         and bool(box.deployment) and box.auth_status in {"PENDING", "ACTIVE"},
     }
 
