@@ -15,7 +15,7 @@ from test_camera_registry_postgres import camera, make_box
 from test_insurer_records_postgres import _stock
 from test_koi_fast_series_045_postgres import gateway
 
-from huahai_iot_farm import bases
+from huahai_iot_farm import bases, device_board
 from huahai_iot_farm import collection_models as cm
 from huahai_iot_farm import collection_repository as collection_repo
 from huahai_iot_farm import collection_service as collection
@@ -54,8 +54,8 @@ def add_box(ins, unit_id, name, *, seen=True, cancelled=False):  # noqa: F811
             )
         c.execute(
             "INSERT INTO farm.gateway_pond_targets(organization_id,station_id,unit_id,gateway_id,recorded_by,"
-            "onboarding_id) VALUES(%s,%s,%s,%s,%s,%s)",
-            (ins.org, ins.station, unit_id, box, ins.admin, session),
+            "onboarding_id,recorded_at) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+            (ins.org, ins.station, unit_id, box, ins.admin, session, now - timedelta(hours=3)),
         )
     return box, configs[1]["config"]
 
@@ -67,7 +67,7 @@ def register_probe(ins, box, config):  # noqa: F811
             client_command_id=uuid4(), reason="测试登记",
             expected=collection_repo.expected(tx, {("GATEWAY", box)}),
             gateway_id=box, config_revision=1, technical_asset_id=config["devices"][0]["asset_id"],
-            occurred_at=datetime.now(UTC), name="溶氧探头"))
+            occurred_at=datetime.now(UTC) - timedelta(hours=2), name="溶氧探头"))
 
     ins.repository().run(UUID(ins.s.ids.people["超管"]), UUID(ins.org), apply)
 
@@ -82,12 +82,14 @@ class InsurerStandIn:
     def get(self, url):
         ins = self.ins  # noqa: F811
         codes = CATEGORY_PERMISSIONS["PROFILE"] | CATEGORY_PERMISSIONS["DEVICES"]
-        tail = url.split("/bases", 1)[1].strip("/")
+        if url.endswith("/device-board"):
+            read = device_board.devices
+        else:
+            tail = url.split("/bases", 1)[1].strip("/")
+            read = (lambda tx: bases.detail(tx, tail)) if tail else bases.listing
         view = InsurerView(ins.insurer["insurer_id"], (ins.pond_a,), codes)
         try:
-            ins.repository().run(ins.person, ins.org,
-                                 lambda tx: bases.detail(tx, tail) if tail else bases.listing(tx),
-                                 insurer_view=view, read_only=True)
+            ins.repository().run(ins.person, ins.org, read, insurer_view=view, read_only=True)
         except FarmError as error:
             return SimpleNamespace(status_code=error.status)
         return SimpleNamespace(status_code=200)
@@ -148,19 +150,37 @@ def test_owner_sees_places_and_box_state(places):
     path = places.path
     base = by_id(data(places.owner.get(path("/bases"))), places.station)
     assert (base["pond_count"], base["field_count"]) == (2, 1)
-    assert base["boxes"] == {"total": 2, "attention": 1}
+    assert base["boxes"] == {"total": 2, "attention": 2}
     detail = data(places.owner.get(path(f"/bases/{places.station}")))
     assert unit(detail, "荔枝一区")["crop_name"] == "荔枝"
     assert unit(detail, "1号塘")["raising"] == "南美白对虾"
     assert unit(detail, "1号塘")["boxes"][0]["attention"] is True and detail["whole_station"] is True
     # 盒子自己正常、探头没数据：说的是探头的状态
-    assert unit(detail, "1号塘")["boxes"][0]["label"] == "从未收到数据"
-    assert unit(detail, "荔枝一区")["boxes"][0]["label"] == "正常"
+    assert unit(detail, "1号塘")["boxes"][0]["label"] == "探头没数据"
+    assert unit(detail, "1号塘")["boxes"][0]["state_text"] == "溶氧探头没有读数"
+    assert unit(detail, "荔枝一区")["boxes"][0]["label"] == "待加探头"
     assert unit(detail, "2号塘")["boxes"] == []  # 取消接入的不列
     assert unit(detail, "1号塘")["cycle_open"] is True and unit(detail, "2号塘")["cycle_open"] is False
     assert detail["weather_sources"] == 1
     # 有塘的组和还没有塘的组都列
     assert {"单独一组", "空组"} <= {g["name"] for g in detail["groups"]}
+
+
+def test_device_board_agrees_with_the_base_list_and_page(places):
+    path = places.path
+    for person in (places.owner, places.group_member):
+        board = {item["gateway_id"]: item for item in data(person.get(path("/device-board")))["items"]
+                 if item["kind"] == "GATEWAY"}
+        detail = data(person.get(path(f"/bases/{places.station}")))
+        shown = {box["gateway_id"]: box for u in detail["units"] for box in u["boxes"]}
+        placed = {key: item for key, item in board.items() if item["unit_id"]}
+        assert shown and shown.keys() == placed.keys()  # 取消接入的盒子两边都没有
+        for key, box in shown.items():
+            assert (box["state"], box["label"], box["attention"]) == tuple(
+                placed[key][field] for field in ("state", "state_label", "attention"))
+        counted = {"total": len(placed), "attention": sum(item["attention"] for item in placed.values())}
+        assert detail["boxes"] == counted
+        assert by_id(data(person.get(path("/bases"))), places.station)["boxes"] == counted
 
 
 def test_group_member_sees_only_own_ponds(places):
@@ -197,6 +217,7 @@ def test_unreachable_bases_are_not_found(places):
     assert places.group_member.get(path(f"/bases/{places.other_station}")).status_code == 404
     assert places.owner.get(path(f"/bases/{places.foreign_station}")).status_code == 404
     assert places.insurer.get(path("/bases")).status_code == 404
+    assert places.insurer.get(path("/device-board")).status_code == 404
     assert places.insurer.get(path(f"/bases/{places.station}")).status_code == 404
     # 保险人员本人没有公司会话：所有公司路由统一在进门处 403
     assert places.insurer_person.get(path("/bases")).status_code == 403
