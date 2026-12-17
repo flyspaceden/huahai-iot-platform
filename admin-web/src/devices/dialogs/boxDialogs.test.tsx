@@ -1,9 +1,10 @@
 // 盒子页走后台接口的弹窗：升级、改通信参数、改探头地址。
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { FarmClient } from '../../api/farm'
 import type { CollectionConfig } from '../../collectionConfig'
 import { boxDetail, ids, probeDetail } from '../../test/devicesMock'
 import { BusParamsDialog } from './BusParams'
+import type { AddressProfile } from '../devices.api'
 import { ChangeAddressDialog } from './ChangeAddress'
 import { UpgradeDialog } from './Upgrade'
 
@@ -79,10 +80,9 @@ it('改通信参数：先检查再存，这一路的探头位置版本加一', a
 })
 
 describe('改探头地址', () => {
-  const models = (address_profile: string | null) => ({ published: [{ organization_id: ids.org, model_name: 'A', template: { template_id: 'test-water-a', version: 1 }, address_profile }] })
-  const open = (profile: string | null, task: unknown = null, devices = configuration.devices) => {
-    answer({ '/configuration': { ...snapshot, payload: JSON.stringify({ schema: 1, revision: 4, ...configuration, devices }) }, '/address-changes': task, '/sensor-model-templates': models(profile) })
-    render(<ChangeAddressDialog {...props} probe={probeDetail()} />)
+  const open = (address_profile: AddressProfile | null, task: unknown = null, devices = configuration.devices) => {
+    answer({ '/configuration': { ...snapshot, payload: JSON.stringify({ schema: 1, revision: 4, ...configuration, devices }) }, '/address-changes': task })
+    render(<ChangeAddressDialog {...props} probe={probeDetail({ address_profile })} />)
   }
   const task = { request_id: 'r', profile_id: 'LD758C_ID_0064_V1', bus_id: 'rs485-1', old_address: 1, new_address: 5, config_revision: 4 }
 
@@ -102,6 +102,23 @@ describe('改探头地址', () => {
     expect(screen.getByRole('button', { name: '改地址' })).toBeDisabled()
     fireEvent.click(screen.getByRole('checkbox'))
     await waitFor(() => expect(screen.getByRole('button', { name: '改地址' })).toBeEnabled())
+  })
+
+  it('型号已经收起、公司选不到了：在用的探头仍能改，上次没存完的也能接着存', async () => {
+    const hidden = (path: string) => path.startsWith('/sensor-model-templates') ? { published: [], drafts: [] } : undefined
+    const start = (saved: unknown) => {
+      open('LD758C_ID_0064_V1', saved)
+      const before = api.read.getMockImplementation()!
+      api.read.mockImplementation(async (path: string) => hidden(path) ?? before(path))
+    }
+    start(null)
+    expect(await screen.findByLabelText('改成')).toHaveValue('3')
+    cleanup()
+    start({ ...task, status: 'APPLIED' })
+    expect(await screen.findByText(/盒子设置还没存/)).toBeInTheDocument()
+    api.mutate.mockResolvedValue({ revision: 5 })
+    click('再存一次')
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('地址已改成 5，要重新校准'))
   })
 
   it('上次结果不确定：打开就是核对，不能再写', async () => {

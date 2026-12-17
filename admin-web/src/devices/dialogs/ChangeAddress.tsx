@@ -2,12 +2,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from '../../api'
 import { usePondApi } from '../../AdminPondContext'
-import type { PublishedModel } from '../../collectionConfig'
 import { Button, NumberField } from '../../design'
 import SensorAddressMaintenance from '../../SensorAddressMaintenance'
 import { diagnosticBlock, diagnosticRequestError, runDiagnosticRead } from '../../sensorDiagnosticRead'
 import { TRY_AGAIN, useCommand } from '../../useCommand'
-import type { ModelExtras } from '../devices.api'
 import { readBoxConfiguration } from './boxConfiguration'
 import type { BoxDialogProps } from './dialogProps'
 import { DialogForm, explained, freeAddress, InBoxPond, Reading, useLoaded, validAddress } from './shared'
@@ -25,16 +23,12 @@ const UNSAVED = '探头地址已经改好，盒子设置还没存，现在读不
 const MAYBE = '探头地址可能已经改了，盒子设置还没存，请再点“改地址”核对'
 const TEXT = { MODBUS_ADDRESS_CONFLICT: '这一路上已经有这个地址的探头。', SCOPE_FORBIDDEN: '没有权限存盒子设置，请联系公司负责人。', ROLE_FORBIDDEN: '没有权限存盒子设置，请联系公司负责人。' }
 
-function ChangeAddress({ org, detail: { box, unit }, probe, onClose, onDone }: BoxDialogProps) {
+function ChangeAddress({ detail: { box, unit }, probe, onClose, onDone }: BoxDialogProps) {
   const api = usePondApi(), gateway = box.gateway_id, path = `/gateways/${encodeURIComponent(gateway)}/address-changes`
   const loaded = useLoaded(async () => {
-    const [saved, task, models] = await Promise.all([
-      readBoxConfiguration(api, gateway), api.read<Task | null>(path),
-      adminApi.read<{ published: Array<PublishedModel & Partial<ModelExtras>> }>(`/sensor-model-templates?organization_id=${encodeURIComponent(org)}&summary=true`),
-    ])
-    const profile = models.published.find(model => model.template.template_id === probe?.template_id && model.template.version === probe.template_version)?.address_profile ?? null
-    return { saved, task, profile }
-  }, [gateway, org, probe?.asset_id])
+    const [saved, task] = await Promise.all([readBoxConfiguration(api, gateway), api.read<Task | null>(path)])
+    return { saved, task }
+  }, [gateway, probe?.asset_id])
   const [typed, setTyped] = useState<string | null>(null), [picked, setPicked] = useState<number | null>(null), [invalid, setInvalid] = useState('')
   /** 不接着上次那条，从头挑地址。 */
   const [ignored, setIgnored] = useState('')
@@ -49,7 +43,7 @@ function ChangeAddress({ org, detail: { box, unit }, probe, onClose, onDone }: B
 
   const frame = { title: '改探头地址', description: `${box.name} / ${probe.name}`, onClose }
   if (!loaded.data) return <DialogForm {...frame}><Reading {...loaded} /></DialogForm>
-  const { saved: { configuration, revision, applied }, task, profile } = loaded.data
+  const { saved: { configuration, revision, applied }, task } = loaded.data, profile = probe.address_profile
   const device = configuration.devices.find(item => item.asset_id === probe.asset_id)
   if (!profile || !device) return <DialogForm {...frame}><p>{profile ? '盒子的设置里没有这只探头。' : '这种探头不能在这里改地址。'}</p></DialogForm>
 

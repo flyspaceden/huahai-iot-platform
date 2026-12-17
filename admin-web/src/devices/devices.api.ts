@@ -76,6 +76,8 @@ export type ProbeDetail = ProbeRow & {
   /** 采集配置里的技术编号；device_id 是实物编号，取下、换盒用 device_id。 */
   asset_id: string
   bus_id: string; address: number; model: string; template_id: string; template_version: number
+  /** 怎么改地址；型号已经收起、公司选不到了也给。为空的不能在这里改。 */
+  address_profile: AddressProfile | null
   channels: Array<{ channel_id: string; metric_code: number; label: string; enabled: boolean }>
   calibrations: Array<{ channel_id: string; performed_at: string; due_at: string | null; outcome: string }>
 }
