@@ -80,6 +80,30 @@ it.each(ROUTES)('%s：没存上换了地址再试，接着用建好的测点', a
   expect(server.state.devices.map(device => device.modbus_address)).toEqual([1, 6])
 })
 
+it('首次配置：换了型号以后，上一个任务迟到的重读不算', async () => {
+  const installer = start(equipmentAccess), wanted = await draft(installer, 6, 'ph-b')
+  server.state.fail.save = { error: { reasonCode: 'MODBUS_ADDRESS_CONFLICT', status: 409 } }
+  await expect(installer.submit(await draft(installer), 'k')).rejects.toBeDefined()
+  const gate = () => { let open!: () => void; return { wait: new Promise<void>(resolve => { open = resolve }), open } }
+  const reread = gate(), preview = gate()
+  api.read.mockImplementation(async (path: string) => {
+    const value = await server.read(path)
+    if (path.startsWith('/sensor-initializations/')) await reread.wait
+    return value
+  })
+  api.mutate.mockImplementation(async (...args: Parameters<typeof server.mutate>) => {
+    const value = await server.mutate(...args)
+    if (args[0].endsWith('/preview')) await preview.wait
+    return value
+  })
+  const late = installer.options(), sent = installer.submit(wanted, 'k2')
+  await vi.waitFor(() => expect(steps().filter(step => step === 'preview')).toHaveLength(2))
+  reread.open(); await late
+  preview.open()
+  expect(await sent).toEqual(wanted)
+  expect(api.mutate.mock.calls.at(-1)![0]).toBe(`/sensor-initializations/${server.state.job!.initialization_id}/save`)
+})
+
 it.each(ROUTES)('%s：别人刚改过要重读；其实已经存上的算成功', async (_, access) => {
   const installer = start(access), wanted = await draft(installer)
   const code = access === ownerAccess ? 'CONFIG_VERSION_CONFLICT' : 'SENSOR_INITIAL_VERSION_CONFLICT'

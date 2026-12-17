@@ -44,10 +44,10 @@ export function probeServer(detail: BoxDetail = boxDetail(), buses = ['rs485-1']
     if (step === 'create') {
       const used = serverModels.find(item => item.template_id === body.template_id)!
       const { template_id, version, model_name, manufacturer, outputs } = used
-      return state.job = { ...initialJob, ...scope, name: body.name, point: { point_id: body.point_id, name: body.name }, model: { template_id, version, model_name, manufacturer, outputs } }
+      return state.job = { ...initialJob, ...scope, initialization_id: `95000000-0000-4000-8000-00000000000${state.calls.filter(call => call.step === 'create').length}`, name: body.name, point: { point_id: body.point_id, name: body.name }, model: { template_id, version, model_name, manufacturer, outputs } }
     }
     const next = { bus_id: body.bus_id, modbus_address: body.modbus_address, interval_seconds: body.interval_seconds, enabled_channel_keys: body.enabled_channel_keys }
-    if (step === 'preview') return body.desired ? {} : { ...initialPreview, ...scope, new_device_config: next }
+    if (step === 'preview') return body.desired ? {} : { ...initialPreview, ...scope, initialization_id: state.job!.initialization_id, new_device_config: next }
     if (body.desired) state.devices = (body.desired as { devices: Body[] }).devices
     else {
       state.job = { ...state.job, phase: 'CONFIGURED', version: 2, new_device_config: next, configuration: { base_revision: 4, target_revision: 5, reported_revision: 4, sync_status: 'WAITING_DEVICE', application_state: 'WAITING_DEVICE' } }

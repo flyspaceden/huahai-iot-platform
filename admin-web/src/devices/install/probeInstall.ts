@@ -192,7 +192,12 @@ function firstSetup(detail: BoxDetail, { client, org, api }: Deps): ProbeInstall
   /** 建好的任务和它的型号；没存上时换了编号再试也接着用它。 */
   let job: InitialJob | null = null, jobModel: ProbeModel | null = null
   let attempt: { key: string; request?: InitialRequest; preview?: InitialPreview } | null = null
-  const reread = async () => { if (job) job = parseInitialJob(await api.read<unknown>(taskPath(job)), scope) }
+  const reread = async () => {
+    if (!job) return
+    const next = parseInitialJob(await api.read<unknown>(taskPath(job)), scope)
+    // 读的时候可能已经换了型号、另建了任务，或这个任务刚存上：迟到的旧资料不要
+    if (next.initialization_id === job.initialization_id && next.version >= job.version) job = next
+  }
   const added = (): ProbeDraft | undefined => job && job.phase !== 'DRAFT' ? { model: jobModel!, busId: job.new_device_config!.bus_id, address: job.new_device_config!.modbus_address } : undefined
   const fits = (task: InitialJob, model: ProbeModel, point: InitialPoint) => task.model.template_id === model.template_id && task.model.version === model.version && task.point.point_id === point.point_id
   return {
