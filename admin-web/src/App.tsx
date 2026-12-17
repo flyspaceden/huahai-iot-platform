@@ -30,7 +30,7 @@ import { ScopeBar, StationSelect, defaultStation, rememberStation, rememberedSta
 import { GUIDE_QUERY_KEYS, clearProbeProgress } from './deviceBoard/addProbeProgress'
 import { cellSearchText } from './formValues'
 import DemoCapabilities from './DemoCapabilities'
-import AdminSidebar, { adminNavGroups, adminPageHref, adminPageAllowed, farmSidePages, initialAdminPage, retiredAdminPage, type AdminPage } from './AdminSidebar'
+import AdminSidebar, { adminNavGroups, adminPageHref, adminPageAllowed, farmSidePages, hiddenPages, initialAdminPage, retiredAdminPage, type AdminPage } from './AdminSidebar'
 import RetiredFeature from './RetiredFeature'
 import type { BoxReady } from './deviceBoard/InstallWizard'
 import { useOnboardingCompanies, useStationCompany } from './deviceBoard/companyScope'
@@ -60,6 +60,11 @@ const routeCode = {
   PlacesWorkspace: () => import('./places/PlacesWorkspace'),
   PondBoardWorkspace: () => import('./pondBoard/PondBoardWorkspace'),
   DeviceBoardWorkspace: () => import('./deviceBoard/DeviceBoardWorkspace'),
+  DevicesWorkspace: () => import('./devices/DevicesWorkspace').then(module => ({ default: module.DevicesWorkspace })),
+  AddWeather: () => import('./devices/install/AddWeather').then(module => ({ default: module.AddWeather })),
+  ProbeModels: () => import('./platformOps/ProbeModels').then(module => ({ default: module.ProbeModels })),
+  AppVersions: () => import('./platformOps/AppVersions').then(module => ({ default: module.AppVersions })),
+  AccessCheck: () => import('./platformOps/AccessCheck').then(module => ({ default: module.AccessCheck })),
   AddProbeGuide: () => import('./deviceBoard/AddProbeGuide'),
   InstallWizard: () => import('./deviceBoard/InstallWizard'),
   PeopleWorkspace: () => import('./peopleBoard/PeopleWorkspace'),
@@ -93,6 +98,11 @@ const FarmWorkspace = lazy(routeCode.FarmWorkspace)
 const PlacesWorkspace = lazy(routeCode.PlacesWorkspace)
 const PondBoardWorkspace = lazy(routeCode.PondBoardWorkspace)
 const DeviceBoardWorkspace = lazy(routeCode.DeviceBoardWorkspace)
+const DevicesWorkspace = lazy(routeCode.DevicesWorkspace)
+const AddWeather = lazy(routeCode.AddWeather)
+const ProbeModels = lazy(routeCode.ProbeModels)
+const AppVersions = lazy(routeCode.AppVersions)
+const AccessCheck = lazy(routeCode.AccessCheck)
 const AddProbeGuide = lazy(routeCode.AddProbeGuide)
 const InstallWizard = lazy(routeCode.InstallWizard)
 const PeopleWorkspace = lazy(routeCode.PeopleWorkspace)
@@ -122,7 +132,7 @@ function RouteContent({ children }: { children: React.ReactNode }) {
 
 type Page = AdminPage
 const pageCode: Partial<Record<Page, Array<() => Promise<unknown>>>> = {
-  farm: [routeCode.FarmWorkspace], ponds: [routeCode.PondBoardWorkspace], devices: [routeCode.DeviceBoardWorkspace], 'add-box': [routeCode.InstallWizard], 'add-probe': [routeCode.AddProbeGuide], people: [routeCode.PeopleWorkspace], 'company-settings': [routeCode.CompanySettingsPage], 'ai-membership': [routeCode.AiMembershipPage], roles: [routeCode.RoleSettingsPage], 'platform-settings': [routeCode.PlatformSettingsPage], insurers: [routeCode.InsurersPage], crops: [routeCode.CropsPage], billing: [routeCode.BillingPage],
+  farm: [routeCode.FarmWorkspace], ponds: [routeCode.PondBoardWorkspace], devices: [routeCode.DeviceBoardWorkspace], device: [routeCode.DevicesWorkspace], 'add-weather': [routeCode.AddWeather], 'probe-models': [routeCode.ProbeModels], 'app-versions': [routeCode.AppVersions], 'access-check': [routeCode.AccessCheck], 'add-box': [routeCode.InstallWizard], 'add-probe': [routeCode.AddProbeGuide], people: [routeCode.PeopleWorkspace], 'company-settings': [routeCode.CompanySettingsPage], 'ai-membership': [routeCode.AiMembershipPage], roles: [routeCode.RoleSettingsPage], 'platform-settings': [routeCode.PlatformSettingsPage], insurers: [routeCode.InsurersPage], crops: [routeCode.CropsPage], billing: [routeCode.BillingPage],
   alerts: [routeCode.AlertList], 'alert-settings': [routeCode.AlertSettings],
   stations: [routeCode.PlacesWorkspace], gateways: [routeCode.AssetWorkspace],
   'gateway-onboarding': [routeCode.GatewayOnboardingWorkspace], mqtt: [routeCode.MqttWorkspace],
@@ -443,7 +453,9 @@ function PondDeviceContent({page,station,data,user,pond,onPage,onRefresh}:{page:
  */
 const companyLevelPage = (page: Page) => companyPages.includes(page)
 /** 不需要管理数据的页面：直接用精简外壳，不读管理快照。 */
-const companyShellPages: readonly Page[] = [...farmSidePages, 'stations', 'roles', 'platform-settings', 'insurers', 'crops', 'billing', 'add-box', 'add-probe']
+const companyShellPages: readonly Page[] = [...farmSidePages, 'stations', 'roles', 'platform-settings', 'insurers', 'crops', 'billing', 'add-box', 'add-probe', 'add-weather', 'probe-models', 'app-versions', 'access-check']
+/** 选地方、加设备的引导页：没有基地数据也能打开，公司可以不是自己加入的。 */
+const guidePages: readonly Page[] = ['add-box', 'add-probe', 'add-weather']
 
 /** 有基地可看的公司；名字取公司资料或基地行，都没有时不显示编号。 */
 function companiesOfStations(data: AdminSnapshot): MyCompany[] {
@@ -602,6 +614,9 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
     adminApi.mode === 'api' ? <CompanyScope><CompanySettingsPage platformAdmin={platformAdmin} /></CompanyScope> : <section className="page-section"><h1>公司设置</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'ai-membership' ? (
     adminApi.mode === 'api' ? <CompanyScope><AiMembershipPage /></CompanyScope> : <section className="page-section"><h1>AI 会员</h1><p>请使用在线管理模式。</p></section>
+  ) : hiddenPages.some(([key]) => key === page) ? (
+    /* 在线模式走精简外壳，只有演示模式会到这里 */
+    <section className="page-section"><h1>{hiddenPages.find(([key]) => key === page)![1]}</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'devices' ? (
     adminApi.mode === 'api' ? <CompanyScope><DeviceBoardWorkspace user={user} onOpen={setPage} /></CompanyScope> : <section className="page-section"><h1>设备中心</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'add-box' || page === 'add-probe' ? (
@@ -676,7 +691,7 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onSelectCo
   const platformAdmin = isPlatformAdmin(user.roles)
   // 按基地取数的页面等管理数据读到后由完整外壳选；加盒子、加探头要先知道地址栏的基地属于哪家公司
   const shellPage = companyShellPages.includes(page)
-  const onboarding = useOnboardingCompanies(inheritedAccess, !adminPageAllowed(page, inheritedAccess, platformAdmin) ? null : page === 'add-box' ? 'gateway:create' : page === 'add-probe' ? 'sensor:create' : null)
+  const onboarding = useOnboardingCompanies(inheritedAccess, !adminPageAllowed(page, inheritedAccess, platformAdmin) ? null : page === 'add-box' ? 'gateway:create' : guidePages.includes(page) ? 'sensor:create' : null)
   const linked = useStationCompany(page === 'stations')
   const companyHeld = !shellPage || platformPages.includes(page) || onboarding.pending || linked.pending
   const { companyId: company, pending, options: companies } = useCompanyChoice({ hold: companyHeld, stationCompany: onboarding.stationCompany ?? linked.companyId, stationCompanies: onboarding.companies, userId: user.userId })
@@ -685,11 +700,13 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onSelectCo
   const scopedCompany = companies.length ? company : ''
   // 换公司后重新挂载页面，页面按地址栏的公司重新读取
   const [contentKey, setContentKey] = useState(0)
+  // 列表和盒子页之间切换不重新挂载
+  const contentId = `${page === 'device' ? 'devices' : page}-${contentKey}`
   const chooseCompany = (id: string) => {
     if (id === company || !onSelectCompany(id)) return
     setContentKey(value => value + 1)
-    // 加盒子、加探头选的基地属于原来的公司：回到设备中心；设备中心只认成员公司，选了别的公司就留在原页重选基地
-    if ((page === 'add-box' || page === 'add-probe') && !onboarding.companies.some(item => item.organization_id === id)) setPage('devices')
+    // 盒子、加设备时选的基地属于原来的公司：回到设备列表；列表只认成员公司，加设备时选了别的公司就留在原页重选基地
+    if (page === 'device' || guidePages.includes(page) && !onboarding.companies.some(item => item.organization_id === id)) setPage('devices')
     if (!shellPage && error) onRetry()
   }
   // 公司级页面在外壳层按合并权限放行（与完整外壳同一规则），每家公司的权限由页面自己判断
@@ -699,7 +716,7 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onSelectCo
   // 定下来的公司直接用列表里的名字；加盒子、加探头只显示页面用的那一家，还没定下来时不猜
   const chosen = companyHeld ? undefined : companies.find(item => item.organization_id === company)
   const onboardingName = companyNames.get(company) ?? ''
-  const topbarCurrent = chosen ? { id: chosen.organization_id, name: chosen.name } : page === 'add-box' || page === 'add-probe' ? { id: onboardingName && company, name: onboardingName }
+  const topbarCurrent = chosen ? { id: chosen.organization_id, name: chosen.name } : guidePages.includes(page) ? { id: onboardingName && company, name: onboardingName }
     : topbarCompany({ page, platformAdmin, companyId: company, names: companyNames, soleCompanyId: soleCompanyOf(user.roles, inheritedAccess), allowedCompanyIds: accessibleCompanyIds(inheritedAccess) })
   const topbarContext = topbarCurrent.name
   const stationId = new URLSearchParams(window.location.search).get('station_id') ?? undefined
@@ -729,7 +746,7 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onSelectCo
       <main id="main" tabIndex={-1} className={shellPage ? '' : 'empty-state'} aria-busy={!shellPage && !error}>
         {/* 退出失败等提示在所有页面都显示（包括农事/预警页面） */}
         {notice && <div className="toast" role="status">{notice}<button type="button" onClick={() => setNotice('')}>关闭</button></div>}
-        {!adminPageAllowed(page, access, platformAdmin) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : companyPending ? <p className="loading" role="status">正在读取公司…</p> : page === 'roles' ? <RouteContent key={`${page}-${contentKey}`}><RoleSettingsPage /></RouteContent> : page === 'platform-settings' ? <RouteContent key={`${page}-${contentKey}`}><PlatformSettingsPage /></RouteContent> : page === 'insurers' ? <RouteContent key={`${page}-${contentKey}`}><InsurersPage /></RouteContent> : page === 'crops' ? <RouteContent key={`${page}-${contentKey}`}><CropsPage /></RouteContent> : page === 'billing' ? <RouteContent key={`${page}-${contentKey}`}><BillingPage companyNames={companyNames} /></RouteContent> : page === 'people' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><PeopleWorkspace platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : page === 'company-settings' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><CompanySettingsPage platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : page === 'ai-membership' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><AiMembershipPage /></CompanyScope></RouteContent> : page === 'devices' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><DeviceBoardWorkspace user={user} onOpen={setPage} /></CompanyScope></RouteContent> : page === 'add-box' ? <RouteContent key={`${page}-${contentKey}`}><CompanyIdContext.Provider key={scopedCompany} value={scopedCompany}><InstallWizard user={user} onExit={() => setPage('devices')} onBoxReady={ready => continueToProbes(ready, setPage)} /></CompanyIdContext.Provider></RouteContent> : page === 'add-probe' ? <RouteContent key={`${page}-${contentKey}`}><CompanyIdContext.Provider key={scopedCompany} value={scopedCompany}><AddProbeGuide key={probeEntry} user={user} onExit={() => setPage('devices')} onAddBox={() => setPage('add-box')} /></CompanyIdContext.Provider></RouteContent> : page === 'stations' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><PlacesWorkspace roles={user.roles} onOpen={setPage} /></CompanyScope></RouteContent> : page === 'ponds' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><PondBoardWorkspace /></CompanyScope></RouteContent> : page === 'alerts' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><AlertList /></CompanyScope></RouteContent> : page === 'alert-settings' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><AlertSettings /></CompanyScope></RouteContent> : page === 'farm' ? <RouteContent key={`${page}-${contentKey}`}><CompanyScope><FarmWorkspace /></CompanyScope></RouteContent> : <>
+        {!adminPageAllowed(page, access, platformAdmin) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : companyPending ? <p className="loading" role="status">正在读取公司…</p> : page === 'roles' ? <RouteContent key={contentId}><RoleSettingsPage /></RouteContent> : page === 'platform-settings' ? <RouteContent key={contentId}><PlatformSettingsPage /></RouteContent> : page === 'insurers' ? <RouteContent key={contentId}><InsurersPage /></RouteContent> : page === 'crops' ? <RouteContent key={contentId}><CropsPage /></RouteContent> : page === 'billing' ? <RouteContent key={contentId}><BillingPage companyNames={companyNames} /></RouteContent> : page === 'people' ? <RouteContent key={contentId}><CompanyScope><PeopleWorkspace platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : page === 'company-settings' ? <RouteContent key={contentId}><CompanyScope><CompanySettingsPage platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : page === 'ai-membership' ? <RouteContent key={contentId}><CompanyScope><AiMembershipPage /></CompanyScope></RouteContent> : page === 'devices' ? <RouteContent key={contentId}><CompanyScope><DeviceBoardWorkspace user={user} onOpen={setPage} /></CompanyScope></RouteContent> : page === 'add-box' ? <RouteContent key={contentId}><CompanyIdContext.Provider key={scopedCompany} value={scopedCompany}><InstallWizard user={user} onExit={() => setPage('devices')} onBoxReady={ready => continueToProbes(ready, setPage)} /></CompanyIdContext.Provider></RouteContent> : page === 'device' ? <RouteContent key={contentId}><CompanyScope><DevicesWorkspace page="device" user={user} /></CompanyScope></RouteContent> : page === 'add-weather' ? <RouteContent key={contentId}><CompanyIdContext.Provider key={scopedCompany} value={scopedCompany}><AddWeather user={user} /></CompanyIdContext.Provider></RouteContent> : page === 'probe-models' ? <RouteContent key={contentId}><ProbeModels /></RouteContent> : page === 'app-versions' ? <RouteContent key={contentId}><AppVersions /></RouteContent> : page === 'access-check' ? <RouteContent key={contentId}><AccessCheck /></RouteContent> : page === 'add-probe' ? <RouteContent key={contentId}><CompanyIdContext.Provider key={scopedCompany} value={scopedCompany}><AddProbeGuide key={probeEntry} user={user} onExit={() => setPage('devices')} onAddBox={() => setPage('add-box')} /></CompanyIdContext.Provider></RouteContent> : page === 'stations' ? <RouteContent key={contentId}><CompanyScope><PlacesWorkspace roles={user.roles} onOpen={setPage} /></CompanyScope></RouteContent> : page === 'ponds' ? <RouteContent key={contentId}><CompanyScope><PondBoardWorkspace /></CompanyScope></RouteContent> : page === 'alerts' ? <RouteContent key={contentId}><CompanyScope><AlertList /></CompanyScope></RouteContent> : page === 'alert-settings' ? <RouteContent key={contentId}><CompanyScope><AlertSettings /></CompanyScope></RouteContent> : page === 'farm' ? <RouteContent key={contentId}><CompanyScope><FarmWorkspace /></CompanyScope></RouteContent> : <>
         <h1>{error ? '管理数据暂不可用' : '已登录，正在更新管理数据'}</h1>
         <p role={error ? 'alert' : 'status'}>{error ? `登录已完成，数据读取失败：${error}` : '正在读取你有权限查看的资料。完成后自动显示，不需要重新登录。'}</p>
         {error && <Button variant="primary" onClick={onRetry}>重新加载数据</Button>}</>}
@@ -738,8 +755,11 @@ function AuthenticatedDataShell({ user, error, page, onPage: setPage, onSelectCo
   </div></PermissionContext.Provider>
 }
 
-/** 地址栏现在是哪一页、哪家公司。 */
-const currentPlace = () => `${window.location.pathname}|${initialAdminPage(window.location.search)}|${new URLSearchParams(window.location.search).get('company_id') ?? ''}`
+/** 打开一台盒子时由设备页发出（和 places.api 的 huahai-place-changed 同一做法）；这里不引用设备页，免得外壳首屏带上它。 */
+const DEVICE_EVENT = 'huahai-device-changed'
+const devicePages: readonly Page[] = ['devices', 'device']
+/** 地址栏现在是哪一页、哪家公司；设备列表和盒子页算同一处。 */
+const currentPlace = () => `${window.location.pathname}|${initialAdminPage(window.location.search).replace(/^device$/, 'devices')}|${new URLSearchParams(window.location.search).get('company_id') ?? ''}`
 
 export default function App() {
   const [user, setUser] = useState<AuthenticatedUser | null>(null)
@@ -787,6 +807,8 @@ export default function App() {
     const params = new URLSearchParams(window.location.search)
     params.set('workspace', next)
     if (next !== 'stations') params.delete('base_id')
+    // 给哪台盒子加探头也写在 device_id 里
+    if (next !== 'device' && next !== 'add-probe') params.delete('device_id')
     const target = '/?' + params.toString() + window.location.hash
     if (target !== window.location.pathname + window.location.search + window.location.hash) window.history.pushState(null, '', target)
     shownPlace.current = currentPlace()
@@ -826,15 +848,18 @@ export default function App() {
       }
       const place = currentPlace(), before = shownPlace.current
       shownPlace.current = place
-      // 基地页不用管理数据：同一家公司的列表和基地之间前进后退，由页面自己按地址栏切换
-      if (place === before && adminApi.mode === 'api' && initialAdminPage(window.location.search) === 'stations') return
+      // 基地、设备不用管理数据：同一家公司的列表和详情之间前进后退，由页面自己按地址栏切换
+      const next = initialAdminPage(window.location.search)
+      if (place === before && adminApi.mode === 'api' && (next === 'stations' || devicePages.includes(next))) { setPage(next); return }
       // 后退可能只改变同页基地／塘口，必须重新核验，不能复用旧范围和表单。
       setSnapshot(null); setLoadError(''); setRefreshError('')
       setPage(initialAdminPage(window.location.search))
       setLoadAttempt(value => value + 1)
     }
+    const openDevicePage = () => { shownPlace.current = currentPlace(); setPage(initialAdminPage(window.location.search)) }
     window.addEventListener('popstate', synchronizePage)
-    return () => window.removeEventListener('popstate', synchronizePage)
+    window.addEventListener(DEVICE_EVENT, openDevicePage)
+    return () => { window.removeEventListener('popstate', synchronizePage); window.removeEventListener(DEVICE_EVENT, openDevicePage) }
   }, [])
   useEffect(() => {
     const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('huahai-session-state') : null

@@ -8,7 +8,7 @@ import { AdminPondScope, parsePondGateways, parsePonds, usePondApi, type AdminPo
 import { PermissionContext, usePermissionCheck } from '../PermissionContext'
 import SensorOnboardingWorkspace, { onboardingReading, type TaskProgress } from '../SensorOnboardingWorkspace'
 import { clearTask, pendingSave, restoreTask, sensorTaskKey } from '../sensorOnboardingTask'
-import { readStatusText, usableConfiguration, type CollectionConfig, type Point, type Reading, type RuntimeStatus, type Snapshot } from '../SensorConfigurationWorkspace'
+import { readStatusText, usableConfiguration, type CollectionConfig, type Point, type Reading, type RuntimeStatus, type Snapshot } from '../collectionConfig'
 import { readAuthorizedCollection, readOnboardingStations } from '../api/http'
 import { adminApi } from '../api'
 import { isPlatformAdmin, soleCompanyOf } from '../companyContext'

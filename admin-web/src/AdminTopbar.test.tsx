@@ -59,7 +59,7 @@ describe('顶栏左侧上下文', () => {
 
   it('公司页清单与侧栏的农事页面一致', () => {
     // 基地、加盒子 / 加探头也按公司显示（与设备中心一致）
-    expect([...companyPages].sort()).toEqual([...farmSidePages, 'stations', 'add-box', 'add-probe'].sort())
+    expect([...companyPages].sort()).toEqual([...farmSidePages, 'stations', 'add-box', 'add-probe', 'add-weather'].sort())
     expect(topbarContextName({ page: 'add-probe', platformAdmin: true, companyId: 'o-1', names: new Map([['o-1', '东海渔业']]) })).toBe('东海渔业')
     expect(topbarContextName({ page: 'add-box', platformAdmin: true, companyId: '', names: new Map() })).toBe('')
   })

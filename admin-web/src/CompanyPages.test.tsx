@@ -14,6 +14,8 @@ const { adminApi, stations, stationOptions } = vi.hoisted(() => ({
   },
 }))
 vi.mock('./api', () => ({ adminApi }))
+// 这里只考外壳切页，盒子页自己的内容在 devices/ 里考
+vi.mock('./devices/DevicesWorkspace', () => ({ DevicesWorkspace: () => <h1>设备</h1> }))
 vi.mock('./api/http', async importOriginal => ({ ...await importOriginal<typeof import('./api/http')>(), readOnboardingStations: stations, readStationOptions: stationOptions }))
 
 const orgA = '20000000-0000-4000-8000-00000000000a', orgB = '20000000-0000-4000-8000-00000000000b'
@@ -106,6 +108,23 @@ it('加盒子只列顶栏公司的基地；换公司回到设备中心', async (
   await screen.findByRole('heading', { level: 1, name: '设备中心' })
   expect(param('workspace')).toBe('devices')
   expect(param('company_id')).toBe(orgB)
+})
+
+it('盒子页换公司：去掉那台盒子，回到设备列表', async () => {
+  renderApp('device', orgA, '&device_id=g1')
+  await screen.findByRole('heading', { level: 1, name: '设备' })
+  choose(orgB)
+  await screen.findByRole('heading', { level: 1, name: '设备中心' })
+  expect([param('workspace'), param('company_id'), param('device_id')]).toEqual(['devices', orgB, null])
+})
+
+it('设备列表和盒子页之间打开、后退，页面跟着地址栏走', async () => {
+  renderApp('devices', orgA)
+  await screen.findByRole('heading', { level: 1, name: '设备中心' })
+  act(() => { window.history.replaceState(null, '', `/?workspace=device&company_id=${orgA}&device_id=g1`); window.dispatchEvent(new Event('huahai-device-changed')) })
+  await screen.findByRole('heading', { level: 1, name: '设备' })
+  act(() => { window.history.replaceState(null, '', `/?workspace=devices&company_id=${orgA}`); window.dispatchEvent(new PopStateEvent('popstate')) })
+  await screen.findByRole('heading', { level: 1, name: '设备中心' })
 })
 
 it.each(['add-box', 'add-probe'])('%s 只带基地进来：顶栏跟着基地的公司，不是成员的公司也一样', async page => {

@@ -4,7 +4,7 @@ import { adminApi } from './api'
 import SensorOnboardingWorkspace from './SensorOnboardingWorkspace'
 import { emptyTask, storeTask } from './sensorOnboardingTask'
 import { phec5Draft, phec5Metrics } from './test/phec5-fixture'
-import type { CollectionConfig, Reading, Snapshot } from './SensorConfigurationWorkspace'
+import type { CollectionConfig, Reading, Snapshot } from './collectionConfig'
 import type { Gateway, Station } from './types'
 const original={...adminApi}
 const station:Station={id:'base',organizationId:'org',code:'BASE',name:'示例基地',organization:'华海农业',status:'ACTIVE',source:'TEST_GENERATOR',freshness:'',gatewayCount:1,sensorCount:0}

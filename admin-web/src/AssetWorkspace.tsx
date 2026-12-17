@@ -5,10 +5,11 @@ import {useAdminPond,usePondApi} from './AdminPondContext'
 import { usePermissionCheck } from './PermissionContext'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { AssetDialog } from './AssetDialog'
 import { adminApi } from './api'
 import type { AdminSnapshot } from './types'
 import './asset-workspace.css'
-import { Button, Drawer, PageHeader, Select, Table, TextField, Toolbar, type TableColumn } from './design'
+import { Button, PageHeader, Select, Table, TextField, Toolbar, type TableColumn } from './design'
 import StationAddressFields, {type Address} from './StationAddressFields'
 import StationLocationPicker from './StationLocationPicker'
 import StationStatusToggle from './StationStatusToggle'
@@ -84,16 +85,6 @@ export function AssetWorkspace({ kind, data, currentStationCode, roles, onRefres
     {editing && !readOnlyArchive && <AssetEditor canConfirm={roles.includes('PLATFORM_SUPER_ADMIN')} kind={kind} item={editing} data={data} currentStationCode={currentStationCode} onClose={() => setEditing(null)} onSaved={message => { setNotice(message); if (editing === 'new') { setQuery(''); setPage(0); if (kind === 'stations') setAllStations(true) } setEditing(null); if (managed) pond?.refresh(); onRefresh() }} />}
     {advanced && maintenance && <AssetDialog title="状态与高级维护" onClose={() => setAdvanced(null)}><p>以下仅针对当前选中对象。认证、标定及审批规则保持不变。</p>{maintenance(advanced)}</AssetDialog>}
   </section>
-}
-
-/**
- * 多页共用的编辑/详情弹窗：外框是设计底子的右侧抽屉（Drawer lg，Esc 关闭、焦点限制与归还、点遮罩不关闭）。
- * 就地渲染（portal=false）：里面的旧内容样式依赖页面外壳（.app-shell main …）与 .asset-editor 作用域，迁移期间不丢。
- * 结果未确认 / 提交中（closeDisabled）时禁止关闭，并在离开页面前提示。
- */
-export function AssetDialog({ title, onClose, children, closeDisabled = false }: { title: string; onClose: () => void; children: ReactNode; closeDisabled?: boolean }) {
-  useEffect(() => { if (!closeDisabled) return; const preventLoss = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }; window.addEventListener('beforeunload', preventLoss); return () => window.removeEventListener('beforeunload', preventLoss) }, [closeDisabled])
-  return <Drawer open size="lg" title={title} onClose={onClose} closeLabel="关闭编辑" closeOnScrim={false} closeDisabled={closeDisabled} portal={false} panelClassName="asset-editor">{children}</Drawer>
 }
 
 function AssetEditor({ kind, item, data, currentStationCode, onClose, onSaved, canConfirm = false }: { kind: Kind; item: Item | 'new'; data: AdminSnapshot; currentStationCode?: string; onClose: () => void; onSaved: (message: string) => void; canConfirm?: boolean }) {

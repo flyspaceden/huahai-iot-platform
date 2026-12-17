@@ -4,7 +4,7 @@ import SensorReadProbe from './SensorReadProbe'
 import { PermissionContext } from './PermissionContext'
 import type { FunctionAccess } from './functionPermissions'
 import type { Gateway } from './types'
-import type { SensorTemplate } from './SensorConfigurationWorkspace'
+import type { SensorTemplate } from './collectionConfig'
 
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))

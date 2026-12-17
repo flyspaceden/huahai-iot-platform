@@ -12,17 +12,16 @@
 from __future__ import annotations
 
 import re
-import uuid
 from datetime import UTC, datetime, timedelta
-
 
 from . import collection_repository as collection_repo
 from . import collection_service as collection
+from . import device_facts
 from . import pond_map_service as collection_identity
+from .device_facts import COMPANY_VIEW, POND_VIEW  # noqa: F401  别处按 device_board.* 取
+from .device_facts import company_wide as _company_wide
 from .repository import FarmError, fail
 
-COMPANY_VIEW = "collection.read"
-POND_VIEW = "iot.telemetry.read"  # 能看这口塘数据的人，就能看塘里的设备
 REPORT = "repairs.report"  # 报修
 DEVICE_NOT_FOUND = "设备不存在或已不在本公司"
 DEVICE_NOT_INSTALLED = "设备还没有装到塘里，请联系设备负责人报修"
@@ -120,65 +119,29 @@ def resolve_model(template, cache):
     return cache.get(str(tid)) if tid else None
 
 
-def _sensor_name(tx, row, models):
-    installation = row.get("current_installation") or {}
-    technical = installation.get("technical_asset_id")
-    name = (row.get("name") or "").strip()
-    if name and name != technical and not _UUID.search(name):
-        return name
-    gateway = str(installation.get("gateway_id") or "")
-    if gateway and gateway not in models:
-        try:
-            config = collection_repo.evidence(tx, gateway).get("config") or {}
-        except FarmError:  # 配置读不到时退回地址/短编号，不让清单整体失败
-            config = {}
-        devices = {d.get("asset_id"): d.get("template") or {} for d in config.get("devices", [])}
-        cache = models.setdefault("_catalog", {})
-        template_model_names(tx, [t.get("template_id") for t in devices.values() if not t.get("model_name")], cache)
-        models[gateway] = {asset: resolve_model(t, cache) for asset, t in devices.items()}
-    return sensor_display_name(
-        name,
-        technical_id=technical,
-        model=models.get(gateway, {}).get(technical),
-        address=installation.get("modbus_address"),
-        physical_id=row.get("physical_asset_id"),
+def _probe_names(tx, probes):
+    """{探头编号: 给人看的名称}；型号名目录最多查一次。"""
+    templates = {p.device_id: (p.device or {}).get("template") or {} for p in probes}
+    unnamed = [
+        p for p in probes
+        if not (p.name or "").strip() or p.name.strip() == p.asset_id or _UUID.search(p.name)
+    ]
+    models = template_model_names(
+        tx,
+        [templates[p.device_id].get("template_id") for p in unnamed
+         if not templates[p.device_id].get("model_name")],
+        {},
     )
-
-
-def _company_wide(tx):
-    """True = 设备负责人（全公司）；False = 按塘范围的普通成员；两者都不是 → 403。"""
-    permissions = tx.permissions()
-    if COMPANY_VIEW in permissions:
-        return True
-    tx.require(POND_VIEW)
-    return False
-
-
-def _pond_equipment(tx, kind):
-    """按塘范围：只要当前装在本人可见塘里的盒子 / 探头（范围由采集归属与 tx.resource 判定）。"""
-    collection_identity.member(tx)
-    if kind == "GATEWAY":
-        ids = tx.all(
-            "SELECT (e.value->>'gateway_id')::uuid AS equipment_id"
-            " FROM farm.collection_gateway_catalog() e(value) ORDER BY 1"
+    return {
+        p.device_id: sensor_display_name(
+            p.name,
+            technical_id=p.asset_id,
+            model=resolve_model(templates[p.device_id], models),
+            address=(p.installation or {}).get("modbus_address"),
+            physical_id=p.device_id,
         )
-        scope = collection_repo.gateway_scope
-    else:
-        ids = tx.all(
-            "SELECT physical_asset_id AS equipment_id FROM farm.physical_sensor_assets"
-            " WHERE organization_id=%s ORDER BY 1",
-            (tx.org,),
-        )
-        scope = collection_repo.sensor_scope
-    rows = []
-    for row in ids:
-        identifier = row["equipment_id"]
-        if not collection_repo.can_scope(lambda identifier=identifier: scope(tx, identifier)):
-            continue
-        item = collection._equipment_row(tx, kind, identifier)
-        if (item.get("current_deployment") or {}).get("unit_id"):
-            rows.append(item)
-    return rows
+        for p in probes
+    }
 
 
 def _desired_assets(tx, gateway_ids):
@@ -254,20 +217,14 @@ def _pending_changes(tx, sensors):
     return pending
 
 
-def _pending_view(row, pending, all_pending, visible_gateways=None):
+def _pending_view(items, visible_gateways=None):
     """visible_gateways：按塘成员视图里本人看得见的盒子；看不见的塘里的盒子不在 pending_changes 里出现（F5-M3），
     但 config_pending 仍按全部待同步项给 true（标记照常显示）。设备负责人视图为 None，不过滤。"""
-    if row["kind"] == "SENSOR":
-        basis = (row.get("current_installation") or {}).get("basis_change_id")
-        items = list(pending.get(str(basis), [])) if basis else []
-    else:
-        items = [item for item in all_pending if item["gateway_id"] == str(row["equipment_id"])]
     shown = items if visible_gateways is None else [i for i in items if i["gateway_id"] in visible_gateways]
     return {"config_pending": bool(items), "pending_changes": shown}
 
 
-def _probe_address(row):
-    installation = (row.get("current_installation") or {}) if row["kind"] == "SENSOR" else {}
+def _probe_address(installation):
     address, bus = installation.get("modbus_address"), installation.get("bus_id")
     return {
         "address": int(address) if isinstance(address, int | str) and str(address).isdigit() else None,
@@ -275,115 +232,30 @@ def _probe_address(row):
     }
 
 
-def _same_id(value):
-    """实物编号归一：按 UUID 比较（大小写、花括号、连字符写法都算同一个）；不是 UUID 的按小写原文。"""
-    text = str(value).strip()
-    try:
-        return str(uuid.UUID(text))
-    except ValueError:
-        return text.lower()
-
-
-def _when(value):
-    """时间归一为带时区的 datetime；空值或解析不了为 None。"""
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    if not isinstance(value, datetime) or value.tzinfo is None:
-        return None
-    return value.astimezone(UTC)
-
-
-def _probe_last_data(tx, sensors):
-    """{(gateway_id, technical_asset_id): [(physical_asset_id | None, last_observed_at)]}：
-    各探头当前所在盒子上的最后数据时间，一条查询取齐（只查装了探头的盒子）。
-    数据按“盒子 + 配置里的设备编号”分组，并带读数里冻结的已解析实物探头编号。"""
-    gateway_ids = sorted({
-        str((row.get("current_installation") or {}).get("gateway_id"))
-        for row in sensors if (row.get("current_installation") or {}).get("gateway_id")
-    })
-    if not gateway_ids:
-        return {}
-    result = {}
-    for r in tx.all("SELECT * FROM farm.device_probe_last_data(%s::uuid[])", (gateway_ids,)):
-        key = (str(r["gateway_id"]), str(r["technical_asset_id"]))
-        physical = _same_id(r["physical_asset_id"]) if r.get("physical_asset_id") else None
-        result.setdefault(key, []).append((physical, _when(r["last_observed_at"])))
-    return result
-
-
-def _probe_last(row, probe_last):
-    """这只探头自己的最后数据时间：必须是它当前所在盒子 + 当前技术编号上的数据；
-    读数里带了实物编号时还要是这只探头；并且不早于这次安装与盒子这次部署（换塘）的开始时间——
-    换探头、拆下再装回、盒子换塘之前的读数都不算到现在的位置上。
-    没有任何数据为 None（不回退到盒子的心跳 / 最后数据时间：盒子在线不代表这只探头有数）。
-    函数按组给最大时间：组内最新一条早于开始时间就整组不算（读数时间单调，足够）。"""
-    installation = row.get("current_installation") or {}
-    gateway, technical = installation.get("gateway_id"), installation.get("technical_asset_id")
-    if not gateway or not technical:
-        return None
-    physical = _same_id(row["equipment_id"])
-    starts = [
-        _when(installation.get("valid_from")),
-        _when((row.get("current_deployment") or {}).get("valid_from")),
-    ]
-    since = max((at for at in starts if at is not None), default=None)
-    times = [
-        at for owner, at in probe_last.get((str(gateway), str(technical)), [])
-        if at is not None and (owner is None or owner == physical) and (since is None or at >= since)
-    ]
-    return max(times, default=None)
-
-
 def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
-    company_wide = _company_wide(tx)
-    can_report = REPORT in tx.permissions()
+    facts = device_facts.load(tx)
+    company_wide = facts.company_wide
+    permissions = tx.permissions()
+    can_report, can_deploy = REPORT in permissions, company_wide and "collection.deploy" in permissions
     now = now or datetime.now(UTC)
     if unit_id is not None:
         tx.resource("unit", unit_id)
-    if company_wide:
-        gateways = collection.equipment(tx, "GATEWAY")["items"]
-        sensors = collection.equipment(tx, "SENSOR")["items"]
-    else:
-        gateways, sensors = _pond_equipment(tx, "GATEWAY"), _pond_equipment(tx, "SENSOR")
+    boxes, probes = list(facts.boxes.values()), list(facts.probes.values())
     # 已报废的盒子（及仍记在它名下的探头）默认不列；include_scrapped=True 时列出并灰显，但不计入概况数字
-    scrapped = {
-        str(g["gateway_id"]) for g in gateways if (g.get("retirement") or {}).get("disposition") == "SCRAPPED"
-    }
-    scrapped_count = len(scrapped)
+    scrapped = {b.gateway_id for b in boxes if (b.retirement or {}).get("disposition") == "SCRAPPED"}
     if not include_scrapped:
-        gateways = [g for g in gateways if str(g["gateway_id"]) not in scrapped]
-        sensors = [x for x in sensors if str(x["gateway_id"]) not in scrapped]
+        boxes = [b for b in boxes if b.gateway_id not in scrapped]
+        probes = [p for p in probes if p.gateway_id not in scrapped]
     # 按塘成员看得见的全部盒子（在按单塘筛选之前取）：待同步项只列这些盒子
-    visible_gateways = None if company_wide else {str(g["equipment_id"]) for g in gateways}
-    all_sensors = sensors  # 盒子的待同步项可能来自别的塘里的探头：按全部可见探头算
+    visible_gateways = None if company_wide else {str(b.gateway_id) for b in boxes}
+    # 盒子的待同步项可能来自别的塘里的探头：按全部可见探头算
+    pending = _pending_changes(tx, [{"current_installation": p.installation} for p in probes])
+    all_pending = [item for items in pending.values() for item in items]
+    with_probes = {p.gateway_id for p in probes if p.installation}  # 安装待核实的也算有探头
     if unit_id is not None:
-        def here(row):
-            return str((row.get("current_deployment") or {}).get("unit_id")) == str(unit_id)
-
-        gateways, sensors = [g for g in gateways if here(g)], [x for x in sensors if here(x)]
-    ids = list({row["gateway_id"] for row in gateways})  # 盒子行用盒子的最后数据时间；探头另算
-    last = {
-        str(r["gateway_id"]): r
-        for r in (tx.all("SELECT * FROM farm.device_last_data(%s::uuid[])", (ids,)) if ids else [])
-    }
-    with_probes = {
-        str(s["gateway_id"]) for s in all_sensors if s.get("current_installation")  # 安装待核实的也算有探头
-    }
-    # 在塘里、没有探头、也从没有过读数的盒子：另查装到哪一步、最近什么时候联系过平台
-    bare = [
-        str(g["gateway_id"]) for g in gateways
-        if g.get("current_deployment") and str(g["gateway_id"]) not in scrapped | with_probes
-        and not any(last.get(str(g["gateway_id"]), {}).get(k) for k in ("last_observed_at", "last_seen_at"))
-    ]
-    links = {
-        str(r["gateway_id"]): r
-        for r in (tx.all("SELECT * FROM farm.device_gateway_link(%s::uuid[])", (bare,)) if bare else [])
-    }
-    # 探头按自己的通道算（盒子上其他探头有数、盒子在线都不算这只探头有数）
-    probe_last = _probe_last_data(tx, sensors)
+        boxes = [b for b in boxes if str((b.deployment or {}).get("unit_id")) == str(unit_id)]
+        probes = [p for p in probes if str((p.deployment or {}).get("unit_id")) == str(unit_id)]
+    names = _probe_names(tx, probes)
     orders = {
         str(r["device_id"]): r["n"]
         for r in tx.all(
@@ -392,63 +264,79 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
             (tx.org,),
         )
     }
-    items = []
-    models = {}
-    pending = _pending_changes(tx, all_sensors)
-    all_pending = [item for items in pending.values() for item in items]
-    for row in gateways + sensors:
-        deployment = row.get("current_deployment") or {}
-        installed = bool(deployment) if row["kind"] == "GATEWAY" else bool(row.get("current_installation") and deployment)
-        if row["kind"] == "GATEWAY":
-            seen = last.get(str(row["gateway_id"]), {})
-            last_data = seen.get("last_observed_at") or seen.get("last_seen_at")
-        else:
-            last_data = _probe_last(row, probe_last)
+
+    def item(kind, device_id, source, installed, last_data, **own):
+        deployment = source.deployment or {}
         status = _data_status(installed, last_data, now)
-        link = links.get(str(row["gateway_id"]), {}) if row["kind"] == "GATEWAY" else {}
-        link_state = _link_state(link.get("onboarding_phase"), link.get("last_contact_at"), now)
-        link_label, board_status = LINK_STATES.get(link_state, (None, status))
-        retired = row.get("retirement") if row["kind"] == "GATEWAY" else None
-        items.append({
-            "kind": row["kind"],
-            "kind_label": "盒子" if row["kind"] == "GATEWAY" else "探头",
-            "device_id": row["equipment_id"],
-            "gateway_id": row["gateway_id"],
-            "name": row["name"] if row["kind"] == "GATEWAY" else _sensor_name(tx, row, models),
+        return {
+            "kind": kind,
+            "kind_label": "盒子" if kind == "GATEWAY" else "探头",
+            "device_id": str(device_id),
+            "gateway_id": str(source.gateway_id),
             "unit_id": deployment.get("unit_id"),
-            "unit_name": deployment.get("unit_name"),
-            # 不在塘里的盒子给它所属的基地（装到塘时只列这个基地的塘）
-            "station_id": deployment.get("station_id")
-            or (row.get("home_station_id") if row["kind"] == "GATEWAY" else None),
+            "unit_name": source.unit["name"] if source.unit else None,
+            "station_id": deployment.get("station_id"),
             "installed": installed,
             "last_data_at": last_data,
             "data_status": status,
             "data_status_label": STATUS_LABELS[status],
             # 没有探头、也从没有过读数的盒子：装到哪一步、最近联系时间；其他设备为空（data_status 照旧给小程序用）
-            "link_state": link_state,
-            "link_state_label": link_label,
-            "last_contact_at": link.get("last_contact_at"),
+            "link_state": None,
+            "link_state_label": None,
+            "last_contact_at": None,
             # 归到哪个数据状态（状态卡、筛选、概况、排序）；没有 link_state 时就是 data_status
-            "board_status": board_status,
-            "needs_review": (row.get("discrepancy") or {}).get("state") == "NEEDS_REVIEW",
-            "open_orders": orders.get(row["equipment_id"], 0),
-            "can_move": company_wide and row["kind"] == "GATEWAY"
-            and "DEPLOY" in (row.get("allowed_actions") or []),
-            # 拆回 / 报废：与换塘同一权限；已报废的盒子没有这两个动作
-            "can_retire": company_wide and row["kind"] == "GATEWAY"
-            and "RETIRE" in (row.get("allowed_actions") or []),
-            # 拆回 / 报废状态 {disposition: DETACHED|SCRAPPED, label, occurred_at}；在塘或从没拆过为空
-            "retirement": {k: retired[k] for k in ("disposition", "label", "occurred_at")}
-            if retired else None,
-            "scrapped": str(row["gateway_id"]) in scrapped,
+            "board_status": status,
+            "needs_review": False,
+            "open_orders": orders.get(str(device_id), 0),
+            "can_move": False,
+            "can_retire": False,
+            "retirement": None,
+            "scrapped": source.gateway_id in scrapped,
             # 换塘时原样带回，服务端据此拒绝基于过期信息的操作（按塘范围的成员不能换塘，不给）。
-            "expected": row.get("expected") if company_wide else None,
+            "expected": source.expected,
             "can_report": can_report and (company_wide or installed),
             # 探头当前接在盒子哪条总线、哪个 485 地址（与显示名里的“地址N”同源），换塘时预填；盒子为空
-            **_probe_address(row),
-            # 采集配置待同步：探头看自己当前依据的换盒登记；盒子看涉及它的那一侧
-            **_pending_view(row, pending, all_pending, visible_gateways),
-        })
+            "address": None,
+            "bus_id": None,
+            **own,
+        }
+
+    items = []
+    for box in boxes:
+        # 已报废的盒子不再有换塘、拆回、报废这些动作
+        can_change = can_deploy and box.gateway_id not in scrapped
+        waiting = [i for i in all_pending if i["gateway_id"] == str(box.gateway_id)]
+        own = {
+            "name": box.name,
+            # 不在塘里的盒子给它所属的基地（装到塘时只列这个基地的塘）
+            "station_id": (box.deployment or {}).get("station_id") or box.home_station_id,
+            "can_move": can_change,
+            "can_retire": can_change,
+            # 拆回 / 报废状态 {disposition: DETACHED|SCRAPPED, label, occurred_at}；在塘或从没拆过为空
+            "retirement": {k: box.retirement[k] for k in ("disposition", "label", "occurred_at")}
+            if box.retirement else None,
+            # 采集配置待同步：盒子看涉及它的那一侧
+            **_pending_view(waiting, visible_gateways),
+        }
+        last_data = box.last_observed_at or box.last_seen_at
+        # 在塘里、没有探头、也从没有过读数的盒子：看装到哪一步、最近什么时候联系过平台
+        if box.deployment and not last_data and box.gateway_id not in scrapped | with_probes:
+            link_state = _link_state(box.session.phase if box.session else None, box.last_hello_at, now)
+            own |= {"link_state": link_state, "last_contact_at": box.last_hello_at}
+            if link_state:
+                own["link_state_label"], own["board_status"] = LINK_STATES[link_state]
+        items.append(item("GATEWAY", box.gateway_id, box, bool(box.deployment), last_data, **own))
+    for probe in probes:
+        installation = probe.installation or {}
+        basis = str(installation.get("basis_change_id"))
+        items.append(item(
+            "SENSOR", probe.device_id, probe, probe.installed, probe.last_data_at,
+            name=names[probe.device_id],
+            needs_review=probe.needs_review,
+            **_probe_address(installation),
+            # 采集配置待同步：探头看自己当前依据的换盒登记
+            **_pending_view(list(pending.get(basis, [])), visible_gateways),
+        ))
     items.sort(key=lambda i: (
         i["scrapped"], STATUS_ORDER[i["board_status"]] if i["installed"] else 3, -i["open_orders"], i["kind"],
         i["name"] or "",
@@ -456,7 +344,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False):
     counted = [i for i in items if not i["scrapped"]]
     summary = {key: sum(1 for i in counted if i["board_status"] == key) for key in STATUS_LABELS}
     summary["open_orders"] = sum(i["open_orders"] for i in counted)
-    summary["scrapped"] = scrapped_count
+    summary["scrapped"] = len(scrapped)
     return {
         "items": items,
         "summary": summary,

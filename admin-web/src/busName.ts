@@ -1,5 +1,5 @@
 // 485 的显示名和各处取“哪一路”的小工具：机身端子上印的字只写在这里。
-import type { CollectionConfig } from './SensorConfigurationWorkspace'
+import type { CollectionConfig } from './collectionConfig'
 
 const PORTS = ['rs485-1', 'rs485-2']
 const LABELS = ['485 第 1 路（A1/B1）', '485 第 2 路（A2/B2）']

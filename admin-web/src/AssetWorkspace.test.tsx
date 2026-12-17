@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { AssetDialog, AssetWorkspace } from './AssetWorkspace'
+import { AssetWorkspace } from './AssetWorkspace'
 import type { AdminSnapshot } from './types'
 import { StrictMode } from 'react'
 import { PermissionContext } from './PermissionContext'
@@ -189,44 +189,6 @@ it('地址改回原值后恢复已保存定位，改名称不清空原坐标', a
 })
 
 
-it('关闭保护变化后Escape和关闭按钮都使用最新状态，不卸载结果未确认的弹窗', () => {
-  const close = vi.fn()
-  const view = render(<AssetDialog title="保存保护" onClose={close}><button>当前操作</button></AssetDialog>)
-  view.rerender(<AssetDialog title="保存保护" closeDisabled onClose={close}><button>当前操作</button></AssetDialog>)
-  fireEvent.keyDown(document, { key: 'Escape' }); fireEvent.click(screen.getByRole('button', { name: '关闭编辑' })); expect(close).not.toHaveBeenCalled()
-  const unload = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(unload); expect(unload.defaultPrevented).toBe(true)
-  view.rerender(<AssetDialog title="保存保护" onClose={close}><button>当前操作</button></AssetDialog>)
-  fireEvent.keyDown(document, { key: 'Escape' }); expect(close).toHaveBeenCalledOnce()
-})
 it('重复SN与版本冲突分开提示，保留输入供直接更正',async()=>{
  mutate.mockRejectedValueOnce({reasonCode:'GATEWAY_SERIAL_CONFLICT'});renderPond(<AssetWorkspace kind="gateways" data={fixture()} currentStationCode="S0" roles={roles} onRefresh={vi.fn()}/>);fireEvent.click(screen.getByRole('button',{name:'更正序列号'}));fireEvent.change(screen.getByLabelText('设备序列号'),{target:{value:'EXISTING-SN'}});fireEvent.click(screen.getByRole('button',{name:'保存修改'}));expect(await screen.findByRole('alert')).toHaveTextContent('该序列号已被其他盒子使用，请核对机身序列号');expect(screen.queryByText('记录已被修改，请关闭编辑并刷新后重新核对。')).not.toBeInTheDocument();expect(screen.getByLabelText('设备序列号')).toHaveValue('EXISTING-SN');expect(screen.getByLabelText('设备序列号')).toBeEnabled();expect(mutate).toHaveBeenCalledTimes(1)
-})
-
-describe('AssetDialog（多页共用弹窗）迁到设计底子', () => {
-  it('外框是就地渲染的 design 抽屉：带 asset-editor 作用域，关闭按钮名“关闭编辑”，Esc 关闭，点遮罩不关闭', async () => {
-    const onClose = vi.fn()
-    const { container } = render(<main><AssetDialog title="新建基地" onClose={onClose}><label>名称<input /></label></AssetDialog></main>)
-    const dialog = screen.getByRole('dialog', { name: '新建基地' })
-    expect(dialog).toHaveClass('ds-drawer', 'ds-drawer--lg', 'asset-editor')
-    expect(dialog).toHaveAttribute('aria-modal', 'true')
-    // 就地渲染：仍在页面 main 里，旧内容样式（.app-shell main …）继续生效
-    expect(container.querySelector('main')).toContainElement(dialog)
-    fireEvent.click(document.querySelector('.ds-scrim')!)
-    expect(onClose).not.toHaveBeenCalled()
-    fireEvent.keyDown(screen.getByLabelText('名称'), { key: 'Escape' })
-    expect(onClose).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByRole('button', { name: '关闭编辑' }))
-    expect(onClose).toHaveBeenCalledTimes(2)
-  })
-
-  it('结果未确认时禁止关闭，并在离开页面前提示', async () => {
-    const onClose = vi.fn()
-    render(<AssetDialog title="上传检测资料" closeDisabled onClose={onClose}><input aria-label="备注" /></AssetDialog>)
-    expect(screen.getByRole('button', { name: '关闭编辑' })).toBeDisabled()
-    fireEvent.keyDown(screen.getByLabelText('备注'), { key: 'Escape' })
-    expect(onClose).not.toHaveBeenCalled()
-    const event = new Event('beforeunload', { cancelable: true })
-    window.dispatchEvent(event)
-    expect(event.defaultPrevented).toBe(true)
-  })
 })

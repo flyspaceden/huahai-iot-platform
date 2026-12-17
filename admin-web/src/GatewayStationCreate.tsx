@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Select, TextField } from './design'
-import { AssetDialog } from './AssetWorkspace'
+import { AssetDialog } from './AssetDialog'
 import { adminApi } from './api'
 import { readAuthorizedCollection } from './api/http'
 import StationAddressFields from './StationAddressFields'

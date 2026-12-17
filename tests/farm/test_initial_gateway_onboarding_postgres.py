@@ -198,7 +198,9 @@ def test_create_only_initial_session_uses_normal_auth_and_cannot_reinitialize_ex
                 expected=collection_repository.expected(tx, {('GATEWAY', gateway)}), target_unit_id=UUID(s.ids['ub']),
                 occurred_at=datetime.now(UTC))
             return collection_service.deploy(tx, gateway, body)
-        s.service.repository.run(UUID(s.ids['user']), UUID(s.ids['org']), move)
+        with pytest.MonkeyPatch.context() as patch:  # 造以前的跨基地历史
+            patch.setattr(collection_service, '_require_same_base', lambda *_: None)
+            s.service.repository.run(UUID(s.ids['user']), UUID(s.ids['org']), move)
         with s.owner() as c:
             c.execute("UPDATE iot.gateways SET display_name='B塘当前盒子名字' WHERE gateway_id=%s", (gateway,))
         response = client.get(PREFIX + '/gateway-onboardings/' + sid, params=query)

@@ -10,7 +10,8 @@ import { busName, NO_CONFIG_TARGET, soleBus } from '../busName'
 import { Button, Checkbox, Dialog, EmptyState, NumberField, Pill, Select, TextField, type Tone } from '../design'
 import { newCommandId, plainError } from '../pondBoard/api'
 import { nowInputValue, toInstant } from '../pondBoard/time'
-import { deviceApi, deviceName, deviceTitle, isUncertain, syncPending, transferApi, transferErrors, uniquePending, withTarget, type Device, type PendingChange } from './api'
+import { deviceApi, deviceName, deviceTitle, syncPending, transferApi, transferErrors, uniquePending, withTarget, type Device, type PendingChange } from './api'
+import { uncertainResult } from '../useCommand'
 
 export type MoveUnit = { unit_id: string; name: string; station_id?: string | null; unit_type?: string | null }
 /** 次要文字里的“塘 / 地块”：地块（FIELD）说“地块”，其余（含不知道类型）说“塘”。 */
@@ -187,7 +188,7 @@ export default function BoxMoveDialog({ client, org, device, items, units, canSy
       else await move(p, m)
       m.uncertain = false
     } catch (reason) {
-      m.uncertain = isUncertain(reason)
+      m.uncertain = uncertainResult(reason)
       throw reason
     }
   }
