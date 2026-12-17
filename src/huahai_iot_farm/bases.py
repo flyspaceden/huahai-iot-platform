@@ -192,9 +192,11 @@ def detail(tx, station_id) -> dict:
     devices = _devices(tx)
     boxes = _boxes(devices)
     weather = tx.one(
-        "SELECT cardinality(observed_point_ids) AS n FROM farm.alert_weather_sources"
-        " WHERE organization_id=%s AND station_id=%s",
-        (tx.org, station_id),
+        """SELECT coalesce((SELECT cardinality(observed_point_ids) FROM farm.alert_weather_sources
+              WHERE organization_id=%s AND station_id=%s),0) AS n,
+            EXISTS(SELECT 1 FROM farm.alert_weather_auto_points
+              WHERE organization_id=%s AND station_id=%s AND state='FULL') AS is_full""",
+        (tx.org, station_id, tx.org, station_id),
     ) if "iot.weather.read" in tx.permissions() else None
     cameras, watched = _cameras(tx, station_id, units)
     return {
@@ -217,7 +219,7 @@ def detail(tx, station_id) -> dict:
         # 已登记成气象来源的测点数（不含天气预报）；没有 iot.weather.read 时为 0
         "weather_sources": weather["n"] if weather else 0,
         "weather_stations": _weather_stations(devices, units),
-        # 气象来源满 30 个、有气象探头没登记进去；等自动登记（迁移 140）合入后再算
-        "weather_full": False,
+        # 气象来源满 30 个、有气象探头没加上；没有 iot.weather.read 时为 False
+        "weather_full": bool(weather and weather["is_full"]),
         "cameras": cameras,
     }

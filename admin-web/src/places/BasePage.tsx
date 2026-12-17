@@ -129,6 +129,7 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
       action={canCreate && <Button onClick={() => setPanel({ create: kind })}>{KINDS[kind].create}</Button>} />)}
     {weather && (weather.length > 0 || base.weather_sources > 0) && <section className="places-section" aria-label="气象站">
       <header><h2>气象站</h2></header>
+      {base.weather_full && canSeeWeather && <p className="places-notice"><span>气象来源已满 30 个，新加的没算进去</span><Button variant="text" size="sm" aria-label="设置气象站" onClick={() => setPanel('weather')}>设置</Button></p>}
       {weather.length > 0 ? <ul className="places-rows">{weather.map(item => <WeatherRow key={item.device_id} item={item} page={boxPage(item.gateway_id)} />)}</ul> : <div className="places-rows places-weather"><Pill>已设置</Pill>{canSeeWeather && <Button variant="text" size="sm" aria-label="查看气象站" onClick={() => setPanel('weather')}>查看</Button>}</div>}
     </section>}
     {cameraFields.length > 0 && ((base.cameras ?? 0) > 0 || canOpenCameras && cameraFocus > 0) && <CamerasBoundary><Suspense fallback={<CamerasShell><Loading compact /></CamerasShell>}>

@@ -50,7 +50,7 @@ export type BaseDetail = Base & {
   groups: BaseGroup[]; units: Unit[]; weather_sources: number
   /** 没有看设备权限时为 null。 */
   weather_stations: WeatherStation[] | null
-  /** 气象来源满了，有气象站没算进来；现在后端一律给 false。 */
+  /** 气象来源满 30 个，有气象站没算进来；没有看气象的权限时为 false。 */
   weather_full: boolean
   /** 登记过的相机数，含已拆除的；看不到地块的人为 0，平台还没有摄像头功能时为 null。 */
   cameras: number | null

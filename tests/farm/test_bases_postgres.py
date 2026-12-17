@@ -209,6 +209,27 @@ def test_probes_for_other_uses_are_not_weather_stations(places):
     assert data(places.owner.get(places.path(f"/bases/{places.station}")))["weather_stations"] == []
 
 
+def test_full_weather_sources_are_told_to_people_who_can_see_weather(places):
+    path = places.path
+    url = path(f"/bases/{places.station}")
+    box = unit(data(places.owner.get(url)), "1号塘")["boxes"][0]["gateway_id"]
+
+    def mark(state):
+        with platform() as c:
+            c.execute("DELETE FROM farm.alert_weather_auto_points WHERE station_id=%s", (places.station,))
+            c.execute(
+                "INSERT INTO farm.alert_weather_auto_points(organization_id,station_id,point_id,gateway_id,"
+                "asset_id,state) VALUES(%s,%s,%s,%s,'probe-x',%s)",
+                (places.scene.ids.org, places.station, uuid4(), box, state))
+
+    mark("ADDED")
+    assert data(places.owner.get(url))["weather_full"] is False
+    mark("FULL")
+    assert data(places.owner.get(url))["weather_full"] is True
+    assert data(places.owner.get(path(f"/bases/{places.other_station}")))["weather_full"] is False
+    assert data(places.no_records.get(url))["weather_full"] is False  # 没有看气象的权限
+
+
 def test_device_board_agrees_with_the_base_list_and_page(places):
     path = places.path
     for person in (places.owner, places.group_member):

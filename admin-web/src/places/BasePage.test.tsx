@@ -204,6 +204,24 @@ it('气象站一段：列出探头、在哪台盒子、读数，点开是盒子�
   expect(screen.queryByRole('region', { name: '气象站' })).toBeNull()
 })
 
+it('气象来源满了：写明没算进去，能去设置；没满不写；没有气象权限的人没有入口', async () => {
+  const full = '气象来源已满 30 个，新加的没算进去'
+  permissions = [...ALL, 'iot.weather.read']
+  Object.assign(base, { units: [plot()], weather_stations: [probeOn()], weather_sources: 30 })
+  const view = await open()
+  expect(screen.queryByText(full)).toBeNull()
+  view.unmount()
+  base.weather_full = true
+  const told = await open()
+  expect(screen.getByText(full)).toBeInTheDocument()
+  click('设置气象站')
+  expect(await screen.findByRole('dialog', { name: '气象站' })).toBeInTheDocument()
+  told.unmount()
+  permissions = ALL
+  await open()
+  expect(screen.queryByText(full)).toBeNull()
+})
+
 it('两个以上分组才显示分组；换组走调组接口；没有调组权限只能看', async () => {
   base.units = [unit(1)]
   const one = await open()
