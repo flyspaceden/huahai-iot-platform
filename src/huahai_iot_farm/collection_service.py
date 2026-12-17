@@ -156,9 +156,13 @@ RETIRE_LABELS = {"DETACHED": "已拆回", "SCRAPPED": "已报废"}
 
 def retirement(tx, gateway_id):
     """盒子按实际时间最后一次部署类登记是拆回 / 报废时给出状态；之后又装到塘则为 None。"""
+    return latest_retirement(repo.events(tx, {("GATEWAY", str(gateway_id))}), gateway_id)
+
+
+def latest_retirement(events, gateway_id):
     rows = [
         row
-        for row in timeline.active_revisions(repo.events(tx, {("GATEWAY", str(gateway_id))}))
+        for row in timeline.active_revisions(events)
         if row["change_kind"] in {"DEPLOY", "RETIRE"}
         and str(row["payload"].get("gateway_id")) == str(gateway_id)
     ]

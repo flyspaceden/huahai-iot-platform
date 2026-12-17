@@ -41,6 +41,7 @@ def access(s):
     columns = s.conn.execute(
         "SELECT attrelid::regclass::text,attname FROM pg_attribute WHERE attnum>0 AND NOT attisdropped "
         "AND attrelid IN ('iot.gateway_onboardings'::regclass,'iot.sensor_control_state'::regclass) "
+        "AND attname IN ('gateway_id','phase','created_at','last_hello_at') "  # 134 另授了几列
         "AND has_column_privilege(%s,attrelid,attnum,'SELECT') ORDER BY 1,2",
         (OWNER,),
     ).fetchall()
