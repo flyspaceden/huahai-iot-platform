@@ -118,7 +118,7 @@ function ChangeAddress({ org, detail: { box, unit }, probe, onClose, onDone }: B
     {asking && <p><strong>探头地址可能已经改了，盒子设置还没存。</strong></p>}
     <div hidden={asking}>
       {resumed && <p>接着上次改的地址。不是这只就重新选地址。</p>}
-      <SensorAddressMaintenance key={next} gatewayId={gateway} configuration={configuration} ready={applied} onApplied={(address, _bus, changeId) => finish(address, changeId)} preset={{ profile, busId: bus, oldAddress: old, newAddress: next }} resume={resumed?.request_id} onSent={setSent} />
+      <SensorAddressMaintenance key={next} gatewayId={gateway} configuration={configuration} ready={applied} onApplied={(address, _bus, changeId) => finish(address, changeId)} preset={{ profile, busId: bus, oldAddress: old, newAddress: next }} resume={resumed?.request_id} onSent={now => { setSent(now); if (!now) setLeaving(false) }} />
     </div>
   </DialogForm>
 
