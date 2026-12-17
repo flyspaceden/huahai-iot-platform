@@ -27,7 +27,6 @@ import { openBase } from './places/places.api'
 import { FARM_COMPANY_EVENT, confirmLeave, holdBack, resetCompanySelection, switchCompany, useCompanyChoice, type MyCompany } from './companySelection'
 import { resetTopbarContext } from './AdminTopbar'
 import { ScopeBar, StationSelect, defaultStation, rememberStation, rememberedStation, resetPondProbe, stationScopedPages, stationWithPonds, type PondProbeOperation } from './stationScope'
-import { clearProbeProgress } from './deviceBoard/addProbeProgress'
 import { cellSearchText } from './formValues'
 import AdminSidebar, { adminNavGroups, adminPageHref, adminPageAllowed, farmSidePages, hiddenPages, initialAdminPage, retiredAdminPage, type AdminPage } from './AdminSidebar'
 import RetiredFeature from './RetiredFeature'
@@ -39,7 +38,7 @@ import './shell.css'
 import { Button, FormRow, TextField } from './design'
 import { sessionCoordinator, sessionTabId } from './api/sessionCoordinator'
 import { HISTORY_FOCUS_EVENT } from './api/readQueue'
-import type { AdminSnapshot, AdminSnapshotOptions, AuthenticatedUser, Gateway, Sensor, Station } from './types'
+import type { AdminSnapshot, AdminSnapshotOptions, AuthenticatedUser, Station } from './types'
 
 const routeCode = {
   ScreenWorkspace: () => import('./ScreenWorkspace'),
@@ -184,8 +183,6 @@ function serverBindings(data: AdminSnapshot): Record<string, Record<string, unkn
     result[`/change-requests/${item.id}/apply`] = { payload_hash: item.payloadHash }
     if (item.rawStatus !== 'APPROVED') continue
     const apply = { change_request_id: item.id, payload_hash: item.payloadHash }
-    if (item.action === 'gateway.activate') result[`/gateways/${item.objectId}/activate`] = apply
-    if (item.action === 'gateway.revoke') result[`/gateways/${item.objectId}/revoke`] = apply
     if (item.action === 'inspection.finalize') result[`/inspections/${item.objectId}/finalize`] = apply
     if (item.action === 'batch.cancel') result[`/batches/${item.objectId}/cancel`] = apply
   }
@@ -352,12 +349,6 @@ export function StationPage({ stations, roles, onRefresh, onDetail }: { stations
   return <><ListPage title="基地" source={stations[0]?.source ?? 'UNAVAILABLE'} headers={['基地', '组织', '状态', '数据来源', '最新事实']} rows={stations.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: item.name, subtitle: item.code, facts: [['组织', item.organization], ['状态', item.status], ['版本', String(item.version ?? '待提供')], ['网关 / 传感器', `${item.gatewayCount ?? '未提供'} / ${item.sensorCount ?? '未提供'}`], ['数据来源', sourceLabel(item.source)], ['最新事实', item.freshness]], note: '基地对象不能物理删除；状态变更需要服务端状态机与审计。' })}>{item.name}<small>{abbreviateIdentifier(String(item.code??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.code??'—')}/></span>, item.organization, <Status>{item.status}</Status>, <SourceTag source={item.source} />, item.freshness])} /><section className="mutation-stack"><MutationPanel title="新建基地" path="/stations" fields={[{ name: 'organization_id', label: '组织 ID', required: true }, { name: 'station_code', label: '基地编码', required: true }, { name: 'name', label: '名称', required: true }, { name: 'station_type', label: '类型', kind: 'select', required: true, options: ['CROP', 'LIVESTOCK', 'POULTRY', 'AQUACULTURE', 'LAB', 'MIXED'] }, { name: 'subtype', label: '子类型' }, { name: 'province', label: '省' }, { name: 'city', label: '市' }, { name: 'district', label: '区县' }, { name: 'latitude', label: '纬度', kind: 'number' }, { name: 'longitude', label: '经度', kind: 'number' }]} impact="新增一个基地并进入受控状态机" enabled={canManage} onSuccess={onRefresh} />{stations.map((item) => <div key={`station-${item.code}`} className="mutation-pair"><MutationPanel title={`修改 ${item.name}`} path={`/stations/${item.code}`} method="PATCH" version={item.version} fields={[{ name: 'name', label: '名称' }, { name: 'subtype', label: '子类型' }, { name: 'province', label: '省' }, { name: 'city', label: '市' }, { name: 'district', label: '区县' }, { name: 'latitude', label: '纬度', kind: 'number' }, { name: 'longitude', label: '经度', kind: 'number' }]} impact={`仅修改 ${item.name} 的允许元数据`} enabled={canManage} onSuccess={onRefresh} /><MutationPanel title={`变更 ${item.name} 状态`} path={`/stations/${item.code}/transition`} version={item.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'MAINTENANCE'] }]} highRisk impact={`${item.name} 的生产接入状态`} enabled={canManage} onSuccess={onRefresh} /></div>)}</section></>
 }
 
-export function GatewayPage({ gateways, roles, onRefresh, onDetail }: { gateways: Gateway[]; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
-  const contextRoles = useContext(AdminRoleContext)
-  const canManage = canRole(roles ?? contextRoles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])
-  return <><ListPage title="网关" source={sourceSummary(gateways)} intro="网关激活、凭证轮换和永久撤销均需变更申请；此页面不显示任何密钥。" headers={['网关', '所属基地', '设备序列号', '状态', '数据来源', '最后数据']} rows={gateways.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: item.name, subtitle: item.code, facts: [['所属基地', item.stationCode], ['序列号', item.serialNo], ['固件', item.firmware], ['版本', String(item.version ?? '待提供')], ['状态', item.status], ['数据来源', sourceLabel(item.source)], ['最后数据', item.lastSeen]], note: '管理端不展示网关密钥。激活与撤销应通过已批准、哈希一致的变更申请。' })}>{item.name}<small>{abbreviateIdentifier(String(item.code??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.code??'—')}/></span>, item.stationCode, item.serialNo, <Status>{item.status}</Status>, <SourceTag source={item.source} />, item.lastSeen])} /><section className="mutation-stack"><MutationPanel title="新建网关" path="/gateways" fields={[{ name: 'station_id', label: '基地 ID', required: true }, { name: 'gateway_code', label: '网关编码', required: true }, { name: 'node_id', label: '节点 ID', required: true }, { name: 'serial_no', label: '序列号' }, { name: 'firmware_version', label: '固件版本' }]} impact="新增待激活网关建档" enabled={canManage} onSuccess={onRefresh} />{gateways.map((item) => <div key={`gateway-${item.code}`} className="mutation-pair"><MutationPanel title={`更新 ${item.name}`} path={`/gateways/${item.code}`} method="PATCH" version={item.version} fields={[{ name: 'serial_no', label: '序列号' }, { name: 'firmware_version', label: '固件版本' }]} impact={`修改 ${item.name} 的允许元数据`} enabled={canManage} onSuccess={onRefresh} /><MutationPanel title={`隔离 ${item.name}`} path={`/gateways/${item.code}/quarantine`} method="POST" version={item.version} fields={[{ name: 'reason', label: '原因', required: true }]} highRisk impact={`暂停 ${item.name} 的接入解释`} enabled={canManage} onSuccess={onRefresh} /><MutationPanel title={`激活 ${item.name}`} path={`/gateways/${item.code}/activate`} version={item.version} fields={[{ name: 'change_request_id', label: '已批准变更申请 ID', required: true }, { name: 'payload_hash', label: '申请 内容校验码（64位）', required: true }]} highRisk impact={`按批准申请激活 ${item.name}`} enabled={canManage} onSuccess={onRefresh} /><MutationPanel title={`撤销 ${item.name}`} path={`/gateways/${item.code}/revoke`} version={item.version} fields={[{ name: 'change_request_id', label: '已批准变更申请 ID', required: true }, { name: 'payload_hash', label: '申请 内容校验码（64位）', required: true }]} highRisk impact={`永久撤销 ${item.name}，不可恢复`} enabled={canManage} onSuccess={onRefresh} /></div>)}</section></>
-}
-
 function ListPage({ title, source, intro, headers, rows, loading = false }: { title: string; source: string; intro?: string; headers: string[]; rows: React.ReactNode[][]; loading?: boolean }) {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
@@ -369,20 +360,6 @@ function ListPage({ title, source, intro, headers, rows, loading = false }: { ti
 
 // 公司管理页“更多”里的启用/停用面板（页面已拆到 organizations/OrganizationPage.tsx）。
 export const organizationTransition = (item: AdminSnapshot['organizations'][number], onSuccess: () => void, enabled: boolean) => <MutationPanel title={item.status==='INACTIVE'?'启用公司':'停用公司'} path={'/organizations/'+encodeURIComponent(item.id)+'/transition'} version={item.version} fields={[]} fixedPayload={{target_status:item.status==='INACTIVE'?'ACTIVE':'INACTIVE'}} enabled={enabled} stateAllowed={['ACTIVE','INACTIVE'].includes(item.status)} submitLabel={item.status==='INACTIVE'?'启用':'确认停用'} highRisk={item.status==='ACTIVE'} confirmationText={'我确认停用“'+item.name+'”，公司成员将无法访问，历史资料保留。'} impact={'变更“'+item.name+'”的启用状态'} onSuccess={onSuccess}/>
-
-export function SensorPage({ sensors, roles, onRefresh, onDetail }: { sensors: Sensor[]; roles?: string[]; onRefresh?: () => void; onDetail: (detail: Detail) => void }) {
-  const contextRoles = useContext(AdminRoleContext)
-  const activeRoles = roles ?? contextRoles
-  const canManage = canRole(activeRoles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'])
-  const canCalibrate = canRole(activeRoles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN'])
-  const [selectedCode, setSelectedCode] = useState(sensors[0]?.code ?? '')
-  const selected = sensors.find((item) => item.code === selectedCode) ?? sensors[0]
-  const displayName = (item: Sensor) => {
-    const metricName = (item.metric.split('·')[1] ?? item.metric).trim().split(/\s+/)[0]
-    return item.name.includes('演示数据源') && metricName ? metricName + '传感器' : item.name
-  }
-  return <><ListPage title="传感器" source={sourceSummary(sensors)} headers={['传感器', '指标', '当前值', '标定', '状态', '数据来源']} rows={sensors.map((item) => [<span className="identified-row" ><button className="row-link" onClick={() => onDetail({ title: displayName(item), subtitle: item.code, facts: [['所属基地', item.stationCode], ['指标', item.metric], ['当前值', item.value], ['标定', item.calibration], ['状态', item.status], ['数据来源', sourceLabel(item.source)]] })}>{displayName(item)}<small>{abbreviateIdentifier(String(item.code??'—'))}</small></button><Identifier className="identifier-tools-only" value={String(item.code??'—')}/></span>, item.metric, item.value, item.calibration, <Status>{item.status}</Status>, <SourceTag source={item.source} />])} /><section className="mutation-stack"><MutationPanel title="新建传感器" path="/sensors" fields={[{ name: 'gateway_id', label: '网关编号', required: true }, { name: 'sensor_code', label: '传感器编号', required: true }, { name: 'metric_code', label: '指标编码', kind: 'number', required: true }, { name: 'modbus_address', label: '通信地址', kind: 'number' }, { name: 'install_position', label: '安装位置' }]} impact="新增未启用传感器档案" enabled={canManage} onSuccess={onRefresh} />{selected && <div className="workspace-block"><label>选择需要维护的传感器<select value={selected.code} onChange={(event) => setSelectedCode(event.target.value)}>{sensors.map((item) => <option key={item.code} value={item.code}>{displayName(item)}（{abbreviateIdentifier(String(item.code??'—'))}）</option>)}</select></label><div className="mutation-pair"><MutationPanel title="修改传感器资料" path={'/sensors/' + selected.code} method="PATCH" version={selected.version} fields={[{ name: 'metric_code', label: '指标编码', kind: 'number' }, { name: 'modbus_address', label: '通信地址', kind: 'number' }, { name: 'install_position', label: '安装位置' }]} impact="修改所选传感器资料" enabled={canManage} onSuccess={onRefresh} /><MutationPanel title="变更传感器状态" path={'/sensors/' + selected.code + '/transition'} version={selected.version} fields={[{ name: 'target_status', label: '目标状态', kind: 'select', required: true, options: ['INACTIVE', 'ACTIVE', 'CALIBRATION_DUE', 'FAULT'] }]} highRisk impact="变更所选传感器生产状态" enabled={canManage} onSuccess={onRefresh} /><MutationPanel title="登记传感器标定" path={'/sensors/' + selected.code + '/calibrations'} fields={[{ name: 'version_label', label: '标定版本', required: true }, { name: 'calibrated_by', label: '标定人员', required: true }, { name: 'calibrated_at', label: '标定时间', required: true }, { name: 'valid_from', label: '生效时间', required: true }, { name: 'source_type', label: '标定来源', kind: 'select', required: true, options: ['LAB', 'MANUAL', 'LEGACY_IMPORT'] }, { name: 'calibration_purpose', label: '标定用途', kind: 'select', required: true, options: ['SENSOR_MEASUREMENT', 'FEEDER_DURATION_TO_KG'] }, { name: 'quality_status', label: '标定质量', kind: 'select', required: true, options: ['VERIFIED', 'UNVERIFIED', 'REJECTED'] }, { name: 'evidence_hash', label: '证据校验码', required: true }, { name: 'parameters', label: '标定参数', kind: 'json', required: true, placeholder: '{"offset":0}' }]} highRisk impact="建立不可变标定版本" enabled={canCalibrate} onSuccess={onRefresh} /></div></div>}</section></>
-}
 
 export function LegacyApprovals({ approvals, roles, onRefresh, onDetail }: { approvals: AdminSnapshot['approvals']; roles: string[]; onRefresh: () => void; onDetail: (detail: Detail) => void }) {
   const canCreate = canRole(roles, ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR', 'INSPECTOR'])
@@ -402,7 +379,7 @@ export function LegacySecurityPage({ alerts, roles, onRefresh, onDetail }: { ale
 }
 
 /**
- * 公司级页面（塘总览/设备中心/人员/预警/提醒设置/更多农事功能/人员高级设置）在外壳与侧栏层按合并权限放行；
+ * 公司级页面（塘总览/设备/人员/预警/提醒设置/更多农事功能/人员高级设置）在外壳与侧栏层按合并权限放行；
  * 每家公司的权限由页面自己判断（无权限只显示在页面里，用户可以从顶栏切回别的公司）。
  * 不能按地址栏 company_id 收窄：选中一家没有权限的公司后，侧栏入口和整页都会被换成“无权限”。
  */
@@ -742,7 +719,7 @@ export default function App() {
   }, [])
   const clearSessionState = useCallback(() => {
     // 顶栏公司名与上一次上下文属于本账号：登出/会话结束时清掉
-    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe(); clearProbeProgress()
+    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe()
     adminApi.clearLocalSession()
     setUser(null)
     setSnapshot(null)
@@ -757,7 +734,7 @@ export default function App() {
   }, [])
   const acceptNewUser = useCallback((next: AuthenticatedUser, preservePath = true) => {
     // 加探头进度只留这个账号自己的（换账号登录时清掉别人的）
-    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe(); clearProbeProgress(next.userId)
+    resetCompanySelection(); resetCompanyNames(); resetTopbarContext(); resetPondProbe()
     openAddress(next, preservePath)
     shownPlace.current = currentPlace()
     setSnapshot(null); setLoadError(''); setRefreshError('')

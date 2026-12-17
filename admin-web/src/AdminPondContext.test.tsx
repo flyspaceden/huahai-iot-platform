@@ -1,6 +1,6 @@
 import { act,fireEvent,render,screen,waitFor,within } from '@testing-library/react'
 import { beforeEach,expect,it,vi } from 'vitest'
-import { AdminPondContext,AdminPondScope,parsePondGateways,parsePonds,pondQuery,usePondApi,type AdminPondValue } from './AdminPondContext'
+import { AdminPondContext,AdminPondScope,parsePondGateways,parsePonds,pondQuery,usePondApi,type AdminPondValue ,pondContextError} from './AdminPondContext'
 import { PermissionContext } from './PermissionContext'
 import type { Station } from './types'
 const api=vi.hoisted(()=>({mode:'api',read:vi.fn(),mutate:vi.fn()}));vi.mock('./api',()=>({adminApi:api}))
@@ -97,4 +97,12 @@ it('一口塘加地块时仍自动选中这口塘；只有地块时不自动选�
  render(<AdminPondScope station={station} operation="gateways" account={owner}>{()=> <ScopeView/>}</AdminPondScope>)
  await screen.findByRole('option',{name:'地块 · 荔枝一区'});await act(async()=>{})
  expect(screen.getByLabelText('当前塘口或地块')).toHaveValue('')
+})
+
+it('没权限、已停用的说法按塘口还是地块分开',()=>{
+ const said=(reasonCode:string,type?:string)=>pondContextError(Object.assign(new Error('x'),{reasonCode}),type)
+ expect(said('SCOPE_FORBIDDEN')).toBe('当前塘口或设备已无权访问，请重新选择')
+ expect(said('SCOPE_FORBIDDEN','FIELD')).toBe('当前地块或设备已无权访问，请重新选择')
+ expect(said('COLLECTION_TARGET_INACTIVE')).toMatch(/^该塘已停用/)
+ expect(said('COLLECTION_TARGET_INACTIVE','FIELD')).toMatch(/^该地块已停用/)
 })

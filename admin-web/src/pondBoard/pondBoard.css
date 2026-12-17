@@ -25,7 +25,6 @@
 .board-row__title { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; color: var(--ink); font-size: var(--fs-14); font-weight: var(--fw-semibold); }
 .board-row__title > .ds-truncate { min-width: 0; }
 .board-row__meta { margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
-.board-row__tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-4) var(--sp-8); min-width: 0; }
 .board-row__actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-8); }
 
 /* 弹层里的表单 */
@@ -69,7 +68,7 @@
 .board-timeline .board-what > b { margin-right: var(--sp-8); font-weight: var(--fw-semibold); }
 .board-timeline .board-what > span { font-variant-numeric: tabular-nums; }
 .board-timeline .board-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-4); min-width: 0; }
-.board-timeline .board-tags > .ds-pill, .board-row__tags > .ds-pill, .board-pond__tags > .ds-pill { flex-shrink: 0; max-width: 100%; }
+.board-timeline .board-tags > .ds-pill, .board-pond__tags > .ds-pill { flex-shrink: 0; max-width: 100%; }
 .board-timeline .board-note { grid-column: 2 / -1; margin: 0; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
 .board-timeline .board-flag { grid-column: 2 / -1; margin: 0; color: var(--crit-ink); font-size: var(--fs-13); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
 
@@ -84,7 +83,7 @@
 
 @media (max-width: 640px) {
   .board-row { grid-template-columns: minmax(0, 1fr); }
-  .board-row__tags, .board-row__actions { justify-content: flex-start; }
+  .board-row__actions { justify-content: flex-start; }
   .board-row__actions > .ds-btn { flex: 1 1 auto; }
   .board-form-two { grid-template-columns: minmax(0, 1fr); }
   .board-timeline > li { grid-template-columns: minmax(0, 1fr); }

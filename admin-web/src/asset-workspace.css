@@ -1,7 +1,5 @@
 /* 基地 / 网关 / 传感器档案页：只使用设计令牌；断点只有 640 与 1100。 */
 .asset-workspace { display: grid; gap: var(--sp-16); min-width: 0; }
-.asset-workspace .asset-count { color: var(--muted); font-size: var(--fs-13); white-space: nowrap; }
-.asset-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); min-width: 0; }
 .asset-code { display: block; color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; margin-top: var(--sp-4); }
 .station-code { grid-column: 2; min-width: 0; }
 .station-code-row { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; }
@@ -22,12 +20,3 @@
 .asset-editor .ds-overlay__body > .secondary { margin: var(--sp-12) 0; }
 .asset-editor label:not(.ds-check):has(> input[type="checkbox"]) { display: flex; align-items: flex-start; gap: var(--sp-8); margin: var(--sp-12) 0; }
 .asset-editor input[type="checkbox"]:not(.ds-check__input) { width: auto; flex: 0 0 auto; margin-top: var(--sp-4); }
-.station-status-control > div { display: flex; align-items: center; gap: var(--sp-8); }
-.station-status-switch { display: inline-flex; align-items: center; width: 46px; min-width: 46px; height: var(--control-touch); min-height: var(--control-touch); padding: 0; border: 0; background: transparent; cursor: pointer; }
-.station-switch-track { display: flex; align-items: center; width: 46px; height: 28px; padding: var(--sp-4); box-sizing: border-box; border-radius: var(--r-pill); background: var(--line-strong); }
-.station-switch-track > i { display: block; width: 20px; height: 20px; border-radius: 50%; background: var(--surface); box-shadow: var(--shadow-1); transition: transform .15s; }
-.station-status-switch.is-on .station-switch-track { background: var(--ok); }
-.station-status-switch.is-on i { transform: translateX(18px); }
-.station-status-switch:disabled { cursor: not-allowed; opacity: .55; }
-.station-status-switch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
-.station-status-control small { display: block; max-width: 16rem; margin-top: var(--sp-4); color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }

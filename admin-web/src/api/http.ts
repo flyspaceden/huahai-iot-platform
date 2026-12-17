@@ -213,53 +213,6 @@ export async function readStationOptions(permission: string, signal?: AbortSigna
   throw new AdminRequestError('ADMIN_PAGINATION_LIMIT')
 }
 
-type OnboardingPermission = 'gateway:create' | 'sensor:create'
-type StationRead = { epoch: number; rows: Promise<Row[]> }
-/** 还在途的可接入基地读取。外壳和页面同时要时只发一遍；按权限对象（每次登录都是新的）和登录轮次认，读完就丢。 */
-let stationReads = new WeakMap<FunctionAccess, Map<OnboardingPermission, StationRead>>()
-function shareStationRead(access: FunctionAccess, permission: OnboardingPermission, read: () => Promise<Row[]>): Promise<Row[]> {
-  const epoch = sessionCoordinator.epoch
-  const reads = stationReads.get(access) ?? new Map<OnboardingPermission, StationRead>()
-  stationReads.set(access, reads)
-  const current = reads.get(permission)
-  if (current?.epoch === epoch) return current.rows
-  const entry = { epoch, rows: read() }
-  reads.set(permission, entry)
-  const forget = () => { if (reads.get(permission) === entry) reads.delete(permission) }
-  entry.rows.then(forget, forget)
-  return entry.rows
-}
-async function stationChoices(permissions: readonly string[]): Promise<Row[]> {
-  const choices = new Map<string, Row>()
-  for (const action of permissions) for (const row of await readStationOptions(action)) {
-    const prior = choices.get(String(row.station_id))
-    if (prior && prior.organization_id !== row.organization_id) throw new AdminRequestError('ADMIN_RESPONSE_INVALID')
-    choices.set(String(row.station_id), row)
-  }
-  return [...choices.values()]
-}
-
-export async function readOnboardingStations(access: FunctionAccess | undefined, permission: OnboardingPermission, includeAddresses = false): Promise<Row[]> {
-  const path = permission === 'gateway:create' ? '/gateway-onboardings' : '/sensors'
-  if (!access?.route_permissions) return getCollection<Row>('/stations')
-  const readPath = permission === 'gateway:create' ? '/gateway-onboardings' : '/sensors'
-  const permissions = [
-    ...(operationAllowed(access, path, 'POST') ? [permission] : []),
-    ...(operationAllowed(access, readPath) ? [permission === 'gateway:create' ? 'gateway:read' : 'sensor:read'] : []),
-  ]
-  if (!permissions.length) return getCollection<Row>('/stations')
-  const options = await shareStationRead(access, permission, () => stationChoices(permissions))
-  if (!includeAddresses || !operationAllowed(access, '/stations')) return options
-  // 完整地址只补充同一授权选项；不能用基地档案扩大新增设备的范围。
-  try {
-    const full = new Map((await getCollection<Row>('/stations')).map(row => [row.station_id, row]))
-    return options.map(option => { const row = full.get(option.station_id); return row?.organization_id === option.organization_id ? { ...row, station_id: option.station_id, organization_id: option.organization_id, station_code: option.station_code } : option })
-  } catch (error) {
-    if (error instanceof AdminRequestError && error.reasonCode.startsWith('AUTH_SESSION_')) throw error
-    return options
-  }
-}
-
 async function snapshotStations(signal?: AbortSignal, stationDetails: boolean | 'management' = true, includeSetupStations = true, historicalStations = false): Promise<Row[]> {
   const hasFull = operationAllowed(functionAccess, '/stations')
   const useSummary = !stationDetails && hasFull && functionAccess?.effective_permissions.includes('station:read')
@@ -378,9 +331,7 @@ export const httpAdapter: AdminAdapter = {
     const idempotencyKey = options.idempotencyKey ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `huai-${Date.now()}-${Math.random().toString(36).slice(2)}`)
     const headers = new Headers({ 'Idempotency-Key': idempotencyKey })
     if (options.version !== undefined) headers.set('If-Match', `"${options.version}"`)
-    try { return await request<T>(path, { method, headers, body: JSON.stringify(payload) }) }
-    // 写之前开始的读取里没有这次的改动（如刚建的基地），之后的不再接着用
-    finally { stationReads = new WeakMap() }
+    return await request<T>(path, { method, headers, body: JSON.stringify(payload) })
   },
   async read<T = unknown>(path: string, signal?: AbortSignal): Promise<T> {
     // A partial latest page must not be mistaken for a base without device readings.

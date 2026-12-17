@@ -23,7 +23,7 @@
   min-inline-size: min(100%, 6rem);
 }
 .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.icon-button, .identifier-action, .password-toggle) { flex-shrink: 0; }
-.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.page-title, .section-heading, .drawer-head, .evidence-title, .collection-equipment > header, .unit-registry > header) {
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.page-title, .section-heading, .drawer-head, .evidence-title, .unit-registry > header) {
   flex-wrap: wrap;
 }
 .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.page-title, .section-heading) > :is(h1, h2, div) {
@@ -36,7 +36,7 @@
 .app-shell .topbar .user-menu button { flex-shrink: 0; max-inline-size: 100%; white-space: normal; word-break: keep-all; overflow-wrap: break-word; }
 .app-shell .topbar > .context { flex: 1 1 12rem; }
 .app-shell .topbar select { min-inline-size: min(100%, 10rem); max-inline-size: 100%; }
-.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.asset-toolbar, .quality-toolbar, .farm-actions, .page-actions, .drawer-actions, .mutation-footer, .readonly-actions, .onboarding-actions, .collection-tabs, .farm-tabs, .permission-tabs) {
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.asset-toolbar, .quality-toolbar, .farm-actions, .page-actions, .drawer-actions, .mutation-footer, .readonly-actions, .onboarding-actions, .farm-tabs, .permission-tabs) {
   flex-wrap: wrap;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -46,14 +46,14 @@
   min-inline-size: min(100%, 11rem);
   max-inline-size: 100%;
 }
-.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.mutation-grid, .user-form-grid, .user-scope-grid, .onboarding-fields, .gateway-base-filters, .telemetry-filters, .quality-form-grid, .quality-generation-fields, .real-aqua-fields fieldset, .station-monitor-controls, .alert-context-row, .alert-form-grid, .pond-alert-filters, .pond-rule-grid, .farm-operation-form > .farm-form-grid, .farm-operation-form .farm-optional[open], .unit-registry-editor fieldset) {
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.mutation-grid, .user-form-grid, .user-scope-grid, .telemetry-filters, .quality-form-grid, .quality-generation-fields, .real-aqua-fields fieldset, .station-monitor-controls, .alert-context-row, .alert-form-grid, .pond-alert-filters, .pond-rule-grid, .farm-operation-form > .farm-form-grid, .farm-operation-form .farm-optional[open], .unit-registry-editor fieldset) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
 }
-.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.mutation-grid, .user-form-grid, .user-scope-grid, .onboarding-fields, .gateway-base-filters, .telemetry-filters, .quality-form-grid, .quality-generation-fields, .real-aqua-fields fieldset, .farm-form-grid) > * {
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.mutation-grid, .user-form-grid, .user-scope-grid, .telemetry-filters, .quality-form-grid, .quality-generation-fields, .real-aqua-fields fieldset, .farm-form-grid) > * {
   min-inline-size: 0;
   max-inline-size: 100%;
 }
-.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.fact-strip, .farm-overview-counts, .quality-facts, .onboarding-probe-readings, .onboarding-checks) {
+.app-shell :is(main, .evidence-drawer, .password-dialog) :is(.fact-strip, .farm-overview-counts, .quality-facts) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
 }
 /* 固定表格压缩操作列会把中文按钮挤成竖排；由表格自身决定列宽并在外框内滚动。 */
@@ -79,18 +79,18 @@
 }
 .app-shell :is(main, .evidence-drawer, .password-dialog) pre { overflow-x: auto; }
 @media (max-width: 1280px) {
-  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .collection-layout, .unit-registry-layout, .pond-map-workflow, .onboarding-install-grid, .onboarding-start, .risk-interpretation, .alert-overview-columns) {
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .unit-registry-layout, .pond-map-workflow, .risk-interpretation, .alert-overview-columns) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .collection-layout, .unit-registry-layout, .pond-map-workflow, .onboarding-install-grid, .onboarding-start, .risk-interpretation, .alert-overview-columns) > * { min-inline-size: 0; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .unit-registry-layout, .pond-map-workflow, .risk-interpretation, .alert-overview-columns) > * { min-inline-size: 0; }
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.page-title, .section-heading) { gap: var(--sp-12); }
 }
 @media (max-width: 1024px) {
-  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .collection-layout, .unit-registry-layout, .pond-map-layout, .pond-map-workflow, .onboarding-install-grid, .onboarding-start, .risk-interpretation, .alert-overview-columns, .farm-structure, .alert-rule-workspace, .rs-layout, .kb-layout, .kb-browser, .approval-row, .feeding-row) {
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.workspace-grid, .unit-registry-layout, .pond-map-layout, .pond-map-workflow, .risk-interpretation, .alert-overview-columns, .farm-structure, .alert-rule-workspace, .rs-layout, .kb-layout, .kb-browser, .approval-row, .feeding-row) {
     grid-template-columns: minmax(0, 1fr);
   }
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.approval-row dl, .plan-actions) { grid-column: auto; }
-  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.onboarding-selection, .pond-map-detail) { position: static; }
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.pond-map-detail) { position: static; }
   .app-shell :is(main, .evidence-drawer, .password-dialog) .species-limit-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 768px) {
@@ -99,7 +99,7 @@
   .app-shell :is(.evidence-drawer, .password-dialog) { padding: var(--sp-20); }
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.farm-permission-row, .permission-actions-editor .farm-permission-row) { grid-template-columns: minmax(0, 1fr); }
   .app-shell :is(main, .evidence-drawer, .password-dialog) .permission-actions-editor .farm-permission-row > select { grid-column: 1; grid-row: auto; }
-  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.alert-rule-workspace .alert-tabs, .onboarding-steps) {
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.alert-rule-workspace .alert-tabs) {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
   }
   .app-shell :is(main, .evidence-drawer, .password-dialog) .farm-tabs button { flex: 0 1 auto; min-inline-size: min(100%, 7rem); }
@@ -112,7 +112,7 @@
 }
 @media (max-width: 480px) {
   .app-shell > .main-wrap > main { padding-inline: var(--sp-12); }
-  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.mutation-grid, .user-form-grid, .user-scope-grid, .onboarding-fields, .gateway-base-filters, .telemetry-filters, .quality-form-grid, .quality-generation-fields, .real-aqua-fields fieldset, .station-monitor-controls, .alert-context-row, .alert-form-grid, .pond-alert-filters, .pond-rule-grid, .farm-operation-form > .farm-form-grid, .farm-operation-form .farm-optional[open], .unit-registry-editor fieldset, .onboarding-steps, .species-limit-row) {
+  .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.mutation-grid, .user-form-grid, .user-scope-grid, .telemetry-filters, .quality-form-grid, .quality-generation-fields, .real-aqua-fields fieldset, .station-monitor-controls, .alert-context-row, .alert-form-grid, .pond-alert-filters, .pond-rule-grid, .farm-operation-form > .farm-form-grid, .farm-operation-form .farm-optional[open], .unit-registry-editor fieldset, .onboarding-steps, .species-limit-row) {
     grid-template-columns: minmax(0, 1fr);
   }
   .app-shell :is(main, .evidence-drawer, .password-dialog) :is(.farm-facts > div, .join-request-summary, .user-existing-scope dl, .alert-result-facts > div) { grid-template-columns: minmax(0, 1fr); }

@@ -1,36 +1,62 @@
-.collection-workspace { --collection-ink: var(--ink); --collection-paper: var(--accent-weak); --collection-border: var(--line); --collection-muted: var(--muted); --collection-accent: var(--accent); }
-.collection-gateway { max-width: 520px; margin: var(--sp-24) 0; }
-.collection-state { display: flex; flex-wrap: wrap; border: 1px solid var(--collection-border); background: var(--collection-paper); margin: var(--sp-20) 0; }
-.collection-state > div { flex: 1; min-width: 150px; padding: var(--sp-16) var(--sp-20); }
-.collection-state span { display: block; color: var(--collection-muted); font-size:var(--fs-13); margin-bottom: var(--sp-8); }
-.collection-state strong { font-size:var(--fs-20); }
-.collection-heading { display: flex; justify-content: space-between; gap: var(--sp-16); align-items: baseline; margin-top: var(--sp-32); }
 .collection-fields { display: grid; gap: var(--sp-16); border: 0; padding: 0; margin: var(--sp-20) 0; }
 .collection-fields, .collection-fields > fieldset { min-width: 0; }
 .collection-fields > fieldset { border: 1px solid var(--line); padding: var(--sp-12); }
-.collection-fields select, .collection-gateway select { width: 100%; min-height:var(--control-md); background: var(--surface); border: 1px solid var(--line-strong); padding: var(--sp-8); color: var(--ink); }
+.collection-fields select { width: 100%; min-height:var(--control-md); background: var(--surface); border: 1px solid var(--line-strong); padding: var(--sp-8); color: var(--ink); }
 .collection-fields .confirm-line { margin: 0; }
-.collection-workspace td { vertical-align: top; }
-.collection-heading h2 { margin-bottom: var(--sp-4); }
-.collection-heading p { margin: 0 0 var(--sp-12); color: var(--collection-muted); }
-.collection-hardware-maintenance { margin-top: var(--sp-32); border: 1px solid var(--warn); background: var(--warn-weak); }
-.collection-hardware-maintenance > summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-20); padding: var(--sp-16) var(--sp-20); color: var(--warn-ink); }
-.collection-hardware-maintenance > summary strong { display: block; font-size:var(--fs-16); }
-.collection-hardware-maintenance > summary small { display: block; margin-top: var(--sp-4); font-size:var(--fs-14); }
-.collection-hardware-maintenance > summary:focus-visible { outline: 2px solid var(--collection-accent); outline-offset: 3px; }
-.maintenance-disclosure { flex-shrink: 0; font-weight:var(--fw-semibold); }
 .address-maintenance-body { padding: 0 var(--sp-20) var(--sp-20); border-top: 1px solid var(--warn); }
 .address-maintenance-purpose { color: var(--warn-ink); }
-.address-rules-note { color: var(--collection-muted); font-size:var(--fs-14); }
+.address-rules-note { color: var(--muted); font-size:var(--fs-14); }
 .sensor-documents { border-bottom: 1px solid var(--line); padding: var(--sp-24) 0; }
 .sensor-documents > p { max-width: 70ch; color: var(--muted); line-height:var(--lh-body); }
 .collection-document-upload, .sensor-document-row { display: flex; flex-wrap: wrap; gap: var(--sp-12); align-items: center; padding: var(--sp-12) 0; }
+.collection-document-upload { align-items: end; }
+.sensor-document-row > a { color: var(--accent-strong); }
 .sensor-document-row > span { flex: 1; min-width: 160px; overflow-wrap: anywhere; }
 .sensor-documents li { overflow-wrap: anywhere; }
-.collection-document-upload input[type="file"] { max-width: 100%; }
+.collection-document-upload input[type="file"] { max-width: 100%; height: auto; padding-block: var(--sp-4); }
 .sensor-source-image { display: block; max-width: 100%; height: auto; max-height: 600px; object-fit: contain; margin: var(--sp-12) 0; }
 .sensor-source-preview { max-width: 760px; margin: var(--sp-12) 0; }
 .sensor-source-preview input { display: block; width: 6rem; }
 .collection-fields textarea { min-height: 90px; width: 100%; border: 1px solid var(--line-strong); padding: var(--sp-8); font: inherit; resize: vertical; }
-@media (max-width:640px) { .collection-heading { align-items: stretch; flex-direction: column; } .collection-state > div { padding: var(--sp-12); } .collection-hardware-maintenance > summary { align-items: flex-start; flex-direction: column; gap: var(--sp-8); } }
-.collection-workspace td small.asset-code { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); min-width: 0; }
+
+/* 型号核对：要动手的在上面，原文和协议字段收在下面 */
+.onboarding-review { display: grid; gap: var(--sp-20); min-width: 0; }
+.onboarding-review > * { min-width: 0; margin: 0; }
+.onboarding-review > .ds-btn { justify-self: start; }
+.onboarding-review :is(h2, p, ul) { margin: 0; }
+.onboarding-review h2 { font-size: var(--fs-16); }
+.onboarding-review .boundary-note { display: grid; gap: var(--sp-8); justify-items: start; }
+.onboarding-result { display: grid; gap: var(--sp-8); }
+.onboarding-result > h2 { font-size: var(--fs-20); overflow-wrap: anywhere; }
+.onboarding-result > ul { display: flex; flex-wrap: wrap; gap: var(--sp-8); padding: 0; list-style: none; }
+.onboarding-result > ul > li { padding: var(--sp-4) var(--sp-8); border-radius: var(--r-6); background: var(--accent-weak); font-size: var(--fs-13); }
+.onboarding-result > [role="alert"] { display: grid; justify-items: start; gap: var(--sp-8); padding: var(--sp-12) var(--sp-16); border-radius: var(--r-6); background: var(--warn-weak); color: var(--warn-ink); }
+.onboarding-result > [role="alert"] > ul { padding-left: var(--sp-20); }
+.onboarding-review-checks { display: grid; gap: var(--sp-12); padding: var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); }
+.onboarding-review-checks > * { min-width: 0; }
+.onboarding-review .confirm-line { display: flex; margin: 0; align-items: flex-start; gap: var(--sp-8); line-height: var(--lh-body); }
+.onboarding-review .confirm-line > input { flex: none; }
+.onboarding-review .collection-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-12); }
+.onboarding-review .collection-fields > legend { padding: 0; margin-bottom: var(--sp-8); font-size: var(--fs-16); font-weight: var(--fw-semibold); }
+.onboarding-review .collection-fields > fieldset { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); align-items: end; gap: var(--sp-12); margin: 0; border-radius: var(--r-10); }
+.onboarding-review .collection-fields > :is(fieldset, :has(textarea)) { grid-column: 1 / -1; }
+.onboarding-probe { display: grid; justify-items: start; gap: var(--sp-8); }
+.onboarding-probe > div { width: 100%; min-width: 0; }
+.onboarding-probe code { overflow-wrap: anywhere; }
+.onboarding-probe-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: var(--sp-8); margin-bottom: var(--sp-12); }
+.onboarding-probe-readings > article { display: grid; gap: var(--sp-4); min-width: 0; padding: var(--sp-12); border-radius: var(--r-6); background: var(--accent-weak); }
+.onboarding-probe-readings span { color: var(--muted); font-size: var(--fs-13); }
+.onboarding-probe-readings strong { font-size: var(--fs-20); }
+.onboarding-probe-readings small { color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-medium); }
+.onboarding-review-more { border-top: 1px solid var(--line); }
+.onboarding-review-more > details, .onboarding-review-more > section { border-bottom: 1px solid var(--line); }
+.onboarding-review-more > details > summary, .onboarding-review-more > section > details > summary { padding: var(--sp-12) 0; cursor: pointer; font-weight: var(--fw-semibold); }
+/* 让出顶栏 */
+.onboarding-review-more > details { scroll-margin-top: 120px; }
+.onboarding-review .collection-fields .ds-btn { justify-self: start; }
+.onboarding-review-more details[open] { padding-bottom: var(--sp-12); }
+.onboarding-review-more td { padding-block: var(--sp-4); }
+.onboarding-review-more td details[open] { padding-bottom: 0; }
+.onboarding-review > .mutation-footer { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-8); padding: var(--sp-12) 0; border-top: 1px solid var(--line); background: var(--surface); }
+.onboarding-review > .mutation-footer > p { flex: 1 1 240px; }
+@media (max-width: 640px) { .onboarding-review .collection-fields { grid-template-columns: minmax(0, 1fr); } }

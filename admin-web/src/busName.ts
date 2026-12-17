@@ -23,6 +23,3 @@ export function emptyConfiguration(nodeId: string, busIds: string[] = PORTS.slic
 export function soleBus(config: { buses: Array<{ bus_id: string }> }): string {
   return config.buses.length === 1 ? config.buses[0].bus_id : ''
 }
-
-/** 目标盒子一份采集配置都没有时的提示：先存一次通信参数，盒子就有了配置，不需要手边另有一只探头。 */
-export const NO_CONFIG_TARGET = '这台盒子还没有采集配置。请先到“传感器采集配置”选中它，点“设置总线通信参数”保存一次，再回来换。'

@@ -1,4 +1,4 @@
-// 加探头的两条后台路：有设置权限的存整份设置，只有加探头权限的走首次配置。规则抄自 SensorInitialOnboarding.test。
+// 加探头的两条后台路：有设置权限的存整份设置，只有加探头权限的走首次配置。
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { equipmentAccess, ids, ownerAccess, reading } from '../../test/devicesMock'
