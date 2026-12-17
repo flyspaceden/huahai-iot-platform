@@ -167,7 +167,7 @@ class BoxChanges:
 
         for last in (False, False, True):
             # 每次都重新读：上次没存上，可能是换盒刚被撤销，也可能别人已经存好了
-            gap, wanted, reason = self.service.run(actor, org, read)
+            gap, wanted, reason = self.service.run(actor, org, lambda tx: tx.with_base_units(read))
             revision = gap["expected_revision"]
             if reason:
                 return _pending(revision, reason)

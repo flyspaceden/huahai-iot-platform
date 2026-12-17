@@ -71,8 +71,8 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
   /** 探头早就取下了：新探头装在报修的那口塘。那里有几台盒子、对不出是哪台时不猜。 */
   const boxForNew = (order: WorkOrder) => {
     const probe = deviceOf(order)
-    if (!canAdd || order.resolution !== 'REPLACED' || probe?.kind !== 'SENSOR' || probe.attached || !order.unit_id) return undefined
-    const here = lists!.devices.filter(row => row.kind === 'GATEWAY' && !row.scrapped && row.unit_id === order.unit_id)
+    if (!canAdd || order.resolution !== 'REPLACED' || probe?.kind !== 'SENSOR' || probe.attached || !order.unit_id && order.place !== 'STATION') return undefined
+    const here = lists!.devices.filter(row => row.kind === 'GATEWAY' && !row.scrapped && (order.place === 'STATION' ? row.place === 'STATION' && row.station_id === probe.station_id : row.unit_id === order.unit_id))
     return (here.find(row => row.device_id === probe.gateway_id) ?? (here.length === 1 ? here[0] : undefined))?.device_id
   }
   const finished = (order: WorkOrder) => {

@@ -168,7 +168,7 @@ def _step(service, actor, org, callback):
         if tx.membership().get("role_code") == "INSURER_VIEWER":
             fail()
         repo.authorize(tx, "transfer", write=True)
-        return callback(tx)
+        return tx.with_base_units(callback)
 
     return service.run(actor, org, run)
 

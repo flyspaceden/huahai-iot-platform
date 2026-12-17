@@ -49,7 +49,7 @@ export function RangeDrawer({ base: opened, canConfirm, reread, onSaved, onClose
 
 const HAS_BOXES = '这个基地名下还有盒子，暂时不能停用。', UNREAD = '最新情况没有读出来，请再点一次。'
 /** 已停用的塘和地块里的盒子也算；看不到设备（null）时由服务端决定。 */
-const hasBoxes = (base: BaseDetail) => base.units.some(unit => unit.boxes?.length)
+const hasBoxes = (base: BaseDetail) => base.units.some(unit => unit.boxes?.length) || !!base.station_boxes?.length
 
 export function StopBaseDialog({ base, reread, onSaved, onClose }: Props) {
   const [opening, setOpening] = useState(true), [checking, setChecking] = useState(false), [problem, setProblem] = useState('')

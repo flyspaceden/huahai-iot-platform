@@ -17,6 +17,7 @@ vi.mock('../../pondBoard/useFarmCompany', async () => {
 
 const ED1 = { hardware: 'ED1-V2', vendor_firmware: '2.1.6', display_name: 'ED1 V2', network_mode: 'LTE', uid_source: 'UNIQUE_ID', bus_ids: ['rs485-1'], uname_machine: 'HaaS506-ED1 module V2.1.6 with ESP32S3', min_free_bytes: 524288 }
 const ED2 = { ...ED1, hardware: 'ED2-V1', display_name: 'ED2 V1', network_mode: 'WIFI', uid_source: 'WIFI_MAC', uname_machine: 'ED2 TEST' }
+const BASE_UNIT = '50000000-0000-4000-8000-0000000000aa'
 const UID = 'abcdef123456', gateway = ids.box
 let calls: string[], lookup: Record<string, unknown>, server: Record<string, unknown> | null, others: unknown[], bundles: unknown[], oneBase: boolean
 let override: Record<string, (body: Record<string, unknown>) => unknown>
@@ -26,7 +27,7 @@ let serial: Fake
 const session = (over: object = {}) => ({ id: ids.session, gateway_id: gateway, station_id: ids.station, unit_id: ids.unit, control_eligible: false, assignment_basis: 'REGISTERED_PLAN', initial_access: true, name: '1 号塘盒子', install_position: '', phase: 'DRAFT', version: 1, error_code: null, ready_at: null, ...over })
 const move = (phase: string) => { server = { ...server!, phase, version: Number(server!.version) + 1 }; return { ...server } }
 const unit = (id: string, name: string) => ({ unit_id: id, group_id: 'g', unit_type: 'POND', name, code: name, status: 'ACTIVE', boxes: [] })
-const base = (id: string, name: string, units: unknown[]) => ({ station_id: id, station_code: 'S', name, status: 'ACTIVE', pond_count: units.length, field_count: 0, units })
+const base = (id: string, name: string, units: unknown[]) => ({ station_id: id, station_code: 'S', name, status: 'ACTIVE', pond_count: units.length, field_count: 0, whole_station: true, station_boxes: [], units })
 const bases = () => [base(ids.station, '甲基地', [unit(ids.unit, '1 号塘')]), ...(oneBase ? [] : [base(ids.otherStation, '乙基地', [unit(ids.otherUnit, '2 号塘')])])]
 
 function makeSerial(machine = ED1.uname_machine, model: { hardware: string } = ED1): Fake {
@@ -54,6 +55,7 @@ beforeEach(() => {
     if (step !== 'lookup') calls.push(step)
     if (override[step]) return override[step](body)
     if (step === 'lookup') return lookup
+    if (step === 'station-place') return { unit_id: BASE_UNIT, station_id: body.station_id }
     if (step === 'gateway-onboardings') return server = session({ name: body.name })
     if (step === 'restart') return server = session({ id: 'session-2', name: body.display_name })
     if (step === 'probe') return move('DETECTED')
@@ -106,6 +108,23 @@ it('从设备页进来：一个基地直接展开，多个基地点开再读', a
   fireEvent.click(other)
   expect(await button('2 号塘')).toBeVisible()
 })
+it('直接装在基地上：选“基地气象站”，登记带着基地那个编号；刷新还在；装好去加气象站', async () => {
+  const first = open('&template=WEATHER')
+  fireEvent.click(await button('基地气象站'))
+  await button('连接盒子')
+  expect(screen.getByText('甲基地 / 基地气象站')).toBeVisible()
+  expect([params().get('place'), params().get('station_id'), params().get('unit_id')]).toEqual(['STATION', ids.station, null])
+  first.unmount()
+  override['gateway-onboardings'] = body => server = session({ name: body.name, unit_id: BASE_UNIT })
+  open('&place=STATION&template=WEATHER&station_id=' + ids.station); await connect()
+  fireEvent.click(await button('安装'))
+  await waitFor(() => expect(screen.getByText('连上网络')).toHaveAttribute('data-state', 'current'))
+  const begin = mutate.mock.calls.find(([path]) => /gateway-onboardings(\?|$)/.test(path))!
+  expect(JSON.stringify(begin)).toContain(BASE_UNIT)
+  move('READY')
+  fireEvent.click(await screen.findByRole('button', { name: '加探头' }, { timeout: 7000 }))
+  expect([params().get('workspace'), params().get('device_id'), params().get('template'), params().get('place')]).toEqual(['add-probe', gateway, 'WEATHER', null])
+}, 12000)
 it('点安装依次登记、检测、写入、等上线；用最新的安装包；上线后去加探头', async () => {
   open(); await connect()
   expect(await screen.findByLabelText(/盒子名称/)).toHaveValue('1 号塘盒子')

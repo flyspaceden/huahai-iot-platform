@@ -91,7 +91,7 @@ export type BoxDetail = {
   scope: 'COMPANY' | 'PONDS'
   box: BoxInfo
   /** 没装时为 null。 */
-  unit: { unit_id: string; station_id: string; organization_id: string; code: string | null; name: string; status: 'ACTIVE' | 'INACTIVE'; unit_type: 'POND' | 'FIELD' } | null
+  unit: { unit_id: string; station_id: string; organization_id: string; code: string | null; name: string; status: 'ACTIVE' | 'INACTIVE'; unit_type: 'POND' | 'FIELD' | 'STATION' } | null
   station: { station_id: string; code: string; name: string; status: 'ACTIVE' | 'INACTIVE' | 'MAINTENANCE' }
   notices: Notice[]
   probes: ProbeDetail[]
@@ -107,7 +107,7 @@ export type Resolution = 'FIXED' | 'REPLACED' | 'RETIRED' | 'NO_FAULT'
 export const resolutionLabels: Record<Resolution, string> = { FIXED: '修好了', NO_FAULT: '检查没问题', REPLACED: '换了新的', RETIRED: '报废' }
 export type WorkOrder = {
   order_id: string; device_kind: 'GATEWAY' | 'SENSOR'; device_id: string; device_name: string; device_state: BoxState | ProbeState | null
-  unit_id: string | null; title: string; detail: string | null; photo_ids: string[]
+  unit_id: string | null; place?: 'UNIT' | 'STATION' | null; title: string; detail: string | null; photo_ids: string[]
   status: 'OPEN' | 'IN_PROGRESS' | 'DONE'; status_label: string
   resolution: Resolution | null; resolution_label: string | null
   created_at: string; closed_at: string | null
@@ -133,7 +133,7 @@ export type Replacement = {
   /** 后端还没带这一项时，接着做的人看不到旧盒子怎么处理。 */
   old_disposition?: Disposition
 }
-export type MoveBody = { target_unit_id: string; occurred_at: string; reason: string; expected: Expected[] }
+export type MoveBody = ({ target_unit_id: string } | { target_station_id: string }) & { occurred_at: string; reason: string; expected: Expected[] }
 export type RetireBody = { occurred_at: string; reason: string; expected: Expected[] }
 export type RemovalBody = { reason: string; expected: Expected[]; reason_code: 'BROKEN' | 'UNUSED' }
 /** 不给哪一路和地址：保持原来的地址，后端挑没占用的一路。 */
@@ -258,6 +258,9 @@ export const devicesApi = {
     adminApi.mutate<unknown>(withUnit(`/gateways/${id(gatewayId)}/name`, unitId), 'PATCH', { display_name: name, version }, { version, idempotencyKey: key }),
   installBundles: () => adminApi.read<InstallBundle[]>('/gateway-install-bundles'),
   /** session_id：盒子上写着的接入会话；有旧身份但读不出是哪条会话时，只带 existing_identity。每人 10 分钟 30 次，超过回 429。 */
+  /** 直接装在这个基地上时用的编号，代替塘的编号走后面的接入接口；重复要是同一个。 */
+  stationPlace: (stationId: string) =>
+    checked(adminApi.mutate<{ unit_id: string }>('/gateway-onboardings/station-place', 'POST', { station_id: stationId }), value => typeof value.unit_id === 'string'),
   lookupBox: (unitId: string, body: { uid: string; model: string; session_id?: string; existing_identity?: boolean }, key: string) =>
     adminApi.mutate<BoxLookup>(withUnit('/gateway-onboardings/lookup', unitId), 'POST', body, { idempotencyKey: key }),
   /** 只能在原来那口塘重新开始；返回新的安装记录。 */
@@ -333,7 +336,7 @@ const subscribeDevice = (listener: () => void) => {
   return () => { window.removeEventListener(DEVICE_EVENT, listener); window.removeEventListener('popstate', listener) }
 }
 /** 别的页面带来的参数，换页时去掉，免得落到错的塘或盒子上。 */
-const PAGE_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'replace', 'order_id', 'old_disposition', 'device_station', 'device_pond', 'install', 'act', 'template', 'check', 'sensor_bus', 'sensor_address', 'device_view', 'q']
+const PAGE_KEYS = ['base_id', 'station_id', 'unit_id', 'place', 'gateway_id', 'device_id', 'replace', 'order_id', 'old_disposition', 'device_station', 'device_pond', 'install', 'act', 'template', 'check', 'sensor_bus', 'sensor_address', 'device_view', 'q']
 function visit(workspace: string, params: Record<string, string | undefined>, replace: boolean) {
   const query = new URLSearchParams(window.location.search), from = query.get('workspace'), samePage = from === workspace
   // 维修单和盒子页之间来回，记着是从维修单来的
@@ -349,8 +352,8 @@ function visit(workspace: string, params: Record<string, string | undefined>, re
 }
 /** 打开一台盒子；null 回到设备列表。replace：不留下历史记录。act：打开后接着做这件事，状态已经变了就只打开。 */
 export const openDevice = (deviceId: string | null, replace = false, act?: NextAction) => visit(deviceId ? 'device' : 'devices', { device_id: deviceId ?? undefined, act }, replace)
-/** 去加盒子、加探头、加气象站。replace 参数是要被换掉的旧盒子，old_disposition 是换完后旧盒子拆回还是报废，order_id 是换新时要一起做完的维修单。template：换探头时先选好旧的型号（型号编号@版本）；加气象站时是 WEATHER，只先列气象类。 */
-export const openInstall = (page: 'add-box' | 'add-probe' | 'add-weather', params: { station_id?: string; unit_id?: string; device_id?: string; replace?: string; old_disposition?: Disposition; order_id?: string; template?: string } = {}) => visit(page, params, false)
+/** 去加盒子、加探头、加气象站。replace 参数是要被换掉的旧盒子，old_disposition 是换完后旧盒子拆回还是报废，order_id 是换新时要一起做完的维修单。template：换探头时先选好旧的型号（型号编号@版本）；加气象站时是 WEATHER，只先列气象类。place 为 STATION：直接装在基地上。 */
+export const openInstall = (page: 'add-box' | 'add-probe' | 'add-weather', params: { station_id?: string; unit_id?: string; place?: 'STATION'; device_id?: string; replace?: string; old_disposition?: Disposition; order_id?: string; template?: string } = {}) => visit(page, params, false)
 /** 去接入排查（平台人员），直接查出这台。 */
 export const openAccessCheck = (box: { gateway_id: string; serial_no?: string | null }) => visit('access-check', { q: box.serial_no || box.gateway_id }, false)
 /** 换探头：去加新的，先选好旧探头的型号。 */

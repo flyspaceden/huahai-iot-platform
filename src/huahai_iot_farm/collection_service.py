@@ -242,6 +242,8 @@ def _period_view(tx, row):
             unit_code=unit["code"],
             business_timezone=setting["business_timezone"] if setting else None,
         )
+        if unit["unit_type"] == "STATION":  # 直接装在基地上，不给塘的编号
+            result.update(unit_id=None, unit_code=None, place="STATION")
     return result
 
 
@@ -477,6 +479,27 @@ def _move_stations(tx, old):
     return stations
 
 
+def _base_target(tx, gateway_id, position):
+    """这台盒子能不能直接装在自己的基地上：要管整个基地；已经装在那里的、没装完的不给。"""
+    if not _registered_base_active(tx, gateway_id):
+        return None
+    here = tx.one(
+        "SELECT unit_id,station_id FROM farm.production_units WHERE organization_id=%s AND unit_id=%s"
+        " AND unit_type='STATION'",
+        (tx.org, position["unit_id"]),
+    ) if position and position.get("unit_id") else None
+    if here or tx.one("SELECT farm.gateway_unfinished_unit(%s) AS unit_id", (gateway_id,))["unit_id"]:
+        return None
+    for station_id in sorted(_box_stations(tx, gateway_id)):
+        try:
+            station = tx.resource("station", station_id)
+        except FarmError:
+            continue
+        if station["status"] == "ACTIVE" and identity.can_write(tx, station_id):
+            return {"station_id": station_id, "station_name": station["name"]}
+    return None
+
+
 def options(tx, kind, source_id=None, occurred_at=None, change_id=None):
     action = next((a for a, label in ACTIONS.items() if label == kind), None)
     if not action:
@@ -536,15 +559,17 @@ def options(tx, kind, source_id=None, occurred_at=None, change_id=None):
     }
     source["registration_candidates"] = _registration_candidates(tx, proof)
     scope, params = tx.scope_sql("unit", "u")
+    # 更正时原来登记的目标要在清单里，才能只改时间
+    kept = str(original["payload"].get("target_unit_id")) if original else None
     units = tx.all(
         "SELECT u.unit_id,u.station_id,u.code,u.name,u.area_value,u.area_unit,s.name AS "
         "station_name,ss.business_timezone FROM farm.production_units u JOIN iot.stations"
         " s ON s.station_id=u.station_id LEFT JOIN farm.site_settings ss ON "
         "ss.organization_id=u.organization_id AND ss.station_id=u.station_id WHERE "
-        "u.organization_id=%s AND u.status='ACTIVE' AND ("
+        "u.organization_id=%s AND u.status='ACTIVE' AND (u.unit_type<>'STATION' OR u.unit_id::text=%s) AND ("
         + scope
         + ") ORDER BY u.station_id,u.code,u.unit_id LIMIT 1001",
-        (tx.org, *params),
+        (tx.org, kept, *params),
     )
     _bounded_options(units)
     stations = _box_stations(tx, gateway_id)
@@ -558,7 +583,6 @@ def options(tx, kind, source_id=None, occurred_at=None, change_id=None):
     ]
     if not _registered_base_active(tx, gateway_id):
         # 不能装到别的塘；更正时只留原来那口，还能改时间
-        kept = str(original["payload"].get("target_unit_id")) if original else None
         units = [u for u in units if str(u["unit_id"]) == kept]
     gateways = []
     candidates = tx.all("SELECT value FROM farm.collection_gateway_catalog() value LIMIT 1001")
@@ -572,6 +596,7 @@ def options(tx, kind, source_id=None, occurred_at=None, change_id=None):
             # 以前的跨基地换盒：更正时原目标仍要在清单里，才能只改时间
             or original and str(original["payload"].get("target_gateway_id")) == str(value["gateway_id"])
         ):
+            place = _period_view(tx, repo.current(tx, "GATEWAY", value["gateway_id"], when))
             gateways.append(
                 {
                     "gateway_id": value["gateway_id"],
@@ -579,10 +604,8 @@ def options(tx, kind, source_id=None, occurred_at=None, change_id=None):
                     "version": repo.state(tx, "GATEWAY", value["gateway_id"])["version"],
                     "config_revision": value["config_revision"],
                     "station_id": value["station_id"],
-                    "unit_id": (repo.current(tx, "GATEWAY", value["gateway_id"], when) or {}).get("unit_id"),
-                    "current_deployment": _period_view(
-                        tx, repo.current(tx, "GATEWAY", value["gateway_id"], when)
-                    ),
+                    "unit_id": (place or {}).get("unit_id"),
+                    "current_deployment": place,
                     "buses": (value.get("config") or {}).get("buses", []),
                     "registration_candidates": _registration_candidates(tx, value),
                 }
@@ -600,6 +623,7 @@ def options(tx, kind, source_id=None, occurred_at=None, change_id=None):
         "expected": repo.expected(tx, required),
         "gateways": gateways,
         "units": units,
+        "base_target": _base_target(tx, gateway_id, source_position) if kind == "DEPLOY" else None,
         "sensors": [],
         "change": {**_change_view(tx, original), **_editable_fields(original)} if original else None,
     }
@@ -926,26 +950,36 @@ def _write(
     }
 
 
+def _station_unit(tx, station_id):
+    """直接装在基地上：要管整个基地；登记仍落在单元上，没有就建一个。"""
+    station = tx.resource("station", station_id)
+    identity.station(tx, station_id, write=True)
+    if station["status"] != "ACTIVE":
+        fail("VALIDATION_FAILED", "这个基地已停用", 422)
+    return tx.one("SELECT farm.ensure_station_unit(%s) AS unit_id", (station_id,))["unit_id"]
+
+
 def deploy(tx, identifier, body: m.DeploymentMove):
     repo.authorize(tx, "deploy", write=True)
     repo.gateway_scope(tx, identifier, write=True)
     repo.gateway_scope(tx, identifier, write=True, when=body.occurred_at)
     _reject_scrapped(tx, identifier)
-    target = tx.resource("unit", body.target_unit_id)
+    unit_id = body.target_unit_id or _station_unit(tx, body.target_station_id)
+    target = tx.resource("unit", unit_id)
     identity.station(tx, target["station_id"], write=True)
     if target["status"] != "ACTIVE":
         fail("VALIDATION_FAILED", "目标塘已停用", 422)
     resources = _resources(("GATEWAY", identifier))
     payload = {
         "gateway_id": str(identifier),
-        "target_unit_id": str(body.target_unit_id),
-        "deployment": {"station_id": str(target["station_id"]), "unit_id": str(body.target_unit_id)},
+        "target_unit_id": str(unit_id),
+        "deployment": {"station_id": str(target["station_id"]), "unit_id": str(unit_id)},
     }
 
     def apply():
         _require_same_base(tx, identifier, target["station_id"])
         _require_registered_base_active(tx, identifier)
-        _require_unfinished_at_home(tx, identifier, body.target_unit_id)
+        _require_unfinished_at_home(tx, identifier, unit_id)
         return _write(tx, body, "DEPLOY", payload, resources)
 
     return _command(tx, f"collection:deploy:{identifier}", body, apply)

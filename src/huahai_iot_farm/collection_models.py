@@ -45,7 +45,16 @@ class Timed(CollectionCommand):
 
 
 class DeploymentMove(Timed):
-    target_unit_id: UUID
+    """换到一口塘、一个地块，或直接装在基地上；两个目标只能给一个。"""
+
+    target_unit_id: UUID | None = None
+    target_station_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def one_target(self):
+        if (self.target_unit_id is None) == (self.target_station_id is None):
+            raise ValueError("请选一个要装到的地方")
+        return self
 
 
 class GatewayRetirement(Timed):

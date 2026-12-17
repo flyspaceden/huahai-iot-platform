@@ -15,7 +15,7 @@ vi.mock('../../pondBoard/useFarmCompany', async () => {
   const { useMemo } = await import('react'), { FARM_DEVICE_CODES: codes } = await import('../../test/devicesMock')
   return { useFarmCompany: () => ({ client: useMemo(() => ({ request, organizationPath: (_: string, path: string) => path }), []), org: '20000000-0000-4000-8000-000000000001', error: '', permissions: useMemo(() => new Set(codes), []) }) }
 })
-let server: ReturnType<typeof probeServer>
+let server: ReturnType<typeof probeServer>, whole = true
 function use(next: ReturnType<typeof probeServer>) {
   server = next
   api.read.mockReset().mockImplementation(server.read); api.mutate.mockReset().mockImplementation(server.mutate)
@@ -23,7 +23,7 @@ function use(next: ReturnType<typeof probeServer>) {
     if (path.startsWith('/device-board/')) return server.answers()
     if (path.startsWith('/device-board')) return deviceBoard([boxRow('NORMAL'), boxRow('INSTALLING'), boxRow('NOT_INSTALLED'), boxRow('OFFLINE', { station_id: ids.otherStation })])
     if (path === '/bases') return { items: [ids.station, ids.otherStation].map((id, n) => ({ station_id: id, station_code: 'S', name: ['示例基地', '另一个基地'][n], status: 'ACTIVE', pond_count: 1, field_count: 0 })) }
-    if (path.startsWith('/bases/')) return { station_id: ids.station, station_code: 'S', name: '示例基地', status: 'ACTIVE', pond_count: 1, field_count: 0, units: [{ unit_id: ids.unit, group_id: 'g', unit_type: 'POND', name: '1 号塘', code: '1', status: 'ACTIVE', boxes: [] }] }
+    if (path.startsWith('/bases/')) return { station_id: ids.station, station_code: 'S', name: '示例基地', status: 'ACTIVE', whole_station: whole, pond_count: 1, field_count: 0, units: [{ unit_id: ids.unit, group_id: 'g', unit_type: 'POND', name: '1 号塘', code: '1', status: 'ACTIVE', boxes: [] }] }
     return {}
   })
 }
@@ -216,17 +216,33 @@ it('换了盒子，旧盒子迟到的资料和回应都不算', async () => {
   expect(screen.queryByText('设置已存好')).not.toBeInTheDocument()
 })
 
-it('加气象站：先问接在哪台盒子；新装一台先选塘或地块', async () => {
+it('加气象站：先问接在哪台盒子；新装一台可以单独装在基地上，也可以先选塘或地块', async () => {
   const weather = () => { open(ownerAccess(), '', <AddWeather user={user} />); cleanup(); window.history.replaceState(null, '', `/?workspace=add-weather&station_id=${ids.station}`); render(<PermissionContext.Provider value={ownerAccess().functions}><AddWeather user={user} /></PermissionContext.Provider>) }
   weather()
   fireEvent.click(await screen.findByRole('button', { name: /正常的盒子/ }))
   expect([param('workspace'), param('device_id'), param('template')]).toEqual(['add-probe', ids.box, 'WEATHER'])
   cleanup(); weather()
-  await screen.findByRole('button', { name: '新装一台盒子' })
+  await screen.findByRole('button', { name: '放在塘或地块' })
   // 没装好的、没装的、别的基地的不列
-  expect(screen.getAllByRole('listitem')).toHaveLength(2)
-  press('新装一台盒子')
+  expect(screen.getAllByRole('listitem')).toHaveLength(3)
+  press('单独一台盒子，装在基地上')
+  expect([param('workspace'), param('station_id'), param('place'), param('template')]).toEqual(['add-box', ids.station, 'STATION', 'WEATHER'])
+  cleanup(); weather()
+  await screen.findByRole('button', { name: '放在塘或地块' })
+  press('放在塘或地块')
   fireEvent.click(await screen.findByRole('button', { name: /1 号塘/ }))
   expect(screen.queryByText('另一个基地')).not.toBeInTheDocument()
   expect([param('workspace'), param('unit_id'), param('template')]).toEqual(['add-box', ids.unit, 'WEATHER'])
+  // 只管一部分塘的人没有这一项
+  cleanup(); whole = false; weather()
+  await screen.findByRole('button', { name: '放在塘或地块' })
+  expect(screen.queryByRole('button', { name: /装在基地上/ })).toBeNull()
+  whole = true
+})
+it('装在基地上的盒子只列气象类的型号', async () => {
+  server.state.detail.unit = { ...server.state.detail.unit!, unit_type: 'STATION', name: '基地气象站' }
+  open()
+  expect(await screen.findByRole('region', { name: '气象' })).toBeVisible()
+  expect(screen.queryByRole('region', { name: '水质', hidden: true })).toBeNull()
+  expect(screen.queryByRole('region', { name: '土壤', hidden: true })).toBeNull()
 })

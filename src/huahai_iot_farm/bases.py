@@ -89,13 +89,14 @@ def _devices(tx):
 
 
 def _boxes(devices):
-    """{unit_id: [盒子]}；看不到设备的人是 None。状态和“要处理”直接用设备清单算好的。"""
+    """{unit_id: [盒子]}，直接装在基地上的记在 station_id 名下；看不到设备的人是 None。状态和“要处理”直接用设备清单算好的。"""
     if devices is None:
         return None
     result = {}
     for item in devices:
-        if item["kind"] == "GATEWAY" and item["unit_id"]:
-            result.setdefault(str(item["unit_id"]), []).append({
+        place = item["station_id"] if item["place"] == "STATION" else item["unit_id"]
+        if item["kind"] == "GATEWAY" and place:
+            result.setdefault(str(place), []).append({
                 "gateway_id": item["gateway_id"],
                 "name": item["name"],
                 "label": item["state_label"],
@@ -107,14 +108,16 @@ def _boxes(devices):
     return result
 
 
-def _weather_stations(devices, units):
-    """还接在盒子上的气象探头；看不到设备的人是 None。units 是这个基地里看得到的塘和地块。
+def _weather_stations(devices, units, station_id):
+    """这个基地里还接在盒子上的气象探头；看不到设备的人是 None。units 是这个基地里看得到的塘和地块。
     在哪个塘按盒子现在的位置算：安装记录待核对的探头自己没有塘。"""
     if devices is None:
         return None
     visible = {str(u["unit_id"]) for u in units}
     boxes = {item["gateway_id"]: item for item in devices
-             if item["kind"] == "GATEWAY" and str(item["unit_id"]) in visible}
+             if item["kind"] == "GATEWAY" and (
+                 str(item["station_id"]) == str(station_id) if item["place"] == "STATION"
+                 else str(item["unit_id"]) in visible)}
     return [
         {
             **{key: item[key] for key in (
@@ -158,7 +161,7 @@ def _base(station, units, boxes):
     placed = [
         box for u in units if u["unit_type"] in {"POND", "FIELD"}
         for box in (boxes or {}).get(str(u["unit_id"]), [])
-    ]
+    ] + (boxes or {}).get(str(station["station_id"]), [])
     return {
         **{key: station[key] for key in BASE_FIELDS},
         "pond_count": active.count("POND"),
@@ -222,7 +225,9 @@ def detail(tx, station_id) -> dict:
         ],
         # 已登记成气象来源的测点数（不含天气预报）；没有 iot.weather.read 时为 0
         "weather_sources": weather["n"] if weather else 0,
-        "weather_stations": _weather_stations(devices, units),
+        # 直接装在基地上的盒子，不在哪个塘里
+        "station_boxes": None if boxes is None else boxes.get(str(station["station_id"]), []),
+        "weather_stations": _weather_stations(devices, units, station["station_id"]),
         # 气象来源满 30 个、有气象探头没加上；没有 iot.weather.read 时为 False
         "weather_full": bool(weather and weather["is_full"]),
         "cameras": cameras,

@@ -66,6 +66,9 @@ def parse_pond_request(request, user_id):
         kind, identifier = 'INITIAL_ONBOARDING', query.get('session_id')
         if not identifier:
             raise MetadataRepositoryError(422, 'ONBOARDING_SESSION_REQUIRED', '请先创建盒子的首次接入记录。')
+    elif head == 'gateway-onboardings' and request.method == 'POST' and (
+            path[1:] == ['station-place'] or len(path) == 1 and body.get('place') == 'STATION'):
+        kind = None  # 直接装在基地上，没有塘；能不能装由数据库函数按整个基地核
     elif head == 'gateway-onboardings':
         if params.get('session_id'):
             kind, identifier = ('INITIAL_ONBOARDING' if query.get('initial') == 'true' and request.method == 'GET' else 'ONBOARDING'), params['session_id']

@@ -1,8 +1,9 @@
-// 放在哪：按基地列出在用的塘和地块。只有一个基地时直接展开，多个时点开再读。
+// 放在哪：按基地列出在用的塘和地块，最后一项是直接装在基地上。只有一个基地时直接展开，多个时点开再读。
 import { useEffect, useState } from 'react'
 import type { AdminPond } from '../../AdminPondContext'
 import type { FarmClient } from '../../api/farm'
 import { Button, EmptyState, ErrorState, Loading } from '../../design'
+import { devicesApi } from '../devices.api'
 import { notFound, placesApi, type Base, type BaseDetail, type Unit } from '../../places/places.api'
 import type { Station } from '../../types'
 import './install.css'
@@ -15,6 +16,17 @@ const placeOf = (org: string, base: BaseDetail, unit: Unit): InstallPlace => ({
   unit: { unit_id: unit.unit_id, station_id: base.station_id, organization_id: org, code: unit.code, name: unit.name, status: unit.status, unit_type: unit.unit_type },
   station: { id: base.station_id, code: base.station_code, name: base.name, organizationId: org, status: base.status },
 })
+
+export const ON_BASE = '基地气象站'
+/** 直接装在基地上，不在哪口塘里。 */
+export const onBase = (place: InstallPlace) => place.unit.unit_type === 'STATION'
+export async function basePlace(client: FarmClient, org: string, stationId: string): Promise<InstallPlace> {
+  const [base, { unit_id }] = await Promise.all([placesApi.base(client, org, stationId), devicesApi.stationPlace(stationId)])
+  return {
+    unit: { unit_id, station_id: stationId, organization_id: org, code: null, name: ON_BASE, status: 'ACTIVE', unit_type: 'STATION' },
+    station: { id: stationId, code: base.station_code, name: base.name, organizationId: org, status: base.status },
+  }
+}
 
 /** 按编号找一口塘：先看说好的那个基地，没有再一个个找；找不到返回 null。 */
 export async function findPlace(client: FarmClient, org: string, unitId: string, stationId?: string | null): Promise<InstallPlace | null> {
@@ -32,25 +44,25 @@ export async function findPlace(client: FarmClient, org: string, unitId: string,
   return null
 }
 
-/** stationId：先展开这个基地；within：只列这个基地。 */
-export function PickPlace({ client, org, stationId, within = false, onPick }: { client: FarmClient; org: string; stationId?: string | null; within?: boolean; onPick: (place: InstallPlace) => void }) {
+/** stationId：先展开这个基地；within：只列这个基地；onBase：可以选直接装在基地上（要管整个基地）。 */
+export function PickPlace({ client, org, stationId, within = false, onPick, onBase }: { client: FarmClient; org: string; stationId?: string | null; within?: boolean; onPick: (place: InstallPlace) => void; onBase?: (stationId: string) => void }) {
   const [bases, setBases] = useState<Base[] | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
     setFailed(false)
     placesApi.bases(client, org).then(
-      result => { if (live) setBases(result.items.filter(base => base.status === 'ACTIVE' && base.pond_count + base.field_count > 0 && (!within || base.station_id === stationId))) },
+      result => { if (live) setBases(result.items.filter(base => base.status === 'ACTIVE' && (base.pond_count + base.field_count > 0 || !!onBase && result.whole_company) && (!within || base.station_id === stationId))) },
       () => { if (live) setFailed(true) },
     )
     return () => { live = false }
-  }, [client, org, stationId, within, attempt])
+  }, [client, org, stationId, within, !onBase, attempt])
   if (failed) return <ErrorState title="基地没有读出来" compact onRetry={() => setAttempt(value => value + 1)} />
   if (!bases) return <Loading compact />
   if (!bases.length) return <EmptyState title="还没有塘或地块" compact action={<a className="ds-btn ds-btn--primary" href={'/?' + new URLSearchParams({ workspace: 'stations', company_id: org })}><span className="ds-btn__label">去建塘或地块</span></a>} />
-  return <div className="add-box-bases">{bases.map(base => <BaseUnits key={base.station_id} client={client} org={org} base={base} only={bases.length === 1} near={base.station_id === stationId} onPick={onPick} />)}</div>
+  return <div className="add-box-bases">{bases.map(base => <BaseUnits key={base.station_id} client={client} org={org} base={base} only={bases.length === 1} near={base.station_id === stationId} onPick={onPick} onBase={onBase} />)}</div>
 }
 
-function BaseUnits({ client, org, base, only, near, onPick }: { client: FarmClient; org: string; base: Base; only: boolean; near: boolean; onPick: (place: InstallPlace) => void }) {
+function BaseUnits({ client, org, base, only, near, onPick, onBase }: { client: FarmClient; org: string; base: Base; only: boolean; near: boolean; onPick: (place: InstallPlace) => void; onBase?: (stationId: string) => void }) {
   const [open, setOpen] = useState(only || near), [detail, setDetail] = useState<BaseDetail | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!open) return
@@ -59,17 +71,19 @@ function BaseUnits({ client, org, base, only, near, onPick }: { client: FarmClie
     placesApi.base(client, org, base.station_id).then(result => { if (live) setDetail(result) }, () => { if (live) setFailed(true) })
     return () => { live = false }
   }, [client, org, base.station_id, open, attempt])
-  const units = detail?.units.filter(unit => unit.status === 'ACTIVE')
+  const units = detail?.units.filter(unit => unit.status === 'ACTIVE'), canBase = !!onBase && !!detail?.whole_station
   return <section>
     {only ? <h2 className="add-box-base">{base.name}</h2>
       : <Button variant="text" aria-expanded={open} onClick={() => setOpen(value => !value)}>{base.name}</Button>}
     {open && (failed ? <ErrorState title="塘和地块没有读出来" compact onRetry={() => setAttempt(value => value + 1)} />
       : !detail || !units ? <Loading compact />
-        : !units.length ? <p className="add-box-none">没有在用的塘或地块</p>
+        : !units.length && !canBase ? <p className="add-box-none">没有在用的塘或地块</p>
           : <ul className="add-box-units">{units.map(unit => <li key={unit.unit_id}>
             <button type="button" className="add-box-unit" onClick={() => onPick(placeOf(org, detail, unit))}>
               <b>{unit.name || unit.code}</b>{!!unit.boxes?.length && <span>已有盒子</span>}
             </button>
-          </li>)}</ul>)}
+          </li>)}
+            {canBase && <li><button type="button" className="add-box-unit" onClick={() => onBase(base.station_id)}><b>{ON_BASE}</b>{!!detail.station_boxes?.length && <span>已有盒子</span>}</button></li>}
+          </ul>)}
   </section>
 }

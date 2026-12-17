@@ -105,6 +105,8 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   })
   const boxPage = (gatewayId: string) => link('device', { device_id: gatewayId })
   const weather = base.weather_stations
+  // 单独装在基地上的盒子：气象站已经列出来、又没事要做的，不再单列一行
+  const alone = (base.station_boxes ?? []).filter(box => box.attention || !weather?.some(item => item.gateway_id === box.gateway_id))
   const unitRow = (unit: Unit) => <UnitRow key={unit.unit_id} unit={unit} group={groups.length > 1 ? base.groups.find(group => group.group_id === unit.group_id)?.name : undefined}
     box={box => <BoxLine key={box.gateway_id} unit={unit} box={box} named={unit.boxes!.length > 1} page={boxPage(box.gateway_id)} stationId={stationId} can={action => unit.status === 'ACTIVE' && can(action)} onTroubleshoot={() => openAccessCheck(box)} />}
     addBox={can('ADD_BOX') && unit.status === 'ACTIVE' ? link('add-box', { station_id: stationId, unit_id: unit.unit_id }) : undefined}>
@@ -127,10 +129,11 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
     </div> : <EmptyState title="还没有塘和地块" />)}
     {kinds.map(kind => <UnitSection key={kind} title={KINDS[kind].title} units={units[kind]} row={unitRow}
       action={canCreate && <Button onClick={() => setPanel({ create: kind })}>{KINDS[kind].create}</Button>} />)}
-    {weather && (weather.length > 0 || base.weather_sources > 0) && <section className="places-section" aria-label="气象站">
+    {weather && (weather.length > 0 || alone.length > 0 || base.weather_sources > 0) && <section className="places-section" aria-label="气象站">
       <header><h2>气象站</h2></header>
       {base.weather_full && canSeeWeather && <p className="places-notice"><span>气象来源已满 30 个，新加的没算进去</span><Button variant="text" size="sm" aria-label="设置气象站" onClick={() => setPanel('weather')}>设置</Button></p>}
-      {weather.length > 0 ? <ul className="places-rows">{weather.map(item => <WeatherRow key={item.device_id} item={item} page={boxPage(item.gateway_id)} />)}</ul> : <div className="places-rows places-weather"><Pill>已设置</Pill>{canSeeWeather && <Button variant="text" size="sm" aria-label="查看气象站" onClick={() => setPanel('weather')}>查看</Button>}</div>}
+      {weather.length > 0 || alone.length > 0 ? <ul className="places-rows">{alone.map(box => <li key={box.gateway_id} className="places-station"><div className="places-unit__name"><strong>{box.name ?? '盒子'}</strong></div>
+        <BoxLine unit={{ name: box.name ?? '盒子' }} box={box} named={false} page={boxPage(box.gateway_id)} stationId={stationId} can={can} onTroubleshoot={() => openAccessCheck(box)} /></li>)}{weather.map(item => <WeatherRow key={item.device_id} item={item} page={boxPage(item.gateway_id)} />)}</ul> : <div className="places-rows places-weather"><Pill>已设置</Pill>{canSeeWeather && <Button variant="text" size="sm" aria-label="查看气象站" onClick={() => setPanel('weather')}>查看</Button>}</div>}
     </section>}
     {cameraFields.length > 0 && ((base.cameras ?? 0) > 0 || canOpenCameras && cameraFocus > 0) && <CamerasBoundary><Suspense fallback={<CamerasShell><Loading compact /></CamerasShell>}>
       <BaseCameras client={client} company={org.id} units={cameraFields} canEdit={active && permissions.has('structure.unit.update')} focus={cameraFocus} />
@@ -181,7 +184,7 @@ function UnitSection({ title, units, row, action }: { title: string; units: Unit
 
 type Link = { href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void }
 /** 一台盒子：点状态进盒子页，后面的按钮直接去做该做的那件事。 */
-function BoxLine({ unit, box, stationId, named, page, can, onTroubleshoot }: { unit: Unit; box: UnitBox; stationId: string; named: boolean; page: Link; can: (action: DeviceAction) => boolean; onTroubleshoot: () => void }) {
+function BoxLine({ unit, box, stationId, named, page, can, onTroubleshoot }: { unit: { unit_id?: string; name: string }; box: UnitBox; stationId: string; named: boolean; page: Link; can: (action: DeviceAction) => boolean; onTroubleshoot: () => void }) {
   const next = box.next_action
   // 状态正常、只是有事没做完：说那件事，不写“正常”
   const say = box.state_text ?? box.notices[0]?.text, pending = box.state === 'NORMAL' && box.attention
@@ -204,7 +207,7 @@ function BoxLine({ unit, box, stationId, named, page, can, onTroubleshoot }: { u
 
 function WeatherRow({ item, page }: { item: WeatherStation; page: Link }) {
   return <li className="places-station">
-    <div className="places-unit__name"><a className="places-box" {...page}>{item.name}</a><span className="places-muted">{[item.gateway_name, item.unit_name].filter(Boolean).join(' / ')}</span></div>
+    <div className="places-unit__name"><a className="places-box" {...page}>{item.name}</a><span className="places-muted">{[item.gateway_name, item.unit_id && item.unit_name].filter(Boolean).join(' / ')}</span></div>
     <div className="places-boxline"><Pill tone={stateTone(item.state)}>{item.state_label}</Pill>
       {item.readings.map(reading => <span key={reading.channel_id}><span className="places-muted">{reading.label}</span> <span className="ds-num">{readingText(reading)}</span></span>)}</div>
   </li>

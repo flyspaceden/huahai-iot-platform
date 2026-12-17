@@ -1,0 +1,378 @@
+"""迁移 145：气象站单独一台盒子，直接装在基地上。
+
+这种盒子放在一个默认看不到的“基地自身”单元里：列塘、列地块的地方都不能有它，设备和基地页要有它。
+前提：本机专用测试库（已执行到 next/145）；后台接入和换新走审计库的真实 HTTP。"""
+# ruff: noqa: F401,F811
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import psycopg
+import pytest
+from field_scene import member_with
+from insurer_scene import as_platform, grant, ins, platform, scene
+from people_scene import OWNER_DSN, RUNTIME_DSN, command, data, new_phone, owner
+from test_bases_postgres import InsurerStandIn, add_box, by_id, places, register_probe, unit, weather_model
+from test_box_configuration_gap_143_postgres import Person, b
+from test_koi_fast_series_045_postgres import store
+from test_pond_maps_postgres import isolated_scene, maps_scene
+from test_weather_auto_points_140_postgres import Box, evaluate, models, points, read, state
+from weather_scene import weather_metrics
+
+from huahai_iot_admin.api import AdminSettings
+from huahai_iot_admin.billing_units import list_company_units
+from huahai_iot_farm import collection_service as collection
+
+NEXT = Path(__file__).resolve().parents[2] / "sql/baseline/next"
+NAME = "基地气象站"
+ONBOARDING = "/api/iot/admin/v1/gateway-onboardings"
+
+
+@pytest.fixture(autouse=True)
+def onboarding_on(monkeypatch):
+    """b 的后台默认不开加盒子，这里开上。"""
+    import test_box_configuration_gap_143_postgres as scene_143
+
+    monkeypatch.setattr(scene_143, "AdminSettings", partial(AdminSettings, gateway_onboarding_enabled=True))
+    codes = [code for code in ("gateway:create", "gateway:read") if code not in scene_143.BACKEND]
+    monkeypatch.setattr(scene_143, "BACKEND", [*scene_143.BACKEND, *codes])
+
+
+def ensure(station, c=None):
+    if c is not None:
+        return str(c.execute("SELECT farm.ensure_station_unit(%s)", (station,)).fetchone()[0])
+    with platform() as own:
+        return ensure(station, own)
+
+
+def hidden_units(station):
+    with platform() as c:
+        return [str(row[0]) for row in c.execute(
+            "SELECT unit_id FROM farm.production_units WHERE station_id=%s AND unit_type='STATION'", (station,))]
+
+
+@pytest.fixture
+def base(places, weather_model, ins):
+    """东平基地上装着一台只带气象站的盒子；塘和地块里原来的盒子不动。"""
+    places.hidden = ensure(places.station)
+    places.box, config = add_box(ins, places.hidden, "气象盒子")
+    register_probe_at_base(ins, places.box, config)
+    places.ins = ins
+    s = places.scene
+    s.person("整基地", "MANAGER", phone=new_phone(), scopes=[("station", places.station)])
+    with platform() as c:
+        group = c.execute("SELECT group_id FROM farm.production_units WHERE unit_id=%s", (places.hidden,)).fetchone()[0]
+    s.person("默认组组长", "MANAGER", phone=new_phone(), scopes=[("group", str(group))])
+    places.whole_base, places.same_group = s.client("整基地"), s.client("默认组组长")
+    return places
+
+
+def register_probe_at_base(ins, box, config, ago=timedelta()):
+    from huahai_iot_farm import collection_models as cm
+    from huahai_iot_farm import collection_repository as repo
+
+    def apply(tx):
+        return collection.register(tx, cm.SensorRegistration(
+            client_command_id=uuid4(), reason="测试登记", expected=repo.expected(tx, {("GATEWAY", box)}),
+            gateway_id=box, config_revision=1, technical_asset_id=config["devices"][0]["asset_id"],
+            occurred_at=datetime.now(UTC) - ago, name="小气象站"))
+
+    ins.repository().run(UUID(ins.s.ids.people["超管"]), UUID(ins.org), lambda tx: tx.with_base_units(apply))
+
+
+def board(base, person, box=None):
+    items = data(person.get(base.path("/device-board?include_scrapped=true")))["items"]
+    return next((i for i in items if i["device_id"] == str(box or base.box)), None)
+
+
+# ---- 看不到 ----
+
+LISTS = (
+    "/bootstrap", "/overview", "/overview-settings", "/responsibility-resources", "/permission-resources",
+    "/production/feed-unit-options", "/production/supplement-unit-options", "/photo-assignment-units",
+    "/inventory/operation-options?operation=ISSUE&kind=units", "/pond-board", "/pond-board/unreconciled-feeds",
+    "/alert-settings", "/alerts", "/pond-maps/options", "/quality-report-options",
+    "/weather/stations", "/me/member-authority", "/bases",
+)
+
+
+def test_no_list_of_ponds_and_fields_contains_it(base):
+    """带着塘或地块的列表全都照常，只是没有它。"""
+    checked = 0
+    for path in LISTS:
+        for person in (base.owner, base.platform, base.same_group):
+            response = person.get(base.path(path))
+            assert response.status_code in {200, 403, 404, 422}, (path, response.text)
+            checked += response.status_code == 200
+            assert base.hidden not in response.text and NAME not in response.text, path
+        assert base.owner.get(base.path(path)).status_code == 200, path
+    assert checked > len(LISTS)
+    assert base.owner.get(base.path(f"/units/{base.hidden}")).status_code == 404
+    org = str(base.scene.ids.org)
+    rows = list_company_units(lambda: psycopg.connect(RUNTIME_DSN.read_text().strip()), org)
+    assert rows and base.hidden not in {row["unit_id"] for row in rows}
+    shown = data(base.owner.get(base.path(f"/bases/{base.station}")))
+    assert base.hidden not in {u["unit_id"] for u in shown["units"]}
+
+
+def test_insurer_never_sees_it(base):
+    ins = base.ins
+    options = as_platform(ins, "SELECT admin_rpc.insurer_grant_options(%s)", (ins.org,))
+    grant(ins, [ins.station], ["PROFILE", "READINGS", "DEVICES", "WEATHER"], mode="STATIONS")
+    granted = ins.client.get("/api/iot/farm/v1/insurer/units")
+    assert granted.status_code == 200 and ins.pond_a in granted.text
+    matrix = as_platform(ins, "SELECT admin_rpc.insurer_unit_matrix(%s)", (ins.insurer["insurer_id"],))
+    with platform() as c:
+        rows = c.execute("SELECT unit_id::text FROM farm.insurer_grant_unit_rows(%s)",
+                         (ins.insurer["insurer_id"],)).fetchall()
+    assert ins.pond_a in str(options) and ins.pond_a in str(matrix) and rows
+    for shown in (str(options), granted.text, str(matrix), str(rows)):
+        assert base.hidden not in shown and NAME not in shown
+    from huahai_iot_farm.insurer_access import InsurerView
+
+    view = InsurerView(ins.insurer["insurer_id"], (ins.pond_a,), frozenset({"iot.telemetry.read"}))
+    assert ins.repository().run(
+        ins.person, ins.org, lambda tx: tx.one("SELECT farm.insurer_can_read_unit(%s) AS ok", (base.hidden,))["ok"],
+        insurer_view=view) is False
+
+
+# ---- 看得到 ----
+
+def test_devices_box_page_base_page_and_orders_show_it(base):
+    path = base.path
+    row = board(base, base.owner)
+    assert (row["unit_id"], row["unit_name"], row["place"], row["installed"], row["station_id"]) == (
+        None, NAME, "STATION", True, base.station)
+    page = data(base.owner.get(path(f"/device-board/{base.box}")))
+    assert (page["box"]["unit_id"], page["box"]["unit_name"], page["box"]["place"]) == (None, NAME, "STATION")
+    # 后台的设置、读数接口要带着单元编号，只有盒子页给
+    assert (page["unit"]["unit_id"], page["unit"]["unit_type"], page["unit"]["name"]) == (
+        base.hidden, "STATION", NAME)
+    assert f"装到{NAME}" in {record["text"] for record in page["records"]}
+
+    for person in (base.owner, base.whole_base):
+        detail = data(person.get(path(f"/bases/{base.station}")))
+        assert [box["gateway_id"] for box in detail["station_boxes"]] == [str(base.box)]
+        station = next(w for w in detail["weather_stations"] if w["gateway_id"] == str(base.box))
+        assert (station["unit_id"], station["unit_name"], station["name"]) == (None, NAME, "小气象站")
+        assert detail["boxes"]["total"] == 3 and (detail["pond_count"], detail["field_count"]) == (2, 1)
+        assert by_id(data(person.get(path("/bases"))), base.station)["boxes"] == detail["boxes"]
+        assert board(base, person) is not None
+    assert data(base.owner.get(path(f"/bases/{base.other_station}")))["station_boxes"] == []
+
+    order = data(base.owner.post(path("/device-work-orders"), json=command(
+        device_kind="GATEWAY", device_id=str(base.box), title="支架歪了")), 201)
+    assert (order["unit_id"], order["place"]) == (None, "STATION")
+    listed = data(base.owner.get(path("/device-work-orders")))["items"]
+    assert [(o["order_id"], o["unit_id"], o["place"]) for o in listed] == [(order["order_id"], None, "STATION")]
+    done = data(base.owner.post(path(f"/device-work-orders/{order['order_id']}/updates"), json=command(
+        expected_version=order["version"], action="START")))
+    assert (done["status"], done["unit_id"]) == ("IN_PROGRESS", None)
+
+
+def test_only_people_with_the_whole_base_see_it(base):
+    base.owner.post(base.path("/device-work-orders"), json=command(
+        device_kind="GATEWAY", device_id=str(base.box), title="支架歪了"))
+    for person in (base.group_member, base.same_group):
+        assert board(base, person) is None
+        assert person.get(base.path(f"/device-board/{base.box}")).status_code == 404
+        assert data(person.get(base.path("/device-work-orders")))["items"] == []
+        detail = data(person.get(base.path(f"/bases/{base.station}")))
+        assert detail["station_boxes"] == []
+        assert str(base.box) not in str(detail["weather_stations"])
+    assert data(base.no_device.get(base.path(f"/bases/{base.station}")))["station_boxes"] is None
+    for path in ("/device-board", f"/device-board/{base.box}", f"/bases/{base.station}"):
+        if path.count("/") == 1 or path.startswith("/bases"):
+            assert base.insurer.get(base.path(path)).status_code == 404
+
+
+def test_base_without_ponds_reads_its_weather(ins, models, weather_metrics):
+    station = uuid4()
+    with platform() as c:
+        c.execute("INSERT INTO iot.stations(station_id,organization_id,station_code,name,station_type)"
+                  " VALUES(%s,%s,%s,'空基地','AQUACULTURE')", (station, ins.org, "T145-" + station.hex[:12]))
+        c.execute("UPDATE iot.stations SET status='ACTIVE' WHERE station_id=%s", (station,))
+    hidden = ensure(station)
+    box = Box(ins, models, station)
+    with platform() as c:
+        c.execute("INSERT INTO farm.gateway_pond_targets(organization_id,station_id,unit_id,gateway_id,recorded_by,"
+                  "recorded_at) VALUES(%s,%s,%s,%s,%s,now()-interval '1 hour')",
+                  (ins.org, station, hidden, box.id, ins.admin))
+    probe = box.probe()
+    box.save()
+    with owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")  # 读数要晚于设置
+        c.execute("UPDATE iot.sensor_configuration_versions SET created_at=now()-interval '1 minute'"
+                  " WHERE gateway_id=%s", (box.id,))
+    register_probe_at_base(ins, box.id, {"devices": [box.devices[probe.asset]]}, timedelta(seconds=30))
+    read(probe)
+    with platform() as c:
+        c.execute("INSERT INTO farm.site_settings(organization_id,station_id,business_timezone,farm_enabled_at)"
+                  " VALUES(%s,%s,'Asia/Shanghai',now()) ON CONFLICT DO NOTHING", (ins.org, station))
+    evaluate(ins)
+    assert (state(probe), points(ins, str(station))) == ("ADDED", [probe.point])
+    shown = data(ins.farm.get(ins.s.path(f"/stations/{station}/weather-observed")))
+    assert "21.5" in str(shown), shown
+    with platform() as c:
+        assert c.execute("SELECT name FROM farm.management_groups WHERE station_id=%s",
+                         (station,)).fetchall() == [("默认分组",)]
+
+
+# ---- 建 ----
+
+def test_ensure_makes_one_even_at_the_same_time(scene):
+    s = scene
+    s.person("超管", "COMPANY_ADMIN", phone=new_phone(), scope_mode="ALL_COMPANY", owner_of=True)
+    station, actor = s.ids.west, s.ids.people["超管"]
+    from insurer_scene import repository
+
+    def one(_):
+        return str(repository().run(UUID(actor), s.ids.org, lambda tx: tx.one(
+            "SELECT farm.ensure_station_unit(%s) AS id", (station,))["id"]))
+
+    with ThreadPoolExecutor(4) as pool:
+        made = set(pool.map(one, range(4)))
+    assert made == set(hidden_units(station)) and len(made) == 1
+    # 别家公司的基地建不出来
+    foreign = uuid4()
+    with platform() as c:
+        org = c.execute("INSERT INTO iot.organizations(name) VALUES(%s) RETURNING organization_id",
+                        ("别家" + uuid4().hex[:6],)).fetchone()[0]
+        c.execute("INSERT INTO iot.stations(station_id,organization_id,station_code,name,station_type,status)"
+                  " VALUES(%s,%s,%s,'别家基地','AQUACULTURE','INACTIVE')", (foreign, org, "T145-" + foreign.hex[:12]))
+        c.execute("UPDATE iot.organizations SET status='ACTIVE' WHERE organization_id=%s", (org,))
+        c.execute("UPDATE iot.stations SET status='ACTIVE' WHERE station_id=%s", (foreign,))
+    from huahai_iot_farm.repository import FarmError
+
+    with pytest.raises((FarmError, psycopg.Error)):
+        repository().run(UUID(actor), s.ids.org, lambda tx: tx.one(
+            "SELECT farm.ensure_station_unit(%s) AS id", (str(foreign),)))
+    assert hidden_units(foreign) == []
+
+
+# ---- 换地方、拆回、报废 ----
+
+def move(base, person, box, **target):
+    row = board(base, base.owner, box)
+    return person.post(base.path(f"/collection/gateways/{box}/deployment-moves"), json=command(
+        occurred_at=datetime.now(UTC).isoformat(), reason="换地方", expected=row["expected"], **target))
+
+
+def test_box_moves_to_a_pond_and_back_to_the_base(base):
+    ins = base.ins
+    options = data(base.owner.get(base.path(f"/collection/options?kind=DEPLOY&source_id={base.box}")))
+    assert base.hidden not in {str(u["unit_id"]) for u in options["units"]}
+    assert options["base_target"] is None  # 已经在基地上
+    data(move(base, base.owner, base.box, target_unit_id=ins.pond_b), 201)
+    assert (board(base, base.owner)["place"], board(base, base.owner)["unit_id"]) == ("UNIT", ins.pond_b)
+
+    options = data(base.owner.get(base.path(f"/collection/options?kind=DEPLOY&source_id={base.box}")))
+    assert options["base_target"]["station_id"] == base.station
+    assert move(base, base.owner, base.box, target_station_id=base.other_station).status_code == 409
+    assert hidden_units(base.other_station) == []  # 没换成，也不留下单元
+    assert move(base, base.owner, base.box).status_code == 422
+    assert move(base, base.owner, base.box, target_unit_id=ins.pond_b,
+                target_station_id=base.station).status_code == 422
+    data(move(base, base.owner, base.box, target_station_id=base.station), 201)
+    row = board(base, base.owner)
+    assert (row["place"], row["unit_id"], row["unit_name"]) == ("STATION", None, NAME)
+    texts = [r["text"] for r in data(base.owner.get(base.path(f"/device-board/{base.box}")))["records"]]
+    assert f"从2号塘搬到{NAME}" in texts and f"从{NAME}搬到2号塘" in texts
+    assert hidden_units(base.station) == [base.hidden]
+
+
+def test_moving_to_the_base_needs_the_whole_base(base):
+    """管得了盒子和塘、但只管一个分组的人，不能把盒子挪到基地上。"""
+    ins = base.ins
+    person = member_with(ins, ["collection.read", "collection.deploy", "iot.telemetry.read"], units=[ins.pond_b])
+    data(move(base, base.owner, base.box, target_unit_id=ins.pond_b), 201)
+    assert move(base, person, base.box, target_station_id=base.station).status_code == 404
+    options = data(person.get(base.path(f"/collection/options?kind=DEPLOY&source_id={base.box}")))
+    assert options["base_target"] is None
+
+
+@pytest.mark.parametrize("kind", ["detachments", "scraps"])
+def test_box_on_the_base_can_be_taken_back_or_scrapped(base, kind):
+    row = board(base, base.owner)
+    data(base.owner.post(base.path(f"/collection/gateways/{base.box}/{kind}"), json=command(
+        occurred_at=datetime.now(UTC).isoformat(), reason="拿走", expected=row["expected"])), 201)
+    row = board(base, base.owner)
+    assert (row["installed"], row["place"], row["unit_name"]) == (False, None, None)
+    assert data(base.owner.get(base.path(f"/bases/{base.station}")))["station_boxes"] == []
+
+
+# ---- 后台接入、换新 ----
+
+def test_onboarding_puts_a_new_box_on_the_base(b):
+    station = str(b.s.ids["a"])
+    narrow = Person(b, unit=b.ua)
+    for path, body in (("/station-place", {}), ("", {"place": "STATION", "name": "气象盒子"})):
+        refused = narrow.send("POST", ONBOARDING + path, {"station_id": station, **body})
+        assert refused.status_code in {403, 404}, refused.text
+    assert b.sql("SELECT 1 FROM farm.production_units WHERE station_id=%s AND unit_type='STATION'", (station,)) == []
+
+    place = data(b.boss.send("POST", ONBOARDING + "/station-place", {"station_id": station}))
+    again = data(b.boss.send("POST", ONBOARDING + "/station-place", {"station_id": station}))
+    made = data(b.boss.send("POST", ONBOARDING, {"station_id": station, "place": "STATION", "name": "气象盒子"}), 201)
+    assert place["unit_id"] == again["unit_id"] == made["unit_id"]
+    ponds = b.boss.http.get(f"/api/iot/admin/v1/ponds?station_id={station}")
+    assert b.ua in ponds.text and place["unit_id"] not in ponds.text
+    # 之后带着这个编号走现有接口
+    look = b.boss.send("POST", f"{ONBOARDING}/lookup?unit_id={place['unit_id']}",
+                       {"uid": "ab" * 12, "model": "ED1"})
+    assert data(look) == {"state": "NEW"}
+    rows = b.boss.http.get(f"{ONBOARDING}?station_id={station}&unit_id={place['unit_id']}&initial=true")
+    assert [row["id"] for row in data(rows)] == [made["id"]]
+    assert narrow.http.get(f"{ONBOARDING}?station_id={station}&unit_id={place['unit_id']}&initial=true"
+                           ).status_code in {403, 404}
+    for wrong in ({"place": "STATION", "gateway_id": made["gateway_id"], "name": "x"},
+                  {"place": "STATION", "station_id": station, "unit_id": b.ua, "name": "x"},
+                  {"station_id": station, "name": "x"}):
+        assert b.boss.send("POST", ONBOARDING, wrong).status_code == 422, wrong
+
+
+def test_replacing_a_box_on_the_base_puts_the_new_one_there(b):
+    from test_device_replacements_postgres import finished, fresh, start, take_back
+
+    station = str(b.s.ids["a"])
+    with b.owner() as c:
+        hidden = ensure(station, c)
+    old, sensors = b.filled(1, unit=hidden)
+    new = fresh(b)
+    take_back(b, new)
+    finished(data(start(b, old, new), 201))
+    place = b.sql("SELECT farm.collection_pond_assignment(%s,clock_timestamp())->>'unit_id' AS unit", (new,))
+    assert place[0]["unit"] == hidden
+    page = data(b.boss.http.get(f"/api/iot/farm/v1/organizations/{b.org}/device-board/{new}"))
+    assert (page["box"]["place"], len(page["probes"])) == ("STATION", 1)
+
+
+# ---- 迁移 ----
+
+def apply_file(c, name):
+    c.execute((NEXT / name).read_text().replace("BEGIN;", "", 1).replace("COMMIT;", ""))
+
+
+def test_migration_repeats_and_rollback_refuses_while_used(places):
+    names = """SELECT to_regprocedure('farm.ensure_station_unit(uuid)') IS NOT NULL,
+      EXISTS(SELECT 1 FROM pg_policies WHERE policyname='station_unit_hidden'),
+      pg_get_functiondef('farm.pond_admin_unit(uuid,uuid)'::regprocedure) LIKE '%STATION%',
+      pg_get_functiondef('farm.insurer_can_read_unit(uuid)'::regprocedure) LIKE '%''STATION''%'"""
+    with psycopg.connect(OWNER_DSN.read_text().strip()) as c:
+        ensure(places.station, c)
+        with pytest.raises(psycopg.Error, match="145 回退被拒绝：已有"):
+            apply_file(c, "rollback/145_station_level_box_down.sql")
+        c.rollback()
+        c.execute("SET LOCAL session_replication_role=replica")  # 只在这个事务里清掉，最后整个撤销
+        c.execute("DELETE FROM farm.production_units WHERE unit_type='STATION'")
+        for file, there in (("rollback/145_station_level_box_down.sql", False),
+                            ("rollback/145_station_level_box_down.sql", False),
+                            ("145_station_level_box.sql", True), ("145_station_level_box.sql", True)):
+            apply_file(c, file)
+            assert c.execute(names).fetchone() == (there,) * 4
+            c.execute("DROP TABLE _m145_contract")
+        c.rollback()

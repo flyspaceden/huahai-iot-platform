@@ -22,7 +22,7 @@ from .device_facts import COMPANY_VIEW, POND_VIEW  # noqa: F401  别处按 devic
 from .device_facts import company_wide as _company_wide
 from .device_state import DELAYED_AFTER, OFFLINE_AFTER
 from .effective_permissions import is_company_wide
-from .repository import FarmError, fail
+from .repository import FarmError, base_units, fail
 
 REPORT = "repairs.report"  # 报修
 DEVICE_NOT_FOUND = "设备不存在或已不在本公司"
@@ -298,6 +298,7 @@ def _follow_ups(tx, facts, names):
     return found
 
 
+@base_units
 def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
     """facts：盒子页只取了几台时带进来，算法和整张清单一样。"""
     facts = facts or device_facts.load(tx)
@@ -349,16 +350,17 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
         deployment = source.deployment or {}
         status = _data_status(installed, last_data, now)
         station = facts.boxes[source.gateway_id].station
+        at_base = bool(source.unit and source.unit["unit_type"] == "STATION")  # 直接装在基地上，不在塘里
         return {
             "kind": kind,
             "kind_label": "盒子" if kind == "GATEWAY" else "探头",
             "device_id": str(device_id),
             "gateway_id": str(source.gateway_id),
-            "unit_id": deployment.get("unit_id"),
+            "unit_id": None if at_base else deployment.get("unit_id"),
             "unit_name": source.unit["name"] if source.unit else None,
             "station_id": deployment.get("station_id"),
             "station_name": station["name"] if station else None,
-            "place": "UNIT" if deployment else None,
+            "place": "STATION" if at_base else "UNIT" if deployment else None,
             "installed": installed,
             "last_data_at": last_data,
             "data_status": status,
@@ -466,7 +468,7 @@ def devices(tx, *, now=None, unit_id=None, include_scrapped=False, facts=None):
 # 按塘成员看报修单只给这些字段（M8）：维修方的内部记录（处理说明、指派人、改动人等）不给。
 POND_ORDER_FIELDS = (
     "order_id", "device_kind", "device_id", "device_name", "device_state", "gateway_id",
-    "unit_id", "title", "detail", "photo_ids",
+    "unit_id", "place", "title", "detail", "photo_ids",
     "status", "status_label", "resolution", "resolution_label", "created_at", "closed_at",
 )
 
@@ -560,13 +562,29 @@ def order_views(tx, rows, facts=None):
     can_update = "collection.deploy" in tx.permissions()
     known = _order_devices(tx, rows, facts)
     blank = {"device_name": "盒子", "device_state": None, "gateway_id": None}
+    on_base = _station_units(tx, {row["unit_id"] for row in rows if row["unit_id"]})
     return [
         _order_view(
-            {**row, **blank, **known.get(str(row["device_id"]), {})},
+            {**row, **blank, **known.get(str(row["device_id"]), {}), **_order_place(row["unit_id"], on_base)},
             company_wide=whole, actor=tx.actor, can_update=can_update,
         )
         for row in rows
     ]
+
+
+def _station_units(tx, unit_ids):
+    """这些单元里哪几个是基地自身。"""
+    if not unit_ids:
+        return set()
+    return {row["unit_id"] for row in tx.all(
+        "SELECT unit_id FROM farm.production_units WHERE organization_id=%s AND unit_type='STATION'"
+        " AND unit_id=ANY(%s::uuid[])", (tx.org, sorted(unit_ids)))}
+
+
+def _order_place(unit_id, on_base):
+    if unit_id in on_base:
+        return {"unit_id": None, "place": "STATION"}
+    return {"place": "UNIT" if unit_id else None}
 
 
 def _order_view(row, *, company_wide=True, actor=None, can_update=False):
@@ -608,13 +626,14 @@ def _device_unit(tx, kind, device_id):
     scope = collection_repo.gateway_scope if kind == "GATEWAY" else collection_repo.sensor_scope
     if not collection_repo.can_scope(lambda: scope(tx, device_id)):
         fail("DEVICE_NOT_FOUND", DEVICE_NOT_FOUND, 404)
+    position = None
+    if kind == "GATEWAY":
+        position = collection_repo.current(tx, kind, device_id)
+    elif (here := collection_repo.current(tx, kind, device_id)) and here.get("resolution_state") != "UNPROVEN":
+        position = collection_repo.current(tx, "GATEWAY", here["gateway_id"])
+    unit_id = (position or {}).get("unit_id")
     if device_facts.sees_range(tx):
-        row = (
-            collection.gateway_detail(tx, device_id) if kind == "GATEWAY" else collection.sensor_detail(tx, device_id)
-        )
-        return (row.get("current_deployment") or {}).get("unit_id")
-    row = collection._equipment_row(tx, kind, device_id)
-    unit_id = (row.get("current_deployment") or {}).get("unit_id")
+        return unit_id
     if not unit_id:
         fail("DEVICE_NOT_FOUND", DEVICE_NOT_FOUND, 404)
     tx.resource("unit", unit_id)
@@ -642,6 +661,7 @@ def photos_for_unit(tx, photo_ids, unit_id, purpose):
     return seen
 
 
+@base_units
 def list_orders(tx, *, status=None, device_id=None, unit_id=None, limit=200):
     clauses, params = [], []
     if status == "ACTIVE":
@@ -661,13 +681,16 @@ def list_orders(tx, *, status=None, device_id=None, unit_id=None, limit=200):
     return {"items": order_views(tx, rows), "scope": "COMPANY" if whole else "PONDS"}
 
 
+@base_units
 def create_order_row(tx, device_kind, device_id, title, detail, photo_ids=()):
     """建报修单（不含幂等包装），供报修接口与“预警处理时同时报修”共用。
     设备负责人可给全公司设备报修；普通成员只能给装在自己可见塘里的设备报修。"""
     _company_wide(tx)  # 保险查看在这里就是 404，排在“没有报修权限”前面
     tx.require(REPORT)
     unit_id = _device_unit(tx, device_kind, device_id)
-    photos = photos_for_unit(tx, photo_ids, unit_id, "报修照片") if photo_ids else []
+    # 装在基地上的没有塘，照片也不归塘
+    pond = None if unit_id and _station_units(tx, {unit_id}) else unit_id
+    photos = photos_for_unit(tx, photo_ids, pond, "报修照片") if photo_ids else []
     row = tx.insert("device_work_orders", {
         "organization_id": tx.org, "device_kind": device_kind, "device_id": device_id,
         "unit_id": unit_id, "title": title, "detail": detail, "photo_ids": photos or None,
@@ -685,6 +708,7 @@ def create_order(tx, body):
     )
 
 
+@base_units
 def update_order(tx, order_id, body):
     def apply():
         scope, params = _order_scope(tx)
