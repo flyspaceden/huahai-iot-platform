@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from huahai_iot.sensor_configuration import (
     Bus,
     CapabilityProfile,
+    ConfigurationError,
     GatewayConfiguration,
     canonical_spec,
     compile_configuration,
@@ -62,6 +63,29 @@ class BoxChangeRepository:
             for index, name in enumerate(names)
         )
 
+    @staticmethod
+    def _kept(previous, gap):
+        gone = {item["asset_id"] for item in gap["remove"]}
+        devices = canonical_spec(previous.spec)["devices"] if previous else []
+        return [device for device in devices if device["asset_id"] not in gone]
+
+    def _compiled(self, bundle, previous, buses, devices, adding, *, again=False):
+        """拼成下一版并核对容量、占用率、地址；试存和真正保存都走这里。again：内容不变也另存一版。"""
+        desired = self._configuration(bundle["node_id"], buses, devices)
+        # 只去掉探头、或存没有探头的设置，不会超出盒子的能力，不要求它上线过
+        profile = self.verified._profile(bundle) if adding else self.profile
+        profile = profile_for_buses(profile, bundle["snapshot"], buses)
+        revision = bundle["snapshot"]["desired_revision"]
+        try:
+            if again:
+                return compile_configuration(desired, revision + 1, profile)
+            return plan_configuration(previous, desired, revision, profile).configuration
+        except ConfigurationError as error:
+            if error.reason_code == "MODBUS_ADDRESS_CONFLICT":
+                used = [(d.bus_id, d.modbus_address) for d in desired.devices if d.enabled]
+                error.address = next(place[1] for place in used if used.count(place) > 1)
+            raise
+
     def save(self, organization_id, gateway_id, change_ids, base=None, trace_id=None, *, again=False):
         """旧设置 - 已经不在这台上的 + change_ids 指定换过来的；没有可存的返回当前版本。
         again：没有可存的、而盒子没有接受最新一版时，原样另存一版。"""
@@ -73,30 +97,21 @@ class BoxChangeRepository:
         added = [item for item in gap["add"] if wanted & set(item["change_ids"])]
         if wanted - {change for item in added for change in item["change_ids"]}:
             raise MetadataRepositoryError(409, "BOX_CHANGE_STALE", "换盒记录已经变了。")
-        gone = {item["asset_id"] for item in gap["remove"]}
-        kept = [
-            device
-            for device in (canonical_spec(previous.spec)["devices"] if previous else [])
-            if device["asset_id"] not in gone
-        ]
+        kept = self._kept(previous, gap)
         if previous and (kept or base is None):
             buses = previous.spec.buses
         else:
             buses = self._buses(snapshot["bus_ids"], base)
         revision = snapshot["desired_revision"]
-        same = not added and not gone and (base is None if previous is None else buses == previous.spec.buses)
+        same = (
+            not added
+            and not gap["remove"]
+            and (base is None if previous is None else buses == previous.spec.buses)
+        )
         if same and not (again and previous and gap["sync_status"] == "FAILED"):
             return {"revision": revision}
-        desired = self._configuration(
-            bundle["node_id"], buses, kept + [item["target_device"] for item in added]
-        )
-        # 只去掉探头、或存没有探头的设置，不会超出盒子的能力，不要求它上线过
-        profile = self.verified._profile(bundle) if added else self.profile
-        profile = profile_for_buses(profile, snapshot, buses)
-        if same:
-            config = compile_configuration(desired, revision + 1, profile)
-        else:
-            config = plan_configuration(previous, desired, revision, profile).configuration
+        devices = kept + [item["target_device"] for item in added]
+        config = self._compiled(bundle, previous, buses, devices, bool(added), again=same)
         # 键由盒子、旧版本和内容定：断线后再发一次拿回同一版
         key, request = (
             _digest(gateway_id, revision, config.sha256),
@@ -119,6 +134,34 @@ class BoxChangeRepository:
             organization_id,
             write=True,
         )
+
+    def preview(self, organization_id, gateway_id, devices):
+        """登记换盒之前试存：现在的设置、换过来还没存的，再加上这些探头。和 save 同一段检查，什么都不留下；
+        不行就抛；指标不能用时返回是哪只探头的哪个指标，moving 表示是不是要换过来的这几只。"""
+        bundle = self._call(
+            "probe.move", "box_change_context", "%s::uuid", (str(gateway_id),), organization_id
+        )
+        snapshot, gap = bundle["snapshot"], bundle["gap"]
+        previous = self.archive._previous(snapshot)
+        if previous is None:
+            raise MetadataRepositoryError(409, "BOX_CHANGE_STALE", "盒子还没有设置。")
+        waiting = [item["target_device"] for item in gap["add"]]
+        kept = self._kept(previous, gap)
+        together = [*kept, *waiting, *devices]
+        config = self._compiled(bundle, previous, previous.spec.buses, together, True)
+        found = self._call(
+            "probe.move",
+            "box_change_preview",
+            "%s::uuid,%s,%s,%s,%s::uuid",
+            (str(gateway_id), previous.revision, config.payload.decode(), config.sha256, str(uuid4())),
+            organization_id,
+            write=True,
+        )
+        if not found:
+            return None
+        address = next(d["modbus_address"] for d in together if d["asset_id"] == found["asset_id"])
+        moving = any(device["asset_id"] == found["asset_id"] for device in devices)
+        return {**found, "address": address, "moving": moving}
 
     def apply_address(self, gateway_id, unit_id, request_id, physical_asset_id, confirmed, trace_id=None):
         """改地址已经写进探头：只把这一只的地址换成新的。重复调用返回同一版。"""

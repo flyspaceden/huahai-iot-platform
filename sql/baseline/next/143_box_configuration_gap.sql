@@ -537,6 +537,39 @@ END $function$;
 
 -- ── 7. 改地址写成以后存进设置 ───────────────────────────────────────────────────
 -- 返回这只探头在设置里的设备号；已经存过的另带 revision（它拿到新地址的那一版）
+-- 登记换盒之前试存一遍：走的就是真正保存的那一段，存完撤销，什么都不留下。
+-- 指标不能用时返回是哪只探头的哪个指标；别的问题和保存时一样抛出。
+CREATE OR REPLACE FUNCTION admin_rpc.box_change_preview(target uuid, expected bigint, raw text, payload_digest text, trace uuid)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'admin_rpc', 'iot'
+AS $function$
+DECLARE entry record; reason text; digest text := encode(public.digest('box-change-preview:' || trace::text, 'sha256'), 'hex');
+BEGIN
+ PERFORM admin_rpc.box_change_begin(target, 'probe.move', NULL, true);
+ IF raw IS NULL OR octet_length(raw) > 32768 THEN RAISE EXCEPTION 'HUAI_REASON:CONFIGURATION_INVALID'; END IF;
+ FOR entry IN SELECT d.value AS device, c.value AS channel, (SELECT (o->>'metric_code')::integer
+    FROM jsonb_array_elements(d.value->'template'->'outputs') o WHERE o->>'channel_key' = c.value->>'channel_key') AS code
+   FROM jsonb_array_elements(raw::jsonb->'devices') d CROSS JOIN LATERAL jsonb_array_elements(d.value->'channels') c LOOP
+  BEGIN
+   PERFORM iot.box_change_metric_core(target, jsonb_build_object('devices',
+    jsonb_build_array(entry.device || jsonb_build_object('channels', jsonb_build_array(entry.channel)))));
+  EXCEPTION WHEN raise_exception THEN
+   reason := replace(SQLERRM, 'HUAI_REASON:', '');
+   IF reason NOT IN ('CONFIG_METRIC_UNAVAILABLE', 'CONFIG_METRIC_UNIT_MISMATCH') THEN RAISE; END IF;
+   RETURN jsonb_build_object('reason_code', reason, 'asset_id', entry.device->>'asset_id', 'metric_code', entry.code,
+    'metric_name', (SELECT m.name FROM iot.metric_definitions m WHERE m.code = entry.code));
+  END;
+ END LOOP;
+ BEGIN
+  PERFORM admin_rpc.box_change_save_core(target, expected, raw, payload_digest, digest, digest, trace);
+  RAISE EXCEPTION 'HUAI_PREVIEW:OK';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM <> 'HUAI_PREVIEW:OK' THEN RAISE; END IF;
+ END;
+ RETURN '{}';
+END $function$;
+
 CREATE OR REPLACE FUNCTION admin_rpc.sensor_address_apply_check(target uuid, request uuid, asset uuid, confirmed boolean)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -633,7 +666,7 @@ DO $grants$
 DECLARE signature text;
 BEGIN
  FOREACH signature IN ARRAY ARRAY['pond_declare_saved_configuration(uuid,uuid,uuid,jsonb)', 'box_change_snapshot(uuid)',
-  'box_change_context(uuid)', 'box_change_save(uuid,uuid[],bigint,text,text,text,text,uuid)',
+  'box_change_context(uuid)', 'box_change_preview(uuid,bigint,text,text,uuid)', 'box_change_save(uuid,uuid[],bigint,text,text,text,text,uuid)',
   'sensor_address_apply_check(uuid,uuid,uuid,boolean)', 'sensor_address_apply_context(uuid,uuid,uuid,uuid,boolean)',
   'sensor_address_apply(uuid,uuid,uuid,uuid,boolean,bigint,text,text,text,text,uuid)'] LOOP
   EXECUTE 'ALTER FUNCTION admin_rpc.' || signature || ' OWNER TO huahai_admin_data_rpc_owner';
@@ -641,6 +674,7 @@ BEGIN
  END LOOP;
 END $grants$;
 GRANT EXECUTE ON FUNCTION admin_rpc.box_change_context(uuid),
+  admin_rpc.box_change_preview(uuid,bigint,text,text,uuid),
   admin_rpc.box_change_save(uuid,uuid[],bigint,text,text,text,text,uuid),
   admin_rpc.sensor_address_apply_context(uuid,uuid,uuid,uuid,boolean),
   admin_rpc.sensor_address_apply(uuid,uuid,uuid,uuid,boolean,bigint,text,text,text,text,uuid) TO huahai_admin_login;

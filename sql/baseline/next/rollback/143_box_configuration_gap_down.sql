@@ -73,6 +73,7 @@ DROP FUNCTION IF EXISTS admin_rpc.sensor_address_apply(uuid,uuid,uuid,uuid,boole
 DROP FUNCTION IF EXISTS admin_rpc.sensor_address_apply_context(uuid,uuid,uuid,uuid,boolean);
 DROP FUNCTION IF EXISTS admin_rpc.sensor_address_apply_check(uuid,uuid,uuid,boolean);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_save(uuid,uuid[],bigint,text,text,text,text,uuid);
+DROP FUNCTION IF EXISTS admin_rpc.box_change_preview(uuid,bigint,text,text,uuid);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_context(uuid);
 DROP FUNCTION IF EXISTS admin_rpc.box_change_snapshot(uuid);
 DROP FUNCTION IF EXISTS admin_rpc.pond_declare_saved_configuration(uuid,uuid,uuid,jsonb);

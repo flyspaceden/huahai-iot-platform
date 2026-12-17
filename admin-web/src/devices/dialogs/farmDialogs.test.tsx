@@ -124,6 +124,15 @@ describe('换到别的盒子', () => {
     expect(body!.expected).toContainEqual({ kind: 'GATEWAY', id: ids.otherBox, version: 8 })
   })
 
+  it.each([['没有权限存盒子设置，请联系公司负责人。', '没有权限存盒子设置'], ['', '还没有收到过设置']])('那台盒子还没有设置：有服务端的原因就用原因（%s）', async (message, shown) => {
+    const answer = reads(there([]))
+    const view = setup((path, method, body) => method === 'POST' ? Object.assign(new Error(message), { reasonCode: 'COLLECTION_BUS_UNPROVEN', status: 409 }) : answer(path, method, body))
+    render(<MoveProbeDialog {...view.props} detail={boxDetail()} probe={probe} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: '换过去' })).toBeEnabled())
+    click('换过去')
+    expect(await screen.findByRole('alert')).toHaveTextContent(shown)
+  })
+
   it('每一路都占了这个地址：给一个空地址，改好再换', async () => {
     const view = setup(reads(there([probeDetail({ device_id: 'p8', address: 1 }), probeDetail({ device_id: 'p9', address: 2 })])))
     render(<MoveProbeDialog {...view.props} detail={boxDetail()} probe={probe} />)
