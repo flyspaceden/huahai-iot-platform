@@ -59,6 +59,11 @@ describe('路由代码按需读取',()=>{
   expect(await screen.findByRole('alert')).toHaveTextContent('页面加载失败')
   expect(screen.getByRole('button',{name:'重新加载页面'})).toBeVisible()
  })
+ it.each([['probe-models','探头型号'],['app-versions','程序版本'],['access-check','接入排查']])('平台运维页 %s：按地址打开，顶栏“全部公司”，不读管理数据',async(page,title)=>{
+  window.history.replaceState(null,'','/?workspace='+page);await mount();await signedIn()
+  expect(await screen.findByRole('heading',{level:1,name:title})).toBeVisible()
+  expect(screen.getByText('全部公司')).toBeVisible();expect(api.getSnapshot).not.toHaveBeenCalled()
+ })
  it('切换时保留导航，迟到的旧路由不会覆盖当前页面',async()=>{
   window.history.replaceState(null,'','/?workspace=approvals');await mount();await signedIn()
   expect(await screen.findByText('正在加载页面…')).toBeVisible()

@@ -108,6 +108,23 @@ it('加盒子只列顶栏公司的基地；换公司回到设备中心', async (
   expect(param('company_id')).toBe(orgB)
 })
 
+it('盒子页换公司：去掉那台盒子，回到设备列表', async () => {
+  renderApp('device', orgA, '&device_id=g1')
+  await screen.findByRole('heading', { level: 1, name: '设备' })
+  choose(orgB)
+  await screen.findByRole('heading', { level: 1, name: '设备中心' })
+  expect([param('workspace'), param('company_id'), param('device_id')]).toEqual(['devices', orgB, null])
+})
+
+it('设备列表和盒子页之间打开、后退，页面跟着地址栏走', async () => {
+  renderApp('devices', orgA)
+  await screen.findByRole('heading', { level: 1, name: '设备中心' })
+  act(() => { window.history.replaceState(null, '', `/?workspace=device&company_id=${orgA}&device_id=g1`); window.dispatchEvent(new Event('huahai-device-changed')) })
+  await screen.findByRole('heading', { level: 1, name: '设备' })
+  act(() => { window.history.replaceState(null, '', `/?workspace=devices&company_id=${orgA}`); window.dispatchEvent(new PopStateEvent('popstate')) })
+  await screen.findByRole('heading', { level: 1, name: '设备中心' })
+})
+
 it.each(['add-box', 'add-probe'])('%s 只带基地进来：顶栏跟着基地的公司，不是成员的公司也一样', async page => {
   members = [orgA]
   adminApi.read.mockImplementation(async (path: string) => path === `/organizations/${orgB}` ? { organization_id: orgB, name: names[orgB] } : { items: [] })
