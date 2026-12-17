@@ -31,6 +31,7 @@ from test_sensor_initialization_postgres import data
 
 from huahai_iot.credential_migration import _as_first_approved
 from huahai_iot.mqtt_identity import ApprovedIdentity, Credential, MqttIdentityLifecycle
+from huahai_iot.mqtt_provision_worker import FileCredentialVault, MQTTProvisionWorker
 from huahai_iot.mqtt_storage import MQTTStoreRejected, PostgresMQTTStore
 
 NEXT = ops.NEXT
@@ -362,6 +363,98 @@ def test_revoked_is_never_extended_or_enabled(renewals):
         assert c.execute(
             "SELECT iot.mqtt_extend_identity(%s,%s,'合成',gen_random_uuid())", (b.id, s.user)
         ).fetchone() == ("NOT_ELIGIBLE",)
+
+
+def ask_revoke(s, b, status, *, version=1):
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        decided = status not in {"PENDING_REVIEW", "CANCELLED"}
+        return ops.insert(
+            c, "iot.mqtt_admin_requests", station_id=s.station, gateway_id=b.id, actor_id=s.user,
+            action="REVOKE", expected_version=version, reason="盒子丢了", source_policy="DEVICE", status=status,
+            review_policy="DIRECT_LOGIN", reviewer_id=s.user if decided else None,
+            reviewed_at="now" if decided else None, approved_expires_at="tomorrow" if decided else None,
+        )  # fmt: skip
+
+
+def test_a_failed_revoke_still_stops_renewal_and_extension(renewals, tmp_path):
+    s = renewals
+    online = credentialed(s, "撤销没做成", 29 * DAY)
+    stopped = credentialed(s, "撤销没做成已到期", -DAY)
+    for b in (online, stopped):
+        ask_revoke(s, b, "FAILED")
+    assert run_service(s) == ([], [])
+    assert renewal_rows(s, online) == [] and 28 < left_days(s, online) < 30
+    for b, state in ((online, "EXPIRING"), (stopped, "EXPIRED")):
+        item = row(s, b)
+        assert item["credential_state"] == state and "EXTEND" not in item["actions"]
+        assert [(r["action"], r["status"]) for r in item["requests"]][0] == ("REVOKE", "FAILED")
+        assert reason(act(s, b, "EXTEND"), 409) == "STATE_TRANSITION_INVALID"
+        with s.as_role("huahai_admin_data_rpc_owner") as c:  # 不靠按钮挡，函数自己也拒绝
+            assert c.execute(
+                "SELECT iot.mqtt_extend_identity(%s,%s,'合成',gen_random_uuid())", (b.id, s.user)
+            ).fetchone() == ("NOT_ELIGIBLE",)
+    assert run_service(s) == ([], []) and s.broker.clients[stopped.node]["disabled"] is True
+    with simple_mode(s):
+        for b in (online, stopped):
+            assert "REVOKE" in row(s, b)["actions"]
+            assert data(act(s, b, "REVOKE"))["gateway"]["requests"][0]["status"] == "APPROVED"
+    worker = MQTTProvisionWorker(
+        lambda: s.as_role("huahai_mqtt_provisioner"), s.broker, FileCredentialVault(tmp_path / "vault")
+    )
+    for _ in range(2):
+        assert worker.process_once()["status"] == "APPLIED"
+    for b in (online, stopped):
+        assert row(s, b)["credential_state"] == "REVOKED" and s.broker.clients[b.node]["disabled"] is True
+
+
+def test_rejected_cancelled_and_older_revokes_do_not_count(renewals):
+    s = renewals
+    boxes = [credentialed(s, "撤销" + n, 29 * DAY) for n in ("驳回", "取消", "上一版")]
+    for b, status, version in zip(boxes, ("REJECTED", "CANCELLED", "FAILED"), (1, 1, 0), strict=True):
+        ask_revoke(s, b, status, version=version)
+        assert "EXTEND" in row(s, b)["actions"]
+    renewed, failed = run_service(s)
+    assert set(renewed) == {b.id for b in boxes} and failed == []
+
+
+def test_account_stays_off_while_a_revoke_is_open_or_failed(renewals):
+    s = renewals
+    b = credentialed(s, "延长后又撤销", -DAY)
+    run_service(s)
+    data(act(s, b, "EXTEND"))
+    request = ask_revoke(s, b, "PENDING_REVIEW")
+    for status in ("PENDING_REVIEW", "APPROVED", "APPLYING", "FAILED"):
+        with s.owner() as c:
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute(
+                "UPDATE iot.mqtt_admin_requests SET status=%s,reviewer_id=actor_id,reviewed_at=now(),"
+                "approved_expires_at=now()+interval '1 day' WHERE id=%s",
+                (status, request),
+            )
+        assert run_service(s) == ([], []) and s.broker.clients[b.node]["disabled"] is True, status
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("UPDATE iot.mqtt_admin_requests SET status='CANCELLED' WHERE id=%s", (request,))
+    assert run_service(s) == ([], []) and s.broker.clients[b.node]["disabled"] is False
+
+
+def test_extend_is_not_offered_when_it_would_be_refused(renewals):
+    s = renewals
+    b = credentialed(s, "白给按钮", 29 * DAY)
+    assert "EXTEND" in row(s, b)["actions"]
+    for table, column, good, bad, key, value in (
+        ("iot.mqtt_identities", "sync_status", "SYNCED", "FAILED", "gateway_id", b.id),
+        ("iot.stations", "status", "ACTIVE", "MAINTENANCE", "station_id", s.station),
+        ("iot.organizations", "status", "ACTIVE", "SUSPENDED", "organization_id", s.org),
+    ):
+        offered = []
+        for wanted in (bad, good):
+            with s.owner() as c:
+                c.execute("SET LOCAL session_replication_role=replica")
+                c.execute(f"UPDATE {table} SET {column}=%s WHERE {key}=%s", (wanted, value))
+            offered.append("EXTEND" in row(s, b)["actions"])
+        assert offered == [False, True], table
 
 
 def test_reviewer_account_only_matters_before_it_takes_effect(renewals):

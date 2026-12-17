@@ -672,13 +672,13 @@ def test_up_down_up(scene):
     s = scene
     count = (
         "SELECT count(*) FROM pg_proc WHERE proname LIKE 'platform\\_gateway\\_%' "
-        "OR proname IN ('platform_person_name','gateway_credential_states')"
+        "OR proname IN ('platform_person_name','gateway_credential_states','mqtt_revoke_requested')"
     )
     with s.owner() as c:
         c.autocommit = True
         contract = "SELECT farm._history_contract_ok(),farm._history_contract_hash()"
         before = c.execute(contract).fetchone()
-        for path, expected in ((DOWN, 0), (DOWN, 0), (UP, 7), (UP, 7)):
+        for path, expected in ((DOWN, 0), (DOWN, 0), (UP, 8), (UP, 8)):
             c.execute(path.read_text(encoding="utf-8"))
             assert c.execute(count).fetchone()[0] == expected
             assert c.execute(

@@ -46,6 +46,15 @@ RETURNS TABLE(gateway_id uuid, credential_expires_at timestamptz, credential_sta
       AS installed) n) j
 $$;
 
+-- 有人要撤销现在这一版凭据：没做成（FAILED）也算，免得又续上、又连回来；驳回和取消的不算。
+-- 自动续、人工延长（146）和到期服务重新启用账号都用这一条。
+CREATE OR REPLACE FUNCTION iot.mqtt_revoke_requested(target uuid) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+  SELECT EXISTS (SELECT 1 FROM iot.mqtt_identities i JOIN iot.mqtt_admin_requests q ON q.gateway_id = i.gateway_id
+    WHERE i.gateway_id = target AND q.action = 'REVOKE' AND q.status NOT IN ('REJECTED', 'CANCELLED')
+      AND q.expected_version >= i.credential_version)
+$$;
+
 CREATE OR REPLACE FUNCTION farm.platform_person_name(target uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
   SELECT u.display_name FROM iam.admin_users u WHERE u.user_id = target
@@ -196,7 +205,10 @@ CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_items(actor uuid, p_q text
         AND c.base_version = f.gateway_version AS open) o
       WHERE c.action = 'gateway.activate' AND c.object_type = 'gateway' AND c.object_id = f.gateway_code
     ) both_kinds ORDER BY created_at DESC LIMIT 10) r) req
-  CROSS JOIN LATERAL (SELECT i.status = 'ACTIVE' AND NOT req.credential_open
+  CROSS JOIN LATERAL (SELECT iot.mqtt_revoke_requested(f.gateway_id) AS asked) revoking
+  -- 撤销没做成、凭据又到期的，也要能再撤销一次
+  CROSS JOIN LATERAL (SELECT (i.status = 'ACTIVE' OR cred.credential_state = 'EXPIRED' AND revoking.asked)
+    AND NOT req.credential_open
     AND i.source_policy = iot.mqtt_station_source_policy(f.home_station_id) AS ok) credential
   CROSS JOIN LATERAL (SELECT
     f.unit_id IS NOT NULL AND NOT f.ever_ready AND f.session_phase IN ('CANCELLED', 'EXPIRED')
@@ -204,7 +216,8 @@ CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_items(actor uuid, p_q text
         WHERE p.gateway_id = f.gateway_id AND p.basis = 'REGISTERED_PLAN' AND p.unit_id = f.unit_id)
       AND (admin_rpc.gateway_restart_prior(f.gateway_id)).id IS NOT NULL AS restart,
     -- 真正能不能续由 146 的函数再核对；试点审批有自己的上限，测试来源没有准入记录，都不能续
-    cred.credential_state IN ('EXPIRING', 'EXPIRED') AND NOT req.credential_open AND f.auth_status = 'ACTIVE'
+    cred.credential_state IN ('EXPIRING', 'EXPIRED') AND NOT req.credential_open AND NOT revoking.asked
+      AND i.sync_status = 'SYNCED' AND f.auth_status = 'ACTIVE'
       AND (f.ever_ready OR f.session_id IS NULL) AND f.retirement IS DISTINCT FROM 'SCRAPPED'
       AND i.source_policy = 'DEVICE' AND iot.mqtt_station_source_policy(f.home_station_id) = 'DEVICE'
       AND EXISTS (SELECT 1 FROM iot.mqtt_admin_requests q WHERE q.id = i.approval_id AND q.status = 'APPLIED'
@@ -415,6 +428,9 @@ END $$;
 
 -- ── 3. 属主和授权 ───────────────────────────────────────────────────────
 ALTER FUNCTION farm.gateway_credential_states() OWNER TO huahai_farm_iot_read_owner;
+ALTER FUNCTION iot.mqtt_revoke_requested(uuid) OWNER TO huahai_owner;
+REVOKE ALL ON FUNCTION iot.mqtt_revoke_requested(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION iot.mqtt_revoke_requested(uuid) TO huahai_admin_data_rpc_owner, huahai_mqtt_provisioner;
 ALTER FUNCTION farm.platform_person_name(uuid) OWNER TO huahai_farm_iot_read_owner;
 ALTER FUNCTION farm.platform_gateway_facts(text,text,boolean,interval,uuid,integer,uuid) OWNER TO huahai_farm_iot_read_owner;
 ALTER FUNCTION admin_rpc.platform_gateway_items(uuid,text,text,boolean,interval,uuid,integer,uuid)

@@ -262,7 +262,7 @@ class MqttIdentityLifecycle:
                 failed.append(str(gateway_id))
         return renewed, failed
 
-    # 续好以后账号还停着、而且现在仍然有效的；换过凭据、撤销、隔离的都对不上，不会被启用
+    # 续好以后账号还停着、而且现在仍然有效的；换过凭据、撤销（提交了还没做成也算）、隔离的都对不上，不会被启用
     _RECOVERED = """SELECT r.renewal_id,i.gateway_id,i.username,i.client_id,i.credential_version
         FROM iot.mqtt_credential_renewals r
         JOIN iot.mqtt_identities i ON i.gateway_id=r.gateway_id AND i.approval_id=r.approval_id
@@ -273,13 +273,15 @@ class MqttIdentityLifecycle:
         WHERE r.broker_enable_needed AND r.broker_enabled_at IS NULL
           AND i.status='ACTIVE' AND i.sync_status='SYNCED' AND i.source_policy='DEVICE'
           AND i.expires_at>clock_timestamp()
-          AND g.auth_status='ACTIVE' AND s.status='ACTIVE' AND o.status='ACTIVE'"""
+          AND g.auth_status='ACTIVE' AND s.status='ACTIVE' AND o.status='ACTIVE'
+          AND NOT iot.mqtt_revoke_requested(i.gateway_id)"""
 
     def enable_recovered(self):
         """到期后又延长的盒子：数据库已经提交，这里把停掉的 MQTT 账号重新启用，失败下一轮再来。"""
         with self.connect() as connection:
             if not connection.execute(
-                "SELECT to_regclass('iot.mqtt_credential_renewals') IS NOT NULL"
+                "SELECT to_regclass('iot.mqtt_credential_renewals') IS NOT NULL "
+                "AND to_regprocedure('iot.mqtt_revoke_requested(uuid)') IS NOT NULL"
             ).fetchone()[0]:
                 return []
             rows = connection.execute(self._RECOVERED).fetchall()

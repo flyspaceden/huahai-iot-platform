@@ -190,6 +190,7 @@ BEGIN
     -- 没装成的由收尾停掉凭据，不能在这里又放回来
     OR EXISTS (SELECT 1 FROM iot.gateway_onboardings o WHERE o.gateway_id = target)
       AND NOT EXISTS (SELECT 1 FROM iot.gateway_onboardings o WHERE o.gateway_id = target AND o.ready_at IS NOT NULL)
+    OR iot.mqtt_revoke_requested(target)
     OR EXISTS (SELECT 1 FROM iot.mqtt_admin_requests r
       WHERE r.gateway_id = target AND r.status IN ('PENDING_REVIEW', 'APPROVED', 'APPLYING'))
     OR EXISTS (SELECT 1 FROM iot.mqtt_credential_migrations m
@@ -251,6 +252,8 @@ GRANT EXECUTE ON FUNCTION farm.gateway_credential_expiry() TO huahai_farm_runtim
 
 DO $post$
 BEGIN
+  IF to_regprocedure('iot.mqtt_revoke_requested(uuid)') IS NULL THEN
+    RAISE EXCEPTION '146 被拒绝：先执行 141'; END IF;
   -- 续期函数要看盒子报没报废；huahai_owner 是超级用户，不另授权（138 重做时会把授权冲掉）
   IF NOT has_function_privilege('huahai_owner', 'farm.gateway_retirement(uuid)', 'EXECUTE') THEN
     RAISE EXCEPTION '146 被拒绝：huahai_owner 用不了 farm.gateway_retirement'; END IF;
