@@ -97,6 +97,6 @@ it('没装在塘或地块上的盒子核对不了是哪台：不给改', async (
   await open('ED2')
   cleanup()
   render(<BoxWifiDialog device={{ ...device, unit_id: null }} onClose={vi.fn()} onDone={vi.fn()} />)
-  expect(screen.getByRole('alert')).toHaveTextContent('先装到塘或地块')
+  expect(screen.getByRole('alert')).toHaveTextContent('先装好')
   expect(screen.getByRole('button', { name: '连接盒子并修改' })).toBeDisabled()
 })
