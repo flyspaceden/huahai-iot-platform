@@ -4,7 +4,7 @@ import { webcrypto } from 'node:crypto'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PermissionContext } from '../../PermissionContext'
-import { boxDetail, boxInfo, deviceAccess, ids } from '../../test/devicesMock'
+import { boxDetail, boxInfo, deviceAccess, ids, probeDetail } from '../../test/devicesMock'
 import { AddBox } from './AddBox'
 
 const { read, mutate, choosePort, request, company, support } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn(), choosePort: vi.fn(), request: vi.fn(), company: { farm: [] as string[] }, support: { serial: true } }))
@@ -247,6 +247,30 @@ it('拆回的盒子装回不写程序；没有换地方权限的不能装回', a
   first.unmount(); company.farm = []; serial = makeSerial()
   open(); await connect()
   expect(await screen.findByText('这台盒子要由能换地方的人装回')).toBeVisible()
+})
+it('装回到基地上：带着水质探头的不行，只带气象站的可以', async () => {
+  lookup = { state: 'DETACHED_SAME_BASE', gateway_id: ids.otherBox, name: '二号' }
+  const page = request.getMockImplementation()!, at = '&place=STATION&station_id=' + ids.station
+  let use_kind: 'WATER' | 'WEATHER' = 'WATER'
+  request.mockImplementation(async (path: string, ...rest: unknown[]) => path.startsWith('/device-board/') ? boxDetail({ probes: [probeDetail({ use_kind })] }) : page(path, ...rest))
+  const posts = () => request.mock.calls.filter(([, method]) => method === 'POST')
+  const first = open(at); await connect(); fireEvent.click(await button('装到这里'))
+  expect(await screen.findByText('水质和土壤探头要装在塘或地块的盒子上')).toBeVisible()
+  expect(posts()).toEqual([])
+  first.unmount(); use_kind = 'WEATHER'; serial = makeSerial()
+  open(at); await connect(); fireEvent.click(await button('装到这里'))
+  await waitFor(() => expect(posts()[0][2]).toMatchObject({ target_unit_id: BASE_UNIT }))
+})
+it('基地里还没有塘：管整个基地的人照样能选“基地气象站”，别人看不到这个基地', async () => {
+  const page = request.getMockImplementation()!
+  let whole_station = true
+  const empty = () => ({ ...base(ids.station, '甲基地', []), whole_station })
+  request.mockImplementation(async (path: string, ...rest: unknown[]) => path === '/bases' ? { items: [empty()], whole_company: false } : path.startsWith('/bases/') ? empty() : page(path, ...rest))
+  const first = open('')
+  expect(await button('基地气象站')).toBeVisible()
+  first.unmount(); whole_station = false
+  open('')
+  expect(await screen.findByText('还没有塘或地块')).toBeVisible()
 })
 it('没装完就拆回的先装回原来那口塘，再认一次走重新开始', async () => {
   oneBase = false

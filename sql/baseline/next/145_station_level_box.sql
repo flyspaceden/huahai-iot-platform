@@ -8,6 +8,9 @@
 --     admin_rpc.gateway_station_unit(基地, 动作)：后台用，查权限并确认管整个基地，再取或建。不授登录角色。
 --     admin_rpc.gateway_onboarding_place_station(基地)：后台加盒子选了“基地气象站”时取它的编号。
 --     admin_rpc.gateway_onboarding_create_for_station(...)：在基地上登记一台新盒子。
+--     farm.base_box_refuses(单元, 探头清单)：基地上的盒子只接气象站，清单里有别的就是真。口径同 140：只看平台型号
+--       名单（139）的“用在哪”，认不出的不算气象。登记那边（程序）和下面的触发器都用它。
+--     farm.base_box_weather_only()：存设置时，基地上的盒子多出来的探头不是气象就拒绝。改、删已有的不管。
 --   改 6 个函数（就地替换）：pond_admin_unit、pond_gateway_relations、pond_point_options 放行它
 --     （只认全公司和整个基地的范围，分组和单塘不算）；insurer_grant_unit_rows、insurer_can_read_unit、
 --     insurer_grant_options 排除它。
@@ -99,7 +102,42 @@ REVOKE ALL ON FUNCTION admin_rpc.gateway_onboarding_create_for_station(uuid, tex
 GRANT EXECUTE ON FUNCTION admin_rpc.gateway_onboarding_create_for_station(uuid, text, text, text, text, uuid)
   TO huahai_admin_login;
 
--- 3. 就地替换
+-- 3. 基地上的盒子只接气象站
+CREATE OR REPLACE FUNCTION farm.base_box_refuses(target uuid, devices jsonb) RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+  SELECT EXISTS (SELECT 1 FROM farm.production_units u WHERE u.unit_id = target AND u.unit_type = 'STATION')
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(devices) d WHERE NOT EXISTS (
+      SELECT 1 FROM iot.sensor_template_platform p WHERE p.use_kind = 'WEATHER'
+        AND p.template_id = d.value #>> '{template,template_id}' AND p.version::text = d.value #>> '{template,version}'
+        AND p.canonical_template = d.value -> 'template'))
+$$;
+ALTER FUNCTION farm.base_box_refuses(uuid, jsonb) OWNER TO huahai_farm_iot_read_owner;
+REVOKE ALL ON FUNCTION farm.base_box_refuses(uuid, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION farm.base_box_refuses(uuid, jsonb) TO huahai_farm_runtime;
+
+CREATE OR REPLACE FUNCTION farm.base_box_weather_only() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
+DECLARE previous jsonb; added jsonb;
+BEGIN
+  -- 没有基地气象站的公司到此为止，和以前一样
+  IF NOT EXISTS (SELECT 1 FROM farm.production_units u JOIN iot.stations s ON s.organization_id = u.organization_id
+      WHERE s.station_id = NEW.station_id AND u.unit_type = 'STATION') THEN RETURN NEW; END IF;
+  SELECT v.canonical_payload::jsonb -> 'devices' INTO previous FROM iot.sensor_configuration_versions v
+    WHERE v.gateway_id = NEW.gateway_id AND v.revision < NEW.revision ORDER BY v.revision DESC LIMIT 1;
+  SELECT jsonb_agg(d.value) INTO added FROM jsonb_array_elements(NEW.canonical_payload::jsonb -> 'devices') d
+    WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(previous, '[]')) o
+      WHERE o.value ->> 'asset_id' = d.value ->> 'asset_id' AND o.value -> 'template' = d.value -> 'template');
+  IF added IS NOT NULL AND farm.base_box_refuses(
+      (farm.collection_pond_assignment(NEW.gateway_id, clock_timestamp()) ->> 'unit_id')::uuid, added) THEN
+    RAISE EXCEPTION 'HUAI_REASON:BASE_BOX_WEATHER_ONLY'; END IF;
+  RETURN NEW;
+END $$;
+ALTER FUNCTION farm.base_box_weather_only() OWNER TO huahai_farm_iot_read_owner;
+REVOKE ALL ON FUNCTION farm.base_box_weather_only() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER base_box_weather_only BEFORE INSERT ON iot.sensor_configuration_versions
+  FOR EACH ROW EXECUTE FUNCTION farm.base_box_weather_only();
+
+-- 4. 就地替换
 DO $patch$
 DECLARE
  edits constant text[][] := ARRAY[

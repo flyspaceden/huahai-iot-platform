@@ -164,6 +164,7 @@ def _base(station, units, boxes):
     ] + (boxes or {}).get(str(station["station_id"]), [])
     return {
         **{key: station[key] for key in BASE_FIELDS},
+        "whole_station": station["whole_station"],
         "pond_count": active.count("POND"),
         "field_count": active.count("FIELD"),
         "boxes": None if boxes is None
@@ -212,7 +213,6 @@ def detail(tx, station_id) -> dict:
         "latitude": None if station["latitude"] is None else float(station["latitude"]),
         "longitude": None if station["longitude"] is None else float(station["longitude"]),
         "remote_monitoring": station["remote_monitoring"],
-        "whole_station": station["whole_station"],
         "groups": [{key: value for key, value in g.items() if key != "station_id"} for g in groups],
         "units": [
             {

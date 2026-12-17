@@ -9,6 +9,7 @@ from pydantic import Field, field_validator, model_validator
 from . import models as m
 from .repository import fail
 
+BASE_BOX_WEATHER_ONLY = "水质和土壤探头要装在塘或地块的盒子上"
 MAX_VERSION = (1 << 63) - 1
 
 

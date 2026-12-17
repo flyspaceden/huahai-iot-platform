@@ -51,7 +51,7 @@ export function PickPlace({ client, org, stationId, within = false, onPick, onBa
     let live = true
     setFailed(false)
     placesApi.bases(client, org).then(
-      result => { if (live) setBases(result.items.filter(base => base.status === 'ACTIVE' && (base.pond_count + base.field_count > 0 || !!onBase && result.whole_company) && (!within || base.station_id === stationId))) },
+      result => { if (live) setBases(result.items.filter(base => base.status === 'ACTIVE' && (base.pond_count + base.field_count > 0 || !!onBase && base.whole_station) && (!within || base.station_id === stationId))) },
       () => { if (live) setFailed(true) },
     )
     return () => { live = false }

@@ -13,7 +13,9 @@ export function MoveProbeDialog({ client, org, detail, probe, onClose, onDone }:
   const { box, station } = detail
   const { fresh, reread } = useFreshDetail(client, org, detail)
   const board = useLoaded(() => devicesApi.board(client, org), [client, org])
-  const boxes = (board.data?.items ?? []).filter((row): row is BoxRow => isBox(row) && row.installed && row.station_id === station.station_id && row.gateway_id !== box.gateway_id && ONLINE.includes(row.state))
+  // 直接装在基地上的盒子只接气象站
+  const fits = (row: BoxRow) => row.place !== 'STATION' || probe?.use_kind === 'WEATHER'
+  const boxes = (board.data?.items ?? []).filter((row): row is BoxRow => isBox(row) && row.installed && row.station_id === station.station_id && row.gateway_id !== box.gateway_id && ONLINE.includes(row.state) && fits(row))
   const [chosen, setChosen] = useState(''), [typed, setTyped] = useState<string | null>(null), [invalid, setInvalid] = useState('')
   const target = boxes.find(row => row.gateway_id === (chosen || (boxes.length === 1 ? boxes[0].gateway_id : '')))
   const there = useLoaded(async () => target ? devicesApi.box(client, org, target.gateway_id) : null, [client, org, target?.gateway_id])

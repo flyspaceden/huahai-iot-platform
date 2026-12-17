@@ -16,6 +16,7 @@ from huahai_iot.sensor_configuration import ConfigurationError
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 
 from . import collection_repository as repo
+from .collection_models import BASE_BOX_WEATHER_ONLY
 from .repository import fail
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ REASONS = {
     "GATEWAY_REVOKED_IMMUTABLE": "盒子已经报废，不能再发设置。",
     "GATEWAY_MOVE_REQUIRES_MIGRATION": "盒子的归属改过，请联系平台处理。",
     "CONFIG_GATEWAY_BINDING_CHANGED": "盒子的归属改过，请联系平台处理。",
+    "BASE_BOX_WEATHER_ONLY": BASE_BOX_WEATHER_ONLY,
     "RESOURCE_NOT_FOUND": PLACE,
     **dict.fromkeys(("ROLE_FORBIDDEN", "FUNCTION_FORBIDDEN", "SCOPE_FORBIDDEN"), NO_RIGHT),
     **dict.fromkeys(("CONFIG_BUS_LIST_INVALID", "UNKNOWN_BUS", "BUS_COUNT_UNSUPPORTED"), PORTS),
@@ -73,6 +75,7 @@ CANNOT_MOVE = {
     "BUS_CAPACITY_EXCEEDED": "那台盒子的探头读得太勤，请先把间隔调长再换。",
     "MESSAGE_CAPACITY_EXCEEDED": "那台盒子上传的读数太多，请先把间隔调长再换。",
     "DEVICE_PROFILE_NOT_VERIFIED": "那台盒子还没上过线，上线后再换。",
+    "BASE_BOX_WEATHER_ONLY": BASE_BOX_WEATHER_ONLY,
     **{code: text for code, text in REASONS.items() if text in {TOO_MANY, MODEL, NO_RIGHT, PORTS}},
 }
 

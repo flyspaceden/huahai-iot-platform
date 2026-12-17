@@ -347,9 +347,10 @@ function PutBack({ client, org, access, place, box, replacing, onDone, onReturne
     if (replacing && !back) { onDone(box.gateway_id); return }
     setReading(true); setProblem('')
     try {
-      const { expected } = (await devicesApi.box(client, org, box.gateway_id)).box
+      const { box: { expected }, probes } = await devicesApi.box(client, org, box.gateway_id), target = back?.id ?? place.unit.unit_id
+      if (onBase(place) && target === place.unit.unit_id && probes.some(probe => probe.use_kind !== 'WEATHER')) throw new Error('水质和土壤探头要装在塘或地块的盒子上')
       if (!expected) throw new Error('这台盒子要由能换地方的人装回')
-      const body = { target_unit_id: back?.id ?? place.unit.unit_id, occurred_at: new Date().toISOString(), reason: '在加盒子页装回', expected }
+      const body = { target_unit_id: target, occurred_at: new Date().toISOString(), reason: '在加盒子页装回', expected }
       if (await command.run(key => devicesApi.moveBox(client, org, box.gateway_id, body, key))) {
         if (back) await onReturned(back.id, back.name)
         else onDone(box.gateway_id)

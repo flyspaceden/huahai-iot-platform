@@ -195,6 +195,7 @@ def install_sensor_initial_routes(
             "SENSOR_INITIAL_CONTEXT_CHANGED": "本次探头已被调整，请联系有配置权限的人。",
             "SENSOR_INITIAL_APPEND_ONLY": "只能配置本次新探头，原盒子和其它探头必须保持不变。",
             "SENSOR_INITIAL_BASE_NOT_READY": "盒子的基础采集配置尚未就绪。",
+            "BASE_BOX_WEATHER_ONLY": "水质和土壤探头要装在塘或地块的盒子上",
             "CONFIG_BUS_LIST_INVALID": "这台盒子的 485 路数和配置对不上，请刷新后重试。",
             "TEMPLATE_PLATFORM_CONFLICT": "本公司已有编号相同、内容不同的探头型号，请刷新后重新选择。",
             "MODBUS_ADDRESS_CONFLICT": "该总线地址已占用，请核对探头实际地址。",

@@ -16,8 +16,11 @@ import pytest
 from field_scene import member_with
 from insurer_scene import as_platform, grant, ins, platform, scene
 from people_scene import OWNER_DSN, RUNTIME_DSN, command, data, new_phone, owner
+from psycopg.types.json import Jsonb
 from test_bases_postgres import InsurerStandIn, add_box, by_id, places, register_probe, unit, weather_model
 from test_box_configuration_gap_143_postgres import Person, b
+from test_device_operations_postgres import changes, online, refused, request, send
+from test_device_replacements_postgres import finished, fresh, start, take_back
 from test_koi_fast_series_045_postgres import store
 from test_pond_maps_postgres import isolated_scene, maps_scene
 from test_weather_auto_points_140_postgres import Box, evaluate, models, points, read, state
@@ -25,10 +28,12 @@ from weather_scene import weather_metrics
 
 from huahai_iot_admin.api import AdminSettings
 from huahai_iot_admin.billing_units import list_company_units
+from huahai_iot_farm import collection_repository as repo
 from huahai_iot_farm import collection_service as collection
 
 NEXT = Path(__file__).resolve().parents[2] / "sql/baseline/next"
 NAME = "基地气象站"
+FARM = "/api/iot/farm/v1/organizations/"
 ONBOARDING = "/api/iot/admin/v1/gateway-onboardings"
 
 
@@ -163,6 +168,8 @@ def test_devices_box_page_base_page_and_orders_show_it(base):
         assert by_id(data(person.get(path("/bases"))), base.station)["boxes"] == detail["boxes"]
         assert board(base, person) is not None
     assert data(base.owner.get(path(f"/bases/{base.other_station}")))["station_boxes"] == []
+    for person, whole in ((base.whole_base, True), (base.same_group, False)):
+        assert by_id(data(person.get(path("/bases"))), base.station)["whole_station"] is whole
 
     order = data(base.owner.post(path("/device-work-orders"), json=command(
         device_kind="GATEWAY", device_id=str(base.box), title="支架歪了")), 201)
@@ -327,6 +334,9 @@ def test_onboarding_puts_a_new_box_on_the_base(b):
     assert data(look) == {"state": "NEW"}
     rows = b.boss.http.get(f"{ONBOARDING}?station_id={station}&unit_id={place['unit_id']}&initial=true")
     assert [row["id"] for row in data(rows)] == [made["id"]]
+    # 改 WiFi 时核对“插着的是不是这台”读的是普通列表
+    rows = b.boss.http.get(f"{ONBOARDING}?station_id={station}&unit_id={place['unit_id']}")
+    assert [(row["id"], row["gateway_id"]) for row in data(rows)] == [(made["id"], made["gateway_id"])]
     assert narrow.http.get(f"{ONBOARDING}?station_id={station}&unit_id={place['unit_id']}&initial=true"
                            ).status_code in {403, 404}
     for wrong in ({"place": "STATION", "gateway_id": made["gateway_id"], "name": "x"},
@@ -335,13 +345,8 @@ def test_onboarding_puts_a_new_box_on_the_base(b):
         assert b.boss.send("POST", ONBOARDING, wrong).status_code == 422, wrong
 
 
-def test_replacing_a_box_on_the_base_puts_the_new_one_there(b):
-    from test_device_replacements_postgres import finished, fresh, start, take_back
-
-    station = str(b.s.ids["a"])
-    with b.owner() as c:
-        hidden = ensure(station, c)
-    old, sensors = b.filled(1, unit=hidden)
+def test_replacing_a_box_on_the_base_puts_the_new_one_there(b, weather):
+    hidden, old, sensor = on_base(b, weather)
     new = fresh(b)
     take_back(b, new)
     finished(data(start(b, old, new), 201))
@@ -349,6 +354,153 @@ def test_replacing_a_box_on_the_base_puts_the_new_one_there(b):
     assert place[0]["unit"] == hidden
     page = data(b.boss.http.get(f"/api/iot/farm/v1/organizations/{b.org}/device-board/{new}"))
     assert (page["box"]["place"], len(page["probes"])) == ("STATION", 1)
+
+
+# ---- 基地上的盒子只接气象站 ----
+
+REFUSED = "水质和土壤探头要装在塘或地块的盒子上"
+
+
+@pytest.fixture
+def weather(b):
+    """一种平台名单里用在气象的型号，本公司也有。"""
+    from huahai_iot_admin.sensor_catalog import canonical_template, template_sha256
+
+    model = b.template.model_copy(update={"template_id": "weather-145-" + uuid4().hex[:8]})
+    template = canonical_template(model)
+    shared = ("template_id,version,manufacturer,model_name,protocol_type,canonical_template,template_hash,"
+              "evidence_snapshot,sample_frames_snapshot,source_draft_id,published_by,published_at")
+    with b.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过草稿和发布人外键
+        c.execute(f"INSERT INTO iot.sensor_template_versions(organization_id,{shared})"
+                  " VALUES(%s,%s,%s,'合成厂家','合成气象','MODBUS_RTU',%s,%s,'[]','[]',gen_random_uuid(),%s,now())",
+                  (b.org, template["template_id"], template["version"], Jsonb(template), template_sha256(model),
+                   b.boss.user))
+        c.execute(f"INSERT INTO iot.sensor_template_platform({shared},source_organization_id,display_name,use_kind,"
+                  f"updated_by) SELECT {shared},organization_id,'合成气象站','WEATHER',published_by"
+                  " FROM iot.sensor_template_versions WHERE template_id=%s", (template["template_id"],))
+    yield template
+    forget(b, template)
+
+
+def forget(b, template):
+    with b.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("DELETE FROM iot.sensor_template_platform WHERE template_id=%s", (template["template_id"],))
+
+
+def on_base(b, template, address=1):
+    """(基地自身单元, 装在基地上的盒子, 上面的气象探头)"""
+    with b.owner() as c:
+        hidden = ensure(str(b.s.ids["a"]), c)
+    box = b.add(hidden)
+    device = b.probe(hidden, address, template=template)
+    data(b.save(box, [device], hidden))
+    return hidden, box, b.physical(box, device["asset_id"])
+
+
+def deploy(b, box, when=None, **target):
+    expected = b.run(lambda tx: tx.with_base_units(lambda tx: repo.expected(tx, {("GATEWAY", box)})))
+    return b.boss.send("POST", f"{FARM}{b.org}/collection/gateways/{box}/deployment-moves", {
+        "client_command_id": str(uuid4()), "reason": "换地方", "expected": expected,
+        "occurred_at": (when or datetime.now(UTC)).isoformat(), **target})
+
+
+def turned_down(response):
+    refused(response, "BASE_BOX_WEATHER_ONLY")
+    assert response.json()["error"]["message"] == REFUSED
+
+
+def unit_of(b, box):
+    return b.sql("SELECT farm.collection_pond_assignment(%s,clock_timestamp())->>'unit_id' AS u", (box,))[0]["u"]
+
+
+def test_box_with_other_probes_cannot_go_to_the_base(b, weather):
+    station = str(b.s.ids["a"])
+    hidden, _, _ = on_base(b, weather)
+    water, _ = b.filled(1)
+    turned_down(deploy(b, water, target_station_id=station))
+    turned_down(deploy(b, water, target_unit_id=hidden))
+    assert unit_of(b, water) == b.ua
+    take_back(b, water)  # 加盒子页的“装回”用单元编号
+    turned_down(deploy(b, water, target_unit_id=hidden))
+    assert unit_of(b, water) is None
+
+    # 登记在塘里，再把这条登记改成基地
+    other, _ = b.filled(2)
+    moved = data(deploy(b, other, target_unit_id=b.ua2), 201)
+    expected = b.run(lambda tx: repo.expected(tx, {("GATEWAY", other)}))
+    turned_down(b.boss.send("POST", f"{FARM}{b.org}/collection/changes/{moved['change_id']}/corrections", {
+        "client_command_id": str(uuid4()), "reason": "改地方", "expected": expected,
+        "occurred_at": datetime.now(UTC).isoformat(), "target_unit_id": hidden}))
+
+    empty = b.add()
+    data(deploy(b, empty, target_station_id=station), 201)
+    sun = b.add()
+    data(b.save(sun, [b.probe(b.ua, 3, template=weather)]))
+    data(deploy(b, sun, target_station_id=station), 201)
+    assert unit_of(b, empty) == unit_of(b, sun) == hidden
+
+
+def test_undoing_a_move_cannot_bring_other_probes_to_the_base(b, weather):
+    hidden, box, _ = on_base(b, weather)
+    moved = data(deploy(b, box, target_unit_id=b.ua2), 201)
+    data(b.save(box, [*b.config(box)["devices"], b.probe(b.ua2, 5)], b.ua2))
+    expected = b.run(lambda tx: repo.expected(tx, {("GATEWAY", box)}))
+    turned_down(b.boss.send("POST", f"{FARM}{b.org}/collection/changes/{moved['change_id']}/voids", {
+        "client_command_id": str(uuid4()), "reason": "撤销", "expected": expected}))
+    assert unit_of(b, box) == b.ua2
+
+
+def test_only_weather_probes_move_to_the_box_on_the_base(b, weather):
+    _, target, _ = on_base(b, weather)
+    source, [water] = b.filled(2)
+    online(b, source, target)
+    before = b.config(target)["revision"]
+    turned_down(send(b, water, request(b, water, target)))
+    plain = {**request(b, water, target), "occurred_at": datetime.now(UTC).isoformat(), "target_bus_id": "rs485-1",
+             "target_modbus_address": 2, "source_config_revision": 1, "target_config_revision": before}
+    turned_down(b.boss.send("POST", f"{FARM}{b.org}/collection/sensor-assets/{water}/transfers", plain))
+    assert changes(b, water) == 0 and b.config(target)["revision"] == before
+
+    sun = b.add()
+    device = b.probe(b.ua, 3, template=weather)
+    data(b.save(sun, [device]))
+    online(b, sun)
+    done = data(send(b, b.physical(sun, device["asset_id"]), request(b, b.physical(sun, device["asset_id"]), target)), 201)
+    assert all(box["saved"] for box in done["boxes"]) and len(b.config(target)["devices"]) == 2
+
+
+def test_settings_of_the_box_on_the_base_take_only_weather_probes(b, weather):
+    hidden, box, _ = on_base(b, weather)
+    now = b.config(box)["devices"]
+    turned_down(b.save(box, [*now, b.probe(hidden, 7)], hidden))
+    data(b.save(box, [{**now[0], "interval_seconds": 60}], hidden))
+    data(b.save(box, [*b.config(box)["devices"], b.probe(hidden, 8, template=weather)], hidden))
+    # 型号名单里认不出来的：已经在上面的还能改、能去掉，不能再加
+    forget(b, weather)
+    kept = b.config(box)["devices"]
+    data(b.save(box, [{**kept[0], "interval_seconds": 90}], hidden))
+
+
+def test_replacing_refuses_probes_it_cannot_tell(b, weather):
+    _, old, _ = on_base(b, weather)
+    forget(b, weather)
+    new = fresh(b)
+    take_back(b, new)
+    turned_down(start(b, old, new))
+    assert unit_of(b, new) is None and b.sql(
+        "SELECT 1 FROM farm.device_replacements WHERE old_gateway_id=%s", (old,)) == []
+
+
+def test_result_of_a_move_to_the_base_can_be_looked_up(base):
+    data(move(base, base.owner, base.box, target_unit_id=base.ins.pond_b), 201)
+    row = board(base, base.owner)
+    body = command(occurred_at=datetime.now(UTC).isoformat(), reason="换地方", expected=row["expected"],
+                   target_station_id=base.station)
+    done = data(base.owner.post(base.path(f"/collection/gateways/{base.box}/deployment-moves"), json=body), 201)
+    found = base.owner.get(base.path(f"/sync/receipts/{body['client_command_id']}"))
+    assert data(found)["change_id"] == done["change_id"]
 
 
 # ---- 迁移 ----
@@ -361,6 +513,8 @@ def test_migration_repeats_and_rollback_refuses_while_used(places):
     names = """SELECT to_regprocedure('farm.ensure_station_unit(uuid)') IS NOT NULL,
       EXISTS(SELECT 1 FROM pg_policies WHERE policyname='station_unit_hidden'),
       pg_get_functiondef('farm.pond_admin_unit(uuid,uuid)'::regprocedure) LIKE '%STATION%',
+      EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='base_box_weather_only')
+        AND to_regprocedure('farm.base_box_refuses(uuid,jsonb)') IS NOT NULL,
       pg_get_functiondef('farm.insurer_can_read_unit(uuid)'::regprocedure) LIKE '%''STATION''%'"""
     with psycopg.connect(OWNER_DSN.read_text().strip()) as c:
         ensure(places.station, c)
@@ -373,6 +527,6 @@ def test_migration_repeats_and_rollback_refuses_while_used(places):
                             ("rollback/145_station_level_box_down.sql", False),
                             ("145_station_level_box.sql", True), ("145_station_level_box.sql", True)):
             apply_file(c, file)
-            assert c.execute(names).fetchone() == (there,) * 4
+            assert c.execute(names).fetchone() == (there,) * 5
             c.execute("DROP TABLE _m145_contract")
         c.rollback()

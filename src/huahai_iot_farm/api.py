@@ -2949,7 +2949,8 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
                 tx.record(record["record_id"], edit=own_production_action or own_inventory_action)
             return {**row["response"], "replayed": True}
 
-        return run(request, organization_id, get)
+        # 装在基地上的盒子，登记的单元平时看不到
+        return run(request, organization_id, lambda tx: tx.with_base_units(get))
 
     @router.get(ORG_PATH + "/sync/changes")
     def changes(request: Request, organization_id: UUID):

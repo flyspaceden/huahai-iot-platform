@@ -1,4 +1,4 @@
--- 回退 145：6 个函数换回原文，删新函数、策略、索引，单元类型收回到四种。
+-- 回退 145：6 个函数换回原文，删新函数、触发器、策略、索引，单元类型收回到四种。
 -- 先回代码，再执行本文件。只退代码、不执行本文件也可以：旧代码看不到装在基地上的盒子，读数和气象照常。
 -- 拒绝执行的情形：执行角色看不全数据；库里有过装在基地上的盒子（归属、测点、分组历史都指着那个单元，删不掉），
 --   那之后只能往前修。可重复执行。
@@ -63,6 +63,9 @@ BEGIN
  END LOOP;
 END $patch$;
 
+DROP TRIGGER IF EXISTS base_box_weather_only ON iot.sensor_configuration_versions;
+DROP FUNCTION IF EXISTS farm.base_box_weather_only();
+DROP FUNCTION IF EXISTS farm.base_box_refuses(uuid, jsonb);
 DROP FUNCTION IF EXISTS admin_rpc.gateway_onboarding_create_for_station(uuid, text, text, text, text, uuid);
 DROP FUNCTION IF EXISTS admin_rpc.gateway_onboarding_place_station(uuid);
 DROP FUNCTION IF EXISTS admin_rpc.gateway_station_unit(uuid, text);

@@ -479,15 +479,38 @@ def _move_stations(tx, old):
     return stations
 
 
+def _on_base(tx, unit_id):
+    return bool(tx.one(
+        "SELECT 1 AS found FROM farm.production_units WHERE organization_id=%s AND unit_id=%s"
+        " AND unit_type='STATION'",
+        (tx.org, unit_id),
+    ))
+
+
+def require_base_weather(tx, unit_id, devices):
+    """基地上的盒子只接气象站。存设置时由迁移 145 的触发器查，用的是同一个判断。"""
+    if tx.one("SELECT farm.base_box_refuses(%s,%s) AS refused", (unit_id, _json(devices)))["refused"]:
+        fail("BASE_BOX_WEATHER_ONLY", m.BASE_BOX_WEATHER_ONLY, 409)
+
+
+def _require_base_box(tx, gateway_id, when):
+    """登记写完以后看结果：盒子那时或现在在基地上的，设置里的、换过来还没存的都得是气象站。"""
+    places = [repo.current(tx, "GATEWAY", gateway_id, when), repo.current(tx, "GATEWAY", gateway_id)]
+    unit_id = next((p["unit_id"] for p in places if p and p["unit_id"] and _on_base(tx, p["unit_id"])), None)
+    if unit_id is None:
+        return
+    gap = configuration_gap(tx, gateway_id)
+    config = repo.evidence(tx, gateway_id, gap["expected_revision"]).get("config") if gap["expected_revision"] else None
+    gone = {item["asset_id"] for item in gap["remove"]}
+    kept = [device for device in (config or {}).get("devices", []) if device["asset_id"] not in gone]
+    require_base_weather(tx, unit_id, kept + [item["target_device"] for item in gap["add"]])
+
+
 def _base_target(tx, gateway_id, position):
     """这台盒子能不能直接装在自己的基地上：要管整个基地；已经装在那里的、没装完的不给。"""
     if not _registered_base_active(tx, gateway_id):
         return None
-    here = tx.one(
-        "SELECT unit_id,station_id FROM farm.production_units WHERE organization_id=%s AND unit_id=%s"
-        " AND unit_type='STATION'",
-        (tx.org, position["unit_id"]),
-    ) if position and position.get("unit_id") else None
+    here = bool(position and position.get("unit_id")) and _on_base(tx, position["unit_id"])
     if here or tx.one("SELECT farm.gateway_unfinished_unit(%s) AS unit_id", (gateway_id,))["unit_id"]:
         return None
     for station_id in sorted(_box_stations(tx, gateway_id)):
@@ -926,6 +949,10 @@ def _write(
                     "related_change_ids": _json(value["related_change_ids"]),
                 }
             tx.insert(table, value)
+    if change_kind in {"DEPLOY", "REGISTER"}:
+        _require_base_box(tx, payload["gateway_id"], when)
+    elif change_kind == "TRANSFER":
+        _require_base_box(tx, payload["source_gateway_id" if operation == "VOID" else "target_gateway_id"], when)
     gateways = sorted(identifier for kind, identifier in resources if kind == "GATEWAY")
     return {
         "change_id": change_id,

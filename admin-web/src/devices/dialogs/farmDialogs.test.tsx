@@ -139,6 +139,16 @@ describe('换到别的盒子', () => {
     expect(body!.expected).toContainEqual({ kind: 'GATEWAY', id: ids.otherBox, version: 8 })
   })
 
+  it('装在基地上的盒子只给气象站换', async () => {
+    const answer = reads(there([]))
+    const view = setup((path, method, body) => path === '/device-board' ? deviceBoard([boxRow(), otherBox({ place: 'STATION', unit_id: null, unit_name: '基地气象站' })]) : answer(path, method, body))
+    const first = render(<MoveProbeDialog {...view.props} detail={boxDetail()} probe={probe} />)
+    expect(await screen.findByText('这个基地没有别的在线盒子。')).toBeVisible()
+    first.unmount()
+    render(<MoveProbeDialog {...view.props} detail={boxDetail()} probe={probeDetail({ use_kind: 'WEATHER' })} />)
+    expect(await screen.findByRole('radio', { name: /二号盒子/ })).toBeChecked()
+  })
+
   it.each([['没有权限存盒子设置，请联系公司负责人。', '没有权限存盒子设置'], ['', '还没有收到过设置']])('那台盒子还没有设置：有服务端的原因就用原因（%s）', async (message, shown) => {
     const answer = reads(there([]))
     const view = setup((path, method, body) => method === 'POST' ? Object.assign(new Error(message), { reasonCode: 'COLLECTION_BUS_UNPROVEN', status: 409 }) : answer(path, method, body))

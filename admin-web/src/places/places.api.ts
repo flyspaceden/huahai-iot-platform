@@ -18,6 +18,8 @@ export type Base = {
   pond_count: number; field_count: number
   /** 没有看设备权限时为 null。 */
   boxes: { total: number; attention: number } | null
+  /** 这个人的范围是否包含整个基地。 */
+  whole_station: boolean
 }
 /** whole_company：这个人管整个公司；只管部分基地的人不能新建基地。 */
 export type BaseListing = { items: Base[]; whole_company: boolean }
@@ -45,8 +47,6 @@ export type Unit = {
 export type BaseGroup = { group_id: string; name: string; status: 'ACTIVE' | 'INACTIVE'; version: number; can_add: boolean }
 export type BaseDetail = Base & {
   latitude: number | null; longitude: number | null; remote_monitoring: RemoteMonitoring | null
-  /** 这个人的范围是否包含整个基地。 */
-  whole_station: boolean
   groups: BaseGroup[]; units: Unit[]; weather_sources: number
   /** 没有看设备权限时为 null。 */
   weather_stations: WeatherStation[] | null
