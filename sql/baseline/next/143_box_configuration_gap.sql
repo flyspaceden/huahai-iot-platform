@@ -535,8 +535,6 @@ BEGIN
   admin_rpc.box_change_save_core(target, expected, raw, payload_digest, key, request_digest, trace));
 END $function$;
 
--- ── 7. 改地址写成以后存进设置 ───────────────────────────────────────────────────
--- 返回这只探头在设置里的设备号；已经存过的另带 revision（它拿到新地址的那一版）
 -- 登记换盒之前试存一遍：走的就是真正保存的那一段，存完撤销，什么都不留下。
 -- 指标不能用时返回是哪只探头的哪个指标；别的问题和保存时一样抛出。
 CREATE OR REPLACE FUNCTION admin_rpc.box_change_preview(target uuid, expected bigint, raw text, payload_digest text, trace uuid)
@@ -570,6 +568,8 @@ BEGIN
  RETURN '{}';
 END $function$;
 
+-- ── 7. 改地址写成以后存进设置 ───────────────────────────────────────────────────
+-- 返回这只探头在设置里的设备号；已经存过的另带 revision（它拿到新地址的那一版）
 CREATE OR REPLACE FUNCTION admin_rpc.sensor_address_apply_check(target uuid, request uuid, asset uuid, confirmed boolean)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER

@@ -512,3 +512,21 @@ def test_box_retirement_settles_in_the_same_order_as_the_alert_engine(b, monkeyp
     body = b.command(m.GatewayRetirement, [("GATEWAY", gateway)], occurred_at=datetime.now(UTC))
     b.run(lambda tx: service.detach(tx, gateway, body))
     assert order == ["_close_water_alerts", "_close_device_alerts", "probe_gone"]
+
+
+def test_taking_off_a_probe_whose_move_was_never_saved_also_clears_the_old_box(b, monkeypatch):
+    """换盒没存上就取下：原来那台的设置里也一起去掉，不用人再去那台点一次。"""
+    source, [first] = b.filled(1)
+    target, _ = b.filled(5)
+    online(b, target)
+    free = busy_box(b, monkeypatch, target)
+    data(send(b, first, request(b, first, target)), 201)
+    free()
+    body = request(b, first)
+    seen = crash_once(b, monkeypatch, 2)  # 断在存原来那台之前，同一个操作编号再来一次接着做完
+    with pytest.raises(Crash):
+        send(b, first, body)
+    done = data(send(b, first, body), 201)
+    assert [box["gateway_id"] for box in done["boxes"]] == [target, source] == seen[:2]
+    assert all(box["saved"] for box in done["boxes"])
+    assert b.sides(source) == b.sides(target) == ([], []) and b.assets(source) == set()

@@ -60,7 +60,21 @@ def remove(service, actor, org, sensor_id, body: m.SensorRemoval) -> dict:
     """取下一只探头。同一个操作编号再来一次，会接着把设置存完。"""
     done = _step(service, actor, org, lambda tx: collection.remove(tx, sensor_id, body))
     gateway_id = next(item["id"] for item in done["resources"] if item["kind"] == "GATEWAY")
-    return {"change_id": str(done["change_id"]), "boxes": [_save(service, actor, org, gateway_id, [])]}
+
+    def left_behind(tx):
+        # 上次换盒没存上，原来那台的设置里还留着它：取下以后没人会再去那台点，这里一起去掉
+        payload = repo.change(tx, done["change_id"], latest=False)["payload"]
+        basis = payload["installation"].get("basis_change_id")
+        came = repo.change(tx, basis, latest=False) if basis else None
+        if not came or came["change_kind"] != "TRANSFER":
+            return []
+        source_id = str(came["payload"]["source_gateway_id"])
+        gone = {item["physical_asset_id"] for item in collection.configuration_gap(tx, source_id)["remove"]}
+        return [source_id] if str(sensor_id) in gone else []
+
+    boxes = [gateway_id, *_step(service, actor, org, left_behind)]
+    saved = [_save(service, actor, org, box, []) for box in boxes]
+    return {"change_id": str(done["change_id"]), "boxes": saved}
 
 
 def relocate(
