@@ -1,6 +1,6 @@
--- 设备管理改版（迁移 134–146）上线前后的只读检查。说明见 docs/DEPLOYMENT.md 第 26 章。
+-- 设备管理改版（迁移 134–147）上线前后的只读检查。说明见 docs/DEPLOYMENT.md 第 26 章。
 -- 用 huahai_owner（能绕过行级安全）跑：  pgdb <库名> -P pager=off < device_redesign_preflight.sql
--- 整个脚本在只读事务里，最后 ROLLBACK，不写任何东西。执行前（133）和执行后（146）都能跑。
+-- 整个脚本在只读事务里，最后 ROLLBACK，不写任何东西。执行前（133）和执行后（147）都能跑。
 -- 输出带公司、盒子编号和账号编号，只在服务器上看，不要贴进提交或公开的地方。
 \set ON_ERROR_STOP on
 \set QUIET on
@@ -39,7 +39,8 @@ SELECT n AS "迁移", done AS "已执行" FROM (VALUES
   (143, to_regprocedure('farm.collection_box_configuration_gap(uuid)') IS NOT NULL),
   (144, to_regclass('farm.device_replacements') IS NOT NULL),
   (145, to_regprocedure('farm.ensure_station_unit(uuid)') IS NOT NULL),
-  (146, to_regprocedure('iot.mqtt_extend_identity_auto(uuid)') IS NOT NULL)) v(n, done) ORDER BY n;
+  (146, to_regprocedure('iot.mqtt_extend_identity_auto(uuid)') IS NOT NULL),
+  (147, to_regprocedure('farm.gateway_shown_serial(uuid,text)') IS NOT NULL)) v(n, done) ORDER BY n;
 
 \echo
 \echo '== 3. 超过 1 分钟的事务。正常：没有结果。有：等它结束再执行迁移，不要强行断开。'
