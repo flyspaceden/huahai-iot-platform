@@ -21,6 +21,7 @@ from huahai_iot_farm import collection_repository as collection_repo
 from huahai_iot_farm import collection_service as collection
 from huahai_iot_farm.insurer_access import CATEGORY_PERMISSIONS, InsurerView
 from huahai_iot_farm.repository import FarmError
+from huahai_iot_farm.weather_points import MAX_POINTS
 
 
 def by_id(body, station_id):
@@ -164,6 +165,75 @@ def test_owner_sees_places_and_box_state(places):
     assert detail["weather_sources"] == 1
     # 有塘的组和还没有塘的组都列
     assert {"单独一组", "空组"} <= {g["name"] for g in detail["groups"]}
+
+
+@pytest.fixture
+def weather_model(places):
+    """把夹具里探头用的型号列进平台名单，用在气象。"""
+    with platform() as c:
+        c.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过草稿和发布人外键
+        c.execute("DELETE FROM iot.sensor_template_platform WHERE template_id='synthetic-collection'")
+        c.execute(
+            "INSERT INTO iot.sensor_template_platform(template_id,version,source_organization_id,"
+            "manufacturer,model_name,protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
+            "source_draft_id,published_by,published_at,display_name,use_kind,status,updated_by)"
+            " VALUES('synthetic-collection',1,%s,'合成厂家','合成型号','MODBUS_RTU','{}',%s,'[]','[]',"
+            "gen_random_uuid(),gen_random_uuid(),now(),'合成气象站','WEATHER','LISTED',gen_random_uuid())",
+            (places.scene.ids.org, "a" * 64))
+    yield
+    with platform() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute("DELETE FROM iot.sensor_template_platform WHERE template_id='synthetic-collection'")
+
+
+def test_weather_probes_are_listed_with_their_box(places, weather_model):
+    path = places.path
+    url = path(f"/bases/{places.station}")
+    detail = data(places.owner.get(url))
+    box = unit(detail, "1号塘")["boxes"][0]
+    station = detail["weather_stations"][0]
+    assert len(detail["weather_stations"]) == 1  # 别的盒子没有登记探头
+    assert (station["name"], station["state"], station["state_label"], station["attention"]) == (
+        "溶氧探头", "NO_DATA", "没数据", True)
+    assert (station["gateway_id"], station["gateway_name"]) == (box["gateway_id"], box["name"])
+    assert (station["unit_id"], station["unit_name"]) == (unit(detail, "1号塘")["unit_id"], "1号塘")
+    assert station["readings"][0]["value"] is None
+    assert detail["weather_full"] is False
+    # 在自己塘里的看得到；别的基地没有；没有看设备权限的是 null
+    assert len(data(places.group_member.get(url))["weather_stations"]) == 1
+    assert data(places.owner.get(path(f"/bases/{places.other_station}")))["weather_stations"] == []
+    assert data(places.empty_group_member.get(url))["weather_stations"] == []
+    assert data(places.no_device.get(url))["weather_stations"] is None
+
+
+def test_probes_for_other_uses_are_not_weather_stations(places):
+    assert data(places.owner.get(places.path(f"/bases/{places.station}")))["weather_stations"] == []
+
+
+def test_full_weather_sources_are_told_to_people_who_can_see_weather(places):
+    path = places.path
+    url = path(f"/bases/{places.station}")
+    box = unit(data(places.owner.get(url)), "1号塘")["boxes"][0]["gateway_id"]
+    left_out, chosen = str(uuid4()), [str(uuid4()) for _ in range(MAX_POINTS)]
+    with platform() as c:
+        c.execute(
+            "INSERT INTO farm.alert_weather_auto_points(organization_id,station_id,point_id,gateway_id,"
+            "asset_id,state) VALUES(%s,%s,%s,%s,'probe-x','FULL')",
+            (places.scene.ids.org, places.station, left_out, box))
+
+    def full(points, person=places.owner, at=url):
+        with platform() as c:
+            c.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过修订记录外键
+            c.execute("UPDATE farm.alert_weather_sources SET observed_point_ids=%s::uuid[]"
+                      " WHERE station_id=%s", (points, places.station))
+        return data(person.get(at))["weather_full"]
+
+    assert full(chosen) is True
+    assert full(chosen, at=path(f"/bases/{places.other_station}")) is False
+    assert full(chosen, places.no_records) is False  # 没有看气象的权限
+    # 登记行还写着 FULL：人把它换进去了，或者来源已经有空位，都不算满
+    assert full([*chosen[1:], left_out]) is False
+    assert full(chosen[1:]) is False
 
 
 def test_device_board_agrees_with_the_base_list_and_page(places):

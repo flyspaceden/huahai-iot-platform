@@ -59,7 +59,7 @@ function AlertItem({ row, onOpen, onClaim, claiming }: { row: AlertRow; onOpen: 
 }
 
 function AlertListPage({ local }: { local: boolean }) {
-  const { client, org, bootstrap, error, permissions } = useFarmCompany(local)
+  const { client, org, bootstrap, error, permissions, reload } = useFarmCompany(local)
   const [status, setStatus] = useState<AlertStatus>('active')
   const [unitId, setUnitId] = useState('')
   const [kind, setKind] = useState<AlertKind | ''>('')
@@ -191,7 +191,7 @@ function AlertListPage({ local }: { local: boolean }) {
         </Toolbar>
       )}
 
-      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {error && <ErrorState title="没有读取成功" message={error} onRetry={reload} compact />}
       {!org && !error && <Loading label="正在读取公司…" />}
       {org && !canRead && <EmptyState title="没有查看预警的权限" description="请联系公司负责人开通“预警”权限。" />}
 

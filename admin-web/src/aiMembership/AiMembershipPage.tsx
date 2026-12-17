@@ -22,7 +22,7 @@ const panelTitle: Record<OrderKind, string> = { OPEN: '开通 AI 会员', RENEW:
 const paidStatuses: readonly (MembershipStatus | null)[] = ['ACTIVE', 'EXPIRING']
 
 export default function AiMembershipPage({ local = false }: { local?: boolean }) {
-  const { client, org, bootstrap, error } = useFarmCompany(local)
+  const { client, org, bootstrap, error, reload } = useFarmCompany(local)
   const [overview, setOverview] = useState<Load<MembershipOverview>>({ status: 'loading' })
   const [orders, setOrders] = useState<Load<MembershipOrder[]>>({ status: 'loading' })
   const [panel, setPanel] = useState<OrderKind | null>(null)
@@ -76,7 +76,7 @@ export default function AiMembershipPage({ local = false }: { local?: boolean })
   return (
     <section className="board ai-membership">
       <PageHeader title="AI 会员" description="开通后可以使用拍照识别、报告 AI 解读等功能。监测数据和普通预警不受影响，始终可以看。" />
-      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {error && <ErrorState title="没有读取成功" message={error} onRetry={reload} compact />}
       {!org && !error && <Loading label="正在读取公司…" />}
       {org && overview.status === 'loading' && <Loading label="正在读取…" />}
       {org && overview.status === 'error' && <ErrorState compact message={overview.message} onRetry={() => void loadOverview()} />}

@@ -274,7 +274,7 @@ def _own_readings(probe, readings):
 
 def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
     """本人看得到的盒子和探头。给了 gateway_ids 就只取这些盒子，以及现在接在它们上面
-    （没装的：当初登记在它们上面）的探头。
+    （没装的：当初登记在它们上面）的探头。已取下的探头不返回。
 
     设备负责人看范围内的全部设备；按塘成员只看装在自己可见塘里的。都没有权限 → 403。"""
     wide = company_wide(tx)
@@ -305,13 +305,18 @@ def load(tx, gateway_ids: list[UUID] | None = None) -> Facts:
     ]
 
     sensors = tx.all(
-        "SELECT * FROM farm.physical_sensor_assets WHERE organization_id=%s ORDER BY physical_asset_id",
+        "SELECT a.*,EXISTS(SELECT 1 FROM farm.collection_changes c WHERE c.organization_id=a.organization_id"
+        " AND c.change_kind='REMOVE' AND c.resources @> jsonb_build_array(jsonb_build_object("
+        "'kind','SENSOR','id',a.physical_asset_id::text))) AS removed"
+        " FROM farm.physical_sensor_assets a WHERE a.organization_id=%s ORDER BY a.physical_asset_id",
         (tx.org,),
     )
     installed = _positions(tx, "SENSOR", [(row["physical_asset_id"], now) for row in sensors])
     with_probe, unproven_on = set(), set()
     attached, unproven = [], {}
     for sensor, installation in zip(sensors, installed, strict=True):
+        if sensor["removed"] and not installation:
+            continue  # 已取下的不再列出；装回去后照常
         gateway = str((installation or {}).get("gateway_id") or sensor["origin_gateway_id"])
         review = (installation or {}).get("resolution_state") == "UNPROVEN"
         if installation:

@@ -35,7 +35,7 @@ def periods(rows, kind, identifier, *, initial=None):
             and str(payload["gateway_id"]) == str(identifier)
         ) or (
             kind == "SENSOR"
-            and row["change_kind"] in {"REGISTER", "TRANSFER"}
+            and row["change_kind"] in {"REGISTER", "TRANSFER", "REMOVE"}
             and str(payload["physical_asset_id"]) == str(identifier)
         )
         if match:
@@ -62,12 +62,31 @@ def periods(rows, kind, identifier, *, initial=None):
                     }
                 )
             continue
+        if row["change_kind"] == "REMOVE":
+            # 取下探头：前一段安装在此结束，本事件不生成新的一段。只有登记计划、从没登记过安装的探头，
+            # 把计划在取下前的那段写成一段封口安装期，否则计划会一直生效。
+            plan = payload.get("closed_plan")
+            if plan:
+                result.append(
+                    {
+                        **plan,
+                        "valid_from": instant(plan["valid_from"]),
+                        "valid_until": start,
+                        "basis_change_id": row["change_id"],
+                        "resolution_state": "RESOLVED",
+                        "discrepancy_codes": [],
+                        "related_change_ids": [],
+                    }
+                )
+            continue
         value = payload["deployment"] if kind == "GATEWAY" else payload["installation"]
         extra = {}
         if kind == "SENSOR":
             source = payload.get("source_installation", {})
             declared = source if source.get("assignment_basis") in {"REGISTERED_PLAN", "LEGACY_CONFIRMED"} and source.get("target_id") else None
             previous = result[-1] if result else initial or declared
+            if index and selected[index - 1][1]["change_kind"] == "REMOVE":
+                previous = None  # 已经取下，不再接在任何盒子上
             if previous and not result and instant(previous["valid_from"]) > start:
                 previous = None
             conflict = row["change_kind"] == "TRANSFER" and (

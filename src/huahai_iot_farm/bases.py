@@ -6,6 +6,7 @@
 from . import device_board
 from . import pond_map_service as maps
 from .repository import fail
+from .weather_points import MAX_POINTS
 
 BASE_FIELDS = ("station_id", "station_code", "name", "status", "version",
                "province", "city", "district", "address_detail")
@@ -80,12 +81,19 @@ def _stations(tx, units, groups, station_id=None):
     return [r for r in rows if (by_station and r["whole_station"]) or r["station_id"] in reached]
 
 
-def _boxes(tx):
-    """{unit_id: [盒子]}；没有看设备权限的人是 None。状态和“要处理”直接用设备清单算好的。"""
+def _devices(tx):
+    """设备清单（盒子和探头各一行）；没有看设备权限的人是 None。一次请求只取一次。"""
     if not tx.permissions() & {device_board.COMPANY_VIEW, device_board.POND_VIEW}:
         return None
+    return device_board.devices(tx)["items"]
+
+
+def _boxes(devices):
+    """{unit_id: [盒子]}；看不到设备的人是 None。状态和“要处理”直接用设备清单算好的。"""
+    if devices is None:
+        return None
     result = {}
-    for item in device_board.devices(tx)["items"]:
+    for item in devices:
         if item["kind"] == "GATEWAY" and item["unit_id"]:
             result.setdefault(str(item["unit_id"]), []).append({
                 "gateway_id": item["gateway_id"],
@@ -93,9 +101,33 @@ def _boxes(tx):
                 "label": item["state_label"],
                 **{key: item[key] for key in (
                     "state", "state_text", "next_action", "next_device_id", "attention",
+                    "notices", "onboarding",
                 )},
             })
     return result
+
+
+def _weather_stations(devices, units):
+    """还接在盒子上的气象探头；看不到设备的人是 None。units 是这个基地里看得到的塘和地块。
+    在哪个塘按盒子现在的位置算：安装记录待核对的探头自己没有塘。"""
+    if devices is None:
+        return None
+    visible = {str(u["unit_id"]) for u in units}
+    boxes = {item["gateway_id"]: item for item in devices
+             if item["kind"] == "GATEWAY" and str(item["unit_id"]) in visible}
+    return [
+        {
+            **{key: item[key] for key in (
+                "device_id", "name", "gateway_id", "state", "state_label", "attention", "readings",
+            )},
+            "gateway_name": box["name"],
+            "unit_id": box["unit_id"],
+            "unit_name": box["unit_name"],
+        }
+        for item in devices
+        if item["kind"] == "SENSOR" and item["use_kind"] == "WEATHER" and item["attached"]
+        and (box := boxes.get(item["gateway_id"]))
+    ]
 
 
 def _cameras(tx, station_id, units):
@@ -140,7 +172,7 @@ def listing(tx) -> dict:
     _member(tx)
     units = _units(tx)
     stations = _stations(tx, units, _groups(tx, units))
-    boxes = _boxes(tx)
+    boxes = _boxes(_devices(tx))
     by_station = {}
     for u in units:
         by_station.setdefault(u["station_id"], []).append(u)
@@ -158,11 +190,17 @@ def detail(tx, station_id) -> dict:
     station = next(iter(_stations(tx, units, groups, station_id)), None)
     if not station:
         fail()
-    boxes = _boxes(tx)
+    devices = _devices(tx)
+    boxes = _boxes(devices)
+    # 登记行的 FULL 可能过时（人自己换进去了、来源有了空位），所以还要看来源现在的内容
     weather = tx.one(
-        "SELECT cardinality(observed_point_ids) AS n FROM farm.alert_weather_sources"
-        " WHERE organization_id=%s AND station_id=%s",
-        (tx.org, station_id),
+        """SELECT cardinality(s.observed_point_ids) AS n,
+            cardinality(s.observed_point_ids)>=%s AND EXISTS(
+              SELECT 1 FROM farm.alert_weather_auto_points a
+              WHERE a.organization_id=s.organization_id AND a.station_id=s.station_id
+                AND a.state='FULL' AND a.point_id<>ALL(s.observed_point_ids)) AS is_full
+        FROM farm.alert_weather_sources s WHERE s.organization_id=%s AND s.station_id=%s""",
+        (MAX_POINTS, tx.org, station_id),
     ) if "iot.weather.read" in tx.permissions() else None
     cameras, watched = _cameras(tx, station_id, units)
     return {
@@ -184,5 +222,8 @@ def detail(tx, station_id) -> dict:
         ],
         # 已登记成气象来源的测点数（不含天气预报）；没有 iot.weather.read 时为 0
         "weather_sources": weather["n"] if weather else 0,
+        "weather_stations": _weather_stations(devices, units),
+        # 气象来源满 30 个、有气象探头没加上；没有 iot.weather.read 时为 False
+        "weather_full": bool(weather and weather["is_full"]),
         "cameras": cameras,
     }
