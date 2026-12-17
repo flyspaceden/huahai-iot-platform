@@ -7,7 +7,7 @@ import type { DeviceAccess, ProbeRow, Resolution, WorkOrder } from './devices.ap
 import { WorkOrders } from './WorkOrders'
 
 const { dialog } = vi.hoisted(() => ({ dialog: (name: string) => ({ order, probe, detail, onDone }: BoxDialogProps) =>
-  <div role="dialog" aria-label={name}><p>{[detail.box.name, probe?.name, order?.resolution].filter(Boolean).join(' ')}</p><button onClick={() => onDone('已经取下')}>做完</button><button onClick={() => onDone('已经取下，盒子上线后会收到新设置')}>做完但盒子离线</button></div> }))
+  <div role="dialog" aria-label={name}><p>{[detail.box.name, probe?.name, order?.resolution].filter(Boolean).join(' ')}</p><button onClick={() => onDone('已经取下')}>做完</button><button onClick={() => onDone('已经取下，盒子上线后会收到新设置', { pending: true })}>做完但盒子离线</button></div> }))
 vi.mock('./dialogs/RemoveProbe', () => ({ RemoveProbeDialog: dialog('取下探头') }))
 vi.mock('./dialogs/ReplaceBox', () => ({ ReplaceBoxDialog: dialog('换一台新盒子') }))
 vi.mock('./dialogs/RetireBox', () => ({ RetireBoxDialog: dialog('拆回或报废') }))

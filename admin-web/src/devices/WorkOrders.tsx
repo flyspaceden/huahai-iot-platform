@@ -13,8 +13,6 @@ import { RetireBoxDialog } from './dialogs/RetireBox'
 const DONE_LIMIT = 50
 const NEXT = { REPLACE_BOX: { title: '换一台新盒子', Dialog: ReplaceBoxDialog }, RETIRE_BOX: { title: '拆回或报废', Dialog: RetireBoxDialog }, REMOVE_PROBE: { title: '取下探头', Dialog: RemoveProbeDialog } }
 type Next = { kind: keyof typeof NEXT; gatewayId: string; order: WorkOrder }
-/** 取下探头弹窗在设置也存到盒子时说的话；说了别的（盒子离线等）就要留给人看。 */
-const REMOVED = '已经取下'
 type Lists = { active: WorkOrder[]; done: WorkOrder[]; devices: DeviceRow[] }
 
 function dayText(iso: string) {
@@ -81,12 +79,13 @@ export function WorkOrders({ client, org, access, onActiveCount }: WorkOrdersPro
     setFinishing(null); setNext(then); setNotice(then ? '' : '已记下')
     void load()
   }
-  const nextDone = (message: string) => {
+  const nextDone = (message: string, result?: { pending: boolean }) => {
     const done = next!
     setNext(null); setNotice(message)
     // 换探头：旧的取下了，接着装新的
     if (done.kind === 'REMOVE_PROBE' && done.order.resolution === 'REPLACED' && canAdd) {
-      if (message === REMOVED) { openInstall('add-probe', { device_id: done.gatewayId }); return }
+      // 盒子还没收到新设置：先让人看到那句话
+      if (!result?.pending) { openInstall('add-probe', { device_id: done.gatewayId }); return }
       setAddTo(done.gatewayId)
     }
     void load()

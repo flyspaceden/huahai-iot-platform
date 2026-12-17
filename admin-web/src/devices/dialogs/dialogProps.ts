@@ -10,5 +10,5 @@ export type BoxDialogProps = {
   order?: WorkOrder
   onClose(): void
   /** 做完了：盒子页关掉弹窗、显示这句话、重读资料。 */
-  onDone(message: string): void
+  onDone(message: string, result?: { pending: boolean }): void
 }
