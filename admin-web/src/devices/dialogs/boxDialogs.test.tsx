@@ -79,6 +79,15 @@ it('改通信参数：先检查再存，这一路的探头位置版本加一', a
   expect(body.desired.devices[0].channels[0].binding_revision).toBe(2)
 })
 
+it.each([['PUBLISHED_TEMPLATE_UNTRUSTED', 422, '点“再发一次”'], ['SAMPLING_INTERVAL_BELOW_PROFILE', 422, '读得太勤'], ['TEMPLATE_PLATFORM_CONFLICT', 409, '联系平台']])('改通信参数存不上时说清下一步：%s', async (reasonCode, status, text) => {
+  answer({ '/configuration': snapshot })
+  api.mutate.mockRejectedValue(Object.assign(new Error('x'), { reasonCode, status }))
+  render(<BusParamsDialog {...props} />)
+  fireEvent.change(await screen.findByLabelText('波特率'), { target: { value: '4800' } })
+  click('保存')
+  expect(await screen.findByRole('alert')).toHaveTextContent(text)
+})
+
 describe('改探头地址', () => {
   const open = (address_profile: AddressProfile | null, task: unknown = null, devices = configuration.devices) => {
     answer({ '/configuration': { ...snapshot, payload: JSON.stringify({ schema: 1, revision: 4, ...configuration, devices }) }, '/address-changes': task })
@@ -176,6 +185,13 @@ describe('改探头地址', () => {
         expect(screen.getByRole('button', { name: '不是' })).toBeInTheDocument()
       }
     } finally { vi.useRealTimers() }
+  })
+
+  it.each(['ADDRESS_CHANGE_NOT_VERIFIED', 'ADDRESS_DEVICE_CHANGED', 'ADDRESS_CHANGE_SUPERSEDED', 'ADDRESS_CONFIRM_REQUIRED'])('再存也没用的（%s）：叫人关掉重新改', async reasonCode => {
+    open('LD758C_ID_0064_V1', { ...task, status: 'APPLIED' })
+    api.mutate.mockRejectedValue(Object.assign(new Error('x'), { reasonCode, status: 409 }))
+    fireEvent.click(await screen.findByRole('button', { name: '再存一次' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('请关掉后重新点“改地址”')
   })
 
   it('写到一半关掉再打开：刷新读到写成了，自动存设置', async () => {

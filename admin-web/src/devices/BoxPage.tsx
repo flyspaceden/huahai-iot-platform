@@ -188,8 +188,8 @@ function NoticeLine({ client, org, gatewayId, notice, ready, can, onTroubleshoot
     if (!left.length) return onSaved('设置已存好，盒子联网后会收到')
     const why = left.map(item => pendingText(item.pending_reason)).find(Boolean)
     // 回来的还有探头原来那台：只说没存上的那一台
-    if (left.every(item => item.gateway_id !== gatewayId)) return onSaved(why ? `这台的设置已存好，探头原来的盒子还没存上：${why}` : '这台的设置已存好，探头原来的盒子还没存上，请到那台再发一次', { pending: true })
-    onSaved(why ? `设置还没存上：${why}` : '设置还没存上，请稍后再发一次', { pending: true })
+    if (left.every(item => item.gateway_id !== gatewayId)) return onSaved(why ? `这台的设置已存好，探头原来的盒子还没存上：${why}` : '这台的设置已存好，探头原来的盒子还没存上，请到那台点“再发一次”', { pending: true })
+    onSaved(why ? `设置还没存上：${why}` : '设置还没存上，请稍后再点“再发一次”', { pending: true })
   }
   return <div className="devices-say" data-tone="warn"><span>{notice.text}{error && <span role="alert" className="box-error">{error}</span>}</span>
     {action && ready && can(action) && <Button loading={busy} onClick={() => { void click() }}>{noticeActionLabel[action]}</Button>}</div>

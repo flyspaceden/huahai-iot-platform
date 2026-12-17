@@ -210,6 +210,14 @@ it('改间隔：只改这一只的这一项；不确定存上没有时，用原�
   expect(sent[0].body.desired.devices).toEqual([device({ interval_seconds: 300 })])
 })
 
+it('有设置没发到盒子时改不了间隔：说先点“再发一次”', async () => {
+  await open()
+  expand()
+  api.mutate.mockRejectedValueOnce(failure('PUBLISHED_TEMPLATE_UNTRUSTED', 422))
+  fireEvent.change(screen.getByLabelText('多久读一次'), { target: { value: '300' } })
+  expect(await screen.findByRole('alert')).toHaveTextContent('点“再发一次”')
+})
+
 it('停用只关探头这一级；以前按通道停用的，恢复时把通道打开', async () => {
   const view = await open()
   expand()

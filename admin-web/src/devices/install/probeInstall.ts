@@ -6,6 +6,7 @@ import { buildProbeDevice, type CollectionConfig, type Point, type PublishedMode
 import { parseCreatedInitialPoint, parseInitialJob, parseInitialOptions, parseInitialPreview, parseInitialSaved, type InitialJob, type InitialPoint, type InitialPreview, type InitialRequest, type InitialScope } from '../../sensorInitialization'
 import { reasonOf } from '../../useCommand'
 import { canDo, devicesApi, type BoxDetail, type DeviceAccess, type ModelExtras, type Reading } from '../devices.api'
+import { RESEND_FIRST } from '../box/settingsText'
 import { readBoxConfiguration, saveBoxConfiguration, type BoxConfiguration } from '../dialogs/boxConfiguration'
 import { explained } from '../dialogs/shared'
 
@@ -79,6 +80,11 @@ function portsOf(buses: CollectionConfig['buses'], detail: BoxDetail, inUse: (bu
 }
 
 const TEXT: Record<string, string> = {
+  PUBLISHED_TEMPLATE_UNTRUSTED: RESEND_FIRST,
+  TEMPLATE_PLATFORM_CONFLICT: '这个型号和平台名单里的对不上，请联系平台。',
+  TEMPLATE_NOT_PUBLISHED: '这个型号现在不能用，请返回重新选型号。',
+  BASE_BOX_WEATHER_ONLY: '这台盒子装在基地上，只能接气象探头。水质和土壤探头请接到塘或地块的盒子上。',
+  SAMPLING_INTERVAL_BELOW_PROFILE: '盒子上有探头读得太勤，请先到盒子页把“多久读一次”调长。',
   MODBUS_ADDRESS_CONFLICT: '这个地址刚被别的探头用了，请换一个。',
   BUS_CAPACITY_EXCEEDED: '这一路接不下更多探头了，请接到另一路或另一台盒子。',
   MESSAGE_CAPACITY_EXCEEDED: '这台盒子接不下更多探头了，请接到另一台盒子。',

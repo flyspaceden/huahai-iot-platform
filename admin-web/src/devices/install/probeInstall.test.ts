@@ -176,3 +176,14 @@ it('同一个型号只留最新一版，公司和平台都有时只留平台的'
   const model = (template_id: string, version: number, model_name: string, platform: boolean) => ({ template_id, version, model_name, manufacturer: '厂家', platform }) as ProbeModel
   expect(currentModels([model('a', 1, 'A', true), model('a', 2, 'A', true), model('mine', 1, 'a', false), model('own', 1, 'B', false)]).map(item => `${item.template_id}@${item.version}`)).toEqual(['a@2', 'own@1'])
 })
+
+it.each([
+  ['PUBLISHED_TEMPLATE_UNTRUSTED', 422, /点“再发一次”/], ['TEMPLATE_PLATFORM_CONFLICT', 409, /联系平台/], ['TEMPLATE_NOT_PUBLISHED', 409, /重新选/],
+  ['BASE_BOX_WEATHER_ONLY', 409, /接到塘或地块的盒子/], ['SAMPLING_INTERVAL_BELOW_PROFILE', 422, /“多久读一次”调长/],
+] as const)('存不上时说清下一步：%s', async (reasonCode, status, text) => {
+  for (const [, access] of ROUTES) {
+    const installer = start(access), wanted = await draft(installer)
+    server.state.fail.save = { error: { reasonCode, status } }
+    await expect(installer.submit(wanted, reasonCode)).rejects.toMatchObject({ reasonCode, message: expect.stringMatching(text) })
+  }
+})
