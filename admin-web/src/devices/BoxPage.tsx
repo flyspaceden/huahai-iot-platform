@@ -109,7 +109,8 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
 
   return <BoxPondProvider detail={detail} onRefresh={() => { void load(true) }}><section className="devices">
     {back}
-    {offered && wanted === next && <Once run={() => { setWanted(''); act[next as keyof typeof act]() }} />}
+    {/* 只看第一次读到的状态：对不上也清掉，免得以后重读时自己弹出来 */}
+    {wanted && <Once run={() => { setWanted(''); if (offered && wanted === next) act[next as keyof typeof act]() }} />}
     <PageHeader className="box-head" title={box.name} description={<><Pill tone={stateTone(box.state)}>{box.state_label}</Pill>{box.last_contact_at && !scrapped && <span>最近联系 {when(box.last_contact_at)}</span>}</>}
       actions={canReport && <Button onClick={() => open('report')}>报修</Button>} />
     <Stopped onReload={() => { void load(true) }} />
