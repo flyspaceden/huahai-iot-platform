@@ -1,9 +1,11 @@
 -- 141：平台运维的“程序版本”和“接入排查”（设计稿 docs/plans/DEVICE_MANAGEMENT_REDESIGN_DESIGN_20261216.md 第 8.8 节）。
---   只加新函数，另给只读角色补 iot.mqtt_identities 两列的读取；不改已有函数、不动数据。全部先判平台超管；跨公司，不用先选塘。
+--   只加新函数，另给只读角色补 iot.mqtt_identities 三列、
+--   iot.mqtt_admin_requests 两列（只限撤销申请）的读取；不改已有函数、不动数据。全部先判平台超管；跨公司，不用先选塘。
 --   admin_rpc.platform_gateway_versions   每种型号：最新安装包的版本、几台已是最新、哪几台没升级、哪几台还不知道
 --   admin_rpc.platform_gateway_search     查盒子；默认只列没装完的和离线的；一次最多 100 台，按登记时间倒着翻页
 --   admin_rpc.platform_gateway_action     八种操作，逐个调用现有函数（重新开始装、换凭据、撤销、审批、取消、隔离、
---     激活变更、停用旧登记），另记一条带原因的审计。解除隔离走现有的“激活网关”变更申请，仍要另一个人批准。
+--     激活变更、停用旧登记），另记一条带原因的审计。解除隔离：简化管理模式开着时一个平台人员直接解除，
+--     并取消还挂着的旧申请；关着时走现有的“激活网关”变更申请，要另一个人批准。
 --   admin_rpc.platform_gateway_items、farm.platform_gateway_facts、farm.platform_person_name
 --                                         只给上面几个用，不授给登录角色
 --   离线、没联系的时长由后台传进来（huahai_iot_farm/device_state.py 的常量），这里不另写一份。
@@ -14,11 +16,16 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
 -- ── 1. 只读帮手 ─────────────────────────────────────────────────────────
--- 判断凭据是不是已撤销。该表强制行级安全，有授权没策略会静默返回空。
-GRANT SELECT (gateway_id, status) ON iot.mqtt_identities TO huahai_farm_iot_read_owner;
+-- 判断凭据是不是人撤销的。iot.mqtt_identities 没有开行级安全，策略现在不起作用，留着以后开了也读得到；
+-- iot.mqtt_admin_requests 强制行级安全，有授权没策略会静默返回空，这里只放行撤销申请。
+GRANT SELECT (gateway_id, status, approval_id) ON iot.mqtt_identities TO huahai_farm_iot_read_owner;
 DROP POLICY IF EXISTS farm_platform_ops_read ON iot.mqtt_identities;
 CREATE POLICY farm_platform_ops_read ON iot.mqtt_identities
   FOR SELECT TO huahai_farm_iot_read_owner USING (true);
+GRANT SELECT (id, action) ON iot.mqtt_admin_requests TO huahai_farm_iot_read_owner;
+DROP POLICY IF EXISTS farm_platform_ops_read ON iot.mqtt_admin_requests;
+CREATE POLICY farm_platform_ops_read ON iot.mqtt_admin_requests
+  FOR SELECT TO huahai_farm_iot_read_owner USING (action = 'REVOKE');
 
 CREATE OR REPLACE FUNCTION farm.platform_person_name(target uuid) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
@@ -37,14 +44,17 @@ RETURNS TABLE(gateway_id uuid, gateway_version bigint, gateway_code text, name t
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
   WITH base AS MATERIALIZED (
     SELECT g.gateway_id, g.version, g.gateway_code, coalesce(g.display_name, s.display_name, g.gateway_code) AS name,
-      -- 接入凭据撤销了就接不进来，按已撤销显示；没装成的由收尾自动停掉凭据，还能重新装，不算
-      g.serial_no, CASE WHEN i.status = 'REVOKED' AND (o.ready OR s.id IS NULL) THEN 'REVOKED' ELSE g.auth_status END AS auth_status,
+      -- 人撤销的按已撤销显示。自然到期的状态也写成 REVOKED，但还能续期，不算，所以要看最后那条申请是不是撤销；
+      -- 没装成的由收尾自动停掉凭据，还能重新装，也不算
+      g.serial_no, CASE WHEN i.status = 'REVOKED' AND q.id IS NOT NULL AND (o.ready OR s.id IS NULL)
+        THEN 'REVOKED' ELSE g.auth_status END AS auth_status,
       g.created_at, g.station_id, s.id AS session_id, s.phase, s.error_code, s.actor_id, s.expires_at, o.ready,
       c.last_hello_at, d.last_data_at, greatest(c.last_hello_at, g.last_seen_at, d.last_data_at) AS last_contact_at
     FROM iot.gateways g
     CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM iot.gateway_onboardings r
       WHERE r.gateway_id = g.gateway_id AND r.ready_at IS NOT NULL) AS ready) o
     LEFT JOIN iot.mqtt_identities i ON i.gateway_id = g.gateway_id
+    LEFT JOIN iot.mqtt_admin_requests q ON q.id = i.approval_id AND q.action = 'REVOKE'
     LEFT JOIN iot.sensor_control_state c ON c.gateway_id = g.gateway_id
     LEFT JOIN LATERAL (SELECT o.id, o.phase, o.error_code, o.actor_id, o.expires_at, o.display_name FROM iot.gateway_onboardings o
       WHERE o.gateway_id = g.gateway_id ORDER BY o.created_at DESC LIMIT 1) s ON true
@@ -181,9 +191,15 @@ CREATE OR REPLACE FUNCTION admin_rpc.platform_gateway_items(actor uuid, p_q text
     -- 没装成的要取消那次接入，由收尾停掉凭据；在这里隔离或撤销，以后就不能重新装了
     f.ever_ready OR f.session_id IS NULL AS installed,
     coalesce(credential.ok, false) AND (f.ever_ready OR f.session_id IS NULL) AS revoke,
-    f.auth_status = 'QUARANTINED' AND f.retirement IS DISTINCT FROM 'SCRAPPED' AND NOT req.release_open
-      AND EXISTS (SELECT 1 FROM iot.gateway_credentials k WHERE k.gateway_id = f.gateway_id AND k.revoked_at IS NULL
-        AND k.valid_from <= now() AND (k.valid_until IS NULL OR k.valid_until > now())) AS release) can
+    -- 凭据被人撤销的这里已是 REVOKED，不会给
+    f.auth_status = 'QUARANTINED' AND f.retirement IS DISTINCT FROM 'SCRAPPED' AND CASE
+      WHEN iot.simple_device_management_enabled() THEN (f.ever_ready OR f.session_id IS NULL)
+        -- 这两条是状态触发器的硬条件，不满足就改不回 ACTIVE
+        AND btrim(coalesce(f.serial_no, '')) <> ''
+        AND EXISTS (SELECT 1 FROM iot.stations h WHERE h.station_id = f.home_station_id AND h.status = 'ACTIVE')
+      ELSE NOT req.release_open
+        AND EXISTS (SELECT 1 FROM iot.gateway_credentials k WHERE k.gateway_id = f.gateway_id AND k.revoked_at IS NULL
+          AND k.valid_from <= now() AND (k.valid_until IS NULL OR k.valid_until > now())) END AS release) can
 $$;
 
 -- ── 2. 给后台用的三个函数 ───────────────────────────────────────────────────
@@ -264,6 +280,7 @@ DECLARE
   route constant text := 'device.platform.action';
   actor uuid; key_hash character(64); cached jsonb; item jsonb; ask jsonb; box iot.gateways%ROWTYPE; step jsonb;
   credential integer; done jsonb; change jsonb; sensor record; trace uuid; result jsonb; made_request uuid; made_session uuid;
+  cancelled jsonb;
 BEGIN
   actor := iam.require_capability(CASE p_action WHEN 'RESTART_INSTALL' THEN 'gateway.create' WHEN 'QUARANTINE' THEN 'gateway.quarantine'
     WHEN 'RELEASE' THEN 'gateway.activate' WHEN 'APPROVE' THEN 'gateway.activate' WHEN 'RETIRE_LEGACY' THEN 'sensor.transition'
@@ -282,6 +299,13 @@ BEGIN
     'sha256'), 'hex'));
   IF cached IS NOT NULL THEN RETURN cached; END IF;
 
+  IF p_action = 'RELEASE' THEN
+    -- 先锁再判断。顺序和批准申请的函数一样：先申请，后盒子
+    PERFORM 1 FROM iam.change_requests c WHERE c.action = 'gateway.activate' AND c.object_type = 'gateway'
+      AND c.object_id = (SELECT g.gateway_code FROM iot.gateways g WHERE g.gateway_id = target)
+      AND c.status IN ('DRAFT', 'PENDING_REVIEW', 'APPROVED') ORDER BY c.request_id FOR UPDATE;
+    PERFORM 1 FROM iot.gateways g WHERE g.gateway_id = target FOR UPDATE;
+  END IF;
   item := admin_rpc.platform_gateway_items(actor, NULL, NULL, false, p_offline, p_quiet, NULL, 1, target) -> 0;
   IF item IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
   IF p_request IS NOT NULL THEN
@@ -322,6 +346,15 @@ BEGIN
       step || '{"route_key":"change_request.review"}');
     PERFORM admin_rpc.apply_gateway_change_request(p_request, actor, change ->> 'payload_hash', 'gateway.activate',
       box.gateway_code, now(), step || '{"route_key":"change_request.apply"}');
+  ELSIF p_action = 'RELEASE' AND iot.simple_device_management_enabled() THEN
+    UPDATE iot.gateways SET auth_status = 'ACTIVE'
+      WHERE gateway_id = target AND auth_status = 'QUARANTINED' AND version = box.version;
+    IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:VERSION_CONFLICT'; END IF;
+    -- 还没批的旧申请一并作废，不管是谁提的
+    WITH dropped AS (UPDATE iam.change_requests c SET status = 'CANCELLED'
+      WHERE c.action = 'gateway.activate' AND c.object_type = 'gateway' AND c.object_id = box.gateway_code
+        AND c.status IN ('DRAFT', 'PENDING_REVIEW', 'APPROVED') RETURNING c.request_id)
+    SELECT jsonb_agg(d.request_id ORDER BY d.request_id) INTO cancelled FROM dropped d;
   ELSIF p_action = 'RELEASE' THEN
     done := admin_rpc.create_gateway_change_request('gateway.activate', target::text, box.version,
       jsonb_build_object('target_status', 'ACTIVE', 'reason', btrim(p_reason)), now() + interval '7 days',
@@ -348,7 +381,7 @@ BEGIN
     encode(public.digest(item::text, 'sha256'), 'hex'), encode(public.digest((result -> 'gateway')::text, 'sha256'), 'hex'),
     jsonb_build_object('organization_id', item ->> 'organization_id', 'station_id', box.station_id,
       'reason_code', 'DEVICE_PLATFORM_' || p_action, 'reason', btrim(p_reason),
-      'request_id', coalesce(made_request, p_request), 'session_id', made_session,
+      'request_id', coalesce(made_request, p_request), 'session_id', made_session, 'cancelled_requests', cancelled,
       'remote_address', command_value #>> '{audit_event,remote_address}',
       'user_agent_hash', command_value #>> '{audit_event,user_agent_hash}', 'idempotency_key_hash', key_hash), now());
   PERFORM admin_rpc.finish_idempotent_write(actor, route, key_hash, result);

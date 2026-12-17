@@ -4,6 +4,7 @@
 """
 # ruff: noqa: E501,F401,F811
 
+import contextlib
 import hashlib
 import os
 import secrets
@@ -13,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
@@ -23,6 +25,7 @@ from test_gateway_hardware_130_postgres import run_file  # noqa: E402
 from test_pond_maps_postgres import isolated_scene, maps_scene  # noqa: E402
 from test_sensor_initialization_postgres import data, setup_sensor_initial_scene  # noqa: E402
 
+from huahai_iot_admin.security import token_hash  # noqa: E402
 from huahai_iot_farm.device_state import DELAYED_AFTER, OFFLINE_AFTER  # noqa: E402
 
 NEXT = Path(__file__).resolve().parents[2] / "sql/baseline/next"
@@ -43,6 +46,7 @@ def scene(maps_scene, monkeypatch):
     with maps_scene.owner() as c:
         models_139.seed(c)
     s = setup_sensor_initial_scene(maps_scene, admin_dsn=admin_dsn)
+    s.admin_dsn = admin_dsn
     s.owner, s.app, s.org = maps_scene.owner, s.client.app, s.ids["org"]
     s.mark = uuid4().hex[:10]
     with s.owner() as c:
@@ -134,6 +138,17 @@ def box(s, name, *, phase="READY", ready=True, hello=None, reading=None, plan=Tr
     return SimpleNamespace(id=gateway, node=node, uid=uid, name=f"{name}{s.mark}", session=session)
 
 
+def retire(s, b, disposition, org=None):
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        insert(
+            c, "farm.collection_changes", organization_id=org or s.org, operation="CREATE", change_kind="RETIRE",
+            occurred_at="now", submitted_by=s.s.ids["user"], original_author_id=s.s.ids["user"], reason=disposition,
+            review_requirement="EXEMPT", payload={"disposition": disposition, "gateway_id": b.id},
+            resources=[{"kind": "GATEWAY", "id": b.id}],
+        )  # fmt: skip
+
+
 def find(s, q, person=None, **params):
     return data((person or s.platform).get(LIST, q=q, **params))["items"]
 
@@ -201,14 +216,7 @@ def test_find_by_any_number_across_companies_and_after_detach(scene):
             ).fetchone()[0]
         )
     away = box(s, "拆回", hello=NOW, plan=False, station=station, org=org)
-    with s.owner() as c:
-        c.execute("SET LOCAL session_replication_role=replica")
-        insert(
-            c, "farm.collection_changes", organization_id=org, operation="CREATE", change_kind="RETIRE",
-            occurred_at="now", submitted_by=s.s.ids["user"], original_author_id=s.s.ids["user"], reason="拆回",
-            review_requirement="EXEMPT",
-            payload={"disposition": "DETACHED", "gateway_id": away.id}, resources=[{"kind": "GATEWAY", "id": away.id}],
-        )  # fmt: skip
+    retire(s, away, "DETACHED", org)
     box(s, "别的", hello=NOW)
     for q in (away.name, "SN-" + away.node, "CODE-" + away.node.upper(), away.uid, away.uid.upper(), away.id):
         [item] = find(s, q)
@@ -254,14 +262,42 @@ def test_interrupted_write_is_not_written(scene):
         assert (item["stopped_at"], item["stages"]["written"]) == ("WRITTEN", False), phase
 
 
-def test_revoked_box_leaves_the_default_list(scene):
+def stop_credential(s, b, cause, *, expired=False):
+    """凭据停掉以后库里的样子：人撤销会换成撤销那条申请，自然到期只改状态、申请还是原来那条。"""
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        request = insert(
+            c, "iot.mqtt_admin_requests", station_id=s.ids["base"], gateway_id=b.id, actor_id=s.user,
+            action=cause, reason="合成", status="APPLIED", reviewer_id=s.second_user, reviewed_at="now",
+            review_note="合成", approved_expires_at="now", applied_at="now",
+        )  # fmt: skip
+        c.execute(
+            "UPDATE iot.mqtt_identities SET status='REVOKED',approval_id=%s,"
+            "expires_at=now()+%s*interval '1 day' WHERE gateway_id=%s",
+            (request, -1 if expired else 1, b.id),
+        )
+
+
+def test_revoked_box_leaves_the_default_list_but_expired_one_stays(scene):
     s = scene
-    b = box(s, "已撤销", hello=SILENT, credential="REVOKED")
+    revoked, late, expired = (
+        box(s, n, hello=SILENT, credential="ACTIVE") for n in ("人撤销", "撤销后又过期", "自然到期")
+    )
     half = box(s, "取消了没装成", phase="CANCELLED", ready=False, credential="REVOKED")
-    item = row(s, b)
-    assert (item["auth_status"], item["problem"]) == ("REVOKED", None)
-    assert not {"QUARANTINE", "RELEASE", "REISSUE", "REVOKE"} & set(item["actions"])
-    assert [i["gateway_id"] for i in find(s, s.mark, problem=True)] == [half.id]
+    before = row(s, expired)
+    stop_credential(s, revoked, "REVOKE")
+    stop_credential(s, late, "REVOKE", expired=True)
+    stop_credential(s, expired, "ENROLL", expired=True)
+    for b in (revoked, late):
+        item = row(s, b)
+        assert (item["auth_status"], item["problem"]) == ("REVOKED", None)
+        assert not {"QUARANTINE", "RELEASE", "REISSUE", "REVOKE"} & set(item["actions"])
+    item = row(s, expired)
+    assert (item["auth_status"], item["problem"]) == (before["auth_status"], before["problem"]) == (
+        "ACTIVE", "OFFLINE",
+    )  # fmt: skip
+    assert "QUARANTINE" in item["actions"]
+    assert {i["gateway_id"] for i in find(s, s.mark, problem=True)} == {half.id, expired.id}
     # 没装成的凭据由收尾自动停掉，还能重新装，仍算没装完
     assert row(s, half)["auth_status"] == "ACTIVE"
 
@@ -349,22 +385,28 @@ def test_quarantine_replays_once_and_checks_version(scene):
     assert audits(s, b) == [("DEVICE_PLATFORM_QUARANTINE", "盒子丢了", s.user)]
 
 
-def test_revoke_is_approved_at_once_in_simple_mode(scene):
-    s = scene
-    b = box(s, "撤销", hello=SILENT, credential="ACTIVE")
+@contextlib.contextmanager
+def simple_mode(s):
+    """线上是简化管理模式，测试库默认没开。"""
+    sql = "INSERT INTO iot.simple_device_management(singleton,enabled,reason) VALUES(true,%s,%s)"
     with s.owner() as c:
         before = c.execute("SELECT enabled,reason FROM iot.simple_device_management").fetchone()
         c.execute("DELETE FROM iot.simple_device_management")
-        c.execute("INSERT INTO iot.simple_device_management(singleton,enabled,reason) VALUES(true,true,'合成测试')")
+        c.execute(sql, (True, "合成测试"))
     try:
-        done = data(act(s, b, "REVOKE", why="盒子被偷"))
+        yield
     finally:
         with s.owner() as c:
             c.execute("DELETE FROM iot.simple_device_management")
             if before:
-                c.execute(
-                    "INSERT INTO iot.simple_device_management(singleton,enabled,reason) VALUES(true,%s,%s)", before
-                )
+                c.execute(sql, before)
+
+
+def test_revoke_is_approved_at_once_in_simple_mode(scene):
+    s = scene
+    b = box(s, "撤销", hello=SILENT, credential="ACTIVE")
+    with simple_mode(s):
+        done = data(act(s, b, "REVOKE", why="盒子被偷"))
     [ask] = done["gateway"]["requests"]
     assert (ask["action"], ask["status"], ask["request_id"]) == ("REVOKE", "APPROVED", done["request_id"])
     assert "REVOKE" not in done["gateway"]["actions"]
@@ -394,30 +436,138 @@ def test_retire_legacy_then_quarantine(scene):
     assert audits(s, b) == [("DEVICE_PLATFORM_RETIRE_LEGACY", "旧登记没用了", s.user)]
 
 
-def test_release_goes_through_the_two_person_change(scene):
-    s = scene
-    plain = box(s, "没有旧凭据", hello=NOW, auth="QUARANTINED")
-    assert "RELEASE" not in row(s, plain)["actions"]
-    assert reason(act(s, plain, "RELEASE"), 409) == "STATE_TRANSITION_INVALID"
-    b = box(s, "解除隔离", hello=NOW, auth="QUARANTINED")
+def legacy_credential(s, b):
     with s.owner() as c:
         c.execute(
             "INSERT INTO iot.gateway_credentials(gateway_id,version_no,credential_hash,hash_key_version,valid_from,"
             "valid_until,created_by) VALUES(%s,1,%s,'v1',now()-interval '1 day',now()+interval '1 day',%s)",
             (b.id, hashlib.sha256(b.id.encode()).hexdigest(), s.ids["actor"]),
         )
+
+
+def second_approves(s, ask):
+    """系统指定的审批人可能是库里别的平台账号，换成第二个人。"""
+    with s.owner() as c:
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "UPDATE iam.change_requests SET intended_applier_id=%s WHERE request_id=%s",
+            (s.second_user, ask["request_id"]),
+        )
+
+
+def direct(s, person, sql, params):
+    """绕过网页：拿这个人的登录会话、用后台登录角色直接调数据库函数。"""
+    [token] = {c.value for c in person.http.cookies.jar if "session" in c.name}
+    with psycopg.connect(s.admin_dsn) as c:
+        c.execute("SELECT iam.authorize_request(%s,'gateway.activate',NULL,NULL)", (token_hash(token),))
+        return c.execute(sql, params).fetchone()[0]
+
+
+def test_one_platform_person_releases_in_simple_mode(scene):
+    s = scene
+    with simple_mode(s):
+        b = box(s, "点错了", hello=NOW, credential="ACTIVE")
+        data(act(s, b, "QUARANTINE", why="点错了"))
+        item = row(s, b)
+        assert item["auth_status"] == "QUARANTINED" and "RELEASE" in item["actions"]
+        assert act(s, b, "RELEASE", why=" ").status_code == 422
+        assert reason(act(s, b, "RELEASE", version=item["version"] - 1), 409) == "VERSION_CONFLICT"
+        key = uuid4().hex
+        first = data(act(s, b, "RELEASE", key=key, version=item["version"], why="盒子没问题"))
+        assert first["gateway"]["auth_status"] == auth_status(s, b) == "ACTIVE"
+        assert first["gateway"]["requests"] == [] and "RELEASE" not in first["gateway"]["actions"]
+        assert first["gateway"]["version"] == item["version"] + 1
+        assert data(act(s, b, "RELEASE", key=key, version=item["version"], why="盒子没问题")) == first
+        assert row(s, b)["version"] == first["gateway"]["version"]
+        assert audits(s, b) == [
+            ("DEVICE_PLATFORM_QUARANTINE", "点错了", s.user), ("DEVICE_PLATFORM_RELEASE", "盒子没问题", s.user),
+        ]  # fmt: skip
+        old = box(s, "有旧凭据", hello=NOW, auth="QUARANTINED")
+        legacy_credential(s, old)
+        away = box(s, "拆回的", hello=NOW, auth="QUARANTINED", plan=False)
+        retire(s, away, "DETACHED")
+        for other in (old, away):
+            data(act(s, other, "RELEASE"))
+            assert auth_status(s, other) == "ACTIVE"
+
+
+def test_release_refused_for_scrapped_revoked_and_unfinished(scene):
+    s = scene
+    scrapped = box(s, "报废", hello=NOW, auth="QUARANTINED", plan=False)
+    retire(s, scrapped, "SCRAPPED")
+    revoked = box(s, "撤销过", hello=NOW, auth="QUARANTINED", credential="ACTIVE")
+    stop_credential(s, revoked, "REVOKE")
+    half = box(s, "没装成", phase="CANCELLED", ready=False, auth="QUARANTINED")
+    with simple_mode(s):
+        for b in (scrapped, revoked, half):
+            legacy_credential(s, b)
+            assert "RELEASE" not in row(s, b)["actions"]
+            assert reason(act(s, b, "RELEASE"), 409) == "STATE_TRANSITION_INVALID"
+            assert auth_status(s, b) == "QUARANTINED" and audits(s, b) == []
+
+
+def test_release_is_only_for_platform_people(scene):
+    s = scene
+    b = box(s, "别人来解除", hello=NOW, auth="QUARANTINED")
+    with s.owner() as c:
+        models_139.grants(c, s.ids["actor"], s.org, CODES)
+    officer, version = models_139.Person(s, s.ids["login"], s.password), row(s, b)["version"]
+    call = (
+        "SELECT admin_rpc.platform_gateway_action(%s::uuid,'RELEASE',NULL,'越权',%s,%s,%s,%s)",
+        (b.id, version, OFFLINE_AFTER, DELAYED_AFTER, Jsonb({"command_id": str(uuid4()), "audit_event": {}})),
+    )
+    with simple_mode(s):
+        for person in (s.boss, officer, insurer_screen(s)):
+            assert act(s, b, "RELEASE", person=person, version=version).status_code == 403
+            with pytest.raises(psycopg.errors.RaiseException, match="FORBIDDEN|REQUIRED|DENIED"):
+                direct(s, person, *call)
+            assert auth_status(s, b) == "QUARANTINED" and audits(s, b) == []
+        direct(s, s.platform, *call)  # 同样的调法，平台人员能成，说明上面是因为身份被拒
+    assert auth_status(s, b) == "ACTIVE"
+
+
+def test_direct_release_cancels_the_waiting_request(scene):
+    s = scene
+    b = box(s, "旧申请", hello=NOW, auth="QUARANTINED")
+    legacy_credential(s, b)
+    [ask] = data(act(s, b, "RELEASE"))["gateway"]["requests"]
+    second_approves(s, ask)
+    with simple_mode(s):
+        done = data(act(s, b, "RELEASE", person=s.second))  # 不是提申请的那个人
+        assert [(r["request_id"], r["status"], r["can_approve"]) for r in done["gateway"]["requests"]] == [
+            (ask["request_id"], "CANCELLED", False)
+        ]
+        data(act(s, b, "QUARANTINE"))  # 再隔离以后，那条旧申请也不能把它放出来
+    with s.owner() as c:
+        payload_hash = c.execute(
+            "SELECT payload_hash FROM iam.change_requests WHERE request_id=%s", (ask["request_id"],)
+        ).fetchone()[0]
+    mine = {"request_id": ask["request_id"], "version": ask["version"]}
+    assert act(s, b, "APPROVE", person=s.second, **mine).status_code == 409
+    for sql in (
+        "SELECT admin_rpc.review_change_request(%s::uuid,%s::uuid,'APPROVE',%s,now(),%s)",
+        "SELECT admin_rpc.apply_gateway_change_request(%s::uuid,%s::uuid,%s,NULL,NULL,now(),%s)",
+    ):
+        with pytest.raises(psycopg.errors.RaiseException, match="CHANGE_REQUEST_STATE_CONFLICT"):
+            command = Jsonb({"route_key": "t141", "audit_event": {}})
+            direct(s, s.second, sql, (ask["request_id"], s.second_user, payload_hash, command))
+    assert auth_status(s, b) == "QUARANTINED"
+
+
+def test_release_goes_through_the_two_person_change(scene):
+    s = scene
+    plain = box(s, "没有旧凭据", hello=NOW, auth="QUARANTINED")
+    assert "RELEASE" not in row(s, plain)["actions"]
+    assert reason(act(s, plain, "RELEASE"), 409) == "STATE_TRANSITION_INVALID"
+    b = box(s, "解除隔离", hello=NOW, auth="QUARANTINED")
+    legacy_credential(s, b)
     done = data(act(s, b, "RELEASE", why="盒子找回来了"))
     [ask] = done["gateway"]["requests"]
     assert (ask["kind"], ask["status"], ask["can_approve"]) == ("RELEASE", "PENDING_REVIEW", False)
     assert auth_status(s, b) == "QUARANTINED" and "RELEASE" not in done["gateway"]["actions"]
     mine = {"request_id": ask["request_id"], "version": ask["version"]}
     assert reason(act(s, b, "APPROVE", **mine), 409) == "STATE_TRANSITION_INVALID"
-    with s.owner() as c:  # 系统指定的审批人可能是库里别的平台账号，换成第二个人
-        c.execute("SET LOCAL session_replication_role=replica")
-        c.execute(
-            "UPDATE iam.change_requests SET intended_applier_id=%s WHERE request_id=%s",
-            (s.second_user, ask["request_id"]),
-        )
+    second_approves(s, ask)
     done = data(act(s, b, "APPROVE", person=s.second, why="核对过是同一台", **mine))
     assert done["gateway"]["requests"][0]["status"] == "APPLIED"
     assert auth_status(s, b) == "ACTIVE"
@@ -498,9 +648,10 @@ def insert(c, table, **values):
         if column not in values:
             values[column] = FILL[kind]()
     values = {k: Jsonb(v) if isinstance(v, (dict, list)) else v for k, v in values.items()}
-    c.execute(
-        f"INSERT INTO {table}({','.join(values)}) VALUES({','.join(['%s'] * len(values))})", tuple(values.values())
-    )
+    return c.execute(
+        f"INSERT INTO {table}({','.join(values)}) VALUES({','.join(['%s'] * len(values))}) RETURNING *",
+        tuple(values.values()),
+    ).fetchone()[0]
 
 
 FILL = {
@@ -517,6 +668,12 @@ FILL = {
 }
 
 
+GRANTED = [
+    "mqtt_admin_requests.action", "mqtt_admin_requests.id",
+    "mqtt_identities.approval_id", "mqtt_identities.gateway_id", "mqtt_identities.status",
+]  # fmt: skip
+
+
 def test_up_down_up(scene):
     s = scene
     count = (
@@ -530,8 +687,9 @@ def test_up_down_up(scene):
             c.execute(path.read_text(encoding="utf-8"))
             assert c.execute(count).fetchone()[0] == expected
             assert c.execute(
-                "SELECT has_column_privilege('huahai_farm_iot_read_owner','iot.mqtt_identities','status','SELECT'),"
-                "EXISTS(SELECT 1 FROM pg_policies WHERE policyname='farm_platform_ops_read')"
-            ).fetchone() == (expected == 6,) * 2
+                "SELECT (SELECT array_agg(table_name||'.'||column_name ORDER BY table_name,column_name) FROM information_schema.column_privileges "
+                "WHERE grantee='huahai_farm_iot_read_owner' AND table_name IN ('mqtt_identities','mqtt_admin_requests')),"
+                "(SELECT count(*) FROM pg_policies WHERE policyname='farm_platform_ops_read')"
+            ).fetchone() == ((GRANTED, 2) if expected else (None, 0))
         assert c.execute(contract).fetchone() == before
     assert find(s, s.mark) == []
