@@ -10,6 +10,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field, field_validator, model_validator
 
+from . import media
 from . import models as m
 from . import pond_map_service as maps
 from .repository import FarmError, fail
@@ -178,12 +179,21 @@ def _view_free(tx, unit_id, body):
         fail("CAMERA_VIEW_TAKEN", "这个视角已用在你看不到的地块，请联系管理员调整", 409)
 
 
-def _location(tx, asset_id):
-    if asset_id is not None and not tx.one(
+def _location(tx, asset_id, current=None):
+    """位置照片换了才核对：要是样本树照片，而且本人看得到，免得凭编号挂上别的地块的照片。"""
+    if asset_id is None or str(asset_id) == str(current):
+        return
+    if not tx.one(
         "SELECT 1 AS found FROM farm.media_assets WHERE organization_id=%s AND asset_id=%s "
         "AND upload_state='VERIFIED' AND upload_purpose='SAMPLE_TREE_PHOTO'",
         (tx.org, asset_id),
     ):
+        fail("SAMPLE_TREE_PHOTO_INVALID", "位置照片无效，请重新上传", 422)
+    try:
+        media.asset_access(tx, asset_id)
+    except FarmError as error:
+        if error.status not in {403, 404}:
+            raise
         fail("SAMPLE_TREE_PHOTO_INVALID", "位置照片无效，请重新上传", 422)
 
 
@@ -279,7 +289,7 @@ def create_tree(tx, unit_id: UUID, body: TreeCreate) -> dict:
 def update_tree(tx, unit_id: UUID, tree_id: UUID, body: TreeUpdate) -> dict:
     _field(tx, unit_id)
     before = tx.one(
-        "SELECT version FROM farm.sample_trees "
+        "SELECT version,location_asset_id FROM farm.sample_trees "
         "WHERE organization_id=%s AND unit_id=%s AND tree_id=%s FOR UPDATE",
         (tx.org, unit_id, tree_id),
     )
@@ -288,7 +298,7 @@ def update_tree(tx, unit_id: UUID, tree_id: UUID, body: TreeUpdate) -> dict:
 
     def apply():
         _version(before["version"], body.expected_version)
-        _location(tx, body.location_asset_id)
+        _location(tx, body.location_asset_id, before["location_asset_id"])
         return _write(
             tx,
             f"""UPDATE farm.sample_trees SET name=%s,note=%s,location_asset_id=%s,status=%s,

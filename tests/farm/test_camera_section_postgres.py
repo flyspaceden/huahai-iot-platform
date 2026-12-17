@@ -12,8 +12,9 @@ from people_scene import scene as base_scene  # noqa: F401
 from psycopg.types.json import Jsonb
 from test_camera_registry_postgres import camera, make_box
 
-from huahai_iot_farm import camera_section
+from huahai_iot_farm import camera_section, production
 from huahai_iot_farm.camera_section import BEIJING
+from huahai_iot_farm.repository import FarmError
 
 NOON = datetime.combine(datetime.now(BEIJING).date(), time(12, 30), BEIJING)
 
@@ -160,9 +161,24 @@ def test_photo_download_only_for_people_who_can_see_the_unit(s):
 
     # 样本树照片：没挂到树上只有上传者能看；挂上后按树所在地块
     assert access(outsider, tree).status_code == 200 and access(s.manager, tree).status_code == 404
-    data(s.manager.post(s.url("sample-trees"), json=command(
-        code="S01", name="一号树", location_asset_id=tree)))
+    new_tree = {"code": "S01", "name": "一号树", "location_asset_id": tree}
+    # 自己看不到的照片不能挂到自己的树上，否则知道编号就能看到
+    refused = s.manager.post(s.url("sample-trees"), json=command(**new_tree))
+    assert error(refused, 422) == "SAMPLE_TREE_PHOTO_INVALID"
+    b.person("龙眼园场长", "MANAGER", phone=new_phone(), scopes=[("unit", s.field)])
+    with owner() as c:  # 换成龙眼园场长上传的
+        c.execute("UPDATE farm.media_assets SET uploaded_by=%s WHERE asset_id=%s",
+                  (s.ids.people["龙眼园场长"], tree))
+    data(b.client("龙眼园场长").post(s.url("sample-trees"), json=command(**new_tree)))
     assert access(outsider, tree).status_code == 404 and access(s.manager, tree).status_code == 200
+
+    # 摄像头照片、缩略图、样本树照片都不能挂成生产记录附件
+    service = b.app.state.farm_service
+    for asset in (photo["asset_id"], photo["thumb_asset_id"], tree):
+        with pytest.raises(FarmError) as caught:
+            service.repository.run(s.ids.people["龙眼园场长"], s.ids.org,
+                                   lambda tx, asset=asset: production.assert_asset(tx, asset))
+        assert caught.value.code == "DEPENDENCY_NOT_READY"
 
     # 没配照片目录：明确报错，不是 500
     b.app.state.farm_service.camera_storage_root = None

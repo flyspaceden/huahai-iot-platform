@@ -222,7 +222,8 @@ def authorize_asset(tx, asset):
     还没挂到树上的只有上传者能看。看不到一律 404。"""
     if asset["upload_purpose"] == "SAMPLE_TREE_PHOTO":
         rows = tx.all(
-            "SELECT DISTINCT unit_id FROM farm.sample_trees WHERE organization_id=%s AND location_asset_id=%s",
+            "SELECT DISTINCT unit_id FROM farm.sample_trees "
+            "WHERE organization_id=%s AND location_asset_id=%s",
             (tx.org, asset["asset_id"]),
         )
         if not rows and str(asset["uploaded_by"]) == str(tx.actor):
