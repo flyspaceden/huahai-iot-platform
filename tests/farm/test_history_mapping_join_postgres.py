@@ -239,13 +239,13 @@ def test_actual_deployment_history_still_dominates_and_latest_does_not_revive(re
     scene, now = reads_scene, datetime.now(UTC)
     register(scene, now - timedelta(days=6))
     store(scene, now - timedelta(days=5), 3.1)
-    scene.deploy(scene.gateways[0], scene.s.ids["ub"], now - timedelta(days=4))
+    scene.deploy(scene.gateways[0], scene.s.ids["ua2"], now - timedelta(days=4))
     store(scene, now - timedelta(days=3), 4.2)
     scene.deploy(scene.gateways[0], scene.s.ids["ua"], now - timedelta(days=2))
     with scene.s.owner() as c:
         context(c, scene)
         start, end = int((now - timedelta(days=7)).timestamp() * 1000), int(now.timestamp() * 1000)
-        for unit in (scene.s.ids["ua"], scene.s.ids["ub"]):
+        for unit in (scene.s.ids["ua"], scene.s.ids["ua2"]):
             assert read(c, unit, start, end) == read(c, unit, start, end, before=True)
             assert (
                 read(c, unit, None, None, latest=True)

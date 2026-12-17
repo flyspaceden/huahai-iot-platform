@@ -209,7 +209,9 @@ def test_both_real_weather_rpcs_preserve_asof_proof_through_restricted_adapter_a
             observed_point_ids=[scene.point], reason="明确同基地共享气象测点"), {},
     ))
     assert selected["version"] == 1
-    scene.deploy(ids["ub"], moved)
+    with pytest.MonkeyPatch.context() as patch:  # 造以前的跨基地历史
+        patch.setattr(collection_service, "_require_same_base", lambda *_: None)
+        scene.deploy(ids["ub"], moved)
     boundary = scene.store(moved, 35, checked)
     with scene.owner() as connection:
         connection.row_factory = dict_row

@@ -27,7 +27,7 @@ def test_new_channel_direct_calibration_history_permission_and_ingest(collection
     scene.deploy(gateway, unit, now-timedelta(days=2))
     scene.register(now-timedelta(days=1))
     if scoped:
-        unit=scene.s.ids["ub"]
+        unit=scene.s.ids["ua2"]
         scene.deploy(gateway,unit,now-timedelta(hours=1))
     proof = resolve(scene, now)
     channel = scene.payloads[gateway]["config"]["devices"][0]["channels"][0]["channel_id"]
@@ -41,7 +41,7 @@ def test_new_channel_direct_calibration_history_permission_and_ingest(collection
         if scoped:
             from psycopg.types.json import Jsonb
             c.execute("INSERT INTO iam.user_organization_scopes(user_id,organization_id) VALUES(%s,%s)",(actor,company))
-            c.execute("INSERT INTO iam.user_station_scopes(user_id,station_id) VALUES(%s,%s)",(actor,scene.s.ids["b"]))
+            c.execute("INSERT INTO iam.user_station_scopes(user_id,station_id) VALUES(%s,%s)",(actor,scene.s.ids["a"]))
             business=c.execute("INSERT INTO farm.business_users(display_name,linked_admin_user_id) VALUES('本塘校准人员',%s) RETURNING user_id",(actor,)).fetchone()[0]
             member=c.execute("INSERT INTO farm.company_memberships(organization_id,user_id,role_code,scope_mode) VALUES(%s,%s,'FARMER','SCOPED') RETURNING membership_id",(company,business)).fetchone()[0]
             c.execute("INSERT INTO farm.member_scopes(organization_id,membership_id,unit_id,granted_by) VALUES(%s,%s,%s,%s)",(company,member,unit,scene.s.ids["user"]))
@@ -98,7 +98,7 @@ def test_new_channel_direct_calibration_history_permission_and_ingest(collection
     assert summary.status_code==200,summary.text
     assert next(item for item in summary.json()["data"] if item["channel_id"]==channel)["state"]=="VERIFIED"
     assert post(command=uuid4().hex).status_code==409
-    assert post(selected_unit=scene.s.ids["ua"] if scoped else scene.s.ids["ub"]).status_code==404
+    assert post(selected_unit=scene.s.ids["ua"] if scoped else scene.s.ids["ua2"]).status_code==404
     with scene.s.owner() as c, c.cursor() as cursor:
         assert cursor.execute("SELECT count(*) FROM iam.change_requests WHERE organization_id=%s",(company,)).fetchone()[0]==0
         cursor.execute("SET LOCAL ROLE huahai_mqtt")
