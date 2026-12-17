@@ -1,0 +1,16 @@
+/* 加盒子、加探头的外框。只用设计令牌；各步自己的样式另开文件。 */
+.setup { display: flex; flex-direction: column; max-width: 700px; min-width: 0; }
+.setup-back { align-self: flex-start; margin-bottom: var(--sp-4); }
+.setup > h1 { margin: 0; font-size: var(--fs-20); font-weight: var(--fw-bold); line-height: var(--lh-tight); }
+.setup-steps { display: flex; gap: var(--sp-8); margin: var(--sp-20) 0 var(--sp-24); padding: 0; list-style: none; }
+.setup-steps > li { flex: 1; min-width: 0; padding-top: var(--sp-8); border-top: 3px solid var(--line); color: var(--muted); font-weight: var(--fw-semibold); }
+.setup-steps > [data-state="done"] { border-color: var(--accent); color: var(--ink); }
+.setup-steps > [data-state="current"] { border-color: var(--accent-strong); color: var(--accent-strong); }
+.setup-card { display: grid; gap: var(--sp-20); min-width: 0; padding: var(--sp-24); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); }
+.setup-card > * { min-width: 0; }
+.setup-place { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-12); padding: var(--sp-12) var(--sp-16); border-radius: var(--r-6); background: var(--accent-weak); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .setup-card { padding: var(--sp-16); }
+  .setup-steps > li { font-size: var(--fs-13); }
+}
