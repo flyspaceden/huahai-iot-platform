@@ -2,12 +2,13 @@
 import { useState } from 'react'
 import { ErrorState, Loading } from '../design'
 import { useFarmCompany } from '../pondBoard/useFarmCompany'
+import type { AuthenticatedUser } from '../types'
 import { BoxPage } from './BoxPage'
 import { DeviceList } from './DeviceList'
 import { useDeviceAccess, useOpenDeviceId } from './devices.api'
 import './devices.css'
 
-export type DevicesWorkspaceProps = { page: 'devices' | 'device' }
+export type DevicesWorkspaceProps = { page: 'devices' | 'device'; user: AuthenticatedUser }
 export function DevicesWorkspace(props: DevicesWorkspaceProps) {
   const [attempt, setAttempt] = useState(0)
   return <Devices key={attempt} {...props} onRetry={() => setAttempt(value => value + 1)} />

@@ -32,12 +32,14 @@ it('打开盒子页：写地址栏、去掉别的页面的参数，前进后退�
   window.removeEventListener('popstate', pageChanged)
 })
 
-it('去加盒子、加探头：只带这一次的参数', () => {
+it('去加盒子、加探头、加气象站：只带这一次的参数', () => {
   window.history.replaceState(null, '', `/?workspace=device&company_id=${orgA}&device_id=${A}`)
-  act(() => openInstall('add-box', { station_id: 's', unit_id: 'u', replace: A }))
-  expect(window.location.search).toBe(`?workspace=add-box&company_id=${orgA}&station_id=s&unit_id=u&replace=${A}`)
+  act(() => openInstall('add-box', { station_id: 's', unit_id: 'u', replace: A, order_id: B }))
+  expect(window.location.search).toBe(`?workspace=add-box&company_id=${orgA}&station_id=s&unit_id=u&replace=${A}&order_id=${B}`)
   act(() => openInstall('add-probe', { device_id: B }))
   expect(window.location.search).toBe(`?workspace=add-probe&company_id=${orgA}&device_id=${B}`)
+  act(() => openInstall('add-weather', { station_id: 's' }))
+  expect(window.location.search).toBe(`?workspace=add-weather&company_id=${orgA}&station_id=s`)
 })
 
 it('能做什么：后台权限只看这家公司的，农事权限看成员资料', () => {
@@ -51,7 +53,7 @@ it('能做什么：后台权限只看这家公司的，农事权限看成员资�
   })
   // 设备员：能加能换，改不了设置
   const equipment = access(['gateway:create', 'sensor:create'], ['collection.deploy', 'collection.transfer', 'repairs.report'])
-  expect((['RESUME_INSTALL', 'INSTALL', 'ADD_PROBE', 'READ_NOW', 'REMOVE_PROBE', 'REPLACE_BOX', 'REPORT', 'DIAGNOSE'] as const).filter(action => !canDo(equipment, orgA, action))).toEqual([])
+  expect((['CHANGE_WIFI', 'RESUME_INSTALL', 'INSTALL', 'ADD_PROBE', 'READ_NOW', 'REMOVE_PROBE', 'REPLACE_BOX', 'REPORT', 'DIAGNOSE'] as const).filter(action => !canDo(equipment, orgA, action))).toEqual([])
   expect((['CONFIGURE', 'RENAME', 'UPGRADE', 'CALIBRATE', 'TROUBLESHOOT'] as const).filter(action => canDo(equipment, orgA, action))).toEqual([])
   // 别家公司能做的不算
   expect(canDo(equipment, orgB, 'ADD_PROBE')).toBe(false)

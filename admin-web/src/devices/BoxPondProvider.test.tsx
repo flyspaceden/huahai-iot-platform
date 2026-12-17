@@ -2,13 +2,13 @@
 import { act, render } from '@testing-library/react'
 import { usePondApi } from '../AdminPondContext'
 import { boxDetail, ids } from '../test/devicesMock'
-import BoxPondProvider from './BoxPondProvider'
+import BoxPondProvider, { useBoxPondStopped } from './BoxPondProvider'
 
 const api = vi.hoisted(() => ({ mode: 'api', read: vi.fn(), mutate: vi.fn() }))
 vi.mock('../api', () => ({ adminApi: api }))
 
-let pond: ReturnType<typeof usePondApi>
-function Probe() { pond = usePondApi(); return null }
+let pond: ReturnType<typeof usePondApi>, stopped: boolean
+function Probe() { pond = usePondApi(); stopped = useBoxPondStopped(); return null }
 const view = (detail = boxDetail()) => <BoxPondProvider detail={detail}><Probe /></BoxPondProvider>
 const reasonCode = (code: string) => expect.objectContaining({ reasonCode: code })
 const other = () => boxDetail({ box: { ...boxDetail().box, device_id: ids.otherBox, gateway_id: ids.otherBox } })
@@ -49,11 +49,24 @@ it('权限变了：马上停，资料重新读过才能接着用', async () => {
     window.dispatchEvent(new Event('huahai-permissions-changed'))
     expect(() => before.assert()).toThrow()
   })
-  expect(pond.context?.unit).toBeNull()
-  await expect(pond.read('/gateways/g/configuration')).rejects.toEqual(reasonCode('POND_REQUIRED'))
+  await expect(pond.read('/gateways/g/configuration')).rejects.toEqual(reasonCode('POND_CONTEXT_CHANGED'))
   expect(api.read).not.toHaveBeenCalled()
   rerender(view())
   await expect(pond.read('/gateways/g/configuration')).resolves.toEqual({ ok: true })
+})
+
+it('请求回 403：停住以后 unit 仍在，重新读过资料就恢复', async () => {
+  const { rerender } = render(view())
+  api.read.mockRejectedValueOnce({ status: 403, reasonCode: 'ROLE_FORBIDDEN' })
+  await act(() => expect(pond.read('/gateways/g/configuration')).rejects.toEqual(reasonCode('ROLE_FORBIDDEN')))
+  expect([stopped, pond.context?.unit?.unit_id, pond.context?.canWrite, pond.context?.isCurrent()]).toEqual([true, ids.unit, false, false])
+  await expect(pond.mutate('/gateways/g/configuration', 'POST', {})).rejects.toEqual(reasonCode('POND_CONTEXT_CHANGED'))
+  expect(api.mutate).not.toHaveBeenCalled()
+  const scopeKey = pond.context?.scopeKey
+  rerender(view())
+  expect([stopped, pond.context?.canWrite, pond.context?.isCurrent()]).toEqual([false, true, true])
+  // 范围换新，按范围读资料的旧组件才会自己重读
+  expect(pond.context?.scopeKey).not.toBe(scopeKey)
 })
 
 it('塘停用了只能看；没装的盒子没有塘', async () => {

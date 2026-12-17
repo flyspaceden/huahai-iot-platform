@@ -129,7 +129,7 @@ export type InstallBundle = BoxModel & { bundle_id: string; version: string; /**
 /** 插上来的盒子登记过没有。REGISTERED：别家的或没权限看的，别的什么都不给。 */
 export type BoxLookup =
   | { state: 'NEW' | 'SCRAPPED' | 'REGISTERED' }
-  | { state: 'IN_PROGRESS_MINE'; session_id: string }
+  | { state: 'IN_PROGRESS_MINE'; session_id: string; unit_id: string; unit_name: string }
   | { state: 'IN_PROGRESS_OTHER'; actor_name: string | null; expires_at: string }
   | { state: 'RESTARTABLE'; session_id: string; name: string; unit_id: string; unit_name: string }
   | { state: 'INSTALLED'; gateway_id: string; name: string; place: string }
@@ -139,19 +139,26 @@ export type BoxLookup =
 /* —— 探头型号、平台运维 —— */
 export type AddressProfile = 'LD758C_ID_0064_V1' | 'LD764C_ID_0064_V2' | 'SOIL5_ID_07D0_V1' | 'HK_TH_ID_000A_V1'
 /** 型号名单比原来多给的几项；address_profile 为空的不能在这里改地址。 */
-export type ModelExtras = { display_name: string | null; use_kind: UseKind | null; factory_address: number | null; address_profile: AddressProfile | null; platform: boolean }
+export type ModelExtras = { display_name: string; use_kind: UseKind | null; factory_address: number | null; address_profile: AddressProfile | null; platform: boolean }
 type ModelSettings = { display_name: string; use_kind: UseKind; factory_address: number | null; address_profile: AddressProfile | null }
 export type PlatformModel = ModelSettings & {
-  template_id: string; version: number; manufacturer: string; model_name: string
-  status: 'LISTED' | 'HIDDEN'; version_lock: number; source_organization_id: string | null; in_use: number
+  template_id: string; version: number; manufacturer: string; model_name: string; hardware_revision: string | null
+  /** 型号全文，和公司发布的那份相同。 */
+  template: Record<string, unknown>
+  status: 'LISTED' | 'HIDDEN'; version_lock: number; source_organization: { id: string; name: string }; in_use: number
+  published_at: string; updated_at: string
 }
 export type NewPlatformModel = ModelSettings & { organization_id: string; template_id: string; version: number }
 export type PlatformModelChanges = Partial<ModelSettings & { status: PlatformModel['status'] }>
 export type ModelRequest = {
-  request_id: string; organization_id: string; organization_name: string | null; actor_name: string | null
-  manufacturer: string | null; model_name: string; note: string | null
-  status: 'OPEN' | 'DONE' | 'REJECTED'; template_id: string | null; template_version: number | null; created_at: string; version: number
+  request_id: string; organization: { id: string; name: string }; requested_by_name: string
+  /** 厂家、说明没填时是空字符串。 */
+  manufacturer: string; model_name: string; note: string
+  status: 'OPEN' | 'DONE' | 'REJECTED'; template_id: string | null; template_version: number | null
+  created_at: string; handled_at: string | null
 }
+/** 处理完必须带对应的型号，拒绝时不带。 */
+export type ModelRequestSettlement = { status: 'DONE'; template_id: string; template_version: number } | { status: 'REJECTED' }
 type VersionGateway = { gateway_id: string; organization_id: string; name: string; version: string | null }
 export type GatewayVersions = { hardware: string; display_name: string; latest_version: string | null; up_to_date: number; behind: VersionGateway[]; unknown: VersionGateway[] }
 export type PlatformAction = 'RESTART_INSTALL' | 'REISSUE' | 'QUARANTINE' | 'RELEASE' | 'REVOKE' | 'APPROVE' | 'CANCEL_REQUEST' | 'RETIRE_LEGACY'
@@ -218,12 +225,16 @@ export const devicesApi = {
   renameBox: (gatewayId: string, unitId: string | null, name: string, version: number, key: string) =>
     adminApi.mutate<unknown>(withUnit(`/gateways/${id(gatewayId)}/name`, unitId), 'PATCH', { display_name: name, version }, { version, idempotencyKey: key }),
   installBundles: () => adminApi.read<InstallBundle[]>('/gateway-install-bundles'),
-  lookupBox: (unitId: string, body: { uid: string; model: string; session_id?: string }, key: string) =>
+  /** session_id：盒子上写着的接入会话；有旧身份但读不出是哪条会话时，只带 existing_identity。每人 10 分钟 30 次，超过回 429。 */
+  lookupBox: (unitId: string, body: { uid: string; model: string; session_id?: string; existing_identity?: boolean }, key: string) =>
     adminApi.mutate<BoxLookup>(withUnit('/gateway-onboardings/lookup', unitId), 'POST', body, { idempotencyKey: key }),
   /** 只能在原来那口塘重新开始；返回新的安装记录。 */
   restartInstall: (sessionId: string, unitId: string, body: { display_name: string; install_position?: string }, key: string) =>
     adminApi.mutate<OnboardingSession>(withUnit(`/gateway-onboardings/${id(sessionId)}/restart?initial=true`, unitId), 'POST', body, { idempotencyKey: key }),
 
+  /** 这家公司提过的登记。 */
+  companyModelRequests: (org: string) => adminApi.read<{ items: ModelRequest[] }>('/sensor-model-requests?organization_id=' + id(org)),
+  /** 同一型号还有没处理的登记时，返回原来那一条。 */
   requestModel: (body: { organization_id: string; manufacturer?: string; model_name: string; note?: string }, key: string) =>
     adminApi.mutate<ModelRequest>('/sensor-model-requests', 'POST', body, { idempotencyKey: key }),
 
@@ -232,9 +243,9 @@ export const devicesApi = {
   addPlatformModel: (body: NewPlatformModel, key: string) => adminApi.mutate<PlatformModel>('/device-platform/sensor-models', 'POST', body, { idempotencyKey: key }),
   patchPlatformModel: (model: Pick<PlatformModel, 'template_id' | 'version' | 'version_lock'>, changes: PlatformModelChanges, key: string) =>
     adminApi.mutate<PlatformModel>(modelPath(model.template_id, model.version), 'PATCH', { ...changes, version_lock: model.version_lock }, { version: model.version_lock, idempotencyKey: key }),
-  modelRequests: () => adminApi.read<{ items: ModelRequest[] }>('/device-platform/sensor-model-requests'),
-  settleModelRequest: (request: Pick<ModelRequest, 'request_id' | 'version'>, body: { status: 'DONE' | 'REJECTED'; template_id?: string; template_version?: number }, key: string) =>
-    adminApi.mutate<ModelRequest>('/device-platform/sensor-model-requests/' + id(request.request_id), 'PATCH', { ...body, version: request.version }, { version: request.version, idempotencyKey: key }),
+  modelRequests: (status?: ModelRequest['status']) => adminApi.read<{ items: ModelRequest[] }>('/device-platform/sensor-model-requests' + (status ? '?status=' + status : '')),
+  settleModelRequest: (requestId: string, body: ModelRequestSettlement, key: string) =>
+    adminApi.mutate<ModelRequest>('/device-platform/sensor-model-requests/' + id(requestId), 'PATCH', body, { idempotencyKey: key }),
   gatewayVersions: () => adminApi.read<GatewayVersions[]>('/device-platform/gateway-versions'),
   platformGateways: ({ q, problem, cursor }: { q?: string; /** 只看没装完的和离线的 */ problem?: boolean; cursor?: string } = {}) => {
     const query = new URLSearchParams({ ...(q ? { q } : {}), ...(problem ? { problem: 'true' } : {}), ...(cursor ? { cursor } : {}) })
@@ -252,11 +263,11 @@ export function useDeviceAccess(farm: ReadonlySet<string>): DeviceAccess {
   return useMemo(() => ({ functions, farm }), [functions, farm])
 }
 export type DeviceAction = NextAction | NoticeAction
-  | 'ADD_BOX' | 'MOVE_BOX' | 'FINISH_ORDER' | 'REPORT' | 'MOVE_PROBE' | 'CHANGE_ADDRESS' | 'CALIBRATE'
+  | 'ADD_BOX' | 'CHANGE_WIFI' | 'MOVE_BOX' | 'FINISH_ORDER' | 'REPORT' | 'MOVE_PROBE' | 'CHANGE_ADDRESS' | 'CALIBRATE'
   | 'CONFIGURE' | 'RENAME' | 'UPGRADE' | 'REGISTER' | 'CORRECT' | 'VOID' | 'REVIEW_CHANGE' | 'CONTROL_PAUSE' | 'CONTROL_RECONFIRM'
 const REPLACE = { backend: ['gateway:create'], farm: ['collection.transfer', 'collection.deploy'] }
 const NEEDS: Record<Exclude<DeviceAction, 'TROUBLESHOOT' | 'DIAGNOSE' | 'REVIEW'>, { backend?: string[]; farm?: string[] }> = {
-  ADD_BOX: { backend: ['gateway:create'] }, RESUME_INSTALL: { backend: ['gateway:create'] },
+  ADD_BOX: { backend: ['gateway:create'] }, CHANGE_WIFI: { backend: ['gateway:create'] }, RESUME_INSTALL: { backend: ['gateway:create'] },
   ADD_PROBE: { backend: ['sensor:create'] }, READ_NOW: { backend: ['sensor:create'] }, CHANGE_ADDRESS: { backend: ['sensor:create'] },
   INSTALL: { farm: ['collection.deploy'] }, MOVE_BOX: { farm: ['collection.deploy'] }, RETIRE_BOX: { farm: ['collection.deploy'] }, FINISH_ORDER: { farm: ['collection.deploy'] },
   MOVE_PROBE: { farm: ['collection.transfer'] }, REMOVE_PROBE: { farm: ['collection.transfer'] }, RESEND: { farm: ['collection.transfer'] },
@@ -290,7 +301,7 @@ const subscribeDevice = (listener: () => void) => {
   return () => { window.removeEventListener(DEVICE_EVENT, listener); window.removeEventListener('popstate', listener) }
 }
 /** 别的页面带来的参数，换页时去掉，免得落到错的塘或盒子上。 */
-const PAGE_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'replace', 'device_station', 'device_pond', 'install']
+const PAGE_KEYS = ['base_id', 'station_id', 'unit_id', 'gateway_id', 'device_id', 'replace', 'order_id', 'device_station', 'device_pond', 'install']
 function visit(workspace: string, params: Record<string, string | undefined>, replace: boolean) {
   const query = new URLSearchParams(window.location.search), samePage = query.get('workspace') === workspace
   for (const key of PAGE_KEYS) query.delete(key)
@@ -303,6 +314,6 @@ function visit(workspace: string, params: Record<string, string | undefined>, re
 }
 /** 打开一台盒子；null 回到设备列表。replace：不留下历史记录。 */
 export const openDevice = (deviceId: string | null, replace = false) => visit(deviceId ? 'device' : 'devices', { device_id: deviceId ?? undefined }, replace)
-/** 去加盒子、加探头。replace 参数是要被换掉的旧盒子。 */
-export const openInstall = (page: 'add-box' | 'add-probe', params: { station_id?: string; unit_id?: string; device_id?: string; replace?: string } = {}) => visit(page, params, false)
+/** 去加盒子、加探头、加气象站。replace 参数是要被换掉的旧盒子，order_id 是换新时要一起做完的维修单。 */
+export const openInstall = (page: 'add-box' | 'add-probe' | 'add-weather', params: { station_id?: string; unit_id?: string; device_id?: string; replace?: string; order_id?: string } = {}) => visit(page, params, false)
 export const useOpenDeviceId = () => useSyncExternalStore(subscribeDevice, () => new URLSearchParams(window.location.search).get('device_id') ?? '')
