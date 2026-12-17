@@ -170,13 +170,17 @@ describe('红点上浮与权限隐藏', () => {
     expect(screen.queryByRole('link', { name: '新增网关接入' })).not.toBeInTheDocument()
   })
 
-  it('加盒子 / 加探头与原“新增网关接入”“接入新传感器”同一权限', () => {
+  it('加盒子、加探头、加气象站只认能新增的权限；只能看的人没有', () => {
     const boxOnly = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'gateway:create'], route_permissions: [route('/gateway-onboardings', 'POST', 'gateway:create')] } as FunctionAccess
     expect(adminPageAllowed('add-box', boxOnly)).toBe(true)
     expect(adminPageAllowed('add-probe', boxOnly)).toBe(false)
     const probeOnly = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'sensor:create'], route_permissions: [route('/sensors', 'POST', 'sensor:create')] } as FunctionAccess
     expect(adminPageAllowed('add-probe', probeOnly)).toBe(true)
     expect(adminPageAllowed('add-box', probeOnly)).toBe(false)
+    const initialOnly = { ...probeOnly, route_permissions: [route('/sensor-initializations', 'POST', 'sensor:create')] } as FunctionAccess
+    for (const page of ['add-probe', 'add-weather'] as const) expect(adminPageAllowed(page, initialOnly)).toBe(true)
+    const viewer = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'gateway:read', 'sensor:read'], route_permissions: [route('/gateway-onboardings', 'GET', 'gateway:read'), route('/sensor-model-templates', 'GET', 'sensor:read')] } as FunctionAccess
+    for (const page of ['add-box', 'add-probe', 'add-weather'] as const) expect(adminPageAllowed(page, viewer)).toBe(false)
   })
 
   it('尚未核实上下文时没有菜单，之后按当前权限过滤并保留高亮', () => {
@@ -243,6 +247,16 @@ describe('链接与旧地址', () => {
     }
     expect(initialAdminPage('?workspace=made-up')).toBe('overview')
     expect(initialAdminPage('?workspace=https%3A%2F%2Fevil.test')).toBe('overview')
+  })
+
+  it('盒子页和平台运维三页不在菜单里，按地址能打开；盒子页高亮“设备中心”，运维三页只给平台人员', () => {
+    for (const page of ['device', 'add-weather', 'probe-models', 'app-versions', 'access-check'] as const) {
+      expect(initialAdminPage('?workspace=' + page)).toBe(page)
+      expect(adminNavGroups.flatMap(group => group.entries).some(([key]) => key === page)).toBe(false)
+    }
+    for (const page of ['probe-models', 'app-versions', 'access-check'] as const) expect([adminPageAllowed(page, undefined, true), adminPageAllowed(page, undefined, false)]).toEqual([true, false])
+    render(<AdminSidebar page="device" />)
+    expect(within(nav()).getByRole('link', { name: '设备中心' })).toHaveAttribute('aria-current', 'page')
   })
 
   it('首页组里有基地大屏外链（有大屏权限时）', () => {
