@@ -589,7 +589,7 @@ it('停用基地重读到盒子：按钮换成“知道了”，焦点还在框�
   await waitFor(() => expect(stop).toBeEnabled())
   base.units = [unit(1, { boxes: [boxOn(1)] })]
   stop.focus(); fireEvent.click(stop)
-  expect(await within(dialog).findByRole('button', { name: '知道了' })).toHaveFocus()
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: '知道了' })).toHaveFocus())
 })
 
 it('建塘时别人刚加了分组：补出分组让人选，填过的还在', async () => {

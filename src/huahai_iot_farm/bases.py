@@ -6,6 +6,7 @@
 from . import device_board
 from . import pond_map_service as maps
 from .repository import fail
+from .weather_points import MAX_POINTS
 
 BASE_FIELDS = ("station_id", "station_code", "name", "status", "version",
                "province", "city", "district", "address_detail")
@@ -191,12 +192,15 @@ def detail(tx, station_id) -> dict:
         fail()
     devices = _devices(tx)
     boxes = _boxes(devices)
+    # 登记行的 FULL 可能过时（人自己换进去了、来源有了空位），所以还要看来源现在的内容
     weather = tx.one(
-        """SELECT coalesce((SELECT cardinality(observed_point_ids) FROM farm.alert_weather_sources
-              WHERE organization_id=%s AND station_id=%s),0) AS n,
-            EXISTS(SELECT 1 FROM farm.alert_weather_auto_points
-              WHERE organization_id=%s AND station_id=%s AND state='FULL') AS is_full""",
-        (tx.org, station_id, tx.org, station_id),
+        """SELECT cardinality(s.observed_point_ids) AS n,
+            cardinality(s.observed_point_ids)>=%s AND EXISTS(
+              SELECT 1 FROM farm.alert_weather_auto_points a
+              WHERE a.organization_id=s.organization_id AND a.station_id=s.station_id
+                AND a.state='FULL' AND a.point_id<>ALL(s.observed_point_ids)) AS is_full
+        FROM farm.alert_weather_sources s WHERE s.organization_id=%s AND s.station_id=%s""",
+        (MAX_POINTS, tx.org, station_id),
     ) if "iot.weather.read" in tx.permissions() else None
     cameras, watched = _cameras(tx, station_id, units)
     return {
