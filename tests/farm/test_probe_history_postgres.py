@@ -19,8 +19,10 @@ from test_koi_fast_series_045_postgres import store
 from test_pond_maps_postgres import isolated_scene, maps_scene
 from test_sensor_initialization_postgres import PREFIX, data
 
+from huahai_iot.sensor_configuration import Template
 from huahai_iot_admin import screen_ponds
 from huahai_iot_admin.farm_read import FarmIotReader
+from huahai_iot_admin.sensor_catalog import canonical_template, template_sha256
 from huahai_iot_farm import alert_cases, history_projection, koi_board, probe_history
 from huahai_iot_farm import collection_repository as repo
 from huahai_iot_farm.repository import Tx
@@ -442,6 +444,53 @@ def test_published_channel_follows_the_probe_to_its_new_box(b, no_index):
     assert refs == [{"gateway_id": old, "channel_id": refs[0]["channel_id"]}]  # 发布的配置不动
 
 
+def test_published_channel_follows_the_probe_back_to_its_first_box(swapped, no_index):
+    """甲 → 乙 → 甲：回到甲以后是新的通道编号，仍接着显示。"""
+    s, b = swapped, swapped.b
+    refs = [{"gateway_id": s.source, "channel_id": ref_of(b, s.source, s.sensor)}]
+    move(b, s.sensor, s.source, s.base + 70 * MINUTE)
+    assert ref(b, s.source, s.sensor) != refs[0]
+    put(b, s.source, datetime.now(UTC), "6.5", s.sensor)
+    assert (s.source, "6.5") in screen(b, b.ua, refs)[0]
+
+
+def test_two_depths_of_one_probe_never_follow_each_other(b):
+    """一只探头两个深度测同一项：只发布了浅的，换不换盒都不带出深的。"""
+    first = canonical_template(b.template)
+    [output] = first["outputs"]
+    deep = {**first, "template_id": "depth-" + uuid4().hex[:8], "outputs": [output, {**output, "channel_key": "deep"}]}
+    with b.owner() as c:
+        model = Template.model_validate(deep)
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "INSERT INTO iot.sensor_template_versions(organization_id,template_id,version,manufacturer,model_name,"
+            "protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
+            "source_draft_id,published_by) SELECT organization_id,%s,version,manufacturer,'两个深度',protocol_type,"
+            "%s,%s,evidence_snapshot,sample_frames_snapshot,source_draft_id,published_by "
+            "FROM iot.sensor_template_versions WHERE organization_id=%s AND template_id=%s",
+            (deep["template_id"], Jsonb(canonical_template(model)), template_sha256(model), b.org,
+             b.template.template_id),
+        )
+    probe = b.probe(b.ua, 1, template=canonical_template(model))
+    [shallow] = probe["channels"]
+    probe["channels"] = [shallow, {**shallow, "channel_id": "ch-" + uuid4().hex, "channel_key": "deep"}]
+    old = b.add()
+    data(b.save(old, [probe]))
+    sensor = b.physical(old, probe["asset_id"])
+    refs = Jsonb([{"gateway_id": old, "channel_id": shallow["channel_id"]}])
+
+    def followed():
+        sql = "SELECT channel_id FROM farm.screen_followed_channels(%s,%s)"
+        return [row["channel_id"] for row in b.run(lambda tx: tx.all(sql, (b.ua, refs)))]
+
+    assert followed() == []
+    new = fresh(b)
+    online(b, new)
+    data(start(b, old, new), 201)
+    channels = {c["channel_key"]: c["channel_id"] for c in device(b, new, sensor)["devices"][0]["channels"]}
+    assert len(channels) == 2 and followed() == [channels[shallow["channel_key"]]]
+
+
 def test_published_channel_does_not_follow_to_another_pond(b, no_index):
     base = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=2)
     source, [sensor] = b.filled(1)
@@ -484,6 +533,7 @@ def test_following_needs_the_right_to_see_the_pond(swapped):
 
 def ref_of(b, gateway, sensor):
     return b.sql(
-        "SELECT channel_id FROM farm.sensor_channel_instances WHERE gateway_id=%s AND physical_asset_id=%s",
+        "SELECT channel_id FROM farm.sensor_channel_instances WHERE gateway_id=%s AND physical_asset_id=%s "
+        "ORDER BY created_at LIMIT 1",
         (gateway, sensor),
     )[0]["channel_id"]

@@ -107,7 +107,7 @@ RETURNS TABLE(gateway_id uuid, channel_id text)
   CROSS JOIN LATERAL (SELECT coalesce(max(q.valid_until) FILTER (WHERE q.gateway_id = old.gateway_id
       AND q.technical_asset_id = old.technical_asset_id), min(q.valid_from)) AS at
     FROM farm.sensor_installation_periods q WHERE q.physical_asset_id = h.id AND q.version = h.timeline_version) gone
-  WHERE farm.can_read_unit(target) AND new.gateway_id <> old.gateway_id
+  WHERE farm.can_read_unit(target) AND (new.gateway_id, new.channel_id) <> (old.gateway_id, old.channel_id)
     AND farm.collection_pond_assignment(new.gateway_id, now()) ->> 'unit_id' = target::text
     AND farm.collection_pond_assignment(old.gateway_id, gone.at - interval '1 millisecond') ->> 'unit_id' = target::text
 $$;
