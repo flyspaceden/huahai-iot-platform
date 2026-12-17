@@ -93,7 +93,7 @@ type Reading = { channel_id: string; metric_code: number; label: string; referen
 //        三个都返回 { change_id: string|null, boxes: [{ gateway_id, saved: boolean, pending_reason: string|null }] }
 // 换新   POST /device-replacements { client_command_id, old_gateway_id, new_gateway_id, old_disposition: 'DETACHED'|'SCRAPPED', order_id? }
 //        GET /device-replacements/{id}；POST …/{id}/continue；POST …/{id}/cancel
-//        都返回 { replacement_id, state: 'OPEN'|'DONE'|'CANCELLED', old_gateway_id, new_gateway_id, steps: [{ code, label, done }], blocked: {code, text}|null, pending_reason: string|null /* 做完了，但有盒子还没收到新设置 */ }
+//        都返回 { replacement_id, state: 'OPEN'|'DONE'|'CANCELLED', old_gateway_id, new_gateway_id, steps: [{ code, label, done }], blocked: {code, text}|null, pending_reason: string|null /* 做完了，但有盒子还没收到新设置；能直接显示的中文短句 */, old_disposition: 'DETACHED'|'SCRAPPED' }
 
 // 后台
 // PATCH /gateways/{gateway_id}/name[?unit_id=]   { display_name, version }
@@ -271,7 +271,7 @@ type Reading = { channel_id: string; metric_code: number; label: string; referen
 - Produces: `farm.collection_box_configuration_gap(uuid) RETURNS jsonb {remove, add, expected_revision, bus_ids}`；`admin_rpc.box_change_save(...)`（B §5.2）；`box_changes.sync(actor, org, gateway_id, change_ids: list[UUID], base: BaseSettings | None) -> {saved, revision, pending_reason}`；后台码 `sensor:move`；`POST …/configuration-syncs`。
 - Produces: 后台 `POST /gateways/{gateway_id}/address-changes/{change_id}/apply?unit_id=` → `{ revision }`，权限 `sensor:create`：这次改地址已经核实成功、还没存进设置时，只把这一只探头的 `address` 换成新的、`binding_revision + 1`，别的一律不动；重复调用返回同一版。设计稿第 11 节给了设备员改地址，没有它设备员写完探头存不进设置。
 
-- [ ] **Step 1: 写失败的测试：** 差额 = 设置里有但没装的去掉 + 指定换盒的加上；提交内容多一只或少一只都被拒；有人在设置里删过的探头不会被加回来；没有旧设置时能存“没有探头”的设置，ED1 一路、ED2 两路，盒子程序的 `strict_snapshot_validate` 收；一次加 5 只只多一版；一台盒子同时挪走两只能存；盒子不在塘里时差额为空；只有“探头换盒”的设备员能存，不能借它改间隔、停用、换型号；被单独关过或开过“探头换盒”的人，`sensor:move` 跟着一样；“加探头”带上 `gateway:read`；改地址没核实成功、设置里旧地址已经变了、或想顺带改别的，`apply` 都被拒；改址记录必须晚于盒子当前设置版本、新地址没有被别的探头用，免得把别的探头的改址记录套到这只上。
+- [ ] **Step 1: 写失败的测试：** 差额 = 设置里有但没装的去掉 + 指定换盒的加上；提交内容多一只或少一只都被拒；有人在设置里删过的探头不会被加回来；没有旧设置时能存“没有探头”的设置，ED1 一路、ED2 两路，盒子程序的 `strict_snapshot_validate` 收；一次加 5 只只多一版；一台盒子同时挪走两只能存；盒子不在塘里时差额为空；只有“探头换盒”的设备员能存，不能借它改间隔、停用、换型号；被单独关过或开过“探头换盒”的人，`sensor:move` 跟着一样；“加探头”带上 `gateway:read`；改地址没核实成功、设置里旧地址已经变了、或想顺带改别的，`apply` 都被拒；改址记录必须晚于盒子当前设置版本、新地址没有被别的探头用，免得把别的探头的改址记录套到这只上。改址记录的读取要多返回 `config_revision`（表里已有这一列），网页靠它等于 `desired_revision` 认“上次没做完的”。
 - [ ] **Step 2: 实现** B §5.2、§8.2。保存核心从库里当前的 `sensor_initial_save_core` 生成。旧字段 `pending_changes`、旧接口 `configuration-plan/imports` 保留。
 - [ ] **Step 3: 跑 `test_collection_configuration.py`、`test_gateway_multi_bus_131_postgres.py`、`test_sensor_initialization_postgres.py`、`tests/admin/test_sensor_config_*.py` → PASS。提交** `feat(collection): 换过探头的设置能一次发到盒子`
 
