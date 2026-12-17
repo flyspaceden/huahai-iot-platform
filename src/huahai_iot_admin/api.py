@@ -2029,6 +2029,14 @@ def create_admin_app(
             write_dependency=write_dependency, success=_success, api_error=AdminApiError,
         )
 
+    if callable(getattr(repo, "_protected_rpc", None)):
+        from .device_platform_api import install_device_platform_routes
+        install_device_platform_routes(
+            app, repository=repo, clock=clock, authenticated_dependency=authenticated_dependency,
+            write_dependency=write_dependency, success=_success, api_error=AdminApiError,
+            record_event=record_event,
+        )
+
     install_mqtt_admin_routes(
         app,
         repository=MqttAdminRepository(repo),
