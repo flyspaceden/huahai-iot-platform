@@ -49,7 +49,7 @@ class FakeTx:
         return {device_board.COMPANY_VIEW}
 
     def all(self, sql, params=()):
-        assert "farm.device_work_orders" in sql, sql
+        assert "farm.device_work_orders" in sql or "farm.sensor_platform_models" in sql, sql
         return []
 
 

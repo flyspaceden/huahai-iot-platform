@@ -232,9 +232,19 @@ def _probe_address(installation):
 
 
 def _use_kinds(tx, probes):
-    """{探头编号: WATER|SOIL|WEATHER}，不在平台型号名单里的不给。
-    名单来自 farm.sensor_platform_models()（迁移 139），那个函数合入前先都不给。"""
-    return {}
+    """{探头编号: WATER|SOIL|WEATHER}，型号编号和版本都要对上；不在平台型号名单里的不给。
+    名单里已不列出的型号也算：在用的探头还要认。"""
+    if not probes:
+        return {}
+    kinds = {
+        (row["template_id"], row["version"]): row["use_kind"]
+        for row in tx.all("SELECT template_id,version,use_kind FROM farm.sensor_platform_models()")
+    }
+    found = {}
+    for probe in probes:
+        template = (probe.device or {}).get("template") or {}
+        found[probe.device_id] = kinds.get((template.get("template_id"), template.get("version")))
+    return found
 
 
 def devices(tx, *, now=None, unit_id=None, include_scrapped=False):

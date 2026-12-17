@@ -548,3 +548,31 @@ def test_moved_or_detached_probe_no_longer_affects_the_old_box(collection_scene)
     assert shown() == (False, source, "NO_PROBE", "NO_PROBE")
     probe = row(board(c), sensor)
     assert (probe["state"], probe["attention"], probe["next_action"]) == ("NO_DATA", False, None)
+
+
+def test_probe_use_kind_follows_the_platform_model_list(collection_scene):
+    c = collection_scene
+    c.deploy(c.gateways[0])
+    sensor = str(c.register()["physical_asset_id"])
+    assert row(board(c), sensor)["use_kind"] is None  # 不在名单里
+
+    def listed(version, kind):
+        with c.s.owner() as owner:
+            owner.execute("SET LOCAL session_replication_role=replica")  # 只为造数：跳过草稿和发布人外键
+            owner.execute("DELETE FROM iot.sensor_template_platform WHERE template_id='synthetic-collection'")
+            if version is None:
+                return
+            owner.execute(
+                "INSERT INTO iot.sensor_template_platform(template_id,version,source_organization_id,manufacturer,"
+                "model_name,protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
+                "source_draft_id,published_by,published_at,display_name,use_kind,status,updated_by)"
+                " VALUES('synthetic-collection',%s,%s,'合成厂家','合成型号','MODBUS_RTU','{}',%s,'[]','[]',"
+                "gen_random_uuid(),gen_random_uuid(),now(),'合成探头',%s,'HIDDEN',gen_random_uuid())",
+                (version, c.s.ids["org"], "a" * 64, kind),
+            )
+
+    listed(2, "SOIL")
+    assert row(board(c), sensor)["use_kind"] is None  # 版本对不上
+    listed(1, "WATER")  # 已不列出的型号，在用的探头仍认
+    assert row(board(c), sensor)["use_kind"] == "WATER"
+    listed(None, None)
