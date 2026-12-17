@@ -51,7 +51,7 @@ export default function BoxWifiDialog({ device, onClose, onDone }: { device: Dev
   const [busy, setBusy] = useState(false)
   const alive = useRef(true), serial = useRef<GatewaySerial | null>(null)
   useEffect(() => { alive.current = true; return () => { alive.current = false; void serial.current?.close() } }, [])
-  const blocked = !GatewaySerial.supported() ? '请在电脑上用 Chrome 或 Edge 打开后台，再连接盒子。' : !device.unit_id ? '这台盒子没装，先装到塘或地块再改 WiFi。' : ''
+  const blocked = !GatewaySerial.supported() ? '请在电脑上用 Chrome 或 Edge 打开后台，再连接盒子。' : !device.unit_id ? '这台盒子没装，先装好再改 WiFi。' : ''
   const formId = 'box-wifi-form'
 
   async function submit(event?: FormEvent) {
