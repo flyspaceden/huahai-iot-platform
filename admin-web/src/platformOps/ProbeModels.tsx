@@ -1,5 +1,5 @@
 // 探头型号：公司提的在最上面，中间是平台名单，下面是各公司自己加的，没核对完的草稿收在最后。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { pickCompany, rememberedCompany, switchCompany, useMyCompanies, useSelectedCompanyId, useUnsavedGuard } from '../companySelection'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill, Select, Table } from '../design'
 import { day, when } from '../devices/box/Line'
@@ -10,7 +10,7 @@ import type { ProtocolMetric } from '../types'
 import { useCommand } from '../useCommand'
 import { AddToList, EditModel } from './ModelForm'
 import { NewModel, type NewModelStart } from './NewModel'
-import { draftGroups, measures, modelKey, modelText, readCatalog, readMetrics, USE_KINDS, type CompanyCatalog, type CompanyModel } from './ops.api'
+import { draftGroups, draftName, measures, modelKey, modelText, readCatalog, readMetrics, USE_KINDS, type CompanyCatalog, type CompanyModel } from './ops.api'
 import './ops.css'
 
 type Loaded = { models: PlatformModel[]; requests: ModelRequest[]; metrics: ProtocolMetric[] }
@@ -22,7 +22,7 @@ export function ProbeModels({ userId }: { userId?: string }) {
   const org = pickCompany(mine.companies, selected, rememberedCompany(userId))
   const [data, setData] = useState<Loaded | null>(null), [error, setError] = useState(''), [revision, setRevision] = useState(0)
   const [starting, setStarting] = useState<NewModelStart | null>(null), [opened, setOpened] = useState<Opened | null>(null), [notice, setNotice] = useState('')
-  const metrics = useRef<ProtocolMetric[] | null>(null)
+  const metrics = useRef<ProtocolMetric[] | null>(null), draftView = useRef<DraftView>({ org: '', open: new Set(), last: null })
   useEffect(() => {
     let live = true
     setError('')
@@ -59,7 +59,7 @@ export function ProbeModels({ userId }: { userId?: string }) {
         { key: 'in_use', title: '在用', width: 90, render: row => `${row.in_use} 只` },
         { key: 'edit', title: '操作', width: 80, render: row => <Button size="sm" variant="text" aria-label={`改：${row.display_name}`} onClick={() => open({ kind: 'EDIT', model: row })}>改</Button> },
       ]} />
-      <CompanyModels org={org} userId={userId} mine={mine} revision={revision} data={data} onAdd={model => open({ kind: 'ADD', model })} onDraft={draftId => begin({ org, draftId })} />
+      <CompanyModels org={org} userId={userId} mine={mine} revision={revision} data={data} onAdd={model => open({ kind: 'ADD', model })} draftView={draftView.current} onDraft={draftId => begin({ org, draftId })} />
     </>}
     {opened?.kind === 'REQUEST' && data && <HandleRequest request={opened.request} models={data.models} onNew={() => begin({ org: opened.request.organization.id, request: opened.request })} onClose={close} onDone={done} />}
     {opened?.kind === 'EDIT' && <EditModel key={modelKey(opened.model)} model={opened.model} onClose={close} onDone={done}
@@ -69,8 +69,11 @@ export function ProbeModels({ userId }: { userId?: string }) {
   </section>
 }
 
-function CompanyModels({ org, userId, mine, revision, data, onAdd, onDraft }: {
-  org: string; userId?: string; mine: ReturnType<typeof useMyCompanies>; revision: number; data: Loaded; onAdd: (model: CompanyModel) => void; onDraft: (draftId: string) => void
+/** 草稿哪几层展开着、刚看的是哪一份：看完返回时接着原来的位置。 */
+type DraftView = { org: string; open: Set<string>; last: CompanyCatalog['drafts'][number] | null }
+
+function CompanyModels({ org, userId, mine, revision, data, draftView, onAdd, onDraft }: {
+  org: string; userId?: string; mine: ReturnType<typeof useMyCompanies>; revision: number; data: Loaded; draftView: DraftView; onAdd: (model: CompanyModel) => void; onDraft: (draftId: string) => void
 }) {
   const [loaded, setLoaded] = useState<{ org: string; catalog: CompanyCatalog } | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -94,22 +97,32 @@ function CompanyModels({ org, userId, mine, revision, data, onAdd, onDraft }: {
             <div className="ops-model"><strong>{modelText({ model_name: item.model_name, version: item.template.version })}</strong><span className="devices-muted">{item.manufacturer}</span></div><span>{measures(item.template, data.metrics)}</span>
             <Button size="sm" className="devices-row__action" aria-label={`加到平台名单：${item.model_name}`} onClick={() => onAdd(item)}>加到平台名单</Button></li>)}
         </ul>}
-          {drafts.length > 0 && <Drafts drafts={drafts} onDraft={onDraft} />}</>}
+          {drafts.length > 0 && <Drafts key={org} org={org} drafts={drafts} view={draftView} onDraft={onDraft} />}</>}
   </section>
 }
 
-function Drafts({ drafts, onDraft }: { drafts: CompanyCatalog['drafts']; onDraft: (draftId: string) => void }) {
+function Drafts({ org, drafts, view, onDraft }: { org: string; drafts: CompanyCatalog['drafts']; view: DraftView; onDraft: (draftId: string) => void }) {
+  const root = useRef<HTMLDetailsElement>(null)
+  if (view.org !== org) Object.assign(view, { org, open: new Set(), last: null })
+  useEffect(() => {
+    const last = view.last; view.last = null
+    if (!last) return
+    // 那一份核对完就不在了，停在它那一行
+    const find = (name: string, value: string) => [...root.current!.querySelectorAll<HTMLElement>(`[${name}]`)].find(item => item.getAttribute(name) === value)
+    ;(find('data-draft', last.draft_id) ?? find('data-group', draftName(last)) ?? root.current!.querySelector('summary'))?.focus()
+  }, [])
+  const fold = (name: string) => ({ open: view.open.has(name), onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => { if (event.currentTarget.open) view.open.add(name); else view.open.delete(name) } })
   const open = (item: CompanyCatalog['drafts'][number], time: string) =>
-    <Button size="sm" className="devices-row__action" aria-label={['接着核对：' + item.model_name, time].filter(Boolean).join('，')} onClick={() => onDraft(item.draft_id)}>接着核对</Button>
-  return <details className="ops-drafts"><summary>没核对完 {drafts.length} 份</summary>
+    <Button size="sm" data-draft={item.draft_id} className="devices-row__action" aria-label={['接着核对：' + item.model_name, time].filter(Boolean).join('，')} onClick={() => { view.last = item; onDraft(item.draft_id) }}>接着核对</Button>
+  return <details ref={root} className="ops-drafts" {...fold('')}><summary>没核对完 {drafts.length} 份</summary>
     <ul className="devices-card">{draftGroups(drafts).map(group => {
       const [latest] = group, time = latest.created_at ? when(latest.created_at) : ''
       if (group.length === 1) return <li key={latest.draft_id} className="devices-row">
         <div className="ops-model"><strong>{latest.model_name}</strong><span className="devices-muted">{latest.manufacturer}</span></div><span className="devices-muted ds-num">{time}</span>{open(latest, '')}</li>
-      return <li key={latest.draft_id}><details className="ops-draft-group">
-        <summary><strong>{latest.model_name}</strong><span className="devices-muted ds-num">{group.length} 份{time && `，最近 ${time}`}</span></summary>
+      return <li key={latest.draft_id}><details className="ops-draft-group" {...fold(draftName(latest))}>
+        <summary data-group={draftName(latest)}><strong>{latest.model_name}</strong><span className="devices-muted ds-num">{group.length} 份{time && `，最近 ${time}`}</span></summary>
         <ul>{group.map(item => <li key={item.draft_id} className="devices-row">
-          <span className="ds-num">{item.created_at ? when(item.created_at) : item.draft_id.slice(-8)}</span><span className="devices-muted">{item.manufacturer}</span>{open(item, item.created_at ? when(item.created_at) : item.draft_id.slice(-8))}</li>)}</ul>
+          <span className="ds-num">{item.created_at ? when(item.created_at) : item.draft_id.slice(-8)}</span><span className="devices-muted">{[item.model_name !== latest.model_name && item.model_name, item.manufacturer].filter(Boolean).join(' / ')}</span>{open(item, item.created_at ? when(item.created_at) : item.draft_id.slice(-8))}</li>)}</ul>
       </details></li>
     })}</ul>
   </details>

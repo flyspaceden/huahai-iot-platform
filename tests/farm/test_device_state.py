@@ -69,6 +69,14 @@ OLD_SESSION = session("EXPIRED", left=-HOUR)
          [probe(8 * HOUR)], "ACCESS_STOPPED", "接入凭据已到期，平台不收数据"),
         ({"last_hello_at": NOW - 7 * HOUR, "credential_state": "EXPIRED"}, [probe(8 * HOUR)], "ACCESS_STOPPED",
          "平台现在收不到这台盒子的数据"),
+        # 平台撤销了接入：盒子再断电重启也连不回来，不说离线
+        ({"last_hello_at": NOW - 7 * HOUR, "credential_state": "REVOKED"}, [probe(8 * HOUR)], "ACCESS_STOPPED",
+         "平台停了这台盒子的接入，数据进不来"),
+        # 没装完、从来没有凭据的照旧
+        ({**NEW, "session": session(), "credential_state": "NONE"}, [], "INSTALLING", "装机员正在装"),
+        ({"last_hello_at": NOW - 7 * HOUR, "credential_state": "NONE"}, [probe(8 * HOUR)], "OFFLINE",
+         "7 小时没有联系，先看电源和网络"),
+        ({"deployment": None, "credential_state": "REVOKED"}, [], "NOT_INSTALLED", None),
         # 装成过的盒子，后来又取消或过期一次：按联系时间说，不再是“安装中”
         ({**BARE, "session": OLD_SESSION}, [], "NO_PROBE", "盒子已上线，还没有探头"),
         ({**BARE, "session": session("CANCELLED"), "last_hello_at": NOW - 7 * HOUR}, [], "OFFLINE",

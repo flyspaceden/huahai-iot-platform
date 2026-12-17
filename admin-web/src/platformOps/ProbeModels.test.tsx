@@ -1,6 +1,6 @@
 // 探头型号：公司提的在最上面，处理完公司能选到；补名单资料；新增走 上传 → 核对 → 发布，试读先选盒子。
 import { webcrypto } from 'node:crypto'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ModelRequest, PlatformModel } from '../devices/devices.api'
 import { boxDetail, boxRow, deviceBoard, ids, probeRow, twoBusDetail } from '../test/devicesMock'
 import { companies, metrics, modelRequest, modelTemplate, platformModel, requestId } from '../test/platformOpsMock'
@@ -178,4 +178,22 @@ it('没核对完的排在能用的后面、默认收起；同名的并成一行�
   expect(own.map(item => item.getAttribute('aria-label'))).toEqual(['12-12 10:00', '12-11 10:00', '12-10 10:00'].map(time => `接着核对：同一份说明书，${time}`))
   fireEvent.click(own[1])
   await waitFor(() => expect(api.read).toHaveBeenCalledWith('/sensor-model-templates/drafts/a3'))
+})
+
+it('并成一行的各写自己原来的型号写法；看完一份返回，原来展开的还展开着', async () => {
+  drafts = [['a1', 'PH 200', '2026-12-12T02:00:00Z'], ['a2', 'ph200', '2026-12-11T02:00:00Z'], ['a3', 'PH 200', '2026-12-10T02:00:00Z']].map(([draft_id, model_name, created_at]) => ({ ...draft(ids.org), draft_id, model_name, created_at }))
+  render(<ProbeModels />)
+  fireEvent.click(await screen.findByText('没核对完 4 份'))
+  const group = () => screen.getByText('PH 200').closest('details')!
+  fireEvent.click(screen.getByText('PH 200'))
+  expect(within(group()).getAllByRole('listitem').map(item => item.textContent)).toEqual([expect.not.stringMatching(/ph ?200/i), expect.stringContaining('ph200'), expect.not.stringMatching(/ph ?200/i)])
+  await waitFor(() => expect(group().open).toBe(true))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve)) })
+  press('接着核对：ph200，12-11 10:00')
+  await screen.findByLabelText('资料出处')
+  press('‹ 返回')
+  const back = await screen.findByRole('button', { name: '接着核对：ph200，12-11 10:00' })
+  expect(group().open).toBe(true)
+  expect(screen.getByText('没核对完 4 份').closest('details')!.open).toBe(true)
+  await waitFor(() => expect(back).toHaveFocus())
 })

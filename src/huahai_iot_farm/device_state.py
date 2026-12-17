@@ -89,7 +89,7 @@ def _box_code(box, probes, now) -> str:
         return "ACCESS_STOPPED"
     if not box.deployment:
         return "NOT_INSTALLED"
-    if box.credential_state == "EXPIRED":  # 盒子没坏，不叫人去看电源
+    if box.credential_state in {"EXPIRED", "REVOKED"}:  # 盒子没坏，不叫人去看电源
         return "ACCESS_STOPPED"
     contact = box.last_contact_at
     if contact is None or now - contact > OFFLINE_AFTER:
@@ -122,7 +122,7 @@ def box_state(box, probes, now, *, names=None, shown_notices=None) -> dict:
         text = _install_text(box.session, now)
     elif code == "ACCESS_STOPPED":
         text = "平台停了这台盒子的接入，数据进不来"
-        if box.auth_status not in {"QUARANTINED", "REVOKED"}:
+        if box.auth_status not in {"QUARANTINED", "REVOKED"} and box.credential_state == "EXPIRED":
             text = CREDENTIAL_EXPIRED if box.credential_expires_at else "平台现在收不到这台盒子的数据"
     elif code == "OFFLINE":
         contact = box.last_contact_at

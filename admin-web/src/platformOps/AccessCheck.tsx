@@ -43,6 +43,8 @@ export function AccessCheck() {
   const [items, setItems] = useState<PlatformGateway[] | null>(null), [next, setNext] = useState<string | null>(null)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [notice, setNotice] = useState<{ gatewayId: string; text: string } | null>(null)
   const [opened, setOpened] = useState<Opened | null>(null)
+  // 到期后刚延长的盒子，记延长时的最近联系时间：还没变就是还没连回来，不叫人去看电源
+  const [extended, setExtended] = useState<Record<string, string | null>>({})
   // changes：名单内容每换一次加一，晚到的重读据此作废
   const ticket = useRef(0), changes = useRef(0)
 
@@ -80,29 +82,30 @@ export function AccessCheck() {
       <input type="search" className="ds-control ds-input" aria-label="查盒子" placeholder="机身编号或盒子名称" maxLength={128} value={text} onChange={event => { setText(event.target.value); if (!event.target.value && asked) search('') }} />
       <Button type="submit">查</Button>
     </form>} />
-    {items?.map(item => <GatewayCard key={item.gateway_id} row={item} notice={notice?.gatewayId === item.gateway_id ? notice.text : ''} onOpen={value => { setNotice(null); setOpened(value) }} />)}
+    {items?.map(item => <GatewayCard key={item.gateway_id} row={item} returning={item.gateway_id in extended && extended[item.gateway_id] === item.last_contact_at} notice={notice?.gatewayId === item.gateway_id ? notice.text : ''} onOpen={value => { setNotice(null); setOpened(value) }} />)}
     {error ? <ErrorState message={error} onRetry={() => { void load(asked, items && next ? next : undefined) }} />
       : !items ? <Loading /> : !items.length ? <EmptyState title={asked ? '没有找到这台盒子' : '没有装到一半或离线的盒子'} />
         : next && <Button className="ops-more" loading={busy} onClick={() => { void load(asked, next) }}>再看一些</Button>}
     {row && opened && (opened.show === 'REQUESTS'
       ? <Requests row={row} onClose={close} onAct={(show, requestId) => setOpened({ gatewayId: row.gateway_id, show, requestId })} />
       : <ActionDialog key={opened.show + opened.requestId} row={row} action={opened.show} requestId={opened.requestId} reread={() => reread(row.gateway_id)} onClose={close}
-        onDone={(message, value) => { put(value); setNotice({ gatewayId: value.gateway_id, text: message }); close() }} />)}
+        onDone={(message, value) => { if (opened.show === 'EXTEND' && row.credential_state === 'EXPIRED') setExtended(current => ({ ...current, [row.gateway_id]: value.last_contact_at })); put(value); setNotice({ gatewayId: value.gateway_id, text: message }); close() }} />)}
   </section>
 }
 
-function GatewayCard({ row, notice, onOpen }: { row: PlatformGateway; notice: string; onOpen: (opened: Opened) => void }) {
+function GatewayCard({ row, returning, notice, onOpen }: { row: PlatformGateway; returning: boolean; notice: string; onOpen: (opened: Opened) => void }) {
   const { gateway_id: gatewayId, name, actions } = row, open = (show: Action) => onOpen({ gatewayId, show })
   const menu = [
     ...(row.requests.length ? [{ label: '申请记录', onSelect: () => onOpen({ gatewayId, show: 'REQUESTS' }) }] : []),
     ...IN_MENU.filter(action => actions.includes(action)).map(action => ({ label: ACTIONS[action].label, danger: ACTIONS[action].danger, onSelect: () => open(action) })),
   ]
-  // 到期的盒子连不上是因为凭据，不说离线，也不叫人去看电源
+  // 凭据到期、撤销的盒子连不上不是没电没网，不说离线，也不叫人去看电源
   const expired = row.credential_state === 'EXPIRED' && row.retirement !== 'SCRAPPED'
-  const pills = [expired && 'EXPIRED', expired && row.problem === 'OFFLINE' ? null : row.problem, row.auth_status, row.retirement].flatMap(code => code && PILLS[code] ? [PILLS[code]] : [])
-  // 程序没写完、换密码时平台和盒子对不上的，才真的要插电脑；别的离线多半是没电没网
-  const onSite = row.stopped_at && !row.retirement && (row.stopped_at === 'WRITTEN' || row.requests[0]?.maintenance_required)
-  const hint = onSite ? '要到现场插电脑处理' : row.problem === 'OFFLINE' && !expired ? '先看电源和网络' : ''
+  const revoked = row.credential_state === 'REVOKED' && row.auth_status === 'ACTIVE' && row.problem !== 'INSTALLING'
+  const offline = row.problem === 'OFFLINE' && !expired && !revoked && !returning
+  const pills = [expired && 'EXPIRED', revoked && 'REVOKED', row.problem === 'OFFLINE' && !offline ? null : row.problem, row.auth_status, row.retirement].flatMap(code => code && PILLS[code] ? [PILLS[code]] : [])
+  // 程序没写完的才要插电脑；别的离线多半是没电没网
+  const hint = row.stopped_at === 'WRITTEN' && !row.retirement ? '要到现场插电脑处理' : offline ? '先看电源和网络' : ''
   // 还有旧登记时后端不给隔离
   const retireFirst = row.legacy_sensors.length > 0 && !actions.includes('QUARANTINE') && ['ACTIVE', 'PENDING'].includes(row.auth_status) && row.problem !== 'INSTALLING'
   return <section className="box-card ops-gateway" aria-label={name}>
@@ -119,7 +122,7 @@ function GatewayCard({ row, notice, onOpen }: { row: PlatformGateway; notice: st
     <div className="ops-gateway__foot">
       <Button size="sm" aria-label={`看盒子：${name}`} onClick={() => openCompanyBox(row.organization_id, gatewayId)}>看盒子</Button>
       {actions.includes('EXTEND') && <Button size="sm" aria-label={`${ACTIONS.EXTEND.label}：${name}`} onClick={() => open('EXTEND')}>{ACTIONS.EXTEND.label}</Button>}
-      {row.credential_expires_at && (expired || row.credential_state === 'EXPIRING') && <span>{expiryText(row)}</span>}
+      {row.credential_expires_at && (expired || row.credential_state === 'EXPIRING' || returning && !notice) && <span>{expiryText(row)}</span>}
       {hint && <span>{hint}</span>}
       {retireFirst && <span className="devices-muted">停用旧版登记后才能隔离</span>}
       {row.onboarding?.actor_name && <span className="devices-muted">安装的人：{row.onboarding.actor_name}</span>}
@@ -161,7 +164,7 @@ function ActionDialog({ row, action, requestId, reread, onClose, onDone }: {
     if (!result) return
     const waiting = !requestId && result.gateway.requests.some(item => item.request_id === result.request_id && item.status === 'PENDING_REVIEW')
     const until = result.gateway.credential_expires_at
-    if (action === 'EXTEND' && until) return onDone(`已延长到 ${fullDay(until)}${row.credential_state === 'EXPIRED' ? '，盒子有电有网的话，半分钟左右会连回来' : ''}`, result.gateway)
+    if (action === 'EXTEND' && until) return onDone(`已延长到 ${fullDay(until)}`, result.gateway)
     onDone(waiting ? '已提交，等另一位平台人员批准' : done, result.gateway)
   }
   // 没做成的多半是盒子的情况变了：关掉时重读这一台

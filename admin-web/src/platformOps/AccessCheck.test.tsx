@@ -38,6 +38,24 @@ it('三段标出断在哪；普通离线先看电源和网络，程序没写完�
   expect((await card('正常的盒子')).getByText('停用旧版登记后才能隔离')).toBeInTheDocument()
 })
 
+it('以前有一条没换成凭据的申请，原密码照常能用：离线仍先看电源和网络', async () => {
+  items = [platformGateway({ requests: [platformRequest({ status: 'FAILED', maintenance_required: true })] })]
+  render(<AccessCheck />)
+  const own = await card('3 号塘的盒子')
+  expect(own.getByText('先看电源和网络')).toBeInTheDocument()
+  expect(own.queryByText(/插电脑/)).not.toBeInTheDocument()
+})
+
+it('凭据已撤销的写接入已撤销，不写离线；没装完、没有凭据的照旧', async () => {
+  items = [platformGateway({ credential_state: 'REVOKED', credential_expires_at: null }), platformGateways()[0]]
+  render(<AccessCheck />)
+  const own = await card('3 号塘的盒子')
+  expect(own.getByText('接入已撤销')).toBeInTheDocument()
+  expect(own.queryByText('离线')).not.toBeInTheDocument(); expect(own.queryByText('先看电源和网络')).not.toBeInTheDocument()
+  const half = await card('装到一半的盒子')
+  expect(half.getByText('安装中')).toBeInTheDocument(); expect(half.queryByText('接入已撤销')).not.toBeInTheDocument()
+})
+
 it('按钮只看 actions', async () => {
   items = [platformGateway({ name: '甲', auth_status: 'QUARANTINED', problem: null, actions: ['RELEASE'] }), platformGateway({ gateway_id: ids.otherBox, name: '乙', auth_status: 'REVOKED', problem: null, credential_state: 'REVOKED', credential_expires_at: null, actions: [] }), platformGateways()[2]]
   render(<AccessCheck />)
@@ -186,5 +204,14 @@ it('凭据到期：不写离线，延长一年后显示新到期日；做不了�
   press('延长一年')
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(api.mutate.mock.calls[1][2]).toEqual({ action: 'EXTEND', version: 7, reason: '现场还在用' })
-  expect((await card('3 号塘的盒子')).getByRole('status')).toHaveTextContent('已延长到 2027 年 12 月 17 日')
+  const status = (await card('3 号塘的盒子')).getByRole('status')
+  expect(status.textContent).toBe('已延长到 2027 年 12 月 17 日')
+  const calm = async () => { const now = await card('3 号塘的盒子'); expect(now.queryByText('离线')).not.toBeInTheDocument(); expect(now.queryByText('先看电源和网络')).not.toBeInTheDocument() }
+  await calm()
+  // 还没连回来时重查也不叫人看电源；联系上以后再断的照常说
+  const extended = { ...expired, version: 8, credential_state: 'OK' as const, credential_expires_at: '2027-12-17T02:00:00Z', actions: [] }
+  items = [extended]; search('SN'); await calm()
+  expect((await card('3 号塘的盒子')).getByText('接入凭据 2027 年 12 月 17 日到期')).toBeInTheDocument()
+  items = [{ ...extended, last_contact_at: '2026-12-17T03:00:00Z' }]; search('SN-TEST')
+  expect((await card('3 号塘的盒子')).getByText('先看电源和网络')).toBeInTheDocument()
 })
