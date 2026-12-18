@@ -54,10 +54,18 @@ describe('路由代码按需读取',()=>{
  })
  it('路由下载失败有可操作反馈，不留下空白页',async()=>{
   vi.spyOn(console,'error').mockImplementation(()=>{})
+  // 一读就失败：应用预读和渲染各读一次，若挂着等失败，第二次会绕过替身去读真页面，考的就不是下载失败了
+  vi.doMock('./ScreenWorkspace',()=>{throw new Error('ChunkLoadError')})
   window.history.replaceState(null,'','/screens');await mount();await signedIn()
-  await act(async()=>screenCode.reject(new Error('ChunkLoadError')))
   expect(await screen.findByRole('alert')).toHaveTextContent('页面加载失败')
   expect(screen.getByRole('button',{name:'重新加载页面'})).toBeVisible()
+ })
+ it.each([['probe-models','探头型号'],['app-versions','程序版本'],['access-check','接入排查']])('平台运维页 %s：按地址打开，顶栏“全部公司”，不读管理数据',async(page,title)=>{
+  api.read.mockReturnValue(new Promise(()=>{})) // 三页一打开就读自己的数据，这里只看外壳
+  window.history.replaceState(null,'','/?workspace='+page);await mount();await signedIn()
+  // 每例都重新读一遍全部代码，机器忙时第一页要 1 秒多
+  expect(await screen.findByRole('heading',{level:1,name:title},{timeout:5000})).toBeVisible()
+  expect(screen.getByText('全部公司')).toBeVisible();expect(api.getSnapshot).not.toHaveBeenCalled()
  })
  it('切换时保留导航，迟到的旧路由不会覆盖当前页面',async()=>{
   window.history.replaceState(null,'','/?workspace=approvals');await mount();await signedIn()

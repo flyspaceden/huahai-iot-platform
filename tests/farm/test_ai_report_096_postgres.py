@@ -552,8 +552,10 @@ def test_116_picked_any_matches_096_picked_when_switch_on(s):
     s.c.execute(_strip(UP_116.read_text()))
     _enable_company(s)
     grant2 = _second_grant(s)
-    overlapped = _add_report(s, grant2, s.other, report_created_at="now() + interval '1 minute'")
-    later = _add_report(s, grant2, s.other, start_offset=60, index=3)
+    # 排位看每份授权最早一份报告的时间：两份都要晚于第一家，否则同一时刻，谁在前看随机编号
+    after = "now() + interval '1 minute'"
+    overlapped = _add_report(s, grant2, s.other, report_created_at=after)
+    later = _add_report(s, grant2, s.other, start_offset=60, index=3, report_created_at=after)
     _owner(s.c)
     s.c.execute("SELECT set_config('farm.organization_id',%s,true),set_config('farm.actor_id',%s,true),"
                 "set_config('farm.insurer_id','',true)", (str(s.farm.org), str(s.farmer)))

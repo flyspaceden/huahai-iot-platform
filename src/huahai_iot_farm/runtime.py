@@ -350,6 +350,10 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.koi_fish", "farm.koi_fish_events", "farm.koi_fish_shows", "farm.koi_fish_photos",
             # 迁移 next/102：锦鲤月度养殖报告（列表接口、文件权限、koi-routine 生成任务都读这张表）
             "farm.koi_monthly_reports",
+            # 迁移 next/140：自动算作基地气象的探头（预警评价任务每轮读写）
+            "farm.alert_weather_auto_points",
+            # 迁移 next/144：换一台新盒子的单子（设备清单、盒子页每次都读）
+            "farm.device_replacements",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
@@ -386,10 +390,29 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.device_probe_last_data(uuid[])",
             # 迁移 next/132：设备中心分清盒子“还没装好”和“已上线，待加探头”
             "farm.device_gateway_link(uuid[])",
+            # 迁移 next/134：设备资料一次取齐
+            "farm.device_box_facts(uuid[])", "farm.device_probe_readings(uuid[])",
+            # 迁移 next/135：盒子页的型号、程序、设置版本、校准
+            "farm.device_box_records(uuid)",
+            # 迁移 next/139：平台型号名单（设备清单里探头“用在哪”、改地址方式）
+            "farm.sensor_platform_models()",
+            # 迁移 next/138：没装完的盒子只能装回登记时那口塘
+            "farm.gateway_unfinished_unit(uuid)",
+            # 迁移 next/140：去掉气象测点前，看别的探头还在不在写它
+            "farm.weather_point_in_use(uuid,uuid,text)",
             # 迁移 next/025：探头型号可读名
             "farm.sensor_template_model_names(text[])",
             # 迁移 next/026：盒子报废时隔离网关认证
             "farm.collection_scrap_gateway(uuid,uuid)",
+            # 迁移 next/144：换一台新盒子
+            "farm.device_replacement_allowed()", "farm.device_replacement_rename(uuid)",
+            "farm.screen_followed_channels(uuid,jsonb)",
+            # 迁移 next/143：盒子设置和实际接线差什么
+            "farm.collection_box_configuration_gap(uuid)",
+            # 迁移 next/142：取下只有登记计划的探头时，取它的计划起点和全部通道
+            "farm.collection_probe_plan_span(uuid)",
+            # 迁移 next/146：盒子接入凭据什么时候到期
+            "farm.gateway_credential_expiry()",
             # 迁移 next/045：锦鲤曲线快速读取（结果同 farm.iot_unit_telemetry 历史分段）
             "farm.koi_unit_telemetry(uuid,integer,bigint,bigint,uuid,text,integer)",
             # 迁移 next/047：全平台“详细用药”开关读取（缺了启动即报错，不静默当关）
@@ -413,8 +436,11 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "FROM unnest(%s::text[]) AS required(name)", (functions,),
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_IOT_READ_CONTRACT_REQUIRED")
+        # 139 的旧稿不返回型号内容，名字参数一样，上面查不出来
         if connection.execute(
-            "SELECT to_regprocedure('iot.runtime_metric_reference(jsonb)') IS NOT NULL"
+            "SELECT to_regprocedure('iot.runtime_metric_reference(jsonb)') IS NOT NULL "
+            "AND EXISTS(SELECT 1 FROM pg_proc WHERE oid=to_regprocedure('farm.sensor_platform_models()') "
+            "AND 'canonical_template'=ANY(proargnames))"
         ).fetchone()[0] is not True:
             raise RuntimeError("FARM_IOT_READ_CONTRACT_REQUIRED")
         if connection.execute(

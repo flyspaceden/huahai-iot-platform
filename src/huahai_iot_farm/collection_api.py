@@ -6,13 +6,16 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request
 
-from . import collection_configuration, collection_pending
+from . import collection_configuration, collection_pending, device_operations, device_replacements
 from . import collection_models as m
 from . import collection_service as collection
 from .collection_configuration import ConfigurationImport
+from .device_replacements import ReplacementCreate
+from .models import Command
 from .repository import fail
 
 ORG = "/organizations/{organization_id}/collection"
+REPLACEMENTS = "/organizations/{organization_id}/device-replacements"
 Action = Literal[
     "REGISTER",
     "DEPLOY",
@@ -25,12 +28,51 @@ Action = Literal[
 ]
 
 
-def install(router: APIRouter, run, service=None):
+def install(router: APIRouter, run, service=None, result=None):
+    outer = run
+
+    def run(request, organization_id, callback, *args, **kwargs):
+        # 盒子可能直接装在基地上（见 Tx.with_base_units）
+        return outer(request, organization_id, lambda tx: tx.with_base_units(callback), *args, **kwargs)
+
     def adapter(request):
         factory = getattr(service, "collection_configuration_factory", None)
         if not callable(factory):
             fail("COLLECTION_CONFIGURATION_UNAVAILABLE", "当前后台尚未接入设备配置导入", 503)
         return factory(request)
+
+    def operator(request, organization_id, write=True):
+        # 存设置在另一个连接上，不能包在农事事务里，所以不走 run；登录账号核对照做
+        if getattr(service, "box_changes", None) is None:
+            fail("COLLECTION_CONFIGURATION_UNAVAILABLE", "当前后台尚未接入设备配置", 503)
+        actor = service.context(request, organization_id, write)
+        expected_actor = request.headers.get("x-farm-expected-actor")
+        if expected_actor is not None and expected_actor != str(actor["user_id"]):
+            fail("SCOPE_FORBIDDEN", "当前登录账号已变化，请切回原账号核对操作", 403)
+        return actor
+
+    # 换一台新盒子：一次请求里分好几个事务，同“换盒”一样不走 run
+    @router.post(REPLACEMENTS, status_code=201)
+    def replacement_create(request: Request, organization_id: UUID, body: ReplacementCreate):
+        actor = operator(request, organization_id)
+        return result(request, device_replacements.start(service, actor, organization_id, body), 201)
+
+    @router.get(REPLACEMENTS + "/{replacement_id}")
+    def replacement_read(request: Request, organization_id: UUID, replacement_id: UUID):
+        actor = operator(request, organization_id, False)
+        return result(request, device_replacements.read(service, actor, organization_id, replacement_id), 200)
+
+    @router.post(REPLACEMENTS + "/{replacement_id}/continue")
+    def replacement_continue(request: Request, organization_id: UUID, replacement_id: UUID, body: Command):
+        actor = operator(request, organization_id)
+        done = device_replacements.resume(service, actor, organization_id, replacement_id)
+        return result(request, done, 200)
+
+    @router.post(REPLACEMENTS + "/{replacement_id}/cancel")
+    def replacement_cancel(request: Request, organization_id: UUID, replacement_id: UUID, body: Command):
+        actor = operator(request, organization_id)
+        done = device_replacements.cancel(service, actor, organization_id, replacement_id)
+        return result(request, done, 200)
 
     @router.get(ORG + "/equipment")
     def equipment(request: Request, organization_id: UUID, kind: Literal["GATEWAY", "SENSOR"] = "GATEWAY"):
@@ -114,6 +156,11 @@ def install(router: APIRouter, run, service=None):
     def deploy(request: Request, organization_id: UUID, gateway_id: UUID, body: m.DeploymentMove):
         return run(request, organization_id, lambda tx: collection.deploy(tx, gateway_id, body), True, 201)
 
+    @router.post(ORG + "/gateways/{gateway_id}/configuration-syncs", status_code=201)
+    def configuration_sync(request: Request, organization_id: UUID, gateway_id: UUID, body: Command):
+        actor = operator(request, organization_id)
+        return result(request, device_operations.resend(service, actor, organization_id, gateway_id), 201)
+
     @router.post(ORG + "/gateways/{gateway_id}/detachments", status_code=201)
     def detach(request: Request, organization_id: UUID, gateway_id: UUID, body: m.GatewayRetirement):
         return run(request, organization_id, lambda tx: collection.detach(tx, gateway_id, body), True, 201)
@@ -129,6 +176,25 @@ def install(router: APIRouter, run, service=None):
     @router.post(ORG + "/sensor-assets/{asset_id}/transfers", status_code=201)
     def transfer(request: Request, organization_id: UUID, asset_id: UUID, body: m.SensorTransfer):
         return run(request, organization_id, lambda tx: collection.transfer(tx, asset_id, body), True, 201)
+
+    @router.post(ORG + "/sensor-assets/{asset_id}/removals", status_code=201)
+    def remove(request: Request, organization_id: UUID, asset_id: UUID, body: m.SensorRemoval):
+        actor = operator(request, organization_id)
+        return result(request, device_operations.remove(service, actor, organization_id, asset_id, body), 201)
+
+    @router.post(ORG + "/sensor-assets/{asset_id}/relocations", status_code=201)
+    def relocate(request: Request, organization_id: UUID, asset_id: UUID, body: m.SensorRelocation):
+        actor = operator(request, organization_id)
+        done = device_operations.relocate(
+            service,
+            actor,
+            organization_id,
+            body.target_gateway_id,
+            [device_operations.Move(asset_id, body.target_bus_id, body.target_modbus_address)],
+            reason=body.reason,
+            command=body,
+        )
+        return result(request, {"change_id": done["change_ids"][str(asset_id)], "boxes": done["boxes"]}, 201)
 
     @router.post(ORG + "/changes/{change_id}/corrections", status_code=201)
     def correct(request: Request, organization_id: UUID, change_id: UUID, body: m.ChangeCorrection):

@@ -17,7 +17,7 @@ describe('顶栏左侧上下文', () => {
   it('平台管理员：公司级页面显示地址栏公司名，基地级页面显示基地所属公司，平台页面显示全部公司，未选公司时为空', () => {
     expect(topbarContextName({ ...admin, page: 'alerts', companyId: 'org-b' })).toBe('乙渔业公司')
     expect(topbarContextName({ ...admin, page: 'ponds' })).toBe('')
-    expect(topbarContextName({ ...admin, page: 'gateways', station: { organizationId: 'org-a', organization: '旧名' } })).toBe('甲水产公司')
+    expect(topbarContextName({ ...admin, page: 'telemetry', station: { organizationId: 'org-a', organization: '旧名' } })).toBe('甲水产公司')
     expect(topbarContextName({ ...admin, page: 'telemetry', station: { organizationId: 'org-x', organization: '丙公司' } })).toBe('丙公司')
     expect(topbarContextName({ ...admin, page: 'telemetry', station: null })).toBe('')
     expect(topbarContextName({ ...admin, page: 'telemetry', companyId: 'org-b', station: null })).toBe('乙渔业公司')
@@ -27,7 +27,7 @@ describe('顶栏左侧上下文', () => {
 
   it('非平台管理员永不显示“全部公司”：取不到公司名时返回空（顶栏显示中性占位）', () => {
     const multi = { ...member, allowedCompanyIds: new Set(['org-a', 'org-b']) }
-    for (const page of ['organizations', 'health', 'audit', 'recovery', 'approvals', 'alerts', 'ponds', 'overview', 'gateways'] as const) {
+    for (const page of ['organizations', 'health', 'audit', 'recovery', 'approvals', 'alerts', 'ponds', 'overview', 'telemetry'] as const) {
       expect(topbarContextName({ ...multi, page })).not.toBe(PLATFORM_CONTEXT)
       expect(topbarContextName({ ...multi, page, names: new Map() })).toBe('')
     }
@@ -59,7 +59,7 @@ describe('顶栏左侧上下文', () => {
 
   it('公司页清单与侧栏的农事页面一致', () => {
     // 基地、加盒子 / 加探头也按公司显示（与设备中心一致）
-    expect([...companyPages].sort()).toEqual([...farmSidePages, 'stations', 'add-box', 'add-probe'].sort())
+    expect([...companyPages].sort()).toEqual([...farmSidePages, 'stations', 'add-box', 'add-probe', 'add-weather'].sort())
     expect(topbarContextName({ page: 'add-probe', platformAdmin: true, companyId: 'o-1', names: new Map([['o-1', '东海渔业']]) })).toBe('东海渔业')
     expect(topbarContextName({ page: 'add-box', platformAdmin: true, companyId: '', names: new Map() })).toBe('')
   })

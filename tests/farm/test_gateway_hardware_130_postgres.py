@@ -189,6 +189,25 @@ def run_file(s, path):
         s.conn.execute("\n".join(lines))
 
 
+def roll_back_to(s, number):
+    """在本用例事务里把 number 之后的迁移（到 134 为止）从新到旧退掉。先清掉会挡住回退的数据。"""
+    s.conn.execute("SET LOCAL session_replication_role=replica")
+    for statement in (
+        "DELETE FROM farm.production_units WHERE unit_type='STATION'",
+        "DELETE FROM farm.collection_changes WHERE change_kind='REMOVE'",
+        "DELETE FROM farm.device_replacements WHERE state='OPEN'",
+        "DELETE FROM iot.sensor_model_requests",
+        "DELETE FROM iot.sensor_template_platform",
+        "UPDATE iot.mqtt_credential_renewals SET broker_enabled_at=now() WHERE broker_enabled_at IS NULL",
+    ):
+        s.conn.execute(statement)
+    s.conn.execute("SET LOCAL session_replication_role=origin")
+    for path in sorted((NEXT / "rollback").glob("1[34][0-9]_*_down.sql"), reverse=True):
+        if int(path.name[:3]) > max(number, 133):
+            s.conn.execute(f"DROP TABLE IF EXISTS _m{path.name[:3]}_contract")  # 正式执行时随提交消失
+            run_file(s, path)
+
+
 def functions(s):
     rows = s.conn.execute(
         "SELECT f.name,md5(p.prosrc),p.proowner::regrole::text,array_to_string(p.proconfig,';'),p.prosecdef,"
@@ -249,6 +268,7 @@ def test_130_retired_profile_is_refused_and_lists_carry_model_fields(scene):
             "bus_ids": ["rs485-1", "rs485-2"],
             "uname_machine": ED2_UNAME,
             "min_free_bytes": 1572864,
+            "latest": True,
         }
     s.conn.execute("UPDATE iot.gateway_hardware_profiles SET status='RETIRED' WHERE hardware='ED2-V1'")
     for rows in lists():
@@ -405,7 +425,9 @@ def test_130_startup_reports_missing_templates_and_never_fails(scene, tmp_path, 
         PrivateDelivery(
             connect, mqtt_directory=vault, control_directory=vault, config_templates=[template]
         ).report_templates()
-        return capsys.readouterr().out.splitlines()
+        lines = capsys.readouterr().out.splitlines()
+        # 走真登录的用例会在同一个库里留下别的安装包，只看本用例登记的
+        return [line for line in lines if "version=" not in line or f"version={version} " in line]
 
     def worker():
         return SameTransaction(s.conn, "huahai_gateway_onboarding_worker")
@@ -445,6 +467,7 @@ def test_130_attributes_and_grants_are_minimal(scene):
 
 def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
     s = scene
+    roll_back_to(s, 133)  # 后面的改过 130 的函数体，要先退
     run_file(s, DOWN_131)
     applied = functions(s)
     run_file(s, UP)  # 已执行过：再跑一遍什么都不变
@@ -508,6 +531,7 @@ def test_130_rollback_restores_bodies_and_refuses_after_ed2(scene):
 
 def test_130_aborts_when_a_body_is_not_the_reviewed_one(scene):
     s = scene
+    roll_back_to(s, 133)  # 后面的改过 130 的函数体，要先退
     run_file(s, DOWN_131)
     run_file(s, DOWN)
     definition = s.conn.execute("SELECT pg_get_functiondef(to_regprocedure(%s))", (INITIAL_BODY,)).fetchone()[

@@ -7,7 +7,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from test_gateway_hardware_130_postgres import NEXT, begin, run_file, scene
+from test_gateway_hardware_130_postgres import NEXT, begin, roll_back_to, run_file, scene
 from test_pond_maps_postgres import isolated_scene, maps_scene
 
 UP = NEXT / "132_device_gateway_link.sql"
@@ -41,6 +41,7 @@ def access(s):
     columns = s.conn.execute(
         "SELECT attrelid::regclass::text,attname FROM pg_attribute WHERE attnum>0 AND NOT attisdropped "
         "AND attrelid IN ('iot.gateway_onboardings'::regclass,'iot.sensor_control_state'::regclass) "
+        "AND attname IN ('gateway_id','phase','created_at','last_hello_at') "  # 134 另授了几列
         "AND has_column_privilege(%s,attrelid,attnum,'SELECT') ORDER BY 1,2",
         (OWNER,),
     ).fetchall()
@@ -88,6 +89,7 @@ def test_reads_latest_phase_and_contact_for_own_company_only(scene):
 
 def test_least_privilege_reapply_rollback_and_upgrade_again(scene):
     s = scene
+    roll_back_to(s, 133)  # 138 给同一个角色补过列，要先退
     installed = (
         (OWNER, True, "s", ["search_path=pg_catalog"], True, False),
         [

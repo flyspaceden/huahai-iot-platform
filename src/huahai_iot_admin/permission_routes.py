@@ -31,6 +31,9 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
     if head == "organizations" and "ai-report-access" in parts:
         # 按公司开通 AI 分析报告：只平台超管（接口与数据库函数各判一次），不走公司资料的读写权限。
         return RoutePermission("surface.backend.access")
+    if head == "device-platform":
+        # 平台运维（探头型号名单与登记）：只平台超管，接口与数据库函数各判一次。
+        return RoutePermission("surface.backend.access")
     if head == "resource-options" and read:
         return RoutePermission("surface.backend.access")
     if head == "ponds" and read:
@@ -58,6 +61,10 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
         if query and query.get("initial") == "true" and (head == "gateway-install-bundles" and read or
                 head == "gateway-onboardings" and (read or relative != "/gateway-onboardings")):
             return RoutePermission("gateway:create")
+        if method == "POST" and relative == "/gateway-onboardings/station-place":
+            return RoutePermission("gateway:create")
+        if method == "POST" and relative == "/gateway-onboardings/lookup":
+            return RoutePermission("gateway:create")
         if method == "POST" and relative == "/gateway-onboardings":
             return RoutePermission("gateway:update" if body and body.get("gateway_id") is not None else "gateway:create")
         if method == "POST" and relative == "/gateways":
@@ -72,8 +79,12 @@ def route_permission(path: str, method: str, *, body: dict | None = None, query:
             return RoutePermission("gateway:activate")
         if "revoke" in parts:
             return RoutePermission("gateway:revoke")
+        if "diagnostic-reads" in parts or "address-changes" in parts:
+            return RoutePermission("sensor:create")
         return RoutePermission("gateway:update")
     if head in {"sensor-initializations", "sensor-initialization-options"}:
+        return RoutePermission("sensor:create")
+    if head == "sensor-model-requests" and not read:
         return RoutePermission("sensor:create")
     if head == "sensors" and parts[-1] == "calibration-targets":
         return RoutePermission("sensor:calibrate")

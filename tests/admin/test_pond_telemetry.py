@@ -33,7 +33,9 @@ def scene(*, linked=True, permission=True, same_base=True, synthetic=False, erro
         if not permission:
             fail("FUNCTION_FORBIDDEN", "无权限", 403)
 
-    def one(sql, params):
+    def one(sql, params=()):
+        if "pond_map_member" in sql:
+            return {"member": True}
         calls.append((sql, params))
         if error:
             raise error
@@ -51,6 +53,7 @@ def scene(*, linked=True, permission=True, same_base=True, synthetic=False, erro
         require=require,
         resource=lambda kind, unit: {"station_id": ids[1] if same_base else str(uuid4())},
         one=one,
+        all=lambda sql, params: [],  # 探头没换过盒子
         connection=SimpleNamespace(transaction=nullcontext, execute=names),
     )
     service = SimpleNamespace(

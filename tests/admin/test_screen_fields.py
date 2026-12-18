@@ -103,7 +103,7 @@ def test_whitelist_excludes_soil_and_weather(monkeypatch):
     # 指定了通道、这路不在里面：这一项 NOT_PUBLISHED，其余没有读数的照旧 NO_DATA
     refs = {"modules": ["metrics"], "metric_codes": [],
             "channel_refs": [{"gateway_id": "g", "channel_id": "c2"}]}
-    assert [r["state"] for r in f._readings(object(), "u", NOW, True, refs)] == [
+    assert [r["state"] for r in f._readings(SimpleNamespace(all=lambda *_: []), "u", NOW, True, refs)] == [
         "NOT_PUBLISHED", "NO_DATA", "NO_DATA", "NO_DATA"]
     # 气象：指定了通道整块不出；关掉 metrics 模块为 DISABLED；没有读数权限为 FORBIDDEN
     monkeypatch.setattr(f.weather_observed, "observed", lambda *a, **k: pytest.fail("不该读气象"))

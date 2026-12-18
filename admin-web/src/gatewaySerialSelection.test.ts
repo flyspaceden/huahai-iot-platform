@@ -5,7 +5,7 @@ it('未返回串口时给中文指引，并且不触碰盒子', async () => {
   const cancelled = new DOMException('No port selected by the user.', 'NotFoundError')
   const requestPort = vi.fn().mockRejectedValue(cancelled)
   vi.stubGlobal('navigator', { serial: { requestPort } });vi.stubGlobal('isSecureContext', true)
-  await expect(GatewaySerial.select()).rejects.toThrow('未选择盒子串口，检测尚未开始')
+  await expect(GatewaySerial.select()).rejects.toThrow('没有选串口')
   expect(requestPort).toHaveBeenCalledOnce()
 })
 it('串口选择权限被拒绝时保留原错误，不误称未选设备', async () => {
@@ -98,7 +98,7 @@ it.each(['范围失效','关闭','断线'])('等待应答时%s，立即停止，
     await vi.advanceTimersByTimeAsync(1500);expect(box.handshakes()).toBe(2)
     if(mode==='范围失效')allowed=false;else if(mode==='关闭')void serial.close();else box.unplug()
     await vi.advanceTimersByTimeAsync(1000)
-    expect(await result).toBe(mode==='范围失效'?'scope':'设备响应超时或连接中断，请重新选择盒子后继续。')
+    expect(await result).toBe(mode==='范围失效'?'scope':'和盒子断开了，请重新连接盒子。')
     expect(box.handshakes()).toBe(2);expect(box.port.close).toHaveBeenCalledOnce()
   }finally{vi.useRealTimers()}
 })

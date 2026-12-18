@@ -9,7 +9,7 @@ function rulesAt(width:number){
 }
 function fixture(width:number){
  const style=document.createElement('style');style.textContent=rulesAt(width);document.head.append(style)
- document.body.innerHTML='<div class="app-shell"><div class="main-wrap"><main><section class="farm-workspace"><header class="page-title"><h1>公司与生产工作范围管理</h1><button class="primary">保存职责与工作范围</button></header><div class="mutation-grid"><label>公司名称<input></label><label>授权说明<input></label></div><div class="collection-layout"><section>目录</section><article>详情</article></div><div class="table-frame"><table><thead><tr><th>申请人姓名</th><th>处理操作</th></tr></thead><tbody><tr><td>特别长的申请人姓名</td><td><button class="secondary">通过并开通</button></td></tr></tbody></table></div></section></main></div></div><div class="screens-shell"><button style="word-break:break-all">大屏按钮</button></div>'
+ document.body.innerHTML='<div class="app-shell"><div class="main-wrap"><main><section class="farm-workspace"><header class="page-title"><h1>公司与生产工作范围管理</h1><button class="primary">保存职责与工作范围</button></header><div class="mutation-grid"><label>公司名称<input></label><label>授权说明<input></label></div><div class="pond-map-workflow"><section>目录</section><article>详情</article></div><div class="table-frame"><table><thead><tr><th>申请人姓名</th><th>处理操作</th></tr></thead><tbody><tr><td>特别长的申请人姓名</td><td><button class="secondary">通过并开通</button></td></tr></tbody></table></div></section></main></div></div><div class="screens-shell"><button style="word-break:break-all">大屏按钮</button></div>'
  return style
 }
 afterEach(()=>{document.body.innerHTML='';document.head.querySelectorAll('style').forEach(style=>style.remove())})
@@ -27,7 +27,7 @@ it.each([1440,1280,1024,768,390])('%i宽度的DOM规则保留按钮文字、内�
  expect(getComputedStyle(document.querySelector('th')!).whiteSpace).toBe('nowrap')
  const columns=getComputedStyle(document.querySelector('.mutation-grid')!).gridTemplateColumns
  expect(columns).toBe(width<=480?'minmax(0, 1fr)':'repeat(auto-fit, minmax(min(100%, 240px), 1fr))')
- if(width<=1024)expect(getComputedStyle(document.querySelector('.collection-layout')!).gridTemplateColumns).toBe('minmax(0, 1fr)')
+ if(width<=1024)expect(getComputedStyle(document.querySelector('.pond-map-workflow')!).gridTemplateColumns).toBe('minmax(0, 1fr)')
  expect(getComputedStyle(document.querySelector('.screens-shell button')!).wordBreak).toBe('break-all')
 })
 

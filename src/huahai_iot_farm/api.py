@@ -9,7 +9,7 @@ import logging
 import secrets
 import time
 from datetime import UTC, date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
@@ -54,6 +54,7 @@ from . import (
     managed_directory,
     company_owners,
     device_board,
+    device_detail,
     camera_registry,
     camera_section,
     field_profiles,
@@ -1759,12 +1760,17 @@ RETURNING *""",
         return run(request, organization_id,
                    lambda tx: device_board.devices(tx, unit_id=unit_id, include_scrapped=include_scrapped))
 
+    @router.get(ORG_PATH + "/device-board/{gateway_id}")
+    def device_board_detail(request: Request, organization_id: UUID, gateway_id: UUID):
+        return run(request, organization_id, lambda tx: device_detail.detail(tx, gateway_id))
+
     @router.get(ORG_PATH + "/device-work-orders")
     def device_work_orders(request: Request, organization_id: UUID,
                            status: Literal["ACTIVE", "OPEN", "IN_PROGRESS", "DONE"] | None = None,
-                           device_id: UUID | None = None, unit_id: UUID | None = None):
+                           device_id: UUID | None = None, unit_id: UUID | None = None,
+                           limit: Annotated[int, Query(ge=1, le=200)] = 200):
         return run(request, organization_id, lambda tx: device_board.list_orders(
-            tx, status=status, device_id=device_id, unit_id=unit_id))
+            tx, status=status, device_id=device_id, unit_id=unit_id, limit=limit))
 
     @router.post(ORG_PATH + "/device-work-orders")
     def device_work_order_create(request: Request, organization_id: UUID, body: m.WorkOrderCreate):
@@ -2943,7 +2949,8 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
                 tx.record(record["record_id"], edit=own_production_action or own_inventory_action)
             return {**row["response"], "replayed": True}
 
-        return run(request, organization_id, get)
+        # 装在基地上的盒子，登记的单元平时看不到
+        return run(request, organization_id, lambda tx: tx.with_base_units(get))
 
     @router.get(ORG_PATH + "/sync/changes")
     def changes(request: Request, organization_id: UUID):
@@ -3079,7 +3086,7 @@ AND actor_id=%s AND client_command_id=%s AND scope_kind='COMPANY'""",
     install_kb_recognition(router, service, result)
     from .collection_api import install as install_collection
 
-    install_collection(router, run, service)
+    install_collection(router, run, service, result)
     from .quality_report_api import install as install_quality_reports
 
     install_quality_reports(router, run, service)

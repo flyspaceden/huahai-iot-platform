@@ -9,13 +9,13 @@ it.each(['PLATFORM_SUPER_ADMIN','VIEWER'])('keeps the account/navigation actions
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'正式基地'},station:{station_id:'ordinary-base'},revision:{revision_id:'r',config:{title:'正式基地',modules:['metrics'],refresh_seconds:30,trend_hours:6}}}:{revision_id:'r',observations:[],alerts:[],module_status:{metrics:'NO_DATA',alerts:'NO_DATA'}}))
  const logout=vi.fn().mockResolvedValue(undefined)
  render(<ScreenWorkspace user={{displayName:'当前账号',roles:[role]}} onLogout={logout}/>)
- await screen.findByRole('heading',{name:'正式基地'})
+ await screen.findByRole('heading',{name:'正式基地',level:1})
  const nav=document.querySelector('.screens-nav')!
  expect(nav).toHaveTextContent('华海AI农业 · 基地大屏目录')
  expect(nav).toHaveTextContent('当前账号')
  expect(nav).toHaveTextContent('更换手机号')
  expect(nav).toHaveTextContent('退出')
- for(const label of ['平台总屏','管理后台','新增网关接入'])expect(nav.textContent?.includes(label)).toBe(role==='PLATFORM_SUPER_ADMIN')
+ for(const label of ['平台总屏','管理后台','加盒子'])expect(nav.textContent?.includes(label)).toBe(role==='PLATFORM_SUPER_ADMIN')
  fireEvent.click(screen.getByRole('button',{name:'更换手机号'}))
  expect(screen.getByRole('region',{name:'更换手机号'})).toBeVisible()
  fireEvent.click(screen.getByRole('button',{name:'关闭'}))
@@ -38,7 +38,7 @@ it('只有大屏授权时隐藏管理后台入口', async () => {
  render(<ScreenWorkspace user={{ displayName: '值班员', roles: ['ORG_ADMIN'],
   functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.screen.access'] } }} onLogout={vi.fn()} />)
  expect(screen.queryByRole('link', { name: '管理后台' })).not.toBeInTheDocument()
- expect(screen.queryByRole('link', { name: '新增网关接入' })).not.toBeInTheDocument()
+ expect(screen.queryByRole('link', { name: '加盒子' })).not.toBeInTheDocument()
 })
 it.each(['VIEWER','STATION_OPERATOR','ORG_ADMIN','PLATFORM_SUPER_ADMIN','AUDITOR','INSPECTOR','AI_ANALYST','REVIEWER','CONTROL_OPERATOR'])('获授权的 %s 都能看到公开商城入口，顶部来源说明替换为AI农贸市场',async(role)=>{
  window.history.replaceState({},'','/screens/base/alpha')

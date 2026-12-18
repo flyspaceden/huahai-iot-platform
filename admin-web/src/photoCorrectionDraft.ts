@@ -1,6 +1,6 @@
 import { FarmRequestError, type FarmClient } from './api/farm'
 import { missingQualityReceipt } from './qualityCommandRecovery'
-import { collectionWall } from './FarmCollectionEquipment'
+import { collectionWall } from './collectionTime'
 
 type Row = Record<string, unknown>
 export type PhotoCorrectionScope = { company: string; actorId: string; local: boolean; photoId: string }

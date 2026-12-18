@@ -1,10 +1,8 @@
 import {renderPond as render,testPondQuery} from './test/pondScope'
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import SensorReadProbe from './SensorReadProbe'
-import { PermissionContext } from './PermissionContext'
-import type { FunctionAccess } from './functionPermissions'
 import type { Gateway } from './types'
-import type { SensorTemplate } from './SensorConfigurationWorkspace'
+import type { SensorTemplate } from './collectionConfig'
 
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('./api', () => ({ adminApi: { mode: 'api', read, mutate } }))
@@ -122,48 +120,23 @@ describe('盒子配置三种状态（现场：新盒子第一次加探头点“�
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查连接' })); await Promise.resolve(); await Promise.resolve() })
   }
 
-  it('目标版本 0（还没有任何采集配置）：不当错误，给中性提示并把“开始接入”作为下一步；不发起试读、不自动提交', async () => {
+  it('目标版本 0（还没有任何采集配置）：不当错误，给中性提示并不发起试读', async () => {
     read.mockImplementation(configOf({ desired_revision: 0, reported_revision: null, payload: null }))
-    const onStart = vi.fn()
-    render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} onStart={onStart} />)
+    render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} />)
     await check()
-    const notice = screen.getByRole('status', { name: '还不能检查连接' })
-    expect(notice).toHaveTextContent('这台盒子还没有任何采集配置，暂时不能单独检查连接。第一次接探头请直接点“开始接入”')
+    expect(screen.getByRole('status')).toHaveTextContent('这台盒子还没有接过探头，请换一台试读。')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(mutate).not.toHaveBeenCalled()
-    expect(onStart).not.toHaveBeenCalled()
-    fireEvent.click(within(notice).getByRole('button', { name: '开始接入' }))
-    expect(onStart).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('button', { name: '检查连接' })).toBeEnabled()
   })
 
-  it('已有配置但还没同步：可读提示（不是报错）+“传感器采集配置”入口（新标签页，带基地与塘）', async () => {
-    window.history.replaceState(null, '', '/?workspace=add-probe&station_id=st-1&unit_id=u-1')
-    read.mockImplementation(configOf({ desired_revision: 4, reported_revision: 3, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) }))
-    // 有“传感器采集配置”页面权限才给链接
-    const access = { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', 'gateway:read'], route_permissions: [
-      { path: '/api/iot/admin/v1/gateways/{gateway_id}/configuration', method: 'GET', permission_code: 'gateway:read', surface: 'BACKEND' }] } as unknown as FunctionAccess
-    render(<PermissionContext.Provider value={access}><SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} onStart={vi.fn()} /></PermissionContext.Provider>)
-    await check()
-    const notice = screen.getByRole('status', { name: '还不能检查连接' })
-    expect(notice).toHaveTextContent('盒子还没有应用当前的采集配置')
-    expect(within(notice).queryByRole('button', { name: '开始接入' })).not.toBeInTheDocument()
-    const link = within(notice).getByRole('link', { name: '到“传感器采集配置”查看同步状态' })
-    expect(link).toHaveAttribute('target', '_blank')
-    const href = new URL(link.getAttribute('href')!, 'http://x')
-    expect([href.searchParams.get('workspace'), href.searchParams.get('station_id'), href.searchParams.get('unit_id')]).toEqual(['sensor-config', 'st-1', 'u-1'])
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(mutate).not.toHaveBeenCalled()
-    window.history.replaceState(null, '', '/')
-  })
-
-  it('不知道有没有“传感器采集配置”页面权限时只给文字，不给链接', async () => {
+  it('已有配置但还没同步：可读提示，不是报错', async () => {
     read.mockImplementation(configOf({ desired_revision: 4, reported_revision: 3, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) }))
     render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} />)
     await check()
-    const notice = screen.getByRole('status', { name: '还不能检查连接' })
-    expect(within(notice).queryByRole('link')).not.toBeInTheDocument()
-    expect(notice).toHaveTextContent('有采集配置权限的同事')
+    expect(screen.getByRole('status')).toHaveTextContent('盒子还没有收到最新设置，过一两分钟再试。')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(mutate).not.toHaveBeenCalled()
   })
 
   it('服务端认为配置还没应用（DIAGNOSTIC_DEVICE_NOT_READY）时同样给同步提示，不显示原始报错', async () => {
@@ -172,7 +145,7 @@ describe('盒子配置三种状态（现场：新盒子第一次加探头点“�
     render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} />)
     await check()
     await act(async () => { await Promise.resolve() })
-    expect(screen.getByRole('status', { name: '还不能检查连接' })).toHaveTextContent('盒子还没有应用当前的采集配置')
+    expect(screen.getByRole('status')).toHaveTextContent('盒子还没有收到最新设置')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -186,16 +159,16 @@ describe('盒子配置三种状态（现场：新盒子第一次加探头点“�
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('已同步：照常发起试读，没有“还不能检查连接”提示', async () => {
+  it('已同步：照常发起试读，没有“还没收到设置”的提示', async () => {
     vi.useFakeTimers()
     read.mockImplementation(configOf({ desired_revision: 4, reported_revision: 4, payload: JSON.stringify({ buses: [{ bus_id: 'rs485-1' }] }) }))
     mutate.mockResolvedValue({ request_id: 'req-ok', status: 'PENDING' })
-    render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} onStart={vi.fn()} />)
+    render(<SensorReadProbe block={block} gateways={[gateway]} candidate={candidate} connection={connection} />)
     await check()
     expect(mutate.mock.calls[0][2]).toMatchObject({ bus_id: 'rs485-1', address: 2 })
     await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
     expect(screen.getByText('探头有回复，请核对读数。')).toBeInTheDocument()
-    expect(screen.queryByRole('status', { name: '还不能检查连接' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/还没有收到最新设置/)).not.toBeInTheDocument()
   })
 })
 

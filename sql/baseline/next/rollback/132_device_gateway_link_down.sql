@@ -4,6 +4,19 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
+-- 后面的迁移还要用盒子接入记录的读取权限：它们还在就先退它们，不然它们的功能会跟着坏
+DO $later$
+DECLARE still text;
+BEGIN
+  SELECT string_agg(number, '、' ORDER BY number DESC) INTO still FROM (VALUES
+    ('147', to_regprocedure('farm.gateway_shown_serial(uuid,text)') IS NOT NULL),
+    ('141', to_regprocedure('admin_rpc.platform_gateway_versions()') IS NOT NULL),
+    ('138', to_regprocedure('farm.gateway_retirement(uuid)') IS NOT NULL),
+    ('134', to_regprocedure('farm.device_box_facts(uuid[])') IS NOT NULL)) AS later(number, there) WHERE there;
+  IF still IS NOT NULL THEN
+    RAISE EXCEPTION '132 回退被拒绝：% 还在，按编号从大到小先退', still USING ERRCODE = '55000'; END IF;
+END $later$;
+
 DROP FUNCTION IF EXISTS farm.device_gateway_link(uuid[]);
 DROP POLICY IF EXISTS farm_device_link_read ON iot.gateway_onboardings;
 DROP POLICY IF EXISTS farm_device_link_read ON iot.sensor_control_state;

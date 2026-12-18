@@ -1,6 +1,7 @@
 """Snapshot display metadata is scoped and batched; source facts remain immutable."""
 from contextlib import nullcontext
 from copy import deepcopy
+from types import SimpleNamespace
 from uuid import UUID
 
 import psycopg
@@ -21,6 +22,21 @@ class Cursor:
         return self.rows or []
 
 
+class DictCursor:
+    """按列名取值的游标：这只探头没换过盒子，读数只有一段。"""
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, sql, params=None):
+        if 'pond_map_member' in sql:
+            return SimpleNamespace(fetchone=lambda: {'member': True})
+        if 'sensor_channel_instances' in sql:
+            return SimpleNamespace(fetchall=list)
+        rows = self.connection.execute(sql, params).fetchone()[0]
+        return SimpleNamespace(fetchone=lambda: {'rows': rows})
+
+
 class Connection:
     def __init__(self, rows, names):
         self.rows, self.names, self.queries = rows, names, []
@@ -33,6 +49,9 @@ class Connection:
 
     def transaction(self):
         return nullcontext()
+
+    def cursor(self, **kwargs):
+        return nullcontext(DictCursor(self))
 
     def execute(self, sql, params=None):
         self.queries.append((sql, params))

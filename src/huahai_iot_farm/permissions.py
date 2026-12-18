@@ -322,6 +322,11 @@ def route_permission(path, method):
             "detachments": "deploy",
             "scraps": "deploy",
             "transfers": "transfer",
+            # 取下探头、换盒一步做完：同“探头换盒”
+            "removals": "transfer",
+            "relocations": "transfer",
+            # 换过、取下探头以后把设置发到盒子：同“探头换盒”
+            "configuration-syncs": "transfer",
             "corrections": "correct",
             "voids": "void",
             "reviews": "review",
@@ -380,6 +385,12 @@ def route_permission(path, method):
         return "members." + ("update" if write else "read")
     if resource == "bases":
         # 基地列表和详情（只读）：看基地或看塘任一即可、保险查看一律 404，都在 bases._member 里判
+        return None
+    if resource == "device-board":
+        # 设备清单、盒子页（只读）：全公司设备或看塘任一即可、看不到的和保险查看一律 404，都在 device_facts.load 里判
+        return None
+    if resource == "device-replacements":
+        # 换一台新盒子：探头换盒、装盒子、加盒子三样都要，在 device_replacements._authorize 里判
         return None
     if resource == "stations":
         if p[-1] == "weather-sources":

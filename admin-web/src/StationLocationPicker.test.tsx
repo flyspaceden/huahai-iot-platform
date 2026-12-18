@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import StationLocationPicker from './StationLocationPicker'
-import StationAddressFields from './StationAddressFields'
 import { addressRegionCode, gcjToWgs, loadRegionMap, pointInRegion, wgsToGcj } from './stationLocation'
 const region = (code: number) => ({ features: [{ properties: { adcode: code, name: '江城区', center: [111.968909,21.859182] }, geometry: { type:'Polygon',coordinates:[[[111,21],[113,21],[113,23],[111,23],[111,21]]] } }] })
 const response = (value: unknown) => ({ ok:true, text:async()=>JSON.stringify(value) })
@@ -87,7 +86,7 @@ it('adjusts a bounded monitoring range with keyboard and sliders without moving 
  expect(positions).not.toHaveBeenCalled();expect(JSON.stringify(changes.mock.lastCall?.[0])).toBe(range)
 })
 
-it('地址和定位长说明默认收起，展开保留原精度边界说明且不改字段或坐标',()=>{
- const address=vi.fn(),manual=vi.fn(),position=vi.fn();render(<><StationAddressFields value={{}} onChange={address} manual={false} onManualChange={manual}/><StationLocationPicker value={{}} onChange={position}/></>);
- const addressText='省市区为参考选项；行政区有调整时可手动补充现行地址。选好地址后，可在下方地图确认位置，无需填写坐标。',locationText='行政区示意图不含道路和门牌。可以先使用区域定位，之后核验实际基地位置；详细地址用于描述基地，不能据此判定基地边界。';const addressNote=screen.getByText(addressText),locationNote=screen.getByText(locationText);expect(addressNote).not.toBeVisible();expect(locationNote).not.toBeVisible();expect(screen.getByText('选好地址后，在下方地图确认位置。')).toBeVisible();expect(screen.getByText('尚未选定位置')).toBeVisible();expect(screen.getAllByRole('combobox')).toHaveLength(3);expect(screen.getByLabelText('详细地址')).toBeVisible();fireEvent.click(screen.getByText('地址说明',{selector:'summary'}));fireEvent.click(screen.getByText('定位说明',{selector:'summary'}));expect(addressNote).toBeVisible();expect(locationNote).toBeVisible();expect(address).not.toHaveBeenCalled();expect(manual).not.toHaveBeenCalled();expect(position).not.toHaveBeenCalled()
+it('定位长说明默认收起，展开保留原精度边界说明且不改字段或坐标',()=>{
+ const position=vi.fn();render(<StationLocationPicker value={{}} onChange={position}/>);
+ const locationText='行政区示意图不含道路和门牌。可以先使用区域定位，之后核验实际基地位置；详细地址用于描述基地，不能据此判定基地边界。';const locationNote=screen.getByText(locationText);expect(locationNote).not.toBeVisible();expect(screen.getByText('尚未选定位置')).toBeVisible();fireEvent.click(screen.getByText('定位说明',{selector:'summary'}));expect(locationNote).toBeVisible();expect(position).not.toHaveBeenCalled()
 })

@@ -5,70 +5,46 @@ import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
-export type AdminPage = 'roles' | 'platform-settings' | 'insurers' | 'crops' | 'billing' | 'people' | 'company-settings' | 'ai-membership' | 'ponds' | 'devices' | 'add-box' | 'add-probe' | 'farm' | 'alerts' | 'alert-settings' | 'gateway-onboarding' | 'overview' | 'organizations' | 'stations' | 'gateways' | 'mqtt' | 'sensor-config' | 'sensor-templates' | 'gateway-apps' | 'sensors' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
+export type AdminPage = 'roles' | 'platform-settings' | 'insurers' | 'crops' | 'billing' | 'people' | 'company-settings' | 'ai-membership' | 'ponds' | 'devices' | 'device' | 'add-box' | 'add-probe' | 'add-weather' | 'probe-models' | 'app-versions' | 'access-check' | 'farm' | 'alerts' | 'alert-settings' | 'overview' | 'organizations' | 'stations' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
 
-export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'review' | 'data' | 'people' | 'system'
-/**
- * 一级分组 → 二级页面 → 少数三级折叠（sub）。entries 按显示顺序列出组内全部页面（含三级），
- * sub.pages 标出哪些页面收在三级里。页面 key 与旧地址不变。
- */
-export type AdminNavGroup = { group: string; icon: NavIcon; entries: Array<[AdminPage, string]>; sub?: { group: string; pages: readonly AdminPage[] } }
+export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'tool' | 'review' | 'data' | 'people' | 'system'
+export type AdminNavGroup = { group: string; icon: NavIcon; entries: Array<[AdminPage, string]> }
 export const adminNavGroups: AdminNavGroup[] = [
   { group: '首页', icon: 'home', entries: [['overview', '运营总览']] },
   { group: '养殖生产', icon: 'farm', entries: [['ponds', '塘总览'], ['farm', '更多农事功能'], ['inspections', '检测档案']] },
   { group: '预警', icon: 'bell', entries: [['alerts', '预警列表'], ['alert-settings', '提醒设置']] },
-  {
-    group: '设备', icon: 'device',
-    entries: [['devices', '设备中心'], ['add-box', '加盒子'], ['add-probe', '加探头'], ['stations', '基地'],
-      ['gateways', '网关'], ['sensors', '传感器'], ['sensor-config', '传感器采集配置'], ['mqtt', 'MQTT 接入'], ['gateway-apps', '采集程序升级'], ['gateway-onboarding', '新增网关接入'], ['sensor-templates', '接入新传感器']],
-    // 技术页：默认收起，按实际使用先后排；日常装设备走“加盒子”“加探头”
-    sub: { group: '运维工具', pages: ['gateways', 'sensors', 'sensor-config', 'mqtt', 'gateway-apps', 'gateway-onboarding', 'sensor-templates'] },
-  },
+  { group: '基地与设备', icon: 'device', entries: [['stations', '基地'], ['devices', '设备']] },
+  { group: '平台运维', icon: 'tool', entries: [['probe-models', '探头型号'], ['app-versions', '程序版本'], ['access-check', '接入排查']] },
   { group: '审核', icon: 'review', entries: [['approvals', '待审批'], ['advice', '建议审核']] },
   { group: '数据', icon: 'data', entries: [['telemetry', '实时与历史遥测'], ['corrections', '遥测更正申请'], ['ingress', '接入消息与拒绝'], ['protocol', '协议指标与变更']] },
   { group: '人员与公司', icon: 'people', entries: [['organizations', '公司'], ['insurers', '保险公司'], ['crops', '作物管理'], ['billing', 'AI 用量与成本'], ['people', '人员'], ['roles', '职责设置'], ['company-settings', '公司设置'], ['ai-membership', 'AI 会员']] },
   { group: '系统', icon: 'system', entries: [['health', '系统健康'], ['security', '系统安全事件'], ['audit', '系统审计'], ['recovery', '备份恢复与外部对接'], ['platform-settings', '平台开关']] },
 ]
-/** 已被“加盒子”“加探头”取代、只给运维处理特殊情况的旧接入页：菜单上标“旧版”（页面名称不变）。 */
-export const legacyNavPages: readonly AdminPage[] = ['gateway-onboarding', 'sensor-templates']
-
-/** 运维工具每一项“什么时候用”（菜单里的一行小字）。 */
-export const adminNavHints: Partial<Record<AdminPage, string>> = {
-  'gateway-onboarding': '加盒子处理不了的盒子接入（已有身份、重开同一台）',
-  'sensor-templates': '维护探头型号模板、核对接入记录时用',
-  gateways: '查看或修改盒子档案、停用盒子时用',
-  sensors: '查看探头清单、地址和状态时用',
-  'sensor-config': '改采集间隔、地址或停用探头时用，新装不用',
-  mqtt: '盒子改用 MQTT 上报或更换接入凭据时用',
-  'gateway-apps': '给盒子升级采集程序时用',
-}
+/** 不在菜单里、只能从别的页面或地址打开的页面；打开时菜单上算在“设备”。 */
+export const hiddenPages: Array<[AdminPage, string]> = [['device', '设备'], ['add-box', '加盒子'], ['add-probe', '加探头'], ['add-weather', '加气象站']]
 
 const pageReadPaths: Partial<Record<AdminPage, string>> = {
-  overview: '/overview', organizations: '/organizations', stations: '/stations', gateways: '/gateways',
-  'gateway-onboarding': '/gateway-onboardings', mqtt: '/mqtt/stations/{station_id}', 'sensor-config': '/gateways/{gateway_id}/configuration',
-  'sensor-templates': '/sensor-model-templates', 'gateway-apps': '/gateway-app-releases', sensors: '/sensors', inspections: '/inspections',
+  overview: '/overview', organizations: '/organizations', stations: '/stations', inspections: '/inspections',
   telemetry: '/telemetry/latest', ingress: '/ingest/messages', security: '/alerts', corrections: '/telemetry-corrections', protocol: '/metrics',
   health: '/system/health', recovery: '/system/jobs', approvals: '/change-requests', advice: '/decision-advice', audit: '/audit-logs',
 }
 /** 农事侧页面（按公司读取，需公司成员身份）：只看是否允许进入后台，具体功能由业务服务按公司权限判断。 */
-export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'people', 'company-settings', 'ai-membership', 'alerts', 'alert-settings']
-/** 只给平台超级管理员的页面（设计稿 §6.6、§7.2）：公司、保险公司、作物管理、AI 用量与成本、职责设置、平台开关。 */
-export const platformOnlyPages: readonly AdminPage[] = ['organizations', 'insurers', 'crops', 'billing', 'roles', 'platform-settings']
+export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'device', 'people', 'company-settings', 'ai-membership', 'alerts', 'alert-settings']
+/** 只给平台超级管理员的页面（设计稿 §6.6、§7.2）：公司、保险公司、作物管理、AI 用量与成本、职责设置、平台开关、平台运维三页。 */
+export const platformOnlyPages: readonly AdminPage[] = ['organizations', 'insurers', 'crops', 'billing', 'roles', 'platform-settings', 'probe-models', 'app-versions', 'access-check']
 /**
  * platformAdmin：当前账号是平台超级管理员。platformOnlyPages 只看这一条。
  * 系统审计按平台专属权限（audit:*）显示。
  */
 export function adminPageAllowed(page: AdminPage, access?: FunctionAccess, platformAdmin = false): boolean {
-  if (page === 'roles' || page === 'platform-settings' || page === 'insurers' || page === 'crops' || page === 'billing') return platformAdmin
-  if (platformOnlyPages.includes(page) && !platformAdmin) return false
+  // “公司”另外还要看公司资料的读取权限
+  if (platformOnlyPages.includes(page) && (page !== 'organizations' || !platformAdmin)) return platformAdmin
   // AI 会员只给公司成员：平台超级管理员用平台的“AI 用量与成本”，保险查看账号一律不显示（后端也回 404）
   if (page === 'ai-membership' && (platformAdmin || access?.surface_mode === 'INSURER_SCREEN')) return false
   if (!access?.route_permissions) return true
-  if (page === 'sensor-templates') return operationAllowed(access, '/sensor-model-templates') || operationAllowed(access, '/sensors', 'POST')
-  if (page === 'gateway-onboarding') return operationAllowed(access, '/gateway-onboardings') || operationAllowed(access, '/gateway-onboardings', 'POST')
-  // 加盒子 / 加探头：与原“新增网关接入”“接入新传感器”同一权限
-  if (page === 'add-box') return adminPageAllowed('gateway-onboarding', access)
-  if (page === 'add-probe') return adminPageAllowed('sensor-templates', access)
+  // 只能看接入记录、型号的人不能加
+  if (page === 'add-box') return operationAllowed(access, '/gateway-onboardings', 'POST')
+  if (page === 'add-probe' || page === 'add-weather') return operationAllowed(access, '/sensors', 'POST') || operationAllowed(access, '/sensor-initializations', 'POST')
   return farmSidePages.includes(page) ? access.surface_mode === 'BACKEND_AND_SCREEN' : operationAllowed(access, pageReadPaths[page] ?? '')
 }
 
@@ -83,17 +59,15 @@ export function retiredAdminPage(search: string): string | null {
 
 export function initialAdminPage(search: string): AdminPage {
   const requested = new URLSearchParams(search).get('workspace')
-  return adminNavGroups.flatMap(group => group.entries).find(([key]) => key === requested)?.[0] ?? 'overview'
+  return [...adminNavGroups.flatMap(group => group.entries), ...hiddenPages].find(([key]) => key === requested)?.[0] ?? 'overview'
 }
 
-export function adminPageHref(page: AdminPage, stationId?: string, unitId?: string, gatewayId?: string): string {
+export function adminPageHref(page: AdminPage, stationId?: string, unitId?: string): string {
   const params = new URLSearchParams()
   if (stationId) params.set('station_id', stationId)
   if (stationId && unitId) params.set('unit_id',unitId)
-  if (page === 'sensor-templates' && gatewayId) params.set('gateway_id', gatewayId)
-  const path = page === 'sensor-templates' ? '/sensor-onboarding' : page === 'gateway-onboarding' ? '/gateway-onboarding' : '/'
-  if (path === '/') params.set('workspace', page)
-  return path + (params.size ? '?' + params.toString() : '')
+  params.set('workspace', page)
+  return '/?' + params.toString()
 }
 
 const pinnedKey = 'huahai.admin.navigation.pinned'
@@ -113,7 +87,7 @@ const accountKey = (key: string, userId?: string) => (userId ? `${key}:${encodeU
 function storedPinned(key: string) {
   try { return window.localStorage.getItem(key) !== 'false' } catch { return true }
 }
-// 一级 / 三级分组的展开状态：默认全部收起，只有当前页所在的组（含三级）自动展开（不记）；
+// 分组的展开状态：默认全部收起，只有当前页所在的组自动展开（不记）；
 // 用户点过的展开 / 收起按账号记在本机。v2：v1 里混有旧版自动记下的展开，不再沿用。
 const groupsKey = 'huahai.admin.navigation.groups.v2'
 type OpenState = Record<string, boolean>
@@ -126,11 +100,10 @@ function storedGroups(key: string): OpenState {
 function saveGroups(key: string, value: OpenState) {
   try { window.localStorage.setItem(key, JSON.stringify(value)) } catch { /* 记不住只是下次按默认收起 */ }
 }
-const subKey = (group: AdminNavGroup) => `${group.group}/${group.sub?.group}`
-/** 当前页所在的一级组（页面在三级里时连同三级）。 */
+/** 当前页所在的组。 */
 function autoKeys(page: AdminPage): ReadonlySet<string> {
   const group = adminNavGroups.find(item => item.entries.some(([key]) => key === page))
-  return new Set(group ? [group.group, ...(group.sub?.pages.includes(page) ? [subKey(group)] : [])] : [])
+  return new Set(group ? [group.group] : [])
 }
 
 /**
@@ -157,6 +130,7 @@ const iconPaths: Record<NavIcon, string> = {
   farm: 'M3 17c3-2 6-2 9 0s6 2 9 0M3 12c3-2 6-2 9 0s6 2 9 0M12 3v5M9 5l3 3 3-3',
   bell: 'M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16ZM10 20.5a2 2 0 0 0 4 0',
   device: 'M7 7h10v10H7zM9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4',
+  tool: 'M14.5 6.5a4 4 0 0 1 5-1.2l-2.6 2.6.3 1.9 1.9.3 1-1a4 4 0 0 1-5.6 4.8l-6.3 6.3a1.8 1.8 0 0 1-2.6-2.6l6.3-6.3a4 4 0 0 1 2.6-4.8Z',
   review: 'M8 4h8l1 2h2v15H5V6h2l1-2ZM8.5 13l2.5 2.5 4.5-5',
   data: 'M4 20V4M4 20h16M8 16v-4M12 16V8M16 16v-6',
   people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM3 20c.5-3.5 3-5.5 6-5.5s5.5 2 6 5.5M16 11a3 3 0 1 0 0-6M18 14.5c1.7.6 2.8 2.5 3 5.5',
@@ -168,11 +142,11 @@ function NavIconSvg({ icon }: { icon: NavIcon }) {
 const Chevron = ({ open }: { open: boolean }) => <svg className="admin-nav-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d={open ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'} /></svg>
 
 /**
- * 侧栏导航：一级分组（图标 + 可折叠）→ 二级页面 → 少数三级折叠（运维工具）。
+ * 侧栏导航：一级分组（图标 + 可折叠）→ 页面。
  * 桌面默认展开；“收起导航”后为窄栏，只显示一级图标，点击或悬停弹出该组页面列表（键盘可达，Esc 关闭）。
  * ≤1100 始终窄栏；≤640 为抽屉。companyAccess：公司级页面（农事页面）入口按所选公司的权限显示。
  */
-export default function AdminSidebar({ page, stationId, unitId, onSelect, footer, ready = true, availablePages, badges, companyAccess, userId, platformAdmin = false, memberAuthority }: { companyAccess?: FunctionAccess
+export default function AdminSidebar({ page: openPage, stationId, unitId, onSelect, footer, ready = true, availablePages, badges, companyAccess, userId, platformAdmin = false, memberAuthority }: { companyAccess?: FunctionAccess
   /** 当前公司里“我能管谁”：决定“人员”“公司设置”是否显示。 */
   memberAuthority?: NavMemberAuthority | null
   /** 平台超级管理员：显示“职责设置” */
@@ -180,6 +154,7 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
   /** 登录账号编号：侧栏收起与分组展开按账号记 */
   userId?: string
   page: AdminPage; stationId?: string; unitId?:string; onSelect?: (page: AdminPage) => void; footer?: ReactNode; ready?: boolean; availablePages?: readonly AdminPage[]; badges?: AdminNavBadges }) {
+  const page = hiddenPages.some(([key]) => key === openPage) ? 'devices' : openPage
   const access = useContext(PermissionContext)
   const pinKey = accountKey(pinnedKey, userId), openKeyName = accountKey(groupsKey, userId)
   const [storedPin, setPinned] = useState(() => storedPinned(pinKey))
@@ -226,12 +201,11 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
   useEffect(() => { if (expanded) setFlyout(null) }, [expanded])
   const groups = ready ? adminNavGroups.map(group => ({ ...group, entries: group.entries.filter(([key]) => (!availablePages || availablePages.includes(key)) && memberPageVisible(key, memberAuthority, platformAdmin) && adminPageAllowed(key, companyAccess && farmSidePages.includes(key) ? companyAccess : access, platformAdmin)) })).filter(group => group.entries.length) : []
   const current = groups.find(group => group.entries.some(([key]) => key === page))
-  // 当前页所在分组（含三级）自动展开，不写进本机记录；换页时换成新页所在的组。用户点标题后以用户的为准。
+  // 当前页所在分组自动展开，不写进本机记录；换页时换成新页所在的组。用户点标题后以用户的为准。
   const [auto, setAuto] = useState<ReadonlySet<string>>(() => autoKeys(page))
   useEffect(() => { setAuto(autoKeys(page)) }, [page])
   const openKey = (key: string) => auto.has(key) || (opened[key] ?? false)
   const isOpen = (group: AdminNavGroup) => openKey(group.group)
-  const subOpen = (group: AdminNavGroup) => openKey(subKey(group))
   const setOpen = (key: string, value: boolean) => {
     setAuto(prior => { if (!prior.has(key)) return prior; const next = new Set(prior); next.delete(key); return next })
     setOpened(prior => { const next = { ...prior, [key]: value }; saveGroups(openKeyName, next); return next })
@@ -252,40 +226,24 @@ export default function AdminSidebar({ page, stationId, unitId, onSelect, footer
   const leaveSoon = () => { window.clearTimeout(flyoutTimer.current); flyoutTimer.current = window.setTimeout(() => setFlyout(null), 200) }
   useEffect(() => () => window.clearTimeout(flyoutTimer.current), [])
 
-  const entry = (key: AdminPage, label: string, inSub: boolean, afterSelect?: () => void) => {
+  const entry = (key: AdminPage, label: string, afterSelect?: () => void) => {
     const badge = badges?.[key]
     // 人员旁是“待批准 N”，其他页是进行中的条数
     const pending = key === 'people'
     const named = badge ? pending ? `${label}（待批准 ${badge}）` : `${label}（${badge} 条进行中）` : label
-    const hint = inSub ? adminNavHints[key] : undefined
-    const legacy = legacyNavPages.includes(key)
-    const content = <><span className="admin-nav-label">{label}{legacy && <span className="admin-nav-tag">旧版</span>}{hint && <span className="admin-nav-hint">{hint}</span>}</span>{badge ? <span className={cx('admin-nav-badge', pending && 'admin-nav-badge--pending')} aria-hidden="true">{pending ? `待批准 ${badgeText(badge)}` : badgeText(badge)}</span> : null}</>
-    const className = cx('admin-nav-entry', inSub && 'admin-nav-entry--sub', page === key && 'active')
+    const content = <><span className="admin-nav-label">{label}</span>{badge ? <span className={cx('admin-nav-badge', pending && 'admin-nav-badge--pending')} aria-hidden="true">{pending ? `待批准 ${badgeText(badge)}` : badgeText(badge)}</span> : null}</>
+    const className = cx('admin-nav-entry', page === key && 'active')
     return onSelect
       ? <button type="button" className={className} aria-label={named} title={named} aria-current={page === key ? 'page' : undefined} key={key} onClick={() => { if (mobileOpen) closeMobile(false); afterSelect?.(); onSelect(key) }}>{content}</button>
       : <a className={className} aria-label={named} title={named} aria-current={page === key ? 'page' : undefined} href={adminPageHref(key, stationId, unitId)} key={key} onClick={() => { setMobileOpen(false); afterSelect?.() }}>{content}</a>
   }
-  /** 组内页面（二级 + 三级折叠）；弹出列表里三级直接平铺在小标题下。 */
   const pages = (group: typeof groups[number], inFlyout: boolean) => {
-    const subPages = group.entries.filter(([key]) => group.sub?.pages.includes(key))
-    const direct = group.entries.filter(([key]) => !group.sub?.pages.includes(key))
     const after = inFlyout ? () => closeFlyout() : undefined
     const screens = group.icon === 'home' && operationAllowed(access, '/screens')
       ? <a className="admin-nav-entry admin-nav-entry--external" href="/screens" aria-label="基地大屏目录" title="基地大屏目录（大屏页面）"><span className="admin-nav-label">基地大屏</span><svg className="admin-nav-external" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></a> : null
-    const subId = `${navId}-${group.group}-${group.sub?.group}${inFlyout ? '-flyout' : ''}`
-    const open = inFlyout || subOpen(group)
-    const subBadge = badgeSum(subPages)
     return <>
-      {direct.map(([key, label]) => entry(key, label, false, after))}
+      {group.entries.map(([key, label]) => entry(key, label, after))}
       {screens}
-      {group.sub && subPages.length > 0 && <div className="admin-nav-sub" data-open={open}>
-        {inFlyout
-          ? <p className="admin-nav-sub-title">{group.sub.group}</p>
-          : <button type="button" className={cx('admin-nav-sub-head', subPages.some(([key]) => key === page) && 'has-current')} aria-expanded={open} aria-controls={subId} title={group.sub.group}
-            aria-label={!open && subBadge ? `${group.sub.group}（${subBadge} 条进行中）` : group.sub.group} onClick={() => setOpen(subKey(group), !open)}>
-            <span className="admin-nav-label">{group.sub.group}</span>{!open && subBadge > 0 && <span className="admin-nav-dot" aria-hidden="true" />}<Chevron open={open} /></button>}
-        <div id={subId} className="admin-nav-sub-list" hidden={!open}>{subPages.map(([key, label]) => entry(key, label, true, after))}</div>
-      </div>}
     </>
   }
 

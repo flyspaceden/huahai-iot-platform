@@ -63,19 +63,15 @@ export function MutationPanel({ initialOpen = false, title, path, method = 'POST
   enabled=enabled&&(!pondManaged||pondApi.context?.canWrite===true)
   const relations = useContext(RelationContext)
   const serverBinding = useContext(ServerBindingContext)
-  const currentRoles = useContext(AdminRoleContext)
   const availability = useContext(ActionAvailabilityContext)
   const boundPath = typeof path === 'string' ? path : ''
   const automatic = boundPath === '/metric-change-requests'
     ? { schema_change_required: false, ...(serverBinding[boundPath] ?? {}) }
     : boundPath ? (serverBinding[boundPath] ?? {}) : {}
   const mergedFixedPayload = { ...automatic, ...fixedPayload }
-  const gatewayApproval = /\/gateways\/[^/]+\/(activate|revoke)$/.test(boundPath)
-  const requiresVersion = gatewayApproval || method === 'PATCH'
+  const requiresVersion = method === 'PATCH'
     || /\/(transition|quarantine|ack|resolve|suppress|expire|review|revoke|prepare-command)$/.test(boundPath)
     || /\/feeding-plans\/[^/]+\/submit$/.test(boundPath)
-  const highRiskRoleAllowed = !gatewayApproval
-    || ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'REVIEWER'].some((role) => currentRoles.includes(role))
   const [values, setValues] = useState<Record<string, string>>({})
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState('')
@@ -93,12 +89,12 @@ export function MutationPanel({ initialOpen = false, title, path, method = 'POST
     if (field.name === 'observation_event_id') return relations.telemetry.filter(t => t.correctionEligible && t.observationEventId).map(t => ({ value: t.observationEventId!, label: `${t.metric} · ${t.value} · ${t.observedAt}` }))
     return undefined
   }
-  if (!stateAllowed || !permission(boundPath || (typeof path === 'function' ? path(values) : ''), method, enabled && highRiskRoleAllowed) || availability[boundPath] === false || adminApi.mode !== 'api') return null
+  if (!stateAllowed || !permission(boundPath || (typeof path === 'function' ? path(values) : ''), method, enabled) || availability[boundPath] === false || adminApi.mode !== 'api') return null
   if (requiresVersion && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)) return <div className="boundary-note"><strong>对象版本不可用</strong><p>请刷新列表后重试。</p></div>
   if (fields.some(field => field.required && ['payload_hash', 'object_hash', 'scope_hash', 'leaf_hash'].includes(field.name) && !/^[0-9a-f]{64}$/.test(String(mergedFixedPayload[field.name] ?? '')))) return <div className="boundary-note"><strong>{title}暂不可执行</strong><p>尚未取得完整的审批绑定信息。请先完成申请或刷新详情；无需手动填写校验码。</p></div>
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (submitting.current || !stateAllowed || availability[boundPath] === false || !permission(typeof path === 'function' ? path(values) : path, method, enabled && highRiskRoleAllowed)) return
+    if (submitting.current || !stateAllowed || availability[boundPath] === false || !permission(typeof path === 'function' ? path(values) : path, method, enabled)) return
     setError('')
     setSuccess('')
     for (const field of fields) {
@@ -124,7 +120,7 @@ export function MutationPanel({ initialOpen = false, title, path, method = 'POST
           payload[field.name] = field.kind === 'number' ? Number(value) : field.kind === 'json' ? JSON.parse(value) : value
         }
       }
-      if (version !== undefined && !gatewayApproval) payload.version = version
+      if (version !== undefined) payload.version = version
       const body = JSON.stringify(payload)
       if (!retry.current || retry.current.body !== body) retry.current = { body, key: crypto.randomUUID() }
       submitting.current = true

@@ -22,6 +22,7 @@ from .sensor_initial_models import (
 PREFIX = "/api/iot/admin/v1"
 FRAME_FIELDS = ("mode", "organization_id", "station_id", "unit_id", "gateway_id", "control_eligible")
 MODEL_FIELDS = ("template_id", "version", "model_name", "manufacturer")
+CHOICE_FIELDS = ("display_name", "use_kind", "factory_address", "address_profile", "platform")
 OUTPUT_FIELDS = ("channel_key", "metric_code", "metric_name", "unit")
 INPUT_FIELDS = ("bus_id", "modbus_address", "interval_seconds", "enabled_channel_keys")
 ACCEPTANCE_FIELDS = (
@@ -177,7 +178,7 @@ def public_options(value, unit_id, gateway_id):
         for bus in value["buses"]
     ]
     result["points"] = [_copy_fields(point, ("point_id", "name")) for point in value["points"]]
-    result["models"] = [_model(model) for model in value["models"]]
+    result["models"] = [{**_model(model), **_copy_fields(model, CHOICE_FIELDS)} for model in value["models"]]
     return result
 
 
@@ -194,7 +195,9 @@ def install_sensor_initial_routes(
             "SENSOR_INITIAL_CONTEXT_CHANGED": "本次探头已被调整，请联系有配置权限的人。",
             "SENSOR_INITIAL_APPEND_ONLY": "只能配置本次新探头，原盒子和其它探头必须保持不变。",
             "SENSOR_INITIAL_BASE_NOT_READY": "盒子的基础采集配置尚未就绪。",
+            "BASE_BOX_WEATHER_ONLY": "水质和土壤探头要装在塘或地块的盒子上",
             "CONFIG_BUS_LIST_INVALID": "这台盒子的 485 路数和配置对不上，请刷新后重试。",
+            "TEMPLATE_PLATFORM_CONFLICT": "本公司已有编号相同、内容不同的探头型号，请刷新后重新选择。",
             "MODBUS_ADDRESS_CONFLICT": "该总线地址已占用，请核对探头实际地址。",
             "IDEMPOTENCY_CONFLICT": "请求编号与原内容不一致，请保留原步骤核对。",
             "RESOURCE_NOT_FOUND": "任务不存在或当前无权访问。",

@@ -1,5 +1,7 @@
 # 养殖 / 设备 / 人员 三系统重做：完成情况与上线清单（2026-11-18）
 
+> 设备页面和菜单的部分由[基地与设备管理重做设计稿](DEVICE_MANAGEMENT_REDESIGN_DESIGN_20261216.md)代替；数据和归属规则仍有效。
+
 分支：平台 `claude/farm-redesign`（基于线上基线 `live-20261116`）；小程序 `huahai-iot-miniapp` 的 `claude/mini-pond-board`（基于 `v0.3.13-rc.20261115`）。塘总览 / 设备中心 / 人员（下文第一至四节）已于 2026-11-18 部署到生产：备份 `/data/backups/huahai-redesign-release-20261118`，迁移 next/001–004 已执行，API release `farm-20261118-redesign-api`，worker 沿用 `farm-20261107` release（本次首次随新代码发布）。预警与界面改造（第五节）在同一分支上继续，尚未部署。
 
 ## 一、已完成

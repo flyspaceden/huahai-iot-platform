@@ -207,13 +207,13 @@ def test_managed_move_history_and_legacy_exclusion_match_original_catalog(reads_
     with scene.s.owner() as c:
         context(c, scene)
         bulk(scene, c, start, 1100)
-    scene.deploy(scene.gateways[0], scene.s.ids["ub"], now - timedelta(days=4))
+    scene.deploy(scene.gateways[0], scene.s.ids["ua2"], now - timedelta(days=4))
     store(scene, now - timedelta(days=3), 4.2)
     scene.deploy(scene.gateways[0], scene.s.ids["ua"], now - timedelta(days=2))
     with scene.s.owner() as c:
         context(c, scene)
         end = int(now.timestamp() * 1000)
-        for unit in (scene.s.ids["ua"], scene.s.ids["ub"]):
+        for unit in (scene.s.ids["ua"], scene.s.ids["ua2"]):
             actual = read(c, unit, start, end)
             assert normalize(actual) == normalize(read(c, unit, start, end, before=True))
             assert actual and all(row["physical_asset_id"] for row in actual)

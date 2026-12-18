@@ -12,7 +12,14 @@ import pytest
 from psycopg.rows import dict_row
 
 from huahai_iot_farm import collection_repository as collection_repo
-from huahai_iot_farm import device_board, member_lifecycle, pond_board, species_alerts, structure
+from huahai_iot_farm import (
+    device_board,
+    device_facts,
+    member_lifecycle,
+    pond_board,
+    species_alerts,
+    structure,
+)
 from huahai_iot_farm import models as m
 from huahai_iot_farm import permission_items as pi
 from huahai_iot_farm.effective_permissions import COMPANY_WIDE_MESSAGE, effective_farm_permissions
@@ -263,6 +270,9 @@ def test_postgres_view_devices_stays_in_own_ponds(monkeypatch):
             return original(tx, kind, identifier, when)
 
         monkeypatch.setattr(collection_repo, "current", current)
+        monkeypatch.setattr(  # 设备清单成批取位置，同样只替换这一步
+            device_facts, "deployments", lambda tx, ids: {i: current(tx, "GATEWAY", i) for i in ids}
+        )
         mine, other = list(deployed)
         farmer, membership = add_member(c, "FARMER", "SCOPED")
         c.execute(
@@ -284,7 +294,7 @@ def test_postgres_view_devices_stays_in_own_ponds(monkeypatch):
         assert str(order["unit_id"]) == LOCAL_IDS["unit_a_id"]
         with pytest.raises(FarmError) as not_mine:
             device_board.create_order_row(tx, "GATEWAY", other, "盒子不亮灯", None)
-        assert not_mine.value.status == 403 and not_mine.value.message == device_board.POND_ONLY
+        assert not_mine.value.status == 404
         board = device_board.devices(as_member(c, equipment))
         assert board["scope"] == "COMPANY" and gateways(board) == {mine, other}
 

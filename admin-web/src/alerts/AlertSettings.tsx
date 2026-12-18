@@ -375,7 +375,7 @@ function PondList({ units, selected, onSelect }: { units: SettingsUnit[]; select
 }
 
 export default function AlertSettings({ local = false }: { local?: boolean }) {
-  const { client, org, error, permissions } = useFarmCompany(local)
+  const { client, org, error, permissions, reload } = useFarmCompany(local)
   // 塘列表连同它所属的公司一起保存：切换公司的那一次渲染里不会用旧公司的塘去读新公司（M15）
   const [loaded, setLoaded] = useState<{ org: string; units: SettingsUnit[] } | null>(null)
   const [listError, setListError] = useState('')
@@ -404,7 +404,7 @@ export default function AlertSettings({ local = false }: { local?: boolean }) {
     <section className="board alerts-page">
       <PageHeader title="提醒设置" description="每口塘、每块地设置哪些指标要提醒、提醒线多少、提醒谁；新塘开启提醒时按公司默认值预填，地块没自设时按国家标准判断。"
         actions={org && canConfigure ? <Button onClick={() => setDefaultsOpen(true)}>公司默认值</Button> : undefined} />
-      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {error && <ErrorState title="没有读取成功" message={error} onRetry={reload} compact />}
       {!org && !error && <Loading label="正在读取公司…" />}
       {org && !canRead && <EmptyState title="没有查看预警的权限" description="请联系公司负责人开通“预警”权限。" />}
       {org && canRead && (

@@ -6,7 +6,8 @@ import { resetCompanyNames } from '../companyContext'
 import { resetCompanySelection } from '../companySelection'
 import type { FunctionAccess } from '../functionPermissions'
 import { PermissionContext } from '../PermissionContext'
-import type { BaseDetail, Unit } from './places.api'
+import { reading } from '../test/devicesMock'
+import type { BaseDetail, Unit, UnitBox, WeatherStation } from './places.api'
 import PlacesWorkspace from './PlacesWorkspace'
 
 const { adminApi, loadRegionMap } = vi.hoisted(() => ({ adminApi: { mode: 'api' as const, mutate: vi.fn() }, loadRegionMap: vi.fn() }))
@@ -22,6 +23,13 @@ const unit = (n: number, more: Partial<Unit> = {}): Unit => ({
   raising: null, crop_code: null, crop_name: null, soil_texture: null, field_capacity_pct: null, profile_version: 0, cycle_open: false, boxes: [], has_cameras: false, ...more,
 })
 const plot = (more: Partial<Unit> = {}) => unit(9, { unit_type: 'FIELD', name: '一号地', code: null, crop_code: 'LONGAN', crop_name: '龙眼', profile_version: 2, ...more })
+const boxOn = (n: number, more: Partial<UnitBox> = {}): UnitBox => ({
+  gateway_id: 'b' + n, name: n + '号盒子', label: '正常', attention: false, state: 'NORMAL', state_text: null, next_action: null, next_device_id: null, notices: [], onboarding: null, ...more,
+})
+const probeOn = (more: Partial<WeatherStation> = {}): WeatherStation => ({
+  device_id: 'p1', name: '果园气象站', gateway_id: 'b1', gateway_name: '1号盒子', unit_id: 'u9', unit_name: '一号地', state: 'NORMAL', state_label: '正常', attention: false,
+  readings: [reading({ label: '空气温度', value: 26.4, unit: '℃' })], ...more,
+})
 const monitoring = { enabled: true, bbox_wgs84: [111.9, 21.8, 112, 21.9] as [number, number, number, number], ownership_status: 'UNCONFIRMED' as const, revision: 1, updated_at: '2026-12-01T00:00:00Z' }
 const region = { code: '441702', name: '江城区', center: [111.95, 21.85], geometry: { type: 'Polygon', coordinates: [[[111, 21], [113, 21], [113, 23], [111, 23], [111, 21]]] } }
 const failure = (reasonCode: string, status: number, message = 'x') => Object.assign(new Error(message), { reasonCode, status })
@@ -60,7 +68,7 @@ function access(): FunctionAccess {
   const company = (organization_id: string, codes: string[]) => ({ organization_id, surface_mode: 'BACKEND_AND_SCREEN' as const, effective_permissions: ['surface.backend.access', ...codes], version: 1, is_company_permission_owner: false })
   const every = ['station:update', 'gateway:read', 'gateway:create']
   return {
-    surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...every],
+    surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...every, ...adminCodes.filter(code => code === 'admin_job:create')],
     // 别家公司什么都能做，不能算到这家头上
     organization_permissions: [company(org, adminCodes), company(otherOrg, every)],
     route_permissions: [route('/stations/{station_code}', 'PATCH', 'station:update'), route('/gateway-onboardings', 'GET', 'gateway:read'), route('/gateway-onboardings', 'POST', 'gateway:create')],
@@ -91,7 +99,7 @@ beforeEach(() => {
   base = {
     station_id: station, station_code: 'S1', name: '东平基地', status: 'ACTIVE', version: 4, province: '广东省', city: '阳江市', district: '江城区', address_detail: '东平镇',
     pond_count: 0, field_count: 0, boxes: { total: 0, attention: 0 }, latitude: 21.85, longitude: 111.95, remote_monitoring: monitoring, whole_station: true,
-    groups: [group(1, '默认分组')], units: [], weather_sources: 0, cameras: 0,
+    groups: [group(1, '默认分组')], units: [], weather_sources: 0, weather_stations: [], station_boxes: [], weather_full: false, cameras: 0,
   }
   request.mockReset().mockImplementation(respond)
   adminApi.mutate.mockReset().mockImplementation(async (_path, _method, { version: _version, target_status, ...changes }) => {
@@ -117,6 +125,13 @@ it('空基地先问建什么；建第一口塘不出现分组', async () => {
   expect(within(row('1号塘')).getByRole('link', { name: '给1号塘加盒子' })).toBeInTheDocument()
 })
 
+it('塘号里已经写了“塘”，名字不再多加“号塘”', async () => {
+  await open()
+  click('塘'); fill(/塘号/, '9号塘'); click('保存')
+  await closed()
+  expect(writes()[0]!.body).toMatchObject({ name: '9号塘' })
+})
+
 it('新建地块一次请求带作物和土壤', async () => {
   await open()
   click('地块')
@@ -127,13 +142,12 @@ it('新建地块一次请求带作物和土壤', async () => {
 })
 
 it('每行按盒子显示：没有盒子是“加盒子”，有盒子显示状态；两台各一条；停用的基地不能加', async () => {
-  const box = (n: number, label: string, attention: boolean) => ({ gateway_id: 'b' + n, name: n + '号盒子', label, attention })
-  base.units = [unit(1), unit(2, { boxes: [box(1, '正常', false)] }), unit(3, { boxes: [box(2, '离线', true), box(3, '还没装好', true)] }), unit(4, { boxes: null })]
+  base.units = [unit(1), unit(2, { boxes: [boxOn(1)] }), unit(3, { boxes: [boxOn(2, { label: '离线', state: 'OFFLINE', attention: true }), boxOn(3, { label: '安装中', state: 'INSTALLING', attention: true })] }), unit(4, { boxes: null })]
   const view = await open()
   const query = (link: HTMLElement) => Object.fromEntries(new URL((link as HTMLAnchorElement).href).searchParams)
   expect(query(within(row('1号塘')).getByRole('link', { name: '给1号塘加盒子' }))).toEqual({ workspace: 'add-box', company_id: org, station_id: station, unit_id: 'u1' })
-  expect(query(within(row('2号塘')).getByRole('link', { name: /正常/ }))).toEqual({ workspace: 'devices', company_id: org, device_station: station, device_pond: 'u2' })
-  expect(within(row('3号塘')).getAllByRole('link').map(link => link.textContent)).toEqual(['2号盒子离线', '3号盒子还没装好'])
+  expect(query(within(row('2号塘')).getByRole('link', { name: /正常/ }))).toEqual({ workspace: 'device', company_id: org, device_id: 'b1' })
+  expect(within(row('3号塘')).getAllByRole('link').map(link => link.textContent)).toEqual(['2号盒子离线', '3号盒子安装中'])
   expect(within(row('4号塘')).queryByRole('link')).toBeNull()
   view.unmount()
   base.status = 'INACTIVE'
@@ -145,6 +159,93 @@ it('每行按盒子显示：没有盒子是“加盒子”，有盒子显示状�
   base.status = 'ACTIVE'; adminCodes = []
   await open()
   expect(screen.queryByRole('link', { name: /加盒子/ })).toBeNull()
+})
+
+const address = () => Object.fromEntries(new URLSearchParams(window.location.search))
+it.each<[string, Partial<UnitBox>, Record<string, string>]>([
+  ['查原因', { state: 'OFFLINE', next_action: 'DIAGNOSE' }, { workspace: 'device', device_id: 'b1', act: 'DIAGNOSE' }],
+  ['当场读一次', { state: 'PROBE_NO_DATA', next_action: 'READ_NOW', next_device_id: 'p1' }, { workspace: 'device', device_id: 'b1', act: 'READ_NOW' }],
+  ['加探头', { state: 'NO_PROBE', next_action: 'ADD_PROBE' }, { workspace: 'add-probe', device_id: 'b1' }],
+  ['去接入排查', { state: 'ACCESS_STOPPED', next_action: 'TROUBLESHOOT' }, { workspace: 'access-check', q: 'b1' }],
+  ['接着装', { state: 'INSTALLING', next_action: 'RESUME_INSTALL', onboarding: { session_id: 's', step: null, mine: true, actor_name: null, expires_at: '', restartable: false } }, { workspace: 'add-box', station_id: station, unit_id: 'u1', device_id: 'b1' }],
+])('状态后面的按钮直接打开那件事：%s', async (label, box, target) => {
+  adminCodes = ['gateway:create', 'sensor:create', ...(label === '去接入排查' ? ['admin_job:create'] : [])]
+  base.units = [unit(1, { boxes: [boxOn(1, { label: '要处理', state_text: '这里有件事', attention: true, ...box })] })]
+  await open()
+  expect(row('1号塘')).toHaveTextContent('这里有件事')
+  click(`${label}：1号盒子`)
+  expect(address()).toEqual({ company_id: org, ...target })
+})
+
+it('没有权限、别人正在装：只有状态，没有按钮', async () => {
+  adminCodes = ['gateway:create']
+  base.units = [unit(1, { boxes: [boxOn(1, { state: 'NO_PROBE', next_action: 'ADD_PROBE' })] }),
+    unit(2, { boxes: [boxOn(2, { state: 'INSTALLING', next_action: 'RESUME_INSTALL', onboarding: { session_id: 's', step: null, mine: false, actor_name: null, expires_at: '', restartable: false } })] })]
+  await open()
+  expect(screen.queryByRole('button', { name: /加探头|接着装/ })).toBeNull()
+})
+
+it('更多里有“加气象站”，没有塘和地块时也有；没有加探头权限的没有', async () => {
+  adminCodes = ['sensor:create']
+  const view = await open()
+  expect(screen.getByRole('heading', { name: '这个基地先建什么？' })).toBeInTheDocument()
+  pick('加气象站')
+  expect(address()).toEqual({ workspace: 'add-weather', company_id: org, station_id: station })
+  view.unmount()
+  adminCodes = []
+  await open()
+  expect(menu()).not.toContain('加气象站')
+})
+
+it('气象站一段：列出探头、在哪台盒子、读数，点开是盒子页；看不到设备的人没有这一段', async () => {
+  base.units = [plot()]; base.weather_sources = 1
+  base.weather_stations = [probeOn(), probeOn({ device_id: 'p2', name: '二号气象站', state: 'NO_DATA', state_label: '没数据', attention: true, readings: [] })]
+  const view = await open()
+  const section = within(screen.getByRole('region', { name: '气象站' }))
+  const [first, second] = section.getAllByRole('listitem')
+  for (const text of ['果园气象站', '1号盒子', '一号地', '空气温度', '26.4 ℃']) expect(first).toHaveTextContent(text)
+  expect(second).toHaveTextContent('没数据')
+  expect(Object.fromEntries(new URL(within(first).getByRole<HTMLAnchorElement>('link').href).searchParams)).toEqual({ workspace: 'device', company_id: org, device_id: 'b1' })
+  view.unmount()
+  base.weather_stations = null
+  await open()
+  expect(screen.queryByRole('region', { name: '气象站' })).toBeNull()
+})
+
+it('单独装在基地上的盒子列在气象站一段；还没装好的能接着装；有它就不能停用基地', async () => {
+  adminCodes = ['station:update', 'gateway:create', 'sensor:create']
+  base.station_boxes = [{ ...boxOn(1), name: '气象盒子', state: 'NO_PROBE', label: '没探头', attention: true, next_action: 'ADD_PROBE' }]
+  const view = await open()
+  const section = within(screen.getByRole('region', { name: '气象站' }))
+  expect(section.getByText('气象盒子')).toBeInTheDocument()
+  pick('停用基地')
+  expect(await screen.findByText('这个基地名下还有盒子，暂时不能停用。')).toBeInTheDocument()
+  view.unmount()
+  // 气象站已经列出来、又没事要做：不再单列盒子
+  base.station_boxes = [boxOn(1)]
+  base.weather_stations = [probeOn({ gateway_name: '气象盒子', unit_id: null, unit_name: '基地气象站' })]
+  await open()
+  const rows = within(screen.getByRole('region', { name: '气象站' })).getAllByRole('listitem')
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toHaveTextContent('气象盒子')
+})
+
+it('气象来源满了：写明没算进去，能去设置；没满不写；没有气象权限的人没有入口', async () => {
+  const full = '气象来源已满 30 个，新加的没算进去'
+  permissions = [...ALL, 'iot.weather.read']
+  Object.assign(base, { units: [plot()], weather_stations: [probeOn()], weather_sources: 30 })
+  const view = await open()
+  expect(screen.queryByText(full)).toBeNull()
+  view.unmount()
+  base.weather_full = true
+  const told = await open()
+  expect(screen.getByText(full)).toBeInTheDocument()
+  click('设置气象站')
+  expect(await screen.findByRole('dialog', { name: '气象站' })).toBeInTheDocument()
+  told.unmount()
+  permissions = ALL
+  await open()
+  expect(screen.queryByText(full)).toBeNull()
 })
 
 it('两个以上分组才显示分组；换组走调组接口；没有调组权限只能看', async () => {
@@ -241,7 +342,7 @@ it('刚建好但没启用：显示“还没启用”，“再试一次”只启�
 
 it('停用基地：已停用的塘里还有盒子也不发请求；看不到盒子时由服务端决定；停用后能恢复', async () => {
   const sentence = '这个基地名下还有盒子，暂时不能停用。'
-  base.units = [unit(1, { status: 'INACTIVE', boxes: [{ gateway_id: 'b1', name: null, label: '还没装好', attention: true }] })]
+  base.units = [unit(1, { status: 'INACTIVE', boxes: [boxOn(1)] })]
   const view = await open()
   pick('停用基地')
   expect(await screen.findByText(sentence)).toBeInTheDocument()
@@ -255,6 +356,9 @@ it('停用基地：已停用的塘里还有盒子也不发请求；看不到盒�
   await waitFor(() => expect(screen.getByRole('button', { name: '停用' })).toBeEnabled())
   click('停用')
   expect(await screen.findByText(sentence)).toBeInTheDocument()
+  adminApi.mutate.mockRejectedValueOnce(failure('STATION_GATEWAYS_INSTALLED_ELSEWHERE', 409))
+  click('停用')
+  expect(await screen.findByText(/现在装在别的基地/)).toBeInTheDocument()
   click('停用')
   expect(await screen.findByRole('button', { name: '恢复' })).toBeInTheDocument()
   expect(adminApi.mutate.mock.calls.at(-1)![2]).toEqual({ target_status: 'INACTIVE', version: 4 })
@@ -440,7 +544,7 @@ it('恢复塘、启用基地碰到版本冲突也说“请再试一次”', asyn
 })
 
 it('停用基地：打开时重读，盒子已被别人拆走就能停用', async () => {
-  base.units = [unit(1, { boxes: [{ gateway_id: 'b1', name: null, label: '正常', attention: false }] })]
+  base.units = [unit(1, { boxes: [boxOn(1)] })]
   await open()
   base.units[0].boxes = []
   pick('停用基地')
@@ -509,9 +613,9 @@ it('停用基地重读到盒子：按钮换成“知道了”，焦点还在框�
   pick('停用基地')
   const dialog = screen.getByRole('alertdialog'), stop = await within(dialog).findByRole('button', { name: '停用' })
   await waitFor(() => expect(stop).toBeEnabled())
-  base.units = [unit(1, { boxes: [{ gateway_id: 'b1', name: null, label: '正常', attention: false }] })]
+  base.units = [unit(1, { boxes: [boxOn(1)] })]
   stop.focus(); fireEvent.click(stop)
-  expect(await within(dialog).findByRole('button', { name: '知道了' })).toHaveFocus()
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: '知道了' })).toHaveFocus())
 })
 
 it('建塘时别人刚加了分组：补出分组让人选，填过的还在', async () => {

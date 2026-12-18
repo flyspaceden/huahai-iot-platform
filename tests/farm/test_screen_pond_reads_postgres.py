@@ -101,7 +101,7 @@ def test_moved_probe_retains_old_pond_history_but_never_old_latest(pond_read_sce
     s.deploy(s.gateways[0], when=now - timedelta(days=6))
     s.register(when=now - timedelta(days=6))
     store(s, now - timedelta(days=5), 5.1)
-    s.deploy(s.gateways[0], s.s.ids["ub"], now - timedelta(days=4))
+    s.deploy(s.gateways[0], s.s.ids["ua2"], now - timedelta(days=4))
     store(s, now - timedelta(days=3), 6.2)
     start, end = interval(now)
     assert [r["original"]["value_text"] for r in read(s, "ua", start=start, end=end)] == ["5.1"]
@@ -164,10 +164,10 @@ def test_import_is_exact_and_does_not_override_a_later_proved_deployment(pond_re
     start, end = interval(now)
     assert [r["original"]["value_text"] for r in read(s, "ua", start=start, end=end)] == ["3.1"]
     assert read(s, "ua", latest=True) == []
-    s.deploy(s.gateways[0], s.s.ids["ub"], now - timedelta(days=3))
+    s.deploy(s.gateways[0], s.s.ids["ua2"], now - timedelta(days=3))
     s.register(when=now - timedelta(days=3))
     assert [r["original"]["value_text"] for r in read(s, "ua", start=start, end=end)] == ["3.1"]
-    assert read(s, "ub", start=start, end=end) == []
+    assert read(s, "ua2", start=start, end=end) == []
     assert read(s, "ua", latest=True) == []
 
 
@@ -203,13 +203,13 @@ def test_current_catalog_exact_scope_and_relocation(pond_read_scene):
     assert {row["metric_code"] for row in selected} == {41201, 41206}
     assert all(row["collection_provenance"]["unit_id"] == ids["ua"] for row in selected)
     with pytest.raises(psycopg.Error, match="RESOURCE_NOT_FOUND"):
-        current_catalog(s, ids["ub"], ids["peer"])
+        current_catalog(s, ids["ua2"], ids["peer"])
 
-    s.deploy(s.gateways[0], ids["ub"], now - timedelta(days=1))
+    s.deploy(s.gateways[0], ids["ua2"], now - timedelta(days=1))
     assert current_catalog(s, ids["ua"], ids["peer"]) == []
-    moved = current_catalog(s, ids["ub"])
+    moved = current_catalog(s, ids["ua2"])
     assert {row["gateway_id"] for row in moved} == {s.gateways[0]}
-    assert all(row["collection_provenance"]["unit_id"] == ids["ub"] for row in moved)
+    assert all(row["collection_provenance"]["unit_id"] == ids["ua2"] for row in moved)
 
 
 def test_current_catalog_legacy_binding_never_exposes_another_pond_in_same_base(pond_read_scene):

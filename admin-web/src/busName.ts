@@ -1,5 +1,5 @@
 // 485 的显示名和各处取“哪一路”的小工具：机身端子上印的字只写在这里。
-import type { CollectionConfig } from './SensorConfigurationWorkspace'
+import type { CollectionConfig } from './collectionConfig'
 
 const PORTS = ['rs485-1', 'rs485-2']
 const LABELS = ['485 第 1 路（A1/B1）', '485 第 2 路（A2/B2）']
@@ -23,6 +23,3 @@ export function emptyConfiguration(nodeId: string, busIds: string[] = PORTS.slic
 export function soleBus(config: { buses: Array<{ bus_id: string }> }): string {
   return config.buses.length === 1 ? config.buses[0].bus_id : ''
 }
-
-/** 目标盒子一份采集配置都没有时的提示：先存一次通信参数，盒子就有了配置，不需要手边另有一只探头。 */
-export const NO_CONFIG_TARGET = '这台盒子还没有采集配置。请先到“传感器采集配置”选中它，点“设置总线通信参数”保存一次，再回来换。'

@@ -1,0 +1,86 @@
+/* 加盒子、加探头的外框。只用设计令牌；各步自己的样式另开文件。 */
+.setup { display: flex; flex-direction: column; min-width: 0; }
+/* 选择器写长：admin-responsive.css 给所有 section 定了 100% */
+.app-shell .main-wrap main .setup { max-width: 700px; }
+.setup-back { align-self: flex-start; margin-bottom: var(--sp-4); }
+.setup > h1 { margin: 0; font-size: var(--fs-20); font-weight: var(--fw-bold); line-height: var(--lh-tight); }
+.setup-steps { display: flex; gap: var(--sp-8); margin: var(--sp-20) 0 var(--sp-24); padding: 0; list-style: none; }
+.setup-steps > li { flex: 1; min-width: 0; padding-top: var(--sp-8); border-top: 3px solid var(--line); color: var(--muted); font-weight: var(--fw-semibold); }
+.setup-steps > [data-state="done"] { border-color: var(--accent); color: var(--ink); }
+.setup-steps > [data-state="current"] { border-color: var(--accent-strong); color: var(--accent-strong); }
+.setup-card { display: grid; gap: var(--sp-20); min-width: 0; padding: var(--sp-24); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--surface); }
+/* 没有步骤条的页面（加气象站） */
+.setup > h1 + .setup-card { margin-top: var(--sp-20); }
+.setup-card > * { min-width: 0; }
+.setup-place { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8) var(--sp-12); padding: var(--sp-12) var(--sp-16); border-radius: var(--r-6); background: var(--accent-weak); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .setup-card { padding: var(--sp-16); }
+  .setup-steps > li { font-size: var(--fs-13); }
+}
+
+/* 加盒子 */
+.add-box-bases { display: grid; gap: var(--sp-12); }
+.add-box-base { margin: 0; color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-semibold); }
+.add-box-none { margin: 0; color: var(--muted); }
+.add-box-units { display: grid; gap: var(--sp-8); margin: var(--sp-8) 0 0; padding: 0; list-style: none; }
+.admin-app .add-box-unit { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12); width: 100%; min-height: 56px; padding: var(--sp-8) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-6); background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.admin-app .add-box-unit:hover { border-color: var(--line-strong); background: var(--row-hover); }
+.add-box-unit > * { min-width: 0; overflow-wrap: anywhere; }
+.add-box-unit > span { flex: none; color: var(--muted); }
+.setup-card > p, .add-box-form > p { margin: 0; overflow-wrap: anywhere; }
+.add-box-note { padding: var(--sp-12) var(--sp-16); border-radius: var(--r-6); background: var(--warn-weak); font-weight: var(--fw-semibold); }
+.add-box-error { color: var(--crit-ink); }
+.add-box-how { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-16); }
+.add-box-how > div { display: grid; justify-items: center; gap: var(--sp-12); padding: var(--sp-20) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); font-weight: var(--fw-semibold); text-align: center; }
+.add-box-how svg { color: var(--accent); }
+.add-box-form { display: grid; gap: var(--sp-20); min-width: 0; }
+.add-box-facts { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--sp-8) var(--sp-16); margin: 0; }
+.add-box-facts > dt { color: var(--muted); }
+.add-box-facts > dd { margin: 0; overflow-wrap: anywhere; }
+.add-box-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-8); }
+.add-box-ticks { display: grid; gap: var(--sp-4); margin: 0; padding: 0; list-style: none; }
+.add-box-ticks > li { display: flex; align-items: center; gap: var(--sp-12); min-height: 32px; color: var(--muted); font-weight: var(--fw-semibold); }
+.add-box-ticks > [data-state="done"] { color: var(--ink); }
+.add-box-ticks > [data-state="done"] svg { color: var(--ok); }
+.add-box-ticks .ds-spinner { width: 20px; height: 20px; color: var(--accent); }
+.add-box-dot { width: 8px; height: 8px; margin: 0 calc((20px - 8px) / 2); border-radius: 50%; background: var(--line-strong); }
+
+@media (max-width: 640px) {
+  .add-box-how { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 加探头、加气象站 */
+.add-probe-title { margin: 0; color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-semibold); }
+.add-probe-kind { display: grid; gap: var(--sp-8); }
+.add-probe-models { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-8); margin: 0; padding: 0; list-style: none; }
+.add-probe-models > li { display: grid; }
+.add-probe-models .add-box-unit > span { flex: 1; color: inherit; }
+.add-probe-more > summary { color: var(--accent-strong); font-weight: var(--fw-semibold); cursor: pointer; }
+.add-probe-more > section { margin-top: var(--sp-16); }
+.add-probe-wiring { display: block; width: 100%; max-width: 500px; margin: 0 auto; fill: currentColor; font-size: 14px; }
+.add-probe-wiring__box { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.5; }
+.add-probe-wiring__name { font-weight: var(--fw-semibold); }
+.add-probe-wiring__line { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; }
+.add-probe-wiring__line > :last-child { stroke: var(--muted); }
+.add-probe-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-16); min-width: 0; margin: 0; padding: 0; border: 0; }
+.add-probe-port { display: grid; align-content: start; justify-items: start; gap: var(--sp-4); }
+/* 和旁边输入框的标签一样大 */
+.add-probe-port > span { font-size: var(--fs-12); font-weight: var(--fw-semibold); }
+.add-probe-taken { display: grid; gap: var(--sp-12); padding: var(--sp-12) var(--sp-16); border-radius: var(--r-6); background: var(--warn-weak); }
+.add-probe-taken > p { margin: 0; overflow-wrap: anywhere; }
+.add-probe-taken > p:first-child { font-weight: var(--fw-semibold); }
+.add-probe-taken > div { display: flex; flex-wrap: wrap; gap: var(--sp-8); }
+.add-probe-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--sp-12); margin: 0; }
+.add-probe-readings > div { padding: var(--sp-12) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); }
+.add-probe-readings dt { color: var(--muted); }
+.add-probe-readings dd { margin: 0; font-size: var(--fs-28); font-weight: var(--fw-bold); }
+.add-probe-readings small { margin-left: var(--sp-4); color: var(--muted); font-size: var(--fs-13); font-weight: var(--fw-regular); }
+.add-probe-silent { padding: var(--sp-16); border-radius: var(--r-6); background: var(--crit-weak); }
+.add-probe-silent ol { display: grid; gap: var(--sp-8); margin: var(--sp-12) 0 0; padding-left: var(--sp-20); }
+
+@media (max-width: 640px) {
+  .add-probe-models, .add-probe-fields { grid-template-columns: minmax(0, 1fr); }
+}
+/* 一句话中间的按钮，和文字一样高 */
+.admin-app .add-probe-silent li .ds-btn { height: auto; min-height: 0; padding: 0; font-size: inherit; vertical-align: baseline; }

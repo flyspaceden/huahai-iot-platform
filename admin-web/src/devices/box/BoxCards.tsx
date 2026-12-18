@@ -1,0 +1,85 @@
+// 盒子页的位置、设置、记录三张卡片。
+import { useEffect, useState } from 'react'
+import { Button } from '../../design'
+import { devicesApi, type BoxDetail, type DeviceAction, type InstallBundle } from '../devices.api'
+import { Line, when } from './Line'
+
+export type BoxDialog = 'move' | 'replace' | 'retire' | 'rename' | 'wifi' | 'upgrade' | 'busParams' | 'report'
+type Props = {
+  detail: BoxDetail
+  can: (action: DeviceAction) => boolean
+  onDialog: (dialog: BoxDialog) => void
+}
+
+export function BoxPlace({ detail, can, onDialog }: Props) {
+  const { box, station } = detail, idle = !box.installed
+  // 还在装的先装完；看不到设备版本的人（按塘成员）提交不了
+  const free = box.state !== 'INSTALLING' && box.expected !== null
+  const where = idle ? (box.state === 'SCRAPPED' ? '已报废' : '没装') : box.place === 'STATION' ? station.name : [box.unit_name, station.name].filter(Boolean).join('，')
+  const move = idle ? can('INSTALL') : can('MOVE_BOX')
+  const replace = free && !idle && !box.replacement_id && can('REPLACE_BOX'), retire = free && box.can_retire && can('RETIRE_BOX')
+  return <section className="box-card" aria-label="位置">
+    <h2>位置</h2>
+    <div className="box-lines"><Line name="装在" action={free && box.can_move && move && <Button variant="text" size="sm" onClick={() => onDialog('move')}>{idle ? '装到塘或地块' : '换地方'}</Button>}>{where}</Line></div>
+    {(replace || retire) && <div className="box-actions">
+      {replace && <Button size="sm" onClick={() => onDialog('replace')}>换一台新盒子</Button>}
+      {retire && <Button size="sm" onClick={() => onDialog('retire')}>{idle ? '报废' : '拆回或报废'}</Button>}
+    </div>}
+  </section>
+}
+
+/** 照实说升级到哪一步；正常时不说。升级弹窗也用这张。 */
+export const APP_STATUS: Record<string, string> = {
+  PENDING_RELEASE: '等盒子联网后升级', OFFERED: '正在升级', RECEIVED: '正在升级', DOWNLOADING: '正在升级', VERIFIED: '正在升级', REBOOT_PENDING: '正在升级', TRIAL_BOOT: '正在升级',
+  DOWNLOAD_FAILED: '升级没成功', VERIFY_FAILED: '升级没成功', BOOT_FAILED: '升级没成功', ROLLED_BACK: '升级没成功，已自动退回', RECOVERY_REQUIRED: '要到现场恢复',
+}
+/** 停在这些状态才算做完，也才能再发；别的都是正在做。 */
+export const APP_SETTLED = ['EMPTY', 'HEALTHY', 'DOWNLOAD_FAILED', 'VERIFY_FAILED', 'BOOT_FAILED', 'ROLLED_BACK', 'RECOVERY_REQUIRED']
+const numbers = (version: string) => (version.match(/\d+/g) ?? []).slice(0, 3).map(Number)
+/** 只提示升到更新的：现场试用的版本可能比安装包新。 */
+export function newer(latest: string, active: string | null): boolean {
+  if (!active) return false
+  const [a, b] = [numbers(latest), numbers(active)]
+  const at = [0, 1, 2].find(index => (a[index] ?? 0) !== (b[index] ?? 0))
+  return at !== undefined && (a[at] ?? 0) > (b[at] ?? 0)
+}
+/** 同型号最新的程序，比盒子上的新才返回。读不出来时不提示升级，不影响这一页。 */
+export function useUpgrade(detail: BoxDetail, allowed: boolean): string {
+  const [bundles, setBundles] = useState<InstallBundle[]>([])
+  useEffect(() => {
+    if (!allowed) return
+    let live = true
+    devicesApi.installBundles().then(value => { if (live) setBundles(value) }).catch(() => {})
+    return () => { live = false }
+  }, [allowed])
+  const { hardware, app } = detail.settings
+  const latest = bundles.find(item => item.latest && item.hardware === hardware?.code)?.version
+  return allowed && latest && newer(latest, app?.active_version ?? null) ? latest : ''
+}
+
+export function BoxSettings({ detail, can, upgrade, onDialog }: Props & { upgrade: string }) {
+  const { box, settings: { hardware, app } } = detail
+  const edit = (dialog: BoxDialog, name: string) => <Button variant="text" size="sm" aria-label={`改${name}`} onClick={() => onDialog(dialog)}>改</Button>
+  const status = app && APP_STATUS[app.status]
+  return <section className="box-card" aria-label="设置">
+    <h2>设置</h2>
+    <div className="box-lines">
+      <Line name="名称" action={can('RENAME') && edit('rename', '名称')}>{box.name}</Line>
+      {hardware?.network_mode === 'LTE' && <Line name="网络">4G</Line>}
+      {hardware?.network_mode === 'WIFI' && can('CHANGE_WIFI') && <Line name="WiFi" action={edit('wifi', ' WiFi')}>{''}</Line>}
+      <Line name="程序" action={upgrade && <Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>升级到 {upgrade}</Button>}>{app?.active_version ?? '—'}{status && <span className="devices-muted">，{status}</span>}</Line>
+      <Line name="型号">{hardware?.display_name ?? '—'}</Line>
+    </div>
+  </section>
+}
+
+const FIRST = 10
+export function BoxRecords({ detail, onCheck }: { detail: BoxDetail; onCheck?: () => void }) {
+  const [all, setAll] = useState(false)
+  const rows = all ? detail.records : detail.records.slice(0, FIRST)
+  return <section className="box-card" aria-label="记录">
+    <header><h2>记录</h2>{onCheck && <Button variant="text" size="sm" onClick={onCheck}>核对</Button>}</header>
+    {rows.length ? <ul className="box-log">{rows.map((row, index) => <li key={`${row.at}:${index}`}><time className="ds-num devices-muted" dateTime={row.at}>{when(row.at)}</time><span>{row.text}</span>{row.actor_name && <span className="devices-muted">{row.actor_name}</span>}</li>)}</ul> : <p className="box-empty">还没有记录</p>}
+    {detail.records.length > FIRST && !all && <div className="box-actions"><Button variant="text" size="sm" onClick={() => setAll(true)}>看更早的</Button></div>}
+  </section>
+}

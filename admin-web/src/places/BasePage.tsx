@@ -1,16 +1,20 @@
 // 基地页：抬头和更多菜单，塘、地块、气象站、摄像头四段。每次改完重读这个基地。
-import { Component, lazy, Suspense, useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { adminPageAllowed, type AdminPage } from '../AdminSidebar'
+import { Component, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import type { AdminPage } from '../AdminSidebar'
 import type { FarmClient } from '../api/farm'
-import { Button, Drawer, EmptyState, ErrorState, IconButton, Loading, PageHeader, Pill } from '../design'
+import { Button, Drawer, EmptyState, ErrorState, Loading, PageHeader, Pill } from '../design'
+import { readingText } from '../devices/box/Line'
+import { actionLabel, canDo, openAccessCheck, openDevice, openInstall, useDeviceAccess, type DeviceAction } from '../devices/devices.api'
+import { stateTone } from '../devices/stateTone'
 import { companyFunctionAccess, operationAllowed } from '../functionPermissions'
+import MoreMenu from '../MoreMenu'
 import { PermissionContext } from '../PermissionContext'
 import { plainError } from '../pondBoard/api'
 import StationWeatherSources from '../StationWeatherSources'
 import BaseDrawer from './BaseDrawer'
 import { RangeDrawer, StopBaseDialog } from './BaseSettings'
 import GroupsDrawer from './GroupsDrawer'
-import { baseAddress, notFound, openBase, placesApi, TRY_AGAIN, useCommand, type BaseDetail, type Unit, type UnitBox } from './places.api'
+import { baseAddress, notFound, openBase, placesApi, TRY_AGAIN, useCommand, type BaseDetail, type Unit, type UnitBox, type WeatherStation } from './places.api'
 import UnitDrawer, { areaText } from './UnitDrawer'
 
 const BaseCameras = lazy(() => import('../fieldCameras/BaseCameras'))
@@ -29,7 +33,7 @@ export interface BasePageProps {
 }
 
 export default function BasePage({ client, org, stationId, roles, permissions, isOwner, onOpen }: BasePageProps) {
-  const access = useContext(PermissionContext)
+  const access = useContext(PermissionContext), device = useDeviceAccess(permissions)
   const [base, setBase] = useState<BaseDetail | null>(null)
   const [problem, setProblem] = useState<'' | 'missing' | 'stale' | { message: string }>('')
   const [panel, setPanel] = useState<Panel | null>(null)
@@ -64,7 +68,7 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   const canEditBase = base.whole_station && operationAllowed(mine, '/stations/' + encodeURIComponent(base.station_code), 'PATCH', platform || roles.includes('ORG_ADMIN'))
   const canCreate = active && permissions.has('structure.unit.create') && (base.whole_station || groups.some(group => group.can_add))
   const canEditUnit = permissions.has('structure.unit.update') || permissions.has('structure.unit.move_group') && groups.length > 1
-  const canAddBox = active && adminPageAllowed('add-box', mine, platform) && operationAllowed(mine, '/gateway-onboardings', 'POST', roles.some(role => ['PLATFORM_SUPER_ADMIN', 'ORG_ADMIN', 'STATION_OPERATOR'].includes(role)))
+  const can = (action: DeviceAction) => active && canDo(device, org.id, action)
   const canSeeWeather = isOwner || permissions.has('iot.weather.read') || permissions.has('iot.weather.configure')
   const unitsOf = (kind: Kind) => base.units.filter(unit => unit.unit_type === kind).sort(byName)
   const units = { POND: unitsOf('POND'), FIELD: unitsOf('FIELD') }
@@ -74,9 +78,10 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   const canOpenCameras = active && base.cameras === 0 && base.whole_station && permissions.has('structure.unit.update') && units.FIELD.some(unit => unit.status === 'ACTIVE')
   const located = base.latitude != null && base.longitude != null
 
-  const items: Array<{ label: string; panel: Panel | 'cameras'; danger?: boolean }> = !active ? [] : [
+  const items: Array<{ label: string; panel: Panel | 'cameras' | 'add-weather'; danger?: boolean }> = !active ? [] : [
     ...(canEditBase ? [{ label: '名称和位置', panel: 'location' as const }] : []),
     ...(canCreate && kinds.length === 1 ? (['POND', 'FIELD'] as const).filter(kind => kind !== kinds[0]).map(kind => ({ label: KINDS[kind].create, panel: { create: kind } })) : []),
+    ...(can('ADD_PROBE') ? [{ label: '加气象站', panel: 'add-weather' as const }] : []),
     ...(canSeeWeather ? [{ label: '气象站', panel: 'weather' as const }] : []),
     ...(canOpenCameras ? [{ label: '摄像头', panel: 'cameras' as const }] : []),
     ...(canEditBase && located ? [{ label: '卫星监测范围', panel: 'range' as const }] : []),
@@ -98,9 +103,13 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
       onOpen(page)
     },
   })
+  const boxPage = (gatewayId: string) => link('device', { device_id: gatewayId })
+  const weather = base.weather_stations
+  // 单独装在基地上的盒子：气象站已经列出来、又没事要做的，不再单列一行
+  const alone = (base.station_boxes ?? []).filter(box => box.attention || !weather?.some(item => item.gateway_id === box.gateway_id))
   const unitRow = (unit: Unit) => <UnitRow key={unit.unit_id} unit={unit} group={groups.length > 1 ? base.groups.find(group => group.group_id === unit.group_id)?.name : undefined}
-    boxLink={link('devices', { device_station: stationId, device_pond: unit.unit_id })}
-    addBox={canAddBox && unit.status === 'ACTIVE' ? link('add-box', { station_id: stationId, unit_id: unit.unit_id }) : undefined}>
+    box={box => <BoxLine key={box.gateway_id} unit={unit} box={box} named={unit.boxes!.length > 1} page={boxPage(box.gateway_id)} stationId={stationId} can={action => unit.status === 'ACTIVE' && can(action)} onTroubleshoot={() => openAccessCheck(box)} />}
+    addBox={can('ADD_BOX') && unit.status === 'ACTIVE' ? link('add-box', { station_id: stationId, unit_id: unit.unit_id }) : undefined}>
     {unit.status !== 'ACTIVE' ? permissions.has('structure.unit.update') && <RestoreUnit client={client} org={org.id} unit={unit} read={read} onSaved={changed} />
       : canEditUnit && <Button variant="text" size="sm" aria-label={`修改${unit.name}`} onClick={() => setPanel({ edit: unit })}>修改</Button>}
   </UnitRow>
@@ -111,7 +120,7 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
       {address && <span>{address}</span>}
       {!located && <span className="places-head-line">还没有地图位置{active && canEditBase && <Button variant="text" size="sm" onClick={() => setPanel('location')}>去选</Button>}</span>}
       {!active && <span className="places-head-line"><Pill>{neverEnabled ? '还没启用' : '已停用'}</Pill></span>}
-    </>} actions={active ? items.length > 0 && <MoreMenu items={items.map(item => ({ ...item, onSelect: () => { if (item.panel === 'cameras') setCameraFocus(value => value + 1); else setPanel(item.panel) } }))} />
+    </>} actions={active ? items.length > 0 && <MoreMenu items={items.map(item => ({ ...item, onSelect: () => { if (item.panel === 'cameras') setCameraFocus(value => value + 1); else if (item.panel === 'add-weather') openInstall('add-weather', { station_id: stationId }); else setPanel(item.panel) } }))} />
       : canEditBase && <EnableBase base={base} label={neverEnabled ? '再试一次' : '恢复'} read={read} onSaved={changed} />} />
     {problem === 'stale' && <p role="status" className="places-notice">已保存，最新内容没有读出来。<Button variant="text" size="sm" onClick={changed}>重新读取</Button></p>}
     {!kinds.length && (canCreate ? <div className="places-first">
@@ -120,9 +129,11 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
     </div> : <EmptyState title="还没有塘和地块" />)}
     {kinds.map(kind => <UnitSection key={kind} title={KINDS[kind].title} units={units[kind]} row={unitRow}
       action={canCreate && <Button onClick={() => setPanel({ create: kind })}>{KINDS[kind].create}</Button>} />)}
-    {base.weather_sources > 0 && <section className="places-section" aria-label="气象站">
+    {weather && (weather.length > 0 || alone.length > 0 || base.weather_sources > 0) && <section className="places-section" aria-label="气象站">
       <header><h2>气象站</h2></header>
-      <div className="places-rows places-weather"><Pill>已设置</Pill>{canSeeWeather && <Button variant="text" size="sm" aria-label="查看气象站" onClick={() => setPanel('weather')}>查看</Button>}</div>
+      {base.weather_full && canSeeWeather && <p className="places-notice"><span>气象来源已满 30 个，新加的没算进去</span><Button variant="text" size="sm" aria-label="设置气象站" onClick={() => setPanel('weather')}>设置</Button></p>}
+      {weather.length > 0 || alone.length > 0 ? <ul className="places-rows">{alone.map(box => <li key={box.gateway_id} className="places-station"><div className="places-unit__name"><strong>{box.name ?? '盒子'}</strong></div>
+        <BoxLine unit={{ name: box.name ?? '盒子' }} box={box} named={false} page={boxPage(box.gateway_id)} stationId={stationId} can={can} onTroubleshoot={() => openAccessCheck(box)} /></li>)}{weather.map(item => <WeatherRow key={item.device_id} item={item} page={boxPage(item.gateway_id)} />)}</ul> : <div className="places-rows places-weather"><Pill>已设置</Pill>{canSeeWeather && <Button variant="text" size="sm" aria-label="查看气象站" onClick={() => setPanel('weather')}>查看</Button>}</div>}
     </section>}
     {cameraFields.length > 0 && ((base.cameras ?? 0) > 0 || canOpenCameras && cameraFocus > 0) && <CamerasBoundary><Suspense fallback={<CamerasShell><Loading compact /></CamerasShell>}>
       <BaseCameras client={client} company={org.id} units={cameraFields} canEdit={active && permissions.has('structure.unit.update')} focus={cameraFocus} />
@@ -172,17 +183,44 @@ function UnitSection({ title, units, row, action }: { title: string; units: Unit
 }
 
 type Link = { href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void }
-function UnitRow({ unit, group, boxLink, addBox, children }: { unit: Unit; group?: string; boxLink: Link; addBox?: Link; children: ReactNode }) {
+/** 一台盒子：点状态进盒子页，后面的按钮直接去做该做的那件事。 */
+function BoxLine({ unit, box, stationId, named, page, can, onTroubleshoot }: { unit: { unit_id?: string; name: string }; box: UnitBox; stationId: string; named: boolean; page: Link; can: (action: DeviceAction) => boolean; onTroubleshoot: () => void }) {
+  const next = box.next_action
+  // 状态正常、只是有事没做完：说那件事，不写“正常”
+  const say = box.state_text ?? box.notices[0]?.text, pending = box.state === 'NORMAL' && box.attention
+  const offered = next && can(next) && (next !== 'RESUME_INSTALL' || box.onboarding?.mine || box.onboarding?.restartable) && (next !== 'READ_NOW' || box.next_device_id)
+  const go = () => {
+    if (next === 'ADD_PROBE') openInstall('add-probe', { device_id: box.gateway_id })
+    else if (next === 'RESUME_INSTALL') openInstall('add-box', { station_id: stationId, unit_id: unit.unit_id, device_id: box.gateway_id })
+    else if (next === 'TROUBLESHOOT') onTroubleshoot()
+    else if (next) openDevice(box.gateway_id, false, next)
+  }
+  return <div className="places-boxline">
+    <a className="places-box" {...page} aria-label={[unit.name, box.name, pending ? say : box.label].filter(Boolean).join(' ')}>
+      {(named || pending) && <span>{box.name ?? '盒子'}</span>}{!pending && <Pill tone={stateTone(box.state)}>{box.label}</Pill>}
+    </a>
+    {say && <span>{say}</span>}
+    {offered ? <Button size="sm" aria-label={`${actionLabel[next]}：${box.name ?? unit.name}`} onClick={go}>{actionLabel[next]}</Button>
+      : next === 'TROUBLESHOOT' && <span className="places-muted">请联系平台</span>}
+  </div>
+}
+
+function WeatherRow({ item, page }: { item: WeatherStation; page: Link }) {
+  return <li className="places-station">
+    <div className="places-unit__name"><a className="places-box" {...page}>{item.name}</a><span className="places-muted">{[item.gateway_name, item.unit_id && item.unit_name].filter(Boolean).join(' / ')}</span></div>
+    <div className="places-boxline"><Pill tone={stateTone(item.state)}>{item.state_label}</Pill>
+      {item.readings.map(reading => <span key={reading.channel_id}><span className="places-muted">{reading.label}</span> <span className="ds-num">{readingText(reading)}</span></span>)}</div>
+  </li>
+}
+
+function UnitRow({ unit, group, box, addBox, children }: { unit: Unit; group?: string; box: (box: UnitBox) => ReactNode; addBox?: Link; children: ReactNode }) {
   const what = unit.unit_type === 'FIELD' ? unit.crop_name : unit.raising ?? (unit.cycle_open === null ? '' : unit.cycle_open ? '在养' : '空塘')
   const boxes = unit.boxes ?? []
-  const state = (box: UnitBox) => <a key={box.gateway_id} className="places-box" {...boxLink} aria-label={[unit.name, box.name, box.label].filter(Boolean).join(' ')}>
-    {boxes.length > 1 && <span>{box.name ?? '盒子'}</span>}<Pill tone={box.attention ? 'crit' : 'ok'}>{box.label}</Pill>
-  </a>
   return <li className="places-unit">
     <div className="places-unit__name"><strong>{unit.name}</strong>{group && <span className="places-muted">{group}</span>}</div>
     <span className="places-unit__what">{what}</span>
     <span className="places-unit__area ds-num">{areaText(unit)}</span>
-    <div className="places-unit__boxes">{boxes.length ? boxes.map(state) : unit.boxes && <span className="places-muted">没有设备</span>}</div>
+    <div className="places-unit__boxes">{boxes.length ? boxes.map(box) : unit.boxes && <span className="places-muted">没有设备</span>}</div>
     <div className="places-unit__actions">
       {addBox && unit.boxes?.length === 0 && <a className="ds-btn ds-btn--secondary ds-btn--sm" {...addBox} aria-label={`给${unit.name}加盒子`}><span className="ds-btn__label">加盒子</span></a>}
       {children}
@@ -205,36 +243,6 @@ function EnableBase({ base, label, read, onSaved }: { base: BaseDetail; label: s
   return <div className="places-enable">
     <Button variant="primary" loading={busy} onClick={() => { void run().then(result => { if (result) onSaved() }) }}>{label}</Button>
     {error && <p role="alert" className="places-error">{error}</p>}
-  </div>
-}
-
-/** 更多菜单：打开后焦点进菜单，上下键移动，Esc 关掉并把焦点还给按钮。 */
-function MoreMenu({ items }: { items: Array<{ label: string; danger?: boolean; onSelect: () => void }> }) {
-  const [open, setOpen] = useState(false)
-  const id = useId(), root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null)
-  const options = () => [...root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []]
-  useEffect(() => {
-    if (!open) return
-    options()[0]?.focus()
-    const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
-    document.addEventListener('pointerdown', outside)
-    return () => document.removeEventListener('pointerdown', outside)
-  }, [open])
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (!open) return
-    if (event.key === 'Tab') return setOpen(false)
-    if (event.key === 'Escape') { event.preventDefault(); setOpen(false); trigger.current?.focus(); return }
-    const all = options(), at = all.indexOf(document.activeElement as HTMLButtonElement)
-    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[event.key]
-    if (next === undefined) return
-    event.preventDefault()
-    all[(next + all.length) % all.length]?.focus()
-  }
-  return <div className="places-menu" ref={root} onKeyDown={onKeyDown}>
-    <IconButton ref={trigger} variant="secondary" label="更多" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(value => !value)}
-      icon={<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>} />
-    {open && <div role="menu" id={id} aria-label="更多">{items.map(item => <button type="button" role="menuitem" tabIndex={-1} key={item.label} className={item.danger ? 'is-danger' : undefined}
-      onClick={() => { setOpen(false); trigger.current?.focus(); item.onSelect() }}>{item.label}</button>)}</div>}
   </div>
 }
 

@@ -49,9 +49,9 @@ export function useCompanyNames(): ReadonlyMap<string, string> {
 
 /** 平台全局页面：平台管理员在这些页面上看到“全部公司”，不能选公司。 */
 export const PLATFORM_CONTEXT = '全部公司'
-export const platformPages: readonly AdminPage[] = ['organizations', 'health', 'audit', 'recovery', 'approvals', 'roles', 'platform-settings', 'insurers', 'crops', 'billing']
-/** 按公司取数的页面（AdminSidebar 的 farmSidePages，加上基地、加盒子、加探头；这里不引用侧栏模块，页面代码不必带上侧栏样式）。 */
-export const companyPages: readonly AdminPage[] = ['farm', 'stations', 'ponds', 'devices', 'add-box', 'add-probe', 'people', 'company-settings', 'ai-membership', 'alerts', 'alert-settings']
+export const platformPages: readonly AdminPage[] = ['organizations', 'health', 'audit', 'recovery', 'approvals', 'roles', 'platform-settings', 'insurers', 'crops', 'billing', 'probe-models', 'app-versions', 'access-check']
+/** 按公司取数的页面（AdminSidebar 的 farmSidePages，加上基地、加盒子、加探头、加气象站；这里不引用侧栏模块，页面代码不必带上侧栏样式）。 */
+export const companyPages: readonly AdminPage[] = ['farm', 'stations', 'ponds', 'devices', 'device', 'add-box', 'add-probe', 'add-weather', 'people', 'company-settings', 'ai-membership', 'alerts', 'alert-settings']
 
 /** 是否平台管理员（只有平台管理员会看到“全部公司”）。 */
 export const isPlatformAdmin = (roles: readonly string[]) => roles.includes('PLATFORM_SUPER_ADMIN')

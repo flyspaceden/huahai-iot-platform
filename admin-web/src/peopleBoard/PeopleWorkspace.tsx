@@ -49,7 +49,7 @@ function stationsOf(m: MemberItem, units: ScopeUnit[]): Set<string> | 'ALL' {
 
 /** platformAdmin：平台超级管理员（进入公司后同公司超级管理员一样可做“个人调整”）。 */
 export default function PeopleWorkspace({ local = false, platformAdmin = false }: { local?: boolean; platformAdmin?: boolean }) {
-  const { client, org, bootstrap, error } = useFarmCompany(local)
+  const { client, org, bootstrap, error, reload } = useFarmCompany(local)
   // 平台超管才读平台职责定义；公司超管 / 场长直接读农事侧（平台接口只会 403、拖慢名单）
   const roleCatalog = useRoleCatalog(client, { platform: platformAdmin })
   const [authority, setAuthority] = useState<MemberAuthority | null>(null)
@@ -165,7 +165,7 @@ export default function PeopleWorkspace({ local = false, platformAdmin = false }
   return (
     <section className="board people-board">
       <PageHeader title="人员" actions={org && canManage && view === 'people' ? <Button variant="primary" onClick={() => setAdding({ kind: 'add' })}>添加人员</Button> : undefined} />
-      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {error && <ErrorState title="没有读取成功" message={error} onRetry={reload} compact />}
       {!org && !error && <Loading label="正在读取公司…" />}
       {notice && <p className="board-notice" role="status">{notice}</p>}
       {org && canManage && <Tabs className="people-tabs" label="人员页分类" value={view} onChange={next => setTab(next as 'people' | 'screens')} items={[{ key: 'people', label: '人员' }, { key: 'screens', label: '大屏幕' }]} />}

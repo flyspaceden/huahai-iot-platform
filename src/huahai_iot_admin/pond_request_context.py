@@ -33,7 +33,10 @@ def parse_pond_request(request, user_id):
     gateway = params.get('gateway_id') or params.get('gateway_code')
     kind = identifier = created = operation_id = result_kind = None
     related = ()
-    if head == 'gateways' and gateway:
+    if head == 'gateways' and len(path) == 3 and path[2] == 'name':
+        # 没装的盒子没有塘，可以不带；装着却没带的由改名函数拒绝。
+        kind = 'UNIT' if 'unit_id' in query else None
+    elif head == 'gateways' and gateway:
         # 这些RPC独立核验盒子的当前归属，无需先查原技术基地目录。
         if ('channel-calibrations' in path or len(path) == 2 and request.method == 'PATCH'
             or len(path) == 3 and path[2] in {'configuration', 'channel-telemetry', 'runtime-status'}
@@ -63,6 +66,9 @@ def parse_pond_request(request, user_id):
         kind, identifier = 'INITIAL_ONBOARDING', query.get('session_id')
         if not identifier:
             raise MetadataRepositoryError(422, 'ONBOARDING_SESSION_REQUIRED', '请先创建盒子的首次接入记录。')
+    elif head == 'gateway-onboardings' and request.method == 'POST' and (
+            path[1:] == ['station-place'] or len(path) == 1 and body.get('place') == 'STATION'):
+        kind = None  # 直接装在基地上，没有塘；能不能装由数据库函数按整个基地核
     elif head == 'gateway-onboardings':
         if params.get('session_id'):
             kind, identifier = ('INITIAL_ONBOARDING' if query.get('initial') == 'true' and request.method == 'GET' else 'ONBOARDING'), params['session_id']

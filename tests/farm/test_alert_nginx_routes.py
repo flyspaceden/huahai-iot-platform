@@ -112,16 +112,21 @@ def test_oa_binding_public_routes_are_listed():
 
 
 def test_device_routes_are_in_the_farm_route_map_example():
-    """M11：设备中心 / 小程序报修用的 4 条路由要在仓库的农事路由表示例（第一个 map）里，与生产一致。"""
+    """M11：设备中心 / 小程序报修用的路由要在仓库的农事路由表示例（第一个 map）里，与生产一致。"""
     example = Path(__file__).resolve().parents[2] / "deploy/farm/nginx-farm-route-map.conf.example"
     first_map = example.read_text().split('map "$request_method:$uri" $huahai_farm_route_allowed {', 1)[1]
     first_map = first_map.split("\n}", 1)[0]
     routes = api_routes()
     for method, path in (
         ("GET", "/organizations/{organization_id}/device-board"),
+        ("GET", "/organizations/{organization_id}/device-board/{gateway_id}"),
         ("GET", "/organizations/{organization_id}/device-work-orders"),
         ("POST", "/organizations/{organization_id}/device-work-orders"),
         ("POST", "/organizations/{organization_id}/device-work-orders/{order_id}/updates"),
+        ("POST", "/organizations/{organization_id}/device-replacements"),
+        ("GET", "/organizations/{organization_id}/device-replacements/{replacement_id}"),
+        ("POST", "/organizations/{organization_id}/device-replacements/{replacement_id}/continue"),
+        ("POST", "/organizations/{organization_id}/device-replacements/{replacement_id}/cancel"),
     ):
         assert (method, path) in routes, (method, path)
         assert nginx_line(method, path) in first_map, (method, path)

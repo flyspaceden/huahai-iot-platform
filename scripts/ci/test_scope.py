@@ -37,7 +37,7 @@ class ClassifyTest(unittest.TestCase):
             "docs/operations/release-tiers.md", "src/huahai_iot_admin/phone_auth.py",
             "src/huahai_iot_farm/permissions.py", "src/huahai_iot/mqtt_ingest.py",
             "src/huahai_iot_farm/alert_notifications.py", "src/huahai_iot_farm/wechat_auth.py",
-            "admin-web/src/QrLogin.tsx", "admin-web/src/GatewayOnboardingPortal.tsx",
+            "admin-web/src/QrLogin.tsx", "admin-web/src/GatewayOnboardingWorkspace.tsx",
         ]:
             with self.subTest(path=path):
                 r = classify([path])

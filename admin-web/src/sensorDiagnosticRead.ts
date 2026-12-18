@@ -1,5 +1,5 @@
 // 单次只读试读（诊断读）：核对盒子已生效配置 → 发起 → 每 2 秒查一次结果 → 成功时按模板解出数值。
-// 加探头里的“检查连接”（SensorReadProbe）和设备中心“查看为什么没数据”共用这一套，不另写协议。
+// 型号试读（SensorReadProbe）和盒子页“为什么没数据”共用这一套，不另写协议。
 // 试读只读一次寄存器：不改探头地址、不改采集配置、不开始正式采集。
 import { uiError } from './uiError'
 
@@ -85,7 +85,7 @@ export function diagnosticRequestError(reason: unknown): { kind: 'unsynced' } | 
   const code = reasonCode(reason)
   if (code === 'DIAGNOSTIC_DEVICE_NOT_READY') return { kind: 'unsynced' }
   if (code === 'DIAGNOSTIC_ALREADY_PENDING') return { kind: 'busy', text: BOX_BUSY_HINT }
-  if (code === 'DIAGNOSTIC_BUS_INVALID') return { kind: 'message', text: '盒子当前生效的配置里没有这条 485 总线，请到“传感器采集配置”核对。' }
+  if (code === 'DIAGNOSTIC_BUS_INVALID') return { kind: 'message', text: '盒子现在的设置里没有这一路，请到盒子页的“技术详情”核对。' }
   if (/^DIAGNOSTIC_CONTROL_/.test(code)) return { kind: 'message', text: '服务器上的试读服务暂时不可用，请稍后再试或联系管理员。' }
   return { kind: 'message', text: uiError(reason, '试读请求未完成，请核对盒子状态。') }
 }

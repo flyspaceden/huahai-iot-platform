@@ -475,7 +475,9 @@ def scene():
             body = command(
                 models.DeploymentMove, {("GATEWAY", gw)}, target_unit_id=ids[unit], occurred_at=when
             )
-            run(lambda tx: service.deploy(tx, gw, body))
+            with pytest.MonkeyPatch.context() as patch:  # 造以前的跨基地历史
+                patch.setattr(service, "_require_same_base", lambda *_: None)
+                run(lambda tx: service.deploy(tx, gw, body))
 
         deploy("ua", now - timedelta(days=6))
         body = command(

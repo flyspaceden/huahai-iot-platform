@@ -31,6 +31,7 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/address-changes$" 1;
     "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/address-changes/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/address-changes/[A-Za-z0-9_.:-]{1,128}/reconcile$" 1;
+    "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/address-changes/[A-Za-z0-9_.:-]{1,128}/apply$" 1;
     "~^GET:/api/iot/admin/v1/measurement-points$" 1;
     "~^POST:/api/iot/admin/v1/measurement-points$" 1;
     "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/channel-telemetry$" 1;
@@ -107,6 +108,7 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^POST:/api/iot/admin/v1/gateways$" 1;
     "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}$" 1;
     "~^PATCH:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^PATCH:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/name$" 1;
     "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/activate$" 1;
     "~^GET:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/credential-versions$" 1;
     "~^POST:/api/iot/admin/v1/gateways/[A-Za-z0-9_.:-]{1,128}/credential-versions$" 1;
@@ -281,4 +283,16 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/telemetry/channels$" 1;
     "~^GET:/api/iot/admin/v1/water-monitor$" 1;
     "~^POST:/api/iot/admin/v1/water-monitor/[A-Za-z0-9_.:-]{1,128}/configure$" 1;
+    # 探头型号平台名单与登记（迁移 139）
+    "~^GET:/api/iot/admin/v1/sensor-model-requests$" 1;
+    "~^POST:/api/iot/admin/v1/sensor-model-requests$" 1;
+    "~^GET:/api/iot/admin/v1/device-platform/sensor-models$" 1;
+    "~^POST:/api/iot/admin/v1/device-platform/sensor-models$" 1;
+    "~^PATCH:/api/iot/admin/v1/device-platform/sensor-models/[A-Za-z0-9_.:-]{1,128}/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/device-platform/sensor-model-requests$" 1;
+    "~^PATCH:/api/iot/admin/v1/device-platform/sensor-model-requests/[A-Za-z0-9_.:-]{1,128}$" 1;
+    # 平台运维：程序版本、接入排查（迁移 141）
+    "~^GET:/api/iot/admin/v1/device-platform/gateway-versions$" 1;
+    "~^GET:/api/iot/admin/v1/device-platform/gateways$" 1;
+    "~^POST:/api/iot/admin/v1/device-platform/gateways/[A-Za-z0-9_.:-]{1,128}/actions$" 1;
 }

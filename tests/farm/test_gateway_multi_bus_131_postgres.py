@@ -14,7 +14,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 from test_gateway_hardware_130_postgres import DOWN as DOWN_130
-from test_gateway_hardware_130_postgres import NEXT, as_admin, assert_reason, begin, run_file
+from test_gateway_hardware_130_postgres import NEXT, as_admin, assert_reason, begin, roll_back_to, run_file
 from test_gateway_hardware_130_postgres import functions as hardware_functions
 from test_gateway_hardware_130_postgres import scene as hardware_scene
 from test_pond_maps_postgres import isolated_scene, maps_scene
@@ -34,6 +34,7 @@ from huahai_iot_admin.sensor_initial_repository import SensorInitializationRepos
 
 UP = NEXT / "131_gateway_multi_bus.sql"
 DOWN = NEXT / "rollback/131_gateway_multi_bus_down.sql"
+UP_139 = NEXT / "139_sensor_model_platform.sql"  # 139 也改了首次接入的选项函数，核对 131 原文前先退掉
 ONE, TWO = ["rs485-1"], ["rs485-1", "rs485-2"]
 DATA_OWNER = "huahai_admin_data_rpc_owner"
 ADMIN = ["huahai_admin_login"]
@@ -230,6 +231,32 @@ def test_bus_settings_saved_before_first_probe(scene):
     assert options["can_create"] is True
 
 
+def publish_template(s, template):
+    """把合成型号登记成公司已发布的一版：迁移 139 起，存设置时型号必须发布过。"""
+    org = s.ids["org"]
+    draft = s.conn.execute(
+        "INSERT INTO iot.sensor_template_drafts(organization_id,template_id,manufacturer,model_name,"
+        "protocol_type,source_ref,created_by) "
+        "VALUES(%s,%s,'本地合成','合成溶氧','MODBUS_RTU','仅本地合成协议',%s) RETURNING draft_id",
+        (org, template.template_id, s.actor),
+    ).fetchone()[0]
+    s.conn.execute(
+        "INSERT INTO "
+        "iot.sensor_template_versions(organization_id,template_id,version,manufacturer,model_name,"
+        "protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
+        "source_draft_id,published_by) "
+        "VALUES(%s,%s,1,'本地合成','合成溶氧','MODBUS_RTU',%s,%s,'[]','[]',%s,%s)",
+        (
+            org,
+            template.template_id,
+            Jsonb(canonical_template(template)),
+            template_sha256(template),
+            draft,
+            s.actor,
+        ),
+    )
+
+
 def probe_task(s, gateway):
     """登记一个合成型号和测点，走真实函数建首次接入任务。"""
     template = Template.model_validate(
@@ -268,27 +295,7 @@ def probe_task(s, gateway):
         "INSERT INTO farm.pond_measurement_points(point_id,organization_id,unit_id) VALUES(%s,%s,%s)",
         (point, org, s.ids["ua"]),
     )
-    draft = s.conn.execute(
-        "INSERT INTO iot.sensor_template_drafts(organization_id,template_id,manufacturer,model_name,"
-        "protocol_type,source_ref,created_by) "
-        "VALUES(%s,%s,'本地合成','合成溶氧','MODBUS_RTU','仅本地合成协议',%s) RETURNING draft_id",
-        (org, template.template_id, s.actor),
-    ).fetchone()[0]
-    s.conn.execute(
-        "INSERT INTO "
-        "iot.sensor_template_versions(organization_id,template_id,version,manufacturer,model_name,"
-        "protocol_type,canonical_template,template_hash,evidence_snapshot,sample_frames_snapshot,"
-        "source_draft_id,published_by) "
-        "VALUES(%s,%s,1,'本地合成','合成溶氧','MODBUS_RTU',%s,%s,'[]','[]',%s,%s)",
-        (
-            org,
-            template.template_id,
-            Jsonb(canonical_template(template)),
-            template_sha256(template),
-            draft,
-            s.actor,
-        ),
-    )
+    publish_template(s, template)
     body = {
         "unit_id": s.ids["ua"],
         "gateway_id": gateway,
@@ -395,9 +402,9 @@ def test_131_rollback(scene):
     assert functions(s) == applied
     assert s.conn.execute(
         "SELECT proowner::regrole::text,prosecdef,provolatile,"
-        " ARRAY(SELECT grantee::regrole::text FROM aclexplode(proacl) WHERE grantee<>proowner)"
+        " ARRAY(SELECT grantee::regrole::text FROM aclexplode(proacl) WHERE grantee<>proowner ORDER BY 1)"
         " FROM pg_proc WHERE oid=to_regprocedure('iot.gateway_bus_ids(uuid)')"
-    ).fetchone() == ("huahai_owner", True, "s", [DATA_OWNER])
+    ).fetchone() == ("huahai_owner", True, "s", [DATA_OWNER, "huahai_farm_iot_read_owner"])  # 后一个是 143 授的
 
     class Undo(Exception):
         pass
@@ -407,6 +414,7 @@ def test_131_rollback(scene):
     old_version(s, box(s, "ED1-V1"), ONE)
     ed2 = box(s, "ED2-V1")
     with pytest.raises(Undo), s.conn.transaction():
+        roll_back_to(s, 133)
         run_file(s, DOWN)
         assert functions(s) == {name: row[0] for name, row in FUNCTIONS.items()}
         assert s.conn.execute(
@@ -416,6 +424,7 @@ def test_131_rollback(scene):
         ).fetchone() == (None, None, 0)
         run_file(s, DOWN)  # 回退也可重复执行
         run_file(s, UP)
+        run_file(s, UP_139)
         assert functions(s) == applied
         raise Undo
     raw_save(s, ed2, TWO)

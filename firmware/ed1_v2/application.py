@@ -1329,12 +1329,13 @@ class Application:
             if not self.clock_trusted or verify_control_envelope is None:
                 raise ApplicationError("CLOCK_UNVERIFIED")
             floor = self._command_floor()
-            if envelope.seq <= floor:
+            # 下限是“上一条的序号加一”，等于它就是新的一条
+            if envelope.seq < floor:
                 raise ApplicationError("DIAGNOSTIC_SEQUENCE_REPLAY")
             kind = "ADDRESS_CHANGE" if address_change else "DIAGNOSTIC_READ"
             verify_control_envelope(
                 envelope, self.control_key, self.node_id, self.control_epoch,
-                self.boot_nonce, floor + 1, kind, payload,
+                self.boot_nonce, floor, kind, payload,
             )
             request = json.loads(payload.decode("ascii"))
             expected = ({"request_id", "bus_id", "profile_id", "old_address", "new_address",

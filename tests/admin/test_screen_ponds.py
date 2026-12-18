@@ -131,6 +131,10 @@ class Tx:
         if "WITH deployed AS MATERIALIZED" in sql:
             assert params[:3] == (ORG, UNIT, BASE)
             return self.device_rows
+        if "farm.sensor_channel_instances" in sql:
+            return []  # 探头没换过盒子
+        if "farm.screen_followed_channels" in sql:
+            return []
         assert "farm_scope_is_current" in sql and "u.station_id=%s" in sql
         assert "u.status='ACTIVE'" not in sql, "停用塘不得永久失去历史入口"
         return [row for row in self.units if row["station_id"] == str(params[1])]
@@ -146,6 +150,8 @@ class Tx:
         self.queries.append((sql, params))
         if "to_regprocedure(%s)" in sql:
             return {"available": False}
+        if "farm.pond_map_member()" in sql:
+            return {"member": True}
         if "farm.resolve_collection_source" in sql:
             assert params[0] == params[3] and params[1] == params[4]
             assert "farm.collection_gateway_evidence(%s,%s)->>'config_hash'" in sql

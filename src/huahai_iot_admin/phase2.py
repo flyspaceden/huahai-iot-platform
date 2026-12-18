@@ -127,6 +127,10 @@ class GatewayPatch(VersionedRequest):
     firmware_version: str | None = Field(default=None, max_length=64)
 
 
+class GatewayRename(VersionedRequest):
+    display_name: str = Field(min_length=1, max_length=120)
+
+
 class GatewayQuarantine(VersionedRequest):
     reason: str = Field(min_length=1, max_length=1024)
 
@@ -1103,6 +1107,57 @@ def install_phase2_routes(
         item = result.value
         return resource_response(request, _gateway_json(item), status_code=200, version=item.version)
 
+    @app.patch(f"{API_PREFIX}/gateways/{{gateway_id}}/name")
+    async def rename_gateway(
+        gateway_id: str,
+        request: Request,
+        payload: GatewayRename,
+        principal=write_dependency,
+    ):
+        pond = getattr(request.state, "pond_request_context", None)
+        organization_id = station_id = None
+        if not require_pond_context:
+            _, station = gateway_and_station(gateway_id)
+            organization_id, station_id = station.organization_id, station.station_id
+            require_roles(
+                request,
+                principal,
+                {SystemRole.PLATFORM_SUPER_ADMIN, SystemRole.ORG_ADMIN, SystemRole.STATION_OPERATOR},
+                action="gateway.update",
+                organization_id=organization_id,
+                station_id=station_id,
+            )
+            require_station_scope(request, principal, station)
+        version = expected_version(request, payload.version)
+        # 按塘时公司、基地由数据库函数查出来核对并写进审计：没装的盒子在后台目录里查不到
+        result = run_write(
+            request,
+            principal,
+            "gateway.update",
+            lambda: repo.rename_gateway(
+                gateway_id,
+                expected_version=version,
+                display_name=payload.display_name,
+                unit_id=pond.unit_id if pond else None,
+                command=command(
+                    request,
+                    principal,
+                    route_key="gateway.rename",
+                    body={"version": version, "display_name": payload.display_name},
+                    success_reason="GATEWAY_RENAMED",
+                    organization_id=organization_id,
+                    station_id=station_id,
+                    target_hint=gateway_id,
+                    idempotent=False,
+                ),
+            ),
+            organization_id=organization_id,
+            station_id=station_id,
+            target_hint=gateway_id,
+        )
+        item = result.value
+        return resource_response(request, _gateway_json(item), status_code=200, version=item.version)
+
     @app.post(f"{API_PREFIX}/gateways/{{gateway_code}}/quarantine")
     async def quarantine_gateway(
         gateway_code: str,
@@ -1239,7 +1294,7 @@ def install_phase2_routes(
     @app.post(f"{API_PREFIX}/sensors")
     async def create_sensor(request: Request, payload: SensorCreate, principal=write_dependency):
         if require_pond_context:
-            raise api_error(409, "POND_ONBOARDING_REQUIRED", "请先选塘，再使用传感器采集配置流程。")
+            raise api_error(409, "POND_ONBOARDING_REQUIRED", "请先打开塘或地块上的盒子，再加探头。")
         gateway, station = gateway_and_station(payload.gateway_id)
         require_roles(
             request,
@@ -1309,7 +1364,7 @@ def install_phase2_routes(
         principal=write_dependency,
     ):
         if require_pond_context:
-            raise api_error(409, "POND_SENSOR_CONFIGURATION_REQUIRED", "请在当前塘的采集配置中编辑探头。")
+            raise api_error(409, "POND_SENSOR_CONFIGURATION_REQUIRED", "请到盒子页改这只探头。")
         sensor, _gateway, station = sensor_gateway_station(sensor_code)
         require_roles(
             request,

@@ -74,6 +74,7 @@ def _safe_message(reason_code: str) -> str:
         "BUS_CAPACITY_EXCEEDED": "采样计划超过总线通信预算，请延长周期或拆分到另一盒子。",
         "MESSAGE_CAPACITY_EXCEEDED": "采样计划超过上传速率预算，请延长周期或减少启用通道。",
         "BUS_COUNT_UNSUPPORTED": "这台盒子没有这么多路 485。",
+        "BASE_BOX_WEATHER_ONLY": "水质和土壤探头要装在塘或地块的盒子上",
         "CONFIG_BUS_LIST_INVALID": "这台盒子的 485 路数和配置对不上，请刷新后重试。",
         "DEVICE_PROFILE_NOT_VERIFIED": "请先完成这台盒子的首次通用程序安装与能力登记；现有采集保持不变。",
         "CONFIG_METRIC_STATION_MISMATCH": (
@@ -84,7 +85,11 @@ def _safe_message(reason_code: str) -> str:
         "CONFIG_METRIC_VALIDATION_UNAVAILABLE": "指标入库校验不可用，暂不能发布配置。",
         "MODBUS_ADDRESS_CONFLICT": "总线地址存在冲突。",
         "TEMPLATE_VERSION_MUTATED": "已发布模板版本不可修改。",
-        "PUBLISHED_TEMPLATE_UNTRUSTED": "配置必须引用已发布的不可变模板版本。",
+        "TEMPLATE_PLATFORM_CONFLICT": "本公司已有编号相同、内容不同的探头型号，请刷新后重新选择。",
+        "TEMPLATE_NOT_PUBLISHED": "这个探头型号还没有发布，请刷新后重新选择。",
+        "PUBLISHED_TEMPLATE_UNTRUSTED": (
+            "设置里有探头和现在的登记对不上。换过或取下过探头的，请先点“再发一次”，再来保存。"
+        ),
         "IDEMPOTENCY_KEY_INVALID": "幂等请求编号格式无效。",
         "IDEMPOTENCY_CONFLICT": "幂等请求与已有请求不一致。",
         "RESOURCE_NOT_FOUND": "资源不存在。",

@@ -11,7 +11,6 @@ export type InitialAcceptance={state:'PENDING'|'COMPLETE';accepted_ack:boolean;v
 export type InitialDiagnostics={checked_at:string;ack_status:string|null;ack_error_code:string|null;channels:Array<{channel_key:string;status:'OK'|'TIMEOUT'|'READ_ERROR'|'DISABLED';error_code:string|null;reported_at:string}>}
 export type InitialSample={channel_key:string;metric_code:number;value:number;unit:string;observed_at:string;quality:'GOOD'|'SUSPECT';calibration_state:string|null;source_type:'DEVICE'|'TEST_GENERATOR';test_only:boolean}
 export type InitialJob=InitialFrame&{initialization_id:string;asset_id:string;name:string;point:InitialPoint;model:InitialModel;phase:'DRAFT'|'CONFIGURED'|'COMPLETE';acceptance:InitialAcceptance;version:number;can_edit:boolean;read_only:boolean;created_at:string;new_device_config:InitialDevice|null;configuration:{base_revision:number;target_revision:number|null;reported_revision:number|null;sync_status:string;application_state:string};diagnostics?:InitialDiagnostics|null;first_sample?:InitialSample|null}
-export type InitialPage={unit_id:string;items:InitialJob[];has_more:boolean;next_cursor:string|null}
 export type InitialRequest=InitialDevice&{unit_id:string;expected_task_version:number;expected_revision:number}
 export type InitialPreview=InitialFrame&{initialization_id:string;task_version:number;expected_revision:number;revision:number;payload_hash:string;payload_size:number;noop:boolean;device_applied:false;application_status:'PENDING_NOT_APPLIED';new_device_config:InitialDevice}
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
@@ -64,11 +63,6 @@ function parseFirstSample(value:unknown,job:InitialJob):InitialSample|null|undef
  if(job.phase!=='COMPLETE'||!output||output.metric_code!==value.metric_code||output.unit!==value.unit||typeof value.value!=='number'||!Number.isFinite(value.value)||!instant(value.observed_at)||Date.parse(value.observed_at)!==Date.parse(job.acceptance.sample_observed_at??'')||!['GOOD','SUSPECT'].includes(String(value.quality))||!(value.calibration_state===null||typeof value.calibration_state==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(value.calibration_state))||value.source_type!==job.acceptance.source_type||value.test_only!==job.acceptance.test_only)fail()
  return {channel_key:output.channel_key,metric_code:output.metric_code,value:value.value,unit:output.unit,observed_at:value.observed_at,quality:value.quality as 'GOOD'|'SUSPECT',calibration_state:value.calibration_state as string|null,source_type:value.source_type as InitialSample['source_type'],test_only:value.test_only as boolean}
 }
-export function parseInitialPage(value:unknown,scope:InitialScope):InitialPage{
- if(!object(value)||value.unit_id!==scope.unit_id||!Array.isArray(value.items)||value.items.length>200||typeof value.has_more!=='boolean'||!(value.next_cursor===null||uuid(value.next_cursor))||value.has_more&&!value.next_cursor)fail()
- const items=value.items.map(item=>parseInitialJob(item,scope));if(!unique(items.map(item=>item.initialization_id)))fail()
- return {unit_id:scope.unit_id,items,has_more:value.has_more,next_cursor:value.next_cursor as string|null}
-}
 export function parseInitialPreview(value:unknown,scope:InitialScope,job:InitialJob,request:InitialRequest):InitialPreview{
  frame(value,scope)
  if(value.initialization_id!==job.initialization_id||value.task_version!==request.expected_task_version||value.expected_revision!==request.expected_revision||typeof value.noop!=='boolean'||value.revision!==request.expected_revision+(value.noop?0:1)||typeof value.payload_hash!=='string'||!/^[0-9a-f]{64}$/.test(value.payload_hash)||!integer(value.payload_size,1)||value.device_applied!==false||value.application_status!=='PENDING_NOT_APPLIED'||!device(value.new_device_config,job.model.outputs)||!sameInitialDevice(value.new_device_config,request))fail()
@@ -84,31 +78,4 @@ export function parseInitialSaved(value:unknown,scope:InitialScope,prior:Initial
  if(job.initialization_id!==prior.initialization_id||job.asset_id!==prior.asset_id||job.name!==prior.name||job.point.point_id!==prior.point.point_id||initialModelKey(job.model)!==initialModelKey(prior.model)||job.phase==='DRAFT'||job.version<Number(saved.task_version_after_save))fail()
  return job
 }
-export function initialComplete(job:InitialJob){return job.phase==='COMPLETE'&&job.acceptance.state==='COMPLETE'&&job.acceptance.accepted_ack&&job.acceptance.valid_sample&&!!job.acceptance.ack_at&&!!job.acceptance.sample_observed_at&&!!job.acceptance.completed_at}
-export type InitialUnitScope=Omit<InitialScope,'gateway_id'>
-export function parseOwnInitialPage(value:unknown,scope:InitialUnitScope):InitialPage{
- if(!object(value)||value.unit_id!==scope.unit_id||!Array.isArray(value.items)||value.items.length>200||typeof value.has_more!=='boolean'||!(value.next_cursor===null||uuid(value.next_cursor))||value.has_more&&!value.next_cursor)fail()
- const items=value.items.map(item=>{if(!object(item)||!uuid(item.gateway_id))fail();return parseInitialJob(item,{...scope,gateway_id:item.gateway_id})})
- if(!unique(items.map(item=>item.initialization_id)))fail()
- return {unit_id:scope.unit_id,items,has_more:value.has_more,next_cursor:value.next_cursor as string|null}
-}
-export function initialFailureCode(error:unknown){return error&&typeof error==='object'&&'reasonCode'in error?String(error.reasonCode):error instanceof Error?error.message:''}
-const initialRefusals=new Set(['CONFIG_VERSION_CONFLICT','SENSOR_INITIAL_VERSION_CONFLICT','VERSION_CONFLICT','CONFIG_REVISION_CONFLICT','SENSOR_INITIAL_CLOSED','SENSOR_INITIAL_APPEND_ONLY','SENSOR_INITIAL_CONTEXT_CHANGED','SENSOR_INITIAL_BASE_NOT_READY','EXISTING_SOURCE_UNPROVEN','DEVICE_PROFILE_NOT_VERIFIED','MODBUS_ADDRESS_CONFLICT','RESOURCE_NOT_FOUND','FUNCTION_FORBIDDEN','SCOPE_FORBIDDEN','POND_CONTEXT_CHANGED','POND_REQUIRED','COLLECTION_TARGET_INACTIVE','VALIDATION_FAILED','VALIDATION_ERROR','REQUEST_VALIDATION_FAILED'])
-export function initialUncertain(error:unknown){const code=initialFailureCode(error);return !initialRefusals.has(code)&&!code.startsWith('AUTH_SESSION_')}
-export function initialFailureText(error:unknown){
- const code=initialFailureCode(error)
- if(/FORBIDDEN|AUTH|RESOURCE_NOT_FOUND|POND_CONTEXT_CHANGED/.test(code))return '当前塘口或接入任务已无权访问，请重新选择'
- if(code==='IDEMPOTENCY_CONFLICT')return '本次请求内容需要核对，请保留原内容重试确认'
- if(/VERSION|REVISION/.test(code))return '配置或接入进度已变化，请重新读取后核对'
- if(code==='MODBUS_ADDRESS_CONFLICT')return '该总线地址已被占用，请核对新探头的实际地址'
- if(code==='CONFIG_BUS_LIST_INVALID')return '这台盒子的 485 路数和配置对不上，请刷新后重试'
- if(code==='SENSOR_INITIAL_CONTEXT_CHANGED')return '本次探头已被调整，请联系有配置权限的人'
- if(code==='SENSOR_INITIAL_CLOSED')return '本次接入已转为只读，请重新读取查看结果'
- if(code==='SENSOR_INITIAL_APPEND_ONLY')return '本次操作只允许新增这只探头'
- if(['SENSOR_INITIAL_BASE_NOT_READY','EXISTING_SOURCE_UNPROVEN','DEVICE_PROFILE_NOT_VERIFIED'].includes(code))return '盒子的接入基础尚未核实，请重新读取状态'
- if(/INACTIVE/.test(code))return '该塘已停用，不能新增或修改探头'
- return initialUncertain(error)?'结果尚未确认，请保留原内容重试':'本次操作未完成，请核对输入后重试'
-}
-export const initialSyncText=(value:string)=>({PENDING:'等待设备回报',NOT_SAVED:'尚未保存',CONTEXT_CHANGED:'探头配置或归属已变化，请重新核对',NOT_CONFIGURED:'尚未配置',WAITING_DEVICE:'等待设备同步',OFFERED:'已发送，等待设备确认',APPLIED:'设备已确认',APPLIED_WITH_WARNINGS:'设备已确认，部分采集异常',FAILED:'设备同步失败'} as Record<string,string>)[value]??'设备状态待核对'
-export function initialReadinessText(code:string|null){return ({GATEWAY_NOT_READY:'盒子尚未就绪',NO_BUS:'盒子尚无可用总线',CONFIG_NOT_APPLIED:'盒子尚未应用当前配置',CONFIG_BINDING_CHANGED:'盒子归属已变化',COLLECTION_TARGET_INACTIVE:'该塘已停用'} as Record<string,string>)[code??'']??'当前盒子暂不能接入新探头'}
 export function parseCreatedInitialPoint(value:unknown,scope:InitialScope,name:string):InitialPoint{if(!object(value)||value.unit_id!==scope.unit_id||!point(value)||value.name!==name)fail();return {point_id:value.point_id,name:value.name}}

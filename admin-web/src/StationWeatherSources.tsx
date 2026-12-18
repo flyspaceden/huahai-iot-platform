@@ -84,8 +84,6 @@ export default function StationWeatherSources({ client, company, stations, permi
     </section>
   }
   return <section className="farm-section station-weather-sources" aria-label="基地气象站"><header><h2>基地气象站</h2></header>
-    <p>气象站属于整个基地，这个基地的塘口和地块共用它的读数。测点要先在设备登记里接好，并且最近 7 天报过气象读数，才会出现在这里。</p>
-    <p>只有地块、没有塘的基地：气象站的盒子和别的盒子一样走安装向导，选这个基地的任意一个地块；登记好以后到这里把它的测点勾上。</p>
     {error && <p className="form-error" role="alert">{error}</p>}{notice && <p className="farm-notice" role="status">{notice}</p>}
     <Select label="基地" value={stationId} placeholder="请选择基地" options={stations.map(row => ({ value: row.station_id, label: row.name }))} disabled={busy} onChange={event => setStationId(event.target.value)} />
     {!stations.length && <p>还没有基地。</p>}

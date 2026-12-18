@@ -21,7 +21,7 @@ import psycopg
 
 from huahai_iot.metrics import get_metric
 
-from . import koi_disease_risk, koi_manual
+from . import koi_disease_risk, koi_manual, probe_history
 from .koi_derived import swing, unionized_ammonia
 from .koi_indicators import GROUP_TITLES, INDICATORS, RANGES_VERSION, rate
 from .repository import fail
@@ -339,15 +339,14 @@ def _telemetry_rows(tx, unit_id, code, since_ms, until_ms, gateway_id, channel_i
     """某一路探头在 [since_ms, until_ms] 内的分段序列（每段取最新一个读数）；查询出错返回 None。
 
     走迁移 next/045 的 farm.koi_unit_telemetry：结果与 farm.iot_unit_telemetry(…, false, …) 相同，
-    只按这一路的索引取数、按时间段判断来源，30 天真实密度不再超时。
+    只按这一路的索引取数、按时间段判断来源，30 天真实密度不再超时。换过盒子的探头前后接成一条。
     """
     return _guarded(
         tx,
         "series",
-        lambda: tx.one(
-            "SELECT farm.koi_unit_telemetry(%s,%s,%s,%s,%s,%s,%s) AS rows",
-            (unit_id, code, since_ms, until_ms, str(gateway_id), channel_id, buckets),
-        )["rows"],
+        lambda: probe_history.unit_rows(
+            tx, unit_id, code, since_ms, until_ms, gateway_id, channel_id, buckets
+        ),
         {"unit_id": unit_id, "metric_code": code, "since_ms": since_ms, "until_ms": until_ms},
     )
 

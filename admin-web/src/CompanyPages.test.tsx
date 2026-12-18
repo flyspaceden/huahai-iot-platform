@@ -1,4 +1,4 @@
-// 各页面的公司跟着顶栏：页面里没有公司下拉框，换公司后读新公司；旧公司迟到的结果作废；加盒子只列顶栏公司的基地。
+// 各页面的公司跟着顶栏：页面里没有公司下拉框，换公司后读新公司；旧公司迟到的结果作废；设备这几页换公司后去哪。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
 import { FarmClient } from './api/farm'
@@ -14,6 +14,14 @@ const { adminApi, stations, stationOptions } = vi.hoisted(() => ({
   },
 }))
 vi.mock('./api', () => ({ adminApi }))
+// 这里只考外壳切页，设备这几页自己的内容在 devices/ 里考
+const asPage = vi.hoisted(() => async () => {
+  const { useFarmCompany } = await import('./pondBoard/useFarmCompany')
+  return (title: string | ((page?: string) => string)) => function Page({ page }: { page?: string }) { useFarmCompany(); return <h1>{typeof title === 'string' ? title : title(page)}</h1> }
+})
+vi.mock('./devices/DevicesWorkspace', async () => ({ DevicesWorkspace: (await asPage())(page => page === 'device' ? '盒子页' : '设备') }))
+vi.mock('./devices/install/AddBox', async () => ({ AddBox: (await asPage())('加盒子') }))
+vi.mock('./devices/install/AddProbe', async () => ({ AddProbe: (await asPage())('加探头') }))
 vi.mock('./api/http', async importOriginal => ({ ...await importOriginal<typeof import('./api/http')>(), readOnboardingStations: stations, readStationOptions: stationOptions }))
 
 const orgA = '20000000-0000-4000-8000-00000000000a', orgB = '20000000-0000-4000-8000-00000000000b'
@@ -95,82 +103,56 @@ it('换公司时旧公司的在途请求晚回来，不改顶栏、地址栏和�
   expect(screen.queryByText(/甲公司一号塘/)).toBeNull()
 })
 
-const baseOptions = async () => within(await screen.findByRole('combobox', { name: '基地' })).getAllByRole('option').map(option => option.textContent)
+const heading = (name: string) => screen.findByRole('heading', { level: 1, name })
 
-it('加盒子只列顶栏公司的基地；换公司回到设备中心', async () => {
-  renderApp('add-box', orgA)
-  expect(await baseOptions()).toEqual(expect.arrayContaining(['甲一基地']))
-  expect(await baseOptions()).not.toContain('乙一基地')
-  expect(within(screen.getByRole('main')).queryByRole('combobox', { name: '公司' })).toBeNull()
+it.each([['device', '&device_id=g1', '盒子页'], ['add-probe', '&device_id=g1&template=soil@1', '加探头']])('%s 换公司：去掉那台盒子回到设备列表，历史里不留没有盒子的一页', async (page, extra, title) => {
+  renderApp(page, orgA, extra)
+  await heading(title)
+  const length = window.history.length
   choose(orgB)
-  await screen.findByRole('heading', { level: 1, name: '设备中心' })
-  expect(param('workspace')).toBe('devices')
-  expect(param('company_id')).toBe(orgB)
+  await heading('设备')
+  expect(window.location.search).toBe(`?workspace=devices&company_id=${orgB}`)
+  expect(window.history.length).toBe(length)
 })
 
-it.each(['add-box', 'add-probe'])('%s 只带基地进来：顶栏跟着基地的公司，不是成员的公司也一样', async page => {
-  members = [orgA]
-  adminApi.read.mockImplementation(async (path: string) => path === `/organizations/${orgB}` ? { organization_id: orgB, name: names[orgB] } : { items: [] })
-  renderApp(page, '', `&station_id=${baseB.station_id}`)
-  expect(await baseOptions()).toContain('乙一基地')
-  expect(await baseOptions()).not.toContain('甲一基地')
-  expect(topbarCompany()).toHaveValue(orgB)
-  await waitFor(() => expect(topbarCompany()).toHaveDisplayValue('乙渔业公司'))
-  expect(param('company_id')).toBe(orgB)
-})
-
-it('加盒子选了不是成员的公司：留在加盒子，顶栏、地址栏和页面都是这家公司', async () => {
-  members = [orgA]
-  adminApi.read.mockImplementation(async (path: string) => path === `/organizations/${orgB}` ? { organization_id: orgB, name: names[orgB] } : { items: [] })
-  renderApp('add-box', orgA, `&station_id=${baseA.station_id}`)
-  expect(await baseOptions()).toContain('甲一基地')
+it('加盒子换公司：留在加盒子，原来那家的塘、旧盒子、维修单都不带过去', async () => {
+  renderApp('add-box', orgA, `&station_id=${baseA.station_id}&unit_id=u1&replace=g1&order_id=o1&old_disposition=SCRAPPED&template=WEATHER`)
+  await heading('加盒子')
   choose(orgB)
-  await waitFor(async () => expect(await baseOptions()).toContain('乙一基地'))
-  expect(await baseOptions()).not.toContain('甲一基地')
-  expect(screen.getByRole('heading', { level: 1, name: '加盒子' })).toBeInTheDocument()
-  expect(topbarCompany()).toHaveValue(orgB)
-  expect(param('workspace')).toBe('add-box')
-  expect(param('company_id')).toBe(orgB)
-  expect(param('station_id')).not.toBe(baseA.station_id)
+  await waitFor(() => expect(window.location.search).toBe(`?workspace=add-box&company_id=${orgB}`))
+  expect(await heading('加盒子')).toBeInTheDocument()
 })
 
-it('加盒子：公司是自己的就先打开，不等所有公司的基地；迟到的清单不换公司、不重新挂载', async () => {
+it('设备列表和盒子页之间打开、后退，页面跟着地址栏走', async () => {
+  renderApp('devices', orgA)
+  await heading('设备')
+  act(() => { window.history.replaceState(null, '', `/?workspace=device&company_id=${orgA}&device_id=g1`); window.dispatchEvent(new Event('huahai-device-changed')) })
+  await heading('盒子页')
+  act(() => { window.history.replaceState(null, '', `/?workspace=devices&company_id=${orgA}`); window.dispatchEvent(new PopStateEvent('popstate')) })
+  await heading('设备')
+})
+
+it('换页去掉只属于上一页的参数', async () => {
+  renderApp('device', orgA, '&device_id=g1&act=UPGRADE&device_view=orders&q=abc')
+  await heading('盒子页')
+  fireEvent.click(within(screen.getByRole('navigation', { name: '主导航' })).getByRole('button', { name: '设备' }))
+  await heading('设备')
+  expect(window.location.search).toBe(`?workspace=devices&company_id=${orgA}`)
+})
+
+it('别人转来的盒子链接，自己不在那家公司：留在盒子页说没有，不落到列表', async () => {
   members = [orgA]
-  adminApi.read.mockImplementation(async (path: string) => path === `/organizations/${orgB}` ? { organization_id: orgB, name: names[orgB] } : { items: [] })
-  // 第一次是外壳读的，页面自己的那次先回来
-  let finish!: (rows: unknown) => void
-  stations.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-  renderApp('add-box', orgA)
-  const heading = await screen.findByRole('heading', { level: 1, name: '加盒子' })
-  expect(await baseOptions()).toContain('甲一基地')
-  fireEvent.change(screen.getByRole('combobox', { name: '基地' }), { target: { value: baseA.station_id } })
-  await act(async () => { finish([baseA, baseB]) })
-  await waitFor(() => expect(within(topbarCompany()).getAllByRole('option')).toHaveLength(2))
-  expect(screen.getByRole('heading', { level: 1, name: '加盒子' })).toBe(heading)
-  expect(screen.getByRole('combobox', { name: '基地' })).toHaveValue(baseA.station_id)
-  expect(topbarCompany()).toHaveValue(orgA)
-  expect(param('company_id')).toBe(orgA)
+  renderApp('device', orgB, '&device_id=g1')
+  await heading('盒子页')
+  await waitFor(() => expect(window.location.search).toBe(`?workspace=device&company_id=${orgA}&device_id=g1`))
 })
 
-it.each([['add-box', 'gateway', '/gateway-onboardings', '加盒子'], ['add-probe', 'sensor', '/sensors', '加探头']])('打开 %s：外壳和页面合起来每个基地请求只发一遍', async (page, kind, path, title) => {
-  const actual = await vi.importActual<typeof import('./api/http')>('./api/http')
-  stations.mockImplementation(actual.readOnboardingStations)
-  const route = (method: string, permission_code: string) => ({ path: '/api/iot/admin/v1' + path, method, permission_code, surface: 'BACKEND' as const })
-  const codes = [kind + ':create', kind + ':read']
-  adminApi.restoreSession.mockResolvedValue({ ...admin, functionAccess: { surface_mode: 'BACKEND_AND_SCREEN', effective_permissions: ['surface.backend.access', ...codes], route_permissions: [route('POST', codes[0]), route('GET', codes[1])] } })
-  const asked: string[] = []
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    asked.push(url)
-    await new Promise(resolve => setTimeout(resolve, 100))
-    return new Response(JSON.stringify({ data: { items: [baseA, baseB], has_more: false, next_cursor: null } }))
-  }))
-  try {
-    renderApp(page, orgA)
-    expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument()
-    expect(await baseOptions()).toContain('甲一基地')
-    expect(stations.mock.calls.length).toBeGreaterThan(1)
-    expect(asked.map(url => new URLSearchParams(url.split('?')[1]).get('for_permission'))).toEqual(codes)
-  } finally { vi.unstubAllGlobals() }
+it('旧地址只带基地：查出是哪家公司，打开那家的设备页', async () => {
+  window.history.replaceState(null, '', `/?workspace=gateways&station_id=${baseB.station_id}`)
+  render(<App />)
+  await heading('设备')
+  await waitFor(() => expect(topbarCompany()).toHaveValue(orgB))
+  await waitFor(() => expect(window.location.search).toBe(`?workspace=devices&company_id=${orgB}`))
 })
 
 /* 基地页和塘总览一样用精简外壳，不读管理数据 */
@@ -279,7 +261,6 @@ it('基地页点“加盒子”进安装向导并带上这个基地，后退回�
   fireEvent.click(await screen.findByRole('link', { name: '给1号塘加盒子' }))
   expect(await screen.findByRole('heading', { level: 1, name: '加盒子' })).toBeInTheDocument()
   expect([param('workspace'), param('company_id'), param('station_id'), param('unit_id'), param('base_id')]).toEqual(['add-box', orgA, baseA.station_id, 'u1', null])
-  await waitFor(() => expect(screen.getByRole('combobox', { name: '基地' })).toHaveValue(baseA.station_id))
   act(() => window.history.back())
   expect(await screen.findByRole('heading', { level: 1, name: '甲一基地' })).toBeInTheDocument()
 })

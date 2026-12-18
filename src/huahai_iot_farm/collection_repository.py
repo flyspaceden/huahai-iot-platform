@@ -127,12 +127,28 @@ def gateway_scope(tx, identifier, *, write=False, when=None):
     return proof
 
 
+def sensor_gateway(tx, item, installation, when=None):
+    """探头算在哪台盒子上：装着看现在这台，没装看最后装过的那台，从没装过看当初登记的那台。"""
+    if installation:
+        return installation["gateway_id"]
+    point = timeline.instant(when or datetime.now(UTC))
+    past = [
+        row
+        for row in periods(tx, "SENSOR", item["physical_asset_id"])
+        if timeline.instant(row["valid_from"]) <= point
+    ]
+    return past[-1]["gateway_id"] if past else item["origin_gateway_id"]
+
+
+def probe_plan_span(tx, identifier):
+    """探头的登记计划（盒子、设备号、最早时间、全部通道实例），没有计划为 None。"""
+    return tx.one("SELECT farm.collection_probe_plan_span(%s) AS value", (identifier,))["value"]
+
+
 def sensor_scope(tx, identifier, *, write=False, when=None):
     item = sensor(tx, identifier)
     installation = current(tx, "SENSOR", identifier, when)
-    gateway_scope(
-        tx, installation["gateway_id"] if installation else item["origin_gateway_id"], write=write, when=when
-    )
+    gateway_scope(tx, sensor_gateway(tx, item, installation, when), write=write, when=when)
     if installation and installation.get("resolution_state") == "UNPROVEN":
         for change_id in installation["related_change_ids"]:
             related = change(tx, change_id, latest=False)

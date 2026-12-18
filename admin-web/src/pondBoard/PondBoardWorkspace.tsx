@@ -40,7 +40,7 @@ export async function summarizePondAlerts(client: FarmClient, org: string): Prom
 }
 
 export default function PondBoardWorkspace({ local = false }: { local?: boolean }) {
-  const { client, org, bootstrap, error, setError, permissions } = useFarmCompany(local)
+  const { client, org, bootstrap, error, setError, permissions, reload } = useFarmCompany(local)
   const [stationId, setStationId] = useState('')
   const [mine, setMine] = useState(false)
   const [tab, setTab] = useState<Tab>('ponds')
@@ -62,6 +62,8 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
     }
   }, [client, org, stationId, mine])
   useEffect(() => { void loadCards() }, [loadCards, refreshKey])
+  // 公司已经读到时只重读本页：重读公司会卸掉整页，选好没提交的就没了
+  const retryCards = () => { setError(''); setRefreshKey(k => k + 1) }
 
   // 卡片预警红点：进行中 + 处理中（数值还没恢复）的预警，按塘汇总；读不到时保留上一次的结果（换公司时清空），不影响塘卡片。
   // 每种状态按游标读完全部页（上限见 summarizePondAlerts），每 60 秒刷新；标签页隐藏时不读，回到前台、预警页认领/处理后立即刷新。
@@ -126,7 +128,7 @@ export default function PondBoardWorkspace({ local = false }: { local?: boolean 
         </Toolbar>
       )}
 
-      {error && <ErrorState title="没有读取成功" message={error} compact />}
+      {error && <ErrorState title="没有读取成功" message={error} onRetry={org ? retryCards : reload} compact />}
       {!org && !error && <Loading label="正在读取公司…" />}
 
       {org && (

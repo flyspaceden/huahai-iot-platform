@@ -122,8 +122,10 @@
 - [氨氮、亚硝酸盐 AI 分析（物联网后端 + 大屏）实施计划](plans/AI_WATER_ANALYSIS_PLAN_20261128.md)：纯函数计算模块 `water_analysis_model.py`、常驻进程 `water_analysis.py`、迁移 061 每塘最新分析表，大屏 snapshot / 农事 API / 农贸市场导出各加一处读取；基线 236a15e，本地实现与联调完成，未部署。
 - [氨氮、亚硝酸盐 AI 分析：迁移 061、分析进程的部署与回退](AI_WATER_ANALYSIS_DEPLOYMENT_20261128.md)：迁移 061（`sql/baseline/next/061_pond_water_analysis.sql`，回退在 `rollback/061_pond_water_analysis_down.sql`）、分析进程 `src/huahai_iot_farm/water_analysis.py`、部署样例 `deploy/farm/huahai-farm-water-analysis.service.example` / `farm-water-analysis.env.example`；只为平台公司起一个单元，每一步需用户放行；未部署。
 - [氨氮、亚硝酸盐 AI 分析（小程序）实施计划](plans/AI_WATER_ANALYSIS_MINIAPP_PLAN_20261128.md)：塘口详情页“AI 水质分析”卡片与依据页（小程序仓库 `claude/mini-ai-water`，基于 9d60430）；未实施。
-- [新盒子 ED2 接入 + 两路 485 设计稿](plans/ED2_GATEWAY_DUAL_RS485_DESIGN_20261208.md)：HaaS506-ED2 的型号名单、装机、WiFi、两路 485 和程序包；含实物实测结果；2026-12-14 已批准，本地开发中，未上线。
-- [新盒子 ED2 接入 + 两路 485 开发计划](plans/ED2_GATEWAY_DUAL_RS485_PLAN_20261214.md)：迁移 130–131、盒子程序、网页装机、实物验收和上线步骤；本地开发中，未上线。上线操作见 `DEPLOYMENT.md` 第 22 章，打包命令见 `deploy/sensor-config/README.md`。
-- [基地与设备管理重做设计稿](plans/DEVICE_MANAGEMENT_REDESIGN_DESIGN_20261216.md)：顶栏只选一次公司，按“地方”和“设备”重排页面，统一设备状态，分四步做；样稿在 `plans/mockups/device-management-20261216.html`；批准后代替设备中心设计、设备简化说明里关于页面和菜单的部分；2026-12-16 已批准，第 1 步本机开发中。
-- [基地与设备重做 第 1 步开发计划](plans/DEVICE_MANAGEMENT_STEP1_PLACES_PLAN_20261216.md)：顶栏选公司、基地列表、基地页、建塘自动归组、公司负责人能建基地（迁移 133）；2026-12-16 用户同意开发，本机开发和验收完成，未合并、未上线
+- [新盒子 ED2 接入 + 两路 485 设计稿](plans/ED2_GATEWAY_DUAL_RS485_DESIGN_20261208.md)：HaaS506-ED2 的型号名单、装机、WiFi、两路 485 和程序包；含实物实测结果；2026-12-14 已批准，2026-12-15 已上线。
+- [新盒子 ED2 接入 + 两路 485 开发计划](plans/ED2_GATEWAY_DUAL_RS485_PLAN_20261214.md)：迁移 130–131、盒子程序、网页装机、实物验收和上线步骤；2026-12-15 已上线。上线操作见 `DEPLOYMENT.md` 第 22 章，打包命令见 `deploy/sensor-config/README.md`。
+- [基地与设备管理重做设计稿](plans/DEVICE_MANAGEMENT_REDESIGN_DESIGN_20261216.md)：顶栏只选一次公司，按“地方”和“设备”重排页面，统一设备状态，分四步做；样稿在 `plans/mockups/device-management-20261216.html`；批准后代替设备中心设计、设备简化说明里关于页面和菜单的部分；2026-12-16 已批准，第 1 步当天已上线，第 2–4 步本机开发中。
+- [基地与设备重做 第 1 步开发计划](plans/DEVICE_MANAGEMENT_STEP1_PLACES_PLAN_20261216.md)：顶栏选公司、基地列表、基地页、建塘自动归组、公司负责人能建基地（迁移 133）；2026-12-16 已上线
+- [基地与设备重做 第 2–4 步合并开发计划](plans/DEVICE_MANAGEMENT_STEPS234_PLAN_20261216.md)：设备页、盒子页、统一状态、新的加盒子和加探头、平台运维三页、取下、换盒、换新盒子、基地级气象盒子、盒子凭据自动续（迁移 134–146）；用户 2026-12-16 定一次上线，本机开发中。上线和回退见 `DEPLOYMENT.md` 第 26 章，上线前后的只读检查是 `scripts/release/checks/device_redesign_preflight.sql`
 - [基地与设备重做 第 1 步验收记录](plans/DEVICE_MANAGEMENT_STEP1_ACCEPTANCE_20261216.md)：2026-12-16 本机验收做了什么、结果和没做的项
+- [基地与设备重做 第 2–4 步验收记录](plans/DEVICE_MANAGEMENT_STEPS234_ACCEPTANCE_20261216.md)：2026-12-17 本机用真后台、真数据库、真网页和假盒子逐条走第 16 节，写明过没过、要定的问题和真盒子没验的清单

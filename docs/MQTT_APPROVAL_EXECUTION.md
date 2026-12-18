@@ -12,7 +12,7 @@
 
 - MQTT 子目录迁移 `006_request_approval.sql`，不占用鱼类全局 021。
 - 新增 POST `/api/iot/admin/v1/mqtt/requests/{id}/review` 和 `/cancel`；复用登录、Origin、CSRF、作用域，要求 If-Match 与幂等键。
-- SQL 独立审查身份、审批证据、版本、基地权限与来源策略；审批时间冻结 30 天有效期。取消/拒绝/失败/已应用终态不能复活。
+- SQL 独立审查身份、审批证据、版本、基地权限与来源策略；审批时定下一年有效期，快到期且盒子在线时由到期服务自动续（迁移 next/146）。取消/拒绝/失败/已应用终态不能复活。
 - 网关在 APPROVED/APPLYING 期间不可变更节点或基地。审批、取消、执行使用同一网关 advisory lock。
 - `huahai_iot.mqtt_provision_worker` 只处理 APPROVED/APPLYING；使用独立 provisioner 数据库角色和 Broker 管理身份，后台页面及管理 API 不持有 Broker 密码。
 - 初次凭证在私有目录原子、无覆盖保存后才操作 Broker；同一批准重试复用同一凭证、版本及到期时间。不会在控制台输出密码。

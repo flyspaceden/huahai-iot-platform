@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import soil_alert_rules, weather_alert_rules
+from . import soil_alert_rules, weather_alert_rules, weather_points
 from .repository import FarmError
 
 LOGGER = logging.getLogger(__name__)
@@ -679,6 +679,8 @@ def evaluate(tx, *, now=None, interval_seconds=None):
                 entry["units"][unit_id] = unit["station_id"]
                 entry["watched_since"] = min(entry["watched_since"], watched_since)
     _evaluate_devices(tx, gateways, enabled_units, untouched_units, scope, params, now, counts)
+    # 新加的气象探头先算进基地气象来源，这一轮的天气预警就能用上
+    weather_points.apply_all(tx)
     # 四期 C2：基地天气预警（每个基地一个保存点，出错只跳过这个基地，计入 failed_units）
     weather_alert_rules.evaluate_stations(tx, now, counts)
     if counts["failed_units"] and not counts["units"]:

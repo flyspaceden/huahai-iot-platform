@@ -1,4 +1,4 @@
-import { httpAdapter, readOnboardingStations, readStationOptions } from './http'
+import { httpAdapter, readStationOptions } from './http'
 import type { FunctionAccess } from '../functionPermissions'
 const reply = (data: unknown, status = 200) => new Response(JSON.stringify(status === 200 ? { data } : { error: data }), { status, headers: { 'Content-Type': 'application/json' } })
 afterEach(() => { httpAdapter.clearLocalSession(); vi.unstubAllGlobals() })
@@ -141,31 +141,6 @@ it.each(['gateway:create','sensor:create'] as const)('仅%s从对应窄目录选
   expect(paths.some(path=>/^\/api\/iot\/admin\/v1\/(stations|gateways|sensors)(?:\?|$)/.test(path))).toBe(false)
   expect(snapshot.stations[0]).toMatchObject({id:'station-a',organizationId:'org-a',name:'甲基地',gatewayCount:undefined,sensorCount:undefined})
 })
-it('新增目录是权威集合，完整地址只补同ID同公司的授权项，不漏另一公司的纯新增基地',async()=>{
-  const paths:string[]=[],access=creatorAccess('gateway:create',true)
-  vi.stubGlobal('fetch',vi.fn(async(path:string)=>{paths.push(path);if(path.includes('/resource-options/'))return reply({items:[optionStation,{...optionStation,station_id:'station-b',organization_id:'org-b',name:'乙基地'}],has_more:false,next_cursor:null});return reply([{...optionStation,station_code:'A',address_detail:'甲地址'},{...optionStation,station_id:'station-c',name:'只能看不能新增'}, {...optionStation,station_id:'station-b',organization_id:'wrong-org',name:'不应覆盖'}])}))
-  const rows=await readOnboardingStations(access,'gateway:create',true)
-  expect(rows.map(row=>row.station_id)).toEqual(['station-a','station-b'])
-  expect(rows[0]).toMatchObject({address_detail:'甲地址',station_code:'station-a'})
-  expect(rows[1]).toMatchObject({organization_id:'org-b',name:'乙基地',selection_only:true})
-  expect(rows[1].address_detail).toBeUndefined()
-  expect(paths).toHaveLength(2)
-})
-it('创建目录失败不回退完整基地档案；地址补充短故障仅省略地址，不猜未填写',async()=>{
-  const fetcher=vi.fn().mockResolvedValueOnce(reply({reason_code:'FUNCTION_FORBIDDEN'},403));vi.stubGlobal('fetch',fetcher)
-  await expect(readOnboardingStations(creatorAccess('gateway:create',true),'gateway:create')).rejects.toMatchObject({reasonCode:'FUNCTION_FORBIDDEN'})
-  expect(fetcher).toHaveBeenCalledTimes(1)
-  fetcher.mockReset().mockResolvedValueOnce(reply({items:[optionStation],has_more:false,next_cursor:null})).mockRejectedValueOnce(new Error('offline'))
-  expect(await readOnboardingStations(creatorAccess('gateway:create',true),'gateway:create',true)).toEqual([expect.objectContaining({selection_only:true,station_id:'station-a'})])
-})
-it('已有授权名称立即可选，不发起也不等待慢完整目录；只有明确选填地址时才读取',async()=>{
-  const paths:string[]=[]
-  vi.stubGlobal('fetch',vi.fn(async(path:string)=>{paths.push(path);if(path.includes('/resource-options/'))return reply({items:[optionStation],has_more:false,next_cursor:null});return new Promise<Response>(()=>{})}))
-  const rows=await readOnboardingStations(creatorAccess('gateway:create',true),'gateway:create')
-  expect(rows[0]).toMatchObject({name:'甲基地',selection_only:true})
-  expect(paths).toHaveLength(1)
-  expect(paths[0]).toContain('/resource-options/')
-})
 it('窄创建目录检测分页循环和跨页公司身份冲突，不返回部分授权集合',async()=>{
   const fetcher=vi.fn().mockImplementation(async()=>reply({items:[optionStation],has_more:true,next_cursor:'again'}));vi.stubGlobal('fetch',fetcher)
   await expect(readStationOptions('gateway:create')).rejects.toMatchObject({reasonCode:'ADMIN_PAGINATION_LOOP'})
@@ -180,17 +155,6 @@ it('有基地查看权且另公司只可新增时，主后台基地目录保留�
   expect(snapshot.stations.map(row=>row.id)).toEqual(['station-a','station-b'])
   expect(snapshot.stations[1].gatewayCount).toBeUndefined()
   expect(paths.some(path=>/\/gateways(?:\?|$)/.test(path))).toBe(false)
-})
-it('新增与查看基地目录按动作取并集，选中公司的权限不从另一公司继承',async()=>{
-  const access=creatorAccess('gateway:create');access.effective_permissions.push('gateway:read');access.route_permissions!.push({path:'/api/iot/admin/v1/gateway-onboardings',method:'GET',permission_code:'gateway:read',surface:'BACKEND'})
-  const paths:string[]=[]
-  vi.stubGlobal('fetch',vi.fn(async(path:string)=>{paths.push(path);const isRead=path.includes('gateway%3Aread');return reply({items:[{...optionStation,station_id:isRead?'read-base':'create-base',organization_id:isRead?'read-org':'create-org'}],has_more:false,next_cursor:null})}))
-  const rows=await readOnboardingStations(access,'gateway:create')
-  expect(rows.map(row=>row.station_id)).toEqual(['create-base','read-base'])
-  expect(paths.some(path=>/^\/api\/iot\/admin\/v1\/stations(?:\?|$)/.test(path))).toBe(false)
-  const readOnly={...access,effective_permissions:['surface.backend.access','gateway:read']}
-  paths.length=0;expect((await readOnboardingStations(readOnly,'gateway:create')).map(row=>row.station_id)).toEqual(['read-base'])
-  expect(paths).toHaveLength(1);expect(paths[0]).toContain('for_permission=gateway%3Aread')
 })
 it('轻量基地元数据保留既有测试场景，不回退读取整基地数量',async()=>{
  const paths:string[]=[]
@@ -207,56 +171,7 @@ it('轻量基地元数据保留既有测试场景，不回退读取整基地数�
  expect(paths.some(path=>/\/stations\?/.test(path)&&!path.includes('/resource-options/'))).toBe(false)
 })
 
-/** 两种动作都有的账号；每次请求等 answer() 才回。 */
-const bothAccess=():FunctionAccess=>{const access=creatorAccess('gateway:create');access.effective_permissions.push('gateway:read');access.route_permissions!.push({path:'/api/iot/admin/v1/gateway-onboardings',method:'GET',permission_code:'gateway:read',surface:'BACKEND'});return access}
-const optionReply=(...items:object[])=>reply({items,has_more:false,next_cursor:null})
-it('同一账号同时读可接入基地只发一遍请求；读完再要就重新读',async()=>{
-  const fetcher=vi.fn(async()=>optionReply(optionStation));vi.stubGlobal('fetch',fetcher)
-  const access=bothAccess()
-  const [a,b]=await Promise.all([readOnboardingStations(access,'gateway:create'),readOnboardingStations(access,'gateway:create')])
-  expect(a).toEqual(b)
-  expect(fetcher).toHaveBeenCalledTimes(2)
-  fetcher.mockImplementation(async()=>optionReply(optionStation,{...optionStation,station_id:'station-new',name:'刚建的基地'}))
-  expect((await readOnboardingStations(access,'gateway:create')).map(row=>row.station_id)).toEqual(['station-a','station-new'])
-  expect(fetcher).toHaveBeenCalledTimes(4)
-})
-it('一起读失败了都报错，但不记住，下次重新读',async()=>{
-  const fetcher=vi.fn(async()=>reply({reason_code:'FUNCTION_FORBIDDEN'},403));vi.stubGlobal('fetch',fetcher)
-  const access=creatorAccess('gateway:create')
-  const results=await Promise.allSettled([readOnboardingStations(access,'gateway:create'),readOnboardingStations(access,'gateway:create')])
-  expect(results.map(item=>item.status)).toEqual(['rejected','rejected'])
-  expect(fetcher).toHaveBeenCalledTimes(1)
-  fetcher.mockImplementation(async()=>optionReply(optionStation))
-  expect(await readOnboardingStations(access,'gateway:create')).toHaveLength(1)
-})
-it('换了权限对象、换了动作、重新登录过或中途写过资料，都不共用在途的读取',async()=>{
-  const fetcher=vi.fn<(path:string,init?:RequestInit)=>Promise<Response>>(async()=>optionReply(optionStation));vi.stubGlobal('fetch',fetcher)
-  const access=creatorAccess('gateway:create')
-  access.effective_permissions.push('sensor:create');access.route_permissions!.push(...creatorAccess('sensor:create').route_permissions!)
-  await Promise.all([readOnboardingStations(access,'gateway:create'),readOnboardingStations(creatorAccess('gateway:create'),'gateway:create'),readOnboardingStations(access,'sensor:create')])
-  expect(fetcher).toHaveBeenCalledTimes(3)
-  // 上一次登录还在途的读取：同一个权限对象也不接着用
-  fetcher.mockClear();let finish!:(value:Response)=>void
-  fetcher.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
-  const old=readOnboardingStations(access,'gateway:create');old.catch(()=>{})
-  await vi.waitFor(()=>expect(finish).toBeTypeOf('function'))
-  httpAdapter.clearLocalSession()
-  expect(await readOnboardingStations(access,'gateway:create')).toHaveLength(1)
-  finish(optionReply(optionStation));await expect(old).rejects.toThrow()
-  // 建基地之前开始的读取里没有新基地，建好后要重新读
-  fetcher.mockClear();fetcher.mockImplementation(async(_path,init)=>init?.method==='POST'?reply({csrf_token:'csrf',station_id:'station-new'}):optionReply(optionStation,{...optionStation,station_id:'station-new'}))
-  fetcher.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
-  const before=readOnboardingStations(access,'gateway:create')
-  await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(1))
-  const write=httpAdapter.mutate('/stations','POST',{});finish(optionReply(optionStation));await write
-  const after=readOnboardingStations(access,'gateway:create')
-  expect(await before).toHaveLength(1);expect(await after).toHaveLength(2)
-})
-it('和不带地址的读取碰在一起时，要地址的仍拿到完整地址',async()=>{
-  const paths:string[]=[],access=creatorAccess('gateway:create',true)
-  vi.stubGlobal('fetch',vi.fn(async(path:string)=>{paths.push(path);return path.includes('/resource-options/')?optionReply(optionStation):reply([{...optionStation,address_detail:'甲地址'}])}))
-  const [plain,full]=await Promise.all([readOnboardingStations(access,'gateway:create'),readOnboardingStations(access,'gateway:create',true)])
-  expect(plain[0]).toMatchObject({selection_only:true});expect(plain[0]).not.toHaveProperty('address_detail')
-  expect(full[0]).toMatchObject({address_detail:'甲地址'})
-  expect(paths.filter(path=>path.includes('/resource-options/'))).toHaveLength(1)
+it('平台运维接口的中文原因带到页面上', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path.endsWith('/auth/session/bootstrap') ? reply({ csrf_token: 'csrf' }) : reply({ reason_code: 'DEVICE_OFFLINE', message: '盒子离线，要到现场插电脑处理。' }, 409)))
+  await expect(httpAdapter.mutate('/device-platform/gateways/g/actions', 'POST', {})).rejects.toMatchObject({ reasonCode: 'DEVICE_OFFLINE', status: 409, message: '盒子离线，要到现场插电脑处理。' })
 })

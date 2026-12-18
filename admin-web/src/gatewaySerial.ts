@@ -11,7 +11,7 @@ const CHUNK_BYTES = 128, CHUNK_PAUSE_MS = 10
 // 连接时总共等多久、隔多久再发一次；应答后串口要安静这么久才算回完（最多等 REPL_SETTLE_MS）
 const REPL_WAIT_MS = 15000, REPL_RESEND_MS = 1000, REPL_QUIET_MS = 300, REPL_SETTLE_MS = 2000
 const REPL_PROMPT = 'raw REPL; CTRL-B to exit'
-const LOST = '设备响应超时或连接中断，请重新选择盒子后继续。'
+const LOST = '和盒子断开了，请重新连接盒子。'
 const NO_REPLY = '盒子没有应答，请把盒子的电源和 USB 线都拔掉，等 10 秒再接上，然后重新连接。'
 const q = (s: string) => JSON.stringify(s)
 const decode = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0))
@@ -142,13 +142,13 @@ export class GatewaySerial {
   static supported() { return window.isSecureContext && 'serial' in navigator }
   static async choosePort() {
     const api = (navigator as Navigator & { serial?: SerialApi }).serial
-    if (!api || !window.isSecureContext) throw new Error('请在桌面 Chrome 的安全页面中连接盒子。')
+    if (!api || !window.isSecureContext) throw new Error('请在电脑上用 Chrome 或 Edge 打开后台，再连接盒子。')
     // 必须在用户点击事件内调用，不能延迟到 API 请求完成后。
     let port: SerialPort
     try { port = await api.requestPort() }
     catch (error) {
       if (error && typeof error === 'object' && 'name' in error && error.name === 'NotFoundError') {
-        throw new Error('未选择盒子串口，检测尚未开始。请重新连接并选择串口。', { cause: error })
+        throw new Error('没有选串口，请重新连接，在弹出的窗口里选盒子。', { cause: error })
       }
       throw error
     }
@@ -157,13 +157,13 @@ export class GatewaySerial {
   // 兼容原维护调用；新接入先选择端口并验证服务端会话，再显式激活。
   static async select() { return (await GatewaySerial.choosePort()).activate() }
   async activate(assertCurrent: () => void = () => {}) {
-    if (this.closed || this.activationStarted) throw new Error('串口连接已失效，请重新选择盒子。')
+    if (this.closed || this.activationStarted) throw new Error('和盒子断开了，请重新连接盒子。')
     this.activationStarted = true; this.assertCurrent = assertCurrent
     try {
       assertCurrent()
       await this.port.open({ baudRate: 115200 }); this.opened = true
       assertCurrent()
-      if (this.closed) throw new Error('串口连接已关闭。')
+      if (this.closed) throw new Error('和盒子断开了，请重新连接盒子。')
       this.reader = this.port.readable.getReader(); this.writer = this.port.writable.getWriter()
       void this.receive()
       assertCurrent()
@@ -213,7 +213,7 @@ export class GatewaySerial {
     for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
       if (offset) await new Promise(resolve => setTimeout(resolve, CHUNK_PAUSE_MS))
       this.assertCurrent()
-      if (!this.writer || this.closed) throw new Error('串口连接已关闭。')
+      if (!this.writer || this.closed) throw new Error('和盒子断开了，请重新连接盒子。')
       await this.writer.write(bytes.slice(offset, offset + CHUNK_BYTES))
     }
   }
@@ -227,7 +227,7 @@ export class GatewaySerial {
     throw new Error(LOST)
   }
   private async run(code: string, timeout: number) {
-    if (this.commands) throw new Error('串口正在执行上一项操作。')
+    if (this.commands) throw new Error('盒子还在做上一步，请稍等再点。')
     this.commands = true
     try {
       await this.send(code + '\x04')
@@ -241,10 +241,10 @@ export class GatewaySerial {
   /** 只执行，不取结果；要从盒子读值一律用 ask()。 */
   private async execute(code: string): Promise<void> {
     const { error } = await this.run(code, 10000)
-    if (withoutLogs(error)) throw new Error('设备执行失败，安装尚未确认完成。')
+    if (withoutLogs(error)) throw new Error('盒子没有做成这一步，请重新连接盒子后再试。')
   }
   /** 执行一段用 say() 报结果的命令；say() 放在最后一句，没有那一行、或那一行没有结束标记，就是没执行完。 */
-  private async ask(code: string, failed = '设备执行失败，安装尚未确认完成。', timeout = 10000) {
+  private async ask(code: string, failed = '盒子没有做成这一步，请重新连接盒子后再试。', timeout = 10000) {
     const { output } = await this.run(code, timeout)
     const line = output.split(/[\r\n]+/).filter(l => l.startsWith(RESULT)).pop()
     const end = line?.indexOf(RESULT_END, RESULT.length) ?? -1
@@ -350,29 +350,29 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
   }
   async install(payload: Installation, report: (s: string) => void, { model, wifi }: { model: BoxModel; wifi?: Wifi }) {
     if (model.network_mode === 'WIFI' && (!wifi || wifiProblem(wifi))) throw new Error('请先填好 WiFi 名称和密码。')
-    if (!/^[0-9a-f-]{36}$/.test(payload.session_id)) throw new Error('安装会话无效。')
+    if (!/^[0-9a-f-]{36}$/.test(payload.session_id)) throw new Error('安装记录不对，请联系平台。')
     const probe = await this.probe(model)
-    if (probe.slot_recovery_required) throw new Error('设备应用槽需要受控维护恢复，自动安装已暂停；队列与状态会保留。')
-    if (probe.uid !== payload.hardware_uid || probe.hardware !== model.hardware || probe.vendor_firmware !== model.vendor_firmware || (payload.manifest.target_hardware ?? model.hardware) !== model.hardware) throw new Error('当前串口盒子与本次安装不一致。')
+    if (probe.slot_recovery_required) throw new Error('盒子里的程序坏了，这里装不了，请联系平台。')
+    if (probe.uid !== payload.hardware_uid || probe.hardware !== model.hardware || probe.vendor_firmware !== model.vendor_firmware || (payload.manifest.target_hardware ?? model.hardware) !== model.hardware) throw new Error('插着的不是要装的这台盒子，请换回原来那台。')
     const previousValid = typeof payload.previous_session_id === 'string' && /^[0-9a-f-]{36}$/.test(payload.previous_session_id)
     const sameIdentity = probe.identity_session === payload.session_id || (previousValid && probe.identity_session === payload.previous_session_id)
     const sameMarker = probe.marker === payload.session_id || (previousValid && probe.marker === payload.previous_session_id)
-    if (probe.existing_identity && !sameIdentity) throw new Error('盒子已有其他身份，请使用维护流程。')
-    if (probe.marker && !sameMarker) throw new Error('盒子存在其他未完成安装。')
+    if (probe.existing_identity && !sameIdentity) throw new Error('这台盒子已经登记过，不能当新盒子装，请联系平台。')
+    if (probe.marker && !sameMarker) throw new Error('这台盒子上次没装完，和这次对不上，请联系平台。')
     const files = payload.files.map(f => ({ ...f, bytes: decode(f.body_b64) }))
-    if (files.length > 40 || files.reduce((n, f) => n + f.bytes.length, 0) > 393216) throw new Error('安装包大小无效。')
+    if (files.length > 40 || files.reduce((n, f) => n + f.bytes.length, 0) > 393216) throw new Error('安装包有问题，没有装，请联系平台。')
     const seen = new Set<string>()
     const roots = new Set(['main.py','app_slots.py','config_store.py','isrgrootx1.pem','ed1/manifest.json'])
     for (const file of files) {
-      if (!/^[A-Za-z0-9_./-]+$/.test(file.path) || file.path.startsWith('/') || file.path.split('/').some(p => p === '.' || p === '..' || !p) || seen.has(file.path) || (!roots.has(file.path) && !file.path.startsWith('ed1/support/') && !file.path.startsWith('ed1/apps/candidate/'))) throw new Error('安装文件路径无效。')
+      if (!/^[A-Za-z0-9_./-]+$/.test(file.path) || file.path.startsWith('/') || file.path.split('/').some(p => p === '.' || p === '..' || !p) || seen.has(file.path) || (!roots.has(file.path) && !file.path.startsWith('ed1/support/') && !file.path.startsWith('ed1/apps/candidate/'))) throw new Error('安装包有问题，没有装，请联系平台。')
       seen.add(file.path)
-      if (file.bytes.length !== file.size || await sha256(file.bytes) !== file.sha256) throw new Error('安装包校验失败。')
+      if (file.bytes.length !== file.size || await sha256(file.bytes) !== file.sha256) throw new Error('安装包有问题，没有装，请联系平台。')
     }
     const main = files.find(f => f.path === 'main.py')
-    if (!main || !Array.from(roots).every(p => seen.has(p))) throw new Error('安装包缺少必要文件。')
+    if (!main || !Array.from(roots).every(p => seen.has(p))) throw new Error('安装包有问题，没有装，请联系平台。')
     const knownMain = probe.main_sha256 === main.sha256 || (payload.manifest.allowed_factory_main_sha256 ?? []).includes(probe.main_sha256 ?? '')
-    if (!probe.marker && probe.main_sha256 && !knownMain && !sameIdentity) throw new Error('已有启动程序尚未核验，自动安装已停止。')
-    if (probe.marker_corrupt && probe.existing_identity && !sameIdentity) throw new Error('安装标记损坏且身份不匹配，需受控恢复。')
+    if (!probe.marker && probe.main_sha256 && !knownMain && !sameIdentity) throw new Error('盒子里有认不出的程序，没有装，请联系平台。')
+    if (probe.marker_corrupt && probe.existing_identity && !sameIdentity) throw new Error('盒子里的安装记录坏了，没有装，请联系平台。')
     const staging = '/ed1/install/' + payload.session_id
     const installed = new Set<string>(), staged = new Set<string>()
     let needed = 16384
@@ -389,24 +389,24 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     const configInstalled = await this.hashOf('/device_config.py') === configHash
     const configStaged = await this.hashOf(staging + '/device_config.py') === configHash
     if (!configInstalled && !configStaged) needed += config.length
-    if (probe.free_bytes < needed) throw new Error('恢复安装所需空间不足，请保留设备状态。')
+    if (probe.free_bytes < needed) throw new Error('盒子里的空间不够，装不下，请联系平台。')
     // 标记先写临时文件，校验后一次切换，断线不会截断原标记。
     const marker = new TextEncoder().encode(JSON.stringify({ session_id: payload.session_id, package_sha256: payload.manifest.package_sha256 }))
     const markerTemp = '/ed1/onboarding-' + payload.session_id + '.tmp'
     await this.write(markerTemp, marker)
-    if (await this.hashOf(markerTemp) !== await sha256(marker)) throw new Error('安装标记读回失败。')
+    if (await this.hashOf(markerTemp) !== await sha256(marker)) throw new Error('写进盒子的内容不对，请重新连接盒子，再接着装。')
     await this.execute(`import os\nos.rename(${q(markerTemp)},'/ed1/onboarding.json')\nif hasattr(os,'sync'): os.sync()`)
     for (let i = 0; i < files.length; i++) {
       report(`正在安装程序 ${i + 1}/${files.length}`)
       const file = files[i]
       if (installed.has(file.path) || staged.has(file.path)) continue
       await this.write(staging + '/' + file.path, file.bytes)
-      if (await this.hashOf(staging + '/' + file.path) !== file.sha256) throw new Error('设备读回校验失败，请保留本次安装会话重试。')
+      if (await this.hashOf(staging + '/' + file.path) !== file.sha256) throw new Error('写进盒子的内容不对，请重新连接盒子，再接着装。')
     }
-    report('正在写入设备独立身份')
+    report('正在写入盒子的登记信息')
     if (!configInstalled && !configStaged) {
       await this.write(staging + '/device_config.py', config)
-      if (await this.hashOf(staging + '/device_config.py') !== configHash) throw new Error('设备身份读回校验失败。')
+      if (await this.hashOf(staging + '/device_config.py') !== configHash) throw new Error('写进盒子的内容不对，请重新连接盒子，再接着装。')
     }
     if (!installed.has('main.py') && probe.main_sha256) {
       const backup = staging + '/original-main.py'
@@ -419,7 +419,7 @@ with open('/main.py','rb') as original:
    if not chunk: break
    saved.write(chunk)
 if hasattr(os,'sync'): os.sync()`)
-        if (await this.hashOf(backup) !== probe.main_sha256) throw new Error('原启动程序备份校验失败。')
+        if (await this.hashOf(backup) !== probe.main_sha256) throw new Error('盒子原来的程序没有备份好，请重新连接盒子，再接着装。')
       }
     }
     // 原 main 保持在原位，所有其他文件完成后仅一次 rename 覆盖启动入口。

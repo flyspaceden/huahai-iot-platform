@@ -30,7 +30,7 @@ export function applyWifi(config: Uint8Array, w: Wifi): Uint8Array {
   let text = new TextDecoder('utf-8', { fatal: true }).decode(config)
   for (const [name, line] of Object.entries(wifiLines(w))) {
     const found = text.match(new RegExp(`^${name}[ \\t]*=.*$`, 'gm')) ?? []
-    if (found.length !== 1 || found[0] !== `${name} = ''`) throw new Error('安装配置不完整，WiFi 没有写入。')
+    if (found.length !== 1 || found[0] !== `${name} = ''`) throw new Error('安装包里没有 WiFi 这一项，没有写入，请联系平台。')
     text = text.replace(new RegExp(`^${name} = ''$`, 'm'), () => line)
   }
   return new TextEncoder().encode(text)

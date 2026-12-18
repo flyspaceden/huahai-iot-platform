@@ -11,7 +11,7 @@ from huahai_iot.sensor_configuration import GatewayConfiguration, canonical_spec
 from . import collection_repository as repo
 from . import collection_timeline as timeline
 from . import pond_map_service as identity
-from .collection_models import MAX_VERSION
+from .collection_models import BASE_BOX_WEATHER_ONLY, MAX_VERSION
 from .models import Command
 from .repository import digest, fail
 
@@ -32,6 +32,7 @@ class ConfigurationImport(Command):
 
 
 BUS_LIST_MESSAGE = "这台盒子的 485 路数和配置对不上，请刷新后重试。"
+TEMPLATE_CONFLICT_MESSAGE = "这只探头的型号和本公司已有的同编号型号内容不一致，请联系平台处理。"
 
 
 def _call(function, *args, **kwargs):
@@ -43,6 +44,10 @@ def _call(function, *args, **kwargs):
     except MetadataRepositoryError as error:
         if error.reason_code == "CONFIG_BUS_LIST_INVALID":  # 数据库触发器拒绝，已是 422
             fail(error.reason_code, BUS_LIST_MESSAGE, error.status_code)
+        if error.reason_code == "BASE_BOX_WEATHER_ONLY":
+            fail(error.reason_code, BASE_BOX_WEATHER_ONLY, error.status_code)
+        if error.reason_code == "TEMPLATE_PLATFORM_CONFLICT":
+            fail(error.reason_code, TEMPLATE_CONFLICT_MESSAGE, error.status_code)
         fail(error.reason_code, "采集配置请求未完成，请核对设备权限或重新读取配置", error.status_code)
     except ConfigurationError as error:
         if error.reason_code == "CONFIG_BUS_LIST_INVALID":

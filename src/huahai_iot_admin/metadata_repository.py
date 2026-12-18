@@ -583,6 +583,32 @@ class Phase2MetadataMixin:
 
         return self._write(command, operation)
 
+    def rename_gateway(
+        self,
+        gateway_id: str,
+        *,
+        expected_version: int,
+        display_name: str,
+        command: WriteCommand,
+        unit_id: str | None = None,
+    ) -> WriteResult:
+        del unit_id  # 内存仓库没有塘
+
+        def operation() -> GatewayRecord:
+            item = self._gateway_locked(gateway_id)
+            if item is None:
+                raise MetadataRepositoryError(404, "RESOURCE_NOT_FOUND", "The resource was not found.")
+            self._version_guard(item.version, expected_version)
+            if GatewayStatus(item.auth_status) is GatewayStatus.REVOKED:
+                raise MetadataRepositoryError(
+                    409, "GATEWAY_REVOKED_IMMUTABLE", "A revoked gateway cannot be modified."
+                )
+            updated = replace(item, version=item.version + 1, display_name=display_name)
+            self._gateways[item.gateway_id] = updated
+            return updated
+
+        return self._write(command, operation)
+
     def quarantine_gateway(
         self,
         identifier: str,
