@@ -86,7 +86,7 @@ server {
             proxy_send_timeout 30s;
         }
 
-        location ~ "^/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/(series|ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(series|snapshot|history-channels))$" {
+        location ~ "^/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/(series|ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(series|snapshot|history-channels|weather-series))$" {
             if ($huahai_farm_admin_route_allowed = 0) { return 404; }
             limit_except GET { deny all; }
             proxy_pass http://<中继内网IP>:18081;

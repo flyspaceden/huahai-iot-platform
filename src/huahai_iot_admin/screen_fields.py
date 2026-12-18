@@ -5,7 +5,8 @@
 最近一次土壤化验（soil_nutrient_reads.latest，按大屏的资料可见范围）、同基地各地块化验一览、
 基地气象站七项，站上带二氧化碳时再加一项（weather_observed.observed，不另过“看天气”权限：本事务已核对能读本基地单元）、
 这块地的预警加本基地进行中的天气预警（结构与塘口快照的预警项相同）。
-不读塘口的通道、历史、设备目录和增氧建议；地块没有曲线和历史。"""
+不读塘口的通道、历史、设备目录和增氧建议。
+点读数看走势（2026-12-19）：探头各项走塘口的历史接口（已放行地块），气象各项走这里的 weather_series。"""
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -24,7 +25,7 @@ from huahai_iot_farm import (
 from huahai_iot_farm.alert_engine import NO_UNIT
 from huahai_iot_farm.repository import FarmError, fail
 
-from .screen_ponds import ALERT_FIELDS, _actor, _alert_page, _context, published_refs
+from .screen_ponds import ALERT_FIELDS, _actor, _alert_page, _context, _instant, published_refs
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 # 样稿顺序：土壤温度、土壤湿度、电导率、pH
@@ -320,3 +321,58 @@ def build(tx, station, config, scope, rows, unit, permissions) -> dict:
         },
         "read_only": True,
     }
+
+
+WEATHER_TREND = dict((*weather_observed.ITEMS, *weather_observed.EXTRA_ITEMS))
+
+
+def weather_series(service, user, station, revision_id, config, unit_id, *, item, start, end, buckets=48) -> dict:
+    """地块画面点气象格子看走势：本基地气象站这一项在 [start, end) 分 buckets 段，每段一个点
+    （weather_observed.trend）。闸门是塘口趋势的（trends 模块 + 读数权限）加上地块气象块的
+    （metrics 模块；channel_refs 非空整块不出；metric_codes 非空只出里面的指标）。只认地块。"""
+    if item not in WEATHER_TREND:
+        fail("VALIDATION_FAILED", "没有这一项气象读数", 422)
+    start, end = _instant(start), _instant(end)
+    if not timedelta(0) < end - start <= weather_observed.TREND_MAX or not 12 <= buckets <= 96:
+        fail("VALIDATION_FAILED", "大屏趋势范围须在7天以内，分段为12至96", 422)
+    code = WEATHER_TREND[item]
+    actor = _actor(service, user, station)
+
+    def get(tx):
+        scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id, unit_types=("FIELD",))
+        codes = set(config["metric_codes"])
+        state = (
+            "DISABLED"
+            if "trends" not in config["modules"] or "metrics" not in config["modules"]
+            else "FORBIDDEN"
+            if "iot.telemetry.read" not in permissions
+            else "NOT_PUBLISHED"
+            if config["channel_refs"] or (codes and code not in codes)
+            else None
+        )
+        items = []
+        if state is None:
+            try:
+                rows = weather_observed.trend_rows(
+                    tx, station.station_id, code,
+                    start - weather_observed.TREND_RAIN_LEAD if item == "rain_24h" else start, end,
+                )
+            except weather_observed.TrendTooLarge:
+                fail("SCREEN_TELEMETRY_TOO_LARGE", "所选时间段读数过多，请缩短时间", 422)
+            items = weather_observed.trend(rows, item, start, end, buckets)
+        unit_text = None if item == "wind_dir" else (weather_observed.METRIC_REGISTRY[code].unit or None)
+        return {
+            **scope,
+            "unit_id": str(unit["unit_id"]),
+            "item": item,
+            "unit": "°" if item == "wind_dir" else unit_text,
+            "time_from": _beijing(start),
+            "time_to": _beijing(end),
+            "items": [{**row, "quality": "GOOD", "source_type": "DEVICE"} for row in items],
+            "module_status": state or ("OK" if items else "NO_DATA"),
+            "sampling": "RAIN_PER_BUCKET" if item == "rain_24h" else "LAST_OBSERVATION_PER_BUCKET",
+            "aggregated": False,
+            "read_only": True,
+        }
+
+    return service.run(actor, station.organization_id, get)

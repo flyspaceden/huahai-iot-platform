@@ -117,6 +117,9 @@
 .trend-chart-grid{stroke:var(--screen-line);stroke-width:1;stroke-dasharray:3 5}
 .trend-chart-line{fill:none;stroke:var(--screen-accent);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}
 .trend-crosshair{stroke:var(--screen-accent);stroke-width:1;stroke-dasharray:5 4;pointer-events:none}
+.trend-axis-marks{pointer-events:none}
+.trend-axis-marks rect{fill:var(--screen-accent)}
+.trend-axis-marks text{fill:var(--screen-panel);font-size:var(--fs-12);font-weight:var(--fw-semibold);font-variant-numeric:tabular-nums}
 .trend-point{fill:var(--screen-accent);stroke:var(--screen-field);stroke-width:2;cursor:crosshair}
 .trend-point[data-quality=SUSPECT]{fill:var(--screen-warn)}
 .trend-point:focus-visible{outline:none;stroke:var(--screen-ink);stroke-width:3}

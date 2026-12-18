@@ -5297,3 +5297,11 @@ pgdb huahai_iot -Atc "SELECT count(*) FROM farm.production_units WHERE unit_type
 
 139 硬要退（145、143、141、140 都已经退掉）：先 `pgdump -t iot.sensor_template_platform -t iot.sensor_model_requests` 导出，经用户同意后停掉触发器 `sensor_template_platform_guard`、清空两张表，再退。130、131 已经退不回去（22.5）。
 **26.6 做过、取下过探头、或有人选过“基地气象站”之后，按“数据库不退，往前修”处理。**
+
+## 27. 大屏地块点读数看走势（2026-12-19）
+
+不改数据库，不动盒子和 MQTT 服务。
+
+- 后端：塘口的历史来源、历史趋势接口放行本基地地块；新增 `GET /screens/{slug}/ponds/{地块}/weather-series`（本基地气象站某一项的走势，最长 7 天，按天读原始读数）。
+- nginx 两层各两处（示例见 `deploy/farm/`）：route map 在 `history-channels` 那行后面加一行 `weather-series`；长读超时 location 的正则在 `history-channels` 后面加 `|weather-series`。先备份，`nginx -t` 通过再 reload。
+- 顺序：nginx → 后端 → 网页。回退：网页 → 后端；nginx 多出的两处可以留着。
