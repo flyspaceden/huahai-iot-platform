@@ -7,6 +7,17 @@ DO $guard$ BEGIN
     IS DISTINCT FROM 'f0d0343c25be17567821121ebf481d44' THEN
   RAISE EXCEPTION '175 遥感范围函数版本不匹配';
  END IF;
+ -- 塘口边界与标准记录挂在“基地+修订号”上；改修订号会让它们失效，有记录就停下来人工处理。
+ IF to_regclass('iot.remote_pond_boundaries') IS NOT NULL THEN
+  IF EXISTS(SELECT 1 FROM iot.remote_pond_boundaries WHERE scope_key LIKE 'base-%') THEN
+   RAISE EXCEPTION '175 已有基地塘口边界，需人工处理后再执行';
+  END IF;
+ END IF;
+ IF to_regclass('iot.remote_pond_standard_checks') IS NOT NULL THEN
+  IF EXISTS(SELECT 1 FROM iot.remote_pond_standard_checks WHERE scope_key LIKE 'base-%') THEN
+   RAISE EXCEPTION '175 已有基地塘口标准记录，需人工处理后再执行';
+  END IF;
+ END IF;
 END $guard$;
 CREATE OR REPLACE FUNCTION admin_rpc.remote_monitoring_config(previous jsonb, requested jsonb,
  longitude_value double precision, latitude_value double precision, actor uuid)
@@ -55,7 +66,7 @@ REVOKE ALL ON FUNCTION admin_rpc.remote_monitoring_config(jsonb,jsonb,double pre
 UPDATE iot.stations
    SET remote_monitoring=remote_monitoring||jsonb_build_object(
          'ownership_status','CONFIRMED',
-         'revision',(remote_monitoring->>'revision')::integer+1,
+         'revision',coalesce((remote_monitoring->>'revision')::integer,0)+1,
          'updated_at',now())
  WHERE remote_monitoring->>'ownership_status'='UNCONFIRMED';
 COMMIT;

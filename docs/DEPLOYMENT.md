@@ -5317,4 +5317,8 @@ pgdb huahai_iot -Atc "SELECT count(*) FROM farm.production_units WHERE unit_type
 
 遥感处理器、导出入口与 IoT 主机私有副本（`/usr/local/lib/huahai-remote-sensing`）不需要改：它们本来就支持 `CONFIRMED`。
 
-回退：网页/后端用 `deploy.py rollback`；数据库执行 `sql/postgresql/farm/rollback/175_remote_monitoring_auto_confirm.sql`（恢复原函数，并把 `CONFIRMED` 改回 `UNCONFIRMED`、修订号 +1）。
+附带影响：UPDATE 会让这几个基地的版本号 +1（当时开着的编辑框保存会遇到一次版本冲突，刷新即可）；审计员账号此后也能看到各公司基地的遥感结果。迁移在已有基地塘口边界/标准记录时会中止，需人工处理。
+
+回退（顺序不能反）：
+1. 先用 `deploy.py rollback` 回退后端和网页——新后端一律提交已确认，若先回退数据库，公司账号建基地和改范围会被旧函数拒绝（403）。
+2. 再执行 `sql/postgresql/farm/rollback/175_remote_monitoring_auto_confirm.sql`：恢复原函数，把 `CONFIRMED` 改回 `UNCONFIRMED`、修订号 +1。上线期间画的基地塘口边界和标准记录挂在旧修订号上，回退后会失效。

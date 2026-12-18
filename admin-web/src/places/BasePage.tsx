@@ -140,7 +140,7 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
     </Suspense></CamerasBoundary>}
 
     {panel === 'location' && <BaseDrawer base={base} org={org} reread={read} onSaved={saved} onClose={close} />}
-    {panel === 'range' && <RangeDrawer base={base} canConfirm={platform} reread={read} onSaved={saved} onClose={close} />}
+    {panel === 'range' && <RangeDrawer base={base} reread={read} onSaved={saved} onClose={close} />}
     {panel === 'stop' && <StopBaseDialog base={base} reread={read} onSaved={saved} onClose={close} />}
     {panel === 'groups' && <GroupsDrawer client={client} org={org.id} base={base} canCreate={permissions.has('structure.group.create')} canRename={permissions.has('structure.group.update')} reread={read} onChanged={changed} onClose={close} />}
     {panel === 'weather' && <Drawer open title="气象站" description={base.name} onClose={() => { close(); void load(false) }} closeOnScrim={false} panelClassName="places-drawer">

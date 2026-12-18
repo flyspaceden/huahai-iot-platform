@@ -256,3 +256,20 @@ def test_rpc_validates_stored_coordinate_precision_and_sql_null(db):
             write=True,
         )
     assert error.value.reason_code == "REMOTE_MONITORING_INVALID"
+
+
+def test_migration_175_saves_every_range_confirmed_and_flips_existing(db):
+    """175：谁保存都按已确认；迁移前的待确认范围改为已确认、修订号 +1。"""
+    repo, station, org = migrated(db, "ORG_ADMIN")
+    before, _, _ = create(repo, org, config())
+    assert before["value"]["remote_monitoring"]["ownership_status"] == "UNCONFIRMED"
+    with psycopg.connect(db[0], autocommit=True) as c:
+        c.execute((ROOT / "sql/postgresql/farm/175_remote_monitoring_auto_confirm.sql").read_text())
+        rows = c.execute(
+            "SELECT remote_monitoring->>'ownership_status', (remote_monitoring->>'revision')::int "
+            "FROM iot.stations WHERE remote_monitoring IS NOT NULL").fetchall()
+    assert rows and all(status == "CONFIRMED" for status, _ in rows)
+    assert (before["value"]["remote_monitoring"]["revision"] + 1) in {revision for _, revision in rows}
+    for status in ("CONFIRMED", "UNCONFIRMED"):
+        result, _, _ = create(repo, org, config(status))
+        assert result["value"]["remote_monitoring"]["ownership_status"] == "CONFIRMED"

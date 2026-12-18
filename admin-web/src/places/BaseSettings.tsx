@@ -9,7 +9,7 @@ import { placesApi, sameMonitoring, TRY_AGAIN, useCommand, type BaseDetail } fro
 
 type Props = { base: BaseDetail; reread: () => Promise<BaseDetail>; onSaved: () => void; onClose: () => void }
 
-export function RangeDrawer({ base: opened, canConfirm, reread, onSaved, onClose }: Props & { canConfirm: boolean }) {
+export function RangeDrawer({ base: opened, reread, onSaved, onClose }: Props) {
   const [base, setBase] = useState(opened)
   const [range, setRange] = useState<RemoteMonitoring | undefined>(opened.remote_monitoring ?? undefined)
   const [edited, setEdited] = useState(false), [invalid, setInvalid] = useState('')
@@ -41,7 +41,7 @@ export function RangeDrawer({ base: opened, canConfirm, reread, onSaved, onClose
     footer={<><Button disabled={locked} onClick={close}>取消</Button><Button variant="primary" type="submit" form="places-range" loading={busy} disabled={!ready}>保存</Button></>}>
     <form id="places-range" className="places-form" noValidate onSubmit={event => { void submit(event) }}>
       {ready ? <StationLocationPicker autoCenter disabled={locked} value={{ ...address, latitude: String(base.latitude), longitude: String(base.longitude) }} onChange={() => {}}
-        monitoring={range} onMonitoringChange={next => { setInvalid(''); setEdited(true); setRange(next) }} canConfirm={canConfirm} /> : <p className="places-error">请先在“名称和位置”里选好地区。</p>}
+        monitoring={range} onMonitoringChange={next => { setInvalid(''); setEdited(true); setRange(next) }} /> : <p className="places-error">请先在“名称和位置”里选好地区。</p>}
       {(invalid || error) && <p role="alert" className="places-error">{invalid || error}</p>}
     </form>
   </Drawer>

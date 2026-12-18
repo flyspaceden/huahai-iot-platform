@@ -54,7 +54,7 @@ REVOKE ALL ON FUNCTION admin_rpc.remote_monitoring_config(jsonb,jsonb,double pre
 UPDATE iot.stations
    SET remote_monitoring=remote_monitoring||jsonb_build_object(
          'ownership_status','UNCONFIRMED',
-         'revision',(remote_monitoring->>'revision')::integer+1,
+         'revision',coalesce((remote_monitoring->>'revision')::integer,0)+1,
          'updated_at',now())
  WHERE remote_monitoring->>'ownership_status'='CONFIRMED';
 COMMIT;
