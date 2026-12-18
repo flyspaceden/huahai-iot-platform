@@ -9,7 +9,7 @@ it.each(['PLATFORM_SUPER_ADMIN','VIEWER'])('keeps the account/navigation actions
  api.read.mockImplementation((path:string)=>Promise.resolve(path.endsWith('/bootstrap')?{screen:{station_name:'正式基地'},station:{station_id:'ordinary-base'},revision:{revision_id:'r',config:{title:'正式基地',modules:['metrics'],refresh_seconds:30,trend_hours:6}}}:{revision_id:'r',observations:[],alerts:[],module_status:{metrics:'NO_DATA',alerts:'NO_DATA'}}))
  const logout=vi.fn().mockResolvedValue(undefined)
  render(<ScreenWorkspace user={{displayName:'当前账号',roles:[role]}} onLogout={logout}/>)
- await screen.findByRole('heading',{name:'正式基地'})
+ await screen.findByRole('heading',{name:'正式基地',level:1})
  const nav=document.querySelector('.screens-nav')!
  expect(nav).toHaveTextContent('华海AI农业 · 基地大屏目录')
  expect(nav).toHaveTextContent('当前账号')
