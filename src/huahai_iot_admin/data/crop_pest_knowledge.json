@@ -1809,7 +1809,10 @@
           "caption": "荔枝霜疫霉病：叶片病斑（实验室接种第 5 天；红线和数字是原论文的取样分区标记）",
           "credit": "Wang R, Li B, Shi M, Zhao Y, Lin J, Chen Q, Liu P.（Plants 2024）",
           "license": "CC BY 4.0",
-          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10891779/"
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10891779/",
+          "species": [
+            "lychee"
+          ]
         },
         {
           "file": "crop-litchi-downy-blight-2.webp",
@@ -1818,7 +1821,10 @@
           "caption": "荔枝霜疫霉病：果实表面长出白色霜状霉层（实验室接种第 5 天；5 号为未接种对照，6、7 号为接种果）",
           "credit": "Wang R, Li B, Shi M, Zhao Y, Lin J, Chen Q, Liu P.（Plants 2024）",
           "license": "CC BY 4.0",
-          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10891779/"
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10891779/",
+          "species": [
+            "lychee"
+          ]
         },
         {
           "file": "crop-litchi-downy-blight-3.webp",
@@ -1827,7 +1833,22 @@
           "caption": "荔枝霜疫霉病：果实褐色病斑（实验室接种野生型菌株 48 小时）",
           "credit": "Yu G, Li W, Yang C, et al.（Microbiology Spectrum 2024）",
           "license": "CC BY 4.0",
-          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10783124/"
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10783124/",
+          "species": [
+            "lychee"
+          ]
+        },
+        {
+          "file": "crop-longan-downy-blight-1.webp",
+          "thumb": "crop-longan-downy-blight-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "龙眼霜疫霉病：果实上出现褐色水渍状病斑，病斑上长出白色霜状霉层，病果易脱落",
+          "credit": "",
+          "license": "",
+          "source_url": "",
+          "species": [
+            "longan"
+          ]
         }
       ]
     },
@@ -2019,7 +2040,10 @@
           "caption": "荔枝炭疽病典型症状：果皮上的褐色病斑",
           "credit": "Xu B, Ma Z, Su X, He X, Wu X.（Frontiers in Plant Science 2025）",
           "license": "CC BY 4.0",
-          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12766746/"
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12766746/",
+          "species": [
+            "lychee"
+          ]
         },
         {
           "file": "crop-litchi-anthracnose-2.webp",
@@ -2028,7 +2052,10 @@
           "caption": "芒果花序炭疽病：花梗上的黑褐色病斑，花朵褐变枯死（寄主：芒果，同一病原）",
           "credit": "Scot Nelson",
           "license": "CC0",
-          "source_url": "https://commons.wikimedia.org/wiki/File:Mango_anthracnose_1a.jpg"
+          "source_url": "https://commons.wikimedia.org/wiki/File:Mango_anthracnose_1a.jpg",
+          "species": [
+            "lychee"
+          ]
         }
       ]
     },
@@ -2205,7 +2232,10 @@
           "caption": "荔枝蒂蛀虫幼虫蛀食荔枝果实",
           "credit": "Kuo YY, Wang TC, Chen PC, Chang J, Nai YS.（Genes 2026；摄影 Tai-Chuan Wang）",
           "license": "CC BY 4.0",
-          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13205447/"
+          "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13205447/",
+          "species": [
+            "lychee"
+          ]
         },
         {
           "file": "crop-litchi-fruit-borer-2.webp",
@@ -2215,6 +2245,18 @@
           "credit": "Kuo YY, Wang TC, Chen PC, Chang J, Nai YS.（Genes 2026；摄影 Tai-Chuan Wang）",
           "license": "CC BY 4.0",
           "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13205447/"
+        },
+        {
+          "file": "crop-longan-fruit-borer-1.webp",
+          "thumb": "crop-longan-fruit-borer-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "龙眼蒂蛀虫：果蒂附近的蛀孔和褐色虫粪；剖开果实可见乳白色幼虫在果蒂下蛀食",
+          "credit": "",
+          "license": "",
+          "source_url": "",
+          "species": [
+            "longan"
+          ]
         }
       ]
     },
@@ -2416,7 +2458,10 @@
           "caption": "荔枝叶片上的瘿螨毛毡状为害",
           "credit": "Forest and Kim Starr",
           "license": "CC BY 3.0 US",
-          "source_url": "https://commons.wikimedia.org/wiki/File:Starr-090421-6246-Litchi_chinensis-leaves_with_lychee_erinose_mite-Pukalani-Maui_(41353157841).jpg"
+          "source_url": "https://commons.wikimedia.org/wiki/File:Starr-090421-6246-Litchi_chinensis-leaves_with_lychee_erinose_mite-Pukalani-Maui_(41353157841).jpg",
+          "species": [
+            "lychee"
+          ]
         },
         {
           "file": "crop-litchi-erinose-mite-2.webp",
@@ -2425,7 +2470,22 @@
           "caption": "荔枝叶片瘿螨为害状",
           "credit": "Forest and Kim Starr",
           "license": "CC BY 3.0 US",
-          "source_url": "https://commons.wikimedia.org/wiki/File:Starr-180406-0777-Litchi_chinensis-leaves_with_erinose_mite-DOFAW_Arboretum_Hilo-Hawaii_(26498177947).jpg"
+          "source_url": "https://commons.wikimedia.org/wiki/File:Starr-180406-0777-Litchi_chinensis-leaves_with_erinose_mite-DOFAW_Arboretum_Hilo-Hawaii_(26498177947).jpg",
+          "species": [
+            "lychee"
+          ]
+        },
+        {
+          "file": "crop-longan-erinose-mite-1.webp",
+          "thumb": "crop-longan-erinose-mite-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "龙眼瘿螨：小叶背面的褐色毛毡状斑块，叶面对应处黄绿色隆起",
+          "credit": "",
+          "license": "",
+          "source_url": "",
+          "species": [
+            "longan"
+          ]
         }
       ]
     },
@@ -2483,7 +2543,10 @@
           "caption": "荔枝尺蠖（Perixera illepidaria）成虫（台湾嘉义）",
           "credit": "Licheng Shih",
           "license": "CC BY 4.0",
-          "source_url": "https://www.inaturalist.org/photos/670367386"
+          "source_url": "https://www.inaturalist.org/photos/670367386",
+          "species": [
+            "lychee"
+          ]
         },
         {
           "file": "crop-litchi-looper-2.webp",
@@ -2492,7 +2555,22 @@
           "caption": "青尺蛾（Thalassodes immissaria）成虫（拍摄于孟加拉国拉杰沙希）",
           "credit": "Sabarni Sarker",
           "license": "CC BY 4.0",
-          "source_url": "https://www.inaturalist.org/photos/701632527"
+          "source_url": "https://www.inaturalist.org/photos/701632527",
+          "species": [
+            "lychee"
+          ]
+        },
+        {
+          "file": "crop-longan-looper-1.webp",
+          "thumb": "crop-longan-looper-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "尺蠖幼虫在龙眼小叶上拱身爬行，叶缘被啃成缺刻",
+          "credit": "",
+          "license": "",
+          "source_url": "",
+          "species": [
+            "longan"
+          ]
         }
       ]
     },
@@ -2569,6 +2647,18 @@
           "credit": "sk2",
           "license": "CC BY-SA 4.0",
           "source_url": "https://www.inaturalist.org/photos/698995180"
+        },
+        {
+          "file": "crop-longan-leafroller-1.webp",
+          "thumb": "crop-longan-leafroller-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "卷叶蛾幼虫吐丝把龙眼小叶纵卷成筒或缀合在一起，藏在里面取食",
+          "credit": "",
+          "license": "",
+          "source_url": "",
+          "species": [
+            "longan"
+          ]
         }
       ]
     },
