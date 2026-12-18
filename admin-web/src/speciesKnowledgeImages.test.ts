@@ -13,4 +13,7 @@ it('shows only pictures tagged for the selected crop, and every entry keeps at l
   }
   const anthracnose = cropEntries('longan').find(entry => entry.id === 'litchi-anthracnose')!
   expect(anthracnose.images.map(image => image.file)).toEqual(['crop-longan-anthracnose-1.webp'])
+  // 有龙眼专属图的条目，封面（第一张）就是龙眼自己的图
+  for (const entry of cropEntries('longan').filter(entry => entry.images.some(image => image.species?.includes('longan'))))
+    expect(entry.images[0].species, entry.id).toEqual(['longan'])
 })

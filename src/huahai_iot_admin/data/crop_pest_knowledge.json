@@ -1803,6 +1803,18 @@
       ],
       "images": [
         {
+          "file": "crop-longan-downy-blight-1.webp",
+          "thumb": "crop-longan-downy-blight-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "龙眼霜疫霉病：果实上出现褐色水渍状病斑，病斑上长出白色霜状霉层，病果易脱落",
+          "credit": "",
+          "license": "",
+          "source_url": "",
+          "species": [
+            "longan"
+          ]
+        },
+        {
           "file": "crop-litchi-downy-blight-1.webp",
           "thumb": "crop-litchi-downy-blight-1-thumb.webp",
           "kind": "SYMPTOM",
@@ -1836,18 +1848,6 @@
           "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10783124/",
           "species": [
             "lychee"
-          ]
-        },
-        {
-          "file": "crop-longan-downy-blight-1.webp",
-          "thumb": "crop-longan-downy-blight-1-thumb.webp",
-          "kind": "SYMPTOM",
-          "caption": "龙眼霜疫霉病：果实上出现褐色水渍状病斑，病斑上长出白色霜状霉层，病果易脱落",
-          "credit": "",
-          "license": "",
-          "source_url": "",
-          "species": [
-            "longan"
           ]
         }
       ]
@@ -2034,6 +2034,18 @@
       ],
       "images": [
         {
+          "file": "crop-longan-anthracnose-1.webp",
+          "thumb": "crop-longan-anthracnose-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "龙眼叶片炭疽病：叶面散生褐色至灰白色病斑",
+          "credit": "Phan Thi Huyen 等，Science and Technology Development Journal（2021）",
+          "license": "CC BY 4.0",
+          "source_url": "https://std.vnuhcmjournal.com.vn/index.php/stdj/article/view/2500",
+          "species": [
+            "longan"
+          ]
+        },
+        {
           "file": "crop-litchi-anthracnose-1.webp",
           "thumb": "crop-litchi-anthracnose-1-thumb.webp",
           "kind": "SYMPTOM",
@@ -2055,18 +2067,6 @@
           "source_url": "https://commons.wikimedia.org/wiki/File:Mango_anthracnose_1a.jpg",
           "species": [
             "lychee"
-          ]
-        },
-        {
-          "file": "crop-longan-anthracnose-1.webp",
-          "thumb": "crop-longan-anthracnose-1-thumb.webp",
-          "kind": "SYMPTOM",
-          "caption": "龙眼叶片炭疽病：叶面散生褐色至灰白色病斑",
-          "credit": "Phan Thi Huyen 等，Science and Technology Development Journal（2021）",
-          "license": "CC BY 4.0",
-          "source_url": "https://std.vnuhcmjournal.com.vn/index.php/stdj/article/view/2500",
-          "species": [
-            "longan"
           ]
         }
       ]
@@ -2238,6 +2238,18 @@
       ],
       "images": [
         {
+          "file": "crop-longan-fruit-borer-1.webp",
+          "thumb": "crop-longan-fruit-borer-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "龙眼蒂蛀虫：果蒂附近的蛀孔和褐色虫粪；剖开果实可见乳白色幼虫在果蒂下蛀食",
+          "credit": "",
+          "license": "",
+          "source_url": "",
+          "species": [
+            "longan"
+          ]
+        },
+        {
           "file": "crop-litchi-fruit-borer-1.webp",
           "thumb": "crop-litchi-fruit-borer-1-thumb.webp",
           "kind": "SYMPTOM",
@@ -2257,18 +2269,6 @@
           "credit": "Kuo YY, Wang TC, Chen PC, Chang J, Nai YS.（Genes 2026；摄影 Tai-Chuan Wang）",
           "license": "CC BY 4.0",
           "source_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13205447/"
-        },
-        {
-          "file": "crop-longan-fruit-borer-1.webp",
-          "thumb": "crop-longan-fruit-borer-1-thumb.webp",
-          "kind": "SYMPTOM",
-          "caption": "龙眼蒂蛀虫：果蒂附近的蛀孔和褐色虫粪；剖开果实可见乳白色幼虫在果蒂下蛀食",
-          "credit": "",
-          "license": "",
-          "source_url": "",
-          "species": [
-            "longan"
-          ]
         }
       ]
     },
@@ -2398,6 +2398,18 @@
       ],
       "images": [
         {
+          "file": "crop-longan-stink-bug-1.webp",
+          "thumb": "crop-longan-stink-bug-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "荔枝蝽成虫停在龙眼叶片上",
+          "credit": "naturalist8102（iNaturalist）",
+          "license": "CC0",
+          "source_url": "https://www.inaturalist.org/photos/147215085",
+          "species": [
+            "longan"
+          ]
+        },
+        {
           "file": "crop-litchi-stink-bug-1.webp",
           "thumb": "crop-litchi-stink-bug-1-thumb.webp",
           "kind": "PEST",
@@ -2414,18 +2426,6 @@
           "credit": "Thomas Brown",
           "license": "CC BY 2.0",
           "source_url": "https://commons.wikimedia.org/wiki/File:Lychee_Stink_Bug_Nymph_(Tessaratoma_papillosa)_(5780334127).jpg"
-        },
-        {
-          "file": "crop-longan-stink-bug-1.webp",
-          "thumb": "crop-longan-stink-bug-1-thumb.webp",
-          "kind": "PEST",
-          "caption": "荔枝蝽成虫停在龙眼叶片上",
-          "credit": "naturalist8102（iNaturalist）",
-          "license": "CC0",
-          "source_url": "https://www.inaturalist.org/photos/147215085",
-          "species": [
-            "longan"
-          ]
         }
       ]
     },
@@ -2476,6 +2476,18 @@
       ],
       "images": [
         {
+          "file": "crop-longan-erinose-mite-1.webp",
+          "thumb": "crop-longan-erinose-mite-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "龙眼瘿螨：小叶背面的褐色毛毡状斑块，叶面对应处黄绿色隆起",
+          "credit": "",
+          "license": "",
+          "source_url": "",
+          "species": [
+            "longan"
+          ]
+        },
+        {
           "file": "crop-litchi-erinose-mite-1.webp",
           "thumb": "crop-litchi-erinose-mite-1-thumb.webp",
           "kind": "SYMPTOM",
@@ -2497,18 +2509,6 @@
           "source_url": "https://commons.wikimedia.org/wiki/File:Starr-180406-0777-Litchi_chinensis-leaves_with_erinose_mite-DOFAW_Arboretum_Hilo-Hawaii_(26498177947).jpg",
           "species": [
             "lychee"
-          ]
-        },
-        {
-          "file": "crop-longan-erinose-mite-1.webp",
-          "thumb": "crop-longan-erinose-mite-1-thumb.webp",
-          "kind": "SYMPTOM",
-          "caption": "龙眼瘿螨：小叶背面的褐色毛毡状斑块，叶面对应处黄绿色隆起",
-          "credit": "",
-          "license": "",
-          "source_url": "",
-          "species": [
-            "longan"
           ]
         }
       ]
@@ -2561,6 +2561,18 @@
       ],
       "images": [
         {
+          "file": "crop-longan-looper-1.webp",
+          "thumb": "crop-longan-looper-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "尺蠖幼虫在龙眼小叶上拱身爬行，叶缘被啃成缺刻",
+          "credit": "",
+          "license": "",
+          "source_url": "",
+          "species": [
+            "longan"
+          ]
+        },
+        {
           "file": "crop-litchi-looper-1.webp",
           "thumb": "crop-litchi-looper-1-thumb.webp",
           "kind": "PEST",
@@ -2582,18 +2594,6 @@
           "source_url": "https://www.inaturalist.org/photos/701632527",
           "species": [
             "lychee"
-          ]
-        },
-        {
-          "file": "crop-longan-looper-1.webp",
-          "thumb": "crop-longan-looper-1-thumb.webp",
-          "kind": "PEST",
-          "caption": "尺蠖幼虫在龙眼小叶上拱身爬行，叶缘被啃成缺刻",
-          "credit": "",
-          "license": "",
-          "source_url": "",
-          "species": [
-            "longan"
           ]
         }
       ]
@@ -2664,15 +2664,6 @@
       ],
       "images": [
         {
-          "file": "crop-litchi-leafroller-1.webp",
-          "thumb": "crop-litchi-leafroller-1-thumb.webp",
-          "kind": "PEST",
-          "caption": "褐带长卷叶蛾（Homona coffearia）成虫（香港八仙岭）",
-          "credit": "sk2",
-          "license": "CC BY-SA 4.0",
-          "source_url": "https://www.inaturalist.org/photos/698995180"
-        },
-        {
           "file": "crop-longan-leafroller-1.webp",
           "thumb": "crop-longan-leafroller-1-thumb.webp",
           "kind": "SYMPTOM",
@@ -2683,6 +2674,15 @@
           "species": [
             "longan"
           ]
+        },
+        {
+          "file": "crop-litchi-leafroller-1.webp",
+          "thumb": "crop-litchi-leafroller-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "褐带长卷叶蛾（Homona coffearia）成虫（香港八仙岭）",
+          "credit": "sk2",
+          "license": "CC BY-SA 4.0",
+          "source_url": "https://www.inaturalist.org/photos/698995180"
         }
       ]
     },
