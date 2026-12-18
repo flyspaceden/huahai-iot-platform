@@ -2056,6 +2056,18 @@
           "species": [
             "lychee"
           ]
+        },
+        {
+          "file": "crop-longan-anthracnose-1.webp",
+          "thumb": "crop-longan-anthracnose-1-thumb.webp",
+          "kind": "SYMPTOM",
+          "caption": "龙眼叶片炭疽病：叶面散生褐色至灰白色病斑",
+          "credit": "Phan Thi Huyen 等，Science and Technology Development Journal（2021）",
+          "license": "CC BY 4.0",
+          "source_url": "https://std.vnuhcmjournal.com.vn/index.php/stdj/article/view/2500",
+          "species": [
+            "longan"
+          ]
         }
       ]
     },
@@ -2402,6 +2414,18 @@
           "credit": "Thomas Brown",
           "license": "CC BY 2.0",
           "source_url": "https://commons.wikimedia.org/wiki/File:Lychee_Stink_Bug_Nymph_(Tessaratoma_papillosa)_(5780334127).jpg"
+        },
+        {
+          "file": "crop-longan-stink-bug-1.webp",
+          "thumb": "crop-longan-stink-bug-1-thumb.webp",
+          "kind": "PEST",
+          "caption": "荔枝蝽成虫停在龙眼叶片上",
+          "credit": "naturalist8102（iNaturalist）",
+          "license": "CC0",
+          "source_url": "https://www.inaturalist.org/photos/147215085",
+          "species": [
+            "longan"
+          ]
         }
       ]
     },
