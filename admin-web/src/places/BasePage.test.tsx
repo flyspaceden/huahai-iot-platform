@@ -579,7 +579,7 @@ it('改位置：还在监测范围里只交坐标；移出去先说明，再按�
   expect(notice.closest('footer')).toContainElement(screen.getByRole('button', { name: '保存' }))
   click('保存')
   await closed()
-  expect(adminApi.mutate.mock.calls[1][2].remote_monitoring).toMatchObject({ enabled: true, ownership_status: 'UNCONFIRMED' })
+  expect(adminApi.mutate.mock.calls[1][2].remote_monitoring).toMatchObject({ enabled: true, ownership_status: 'CONFIRMED' })
   outside.unmount()
   Object.assign(base, { longitude: 111.9995, remote_monitoring: { ...monitoring, enabled: false } })
   await open()

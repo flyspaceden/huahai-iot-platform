@@ -114,7 +114,7 @@ it('新建基地：选完地区自动定位，保存后直接进这个基地', a
   await waitFor(() => expect(param('base_id')).toBe(created.station_id))
   const [path, method, body] = adminApi.mutate.mock.calls[0]
   expect([path, method]).toEqual(['/stations', 'POST'])
-  expect(body).toMatchObject({ organization_id: orgA, name: '新基地', station_type: 'MIXED', province: '广东省', city: '阳江市', district: '江城区', remote_monitoring: { enabled: true, ownership_status: 'UNCONFIRMED' } })
+  expect(body).toMatchObject({ organization_id: orgA, name: '新基地', station_type: 'MIXED', province: '广东省', city: '阳江市', district: '江城区', remote_monitoring: { enabled: true, ownership_status: 'CONFIRMED' } })
   // 区域图是国测局坐标，存的是 GPS 坐标，相差几百米
   expect(Math.abs(body.longitude - region.center[0])).toBeLessThan(0.01)
   expect(Math.abs(body.latitude - region.center[1])).toBeLessThan(0.01)

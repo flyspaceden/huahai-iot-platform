@@ -33,7 +33,7 @@ def test_creation_enrolls_location_atomically_and_retries_do_not_create_another_
     assert first.status_code == 201
     value = first.json()["data"]
     config = value["remote_monitoring"]
-    assert config["enabled"] and config["revision"] == 1 and config["ownership_status"] == "UNCONFIRMED"
+    assert config["enabled"] and config["revision"] == 1 and config["ownership_status"] == "CONFIRMED"
     again = client.post(P + "/stations", json=body(), headers=_post_headers(headers, key))
     assert again.json()["data"] == value and len(repo.list_stations()) == start + 1
     code = value["station_code"]
@@ -43,16 +43,20 @@ def test_creation_enrolls_location_atomically_and_retries_do_not_create_another_
     assert rename.status_code == 200 and rename.json()["data"]["remote_monitoring"] == config
 
 
-def test_company_cannot_forge_confirmed_ownership_or_save_another_company_scope():
+def test_company_range_is_saved_confirmed_but_cannot_save_another_company_scope():
     repo = _repository()
     client, headers = _client(_app(repo), repo, "org-admin-a")
     start = len(repo.list_stations())
-    forged = client.post(
-        P + "/stations",
-        json={**body(), "remote_monitoring": request("CONFIRMED")},
-        headers=_post_headers(headers, uuid4().hex),
-    )
-    assert forged.status_code == 403 and len(repo.list_stations()) == start
+    # 基地属于所在公司：公司保存的范围直接按已确认保存，旧客户端传“待确认”也一样。
+    for status in ("CONFIRMED", "UNCONFIRMED"):
+        saved = client.post(
+            P + "/stations",
+            json={**body(), "remote_monitoring": request(status)},
+            headers=_post_headers(headers, uuid4().hex),
+        )
+        assert saved.status_code == 201
+        assert saved.json()["data"]["remote_monitoring"]["ownership_status"] == "CONFIRMED"
+    start = len(repo.list_stations())
     foreign = client.post(
         P + "/stations",
         json={**body(), "organization_id": "org-b"},
@@ -67,7 +71,7 @@ def test_company_cannot_forge_confirmed_ownership_or_save_another_company_scope(
     assert invalid.status_code == 422 and len(repo.list_stations()) == start
 
 
-def test_platform_confirmation_range_change_and_cas_are_separate_from_other_base_fields():
+def test_company_range_change_stays_confirmed_and_cas_is_separate_from_other_base_fields():
     repo = _repository()
     app = _app(repo)
     admin, headers = _client(app, repo, "platform")
@@ -87,7 +91,7 @@ def test_platform_confirmation_range_change_and_cas_are_separate_from_other_base
     assert response.status_code == 200
     current = response.json()["data"]
     assert current["remote_monitoring"]["revision"] == 2
-    assert current["remote_monitoring"]["ownership_status"] == "UNCONFIRMED"
+    assert current["remote_monitoring"]["ownership_status"] == "CONFIRMED"
     stale = admin.patch(
         P + "/stations/" + first["station_code"],
         json={"version": first["version"], "remote_monitoring": request("CONFIRMED")},
