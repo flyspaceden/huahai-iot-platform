@@ -69,7 +69,7 @@ it('times out and retries without newer AbortSignal static helpers',async()=>{
   expect(read).toHaveBeenCalledTimes(2)
  } finally {vi.useRealTimers()}
 })
-it('adjusts a bounded monitoring range with keyboard and sliders without moving the location, and hides company confirmation',async()=>{
+it('adjusts a bounded monitoring range with keyboard and sliders without moving the location, and keeps the range confirmed',async()=>{
  const {defaultMonitoring}=await import('./remoteMonitoring')
  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(response(region(441702))))
  const changes=vi.fn(),positions=vi.fn()
@@ -77,7 +77,7 @@ it('adjusts a bounded monitoring range with keyboard and sliders without moving 
  render(<View/>);await screen.findByRole('application',{name:'点击选择基地位置'})
  expect(screen.queryByRole('checkbox',{name:'已核实此范围归属本基地'})).not.toBeInTheDocument()
  fireEvent.change(screen.getByRole('slider',{name:'监测范围宽度（公里）'}),{target:{value:'3'}})
- expect(changes.mock.lastCall?.[0].ownership_status).toBe('UNCONFIRMED')
+ expect(changes.mock.lastCall?.[0].ownership_status).toBe('CONFIRMED')
  const before=changes.mock.lastCall?.[0].bbox_wgs84[0]
  fireEvent.keyDown(screen.getByRole('button',{name:/移动遥感监测范围/}),{key:'ArrowRight'})
  expect(changes.mock.lastCall?.[0].bbox_wgs84[0]).toBeGreaterThan(before);expect(positions).not.toHaveBeenCalled()

@@ -79,7 +79,8 @@ class OrganizationTransition(VersionedRequest):
 class RemoteMonitoringRequest(StrictRequest):
     enabled: bool = True
     bbox_wgs84: tuple[float, float, float, float]
-    ownership_status: Literal["CONFIRMED", "UNCONFIRMED"] = "UNCONFIRMED"
+    # 旧客户端仍会传这个字段；服务端一律按已确认保存（基地本来就属于所在公司）。
+    ownership_status: Literal["CONFIRMED", "UNCONFIRMED"] = "CONFIRMED"
 
 
 class StationCreate(StrictRequest):
@@ -377,21 +378,13 @@ def install_phase2_routes(
         return payload.model_dump(mode="json", exclude_none=False)
 
     def monitoring_request(value, principal, longitude, latitude, previous=None):
-        expiry = dict(principal.user.role_valid_until)
-        can_confirm = SystemRole.PLATFORM_SUPER_ADMIN in principal.user.roles and (
-            SystemRole.PLATFORM_SUPER_ADMIN not in expiry or expiry[SystemRole.PLATFORM_SUPER_ADMIN] > clock()
-        )
+        # 基地属于所在公司，监测范围不再需要平台另行确认归属。
+        value = {**value, "ownership_status": "CONFIRMED"}
         try:
-            remote_monitoring.configure(
-                value, previous, longitude, latitude, clock(), can_confirm=can_confirm
-            )
+            remote_monitoring.configure(value, previous, longitude, latitude, clock())
             return remote_monitoring.validate_request(value, longitude, latitude)
         except ValueError as error:
-            raise api_error(
-                403 if str(error) == "REMOTE_CONFIRMATION_FORBIDDEN" else 422,
-                str(error),
-                "请核对监测范围与归属确认权限。",
-            ) from error
+            raise api_error(422, str(error), "请核对监测范围。") from error
 
     def idempotency_key(request: Request) -> str:
         value = request.headers.get("Idempotency-Key", "").strip()
@@ -771,7 +764,7 @@ def install_phase2_routes(
             requested = {
                 "enabled": True,
                 "bbox_wgs84": remote_monitoring.default_bbox(payload.longitude, payload.latitude),
-                "ownership_status": "UNCONFIRMED",
+                "ownership_status": "CONFIRMED",
             }
         if requested is not None:
             values["remote_monitoring"] = monitoring_request(

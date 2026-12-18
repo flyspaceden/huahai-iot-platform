@@ -1,11 +1,11 @@
 import { expect, it } from 'vitest'
 import { cornerMonitoring, defaultMonitoring, monitoringRequest, monitoringSize, moveMonitoring, parseMonitoring, resizeMonitoring, validMonitoring } from './remoteMonitoring'
-it('keeps saved coordinates inside resized and moved ranges and resets confirmation',()=>{
+it('keeps saved coordinates inside resized and moved ranges and stays confirmed',()=>{
   const base=defaultMonitoring(111.9,21.73)
   expect(monitoringSize(base)[0]).toBeCloseTo(2,6);expect(monitoringSize(base)[1]).toBeCloseTo(2,6)
   const confirmed={...base,ownership_status:'CONFIRMED' as const}
   const moved=moveMonitoring(confirmed,10,10,111.9,21.73)
-  expect(validMonitoring(moved,111.9,21.73)).toBe(true);expect(moved.ownership_status).toBe('UNCONFIRMED')
+  expect(validMonitoring(moved,111.9,21.73)).toBe(true);expect(moved.ownership_status).toBe('CONFIRMED')
   const resized=resizeMonitoring(moved,.2,20,111.9,21.73)
   expect(validMonitoring(resized,111.9,21.73)).toBe(true)
   const corner=cornerMonitoring(resized,'ne',111.9,21.73,111.9,21.73)

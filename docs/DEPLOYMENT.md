@@ -5305,3 +5305,20 @@ pgdb huahai_iot -Atc "SELECT count(*) FROM farm.production_units WHERE unit_type
 - 后端：塘口的历史来源、历史趋势接口放行本基地地块；新增 `GET /screens/{slug}/ponds/{地块}/weather-series`（本基地气象站某一项的走势，最长 7 天，按天读原始读数）。
 - nginx 两层各两处（示例见 `deploy/farm/`）：route map 在 `history-channels` 那行后面加一行 `weather-series`；长读超时 location 的正则在 `history-channels` 后面加 `|weather-series`。先备份，`nginx -t` 通过再 reload。
 - 顺序：nginx → 后端 → 网页。回退：网页 → 后端；nginx 多出的两处可以留着。
+
+## 28. 遥感范围不再需要平台确认归属（迁移 175，2026-12-19）
+
+基地属于所在公司：`admin_rpc.remote_monitoring_config` 一律按 `CONFIRMED` 保存（旧客户端传 `UNCONFIRMED` 也一样），并把现有 `UNCONFIRMED` 范围改为 `CONFIRMED`、修订号 +1（会按新修订重新排队取影像）。迁移前线上没有任何 `CONFIRMED` 范围，也没有塘口边界/标准记录，改修订号不丢数据。
+
+顺序：
+1. 执行 `sql/postgresql/farm/175_remote_monitoring_auto_confirm.sql`（指纹守卫：函数 md5 须为 `f0d0343c25be17567821121ebf481d44`）。
+2. 后端：`deploy.py backend … --migrations-applied --l2-approved`；网页：`deploy.py web …`。
+3. 核对：`SELECT remote_monitoring->>'ownership_status', count(*) FROM iot.stations GROUP BY 1` 只剩 `CONFIRMED`/空；下一轮遥感（每 5 分钟）日志出现新的 `base-…` 区域。
+
+遥感处理器、导出入口与 IoT 主机私有副本（`/usr/local/lib/huahai-remote-sensing`）不需要改：它们本来就支持 `CONFIRMED`。
+
+附带影响：UPDATE 会让这几个基地的版本号 +1（当时开着的编辑框保存会遇到一次版本冲突，刷新即可）；审计员账号此后也能看到各公司基地的遥感结果。迁移在已有基地塘口边界/标准记录时会中止，需人工处理。
+
+回退（顺序不能反）：
+1. 先用 `deploy.py rollback` 回退后端和网页——新后端一律提交已确认，若先回退数据库，公司账号建基地和改范围会被旧函数拒绝（403）。
+2. 再执行 `sql/postgresql/farm/rollback/175_remote_monitoring_auto_confirm.sql`：恢复原函数，把 `CONFIRMED` 改回 `UNCONFIRMED`、修订号 +1。上线期间画的基地塘口边界和标准记录挂在旧修订号上，回退后会失效。

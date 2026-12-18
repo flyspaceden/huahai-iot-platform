@@ -390,7 +390,7 @@ it('没有“基地设置”权限：没有名称和位置、卫星监测范围�
   expect(menu().filter(item => items.includes(item!))).toEqual([])
 })
 
-it('卫星监测范围：平台人员确认归属只提交范围；公司负责人看不到确认项', async () => {
+it('卫星监测范围：没有归属确认项，平台人员和公司负责人保存都只交范围', async () => {
   const owner = await open()
   pick('卫星监测范围')
   await screen.findByLabelText('监测范围宽度（公里）')
@@ -398,11 +398,13 @@ it('卫星监测范围：平台人员确认归属只提交范围；公司负责�
   owner.unmount()
   await open(['PLATFORM_SUPER_ADMIN'])
   pick('卫星监测范围')
-  fireEvent.click(await screen.findByRole('checkbox', { name: /已核实此范围归属/ }))
+  await screen.findByLabelText('监测范围宽度（公里）')
+  expect(screen.queryByRole('checkbox', { name: /已核实此范围归属/ })).toBeNull()
+  fireEvent.change(screen.getByLabelText('监测范围宽度（公里）'), { target: { value: '3' } })
   click('保存')
   await closed()
   expect(adminApi.mutate.mock.calls.map(([path, method, body]) => [path, method, body])).toEqual([
-    ['/stations/S1', 'PATCH', { remote_monitoring: { enabled: true, bbox_wgs84: monitoring.bbox_wgs84, ownership_status: 'CONFIRMED' }, version: 4 }],
+    ['/stations/S1', 'PATCH', { remote_monitoring: { enabled: true, bbox_wgs84: expect.any(Array), ownership_status: 'CONFIRMED' }, version: 4 }],
   ])
 })
 
@@ -579,7 +581,7 @@ it('改位置：还在监测范围里只交坐标；移出去先说明，再按�
   expect(notice.closest('footer')).toContainElement(screen.getByRole('button', { name: '保存' }))
   click('保存')
   await closed()
-  expect(adminApi.mutate.mock.calls[1][2].remote_monitoring).toMatchObject({ enabled: true, ownership_status: 'UNCONFIRMED' })
+  expect(adminApi.mutate.mock.calls[1][2].remote_monitoring).toMatchObject({ enabled: true, ownership_status: 'CONFIRMED' })
   outside.unmount()
   Object.assign(base, { longitude: 111.9995, remote_monitoring: { ...monitoring, enabled: false } })
   await open()
