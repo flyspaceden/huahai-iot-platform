@@ -98,10 +98,16 @@ def validate_water_quality(value):
                 raise ValueError("Insufficient remote water screening needs an explicit reason")
 
 
+# 小数秒补齐 6 位：物联网主机的导出入口用系统 Python 3.10，它的 fromisoformat 只认 3 或 6 位；
+# 数据库把 jsonb 时间末尾的 0 去掉后会出现 5 位（如 04.01029），曾让整个遥感流程从 2026-11-30 起每轮失败。
+_FRACTION = re.compile(r"\.(\d{1,6})(?=[+-]\d{2}:\d{2}$)")
+
+
 def timestamp(value):
     if not isinstance(value, str):
         raise ValueError("Invalid remote timestamp")
-    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    text = _FRACTION.sub(lambda m: "." + m.group(1).ljust(6, "0"), value.replace("Z", "+00:00"))
+    result = datetime.fromisoformat(text)
     if result.tzinfo is None:
         raise ValueError("Remote timestamp needs a timezone")
     return result.astimezone(UTC)
