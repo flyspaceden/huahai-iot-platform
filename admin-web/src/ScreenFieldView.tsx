@@ -2,8 +2,12 @@
 // 左栏：土壤实时读数（探头）四格 → 气象站实时读数（七项，站上带二氧化碳时八项）→ 土壤养分（氮磷钾）化验值卡片 → 同基地各地块一览；
 // 右栏：基地地图（沿用塘口大屏的地图面板）→ 预警与处置（沿用塘口大屏的预警块）。
 // 用户 12-08 定：气象挪到左栏，1440×900 下右栏地图有足够高度、本地块预警不点开也能看到（塘口画面不动）。
-// 只读；没有曲线、历史和施肥建议。数据缺失写“无数据”“还没有化验数据”“本基地没有配气象站”，不显示 0。
-import type { ReactNode } from 'react'
+// 只读；没有施肥建议。数据缺失写“无数据”“还没有化验数据”“本基地没有配气象站”，不显示 0。
+// 2026-12-19 用户定：探头和气象站各格都能点开看走势，和塘口的走势图一样（FieldTrendPanel）；化验值不是持续监测，不能点。
+import { useState, type ReactNode } from 'react'
+import ScreenTrend from './ScreenTrend'
+import type { ScreenPondFrame } from './screenPondData'
+import type { PlatformMetric } from './PlatformTelemetry'
 import { when } from './insurerScreen/InsurerPondPanel'
 import { agoText, observedTile } from './insurerScreen/WeatherObserved'
 import { toneOf, unitText } from './insurerScreen/model'
@@ -38,7 +42,20 @@ function readingTile(item: FieldReading, now: number) {
   return { value: empty ? '无数据' : item.value_text!, unit: empty ? '' : unitText(item.unit), note: !empty && item.state === 'STALE' ? agoText(item.observed_at, now) : '', empty }
 }
 
-function Readings({ field, pending }: { field: ScreenFieldSnapshot | null; pending: string }) {
+/** 读数格子：能看走势时是按钮，点开走势窗口。 */
+function Tile({ open, empty, children, label }: { open?: () => void; empty: boolean; children: ReactNode; label: string }) {
+  const className = (empty ? 'sf-tile is-empty' : 'sf-tile') + (open ? ' sf-tile--open' : '')
+  return open ? <button type="button" className={className} aria-label={'查看' + label + '走势'} onClick={open}>{children}</button>
+    : <div className={className}>{children}</div>
+}
+
+// 能点开看走势的探头读数：加入了大屏的；氮磷钾参考值为 0 时快照当作没有数据，这时不给点（走势会画成一条 0 线）
+const REFERENCE_CODES = [41307, 41308, 41309]
+function trendable(item: FieldReading) {
+  return item.state !== 'NOT_PUBLISHED' && !(REFERENCE_CODES.includes(item.code) && item.state === 'NO_DATA')
+}
+
+function Readings({ field, pending, onOpenTrend }: { field: ScreenFieldSnapshot | null; pending: string; onOpenTrend?: (focus: string) => void }) {
   const message = field ? blockMessage(field.module_status.readings, '土壤读数') : ''
   const now = Date.now()
   return <Block title="土壤实时读数（探头）" className="sf-readings">
@@ -47,11 +64,11 @@ function Readings({ field, pending }: { field: ScreenFieldSnapshot | null; pendi
       : !field.readings.length ? <p className="command-empty">这块地还没有读数</p>
       : <div className="sf-tiles sf-tiles--four">{field.readings.map(item => {
         const tile = readingTile(item, now)
-        return <div key={item.code} className={tile.empty ? 'sf-tile is-empty' : 'sf-tile'}>
+        return <Tile key={item.code} empty={tile.empty} label={item.label} open={onOpenTrend && trendable(item) ? () => onOpenTrend('metric:' + item.code) : undefined}>
           <small>{item.label}</small>
           <span className="sf-value"><b>{tile.value}</b>{tile.unit && <small>{tile.unit}</small>}</span>
           {tile.note && <small className={item.state === 'STALE' ? 'sf-note is-stale' : 'sf-note'}>{tile.note}</small>}
-        </div>
+        </Tile>
       })}</div>}
   </Block>
 }
@@ -114,7 +131,7 @@ function weatherLabel(item: { code: string; label: string }) {
   return item.code === 'rain_24h' ? FIELD_RAIN_LABEL : item.label
 }
 
-function Weather({ field, pending }: { field: ScreenFieldSnapshot | null; pending: string }) {
+function Weather({ field, pending, onOpenTrend }: { field: ScreenFieldSnapshot | null; pending: string; onOpenTrend?: (focus: string) => void }) {
   const weather = field?.weather
   // 基地根本没配气象站时，“未加入大屏配置”不如直接说没配
   const status = field?.module_status.weather
@@ -128,18 +145,18 @@ function Weather({ field, pending }: { field: ScreenFieldSnapshot | null; pendin
       : !weather.items.length ? <p className="command-empty">气象站还没有读数</p>
       : <div className={'sf-tiles sf-tiles--weather' + (weather.items.length > 7 ? ' sf-tiles--weather-more' : '')}>{weather.items.map(item => {
         const tile = observedTile(item, now)
-        return <div key={item.code} className={tile.empty ? 'sf-tile is-empty' : 'sf-tile'}>
+        return <Tile key={item.code} empty={tile.empty} label={weatherLabel(item)} open={onOpenTrend ? () => onOpenTrend('weather:' + item.code) : undefined}>
           <small title={weatherLabel(item)}>{weatherLabel(item)}</small>
           <span className="sf-value"><b>{tile.value}</b>{tile.unit && <small>{tile.unit}</small>}</span>
           {tile.note && <small className={item.state === 'STALE' ? 'sf-note is-stale' : 'sf-note'} title={tile.note}>{tile.note}</small>}
-        </div>
+        </Tile>
       })}</div>}
   </Block>
 }
 
-export default function ScreenFieldView({ field, unitName, stationName, testOnly, message, map, alerts, onOpenReport }: {
+export default function ScreenFieldView({ field, unitName, stationName, testOnly, message, map, alerts, onOpenReport, onOpenTrend }: {
   field: ScreenFieldSnapshot | null; unitName: string; stationName: string; testOnly: boolean; message: string
-  map: ReactNode; alerts: ReactNode; onOpenReport: (documentId: string) => void
+  map: ReactNode; alerts: ReactNode; onOpenReport: (documentId: string) => void; onOpenTrend?: (focus: string) => void
 }) {
   // 还没读到时各块写同一句加载 / 出错提示
   const pending = message || '正在读取本地块数据…'
@@ -154,8 +171,8 @@ export default function ScreenFieldView({ field, unitName, stationName, testOnly
     </header>
     <div className="sf-grid">
       <div className="sf-column">
-        <Readings field={field} pending={pending} />
-        <Weather field={field} pending={pending} />
+        <Readings field={field} pending={pending} onOpenTrend={onOpenTrend} />
+        <Weather field={field} pending={pending} onOpenTrend={onOpenTrend} />
         <Nutrients field={field} pending={pending} onOpenReport={onOpenReport} />
         <BaseFields field={field} pending={pending} />
       </div>
@@ -196,5 +213,33 @@ export function FieldAlertDetails({ field, others, message, othersMessage }: { f
       <h3>本基地其他严重预警</h3>
       {others.length ? <AlertRows rows={others} /> : <p className="command-empty">{othersMessage}</p>}
     </section>
+  </div>
+}
+
+// 基地气象站各项的指标编码：走势窗口里这些探头通道不再单列（已作为“气象站”来源列出）
+const WEATHER_METRICS = [41101, 41102, 41103, 41104, 41105, 41107, 41115, 41117]
+
+/** 地块读数走势窗口：上面一排读数（点哪格看哪格），下面是和塘口同一张走势图。 */
+export function FieldTrendPanel({ field, focus, onFocus, frame, unitId, onScopeChanged, slug, revision, hours, metrics }: {
+  field: ScreenFieldSnapshot | null; focus?: string; onFocus: (focus: string) => void
+  frame: ScreenPondFrame; unitId: string; onScopeChanged?: (fingerprint: string) => void
+  slug: string; revision?: string; hours: number; metrics: PlatformMetric[]
+}) {
+  const now = Date.now()
+  const [tick, setTick] = useState(0)
+  const readings = field && field.module_status.readings === 'OK' ? field.readings.filter(trendable) : []
+  const weather = field?.weather && field.module_status.weather === 'OK' && field.weather.configured ? field.weather.items : []
+  const tiles = [
+    ...readings.map(item => ({ key: 'metric:' + item.code, label: item.label, ...readingTile(item, now) })),
+    ...weather.map(item => ({ key: 'weather:' + item.code, label: weatherLabel(item), ...observedTile(item, now) })),
+  ]
+  return <div className="sf-trend">
+    {tiles.length > 0 && <div className="sf-trend-tiles" role="group" aria-label="选择读数">{tiles.map(tile =>
+      <button key={tile.key} type="button" className={'sf-tile sf-tile--open' + (tile.empty ? ' is-empty' : '')} aria-pressed={tile.key === focus} onClick={() => { onFocus(tile.key); setTick(value => value + 1) }}>
+        <small title={tile.label}>{tile.label}</small>
+        <span className="sf-value"><b>{tile.value}</b>{tile.unit && <small>{tile.unit}</small>}</span>
+      </button>)}</div>}
+    <ScreenTrend screenPond={{ frame, unit_id: unitId, onScopeChanged }} slug={slug} revision={revision} hours={hours} observations={[]} metrics={metrics}
+      focus={focus} focusTick={tick} onFocusChange={onFocus} weather={{ items: weather.map(item => ({ code: item.code, label: item.code === 'rain_24h' ? '分段雨量' : weatherLabel(item), unit: item.code === 'wind_dir' ? '°' : item.unit })), excludeMetrics: WEATHER_METRICS }} compact />
   </div>
 }

@@ -182,3 +182,72 @@ def test_weather_alert_title_follows_hazard():
     titles = [item["title"] for item in f._weather_alerts(WeatherAlertTx(rows), "s1", False)]
     assert titles == ["暴雨预警", "高温预警", "低温预警", "暴雨严重预警"]
     assert titles[1] != titles[2]
+
+
+# 地块画面点气象格子看走势（2026-12-19）
+def _weather_series(monkeypatch, *, modules=("metrics", "trends"), permissions=("iot.telemetry.read",),
+                    metric_codes=(), channel_refs=(), rows=None):
+    unit = {"unit_id": "u1", "unit_type": "FIELD", "station_id": "s1"}
+    seen = {}
+
+    def context(tx, user, station, revision_id, unit_id, unit_types):
+        seen["unit_types"] = unit_types
+        return {"scope_checked_at": NOW}, [], unit, set(permissions)
+
+    monkeypatch.setattr(f, "_context", context)
+    monkeypatch.setattr(f, "_actor", lambda service, user, station: {})
+    monkeypatch.setattr(f.weather_observed, "trend_rows", lambda tx, station_id, code, start, end: rows or [])
+    service = SimpleNamespace(run=lambda actor, org, get: get(object()))
+    config = {"modules": list(modules), "metric_codes": list(metric_codes), "channel_refs": list(channel_refs)}
+    station = SimpleNamespace(station_id="s1", organization_id="o1")
+    result = f.weather_series(service, None, station, "r1", config, "u1", item="air_temp",
+                              start=NOW - timedelta(hours=1), end=NOW)
+    return result, seen
+
+
+def test_weather_series_only_for_plots_and_gated_like_the_plot_weather_block(monkeypatch):
+    got, seen = _weather_series(monkeypatch)
+    assert seen["unit_types"] == ("FIELD",)
+    assert got["module_status"] == "NO_DATA" and got["unit"] == "℃" and got["items"] == []
+    assert _weather_series(monkeypatch, modules=("metrics",))[0]["module_status"] == "DISABLED"
+    assert _weather_series(monkeypatch, modules=("trends",))[0]["module_status"] == "DISABLED"
+    assert _weather_series(monkeypatch, permissions=())[0]["module_status"] == "FORBIDDEN"
+    assert _weather_series(monkeypatch, channel_refs=(["g", "c"],))[0]["module_status"] == "NOT_PUBLISHED"
+    assert _weather_series(monkeypatch, metric_codes=(41102,))[0]["module_status"] == "NOT_PUBLISHED"
+    assert _weather_series(monkeypatch, metric_codes=(41101,))[0]["module_status"] == "NO_DATA"
+
+
+def test_weather_series_rejects_unknown_items_and_long_windows():
+    station = SimpleNamespace(station_id="s1", organization_id="o1")
+    config = {"modules": ["metrics", "trends"], "metric_codes": [], "channel_refs": []}
+    with pytest.raises(f.FarmError):
+        f.weather_series(None, None, station, "r", config, "u", item="soil", start=NOW - timedelta(hours=1), end=NOW)
+    with pytest.raises(f.FarmError):
+        f.weather_series(None, None, station, "r", config, "u", item="air_temp", start=NOW - timedelta(days=8), end=NOW)
+
+
+def test_pond_history_routes_also_accept_plots(monkeypatch):
+    """地块画面的探头走势走塘口的历史来源和历史趋势接口（2026-12-19 放行地块）。"""
+    from huahai_iot_admin import screen_ponds as p
+
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def context(tx, user, station, revision_id, unit_id=None, unit_types=("POND",)):
+        seen.append(unit_types)
+        raise Stop()
+
+    monkeypatch.setattr(p, "_context", context)
+    monkeypatch.setattr(p, "_actor", lambda service, user, station: {"user_id": "a", "iam_stations": []})
+    repo = SimpleNamespace(run=lambda actor, org, read, **options: read(SimpleNamespace()))
+    service = SimpleNamespace(repository=repo)
+    station = SimpleNamespace(station_id="s1", organization_id="o1")
+    config = {"modules": ["trends"], "metric_codes": [], "channel_refs": [], "trend_hours": 6}
+    with pytest.raises(Stop):
+        p.history_channels(service, SimpleNamespace(user_id="a"), station, "r", config, "u1")
+    with pytest.raises(Stop):
+        p.series(service, SimpleNamespace(user_id="a"), station, "r", config, "u1",
+                 start=NOW - timedelta(hours=1), end=NOW, gateway="g", channel="c", point="pt", metric=41301, buckets=48)
+    assert seen == [("POND", "FIELD"), ("POND", "FIELD")]

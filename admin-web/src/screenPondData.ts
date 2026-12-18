@@ -94,3 +94,13 @@ export function parseScreenPondSeries(value: unknown, expected: ScreenPondFrame,
 }
 
 export function screenPondSeriesKey(value:Record<string,unknown>) { return JSON.stringify([value.gateway_id,value.channel_id,value.point_id,value.metric_code,value.physical_asset_id??null,value.asset_id??null,value.unit??'']) }
+
+// 地块画面点气象格子看走势（2026-12-19）：/ponds/{unit}/weather-series 的回包
+export type ScreenFieldWeatherSeries = ScreenPondFrame & { unit_id:string; item:string; unit:string|null; items:Row[]; aggregated:false; sampling:'LAST_OBSERVATION_PER_BUCKET'|'RAIN_PER_BUCKET'; module_status:'OK'|'NO_DATA'|'FORBIDDEN'|'DISABLED'|'NOT_PUBLISHED' }
+export function parseScreenFieldWeatherSeries(value:unknown,expected:ScreenPondFrame,unit:string,item:string):ScreenFieldWeatherSeries{
+ screenPondFrame(value,expected.station_id,expected); const data=value as Row
+ if(data.unit_id!==unit||data.item!==item||data.aggregated!==false||!['LAST_OBSERVATION_PER_BUCKET','RAIN_PER_BUCKET'].includes(String(data.sampling))||!['OK','NO_DATA','FORBIDDEN','DISABLED','NOT_PUBLISHED'].includes(String(data.module_status))||!Array.isArray(data.items))return invalid()
+ if((data.items as unknown[]).some(entry=>!row(entry)||typeof entry.observed_at!=='string'||!Number.isFinite(Date.parse(entry.observed_at))||typeof entry.value!=='string'))return invalid()
+ if(data.module_status==='OK'&&!(data.items as unknown[]).length||data.module_status!=='OK'&&(data.items as unknown[]).length)return invalid()
+ return value as ScreenFieldWeatherSeries
+}

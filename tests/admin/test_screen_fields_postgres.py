@@ -1,4 +1,5 @@
-"""公司大屏的地块画面（第 5 期 Task 1）：目录放进地块、地块快照、权限范围、塘口专用接口对地块仍 404。
+"""公司大屏的地块画面（第 5 期 Task 1）：目录放进地块、地块快照、权限范围、塘口专用接口对地块仍 404
+（2026-12-19 起历史来源 / 历史趋势 / 气象走势对地块放行，见下方断言）。
 
 真实电脑登录（大屏幕账号 / 只看大屏的人）走 /screens/{slug}/ponds…，连本机任务专用测试库。
 只测主流程与权限安全；数据都是随机假值。"""
@@ -198,14 +199,22 @@ def test_screen_account_catalog_and_field_snapshot(scene, admin_app):  # noqa: F
         assert snap(pc, s, other_base).status_code == 404
         assert snap(pc, s, other_base, slug=s.ids.west).status_code == 404
 
-        # 塘口专用接口传地块一律 404
+        # 2026-12-19 地块点读数看走势：历史来源、气象走势对本基地地块放行，别的基地的地块仍 404
         base = ADMIN + f"/screens/{s.ids.east}"
-        assert pc.get(base + f"/ponds/{field}/history-channels").status_code == 404
+        window = {"time_from": "2026-12-01T00:00:00Z", "time_to": "2026-12-02T00:00:00Z"}
+        channels = pc.get(base + f"/ponds/{field}/history-channels", params=window)
+        assert channels.status_code == 200, channels.text
+        weather = pc.get(base + f"/ponds/{field}/weather-series", params={**window, "item": "air_temp"})
+        assert weather.status_code == 200, weather.text
+        assert weather.json()["data"]["item"] == "air_temp"
+        assert pc.get(base + f"/ponds/{other_base}/history-channels", params=window).status_code == 404
+        assert pc.get(base + f"/ponds/{other_base}/weather-series",
+                      params={**window, "item": "air_temp"}).status_code == 404
+        # 其余塘口专用接口传地块仍 404
         assert pc.get(base + f"/ponds/{field}/alerts/{uuid4()}/explanation").status_code == 404
         assert pc.get(base + "/pond-critical-alerts", params={"exclude_unit_id": field}).status_code == 404
-        series = pc.get(base + f"/ponds/{field}/series", params={
-            "time_from": "2026-12-01T00:00:00Z", "time_to": "2026-12-02T00:00:00Z",
-            "gateway_id": str(uuid4()), "point_id": str(uuid4()), "channel_id": "c1", "metric_code": 41301})
+        series = pc.get(base + f"/ponds/{other_base}/series", params={
+            **window, "gateway_id": str(uuid4()), "point_id": str(uuid4()), "channel_id": "c1", "metric_code": 41301})
         assert series.status_code == 404, series.text
 
 

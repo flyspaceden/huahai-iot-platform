@@ -118,7 +118,7 @@ def test_farm_admin_proxy_adds_only_integrated_routes_and_preserves_legacy_map()
                         segment = "[A-Za-z0-9_-]+"
                     pattern = pattern.replace("{" + name + "}", segment)
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 30
+    assert len(expected) == 31  # 2026-12-19 多了地块气象走势 weather-series
     assert set(map_entries("huahai_farm_admin_route_allowed")) == expected
     assert "default $huahai_admin_route_allowed;" in (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     for hop in ("edge", "relay"):
@@ -130,6 +130,7 @@ def test_farm_admin_proxy_adds_only_integrated_routes_and_preserves_legacy_map()
         assert re.fullmatch(long_read, pond + "/snapshot")
         assert re.fullmatch(long_read, pond + "/series")
         assert re.fullmatch(long_read, pond + "/history-channels")
+        assert re.fullmatch(long_read, pond + "/weather-series")
         assert not re.fullmatch(long_read, pond + "/changes")
         assert "proxy_read_timeout 40s;" in vhost
         assert "$huahai_farm_admin_route_allowed" in vhost

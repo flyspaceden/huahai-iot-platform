@@ -40,6 +40,14 @@
 .screens-shell .sf-tiles--weather .sf-tile>small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .screens-shell .sf-tile{display:flex;flex-direction:column;gap:2px;min-width:0;padding:var(--sp-8) var(--sp-12);border-radius:var(--r-10);background:var(--pc-raised)}
 .screens-shell .sf-tile>small{font-size:var(--fs-12);color:var(--pc-muted)}
+.screens-shell button.sf-tile{font:inherit;color:inherit;text-align:left;border:1px solid transparent;cursor:pointer;transition:border-color .15s,background-color .15s}
+.screens-shell button.sf-tile:hover{border-color:var(--pc-green)}
+.screens-shell button.sf-tile:focus-visible{outline:2px solid var(--pc-green);outline-offset:1px}
+.screens-shell button.sf-tile[aria-pressed=true]{border-color:var(--pc-green);background:var(--pc-panel,var(--pc-raised))}
+.screens-shell .sf-trend{display:grid;gap:var(--sp-12)}
+.screens-shell .sf-trend-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:var(--sp-8)}
+.screens-shell .sf-trend-tiles .sf-value b{font-size:var(--fs-16)}
+.screens-shell .sf-trend-tiles .sf-tile>small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .screens-shell .sf-value{display:flex;align-items:baseline;gap:var(--sp-4);min-width:0}
 .screens-shell .sf-value b{font-size:var(--fs-20);font-variant-numeric:tabular-nums;color:var(--pc-ink)}
 .screens-shell .sf-value small{font-size:var(--fs-12);color:var(--pc-muted)}

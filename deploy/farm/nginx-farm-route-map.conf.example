@@ -439,6 +439,7 @@ map "$request_method:$uri" $huahai_farm_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/series$" 1;
     "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/snapshot$" 1;
     "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/history-channels$" 1;
+    "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/weather-series$" 1;
     "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/alerts/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/explanation$" 1;
     "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/documents$" 1;
     "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/documents/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/versions/[1-9][0-9]{0,9}/original$" 1;

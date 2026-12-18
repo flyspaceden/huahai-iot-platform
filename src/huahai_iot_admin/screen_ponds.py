@@ -117,6 +117,10 @@ def published_refs(tx, unit_id, config) -> set[tuple[str, str]]:
     return {(str(row["gateway_id"]), row["channel_id"]) for row in [*refs, *followed]}
 
 
+# 历史来源和历史趋势：塘口和地块都能查（地块画面点读数看走势，2026-12-19）
+HISTORY_UNIT_TYPES = ("POND", "FIELD")
+
+
 def _context(tx, user, station, revision_id, unit_id=None, unit_types: tuple[str, ...] = ("POND",)):
     """大屏目录与当前单元。目录（塘口在前、地块在后，各按 code,unit_id）和 scope_fingerprint
     总按塘口 + 地块算，各接口的指纹因此与目录一致；unit_types 只限定能选中的单元和返回的 rows（塘口专用接口默认只认塘口）。"""
@@ -200,7 +204,7 @@ def _run_history_read(service, user, station, revision_id, config, unit_id, oper
         actor = _actor(service, user, station)
 
         def queue(tx):
-            _, _, _, permissions = _context(tx, user, station, revision_id, unit_id)
+            _, _, _, permissions = _context(tx, user, station, revision_id, unit_id, HISTORY_UNIT_TYPES)
             if "trends" not in config["modules"] or "iot.telemetry.read" not in permissions:
                 fail("SCOPE_FORBIDDEN", "历史资料读取权限已变化，请重新读取", 403)
             tx.one("SELECT set_config('lock_timeout','250ms',true),"
@@ -1114,7 +1118,7 @@ def history_channels(service, user, station, revision_id, config, unit_id, *, st
         if not timedelta(0) < end - start <= timedelta(days=31):
             fail("VALIDATION_FAILED", "历史来源范围须在31天以内", 422)
     def get(tx):
-        scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id)
+        scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id, HISTORY_UNIT_TYPES)
         now = scope["scope_checked_at"]
         window_start = start if start is not None else now - timedelta(hours=config.get("trend_hours", 24))
         window_end = end if end is not None else now
@@ -1167,7 +1171,7 @@ def series(
     if not timedelta(0) < end - start <= timedelta(days=7) or not 12 <= buckets <= 96:
         fail("VALIDATION_FAILED", "大屏趋势范围须在7天以内，分段为12至96", 422)
     def get(tx):
-        scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id)
+        scope, _, unit, permissions = _context(tx, user, station, revision_id, unit_id, HISTORY_UNIT_TYPES)
         state = (
             "DISABLED"
             if "trends" not in config["modules"]

@@ -1021,6 +1021,20 @@ def install_screen_routes(
                 output_unit=output_unit, unregistered_source=unregistered_source,
             ))
 
+        @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/weather-series")
+        def field_weather_series(
+            slug: str, unit_id: UUID, request: Request, time_from: datetime, time_to: datetime,
+            item: str = Query(min_length=1, max_length=32, pattern=r"^[a-z0-9_]+$"),
+            buckets: int = Query(48, ge=12, le=96),
+        ):
+            from . import screen_fields
+
+            principal, station, rev, _ = pond_frame(request, slug)
+            return pond_reply(request, lambda: screen_fields.weather_series(
+                farm_service, principal.user, station, rev["revision_id"], rev["config"], unit_id,
+                item=item, start=time_from, end=time_to, buckets=buckets,
+            ))
+
         @app.get(prefix + "/screen-overview/pond-alerts")
         def pond_alert_center(request: Request, organization_id: UUID | None = None,
                               station_id: UUID | None = None, unit_id: UUID | None = None):

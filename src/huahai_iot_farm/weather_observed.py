@@ -285,3 +285,78 @@ def observed(tx, station_id, *, now: datetime, station_name: str | None, extras:
     others = station_rows(tx, station_id, now, OFFLINE_AFTER, codes)
     items = summarize([*rain, *others], now=now, rain_truncated=len(rain) >= ROW_CAP)
     return {"configured": True, "station_name": station_name, "items": items}
+
+
+# 走势图（公司大屏地块画面点气象格子，2026-12-19）：按时间分段，每段一个点。
+TREND_MAX = timedelta(days=7)
+# 一次最多取一天：气象站 30 秒一条，一天约 2880 条，在 ROW_CAP 以内
+TREND_CHUNK = timedelta(days=1)
+# 雨量第一段要有个起点读数，往前多取一点
+TREND_RAIN_LEAD = timedelta(minutes=30)
+
+
+def trend_rows(tx, station_id, code: int, start: datetime, end: datetime) -> list[dict]:
+    """[start, end) 这个基地气象站某一指标的原始读数，按天分次取；某一天正好取满 ROW_CAP 说明可能被截断，报错不画。"""
+    rows: list[dict] = []
+    at = start
+    while at < end:
+        until = min(at + TREND_CHUNK, end)
+        chunk = tx.all(
+            "SELECT * FROM farm.station_weather_rows(%s,%s,%s,%s::integer[]) ORDER BY observed_at_ms,event_id",
+            (station_id, int(at.timestamp() * 1000), int(until.timestamp() * 1000), [code]),
+        )
+        if len(chunk) >= ROW_CAP:
+            raise TrendTooLarge()
+        rows.extend(chunk)
+        at = until
+    return rows
+
+
+class TrendTooLarge(Exception):
+    """某一天的读数取满了上限，可能不完整。"""
+
+
+def trend(rows: Iterable[dict], name: str, start: datetime, end: datetime, buckets: int) -> list[dict]:
+    """把 [start, end) 分成 buckets 段，每段一个点：{observed_at, value}。
+    雨量画这一段下的雨（累计读数的差，RainCounter 口径），时刻取这段最后一条读数；
+    其余各项取这一段最后一条合格读数。几个测点时只用读数最多的那个（同近 24 小时雨量）。没有读数的段不出点。"""
+    points: dict[str, list[tuple[datetime, Decimal]]] = defaultdict(list)
+    lead = start - TREND_RAIN_LEAD if name == "rain_24h" else start
+    for item, point, at, value in _accepted(list(rows), lead, end):
+        if item == name and at < end:
+            points[point].append((at, value))
+    if not points:
+        return []
+    readings = sorted(max(points.values(), key=len), key=lambda r: r[0])
+    size = (end - start) / buckets
+    grouped: dict[int, list[tuple[datetime, Decimal]]] = defaultdict(list)
+    before: tuple[datetime, Decimal] | None = None
+    for at, value in readings:
+        if at < start:
+            before = (at, value)
+            continue
+        grouped[min(buckets - 1, int((at - start) / size))].append((at, value))
+    result = []
+    if name != "rain_24h":
+        for index in sorted(grouped):
+            last_at, last_value = grouped[index][-1]
+            result.append({"observed_at": _iso(last_at), "value": _num(last_value)})
+        return result
+    # 雨量：整个窗口只用一个计数器（判错的读数不会成为下一段的起点），
+    # 每段的雨 = 段末累计 - 段首累计；中断后补上的雨记在读数恢复的那一段。
+    counter = RainCounter()
+    fed = False
+    if before is not None:
+        counter.add(*before)
+        fed = True
+    total = counter.finish().total
+    for index in sorted(grouped):
+        segment = grouped[index]
+        for at, value in segment:
+            counter.add(at, value)
+        after = counter.finish().total
+        if fed or len(segment) > 1:  # 只有一条读数又没有起点，算不出这一段下了多少
+            mm = max(after - total, Decimal(0)).quantize(_ONE_DECIMAL, rounding=ROUND_HALF_UP)
+            result.append({"observed_at": _iso(segment[-1][0]), "value": _num(mm)})
+        total, fed = after, True
+    return result
