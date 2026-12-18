@@ -4908,7 +4908,9 @@ f=$(ls /data/huahai-camera/photos | head -1); runuser -u huahai-iot-admin -- hea
    删了登录账号之后要重新启用，从 25.3 的迁移和 25.4 的建账号重新做。系统账号、`/etc/huahai-camera-intake` 和钥匙目录留着无害，确定不用后再删。
    130 及以后的迁移不用动。
 
-## 26. 基地与设备重做 第 2–4 步（迁移 134–147，未上线）
+## 26. 基地与设备重做 第 2–4 步（迁移 134–147，2026-12-18 已上线）
+
+**2026-12-18 已按本章上线**：main `8239321e`，后端 `farm-20261218-device2`，网页发布名 `device2-web`。迁移 12:28–12:29 做完，每条 0.5–3.2 秒，145 等锁一次、重试就过。两个 MQTT 服务的 drop-in 实际叫 `zzzzzzzz-device2-20261218.conf`（provision 已有 `zzzzzz-`、`zzzzzzz-` 开头的两个）。三个盒子服务仍在 `farm-20261215-ed2`。还没做的：26.6 加平台名单、真盒子试装。下面的命令已换成上线时实际用的名字。
 
 设备页、盒子页、新的加盒子和加探头、取下、换盒、换新盒子、平台运维三页、盒子凭据自动续一年。属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 20 章开头定义的 `pgdb` / `pgdump` / `pgtoc`。
 计划见 `docs/plans/DEVICE_MANAGEMENT_STEPS234_PLAN_20261216.md`，设计见 `docs/plans/DEVICE_MANAGEMENT_REDESIGN_DESIGN_20261216.md`。
@@ -5094,19 +5096,20 @@ python3 scripts/release/deploy.py backend --name device2 $F          # dry-run�
 ```bash
 for u in huahai-mqtt-provision huahai-mqtt-expiry; do systemctl cat $u.service; done      # 先看线上实际写法
 grep -n PYTHONPATH /etc/huahai-mqtt/provisioner.env /etc/huahai-mqtt/approval-provisioner.env      # 应无输出
-grep -c '^HUAI_GATEWAY_ONBOARDING_ENABLED=true' /etc/huahai-mqtt/approval-provisioner.env          # 1
+systemctl show -p DropInPaths huahai-mqtt-provision      # 装机开关在其中一个 drop-in 引入的环境文件里
+grep -h '^HUAI_GATEWAY_ONBOARDING_ENABLED=' /etc/huahai-mqtt/approval-provisioner.env /etc/huahai-gateway-onboarding/onboarding.env      # 应为 true（线上在后一个文件）
 R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin); cat "$R/RELEASE-SHA.txt"          # 这次的提交
 runuser -u huahai-mqtt-provisioner -- env PYTHONPATH="$R/src" /opt/huahai-iot-platform/.venv/bin/python -B \
   -c 'import huahai_iot.mqtt_provision_worker, huahai_iot.mqtt_identity_expiry; print("能导入")'      # 用旧的运行环境跑新代码，报错就停
 for u in huahai-mqtt-provision huahai-mqtt-expiry; do
   install -d -m 0755 /etc/systemd/system/$u.service.d
-  printf '[Service]\nWorkingDirectory=%s\nEnvironment=PYTHONPATH=%s/src\n' "$R" "$R" > /etc/systemd/system/$u.service.d/zz-device2.conf
+  printf '[Service]\nWorkingDirectory=%s\nEnvironment=PYTHONPATH=%s/src\n' "$R" "$R" > /etc/systemd/system/$u.service.d/zzzzzzzz-device2-20261218.conf      # 名字要排在目录里已有文件后面
 done
 systemctl daemon-reload
 for u in huahai-mqtt-provision huahai-mqtt-expiry; do systemctl show -p WorkingDirectory -p Environment -p DropInPaths $u.service; done
 ```
 
-- 环境文件里有 `PYTHONPATH` 时，它会盖过 drop-in，要改那个文件。目录里已有排在 `zz-device2.conf` 后面的文件时，换一个更靠后的名字。`ExecStart` 若写了旧版脚本的完整路径，也要一起换。
+- 环境文件里有 `PYTHONPATH` 时，它会盖过 drop-in，要改那个文件。目录里已有排在这个文件后面的文件时，换一个更靠后的名字。`ExecStart` 若写了旧版脚本的完整路径，也要一起换。
 - `HUAI_GATEWAY_ONBOARDING_ENABLED` 不是 `true` 时，取消或过期的装机没有人收尾，要先加上。
 - 两个都由定时器拉起（5 秒、30 秒一次），不用重启，下一次就是新代码。等一分钟看日志：
 
@@ -5119,7 +5122,7 @@ for u in huahai-mqtt-provision huahai-mqtt-expiry; do systemctl show -p WorkingD
 - **以后的发布也不会带它们**，它们一直用这次的 release 目录，这个目录不能删。
 
 ```bash
-python3 scripts/release/deploy.py web --name device2 $F          # 同样先 dry-run，再加 --yes
+python3 scripts/release/deploy.py web --name device2-web $F          # 同样先 dry-run，再加 --yes
 ```
 
 **哪些服务换，哪些不换**（2026-12-17 从线上列出来的；发布前用下面的命令再列一次，多出来的先查清）：
@@ -5251,9 +5254,9 @@ SQL
 - 装机：让装的人打开“加盒子”接着装完，或点“取消安装”。只有本人能取消，找不到人就等它过期（开始后 24 小时）。取消或过期后先停在 `CANCEL_PENDING`，凭据服务收完尾才归零，一般几秒；一直不归零就看 `huahai-mqtt-provision` 的日志。
 - 延长后还没启用的账号：等到期服务跑一轮（30 秒）。
 
-1. 网页：`deploy.py rollback web --name device2 --date <上线日期>`。
-2. 再跑一次上面的查询，还都是 0，才退两个 MQTT 服务：`rm /etc/systemd/system/huahai-mqtt-{provision,expiry}.service.d/zz-device2.conf && systemctl daemon-reload`。
-3. 后端：`deploy.py rollback backend --name device2 --date <上线日期>`，回到 `farm-20261217-weather-co2`。nginx 多出的行可以留着。
+1. 网页：`deploy.py rollback web --name device2-web --date 20261218`。
+2. 再跑一次上面的查询，还都是 0，才退两个 MQTT 服务：`rm /etc/systemd/system/huahai-mqtt-{provision,expiry}.service.d/zzzzzzzz-device2-20261218.conf && systemctl daemon-reload`。
+3. 后端：`deploy.py rollback backend --name device2 --date 20261218`，回到 `farm-20261217-weather-co2`。nginx 多出的行可以留着。
 
 只退了代码的时候：
 

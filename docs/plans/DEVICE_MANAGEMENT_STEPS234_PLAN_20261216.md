@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**状态：** 用户 2026-12-16 定“后面几步一起做，不需要每一步都单独上线”。本机开发中，未合并、未上线。
+**状态：** 用户 2026-12-16 定“后面几步一起做，不需要每一步都单独上线”。2026-12-18 已合并（PR #29，main `8239321e`）并上线，过程见 `DEPLOYMENT.md` 第 26 章开头。
 
 **Goal:** 每台盒子有自己的一页；一台设备一个状态、一句话、一个按钮；装盒子、加探头、取下、换盒、换新盒子、拆回报废、气象站都有一条走得通的路；旧设备页面全部下线。
 
