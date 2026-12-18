@@ -126,6 +126,9 @@ def _build_crop(key: str, detail_enabled: bool) -> dict:
 
     def entry(item):
         value = {k: v for k, v in item.items() if k not in ("species", "treatment", "sources", "quarantine")}
+        # 共用条目的配图可标适用品种（如荔枝照片只给荔枝看）；未标的各品种都显示。
+        value["images"] = [{k: v for k, v in image.items() if k != "species"}
+                           for image in item.get("images", []) if key in image.get("species", [key])]
         if "quarantine" in item:
             value["quarantine"] = {"text": item["quarantine"]["text"],
                                    "basis": basis(item["quarantine"]["basis"])}

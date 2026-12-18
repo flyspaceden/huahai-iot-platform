@@ -282,6 +282,20 @@ def test_images_metadata_complete():
                 check_image(image, prefix)
 
 
+def test_crop_image_species_tags_and_every_species_has_its_own_picture():
+    """共用条目的配图可标适用品种：标签只能是条目自己的品种；每个品种看到的每一条都至少有一张图。"""
+    for entry in CROP["entries"]:
+        for image in entry["images"]:
+            if "species" in image:
+                assert image["species"] and set(image["species"]) <= set(entry["species"]), image["file"]
+        for key in entry["species"]:
+            visible = [i for i in entry["images"] if key in i.get("species", [key])]
+            assert visible, (entry["id"], key)
+            built = next(e for e in species_knowledge.build(key, False)["entries"] if e["id"] == entry["id"])
+            assert [i["file"] for i in built["images"]] == [i["file"] for i in visible]
+            assert all("species" not in i for i in built["images"])
+
+
 def test_image_attribution_all_or_nothing():
     base = {"file": "crop-x-1.webp", "thumb": "crop-x-1-thumb.webp", "kind": "SYMPTOM", "caption": "示意图",
             "credit": "作者", "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:X.jpg"}
@@ -310,16 +324,18 @@ def test_registered_image_files_exist_and_all_media_registered():
         assert (media / name).is_file(), name
     on_disk = {p.name for p in media.iterdir() if p.name.startswith(("crop-", "tilapia-"))}
     assert on_disk == set(registered)
-    # 用户同意的清单：作物 24 张 + 2026-12-03 补图 17 张 + 自绘 7 张、罗非鱼 7 张
-    assert sum(i["file"].startswith("crop-") for i in images) == 48
-    assert sum(not i["credit"] for i in images) == 7
+    # 用户同意的清单：作物 24 张 + 2026-12-03 补图 17 张 + 自绘 7 张 + 2026-12-19 龙眼自绘 5 张、罗非鱼 7 张
+    # 2026-12-19 另加龙眼照片 2 张（炭疽病、荔枝蝽成虫，用户同意下载）
+    assert sum(i["file"].startswith("crop-") for i in images) == 55
+    assert sum(not i["credit"] for i in images) == 12
     assert sum(i["file"].startswith("tilapia-") for i in images) == 7
     # 自绘图 source_url 为空字符串（三项署名同时为空，见 check_image）
     # 每个作物条目都至少有一张图（2026-12-03 用户要求全部补齐）
     assert all(e["images"] for e in CROP["entries"])
     assert all(not i["source_url"] or i["source_url"].startswith((
         "https://commons.wikimedia.org/wiki/File:", "https://pmc.ncbi.nlm.nih.gov/articles/PMC",
-        "https://www.inaturalist.org/photos/")) for i in images)
+        "https://www.inaturalist.org/photos/",
+        "https://std.vnuhcmjournal.com.vn/index.php/stdj/article/view/")) for i in images)
 
 
 def test_drug_renames_only_change_name():
