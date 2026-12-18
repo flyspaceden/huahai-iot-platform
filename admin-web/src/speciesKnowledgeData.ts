@@ -23,7 +23,7 @@ export type CropEntry = {
   id: string; name: string; aliases?: string[]; latin: string; kind: 'DISEASE' | 'PEST' | string; category: string; species: string[]
   parts: string; period: string; conditions: string[]; signs: string; confirmation: string; actions: string[]
   quarantine?: {text: string; basis: string[]}
-  images: PathogenImage[]
+  images: (PathogenImage & {species?: string[]})[]
   treatment: {status: string; summary: string; basis: string[]; drugs: CropDrug[]}
   sources: string[]
 }
@@ -114,8 +114,10 @@ export function cropEntries(key: string): CropEntry[] {
   if (!species) return []
   return cropCatalog.entries.filter(e => e.species.includes(key)).map(e => {
     const drugs = e.treatment.drugs.filter(d => d.species.includes(key))
+    // 共用条目的配图可标适用品种；未标的各品种都显示（与后端接口口径一致）
+    const images = e.images.filter(i => !i.species || i.species.includes(key))
     const downgraded = !drugs.length && e.treatment.status === 'REGISTERED'
-    return {...e, treatment: {...e.treatment, drugs,
+    return {...e, images, treatment: {...e.treatment, drugs,
       ...(downgraded ? {status: 'NO_REGISTERED_DRUG', summary: `未查到登记在${species.name}上的药物；以农艺、物理和生物措施为主。`} : {})}}
   })
 }

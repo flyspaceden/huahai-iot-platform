@@ -282,6 +282,20 @@ def test_images_metadata_complete():
                 check_image(image, prefix)
 
 
+def test_crop_image_species_tags_and_every_species_has_its_own_picture():
+    """共用条目的配图可标适用品种：标签只能是条目自己的品种；每个品种看到的每一条都至少有一张图。"""
+    for entry in CROP["entries"]:
+        for image in entry["images"]:
+            if "species" in image:
+                assert image["species"] and set(image["species"]) <= set(entry["species"]), image["file"]
+        for key in entry["species"]:
+            visible = [i for i in entry["images"] if key in i.get("species", [key])]
+            assert visible, (entry["id"], key)
+            built = next(e for e in species_knowledge.build(key, False)["entries"] if e["id"] == entry["id"])
+            assert [i["file"] for i in built["images"]] == [i["file"] for i in visible]
+            assert all("species" not in i for i in built["images"])
+
+
 def test_image_attribution_all_or_nothing():
     base = {"file": "crop-x-1.webp", "thumb": "crop-x-1-thumb.webp", "kind": "SYMPTOM", "caption": "示意图",
             "credit": "作者", "license": "CC0", "source_url": "https://commons.wikimedia.org/wiki/File:X.jpg"}
