@@ -88,6 +88,22 @@ class Clock:
         return (UNIX0_MS + self.ms) // 1000  # 盒子上只有整秒
 
 
+WRAP = 1 << 30
+
+
+class WrapClock(Clock):
+    """照盒子上的毫秒计数：2^30 转一圈，ticks_diff 落在 ±2^29（约 6.2 天）之内。"""
+
+    def ticks_ms(self):
+        return self.ms % WRAP
+
+    def ticks_diff(self, end, start):
+        return (end - start + WRAP // 2) % WRAP - WRAP // 2
+
+    def ticks_add(self, value, delta):
+        return (value + delta) % WRAP
+
+
 def jpeg(seed, size=3000):
     sof = bytes([0xFF, 0xC0, 0x00, 0x11, 0x08, 0x05, 0xA0, 0x0A, 0x00]) + b"\x03" * 10  # 2560 x 1440
     head = b"\xff\xd8" + sof + b"\xff\xda\x00\x08" + seed.encode().ljust(6, b"\x00")[:6]
@@ -275,10 +291,10 @@ class Platform:
 
 
 class Orchard:
-    def __init__(self, root):
+    def __init__(self, root, clock=None):
         (root / "sd").mkdir(parents=True)  # 挂载点 /sd
         self.root = root
-        self.clock = Clock()
+        self.clock = clock or Clock()
         self.runtime = SimpleNamespace(clock=self.clock, last_sync_ms=0, sync_due_ms=None,
                                        network_connected=True, wlan=object())
         self.relay = Relay(self.clock)
@@ -344,9 +360,9 @@ class Orchard:
 def make_orchard(tmp_path):
     count = [0]
 
-    def make():
+    def make(clock=None):
         count[0] += 1
-        return Orchard(tmp_path / f"orchard{count[0]}")
+        return Orchard(tmp_path / f"orchard{count[0]}", clock)
 
     return make
 
@@ -633,3 +649,29 @@ def test_idle_never_touches_default_route(orchard):
     orchard.lan.keeps = 0
     orchard.run(worker, at("10:00") + 100 + 1000 * 100)  # 空闲 1000 圈
     assert orchard.lan.keeps == 0 and orchard.platform.claims == []
+
+
+def test_week_without_wifi_does_not_lock_upload(make_orchard, monkeypatch):
+    orchard = make_orchard(WrapClock())
+    worker = orchard.attach()
+
+    def refuse(items, failures):
+        orchard.clock.ms += TLS_MS
+        raise Refused(503, None, None)
+
+    monkeypatch.setattr(orchard.platform, "claim", refuse)
+    orchard.run(worker, at("09:20"))  # 拍了 13 张，平台一直 503，退避中
+    assert len(orchard.queued()) == 13 and orchard.platform.plans == 1
+    monkeypatch.undo()
+
+    orchard.runtime.network_connected = False
+    orchard.run(worker, orchard.clock.ms + 1000)
+    worker.card_ok = False  # 断网期间卡也出过一次错
+    worker.card_tried = orchard.clock.ticks_ms()
+    orchard.clock.ms += (1 << 29) + 7 * 3600 * 1000  # 毫秒计数转过半圈（断了 6 天多），到 21 点多
+    orchard.runtime.network_connected = True
+    orchard.runtime.last_sync_ms = orchard.clock.ticks_ms()  # 重连后对过时
+    orchard.run(worker, orchard.clock.ms + 3 * 60 * 1000)
+    assert worker.card_ok
+    assert orchard.platform.plans == 2
+    assert len(orchard.platform.received) == 13 and orchard.queued() == []

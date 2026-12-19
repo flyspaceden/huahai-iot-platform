@@ -58,8 +58,9 @@ class Lan:
         if self._lan is not None:
             return "UP" if self.linked() else "NO_LINK"
         clock = self._clock
-        if self._failed_at is not None and clock.ticks_diff(clock.ticks_ms(), self._failed_at) < LAN_RETRY_MS:
-            return "LAN_UNAVAILABLE"
+        failed = None if self._failed_at is None else clock.ticks_diff(clock.ticks_ms(), self._failed_at)
+        if failed is not None and 0 <= failed < LAN_RETRY_MS:
+            return "LAN_UNAVAILABLE"  # 差值为负 = 毫秒计数转过半圈（约 6.2 天），早过了 10 分钟
         wifi = _wifi_config(wlan)
         if wifi is None:
             return "WIFI_DOWN"  # 没拿到 WiFi 地址就查不了撞网段、也没有 DNS，等下次再开

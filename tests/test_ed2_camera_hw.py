@@ -71,10 +71,10 @@ class Board:
         self.network = Network
 
     def ticks_ms(self):
-        return self.ms
+        return self.ms % (1 << 30)  # 照盒子：2^30 转一圈
 
     def ticks_diff(self, a, b):
-        return a - b
+        return (a - b + (1 << 29)) % (1 << 30) - (1 << 29)
 
     def sleep_ms(self, ms):
         self.events.append(("sleep", ms))
@@ -311,3 +311,13 @@ def test_mount_card_missing_when_sdcard_cannot_be_made():
             raise OSError(19)
 
     assert hw.mount_card(NoSlot, FakeOs()) == "CARD_MISSING"
+
+
+def test_lan_failure_wait_survives_tick_wrap(fake_board):
+    lan = _lan(fake_board)
+    fake_board.lan_error = OSError(5)
+    assert lan.open(Wlan()) == "LAN_UNAVAILABLE"
+    assert lan.open(Wlan()) == "LAN_UNAVAILABLE"  # 10 分钟内不再试
+    fake_board.lan_error = None
+    fake_board.ms += (1 << 29) + 1000  # 毫秒计数转过半圈：差值变成负的
+    assert lan.open(Wlan()) == "UP"

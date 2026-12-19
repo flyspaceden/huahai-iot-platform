@@ -190,7 +190,8 @@ class WallClock:
             raise CameraError("CAMERA_CLOCK_UNTRUSTED")
         clock = self.clock
         now = clock.ticks_ms()
-        if self._base is None or synced != self._synced or clock.ticks_diff(now, self._ref) >= REBASE_MS:
+        since = None if self._base is None else clock.ticks_diff(now, self._ref)
+        if since is None or synced != self._synced or since < 0 or since >= REBASE_MS:
             self._base = _unix_seconds(clock) * 1000
             self._ref = now
             self._synced = synced
@@ -306,7 +307,7 @@ class CameraWorker:
         self.phase = IDLE
         self.round = None
         self.plan = self._load_plan()
-        self.plan_due = None  # None = 现在就取
+        self.plan_due = None  # (起点, 等多久)；None = 现在就取
         self.up_wait = None
         self.backoff = BACKOFF_MIN_MS
         self.queue = []
@@ -362,7 +363,13 @@ class CameraWorker:
         return deadline is None or self.clock.ticks_diff(self._now(), deadline) >= 0
 
     def _since(self, start, ms):
-        return self.clock.ticks_diff(self._now(), start) >= ms
+        """从 start 起过了 ms 没有。差值为负 = 毫秒计数已转过半圈（约 6.2 天没看），也算过了。"""
+        passed = self.clock.ticks_diff(self._now(), start)
+        return passed < 0 or passed >= ms
+
+    def _due(self, wait):
+        """wait = (起点, 等多久) 或 None（现在就该做）。"""
+        return wait is None or self._since(wait[0], wait[1])
 
     def _later(self, ms):
         return self.clock.ticks_add(self._now(), ms) if hasattr(self.clock, "ticks_add") else self._now() + ms
@@ -523,12 +530,12 @@ class CameraWorker:
 
     def _prime_lan(self):
         """时间可信、WiFi 连着时提前把网口打开并一直开着：之后到点时 WiFi 断了也照拍。"""
-        if self.lan_open or not self._passed(self.lan_try):
+        if self.lan_open or not self._due(self.lan_try):
             return
         runtime = self.runtime
         if not getattr(runtime, "network_connected", False) or not clock_trusted(runtime, self.clock):
             return
-        self.lan_try = self._later(LAN_RETRY_WAIT_MS)
+        self.lan_try = (self._now(), LAN_RETRY_WAIT_MS)
         if self.lan.open(self.runtime.wlan) in ("UP", "NO_LINK"):
             self.lan_open = True
 
@@ -788,10 +795,13 @@ class CameraWorker:
     def _upload(self, start):
         runtime = self.runtime
         if not getattr(runtime, "network_connected", False) or not clock_trusted(runtime, self.clock):
+            # 断网时不留退避：断上 6 天多毫秒计数转过半圈，退避的到点会显得还在很久以后
+            self.up_wait = None
+            self.backoff = BACKOFF_MIN_MS
             return
         if self.put is None and not self._passed(self.up_wait):
             return
-        if self.put is None and self._passed(self.plan_due):
+        if self.put is None and self._due(self.plan_due):
             self._fetch_plan()
             return
         if self.queue:
@@ -816,12 +826,12 @@ class CameraWorker:
         try:
             plan = self.uplink.plan()
         except Refused as error:
-            self.plan_due = self._later(PLAN_RETRY_MS)
+            self.plan_due = (self._now(), PLAN_RETRY_MS)
             if classify(error.status, error.reason) == RESYNC:
                 self.runtime.sync_due_ms = self._now()
             self.last_error = error.code or "CAMERA_PLAN_REFUSED"
             return
-        self.plan_due = self._later(PLAN_EVERY_MS)
+        self.plan_due = (self._now(), PLAN_EVERY_MS)
         if not _check_plan(plan):
             self.last_error = "CAMERA_PLAN_INVALID"
             return
@@ -875,7 +885,7 @@ class CameraWorker:
                 reason = result.get("reason")
                 self.last_error = "CAMERA_REJECTED"
                 if reason in ("UNKNOWN_CAMERA", "UNKNOWN_VIEW"):
-                    self.plan_due = self._later(PLAN_SOON_MS)
+                    self.plan_due = (self._now(), PLAN_SOON_MS)
                 self._sent(photo_id)
             else:
                 odd = True
