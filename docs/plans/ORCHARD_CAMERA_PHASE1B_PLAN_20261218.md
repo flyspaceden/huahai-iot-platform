@@ -22,7 +22,7 @@
 - 盒子程序的写法限制（ED2 实物验出）：不调用内置错误类的 `__init__`（`tests/test_box_error_classes.py` 会查）；没有 `os.replace`，用“删旧再改名”；没有 `hmac` 模块，用 `control_runtime.hmac_sha256`；`zip` 不带 `strict`；不把整张照片读进内存。
 - 两个仓库是公开的：代码、测试、文档里不能有相机密码、WiFi 名称和密码、真实盒子编号、真人姓名。示例地址只用设计稿里的 `192.168.50.x`，盒子编号用 `test-node-01`。
 - 只在本机做：不推送、不部署、不登记程序版本、不给生产盒子装包。整件事是 **L2**（盒子程序、设备通道、原生引脚）：推送、合并、登记程序包、给盒子装钥匙、升级盒子各要用户单独同意。
-- 测试命令：`uv run --frozen pytest <文件> -q`；admin-web：`cd admin-web && npx vitest run <文件或目录> && npm run typecheck`。**不要过度测试**：每个任务只写证明主流程和安全边界的少量用例，只跑相关文件；`tests/` 全量（除 `tests/farm`）只在 Task 9 跑一次。
+- 测试命令：`uv run --frozen --extra dev pytest <文件> -q`（pytest 在 dev 这组依赖里）；admin-web：`cd admin-web && npx vitest run <文件或目录> && npm run typecheck`。**不要过度测试**：每个任务只写证明主流程和安全边界的少量用例，只跑相关文件；`tests/` 全量（除 `tests/farm`）只在 Task 9 跑一次。
 - 禁止 `git stash`、`git add -A`。提交 `type(scope): 中文描述`，末尾空一行加 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`。
 
 ## Review Focus
@@ -55,6 +55,7 @@
 **仓库里**
 
 - ED2 的包今天 140,103 字节，上限 262,144（数据库 `130_gateway_hardware_models.sql` 的 `max_package_bytes`、`app_slots.py:32`、`build_ed1_v2_bundle.py:37` 三处都是这个值）。**包上限已经定了**，第一台 ED2 已于 12-15 装机，不用再放宽。相机模块估计压缩后 20–30KB，放得下。ED1 的包 130,940，只剩 132 字节。
+- （2026-12-19 本期做完后实测）ED1 的包 130,948 / 131,072 字节，只剩 124；ED2 的包 187,276 / 262,144 字节。
 - ED2 专用文件靠 `build_ed1_v2_bundle.py:35` 的 `MODEL_FILES` 只打进 ED2 的包；`main.py:151-169` 的 `_clear_slot_module_cache` 列着要清的模块名。`main.py` 是根目录文件，**不随远程升级更新**；列表里没有新模块名时只是同一次开机里换程序槽可能读到旧模块，首次装不受影响。
 - 盒子主循环 `Application.step()`（`application.py:1597`）每圈先 `scheduler.step(now)` 再联网，`run()` 每圈睡 100 毫秒。ED2 的 `scheduler` 就是 `multi_bus.SerialGroup`（`application.py:1896-1904`），构造时 `runtime` 已经建好。
 - `network_runtime.Runtime` 有 `config`、`node_id`、`wlan`、`network_connected`、`last_sync_ms`、`sync_due_ms`、`ca_file`、`clock`；`VerifiedContext(ca_file=…).wrap_socket(raw, HTTPS_HOST)` 返回带 `read_exact`、`write_all`、`close` 的流，校验证书和域名。现有的 `FixedHTTPSDownloadTransport` 只会 GET、要求有 Content-Length，不能直接用来传照片。
@@ -86,6 +87,7 @@
 
 - 文件格式不对、缺字段 → 不建相机模块，错误码 `CAMERA_SETTINGS_INVALID`，探头照常。
 - “设置版本” = 文件原始字节的 sha256 前 16 位，用来解开认证锁（Review Focus 1）。
+- 写了 `/camera_settings.json` 要**冷重启**（`machine.reset()`）才生效：后台“相机设置”写完会自己重启盒子；Thonny 按 F5 是软重启，不跑 `main.py`，不算。
 
 ### B. TF 卡上的目录（挂在 `/sd`，根目录 `/sd/cam/`）
 
@@ -102,11 +104,15 @@
 
 `state.json`：`{"round_at": "…", "done_targets": [[1, null], [4, 3]], "failures": [{"camera_no": 2, "preset": null, "round_at": "…", "reason": "TIMEOUT"}], "auth_locked": {"2": "<设置版本>"}, "clock_set_day": "20261218"}`。`failures` 最多 64 条，满了丢最旧的。
 
+- `round_done`：最近一轮已经结束（拍完、出错、错过、按 `CARD_FULL` 放弃都算）的 `round_at`，和别的进度一起存在 `state.json`。`due_round` 看到当前整点等于它就不再开这一轮，卡被拔了又重新挂上也不会把已结束的轮次再拍一遍、已报过的失败再报一遍。
+- 卡上的进度和内存里的进度怎么合（`camera_worker` 的 `state_loaded`）：这次开机**第一次**读卡时，以卡上的为准，再把卡读不了期间记在内存里的 `failures`、`auth_locked` 并进去，`round_done` 取两者中较新的；之后（同一次开机里卡被拔了又挂上）内存里的进度是从卡上那份接着记的、比卡上新，**整份写回卡上**，不再读卡上的旧进度。
+
 ### C. 一轮怎么走（北京时间 = 盒子 UTC + 8 小时）
 
 - **什么时候开始**：时间可信、有相机清单且 `cameras` 不空、卡可用，当前北京时间的小时在 `schedule.capture_hours` 里、分钟 < 50，且 `state.json` 里这一轮（`round_at` = 这个整点）还没拍完。分钟 ≥ 50 还没拍就算错过，不补拍（平台只收 `round_at` 之后 1 小时内拍的）。
 - **拍的顺序**：清单里的枪机按相机号从小到大，再是球机的预置位从小到大。`state.json.done_targets` 里有的跳过（断电续拍）。
-- **球机由继电器供电时**：一开始就合上继电器，**在等球机开机的时间里先拍枪机**；枪机拍完、且已过 `dome_boot_s` 秒，再连球机。过了 `dome_boot_s + 60` 秒还连不上，球机所有预置位记 `UNREACHABLE`。拍完、出错、错过，任何一种结束都断开继电器。
+- **网口**：空闲时只要时间可信、WiFi 连着，就提前把网口打开，之后一直开着（到点时 WiFi 正好断了也照拍）。一轮开始时网口还没开：等 WiFi 来了再开（网口要用 WiFi 的 DNS）；到第 50 分钟 WiFi 还没来、网口一次都没开过，剩下的视角都记 `UNREACHABLE`。网口打不开（`LAN_UNAVAILABLE`）或和 WiFi 撞网段（`LAN_SUBNET_CLASH`）：剩下的视角当场记 `UNREACHABLE`。
+- **球机由继电器供电时**：继电器不在一轮开始时合，而是**网口通了**（或网线一直没通、已等满 `LINK_WAIT_MS` 10 秒）开始拍的那一刻才合，免得 WiFi 一直不来时球机白白通电到第 50 分钟；**在等球机开机的时间里先拍枪机**；枪机拍完、且已过 `dome_boot_s` 秒，再连球机。合上继电器后过了 `dome_boot_s + 60` 秒还连不上，球机所有预置位记 `UNREACHABLE`。拍完、出错、错过，任何一种结束都断开继电器。
 - **每张**：（球机先转预置位，等 `preset_wait_s` 秒）→ 要照片 → 边收边写 `tmp/`、边算 sha256、边从开头找宽高 → 核对完整（约定 E）→ 不完整当场重抓 1 次，还不完整记 `TIMEOUT`。
 - **原因码**（平台只认这四个）：连不上、连接被拒 → `UNREACHABLE`；认证失败 → `AUTH_FAILED`；超时、内容不完整 → `TIMEOUT`；卡不可用或满 → `CARD_FULL`（这一轮清单里每个视角各一条，相机号照填）。照片超过 3,000,000 字节：不传，也不上报原因（平台显示“缺图、原因未上报”），盒子状态里记 `PHOTO_TOO_LARGE`。
 - **卡空间**：每轮开始前看 `/sd` 剩余空间。< 1GB 就整天删 `done/` 里最旧的，直到 ≥ 1GB 或删光；删光仍 < 100MB 就不拍，按 `CARD_FULL` 上报。**不删 `q/` 里没传的。**
@@ -233,7 +239,7 @@ def test_state_roundtrip_survives_torn_write(store):
   - `digest_header(challenges: list[str], user, password, method, uri, cnonce) -> str`（选 MD5 / SHA-256 的规则见事实部分）
   - `class Snapshot(address, user, password, sink, clock, socket_module=None)`：`sink` 有 `write(bytes)`、`abort()`；`step(budget_ms) -> None | tuple`。未完成回 `None`；完成回 `("OK", width, height)` 或 `("FAIL", reason)`，`reason` ∈ `UNREACHABLE` / `AUTH_FAILED` / `TIMEOUT` / `TOO_LARGE`。内部先发不带认证的请求拿 401，再带认证发一次；带认证仍 401/403 → `AUTH_FAILED`，不再重发。
   - `jpeg_size(head: bytes) -> tuple[int, int]`（读不到回 `(0, 0)`）
-  - `command(address, user, password, path, clock, socket_module=None) -> str`（转预置位、对时用，回 `"OK"` 或原因码，同样只试一次认证）
+  - `class Command(address, user, password, path, clock, socket_module=None)`：转预置位、对时用，和 `Snapshot` 一样按 `step(budget_ms)` 分小步做；未完成回 `None`，完成回 `"OK"` 或原因码，同样只试一次认证。`command(...)` 只是把它一口气跑完的薄包装（测试和简单场合用，盒子主循环里用 `Command.step`）
   - `preset_path(n) -> str`、`clock_path(beijing_tuple) -> str`
 - 测试用假 socket：按脚本依次回放字节（401 带两种 challenge → 200 带 JPEG），记录发出的请求。
 
@@ -272,7 +278,7 @@ def test_truncated_or_refused(fake_camera):
 **Interfaces:**
 - Produces:
   - 常量：约定 D 全部（`LAN_PINS`、`SD_SLOT`、`SD_MOUNT = "/sd"`、`DO_PINS`）
-  - `class Lan(network, machine, clock, address)`：`open() -> str`（回 `"UP"` / `"NO_LINK"` / 原因码 `LAN_UNAVAILABLE` / `LAN_SUBNET_CLASH`；按事实部分的步骤，不碰 40 号脚的电平以外的东西）；`keep_wifi_default(wlan) -> None`（每次连平台前调：`route.set_default(wlan)`，WiFi DNS 变了就重设网口 `ifconfig`）；打不开时 10 分钟后才再试
+  - `class Lan(network, machine, clock, address)`：`open(wlan) -> str`（回 `"UP"` / `"NO_LINK"` / 原因码 `LAN_UNAVAILABLE` / `LAN_SUBNET_CLASH` / `WIFI_DOWN`；`WIFI_DOWN` = WiFi 没连上、拿不到 DNS，不碰硬件、不算打不开，下次再开；按事实部分的步骤，不碰 40 号脚的电平以外的东西）；`keep_wifi_default(wlan) -> None`（每次连平台前调：`route.set_default(wlan)`，WiFi DNS 变了就重设网口 `ifconfig`）；打不开时 10 分钟后才再试
   - `class Relay(machine, do_channel)`：`on()`、`off()`、`known` 属性（`DO_PINS` 里是 `None` 时为假，`on/off` 什么都不做）；构造时先 `off()`
   - `mount_card(machine, os_module) -> str`（`"OK"` 或 `CARD_MISSING` / `CARD_UNFORMATTED`；已经挂着就直接 `"OK"`；不在这里格式化）
 - 假 `network`、`machine.Pin`、`os` 记录每次调用和参数。
