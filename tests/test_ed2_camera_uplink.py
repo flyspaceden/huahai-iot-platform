@@ -1,0 +1,283 @@
+"""ED2 相机照片上传：签名和平台逐字节相同，请求能被平台验过，传图按小步流式发。"""
+
+import hashlib
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from huahai_iot_farm import camera_signing
+
+FIRMWARE = Path(__file__).resolve().parents[1] / "firmware/ed1_v2"
+sys.path.insert(0, str(FIRMWARE))
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location("ed2_camera_uplink_" + name, FIRMWARE / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+uplink = load("camera_uplink")
+network_runtime = load("network_runtime")
+
+CONTROL_KEY = bytes(range(32))
+NODE = "test-node-01"
+PREFIX = "/api/iot/control/v1/devices/" + NODE
+NOW = 1_766_000_000_000
+UPLOAD_ID = "0b6f4c1e-3d2a-4f5b-9c8d-7e6f5a4b3c2d"
+GRANT = "g" * 43
+
+
+class FakeStream:
+    """收下盒子写出的字节，按脚本回答。"""
+
+    def __init__(self, answer):
+        self.sent = bytearray()
+        self.answer = answer
+        self.offset = 0
+        self.closed = False
+
+    def write_all(self, data):
+        assert type(data) is bytes
+        self.sent.extend(data)
+
+    def read_exact(self, size):
+        if self.offset + size > len(self.answer):
+            raise network_runtime.NetworkRuntimeError("HTTP_CONNECTION_LOST")
+        value = self.answer[self.offset : self.offset + size]
+        self.offset += size
+        return value
+
+    def close(self):
+        self.closed = True
+
+
+class FakeTLS:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.streams = []
+
+    def __call__(self):
+        stream = FakeStream(self.answers.pop(0))
+        self.streams.append(stream)
+        return stream
+
+
+class Clock:
+    def __init__(self, step=0):
+        self.value = NOW
+        self.step = step
+
+    def __call__(self):
+        current = self.value
+        self.value += self.step
+        return current
+
+
+def json_answer(status, payload, phrase="OK"):
+    body = json.dumps(payload).encode()
+    return (f"HTTP/1.1 {status} {phrase}\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\n\r\n").encode() + body
+
+
+def split_request(raw):
+    head, body = bytes(raw).split(b"\r\n\r\n", 1)
+    lines = head.decode("ascii").split("\r\n")
+    method, path, version = lines[0].split(" ")
+    headers = {}
+    for line in lines[1:]:
+        name, value = line.split(": ", 1)
+        assert name.lower() not in headers
+        headers[name.lower()] = value
+    return method, path, version, headers, body
+
+
+def make_uplink(tls, clock=None, nonces=None):
+    nonce = None if nonces is None else iter(nonces).__next__
+    return uplink.Uplink(NODE, uplink.upload_key(CONTROL_KEY), clock or Clock(), nonce, tls)
+
+
+def test_signature_matches_platform():
+    key = uplink.upload_key(CONTROL_KEY)
+    assert key == camera_signing.derive_upload_key(CONTROL_KEY)
+    body = b'{"items": [], "failures": []}'
+    empty = hashlib.sha256(b"").hexdigest()
+    for method, name, payload in (("GET", "camera-plan", b""), ("POST", "camera-uploads", body)):
+        path = PREFIX + "/" + name
+        digest = hashlib.sha256(payload).hexdigest()
+        assert uplink.canonical(method, path, NODE, NOW, "a" * 32, digest) == camera_signing.canonical(
+            method, path, NODE, NOW, "a" * 32, digest)
+        assert uplink.signature(key, method, path, NODE, NOW, "a" * 32, payload) == camera_signing.sign(
+            key, method, path, NODE, NOW, "a" * 32, payload)
+    assert uplink.canonical("GET", PREFIX, NODE, NOW, "b" * 32, empty).endswith(empty.encode())
+
+
+def test_plan_and_claim_requests_verify_on_platform_side():
+    plan = {"plan_version": "v", "cameras": [], "schedule": {"capture_hours": [9]}}
+    claimed = {"items": [{"state": "DONE", "upload_id": UPLOAD_ID}], "failures_recorded": 1}
+    tls = FakeTLS(json_answer(200, plan), json_answer(200, claimed))
+    box = make_uplink(tls)
+    assert box.plan() == plan
+    item = {"camera_no": 1, "preset": None, "kind": "DAY_ROUND", "round_at": "2026-12-18T09:00:00+08:00",
+            "captured_at": "2026-12-18T09:00:41+08:00", "byte_size": 512345, "sha256": "c" * 64}
+    failure = {"camera_no": 2, "preset": None, "round_at": "2026-12-18T09:00:00+08:00", "reason": "TIMEOUT"}
+    assert box.claim([item], [failure]) == claimed
+
+    nonces = []
+    requests = (("GET", "camera-plan"), ("POST", "camera-uploads"))
+    for stream, (method, name) in zip(tls.streams, requests, strict=True):
+        assert stream.closed
+        got_method, path, version, headers, body = split_request(stream.sent)
+        assert (got_method, path, version) == (method, PREFIX + "/" + name, "HTTP/1.1")
+        assert headers["host"] == network_runtime.HTTPS_HOST
+        assert "transfer-encoding" not in headers and "authorization" not in headers
+        assert int(headers.get("content-length", "0")) == len(body)
+        camera_signing.verify(uplink.upload_key(CONTROL_KEY), headers["x-hh-signature"], method, path, NODE,
+                              int(headers["x-hh-signed-at"]), headers["x-hh-nonce"], body, now_ms=NOW)
+        nonces.append(headers["x-hh-nonce"])
+    assert json.loads(body) == {"items": [item], "failures": [failure]}
+    assert headers["content-type"] == "application/json"
+    assert len(set(nonces)) == 2 and all(len(value) == 32 for value in nonces)
+
+
+def test_refusal_carries_reason_code_and_bad_answers_are_later():
+    tls = FakeTLS(
+        json_answer(401, {"error": {"reason_code": "NONCE_REPLAYED"}}, "Unauthorized"),
+        b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html\r\nContent-Length: 5\r\n\r\n<b/>\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 16385\r\n\r\n" + b" " * 16385,
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nX-Pad: " + b"a" * 5000 + b"\r\n\r\n",
+        b"",
+    )
+    box = make_uplink(tls)
+    seen = []
+    for _ in range(6):
+        with pytest.raises(uplink.Refused) as caught:
+            box.plan()
+        seen.append((caught.value.status, caught.value.reason, uplink.classify(caught.value.status,
+                                                                               caught.value.reason)))
+    assert seen == [(401, "NONCE_REPLAYED", "RESIGN"), (502, None, "LATER")] + [(0, None, "LATER")] * 4
+    assert all(stream.closed for stream in tls.streams)
+
+
+def test_put_streams_file_in_steps_and_accepts_204_without_length():
+    photo = bytes((index * 7) % 251 for index in range(600_000))
+    tls = FakeTLS(b"HTTP/1.1 204 No Content\r\nServer: nginx\r\n\r\n")
+    box = make_uplink(tls, clock=Clock(step=1))
+    job = box.start_put(UPLOAD_ID, GRANT, len(photo))
+    offset = [0]
+    asked = []
+
+    def read_chunk(size):
+        asked.append(size)
+        piece = photo[offset[0] : offset[0] + size]
+        offset[0] += len(piece)
+        return piece
+
+    steps, result = 0, None
+    while result is None:
+        steps += 1
+        assert steps < 1000
+        result = job.step(read_chunk, 40)
+    assert result == (204, None)
+    assert steps > 3 and max(asked) == 4096
+    stream = tls.streams[0]
+    assert stream.closed
+    method, path, version, headers, body = split_request(stream.sent)
+    assert (method, path) == ("PUT", PREFIX + "/camera-uploads/" + UPLOAD_ID + "/content")
+    assert headers["authorization"] == "Bearer " + GRANT
+    assert headers["content-type"] == "image/jpeg"
+    assert headers["content-length"] == "600000" and "transfer-encoding" not in headers
+    assert "x-hh-signature" not in headers
+    assert body == photo
+
+
+def test_put_refusal_and_short_file():
+    tls = FakeTLS(json_answer(422, {"error": {"reason_code": "SHA256_MISMATCH"}}, "Unprocessable"), b"")
+    box = make_uplink(tls)
+    job = box.start_put(UPLOAD_ID, GRANT, 10)
+    result = None
+    while result is None:
+        result = job.step(lambda size: b"x" * min(size, 10), 300)
+    assert result == (422, "SHA256_MISMATCH")
+    short = box.start_put(UPLOAD_ID, GRANT, 10)
+    pieces = iter([b"x" * 4, b""])
+    result = None
+    while result is None:
+        result = short.step(lambda size: next(pieces), 300)
+    assert result == (0, None) and short.code == "PHOTO_READ_SHORT"
+    assert all(stream.closed for stream in tls.streams)
+    with pytest.raises(uplink.Refused) as caught:
+        box.start_put(UPLOAD_ID, "short", 10)
+    assert "short" not in repr(caught.value.args) + str(caught.value.code)
+
+
+def test_classify_table():
+    rows = [
+        ((413, "TOO_LARGE"), "CONTENT"),
+        ((422, "SIZE_MISMATCH"), "CONTENT"),
+        ((422, "SHA256_MISMATCH"), "CONTENT"),
+        ((422, "NOT_JPEG"), "CONTENT"),
+        ((422, "VALIDATION_FAILED"), "SPLIT"),
+        ((401, "GRANT_INVALID"), "RECLAIM"),
+        ((401, "SIGNATURE_EXPIRED"), "RESYNC"),
+        ((401, "BAD_NONCE"), "RESIGN"),
+        ((401, "NONCE_REPLAYED"), "RESIGN"),
+        ((401, "BAD_SIGNATURE"), "LATER"),
+        ((403, "GATEWAY_NOT_IN_SERVICE"), "LATER"),
+        ((408, None), "LATER"),
+        ((429, None), "LATER"),
+        ((503, "UNAVAILABLE"), "LATER"),
+        ((502, None), "LATER"),
+        ((404, None), "LATER"),
+        ((401, None), "LATER"),
+        ((0, None), "LATER"),
+    ]
+    assert [uplink.classify(*args) for args, _ in rows] == [expected for _, expected in rows]
+
+
+def test_connector_verifies_certificate_for_fixed_host():
+    calls = []
+
+    class Sock:
+        def settimeout(self, value):
+            calls.append(("timeout", value))
+
+        def connect(self, address):
+            calls.append(("connect", address))
+
+        def read(self, size):
+            return b"HTTP/1.1 204 No Content\r\n\r\n"[:size]
+
+        def write(self, data):
+            return len(data)
+
+        def close(self):
+            calls.append(("close",))
+
+    class Context:
+        def __init__(self, protocol):
+            self.verify_mode, self.check_hostname = None, False
+
+        def load_verify_locations(self, cafile):
+            calls.append(("ca", cafile))
+
+        def wrap_socket(self, raw, server_hostname):
+            calls.append(("wrap", server_hostname))
+            return raw
+
+    ssl = type("ssl", (), {"SSLContext": Context, "CERT_REQUIRED": 2, "PROTOCOL_TLS_CLIENT": 16})
+    resolve = staticmethod(lambda host, port, *rest: [(0, 0, 0, "", (host, port))])
+    sockets = type("socket", (), {"SOCK_STREAM": 1, "socket": Sock, "getaddrinfo": resolve})
+    clock = type("Clock", (), {"ticks_ms": lambda self: 0, "ticks_diff": lambda self, a, b: a - b,
+                               "sleep_ms": lambda self, ms: None})()
+    runtime = type("Runtime", (), {"ca_file": "isrgrootx1.pem", "clock": clock})()
+    stream = uplink.connector(runtime, socket_module=sockets, ssl_module=ssl)()
+    stream.write_all(b"x")
+    assert stream.read_exact(4) == b"HTTP"
+    host = network_runtime.HTTPS_HOST
+    assert ("connect", (host, 443)) in calls and ("ca", "isrgrootx1.pem") in calls and ("wrap", host) in calls
