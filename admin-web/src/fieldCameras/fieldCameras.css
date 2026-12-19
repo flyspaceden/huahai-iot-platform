@@ -1,6 +1,5 @@
 /* 基地页“摄像头”：只用 tokens.css 变量；段头的样子来自 places.css 的 .places-section。 */
-.field-cameras-section h2 { flex: 0 0 auto; scroll-margin-top: var(--sp-24); }
-.field-cameras-section h2:focus { outline: none; }
+.field-cameras-section h2 { flex: 0 0 auto; }
 .field-cameras-section > header > .ds-btn { flex: 0 0 auto; margin-left: auto; }
 /* 标题已经说明选的是什么，标签只留给读屏 */
 .field-cameras-picker { flex: 0 1 240px; }

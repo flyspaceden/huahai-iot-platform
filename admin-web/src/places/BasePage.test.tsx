@@ -641,20 +641,34 @@ const cameraSection = (name: string) => ({
 })
 const cameraReads = () => request.mock.calls.map(([path]) => String(path)).filter(path => path.endsWith('/cameras'))
 
-it('没有相机：不显示摄像头、不请求；有编辑权限时能从“更多”打开，焦点到标题', async () => {
-  base.units = [unit(1), plot()]
-  override[camerasOf('u9')] = () => ({ ...cameraSection('x'), views: [] })
+it('没有相机：有在用地块和盒子就显示摄像头，有权限时能直接登记；“更多”里没有摄像头', async () => {
+  base.units = [unit(1), plot({ boxes: [boxOn(1)] })]
+  const box = { gateway_id: 'g1', name: '中间杆盒子', auth_status: 'ACTIVE', schedule: null, cameras: [], rounds_today: [] }
+  override[camerasOf('u9')] = () => ({ ...cameraSection('x'), views: [], boxes: [box] })
   const view = await open()
-  expect(screen.queryByRole('region', { name: '摄像头' })).toBeNull()
-  expect(cameraReads()).toEqual([])
-  pick('摄像头')
-  expect(await screen.findByText('这块地还没有登记摄像头')).toBeInTheDocument()
-  expect(screen.getByRole('heading', { name: '摄像头' })).toHaveFocus()
-  expect(screen.queryByRole('combobox', { name: '地块' })).toBeNull()
+  expect(await screen.findByText('还没有登记相机')).toBeInTheDocument()
+  const section = within(screen.getByRole('region', { name: '摄像头' }))
+  expect(menu()).not.toContain('摄像头')
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+  fireEvent.click(section.getByRole('button', { name: '登记相机' }))
+  expect(await screen.findByRole('dialog', { name: '登记相机' })).toBeInTheDocument()
   view.unmount()
   permissions = ALL.filter(code => code !== 'structure.unit.update')
   await open()
+  expect(await screen.findAllByText('还没有登记相机')).toHaveLength(1)
+  expect(screen.queryByRole('button', { name: '登记相机' })).toBeNull()
   expect(menu()).not.toContain('摄像头')
+})
+
+it('没有相机也没有盒子、或只有塘：不显示摄像头、不请求', async () => {
+  base.units = [unit(1), plot()]
+  const view = await open()
+  expect(screen.queryByRole('region', { name: '摄像头' })).toBeNull()
+  view.unmount()
+  base.units = [unit(1, { boxes: [boxOn(1)] })]
+  await open()
+  expect(screen.queryByRole('region', { name: '摄像头' })).toBeNull()
+  expect(cameraReads()).toEqual([])
 })
 
 it('有相机：默认选有视角的地块；换地块后读新的，不留上一块的', async () => {

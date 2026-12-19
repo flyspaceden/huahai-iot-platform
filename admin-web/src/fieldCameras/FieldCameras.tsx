@@ -92,13 +92,10 @@ export interface FieldCamerasProps {
   client: FarmClient; company: string; unitId: string; canEdit: boolean
   /** 标题旁边的控件（选地块）。 */
   picker?: ReactNode
-  /** 每次变大都滚到这一段、焦点移到标题；0 不移。 */
-  focus?: number
 }
-export function FieldCameras({ client, company, unitId, canEdit, picker, focus = 0 }: FieldCamerasProps) {
+export function FieldCameras({ client, company, unitId, canEdit, picker }: FieldCamerasProps) {
   const api = useMemo(() => cameraApi(client, company, unitId), [client, company, unitId])
   const [loaded, setLoaded] = useState<{ api: CameraApi; section: CameraSection } | null>(null), [failed, setFailed] = useState<{ api: CameraApi; message: string } | null>(null), [loading, setLoading] = useState(true), [round, setRound] = useState(0)
-  const heading = useRef<HTMLHeadingElement>(null)
   const refresh = useCallback(() => setRound(value => value + 1), [])
   useEffect(() => {
     const abort = new AbortController()
@@ -111,23 +108,18 @@ export function FieldCameras({ client, company, unitId, canEdit, picker, focus =
     }, reason => { if (!abort.signal.aborted) { setFailed({ api, message: cameraError(reason) }); setLoading(false) } })
     return () => abort.abort()
   }, [api, round])
-  useEffect(() => {
-    if (!focus) return
-    heading.current?.scrollIntoView?.({ block: 'start' })
-    heading.current?.focus({ preventScroll: true })
-  }, [focus])
   // 换了地块或公司，上一块的资料和报错都不再显示。
   const section = loaded?.api === api ? loaded.section : null, error = failed?.api === api ? failed.message : ''
   const boxes = section?.boxes.filter(box => activeCameras(box).length) ?? []
   const views = section?.views.filter(view => view.active || view.latest) ?? []
   return <section className="places-section field-cameras-section" aria-label="摄像头">
-    <header><h2 ref={heading} tabIndex={-1}>摄像头</h2>{picker}<Button loading={loading} onClick={refresh}>刷新</Button></header>
+    <header><h2>摄像头</h2>{picker}<Button loading={loading} onClick={refresh}>刷新</Button></header>
     {/* 按地块重新挂载：打开的弹窗、填了一半的计划不带到另一块地 */}
     <div className="field-cameras" key={unitId}>
       {error && <ErrorState compact title="摄像头资料没有读取成功" message={error} onRetry={refresh} />}
       {!section && !error && <Loading compact label="正在读取摄像头…" />}
       {section && <>
-        {!boxes.length && !views.length && <EmptyState compact title="这块地还没有登记摄像头" />}
+        {!boxes.length && !views.length && <EmptyState compact title="还没有登记相机" />}
         {boxes.map(box => <div className="field-cameras-box" key={box.gateway_id}>
           <h3>{box.name}{box.auth_status !== 'ACTIVE' && <Pill tone="warn">盒子未启用</Pill>}</h3>
           <Table label={`${box.name}的相机`} columns={cameraColumns} rows={activeCameras(box)} rowKey="camera_id" />
