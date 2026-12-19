@@ -511,7 +511,12 @@ test('camera action only shows for ED2 boxes', () => {
 
 - [ ] **Step 2: 打候选包** — Task 6 那条 ED2 打包命令，输出到 `release/`（不进 git），记下 `MANIFEST_SHA256` 和大小。
 
-- [ ] **Step 3: 用户在台架盒子上做（不连平台的部分）** — 按包里 `安装说明.md` 用 Thonny 装到台架 ED2；用后台“相机设置”写入设置；Thonny 打开 `camera_1b_check.py` 按 F5（软重启不跑 `main.py`，脚本自己建模块）。逐项：
+- [ ] **Step 3: 用户在装相机的 ED2 上做（不连平台的部分）** — Thonny 打开 `firmware/ed2_checks/camera_1b_check.py` 按 F5（软重启不跑 `main.py`，脚本自己建模块）。两种做法：
+  - **做法一（不装新程序包，现场盒子照跑已发布的 2.2.0-ed2）**：1）Thonny 里在盒子上建文件夹 `/camtest`，把 `firmware/ed1_v2/` 的 `camera_dahua.py`、`camera_hw.py`、`camera_store.py`、`camera_uplink.py`、`camera_worker.py` 这 5 个文件复制进去（相机文件另外只用到 `control_runtime.py`、`network_runtime.py`，这两个和 2.2.0-ed2 的完全一样，用盒子上原有的；检查脚本用到的 `board_ed2.py`、`template_codec.py`、根目录 `main.py` 也用原有的）；2）把 `firmware/ed2_checks/camera_settings.example.json` 另存到盒子上为 `/camera_settings.json`，把 password 的占位文字换成相机密码（后台“相机设置”还没上线，先手写；占位文字没换时脚本会提示）；3）脚本顶部改成 `MODULE_DIR = "/camtest"`；4）按 F5；5）做完按盒子的复位键（或拔插电），回到正式程序。`/camera_settings.json` 对 2.2.0-ed2 没有影响：那个版本的盒子程序里没有任何地方读它（已在 origin/main `387e38af` 和发布基线 `2c96f62` 的 firmware 里查过，都没有 `camera_settings`）。
+  - **做法二（装本期程序包）**：按包里 `安装说明.md` 用 Thonny 装到 ED2；用后台“相机设置”写入设置（或照做法一第 2 步手写）；`MODULE_DIR` 留空，脚本用当前程序槽里的相机模块。
+  - 第 4 步要用正式程序拍照、上传，**必须先装本期程序包**（做法二）；做法一只够第 3 步。
+
+  逐项：
 
 | 项 | 通过标准 |
 |---|---|
@@ -524,7 +529,7 @@ test('camera action only shows for ED2 boxes', () => {
 | 正式程序拍一轮（不连平台） | 用正式程序的 `CameraWorker` 按脚本顶部的相机拍一轮（不取清单、不上传、不给相机对时，照片写在 `/sd/camcheck/worker/`）：每个视角都拍到；打印 `max_step_ms`（这一轮 `step` 最长用时），超过 1 秒记进验收记录 |
 | 相机不卡读数循环（脚本自测） | 接一只土壤探头，脚本在自己的循环里每 30 秒读一次、同时拍照，最长间隔 ≤ 31 秒。这不是正式调度，正式的探头间隔在第 4 步验 |
 
-- [ ] **Step 4: 上传联调（要用户先同意，见“需要你定的”第 5 条）** — 前提：后台登记了这台盒子的相机和视角。这台盒子的上传专用钥匙第 1 期上线时已装好。
+- [ ] **Step 4: 上传联调（要用户先同意，见“需要你定的”第 5 条）** — 前提：这台盒子已装本期程序包（第 3 步的做法一不够，正式程序里要有相机模块）；后台登记了这台盒子的相机和视角。这台盒子的上传专用钥匙第 1 期上线时已装好。
 
 | 项 | 通过标准 |
 |---|---|

@@ -1,7 +1,15 @@
 # 果园摄像头 第 1B 期 实物检查（装相机的 ED2 上用；不连平台）
-# 用法：先按安装说明装好程序包，在后台盒子页“相机设置”写入设置（会自动重启盒子）；
-#       再用 Thonny 打开本文件按 F5。F5 是软重启、不跑 main.py，本脚本自己把相机模块建起来，
-#       用的是当前程序槽 /ed1/apps/<槽>/ 里那一份，和正式程序是同一份代码。
+# F5 是软重启、不跑 main.py，本脚本自己把相机模块建起来。两种用法：
+# 做法一（不装新程序包，现场盒子仍跑已发布的 2.2.0-ed2）：
+#   1. Thonny 里在盒子上新建文件夹 /camtest，把仓库 firmware/ed1_v2/ 里这 5 个文件复制进去：
+#      camera_dahua.py、camera_hw.py、camera_store.py、camera_uplink.py、camera_worker.py
+#      （它们用到的其他模块 control_runtime、network_runtime 和 2.2.0-ed2 里的一样，用盒子上原有的）
+#   2. 把 firmware/ed2_checks/camera_settings.example.json 另存到盒子上为 /camera_settings.json，
+#      把里面 password 的占位文字换成相机密码。2.2.0-ed2 的正式程序不认这个文件，放着没有影响。
+#   3. 把下面 MODULE_DIR 改成 "/camtest"，按 F5。
+#   4. 做完按盒子的复位键（或拔插电），回到正式程序。
+# 做法二（已装本期程序包）：MODULE_DIR 留空，相机模块用当前程序槽 /ed1/apps/<槽>/ 里那一份；
+#   设置用后台盒子页“相机设置”写入（会自动重启盒子），或照做法一第 2 步手写。
 # 本脚本不写任何密码：相机密码从盒子上的 /camera_settings.json 读，不显示；WiFi 用盒子里存好的。
 # 检查用的照片写在卡上 /sd/camcheck/（正式程序用 /sd/cam/，互不相干），检查完可以整个删掉。
 # ruff: noqa: E402, UP031 - 开关放在最前面给人改；盒子上用 % 格式最省事
@@ -21,6 +29,7 @@ PROBE_ADDRESS = 1
 PROBE_BAUD = 9600
 PROBE_EVERY_S = 30
 APP_SLOT = ""  # 留空：自动找当前程序槽；找不到时填 "A" 或 "B"
+MODULE_DIR = ""  # 做法一填 "/camtest"：5 个相机文件从这个文件夹取，其余仍用当前程序槽的
 UNREACHABLE_TEST = ""  # 填一个没人用的 192.168.50.x 才测“连不通的相机卡多久”；留空不测
 RUN_WORKER = True  # 用正式程序的拍照状态机拍一轮（不连平台），看它最长一小步用多久
 
@@ -108,27 +117,49 @@ def find_slot(cfg):
         path = picked["path"]
     except Exception as error:
         print("  读程序槽状态出错（" + why(error) + "），改为看哪个槽里有相机模块")
-    if path is None or not exists(path + "/camera_worker.py"):
+    # 做法一：槽里没有相机文件，只要是个程序槽就行
+    need = "/application.py" if MODULE_DIR else "/camera_worker.py"
+    if path is None or not exists(path + need):
         path = None
         for name in ("A", "B", "candidate"):
-            if exists(root + "/apps/" + name + "/camera_worker.py"):
+            if exists(root + "/apps/" + name + need):
                 path = root + "/apps/" + name
                 break
     return path
 
 
+CAMERA_MODULES = ("camera_hw", "camera_dahua", "camera_store", "camera_uplink", "camera_worker")
+
+
 def load_modules(path):
-    while path in sys.path:
-        sys.path.remove(path)
+    for folder in (path, MODULE_DIR):
+        while folder and folder in sys.path:
+            sys.path.remove(folder)
     sys.path.insert(0, path)
-    for name in ("camera_hw", "camera_dahua", "camera_store", "camera_uplink", "camera_worker", "board_ed2",
-                 "template_codec", "network_runtime"):
+    if MODULE_DIR:
+        sys.path.insert(0, MODULE_DIR)  # 排在程序槽前面：相机文件从这里取
+    for name in CAMERA_MODULES + ("board_ed2", "template_codec", "network_runtime", "control_runtime"):
         sys.modules.pop(name, None)
     import camera_dahua
     import camera_hw
     import camera_store
+    import camera_uplink
     import camera_worker
+    for module in (camera_dahua, camera_hw, camera_store, camera_uplink, camera_worker):
+        print("  " + module.__name__ + " 来自 " + str(getattr(module, "__file__", "（看不到路径）")))
     return camera_hw, camera_dahua, camera_store, camera_worker
+
+
+def _placeholder_password(raw):
+    """模板里的占位文字还没换掉：密码不是 8–32 位可见英文字符。不打印文件内容。"""
+    try:
+        value = json.loads(raw.decode())
+        password = value.get("password")
+    except Exception:
+        return False
+    if type(password) is not str:
+        return False
+    return not (8 <= len(password) <= 32 and all("\x21" <= c <= "\x7e" for c in password))
 
 
 def read_settings(worker):
@@ -136,12 +167,20 @@ def read_settings(worker):
         with open("/camera_settings.json", "rb") as handle:
             raw = handle.read()
     except OSError:
-        note("相机设置", False, "盒子上没有 /camera_settings.json：先在后台盒子页“相机设置”写入")
+        note("相机设置", False, "盒子上没有 /camera_settings.json：把 camera_settings.example.json "
+             "另存为 /camera_settings.json 并填好密码，或在后台盒子页“相机设置”写入")
         return None
     try:
         settings = worker.load_settings(raw)
     except Exception as error:
-        note("相机设置", False, "文件不合格（" + why(error) + "）：在后台“相机设置”重新写一次")
+        if _placeholder_password(raw):
+            note("相机设置", False, "/camera_settings.json 里的密码还是模板的占位文字"
+                 "（或不是 8–32 位英文、数字、符号）："
+                 "在 Thonny 里打开它，把 password 换成相机密码再按 F5")
+        else:
+            note("相机设置", False, "文件不合格（" + why(error) + "）："
+                 "照 camera_settings.example.json 的格式重写，"
+                 "或在后台“相机设置”重新写一次")
         return None
     note("相机设置", True, "用户名 " + settings["user"] + "，密码已设（不显示），网口地址 "
          + settings["lan_address"] + "，等对焦 " + str(settings["preset_wait_s"]) + " 秒，dome_relay="
@@ -891,15 +930,22 @@ def main_check():
     cfg = device_config()
     path = find_slot(cfg)
     if path is None:
-        note("程序槽", False, "没找到装了相机模块的程序槽："
-             "先按安装说明装 ED2 程序包，或在顶部 APP_SLOT 填 A / B")
+        if MODULE_DIR:
+            note("程序槽", False, "没找到程序槽：在顶部 APP_SLOT 填 A / B")
+        else:
+            note("程序槽", False, "没找到装了相机模块的程序槽：照文件开头做法一用 MODULE_DIR，"
+                 "或装本期 ED2 程序包，或在顶部 APP_SLOT 填 A / B")
+        return
+    if MODULE_DIR and not exists(MODULE_DIR + "/camera_worker.py"):
+        note("相机文件", False, MODULE_DIR + " 里没有 camera_worker.py："
+             "照文件开头做法一把 5 个相机文件复制进去")
         return
     try:
         hw, dahua, store_module, worker = load_modules(path)
     except Exception as error:
-        note("程序槽", False, path + " 里的相机模块导入出错：" + why(error))
+        note("程序槽", False, (MODULE_DIR or path) + " 里的相机模块导入出错：" + why(error))
         return
-    note("程序槽", True, path)
+    note("程序槽", True, path + ("；相机文件来自 " + MODULE_DIR if MODULE_DIR else ""))
     settings = read_settings(worker)
     if settings is None:
         return
