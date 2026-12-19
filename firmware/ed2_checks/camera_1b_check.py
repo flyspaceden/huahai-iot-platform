@@ -7,8 +7,8 @@
 # ruff: noqa: E402, UP031 - 开关放在最前面给人改；盒子上用 % 格式最省事
 
 # ---- 开关（只改这几行）----
-# 脚本说“卡不是 FAT（新卡出厂 exFAT）”时才改成 True 再按 F5：尝试在盒子上格式化，卡上东西全没。
-# 别的挂不上的情况不会格式化；卡上已有 /sd/cam（正式程序的照片）也不会格式化。
+# 只在卡被认成不是 FAT（新卡出厂 exFAT）时、且你把开关改成 True 再按 F5 才尝试在盒子上格式化，卡上东西全没。
+# 装过正式程序、可能存着没传完照片的卡，不要打开这个开关，先插 Mac 看能不能读。
 FORMAT_CARD = False
 TRY_OTHER_SLOTS = False  # 卡挂不上时改成 True：再试 slot 0、1，看卡到底在哪个 slot
 BULLETS = ("192.168.50.101", "192.168.50.102")  # 枪机
@@ -171,9 +171,6 @@ MAC_FORMAT = ("  改用 Mac：卡插 Mac →“磁盘工具”→ 选这张卡 �
 
 
 def format_card(machine, hw):
-    if exists(hw.SD_MOUNT + "/cam"):
-        print("  卡上能看到 " + hw.SD_MOUNT + "/cam（正式程序的照片），不格式化")
-        return "CARD_UNFORMATTED"
     mkfs = find_mkfs()
     if mkfs is None:
         print("  这个固件没有格式化功能。")
@@ -236,7 +233,9 @@ def check_card(hw):
             return False
     elif code == "CARD_UNFORMATTED":
         note("TF 卡挂载", False, "slot " + str(hw.SD_SLOT) + " 有卡，但不是 FAT（新卡出厂是 exFAT）。"
-             "把顶部 FORMAT_CARD 改成 True 再按 F5，会尝试在盒子上格式化（卡上东西全没）；不成就照提示用 Mac")
+             "把顶部 FORMAT_CARD 改成 True 再按 F5，会尝试在盒子上格式化（卡上东西全没）；"
+             "不成就照提示用 Mac。"
+             "装过正式程序、可能存着没传完照片的卡，不要打开这个开关，先插 Mac 看能不能读")
         return False
     elif FORMAT_CARD:
         print("  只有卡被认成“不是 FAT”时才格式化，这次没有格式化。请把顶部 FORMAT_CARD 改回 False")
@@ -429,6 +428,7 @@ class StatusSocket:
         self.status = None
 
     def socket(self, *args):
+        self.status = None  # 只留最后一次请求的回答
         return _RecordedSocket(self._socket.socket(*args), self)
 
 
