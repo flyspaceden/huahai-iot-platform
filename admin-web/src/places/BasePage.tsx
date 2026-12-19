@@ -74,7 +74,9 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   // 可以看摄像头的地块：在用的，加上已停用但还有视角对着的
   const cameraFields = units.FIELD.filter(unit => unit.status === 'ACTIVE' || unit.has_cameras)
   // 摄像头一段：有过相机就显示；还没有时，基地在用、有在用的地块、又有盒子也显示，好直接登记。平台没有这个功能（null）不显示
+  // 看不到设备（boxes 为 null）但能登记的也显示：没有盒子时登记表自己会提示
   const hasBoxes = base.units.some(unit => !!unit.boxes?.length) || !!base.station_boxes?.length
+    || permissions.has('structure.unit.update') && base.station_boxes === null && base.units.every(unit => unit.boxes === null)
   const showCameras = cameraFields.length > 0 && base.cameras != null && (base.cameras > 0 || active && hasBoxes && units.FIELD.some(unit => unit.status === 'ACTIVE'))
   const located = base.latitude != null && base.longitude != null
 

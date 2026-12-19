@@ -436,7 +436,10 @@ describe('相机卡片', () => {
   const cameraBox = (cameras: unknown[] = []) => ({ gateway_id: ids.box, name: '中间杆盒子', auth_status: 'ACTIVE', schedule: null, cameras, rounds_today: [] })
   const section = (cameras: unknown[] = []) => ({ unit: {}, can_edit: true, boxes: [{ gateway_id: ids.otherBox, name: '别的盒子', auth_status: 'ACTIVE', schedule: null, cameras: [], rounds_today: [] }, cameraBox(cameras)], views: [], sample_trees: [] })
   const field = (unit_id: string, name: string, status = 'ACTIVE') => ({ unit_id, name, unit_type: 'FIELD', status })
-  const editor = () => deviceAccess(['gateway:create', 'sensor:create'], [...FARM_CODES, 'structure.unit.update'])
+  const editor = () => deviceAccess(['gateway:create', 'sensor:create'], [...FARM_CODES, 'structure.unit.read', 'structure.unit.update'])
+  const reader = () => deviceAccess(['gateway:create', 'sensor:create'], [...FARM_CODES, 'structure.unit.read'])
+  const onField = () => boxDetail({ unit: { ...boxDetail().unit!, unit_type: 'FIELD', name: '一号地' } })
+  const cameraReads = () => request.mock.calls.filter(([path, method = 'GET']) => method === 'GET' && String(path).endsWith('/cameras')).length
   const FARM_CODES = ['repairs.report', 'collection.read', 'collection.deploy', 'collection.transfer']
   /** routes：路径结尾 → 回答（写入在前面加“POST ”）；其余照旧。 */
   function answer(routes: Record<string, () => unknown>) {
@@ -486,7 +489,7 @@ describe('相机卡片', () => {
     expect(await screen.findByText('还没有登记相机')).toBeInTheDocument()
     expect(within(card()!).getByRole('button', { name: '登记相机' })).toBeInTheDocument()
     view.unmount()
-    await open(ownerAccess())
+    await open(reader())
     expect(await screen.findByText('还没有登记相机')).toBeInTheDocument()
     expect(within(card()!).queryByRole('button', { name: '登记相机' })).toBeNull()
   })
@@ -498,5 +501,30 @@ describe('相机卡片', () => {
     await act(async () => {})
     expect(card()).toBeNull()
     expect(request.mock.calls.some(([path]) => String(path).endsWith('/cameras'))).toBe(false)
+  })
+
+  it('没有地块读权限：不挂相机卡片，也不取相机', async () => {
+    detail = onField()
+    await open(ownerAccess())
+    await act(async () => {})
+    expect(card()).toBeNull()
+    expect(cameraReads()).toBe(0)
+  })
+
+  it('读相机回 403：整张卡不显示，不当错误', async () => {
+    detail = onField()
+    answer({ [`/units/${ids.unit}/cameras`]: () => { throw failure('SCOPE_FORBIDDEN', 403) } })
+    await open(editor())
+    await waitFor(() => expect(cameraReads()).toBe(1))
+    await waitFor(() => expect(card()).toBeNull())
+    expect(screen.queryByText('相机没有读取成功')).toBeNull()
+  })
+
+  it('平台停了接入的盒子：相机照常列出，不给登记', async () => {
+    detail = { ...onField(), box: boxInfo('ACCESS_STOPPED', { device_id: ids.box, gateway_id: ids.box }) }
+    answer({ [`/units/${ids.unit}/cameras`]: () => section([{ camera_id: 'c1', slot_no: 1, kind: 'BULLET', model: null, lan_address: '192.168.50.101', status: 'ACTIVE', version: 1, last_photo_at: null, offline: false }]) })
+    await open(editor())
+    expect(await screen.findByText('1号 枪机')).toBeInTheDocument()
+    expect(within(card()!).queryByRole('button', { name: '登记相机' })).toBeNull()
   })
 })

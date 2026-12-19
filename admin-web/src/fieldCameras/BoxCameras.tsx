@@ -9,7 +9,7 @@ import './fieldCameras.css'
 /** unitId：基地里一块在用的地块，只用来取相机；canEdit：页面这边能不能登记，还要后端的 can_edit。 */
 export default function BoxCameras({ client, company, unitId, gatewayId, canEdit }: { client: FarmClient; company: string; unitId: string; gatewayId: string; canEdit: boolean }) {
   const api = useMemo(() => cameraApi(client, company, unitId), [client, company, unitId])
-  const [loaded, setLoaded] = useState<{ api: CameraApi; section: CameraSection } | null>(null), [failed, setFailed] = useState<{ api: CameraApi; message: string } | null>(null)
+  const [hidden, setHidden] = useState(false), [loaded, setLoaded] = useState<{ api: CameraApi; section: CameraSection } | null>(null), [failed, setFailed] = useState<{ api: CameraApi; message: string } | null>(null)
   const [round, setRound] = useState(0), [adding, setAdding] = useState(false)
   const refresh = useCallback(() => setRound(value => value + 1), [])
   useEffect(() => {
@@ -19,13 +19,19 @@ export default function BoxCameras({ client, company, unitId, gatewayId, canEdit
       if (abort.signal.aborted) return
       if (!Array.isArray(value?.boxes)) setFailed({ api, message: '相机资料没有读全，请重试。' })
       else setLoaded({ api, section: value })
-    }, reason => { if (!abort.signal.aborted) setFailed({ api, message: cameraError(reason) }) })
+    }, reason => {
+      if (abort.signal.aborted) return
+      // 没有这块地的范围：整张卡不显示，不当错误
+      if (forbidden(reason)) setHidden(true)
+      else setFailed({ api, message: cameraError(reason) })
+    })
     return () => abort.abort()
   }, [api, round])
   const section = loaded?.api === api ? loaded.section : null, error = failed?.api === api ? failed.message : ''
   const box = section?.boxes.find(row => row.gateway_id === gatewayId)
   const cameras = box ? activeCameras(box) : []
   const editable = canEdit && !!section?.can_edit && !!box
+  if (hidden) return null
   return <section className="box-card" aria-label="相机">
     <header><h2>相机</h2>{editable && <Button size="sm" onClick={() => setAdding(true)}>登记相机</Button>}</header>
     {error ? <div className="box-cameras-state"><ErrorState compact title="相机没有读取成功" message={error} onRetry={refresh} /></div>
@@ -37,3 +43,5 @@ export default function BoxCameras({ client, company, unitId, gatewayId, canEdit
     {adding && section && <RegisterCamera api={api} section={section} gatewayId={gatewayId} onClose={() => setAdding(false)} onSaved={refresh} />}
   </section>
 }
+
+const forbidden = (reason: unknown) => !!reason && typeof reason === 'object' && (('status' in reason && Number(reason.status) === 403) || ('reasonCode' in reason && reason.reasonCode === 'SCOPE_FORBIDDEN'))

@@ -86,7 +86,8 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     reread().then(fresh => { if (fresh.settings.app && APP_SETTLED.includes(fresh.settings.app.status)) setMessage(old => old?.upgrade ? null : old) }, () => {})
   })
   const allowUpgrade = !!detail?.unit && canDo(access, org, 'UPGRADE')
-  const cameraField = useCameraField(client, org, detail)
+  // 看不到地块的人（如没登记在这家公司的平台人员）不挂相机卡片
+  const cameraField = useCameraField(client, org, access.farm.has('structure.unit.read') ? detail : null)
 
   const fromOrders = new URLSearchParams(window.location.search).get('device_view') === 'orders'
   const back = <Button variant="text" className="devices-back" aria-label={fromOrders ? '返回维修单' : '返回设备列表'} onClick={() => openDevice(null)}>‹ {fromOrders ? '维修单' : '设备'}</Button>
@@ -148,7 +149,7 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
             onDialog={open} onSaved={saved} /> : <p className="box-empty">还没有探头</p>}
         </section>
         {cameraField && <CamerasBoundary><Suspense fallback={<CamerasShell><Loading compact /></CamerasShell>}>
-          <BoxCameras client={client} company={org} unitId={cameraField} gatewayId={box.gateway_id} canEdit={!scrapped && station.status === 'ACTIVE' && access.farm.has('structure.unit.update')} />
+          <BoxCameras client={client} company={org} unitId={cameraField} gatewayId={box.gateway_id} canEdit={!scrapped && box.state !== 'ACCESS_STOPPED' && station.status === 'ACTIVE' && access.farm.has('structure.unit.update')} />
         </Suspense></CamerasBoundary>}
         <BoxRecords detail={detail} onCheck={detail.scope === 'COMPANY' && can('REVIEW') ? act.REVIEW : undefined} />
       </div>

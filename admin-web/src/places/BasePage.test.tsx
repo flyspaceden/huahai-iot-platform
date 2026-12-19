@@ -660,6 +660,14 @@ it('没有相机：有在用地块和盒子就显示摄像头，有权限时能�
   expect(menu()).not.toContain('摄像头')
 })
 
+it('看不到设备（boxes 为 null）但能登记：照样显示摄像头一段', async () => {
+  base.units = [plot({ boxes: null })]; base.station_boxes = null; base.weather_stations = null
+  override[camerasOf('u9')] = () => ({ ...cameraSection('x'), views: [] })
+  await open()
+  expect(await screen.findByText('还没有登记相机')).toBeInTheDocument()
+  expect(screen.getByRole('region', { name: '摄像头' })).toBeInTheDocument()
+})
+
 it('没有相机也没有盒子、或只有塘：不显示摄像头、不请求', async () => {
   base.units = [unit(1), plot()]
   const view = await open()
