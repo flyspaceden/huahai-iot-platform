@@ -314,6 +314,8 @@ class CameraWorker:
         self.put_file = None
         self.put_later = (None, 0)
         self.split_left = 0
+        self.lan_open = False
+        self.lan_try = None
 
     # ---- 对外 ----
 
@@ -329,8 +331,8 @@ class CameraWorker:
     def step(self, now_ms=None):
         start = self.clock.ticks_ms()
         try:
-            if not self.card_ok:
-                self._ensure_card(False)
+            if not self.card_ok and self.phase == IDLE:
+                self._ensure_card(False)  # 一轮中途不重挂、不整理（会删正在收的 .part、换掉进度）
             self._shoot(start)
         except Exception as error:
             self.last_error = _code(error)
@@ -435,6 +437,7 @@ class CameraWorker:
                 return
             phase = self.phase
             if phase == IDLE:
+                self._prime_lan()
                 moved = self._begin_round()
             elif phase == LAN:
                 moved = self._open_lan()
@@ -445,8 +448,7 @@ class CameraWorker:
                 if moved:
                     self.phase = self.round["after"]
             elif phase == SNAP:
-                self._start_snapshot()
-                moved = True
+                moved = self._start_snapshot()
             else:
                 moved = self._run_job(left)
             if not moved:
@@ -507,9 +509,22 @@ class CameraWorker:
                     found.add((info.get("camera_no"), info.get("preset")))
         return found
 
+    def _prime_lan(self):
+        """时间可信、WiFi 连着时提前把网口打开并一直开着：之后到点时 WiFi 断了也照拍。"""
+        if self.lan_open or not self._passed(self.lan_try):
+            return
+        runtime = self.runtime
+        if not getattr(runtime, "network_connected", False) or not clock_trusted(runtime, self.clock):
+            return
+        self.lan_try = self._later(LAN_RETRY_WAIT_MS)
+        if self.lan.open(self.runtime.wlan) in ("UP", "NO_LINK"):
+            self.lan_open = True
+
     def _open_lan(self):
         code = self.lan.open(self.runtime.wlan)
         round_ = self.round
+        if code in ("UP", "NO_LINK"):
+            self.lan_open = True
         if code == "UP" or (code == "NO_LINK" and round_["lan_since"] is not None
                             and self._since(round_["lan_since"], LINK_WAIT_MS)):
             self.phase = NEXT  # 网线还没通也去试：连不上就记 UNREACHABLE
@@ -522,6 +537,9 @@ class CameraWorker:
         if code == "WIFI_DOWN":  # 网口要 WiFi 的 DNS 才开：等 WiFi，不算网口坏
             self.last_error = code
             if self._window_over():
+                for target in round_["remaining"]:  # 实在打不开：剩下的报 UNREACHABLE，不一声不响
+                    self._record(target, "UNREACHABLE")
+                round_["remaining"] = []
                 self._end_round()
             else:
                 self._wait(LAN_RETRY_WAIT_MS, LAN)
@@ -573,12 +591,17 @@ class CameraWorker:
     def _start_snapshot(self):
         round_ = self.round
         camera_no, preset, address = round_["remaining"][0]
-        writer = self.store.begin_photo()
+        try:
+            writer = self.store.begin_photo()
+        except CardError as error:
+            self._card_failure(error)  # 这一张和剩下的各报 CARD_FULL
+            return False
         round_["writer"] = writer
         round_["captured_at"] = _iso(self._beijing_now())
         round_["job"] = Snapshot(address, self.settings["user"], self.settings["password"], writer,
                                  self.clock, self.socket)
         self.phase = SHOOT
+        return True
 
     def _run_job(self, left):
         round_ = self.round
@@ -587,6 +610,9 @@ class CameraWorker:
         except CardError as error:
             self._card_failure(error)
             return False
+        except Exception as error:  # noqa: BLE001 - 盒子侧出错（建 socket 失败等）：只算这一个视角 TIMEOUT
+            self.last_error = _code(error)
+            result = ("FAIL", "BOX_ERROR") if self.phase == SHOOT else "BOX_ERROR"
         if result is None:
             return False
         round_["job"] = None
@@ -815,6 +841,7 @@ class CameraWorker:
             self._back_off("HTTP_RESPONSE_INVALID")
             return
         self._succeeded()
+        odd = False
         if self.split_left > 0:
             self.split_left -= 1
         self.state["failures"] = self.state["failures"][len(failures):]
@@ -833,6 +860,23 @@ class CameraWorker:
                 if reason in ("UNKNOWN_CAMERA", "UNKNOWN_VIEW"):
                     self.plan_due = self._later(PLAN_SOON_MS)
                 self._sent(photo_id)
+            else:
+                odd = True
+                self._tried(photo_id)
+        if odd:  # 看不懂的回答：算这张失败一次并退避，不每圈重领
+            self._back_off("HTTP_RESPONSE_INVALID")
+
+    def _tried(self, photo_id):
+        """这张又没传成：tries + 1，超过 3 次丢掉，不能挡住后面的。"""
+        try:
+            tries = self.store.bump_tries(photo_id)
+        except OSError as error:
+            self._card_lost(error)
+            self.queue = []
+            return
+        if tries > MAX_TRIES:
+            self.last_error = "CAMERA_PHOTO_DROPPED"
+            self._sent(photo_id)
 
     def _claim_refused(self, action, error, batch, failures):
         if action == SPLIT:
@@ -886,7 +930,8 @@ class CameraWorker:
                 self.put = self.uplink.start_put(upload_id, grant, size)
             except Refused as error:
                 self.queue.pop(0)
-                self.last_error = error.code
+                self._tried(photo_id)
+                self._back_off(error.code or "CAMERA_GRANT_INVALID")
                 return
             try:
                 self.put_file = self.store.open_photo(photo_id)
@@ -919,15 +964,7 @@ class CameraWorker:
             action = classify(status, reason) if status else LATER
         if action == CONTENT:
             self.queue.pop(0)  # 平台已作废这张单
-            try:
-                tries = self.store.bump_tries(photo_id)
-            except OSError as error:
-                self._card_lost(error)
-                self.queue = []
-                return
-            if tries > MAX_TRIES:
-                self.last_error = "CAMERA_PHOTO_DROPPED"
-                self._sent(photo_id)
+            self._tried(photo_id)
             return
         if action == RECLAIM:
             self.queue = []

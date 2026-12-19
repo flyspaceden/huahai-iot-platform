@@ -28,7 +28,7 @@ def load(name):
 
 
 worker_module = load("camera_worker")
-store_module = load("camera_store")
+store_module = sys.modules["camera_store"]  # 和 worker 用同一个 CardError 类
 Refused = sys.modules["camera_uplink"].Refused
 
 PASSWORD = "Test-Pass-0001"
@@ -181,11 +181,16 @@ class Relay:
 
 
 class Lan:
-    def __init__(self):
-        self.opened = 0
+    """照 camera_hw.Lan：没开过时要 WiFi 连着（拿 DNS）才开得起来，开了以后一直开着。"""
+
+    def __init__(self, runtime):
+        self.runtime = runtime
+        self.up = False
 
     def open(self, wlan):
-        self.opened += 1
+        if not self.up and not self.runtime.network_connected:
+            return "WIFI_DOWN"
+        self.up = True
         return "UP"
 
     def keep_wifi_default(self, wlan):
@@ -276,7 +281,7 @@ class Orchard:
         self.runtime = SimpleNamespace(clock=self.clock, last_sync_ms=0, sync_due_ms=None,
                                        network_connected=True, wlan=object())
         self.relay = Relay(self.clock)
-        self.lan = Lan()
+        self.lan = Lan(self.runtime)
         self.platform = Platform(self.clock)
         self.cameras = {a: Camera(self, n, a) for n, a in BULLETS.items()}
         self.cameras[DOME_ADDRESS] = Camera(self, DOME_NO, DOME_ADDRESS)
@@ -321,6 +326,11 @@ class Orchard:
             worker.step(started)
             self.durations.append(self.clock.ms - started)
             self.clock.ms += 100
+
+    def wifi_drops_before_round(self, worker):
+        """开机时 WiFi 连着（网口提前打开），09:00 前断掉。"""
+        self.run(worker, at("08:59") + 50000)
+        self.runtime.network_connected = False
 
     def queued(self):
         return sorted(n for n in os.listdir(self.root / "sd" / "cam" / "q") if n.endswith(".jpg"))
@@ -422,8 +432,8 @@ def test_dead_camera_does_not_block_others_and_relay_released(orchard):
 
 
 def test_power_cut_mid_round_resumes_without_duplicates(orchard, monkeypatch):
-    orchard.runtime.network_connected = False
     worker = orchard.attach()
+    orchard.wifi_drops_before_round(worker)
     real_save = orchard.store.save_state
     cut = []
 
@@ -457,8 +467,8 @@ def test_power_cut_mid_round_resumes_without_duplicates(orchard, monkeypatch):
 
 
 def test_backlog_uploads_oldest_first_after_wifi_returns(orchard):
-    orchard.runtime.network_connected = False
     worker = orchard.attach()
+    orchard.wifi_drops_before_round(worker)
     for hour in ("09", "11", "13"):
         orchard.clock.ms = at(hour + ":00")
         orchard.run(worker, at(hour + ":10"))
@@ -538,3 +548,51 @@ def test_load_settings_matches_admin_rules(orchard):
         assert caught.value.reason_code == "CAMERA_SETTINGS_INVALID"
     orchard.settings_path.unlink()
     assert orchard.attach() is None
+
+
+def test_wifi_down_before_lan_ever_opened_reports_unreachable(orchard):
+    orchard.runtime.network_connected = False  # 夜里掉电重启，第一轮前 WiFi 就没连上
+    worker = orchard.attach()
+    orchard.run(worker, at("09:51"))
+    assert all(c.requests == [] for c in orchard.cameras.values())
+    orchard.runtime.network_connected = True
+    orchard.run(worker, at("10:00"))
+    assert failures_of(orchard.platform, ROUND_9) == sorted(
+        [(n, None, "UNREACHABLE") for n in BULLETS] + [(DOME_NO, p, "UNREACHABLE") for p in PRESETS]
+    )
+
+
+def test_card_fails_mid_round_reports_rest_as_card_full(orchard, monkeypatch):
+    real = orchard.store.begin_photo
+    calls = []
+
+    def begin_photo():
+        calls.append(1)
+        if len(calls) == 3:
+            raise store_module.CardError()  # 第 3 张开拍前卡失效
+        return real()
+
+    monkeypatch.setattr(orchard.store, "begin_photo", begin_photo)
+    worker = orchard.attach()
+    orchard.run(worker, at("09:20"))  # 卡出过错，10 分钟后才重挂，已拍的两张那时才传
+    assert sorted((k[0], k[1]) for k in orchard.platform.received) == [(1, None), (2, None)]
+    assert failures_of(orchard.platform, ROUND_9) == sorted(
+        [(3, None, "CARD_FULL")] + [(DOME_NO, p, "CARD_FULL") for p in PRESETS]
+    )
+
+
+def test_one_socket_error_only_costs_that_view(orchard):
+    worker = orchard.attach()
+    made = []
+
+    def socket(*args):
+        made.append(1)
+        if len(made) == 5:
+            raise OSError(12)  # 盒子一时分不出 socket
+        return Conn(orchard)
+
+    worker.socket = SimpleNamespace(socket=socket)
+    orchard.run(worker, at("09:10"))
+    failures = failures_of(orchard.platform, ROUND_9)
+    assert len(failures) == 1 and failures[0][2] == "TIMEOUT"
+    assert len(orchard.platform.received) == 12
