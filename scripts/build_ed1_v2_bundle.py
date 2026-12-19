@@ -28,7 +28,13 @@ PACKAGE_FILES = (
     "template_codec.py",
 )
 ED1_MODELS = ("ED1-V1", "ED1-V2")
-MODEL_FILES = {"ED2-V1": ("board_ed2.py", "multi_bus.py", "segment_outbox.py")}  # 只打进这个型号的文件
+# 只打进这个型号的文件
+MODEL_FILES = {
+    "ED2-V1": (
+        "board_ed2.py", "multi_bus.py", "segment_outbox.py",
+        "camera_store.py", "camera_dahua.py", "camera_hw.py", "camera_uplink.py", "camera_worker.py",
+    ),
+}
 ROOT_FILES = ("main.py", "app_slots.py", "config_store.py", "config.example.py")
 V1_SUPPORT_FILES = ("hh_mqtt_base.py", "wifi_runtime.py", "telemetry_clock.py", "UMQTT_LICENSE")
 V2_SUPPORT_FILES = ("credential_store.py",)  # controlled identity-maintenance install, outside OTA

@@ -165,6 +165,11 @@ def _clear_slot_module_cache():
         "board_ed2",
         "multi_bus",
         "segment_outbox",
+        "camera_store",
+        "camera_dahua",
+        "camera_hw",
+        "camera_uplink",
+        "camera_worker",
     ):
         sys.modules.pop(name, None)
 

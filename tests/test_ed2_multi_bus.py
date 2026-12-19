@@ -2,6 +2,7 @@
 
 import importlib.util
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -247,3 +248,114 @@ def test_unknown_bus_is_refused(rig):
             call()
         assert caught.value.reason_code == "UNKNOWN_BUS"
     assert port1.writes == port2.writes == []
+
+
+# ---- 相机接进主循环（第 1B 期 Task 6） ----
+
+camera_worker = load("camera_worker")
+
+
+class Untouchable(types.ModuleType):
+    """网口（network）、DO 和 TF 卡（machine）的假模块：被碰一下就记下来。"""
+
+    def __init__(self, name, touched):
+        super().__init__(name)
+        self.__dict__["_touched"] = touched
+
+    def __getattr__(self, attribute):
+        self._touched.append((self.__name__, attribute))
+        raise AttributeError(attribute)
+
+
+def camera_rig(monkeypatch, attach, interval=1, clock=None):
+    port1, port2, clock = Port(), Port(), clock or Clock()
+    module = types.ModuleType("camera_worker")
+    module.attach = attach
+    monkeypatch.setitem(sys.modules, "camera_worker", module)
+    runtime = types.SimpleNamespace(clock=clock, last_sync_ms=None)
+    group = multi_bus.SerialGroup(
+        clock, [("rs485-1", port1), ("rs485-2", port2)], scheduler.SerialScheduler,
+        application._bus_settings, app_slots.derive_serial_timing, dict(FIRST_BUS), runtime=runtime,
+    )
+    body = two_port_body()
+    for item in body["devices"]:
+        item["interval_seconds"] = interval
+    group.configure(body, epoch=1)
+    return group, runtime
+
+
+def test_camera_crash_never_reaches_scheduler(monkeypatch):
+    class Crashing:
+        steps = 0
+
+        def step(self, now_ms=None):
+            self.steps += 1
+            raise OSError("card pulled")
+
+    camera = Crashing()
+    group, runtime = camera_rig(monkeypatch, lambda got: camera if got is runtime else None)
+    assert channels(group.step(0)) == ["ch-a"] and channels(group.step(0)) == ["ch-b"]
+    assert group.camera is camera and camera.steps == 2
+    assert group.camera_error == "OSError"
+
+    # attach 自己抛错（设置不合格等）：只记一次错，以后不再试，探头照常
+    calls = []
+
+    def broken_attach(_runtime):
+        calls.append(1)
+        raise camera_worker.CameraError("CAMERA_SETTINGS_INVALID")
+
+    group, _ = camera_rig(monkeypatch, broken_attach)
+    for tick in (0, 0, 5000, 5000):
+        assert len(group.step(tick)) == 1
+    assert calls == [1] and group.camera is None and group.camera_error == "CAMERA_SETTINGS_INVALID"
+
+    # import camera_worker 失败（ED1 的包里没有）：同样只记错误
+    group, _ = camera_rig(monkeypatch, None)
+    monkeypatch.setitem(sys.modules, "camera_worker", None)
+    assert channels(group.step(0)) == ["ch-a"]
+    assert group.camera is None and group.camera_error in ("ImportError", "ModuleNotFoundError")
+
+
+def test_no_settings_file_means_no_camera(rig, monkeypatch, tmp_path):
+    touched = []
+    monkeypatch.setitem(sys.modules, "network", Untouchable("network", touched))
+    monkeypatch.setitem(sys.modules, "machine", Untouchable("machine", touched))
+    missing = str(tmp_path / "camera_settings.json")
+    group, _ = camera_rig(monkeypatch, lambda got: camera_worker.attach(got, settings_path=missing))
+    for tick in (0, 0, 5000, 5000):
+        assert len(group.step(tick)) == 1
+    assert group.camera is None and group.camera_error is None
+    assert touched == []
+
+    # 没给 runtime（老的调用方式）：根本不去找相机
+    plain = rig[0]
+    plain.configure(two_port_body(), epoch=1)
+    monkeypatch.setitem(sys.modules, "camera_worker", None)
+    assert channels(plain.step(0)) == ["ch-a"]
+    assert plain.camera is None and plain.camera_error is None
+
+
+def test_probe_interval_not_stretched_by_camera(monkeypatch):
+    clock = Clock()
+
+    class Busy:
+        """一轮拍照：每次被叫到用满 300 毫秒的预算，前 2 分钟一直在忙。"""
+
+        calls = 0
+
+        def step(self, now_ms=None):
+            self.calls += 1
+            if clock.tick < 120000:
+                clock.tick += 300
+
+    camera = Busy()
+    group, _ = camera_rig(monkeypatch, lambda _runtime: camera, interval=30, clock=clock)
+    seen = []
+    while clock.tick < 200000:
+        events = group.step(clock.tick)
+        if "ch-a" in channels(events):
+            seen.append(clock.tick)
+        clock.tick += 100  # Application.run 每圈睡 100 毫秒
+    assert camera.calls > 100 and len(seen) >= 6
+    assert max(b - a for a, b in zip(seen, seen[1:], strict=False)) <= 31000

@@ -1899,7 +1899,7 @@ def run(
         initial_bus = _private_bus_settings(config)
         scheduler = _v2_module("multi_bus", "SerialGroup").SerialGroup(
             clock, _v2_module("board_ed2", "open_ports").open_ports(), SerialScheduler,
-            _bus_settings, derive_serial_timing, initial_bus,
+            _bus_settings, derive_serial_timing, initial_bus, runtime,
         )
         scheduler.configure(current_body, config_epoch)
     else:
