@@ -42,9 +42,10 @@ function FormDialog({ title, busy, error, blocked = false, onClose, onSubmit, ch
   </Dialog>
 }
 
-function CameraForm({ api, section, camera, onClose, onSaved }: Shared & { camera?: Camera; onClose: () => void }) {
+/** gatewayId：盒子页里登记，盒子定死成这台，不能改选。 */
+function CameraForm({ api, section, camera, gatewayId, onClose, onSaved }: Shared & { camera?: Camera; gatewayId?: string; onClose: () => void }) {
   const freeSlot = (id: string) => { const box = section.boxes.find(row => row.gateway_id === id); return box ? SLOTS.find(slot => !activeCameras(box).some(row => row.slot_no === slot)) : undefined }
-  const onlyBox = section.boxes.length === 1 ? section.boxes[0].gateway_id : ''
+  const onlyBox = gatewayId ?? (section.boxes.length === 1 ? section.boxes[0].gateway_id : '')
   const [gateway, setGateway] = useState(onlyBox), [slot, setSlot] = useState(String(freeSlot(onlyBox) ?? ''))
   const [kind, setKind] = useState<CameraKind>('BULLET'), [model, setModel] = useState(camera?.model ?? ''), [address, setAddress] = useState(camera?.lan_address ?? '')
   const { busy, error, submit } = useSubmit(api, () => { onSaved(); onClose() })
@@ -60,13 +61,18 @@ function CameraForm({ api, section, camera, onClose, onSaved }: Shared & { camer
   })
   return <FormDialog title={camera ? `修改${camera.slot_no}号相机` : '登记相机'} busy={busy} error={error} onClose={onClose} onSubmit={() => { void save() }}>
     {!camera && <>
-      <Select label="盒子" value={gateway} placeholder="请选择" options={section.boxes.map(row => ({ value: row.gateway_id, label: row.name }))} onChange={event => { setGateway(event.target.value); setSlot(String(freeSlot(event.target.value) ?? '')) }} />
+      <Select label="盒子" value={gateway} placeholder="请选择" disabled={!!gatewayId} options={section.boxes.map(row => ({ value: row.gateway_id, label: row.name }))} onChange={event => { setGateway(event.target.value); setSlot(String(freeSlot(event.target.value) ?? '')) }} />
       <Select label="相机编号" value={slot} placeholder={box && !freeSlot(gateway) ? '这台盒子已接满 4 台' : '请选择'} options={SLOTS.map(value => { const used = !!box && activeCameras(box).some(row => row.slot_no === value); return { value: String(value), label: `${value}号${used ? '（已用）' : ''}`, disabled: used } })} onChange={event => setSlot(event.target.value)} />
       <Segmented label="相机类型" value={kind} options={[{ value: 'BULLET', label: '枪机' }, { value: 'PTZ', label: '球机' }]} onChange={value => setKind(value as CameraKind)} />
     </>}
     <TextField label="型号" value={model} maxLength={64} onChange={event => setModel(event.target.value)} />
     <TextField label="局域网地址" value={address} placeholder="192.168.50.101" inputMode="decimal" onChange={event => setAddress(event.target.value)} />
   </FormDialog>
+}
+
+/** 盒子页的“登记相机”：同一张登记表，盒子定死。 */
+export function RegisterCamera(props: Shared & { gatewayId: string; onClose: () => void }) {
+  return <CameraForm {...props} />
 }
 
 function RemoveCamera({ api, camera, onClose, onSaved }: { api: CameraApi; camera: Camera; onClose: () => void; onSaved: () => void }) {
