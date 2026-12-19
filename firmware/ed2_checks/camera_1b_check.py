@@ -21,8 +21,11 @@ PROBE_ADDRESS = 1
 PROBE_BAUD = 9600
 PROBE_EVERY_S = 30
 APP_SLOT = ""  # 留空：自动找当前程序槽；找不到时填 "A" 或 "B"
+UNREACHABLE_TEST = ""  # 填一个没人用的 192.168.50.x 才测“连不通的相机卡多久”；留空不测
+RUN_WORKER = True  # 用正式程序的拍照状态机拍一轮（不连平台），看它最长一小步用多久
 
 import gc
+import json
 import os
 import sys
 import time
@@ -738,6 +741,125 @@ def check_probe(probe):
              probe.reads, probe.fails, longest / 1000, limit // 1000))
 
 
+# ---- 第 5 步：连不通的相机卡多久 ----
+
+CONNECT_LIMIT_MS = 3500  # 连相机最多 3 秒，多给 0.5 秒余量
+
+
+def check_unreachable(dahua, settings):
+    if not UNREACHABLE_TEST:
+        note("连不通的相机", None, "顶部 UNREACHABLE_TEST 没填，没测")
+        return
+    title("5. 连不通的相机（" + UNREACHABLE_TEST + "）")
+    job = dahua.Snapshot(UNREACHABLE_TEST, settings["user"], settings["password"], MemorySink(), time)
+    longest = 0
+    result = None
+    while result is None:
+        begin = time.ticks_ms()
+        result = job.step(STEP_MS)
+        spent = time.ticks_diff(time.ticks_ms(), begin)
+        if spent > longest:
+            longest = spent
+    ok = longest <= CONNECT_LIMIT_MS
+    note("连不通的相机", ok, "取图结果 %s；连不通的相机一小步最长 %s 毫秒%s" % (
+        result[1] if result[0] == "FAIL" else "居然拿到了（这个地址有设备，换一个没人用的）",
+        num(longest), "" if ok else "，不合格：固件不守 connect 超时"))
+
+
+# ---- 第 6 步：正式程序的拍照状态机拍一轮 ----
+
+WORKER_ITEM = "正式程序拍一轮（不连平台）"
+
+
+class OfflineRuntime:
+    """给 CameraWorker 的最小 runtime：刚对过时、不算联网（不取清单、不上传）。"""
+
+    def __init__(self, wlan):
+        self.clock = time
+        self.wlan = wlan
+        self.network_connected = False
+        self.last_sync_ms = time.ticks_ms()
+        self.sync_due_ms = None
+
+
+def check_worker(worker, store_module, lan, settings, probe, card_ok):
+    title("6. 正式程序的拍照状态机拍一轮（不连平台）")
+    if not RUN_WORKER:
+        note(WORKER_ITEM, None, "顶部 RUN_WORKER = False，没测")
+        return
+    if not card_ok:
+        note(WORKER_ITEM, None, "卡用不了，没测")
+        return
+    if settings["dome_relay"]:
+        note(WORKER_ITEM, None, "设置里 dome_relay=true，没测")
+        return
+    import network
+    root = CHECK_ROOT + "/worker"
+    plan_path = CHECK_ROOT + "/plan.json"
+    try:
+        try:  # noqa: SIM105 - 盒子上没有 contextlib
+            os.mkdir(CHECK_ROOT)
+        except OSError:
+            pass
+        store = store_module.CardStore(root=root)
+        store.recover()
+        for name in store._list(store._path("q")):
+            store._remove(store._path("q", name))
+        cameras = [{"slot_no": i + 1, "kind": "BULLET", "lan_address": a, "presets": []}
+                   for i, a in enumerate(BULLETS)]
+        cameras.append({"slot_no": DOME_NO, "kind": "PTZ", "lan_address": DOME,
+                        "presets": list(DOME_PRESETS)})
+        with open(plan_path, "w") as handle:
+            handle.write(json.dumps({"plan_version": "check", "cameras": cameras,
+                                     "schedule": {"capture_hours": list(range(24))}}))
+        runtime = OfflineRuntime(network.WLAN(network.STA_IF))
+        wall = worker.WallClock(runtime, time)
+        state = store_module.empty_state()
+        state["clock_set_day"] = "%04d%02d%02d" % worker.beijing(wall.now_ms() // 1000)[:3]  # 不给相机对时
+        store.save_state(state)
+    except Exception as error:
+        note(WORKER_ITEM, False, "准备出错：" + why(error))
+        return
+    worker.LAST_MINUTE = 60  # 检查时几点都拍；只改这次 F5 里的模块，正式程序不受影响
+
+    def free_bytes():
+        info = os.statvfs("/sd")
+        return info[0] * info[4]
+
+    parts = {"store": store, "lan": lan, "relay": None, "mount": lambda: "OK", "free_bytes": free_bytes,
+             "uplink": None, "plan_path": plan_path, "os": os}
+    cam = worker.CameraWorker(runtime, settings, parts, wall)
+    begin = time.ticks_ms()
+    started = False
+    while time.ticks_diff(time.ticks_ms(), begin) < 180000:
+        cam.step()
+        if probe is not None:
+            try:
+                probe.poll()
+            except Exception:
+                probe.fails += 1
+        if cam.phase != worker.IDLE:
+            started = True
+        elif started or time.ticks_diff(time.ticks_ms(), begin) > 10000:
+            break
+        time.sleep_ms(100)
+    status = cam.status()
+    views = len(BULLETS) + len(DOME_PRESETS)
+    failed = ", ".join(["相机 %s 预置位 %s %s" % (f["camera_no"], f["preset"], f["reason"])
+                        for f in cam.state.get("failures") or []])
+    text = "拍到 %d/%d 张；最长一小步 max_step_ms = %s 毫秒" % (status["pending"], views,
+                                                     num(status["max_step_ms"]))
+    if status["max_step_ms"] > 1000:
+        text += "（超过 1 秒：记下来，正式程序里探头间隔会被拉长这么多）"
+    if failed:
+        text += "；没拍到：" + failed
+    if not started:
+        text += "；没开拍，最后的错误 " + str(status["last_error"])
+    elif cam.phase != worker.IDLE:
+        text += "；3 分钟没拍完，停在 " + cam.phase
+    note(WORKER_ITEM, status["pending"] == views, text)
+
+
 # ---- 小结 ----
 
 
@@ -796,6 +918,8 @@ def main_check():
     cams = Cameras(dahua, store, settings, probe)
     check_dome(cams, settings)
     good = check_run(cams, store)
+    check_unreachable(dahua, settings)
+    check_worker(worker, store_module, lan, settings, probe, card_ok)
     check_probe(probe)
     summary(settings, good, cfg, hw)
 
