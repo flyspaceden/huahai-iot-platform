@@ -85,6 +85,14 @@ class Wlan:
     def __init__(self, address="192.168.1.23", dns="192.168.1.1"):
         self.address = address
         self.dns = dns
+        self.up = True
+
+    def drop(self):
+        self.up = False
+        self.address = self.dns = "0.0.0.0"
+
+    def isconnected(self):
+        return self.up
 
     def ifconfig(self):
         return (self.address, "255.255.255.0", "192.168.1.1", self.dns)
@@ -152,6 +160,44 @@ def test_keep_wifi_default_after_reconnect(fake_board):
     ]
 
 
+def test_keep_wifi_default_ignores_dropped_wifi(fake_board):
+    wlan = Wlan(dns="192.168.1.1")
+    lan = _lan(fake_board)
+    lan.open(wlan)
+    fake_board.events.clear()
+
+    wlan.drop()
+    lan.keep_wifi_default(wlan)
+    assert fake_board.events == []
+
+    wlan.up, wlan.address, wlan.dns = True, "192.168.1.30", "192.168.1.1"
+    lan.keep_wifi_default(wlan)
+    assert fake_board.events == [("set_default", wlan)]
+
+    fake_board.events.clear()
+    wlan.drop()
+    lan.keep_wifi_default(wlan)
+    wlan.up, wlan.address, wlan.dns = True, "192.168.1.30", "192.168.1.254"
+    lan.keep_wifi_default(wlan)
+    assert fake_board.events == [
+        ("ifconfig", ("192.168.50.100", "255.255.255.0", "0.0.0.0", "192.168.1.254")),
+        ("set_default", wlan),
+    ]
+
+
+def test_lan_waits_for_wifi_before_opening(fake_board):
+    wlan = Wlan()
+    wlan.drop()
+    lan = _lan(fake_board)
+    assert lan.open(wlan) == "WIFI_DOWN"
+    assert fake_board.events == []
+
+    wlan.up, wlan.address, wlan.dns = True, "192.168.50.23", "192.168.50.1"
+    assert lan.open(wlan) == "LAN_SUBNET_CLASH"
+    wlan.address, wlan.dns = "192.168.1.23", "192.168.1.1"
+    assert lan.open(wlan) == "UP"
+
+
 def test_lan_failure_waits_ten_minutes_before_retry(fake_board):
     fake_board.lan_error = OSError(5)
     lan = _lan(fake_board)
@@ -190,10 +236,16 @@ class Card:
 
 
 class FakeOs:
-    def __init__(self, mount_error=None, mounted=False):
+    def __init__(self, mount_error=None, mounted=False, stale_until_umount=False):
         self.mount_error = mount_error
         self.mounted = mounted
+        self.stale = stale_until_umount  # 挂载点还占着（卡被拔过），卸掉前 mount 回 EPERM
         self.mounts = []
+        self.umounts = []
+
+    def umount(self, path):
+        self.umounts.append(path)
+        self.stale = False
 
     def statvfs(self, path):
         if path == "/sd" and self.mounted:
@@ -201,6 +253,8 @@ class FakeOs:
         return (4096, 4096, 2000, 1500, 1500, 0, 0, 0, 0, 255)
 
     def mount(self, device, path):
+        if self.stale:
+            raise OSError(1)
         if self.mount_error is not None:
             raise self.mount_error
         self.mounts.append((device.slot, path))
@@ -221,7 +275,7 @@ class SdMachine:
         (FakeOs(), "OK"),
         (FakeOs(mount_error=OSError(19)), "CARD_UNFORMATTED"),
         (FakeOs(mount_error=OSError(116)), "CARD_MISSING"),
-        (FakeOs(mount_error=OSError(1)), "OK"),
+        (FakeOs(mount_error=OSError(1)), "CARD_MISSING"),
     ],
 )
 def test_mount_card_results(os_module, expected):
@@ -231,6 +285,13 @@ def test_mount_card_results(os_module, expected):
 def test_mount_card_ok_mounts_slot_at_sd():
     os_module = FakeOs()
     assert hw.mount_card(SdMachine, os_module) == "OK"
+    assert os_module.mounts == [(hw.SD_SLOT, "/sd")]
+
+
+def test_mount_card_remounts_after_card_was_pulled():
+    os_module = FakeOs(stale_until_umount=True)
+    assert hw.mount_card(SdMachine, os_module) == "OK"
+    assert os_module.umounts == ["/sd"]
     assert os_module.mounts == [(hw.SD_SLOT, "/sd")]
 
 

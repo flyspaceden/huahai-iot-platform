@@ -16,11 +16,24 @@ LAN_RETRY_MS = 600000  # 网口打不开，10 分钟后才再试
 LINK_WAIT_MS = 10000  # 打开后等网线接通最多这么久，由调用方到点用 linked() 再查
 
 _ENODEV = 19  # 卡上没有认得的文件系统（出厂 exFAT）
-_EPERM = 1  # 挂载点已被占用 = 已经挂着
+_EPERM = 1  # 挂载点已被占用
 
 
 def _subnet(address):
     return address.rsplit(".", 1)[0]
+
+
+def _wifi_config(wlan):
+    """WiFi 连着且拿到地址和 DNS 时回 ifconfig()，否则回 None。"""
+    try:
+        if not wlan.isconnected():
+            return None
+        wifi = wlan.ifconfig()
+    except Exception:
+        return None
+    if wifi[0] == "0.0.0.0" or wifi[3] == "0.0.0.0":
+        return None
+    return wifi
 
 
 class Lan:
@@ -37,13 +50,19 @@ class Lan:
         self.opened_ms = None
 
     def open(self, wlan):
-        """上电并配置网口，不等网线接通。回 UP / NO_LINK / LAN_UNAVAILABLE / LAN_SUBNET_CLASH。"""
+        """上电并配置网口，不等网线接通。
+
+        回 UP / NO_LINK / LAN_UNAVAILABLE / LAN_SUBNET_CLASH /
+        WIFI_DOWN（WiFi 没连上：不碰硬件、不计 10 分钟，下次再开）。
+        """
         if self._lan is not None:
             return "UP" if self.linked() else "NO_LINK"
         clock = self._clock
         if self._failed_at is not None and clock.ticks_diff(clock.ticks_ms(), self._failed_at) < LAN_RETRY_MS:
             return "LAN_UNAVAILABLE"
-        wifi = wlan.ifconfig()
+        wifi = _wifi_config(wlan)
+        if wifi is None:
+            return "WIFI_DOWN"  # 没拿到 WiFi 地址就查不了撞网段、也没有 DNS，等下次再开
         if _subnet(wifi[0]) == _subnet(self._address):
             return "LAN_SUBNET_CLASH"
         network = self._network
@@ -66,7 +85,10 @@ class Lan:
         self._lan = lan
         self._dns = wifi[3]
         self.opened_ms = clock.ticks_ms()
-        network.route.set_default(wlan)
+        try:  # noqa: SIM105 - MicroPython 没有 contextlib
+            network.route.set_default(wlan)
+        except Exception:
+            pass  # 每次连平台前 keep_wifi_default 会再定一次
         return "UP" if self.linked() else "NO_LINK"
 
     def linked(self):
@@ -76,7 +98,10 @@ class Lan:
         """每次连平台前调：WiFi 的 DNS 变了就重设网口，再把默认出口定到 WiFi。"""
         if self._lan is None:
             return
-        dns = wlan.ifconfig()[3]
+        wifi = _wifi_config(wlan)
+        if wifi is None:
+            return  # WiFi 没连上：不把 0.0.0.0 写成 DNS，重连后再设
+        dns = wifi[3]
         if dns != self._dns:
             self._lan.ifconfig((self._address, LAN_MASK, "0.0.0.0", dns))
             self._dns = dns
@@ -124,15 +149,28 @@ def mount_card(machine, os_module):
         card = machine.SDCard(slot=SD_SLOT)
     except Exception:
         return "CARD_MISSING"
+    code = _mount(os_module, card)
+    if code == _EPERM:
+        # 挂载点还占着但 statvfs 读不了：卡被拔过或坏了。卸掉再挂一次。
+        try:  # noqa: SIM105 - MicroPython 没有 contextlib
+            os_module.umount(SD_MOUNT)
+        except Exception:
+            pass
+        code = _mount(os_module, card)
+    if code is None:
+        return "OK"
+    if code == _ENODEV:
+        return "CARD_UNFORMATTED"
+    return "CARD_MISSING"
+
+
+def _mount(os_module, card):
+    """挂上回 None，否则回 errno（拿不到时回 -1）。"""
     try:
         os_module.mount(card, SD_MOUNT)
     except OSError as error:
         code = _errno(error)
-        if code == _EPERM:
-            return "OK"
-        if code == _ENODEV:
-            return "CARD_UNFORMATTED"
-        return "CARD_MISSING"
+        return -1 if code is None else code
     except Exception:
-        return "CARD_MISSING"
-    return "OK"
+        return -1
+    return None
