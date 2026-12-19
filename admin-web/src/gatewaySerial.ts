@@ -1,6 +1,7 @@
 // 新盒子受控安装器：固定 REPL 命令，不提供任意脚本输入。
 import { isLegacyEd1, type BoxModel } from './boxModels'
 import { applyWifi, wifiFailure, wifiLines, wifiProblem, WifiRejected, type Wifi, type WifiResult } from './boxWifi'
+import { CAMERA_SCHEMA, cameraFile, cameraProblem, CameraRejected, type CameraSettings } from './boxCamera'
 export type DeviceProbe = { hardware: string; vendor_firmware: string; uname_machine: string; uid: string; free_bytes: number; existing_identity: boolean; main_sha256: string | null; marker: string | null; marker_corrupt: boolean; identity_session: string | null; main_size: number; slot_recovery_required: boolean; slots_initialized: boolean }
 export type InstallFile = { path: string; body_b64: string; size: number; sha256: string }
 export type Installation = { session_id: string; previous_session_id?: string | null; hardware_uid: string; files: InstallFile[]; device_config_b64: string; install_nonce: string; manifest: { target_hardware?: string; allowed_factory_main_sha256?: string[]; package_sha256: string; total_size?: number } }
@@ -100,6 +101,25 @@ def _rewrite(lines, ssid, password):
   raise
  if hasattr(os,'sync'): os.sync()
  os.rename(tmp,'/device_config.py')
+ if hasattr(os,'sync'): os.sync()
+`
+
+// 相机设置：临时文件在盒子上读回、核对指纹、能解析、schema 和键都对才改名；核对不过就删掉临时文件。
+const CAMERA_TMP = '/camera_settings.tmp', CAMERA_PATH = '/camera_settings.json'
+const COMMIT_CAMERA = `import os, json, binascii, hashlib
+def _camera(want, keys):
+ tmp=${q(CAMERA_TMP)}
+ try:
+  with open(tmp,'rb') as f: raw=f.read()
+  if binascii.hexlify(hashlib.sha256(raw).digest()).decode()!=want: raise ValueError()
+  d=json.loads(raw.decode())
+  if type(d) is not dict or d.get('schema')!=${q(CAMERA_SCHEMA)} or sorted(d)!=keys: raise ValueError()
+ except Exception:
+  try: os.remove(tmp)
+  except OSError: pass
+  raise
+ if hasattr(os,'sync'): os.sync()
+ os.rename(tmp,${q(CAMERA_PATH)})
  if hasattr(os,'sync'): os.sync()
 `
 
@@ -346,6 +366,22 @@ ${say(`json.dumps({'uname_machine':u.machine,'vendor_firmware':version,'uid':bin
     if (result !== 'OK') throw new WifiRejected(wifiFailure[result])
     const lines = Object.entries(wifiLines(w)).map(([name, line]) => `${q(name)}:${q(line)}`).join(',')
     await this.ask(`${REWRITE_WIFI}_rewrite({${lines}},${q(w.ssid)},${q(w.password)})\n${say("'DONE'")}`, 'WiFi 没有确认改好，请重新连接盒子后再试。', 20000)
+    await this.close()
+  }
+  /** 把相机设置写进盒子的 /camera_settings.json，写好后重启盒子；密码只经串口，不读回浏览器。 */
+  async writeCameraSettings(s: CameraSettings): Promise<void> {
+    const problem = cameraProblem(s)
+    if (problem) throw new CameraRejected(problem)
+    if (!/HaaS506-ED2/.test(await this.identify())) throw new Error('插着的不是 ED2 盒子，装不了相机。')
+    const mode = await this.ask(NETWORK_MODE + say("(m if m in ('LTE','WIFI') else 'NONE')"))
+    if (mode === 'NONE') throw new Error('这台盒子还没有装过程序，请用“加盒子”安装。')
+    const text = cameraFile(s), bytes = new TextEncoder().encode(text)
+    const keys = JSON.stringify(Object.keys(JSON.parse(text) as object).sort())
+    const failed = '相机设置没有确认写好，请重新连接盒子后再试。'
+    try { await this.write(CAMERA_TMP, bytes) } catch { throw new Error(failed) }
+    await this.ask(`${COMMIT_CAMERA}_camera(${q(await sha256(bytes))},${keys})\n${say("'DONE'")}`, failed, 20000)
+    // 盒子收到就重启，等不到回话：只发出去，不等结果
+    await this.send('import machine\nmachine.reset()\x04')
     await this.close()
   }
   async install(payload: Installation, report: (s: string) => void, { model, wifi }: { model: BoxModel; wifi?: Wifi }) {

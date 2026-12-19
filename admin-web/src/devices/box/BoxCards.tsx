@@ -4,7 +4,7 @@ import { Button } from '../../design'
 import { devicesApi, type BoxDetail, type DeviceAction, type InstallBundle } from '../devices.api'
 import { Line, when } from './Line'
 
-export type BoxDialog = 'move' | 'replace' | 'retire' | 'rename' | 'wifi' | 'upgrade' | 'busParams' | 'report'
+export type BoxDialog = 'move' | 'replace' | 'retire' | 'rename' | 'wifi' | 'camera' | 'upgrade' | 'busParams' | 'report'
 type Props = {
   detail: BoxDetail
   can: (action: DeviceAction) => boolean
@@ -67,6 +67,8 @@ export function BoxSettings({ detail, can, upgrade, onDialog }: Props & { upgrad
       <Line name="名称" action={can('RENAME') && edit('rename', '名称')}>{box.name}</Line>
       {hardware?.network_mode === 'LTE' && <Line name="网络">4G</Line>}
       {hardware?.network_mode === 'WIFI' && can('CHANGE_WIFI') && <Line name="WiFi" action={edit('wifi', ' WiFi')}>{''}</Line>}
+      {/* 相机设置经 USB 写进盒子，只有 ED2 带相机模块 */}
+      {hardware?.code === 'ED2-V1' && can('CHANGE_WIFI') && <Line name="相机设置" action={edit('camera', '相机设置')}>{''}</Line>}
       <Line name="程序" action={upgrade && <Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>升级到 {upgrade}</Button>}>{app?.active_version ?? '—'}{status && <span className="devices-muted">，{status}</span>}</Line>
       <Line name="型号">{hardware?.display_name ?? '—'}</Line>
     </div>

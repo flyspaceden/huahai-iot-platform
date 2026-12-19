@@ -15,6 +15,7 @@ import { useCameraField } from './box/useCameraField'
 import { pendingText } from './box/settingsText'
 import WhyDrawer from './box/WhyDrawer'
 import { actionLabel, canDo, devicesApi, isPlatformStaff, noticeActionLabel, openAccessCheck, openDevice, openInstall, openNewProbe, type BoxChange, type BoxDetail, type DeviceAccess, type DeviceAction, type NextAction, type Notice, type ProbeDetail, type WorkOrder } from './devices.api'
+import { BoxCameraDialog } from './dialogs/BoxCamera'
 import { BoxWifiDialog } from './dialogs/BoxWifi'
 import { BusParamsDialog } from './dialogs/BusParams'
 import { CalibrateDialog } from './dialogs/Calibrate'
@@ -36,7 +37,7 @@ const BoxCameras = lazy(() => import('../fieldCameras/BoxCameras'))
 export type BoxPageProps = { client: FarmClient; org: string; deviceId: string; access: DeviceAccess }
 
 const DIALOGS: Record<BoxDialog | ProbeDialog, ComponentType<BoxDialogProps>> = {
-  move: MoveBoxDialog, replace: ReplaceBoxDialog, retire: RetireBoxDialog, rename: RenameDialog, wifi: BoxWifiDialog, upgrade: UpgradeDialog, busParams: BusParamsDialog, report: ReportDialog,
+  move: MoveBoxDialog, replace: ReplaceBoxDialog, retire: RetireBoxDialog, rename: RenameDialog, wifi: BoxWifiDialog, camera: BoxCameraDialog, upgrade: UpgradeDialog, busParams: BusParamsDialog, report: ReportDialog,
   calibrate: CalibrateDialog, address: ChangeAddressDialog, moveProbe: MoveProbeDialog, removeProbe: RemoveProbeDialog,
 }
 type Panel = 'why' | 'check' | { dialog: BoxDialog | ProbeDialog; probe?: ProbeDetail; order?: WorkOrder }
