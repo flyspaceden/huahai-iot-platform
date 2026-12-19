@@ -7,7 +7,8 @@
 # ruff: noqa: E402, UP031 - 开关放在最前面给人改；盒子上用 % 格式最省事
 
 # ---- 开关（只改这几行）----
-# 卡挂不上、说是新卡（出厂 exFAT）时改成 True 再按 F5：在盒子上格式化成 FAT32，卡上东西全没
+# 脚本说“卡不是 FAT（新卡出厂 exFAT）”时才改成 True 再按 F5：尝试在盒子上格式化，卡上东西全没。
+# 别的挂不上的情况不会格式化；卡上已有 /sd/cam（正式程序的照片）也不会格式化。
 FORMAT_CARD = False
 TRY_OTHER_SLOTS = False  # 卡挂不上时改成 True：再试 slot 0、1，看卡到底在哪个 slot
 BULLETS = ("192.168.50.101", "192.168.50.102")  # 枪机
@@ -165,23 +166,43 @@ def find_mkfs():
     return getattr(fat, "mkfs", None) if fat is not None else None
 
 
+MAC_FORMAT = ("  改用 Mac：卡插 Mac →“磁盘工具”→ 选这张卡 → 抹掉 → 格式选“MS-DOS (FAT)”、"
+              "方案选“主引导记录”→ 插回盒子再按 F5")
+
+
 def format_card(machine, hw):
+    if exists(hw.SD_MOUNT + "/cam"):
+        print("  卡上能看到 " + hw.SD_MOUNT + "/cam（正式程序的照片），不格式化")
+        return "CARD_UNFORMATTED"
     mkfs = find_mkfs()
     if mkfs is None:
-        print("  这个固件没有格式化功能。请把卡取出插到 Mac：")
-        print("  “磁盘工具” → 选这张卡 → 抹掉 → 格式选“MS-DOS (FAT)”、方案选“主引导记录” → 插回盒子再按 F5")
+        print("  这个固件没有格式化功能。")
+        print(MAC_FORMAT)
         return "CARD_UNFORMATTED"
-    print("  正在把卡格式化成 FAT32（64GB 卡要几十秒，别断电）……")
+    print("  尝试在盒子上格式化（64GB 卡可能要几十秒，别断电）……")
     try:
         card = machine.SDCard(slot=hw.SD_SLOT)
         mkfs(card)
         os.mount(card, hw.SD_MOUNT)
     except Exception as error:
-        print("  格式化或挂载出错：" + why(error))
-        print("  改用 Mac：“磁盘工具” → 抹掉 → “MS-DOS (FAT)”、方案“主引导记录”")
+        print("  盒子上格式化或挂载没成功：" + why(error) + "（固件的格式化对 64GB 卡可能做不成）")
+        print(MAC_FORMAT)
         return "CARD_UNFORMATTED"
-    print("  格式化好了。请把顶部 FORMAT_CARD 改回 False")
+    print("  格式化好了、挂上了。请把顶部 FORMAT_CARD 改回 False")
     return "OK"
+
+
+def raw_mount_error(machine, hw):
+    """直接挂一次，拿原始 errno 给人看。挂上了回 None。"""
+    try:
+        card = machine.SDCard(slot=hw.SD_SLOT)
+    except Exception as error:
+        return "建 SDCard(slot=" + str(hw.SD_SLOT) + ") 出错 " + why(error)
+    try:
+        os.mount(card, hw.SD_MOUNT)
+    except Exception as error:
+        return "os.mount 出错 " + why(error)
+    return None
 
 
 def try_other_slots(machine, hw):
@@ -208,21 +229,30 @@ def check_card(hw):
     except Exception as error:
         code = "CARD_MISSING"
         print("  挂卡出错：" + why(error))
-    if code != "OK" and FORMAT_CARD:
+    if code == "CARD_UNFORMATTED" and FORMAT_CARD:
         code = format_card(machine, hw)
+        if code != "OK":
+            note("TF 卡挂载", False, "slot " + str(hw.SD_SLOT) + "：卡不是 FAT，盒子上没格式化成（见上）")
+            return False
     elif code == "CARD_UNFORMATTED":
         note("TF 卡挂载", False, "slot " + str(hw.SD_SLOT) + " 有卡，但不是 FAT（新卡出厂是 exFAT）。"
-             "把顶部 FORMAT_CARD 改成 True 再按 F5，会在盒子上格式化成 FAT32（卡上东西全没）")
+             "把顶部 FORMAT_CARD 改成 True 再按 F5，会尝试在盒子上格式化（卡上东西全没）；不成就照提示用 Mac")
         return False
     elif FORMAT_CARD:
-        print("  卡不需要格式化，没有格式化。请把顶部 FORMAT_CARD 改回 False")
+        print("  只有卡被认成“不是 FAT”时才格式化，这次没有格式化。请把顶部 FORMAT_CARD 改回 False")
+    if code != "OK":
+        detail = raw_mount_error(machine, hw)
+        if detail is None:
+            code = "OK"  # 再挂一次挂上了
+        else:
+            print("  slot " + str(hw.SD_SLOT) + "：" + detail)
     if code != "OK":
         if TRY_OTHER_SLOTS and try_other_slots(machine, hw) is not None:
             note("TF 卡挂载", False, "卡在别的 slot 上（见上），正式程序现在找不到它")
             return False
         note("TF 卡挂载", False, "slot " + str(hw.SD_SLOT) + "：" + code
-             + "（没插好或卡坏；想看卡在不在别的 slot，把 TRY_OTHER_SLOTS 改成 True；"
-             "确定插好了、是新卡，也可以把 FORMAT_CARD 改成 True 试着格式化）")
+             + "（错误见上）。查卡有没有插好，或取出到 Mac 上看能不能读；"
+             "想看卡在不在别的 slot，把 TRY_OTHER_SLOTS 改成 True")
         return False
     try:
         info = os.statvfs(hw.SD_MOUNT)
@@ -354,6 +384,54 @@ class Probe:
             self.fails += 1
 
 
+class _RecordedSocket:
+    """包一层真 socket：记下相机回答的第一行（状态行），别的原样转交。"""
+
+    def __init__(self, real, owner):
+        self._real = real
+        self._owner = owner
+        self._head = b""
+        self._done = False
+
+    def settimeout(self, value):
+        return self._real.settimeout(value)
+
+    def connect(self, address):
+        return self._real.connect(address)
+
+    def sendall(self, data):
+        return self._real.sendall(data)
+
+    def recv(self, size):
+        part = self._real.recv(size)
+        if not self._done and part:
+            self._head = (self._head + part)[:256]
+            end = self._head.find(b"\r\n")
+            if end >= 0 or len(self._head) >= 256:
+                self._done = True
+                line = self._head[:end] if end >= 0 else self._head
+                try:
+                    self._owner.status = line.decode()
+                except Exception:
+                    self._owner.status = repr(line)
+        return part
+
+    def close(self):
+        return self._real.close()
+
+
+class StatusSocket:
+    """当作 socket 模块交给 Command：最后一次相机回答的状态行存在 status。"""
+
+    def __init__(self):
+        import socket
+        self._socket = socket
+        self.status = None
+
+    def socket(self, *args):
+        return _RecordedSocket(self._socket.socket(*args), self)
+
+
 class Cameras:
     def __init__(self, dahua, store, settings, probe):
         self.dahua = dahua
@@ -362,6 +440,7 @@ class Cameras:
         self.password = settings["password"]
         self.probe = probe
         self.locked = []
+        self.recorder = None
         self.max_step = 0
         self.index = 0
 
@@ -392,13 +471,15 @@ class Cameras:
     def _lock(self, address, reason):
         if reason == "AUTH_FAILED" and address not in self.locked:
             self.locked.append(address)
-            print("  " + address + " 密码不对：这台不再试（大华连错几次会锁账号）。在后台“相机设置”改对再跑")
+            print("  " + address + " 密码不对：这台不再试（大华连错几次会锁账号）。在后台“相机设置”改对再跑；"
+                  "密码错时不要反复按 F5")
 
     def move(self, address, preset):
         if address in self.locked:
             return "AUTH_FAILED"
         path = self.dahua.preset_path(preset)
-        result = self._run(self.dahua.Command(address, self.user, self.password, path, time))
+        self.recorder = StatusSocket()
+        result = self._run(self.dahua.Command(address, self.user, self.password, path, time, self.recorder))
         self._lock(address, result)
         return result
 
@@ -478,8 +559,12 @@ def check_dome(cams, settings):
         begin = time.ticks_ms()
         moved = cams.move(DOME, preset)
         if moved != "OK":
-            print("  预置位 " + str(preset) + "：转动没成功 " + moved
-                  + ("（相机不认这个转预置位请求，或没设这个预置位）" if moved == "TIMEOUT" else ""))
+            status = cams.recorder.status if cams.recorder is not None else None
+            hint = ""
+            if status and (" 404" in status or " 400" in status or " 501" in status):
+                hint = "（相机说不认这个请求，SD4425 的转预置位写法可能不同）"
+            print("  预置位 %d：转动没成功 %s，用时 %s ms，相机最后回：%s%s" % (
+                preset, moved, num(time.ticks_diff(time.ticks_ms(), begin)), status or "没收到状态行", hint))
             shots.append(None)
             if moved in ("UNREACHABLE", "AUTH_FAILED"):
                 break
@@ -574,18 +659,28 @@ def check_size(good):
         note("照片大小", None, "没有照片")
         return
     small = []
+    unknown = []
     parts = []
     for address in sorted(set([a for _, a, _ in good])):
         mine = [s for _, a, s in good if a == address]
         size = median([s["size"] for s in mine])
         width = median([s["width"] for s in mine])
         height = median([s["height"] for s in mine])
+        if not width or not height:
+            unknown.append(address)
+            parts.append("%s 宽高读不到、%s 字节" % (address, num(size)))
+            if size < SMALL_BYTES:
+                small.append(address)
+            continue
         parts.append("%s %d×%d、%s 字节" % (address, width, height, num(size)))
         if size < SMALL_BYTES or not (2400 <= width <= 2720 and 1350 <= height <= 1560):
             small.append(address)
     text = "典型：" + "；".join(parts)
     if small:
         text += "。照片偏小：" + "、".join(small) + " 在相机网页里把抓图设成 400 万像素、画质中档，再跑一次"
+    if unknown:
+        text += ("。宽高读不到：" + "、".join(unknown)
+                 + "（照片开头 64KB 里没找到尺寸段，照样能传，平台会自己算）")
     note("照片大小", not small, text)
 
 
@@ -619,24 +714,28 @@ def check_sha(store, good):
          "cd 到卡里的 camcheck 文件夹，运行 shasum -a 256 -c sha256.txt" % (len(picked), same))
 
 
+PROBE_ITEM = "相机不卡读数循环（脚本自测）"
+
+
 def check_probe(probe):
     if probe is None:
-        note("探头间隔", None, "PROBE_BUS=0 或 485 打不开，没测" if not PROBE_BUS else "485 打不开，没测")
+        note(PROBE_ITEM, None, "PROBE_BUS=0，没测" if not PROBE_BUS else "485 打不开，没测")
         return
     ran = time.ticks_diff(time.ticks_ms(), probe.started) // 1000
     if probe.reads < 2 and probe.fails == 0:
-        note("探头间隔", None, "拍照只跑了 %d 秒，探头读到 %d 次，不够判断：把 PHOTOS 调大再跑" % (
+        note(PROBE_ITEM, None, "拍照只跑了 %d 秒，探头读到 %d 次，不够判断：把 PHOTOS 调大再跑" % (
             ran, probe.reads))
         return
     if probe.reads < 2:
-        note("探头间隔", False, "探头只读到 %d 次、失败 %d 次：查接线、地址 %d、波特率 %d" % (
+        note(PROBE_ITEM, False, "探头只读到 %d 次、失败 %d 次：查接线、地址 %d、波特率 %d" % (
             probe.reads, probe.fails, PROBE_ADDRESS, PROBE_BAUD))
         return
     longest = max(probe.gaps)
     limit = PROBE_EVERY_S * 1000 + 1000
-    note("探头间隔", longest <= limit,
-         "边拍照边读，读到 %d 次、失败 %d 次，最长间隔 %.1f 秒（要 ≤ %d 秒）" % (
-        probe.reads, probe.fails, longest / 1000, limit // 1000))
+    note(PROBE_ITEM, longest <= limit,
+         "脚本自己的循环里边拍照边读，读到 %d 次、失败 %d 次，最长间隔 %.1f 秒（要 ≤ %d 秒）。"
+         "这不是正式调度；正式程序的探头间隔在上传联调时看平台读数" % (
+             probe.reads, probe.fails, longest / 1000, limit // 1000))
 
 
 # ---- 小结 ----
@@ -659,6 +758,7 @@ def summary(settings, good, cfg, hw):
     has_key = type(key) is str and len(key) == 64
     print("  设备钥匙：" + ("有（不显示）" if has_key else "没找到，先装好 device_config.py"))
     print("  TF 卡 slot：" + str(hw.SD_SLOT) + "；设置 dome_relay=" + str(settings["dome_relay"]).lower())
+    print("  正式程序的探头间隔：冷重启后，一轮拍照期间看平台上探头读数间隔，最长 ≤ 31 秒")
     print("  改过相机设置要冷重启才生效：后台“相机设置”写完会自己重启；Thonny 按 F5 不算")
     print("  检查完按复位键或拔插电，让正式程序跑起来。卡上 " + CHECK_ROOT + " 是检查用的照片，可以删掉")
 
@@ -684,7 +784,7 @@ def main_check():
     card_ok = check_card(hw)
     lan = open_lan(hw, settings, cfg)
     if lan is None:
-        note("探头间隔", None, "网口没开、没拍照，不测")
+        note(PROBE_ITEM, None, "网口没开、没拍照，不测")
         summary(settings, [], cfg, hw)
         return
     try:

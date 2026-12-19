@@ -15,7 +15,7 @@
 - **协议一个字节都不能和平台不同**：签名、请求头、路径、请求体字段、重试规则全照第 1 期计划约定 B、C。盒子用的“上传专用钥匙”= `HMAC-SHA256(设备钥匙 32 字节, b"camera-upload")`，设备钥匙取 `device_config.CONTROL_KEY_HEX`。不在盒子里存任何别的钥匙。
 - **相机密码只在盒子上**：只存在 `/camera_settings.json`；不进平台、仓库、日志、报错文字、MQTT、浏览器存储；盒子打印状态时不打印它。
 - **密码错只试一次**：大华连错几次会锁账号。某台相机认证失败一次，这台就停止再要照片，每轮只上报 `AUTH_FAILED`，直到设置文件内容变了（重新写过密码）。
-- **相机模块只进 ED2 的包**。ED1 的包必须仍 ≤ 131072 字节（今天 130940，只剩 132）；ED2 的包 ≤ 262144（今天 140103）。单个文件（压缩后）≤ 65536。`network_runtime.py` **不改**（ED1 也带它）；`application.py` 只允许本计划 Task 6 那一处改动。
+- **相机模块只进 ED2 的包**。ED1 的包必须仍 ≤ 131072 字节（12-18 基线 130940，只剩 132）；ED2 的包 ≤ 262144（12-18 基线 140103）。单个文件（压缩后）≤ 65536。`network_runtime.py` **不改**（ED1 也带它）；`application.py` 只允许本计划 Task 6 那一处改动。
 - **没对上网络时间就不拍、不上报**（时间错了会写进改不回来的表）。时间可信 = 和 `network_runtime.Runtime` 同一个判断：`runtime.last_sync_ms` 不为空且距今不到 `CLOCK_TRUST_MS`。
 - **相机模块出任何错都不能拖累读探头**：`SerialGroup.step()` 里相机那一段的异常全部接住，只记错误码；不能让程序试运行判失败而退回旧版。
 - **不碰没装相机的 ED2**：盒子上没有 `/camera_settings.json` 就不建相机模块、不开网口、不动 DO 和 TF 卡，行为和今天一样。
@@ -218,7 +218,7 @@ def test_state_roundtrip_survives_torn_write(store):
     # save_state 后留下一个残缺的 state.json.tmp → load_state 仍读到上次完整的
 ```
 
-- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen pytest tests/test_ed2_camera_store.py -q`，期望 FAIL（模块不存在）
+- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen --extra dev pytest tests/test_ed2_camera_store.py -q`，期望 FAIL（模块不存在）
 
 - [ ] **Step 3: 写 `camera_store.py`** — 每段写入后不 `sync`，只在 `commit` 和 `save_state` 改名前后各 `os.sync()`（有就调）。`ensure_space` 只按目录名删整天，不逐个 `stat`。错误类 `CardError(OSError)` 只设 `reason_code` 属性，不调 `__init__`。
 
@@ -259,7 +259,7 @@ def test_truncated_or_refused(fake_camera):
     # connect 抛 OSError → ("FAIL", "UNREACHABLE")；> 3,000,000 字节 → ("FAIL", "TOO_LARGE")
 ```
 
-- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen pytest tests/test_ed2_camera_dahua.py -q`
+- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen --extra dev pytest tests/test_ed2_camera_dahua.py -q`
 
 - [ ] **Step 3: 写 `camera_dahua.py`** — 照 `ed2_check_6_camera.py` 的 `ask_camera` / `login_line` 写法，改成能分段：socket 连上后 `settimeout(0.05)`，`step` 里循环 `recv(4096)` 直到时间片用完；头部超过 8192 字节算 `TIMEOUT`。宽高只在已收到的前 64KB 里找一次。
 
@@ -298,7 +298,7 @@ def test_relay_unknown_pin_is_inert(fake_board):
     # DO_PINS[1] 是 None → known 为假，on() 不碰任何 Pin；给测试补一个引脚后 on/off 改电平
 ```
 
-- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen pytest tests/test_ed2_camera_hw.py -q`
+- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen --extra dev pytest tests/test_ed2_camera_hw.py -q`
 
 - [ ] **Step 3: 写 `camera_hw.py`** — 等网线接通最多 10 秒用“到点再查”，不在 `open()` 里死等（`open()` 只做上电和配置，`linked()` 另查）。
 
@@ -342,7 +342,7 @@ def test_classify_table():
     # (401,"BAD_SIGNATURE")、(403,…)、(502,None)、(0,None)→LATER
 ```
 
-- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen pytest tests/test_ed2_camera_uplink.py -q`
+- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen --extra dev pytest tests/test_ed2_camera_uplink.py -q`
 
 - [ ] **Step 3: 写 `camera_uplink.py`** — 请求只用校验过的 ASCII 拼；通行证只放请求头、不进任何日志和错误码。回答头 ≤4096 字节、体 ≤16KB，超了算 `LATER`。
 
@@ -359,7 +359,7 @@ def test_classify_table():
 - Test: `tests/test_ed2_camera_worker.py`
 
 **Interfaces:**
-- Consumes: Task 1 `CardStore`、Task 2 `Snapshot` / `command` / `preset_path` / `clock_path`、Task 3 `Lan` / `Relay` / `mount_card`、Task 4 `Uplink` / `classify` / `Refused`
+- Consumes: Task 1 `CardStore`、Task 2 `Snapshot` / `Command` / `preset_path` / `clock_path`、Task 3 `Lan` / `Relay` / `mount_card`、Task 4 `Uplink` / `classify` / `Refused`
 - Produces:
   - `load_settings(text: str) -> dict`（约定 A；不合格抛 `CameraError("CAMERA_SETTINGS_INVALID")`）
   - `attach(runtime, settings_path="/camera_settings.json", parts=None) -> CameraWorker | None`（没有设置文件回 `None`；`parts` 给测试注入假的存储、网口、继电器、相机、上传）
@@ -394,7 +394,7 @@ def test_step_respects_budget(orchard):
     # 一轮跑下来，任意一次 step 用时 ≤ 300ms + 一次连接（假时钟量）
 ```
 
-- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen pytest tests/test_ed2_camera_worker.py -q`
+- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen --extra dev pytest tests/test_ed2_camera_worker.py -q`
 
 - [ ] **Step 3: 写 `camera_worker.py`** — 一个小状态机：`IDLE → (RELAY_ON) → SHOOT(目标i) / PRESET_MOVE / PRESET_WAIT / DOME_WAIT → RELAY_OFF → IDLE`；上传是另一条独立的线：`IDLE → CLAIM → PUT(j) → …`。每次 `step` 先推拍照（不在等待中时），时间片还有剩就推上传。上传失败按约定 F 退避；`RESYNC` 时把 `runtime.sync_due_ms` 设成现在。认证锁存 `state.json.auth_locked`，值是设置版本。清单缓存读写 `/ed1/state/camera-plan.json`。
 
@@ -432,11 +432,11 @@ def test_camera_files_only_in_ed2_package():
     # ED2 包含 5 个 camera_*.py，总大小 ≤ 262144、每个 ≤ 65536；ED1 包不含任何 camera_*，总大小 ≤ 131072
 ```
 
-- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen pytest tests/test_ed2_multi_bus.py tests/test_ed1_v2_bundle.py -q`
+- [ ] **Step 2: 跑测试确认失败** — `uv run --frozen --extra dev pytest tests/test_ed2_multi_bus.py tests/test_ed1_v2_bundle.py -q`
 
 - [ ] **Step 3: 改 4 个文件** — 相机放在本路探头读完、返回事件之前调用，用 `try/except Exception` 包住。`application.py` 除这个实参外一个字节都不动。
 
-- [ ] **Step 4: 跑测试确认通过，并量包** — 同上命令 PASS；再跑 `uv run --frozen python scripts/build_ed1_v2_bundle.py <临时目录> --version 2.3.0-ed2 --target-hardware ED2-V1 --vendor-firmware 0.1.1 --config-template config.v2.example.py` 和 ED1 的同一条（`--target-hardware ED1-V2 --vendor-firmware 2.1.6`），把两个 `TOTAL_SIZE` 写进提交说明。`uv run --frozen pytest tests/test_ed2_*.py tests/test_ed1_v2_*.py tests/test_box_*.py -q` 全过（ED1 断言不放宽）。
+- [ ] **Step 4: 跑测试确认通过，并量包** — 同上命令 PASS；再跑 `uv run --frozen python scripts/build_ed1_v2_bundle.py <临时目录> --version 2.3.0-ed2 --target-hardware ED2-V1 --vendor-firmware 0.1.1 --config-template config.v2.example.py` 和 ED1 的同一条（`--target-hardware ED1-V2 --vendor-firmware 2.1.6`），把两个 `TOTAL_SIZE` 写进提交说明。`uv run --frozen --extra dev pytest tests/test_ed2_*.py tests/test_ed1_v2_*.py tests/test_box_*.py -q` 全过（ED1 断言不放宽）。
 
 - [ ] **Step 5: 提交** — `git add` 上面 6 个文件；`feat(firmware): 相机模块接进 ED2 主循环和程序包`
 
@@ -505,7 +505,7 @@ test('camera action only shows for ED2 boxes', () => {
 **Files:**
 - Create: `docs/plans/ORCHARD_CAMERA_PHASE1B_ACCEPTANCE_20261218.md`
 
-- [ ] **Step 1: 本机全量** — `uv run --frozen pytest tests --ignore=tests/farm -q`（对照 `scripts/ci/known_failures.txt`）；`cd admin-web && npx vitest run && npm run typecheck`。结果写进验收记录。
+- [ ] **Step 1: 本机全量** — `uv run --frozen --extra dev pytest tests --ignore=tests/farm -q`（对照 `scripts/ci/known_failures.txt`）；`cd admin-web && npx vitest run && npm run typecheck`。结果写进验收记录。
 
 - [ ] **Step 2: 打候选包** — Task 6 那条 ED2 打包命令，输出到 `release/`（不进 git），记下 `MANIFEST_SHA256` 和大小。
 
@@ -513,12 +513,12 @@ test('camera action only shows for ED2 boxes', () => {
 
 | 项 | 通过标准 |
 |---|---|
-| TF 卡挂载 | `/sd` 挂上，能写读删；剩余空间约 58GB 以上。挂不上：报 slot 号和错误。卡是新卡、出厂 exFAT：检查脚本顶部开关 `FORMAT_CARD = False`，用户改成 `True` 才在盒子上格式化成 FAT32（固件没有格式化功能时，改为在 Mac“磁盘工具”里抹掉成“MS-DOS (FAT)”、方案选“主引导记录”） |
+| TF 卡挂载 | `/sd` 挂上，能写读删；剩余空间约 58GB 以上。挂不上：报 slot 号和错误。卡是新卡、出厂 exFAT：检查脚本顶部开关 `FORMAT_CARD = False`，用户改成 `True` 才**尝试**在盒子上格式化（只在卡被认成“不是 FAT”时才做；卡上已有 `/sd/cam` 就拒绝；固件没有格式化功能、或格式化失败——官方 MicroPython 的格式化对 64GB 卡可能做不成 FAT32——就改在 Mac“磁盘工具”里抹掉成“MS-DOS (FAT)”、方案选“主引导记录”）。其他挂不上的情况一律不格式化 |
 | 球机 | 一直通电（插交换机）；转 3 个预置位，每个都拍到、画面不同 |
 | 连续 100 张不重启 | 3 台（2 枪机 + 球机）轮流取 100 张，全部完整；每张打印宽、高、字节数；剩余内存不持续下降 |
 | 边收边写卡、边算指纹 | 卡上文件的 sha256 和收的时候算的一致（100 张抽 10 张在电脑上复算） |
 | 照片大小 | 如果宽高不是 2560×1440 左右、或每张不到 200KB：在相机网页里把抓图设成 400 万像素、画质中档，再跑一次 |
-| 探头间隔 | 接一只土壤探头（30 秒一次）同时拍照，最长间隔 ≤ 31 秒 |
+| 相机不卡读数循环（脚本自测） | 接一只土壤探头，脚本在自己的循环里每 30 秒读一次、同时拍照，最长间隔 ≤ 31 秒。这不是正式调度，正式的探头间隔在第 4 步验 |
 
 - [ ] **Step 4: 上传联调（要用户先同意，见“需要你定的”第 5 条）** — 前提：后台登记了这台盒子的相机和视角。这台盒子的上传专用钥匙第 1 期上线时已装好。
 
@@ -530,6 +530,7 @@ test('camera action only shows for ED2 boxes', () => {
 | 拍到一半拔电 | 重新上电后只补拍没拍的；后台这一轮没有重复照片 |
 | 传到一半拔电 | 重新上电后补传；后台没有重复照片 |
 | 断 WiFi 一小时 | 照拍照存；恢复后从旧到新补齐 |
+| 探头间隔（正式程序） | 冷重启后，一轮拍照期间看平台上这台盒子探头的读数间隔，最长 ≤ 31 秒 |
 | 密码故意填错一次 | 这台只被请求 1 次，后台显示“认证失败”；改回正确密码后恢复 |
 
 - [ ] **Step 5: 写验收记录并提交** — 照第 1 期验收记录的格式：做了什么、结果、没做的。`git add docs/plans/ORCHARD_CAMERA_PHASE1B_ACCEPTANCE_20261218.md`；`docs(camera): 第1B期本机和实物验收记录`
