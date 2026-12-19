@@ -794,13 +794,11 @@ class CameraWorker:
         if self.put is None and self._passed(self.plan_due):
             self._fetch_plan()
             return
-        lan = self.lan
         if self.queue:
             if self.put is None:
-                lan.keep_wifi_default(self.runtime.wlan)
+                self.lan.keep_wifi_default(self.runtime.wlan)
             self._put_step(start)
             return
-        lan.keep_wifi_default(self.runtime.wlan)
         self._claim()
 
     def _back_off(self, code=None):
@@ -841,6 +839,8 @@ class CameraWorker:
         if not batch and not failures:
             self.split_left = 0
             return
+        # 真要连平台才定出口：空闲时每圈都改默认出口会搅乱 MQTT 等别的连接
+        self.lan.keep_wifi_default(self.runtime.wlan)
         items = [{key: info.get(key) for key in ITEM_FIELDS} for _photo, info in batch]
         answer = None
         for attempt in (0, 1):

@@ -186,6 +186,7 @@ class Lan:
     def __init__(self, runtime):
         self.runtime = runtime
         self.up = False
+        self.keeps = 0  # keep_wifi_default 被调了几次（真的会改默认出口）
 
     def open(self, wlan):
         if not self.up and not self.runtime.network_connected:
@@ -194,7 +195,7 @@ class Lan:
         return "UP"
 
     def keep_wifi_default(self, wlan):
-        pass
+        self.keeps += 1
 
 
 class Put:
@@ -622,3 +623,13 @@ def test_card_error_round_not_reshot_after_remount(orchard, monkeypatch):
             if item["round_at"] == round_11}
     assert shot == {(1, None), (2, None)} and not shot & reported
     assert len(orchard.platform.received) == 15 and len(orchard.platform.failures) == 11
+
+
+def test_idle_never_touches_default_route(orchard):
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:00")  # 10 点不拍
+    orchard.run(worker, at("10:00") + 100)  # 第一圈取清单（连平台前定一次出口）
+    assert orchard.platform.plans == 1
+    orchard.lan.keeps = 0
+    orchard.run(worker, at("10:00") + 100 + 1000 * 100)  # 空闲 1000 圈
+    assert orchard.lan.keeps == 0 and orchard.platform.claims == []
