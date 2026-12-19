@@ -1,0 +1,252 @@
+"""ED2 相机硬件：打开网口、保持 WiFi 为默认出口、继电器、TF 卡挂载。"""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+FIRMWARE = Path(__file__).resolve().parents[1] / "firmware/ed1_v2"
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location("ed2_camera_hw_test_" + name, FIRMWARE / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+hw = load("camera_hw")
+
+
+class Board:
+    """假 machine、network、时钟；每次调用按先后记进 events。"""
+
+    def __init__(self):
+        self.events = []
+        self.ms = 0
+        self.lan_error = None
+        self.linked = True
+        board = self
+
+        class Pin:
+            OUT = "out"
+
+            def __init__(self, number, mode=None, value=None):
+                self.number = number
+                board.events.append(("pin", number, value))
+
+            def value(self, level):
+                board.events.append(("pin", self.number, level))
+
+        class LAN:
+            def __init__(self, **options):
+                if board.lan_error is not None:
+                    raise board.lan_error
+                board.events.append(("LAN", {k: getattr(v, "number", v) for k, v in options.items()}))
+
+            def ifconfig(self, values):
+                board.events.append(("ifconfig", values))
+
+            def active(self, on):
+                board.events.append(("active", on))
+
+            def isconnected(self):
+                return board.linked
+
+        class Route:
+            @staticmethod
+            def set_default(nic):
+                board.events.append(("set_default", nic))
+
+        class Machine:
+            pass
+
+        class Network:
+            PHY_CH182 = "CH182"
+
+        Machine.Pin = Pin
+        Network.LAN = LAN
+        Network.route = Route
+        self.machine = Machine
+        self.network = Network
+
+    def ticks_ms(self):
+        return self.ms
+
+    def ticks_diff(self, a, b):
+        return a - b
+
+    def sleep_ms(self, ms):
+        self.events.append(("sleep", ms))
+        self.ms += ms
+
+
+class Wlan:
+    def __init__(self, address="192.168.1.23", dns="192.168.1.1"):
+        self.address = address
+        self.dns = dns
+
+    def ifconfig(self):
+        return (self.address, "255.255.255.0", "192.168.1.1", self.dns)
+
+
+@pytest.fixture
+def fake_board():
+    return Board()
+
+
+def _lan(board):
+    return hw.Lan(board.network, board.machine, board, "192.168.50.100")
+
+
+def test_lan_open_sequence(fake_board):
+    wlan = Wlan()
+    assert _lan(fake_board).open(wlan) == "UP"
+
+    events = fake_board.events
+    assert ("pin", 40, 0) not in events
+    assert events[:3] == [("pin", 40, 1), ("pin", 14, 1), ("pin", 16, 0)]
+    assert events[3][0] == "sleep" and events[3][1] >= 10
+    assert events[4] == ("pin", 16, 1)
+    assert events[5][0] == "sleep"
+    lan = events.index(next(e for e in events if e[0] == "LAN"))
+    assert events[lan][1] == {"mdc": 11, "mdio": 10, "power": None, "phy_type": "CH182", "phy_addr": 1}
+    assert events[lan + 1:] == [
+        ("ifconfig", ("192.168.50.100", "255.255.255.0", "0.0.0.0", "192.168.1.1")),
+        ("active", True),
+        ("set_default", wlan),
+    ]
+
+
+def test_lan_reports_no_link_without_waiting(fake_board):
+    fake_board.linked = False
+    lan = _lan(fake_board)
+    assert lan.open(Wlan()) == "NO_LINK"
+    assert not lan.linked()
+    fake_board.linked = True
+    assert lan.linked()
+
+
+def test_lan_refuses_wifi_subnet(fake_board):
+    lan = _lan(fake_board)
+    assert lan.open(Wlan(address="192.168.50.23")) == "LAN_SUBNET_CLASH"
+    assert not any(e[0] == "LAN" for e in fake_board.events)
+    assert not any(e[0] == "pin" for e in fake_board.events)
+
+
+def test_keep_wifi_default_after_reconnect(fake_board):
+    wlan = Wlan(dns="192.168.1.1")
+    lan = _lan(fake_board)
+    lan.open(wlan)
+    fake_board.events.clear()
+
+    lan.keep_wifi_default(wlan)
+    assert fake_board.events == [("set_default", wlan)]
+
+    fake_board.events.clear()
+    wlan.dns = "192.168.1.254"
+    lan.keep_wifi_default(wlan)
+    assert fake_board.events == [
+        ("ifconfig", ("192.168.50.100", "255.255.255.0", "0.0.0.0", "192.168.1.254")),
+        ("set_default", wlan),
+    ]
+
+
+def test_lan_failure_waits_ten_minutes_before_retry(fake_board):
+    fake_board.lan_error = OSError(5)
+    lan = _lan(fake_board)
+    assert lan.open(Wlan()) == "LAN_UNAVAILABLE"
+    fake_board.lan_error = None
+    fake_board.events.clear()
+
+    fake_board.ms += hw.LAN_RETRY_MS - 1
+    assert lan.open(Wlan()) == "LAN_UNAVAILABLE"
+    assert fake_board.events == []
+
+    fake_board.ms += 1
+    assert lan.open(Wlan()) == "UP"
+
+
+def test_relay_unknown_pin_is_inert(fake_board):
+    relay = hw.Relay(fake_board.machine, 1)
+    assert hw.DO_PINS[1] is None
+    assert not relay.known
+    relay.on()
+    relay.off()
+    assert fake_board.events == []
+
+    relay = hw.Relay(fake_board.machine, 1, pins={1: 21, 2: None})
+    assert relay.known
+    assert fake_board.events[-1] == ("pin", 21, 0)
+    fake_board.events.clear()
+    relay.on()
+    relay.off()
+    assert fake_board.events == [("pin", 21, 1), ("pin", 21, 0)]
+
+
+class Card:
+    def __init__(self, slot):
+        self.slot = slot
+
+
+class FakeOs:
+    def __init__(self, mount_error=None, mounted=False):
+        self.mount_error = mount_error
+        self.mounted = mounted
+        self.mounts = []
+
+    def statvfs(self, path):
+        if path == "/sd" and self.mounted:
+            return (32768, 32768, 1900000, 1800000, 1800000, 0, 0, 0, 0, 255)
+        return (4096, 4096, 2000, 1500, 1500, 0, 0, 0, 0, 255)
+
+    def mount(self, device, path):
+        if self.mount_error is not None:
+            raise self.mount_error
+        self.mounts.append((device.slot, path))
+
+
+class SdMachine:
+    made = 0
+
+    @classmethod
+    def SDCard(cls, slot):
+        cls.made += 1
+        return Card(slot)
+
+
+@pytest.mark.parametrize(
+    "os_module, expected",
+    [
+        (FakeOs(), "OK"),
+        (FakeOs(mount_error=OSError(19)), "CARD_UNFORMATTED"),
+        (FakeOs(mount_error=OSError(116)), "CARD_MISSING"),
+        (FakeOs(mount_error=OSError(1)), "OK"),
+    ],
+)
+def test_mount_card_results(os_module, expected):
+    assert hw.mount_card(SdMachine, os_module) == expected
+
+
+def test_mount_card_ok_mounts_slot_at_sd():
+    os_module = FakeOs()
+    assert hw.mount_card(SdMachine, os_module) == "OK"
+    assert os_module.mounts == [(hw.SD_SLOT, "/sd")]
+
+
+def test_mount_card_already_mounted_skips_hardware():
+    class NoCard:
+        @staticmethod
+        def SDCard(slot):
+            raise AssertionError("不该再建 SDCard")
+
+    assert hw.mount_card(NoCard, FakeOs(mounted=True)) == "OK"
+
+
+def test_mount_card_missing_when_sdcard_cannot_be_made():
+    class NoSlot:
+        @staticmethod
+        def SDCard(slot):
+            raise OSError(19)
+
+    assert hw.mount_card(NoSlot, FakeOs()) == "CARD_MISSING"
