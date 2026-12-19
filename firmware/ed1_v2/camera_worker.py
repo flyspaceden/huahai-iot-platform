@@ -317,6 +317,7 @@ class CameraWorker:
         self.lan_open = False
         self.lan_try = None
         self.state_loaded = False
+        self.max_step_ms = 0  # 这次开机 step 最长用了多少毫秒（实物上看主循环被卡多久）
 
     # ---- 对外 ----
 
@@ -327,6 +328,7 @@ class CameraWorker:
             "pending": self.pending_count,
             "last_error": self.last_error,
             "last_photo": self.last_photo,
+            "max_step_ms": self.max_step_ms,
         }
 
     def step(self, now_ms=None):
@@ -344,6 +346,9 @@ class CameraWorker:
         except Exception as error:
             self.last_error = _code(error)
             self._drop_put()
+        spent = self._elapsed(start)
+        if spent > self.max_step_ms:
+            self.max_step_ms = spent
 
     # ---- 小工具 ----
 

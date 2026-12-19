@@ -24,6 +24,9 @@ MAX_CLAIM_BYTES = 64 * 1024
 MAX_BATCH = 20
 MAX_PHOTO_BYTES = 3000000
 IO_TIMEOUT_MS = HTTP_TIMEOUT_MS  # 每次读或写最多等这么久；整张图不设总时限
+PEEK_MS = 20  # 发完照片后每一小步只探这么久，看回答到了没有
+# 收不到东西时的错误号：EAGAIN（含 macOS 的 35）、ETIMEDOUT（各移植 110 / 116）
+_WAIT_ERRNO = (11, 35, 110, 116)
 
 DROP = "DROP"
 CONTENT = "CONTENT"
@@ -143,9 +146,10 @@ def _quiet_close(stream):
         pass
 
 
-def _read_response(stream):
-    """读状态行、头和体，返回 (status, body)。头一个字节一个字节读，不多吃体。"""
-    header = bytearray()
+def _read_response(stream, first=b""):
+    """读状态行、头和体，返回 (status, body)。头一个字节一个字节读，不多吃体。
+    ``first`` 是已经探到的回答开头。"""
+    header = bytearray(first)
     while bytes(header[-4:]) != b"\r\n\r\n":
         if len(header) >= MAX_HEADER_BYTES:
             _fail("HTTP_HEADERS_TOO_LARGE")
@@ -198,10 +202,10 @@ def _reason_code(body):
     return reason
 
 
-def _finish(stream):
+def _finish(stream, first=b""):
     """读回答并关流，返回 (status, body)；平台回绝时抛 Refused。"""
     try:
-        status, body = _read_response(stream)
+        status, body = _read_response(stream, first)
     finally:
         _quiet_close(stream)
     if status in (200, 204):
@@ -302,7 +306,8 @@ class Uplink:
 
 class PutJob:
     """一张照片的 PUT，分小步做：第一步建连接发请求头，之后每步在时间片内发若干段，
-    发完的下一步读回答。完成时 ``step`` 回 ``(status, reason)``，没完成回 None。
+    发完以后每步只用 ``PEEK_MS`` 探回答的第一个字节，没到就让出（平台要收完、存盘、写库才回答），
+    从发完起 ``IO_TIMEOUT_MS`` 还没到算 HTTP_TIMEOUT。完成时 ``step`` 回 ``(status, reason)``，没完成回 None。
     网络出错回 ``(0, None)``，盒子自己的错误码在 ``code``。卡读出错原样抛给调用方（流已关）。"""
 
     def __init__(self, uplink, head, size):
@@ -313,6 +318,7 @@ class PutJob:
         self.stream = None
         self.result = None
         self.code = None
+        self.waiting = None
 
     def _done(self, status, reason, code=None):
         if self.stream is not None:
@@ -326,6 +332,23 @@ class PutJob:
     def abort(self):
         if self.result is None:
             self._done(0, None, "CAMERA_PUT_ABORTED")
+
+    def _peek(self, now_ms):
+        """回答的第一个字节；还没到回 None（等太久时已经 _done 成 HTTP_TIMEOUT）。"""
+        if self.waiting is None:
+            self.waiting = now_ms()
+        poll = getattr(self.stream, "poll_byte", None)
+        if poll is None:
+            return b""  # 不会探的流：照旧阻塞读
+        first = poll(PEEK_MS)
+        if first is not None:
+            return first
+        elapsed = now_ms() - self.waiting
+        if elapsed < 0:
+            self.waiting = now_ms()  # 刚对过时、墙上时间往回跳：重新计
+        elif elapsed > IO_TIMEOUT_MS:
+            self._done(0, None, "HTTP_TIMEOUT")
+        return None
 
     def step(self, read_chunk, budget_ms):
         if self.result is not None:
@@ -342,8 +365,11 @@ class PutJob:
                 self.stream.write_all(self.head)
                 return None
             if self.sent >= self.size:
+                first = self._peek(now_ms)
+                if first is None:
+                    return self.result
                 try:
-                    status, _body = _finish(self.stream)
+                    status, _body = _finish(self.stream, first)
                 except Refused as error:
                     self.stream = None
                     return self._done(error.status, error.reason, error.code)
@@ -399,6 +425,22 @@ class _Stream:
                 _fail("HTTP_CONNECTION_LOST")
             data.extend(value)
         return bytes(data)
+
+    def poll_byte(self, timeout_ms):
+        """最多等 ``timeout_ms`` 读 1 个字节；没到回 None（不算错），连接断了抛错。"""
+        self.timeout_socket.settimeout(timeout_ms / 1000)
+        try:
+            value = self.sock.read(1)
+        except OSError as error:
+            code = error.args[0] if error.args else None
+            if code in _WAIT_ERRNO or type(error).__name__ in ("timeout", "TimeoutError", "SSLWantReadError"):
+                return None
+            raise
+        if value is None:
+            return None
+        if not value:
+            _fail("HTTP_CONNECTION_LOST")
+        return bytes(value)
 
     def write_all(self, data):
         offset = 0

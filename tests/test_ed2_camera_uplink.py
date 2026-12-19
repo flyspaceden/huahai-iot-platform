@@ -281,3 +281,76 @@ def test_connector_verifies_certificate_for_fixed_host():
     assert stream.read_exact(4) == b"HTTP"
     host = network_runtime.HTTPS_HOST
     assert ("connect", (host, 443)) in calls and ("ca", "isrgrootx1.pem") in calls and ("wrap", host) in calls
+
+
+class SlowStream(FakeStream):
+    """平台收完照片还在处理：前几次探回答都没到。第一个字节到之前不许阻塞读。"""
+
+    def __init__(self, answer, silent_polls):
+        super().__init__(answer)
+        self.silent = silent_polls
+        self.polls = []
+        self.ready = False
+
+    def poll_byte(self, timeout_ms):
+        self.polls.append(timeout_ms)
+        if self.silent > 0:
+            self.silent -= 1
+            return None
+        self.ready = True
+        return super().read_exact(1)
+
+    def read_exact(self, size):
+        assert self.ready, "发完照片后阻塞等回答"
+        return super().read_exact(size)
+
+
+def test_put_waits_for_answer_without_blocking():
+    stream = SlowStream(b"HTTP/1.1 204 No Content\r\n\r\n", silent_polls=5)
+    box = uplink.Uplink(NODE, uplink.upload_key(CONTROL_KEY), Clock(), None, lambda: stream)
+    job = box.start_put(UPLOAD_ID, GRANT, 10)
+    results = [job.step(lambda size: b"x" * size, 300) for _ in range(8)]
+    assert results == [None] * 7 + [(204, None)]
+    assert len(stream.polls) == 6 and max(stream.polls) <= 50
+    assert stream.closed
+
+
+def test_put_answer_wait_keeps_overall_deadline():
+    stream = SlowStream(b"", silent_polls=10**6)
+    clock = Clock()
+    box = uplink.Uplink(NODE, uplink.upload_key(CONTROL_KEY), clock, None, lambda: stream)
+    job = box.start_put(UPLOAD_ID, GRANT, 10)
+    assert job.step(lambda size: b"x" * size, 300) is None  # 建连接、发头
+    assert job.step(lambda size: b"x" * size, 300) is None  # 发完照片
+    assert job.step(lambda size: b"x" * size, 300) is None  # 开始等回答
+    clock.value += uplink.IO_TIMEOUT_MS
+    assert job.step(lambda size: b"x" * size, 300) is None
+    clock.value += 1
+    assert job.step(lambda size: b"x" * size, 300) == (0, None)
+    assert job.code == "HTTP_TIMEOUT" and stream.closed
+
+
+def test_stream_poll_byte_returns_none_until_answer_arrives():
+    class Sock:
+        def __init__(self, reads):
+            self.reads = list(reads)
+            self.timeouts = []
+
+        def settimeout(self, value):
+            self.timeouts.append(value)
+
+        def read(self, size):
+            value = self.reads.pop(0)
+            if isinstance(value, BaseException):
+                raise value
+            return value
+
+    clock = type("Clock", (), {"ticks_ms": lambda self: 0, "ticks_diff": lambda self, a, b: a - b,
+                               "sleep_ms": lambda self, ms: None})()
+    sock = Sock([None, TimeoutError("timed out"), OSError(110), OSError(11), b"H", b""])
+    stream = uplink._Stream(sock, sock, clock)
+    assert [stream.poll_byte(20) for _ in range(5)] == [None, None, None, None, b"H"]
+    assert max(sock.timeouts) <= 0.05
+    with pytest.raises(uplink.Refused) as caught:
+        stream.poll_byte(20)
+    assert caught.value.code == "HTTP_CONNECTION_LOST"

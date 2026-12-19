@@ -506,6 +506,7 @@ def test_step_respects_budget(orchard):
     assert len(orchard.platform.received) == 13
     # 300 毫秒时间片 + 一次连接（和平台建 TLS）；假相机每收一段 5 毫秒，最多超一段
     assert max(orchard.durations) <= worker_module.STEP_BUDGET_MS + TLS_MS + 5
+    assert worker.status()["max_step_ms"] == max(orchard.durations)  # 实物上看的就是这个数
 
 
 def test_put_later_twice_reclaims_with_fresh_grant(orchard):
