@@ -431,3 +431,100 @@ it('权限变了：提示重新读取，读过以后恢复', async () => {
   fireEvent.click(button('重新读取')!)
   await waitFor(() => expect(button('重新读取')).toBeNull())
 })
+
+describe('相机卡片', () => {
+  const cameraBox = (cameras: unknown[] = []) => ({ gateway_id: ids.box, name: '中间杆盒子', auth_status: 'ACTIVE', schedule: null, cameras, rounds_today: [] })
+  const section = (cameras: unknown[] = []) => ({ unit: {}, can_edit: true, boxes: [{ gateway_id: ids.otherBox, name: '别的盒子', auth_status: 'ACTIVE', schedule: null, cameras: [], rounds_today: [] }, cameraBox(cameras)], views: [], sample_trees: [] })
+  const field = (unit_id: string, name: string, status = 'ACTIVE') => ({ unit_id, name, unit_type: 'FIELD', status })
+  const editor = () => deviceAccess(['gateway:create', 'sensor:create'], [...FARM_CODES, 'structure.unit.read', 'structure.unit.update'])
+  const reader = () => deviceAccess(['gateway:create', 'sensor:create'], [...FARM_CODES, 'structure.unit.read'])
+  const onField = () => boxDetail({ unit: { ...boxDetail().unit!, unit_type: 'FIELD', name: '一号地' } })
+  const cameraReads = () => request.mock.calls.filter(([path, method = 'GET']) => method === 'GET' && String(path).endsWith('/cameras')).length
+  const FARM_CODES = ['repairs.report', 'collection.read', 'collection.deploy', 'collection.transfer']
+  /** routes：路径结尾 → 回答（写入在前面加“POST ”）；其余照旧。 */
+  function answer(routes: Record<string, () => unknown>) {
+    const before = request.getMockImplementation()!
+    request.mockImplementation(async (path: string, method = 'GET', body?: unknown) => {
+      const hit = Object.keys(routes).find(key => key.startsWith('POST ') ? method === 'POST' && path.endsWith(key.slice(5)) : method === 'GET' && path.endsWith(key))
+      return hit ? routes[hit]() : before(path, method, body)
+    })
+  }
+  const card = () => screen.queryByRole('region', { name: '相机' })
+
+  it('盒子在地块上：列出这台的相机、标出掉线；登记时盒子定成这台', async () => {
+    detail = boxDetail({ unit: { ...boxDetail().unit!, unit_type: 'FIELD', name: '一号地' } })
+    answer({ [`/units/${ids.unit}/cameras`]: () => section([
+      { camera_id: 'c1', slot_no: 1, kind: 'BULLET', model: '示例枪机', lan_address: '192.168.50.101', status: 'ACTIVE', version: 1, last_photo_at: null, offline: false },
+      { camera_id: 'c2', slot_no: 2, kind: 'PTZ', model: '示例球机', lan_address: '192.168.50.105', status: 'ACTIVE', version: 1, last_photo_at: null, offline: true },
+    ]), [`POST /units/${ids.unit}/cameras`]: () => ({}) })
+    await open(editor())
+    expect(await screen.findByText('1号 枪机')).toBeInTheDocument()
+    const region = within(card()!)
+    expect(region.getByText('192.168.50.101')).toBeInTheDocument()
+    expect(within(region.getByText('2号 球机').parentElement!).getByText('掉线')).toBeInTheDocument()
+    expect(request.mock.calls.some(([path]) => String(path).includes('/bases/'))).toBe(false)
+    fireEvent.click(region.getByRole('button', { name: '登记相机' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '登记相机' }))
+    const pickBox = dialog.getByRole('combobox', { name: '盒子' })
+    expect(pickBox).toHaveValue(ids.box)
+    expect(pickBox).toBeDisabled()
+    expect(dialog.getByRole('combobox', { name: '相机编号' })).toHaveValue('3')
+    const reads = () => request.mock.calls.filter(([path, method = 'GET']) => method === 'GET' && String(path).endsWith('/cameras')).length
+    const first = reads()
+    fireEvent.change(dialog.getByRole('textbox', { name: '型号' }), { target: { value: '示例枪机' } })
+    fireEvent.change(dialog.getByRole('textbox', { name: '局域网地址' }), { target: { value: '192.168.50.103' } })
+    fireEvent.click(dialog.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '登记相机' })).toBeNull())
+    const post = request.mock.calls.find(([, method]) => method === 'POST')!
+    expect(post[2]).toMatchObject({ gateway_id: ids.box, slot_no: 3, kind: 'BULLET', lan_address: '192.168.50.103' })
+    await waitFor(() => expect(reads()).toBe(first + 1))
+  })
+
+  it('盒子在塘上、基地有地块：用基地第一块在用地块取；没有相机时只有按钮和一句话；没权限不给按钮', async () => {
+    answer({
+      [`/bases/${ids.station}`]: () => ({ units: [field('f2', '2号地'), field('f0', '0号地', 'INACTIVE'), field('f1', '1号地'), { unit_id: ids.unit, name: '1 号塘', unit_type: 'POND', status: 'ACTIVE' }] }),
+      '/units/f1/cameras': () => section(),
+    })
+    const view = await open(editor())
+    expect(await screen.findByText('还没有登记相机')).toBeInTheDocument()
+    expect(within(card()!).getByRole('button', { name: '登记相机' })).toBeInTheDocument()
+    view.unmount()
+    await open(reader())
+    expect(await screen.findByText('还没有登记相机')).toBeInTheDocument()
+    expect(within(card()!).queryByRole('button', { name: '登记相机' })).toBeNull()
+  })
+
+  it('只有塘的基地：没有相机卡片，也不取相机', async () => {
+    answer({ [`/bases/${ids.station}`]: () => ({ units: [{ unit_id: ids.unit, name: '1 号塘', unit_type: 'POND', status: 'ACTIVE' }] }) })
+    await open(editor())
+    await waitFor(() => expect(request.mock.calls.some(([path]) => String(path).includes('/bases/'))).toBe(true))
+    await act(async () => {})
+    expect(card()).toBeNull()
+    expect(request.mock.calls.some(([path]) => String(path).endsWith('/cameras'))).toBe(false)
+  })
+
+  it('没有地块读权限：不挂相机卡片，也不取相机', async () => {
+    detail = onField()
+    await open(ownerAccess())
+    await act(async () => {})
+    expect(card()).toBeNull()
+    expect(cameraReads()).toBe(0)
+  })
+
+  it('读相机回 403：整张卡不显示，不当错误', async () => {
+    detail = onField()
+    answer({ [`/units/${ids.unit}/cameras`]: () => { throw failure('SCOPE_FORBIDDEN', 403) } })
+    await open(editor())
+    await waitFor(() => expect(cameraReads()).toBe(1))
+    await waitFor(() => expect(card()).toBeNull())
+    expect(screen.queryByText('相机没有读取成功')).toBeNull()
+  })
+
+  it('平台停了接入的盒子：相机照常列出，不给登记', async () => {
+    detail = { ...onField(), box: boxInfo('ACCESS_STOPPED', { device_id: ids.box, gateway_id: ids.box }) }
+    answer({ [`/units/${ids.unit}/cameras`]: () => section([{ camera_id: 'c1', slot_no: 1, kind: 'BULLET', model: null, lan_address: '192.168.50.101', status: 'ACTIVE', version: 1, last_photo_at: null, offline: false }]) })
+    await open(editor())
+    expect(await screen.findByText('1号 枪机')).toBeInTheDocument()
+    expect(within(card()!).queryByRole('button', { name: '登记相机' })).toBeNull()
+  })
+})

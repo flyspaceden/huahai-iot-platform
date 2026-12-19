@@ -144,3 +144,4 @@
   .device-list-order__what { grid-column: 1; }
   .device-list-order__end { grid-column: 2; grid-row: 1; }
 }
+.box-cameras-shell { padding: 0 var(--sp-20) var(--sp-16); }

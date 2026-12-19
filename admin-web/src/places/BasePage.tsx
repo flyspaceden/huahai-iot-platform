@@ -37,8 +37,6 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   const [base, setBase] = useState<BaseDetail | null>(null)
   const [problem, setProblem] = useState<'' | 'missing' | 'stale' | { message: string }>('')
   const [panel, setPanel] = useState<Panel | null>(null)
-  /** 从“更多”打开摄像头的次数：还没有相机时也显示这一段，每点一次滚过去一次。 */
-  const [cameraFocus, setCameraFocus] = useState(0)
   const ticket = useRef(0)
   /** 重读这个基地；只有最后一次读的结果写到页面上，早先迟到的不盖掉新的。 */
   const read = useCallback(async () => {
@@ -75,15 +73,18 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   const kinds = (['POND', 'FIELD'] as const).filter(kind => units[kind].length)
   // 可以看摄像头的地块：在用的，加上已停用但还有视角对着的
   const cameraFields = units.FIELD.filter(unit => unit.status === 'ACTIVE' || unit.has_cameras)
-  const canOpenCameras = active && base.cameras === 0 && base.whole_station && permissions.has('structure.unit.update') && units.FIELD.some(unit => unit.status === 'ACTIVE')
+  // 摄像头一段：有过相机就显示；还没有时，基地在用、有在用的地块、又有盒子也显示，好直接登记。平台没有这个功能（null）不显示
+  // 看不到设备（boxes 为 null）但能登记的也显示：没有盒子时登记表自己会提示
+  const hasBoxes = base.units.some(unit => !!unit.boxes?.length) || !!base.station_boxes?.length
+    || permissions.has('structure.unit.update') && base.station_boxes === null && base.units.every(unit => unit.boxes === null)
+  const showCameras = cameraFields.length > 0 && base.cameras != null && (base.cameras > 0 || active && hasBoxes && units.FIELD.some(unit => unit.status === 'ACTIVE'))
   const located = base.latitude != null && base.longitude != null
 
-  const items: Array<{ label: string; panel: Panel | 'cameras' | 'add-weather'; danger?: boolean }> = !active ? [] : [
+  const items: Array<{ label: string; panel: Panel | 'add-weather'; danger?: boolean }> = !active ? [] : [
     ...(canEditBase ? [{ label: '名称和位置', panel: 'location' as const }] : []),
     ...(canCreate && kinds.length === 1 ? (['POND', 'FIELD'] as const).filter(kind => kind !== kinds[0]).map(kind => ({ label: KINDS[kind].create, panel: { create: kind } })) : []),
     ...(can('ADD_PROBE') ? [{ label: '加气象站', panel: 'add-weather' as const }] : []),
     ...(canSeeWeather ? [{ label: '气象站', panel: 'weather' as const }] : []),
-    ...(canOpenCameras ? [{ label: '摄像头', panel: 'cameras' as const }] : []),
     ...(canEditBase && located ? [{ label: '卫星监测范围', panel: 'range' as const }] : []),
     ...(base.whole_station && (permissions.has('structure.group.create') || permissions.has('structure.group.update')) ? [{ label: '分组', panel: 'groups' as const }] : []),
     ...(canEditBase ? [{ label: '停用基地', panel: 'stop' as const, danger: true }] : []),
@@ -120,7 +121,7 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
       {address && <span>{address}</span>}
       {!located && <span className="places-head-line">还没有地图位置{active && canEditBase && <Button variant="text" size="sm" onClick={() => setPanel('location')}>去选</Button>}</span>}
       {!active && <span className="places-head-line"><Pill>{neverEnabled ? '还没启用' : '已停用'}</Pill></span>}
-    </>} actions={active ? items.length > 0 && <MoreMenu items={items.map(item => ({ ...item, onSelect: () => { if (item.panel === 'cameras') setCameraFocus(value => value + 1); else if (item.panel === 'add-weather') openInstall('add-weather', { station_id: stationId }); else setPanel(item.panel) } }))} />
+    </>} actions={active ? items.length > 0 && <MoreMenu items={items.map(item => ({ ...item, onSelect: () => { if (item.panel === 'add-weather') openInstall('add-weather', { station_id: stationId }); else setPanel(item.panel) } }))} />
       : canEditBase && <EnableBase base={base} label={neverEnabled ? '再试一次' : '恢复'} read={read} onSaved={changed} />} />
     {problem === 'stale' && <p role="status" className="places-notice">已保存，最新内容没有读出来。<Button variant="text" size="sm" onClick={changed}>重新读取</Button></p>}
     {!kinds.length && (canCreate ? <div className="places-first">
@@ -135,8 +136,8 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
       {weather.length > 0 || alone.length > 0 ? <ul className="places-rows">{alone.map(box => <li key={box.gateway_id} className="places-station"><div className="places-unit__name"><strong>{box.name ?? '盒子'}</strong></div>
         <BoxLine unit={{ name: box.name ?? '盒子' }} box={box} named={false} page={boxPage(box.gateway_id)} stationId={stationId} can={can} onTroubleshoot={() => openAccessCheck(box)} /></li>)}{weather.map(item => <WeatherRow key={item.device_id} item={item} page={boxPage(item.gateway_id)} />)}</ul> : <div className="places-rows places-weather"><Pill>已设置</Pill>{canSeeWeather && <Button variant="text" size="sm" aria-label="查看气象站" onClick={() => setPanel('weather')}>查看</Button>}</div>}
     </section>}
-    {cameraFields.length > 0 && ((base.cameras ?? 0) > 0 || canOpenCameras && cameraFocus > 0) && <CamerasBoundary><Suspense fallback={<CamerasShell><Loading compact /></CamerasShell>}>
-      <BaseCameras client={client} company={org.id} units={cameraFields} canEdit={active && permissions.has('structure.unit.update')} focus={cameraFocus} />
+    {showCameras && <CamerasBoundary><Suspense fallback={<CamerasShell><Loading compact /></CamerasShell>}>
+      <BaseCameras client={client} company={org.id} units={cameraFields} canEdit={active && permissions.has('structure.unit.update')} />
     </Suspense></CamerasBoundary>}
 
     {panel === 'location' && <BaseDrawer base={base} org={org} reread={read} onSaved={saved} onClose={close} />}

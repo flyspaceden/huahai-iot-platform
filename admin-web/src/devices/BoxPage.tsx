@@ -1,5 +1,5 @@
-// 盒子页：一句话和按钮、提示条、探头、位置、设置、记录、技术详情。状态和该做什么都由后端给，每次改完重读。
-import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react'
+// 盒子页：一句话和按钮、提示条、探头、相机、位置、设置、记录、技术详情。状态和该做什么都由后端给，每次改完重读。
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import type { FarmClient } from '../api/farm'
 import { useUnsavedGuard } from '../companySelection'
 import { Button, EmptyState, ErrorState, Loading, PageHeader, Pill } from '../design'
@@ -11,6 +11,7 @@ import BoxTechnical from './box/BoxTechnical'
 import CheckInstall from './box/CheckInstall'
 import { when } from './box/Line'
 import ProbeRows, { type ProbeDialog } from './box/ProbeRows'
+import { useCameraField } from './box/useCameraField'
 import { pendingText } from './box/settingsText'
 import WhyDrawer from './box/WhyDrawer'
 import { actionLabel, canDo, devicesApi, isPlatformStaff, noticeActionLabel, openAccessCheck, openDevice, openInstall, openNewProbe, type BoxChange, type BoxDetail, type DeviceAccess, type DeviceAction, type NextAction, type Notice, type ProbeDetail, type WorkOrder } from './devices.api'
@@ -29,6 +30,8 @@ import { RetireBoxDialog } from './dialogs/RetireBox'
 import { UpgradeDialog } from './dialogs/Upgrade'
 import { stateTone } from './stateTone'
 import { useAutoRefresh } from './useAutoRefresh'
+
+const BoxCameras = lazy(() => import('../fieldCameras/BoxCameras'))
 
 export type BoxPageProps = { client: FarmClient; org: string; deviceId: string; access: DeviceAccess }
 
@@ -83,6 +86,8 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     reread().then(fresh => { if (fresh.settings.app && APP_SETTLED.includes(fresh.settings.app.status)) setMessage(old => old?.upgrade ? null : old) }, () => {})
   })
   const allowUpgrade = !!detail?.unit && canDo(access, org, 'UPGRADE')
+  // 看不到地块的人（如没登记在这家公司的平台人员）不挂相机卡片
+  const cameraField = useCameraField(client, org, access.farm.has('structure.unit.read') ? detail : null)
 
   const fromOrders = new URLSearchParams(window.location.search).get('device_view') === 'orders'
   const back = <Button variant="text" className="devices-back" aria-label={fromOrders ? '返回维修单' : '返回设备列表'} onClick={() => openDevice(null)}>‹ {fromOrders ? '维修单' : '设备'}</Button>
@@ -143,6 +148,9 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
           {detail.probes.length ? <ProbeRows detail={detail} can={can} placed={placed} opened={opened} onToggle={id => setOpened(old => old === id ? null : id)} read={read} reading={reading} onRead={readNow} onReading={setReading}
             onDialog={open} onSaved={saved} /> : <p className="box-empty">还没有探头</p>}
         </section>
+        {cameraField && <CamerasBoundary><Suspense fallback={<CamerasShell><Loading compact /></CamerasShell>}>
+          <BoxCameras client={client} company={org} unitId={cameraField} gatewayId={box.gateway_id} canEdit={!scrapped && box.state !== 'ACCESS_STOPPED' && station.status === 'ACTIVE' && access.farm.has('structure.unit.update')} />
+        </Suspense></CamerasBoundary>}
         <BoxRecords detail={detail} onCheck={detail.scope === 'COMPANY' && can('REVIEW') ? act.REVIEW : undefined} />
       </div>
       <div><Side client={client} org={org} detail={detail} can={can} placed={placed} staff={isPlatformStaff(access)} allowUpgrade={allowUpgrade && placed} reread={reread} onDialog={open} onSaved={saved} /></div>
@@ -153,6 +161,17 @@ export function BoxPage({ client, org, deviceId, access }: BoxPageProps) {
     {Dialog && typeof panel === 'object' && panel && <Dialog client={client} org={org} detail={detail} order={panel.order} onClose={close} onDone={saved}
       probe={panel.probe && (detail.probes.find(probe => probe.device_id === panel.probe!.device_id) ?? panel.probe)} />}
   </section></BoxPondProvider>
+}
+
+const CamerasShell = ({ children }: { children: ReactNode }) => <section className="box-card" aria-label="相机"><header><h2>相机</h2></header><div className="box-cameras-shell">{children}</div></section>
+
+/** 相机卡片没下载下来或显示出错时只影响这张卡片。lazy 会记住下载失败，所以只能重新加载页面。 */
+class CamerasBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    return this.state.failed ? <CamerasShell><ErrorState compact title="相机没有打开" onRetry={() => window.location.reload()} retryLabel="重新加载页面" /></CamerasShell> : this.props.children
+  }
 }
 
 function Once({ run }: { run: () => void }) {

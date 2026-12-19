@@ -1,6 +1,5 @@
 /* 基地页“摄像头”：只用 tokens.css 变量；段头的样子来自 places.css 的 .places-section。 */
-.field-cameras-section h2 { flex: 0 0 auto; scroll-margin-top: var(--sp-24); }
-.field-cameras-section h2:focus { outline: none; }
+.field-cameras-section h2 { flex: 0 0 auto; }
 .field-cameras-section > header > .ds-btn { flex: 0 0 auto; margin-left: auto; }
 /* 标题已经说明选的是什么，标签只留给读屏 */
 .field-cameras-picker { flex: 0 1 240px; }
@@ -49,3 +48,10 @@
 .field-cameras-hours button { min-width: 52px; min-height: var(--control-sm); padding: 0 var(--sp-8); border: 1px solid var(--line-strong); border-radius: var(--r-6); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
 .field-cameras-hours button[aria-pressed="true"] { border-color: var(--accent-strong); background: var(--accent-strong); color: var(--on-accent); }
 .field-cameras-night { display: flex; flex-wrap: wrap; gap: var(--sp-12); }
+
+/* 盒子页“相机”卡片：外框和标题来自 devices.css 的 .box-card */
+.box-cameras { margin: 0; padding: 0 var(--sp-20) var(--sp-8); list-style: none; }
+.box-cameras > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); min-width: 0; padding: var(--sp-12) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.box-cameras > li > span:not(.ds-pill) { color: var(--muted); font-size: var(--fs-13); }
+.box-cameras-state { padding: 0 var(--sp-20) var(--sp-16); }
+@media (max-width: 640px) { .box-cameras, .box-cameras-state { padding-inline: var(--sp-16); } }
