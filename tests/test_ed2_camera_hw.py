@@ -82,9 +82,10 @@ class Board:
 
 
 class Wlan:
-    def __init__(self, address="192.168.1.23", dns="192.168.1.1"):
+    def __init__(self, address="192.168.1.23", dns="192.168.1.1", mask="255.255.255.0"):
         self.address = address
         self.dns = dns
+        self.mask = mask
         self.up = True
 
     def drop(self):
@@ -95,7 +96,7 @@ class Wlan:
         return self.up
 
     def ifconfig(self):
-        return (self.address, "255.255.255.0", "192.168.1.1", self.dns)
+        return (self.address, self.mask, "192.168.1.1", self.dns)
 
 
 @pytest.fixture
@@ -321,3 +322,28 @@ def test_lan_failure_wait_survives_tick_wrap(fake_board):
     fake_board.lan_error = None
     fake_board.ms += (1 << 29) + 1000  # 毫秒计数转过半圈：差值变成负的
     assert lan.open(Wlan()) == "UP"
+
+
+def test_wifi_moving_onto_lan_subnet_closes_lan_until_reboot(fake_board):
+    wlan = Wlan()
+    lan = _lan(fake_board)
+    assert lan.open(wlan) == "UP"
+    fake_board.events.clear()
+
+    wlan.address, wlan.dns = "192.168.50.23", "192.168.50.1"  # 换了个默认 192.168.50.1 的路由器
+    lan.keep_wifi_default(wlan)
+    assert fake_board.events == [("active", False), ("set_default", wlan)]
+    assert not lan.linked()
+
+    fake_board.events.clear()
+    wlan.address, wlan.dns = "192.168.1.23", "192.168.1.1"
+    assert lan.open(wlan) == "LAN_SUBNET_CLASH"  # 换回来也不再开，等重启
+    lan.keep_wifi_default(wlan)
+    assert fake_board.events == []
+
+
+def test_subnet_check_uses_wifi_mask(fake_board):
+    assert _lan(fake_board).open(Wlan(address="192.168.10.5", mask="255.255.0.0")) == "LAN_SUBNET_CLASH"
+    assert not any(e[0] == "LAN" for e in fake_board.events)
+    assert _lan(fake_board).open(Wlan(address="192.168.50.200", mask="255.255.255.128")) == "LAN_SUBNET_CLASH"
+    assert _lan(fake_board).open(Wlan(address="192.168.10.5", mask="0.0.0.0")) == "UP"  # 拿不到掩码按 /24

@@ -19,8 +19,30 @@ _ENODEV = 19  # 卡上没有认得的文件系统（出厂 exFAT）
 _EPERM = 1  # 挂载点已被占用
 
 
-def _subnet(address):
-    return address.rsplit(".", 1)[0]
+def _octets(text):
+    try:
+        parts = [int(part) for part in text.split(".")]
+    except Exception:
+        return None
+    if len(parts) != 4 or any(part < 0 or part > 255 for part in parts):
+        return None
+    return parts
+
+
+def _same_subnet(wifi, address):
+    """WiFi 和网口撞网段没有：用 WiFi 掩码和网口 /24 里较宽的那个比；拿不到 WiFi 掩码按 /24。"""
+    lan_mask = _octets(LAN_MASK)
+    mask = _octets(wifi[1])
+    if mask is None or mask == [0, 0, 0, 0]:
+        mask = lan_mask
+    mine, theirs = _octets(address), _octets(wifi[0])
+    if mine is None or theirs is None:
+        return address.rsplit(".", 1)[0] == wifi[0].rsplit(".", 1)[0]
+    for index in range(4):
+        wide = mask[index] & lan_mask[index]
+        if mine[index] & wide != theirs[index] & wide:
+            return False
+    return True
 
 
 def _wifi_config(wlan):
@@ -47,6 +69,7 @@ class Lan:
         self._lan = None
         self._dns = None
         self._failed_at = None
+        self._clash = False  # 开着时 WiFi 换到同网段：关了网口，这次开机不再开
         self.opened_ms = None
 
     def open(self, wlan):
@@ -57,6 +80,8 @@ class Lan:
         """
         if self._lan is not None:
             return "UP" if self.linked() else "NO_LINK"
+        if self._clash:
+            return "LAN_SUBNET_CLASH"
         clock = self._clock
         failed = None if self._failed_at is None else clock.ticks_diff(clock.ticks_ms(), self._failed_at)
         if failed is not None and 0 <= failed < LAN_RETRY_MS:
@@ -64,7 +89,7 @@ class Lan:
         wifi = _wifi_config(wlan)
         if wifi is None:
             return "WIFI_DOWN"  # 没拿到 WiFi 地址就查不了撞网段、也没有 DNS，等下次再开
-        if _subnet(wifi[0]) == _subnet(self._address):
+        if _same_subnet(wifi, self._address):
             return "LAN_SUBNET_CLASH"
         network = self._network
         Pin = self._machine.Pin
@@ -96,17 +121,31 @@ class Lan:
         return self._lan is not None and bool(self._lan.isconnected())
 
     def keep_wifi_default(self, wlan):
-        """每次连平台前调：WiFi 的 DNS 变了就重设网口，再把默认出口定到 WiFi。"""
+        """每次连平台前调：WiFi 的 DNS 变了就重设网口，再把默认出口定到 WiFi。
+
+        WiFi 重连到和网口同一个网段（换了路由器）时关掉网口，回 LAN_SUBNET_CLASH，
+        这次开机不再开：两个口同网段时找地址、连平台都会走错口。
+        """
         if self._lan is None:
-            return
+            return None
         wifi = _wifi_config(wlan)
         if wifi is None:
-            return  # WiFi 没连上：不把 0.0.0.0 写成 DNS，重连后再设
+            return None  # WiFi 没连上：不把 0.0.0.0 写成 DNS，重连后再设
+        if _same_subnet(wifi, self._address):
+            lan, self._lan = self._lan, None
+            self._clash = True
+            try:  # noqa: SIM105 - MicroPython 没有 contextlib
+                lan.active(False)
+            except Exception:
+                pass
+            self._network.route.set_default(wlan)
+            return "LAN_SUBNET_CLASH"
         dns = wifi[3]
         if dns != self._dns:
             self._lan.ifconfig((self._address, LAN_MASK, "0.0.0.0", dns))
             self._dns = dns
         self._network.route.set_default(wlan)
+        return None
 
 
 class Relay:

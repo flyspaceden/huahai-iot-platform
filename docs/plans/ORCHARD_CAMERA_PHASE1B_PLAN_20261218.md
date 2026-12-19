@@ -79,7 +79,7 @@
 |---|---|
 | `user` | 1–32 位可见 ASCII，默认 `admin` |
 | `password` | 8–32 位可见 ASCII |
-| `lan_address` | IPv4，掩码固定 /24；不能和 WiFi 同网段（运行时查，撞了就不开网口，错误码 `LAN_SUBNET_CLASH`） |
+| `lan_address` | IPv4，掩码固定 /24；不能和 WiFi 同网段（运行时查，按 WiFi 掩码和 /24 里较宽的那个比，拿不到 WiFi 掩码按 /24；撞了就不开网口，错误码 `LAN_SUBNET_CLASH`；网口开着时 WiFi 重连到同网段（比如换了路由器）也当场关掉网口，这次开机不再开，重启才再查） |
 | `dome_relay` | `true` = 球机由继电器供电（每轮通电、拍完断电）；`false` = 球机一直通电，不碰 DO、不等开机 |
 | `relay_do` | `dome_relay` 为假时可以不写；为真时必填，1 或 2（盒子上的 DO 通道号）；引脚对应见约定 D |
 | `dome_boot_s` | 0–300，球机通电后等多久再连它；`dome_relay=false` 时可以不写、不用 |
@@ -280,7 +280,7 @@ def test_truncated_or_refused(fake_camera):
 **Interfaces:**
 - Produces:
   - 常量：约定 D 全部（`LAN_PINS`、`SD_SLOT`、`SD_MOUNT = "/sd"`、`DO_PINS`）
-  - `class Lan(network, machine, clock, address)`：`open(wlan) -> str`（回 `"UP"` / `"NO_LINK"` / 原因码 `LAN_UNAVAILABLE` / `LAN_SUBNET_CLASH` / `WIFI_DOWN`；`WIFI_DOWN` = WiFi 没连上、拿不到 DNS，不碰硬件、不算打不开，下次再开；按事实部分的步骤，不碰 40 号脚的电平以外的东西）；`keep_wifi_default(wlan) -> None`（每次连平台前调：`route.set_default(wlan)`，WiFi DNS 变了就重设网口 `ifconfig`）；打不开时 10 分钟后才再试
+  - `class Lan(network, machine, clock, address)`：`open(wlan) -> str`（回 `"UP"` / `"NO_LINK"` / 原因码 `LAN_UNAVAILABLE` / `LAN_SUBNET_CLASH` / `WIFI_DOWN`；`WIFI_DOWN` = WiFi 没连上、拿不到 DNS，不碰硬件、不算打不开，下次再开；按事实部分的步骤，不碰 40 号脚的电平以外的东西）；`keep_wifi_default(wlan) -> None | "LAN_SUBNET_CLASH"`（每次真要连平台前调：`route.set_default(wlan)`，WiFi DNS 变了就重设网口 `ifconfig`；WiFi 换到和网口同网段时关掉网口、回 `LAN_SUBNET_CLASH`，之后 `open` 一直回它直到重启）；打不开时 10 分钟后才再试
   - `class Relay(machine, do_channel)`：`on()`、`off()`、`known` 属性（`DO_PINS` 里是 `None` 时为假，`on/off` 什么都不做）；构造时先 `off()`
   - `mount_card(machine, os_module) -> str`（`"OK"` 或 `CARD_MISSING` / `CARD_UNFORMATTED`；已经挂着就直接 `"OK"`；不在这里格式化）
 - 假 `network`、`machine.Pin`、`os` 记录每次调用和参数。
