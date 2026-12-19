@@ -445,7 +445,7 @@ def test_camera_files_only_in_ed2_package():
 
 **Interfaces:**
 - Produces:
-  - `type CameraSettings = { user: string; password: string; lanAddress: string; domeRelay: boolean; relayDo: 1 | 2; domeBootS: number; presetWaitS: number }`；`DEFAULT_CAMERA`（`admin`、空密码、`192.168.50.100`、`true`、`1`、`90`、`8`）
+  - `type CameraSettings = { user: string; password: string; lanAddress: string; domeRelay: boolean; relayDo: 1 | 2; domeBootS: number; presetWaitS: number }`；`DEFAULT_CAMERA`（`admin`、空密码、`192.168.50.100`、`false`、`1`、`90`、`8`；球机默认一直通电，用户 12-19 现场就是这样）
   - `cameraProblem(s: CameraSettings): string | null`（约定 A 的规则，中文提示）
   - `cameraFile(s: CameraSettings): string`（约定 A 的 JSON，键名照约定 A）
   - `GatewaySerial.writeCameraSettings(s: CameraSettings): Promise<void>`：照 `rewriteWifi` 的做法，先认出插着的就是这台盒子（复用 `BoxWifiDialog` 的 `recognize` / `isSameBox` 逻辑），写 `/camera_settings.tmp` → 在盒子上 `json.loads` 并核对 `schema` 和键 → 改名成 `/camera_settings.json` → `machine.reset()`。
