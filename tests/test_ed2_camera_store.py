@@ -82,12 +82,15 @@ def test_recover_drops_half_written_files(store, tmp_path):
     (root / "tmp/a.part").write_bytes(b"half")
     (root / "q/20261218080000_1_0.jpg").write_bytes(b"no json")
     (root / "q/20261218080000_2_0.json").write_text("{}")
+    (root / "q/20261218070000_3_0.jpg").write_bytes(b"\xff\xd8bad\xff\xd9")
+    (root / "q/20261218070000_3_0.json").write_text("{broken")  # 说明坏了：挪走，不一直挡在 q/
     store.begin_photo().write(b"cut")  # 拍到一半断电
 
     camera_store.CardStore(root=str(root), os_module=os).recover()
 
     assert os.listdir(root / "tmp") == []
     assert sorted(os.listdir(root / "q")) == ["20261218090041_1_0.jpg", "20261218090041_1_0.json"]
+    assert os.listdir(root / "done/20261218") == ["20261218070000_3_0.jpg"]
 
 
 def test_recover_keeps_unsent_photo_when_tries_rewrite_was_cut(store, tmp_path):
@@ -101,6 +104,53 @@ def test_recover_keeps_unsent_photo_when_tries_rewrite_was_cut(store, tmp_path):
     store.recover()
 
     assert store.pending() == [(photo_id, dict(info, tries=1))]
+
+
+class FailingRename:
+    """真的 os，但改名到某个后缀时报卡错。"""
+
+    def __init__(self, suffix):
+        self.suffix = suffix
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+    def rename(self, source, target):
+        if target.endswith(self.suffix):
+            raise OSError(28, "no space")
+        os.rename(source, target)
+
+
+@pytest.mark.parametrize("suffix", [".jpg", ".json"])
+def test_card_failure_raises_card_error_and_leaves_nothing(tmp_path, suffix):
+    root = tmp_path / "cam"
+    store = camera_store.CardStore(root=str(root), os_module=FailingRename(suffix))
+    store.recover()
+    writer = store.begin_photo()
+    writer.write(b"\xff\xd8zz\xff\xd9")
+    with pytest.raises(camera_store.CardError) as caught:
+        writer.commit(meta("2026-12-18T09:00:41+08:00"))
+    assert caught.value.reason_code == "CARD_FULL"
+    assert os.listdir(root / "tmp") == []
+    assert os.listdir(root / "q") == []
+
+
+def test_write_failure_is_card_error_and_abort_cleans_up(store, tmp_path):
+    class FullFile:
+        def write(self, chunk):
+            raise OSError(28, "no space")
+
+        def close(self):
+            raise OSError(5, "card gone")
+
+    writer = store.begin_photo()
+    writer.file.close()
+    writer.file = FullFile()
+    with pytest.raises(camera_store.CardError) as caught:
+        writer.write(b"x")
+    assert caught.value.reason_code == "CARD_FULL"
+    writer.abort()  # 关文件出错也不抛，part 照删
+    assert os.listdir(tmp_path / "cam/tmp") == []
 
 
 def test_mark_sent_moves_to_day_dir_and_space_rule(store, tmp_path):

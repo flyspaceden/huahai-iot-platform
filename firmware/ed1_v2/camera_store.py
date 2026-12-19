@@ -48,23 +48,34 @@ class PhotoWriter:
         self.size = 0
 
     def write(self, chunk):
-        self.file.write(chunk)
+        """写卡失败抛 CardError(CARD_FULL)，和相机那边 socket 的 OSError 分开。"""
+        try:
+            self.file.write(chunk)
+        except OSError:
+            raise _card_error("CARD_FULL") from None
         self.hash.update(chunk)
         self.size += len(chunk)
 
     def _close(self):
-        if self.file is not None:
-            self.file.close()
-            self.file = None
+        file, self.file = self.file, None
+        if file is not None:
+            file.close()
 
     def abort(self):
-        self._close()
+        """出错路径上用：自己不抛错，part 一定删。"""
+        try:  # noqa: SIM105 - MicroPython 没有 contextlib
+            self._close()
+        except OSError:
+            pass
         self.store._remove(self.part_path)
 
     def commit(self, meta):
-        """part -> q/<id>.jpg -> q/<id>.json.tmp -> q/<id>.json。完整性由调用方先核对。"""
+        """part -> q/<id>.jpg -> q/<id>.json.tmp -> q/<id>.json。完整性由调用方先核对。
+
+        任何一步失败：删掉这张留下的所有文件，抛 CardError(CARD_FULL)；
+        调用方记了失败，就不能再有一张照片被开机整理补回来。
+        """
         store = self.store
-        self._close()
         info = dict(meta)
         info["byte_size"] = self.size
         info["sha256"] = binascii.hexlify(self.hash.digest()).decode()
@@ -72,11 +83,18 @@ class PhotoWriter:
             info["tries"] = 0
         photo_id = _photo_id(info)
         try:
+            self._close()
             store._sync()
             store._move(self.part_path, store._q(photo_id, ".jpg"))
             store._write_json(store._q(photo_id, ".json"), info)
         except OSError:
-            store._remove(self.part_path)
+            for path in (
+                self.part_path,
+                store._q(photo_id, ".jpg"),
+                store._q(photo_id, ".json.tmp"),
+                store._q(photo_id, ".json"),
+            ):
+                store._remove(path)
             raise _card_error("CARD_FULL") from None
         return photo_id
 
@@ -180,6 +198,12 @@ class CardStore:
                 continue
             if partner not in names:
                 self._remove(self._path("q", name))
+            elif name.endswith(".json") and self._read_json(self._path("q", name)) is None:
+                # 说明读不出来就领不了单：照片挪进 done/ 留给人看，不在 q/ 里一直挡着
+                try:  # noqa: SIM105 - MicroPython 没有 contextlib
+                    self.mark_sent(name[:-5])
+                except OSError:
+                    pass
 
     # ---- 拍照 ----
 
