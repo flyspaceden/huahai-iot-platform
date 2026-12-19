@@ -58,7 +58,7 @@
 - ED2 专用文件靠 `build_ed1_v2_bundle.py:35` 的 `MODEL_FILES` 只打进 ED2 的包；`main.py:151-169` 的 `_clear_slot_module_cache` 列着要清的模块名。`main.py` 是根目录文件，**不随远程升级更新**；列表里没有新模块名时只是同一次开机里换程序槽可能读到旧模块，首次装不受影响。
 - 盒子主循环 `Application.step()`（`application.py:1597`）每圈先 `scheduler.step(now)` 再联网，`run()` 每圈睡 100 毫秒。ED2 的 `scheduler` 就是 `multi_bus.SerialGroup`（`application.py:1896-1904`），构造时 `runtime` 已经建好。
 - `network_runtime.Runtime` 有 `config`、`node_id`、`wlan`、`network_connected`、`last_sync_ms`、`sync_due_ms`、`ca_file`、`clock`；`VerifiedContext(ca_file=…).wrap_socket(raw, HTTPS_HOST)` 返回带 `read_exact`、`write_all`、`close` 的流，校验证书和域名。现有的 `FixedHTTPSDownloadTransport` 只会 GET、要求有 Content-Length，不能直接用来传照片。
-- 平台收图服务第 1 期 2026-12-17 已上线生产，两层 nginx 已放行 `camera-plan`、`camera-uploads`、`…/content` 三条路由。盒子程序把服务器地址写死为正式域名，所以**上传联调只能连正式平台**；照片表只追加，传上去的测试照片删不掉。
+- 平台收图服务第 1 期 2026-12-17 已上线生产，两层 nginx 已放行 `camera-plan`、`camera-uploads`、`…/content` 三条路由。盒子程序把服务器地址写死为正式域名，所以**上传联调只能连正式平台**；照片表只追加，传上去的测试照片删不掉。装相机的那台 ED2 的上传专用钥匙已在第 1 期上线时装好（正确钥匙过验签、错钥匙 401）。
 - 后台装机网页已有 Web Serial 写盒子的成套做法：`admin-web/src/gatewaySerial.ts`（`rewriteWifi`：临时文件 → 校验 → 改名）、`boxWifi.ts`（输入检查，不进请求和日志）、设备页动作表 `admin-web/src/devices/BoxPage.tsx:39`。**没有填相机密码的地方**，本期新加。
 - 主机测试的写法：`tests/test_ed2_application.py` 的 `load()` 按文件加载盒子模块；整台盒子的假环境在 `tests/box_fakes.py`；收图服务的假仓库在 `tests/farm/test_camera_intake_app.py`。
 
@@ -555,7 +555,7 @@ test('camera action only shows for ED2 boxes', () => {
 2. **`192.168.50.102` 是哪台相机**（另一台枪机，还是别的设备）？正式装时每台枪机要固定一个地址并登记到后台。
 3. **照片分辨率**：现在每张只有 66–93KB。是否按设计稿在相机网页把抓图改成 400 万像素、画质中档（单张约 300–800KB，每月约 1–2GB）？
 4. **TF 卡格式**：64GB 卡如果是 exFAT，盒子读不了，要格式化成 FAT32，卡上原有内容会清空。可以吗？
-5. **上传联调连正式平台**：盒子只会连正式域名，测试照片传上去删不掉（照片表只追加）。是否同意建一个测试用的基地 / 地块（或直接用这片龙眼园）登记台架上的相机来联调？还要同意在服务器上给这台盒子装上传专用钥匙。
+5. **上传联调连正式平台**：盒子只会连正式域名，测试照片传上去删不掉（照片表只追加）。是否同意建一个测试用的基地 / 地块（或直接用这片龙眼园）登记台架上的相机来联调？（这台盒子的上传专用钥匙第 1 期上线时已装好，不用再装。）
 6. ED2 包上限：已在 ED2 接入时定为 256KB 并上线，加相机后估计约 170KB，**不用再定**，这里只是告知。
 
 ## 验证记录
