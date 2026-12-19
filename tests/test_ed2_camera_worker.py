@@ -596,3 +596,28 @@ def test_one_socket_error_only_costs_that_view(orchard):
     failures = failures_of(orchard.platform, ROUND_9)
     assert len(failures) == 1 and failures[0][2] == "TIMEOUT"
     assert len(orchard.platform.received) == 12
+
+
+def test_card_error_round_not_reshot_after_remount(orchard, monkeypatch):
+    real = orchard.store.begin_photo
+    calls = []
+
+    def begin_photo():
+        calls.append(1)
+        if len(calls) == 13 + 3:
+            raise store_module.CardError()  # 11:00 那轮第 3 张开拍前卡出错
+        return real()
+
+    monkeypatch.setattr(orchard.store, "begin_photo", begin_photo)
+    worker = orchard.attach()
+    orchard.run(worker, at("09:10"))
+    orchard.clock.ms = at("11:00")
+    orchard.run(worker, at("11:40"))  # 10 分钟后空闲时重挂卡
+    round_11 = "2026-12-18T11:00:00+08:00"
+    assert len(calls) == 13 + 3
+    reported = {(f[0], f[1]) for f in failures_of(orchard.platform, round_11)}
+    assert len(reported) == 11
+    shot = {(item["camera_no"], item["preset"]) for item in orchard.platform.uploads.values()
+            if item["round_at"] == round_11}
+    assert shot == {(1, None), (2, None)} and not shot & reported
+    assert len(orchard.platform.received) == 15 and len(orchard.platform.failures) == 11

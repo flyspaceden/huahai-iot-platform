@@ -316,6 +316,7 @@ class CameraWorker:
         self.split_left = 0
         self.lan_open = False
         self.lan_try = None
+        self.state_loaded = False
 
     # ---- 对外 ----
 
@@ -396,15 +397,23 @@ class CameraWorker:
             self.last_error = _code(error) if isinstance(error, CardError) else "CARD_FULL"
             return False
         memory = self.state
-        loaded["failures"] = (list(loaded.get("failures") or []) + memory["failures"])[-MAX_FAILURES:]
-        locks = dict(loaded.get("auth_locked") or {})
-        locks.update(memory["auth_locked"])
-        loaded["auth_locked"] = locks
-        if memory.get("round_done") and not loaded.get("round_done"):
-            loaded["round_done"] = memory["round_done"]
+        if self.state_loaded:
+            # 这次开机读过卡：内存里的进度是卡上那份往后接着记的，比卡上的新，整份写回去。
+            # 用卡上的旧进度会让已结束的轮次（报过 CARD_FULL 的）被重拍、报过的失败再报一次。
+            loaded = memory
+        else:
+            loaded["failures"] = (list(loaded.get("failures") or []) + memory["failures"])[-MAX_FAILURES:]
+            locks = dict(loaded.get("auth_locked") or {})
+            locks.update(memory["auth_locked"])
+            loaded["auth_locked"] = locks
+            # ISO 文本按字典序比就是按时间比：新的那个轮次结束记录留下
+            if memory.get("round_done") and memory["round_done"] > (loaded.get("round_done") or ""):
+                loaded["round_done"] = memory["round_done"]
         self.state = loaded
+        self.state_loaded = True
         self.pending_count = sum(1 for n in names if n.endswith(".jpg") and n[:-4] + ".json" in names)
         self.card_ok = True
+        self._save()
         return True
 
     def _load_plan(self):
@@ -468,7 +477,8 @@ class CameraWorker:
             return False
         targets = _targets(plan)
         self.round = {"round_at": round_at, "remaining": [], "dead": {}, "job": None, "writer": None,
-                      "retried": False, "lan_since": None, "until": None, "after": None, "clocks": None}
+                      "retried": False,
+                      "lan_since": None, "need_relay": False, "until": None, "after": None, "clocks": None}
         if not self._ensure_card(True) or not self.store.ensure_space(self.free_bytes):
             if self.card_ok:
                 self.last_error = "CARD_FULL"
@@ -487,13 +497,10 @@ class CameraWorker:
         if not remaining:
             self.phase = NEXT
             return True
-        if self.relay is not None and any(t[1] is not None for t in remaining):
-            self.relay.on()
-            self.round["dome_ready"] = self._later(self.boot_ms)
-            self.round["dome_give_up"] = self._later(self.boot_ms + DOME_GRACE_MS)
-        else:
-            self.round["dome_ready"] = None
-            self.round["dome_give_up"] = None
+        # 继电器等网口通了再合（见 _open_lan）：WiFi 一直不来时不让球机白白通电到 :50
+        self.round["need_relay"] = self.relay is not None and any(t[1] is not None for t in remaining)
+        self.round["dome_ready"] = None
+        self.round["dome_give_up"] = None
         self.phase = LAN
         return True
 
@@ -528,6 +535,11 @@ class CameraWorker:
         if code == "UP" or (code == "NO_LINK" and round_["lan_since"] is not None
                             and self._since(round_["lan_since"], LINK_WAIT_MS)):
             self.phase = NEXT  # 网线还没通也去试：连不上就记 UNREACHABLE
+            if round_["need_relay"]:
+                round_["need_relay"] = False
+                self.relay.on()
+                round_["dome_ready"] = self._later(self.boot_ms)
+                round_["dome_give_up"] = self._later(self.boot_ms + DOME_GRACE_MS)
             return True
         if code == "NO_LINK":
             if round_["lan_since"] is None:
