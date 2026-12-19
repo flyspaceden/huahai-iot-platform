@@ -268,3 +268,37 @@ def test_command_tries_password_once():
     assert (
         dahua.command(ADDRESS, "admin", "example-pass", dahua.preset_path(1), clock, camera) == "UNREACHABLE"
     )
+
+
+@pytest.mark.parametrize(
+    "replies, reason",
+    [
+        ([UNAUTHORIZED, b"HTTP/1.1 403 Forbidden\r\n\r\n"], "AUTH_FAILED"),
+        ([b'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="cam"\r\n\r\n'], "AUTH_FAILED"),
+        ([b"HTTP/1.1 200 OK\r\nX-Pad: " + b"a" * 9000 + b"\r\n\r\n"], "TIMEOUT"),
+    ],
+)
+def test_odd_answers(replies, reason):
+    clock = Clock()
+    camera = Camera(clock, replies)
+    snapshot = dahua.Snapshot(ADDRESS, "admin", "example-pass", Sink(), clock, camera)
+
+    assert run(snapshot, clock) == ("FAIL", reason)
+    assert all("example-pass" not in request for request in camera.requests)
+    if len(replies) == 1:
+        assert len(camera.requests) == 1
+
+
+def test_command_steps_in_slices():
+    clock = Clock()
+    camera = Camera(
+        clock, [UNAUTHORIZED, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"], chunk=8, per_recv=10
+    )
+    job = dahua.Command(ADDRESS, "admin", "example-pass", dahua.preset_path(2), clock, camera)
+    results = []
+    while not results or results[-1] is None:
+        began = clock.now
+        results.append(job.step(30))
+        assert clock.now - began <= 30 + 10
+    assert results[-1] == "OK" and len(results) > 3 and all(r is None for r in results[:-1])
+    assert job.step(30) == "OK" and len(camera.conns) == 2

@@ -265,6 +265,7 @@ class _Exchange:
     def _respond(self, code, asked, length, rest):
         if code == 401 or code == 403:
             login = ""
+            # 带认证后的 401（哪怕 stale=true）也算 AUTH_FAILED：宁可少拍，不冒第二次错密码锁账号
             if code == 401 and not self._signed:
                 cnonce = binascii.hexlify(os.urandom(8)).decode()
                 login = digest_header(asked, self._user, self._password, "GET", self._path, cnonce)
@@ -339,10 +340,23 @@ class Snapshot(_Exchange):
         super().__init__(address, user, password, SNAPSHOT_PATH, sink, clock, socket_module, TOTAL_MS)
 
 
+class Command(_Exchange):
+    """转预置位、对时用。step(budget_ms)：没完回 None；完了回 "OK" 或原因码；同样只试一次认证。"""
+
+    def __init__(self, address, user, password, path, clock, socket_module=None):
+        super().__init__(address, user, password, path, None, clock, socket_module, COMMAND_MS)
+
+    def step(self, budget_ms):
+        result = super().step(budget_ms)
+        if result is None:
+            return None
+        return "OK" if result[0] == "OK" else result[1]
+
+
 def command(address, user, password, path, clock, socket_module=None):
-    """转预置位、对时用：回 "OK" 或原因码；同样只试一次认证。"""
-    exchange = _Exchange(address, user, password, path, None, clock, socket_module, COMMAND_MS)
+    """一口气跑完一个 Command（测试和简单场合用；盒子主循环里要按时间片调 Command.step）。"""
+    job = Command(address, user, password, path, clock, socket_module)
     result = None
     while result is None:
-        result = exchange.step(COMMAND_MS)
-    return "OK" if result[0] == "OK" else result[1]
+        result = job.step(COMMAND_MS)
+    return result
