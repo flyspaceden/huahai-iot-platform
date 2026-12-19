@@ -468,7 +468,11 @@ def connector(runtime, socket_module=None, ssl_module=None):
         if sockets is None:
             import socket as sockets
         try:
-            address = sockets.getaddrinfo(HTTPS_HOST, HTTPS_PORT, 0, sockets.SOCK_STREAM)[0][-1]
+            try:
+                infos = sockets.getaddrinfo(HTTPS_HOST, HTTPS_PORT, 0, sockets.SOCK_STREAM)
+            except TypeError:  # 有的固件只认 2 个参数（同 network_runtime）
+                infos = sockets.getaddrinfo(HTTPS_HOST, HTTPS_PORT)
+            address = infos[0][-1]
         except Exception:
             _fail("HTTP_DNS_FAILED")
         raw = sockets.socket()

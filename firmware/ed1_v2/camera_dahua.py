@@ -25,7 +25,7 @@ _WAIT_ERRNO = (11, 35, 110, 116)
 
 
 def preset_path(n):
-    return f"/cgi-bin/ptz.cgi?action=start&channel=1&code=GotoPreset&arg1=0&arg2={n}&arg3=0"
+    return "/cgi-bin/ptz.cgi?action=start&channel=1&code=GotoPreset&arg1=0&arg2=" + str(n) + "&arg3=0"
 
 
 def clock_path(beijing_tuple):

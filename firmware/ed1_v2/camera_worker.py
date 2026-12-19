@@ -426,7 +426,7 @@ class CameraWorker:
         self.pending_count = sum(1 for n in names if n.endswith(".jpg") and n[:-4] + ".json" in names)
         self.card_ok = True
         self._save()
-        return True
+        return self.card_ok  # 写回进度失败时 _save 已把卡记成坏的
 
     def _load_plan(self):
         try:

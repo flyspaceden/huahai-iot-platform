@@ -354,3 +354,40 @@ def test_stream_poll_byte_returns_none_until_answer_arrives():
     with pytest.raises(uplink.Refused) as caught:
         stream.poll_byte(20)
     assert caught.value.code == "HTTP_CONNECTION_LOST"
+
+
+def test_connector_falls_back_to_two_argument_getaddrinfo():
+    asked = []
+
+    class Sock:
+        def settimeout(self, value):
+            pass
+
+        def connect(self, address):
+            asked.append(("connect", address))
+
+        def close(self):
+            pass
+
+    def resolve(host, port, *rest):
+        if rest:
+            raise TypeError("function takes 2 positional arguments")  # 有的固件只认 2 个参数
+        return [(0, 0, 0, "", (host, port))]
+
+    class Context:
+        def __init__(self, protocol):
+            self.verify_mode, self.check_hostname = None, False
+
+        def load_verify_locations(self, cafile):
+            pass
+
+        def wrap_socket(self, raw, server_hostname):
+            return raw
+
+    ssl = type("ssl", (), {"SSLContext": Context, "CERT_REQUIRED": 2, "PROTOCOL_TLS_CLIENT": 16})
+    sockets = type("socket", (), {"SOCK_STREAM": 1, "socket": Sock, "getaddrinfo": staticmethod(resolve)})
+    clock = type("Clock", (), {"ticks_ms": lambda self: 0, "ticks_diff": lambda self, a, b: a - b,
+                               "sleep_ms": lambda self, ms: None})()
+    runtime = type("Runtime", (), {"ca_file": "isrgrootx1.pem", "clock": clock})()
+    uplink.connector(runtime, socket_module=sockets, ssl_module=ssl)()
+    assert asked == [("connect", (network_runtime.HTTPS_HOST, 443))]
