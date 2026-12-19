@@ -417,7 +417,7 @@ def test_step_respects_budget(orchard):
 
 **Interfaces:**
 - Consumes: Task 5 `attach(runtime) -> CameraWorker | None`、`CameraWorker.step(now_ms)`
-- Produces: `SerialGroup(clock, ports, scheduler_class, bus_settings, derive_timing, first_bus, runtime=None)`；第一次 `step` 时才 `attach`（`import camera_worker` 失败或 `attach` 出错都只记 `camera_error`，以后不再试）；`SerialGroup.camera`（`CameraWorker` 或 `None`，给检查脚本看状态）
+- Produces: `SerialGroup(clock, ports, scheduler_class, bus_settings, derive_timing, first_bus, runtime=None)`；第一次 `step` 时才 `attach`，先 `os.stat("/camera_settings.json")`，没有这个文件就连 `camera_worker` 都不导入（`import camera_worker` 失败或 `attach` 出错都只记 `camera_error`，以后不再试）；`SerialGroup.camera`（`CameraWorker` 或 `None`，给检查脚本看状态）
 
 - [ ] **Step 1: 写失败的测试**
 

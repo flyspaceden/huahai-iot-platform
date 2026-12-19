@@ -267,7 +267,9 @@ class Untouchable(types.ModuleType):
         raise AttributeError(attribute)
 
 
-def camera_rig(monkeypatch, attach, interval=1, clock=None):
+def camera_rig(monkeypatch, attach, interval=1, clock=None, settings=None):
+    """settings：盒子上 /camera_settings.json 的位置；不给就用一个存在的文件（装了相机）。"""
+    monkeypatch.setattr(multi_bus, "CAMERA_SETTINGS", settings or __file__)
     port1, port2, clock = Port(), Port(), clock or Clock()
     module = types.ModuleType("camera_worker")
     module.attach = attach
@@ -359,3 +361,22 @@ def test_probe_interval_not_stretched_by_camera(monkeypatch):
         clock.tick += 100  # Application.run 每圈睡 100 毫秒
     assert camera.calls > 100 and len(seen) >= 6
     assert max(b - a for a, b in zip(seen, seen[1:], strict=False)) <= 31000
+
+
+def test_no_settings_file_skips_importing_camera_module(monkeypatch, tmp_path):
+    monkeypatch.delitem(sys.modules, "camera_worker", raising=False)
+    port1, port2, clock = Port(), Port(), Clock()
+    monkeypatch.setattr(multi_bus, "CAMERA_SETTINGS", str(tmp_path / "camera_settings.json"))
+    group = multi_bus.SerialGroup(
+        clock, [("rs485-1", port1), ("rs485-2", port2)], scheduler.SerialScheduler,
+        application._bus_settings, app_slots.derive_serial_timing, dict(FIRST_BUS),
+        runtime=types.SimpleNamespace(clock=clock, last_sync_ms=None),
+    )
+    body = two_port_body()
+    for item in body["devices"]:
+        item["interval_seconds"] = 1
+    group.configure(body, epoch=1)
+    for tick in (0, 0, 5000, 5000):
+        assert len(group.step(tick)) == 1
+    assert "camera_worker" not in sys.modules  # 没装相机的 ED2 不编译、不常驻相机模块
+    assert group.camera is None and group.camera_error is None

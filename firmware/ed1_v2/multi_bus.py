@@ -7,6 +7,7 @@ camera_error，不往外抛。
 """
 
 REOPEN_INTERVAL_MS = 30000
+CAMERA_SETTINGS = "/camera_settings.json"  # 没有这个文件 = 没装相机，连相机模块都不导入
 _PORT_FAILED = "UART_CONFIGURATION_FAILED"
 
 
@@ -161,6 +162,12 @@ class SerialGroup:
         try:
             if not self._camera_tried:
                 self._camera_tried = True
+                import os
+
+                try:
+                    os.stat(CAMERA_SETTINGS)
+                except OSError:
+                    return  # 不导入 camera_worker：省下编译几千行和常驻的几百 KB
                 import camera_worker
 
                 self.camera = camera_worker.attach(self._runtime)
