@@ -55,7 +55,7 @@ ALTER TABLE farm.media_assets ADD CONSTRAINT media_assets_upload_purpose_check C
     'CAMERA_PHOTO', 'CAMERA_THUMB', 'SAMPLE_TREE_PHOTO']::text[]));
 
 DROP POLICY IF EXISTS ptz_dispatch_read ON farm.cameras;
-REVOKE SELECT (camera_id, organization_id, slot_no, status) ON farm.cameras FROM huahai_config_dispatch_owner;
+REVOKE SELECT (camera_id, organization_id, gateway_id, slot_no, status) ON farm.cameras FROM huahai_config_dispatch_owner;
 DROP POLICY IF EXISTS farm_ptz_capability_read ON iot.sensor_control_hello_events;
 REVOKE SELECT (gateway_id, control_epoch, boot_nonce, boot_id, capabilities)
   ON iot.sensor_control_hello_events FROM huahai_farm_iot_read_owner;

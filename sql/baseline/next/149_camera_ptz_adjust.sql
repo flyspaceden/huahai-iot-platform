@@ -14,7 +14,7 @@
 --                             只有存预置位成功后 farm._camera_ptz_saved 插新版本时写（触发器 camera_views_ptz_guard 管），
 --                             视角表照旧只追加。
 --   farm.media_assets         upload_purpose 的 CHECK 加 'CAMERA_PREVIEW'（原有值逐字保留）。
---   farm.cameras              下发账号属主可读 camera_id、organization_id、slot_no、status 四列（指令里的相机编号）。
+--   farm.cameras              下发账号属主可读 camera_id、organization_id、gateway_id、slot_no、status 五列（相机编号、核对盒子）。
 --   iot.sensor_control_state / iot.sensor_control_hello_events  huahai_farm_iot_read_owner 补读几列（132 已给 last_hello_at），
 --                             用来判断盒子在不在线、程序支不支持调球机。
 --
@@ -138,7 +138,9 @@ CREATE INDEX IF NOT EXISTS camera_ptz_commands_pending_idx
 CREATE INDEX IF NOT EXISTS camera_ptz_commands_camera_idx
   ON farm.camera_ptz_commands (organization_id, camera_id, created_at DESC);
 
--- 插入只能是干净的待发指令；下发账号属主和表属主以外的人改状态，只能把到点的进行中指令改成 EXPIRED。
+-- 插入只能是干净的待发指令，相机必须是这台盒子上在用的球机，created_at 一律取插入那一刻（不能把窗口挪到以后）。
+-- 下发账号属主和表属主以外的人改状态，只能改成 EXPIRED：PENDING/RESERVED 到 expires_at 就能改；
+-- SENT 要等过了 expires_at + 10 秒（回报还有 10 秒宽限，存预置位可能已经真存了）。Task 2 的到点清扫照这个条件写。
 -- SECURITY INVOKER：current_user 是真正执行的角色（下发函数里是它们的属主）
 CREATE OR REPLACE FUNCTION farm.camera_ptz_commands_guard() RETURNS trigger
     LANGUAGE plpgsql SET search_path TO 'pg_catalog' AS $$
@@ -151,10 +153,17 @@ BEGIN
        OR NEW.view_id IS NOT NULL OR NEW.observed_at_ms IS NOT NULL OR NEW.completed_at IS NOT NULL THEN
       RAISE EXCEPTION 'HUAI_REASON:CAMERA_PTZ_STATUS_INVALID' USING ERRCODE = '23514';
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM farm.cameras c
+                   WHERE c.organization_id = NEW.organization_id AND c.camera_id = NEW.camera_id
+                     AND c.gateway_id = NEW.gateway_id AND c.status = 'ACTIVE' AND c.kind = 'PTZ') THEN
+      RAISE EXCEPTION 'HUAI_REASON:CAMERA_PTZ_CAMERA_INVALID' USING ERRCODE = '23514';
+    END IF;
+    NEW.created_at := clock_timestamp();
   ELSIF NEW.status IS DISTINCT FROM OLD.status
      AND current_user NOT IN ('huahai_config_dispatch_owner', 'huahai_owner')
-     AND NOT (NEW.status = 'EXPIRED' AND OLD.status IN ('PENDING', 'RESERVED', 'SENT')
-              AND OLD.expires_at <= clock_timestamp()) THEN
+     AND NOT (NEW.status = 'EXPIRED' AND (
+              (OLD.status IN ('PENDING', 'RESERVED') AND OLD.expires_at <= clock_timestamp())
+              OR (OLD.status = 'SENT' AND OLD.expires_at + interval '10 seconds' <= clock_timestamp()))) THEN
     RAISE EXCEPTION 'HUAI_REASON:CAMERA_PTZ_STATUS_INVALID' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
@@ -216,8 +225,8 @@ GRANT SELECT, UPDATE (status, control_epoch, control_nonce, boot_id, control_seq
 DROP POLICY IF EXISTS ptz_dispatch ON farm.camera_ptz_commands;
 CREATE POLICY ptz_dispatch ON farm.camera_ptz_commands FOR ALL TO huahai_config_dispatch_owner USING (true);
 
--- 下发时要相机编号：只给这四列，和一条只读策略（farm.cameras 强制行级安全，有授权没策略会静默读不到）
-GRANT SELECT (camera_id, organization_id, slot_no, status) ON farm.cameras TO huahai_config_dispatch_owner;
+-- 下发时要相机编号、核对相机还在这台盒子上：只给这五列，和一条只读策略（farm.cameras 强制行级安全，有授权没策略会静默读不到）
+GRANT SELECT (camera_id, organization_id, gateway_id, slot_no, status) ON farm.cameras TO huahai_config_dispatch_owner;
 DROP POLICY IF EXISTS ptz_dispatch_read ON farm.cameras;
 CREATE POLICY ptz_dispatch_read ON farm.cameras FOR SELECT TO huahai_config_dispatch_owner USING (true);
 
@@ -294,7 +303,10 @@ BEGIN
   SELECT * INTO cur FROM farm.camera_views v
   WHERE v.organization_id = cmd.organization_id AND v.camera_id = cmd.camera_id AND v.preset_no = cmd.preset_no
   ORDER BY v.created_at DESC, v.view_id DESC LIMIT 1;
-  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF NOT FOUND THEN   -- 视角不会删，正常到不了这里；记一笔，不报错（报错会让下发服务退出）
+    RAISE LOG 'HUAI_CONTROL_DROP reason=SAVE_VIEW_MISSING gateway_id=%', cmd.gateway_id;
+    RETURN NULL;
+  END IF;
   -- 调整前：同一台相机、同一预置位、同一个人，这条 SAVE 之前 30 分钟内最近一条成功的 GOTO
   SELECT g.pan_deg, g.tilt_deg, g.zoom INTO before_row FROM farm.camera_ptz_commands g
   WHERE g.organization_id = cmd.organization_id AND g.camera_id = cmd.camera_id AND g.preset_no = cmd.preset_no
@@ -352,8 +364,9 @@ BEGIN
     RAISE;
   END;
   SELECT c.slot_no INTO slot FROM farm.cameras c
-  WHERE c.organization_id = job.organization_id AND c.camera_id = job.camera_id AND c.status = 'ACTIVE';
-  IF slot IS NULL THEN   -- 下单后相机被拆了
+  WHERE c.organization_id = job.organization_id AND c.camera_id = job.camera_id
+    AND c.gateway_id = job.gateway_id AND c.status = 'ACTIVE';
+  IF slot IS NULL THEN   -- 下单后相机被拆了或换到别的盒子
     PERFORM service_rpc.log_control_drop(node, 'CAMERA_REMOVED');
     UPDATE farm.camera_ptz_commands SET status = 'FAILED', error_code = 'UNKNOWN_CAMERA',
       completed_at = clock_timestamp() WHERE request_id = job.request_id;
@@ -507,7 +520,7 @@ BEGIN
   SELECT * INTO box FROM farm._camera_intake_enter(p_node, p_nonce);   -- 按盒子串行
   captured := farm._camera_intake_time(p_captured_at);
   IF p_request IS NULL OR captured IS NULL OR p_byte_size IS NULL
-     OR p_sha256 IS NULL OR p_sha256 !~ '^[0-9a-f]{64}$' OR p_grant_hash IS NULL OR p_grant_hash !~ '^[0-9a-f]{64}$' THEN
+     OR p_byte_size < 1 OR p_sha256 IS NULL OR p_sha256 !~ '^[0-9a-f]{64}$' OR p_grant_hash IS NULL OR p_grant_hash !~ '^[0-9a-f]{64}$' THEN
     RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED';
   END IF;
   SELECT * INTO cmd FROM farm.camera_ptz_commands c
@@ -519,7 +532,7 @@ BEGIN
   IF have_existing AND existing.state = 'DONE' THEN RETURN jsonb_build_object('state', 'DONE'); END IF;
   IF now_at > cmd.expires_at + interval '2 minutes' THEN
     RETURN jsonb_build_object('state', 'REJECTED', 'reason', 'LATE'); END IF;
-  IF p_byte_size NOT BETWEEN 1 AND 3000000 THEN
+  IF p_byte_size > 3000000 THEN
     RETURN jsonb_build_object('state', 'REJECTED', 'reason', 'TOO_LARGE'); END IF;
   IF captured NOT BETWEEN cmd.created_at - interval '10 seconds' AND cmd.expires_at + interval '10 seconds' THEN
     RETURN jsonb_build_object('state', 'REJECTED', 'reason', 'BAD_TIME'); END IF;

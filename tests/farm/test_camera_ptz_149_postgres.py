@@ -7,7 +7,7 @@
 
 import json
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -86,13 +86,23 @@ def hello(s, farm, boot="boot-1", **capabilities):
          (farm.code, boot, Jsonb(capabilities)))  # fmt: skip
 
 
-def command(s, farm, action="GOTO", direction=None, step=None):
+def command(s, farm, action="GOTO", direction=None, step=None, gateway=None):
     request = str(uuid4())
     s.c.execute(
         "INSERT INTO farm.camera_ptz_commands(request_id,organization_id,gateway_id,camera_id,unit_id,preset_no,"
         "action,direction,step,requested_by,expires_at) VALUES(%s,%s,%s,%s,%s,2,%s,%s,%s,%s,"
         "clock_timestamp()+interval '90 seconds')",
-        (request, farm.org, farm.gateway, farm.ptz["camera_id"], farm.field, action, direction, step, s.user),
+        (
+            request,
+            farm.org,
+            gateway or farm.gateway,
+            farm.ptz["camera_id"],
+            farm.field,
+            action,
+            direction,
+            step,
+            s.user,
+        ),
     )
     return request
 
@@ -143,9 +153,16 @@ def test_claim_needs_fresh_hello_with_capability(scene):
 
 def test_one_active_command_per_box(scene):
     s = scene
-    command(s, s.mine)
+    # 相机不在这台盒子上：不让下单（不然会发到别家盒子、占别家的名额）
+    with pytest.raises(psycopg.errors.CheckViolation, match="CAMERA_PTZ_CAMERA_INVALID"), s.c.transaction():
+        command(s, s.mine, gateway=s.other.gateway)
+    request = command(s, s.mine)
     with pytest.raises(psycopg.errors.UniqueViolation), s.c.transaction():
         command(s, s.mine, "STEP", "LEFT", "SMALL")
+    # 运行账号只能把到点的改成 EXPIRED，不能伪造结果
+    with pytest.raises(psycopg.errors.CheckViolation, match="CAMERA_PTZ_STATUS_INVALID"):
+        call(s.c, RUNTIME, "UPDATE farm.camera_ptz_commands SET status='OK' WHERE request_id=%s RETURNING status",
+             (request,), org=s.mine.org)  # fmt: skip
 
 
 def test_record_ok_step_keeps_position(scene):
@@ -244,10 +261,14 @@ def test_preview_begin_upload_complete_and_purge(scene):
     request = command(s, s.mine)
     now = datetime.now(UTC).isoformat()
 
-    def begin(req, size=80000):
+    def begin(req, size=80000, at=now):
         return call(s.c, INTAKE, "SELECT farm.camera_preview_begin(%s,%s,%s,%s,%s,%s,%s)",
-                    (s.mine.code, uuid4().hex, req, now, size, "b" * 64, HASH))  # fmt: skip
+                    (s.mine.code, uuid4().hex, req, at, size, "b" * 64, HASH))  # fmt: skip
 
+    an_hour_ago = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    assert begin(request, at=an_hour_ago) == {"state": "REJECTED", "reason": "BAD_TIME"}
+    with pytest.raises(psycopg.errors.RaiseException, match="VALIDATION_FAILED"):
+        begin(request, size=0)
     upload = begin(request)
     assert upload["state"] == "UPLOAD" and set(upload) == {"state", "upload_id"}
     target = call(
