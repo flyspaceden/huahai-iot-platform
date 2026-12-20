@@ -332,3 +332,80 @@ def test_apply_twice_and_rollback(scene):
     ).fetchone()["gone"]
     assert contract() == before
     run_file(c, UP)
+
+
+def test_service_signs_dispatches_and_records_ok(scene):
+    """下发服务端到端（真库 + 假 MQTT）：hello 带能力 → 发出的消息验签通过 → 模拟盒子回 OK
+    → 行变 OK、位置入库。
+
+    不走 147 的 hello 夹具：那套要审计库，本机审计库没升到 147 之后。
+    """
+    import hashlib
+    from contextlib import contextmanager
+
+    from psycopg.rows import tuple_row
+
+    from huahai_iot.camera_ptz_service import CameraPtzControlService
+    from huahai_iot.config_control import verify_control_envelope
+    from huahai_iot_admin.camera_ptz_repository import ControlCameraPtzRepository
+
+    s, key = scene, b"0123456789abcdef0123456789abcdef"  # 测试用假钥匙
+
+    class AsDispatch:  # 线上下发服务用的角色，每次调用一个保存点
+        def execute(self, sql, params=()):
+            return s.c.cursor(row_factory=tuple_row).execute(sql, params)
+
+    @contextmanager
+    def connect():
+        with s.c.transaction():
+            s.c.execute("SET LOCAL ROLE " + DISPATCH)
+            yield AsDispatch()
+            s.c.execute("RESET ROLE")
+
+    class Vault:
+        def get_control_key(self, node):
+            assert node == s.mine.code
+            return key
+
+    class Publisher:
+        sent = []
+
+        def publish(self, topic, raw, *, qos, retain):
+            self.sent.append((topic, raw, qos, retain))
+            return True
+
+    publisher = Publisher()
+    service = CameraPtzControlService(ControlCameraPtzRepository(connect), Vault(), publisher)
+    request = command(s, s.mine, "STEP", "LEFT", "SMALL")
+    hello(s, s.mine, camera_ptz_v1=True)
+    assert service.dispatch_one() is True
+    topic, raw, qos, retain = publisher.sent[0]
+    assert (topic, qos, retain) == (f"huahai/control/v1/devices/{s.mine.code}/desired", 1, False)
+    message = json.loads(raw)
+    payload = message["payload"].encode()
+    envelope = verify_control_envelope(
+        message["envelope"], control_key=key, expected_node=s.mine.code, expected_epoch=1,
+        current_nonce="nonce-1", min_seq=2, expected_kind="CAMERA_PTZ", payload=payload,
+    )  # fmt: skip
+    body = json.loads(payload)
+    assert (body["request_id"], body["camera_no"], body["action"], body["direction"], body["step"]) == (
+        request, 3, "STEP", "LEFT", "SMALL",
+    )  # fmt: skip
+    assert "192.168" not in message["payload"] and "password" not in message["payload"]
+    digest = hashlib.sha256(payload).hexdigest()
+    assert (row(s, request)["status"], row(s, request)["payload_hash"]) == ("SENT", digest)
+
+    reply = json.dumps({
+        "schema": "HH-CAMERA-PTZ-RESULT-v1", "node": s.mine.code, "epoch": 1, "nonce": "nonce-1",
+        "boot_id": "boot-1", "seq": envelope.seq, "request_id": request, "payload_sha256": digest,
+        "status": "OK", "error_code": None, "pan_deg": 245.5, "tilt_deg": -3, "zoom": 4.2,
+        "observed_at_ms": int(time.time() * 1000),
+    }).encode()  # fmt: skip
+    diagnostic = f"huahai/control/v1/devices/{s.mine.code}/diagnostic"
+    assert service.handle_result(diagnostic, reply) is True
+    done = row(s, request)
+    assert (done["status"], done["pan_deg"], done["tilt_deg"], done["zoom"]) == (
+        "OK", Decimal("245.5"), -3, Decimal("4.2"),
+    )  # fmt: skip
+    # qos1 重发：库里已经收过，丢掉、不报错
+    assert service.handle_result(diagnostic, reply) is False
