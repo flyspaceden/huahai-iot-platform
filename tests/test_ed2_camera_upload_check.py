@@ -24,6 +24,10 @@ def load(name, path):
 
 worker_module = load("camera_worker", FIRMWARE / "camera_worker.py")
 store_module = sys.modules["camera_store"]
+# worker_module 抓图时读这份 camera_dahua 的 MAX_BYTES；脚本却按名字去 sys.modules 里找来改。
+# 更早的测试跑 main.py 时会把 camera_* 从 sys.modules 弹掉或换成另一份，所以这里先记下来，跑的时候放回去
+dahua_module = sys.modules["camera_dahua"]
+assert worker_module.Snapshot is dahua_module.Snapshot
 Refused = worker_module.Refused
 script = load("camera_1b_upload", ROOT / "firmware/ed2_checks/camera_1b_upload.py")
 
@@ -195,8 +199,16 @@ class Site:
                       "plan_path": None, "os": os}
 
     def run(self):
-        return script.run_session(worker_module, store_module, self.runtime, self.settings, self.parts,
-                                  os_module=self.os, root=str(self.root), limit_ms=6 * 60000)
+        previous = sys.modules.get("camera_dahua")
+        sys.modules["camera_dahua"] = dahua_module  # 让脚本改的就是 worker_module 用的那份
+        try:
+            return script.run_session(worker_module, store_module, self.runtime, self.settings, self.parts,
+                                      os_module=self.os, root=str(self.root), limit_ms=6 * 60000)
+        finally:
+            if previous is None:
+                sys.modules.pop("camera_dahua", None)
+            else:
+                sys.modules["camera_dahua"] = previous
 
     def files(self, folder):
         path = self.root / folder
