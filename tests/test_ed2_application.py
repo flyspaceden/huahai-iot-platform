@@ -121,6 +121,16 @@ def machine(monkeypatch):
     monkeypatch.setattr(time, "sleep_us", lambda _amount: None, raising=False)
     for name in MULTI:
         monkeypatch.delitem(sys.modules, name, raising=False)
+    # 跑测试的电脑根目录有 /camera_settings.json 也当没装相机。不提前导入 multi_bus
+    # （ED1 用例要查它没被导入），改成让 os.stat 查这个路径时报“没有这个文件”
+    real_stat = os.stat
+
+    def stat(path, *args, **kwargs):
+        if path == "/camera_settings.json":
+            raise FileNotFoundError(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
     return fake
 
 
