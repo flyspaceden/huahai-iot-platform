@@ -1,7 +1,7 @@
 // 摄像头的登记和设置：相机、视角、样本树、拍照计划。
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Button, Dialog, NumberField, Pill, Segmented, Select, Switch, Tabs, tabPanelProps, TextField } from '../design'
-import { activeCameras, cameraError, isRejected, KIND_LABEL, uploadTreePhoto, useMedia, type Camera, type CameraApi, type CameraBox, type CameraKind, type CameraSection, type CameraView, type CameraWrite, type PickedPhoto, type SampleTree, type Schedule } from './api'
+import { activeCameras, cameraError, isRejected, KIND_LABEL, minuteText, uploadTreePhoto, useMedia, type Camera, type CameraApi, type CameraBox, type CameraKind, type CameraSection, type CameraView, type CameraWrite, type PickedPhoto, type SampleTree, type Schedule } from './api'
 
 type Shared = { api: CameraApi; section: CameraSection; onSaved: () => void }
 const SLOTS = [1, 2, 3, 4]
@@ -194,7 +194,7 @@ export function CameraSettings({ api, section, onSaved }: Shared) {
         {section.boxes.length ? <Button variant="primary" onClick={() => open({ type: 'camera' })}>登记相机</Button> : <p>这个基地还没有盒子，装好盒子后再登记相机。</p>}
       </>}
       {tab === 'view' && <>
-        {section.views.map(view => { const owner = cameras.find(row => row.camera.camera_id === view.camera_id); return <div className="field-cameras-row" key={view.view_id}><strong>{view.name}</strong><span>{view.camera_no}号相机{view.preset_no != null && ` 预置位${view.preset_no}`}{!view.active && <Pill>已停用</Pill>}</span>{owner ? <Button size="sm" onClick={() => open({ type: 'view', view })}>修改</Button> : <Pill>相机已拆</Pill>}</div> })}
+        {section.views.map(view => { const owner = cameras.find(row => row.camera.camera_id === view.camera_id); return <div className="field-cameras-row" key={view.view_id}><strong>{view.name}</strong><span>{view.camera_no}号相机{view.preset_no != null && ` 预置位${view.preset_no}`}{!view.active && <Pill>已停用</Pill>}{view.adjusted_at && <span>方向最后调整：{minuteText(view.adjusted_at)}</span>}</span>{owner ? <Button size="sm" onClick={() => open({ type: 'view', view })}>修改</Button> : <Pill>相机已拆</Pill>}</div> })}
         {cameras.length ? <Button variant="primary" onClick={() => open({ type: 'view' })}>添加视角</Button> : <p>请先登记相机。</p>}
       </>}
       {tab === 'tree' && <>

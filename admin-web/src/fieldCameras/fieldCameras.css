@@ -55,3 +55,19 @@
 .box-cameras > li > span:not(.ds-pill) { color: var(--muted); font-size: var(--fs-13); }
 .box-cameras-state { padding: 0 var(--sp-20) var(--sp-16); }
 @media (max-width: 640px) { .box-cameras, .box-cameras-state { padding-inline: var(--sp-16); } }
+
+/* 调球机：卡片下的“调整”、面板、照片历史里的“方向调整”分隔线 */
+.field-cameras-card { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-8); min-width: 0; }
+.field-cameras-adjust-entry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); color: var(--muted); font-size: var(--fs-12); }
+.field-cameras-ptz { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: var(--sp-12); }
+.field-cameras-ptz-preview { display: grid; gap: var(--sp-4); width: 100%; margin: 0; color: var(--muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.field-cameras-ptz-pad { display: grid; grid-template-columns: repeat(3, minmax(64px, auto)); gap: var(--sp-8); }
+.field-cameras-ptz-pad > .ds-btn { width: 100%; }
+.field-cameras-ptz-status { display: grid; gap: var(--sp-4); min-height: calc(var(--fs-13) * 2 * var(--lh-body)); color: var(--muted); font-size: var(--fs-13); line-height: var(--lh-body); text-align: center; }
+.field-cameras-ptz-status strong { color: var(--warn-ink); font-weight: 600; }
+.field-cameras-adjust { grid-column: 1 / -1; display: grid; gap: var(--sp-8); padding-block: var(--sp-4); border-top: 1px dashed var(--line-strong); font-size: var(--fs-12); }
+.field-cameras-adjust > button { justify-self: start; padding: var(--sp-4) var(--sp-8); border: 0; border-radius: var(--r-6); background: var(--warn-weak); color: var(--warn-ink); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.field-cameras-adjust > button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.field-cameras-adjust dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-4) var(--sp-12); margin: 0; color: var(--ink); }
+.field-cameras-adjust dt { color: var(--muted); }
+.field-cameras-adjust dd { margin: 0; font-variant-numeric: tabular-nums; }
