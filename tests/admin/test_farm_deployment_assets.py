@@ -79,7 +79,7 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
             pattern = re.sub(r"\{[a-z_]+_id\}", lambda _: UUID_PATTERN, pattern)
             pattern = pattern.replace("{version}", "[1-9][0-9]{0,9}")
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 401
+    assert len(expected) == 403
     assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text
@@ -338,6 +338,8 @@ def test_camera_intake_routes_in_both_layers():
             ("/camera-plan$", "GET", "1k"),
             ("/camera-uploads$", "POST", "64k"),
             (f"/camera-uploads/{UUID_PATTERN}/content$", "PUT", "4m"),
+            ("/camera-previews$", "POST", "64k"),
+            (f"/camera-previews/{UUID_PATTERN}/content$", "PUT", "4m"),
         ]:
             found = re.findall(prefix + re.escape(suffix) + r'" \{\n.*?\n    \}', text, re.S)
             assert len(found) == 1 and text.index(found[0]) < fallback
