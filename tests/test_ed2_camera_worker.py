@@ -769,3 +769,19 @@ def test_card_write_back_failure_is_not_mounted(orchard, monkeypatch):
     assert worker._ensure_card(True) is False and not worker.card_ok
     orchard.run(worker, at("09:05"))
     assert orchard.snapshots() == 0
+
+
+def test_keep_wifi_clash_alone_ends_round(orchard, monkeypatch):
+    """只有连平台前的 keep_wifi_default 报撞网段（只读比网段一直不报）：worker 照样当场结束这一轮。"""
+    worker = orchard.attach()
+    orchard.run(worker, at("09:10"), stop=lambda: len(orchard.platform.uploads) >= 2)
+    monkeypatch.setattr(orchard.lan, "check_subnet", lambda wlan: None)
+    orchard.lan.clash = True
+    orchard.run(worker, at("09:10"))
+
+    clashed_at = orchard.lan.clashed_at
+    assert clashed_at is not None
+    assert [t for c in orchard.cameras.values() for t in c.connects if t >= clashed_at] == []
+    reported = failures_of(orchard.platform, ROUND_9)
+    assert reported and all(r[2] == "UNREACHABLE" for r in reported)
+    assert worker.phase == worker_module.IDLE and worker.status()["last_error"] == "LAN_SUBNET_CLASH"
