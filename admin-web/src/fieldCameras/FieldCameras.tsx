@@ -1,8 +1,9 @@
 // 基地页“摄像头”里一块地的内容：相机状态、今天各轮次、照片墙；有编辑权限时下方显示登记和设置。
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { type FarmClient } from '../api/farm'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { releaseFarmMediaUrl, type FarmClient } from '../api/farm'
+import { QueuedPhoto } from '../api/queuedMedia'
 import { Button, Dialog, EmptyState, ErrorState, Loading, Pill, Table, type TableColumn } from '../design'
-import { activeCameras, cameraApi, cameraError, KIND_LABEL, minuteText, useMedia, type Camera, type CameraApi, type CameraBox, type CameraPhoto, type CameraSection, type CameraView, type Round, type RoundState } from './api'
+import { activeCameras, cameraApi, cameraError, cameraMediaQueue, KIND_LABEL, minuteText, useCameraMediaLoad, type Camera, type CameraApi, type CameraBox, type CameraPhoto, type CameraSection, type CameraView, type Round, type RoundState } from './api'
 import { CameraSettings } from './CameraForms'
 import './fieldCameras.css'
 
@@ -33,15 +34,7 @@ function Rounds({ box }: { box: CameraBox }) {
 
 /** first：大图，马上取并排在最前；其余的快滚动到时才取。 */
 function Photo({ api, assetId, alt, first = false }: { api: CameraApi; assetId: string; alt: string; first?: boolean }) {
-  const [near, setNear] = useState(first || typeof IntersectionObserver === 'undefined'), holder = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (near || !holder.current) return
-    const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) setNear(true) }, { rootMargin: '200px' })
-    observer.observe(holder.current)
-    return () => observer.disconnect()
-  }, [near])
-  const media = useMedia(api, assetId, first, near)
-  return media.status === 'ready' ? <img src={media.url} alt={alt} /> : <span ref={holder}>{media.status === 'error' ? '照片暂时无法查看' : '读取中…'}</span>
+  return <QueuedPhoto load={useCameraMediaLoad(api, assetId)} queue={cameraMediaQueue} release={releaseFarmMediaUrl} alt={alt} first={first} />
 }
 
 /** 一个视角的大图和历史照片。 */

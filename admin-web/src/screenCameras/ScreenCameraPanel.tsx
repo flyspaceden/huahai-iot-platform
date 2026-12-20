@@ -1,45 +1,19 @@
 // 大屏共用的相机照片面板：照片墙 → 点开一个视角在同一个窗口里看历史（不叠第二层弹窗）。只能看，没有任何编辑入口。
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { releaseFarmMediaUrl } from '../api/farm'
+import { QueuedPhoto, type MediaLoad } from '../api/queuedMedia'
 import { ReadQueue } from '../api/readQueue'
 import { minuteText } from '../fieldCameras/api'
 import type { ScreenCameraPhoto, ScreenCameraSource, ScreenCameraView } from './types'
 import './screenCameras.css'
 
 interface Reader { source: ScreenCameraSource; unitId: string; queue: ReadQueue }
-type ImageState = { status: 'loading' } | { status: 'ready'; url: string } | { status: 'error' }
-
 const cameraLabel = (view: ScreenCameraView) => `${view.camera_no}号${view.preset_no == null ? '' : ` 预置位${view.preset_no}`}`
 
-/** 排队取一张照片的 blob 地址（同一面板最多 4 张同时在取）；换图或卸载时离开队伍、中止请求并释放地址。 */
-function useImage({ source, unitId, queue }: Reader, assetId: string, first: boolean, ready: boolean): ImageState {
-  const [state, setState] = useState<ImageState>({ status: 'loading' })
-  useEffect(() => {
-    if (!ready) return
-    const abort = new AbortController()
-    let owned = ''
-    setState({ status: 'loading' })
-    queue.run(() => source.image(unitId, assetId, abort.signal), abort.signal, first).then(url => {
-      if (abort.signal.aborted) { releaseFarmMediaUrl(url); return }
-      owned = url
-      setState({ status: 'ready', url })
-    }, () => { if (!abort.signal.aborted) setState({ status: 'error' }) })
-    return () => { abort.abort(); releaseFarmMediaUrl(owned) }
-  }, [source, unitId, queue, assetId, first, ready])
-  return state
-}
-
-/** first：大图，马上取并排在最前；其余的快滚动到时才取。 */
-function Photo({ reader, assetId, alt, first = false }: { reader: Reader; assetId: string; alt: string; first?: boolean }) {
-  const [near, setNear] = useState(first || typeof IntersectionObserver === 'undefined'), holder = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (near || !holder.current) return
-    const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) setNear(true) }, { rootMargin: '200px' })
-    observer.observe(holder.current)
-    return () => observer.disconnect()
-  }, [near])
-  const image = useImage(reader, assetId, first, near)
-  return image.status === 'ready' ? <img src={image.url} alt={alt} /> : <span ref={holder}>{image.status === 'error' ? '照片暂时无法查看' : '读取中…'}</span>
+/** first：大图，马上取并排在最前；其余的快滚动到时才取。同一面板最多 4 张同时在取。 */
+function Photo({ reader: { source, unitId, queue }, assetId, alt, first = false }: { reader: Reader; assetId: string; alt: string; first?: boolean }) {
+  const load = useCallback<MediaLoad>(signal => source.image(unitId, assetId, signal), [source, unitId, assetId])
+  return <QueuedPhoto load={load} queue={queue} release={releaseFarmMediaUrl} alt={alt} first={first} />
 }
 
 function Failed({ onRetry }: { onRetry: () => void }) {

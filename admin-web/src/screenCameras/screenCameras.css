@@ -21,7 +21,7 @@
 .sc-cameras-history h3 { margin: 0; font-size: var(--fs-16); }
 .sc-cameras-history figure { display: grid; gap: var(--sp-4); margin: 0; color: var(--sc-muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
 .sc-cameras-full { display: flex; align-items: center; justify-content: center; min-height: 240px; border-radius: var(--r-6); background: var(--sc-raised); color: var(--sc-muted); }
-.sc-cameras-full img { display: block; max-width: 100%; max-height: 56vh; object-fit: contain; }
+.sc-cameras-full img { display: block; max-width: 100%; max-height: calc(56vh / var(--sc-zoom, 1)); object-fit: contain; }
 /* 横向缩略条：一行滚动，不把窗口撑高 */
 .sc-cameras-strip { display: grid; grid-auto-flow: column; grid-auto-columns: 128px; align-items: start; gap: var(--sp-8); overflow-x: auto; padding-bottom: var(--sp-8); }
 .sc-cameras-more { align-self: center; white-space: nowrap; }
