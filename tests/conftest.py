@@ -13,6 +13,16 @@ if str(SRC) not in sys.path:
 import pytest  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_weather_rows_cache(monkeypatch):
+    """各用例自己造气象读数，进程内的气象读数缓存会把上一个用例的读数带过来：默认关掉。
+    测缓存本身的用例（tests/test_weather_rows_cache.py）自己打开。"""
+    from huahai_iot_farm import weather_rows_cache
+
+    monkeypatch.setattr(weather_rows_cache, "ENABLED", False)
+    weather_rows_cache.clear()
+
+
 @pytest.fixture
 def frozen_ed1_launcher():
     import subprocess

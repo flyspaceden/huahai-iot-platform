@@ -18,6 +18,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from huahai_iot.metrics import METRIC_REGISTRY
 
+from . import weather_rows_cache
 from .ai_report_rain import GAP_SECONDS, LOCAL, RainCounter
 from .ai_report_stats import accept_weather
 from .alert_settings import _num
@@ -248,13 +249,30 @@ def summarize(rows: Iterable[dict], *, now: datetime, rain_truncated: bool | Non
 
 
 def station_rows(tx, station_id, now: datetime, window: timedelta, codes: list[int]) -> list[dict]:
-    """[now - window, now] 这个基地气象站的读数（farm.station_weather_rows 原样，不筛来源和质量）。"""
+    """[now - window, now] 这个基地气象站的读数（farm.station_weather_rows 原样，不筛来源和质量）。
+
+    窗口超过 1 小时时经 weather_rows_cache 分段缓存，只补查新的一小段；迟到 10 分钟内的读数照常补上，
+    更晚的最晚约 1 小时 10 分钟后补上（见该模块说明）。缓存按气象来源的版本和测点分开，改了测点就是另一份。"""
     until_ms = int(now.timestamp() * 1000) + 1  # 函数按 observed_at_ms < until_ms 取，包含 now 这一刻
     since_ms = until_ms - int(window.total_seconds() * 1000)
-    return tx.all(
-        "SELECT * FROM farm.station_weather_rows(%s,%s,%s,%s::integer[]) ORDER BY observed_at_ms,event_id",
-        (station_id, since_ms, until_ms, codes),
-    )
+
+    def fetch(start: int, end: int) -> list[dict]:
+        return tx.all(
+            "SELECT * FROM farm.station_weather_rows(%s,%s,%s,%s::integer[]) "
+            "ORDER BY observed_at_ms,event_id",
+            (station_id, start, end, codes),
+        )
+
+    if not weather_rows_cache.wanted(since_ms, until_ms):
+        return fetch(since_ms, until_ms)
+    source = tx.one(
+        "SELECT version, observed_point_ids FROM farm.alert_weather_sources "
+        "WHERE organization_id=%s AND station_id=%s",
+        (tx.org, station_id),
+    ) or {}
+    points = tuple(sorted(str(p) for p in source.get("observed_point_ids") or ()))
+    key = (str(tx.org), str(station_id), tuple(sorted(int(c) for c in codes)), source.get("version"), points)
+    return weather_rows_cache.rows(key, since_ms, until_ms, fetch)
 
 
 def read(tx, station_id, *, now: datetime | None = None, extras: bool = False) -> dict:
