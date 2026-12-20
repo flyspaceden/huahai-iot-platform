@@ -79,7 +79,7 @@
 |---|---|
 | `user` | 1–32 位可见 ASCII，默认 `admin` |
 | `password` | 8–32 位可见 ASCII |
-| `lan_address` | IPv4，掩码固定 /24；不能和 WiFi 同网段（运行时查，按 WiFi 掩码和 /24 里较宽的那个比，拿不到 WiFi 掩码按 /24；撞了就不开网口，错误码 `LAN_SUBNET_CLASH`；网口开着时 WiFi 重连到同网段（比如换了路由器）也当场关掉网口，这次开机不再开，重启才再查） |
+| `lan_address` | IPv4，掩码固定 /24；不能和 WiFi 同网段（运行时查，按 WiFi 掩码和 /24 里较宽的那个比，拿不到 WiFi 掩码按 /24；撞了就不开网口，错误码 `LAN_SUBNET_CLASH`；网口开着时 WiFi 重连到同网段（比如换了路由器），约 1 分钟内（或下一次连平台前）发现并关掉网口，这次开机不再开，重启才再查） |
 | `dome_relay` | `true` = 球机由继电器供电（每轮通电、拍完断电）；`false` = 球机一直通电，不碰 DO、不等开机 |
 | `relay_do` | `dome_relay` 为假时可以不写；为真时必填，1 或 2（盒子上的 DO 通道号）；引脚对应见约定 D |
 | `dome_boot_s` | 0–300，球机通电后等多久再连它；`dome_relay=false` 时可以不写、不用 |
@@ -146,7 +146,7 @@
 
 | 情况 | 动作 |
 |---|---|
-| 领单回 `REJECTED` | 这张丢掉（挪进 `done/`，状态记原因）；原因是 `UNKNOWN_CAMERA` / `UNKNOWN_VIEW` 时 1 分钟后重取清单 |
+| 领单回 `REJECTED` | 这张丢掉（挪进 `done/`，状态记 `CAMERA_REJECTED`，平台给的具体原因不保存）；原因是 `UNKNOWN_CAMERA` / `UNKNOWN_VIEW` 时 1 分钟后重取清单 |
 | PUT 回 413 或 422（`SIZE_MISMATCH` / `SHA256_MISMATCH` / `NOT_JPEG`） | `tries + 1`；超过 3 次丢掉，不能挡住后面的 |
 | 整批 422 `VALIDATION_FAILED` | 拆成单条重发，单条仍 422 的丢掉 |
 | 401 `GRANT_INVALID` | 重新领单 |
