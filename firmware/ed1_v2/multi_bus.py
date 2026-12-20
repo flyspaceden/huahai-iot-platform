@@ -2,9 +2,12 @@
 
 两路轮流读，不同时读。两路上可以有相同地址的探头。
 一路串口打不开时，另一路照常读；坏的那路隔一会儿再开，它的探头报读取失败。
+给了 runtime 时，每次 step 读完探头顺带让相机模块干一小步；相机出任何错都只记在
+camera_error，不往外抛。
 """
 
 REOPEN_INTERVAL_MS = 30000
+CAMERA_SETTINGS = "/camera_settings.json"  # 没有这个文件 = 没装相机，连相机模块都不导入
 _PORT_FAILED = "UART_CONFIGURATION_FAILED"
 
 
@@ -27,8 +30,12 @@ def _init_uart(uart, settings):
 
 
 class SerialGroup:
-    def __init__(self, clock, ports, scheduler_class, bus_settings, derive_timing, first_bus):
+    def __init__(self, clock, ports, scheduler_class, bus_settings, derive_timing, first_bus, runtime=None):
         self._clock = clock
+        self._runtime = runtime
+        self._camera_tried = runtime is None  # 没给 runtime 就不找相机
+        self.camera = None  # CameraWorker；没有设置文件、没装相机模块或建不起来时是 None
+        self.camera_error = None
         self._names = [name for name, _uart in ports]
         self._uarts = [uart for _name, uart in ports]
         self._scheduler_class = scheduler_class
@@ -144,8 +151,32 @@ class SerialGroup:
         if index in self._dead and (
             self._clock.ticks_diff(self._clock.ticks_ms(), self._dead[index]) < 0 or not self._reopen(index)
         ):
-            return []
-        return self._schedulers[index].step(now_ms)
+            events = []
+        else:
+            events = self._schedulers[index].step(now_ms)
+        self._camera_step(now_ms)
+        return events
+
+    def _camera_step(self, now_ms):
+        """相机干一小步。第一次才建；建不起来就不再试。任何错都不往外抛。"""
+        try:
+            if not self._camera_tried:
+                self._camera_tried = True
+                import os
+
+                try:
+                    os.stat(CAMERA_SETTINGS)
+                except OSError:
+                    return  # 不导入 camera_worker：省下编译几千行和常驻的几百 KB
+                import camera_worker
+
+                self.camera = camera_worker.attach(self._runtime)
+            if self.camera is not None:
+                self.camera.step(now_ms)
+        except Exception as error:
+            # 不用 str(error)：不能把相机密码带进状态
+            code = getattr(error, "reason_code", None)
+            self.camera_error = code if type(code) is str else type(error).__name__
 
     def diagnostic_read(self, bus_id, address, function, start, count):
         return self._scheduler(bus_id).diagnostic_read(bus_id, address, function, start, count)

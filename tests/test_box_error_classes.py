@@ -18,7 +18,11 @@ def _native_errors():
 def test_firmware_never_calls_init_of_a_builtin_error():
     native = _native_errors()
     found = []
-    files = sorted((FIRMWARE / "ed1_v2").glob("*.py")) + sorted((FIRMWARE / "ed1_v1").glob("*.py"))
+    files = (
+        sorted((FIRMWARE / "ed1_v2").glob("*.py"))
+        + sorted((FIRMWARE / "ed1_v1").glob("*.py"))
+        + sorted((FIRMWARE / "ed2_checks").glob("*.py"))
+    )
     assert files
     for path in files:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -36,7 +40,7 @@ def test_firmware_never_uses_string_methods_the_box_does_not_have():
     """`isascii` 在盒子上没有：一只探头读失败，整份运行报告就发不出去。"""
     missing = ("isascii", "isalnum", "isidentifier", "isprintable", "removeprefix", "removesuffix", "casefold")
     found = []
-    for path in sorted((FIRMWARE / "ed1_v2").glob("*.py")):
+    for path in sorted((FIRMWARE / "ed1_v2").glob("*.py")) + sorted((FIRMWARE / "ed2_checks").glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Attribute) and node.attr in missing:
                 found.append(f"{path.name}:{node.lineno}")

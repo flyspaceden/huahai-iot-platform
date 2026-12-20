@@ -761,7 +761,14 @@ def test_root_launcher_never_rebootstraps_nonpristine_empty_state(tmp_path, monk
     )
 
 
+CAMERA_FILES = {"camera_store.py", "camera_dahua.py", "camera_hw.py", "camera_uplink.py", "camera_worker.py"}
+
+
 def test_bundles_have_expected_files_and_size(tmp_path):
+    _build_both(tmp_path)
+
+
+def _build_both(tmp_path):
     def build(hardware, vendor_firmware, **options):
         result = builder.build_bundle(
             tmp_path / hardware, target_hardware=hardware, vendor_firmware_min=vendor_firmware,
@@ -772,7 +779,7 @@ def test_bundles_have_expected_files_and_size(tmp_path):
         assert manifest["vendor_firmware_min"] == manifest["vendor_firmware_max"] == vendor_firmware
         return result, manifest["total_size"], {item["path"] for item in manifest["files"]}
 
-    multi = {"board_ed2.py", "multi_bus.py", "segment_outbox.py"}
+    multi = {"board_ed2.py", "multi_bus.py", "segment_outbox.py"} | CAMERA_FILES
     ed1, ed1_size, ed1_paths = build("ED1-V2", "2.1.6")
     ed2, ed2_size, ed2_paths = build("ED2-V1", "0.1.1", config_template="config.v2.example.py")
     assert ed1_size <= 131072 and ed1_paths == set(builder.PACKAGE_FILES)
@@ -785,6 +792,21 @@ def test_bundles_have_expected_files_and_size(tmp_path):
         firmware / "config.v2.example.py"
     ).read_bytes()
     assert not (ed2["root_dir"] / "config.v2.example.py").exists()
+    return ed1, ed2
+
+
+def test_camera_files_only_in_ed2_package(tmp_path):
+    ed1, ed2 = _build_both(tmp_path)
+    camera = CAMERA_FILES
+    ed2_files = {item["path"]: item["size"] for item in ed2["manifest"]["files"]}
+    assert camera <= set(ed2_files) and sum(ed2_files.values()) <= 262144
+    assert all(size <= 65536 for size in ed2_files.values())
+    ed1_files = {item["path"]: item["size"] for item in ed1["manifest"]["files"]}
+    assert not [path for path in ed1_files if path.startswith("camera_")]
+    assert sum(ed1_files.values()) <= 131072
+    # 相机模块要在换程序槽时清掉，不然同一次开机里会读到旧槽的
+    main_source = (ROOT / "firmware/ed1_v2/main.py").read_text()
+    assert all(f'"{path[:-3]}",' in main_source for path in camera)
 
 
 def test_unknown_model_is_not_packaged(tmp_path):

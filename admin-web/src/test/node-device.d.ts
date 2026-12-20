@@ -5,6 +5,7 @@ declare module 'node:buffer' {
 declare module 'node:child_process' {
   type Stream = { on(event: 'data', listener: (chunk: unknown) => void): void }
   export function spawn(command: string, args: string[], options: { cwd: string }): { stdout: Stream; stderr: Stream; stdin: { write(data: string): void; end(): void }; kill(): void }
+  export function execFileSync(command: string, args: string[], options: { input: string }): { toString(): string }
 }
 declare module 'node:fs/promises' {
   export function mkdtemp(prefix: string): Promise<string>
