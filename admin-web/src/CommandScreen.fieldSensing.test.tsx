@@ -45,3 +45,13 @@ it('选中地块后，感知能力按探头和气象站的真实读数点亮，�
   expect(screen.getAllByText('氮（参考值）').length).toBeGreaterThan(0)
   expect(screen.getByText('6 mg/kg')).toBeVisible()
 })
+
+it('整页：地块的探头和气象格子都能点，点开是“读数走势”窗口', async () => {
+  render(<PermissionContext.Provider value={access}><CommandScreen account={{ farmEnabled: true, displayName: '看屏人', roles: ['VIEWER'] }} scope="company" title="公司大屏" stations={stations} selectedId={pondIds.base} data={null} /></PermissionContext.Provider>)
+  await screen.findByRole('option', { name: '荔枝一区' })
+  fireEvent.change(screen.getByRole('combobox', { name: /地块/ }), { target: { value: fieldIds.a } })
+  expect(await screen.findByRole('button', { name: '查看空气温度走势' })).toBeVisible()
+  fireEvent.click(await screen.findByRole('button', { name: '查看土壤温度走势' }))
+  expect(await screen.findByRole('group', { name: '选择读数' })).toBeVisible()
+  expect(screen.getByText('读数走势')).toBeVisible()
+})
