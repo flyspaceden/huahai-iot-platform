@@ -76,3 +76,21 @@ def test_old_rate_limit_is_not_remembered(tmp_path, monkeypatch, model):
                        retry_after_seconds=3600, retry_until=1)
     box.run_until(14 * DAY, PAUSE)
     assert gaps(box, 3 * 60 * MINUTE, 14 * DAY) <= LONGEST_GAP
+
+
+def test_host_camera_settings_file_is_ignored(tmp_path, monkeypatch):
+    """跑测试的电脑根目录有 /camera_settings.json 时，整盒测试照样当没装相机。"""
+    import os
+    import sys
+
+    real_stat = os.stat
+
+    def stat(path, *args, **kwargs):
+        return real_stat(__file__) if path == "/camera_settings.json" else real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    monkeypatch.delitem(sys.modules, "camera_worker", raising=False)
+    box = Box(tmp_path, monkeypatch, "ED2")
+    box.configure(snapshot("ED2", interval=600, channels=1))
+    box.boot().run_until(10 * MINUTE)
+    assert "camera_worker" not in sys.modules

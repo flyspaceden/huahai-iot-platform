@@ -1,6 +1,7 @@
 """整台盒子的假环境：时钟、串口、网络和平台，用来跑真的盒子程序。"""
 
 import hashlib
+import importlib
 import json
 import sys
 import time
@@ -233,6 +234,10 @@ class Box:
         monkeypatch.setattr(time, "sleep_us", lambda _amount: None, raising=False)
         for name in ("multi_bus", "board_ed2", "segment_outbox"):
             monkeypatch.delitem(sys.modules, name, raising=False)
+        # 相机设置文件指到这台假盒子自己的目录（不存在 = 没装相机）：跑测试的电脑根目录有
+        # /camera_settings.json 也不会让整盒测试去建相机
+        multi_bus = importlib.import_module("multi_bus")
+        monkeypatch.setattr(multi_bus, "CAMERA_SETTINGS", str(root / "camera_settings.json"))
 
     def configure(self, payload, seq=1):
         (self.root / "state").mkdir(exist_ok=True)
