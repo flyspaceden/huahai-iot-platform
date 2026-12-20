@@ -265,14 +265,20 @@ def station_rows(tx, station_id, now: datetime, window: timedelta, codes: list[i
 
     if not weather_rows_cache.wanted(since_ms, until_ms):
         return fetch(since_ms, until_ms)
+    return weather_rows_cache.rows(_cache_key(tx, station_id, codes, "observed"), since_ms, until_ms, fetch)
+
+
+def _cache_key(tx, station_id, codes: list[int], purpose: str) -> tuple:
+    """气象读数缓存按 (公司, 基地, 指标, 气象来源版本, 测点, 用途) 分份。
+    走势图单独一份：第一次取 7 天可能很慢，不能让大屏和预警排在它后面等。"""
     source = tx.one(
         "SELECT version, observed_point_ids FROM farm.alert_weather_sources "
         "WHERE organization_id=%s AND station_id=%s",
         (tx.org, station_id),
     ) or {}
     points = tuple(sorted(str(p) for p in source.get("observed_point_ids") or ()))
-    key = (str(tx.org), str(station_id), tuple(sorted(int(c) for c in codes)), source.get("version"), points)
-    return weather_rows_cache.rows(key, since_ms, until_ms, fetch)
+    codes_key = tuple(sorted(int(c) for c in codes))
+    return (str(tx.org), str(station_id), codes_key, source.get("version"), points, purpose)
 
 
 def read(tx, station_id, *, now: datetime | None = None, extras: bool = False) -> dict:
@@ -314,20 +320,32 @@ TREND_RAIN_LEAD = timedelta(minutes=30)
 
 
 def trend_rows(tx, station_id, code: int, start: datetime, end: datetime) -> list[dict]:
-    """[start, end) 这个基地气象站某一指标的原始读数，按天分次取；某一天正好取满 ROW_CAP 说明可能被截断，报错不画。"""
-    rows: list[dict] = []
-    at = start
-    while at < end:
-        until = min(at + TREND_CHUNK, end)
-        chunk = tx.all(
-            "SELECT * FROM farm.station_weather_rows(%s,%s,%s,%s::integer[]) ORDER BY observed_at_ms,event_id",
-            (station_id, int(at.timestamp() * 1000), int(until.timestamp() * 1000), [code]),
-        )
-        if len(chunk) >= ROW_CAP:
-            raise TrendTooLarge()
-        rows.extend(chunk)
-        at = until
-    return rows
+    """[start, end) 这个基地气象站某一指标的原始读数，按天分次取；
+    某一天正好取满 ROW_CAP 说明可能被截断，报错不画。
+    窗口超过 1 小时经 weather_rows_cache 分段缓存（走势图单独一份、不截行数），口径同 station_rows。"""
+    since_ms, until_ms = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+    chunk_ms = int(TREND_CHUNK.total_seconds() * 1000)
+
+    def fetch(a: int, b: int) -> list[dict]:
+        rows: list[dict] = []
+        at = a
+        while at < b:
+            until = min(at + chunk_ms, b)
+            chunk = tx.all(
+                "SELECT * FROM farm.station_weather_rows(%s,%s,%s,%s::integer[]) "
+                "ORDER BY observed_at_ms,event_id",
+                (station_id, at, until, [code]),
+            )
+            if len(chunk) >= ROW_CAP:
+                raise TrendTooLarge()
+            rows.extend(chunk)
+            at = until
+        return rows
+
+    if not weather_rows_cache.wanted(since_ms, until_ms):
+        return fetch(since_ms, until_ms)
+    key = _cache_key(tx, station_id, [code], "trend")
+    return weather_rows_cache.rows(key, since_ms, until_ms, fetch, capped=False)
 
 
 class TrendTooLarge(Exception):
