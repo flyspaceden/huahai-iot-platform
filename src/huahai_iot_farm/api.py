@@ -55,6 +55,7 @@ from . import (
     company_owners,
     device_board,
     device_detail,
+    camera_ptz,
     camera_registry,
     camera_section,
     field_profiles,
@@ -814,6 +815,16 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
     ):
         return run(request, organization_id, lambda tx: camera_section.photos(
             tx, unit_id, camera_id, preset_no, before=before, limit=limit))
+
+    @router.post(ORG_PATH + "/units/{unit_id}/camera-ptz")
+    def unit_camera_ptz_create(
+        request: Request, organization_id: UUID, unit_id: UUID, body: camera_ptz.PtzCreate
+    ):
+        return run(request, organization_id, lambda tx: camera_ptz.create(tx, unit_id, body), True)
+
+    @router.get(ORG_PATH + "/units/{unit_id}/camera-ptz/{request_id}")
+    def unit_camera_ptz_read(request: Request, organization_id: UUID, unit_id: UUID, request_id: UUID):
+        return run(request, organization_id, lambda tx: camera_ptz.get(tx, unit_id, request_id))
 
     @router.post(ORG_PATH + "/units/{unit_id}/cameras")
     def unit_camera_create(
@@ -2825,7 +2836,7 @@ c.organization_id=%s AND c.photo_id=%s ORDER BY r.revision_no""",
 
             asset = service.run(actor, organization_id, read)
             path = service.private_storage_root / str(asset_id)
-            if asset.get("upload_purpose") in {"CAMERA_PHOTO", "CAMERA_THUMB"}:
+            if asset.get("upload_purpose") in {"CAMERA_PHOTO", "CAMERA_THUMB", "CAMERA_PREVIEW"}:
                 path = camera_section.photo_path(service.camera_storage_root, asset_id)
             if asset.get("upload_purpose") == "REPORT_STANDARD_SOURCE":
                 from .quality_standard_source import original_bytes

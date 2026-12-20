@@ -84,3 +84,47 @@ it('照片墙 13 张图同时在取的不超过 4 张，最后都取到', async 
   await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(13))
   expect(most).toBe(4)
 })
+
+const PTZ_VIEW = { ...SECTION.views[0], ptz_adjust: 'READY', ptz_occupied_by: null, adjusted_at: null }
+
+it('ptz_adjust=OFFLINE 时按钮灰掉并写“盒子离线”；UNSUPPORTED 写“盒子程序还不支持调整”；OCCUPIED 写“<ptz_occupied_by>正在调整”', async () => {
+  const cases: [string, string | null, string][] = [['OFFLINE', null, '盒子离线'], ['UNSUPPORTED', null, '盒子程序还不支持调整'], ['OCCUPIED', '示例员工', '示例员工正在调整']]
+  for (const [state, by, text] of cases) {
+    const m = mockClient({ 'GET /units/u1/cameras': { ...SECTION, views: [{ ...PTZ_VIEW, ptz_adjust: state, ptz_occupied_by: by }] } })
+    const { unmount } = render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
+    expect(await screen.findByRole('button', { name: '调整' })).toBeDisabled()
+    expect(screen.getByText(text)).toBeInTheDocument()
+    unmount()
+  }
+})
+
+it('视角列表里调整过的视角显示“方向最后调整：12-20 14:05”', async () => {
+  const m = mockClient({ 'GET /units/u1/cameras': { ...SECTION, views: [{ ...PTZ_VIEW, adjusted_at: '2026-12-20T14:05:30+08:00' }] } })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
+  fireEvent.click(await screen.findByRole('tab', { name: '视角' }))
+  expect(screen.getByText(/方向最后调整：(\d{4}-)?12-20 14:05$/)).toBeInTheDocument()
+})
+
+it('照片历史里在调整后的第一张照片前插“方向调整 12-20 14:05”（调整后又改了名也算），点开看到调整人和前后位置', async () => {
+  const photo = (id: string, view: string, at: string) => ({ photo_id: id, view_id: view, captured_at: at, kind: 'DAY_ROUND', asset_id: 'a' + id, thumb_asset_id: null })
+  // v3b 是存预置位加的版本，v3c 是之后改名加的版本（没拍到 v3b 的照片）
+  const m = mockClient({
+    'GET /units/u1/cameras': { ...SECTION, views: [{ ...PTZ_VIEW, view_id: 'v3c' }] },
+    'GET /units/u1/camera-photos?camera_id=c4&limit=12&preset_no=3': {
+      items: [photo('p3', 'v3c', '2026-12-20T15:00:00+08:00'), photo('p2', 'v3', '2026-12-20T13:00:00+08:00'), photo('p1', 'v3', '2026-12-20T11:00:00+08:00')],
+      next_before: null,
+      adjustments: [{ view_id: 'v3b', view_ids: ['v3b', 'v3c'], adjusted_at: '2026-12-20T14:05:00+08:00', adjusted_by: '示例管理员', position: { pan_deg: 120, tilt_deg: 5, zoom: 2 }, before: { pan_deg: 119, tilt_deg: 0, zoom: 1 } }],
+    },
+  })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)
+  fireEvent.click(await screen.findByRole('button', { name: /S03 特写/ }))
+  const mark = await screen.findByRole('button', { name: /方向调整 (\d{4}-)?12-20 14:05/ })
+  const tiles = screen.getAllByRole('button', { name: /12-20 1[135]:00/ })
+  expect(tiles).toHaveLength(3)
+  expect(tiles[0].compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(mark.compareDocumentPosition(tiles[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  fireEvent.click(mark)
+  expect(screen.getByText('示例管理员')).toBeInTheDocument()
+  expect(screen.getByText('水平 119° 俯仰 0° 变倍 1')).toBeInTheDocument()
+  expect(screen.getByText('水平 120° 俯仰 5° 变倍 2')).toBeInTheDocument()
+})

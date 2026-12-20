@@ -65,6 +65,29 @@ class FakeRepository:
     def reject(self, node, upload_id, grant_hash, reason):
         self.calls.append(("reject", node, upload_id, grant_hash, reason))
 
+    def preview_begin(self, node, nonce, request_id, captured_at, byte_size, sha256, grant_hash):
+        self.calls.append(
+            ("preview_begin", node, nonce, request_id, captured_at, byte_size, sha256, grant_hash)
+        )
+        self.grant_hash = grant_hash
+        return {"state": "UPLOAD", "upload_id": str(self.upload)}
+
+    def preview_target(self, node, upload_id, grant_hash):
+        if upload_id != self.upload or grant_hash != self.grant_hash:
+            raise IntakeError(401, "GRANT_INVALID")
+        self.grant_hash = None
+        return {"asset_id": str(self.asset), "byte_size": len(self.photo), "sha256": _sha(self.photo)}
+
+    def preview_complete(self, node, upload_id, width, height):
+        self.calls.append(("preview_complete", node, upload_id, width, height))
+        return {"preview_id": str(upload_id)}
+
+    def preview_reject(self, node, upload_id, grant_hash, reason):
+        self.calls.append(("preview_reject", node, upload_id, grant_hash, reason))
+
+    def preview_purge(self, limit):
+        return []
+
 
 @pytest.fixture
 def jpeg_bytes():
@@ -254,3 +277,87 @@ def test_low_disk_refuses_begin_only(app, signer, monkeypatch):
         "X-HH-Signature": sign(KEY, "GET", path, NODE, NOW * 1000, nonce, b""),
     }
     assert app.client.get(path, headers=headers).status_code == 200
+
+
+# ── 调球机预览图（约定 C）和 7 天清理 ─────────────────────────────────────────────
+
+
+def _preview_begin(app, jpeg_bytes, key=KEY, **extra):
+    path = f"{PREFIX}{NODE}/camera-previews"
+    payload = {
+        "request_id": str(uuid4()),
+        "captured_at": "2027-01-15T15:00:41+08:00",
+        "byte_size": len(jpeg_bytes),
+        "sha256": _sha(jpeg_bytes),
+        **extra,
+    }
+    body = json.dumps(payload).encode()
+    nonce = uuid4().hex
+    headers = {
+        "X-HH-Signed-At": str(NOW * 1000),
+        "X-HH-Nonce": nonce,
+        "X-HH-Signature": sign(key, "POST", path, NODE, NOW * 1000, nonce, body),
+    }
+    return app.client.post(path, content=body, headers=headers)
+
+
+def _preview_put(app, grant, content):
+    return app.client.put(
+        f"{PREFIX}{NODE}/camera-previews/{app.repository.upload}/content",
+        content=content,
+        headers={"Authorization": f"Bearer {grant}", "Content-Type": "image/jpeg"},
+    )
+
+
+def test_preview_begin_returns_grant_and_put_stores_file(app, jpeg_bytes):
+    response = _preview_begin(app, jpeg_bytes)
+    assert response.status_code == 200
+    body = response.json()
+    repository = app.repository
+    assert body["state"] == "UPLOAD" and body["upload_id"] == str(repository.upload)
+    assert repository.calls[-1][-1] == _sha(body["grant"].encode())
+
+    assert _preview_put(app, body["grant"], jpeg_bytes).status_code == 204
+    preview = app.photos / str(repository.asset)
+    assert preview.read_bytes() == jpeg_bytes
+    assert [path.name for path in app.photos.iterdir()] == [preview.name]  # 不做缩略图
+    assert stat.S_IMODE(preview.stat().st_mode) == 0o640
+    completes = [call for call in repository.calls if call[0] == "preview_complete"]
+    assert completes == [("preview_complete", NODE, repository.upload, 1280, 720)]
+
+
+def test_preview_begin_rejects_unsigned_or_extra_field(app, jpeg_bytes):
+    path = f"{PREFIX}{NODE}/camera-previews"
+    unsigned = app.client.post(path, content=b"{}")
+    assert _refusal(unsigned) == (401, "BAD_SIGNATURE")
+    assert _refusal(_preview_begin(app, jpeg_bytes, key=bytes(32))) == (401, "BAD_SIGNATURE")
+    assert _refusal(_preview_begin(app, jpeg_bytes, camera_no=1)) == (422, "VALIDATION_FAILED")
+    assert app.repository.calls == []
+
+
+def test_preview_sha_mismatch_voids(app, jpeg_bytes):
+    grant = _preview_begin(app, jpeg_bytes).json()["grant"]
+    changed = jpeg_bytes[:-1] + bytes([jpeg_bytes[-1] ^ 1])
+    assert _refusal(_preview_put(app, grant, changed)) == (422, "SHA256_MISMATCH")
+    voided = ("preview_reject", NODE, app.repository.upload, _sha(grant.encode()), "SHA256_MISMATCH")
+    assert app.repository.calls[-1] == voided
+    assert list(app.photos.iterdir()) == []
+
+
+def test_purge_deletes_files_returned_by_db(tmp_path):
+    root = tmp_path / "photos"
+    root.mkdir()
+    kept, first, second, missing = uuid4(), uuid4(), uuid4(), uuid4()
+    for asset in (kept, first, second):
+        (root / str(asset)).write_bytes(b"x")
+    batches = [[first, second], [missing], []]
+    limits = []
+
+    class Purging:
+        def preview_purge(self, limit):
+            limits.append(limit)
+            return batches.pop(0)
+
+    assert camera_intake_app.purge_previews_once(Purging(), root) == 2
+    assert [path.name for path in root.iterdir()] == [str(kept)]
+    assert limits == [200, 200, 200]  # 删到数据库返回空为止

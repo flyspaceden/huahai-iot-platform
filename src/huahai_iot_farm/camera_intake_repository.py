@@ -1,4 +1,4 @@
-"""果园摄像头收图服务的数据库入口：只调迁移 121 的 5 个 camera_intake_* 函数。
+"""果园摄像头收图服务的数据库入口：调迁移 121 的 camera_intake_* 和迁移 149 的 camera_preview_* 函数。
 
 每次调用开一个连接、一个事务。异常只带 HTTP 状态和原因码，不带数据库原文。
 """
@@ -98,3 +98,31 @@ class CameraIntakeRepository:
 
     def reject(self, node: str, upload_id: UUID, grant_hash: str, reason: str) -> None:
         self._call("camera_intake_reject", node, upload_id, grant_hash, reason)
+
+    # ── 调球机预览图（迁移 149 的 camera_preview_*）────────────────────────────────────
+    def preview_begin(
+        self,
+        node: str,
+        nonce: str,
+        request_id: UUID,
+        captured_at: str,
+        byte_size: int,
+        sha256: str,
+        grant_hash: str,
+    ) -> dict:
+        return self._call(
+            "camera_preview_begin", node, nonce, request_id, captured_at, byte_size, sha256, grant_hash
+        )
+
+    def preview_target(self, node: str, upload_id: UUID, grant_hash: str) -> dict:
+        return self._call("camera_preview_target", node, upload_id, grant_hash)
+
+    def preview_complete(self, node: str, upload_id: UUID, width: int, height: int) -> dict:
+        return self._call("camera_preview_complete", node, upload_id, width, height)
+
+    def preview_reject(self, node: str, upload_id: UUID, grant_hash: str, reason: str) -> None:
+        self._call("camera_preview_reject", node, upload_id, grant_hash, reason)
+
+    def preview_purge(self, limit: int) -> list[UUID]:
+        """删掉存满 7 天的预览行和资产行，返回要删文件的资产编号。"""
+        return list(self._call("camera_preview_purge", limit) or [])

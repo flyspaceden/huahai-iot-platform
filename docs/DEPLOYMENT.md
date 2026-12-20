@@ -5323,9 +5323,9 @@ pgdb huahai_iot -Atc "SELECT count(*) FROM farm.production_units WHERE unit_type
 1. 先用 `deploy.py rollback` 回退后端和网页——新后端一律提交已确认，若先回退数据库，公司账号建基地和改范围会被旧函数拒绝（403）。
 2. 再执行 `sql/postgresql/farm/rollback/175_remote_monitoring_auto_confirm.sql`：恢复原函数，把 `CONFIRMED` 改回 `UNCONFIRMED`、修订号 +1。上线期间画的基地塘口边界和标准记录挂在旧修订号上，回退后会失效。
 
-## 29. 大屏看相机照片（迁移 148，本机已验收，未上线）
+## 29. 大屏看相机照片（迁移 148，2026-12-21 已上线）
 
-公司大屏和保险公司大屏都能点“摄像头”看地块相机照片（只读）：平台后台给每家保险公司一个“摄像头照片”总开关，授权里多一个可勾的种类“摄像头照片”（`CAMERA`，只对地块）。含迁移、涉及保险公司能看什么，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 20 章开头定义的 `pgdb` / `pgdump`。
+公司大屏和保险公司大屏都能点“摄像头”看地块相机照片（只读）：平台后台给每家保险公司一个“摄像头照片”总开关，授权里多一个可勾的种类“摄像头照片”（`CAMERA`，只对地块）。含迁移、涉及保险公司能看什么，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章（第 20 章也有同一份）定义的 `pgdb` / `pgdump`。
 设计 `docs/plans/SCREEN_CAMERA_PHOTOS_DESIGN_20261220.md`，计划 `docs/plans/SCREEN_CAMERA_PHOTOS_PLAN_20261220.md`，本机验收 `docs/plans/SCREEN_CAMERA_PHOTOS_ACCEPTANCE_20261220.md`。
 
 **顺序：备份 → 人工执行迁移 148 → 两层 nginx 加 6 行 → 后端 → 网页。** nginx 可以先加（旧代码遇到新路径只回 404）；后端必须在 148 之后（保险公司的读取和总开关都要 148 的函数）。
@@ -5441,3 +5441,219 @@ nginx -T 2>/dev/null | grep -n 'Content-Security-Policy'
 2. 要撤数据库时再执行 `sql/baseline/next/rollback/148_insurer_camera_access_down.sql`（单个事务，可重复执行）：先把各授权里的 `CAMERA` 去掉（不改授权版本号），再改回 CHECK，删掉总开关和修改记录两张表，恢复 6 个函数在 148 之前的定义。**总开关状态和修改记录会随表删掉**（审计日志 `iot.audit_logs` 保留），之后要重新开就得重新一家家开。之后有更晚的函数引用这两张表时脚本会拒绝，先退那些。
 
 已知：`sql/ops/delete_insurer_test_data.sql` 还不会删这两张新表。开过总开关的测试保险公司用它删会被外键挡住，要先删 `farm.insurer_camera_access_events`、`farm.insurer_camera_access` 里这家的行（只追加的修改记录要不要删，删之前问用户）。
+
+## 30. 后台调果园球机（迁移 149，本机已验收，未上线）
+
+有权登记相机的人在基地页的摄像头里点“调整”，能让球机转到某个预置位、上下左右挪一步、拉近拉远，看预览图，满意了“存为预置位”。存好后视角加一个版本，照片历史里在新版本第一张前标“方向调整”。含迁移、新的设备指令和数据库授权，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章（第 20 章也有同一份）定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
+设计 `docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_DESIGN_20261220.md`，计划 `docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_PLAN_20261220.md`，本机验收 `docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_ACCEPTANCE_20261220.md`。
+
+**前提：148 已在生产执行。** 第 29 章（大屏看相机照片，迁移 148）2026-12-21 已上线，149 排在它后面。149 自己的前置检查只查 120、121、132、147，**不查 148**，所以执行前按 30.1 第 2 步确认一次。
+
+**顺序：取文件 → 备份 → 临时库演练 → 人工执行 149 → 两层 nginx 加农事 2 条、设备入口 2 个 → 后端（农事接口和收图服务）→ 网页 → 下发服务换到新代码、开开关。** 这些都做完，**盒子程序没换之前仍然调不了**：现在的盒子程序不认 `CAMERA_PTZ` 指令，hello 里也不报 `camera_ptz_v1`，后台球机视角旁的“调整”是灰的，旁边写“盒子程序还不支持调整”，不会下发。盒子程序要在白名单 `ALLOWED_KINDS` 加 `CAMERA_PTZ`、hello 声明 `camera_ptz_v1`，另有盒子计划，远程装新程序要用户另外批准。
+
+**发布脚本不会执行迁移**，参数照第 29 章：149 已在生产执行才能带 `--migrations-applied`，30.3 的 nginx 两层都加好才能带 `--nginx-done`，用户批准才能带 `--l2-approved`。
+
+```bash
+F="--migrations-applied --nginx-done --l2-approved"
+python3 scripts/release/deploy.py check $F                          # zsh 里写 ${=F}
+python3 scripts/release/deploy.py backend --name camera-ptz $F      # dry-run，看清改动；加 --yes 才执行
+python3 scripts/release/deploy.py web --name camera-ptz-web $F      # 同样先 dry-run，再加 --yes
+```
+
+### 30.1 迁移 149（在代码之前）
+
+`sql/baseline/next/149_camera_ptz_adjust.sql`，单个事务，可重复执行。依赖 120、121、132、147（缺哪个会拒绝并写明），以及已执行的 148（它不检查，见上）。
+
+- 新表 `farm.camera_ptz_commands`（一条指令一行，只增不删，本身就是审计记录）和 `farm.camera_ptz_previews`（预览图，同时是它的上传单），都强制行级安全；
+- 已有表上新增两条行级安全策略：`farm.cameras` 的 `ptz_dispatch_read`（下发账号属主读相机编号、核对盒子），`iot.sensor_control_hello_events` 的 `farm_ptz_capability_read`（判断盒子程序支不支持调整）；
+- `farm.camera_views` 加 5 个可空列（`ptz_` 开头），只有存预置位时插的新版本才写；
+- 文件用途 CHECK 加 `CAMERA_PREVIEW`，原有值不变；
+- 判断盒子能不能调、下发和收结果、收预览图、清理 7 天前预览图的函数，分别授权给运行账号、下发账号、收图账号；
+- `iot.sensor_control_hello_events` 加索引 `sensor_control_hello_events_gateway_received_idx`（按盒子、新的在前）。这张表只增不清，2026-12-21 线上约 14.7 万行、127 MB；建索引一两秒，期间盒子 hello 写入会等一下，超过 30 秒整个迁移回滚；
+- 执行前检查 `huahai_owner` 是超级用户或带 BYPASSRLS（同 131），不是就拒绝；
+- 不改任何已有函数，不改历史契约登记的对象（契约只核对函数、触发器和登记表的权限，不核对索引）。
+
+**第 1 步：取文件。** 本机仓库从发布提交取出迁移和回退两个文件，传到主机：
+
+```bash
+# 本机仓库
+git archive --format=tar <发布提交> sql/baseline/next/149_camera_ptz_adjust.sql \
+  sql/baseline/next/rollback/149_camera_ptz_adjust_down.sql > camera-ptz-<日期>.tar
+# 传到物联网主机后（root）
+S=/data/import/camera-ptz-<日期>; install -d -m 0700 "$S" && tar -xf camera-ptz-<日期>.tar -C "$S" \
+  && sha256sum "$S"/sql/baseline/next/149_camera_ptz_adjust.sql "$S"/sql/baseline/next/rollback/149_camera_ptz_adjust_down.sql
+```
+
+两个摘要和本机算的对一遍，不一样就停。本机（macOS 用 `shasum -a 256`，Linux 用 `sha256sum`）：
+
+```bash
+for f in sql/baseline/next/149_camera_ptz_adjust.sql sql/baseline/next/rollback/149_camera_ptz_adjust_down.sql; do
+  git show <发布提交>:"$f" | shasum -a 256; done
+```
+
+**第 2 步：确认 148 已执行，备份，记契约。**
+
+```bash
+pgdb huahai_iot -Atc "SELECT to_regclass('farm.insurer_camera_access') IS NOT NULL"      # t；是 f 说明 148 没执行，停
+pgdb huahai_iot -Atc "SELECT to_regclass('farm.camera_ptz_commands') IS NULL"           # t；是 f 说明 149 已经执行过，先查清
+B=/data/backups/huahai-camera-ptz-$(date +%Y%m%d-%H%M%S)
+install -d -m 0700 "$B" \
+  && pgdump > "$B/huahai_iot-before-149.dump" \
+  && pgtoc < "$B/huahai_iot-before-149.dump" > "$B/huahai_iot-before-149.toc" \
+  && echo "备份可读：$(wc -l < "$B/huahai_iot-before-149.toc") 行目录"
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 第一列必须是 t，记下第二列
+```
+
+把备份完整路径记进部署记录。
+
+**第 3 步：临时库演练**（照 26.2：恢复时**不加** `--no-owner --no-acl`，否则契约一定是 `f`）。先照 26.2 确认 `huahai_iot_restore_test` 不存在或没人连着，再：
+
+```bash
+droptest() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" dropdb -U huahai_owner huahai_iot_restore_test'; }
+created=; docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb -U huahai_owner huahai_iot_restore_test' && created=1
+[ -n "$created" ] && ( docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' \
+    < "$B/huahai_iot-before-149.dump" || exit 1
+  pgdb huahai_iot_restore_test -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/149_camera_ptz_adjust.sql" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/149_camera_ptz_adjust.sql" || exit 1          # 可重复执行
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/rollback/149_camera_ptz_adjust_down.sql" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/149_camera_ptz_adjust.sql" || exit 1
+  pgdb huahai_iot_restore_test -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+) && echo 演练全部通过
+[ -n "$created" ] && droptest      # 只删这次自己建的临时库（里面是整份线上数据）；建库失败说明库已存在，不碰它
+```
+
+没有打印“演练全部通过”就停，回报，不要往下执行生产。打印出的两次契约必须都是 `t`、指纹相同，并和第 2 步记下的一样。
+
+**第 4 步：用户同意后在生产执行**（单独粘贴这一段；`pgdb` 自带 `ON_ERROR_STOP=1` 和 `lock_timeout=5s`，149 文件里也设了 `lock_timeout 5s`、`statement_timeout 30s`）：
+
+```bash
+( pgdb huahai_iot < "$S/sql/baseline/next/149_camera_ptz_adjust.sql" || exit 1 ) && echo 生产执行完成
+```
+
+没有打印“生产执行完成”就停。锁等不到会整体回滚，什么都没改，挑没人操作的时候再执行一次。
+
+执行后核对：
+
+```bash
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和第 2 步完全相同
+pgdb huahai_iot -Atc "SELECT count(*) FROM farm.camera_ptz_commands"                       # 0
+pgdb huahai_iot -Atc "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='media_assets_upload_purpose_check'" | grep -c CAMERA_PREVIEW   # 1
+```
+
+**回退代码不会撤销 149**，要撤见 30.6。
+
+### 30.2 下发开关 `HUAI_CAMERA_PTZ_ENABLED`
+
+- 在下发服务 `huahai-config-dispatch` 的环境文件 `/etc/huahai-sensor-config/control.env`（示例 `deploy/sensor-config/control.env.example`，已写 `HUAI_CAMERA_PTZ_ENABLED=false`）。**默认关**：不写或写 `false` 时，下发服务不发调球机指令，也不处理盒子的调球机回报（收到就丢掉）。
+- 开关关着、盒子又已经装了新程序时，后台照样能下指令，但不会发到盒子，面板等到超时报失败。盒子都没装新程序时，“调整”是灰的，开不开没有区别。所以开关要在盒子程序到位之前开好。
+- 盒子回报走已有的 `/diagnostic` 主题（试采、改地址也用它），不加新的 MQTT 主题。开之前核对控制服务能订阅、设备能发布这个主题（`deploy/sensor-config/README.md`）。
+- 开不开、什么时候开，由用户决定。
+
+**发布脚本不换 `huahai-config-dispatch`**（见 26.5 的表，它在 `farm-20261215-ed2`）。旧代码不认识调球机，开关对它无效。要开，得手工把它换到这次的 release 目录。**这会把 12-15 以来它用到的所有改动一起带上线**：这个进程不只管调球机，还管盒子上线登记（hello）、配置下发、试采、改地址、凭据迁移、程序发布，所以照 22.3 第 1 步先核对：
+
+1. 列出两个 release 之间它会用到的文件差异，确认没有带上没打算上线的改动：
+
+   ```bash
+   OLD=$(systemctl show -p WorkingDirectory --value huahai-config-dispatch)      # 应是 farm-20261215-ed2 的目录
+   R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin); cat "$OLD/RELEASE-SHA.txt" "$R/RELEASE-SHA.txt"
+   cd "$R" && for f in src/huahai_iot/config_control_service.py src/huahai_iot/config_control.py src/huahai_iot/config_dispatch.py \
+       src/huahai_iot/app_release.py src/huahai_iot/mqtt_ingest.py src/huahai_iot/mqtt_payload_adapter.py src/huahai_iot/runtime.py \
+       src/huahai_iot/config.py src/huahai_iot/sensor_address_service.py src/huahai_iot/sensor_diagnostic_service.py \
+       src/huahai_iot/gateway_onboarding_service.py src/huahai_iot/credential_migration.py \
+       src/huahai_iot/camera_ptz_control.py src/huahai_iot/camera_ptz_service.py \
+       src/huahai_iot_admin/app_release_repository.py src/huahai_iot_admin/camera_ptz_repository.py \
+       src/huahai_iot_admin/config_dispatch_repository.py src/huahai_iot_admin/metadata_repository.py \
+       src/huahai_iot_admin/sensor_address_repository.py src/huahai_iot_admin/sensor_diagnostic_repository.py \
+       src/huahai_iot_admin/sensor_report_repository.py; do
+     cmp -s "$OLD/$f" "$f" || echo "有变化：$f"; done
+   ```
+
+   这份清单是 `config_control_service.py` 顶部直接导入的模块，加上开关打开时才导入的两个（装机、凭据迁移）。有变化的文件逐个 `diff -u "$OLD/$f" "$R/$f"` 看，或在本机仓库用 `git diff <旧提交> <新提交> -- <文件>`，确认每处改动都已上线过或这次打算上线；这些文件再导入的模块也要看一眼。看不清的先停，回报。
+2. 用它自己的账号和运行环境试导入新代码：
+
+   ```bash
+   systemctl cat huahai-config-dispatch.service                     # 先看线上实际写法、运行环境和已有 drop-in
+   runuser -u huahai-config-control -- env PYTHONPATH="$R/src" <它的 python> -B \
+     -c 'import huahai_iot.config_control_service, huahai_iot.camera_ptz_service; print("能导入")'   # 报错就停
+   ```
+
+3. **先换代码，开关关着**：照 26.5 给 `huahai-mqtt-provision` 加 drop-in 的做法，新加一份 drop-in（名字排在已有文件后面，旧的留着做备份），把 `WorkingDirectory` 和 `PYTHONPATH` 换到 `$R`；环境文件里有 `PYTHONPATH` 时改那个文件。`control.env` 先**不加**开关（或写 `HUAI_CAMERA_PTZ_ENABLED=false`），然后 `systemctl daemon-reload && systemctl restart huahai-config-dispatch`。重启期间正在进行的配置下发、试采、改地址会中断一下，挑没人操作的时候。
+4. 看日志 `journalctl -u huahai-config-dispatch --since '-5 min' --no-pager`，没有 Traceback；用一台在用的盒子发一次设置，确认配置下发照常。有问题就删掉第 3 步的 drop-in 退回旧代码，不往下做。
+5. **再开开关**（用户同意开的时候）：`control.env` 改成 `HUAI_CAMERA_PTZ_ENABLED=true`（改前留 `.bak`），`systemctl restart huahai-config-dispatch`，照第 4 步再看一次日志和配置下发。这样新代码的问题和开关的问题分得开。
+
+- **`$R` 这个 release 目录以后不能删**：下发服务一直用它。
+- **以后的发布也不会带它**（同 26.5 对两个 MQTT 服务的说明），再改它用到的代码时要照这里再手工换一次。
+
+### 30.3 nginx 两层
+
+**只加下面这些，不要拿示例整份覆盖线上文件。** 每层改前备份，`nginx -t` 通过再 reload；先中继、后边缘。旧代码遇到新路径只回 404，先加没有影响。
+
+农事 2 条（下指令、查结果），加进**边缘和中继两层** `nginx-farm-route-map` 的第一个 map `$huahai_farm_route_allowed`，示例 `deploy/farm/nginx-farm-route-map.conf.example` 里“调球机：下指令、查结果”下面两行：
+
+```nginx
+    "~^POST:/api/iot/farm/v1/organizations/<UUID>/units/<UUID>/camera-ptz$" 1;
+    "~^GET:/api/iot/farm/v1/organizations/<UUID>/units/<UUID>/camera-ptz/<UUID>$" 1;
+```
+
+（`<UUID>` 照示例写全：`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`。预览图走已有的 `media/{附件}/access` 和下载路由，不另加。）
+
+盒子传预览图的 2 个设备入口，加进两层 vhost，和第 25 章的三个收图 `location` 放在一起、`location /api/iot/control/ { return 404; }` 之前。照抄示例里 `camera-previews` 的两段（写法和 `camera-uploads` 一样，只换了路径）：
+
+| 层 | 示例 | 转到 |
+|---|---|---|
+| 中继 | `deploy/farm/nginx-admin-relay-farm-vhost.conf.example` | `127.0.0.1:8097` |
+| 边缘 | `deploy/farm/nginx-admin-edge-farm-vhost.conf.example`（`<中继内网IP>` 换成现网值） | 中继 `18081` |
+
+| 路径（节点名之后） | 方法 | 请求体上限 |
+|---|---|---|
+| `/camera-previews` | POST | 64k |
+| `/camera-previews/{上传单}/content` | PUT | 4m（不缓存请求体，读写超时 120 秒） |
+
+发完后端再核对，**404 说明漏了一层或放错了地方**：
+
+```bash
+U=00000000-0000-4000-8000-000000000000
+curl -s -o /dev/null -w '%{http_code} 下指令\n' -X POST "https://<后台域名>/api/iot/farm/v1/organizations/$U/units/$U/camera-ptz"   # 401；403 也算通（同 26.4）
+curl -s -o /dev/null -w '%{http_code} 查结果\n' "https://<后台域名>/api/iot/farm/v1/organizations/$U/units/$U/camera-ptz/$U"           # 401
+D=https://<后台域名>/api/iot/control/v1/devices/test-node-01
+curl -s -w ' %{http_code}\n' -X POST "$D/camera-previews"                 # 401 或 403，带 reason_code
+curl -s -w ' %{http_code}\n' -X PUT "$D/camera-previews/$U/content"       # 401 或 403，带 reason_code
+```
+
+### 30.4 上线后核对
+
+1. 收图服务日志没有 `camera preview purge failed`（它每小时清一次存满 7 天的预览图）。被别的表引用、清不掉的那张会跳过，数据库日志里记 `HUAI_CAMERA_PREVIEW_PURGE_SKIPPED`，不影响其余的。
+2. 有球机的基地页打开摄像头：球机的视角旁有“调整”；盒子程序没换时按钮是灰的，旁边写“盒子程序还不支持调整”，盒子离线写“盒子离线”。枪机的视角没有“调整”。
+3. 保险公司账号看不到“调整”，拿预览图编号请求下载是 404。
+4. 盒子程序到位、开关开着之后，再按验收记录走一遍真球机：调整、看预览、存预置位、照片历史出现“方向调整”。
+
+### 30.5 预览图和磁盘
+
+预览图和照片放在同一个目录（`/data/huahai-camera/photos`），每张不超过 3 MB，存满 7 天连行带文件删掉。调一次大约几张到十几张，占地很小。预览图不进照片墙、AI 和存证。数据库备份里有预览行和资产行，**预览图文件不在数据库备份里**（和照片文件一样在这个目录）。
+
+### 30.6 回退
+
+新开的 shell 先照第 17 章重新定义 `PGC`、`pgdb` / `pgdump` / `pgtoc`，再设 `S=/data/import/camera-ptz-<日期>`（30.1 第 1 步的目录）；目录已经不在了就照 30.1 第 1 步重新取文件、对摘要。
+
+1. 关开关：`control.env` 去掉 `HUAI_CAMERA_PTZ_ENABLED` 或改成 `false`，重启 `huahai-config-dispatch`。要连代码一起退回时，删掉 30.2 第 3 步加的 drop-in，`systemctl daemon-reload && systemctl restart huahai-config-dispatch`，它回到 `farm-20261215-ed2`。
+2. `scripts/release/deploy.py rollback` 退网页和后端。nginx 多出的 4 条可以留着（没有代码接，回 404）。
+3. 要撤数据库时，代码必须已经退回、下发服务已关开关或退回。**只要有人真的调过一次，回退脚本就会拒绝**：指令表或预览图表里有任何行、或还有 `CAMERA_PREVIEW` 文件。指令行是审计记录，存过预置位的还加了视角版本，不为回退去删这些数据；这时停在第 2 步就行，新表留着无害。先看能不能退、记契约、备份：
+
+   ```bash
+   pgdb huahai_iot -At <<'SQL'
+   SELECT (SELECT count(*) FROM farm.camera_ptz_commands), (SELECT count(*) FROM farm.camera_ptz_previews),
+          (SELECT count(*) FROM farm.media_assets WHERE upload_purpose = 'CAMERA_PREVIEW');
+   SELECT farm._history_contract_ok(), farm._history_contract_hash();
+   SQL
+   ```
+
+   第一行三个数都是 0 才往下做；记下第二行。照 30.1 第 2 步再备份一次（文件名换成 `before-149-down`），然后：
+
+   ```bash
+   ( pgdb huahai_iot < "$S/sql/baseline/next/rollback/149_camera_ptz_adjust_down.sql" || exit 1 ) && echo 回退执行完成
+   pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和上面记下的完全相同
+   pgdb huahai_iot -Atc "SELECT to_regclass('farm.camera_ptz_commands') IS NULL"           # t
+   ```
+
+   回退脚本是单个事务、可重复执行，执行账号要能绕过行级安全（`huahai_owner` 可以，见第 25 章）；被拒绝时什么都没删。没有打印“回退执行完成”就停。

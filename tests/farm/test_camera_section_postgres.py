@@ -136,7 +136,7 @@ def test_history_pages_without_gaps_and_stays_with_its_field(s):
     (moved,) = data(s.manager.get(s.url("cameras", other)))["views"]
     assert moved["latest"] is None
     assert data(s.manager.get(s.url("camera-photos", other), params={"camera_id": ptz, "preset_no": 3})) == {
-        "items": [], "next_before": None}
+        "items": [], "next_before": None, "adjustments": []}
 
 
 def test_photo_download_only_for_people_who_can_see_the_unit(s):

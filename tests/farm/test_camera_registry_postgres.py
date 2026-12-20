@@ -21,6 +21,8 @@ CAMERA_ROUTES = (
     ("POST", "sample-trees"),
     ("PUT", "sample-trees/{tree_id}"),
     ("PUT", "camera-boxes/{gateway_id}/schedule"),
+    ("POST", "camera-ptz"),
+    ("GET", "camera-ptz/{request_id}"),
 )
 
 

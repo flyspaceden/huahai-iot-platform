@@ -21,6 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 
 from huahai_iot_admin.app_release_repository import AppReleaseRepository
+from huahai_iot_admin.camera_ptz_repository import ControlCameraPtzRepository
 from huahai_iot_admin.config_dispatch_repository import ConfigDispatchRepository
 from huahai_iot_admin.metadata_repository import MetadataRepositoryError
 from huahai_iot_admin.sensor_address_repository import ControlAddressRepository
@@ -28,6 +29,8 @@ from huahai_iot_admin.sensor_diagnostic_repository import ControlDiagnosticRepos
 from huahai_iot_admin.sensor_report_repository import SensorReportRepository
 
 from .app_release import AppReleaseService, fixed_release_manifest_path, validate_package_path
+from .camera_ptz_control import RESULT_SCHEMA as CAMERA_PTZ_RESULT_SCHEMA
+from .camera_ptz_service import CameraPtzControlService
 from .config import _env_bool
 from .config_dispatch import (
     ConfigDispatchError,
@@ -193,6 +196,7 @@ class ControlHandler:
         address_service=None,
         onboarding_service=None,
         credential_proof_handler=None,
+        camera_ptz_service=None,
     ):
         self.service = service
         self.release_service, self.report_repository = release_service, report_repository
@@ -200,6 +204,7 @@ class ControlHandler:
         self.address_service = address_service
         self.onboarding_service = onboarding_service
         self.credential_proof_handler = credential_proof_handler
+        self.camera_ptz_service = camera_ptz_service
         self._budgets = {}
         self._report_lock = Lock()
         self._report_window_at = time.monotonic()
@@ -305,7 +310,12 @@ class ControlHandler:
                     if getattr(result, "accepted", None) is True else "OTHER_RESULT"
                 )
             elif message.topic.endswith("/diagnostic"):
-                if body.get("schema") == "HH-ADDRESS-RESULT-v1" and self.address_service is not None:
+                if body.get("schema") == CAMERA_PTZ_RESULT_SCHEMA:
+                    # 调球机回报只交给调球机服务；没开就丢，不落到试读服务里
+                    if self.camera_ptz_service is None:
+                        raise ConfigDispatchError("UNSUPPORTED_CONTROL_FRAME")
+                    self.camera_ptz_service.handle_result(message.topic, message.payload)
+                elif body.get("schema") == "HH-ADDRESS-RESULT-v1" and self.address_service is not None:
                     self.address_service.handle_result(message.topic, message.payload)
                 elif self.diagnostic_service is not None:
                     self.diagnostic_service.handle_result(message.topic, message.payload)
@@ -356,6 +366,7 @@ class ControlRunner(MQTTIngestRunner):
         address_service=None,
         onboarding_service=None,
         credential_proof_handler=None,
+        camera_ptz_service=None,
     ):
         super().__init__(client, None)
         self.handler = ControlHandler(
@@ -366,6 +377,7 @@ class ControlRunner(MQTTIngestRunner):
             address_service,
             onboarding_service,
             credential_proof_handler,
+            camera_ptz_service,
         )
         self._last_diagnostic_poll = 0.0
 
@@ -376,7 +388,14 @@ class ControlRunner(MQTTIngestRunner):
         channels = ["hello", "ack"]
         if self.handler.report_repository is not None:
             channels.append("reported")
-        if self.handler.diagnostic_service is not None or self.handler.address_service is not None:
+        if any(
+            service is not None
+            for service in (
+                self.handler.diagnostic_service,
+                self.handler.address_service,
+                self.handler.camera_ptz_service,
+            )
+        ):
             channels.append("diagnostic")
         subscriptions = [(f"huahai/control/v1/devices/+/{suffix}", 1) for suffix in channels]
         if self.handler.credential_proof_handler is not None:
@@ -387,7 +406,11 @@ class ControlRunner(MQTTIngestRunner):
 
     def flush_receipts(self):
         self.handler.flush_report_counts()
-        if self.handler.diagnostic_service is None and self.handler.address_service is None:
+        if (
+            self.handler.diagnostic_service is None
+            and self.handler.address_service is None
+            and self.handler.camera_ptz_service is None
+        ):
             return None
         now = time.monotonic()
         if now - self._last_diagnostic_poll >= 1.0:
@@ -396,6 +419,8 @@ class ControlRunner(MQTTIngestRunner):
                 self.handler.diagnostic_service.dispatch_one()
             if self.handler.address_service is not None:
                 self.handler.address_service.dispatch_one()
+            if self.handler.camera_ptz_service is not None:
+                self.handler.camera_ptz_service.dispatch_one()
 
 
 def _main():
@@ -434,6 +459,11 @@ def _main():
         if _env_bool("HUAI_SENSOR_ADDRESS_ENABLED", False)
         else None
     )
+    camera_ptz_service = (
+        CameraPtzControlService(ControlCameraPtzRepository(factory), vault, client)
+        if _env_bool("HUAI_CAMERA_PTZ_ENABLED", False)
+        else None
+    )
     onboarding_service = None
     if _env_bool("HUAI_GATEWAY_ONBOARDING_ENABLED", False):
         from .gateway_onboarding_service import OnboardingProofReceiver
@@ -458,6 +488,7 @@ def _main():
         address_service,
         onboarding_service,
         credential_proof_handler,
+        camera_ptz_service,
     )
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: runner.stopping.set())

@@ -44,6 +44,15 @@ def require_video_upload(tx, purpose):
 def reject_video(asset):
     if asset["content_type"] in VIDEO_TYPES:
         fail("VALIDATION_FAILED", "视频只能用在鱼档案里", 422)
+
+
+def reject_camera_preview(asset):
+    """调球机预览图能看不能拿来用：不进 AI 整理/点数、不登记成照片
+    （也就不会被别的表引用，挡住 7 天清理）。与文件不存在同样回答。"""
+    if asset.get("upload_purpose") == "CAMERA_PREVIEW":
+        fail()
+
+
 UPLOAD_ACTIONS = {
     "photos.submit", "documents.create", "counting.create", "production.stock", "production.supplement",
     "production.transfer", "production.harvest", "production.mortality", "production.feed",
@@ -160,7 +169,7 @@ upload_state='VERIFIED'""",
         from .kb_recognition_service import authorize_asset as authorize_kb_asset
 
         return authorize_kb_asset(tx, row)
-    if row.get("upload_purpose") in {"CAMERA_PHOTO", "CAMERA_THUMB", "SAMPLE_TREE_PHOTO"}:
+    if row.get("upload_purpose") in {"CAMERA_PHOTO", "CAMERA_THUMB", "SAMPLE_TREE_PHOTO", "CAMERA_PREVIEW"}:
         from .camera_section import authorize_asset as authorize_camera
 
         return authorize_camera(tx, row)
@@ -698,6 +707,7 @@ def _assign_chosen_pond(tx, photo, unit_id, revision_id):
 def create_photo(tx, body: m.PhotoCreate):
     def apply():
         asset = asset_access(tx, body.asset_id)
+        reject_camera_preview(asset)
         if str(asset["uploaded_by"]) != str(tx.actor):
             fail("SCOPE_FORBIDDEN", "只能将本人上传的文件登记为新照片", 403)
         if asset["content_type"] not in {"image/jpeg", "image/png"}:
@@ -901,6 +911,7 @@ def job_create(tx, body, kind, service):
     asset_ids = body.asset_ids if kind == "document" else [body.asset_id]
     input_assets = [asset_access(tx, asset_id) for asset_id in asset_ids]
     for asset in input_assets:
+        reject_camera_preview(asset)
         reject_video(asset)
     if sum(asset["byte_size"] for asset in input_assets) > 100_000_000:
         fail("DOCUMENT_INPUT_SIZE_LIMIT", "整理输入合计最多100MB", 422)
