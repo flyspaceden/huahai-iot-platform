@@ -716,6 +716,8 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
             print("  现在 %d:%02d，快到整点：跨了整点这一轮就停，可能只拍一半（一次 F5 只拍一轮）；"
                   "建议过了整点再按 F5" % (hour, today[4]))
         ended = drive(cam, worker, runtime, recorder, os_module, limit_ms, resync, hour)
+        if ended == "NOT_STARTED" and first[0] is None and worker.beijing(wall.now_ms() // 1000)[3] != hour:
+            ended = "HOUR_PASSED"  # :59 末尾开跑，取到清单时已过整点：一次 F5 只拍开跑那个小时
         summary["ended"] = ended
         _report(ended, cam, worker, recorder, store, sockets, os_module, summary)
     except Exception as error:
@@ -760,6 +762,9 @@ def _report(ended, cam, worker, recorder, store, sockets, os_module, summary):
         note("取相机清单", False, "平台回的清单盒子看不懂（%s）：把输出发回来" % status["last_error"])
         return
     note("取相机清单", True, "取到了")
+    if ended == "HOUR_PASSED":
+        note("拍照", False, "过了整点，这次不拍，请过了整点再按 F5")
+        return
     if ended == "NO_VIEWS":
         note("清单里的视角", False, "一个视角都没有：盒子没东西可拍（球机没存预置位时不要给它加视角）")
         print(ADMIN_STEPS)

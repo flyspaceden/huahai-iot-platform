@@ -267,3 +267,22 @@ def test_flash_for_views_uses_same_measure_as_each_photo(tmp_path, capsys):
     summary = site.run()
     assert summary["ended"] == "NO_SPACE_FOR_VIEWS"
     assert site.shots == 0 and site.platform.received == []
+
+
+def test_started_at_end_of_59_says_hour_passed(tmp_path, capsys):
+    """14:59:59 开跑，取清单用了 1.5 秒、取到时已过整点：这次不拍，提示过了整点再按 F5，
+    不打印“最后的错误 None”。"""
+    site = Site(tmp_path, plan_of(BULLET_PLAN))
+    site.clock.ms = (49 * 60 + 59) * 1000  # 14:10:00 + 49 分 59 秒 = 14:59:59
+    fetch = site.platform.plan
+
+    def slow_plan():
+        site.clock.ms += 1500
+        return fetch()
+
+    site.platform.plan = slow_plan
+    summary = site.run()
+    out = capsys.readouterr().out
+    assert summary["ended"] == "HOUR_PASSED"
+    assert "过了整点，这次不拍，请过了整点再按 F5" in out and "None" not in out
+    assert site.shots == 0
