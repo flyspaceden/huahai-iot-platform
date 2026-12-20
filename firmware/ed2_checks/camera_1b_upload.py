@@ -337,6 +337,7 @@ class Recorder:
         self.refused = refused
         self.classify = classify
         self.plan_state = None  # None 还没取；"OK"；("REFUSED", status, reason, code)
+        self.plan_hour = None  # 取到清单那一刻的北京时间小时
         self.claims = {}  # sha256 → 领单结果文字
         self.puts = {}  # sha256 → PUT 结果文字
         self.ok = []  # 传上了的 sha256
@@ -572,6 +573,7 @@ def drive(cam, worker, runtime, recorder, os_module, limit_ms, resync, hour):
         cam.step()
         if plan_at is None and recorder.plan_state is not None:
             plan_at = clock.ticks_ms()
+            recorder.plan_hour = cam._beijing_now()[3]  # 取到清单那一刻是几点（判断是不是已过整点）
             if recorder.plan_state != "OK":
                 return "PLAN_REFUSED"
             if cam.plan is None:
@@ -727,7 +729,7 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
             print("  现在 %d:%02d，快到整点：跨了整点这一轮就停，可能只拍一半（一次 F5 只拍一轮）；"
                   "建议过了整点再按 F5" % (hour, today[4]))
         ended = drive(cam, worker, runtime, recorder, os_module, limit_ms, resync, hour)
-        if ended == "NOT_STARTED" and first[0] is None and worker.beijing(wall.now_ms() // 1000)[3] != hour:
+        if ended == "NOT_STARTED" and first[0] is None and recorder.plan_hour not in (None, hour):
             ended = "HOUR_PASSED"  # :59 末尾开跑，取到清单时已过整点：一次 F5 只拍开跑那个小时
         summary["ended"] = ended
         _report(ended, cam, worker, recorder, store, sockets, os_module, summary)
@@ -756,6 +758,17 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
     return summary
 
 
+def _print_leftovers(recorder, store):
+    """上次留下的照片补传了几张，以及每次被拒或没连上的原因。"""
+    mine = [s["sha256"] for s in store.shots]
+    older = [sha for sha in recorder.claims if sha not in mine]
+    if older:
+        done = len([sha for sha in older if sha in recorder.ok])
+        print("  上次留下的照片补传：%d 张，传上 %d 张" % (len(older), done))
+    for step, code, reason, box_code in recorder.refusals:
+        print("  %s 被拒或没连上：%s" % (step, refusal_text(code, reason, box_code)))
+
+
 def _report(ended, cam, worker, recorder, store, sockets, os_module, summary):
     status = cam.status()
     summary["max_step_ms"] = status["max_step_ms"]
@@ -775,6 +788,7 @@ def _report(ended, cam, worker, recorder, store, sockets, os_module, summary):
     note("取相机清单", True, "取到了")
     if ended == "HOUR_PASSED":
         note("拍照", False, "过了整点，这次不拍，请过了整点再按 F5")
+        _print_leftovers(recorder, store)  # 这 20 秒里补传了上次的照片也照样报
         return
     if ended == "NO_VIEWS":
         note("清单里的视角", False, "一个视角都没有：盒子没东西可拍（球机没存预置位时不要给它加视角）")
@@ -792,13 +806,7 @@ def _report(ended, cam, worker, recorder, store, sockets, os_module, summary):
     summary.update({"shot": shot, "sent": sent, "views": views})
     note("拍照", shot == views, "拍到 %d/%d 张；最长一小步 max_step_ms = %s 毫秒" % (
         shot, views, num(status["max_step_ms"])))
-    mine = [s["sha256"] for s in store.shots]
-    older = [sha for sha in recorder.claims if sha not in mine]
-    if older:
-        done = len([sha for sha in older if sha in recorder.ok])
-        print("  上次留下的照片补传：%d 张，传上 %d 张" % (len(older), done))
-    for step, code, reason, box_code in recorder.refusals:
-        print("  %s 被拒或没连上：%s" % (step, refusal_text(code, reason, box_code)))
+    _print_leftovers(recorder, store)
     ok = shot > 0 and sent == shot
     text = "传上 %d/%d 张" % (sent, shot)
     if ended == "DONE" and ok:
