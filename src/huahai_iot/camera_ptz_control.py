@@ -105,11 +105,21 @@ def signed_message(*, request: PtzRequest, node: str, epoch: int, nonce: str, se
     ).encode("ascii")
 
 
+_POSITION_STEP = Decimal("0.000001")
+
+
 def _position(value: object) -> bool:
-    """盒子回报的位置：整数或有限小数，绝对值不超过 100000（和库里的范围一致）。"""
+    """盒子回报的位置：整数或有限小数，绝对值不超过 100000（和库里的范围一致）。
+
+    小数还要限位数：1E-20000 这种值 Postgres numeric 存不下，会让库函数报错、整个控制服务退出。
+    浮点数的正常写法（如 4.199999999999999）最多 17 位有效数字、指数不小于 -20。
+    """
     if type(value) is int:
         return -100000 <= value <= 100000
-    return type(value) is Decimal and value.is_finite() and -100000 <= value <= 100000
+    if type(value) is not Decimal or not value.is_finite():
+        return False
+    shape = value.as_tuple()
+    return len(shape.digits) <= 17 and shape.exponent >= -20 and -100000 <= value <= 100000
 
 
 def _reject_constant(_value):
@@ -165,6 +175,9 @@ def parse_result(
     positions = [body["pan_deg"], body["tilt_deg"], body["zoom"]]
     if any(value is not None and not _position(value) for value in positions):
         raise CameraPtzError("CAMERA_PTZ_RESULT_INVALID")
+    for key in ("pan_deg", "tilt_deg", "zoom"):  # 入库前统一到 6 位小数
+        if type(body[key]) is Decimal:
+            body[key] = body[key].quantize(_POSITION_STEP)
     if body["status"] == "OK":
         if body["error_code"] is not None or (request.action != "END" and None in positions):
             raise CameraPtzError("CAMERA_PTZ_RESULT_INVALID")

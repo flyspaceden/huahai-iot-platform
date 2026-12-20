@@ -88,6 +88,7 @@ def test_result_parse_strict():
         result(status="OK", error_code="PTZ_REJECTED"),
         result(boot_id="boot 1"),
         b"x" * 2049,
+        result().replace(b'"pan_deg":245.5', b'"pan_deg":1E-20000'),  # 库里存不下，不能让服务退出
     ):
         with pytest.raises(CameraPtzError):
             parse(bad)
