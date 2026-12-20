@@ -8,9 +8,10 @@
 - 按 (公司, 基地, 指标集合, 气象来源版本) 分开记，每份按整点切成 1 小时一段。
 - 没查过的段整段查；正在进行的段、以及刚结束还没满 10 分钟的段，每次从“已查到的位置往前 10 分钟”补查
   （迟到 10 分钟内的读数也补上，跨整点也一样）。
-- 一段结束 10 分钟后整段再查一次，此后当作已定；已定的段 30 分钟后再整段刷新一次（每次请求最多刷 1 段），
-  补上更晚才到的读数和归属改动。所以迟到超过 10 分钟的读数（例如断网后盒子补传），最晚约 1 小时 10 分钟
-  才出现在缓存结果里。
+- 一段结束 10 分钟后整段再查一次，此后当作已定；已定的段 30 分钟后再整段刷新一次（每次请求最多刷窗口段数的
+  1/24、至少 1 段：24 小时窗口 1 段，7 天走势 8 段），
+  补上更晚才到的读数和归属改动。所以迟到超过 10 分钟的读数（例如断网后盒子补传），大屏最晚约 1 小时 10 分钟、
+  7 天走势（每 10 分钟取一次）最晚约 4 小时才出现在缓存结果里。
 - 窗口不超过 1 小时的取数（天气预警判断“恢复”用的近 30 分钟）不走缓存，每次直接查库：行数少，
   也不受上面迟到读数的影响。
 - 每次请求至少调用一次库函数，库函数开头的“能不能读这个基地”检查照常生效；缓存不按人分，因为同一公司
@@ -20,7 +21,7 @@
 - 返回的行和原来整窗口查一次的结果相同：按 (observed_at_ms, event_id) 排序，超过 12000 行只留最新的
   （走势图按天分次取、本来就不截，传 capped=False）。
 - 段按“多久没人用”清理（6 小时），不按这次的窗口清：同一份缓存有长短不同的窗口（走势图 24 小时和 7 天）
-  来回切换时不用重查。
+  来回切换时不用重查。每份最多留 MAX_SLICES 段，多了先丢最久没用、不在这次窗口里的。
 
 ENABLED 只给测试关：测试里每个用例自己造数据，缓存会把上一个用例的读数带过来。
 """
@@ -38,9 +39,10 @@ SLICE_MS = 3_600_000  # 每段 1 小时
 OVERLAP_MS = 600_000  # 正在进行的段，每次往前多查 10 分钟
 SETTLE_MS = 600_000  # 一段结束 10 分钟后整段再查一次，此后当作已定
 REFRESH_MS = 1_800_000  # 已定的段 30 分钟后整段刷新
-REFRESH_PER_CALL = 1  # 每次请求最多刷新几段已定的段
+REFRESH_SHARE = 24  # 每次请求最多刷新窗口段数的 1/24（至少 1 段）
 IDLE_MS = 21_600_000  # 6 小时没人用的缓存（整份或某一段）丢掉
 MAX_ENTRIES = 64
+MAX_SLICES = 400  # 每份最多留几段（7 天窗口 169 段）
 ROW_CAP = 12000  # 与 farm.station_weather_rows 的上限相同
 DIRECT_MS = 3_600_000  # 窗口不超过 1 小时直接查库
 
@@ -74,6 +76,12 @@ _entries_lock = threading.Lock()
 def clear() -> None:
     with _entries_lock:
         _entries.clear()
+
+
+def drop(key: tuple) -> None:
+    """丢掉一份缓存（调用方判定结果不能用时，不留着占内存）。"""
+    with _entries_lock:
+        _entries.pop(key, None)
 
 
 def _wall_ms() -> int:
@@ -133,11 +141,11 @@ def rows(key: tuple, since: int, until: int, fetch: Fetch, capped: bool = True) 
 def _rows(entry: _Entry, since: int, until: int, fetch: Fetch, wall: int, cap: int | None) -> list[dict]:
     first = since - since % SLICE_MS
     last = (until - 1) - (until - 1) % SLICE_MS
+    starts = range(first, last + SLICE_MS, SLICE_MS)
     for start in [s for s, p in entry.slices.items() if wall - p.used_wall > IDLE_MS]:
         del entry.slices[start]
     called = False
     stale: list[int] = []
-    starts = range(first, last + SLICE_MS, SLICE_MS)
     for start in starts:
         end = start + SLICE_MS
         want = min(end, until)
@@ -168,7 +176,8 @@ def _rows(entry: _Entry, since: int, until: int, fetch: Fetch, wall: int, cap: i
             part.rows = [r for r in part.rows if not begin <= int(r["observed_at_ms"]) < want] + fresh
             part.covered_until = max(part.covered_until, min(want, wall + 1))
             called = True
-    for start in sorted(stale, key=lambda s: entry.slices[s].fetched_wall)[:REFRESH_PER_CALL]:
+    budget = max(1, -(-len(starts) // REFRESH_SHARE))
+    for start in sorted(stale, key=lambda s: entry.slices[s].fetched_wall)[:budget]:
         part = entry.slices[start]
         part.rows = _get(fetch, start, start + SLICE_MS)
         part.fetched_wall, called = wall, True
@@ -176,4 +185,8 @@ def _rows(entry: _Entry, since: int, until: int, fetch: Fetch, wall: int, cap: i
         # 整个窗口都落在已定的段里（调用方给的 now 在过去）：仍调一次库函数，只为读取检查
         _get(fetch, max(since, until - 1), until)
     found = [r for start in starts for r in entry.slices[start].rows]
+    if len(entry.slices) > MAX_SLICES:
+        extra = sorted((p.used_wall, s) for s, p in entry.slices.items() if s not in starts)
+        for _, start in extra[: len(entry.slices) - MAX_SLICES]:
+            del entry.slices[start]
     return _sorted_capped(_in(found, since, until), cap)

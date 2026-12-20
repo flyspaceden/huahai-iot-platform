@@ -11,7 +11,7 @@ ai_report_stats.accept_weather 只收真实设备上报的合格读数；雨量�
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -319,6 +319,24 @@ TREND_CHUNK = timedelta(days=1)
 TREND_RAIN_LEAD = timedelta(minutes=30)
 
 
+# 走势图只用到这些字段（_accepted / accept_weather）：缓存前裁掉其余，每行从约 5KB 降到几百字节
+_TREND_FROZEN_KEYS = (
+    "metric_code", "unit", "point_id", "value", "quality", "calibration_state", "source_type",
+    "test_only", "data_truth", "station_data_truth_at_ingest", "station_source_type_at_ingest",
+    "registry_status",
+)
+
+
+def _trend_row(row: dict) -> dict:
+    frozen, proof = row.get("frozen"), row.get("provenance")
+    if isinstance(frozen, dict):
+        frozen = {k: frozen[k] for k in _TREND_FROZEN_KEYS if k in frozen}
+    if isinstance(proof, dict):
+        proof = {"resolution_state": proof.get("resolution_state")}
+    return {"event_id": row.get("event_id"), "observed_at_ms": row.get("observed_at_ms"),
+            "frozen": frozen, "provenance": proof}
+
+
 def trend_rows(tx, station_id, code: int, start: datetime, end: datetime) -> list[dict]:
     """[start, end) 这个基地气象站某一指标的原始读数，按天分次取；
     某一天正好取满 ROW_CAP 说明可能被截断，报错不画。
@@ -338,14 +356,20 @@ def trend_rows(tx, station_id, code: int, start: datetime, end: datetime) -> lis
             )
             if len(chunk) >= ROW_CAP:
                 raise TrendTooLarge()
-            rows.extend(chunk)
+            rows.extend(_trend_row(row) for row in chunk)
             at = until
         return rows
 
     if not weather_rows_cache.wanted(since_ms, until_ms):
         return fetch(since_ms, until_ms)
     key = _cache_key(tx, station_id, [code], "trend")
-    return weather_rows_cache.rows(key, since_ms, until_ms, fetch, capped=False)
+    rows = weather_rows_cache.rows(key, since_ms, until_ms, fetch, capped=False)
+    # 缓存按小时取，“某一天满上限”要在这里按原来的分天数一遍（从 start 起每 TREND_CHUNK 一天）
+    per_day = Counter((int(row["observed_at_ms"]) - since_ms) // chunk_ms for row in rows)
+    if per_day and max(per_day.values()) >= ROW_CAP:
+        weather_rows_cache.drop(key)
+        raise TrendTooLarge()
+    return rows
 
 
 class TrendTooLarge(Exception):
