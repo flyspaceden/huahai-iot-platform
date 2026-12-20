@@ -160,7 +160,7 @@ upload_state='VERIFIED'""",
         from .kb_recognition_service import authorize_asset as authorize_kb_asset
 
         return authorize_kb_asset(tx, row)
-    if row.get("upload_purpose") in {"CAMERA_PHOTO", "CAMERA_THUMB", "SAMPLE_TREE_PHOTO"}:
+    if row.get("upload_purpose") in {"CAMERA_PHOTO", "CAMERA_THUMB", "SAMPLE_TREE_PHOTO", "CAMERA_PREVIEW"}:
         from .camera_section import authorize_asset as authorize_camera
 
         return authorize_camera(tx, row)

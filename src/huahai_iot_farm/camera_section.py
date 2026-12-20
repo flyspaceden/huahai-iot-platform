@@ -103,11 +103,29 @@ def _round_today(r, numbers, now):
     }
 
 
-def _views(tx, unit_id, cameras, numbers):
+def _ptz_adjust(tx, cameras, gateways):
+    """{相机编号: (能不能调, 占用人)}，只含在用的球机。盒子不在线或不支持优先于“被别人占用”。"""
+    from . import camera_ptz
+
+    ptz = [c for c in cameras if c["kind"] == "PTZ" and c["status"] == "ACTIVE"]
+    # 只问这个基地名下的盒子：盒子挪走后 camera_ptz_box_state 会报错，算不在线
+    boxes = {str(c["gateway_id"]) for c in ptz} & {str(g) for g in gateways}
+    states = {box: tx.one("SELECT farm.camera_ptz_box_state(%s) AS state", (box,))["state"] for box in boxes}
+    taken = camera_ptz.occupiers(tx, [c["camera_id"] for c in ptz])
+    result = {}
+    for c in ptz:
+        state, by = states.get(str(c["gateway_id"]), "OFFLINE"), taken.get(str(c["camera_id"]))
+        result[str(c["camera_id"])] = ("OCCUPIED", by) if state == "READY" and by else (state, None)
+    return result
+
+
+def _views(tx, unit_id, cameras, numbers, adjust):
     """现行版本对着这块地的视角，各带这块地的最新一张照片。"""
     rows = tx.all(
         """SELECT v.view_id,v.camera_id,v.preset_no,v.purpose,v.sample_tree_id,v.name,v.active,
-            p.photo_id,p.captured_at,p.asset_id,p.thumb_asset_id
+            p.photo_id,p.captured_at,p.asset_id,p.thumb_asset_id,
+            (SELECT c.created_at FROM farm.camera_ptz_commands c WHERE c.organization_id=v.organization_id
+                AND c.request_id=v.ptz_command_id) AS adjusted_at
         FROM (SELECT DISTINCT ON (camera_id,preset_no) * FROM farm.camera_views
             WHERE organization_id=%s AND camera_id=ANY(%s)
             ORDER BY camera_id,preset_no,created_at DESC,view_id DESC) v
@@ -129,6 +147,10 @@ def _views(tx, unit_id, cameras, numbers):
             "camera_no": numbers[str(v["camera_id"])],
             **{key: v[key] for key in ("preset_no", "purpose", "sample_tree_id", "name", "active")},
             "latest": {key: v[key] for key in latest} if v["photo_id"] else None,
+            # 停用的视角、枪机：null
+            "ptz_adjust": adjust.get(str(v["camera_id"]), (None, None))[0] if v["active"] else None,
+            "ptz_occupied_by": adjust.get(str(v["camera_id"]), (None, None))[1] if v["active"] else None,
+            "adjusted_at": v["adjusted_at"],
         }
         for v in rows
     ]
@@ -179,7 +201,7 @@ def section(tx, unit_id: UUID, *, now: datetime) -> dict:
         "unit": {"unit_id": unit["unit_id"], "name": unit["name"], "station_id": station},
         "can_edit": "structure.unit.update" in tx.permissions() and maps.can_write(tx, station),
         "boxes": boxes,
-        "views": _views(tx, unit_id, cameras, numbers),
+        "views": _views(tx, unit_id, cameras, numbers, _ptz_adjust(tx, cameras, gateways)),
         "sample_trees": tx.all(
             "SELECT tree_id,code,name,note,location_asset_id,status,version FROM farm.sample_trees "
             "WHERE organization_id=%s AND unit_id=%s ORDER BY code",
@@ -203,9 +225,41 @@ def _cursor(value):
 def photos(
     tx, unit_id: UUID, camera_id: UUID, preset_no: int | None, *, before: str | None, limit: int
 ) -> dict:
-    """一个视角在这块地的历史照片，新的在前；before 原样传回上一页的 next_before。"""
+    """一个视角在这块地的历史照片，新的在前；before 原样传回上一页的 next_before。
+    adjustments：这块地、这个视角存过预置位的版本（新的在前），照片墙按 view_id 插“方向调整”分隔线。
+    只加在这里，不加在 photo_page：大屏、保险只读投影不给调整记录。"""
     _field(tx, unit_id)
-    return photo_page(tx, unit_id, camera_id, preset_no, before=before, limit=limit)
+    page = photo_page(tx, unit_id, camera_id, preset_no, before=before, limit=limit)
+    rows = tx.all(
+        """SELECT v.view_id,c.created_at AS adjusted_at,u.display_name AS adjusted_by,
+            v.ptz_pan_deg,v.ptz_tilt_deg,v.ptz_zoom,v.ptz_before
+        FROM farm.camera_views v
+        JOIN farm.camera_ptz_commands c
+            ON c.organization_id=v.organization_id AND c.request_id=v.ptz_command_id
+        JOIN farm.business_users u ON u.user_id=v.created_by
+        WHERE v.organization_id=%s AND v.unit_id=%s AND v.camera_id=%s
+        AND v.preset_no IS NOT DISTINCT FROM %s::smallint
+        ORDER BY v.created_at DESC,v.view_id DESC""",
+        (tx.org, unit_id, camera_id, preset_no),
+    )
+    page["adjustments"] = [
+        {
+            "view_id": r["view_id"],
+            "adjusted_at": r["adjusted_at"],
+            "adjusted_by": r["adjusted_by"],
+            "position": _numbers(r["ptz_pan_deg"], r["ptz_tilt_deg"], r["ptz_zoom"]),
+            "before": _numbers(*(r["ptz_before"].get(k) for k in POSITION)) if r["ptz_before"] else None,
+        }
+        for r in rows
+    ]
+    return page
+
+
+POSITION = ("pan_deg", "tilt_deg", "zoom")
+
+
+def _numbers(*values):
+    return {key: None if value is None else float(value) for key, value in zip(POSITION, values, strict=True)}
 
 
 def photo_page(
@@ -214,7 +268,8 @@ def photo_page(
     """photos 的查询本身，不查权限：大屏、保险只读投影（camera_reads）由调用方先管好范围再调。"""
     captured_at, photo_id = _cursor(before) if before else (None, None)
     rows = tx.all(
-        """SELECT p.photo_id,p.captured_at,p.received_at,p.kind,p.asset_id,p.thumb_asset_id,p.width,p.height
+        """SELECT p.photo_id,p.view_id,p.captured_at,p.received_at,p.kind,p.asset_id,p.thumb_asset_id,
+            p.width,p.height
         FROM farm.camera_photos p JOIN farm.camera_views v ON v.view_id=p.view_id
         WHERE p.organization_id=%s AND p.unit_id=%s AND p.camera_id=%s
         AND v.preset_no IS NOT DISTINCT FROM %s::smallint
@@ -231,7 +286,7 @@ def photo_page(
 
 def authorize_asset(tx, asset):
     """media._asset_access 的摄像头分支：照片和缩略图按照片行的地块；样本树照片按样本树的地块，
-    还没挂到树上的只有上传者能看。看不到一律 404。"""
+    还没挂到树上的只有上传者能看；调球机预览图按指令的地块（下单时视角对着的地块）。看不到一律 404。"""
     if asset["upload_purpose"] == "SAMPLE_TREE_PHOTO":
         rows = tx.all(
             "SELECT DISTINCT unit_id FROM farm.sample_trees "
@@ -241,6 +296,13 @@ def authorize_asset(tx, asset):
         if not rows and str(asset["uploaded_by"]) == str(tx.actor):
             tx.membership()
             return asset
+    elif asset["upload_purpose"] == "CAMERA_PREVIEW":
+        rows = tx.all(
+            "SELECT c.unit_id FROM farm.camera_ptz_previews p JOIN farm.camera_ptz_commands c "
+            "ON c.organization_id=p.organization_id AND c.request_id=p.request_id "
+            "WHERE p.organization_id=%s AND p.asset_id=%s AND p.state='DONE'",
+            (tx.org, asset["asset_id"]),
+        )
     else:
         rows = tx.all(
             "SELECT unit_id FROM farm.camera_photos WHERE organization_id=%s "
