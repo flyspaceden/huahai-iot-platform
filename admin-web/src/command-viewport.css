@@ -103,7 +103,8 @@
 .screens-shell .command-single-viewport .command-alert-empty{padding:var(--sp-20);text-align:center;color:var(--pc-muted);line-height:var(--sc-lh-relaxed);flex:1}
 .screens-shell .command-single-viewport .command-alert-empty small{display:block;margin-top:var(--sp-12);font-size:var(--fs-12)}
 .screens-shell .command-single-viewport .command-alert-open{margin:0 var(--sp-12) var(--sp-12);min-height:38px;flex:none;border-color:var(--pc-amber);color:var(--pc-amber);font-size:var(--fs-14)}
-.screens-shell .command-single-viewport .command-module-dock{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--sp-12);flex:none}
+/* 按钮个数随基地变（地块不显示增氧，有相机多一个摄像头）：一律排成一行等分 */
+.screens-shell .command-single-viewport .command-module-dock{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--sp-12);flex:none}
 .screens-shell .command-single-viewport .command-module-dock>button{display:flex;justify-content:center;align-items:center;gap:var(--sp-12);padding:var(--sp-12) var(--sp-8);font-size:var(--fs-16);min-height:54px;background:var(--pc-panel);border-radius:var(--r-10)}
 .screens-shell .command-single-viewport .command-module-dock>button>span{font-size:var(--fs-20);color:var(--pc-green)}
 .screens-shell .command-single-viewport .command-module-dock>button:nth-child(3){border-color:var(--pc-amber)}
@@ -166,8 +167,8 @@
   .screens-shell .command-single-viewport .command-side-column>.command-alert-overview{flex:none;min-height:0}
   .screens-shell .command-single-viewport .command-map-panel .screen-map-stage{height:380px}
   .screens-shell .command-single-viewport .command-sensor-actions>span{display:none}
-  .screens-shell .command-single-viewport .command-module-dock{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-8)}
-  .screens-shell .command-single-viewport .command-module-dock>button:last-child{grid-column:1/-1}
+  .screens-shell .command-single-viewport .command-module-dock{grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-8)}
+  .screens-shell .command-single-viewport .command-module-dock>button:last-child:nth-child(odd){grid-column:1/-1}
   .screens-shell .command-single-viewport .command-detail-content{padding:var(--sp-12)}
   .screens-shell .command-single-viewport .screen-map-detail{position:static;width:100%;max-height:none}
   .screens-shell .command-single-viewport .screen-map-stage svg{padding:0}
