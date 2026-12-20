@@ -479,6 +479,7 @@ def make_store(store_module, root, os_module):
     只在这个对象上换掉 begin_photo / commit（闭包，不建子类），CardStore 本身不改。"""
     store = store_module.CardStore(root=root, os_module=os_module)
     store.shots = []
+    store.too_large = []  # (相机号, 预置位, 轮次)：照片超过 PHOTO_CAP、没拍到的视角
     plain_begin = store.begin_photo
 
     def begin_photo():
@@ -629,7 +630,7 @@ def _view_report(cam, worker, recorder, store, sockets, round_at):
                 text += "（已报给平台）"
             print("  %s：%s" % (label, text))
         else:
-            big = cam.last_error == "PHOTO_TOO_LARGE"
+            big = (camera_no, preset, round_at) in store.too_large
             print("  %s：没拍到（%s）" % (label, "照片超过 %d 字节，这次不传" % PHOTO_CAP if big
                                        else "这一轮没轮到它，或跨了整点"))
     return shot_count, sent_count, len(targets)
@@ -709,6 +710,16 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
                      "plan_path": plan_path, "os": os_module, "uplink": recorder,
                      "socket": sockets})
         cam = worker.CameraWorker(runtime, settings, mine, wall)
+        plain_shot = cam._shot
+
+        def shot(result):
+            # 记下哪个视角因超过上限没拍到：报告按视角自己的结果说，不看全局的 last_error
+            if result[0] != "OK" and result[1] == "TOO_LARGE":
+                target = cam.round["remaining"][0]
+                store.too_large.append((target[0], target[1], cam.round["round_at"]))
+            plain_shot(result)
+
+        cam._shot = shot  # 只换这个对象上的，CameraWorker 本身不改
 
         title("4. 正式程序拍一轮、传平台（最多 %d 分钟）" % (limit_ms // 60000))
         hour = today[3]

@@ -86,6 +86,7 @@ class Conn:
         pass
 
     def connect(self, address):
+        self.address = address[0]
         self.site.connects.append(address[0])
 
     def sendall(self, data):
@@ -95,6 +96,8 @@ class Conn:
             self.reply = ("HTTP/1.1 401 Unauthorized\r\n" + CHALLENGE + "\r\n\r\n").encode()
         elif "GotoPreset" in path:
             self.reply = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
+        elif self.address in self.site.huge:
+            self.reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2000000\r\n\r\n"  # 超过本次 F5 的 1MB 上限
         else:
             self.site.shots += 1
             body = jpeg(f"shot-{self.site.shots}")
@@ -174,6 +177,7 @@ class Site:
     def __init__(self, tmp_path, plan, free_kb=50 * 1024, claim_refusal=None):
         self.clock = Clock()
         self.connects = []
+        self.huge = set()  # 这些地址的相机回超过上限的照片
         self.shots = 0
         self.free_kb = free_kb
         self.root = tmp_path / "camup"
@@ -286,3 +290,15 @@ def test_started_at_end_of_59_says_hour_passed(tmp_path, capsys):
     assert summary["ended"] == "HOUR_PASSED"
     assert "过了整点，这次不拍，请过了整点再按 F5" in out and "None" not in out
     assert site.shots == 0
+
+
+def test_too_large_is_judged_per_view(tmp_path, capsys):
+    """1号照片超过 1MB，之后上传又出过别的错（全局错误码被盖掉）：1号照样说超过上限。"""
+    site = Site(tmp_path, plan_of(BULLET_PLAN))
+    site.huge.add(BULLETS[1])
+    site.platform.later_puts = 1  # 2号第一次 PUT 回 503，状态机最后的错误码不再是 PHOTO_TOO_LARGE
+    summary = site.run()
+    out = capsys.readouterr().out
+    assert summary["shot"] == 1 and summary["sent"] == 1
+    assert "1号：没拍到（照片超过 1000000 字节，这次不传）" in out
+    assert "2号：拍到" in out
