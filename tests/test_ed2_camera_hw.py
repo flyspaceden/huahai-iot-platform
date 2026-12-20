@@ -404,6 +404,20 @@ def test_wifi_moving_onto_lan_subnet_closes_lan_until_reboot(fake_board):
     assert fake_board.events == []
 
 
+def test_subnet_clash_survives_set_default_error(fake_board, monkeypatch):
+    wlan = Wlan()
+    lan = _lan(fake_board)
+    assert lan.open(wlan) == "UP"
+
+    def broken(nic):
+        raise OSError(-1)
+
+    monkeypatch.setattr(fake_board.network.route, "set_default", staticmethod(broken))
+    wlan.address, wlan.dns = "192.168.50.23", "192.168.50.1"
+    assert lan.keep_wifi_default(wlan) == "LAN_SUBNET_CLASH"  # 改出口出错也照报撞网段
+    assert not lan.linked()
+
+
 def test_idle_subnet_check_never_touches_default_route(fake_board):
     wlan = Wlan()
     lan = _lan(fake_board)

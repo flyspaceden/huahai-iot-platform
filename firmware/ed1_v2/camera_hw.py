@@ -133,7 +133,10 @@ class Lan:
             return None  # WiFi 没连上：不把 0.0.0.0 写成 DNS，重连后再设
         if _same_subnet(wifi, self._address):
             self._close_clash()
-            self._network.route.set_default(wlan)
+            try:  # noqa: SIM105 - MicroPython 没有 contextlib
+                self._network.route.set_default(wlan)
+            except Exception:
+                pass  # 出口没改成也要报撞网段：worker 靠它叫停这一轮
             return "LAN_SUBNET_CLASH"
         dns = wifi[3]
         if dns != self._dns:
