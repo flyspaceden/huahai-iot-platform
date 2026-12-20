@@ -16,7 +16,8 @@
 
 # ---- 开关（只改这几行）----
 # 只在卡被认成不是 FAT（新卡出厂 exFAT）时、且你把开关改成 True 再按 F5 才尝试在盒子上格式化，卡上东西全没。
-# 装过正式程序、可能存着没传完照片的卡，不要打开这个开关，先插 Mac 看能不能读。
+# 官方 MicroPython 的格式化只会建 FAT12/16，64GB 卡多半做不成；做不成就用 USB 读卡器插 Mac 格式化。
+# 装过正式程序、可能存着没传完照片的卡，不要打开这个开关，先用读卡器插 Mac 看能不能读。
 FORMAT_CARD = False
 TRY_OTHER_SLOTS = False  # 卡挂不上时改成 True：再试 slot 0、1，看卡到底在哪个 slot
 BULLETS = ("192.168.50.101", "192.168.50.102")  # 枪机
@@ -208,8 +209,24 @@ def find_mkfs():
     return getattr(fat, "mkfs", None) if fat is not None else None
 
 
-MAC_FORMAT = ("  改用 Mac：卡插 Mac →“磁盘工具”→ 选这张卡 → 抹掉 → 格式选“MS-DOS (FAT)”、"
+MAC_FORMAT = ("  改用 Mac：卡装进 USB 读卡器插 Mac →“磁盘工具”→ 选这张卡 → 抹掉 → 格式选“MS-DOS (FAT)”、"
               "方案选“主引导记录”→ 插回盒子再按 F5")
+
+
+class CardMachine:
+    """包一层 machine：同一个 slot 的 SDCard 只建一次、之后复用。
+    ED2 实物上已经建过 SDCard(slot=0) 再建第二个会报 OSError -259（ESP_ERR_INVALID_STATE）。"""
+
+    def __init__(self, machine):
+        self._machine = machine
+        self._cards = {}
+
+    def SDCard(self, slot=0):  # noqa: N802 - 和 machine.SDCard 同名
+        card = self._cards.get(slot)
+        if card is None:
+            card = self._machine.SDCard(slot=slot)  # 建不起来照样抛错（多半是没插卡）
+            self._cards[slot] = card
+        return card
 
 
 def format_card(machine, hw):
@@ -218,13 +235,13 @@ def format_card(machine, hw):
         print("  这个固件没有格式化功能。")
         print(MAC_FORMAT)
         return "CARD_UNFORMATTED"
-    print("  尝试在盒子上格式化（64GB 卡可能要几十秒，别断电）……")
+    print("  尝试在盒子上格式化（官方 MicroPython 只会建 FAT12/16，64GB 卡多半做不成；别断电）……")
     try:
-        card = machine.SDCard(slot=hw.SD_SLOT)
+        card = machine.SDCard(slot=hw.SD_SLOT)  # 和挂卡时同一个卡对象
         mkfs(card)
         os.mount(card, hw.SD_MOUNT)
     except Exception as error:
-        print("  盒子上格式化或挂载没成功：" + why(error) + "（固件的格式化对 64GB 卡可能做不成）")
+        print("  盒子上格式化或挂载没成功：" + why(error) + "（64GB 卡要 FAT32，盒子上的格式化建不出来）")
         print(MAC_FORMAT)
         return "CARD_UNFORMATTED"
     print("  格式化好了、挂上了。请把顶部 FORMAT_CARD 改回 False")
@@ -262,7 +279,8 @@ def try_other_slots(machine, hw):
 
 def check_card(hw):
     title("1. TF 卡")
-    import machine
+    import machine as real_machine
+    machine = CardMachine(real_machine)
     try:
         code = hw.mount_card(machine, os)
     except Exception as error:
@@ -276,23 +294,27 @@ def check_card(hw):
     elif code == "CARD_UNFORMATTED":
         note("TF 卡挂载", False, "slot " + str(hw.SD_SLOT) + " 有卡，但不是 FAT（新卡出厂是 exFAT）。"
              "把顶部 FORMAT_CARD 改成 True 再按 F5，会尝试在盒子上格式化（卡上东西全没）；"
-             "不成就照提示用 Mac。"
-             "装过正式程序、可能存着没传完照片的卡，不要打开这个开关，先插 Mac 看能不能读")
+             "64GB 卡在盒子上多半格式化不成，那就照提示用 USB 读卡器插 Mac。"
+             "装过正式程序、可能存着没传完照片的卡，不要打开这个开关，先用读卡器插 Mac 看能不能读")
         return False
     elif FORMAT_CARD:
         print("  只有卡被认成“不是 FAT”时才格式化，这次没有格式化。请把顶部 FORMAT_CARD 改回 False")
+    missing = ""
     if code != "OK":
         detail = raw_mount_error(machine, hw)
         if detail is None:
             code = "OK"  # 再挂一次挂上了
         else:
             print("  slot " + str(hw.SD_SLOT) + "：" + detail)
+            if detail.startswith("建 SDCard"):
+                missing = "没检测到卡（建 SDCard 出错多半是没插卡）。"
+                print("  " + missing)
     if code != "OK":
         if TRY_OTHER_SLOTS and try_other_slots(machine, hw) is not None:
             note("TF 卡挂载", False, "卡在别的 slot 上（见上），正式程序现在找不到它")
             return False
-        note("TF 卡挂载", False, "slot " + str(hw.SD_SLOT) + "：" + code
-             + "（错误见上）。查卡有没有插好，或取出到 Mac 上看能不能读；"
+        note("TF 卡挂载", False, missing + "slot " + str(hw.SD_SLOT) + "：" + code
+             + "（错误见上）。查卡有没有插好，或用 USB 读卡器插 Mac 看能不能读；"
              "想看卡在不在别的 slot，把 TRY_OTHER_SLOTS 改成 True")
         return False
     try:
@@ -597,6 +619,7 @@ def open_probe():
 def check_dome(cams, settings):
     title("3. 球机（一直通电）转 " + str(len(DOME_PRESETS)) + " 个预置位")
     shots = []
+    reasons = []  # 每个没成的预置位为什么没成
     for preset in DOME_PRESETS:
         begin = time.ticks_ms()
         moved = cams.move(DOME, preset)
@@ -605,6 +628,9 @@ def check_dome(cams, settings):
             hint = ""
             if status and (" 404" in status or " 400" in status or " 501" in status):
                 hint = "（相机说不认这个请求，SD4425 的转预置位写法可能不同）"
+                reasons.append("REFUSED")
+            else:
+                reasons.append(moved)
             print("  预置位 %d：转动没成功 %s，用时 %s ms，相机最后回：%s%s" % (
                 preset, moved, num(time.ticks_diff(time.ticks_ms(), begin)), status or "没收到状态行", hint))
             shots.append(None)
@@ -616,6 +642,7 @@ def check_dome(cams, settings):
         if not shot["ok"]:
             print("  预置位 " + str(preset) + "：转动 OK，照片没拿到 " + shot["reason"])
             shots.append(None)
+            reasons.append(shot["reason"])
             continue
         print("  预置位 %d：转动 OK，照片 %d×%d %s 字节，sha256 %s…（从转动到拍完 %s ms）" % (
             preset, shot["width"], shot["height"], num(shot["size"]), shot["sha256"][:12],
@@ -626,8 +653,13 @@ def check_dome(cams, settings):
     sizes = "、".join([num(s["size"]) for s in got])
     if not got and shots and DOME in cams.locked:
         text = "密码不对，没试下去"
+    elif not got and "REFUSED" in reasons:
+        text = ("一张都没拿到：球机不认转预置位请求，或球机里没存这几个预置位：先在球机网页里设好预置位 "
+                + "、".join([str(p) for p in DOME_PRESETS]) + "（第 4 步拿到球机照片就说明电源、网线没问题）")
+    elif not got and reasons and all([r == "UNREACHABLE" for r in reasons]):
+        text = "一张都没拿到：连不上球机，查球机电源（交换机口）、网线、地址 " + DOME
     elif not got:
-        text = "一张都没拿到：查球机电源（交换机口）、网线、地址 " + DOME
+        text = "一张都没拿到（每个预置位的原因见上：" + "、".join(reasons) + "）"
     else:
         text = "拿到 %d/%d 张，字节数 %s；%s" % (len(got), len(DOME_PRESETS), sizes,
                                        "每张都不同" if different else "有两张完全一样（球机可能没转动）")
