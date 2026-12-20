@@ -887,7 +887,9 @@ def extract(tx, job: dict, *, heartbeat=None, on_context=None) -> dict | None:
     ]
     if on_context is not None:
         on_context(context)
-    categories = [str(c) for c in context.get("categories") or []]
+    # 摄像头照片（CAMERA）在报告里没有对应的一节，不记进快照：096 按“快照种类是授权种类的子集”判可见，
+    # 记了它，之后取消这一勾（或回退 148）这条授权下的报告就会对保险公司全部消失
+    categories = [str(c) for c in context.get("categories") or [] if str(c) != "CAMERA"]
     opened = set(categories)
     readings, weather_on = "READINGS" in opened, "WEATHER" in opened
     start, end = date.fromisoformat(str(job["period_start"])), date.fromisoformat(str(job["period_end"]))

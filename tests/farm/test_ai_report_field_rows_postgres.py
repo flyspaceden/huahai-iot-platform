@@ -106,3 +106,24 @@ def test_lab_values_and_undated_count_under_the_report_task_identity(ins):  # no
     assert [(i["code"], i["value"], i["grade"]) for i in soil["nutrients"]["items"]] == [
         ("N", "85", 4), ("P", "22.5", 2), ("K", None, None)]
     assert facts["soil"]["undated_lab_count"] == 1
+
+
+def test_camera_category_stays_out_of_the_snapshot(ins):  # noqa: F811
+    """授权勾了摄像头照片（CAMERA，148）：报告快照的种类不记 CAMERA（报告里没有摄像头那一节）；
+    之后取消这一勾，保险公司照样看得到这份报告（096 要求快照种类是授权种类的子集）。"""
+    from test_insurer_ai_reports_postgres import _list, regrant, seed_ready_report
+
+    today = datetime.now(LOCAL).date()
+    start, end = today - timedelta(days=20), today - timedelta(days=1)
+    field = make_field(ins, crop="lychee")
+    soil_probe(ins, field, {41302: "24.6"}, minutes_ago=36 * 60)
+    grant_id = grant(ins, [field], ["PROFILE", "READINGS", "DOCUMENTS", "CAMERA"],
+                     valid_from=start.isoformat(), insured=(start, start + timedelta(days=364)))
+    got, _ = _extract_as_task(ins, start, end, grant_id)
+    categories = got["payload"]["categories"]
+    assert "CAMERA" not in categories and "READINGS" in categories, categories
+    # 第 1 个月已由上面的入队占用，快照放进季度报告
+    report = seed_ready_report(ins, grant_id, units=[field], pdf=b"%PDF-1.4 demo", kind="QUARTER",
+                               categories=categories)
+    regrant(ins, grant_id, [field], ["PROFILE", "READINGS", "DOCUMENTS"])  # 取消摄像头照片
+    assert [r["report_id"] for g in _list(ins.client)["items"] for r in g["QUARTER"]] == [report]

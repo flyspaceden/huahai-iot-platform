@@ -5328,7 +5328,18 @@ pgdb huahai_iot -Atc "SELECT count(*) FROM farm.production_units WHERE unit_type
 公司大屏和保险公司大屏都能点“摄像头”看地块相机照片（只读）：平台后台给每家保险公司一个“摄像头照片”总开关，授权里多一个可勾的种类“摄像头照片”（`CAMERA`，只对地块）。含迁移、涉及保险公司能看什么，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 20 章开头定义的 `pgdb` / `pgdump`。
 设计 `docs/plans/SCREEN_CAMERA_PHOTOS_DESIGN_20261220.md`，计划 `docs/plans/SCREEN_CAMERA_PHOTOS_PLAN_20261220.md`，本机验收 `docs/plans/SCREEN_CAMERA_PHOTOS_ACCEPTANCE_20261220.md`。
 
-**顺序：备份 → 迁移 148 → nginx 三个 map → 后端 → 网页。** nginx 可以先加（旧代码遇到新路径只回 404）；后端必须在 148 之后（保险公司的读取和总开关都要 148 的函数）。发布脚本要带 `--migrations-applied`。
+**顺序：备份 → 人工执行迁移 148 → 两层 nginx 加 6 行 → 后端 → 网页。** nginx 可以先加（旧代码遇到新路径只回 404）；后端必须在 148 之后（保险公司的读取和总开关都要 148 的函数）。
+
+**发布脚本不会执行迁移。** `scripts/release/deploy.py` 看到 `sql/` 有变化就拒绝，直到带上 `--migrations-applied`；看到 `deploy/` 下 nginx 示例有变化，要带 `--nginx-done`；命中 L2 路径，要带 `--l2-approved`。所以必须先按 29.1 备份、人工执行 148，再按 29.3 改好两层 nginx，最后才跑脚本。每个参数都是人工确认，没做到就不能带：
+
+```bash
+F="--migrations-applied --nginx-done --l2-approved"   # 148 已在生产执行、两层 nginx 已加、用户已批准
+python3 scripts/release/deploy.py check $F                              # zsh 里写 ${=F}
+python3 scripts/release/deploy.py backend --name screen-camera $F       # dry-run，看清改动；加 --yes 才执行
+python3 scripts/release/deploy.py web --name screen-camera-web $F       # 同样先 dry-run，再加 --yes
+```
+
+**上线前建议先演练一次：** 用 29.1 的备份恢复一个临时库，依次执行 148、回退文件、再 148，三步都成功、再删掉临时库，然后才动生产。
 
 设计稿写的是两步各自上线：第 1 步（公司大屏，3 条大屏路由和网页）不用迁移；第 2 步（保险公司）才要 148。代码已在同一分支，一次上线就按上面的顺序；用户要分两次时，第 1 次只加 29.3 的前 3 行，但后端代码里已经带着保险公司的接口，所以 148 仍要在后端之前执行。
 
