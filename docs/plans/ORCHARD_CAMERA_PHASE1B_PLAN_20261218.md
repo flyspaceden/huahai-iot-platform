@@ -460,7 +460,7 @@ def test_camera_files_only_in_ed2_package():
 - Produces:
   - `type CameraSettings = { user: string; password: string; lanAddress: string; domeRelay: boolean; relayDo: 1 | 2; domeBootS: number; presetWaitS: number }`；`DEFAULT_CAMERA`（`admin`、空密码、`192.168.50.100`、`false`、`1`、`90`、`8`；球机默认一直通电，用户 12-19 现场就是这样）
   - `cameraProblem(s: CameraSettings): string | null`（约定 A 的规则，中文提示）
-  - `cameraFile(s: CameraSettings): string`（约定 A 的 JSON，键名照约定 A）
+  - `cameraFile(s: CameraSettings): string`（约定 A 的 JSON，键名照约定 A；末尾加 32 个随机的空格或制表符再换行，每次写出的字节都不同，同一个密码重写也能解开认证锁）
   - `GatewaySerial.writeCameraSettings(s: CameraSettings): Promise<void>`：照 `rewriteWifi` 的做法，先认出插着的就是这台盒子（复用 `BoxWifiDialog` 的 `recognize` / `isSameBox` 逻辑），写 `/camera_settings.tmp` → 在盒子上 `json.loads` 并核对 `schema` 和键 → 改名成 `/camera_settings.json` → `machine.reset()`。
 - 对话框字段：相机用户名、相机密码、盒子网口地址、“球机由继电器供电”（是 / 否）、选“是”时出现 DO 通道和开机等待秒数、预置位等待秒数。按钮“写进盒子”。成功提示“已写进盒子，盒子正在重启”。
 
@@ -564,7 +564,7 @@ test('camera action only shows for ED2 boxes', () => {
 9. 上传失败退避 60 秒起、翻倍、最多 30 分钟；相机清单每 6 小时取一次，存在盒子闪存里。
 10. 相机每次最多占 300 毫秒；连不通的相机一次最多卡 3 秒；取清单、领单和卡上整理等几件事是已知例外（见约定 G）。
 11. 每天第一轮拍完给相机对一次时，失败不影响拍照。
-12. 认证锁按“设置文件内容”解：重新写过密码才再试那台相机。
+12. 认证锁按“设置文件内容”解：重新写过密码才再试那台相机（后台每次写出的文件末尾空白都不同，同一个密码再写一次也算内容变了）。
 13. DO 通道到引脚的对应、TF 卡 slot 先写成待填常量，实物确认后填进代码（再走一次审查），没填时继电器不动作、球机按一直通电处理。
 14. 本期不碰夜间闯入（第 4 期），但上传队列按“种类”字段走，以后插队的闯入照片不用改存储格式。
 
