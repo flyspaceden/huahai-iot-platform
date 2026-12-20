@@ -31,7 +31,7 @@
 - 两个仓库是公开的：提交、测试数据、文档里不能出现密码、密钥、令牌、真实人名、真实公司名、真实设备编号、内网地址。测试用“示例果园”、`test-node-01`、`192.168.50.x`。
 - 只在本机做，不推送、不部署、不连生产。整件事是 **L2**（迁移、设备通道、新增数据库授权）：推送、合并、执行迁移、开下发开关、发布，每一步都要用户单独同意。
 - 分支 `claude/camera-ptz-adjust-design-20261220`，工作区 `../huahai-iot-platform-ptz-design`，基线 main `387e38af`。
-- 迁移编号：`sql/baseline/next/` 现在排到 147，本计划用 **148**。动手前执行 `git fetch origin && git ls-tree --name-only origin/main sql/baseline/next/ | grep -v rollback | tail -3`；148 被占就顺延，并全文替换。回退脚本放 `rollback/148_camera_ptz_adjust_down.sql`。改 `media_assets_upload_purpose_check` 时，先从库里取现行的值清单，逐字保留，再加 `'CAMERA_PREVIEW'`。
+- 迁移编号：`sql/baseline/next/` 现在排到 148（大屏看照片已占 148），本计划用 **149**。动手前执行 `git fetch origin && git ls-tree --name-only origin/main sql/baseline/next/ | grep -v rollback | tail -3`；149 被占就顺延，并全文替换。回退脚本放 `rollback/149_camera_ptz_adjust_down.sql`。改 `media_assets_upload_purpose_check` 时，先从库里取现行的值清单，逐字保留，再加 `'CAMERA_PREVIEW'`。
 - 本机测试库：照 `docs/plans/ORCHARD_CAMERA_PHASE1_PLAN_20261210.md` Global Constraints 里“本机测试库”一条，建本工作区自己的专用容器。名字用 `huahai-ptz-pg16`，端口 `55970`，执行到 147，`.local/farm-dev/*-dsn` 不进 git。不用别的会话的容器和端口。
 - **不要过度测试**：每个任务只写证明主流程和权限安全的少量用例，只跑相关文件。全量 `tests/farm` 只在 Task 6 跑一次（对照 `scripts/ci/known_failures.txt`）。
 - Python 测试：`uv run --frozen pytest <文件> -q`。admin-web：`cd admin-web && npx vitest run src/fieldCameras && npm run typecheck`。
@@ -49,7 +49,7 @@
 
 ## 约定（各任务共用）
 
-### A. 表和函数（迁移 148）
+### A. 表和函数（迁移 149）
 
 `farm.camera_ptz_commands`：一条指令一行，只增不删。
 
@@ -102,7 +102,7 @@
 | `farm.camera_preview_reject(p_node text, p_upload_id uuid, p_grant_hash text, p_reason text)` | 同上 | 照 `camera_intake_reject` |
 | `farm.camera_preview_purge(p_limit int) RETURNS uuid[]` | 同上 | 删掉 `captured_at` 超过 7 天的预览行，以及它们的 `media_assets` 行（只删用途为 `CAMERA_PREVIEW` 的），最多删 `p_limit` 行，返回被删的 `asset_id` |
 
-- 迁移 148 还要做两件事：`farm.camera_views` 加 5 个可空列 `ptz_pan_deg`、`ptz_tilt_deg`、`ptz_zoom`、`ptz_before`（jsonb）、`ptz_command_id`（uuid）；`media_assets_upload_purpose_check` 加 `'CAMERA_PREVIEW'`。视角表仍然只追加，这几列只在插入新版本时写。
+- 迁移 149 还要做两件事：`farm.camera_views` 加 5 个可空列 `ptz_pan_deg`、`ptz_tilt_deg`、`ptz_zoom`、`ptz_before`（jsonb）、`ptz_command_id`（uuid）；`media_assets_upload_purpose_check` 加 `'CAMERA_PREVIEW'`。视角表仍然只追加，这几列只在插入新版本时写。
 
 ### B. 下发和回报（盒子计划照这个实现）
 
@@ -150,12 +150,12 @@
 
 ---
 
-### Task 1: 迁移 148（表、授权、下发和收结果的库函数）
+### Task 1: 迁移 149（表、授权、下发和收结果的库函数）
 
 **Files:**
-- Create: `sql/baseline/next/148_camera_ptz_adjust.sql`
-- Create: `sql/baseline/next/rollback/148_camera_ptz_adjust_down.sql`
-- Test: `tests/farm/test_camera_ptz_148_postgres.py`
+- Create: `sql/baseline/next/149_camera_ptz_adjust.sql`
+- Create: `sql/baseline/next/rollback/149_camera_ptz_adjust_down.sql`
+- Test: `tests/farm/test_camera_ptz_149_postgres.py`
 
 **Interfaces:**
 - Produces: 约定 A 的两张表、5 个新列、全部函数。之后各任务都按约定 A 的名字和参数用。
@@ -189,7 +189,7 @@ def test_apply_twice_and_rollback(owner):
 
 - [ ] **Step 2: 跑用例，确认失败**
 
-Run: `uv run --frozen pytest tests/farm/test_camera_ptz_148_postgres.py -q`
+Run: `uv run --frozen pytest tests/farm/test_camera_ptz_149_postgres.py -q`
 Expected: FAIL（表或函数不存在）
 
 - [ ] **Step 3: 写迁移和回退脚本**
@@ -198,14 +198,14 @@ Expected: FAIL（表或函数不存在）
 
 - [ ] **Step 4: 套到本机库，跑用例确认通过**
 
-Run: `psql "$(cat .local/farm-dev/owner-dsn)" -v ON_ERROR_STOP=1 -c "SELECT farm._history_contract_ok(), farm._history_contract_hash()" -f sql/baseline/next/148_camera_ptz_adjust.sql -f sql/baseline/next/148_camera_ptz_adjust.sql -c "SELECT farm._history_contract_ok(), farm._history_contract_hash()" && uv run --frozen pytest tests/farm/test_camera_ptz_148_postgres.py -q`
+Run: `psql "$(cat .local/farm-dev/owner-dsn)" -v ON_ERROR_STOP=1 -c "SELECT farm._history_contract_ok(), farm._history_contract_hash()" -f sql/baseline/next/149_camera_ptz_adjust.sql -f sql/baseline/next/149_camera_ptz_adjust.sql -c "SELECT farm._history_contract_ok(), farm._history_contract_hash()" && uv run --frozen pytest tests/farm/test_camera_ptz_149_postgres.py -q`
 Expected: PASS；迁移连跑两遍不报错；前后两次契约结果相同。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add sql/baseline/next/148_camera_ptz_adjust.sql sql/baseline/next/rollback/148_camera_ptz_adjust_down.sql tests/farm/test_camera_ptz_148_postgres.py
-git commit -m "feat(camera): 调球机指令表、预览图表和下发收结果函数（迁移 148）"
+git add sql/baseline/next/149_camera_ptz_adjust.sql sql/baseline/next/rollback/149_camera_ptz_adjust_down.sql tests/farm/test_camera_ptz_149_postgres.py
+git commit -m "feat(camera): 调球机指令表、预览图表和下发收结果函数（迁移 149）"
 ```
 
 ### Task 2: 农事接口：下单、查单、预览图权限、视角调整记录
@@ -284,7 +284,7 @@ git commit -m "feat(camera): 农事接口下调球机指令、查结果，照片
 - Create: `src/huahai_iot/camera_ptz_service.py`（`CameraPtzControlService`，照 `sensor_diagnostic_service.py`）
 - Create: `src/huahai_iot_admin/camera_ptz_repository.py`（`ControlCameraPtzRepository`，照 `ControlDiagnosticRepository`）
 - Modify: `src/huahai_iot/config_control_service.py`（`ControlHandler`、`ControlRunner` 加 `camera_ptz_service`；`/diagnostic` 主题按 `schema == "HH-CAMERA-PTZ-RESULT-v1"` 分流；`flush_receipts` 每秒多调一次 `dispatch_one`；`_main` 读开关 `HUAI_CAMERA_PTZ_ENABLED`，默认关）
-- Test: `tests/test_camera_ptz_control.py`；`tests/farm/test_camera_ptz_148_postgres.py` 加一个端到端用例
+- Test: `tests/test_camera_ptz_control.py`；`tests/farm/test_camera_ptz_149_postgres.py` 加一个端到端用例
 
 **Interfaces:**
 - Consumes: 约定 A 的 `service_rpc.camera_ptz_*`；约定 B。
@@ -306,7 +306,7 @@ def test_publish_failure_marks_failed():
     # 假 publisher 返回失败 → mark(..., "FAILED", "CAMERA_PTZ_DISPATCH_FAILED")
 ```
 
-端到端用例放在 148 的测试文件里，用 147 测试的同一套假 MQTT：hello 带能力 → `dispatch_one` 发出的消息验签通过 → 模拟盒子回 OK → 行变 `OK`、位置入库。
+端到端用例放在 149 的测试文件里，用 147 测试的同一套假 MQTT：hello 带能力 → `dispatch_one` 发出的消息验签通过 → 模拟盒子回 OK → 行变 `OK`、位置入库。
 
 - [ ] **Step 2: 跑用例，确认失败**
 
@@ -319,13 +319,13 @@ Expected: FAIL
 
 - [ ] **Step 4: 跑用例，确认通过**
 
-Run: `uv run --frozen pytest tests/test_camera_ptz_control.py tests/test_sensor_diagnostic.py tests/farm/test_camera_ptz_148_postgres.py -q`
+Run: `uv run --frozen pytest tests/test_camera_ptz_control.py tests/test_sensor_diagnostic.py tests/farm/test_camera_ptz_149_postgres.py -q`
 Expected: PASS（试读原有用例不受影响）
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/huahai_iot/camera_ptz_control.py src/huahai_iot/camera_ptz_service.py src/huahai_iot_admin/camera_ptz_repository.py src/huahai_iot/config_control_service.py tests/test_camera_ptz_control.py tests/farm/test_camera_ptz_148_postgres.py
+git add src/huahai_iot/camera_ptz_control.py src/huahai_iot/camera_ptz_service.py src/huahai_iot_admin/camera_ptz_repository.py src/huahai_iot/config_control_service.py tests/test_camera_ptz_control.py tests/farm/test_camera_ptz_149_postgres.py
 git commit -m "feat(control): 下发服务签名发调球机指令、收盒子回报"
 ```
 
@@ -366,7 +366,7 @@ Expected: FAIL（新用例）
 
 - [ ] **Step 4: 跑用例，确认通过**
 
-Run: `uv run --frozen pytest tests/farm/test_camera_intake_app.py tests/farm/test_camera_ptz_148_postgres.py -q`
+Run: `uv run --frozen pytest tests/farm/test_camera_intake_app.py tests/farm/test_camera_ptz_149_postgres.py -q`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
@@ -440,7 +440,7 @@ git commit -m "feat(admin): 球机视角调整面板，照片历史标出方向�
 ### Task 6: 联调验收、部署说明、文档登记
 
 **Files:**
-- Modify: `docs/DEPLOYMENT.md`（摄像头一章后面加一节：执行 148 和回退、下发服务开关 `HUAI_CAMERA_PTZ_ENABLED`、收图服务新接口在 nginx 里的放行。只写步骤，不执行）
+- Modify: `docs/DEPLOYMENT.md`（摄像头一章后面加一节：执行 149 和回退、下发服务开关 `HUAI_CAMERA_PTZ_ENABLED`、收图服务新接口在 nginx 里的放行。只写步骤，不执行）
 - Modify: `docs/README.md`（登记设计稿、本计划、验收记录）
 - Create: `docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_ACCEPTANCE_20261220.md`
 - Modify: `plan.md`（摄像头一节加一行进度）
@@ -466,7 +466,7 @@ Expected: 除 known_failures 外全部通过。
 - 每个任务的提交；
 - 测试输出摘要和截图位置；
 - “盒子模拟器”覆盖了哪些情况，没覆盖什么（真盒子、真球机、俯仰和变倍的单位，都留给盒子计划）；
-- 上线顺序：迁移 148 → 发布农事接口和收图服务 → 开下发开关 → 盒子程序到位后才能真正用。
+- 上线顺序：迁移 149 → 发布农事接口和收图服务 → 开下发开关 → 盒子程序到位后才能真正用。
 
 - [ ] **Step 4: 提交**
 
