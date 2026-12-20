@@ -30,7 +30,7 @@ LAN_RETRY_WAIT_MS = 5 * SECOND
 DOME_RETRY_MS = 5 * SECOND
 DOME_GRACE_MS = 60 * SECOND  # 过了 dome_boot_s + 60 秒还连不上，球机这一轮全记 UNREACHABLE
 CARD_RETRY_MS = 10 * MINUTE
-SUBNET_CHECK_MS = MINUTE  # 空闲时多久只读比一次网段
+SUBNET_CHECK_MS = MINUTE  # 多久只读比一次网段（任何阶段）
 LAST_MINUTE = 50  # 分钟 ≥ 50 还没拍就算错过
 MAX_FAILURES = 64
 MAX_BATCH = 20
@@ -454,13 +454,13 @@ class CameraWorker:
     # ---- 拍照这条线 ----
 
     def _shoot(self, start):
+        self._watch_subnet()  # 每个阶段都比：一轮中途上传退避、不领单时也能发现撞网段
         for _ in range(64):
             left = STEP_BUDGET_MS - self._elapsed(start)
             if left <= 0:
                 return
             phase = self.phase
             if phase == IDLE:
-                self._watch_subnet()
                 self._prime_lan()
                 moved = self._begin_round()
             elif phase == LAN:
@@ -543,7 +543,8 @@ class CameraWorker:
             self.lan_open = True
 
     def _watch_subnet(self):
-        """空闲、网口开着时每分钟只读比一次网段（不改默认出口）：WiFi 换到网口网段就关网口。"""
+        """网口开着时每分钟只读比一次网段（不改默认出口，任何阶段都比）：WiFi 换到网口网段就关网口，
+        进行中的轮次由 _subnet_clash 结束。"""
         if not self.lan_open or not self._due(self.subnet_check):
             return
         self.subnet_check = (self._now(), SUBNET_CHECK_MS)

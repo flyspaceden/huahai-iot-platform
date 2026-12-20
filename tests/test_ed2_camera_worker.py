@@ -729,3 +729,31 @@ def test_idle_subnet_clash_found_within_a_minute(orchard):
     assert orchard.lan.clashed_at is not None and orchard.lan.clashed_at - changed <= 61000
     assert orchard.lan.checks <= 3
     assert worker.status()["last_error"] == "LAN_SUBNET_CLASH"
+
+
+def test_subnet_clash_found_mid_round_while_upload_backs_off(orchard, monkeypatch):
+    """一轮进行中（等球机开机）、上传在退避里不领单：只读比网段照样约 60 秒内发现撞网段。"""
+    orchard.write_settings(dome_relay=True, relay_do=1, dome_boot_s=300)
+    claims = []
+
+    def refuse(items, failures):
+        claims.append(orchard.clock.ms)
+        orchard.clock.ms += TLS_MS
+        raise Refused(503, None, None)
+
+    monkeypatch.setattr(orchard.platform, "claim", refuse)
+    worker = orchard.attach()
+    orchard.run(worker, at("09:10"), stop=lambda: len(claims) >= 3)  # 退避已到 4 分钟
+    assert worker.phase != worker_module.IDLE
+    keeps = orchard.lan.keeps
+    orchard.lan.clash = True
+    changed = orchard.clock.ms
+    orchard.run(worker, changed + 2 * 60 * 1000)
+
+    assert len(claims) == 3 and orchard.lan.keeps == keeps  # 这段时间没领单、没改出口
+    assert orchard.lan.clashed_at is not None and orchard.lan.clashed_at - changed <= 61000
+    assert orchard.camera(DOME_NO).connects == []  # 剩下的球机视角不再去连
+    reasons = {(f["camera_no"], f["preset"], f["reason"]) for f in worker.state["failures"]
+               if f["round_at"] == ROUND_9}
+    assert reasons == {(DOME_NO, p, "UNREACHABLE") for p in PRESETS}
+    assert worker.phase == worker_module.IDLE and worker.status()["last_error"] == "LAN_SUBNET_CLASH"
