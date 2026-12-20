@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Dialog, Drawer, EmptyState, ErrorState, Loading, PageHeader, Pill, Tabs, TextField, cx, tabPanelProps } from '../design'
 import InsurerAiReports from './InsurerAiReports'
+import InsurerCameraSwitch from './InsurerCameraSwitch'
 import InsurerDisplays from './InsurerDisplays'
 import InsurerGrants from './InsurerGrants'
 import InsurerPeople from './InsurerPeople'
@@ -180,6 +181,7 @@ export default function InsurersPage() {
               {current.status === 'ACTIVE'
                 ? <Button size="sm" variant="danger" disabled={restoring} onClick={() => { setHeadError(''); setSuspending(true) }} aria-label={`停用${current.name}`}>停用</Button>
                 : <Button size="sm" loading={restoring} onClick={() => void restore(current)} aria-label={`恢复${current.name}`}>恢复</Button>}
+              <InsurerCameraSwitch key={current.insurer_id} insurer={current} onSaved={replace} />
             </div>
             {headError && <p className="ins-error" role="alert">{headError}</p>}
             <Tabs label="保险公司详情" idPrefix="ins" value={tab} onChange={next => setTab(next as Tab)}

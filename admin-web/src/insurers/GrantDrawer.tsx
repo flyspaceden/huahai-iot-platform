@@ -9,7 +9,8 @@ import { createCommandKeys, defaultValidUntil, grantBody, grantSummary, withStop
 
 export interface GrantDrawerProps {
   open: boolean
-  insurer: Pick<Insurer, 'insurer_id' | 'name'>
+  /** camera_enabled：这家保险公司的摄像头照片总开关（只用来显示，不写进授权）。 */
+  insurer: Pick<Insurer, 'insurer_id' | 'name'> & Partial<Pick<Insurer, 'camera_enabled'>>
   /** 修改时传原授权；新建时为 null。 */
   grant: Grant | null
   catalog: Catalog
@@ -158,11 +159,16 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
             })}
           </div>
           <div className="ins-cats">
-            {catalog.categories.map(item => (
-              <Switch key={item.code} label={item.label} hint={item.hint} fieldClassName="ins-row"
-                checked={item.required || draft.categories.includes(item.code)} disabled={item.required}
-                onChange={on => { setError(''); setCategories(on ? [...draft.categories, item.code] : draft.categories.filter(code => code !== item.code)) }} />
-            ))}
+            {catalog.categories.map(item => {
+              // 摄像头照片：总开关开着时只显示“已勾”，保存仍按这条授权自己的勾选（draft.categories 不动）
+              const camera = item.code === 'CAMERA', byMaster = camera && insurer.camera_enabled === true
+              return (
+                <Switch key={item.code} label={item.label} hint={item.hint} fieldClassName="ins-row"
+                  aside={byMaster ? '已由总开关开通' : camera ? '只对地块有效' : undefined}
+                  checked={item.required || byMaster || draft.categories.includes(item.code)} disabled={item.required || byMaster}
+                  onChange={on => { setError(''); setCategories(on ? [...draft.categories, item.code] : draft.categories.filter(code => code !== item.code)) }} />
+              )
+            })}
           </div>
         </section>
 
