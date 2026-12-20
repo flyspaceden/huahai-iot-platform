@@ -1,0 +1,313 @@
+"""调球机 Task 1：迁移 149（指令表、预览图表、下发和收结果的库函数）。
+
+前提：本机专用测试库已执行 149（.local/farm-dev/owner-dsn）。每个用例一个不提交的事务，结束整体回滚。
+属主造公司 / 盒子 / 球机 / 视角和指令行；hello、下发、回报照线上用的角色 SET ROLE 后调库函数。
+只测主流程和权限安全。
+"""
+
+import json
+import time
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import psycopg
+import pytest
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from test_orchard_camera_120_postgres import OWNER_DSN, _camera, _company, _insert, _view
+
+NEXT = Path(__file__).resolve().parents[2] / "sql/baseline/next"
+UP = NEXT / "149_camera_ptz_adjust.sql"
+DOWN = NEXT / "rollback/149_camera_ptz_adjust_down.sql"
+DISPATCH, INTAKE, RUNTIME = "huahai_config_dispatch", "huahai_camera_intake", "huahai_farm_runtime"
+HASH = "a" * 64
+
+
+@pytest.fixture
+def owner():
+    if not OWNER_DSN.exists():
+        pytest.skip("未起本机专用测试库")
+    with psycopg.connect(OWNER_DSN.read_text().strip(), row_factory=dict_row) as c:
+        assert c.info.host == "127.0.0.1" and c.info.dbname == "huahai_farm_local_20261015"
+        try:
+            yield c
+        finally:
+            c.rollback()
+
+
+def _box(c, user, name):
+    """一家公司 + 能过身份核对的测试盒子 + 收图用的系统任务账号 + 3 号球机的预置位 2。"""
+    farm = _company(c, user, name)
+    c.execute(
+        "UPDATE iot.stations SET source_type='TEST_GENERATOR',data_truth='TEST_ONLY' WHERE station_id=%s",
+        (farm.station,),
+    )
+    c.execute(
+        "INSERT INTO iot.mqtt_identities(gateway_id,node_id,username,client_id,status,sync_status,source_policy,"
+        "credential_version,expires_at) VALUES(%s,%s,%s,%s,'ACTIVE','SYNCED','TEST_ONLY',1,now()+interval '1 day')",
+        (farm.gateway, farm.code, farm.code, farm.code),
+    )
+    actor = _insert(c, "farm.business_users", display_name="系统任务")["user_id"]
+    member = _insert(
+        c, "farm.company_memberships", organization_id=farm.org, user_id=actor,
+        role_code="FARMER", scope_mode="ALL_COMPANY",
+    )["membership_id"]  # fmt: skip
+    _insert(c, "farm.runtime_task_actors", organization_id=farm.org, actor_id=actor, membership_id=member)
+    farm.ptz = _camera(c, farm, slot_no=3, kind="PTZ")
+    farm.view = _view(c, farm, farm.ptz, preset_no=2, name="球机预置位2")
+    return farm
+
+
+@pytest.fixture
+def scene(owner):
+    user = _insert(owner, "farm.business_users", user_id=uuid4(), display_name="调球机用例")["user_id"]
+    return SimpleNamespace(
+        c=owner, user=user, mine=_box(owner, user, "示例果园"), other=_box(owner, user, "示例果园二")
+    )
+
+
+def call(c, role, sql, params=(), org=None):
+    """以某个角色执行一句；报错只退这一句，角色和公司设置都还原。"""
+    with c.transaction():
+        c.execute("SET LOCAL ROLE " + role)
+        if org:
+            c.execute("SELECT set_config('farm.organization_id',%s,true)", (str(org),))
+        row = c.execute(sql, params).fetchone()
+        c.execute("RESET ROLE")
+        c.execute("SELECT set_config('farm.organization_id','',true)")
+    return next(iter(row.values()))
+
+
+def hello(s, farm, boot="boot-1", **capabilities):
+    call(s.c, DISPATCH, "SELECT service_rpc.sensor_control_register_hello(%s,1,'nonce-1',%s,NULL,NULL,%s)",
+         (farm.code, boot, Jsonb(capabilities)))  # fmt: skip
+
+
+def command(s, farm, action="GOTO", direction=None, step=None):
+    request = str(uuid4())
+    s.c.execute(
+        "INSERT INTO farm.camera_ptz_commands(request_id,organization_id,gateway_id,camera_id,unit_id,preset_no,"
+        "action,direction,step,requested_by,expires_at) VALUES(%s,%s,%s,%s,%s,2,%s,%s,%s,%s,"
+        "clock_timestamp()+interval '90 seconds')",
+        (request, farm.org, farm.gateway, farm.ptz["camera_id"], farm.field, action, direction, step, s.user),
+    )
+    return request
+
+
+def claim(s):
+    return call(s.c, DISPATCH, "SELECT service_rpc.camera_ptz_claim()")
+
+
+def sent(s, farm, action="GOTO", **kwargs):
+    """一条指令走到“已发出”，返回 claim 给的内容。"""
+    request = command(s, farm, action, **kwargs)
+    job = claim(s)
+    assert job["request_id"] == request
+    assert call(s.c, DISPATCH, "SELECT service_rpc.camera_ptz_mark(%s,%s,%s,'SENT',NULL)",
+                (request, job["seq"], HASH))  # fmt: skip
+    return job
+
+
+def record(
+    s, job, status="OK", boot="boot-1", failure=None, pan=239, tilt=0, zoom=Decimal("5.1"), observed=None
+):
+    return call(
+        s.c, DISPATCH, "SELECT service_rpc.camera_ptz_record(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+        (job["request_id"], job["node"], job["epoch"], job["nonce"], boot, job["seq"], HASH, status, failure,
+         pan, tilt, zoom, observed or int(time.time() * 1000)),
+    )  # fmt: skip
+
+
+def row(s, request):
+    return s.c.execute("SELECT * FROM farm.camera_ptz_commands WHERE request_id=%s", (request,)).fetchone()
+
+
+def test_claim_needs_fresh_hello_with_capability(scene):
+    s = scene
+    request = command(s, s.mine)
+    hello(s, s.mine)
+    assert claim(s) is None
+    hello(s, s.mine, camera_ptz_v1=True)
+    job = claim(s)
+    assert {k: job[k] for k in ("request_id", "node", "camera_no", "preset_no", "action", "direction", "step")} == {
+        "request_id": request, "node": s.mine.code, "camera_no": 3, "preset_no": 2, "action": "GOTO",
+        "direction": None, "step": None,
+    }  # fmt: skip
+    assert (job["boot_id"], job["seq"]) == ("boot-1", 2)  # 命令序号空一个
+    assert row(s, request)["status"] == "RESERVED"
+    assert "lan_address" not in json.dumps(job) and "192.168" not in json.dumps(job)
+
+
+def test_one_active_command_per_box(scene):
+    s = scene
+    command(s, s.mine)
+    with pytest.raises(psycopg.errors.UniqueViolation), s.c.transaction():
+        command(s, s.mine, "STEP", "LEFT", "SMALL")
+
+
+def test_record_ok_step_keeps_position(scene):
+    s = scene
+    hello(s, s.mine, camera_ptz_v1=True)
+    job = sent(s, s.mine, "STEP", direction="LEFT", step="SMALL")
+    assert (job["direction"], job["step"]) == ("LEFT", "SMALL")
+    assert record(s, job, pan=Decimal("245.5"), tilt=-3, zoom=Decimal("4.2")) is True
+    done = row(s, job["request_id"])
+    assert (done["status"], done["pan_deg"], done["tilt_deg"], done["zoom"]) == (
+        "OK",
+        Decimal("245.5"),
+        -3,
+        Decimal("4.2"),
+    )
+    assert done["view_id"] is None
+
+
+def test_record_rejects_stale_boot_or_late(scene):
+    s = scene
+    hello(s, s.mine, camera_ptz_v1=True)
+    job = sent(s, s.mine)
+    # 换了启动轮次：丢掉这条（记日志、返回 false），不让下发服务整个退出
+    assert record(s, job, boot="boot-2") is False
+    assert row(s, job["request_id"])["status"] == "SENT"
+    s.c.execute(
+        "UPDATE farm.camera_ptz_commands SET created_at=created_at-interval '101 seconds',"
+        "expires_at=expires_at-interval '101 seconds' WHERE request_id=%s",
+        (job["request_id"],),
+    )
+    late = row(s, job["request_id"])
+    assert record(s, job, observed=int(late["expires_at"].timestamp() * 1000)) is False
+    assert row(s, job["request_id"])["status"] == "SENT"
+
+
+def test_save_adds_one_view_version_even_if_repeated(scene):
+    s = scene
+    hello(s, s.mine, camera_ptz_v1=True)
+    assert record(s, sent(s, s.mine), pan=239) is True
+    job = sent(s, s.mine, "SAVE")
+    assert record(s, job, pan=251, tilt=-2, zoom=4) is True
+    # qos1 重发：已经收过，for_result 不再给，记也记不进
+    assert call(s.c, DISPATCH, "SELECT service_rpc.camera_ptz_for_result(%s,%s)",
+                (job["request_id"], s.mine.code)) is None  # fmt: skip
+    assert record(s, job, pan=251, tilt=-2, zoom=4) is False
+    views = s.c.execute(
+        "SELECT * FROM farm.camera_views WHERE camera_id=%s AND preset_no=2 ORDER BY created_at,view_id",
+        (s.mine.ptz["camera_id"],),
+    ).fetchall()
+    assert len(views) == 2
+    old, new = views
+    assert (new["unit_id"], new["name"], new["purpose"], new["active"]) == (
+        old["unit_id"],
+        old["name"],
+        old["purpose"],
+        old["active"],
+    )
+    assert (new["ptz_pan_deg"], new["ptz_tilt_deg"], new["ptz_zoom"]) == (251, -2, 4)
+    assert new["ptz_before"]["pan_deg"] == 239 and str(new["ptz_command_id"]) == job["request_id"]
+    assert new["created_by"] == s.user and old["ptz_command_id"] is None
+    assert row(s, job["request_id"])["view_id"] == new["view_id"]
+    # 运行账号不能自己写“方向调整”的几列
+    with pytest.raises(psycopg.errors.CheckViolation, match="CAMERA_VIEW_PTZ_INVALID"):
+        call(s.c, RUNTIME,
+             "INSERT INTO farm.camera_views(organization_id,camera_id,preset_no,unit_id,purpose,name,created_by,"
+             "ptz_command_id,ptz_pan_deg) VALUES(%s,%s,2,%s,'PANORAMA','x',%s,%s,1) RETURNING view_id",
+             (s.mine.org, s.mine.ptz["camera_id"], s.mine.field, s.user, job["request_id"]), org=s.mine.org)  # fmt: skip
+
+
+def test_box_state_reads_only_own_company(scene):
+    s = scene
+
+    def state(farm):
+        return call(s.c, RUNTIME, "SELECT farm.camera_ptz_box_state(%s)", (farm.gateway,), org=s.mine.org)
+
+    hello(s, s.mine)
+    assert state(s.mine) == "UNSUPPORTED"
+    hello(s, s.mine, camera_ptz_v1=True)
+    assert state(s.mine) == "READY"
+    s.c.execute("UPDATE iot.sensor_control_state SET last_hello_at=now()-interval '2 minutes' WHERE gateway_id=%s",
+                (s.mine.gateway,))  # fmt: skip
+    assert state(s.mine) == "OFFLINE"
+    hello(s, s.other, camera_ptz_v1=True)
+    with pytest.raises(psycopg.errors.RaiseException, match="HUAI_REASON:RESOURCE_NOT_FOUND"):
+        state(s.other)
+    # 运行账号只能读指令表、插待发、改状态；预览图表只能读
+    assert (
+        call(s.c, RUNTIME, "SELECT has_column_privilege('farm.camera_ptz_commands','pan_deg','UPDATE')")
+        is False
+    )
+    assert call(s.c, RUNTIME, "SELECT has_table_privilege('farm.camera_ptz_previews','INSERT')") is False
+
+
+def test_preview_begin_upload_complete_and_purge(scene):
+    s = scene
+    request = command(s, s.mine)
+    now = datetime.now(UTC).isoformat()
+
+    def begin(req, size=80000):
+        return call(s.c, INTAKE, "SELECT farm.camera_preview_begin(%s,%s,%s,%s,%s,%s,%s)",
+                    (s.mine.code, uuid4().hex, req, now, size, "b" * 64, HASH))  # fmt: skip
+
+    upload = begin(request)
+    assert upload["state"] == "UPLOAD" and set(upload) == {"state", "upload_id"}
+    target = call(
+        s.c, INTAKE, "SELECT farm.camera_preview_target(%s,%s,%s)", (s.mine.code, upload["upload_id"], HASH)
+    )
+    assert (target["byte_size"], target["sha256"]) == (80000, "b" * 64)
+    done = call(
+        s.c,
+        INTAKE,
+        "SELECT farm.camera_preview_complete(%s,%s,1920,1080)",
+        (s.mine.code, upload["upload_id"]),
+    )
+    asset = s.c.execute("SELECT * FROM farm.media_assets WHERE asset_id=%s", (target["asset_id"],)).fetchone()
+    assert (asset["upload_state"], asset["upload_purpose"]) == ("VERIFIED", "CAMERA_PREVIEW")
+    assert done["preview_id"] and begin(request) == {"state": "DONE"}
+    assert begin(command(s, s.other)) == {"state": "REJECTED", "reason": "UNKNOWN_COMMAND"}
+    assert s.c.execute("SELECT count(*) AS n FROM farm.camera_photos WHERE asset_id=%s",
+                       (target["asset_id"],)).fetchone()["n"] == 0  # fmt: skip
+
+    s.c.execute("UPDATE farm.camera_ptz_previews SET captured_at=now()-interval '8 days' WHERE request_id=%s",
+                (request,))  # fmt: skip
+    assert target["asset_id"] in map(str, call(s.c, INTAKE, "SELECT farm.camera_preview_purge(100)"))
+    assert s.c.execute(
+        "SELECT (SELECT count(*) FROM farm.camera_ptz_previews WHERE request_id=%s)"
+        "+(SELECT count(*) FROM farm.media_assets WHERE asset_id=%s) AS n", (request, target["asset_id"])
+    ).fetchone()["n"] == 0  # fmt: skip
+
+
+def run_file(c, path):
+    """在本用例事务里执行迁移文件（去掉它自己的 BEGIN / COMMIT）。"""
+    c.execute("DROP TABLE IF EXISTS _m149_contract")  # 正式执行时随提交消失
+    lines = [line for line in path.read_text().splitlines() if line not in ("BEGIN;", "COMMIT;")]
+    with c.transaction():
+        c.execute("\n".join(lines))
+
+
+def test_apply_twice_and_rollback(scene):
+    c = scene.c
+
+    def contract():
+        return c.execute(
+            "SELECT farm._history_contract_ok() AS ok,farm._history_contract_hash() AS h"
+        ).fetchone()
+
+    before = contract()
+    run_file(c, UP)
+    run_file(c, UP)
+    assert contract() == before
+    command(scene, scene.mine)
+    with pytest.raises(psycopg.Error, match="149 回退被拒绝"):
+        run_file(c, DOWN)
+    c.execute("DELETE FROM farm.camera_ptz_commands")
+    run_file(c, DOWN)
+    run_file(c, DOWN)
+    assert c.execute(
+        "SELECT to_regclass('farm.camera_ptz_commands') IS NULL AND to_regclass('farm.camera_ptz_previews') IS NULL"
+        " AND to_regprocedure('service_rpc.camera_ptz_claim()') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_attribute"
+        " WHERE attrelid='farm.camera_views'::regclass AND attname LIKE 'ptz_%%' AND NOT attisdropped)"
+        " AND pg_get_constraintdef((SELECT oid FROM pg_constraint WHERE conname='media_assets_upload_purpose_check'))"
+        " NOT LIKE '%%CAMERA_PREVIEW%%' AS gone"
+    ).fetchone()["gone"]
+    assert contract() == before
+    run_file(c, UP)
