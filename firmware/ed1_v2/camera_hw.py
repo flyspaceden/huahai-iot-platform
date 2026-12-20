@@ -146,7 +146,8 @@ class Lan:
         return None
 
     def check_subnet(self, wlan):
-        """空闲时定期调：只读 wlan.ifconfig() 比网段，不改默认出口。撞了就关网口，回 LAN_SUBNET_CLASH。"""
+        """定期调（任何阶段，worker 按 60 秒节流）：只读 wlan.ifconfig() 比网段，不改默认出口。
+        撞了就关网口，回 LAN_SUBNET_CLASH。"""
         if self._lan is None:
             return None
         wifi = _wifi_config(wlan)
