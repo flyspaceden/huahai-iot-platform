@@ -86,10 +86,11 @@ def test_screen_device_account_reads_cameras(cam, admin_app):  # noqa: F811
         check_views(cam, pc)
 
 
-def test_other_station_unit_is_404(cam, admin_app):  # noqa: F811
+@pytest.mark.parametrize("who", [screen_viewer, screen_account], ids=["viewer", "device_account"])
+def test_other_station_unit_is_404(cam, admin_app, who):  # noqa: F811
     west = make_field(cam.b, name="西平地块", station=cam.b.ids.west)
     pond = cam.b.ids.units["east"][0]
-    with screen_viewer(cam, admin_app) as pc:
+    with who(cam, admin_app) as pc:
         for unit in (west, pond):
             assert pc.get(cam.base + f"/{unit}/cameras").status_code == 404
             assert pc.get(cam.base + f"/{unit}/cameras/{cam.view['view_id']}/photos").status_code == 404

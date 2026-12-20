@@ -9,9 +9,11 @@ from uuid import UUID
 from . import camera_section
 from .repository import fail
 
-# 每块地现行版本的视角：同一 (相机, 预置位) 取最新一版；相机须在这块地的基地（同 camera_section._views）
+# 每块地现行版本的视角：同一 (相机, 预置位) 取最新一版；相机须在这块地的基地（同 camera_section._views）。
+# in_use 照 farm._camera_views_at 的“在用”：视角 active，且相机已启用、没有拆除；拆除相机的视角不算在用
 _CURRENT_VIEWS = """
-    SELECT v.* FROM (
+    SELECT v.*,c.slot_no,c.status AS camera_status,
+        (v.active AND c.removed_at IS NULL AND c.activated_at<=now()) AS in_use FROM (
         SELECT DISTINCT ON (w.camera_id,w.preset_no) w.* FROM farm.camera_views w
         WHERE w.organization_id=%s AND w.camera_id IN (
             SELECT camera_id FROM farm.camera_views WHERE organization_id=%s AND unit_id=ANY(%s::uuid[]))
@@ -25,18 +27,17 @@ _CURRENT_VIEWS = """
 def views(tx, unit_id: UUID) -> list[dict]:
     """这块地在用或拍过照片的视角，各带这块地的最新一张；按相机编号、预置位排。"""
     rows = tx.all(
-        f"""SELECT v.view_id,c.slot_no AS camera_no,v.preset_no,v.name,v.purpose,v.active,
+        f"""SELECT v.view_id,v.slot_no AS camera_no,v.preset_no,v.name,v.purpose,v.in_use AS active,
             p.photo_id,p.captured_at,p.thumb_asset_id,p.asset_id
         FROM ({_CURRENT_VIEWS}) v
-        JOIN farm.cameras c ON c.organization_id=v.organization_id AND c.camera_id=v.camera_id
         LEFT JOIN LATERAL (
             SELECT p.photo_id,p.captured_at,p.thumb_asset_id,p.asset_id FROM farm.camera_photos p
             JOIN farm.camera_views w ON w.view_id=p.view_id
             WHERE p.organization_id=v.organization_id AND p.camera_id=v.camera_id AND p.unit_id=v.unit_id
             AND w.preset_no IS NOT DISTINCT FROM v.preset_no
             ORDER BY p.captured_at DESC,p.photo_id DESC LIMIT 1) p ON true
-        WHERE v.active OR p.photo_id IS NOT NULL
-        ORDER BY c.slot_no,coalesce(v.preset_no,0),v.view_id""",
+        WHERE v.in_use OR p.photo_id IS NOT NULL
+        ORDER BY v.slot_no,coalesce(v.preset_no,0),v.view_id""",
         (tx.org, tx.org, [str(unit_id)], [str(unit_id)]),
     )
     latest = ("photo_id", "captured_at", "thumb_asset_id", "asset_id")
@@ -56,7 +57,7 @@ def photos(tx, unit_id: UUID, view_id: UUID, *, before: str | None, limit: int =
         (tx.org, tx.org, [str(unit_id)], [str(unit_id)], view_id),
     )
     if not view:
-        fail("NOT_FOUND", "没有找到", 404)
+        fail()
     page = camera_section.photo_page(
         tx, unit_id, view["camera_id"], view["preset_no"], before=before, limit=limit,
     )
@@ -83,7 +84,7 @@ def has_cameras(tx, unit_ids: list) -> set[str]:
         return set()
     ids = [str(unit) for unit in unit_ids]
     rows = tx.all(
-        f"SELECT DISTINCT v.unit_id FROM ({_CURRENT_VIEWS}) v WHERE v.active",
+        f"SELECT DISTINCT v.unit_id FROM ({_CURRENT_VIEWS}) v WHERE v.in_use",
         (tx.org, tx.org, ids, ids),
     )
     return {str(row["unit_id"]) for row in rows}

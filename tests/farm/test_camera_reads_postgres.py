@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from field_scene import make_field
+from people_scene import owner
 from people_scene import scene as base_scene  # noqa: F401
 from test_camera_section_postgres import at, s  # noqa: F401
 
@@ -69,7 +70,7 @@ def test_view_moved_to_other_unit_not_listed_here(s):  # noqa: F811
     for view_id in (old["view_id"], moved["view_id"], str(uuid4())):
         with pytest.raises(FarmError) as denied:
             read(s, lambda tx, v=view_id: camera_reads.photos(tx, s.field, v, before=None))
-        assert (denied.value.status, denied.value.code) == (404, "NOT_FOUND")
+        assert (denied.value.status, denied.value.code) == (404, "RESOURCE_NOT_FOUND")
 
 
 def test_asset_in_unit_rejects_other_unit(s):  # noqa: F811
@@ -94,3 +95,18 @@ def test_has_cameras_only_active(s):  # noqa: F811
     got = read(s, lambda tx: camera_reads.has_cameras(tx, [s.field, stopped, empty]))
     assert got == {s.field}
     assert read(s, lambda tx: camera_reads.has_cameras(tx, [])) == set()
+
+
+def test_removed_camera_view_not_in_use(s):  # noqa: F811
+    """拆除相机：视角不再算在用，地块不再有摄像头；有照片的仍列出，但 active 为 False。"""
+    one, two = s.add(1), s.add(2)
+    shot, blank = s.view(one, "北全景"), s.view(two, "南全景")
+    s.photo(shot, at(7))
+    with owner() as c:
+        c.execute("UPDATE farm.cameras SET status='REMOVED',removed_at=now() WHERE camera_id=ANY(%s::uuid[])",
+                  ([one, two],))
+
+    assert read(s, lambda tx: camera_reads.has_cameras(tx, [s.field])) == set()
+    (view,) = read(s, lambda tx: camera_reads.views(tx, s.field))
+    assert str(view["view_id"]) == shot["view_id"] and view["active"] is False and view["latest"]
+    assert str(blank["view_id"]) != str(view["view_id"])
