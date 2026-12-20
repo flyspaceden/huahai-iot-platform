@@ -1,5 +1,7 @@
 """果园摄像头收图服务：盒子取相机清单、领上传单、传照片。只听本机，由中继 nginx 转进来。
 
+调球机后的预览图另走 camera-previews，不做缩略图，存满 7 天由后台任务删除。
+
 清单和领单用“上传专用钥匙”验签；传文件只认一次性的上传通行证。
 日志只记盒子编号、原因码、上传编号，不记通行证、签名、钥匙和请求体。
 """
@@ -7,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
@@ -36,6 +39,8 @@ DEVICE_PATH = "/api/iot/control/v1/devices/{node}"
 MAX_BEGIN_BYTES = 64 * 1024
 MAX_BATCH = 20
 MIN_FREE_BYTES = 10 * 1024**3  # 照片和数据库在同一块盘，存满会让数据库停写
+PURGE_SECONDS = 3600  # 预览图存满 7 天后删除，每小时查一次
+PURGE_BATCH = 200
 _NODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 _SIGNED_AT = re.compile(r"[0-9]{1,16}")
 _BEARER = re.compile(r"Bearer ([A-Za-z0-9_-]{32,256})")
@@ -73,6 +78,50 @@ class _Begin(BaseModel):
     failures: list[_Failure] = Field(default=[], max_length=MAX_BATCH)
 
 
+class _Preview(BaseModel):
+    """调球机后的预览图（约定 C）。多一个字段就 422；归属、时间和大小由数据库函数核对。"""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    request_id: UUID
+    captured_at: str
+    byte_size: int
+    sha256: str
+
+
+def purge_previews_once(repository, root: Path) -> int:
+    """删掉数据库判定存满 7 天的预览图，删到数据库返回空为止，返回删掉的文件数。
+
+    数据库行先删、文件后删：删文件出错只留下没人引用的文件，不会留下指向空文件的行。"""
+    removed = 0
+    while True:
+        assets = repository.preview_purge(PURGE_BATCH)
+        if not assets:
+            return removed
+        for asset in assets:
+            path = root / str(UUID(str(asset)))
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                log.warning("camera preview file not removed: asset=%s (%s)", path.name, type(error).__name__)
+                continue
+            removed += 1
+
+
+async def _purge_previews_forever(repository, root: Path) -> None:
+    """启动后先跑一次，以后每小时一次；出错只记一行警告，等下一轮再试。"""
+    while True:
+        try:
+            await asyncio.to_thread(purge_previews_once, repository, root)
+        except IntakeError as error:
+            log.warning("camera preview purge failed: reason=%s", error.code)
+        except Exception as error:  # noqa: BLE001 — 清理失败不能拖垮收图
+            log.warning("camera preview purge failed (%s)", type(error).__name__)
+        await asyncio.sleep(PURGE_SECONDS)
+
+
 def _photo_root(value: Path | str | None) -> Path:
     if not value:
         raise RuntimeError("camera storage root is not configured")
@@ -107,7 +156,18 @@ def create_camera_intake_app(
         key_vault = FileControlKeyVault(directory)
     if repository is None:
         repository = CameraIntakeRepository.from_environment()
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        task = asyncio.create_task(_purge_previews_forever(repository, root))
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
     @app.exception_handler(IntakeError)
     async def refuse(request: Request, error: IntakeError):
@@ -172,8 +232,8 @@ def create_camera_intake_app(
         result = await asyncio.to_thread(repository.plan, node, nonce)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
-    @app.post(DEVICE_PATH + "/camera-uploads")
-    async def begin(request: Request, node: str):
+    async def read_begin_body(request: Request) -> bytes | None:
+        """领单请求体，最多 64 KB；对方中途断开返回 None。"""
         body = bytearray()
         try:
             async for chunk in request.stream():
@@ -181,11 +241,26 @@ def create_camera_intake_app(
                 if len(body) > MAX_BEGIN_BYTES:
                     raise IntakeError(413, "TOO_LARGE")
         except ClientDisconnect:
+            return None
+        return bytes(body)
+
+    def grant_hash_of(request: Request, node: str, upload_id: str) -> tuple[UUID, str]:
+        # 没有钥匙的盒子和没登记的盒子回答一样；撤掉钥匙后，手里的通行证也不能再用
+        upload_key(node)
+        bearer = _BEARER.fullmatch(request.headers.get("authorization", ""))
+        if not bearer or not _UUID.fullmatch(upload_id):
+            raise IntakeError(401, "GRANT_INVALID")
+        return UUID(upload_id), hashlib.sha256(bearer[1].encode()).hexdigest()
+
+    @app.post(DEVICE_PATH + "/camera-uploads")
+    async def begin(request: Request, node: str):
+        body = await read_begin_body(request)
+        if body is None:
             return Response(status_code=400)  # 对方已断开，收不到
-        nonce = authenticate(request, node, bytes(body))
+        nonce = authenticate(request, node, body)
         require_free_space()  # 只在领单时查：领到的一批最多 60 MB，传图不用再查
         try:
-            payload = _Begin.model_validate_json(bytes(body))
+            payload = _Begin.model_validate_json(body)
         except ValidationError:
             raise IntakeError(422, "VALIDATION_FAILED") from None
         grants = [secrets.token_urlsafe(32) for _ in payload.items]
@@ -205,14 +280,8 @@ def create_camera_intake_app(
 
     @app.put(DEVICE_PATH + "/camera-uploads/{upload_id}/content")
     async def content(request: Request, node: str, upload_id: str):
-        # 没有钥匙的盒子和没登记的盒子回答一样；撤掉钥匙后，手里的通行证也不能再用
-        upload_key(node)
-        bearer = _BEARER.fullmatch(request.headers.get("authorization", ""))
-        if not bearer or not _UUID.fullmatch(upload_id):
-            raise IntakeError(401, "GRANT_INVALID")
-        upload = UUID(upload_id)
+        upload, grant_hash = grant_hash_of(request, node, upload_id)
         # 这一步不过不能作废：来人没有证明自己有权动这张单
-        grant_hash = hashlib.sha256(bearer[1].encode()).hexdigest()
         target = await asyncio.to_thread(repository.target, node, upload, grant_hash)
         asset_id, thumb_id = UUID(target["asset_id"]), UUID(target["thumb_asset_id"])
         try:
@@ -239,6 +308,59 @@ def create_camera_intake_app(
             await asyncio.to_thread(repository.reject, node, upload, grant_hash, failure.code)
         except IntakeError as error:  # 没作废成也不要紧：再领单会换发通行证
             log.warning("camera upload not voided: upload=%s reason=%s", upload, error.code)
+        raise failure
+
+    @app.post(DEVICE_PATH + "/camera-previews")
+    async def preview_begin(request: Request, node: str):
+        body = await read_begin_body(request)
+        if body is None:
+            return Response(status_code=400)
+        nonce = authenticate(request, node, body)
+        require_free_space()
+        try:
+            payload = _Preview.model_validate_json(body)
+        except ValidationError:
+            raise IntakeError(422, "VALIDATION_FAILED") from None
+        grant = secrets.token_urlsafe(32)
+        result = await asyncio.to_thread(
+            repository.preview_begin,
+            node,
+            nonce,
+            payload.request_id,
+            payload.captured_at,
+            payload.byte_size,
+            payload.sha256,
+            hashlib.sha256(grant.encode()).hexdigest(),
+        )
+        if result.get("state") == "UPLOAD":
+            result = {**result, "grant": grant}
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.put(DEVICE_PATH + "/camera-previews/{upload_id}/content")
+    async def preview_content(request: Request, node: str, upload_id: str):
+        upload, grant_hash = grant_hash_of(request, node, upload_id)
+        target = await asyncio.to_thread(repository.preview_target, node, upload, grant_hash)
+        asset_id = UUID(target["asset_id"])
+        try:
+            width, height = await receive_jpeg(
+                request.stream(), root, asset_id, byte_size=target["byte_size"], sha256=target["sha256"]
+            )
+        except ImageRejected as error:
+            failure = IntakeError(error.status, error.code)
+        except ClientDisconnect:
+            failure = IntakeError(422, "SIZE_MISMATCH")
+        except OSError as error:
+            log.warning("camera preview failed: upload=%s (%s)", upload, type(error).__name__)
+            failure = IntakeError(503, "UNAVAILABLE")
+        else:
+            # 同照片：登记失败不作废，再领单沿用同一张单和同一个文件
+            await asyncio.to_thread(repository.preview_complete, node, upload, width, height)
+            return Response(status_code=204)
+        log.warning("camera preview rejected: upload=%s reason=%s", upload, failure.code)
+        try:
+            await asyncio.to_thread(repository.preview_reject, node, upload, grant_hash, failure.code)
+        except IntakeError as error:
+            log.warning("camera preview not voided: upload=%s reason=%s", upload, error.code)
         raise failure
 
     return app
