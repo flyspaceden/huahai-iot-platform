@@ -119,9 +119,31 @@ def test_editor_creates_goto_and_reads_it(p):
                              (made["request_id"],)).fetchone()["status"]
 
     assert stored() == "PENDING"
+    # 已发出的指令到点后还有 10 秒等回报：仍显示 SENT；过了宽限才显示 EXPIRED
+    with owner() as c:
+        c.execute("SET ROLE huahai_owner")
+        c.execute("UPDATE farm.camera_ptz_commands SET status='SENT',expires_at=now()-interval '3 seconds' "
+                  "WHERE request_id=%s", (made["request_id"],))
+    assert data(p.editor.get(p.url(f"camera-ptz/{made['request_id']}")))["status"] == "SENT"
+    with owner() as c:
+        c.execute("SET ROLE huahai_owner")
+        c.execute("UPDATE farm.camera_ptz_commands SET expires_at=now()-interval '11 seconds' "
+                  "WHERE request_id=%s", (made["request_id"],))
+    assert data(p.editor.get(p.url(f"camera-ptz/{made['request_id']}")))["status"] == "EXPIRED"
+    assert stored() == "SENT"
     # 下一条指令先把到点的清成 EXPIRED，盒子不算忙
     assert data(p.editor.post(p.url("camera-ptz"), json=ptz(p.ptz)))["status"] == "PENDING"
     assert stored() == "EXPIRED"
+    # 盒子挪到别家公司、相机行还在：当作不在线，不是 500
+    with owner() as c:
+        station = c.execute(
+            "INSERT INTO iot.stations(organization_id,station_code,name,station_type) "
+            "SELECT organization_id,%s,'示例基地二','CROP' FROM iot.organizations "
+            "WHERE organization_id<>%s AND status='ACTIVE' LIMIT 1 RETURNING station_id",
+            ("CAM-" + uuid4().hex[:12], p.s.ids.org)).fetchone()["station_id"]
+        c.execute("UPDATE iot.stations SET status='ACTIVE' WHERE station_id=%s", (station,))
+        c.execute("UPDATE iot.gateways SET station_id=%s WHERE gateway_id=%s", (station, p.box))
+    assert error(p.editor.post(p.url("camera-ptz"), json=ptz(p.ptz)), 409) == "CAMERA_PTZ_BOX_OFFLINE"
 
 
 def test_member_without_edit_or_insurer_is_refused(p):

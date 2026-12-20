@@ -74,10 +74,12 @@ def _position(row):
 
 
 def _read(tx, unit_id, request_id):
-    """进行中的指令过了 expires_at 显示为 EXPIRED（只是显示，不写库）。"""
+    """进行中的指令到点显示为 EXPIRED（只是显示，不写库）；条件和触发器、清扫一样，
+    SENT 多留 10 秒等回报（这 10 秒里存预置位的回报还会生效，下单也还算盒子忙）。"""
     row = tx.one(
         """SELECT c.request_id,c.action,c.error_code,c.pan_deg,c.tilt_deg,c.zoom,c.expires_at,
-            CASE WHEN c.status IN ('PENDING','RESERVED','SENT') AND c.expires_at<=clock_timestamp()
+            CASE WHEN (c.status IN ('PENDING','RESERVED') AND c.expires_at<=clock_timestamp())
+                OR (c.status='SENT' AND c.expires_at+interval '10 seconds'<=clock_timestamp())
                 THEN 'EXPIRED' ELSE c.status END AS status,
             p.asset_id,p.captured_at
         FROM farm.camera_ptz_commands c
@@ -152,7 +154,13 @@ def create(tx, unit_id: UUID, body: PtzCreate) -> dict:
                 OR (status='SENT' AND expires_at+interval '10 seconds'<=clock_timestamp()))""",
             (tx.org, gateway),
         )
-        state = tx.one("SELECT farm.camera_ptz_box_state(%s) AS state", (gateway,))["state"]
+        try:
+            state = tx.one("SELECT farm.camera_ptz_box_state(%s) AS state", (gateway,))["state"]
+        except psycopg.errors.RaiseException as error:
+            # 盒子已不在本公司名下（相机行还在）：当作不在线，不报 500
+            if error.diag.message_primary == "HUAI_REASON:RESOURCE_NOT_FOUND":
+                _reject("CAMERA_PTZ_BOX_OFFLINE")
+            raise
         if state != "READY":
             _reject(BOX_STATE[state])
         if occupiers(tx, [body.camera_id]):
