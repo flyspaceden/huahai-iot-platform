@@ -21,8 +21,8 @@ function setup({ post, result }: { post?: (body: Record<string, unknown>) => unk
   })
   const client = { request, mediaUrl: vi.fn(async (_company: string, asset: string) => 'blob:' + asset), organizationPath: (company: string, value: string) => '/organizations/' + company + value } as unknown as FarmClient
   const onClose = vi.fn(), onSaved = vi.fn()
-  render(<PtzPanel api={cameraApi(client, 'org', 'u1')} view={VIEW} box={BOX} onClose={onClose} onSaved={onSaved} pollMs={1} />)
-  return { posts, onClose, onSaved }
+  const view = render(<PtzPanel api={cameraApi(client, 'org', 'u1')} view={VIEW} box={BOX} onClose={onClose} onSaved={onSaved} pollMs={1} />)
+  return { posts, onClose, onSaved, unmount: view.unmount }
 }
 const KEYS = ['上', '下', '左', '右', '拉近', '拉远', '回到预置位', '存为预置位 2']
 
@@ -83,4 +83,29 @@ it('回报 BUSY_ROUND 显示“正在整点拍照，过几分钟再试”', asyn
   setup({ result: body => reply(body, 'FAILED', { error_code: 'BUSY_ROUND' }) })
   expect(await screen.findByText('正在整点拍照，过几分钟再试')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '左' })).toBeEnabled()
+})
+
+it('卸载面板（换地块）也发 END', async () => {
+  const { posts, unmount } = setup()
+  await screen.findByText('12:31 拍')
+  unmount()
+  await waitFor(() => expect(posts.map(item => item.action)).toEqual(['GOTO', 'END']))
+})
+
+it('查了 45 次还是 SENT、但没过有效期后 10 秒，就接着等', async () => {
+  let polls = 0
+  const later = new Date(Date.now() + 60_000).toISOString()
+  setup({ result: body => polls++ < 50 ? reply(body, 'SENT', { expires_at: later }) : reply(body, 'OK', { preview: PREVIEW }) })
+  expect(await screen.findByText('12:31 拍')).toBeInTheDocument()
+  expect(screen.queryByText('没等到球机回话，请再试一次')).not.toBeInTheDocument()
+})
+
+it('存预置位没回来就关了面板，存好后照样刷新区块', async () => {
+  let savePolls = 0
+  const { posts, onSaved } = setup({ result: body => body.action === 'SAVE' && savePolls++ < 5 ? reply(body, 'SENT') : reply(body, 'OK', { preview: body.action === 'GOTO' ? PREVIEW : null }) })
+  await screen.findByText('12:31 拍')
+  fireEvent.click(screen.getByRole('button', { name: '存为预置位 2' }))
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+  await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(posts.map(item => item.action)).toEqual(['GOTO', 'SAVE', 'END']))
 })

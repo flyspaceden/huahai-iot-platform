@@ -3,13 +3,15 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Dialog, Segmented } from '../design'
 import { cameraError, isRejected, minuteText, ptzFailText, useMedia, type CameraApi, type CameraBox, type CameraView, type PtzAction, type PtzBody, type PtzCommand, type PtzDirection, type PtzStep } from './api'
 
-const POLLS = 45, PREVIEW_POLLS = 15
+// 至少查 45 次；SENT 服务器会留到有效期后 10 秒，所以还在 SENT 就查到那时（再宽 5 秒），最多 60 次兜底时钟不准
+const POLLS = 45, MAX_POLLS = 60, PREVIEW_POLLS = 15, SENT_GRACE_MS = 15_000
 const TIMEOUT_TEXT = '没等到球机回话，请再试一次'
 const STEPS = [{ value: 'SMALL', label: '小' }, { value: 'LARGE', label: '大' }]
 const BLOCKED: Record<string, string> = { OFFLINE: '盒子离线', UNSUPPORTED: '盒子程序还不支持调整' }
 /** 视角卡片上“调整”灰掉时写的原因；能调时为空。 */
 export const ptzBlockedText = (view: CameraView) => view.ptz_adjust === 'OCCUPIED' ? `${view.ptz_occupied_by ?? '别人'}正在调整` : BLOCKED[view.ptz_adjust ?? ''] ?? ''
 
+const reasonCode = (reason: unknown) => reason && typeof reason === 'object' && 'reasonCode' in reason ? String(reason.reasonCode) : ''
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const hourMinute = (value: string) => minuteText(value).slice(-5)
 
@@ -42,7 +44,7 @@ export interface PtzPanelProps {
 export function PtzPanel({ api, view, box, onClose, onSaved, pollMs = 2000 }: PtzPanelProps) {
   const presetNo = view.preset_no ?? 0
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [preview, setPreview] = useState<PtzCommand['preview']>(null), [step, setStep] = useState<PtzStep>('SMALL'), [, setTick] = useState(0)
-  const live = useRef(true), running = useRef<Promise<void> | null>(null), started = useRef(false)
+  const live = useRef(true), running = useRef<Promise<void> | null>(null), started = useRef(false), ended = useRef(false)
   // 结果不明（断网、5xx）的那条：再发同样的内容时沿用它的编号，服务器回原来那条
   const unsent = useRef<{ content: string; id: string } | null>(null)
   const blocked = ptzBlockedText(view)
@@ -66,13 +68,14 @@ export function PtzPanel({ api, view, box, onClose, onSaved, pollMs = 2000 }: Pt
         if (!wantsPreview || row.preview) break
         if (waited++ >= PREVIEW_POLLS) { show(ptzFailText('SNAPSHOT_FAILED')); return }
       } else if (row.status === 'FAILED') { show(ptzFailText(row.error_code)); return }
-      else if (row.status === 'EXPIRED' || polls >= POLLS) { show(TIMEOUT_TEXT); return }
+      else if (row.status === 'EXPIRED' || (polls >= POLLS && !(row.status === 'SENT' && Date.now() < Date.parse(row.expires_at) + SENT_GRACE_MS)) || polls >= MAX_POLLS) { show(TIMEOUT_TEXT); return }
       // 关了面板也查到底：“结束”要等这条做完才能发
       await sleep(pollMs)
       polls++
       try { row = await api.ptzGet(id) } catch (reason) { if (isRejected(reason)) { show(cameraError(reason)); return } }
     }
-    if (body.action === 'SAVE' && live.current) { setMessage('已保存。'); onSaved() }
+    // 面板关了也刷新区块：卡片和照片历史要显示新版本
+    if (body.action === 'SAVE') { show('已保存。'); onSaved() }
   }
 
   function send(action: PtzAction, direction: PtzDirection | null = null) {
@@ -86,27 +89,37 @@ export function PtzPanel({ api, view, box, onClose, onSaved, pollMs = 2000 }: Pt
   useEffect(() => {
     live.current = true
     send('GOTO')
-    return () => { live.current = false }
+    // 卸载（换地块、离开页面）也要发“结束”，不然别人看到的是“正在调整”；StrictMode 的假卸载马上又挂上，不发
+    return () => { live.current = false; setTimeout(() => { if (!live.current) finish() }) }
     // 只在打开时发一次
   }, [])
   // 整点提醒每半分钟重算一次
   useEffect(() => { const timer = setInterval(() => setTick(value => value + 1), 30_000); return () => clearInterval(timer) }, [])
 
-  /** 关闭：等手上这条做完再发“结束”（一台盒子同时只能有一条指令），断网时用同一个编号再发一次。 */
+  /**
+   * 发“结束”，只发一次：等手上这条做完（一台盒子同时只能有一条指令）；断网时用同一个编号再发一次；
+   * 盒子还忙（上一条刚查到超时、服务器还没放）就等一会儿换个编号再发一次。不改界面状态。
+   */
+  function finish() {
+    if (ended.current) return
+    ended.current = true
+    const pending = running.current
+    const body: PtzBody = { camera_id: view.camera_id, preset_no: presetNo, action: 'END', direction: null, step: null }
+    const attempt = async (id: string, busyRetry: boolean): Promise<void> => {
+      for (let tries = 0; tries < 2; tries++) {
+        try { await api.ptz(body, id); return } catch (reason) {
+          if (!isRejected(reason)) continue
+          if (busyRetry && reasonCode(reason) === 'CAMERA_PTZ_BUSY') { await sleep(pollMs * 5); return attempt(crypto.randomUUID(), false) }
+          return
+        }
+      }
+    }
+    void (async () => { await pending; if (started.current) await attempt(crypto.randomUUID(), true) })()
+  }
   function close() {
     live.current = false
     onClose()
-    const pending = running.current
-    const end = async () => {
-      await pending
-      if (!started.current) return
-      const body: PtzBody = { camera_id: view.camera_id, preset_no: presetNo, action: 'END', direction: null, step: null }
-      const id = crypto.randomUUID()
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try { await api.ptz(body, id); return } catch (reason) { if (isRejected(reason)) return }
-      }
-    }
-    void end()
+    finish()
   }
 
   const soon = captureSoon(box?.schedule?.capture_hours)
