@@ -38,7 +38,8 @@ function Photo({ api, assetId, alt, first = false }: { api: CameraApi; assetId: 
   return <QueuedPhoto load={useCameraMediaLoad(api, assetId)} queue={cameraMediaQueue} release={releaseFarmMediaUrl} alt={alt} first={first} />
 }
 
-const adjustedAt = (adjustments: PhotoAdjustment[], viewId: string) => adjustments.find(item => item.view_id === viewId)
+/** 这个视角版本归哪次调整管（存预置位加的版本，或之后改名、改用途加的版本）。 */
+const adjustedAt = (adjustments: PhotoAdjustment[], viewId: string | undefined) => viewId === undefined ? undefined : adjustments.find(item => (item.view_ids ?? [item.view_id]).includes(viewId))
 const degree = (value: number | null) => value == null ? '—' : `${value}°`
 const positionText = (position: PtzPosition | null) => position ? `水平 ${degree(position.pan_deg)} 俯仰 ${degree(position.tilt_deg)} 变倍 ${position.zoom ?? '—'}` : '—'
 
@@ -74,10 +75,11 @@ function ViewHistory({ api, view }: { api: CameraApi; view: CameraView }) {
   return <div className="field-cameras-history">
     {current && <figure><div className="field-cameras-full"><Photo first key={current.asset_id} api={api} assetId={current.asset_id} alt={`${view.name} ${minuteText(current.captured_at)}`} /></div><figcaption>{minuteText(current.captured_at)}</figcaption></figure>}
     <div className="field-cameras-strip">
-      {!loading && !error && adjustedAt(adjustments, view.view_id) && photos[0]?.view_id !== view.view_id && <AdjustMark adjustment={adjustedAt(adjustments, view.view_id)!} />}
+      {/* 调整后还没拍到照片：分隔线放在最前 */}
+      {!loading && !error && adjustedAt(adjustments, view.view_id) && adjustedAt(adjustments, view.view_id) !== adjustedAt(adjustments, photos[0]?.view_id) && <AdjustMark adjustment={adjustedAt(adjustments, view.view_id)!} />}
       {photos.map((photo, index) => <Fragment key={photo.photo_id}>
-      {/* 新的在前：这张是新版本的第一张时，分隔线插在它和更早那张之间 */}
-      {index > 0 && photos[index - 1].view_id !== photo.view_id && adjustedAt(adjustments, photos[index - 1].view_id) && <AdjustMark adjustment={adjustedAt(adjustments, photos[index - 1].view_id)!} />}
+      {/* 新的在前：前一张归一次调整、这张不归同一次时，分隔线插在两张之间 */}
+      {index > 0 && adjustedAt(adjustments, photos[index - 1].view_id) && adjustedAt(adjustments, photos[index - 1].view_id) !== adjustedAt(adjustments, photo.view_id) && <AdjustMark adjustment={adjustedAt(adjustments, photos[index - 1].view_id)!} />}
       <button type="button" className="field-cameras-tile" aria-pressed={photo.asset_id === current?.asset_id} onClick={() => setCurrent(photo)}>
         <span className="field-cameras-thumb"><Photo api={api} assetId={photo.thumb_asset_id ?? photo.asset_id} alt="" /></span>
         <span className="field-cameras-time">{minuteText(photo.captured_at)}{photo.kind === 'INTRUSION' && ' 夜间'}</span>

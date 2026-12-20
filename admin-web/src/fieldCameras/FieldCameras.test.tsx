@@ -105,14 +105,15 @@ it('视角列表里调整过的视角显示“方向最后调整：12-20 14:05�
   expect(screen.getByText(/方向最后调整：(\d{4}-)?12-20 14:05$/)).toBeInTheDocument()
 })
 
-it('照片历史里在调整后的第一张照片前插“方向调整 12-20 14:05”，点开看到调整人和前后位置', async () => {
+it('照片历史里在调整后的第一张照片前插“方向调整 12-20 14:05”（调整后又改了名也算），点开看到调整人和前后位置', async () => {
   const photo = (id: string, view: string, at: string) => ({ photo_id: id, view_id: view, captured_at: at, kind: 'DAY_ROUND', asset_id: 'a' + id, thumb_asset_id: null })
+  // v3b 是存预置位加的版本，v3c 是之后改名加的版本（没拍到 v3b 的照片）
   const m = mockClient({
-    'GET /units/u1/cameras': { ...SECTION, views: [{ ...PTZ_VIEW, view_id: 'v3b' }] },
+    'GET /units/u1/cameras': { ...SECTION, views: [{ ...PTZ_VIEW, view_id: 'v3c' }] },
     'GET /units/u1/camera-photos?camera_id=c4&limit=12&preset_no=3': {
-      items: [photo('p3', 'v3b', '2026-12-20T15:00:00+08:00'), photo('p2', 'v3', '2026-12-20T13:00:00+08:00'), photo('p1', 'v3', '2026-12-20T11:00:00+08:00')],
+      items: [photo('p3', 'v3c', '2026-12-20T15:00:00+08:00'), photo('p2', 'v3', '2026-12-20T13:00:00+08:00'), photo('p1', 'v3', '2026-12-20T11:00:00+08:00')],
       next_before: null,
-      adjustments: [{ view_id: 'v3b', adjusted_at: '2026-12-20T14:05:00+08:00', adjusted_by: '示例管理员', position: { pan_deg: 120, tilt_deg: 5, zoom: 2 }, before: { pan_deg: 119, tilt_deg: 0, zoom: 1 } }],
+      adjustments: [{ view_id: 'v3b', view_ids: ['v3b', 'v3c'], adjusted_at: '2026-12-20T14:05:00+08:00', adjusted_by: '示例管理员', position: { pan_deg: 120, tilt_deg: 5, zoom: 2 }, before: { pan_deg: 119, tilt_deg: 0, zoom: 1 } }],
     },
   })
   render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)

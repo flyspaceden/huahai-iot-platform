@@ -21,8 +21,9 @@ export type SampleTree = { tree_id: string; code: string; name: string; note: st
 export type CameraSection = { unit: { unit_id: string; name: string; station_id: string }; can_edit: boolean; boxes: CameraBox[]; views: CameraView[]; sample_trees: SampleTree[] }
 export type CameraPhoto = { photo_id: string; view_id: string; captured_at: string; kind: 'DAY_ROUND' | 'INTRUSION'; asset_id: string; thumb_asset_id: string | null }
 export type PtzPosition = { pan_deg: number | null; tilt_deg: number | null; zoom: number | null }
-/** 存预置位加出来的视角版本：谁、什么时候调的，调整前后的位置（调整前找不到时为 null）。 */
-export type PhotoAdjustment = { view_id: string; adjusted_at: string; adjusted_by: string; position: PtzPosition; before: PtzPosition | null }
+/** 存预置位加出来的视角版本：谁、什么时候调的，调整前后的位置（调整前找不到时为 null）。
+ *  view_ids：这次调整管到的版本（它自己加上之后改名、改用途加的版本）。 */
+export type PhotoAdjustment = { view_id: string; view_ids?: string[]; adjusted_at: string; adjusted_by: string; position: PtzPosition; before: PtzPosition | null }
 export type PtzAction = 'GOTO' | 'STEP' | 'SAVE' | 'END'
 export type PtzDirection = 'LEFT' | 'RIGHT' | 'UP' | 'DOWN' | 'ZOOM_IN' | 'ZOOM_OUT'
 export type PtzStep = 'SMALL' | 'LARGE'
@@ -89,6 +90,9 @@ const ERROR_TEXT = new Map([
   ['CAMERA_UNREACHABLE', '连不上球机，请检查网线和电源'],
   ['CAMERA_AUTH_FAILED', '球机用户名或密码不对，请在盒子上重新设置'],
   ['PTZ_REJECTED', '球机没有执行这一步'],
+  // 调球机：指令没送到盒子
+  ['CAMERA_PTZ_DISPATCH_FAILED', '指令没发出去，请稍后再试'],
+  ['DEVICE_NOT_ADMITTED', '盒子接入凭据失效，请联系管理员'],
   ['UNKNOWN_CAMERA', '盒子上没有这台相机，请刷新'],
   ['SNAPSHOT_FAILED', '球机转好了，但预览图没拍成'],
 ])
