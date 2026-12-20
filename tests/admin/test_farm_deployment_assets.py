@@ -79,7 +79,7 @@ def test_farm_map_covers_only_current_formal_method_paths(schema):
             pattern = re.sub(r"\{[a-z_]+_id\}", lambda _: UUID_PATTERN, pattern)
             pattern = pattern.replace("{version}", "[1-9][0-9]{0,9}")
             expected.add(f'"~^{method.upper()}:{pattern}$" 1;')
-    assert len(expected) == 399
+    assert len(expected) == 401
     assert set(map_entries()) == expected
     text = (ASSETS / "nginx-farm-route-map.conf.example").read_text()
     assert 'map "$request_method:$uri" $huahai_farm_route_allowed {' in text

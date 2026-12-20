@@ -23,6 +23,8 @@ from test_insurers_070_postgres import _cmd
 ALERT_ID = "00000000-0000-4000-8000-000000000001"
 # AI 分析报告编号是随机的（拿不到授权就到不了查编号这一步）
 REPORT_ID = "00000000-0000-4000-8000-000000000003"
+# 相机视角编号是随机的（大屏看相机照片 Task 5；拿不到授权就到不了查编号这一步）
+VIEW_ID = "00000000-0000-4000-8000-000000000004"
 QUERY = {
     "/insurer/units/{unit_id}/readings/series": "?channel_key=g~c&range=24h",
     "/insurer/units/{unit_id}/alerts": "?state=open",
@@ -58,7 +60,7 @@ def insurer_routes(app):
 def _call(client, method, template, ins, lease):  # noqa: F811
     url = PREFIX + template.format(
         unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=lease["asset"],
-        report_id=REPORT_ID,
+        report_id=REPORT_ID, view_id=VIEW_ID,
     )
     url += QUERY.get(template, "")
     headers = {"X-Farm-Media-Grant": lease["grant"]} if template.endswith("/download") else {}
@@ -202,7 +204,7 @@ def test_as_insurer_is_404_for_everyone_but_platform(ins, tmp_path):  # noqa: F8
         for method, template in routes:
             url = PREFIX + template.format(
                 unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=asset,
-                report_id=REPORT_ID,
+                report_id=REPORT_ID, view_id=VIEW_ID,
             )
             query = QUERY.get(template, "")
             url += (query + "&" if query else "?") + me
@@ -258,7 +260,8 @@ def test_display_account_reads_like_the_insurers_people(ins, tmp_path):  # noqa:
         if template.endswith("/download"):
             continue
         url = PREFIX + template.format(
-            unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=asset, report_id=REPORT_ID
+            unit_id=ins.pond_a, station_id=ins.station, alert_id=ALERT_ID, asset_id=asset, report_id=REPORT_ID,
+            view_id=VIEW_ID,
         )
         query = QUERY.get(template, "")
         url += (query + "&" if query else "?") + me

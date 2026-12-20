@@ -8,7 +8,9 @@ GET /insurer/home：此刻能看的单元按公司、基地分组（沿用 insur
 - readings：开了“读数”的塘口给溶解氧、水温、pH 三项最新读数（没有的那项不出现），其余 null。
 地块（地块底座第 2 期 Task 6）：读数给土壤四项（overview.FIELD_METRICS，同样没有的那项不出现），
 开了“设备状态”时 offline 同塘口口径给真假；地块没有预警，status 不会是 ALERTING，预警数只算塘口。
-只对塘口和地块查读数、设备，只对塘口查预警。不是保险人员 404；是保险人员但没有生效授权 → 空分组、全 0。"""
+只对塘口和地块查读数、设备，只对塘口查预警。不是保险人员 404；是保险人员但没有生效授权 → 空分组、全 0。
+has_cameras（大屏看相机照片 Task 5）：开了“摄像头照片”（CAMERA，只有地块）且有在用视角 → true，其余 false；
+每家公司一个事务、一次查完这家公司开了 CAMERA 的全部地块。"""
 
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ from datetime import UTC, datetime
 
 from fastapi import Request
 
-from . import alert_settings, device_board, market_export
+from . import alert_settings, camera_reads, device_board, market_export
 from .insurer_monitor import qualified_reading
 from .overview import CONVERTED_NPK_METRICS, FIELD_METRICS
 
@@ -115,6 +117,11 @@ def _open_alerts(tx, units):
     return {str(r["unit_id"]): int(r["total"]) for r in rows}
 
 
+def _cameras(tx, units):
+    """CAMERA 事务：{unit_id: True}，只含有在用视角的地块（camera_reads.has_cameras 一次查完）。"""
+    return {unit: True for unit in camera_reads.has_cameras(tx, _fields(units))}
+
+
 def _merge(parts):
     merged: dict = {}
     for part in parts:
@@ -126,11 +133,13 @@ def install(router, ctx):
     @router.get("/insurer/home")
     def insurer_home(request: Request):
         _actor, insurer, visible = ctx.who(request)
-        readings = last_data = alerts = {}
+        readings = last_data = alerts = cameras = {}
         if visible:
             readings = _merge(ctx.companies(request, "READINGS", _readings))
             last_data = _merge(ctx.companies(request, "DEVICES", _last_data))
             alerts = _merge(ctx.companies(request, "ALERTS", _open_alerts))
+            if any("CAMERA" in (u.get("categories") or []) for u in visible):
+                cameras = _merge(ctx.companies(request, "CAMERA", _cameras))
         now = datetime.now(UTC)
         stats = {"units": len(visible), "alerting": 0, "offline": 0}
         groups, index = [], {}
@@ -160,6 +169,7 @@ def install(router, ctx):
                     "status": "ALERTING" if alerting else "OFFLINE" if offline else None,
                     "offline": offline,
                     "readings": readings.get(unit_id, []) if monitored and "READINGS" in opened else None,
+                    "has_cameras": "CAMERA" in opened and cameras.get(unit_id, False),
                 }
             )
         return ctx.result(

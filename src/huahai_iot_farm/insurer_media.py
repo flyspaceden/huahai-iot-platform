@@ -9,6 +9,8 @@
   保险公司看（用户 2026-11-29 定）；资质证照 / 检测报告 / 其他三类只要是塘级且挂在授权塘上都照常给，列表带 category。
 - 地块土壤化验值（土壤氮磷钾第 3 期 Task 4）：/soil-nutrients 复用 soil_nutrient_reads.latest，
   范围条件同检测资料。
+- 地块相机照片（大屏看相机照片 Task 5）：种类 CAMERA，按照片行自己的地块判断（camera_reads.asset_in_unit），
+  下载从相机照片目录（service.camera_storage_root）读，列表接口在 insurer_cameras。
 - 文件凭据：另开一对身份级路由，不改公司接口的 access-url / download，也不经 media.asset_access。
   凭据 = JSON 的十六进制 + "." + HMAC-SHA256，120 秒，带 kind=INSURER（下载时核对，不对 404）；平台预览时
   凭据里记 as_insurer，下载按它重做判定。下载时核签名、种类、过期（410）、文件、人、保险公司、会话，
@@ -27,7 +29,7 @@ from uuid import UUID
 from fastapi import Request
 from fastapi.responses import FileResponse
 
-from . import soil_nutrient_reads
+from . import camera_reads, camera_section, soil_nutrient_reads
 from .repository import FarmError, fail
 
 GRANT_SECONDS = 120
@@ -119,14 +121,23 @@ def _document_asset(ctx, tx, unit_id, asset_id):
     ) or tx.one(_LAB.format(extra=only, limit=1), (tx.org, str(unit_id), scope, str(asset_id)))
 
 
+def _camera_asset(ctx, tx, unit_id, asset_id):
+    """这块地的相机照片（原图或缩略图），按照片行自己的地块判断（camera_reads.asset_in_unit）。"""
+    if not ctx.supports(tx, "CAMERA"):
+        return None
+    return camera_reads.asset_in_unit(tx, unit_id, asset_id)
+
+
 def _authorize(ctx, request, unit_id, asset_id, as_insurer) -> tuple[str, str]:
-    """(种类, 文件类型)：这口塘的照片 → PHOTOS；“报告和检测资料”规则下可见的报告 PDF 或资料原件 → DOCUMENTS。
+    """(种类, 文件类型)：这口塘的照片 → PHOTOS；“报告和检测资料”规则下可见的报告 PDF 或资料原件 → DOCUMENTS；
+    这块地的相机照片 → CAMERA（文件在相机照片目录，见下载路由）。
     经 ctx.unit 开查看事务（换一个只回原值的 result，不包成响应）；没开这一类的 404 换下一类试，都不中 404。
     as_insurer：平台预览的保险公司编号（None 为本人查看），显式传给 ctx.unit，不读请求里的查询参数。"""
     raw = dataclasses.replace(ctx, result=lambda _request, value: value)
     for category, find, kw in (
         ("PHOTOS", _photo_asset, {}),
         ("DOCUMENTS", _document_asset, {"widen": True}),
+        ("CAMERA", _camera_asset, {}),
     ):
         try:
             found = raw.unit(
@@ -143,7 +154,7 @@ def _authorize(ctx, request, unit_id, asset_id, as_insurer) -> tuple[str, str]:
 
 
 def authorize(ctx, request, unit_id, asset_id, *, as_insurer=None) -> str:
-    """返回 "PHOTOS" 或 "DOCUMENTS"，否则 404。access 和 download 都调它。"""
+    """返回 "PHOTOS"、"DOCUMENTS" 或 "CAMERA"，否则 404。access 和 download 都调它。"""
     return _authorize(ctx, request, unit_id, asset_id, as_insurer)[0]
 
 
@@ -275,8 +286,14 @@ def install(router, ctx):
             or not _same_session(actor, claims)
         ):
             fail()
-        _category, content_type = _authorize(ctx, request, claims["unit"], asset_id, as_insurer)
-        path = ctx.service.private_storage_root / str(asset_id)
+        category, content_type = _authorize(ctx, request, claims["unit"], asset_id, as_insurer)
+        if category == "CAMERA":
+            # 相机照片在单独的目录（目录不合格 503，同公司接口）；文件是链接或不存在 404
+            path = camera_section.photo_path(ctx.service.camera_storage_root, asset_id)
+            if path.is_symlink():
+                fail()
+        else:
+            path = ctx.service.private_storage_root / str(asset_id)
         if not path.is_file():
             fail()
         return FileResponse(path, media_type=content_type, headers={
