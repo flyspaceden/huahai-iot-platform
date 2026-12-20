@@ -16,7 +16,8 @@
 
 # ---- 开关（只改这几行）----
 # 只在卡被认成不是 FAT（新卡出厂 exFAT）时、且你把开关改成 True 再按 F5 才尝试在盒子上格式化，卡上东西全没。
-# 官方 MicroPython 的格式化只会建 FAT12/16，64GB 卡多半做不成；做不成就用 USB 读卡器插 Mac 格式化。
+# 官方 MicroPython 的格式化只会建 FAT12/16，64GB 卡在盒子上格式化不成；要用 USB 读卡器插 Mac，
+# 在“磁盘工具”里选整张卡，格式选“MS-DOS (FAT)”、方案选“主引导记录”。
 # 装过正式程序、可能存着没传完照片的卡，不要打开这个开关，先用读卡器插 Mac 看能不能读。
 FORMAT_CARD = False
 TRY_OTHER_SLOTS = False  # 卡挂不上时改成 True：再试 slot 0、1，看卡到底在哪个 slot
@@ -209,7 +210,7 @@ def find_mkfs():
     return getattr(fat, "mkfs", None) if fat is not None else None
 
 
-MAC_FORMAT = ("  改用 Mac：卡装进 USB 读卡器插 Mac →“磁盘工具”→ 选这张卡 → 抹掉 → 格式选“MS-DOS (FAT)”、"
+MAC_FORMAT = ("  改用 Mac：卡装进 USB 读卡器插 Mac →“磁盘工具”→ 选整张卡 → 抹掉 → 格式选“MS-DOS (FAT)”、"
               "方案选“主引导记录”→ 插回盒子再按 F5")
 
 
@@ -219,7 +220,7 @@ def format_card(machine, hw):
         print("  这个固件没有格式化功能。")
         print(MAC_FORMAT)
         return "CARD_UNFORMATTED"
-    print("  尝试在盒子上格式化（官方 MicroPython 只会建 FAT12/16，64GB 卡多半做不成；别断电）……")
+    print("  尝试在盒子上格式化（官方 MicroPython 只会建 FAT12/16，64GB 卡做不成；别断电）……")
     try:
         card = hw.card_object(machine)  # 和挂卡时同一个卡对象（再建一个会报 -259）
         mkfs(card)
@@ -285,7 +286,7 @@ def check_card(hw):
     elif code == "CARD_UNFORMATTED":
         note("TF 卡挂载", False, "slot " + str(hw.SD_SLOT) + " 有卡，但不是 FAT（新卡出厂是 exFAT）。"
              "把顶部 FORMAT_CARD 改成 True 再按 F5，会尝试在盒子上格式化（卡上东西全没）；"
-             "64GB 卡在盒子上多半格式化不成，那就照提示用 USB 读卡器插 Mac。"
+             "64GB 卡在盒子上格式化不成（官方固件只建 FAT12/16），照提示用 USB 读卡器插 Mac。"
              "装过正式程序、可能存着没传完照片的卡，不要打开这个开关，先用读卡器插 Mac 看能不能读")
         return False
     elif FORMAT_CARD:
