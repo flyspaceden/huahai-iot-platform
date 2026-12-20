@@ -22,9 +22,10 @@
 //   GET   /insurers/{insurer_id}/ai-reports                        AI 分析报告：各授权的保险期与各期报告
 //   PUT   /insurers/{insurer_id}/grants/{grant_id}/insured-period  设保险期 {insured_from, insured_until}
 //   POST  /insurers/{insurer_id}/ai-reports/{report_id}/regenerate 重新生成 {}
+//   PUT   /insurers/{insurer_id}/camera-access                     摄像头照片总开关 {enabled, expected_version, reason}（迁移 148）
 import { adminApi } from '../api'
 
-export type CategoryCode = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'PHOTOS' | 'DOCUMENTS' | 'WEATHER'
+export type CategoryCode = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'PHOTOS' | 'CAMERA' | 'DOCUMENTS' | 'WEATHER'
 export type ScopeMode = 'STATIONS' | 'UNITS'
 export type GrantState = 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'REVOKED'
 
@@ -40,7 +41,16 @@ export interface Insurer {
   next_expiry: string | null
   /** 与 next_expiry 同一条授权的剩余天数（算法同 Grant.expires_in_days）；没有生效中的授权时为 null。 */
   next_expiry_in_days: number | null
+  /** 摄像头照片总开关：开着时这家保险公司在所有有效授权的地块上都能看摄像头照片（塘不适用）。 */
+  camera_enabled: boolean
+  /** 总开关的版本；没有开关记录时为 0。 */
+  camera_version: number
 }
+/** 改总开关的请求体（原因 1–200 字）与返回。 */
+export interface CameraAccessBody { enabled: boolean; expected_version: number; reason: string }
+export interface CameraAccess { insurer_id: string; enabled: boolean; version: number; updated_at: string | null }
+/** 原因的字数上限（同后端）。 */
+export const CAMERA_REASON_MAX = 200
 /** 保险公司的大屏幕账号：办公室长期挂着的屏幕用账号密码登录，看到的和这家保险公司的人一样。 */
 export interface DisplayAccount {
   display_account_id: string
@@ -148,6 +158,8 @@ export const BUILTIN_CATALOG: Catalog = {
     { code: 'AI', label: 'AI 分析和建议', hint: 'AI 水质分析、增氧建议', required: false },
     { code: 'RECORDS', label: '养殖记录', hint: '放苗、投喂、死亡、转塘、捕捞', required: false },
     { code: 'PHOTOS', label: '现场照片', hint: '农事照片', required: false },
+    // 摄像头照片另收费：任何权限包（含“全部可看”）都不带；只对地块有效
+    { code: 'CAMERA', label: '摄像头照片', hint: '地块摄像头定时拍的照片；也可由这家保险公司的总开关统一开通', required: false },
     { code: 'DOCUMENTS', label: '报告和检测资料', hint: '养殖报告、检测报告、资质证照、地块的土壤化验值', required: false },
     { code: 'WEATHER', label: '天气', hint: '塘或地块所在基地的天气和预报；基地有气象站时还有气象站实测', required: false },
   ],
@@ -253,8 +265,8 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       { station_id: 'z', name: 'Z 基地', units: [{ unit_id: 'z1', name: 'Z-01 塘', code: 'Z-01', unit_type: P }, { unit_id: 'z2', name: 'Z-02 塘', code: 'Z-02', unit_type: P }, { unit_id: 'zf1', name: 'Z 北地块', code: 'Z-F1', unit_type: F }] }] },
   }
   const insurers: Insurer[] = [
-    { insurer_id: 'demo-a', name: '保险公司甲', status: 'ACTIVE', note: '对虾养殖险示范', version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null, next_expiry_in_days: null },
-    { insurer_id: 'demo-b', name: '保险公司乙', status: 'ACTIVE', note: '', version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null, next_expiry_in_days: null },
+    { insurer_id: 'demo-a', name: '保险公司甲', status: 'ACTIVE', note: '对虾养殖险示范', version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null, next_expiry_in_days: null, camera_enabled: false, camera_version: 0 },
+    { insurer_id: 'demo-b', name: '保险公司乙', status: 'ACTIVE', note: '', version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null, next_expiry_in_days: null, camera_enabled: false, camera_version: 0 },
   ]
   const members: Record<string, Member[]> = {
     'demo-a': [
@@ -287,7 +299,9 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
     const now = today()
     return g.revoked ? 'REVOKED' : now < g.body.valid_from ? 'PENDING' : now > g.body.valid_until ? 'EXPIRED' : 'ACTIVE'
   }
-  const order = (codes: string[]) => ALL.filter(code => codes.includes(code))
+  // 按九类加摄像头照片的固定顺序排（ALL 是“全部可看”权限包，不含摄像头照片）
+  const ORDER = BUILTIN_CATALOG.categories.map(item => item.code)
+  const order = (codes: string[]) => ORDER.filter(code => codes.includes(code))
   const toGrant = (g: DemoGrant): Grant => {
     const opt = options[g.body.organization_id], state = stateOf(g)
     const stations = opt.stations.filter(s => g.body.scope.mode === 'STATIONS' && g.body.scope.station_ids.includes(s.station_id)).map(s => ({ station_id: s.station_id, name: s.name }))
@@ -359,7 +373,7 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       const name = String(payload.name ?? '').trim()
       if (!name || name.length > 64) throw fail('VALIDATION_FAILED', 422)
       if (insurers.some(item => item.name === name)) throw fail('INSURER_NAME_TAKEN', 409)
-      const row: Insurer = { insurer_id: `demo-new-${serial++}`, name, status: 'ACTIVE', note: String(payload.note ?? ''), version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null, next_expiry_in_days: null }
+      const row: Insurer = { insurer_id: `demo-new-${serial++}`, name, status: 'ACTIVE', note: String(payload.note ?? ''), version: 1, member_count: 0, grant_count: 0, unit_count: 0, next_expiry: null, next_expiry_in_days: null, camera_enabled: false, camera_version: 0 }
       insurers.push(row); members[row.insurer_id] = []; displays[row.insurer_id] = []
       return summary(row)
     }
@@ -377,6 +391,17 @@ export function createDemoInsurersTransport(today: () => string = () => beijingT
       if (payload.status === 'ACTIVE' || payload.status === 'SUSPENDED') row.status = payload.status
       row.version += 1
       return summary(row)
+    }
+    m = path.match(/^\/insurers\/([^/]+)\/camera-access$/)
+    if (method === 'PUT' && m) {
+      const row = findInsurer(m[1])
+      const reason = String(payload.reason ?? '').trim()
+      if (typeof payload.enabled !== 'boolean' || !reason || reason.length > CAMERA_REASON_MAX) throw fail('VALIDATION_FAILED', 422)
+      if (payload.expected_version !== row.camera_version) throw fail('VERSION_CONFLICT', 409)
+      if (payload.enabled === row.camera_enabled) throw fail('SETTING_UNCHANGED', 409)
+      row.camera_enabled = payload.enabled; row.camera_version += 1
+      const out: CameraAccess = { insurer_id: row.insurer_id, enabled: row.camera_enabled, version: row.camera_version, updated_at: new Date().toISOString() }
+      return out
     }
     m = path.match(/^\/insurers\/([^/]+)\/members$/)
     if (method === 'POST' && m) {
@@ -547,6 +572,9 @@ export const insurersApi = {
   create: (body: { name: string; note?: string }, key: string) => current().write<Insurer>('/insurers', 'POST', body, key),
   update: (insurerId: string, patch: { name?: string; note?: string; status?: Insurer['status'] }, expectedVersion: number, key: string) =>
     current().write<Insurer>(`/insurers/${seg(insurerId)}`, 'PATCH', { ...patch, expected_version: expectedVersion }, key),
+  /** 摄像头照片总开关（只有平台超级管理员能改；原因 1–200 字）。 */
+  setCameraAccess: (insurerId: string, body: CameraAccessBody, key: string) =>
+    current().write<CameraAccess>(`/insurers/${seg(insurerId)}/camera-access`, 'PUT', { ...body }, key),
   members: async (insurerId: string) => items<Member>(await current().read(`/insurers/${seg(insurerId)}/members`)),
   addMember: (insurerId: string, body: { display_name: string; phone: string }, key: string) =>
     current().write<Member>(`/insurers/${seg(insurerId)}/members`, 'POST', body, key),

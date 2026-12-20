@@ -1,7 +1,8 @@
-"""保险公司查看授权：九类数据与四套权限包（设计稿 INSURER_ACCESS_DESIGN_20261128 §5、§6）。
+"""保险公司查看授权：十类数据与四套权限包（设计稿 INSURER_ACCESS_DESIGN_20261128 §5、§6）。
 
-- 九类的顺序即固定顺序；“基本档案”（PROFILE）必选。
+- 十类的顺序即固定顺序；“基本档案”（PROFILE）必选。
 - 权限包只是界面上的快捷方式，授权里存实际勾选的种类。
+- “摄像头照片”（CAMERA，迁移 148）另收费：任何权限包（含“全部可看”）都不带；只对地块有意义。
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ CATEGORIES: tuple[dict[str, Any], ...] = (
              "地块的种植记录（施肥、灌溉、打药、修剪、采收、巡园）"},
     {"code": "PHOTOS", "label": "现场照片", "required": False,
      "hint": "农事照片"},
+    {"code": "CAMERA", "label": "摄像头照片", "required": False,
+     "hint": "地块摄像头定时拍的照片；也可由这家保险公司的总开关统一开通"},
     {"code": "DOCUMENTS", "label": "报告和检测资料", "required": False,
      "hint": "养殖报告、机构检测报告、资质证照、AI 分析报告、地块的土壤化验值；可以打开原件"},
     {"code": "WEATHER", "label": "天气", "required": False,
@@ -50,7 +53,7 @@ PRESETS: tuple[dict[str, Any], ...] = (
     {"code": "RISK", "label": "风险预警", "use": "保险期内盯风险",
      "categories": _ordered(_BASIC + ["ALERTS", "AI"])},
     {"code": "ALL", "label": "全部可看", "use": "查勘定损",
-     "categories": list(_ORDER)},
+     "categories": [code for code in _ORDER if code != "CAMERA"]},
 )
 
 

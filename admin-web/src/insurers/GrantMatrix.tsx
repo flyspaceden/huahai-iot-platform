@@ -25,6 +25,8 @@ export default function GrantMatrix({ groups, catalog }: { groups: MatrixGroup[]
                 <tr key={unit.unit_id}>
                   <th scope="row" className="ins-matrix__unit">{unit.name} <span className="ins-chip">{unitTypeLabel(unit.unit_type)}</span></th>
                   {catalog.categories.map(item => {
+                    // 摄像头照片只对地块有效：塘上即使授权勾了也看不到，写“不适用”
+                    if (item.code === 'CAMERA' && unit.unit_type !== 'FIELD') return <td key={item.code} className="is-center ins-muted"><span aria-hidden="true">—</span><span className="ds-visually-hidden">{item.label}：不适用</span></td>
                     const active = unit.active.includes(item.code), pending = !active && unit.pending.includes(item.code)
                     return (
                       <td key={item.code} className="is-center">

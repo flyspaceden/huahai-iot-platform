@@ -42,6 +42,9 @@ map "$request_method:$uri" $huahai_farm_route_allowed {
     "~^POST:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/access$" 1;
     "~^GET:/api/iot/farm/v1/insurer/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/download$" 1;
     "~^GET:/api/iot/farm/v1/insurer/stations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/geometries$" 1;
+    # 大屏看相机照片：地块相机视角与历史照片（种类 CAMERA，图片走上面的 media access / download）
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cameras$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cameras/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/photos$" 1;
     # 保险公司查看第 4 期：本人的提醒开关（身份级会话）
     "~^PATCH:/api/iot/farm/v1/insurer/me$" 1;
     "~^DELETE:/api/iot/farm/v1/insurer/me/alert-channels/wechat-oa$" 1;
@@ -443,6 +446,9 @@ map "$request_method:$uri" $huahai_farm_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/alerts/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/explanation$" 1;
     "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/documents$" 1;
     "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/documents/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/versions/[1-9][0-9]{0,9}/original$" 1;
+    "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cameras$" 1;
+    "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cameras/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/photos$" 1;
+    "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/camera-assets/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
     "~^GET:/api/iot/admin/v1/sensor-initialization-options$" 1;
     "~^GET:/api/iot/admin/v1/sensor-initializations$" 1;
     "~^GET:/api/iot/admin/v1/sensor-initializations/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;

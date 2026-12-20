@@ -9,7 +9,8 @@ import { createCommandKeys, defaultValidUntil, grantBody, grantSummary, withStop
 
 export interface GrantDrawerProps {
   open: boolean
-  insurer: Pick<Insurer, 'insurer_id' | 'name'>
+  /** camera_enabled：这家保险公司的摄像头照片总开关（只用来显示，不写进授权）。 */
+  insurer: Pick<Insurer, 'insurer_id' | 'name'> & Partial<Pick<Insurer, 'camera_enabled'>>
   /** 修改时传原授权；新建时为 null。 */
   grant: Grant | null
   catalog: Catalog
@@ -77,6 +78,11 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
   const codes = useMemo(() => catalog.categories.map(item => item.code), [catalog])
   const required = useMemo(() => catalog.categories.filter(item => item.required).map(item => item.code), [catalog])
   const setCategories = (next: readonly string[]) => setDraft(prior => ({ ...prior, categories: codes.filter(code => next.includes(code) || required.includes(code)) }))
+  // 摄像头照片：权限包都不带它，点权限包时保持这条授权现在的勾选（存了就留着，没存就不加）
+  const withCamera = (next: readonly string[]) => (draft.categories.includes('CAMERA') ? [...next.filter(code => code !== 'CAMERA'), 'CAMERA'] : next.filter(code => code !== 'CAMERA'))
+  // 范围里有没有地块：摄像头照片只对地块有效；只有塘时不显示可选
+  const hasField = useMemo(() => Boolean(shown?.stations.some(station => station.units.some(unit => unit.unit_type === 'FIELD'
+    && (draft.scope.mode === 'STATIONS' ? draft.scope.station_ids.includes(station.station_id) : draft.scope.unit_ids.includes(unit.unit_id))))), [shown, draft.scope])
   const update = (patch: Partial<GrantBody>) => { setError(''); setDraft(prior => ({ ...prior, ...patch })) }
 
   const picked = draft.scope.mode === 'STATIONS' ? draft.scope.station_ids.length : draft.scope.unit_ids.length
@@ -88,8 +94,10 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
   async function save() {
     if (!canSave) return
     // 只提交当前选法下勾的那一组
+    // 只有塘的范围不新加摄像头照片；原授权存了的照原样保留
+    const categories = !hasField && !grant?.categories.includes('CAMERA') ? draft.categories.filter(code => code !== 'CAMERA') : draft.categories
     const body: GrantBody = {
-      ...draft, note: draft.note.trim(),
+      ...draft, categories, note: draft.note.trim(),
       scope: { mode: draft.scope.mode, station_ids: draft.scope.mode === 'STATIONS' ? draft.scope.station_ids : [], unit_ids: draft.scope.mode === 'UNITS' ? draft.scope.unit_ids : [] },
     }
     const slot = grant ? `grant:${grant.grant_id}` : 'grant:new'
@@ -107,7 +115,7 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
     }
   }
 
-  const presetOn = (categories: readonly string[]) => sameSet(codes.filter(code => categories.includes(code) || required.includes(code)), draft.categories)
+  const presetOn = (categories: readonly string[]) => sameSet(withCamera(codes.filter(code => categories.includes(code) || required.includes(code))), draft.categories)
   const footer = (
     <>
       <p className="ins-summary" role="status">{summary}</p>
@@ -150,7 +158,7 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
             {catalog.presets.map(preset => {
               const on = presetOn(preset.categories)
               return (
-                <button key={preset.code} type="button" className={cx('ins-preset', on && 'is-active')} aria-pressed={on} onClick={() => { setError(''); setCategories(preset.categories) }}>
+                <button key={preset.code} type="button" className={cx('ins-preset', on && 'is-active')} aria-pressed={on} onClick={() => { setError(''); setCategories(withCamera(preset.categories)) }}>
                   <span className="ins-preset__name">{preset.label}</span>
                   <span className="ins-preset__use">{preset.use} · {preset.categories.length} 类</span>
                 </button>
@@ -158,11 +166,17 @@ export default function GrantDrawer({ open, insurer, grant, catalog, onClose, on
             })}
           </div>
           <div className="ins-cats">
-            {catalog.categories.map(item => (
-              <Switch key={item.code} label={item.label} hint={item.hint} fieldClassName="ins-row"
-                checked={item.required || draft.categories.includes(item.code)} disabled={item.required}
-                onChange={on => { setError(''); setCategories(on ? [...draft.categories, item.code] : draft.categories.filter(code => code !== item.code)) }} />
-            ))}
+            {catalog.categories.map(item => {
+              // 摄像头照片：总开关开着时只显示“已勾”，保存仍按这条授权自己的勾选（draft.categories 不动）
+              // 范围里没有地块时摄像头照片不勾、不可选（总开关开着也一样）
+              const camera = item.code === 'CAMERA', noField = camera && !hasField, byMaster = camera && hasField && insurer.camera_enabled === true
+              return (
+                <Switch key={item.code} label={item.label} hint={item.hint} fieldClassName="ins-row"
+                  aside={byMaster ? '已由总开关开通' : camera ? '只对地块有效' : undefined}
+                  checked={!noField && (item.required || byMaster || draft.categories.includes(item.code))} disabled={item.required || byMaster || noField}
+                  onChange={on => { setError(''); setCategories(on ? [...draft.categories, item.code] : draft.categories.filter(code => code !== item.code)) }} />
+              )
+            })}
           </div>
         </section>
 

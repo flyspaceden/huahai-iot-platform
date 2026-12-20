@@ -892,7 +892,7 @@ def install_screen_routes(
     if farm_service is not None:
         from huahai_iot_farm.repository import FarmError
 
-        from . import screen_ponds, screen_pond_documents
+        from . import screen_pond_cameras, screen_pond_documents, screen_ponds
 
         document_page_key = token_bytes(32)
 
@@ -985,6 +985,49 @@ def install_screen_routes(
                     raise FarmError("SCREEN_POND_SCOPE_CHANGED", "资料或塘口权限已变化，请重新读取", 409)
                 return Response(content, media_type=current["content_type"],
                                 headers=screen_pond_documents.original_headers(current))
+            try:
+                return read()
+            except FarmError as error:
+                raise api_error(error.status, error.code, error.message) from error
+
+        @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/cameras")
+        def pond_cameras(slug: str, unit_id: UUID, request: Request):
+            principal, station, rev, frame = pond_frame(request, slug)
+            return pond_reply(request, lambda: screen_pond_cameras.views(
+                farm_service, principal.user, station, rev["revision_id"], unit_id,
+            ), frame)
+
+        @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/cameras/{view_id}/photos")
+        def pond_camera_photos(slug: str, unit_id: UUID, view_id: UUID, request: Request,
+                               before: str | None = Query(None, max_length=200),
+                               limit: int = Query(12, ge=1, le=50)):
+            principal, station, rev, frame = pond_frame(request, slug)
+            return pond_reply(request, lambda: screen_pond_cameras.photos(
+                farm_service, principal.user, station, rev["revision_id"], unit_id, view_id,
+                before=before, limit=limit,
+            ), frame)
+
+        @app.get(prefix + "/screens/{slug}/ponds/{unit_id}/camera-assets/{asset_id}")
+        def pond_camera_asset(slug: str, unit_id: UUID, asset_id: UUID, request: Request):
+            from fastapi.responses import Response
+
+            principal, station, rev, _ = pond_frame(request, slug)
+
+            def read():
+                metadata = screen_pond_cameras.asset_metadata(
+                    farm_service, principal.user, station, rev["revision_id"], unit_id, asset_id,
+                )
+                content = screen_pond_cameras.asset_bytes(farm_service, metadata)
+                # 读完再核对一次：读文件期间大屏下线、权限或照片归属变了就不给
+                current_principal, current_station, current_rev, _ = pond_frame(request, slug)
+                current = screen_pond_cameras.asset_metadata(
+                    farm_service, current_principal.user, current_station, current_rev["revision_id"],
+                    unit_id, asset_id,
+                )
+                if any(current[key] != metadata[key] for key in ("scope_fingerprint", "unit_id", "asset_id")):
+                    raise FarmError("SCREEN_POND_SCOPE_CHANGED", "照片或地块权限已变化，请重新读取", 409)
+                return Response(content, media_type="image/jpeg",
+                                headers=screen_pond_cameras.asset_headers(current))
             try:
                 return read()
             except FarmError as error:

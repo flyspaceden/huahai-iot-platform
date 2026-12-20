@@ -60,6 +60,7 @@
   background: var(--surface);
 }
 .ins-detail__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); }
+.ins-camera { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); font-size: var(--fs-13); }
 .ins-detail__name { margin: 0; font-size: var(--fs-20); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
 .ins-panel { min-width: 0; outline: none; }
 .ins-tab { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; }

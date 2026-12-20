@@ -3,7 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { loginDestination } from '../App'
 import type { AuthenticatedUser } from '../types'
 import InsurerScreen from './InsurerScreen'
-import { setInsurerScreenTransport, type Home, type InsurerScreenTransport, type SoilNutrients } from './insurerScreen.api'
+import { insurerScreenApi, setInsurerScreenTransport, type Home, type InsurerScreenTransport, type SoilNutrients } from './insurerScreen.api'
+import { insurerCameraSource } from './insurerCameraSource'
+import { vi } from 'vitest'
 import { alertStateText, bases, insurerAlertName, nutrientView, overview, project, sideOf } from './model'
 
 type HomeUnit = Home['groups'][number]['units'][number]
@@ -440,4 +442,59 @@ test('预警种类优先看接口的 kind / unit_type，旧接口按 place / 标
   expect(alertStateText({ ...claimed, kind: 'WATER', unit_type: 'POND' })).toBe('养殖方处理中')
   expect(insurerAlertName({ unit_name: '荔枝一区', metric_name: '土壤湿度', title: '土壤预警', place: null, kind: 'WATER', unit_type: 'FIELD' }))
     .toBe('荔枝一区 · 土壤预警 · 土壤湿度')
+})
+
+/* ———————— 摄像头（大屏看相机照片 Task 7） ———————— */
+
+const cameraField = (categories: string[], hasCameras: boolean): HomeUnit => ({ ...field(categories), has_cameras: hasCameras })
+
+it('地块开了摄像头且有相机时出现“摄像头”按钮，点开是照片墙窗口', async () => {
+  const paths = serve({ ...fieldAnswers(cameraField(['PROFILE', 'CAMERA'], true)), '/insurer/units/f1/cameras': { views: [] } })
+  openField()
+  const panel = await screen.findByRole('region', { name: '荔枝一区' })
+  fireEvent.click(await within(panel).findByRole('button', { name: '摄像头' }))
+  const dialog = await screen.findByRole('dialog', { name: '摄像头' })
+  expect(within(dialog).getByText('当前地块：荔枝一区')).toBeInTheDocument()
+  expect(await within(dialog).findByText('这块地还没有摄像头照片')).toBeInTheDocument()
+  expect(paths).toContain('/insurer/units/f1/cameras')
+  // 只开了档案和摄像头：不再写“只开放了档案”
+  expect(screen.queryByText('这个地块只开放了档案。')).toBeNull()
+})
+
+it('没开摄像头或没有相机时不出现按钮，也不请求相机', async () => {
+  for (const u of [cameraField(['PROFILE', 'READINGS'], true), cameraField(['PROFILE', 'READINGS', 'CAMERA'], false)]) {
+    const paths = serve(fieldAnswers(u))
+    openField()
+    await screen.findByText('24.6')
+    expect(screen.queryByRole('button', { name: '摄像头' })).toBeNull()
+    expect(paths.some(path => path.includes('/cameras'))).toBe(false)
+    cleanup()
+  }
+})
+
+it('预览时相机请求也带 as_insurer', async () => {
+  const paths = serve({ ...fieldAnswers(cameraField(['PROFILE', 'CAMERA'], true)), '/insurer/units/f1/cameras': { views: [] } })
+  window.history.replaceState(null, '', '/screens/insurer?as_insurer=i1')
+  render(<InsurerScreen user={admin} onLogout={async () => {}} />)
+  fireEvent.click(await screen.findByRole('button', { name: '摄像头' }))
+  await screen.findByText('这块地还没有摄像头照片')
+  expect(paths).toContain('/insurer/units/f1/cameras?as_insurer=i1')
+})
+
+it('insurerCameraSource 取图：换凭据 → 带凭据下载 → blob 地址；被限速时等一会儿再试', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: () => 'blob:photo' }))
+  const calls: string[] = []
+  let limited = true
+  setInsurerScreenTransport({
+    get: async () => { throw new Error('unused') },
+    post: async <T,>(path: string) => { calls.push('post ' + path); if (limited) { limited = false; throw Object.assign(new Error('limited'), { status: 429 }) } return { url: '/api/iot/farm/v1/insurer/media/a1/download', headers: { 'X-Farm-Media-Grant': 'g1' }, expires_at: '' } as T },
+    blob: async (path: string, headers: Record<string, string>) => { calls.push(`blob ${path} ${headers['X-Farm-Media-Grant']}`); return new Blob(['x']) },
+  })
+  try {
+    const url = insurerCameraSource(insurerScreenApi('i1')).image('f1', 'a1', new AbortController().signal)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await url).toBe('blob:photo')
+    expect(calls).toEqual(['post /insurer/units/f1/media/a1/access?as_insurer=i1', 'post /insurer/units/f1/media/a1/access?as_insurer=i1', 'blob /insurer/media/a1/download?as_insurer=i1 g1'])
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
 })

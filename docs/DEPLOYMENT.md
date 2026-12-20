@@ -5322,3 +5322,122 @@ pgdb huahai_iot -Atc "SELECT count(*) FROM farm.production_units WHERE unit_type
 回退（顺序不能反）：
 1. 先用 `deploy.py rollback` 回退后端和网页——新后端一律提交已确认，若先回退数据库，公司账号建基地和改范围会被旧函数拒绝（403）。
 2. 再执行 `sql/postgresql/farm/rollback/175_remote_monitoring_auto_confirm.sql`：恢复原函数，把 `CONFIRMED` 改回 `UNCONFIRMED`、修订号 +1。上线期间画的基地塘口边界和标准记录挂在旧修订号上，回退后会失效。
+
+## 29. 大屏看相机照片（迁移 148，本机已验收，未上线）
+
+公司大屏和保险公司大屏都能点“摄像头”看地块相机照片（只读）：平台后台给每家保险公司一个“摄像头照片”总开关，授权里多一个可勾的种类“摄像头照片”（`CAMERA`，只对地块）。含迁移、涉及保险公司能看什么，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 20 章开头定义的 `pgdb` / `pgdump`。
+设计 `docs/plans/SCREEN_CAMERA_PHOTOS_DESIGN_20261220.md`，计划 `docs/plans/SCREEN_CAMERA_PHOTOS_PLAN_20261220.md`，本机验收 `docs/plans/SCREEN_CAMERA_PHOTOS_ACCEPTANCE_20261220.md`。
+
+**顺序：备份 → 人工执行迁移 148 → 两层 nginx 加 6 行 → 后端 → 网页。** nginx 可以先加（旧代码遇到新路径只回 404）；后端必须在 148 之后（保险公司的读取和总开关都要 148 的函数）。
+
+**发布脚本不会执行迁移。** `scripts/release/deploy.py` 看到 `sql/` 有变化就拒绝，直到带上 `--migrations-applied`；看到 `deploy/` 下 nginx 示例有变化，要带 `--nginx-done`；命中 L2 路径，要带 `--l2-approved`。所以必须先按 29.1 备份、人工执行 148，再按 29.3 改好两层 nginx，最后才跑脚本。每个参数都是人工确认，没做到就不能带：
+
+```bash
+F="--migrations-applied --nginx-done --l2-approved"   # 148 已在生产执行、两层 nginx 已加、用户已批准
+python3 scripts/release/deploy.py check $F                              # zsh 里写 ${=F}
+python3 scripts/release/deploy.py backend --name screen-camera $F       # dry-run，看清改动；加 --yes 才执行
+python3 scripts/release/deploy.py web --name screen-camera-web $F       # 同样先 dry-run，再加 --yes
+```
+
+**上线前建议先演练一次：** 用 29.1 的备份恢复一个临时库，依次执行 148、回退文件、再 148，三步都成功、再删掉临时库，然后才动生产。
+
+设计稿写的是两步各自上线：第 1 步（公司大屏，3 条大屏路由和网页）不用迁移；第 2 步（保险公司）才要 148。代码已在同一分支，一次上线就按上面的顺序；用户要分两次时，第 1 次只加 29.3 的前 3 行，但后端代码里已经带着保险公司的接口，所以 148 仍要在后端之前执行。
+
+### 29.1 迁移 148（在代码之前）
+
+`sql/baseline/next/148_insurer_camera_access.sql`，单个事务，可重复执行：
+
+- `farm.insurer_grants` 的种类 CHECK 加 `CAMERA`；`admin_rpc.insurer_grant_save`、`insurer_unit_matrix` 的种类清单加 `CAMERA`；
+- 新表 `farm.insurer_camera_access`（总开关；没有记录 = 没开通、版本 0）和只追加的 `farm.insurer_camera_access_events`，运行账号不能直接读写；
+- 新函数 `admin_rpc.insurer_camera_access_set`；`admin_rpc.insurer_json` 多带 `camera_enabled` / `camera_version`；
+- 重写 `farm.insurer_visible_units`、`insurer_preview`、`insurer_display_view`：地块在有效授权里，且（总开关开着或这条授权勾了 `CAMERA`）时，这个地块的种类补上 `CAMERA`。塘一律不带。
+
+上线时所有保险公司都是“未开通”，已有授权都不带 `CAMERA`，权限包（含“全部”）也不带，所以**迁移本身不会让任何保险公司多看到东西**。
+
+**迁移撤不掉：回退代码不会撤销 148。** 要撤只能执行 `sql/baseline/next/rollback/148_insurer_camera_access_down.sql`（见 29.6）。
+
+调球机的计划也想用 148 号：哪个先合进 main 用 148，后合的改号。本功能先合，球机改 149。
+
+执行前备份：
+
+```bash
+B=/root/backups/screen-camera-$(date +%Y%m%d-%H%M%S); mkdir -p "$B"
+pgdump > "$B/huahai_iot-before-148.dump"
+```
+
+执行后核对：
+
+```bash
+pgdb huahai_iot -Atc "SELECT count(*) FROM farm.insurer_camera_access"            # 0
+pgdb huahai_iot -Atc "SELECT count(*) FROM farm.insurer_grants WHERE 'CAMERA' = ANY(categories)"  # 0
+```
+
+### 29.2 总开关
+
+- 位置：平台后台 → 保险公司 → 选一家 → 头部“摄像头照片：未开通 / 已开通”和“开通 / 关闭”。
+- **只有平台超级管理员能读写**（接口 `PUT /api/iot/admin/v1/insurers/{保险公司}/camera-access`，后端和数据库函数都判）。改时必须填原因（1–200 字）；别人刚改过会提示版本冲突并刷新；写审计 `insurer.camera_access.update` 和只追加的修改记录。
+- 开着：这家保险公司在所有**有效授权**（没收回、在有效期内）的地块上都能看照片，不用每条授权单独勾。关着：只有勾了“摄像头照片”的授权能看。授权收回或到期，开关开着也看不到（接口一律 404）。
+- 一家保险公司的开关不影响别家。
+- 保险公司看不到相机地址、型号和盒子编号，只看视角名、相机编号、拍照时间和照片。
+
+开不开、给哪家开是业务决定，上线后由用户逐家定，不要顺手打开。
+
+### 29.3 nginx 三个 map
+
+**线上只加下面 6 行，不要拿示例整份覆盖线上文件。** 各自备份原文件，`nginx -t` 通过再 reload。`scripts/patch_sensor_nginx_routes.py` 不会带上这些行。
+
+公司大屏读照片，加进两层 `nginx-farm-route-map` 的 `$huahai_farm_admin_route_allowed`（**边缘与 IoT 两层都加**，3 行，示例在 `deploy/farm/nginx-farm-route-map.conf.example`）：
+
+```nginx
+    "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cameras$" 1;
+    "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cameras/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/photos$" 1;
+    "~^GET:/api/iot/admin/v1/screens/[A-Za-z0-9_-]+/ponds/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/camera-assets/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" 1;
+```
+
+保险公司读视角和历史照片，加进两层 `nginx-farm-route-map` 的**第一个** map `$huahai_farm_route_allowed`（**两层都加**，2 行；放进 `$huahai_farm_admin_route_allowed` 仍是 404）。保险公司取图片走已有的 `media/{附件}/access` 和下载路由，不另加：
+
+```nginx
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cameras$" 1;
+    "~^GET:/api/iot/farm/v1/insurer/units/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/cameras/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/photos$" 1;
+```
+
+总开关，加进 `$huahai_admin_route_allowed`（**边缘与 IoT 两台都加**，1 行，示例在 `deploy/nginx-admin-route-map.conf.example`）：
+
+```nginx
+    "~^PUT:/api/iot/admin/v1/insurers/[A-Za-z0-9_.:-]{1,128}/camera-access$" 1;
+```
+
+发完后端再核对，不登录访问，GET 应是 401，PUT 是 401 或 403，**404 说明漏了一层或放错了 map**：
+
+```bash
+U=00000000-0000-4000-8000-000000000000
+for p in admin/v1/screens/x/ponds/$U/cameras admin/v1/screens/x/ponds/$U/cameras/$U/photos admin/v1/screens/x/ponds/$U/camera-assets/$U \
+         farm/v1/insurer/units/$U/cameras farm/v1/insurer/units/$U/cameras/$U/photos; do
+  curl -s -o /dev/null -w "%{http_code} $p\n" "https://<后台域名>/api/iot/$p"; done
+curl -s -o /dev/null -w '%{http_code} camera-access\n' -X PUT "https://<后台域名>/api/iot/admin/v1/insurers/$U/camera-access"
+```
+
+### 29.4 上线前查 CSP（只读）
+
+两个大屏都先把照片取成浏览器里的临时地址（`blob:`）再显示，所以正式后台网页那份 nginx 的 `Content-Security-Policy` 里 `img-src` **必须含 `blob:`**，否则照片位置一直是空的或“照片暂时无法查看”。
+
+仓库里两份示例不一样：`deploy/farm/nginx-admin-edge-farm-vhost.conf.example` 第 29 行有 `blob:`，`deploy/nginx-admin-edge-vhost.conf.example` 第 24 行没有。**以服务器上实际在用的那份为准**，上线前在边缘机上看：
+
+```bash
+nginx -T 2>/dev/null | grep -n 'Content-Security-Policy'
+```
+
+后台域名那一条的 `img-src` 里要有 `blob:`。基地页的相机照片同样用 `blob:`：线上基地页如果能正常看到相机照片，说明在用的那份已经带了；仍要核对一遍。没有就在那一条的 `img-src` 后面加 ` blob:`，备份、`nginx -t`、reload，算一次 nginx 改动，要用户同意。
+
+### 29.5 上线后核对
+
+1. 有相机的公司大屏：底部按钮行有“摄像头”，点开能看照片墙、点一张看历史、“返回”回到照片墙；只有塘的基地没有这个按钮。
+2. 平台后台用“预览大屏”（`/screens/insurer?as_insurer=<保险公司编号>`）看一家已授权地块的保险公司：总开关没开、授权没勾时没有“摄像头”按钮。真要给某家开时再按 29.2 操作，开完用预览确认能看到。
+3. 后端日志没有 `insurer_camera_access` 相关的报错。
+
+### 29.6 回退
+
+1. 先 `scripts/release/deploy.py rollback` 退网页和后端。nginx 多出的 6 行可以留着。
+2. 要撤数据库时再执行 `sql/baseline/next/rollback/148_insurer_camera_access_down.sql`（单个事务，可重复执行）：先把各授权里的 `CAMERA` 去掉（不改授权版本号），再改回 CHECK，删掉总开关和修改记录两张表，恢复 6 个函数在 148 之前的定义。**总开关状态和修改记录会随表删掉**（审计日志 `iot.audit_logs` 保留），之后要重新开就得重新一家家开。之后有更晚的函数引用这两张表时脚本会拒绝，先退那些。
+
+已知：`sql/ops/delete_insurer_test_data.sql` 还不会删这两张新表。开过总开关的测试保险公司用它删会被外键挡住，要先删 `farm.insurer_camera_access_events`、`farm.insurer_camera_access` 里这家的行（只追加的修改记录要不要删，删之前问用户）。

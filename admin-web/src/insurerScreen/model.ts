@@ -66,12 +66,13 @@ export function deviceTone(status: string): string {
 /**
  * 各类单元在右栏能出哪几块、按什么顺序（和后端 insurer_api.UNIT_CATEGORIES 同一份内容；后端那张表不含 WEATHER，因为天气对所有单元都可用，
  * 这里只在地块面板出“气象站实测”）。塘口不变；地块有土壤读数、设备、预警（第 4 期：土壤预警 + 所在基地的天气预警）、
- * 种植记录（第 4 期）、报告和检测资料（第 3 期：氮磷钾化验值 + 资料列表）、气象站实测。其余类型只有档案。
+ * 种植记录（第 4 期）、报告和检测资料（第 3 期：氮磷钾化验值 + 资料列表）、气象站实测；摄像头照片（CAMERA）不占右栏一块，
+ * 只在地块标题区出“摄像头”按钮（还要有在用视角，见 HomeUnit.has_cameras）。其余类型只有档案。
  */
-export type Section = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'DOCUMENTS' | 'WEATHER'
+export type Section = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'DOCUMENTS' | 'WEATHER' | 'CAMERA'
 export const UNIT_SECTIONS: Record<string, readonly Section[]> = {
   POND: ['READINGS', 'DEVICES', 'ALERTS', 'AI', 'DOCUMENTS'],
-  FIELD: ['READINGS', 'DEVICES', 'ALERTS', 'RECORDS', 'DOCUMENTS', 'WEATHER'],
+  FIELD: ['READINGS', 'DEVICES', 'ALERTS', 'RECORDS', 'DOCUMENTS', 'WEATHER', 'CAMERA'],
 }
 
 /**

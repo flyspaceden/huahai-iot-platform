@@ -1,6 +1,7 @@
 // 地块摄像头分区：接口形状、读写请求和照片地址的取用与释放。
-import { useEffect, useState } from 'react'
+import { useCallback } from 'react'
 import { farmError, farmPrefix, releaseFarmMediaUrl, type FarmClient } from '../api/farm'
+import { retryWhenLimited, useQueuedMedia, type MediaLoad, type MediaState } from '../api/queuedMedia'
 import { ReadQueue } from '../api/readQueue'
 import { shortDateTime } from '../timeText'
 
@@ -67,41 +68,17 @@ export function isRejected(reason: unknown) {
   return status >= 400 && status < 500 && ![408, 429].includes(status) && !/HTTP_\d/.test(String(reason.reasonCode))
 }
 
-export type MediaState = { status: 'loading' } | { status: 'ready'; url: string } | { status: 'error' }
+export type { MediaState }
 /** 中继按来源限速且所有客户共用额度：全页面同时最多取 4 张。 */
-const mediaQueue = new ReadQueue(4)
-const RETRY_WAITS = [1000, 3000]
-const wait = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-  const cancel = () => { clearTimeout(timer); reject(signal.reason) }
-  const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, ms)
-  signal.addEventListener('abort', cancel, { once: true })
-})
-/** 取图；被限速（429）时占着名额等一会儿再试，别的图也跟着慢下来。 */
-async function fetchMedia({ client, company }: CameraApi, assetId: string, signal: AbortSignal): Promise<string> {
-  for (let attempt = 0; ; attempt++) {
-    try { return await client.mediaUrl(company, assetId, 'VIEW', signal) } catch (reason) {
-      const limited = !!reason && typeof reason === 'object' && 'status' in reason && reason.status === 429
-      if (signal.aborted || !limited || attempt >= RETRY_WAITS.length) throw reason
-      await wait(RETRY_WAITS[attempt], signal)
-    }
-  }
-}
+export const cameraMediaQueue = new ReadQueue(4)
+/** 取图；被限速（429）时等一会儿再试。 */
+const fetchMedia = ({ client, company }: CameraApi, assetId: string, signal: AbortSignal) =>
+  retryWhenLimited(() => client.mediaUrl(company, assetId, 'VIEW', signal), signal)
+/** 取这张图的函数，换公司、地块或照片时才变。 */
+export const useCameraMediaLoad = (api: CameraApi, assetId: string) => useCallback<MediaLoad>(signal => fetchMedia(api, assetId, signal), [api, assetId])
 /** 排队取一张私有照片的临时地址；换照片或卸载时离开队伍、中止请求并释放地址。first：大图插到最前；ready=false：先不取。 */
 export function useMedia(api: CameraApi, assetId: string, first = false, ready = true): MediaState {
-  const [state, setState] = useState<MediaState>({ status: 'loading' })
-  useEffect(() => {
-    if (!ready) return
-    const abort = new AbortController()
-    let owned = ''
-    setState({ status: 'loading' })
-    mediaQueue.run(() => fetchMedia(api, assetId, abort.signal), abort.signal, first).then(url => {
-      if (abort.signal.aborted) { releaseFarmMediaUrl(url); return }
-      owned = url
-      setState({ status: 'ready', url })
-    }, () => { if (!abort.signal.aborted) setState({ status: 'error' }) })
-    return () => { abort.abort(); releaseFarmMediaUrl(owned) }
-  }, [api, assetId, first, ready])
-  return state
+  return useQueuedMedia(useCameraMediaLoad(api, assetId), cameraMediaQueue, releaseFarmMediaUrl, first, ready)
 }
 
 export const KIND_LABEL: Record<CameraKind, string> = { BULLET: '枪机', PTZ: '球机' }

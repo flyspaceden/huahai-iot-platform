@@ -110,3 +110,15 @@
 .isc-nutrients__lines { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .isc-nutrients__lines p { margin: 0; }
 .isc-nutrients__foot { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+
+/* 摄像头窗口（原生 <dialog>，顶层显示但 DOM 仍在 .isc 下）：公司大屏 .command-detail-dialog 的样式限定在 .screens-shell .command-single-viewport 里、
+   且用后台变量，这里只补保险大屏需要的最少几条，颜色全部 --sc-*。 */
+.isc .command-detail-dialog { position: fixed; inset: 0; margin: auto; box-sizing: border-box; width: min(1500px, calc(94vw / var(--sc-zoom, 1))); max-width: calc(94vw / var(--sc-zoom, 1)); height: min(880px, calc(90dvh / var(--sc-zoom, 1))); max-height: calc(90dvh / var(--sc-zoom, 1)); padding: 0; border: 1px solid var(--sc-line-strong); border-radius: 8px; background: var(--sc-surface); color: var(--sc-ink); overflow: hidden; text-align: left; }
+.isc .command-detail-dialog[open] { display: flex; flex-direction: column; }
+.isc .command-detail-dialog::backdrop { background: var(--sc-scrim); backdrop-filter: blur(5px); }
+.isc .command-detail-dialog > header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--sc-line); }
+.isc .command-detail-dialog > header small { color: var(--sc-muted); }
+.isc .command-detail-dialog > header button { border: 1px solid var(--sc-line); background: transparent; color: var(--sc-muted); border-radius: 6px; padding: 5px 12px; min-height: 34px; }
+.isc .command-detail-dialog > header button:hover { color: var(--sc-ink); border-color: var(--sc-line-strong); }
+.isc .command-detail-content { flex: 1; min-height: 0; padding: 20px; overflow: auto; overscroll-behavior: contain; }
+.isc .command-detail-content:focus-visible { outline: 2px solid var(--sc-focus); outline-offset: -2px; }

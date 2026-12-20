@@ -130,6 +130,7 @@ def test_home_groups_units_with_status_and_readings(ins, readings):  # noqa: F81
         "status",
         "offline",
         "readings",
+        "has_cameras",
     }
     # 读数只对开了“读数”/“设备状态”的塘查
     assert all(units == [ins.pond_a] for units, _ in readings.calls)

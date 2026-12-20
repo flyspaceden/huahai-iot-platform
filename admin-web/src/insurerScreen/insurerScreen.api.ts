@@ -13,13 +13,15 @@
 //   GET  /insurer/units/{unit_id}/records                      记录（地块只用其中的 planting：种植记录；第 4 期）
 //   GET  /insurer/units/{unit_id}/documents                    报告和检测资料
 //   GET  /insurer/units/{unit_id}/soil-nutrients               地块最近一次土壤化验的氮磷钾（归“报告和检测资料”；第 3 期）
-//   POST /insurer/units/{unit_id}/media/{asset_id}/access      换文件凭据
+//   GET  /insurer/units/{unit_id}/cameras                      地块相机视角（种类 CAMERA，只有地块）
+//   GET  /insurer/units/{unit_id}/cameras/{view_id}/photos?before=&limit=12   一个视角的照片（往前翻页）
+//   POST /insurer/units/{unit_id}/media/{asset_id}/access      换文件凭据（报告、资料原件、相机照片共用）
 //   GET  /insurer/media/{asset_id}/download（带 X-Farm-Media-Grant）  文件本身
 // 平台预览：每个请求都带 as_insurer=<保险公司编号>（只有平台超级管理员能用，后端判）。
 import { adminApi } from '../api'
 import { AdminRequestError, requestFarm } from '../api/http'
 
-export type Category = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'PHOTOS' | 'DOCUMENTS' | 'WEATHER'
+export type Category = 'PROFILE' | 'READINGS' | 'DEVICES' | 'ALERTS' | 'AI' | 'RECORDS' | 'PHOTOS' | 'DOCUMENTS' | 'WEATHER' | 'CAMERA'
 export type UnitStatus = 'ALERTING' | 'OFFLINE' | null
 export interface Geometry { shape: unknown; coordinate_system: string }
 
@@ -29,6 +31,8 @@ export interface HomeUnit {
   /** 开了“设备状态”的塘口按离线口径给真或假，其余 null；又预警又离线时 status=ALERTING、offline 仍为真。 */
   offline: boolean | null
   readings: Array<{ metric_code: number; metric_name: string; value_text: string; unit: string }> | null
+  /** 开了“摄像头照片”（CAMERA，只有地块）且有在用视角时为真，其余假。 */
+  has_cameras?: boolean
 }
 export interface Home {
   insurer: { insurer_id: string; name: string }
@@ -120,20 +124,20 @@ export interface MediaAccess { url: string; headers: { 'X-Farm-Media-Grant': str
 /* ———————— 传输层：默认走农事接口（Cookie 凭据、写请求带 CSRF）；演示模式换成内存实现 ———————— */
 
 export interface InsurerScreenTransport {
-  /** path 不带 /api/iot/farm/v1 前缀，带查询串。 */
-  get<T>(path: string): Promise<T>
-  post<T>(path: string, body: Record<string, unknown>): Promise<T>
+  /** path 不带 /api/iot/farm/v1 前缀，带查询串。signal 只有相机照片面板传（关窗、换视角时中止）。 */
+  get<T>(path: string, signal?: AbortSignal): Promise<T>
+  post<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T>
   /** 带凭据头取文件；path 不带前缀。 */
-  blob(path: string, headers: Record<string, string>): Promise<Blob>
+  blob(path: string, headers: Record<string, string>, signal?: AbortSignal): Promise<Blob>
 }
 const FARM_PREFIX = '/api/iot/farm/v1'
 export const farmInsurerTransport: InsurerScreenTransport = {
-  get: path => requestFarm(path),
-  post: (path, body) => requestFarm(path, { method: 'POST', body: JSON.stringify(body) }),
-  async blob(path, headers) {
+  get: (path, signal) => requestFarm(path, { signal }),
+  post: (path, body, signal) => requestFarm(path, { method: 'POST', body: JSON.stringify(body), signal }),
+  async blob(path, headers, signal) {
     let response: Response
-    try { response = await fetch(FARM_PREFIX + path, { method: 'GET', credentials: 'include', redirect: 'error', headers: { Accept: 'image/*, application/pdf', ...headers } }) }
-    catch { throw new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE', undefined, '文件暂时无法读取，请重试。') }
+    try { response = await fetch(FARM_PREFIX + path, { method: 'GET', signal, credentials: 'include', redirect: 'error', headers: { Accept: 'image/*, application/pdf', ...headers } }) }
+    catch (error) { if (signal?.aborted) throw error; throw new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE', undefined, '文件暂时无法读取，请重试。') }
     if (response.status !== 200) {
       const payload = await response.json().catch(() => ({})) as { error?: { reason_code?: string } }
       if (response.status === 401) window.dispatchEvent(new Event('huahai-admin-session-ended'))
@@ -158,9 +162,17 @@ const DOWNLOAD = /^\/api\/iot\/farm\/v1(\/insurer\/media\/[A-Za-z0-9_-]{1,128}\/
 /** 每个接口一个函数；asInsurer 有值时每个请求都带 as_insurer（平台预览）。 */
 export function insurerScreenApi(asInsurer?: string | null) {
   const withAs = (path: string) => asInsurer ? `${path}${path.includes('?') ? '&' : '?'}as_insurer=${enc(asInsurer)}` : path
-  const get = <T,>(path: string) => current().get<T>(withAs(path))
+  const get = <T,>(path: string, signal?: AbortSignal) => current().get<T>(withAs(path), signal)
   const unit = (id: string) => `/insurer/units/${enc(id)}`
-  const mediaAccess = (unitId: string, assetId: string) => current().post<MediaAccess>(withAs(`${unit(unitId)}/media/${enc(assetId)}/access`), {})
+  const mediaAccess = (unitId: string, assetId: string, signal?: AbortSignal) => current().post<MediaAccess>(withAs(`${unit(unitId)}/media/${enc(assetId)}/access`), {}, signal)
+  /** 换凭据 → 核对下载地址和凭据 → 带凭据头取文件本身。 */
+  async function mediaBlob(unitId: string, assetId: string, signal?: AbortSignal): Promise<Blob> {
+    const access = await mediaAccess(unitId, assetId, signal)
+    const match = typeof access?.url === 'string' ? DOWNLOAD.exec(access.url) : null
+    const grant = access?.headers?.['X-Farm-Media-Grant']
+    if (!match || typeof grant !== 'string' || !grant) throw new AdminRequestError('MEDIA_ACCESS_INVALID')
+    return current().blob(withAs(match[1]), { 'X-Farm-Media-Grant': grant }, signal)
+  }
   return {
     home: () => get<Home>('/insurer/home'),
     geometries: (stationId: string) => get<{ items: GeometryItem[] }>(`/insurer/stations/${enc(stationId)}/geometries`),
@@ -178,15 +190,19 @@ export function insurerScreenApi(asInsurer?: string | null) {
     documents: (unitId: string) => get<{ available: boolean; reports: Report[]; lab_documents: LabDocument[] }>(`${unit(unitId)}/documents`),
     soilNutrients: (unitId: string) => get<SoilNutrients>(`${unit(unitId)}/soil-nutrients`),
     mediaAccess,
+    /** 地块相机（种类 CAMERA）：视角、一页照片、一张图片（原图或缩略图）的字节。404 只表示这一份看不了，由照片面板显示。 */
+    cameras: (unitId: string, signal?: AbortSignal) => get<{ views?: unknown }>(`${unit(unitId)}/cameras`, signal),
+    cameraPhotos: (unitId: string, viewId: string, before: string | null, signal?: AbortSignal) => {
+      const query = new URLSearchParams({ limit: '12' })
+      if (before) query.set('before', before)
+      return get<{ items?: unknown; next_before?: unknown }>(`${unit(unitId)}/cameras/${enc(viewId)}/photos?${query}`, signal)
+    },
+    cameraImage: mediaBlob,
     /** 换凭据 → 带凭据头取文件 → 新标签页打开。标签页在点击时同步打开，避免被浏览器拦下。 */
     async openDocument(unitId: string, assetId: string) {
       const tab = typeof window.open === 'function' ? window.open('', '_blank') : null
       try {
-        const access = await mediaAccess(unitId, assetId)
-        const match = typeof access?.url === 'string' ? DOWNLOAD.exec(access.url) : null
-        const grant = access?.headers?.['X-Farm-Media-Grant']
-        if (!match || typeof grant !== 'string' || !grant) throw new AdminRequestError('MEDIA_ACCESS_INVALID')
-        const blob = await current().blob(withAs(match[1]), { 'X-Farm-Media-Grant': grant })
+        const blob = await mediaBlob(unitId, assetId)
         const url = URL.createObjectURL(blob)
         if (tab) { tab.opener = null; tab.location.href = url }
         else { const anchor = document.createElement('a'); anchor.href = url; anchor.target = '_blank'; anchor.rel = 'noopener'; anchor.click() }

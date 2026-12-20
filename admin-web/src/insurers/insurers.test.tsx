@@ -1,6 +1,7 @@
 // 保险公司页面：权限包说明、默认有效期、新建授权提交的字段、没选塘不能保存、收回两次确认、添加人员失败的中文提示。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AdminRequestError } from '../api/http'
+import GrantMatrix from './GrantMatrix'
 import InsurersPage from './InsurersPage'
 import { BUILTIN_CATALOG, type AiReport, type AiReportList, type DisplayAccount, type Grant, type GrantOptions, type Insurer, type Member } from './insurers.api'
 import { defaultValidUntil, grantStateLabel, insuredText, presetLabel, reportPeriodText, reportStateText } from './model'
@@ -8,7 +9,7 @@ import { defaultValidUntil, grantStateLabel, insuredText, presetLabel, reportPer
 const { read, mutate } = vi.hoisted(() => ({ read: vi.fn(), mutate: vi.fn() }))
 vi.mock('../api', () => ({ adminApi: { mode: 'api', read, mutate } }))
 
-const insurer: Insurer = { insurer_id: 'i1', name: '保险公司甲', status: 'ACTIVE', note: '', version: 1, member_count: 0, grant_count: 1, unit_count: 2, next_expiry: '2027-11-16', next_expiry_in_days: 352 }
+const insurer: Insurer = { insurer_id: 'i1', name: '保险公司甲', status: 'ACTIVE', note: '', version: 1, member_count: 0, grant_count: 1, unit_count: 2, next_expiry: '2027-11-16', next_expiry_in_days: 352, camera_enabled: false, camera_version: 0 }
 const options: GrantOptions = {
   organization: { id: 'o1', name: '华海公司' },
   stations: [{ station_id: 's1', name: '示例基地', units: [
@@ -47,7 +48,7 @@ beforeEach(() => { read.mockReset(); mutate.mockReset() })
 
 it('presetLabel 说明加减', () => {
   expect(presetLabel(['PROFILE', 'READINGS', 'DEVICES', 'WEATHER', 'RECORDS', 'PHOTOS', 'DOCUMENTS', 'ALERTS'], BUILTIN_CATALOG)).toBe('承保核验，另加：预警')
-  expect(presetLabel(BUILTIN_CATALOG.categories.map(item => item.code).filter(code => code !== 'RECORDS'), BUILTIN_CATALOG)).toBe('全部可看，去掉：养殖记录')
+  expect(presetLabel(BUILTIN_CATALOG.categories.map(item => item.code).filter(code => code !== 'RECORDS' && code !== 'CAMERA'), BUILTIN_CATALOG)).toBe('全部可看，去掉：养殖记录')
   expect(presetLabel(['PROFILE', 'READINGS', 'DEVICES', 'WEATHER'], BUILTIN_CATALOG)).toBe('基础监测')
 })
 
@@ -444,4 +445,17 @@ it('重新生成后重新读取失败，旧表格上方提示没读到', async (
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '确定' })) })
   expect(await screen.findByText(/没读到最新状态/)).toBeVisible()
   expect(screen.getByText('生成中')).toBeVisible()
+})
+
+it('按塘看：摄像头照片只在地块上显示，塘上写“不适用”', () => {
+  const all = BUILTIN_CATALOG.categories.map(item => item.code)
+  render(<GrantMatrix catalog={BUILTIN_CATALOG} groups={[{ organization: { id: 'o1', name: '华海公司' }, station: { station_id: 's1', name: '示例基地' }, units: [
+    { unit_id: 'u1', name: '1 号塘', unit_type: 'POND', active: all, pending: [], valid_until: '2027-11-16' },
+    { unit_id: 'f1', name: '东 1 号地块', unit_type: 'FIELD', active: all, pending: [], valid_until: '2027-11-16' },
+  ] }]} />)
+  const pond = screen.getByRole('rowheader', { name: /1 号塘/ }).closest('tr')!
+  const field = screen.getByRole('rowheader', { name: /东 1 号地块/ }).closest('tr')!
+  expect(within(pond).queryByRole('img', { name: '摄像头照片：现在能看' })).toBeNull()
+  expect(within(pond).getByText('摄像头照片：不适用')).toBeInTheDocument()
+  expect(within(field).getByRole('img', { name: '摄像头照片：现在能看' })).toBeInTheDocument()
 })

@@ -1,14 +1,18 @@
 // 右栏：选中塘的档案、读数和趋势、设备状态、相关预警、AI 分析、报告和检测资料；
 // 选中地块时是档案（作物、面积）、土壤读数和趋势、设备状态、相关预警（土壤预警 + 所在基地的天气预警）、种植记录、
 // 报告和检测资料（最上面是氮磷钾化验值卡片）、气象站实测（哪类单元出哪几块见 model.UNIT_SECTIONS）。
+// 地块开了摄像头照片且有在用视角时，标题区有“摄像头”按钮，点开是大屏共用的照片面板（原生对话框，历史照片在同一窗口里看）。
 // 每一块只在这个单元开放了对应种类时出现，没开放的种类不发请求。只读，没有任何填写、处理入口。
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { isGone, type Alert, type AlertDetail, type HomeUnit, type InsurerScreenApi, type SeriesPoint, type SeriesRange } from './insurerScreen.api'
 import { alertStateText, deviceTone, insurerAlertName, panelSections, unitText } from './model'
 import { statusText } from './InsurerScope'
 import { CATEGORY_LABELS, LAB_CATEGORIES, labCategoryOf } from '../labDocumentCategory'
 import WeatherObserved from './WeatherObserved'
 import SoilNutrients from './SoilNutrients'
+import { insurerCameraSource } from './insurerCameraSource'
+import { ScreenDetailDialog } from '../CommandScreenPanels'
+import { ScreenCameraPanel } from '../screenCameras/ScreenCameraPanel'
 
 /** 北京时间 MM-DD HH:mm。 */
 export function when(value: string | null | undefined): string {
@@ -215,17 +219,27 @@ export default function InsurerPondPanel({ api, unit, tick, alerts }: { api: Ins
   const area = p && p.area_value !== null ? `${p.area_value} ${p.area_unit ?? ''}`.trim() : ''
   // 地块：作物、面积（作物取 crop，没有时退回 species）；塘口照旧：品种、面积
   const crop = p ? p.crop?.name ?? p.species[0] ?? '' : ''
+  // 摄像头：地块、开了 CAMERA、且有在用视角才出按钮；没有按钮时不算一块（“只开放了档案”照旧）
+  const camera = field && sections.includes('CAMERA') && unit.has_cameras === true
+  const shown = sections.filter(code => code !== 'CAMERA' || camera)
+  const [cameraOpen, setCameraOpen] = useState(false)
+  const cameraSource = useMemo(() => insurerCameraSource(api), [api])
+  // 刷新后不能再看（收回授权、视角都停用）时关窗；之后恢复也不自己弹出来
+  useEffect(() => { if (!camera) setCameraOpen(false) }, [camera])
   return <div className="isc-col">
     <section className="isc-panel" aria-label={unit.name}>
-      <h2>{unit.name}</h2>
+      <div className="isc-row"><h2>{unit.name}</h2>{camera && <button type="button" className="isc-btn" onClick={() => setCameraOpen(true)}>摄像头</button>}</div>
       <div className="isc-row"><span className="isc-muted">{typeText(unit.unit_type)}{unit.code ? ` · ${unit.code}` : ''}</span><span className={unit.status === 'ALERTING' ? 'st-bad' : unit.status === 'OFFLINE' ? 'st-off' : 'st-ok'}>{statusText(unit)}</span></div>
       {p && !field && <small className="isc-muted">{[p.species.length ? p.species.join('、') : '', area].filter(Boolean).join(' · ')}</small>}
       {p && field && <small className="isc-muted">{[crop ? `作物 ${crop}` : '作物未填写', area].filter(Boolean).join(' · ')}</small>}
       <small className="isc-muted">授权到 {unit.valid_until}</small>
       {unit.unit_type !== 'POND' && !field && <small className="isc-muted">{typeText(unit.unit_type)}暂时只有档案。</small>}
-      {unit.unit_type === 'POND' && sections.length === 1 && <small className="isc-muted">这口塘只开放了档案。</small>}
-      {field && sections.length === 1 && <small className="isc-muted">这个地块只开放了档案。</small>}
+      {unit.unit_type === 'POND' && shown.length === 1 && <small className="isc-muted">这口塘只开放了档案。</small>}
+      {field && shown.length === 1 && <small className="isc-muted">这个地块只开放了档案。</small>}
     </section>
+    {camera && cameraOpen && <ScreenDetailDialog key={unit.unit_id} title="摄像头" contextLabel={'当前地块：' + unit.name} onClose={() => setCameraOpen(false)}>
+      <ScreenCameraPanel source={cameraSource} units={[{ unit_id: unit.unit_id, name: unit.name }]} initialUnitId={unit.unit_id} />
+    </ScreenDetailDialog>}
     {sections.includes('READINGS') && (field
       ? <Readings api={api} unitId={unit.unit_id} tick={tick} title="土壤读数" empty="这个地块还没有读数。" />
       : <Readings api={api} unitId={unit.unit_id} tick={tick} />)}

@@ -1,0 +1,27 @@
+/* 大屏共用的相机照片面板：颜色只用 screen-tokens.css 的 --sc-*；字号 / 间距 / 圆角沿用 --fs-* --sp-* --r-*。 */
+.sc-cameras { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-16); min-width: 0; color: var(--sc-ink); font-size: var(--fs-14); }
+.sc-cameras-picker { display: flex; align-items: center; gap: var(--sp-8); color: var(--sc-muted); font-size: var(--fs-13); }
+.sc-cameras-picker select { min-width: 160px; max-width: 100%; min-height: 36px; padding: 0 var(--sp-8); border: 1px solid var(--sc-line-strong); border-radius: var(--r-6); background: var(--sc-raised); color: var(--sc-ink); font: inherit; font-size: var(--fs-14); }
+
+.sc-cameras-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-12); margin: 0; padding: var(--sp-24) 0; color: var(--sc-muted); }
+.sc-cameras-button { min-height: 36px; padding: 0 var(--sp-16); border: 1px solid var(--sc-line-strong); border-radius: var(--r-6); background: var(--sc-raised); color: var(--sc-ink); font: inherit; font-size: var(--fs-13); cursor: pointer; }
+.sc-cameras-button:hover { border-color: var(--sc-accent); color: var(--sc-accent-strong); }
+
+.sc-cameras-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--sp-16) var(--sp-12); }
+.sc-cameras-tile { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--sp-4); min-width: 0; padding: 0; border: 0; background: none; color: var(--sc-ink); font: inherit; font-size: var(--fs-13); text-align: left; cursor: zoom-in; overflow-wrap: anywhere; }
+.sc-cameras-tile:disabled { cursor: default; }
+.sc-cameras-thumb { display: flex; align-items: center; justify-content: center; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--sc-line); border-radius: var(--r-6); background: var(--sc-raised); color: var(--sc-muted); font-size: var(--fs-12); }
+.sc-cameras-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.sc-cameras-tile[aria-pressed="true"] .sc-cameras-thumb { outline: 2px solid var(--sc-accent); outline-offset: 1px; }
+.sc-cameras-meta, .sc-cameras-time { color: var(--sc-muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+:is(.sc-cameras-tile, .sc-cameras-button, .sc-cameras-picker select):focus-visible { outline: 2px solid var(--sc-focus); outline-offset: 2px; }
+
+.sc-cameras-history { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); min-width: 0; }
+.sc-cameras-history > header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-12); }
+.sc-cameras-history h3 { margin: 0; font-size: var(--fs-16); }
+.sc-cameras-history figure { display: grid; gap: var(--sp-4); margin: 0; color: var(--sc-muted); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+.sc-cameras-full { display: flex; align-items: center; justify-content: center; min-height: 240px; border-radius: var(--r-6); background: var(--sc-raised); color: var(--sc-muted); }
+.sc-cameras-full img { display: block; max-width: 100%; max-height: calc(56vh / var(--sc-zoom, 1)); object-fit: contain; }
+/* 横向缩略条：一行滚动，不把窗口撑高 */
+.sc-cameras-strip { display: grid; grid-auto-flow: column; grid-auto-columns: 128px; align-items: start; gap: var(--sp-8); overflow-x: auto; padding-bottom: var(--sp-8); }
+.sc-cameras-more { align-self: center; white-space: nowrap; }

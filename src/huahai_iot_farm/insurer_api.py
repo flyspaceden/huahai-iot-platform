@@ -2,7 +2,7 @@
 
 各类数据的模块（insurer_monitor / insurer_alerts / insurer_insight / insurer_records / insurer_media /
 insurer_home，以及第 3、4 期的 insurer_screen / insurer_channels）各有一个 install(router, ctx)，由这里依次调用
-（AI 报告第 1 期加了 insurer_ai_reports）。
+（AI 报告第 1 期加了 insurer_ai_reports；大屏看相机照片加了 insurer_cameras）。
 各模块取身份、开查看事务一律经 ctx.who / ctx.unit / ctx.companies，不直接调 insurer_access.identity / view /
 view_by_company（第 3 期的平台预览只改这三个方法的内部）。
 平台预览：全部 /insurer/… 接口都认查询参数 as_insurer=<保险公司编号>，只有平台超管（电脑会话）能用，
@@ -24,7 +24,8 @@ from .repository import fail
 UNIT_CATEGORIES: dict[str, frozenset[str]] = {
     "POND": frozenset({"READINGS", "DEVICES", "ALERTS", "AI", "RECORDS", "DOCUMENTS"}),
     # 地块的“预警”是土壤预警和所在基地的天气预警，“养殖记录”是种植记录（第 4 期）
-    "FIELD": frozenset({"READINGS", "DEVICES", "DOCUMENTS", "ALERTS", "RECORDS"}),
+    # CAMERA（摄像头照片，迁移 148）只有地块有
+    "FIELD": frozenset({"READINGS", "DEVICES", "DOCUMENTS", "ALERTS", "RECORDS", "CAMERA"}),
 }
 
 
@@ -102,6 +103,7 @@ def install(router, *, service, result, signing_key) -> None:
     from . import (
         insurer_ai_reports,
         insurer_alerts,
+        insurer_cameras,
         insurer_channels,
         insurer_home,
         insurer_insight,
@@ -122,5 +124,6 @@ def install(router, *, service, result, signing_key) -> None:
         insurer_screen,
         insurer_channels,
         insurer_ai_reports,
+        insurer_cameras,
     ):
         module.install(router, ctx)

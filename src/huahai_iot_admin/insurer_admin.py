@@ -14,6 +14,9 @@
 - PATCH /insurers/{insurer_id}/grants/{grant_id}        整条替换授权（expected_version）
 - POST  /insurers/{insurer_id}/grants/{grant_id}/revoke 收回授权（expected_version）
 - GET   /insurers/{insurer_id}/unit-matrix              每口塘的生效/待生效种类
+- PUT   /insurers/{insurer_id}/camera-access            相机照片总开关（迁移 148）
+        请求体 {enabled, expected_version, reason}；
+        当前值经保险公司列表的 camera_enabled / camera_version 返回
 
 平台超管在这里先判一次，数据库函数（迁移 070）按本事务会话再判一次。
 改人员、解除绑定、收回授权先核对编号属于路径里的保险公司，不属于就 404，不调写函数。
@@ -75,6 +78,7 @@ _ERRORS: dict[str, tuple[int, str]] = {
     "PASSWORD_TOO_SHORT": (422, "密码至少 8 位"),
     "PASSWORD_POLICY": (422, "密码不能包含空格"),
     "INSURER_SUSPENDED": (409, "这家保险公司已停用，先恢复保险公司"),
+    "SETTING_UNCHANGED": (409, "已经是这个状态，不用再改"),
 }
 
 
@@ -143,6 +147,13 @@ class DisplayAccountUpdateRequest(_Body):
 class DisplayAccountPasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     password: str = Field(max_length=_PASSWORD_MAX)
+
+
+class CameraAccessRequest(_Body):
+    enabled: bool = Field(strict=True)
+    # 没有开关记录的保险公司版本是 0
+    expected_version: int = Field(strict=True, ge=0, le=2**63 - 1)
+    reason: str = Field(min_length=1, max_length=200)
 
 
 class PostgresInsurerStore:
@@ -241,6 +252,12 @@ class PostgresInsurerStore:
         return self._call(
             "SELECT admin_rpc.insurer_display_set_password(%s::uuid,%s,%s::jsonb)",
             (account_id, password_hash, self._json(command_value)), write=True,
+        )
+
+    def insurer_camera_access_set(self, insurer_id, enabled, expected_version, reason, command_value):
+        return self._call(
+            "SELECT admin_rpc.insurer_camera_access_set(%s::uuid,%s,%s::bigint,%s,%s::jsonb)",
+            (insurer_id, enabled, expected_version, reason, self._json(command_value)), write=True,
         )
 
 
@@ -541,3 +558,15 @@ def install_insurer_routes(
         password_hash = display_password_hash(payload.password)
         require_owned("insurer_display_list", "display_account_id", insurer_id, account_id)
         return success(request, rpc("insurer_display_set_password", str(account_id), password_hash, command))
+
+    @app.put(f"{PREFIX}/insurers/{{insurer_id}}/camera-access")
+    def insurer_camera_access_set(
+        request: Request, insurer_id: UUID, payload: CameraAccessRequest, principal=write_dependency,
+    ):
+        require_platform(request, principal, "insurer.camera_access.update")
+        command = command_value(request, principal, "insurer.camera_access.update", str(insurer_id))
+        value = rpc(
+            "insurer_camera_access_set", str(insurer_id), payload.enabled, payload.expected_version,
+            payload.reason, command,
+        )
+        return success(request, value)
