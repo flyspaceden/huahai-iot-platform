@@ -30,6 +30,7 @@ LAN_RETRY_WAIT_MS = 5 * SECOND
 DOME_RETRY_MS = 5 * SECOND
 DOME_GRACE_MS = 60 * SECOND  # 过了 dome_boot_s + 60 秒还连不上，球机这一轮全记 UNREACHABLE
 CARD_RETRY_MS = 10 * MINUTE
+SUBNET_CHECK_MS = MINUTE  # 空闲时多久只读比一次网段
 LAST_MINUTE = 50  # 分钟 ≥ 50 还没拍就算错过
 MAX_FAILURES = 64
 MAX_BATCH = 20
@@ -317,6 +318,7 @@ class CameraWorker:
         self.split_left = 0
         self.lan_open = False
         self.lan_try = None
+        self.subnet_check = None
         self.state_loaded = False
         self.max_step_ms = 0  # 这次开机 step 最长用了多少毫秒（实物上看主循环被卡多久）
 
@@ -458,6 +460,7 @@ class CameraWorker:
                 return
             phase = self.phase
             if phase == IDLE:
+                self._watch_subnet()
                 self._prime_lan()
                 moved = self._begin_round()
             elif phase == LAN:
@@ -538,6 +541,35 @@ class CameraWorker:
         self.lan_try = (self._now(), LAN_RETRY_WAIT_MS)
         if self.lan.open(self.runtime.wlan) in ("UP", "NO_LINK"):
             self.lan_open = True
+
+    def _watch_subnet(self):
+        """空闲、网口开着时每分钟只读比一次网段（不改默认出口）：WiFi 换到网口网段就关网口。"""
+        if not self.lan_open or not self._due(self.subnet_check):
+            return
+        self.subnet_check = (self._now(), SUBNET_CHECK_MS)
+        if self.lan.check_subnet(self.runtime.wlan) == "LAN_SUBNET_CLASH":
+            self._subnet_clash()
+
+    def _keep_wifi(self):
+        """连平台前定出口；这时查出撞网段（网口已被关）就叫停进行中的轮次。"""
+        if self.lan.keep_wifi_default(self.runtime.wlan) == "LAN_SUBNET_CLASH":
+            self._subnet_clash()
+
+    def _subnet_clash(self):
+        """网口因撞网段被关、这次开机不再开：再连 192.168.50.x 会经 WiFi 发给新网段上的别的设备。
+        进行中的轮次剩下的视角记 UNREACHABLE 并结束。"""
+        self.lan_open = False
+        self.last_error = "LAN_SUBNET_CLASH"
+        round_ = self.round
+        if round_ is None:
+            return
+        job, round_["job"] = round_["job"], None
+        if job is not None:
+            job.abort()
+        for target in round_["remaining"]:
+            self._record(target, "UNREACHABLE")
+        round_["remaining"] = []
+        self._end_round()
 
     def _open_lan(self):
         code = self.lan.open(self.runtime.wlan)
@@ -806,7 +838,7 @@ class CameraWorker:
             return
         if self.queue:
             if self.put is None:
-                self.lan.keep_wifi_default(self.runtime.wlan)
+                self._keep_wifi()
             self._put_step(start)
             return
         self._claim()
@@ -822,7 +854,7 @@ class CameraWorker:
         self.up_wait = None
 
     def _fetch_plan(self):
-        self.lan.keep_wifi_default(self.runtime.wlan)
+        self._keep_wifi()
         try:
             plan = self.uplink.plan()
         except Refused as error:
@@ -850,7 +882,7 @@ class CameraWorker:
             self.split_left = 0
             return
         # 真要连平台才定出口：空闲时每圈都改默认出口会搅乱 MQTT 等别的连接
-        self.lan.keep_wifi_default(self.runtime.wlan)
+        self._keep_wifi()
         items = [{key: info.get(key) for key in ITEM_FIELDS} for _photo, info in batch]
         answer = None
         for attempt in (0, 1):

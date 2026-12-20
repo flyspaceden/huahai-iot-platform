@@ -302,3 +302,15 @@ def test_command_steps_in_slices():
         assert clock.now - began <= 30 + 10
     assert results[-1] == "OK" and len(results) > 3 and all(r is None for r in results[:-1])
     assert job.step(30) == "OK" and len(camera.conns) == 2
+
+
+def test_abort_mid_photo_closes_connection_and_drops_part():
+    clock = Clock()
+    camera = Camera(clock, [UNAUTHORIZED, ok(jpeg(2560, 1440, 300 * 1024))], chunk=1024)
+    sink = Sink()
+    snapshot = dahua.Snapshot(ADDRESS, "admin", "example-pass", sink, clock, camera)
+    while len(camera.conns) < 2 or not sink.data:
+        assert snapshot.step(30) is None
+    snapshot.abort()
+    assert all(conn.closed for conn in camera.conns) and sink.aborted == 1
+    assert snapshot.step(300) == ("FAIL", "UNREACHABLE")

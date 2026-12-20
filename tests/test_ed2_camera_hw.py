@@ -342,6 +342,22 @@ def test_wifi_moving_onto_lan_subnet_closes_lan_until_reboot(fake_board):
     assert fake_board.events == []
 
 
+def test_idle_subnet_check_never_touches_default_route(fake_board):
+    wlan = Wlan()
+    lan = _lan(fake_board)
+    assert lan.open(wlan) == "UP"
+    fake_board.events.clear()
+    assert lan.check_subnet(wlan) is None
+    assert fake_board.events == []
+
+    wlan.address, wlan.dns = "192.168.50.23", "192.168.50.1"
+    assert lan.check_subnet(wlan) == "LAN_SUBNET_CLASH"
+    assert fake_board.events == [("active", False)]  # 关了网口，不改默认出口
+    assert not lan.linked()
+    wlan.address, wlan.dns = "192.168.1.23", "192.168.1.1"
+    assert lan.open(wlan) == "LAN_SUBNET_CLASH"  # 等重启
+
+
 def test_subnet_check_uses_wifi_mask(fake_board):
     assert _lan(fake_board).open(Wlan(address="192.168.10.5", mask="255.255.0.0")) == "LAN_SUBNET_CLASH"
     assert not any(e[0] == "LAN" for e in fake_board.events)

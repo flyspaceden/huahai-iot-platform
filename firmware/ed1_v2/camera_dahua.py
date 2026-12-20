@@ -190,6 +190,11 @@ class _Exchange:
             raise
         return self._result
 
+    def abort(self):
+        """轮次被中途叫停（网口撞网段被关）：关掉连接、删掉写了一半的照片。"""
+        if self._result is None:
+            self._finish(("FAIL", "UNREACHABLE"))
+
     def _finish(self, result):
         self._result = result
         sock, self._sock = self._sock, None

@@ -132,12 +132,7 @@ class Lan:
         if wifi is None:
             return None  # WiFi 没连上：不把 0.0.0.0 写成 DNS，重连后再设
         if _same_subnet(wifi, self._address):
-            lan, self._lan = self._lan, None
-            self._clash = True
-            try:  # noqa: SIM105 - MicroPython 没有 contextlib
-                lan.active(False)
-            except Exception:
-                pass
+            self._close_clash()
             self._network.route.set_default(wlan)
             return "LAN_SUBNET_CLASH"
         dns = wifi[3]
@@ -146,6 +141,24 @@ class Lan:
             self._dns = dns
         self._network.route.set_default(wlan)
         return None
+
+    def check_subnet(self, wlan):
+        """空闲时定期调：只读 wlan.ifconfig() 比网段，不改默认出口。撞了就关网口，回 LAN_SUBNET_CLASH。"""
+        if self._lan is None:
+            return None
+        wifi = _wifi_config(wlan)
+        if wifi is None or not _same_subnet(wifi, self._address):
+            return None
+        self._close_clash()
+        return "LAN_SUBNET_CLASH"
+
+    def _close_clash(self):
+        lan, self._lan = self._lan, None
+        self._clash = True
+        try:  # noqa: SIM105 - MicroPython 没有 contextlib
+            lan.active(False)
+        except Exception:
+            pass
 
 
 class Relay:

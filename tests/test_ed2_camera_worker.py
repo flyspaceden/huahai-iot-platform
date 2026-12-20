@@ -203,15 +203,32 @@ class Lan:
         self.runtime = runtime
         self.up = False
         self.keeps = 0  # keep_wifi_default 被调了几次（真的会改默认出口）
+        self.checks = 0  # check_subnet 被调了几次（只读）
+        self.clash = False  # WiFi 换到了网口的网段
+        self.clashed_at = None  # 关掉网口的时刻
 
     def open(self, wlan):
+        if self.clashed_at is not None:
+            return "LAN_SUBNET_CLASH"
         if not self.up and not self.runtime.network_connected:
             return "WIFI_DOWN"
         self.up = True
         return "UP"
 
+    def _close_if_clash(self):
+        if self.up and self.clash:
+            self.up = False
+            self.clashed_at = self.runtime.clock.ms
+            return "LAN_SUBNET_CLASH"
+        return None
+
     def keep_wifi_default(self, wlan):
         self.keeps += 1
+        return self._close_if_clash()
+
+    def check_subnet(self, wlan):
+        self.checks += 1
+        return self._close_if_clash()
 
 
 class Put:
@@ -675,3 +692,40 @@ def test_week_without_wifi_does_not_lock_upload(make_orchard, monkeypatch):
     assert worker.card_ok
     assert orchard.platform.plans == 2
     assert len(orchard.platform.received) == 13 and orchard.queued() == []
+
+
+def test_subnet_clash_mid_round_stops_camera_connects(orchard):
+    worker = orchard.attach()
+    orchard.run(worker, at("09:10"), stop=lambda: len(orchard.platform.uploads) >= 2)
+    orchard.lan.clash = True  # 拍到一半 WiFi 换到了 192.168.50.x 的路由器
+    orchard.run(worker, at("09:10"))
+
+    clashed_at = orchard.lan.clashed_at
+    assert clashed_at is not None
+    late = [t for c in orchard.cameras.values() for t in c.connects if t >= clashed_at]
+    assert late == []  # 关了网口以后一台相机都不再连
+    shot = {(k[0], k[1]) for k in orchard.platform.received}
+    reported = failures_of(orchard.platform, ROUND_9)
+    assert reported and all(r[2] == "UNREACHABLE" for r in reported)
+    assert len(shot) + len(reported) == 13 and not shot & {(r[0], r[1]) for r in reported}
+    assert worker.status()["last_error"] == "LAN_SUBNET_CLASH"
+
+    orchard.clock.ms = at("11:00")
+    connects = sum(len(c.connects) for c in orchard.cameras.values())
+    orchard.run(worker, at("11:10"))
+    assert sum(len(c.connects) for c in orchard.cameras.values()) == connects  # 等重启才再开网口
+    assert len(failures_of(orchard.platform, "2026-12-18T11:00:00+08:00")) == 13
+
+
+def test_idle_subnet_clash_found_within_a_minute(orchard):
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:00")
+    orchard.run(worker, at("10:00") + 100)
+    orchard.lan.keeps = 0
+    orchard.lan.clash = True
+    changed = orchard.clock.ms
+    orchard.run(worker, changed + 1000 * 100)  # 空闲 1000 圈
+    assert orchard.lan.keeps == 0
+    assert orchard.lan.clashed_at is not None and orchard.lan.clashed_at - changed <= 61000
+    assert orchard.lan.checks <= 3
+    assert worker.status()["last_error"] == "LAN_SUBNET_CLASH"
