@@ -232,6 +232,22 @@ def test_save_adds_one_view_version_even_if_repeated(scene):
              (s.mine.org, s.mine.ptz["camera_id"], s.mine.field, s.user, job["request_id"]), org=s.mine.org)  # fmt: skip
 
 
+def test_second_save_records_previous_save_as_before(scene):
+    """同一次调整里存两次：第二次的“调整前”是第一次存下的位置，不是开头 GOTO 的。"""
+    s = scene
+    hello(s, s.mine, camera_ptz_v1=True)
+    assert record(s, sent(s, s.mine), pan=239) is True
+    assert record(s, sent(s, s.mine, "SAVE"), pan=251, tilt=-2, zoom=4) is True
+    assert record(s, sent(s, s.mine, "STEP", direction="LEFT", step="SMALL"), pan=260) is True
+    second = sent(s, s.mine, "SAVE")
+    assert record(s, second, pan=260, tilt=-2, zoom=4) is True
+    latest = s.c.execute(
+        "SELECT * FROM farm.camera_views WHERE ptz_command_id=%s", (second["request_id"],)
+    ).fetchone()
+    assert (latest["ptz_pan_deg"], latest["ptz_before"]["pan_deg"]) == (260, 251)
+    assert row(s, second["request_id"])["before_pan_deg"] == 251
+
+
 def test_box_state_reads_only_own_company(scene):
     s = scene
 
@@ -241,6 +257,10 @@ def test_box_state_reads_only_own_company(scene):
     hello(s, s.mine)
     assert state(s.mine) == "UNSUPPORTED"
     hello(s, s.mine, camera_ptz_v1=True)
+    assert state(s.mine) == "READY"
+    hello(s, s.mine, boot="boot-2")  # 重启后换成旧程序：上一轮的能力不算
+    assert state(s.mine) == "UNSUPPORTED"
+    hello(s, s.mine, boot="boot-3", camera_ptz_v1=True)
     assert state(s.mine) == "READY"
     s.c.execute("UPDATE iot.sensor_control_state SET last_hello_at=now()-interval '2 minutes' WHERE gateway_id=%s",
                 (s.mine.gateway,))  # fmt: skip
@@ -261,9 +281,9 @@ def test_preview_begin_upload_complete_and_purge(scene):
     request = command(s, s.mine)
     now = datetime.now(UTC).isoformat()
 
-    def begin(req, size=80000, at=now):
+    def begin(req, size=80000, at=now, farm=s.mine):
         return call(s.c, INTAKE, "SELECT farm.camera_preview_begin(%s,%s,%s,%s,%s,%s,%s)",
-                    (s.mine.code, uuid4().hex, req, at, size, "b" * 64, HASH))  # fmt: skip
+                    (farm.code, uuid4().hex, req, at, size, "b" * 64, HASH))  # fmt: skip
 
     an_hour_ago = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     assert begin(request, at=an_hour_ago) == {"state": "REJECTED", "reason": "BAD_TIME"}
@@ -284,13 +304,25 @@ def test_preview_begin_upload_complete_and_purge(scene):
     asset = s.c.execute("SELECT * FROM farm.media_assets WHERE asset_id=%s", (target["asset_id"],)).fetchone()
     assert (asset["upload_state"], asset["upload_purpose"]) == ("VERIFIED", "CAMERA_PREVIEW")
     assert done["preview_id"] and begin(request) == {"state": "DONE"}
-    assert begin(command(s, s.other)) == {"state": "REJECTED", "reason": "UNKNOWN_COMMAND"}
+    stuck_request = command(s, s.other)
+    assert begin(stuck_request) == {"state": "REJECTED", "reason": "UNKNOWN_COMMAND"}
     assert s.c.execute("SELECT count(*) AS n FROM farm.camera_photos WHERE asset_id=%s",
                        (target["asset_id"],)).fetchone()["n"] == 0  # fmt: skip
 
-    s.c.execute("UPDATE farm.camera_ptz_previews SET captured_at=now()-interval '8 days' WHERE request_id=%s",
-                (request,))  # fmt: skip
-    assert target["asset_id"] in map(str, call(s.c, INTAKE, "SELECT farm.camera_preview_purge(100)"))
+    # 另一张被别的表引用了（旧版本能把预览图交给 AI 点数）：清理跳过它，照删其余的
+    stuck = begin(stuck_request, farm=s.other)
+    stuck_asset = call(s.c, INTAKE, "SELECT farm.camera_preview_target(%s,%s,%s)",
+                       (s.other.code, stuck["upload_id"], HASH))["asset_id"]  # fmt: skip
+    call(s.c, INTAKE, "SELECT farm.camera_preview_complete(%s,%s,640,360)",
+         (s.other.code, stuck["upload_id"]))  # fmt: skip
+    _insert(s.c, "farm.counting_jobs", organization_id=s.other.org, created_by=s.user, client_job_id=uuid4(),
+            input_asset_id=stuck_asset)  # fmt: skip
+    s.c.execute("UPDATE farm.camera_ptz_previews SET captured_at=now()-interval '8 days' "
+                "WHERE request_id IN (%s,%s)", (request, stuck_request))  # fmt: skip
+    purged = list(map(str, call(s.c, INTAKE, "SELECT farm.camera_preview_purge(100)")))
+    assert target["asset_id"] in purged and stuck_asset not in purged
+    assert s.c.execute("SELECT count(*) AS n FROM farm.camera_ptz_previews WHERE request_id=%s",
+                       (stuck_request,)).fetchone()["n"] == 1  # fmt: skip
     assert s.c.execute(
         "SELECT (SELECT count(*) FROM farm.camera_ptz_previews WHERE request_id=%s)"
         "+(SELECT count(*) FROM farm.media_assets WHERE asset_id=%s) AS n", (request, target["asset_id"])
@@ -317,9 +349,14 @@ def test_apply_twice_and_rollback(scene):
     run_file(c, UP)
     run_file(c, UP)
     assert contract() == before
+    index = "iot.sensor_control_hello_events_gateway_received_idx"
+    assert c.execute("SELECT to_regclass(%s) IS NOT NULL AS ok", (index,)).fetchone()["ok"]
     command(scene, scene.mine)
     with pytest.raises(psycopg.Error, match="149 回退被拒绝"):
         run_file(c, DOWN)
+    # 共用测试库里可能有别的用例或演示留下的预览图：本事务里一起删（用例结束回滚）
+    c.execute("DELETE FROM farm.camera_ptz_previews")
+    c.execute("DELETE FROM farm.media_assets WHERE upload_purpose='CAMERA_PREVIEW'")
     c.execute("DELETE FROM farm.camera_ptz_commands")
     run_file(c, DOWN)
     run_file(c, DOWN)

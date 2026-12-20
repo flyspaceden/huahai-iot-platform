@@ -1,4 +1,5 @@
--- 回退 149：删两张新表、新函数和两个触发器，视角表去掉 5 个 ptz_ 列，文件用途去掉 CAMERA_PREVIEW，收回补的读权限和策略。
+-- 回退 149：删两张新表、新函数和两个触发器，视角表去掉 5 个 ptz_ 列，文件用途去掉 CAMERA_PREVIEW，收回补的读权限和策略，
+-- 删 hello 表上按盒子查的索引。
 -- 指令行是审计记录、视角版本只追加，所以两张新表里有任何数据、或还有 CAMERA_PREVIEW 资产时拒绝回退
 -- （有过存预置位就有带 ptz_ 列的视角版本，指令表也一定有行，同样拒绝）。
 -- 回退前先停调球机的下发和预览图接口。可重复执行。
@@ -57,8 +58,9 @@ ALTER TABLE farm.media_assets ADD CONSTRAINT media_assets_upload_purpose_check C
 DROP POLICY IF EXISTS ptz_dispatch_read ON farm.cameras;
 REVOKE SELECT (camera_id, organization_id, gateway_id, slot_no, status) ON farm.cameras FROM huahai_config_dispatch_owner;
 DROP POLICY IF EXISTS farm_ptz_capability_read ON iot.sensor_control_hello_events;
-REVOKE SELECT (gateway_id, control_epoch, boot_nonce, boot_id, capabilities)
+REVOKE SELECT (gateway_id, control_epoch, boot_nonce, boot_id, capabilities, received_at)
   ON iot.sensor_control_hello_events FROM huahai_farm_iot_read_owner;
+DROP INDEX IF EXISTS iot.sensor_control_hello_events_gateway_received_idx;
 -- 132 给的 gateway_id、last_hello_at 保留
 REVOKE SELECT (control_epoch, current_boot_nonce, boot_id) ON iot.sensor_control_state FROM huahai_farm_iot_read_owner;
 

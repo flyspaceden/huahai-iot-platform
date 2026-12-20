@@ -124,8 +124,12 @@ def _views(tx, unit_id, cameras, numbers, adjust):
     rows = tx.all(
         """SELECT v.view_id,v.camera_id,v.preset_no,v.purpose,v.sample_tree_id,v.name,v.active,
             p.photo_id,p.captured_at,p.asset_id,p.thumb_asset_id,
-            (SELECT c.created_at FROM farm.camera_ptz_commands c WHERE c.organization_id=v.organization_id
-                AND c.request_id=v.ptz_command_id) AS adjusted_at
+            -- 这台相机这个预置位最近一次存预置位的版本（之后改名、改用途加的版本不带方向列）
+            (SELECT c.created_at FROM farm.camera_views a JOIN farm.camera_ptz_commands c
+                ON c.organization_id=a.organization_id AND c.request_id=a.ptz_command_id
+                WHERE a.organization_id=v.organization_id AND a.camera_id=v.camera_id
+                AND a.preset_no IS NOT DISTINCT FROM v.preset_no
+                ORDER BY a.created_at DESC,a.view_id DESC LIMIT 1) AS adjusted_at
         FROM (SELECT DISTINCT ON (camera_id,preset_no) * FROM farm.camera_views
             WHERE organization_id=%s AND camera_id=ANY(%s)
             ORDER BY camera_id,preset_no,created_at DESC,view_id DESC) v
@@ -159,6 +163,7 @@ def _views(tx, unit_id, cameras, numbers, adjust):
 def section(tx, unit_id: UUID, *, now: datetime) -> dict:
     unit = _field(tx, unit_id)
     station = unit["station_id"]
+    can_edit = "structure.unit.update" in tx.permissions() and maps.can_write(tx, station)
     boxes = tx.all(
         "SELECT gateway_id,coalesce(nullif(display_name,''),gateway_code) AS name,auth_status "
         "FROM farm.camera_station_gateways(%s)",
@@ -199,9 +204,12 @@ def section(tx, unit_id: UUID, *, now: datetime) -> dict:
         ]
     return {
         "unit": {"unit_id": unit["unit_id"], "name": unit["name"], "station_id": station},
-        "can_edit": "structure.unit.update" in tx.permissions() and maps.can_write(tx, station),
+        "can_edit": can_edit,
         "boxes": boxes,
-        "views": _views(tx, unit_id, cameras, numbers, _ptz_adjust(tx, cameras, gateways)),
+        # 只有能调的人才算（要查盒子状态）；只读成员的 ptz_adjust 一律 null
+        "views": _views(
+            tx, unit_id, cameras, numbers, _ptz_adjust(tx, cameras, gateways) if can_edit else {}
+        ),
         "sample_trees": tx.all(
             "SELECT tree_id,code,name,note,location_asset_id,status,version FROM farm.sample_trees "
             "WHERE organization_id=%s AND unit_id=%s ORDER BY code",
@@ -226,32 +234,41 @@ def photos(
     tx, unit_id: UUID, camera_id: UUID, preset_no: int | None, *, before: str | None, limit: int
 ) -> dict:
     """一个视角在这块地的历史照片，新的在前；before 原样传回上一页的 next_before。
-    adjustments：这块地、这个视角存过预置位的版本（新的在前），照片墙按 view_id 插“方向调整”分隔线。
+    adjustments：这块地、这个视角存过预置位的版本（新的在前）。
+    view_ids 是这次调整管到的版本：存预置位加的版本，加上之后改名、改用途加的版本
+    （直到下一次存预置位）；照片墙按它插“方向调整”分隔线。
     只加在这里，不加在 photo_page：大屏、保险只读投影不给调整记录。"""
     _field(tx, unit_id)
     page = photo_page(tx, unit_id, camera_id, preset_no, before=before, limit=limit)
     rows = tx.all(
-        """SELECT v.view_id,c.created_at AS adjusted_at,u.display_name AS adjusted_by,
+        """SELECT v.view_id,v.unit_id,c.created_at AS adjusted_at,u.display_name AS adjusted_by,
             v.ptz_pan_deg,v.ptz_tilt_deg,v.ptz_zoom,v.ptz_before
         FROM farm.camera_views v
-        JOIN farm.camera_ptz_commands c
+        LEFT JOIN farm.camera_ptz_commands c
             ON c.organization_id=v.organization_id AND c.request_id=v.ptz_command_id
-        JOIN farm.business_users u ON u.user_id=v.created_by
-        WHERE v.organization_id=%s AND v.unit_id=%s AND v.camera_id=%s
+        LEFT JOIN farm.business_users u ON u.user_id=v.created_by
+        WHERE v.organization_id=%s AND v.camera_id=%s
         AND v.preset_no IS NOT DISTINCT FROM %s::smallint
-        ORDER BY v.created_at DESC,v.view_id DESC""",
-        (tx.org, unit_id, camera_id, preset_no),
+        ORDER BY v.created_at,v.view_id""",
+        (tx.org, camera_id, preset_no),
     )
-    page["adjustments"] = [
-        {
+    adjustments, current = [], None
+    for r in rows:
+        if r["adjusted_at"] is None:
+            if current is not None:
+                current["view_ids"].append(r["view_id"])
+            continue
+        current = {
             "view_id": r["view_id"],
+            "view_ids": [r["view_id"]],
             "adjusted_at": r["adjusted_at"],
             "adjusted_by": r["adjusted_by"],
             "position": _numbers(r["ptz_pan_deg"], r["ptz_tilt_deg"], r["ptz_zoom"]),
             "before": _numbers(*(r["ptz_before"].get(k) for k in POSITION)) if r["ptz_before"] else None,
         }
-        for r in rows
-    ]
+        if str(r["unit_id"]) == str(unit_id):
+            adjustments.append(current)
+    page["adjustments"] = adjustments[::-1]
     return page
 
 

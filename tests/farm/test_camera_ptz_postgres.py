@@ -70,6 +70,14 @@ def hello(box, capable=True):
         )
 
 
+def quiet(box):
+    """盒子的 hello 过期：同一个库上跑着的下发服务不会再领走这台盒子的待发指令，
+    用例读到的一直是自己写的状态。"""
+    with owner() as c:
+        c.execute("UPDATE iot.sensor_control_state SET last_hello_at=now()-interval '2 minutes' "
+                  "WHERE gateway_id=%s", (box,))  # fmt: skip
+
+
 def finish(request_id, status="OK", pan=120, tilt=-10, zoom=2):
     """模拟下发服务收到盒子回报（属主身份改状态，产品里是 camera_ptz_record）。"""
     with owner() as c:
@@ -97,6 +105,7 @@ def test_editor_creates_goto_and_reads_it(p):
     hello(p.box)
     body = ptz(p.ptz)
     made = data(p.editor.post(p.url("camera-ptz"), json=body))
+    quiet(p.box)
     assert made["request_id"] == body["client_command_id"]
     assert (made["action"], made["status"], made["error_code"], made["position"], made["preview"]) == (
         "GOTO", "PENDING", None, None, None)
@@ -132,6 +141,7 @@ def test_editor_creates_goto_and_reads_it(p):
     assert data(p.editor.get(p.url(f"camera-ptz/{made['request_id']}")))["status"] == "EXPIRED"
     assert stored() == "SENT"
     # 下一条指令先把到点的清成 EXPIRED，盒子不算忙
+    hello(p.box)
     assert data(p.editor.post(p.url("camera-ptz"), json=ptz(p.ptz)))["status"] == "PENDING"
     assert stored() == "EXPIRED"
     # 盒子挪到别家公司、相机行还在：当作不在线，不是 500
@@ -149,6 +159,9 @@ def test_editor_creates_goto_and_reads_it(p):
 def test_member_without_edit_or_insurer_is_refused(p):
     hello(p.box)
     grant(p.ins, [p.field], ["PROFILE", "CAMERA"])
+    # 只读成员不算能不能调（不查盒子状态），编辑的人才算
+    assert [v["ptz_adjust"] for v in data(p.farmer.get(p.url("cameras")))["views"]] == [None]
+    assert [v["ptz_adjust"] for v in data(p.editor.get(p.url("cameras")))["views"]] == ["READY"]
     for client in (p.farmer, p.ins.client):
         body = ptz(p.ptz)
         assert client.post(p.url("camera-ptz"), json=body).status_code in (403, 404)
@@ -217,6 +230,10 @@ def test_preview_visible_only_inside_scope(p):
     got = data(p.editor.get(p.url(f"camera-ptz/{made['request_id']}")))
     assert got["status"] == "OK" and got["position"] == {"pan_deg": 120, "tilt_deg": -10, "zoom": 2}
     assert got["preview"]["asset_id"] == asset
+    # 预览图不能拿去 AI 整理（也就不会被任务表引用、挡住 7 天清理）
+    refused = p.editor.post(p.s.path("/document-jobs"),
+                            json={"client_job_id": str(uuid4()), "name": "预览图", "asset_ids": [asset]})
+    assert error(refused, 404) == "RESOURCE_NOT_FOUND"
 
     def access(client, org=None):
         path = f"{PREFIX}/organizations/{org}/media/{asset}/access-url" if org else p.s.path(
@@ -266,3 +283,11 @@ def test_photos_carry_adjustments(p):
     assert adjusted["before"] == {"pan_deg": 100, "tilt_deg": -5, "zoom": 1}
     (view,) = data(p.editor.get(p.url("cameras")))["views"]
     assert view["view_id"] == str(new_view) and view["adjusted_at"] == adjusted["adjusted_at"]
+    assert adjusted["view_ids"] == [str(new_view)]
+    # 调整后改名（加一个不带方向的新版本）：“方向最后调整”和分隔线都还在
+    renamed = p.view(p.ptz, name="全景改名")["view_id"]
+    (view,) = data(p.editor.get(p.url("cameras")))["views"]
+    assert (view["view_id"], view["adjusted_at"]) == (renamed, adjusted["adjusted_at"])
+    page = data(p.editor.get(p.url("camera-photos"), params={"camera_id": p.ptz, "preset_no": 1}))
+    (adjusted,) = page["adjustments"]
+    assert adjusted["view_id"] == str(new_view) and adjusted["view_ids"] == [str(new_view), renamed]

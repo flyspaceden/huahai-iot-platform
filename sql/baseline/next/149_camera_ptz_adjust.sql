@@ -16,7 +16,7 @@
 --   farm.media_assets         upload_purpose 的 CHECK 加 'CAMERA_PREVIEW'（原有值逐字保留）。
 --   farm.cameras              下发账号属主可读 camera_id、organization_id、gateway_id、slot_no、status 五列（相机编号、核对盒子）。
 --   iot.sensor_control_state / iot.sensor_control_hello_events  huahai_farm_iot_read_owner 补读几列（132 已给 last_hello_at），
---                             用来判断盒子在不在线、程序支不支持调球机。
+--                             用来判断盒子在不在线、程序支不支持调球机；hello 表加索引 (gateway_id, received_at DESC)。
 --
 --   新函数（SECURITY DEFINER，search_path pg_catalog，出错 HUAI_REASON:<码>）：
 --     farm.camera_ptz_box_state                 属主 huahai_farm_iot_read_owner，给 huahai_farm_runtime
@@ -43,6 +43,10 @@ CREATE TEMP TABLE _m149_contract ON COMMIT DROP AS
 -- 前置检查
 DO $$
 BEGIN
+  -- 新表强制行级安全，存预置位、清理预览图这些属主 huahai_owner 的函数要看全所有公司的行
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'huahai_owner' AND (rolsuper OR rolbypassrls)) THEN
+    RAISE EXCEPTION '149 被拒绝：huahai_owner 必须是超级用户或带 BYPASSRLS' USING ERRCODE = '55000';
+  END IF;
   IF to_regclass('farm.cameras') IS NULL OR to_regclass('farm.camera_views') IS NULL THEN
     RAISE EXCEPTION '149 被拒绝：120 尚未执行（farm.cameras / camera_views 不存在）' USING ERRCODE = '55000';
   END IF;
@@ -232,8 +236,13 @@ CREATE POLICY ptz_dispatch_read ON farm.cameras FOR SELECT TO huahai_config_disp
 
 -- 盒子在不在线、支不支持调球机（132 已给 gateway_id、last_hello_at 和 sensor_control_state 的策略）
 GRANT SELECT (control_epoch, current_boot_nonce, boot_id) ON iot.sensor_control_state TO huahai_farm_iot_read_owner;
-GRANT SELECT (gateway_id, control_epoch, boot_nonce, boot_id, capabilities)
+GRANT SELECT (gateway_id, control_epoch, boot_nonce, boot_id, capabilities, received_at)
   ON iot.sensor_control_hello_events TO huahai_farm_iot_read_owner;
+-- hello 表只增不清（线上十几万行），每次读摄像头区块、每条指令都要查当前启动轮次的 hello：
+-- 按盒子、新的在前建索引，只看这台盒子最新的几行。表还在长，十几万行建索引一两秒，期间 hello 写入会等一下。
+-- 历史合同只核对函数、触发器和登记表的权限，不核对索引，这张表也不在登记里。
+CREATE INDEX IF NOT EXISTS sensor_control_hello_events_gateway_received_idx
+  ON iot.sensor_control_hello_events (gateway_id, received_at DESC);
 DROP POLICY IF EXISTS farm_ptz_capability_read ON iot.sensor_control_hello_events;
 CREATE POLICY farm_ptz_capability_read ON iot.sensor_control_hello_events
   FOR SELECT TO huahai_farm_iot_read_owner USING (true);
@@ -274,11 +283,16 @@ BEGIN
   SELECT c.control_epoch, c.current_boot_nonce, c.boot_id, c.last_hello_at INTO st
   FROM iot.sensor_control_state c WHERE c.gateway_id = p_gateway;
   IF NOT FOUND OR st.last_hello_at <= clock_timestamp() - interval '90 seconds' THEN RETURN 'OFFLINE'; END IF;
-  -- 和下发的条件一样：当前启动轮次的 hello 里声明过这项能力
-  IF EXISTS (SELECT 1 FROM iot.sensor_control_hello_events h
-             WHERE h.gateway_id = p_gateway AND h.control_epoch = st.control_epoch
-               AND h.boot_nonce = st.current_boot_nonce AND h.boot_id = st.boot_id
-               AND h.capabilities -> 'camera_ptz_v1' = 'true'::jsonb) THEN
+  -- 和下发的条件一样：当前启动轮次最新一条 hello 声明了这项能力。
+  -- 只看这台盒子最新的 20 条（走索引；hello 写事件和改启动轮次在同一事务，当前轮次的总在最前面），
+  -- 同一时刻的几条（同一事务里）有一条声明了就算
+  IF (SELECT h.capabilities -> 'camera_ptz_v1' FROM (
+        SELECT e.control_epoch, e.boot_nonce, e.boot_id, e.capabilities, e.received_at
+        FROM iot.sensor_control_hello_events e WHERE e.gateway_id = p_gateway
+        ORDER BY e.received_at DESC LIMIT 20) h
+      WHERE h.control_epoch = st.control_epoch AND h.boot_nonce = st.current_boot_nonce AND h.boot_id = st.boot_id
+      ORDER BY h.received_at DESC, h.capabilities -> 'camera_ptz_v1' = 'true'::jsonb DESC NULLS LAST
+      LIMIT 1) = 'true'::jsonb THEN
     RETURN 'READY';
   END IF;
   RETURN 'UNSUPPORTED';
@@ -307,13 +321,22 @@ BEGIN
     RAISE LOG 'HUAI_CONTROL_DROP reason=SAVE_VIEW_MISSING gateway_id=%', cmd.gateway_id;
     RETURN NULL;
   END IF;
-  -- 调整前：同一台相机、同一预置位、同一个人，这条 SAVE 之前 30 分钟内最近一条成功的 GOTO
-  SELECT g.pan_deg, g.tilt_deg, g.zoom INTO before_row FROM farm.camera_ptz_commands g
-  WHERE g.organization_id = cmd.organization_id AND g.camera_id = cmd.camera_id AND g.preset_no = cmd.preset_no
-    AND g.requested_by = cmd.requested_by AND g.action = 'GOTO' AND g.status = 'OK'
-    AND g.completed_at <= cmd.created_at AND g.completed_at > cmd.created_at - interval '30 minutes'
-  ORDER BY g.completed_at DESC LIMIT 1;
+  -- 调整前：先取这台相机这个预置位上一次存下的位置（同一次调整里存第二次，调整前就是第一次存的）；
+  -- 从没存过的，取同一个人这条 SAVE 之前 30 分钟内最近一条成功的 GOTO
+  SELECT v.ptz_pan_deg AS pan_deg, v.ptz_tilt_deg AS tilt_deg, v.ptz_zoom AS zoom INTO before_row
+  FROM farm.camera_views v
+  WHERE v.organization_id = cmd.organization_id AND v.camera_id = cmd.camera_id AND v.preset_no = cmd.preset_no
+    AND v.ptz_command_id IS NOT NULL
+  ORDER BY v.created_at DESC, v.view_id DESC LIMIT 1;
   had_before := FOUND;
+  IF NOT had_before THEN
+    SELECT g.pan_deg, g.tilt_deg, g.zoom INTO before_row FROM farm.camera_ptz_commands g
+    WHERE g.organization_id = cmd.organization_id AND g.camera_id = cmd.camera_id AND g.preset_no = cmd.preset_no
+      AND g.requested_by = cmd.requested_by AND g.action = 'GOTO' AND g.status = 'OK'
+      AND g.completed_at <= cmd.created_at AND g.completed_at > cmd.created_at - interval '30 minutes'
+    ORDER BY g.completed_at DESC LIMIT 1;
+    had_before := FOUND;
+  END IF;
   INSERT INTO farm.camera_views(organization_id, camera_id, preset_no, unit_id, purpose, sample_tree_id, name, active,
                                 created_by, ptz_pan_deg, ptz_tilt_deg, ptz_zoom, ptz_before, ptz_command_id)
   VALUES (cur.organization_id, cur.camera_id, cur.preset_no, cur.unit_id, cur.purpose, cur.sample_tree_id, cur.name,
@@ -345,10 +368,13 @@ BEGIN
     WHERE c.status = 'PENDING' AND c.expires_at > clock_timestamp()
       AND s.current_boot_nonce IS NOT NULL
       AND s.last_hello_at > clock_timestamp() - interval '90 seconds'
-      AND EXISTS (SELECT 1 FROM iot.sensor_control_hello_events h
-        WHERE h.gateway_id = c.gateway_id AND h.control_epoch = s.control_epoch
-          AND h.boot_nonce = s.current_boot_nonce AND h.boot_id = s.boot_id
-          AND h.capabilities -> 'camera_ptz_v1' = 'true'::jsonb)
+      AND (SELECT h.capabilities -> 'camera_ptz_v1' FROM (   -- 和 camera_ptz_box_state 同一个写法
+            SELECT e.control_epoch, e.boot_nonce, e.boot_id, e.capabilities, e.received_at
+            FROM iot.sensor_control_hello_events e WHERE e.gateway_id = c.gateway_id
+            ORDER BY e.received_at DESC LIMIT 20) h
+          WHERE h.control_epoch = s.control_epoch AND h.boot_nonce = s.current_boot_nonce AND h.boot_id = s.boot_id
+          ORDER BY h.received_at DESC, h.capabilities -> 'camera_ptz_v1' = 'true'::jsonb DESC NULLS LAST
+          LIMIT 1) = 'true'::jsonb
     ORDER BY c.created_at, c.request_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL; END IF;
   SELECT g.node_id INTO node FROM iot.gateways g WHERE g.gateway_id = job.gateway_id;
@@ -610,21 +636,30 @@ BEGIN
   UPDATE farm.media_assets a SET upload_state = 'FAILED' WHERE a.asset_id = asset;
 END $$;
 
--- 存满 7 天的预览图：删预览行和它的资产行（只删 CAMERA_PREVIEW），返回资产编号给收图服务删文件
+-- 存满 7 天的预览图：删预览行和它的资产行（只删 CAMERA_PREVIEW），返回资产编号给收图服务删文件。
+-- 一张一张删、各自一个保存点：资产行被别的表引用着的（接口已不让预览图进任务和记录，防的是漏网的）
+-- 跳过并记一笔日志，不连累同一批的其余几张；跳过的不占 p_limit 的名额。
 CREATE OR REPLACE FUNCTION farm.camera_preview_purge(p_limit integer) RETURNS uuid[]
     LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog' AS $$
-DECLARE gone uuid[];
+DECLARE
+  gone uuid[] := '{}';
+  doomed record;
 BEGIN
   IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
-  WITH doomed AS (
-    SELECT p.preview_id FROM farm.camera_ptz_previews p
+  FOR doomed IN
+    SELECT p.preview_id, p.asset_id FROM farm.camera_ptz_previews p
     WHERE p.captured_at < clock_timestamp() - interval '7 days'
-    ORDER BY p.captured_at LIMIT p_limit FOR UPDATE SKIP LOCKED
-  ), removed AS (
-    DELETE FROM farm.camera_ptz_previews p USING doomed d WHERE p.preview_id = d.preview_id RETURNING p.asset_id
-  )
-  SELECT coalesce(array_agg(asset_id), '{}') INTO gone FROM removed;
-  DELETE FROM farm.media_assets a WHERE a.asset_id = ANY (gone) AND a.upload_purpose = 'CAMERA_PREVIEW';
+    ORDER BY p.captured_at FOR UPDATE SKIP LOCKED
+  LOOP
+    EXIT WHEN cardinality(gone) >= p_limit;
+    BEGIN
+      DELETE FROM farm.camera_ptz_previews p WHERE p.preview_id = doomed.preview_id;
+      DELETE FROM farm.media_assets a WHERE a.asset_id = doomed.asset_id AND a.upload_purpose = 'CAMERA_PREVIEW';
+      gone := gone || doomed.asset_id;
+    EXCEPTION WHEN foreign_key_violation THEN
+      RAISE LOG 'HUAI_CAMERA_PREVIEW_PURGE_SKIPPED preview_id=% reason=REFERENCED', doomed.preview_id;
+    END;
+  END LOOP;
   RETURN gone;
 END $$;
 
