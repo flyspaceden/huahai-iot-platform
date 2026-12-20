@@ -88,6 +88,8 @@
 @media (max-width:1100px){
   .screens-shell .sf-grid{grid-template-columns:1fr}
   .screens-shell .sf-column{overflow:visible}
+  /* 单列时地图、预警高度随内容（与塘口画面同一做法）；不加这条，上面 flex:1 1 0 的规则优先级更高，两块会被压扁截掉 */
+  .screens-shell .command-single-viewport .sf-column>.command-map-panel,.screens-shell .command-single-viewport .sf-column>.command-alert-overview{flex:none;min-height:0}
   .screens-shell .sf-tiles--four{grid-template-columns:repeat(2,minmax(0,1fr))}
   .screens-shell .sf-tiles--weather{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
