@@ -290,7 +290,7 @@ def check_card(hw):
         else:
             print("  slot " + str(hw.SD_SLOT) + "：" + detail)
             if detail.startswith("建 SDCard"):
-                missing = "没检测到卡（建 SDCard 出错多半是没插卡）。"
+                missing = "没检测到卡（建 SDCard 出错多半是没插卡）。装了正式程序的话，先按复位键再跑。"
                 print("  " + missing)
     if code != "OK":
         if TRY_OTHER_SLOTS and try_other_slots(machine, hw) is not None:
