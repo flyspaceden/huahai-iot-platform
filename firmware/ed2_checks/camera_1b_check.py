@@ -246,6 +246,10 @@ def raw_mount_error(machine, hw):
 
 
 def try_other_slots(machine, hw):
+    try:  # noqa: SIM105 - 盒子上没有 contextlib
+        hw._drop_card()  # 先放掉挂卡时建的 slot 0 卡对象，不然建别的 slot 也会报 -259
+    except Exception:
+        pass  # 没建过（建 SDCard 就出错了）或旧版 camera_hw 没有这个函数
     for slot in (0, 1):
         if slot == hw.SD_SLOT:
             continue
@@ -253,7 +257,11 @@ def try_other_slots(machine, hw):
             card = machine.SDCard(slot=slot)
             os.mount(card, hw.SD_MOUNT)
         except Exception as error:
-            print("  slot " + str(slot) + "：挂不上（" + why(error) + "）")
+            text = why(error)
+            if "-259" in text:
+                text += "；-259 可能只是主控被 slot 0 占着（正式程序或上次运行建的卡对象还没放），"
+                text += "不代表这个 slot 没卡，先按复位键再跑"
+            print("  slot " + str(slot) + "：挂不上（" + text + "）")
             continue
         print("  slot " + str(slot) + "：挂上了。正式程序用的是 slot " + str(hw.SD_SLOT)
               + "，要把 camera_hw.py 的 SD_SLOT 改成 " + str(slot))

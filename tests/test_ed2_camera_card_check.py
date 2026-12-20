@@ -56,3 +56,13 @@ def test_card_missing_hint_mentions_reset_after_formal_program(monkeypatch, caps
     item, ok, text = check.RESULTS[-1]
     assert ok is False and "没检测到卡" in text and "装了正式程序的话，先按复位键再跑" in text
 
+
+
+def test_other_slots_release_card_first_and_explain_259(capsys):
+    check = load_check()
+    machine = Machine()
+    hw = Hw(machine)
+    assert check.try_other_slots(machine, hw) is None
+    assert hw.events == [("drop", [])]  # 先释放，再去建 slot 1
+    assert machine.made == [1]
+    assert "-259 可能只是主控被 slot 0 占着" in capsys.readouterr().out
