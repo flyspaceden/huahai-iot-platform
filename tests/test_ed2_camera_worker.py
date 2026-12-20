@@ -785,3 +785,13 @@ def test_keep_wifi_clash_alone_ends_round(orchard, monkeypatch):
     reported = failures_of(orchard.platform, ROUND_9)
     assert reported and all(r[2] == "UNREACHABLE" for r in reported)
     assert worker.phase == worker_module.IDLE and worker.status()["last_error"] == "LAN_SUBNET_CLASH"
+
+
+def test_settings_trailing_blanks_accepted_and_change_version():
+    """后台每次写设置都在末尾加不同的空格/制表符：盒子照样认，设置版本跟着变（认证锁能解）。"""
+    body = json.dumps({"schema": "HH-CAMERA-SETTINGS-v1", "user": "admin", "password": PASSWORD,
+                       "lan_address": "192.168.50.100", "dome_relay": False, "preset_wait_s": 8})
+    first = worker_module.load_settings(body + " \t" * 16 + "\n")
+    second = worker_module.load_settings(body + "\t " * 16 + "\n")
+    assert first["password"] == second["password"] == PASSWORD
+    assert first["version"] != second["version"]

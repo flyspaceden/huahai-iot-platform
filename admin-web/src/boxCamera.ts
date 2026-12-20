@@ -29,11 +29,22 @@ export function cameraProblem(s: CameraSettings): string | null {
   return null
 }
 
-/** 约定 A 的设置文件；球机一直通电时不写 relay_do、dome_boot_s。 */
+/** 末尾 32 个随机的空格或制表符再加换行：JSON 不管空白，盒子照样认。 */
+function trailingBlanks(): string {
+  const bits = crypto.getRandomValues(new Uint32Array(1))[0]
+  let out = ''
+  for (let i = 0; i < 32; i++) out += (bits >>> i) & 1 ? '\t' : ' '
+  return out + '\n'
+}
+
+/**
+ * 约定 A 的设置文件；球机一直通电时不写 relay_do、dome_boot_s。
+ * 每次写出的字节都不同（末尾空白随机）：盒子按文件字节算设置版本，同一个密码再写一次也能解开认证锁。
+ */
 export function cameraFile(s: CameraSettings): string {
   return JSON.stringify({
     schema: CAMERA_SCHEMA, user: s.user, password: s.password, lan_address: s.lanAddress, dome_relay: s.domeRelay,
     ...(s.domeRelay ? { relay_do: s.relayDo, dome_boot_s: s.domeBootS } : {}),
     preset_wait_s: s.presetWaitS,
-  })
+  }) + trailingBlanks()
 }

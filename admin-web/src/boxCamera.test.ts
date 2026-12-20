@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cameraFile, cameraProblem, CameraRejected, DEFAULT_CAMERA, type CameraSettings } from './boxCamera'
@@ -33,8 +34,28 @@ it('规则：密码 8–32 位可见英文字符、网口地址、开机等待�
 it('设置文件照约定 A：球机一直通电时不写继电器两项', () => {
   expect(DEFAULT_CAMERA).toEqual({ user: 'admin', password: '', lanAddress: '192.168.50.100', domeRelay: false, relayDo: 1, domeBootS: 90, presetWaitS: 8 })
   const s = { ...DEFAULT_CAMERA, password: PASSWORD }
-  expect(cameraFile(s)).toBe(`{"schema":"HH-CAMERA-SETTINGS-v1","user":"admin","password":${JSON.stringify(PASSWORD)},"lan_address":"192.168.50.100","dome_relay":false,"preset_wait_s":8}`)
-  expect(cameraFile({ ...s, domeRelay: true, relayDo: 2, domeBootS: 120 })).toBe(`{"schema":"HH-CAMERA-SETTINGS-v1","user":"admin","password":${JSON.stringify(PASSWORD)},"lan_address":"192.168.50.100","dome_relay":true,"relay_do":2,"dome_boot_s":120,"preset_wait_s":8}`)
+  expect(cameraFile(s)).toMatch(/\}[ \t]{32}\n$/)
+  expect(cameraFile(s).trimEnd()).toBe(`{"schema":"HH-CAMERA-SETTINGS-v1","user":"admin","password":${JSON.stringify(PASSWORD)},"lan_address":"192.168.50.100","dome_relay":false,"preset_wait_s":8}`)
+  expect(cameraFile({ ...s, domeRelay: true, relayDo: 2, domeBootS: 120 }).trimEnd()).toBe(`{"schema":"HH-CAMERA-SETTINGS-v1","user":"admin","password":${JSON.stringify(PASSWORD)},"lan_address":"192.168.50.100","dome_relay":true,"relay_do":2,"dome_boot_s":120,"preset_wait_s":8}`)
+})
+
+it('同样的设置写两次文件也不一样：盒子算出的设置版本变了，认证锁能解；两份盒子都认', () => {
+  const s = { ...DEFAULT_CAMERA, password: PASSWORD }
+  const first = cameraFile(s), second = cameraFile(s)
+  expect(first).not.toBe(second)
+  expect(first.trimEnd()).toBe(second.trimEnd())
+  // 用盒子固件自己的 load_settings 解析，打印设置版本（文件字节的 sha256 前 16 位）
+  const script = [
+    'import importlib.util, json, sys',
+    "sys.path.insert(0, '../firmware/ed1_v2')",
+    "spec = importlib.util.spec_from_file_location('camera_worker_vitest', '../firmware/ed1_v2/camera_worker.py')",
+    'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+    'files = json.loads(sys.stdin.read())',
+    'print(json.dumps([m.load_settings(f.encode())["version"] for f in files]))',
+  ].join('\n')
+  const versions = JSON.parse(execFileSync('python3', ['-c', script], { input: JSON.stringify([first, second]) }).toString()) as string[]
+  expect(versions).toHaveLength(2)
+  expect(versions[0]).not.toBe(versions[1])
 })
 
 it('输入不对时一个字也不往盒子写', async () => {
