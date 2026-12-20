@@ -55,7 +55,7 @@
 **仓库里**
 
 - ED2 的包今天 140,103 字节，上限 262,144（数据库 `130_gateway_hardware_models.sql` 的 `max_package_bytes`、`app_slots.py:32`、`build_ed1_v2_bundle.py:37` 三处都是这个值）。**包上限已经定了**，第一台 ED2 已于 12-15 装机，不用再放宽。相机模块估计压缩后 20–30KB，放得下。ED1 的包 130,940，只剩 132 字节。
-- （2026-12-19 本期做完后实测）ED1 的包 130,948 / 131,072 字节，只剩 124；ED2 的包 187,276 / 262,144 字节。
+- （2026-12-20 合并前实测）ED1 的包 130,948 / 131,072 字节，只剩 124；ED2 的包 190,454 / 262,144 字节。
 - ED2 专用文件靠 `build_ed1_v2_bundle.py:35` 的 `MODEL_FILES` 只打进 ED2 的包；`main.py:151-169` 的 `_clear_slot_module_cache` 列着要清的模块名。`main.py` 是根目录文件，**不随远程升级更新**；列表里没有新模块名时只是同一次开机里换程序槽可能读到旧模块，首次装不受影响。
 - 盒子主循环 `Application.step()`（`application.py:1597`）每圈先 `scheduler.step(now)` 再联网，`run()` 每圈睡 100 毫秒。ED2 的 `scheduler` 就是 `multi_bus.SerialGroup`（`application.py:1896-1904`），构造时 `runtime` 已经建好。
 - `network_runtime.Runtime` 有 `config`、`node_id`、`wlan`、`network_connected`、`last_sync_ms`、`sync_due_ms`、`ca_file`、`clock`；`VerifiedContext(ca_file=…).wrap_socket(raw, HTTPS_HOST)` 返回带 `read_exact`、`write_all`、`close` 的流，校验证书和域名。现有的 `FixedHTTPSDownloadTransport` 只会 GET、要求有 Content-Length，不能直接用来传照片。
