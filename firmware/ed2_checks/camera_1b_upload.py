@@ -464,6 +464,11 @@ _classify = None  # camera_uplink.classify，run_session 里填上
 # ---- 内部闪存上的照片目录 ----
 
 
+def flash_needed(views):
+    """开跑前要的闪存：和每张开拍前的检查（PHOTO_CAP + FLASH_RESERVE）同一个口径，再加这一轮每张一般占的。"""
+    return PHOTO_CAP + FLASH_RESERVE + views * PHOTO_ROOM
+
+
 def flash_free(os_module, path="/"):
     info = os_module.statvfs(path)
     return info[0] * info[4]
@@ -574,7 +579,7 @@ def drive(cam, worker, runtime, recorder, os_module, limit_ms, resync, hour):
             views = _count_views(cam.plan)
             if not views:
                 return "NO_VIEWS"
-            if flash_free(os_module) < views * PHOTO_ROOM + FLASH_RESERVE:
+            if flash_free(os_module) < flash_needed(views):
                 return "NO_SPACE_FOR_VIEWS"
         if cam.phase != worker.IDLE or cam.state.get("round_done"):
             started = True  # 一轮在拍，或已拍完（开跑前清掉了 round_done）
@@ -760,8 +765,10 @@ def _report(ended, cam, worker, recorder, store, sockets, os_module, summary):
         print(ADMIN_STEPS)
         return
     if ended == "NO_SPACE_FOR_VIEWS":
-        note("内部闪存", False, "视角太多、闪存放不下这一轮（按每张 %d KB 算）：先少加几个视角"
-             % (PHOTO_ROOM // 1024))
+        need = flash_needed(_count_views(cam.plan))
+        note("内部闪存", False, "闪存放不下这一轮：要 %s KB（单张最大 %s KB + 留给盒子 %s KB"
+             " + 每个视角 %d KB）；先少加几个视角，或在 Thonny 里删掉不用的文件" % (
+                 num(need // 1024), num(PHOTO_CAP // 1024), num(FLASH_RESERVE // 1024), PHOTO_ROOM // 1024))
         return
     round_at = cam.state.get("round_at")
     print("  这一轮：%s" % round_at)

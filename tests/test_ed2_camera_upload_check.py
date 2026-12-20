@@ -259,3 +259,11 @@ def test_crossing_the_hour_uploads_only_one_round(tmp_path):
     assert sorted((item["camera_no"], item["round_at"]) for item in site.platform.received) == [
         (1, ROUND_14), (2, ROUND_14)]
     assert site.shots == 2
+
+
+def test_flash_for_views_uses_same_measure_as_each_photo(tmp_path, capsys):
+    """开跑前按“一张最大 + 留给盒子的 + 每个视角一般大小”算：够开跑但放不下这一轮就不拍。"""
+    site = Site(tmp_path, plan_of(BULLET_PLAN), free_kb=1800)  # 过了 1,500 KB 的门槛
+    summary = site.run()
+    assert summary["ended"] == "NO_SPACE_FOR_VIEWS"
+    assert site.shots == 0 and site.platform.received == []
