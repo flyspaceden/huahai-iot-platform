@@ -26,7 +26,9 @@ import time
 
 MIN_FLASH = 1500 * 1024  # 内部闪存剩余少于这个就不跑：闪存里还有盒子的设置和读数队列
 FLASH_RESERVE = 512 * 1024  # 拍照时至少给盒子留这么多
-PHOTO_ROOM = 300 * 1024  # 按每张最多占这么多算够不够
+PHOTO_ROOM = 300 * 1024  # 按每张一般占这么多算一轮够不够
+PHOTO_CAP = 1000 * 1000  # 本次 F5 里单张最大字节数（正式程序是 3MB）；超了这张不传
+RESYNC_EVERY_MS = 60000  # 重新对时最多每分钟一次（每次最长卡 30 秒）
 PLAN_WAIT_MS = 30000  # 这么久还没取到清单就停
 START_WAIT_MS = 20000  # 取到清单后这么久还没开拍就停
 LOOP_MS = 100  # 和正式程序主循环一样每圈睡 100 毫秒
@@ -37,8 +39,9 @@ ADMIN_STEPS = (
     "    1. 在这台盒子所在的基地里另建一块测试地块（类型是地块；视角只能对着和相机同一基地的地块）\n"
     "    2. “相机”里登记相机：盒子选这台、相机编号、类型（枪机/球机）、型号、局域网地址（192.168.50.x）\n"
     "    3. “视角”里给每台要拍的相机加一个视角（全景，名称随便）；球机要填预置位，球机里没存预置位就先不加\n"
-    "    4. “拍照计划”：几点拍、交给 AI 的轮次（联调不靠它，见报告）\n"
-    "  设好以后再按 F5。"
+    "    4. “拍照计划”：几点拍勾测试的那个小时即可（平台收图不看它）；交给 AI 的轮次一个都不选\n"
+    "  照片要在相机登记之后拍（否则平台回 UNKNOWN_CAMERA）；视角最好在测试那个整点之前加好\n"
+    "  （否则这一轮“应到 0 张”，照片照收，但“今天各轮次”里不显示）。相机、视角都设好后再按 F5。"
 )
 
 
@@ -120,6 +123,11 @@ def find_slot(cfg):
                 path = root + "/apps/" + name
                 break
     return path
+
+
+def find_slot_any(cfg):
+    root = getattr(cfg, "APP_ROOT", "/ed1").rstrip("/")
+    return any(exists(root + "/apps/" + name + "/application.py") for name in ("A", "B", "candidate"))
 
 
 CAMERA_MODULES = ("camera_hw", "camera_dahua", "camera_store", "camera_uplink", "camera_worker")
@@ -442,7 +450,9 @@ def advice(status, reason):
 
 def refusal_text(status, reason, code):
     if not status:
-        return "没连上平台（" + str(code or "网络错误") + "）：查 WiFi，照片留着下次补传"
+        if code in (None, "HTTP_CONNECTION_LOST", "HTTP_DNS_FAILED", "HTTP_TIMEOUT"):
+            return "没连上平台（" + str(code or "网络错误") + "）：查 WiFi，照片留着下次补传"
+        return "盒子或平台的回答不对（" + str(code) + "）：把输出发回来"
     from_box = ACTIONS.get(_classify(status, reason) if _classify is not None else "LATER", "")
     return "HTTP %d，原因码 %s（%s）；盒子怎么办：%s" % (
         status, reason or "没有", advice(status, reason), from_box)
@@ -467,6 +477,8 @@ def make_store(store_module, root, os_module):
     plain_begin = store.begin_photo
 
     def begin_photo():
+        if flash_free(os_module) < PHOTO_CAP + FLASH_RESERVE:  # 不让一张照片把闪存写满
+            raise store_module._card_error("CARD_FULL")
         writer = plain_begin()
         plain_commit = writer.commit
 
@@ -541,12 +553,15 @@ def drive(cam, worker, runtime, recorder, os_module, limit_ms, resync, hour):
     begin = clock.ticks_ms()
     plan_at = None
     started = False
+    resynced = None
     while True:
         now = clock.ticks_ms()
         if clock.ticks_diff(now, begin) >= limit_ms:
             return "TIME"
         due = runtime.sync_due_ms
-        if resync is not None and due is not None and clock.ticks_diff(now, due) >= 0:
+        if (resync is not None and due is not None and clock.ticks_diff(now, due) >= 0
+                and (resynced is None or clock.ticks_diff(now, resynced) >= RESYNC_EVERY_MS)):
+            resynced = now
             resync()  # 平台说签名过期时 worker 会把对时提前
         cam.step()
         if plan_at is None and recorder.plan_state is not None:
@@ -609,7 +624,9 @@ def _view_report(cam, worker, recorder, store, sockets, round_at):
                 text += "（已报给平台）"
             print("  %s：%s" % (label, text))
         else:
-            print("  %s：没拍（这一轮没轮到它，或跨了整点）" % label)
+            big = cam.last_error == "PHOTO_TOO_LARGE"
+            print("  %s：没拍到（%s）" % (label, "照片超过 %d 字节，这次不传" % PHOTO_CAP if big
+                                       else "这一轮没轮到它，或跨了整点"))
     return shot_count, sent_count, len(targets)
 
 
@@ -635,12 +652,24 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
     wall = worker.WallClock(runtime, clock)
     store = make_store(store_module, root, os_module)
     plan_path = root + "/plan.json"
-    saved = (worker.LAST_MINUTE, worker.due_round, store_module.KEEP_FREE, store_module.MIN_FREE)
+    dahua = sys.modules.get("camera_dahua")
+    saved = (worker.LAST_MINUTE, worker.due_round, store_module.KEEP_FREE, store_module.MIN_FREE,
+             getattr(dahua, "MAX_BYTES", None))
     original_due = worker.due_round
+    first = [None]  # 这次 F5 拍的那一轮
 
     def due_now(beijing_now, capture_hours, state):
-        # 只在这次 F5 的模块里：当前这个小时也算到点、整个小时都能拍
-        return original_due(beijing_now, list(capture_hours) + [beijing_now[3]], state)
+        # 只在这次 F5 的模块里：开跑那个小时立刻算到点、整个小时都能拍；一次 F5 只拍一轮，
+        # 跨过整点后哪怕新小时在“几点拍”里也不再开第二轮
+        if first[0] is not None:
+            return None
+        round_at = original_due(beijing_now, list(capture_hours) + [start_hour[0]], state)
+        if round_at is not None and int(round_at[11:13]) == start_hour[0]:
+            first[0] = round_at
+            return round_at
+        return None
+
+    start_hour = [None]
 
     cam = None
     summary = {"ended": None}
@@ -649,6 +678,7 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
         store.recover()
         state = store.load_state()
         today = worker.beijing(wall.now_ms() // 1000)
+        start_hour[0] = today[3]
         # 每次 F5 都重拍这个小时；认证锁和还没报给平台的“没拍到”留着。今天已算对过相机时间，不给相机对时
         state.update({"round_at": None, "done_targets": [], "round_done": None,
                       "clock_set_day": "%04d%02d%02d" % today[:3]})
@@ -664,6 +694,8 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
         worker.due_round = due_now
         store_module.KEEP_FREE = FLASH_RESERVE
         store_module.MIN_FREE = FLASH_RESERVE
+        if dahua is not None:
+            dahua.MAX_BYTES = PHOTO_CAP
         _classify = worker.classify
         recorder = Recorder(parts["uplink"], worker.Refused, worker.classify)
         sockets = StatusSocket(parts.get("socket"))
@@ -676,7 +708,7 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
         title("4. 正式程序拍一轮、传平台（最多 %d 分钟）" % (limit_ms // 60000))
         hour = today[3]
         if today[4] >= 54:
-            print("  现在 %d:%02d，快到整点：跨了整点这一轮就停，可能只拍一半；"
+            print("  现在 %d:%02d，快到整点：跨了整点这一轮就停，可能只拍一半（一次 F5 只拍一轮）；"
                   "建议过了整点再按 F5" % (hour, today[4]))
         ended = drive(cam, worker, runtime, recorder, os_module, limit_ms, resync, hour)
         summary["ended"] = ended
@@ -692,7 +724,9 @@ def run_session(worker, store_module, runtime, settings, parts, os_module=os, ro
                     cam._give_up_round()  # 删写了一半的照片
             except Exception:  # noqa: S110 - 收尾出错不能盖住上面的结果
                 pass
-        worker.LAST_MINUTE, worker.due_round, store_module.KEEP_FREE, store_module.MIN_FREE = saved
+        worker.LAST_MINUTE, worker.due_round, store_module.KEEP_FREE, store_module.MIN_FREE = saved[:4]
+        if dahua is not None:
+            dahua.MAX_BYTES = saved[4]
         try:
             removed, kept = cleanup(store, os_module)
             summary["removed"], summary["kept"] = removed, kept
@@ -760,10 +794,21 @@ def _report(ended, cam, worker, recorder, store, sockets, os_module, summary):
 def main_upload():
     print("果园摄像头 第 1B 期 上传联调（不用 TF 卡，连正式平台，不显示密码和钥匙）")
     title("0. 程序和设置")
+    if not (UPLOAD_ROOT[:1] == "/" and UPLOAD_ROOT.count("/") == 1 and len(UPLOAD_ROOT) > 1
+            and UPLOAD_ROOT not in ("/ed1", "/sd", "/camtest")):
+        note("开关", False, "UPLOAD_ROOT 要是根目录下一个专用文件夹，例如 /camup")
+        return
     cfg = device_config()
+    if cfg is None:
+        note("盒子身份", False, "盒子上没有 device_config.py：这台盒子还没装好，不能连平台")
+        return
     path = find_slot(cfg)
     if path is None:
-        note("程序槽", False, "没找到程序槽：在顶部 APP_SLOT 填 A / B")
+        if not MODULE_DIR and find_slot_any(cfg):
+            note("相机文件", False, "程序槽里没有相机文件（现场是 2.2.0-ed2）："
+                 "把顶部 MODULE_DIR 改回 \"/camtest\"")
+        else:
+            note("程序槽", False, "没找到程序槽：在顶部 APP_SLOT 填 A / B")
         return
     if MODULE_DIR and not exists(MODULE_DIR + "/camera_worker.py"):
         note("相机文件", False, MODULE_DIR + " 里没有 camera_worker.py："
@@ -775,8 +820,14 @@ def main_upload():
         note("程序槽", False, (MODULE_DIR or path) + " 里的相机模块导入出错：" + why(error))
         return
     note("程序槽", True, path + ("；相机文件来自 " + MODULE_DIR if MODULE_DIR else ""))
+    fresh = (hasattr(worker, "_real_parts") and hasattr(worker, "SUBNET_CHECK_MS")
+             and hasattr(hw, "card_object"))
+    if not fresh:
+        note("相机文件", False, (MODULE_DIR or path) + " 里的相机文件是旧版："
+             "重新复制仓库 firmware/ed1_v2/ 的 5 个相机文件")
+        return
     settings = read_settings(worker)
-    if settings is None or cfg is None or not check_identity(cfg):
+    if settings is None or not check_identity(cfg):
         return
     runtime = connect(cfg, worker)
     if runtime is None:

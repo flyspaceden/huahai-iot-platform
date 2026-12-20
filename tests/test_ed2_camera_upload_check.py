@@ -121,6 +121,9 @@ class Put:
         data = b""
         while len(data) < self.size:
             data += read_chunk(min(4096, self.size - len(data)))
+        if self.platform.later_puts > 0:
+            self.platform.later_puts -= 1
+            return (503, None)
         item = self.platform.uploads[self.upload_id]
         assert hashlib.sha256(data).hexdigest() == item["sha256"] and len(data) == item["byte_size"]
         self.platform.received.append(item)
@@ -131,6 +134,7 @@ class Platform:
     def __init__(self, plan, claim_refusal=None):
         self.plan_value = plan
         self.claim_refusal = claim_refusal
+        self.later_puts = 0
         self.plans = 0
         self.uploads = {}
         self.received = []
@@ -241,3 +245,17 @@ def test_low_flash_does_not_run(tmp_path, capsys):
     assert summary == {"ended": "NO_SPACE"}
     assert "少于 1,500 KB 就不跑" in capsys.readouterr().out
     assert site.platform.plans == 0 and not site.root.exists()
+
+
+def test_crossing_the_hour_uploads_only_one_round(tmp_path):
+    """14:59:58 开跑，第一张 PUT 回 503 退避 1 分钟拖过整点；15 点在“几点拍”里也不再开第二轮。"""
+    plan = plan_of(BULLET_PLAN)
+    plan["schedule"] = dict(SCHEDULE, capture_hours=[7, 9, 15])
+    site = Site(tmp_path, plan)
+    site.clock.ms = (49 * 60 + 58) * 1000  # 14:10:00 + 49 分 58 秒 = 14:59:58
+    site.platform.later_puts = 1
+    summary = site.run()
+    assert summary["ended"] == "DONE"
+    assert sorted((item["camera_no"], item["round_at"]) for item in site.platform.received) == [
+        (1, ROUND_14), (2, ROUND_14)]
+    assert site.shots == 2
