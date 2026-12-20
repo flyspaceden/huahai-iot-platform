@@ -5441,3 +5441,125 @@ nginx -T 2>/dev/null | grep -n 'Content-Security-Policy'
 2. 要撤数据库时再执行 `sql/baseline/next/rollback/148_insurer_camera_access_down.sql`（单个事务，可重复执行）：先把各授权里的 `CAMERA` 去掉（不改授权版本号），再改回 CHECK，删掉总开关和修改记录两张表，恢复 6 个函数在 148 之前的定义。**总开关状态和修改记录会随表删掉**（审计日志 `iot.audit_logs` 保留），之后要重新开就得重新一家家开。之后有更晚的函数引用这两张表时脚本会拒绝，先退那些。
 
 已知：`sql/ops/delete_insurer_test_data.sql` 还不会删这两张新表。开过总开关的测试保险公司用它删会被外键挡住，要先删 `farm.insurer_camera_access_events`、`farm.insurer_camera_access` 里这家的行（只追加的修改记录要不要删，删之前问用户）。
+
+## 30. 后台调果园球机（迁移 149，本机已验收，未上线）
+
+有权登记相机的人在基地页的摄像头里点“调整”，能让球机转到某个预置位、上下左右挪一步、拉近拉远，看预览图，满意了“存为预置位”。存好后视角加一个版本，照片历史里在新版本第一张前标“方向调整”。含迁移、新的设备指令和数据库授权，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 20 章开头定义的 `pgdb` / `pgdump`。
+设计 `docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_DESIGN_20261220.md`，计划 `docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_PLAN_20261220.md`，本机验收 `docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_ACCEPTANCE_20261220.md`。
+
+**顺序：备份 → 人工执行 149 → 两层 nginx 加农事 2 条、设备入口 2 个 → 后端（农事接口和收图服务）→ 网页 → 下发服务换到新代码、开开关。** 这些都做完，**盒子程序没换之前仍然调不了**：现在的盒子程序不认 `CAMERA_PTZ` 指令，hello 里也不报 `camera_ptz_v1`，后台球机视角旁的“调整”是灰的，旁边写“盒子程序还不支持调整”，不会下发。盒子程序要在白名单 `ALLOWED_KINDS` 加 `CAMERA_PTZ`、hello 声明 `camera_ptz_v1`，另有盒子计划，远程装新程序要用户另外批准。
+
+**发布脚本不会执行迁移**，参数照第 29 章：149 已在生产执行才能带 `--migrations-applied`，30.3 的 nginx 两层都加好才能带 `--nginx-done`，用户批准才能带 `--l2-approved`。
+
+```bash
+F="--migrations-applied --nginx-done --l2-approved"
+python3 scripts/release/deploy.py check $F                          # zsh 里写 ${=F}
+python3 scripts/release/deploy.py backend --name camera-ptz $F      # dry-run，看清改动；加 --yes 才执行
+python3 scripts/release/deploy.py web --name camera-ptz-web $F      # 同样先 dry-run，再加 --yes
+```
+
+**上线前先演练：** 用 30.1 的备份恢复临时库 `huahai_iot_restore_test`，依次执行 149、回退文件、再 149，三步都成功、契约不变，再删掉临时库，然后才动生产。
+
+### 30.1 迁移 149（在代码之前）
+
+`sql/baseline/next/149_camera_ptz_adjust.sql`，单个事务，可重复执行。依赖 120、121、132、147，缺哪个会拒绝并写明。
+
+- 新表 `farm.camera_ptz_commands`（一条指令一行，只增不删，本身就是审计记录）和 `farm.camera_ptz_previews`（预览图，同时是它的上传单），都强制行级安全；
+- `farm.camera_views` 加 5 个可空列（`ptz_` 开头），只有存预置位时插的新版本才写；
+- 文件用途 CHECK 加 `CAMERA_PREVIEW`，原有值不变；
+- 判断盒子能不能调、下发和收结果、收预览图、清理 7 天前预览图的函数，分别授权给运行账号、下发账号、收图账号；
+- 不改任何已有函数，不改历史契约登记的对象。
+
+执行前备份、记契约：
+
+```bash
+B=/root/backups/camera-ptz-$(date +%Y%m%d-%H%M%S); mkdir -p "$B"
+pgdump > "$B/huahai_iot-before-149.dump"
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 第一列必须是 t，记下第二列
+```
+
+执行（先在临时库试跑，用户同意后换成 `huahai_iot`）：
+
+```bash
+pgdb huahai_iot_restore_test < "$S/sql/baseline/next/149_camera_ptz_adjust.sql"
+```
+
+执行后核对：
+
+```bash
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和执行前完全相同
+pgdb huahai_iot -Atc "SELECT count(*) FROM farm.camera_ptz_commands"                       # 0
+pgdb huahai_iot -Atc "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='media_assets_upload_purpose_check'" | grep -c CAMERA_PREVIEW   # 1
+```
+
+**回退代码不会撤销 149**，要撤见 30.6。
+
+### 30.2 下发开关 `HUAI_CAMERA_PTZ_ENABLED`
+
+- 在下发服务 `huahai-config-dispatch` 的环境文件 `/etc/huahai-sensor-config/control.env`（示例 `deploy/sensor-config/control.env.example`）。**默认关**：不写或写 `false` 时，下发服务不发调球机指令，也不处理盒子的调球机回报（收到就丢掉）。
+- 开关关着、盒子又已经装了新程序时，后台照样能下指令，但不会发到盒子，面板等到超时报失败。盒子都没装新程序时，“调整”是灰的，开不开没有区别。所以开关要在盒子程序到位之前开好。
+- **发布脚本不换 `huahai-config-dispatch`**（见 26.5 的表，它在 `farm-20261215-ed2`）。旧代码不认识调球机，开关对它无效。要开，先照 26.5 给 `huahai-mqtt-provision` 加 drop-in 的做法，把它的 `WorkingDirectory` 和 `PYTHONPATH` 换到这次的 release 目录，用它自己的运行环境先试导入：
+
+  ```bash
+  R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin); cat "$R/RELEASE-SHA.txt"
+  systemctl cat huahai-config-dispatch.service                     # 先看线上实际写法和运行环境
+  runuser -u huahai-config-control -- env PYTHONPATH="$R/src" <它的 python> -B \
+    -c 'import huahai_iot.config_control_service, huahai_iot.camera_ptz_service; print("能导入")'   # 报错就停
+  ```
+
+  换好后在 `control.env` 加 `HUAI_CAMERA_PTZ_ENABLED=true`（改前留 `.bak`），`systemctl daemon-reload && systemctl restart huahai-config-dispatch`。重启期间正在进行的配置下发、试采、改地址会中断一下，挑没人操作的时候。
+- 盒子回报走已有的 `/diagnostic` 主题（试采、改地址也用它），不加新的 MQTT 主题。开之前核对控制服务能订阅、设备能发布这个主题（`deploy/sensor-config/README.md`）。
+- 开不开、什么时候开，由用户决定。
+
+### 30.3 nginx 两层
+
+**只加下面这些，不要拿示例整份覆盖线上文件。** 每层改前备份，`nginx -t` 通过再 reload；先中继、后边缘。旧代码遇到新路径只回 404，先加没有影响。
+
+农事 2 条（下指令、查结果），加进**边缘和中继两层** `nginx-farm-route-map` 的第一个 map `$huahai_farm_route_allowed`，示例 `deploy/farm/nginx-farm-route-map.conf.example` 里“调球机：下指令、查结果”下面两行：
+
+```nginx
+    "~^POST:/api/iot/farm/v1/organizations/<UUID>/units/<UUID>/camera-ptz$" 1;
+    "~^GET:/api/iot/farm/v1/organizations/<UUID>/units/<UUID>/camera-ptz/<UUID>$" 1;
+```
+
+（`<UUID>` 照示例写全：`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`。预览图走已有的 `media/{附件}/access` 和下载路由，不另加。）
+
+盒子传预览图的 2 个设备入口，加进两层 vhost，和第 25 章的三个收图 `location` 放在一起、`location /api/iot/control/ { return 404; }` 之前。照抄示例里 `camera-previews` 的两段（写法和 `camera-uploads` 一样，只换了路径）：
+
+| 层 | 示例 | 转到 |
+|---|---|---|
+| 中继 | `deploy/farm/nginx-admin-relay-farm-vhost.conf.example` | `127.0.0.1:8097` |
+| 边缘 | `deploy/farm/nginx-admin-edge-farm-vhost.conf.example`（`<中继内网IP>` 换成现网值） | 中继 `18081` |
+
+| 路径（节点名之后） | 方法 | 请求体上限 |
+|---|---|---|
+| `/camera-previews` | POST | 64k |
+| `/camera-previews/{上传单}/content` | PUT | 4m（不缓存请求体，读写超时 120 秒） |
+
+发完后端再核对，**404 说明漏了一层或放错了地方**：
+
+```bash
+U=00000000-0000-4000-8000-000000000000
+curl -s -o /dev/null -w '%{http_code} 下指令\n' -X POST "https://<后台域名>/api/iot/farm/v1/organizations/$U/units/$U/camera-ptz"   # 401
+curl -s -o /dev/null -w '%{http_code} 查结果\n' "https://<后台域名>/api/iot/farm/v1/organizations/$U/units/$U/camera-ptz/$U"           # 401
+D=https://<后台域名>/api/iot/control/v1/devices/test-node-01
+curl -s -w ' %{http_code}\n' -X POST "$D/camera-previews"                 # 401 或 403，带 reason_code
+curl -s -w ' %{http_code}\n' -X PUT "$D/camera-previews/$U/content"       # 401 或 403，带 reason_code
+```
+
+### 30.4 上线后核对
+
+1. 收图服务日志没有 `camera preview purge failed`（它每小时清一次存满 7 天的预览图）。
+2. 有球机的基地页打开摄像头：球机的视角旁有“调整”；盒子程序没换时按钮是灰的，旁边写“盒子程序还不支持调整”，盒子离线写“盒子离线”。枪机的视角没有“调整”。
+3. 保险公司账号看不到“调整”，拿预览图编号请求下载是 404。
+4. 盒子程序到位、开关开着之后，再按验收记录走一遍真球机：调整、看预览、存预置位、照片历史出现“方向调整”。
+
+### 30.5 预览图和磁盘
+
+预览图和照片放在同一个目录（`/data/huahai-camera/photos`），每张不超过 3 MB，存满 7 天连行带文件删掉。调一次大约几张到十几张，占地很小。预览图不进照片墙、AI 和存证，也不在数据库备份里。
+
+### 30.6 回退
+
+1. 关开关：`control.env` 去掉 `HUAI_CAMERA_PTZ_ENABLED` 或改成 `false`，重启 `huahai-config-dispatch`；需要时把它的 drop-in 删掉，回到原来的目录。
+2. `scripts/release/deploy.py rollback` 退网页和后端。nginx 多出的 4 条可以留着（没有代码接，回 404）。
+3. 要撤数据库时，代码必须已经退回，再执行 `sql/baseline/next/rollback/149_camera_ptz_adjust_down.sql`（单个事务，可重复执行，执行账号要能绕过行级安全）。**只要有人真的调过一次，它就会拒绝**：指令表或预览图表里有任何行、或还有 `CAMERA_PREVIEW` 文件。指令行是审计记录，存过预置位的还加了视角版本，不为回退去删这些数据；这时停在第 2 步就行，新表留着无害。回退前后照 30.1 核对契约，两列必须相同。

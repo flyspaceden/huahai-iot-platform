@@ -1424,3 +1424,7 @@ SQL163切换公司最高身份授权helper后遗漏历史契约兼容，严格�
 - [x] 按[设计](docs/AI_WATER_ANALYSIS_DESIGN_20261128.md)与[实施计划](docs/plans/AI_WATER_ANALYSIS_PLAN_20261128.md)在分支 `claude/ai-water-analysis`（基线 236a15e）完成：推算模型 `water_analysis_model.py`、迁移 061 每塘最新分析表与读写函数、系统任务身份分析进程 `water_analysis.py`、小程序只读接口、大屏 snapshot 面板与依据弹窗、农贸市场导出可选 `analysis` 键；AI 分析值不写遥测、不占用 41207/41208、不进预警。
 - [x] 本地联调：测试库造受管盒子＋登记探头＋约 6 天 10 分钟读数的两口塘，`--execute --once --print` 与 `--execute --once` 均写出 `OK`；同公司成员可读，大屏账号只读到自己基地的塘、读不到别的基地；造的读数已删，公司按惯例停用。相关测试 120 通过；全量 tests/farm 与 admin-web 的失败与基线 236a15e 完全相同（均为既有问题）。
 - [ ] 部署未做：按[部署文档](docs/AI_WATER_ANALYSIS_DEPLOYMENT_20261128.md)先确认线上提交并合并（锦鲤通道、病原知识库会话），再“迁移 061 → 分析进程 → 大屏 → 导出带 analysis”逐步经用户放行；小程序另见[小程序计划](docs/plans/AI_WATER_ANALYSIS_MINIAPP_PLAN_20261128.md)。
+
+## 2026-12-20 果园摄像头：后台调球机（平台部分）
+
+- [ ] 平台部分本机完成未上线（迁移 149、农事接口、下发服务、收图接预览图、后台调整面板，见[验收记录](docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_ACCEPTANCE_20261220.md)）；下一步：用户看过后决定是否推送和上线（`DEPLOYMENT.md` 第 30 章），再写盒子程序计划（实测俯仰、变倍单位，白名单加 `CAMERA_PTZ`，hello 声明 `camera_ptz_v1`）。
