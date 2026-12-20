@@ -757,3 +757,15 @@ def test_subnet_clash_found_mid_round_while_upload_backs_off(orchard, monkeypatc
                if f["round_at"] == ROUND_9}
     assert reasons == {(DOME_NO, p, "UNREACHABLE") for p in PRESETS}
     assert worker.phase == worker_module.IDLE and worker.status()["last_error"] == "LAN_SUBNET_CLASH"
+
+
+def test_card_write_back_failure_is_not_mounted(orchard, monkeypatch):
+    """卡挂上了但写回进度报 CardError：不算挂好，这一轮不拍。"""
+    def broken(state):
+        raise store_module.CardError()
+
+    monkeypatch.setattr(orchard.store, "save_state", broken)
+    worker = orchard.attach()
+    assert worker._ensure_card(True) is False and not worker.card_ok
+    orchard.run(worker, at("09:05"))
+    assert orchard.snapshots() == 0
