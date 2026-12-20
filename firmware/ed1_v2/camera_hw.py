@@ -194,12 +194,37 @@ def _already_mounted(os_module):
         return False
 
 
+# 这次开机的 SDCard 对象（最多一个）。ED2 实物上已有一个时再建第二个报 OSError -259，
+# 所以重试都用这一个；建不起来（多半没插卡）不缓存，下次再建。
+_CARD = []
+
+
+def card_object(machine):
+    """回这次开机的卡对象；建不起来照样抛错。检查脚本的格式化也用它。"""
+    if not _CARD:
+        _CARD.append(machine.SDCard(slot=SD_SLOT))
+    return _CARD[0]
+
+
+def _drop_card():
+    """同一个卡对象反复挂不上：有 deinit 就释放、丢掉缓存，下次建新的；没有 deinit 就留着（丢了会 -259）。"""
+    card = _CARD[0]
+    if not hasattr(card, "deinit"):
+        return
+    try:  # noqa: SIM105 - MicroPython 没有 contextlib
+        card.deinit()
+    except Exception:
+        pass
+    _CARD.clear()
+
+
 def mount_card(machine, os_module):
     """把 TF 卡挂到 /sd。回 OK / CARD_MISSING / CARD_UNFORMATTED；不在这里格式化。"""
     if _already_mounted(os_module):
         return "OK"
+    reused = bool(_CARD)
     try:
-        card = machine.SDCard(slot=SD_SLOT)
+        card = card_object(machine)
     except Exception:
         return "CARD_MISSING"
     code = _mount(os_module, card)
@@ -213,7 +238,9 @@ def mount_card(machine, os_module):
     if code is None:
         return "OK"
     if code == _ENODEV:
-        return "CARD_UNFORMATTED"
+        return "CARD_UNFORMATTED"  # 留着这个对象：格式化后用它再挂
+    if reused:
+        _drop_card()
     return "CARD_MISSING"
 
 

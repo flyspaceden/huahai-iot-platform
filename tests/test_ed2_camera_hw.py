@@ -261,6 +261,68 @@ class FakeOs:
         self.mounts.append((device.slot, path))
 
 
+@pytest.fixture(autouse=True)
+def fresh_boot():
+    """每个测试当一次新开机：清掉 camera_hw 缓存的卡对象。"""
+    hw._CARD.clear()
+    yield
+    hw._CARD.clear()
+
+
+class OneCardMachine:
+    """照 ED2 实物：已经有一个 SDCard(slot=0) 时再建第二个报 OSError -259；没插卡时建也报 -259。"""
+
+    def __init__(self, inserted=True):
+        self.inserted = inserted
+        self.cards = []  # 建成功的卡对象
+        self.alive = 0  # 还没 deinit 的卡对象数
+
+    def SDCard(self, slot):  # noqa: N802 - 和 machine.SDCard 同名
+        if not self.inserted or self.alive:
+            raise OSError(-259)
+        machine = self
+        card = Card(slot)
+        card.deinits = 0
+
+        def deinit():
+            card.deinits += 1
+            machine.alive -= 1
+
+        card.deinit = deinit
+        self.cards.append(card)
+        self.alive += 1
+        return card
+
+
+def test_card_inserted_after_boot_mounts_on_retry():
+    machine, os_module = OneCardMachine(inserted=False), FakeOs()
+    assert hw.mount_card(machine, os_module) == "CARD_MISSING"
+    assert machine.cards == []  # 建不起来不缓存
+    machine.inserted = True
+    assert hw.mount_card(machine, os_module) == "OK"
+    assert len(machine.cards) == 1 and os_module.mounts == [(hw.SD_SLOT, "/sd")]
+
+
+def test_exfat_card_mounts_with_same_object_after_format():
+    machine, os_module = OneCardMachine(), FakeOs(mount_error=OSError(19))
+    assert hw.mount_card(machine, os_module) == "CARD_UNFORMATTED"
+    assert hw.mount_card(machine, os_module) == "CARD_UNFORMATTED"  # 重试不再建第二个（会 -259）
+    os_module.mount_error = None  # 格式化好了
+    assert hw.mount_card(machine, os_module) == "OK"
+    assert len(machine.cards) == 1 and machine.cards[0].deinits == 0
+
+
+def test_mount_io_error_deinits_and_rebuilds():
+    machine, os_module = OneCardMachine(), FakeOs(mount_error=OSError(5))
+    assert hw.mount_card(machine, os_module) == "CARD_MISSING"  # 新建的卡对象挂不上：留着再试一次
+    assert len(machine.cards) == 1 and machine.cards[0].deinits == 0
+    assert hw.mount_card(machine, os_module) == "CARD_MISSING"  # 同一个对象还挂不上：deinit、丢掉
+    assert len(machine.cards) == 1 and machine.cards[0].deinits == 1
+    os_module.mount_error = None
+    assert hw.mount_card(machine, os_module) == "OK"
+    assert len(machine.cards) == 2  # 下次建了个新的
+
+
 class SdMachine:
     made = 0
 

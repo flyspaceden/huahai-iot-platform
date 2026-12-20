@@ -213,22 +213,6 @@ MAC_FORMAT = ("  改用 Mac：卡装进 USB 读卡器插 Mac →“磁盘工具�
               "方案选“主引导记录”→ 插回盒子再按 F5")
 
 
-class CardMachine:
-    """包一层 machine：同一个 slot 的 SDCard 只建一次、之后复用。
-    ED2 实物上已经建过 SDCard(slot=0) 再建第二个会报 OSError -259（ESP_ERR_INVALID_STATE）。"""
-
-    def __init__(self, machine):
-        self._machine = machine
-        self._cards = {}
-
-    def SDCard(self, slot=0):  # noqa: N802 - 和 machine.SDCard 同名
-        card = self._cards.get(slot)
-        if card is None:
-            card = self._machine.SDCard(slot=slot)  # 建不起来照样抛错（多半是没插卡）
-            self._cards[slot] = card
-        return card
-
-
 def format_card(machine, hw):
     mkfs = find_mkfs()
     if mkfs is None:
@@ -237,7 +221,7 @@ def format_card(machine, hw):
         return "CARD_UNFORMATTED"
     print("  尝试在盒子上格式化（官方 MicroPython 只会建 FAT12/16，64GB 卡多半做不成；别断电）……")
     try:
-        card = machine.SDCard(slot=hw.SD_SLOT)  # 和挂卡时同一个卡对象
+        card = hw.card_object(machine)  # 和挂卡时同一个卡对象（再建一个会报 -259）
         mkfs(card)
         os.mount(card, hw.SD_MOUNT)
     except Exception as error:
@@ -251,7 +235,7 @@ def format_card(machine, hw):
 def raw_mount_error(machine, hw):
     """直接挂一次，拿原始 errno 给人看。挂上了回 None。"""
     try:
-        card = machine.SDCard(slot=hw.SD_SLOT)
+        card = hw.card_object(machine)  # 挂卡时建过就用那一个
     except Exception as error:
         return "建 SDCard(slot=" + str(hw.SD_SLOT) + ") 出错 " + why(error)
     try:
@@ -279,8 +263,7 @@ def try_other_slots(machine, hw):
 
 def check_card(hw):
     title("1. TF 卡")
-    import machine as real_machine
-    machine = CardMachine(real_machine)
+    import machine
     try:
         code = hw.mount_card(machine, os)
     except Exception as error:
