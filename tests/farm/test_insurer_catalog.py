@@ -1,4 +1,4 @@
-"""保险查看授权的九类数据与四套权限包（只测规范化规则）。"""
+"""保险查看授权的十类数据与四套权限包（只测规范化规则）。"""
 
 import pytest
 
@@ -13,7 +13,11 @@ def test_normalize_adds_profile_orders_and_rejects_unknown():
             normalize_categories(bad)
     presets = {preset["code"]: preset["categories"] for preset in PRESETS}
     assert presets["BASIC"] == ["PROFILE", "READINGS", "DEVICES", "WEATHER"]
-    assert set(presets["ALL"]) == CATEGORY_CODES and len(CATEGORY_CODES) == 9
+    assert len(CATEGORY_CODES) == 10
+    assert set(presets["ALL"]) == CATEGORY_CODES - {"CAMERA"}  # 摄像头照片另收费，“全部”也不带
+    assert normalize_categories(["CAMERA"]) == ["PROFILE", "CAMERA"]
+    camera = next(item for item in CATEGORIES if item["code"] == "CAMERA")
+    assert camera["label"] == "摄像头照片"
 
 
 def test_documents_hint_mentions_ai_reports():

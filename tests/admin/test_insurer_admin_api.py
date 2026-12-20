@@ -220,17 +220,18 @@ def test_grant_body_is_validated_before_db():
     assert body["scope"] == GRANT["scope"] and body["valid_from"] == "2026-12-01"
 
 
-def test_catalog_lists_nine_categories_and_four_presets():
+def test_catalog_lists_ten_categories_and_four_presets():
     client, _repo = build()
     with client:
         login(client, "platform")
         response = client.get(P + "/insurers/catalog")
         assert response.status_code == 200, response.text
     data = response.json()["data"]
-    assert len(data["categories"]) == 9
+    assert len(data["categories"]) == 10  # 148 加了摄像头照片（CAMERA）
     assert data["categories"][0]["code"] == "PROFILE" and data["categories"][0]["required"] is True
     assert [preset["code"] for preset in data["presets"]] == ["BASIC", "UNDERWRITING", "RISK", "ALL"]
-    assert set(data["presets"][-1]["categories"]) == {item["code"] for item in data["categories"]}
+    codes = {item["code"] for item in data["categories"]}
+    assert set(data["presets"][-1]["categories"]) == codes - {"CAMERA"}  # “全部”也不带摄像头照片
 
 
 def test_route_permission_registered():

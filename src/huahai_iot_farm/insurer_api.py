@@ -24,7 +24,8 @@ from .repository import fail
 UNIT_CATEGORIES: dict[str, frozenset[str]] = {
     "POND": frozenset({"READINGS", "DEVICES", "ALERTS", "AI", "RECORDS", "DOCUMENTS"}),
     # 地块的“预警”是土壤预警和所在基地的天气预警，“养殖记录”是种植记录（第 4 期）
-    "FIELD": frozenset({"READINGS", "DEVICES", "DOCUMENTS", "ALERTS", "RECORDS"}),
+    # CAMERA（摄像头照片，迁移 148）只有地块有
+    "FIELD": frozenset({"READINGS", "DEVICES", "DOCUMENTS", "ALERTS", "RECORDS", "CAMERA"}),
 }
 
 

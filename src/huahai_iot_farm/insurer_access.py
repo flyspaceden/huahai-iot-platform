@@ -15,7 +15,7 @@ from uuid import UUID
 
 from .repository import FarmError, fail
 
-# 九类数据 → 替身事务里给的只读权限码（PROFILE 每次都会并上）
+# 十类数据 → 替身事务里给的只读权限码（PROFILE 每次都会并上）
 CATEGORY_PERMISSIONS: dict[str, frozenset[str]] = {
     "PROFILE": frozenset({"structure.unit.read", "structure.station.read"}),
     "READINGS": frozenset({"iot.telemetry.read"}),
@@ -24,6 +24,7 @@ CATEGORY_PERMISSIONS: dict[str, frozenset[str]] = {
     "AI": frozenset({"iot.telemetry.read", "iot.advice.read"}),
     "RECORDS": frozenset({"production.read"}),
     "PHOTOS": frozenset({"photos.read"}),
+    "CAMERA": frozenset(),  # 读相机照片只要 PROFILE 已给的 structure.unit.read（迁移 148）
     "DOCUMENTS": frozenset({"reports.read", "lab.read"}),
     "WEATHER": frozenset({"iot.weather.read"}),
 }
