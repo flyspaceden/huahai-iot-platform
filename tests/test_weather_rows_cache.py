@@ -319,3 +319,126 @@ def test_station_rows_uses_cache_keyed_by_source_version(monkeypatch):
     tx.sql = []
     weather_observed.station_rows(tx, "s1", now, timedelta(minutes=30), [41117])
     assert len(tx.sql) == 1 and "station_weather_rows" in tx.sql[0]
+
+
+def _rows(src_rows, code):
+    return [r for r in src_rows if r["code"] == code]
+
+
+def test_trend_rows_cached_matches_daily_fetch_and_only_fetches_the_tail(monkeypatch):
+    wall = BASE + 7 * 24 * H + 25 * M
+    monkeypatch.setattr(cache, "_wall_ms", lambda: wall)
+    now = datetime.fromtimestamp(wall / 1000, UTC)
+    rows = [{"event_id": f"r{at}", "observed_at_ms": at, "code": 41101} for at in every(BASE, wall, 600_000)]
+    tx = FakeTx(rows)
+    start = now - timedelta(days=7)
+    first = weather_observed.trend_rows(tx, "s1", 41101, start, now)
+    assert ids(first) == [r["event_id"] for r in rows if r["observed_at_ms"] >= int(start.timestamp() * 1000)]
+    tx.sql = []
+    weather_observed.trend_rows(tx, "s1", 41101, start, now)
+    assert sum("station_weather_rows" in s for s in tx.sql) == 1  # 只补查了最后一段
+    # 换成 24 小时再换回 7 天：已查过的段都还在，不重查
+    tx.sql = []
+    weather_observed.trend_rows(tx, "s1", 41101, now - timedelta(hours=24), now)
+    weather_observed.trend_rows(tx, "s1", 41101, start, now)
+    assert sum("station_weather_rows" in s for s in tx.sql) == 2
+
+
+def test_trend_rows_is_not_capped_and_is_separate_from_the_screen_copy(monkeypatch):
+    monkeypatch.setattr(cache, "ROW_CAP", 500)
+    monkeypatch.setattr(weather_observed, "ROW_CAP", 500)
+    wall = BASE + 3 * 24 * H + 25 * M
+    monkeypatch.setattr(cache, "_wall_ms", lambda: wall)
+    now = datetime.fromtimestamp(wall / 1000, UTC)
+    rows = [{"event_id": f"r{at}", "observed_at_ms": at, "code": 41117} for at in every(BASE, wall, 600_000)]
+    tx = FakeTx(rows)
+    got = weather_observed.trend_rows(tx, "s1", 41117, now - timedelta(days=3), now)
+    assert len(got) > 300  # 3 天约 432 条，单天不到上限，整体也不截
+    # 大屏取近 24 小时雨量：另一份缓存，从头查
+    tx.sql = []
+    weather_observed.station_rows(tx, "s1", now, timedelta(hours=24), [41117])
+    assert sum("station_weather_rows" in s for s in tx.sql) > 20
+
+
+def test_trend_rows_full_day_still_refuses_and_frees_the_copy(monkeypatch):
+    monkeypatch.setattr(weather_observed, "ROW_CAP", 2000)  # 每小时 120 条不到上限，一天 2880 条到了
+    wall = BASE + 2 * 24 * H
+    monkeypatch.setattr(cache, "_wall_ms", lambda: wall)
+    now = datetime.fromtimestamp(wall / 1000, UTC)
+    rows = [{"event_id": f"r{at}", "observed_at_ms": at, "code": 41101} for at in every(BASE, wall, 30_000)]
+    with pytest.raises(weather_observed.TrendTooLarge):
+        weather_observed.trend_rows(FakeTx(rows), "s1", 41101, now - timedelta(days=2), now)
+    assert not cache._entries
+
+
+def test_trend_rows_keep_only_the_fields_the_chart_uses(monkeypatch):
+    wall = BASE + 3 * H
+    monkeypatch.setattr(cache, "_wall_ms", lambda: wall)
+    now = datetime.fromtimestamp(wall / 1000, UTC)
+    frozen = {"metric_code": 41101, "unit": "℃", "point_id": "p", "value": "20.1", "quality": "GOOD",
+              "calibration_state": "NOT_REQUIRED", "source_type": "DEVICE", "raw": "x" * 3000}
+    rows = [{"event_id": f"r{at}", "observed_at_ms": at, "code": 41101, "frozen": frozen,
+             "provenance": {"resolution_state": "RESOLVED", "chain": "y" * 400}, "source_context": {"z": 1}}
+            for at in every(BASE, wall, 600_000)]
+    got = weather_observed.trend_rows(FakeTx(rows), "s1", 41101, now - timedelta(hours=2), now)
+    assert got and set(got[0]) == {"event_id", "observed_at_ms", "frozen", "provenance"}
+    assert "raw" not in got[0]["frozen"] and got[0]["frozen"]["value"] == "20.1"
+    assert got[0]["provenance"] == {"resolution_state": "RESOLVED"}
+
+
+def test_seven_day_window_refreshes_settled_slices_within_hours(monkeypatch):
+    clock = Clock(BASE + 7 * 24 * H + 5 * M)
+    monkeypatch.setattr(cache, "_wall_ms", clock)
+    src = Source()
+    for at in every(BASE, clock.at, 600_000):
+        src.add(at)
+    window = lambda: (clock.at - 7 * 24 * H, clock.at + 1)  # noqa: E731
+    cache.rows("k", *window(), src.fetch, capped=False)
+    src.add(BASE + 3 * 24 * H + 7 * M + 1, "backfilled")  # 三天前的读数，断网后补传
+    calls = 0
+    while "backfilled" not in ids(cache.rows("k", *window(), src.fetch, capped=False)):
+        clock.at += 10 * M  # 7 天走势每 10 分钟取一次
+        calls += 1
+        assert calls <= 30  # 约 4 小时内补上
+
+
+def test_each_copy_keeps_at_most_max_slices(monkeypatch):
+    monkeypatch.setattr(cache, "MAX_SLICES", 30)
+    clock = Clock(BASE + 40 * 24 * H)
+    monkeypatch.setattr(cache, "_wall_ms", clock)
+    src = Source()
+    for back in range(6):  # 往前一页一页翻 24 小时
+        until = clock.at - back * 24 * H
+        cache.rows("k", until - 24 * H, until, src.fetch, capped=False)
+        clock.at += M
+    assert len(cache._entries["k"].slices) <= 30
+
+
+def test_slices_nobody_uses_are_dropped_after_idle(monkeypatch):
+    clock = Clock(BASE + 30 * H + 10 * M)
+    monkeypatch.setattr(cache, "_wall_ms", clock)
+    src = Source()
+    for at in every(BASE, clock.at + 10 * H, 600_000):
+        src.add(at)
+    cache.rows("k", clock.at - 24 * H, clock.at + 1, src.fetch)
+    old = min(cache._entries["k"].slices)
+    for _ in range(4):  # 之后只取近 2 小时
+        clock.at += 2 * H
+        cache.rows("k", clock.at - 2 * H - 10 * M, clock.at + 1, src.fetch)
+    assert old not in cache._entries["k"].slices
+    assert len(cache._entries["k"].slices) <= 6 + 4  # 只剩 6 小时内用过的
+
+
+def test_window_ending_in_the_future_does_not_skip_readings(monkeypatch):
+    clock = Clock(BASE + 5 * H + 10 * M)
+    monkeypatch.setattr(cache, "_wall_ms", clock)
+    src = Source()
+    for at in every(BASE, clock.at, 600_000):
+        src.add(at)
+    future = clock.at + 40 * M  # 浏览器钟快 40 分钟
+    cache.rows("k", future - 24 * H, future, src.fetch)
+    clock.at += 30 * M
+    src.add(clock.at - 15 * M, "arrived-later")  # 服务器时间前一次之后才到的读数
+    got = cache.rows("k", clock.at - 24 * H, clock.at + 1, src.fetch)
+    assert "arrived-later" in ids(got)
+    assert ids(got) == ids(src.fetch(clock.at - 24 * H, clock.at + 1))
