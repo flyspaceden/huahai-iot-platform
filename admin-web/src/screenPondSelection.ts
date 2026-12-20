@@ -1,5 +1,5 @@
-/** unit_type：目录里塘口在前、地块在后；旧目录没有这个字段时按塘口算。 */
-export type ScreenPondOption = { unit_id: string; code: string | null; name: string; unit_type?: 'POND' | 'FIELD' }
+/** unit_type：目录里塘口在前、地块在后；旧目录没有这个字段时按塘口算。has_cameras：地块有在用的相机视角。 */
+export type ScreenPondOption = { unit_id: string; code: string | null; name: string; unit_type?: 'POND' | 'FIELD'; has_cameras?: boolean }
 export const isFieldUnit = (unit: ScreenPondOption | undefined) => unit?.unit_type === 'FIELD'
 export const screenPondUuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 export const pondName = (unit: ScreenPondOption) => unit.name || (isFieldUnit(unit) ? (unit.code ? '地块 ' + unit.code : '地块') : unit.code ? unit.code + '号塘' : '塘口')

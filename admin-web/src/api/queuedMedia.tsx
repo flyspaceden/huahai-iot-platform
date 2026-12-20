@@ -6,6 +6,23 @@ export type MediaState = { status: 'loading' } | { status: 'ready'; url: string 
 /** 取一张图的临时地址；调用方用 useCallback 固定，换图时才变。 */
 export type MediaLoad = (signal: AbortSignal) => Promise<string>
 
+const RETRY_WAITS = [1000, 3000]
+const wait = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+  const cancel = () => { clearTimeout(timer); reject(signal.reason) }
+  const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, ms)
+  signal.addEventListener('abort', cancel, { once: true })
+})
+/** 取图被限速（429）时占着名额等一会儿再试（最多两次），别的图也跟着慢下来；其他错误直接抛。 */
+export async function retryWhenLimited<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await run() } catch (reason) {
+      const limited = !!reason && typeof reason === 'object' && 'status' in reason && reason.status === 429
+      if (signal.aborted || !limited || attempt >= RETRY_WAITS.length) throw reason
+      await wait(RETRY_WAITS[attempt], signal)
+    }
+  }
+}
+
 /** 排队取一张照片的临时地址；换照片或卸载时离开队伍、中止请求并释放地址。first：插到队伍最前；ready=false：先不取。 */
 export function useQueuedMedia(load: MediaLoad, queue: ReadQueue, release: (url: string) => void, first = false, ready = true): MediaState {
   const [state, setState] = useState<MediaState>({ status: 'loading' })

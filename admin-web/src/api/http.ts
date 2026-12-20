@@ -63,7 +63,8 @@ async function rawRequestPage<T>(path: string, init: RequestInit, context: Sessi
   context.assertCurrent()
   init.signal?.throwIfAborted()
   if (!response.ok || payload?.data === undefined) {
-    const missingPondDocuments = response.status === 404 && /^\/screens\/[^/]+\/ponds\/[^/]+\/documents(?:\?|$)/.test(path)
+    // 塘口资料、地块相机：404 只说明这一份看不了（如视角改对着别的地），不结束整个大屏
+    const missingPondDocuments = response.status === 404 && /^\/screens\/[^/]+\/ponds\/[^/]+\/(?:documents(?:\?|$)|cameras(?:\/[^/?]+\/photos)?(?:\?|$))/.test(path)
     if ([403,404].includes(response.status) && !missingPondDocuments && (path.startsWith('/screens') || path.includes('/screen-'))) window.dispatchEvent(new Event('huahai-screen-access-ended'))
     if (response.status === 401 && (!path.startsWith('/auth/') || ['/auth/session/bootstrap','/auth/refresh','/auth/phone/change'].includes(path))) window.dispatchEvent(new Event('huahai-admin-session-ended'))
     const reason = payload?.error?.reason_code ?? ''
@@ -116,16 +117,16 @@ export async function requestFarmBlob(path: string, grant: string, signal?: Abor
   }, signal)
 }
 
-export async function requestScreenDocumentBlob(path: string, signal?: AbortSignal): Promise<{ blob: Blob; headers: Headers }> {
-  const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-  if (!new RegExp('^/screens/' + uuid + '/ponds/' + uuid + '/documents/' + uuid + '/versions/[1-9][0-9]*/original$').test(path)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件路径不属于当前塘口资料。')
+const screenUuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+/** 大屏取文件字节（塘口资料原件、地块相机照片）共用：不跟跳转，403 结束大屏访问，404 只算这一份看不了。 */
+function requestScreenBlob(path: string, accept: string, text: { network: string; unavailable: string }, signal?: AbortSignal): Promise<{ blob: Blob; headers: Headers }> {
   const epoch = sessionCoordinator.epoch
   return readQueue.run(() => sessionCoordinator.runShared(async context => {
     if (!sessionCoordinator.isCurrent(epoch)) throw new SessionEpochChangedError()
     context.assertCurrent(); signal?.throwIfAborted()
     let response: Response
-    try { response = await fetch(prefix + path, { method: 'GET', signal, credentials: 'include', redirect: 'error', headers: { Accept: 'image/jpeg, image/png, application/pdf' } }) }
-    catch (error) { context.assertCurrent(); if (signal?.aborted) throw error; throw new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE', undefined, '原件读取失败，请重试。') }
+    try { response = await fetch(prefix + path, { method: 'GET', signal, credentials: 'include', redirect: 'error', headers: { Accept: accept } }) }
+    catch (error) { context.assertCurrent(); if (signal?.aborted) throw error; throw new AdminRequestError('ADMIN_NETWORK_UNAVAILABLE', undefined, text.network) }
     context.assertCurrent(); signal?.throwIfAborted()
     if (response.redirected) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件地址发生跳转，已停止读取。')
     if (response.status !== 200) {
@@ -133,12 +134,23 @@ export async function requestScreenDocumentBlob(path: string, signal?: AbortSign
       context.assertCurrent(); signal?.throwIfAborted()
       if (response.status === 401) window.dispatchEvent(new Event('huahai-admin-session-ended'))
       if (response.status === 403) window.dispatchEvent(new Event('huahai-screen-access-ended'))
-      throw new AdminRequestError(payload.error?.reason_code ?? `ADMIN_HTTP_${response.status}`, payload.trace_id, payload.error?.message ?? '当前塘口资料暂不可访问，请重新读取。', response.status)
+      throw new AdminRequestError(payload.error?.reason_code ?? `ADMIN_HTTP_${response.status}`, payload.trace_id, payload.error?.message ?? text.unavailable, response.status)
     }
     const blob = await response.blob()
     context.assertCurrent(); signal?.throwIfAborted()
     return { blob, headers: response.headers }
   }), signal)
+}
+
+export async function requestScreenDocumentBlob(path: string, signal?: AbortSignal): Promise<{ blob: Blob; headers: Headers }> {
+  if (!new RegExp('^/screens/' + screenUuid + '/ponds/' + screenUuid + '/documents/' + screenUuid + '/versions/[1-9][0-9]*/original$').test(path)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件路径不属于当前塘口资料。')
+  return requestScreenBlob(path, 'image/jpeg, image/png, application/pdf', { network: '原件读取失败，请重试。', unavailable: '当前塘口资料暂不可访问，请重新读取。' }, signal)
+}
+
+/** 公司大屏取一张地块相机照片（原图或缩略图）。 */
+export async function requestScreenCameraBlob(path: string, signal?: AbortSignal): Promise<{ blob: Blob; headers: Headers }> {
+  if (!new RegExp('^/screens/' + screenUuid + '/ponds/' + screenUuid + '/camera-assets/' + screenUuid + '$').test(path)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '照片路径不属于当前地块。')
+  return requestScreenBlob(path, 'image/jpeg', { network: '照片读取失败，请重试。', unavailable: '这张照片暂不可访问，请重新读取。' }, signal)
 }
 
 function pagePath(path: string, cursor: string | null): string {
