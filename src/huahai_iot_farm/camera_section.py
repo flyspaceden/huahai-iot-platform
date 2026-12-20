@@ -205,6 +205,13 @@ def photos(
 ) -> dict:
     """一个视角在这块地的历史照片，新的在前；before 原样传回上一页的 next_before。"""
     _field(tx, unit_id)
+    return photo_page(tx, unit_id, camera_id, preset_no, before=before, limit=limit)
+
+
+def photo_page(
+    tx, unit_id: UUID, camera_id: UUID, preset_no: int | None, *, before: str | None, limit: int
+) -> dict:
+    """photos 的查询本身，不查权限：大屏、保险只读投影（camera_reads）由调用方先管好范围再调。"""
     captured_at, photo_id = _cursor(before) if before else (None, None)
     rows = tx.all(
         """SELECT p.photo_id,p.captured_at,p.received_at,p.kind,p.asset_id,p.thumb_asset_id,p.width,p.height

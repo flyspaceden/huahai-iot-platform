@@ -91,6 +91,7 @@ def admin_app(tmp_path_factory):
         function_permission_service=FunctionPermissionService(repo, clock=clock, require_mfa=False),
     )
     app.state.farm_storage = storage
+    app.state.farm_service = farm_service
     return app
 
 

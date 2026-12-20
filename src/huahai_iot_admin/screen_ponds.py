@@ -10,6 +10,7 @@ from huahai_iot_farm import (
     alert_presentation,
     alert_settings,
     alert_view,
+    camera_reads,
     history_projection,
     point_profiles,
     probe_history,
@@ -230,6 +231,10 @@ def catalog(service, user, station, revision_id):
 
     def get(tx):
         scope, rows, _, _ = _context(tx, user, station, revision_id, unit_types=("POND", "FIELD"))
+        # 地块有在用的相机视角时，大屏地块画面才显示“摄像头”按钮；一次查完全部地块
+        fields = [row["unit_id"] for row in rows if row["unit_type"] == "FIELD"]
+        cameras = camera_reads.has_cameras(tx, fields) if fields else set()
+        rows = [{**row, "has_cameras": str(row["unit_id"]) in cameras} for row in rows]
         return {**scope, "items": rows, "total": len(rows), "complete": True, "read_only": True}
 
     return service.run(actor, station.organization_id, get)
