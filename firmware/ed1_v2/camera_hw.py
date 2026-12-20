@@ -5,7 +5,7 @@
 
 # 网口：40、14 置高；16 复位；mdc 11、mdio 10；PHY_CH182、phy_addr=1（实物验过）
 LAN_PINS = {"power": 40, "enable": 14, "reset": 16, "mdc": 11, "mdio": 10, "phy_addr": 1}
-# TF 卡：ED1 厂家示例的写法，ED2 待实物确认
+# TF 卡：slot 0 挂到 /sd（2026-12-20 ED2 实物确认）
 SD_SLOT = 0
 SD_MOUNT = "/sd"
 # DO 继电器通道 → 引脚；待厂家资料和实物确认，None = 不知道，继电器什么都不做
