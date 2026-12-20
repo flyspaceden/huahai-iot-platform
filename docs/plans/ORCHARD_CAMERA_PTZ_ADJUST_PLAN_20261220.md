@@ -144,7 +144,7 @@
 - `created_by`：指令的 `requested_by`；
 - `ptz_pan_deg`、`ptz_tilt_deg`、`ptz_zoom`：这条 `SAVE` 回报的位置；
 - `ptz_command_id`：这条指令；
-- `ptz_before`：同一台相机、同一预置位、同一个人，在这条 `SAVE` 之前 30 分钟内最近一条成功的 `GOTO` 回报的位置，写成 `{"pan_deg","tilt_deg","zoom"}`；找不到就是 null。
+- `ptz_before`：先取这台相机这个预置位上一次存预置位记下的位置（整支审查后改：同一次调整里存第二次，调整前是第一次存的）；从没存过的，取同一台相机、同一预置位、同一个人，在这条 `SAVE` 之前 30 分钟内最近一条成功的 `GOTO` 回报的位置。写成 `{"pan_deg","tilt_deg","zoom"}`；都找不到就是 null。
 
 新版本的编号写回指令行的 `view_id`。
 

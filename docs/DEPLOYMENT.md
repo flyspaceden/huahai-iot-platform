@@ -5469,7 +5469,9 @@ python3 scripts/release/deploy.py web --name camera-ptz-web $F      # 同样先 
 - `farm.camera_views` 加 5 个可空列（`ptz_` 开头），只有存预置位时插的新版本才写；
 - 文件用途 CHECK 加 `CAMERA_PREVIEW`，原有值不变；
 - 判断盒子能不能调、下发和收结果、收预览图、清理 7 天前预览图的函数，分别授权给运行账号、下发账号、收图账号；
-- 不改任何已有函数，不改历史契约登记的对象。
+- `iot.sensor_control_hello_events` 加索引 `sensor_control_hello_events_gateway_received_idx`（按盒子、新的在前）。这张表只增不清，2026-12-21 线上约 14.7 万行、127 MB；建索引一两秒，期间盒子 hello 写入会等一下，超过 30 秒整个迁移回滚；
+- 执行前检查 `huahai_owner` 是超级用户或带 BYPASSRLS（同 131），不是就拒绝；
+- 不改任何已有函数，不改历史契约登记的对象（契约只核对函数、触发器和登记表的权限，不核对索引）。
 
 **第 1 步：取文件。** 本机仓库从发布提交取出迁移和回退两个文件，传到主机：
 
@@ -5482,7 +5484,12 @@ S=/data/import/camera-ptz-<日期>; install -d -m 0700 "$S" && tar -xf camera-pt
   && sha256sum "$S"/sql/baseline/next/149_camera_ptz_adjust.sql "$S"/sql/baseline/next/rollback/149_camera_ptz_adjust_down.sql
 ```
 
-两个摘要和本机 `sha256sum` 的结果对一遍，不一样就停。
+两个摘要和本机算的对一遍，不一样就停。本机（macOS 用 `shasum -a 256`，Linux 用 `sha256sum`）：
+
+```bash
+for f in sql/baseline/next/149_camera_ptz_adjust.sql sql/baseline/next/rollback/149_camera_ptz_adjust_down.sql; do
+  git show <发布提交>:"$f" | shasum -a 256; done
+```
 
 **第 2 步：确认 148 已执行，备份，记契约。**
 
@@ -5503,8 +5510,8 @@ pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract
 
 ```bash
 droptest() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" dropdb -U huahai_owner huahai_iot_restore_test'; }
-( docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb -U huahai_owner huahai_iot_restore_test' || exit 1
-  docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' \
+created=; docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb -U huahai_owner huahai_iot_restore_test' && created=1
+[ -n "$created" ] && ( docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' \
     < "$B/huahai_iot-before-149.dump" || exit 1
   pgdb huahai_iot_restore_test -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
   pgdb huahai_iot_restore_test < "$S/sql/baseline/next/149_camera_ptz_adjust.sql" || exit 1
@@ -5513,7 +5520,7 @@ droptest() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FIL
   pgdb huahai_iot_restore_test < "$S/sql/baseline/next/149_camera_ptz_adjust.sql" || exit 1
   pgdb huahai_iot_restore_test -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
 ) && echo 演练全部通过
-droptest      # 里面是整份线上数据，演练完就删
+[ -n "$created" ] && droptest      # 只删这次自己建的临时库（里面是整份线上数据）；建库失败说明库已存在，不碰它
 ```
 
 没有打印“演练全部通过”就停，回报，不要往下执行生产。打印出的两次契约必须都是 `t`、指纹相同，并和第 2 步记下的一样。
@@ -5571,8 +5578,9 @@ pgdb huahai_iot -Atc "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE 
      -c 'import huahai_iot.config_control_service, huahai_iot.camera_ptz_service; print("能导入")'   # 报错就停
    ```
 
-3. 照 26.5 给 `huahai-mqtt-provision` 加 drop-in 的做法，新加一份 drop-in（名字排在已有文件后面，旧的留着做备份），把 `WorkingDirectory` 和 `PYTHONPATH` 换到 `$R`；环境文件里有 `PYTHONPATH` 时改那个文件。`control.env` 加 `HUAI_CAMERA_PTZ_ENABLED=true`（改前留 `.bak`），然后 `systemctl daemon-reload && systemctl restart huahai-config-dispatch`。重启期间正在进行的配置下发、试采、改地址会中断一下，挑没人操作的时候。
-4. 看日志 `journalctl -u huahai-config-dispatch --since '-5 min' --no-pager`，没有 Traceback；用一台在用的盒子发一次设置，确认配置下发照常。
+3. **先换代码，开关关着**：照 26.5 给 `huahai-mqtt-provision` 加 drop-in 的做法，新加一份 drop-in（名字排在已有文件后面，旧的留着做备份），把 `WorkingDirectory` 和 `PYTHONPATH` 换到 `$R`；环境文件里有 `PYTHONPATH` 时改那个文件。`control.env` 先**不加**开关（或写 `HUAI_CAMERA_PTZ_ENABLED=false`），然后 `systemctl daemon-reload && systemctl restart huahai-config-dispatch`。重启期间正在进行的配置下发、试采、改地址会中断一下，挑没人操作的时候。
+4. 看日志 `journalctl -u huahai-config-dispatch --since '-5 min' --no-pager`，没有 Traceback；用一台在用的盒子发一次设置，确认配置下发照常。有问题就删掉第 3 步的 drop-in 退回旧代码，不往下做。
+5. **再开开关**（用户同意开的时候）：`control.env` 改成 `HUAI_CAMERA_PTZ_ENABLED=true`（改前留 `.bak`），`systemctl restart huahai-config-dispatch`，照第 4 步再看一次日志和配置下发。这样新代码的问题和开关的问题分得开。
 
 - **`$R` 这个 release 目录以后不能删**：下发服务一直用它。
 - **以后的发布也不会带它**（同 26.5 对两个 MQTT 服务的说明），再改它用到的代码时要照这里再手工换一次。
@@ -5615,16 +5623,18 @@ curl -s -w ' %{http_code}\n' -X PUT "$D/camera-previews/$U/content"       # 401 
 
 ### 30.4 上线后核对
 
-1. 收图服务日志没有 `camera preview purge failed`（它每小时清一次存满 7 天的预览图）。
+1. 收图服务日志没有 `camera preview purge failed`（它每小时清一次存满 7 天的预览图）。被别的表引用、清不掉的那张会跳过，数据库日志里记 `HUAI_CAMERA_PREVIEW_PURGE_SKIPPED`，不影响其余的。
 2. 有球机的基地页打开摄像头：球机的视角旁有“调整”；盒子程序没换时按钮是灰的，旁边写“盒子程序还不支持调整”，盒子离线写“盒子离线”。枪机的视角没有“调整”。
 3. 保险公司账号看不到“调整”，拿预览图编号请求下载是 404。
 4. 盒子程序到位、开关开着之后，再按验收记录走一遍真球机：调整、看预览、存预置位、照片历史出现“方向调整”。
 
 ### 30.5 预览图和磁盘
 
-预览图和照片放在同一个目录（`/data/huahai-camera/photos`），每张不超过 3 MB，存满 7 天连行带文件删掉。调一次大约几张到十几张，占地很小。预览图不进照片墙、AI 和存证，也不在数据库备份里。
+预览图和照片放在同一个目录（`/data/huahai-camera/photos`），每张不超过 3 MB，存满 7 天连行带文件删掉。调一次大约几张到十几张，占地很小。预览图不进照片墙、AI 和存证。数据库备份里有预览行和资产行，**预览图文件不在数据库备份里**（和照片文件一样在这个目录）。
 
 ### 30.6 回退
+
+新开的 shell 先照第 17 章重新定义 `PGC`、`pgdb` / `pgdump` / `pgtoc`，再设 `S=/data/import/camera-ptz-<日期>`（30.1 第 1 步的目录）；目录已经不在了就照 30.1 第 1 步重新取文件、对摘要。
 
 1. 关开关：`control.env` 去掉 `HUAI_CAMERA_PTZ_ENABLED` 或改成 `false`，重启 `huahai-config-dispatch`。要连代码一起退回时，删掉 30.2 第 3 步加的 drop-in，`systemctl daemon-reload && systemctl restart huahai-config-dispatch`，它回到 `farm-20261215-ed2`。
 2. `scripts/release/deploy.py rollback` 退网页和后端。nginx 多出的 4 条可以留着（没有代码接，回 404）。
