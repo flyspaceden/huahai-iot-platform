@@ -761,7 +761,8 @@ def test_root_launcher_never_rebootstraps_nonpristine_empty_state(tmp_path, monk
     )
 
 
-CAMERA_FILES = {"camera_store.py", "camera_dahua.py", "camera_hw.py", "camera_uplink.py", "camera_worker.py"}
+CAMERA_FILES = {"camera_store.py", "camera_dahua.py", "camera_hw.py", "camera_uplink.py", "camera_worker.py",
+                "camera_ptz.py"}
 
 
 def test_bundles_have_expected_files_and_size(tmp_path):
@@ -807,6 +808,11 @@ def test_camera_files_only_in_ed2_package(tmp_path):
     # 相机模块要在换程序槽时清掉，不然同一次开机里会读到旧槽的
     main_source = (ROOT / "firmware/ed1_v2/main.py").read_text()
     assert all(f'"{path[:-3]}",' in main_source for path in camera)
+
+
+def test_bundle_includes_camera_ptz(tmp_path):
+    _ed1, ed2 = _build_both(tmp_path)
+    assert "camera_ptz.py" in {item["path"] for item in ed2["manifest"]["files"]}
 
 
 def test_unknown_model_is_not_packaged(tmp_path):
