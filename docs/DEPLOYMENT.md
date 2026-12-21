@@ -5663,7 +5663,7 @@ curl -s -w ' %{http_code}\n' -X PUT "$D/camera-previews/$U/content"       # 401 
 拍照钟点不再限每天 12 轮（0–23 点随便选）；盒子报了失败马上显示“没拍到”，有新照片就不算掉线；大屏“摄像头”按钮挪到第 2 个；盒子页“设置 › WiFi”显示盒子现在连的 WiFi 名称（只名称，平台不存密码）。含迁移，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章（第 20 章也有同一份）定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
 计划 `docs/plans/ORCHARD_CAMERA_SMALL_FIXES_PLAN_20261221.md`（无独立设计稿，用户 12-21 的四条决定写在计划开头）。
 
-**前提：149 已在生产执行。** 150 依赖 149 给 `iot.sensor_control_hello_events` 的三列读授权、只读策略 `farm_ptz_capability_read` 和索引 `sensor_control_hello_events_gateway_received_idx`；149 没执行时 150 会拒绝并写明。第 30 章（迁移 149）写这章时还没上线，先按第 30 章做完 30.1 再来。
+**前提：149 已在生产执行。** 150 依赖 149 给 `iot.sensor_control_hello_events` 的三列读授权、只读策略 `farm_ptz_capability_read` 和索引 `sensor_control_hello_events_gateway_received_idx`；149 没执行时 150 会拒绝并写明。149 已于 2026-12-21 在生产执行（第 30 章）；执行 150 前仍先核对 149 确实在库里（例如 `pgdb huahai_iot -Atc "SELECT to_regclass('iot.sensor_control_hello_events_gateway_received_idx') IS NOT NULL"` 为 t），不在就先按第 30 章做完 30.1 再来。
 
 **顺序：取文件 → 备份 → 临时库演练 → 人工执行 150 → 后端（只有农事接口：`camera_registry`、`camera_section`、`device_detail`）→ 网页。** 和第 30 章不同：
 
@@ -5768,6 +5768,7 @@ pgdb huahai_iot -Atc "SELECT pg_get_functiondef('farm.device_box_records(uuid)':
 2. 照片墙里盒子报了失败的那一轮马上显示“没拍到”（部分到了的显示“部分 x/y”），不再显示“等待中”；最近有新照片的相机不显示“掉线”；刚登记、只有一轮的相机不显示“掉线”。
 3. 大屏的按钮里“摄像头”排第 2 个，在知识库前面（有相机的基地才有这个按钮）。
 4. 设备 › 盒子页 › 设置：WiFi 盒子的 WiFi 一行，盒子还没装 2.4.0-ed2 时只有“改”；装上并重新联网后显示 WiFi 名称（中文名正常显示，解不开的字节显示成 �）。4G 盒子照旧显示“网络 4G”。
+5. 新加的钟点短时间显示“等待中”再变“没收到”，不是故障：还在 2.3.0-ed2 的盒子每 6 小时才取一次拍照计划，平台却马上为新加的钟点建轮次，所以最多 6 小时内新钟点会先“等待中”、再“没收到”；盒子装上 2.4.0-ed2 后每 10 分钟取一次。
 
 ### 32.3 回退
 

@@ -198,11 +198,13 @@ def roll_back_to(s, number):
         "DELETE FROM farm.device_replacements WHERE state='OPEN'",
         "DELETE FROM iot.sensor_model_requests",
         "DELETE FROM iot.sensor_template_platform",
+        # 150 回退遇到超过 12 轮的拍照计划会拒绝（拍照计划接口用例会提交 24 轮的）
+        "DELETE FROM farm.camera_schedules WHERE cardinality(capture_hours) > 12",
         "UPDATE iot.mqtt_credential_renewals SET broker_enabled_at=now() WHERE broker_enabled_at IS NULL",
     ):
         s.conn.execute(statement)
     s.conn.execute("SET LOCAL session_replication_role=origin")
-    for path in sorted((NEXT / "rollback").glob("1[34][0-9]_*_down.sql"), reverse=True):
+    for path in sorted((NEXT / "rollback").glob("1[3-5][0-9]_*_down.sql"), reverse=True):
         if int(path.name[:3]) > max(number, 133):
             s.conn.execute(f"DROP TABLE IF EXISTS _m{path.name[:3]}_contract")  # 正式执行时随提交消失
             run_file(s, path)

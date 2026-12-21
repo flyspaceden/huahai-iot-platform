@@ -26,7 +26,7 @@ from huahai_iot_farm import collection_service as collection
 from huahai_iot_farm import device_board, device_detail, device_facts
 from huahai_iot_farm import models as m
 from huahai_iot_farm.insurer_access import CATEGORY_PERMISSIONS, InsurerView
-from huahai_iot_farm.repository import FarmError
+from huahai_iot_farm.repository import FarmError, Tx
 
 UP = NEXT / "135_device_box_records.sql"
 DOWN = NEXT / "rollback/135_device_box_records_down.sql"
@@ -660,3 +660,20 @@ def test_box_detail_settings_has_wifi_ssid_hex(collection_scene):
     settings = detail(c, gateway)["settings"]
     assert settings["wifi_ssid_hex"] == "e69e9ce59bad"
     assert set(settings) == {"hardware", "app", "wifi_ssid_hex"}
+
+
+def test_box_detail_works_before_migration_150(collection_scene, monkeypatch):
+    """新后端先于迁移 150 上线：135 版函数没有 wifi_ssid_hex，盒子页照常打开，WiFi 名称为 null。"""
+    c = collection_scene
+    gateway = c.gateways[0]
+    c.deploy(gateway, c.s.ids["ua"])
+    real_one = Tx.one
+
+    def one_before_150(tx, sql, params=()):
+        row = real_one(tx, sql, params)
+        if "device_box_records" in sql:
+            row = {**row, "value": {k: v for k, v in row["value"].items() if k != "wifi_ssid_hex"}}
+        return row
+
+    monkeypatch.setattr(Tx, "one", one_before_150)
+    assert detail(c, gateway)["settings"]["wifi_ssid_hex"] is None
