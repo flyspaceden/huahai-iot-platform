@@ -166,6 +166,9 @@ class Conn:
             camera.shots += 1
             body = jpeg(f"{camera.number}-{camera.shots}")
             top = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n"
+        elif "getStatus" in path:  # 调球机读位置
+            body = b"status.Postion[0]=10\r\nstatus.Postion[1]=5\r\nstatus.Postion[2]=1\r\n"
+            top = "HTTP/1.1 200 OK\r\n"
         elif camera.reject_presets and "GotoPreset" in path:
             body = b"Error\r\nBad Request!\r\n"
             top = "HTTP/1.1 400 Bad Request\r\n"
@@ -282,6 +285,9 @@ class Platform:
         self.later_puts = 0
         self.cut_after_put = None
         self.plans = 0
+        self.plan_doc = PLAN  # 平台上当前的清单（测试里可改）
+        self.previews = {}  # 调球机预览：upload_id → 领单内容
+        self.preview_bytes = []
 
     @staticmethod
     def key(item):
@@ -290,7 +296,7 @@ class Platform:
     def plan(self):
         self.plans += 1
         self.clock.ms += TLS_MS
-        return json.loads(json.dumps(PLAN))
+        return json.loads(json.dumps(self.plan_doc))
 
     def claim(self, items, failures):
         self.clock.ms += TLS_MS
@@ -307,8 +313,30 @@ class Platform:
             answers.append({"state": "UPLOAD", "upload_id": upload_id, "grant": "g" * 43})
         return {"items": answers, "failures_recorded": len(failures)}
 
-    def start_put(self, upload_id, grant, size):
+    def start_put(self, upload_id, grant, size, kind="camera-uploads"):
+        if kind == "camera-previews":
+            return PreviewPut(self, upload_id, size)
         return Put(self, upload_id, size)
+
+    def preview_begin(self, request_id, captured_at, byte_size, sha256):
+        self.clock.ms += TLS_MS
+        upload_id = str(uuid.uuid4())
+        self.previews[upload_id] = {"request_id": request_id, "byte_size": byte_size, "sha256": sha256}
+        return {"state": "UPLOAD", "upload_id": upload_id, "grant": "g" * 43}
+
+
+class PreviewPut(Put):
+    def step(self, read_chunk, budget_ms):
+        if not self.connected:
+            self.platform.clock.ms += TLS_MS
+            self.connected = True
+            return None
+        data = b""
+        while len(data) < self.size:
+            data += read_chunk(min(4096, self.size - len(data)))
+        assert hashlib.sha256(data).hexdigest() == self.platform.previews[self.upload_id]["sha256"]
+        self.platform.preview_bytes.append(len(data))
+        return (204, None)
 
 
 class Orchard:
@@ -693,7 +721,8 @@ def test_week_without_wifi_does_not_lock_upload(make_orchard, monkeypatch):
 
     monkeypatch.setattr(orchard.platform, "claim", refuse)
     orchard.run(worker, at("09:20"))  # 拍了 13 张，平台一直 503，退避中
-    assert len(orchard.queued()) == 13 and orchard.platform.plans == 1
+    assert len(orchard.queued()) == 13 and orchard.platform.plans >= 1
+    plans = orchard.platform.plans  # 清单 10 分钟取一次（退避中不取）
     monkeypatch.undo()
 
     orchard.runtime.network_connected = False
@@ -705,7 +734,7 @@ def test_week_without_wifi_does_not_lock_upload(make_orchard, monkeypatch):
     orchard.runtime.last_sync_ms = orchard.clock.ticks_ms()  # 重连后对过时
     orchard.run(worker, orchard.clock.ms + 3 * 60 * 1000)
     assert worker.card_ok
-    assert orchard.platform.plans == 2
+    assert orchard.platform.plans == plans + 1
     assert len(orchard.platform.received) == 13 and orchard.queued() == []
 
 
@@ -810,3 +839,144 @@ def test_settings_trailing_blanks_accepted_and_change_version():
     second = worker_module.load_settings(body + "\t " * 16 + "\n")
     assert first["password"] == second["password"] == PASSWORD
     assert first["version"] != second["version"]
+
+
+# ---- 调球机任务（第 1C 期 Task 4）：和整点拍照互斥 ----
+
+
+def ptz_request(orchard, action="GOTO", camera_no=DOME_NO, life_ms=60000):
+    return {"action": action, "camera_no": camera_no, "direction": None,
+            "expires_at_ms": UNIX0_MS + orchard.clock.ms + life_ms, "preset_no": 3,
+            "request_id": str(uuid.uuid4()), "step": None}
+
+
+def run_ptz(orchard, worker, limit_ms=300000):
+    """一圈一圈跑到调球机任务结束（含传预览），回结束时刻。"""
+    end = orchard.clock.ms + limit_ms
+    while worker.status()["ptz"] is not None:
+        assert orchard.clock.ms < end
+        worker.step(orchard.clock.ms)
+        orchard.clock.ms += 100
+    return orchard.clock.ms
+
+
+def bullet_shots(orchard):
+    return sorted(r[0] for n in BULLETS for r in orchard.camera(n).authorized("/cgi-bin/snapshot.cgi"))
+
+
+def test_ptz_during_round_replies_busy_and_round_completes(orchard):
+    worker = orchard.attach()
+    orchard.run(worker, at("09:10"), stop=lambda: len(orchard.platform.uploads) >= 2)
+    assert worker.phase != worker_module.IDLE
+    reports = []
+    assert worker.ptz_submit(ptz_request(orchard), lambda *a: reports.append(a)) == "BUSY_ROUND"
+    assert worker.status()["ptz"] is None
+    orchard.run(worker, at("09:10"))
+    assert reports == [] and len(orchard.platform.received) == 13
+    assert orchard.platform.previews == {}
+
+
+def test_round_waits_for_running_ptz_job(orchard):
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:59") + 55000
+    orchard.run(worker, orchard.clock.ms + 100)  # 挂卡、取清单
+    reports = []
+    request = ptz_request(orchard, life_ms=120000)
+    assert worker.ptz_submit(request, lambda *a: reports.append(a)) is None
+    assert worker.status()["ptz"] == "GOTO"
+    finished = run_ptz(orchard, worker)
+
+    assert finished > at("11:00")  # 到整点时任务还在做
+    assert reports == [("OK", None, 10.0, 5.0, 1.0)]
+    assert len(orchard.platform.preview_bytes) == 1
+    assert bullet_shots(orchard) == []  # 任务结束前一张都没拍
+    assert worker.status()["max_step_ms"] <= worker_module.STEP_BUDGET_MS + TLS_MS + 5
+    orchard.run(worker, at("11:20"))
+    assert bullet_shots(orchard)[0] >= finished
+    round_11 = [i for i in orchard.platform.uploads.values() if i["round_at"] == "2026-12-18T11:00:00+08:00"]
+    assert len(round_11) == 13 and all(i["captured_at"] < "2026-12-18T11:50:00" for i in round_11)
+
+
+def test_relay_powered_dome_rejected(orchard):
+    orchard.write_settings(dome_relay=True, relay_do=1, dome_boot_s=90)
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:00")
+    orchard.run(worker, at("10:00") + 1000)
+    assert worker.ptz_submit(ptz_request(orchard), lambda *a: None) == "RELAY_POWERED"
+    orchard.run(worker, at("10:01"))
+    assert orchard.relay.events == [] and orchard.camera(DOME_NO).connects == []
+
+
+def test_unknown_camera_rejected_and_plan_refetch_soon(orchard):
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:00")
+    orchard.run(worker, at("10:00") + 1000)
+    assert orchard.platform.plans == 1
+    assert worker.ptz_submit(ptz_request(orchard, camera_no=2), lambda *a: None) == "UNKNOWN_CAMERA"  # 枪机
+    orchard.run(worker, at("10:01") + 2000)
+    assert orchard.platform.plans == 2  # 1 分钟后重取，不等 10 分钟
+    assert all(c.connects == [] for c in orchard.cameras.values())
+
+
+def test_auth_locked_camera_rejected(orchard):
+    orchard.camera(DOME_NO).wrong_password = True
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:00")
+    orchard.run(worker, at("10:00") + 1000)
+    reports = []
+    assert worker.ptz_submit(ptz_request(orchard), lambda *a: reports.append(a)) is None
+    run_ptz(orchard, worker)
+    assert reports == [("FAILED", "CAMERA_AUTH_FAILED", None, None, None)]
+    tries = len(orchard.camera(DOME_NO).authorized())
+    assert tries == 1
+    assert worker.ptz_submit(ptz_request(orchard), lambda *a: reports.append(a)) == "CAMERA_AUTH_FAILED"
+    orchard.run(worker, at("10:05"))
+    assert len(orchard.camera(DOME_NO).authorized()) == tries and len(reports) == 1
+
+
+def test_photo_upload_paused_during_ptz_and_resumes(orchard):
+    worker = orchard.attach()
+    orchard.wifi_drops_before_round(worker)
+    orchard.run(worker, at("09:10"))
+    assert len(orchard.queued()) == 13
+    orchard.clock.ms = at("09:20")
+    orchard.runtime.network_connected = True
+    orchard.run(worker, at("09:40"), stop=lambda: len(orchard.platform.received) >= 3)
+    puts, claims = len(orchard.platform.puts), len(orchard.platform.claims)
+    reports = []
+    assert worker.ptz_submit(ptz_request(orchard), lambda *a: reports.append(a)) is None
+    run_ptz(orchard, worker)
+    assert reports[0][0] == "OK"
+    assert len(orchard.platform.puts) == puts and len(orchard.platform.claims) == claims
+    orchard.run(worker, at("09:40"))
+    assert len(orchard.platform.received) == 13 and orchard.queued() == []
+
+
+def test_expired_queued_job_dropped_without_report(orchard):
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:00")
+    orchard.run(worker, at("10:00") + 1000)
+    reports = []
+    assert worker.ptz_submit(ptz_request(orchard, life_ms=1000), lambda *a: reports.append(a)) is None
+    orchard.clock.ms += 2000
+    orchard.run(worker, orchard.clock.ms + 1000)
+    assert worker.status()["ptz"] is None
+    assert reports == [] and orchard.camera(DOME_NO).connects == []
+
+
+def test_plan_refetched_every_ten_minutes(orchard):
+    assert worker_module.PLAN_EVERY_MS == 10 * 60 * 1000
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:00")
+    orchard.run(worker, at("10:00") + 1000)
+    assert orchard.platform.plans == 1
+    changed = json.loads(json.dumps(PLAN))
+    changed["schedule"]["capture_hours"].append(10)
+    changed["plan_version"] = "v2"
+    orchard.platform.plan_doc = changed
+    orchard.run(worker, at("10:10"))
+    assert orchard.platform.plans == 1 and bullet_shots(orchard) == []
+    orchard.run(worker, at("10:10") + 10000)
+    assert orchard.platform.plans == 2
+    shots = bullet_shots(orchard)
+    assert shots and shots[0] < at("10:10") + 10000  # 新清单一到，这一轮马上开始
