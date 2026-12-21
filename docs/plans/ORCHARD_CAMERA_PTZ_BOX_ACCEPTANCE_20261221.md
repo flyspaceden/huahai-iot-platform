@@ -3,7 +3,7 @@
 状态：**主机测试通过（对照已知失败）；候选包只量了体积，没登记、没装到任何盒子；Task 1 实测常量还没从现场拿回来，现场各项待现场。未推送、未发布。**
 
 计划：`ORCHARD_CAMERA_PTZ_BOX_PLAN_20261221.md`；设计：`ORCHARD_CAMERA_PTZ_ADJUST_DESIGN_20261220.md`；发布和回退：`docs/DEPLOYMENT.md` 第 31 章。
-代码：分支 `claude/camera-ptz-box-plan-20261221`，已合入 main `bd65e51b`（第 32 章、迁移 150 和平台显示 WiFi 名称）。
+代码：分支 `claude/camera-ptz-box-plan-20261221`，已把 main `bd65e51b` 合并进本分支（第 32 章、迁移 150 和平台显示 WiFi 名称）。
 
 ## 1. 主机测试
 
