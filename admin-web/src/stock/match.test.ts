@@ -1,4 +1,4 @@
-import { addDevice, carryReplaces, codeCount, dropDevice, editLine, findIssues, learned, linesFrom, matchRecipient, pickDevices, receiptLines, remaining, reviewTotal, settleModel, shipmentLines, type Header, type Line } from './match'
+import { addDevice, carryReplaces, codeCount, dropDevice, dropReplaced, editLine, findIssues, learned, linesFrom, matchRecipient, pickDevices, receiptLines, remaining, reviewTotal, settleModel, shipmentLines, type Header, type Line } from './match'
 import { moneyText, readMoney, sumLines } from './money'
 import type { Alias, Model, Recognized, RecognizedLine } from './stock.api'
 
@@ -167,4 +167,10 @@ it('展开后超过上限直接标出来', () => {
   const big = read([row({ name: '监测设备', quantity: '501' })]), many = read(Array.from({ length: 26 }, () => row({ name: '监测设备', quantity: '1' })))
   expect(paths(linesFrom(big, MODELS, SET, 'RECEIPT'), big)).toEqual({ 'r0.quantity': '展开后一种最多 500 台' })
   expect(paths(linesFrom(many, MODELS, SET, 'RECEIPT'), many)).toEqual({ count: '一张单最多 50 行，现在 52 行，请分成两张' })
+})
+
+it('换新重录：旧设备已经不在这位客户手里，不再配着，记下来让人重选', () => {
+  const line = { ...linesFrom(null, [], [], 'SHIPMENT')[0], key: 'a', replaces: { 'B-1': 'OLD-1', 'B-2': 'OLD-2' }, unpaired: [] } as unknown as Line
+  expect(dropReplaced([line], new Set(['OLD-1']))[0]).toMatchObject({ replaces: { 'B-1': 'OLD-1' }, unpaired: ['OLD-2'] })
+  expect(dropReplaced([line], new Set(['OLD-1', 'OLD-2']))[0]).toBe(line)
 })

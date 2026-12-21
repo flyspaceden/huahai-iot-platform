@@ -33,9 +33,9 @@ export function ReviewFrame({ document: doc, viewer, issues, total, complete, su
       onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault() }}>
       {issues.length > 0 && <div className="stock-look" role="status"><span>要看 {issues.length} 处</span><Button size="sm" onClick={() => goTo(form.current, false, last.current)}>下一处</Button></div>}
       <fieldset className="stock-fields" disabled={busy || uncertain}>{children}</fieldset>
-      {error && <p role="alert" className="stock-error">{error}</p>}
       <footer className="stock-foot">
         {opened.length > 0 && <p className="stock-notice" data-tone="warn" role="status">这份单据已经开过 {[...new Set(opened.map(slip => slip.no))].join('、')}</p>}
+        {error && <p role="alert" className="stock-error">{error}</p>}
         <span>{complete || total === null ? '合计' : '已填部分合计'} <strong>{moneyText(total)}</strong></span>
         <Button type="submit" variant="primary" loading={busy}>{submitLabel}</Button>
       </footer>

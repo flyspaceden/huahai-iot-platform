@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import StockPage from './StockPage'
-import { createDemoStockTransport, setStockTransport, type StockTransport } from './stock.api'
+import { createDemoStockTransport, setStockTransport, stockApi, type StockTransport } from './stock.api'
 
 let writes: Array<{ path: string; body: Record<string, unknown>; key: string }>, fail: ((path: string) => unknown) | null
 beforeEach(() => {
@@ -89,6 +89,25 @@ it('作废后重录：带出原来那张单的收货方、合同、价钱和设�
     recipient: { organization_id: 'demo-a' }, contract_no: 'XS-2026-001', total_amount: '8000.00', shipped_on: '2026-12-05',
     lines: [...['B2611-0001', 'B2611-0002', 'T2611-0001', 'T2611-0002'].map(device_code => ({ device_code, unit_price: null })), { model_id: 'm-wire', quantity: '80', unit_price: '3.00' }],
   })
+})
+
+it('重录时原来那台已经不在库：写明是哪台，再点一次才出库', async () => {
+  await openTab('出库')
+  fireEvent.click(await screen.findByRole('button', { name: 'CK-20261205-01' }))
+  fireEvent.click(await screen.findByRole('button', { name: '作废' }))
+  fireEvent.change(screen.getByLabelText(/原因/), { target: { value: '价钱录错了' } })
+  fireEvent.click(within(screen.getByRole('alertdialog', { name: /^作废/ })).getByRole('button', { name: '作废' }))
+  const redo = await screen.findByRole('button', { name: '重录' })
+  await stockApi.deviceState('B2611-0002', { action: 'DAMAGE', reason: '外壳裂了', expected_version: (await stockApi.device('B2611-0002')).version }, 'damage-1')
+  fireEvent.click(redo)
+  const send = await screen.findByRole('button', { name: '确认出库 4 台' })
+  expect(await screen.findByText('B2611-0002 已经不在库，请核对')).toBeInTheDocument()
+  fireEvent.click(send)
+  expect(await screen.findByText('B2611-0002 已经不在库，换成了别的，核对好再点一次')).toBeInTheDocument()
+  expect(post('/stock/shipments')).toEqual([])
+  fireEvent.click(send)
+  await waitFor(() => expect(post('/stock/shipments')).toHaveLength(1))
+  expect(JSON.stringify(post('/stock/shipments')[0].body)).not.toContain('B2611-0002')
 })
 
 it('手工填的合同编号开过单：先说开过哪张，再点一次才提交', async () => {

@@ -7,7 +7,7 @@ import { reasonOf, useCommand } from '../useCommand'
 import { uiError } from '../uiError'
 import { useFreshDocument } from './freshDocument'
 import { Check, LineEditor } from './LineEditor'
-import { addDevice, carryReplaces, dropDevice, editLine, findIssues, learned, LIMITS, linesFrom, linesOf, matchRecipient, MAX_DEVICES, needs, pickDevices, remaining, reviewTotal, shipmentLines, tooLong, type Header, type Issue, type Line, type Picked, type Stock } from './match'
+import { addDevice, carryReplaces, dropDevice, dropReplaced, editLine, findIssues, goneCodes, learned, LIMITS, linesFrom, linesOf, matchRecipient, MAX_DEVICES, needs, pickDevices, remaining, reviewTotal, shipmentLines, tooLong, type Header, type Issue, type Line, type Picked, type Stock } from './match'
 import { readMoney } from './money'
 import { PickedDevices } from './PickedDevices'
 import { choiceOf, readRecipient, RecipientPicker, type RecipientDraft } from './RecipientPicker'
@@ -23,7 +23,7 @@ export function ShipmentForm({ doc: opened, from, stock, companies, customers, v
   const same = holder && (holder.customer_id ? customers.some(item => item.customer_id === holder.customer_id) && `CUSTOMER:${holder.customer_id}` : companies.some(item => item.organization_id === holder.organization_id) && `COMPANY:${holder.organization_id}`)
   // 收货方是人选的、或照原来那张单带出来的，就不再标“看不清”
   const [settled, setSettled] = useState(!!same)
-  const [party, setParty] = useState<RecipientDraft>(() => ({ choice: same ? same : match.chosen ? choiceOf(match.chosen) : name && !match.similar.length ? 'NEW' : '', name, phone: read?.phone ?? '' }))
+  const [party, setParty] = useState<RecipientDraft>(() => ({ choice: same ? same : from ? '' : match.chosen ? choiceOf(match.chosen) : name && !match.similar.length ? 'NEW' : '', name, phone: read?.phone ?? '' }))
   const [method, setMethod] = useState<Method>(from ? from.method : read && (read.contract_no || read.unclear.includes('contract_no')) ? 'CONTRACT' : 'RETAIL')
   const [header, setHeader] = useState<Header>(() => from
     ? { party: name, contract_no: from.contract_no ?? '', total_amount: redo ? from.total_amount ?? '' : '', touched: ['contract_no', 'total_amount'] }
@@ -70,7 +70,12 @@ export function ShipmentForm({ doc: opened, from, stock, companies, customers, v
     let live = true
     const customer = customers.find(item => item.customer_id === holderId)
     stockApi.devices({ state: 'SHIPPED', limit: MAX_DEVICES, ...(holderType === 'COMPANY' ? { organization_id: holderId } : customer?.organization_id ? { organization_id: customer.organization_id } : { q: Array.from(customer?.name ?? '').slice(0, LIMITS.search).join('') }) })
-      .then(page => { if (live) setOld(holderType === 'COMPANY' || customer?.organization_id ? page.items : page.items.filter(item => item.holder?.customer_id === holderId)) })
+      .then(page => {
+        if (!live) return
+        const held = holderType === 'COMPANY' || customer?.organization_id ? page.items : page.items.filter(item => item.holder?.customer_id === holderId)
+        setOld(held)
+        if (page.next === null) setLines(all => dropReplaced(all, new Set(held.map(item => item.device_code))))
+      })
       .catch(reason => { if (live) setStockError(uiError(reason)) })
     return () => { live = false }
   }, [method, holderType, holderId, pairing, customers])
@@ -109,7 +114,10 @@ export function ShipmentForm({ doc: opened, from, stock, companies, customers, v
   const sending = useMemo(() => shipmentLines(lines, picks, method === 'REPLACE'), [lines, picks, method])
   const issues = useMemo(() => {
     const long = sending.length > MAX_DEVICES ? [{ path: 'count', text: `一张单最多 ${MAX_DEVICES} 台，现在 ${sending.length} 台，请分成两张`, stop: true }] : []
-    const repick = lines.filter(line => line.unpaired.length > 0).map(line => ({ path: `${line.key}.replaces`, text: `换下的 ${line.unpaired.join('、')} 要重选`, stop: false }))
+    const repick = lines.flatMap(line => {
+      const gone = goneCodes(line, models, inStock), text = [gone.length ? `${gone.join('、')} 已经不在库，请核对` : '', line.unpaired.length ? `换下的 ${line.unpaired.join('、')} 要重选` : ''].filter(Boolean).join('；')
+      return text ? [{ path: `${line.key}.replaces`, text, stop: false }] : []
+    })
     const found = [...long, ...findIssues(header, lines, models, read, 'SHIPMENT'), ...repick].filter(issue => issue.path !== 'party'), unclear = new Set(read?.unclear), first: Issue[] = []
     if (!party.choice) first.push({ path: 'party', text: match.similar.length ? `单据写的是“${name}”` : '选收货方', stop: true })
     else if (party.choice !== 'NEW' && !settled && unclear.has('party_name')) first.push({ path: 'party', text: '看不清', stop: false })
@@ -121,14 +129,21 @@ export function ShipmentForm({ doc: opened, from, stock, companies, customers, v
     if (method === 'CONTRACT' && !header.contract_no.trim()) return [...first, { path: 'contract_no', text: unclear.has('contract_no') ? '看不清，照原图填' : '合同出库要填', stop: true }, ...found.filter(issue => issue.path !== 'contract_no')]
     // 不是合同出库，没有合同编号很正常
     return [...first, ...found.filter(issue => issue.path !== 'contract_no' || method === 'CONTRACT' || issue.text !== '没读到')]
-  }, [header, lines, models, read, party, settled, method, match, name, sending])
+  }, [header, lines, models, inStock, read, party, settled, method, match, name, sending])
 
   const devices = sending.filter(line => 'device_code' in line).length
+  // 指定的那台没了、系统换了别的：先说清楚，再点一次才出库
+  const told = useRef(new Set<string>())
+  function changed(): string {
+    const gone = lines.flatMap(line => goneCodes(line, models, inStock)).filter(item => !told.current.has(item))
+    for (const item of gone) told.current.add(item)
+    return gone.length ? `${gone.join('、')} 已经不在库，换成了别的，核对好再点一次` : ''
+  }
   const sum = reviewTotal(lines, models, picks)
   async function submit() {
     const recipient = readRecipient(party)
     if (!recipient) return
-    const wrong = !sending.length ? '还没有能出库的东西' : !day ? '请填出库日期' : reading ? '正在挑设备，请稍等' : command.uncertain ? '' : await check(header.contract_no)
+    const wrong = !sending.length ? '还没有能出库的东西' : !day ? '请填出库日期' : reading ? '正在挑设备，请稍等' : command.uncertain ? '' : changed() || await check(header.contract_no)
     if (wrong !== null) setProblem(wrong)
     if (wrong !== '') return
     const aliases = learned(lines)

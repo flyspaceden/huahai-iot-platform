@@ -271,6 +271,16 @@ const pinnedCodes = (line: Line, need: BundleItem, stock: Stock) => {
   const have = stock.get(need.model_id)
   return line.pinned.filter(pin => pin.model_id === need.model_id && (!have?.complete || have.codes.includes(pin.code))).map(pin => pin.code).slice(0, Number(need.quantity))
 }
+/** 人指定的（扫进来的、重录带来的）里已经不在库的：系统会拿别的补上，要让人知道。 */
+export const goneCodes = (line: Line, models: Model[], stock: Stock) => {
+  const wanted = new Set(needs(line, models).map(need => need.model_id))
+  return line.pinned.filter(pin => { const have = stock.get(pin.model_id); return wanted.has(pin.model_id) && have?.complete && !have.codes.includes(pin.code) }).map(pin => pin.code)
+}
+/** 换新：旧设备已经不在这位客户手里的，不再配着，记下来让人重选。 */
+export const dropReplaced = (lines: Line[], held: ReadonlySet<string>): Line[] => lines.map(line => {
+  const lost = Object.values(line.replaces).filter(down => down && !held.has(down))
+  return lost.length ? { ...line, replaces: Object.fromEntries(Object.entries(line.replaces).filter(([, down]) => !lost.includes(down))), unpaired: [...line.unpaired, ...lost] } : line
+})
 /** 先留住人指定的，再按编号从小到大补齐；不够就先出有的，写明差几台。 */
 export function pickDevices(lines: Line[], models: Model[], stock: Stock): Map<string, Picked[]> {
   const taken = new Set(lines.flatMap(line => needs(line, models).flatMap(need => pinnedCodes(line, need, stock))))
