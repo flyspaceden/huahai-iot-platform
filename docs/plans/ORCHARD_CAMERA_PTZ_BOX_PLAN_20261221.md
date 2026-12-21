@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal：** 让 ED2 盒子接收平台已上线的“调球机”指令（`CAMERA_PTZ`），指挥球机转到预置位、挪一步、存预置位、结束，拍预览图上传，回报结果，并在 hello 里声明 `camera_ptz_v1`，使后台“调整”按钮可用。
+**Goal：** 让 ED2 盒子接收平台已上线的“调球机”指令（`CAMERA_PTZ`），指挥球机转到预置位、挪一步、存预置位、结束，拍预览图上传，回报结果，并在 hello 里声明 `camera_ptz_v1`，使后台“调整”按钮可用。同一版本顺带两件小事（用户 12-21 定）：盒子每 10 分钟取一次拍照计划（原 6 小时）；hello 带上盒子现在连的 WiFi 名称（只名称，不带密码），给后台盒子页显示。
 
 **Architecture：** 主程序（`application.py`）只做验签、防重放、入队和发回报；真正的执行放进新文件 `camera_ptz.py`，由相机模块（`camera_worker.py`）在每圈 300 毫秒的小步里推进，和整点拍照互斥。球机控制复用 1B 的大华 digest 客户端（加读位置、绝对转、存预置位），预览上传复用 1B 的签名上传（换路径）。
 
@@ -37,6 +37,8 @@
 - 回报 schema `HH-CAMERA-PTZ-RESULT-v1`，发 `huahai/control/v1/devices/{node}/diagnostic`，不签名，**恰好** 14 键：`schema, node, epoch, nonce, boot_id, seq, request_id, payload_sha256, status, error_code, pan_deg, tilt_deg, zoom, observed_at_ms`；`status` `"OK"`（`error_code` 为 `null`，除 END 外三个位置都不为 `null`）或 `"FAILED"`（`error_code` 匹配 `[A-Z0-9_]{1,64}`）；`observed_at_ms <= expires_at_ms + 10000`；单条 ≤2048 字节 ASCII。
 - 预览：`POST /api/iot/control/v1/devices/{node}/camera-previews`，body 恰好 `{"request_id","captured_at","byte_size","sha256"}`，签名同 camera-uploads（`HH-CAMERA-UPLOAD-v1`，钥匙 `HMAC(控制钥匙, b"camera-upload")`）；回答 `UPLOAD`（`upload_id`、`grant`）/ `DONE` / `REJECTED`（`reason`）；然后 `PUT …/camera-previews/{upload_id}/content`，`Authorization: Bearer <grant>`，`Content-Type: image/jpeg`，成功 204。只对 GOTO/STEP 传预览。
 - hello 顶层 `capabilities.camera_ptz_v1 = true`（布尔）；capabilities 和整条 hello 都 ≤4096 字节。
+- hello 带 WiFi 名称：`capabilities.wifi_ssid_hex` = `config.WIFI_SSID` 的 UTF-8 字节转小写 hex（WiFi 名称最多 32 字节 → 最多 64 个字符）。**必须 hex**：平台按 ASCII 解析整条 hello（`config_dispatch.py:156`），中文名称原样发会让整条 hello 作废、盒子显示离线。`NETWORK_MODE != "WIFI"`、名称为空或超过 32 字节时不写这个键。平台/后台怎么显示在另一份计划里做。
+- 取拍照计划间隔：`camera_worker.PLAN_EVERY_MS = 10 * MINUTE`（原 6 小时）；失败重试 `PLAN_RETRY_MS` 不变。
 - 步子（设计 §5.2）：小步 水平 5°、上下 3°、变倍 ×1.25；大步 水平 20°、上下 10°、变倍 ×2；上下和变倍不超出球机范围。俯仰、变倍的单位和范围以 Task 1 实测为准。
 - 相机模块每圈 ≤300 毫秒（1B 约定 G）；大华认证失败不重试（防锁号）；相机密码不进日志、回报、hello、错误信息。
 - MicroPython 写法（1B 计划 :22）：不调内置错误类的 `__init__`；没有 `os.replace`、`hmac`、`contextlib`；`zip` 不带 `strict`。
@@ -155,6 +157,7 @@
   - `CameraWorker.ptz_submit(request: dict, report) -> str | None`：立即判断，返回 `None` 表示已排队；返回失败码时调用方直接回报 `FAILED`：`phase != IDLE` → `"BUSY_ROUND"`；已有任务 → `"BUSY_ROUND"`；`settings.get("dome_relay")` 为真 → `"RELAY_POWERED"`；清单 `self.plan["cameras"]` 里没有 `slot_no == request["camera_no"]` 且 `kind == "PTZ"` → `"UNKNOWN_CAMERA"`（同时把取清单时间提前到 `PLAN_SOON_MS`）；该相机已认证锁定 → `"CAMERA_AUTH_FAILED"`。
   - `CameraWorker.step`：有任务时，先确认网口（`self.lan_open`，没开就走现有 `_open_lan` 的打开流程；打不开回 `CAMERA_UNREACHABLE` 并结束任务），然后只推进任务、不开始新一轮、不推进照片上传线；任务结束后恢复。任务排队时若已过 `expires_at_ms`，丢弃，不回报。
   - `CameraWorker.status()` 多一个键 `"ptz"`：`None` 或当前任务的 `action`。
+  - `PLAN_EVERY_MS = 10 * MINUTE`（全局约束）。
   - `SerialGroup.camera_ptz(request, report)`：有 `self.camera` 时转给 `ptz_submit`，没有回 `"UNKNOWN_CAMERA"`。
 
 - [ ] **Step 1：写失败的测试**（假果园）：
@@ -164,6 +167,7 @@
   - `test_photo_upload_paused_during_ptz_and_resumes`：任务进行中照片 PUT 不推进，结束后继续传完。
   - `test_expired_queued_job_dropped_without_report`。
   - `test_multi_bus_forwards_camera_ptz`：有相机时转发，无相机回 `UNKNOWN_CAMERA`。
+  - `test_plan_refetched_every_ten_minutes`：取到清单后快进 10 分钟再取一次；期间平台改了 `capture_hours` 加上当前小时（分钟 < 50），下一次取到后这一轮马上开始。
 - [ ] **Step 2：跑测试确认失败**：`uv run --frozen --extra dev pytest tests/test_ed2_camera_worker.py tests/test_ed2_multi_bus.py -q`。
 - [ ] **Step 3：实现**。
 - [ ] **Step 4：跑测试确认通过**：同上，再加 `tests/test_box_*.py` 确认长时运行、断网、存储故障用例不变。
@@ -183,6 +187,7 @@
   - `Application._handle_desired` 加分支 → `Application._handle_camera_ptz(envelope, payload)`：验证照 `_handle_diagnostic`（时钟可信、`seq >= floor`、`verify_control_envelope(..., "CAMERA_PTZ", payload)`、`camera_ptz.parse_request`、有效期），任何一步失败只设 `last_error`、不回报；通过后 `self._sequence_accept(envelope, "DIAGNOSTIC_READ", envelope.payload_sha256)`（“我替你定的”第 1 条，代码里写注释说明原因）；然后调 `self.scheduler.camera_ptz(request, report)`，返回失败码时立即回报 `FAILED`。ED1（没有 `camera_ptz`）一律不声明能力、收到也只设 `last_error`。
   - `report(status, error_code, pan, tilt, zoom)`：组 14 键回报（`epoch/nonce/seq/payload_sha256` 取自信封，`boot_id` 取 `self.boot_id`，`observed_at_ms = utc_ms(self.clock)`），`_json_bytes` 后追加到 `self._diagnostic_results`，沿用现有 flush。
   - `_publish_hello`：`getattr(self.scheduler, "camera", None)` 非空时 `self.capabilities["camera_ptz_v1"] = True`，否则不写这个键。
+  - 启动时（和 `diagnostic_read_v1` 同处）按全局约束写 `self.capabilities["wifi_ssid_hex"]`。
   - `application.py` 压缩后增量 ≤3KB；能放进 `camera_ptz.py` 的逻辑都放那边。
 
 - [ ] **Step 1：写失败的测试**：
@@ -195,6 +200,7 @@
   - `test_existing_kinds_unchanged_after_camera_ptz`（Review Focus 5）：之后再来配置下发、试读、改地址各一条，结果和现有用例一致。
   - `test_hello_declares_camera_ptz_only_with_camera`：有相机模块时 hello 带 `"camera_ptz_v1": true`，没有时不带；整条 hello ≤4096 字节。
   - `test_ed2_board_camera_ptz_wiring`（`test_ed2_application.py`）：板级 ED2 应用里 `scheduler.camera_ptz` 存在。
+  - `test_hello_wifi_ssid_hex_accepted_by_platform`：`WIFI_SSID = "果园-2.4G"` 时 hello 里 `wifi_ssid_hex == "果园-2.4G".encode().hex()`；把盒子发出的 hello 原样交给平台 `huahai_iot.config_dispatch` 的 hello 解析，通过且 capabilities 里有这个键；33 字节名称、LTE 盒子不带这个键。
 - [ ] **Step 2：跑测试确认失败**：`uv run --frozen --extra dev pytest tests/test_ed1_v2_control_runtime.py tests/test_ed1_v2_application.py tests/test_ed2_application.py -q`。
 - [ ] **Step 3：实现**。
 - [ ] **Step 4：跑测试确认通过**：同上，再跑 `uv run --frozen --extra dev pytest tests/test_ed2_*.py tests/test_ed1_v2_*.py tests/test_box_*.py -q`。
