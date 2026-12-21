@@ -3,7 +3,7 @@
 状态：**本机完成：写完、审完、走完一遍。没有推送、没有上线；没有调用过真的模型，没有花钱。**
 
 计划：`ORCHARD_CAMERA_PHASE2_PLAN_20261221.md`；设计：`ORCHARD_CAMERA_DESIGN_20261210.md` §5.5、§5.6、§5.8；上线和回退：`docs/DEPLOYMENT.md` 第 35 章。
-代码：分支 `claude/camera-ai-review-plan-20261221`，基于 main `2f604a81`。
+代码：分支 `claude/camera-ai-review-plan-20261221`，已合入 main `7d1a4b2c`。
 
 ## 1. 本机走一遍
 
@@ -35,6 +35,8 @@
 | 网页全量 | `VITE_ADMIN_MODE=demo npx vitest run --retry 1` | 3074 passed、8 failed，都在 `known_failures_web.txt` 的两个文件里 |
 | 网页类型检查、构建 | `npm run typecheck`、`VITE_ADMIN_MODE=api npm run build` | 通过 |
 | 审查后又改的部分（全量之后改的） | 后端全部摄像头用例；最后一次改核对函数后再跑迁移 153、后台任务、接口、例行任务、摄像头区块；`src/fieldCameras` 和类型检查 | 299 条通过；52 条通过；37 条通过，类型检查通过 |
+
+**合入最新 main 之后（`7d1a4b2c`，带设备进出库 151 和土壤化验值 152）又跑了一遍：** `tests` 除农事和后台 2696 passed、3 failed，`tests/admin` 1511 passed、2 failed，网页 3101 passed、8 failed，都是上面对照过的老失败；类型检查、构建通过；农事里摄像头、例行任务、库存、土壤、化验单相关用例通过，拍照识别、摄像头 AI、进出库识别在干净库上 163 passed。整个 `tests/farm` 没有在合并后重跑。
 
 后端的失败怎么确认不是这次引入的：把失败涉及的 46 个文件，用 main `2f604a81` 的旧代码（库到 152）和本分支（库到 153）各在一份干净的库上重跑，**两边的失败清单逐条相同**。全量里另有 3 条只出现过一次（锁等待超时、并发处理预警、角色镜像），对照时新旧代码都通过，是几份测试同时用一个库互相影响。
 
