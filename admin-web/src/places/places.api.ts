@@ -57,6 +57,15 @@ export type BaseDetail = Base & {
   /** 登记过的相机数，含已拆除的；看不到地块的人为 0，平台还没有摄像头功能时为 null。 */
   cameras: number | null
 }
+/** 一次化验的内容；数值是去掉尾零的字符串，没化验的项是 null。 */
+export type SoilFacts = { sampled_on: string; n_value: string | null; p_value: string | null; k_value: string | null; institution: string | null; status: 'ACTIVE' | 'INACTIVE' }
+export type SoilEntry = SoilFacts & {
+  entry_id: string; unit_id: string; version: number
+  created_at: string; created_by_name: string | null; updated_at: string; updated_by_name: string | null
+  /** 新的在前；第 1 版的 before 是 null。 */
+  history: Array<{ version: number; at: string; actor_name: string | null; before: SoilFacts | null; after: SoilFacts }>
+}
+export type SoilEntries = { items: SoilEntry[]; can_edit: boolean }
 /** 建基地返回的资料；启用没成功时 status 是 INACTIVE。 */
 export type SavedBase = { station_id: string; station_code: string; organization_id: string; name: string; status: Base['status']; version: number }
 
@@ -79,6 +88,7 @@ async function command<T extends { version: number }>(client: FarmClient, org: s
   return result
 }
 const unitPath = (unitId: string) => '/units/' + encodeURIComponent(unitId)
+const soilPath = (unitId: string) => unitPath(unitId) + '/soil-nutrient-entries'
 
 export const placesApi = {
   bases: (client: FarmClient, org: string) => client.request<BaseListing>(client.organizationPath(org, '/bases')),
@@ -98,6 +108,12 @@ export const placesApi = {
   /** 作物和土壤资料另有自己的版本号，不动塘和地块的版本。 */
   saveField: (client: FarmClient, org: string, unitId: string, profileVersion: number, profile: Body, key: string) =>
     command<{ version: number }>(client, org, unitPath(unitId) + '/field-profile', 'PUT', key, { expected_version: profileVersion, ...profile }),
+  soilEntries: (client: FarmClient, org: string, unitId: string) => client.request<SoilEntries>(client.organizationPath(org, soilPath(unitId))),
+  createSoilEntry: (client: FarmClient, org: string, unitId: string, content: Omit<SoilFacts, 'status'>, key: string) =>
+    command<SoilEntry>(client, org, soilPath(unitId), 'POST', key, content),
+  /** 整条给全；停用、恢复也走这里。 */
+  updateSoilEntry: (client: FarmClient, org: string, unitId: string, entryId: string, version: number, facts: SoilFacts, key: string) =>
+    command<SoilEntry>(client, org, soilPath(unitId) + '/' + encodeURIComponent(entryId), 'PATCH', key, { expected_version: version, ...facts }),
   moveUnit: (client: FarmClient, org: string, unitId: string, version: number, groupId: string, key: string) =>
     command<{ version: number }>(client, org, unitPath(unitId) + '/group-moves', 'POST', key, { expected_version: version, group_id: groupId, reason: EDIT_REASON }, (result: { unit?: { version: number } }) => result?.unit),
   createGroup: (client: FarmClient, org: string, stationId: string, name: string, key: string) =>
