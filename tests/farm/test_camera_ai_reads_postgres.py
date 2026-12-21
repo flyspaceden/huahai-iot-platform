@@ -271,6 +271,8 @@ def test_evidence_check_finds_changes(ai, caplog):
     assert check() == ("MATCH", 1, 1)
     (root / shots[1]["asset_id"]).unlink()
     assert check() == ("MATCH", 2, 1)
+    (root / shots[1]["asset_id"]).mkdir()  # 位置上变成了目录：也算不见了，不能一直回 503
+    assert check() == ("MATCH", 2, 1)
     # 目录没配置：说不准，既不能算通过也不能算被换
     service.camera_storage_root = None
     assert error(ai.owner.get(f"{ai.evidence}/{day}"), 503) == "CAMERA_STORAGE_UNAVAILABLE"

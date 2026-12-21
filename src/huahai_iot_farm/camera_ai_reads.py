@@ -171,17 +171,19 @@ def _same_file(path: Path, sha256: str) -> bool:
         if path.is_symlink():
             return False
         raise
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        return False
     with os.fdopen(descriptor, "rb") as source:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            return False
         return hashlib.file_digest(source, "sha256").hexdigest() == sha256
 
 
-def evidence_check(tx, day: date, *, root: Path | None) -> dict:
-    """重算这天的摘要，再把这天收到的每张原图重算一遍指纹。对不上记错误日志，不推送消息。"""
+def evidence_check(tx, day: date) -> dict:
+    """重算这天的摘要，并列出这天收到的原图。对不上记错误日志，不推送消息。
+    照片文件由 evidence_files 在事务结束后核对，免得读文件时一直占着数据库连接。"""
     _owner_only(tx)
     found = tx.one("SELECT farm.camera_evidence_check(%s) AS value", (day,))["value"]
-    # 先记摘要的结果：照片目录不可用时下面会回 503，不能把这条丢了
+    # 先记摘要的结果：照片目录不可用时后面会回 503，不能把这条丢了
     if found["state"] in ("CHANGED", "CHAIN_BROKEN"):
         log.error("摄像头存证对不上：公司 %s，%s，%s", tx.org, day, found["state"])
     photos = tx.all(
@@ -190,8 +192,13 @@ def evidence_check(tx, day: date, *, root: Path | None) -> dict:
         AND received_at<(%s::date+1)::timestamp AT TIME ZONE 'Asia/Shanghai' ORDER BY photo_id""",
         (tx.org, day, day),
     )
+    return {"found": found, "photos": photos}
+
+
+def evidence_files(checked: dict, *, organization_id: UUID, day: date, root: Path | None) -> dict:
+    """把这天的每张原图重算一遍指纹，合成接口要的返回。对不上记错误日志。"""
     bad = []
-    for photo in photos:
+    for photo in checked["photos"]:
         path = camera_section.photo_path(root, photo["asset_id"])
         try:
             same = _same_file(path, photo["sha256"])
@@ -201,8 +208,8 @@ def evidence_check(tx, day: date, *, root: Path | None) -> dict:
         if not same:
             bad.append(str(photo["photo_id"]))
     # 最后再核对一次目录：核对到一半目录没了，剩下的不能算成“不见了”；这天没有照片时也靠它
-    camera_section.photo_path(root, tx.org)
+    camera_section.photo_path(root, organization_id)
     if bad:
         log.error("摄像头存证的照片文件被换过或不见了：公司 %s，%s，%s 张，前几张 %s",
-                  tx.org, day, len(bad), "、".join(bad[:10]))
-    return found | {"bad_files": len(bad)}
+                  organization_id, day, len(bad), "、".join(bad[:10]))
+    return checked["found"] | {"bad_files": len(bad)}
