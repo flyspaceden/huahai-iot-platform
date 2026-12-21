@@ -10,9 +10,10 @@ function goTo(root: HTMLElement | null, stop = false, after?: Element | null) {
   const marks = [...root?.querySelectorAll<HTMLElement>(stop ? '[data-check="stop"]' : '[data-check]') ?? []]
   const next = after ? marks.find(mark => !mark.contains(after) && after.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING) ?? marks[0] : marks[0]
   next?.closest('details')?.setAttribute('open', '')
-  const field = next?.querySelector<HTMLElement>('input, select, textarea, button')
-  field?.focus({ preventScroll: true })
-  field?.scrollIntoView?.({ block: 'center' })
+  const field = next?.querySelector<HTMLElement>('input, select, textarea') ?? next?.querySelector<HTMLElement>('button')
+  const at = field ?? next
+  at?.focus({ preventScroll: true })
+  at?.scrollIntoView?.({ block: 'center' })
 }
 
 export function ReviewFrame({ document: doc, viewer, issues, total, complete, submitLabel, busy, uncertain, error, onSubmit, children }: {
@@ -35,7 +36,7 @@ export function ReviewFrame({ document: doc, viewer, issues, total, complete, su
       <fieldset className="stock-fields" disabled={busy || uncertain}>{children}</fieldset>
       {error && <p role="alert" className="stock-error">{error}</p>}
       <footer className="stock-foot">
-        <span>{complete ? '合计' : '已填部分合计'} <strong>{moneyText(total)}</strong></span>
+        <span>{complete || total === null ? '合计' : '已填部分合计'} <strong>{moneyText(total)}</strong></span>
         <Button type="submit" variant="primary" loading={busy}>{submitLabel}</Button>
       </footer>
     </form>

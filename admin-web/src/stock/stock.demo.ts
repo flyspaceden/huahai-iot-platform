@@ -182,7 +182,6 @@ export function createDemoStockTransport({ readingMs = 6000 }: { readingMs?: num
   }
   function get(path: string): unknown {
     const [route, search = ''] = path.split('?'), params = new URLSearchParams(search), [, , area, key] = route.split('/').map(decodeURIComponent)
-    if (route === '/organizations') return { items: companies }
     if (area === 'models') return { items: models.map(counted), aliases, recognition_enabled: true }
     if (area === 'devices' && key) return find(devices, row => row.device_code === key)
     if (area === 'devices') {
@@ -262,6 +261,7 @@ export function createDemoStockTransport({ readingMs = 6000 }: { readingMs?: num
   }
   const replays = new Map<string, unknown>()
   return {
+    async readPage<T>(path: string) { return { data: structuredClone(path.startsWith('/organizations') ? companies : []) as T, nextCursor: null } },
     async read<T>(path: string) { return structuredClone(get(path)) as T },
     async write<T>(path: string, method: 'POST' | 'PATCH', payload: Record<string, unknown>, key: string) {
       const replay = `${method} ${path}|${key}`

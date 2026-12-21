@@ -5,7 +5,7 @@ import { uiError } from '../uiError'
 import { DocumentQueue } from './DocumentQueue'
 import { moneyText, quantityText } from './money'
 import type { ReviewStart } from './Review'
-import type { Doc, Page, Purpose, ReceiptRow, ShipmentRow } from './stock.api'
+import { slipTotal, type Doc, type Page, type Purpose, type ReceiptRow, type ShipmentRow } from './stock.api'
 import { UploadDocument } from './UploadDocument'
 
 export type SlipListProps = { revision: number; canRead: boolean; onReview: (start: ReviewStart) => void; onOpen: (id: string) => void }
@@ -28,11 +28,11 @@ export function SlipList<T extends ReceiptRow | ShipmentRow>({ purpose, revision
     <div className="stock-start"><Button variant="primary" onClick={() => setUploading({})}>拍单 / 上传</Button><Button onClick={() => onReview({ purpose, documentId: null })}>手工填</Button>{actions}</div>
     <DocumentQueue purpose={purpose} revision={revision + attempt} canRead={canRead} onReview={doc => onReview({ purpose, documentId: doc.document_id })} onResume={existing => setUploading({ existing })} />
     {error && !slips ? <ErrorState message={error} onRetry={() => setAttempt(attempt + 1)} /> : !slips ? <Loading label="正在读取…" /> : !slips.items.length ? <EmptyState title={emptyText} /> : <ul className="stock-rows">
-      {slips.items.map(slip => { const { id, no, who } = row(slip); return <li key={id} className="stock-row stock-row--slip" data-void={slip.status === 'VOID' || undefined}>
+      {slips.items.map(slip => { const { id, no, who } = row(slip), { label, amount } = slipTotal(slip.total_amount, slip.lines_total, slip.total_complete); return <li key={id} className="stock-row stock-row--slip" data-void={slip.status === 'VOID' || undefined}>
         <button type="button" className="stock-row__open" onClick={() => onOpen(id)}>{no}</button>
         <span>{who}{slip.contract_no && <small>合同 {slip.contract_no}</small>}</span>
         <span>{slip.summary.map(item => `${item.model_name}×${quantityText(item.quantity)}`).join('，')}</span>
-        <span className="stock-row__money">{slip.status === 'VOID' ? <Pill tone="neutral">作废</Pill> : <>{!slip.total_complete && slip.lines_total !== null && <small>已填部分合计</small>}{moneyText(slip.lines_total)}</>}</span>
+        <span className="stock-row__money">{slip.status === 'VOID' ? <Pill tone="neutral">作废</Pill> : <>{label === '合同' ? '合同 ' : label && <small>{label}</small>}{moneyText(amount)}</>}</span>
       </li> })}
     </ul>}
     {slips && error && <p role="alert" className="stock-error">{error}</p>}

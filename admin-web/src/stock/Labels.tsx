@@ -10,7 +10,7 @@ function qrSource(text: string): string {
   QRCode.toString(text, { type: 'svg', margin: 0, errorCorrectionLevel: 'M' }, (_error, out) => { svg = out ?? '' })
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
-const Label = ({ item }: { item: LabelItem & { qr: string } }) => <div className="stock-label"><img src={item.qr} alt={`二维码 ${item.code}`} /><div><strong>{item.code}</strong><span>{item.model}</span></div></div>
+const Label = ({ item }: { item: LabelItem & { qr: string } }) => <div className="stock-label" data-long={item.code.length > 11 || undefined}><strong>{item.code}</strong><img src={item.qr} alt={`二维码 ${item.code}`} /><span>{item.model}</span></div>
 
 export function Labels({ items, onClose }: { items: LabelItem[]; onClose: () => void }) {
   const [paper, setPaper] = useState('label')

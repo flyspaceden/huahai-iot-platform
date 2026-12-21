@@ -1,6 +1,6 @@
 // 拍单 / 上传：选好几页 → 一个文件一个请求传上去 → 自动开始识别。中途断了，接着传没传上的。
 import { useEffect, useRef, useState } from 'react'
-import { useUnsavedGuard } from '../companySelection'
+import { confirmLeave, useUnsavedGuard } from '../companySelection'
 import { Button, Dialog, IconButton } from '../design'
 import { useCommand } from '../useCommand'
 import { isPdf, MAX_FILES, prepare, toBase64 } from './photo'
@@ -58,7 +58,7 @@ export function UploadDocument({ purpose, existing, onClose, onDone }: { purpose
     } finally { running.current = false; setWorking(false) }
   }
   const locked = started || working, remove = (key: number) => { setItems(items.filter(item => item.key !== key)); setError('') }
-  return <Dialog open size="md" title="拍单 / 上传" onClose={onClose} closeOnScrim={false} closeDisabled={working || command.uncertain}
+  return <Dialog open size="md" title="拍单 / 上传" onClose={() => { if (!items.length || confirmLeave('关闭')) onClose() }} closeOnScrim={false} closeDisabled={working || command.uncertain}
     footer={<>
       {!locked && <Button onClick={() => input.current?.click()}>{items.length || before ? '再加一页' : '拍照或选文件'}</Button>}
       <Button variant="primary" loading={working} disabled={!items.length && !before} onClick={() => { void send(items) }}>{started && !working ? '接着传' : '传上去'}</Button>

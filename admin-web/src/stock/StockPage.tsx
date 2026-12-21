@@ -24,7 +24,11 @@ export default function StockPage() {
   // 只用来决定显不显示“重新识别”，读不到就不显示
   useEffect(() => { let live = true; stockApi.models().then(data => { if (live) setCanRead(data.recognition_enabled) }, () => { /* 按没打开处理 */ }); return () => { live = false } }, [])
   const show = (next: string) => { if (!confirmLeave()) return; setTab(next); writeParam('stock_tab', next) }
-  const openSlip = (purpose: Purpose, id: string) => { setDevice(''); setSlip({ purpose, id }) }
+  const openSlip = (purpose: Purpose, id: string) => {
+    // 从设备里点进另一张单，原来那张改了没保存先问
+    if (slip && slip.id !== id && !confirmLeave()) return
+    setDevice(''); setSlip({ purpose, id })
+  }
   const startReview = (start: ReviewStart) => { setSlip(null); setDevice(''); setReview(start); window.scrollTo(0, 0) }
   const finish = (purpose: Purpose, id: string) => { setReview(null); setTab(tabOf(purpose)); writeParam('stock_tab', tabOf(purpose)); changed(); openSlip(purpose, id) }
 
@@ -39,7 +43,7 @@ export default function StockPage() {
       </section>
     </>}
     {slip && <SlipDrawer key={slip.id} purpose={slip.purpose} id={slip.id} onClose={() => setSlip(null)} onChanged={changed} onDevice={setDevice} onPrint={setLabels}
-      onAgain={documentId => startReview({ purpose: slip.purpose, documentId, again: true })} />}
+      onAgain={(documentId, holder) => startReview({ purpose: slip.purpose, documentId, again: true, holder })} />}
     {device && <DeviceDrawer key={device} code={device} onClose={() => setDevice('')} onChanged={changed} onSlip={openSlip} onPrint={setLabels} />}
     {labels && <Labels items={labels} onClose={() => setLabels(null)} />}
   </div>

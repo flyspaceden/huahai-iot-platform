@@ -35,11 +35,12 @@ export function LineEditor({ purpose, lines, models, issues, onChange, onFocusPa
     target: value === 'NEW' ? { type: 'NEW', model: suggestModel(line.source) }
       : value === 'BUNDLE' ? { type: 'BUNDLE', items: [{ model_id: '', quantity: '1' }] }
         : value === 'SKIP' ? { type: 'SKIP' } : value ? { type: 'MODEL', model_id: value } : { type: 'UNSET' },
-    pinned: [], excluded: [], replaces: {},
+    pinned: [], excluded: [], replaces: {}, unpaired: [],
   }, 'target')
 
   return <div className="stock-lines">
     {['pages', 'lines'].map(path => issues.find(issue => issue.path === path)).map(issue => issue && <p key={issue.path} className="stock-notice" data-tone="warn">{issue.text}</p>)}
+    {issues.filter(issue => issue.path === 'count').map(issue => <p key={issue.path} className="stock-notice" data-tone="warn" data-check="stop" tabIndex={-1}>{issue.text}</p>)}
     {counted.map(line => {
       const { target } = line, model = target.type === 'MODEL' ? models.find(item => item.model_id === target.model_id) : undefined
       const kind = target.type === 'NEW' ? target.model.kind : model?.kind, unit = target.type === 'BUNDLE' ? '套' : target.type === 'NEW' ? target.model.unit : model?.unit ?? line.source?.unit ?? ''

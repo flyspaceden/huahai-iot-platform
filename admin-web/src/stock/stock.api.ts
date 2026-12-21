@@ -43,8 +43,8 @@ export type DocDetail = Doc & {
   duplicates: Array<{ reason: 'FILE' | 'CONTRACT'; no: string; id: string; on: string }>
 }
 
-type SlipRow = { contract_no: string | null; status: 'ACTIVE' | 'VOID'; version: number; summary: Array<{ model_name: string; quantity: string }>; lines_total: Money; /** 每行都填了单价 */ total_complete: boolean }
-type SlipMore = { total_amount: Money; note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean }
+type SlipRow = { contract_no: string | null; status: 'ACTIVE' | 'VOID'; version: number; summary: Array<{ model_name: string; quantity: string }>; lines_total: Money; /** 每行都填了单价 */ total_complete: boolean; /** 合同总金额 */ total_amount: Money }
+type SlipMore = { note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean }
 export type ReceiptRow = SlipRow & { receipt_id: string; receipt_no: string; received_on: string; supplier: string | null }
 export type Receipt = ReceiptRow & SlipMore & { lines: Array<{ line_id: string; model_id: string; model_name: string; kind: Kind; quantity: string; unit_price: Money; device_codes: string[] }> }
 export type ShipmentRow = SlipRow & { shipment_id: string; shipment_no: string; shipped_on: string; holder: Holder; method: Method }
@@ -63,11 +63,14 @@ export type NewModel = { kind: Kind; name: string; manufacturer: string; unit: s
 
 export interface StockTransport {
   read<T>(path: string): Promise<T>
+  /** 分页的旧接口：带下一页的游标。 */
+  readPage<T>(path: string): Promise<{ data: T; nextCursor: string | null }>
   write<T>(path: string, method: 'POST' | 'PATCH', payload: Record<string, unknown>, idempotencyKey: string): Promise<T>
   file(path: string, signal?: AbortSignal): Promise<Blob>
 }
 const adminStockTransport: StockTransport = {
   read: path => adminApi.read(path),
+  readPage: path => adminApi.readPage(path),
   write: (path, method, payload, idempotencyKey) => adminApi.mutate(path, method, payload, { idempotencyKey }),
   file: requestStockDocumentBlob,
 }
@@ -149,10 +152,15 @@ export const stockApi = {
 
   /** 能出库的公司：现有的公司列表里在用的。 */
   async companies(): Promise<Company[]> {
-    const data = await read<unknown>('/organizations?status=ACTIVE&limit=200')
-    const rows = Array.isArray(data) ? data : (data as { items?: unknown } | null)?.items
-    if (!Array.isArray(rows)) throw new Error('STOCK_RESPONSE_INVALID')
-    return (rows as Array<Company & { status?: string }>).filter(row => row.status === 'ACTIVE' && row.organization_id && row.name).map(({ organization_id, name }) => ({ organization_id, name }))
+    const found = new Map<string, Company>(), cursors = new Set<string>()
+    for (let cursor = '';;) {
+      const { data, nextCursor } = await explained(current().readPage<Array<Company & { status?: string }>>('/organizations' + query({ status: 'ACTIVE', limit: 200, cursor })))
+      if (!Array.isArray(data) || nextCursor && cursors.has(nextCursor)) throw new Error('STOCK_RESPONSE_INVALID')
+      for (const { organization_id, name, status } of data) if (status === 'ACTIVE' && organization_id && name) found.set(organization_id, { organization_id, name })
+      if (!nextCursor) return [...found.values()]
+      cursors.add(nextCursor)
+      cursor = nextCursor
+    }
   },
 }
 
@@ -161,7 +169,5 @@ export const KINDS: Record<Kind, string> = { BOX: '盒子', PROBE: '探头', CAM
 export const STATES: Record<DeviceState, string> = { IN_STOCK: '在库', SHIPPED: '已出库', DAMAGED: '报损', SCRAPPED: '报废', VOID: '作废' }
 export const METHODS: Record<Method, string> = { RETAIL: '零售', CONTRACT: '合同', REPLACE: '换新' }
 export const isDevice = (kind: Kind) => kind !== 'PART'
-export const today = () => {
-  const now = new Date()
-  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(part => String(part).padStart(2, '0')).join('-')
-}
+/** 列表和单子上的钱：有合同总金额就写它，没有才写各行加起来的。 */
+export const slipTotal = (contract: Money, lines: Money, complete: boolean): { label: string; amount: Money } => contract !== null ? { label: '合同', amount: contract } : { label: complete || lines === null ? '' : '已填部分合计', amount: lines }

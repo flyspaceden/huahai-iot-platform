@@ -9,7 +9,7 @@ import type { LabelItem } from './Labels'
 import { LIMITS } from './match'
 import { moneyText, quantityText, readMoney, sumLines, sumMoney } from './money'
 import { ReasonDialog } from './ReasonDialog'
-import { METHODS, stockApi, type Money, type Purpose, type Receipt, type Shipment, type SlipPatch } from './stock.api'
+import { METHODS, slipTotal, stockApi, type Holder, type Money, type Purpose, type Receipt, type Shipment, type SlipPatch } from './stock.api'
 import { UploadDocument } from './UploadDocument'
 
 type Slip = Receipt | Shipment
@@ -30,9 +30,11 @@ function groupsOf(slip: Slip): Group[] {
 }
 type Edits = { supplier?: string; contract_no?: string; total_amount?: string; note?: string; prices: Record<string, string> }
 
-export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice, onPrint }: { purpose: Purpose; id: string; onClose: () => void; onChanged: () => void; onAgain: (documentId: string) => void; onDevice: (code: string) => void; onPrint: (items: LabelItem[]) => void }) {
+export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice, onPrint }: { purpose: Purpose; id: string; onClose: () => void; onChanged: () => void; onAgain: (documentId: string, holder?: Holder) => void; onDevice: (code: string) => void; onPrint: (items: LabelItem[]) => void }) {
   const [slip, setSlip] = useState<Slip | null>(null), [error, setError] = useState(''), [attempt, setAttempt] = useState(0)
   const [edits, setEdits] = useState<Edits>({ prices: {} }), [open, setOpen] = useState<'' | 'VOID' | 'DOCUMENT' | 'UPLOAD'>('')
+  // 原件传上去了、还没关联到这张单：留着编号，失败了能再试
+  const [attaching, setAttaching] = useState('')
   const receiving = purpose === 'RECEIPT'
   const load = useCallback((): Promise<Slip> => receiving ? stockApi.receipt(id) : stockApi.shipment(id), [receiving, id])
   useEffect(() => {
@@ -59,11 +61,17 @@ export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice,
     if (lines.length) changes.lines = lines
   }
   const wrong = !!bad(text('total_amount')) || groups.some(group => bad(priceOf(group))), dirty = active === true && (wrong || Object.keys(changes).length > 0)
-  useUnsavedGuard(dirty)
+  useUnsavedGuard(dirty || attaching !== '')
   const settled = (next: Slip) => { setSlip(next); setEdits({ prices: {} }); onChanged() }
   const submit = async () => { const saved = await save.run(key => update(changes, key), reread); if (saved) settled(saved) }
-  const close = () => { if (!dirty || confirmLeave('关闭')) onClose() }
+  const attach = async (document_id: string) => {
+    setAttaching(document_id)
+    const saved = await save.run(key => update({ document_id }, key), reread)
+    if (saved) { setAttaching(''); setSlip(saved); onChanged() }
+  }
+  const close = () => { if (!dirty && !attaching || confirmLeave('关闭')) onClose() }
   const sum = sumLines(groups.map(group => ({ quantity: group.quantity, unit_price: priceOf(group) })))
+  const money = slipTotal(readMoney(text('total_amount')) ?? null, sum.total, sum.complete)
   const labels = groups.flatMap(group => group.codes.map(({ code }) => ({ code, model: group.model_name })))
   const change = (next: Partial<Edits>) => setEdits(old => ({ ...old, ...next }))
 
@@ -71,9 +79,9 @@ export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice,
     description={slip && ('receipt_no' in slip ? slip.received_on : `${slip.shipped_on}　${slip.holder.name}　${METHODS[slip.method]}`)}
     footer={slip && <>
       {active && <Button disabled={!slip.can_void || locked} title={slip.can_void ? undefined : receiving ? '有设备已经出库或报损，不能作废' : '有设备已经报废，不能作废'} onClick={() => setOpen('VOID')}>作废</Button>}
-      {active && slip.document_id && <Button disabled={locked} onClick={() => { if (!dirty || confirmLeave()) onAgain(slip.document_id!) }}>{receiving ? '再进一批' : '再出一批'}</Button>}
+      {active && slip.document_id && <Button disabled={locked} onClick={() => { if (!dirty && !attaching || confirmLeave()) onAgain(slip.document_id!, 'holder' in slip ? slip.holder : undefined) }}>{receiving ? '再进一批' : '再出一批'}</Button>}
       {active && receiving && labels.length > 0 && <Button disabled={locked} onClick={() => onPrint(labels)}>打印标签</Button>}
-      {dirty && <Button variant="primary" loading={save.busy} disabled={wrong} onClick={() => { void submit() }}>保存修改</Button>}
+      {dirty && <Button variant="primary" loading={save.busy && !attaching} disabled={wrong || attaching !== ''} onClick={() => { void submit() }}>保存修改</Button>}
     </>}>
     {error ? <ErrorState compact message={error} onRetry={() => setAttempt(attempt + 1)} /> : !slip ? <Loading compact /> : <div className="stock-slip">
       {!active && <p className="stock-notice" data-tone="warn"><Pill tone="neutral">作废</Pill> {slip.void_reason}</p>}
@@ -89,10 +97,10 @@ export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice,
           <NumberField label="单价" unit="元" placeholder="–" aria-label={`${group.model_name}单价`} error={bad(priceOf(group))} value={priceOf(group)} onChange={event => change({ prices: { ...edits.prices, [group.key]: event.target.value } })} />
         </div>)}
       </fieldset>
-      <p className="stock-sum">{sum.complete ? '合计' : '已填部分合计'} <strong>{moneyText(sum.total)}</strong></p>
+      <p className="stock-sum">{money.label || '合计'} <strong>{moneyText(money.amount)}</strong></p>
       {save.error && <p role="alert" className="stock-error">{save.error}</p>}
       {(slip.document_id || !receiving && active) && <div className="stock-row__actions">
-        {slip.document_id ? <Button onClick={() => setOpen('DOCUMENT')}>看原件</Button> : <Button disabled={dirty || save.busy} onClick={() => { if (save.uncertain) void submit(); else setOpen('UPLOAD') }}>补传原件</Button>}
+        {slip.document_id ? <Button onClick={() => setOpen('DOCUMENT')}>看原件</Button> : attaching ? <Button loading={save.busy} onClick={() => { void attach(attaching) }}>再试一次</Button> : <Button disabled={dirty || locked} onClick={() => setOpen('UPLOAD')}>补传原件</Button>}
       </div>}
       {groups.filter(group => group.codes.length > 0).map(group => <section key={group.key} aria-label={`${group.model_name}的设备编号`}>
         <h3 className="stock-section">{group.model_name}</h3>
@@ -101,7 +109,7 @@ export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice,
       {open === 'VOID' && <ReasonDialog<Slip> title={`作废 ${'receipt_no' in slip ? slip.receipt_no : slip.shipment_no}？`} submitLabel="作废" danger onClose={() => setOpen('')} onConflict={reread}
         send={(reason, key) => receiving ? stockApi.voidReceipt(id, { reason, expected_version: slip.version }, key) : stockApi.voidShipment(id, { reason, expected_version: slip.version }, key)} onDone={next => { setOpen(''); settled(next) }} />}
       {open === 'DOCUMENT' && slip.document_id && <DocumentDialog documentId={slip.document_id} onClose={() => setOpen('')} />}
-      {open === 'UPLOAD' && <UploadDocument purpose="SHIPMENT" onClose={() => setOpen('')} onDone={doc => { setOpen(''); void save.run(key => update({ document_id: doc.document_id }, key), reread).then(saved => { if (saved) settled(saved) }) }} />}
+      {open === 'UPLOAD' && <UploadDocument purpose="SHIPMENT" onClose={() => setOpen('')} onDone={doc => { setOpen(''); void attach(doc.document_id) }} />}
     </div>}
   </Drawer>
 }
