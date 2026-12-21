@@ -5688,7 +5688,7 @@ ED2 盒子认平台的调球机指令（`CAMERA_PTZ`）：转到预置位、挪�
 
 ### 31.2 发布步骤
 
-1. **实测常量先提交，再重打包。** Task 1 的现场实测（`firmware/ed2_checks/camera_ptz_probe.py`，Thonny 跑）得出的 `PAN_SCALE`、`TILT_SCALE`、`TILT_MIN`/`TILT_MAX`、`ZOOM_MODE`/`ZOOM_SCALE`/`ZOOM_MAX`、`PAN_SIGN`/`TILT_SIGN` 写进 `firmware/ed1_v2/camera_ptz.py`，单独一个提交（提交号记进验收记录），合并进 main 后，从那个提交重新打包（输出目录必须是新的，不进 git）：
+1. **实测常量先提交，再重打包。** Task 1 的现场实测（`firmware/ed2_checks/camera_ptz_probe.py`，Thonny 跑）得出的 `PAN_SCALE`、`TILT_SCALE`、`TILT_MIN`/`TILT_MAX`、`ZOOM_MODE`/`ZOOM_SCALE`/`ZOOM_MAX` 写进 `firmware/ed1_v2/camera_ptz.py`，单独一个提交（提交号记进验收记录），合并进 main 后，从那个提交重新打包（输出目录必须是新的，不进 git）：
 
    ```bash
    uv run python scripts/build_ed1_v2_bundle.py <候选目录> --version 2.4.0-ed2 --target-hardware ED2-V1 --vendor-firmware 0.1.1 --config-template config.v2.example.py
@@ -5699,16 +5699,18 @@ ED2 盒子认平台的调球机指令（`CAMERA_PTZ`）：转到预置位、挪�
 2. **登记前先在真 ED2 上跑过这一版**（照 22.4：登记后数据库退不回去，模拟盒子和自动测试不能代替）。用现场那台 ED2，用户在场，盒子上在用的 2.3.0-ed2 不动：
    1. Thonny 连上盒子，在盒子根目录建一个单独的文件夹 `/try240`，把候选目录 `apps/candidate/` 下的全部文件拷进去（不拷进 `/ed1/apps/` 下的任何程序槽）。
    2. Thonny 点“停止/重启后端”（软复位，同 Ctrl+D），提示符出来前按 Ctrl+C 打断正在跑的程序，回到 `>>>`。
-   3. 在 Shell 里粘贴下面一段，按依赖顺序导入（先把软复位后已加载的旧槽模块清掉，否则 `import` 会直接拿到旧的那份）：
+   3. 在 Shell 里粘贴下面一段，按依赖顺序导入（先把软复位后已加载的旧槽模块清掉，否则 `import` 会直接拿到旧的那份）。名单就是候选目录里的 15 个文件（`scripts/build_ed1_v2_bundle.py` 的 `PACKAGE_FILES` 加 ED2 的 `MODEL_FILES`）；`app_slots` 在根目录、不随远程升级更新，照常从根目录取，不在名单里：
 
       ```python
       import sys
-      NAMES = ("template_codec", "control_runtime", "app_slots", "network_runtime", "camera_dahua",
+      import gc
+      NAMES = ("template_codec", "control_runtime", "network_runtime", "camera_dahua",
                "camera_uplink", "camera_store", "camera_hw", "camera_worker", "camera_ptz",
-               "mqtt_outbox", "segment_outbox", "board_ed2", "multi_bus", "application")
+               "mqtt_outbox", "segment_outbox", "board_ed2", "scheduler", "multi_bus", "application")
       for n in NAMES:
           sys.modules.pop(n, None)
       sys.path.insert(0, "/try240")
+      gc.collect()
       for n in NAMES:
           m = __import__(n)
           print(n, m.__file__)
@@ -5717,7 +5719,7 @@ ED2 盒子认平台的调球机指令（`CAMERA_PTZ`）：转到预置位、挪�
       ```
 
       通过的标准：每一行都打印出来、没有 Traceback，**每个 `__file__` 都以 `/try240/` 开头**（有一个不是，说明拿到的是程序槽里的旧文件，这次不算），最后一行的常量和第 1 步提交的一致。
-   4. 再点一次“停止/重启后端”（或断电重启），**这次不按 Ctrl+C**，让盒子照常启动。在 Shell 里或平台上确认回到 2.3.0-ed2：`pgdb huahai_iot -Atc "SELECT received_at, capabilities->>'app_version' FROM iot.sensor_control_hello_events WHERE node_id = '<盒子节点名>' ORDER BY received_at DESC LIMIT 1"` 时间在软复位之后、版本是 `2.3.0-ed2`；后台盒子页探头读数在 10 分钟内继续更新。
+   4. 在 Shell 里执行 `import machine; machine.reset()`（或断电重启），**这次不按 Ctrl+C**，让盒子照常启动。不要只点“停止/重启后端”：Thonny 的软复位可能停在提示符、不跑 `main.py`。在 Shell 里或平台上确认回到 2.3.0-ed2：`pgdb huahai_iot -Atc "SELECT received_at, capabilities->>'app_version' FROM iot.sensor_control_hello_events WHERE node_id = '<盒子节点名>' ORDER BY received_at DESC LIMIT 1"` 时间在软复位之后、版本是 `2.3.0-ed2`；后台盒子页探头读数在 10 分钟内继续更新。
    5. 核对完删掉 `/try240`（Thonny 文件面板右键删除），免得以后误用。
 
    任何一步不通过就不登记，回报。
