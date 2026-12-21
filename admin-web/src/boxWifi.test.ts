@@ -171,4 +171,6 @@ it('wifi name decodes chinese and tolerates bad bytes', () => {
   expect(wifiName('ff41')).toBe('\uFFFDA')
   expect(wifiName(null)).toBe('')
   expect(wifiName('')).toBe('')
+  expect(wifiName('abc')).toBe('')
+  expect(wifiName('zz')).toBe('')
 })

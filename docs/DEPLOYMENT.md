@@ -5665,7 +5665,7 @@ curl -s -w ' %{http_code}\n' -X PUT "$D/camera-previews/$U/content"       # 401 
 
 **前提：149 已在生产执行。** 150 依赖 149 给 `iot.sensor_control_hello_events` 的三列读授权、只读策略 `farm_ptz_capability_read` 和索引 `sensor_control_hello_events_gateway_received_idx`；149 没执行时 150 会拒绝并写明。第 30 章（迁移 149）写这章时还没上线，先按第 30 章做完 30.1 再来。
 
-**顺序：取文件 → 备份 → 临时库演练 → 人工执行 150 → 后端（农事接口和收图服务）→ 网页。** 和第 30 章不同：
+**顺序：取文件 → 备份 → 临时库演练 → 人工执行 150 → 后端（只有农事接口：`camera_registry`、`camera_section`、`device_detail`）→ 网页。** 和第 30 章不同：
 
 - **不改 nginx**：没有新路径，盒子页、拍照计划、照片墙都走已有的路由；
 - **不换下发服务**（`huahai-config-dispatch`），不加开关，不改任何环境文件；
@@ -5773,7 +5773,14 @@ pgdb huahai_iot -Atc "SELECT pg_get_functiondef('farm.device_box_records(uuid)':
 
 新开的 shell 先照第 17 章重新定义 `PGC`、`pgdb` / `pgdump` / `pgtoc`，再设 `S=/data/import/camera-small-fixes-<日期>`（32.1 第 1 步的目录）；目录已经不在了就照 32.1 第 1 步重新取文件、对摘要。
 
-1. `scripts/release/deploy.py rollback` 退网页和后端。150 留着对旧代码无害（约束只是更宽，函数只多一个键），多数时候停在这一步就行。
+1. 退网页和后端（`<发布日期>` 写 32 章发布那天的 YYYYMMDD；`--date` 不写时默认是今天，隔天回退一定要写）。先 dry-run 看清，再加 `--yes` 执行：
+
+   ```bash
+   python3 scripts/release/deploy.py rollback web --name camera-small-fixes-web --date <发布日期>
+   python3 scripts/release/deploy.py rollback backend --name camera-small-fixes --date <发布日期>
+   ```
+
+   150 留着对旧代码无害（约束只是更宽，函数只多一个键），多数时候停在这一步就行。
 2. 要撤数据库时，代码必须已经退回。**有哪台盒子的拍照计划超过 12 个钟点，回退脚本会拒绝**（报 `CAMERA_SCHEDULE_TOO_MANY_HOURS`，什么都不改）：不悄悄截断用户的计划，先和用户商量，在后台把那几台改到 12 个以内再退。先看能不能退、记契约、备份：
 
    ```bash

@@ -9,9 +9,9 @@ export const wifiFailure: Record<Exclude<WifiResult, 'OK'>, string> = {
   TIMEOUT: '没连上这个 WiFi，请检查信号后再试',
 }
 
-/** 盒子上报的 WiFi 名称（UTF-8 字节的 hex）解成文字；解不了的字节显示成 �，不报错。没有时为空。 */
+/** 盒子上报的 WiFi 名称（UTF-8 字节的 hex）解成文字；解不了的字节显示成 �，不报错。没有或不是成对 hex 时为空。 */
 export function wifiName(hex: string | null): string {
-  if (!hex) return ''
+  if (!hex || !/^([0-9a-f]{2})+$/i.test(hex)) return ''  // 单数个字符或不是 hex：当没有，不显示半截
   const bytes = Uint8Array.from(hex.match(/../g) ?? [], pair => parseInt(pair, 16))
   return new TextDecoder('utf-8').decode(bytes)
 }
