@@ -15,13 +15,14 @@ import BaseDrawer from './BaseDrawer'
 import { RangeDrawer, StopBaseDialog } from './BaseSettings'
 import GroupsDrawer from './GroupsDrawer'
 import { baseAddress, notFound, openBase, placesApi, TRY_AGAIN, useCommand, type BaseDetail, type Unit, type UnitBox, type WeatherStation } from './places.api'
+import SoilEntriesDrawer from './SoilEntriesDrawer'
 import UnitDrawer, { areaText } from './UnitDrawer'
 
 const BaseCameras = lazy(() => import('../fieldCameras/BaseCameras'))
 
 type Kind = 'POND' | 'FIELD'
 const byName = (a: Unit, b: Unit) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) || (a.unit_id < b.unit_id ? -1 : 1)
-type Panel = 'location' | 'range' | 'weather' | 'groups' | 'stop' | { create: Kind } | { edit: Unit }
+type Panel = 'location' | 'range' | 'weather' | 'groups' | 'stop' | { create: Kind } | { edit: Unit } | { soil: Unit }
 const KINDS: Record<Kind, { title: string; create: string }> = { POND: { title: '塘', create: '新建塘' }, FIELD: { title: '地块', create: '新建地块' } }
 
 export interface BasePageProps {
@@ -111,6 +112,7 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
   const unitRow = (unit: Unit) => <UnitRow key={unit.unit_id} unit={unit} group={groups.length > 1 ? base.groups.find(group => group.group_id === unit.group_id)?.name : undefined}
     box={box => <BoxLine key={box.gateway_id} unit={unit} box={box} named={unit.boxes!.length > 1} page={boxPage(box.gateway_id)} stationId={stationId} can={action => unit.status === 'ACTIVE' && can(action)} onTroubleshoot={() => openAccessCheck(box)} />}
     addBox={can('ADD_BOX') && unit.status === 'ACTIVE' ? link('add-box', { station_id: stationId, unit_id: unit.unit_id }) : undefined}>
+    {unit.unit_type === 'FIELD' && unit.status === 'ACTIVE' && permissions.has('lab.edit') && <Button variant="text" size="sm" aria-label={`${unit.name}化验值`} onClick={() => setPanel({ soil: unit })}>化验值</Button>}
     {unit.status !== 'ACTIVE' ? permissions.has('structure.unit.update') && <RestoreUnit client={client} org={org.id} unit={unit} read={read} onSaved={changed} />
       : canEditUnit && <Button variant="text" size="sm" aria-label={`修改${unit.name}`} onClick={() => setPanel({ edit: unit })}>修改</Button>}
   </UnitRow>
@@ -147,7 +149,8 @@ export default function BasePage({ client, org, stationId, roles, permissions, i
     {panel === 'weather' && <Drawer open title="气象站" description={base.name} onClose={() => { close(); void load(false) }} closeOnScrim={false} panelClassName="places-drawer">
       <WeatherSources client={client} company={org.id} station={stationId} name={base.name} permissions={permissions} isOwner={isOwner} />
     </Drawer>}
-    {typeof panel === 'object' && panel && <UnitDrawer client={client} org={org.id} base={base} kind={'create' in panel ? panel.create : panel.edit.unit_type} unit={'edit' in panel ? panel.edit : null}
+    {typeof panel === 'object' && panel && 'soil' in panel && <SoilEntriesDrawer client={client} org={org.id} unit={panel.soil} onClose={close} />}
+    {typeof panel === 'object' && panel && !('soil' in panel) && <UnitDrawer client={client} org={org.id} base={base} kind={'create' in panel ? panel.create : panel.edit.unit_type} unit={'edit' in panel ? panel.edit : null}
       canUpdate={permissions.has('structure.unit.update')} canMove={permissions.has('structure.unit.move_group')} reread={read} onChanged={changed} onSaved={saved} onClose={close} />}
   </section>
 }

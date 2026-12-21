@@ -10,7 +10,7 @@ type Values = Record<'name' | 'code' | 'area' | 'areaUnit' | 'group' | 'crop' | 
 type Facts = { version: number; profileVersion: number; values: Values }
 
 /** 服务端的数值带补零（"5.000"），显示和比较时去掉。 */
-const plain = (value: string | null) => !value ? '' : value.includes('.') ? value.replace(/\.?0+$/, '') : value
+export const plain = (value: string | null) => !value ? '' : value.includes('.') ? value.replace(/\.?0+$/, '') : value
 export const areaText = (unit: Pick<Unit, 'area_value' | 'area_unit'>) => unit.area_value ? `${plain(unit.area_value)} ${unit.area_unit ?? ''}`.trim() : ''
 const pondName = (code: string) => {
   const text = code.trim().replace(/[#＃]$/, '').trim()

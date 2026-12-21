@@ -162,4 +162,4 @@ NOTES: list[str] = [
 SOIL_NOTES = frozenset(NOTES[-2:])
 
 # 报告固定免责声明
-DISCLAIMER = "AI 分析仅作辅助参考；实测数据和化验单原件是依据。"
+DISCLAIMER = "AI 分析仅作辅助参考；实测数据和化验结果是依据。"

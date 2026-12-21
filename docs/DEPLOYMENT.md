@@ -5904,3 +5904,145 @@ pgdb huahai_iot -Atc "SELECT pg_get_functiondef('farm.device_box_records(uuid)':
 
    回退脚本是单个事务、可重复执行，执行账号要是超级用户或带 BYPASSRLS（`huahai_owner` 可以，拍照计划表强制行级安全）；被拒绝时什么都没改。没有打印“回退执行完成”就停。
 3. **要连 149 一起撤时，先撤 150，再撤 149**（30.6）：150 用着 149 给 hello 表的列授权、策略和索引，149 的回退会收回这些列授权，先撤 149 时盒子页读数函数会报没有权限，盒子页打不开。150 的回退不收这些，留给 149 的回退收。
+
+## 33. 直接填写土壤化验值（迁移 152，本机完成，未上线）
+
+没有化验单原件时，也能在后台（基地页地块行的“化验值”）和小程序（地块详情土壤养分卡片的“填写”）直接填碱解氮、有效磷、速效钾；公司大屏、小程序、保险公司页面、AI 报告按采样日期最新的一份显示。含迁移，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
+设计稿 `docs/plans/MANUAL_SOIL_NUTRIENTS_DESIGN_20261221.md`，计划 `docs/plans/MANUAL_SOIL_NUTRIENTS_PLAN_20261221.md`，本机验收 `docs/plans/MANUAL_SOIL_NUTRIENTS_ACCEPTANCE_20261221.md`。
+
+**顺序：取文件 → 备份 → 临时库演练 → 人工执行 152 → nginx 两层 → 后端 → 网页 → 小程序。** 不加开关，不改环境文件，不换盒子程序。
+
+**编号：** 151 是设备进出库的迁移（另一条分支），和这份互不依赖，谁先执行都行；部署记录写全文件名，不只写编号。
+
+**152 必须先于后端。** 新后端取化验值时会读新表，表不在的话公司大屏的地块画面、小程序地块详情、保险公司页面和 AI 报告都会报错。152 的前提是 150 已在生产执行（第 32 章），没执行时 152 会拒绝并写明；150 和 152 可以在同一个维护窗口里先后执行。
+
+**发布脚本不会执行迁移、也不改 nginx**：两样都做完、核对过，才能带 `--migrations-applied`、`--nginx-done`；用户批准才能带 `--l2-approved`。
+
+```bash
+F="--migrations-applied --nginx-done --l2-approved"
+python3 scripts/release/deploy.py check $F                               # zsh 里写 ${=F}
+python3 scripts/release/deploy.py backend --name manual-soil-npk $F       # dry-run，看清改动；加 --yes 才执行
+python3 scripts/release/deploy.py web --name manual-soil-npk-web $F       # 同样先 dry-run，再加 --yes
+```
+
+### 33.1 迁移 152（在代码之前）
+
+`sql/baseline/next/152_soil_nutrient_entries.sql`，单个事务，可重复执行。只新建两张表和一个触发器函数，不改现有的表、函数和历史契约登记的对象：
+
+- `farm.soil_nutrient_entries`：一行是一块地的一次化验；只能挂地块，三项至少一项，大于 0、不超过 10000；
+- `farm.soil_nutrient_entry_events`：修改记录，只追加；
+- 两张表强制行级安全，按公司隔离，只授权给 `huahai_farm_runtime`，都没有 DELETE。
+
+**第 1 步：取文件**（照 32.1 第 1 步，换成下面两个文件和目录 `/data/import/manual-soil-npk-<日期>`），两个摘要和本机算的一致才继续：
+
+```bash
+git archive --format=tar <发布提交> sql/baseline/next/152_soil_nutrient_entries.sql \
+  sql/baseline/next/rollback/152_soil_nutrient_entries_down.sql > manual-soil-npk-<日期>.tar
+```
+
+**第 2 步：确认 150 已执行，备份，记契约。**
+
+```bash
+S=/data/import/manual-soil-npk-<日期>
+pgdb huahai_iot -Atc "SELECT pg_get_functiondef('farm.device_box_records(uuid)'::regprocedure)" | grep -c wifi_ssid_hex   # 不是 0；是 0 说明 150 没执行，停
+pgdb huahai_iot -Atc "SELECT to_regclass('farm.soil_nutrient_entries') IS NULL"          # t；是 f 说明 152 执行过，先查清
+B=/data/backups/huahai-manual-soil-npk-$(date +%Y%m%d-%H%M%S)
+install -d -m 0700 "$B" \
+  && pgdump > "$B/huahai_iot-before-152.dump" \
+  && pgtoc < "$B/huahai_iot-before-152.dump" > "$B/huahai_iot-before-152.toc" \
+  && echo "备份可读：$(wc -l < "$B/huahai_iot-before-152.toc") 行目录"
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 第一列必须是 t，记下第二列
+```
+
+把备份完整路径记进部署记录。
+
+**第 3 步：临时库演练。** 先照 26.2 确认 `huahai_iot_restore_test` 不存在或没人连着；恢复时**不加** `--no-owner --no-acl`：
+
+```bash
+droptest() { docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" dropdb -U huahai_owner huahai_iot_restore_test'; }
+created=; docker exec "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" createdb -U huahai_owner huahai_iot_restore_test' && created=1
+[ -n "$created" ] && ( docker exec -i "$PGC" sh -c 'PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")" pg_restore --exit-on-error -U huahai_owner -d huahai_iot_restore_test' \
+    < "$B/huahai_iot-before-152.dump" || exit 1
+  pgdb huahai_iot_restore_test -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/152_soil_nutrient_entries.sql" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/152_soil_nutrient_entries.sql" || exit 1          # 可重复执行
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/rollback/152_soil_nutrient_entries_down.sql" || exit 1
+  pgdb huahai_iot_restore_test < "$S/sql/baseline/next/152_soil_nutrient_entries.sql" || exit 1
+  pgdb huahai_iot_restore_test -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()" || exit 1
+) && echo 演练全部通过
+[ -n "$created" ] && droptest      # 只删这次自己建的临时库；建库失败说明库已存在，不碰它
+```
+
+没有打印“演练全部通过”就停，回报。两次契约必须都是 `t`、指纹相同，并和第 2 步记下的一样。
+
+**第 4 步：用户同意后在生产执行**（单独粘贴这一段）：
+
+```bash
+( pgdb huahai_iot < "$S/sql/baseline/next/152_soil_nutrient_entries.sql" || exit 1 ) && echo 生产执行完成
+```
+
+没有打印“生产执行完成”就停；锁等不到会整体回滚，什么都没改。执行后核对：
+
+```bash
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和第 2 步完全相同
+pgdb huahai_iot -Atc "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+  WHERE oid IN ('farm.soil_nutrient_entries'::regclass, 'farm.soil_nutrient_entry_events'::regclass)"   # 两行都是 t|t
+pgdb huahai_iot -Atc "SELECT has_table_privilege('huahai_farm_runtime','farm.soil_nutrient_entries','SELECT'),
+  has_table_privilege('huahai_farm_runtime','farm.soil_nutrient_entries','INSERT'),
+  has_column_privilege('huahai_farm_runtime','farm.soil_nutrient_entries','n_value','UPDATE'),
+  has_table_privilege('huahai_farm_runtime','farm.soil_nutrient_entry_events','INSERT'),
+  has_table_privilege('huahai_farm_runtime','farm.soil_nutrient_entries','DELETE'),
+  has_table_privilege('huahai_farm_runtime','farm.soil_nutrient_entry_events','UPDATE')"                # t|t|t|t|f|f
+```
+
+旧后端不读新表，152 执行后照常工作。
+
+### 33.2 nginx 两层
+
+**只加下面 3 条，不要拿示例整份覆盖线上文件。** 加进**边缘和中继两层** `nginx-farm-route-map` 的第一个 map `$huahai_farm_route_allowed`，照抄示例 `deploy/farm/nginx-farm-route-map.conf.example` 里“直接填写的土壤化验值”下面三行（`<UUID>` 照示例写全）。每层改前备份，`nginx -t` 通过再 reload；先中继、后边缘。
+
+```nginx
+    "~^GET:/api/iot/farm/v1/organizations/<UUID>/units/<UUID>/soil-nutrient-entries$" 1;
+    "~^POST:/api/iot/farm/v1/organizations/<UUID>/units/<UUID>/soil-nutrient-entries$" 1;
+    "~^PATCH:/api/iot/farm/v1/organizations/<UUID>/units/<UUID>/soil-nutrient-entries/<UUID>$" 1;
+```
+
+发完后端再核对，**404 说明漏了一层或放错了地方**：
+
+```bash
+U=00000000-0000-4000-8000-000000000000; E="https://<后台域名>/api/iot/farm/v1/organizations/$U/units/$U/soil-nutrient-entries"
+curl -s -o /dev/null -w '%{http_code} 列表\n' "$E"                # 401
+curl -s -o /dev/null -w '%{http_code} 填写\n' -X POST "$E"        # 401；403 也算通（同 26.4）
+curl -s -o /dev/null -w '%{http_code} 修改\n' -X PATCH "$E/$U"    # 401；403 也算通
+```
+
+### 33.3 小程序
+
+小程序仓库分支 `claude/mini-manual-soil-npk-20261221`，**后端和 nginx 都好了之后**再上传开发版；上传、提审、发布各是单独的步骤，每步都要用户另外同意。旧版小程序不受影响，照常显示化验值。
+
+### 33.4 上线后核对
+
+1. 后台“基地与设备 → 基地”，地块行有“化验值”（要有上传检测资料的权限）；塘没有。
+2. 只填有真实化验结果的数，不为了试功能在生产里填假数：填的数会直接出现在保险公司页面和报告里。用户给了真实化验值就填那一份来核对；没有就只核对打得开、列表是空的。
+3. 填好后公司大屏点开这块地，“土壤养分”显示这三个数和采样日期，不再是“还没有化验数据”；没有“查看化验单”。
+4. 有“报告和检测资料”授权的保险公司预览里看得到同样的数，看不到修改记录。
+5. AI 报告里的说明改成“…平台登记的化验结果”“实测数据和化验结果是依据”。**已经生成的报告不会自动变**，要在后台点“重新生成”。
+
+### 33.5 回退
+
+1. 退网页和后端（先 dry-run，再加 `--yes`；`--date` 写发布那天）：
+
+   ```bash
+   python3 scripts/release/deploy.py rollback web --name manual-soil-npk-web --date <发布日期>
+   python3 scripts/release/deploy.py rollback backend --name manual-soil-npk --date <发布日期>
+   ```
+
+   退回后直接填的数不再显示，数据还在表里，再发新代码就回来。已上传的新版小程序点“填写”会写“这块地不存在，或你没有查看权限”（旧后端回 404，不是权限被收了），其余页面正常。nginx 三条留着无害（旧代码只回 404）。多数时候停在这一步。
+2. 要撤数据库时，**代码必须已经退回**。表里有数据时回退脚本会拒绝，什么都不改；先和用户商量、导出备份，不要自己清空。没有数据时照 33.1 第 2 步先备份、记契约，再：
+
+   ```bash
+   ( pgdb huahai_iot < "$S/sql/baseline/next/rollback/152_soil_nutrient_entries_down.sql" || exit 1 ) && echo 回退执行完成
+   pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"   # 和执行前完全相同
+   ```
+
+   要连 150 一起撤时，先撤 152，再撤 150。

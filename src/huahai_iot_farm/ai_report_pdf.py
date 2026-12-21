@@ -51,7 +51,7 @@ from .ai_report_standards import (
     STANDARDS,
 )
 
-TEMPLATE_VERSION = "ai-report-template-v5"
+TEMPLATE_VERSION = "ai-report-template-v6"
 VARIANTS = ("INSURER", "COMPANY")
 LOCAL = ZoneInfo("Asia/Shanghai")
 FONT = "STSong-Light"
@@ -1106,7 +1106,7 @@ def _notes(story: _Story, payload: dict, generated: str):
     if _opened(payload, "DOCUMENTS") and any(
         isinstance(u, dict) and isinstance(u.get("nutrients"), dict) for u in soil_units or []
     ):
-        source_text += "；氮磷钾化验值来自上传的化验单"
+        source_text += "；氮磷钾化验值来自平台登记的化验结果"
     source_text += "。报告内容由系统按本期数据快照自动生成，未经人工修改。"
     standards = [
         f"{_clean(s.get('code'))}《{_clean(s.get('name'))}》"
