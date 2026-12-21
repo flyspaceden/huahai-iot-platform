@@ -9,6 +9,7 @@ import { placesApi, TRY_AGAIN, useCommand, type SoilEntries, type SoilEntry, typ
 import { plain } from './UnitDrawer'
 
 type Values = Record<'date' | 'n' | 'p' | 'k' | 'institution', string>
+const SAVED = '已保存，最新内容没有读出来。'
 const KEYS = ['date', 'n', 'p', 'k', 'institution'] as const
 const NUTRIENTS = [['n', 'n_value', '碱解氮', '氮'], ['p', 'p_value', '有效磷', '磷'], ['k', 'k_value', '速效钾', '钾']] as const
 
@@ -68,9 +69,10 @@ export default function SoilEntriesDrawer({ client, org, unit, onClose }: { clie
     if (mine === ticket.current) { setList(fresh); setUnread('') }
     return fresh
   }, [client, org, unit.unit_id])
-  const load = useCallback(async () => {
+  /** notice：存上了但重读失败时写什么。不写明“已保存”，用户会以为没存上又填一遍。 */
+  const load = useCallback(async (notice = '') => {
     const mine = ticket.current + 1
-    try { await read() } catch (reason) { if (mine === ticket.current) setUnread(uiError(reason, '化验值没有读取成功。')) }
+    try { await read() } catch (reason) { if (mine === ticket.current) setUnread(notice || uiError(reason, '化验值没有读取成功。')) }
   }, [read])
   useEffect(() => { void load(); return () => { ticket.current += 1 } }, [load])
 
@@ -107,13 +109,13 @@ export default function SoilEntriesDrawer({ client, org, unit, onClose }: { clie
     const result = editing
       ? await run(key => placesApi.updateSoilEntry(client, org, unit.unit_id, editing.entry_id, editing.version, { ...content, status: editing.status }, key), settle)
       : await run(key => placesApi.createSoilEntry(client, org, unit.unit_id, content, key))
-    if (result) { reset(null); void load() }
+    if (result) { reset(null); void load(SAVED) }
   }
   const restore = async (entry: SoilEntry) => {
     setTarget(entry.entry_id)
     const result = await run(key => placesApi.updateSoilEntry(client, org, unit.unit_id, entry.entry_id, entry.version, { ...contentOfEntry(entry), status: 'ACTIVE' }, key),
       async () => (await read()).items.find(item => item.entry_id === entry.entry_id && item.status === 'ACTIVE'))
-    if (result) { setTarget(''); void load() }
+    if (result) { setTarget(''); void load(SAVED) }
   }
 
   const message = invalid || (target === 'form' ? error : '')
@@ -131,7 +133,7 @@ export default function SoilEntriesDrawer({ client, org, unit, onClose }: { clie
             <Button variant="primary" type="submit" loading={busy && target === 'form'} disabled={locked && target !== 'form'}>保存</Button>
           </div>
         </form>}
-        {unread && <p role="status" className="places-notice">最新内容没有读出来。<Button variant="text" size="sm" onClick={() => { void load() }}>重新读取</Button></p>}
+        {unread && <p role="status" className="places-notice">{unread}<Button variant="text" size="sm" disabled={locked} onClick={() => { void load(unread) }}>重新读取</Button></p>}
         {list.items.length > 0 ? <ul className="places-rows places-entries">{list.items.map(entry => {
           const active = entry.status === 'ACTIVE', current = entry.entry_id === editing?.entry_id, mine = target === entry.entry_id
           return <li key={entry.entry_id} className={cx(!active && 'is-stopped', current && 'is-editing')} aria-current={current || undefined}>
@@ -152,7 +154,7 @@ export default function SoilEntriesDrawer({ client, org, unit, onClose }: { clie
         })}</ul> : !list.can_edit && <EmptyState title="还没有化验值" />}
       </>}
     </Drawer>
-    {stopping && <StopEntryDialog client={client} org={org} unitId={unit.unit_id} entry={stopping} read={read} onSaved={() => { setStopping(null); void load() }} onClose={() => setStopping(null)} />}
+    {stopping && <StopEntryDialog client={client} org={org} unitId={unit.unit_id} entry={stopping} read={read} onSaved={() => { setStopping(null); void load(SAVED) }} onClose={() => setStopping(null)} />}
   </>
 }
 
