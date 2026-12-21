@@ -140,11 +140,11 @@ def test_every_route_reaches_its_database_function(build):
         assert len(args) == len({**_READS, **_WRITES}[name]), name
     calls = dict(repo.calls)
     # 没填的单价交给数据库的是 null，填了 0 的是 0
-    lines = calls["stock_receipt_create"][0]["lines"]
+    lines = calls["stock_purchase_create"][0]["lines"]
     assert [line["unit_price"] for line in lines] == [None, "0.00"]
-    assert calls["stock_receipt_create"][0]["aliases"] == RECEIPT["aliases"]
+    assert calls["stock_purchase_create"][0]["aliases"] == RECEIPT["aliases"]
     assert calls["stock_shipment_create"][0] == SHIPMENT
-    assert calls["stock_receipt_update"][1] == {"supplier": None}
+    assert calls["stock_purchase_update"][1] == {"supplier": None}
     assert calls["stock_document_file_add"][:4] == (ID, 1, "image/jpeg", JPEG)
     assert calls["stock_document_submit"][1] is True
 
