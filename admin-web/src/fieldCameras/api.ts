@@ -42,7 +42,7 @@ export type SeasonTree = { tree_id: string; code: string; name: string; days: { 
 export type CameraSeason = { from: string; to: string; current: SeasonDay | null; field: SeasonDay[]; trees: SeasonTree[] }
 
 export type EvidenceDay = { day: string; photo_count: number; judgment_count: number; digest: string; sealed_at: string }
-export type EvidenceCheck = { day: string; state: 'MATCH' | 'CHANGED' | 'CHAIN_BROKEN' | 'NOT_SEALED'; digest: string | null; recomputed: string | null; photo_count: number | null; judgment_count: number | null; sealed_at: string | null; bad_files: number }
+export type EvidenceCheck = { day: string; state: 'MATCH' | 'CHANGED' | 'CHAIN_BROKEN' | 'NOT_SEALED'; digest: string | null; recomputed: string | null; broken_day: string | null; photo_count: number | null; judgment_count: number | null; sealed_at: string | null; bad_files: number }
 export type PtzPosition = { pan_deg: number | null; tilt_deg: number | null; zoom: number | null }
 /** 存预置位加出来的视角版本：谁、什么时候调的，调整前后的位置（调整前找不到时为 null）。
  *  view_ids：这次调整管到的版本（它自己加上之后改名、改用途加的版本）。 */

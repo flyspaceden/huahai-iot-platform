@@ -391,8 +391,9 @@ BEGIN
 END
 $$;
 
--- 重算某一天，和存下的比，再看和前后两条接不接得上。
--- 查得出改、删、补和换；查不出有数据库最高权限的人把后面每一天的摘要都重算一遍，那要靠平台外留的摘要来比
+-- 重算某一天，和存下的比；再看和前一条接不接得上，然后从这天起逐天重算、逐天比链接，一直到最新一天。
+-- 只比这天不够：把内容、当天摘要和后一天一起改掉，这天自己就对得上了，断口只是往后挪。
+-- broken_day 是第一个对不上的日子。查不出的只有把那天到最新一天的摘要全部重算（或删掉重补），那要靠平台外留的摘要来比
 CREATE OR REPLACE FUNCTION farm.camera_evidence_check(p_day date) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
@@ -401,32 +402,45 @@ DECLARE
   org uuid := farm.company();
   kept farm.camera_evidence_days%ROWTYPE;
   earlier farm.camera_evidence_days%ROWTYPE;
+  before_it farm.camera_evidence_days%ROWTYPE;
   later farm.camera_evidence_days%ROWTYPE;
   made record;
+  made_later record;
   verdict text := 'MATCH';
+  broken date;
 BEGIN
   IF org IS NULL OR p_day IS NULL THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
   SELECT * INTO kept FROM farm.camera_evidence_days e WHERE e.organization_id = org AND e.day = p_day;
   IF NOT FOUND THEN
-    RETURN jsonb_build_object('day', p_day, 'state', 'NOT_SEALED', 'digest', NULL, 'recomputed', NULL,
+    RETURN jsonb_build_object('day', p_day, 'state', 'NOT_SEALED', 'digest', NULL, 'recomputed', NULL, 'broken_day', NULL,
                               'photo_count', NULL, 'judgment_count', NULL, 'sealed_at', NULL);
   END IF;
   SELECT * INTO made FROM farm._camera_evidence_digest(org, p_day, kept.format, kept.prev_digest);
   -- 前一条取库里紧挨着的那条，不按 prev_day 去找：前一条被删、或 prev_day 被改都看得出来
   SELECT * INTO earlier FROM farm.camera_evidence_days e
   WHERE e.organization_id = org AND e.day < p_day ORDER BY e.day DESC LIMIT 1;
-  -- 后一条也比：把这天的内容和摘要一起改掉，这天自己重算是对得上的
-  SELECT * INTO later FROM farm.camera_evidence_days e
-  WHERE e.organization_id = org AND e.day > p_day ORDER BY e.day LIMIT 1;
   IF (made.digest, made.photo_count, made.judgment_count)
        IS DISTINCT FROM (kept.digest, kept.photo_count, kept.judgment_count) THEN
     verdict := 'CHANGED';
-  ELSIF (earlier.day, earlier.digest) IS DISTINCT FROM (kept.prev_day, kept.prev_digest)
-        OR later.day IS NOT NULL
-           AND (later.prev_day, later.prev_digest) IS DISTINCT FROM (kept.day, kept.digest) THEN
-    verdict := 'CHAIN_BROKEN';
+  ELSIF (earlier.day, earlier.digest) IS DISTINCT FROM (kept.prev_day, kept.prev_digest) THEN
+    broken := p_day;
+  ELSE
+    before_it := kept;
+    FOR later IN SELECT * FROM farm.camera_evidence_days e
+                 WHERE e.organization_id = org AND e.day > p_day ORDER BY e.day LOOP
+      SELECT * INTO made_later FROM farm._camera_evidence_digest(org, later.day, later.format, later.prev_digest);
+      IF (later.prev_day, later.prev_digest) IS DISTINCT FROM (before_it.day, before_it.digest)
+         OR (made_later.digest, made_later.photo_count, made_later.judgment_count)
+              IS DISTINCT FROM (later.digest, later.photo_count, later.judgment_count) THEN
+        broken := later.day;
+        EXIT;
+      END IF;
+      before_it := later;
+    END LOOP;
   END IF;
+  IF broken IS NOT NULL THEN verdict := 'CHAIN_BROKEN'; END IF;
   RETURN jsonb_build_object('day', p_day, 'state', verdict, 'digest', kept.digest, 'recomputed', made.digest,
+                            'broken_day', broken,
                             'photo_count', kept.photo_count, 'judgment_count', kept.judgment_count,
                             'sealed_at', kept.sealed_at);
 END

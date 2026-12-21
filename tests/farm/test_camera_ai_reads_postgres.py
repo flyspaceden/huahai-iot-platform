@@ -242,8 +242,8 @@ def test_evidence_only_for_company_owner(ai):
     assert set(rest["items"][-1]) == {"day", "photo_count", "judgment_count", "digest", "sealed_at"}
     assert (rest["items"][-1]["photo_count"], rest["items"][-1]["judgment_count"]) == (2, 1)
     checked = data(ai.owner.get(f"{ai.evidence}/{day}"))
-    assert set(checked) == {"day", "state", "digest", "recomputed", "photo_count", "judgment_count",
-                            "sealed_at", "bad_files"}
+    assert set(checked) == {"day", "state", "digest", "recomputed", "broken_day", "photo_count",
+                            "judgment_count", "sealed_at", "bad_files"}
     assert (checked["day"], checked["state"], checked["bad_files"]) == (str(day), "MATCH", 0)
     for url in (ai.evidence, f"{ai.evidence}/{day}"):
         assert error(ai.s.manager.get(url), 403) == "SCOPE_FORBIDDEN"

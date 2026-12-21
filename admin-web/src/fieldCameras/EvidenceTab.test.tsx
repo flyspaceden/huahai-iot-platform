@@ -4,13 +4,14 @@ import { FieldCameras } from './FieldCameras'
 
 const SECTION = { unit: { unit_id: 'u1', name: '示例果园', station_id: 's1' }, can_edit: false, boxes: [], views: [], sample_trees: [] }
 const row = (day: string, digit: string) => ({ day, photo_count: 65, judgment_count: 12, digest: digit.repeat(64), sealed_at: day + 'T02:10:00+08:00' })
-const check = (day: string, state: string, bad_files: number) => ({ day, state, digest: 'a'.repeat(64), recomputed: 'a'.repeat(64), photo_count: 65, judgment_count: 12, sealed_at: null, bad_files })
+const check = (day: string, state: string, bad_files: number, broken_day: string | null = null) => ({ day, state, broken_day, digest: 'a'.repeat(64), recomputed: 'a'.repeat(64), photo_count: 65, judgment_count: 12, sealed_at: null, bad_files })
 function client(canView: boolean, canEdit = false) {
   const routes: Record<string, unknown> = {
     '/units/u1/cameras': { ...SECTION, can_edit: canEdit, can_view_evidence: canView },
-    '/camera-evidence?limit=30': { items: [row('2026-12-20', 'a'), row('2026-12-19', 'b')], next_before: null },
+    '/camera-evidence?limit=30': { items: [row('2026-12-20', 'a'), row('2026-12-19', 'b'), row('2026-12-18', 'c')], next_before: null },
     '/camera-evidence/2026-12-20': check('2026-12-20', 'MATCH', 0),
     '/camera-evidence/2026-12-19': check('2026-12-19', 'CHANGED', 2),
+    '/camera-evidence/2026-12-18': check('2026-12-18', 'CHAIN_BROKEN', 0, '2026-12-19'),
   }
   return { organizationPath: (_company: string, path: string) => path, request: async (path: string) => {
     if (path in routes) return routes[path]
@@ -35,4 +36,7 @@ it('核对后显示对得上或对不上', async () => {
   fireEvent.click(bad.getByRole('button', { name: '核对' }))
   expect(await bad.findByText('对不上：这天的记录被改过')).toBeInTheDocument()
   expect(bad.getByText('对不上：2 张照片文件被换过或不见了')).toBeInTheDocument()
+  const earlier = within(screen.getByRole('row', { name: /2026-12-18/ }))
+  fireEvent.click(earlier.getByRole('button', { name: '核对' }))
+  expect(await earlier.findByText('对不上：从 2026-12-19 起接不上')).toBeInTheDocument()
 })

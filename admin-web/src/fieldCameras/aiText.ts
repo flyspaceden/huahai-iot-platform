@@ -58,12 +58,12 @@ export function resultRows(result: AiResult): [string, string][] {
 }
 
 /** 核对结果，每种不对各一句；空数组表示返回的内容认不出来，不能当成对得上。 */
-export function checkLines({ state, bad_files }: EvidenceCheck): string[] {
+export function checkLines({ day, state, broken_day, bad_files }: EvidenceCheck): string[] {
   if (!['MATCH', 'CHANGED', 'CHAIN_BROKEN', 'NOT_SEALED'].includes(state) || !Number.isInteger(bad_files)) return []
   const lines = [
     ...(state === 'NOT_SEALED' ? ['这天还没有摘要'] : []),
     ...(state === 'CHANGED' ? ['对不上：这天的记录被改过'] : []),
-    ...(state === 'CHAIN_BROKEN' ? ['对不上：和前后一天接不上'] : []),
+    ...(state === 'CHAIN_BROKEN' ? [broken_day && broken_day > day ? `对不上：从 ${broken_day} 起接不上` : '对不上：和前一天接不上'] : []),
     ...(bad_files > 0 ? [`对不上：${bad_files} 张照片文件被换过或不见了`] : []),
   ]
   return lines.length ? lines : ['对得上']

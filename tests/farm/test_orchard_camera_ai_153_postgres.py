@@ -285,12 +285,22 @@ def test_check_finds_any_change(s):
             assert _check(s, day)["state"] == "CHANGED", sql
         assert _check(s, day)["state"] == "MATCH"
 
-    # 连摘要一起改成对得上的：重算看不出，但和后一天接不上，点哪一天都要报
+    # 连摘要一起改成对得上的：这天重算看不出，要靠后面的日子；往后多改几天，也只是把断口往后挪
     _tamper(s, changes[2][0], (kept["judgment_id"],))
     _tamper(s, f"UPDATE {DAYS} SET digest=%s WHERE organization_id=%s AND day=%s",
             (_check(s, day)["recomputed"], s.mine.org, day))  # fmt: skip
-    assert _check(s, day)["state"] == "CHAIN_BROKEN"
-    assert _check(s, next_day)["state"] == "CHAIN_BROKEN"
+    broken = {"state": "CHAIN_BROKEN", "broken_day": next_day.isoformat()}
+    assert _check(s, day).items() >= broken.items()
+    assert _check(s, next_day).items() >= broken.items()
+    _tamper(s, f"UPDATE {DAYS} SET prev_digest=%s WHERE organization_id=%s AND day=%s",
+            (_check(s, day)["digest"], s.mine.org, next_day))  # fmt: skip
+    assert _check(s, day).items() >= broken.items()
+    assert _check(s, next_day)["state"] == "CHANGED"
+    _tamper(s, f"UPDATE {DAYS} SET digest=%s WHERE organization_id=%s AND day=%s",
+            (_check(s, next_day)["recomputed"], s.mine.org, next_day))  # fmt: skip
+    for asked in (day, next_day):
+        found = _check(s, asked)
+        assert (found["state"], found["broken_day"]) == ("CHAIN_BROKEN", _at(2, 0).date().isoformat())
 
 
 def test_check_finds_a_missing_day(s):
@@ -299,7 +309,9 @@ def test_check_finds_a_missing_day(s):
     days = [_at(n, 0).date() for n in (5, 4, 3)]
     assert [_check(s, day)["state"] for day in days] == ["MATCH"] * 3
     _tamper(s, f"DELETE FROM {DAYS} WHERE organization_id=%s AND day=%s", (s.mine.org, days[1]))
-    assert [_check(s, day)["state"] for day in days] == ["CHAIN_BROKEN", "NOT_SEALED", "CHAIN_BROKEN"]
+    found = [_check(s, day) for day in days]
+    assert [f["state"] for f in found] == ["CHAIN_BROKEN", "NOT_SEALED", "CHAIN_BROKEN"]
+    assert [f["broken_day"] for f in found] == [days[2].isoformat(), None, days[2].isoformat()]
 
 
 def test_digest_covers_every_column(s):

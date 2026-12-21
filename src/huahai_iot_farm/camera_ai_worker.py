@@ -313,7 +313,6 @@ class _Round:
             return self.result()
         left = MAX_DAILY_CALLS - self.run(lambda tx: tx.one(CALLED_TODAY, (tx.org,)))["calls"]
         if left <= 0:
-            log.error("AI 看照片今天已调满 %s 次，剩下的明天再看：公司 %s", MAX_DAILY_CALLS, self.org)
             return self.result("daily_limit")
         # 目录和知识库先查一遍再开始：不能等模型花了钱才发现存不了
         photo_path(self.service.camera_storage_root, photos[0]["asset_id"])
@@ -343,6 +342,9 @@ class _Round:
                 failing = False
             if step:
                 second.insert(0, {**photo, "next_step": step})
+        # 只在调满的这一轮记：后面每分钟一轮，都记会刷到零点
+        if self.calls >= left:
+            log.error("AI 看照片今天已调满 %s 次，剩下的明天再看：公司 %s", MAX_DAILY_CALLS, self.org)
         return self.result()
 
 

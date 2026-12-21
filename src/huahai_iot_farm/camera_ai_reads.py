@@ -179,13 +179,14 @@ def _same_file(path: Path, sha256: str) -> bool:
 
 
 def evidence_check(tx, day: date) -> dict:
-    """重算这天的摘要，并列出这天收到的原图。对不上记错误日志，不推送消息。
+    """重算这天到最新一天的摘要，并列出这天收到的原图。对不上记错误日志，不推送消息。
     照片文件由 evidence_files 在事务结束后核对，免得读文件时一直占着数据库连接。"""
     _owner_only(tx)
     found = tx.one("SELECT farm.camera_evidence_check(%s) AS value", (day,))["value"]
     # 先记摘要的结果：照片目录不可用时后面会回 503，不能把这条丢了
     if found["state"] in ("CHANGED", "CHAIN_BROKEN"):
-        log.error("摄像头存证对不上：公司 %s，%s，%s", tx.org, day, found["state"])
+        log.error("摄像头存证对不上：公司 %s，%s，%s，从 %s 起", tx.org, day, found["state"],
+                  found["broken_day"] or day)
     photos = tx.all(
         """SELECT photo_id,asset_id,sha256 FROM farm.camera_photos WHERE organization_id=%s
         AND received_at>=%s::date::timestamp AT TIME ZONE 'Asia/Shanghai'
