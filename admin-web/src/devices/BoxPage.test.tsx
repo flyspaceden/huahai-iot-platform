@@ -293,6 +293,15 @@ it('WiFi 盒子：没有改 WiFi 权限的人不显示空的一行', async () =>
   expect(screen.getByText('WiFi')).toBeVisible()
 })
 
+it('WiFi 名称没有改 WiFi 权限的人也能看，但没有“改”', async () => {
+  const one = twoBusDetail()
+  detail = { ...one, settings: { ...one.settings, wifi_ssid_hex: 'e69e9ce59bad2d322e3447' } }
+  await open(viewerAccess())
+  const row = screen.getByText('WiFi').closest('.box-line') as HTMLElement
+  expect(row).toHaveTextContent('果园-2.4G')
+  expect(within(row).queryByRole('button', { name: '改 WiFi' })).toBeNull()
+})
+
 it('wifi row shows the name with edit', async () => {
   const one = twoBusDetail()
   detail = { ...one, settings: { ...one.settings, wifi_ssid_hex: 'e69e9ce59bad2d322e3447' } }
