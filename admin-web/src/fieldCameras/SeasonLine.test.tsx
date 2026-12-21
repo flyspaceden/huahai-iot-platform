@@ -23,6 +23,12 @@ it('并列时两个都写', async () => {
   expect(screen.queryByText('按全景照片')).not.toBeInTheDocument()
 })
 
+it('以前有结论、最近 7 天没有时写清楚', async () => {
+  const day = { day: '2026-12-01', basis: 'PANORAMA' as const, phenology: { values: ['GREEN_FRUIT' as const], count: 5, total: 5 }, flower: null, fruit: null }
+  await show({ current: null, field: [day] })
+  expect(await screen.findByText('最近 7 天还没有结论')).toBeInTheDocument()
+})
+
 it('没有结论写还没有结论', async () => {
   await show({})
   expect(await screen.findByText('还没有结论')).toBeInTheDocument()

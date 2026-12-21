@@ -182,6 +182,30 @@ it('刚打开的大图也有结论', async () => {
   expect(conclusion).toHaveTextContent('青果')
 })
 
+it('换一张照片，结论跟着换', async () => {
+  const ai = (phenology: string) => ({ state: 'DONE', reason: null, final: 'SCREEN', review: null, passes: [{ role: 'SCREEN', status: 'SUCCEEDED', error_code: null, model: 'qwen3.8-flash', created_at: '2026-12-11T07:10:00+08:00', result: { ...AI_RESULT, phenology } }] })
+  const older = { ...listPhoto, photo_id: 'p0', asset_id: 'a0', thumb_asset_id: 'h0', captured_at: '2026-12-10T11:00:00+08:00' }
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION, [PHOTO_KEY]: { items: [{ ...listPhoto, ai: ai('GREEN_FRUIT') }, { ...older, ai: ai('COLORING') }], next_before: null } })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)
+  fireEvent.click(await screen.findByRole('button', { name: /S03 特写/ }))
+  expect(await screen.findByRole('region', { name: 'AI 分析' })).toHaveTextContent('青果')
+  fireEvent.click(screen.getByRole('button', { name: /12-10 11:00$/ }))
+  expect(screen.getByRole('region', { name: 'AI 分析' })).toHaveTextContent('转色成熟')
+  expect(screen.getByRole('region', { name: 'AI 分析' })).not.toHaveTextContent('青果')
+})
+
+it('没有权限时不显示整季变化；读取失败时可以重试，不挡照片墙', async () => {
+  const denied = mockClient({ 'GET /units/u1/cameras': SECTION })
+  const first = render(<FieldCameras client={denied.client} company="org" unitId="u1" canEdit={false} />)
+  await waitFor(() => expect(denied.calls.some(call => call.key === SEASON_KEY)).toBe(true))
+  await waitFor(() => expect(screen.queryByRole('region', { name: '整季变化' })).not.toBeInTheDocument())
+  first.unmount()
+  const broken = mockClient({ 'GET /units/u1/cameras': SECTION, [SEASON_KEY]: () => { throw new FarmRequestError('NETWORK_UNAVAILABLE', '网络连接失败') } })
+  render(<FieldCameras client={broken.client} company="org" unitId="u1" canEdit={false} />)
+  expect(await within(await screen.findByRole('region', { name: '整季变化' })).findByRole('button', { name: /重试/ })).toBeInTheDocument()
+  expect(await screen.findByRole('img', { name: 'S03 特写' })).toBeInTheDocument()
+})
+
 it('不在 AI 轮次里的照片没有 AI 分析', async () => {
   const m = mockClient({ 'GET /units/u1/cameras': SECTION, [PHOTO_KEY]: { items: [{ ...listPhoto, ai: null }], next_before: null } })
   render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)

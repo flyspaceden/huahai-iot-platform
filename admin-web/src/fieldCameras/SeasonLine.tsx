@@ -127,7 +127,7 @@ function SeasonChart({ season, points, range, current }: { season: CameraSeason;
   }
   const valueText = rows.flatMap(row => row.text ? [`${row.label}${row.text}`] : []).join('，') || '还没有结论'
   return <div className="field-cameras-season-chart" onPointerMove={pick} onPointerDown={pick} onPointerLeave={event => { if (event.pointerType === 'mouse') setPicked(null) }}>
-    <p className="field-cameras-season-day">{at != null && dayText(at)}{point?.panorama && <span>按全景照片</span>}</p>
+    <p className="field-cameras-season-day">{at != null ? dayText(at) : '最近 7 天还没有结论'}{point?.panorama && <span>按全景照片</span>}</p>
     {rows.map(row => <div key={row.key} className="field-cameras-season-row">
       <p><strong>{row.label}</strong><span>{row.text ?? '—'}</span></p>
       {row.key === 'phenology' ? <PhenologyTrack points={points} axis={axis} /> : <AmountTrack points={shown} read={item => row.key === 'flower' ? item.flower : item.fruit} axis={axis} />}

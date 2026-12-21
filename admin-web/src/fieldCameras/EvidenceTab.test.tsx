@@ -5,9 +5,9 @@ import { FieldCameras } from './FieldCameras'
 const SECTION = { unit: { unit_id: 'u1', name: '示例果园', station_id: 's1' }, can_edit: false, boxes: [], views: [], sample_trees: [] }
 const row = (day: string, digit: string) => ({ day, photo_count: 65, judgment_count: 12, digest: digit.repeat(64), sealed_at: day + 'T02:10:00+08:00' })
 const check = (day: string, state: string, bad_files: number) => ({ day, state, digest: 'a'.repeat(64), recomputed: 'a'.repeat(64), photo_count: 65, judgment_count: 12, sealed_at: null, bad_files })
-function client(canView: boolean) {
+function client(canView: boolean, canEdit = false) {
   const routes: Record<string, unknown> = {
-    '/units/u1/cameras': { ...SECTION, can_view_evidence: canView },
+    '/units/u1/cameras': { ...SECTION, can_edit: canEdit, can_view_evidence: canView },
     '/camera-evidence?limit=30': { items: [row('2026-12-20', 'a'), row('2026-12-19', 'b')], next_before: null },
     '/camera-evidence/2026-12-20': check('2026-12-20', 'MATCH', 0),
     '/camera-evidence/2026-12-19': check('2026-12-19', 'CHANGED', 2),
@@ -19,8 +19,9 @@ function client(canView: boolean) {
 }
 
 it('不是负责人看不到存证页签', async () => {
-  render(<FieldCameras client={client(false)} company="org" unitId="u1" canEdit={false} />)
-  expect(await screen.findByText('还没有登记相机')).toBeInTheDocument()
+  // 能改设置的人不一定是负责人：其他页签都在，只少存证
+  render(<FieldCameras client={client(false, true)} company="org" unitId="u1" canEdit />)
+  expect(await screen.findByRole('tab', { name: '拍照计划' })).toBeInTheDocument()
   expect(screen.queryByRole('tab', { name: '存证' })).not.toBeInTheDocument()
 })
 

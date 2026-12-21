@@ -15,6 +15,12 @@ it('只经初筛的结论标出来', () => {
   expect(text()).not.toContain('已复核')
 })
 
+it('没有异常和病害时写没看出，不说成没有', () => {
+  render(<AiConclusion ai={done({ passes: [pass('SCREEN', { result: { ...RESULT, leaf_drop: none, diseases: [] } })] })} />)
+  expect(text()).toContain('异常没看出')
+  expect(text()).toContain('可能的病害没看出')
+})
+
 it('复核和初筛分开写并标模型名', () => {
   render(<AiConclusion ai={done({ final: 'REVIEW', passes: [pass('SCREEN'), pass('REVIEW', { result: { ...RESULT, phenology: 'COLORING' } })] })} />)
   expect(screen.getByText('已复核')).toBeInTheDocument()

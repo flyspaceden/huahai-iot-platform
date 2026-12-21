@@ -50,8 +50,9 @@ export function resultRows(result: AiResult): [string, string][] {
     // 不在花期时没有花量，不写这一行
     ...(result.flower ? [['花量', AMOUNT_LABEL[result.flower]] as [string, string]] : []),
     ['挂果', result.fruit ? AMOUNT_LABEL[result.fruit] : '看不出'],
-    ['异常', found.join('、') || '没有'],
-    ['可能的病害', result.diseases.map(item => item.name).join('、') || '没有'],
+    // 看不清叶片时模型也是留空，所以只能说“没看出”，不能说“没有”
+    ['异常', found.join('、') || '没看出'],
+    ['可能的病害', result.diseases.map(item => item.name).join('、') || '没看出'],
   ]
 }
 
