@@ -170,7 +170,8 @@ class _Round:
                                       (photo_id, pass_no)):
                 raise _Lost
             # 重试时：上一次其实已经写进去了，只是断线没收到回话
-            if retry_id and tx.one("SELECT 1 FROM farm.camera_ai_judgments WHERE judgment_id=%s", (retry_id,)):
+            if retry_id and tx.one("SELECT 1 FROM farm.camera_ai_judgments WHERE judgment_id=%s",
+                                   (retry_id,)):
                 return
             # 列名只来自本文件的固定写法
             tx.execute(f"INSERT INTO farm.camera_ai_judgments({columns}) VALUES({marks})", list(row.values()))
@@ -194,7 +195,8 @@ class _Round:
                 raise _Stop("CAMERA_AI_ALREADY_JUDGED") from None
             except Exception as error:
                 if wait is None or _code(error) != "RETRYABLE_UNAVAILABLE":
-                    log.error("摄像头照片 %s 第 %s 步花过钱的结论没写进去（%s）", photo_id, pass_no, _code(error))
+                    log.error("摄像头照片 %s 第 %s 步花过钱的结论没写进去（%s）",
+                              photo_id, pass_no, _code(error))
                     raise _Stop(_code(error)) from None
             _sleep(wait)
 
