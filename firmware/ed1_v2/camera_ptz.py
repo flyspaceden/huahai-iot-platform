@@ -205,7 +205,8 @@ def to_device(pan, tilt, zoom):
 
 
 def from_device(pan, tilt, zoom):
-    return pan / PAN_SCALE, tilt / TILT_SCALE, zoom / _zoom_scale()
+    """getStatus 读回的就是度和倍数（Task 1 实测约定），不除比例；只有 PositionABS 参数要乘比例。"""
+    return pan % 360, tilt, zoom
 
 
 def _captured_at(unix_ms):
@@ -401,7 +402,7 @@ class PtzJob:
             direction = request["direction"]
             target = list(to_device(*next_position(pan, tilt, zoom, direction, request["step"])))
             # 变倍参数只能取整：×1.25 取整后没变就挪 1 格（没到头时）
-            if direction in ("ZOOM_IN", "ZOOM_OUT") and target[2] == _round(device[2]):
+            if direction in ("ZOOM_IN", "ZOOM_OUT") and target[2] == _round(zoom * _zoom_scale()):
                 nudged = target[2] + (1 if direction == "ZOOM_IN" else -1)
                 target[2] = _clamp(nudged, _zoom_scale(), ZOOM_MAX * _zoom_scale())
             self._start(MOVE, position_path(*target))

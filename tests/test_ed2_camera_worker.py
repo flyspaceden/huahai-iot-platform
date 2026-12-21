@@ -1023,3 +1023,30 @@ def test_plan_refetched_every_ten_minutes(orchard):
     assert orchard.platform.plans == 2
     shots = bullet_shots(orchard)
     assert shots and shots[0] < at("10:10") + 10000  # 新清单一到，这一轮马上开始
+
+
+def test_ptz_module_import_failure_keeps_rounds(orchard, monkeypatch):
+    """盒子上 camera_ptz 导入出错：这条指令回 CAMERA_INTERNAL_ERROR，整点拍照照常。"""
+    monkeypatch.setitem(sys.modules, "camera_ptz", None)  # 再导入就抛 ImportError
+    load("camera_worker")  # camera_worker 本身导入时不碰 camera_ptz
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:59") + 55000
+    orchard.run(worker, orchard.clock.ms + 100)
+    reports = []
+    assert worker.ptz_submit(ptz_request(orchard), lambda *a: reports.append(a)) is None
+    run_ptz(orchard, worker)
+    assert reports == [("FAILED", "CAMERA_INTERNAL_ERROR", None, None, None)]
+    orchard.run(worker, at("11:20"))
+    round_11 = [i for i in orchard.platform.uploads.values() if i["round_at"] == "2026-12-18T11:00:00+08:00"]
+    assert len(round_11) == 13
+
+
+def test_repeated_unknown_camera_does_not_postpone_plan_fetch(orchard):
+    worker = orchard.attach()
+    orchard.clock.ms = at("10:00")
+    orchard.run(worker, at("10:00") + 1000)
+    assert orchard.platform.plans == 1
+    for _ in range(3):  # 每 30 秒按一次
+        assert worker.ptz_submit(ptz_request(orchard, camera_no=2), lambda *a: None) == "UNKNOWN_CAMERA"
+        orchard.run(worker, orchard.clock.ms + 30000)
+    assert orchard.platform.plans == 2  # 第一次按后约 1 分钟就取了，没被后面几次往后推

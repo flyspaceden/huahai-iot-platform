@@ -61,6 +61,7 @@ class Dome:
         self.wrong_password = False
         self.reject_moves = False
         self.photo_size = 60000
+        self.scales = (1, 1, 1)  # 参数 = 度/倍数 × 比例，读回度/倍数（同实测脚本假球机）
         self.recv_bytes = None  # 每次 recv 最多给多少字节（默认按调用方要的）
         self.requests = []  # (时刻, 路径, 带认证)
         self.connects = 0
@@ -79,7 +80,8 @@ class Dome:
             return "400 Bad Request", b"Error\r\n"
         if "PositionABS" in path:
             args = dict(part.split("=") for part in path.split("?", 1)[1].split("&"))
-            self.position = [float(args["arg1"]), float(args["arg2"]), float(args["arg3"])]
+            raw = (args["arg1"], args["arg2"], args["arg3"])
+            self.position = [int(value) / scale for value, scale in zip(raw, self.scales, strict=True)]
         return "200 OK", b"OK\r\n"
 
 
@@ -284,7 +286,7 @@ def test_next_position_small_and_large():
     assert ptz.next_position(0, 0, 1, "ZOOM_OUT", "SMALL") == (0, 0, 1)
     assert ptz.to_device(234.4, -3.6, 6.25) == (234, -4, 6)
     assert ptz.to_device(359.6, 0, 1) == (0, 0, 1)
-    assert ptz.from_device(234, -4, 6) == (234.0, -4.0, 6.0)
+    assert ptz.from_device(360.0, -4, 6) == (0.0, -4, 6)
 
 
 def test_goto_reports_ok_with_position_then_uploads_preview():
@@ -457,3 +459,34 @@ def test_reupload_after_grant_invalid_sends_whole_preview_again():
     rig.platform.fail_first_put = True
     rig.run()
     assert len(rig.platform.begins) == 2 and rig.platform.received == [jpeg()]
+
+
+@pytest.mark.parametrize(
+    "direction,args,position",
+    [
+        ("LEFT", (1150, 200, 50), (115.0, 20.0, 5.0)),
+        ("RIGHT", (1250, 200, 50), (125.0, 20.0, 5.0)),
+        ("UP", (1200, 230, 50), (120.0, 23.0, 5.0)),
+        ("DOWN", (1200, 170, 50), (120.0, 17.0, 5.0)),
+        ("ZOOM_IN", (1200, 200, 63), (120.0, 20.0, 6.3)),
+        ("ZOOM_OUT", (1200, 200, 40), (120.0, 20.0, 4.0)),
+    ],
+)
+def test_scaled_units_read_back_natural_and_move_right_way(monkeypatch, direction, args, position):
+    """球机读回的是度和倍数，只有 PositionABS 参数乘比例（Task 1 实测约定）。"""
+    for name, value in (("PAN_SCALE", 10), ("TILT_SCALE", 10), ("ZOOM_MODE", "SCALED"), ("ZOOM_SCALE", 10)):
+        monkeypatch.setattr(ptz, name, value)
+    rig = Rig(action="STEP", direction=direction, step="SMALL", pan=120.0, tilt=20.0, zoom=5.0)
+    rig.dome.scales = (10, 10, 10)
+    rig.run()
+    moves = [r[1] for r in rig.dome.authorized() if "PositionABS" in r[1]]
+    assert moves == [dahua.position_path(*args)]
+    assert rig.reports == [("OK", None) + position]
+
+
+def test_scaled_goto_reports_natural_position(monkeypatch):
+    for name, value in (("TILT_SCALE", 10), ("ZOOM_MODE", "SCALED"), ("ZOOM_SCALE", 10)):
+        monkeypatch.setattr(ptz, name, value)
+    rig = Rig(pan=120.0, tilt=20.0, zoom=5.0)
+    rig.run()
+    assert rig.reports == [("OK", None, 120.0, 20.0, 5.0)]

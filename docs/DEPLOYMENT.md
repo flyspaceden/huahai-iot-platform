@@ -5696,7 +5696,31 @@ ED2 盒子认平台的调球机指令（`CAMERA_PTZ`）：转到预置位、挪�
 
    记下打印的 `MANIFEST_SHA256` 和 `TOTAL_SIZE`。本章“体积”一段是常量提交前量的，常量只改数字，大小差几个字节。
 
-2. **登记前先在真 ED2 上跑过这一版**（照 22.4：登记后数据库退不回去，模拟盒子和自动测试不能代替）。用现场那台 ED2，用户在场：Thonny 把候选包 `apps/candidate/` 下的文件拷到盒子上一个单独的文件夹，逐个导入，没有加载失败；盒子上在用的 2.3.0-ed2 不动。做完断电重启或软复位，确认盒子回到 2.3.0-ed2、平台上探头读数恢复。不通过就不登记，回报。
+2. **登记前先在真 ED2 上跑过这一版**（照 22.4：登记后数据库退不回去，模拟盒子和自动测试不能代替）。用现场那台 ED2，用户在场，盒子上在用的 2.3.0-ed2 不动：
+   1. Thonny 连上盒子，在盒子根目录建一个单独的文件夹 `/try240`，把候选目录 `apps/candidate/` 下的全部文件拷进去（不拷进 `/ed1/apps/` 下的任何程序槽）。
+   2. Thonny 点“停止/重启后端”（软复位，同 Ctrl+D），提示符出来前按 Ctrl+C 打断正在跑的程序，回到 `>>>`。
+   3. 在 Shell 里粘贴下面一段，按依赖顺序导入（先把软复位后已加载的旧槽模块清掉，否则 `import` 会直接拿到旧的那份）：
+
+      ```python
+      import sys
+      NAMES = ("template_codec", "control_runtime", "app_slots", "network_runtime", "camera_dahua",
+               "camera_uplink", "camera_store", "camera_hw", "camera_worker", "camera_ptz",
+               "mqtt_outbox", "segment_outbox", "board_ed2", "multi_bus", "application")
+      for n in NAMES:
+          sys.modules.pop(n, None)
+      sys.path.insert(0, "/try240")
+      for n in NAMES:
+          m = __import__(n)
+          print(n, m.__file__)
+      p = sys.modules["camera_ptz"]
+      print("PTZ", p.PAN_SCALE, p.TILT_SCALE, p.TILT_MIN, p.TILT_MAX, p.ZOOM_MODE, p.ZOOM_SCALE, p.ZOOM_MAX, p.PAN_SIGN, p.TILT_SIGN)
+      ```
+
+      通过的标准：每一行都打印出来、没有 Traceback，**每个 `__file__` 都以 `/try240/` 开头**（有一个不是，说明拿到的是程序槽里的旧文件，这次不算），最后一行的常量和第 1 步提交的一致。
+   4. 再点一次“停止/重启后端”（或断电重启），**这次不按 Ctrl+C**，让盒子照常启动。在 Shell 里或平台上确认回到 2.3.0-ed2：`pgdb huahai_iot -Atc "SELECT received_at, capabilities->>'app_version' FROM iot.sensor_control_hello_events WHERE node_id = '<盒子节点名>' ORDER BY received_at DESC LIMIT 1"` 时间在软复位之后、版本是 `2.3.0-ed2`；后台盒子页探头读数在 10 分钟内继续更新。
+   5. 核对完删掉 `/try240`（Thonny 文件面板右键删除），免得以后误用。
+
+   任何一步不通过就不登记，回报。
 
 3. **登记**（命令见 `deploy/sensor-config/README.md`“按型号打包和登记”，用新 release 的代码运行）：
    1. `prepare_sensor_app_artifact.py --bundle <候选目录> --review-evidence <审核记录> --output <私有目录>`；审核记录照实写，不把模拟写成实物验收；

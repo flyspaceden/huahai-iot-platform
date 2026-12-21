@@ -13,7 +13,6 @@ import hashlib
 import json
 
 from camera_dahua import Command, Snapshot, clock_path, preset_path
-from camera_ptz import PtzJob
 from camera_store import CardError, CardStore
 from camera_uplink import CONTENT, LATER, RECLAIM, RESIGN, RESYNC, SPLIT, Refused, classify
 from network_runtime import CLOCK_TRUST_MS
@@ -349,7 +348,9 @@ class CameraWorker:
         cameras = self.plan["cameras"] if self.plan else ()
         found = [c for c in cameras if c["slot_no"] == camera_no and c["kind"] == "PTZ"]
         if not found:
-            self.plan_due = (self._now(), PLAN_SOON_MS)
+            due = self.plan_due  # 只提前、不推后：连着按也不会一直把取清单往后拖
+            if due is not None and not self._since(due[0], due[1] - PLAN_SOON_MS):
+                self.plan_due = (self._now(), PLAN_SOON_MS)
             return "UNKNOWN_CAMERA"
         if self._locked(camera_no):
             return "CAMERA_AUTH_FAILED"
@@ -425,6 +426,9 @@ class CameraWorker:
             camera = {"address": ptz["address"], "user": settings["user"], "password": settings["password"],
                       "wait_ms": self.preset_wait_ms}
             parts = {"clock": self.clock, "uplink": self.uplink, "socket": self.socket}
+            # 用时才导入：camera_ptz 在盒子上导入出错只让这条指令回 CAMERA_INTERNAL_ERROR，整点拍照照常
+            from camera_ptz import PtzJob  # noqa: PLC0415
+
             ptz["job"] = PtzJob(request, camera, parts, self.wall.now_ms, ptz["report"])
         left = STEP_BUDGET_MS - self._elapsed(start)
         if left > 0 and ptz["job"].step(left):
