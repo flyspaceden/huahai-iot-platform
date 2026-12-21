@@ -190,3 +190,22 @@ def test_view_of_an_unseen_field_cannot_be_taken_over(s):
         assert s.field not in refused.text and "龙眼园" not in refused.text
     data(limited.post(s.url("camera-views", other), json=command(**{**view, "preset_no": 4})))
     data(s.manager.post(s.url("camera-views", other), json=command(**view)))
+
+
+def test_schedule_accepts_24_hours(s):
+    """迁移 150：一天最多 24 轮（每个钟点都拍），库里照存 24 个。"""
+    data(s.manager.post(s.url("cameras"), json=camera(s.box)))
+    every = list(range(24))
+    saved = data(s.manager.put(s.url(f"camera-boxes/{s.box}/schedule"), json=schedule(capture_hours=every)))
+    assert saved["capture_hours"] == every
+    with owner() as c:
+        stored = c.execute("SELECT capture_hours FROM farm.camera_schedules WHERE gateway_id=%s", (s.box,))
+        assert stored.fetchone()["capture_hours"] == every
+
+
+def test_schedule_still_rejects_empty_and_out_of_range(s):
+    data(s.manager.post(s.url("cameras"), json=camera(s.box)))
+    plan = s.url(f"camera-boxes/{s.box}/schedule")
+    for hours in ([], [24], [-1]):
+        refused = s.manager.put(plan, json=schedule(capture_hours=hours, ai_hours=[]))
+        assert error(refused, 422) == "VALIDATION_FAILED", hours

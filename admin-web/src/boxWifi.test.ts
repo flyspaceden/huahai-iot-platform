@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { applyWifi, wifiProblem, type Wifi } from './boxWifi'
+import { applyWifi, wifiName, wifiProblem, type Wifi } from './boxWifi'
 import { GatewaySerial } from './gatewaySerial'
 import { ED1, ED2 } from './test/boxModelFixtures'
 import { fakeBox, fakeInstallation, hex, renderedConfig, unhex } from './test/gatewayDevice'
@@ -164,4 +164,13 @@ describe('在盒子上', () => {
     expect(await readBack(device)).toEqual(fresh)
     expect((await device.snapshot()).files['main.py']).toBe(hex('new main\n'))
   })
+})
+
+it('wifi name decodes chinese and tolerates bad bytes', () => {
+  expect(wifiName('e69e9ce59bad2d322e3447')).toBe('果园-2.4G')
+  expect(wifiName('ff41')).toBe('\uFFFDA')
+  expect(wifiName(null)).toBe('')
+  expect(wifiName('')).toBe('')
+  expect(wifiName('abc')).toBe('')
+  expect(wifiName('zz')).toBe('')
 })

@@ -55,6 +55,44 @@ it('改拍照计划带上版本号', async () => {
   expect(put.body!.client_command_id).toEqual(expect.any(String))
 })
 
+it('schedule form accepts more than 12 hours', async () => {
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'PUT /units/u1/camera-boxes/g1/schedule': { ...SECTION.boxes[0].schedule, version: 2 } })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
+  fireEvent.click(await screen.findByRole('tab', { name: '拍照计划' }))
+  const hours = within(screen.getByRole('group', { name: '几点拍' }))
+  for (const hour of [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18]) fireEvent.click(hours.getByRole('button', { name: hour + '点' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
+  await waitFor(() => expect(m.calls.some(call => call.key.startsWith('PUT '))).toBe(true))
+  const put = m.calls.find(call => call.key === 'PUT /units/u1/camera-boxes/g1/schedule')!
+  expect(put.body!.capture_hours).toHaveLength(19)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('schedule form asks for at least one hour when none is picked', async () => {
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit />)
+  fireEvent.click(await screen.findByRole('tab', { name: '拍照计划' }))
+  const hours = within(screen.getByRole('group', { name: '几点拍' }))
+  for (const hour of [7, 9, 11, 13, 15, 17]) fireEvent.click(hours.getByRole('button', { name: hour + '点' }))
+  fireEvent.click(screen.getByRole('button', { name: '保存计划' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('至少选一个钟点')
+  expect(m.calls.some(call => call.key.startsWith('PUT '))).toBe(false)
+})
+
+it('round label shows 没拍到 when every missing view has a reason', async () => {
+  const box = { ...SECTION.boxes[0], rounds_today: [
+    ...SECTION.boxes[0].rounds_today,
+    { scheduled_at: '2026-12-11T11:00:00+08:00', ai_round: true, expected: 3, received: 0, state: 'NOT_RECEIVED', missing: [{ camera_no: 1, preset_no: null, reason: 'UNREACHABLE' }, { camera_no: 4, preset_no: 3, reason: 'TIMEOUT' }] },
+    { scheduled_at: '2026-12-11T13:00:00+08:00', ai_round: false, expected: 3, received: 0, state: 'NOT_RECEIVED', missing: [{ camera_no: 1, preset_no: null, reason: 'UNREACHABLE' }, { camera_no: 2, preset_no: null, reason: null }] },
+  ] }
+  const m = mockClient({ 'GET /units/u1/cameras': { ...SECTION, boxes: [box] } })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)
+  expect(await screen.findByRole('button', { name: /11:00 没拍到/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /13:00 没收到/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /09:00 没收到/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /07:00 部分 2\/3/ })).toBeInTheDocument()
+})
+
 it('保存时断网，再点保存沿用同一个操作编号', async () => {
   let tries = 0
   const m = mockClient({ 'GET /units/u1/cameras': SECTION, 'POST /units/u1/camera-views': () => { if (!tries++) throw new FarmRequestError('NETWORK_UNAVAILABLE', '网络连接失败'); return SECTION.views[0] } })

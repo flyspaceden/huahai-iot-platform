@@ -99,7 +99,9 @@ export type BoxDetail = {
   probes: ProbeDetail[]
   orders: WorkOrder[]
   records: DeviceRecord[]
-  settings: { hardware: { code: string; display_name: string; network_mode: 'LTE' | 'WIFI' } | null; app: { active_version: string | null; status: string; desired_version: string | null } | null }
+  settings: { hardware: { code: string; display_name: string; network_mode: 'LTE' | 'WIFI' } | null; app: { active_version: string | null; status: string; desired_version: string | null } | null
+    /** 盒子最新一条 hello 报的 WiFi 名称，UTF-8 小写 hex；没报过（2.4.0-ed2 以前）为 null。不含密码。 */
+    wifi_ssid_hex: string | null }
   /** 按塘成员为 null。 */
   technical: { serial_no: string | null; gateway_code: string; auth_status: string; credential_state: CredentialState; credential_expires_at: string | null; buses: CollectionConfig['buses']; desired_revision: number | null; reported_revision: number | null } | null
 }

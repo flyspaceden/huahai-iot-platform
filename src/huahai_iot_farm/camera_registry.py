@@ -82,8 +82,6 @@ class ScheduleSave(m.Command):
 
     @model_validator(mode="after")
     def hours_fit(self):
-        if len(self.capture_hours) > 12:
-            raise ValueError("一天最多拍 12 轮")
         if not set(self.ai_hours) <= set(self.capture_hours):
             raise ValueError("AI 轮次只能从拍照轮次里选")
         return self

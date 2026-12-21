@@ -88,7 +88,7 @@ export function boxDetail(over: Partial<BoxDetail> = {}): BoxDetail {
       { at: '2026-12-02T02:00:00Z', kind: 'PROBE_ADDED', text: '加上水质探头', actor_name: '安装员' },
       { at: '2026-12-01T02:00:00Z', kind: 'INSTALLED', text: '装到 1 号塘', actor_name: '安装员' },
     ],
-    settings: { hardware: { code: 'ED1-V2', display_name: 'ED1 V2', network_mode: 'LTE' }, app: { active_version: '2.1.0', status: 'HEALTHY', desired_version: null } },
+    settings: { hardware: { code: 'ED1-V2', display_name: 'ED1 V2', network_mode: 'LTE' }, app: { active_version: '2.1.0', status: 'HEALTHY', desired_version: null }, wifi_ssid_hex: null },
     technical: { serial_no: 'SN-TEST-1', gateway_code: 'GW-TEST-1', auth_status: 'ACTIVE', credential_state: 'OK', credential_expires_at: '2027-12-01T02:00:00Z', buses: [bus('rs485-1', 9600)], desired_revision: 4, reported_revision: 4 },
     ...over,
   }
@@ -103,7 +103,7 @@ export function twoBusDetail(over: Partial<BoxDetail> = {}): BoxDetail {
       probeDetail({ gateway_id: id, device_id: ids.otherProbe, asset_id: 'probe-soil-1', name: '土壤探头', bus_id: 'rs485-2', use_kind: 'SOIL', model: '测试土壤探头 B', template_id: 'test-soil-b', expected: [{ kind: 'SENSOR', id: ids.otherProbe, version: 1 }, { kind: 'GATEWAY', id, version: 3 }] }),
     ],
     orders: [],
-    settings: { hardware: { code: 'ED2-V1', display_name: 'ED2 V1', network_mode: 'WIFI' }, app: { active_version: '2.2.0-ed2', status: 'HEALTHY', desired_version: null } },
+    settings: { hardware: { code: 'ED2-V1', display_name: 'ED2 V1', network_mode: 'WIFI' }, app: { active_version: '2.2.0-ed2', status: 'HEALTHY', desired_version: null }, wifi_ssid_hex: null },
     technical: { ...one.technical!, serial_no: 'SN-TEST-20', gateway_code: 'GW-TEST-20', buses: [bus('rs485-1', 4800), bus('rs485-2', 9600)] },
     ...over,
   }

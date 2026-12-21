@@ -1,5 +1,6 @@
 // 盒子页的位置、设置、记录三张卡片。
 import { useEffect, useState } from 'react'
+import { wifiName } from '../../boxWifi'
 import { Button } from '../../design'
 import { devicesApi, type BoxDetail, type DeviceAction, type InstallBundle } from '../devices.api'
 import { Line, when } from './Line'
@@ -58,15 +59,17 @@ export function useUpgrade(detail: BoxDetail, allowed: boolean): string {
 }
 
 export function BoxSettings({ detail, can, upgrade, onDialog }: Props & { upgrade: string }) {
-  const { box, settings: { hardware, app } } = detail
+  const { box, settings: { hardware, app, wifi_ssid_hex } } = detail
   const edit = (dialog: BoxDialog, name: string) => <Button variant="text" size="sm" aria-label={`改${name}`} onClick={() => onDialog(dialog)}>改</Button>
   const status = app && APP_STATUS[app.status]
+  const wifi = wifiName(wifi_ssid_hex)
   return <section className="box-card" aria-label="设置">
     <h2>设置</h2>
     <div className="box-lines">
       <Line name="名称" action={can('RENAME') && edit('rename', '名称')}>{box.name}</Line>
       {hardware?.network_mode === 'LTE' && <Line name="网络">4G</Line>}
-      {hardware?.network_mode === 'WIFI' && can('CHANGE_WIFI') && <Line name="WiFi" action={edit('wifi', ' WiFi')}>{''}</Line>}
+      {/* WiFi 名称能打开盒子页的人都能看；“改”只给有权限的人。没名称又不能改时不显示空的一行 */}
+      {hardware?.network_mode === 'WIFI' && (wifi || can('CHANGE_WIFI')) && <Line name="WiFi" action={can('CHANGE_WIFI') && edit('wifi', ' WiFi')}>{wifi}</Line>}
       {/* 相机设置经 USB 写进盒子，只有 ED2 带相机模块 */}
       {hardware?.code === 'ED2-V1' && can('CHANGE_WIFI') && <Line name="相机设置" action={edit('camera', '相机设置')}>{''}</Line>}
       <Line name="程序" action={upgrade && <Button variant="text" size="sm" onClick={() => onDialog('upgrade')}>升级到 {upgrade}</Button>}>{app?.active_version ?? '—'}{status && <span className="devices-muted">，{status}</span>}</Line>

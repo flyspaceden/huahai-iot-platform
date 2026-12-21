@@ -21,21 +21,26 @@ def current_time() -> datetime:
     return datetime.now(UTC)
 
 
-def round_state(expected: int, received: int, scheduled_at: datetime, now: datetime) -> str:
+def round_state(expected: int, received: int, scheduled_at: datetime, now: datetime, unexplained: int) -> str:
+    """unexplained：缺的视角里盒子没报失败原因的个数。缺的都报了原因就不再等 3 小时，马上定结果。"""
     if received >= expected:
         return "COMPLETE"
-    if now - scheduled_at < DUE:
+    if unexplained and now - scheduled_at < DUE:
         return "WAITING"
     return "PARTIAL" if received else "NOT_RECEIVED"
 
 
 def camera_offline(rounds: list[dict], camera_id: UUID, now: datetime) -> bool:
     """应到里有这台相机、且已过 3 小时的轮次里，最近 2 个都没有它的照片；不足 2 个不算掉线（刚登记的相机）。
+    比这 2 个更新的轮次（不管过没过 3 小时）里有它的照片，也不算掉线：拍到了就马上撤掉线。
     rounds 每项：scheduled_at、expected_cameras、photo_cameras（相机编号的集合）。"""
     camera = str(camera_id)
     due = [r for r in rounds if camera in r["expected_cameras"] and now - r["scheduled_at"] >= DUE]
     due = sorted(due, key=lambda r: r["scheduled_at"])[-2:]
-    return len(due) == 2 and all(camera not in r["photo_cameras"] for r in due)
+    if len(due) < 2 or any(camera in r["photo_cameras"] for r in due):
+        return False
+    last = due[-1]["scheduled_at"]
+    return not any(camera in r["photo_cameras"] and r["scheduled_at"] > last for r in rounds)
 
 
 def _field(tx, unit_id):
@@ -95,7 +100,8 @@ def _round_today(r, numbers, now):
         "ai_round": r["ai_round"],
         "expected": r["expected"],
         "received": received,
-        "state": round_state(r["expected"], received, r["scheduled_at"], now),
+        "state": round_state(r["expected"], received, r["scheduled_at"], now,
+                             sum(reason is None for _, _, reason in r["missing"])),
         "missing": [
             {"camera_no": numbers.get(camera), "preset_no": preset, "reason": reason}
             for camera, preset, reason in r["missing"]
