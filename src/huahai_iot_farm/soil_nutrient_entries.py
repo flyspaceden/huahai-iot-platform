@@ -24,6 +24,8 @@ BEIJING = ZoneInfo("Asia/Shanghai")
 EARLIEST = date(2000, 1, 1)
 MAX_VALUE = Decimal(10000)
 LIST_LIMIT = 100
+# 人员表的行级策略只放行本人和本公司成员（含已停用的）：读不到名字的就是平台管理员填的
+PLATFORM_ADMIN = "平台管理员"
 VALUE_KEYS = ("n_value", "p_value", "k_value")
 VALUE_NAMES = {"n_value": "碱解氮", "p_value": "有效磷", "k_value": "速效钾"}
 FIELDS = ("sampled_on", *VALUE_KEYS, "institution", "status")
@@ -110,7 +112,7 @@ def _views(tx, unit_id, entry_id=None) -> list[dict]:
             {
                 "version": event["version"],
                 "at": event["occurred_at"],
-                "actor_name": event["actor_name"],
+                "actor_name": event["actor_name"] or PLATFORM_ADMIN,
                 "before": event["before_value"],
                 "after": event["after_value"],
             }
@@ -122,9 +124,9 @@ def _views(tx, unit_id, entry_id=None) -> list[dict]:
             "version": row["version"],
             **_snapshot(row),
             "created_at": row["created_at"],
-            "created_by_name": row["created_by_name"],
+            "created_by_name": row["created_by_name"] or PLATFORM_ADMIN,
             "updated_at": row["updated_at"],
-            "updated_by_name": row["updated_by_name"],
+            "updated_by_name": row["updated_by_name"] or PLATFORM_ADMIN,
             "history": history[row["entry_id"]],
         }
         for row in rows

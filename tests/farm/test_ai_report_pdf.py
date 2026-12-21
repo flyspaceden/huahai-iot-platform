@@ -377,7 +377,7 @@ def test_soil_probe_table_needs_readings_and_lab_table_needs_documents(tmp_path,
 
 def test_pdf_v5_has_planting_table_and_no_field_note(tmp_path, payload):
     """四期：第五节有地块土壤预警和“全基地”的天气预警；第七节加种植记录小表，地块写名称。"""
-    assert ai_report_pdf.TEMPLATE_VERSION == "ai-report-template-v5"
+    assert ai_report_pdf.TEMPLATE_VERSION == "ai-report-template-v6"
     payload["alerts"]["items"] += [
         {"opened_at": "2026-12-01 10:00", "unit": "荔枝一区", "key": "f1", "type": "土壤预警",
          "text": "土壤湿度偏低 14.2 %VWC", "severity": "预警", "handled_at": "2026-12-01 11:00",

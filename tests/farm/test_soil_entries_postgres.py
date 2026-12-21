@@ -98,6 +98,9 @@ def test_only_managed_active_fields(people):
     assert p.s.client("西平场长").get(url(p.org, p.field)).status_code == 404
     readonly = data(p.s.client("东平养殖员").get(url(p.org, p.field)))
     assert len(readonly["items"]) == 2 and readonly["can_edit"] is False
+    # 平台管理员不是公司成员，人员表里读不到名字：写成固定称呼，看得出是平台填的
+    by_platform = readonly["items"][1]
+    assert by_platform["created_by_name"] == by_platform["history"][0]["actor_name"] == "平台管理员"
     # 编号对不上地块：404
     other = make_field(p.s, name="示例地块2号")
     assert p.boss.patch(url(p.org, other, made["entry_id"]), json=change(made)).status_code == 404

@@ -51,7 +51,7 @@ from .ai_report_standards import (
     STANDARDS,
 )
 
-TEMPLATE_VERSION = "ai-report-template-v5"
+TEMPLATE_VERSION = "ai-report-template-v6"
 VARIANTS = ("INSURER", "COMPANY")
 LOCAL = ZoneInfo("Asia/Shanghai")
 FONT = "STSong-Light"
