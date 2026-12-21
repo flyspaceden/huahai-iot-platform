@@ -1,4 +1,4 @@
-"""直接填写的土壤化验值（farm.soil_nutrient_entries，迁移 151）：没有化验单原件时，直接填一块地的
+"""直接填写的土壤化验值（farm.soil_nutrient_entries，迁移 152）：没有化验单原件时，直接填一块地的
 碱解氮、有效磷、速效钾和采样日期。设计稿 docs/plans/MANUAL_SOIL_NUTRIENTS_DESIGN_20261221.md。
 
 - 看：同 soil_nutrient_reads.read（检测资料共享阅读 + 看得到这块地），带修改记录。

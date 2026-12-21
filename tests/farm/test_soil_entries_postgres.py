@@ -1,5 +1,5 @@
 """直接填写的土壤化验值：登记接口（填、改、停用、恢复、重发、冲突、校验、权限和跨公司）。
-前提：本地专用测试库（已执行到 next/151）。"""
+前提：本地专用测试库（已执行到 next/152）。"""
 
 from datetime import datetime, timedelta
 from types import SimpleNamespace

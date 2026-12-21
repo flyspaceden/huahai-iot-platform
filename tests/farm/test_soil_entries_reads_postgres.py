@@ -1,6 +1,6 @@
 """直接填写的土壤化验值并进取数：和化验单比采样日期、停用后退回、保险公司什么时候看得到、
 报告按期末截止。
-真实 HTTP + 本机专用测试库（已执行到 next/151）。公司大屏快照在
+真实 HTTP + 本机专用测试库（已执行到 next/152）。公司大屏快照在
 tests/admin/test_screen_fields_postgres.py。"""
 
 from datetime import datetime, timedelta

@@ -56,14 +56,14 @@
 
 ---
 
-### 任务 1：迁移 151
+### 任务 1：迁移 152
 
-- 新建 `sql/baseline/next/151_soil_nutrient_entries.sql`、`sql/baseline/next/rollback/151_soil_nutrient_entries_down.sql`，写法照 101（属主、强制行级隔离、触发器要求 FIELD、`REVOKE PUBLIC`）和 097 的地块档案。
+- 新建 `sql/baseline/next/152_soil_nutrient_entries.sql`、`sql/baseline/next/rollback/152_soil_nutrient_entries_down.sql`，写法照 101（属主、强制行级隔离、触发器要求 FIELD、`REVOKE PUBLIC`）和 097 的地块档案。
 - `farm.soil_nutrient_entries`：列见设计稿 5.1；约束：日期 ≥ 2000-01-01、三项至少一项、每项 `> 0 AND <= 10000`、机构 1–80 字、状态、版本 ≥ 1。外键 `(organization_id, unit_id)`。索引 `(organization_id, unit_id, sampled_on DESC, created_at DESC)`。
 - `farm.soil_nutrient_entry_events`：主键 `(entry_id, version)`，`before_value` 只有第 1 版可空，`after_value` 必填，`actor`、`occurred_at`。
 - 授权只给 `huahai_farm_runtime`：登记表 SELECT、INSERT 和可改列的 UPDATE；记录表 SELECT、INSERT。都没有 DELETE。
 - 回退：表里有数据时拒绝。历史契约前后不变。
-- 测试 `tests/farm/test_soil_entries_151_postgres.py`：只能挂地块、别家公司读不到、运行账号删不了也改不了记录表、有数据时回退被拒、可重复执行。
+- 测试 `tests/farm/test_soil_entries_152_postgres.py`：只能挂地块、别家公司读不到、运行账号删不了也改不了记录表、有数据时回退被拒、可重复执行。
 
 ### 任务 2：后端登记接口
 
@@ -96,10 +96,10 @@
 
 ### 任务 6：部署说明、联调、终审
 
-- `docs/DEPLOYMENT.md` 加第 33 章（迁移 151、nginx 两层、后端、网页、小程序；回退）。
+- `docs/DEPLOYMENT.md` 加第 33 章（迁移 152、nginx 两层、后端、网页、小程序；回退）。
 - 本机起真后端、真库、后台页面走一遍主流程并截图；验收记录 `MANUAL_SOIL_NUTRIENTS_ACCEPTANCE_20261221.md`。
 - 整支审查。
 
 ## 上线顺序
 
-备份 → 临时库演练 → 迁移 151 → nginx 两层 → 后端 → 网页 → 小程序。**迁移必须先于后端**：新后端取数会读新表。每一步都要用户同意。
+备份 → 临时库演练 → 迁移 152 → nginx 两层 → 后端 → 网页 → 小程序。**迁移必须先于后端**：新后端取数会读新表。每一步都要用户同意。

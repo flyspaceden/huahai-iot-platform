@@ -1,4 +1,4 @@
--- 151：直接填写土壤化验值（计划 docs/plans/MANUAL_SOIL_NUTRIENTS_PLAN_20261221.md 任务 1，设计稿 5.1）。
+-- 152：直接填写土壤化验值（计划 docs/plans/MANUAL_SOIL_NUTRIENTS_PLAN_20261221.md 任务 1，设计稿 5.1）。
 --
 --   新表（farm 模式，属主 huahai_owner；REVOKE PUBLIC，开启并强制行级安全，
 --   策略 company_boundary = organization_id = farm.company()，写法照 097 / 101）：
@@ -17,23 +17,23 @@
 --
 -- 依赖 097（地块单元类型）与 150（顺序前置，查 farm.device_box_records 里的 wifi_ssid_hex）。不改现有表和函数；
 -- 不在历史投影函数指纹契约内，执行前后 farm._history_contract_ok() / _hash() 不变。可重复执行。
--- 回退：sql/baseline/next/rollback/151_soil_nutrient_entries_down.sql（表里有数据时拒绝）
+-- 回退：sql/baseline/next/rollback/152_soil_nutrient_entries_down.sql（表里有数据时拒绝）
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
-CREATE TEMP TABLE _m151_contract ON COMMIT DROP AS
+CREATE TEMP TABLE _m152_contract ON COMMIT DROP AS
   SELECT farm._history_contract_ok() AS ok_before, farm._history_contract_hash() AS hash_before;
 
 -- 前置检查
 DO $$
 BEGIN
   IF to_regclass('farm.field_profiles') IS NULL THEN
-    RAISE EXCEPTION '151 被拒绝：097 尚未执行（farm.field_profiles 不存在）' USING ERRCODE = '55000';
+    RAISE EXCEPTION '152 被拒绝：097 尚未执行（farm.field_profiles 不存在）' USING ERRCODE = '55000';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
                  WHERE p.oid = to_regprocedure('farm.device_box_records(uuid)')
                    AND p.prosrc LIKE '%wifi_ssid_hex%') THEN
-    RAISE EXCEPTION '151 被拒绝：150 尚未执行，先执行 150' USING ERRCODE = '55000';
+    RAISE EXCEPTION '152 被拒绝：150 尚未执行，先执行 150' USING ERRCODE = '55000';
   END IF;
 END $$;
 
@@ -137,7 +137,7 @@ GRANT SELECT, INSERT ON TABLE farm.soil_nutrient_entry_events TO huahai_farm_run
 DO $post$
 BEGIN
   IF (SELECT ok_before IS DISTINCT FROM farm._history_contract_ok()
-        OR hash_before IS DISTINCT FROM farm._history_contract_hash() FROM _m151_contract) THEN
-    RAISE EXCEPTION '151 被拒绝：历史合同被改动'; END IF;
+        OR hash_before IS DISTINCT FROM farm._history_contract_hash() FROM _m152_contract) THEN
+    RAISE EXCEPTION '152 被拒绝：历史合同被改动'; END IF;
 END $post$;
 COMMIT;

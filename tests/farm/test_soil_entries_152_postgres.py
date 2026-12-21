@@ -1,7 +1,7 @@
-"""SQL 151：直接填写的土壤化验值 farm.soil_nutrient_entries 和修改记录 farm.soil_nutrient_entry_events。
+"""SQL 152：直接填写的土壤化验值 farm.soil_nutrient_entries 和修改记录 farm.soil_nutrient_entry_events。
 只测主流程与权限安全：只能挂地块、别家公司读不到、运行账号删不了也改不了记录、有数据时拒绝回退、可重复执行。
 前提：本地专用测试库（已执行到 next/150）。
-每个用例在一个事务内执行 151（去掉 BEGIN/COMMIT），造数，结束整体回滚。"""
+每个用例在一个事务内执行 152（去掉 BEGIN/COMMIT），造数，结束整体回滚。"""
 
 from uuid import uuid4
 
@@ -11,11 +11,11 @@ from psycopg.types.json import Jsonb
 from test_insurers_070_postgres import DSN_FILE, ROOT, _company, _strip
 
 NEXT = ROOT / "sql/baseline/next"
-UP, DOWN = "151_soil_nutrient_entries.sql", "rollback/151_soil_nutrient_entries_down.sql"
+UP, DOWN = "152_soil_nutrient_entries.sql", "rollback/152_soil_nutrient_entries_down.sql"
 
 
 def run_migration(c, name):
-    c.execute("DROP TABLE IF EXISTS pg_temp._m151_contract")  # 同一事务里再跑一次时先清掉核对用的临时表
+    c.execute("DROP TABLE IF EXISTS pg_temp._m152_contract")  # 同一事务里再跑一次时先清掉核对用的临时表
     c.execute(_strip((NEXT / name).read_text()))
 
 
@@ -26,7 +26,7 @@ def tx():
         assert c.info.dbname == "huahai_farm_local_20261015" and c.info.host == "127.0.0.1"
         try:
             if c.execute("SELECT to_regclass('farm.soil_nutrient_entries')").fetchone()[0]:
-                # 库里已执行过 151、可能留着别的用例的数据：本事务内清空，结束回滚
+                # 库里已执行过 152、可能留着别的用例的数据：本事务内清空，结束回滚
                 c.execute("TRUNCATE farm.soil_nutrient_entries, farm.soil_nutrient_entry_events")
             farm = _company(c, "示例化验公司", units=0)
             c.org, c.station = farm.org, farm.station
