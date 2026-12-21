@@ -10,6 +10,9 @@ import hashlib
 import os
 
 SNAPSHOT_PATH = "/cgi-bin/snapshot.cgi?channel=1"
+STATUS_PATH = "/cgi-bin/ptz.cgi?action=getStatus&channel=1"
+_PTZ = "/cgi-bin/ptz.cgi?action=start&channel=1&code="
+TEXT_LIMIT = 2048
 PORT = 80
 CONNECT_TIMEOUT_S = 3
 RECV_TIMEOUT_S = 0.05
@@ -24,8 +27,41 @@ COMMAND_MS = 8000
 _WAIT_ERRNO = (11, 35, 110, 116)
 
 
+class CameraError(Exception):
+    """只带 reason_code；不调内置错误类的 __init__（盒子上没有）。"""
+
+    def __init__(self, reason_code):
+        self.reason_code = reason_code
+
+
 def preset_path(n):
-    return "/cgi-bin/ptz.cgi?action=start&channel=1&code=GotoPreset&arg1=0&arg2=" + str(n) + "&arg3=0"
+    return _PTZ + "GotoPreset&arg1=0&arg2=" + str(n) + "&arg3=0"
+
+
+def set_preset_path(n):
+    return _PTZ + "SetPreset&arg1=0&arg2=" + str(n) + "&arg3=0"
+
+
+def position_path(pan, tilt, zoom):
+    """绝对转；三个参数是已换算好的整数。"""
+    return _PTZ + "PositionABS&arg1={}&arg2={}&arg3={}".format(pan, tilt, zoom)
+
+
+def parse_status(text):
+    """getStatus 的回答 → (水平, 俯仰, 变倍)；大华拼成 Postion，也认 Position。"""
+    found = {}
+    for line in text.split("\n"):
+        line = line.strip()
+        for name in ("status.Postion[", "status.Position["):
+            if line.startswith(name):
+                try:
+                    index, value = line[len(name) :].split("]=", 1)
+                    found[int(index)] = float(value)
+                except ValueError:
+                    pass
+    if 0 not in found or 1 not in found or 2 not in found:
+        raise CameraError("PTZ_STATUS_UNREADABLE")
+    return found[0], found[1], found[2]
 
 
 def clock_path(beijing_tuple):
@@ -163,6 +199,7 @@ class _Exchange:
         self._scan = bytearray()
         self._width = 0
         self._height = 0
+        self._text = None
 
     def step(self, budget_ms):
         if self._result is not None:
@@ -283,9 +320,10 @@ class _Exchange:
             self._login = "Authorization: " + login + "\r\n"
             return
         if code != 200:
-            self._finish(("FAIL", "TIMEOUT"))
+            # 球机拒绝参数回 400；照片（有 sink）仍按原来算 TIMEOUT
+            self._finish(("FAIL", "REJECTED" if code == 400 and self._sink is None else "TIMEOUT"))
             return
-        if self._sink is None:
+        if self._sink is None and self._text is None:
             self._finish(("OK",))
             return
         if length is not None and length > MAX_BYTES:
@@ -356,6 +394,29 @@ class Command(_Exchange):
         if result is None:
             return None
         return "OK" if result[0] == "OK" else result[1]
+
+
+class Status(_Exchange):
+    """读球机位置（getStatus）。step(budget_ms)：没完回 None；完了回 ("OK", 文本) 或 ("FAIL", 原因码)。"""
+
+    def __init__(self, address, user, password, clock, socket_module=None):
+        super().__init__(address, user, password, STATUS_PATH, None, clock, socket_module, COMMAND_MS)
+        self._text = b""
+
+    def _take_body(self, part):
+        if self._length is not None:
+            part = part[: self._length - len(self._text)]
+        self._text += part
+        if len(self._text) > TEXT_LIMIT:
+            self._finish(("FAIL", "TOO_LARGE"))
+        elif self._length is not None and len(self._text) >= self._length:
+            self._complete()
+
+    def _complete(self):
+        try:
+            self._finish(("OK", self._text.decode()))
+        except UnicodeError:
+            self._finish(("FAIL", "TIMEOUT"))
 
 
 def command(address, user, password, path, clock, socket_module=None):

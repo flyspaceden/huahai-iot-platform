@@ -391,3 +391,47 @@ def test_connector_falls_back_to_two_argument_getaddrinfo():
     runtime = type("Runtime", (), {"ca_file": "isrgrootx1.pem", "clock": clock})()
     uplink.connector(runtime, socket_module=sockets, ssl_module=ssl)()
     assert asked == [("connect", (network_runtime.HTTPS_HOST, 443))]
+
+
+def test_preview_begin_signs_four_keys():
+    answer = {"state": "UPLOAD", "upload_id": UPLOAD_ID, "grant": GRANT}
+    tls = FakeTLS(json_answer(200, answer))
+    box = make_uplink(tls)
+    request_id = "5b0e1f7a-2c3d-4e5f-8a9b-0c1d2e3f4a5b"
+    got = box.preview_begin(request_id, "2026-12-21T10:00:05+08:00", 81234, "d" * 64)
+    assert got == answer
+    method, path, _version, headers, body = split_request(tls.streams[0].sent)
+    assert (method, path) == ("POST", "/api/iot/control/v1/devices/test-node-01/camera-previews")
+    camera_signing.verify(uplink.upload_key(CONTROL_KEY), headers["x-hh-signature"], method, path, NODE,
+                          int(headers["x-hh-signed-at"]), headers["x-hh-nonce"], body, now_ms=NOW)
+    assert json.loads(body) == {"request_id": request_id, "captured_at": "2026-12-21T10:00:05+08:00",
+                                "byte_size": 81234, "sha256": "d" * 64}
+    assert headers["content-type"] == "application/json" and int(headers["content-length"]) == len(body)
+
+
+def test_start_put_preview_path():
+    photo = b"\xff\xd8" + b"x" * 1000 + b"\xff\xd9"
+    for kind, name in ((None, "camera-uploads"), ("camera-previews", "camera-previews")):
+        tls = FakeTLS(b"HTTP/1.1 204 No Content\r\n\r\n")
+        box = make_uplink(tls, clock=Clock(step=1))
+        if kind is None:
+            job = box.start_put(UPLOAD_ID, GRANT, len(photo))
+        else:
+            job = box.start_put(UPLOAD_ID, GRANT, len(photo), kind=kind)
+        offset = [0]
+
+        def read_chunk(size, offset=offset):
+            piece = photo[offset[0] : offset[0] + size]
+            offset[0] += len(piece)
+            return piece
+
+        result = None
+        for _ in range(100):
+            result = job.step(read_chunk, 40)
+            if result is not None:
+                break
+        assert result == (204, None)
+        method, path, _version, headers, body = split_request(tls.streams[0].sent)
+        assert (method, path) == ("PUT", PREFIX + "/" + name + "/" + UPLOAD_ID + "/content")
+        assert headers["authorization"] == "Bearer " + GRANT and headers["content-type"] == "image/jpeg"
+        assert body == photo

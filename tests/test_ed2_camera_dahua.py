@@ -314,3 +314,61 @@ def test_abort_mid_photo_closes_connection_and_drops_part():
     snapshot.abort()
     assert all(conn.closed for conn in camera.conns) and sink.aborted == 1
     assert snapshot.step(300) == ("FAIL", "UNREACHABLE")
+
+
+STATUS_TEXT = "status.Postion[0]=239.5\r\nstatus.Postion[1]=-3.0\r\nstatus.Postion[2]=5.1\r\n"
+
+
+def test_parse_status_accepts_both_spellings():
+    assert dahua.parse_status(STATUS_TEXT) == (239.5, -3.0, 5.1)
+    assert dahua.parse_status("status.MoveStatus=Idle\r\n" + STATUS_TEXT.replace("Postion", "Position")) == (
+        239.5, -3.0, 5.1)
+
+
+def test_parse_status_missing_field_raises():
+    for text in ("status.Postion[0]=239.5\r\nstatus.Postion[2]=5.1\r\n", "", "status.Postion[1]=abc\r\n"):
+        with pytest.raises(dahua.CameraError) as caught:
+            dahua.parse_status(text)
+        assert caught.value.reason_code == "PTZ_STATUS_UNREADABLE"
+
+
+def test_status_reads_text_body_with_digest():
+    clock = Clock()
+    body = STATUS_TEXT.encode()
+    camera = Camera(clock, [UNAUTHORIZED, b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body],
+                    chunk=16)
+    job = dahua.Status(ADDRESS, "admin", "example-pass", clock, camera)
+    assert run(job, clock, budget=30) == ("OK", STATUS_TEXT)
+    assert dahua.STATUS_PATH == "/cgi-bin/ptz.cgi?action=getStatus&channel=1"
+    assert camera.requests[1].startswith("GET " + dahua.STATUS_PATH + " HTTP/1.0\r\n")
+    assert "Authorization: Digest" in camera.requests[1] and "example-pass" not in camera.requests[1]
+
+    # 没有 Content-Length：收到关连接为止
+    camera = Camera(clock, [UNAUTHORIZED, b"HTTP/1.1 200 OK\r\n\r\n" + body])
+    assert run(dahua.Status(ADDRESS, "admin", "example-pass", clock, camera), clock) == ("OK", STATUS_TEXT)
+    # 超过 2048 字节、认证失败、400
+    camera = Camera(clock, [UNAUTHORIZED, b"HTTP/1.1 200 OK\r\n\r\n" + b"a" * 2049])
+    assert run(dahua.Status(ADDRESS, "admin", "example-pass", clock, camera), clock) == ("FAIL", "TOO_LARGE")
+    camera = Camera(clock, [UNAUTHORIZED, UNAUTHORIZED, UNAUTHORIZED])
+    assert run(dahua.Status(ADDRESS, "admin", "x", clock, camera), clock) == ("FAIL", "AUTH_FAILED")
+    assert len(camera.requests) == 2
+    camera = Camera(clock, [UNAUTHORIZED, b"HTTP/1.1 400 Bad Request\r\n\r\nError\r\n"])
+    assert run(dahua.Status(ADDRESS, "admin", "example-pass", clock, camera), clock) == ("FAIL", "REJECTED")
+
+
+def test_command_400_is_rejected():
+    clock = Clock()
+    camera = Camera(clock, [UNAUTHORIZED, b"HTTP/1.1 400 Bad Request\r\nContent-Length: 7\r\n\r\nError\r\n"])
+    path = dahua.position_path(244, -3, 5)
+    assert dahua.command(ADDRESS, "admin", "example-pass", path, clock, camera) == "REJECTED"
+    assert len(camera.requests) == 2
+    # 照片仍按原样：400 算 TIMEOUT（照片线遇到 TIMEOUT 会重抓一次）
+    camera = Camera(clock, [UNAUTHORIZED, b"HTTP/1.1 400 Bad Request\r\n\r\n"])
+    snapshot = dahua.Snapshot(ADDRESS, "admin", "example-pass", Sink(), clock, camera)
+    assert run(snapshot, clock) == ("FAIL", "TIMEOUT")
+
+
+def test_position_and_preset_paths():
+    assert dahua.position_path(244, -3, 5) == (
+        "/cgi-bin/ptz.cgi?action=start&channel=1&code=PositionABS&arg1=244&arg2=-3&arg3=5")
+    assert dahua.set_preset_path(2) == "/cgi-bin/ptz.cgi?action=start&channel=1&code=SetPreset&arg1=0&arg2=2&arg3=0"

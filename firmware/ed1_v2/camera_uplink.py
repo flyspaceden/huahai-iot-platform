@@ -291,10 +291,16 @@ class Uplink:
             _fail("CAMERA_BATCH_TOO_LARGE")
         return self._signed("POST", "camera-uploads", body)
 
-    def start_put(self, upload_id, grant, size):
+    def preview_begin(self, request_id, captured_at, byte_size, sha256):
+        """调球机后的预览图领上传单，原样回 JSON（state 为 UPLOAD/DONE/REJECTED）。"""
+        body = json.dumps({"request_id": request_id, "captured_at": captured_at,
+                           "byte_size": byte_size, "sha256": sha256}).encode()
+        return self._signed("POST", "camera-previews", body)
+
+    def start_put(self, upload_id, grant, size, kind="camera-uploads"):
         if type(size) is not int or not 1 <= size <= MAX_PHOTO_BYTES:
             _fail("CAMERA_PHOTO_SIZE_INVALID")
-        path = self.prefix + "camera-uploads/" + _check_upload_id(upload_id) + "/content"
+        path = self.prefix + kind + "/" + _check_upload_id(upload_id) + "/content"
         head = (
             "PUT " + path + " HTTP/1.1\r\nHost: " + HTTPS_HOST
             + "\r\nAuthorization: Bearer " + _check_grant(grant)

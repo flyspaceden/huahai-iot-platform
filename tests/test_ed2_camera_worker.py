@@ -118,6 +118,7 @@ class Camera:
         self.down = False
         self.wrong_password = False
         self.relay_powered = False
+        self.reject_presets = False  # 转预置位回 HTTP 400
         self.connects = []  # 每次连接（连不上也算）的时刻
         self.requests = []  # (时刻, 路径, 带认证)
         self.shots = 0
@@ -165,6 +166,9 @@ class Conn:
             camera.shots += 1
             body = jpeg(f"{camera.number}-{camera.shots}")
             top = "HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n"
+        elif camera.reject_presets and "GotoPreset" in path:
+            body = b"Error\r\nBad Request!\r\n"
+            top = "HTTP/1.1 400 Bad Request\r\n"
         else:
             body = b"OK\r\n"
             top = "HTTP/1.1 200 OK\r\n"
@@ -631,6 +635,17 @@ def test_one_socket_error_only_costs_that_view(orchard):
     failures = failures_of(orchard.platform, ROUND_9)
     assert len(failures) == 1 and failures[0][2] == "TIMEOUT"
     assert len(orchard.platform.received) == 12
+
+
+def test_dome_rejecting_preset_counts_as_timeout(orchard):
+    # 球机回 400（Command 现在回 REJECTED）：照片线照旧记 TIMEOUT，不锁相机、不算死机
+    orchard.camera(DOME_NO).reject_presets = True
+    worker = orchard.attach()
+    orchard.run(worker, at("09:10"))
+    assert failures_of(orchard.platform, ROUND_9) == [(DOME_NO, p, "TIMEOUT") for p in PRESETS]
+    assert sorted((k[0], k[1]) for k in orchard.platform.received) == [(1, None), (2, None), (3, None)]
+    dome_moves = [r for r in orchard.camera(DOME_NO).authorized("/cgi-bin/ptz.cgi")]
+    assert len(dome_moves) == len(PRESETS)
 
 
 def test_card_error_round_not_reshot_after_remount(orchard, monkeypatch):
