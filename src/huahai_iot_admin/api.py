@@ -2225,6 +2225,13 @@ def create_admin_app(
         authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
         success=_success, api_error=AdminApiError, record_event=record_event,
     )
+    from .stock_admin import install_stock_routes
+
+    install_stock_routes(
+        app, repository=repo, clock=clock,
+        authenticated_dependency=authenticated_dependency, write_dependency=write_dependency,
+        success=_success, api_error=AdminApiError, record_event=record_event,
+    )
     from .billing_admin import install_billing_routes
 
     # 平台核定 AI 会员面积时读这家公司的生产单元：默认用农事库连接（行级安全按公司）；测试可直接注入

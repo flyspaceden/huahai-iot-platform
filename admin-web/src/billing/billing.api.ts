@@ -101,11 +101,11 @@ export const OUTCOME_TEXT: Record<Outcome, string> = { SUCCEEDED: '成功', REJE
 export const payerText = (payer: Payer | null | undefined) => payer === 'TENANT' ? '公司额度' : payer === 'PLATFORM' ? '平台承担' : '未登记'
 export const METER_TEXT: Record<MeterKind, string> = { TOKEN: '按 token', CALL: '按次', IMAGE: '按张', SECOND: '按秒' }
 export const METER_UNIT: Record<Exclude<MeterKind, 'TOKEN'>, string> = { CALL: '元/次', IMAGE: '元/张', SECOND: '元/秒' }
-/** 功能清单没读到时的兜底名称（与迁移 110 的初始功能一致）。 */
+/** 功能清单没读到时的兜底名称（与迁移 110、151 登记的功能一致）。 */
 export const FEATURE_FALLBACK: Readonly<Record<string, string>> = {
   KB_RECOGNITION: '知识库拍照 AI 识别', QUALITY_REPORT_AI: '养殖质量报告 AI 解读', KOI_DAILY_SUMMARY: '锦鲤每日摘要',
   LAB_DOCUMENT: '检测报告识别', KOI_SCORING: '锦鲤品相评分', AI_REPORT_INSURER: 'AI 分析报告（承保基地）',
-  POND_MAP: '塘口地图识别', SENSOR_DOCUMENT: '传感器说明书识别',
+  POND_MAP: '塘口地图识别', SENSOR_DOCUMENT: '传感器说明书识别', STOCK_DOCUMENT: '进出库拍单识别',
 }
 
 /* ———————— 金额：字符串 ↔ 整数“微元”（1 元 = 1,000,000），避免小数误差 ———————— */

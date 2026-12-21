@@ -72,7 +72,7 @@ def patch_delivery(text, *, edge=False):
     closing = _find_close(text, opening)
     parent = text[opening + 1 : closing]
     upstreams = re.findall(r"(?m)^\s*proxy_pass\s+(http://[^;\s]+);", parent)
-    if upstreams != [expected]:
+    if set(upstreams) != {expected}:
         raise ValueError("GATEWAY_PROXY_TARGET_CHANGED")
     result = text[: opening + 1] + block + text[opening + 1 :]
     if edge:

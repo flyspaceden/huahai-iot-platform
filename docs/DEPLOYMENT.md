@@ -6048,3 +6048,115 @@ curl -s -o /dev/null -w '%{http_code} 修改\n' -X PATCH "$E/$U"    # 同上
    ```
 
    要连 150 一起撤时，先撤 152，再撤 150。
+
+## 34. 设备进出库 第一步（迁移 151，本机完成，未上线）
+
+平台超管在“基地与设备 › 进出库”里拍单进货、看库存、出库到公司，每台设备一个编号。含迁移、两层 nginx、新的系统账号和对外发送合同照片，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章（第 20 章也有同一份）定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
+设计 `docs/plans/DEVICE_STOCK_SHIPPING_DESIGN_20261214.md`，计划 `docs/plans/DEVICE_STOCK_STEP1_PLAN_20261221.md`，本机验收 `docs/plans/DEVICE_STOCK_STEP1_ACCEPTANCE_20261221.md`。
+
+分两次上，两次分别征得同意：
+
+1. **先上台账（34.1–34.3）**：迁移 → 两层 nginx → 后端 → 网页。识别开关不写就是关：照片照样能传、能存，内容手工填。
+2. **再开拍单识别（34.4）**：先用真实合同在本机试过，用户认可读得准，再装识别进程、开开关。
+
+151 和 152（土壤化验值）互不依赖，谁先执行都行；但 main 的后端代码两样都用到，**发后端之前 151、152 都要执行过**（152 见第 33 章）。
+
+### 34.1 迁移 151（在代码之前）
+
+`sql/baseline/next/151_device_stock.sql`，单个事务，可重复执行。依赖 007、016、070、110。
+
+- 新 schema `stock`（13 张表、3 个视图）、29 个 `admin_rpc.stock_*` 函数、3 个识别函数、角色 `huahai_stock_recognition`（不能登录）；
+- `billing.features` 加一行 `STOCK_DOCUMENT`（进出库拍单识别，平台承担），已有就不动；
+- 不改现有表和函数。建外键时会在 `iot.organizations` 上短暂加锁：挡写不挡读，5 秒等不到就整体回滚，什么都没改；
+- 不涉及历史契约登记的对象，执行前后 `farm._history_contract_ok()` / `_hash()` 应当不变。
+
+照 30.1 的四步做（取文件并核对摘要 → 备份并记下契约 → 临时库演练“执行 → 再执行 → 回退 → 执行” → 用户同意后执行），把文件名换成 `151_device_stock.sql` 和 `151_device_stock_down.sql`，备份目录换成 `/data/backups/huahai-stock-<日期时间>`。第 2 步不用查 148、149，改查：
+
+```bash
+pgdb huahai_iot -Atc "SELECT to_regnamespace('stock') IS NULL"      # t；是 f 说明 151 已经执行过，先查清
+```
+
+执行后核对：
+
+```bash
+pgdb huahai_iot -Atc "SELECT farm._history_contract_ok(), farm._history_contract_hash()"            # 和执行前完全相同
+pgdb huahai_iot -Atc "SELECT count(*) FROM stock.models"                                            # 0
+pgdb huahai_iot -Atc "SELECT rolcanlogin, rolbypassrls FROM pg_roles WHERE rolname = 'huahai_stock_recognition'"   # f|f
+pgdb huahai_iot -Atc "SELECT has_schema_privilege('huahai_farm_runtime','stock','USAGE'), has_schema_privilege('huahai_admin_login','stock','USAGE')"   # f|f
+pgdb huahai_iot -Atc "SELECT payer FROM billing.features WHERE feature_code = 'STOCK_DOCUMENT'"      # PLATFORM
+```
+
+### 34.2 两层 nginx
+
+先中继、后边缘，每层改前备份原文件，`nginx -t` 通过再 `nginx -s reload`。旧代码遇到新路径只回 404，先加没有影响。
+
+1. 后台路由清单（`$huahai_admin_route_allowed` 那份 map）加 `deploy/nginx-admin-route-map.conf.example` 里带 `/stock/` 的 29 行。农事那份 map 默认沿用它，不用另加。
+2. vhost 只加一段：示例 `deploy/farm/nginx-admin-relay-farm-vhost.conf.example`、`nginx-admin-edge-farm-vhost.conf.example` 里“进出库单据”下面的那个 `location`，放在 `location ^~ /api/iot/admin/v1/ {` 里面。只有传文件这一个路径放宽到 12 MB，其他仍是 256 KB。**不整份替换。**
+3. 看一眼边缘现网的 CSP：`img-src` 和 `frame-src` 都要有 `blob:`，没有的话照片和 PDF 显示不出来。
+
+加了之后没登录访问应是 401，不是 404：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' "https://<后台域名>/api/iot/admin/v1/stock/models"      # 代码发布前 404，发布后 401
+```
+
+### 34.3 后端和网页
+
+```bash
+F="--migrations-applied --nginx-done --deploy-reviewed --l2-approved"
+python3 scripts/release/deploy.py check $F                              # zsh 里写 ${=F}
+python3 scripts/release/deploy.py backend --name device-stock $F        # dry-run，看清改动；加 --yes 才执行
+python3 scripts/release/deploy.py web --name device-stock-web $F        # 同样先 dry-run，再加 --yes
+```
+
+发完用平台超管走一遍：能看到“进出库”；传一张照片，传完直接打开核对页、能看到原图，返回后在“待核对”里点“不要了”。不要在线上录测试型号或测试单：型号删不掉，开过单迁移就退不了。用公司账号看不到这个菜单，直接访问接口是 403。
+
+### 34.4 开拍单识别
+
+前提：真实合同试识别的结果用户已经认可。单元和环境文件示例：`deploy/farm/huahai-stock-recognition.service.example`、`deploy/farm/stock-recognition.env.example`。
+
+```bash
+U=huahai-stock-recognition; O="-o $U -g $U"; C=/etc/huahai-stock-recognition
+R=$(systemctl show -p WorkingDirectory --value huahai-iot-admin)
+VPY=/opt/huahai-iot-platform/.venv/bin/python            # 和 huahai-iot-admin 单元 ExecStart 里不同时，换成那一个
+test -f "$R/src/huahai_iot_farm/stock_document_worker.py" || echo "线上 release 没有识别代码，停"
+useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /sbin/nologin $U
+install -d $O -m 0700 "$C"
+install $O -m 0600 "$R/deploy/farm/stock-recognition.env.example" "$C/stock-recognition.env"
+install $O -m 0600 /etc/huahai-iot-admin/farm-vision.key "$C/vision.key"          # 以后换百炼密钥，这一份要一起换
+install $O -m 0600 /etc/huahai-iot-admin/billing-meter.token "$C/billing-meter.token"
+( umask 077; openssl rand -hex 32 | tr -d '\n' > "$C/postgres.password" ); chown $U:$U "$C/postgres.password"
+cd "$R" && PYTHONPATH="$R/src" "$VPY" scripts/provision_sensor_database_login.py --service stock-recognition \
+  --dsn 'host=127.0.0.1 port=5432 dbname=huahai_iot user=huahai_owner' --password-file <huahai_owner 口令文件> \
+  --expected-database huahai_iot --service-password-file "$C/postgres.password"
+# 应输出 READY_NOT_APPLIED；同一条命令末尾加 --apply 再跑一次，应输出 CONFIGURED_NOT_STARTED
+stat -c '%a %U %n' "$C"/*                                 # 都是 600 huahai-stock-recognition
+```
+
+不要 `cat` 口令、密钥、令牌文件，不要贴进聊天、工单、提交。装单元，开关还是关的，先看它能不能连上库：
+
+```bash
+install -m 0644 "$R/deploy/farm/$U.service.example" "/etc/systemd/system/$U.service"
+last=$(ls -1 /etc/systemd/system/huahai-iot-admin.service.d | grep '\.conf$' | LC_ALL=C sort | tail -n1)
+install -d -m 0755 "/etc/systemd/system/$U.service.d"
+install -m 0644 "/etc/systemd/system/huahai-iot-admin.service.d/$last" "/etc/systemd/system/$U.service.d/$last"
+cat "/etc/systemd/system/$U.service.d/$last"              # 只有 [Service]、WorkingDirectory=、EnvironmentFile= 三行
+systemctl daemon-reload && systemctl enable --now $U
+journalctl -u $U -n 20 --no-pager                         # 应有 “stock recognition is off; idle”，没有 Traceback
+```
+
+打开开关要改**两处**，只开一边不行（只开后台：单据一直排队；只开进程：单据不会排队）：
+
+1. `$C/stock-recognition.env` 里 `HUAI_STOCK_RECOGNITION_ENABLED=true`；
+2. `/etc/huahai-iot-admin/admin.env` 加一行 `HUAI_STOCK_RECOGNITION_ENABLED=true`（改前留 `.bak`）；
+3. `systemctl restart huahai-stock-recognition huahai-iot-admin`，后台健康检查 200。
+
+然后拍一张合同：几十秒内变成“可以核对”；“AI 用量与成本”页出现一笔“进出库拍单识别”，平台承担。
+
+这个单元在发布脚本的可选单元清单里：以后发布、回滚自动切目录，只 `try-restart`，不作闸门。它收到停止信号会先做完手上那份单据，最长约 15 分钟，发布不会等它。
+
+### 34.5 出问题时
+
+- **只停识别**：两处开关改回 `false` 并重启。没做完的单据照样能打开、手工填、丢弃。
+- **回退代码**：`deploy.py rollback backend` 和网页回滚。数据库和 nginx 不用动，旧代码不碰它们。
+- **回退迁移**：只有一张进货单、出库单、配件盘点都没有时才退得了，脚本会自己检查；退之前先回代码，并停掉识别服务、删掉 `huahai_stock_recognition_login`。有了真实台账就只退代码，不退数据库。

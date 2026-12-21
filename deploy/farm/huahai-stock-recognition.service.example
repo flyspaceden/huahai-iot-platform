@@ -1,0 +1,49 @@
+# 进出库单据识别进程候选（未部署）。不监听端口，只连本机数据库和百炼。
+[Unit]
+Description=华海 进出库单据识别（候选，未启用）
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=huahai-stock-recognition
+Group=huahai-stock-recognition
+WorkingDirectory=/opt/huahai-iot-platform
+EnvironmentFile=/etc/huahai-stock-recognition/stock-recognition.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_farm.stock_document_worker
+Restart=on-failure
+RestartSec=10s
+# 收到停止信号后把手上这份单据做完再退出；一份最长 15 分钟（数据库租约），另留 30 秒。
+TimeoutStopSec=930s
+KillSignal=SIGTERM
+# 停止信号只发给主进程，免得正在转图的子进程先被停掉、白丢一页。
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=true
+# PDF 数页要用临时文件，PrivateTmp 让别的服务看不到。
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+# 唯一可写目录：收费服务连不上时暂存的用量。
+StateDirectory=huahai-stock-recognition
+StateDirectoryMode=0700
+LimitNOFILE=4096
+# 同一台机上还跑着别的服务：内存封顶，超了只重启本服务。
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

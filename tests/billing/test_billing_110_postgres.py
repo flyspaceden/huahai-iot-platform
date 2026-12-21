@@ -69,7 +69,7 @@ def test_unpriced_model_and_unknown_feature_are_recorded_with_null_cost(billing_
     assert flash["price"]["tiers"] == [{"up_to_input_tokens": None, "input": "0.8", "output": "2.7"}]
     features = call(billing_db, "admin_features", admin)
     assert [(u["system"], u["feature_code"]) for u in features["unregistered"]] == [("IOT", "NEW_THING")]
-    assert len(features["items"]) == 8
+    assert len(features["items"]) == 9  # 110 登记 8 个，151 加进出库拍单识别
 
 
 def test_price_change_keeps_history_and_tier_boundary(billing_db):

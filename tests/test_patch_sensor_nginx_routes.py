@@ -22,7 +22,10 @@ API = (DEPLOY / "nginx-api-locations.conf.example").read_text()
 
 def test_existing_sensor_routes_can_gain_only_document_parse_and_discard():
     before = (
-        "\n".join(line for line in ROUTE.splitlines() if "/parse$" not in line and "/discard$" not in line)
+        "\n".join(
+            line for line in ROUTE.splitlines()
+            if "/v1/sensor-" not in line or "/parse$" not in line and "/discard$" not in line
+        )
         + "\n"
     )
     after = PATCH.patch_route_map(before, ROUTE)

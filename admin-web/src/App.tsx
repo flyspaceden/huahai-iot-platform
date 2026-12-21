@@ -61,6 +61,7 @@ const routeCode = {
   InsurersPage: () => import('./insurers/InsurersPage'),
   CropsPage: () => import('./crops/CropsPage'),
   BillingPage: () => import('./billing/BillingPage'),
+  StockPage: () => import('./stock/StockPage'),
   CompanySettingsPage: () => import('./company/CompanySettingsPage'),
   AiMembershipPage: () => import('./aiMembership/AiMembershipPage'),
   AlertList: () => import('./alerts/AlertList'),
@@ -88,6 +89,7 @@ const PlatformSettingsPage = lazy(routeCode.PlatformSettingsPage)
 const InsurersPage = lazy(routeCode.InsurersPage)
 const CropsPage = lazy(routeCode.CropsPage)
 const BillingPage = lazy(routeCode.BillingPage)
+const StockPage = lazy(routeCode.StockPage)
 const CompanySettingsPage = lazy(routeCode.CompanySettingsPage)
 const AiMembershipPage = lazy(routeCode.AiMembershipPage)
 const AlertList = lazy(routeCode.AlertList)
@@ -108,7 +110,7 @@ function RouteContent({ children }: { children: React.ReactNode }) {
 
 type Page = AdminPage
 const pageCode: Partial<Record<Page, Array<() => Promise<unknown>>>> = {
-  farm: [routeCode.FarmWorkspace], ponds: [routeCode.PondBoardWorkspace], devices: [routeCode.DevicesWorkspace], device: [routeCode.DevicesWorkspace], 'add-weather': [routeCode.AddWeather], 'probe-models': [routeCode.ProbeModels], 'app-versions': [routeCode.AppVersions], 'access-check': [routeCode.AccessCheck], 'add-box': [routeCode.AddBox], 'add-probe': [routeCode.AddProbe], people: [routeCode.PeopleWorkspace], 'company-settings': [routeCode.CompanySettingsPage], 'ai-membership': [routeCode.AiMembershipPage], roles: [routeCode.RoleSettingsPage], 'platform-settings': [routeCode.PlatformSettingsPage], insurers: [routeCode.InsurersPage], crops: [routeCode.CropsPage], billing: [routeCode.BillingPage],
+  farm: [routeCode.FarmWorkspace], ponds: [routeCode.PondBoardWorkspace], devices: [routeCode.DevicesWorkspace], device: [routeCode.DevicesWorkspace], 'add-weather': [routeCode.AddWeather], 'probe-models': [routeCode.ProbeModels], 'app-versions': [routeCode.AppVersions], 'access-check': [routeCode.AccessCheck], 'add-box': [routeCode.AddBox], 'add-probe': [routeCode.AddProbe], people: [routeCode.PeopleWorkspace], 'company-settings': [routeCode.CompanySettingsPage], 'ai-membership': [routeCode.AiMembershipPage], roles: [routeCode.RoleSettingsPage], 'platform-settings': [routeCode.PlatformSettingsPage], insurers: [routeCode.InsurersPage], crops: [routeCode.CropsPage], billing: [routeCode.BillingPage], stock: [routeCode.StockPage],
   alerts: [routeCode.AlertList], 'alert-settings': [routeCode.AlertSettings],
   stations: [routeCode.PlacesWorkspace],
   telemetry: [routeCode.TelemetryExplorer], security: [routeCode.AlertWorkspace], corrections: [routeCode.ReviewWorkspace],
@@ -385,7 +387,7 @@ export function LegacySecurityPage({ alerts, roles, onRefresh, onDetail }: { ale
  */
 const companyLevelPage = (page: Page) => companyPages.includes(page)
 /** 不需要管理数据的页面：直接用精简外壳，不读管理快照。 */
-const companyShellPages: readonly Page[] = [...farmSidePages, 'stations', 'roles', 'platform-settings', 'insurers', 'crops', 'billing', 'add-box', 'add-probe', 'add-weather', 'probe-models', 'app-versions', 'access-check']
+const companyShellPages: readonly Page[] = [...farmSidePages, 'stations', 'roles', 'platform-settings', 'insurers', 'crops', 'billing', 'stock', 'add-box', 'add-probe', 'add-weather', 'probe-models', 'app-versions', 'access-check']
 
 /** 有基地可看的公司；名字取公司资料或基地行，都没有时不显示编号。 */
 function companiesOfStations(data: AdminSnapshot): MyCompany[] {
@@ -541,6 +543,8 @@ function Shell({ data, user, page, onPage: setPage, onSelectCompany, onLogout, o
     <CropsPage />
   ) : page === 'billing' ? (
     <BillingPage companyNames={companyNames} />
+  ) : page === 'stock' ? (
+    <StockPage />
   ) : page === 'people' ? (
     adminApi.mode === 'api' ? <CompanyScope><PeopleWorkspace platformAdmin={platformAdmin} /></CompanyScope> : <section className="page-section"><h1>人员</h1><p>请使用在线管理模式。</p></section>
   ) : page === 'company-settings' ? (
@@ -639,7 +643,7 @@ function AuthenticatedDataShell({ user, error, page, linkedStation, onPage: setP
       <main id="main" tabIndex={-1} className={shellPage ? '' : 'empty-state'} aria-busy={!shellPage && !error}>
         {/* 退出失败等提示在所有页面都显示（包括农事/预警页面） */}
         {notice && <div className="toast" role="status">{notice}<button type="button" onClick={() => setNotice('')}>关闭</button></div>}
-        {!adminPageAllowed(page, access, platformAdmin) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : companyPending ? <p className="loading" role="status">正在读取公司…</p> : page === 'roles' ? <RouteContent key={contentId}><RoleSettingsPage /></RouteContent> : page === 'platform-settings' ? <RouteContent key={contentId}><PlatformSettingsPage /></RouteContent> : page === 'insurers' ? <RouteContent key={contentId}><InsurersPage /></RouteContent> : page === 'crops' ? <RouteContent key={contentId}><CropsPage /></RouteContent> : page === 'billing' ? <RouteContent key={contentId}><BillingPage companyNames={companyNames} /></RouteContent> : page === 'people' ? <RouteContent key={contentId}><CompanyScope><PeopleWorkspace platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : page === 'company-settings' ? <RouteContent key={contentId}><CompanyScope><CompanySettingsPage platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : page === 'ai-membership' ? <RouteContent key={contentId}><CompanyScope><AiMembershipPage /></CompanyScope></RouteContent> : page === 'devices' || page === 'device' ? <RouteContent key={contentId}><CompanyScope><DevicesWorkspace page={page} user={user} /></CompanyScope></RouteContent> : page === 'add-box' ? <RouteContent key={contentId}><CompanyScope><AddBox user={user} /></CompanyScope></RouteContent> : page === 'add-probe' ? <RouteContent key={contentId}><CompanyScope><AddProbe user={user} /></CompanyScope></RouteContent> : page === 'add-weather' ? <RouteContent key={contentId}><CompanyScope><AddWeather user={user} /></CompanyScope></RouteContent> : page === 'probe-models' ? <RouteContent key={contentId}><ProbeModels userId={user.userId} /></RouteContent> : page === 'app-versions' ? <RouteContent key={contentId}><AppVersions /></RouteContent> : page === 'access-check' ? <RouteContent key={contentId}><AccessCheck /></RouteContent> : page === 'stations' ? <RouteContent key={contentId}><CompanyScope><PlacesWorkspace roles={user.roles} onOpen={setPage} /></CompanyScope></RouteContent> : page === 'ponds' ? <RouteContent key={contentId}><CompanyScope><PondBoardWorkspace /></CompanyScope></RouteContent> : page === 'alerts' ? <RouteContent key={contentId}><CompanyScope><AlertList /></CompanyScope></RouteContent> : page === 'alert-settings' ? <RouteContent key={contentId}><CompanyScope><AlertSettings /></CompanyScope></RouteContent> : page === 'farm' ? <RouteContent key={contentId}><CompanyScope><FarmWorkspace platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : <>
+        {!adminPageAllowed(page, access, platformAdmin) ? <p role="alert">当前账号没有此功能的查看权限，请从导航选择已授权功能。</p> : companyPending ? <p className="loading" role="status">正在读取公司…</p> : page === 'roles' ? <RouteContent key={contentId}><RoleSettingsPage /></RouteContent> : page === 'platform-settings' ? <RouteContent key={contentId}><PlatformSettingsPage /></RouteContent> : page === 'insurers' ? <RouteContent key={contentId}><InsurersPage /></RouteContent> : page === 'crops' ? <RouteContent key={contentId}><CropsPage /></RouteContent> : page === 'billing' ? <RouteContent key={contentId}><BillingPage companyNames={companyNames} /></RouteContent> : page === 'stock' ? <RouteContent key={contentId}><StockPage /></RouteContent> : page === 'people' ? <RouteContent key={contentId}><CompanyScope><PeopleWorkspace platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : page === 'company-settings' ? <RouteContent key={contentId}><CompanyScope><CompanySettingsPage platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : page === 'ai-membership' ? <RouteContent key={contentId}><CompanyScope><AiMembershipPage /></CompanyScope></RouteContent> : page === 'devices' || page === 'device' ? <RouteContent key={contentId}><CompanyScope><DevicesWorkspace page={page} user={user} /></CompanyScope></RouteContent> : page === 'add-box' ? <RouteContent key={contentId}><CompanyScope><AddBox user={user} /></CompanyScope></RouteContent> : page === 'add-probe' ? <RouteContent key={contentId}><CompanyScope><AddProbe user={user} /></CompanyScope></RouteContent> : page === 'add-weather' ? <RouteContent key={contentId}><CompanyScope><AddWeather user={user} /></CompanyScope></RouteContent> : page === 'probe-models' ? <RouteContent key={contentId}><ProbeModels userId={user.userId} /></RouteContent> : page === 'app-versions' ? <RouteContent key={contentId}><AppVersions /></RouteContent> : page === 'access-check' ? <RouteContent key={contentId}><AccessCheck /></RouteContent> : page === 'stations' ? <RouteContent key={contentId}><CompanyScope><PlacesWorkspace roles={user.roles} onOpen={setPage} /></CompanyScope></RouteContent> : page === 'ponds' ? <RouteContent key={contentId}><CompanyScope><PondBoardWorkspace /></CompanyScope></RouteContent> : page === 'alerts' ? <RouteContent key={contentId}><CompanyScope><AlertList /></CompanyScope></RouteContent> : page === 'alert-settings' ? <RouteContent key={contentId}><CompanyScope><AlertSettings /></CompanyScope></RouteContent> : page === 'farm' ? <RouteContent key={contentId}><CompanyScope><FarmWorkspace platformAdmin={platformAdmin} /></CompanyScope></RouteContent> : <>
         <h1>{error ? '管理数据暂不可用' : '已登录，正在更新管理数据'}</h1>
         <p role={error ? 'alert' : 'status'}>{error ? `登录已完成，数据读取失败：${error}` : '正在读取你有权限查看的资料。完成后自动显示，不需要重新登录。'}</p>
         {error && <Button variant="primary" onClick={onRetry}>重新加载数据</Button>}</>}
@@ -649,7 +653,7 @@ function AuthenticatedDataShell({ user, error, page, linkedStation, onPage: setP
 }
 
 /** 只属于一次打开的参数：要接着做的事、要展开的探头、换新带来的单子、接入排查的查询、维修单切换。换页就去掉。 */
-const ONE_PAGE_KEYS = ['act', 'check', 'sensor_bus', 'sensor_address', 'template', 'replace', 'order_id', 'old_disposition', 'q', 'device_view']
+const ONE_PAGE_KEYS = ['act', 'check', 'sensor_bus', 'sensor_address', 'template', 'replace', 'order_id', 'old_disposition', 'q', 'device_view', 'stock_tab']
 /** 打开一台盒子时由设备页发出（和 places.api 的 huahai-place-changed 同一做法）；这里不引用设备页，免得外壳首屏带上它。 */
 const DEVICE_EVENT = 'huahai-device-changed'
 const devicePages: readonly Page[] = ['devices', 'device']
