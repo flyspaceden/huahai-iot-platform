@@ -17,6 +17,7 @@ from pydantic_core import PydanticCustomError
 
 from . import models as m
 from . import quality_reports as reports
+from . import soil_nutrients
 from .repository import fail
 
 BEIJING = ZoneInfo("Asia/Shanghai")
@@ -144,6 +145,42 @@ def listing(tx, unit_id) -> dict:
     return {
         "items": _views(tx, unit_id),
         "can_edit": unit["status"] == "ACTIVE" and reports.permissions(tx, [unit_id])["can_edit_lab"],
+    }
+
+
+def latest_entry(tx, unit_id, *, visibility=None, within=None, as_of: date | None = None) -> dict | None:
+    """给 soil_nutrient_reads.latest 用：这块地在用的、采样日期最近的一条（sampled_on、institution、picked）。
+    visibility / within 与化验单同一份条件（别名 d）：把这一条当成只归属本地块的塘级资料来判，
+    看不到这块地化验单的人也看不到直接填的。"""
+    where, args = [], []
+    if visibility is not None:
+        sql, extra = visibility
+        where.append(f"({sql})")
+        args.extend(extra)
+    if within is not None:
+        where.append("d.unit_ids <@ %s::uuid[]")
+        args.append([str(x) for x in within])
+    if as_of is not None:
+        where.append("d.sampled_on <= %s")
+        args.append(as_of)
+    row = tx.one(
+        f"""SELECT * FROM (SELECT e.*,'UNIT'::text AS scope_level,ARRAY[e.unit_id] AS unit_ids,
+            '{{}}'::uuid[] AS station_ids FROM farm.soil_nutrient_entries e
+            WHERE e.organization_id=%s AND e.unit_id=%s AND e.status='ACTIVE') d
+        {"WHERE " + " AND ".join(where) if where else ""}
+        ORDER BY d.sampled_on DESC,d.created_at DESC,d.entry_id LIMIT 1""",
+        (tx.org, unit_id, *args),
+    )
+    if not row:
+        return None
+    return {
+        "sampled_on": row["sampled_on"],
+        "institution": row["institution"],
+        "picked": {
+            code: {"name": VALUE_NAMES[key], "value": row[key]}
+            for code, key in zip(soil_nutrients.CODES, VALUE_KEYS, strict=True)
+            if row[key] is not None
+        },
     }
 
 

@@ -47,7 +47,7 @@ def test_insurer_and_company_versions_differ_only_in_party_and_number(tmp_path, 
     assert ta.replace("示例保险公司", "X").replace("AIR-M01-20261117-3FA9C1", "N") == tb.replace(
         "示例养殖公司", "X"
     ).replace("AIC-M01-20261117-77B2D0", "N")
-    assert "AI 分析仅作辅助参考；实测数据和化验单原件是依据。" in ta
+    assert "AI 分析仅作辅助参考；实测数据和化验结果是依据。" in ta
     # AI 文字里的代称换回塘名，样稿标记不出现
     assert "2 号塘溶解氧有 1 天出现低于 3 mg/L 的读数（11-24），最低 2.6 mg/L" in ta and "塘口B" not in ta
     assert "格式样稿" not in ta and "第 1 页 / 共" in ta
@@ -246,7 +246,7 @@ def test_switch_off_prints_system_conclusions_with_tags(tmp_path, payload):
     flat = "".join(text_of(render_to(tmp_path, payload)).split())
     assert "本期未经AI挑选" in flat and "本期未生成AI解读" not in flat
     assert "AI挑选" not in flat.replace("本期未经AI挑选", "") and "系统生成" in flat
-    assert "AI分析仅作辅助参考；实测数据和化验单原件是依据。" in flat
+    assert "AI分析仅作辅助参考；实测数据和化验结果是依据。" in flat
 
 
 def test_old_snapshot_without_source_is_tagged_by_state(tmp_path, payload):

@@ -1,13 +1,14 @@
-"""地块最近一次土壤化验：从在用的检测报告样本里取最近一份认出氮磷钾的，给出数值、分级和方向性提示。
+"""地块最近一次土壤化验：从在用的检测报告样本（化验单）和直接填写的化验值（soil_nutrient_entries）里
+取采样日期最近的一份，给出数值、分级和方向性提示。直接填的没有原件，document_id、asset_id 为空。
 
 公司侧和保险侧共用 latest（结构 B）；公司路由用 read（查权限、确认是地块、带公司侧可见性）。
-只读化验单上的真实数值，不碰探头读数。"""
+只读登记的化验数值，不碰探头读数。"""
 
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from . import quality_reports as reports
-from . import soil_nutrients
+from . import soil_nutrient_entries, soil_nutrients
 from .repository import fail
 
 BEIJING = ZoneInfo("Asia/Shanghai")
@@ -64,25 +65,34 @@ def latest(
         ORDER BY sampled_on DESC NULLS LAST,updated_at DESC,document_id,sample_id LIMIT {CANDIDATES}""",
         (tx.org, unit_id, *args),
     )
+    found = None
     for row in rows:
         results = row["results"] if isinstance(row["results"], list) else []
         picked = soil_nutrients.pick(results)
-        if not picked:
-            continue
-        sampled_on = row["sampled_on"]
-        today = today or datetime.now(BEIJING).date()
-        institution = row["institution"] if isinstance(row["institution"], str) else None
-        return {
-            "available": True,
-            "sampled_on": sampled_on.isoformat() if sampled_on else None,
-            "institution": institution,
-            "document_id": str(row["document_id"]),
-            "asset_id": str(row["asset_id"]),
-            "stale": bool(sampled_on and sampled_on < _year_before(today)),
-            "basis": soil_nutrients.BASIS,
-            "items": soil_nutrients.items(picked),
-        }
-    return dict(EMPTY, items=[])
+        if picked:
+            institution = row["institution"] if isinstance(row["institution"], str) else None
+            found = {**row, "institution": institution, "picked": picked}
+            break
+    entry = soil_nutrient_entries.latest_entry(
+        tx, unit_id, visibility=visibility, within=within, as_of=as_of
+    )
+    # 采样日期新的优先；同一天化验单优先；没日期的化验单排在直接填的后面。不拼数。
+    if entry and not (found and found["sampled_on"] and found["sampled_on"] >= entry["sampled_on"]):
+        found = {**entry, "document_id": None, "asset_id": None}
+    if not found:
+        return dict(EMPTY, items=[])
+    sampled_on = found["sampled_on"]
+    today = today or datetime.now(BEIJING).date()
+    return {
+        "available": True,
+        "sampled_on": sampled_on.isoformat() if sampled_on else None,
+        "institution": found["institution"],
+        "document_id": str(found["document_id"]) if found["document_id"] else None,
+        "asset_id": str(found["asset_id"]) if found["asset_id"] else None,
+        "stale": bool(sampled_on and sampled_on < _year_before(today)),
+        "basis": soil_nutrients.BASIS,
+        "items": soil_nutrients.items(found["picked"]),
+    }
 
 
 def undated_count(tx, unit_ids, *, visibility=None) -> int:

@@ -22,7 +22,7 @@ def test_lines_match_the_design():
     assert DO_HOURS == 16
     assert (Decimal("6.5"), Decimal("8.5")) == PH_RANGE
     assert STANDARDS["WATER"][0] == "GB 11607-89"
-    assert DISCLAIMER == "AI 分析仅作辅助参考；实测数据和化验单原件是依据。"
+    assert DISCLAIMER == "AI 分析仅作辅助参考；实测数据和化验结果是依据。"
     # 二期的干旱一句（GB/T 32136-2015 是国家标准，写“参照”）另算
     assert all("国家标准" not in n or "从前一日 20 时" in n for n in NOTES if n not in SOIL_NOTES)
 

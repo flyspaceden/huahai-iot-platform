@@ -174,7 +174,8 @@ def _nutrients(tx, unit_id, visibility, today: date) -> dict:
     found = soil_nutrient_reads.latest(tx, unit_id, visibility=visibility, today=today)
     if not found.get("available"):
         return dict(EMPTY_NUTRIENTS, items=[])
-    version = tx.one(
+    # 直接填写的化验值没有原件：不查化验单版本
+    version = found["document_id"] and tx.one(
         "SELECT current_version FROM farm.lab_documents WHERE organization_id=%s AND document_id=%s",
         (tx.org, found["document_id"]),
     )
