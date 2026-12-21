@@ -215,7 +215,7 @@ class Probe:
         self.rows = []
         self.found = {"PAN_SCALE": 1}  # 12-20 已实测水平单位是度
         self.pan = 0
-        self.zoom_guess = 1  # 测俯仰时变倍还不知道比例，先按倍数发
+        self.zoom_guess = 1  # 变倍比例测出前按倍数发；测出后改成实测比例
 
     def status(self):
         return parse_status(self.get(STATUS_PATH))
@@ -389,7 +389,9 @@ def probe(settings_path, plan_path, dahua, socket_module, sleep, wait_s=WAIT_S):
     work.pan = iround(start[0]) % 360  # 359.5 取整成 360 时回到 0
     print("  开头位置：水平 %s，俯仰 %s，变倍 %s" % tuple(fmt(v) for v in start))
     try:
-        for step in (work.tilt_scale, work.tilt_limits, work.zoom_scale, work.zoom_max):
+        # 先测变倍比例：测俯仰时 arg3 要按实测比例发，否则变倍×10 的球机会把 arg3=1（0.1 倍）拒掉；
+        # 测变倍时俯仰按比例 1 发，真实比例更大也只是往 0 度靠，不会超范围
+        for step in (work.zoom_scale, work.tilt_scale, work.tilt_limits, work.zoom_max):
             step()
     except ProbeError as error:
         code = code_of(error)

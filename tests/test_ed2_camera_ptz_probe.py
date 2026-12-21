@@ -229,11 +229,26 @@ def test_probe_start_pan_near_360_wraps(tmp_path):
 
 
 def test_probe_restores_after_mid_probe_error(tmp_path, capsys):
-    # 每次请求连两次（不带认证、带认证）。俯仰比例 10 在第 14 次连接时测出，第 17 次（测上下限前读位置）连不上
-    dome = Dome(tilt_scale=10, zoom_scale=1, pan=120, tilt=20, zoom=3, drop_at=(17,))
+    # 每次请求连两次（不带认证、带认证）。先测变倍（到第 8 次连接），俯仰比例 10 在第 20 次连接时测出，
+    # 第 21 次（测上下限前读位置）连不上
+    dome = Dome(tilt_scale=10, zoom_scale=1, pan=120, tilt=20, zoom=3, drop_at=(21,))
     result, _ = run(tmp_path, dome)
     out = capsys.readouterr().out
     assert "UNREACHABLE" in out
     assert dome.moves[-1] == (120, 200, 3)
     assert (dome.pan, dome.tilt, dome.zoom) == (120, 20, 3)
     assert result is not None and result["TILT_SCALE"] == 10
+
+
+def test_probe_measures_zoom_scale_before_tilt(tmp_path, capsys):
+    # 变倍×10、开头 1 倍、超范围回 400：先测俯仰时按倍数发 arg3=1（=0.1 倍）会被拒，俯仰就测不出
+    dome = Dome(tilt_scale=10, zoom_scale=10, pan=120, tilt=20, zoom=1.0, strict=True)
+    result, _ = run(tmp_path, dome)
+    block = constants(capsys.readouterr().out)
+    assert "TILT_SCALE = 10\n" in block
+    assert 'ZOOM_MODE = "SCALED"\n' in block and "ZOOM_SCALE = 10\n" in block
+    assert "TILT_MIN = -15\n" in block and "TILT_MAX = 90\n" in block and "ZOOM_MAX = 25\n" in block
+    assert "没测出" not in block
+    assert dome.moves[-1] == (120, 200, 10)
+    assert (dome.pan, dome.tilt, dome.zoom) == (120, 20, 1)
+    assert result["TILT_SCALE"] == 10
