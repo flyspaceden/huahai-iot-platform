@@ -296,4 +296,34 @@ map "$request_method:$uri" $huahai_admin_route_allowed {
     "~^GET:/api/iot/admin/v1/device-platform/gateway-versions$" 1;
     "~^GET:/api/iot/admin/v1/device-platform/gateways$" 1;
     "~^POST:/api/iot/admin/v1/device-platform/gateways/[A-Za-z0-9_.:-]{1,128}/actions$" 1;
+    # 设备进出库（迁移 151）
+    "~^GET:/api/iot/admin/v1/stock/models$" 1;
+    "~^POST:/api/iot/admin/v1/stock/models$" 1;
+    "~^PATCH:/api/iot/admin/v1/stock/models/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/stock/models/[A-Za-z0-9_.:-]{1,128}/adjustments$" 1;
+    "~^GET:/api/iot/admin/v1/stock/devices$" 1;
+    "~^GET:/api/iot/admin/v1/stock/devices/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^PATCH:/api/iot/admin/v1/stock/devices/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/stock/devices/[A-Za-z0-9_.:-]{1,128}/state$" 1;
+    "~^GET:/api/iot/admin/v1/stock/receipts$" 1;
+    "~^POST:/api/iot/admin/v1/stock/receipts$" 1;
+    "~^GET:/api/iot/admin/v1/stock/receipts/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^PATCH:/api/iot/admin/v1/stock/receipts/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/stock/receipts/[A-Za-z0-9_.:-]{1,128}/void$" 1;
+    "~^GET:/api/iot/admin/v1/stock/shipments$" 1;
+    "~^POST:/api/iot/admin/v1/stock/shipments$" 1;
+    "~^GET:/api/iot/admin/v1/stock/shipments/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^PATCH:/api/iot/admin/v1/stock/shipments/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/stock/shipments/[A-Za-z0-9_.:-]{1,128}/void$" 1;
+    "~^GET:/api/iot/admin/v1/stock/customers$" 1;
+    "~^POST:/api/iot/admin/v1/stock/customers$" 1;
+    "~^PATCH:/api/iot/admin/v1/stock/customers/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^GET:/api/iot/admin/v1/stock/documents$" 1;
+    "~^POST:/api/iot/admin/v1/stock/documents$" 1;
+    "~^GET:/api/iot/admin/v1/stock/documents/[A-Za-z0-9_.:-]{1,128}$" 1;
+    "~^POST:/api/iot/admin/v1/stock/documents/[A-Za-z0-9_.:-]{1,128}/files$" 1;
+    "~^POST:/api/iot/admin/v1/stock/documents/[A-Za-z0-9_.:-]{1,128}/submit$" 1;
+    "~^POST:/api/iot/admin/v1/stock/documents/[A-Za-z0-9_.:-]{1,128}/retry$" 1;
+    "~^POST:/api/iot/admin/v1/stock/documents/[A-Za-z0-9_.:-]{1,128}/discard$" 1;
+    "~^GET:/api/iot/admin/v1/stock/documents/[A-Za-z0-9_.:-]{1,128}/files/[A-Za-z0-9_.:-]{1,128}$" 1;
 }

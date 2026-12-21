@@ -1436,5 +1436,5 @@ SQL163切换公司最高身份授权helper后遗漏历史契约兼容，严格�
 
 ## 2026-12-21 果园摄像头第 2 期：AI 看照片和存证
 
-- [ ] 本机完成，未推送、未上线（[计划](docs/plans/ORCHARD_CAMERA_PHASE2_PLAN_20261221.md)、[验收记录](docs/plans/ORCHARD_CAMERA_PHASE2_ACCEPTANCE_20261221.md)、`DEPLOYMENT.md` 第 34 章）：每天 11 点和 15 点两轮照片由 AI 初筛、复核，结论只追加；基地页看 AI 分析和整季变化；每天一个串起来的摘要，公司负责人可以核对。含迁移 153、新任务 `camera-ai`、nginx 3 条。
-- [ ] 上线：先核对 152，再按第 34 章，每一步都要用户同意；打开 AI 开关单独同意。
+- [ ] 本机完成，未推送、未上线（[计划](docs/plans/ORCHARD_CAMERA_PHASE2_PLAN_20261221.md)、[验收记录](docs/plans/ORCHARD_CAMERA_PHASE2_ACCEPTANCE_20261221.md)、`DEPLOYMENT.md` 第 35 章）：每天 11 点和 15 点两轮照片由 AI 初筛、复核，结论只追加；基地页看 AI 分析和整季变化；每天一个串起来的摘要，公司负责人可以核对。含迁移 153、新任务 `camera-ai`、nginx 3 条。
+- [ ] 上线：先核对 151、152，再按第 35 章，每一步都要用户同意；打开 AI 开关单独同意。

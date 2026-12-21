@@ -2,7 +2,7 @@
 
 状态：**本机完成：写完、审完、走完一遍。没有推送、没有上线；没有调用过真的模型，没有花钱。**
 
-计划：`ORCHARD_CAMERA_PHASE2_PLAN_20261221.md`；设计：`ORCHARD_CAMERA_DESIGN_20261210.md` §5.5、§5.6、§5.8；上线和回退：`docs/DEPLOYMENT.md` 第 34 章。
+计划：`ORCHARD_CAMERA_PHASE2_PLAN_20261221.md`；设计：`ORCHARD_CAMERA_DESIGN_20261210.md` §5.5、§5.6、§5.8；上线和回退：`docs/DEPLOYMENT.md` 第 35 章。
 代码：分支 `claude/camera-ai-review-plan-20261221`，基于 main `2f604a81`。
 
 ## 1. 本机走一遍

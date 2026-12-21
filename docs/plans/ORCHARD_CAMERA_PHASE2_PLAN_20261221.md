@@ -466,11 +466,11 @@ nginx 两层各加 3 行（2、3、4），`{day}` 用 `[0-9]{4}-[0-9]{2}-[0-9]{2
 
 **Files:**
 - Create: `docs/plans/ORCHARD_CAMERA_PHASE2_ACCEPTANCE_20261221.md`
-- Modify: `docs/DEPLOYMENT.md`（新第 34 章；第 32 章改成已上线）、`docs/README.md`、`plan.md`、`docs/plans/ORCHARD_CAMERA_DESIGN_20261210.md`（只加一条，指向本计划“和设计稿不一样的地方”）
+- Modify: `docs/DEPLOYMENT.md`（新第 35 章；第 32 章改成已上线）、`docs/README.md`、`plan.md`、`docs/plans/ORCHARD_CAMERA_DESIGN_20261210.md`（只加一条，指向本计划“和设计稿不一样的地方”）
 
 - [ ] **Step 1：本机走一遍。** 本机库造一块龙眼地、5 个全景视角、两天的照片（自己画的图，不用真实果园照片）；用假模型跑任务和例行任务；打开后台页面看结论、整季变化、存证；改一条结论后点“核对”。截图和命令输出写进验收记录。
 - [ ] **Step 2：全量测试一次。** `uv run --frozen --all-extras pytest tests -q`、`cd admin-web && npx vitest run && npm run typecheck && npm run build`；和 `scripts/ci/known_failures*.txt` 对照，写明新增失败为 0。
-- [ ] **Step 3：写 DEPLOYMENT 第 34 章**，内容照下面“上线”，写法照第 32 章；装新单元照第 25.6 节（单元文件、第一份 drop-in、配置文件都要人工放）。
+- [ ] **Step 3：写 DEPLOYMENT 第 35 章**，内容照下面“上线”，写法照第 32 章；装新单元照第 25.6 节（单元文件、第一份 drop-in、配置文件都要人工放）。
 - [ ] **Step 4：改状态。** 第 32 章标题、`plan.md`、`docs/README.md` 里迁移 150 那几处改成“2026-12-21 已上线”（线上约束已核对为 1–24 轮）。`docs/README.md` 顺带补登记摄像头设计稿和第 1 期、1B 的计划与验收记录，它们一直没登记。
 - [ ] **Step 5：提交** — `docs(camera): 第 2 期验收记录、上线步骤`
 

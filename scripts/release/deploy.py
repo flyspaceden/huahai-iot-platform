@@ -102,6 +102,7 @@ OPTIONAL_UNITS: Tuple[str, ...] = (
     "huahai-billing",
     "huahai-camera-intake",
     "huahai-farm-camera-routine",
+    "huahai-stock-recognition",
     "huahai-farm-camera-ai",
 )
 OPTIONAL_UNIT_CODE: Dict[str, str] = {
@@ -111,6 +112,7 @@ OPTIONAL_UNIT_CODE: Dict[str, str] = {
     "huahai-billing": "src/huahai_billing/app.py",
     "huahai-camera-intake": "src/huahai_iot_farm/camera_intake_app.py",
     "huahai-farm-camera-routine": "src/huahai_iot_farm/camera_routine.py",
+    "huahai-stock-recognition": "src/huahai_iot_farm/stock_document_worker.py",
     "huahai-farm-camera-ai": "src/huahai_iot_farm/camera_ai_worker.py",
 }
 

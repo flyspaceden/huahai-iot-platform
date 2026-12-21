@@ -26,6 +26,7 @@ IDENTITIES = {
     "release": ("huahai_sensor_release_login", "huahai_release_operator"),
     "billing": ("huahai_billing_login", "huahai_billing_service"),
     "camera-intake": ("huahai_camera_intake_login", "huahai_camera_intake"),
+    "stock-recognition": ("huahai_stock_recognition_login", "huahai_stock_recognition"),
 }
 
 
