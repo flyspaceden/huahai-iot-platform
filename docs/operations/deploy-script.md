@@ -193,6 +193,7 @@ systemctl try-restart --no-block huahai-farm-ai-reports   # 可选单元；旧 r
 systemctl try-restart --no-block huahai-billing   # 可选单元；旧 release 没有 src/huahai_billing/app.py 时改为 systemctl stop
 systemctl try-restart --no-block huahai-camera-intake   # 可选单元；旧 release 没有 src/huahai_iot_farm/camera_intake_app.py 时改为 systemctl stop
 systemctl try-restart --no-block huahai-farm-camera-routine   # 可选单元；旧 release 没有 src/huahai_iot_farm/camera_routine.py 时改为 systemctl stop
+systemctl try-restart --no-block huahai-farm-camera-ai   # 可选单元；旧 release 没有 src/huahai_iot_farm/camera_ai_worker.py 时改为 systemctl stop
 cat "$V/units-before.txt"   # 对照：cwd 应回到这里的旧目录
 ```
 
@@ -222,7 +223,7 @@ chown root:root /var/www/huahai-iot-admin/dist/api/index.html; chmod 644 /var/ww
 
 `huahai-mqtt-provision`、`huahai-mqtt-expiry` 和三个盒子服务（`huahai-gateway-onboarding`、`huahai-config-dispatch`、`huahai-config-download`）不归这个脚本切，要手工换，见 `docs/DEPLOYMENT.md` 22.3、26.5。
 
-`deploy.py` 里除了 10 个必选单元（`UNITS`），还有可选单元，目前有 `huahai-farm-koi-scoring`（锦鲤品相评分，`docs/DEPLOYMENT.md` 第 17 节）、`huahai-farm-kb-recognition`（知识库拍照 AI 识别，`docs/DEPLOYMENT.md` 对应章节）、`huahai-farm-ai-reports`（承保基地 AI 分析报告，`docs/DEPLOYMENT.md` 16.10）、`huahai-billing`（AI 用量计量，第 20 章）、`huahai-camera-intake` 和 `huahai-farm-camera-routine`（果园摄像头收图和例行任务，第 25 章）。可选单元**从不作为发布或回滚的闸门**：
+`deploy.py` 里除了 10 个必选单元（`UNITS`），还有可选单元，目前有 `huahai-farm-koi-scoring`（锦鲤品相评分，`docs/DEPLOYMENT.md` 第 17 节）、`huahai-farm-kb-recognition`（知识库拍照 AI 识别，`docs/DEPLOYMENT.md` 对应章节）、`huahai-farm-ai-reports`（承保基地 AI 分析报告，`docs/DEPLOYMENT.md` 16.10）、`huahai-billing`（AI 用量计量，第 20 章）、`huahai-camera-intake` 和 `huahai-farm-camera-routine`（果园摄像头收图和例行任务，第 25 章）、`huahai-farm-camera-ai`（果园摄像头 AI 看照片，未上线）。可选单元**从不作为发布或回滚的闸门**：
 
 - 探测时用 `systemctl cat` 看它装没装。没装，或 drop-in 目录里还没有发布类 drop-in：当它不存在，照常发布，`check` 照常通过。
 - 装了且有 drop-in：和别的单元一样写新 drop-in、记进清单、回滚时一起删（drop-in 个数按实际清单算）。

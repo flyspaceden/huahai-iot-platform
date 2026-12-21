@@ -49,6 +49,7 @@ AIR = "huahai-farm-ai-reports"
 BIL = "huahai-billing"
 CAM = "huahai-camera-intake"
 CMR = "huahai-farm-camera-routine"
+CMA = "huahai-farm-camera-ai"
 
 
 def probe_with_optional(installed: bool, dropin: str = "zzzz-images-20261203.conf") -> d.Probe:
@@ -74,18 +75,20 @@ class UnitListTest(unittest.TestCase):
         self.assertEqual(d.UNITS[0], "huahai-iot-admin")  # admin 第一个重启
         self.assertEqual(d.UNITS[-1], "huahai-farm-water-analysis")
         self.assertEqual(d.DROPIN_UNITS, d.UNITS + d.TEMPLATE_UNITS)
-        self.assertEqual(d.OPTIONAL_UNITS, (KOI, KBR, AIR, BIL, CAM, CMR))
+        self.assertEqual(d.OPTIONAL_UNITS, (KOI, KBR, AIR, BIL, CAM, CMR, CMA))
         self.assertNotIn(KOI, d.DROPIN_UNITS)
         self.assertNotIn(KBR, d.DROPIN_UNITS)
         self.assertNotIn(AIR, d.DROPIN_UNITS)
         self.assertNotIn(BIL, d.DROPIN_UNITS)
         self.assertNotIn(CAM, d.DROPIN_UNITS)
         self.assertNotIn(CMR, d.DROPIN_UNITS)
+        self.assertNotIn(CMA, d.DROPIN_UNITS)
         self.assertEqual(d.OPTIONAL_UNIT_CODE[KBR], "src/huahai_iot_farm/kb_recognition_worker.py")
         self.assertEqual(d.OPTIONAL_UNIT_CODE[AIR], "src/huahai_iot_farm/ai_report_worker.py")
         self.assertEqual(d.OPTIONAL_UNIT_CODE[BIL], "src/huahai_billing/app.py")
         self.assertEqual(d.OPTIONAL_UNIT_CODE[CAM], "src/huahai_iot_farm/camera_intake_app.py")
         self.assertEqual(d.OPTIONAL_UNIT_CODE[CMR], "src/huahai_iot_farm/camera_routine.py")
+        self.assertEqual(d.OPTIONAL_UNIT_CODE[CMA], "src/huahai_iot_farm/camera_ai_worker.py")
 
     def test_host_without_optional_unit_releases_normally(self):
         for probe in (fake_probe(), probe_with_optional(False), probe_with_optional(True, "")):

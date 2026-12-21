@@ -1,4 +1,5 @@
-"""果园摄像头例行任务 camera-routine：按每台盒子的拍照计划生成拍照轮次（迁移 122）。
+"""果园摄像头例行任务 camera-routine：按每台盒子的拍照计划生成拍照轮次（迁移 122），
+再把过去的日子逐天算成存证摘要（迁移 153）。
 
 轮次由库函数 farm.camera_round_ensure（迁移 121）建；这里只决定该建哪些整点。盒子整天没上线时，
 也要靠这里把轮次建出来，页面才能显示“没收到”。
@@ -59,8 +60,9 @@ def _create_rounds(tx, gateway_id, now):
 def camera_routine_once(service, actor: dict, company_id: UUID, *, now: datetime | None = None) -> dict:
     """一家公司一轮。每台有在用相机的盒子一个事务，一台出错不影响其他盒子。从不抛异常。
 
-    返回 {"rounds_created": 新建的轮次数}；盒子清单读不出来时返回 {"state": "failed"}，
-    有盒子出错时两个键都有。"""
+    返回 {"rounds_created": 新建的轮次数, "days_sealed": 新写的摘要天数}；
+    盒子清单读不出来时返回 {"state": "failed"}，
+    有盒子或摘要出错时几个键都有。"""
     at = now or datetime.now(UTC)
     try:
         boxes = service.run(actor, company_id, lambda tx: [str(row["gateway_id"]) for row in tx.all(
@@ -79,4 +81,12 @@ def camera_routine_once(service, actor: dict, company_id: UUID, *, now: datetime
             failed = True
             log.error("盒子的拍照轮次没建成，下一轮再试：公司 %s 盒子 %s（%s）",
                       company_id, gateway_id, getattr(error, "code", type(error).__name__))
-    return {"rounds_created": created, **({"state": "failed"} if failed else {})}
+    sealed = 0
+    try:
+        sealed = service.run(
+            actor, company_id, lambda tx: tx.one("SELECT farm.camera_evidence_seal(31) AS days")["days"])
+    except Exception as error:
+        failed = True
+        log.error("存证摘要没算成，下一轮再补：公司 %s（%s）",
+                  company_id, getattr(error, "code", type(error).__name__))
+    return {"rounds_created": created, "days_sealed": sealed, **({"state": "failed"} if failed else {})}

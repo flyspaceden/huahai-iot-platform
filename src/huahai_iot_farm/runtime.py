@@ -18,7 +18,7 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
     """各能力独立配置；私密文件有效也不代表调用或发送已发生。"""
     if task not in {
         None, "evaluate", "notifications", "weather", "pond-map", "quality-reports", "lab-documents",
-        "koi-routine", "kb-recognition", "ai-reports", "camera-routine",
+        "koi-routine", "kb-recognition", "ai-reports", "camera-routine", "camera-ai",
     }:
         raise ValueError("运行任务类型无效")
     if task in {"evaluate", "camera-routine"}:  # 只读写本库，不装配外部服务
@@ -119,6 +119,24 @@ def provider_options(*, load_alert_provider_from_environment=True, task=None):
                 options["kb_recognition_provider"] = KbRecognitionProvider(
                     kb_settings, transport=farm_transport()
                 )
+    if task == "camera-ai":
+        # 果园摄像头 AI 看照片：两个开关都开才装配。密钥和图像依赖先核对一次，不留存、不输出路径或内容
+        from huahai_iot.vision_provider import protected_model_key
+
+        from .camera_ai_provider import CameraAiProvider
+        from .camera_ai_provider import settings_from_env as camera_ai_settings_from_env
+
+        try:
+            camera_ai_settings = camera_ai_settings_from_env()
+        except ValueError:
+            raise RuntimeError("果园摄像头 AI 看照片配置无效，未启动") from None
+        if camera_ai_settings is not None:
+            try:
+                __import__("PIL.Image")
+                protected_model_key(camera_ai_settings.key_file)
+            except Exception:
+                raise RuntimeError("果园摄像头 AI 看照片的密钥文件或图像依赖不可用，未启动") from None
+            options["camera_ai_provider"] = CameraAiProvider(camera_ai_settings, transport=farm_transport())
     if task in {None, "quality-reports"}:
         from .quality_report_llm import build_from_environment
         report_provider = build_from_environment(transport=farm_transport())
@@ -354,6 +372,9 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.alert_weather_auto_points",
             # 迁移 next/144：换一台新盒子的单子（设备清单、盒子页每次都读）
             "farm.device_replacements",
+            # 迁移 next/153：摄像头 AI 结论、物候日记、每日存证摘要
+            "farm.camera_ai_claims", "farm.camera_ai_judgments", "farm.camera_evidence_days",
+            "farm.orchard_phenology_days",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regclass(name) IS NOT NULL AND "
@@ -429,6 +450,8 @@ def build_farm_service(*, admin_database_dsn=None, load_alert_provider_from_envi
             "farm.kb_recognition_claim(text[])",
             "farm.kb_recognition_transition(uuid,uuid,text,jsonb)",
             "farm.kb_recognition_export_rows(uuid,timestamp with time zone,timestamp with time zone)",
+            # 迁移 next/153：每日存证摘要的补算和核对
+            "farm.camera_evidence_seal(integer)", "farm.camera_evidence_check(date)",
         ]
         if connection.execute(
             "SELECT coalesce(bool_and(to_regprocedure(name) IS NOT NULL AND "

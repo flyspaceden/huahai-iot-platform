@@ -47,6 +47,7 @@ def test_import_and_default_check_do_not_run_any_task(monkeypatch, capsys):
         (tasks.koi_alerts, "seed_unit_items"), (tasks.koi_summary, "run_once"),
         (tasks.ai_report_worker, "schedule"), (tasks.ai_report_worker, "run_once"),
         (tasks.kb_recognition_worker, "run_once"), (tasks.camera_routine, "camera_routine_once"),
+        (tasks.camera_ai_worker, "camera_ai_once"),
     ]:
         monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail("未允许执行不能处理任务"))
     importlib.reload(tasks)
@@ -108,6 +109,9 @@ def test_explicit_once_uses_only_selected_existing_runner(monkeypatch, task):
     monkeypatch.setattr(tasks, "ai_reports_once", lambda *a, **k: calls.append("ai-reports") or {})
     monkeypatch.setattr(
         tasks.camera_routine, "camera_routine_once", lambda *a, **k: calls.append("camera-routine") or {}
+    )
+    monkeypatch.setattr(
+        tasks.camera_ai_worker, "camera_ai_once", lambda *a, **k: calls.append("camera-ai") or {}
     )
     assert tasks.main(arguments(task, "--execute", "--once"), service_factory=configured_service) == 0
     assert calls == [task]
@@ -175,6 +179,34 @@ def test_ai_reports_factory_only_builds_its_own_model_client(monkeypatch):
     assert runtime.provider_options(task="ai-reports", load_alert_provider_from_environment=False) == {
         "ai_report_provider": client}
     assert "ai_report_provider" not in runtime.provider_options(task="evaluate")
+
+
+def test_camera_ai_factory_builds_its_client_only_when_enabled(monkeypatch, tmp_path):
+    from huahai_iot_farm.runtime import provider_options
+
+    key = tmp_path / "model.key"
+    key.write_text("placeholder-not-a-key\n")
+    key.chmod(0o600)
+    for name, value in {
+        "HUAI_CAMERA_AI_ENABLED": "false",
+        "HUAI_CAMERA_AI_EXTERNAL_PROCESSING_APPROVED": "true",
+        "HUAI_CAMERA_AI_PRICES": '{"qwen3.8-flash":{"input":0.8,"output":2.7},'
+                                 '"qwen3.8-max-0902":{"input":12,"output":36}}',
+        "HUAI_SENSOR_VISION_API": "bailian",
+        "HUAI_SENSOR_VISION_ENDPOINT": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+        "HUAI_SENSOR_VISION_ALLOWED_ORIGIN": "https://dashscope.aliyuncs.com",
+        "HUAI_SENSOR_VISION_KEY_FILE": str(key),
+    }.items():
+        monkeypatch.setenv(name, value)
+    assert provider_options(task="camera-ai") == {}
+    monkeypatch.setenv("HUAI_CAMERA_AI_ENABLED", "true")
+    options = provider_options(task="camera-ai")
+    assert set(options) == {"camera_ai_provider"}
+    # 只有走计量外壳的才会计费
+    assert hasattr(options["camera_ai_provider"]._provider.transport, "__wrapped__")
+    key.unlink()
+    with pytest.raises(RuntimeError):
+        provider_options(task="camera-ai")
 
 
 def test_task_preflight_checks_the_named_company_without_claiming_work(monkeypatch):

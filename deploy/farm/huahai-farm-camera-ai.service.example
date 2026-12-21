@@ -1,0 +1,48 @@
+[Unit]
+Description=华海农事 果园摄像头 AI 看照片（多公司候选，未启用）
+Wants=network-online.target
+After=network-online.target
+# 照片在数据盘：没挂上就不启动。
+RequiresMountsFor=/data
+
+[Service]
+Type=simple
+User=huahai-iot-admin
+Group=huahai-iot-admin
+WorkingDirectory=/opt/huahai-iot-platform
+EnvironmentFile=/etc/huahai-iot-admin/farm-common.env
+EnvironmentFile=/etc/huahai-iot-admin/farm-camera-ai.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/huahai-iot-platform/.venv/bin/python -m huahai_iot_farm.runtime_tasks --task camera-ai --interval-seconds ${HUAI_FARM_TASK_INTERVAL_SECONDS} --all-companies --execute
+Restart=on-failure
+RestartSec=5s
+# 一家公司一轮最多5分钟，再加最后一次外呼60秒；沿用任务单元统一的660秒停止等待，够它收尾。
+TimeoutStopSec=660s
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+# 照片经 huahai-camera-intake 组只读（和农事接口一样），本任务不写照片目录。
+StateDirectory=huahai-iot-admin
+StateDirectoryMode=0700
+LogsDirectory=huahai-iot-admin
+LogsDirectoryMode=0700
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target
