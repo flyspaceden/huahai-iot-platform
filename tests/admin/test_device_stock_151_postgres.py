@@ -228,6 +228,9 @@ def test_void_replace_and_states(s, db):
     first = s.ship(a, device(old))
     swap = shipment(a, device(new, replaces_code=old), method="REPLACE")
     s.refused("STOCK_REPLACED_INVALID", "shipment_create", {**swap, "recipient": b})
+    # 同一张单里刚出的设备不能当被换下的旧设备
+    s.refused("STOCK_REPLACED_INVALID", "shipment_create",
+              shipment(a, device(new), device(spare, replaces_code=new), method="REPLACE"))
     replaced = s.call("shipment_create", swap)
     detail = s.read("device", old)
     assert (detail["state"], detail["state_reason"]) == ("SCRAPPED", "换新")
@@ -273,7 +276,12 @@ def test_customer_linked_to_company(s, db):
     assert [d["device_code"] for d in s.read("devices", {"organization_id": org})["items"]] == [code]
     assert s.read("devices", {"q": "示例客户"})["items"][0]["holder"]["customer_id"] == customer
     db.execute("UPDATE iot.organizations SET status='SUSPENDED' WHERE organization_id=%s", (org,))
-    other = s.call("customer_create", {"name": "示例客户二", "phone": None})
+    key, body = str(uuid4()), {"name": "示例客户二", "phone": "13800000001"}
+    other = s.call("customer_create", body, key=key)
+    assert s.call("customer_create", body, key=key) == other
+    # 完整电话只在客户表里，幂等记录不留
+    assert db.execute("SELECT count(*) FROM iam.idempotency_requests WHERE response_ref::text LIKE '%%13800000001%%'"
+                      ).fetchone()[0] == 0
     s.refused("RESOURCE_NOT_FOUND", "customer_update", other["customer_id"], {"organization_id": org}, 1)
 
     logged = db.execute("SELECT string_agg(coalesce(before::text,'')||after::text,'') FROM stock.change_log "

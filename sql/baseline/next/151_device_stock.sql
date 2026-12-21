@@ -1344,9 +1344,10 @@ BEGIN
       v_replaces := stock._text(item.value -> 'replaces_code', 20);
       IF v_replaces IS NOT NULL THEN
         IF v_method <> 'REPLACE' THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
-        SELECT r.state, r.organization_id, r.customer_id INTO old_device FROM stock.device_rows r
+        SELECT r.state, r.organization_id, r.customer_id, r.shipment_id INTO old_device FROM stock.device_rows r
         WHERE r.device_code = v_replaces;
-        IF NOT FOUND OR old_device.state <> 'SHIPPED'
+        -- 同一张单里刚出的设备不能当旧设备
+        IF NOT FOUND OR old_device.state <> 'SHIPPED' OR old_device.shipment_id = v_id
            OR NOT coalesce(old_device.organization_id = receiver.organization_id, false)
               AND NOT coalesce(old_device.customer_id = receiver.customer_id, false) THEN
           RAISE EXCEPTION 'HUAI_REASON:STOCK_REPLACED_INVALID';
@@ -1490,6 +1491,22 @@ BEGIN
 END
 $$;
 
+-- 客户的幂等记录只存编号，完整电话只留在 stock.customers 一处；重放时按编号取当前内容
+CREATE OR REPLACE FUNCTION stock._finish_customer(p_actor uuid, p_route text, p_key_hash character, command_value jsonb,
+    p_customer uuid, p_action text, p_before jsonb) RETURNS jsonb
+    LANGUAGE plpgsql VOLATILE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+DECLARE
+  v_after jsonb := stock._customer(p_customer);
+BEGIN
+  PERFORM stock._log(p_actor, 'CUSTOMER', p_customer::text, p_action, NULL, p_before, v_after);
+  PERFORM stock._audit(p_actor, p_route, p_key_hash, command_value, 'CUSTOMER', p_customer::text, p_before, v_after);
+  PERFORM admin_rpc.finish_idempotent_write(p_actor, p_route, p_key_hash, jsonb_build_object('customer_id', p_customer));
+  RETURN v_after;
+END
+$$;
+
 CREATE OR REPLACE FUNCTION admin_rpc.stock_customer_create(p_body jsonb, command_value jsonb) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
@@ -1499,10 +1516,9 @@ DECLARE
   v_id uuid;
 BEGIN
   SELECT * INTO op FROM stock._begin('stock.customer.create', jsonb_build_object('body', p_body), command_value);
-  IF op.cached IS NOT NULL THEN RETURN op.cached; END IF;
+  IF op.cached IS NOT NULL THEN RETURN stock._customer((op.cached ->> 'customer_id')::uuid); END IF;
   v_id := stock._add_customer(op.actor, p_body);
-  RETURN stock._finish(op.actor, 'stock.customer.create', op.key_hash, command_value, 'CUSTOMER', v_id::text,
-    'CREATE', NULL, NULL, stock._customer(v_id));
+  RETURN stock._finish_customer(op.actor, 'stock.customer.create', op.key_hash, command_value, v_id, 'CREATE', NULL);
 END
 $$;
 
@@ -1519,7 +1535,7 @@ DECLARE
 BEGIN
   SELECT * INTO op FROM stock._begin('stock.customer.update',
     jsonb_build_object('id', p_customer, 'patch', p_patch, 'version', p_expected_version), command_value);
-  IF op.cached IS NOT NULL THEN RETURN op.cached; END IF;
+  IF op.cached IS NOT NULL THEN RETURN stock._customer((op.cached ->> 'customer_id')::uuid); END IF;
   PERFORM stock._keys(p_patch, ARRAY['name', 'phone', 'organization_id']);
   IF p_patch = '{}' THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
   SELECT * INTO item FROM stock.customers c WHERE c.customer_id = p_customer FOR UPDATE;
@@ -1536,8 +1552,7 @@ BEGIN
       phone = CASE WHEN p_patch ? 'phone' THEN stock._text(p_patch -> 'phone', 32) ELSE c.phone END,
       organization_id = v_organization, version = c.version + 1, updated_by = op.actor, updated_at = now()
   WHERE c.customer_id = p_customer;
-  RETURN stock._finish(op.actor, 'stock.customer.update', op.key_hash, command_value, 'CUSTOMER', p_customer::text,
-    'UPDATE', NULL, before_value, stock._customer(p_customer));
+  RETURN stock._finish_customer(op.actor, 'stock.customer.update', op.key_hash, command_value, p_customer, 'UPDATE', before_value);
 END
 $$;
 
