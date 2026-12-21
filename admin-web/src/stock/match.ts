@@ -1,6 +1,6 @@
 // 核对页的规则（纯函数）：单据上的行对到型号、标出要人看的地方、挑设备、对收货方、算还没进或没出的数量。
 import { isZero, quantityText, readMoney, readQuantity, smaller, subtract, sumLines, sumMoney, times, toHundredths } from './money'
-import { isDevice, type Alias, type BundleItem, type Company, type Customer, type Device, type Kind, type Model, type Money, type Purpose, type ReceiptInput, type Recognized, type RecognizedLine, type ShipmentLineInput } from './stock.api'
+import { isDevice, type Alias, type BundleItem, type Company, type Customer, type Device, type Kind, type Model, type Money, type Purpose, type Receipt, type ReceiptInput, type Recognized, type RecognizedLine, type Shipment, type ShipmentLineInput } from './stock.api'
 
 export type ModelDraft = { kind: Kind | ''; name: string; manufacturer: string; unit: string }
 /** 这一行是什么：还没定、不计入库存、已有型号、新型号、一套。 */
@@ -73,6 +73,20 @@ export function linesFrom(recognized: Recognized | null, models: Model[], aliase
     const target = matchTarget(source, models, aliases, purpose)
     return { ...blankLine(target), key: `r${index}`, source, index, quantity: source.quantity === null ? '' : quantityText(source.quantity), unit_price: source.unit_price ?? '', serials: source.serials.join('\n') }
   })
+}
+/** 作废重录：照原来那张单填好。出库的还是先挑原来那几台，换下的旧设备也照旧。 */
+export function linesOf(slip: Receipt | Shipment): Line[] {
+  if ('receipt_id' in slip) return slip.lines.map(line => ({ ...blankLine({ type: 'MODEL', model_id: line.model_id }), quantity: quantityText(line.quantity), unit_price: line.unit_price ?? '', serials: line.serials.join('\n') }))
+  const found = new Map<string, Line>()
+  for (const { model_id, unit_price, quantity, device_code, replaces_code } of slip.lines) {
+    const id = `${model_id}|${unit_price}`, line = found.get(id) ?? { ...blankLine({ type: 'MODEL', model_id }), quantity: '0', unit_price: unit_price ?? '' }
+    found.set(id, {
+      ...line, quantity: quantityText(sumMoney([line.quantity, quantity])),
+      pinned: device_code ? [...line.pinned, { code: device_code, model_id }] : line.pinned,
+      replaces: device_code && replaces_code ? { ...line.replaces, [device_code]: replaces_code } : line.replaces,
+    })
+  }
+  return [...found.values()]
 }
 /** 改一行。单据上写法一样、人没单独改过的行一起改：选了什么跟着选，新型号和一套里的内容也跟着填。 */
 export function editLine(lines: Line[], key: string, change: Partial<Line>, field = ''): Line[] {

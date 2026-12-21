@@ -35,7 +35,7 @@ export function DocumentViewer({ documentId, files, fileNo }: { documentId: stri
     <div className="stock-viewer__page">
       {failed ? <ErrorState compact title="原件没读出来" onRetry={() => setAttempt(attempt + 1)} />
         : !url ? <Loading compact label="正在读原件…" />
-        : pdf ? <iframe title="单据原件 PDF" src={url} /> : <img src={url} alt={`单据第 ${at + 1} 页`} style={{ width: `${zoom * 100}%` }} />}
+        : pdf ? <iframe title="单据原件 PDF" src={`${url}#navpanes=0&view=FitH`} /> : <img src={url} alt={`单据第 ${at + 1} 页`} style={{ width: `${zoom * 100}%` }} />}
     </div>
   </section>
 }

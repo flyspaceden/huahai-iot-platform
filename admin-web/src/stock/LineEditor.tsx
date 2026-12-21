@@ -1,9 +1,10 @@
 // 核对页的明细：每行一个型号、数量、单价；新型号和套装在行里当场填；不计入库存的单独列在下面。
-import type { ReactNode } from 'react'
-import { Button, IconButton, NumberField, Select, Textarea, TextField } from '../design'
+import { useState, type ReactNode } from 'react'
+import { Button, Dialog, IconButton, NumberField, Select, Textarea, TextField } from '../design'
 import { blankLine, editLine, suggestModel, unitOf, usable, type Issue, type Line, type ModelDraft } from './match'
 import { moneyText, quantityText } from './money'
-import { isDevice, KINDS, type Kind, type Model, type Purpose } from './stock.api'
+import { useCommand } from '../useCommand'
+import { isDevice, KINDS, stockApi, type Kind, type Model, type Purpose } from './stock.api'
 
 const kindOptions = Object.entries(KINDS).map(([value, label]) => ({ value, label }))
 export const modelLabel = (model: Pick<Model, 'name' | 'manufacturer'>) => model.manufacturer ? `${model.name} · ${model.manufacturer}` : model.name
@@ -21,15 +22,18 @@ function sourceText(line: Line): string {
   return source ? [source.name || '（品名看不清）', source.quantity !== null && quantityText(source.quantity) + (source.unit ?? ''), source.amount && moneyText(source.amount)].filter(Boolean).join('　') : ''
 }
 
-export function LineEditor({ purpose, lines, models, issues, onChange, onFocusPage, extra }: {
+export function LineEditor({ purpose, lines, models, issues, onChange, onFocusPage, onModel, extra }: {
   purpose: Purpose; lines: Line[]; models: Model[]; issues: Issue[]
   onChange: (change: (lines: Line[]) => Line[]) => void
   /** 光标到了某一行：原图换到那一页。 */
   onFocusPage?: (pageNo: number) => void
+  /** 进货：一套里有还没建过的型号，当场建好就加进来。 */
+  onModel?: (model: Model) => void
   /** 出库：这一行挑了哪几台。 */
   extra?: (line: Line) => ReactNode
 }) {
   const edit = (line: Line, change: Partial<Line>, field: string) => onChange(all => editLine(all, line.key, change, field))
+  const [making, setMaking] = useState<((model: Model) => void) | null>(null)
   const counted = lines.filter(line => line.target.type !== 'SKIP'), skipped = lines.filter(line => line.target.type === 'SKIP')
   const choose = (line: Line, value: string) => edit(line, {
     target: value === 'NEW' ? { type: 'NEW', model: suggestModel(line.source) }
@@ -63,7 +67,8 @@ export function LineEditor({ purpose, lines, models, issues, onChange, onFocusPa
           {target.items.map((item, index) => {
             const part = models.find(row => row.model_id === item.model_id), put = (next: Partial<typeof item>) => edit(line, { target: { type: 'BUNDLE', items: target.items.map((row, at) => at === index ? { ...row, ...next } : row) } }, 'target')
             return <div key={index} className="stock-bundle__row">
-              <Select label="一套里有" placeholder="请选择" options={modelOptions(models, purpose, item.model_id)} value={item.model_id} onChange={event => put({ model_id: event.target.value })} />
+              <Select label="一套里有" placeholder="请选择" options={[...(onModel ? [{ value: 'NEW', label: '新建型号' }] : []), ...modelOptions(models, purpose, item.model_id)]} value={item.model_id}
+                onChange={event => { if (event.target.value === 'NEW') setMaking(() => (model: Model) => { onModel?.(model); put({ model_id: model.model_id }) }); else put({ model_id: event.target.value }) }} />
               <NumberField label="几个" unit={part?.unit} value={item.quantity} onChange={event => put({ quantity: event.target.value })} />
               {target.items.length > 1 && <IconButton label="去掉这一种" icon="×" onClick={() => edit(line, { target: { type: 'BUNDLE', items: target.items.filter((_, at) => at !== index) } }, 'target')} />}
             </div>
@@ -82,7 +87,19 @@ export function LineEditor({ purpose, lines, models, issues, onChange, onFocusPa
       <h3>没有计入库存</h3>
       <ul>{skipped.map(line => <li key={line.key}><span>{sourceText(line)}</span><Button size="sm" onClick={() => edit(line, { target: { type: 'UNSET' } }, 'target')}>计入</Button></li>)}</ul>
     </section>}
+    {making && <NewModelDialog onClose={() => setMaking(null)} onMade={model => { setMaking(null); making(model) }} />}
   </div>
+}
+
+function NewModelDialog({ onClose, onMade }: { onClose: () => void; onMade: (model: Model) => void }) {
+  const [draft, setDraft] = useState<ModelDraft>(() => suggestModel(null)), command = useCommand<Model>(), locked = command.busy || command.uncertain
+  const { kind } = draft, name = draft.name.trim(), unit = draft.unit.trim()
+  const save = async () => { if (!kind) return; const model = await command.run(key => stockApi.createModel({ kind, name, manufacturer: draft.manufacturer.trim(), unit }, key)); if (model) onMade(model) }
+  return <Dialog open size="md" title="新建型号" onClose={onClose} closeOnScrim={false} closeDisabled={locked}
+    footer={<><Button disabled={locked} onClick={onClose}>取消</Button><Button variant="primary" loading={command.busy} disabled={!kind || !name || !unit} onClick={() => { void save() }}>建好</Button></>}>
+    <fieldset className="stock-fields" disabled={locked}><NewModelFields model={draft} onChange={setDraft} /></fieldset>
+    {command.error && <p role="alert" className="stock-error">{command.error}</p>}
+  </Dialog>
 }
 
 function NewModelFields({ model, onChange }: { model: ModelDraft; onChange: (model: ModelDraft) => void }) {

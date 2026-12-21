@@ -71,7 +71,7 @@ export function createDemoStockTransport({ readingMs = 6000 }: { readingMs?: num
     return { ...row, in_stock: String(count('IN_STOCK')), shipped: String(count('SHIPPED')), damaged: count('DAMAGED') }
   }
   const learn = (added: Alias[] = []) => { for (const alias of added) { const at = aliases.findIndex(item => item.text === alias.text); if (at >= 0) aliases.splice(at, 1); aliases.push(alias) } }
-  const useDocument = (key: string | null) => { if (key) { const doc = find(documents, row => row.document_id === key); if (['DRAFT', 'DISCARDED'].includes(doc.state)) throw fail('STOCK_DOCUMENT_STATE', 409); doc.state = 'USED'; doc.version += 1 } }
+  const useDocument = (key: string | null) => { if (key) { const doc = find(documents, row => row.document_id === key); if (doc.state === 'DISCARDED' || !doc.files.length) throw fail('STOCK_DOCUMENT_STATE', 409); doc.state = 'USED'; doc.version += 1 } }
 
   function receive(input: ReceiptInput): Receipt {
     const day = input.received_on.replaceAll('-', ''), receipt_id = id('receipt'), receipt_no = `JH-${day}-${String(next('JH' + day)).padStart(2, '0')}`
@@ -86,10 +86,10 @@ export function createDemoStockTransport({ readingMs = 6000 }: { readingMs?: num
         log(device, 'RECEIVE')
         devices.push(device); device_codes.push(device_code)
       }
-      return { line_id: id('line'), model_id: row.model_id, model_name: row.name, kind: row.kind, quantity: line.quantity, unit_price: line.unit_price, device_codes }
+      return { line_id: id('line'), model_id: row.model_id, model_name: row.name, kind: row.kind, quantity: line.quantity, unit_price: line.unit_price, device_codes, serials: line.serials ?? [] }
     })
     const { received_on, supplier, contract_no, total_amount, note, document_id } = input
-    const slip = refresh<Receipt>({ receipt_id, receipt_no, received_on, supplier, contract_no, total_amount, note, document_id, status: 'ACTIVE', version: 1, summary: [], lines_total: null, total_complete: false, void_reason: null, can_void: true, lines })
+    const slip = refresh<Receipt>({ receipt_id, receipt_no, received_on, supplier, contract_no, total_amount, note, document_id, status: 'ACTIVE', version: 1, summary: [], lines_total: null, total_complete: false, void_reason: null, can_void: true, void_blockers: [], lines })
     receipts.unshift(slip)
     return slip
   }
@@ -124,14 +124,18 @@ export function createDemoStockTransport({ readingMs = 6000 }: { readingMs?: num
       return { line_id: id('line'), model_id: device.model_id, model_name: device.model_name, kind: device.kind, device_code: device.device_code, quantity: '1', unit_price: line.unit_price, replaces_code: line.replaces_code ?? null }
     })
     const { shipped_on, method, contract_no, total_amount, note, document_id } = input
-    const slip = refresh<Shipment>({ shipment_id, shipment_no, shipped_on, holder, method, contract_no, total_amount, note, document_id, status: 'ACTIVE', version: 1, summary: [], lines_total: null, total_complete: false, void_reason: null, can_void: true, lines })
+    const slip = refresh<Shipment>({ shipment_id, shipment_no, shipped_on, holder, method, contract_no, total_amount, note, document_id, status: 'ACTIVE', version: 1, summary: [], lines_total: null, total_complete: false, void_reason: null, can_void: true, void_blockers: [], lines })
     shipments.unshift(slip)
     return slip
   }
   const codesOf = (slip: Receipt | Shipment) => slip.lines.flatMap(line => 'device_codes' in line ? line.device_codes : line.device_code ? [line.device_code] : [])
   const stateOf = (code: string) => devices.find(device => device.device_code === code)!
-  const receiptView = (slip: Receipt): Receipt => ({ ...slip, can_void: slip.status === 'ACTIVE' && codesOf(slip).every(code => stateOf(code).state === 'IN_STOCK') })
-  const shipmentView = (slip: Shipment): Shipment => ({ ...slip, can_void: slip.status === 'ACTIVE' && codesOf(slip).every(code => stateOf(code).state === 'SHIPPED') })
+  const viewOf = <T extends Receipt | Shipment>(slip: T, blocked: (state: DeviceState) => boolean, parts: string[] = []): T => {
+    const void_blockers = slip.status === 'ACTIVE' ? [...codesOf(slip).filter(code => blocked(stateOf(code).state)), ...parts] : []
+    return { ...slip, void_blockers, can_void: slip.status === 'ACTIVE' && !void_blockers.length }
+  }
+  const receiptView = (slip: Receipt) => viewOf(slip, state => state !== 'IN_STOCK', slip.lines.filter(line => line.kind === 'PART' && toHundredths(partLeft(line.model_id))! < toHundredths(line.quantity)!).map(line => line.model_name))
+  const shipmentView = (slip: Shipment) => viewOf(slip, state => state === 'SCRAPPED')
   function patchSlip(slip: Receipt | Shipment, body: SlipPatch & { expected_version: number }) {
     versioned(slip, body.expected_version)
     const { lines, expected_version: _version, ...rest } = body
@@ -180,6 +184,7 @@ export function createDemoStockTransport({ readingMs = 6000 }: { readingMs?: num
     const limit = Number(params.get('limit') ?? 50), after = params.get('after'), from = after ? rows.findIndex(row => key(row) === after) + 1 : 0, items = rows.slice(from, from + limit)
     return { items, next: from + limit < rows.length ? key(items[items.length - 1]) : null }
   }
+  const sameContract = <T extends Receipt | Shipment>(rows: T[], params: URLSearchParams) => rows.filter(row => !params.get('contract_no') || row.contract_no === params.get('contract_no'))
   function get(path: string): unknown {
     const [route, search = ''] = path.split('?'), params = new URLSearchParams(search), [, , area, key] = route.split('/').map(decodeURIComponent)
     if (area === 'models') return { items: models.map(counted), aliases, recognition_enabled: true }
@@ -189,10 +194,10 @@ export function createDemoStockTransport({ readingMs = 6000 }: { readingMs?: num
       const rows = devices.filter(row => (!wanted('model_id') || row.model_id === wanted('model_id')) && (!wanted('state') || row.state === wanted('state')) && (!wanted('organization_id') || row.holder?.organization_id === wanted('organization_id')) && (!text || [row.device_code, row.factory_serial, row.holder?.name].some(value => value?.toLowerCase().includes(text))))
       return page(rows.sort((a, b) => a.device_code < b.device_code ? -1 : 1).map(({ receipt: _receipt, shipment: _shipment, history: _history, ...row }) => row), row => row.device_code, params)
     }
-    if (area === 'receipts') return key ? receiptView(find(receipts, row => row.receipt_id === key)) : page(receipts, row => row.receipt_id, params)
-    if (area === 'shipments') return key ? shipmentView(find(shipments, row => row.shipment_id === key)) : page(shipments, row => row.shipment_id, params)
+    if (area === 'receipts') return key ? receiptView(find(receipts, row => row.receipt_id === key)) : page(sameContract(receipts, params), row => row.receipt_id, params)
+    if (area === 'shipments') return key ? shipmentView(find(shipments, row => row.shipment_id === key)) : page(sameContract(shipments, params), row => row.shipment_id, params)
     if (area === 'customers') return { items: customers.map(row => ({ ...row, device_count: devices.filter(device => device.holder?.customer_id === row.customer_id && device.state === 'SHIPPED').length })) }
-    if (area === 'documents') return key ? docView(find(documents, row => row.document_id === key)) : { items: documents.map(settle).filter(row => row.purpose === params.get('purpose') && !['USED', 'DISCARDED'].includes(row.state)) }
+    if (area === 'documents') return key ? docView(find(documents, row => row.document_id === key)) : { items: documents.map(settle).filter(row => row.purpose === params.get('purpose') && !['USED', 'DISCARDED'].includes(row.state)).map(row => ({ ...row, party_name: row.recognized?.party_name ?? null })) }
     throw fail('RESOURCE_NOT_FOUND', 404)
   }
   function write(path: string, method: string, body: Record<string, unknown>): unknown {

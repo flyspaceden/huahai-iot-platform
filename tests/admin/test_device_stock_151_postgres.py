@@ -235,7 +235,10 @@ def test_void_replace_and_states(s, db):
     detail = s.read("device", old)
     assert (detail["state"], detail["state_reason"]) == ("SCRAPPED", "换新")
     s.refused("STOCK_SHIPMENT_IN_USE", "shipment_void", first["shipment_id"], "开错", 1)
-    assert s.read("shipment", first["shipment_id"])["can_void"] is False
+    blocked = s.read("shipment", first["shipment_id"])
+    assert (blocked["can_void"], blocked["void_blockers"]) == (False, [old])
+    blocked = s.read("receipt", made["receipt_id"])
+    assert (blocked["can_void"], blocked["void_blockers"]) == (False, [old, new])
 
     voided = s.call("shipment_void", replaced["shipment_id"], "开错", 1)
     assert (voided["status"], voided["void_reason"], voided["can_void"]) == ("VOID", "开错", False)
@@ -305,8 +308,8 @@ def test_devices_and_receipts_paging(s, db):
             break
     assert seen == codes
     s.receive((box, "1", None))
-    first = s.read("receipts", None, 1)
-    second = s.read("receipts", first["next"], 1)
+    first = s.read("receipts", None, 1, None)
+    second = s.read("receipts", first["next"], 1, None)
     assert [first["items"][0]["receipt_no"], second["items"][0]["receipt_no"]] == ["JH-20911214-02", "JH-20911214-01"]
 
 
@@ -389,18 +392,21 @@ def test_document_recognition_flow(s, db):
     s.call("document_retry", doc, failed["version"])
     job = worker("SELECT stock.recognition_claim()")
     assert job["attempt_no"] == 2
-    found = {"contract_no": "HT-" + uuid4().hex[:6], "lines": [], "unclear": ["lines"]}
+    found = {"party_name": "供应商甲", "contract_no": "HT-" + uuid4().hex[:6], "lines": [], "unclear": ["lines"]}
     assert finish(job, "READY", found) is True
     ready = s.read("document", doc)
     assert (ready["state"], ready["recognized"], ready["duplicates"]) == ("READY", found, [])
     file = s.read("document_file", doc, 1)
     assert base64.b64decode(file["content_base64"], validate=True) == content
-    assert doc in [d["document_id"] for d in s.read("documents", "RECEIPT")["items"]]
+    listed = {d["document_id"]: d["party_name"] for d in s.read("documents", "RECEIPT")["items"]}
+    assert listed[doc] == "供应商甲"
 
     # 开单用掉；能再开；用途不同不能混用
     box = s.model("BOX")
     made = s.receive((box, "2", None), document_id=doc, contract_no=found["contract_no"])
     s.receive((box, "1", None), document_id=doc)
+    same = s.read("receipts", None, 50, f" {found['contract_no'].lower()} ")["items"]
+    assert [r["receipt_id"] for r in same] == [made["receipt_id"]]
     used = s.read("document", doc)
     assert used["state"] == "USED" and len(used["used_by"]) == 2
     assert used["used_by"][0]["lines"] == [{"model_id": box, "quantity": "2"}]
@@ -427,6 +433,13 @@ def test_document_recognition_flow(s, db):
     extra, plain = upload(b"contract", "SHIPMENT", recognize=False)
     assert plain["state"] == "READY"
     assert s.call("shipment_update", out["shipment_id"], {"document_id": extra}, 1)["document_id"] == extra
+    # 补传时不送识别：有文件的草稿能直接关联，空的不行
+    out = s.ship(org, device(made["lines"][0]["device_codes"][1]))
+    draft = s.call("document_create", "SHIPMENT")["document_id"]
+    s.refused("STOCK_DOCUMENT_STATE", "shipment_update", out["shipment_id"], {"document_id": draft}, 1)
+    s.call("document_file_add", draft, 1, "image/jpeg", b"later")
+    assert s.call("shipment_update", out["shipment_id"], {"document_id": draft}, 1)["document_id"] == draft
+    assert worker("SELECT stock.recognition_claim()") is None
 
 
 def test_only_platform_admin(db):

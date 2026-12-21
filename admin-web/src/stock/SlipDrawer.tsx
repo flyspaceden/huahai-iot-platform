@@ -1,7 +1,7 @@
 // 点开一张进货单或出库单：明细、价格能改，数量和设备不能改；录错就作废重录。
 import { useCallback, useEffect, useState } from 'react'
 import { confirmLeave, useUnsavedGuard } from '../companySelection'
-import { Button, Drawer, ErrorState, Loading, NumberField, Pill, TextField } from '../design'
+import { Button, Dialog, Drawer, ErrorState, Loading, NumberField, Pill, TextField } from '../design'
 import { uiError } from '../uiError'
 import { useCommand } from '../useCommand'
 import { DocumentDialog } from './DocumentViewer'
@@ -9,7 +9,7 @@ import type { LabelItem } from './Labels'
 import { LIMITS } from './match'
 import { moneyText, quantityText, readMoney, sumLines, sumMoney } from './money'
 import { ReasonDialog } from './ReasonDialog'
-import { METHODS, slipTotal, stockApi, type Holder, type Money, type Purpose, type Receipt, type Shipment, type SlipPatch } from './stock.api'
+import { METHODS, slipTotal, stockApi, type Money, type Purpose, type Receipt, type Shipment, type SlipPatch } from './stock.api'
 import { UploadDocument } from './UploadDocument'
 
 type Slip = Receipt | Shipment
@@ -28,9 +28,10 @@ function groupsOf(slip: Slip): Group[] {
   }
   return [...groups.values()]
 }
+const SHOWN = 20
 type Edits = { supplier?: string; contract_no?: string; total_amount?: string; note?: string; prices: Record<string, string> }
 
-export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice, onPrint }: { purpose: Purpose; id: string; onClose: () => void; onChanged: () => void; onAgain: (documentId: string, holder?: Holder) => void; onDevice: (code: string) => void; onPrint: (items: LabelItem[]) => void }) {
+export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice, onPrint }: { purpose: Purpose; id: string; onClose: () => void; onChanged: () => void; /** 再开一批，或作废后重录。 */ onAgain: (slip: Slip) => void; onDevice: (code: string) => void; onPrint: (items: LabelItem[]) => void }) {
   const [slip, setSlip] = useState<Slip | null>(null), [error, setError] = useState(''), [attempt, setAttempt] = useState(0)
   const [edits, setEdits] = useState<Edits>({ prices: {} }), [open, setOpen] = useState<'' | 'VOID' | 'DOCUMENT' | 'UPLOAD'>('')
   // 原件传上去了、还没关联到这张单：留着编号，失败了能再试
@@ -78,8 +79,9 @@ export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice,
   return <Drawer open size="lg" title={slip ? 'receipt_no' in slip ? slip.receipt_no : slip.shipment_no : receiving ? '进货单' : '出库单'} onClose={close} closeDisabled={locked}
     description={slip && ('receipt_no' in slip ? slip.received_on : `${slip.shipped_on}　${slip.holder.name}　${METHODS[slip.method]}`)}
     footer={slip && <>
-      {active && <Button disabled={!slip.can_void || locked} title={slip.can_void ? undefined : receiving ? '有设备已经出库或报损，不能作废' : '有设备已经报废，不能作废'} onClick={() => setOpen('VOID')}>作废</Button>}
-      {active && slip.document_id && <Button disabled={locked} onClick={() => { if (!dirty && !attaching || confirmLeave()) onAgain(slip.document_id!, 'holder' in slip ? slip.holder : undefined) }}>{receiving ? '再进一批' : '再出一批'}</Button>}
+      {active && <Button disabled={locked} onClick={() => setOpen('VOID')}>作废</Button>}
+      {!active && <Button variant="primary" onClick={() => onAgain(slip)}>重录</Button>}
+      {active && slip.document_id && <Button disabled={locked} onClick={() => { if (!dirty && !attaching || confirmLeave()) onAgain(slip) }}>{receiving ? '再进一批' : '再出一批'}</Button>}
       {active && receiving && labels.length > 0 && <Button disabled={locked} onClick={() => onPrint(labels)}>打印标签</Button>}
       {dirty && <Button variant="primary" loading={save.busy && !attaching} disabled={wrong || attaching !== ''} onClick={() => { void submit() }}>保存修改</Button>}
     </>}>
@@ -106,10 +108,13 @@ export function SlipDrawer({ purpose, id, onClose, onChanged, onAgain, onDevice,
         <h3 className="stock-section">{group.model_name}</h3>
         <ul className="stock-codes">{group.codes.map(({ code, replaces }) => <li key={code}><button type="button" className="stock-code" onClick={() => onDevice(code)}>{code}</button>{replaces && <small>换下 {replaces}</small>}</li>)}</ul>
       </section>)}
-      {open === 'VOID' && <ReasonDialog<Slip> title={`作废 ${'receipt_no' in slip ? slip.receipt_no : slip.shipment_no}？`} submitLabel="作废" danger onClose={() => setOpen('')} onConflict={reread}
+      {open === 'VOID' && !slip.can_void && <Dialog open size="sm" title="不能作废" onClose={() => setOpen('')} footer={<Button onClick={() => setOpen('')}>知道了</Button>}>
+        <p>{receiving ? '已经出库或报损' : '已经报废'}：{slip.void_blockers.slice(0, SHOWN).join('、')}{slip.void_blockers.length > SHOWN && ` 等 ${slip.void_blockers.length} 个`}</p>
+      </Dialog>}
+      {open === 'VOID' && slip.can_void && <ReasonDialog<Slip> title={`作废 ${'receipt_no' in slip ? slip.receipt_no : slip.shipment_no}？`} submitLabel="作废" danger onClose={() => setOpen('')} onConflict={reread}
         send={(reason, key) => receiving ? stockApi.voidReceipt(id, { reason, expected_version: slip.version }, key) : stockApi.voidShipment(id, { reason, expected_version: slip.version }, key)} onDone={next => { setOpen(''); settled(next) }} />}
       {open === 'DOCUMENT' && slip.document_id && <DocumentDialog documentId={slip.document_id} onClose={() => setOpen('')} />}
-      {open === 'UPLOAD' && <UploadDocument purpose="SHIPMENT" onClose={() => setOpen('')} onDone={doc => { setOpen(''); void attach(doc.document_id) }} />}
+      {open === 'UPLOAD' && <UploadDocument purpose="SHIPMENT" fileOnly onClose={() => setOpen('')} onDone={doc => { setOpen(''); void attach(doc.document_id) }} />}
     </div>}
   </Drawer>
 }

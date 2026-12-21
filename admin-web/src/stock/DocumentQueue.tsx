@@ -4,7 +4,7 @@ import { Button, Dialog, Pill } from '../design'
 import { when } from '../devices/box/Line'
 import { uiError } from '../uiError'
 import { TRY_AGAIN, useCommand } from '../useCommand'
-import { stockApi, type Doc, type Purpose } from './stock.api'
+import { stockApi, type Doc, type Purpose, type WaitingDoc } from './stock.api'
 
 const POLL_MS = 3000
 const reading = (doc: Doc) => doc.state === 'QUEUED' || doc.state === 'RUNNING'
@@ -16,7 +16,7 @@ const filesText = (doc: Doc) => doc.files.some(file => file.content_type === 'ap
 
 /** revision 变了就重读；canRead：自动识别开着。 */
 export function DocumentQueue({ purpose, revision, canRead, onReview, onResume }: { purpose: Purpose; revision: number; canRead: boolean; onReview: (doc: Doc) => void; onResume: (doc: Doc) => void }) {
-  const [docs, setDocs] = useState<Doc[]>([]), [error, setError] = useState(''), [tick, setTick] = useState(0), [discarding, setDiscarding] = useState<Doc | null>(null)
+  const [docs, setDocs] = useState<WaitingDoc[]>([]), [error, setError] = useState(''), [tick, setTick] = useState(0), [discarding, setDiscarding] = useState<Doc | null>(null)
   const reload = useCallback(() => setTick(value => value + 1), [])
   useEffect(() => {
     let live = true
@@ -32,7 +32,7 @@ export function DocumentQueue({ purpose, revision, canRead, onReview, onResume }
   if (!docs.length) return error ? <p role="alert" className="stock-error">单据没读出来：{error}<Button size="sm" variant="text" onClick={reload}>重新读取</Button></p> : null
   return <section aria-label="待核对"><h2 className="stock-section">待核对</h2>
     <ul className="stock-rows">{docs.map(doc => <li key={doc.document_id} className="stock-row">
-      <span className="stock-row__name">{purpose === 'RECEIPT' ? '进货单据' : '出库单据'} {filesText(doc)}<small>{when(doc.created_at)}{doc.created_by_name && ` ${doc.created_by_name}`}</small></span>
+      <span className="stock-row__name">{doc.party_name || (purpose === 'RECEIPT' ? '进货单据' : '出库单据')} {filesText(doc)}<small>{when(doc.created_at)}{doc.created_by_name && ` ${doc.created_by_name}`}</small></span>
       <span>{doc.state === 'READY' ? <Pill tone="ok">可以核对</Pill> : reading(doc) ? <Pill tone="info">正在识别</Pill> : doc.state === 'DRAFT' ? <Pill tone="warn">没传完</Pill> : <Pill tone="crit">{FAILURES[doc.error_code ?? ''] ?? '没读出来'}</Pill>}</span>
       <DocumentActions doc={doc} canRead={canRead} onReview={() => onReview(doc)} onResume={() => onResume(doc)} onDiscard={() => setDiscarding(doc)} onChanged={reload} />
     </li>)}</ul>

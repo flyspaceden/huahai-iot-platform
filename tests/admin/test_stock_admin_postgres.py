@@ -42,10 +42,11 @@ DETAIL = {
 }
 ROW = {"contract_no": TEXT, "status": str, "version": int, "summary": [{"model_name": str, "quantity": str}],
        "lines_total": TEXT, "total_complete": bool, "total_amount": TEXT}
-FULL = {"note": TEXT, "document_id": TEXT, "void_reason": TEXT, "can_void": bool}
+FULL = {"note": TEXT, "document_id": TEXT, "void_reason": TEXT, "can_void": bool,
+        "void_blockers": list}
 LINE = {"line_id": str, "model_id": str, "model_name": str, "kind": str, "quantity": str, "unit_price": TEXT}
 RECEIPT_ROW = {**ROW, "receipt_id": str, "receipt_no": str, "received_on": str, "supplier": TEXT}
-RECEIPT = {**RECEIPT_ROW, **FULL, "lines": [{**LINE, "device_codes": list}]}
+RECEIPT = {**RECEIPT_ROW, **FULL, "lines": [{**LINE, "device_codes": list, "serials": list}]}
 SHIPMENT_ROW = {**ROW, "shipment_id": str, "shipment_no": str, "shipped_on": str, "holder": HOLDER,
                 "method": str}
 SHIPMENT = {**SHIPMENT_ROW, **FULL, "lines": [{**LINE, "device_code": TEXT, "replaces_code": TEXT}]}
@@ -146,7 +147,7 @@ def test_model_receipt_shipment_void_over_http(api):
     assert (got.status_code, got.content, got.headers["content-type"]) == (200, JPEG, "image/jpeg")
     http.refused("POST", path + "/submit", {"expected_version": 99}, "VERSION_CONFLICT")
     assert http.ok("POST", path + "/submit", {"expected_version": doc["version"]}, DOC)["state"] == "READY"
-    http.get("/documents?purpose=RECEIPT", {"items": [DOC]})
+    http.get("/documents?purpose=RECEIPT", {"items": [{**DOC, "party_name": TEXT}]})
 
     # 进货；同一个 Idempotency-Key 重发不多一张单
     body = {
@@ -162,6 +163,7 @@ def test_model_receipt_shipment_void_over_http(api):
     assert [line["unit_price"] for line in made["lines"]] == ["300.00", None] and made["note"] is None
     receipt = f"/receipts/{made['receipt_id']}"
     assert http.get(receipt, RECEIPT) == made
+    assert made["lines"][0]["serials"] == ["SN-1"]
     http.get("/receipts?limit=1", {"items": [RECEIPT_ROW], "next": TEXT})
     first, second = made["lines"][0]["device_codes"]
     detail = http.get(path, {**DOC_DETAIL, "duplicates": list})

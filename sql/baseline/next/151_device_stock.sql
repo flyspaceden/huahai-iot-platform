@@ -426,11 +426,11 @@ CREATE OR REPLACE FUNCTION stock._log_value(p_value jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
-  SELECT p_value - 'can_void'
+  SELECT p_value - ARRAY['can_void', 'void_blockers']
     || CASE WHEN p_value ->> 'phone' IS NOT NULL
          THEN jsonb_build_object('phone', '****' || right(p_value ->> 'phone', 4)) ELSE '{}' END
     || CASE WHEN p_value ? 'lines'
-         THEN jsonb_build_object('lines', (SELECT jsonb_agg(l - 'device_codes') FROM jsonb_array_elements(p_value -> 'lines') l))
+         THEN jsonb_build_object('lines', (SELECT jsonb_agg(l - ARRAY['device_codes', 'serials']) FROM jsonb_array_elements(p_value -> 'lines') l))
          ELSE '{}' END
 $$;
 
@@ -607,18 +607,28 @@ CREATE OR REPLACE FUNCTION stock._receipt(p_receipt uuid) RETURNS jsonb
   SELECT stock._receipt_row(r.receipt_id) || jsonb_build_object(
     'note', r.note, 'document_id', r.document_id,
     'void_reason', r.void_reason,
-    'can_void', r.status = 'ACTIVE'
-      AND NOT EXISTS (SELECT 1 FROM stock.devices d JOIN stock.receipt_lines l ON l.line_id = d.receipt_line_id
-                      WHERE l.receipt_id = r.receipt_id AND d.state <> 'IN_STOCK')
-      AND NOT EXISTS (SELECT 1 FROM stock.receipt_lines l JOIN stock.models m ON m.model_id = l.model_id
-                      WHERE l.receipt_id = r.receipt_id AND m.kind = 'PART'
-                      GROUP BY l.model_id HAVING stock._part_stock(l.model_id) < sum(l.quantity)),
+    'can_void', r.status = 'ACTIVE' AND b.names = '[]', 'void_blockers', b.names,
     'lines', (SELECT jsonb_agg(jsonb_build_object('line_id', l.line_id, 'model_id', l.model_id, 'model_name', m.name,
         'kind', m.kind, 'quantity', trim_scale(l.quantity)::text, 'unit_price', stock._money_text(l.unit_price),
         'device_codes', coalesce((SELECT jsonb_agg(d.device_code ORDER BY d.series, d.seq)
-                                  FROM stock.devices d WHERE d.receipt_line_id = l.line_id), '[]')) ORDER BY l.line_no)
+                                  FROM stock.devices d WHERE d.receipt_line_id = l.line_id), '[]'),
+        'serials', coalesce((SELECT jsonb_agg(d.factory_serial ORDER BY d.series, d.seq)
+                             FROM stock.devices d
+                             WHERE d.receipt_line_id = l.line_id AND d.factory_serial IS NOT NULL), '[]')) ORDER BY l.line_no)
       FROM stock.receipt_lines l JOIN stock.models m ON m.model_id = l.model_id WHERE l.receipt_id = r.receipt_id))
-  FROM stock.receipts r WHERE r.receipt_id = p_receipt
+  FROM stock.receipts r CROSS JOIN LATERAL (
+    -- 已经不在库的设备，和剩下的不够退的配件；作废过的单不用列
+    SELECT coalesce(jsonb_agg(x.name ORDER BY x.part, x.series, x.seq, x.name), '[]') AS names FROM (
+      SELECT d.device_code AS name, false AS part, d.series, d.seq
+      FROM stock.devices d JOIN stock.receipt_lines l ON l.line_id = d.receipt_line_id
+      WHERE l.receipt_id = r.receipt_id AND d.state <> 'IN_STOCK'
+      UNION ALL
+      SELECT m.name, true, NULL, NULL
+      FROM stock.receipt_lines l JOIN stock.models m ON m.model_id = l.model_id
+      WHERE l.receipt_id = r.receipt_id AND m.kind = 'PART'
+      GROUP BY m.model_id, m.name HAVING stock._part_stock(m.model_id) < sum(l.quantity)) x
+    WHERE r.status = 'ACTIVE') b
+  WHERE r.receipt_id = p_receipt
 $$;
 
 CREATE OR REPLACE FUNCTION stock._shipment_row(p_shipment uuid) RETURNS jsonb
@@ -640,14 +650,17 @@ CREATE OR REPLACE FUNCTION stock._shipment(p_shipment uuid) RETURNS jsonb
   SELECT stock._shipment_row(s.shipment_id) || jsonb_build_object(
     'note', s.note, 'document_id', s.document_id,
     'void_reason', s.void_reason,
-    'can_void', s.status = 'ACTIVE'
-      AND NOT EXISTS (SELECT 1 FROM stock.shipment_lines l JOIN stock.devices d ON d.device_code = l.device_code
-                      WHERE l.shipment_id = s.shipment_id AND d.state = 'SCRAPPED'),
+    'can_void', s.status = 'ACTIVE' AND b.names = '[]', 'void_blockers', b.names,
     'lines', (SELECT jsonb_agg(jsonb_build_object('line_id', l.line_id, 'model_id', l.model_id, 'model_name', m.name,
         'kind', m.kind, 'device_code', l.device_code, 'quantity', trim_scale(l.quantity)::text,
         'unit_price', stock._money_text(l.unit_price), 'replaces_code', l.replaces_code) ORDER BY l.line_no)
       FROM stock.shipment_lines l JOIN stock.models m ON m.model_id = l.model_id WHERE l.shipment_id = s.shipment_id))
-  FROM stock.shipments s WHERE s.shipment_id = p_shipment
+  FROM stock.shipments s CROSS JOIN LATERAL (
+    -- 已经报废的设备
+    SELECT coalesce(jsonb_agg(d.device_code ORDER BY d.series, d.seq), '[]') AS names
+    FROM stock.shipment_lines l JOIN stock.devices d ON d.device_code = l.device_code
+    WHERE l.shipment_id = s.shipment_id AND d.state = 'SCRAPPED' AND s.status = 'ACTIVE') b
+  WHERE s.shipment_id = p_shipment
 $$;
 
 CREATE OR REPLACE FUNCTION stock._customer(p_customer uuid) RETURNS jsonb
@@ -723,7 +736,7 @@ BEGIN
 END
 $$;
 
--- 开单用到单据：第一次用就改成 USED；识别没完也能用，迟到的识别结果会被丢弃
+-- 开单用到单据：第一次用就改成 USED；识别没完、补传时没送识别的也能用，迟到的识别结果会被丢弃
 CREATE OR REPLACE FUNCTION stock._use_document(p_document uuid, p_purpose text) RETURNS void
     LANGUAGE plpgsql VOLATILE
     SET search_path TO 'pg_catalog', 'pg_temp'
@@ -735,7 +748,9 @@ BEGIN
   SELECT d.purpose, d.state INTO item FROM stock.documents d WHERE d.document_id = p_document FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'HUAI_REASON:RESOURCE_NOT_FOUND'; END IF;
   IF item.purpose <> p_purpose THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
-  IF item.state IN ('DRAFT', 'DISCARDED') THEN RAISE EXCEPTION 'HUAI_REASON:STOCK_DOCUMENT_STATE'; END IF;
+  IF item.state = 'DISCARDED' OR NOT EXISTS (SELECT 1 FROM stock.document_files f WHERE f.document_id = p_document) THEN
+    RAISE EXCEPTION 'HUAI_REASON:STOCK_DOCUMENT_STATE';
+  END IF;
   UPDATE stock.documents d SET state = 'USED', lease_token = NULL, lease_until = NULL, version = d.version + 1
   WHERE d.document_id = p_document AND d.state <> 'USED';
 END
@@ -1039,7 +1054,8 @@ $$;
 
 -- ── 进货 ─────────────────────────────────────────────────────────────────────────
 -- 新的在前；after 是上一页最后一个单号
-CREATE OR REPLACE FUNCTION admin_rpc.stock_receipts(p_after text, p_take integer) RETURNS jsonb
+-- p_contract：只要这个合同编号的，写法不同的空格、全半角、大小写算一样
+CREATE OR REPLACE FUNCTION admin_rpc.stock_receipts(p_after text, p_take integer, p_contract text) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
@@ -1059,7 +1075,8 @@ BEGIN
   INTO v_items, v_last, v_more
   FROM (SELECT r.receipt_id, r.receipt_no, row_number() OVER (ORDER BY r.received_on DESC, r.seq DESC) AS n
         FROM stock.receipts r
-        WHERE p_after IS NULL OR (r.received_on, r.seq) < (v_from.received_on, v_from.seq)
+        WHERE (p_after IS NULL OR (r.received_on, r.seq) < (v_from.received_on, v_from.seq))
+          AND (p_contract IS NULL OR stock._norm(r.contract_no) = stock._norm(p_contract))
         ORDER BY r.received_on DESC, r.seq DESC LIMIT v_take + 1) p;
   RETURN jsonb_build_object('items', coalesce(v_items, '[]'), 'next', CASE WHEN v_more THEN v_last END);
 END
@@ -1224,7 +1241,8 @@ END
 $$;
 
 -- ── 出库 ─────────────────────────────────────────────────────────────────────────
-CREATE OR REPLACE FUNCTION admin_rpc.stock_shipments(p_after text, p_take integer) RETURNS jsonb
+-- p_contract：只要这个合同编号的，写法不同的空格、全半角、大小写算一样
+CREATE OR REPLACE FUNCTION admin_rpc.stock_shipments(p_after text, p_take integer, p_contract text) RETURNS jsonb
     LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
@@ -1244,7 +1262,8 @@ BEGIN
   INTO v_items, v_last, v_more
   FROM (SELECT s.shipment_id, s.shipment_no, row_number() OVER (ORDER BY s.shipped_on DESC, s.seq DESC) AS n
         FROM stock.shipments s
-        WHERE p_after IS NULL OR (s.shipped_on, s.seq) < (v_from.shipped_on, v_from.seq)
+        WHERE (p_after IS NULL OR (s.shipped_on, s.seq) < (v_from.shipped_on, v_from.seq))
+          AND (p_contract IS NULL OR stock._norm(s.contract_no) = stock._norm(p_contract))
         ORDER BY s.shipped_on DESC, s.seq DESC LIMIT v_take + 1) p;
   RETURN jsonb_build_object('items', coalesce(v_items, '[]'), 'next', CASE WHEN v_more THEN v_last END);
 END
@@ -1565,8 +1584,11 @@ BEGIN
   PERFORM admin_rpc.role_settings_actor();
   IF p_purpose NOT IN ('RECEIPT', 'SHIPMENT') THEN RAISE EXCEPTION 'HUAI_REASON:VALIDATION_FAILED'; END IF;
   RETURN jsonb_build_object('items', coalesce((
-    SELECT jsonb_agg(stock._document(d.document_id) ORDER BY d.created_at DESC, d.document_id)
-    FROM (SELECT x.document_id, x.created_at FROM stock.documents x
+    SELECT jsonb_agg(stock._document(d.document_id) || jsonb_build_object('party_name', d.party_name)
+                     ORDER BY d.created_at DESC, d.document_id)
+    FROM (SELECT x.document_id, x.created_at,
+                 coalesce(x.recognized ->> 'party_name', x.recognized ->> 'contact_name') AS party_name
+          FROM stock.documents x
           WHERE x.state NOT IN ('USED', 'DISCARDED') AND (p_purpose IS NULL OR x.purpose = p_purpose)
           ORDER BY x.created_at DESC, x.document_id LIMIT 50) d), '[]'));
 END

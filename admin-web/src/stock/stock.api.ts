@@ -37,6 +37,8 @@ export type Recognized = {
 }
 export type DocFile = { file_no: number; content_type: string; byte_size: number }
 export type Doc = { document_id: string; purpose: Purpose; state: DocState; error_code: string | null; version: number; created_at: string; created_by_name: string | null; files: DocFile[] }
+/** 待核对列表里的一份：带上识别出来的对方名称。 */
+export type WaitingDoc = Doc & { party_name: string | null }
 export type DocDetail = Doc & {
   recognized: Recognized | null
   used_by: Array<{ no: string; id: string; status: 'ACTIVE' | 'VOID'; lines: BundleItem[] }>
@@ -44,9 +46,9 @@ export type DocDetail = Doc & {
 }
 
 type SlipRow = { contract_no: string | null; status: 'ACTIVE' | 'VOID'; version: number; summary: Array<{ model_name: string; quantity: string }>; lines_total: Money; /** 每行都填了单价 */ total_complete: boolean; /** 合同总金额 */ total_amount: Money }
-type SlipMore = { note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean }
+type SlipMore = { note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean; /** 挡着不能作废的设备编号、配件名称 */ void_blockers: string[] }
 export type ReceiptRow = SlipRow & { receipt_id: string; receipt_no: string; received_on: string; supplier: string | null }
-export type Receipt = ReceiptRow & SlipMore & { lines: Array<{ line_id: string; model_id: string; model_name: string; kind: Kind; quantity: string; unit_price: Money; device_codes: string[] }> }
+export type Receipt = ReceiptRow & SlipMore & { lines: Array<{ line_id: string; model_id: string; model_name: string; kind: Kind; quantity: string; unit_price: Money; device_codes: string[]; serials: string[] }> }
 export type ShipmentRow = SlipRow & { shipment_id: string; shipment_no: string; shipped_on: string; holder: Holder; method: Method }
 export type Shipment = ShipmentRow & SlipMore & { lines: Array<{ line_id: string; model_id: string; model_name: string; kind: Kind; device_code: string | null; quantity: string; unit_price: Money; replaces_code: string | null }> }
 
@@ -128,13 +130,13 @@ export const stockApi = {
   updateDevice: (code: string, body: { factory_serial: string | null; expected_version: number }, key: string) => patch<DeviceDetail>(`/stock/devices/${seg(code)}`, body, key),
   deviceState: (code: string, body: { action: DeviceAction; reason: string; expected_version: number }, key: string) => post<DeviceDetail>(`/stock/devices/${seg(code)}/state`, body, key),
 
-  receipts: (after?: string) => list<Page<ReceiptRow>>('/stock/receipts' + query({ after })),
+  receipts: (after?: string, contract_no?: string) => list<Page<ReceiptRow>>('/stock/receipts' + query({ after, contract_no })),
   receipt: (id: string) => read<Receipt>(`/stock/receipts/${seg(id)}`),
   createReceipt: (body: ReceiptInput, key: string) => post<Receipt>('/stock/receipts', body, key),
   updateReceipt: (id: string, body: SlipPatch & { expected_version: number }, key: string) => patch<Receipt>(`/stock/receipts/${seg(id)}`, body, key),
   voidReceipt: (id: string, body: { reason: string; expected_version: number }, key: string) => post<Receipt>(`/stock/receipts/${seg(id)}/void`, body, key),
 
-  shipments: (after?: string) => list<Page<ShipmentRow>>('/stock/shipments' + query({ after })),
+  shipments: (after?: string, contract_no?: string) => list<Page<ShipmentRow>>('/stock/shipments' + query({ after, contract_no })),
   shipment: (id: string) => read<Shipment>(`/stock/shipments/${seg(id)}`),
   createShipment: (body: ShipmentInput, key: string) => post<Shipment>('/stock/shipments', body, key),
   updateShipment: (id: string, body: SlipPatch & { expected_version: number }, key: string) => patch<Shipment>(`/stock/shipments/${seg(id)}`, body, key),
@@ -143,7 +145,7 @@ export const stockApi = {
   customers: async () => (await list<{ items: Customer[] }>('/stock/customers')).items,
   updateCustomer: (id: string, body: { name?: string; phone?: string | null; organization_id?: string; expected_version: number }, key: string) => patch<Customer>(`/stock/customers/${seg(id)}`, body, key),
 
-  documents: async (purpose: Purpose) => (await list<{ items: Doc[] }>('/stock/documents' + query({ purpose }))).items,
+  documents: async (purpose: Purpose) => (await list<{ items: WaitingDoc[] }>('/stock/documents' + query({ purpose }))).items,
   document: (id: string) => read<DocDetail>(`/stock/documents/${seg(id)}`),
   createDocument: (purpose: Purpose, key: string) => post<Doc>('/stock/documents', { purpose }, key),
   addFile: (id: string, body: { file_no: number; content_type: string; content_base64: string }, key: string) => post<Doc>(`/stock/documents/${seg(id)}/files`, body, key),

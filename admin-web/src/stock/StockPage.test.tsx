@@ -70,3 +70,58 @@ it('出库：选型号和台数，系统挑好设备；设备刚被别人出库�
   expect(second.key).not.toBe(first.key)
   expect(second.body).toMatchObject({ recipient: { organization_id: 'demo-b' }, method: 'RETAIL', lines: [{ device_code: 'B2611-0004', unit_price: null }, { device_code: 'B2611-0005', unit_price: null }] })
 })
+
+it('作废后重录：带出原来那张单的收货方、合同、价钱和设备', async () => {
+  await openTab('出库')
+  fireEvent.click(await screen.findByRole('button', { name: 'CK-20261205-01' }))
+  fireEvent.click(await screen.findByRole('button', { name: '作废' }))
+  fireEvent.change(screen.getByLabelText(/原因/), { target: { value: '数量录错了' } })
+  fireEvent.click(within(screen.getByRole('alertdialog', { name: /^作废/ })).getByRole('button', { name: '作废' }))
+  fireEvent.click(await screen.findByRole('button', { name: '重录' }))
+  // 收货方、方式、合同编号、总金额都带过来，设备还是原来那几台
+  expect(await screen.findByLabelText('收货方')).toHaveValue('COMPANY:demo-a')
+  expect(screen.getByLabelText('方式')).toHaveValue('CONTRACT')
+  expect(screen.getByLabelText('合同总金额')).toHaveValue('8000.00')
+  const send = await screen.findByRole('button', { name: '确认出库 4 台' })
+  fireEvent.click(send)
+  expect(await screen.findByRole('dialog', { name: /^CK-/ })).toBeInTheDocument()
+  expect(post('/stock/shipments')[0].body).toMatchObject({
+    recipient: { organization_id: 'demo-a' }, contract_no: 'XS-2026-001', total_amount: '8000.00', shipped_on: '2026-12-05',
+    lines: [...['B2611-0001', 'B2611-0002', 'T2611-0001', 'T2611-0002'].map(device_code => ({ device_code, unit_price: null })), { model_id: 'm-wire', quantity: '80', unit_price: '3.00' }],
+  })
+})
+
+it('手工填的合同编号开过单：先说开过哪张，再点一次才提交', async () => {
+  await openTab('进货')
+  fireEvent.click(await screen.findByRole('button', { name: '手工填' }))
+  fireEvent.change(await screen.findByLabelText('合同编号'), { target: { value: 'HT-2026-011' } })
+  fireEvent.change(screen.getByLabelText('型号'), { target: { value: 'm-ed2' } })
+  const send = screen.getByRole('button', { name: '确认进货，生成 1 个编号' })
+  fireEvent.click(send)
+  expect(await screen.findByText(/合同编号 HT-2026-011 已经开过 JH-20261202-01/)).toBeInTheDocument()
+  expect(writes).toEqual([])
+  fireEvent.click(send)
+  await waitFor(() => expect(post('/stock/receipts')).toHaveLength(1))
+})
+
+it('不能作废时说清是哪几台', async () => {
+  await openTab('进货')
+  fireEvent.click(await screen.findByRole('button', { name: 'JH-20261120-01' }))
+  fireEvent.click(await screen.findByRole('button', { name: '作废' }))
+  expect(await screen.findByText(/已经出库或报损：B2611-0001、B2611-0002/)).toBeInTheDocument()
+  expect(writes).toEqual([])
+})
+
+it('进货的一套里有没建过的型号：当场新建', async () => {
+  await openTab('进货')
+  fireEvent.click(await screen.findByRole('button', { name: '去核对' }))
+  const soil = within(await screen.findByRole('article', { name: '五合一土壤传感器' }))
+  fireEvent.change(soil.getByLabelText('型号'), { target: { value: 'BUNDLE' } })
+  fireEvent.change(soil.getByLabelText('一套里有'), { target: { value: 'NEW' } })
+  const made = within(await screen.findByRole('dialog', { name: '新建型号' }))
+  fireEvent.change(made.getByLabelText('类别'), { target: { value: 'PROBE' } })
+  fireEvent.change(made.getByLabelText('名称'), { target: { value: '浊度探头' } })
+  fireEvent.click(made.getByRole('button', { name: '建好' }))
+  await waitFor(() => expect(soil.getByLabelText('一套里有')).toHaveDisplayValue('浊度探头'))
+  expect(screen.getByRole('button', { name: '确认进货，生成 50 个编号' })).toBeInTheDocument()
+})

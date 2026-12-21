@@ -6,30 +6,34 @@ import { shanghaiToday } from '../labDocumentCategory'
 import { useCommand } from '../useCommand'
 import { useFreshDocument } from './freshDocument'
 import { Check, LineEditor } from './LineEditor'
-import { blankLine, codeCount, findIssues, learned, LIMITS, linesFrom, receiptLines, remaining, reviewTotal, settleModel, type Header, type Line } from './match'
+import { blankLine, codeCount, findIssues, learned, LIMITS, linesFrom, linesOf, receiptLines, remaining, reviewTotal, settleModel, type Header, type Line } from './match'
 import { readMoney } from './money'
 import { ReviewFrame } from './ReviewFrame'
 import { stockApi, type DocDetail, type Models, type Receipt } from './stock.api'
 
-export function ReceiptForm({ doc: opened, again, stock, viewer, onFocusPage, onDone }: { doc: DocDetail | null; again: boolean; stock: Models; viewer: ReactNode; onFocusPage: (pageNo: number) => void; onDone: (receipt: Receipt) => void }) {
-  const { doc, checking, check } = useFreshDocument(opened)
-  const read = opened?.recognized ?? null, [models, setModels] = useState(stock.items)
+export function ReceiptForm({ doc: opened, from, stock, viewer, onFocusPage, onDone }: { doc: DocDetail | null; /** 再进一批、作废重录：原来那张单 */ from?: Receipt; stock: Models; viewer: ReactNode; onFocusPage: (pageNo: number) => void; onDone: (receipt: Receipt) => void }) {
+  const { doc, checking, check } = useFreshDocument(opened, 'RECEIPT')
+  // 重录：照作废的那张填，不再拿识别结果来对
+  const redo = from?.status === 'VOID', read = redo ? null : opened?.recognized ?? null, [models, setModels] = useState(stock.items)
   // 再进一批：合同总金额已经记在第一张单上了
-  const [header, setHeader] = useState<Header>(() => ({ party: read?.party_name ?? '', contract_no: read?.contract_no ?? '', total_amount: again ? '' : read?.total_amount ?? '', touched: again ? ['total_amount'] : [] }))
+  const [header, setHeader] = useState<Header>(() => from
+    ? { party: from.supplier ?? '', contract_no: from.contract_no ?? '', total_amount: redo ? from.total_amount ?? '' : '', touched: ['party', 'contract_no', 'total_amount'] }
+    : { party: read?.party_name ?? '', contract_no: read?.contract_no ?? '', total_amount: read?.total_amount ?? '', touched: [] })
   const [lines, setLines] = useState<Line[]>(() => {
+    if (redo) return linesOf(from)
     const all = linesFrom(read, models, stock.aliases, 'RECEIPT')
-    const rest = again && doc ? remaining(all, doc.used_by.filter(slip => slip.status === 'ACTIVE').flatMap(slip => slip.lines), models) : all
+    const rest = from && doc ? remaining(all, doc.used_by.filter(slip => slip.status === 'ACTIVE').flatMap(slip => slip.lines), models) : all
     return rest.length || read ? rest : [blankLine()]
   })
-  const [day, setDay] = useState(() => shanghaiToday()), [note, setNote] = useState(''), [touched, setTouched] = useState(false), [problem, setProblem] = useState('')
+  const [day, setDay] = useState(() => redo ? from.received_on : shanghaiToday()), [note, setNote] = useState(redo ? from.note ?? '' : ''), [touched, setTouched] = useState(false), [problem, setProblem] = useState('')
   const command = useCommand()
-  useUnsavedGuard(!!doc || touched)
+  useUnsavedGuard(!!doc || redo || touched)
   const issues = useMemo(() => findIssues(header, lines, models, read, 'RECEIPT'), [header, lines, models, read])
   const sum = reviewTotal(lines, models), codes = codeCount(lines, models)
   const put = (change: Partial<Header>, field: string) => { setTouched(true); setHeader(old => ({ ...old, ...change, touched: [...old.touched, field] })) }
 
   async function submit() {
-    const wrong = !receiptLines(lines, models).length ? '还没有要进货的东西' : !day ? '请填进货日期' : command.uncertain ? '' : await check()
+    const wrong = !receiptLines(lines, models).length ? '还没有要进货的东西' : !day ? '请填进货日期' : command.uncertain ? '' : await check(header.contract_no)
     if (wrong !== null) setProblem(wrong)
     if (wrong !== '') return
     // 新型号建好一个就换成已有的，进货单没存成再改也不会重复建
@@ -61,7 +65,7 @@ export function ReceiptForm({ doc: opened, again, stock, viewer, onFocusPage, on
       <TextField label="进货日期" type="date" required value={day} onChange={event => { setTouched(true); setDay(event.target.value) }} />
       <Check path="total_amount" issues={issues}>{hint => <NumberField label="合同总金额" unit="元" hint={hint} value={header.total_amount} onChange={event => put({ total_amount: event.target.value }, 'total_amount')} />}</Check>
     </div>
-    <LineEditor purpose="RECEIPT" lines={lines} models={models} issues={issues} onFocusPage={onFocusPage} onChange={change => { setTouched(true); setLines(change) }} />
+    <LineEditor purpose="RECEIPT" lines={lines} models={models} issues={issues} onFocusPage={onFocusPage} onChange={change => { setTouched(true); setLines(change) }} onModel={model => setModels(old => [...old, model])} />
     <TextField label="备注" maxLength={500} value={note} onChange={event => { setTouched(true); setNote(event.target.value) }} />
   </ReviewFrame>
 }

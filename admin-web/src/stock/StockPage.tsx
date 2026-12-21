@@ -43,7 +43,7 @@ export default function StockPage() {
       </section>
     </>}
     {slip && <SlipDrawer key={slip.id} purpose={slip.purpose} id={slip.id} onClose={() => setSlip(null)} onChanged={changed} onDevice={setDevice} onPrint={setLabels}
-      onAgain={(documentId, holder) => startReview({ purpose: slip.purpose, documentId, again: true, holder })} />}
+      onAgain={from => startReview({ purpose: slip.purpose, documentId: from.document_id, from })} />}
     {device && <DeviceDrawer key={device} code={device} onClose={() => setDevice('')} onChanged={changed} onSlip={openSlip} onPrint={setLabels} />}
     {labels && <Labels items={labels} onClose={() => setLabels(null)} />}
   </div>

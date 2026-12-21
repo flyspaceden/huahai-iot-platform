@@ -143,7 +143,7 @@ def _render_pdf_page(content: bytes, number: int, count: int) -> bytes:
         "page_count": count,
         "pages": [{"page_no": n, "needs_visual_extraction": n == number} for n in range(1, count + 1)],
     }
-    return render_visual_bytes(content, evidence)[0].jpeg
+    return render_visual_bytes(content, evidence, shrink=True)[0].jpeg
 
 
 def _list_pages(repository, job) -> list[dict]:

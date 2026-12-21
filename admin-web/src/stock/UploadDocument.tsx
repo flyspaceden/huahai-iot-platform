@@ -9,8 +9,8 @@ import { stockApi, type Doc, type Purpose } from './stock.api'
 type Item = { key: number; file: File; url: string; error?: string }
 const ACCEPT = 'image/*,application/pdf'
 
-/** existing：上次没传完的那份，接着往后传。onDone：传完并交上去了。 */
-export function UploadDocument({ purpose, existing, onClose, onDone }: { purpose: Purpose; existing?: Doc; onClose: () => void; onDone: (doc: Doc) => void }) {
+/** existing：上次没传完的那份，接着往后传。fileOnly：只存原件，不送识别。onDone：传完并交上去了。 */
+export function UploadDocument({ purpose, existing, fileOnly = false, onClose, onDone }: { purpose: Purpose; existing?: Doc; fileOnly?: boolean; onClose: () => void; onDone: (doc: Doc) => void }) {
   const [items, setItems] = useState<Item[]>([]), [sent, setSent] = useState(0), [started, setStarted] = useState(false), [error, setError] = useState('')
   const command = useCommand(), input = useRef<HTMLInputElement>(null), doc = useRef<Doc | undefined>(existing), running = useRef(false), count = useRef(0)
   const [working, setWorking] = useState(false)
@@ -52,6 +52,7 @@ export function UploadDocument({ purpose, existing, onClose, onDone }: { purpose
         doc.current = saved
         setSent(index + 1)
       }
+      if (fileOnly) return onDone(doc.current)
       const version = doc.current.version
       const submitted = await command.run(key => stockApi.documentStep(id, 'submit', version, key))
       if (submitted) onDone(submitted)

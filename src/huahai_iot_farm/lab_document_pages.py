@@ -41,7 +41,7 @@ socket.create_connection = deny_network
 socket.getaddrinfo = deny_network
 sys.path.insert(0, sys.argv[1])
 from huahai_iot_farm.lab_document_pages import _worker
-_worker(sys.argv[2], sys.argv[3])
+_worker(sys.argv[2], sys.argv[3], sys.argv[4] == 'shrink')
 """
 
 
@@ -115,8 +115,10 @@ def render_visual_pages(path: Path, evidence: dict) -> tuple[VisualPage, ...]:
     return render_visual_bytes(raw, evidence)
 
 
-def render_visual_bytes(raw: bytes, evidence: dict) -> tuple[VisualPage, ...]:
-    """独立出口使用已交接的固定字节，准备与发送之间不再读取原件路径。"""
+def render_visual_bytes(raw: bytes, evidence: dict, *, shrink: bool = False) -> tuple[VisualPage, ...]:
+    """独立出口使用已交接的固定字节，准备与发送之间不再读取原件路径。
+
+    shrink：PDF 页面太大（照片直接转成的）时降低分辨率，不当成超限。"""
     source, selected = _plan(evidence)
     if (type(raw) is not bytes or len(raw) != source["byte_size"]
             or hashlib.sha256(raw).hexdigest() != source["sha256"]):
@@ -132,7 +134,8 @@ def render_visual_bytes(raw: bytes, evidence: dict) -> tuple[VisualPage, ...]:
             with tempfile.TemporaryFile() as output:
                 child = subprocess.run(
                     [sys.executable, "-I", "-B", "-c", _CHILD,
-                     str(Path(__file__).resolve().parents[1]), source["content_type"], json.dumps(selected)],
+                     str(Path(__file__).resolve().parents[1]), source["content_type"], json.dumps(selected),
+                     "shrink" if shrink else ""],
                     input=raw, stdout=output, stderr=subprocess.DEVNULL,
                     cwd="/", env={"PATH": os.defpath, "LANG": "C.UTF-8"},
                     timeout=30, check=False, **_privilege_options(),
@@ -198,7 +201,7 @@ def _jpeg(image):
     return {"width": image.width, "height": image.height, "data": base64.b64encode(data).decode("ascii")}
 
 
-def _worker(content_type, page_numbers):
+def _worker(content_type, page_numbers, shrink=False):
     """固定子进程入口；无路径、凭据或供应商配置。"""
     try:
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
@@ -227,12 +230,15 @@ def _worker(content_type, page_numbers):
                         width, height = page.get_size()
                         if not all(math.isfinite(n) and n > 0 for n in (width, height)):
                             raise OverflowError()
-                        pixels = math.ceil(width * DPI / 72) * math.ceil(height * DPI / 72)
+                        scale = DPI / 72
+                        if shrink:
+                            scale = min(scale, math.sqrt(MAX_PAGE_PIXELS / (width * height)) * 0.999)
+                        pixels = math.ceil(width * scale) * math.ceil(height * scale)
                         total_pixels += pixels
                         if (pixels > MAX_PAGE_PIXELS
                                 or total_pixels > MAX_TOTAL_PIXELS):
                             raise OverflowError()
-                        bitmap = page.render(scale=DPI / 72)
+                        bitmap = page.render(scale=scale)
                         try:
                             image = bitmap.to_pil()
                             rendered.append({"page_no": number, **_jpeg(image)})

@@ -6,14 +6,14 @@ import { uiError } from '../uiError'
 import { DocumentViewer } from './DocumentViewer'
 import { ReceiptForm } from './ReceiptForm'
 import { ShipmentForm } from './ShipmentForm'
-import { stockApi, type Company, type Customer, type DocDetail, type Holder, type Models, type Purpose } from './stock.api'
+import { stockApi, type Company, type Customer, type DocDetail, type Models, type Purpose, type Receipt, type Shipment } from './stock.api'
 
-/** again：这份单据开过单了，再开一批；出库的收货方照原来那张单。 */
-export type ReviewStart = { purpose: Purpose; documentId: string | null; again?: boolean; holder?: Holder }
+/** 照哪张单来：有效的单是再开一批，作废的单是重录。 */
+export type ReviewStart = { purpose: Purpose; documentId: string | null; from?: Receipt | Shipment }
 type Loaded = { doc: DocDetail | null; stock: Models; companies: Company[]; customers: Customer[] }
 
 export function Review({ start, onBack, onDone }: { start: ReviewStart; onBack: () => void; onDone: (id: string) => void }) {
-  const { purpose, documentId, again = false, holder } = start
+  const { purpose, documentId, from } = start
   const [data, setData] = useState<Loaded | null>(null), [error, setError] = useState(''), [attempt, setAttempt] = useState(0), [fileNo, setFileNo] = useState<number>()
   useEffect(() => {
     let live = true
@@ -30,7 +30,7 @@ export function Review({ start, onBack, onDone }: { start: ReviewStart; onBack: 
     <Button className="stock-back" variant="text" onClick={() => { if (confirmLeave()) onBack() }}>返回</Button>
     <h1 className="stock-title">{purpose === 'RECEIPT' ? '进货' : '出库'}{documentId ? '核对' : ''}</h1>
     {error ? <ErrorState message={error} onRetry={() => setAttempt(attempt + 1)} /> : !data ? <Loading label="正在读取…" />
-      : purpose === 'RECEIPT' ? <ReceiptForm doc={doc} again={again} stock={data.stock} viewer={viewer} onFocusPage={focusPage} onDone={saved => onDone(saved.receipt_id)} />
-        : <ShipmentForm doc={doc} again={again} holder={holder} stock={data.stock} companies={data.companies} customers={data.customers} viewer={viewer} onFocusPage={focusPage} onDone={saved => onDone(saved.shipment_id)} />}
+      : purpose === 'RECEIPT' ? <ReceiptForm doc={doc} from={from as Receipt | undefined} stock={data.stock} viewer={viewer} onFocusPage={focusPage} onDone={saved => onDone(saved.receipt_id)} />
+        : <ShipmentForm doc={doc} from={from as Shipment | undefined} stock={data.stock} companies={data.companies} customers={data.customers} viewer={viewer} onFocusPage={focusPage} onDone={saved => onDone(saved.shipment_id)} />}
   </>
 }

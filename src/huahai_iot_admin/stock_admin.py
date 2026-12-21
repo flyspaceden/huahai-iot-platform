@@ -82,6 +82,7 @@ Kind = Literal["BOX", "PROBE", "CAMERA", "PART"]
 Purpose = Literal["RECEIPT", "SHIPMENT"]
 After = Annotated[str | None, Query(max_length=20, pattern=r"^[A-Z0-9-]+$")]
 Limit = Annotated[int, Query(ge=1, le=500)]
+ContractNo = Annotated[str, Query(max_length=64)]
 
 
 class _Body(BaseModel):
@@ -248,9 +249,9 @@ _READS = {
     "stock_models": (),
     "stock_devices": ("jsonb",),
     "stock_device": ("text",),
-    "stock_receipts": ("text", "int"),
+    "stock_receipts": ("text", "int", "text"),
     "stock_receipt": ("uuid",),
-    "stock_shipments": ("text", "int"),
+    "stock_shipments": ("text", "int", "text"),
     "stock_shipment": ("uuid",),
     "stock_customers": (),
     "stock_documents": ("text",),
@@ -424,8 +425,8 @@ def install_stock_routes(
     # 进货单
     @app.get(f"{PREFIX}/receipts")
     def stock_receipts(request: Request, after: After = None, limit: Limit = 50,
-                       _principal=reader):
-        return success(request, rpc("stock_receipts", after, limit))
+                       contract_no: ContractNo = "", _principal=reader):
+        return success(request, rpc("stock_receipts", after, limit, contract_no.strip() or None))
 
     @app.get(f"{PREFIX}/receipts/{{receipt_id}}")
     def stock_receipt(request: Request, receipt_id: str, _principal=reader):
@@ -452,9 +453,8 @@ def install_stock_routes(
     # 出库单
     @app.get(f"{PREFIX}/shipments")
     def stock_shipments(request: Request, after: After = None, limit: Limit = 50,
-                        _principal=reader):
-        return success(request,
-                       rpc("stock_shipments", after, limit))
+                        contract_no: ContractNo = "", _principal=reader):
+        return success(request, rpc("stock_shipments", after, limit, contract_no.strip() or None))
 
     @app.get(f"{PREFIX}/shipments/{{shipment_id}}")
     def stock_shipment(request: Request, shipment_id: str, _principal=reader):

@@ -28,9 +28,9 @@ def _photo(size=(3000, 1500)):
     return "image/jpeg", buffer.getvalue()
 
 
-def _pdf(pages):
+def _pdf(pages, size=(300, 400)):
     buffer = io.BytesIO()
-    canvas = Canvas(buffer, pagesize=(300, 400))
+    canvas = Canvas(buffer, pagesize=size)
     for number in range(pages):
         canvas.drawString(10, 30, f"synthetic {number}")
         canvas.showPage()
@@ -123,6 +123,14 @@ def test_photo_and_pdf_pages_are_numbered_and_merged():
     assert recognized["unclear"] == ["lines.0.unit_price", "lines.1.unit_price", "lines.2.unit_price"]
     with Image.open(io.BytesIO(provider.images[0])) as image:
         assert image.size == (2000, 1000)
+
+
+def test_pdf_made_from_a_photo_is_shrunk_not_refused():
+    provider = _Provider(_page("盒子"))
+    assert _run(_Database(_pdf(1, (3024, 4032))), provider)[0] == "READY"
+    with Image.open(io.BytesIO(provider.images[0])) as image:
+        assert image.width / image.height == pytest.approx(0.75, abs=0.01)
+        assert 5_500_000 < image.width * image.height <= 6_000_000
 
 
 def test_partial_failure_marks_only_that_page_and_logs_no_content(caplog):
