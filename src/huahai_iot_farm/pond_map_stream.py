@@ -180,16 +180,21 @@ def _read(response, *, deadline=None, clock=None):
         if deadline is not None:
             _deadline(clock, deadline)
         if state.done:
-            return bytes(raw), state.envelope()
+            return bytes(raw), state.envelope(), state.metadata.get("model")
+
+
+def decode_bailian_sse_with_model(raw: bytes) -> tuple[dict, str | None]:
+    """同 decode_bailian_sse，另带出供应商回报的模型名；没报就是 None。"""
+    _require(type(raw) is bytes)
+    _require(len(raw) <= MAX_WIRE_BYTES, TOO_LARGE)
+    consumed, result, model = _read(io.BytesIO(raw))
+    _require(not raw[len(consumed):].strip(b"\r\n"))
+    return result, model
 
 
 def decode_bailian_sse(raw: bytes) -> dict:
     """重组一个index0 assistant；必须同时有stop和独立、完整的[DONE]事件。"""
-    _require(type(raw) is bytes)
-    _require(len(raw) <= MAX_WIRE_BYTES, TOO_LARGE)
-    consumed, result = _read(io.BytesIO(raw))
-    _require(not raw[len(consumed):].strip(b"\r\n"))
-    return result
+    return decode_bailian_sse_with_model(raw)[0]
 
 
 def read_bailian_sse(response, *, timeout, clock=time.monotonic) -> bytes:
@@ -204,5 +209,5 @@ def read_bailian_sse(response, *, timeout, clock=time.monotonic) -> bytes:
         raise ValueError(INVALID) from None
     deadline = _now(clock) + timeout
     _require(math.isfinite(deadline))
-    raw, _ = _read(response, deadline=deadline, clock=clock)
+    raw, _, _ = _read(response, deadline=deadline, clock=clock)
     return raw
