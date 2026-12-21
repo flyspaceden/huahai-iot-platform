@@ -149,6 +149,17 @@ type Customer = { customer_id: string; name: string; phone: string | null; organ
 - `stock.recognition_file(document_id uuid, lease_token uuid, file_no int)` → `bytea`。
 - `stock.recognition_finish(document_id uuid, lease_token uuid, outcome text /* READY | FAILED */, recognized jsonb, error_code text)` → `boolean`（租约不对返回 false）。
 
+### 开发中定下的细节
+
+- “原因”最多 200 字，合同编号最多 64 字。
+- 设备改动记录 `action`：`RECEIVE` 进货、`UPDATE` 改序列号、`SHIP` 出库、`VOID_SHIPMENT` 作废出库、`REPLACED` 被换下、`UNDO_REPLACED` 取消换下、`DAMAGE` 报损、`UNDO_DAMAGE` 撤销报损、`SCRAP` 报废、`UNDO_SCRAP` 撤销报废、`VOID_RECEIPT` 作废进货。新的在前。
+- 单号和列表按进货、出库日期算，不按录入时间。
+- 停用的型号只拦进货，不拦出库，剩下的存货还能出掉。
+- 作废进货单会让配件变负数时报 `STOCK_PART_SHORT`。
+- 客户关联公司后，收货方名称显示公司名；换新认“同一个收货方”时，关联到同一家公司的客户和这家公司算同一个。
+- 型号的“已出库”不含报废的。
+- 同一个 `file_no` 重传会替换原文件，单据版本号不变。
+
 ## 任务
 
 ### 任务 1：数据库（迁移 151）
