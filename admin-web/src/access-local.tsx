@@ -21,10 +21,12 @@ import PlatformSettingsPage from './platform/PlatformSettingsPage'
 import { createDemoPlatformSettingsTransport, setPlatformSettingsTransport } from './platform/platformSettings.api'
 import CropsPage from './crops/CropsPage'
 import { createDemoCropsTransport, setCropsTransport } from './crops/crops.api'
+import StockPage from './stock/StockPage'
+import { createDemoStockTransport, setStockTransport } from './stock/stock.api'
 import BillingPage from './billing/BillingPage'
 import { createDemoBillingTransport, setBillingTransport } from './billing/billing.api'
 
-// 仅本机开发样张：?mock=1&view=overview|organizations|roles|platform-settings|crops|billing。需 VITE_ADMIN_MODE=api 与 VITE_FARM_LOCAL_TEST=true，并只在本机地址启用。
+// 仅本机开发样张：?mock=1&view=overview|organizations|roles|platform-settings|crops|billing|stock。需 VITE_ADMIN_MODE=api 与 VITE_FARM_LOCAL_TEST=true，并只在本机地址启用。
 // 与 App 相同，people-management.css / asset-workspace.css 由外壳静态带入。
 const params = new URLSearchParams(window.location.search)
 const enabled = farmLocalEnabled() && params.has('mock')
@@ -37,6 +39,8 @@ if (enabled) setPlatformSettingsTransport(createDemoPlatformSettingsTransport())
 if (enabled) setCropsTransport(createDemoCropsTransport())
 // AI 用量与成本样张：内存里的演示用量与模型价格（与演示模式同一实现）
 if (enabled) setBillingTransport(createDemoBillingTransport())
+// 进出库样张：内存里的演示型号、设备和单据（与演示模式同一实现）
+if (enabled) setStockTransport(createDemoStockTransport())
 const view = params.get('view') ?? 'overview'
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -49,6 +53,8 @@ createRoot(document.getElementById('root')!).render(
         ? <LocalShell page="crops" title="作物管理"><CropsPage /></LocalShell>
       : view === 'billing'
         ? <LocalShell page="billing" title="AI 用量与成本"><BillingPage companyNames={new Map()} /></LocalShell>
+      : view === 'stock'
+        ? <LocalShell page="stock" title="进出库"><StockPage /></LocalShell>
       : view === 'organizations'
         ? <LocalShell page="organizations" title="公司"><OrganizationsSample /></LocalShell>
         : <LocalShell page="overview" title="运营总览"><OverviewPage data={overviewSnapshot} hasStation={!params.has('empty')} canCreateStation onPage={() => {}} onDetail={() => {}} /></LocalShell>}

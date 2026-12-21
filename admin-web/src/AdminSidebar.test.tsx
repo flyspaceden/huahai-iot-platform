@@ -63,7 +63,7 @@ describe('五种账号的菜单', () => {
   })
   it('平台人员：“基地与设备”之后是“平台运维”三页', () => {
     render(<AdminSidebar page="overview" platformAdmin />)
-    expect(menu()['基地与设备']).toEqual(['基地', '设备'])
+    expect(menu()['基地与设备']).toEqual(['基地', '设备', '进出库'])
     expect(menu()['平台运维']).toEqual(['探头型号', '程序版本', '接入排查'])
   })
 })
@@ -249,6 +249,11 @@ describe('链接与旧地址', () => {
 
   it('平台运维三页按地址只给平台人员', () => {
     for (const page of ['probe-models', 'app-versions', 'access-check'] as const) expect([adminPageAllowed(page, undefined, true), adminPageAllowed(page, undefined, false)]).toEqual([true, false])
+  })
+
+  it('进出库排在“设备”后面，只给平台超级管理员', () => {
+    expect(adminNavGroups.find(group => group.group === '基地与设备')!.entries.map(([key]) => key)).toEqual(['stations', 'devices', 'stock'])
+    expect([adminPageAllowed('stock', undefined, true), adminPageAllowed('stock', undefined, false)]).toEqual([true, false])
   })
 
   it('首页组里有基地大屏外链（有大屏权限时）', () => {

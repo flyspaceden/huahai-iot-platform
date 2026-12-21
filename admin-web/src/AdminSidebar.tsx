@@ -5,7 +5,7 @@ import { PermissionContext } from './PermissionContext'
 import { operationAllowed, type FunctionAccess } from './functionPermissions'
 import './AdminSidebar.css'
 
-export type AdminPage = 'roles' | 'platform-settings' | 'insurers' | 'crops' | 'billing' | 'people' | 'company-settings' | 'ai-membership' | 'ponds' | 'devices' | 'device' | 'add-box' | 'add-probe' | 'add-weather' | 'probe-models' | 'app-versions' | 'access-check' | 'farm' | 'alerts' | 'alert-settings' | 'overview' | 'organizations' | 'stations' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
+export type AdminPage = 'roles' | 'platform-settings' | 'insurers' | 'crops' | 'billing' | 'people' | 'company-settings' | 'ai-membership' | 'ponds' | 'devices' | 'stock' | 'device' | 'add-box' | 'add-probe' | 'add-weather' | 'probe-models' | 'app-versions' | 'access-check' | 'farm' | 'alerts' | 'alert-settings' | 'overview' | 'organizations' | 'stations' | 'inspections' | 'telemetry' | 'ingress' | 'security' | 'corrections' | 'protocol' | 'health' | 'recovery' | 'approvals' | 'advice' | 'audit'
 
 export type NavIcon = 'home' | 'farm' | 'bell' | 'device' | 'tool' | 'review' | 'data' | 'people' | 'system'
 export type AdminNavGroup = { group: string; icon: NavIcon; entries: Array<[AdminPage, string]> }
@@ -13,7 +13,7 @@ export const adminNavGroups: AdminNavGroup[] = [
   { group: '首页', icon: 'home', entries: [['overview', '运营总览']] },
   { group: '养殖生产', icon: 'farm', entries: [['ponds', '塘总览'], ['farm', '更多农事功能'], ['inspections', '检测档案']] },
   { group: '预警', icon: 'bell', entries: [['alerts', '预警列表'], ['alert-settings', '提醒设置']] },
-  { group: '基地与设备', icon: 'device', entries: [['stations', '基地'], ['devices', '设备']] },
+  { group: '基地与设备', icon: 'device', entries: [['stations', '基地'], ['devices', '设备'], ['stock', '进出库']] },
   { group: '平台运维', icon: 'tool', entries: [['probe-models', '探头型号'], ['app-versions', '程序版本'], ['access-check', '接入排查']] },
   { group: '审核', icon: 'review', entries: [['approvals', '待审批'], ['advice', '建议审核']] },
   { group: '数据', icon: 'data', entries: [['telemetry', '实时与历史遥测'], ['corrections', '遥测更正申请'], ['ingress', '接入消息与拒绝'], ['protocol', '协议指标与变更']] },
@@ -30,8 +30,8 @@ const pageReadPaths: Partial<Record<AdminPage, string>> = {
 }
 /** 农事侧页面（按公司读取，需公司成员身份）：只看是否允许进入后台，具体功能由业务服务按公司权限判断。 */
 export const farmSidePages: readonly AdminPage[] = ['farm', 'ponds', 'devices', 'device', 'people', 'company-settings', 'ai-membership', 'alerts', 'alert-settings']
-/** 只给平台超级管理员的页面（设计稿 §6.6、§7.2）：公司、保险公司、作物管理、AI 用量与成本、职责设置、平台开关、平台运维三页。 */
-export const platformOnlyPages: readonly AdminPage[] = ['organizations', 'insurers', 'crops', 'billing', 'roles', 'platform-settings', 'probe-models', 'app-versions', 'access-check']
+/** 只给平台超级管理员的页面（设计稿 §6.6、§7.2）：公司、保险公司、作物管理、AI 用量与成本、职责设置、平台开关、进出库、平台运维三页。 */
+export const platformOnlyPages: readonly AdminPage[] = ['organizations', 'insurers', 'crops', 'billing', 'roles', 'platform-settings', 'stock', 'probe-models', 'app-versions', 'access-check']
 /**
  * platformAdmin：当前账号是平台超级管理员。platformOnlyPages 只看这一条。
  * 系统审计按平台专属权限（audit:*）显示。

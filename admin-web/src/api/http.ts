@@ -68,7 +68,7 @@ async function rawRequestPage<T>(path: string, init: RequestInit, context: Sessi
     if ([403,404].includes(response.status) && !missingPondDocuments && (path.startsWith('/screens') || path.includes('/screen-'))) window.dispatchEvent(new Event('huahai-screen-access-ended'))
     if (response.status === 401 && (!path.startsWith('/auth/') || ['/auth/session/bootstrap','/auth/refresh','/auth/phone/change'].includes(path))) window.dispatchEvent(new Event('huahai-admin-session-ended'))
     const reason = payload?.error?.reason_code ?? ''
-    throw new AdminRequestError(/^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : `ADMIN_HTTP_${response.status}`, payload?.trace_id, requestPrefix !== prefix || /\/(function-permissions|permission-owners|function-users|super-admins|role-definitions|insurers|crops|billing|device-platform)(\/|$)/.test(path) || ['/organizations/open', '/auth/password/set'].includes(path) ? payload?.error?.message : undefined, response.status)
+    throw new AdminRequestError(/^[A-Z][A-Z0-9_]{2,63}$/.test(reason) ? reason : `ADMIN_HTTP_${response.status}`, payload?.trace_id, requestPrefix !== prefix || /\/(function-permissions|permission-owners|function-users|super-admins|role-definitions|insurers|crops|billing|stock|device-platform)(\/|$)/.test(path) || ['/organizations/open', '/auth/password/set'].includes(path) ? payload?.error?.message : undefined, response.status)
   }
   if (path.startsWith('/auth/') && payload.data && typeof payload.data === 'object' && 'csrf_token' in payload.data && typeof payload.data.csrf_token === 'string') csrfToken = payload.data.csrf_token
   if ((['/auth/login','/auth/mfa/verify','/auth/mfa/recovery/verify','/auth/sms/verify','/auth/phone-onboarding/complete'].includes(path) || (/^\/auth\/qr\/challenges\/[^/]+$/.test(path) && (payload.data as { status?: string } | undefined)?.status === 'AUTHENTICATED')) && payload.data && typeof payload.data === 'object' && 'user' in payload.data && 'csrf_token' in payload.data && typeof BroadcastChannel !== 'undefined') {
@@ -118,8 +118,8 @@ export async function requestFarmBlob(path: string, grant: string, signal?: Abor
 }
 
 const screenUuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-/** 大屏取文件字节（塘口资料原件、地块相机照片）共用：不跟跳转，403 结束大屏访问，404 只算这一份看不了。 */
-function requestScreenBlob(path: string, accept: string, text: { network: string; unavailable: string }, signal?: AbortSignal): Promise<{ blob: Blob; headers: Headers }> {
+/** 取文件字节（塘口资料原件、地块相机照片、进出库单据）共用：不跟跳转，404 只算这一份看不了；screen：403 结束大屏访问。 */
+function requestBlob(path: string, accept: string, text: { network: string; unavailable: string }, signal?: AbortSignal, screen = true): Promise<{ blob: Blob; headers: Headers }> {
   const epoch = sessionCoordinator.epoch
   return readQueue.run(() => sessionCoordinator.runShared(async context => {
     if (!sessionCoordinator.isCurrent(epoch)) throw new SessionEpochChangedError()
@@ -133,7 +133,7 @@ function requestScreenBlob(path: string, accept: string, text: { network: string
       const payload = await response.json().catch(() => ({})) as Envelope<unknown>
       context.assertCurrent(); signal?.throwIfAborted()
       if (response.status === 401) window.dispatchEvent(new Event('huahai-admin-session-ended'))
-      if (response.status === 403) window.dispatchEvent(new Event('huahai-screen-access-ended'))
+      if (screen && response.status === 403) window.dispatchEvent(new Event('huahai-screen-access-ended'))
       throw new AdminRequestError(payload.error?.reason_code ?? `ADMIN_HTTP_${response.status}`, payload.trace_id, payload.error?.message ?? text.unavailable, response.status)
     }
     const blob = await response.blob()
@@ -144,13 +144,19 @@ function requestScreenBlob(path: string, accept: string, text: { network: string
 
 export async function requestScreenDocumentBlob(path: string, signal?: AbortSignal): Promise<{ blob: Blob; headers: Headers }> {
   if (!new RegExp('^/screens/' + screenUuid + '/ponds/' + screenUuid + '/documents/' + screenUuid + '/versions/[1-9][0-9]*/original$').test(path)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件路径不属于当前塘口资料。')
-  return requestScreenBlob(path, 'image/jpeg, image/png, application/pdf', { network: '原件读取失败，请重试。', unavailable: '当前塘口资料暂不可访问，请重新读取。' }, signal)
+  return requestBlob(path, 'image/jpeg, image/png, application/pdf', { network: '原件读取失败，请重试。', unavailable: '当前塘口资料暂不可访问，请重新读取。' }, signal)
 }
 
 /** 公司大屏取一张地块相机照片（原图或缩略图）。 */
 export async function requestScreenCameraBlob(path: string, signal?: AbortSignal): Promise<{ blob: Blob; headers: Headers }> {
   if (!new RegExp('^/screens/' + screenUuid + '/ponds/' + screenUuid + '/camera-assets/' + screenUuid + '$').test(path)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '照片路径不属于当前地块。')
-  return requestScreenBlob(path, 'image/jpeg', { network: '照片读取失败，请重试。', unavailable: '这张照片暂不可访问，请重新读取。' }, signal)
+  return requestBlob(path, 'image/jpeg', { network: '照片读取失败，请重试。', unavailable: '这张照片暂不可访问，请重新读取。' }, signal)
+}
+
+/** 平台“进出库”取一份单据的一个文件（照片或 PDF）。 */
+export async function requestStockDocumentBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  if (!new RegExp('^/stock/documents/' + screenUuid + '/files/[1-9][0-9]?$').test(path)) throw new AdminRequestError('MEDIA_ACCESS_INVALID', undefined, '文件路径不属于进出库单据。')
+  return (await requestBlob(path, 'image/jpeg, image/png, application/pdf', { network: '原件读取失败，请重试。', unavailable: '这份原件暂时看不了，请重新读取。' }, signal, false)).blob
 }
 
 function pagePath(path: string, cursor: string | null): string {
