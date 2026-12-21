@@ -290,3 +290,27 @@ def test_runtime_source_has_no_hmac_or_dataclass_imports():
     }
     assert "hmac" not in imported
     assert "dataclasses" not in imported
+
+
+def test_camera_ptz_desired_parsed():
+    from huahai_iot.camera_ptz_control import PtzRequest, signed_message
+
+    request = PtzRequest(
+        request_id="7d4f2a1e-3b6c-4d8e-9f01-23456789abcd", camera_no=1, preset_no=3,
+        action="GOTO", direction=None, step=None, expires_at_ms=1800000060000,
+    )
+    raw = signed_message(request=request, node=NODE, epoch=EPOCH, nonce=NONCE, seq=SEQ, key=KEY)
+    desired = runtime.parse_desired_message(raw, expected_node=NODE)
+    assert set(desired) == {"camera_ptz", "payload"}
+    assert desired["payload"] == request.payload()
+    envelope = desired["camera_ptz"]
+    assert envelope.kind == "CAMERA_PTZ"
+    verified(envelope, expected_kind="CAMERA_PTZ", payload=desired["payload"])
+    # kind 和 schema 对不上一律拒
+    body = json.loads(raw)
+    for schema in ("HH-DIAGNOSTIC-DESIRED-v1", "HH-ADDRESS-DESIRED-v1"):
+        with pytest.raises(runtime.ControlRuntimeError):
+            runtime.parse_desired_message(json.dumps({**body, "schema": schema}).encode(), expected_node=NODE)
+    read = signed(kind="DIAGNOSTIC_READ", payload=request.payload()).to_mapping()
+    with pytest.raises(runtime.ControlRuntimeError):
+        runtime.parse_desired_message(json.dumps({**body, "envelope": read}).encode(), expected_node=NODE)

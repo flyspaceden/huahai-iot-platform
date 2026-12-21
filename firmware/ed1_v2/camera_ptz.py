@@ -88,6 +88,90 @@ def parse_request(payload):
     return body
 
 
+def accept(payload, now_ms):
+    """主程序验完签名后调用：查 payload 和有效期（now < expires_at <= now + 120 秒）。"""
+    body = parse_request(payload)
+    if not now_ms < body["expires_at_ms"] <= now_ms + 120000:
+        raise CameraError("CAMERA_PTZ_EXPIRED")
+    return body
+
+
+def _code_ok(code):
+    allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+    return type(code) is str and 1 <= len(code) <= 64 and all(c in allowed for c in code)
+
+
+def handle(app, envelope, payload, verify, utc_ms, encode):
+    """主程序收到 CAMERA_PTZ 指令（调度器有 camera_ptz 才会进来）。
+
+    验证照主程序的 _handle_diagnostic：时钟可信、seq >= 下限、验签、payload、有效期，
+    任何一步不过只记 app.last_error、不回报。通过后记序号，再交给相机模块；
+    结果（相机模块的 report 或当场的失败码）只回报一次，encode 后放进 diagnostic 待发队列。
+    相机模块抛错（如板子时间坏了 CAMERA_CLOCK_INVALID）也回 FAILED，不打断主循环。
+    """
+    try:
+        if not app.clock_trusted:
+            raise CameraError("CLOCK_UNVERIFIED")
+        floor = app._command_floor()
+        if envelope.seq < floor:
+            raise CameraError("CAMERA_PTZ_SEQUENCE_REPLAY")
+        verify(
+            envelope,
+            app.control_key,
+            app.node_id,
+            app.control_epoch,
+            app.boot_nonce,
+            floor,
+            "CAMERA_PTZ",
+            payload,
+        )
+        request = accept(payload, utc_ms(app.clock))
+        # 序号记录按“试读”记：/ed1/state/control-sequence 两个程序槽共用，2.3.0-ed2 只认四种 kind，
+        # 写 CAMERA_PTZ 会让退回旧槽开机报 CONTROL_SEQUENCE_STATE_INVALID；试读的下限同为 seq+1。
+        if not app._sequence_accept(envelope, "DIAGNOSTIC_READ", envelope.payload_sha256):
+            raise CameraError("COMMAND_SEQUENCE_REJECTED")
+    except Exception as error:
+        app.last_error = getattr(error, "reason_code", None) or "CAMERA_PTZ_REJECTED"
+        return
+    sent = []
+
+    def report(status, code, pan, tilt, zoom):
+        if sent:
+            return
+        sent.append(1)
+        if status != "OK":
+            status = "FAILED"
+            if not _code_ok(code):
+                code = "CAMERA_INTERNAL_ERROR"
+        app._diagnostic_results.append(
+            encode(
+                {
+                    "schema": "HH-CAMERA-PTZ-RESULT-v1",
+                    "node": app.node_id,
+                    "epoch": envelope.epoch,
+                    "nonce": envelope.nonce,
+                    "boot_id": app.boot_id,
+                    "seq": envelope.seq,
+                    "request_id": request["request_id"],
+                    "payload_sha256": envelope.payload_sha256,
+                    "status": status,
+                    "error_code": None if status == "OK" else code,
+                    "pan_deg": pan,
+                    "tilt_deg": tilt,
+                    "zoom": zoom,
+                    "observed_at_ms": utc_ms(app.clock),
+                }
+            )
+        )
+
+    try:
+        code = app.scheduler.camera_ptz(request, report)
+    except Exception as error:
+        code = getattr(error, "reason_code", None) or "CAMERA_INTERNAL_ERROR"
+    if code is not None:
+        report("FAILED", code, None, None, None)
+
+
 def _clamp(value, low, high):
     return low if value < low else high if value > high else value
 
