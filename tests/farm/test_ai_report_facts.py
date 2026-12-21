@@ -172,6 +172,8 @@ class Store:
         return "TRUE", []
 
     def one(self, sql, params=()):
+        if "farm.soil_nutrient_entries" in sql:  # 没有直接填写的化验值（真库用例另有）
+            return None
         assert "ai_report_context" in sql
         return {"value": self.context}
 

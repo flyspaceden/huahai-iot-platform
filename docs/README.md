@@ -141,3 +141,6 @@
 - [后台调果园球机开发计划（盒子程序 2.4.0-ed2）](plans/ORCHARD_CAMERA_PTZ_BOX_PLAN_20261221.md)：ED2 盒子收 `CAMERA_PTZ` 指令、转动/挪一步/存预置位、拍预览上传、回报结果、hello 声明 `camera_ptz_v1`，顺带每 10 分钟取拍照计划、hello 带 WiFi 名称（hex），共 6 个任务；本机完成，未发布。发布和回退见 `DEPLOYMENT.md` 第 31 章
 - [后台调果园球机验收记录（盒子程序 2.4.0-ed2）](plans/ORCHARD_CAMERA_PTZ_BOX_ACCEPTANCE_20261221.md)：主机测试结果、候选包体积（ED1 余量只剩约 200 字节）、Task 1 实测常量和现场项（待现场）、后续事项
 - [果园摄像头 4 处小改开发计划](plans/ORCHARD_CAMERA_SMALL_FIXES_PLAN_20261221.md)：拍照钟点不再限每天 12 轮、盒子报失败马上显示“没拍到”、有新照片不算掉线、大屏“摄像头”按钮挪到第 2 个、盒子页显示盒子上报的 WiFi 名称（迁移 150，共 4 个任务）；本机完成，未上线。上线和回退见 `DEPLOYMENT.md` 第 32 章
+- [直接填写土壤化验值设计稿](plans/MANUAL_SOIL_NUTRIENTS_DESIGN_20261221.md)：没有化验单原件时，在后台和小程序直接填地块的氮磷钾，与上传的化验单按采样日期取最新（迁移 152，L2）。2026-12-21 用户已批准，本机完成、未上线；补充 `INSURER_SOIL_NUTRIENTS_PHASE3_PLAN_20261205.md`，不替代
+- [直接填写土壤化验值开发计划](plans/MANUAL_SOIL_NUTRIENTS_PLAN_20261221.md)：迁移 152、登记接口、取数合并、报告文字、后台抽屉、小程序填写页
+- [直接填写土壤化验值本机验收记录](plans/MANUAL_SOIL_NUTRIENTS_ACCEPTANCE_20261221.md)：主流程、自动测试、审查结果和没做的部分；上线见 DEPLOYMENT 第 33 章

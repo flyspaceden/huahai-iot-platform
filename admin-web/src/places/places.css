@@ -89,6 +89,19 @@
 .places-groups > li > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .places-groups form { display: grid; flex: 1; gap: var(--sp-8); min-width: 0; }
 .places-groups form > div:last-child { display: flex; justify-content: flex-end; gap: var(--sp-8); }
+.places-soil-form__foot { display: flex; justify-content: flex-end; gap: var(--sp-8); }
+.places-soil-form { margin-bottom: var(--sp-24); }
+.places-entries > li { padding: var(--sp-12) var(--sp-16); border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.places-entries > li:first-child { border-top: 0; }
+.places-entries > li.is-editing { background: var(--accent-weak); }
+.places-entries > li.is-stopped { background: var(--surface-sunken); color: var(--muted); }
+.places-entries p { margin: 0; }
+.places-entry { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); min-height: var(--control-sm); }
+.places-entry__values { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-16); min-width: 0; }
+.places-entry__actions { display: flex; flex: 0 0 auto; gap: var(--sp-4); }
+.places-entries .places-soil summary { font-size: var(--fs-13); font-weight: var(--fw-regular); }
+.places-entries .places-soil ol { display: grid; gap: var(--sp-8); margin: 0; padding: 0; list-style: none; font-size: var(--fs-13); }
+.places-entries .places-soil ol > li { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-12); }
 .places-add-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--sp-8); }
 
 @media (max-width: 640px) {

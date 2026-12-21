@@ -16,7 +16,7 @@ from huahai_iot_admin import screen_ponds
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "farm"))
 
 from field_scene import make_field, soil_probe  # noqa: E402
-from people_scene import data, new_phone, owner, scene, standard_people  # noqa: E402,F401
+from people_scene import command, data, new_phone, owner, scene, standard_people  # noqa: E402,F401
 from soil_lab_scene import R, soil_lab  # noqa: E402
 from test_screen_accounts_postgres import (  # noqa: E402,F401
     ADMIN,
@@ -216,6 +216,25 @@ def test_screen_account_catalog_and_field_snapshot(scene, admin_app):  # noqa: F
         series = pc.get(base + f"/ponds/{other_base}/series", params={
             **window, "gateway_id": str(uuid4()), "point_id": str(uuid4()), "channel_id": "c1", "metric_code": 41301})
         assert series.status_code == 404, series.text
+
+
+def test_directly_filled_soil_values_show_without_a_document(scene, admin_app):  # noqa: F811
+    """直接填写的化验值：大屏地块画面照常显示，没有原件编号和版本；修改记录不出现。"""
+    s = scene
+    standard_people(s)
+    publish_revision(s.ids.east, s.ids.west)
+    field = make_field(s, name="示例地块1号")
+    data(s.client("超管").post(s.path(f"/units/{field}/soil-nutrient-entries"), json=command(
+        sampled_on="2026-12-18", n_value="96", p_value="18.50", k_value=None, institution="示例检测中心")))
+    with screen_pc(s, admin_app) as pc:
+        got = data(snap(pc, s, field))
+        nutrients = got["nutrients"]
+        assert (nutrients["available"], nutrients["sampled_on"]) == (True, "2026-12-18")
+        assert nutrients["document_id"] is None and nutrients["version"] is None
+        assert [i["value_text"] for i in nutrients["items"]] == ["96", "18.5", None]
+        assert "history" not in nutrients
+        [row] = [f for f in got["base_fields"] if f["unit_id"] == field]
+        assert row["N"] == {"value_text": "96", "grade_short": "中等"} and row["K"] is None
 
 
 def test_member_with_one_field_sees_only_it(scene, admin_app):  # noqa: F811
