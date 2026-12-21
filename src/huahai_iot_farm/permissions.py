@@ -416,6 +416,10 @@ def route_permission(path, method):
                 # 地块土壤化验（只读）：lab.read 是派生共享阅读码，不在有效权限集合里，
                 # 由 soil_nutrient_reads.read 在业务事务内用 quality_reports.require_any 判
                 return None
+            if p[2] == "soil-nutrient-entries":
+                # 直接填写的土壤化验值：读同上，在业务事务内判；填、改要“上传检测资料”，
+                # 地块的管理范围在 soil_nutrient_entries 里再核
+                return "lab.edit" if write else None
             if suffix == "water-analysis":
                 # AI 水质分析（只读）：按“看读数”，塘可见性在业务事务内由 tx.resource 再核
                 return None if write else "iot.telemetry.read"

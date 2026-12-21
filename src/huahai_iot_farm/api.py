@@ -63,6 +63,7 @@ from . import (
     photo_dates,
     phone_binding,
     planting_records,
+    soil_nutrient_entries,
     pond_board,
     production,
     structure_move,
@@ -786,6 +787,27 @@ request_id=%s AND user_id=%s AND status='PENDING' AND version=%s RETURNING *""",
         from . import soil_nutrient_reads
 
         return run(request, organization_id, lambda tx: soil_nutrient_reads.read(tx, unit_id))
+
+    # 直接填写的土壤化验值：看（检测资料共享阅读）、填、改 / 停用 / 恢复（lab.edit）
+    @router.get(ORG_PATH + "/units/{unit_id}/soil-nutrient-entries")
+    def unit_soil_entries(request: Request, organization_id: UUID, unit_id: UUID):
+        return run(request, organization_id, lambda tx: soil_nutrient_entries.listing(tx, unit_id))
+
+    @router.post(ORG_PATH + "/units/{unit_id}/soil-nutrient-entries")
+    def unit_soil_entry_create(
+        request: Request, organization_id: UUID, unit_id: UUID, body: soil_nutrient_entries.EntryCreate
+    ):
+        return run(request, organization_id, lambda tx: soil_nutrient_entries.create(tx, unit_id, body), True)
+
+    @router.patch(ORG_PATH + "/units/{unit_id}/soil-nutrient-entries/{entry_id}")
+    def unit_soil_entry_update(
+        request: Request, organization_id: UUID, unit_id: UUID, entry_id: UUID,
+        body: soil_nutrient_entries.EntryUpdate,
+    ):
+        return run(
+            request, organization_id,
+            lambda tx: soil_nutrient_entries.update(tx, unit_id, entry_id, body), True,
+        )
 
     @router.get(ORG_PATH + "/crops")
     def field_crop_options(request: Request, organization_id: UUID):
