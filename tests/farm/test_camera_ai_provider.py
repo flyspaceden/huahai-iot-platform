@@ -74,6 +74,16 @@ def test_model_must_be_listed():
             p.settings_from_env(_env(**{name: "gpt-4o"}))
 
 
+def test_unpriced_model_is_never_sent(tmp_path):
+    """白名单里有、但没配单价的模型：先花钱再算不出成本，所以不许发出去。"""
+    started, sent = [], []
+    provider = _provider(tmp_path, lambda *a: sent.append(a))
+    with pytest.raises(p.CameraAiError) as caught:
+        provider.look(model="qwen4-max", prompt="x", image=b"a", on_attempt_started=lambda: started.append(1))
+    assert (caught.value.code, caught.value.attempt_started) == ("CAMERA_AI_MODEL_INVALID", False)
+    assert started == [] and sent == []
+
+
 def test_error_code_prefix(tmp_path):
     def timeout(*_args):
         raise PondMapProviderError("POND_MAP_PROVIDER_TIMEOUT", attempt_started=True)

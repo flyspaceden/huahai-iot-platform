@@ -100,6 +100,9 @@ class CameraAiProvider:
         self, *, model: str, prompt: str, image: bytes, on_attempt_started: Callable[[], None]
     ) -> ProviderReply:
         """image 是缩好的 JPEG。收费拒绝（BillingDenied）和回调抛的错都原样抛出。"""
+        if model not in self.settings.prices:
+            # 没有单价就估不出成本，不能先把钱花出去。
+            raise CameraAiError("CAMERA_AI_MODEL_INVALID", False)
         try:
             reply = self._provider.recognize(
                 model=model, prompt=prompt, images=[image], on_attempt_started=on_attempt_started
