@@ -5442,7 +5442,9 @@ nginx -T 2>/dev/null | grep -n 'Content-Security-Policy'
 
 已知：`sql/ops/delete_insurer_test_data.sql` 还不会删这两张新表。开过总开关的测试保险公司用它删会被外键挡住，要先删 `farm.insurer_camera_access_events`、`farm.insurer_camera_access` 里这家的行（只追加的修改记录要不要删，删之前问用户）。
 
-## 30. 后台调果园球机（迁移 149，本机已验收，未上线）
+## 30. 后台调果园球机（迁移 149，2026-12-21 已上线）
+
+**2026-12-21 已按本章上线**（PR #42，main `bf67c842`）：迁移 149、两层 nginx、后端和网页。下发开关 `HUAI_CAMERA_PTZ_ENABLED` 关着；盒子程序 2.4.0-ed2 和打开开关见第 31 章。
 
 有权登记相机的人在基地页的摄像头里点“调整”，能让球机转到某个预置位、上下左右挪一步、拉近拉远，看预览图，满意了“存为预置位”。存好后视角加一个版本，照片历史里在新版本第一张前标“方向调整”。含迁移、新的设备指令和数据库授权，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章（第 20 章也有同一份）定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
 设计 `docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_DESIGN_20261220.md`，计划 `docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_PLAN_20261220.md`，本机验收 `docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_ACCEPTANCE_20261220.md`。
@@ -5658,6 +5660,74 @@ curl -s -w ' %{http_code}\n' -X PUT "$D/camera-previews/$U/content"       # 401 
 
    回退脚本是单个事务、可重复执行，执行账号要能绕过行级安全（`huahai_owner` 可以，见第 25 章）；被拒绝时什么都没删。没有打印“回退执行完成”就停。
 
+## 31. 盒子程序 2.4.0-ed2：调球机、每 10 分钟取拍照计划、hello 带 WiFi 名称（未发布）
+
+ED2 盒子认平台的调球机指令（`CAMERA_PTZ`）：转到预置位、挪一步、存预置位、结束，拍预览图上传，回报结果，hello 里声明 `capabilities.camera_ptz_v1`，后台基地页摄像头里的“调整”才能用。同一版顺带：盒子每 10 分钟取一次拍照计划（原 6 小时）；hello 带 `capabilities.wifi_ssid_hex`（盒子现在连的 WiFi 名称的 UTF-8 hex，只名称、不带密码，第 32 章的盒子页显示它）。远程给盒子装程序、打开下发开关都要**用户当次批准**。
+计划 `docs/plans/ORCHARD_CAMERA_PTZ_BOX_PLAN_20261221.md`，本机验收 `docs/plans/ORCHARD_CAMERA_PTZ_BOX_ACCEPTANCE_20261221.md`；平台部分见第 30 章（2026-12-21 已上线）。
+
+**前提：** 第 30 章已上线（迁移 149、nginx、后端、网页）；下发服务 `huahai-config-dispatch` 要按 30.2 第 1–4 步换到新代码（开关先关着），盒子发的调球机回报才有人收。这一章**不改数据库、不改 nginx、不改平台代码**。
+
+**体积（候选包，常量还没实测时量的，见验收记录）：** ED2 整包 203,468 字节（上限 262,144）；`application.py` 压缩后 54,946（单文件上限 65,536，余 10,590）。**ED1 整包 130,865，上限 131,072，只余 207 字节**：`application.py`、`control_runtime.py` 两个型号共用，ED1 包也带它们，以后再改这两个文件，要先在别处腾出地方，否则 ED1 打不了包（`tests/test_ed1_v2_bundle.py` 会报出余量）。
+
+### 31.1 失败码
+
+盒子回报 `FAILED` 时的 `error_code`（计划“我替你定的”第 8 条，外加盒子自己出错的一个）：
+
+| 码 | 什么时候 | 后台面板显示 |
+|---|---|---|
+| `CAMERA_UNREACHABLE` | 连不上球机、超时，网口打不开 | 连不上球机，请检查网线和电源 |
+| `CAMERA_AUTH_FAILED` | 球机认证失败或已锁（不重试，防锁号） | 球机用户名或密码不对，请在盒子上重新设置 |
+| `PTZ_REJECTED` | 球机回 400、位置读不懂 | 球机没有执行这一步 |
+| `SNAPSHOT_FAILED` | 转好了没拍成预览（带位置），预览超过 512 KB 也算 | 球机转好了，但预览图没拍成 |
+| `UNKNOWN_CAMERA` | 盒子的相机清单里没有这个编号的球机 | 盒子上没有这台相机，请刷新 |
+| `RELAY_POWERED` | 球机走继电器供电 | 这台球机平时断电，暂不能在后台调整 |
+| `BUSY_ROUND` | 正在整点拍照、到点的轮次在等、或上一条调球机任务还没做完（含预览还在传） | 正在整点拍照，过几分钟再试 |
+| `CAMERA_INTERNAL_ERROR` | 盒子内部出错：时钟/纪元不对、意外异常等 | 后台没有单独文字，按认不出的码显示“球机没有执行这一步” |
+
+后台认不出的码一律显示“球机没有执行这一步”（`admin-web/src/fieldCameras/api.ts` 的 `ptzFailText`），不会把原始码露给用户；要看原码查 `farm.camera_ptz_commands` 的 `error_code`。给 `CAMERA_INTERNAL_ERROR` 加单独文字记在验收记录的后续事项里，这一章不改平台。
+
+### 31.2 发布步骤
+
+1. **实测常量先提交，再重打包。** Task 1 的现场实测（`firmware/ed2_checks/camera_ptz_probe.py`，Thonny 跑）得出的 `PAN_SCALE`、`TILT_SCALE`、`TILT_MIN`/`TILT_MAX`、`ZOOM_MODE`/`ZOOM_SCALE`/`ZOOM_MAX`、`PAN_SIGN`/`TILT_SIGN` 写进 `firmware/ed1_v2/camera_ptz.py`，单独一个提交（提交号记进验收记录），合并进 main 后，从那个提交重新打包（输出目录必须是新的，不进 git）：
+
+   ```bash
+   uv run python scripts/build_ed1_v2_bundle.py <候选目录> --version 2.4.0-ed2 --target-hardware ED2-V1 --vendor-firmware 0.1.1 --config-template config.v2.example.py
+   ```
+
+   记下打印的 `MANIFEST_SHA256` 和 `TOTAL_SIZE`。本章“体积”一段是常量提交前量的，常量只改数字，大小差几个字节。
+
+2. **登记前先在真 ED2 上跑过这一版**（照 22.4：登记后数据库退不回去，模拟盒子和自动测试不能代替）。用现场那台 ED2，用户在场：Thonny 把候选包 `apps/candidate/` 下的文件拷到盒子上一个单独的文件夹，逐个导入，没有加载失败；盒子上在用的 2.3.0-ed2 不动。不通过就不登记，回报。
+
+3. **登记**（命令见 `deploy/sensor-config/README.md`“按型号打包和登记”，用新 release 的代码运行）：
+   1. `prepare_sensor_app_artifact.py --bundle <候选目录> --review-evidence <审核记录> --output <私有目录>`；审核记录照实写，不把模拟写成实物验收；
+   2. `register_sensor_app_release.py register` 先不带 `--apply` 预检，核对版本 `2.4.0-ed2`、型号 `ED2-V1`、大小和指纹，再带 `--apply --confirm "<预检给出的确认文字>"`；
+   3. `register_gateway_install_bundle.py` 先预检，记下 `INSTALL_SHA256`，再带 `--apply --reviewed-install-sha256 … --review-evidence-sha256 …` 登记。ED2 出厂没有 `main.py`，不加 `--factory-main-sha256`。
+
+4. **经平台给现场盒子装 2.4.0-ed2**（**要用户当次批准**）：后台 设备 › 盒子页 › “升级程序”，看到 `2.3.0-ed2 → 2.4.0-ed2`，点“开始升级”。盒子自己下载、换到另一个程序槽试运行，试运行不过会自动退回 2.3.0-ed2。装好后看最新一条 hello：
+
+   ```bash
+   pgdb huahai_iot -Atc "SELECT received_at, capabilities->>'app_version', capabilities->'camera_ptz_v1', capabilities ? 'wifi_ssid_hex'
+     FROM iot.sensor_control_hello_events WHERE node_id = '<盒子节点名>' ORDER BY received_at DESC LIMIT 1"
+   # 期望：2.4.0-ed2 | true | t（4G 盒子或没配 WiFi 时第四列是 f）
+   ```
+
+   `camera_ptz_v1` 只在盒子上有相机设置文件（`/camera_settings.json`）时才写。装好后后台球机视角旁的“调整”不再是灰的（开关没开时点了会等到超时报失败，所以第 5 步紧跟着做）。
+
+5. **打开下发开关**（**要用户当次批准**）：先确认下发服务已按 30.2 第 1–4 步换到新代码（`systemctl show -p WorkingDirectory --value huahai-config-dispatch` 不是 `farm-20261215-ed2` 的目录）；还没换就先照 30.2 换好、开关关着跑一阵。然后照 30.2 第 5 步：`/etc/huahai-sensor-config/control.env` 改成 `HUAI_CAMERA_PTZ_ENABLED=true`（改前留 `.bak`），`systemctl restart huahai-config-dispatch`，`journalctl -u huahai-config-dispatch --since '-5 min' --no-pager` 没有 Traceback，再发一次设置确认配置下发照常。
+
+6. **现场验收**（用户在后台点，我看日志和数据库；结果补进验收记录）：
+   - 三个预置位各调一次：打开“调整”面板 → 左、右、上、下、拉近、拉远各一步 → “存为预置位”；照片历史里新版本第一张前出现“方向调整”；
+   - 量“按一次到看见预览”的秒数（转动后要等 `preset_wait_s`，再读位置、抓图、回报、传预览）；
+   - 左右方向对不对：点“左”画面应往左转；反了就改 `PAN_SIGN`（上下反了改 `TILT_SIGN`），回到第 1 步重新提交、打包、登记、发版（版本号往上加）；
+   - 调整期间看探头读数间隔有没有拉长；下一轮整点照片是新方向；
+   - **结果 OK 后预览还在传时，盒子对下一条指令回 `BUSY_ROUND`**（面板显示“正在整点拍照，过几分钟再试”），最长约 2 分钟：操作的人等预览出来再点下一步，不是故障；
+   - 盒子页“设置 › WiFi”显示 WiFi 名称（要第 32 章也已上线）；拍照计划改了以后 10 分钟内盒子按新钟点拍。
+
+7. **回退**：
+   1. 关开关：`control.env` 去掉 `HUAI_CAMERA_PTZ_ENABLED` 或改成 `false`，重启 `huahai-config-dispatch`（30.6 第 1 步）。
+   2. 经平台把盒子装回 2.3.0-ed2：盒子页“升级程序”里点“退回到 2.3.0-ed2”。旧程序能读新程序写的指令序号记录（调球机指令写序号时 kind 记成 `DIAGNOSTIC_READ`，计划“我替你定的”第 1 条），退回后开机不会报 `CONTROL_SEQUENCE_STATE_INVALID`。退回后 hello 不再有 `camera_ptz_v1`，“调整”变灰；盒子又变回每 6 小时取一次拍照计划，盒子页的 WiFi 名称也没了。
+   3. 已登记的 2.4.0-ed2 不删（登记记录退不回去，见 22.5）；修好后发更高的版本号。
+
 ## 32. 果园摄像头 4 处小改（迁移 150，本机完成，未上线）
 
 拍照钟点不再限每天 12 轮（0–23 点随便选）；盒子报了失败马上显示“没拍到”，有新照片就不算掉线；大屏“摄像头”按钮挪到第 2 个；盒子页“设置 › WiFi”显示盒子现在连的 WiFi 名称（只名称，平台不存密码）。含迁移，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章（第 20 章也有同一份）定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
@@ -5669,7 +5739,7 @@ curl -s -w ' %{http_code}\n' -X PUT "$D/camera-previews/$U/content"       # 401 
 
 - **不改 nginx**：没有新路径，盒子页、拍照计划、照片墙都走已有的路由；
 - **不换下发服务**（`huahai-config-dispatch`），不加开关，不改任何环境文件；
-- **不改盒子程序**。WiFi 名称要等盒子装上 **2.4.0-ed2** 才有（盒子程序另有计划和发布章节）；之前盒子页 WiFi 一行照旧只有“改”，不显示“未知”之类的字。
+- **不改盒子程序**。WiFi 名称要等盒子装上 **2.4.0-ed2** 才有（盒子程序另有计划，发布见第 31 章）；之前盒子页 WiFi 一行照旧只有“改”，不显示“未知”之类的字。
 
 **发布脚本不会执行迁移**：150 已在生产执行才能带 `--migrations-applied`，用户批准才能带 `--l2-approved`；没改 nginx，不带 `--nginx-done`。
 

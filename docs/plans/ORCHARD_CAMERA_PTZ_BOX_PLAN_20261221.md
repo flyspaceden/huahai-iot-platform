@@ -26,7 +26,7 @@
 5. **忙的规则**：正在整点拍照（`phase != IDLE`）收到指令 → 回 `BUSY_ROUND`；调球机任务进行中到了整点 → 这条任务做完再开始拍照；任务进行中暂停照片上传线，任务完再继续。
 6. **转动后等待**：去预置位和挪一步之后都等 `preset_wait_s`（相机设置里已有，2–30 秒），再读位置、抓图。
 7. **回报的位置**：水平、俯仰保留 1 位小数，变倍保留 2 位小数。
-8. **失败码对照**：连不上/超时 → `CAMERA_UNREACHABLE`；认证失败或已锁 → `CAMERA_AUTH_FAILED`；球机回 400 或位置读不懂 → `PTZ_REJECTED`；转好了没拍成预览 → `SNAPSHOT_FAILED`（带位置）；清单里没有这个编号的球机 → `UNKNOWN_CAMERA`；继电器供电 → `RELAY_POWERED`；正在拍照 → `BUSY_ROUND`。网口打不开也算 `CAMERA_UNREACHABLE`。
+8. **失败码对照**：连不上/超时 → `CAMERA_UNREACHABLE`；认证失败或已锁 → `CAMERA_AUTH_FAILED`；球机回 400 或位置读不懂 → `PTZ_REJECTED`；转好了没拍成预览 → `SNAPSHOT_FAILED`（带位置）；清单里没有这个编号的球机 → `UNKNOWN_CAMERA`；继电器供电 → `RELAY_POWERED`；正在拍照 → `BUSY_ROUND`。网口打不开也算 `CAMERA_UNREACHABLE`。盒子内部出错（时钟/纪元不对、意外异常）→ `CAMERA_INTERNAL_ERROR`（实现时补上，后台按认不出的码显示）。
 9. **排队时已过期**：轮到执行时已过 `expires_at`，不动球机、不回报（平台自己记过期）。
 
 ## Global Constraints

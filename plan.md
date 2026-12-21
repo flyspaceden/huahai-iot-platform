@@ -1427,7 +1427,8 @@ SQL163切换公司最高身份授权helper后遗漏历史契约兼容，严格�
 
 ## 2026-12-20 果园摄像头：后台调球机（平台部分）
 
-- [ ] 平台部分本机完成未上线（迁移 149、农事接口、下发服务、收图接预览图、后台调整面板，见[验收记录](docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_ACCEPTANCE_20261220.md)）；下一步：用户看过后决定是否推送和上线（`DEPLOYMENT.md` 第 30 章），再写盒子程序计划（实测俯仰、变倍单位，白名单加 `CAMERA_PTZ`，hello 声明 `camera_ptz_v1`）。
+- [x] 平台部分 2026-12-21 已上线（PR #42，main `bf67c842`；迁移 149、农事接口、收图接预览图、后台调整面板，见[验收记录](docs/plans/ORCHARD_CAMERA_PTZ_ADJUST_ACCEPTANCE_20261220.md)、`DEPLOYMENT.md` 第 30 章）；下发开关 `HUAI_CAMERA_PTZ_ENABLED` 关着。
+- [ ] 盒子程序 2.4.0-ed2 本机完成，未发布（[计划](docs/plans/ORCHARD_CAMERA_PTZ_BOX_PLAN_20261221.md)、[验收记录](docs/plans/ORCHARD_CAMERA_PTZ_BOX_ACCEPTANCE_20261221.md)）：收 `CAMERA_PTZ`、拍预览上传、回报结果、hello 声明 `camera_ptz_v1`，顺带每 10 分钟取拍照计划、hello 带 WiFi 名称。下一步：现场 Thonny 实测常量贴回并单独提交 → 重打包 → 真 ED2 上跑过 → 登记 → 经用户批准远程装、开开关 → 现场验收（`DEPLOYMENT.md` 第 31 章）。
 
 ## 2026-12-21 果园摄像头 4 处小改（平台和后台）
 

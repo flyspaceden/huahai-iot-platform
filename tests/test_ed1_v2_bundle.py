@@ -800,11 +800,19 @@ def test_camera_files_only_in_ed2_package(tmp_path):
     ed1, ed2 = _build_both(tmp_path)
     camera = CAMERA_FILES
     ed2_files = {item["path"]: item["size"] for item in ed2["manifest"]["files"]}
-    assert camera <= set(ed2_files) and sum(ed2_files.values()) <= 262144
-    assert all(size <= 65536 for size in ed2_files.values())
+    assert camera <= set(ed2_files)
+    # 体积上限：单文件压缩后 ≤64KB，ED2 整包 ≤256KB，ED1 整包 ≤128KB；打印余量方便发版时记录
     ed1_files = {item["path"]: item["size"] for item in ed1["manifest"]["files"]}
     assert not [path for path in ed1_files if path.startswith("camera_")]
-    assert sum(ed1_files.values()) <= 131072
+    app_room = 65536 - ed2_files["application.py"]
+    ed2_room = 262144 - sum(ed2_files.values())
+    ed1_room = 131072 - sum(ed1_files.values())
+    print("SIZE_HEADROOM application.py", app_room, "ED2", ed2_room, "ED1", ed1_room)
+    assert app_room >= 0, "application.py 压缩后超过 64KB"
+    assert all(size <= 65536 for size in ed2_files.values())
+    assert ed2_room >= 0, "ED2 整包超过 256KB"
+    # application.py、control_runtime.py 两个型号共用，ED1 余量已经很小，改它们要先腾地方
+    assert ed1_room >= 0, "ED1 整包超过 128KB，余量 %d 字节" % ed1_room
     # 相机模块要在换程序槽时清掉，不然同一次开机里会读到旧槽的
     main_source = (ROOT / "firmware/ed1_v2/main.py").read_text()
     assert all(f'"{path[:-3]}",' in main_source for path in camera)
