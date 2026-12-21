@@ -105,7 +105,7 @@ export const METER_UNIT: Record<Exclude<MeterKind, 'TOKEN'>, string> = { CALL: '
 export const FEATURE_FALLBACK: Readonly<Record<string, string>> = {
   KB_RECOGNITION: '知识库拍照 AI 识别', QUALITY_REPORT_AI: '养殖质量报告 AI 解读', KOI_DAILY_SUMMARY: '锦鲤每日摘要',
   LAB_DOCUMENT: '检测报告识别', KOI_SCORING: '锦鲤品相评分', AI_REPORT_INSURER: 'AI 分析报告（承保基地）',
-  POND_MAP: '塘口地图识别', SENSOR_DOCUMENT: '传感器说明书识别',
+  POND_MAP: '塘口地图识别', SENSOR_DOCUMENT: '传感器说明书识别', ORCHARD_CAMERA: '摄像头 AI 看图',
 }
 
 /* ———————— 金额：字符串 ↔ 整数“微元”（1 元 = 1,000,000），避免小数误差 ———————— */

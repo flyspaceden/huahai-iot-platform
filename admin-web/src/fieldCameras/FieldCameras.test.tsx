@@ -20,12 +20,14 @@ const SECTION = {
   views: [{ view_id: 'v3', camera_id: 'c4', camera_no: 4, preset_no: 3, purpose: 'TREE', sample_tree_id: 't3', name: 'S03 特写', active: true, latest: { photo_id: 'p1', captured_at: '2026-12-11T07:02:00+08:00', asset_id: 'a1', thumb_asset_id: 'h1' } }],
   sample_trees: [{ tree_id: 't3', code: 'S03', name: '路边大树', note: '', location_asset_id: null, status: 'ACTIVE', version: 1 }],
 }
+const SEASON_KEY = 'GET /units/u1/camera-season?days=365'
 type Call = { key: string; body?: Record<string, unknown> }
 function mockClient(routes: Record<string, unknown>) {
   const calls: Call[] = []
   const request = vi.fn(async (path: string, method = 'GET', body?: Record<string, unknown>) => {
     const key = method + ' ' + path.replace('/organizations/org', '')
     calls.push({ key, body })
+    if (key === SEASON_KEY && !(key in routes)) throw new FarmRequestError('SCOPE_FORBIDDEN', '没有权限', 403)
     if (key in routes) { const value = routes[key]; return typeof value === 'function' ? value() : value }
     throw new Error('unexpected ' + key)
   })
@@ -165,4 +167,25 @@ it('照片历史里在调整后的第一张照片前插“方向调整 12-20 14:
   expect(screen.getByText('示例管理员')).toBeInTheDocument()
   expect(screen.getByText('水平 119° 俯仰 0° 变倍 1')).toBeInTheDocument()
   expect(screen.getByText('水平 120° 俯仰 5° 变倍 2')).toBeInTheDocument()
+})
+
+const PHOTO_KEY = 'GET /units/u1/camera-photos?camera_id=c4&limit=12&preset_no=3'
+const AI_RESULT = { usable: true, unusable_reason: null, phenology: 'GREEN_FRUIT', flower: null, fruit: 'MEDIUM', leaf_drop: { level: 'NONE', where: '' }, dieback: { level: 'NONE', where: '' }, fruit_drop: { level: 'NONE', where: '' }, wind_damage: { level: 'NONE', where: '' }, diseases: [], summary: '' }
+const listPhoto = { photo_id: 'p1', view_id: 'v3', captured_at: '2026-12-11T07:02:00+08:00', kind: 'DAY_ROUND', asset_id: 'a1', thumb_asset_id: 'h1' }
+
+it('刚打开的大图也有结论', async () => {
+  const ai = { state: 'DONE', reason: null, final: 'SCREEN', review: null, passes: [{ role: 'SCREEN', status: 'SUCCEEDED', error_code: null, model: 'qwen3.8-flash', created_at: '2026-12-11T07:10:00+08:00', result: AI_RESULT }] }
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION, [PHOTO_KEY]: { items: [{ ...listPhoto, ai }], next_before: null } })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)
+  fireEvent.click(await screen.findByRole('button', { name: /S03 特写/ }))
+  const conclusion = await screen.findByRole('region', { name: 'AI 分析' })
+  expect(conclusion).toHaveTextContent('青果')
+})
+
+it('不在 AI 轮次里的照片没有 AI 分析', async () => {
+  const m = mockClient({ 'GET /units/u1/cameras': SECTION, [PHOTO_KEY]: { items: [{ ...listPhoto, ai: null }], next_before: null } })
+  render(<FieldCameras client={m.client} company="org" unitId="u1" canEdit={false} />)
+  fireEvent.click(await screen.findByRole('button', { name: /S03 特写/ }))
+  expect(await screen.findByRole('button', { name: /12-11 07:02$/, pressed: true })).toBeInTheDocument()
+  expect(screen.queryByText('AI 分析')).not.toBeInTheDocument()
 })

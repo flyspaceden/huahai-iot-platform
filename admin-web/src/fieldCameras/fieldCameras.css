@@ -71,3 +71,61 @@
 .field-cameras-adjust dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-4) var(--sp-12); margin: 0; color: var(--ink); }
 .field-cameras-adjust dt { color: var(--muted); }
 .field-cameras-adjust dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+/* 大图下面的 AI 分析：左边一道线和照片、实测数据分开；两步结论宽屏并排、窄屏上下排 */
+.field-cameras-ai { display: grid; gap: var(--sp-12); box-sizing: border-box; width: 100%; padding: var(--sp-12) var(--sp-16); border-left: 3px solid var(--accent); border-radius: var(--r-6); background: var(--accent-weak); font-size: var(--fs-13); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.field-cameras-ai > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-4) var(--sp-12); }
+.field-cameras-ai :is(h4, h5, p, dl, dd) { margin: 0; }
+.field-cameras-ai h4 { font-size: var(--fs-14); }
+.field-cameras-ai h5 { color: var(--muted); font-size: var(--fs-12); font-weight: var(--fw-medium); }
+.field-cameras-ai-passes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: var(--sp-16) var(--sp-24); }
+.field-cameras-ai-passes > div { display: grid; align-content: start; gap: var(--sp-8); min-width: 0; }
+.field-cameras-ai dl { display: grid; gap: var(--sp-4); }
+.field-cameras-ai dl > div { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: var(--sp-8); }
+.field-cameras-ai dt { color: var(--muted); }
+
+/* 整季变化：三条横条和日期轴左边都留出同样宽的刻度位，日期才对得齐 */
+.field-cameras-season { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); min-width: 0; }
+.field-cameras-season p { margin: 0; }
+.field-cameras-season > p { color: var(--muted); font-size: var(--fs-13); }
+.field-cameras-season > header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); }
+.field-cameras-season > header > .ds-segmented { margin-left: auto; }
+.field-cameras-season-chart { --season-gutter: 24px; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); border-radius: var(--r-6); font-size: var(--fs-13); touch-action: pan-y; }
+.field-cameras-season-cursor:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--r-6); }
+.field-cameras-season-day { display: flex; flex-wrap: wrap; gap: var(--sp-12); min-height: calc(var(--fs-13) * var(--lh-body)); color: var(--muted); font-variant-numeric: tabular-nums; }
+.field-cameras-season-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); position: relative; }
+.field-cameras-season-row > p { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-12); }
+.field-cameras-season-plot { position: relative; margin-left: var(--season-gutter); }
+.field-cameras-season-plot[data-kind="stage"] { height: 34px; border-bottom: 1px solid var(--line); }
+.field-cameras-season-plot[data-kind="stage"] > i { position: absolute; bottom: 0; height: 12px; background: var(--accent); }
+.field-cameras-season-stage { position: absolute; top: 0; bottom: 0; z-index: 1; padding-left: var(--sp-4); border-left: 2px solid var(--ink); font-size: var(--fs-12); line-height: 18px; white-space: nowrap; }
+.field-cameras-season-names { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-12); margin: 0 0 0 var(--season-gutter); padding: 0; list-style: none; color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.field-cameras-season-plot[data-kind="amount"] { height: 54px; margin-block: var(--sp-8); }
+.field-cameras-season-level { position: absolute; right: 0; left: calc(var(--season-gutter) * -1); height: 0; color: var(--muted); font-size: var(--fs-12); line-height: 0; }
+.field-cameras-season-level::after { content: ''; position: absolute; top: 0; right: 0; left: var(--season-gutter); border-top: 1px solid var(--line); }
+.field-cameras-season-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.field-cameras-season-plot path { fill: none; stroke: var(--accent); stroke-width: 3; }
+.field-cameras-season-axis { position: relative; height: 20px; margin-left: var(--season-gutter); border-top: 1px solid var(--line-strong); color: var(--muted); font-size: var(--fs-12); line-height: 20px; }
+.field-cameras-season-axis > span { position: absolute; padding-left: var(--sp-4); border-left: 1px solid var(--line-strong); white-space: nowrap; }
+.field-cameras-season-cursor { position: absolute; top: calc(var(--fs-13) * var(--lh-body) + var(--sp-8)); right: 0; bottom: 20px; left: var(--season-gutter); pointer-events: none; }
+.field-cameras-season-cursor > i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--muted); }
+
+/* 存证：结果写在按钮旁边，几种不对就几行 */
+.field-cameras-check { display: flex; align-items: center; gap: var(--sp-12); }
+.field-cameras-check > .ds-btn { flex: 0 0 auto; }
+.field-cameras-check > div { display: grid; min-width: 0; font-size: var(--fs-13); }
+.field-cameras-check [data-good] { color: var(--ok-ink); }
+.field-cameras-check [data-bad] { color: var(--crit-ink); font-weight: var(--fw-semibold); }
+/* 手机上一天分三行：日期和张数、摘要、核对，不用横着滚去找按钮 */
+@media (max-width: 640px) {
+  .field-cameras-evidence .ds-table { display: block; min-width: 0 !important; }
+  .field-cameras-evidence :is(thead, tbody) { display: block; }
+  .field-cameras-evidence colgroup, .field-cameras-evidence th:nth-child(n+4) { display: none; }
+  .field-cameras-evidence tr:not(.ds-table__state) { display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px; }
+  .field-cameras-evidence .ds-table__state, .field-cameras-evidence .ds-table__state > td { display: block; }
+  .field-cameras-evidence tbody tr:not(:last-child) { border-bottom: 1px solid var(--line); }
+  .field-cameras-evidence tbody td { border-bottom: 0; }
+  .field-cameras-evidence td:nth-child(n+4) { grid-column: 1 / -1; }
+  .field-cameras-evidence td:nth-child(4) { display: flex; align-items: center; gap: var(--sp-12); }
+  .field-cameras-evidence td:nth-child(4)::before { content: '摘要'; color: var(--muted); font-size: var(--fs-13); }
+}
