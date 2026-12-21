@@ -2,19 +2,21 @@
 
 每张照片最多两步：第 1 步便宜模型初筛，第 2 步好模型复核或抽查。同一张照片同一步最多调一次模型：
 真要发请求之前先占位并提交（farm.camera_ai_claims），没占上就不发；占了位却一直没有结论的（进程被杀、
-写库失败），10 分钟后记“中断”，不重调。结论只追加，写进去就改不了。
+写库失败），10 分钟后记“中断”，不重调。模型答完却写不进库时隔几秒重试，还不行就停掉这一轮，
+不接着花下一张的钱。结论只追加，写进去就改不了。
 模型连续失败时越隔越久才试一次，每次换一张还没看过的照片。
 日志只写编号和错误码，不写照片内容、模型原话、密钥、公司名。
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import re
 import stat
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 
@@ -38,7 +40,10 @@ MAX_SECONDS = 300
 RETRY_MINUTES = 10
 MAX_RETRY_MINUTES = 240
 MAX_IMAGE_BYTES = 20_000_000
+# 花过钱的结论写不进库时隔几秒再写；加起来远小于 10 分钟，不会和“中断”撞上
+SAVE_WAITS = (2, 5, 10, 20)
 _clock = time.monotonic
+_sleep = time.sleep
 # 库里存不进的字符：空字符和半个代理对（Python 字符串里剩下的代理码都是不成对的）
 _UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
 
@@ -154,9 +159,9 @@ class _Round:
                 raise _Lost from None
             raise
 
-    def judge(self, photo_id, pass_no, role, status, *, claimed=True, **values):
-        row = {"organization_id": self.org, "photo_id": photo_id, "pass_no": pass_no, "role": role,
-               "status": status, **values}
+    def judge(self, photo_id, pass_no, role, status, *, claimed=True, retry_id=None, **values):
+        row = {"judgment_id": retry_id or uuid4(), "organization_id": self.org, "photo_id": photo_id,
+               "pass_no": pass_no, "role": role, "status": status, **values}
         columns, marks = ",".join(row), ",".join(["%s"] * len(row))
 
         def insert(tx):
@@ -164,6 +169,9 @@ class _Round:
             if not claimed and tx.one("SELECT 1 FROM farm.camera_ai_claims WHERE photo_id=%s AND pass_no=%s",
                                       (photo_id, pass_no)):
                 raise _Lost
+            # 重试时：上一次其实已经写进去了，只是断线没收到回话
+            if retry_id and tx.one("SELECT 1 FROM farm.camera_ai_judgments WHERE judgment_id=%s", (retry_id,)):
+                return
             # 列名只来自本文件的固定写法
             tx.execute(f"INSERT INTO farm.camera_ai_judgments({columns}) VALUES({marks})", list(row.values()))
 
@@ -174,6 +182,21 @@ class _Round:
                 raise _Lost from None
             raise
         self.judged += 1
+
+    def save_paid(self, photo_id, pass_no, *args, **values):
+        """写花过钱的结论：断线、数据库忙就隔几秒再写；写不成就停掉这一轮。"""
+        judgment_id = uuid4()
+        for wait in (*SAVE_WAITS, None):
+            try:
+                return self.judge(photo_id, pass_no, *args, retry_id=judgment_id, **values)
+            except _Lost:
+                log.error("摄像头照片 %s 第 %s 步已有别的结论，这次花过钱的没写进去", photo_id, pass_no)
+                raise _Stop("CAMERA_AI_ALREADY_JUDGED") from None
+            except Exception as error:
+                if wait is None or _code(error) != "RETRYABLE_UNAVAILABLE":
+                    log.error("摄像头照片 %s 第 %s 步花过钱的结论没写进去（%s）", photo_id, pass_no, _code(error))
+                    raise _Stop(_code(error)) from None
+            _sleep(wait)
 
     def close_interrupted(self):
         for row in self.run(lambda tx: tx.all(INTERRUPTED, (tx.org,))):
@@ -244,7 +267,7 @@ class _Round:
                     call.reject()
                     status = "INVALID_RESULT"
                 step_after = after(status, result)
-                self.judge(
+                self.save_paid(
                     photo_id, pass_no, role, status, **asked, **used(reply.usage),
                     error_code=None if result else "CAMERA_AI_RESULT_INVALID", next_step=step_after,
                     model_reported=reply.model, result=Jsonb(result) if result else None,
@@ -256,12 +279,10 @@ class _Round:
         except CameraAiError as error:
             if error.attempt_started:
                 self.calls += 1
-                try:
-                    self.judge(photo_id, pass_no, role, "FAILED", **asked, **used(error.usage),
-                               error_code=error.code, next_step=after("FAILED"))
-                except Exception as lost:
-                    # 没写进去也要停：不停就会接着拿下一张去撞故障。占位还在，10 分钟后会记“中断”
-                    log.error("摄像头照片 %s 的失败记录没写成（%s）", photo_id, _code(lost))
+                # 写不成时已记日志；反正这一轮要停，日志里留模型的错误码
+                with contextlib.suppress(_Stop):
+                    self.save_paid(photo_id, pass_no, role, "FAILED", **asked, **used(error.usage),
+                                   error_code=error.code, next_step=after("FAILED"))
             raise _Stop(error.code) from None
         return True, step_after
 

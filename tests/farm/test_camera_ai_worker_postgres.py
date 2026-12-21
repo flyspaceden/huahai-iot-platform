@@ -27,11 +27,12 @@ from test_orchard_camera_120_postgres import _camera, _company, _insert, _view
 from huahai_billing import meter
 from huahai_billing.client import Decision
 from huahai_iot_farm import camera_ai_prompt as prompts
-from huahai_iot_farm import runtime_tasks, task_scopes
+from huahai_iot_farm import camera_ai_worker, runtime_tasks, task_scopes
 from huahai_iot_farm.billing_meter import farm_usage
 from huahai_iot_farm.camera_ai_provider import CameraAiProvider, CameraAiSettings
 from huahai_iot_farm.camera_ai_worker import camera_ai_once
 from huahai_iot_farm.kb_recognition_provider import Price
+from huahai_iot_farm.repository import FarmError
 
 BEIJING = timezone(timedelta(hours=8))
 YESTERDAY = datetime.now(BEIJING).replace(hour=11, minute=0, second=0, microsecond=0) - timedelta(days=1)
@@ -285,6 +286,48 @@ def test_killed_during_call_is_not_repeated(s, monkeypatch):
     monkeypatch.setattr(provider, "look", broken)
     assert look(s)["calls"] == 0
     assert s.model.sent == [REVIEW] and len(rows(s)) == 2
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_paid_answer_survives_a_dropped_connection(s, monkeypatch, committed):
+    """模型答完、写结论时断线：隔几秒再写，付过钱的结论不丢。committed：其实已经写进去了，只是没收到回话。"""
+    waits, real, dropped = [], s.service.run, []
+
+    def run(actor, org, operation, **kwargs):
+        paid = len(s.model.sent) == 1 and not dropped
+        if paid:
+            dropped.append(1)
+            if committed:
+                real(actor, org, operation, **kwargs)
+            raise FarmError("RETRYABLE_UNAVAILABLE", "断线", 503)
+        return real(actor, org, operation, **kwargs)
+
+    monkeypatch.setattr(camera_ai_worker, "_sleep", waits.append)
+    monkeypatch.setattr(s.service, "run", run)
+    one = photo(s)
+    assert look(s) == {"calls": 1, "judged": 1}
+    assert dropped and waits == [2]
+    assert brief(s) == [(one, "SCREEN", "SUCCEEDED", None)]
+    assert [r["outcome"] for r in s.billing.report_calls] == ["SUCCEEDED"]
+
+
+@pytest.mark.parametrize("code", ["RETRYABLE_UNAVAILABLE", "VALIDATION_FAILED"])
+def test_unwritable_answers_stop_the_round(s, monkeypatch, code):
+    """结论一直写不进：只花一次钱就停，不接着拿下一张。"""
+    waits, real = [], s.service.run
+
+    def run(actor, org, operation, **kwargs):
+        if s.model.sent and ".judge." in operation.__qualname__:  # 占位照样写得进，只有结论写不进
+            raise FarmError(code, "写不进", 503)
+        return real(actor, org, operation, **kwargs)
+
+    monkeypatch.setattr(camera_ai_worker, "_sleep", waits.append)
+    monkeypatch.setattr(s.service, "run", run)
+    photo(s)
+    photo(s, 1)
+    assert look(s) == {"calls": 1, "judged": 0, "state": "failed"}
+    assert s.model.sent == [SCREEN] and brief(s) == []
+    assert sum(waits) <= 60 and bool(waits) is (code == "RETRYABLE_UNAVAILABLE")
 
 
 def test_outage_backs_off(s):
