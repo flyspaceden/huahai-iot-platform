@@ -1,4 +1,4 @@
-// 盒子的 WiFi 名称和密码：只从输入框经串口写进盒子，不进请求、存储、日志和报错文字。
+// 盒子的 WiFi 名称和密码：填的只从输入框经串口写进盒子，不进请求、存储、日志和报错文字。盒子页显示的名称是盒子自己上报的（wifiName），密码从不显示。
 export type Wifi = { ssid: string; password: string }
 export type WifiResult = 'OK' | 'NOT_FOUND' | 'REJECTED' | 'TIMEOUT'
 export const NO_WIFI: Wifi = { ssid: '', password: '' }
@@ -7,6 +7,13 @@ export const wifiFailure: Record<Exclude<WifiResult, 'OK'>, string> = {
   NOT_FOUND: '没搜到这个 WiFi（要 2.4G，且不能隐藏名称）',
   REJECTED: 'WiFi 密码不对，或信号太弱',
   TIMEOUT: '没连上这个 WiFi，请检查信号后再试',
+}
+
+/** 盒子上报的 WiFi 名称（UTF-8 字节的 hex）解成文字；解不了的字节显示成 �，不报错。没有或不是成对 hex 时为空。 */
+export function wifiName(hex: string | null): string {
+  if (!hex || !/^([0-9a-f]{2})+$/i.test(hex)) return ''  // 单数个字符或不是 hex：当没有，不显示半截
+  const bytes = Uint8Array.from(hex.match(/../g) ?? [], pair => parseInt(pair, 16))
+  return new TextDecoder('utf-8').decode(bytes)
 }
 
 /** 盒子试连没成功：改好输入可以再来，不用重新填。 */

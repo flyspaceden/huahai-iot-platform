@@ -51,6 +51,20 @@ it('dock shows 摄像头 only when a field has cameras', async () => {
   expect(within(dock()).queryByRole('button', { name: '摄像头' })).toBeNull()
 })
 
+it('screen dock puts cameras second', async () => {
+  const names = () => within(dock()).getAllByRole('button').map(button => button.textContent?.replace(/^[^\u4e00-\u9fa5]+/, ''))
+  const view = renderScreen()
+  await screen.findByRole('option', { name: '荔枝一区' })
+  expect(names().slice(0, 3)).toEqual(['基地感知能力', '摄像头', '农事知识库'])
+  const withCameras = names()
+  view.unmount()
+  cameras = []
+  renderScreen()
+  await screen.findByRole('option', { name: '荔枝一区' })
+  expect(names()).not.toContain('摄像头')
+  expect(names()).toEqual(withCameras.filter(name => name !== '摄像头'))
+})
+
 it('opens dialog with camera panel, defaults to selected field', async () => {
   cameras = [fieldIds.a, fieldIds.b]
   renderScreen()

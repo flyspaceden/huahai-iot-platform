@@ -202,3 +202,42 @@ def test_photo_download_only_for_people_who_can_see_the_unit(s):
     foreign = f"{PREFIX}/organizations/{org}/media/{photo['asset_id']}/access-url"
     assert error(stranger.post(foreign, json={"purpose": "VIEW"}), 404) == "RESOURCE_NOT_FOUND"
     assert access(stranger, photo["asset_id"]).status_code in (403, 404)
+
+
+# 下面是纯规则（不连库）：盒子报了失败就不等；最近有新照片就不算掉线
+FIVE = 5
+
+
+def test_round_state_all_failed_not_waiting():
+    assert camera_section.round_state(FIVE, 0, at(12), at(12).replace(minute=1), 0) == "NOT_RECEIVED"
+
+
+def test_round_state_partial_with_failures_not_waiting():
+    assert camera_section.round_state(FIVE, 2, at(12), at(12).replace(minute=1), 0) == "PARTIAL"
+
+
+def test_round_state_unreported_still_waits():
+    assert camera_section.round_state(FIVE, 2, at(12), at(13), 3) == "WAITING"
+
+
+def _round(hour, cameras, photos):
+    return {"scheduled_at": at(hour), "expected_cameras": set(cameras), "photo_cameras": set(photos)}
+
+
+CAM = uuid4()
+
+
+def test_camera_back_online_with_fresh_photo():
+    rounds = [_round(7, [str(CAM)], []), _round(9, [str(CAM)], []), _round(12, [str(CAM)], [str(CAM)])]
+    assert camera_section.camera_offline(rounds, CAM, at(12).replace(minute=10)) is False
+
+
+def test_camera_still_offline_without_fresh_photo():
+    rounds = [_round(7, [str(CAM)], []), _round(9, [str(CAM)], []), _round(12, [str(CAM)], [])]
+    assert camera_section.camera_offline(rounds, CAM, at(12).replace(minute=10)) is True
+
+
+def test_new_camera_single_round_not_offline():
+    # 刚登记的相机只有 1 个过了 3 小时的轮次，就算没照片也不算掉线
+    rounds = [_round(9, [str(CAM)], []), _round(12, [str(CAM)], [])]
+    assert camera_section.camera_offline(rounds, CAM, at(12).replace(minute=10)) is False

@@ -59,7 +59,7 @@ def test_all_the_way_down_and_up_again(scene):
     before = everything(s)
 
     def up():
-        for path in sorted(NEXT.glob("1[34][0-9]_*.sql")):
+        for path in sorted(NEXT.glob("1[3-5][0-9]_*.sql")):
             if int(path.name[:3]) >= 134:
                 s.conn.execute(f"DROP TABLE IF EXISTS _m{path.name[:3]}_contract")
                 run_file(s, path)
