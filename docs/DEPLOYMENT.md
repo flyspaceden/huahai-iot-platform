@@ -6049,14 +6049,14 @@ curl -s -o /dev/null -w '%{http_code} 修改\n' -X PATCH "$E/$U"    # 401；403 
 
 ## 34. 果园摄像头第 2 期：AI 看照片和存证（迁移 153，本机完成，未上线）
 
-AI 看每天 11 点和 15 点两轮照片，便宜的模型先看，看着不对的再交给好模型复核；后台基地页显示结论和整季变化，每天给照片和结论算一个摘要，公司负责人可以随时核对有没有被改过、换过。含迁移、会花钱，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
+AI 看每天 11 点和 15 点两轮照片，便宜的模型先看，看着不对的再交给好模型复核；后台基地页显示结论和整季变化，每天给照片和结论算一个摘要，公司负责人可以随时核对有没有被改过、换过（有数据库最高权限的人把后面每天的摘要全部重算，核对查不出，见 34.5）。含迁移、会花钱，属 **L2**：每一步执行前都要用户当次同意。数据库命令用第 17 章定义的 `PGC`、`pgdb` / `pgdump` / `pgtoc`，在物联网主机 root shell 里执行。
 设计 `docs/plans/ORCHARD_CAMERA_DESIGN_20261210.md` §5.5、§5.6、§5.8，计划 `docs/plans/ORCHARD_CAMERA_PHASE2_PLAN_20261221.md`，本机验收 `docs/plans/ORCHARD_CAMERA_PHASE2_ACCEPTANCE_20261221.md`。
 
 **顺序：核对 152 → 取文件 → 备份 → 临时库演练 → 人工执行 153 → nginx 两层 → 后端 → 网页 → 装新任务（开关关着）→ 填价格 → 加拍照轮次 → 打开开关。** 第一次花钱在最后一步，约 2 角以内。
 
 - **先核对 152。** main 上带着“直接填写土壤化验值”（第 33 章），从 main 发布会把它一起带上。`pgdb huahai_iot -Atc "SELECT to_regclass('farm.soil_nutrient_entries') IS NOT NULL"` 是 f 就先做完第 33 章。153 本身不依赖 152。
 - **153 必须先于后端。** 新后端启动时会核对 153 的表和函数，没有就**起不来**：农事接口和所有农事任务都会停。
-- **后端和网页要连着发。** 例行任务一换新代码，几分钟内就会补算摘要；从那以后 153 就退不掉了（34.6）。
+- **后端和网页要连着发。** 发完到打开开关之前，AI 轮次的照片下面会写“等待分析”，不是故障。例行任务一换新代码，几分钟内就会补算摘要；从那以后 153 就退不掉了（34.6）。
 - **不改盒子程序。**
 
 **发布脚本不会执行迁移、不改 nginx、不装新单元**：做完、核对过，才能带对应的参数。
@@ -6193,16 +6193,26 @@ pgdb huahai_iot -Atc "SELECT count(*) FROM farm.camera_ai_claims"          # 0�
 ### 34.4 打开（第一次花钱，单独征求同意）
 
 1. 平台后台“AI 用量”里给 `qwen3.8-max-0902` 填价格，和上面的单价一致。
-2. 基地页“摄像头 → 拍照计划”：“几点拍”加上 15 点，“交给 AI 的轮次”选 11 点和 15 点。只对以后的轮次有效，已经拍过的不会补看。
-3. 把环境文件里两个开关改成 `true`，`systemctl restart huahai-farm-camera-ai`，`is-active` 仍是 active；起不来先看日志，多半是缺价格或密钥文件读不到。
-4. 等下一个 AI 轮次拍完，5 分钟内应看完。核对：
+2. 基地页“摄像头 → 拍照计划”：“几点拍”加上 15 点，“交给 AI 的轮次”选 11 点和 15 点。只对以后的轮次有效。
+3. **先数清打开后会看多少张**：任务会把 7 天内收到、当时就标成交给 AI 的照片一起看掉（没存过拍照计划的盒子，默认就是 11 点和 15 点）。同时看地块登记的作物：不是龙眼或荔枝会记成“未分析”，以后补登记也不再看这几张。
+
+   ```bash
+   pgdb huahai_iot -c "SELECT u.name, f.crop_code, count(*) FROM farm.camera_photos p
+     JOIN farm.camera_rounds r USING (round_id) JOIN farm.production_units u ON u.unit_id=p.unit_id
+     LEFT JOIN farm.field_profiles f ON f.unit_id=p.unit_id
+     WHERE r.ai_round AND p.kind='DAY_ROUND' AND p.received_at > now()-interval '7 days' GROUP BY 1,2"
+   ```
+
+   每张最多约 0.08 元。张数比想的多就先停，问用户。
+4. 把环境文件里两个开关改成 `true`，`systemctl restart huahai-farm-camera-ai`，`is-active` 仍是 active；起不来先看日志，多半是缺价格或密钥文件读不到。
+5. 等下一个 AI 轮次拍完，5 分钟内应看完。核对：
 
    ```bash
    pgdb huahai_iot -c "SELECT pass_no, role, status, error_code, count(*), sum(cost_yuan) FROM farm.camera_ai_judgments GROUP BY 1,2,3,4 ORDER BY 1,2,3"
    ```
 
-   一轮 5 张，初筛 5 行；复核几行看照片，不固定。花费应在 2 角以内，明显超了就先关开关。
-5. 平台后台“功能”页的“没登记”里会出现 `ORCHARD_CAMERA`，登记成“摄像头 AI 看图”、公司付费、倍率 1。
+   一轮 5 张，初筛 5 行；复核几行看照片，不固定。花费应在 2 角以内，明显超了就先关开关。`INVALID_RESULT` 的比例高（比如超过一成）说明模型常答非所问，会多花复核的钱，先告诉用户。
+6. 平台后台“功能”页的“没登记”里会出现 `ORCHARD_CAMERA`，登记成“摄像头 AI 看图”、公司付费、倍率 1。
 
 ### 34.5 上线后核对
 
@@ -6211,19 +6221,26 @@ pgdb huahai_iot -Atc "SELECT count(*) FROM farm.camera_ai_claims"          # 0�
 3. 公司负责人在摄像头设置里有“存证”页签，过去每天一行；点“核对”显示“对得上”。别的成员没有这个页签。
 4. **第二天早上再核对一次前一天的摘要**，这时里面才有第一批结论。
 5. 大屏、小程序、保险公司页面这一期都看不到结论和摘要。
-6. 以后日志里出现“摄像头存证对不上”或“照片文件被换过或不见了”，要当天查清：不会推送消息，只写错误日志、页面标红。
+6. **一家公司一天最多调 300 次模型**（程序里写死，防盒子出错反复传照片时一直花钱），到了会写错误日志“今天已调满”，剩下的第二天再看。
+7. 核对查不出有数据库最高权限的人把后面每天的摘要全部重算。要有外部对照，就隔一段时间把摘要导出来存到平台外：
+
+   ```bash
+   pgdb huahai_iot -Atc "SELECT organization_id, day, digest FROM farm.camera_evidence_days ORDER BY 1,2" > camera-evidence-$(date +%Y%m%d).txt
+   ```
+
+8. 以后日志里出现“摄像头存证对不上”或“照片文件被换过或不见了”，要当天查清：不会推送消息，只写错误日志、页面标红。
 
 ### 34.6 停用和回退
 
-1. **只想停 AI：** 两个开关改回 `false`，重启 `huahai-farm-camera-ai`；或直接 `systemctl disable --now huahai-farm-camera-ai`。照片照拍照存，已有结论和每日摘要都还在。
-2. **退代码**（先 dry-run，再加 `--yes`；`--date` 写发布那天）：
+1. **只想停 AI：** 两个开关改回 `false`，重启 `huahai-farm-camera-ai`；或直接 `systemctl disable --now huahai-farm-camera-ai`。照片照拍照存，已有结论和每日摘要都还在。停用后 7 天内的 AI 轮次照片会写“等待分析”。
+2. **退代码。先执行 `systemctl disable --now huahai-farm-camera-ai`**：它的第一份 drop-in 是人工放的，回滚脚本只会停它、不会禁用，主机一重启它会用新代码自己跑起来继续花钱。然后（先 dry-run，再加 `--yes`；`--date` 写发布那天）：
 
    ```bash
    python3 scripts/release/deploy.py rollback web --name camera-ai-web --date <发布日期>
    python3 scripts/release/deploy.py rollback backend --name camera-ai --date <发布日期>
    ```
 
-   153 留着对旧代码无害。nginx 三条也可以留着。回滚目标里没有这个任务时，脚本会停掉它。
+   153 留着对旧代码无害。nginx 三条也可以留着。
 3. **153 上线后基本退不掉。** 三张表里有任何数据，回退脚本都会拒绝，什么都不改；例行任务换成新代码后几分钟就会写入摘要。只有刚执行完迁移、后端还没发时能退：
 
    ```bash
