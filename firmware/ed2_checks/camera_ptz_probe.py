@@ -28,7 +28,10 @@ REPLY_LIMIT = 16384
 TILT_STEP = 3  # 测俯仰比例：从当前位置挪这么多度
 SCALES = (1, 10, 100)
 ZOOM_FACTOR = 1.25
-ZOOM_HUGE = 1000  # 测最大变倍：发这么大的倍数
+ZOOM_DOWN_FROM = 16  # 开头变倍到这么大就往小测比例
+ZOOM_MAX_TRIES = (1000, 100, 50, 40, 30, 25, 20)  # 测最大变倍：从很大的倍数发起，被拒就换小一点
+TILT_DOWN_TRIES = (-90, -45, -30, -20, -15, -10, -5, 0)  # 测俯仰上下限：被拒就换近一点
+TILT_UP_TRIES = (90, 85, 80, 75, 70, 60, 45)
 SCALE_TOLERANCE = 1.0  # 俯仰差值离 3 度超过这么多算没测出
 ZOOM_TOLERANCE = 0.1  # 变倍读回和应到的差超过一成算没测出
 DEFAULTS = {
@@ -49,6 +52,11 @@ class ProbeError(Exception):
 
 def code_of(error):
     return error.args[0] if error.args else type(error).__name__
+
+
+def rejected(error):
+    """球机回 4xx（认证失败除外，那个早已变成 AUTH_FAILED）：多半是参数超范围，可以接着测。"""
+    return code_of(error).startswith("HTTP_4")
 
 
 def iround(x):
@@ -227,65 +235,104 @@ class Probe:
     def row(self, what, sent, before, after, note):
         self.rows.append((what, sent, before, after, note))
 
+    def attempt(self, what, before, tilt_arg, zoom_arg, settle=False):
+        """转一次；球机回 4xx（多半是参数超范围）记成“被拒”、回 None，接着测别的。认证失败照样抛出。"""
+        try:
+            return self.move(tilt_arg, zoom_arg, settle)
+        except ProbeError as error:
+            if not rejected(error):
+                raise
+            self.row(what, "%d,%d" % (tilt_arg, zoom_arg), before, code_of(error), "被拒")
+            return None
+
     def tilt_scale(self):
-        best = None
         for scale in SCALES:
             _, tilt, zoom = self.status()
             step = -TILT_STEP if tilt > 40 else TILT_STEP
             arg = iround((tilt + step) * scale)
-            after = self.move(arg, iround(zoom * self.zoom_guess))[1]
-            error = abs((after - tilt) - step)
-            self.row("俯仰比例 %d" % scale, arg, tilt, after, "差 %s 度（要 %d）" % (fmt(after - tilt), step))
-            if best is None or error < best[0]:
-                best = (error, scale)
-        if best[0] <= SCALE_TOLERANCE:
-            self.found["TILT_SCALE"] = best[1]
+            what = "俯仰比例 %d" % scale
+            now = self.attempt(what, tilt, arg, iround(zoom * self.zoom_guess))
+            if now is None:
+                continue
+            after = now[1]
+            self.row(what, arg, tilt, after, "差 %s 度（要 %d）" % (fmt(after - tilt), step))
+            if abs((after - tilt) - step) <= SCALE_TOLERANCE:
+                self.found["TILT_SCALE"] = scale  # 对上就定，不再试更大的比例
+                return
+
+    def _tilt_end(self, degrees_list, zoom):
+        scale = self.found["TILT_SCALE"]
+        first = True
+        for degrees in degrees_list:
+            before = self.status()[1]
+            arg = iround(degrees * scale)
+            what = "俯仰到头 %d" % degrees
+            now = self.attempt(what, before, arg, iround(zoom * self.zoom_guess), settle=True)
+            if now is None:
+                first = False
+                continue
+            note = "停在 %s 度" % fmt(now[1])
+            if not first:
+                note += "（更远的被拒，真实上下限可能更远一点）"
+            self.row(what, arg, before, now[1], note)
+            return now[1]
+        return None
 
     def tilt_limits(self):
-        scale = self.found.get("TILT_SCALE")
-        if scale is None:
+        if "TILT_SCALE" not in self.found:
             return
-        _, _, zoom = self.status()
-        ends = []
-        for degrees in (-90, 90):
-            before = self.status()[1]
-            after = self.move(iround(degrees * scale), iround(zoom * self.zoom_guess), settle=True)[1]
-            self.row(
-                "俯仰到头 %d" % degrees, iround(degrees * scale), before, after, "停在 %s 度" % fmt(after)
-            )
-            ends.append(after)
-        self.found["TILT_MIN"] = min(ends)
-        self.found["TILT_MAX"] = max(ends)
+        zoom = self.status()[2]
+        low = self._tilt_end(TILT_DOWN_TRIES, zoom)
+        high = self._tilt_end(TILT_UP_TRIES, zoom)
+        if low is not None:
+            self.found["TILT_MIN"] = low
+        if high is not None:
+            self.found["TILT_MAX"] = high
 
     def zoom_scale(self):
         tilt_scale = self.found.get("TILT_SCALE", 1)
-        best = None
         for scale in SCALES:
             _, tilt, zoom = self.status()
-            target = zoom * ZOOM_FACTOR
-            if iround(target) == iround(zoom):
-                target = iround(zoom) + 1  # 参数只能是整数：按倍数发时 ×1.25 可能和原来一样
+            if zoom >= ZOOM_DOWN_FROM:  # 已近最大：往小测，免得到头读不出比例
+                target = zoom / ZOOM_FACTOR
+                if iround(target) == iround(zoom):
+                    target = iround(zoom) - 1  # 参数只能是整数：按倍数发时 ÷1.25 可能和原来一样
+            else:
+                target = zoom * ZOOM_FACTOR
+                if iround(target) == iround(zoom):
+                    target = iround(zoom) + 1
             arg = iround(target * scale)
             expect = arg / scale
-            after = self.move(iround(tilt * tilt_scale), arg)[2]
-            error = abs(after - expect) / expect
-            self.row("变倍比例 %d" % scale, arg, zoom, after, "应到 %s 倍" % fmt(expect))
-            if best is None or error < best[0]:
-                best = (error, scale)
-        if best[0] <= ZOOM_TOLERANCE:
-            self.found["ZOOM_SCALE"] = best[1]
-            self.found["ZOOM_MODE"] = "RATIO" if best[1] == 1 else "SCALED"
-            self.zoom_guess = best[1]
+            what = "变倍比例 %d" % scale
+            now = self.attempt(what, zoom, iround(tilt * tilt_scale), arg)
+            if now is None:
+                continue
+            after = now[2]
+            self.row(what, arg, zoom, after, "应到 %s 倍" % fmt(expect))
+            if expect > 0 and abs(after - expect) / expect <= ZOOM_TOLERANCE:
+                self.found["ZOOM_SCALE"] = scale
+                self.found["ZOOM_MODE"] = "RATIO" if scale == 1 else "SCALED"
+                self.zoom_guess = scale
+                return
 
     def zoom_max(self):
         scale = self.found.get("ZOOM_SCALE")
         if scale is None:
             return
-        _, tilt, zoom = self.status()
-        arg = ZOOM_HUGE * scale
-        after = self.move(iround(tilt * self.found.get("TILT_SCALE", 1)), arg, settle=True)[2]
-        self.row("最大变倍", arg, zoom, after, "停在 %s 倍" % fmt(after))
-        self.found["ZOOM_MAX"] = after
+        first = True
+        for ratio in ZOOM_MAX_TRIES:
+            _, tilt, zoom = self.status()
+            arg = ratio * scale
+            now = self.attempt(
+                "最大变倍", zoom, iround(tilt * self.found.get("TILT_SCALE", 1)), arg, settle=True
+            )
+            if now is None:
+                first = False
+                continue
+            note = "停在 %s 倍" % fmt(now[2]) + ("" if first else "（更大的被拒，真实最大可能更大一点）")
+            self.row("最大变倍", arg, zoom, now[2], note)
+            self.found["ZOOM_MAX"] = now[2]
+            return
 
     def restore(self, start):
         pan, tilt, zoom = start
@@ -339,7 +386,7 @@ def probe(settings_path, plan_path, dahua, socket_module, sleep, wait_s=WAIT_S):
     except ProbeError as error:
         print("  [没通过] 读球机位置：" + code_of(error) + _hint(code_of(error)))
         return None
-    work.pan = iround(start[0])
+    work.pan = iround(start[0]) % 360  # 359.5 取整成 360 时回到 0
     print("  开头位置：水平 %s，俯仰 %s，变倍 %s" % tuple(fmt(v) for v in start))
     try:
         for step in (work.tilt_scale, work.tilt_limits, work.zoom_scale, work.zoom_max):
@@ -454,6 +501,8 @@ def main_probe():
     if path in sys.path:
         sys.path.remove(path)
     sys.path.insert(0, path)
+    for name in ("camera_dahua", "camera_hw"):  # 没软重启又按 F5：丢掉上次导入的旧模块
+        sys.modules.pop(name, None)
     import camera_dahua
     import camera_hw
 

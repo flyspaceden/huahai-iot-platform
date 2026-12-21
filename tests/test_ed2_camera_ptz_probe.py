@@ -43,6 +43,9 @@ class Conn:
 
     def connect(self, address):
         assert address == (DOME, 80)
+        self.dome.connects += 1
+        if self.dome.connects in self.dome.drop_at:
+            raise OSError(113)
 
     def sendall(self, data):
         self.sent += data
@@ -61,11 +64,24 @@ class Dome:
     """假球机：真实位置用度和倍数记，getStatus 报度和倍数；
     PositionABS 的参数按比例换算后再到位（超出范围停在边上）。"""
 
-    def __init__(self, tilt_scale=10, zoom_scale=1, pan=120, tilt=20, zoom=1, always_401=False):
+    def __init__(
+        self,
+        tilt_scale=10,
+        zoom_scale=1,
+        pan=120,
+        tilt=20,
+        zoom=1,
+        always_401=False,
+        strict=False,
+        drop_at=(),
+    ):
         self.tilt_scale = tilt_scale
         self.zoom_scale = zoom_scale
         self.pan, self.tilt, self.zoom = pan, tilt, zoom
         self.always_401 = always_401
+        self.strict = strict  # True：参数超范围回 400，不停在边上
+        self.drop_at = drop_at  # 第几次连接连不上
+        self.connects = 0
         self.requests = []
         self.moves = []
 
@@ -85,6 +101,9 @@ class Dome:
         if "code=PositionABS" in path:
             args = dict(part.split("=") for part in path.split("?", 1)[1].split("&"))
             a1, a2, a3 = int(args["arg1"]), int(args["arg2"]), int(args["arg3"])
+            tilt, zoom = a2 / self.tilt_scale, a3 / self.zoom_scale
+            if self.strict and not (-15 <= tilt <= 90 and 1 <= zoom <= 25):
+                return b"HTTP/1.1 400 Bad Request\r\nContent-Length: 6\r\n\r\nError\n"
             self.moves.append((a1, a2, a3))
             self.pan = a1 % 360
             self.tilt = min(90, max(-15, a2 / self.tilt_scale))
@@ -172,3 +191,49 @@ def test_probe_stops_after_one_auth_failure(tmp_path, capsys):
     assert "AUTH_FAILED" in out
     assert PASSWORD not in out
     assert "PositionABS" not in "".join(dome.requests)
+
+
+def constants(out):
+    return out.split("=== 抄进 camera_ptz.py ===", 1)[1]
+
+
+def test_probe_keeps_measuring_when_camera_rejects_out_of_range(tmp_path, capsys):
+    for tilt_scale in (1, 10):
+        dome = Dome(tilt_scale=tilt_scale, zoom_scale=1, pan=120, tilt=20, zoom=2, strict=True)
+        result, _ = run(tmp_path, dome)
+        out = capsys.readouterr().out
+        block = constants(out)
+        assert f"TILT_SCALE = {tilt_scale}\n" in block
+        assert 'ZOOM_MODE = "RATIO"\n' in block and "ZOOM_SCALE = 1\n" in block
+        assert "TILT_MIN = -15\n" in block and "TILT_MAX = 90\n" in block
+        assert "ZOOM_MAX = 25\n" in block
+        assert "没测出" not in block
+        assert "被拒" in out
+        assert dome.moves[-1] == (120, 20 * tilt_scale, 2)
+        assert (dome.pan, dome.tilt, dome.zoom) == (120, 20, 2)
+        assert result["TILT_SCALE"] == tilt_scale
+
+
+def test_probe_measures_zoom_downward_near_max(tmp_path, capsys):
+    dome = Dome(tilt_scale=10, zoom_scale=10, zoom=24, strict=True)
+    run(tmp_path, dome)
+    block = constants(capsys.readouterr().out)
+    assert 'ZOOM_MODE = "SCALED"\n' in block and "ZOOM_SCALE = 10\n" in block
+    assert dome.moves[-1][2] == 240
+
+
+def test_probe_start_pan_near_360_wraps(tmp_path):
+    dome = Dome(pan=359.5)
+    run(tmp_path, dome)
+    assert all(move[0] == 0 for move in dome.moves)
+
+
+def test_probe_restores_after_mid_probe_error(tmp_path, capsys):
+    # 每次请求连两次（不带认证、带认证）。俯仰比例 10 在第 14 次连接时测出，第 17 次（测上下限前读位置）连不上
+    dome = Dome(tilt_scale=10, zoom_scale=1, pan=120, tilt=20, zoom=3, drop_at=(17,))
+    result, _ = run(tmp_path, dome)
+    out = capsys.readouterr().out
+    assert "UNREACHABLE" in out
+    assert dome.moves[-1] == (120, 200, 3)
+    assert (dome.pan, dome.tilt, dome.zoom) == (120, 20, 3)
+    assert result is not None and result["TILT_SCALE"] == 10
