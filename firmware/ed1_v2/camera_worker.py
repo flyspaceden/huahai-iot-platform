@@ -341,7 +341,7 @@ class CameraWorker:
 
     def ptz_submit(self, request, report):
         """收调球机指令：不连网，当场回 None（已排队）或失败码（调用方直接回报 FAILED）。"""
-        if self.phase != IDLE or self.ptz is not None:
+        if self.phase != IDLE or self.ptz is not None or self._round_waiting():
             return "BUSY_ROUND"
         if self.settings.get("dome_relay"):
             return "RELAY_POWERED"
@@ -355,6 +355,13 @@ class CameraWorker:
             return "CAMERA_AUTH_FAILED"
         self.ptz = {"request": request, "report": report, "address": found[0]["lan_address"], "job": None}
         return None
+
+    def _round_waiting(self):
+        """到点的轮次还没开始（下一圈就开始）：照片优先，免得连着的指令把这一轮推过 :50。"""
+        plan = self.plan
+        if not plan or not plan["cameras"] or not clock_trusted(self.runtime, self.clock):
+            return False
+        return due_round(self._beijing_now(), plan["schedule"]["capture_hours"], self.state) is not None
 
     def step(self, now_ms=None):
         start = self.clock.ticks_ms()
@@ -395,17 +402,25 @@ class CameraWorker:
             if self.wall.now_ms() >= request["expires_at_ms"]:
                 self.ptz = None  # 排队时已过期：不动球机、不回报（平台自己记过期）
                 return
-            if not self.lan_open:
+            if not self.lan_open or ptz.get("since") is not None:
                 code = self.lan.open(self.runtime.wlan)
                 if code in ("UP", "NO_LINK"):
-                    self.lan_open = True  # 网线没通也去试：连不上回 CAMERA_UNREACHABLE
+                    self.lan_open = True
                 else:
                     self.last_error = code
+                if code == "NO_LINK":  # 刚开的网口等网线通 10 秒（不占时间片），还不通也去试
+                    if ptz.get("since") is None:
+                        ptz["since"] = self._now()
+                    if not self._since(ptz["since"], LINK_WAIT_MS):
+                        return
             if self.lan_open:
                 self._keep_wifi()  # 传预览要连平台；这里查出撞网段会关网口
             if not self.lan_open:
                 self._ptz_done("CAMERA_UNREACHABLE")
                 return
+            if self.put is not None:
+                # 暂停的照片 PUT 先关掉（连接撑不过任务，也省内存）；单留在 queue，任务完照常重传
+                self._drop_put()
             settings = self.settings
             camera = {"address": ptz["address"], "user": settings["user"], "password": settings["password"],
                       "wait_ms": self.preset_wait_ms}

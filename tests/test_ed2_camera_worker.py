@@ -941,15 +941,58 @@ def test_photo_upload_paused_during_ptz_and_resumes(orchard):
     assert len(orchard.queued()) == 13
     orchard.clock.ms = at("09:20")
     orchard.runtime.network_connected = True
-    orchard.run(worker, at("09:40"), stop=lambda: len(orchard.platform.received) >= 3)
+    orchard.run(worker, at("09:40"), stop=lambda: worker.put is not None and orchard.platform.received)
+    put, handle = worker.put, worker.put_file  # 一张照片传到一半（已连上平台）
+    aborted = []
+    put.abort = lambda: aborted.append(1)
     puts, claims = len(orchard.platform.puts), len(orchard.platform.claims)
     reports = []
     assert worker.ptz_submit(ptz_request(orchard), lambda *a: reports.append(a)) is None
+    worker.step(orchard.clock.ms)
+    assert aborted == [1] and handle.closed and worker.put is None and worker.put_file is None
+    assert worker.queue and worker.queue[0][1] == put.upload_id  # 单还在
     run_ptz(orchard, worker)
     assert reports[0][0] == "OK"
     assert len(orchard.platform.puts) == puts and len(orchard.platform.claims) == claims
     orchard.run(worker, at("09:40"))
-    assert len(orchard.platform.received) == 13 and orchard.queued() == []
+    assert len(orchard.platform.received) == 13 and len(orchard.platform.order) == 13  # 每张只收一次
+    assert put.upload_id in orchard.platform.puts and orchard.queued() == []
+
+
+def test_due_round_not_started_replies_busy(orchard):
+    worker = orchard.attach()
+    orchard.clock.ms = at("08:59") + 59950
+    orchard.run(worker, at("08:59") + 59990)  # 08:59:59.95，空闲
+    orchard.clock.ms = at("09:00") + 1500  # 墙钟按整秒起底，误差不到 1 秒
+    assert worker.phase == worker_module.IDLE
+    reports = []
+    assert worker.ptz_submit(ptz_request(orchard), lambda *a: reports.append(a)) == "BUSY_ROUND"
+    orchard.run(worker, at("09:10"))
+    assert reports == [] and len(orchard.platform.received) == 13
+
+
+def test_ptz_waits_for_lan_link(make_orchard, monkeypatch):
+    for link_after, first_at_least in ((3000, 3000), (None, 10000)):
+        orchard = make_orchard()
+        worker = orchard.attach()
+        orchard.clock.ms = at("10:00")
+        orchard.runtime.network_connected = False  # 网口没提前打开
+        orchard.run(worker, at("10:00") + 1000)
+        orchard.runtime.network_connected = True
+        assert not worker.lan_open
+        submitted = orchard.clock.ms
+
+        def open_lan(wlan, submitted=submitted, link_after=link_after, orchard=orchard):
+            linked = link_after is not None and orchard.clock.ms - submitted >= link_after
+            return "UP" if linked else "NO_LINK"
+
+        monkeypatch.setattr(orchard.lan, "open", open_lan)
+        reports = []
+        assert worker.ptz_submit(ptz_request(orchard), lambda *a, got=reports: got.append(a)) is None
+        run_ptz(orchard, worker)
+        first = orchard.camera(DOME_NO).connects[0] - submitted
+        assert first_at_least <= first < first_at_least + 1000
+        assert reports[0][0] == "OK"  # 假球机不看网线
 
 
 def test_expired_queued_job_dropped_without_report(orchard):
