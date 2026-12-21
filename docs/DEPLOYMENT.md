@@ -5965,7 +5965,7 @@ python3 scripts/release/deploy.py backend --name device-stock $F        # dry-ru
 python3 scripts/release/deploy.py web --name device-stock-web $F        # 同样先 dry-run，再加 --yes
 ```
 
-发完用平台超管走一遍：能看到“进出库”；传一张照片，列表里直接是“可以核对”；手工进一台测试型号再作废。用公司账号看不到这个菜单，直接访问接口是 403。
+发完用平台超管走一遍：能看到“进出库”；传一张照片，传完直接打开核对页、能看到原图，返回后在“待核对”里点“不要了”。不要在线上录测试型号或测试单：型号删不掉，开过单迁移就退不了。用公司账号看不到这个菜单，直接访问接口是 403。
 
 ### 34.4 开拍单识别
 

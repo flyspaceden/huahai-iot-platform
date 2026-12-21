@@ -87,7 +87,7 @@ type DocDetail = Doc & { recognized: Recognized | null
 | GET `/shipments`、GET `/shipments/{id}`、POST `/shipments`、PATCH `/shipments/{id}`、POST `/shipments/{id}/void` | 同上，ShipmentInput；PATCH 另可带 `document_id`（补传原件） | ShipmentRow / Shipment |
 | GET `/customers` | – | `{items: Customer[]}` |
 | POST `/customers`、PATCH `/customers/{id}` | `{name, phone}`；`{name?, phone?, organization_id?, expected_version}` | Customer |
-| GET `/documents?purpose=` | – | `{items: Doc[]}`：没用完的（DRAFT、QUEUED、RUNNING、READY、FAILED），新的在前，最多 50 |
+| GET `/documents?purpose=` | – | `{items: Array<Doc & {party_name: string \| null}>}`（识别出的对方名称，没有就用联系人）：没用完的（DRAFT、QUEUED、RUNNING、READY、FAILED），新的在前，最多 50 |
 | GET `/documents/{id}` | – | DocDetail |
 | POST `/documents` | `{purpose}` | Doc（DRAFT，201） |
 | POST `/documents/{id}/files` | `{file_no, content_type, content_base64}` | Doc |
@@ -102,14 +102,14 @@ type ReceiptInput = { received_on: string; supplier: string | null; contract_no:
 type ReceiptRow = { receipt_id: string; receipt_no: string; received_on: string; supplier: string | null; contract_no: string | null
   status: 'ACTIVE' | 'VOID'; version: number; summary: Array<{ model_name: string; quantity: string }>
   lines_total: Money; total_complete: boolean /* 每行都填了单价 */; total_amount: Money /* 合同总金额 */ }
-type Receipt = ReceiptRow & { note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean
-  lines: Array<{ line_id: string; model_id: string; model_name: string; kind: Kind; quantity: string; unit_price: Money; device_codes: string[] }> }
+type Receipt = ReceiptRow & { note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean; void_blockers: string[]
+  lines: Array<{ line_id: string; model_id: string; model_name: string; kind: Kind; quantity: string; unit_price: Money; device_codes: string[]; serials: string[] }> }
 type ShipmentInput = { recipient: { organization_id: string } | { customer_id: string } | { customer: { name: string; phone: string | null } }
   method: Method; contract_no: string | null; shipped_on: string; total_amount: Money; note: string | null; document_id: string | null
   lines: Array<{ device_code: string; unit_price: Money; replaces_code?: string | null } | { model_id: string; quantity: string; unit_price: Money }>; aliases?: Alias[] }
 type ShipmentRow = { shipment_id: string; shipment_no: string; shipped_on: string; holder: Holder; method: Method; contract_no: string | null
   status: 'ACTIVE' | 'VOID'; version: number; summary: ReceiptRow['summary']; lines_total: Money; total_complete: boolean; total_amount: Money }
-type Shipment = ShipmentRow & { note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean
+type Shipment = ShipmentRow & { note: string | null; document_id: string | null; void_reason: string | null; can_void: boolean; void_blockers: string[]
   lines: Array<{ line_id: string; model_id: string; model_name: string; kind: Kind; device_code: string | null; quantity: string; unit_price: Money; replaces_code: string | null }> }
 type Customer = { customer_id: string; name: string; phone: string | null; organization_id: string | null; organization_name: string | null; device_count: number; version: number }
 ```
@@ -139,7 +139,7 @@ type Customer = { customer_id: string; name: string; phone: string | null; organ
 
 ### 数据库函数
 
-`admin_rpc.stock_*`（属主 `huahai_admin_rpc_owner`，只授 `huahai_admin_login`，返回 `jsonb`，形状与上面类型一致）。读：`stock_models()`、`stock_devices(filter jsonb)`、`stock_device(code text)`、`stock_receipts(after text, take int)`、`stock_receipt(id uuid)`、`stock_shipments(after text, take int)`、`stock_shipment(id uuid)`、`stock_customers()`、`stock_documents(purpose text)`、`stock_document(id uuid)`、`stock_document_file(id uuid, file_no int)`（`{content_type, content_base64}`）。
+`admin_rpc.stock_*`（属主 `huahai_admin_rpc_owner`，只授 `huahai_admin_login`，返回 `jsonb`，形状与上面类型一致）。读：`stock_models()`、`stock_devices(filter jsonb)`、`stock_device(code text)`、`stock_receipts(after text, take int, contract text)`、`stock_receipt(id uuid)`、`stock_shipments(after text, take int, contract text)`、`stock_shipment(id uuid)`、`stock_customers()`、`stock_documents(purpose text)`、`stock_document(id uuid)`、`stock_document_file(id uuid, file_no int)`（`{content_type, content_base64}`）。
 
 写（最后一个参数都是 `command_value jsonb`）：`stock_model_create(body)`、`stock_model_update(id, patch, expected_version)`、`stock_part_adjust(model_id, delta numeric, reason)`、`stock_device_update(code, factory_serial, expected_version)`、`stock_device_state(code, action, reason, expected_version)`、`stock_receipt_create(body)`、`stock_receipt_update(id, patch, expected_version)`、`stock_receipt_void(id, reason, expected_version)`、`stock_shipment_create(body)`、`stock_shipment_update(id, patch, expected_version)`、`stock_shipment_void(id, reason, expected_version)`、`stock_customer_create(body)`、`stock_customer_update(id, patch, expected_version)`、`stock_document_create(purpose)`、`stock_document_file_add(id, file_no, content_type, content bytea)`、`stock_document_submit(id, recognize boolean, expected_version)`、`stock_document_retry(id, expected_version)`、`stock_document_discard(id, expected_version)`。
 
@@ -158,6 +158,10 @@ type Customer = { customer_id: string; name: string; phone: string | null; organ
 - 作废进货单会让配件变负数时报 `STOCK_PART_SHORT`。
 - 客户关联公司后，收货方名称显示公司名；换新认“同一个收货方”时，关联到同一家公司的客户和这家公司算同一个。
 - 型号的“已出库”不含报废的。
+- 两个列表可带 `contract_no`，只列同一合同编号的单（去空格、全半角统一、不分大小写）。网页在确认前查一次：手工填的合同编号开过单也会提醒，再点一次才提交。
+- `void_blockers`：挡着不能作废的设备编号、配件名称；空的才能作废。`serials`：这一行设备已填的厂家序列号。
+- 作废的单可以“重录”：照原单带出对方、合同、价钱、明细和原来那几台设备，不用重新识别。“再进一批/再出一批”带原单的对方和合同编号，合同总金额留空。
+- 有文件的 DRAFT 单据可以直接关联到单子：给已开的单补传原件，只存文件，不送识别。
 - 同一个 `file_no` 重传会替换原文件，单据版本号不变。
 
 ## 任务
